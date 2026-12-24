@@ -16,11 +16,12 @@ func (a *API) StreamEvents(ctx context.Context, req gen.StreamEventsRequestObjec
 	if last == "" {
 		last = deref(req.Params.LastEventId)
 	}
+	ctx, pr, pw, closeStream := newStreamPipe(ctx)
 	st, err := a.Events.Open(ctx, string(deref(req.Params.Scope)), last)
 	if err != nil {
+		closeStream()
 		return nil, err
 	}
-	pr, pw, closeStream := newStreamPipe(ctx)
 	go func() {
 		defer closeStream()
 		ticker := time.NewTicker(heartbeatInterval)
@@ -54,14 +55,27 @@ func (a *API) StreamEvents(ctx context.Context, req gen.StreamEventsRequestObjec
 	}, nil
 }
 
-func newStreamPipe(ctx context.Context) (reader *io.PipeReader, writer *io.PipeWriter, closeStream func()) {
-	reader, writer = io.Pipe()
+type streamReader struct {
+	*io.PipeReader
+	cancel context.CancelFunc
+}
+
+// external: The generated SSE visitor closes the body on write failure before net/http cancels the request.
+func (r *streamReader) Close() error {
+	r.cancel()
+	return r.PipeReader.Close()
+}
+
+func newStreamPipe(parent context.Context) (context.Context, io.ReadCloser, *io.PipeWriter, func()) {
+	ctx, cancel := context.WithCancel(requestContext(parent))
+	reader, writer := io.Pipe()
 	closeWriter := func() {
 		_ = writer.Close()
 	}
 	stop := context.AfterFunc(ctx, closeWriter)
-	return reader, writer, func() {
+	return ctx, &streamReader{reader, cancel}, writer, func() {
 		stop()
+		cancel()
 		closeWriter()
 	}
 }

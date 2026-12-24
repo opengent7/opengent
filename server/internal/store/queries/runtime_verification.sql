@@ -1,10 +1,12 @@
 -- name: CreateRuntimeVerification :one
-INSERT INTO runtime_verifications (id, runtime_version_id, tenant_id, report, created_by)
-VALUES ($1, $2, $3, $4, $5) RETURNING *;
+INSERT INTO runtime_verifications (id, runtime_version_id, tenant_id, report, created_by, metadata_revision)
+VALUES ($1, $2, $3, $4, $5, $6) RETURNING *;
 
 -- name: GetLatestRuntimeVerification :one
-SELECT * FROM runtime_verifications WHERE runtime_version_id = $1 AND custom_image_build_id IS NULL
-ORDER BY created_at DESC, id DESC LIMIT 1;
+SELECT v.* FROM runtime_verifications v JOIN runtime_versions r
+    ON r.id = v.runtime_version_id AND r.metadata_revision = v.metadata_revision
+WHERE v.runtime_version_id = $1 AND v.custom_image_build_id IS NULL
+ORDER BY v.created_at DESC, v.id DESC LIMIT 1;
 
 -- name: ListRuntimeVerifications :many
 SELECT * FROM runtime_verifications
@@ -30,5 +32,5 @@ SET status = $2, instance_id = $3, report = $4, error = $5, finished_at = $6, up
 WHERE id = $1 RETURNING *;
 
 -- name: CreateImageVerification :one
-INSERT INTO runtime_verifications (id, runtime_version_id, tenant_id, report, created_by, custom_image_build_id)
-VALUES ($1, $2, $3, $4, $5, $6) RETURNING *;
+INSERT INTO runtime_verifications (id, runtime_version_id, tenant_id, report, created_by, custom_image_build_id, metadata_revision)
+VALUES ($1, $2, $3, $4, $5, $6, $7) RETURNING *;

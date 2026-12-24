@@ -1,7 +1,9 @@
 package oginit
 
 import (
+	"bytes"
 	"context"
+	"crypto/rand"
 	"os"
 	"path/filepath"
 	"sync"
@@ -13,9 +15,10 @@ type T3Runtime struct {
 	Agent *AgentExec
 	Grace time.Duration
 
-	keyMu        sync.Mutex
-	ephemeralDir string
-	ephemeralKey string
+	keyMu         sync.Mutex
+	ephemeralDir  string
+	ephemeralKey  string
+	keyGeneration uint64
 }
 
 type EphemeralKeyRuntime interface {
@@ -24,9 +27,17 @@ type EphemeralKeyRuntime interface {
 
 func (r *T3Runtime) SetEphemeralKey(dir, payload string) {
 	r.keyMu.Lock()
+	r.invalidateAuth()
 	r.ephemeralDir = dir
 	r.ephemeralKey = payload
 	r.keyMu.Unlock()
+}
+
+func (r *T3Runtime) invalidateAuth() {
+	r.keyGeneration++
+	if r.Agent != nil {
+		r.Agent.replaceAuthBoot(&t3AuthBoot{})
+	}
 }
 
 func (r *T3Runtime) clearEphemeralKeyFile(dir string) {
@@ -39,32 +50,55 @@ func (r *T3Runtime) clearEphemeralKeyFile(dir string) {
 func (r *T3Runtime) buildSpec(env map[string]string, prelaunch []File) ProcSpec {
 	spec := r.Agent.RuntimeSpec(env)
 	r.keyMu.Lock()
-	ephemeralDir := r.ephemeralDir
-	ephemeralKey := r.ephemeralKey
+	generation, dir := r.keyGeneration, r.ephemeralDir
+	if r.ephemeralKey == "" {
+		spec.Env = append(spec.Env, envT3SessionKeyStdin+"=serve")
+	}
 	r.keyMu.Unlock()
-
-	if len(prelaunch) > 0 || ephemeralKey != "" {
-		spec.BeforeStart = func(ctx context.Context) error {
-			ctx, cancel := context.WithTimeout(ctx, 30*time.Second)
-			defer cancel()
-			if len(prelaunch) > 0 {
-				if err := r.Agent.WriteFiles(ctx, prelaunch); err != nil {
-					r.clearEphemeralKeyFile(ephemeralDir)
-					return err
-				}
-			}
-			if ephemeralKey != "" {
-				if err := r.Agent.WriteT3EphemeralKey(ctx, ephemeralKey); err != nil {
-					r.clearEphemeralKeyFile(ephemeralDir)
-					return err
-				}
-			}
-			return nil
+	spec.BeforeStart = func(ctx context.Context) ([]byte, error) {
+		ctx, cancel := context.WithTimeout(ctx, 30*time.Second)
+		defer cancel()
+		r.keyMu.Lock()
+		if r.keyGeneration != generation {
+			r.keyMu.Unlock()
+			return nil, errAuthBootChanged
 		}
-		if ephemeralKey != "" {
-			spec.AfterAttempt = func() {
-				r.clearEphemeralKeyFile(ephemeralDir)
+		payload := r.ephemeralKey
+		r.keyMu.Unlock()
+		if len(prelaunch) > 0 {
+			if err := r.Agent.WriteFiles(ctx, prelaunch); err != nil {
+				return nil, err
 			}
+		}
+		if payload != "" {
+			if err := r.Agent.WriteT3EphemeralKey(ctx, payload); err != nil {
+				r.clearEphemeralKeyFile(dir)
+				return nil, err
+			}
+		}
+		r.keyMu.Lock()
+		defer r.keyMu.Unlock()
+		if r.keyGeneration != generation || ctx.Err() != nil {
+			r.clearEphemeralKeyFile(dir)
+			return nil, errAuthBootChanged
+		}
+		boot := &t3AuthBoot{
+			proc: r.Proc, id: r.Proc.CurrentBootID() + 1, dir: dir, payload: payload, done: make(chan struct{}),
+		}
+		if payload == "" {
+			boot.sessionKey = make([]byte, sessionKeySize)
+			rand.Read(boot.sessionKey)
+		}
+		input := bytes.Clone(boot.sessionKey)
+		r.Agent.replaceAuthBoot(boot)
+		return input, nil
+	}
+	spec.AfterAttempt = func() {
+		r.keyMu.Lock()
+		defer r.keyMu.Unlock()
+		if r.keyGeneration == generation {
+			r.Agent.replaceAuthBoot(&t3AuthBoot{})
+			r.clearEphemeralKeyFile(dir)
 		}
 	}
 	return spec
@@ -117,6 +151,7 @@ func (r *T3Runtime) Status() Status {
 func (r *T3Runtime) Stop() {
 	r.keyMu.Lock()
 	dir := r.ephemeralDir
+	r.invalidateAuth()
 	r.ephemeralKey = ""
 	r.keyMu.Unlock()
 	r.Proc.Stop(r.Grace)

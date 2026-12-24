@@ -264,6 +264,7 @@ func TestImageSwitchesSpecAndApproval(t *testing.T) {
 }
 
 func TestImageSwitchesVerification(t *testing.T) {
+	useIsolatedTestDatabase(t)
 	preserveImageBuildSettings(t)
 	reg := startTokenRegistry(t)
 	lp := startLifecyclePlatform(t, func(cfg *config.Server) {
@@ -278,7 +279,6 @@ func TestImageSwitchesVerification(t *testing.T) {
 	})
 	c, w := lp.c, lp.w
 	hA, ph := tenantHeader(w.slugA), tenantHeader("platform-pool")
-	f2exec(t, `UPDATE custom_image_builds SET status = 'cancelled', finished_at = now() WHERE status = 'queued'`)
 	pushTestRuntime(t, reg, c, w.super)
 	builder := c.do(http.MethodPost, "/targets", map[string]any{"name": "builder-sw-" + w.slugA, "type": "docker"}, bearer(w.super), ph).str("id")
 	expect(t, c.do(http.MethodPatch, "/targets/"+builder, map[string]any{"role": "builder"}, bearer(w.super), ph), http.StatusOK, "")
@@ -333,6 +333,7 @@ func TestImageSwitchesVerification(t *testing.T) {
 	require.Equal(t, domain.BuildVerifying, r.str("status"), "first build of the revision under the tightened floor: %v", r.body)
 	require.Equal(t, domain.VerificationRunning, r.str("verification_status"))
 
+	f2exec(t, `UPDATE runtime_verifications SET status = 'passed', finished_at = now() WHERE id = $1`, r.str("verification_id"))
 	f2exec(t, `UPDATE custom_image_builds SET status = 'succeeded', verification_status = 'passed' WHERE id = $1`, r.str("id"))
 	expect(t, c.do(http.MethodPut, policyPath, imagePolicyBody(map[string]any{"verification_mode": "first_build_per_revision"}), bearer(w.adminA)), http.StatusOK, "")
 	r = build(w.memberA, proj)

@@ -25,7 +25,7 @@ func (a *API) GetInstanceSnapshot(ctx context.Context, req gen.GetInstanceSnapsh
 }
 
 func (a *API) DeleteInstanceSnapshot(ctx context.Context, req gen.DeleteInstanceSnapshotRequestObject) (gen.DeleteInstanceSnapshotResponseObject, error) {
-	if err := a.Snapshots.Delete(ctx, req.Instance, req.Snapshot); err != nil {
+	if err := a.Snapshots.Delete(requestContext(ctx), req.Instance, req.Snapshot); err != nil {
 		return nil, err
 	}
 	return gen.DeleteInstanceSnapshot204Response{}, nil

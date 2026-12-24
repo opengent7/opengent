@@ -14,7 +14,7 @@ import (
 const advanceImageBuild = `-- name: AdvanceImageBuild :one
 UPDATE custom_image_builds SET status = $1, last_report_at = now(), updated_at = now()
 WHERE tenant_id = $2 AND id = $3 AND status IN ('preparing', 'building', 'scanning', 'publishing')
-RETURNING id, tenant_id, project_id, custom_image_id, revision, runtime_version_id, base_image_ref, platform, trigger, status, error_code, error, image_ref, layers, added_bytes, scan_status, scan_summary, scan_db_version, scan_waiver, verification_status, verification_id, stripped_files, builder_target_id, builder_node_id, log_bytes, log_truncated, started_at, finished_at, created_by, created_at, updated_at, unreferenced_since, deadline_at, cancel_requested_at, last_report_at, build_seconds, image_repository, scan_findings, scanned_at, source_build_id, image_tag, failure_notified_at
+RETURNING id, tenant_id, project_id, custom_image_id, revision, runtime_version_id, base_image_ref, platform, trigger, status, error_code, error, image_ref, layers, added_bytes, scan_status, scan_summary, scan_db_version, scan_waiver, verification_status, verification_id, stripped_files, builder_target_id, builder_node_id, log_bytes, log_truncated, started_at, finished_at, created_by, created_at, updated_at, unreferenced_since, deadline_at, cancel_requested_at, last_report_at, build_seconds, image_repository, scan_findings, scanned_at, source_build_id, image_tag, failure_notified_at, verification_exempt
 `
 
 type AdvanceImageBuildParams struct {
@@ -69,6 +69,7 @@ func (q *Queries) AdvanceImageBuild(ctx context.Context, arg AdvanceImageBuildPa
 		&i.SourceBuildID,
 		&i.ImageTag,
 		&i.FailureNotifiedAt,
+		&i.VerificationExempt,
 	)
 	return i, err
 }
@@ -81,7 +82,7 @@ SET status = 'preparing', builder_target_id = $1, builder_node_id = $2,
     base_image_ref = COALESCE($6, base_image_ref),
     updated_at = now()
 WHERE tenant_id = $7 AND id = $8 AND status = 'queued'
-RETURNING id, tenant_id, project_id, custom_image_id, revision, runtime_version_id, base_image_ref, platform, trigger, status, error_code, error, image_ref, layers, added_bytes, scan_status, scan_summary, scan_db_version, scan_waiver, verification_status, verification_id, stripped_files, builder_target_id, builder_node_id, log_bytes, log_truncated, started_at, finished_at, created_by, created_at, updated_at, unreferenced_since, deadline_at, cancel_requested_at, last_report_at, build_seconds, image_repository, scan_findings, scanned_at, source_build_id, image_tag, failure_notified_at
+RETURNING id, tenant_id, project_id, custom_image_id, revision, runtime_version_id, base_image_ref, platform, trigger, status, error_code, error, image_ref, layers, added_bytes, scan_status, scan_summary, scan_db_version, scan_waiver, verification_status, verification_id, stripped_files, builder_target_id, builder_node_id, log_bytes, log_truncated, started_at, finished_at, created_by, created_at, updated_at, unreferenced_since, deadline_at, cancel_requested_at, last_report_at, build_seconds, image_repository, scan_findings, scanned_at, source_build_id, image_tag, failure_notified_at, verification_exempt
 `
 
 type ClaimImageBuildParams struct {
@@ -151,6 +152,7 @@ func (q *Queries) ClaimImageBuild(ctx context.Context, arg ClaimImageBuildParams
 		&i.SourceBuildID,
 		&i.ImageTag,
 		&i.FailureNotifiedAt,
+		&i.VerificationExempt,
 	)
 	return i, err
 }
@@ -290,6 +292,11 @@ WHERE i.tenant_id = $1
   AND i.state <> 'purged'
   AND (i.custom_image_id = $2::text
        OR i.pending_image ->> 'custom_image_id' = $2::text
+       OR EXISTS (
+           SELECT 1 FROM custom_image_builds b
+           WHERE b.tenant_id = i.tenant_id AND b.custom_image_id = $2::text
+             AND b.image_ref = i.sandbox_image AND b.image_ref <> '' AND b.runtime_version_id = i.sandbox_runtime_version_id
+       )
        OR i.custom_image_build_id IN (
            SELECT b.id FROM custom_image_builds b
            WHERE b.tenant_id = $1 AND b.custom_image_id = $2::text
@@ -406,7 +413,7 @@ INSERT INTO custom_image_builds (
     id, tenant_id, project_id, custom_image_id, revision, runtime_version_id, base_image_ref, platform, trigger, created_by,
     source_build_id, image_ref, image_repository
 ) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13)
-RETURNING id, tenant_id, project_id, custom_image_id, revision, runtime_version_id, base_image_ref, platform, trigger, status, error_code, error, image_ref, layers, added_bytes, scan_status, scan_summary, scan_db_version, scan_waiver, verification_status, verification_id, stripped_files, builder_target_id, builder_node_id, log_bytes, log_truncated, started_at, finished_at, created_by, created_at, updated_at, unreferenced_since, deadline_at, cancel_requested_at, last_report_at, build_seconds, image_repository, scan_findings, scanned_at, source_build_id, image_tag, failure_notified_at
+RETURNING id, tenant_id, project_id, custom_image_id, revision, runtime_version_id, base_image_ref, platform, trigger, status, error_code, error, image_ref, layers, added_bytes, scan_status, scan_summary, scan_db_version, scan_waiver, verification_status, verification_id, stripped_files, builder_target_id, builder_node_id, log_bytes, log_truncated, started_at, finished_at, created_by, created_at, updated_at, unreferenced_since, deadline_at, cancel_requested_at, last_report_at, build_seconds, image_repository, scan_findings, scanned_at, source_build_id, image_tag, failure_notified_at, verification_exempt
 `
 
 type CreateCustomImageBuildParams struct {
@@ -485,6 +492,7 @@ func (q *Queries) CreateCustomImageBuild(ctx context.Context, arg CreateCustomIm
 		&i.SourceBuildID,
 		&i.ImageTag,
 		&i.FailureNotifiedAt,
+		&i.VerificationExempt,
 	)
 	return i, err
 }
@@ -688,7 +696,7 @@ SET status = $1, error_code = $2, error = $3,
     build_seconds = greatest(0, ceil(extract(epoch FROM $7::timestamptz - coalesce(started_at, $7::timestamptz))))::integer,
     last_report_at = $7, updated_at = now()
 WHERE tenant_id = $8 AND id = $9 AND status IN ('queued', 'preparing', 'building', 'scanning', 'publishing')
-RETURNING id, tenant_id, project_id, custom_image_id, revision, runtime_version_id, base_image_ref, platform, trigger, status, error_code, error, image_ref, layers, added_bytes, scan_status, scan_summary, scan_db_version, scan_waiver, verification_status, verification_id, stripped_files, builder_target_id, builder_node_id, log_bytes, log_truncated, started_at, finished_at, created_by, created_at, updated_at, unreferenced_since, deadline_at, cancel_requested_at, last_report_at, build_seconds, image_repository, scan_findings, scanned_at, source_build_id, image_tag, failure_notified_at
+RETURNING id, tenant_id, project_id, custom_image_id, revision, runtime_version_id, base_image_ref, platform, trigger, status, error_code, error, image_ref, layers, added_bytes, scan_status, scan_summary, scan_db_version, scan_waiver, verification_status, verification_id, stripped_files, builder_target_id, builder_node_id, log_bytes, log_truncated, started_at, finished_at, created_by, created_at, updated_at, unreferenced_since, deadline_at, cancel_requested_at, last_report_at, build_seconds, image_repository, scan_findings, scanned_at, source_build_id, image_tag, failure_notified_at, verification_exempt
 `
 
 type FinishImageBuildParams struct {
@@ -760,6 +768,7 @@ func (q *Queries) FinishImageBuild(ctx context.Context, arg FinishImageBuildPara
 		&i.SourceBuildID,
 		&i.ImageTag,
 		&i.FailureNotifiedAt,
+		&i.VerificationExempt,
 	)
 	return i, err
 }
@@ -796,7 +805,7 @@ func (q *Queries) GetCustomImage(ctx context.Context, arg GetCustomImageParams) 
 }
 
 const getCustomImageBuild = `-- name: GetCustomImageBuild :one
-SELECT id, tenant_id, project_id, custom_image_id, revision, runtime_version_id, base_image_ref, platform, trigger, status, error_code, error, image_ref, layers, added_bytes, scan_status, scan_summary, scan_db_version, scan_waiver, verification_status, verification_id, stripped_files, builder_target_id, builder_node_id, log_bytes, log_truncated, started_at, finished_at, created_by, created_at, updated_at, unreferenced_since, deadline_at, cancel_requested_at, last_report_at, build_seconds, image_repository, scan_findings, scanned_at, source_build_id, image_tag, failure_notified_at FROM custom_image_builds WHERE tenant_id = $1 AND id = $2
+SELECT id, tenant_id, project_id, custom_image_id, revision, runtime_version_id, base_image_ref, platform, trigger, status, error_code, error, image_ref, layers, added_bytes, scan_status, scan_summary, scan_db_version, scan_waiver, verification_status, verification_id, stripped_files, builder_target_id, builder_node_id, log_bytes, log_truncated, started_at, finished_at, created_by, created_at, updated_at, unreferenced_since, deadline_at, cancel_requested_at, last_report_at, build_seconds, image_repository, scan_findings, scanned_at, source_build_id, image_tag, failure_notified_at, verification_exempt FROM custom_image_builds WHERE tenant_id = $1 AND id = $2
 `
 
 type GetCustomImageBuildParams struct {
@@ -850,12 +859,13 @@ func (q *Queries) GetCustomImageBuild(ctx context.Context, arg GetCustomImageBui
 		&i.SourceBuildID,
 		&i.ImageTag,
 		&i.FailureNotifiedAt,
+		&i.VerificationExempt,
 	)
 	return i, err
 }
 
 const getCustomImageBuildForUpdate = `-- name: GetCustomImageBuildForUpdate :one
-SELECT id, tenant_id, project_id, custom_image_id, revision, runtime_version_id, base_image_ref, platform, trigger, status, error_code, error, image_ref, layers, added_bytes, scan_status, scan_summary, scan_db_version, scan_waiver, verification_status, verification_id, stripped_files, builder_target_id, builder_node_id, log_bytes, log_truncated, started_at, finished_at, created_by, created_at, updated_at, unreferenced_since, deadline_at, cancel_requested_at, last_report_at, build_seconds, image_repository, scan_findings, scanned_at, source_build_id, image_tag, failure_notified_at FROM custom_image_builds WHERE tenant_id = $1 AND id = $2 FOR UPDATE
+SELECT id, tenant_id, project_id, custom_image_id, revision, runtime_version_id, base_image_ref, platform, trigger, status, error_code, error, image_ref, layers, added_bytes, scan_status, scan_summary, scan_db_version, scan_waiver, verification_status, verification_id, stripped_files, builder_target_id, builder_node_id, log_bytes, log_truncated, started_at, finished_at, created_by, created_at, updated_at, unreferenced_since, deadline_at, cancel_requested_at, last_report_at, build_seconds, image_repository, scan_findings, scanned_at, source_build_id, image_tag, failure_notified_at, verification_exempt FROM custom_image_builds WHERE tenant_id = $1 AND id = $2 FOR UPDATE
 `
 
 type GetCustomImageBuildForUpdateParams struct {
@@ -909,6 +919,7 @@ func (q *Queries) GetCustomImageBuildForUpdate(ctx context.Context, arg GetCusto
 		&i.SourceBuildID,
 		&i.ImageTag,
 		&i.FailureNotifiedAt,
+		&i.VerificationExempt,
 	)
 	return i, err
 }
@@ -1008,8 +1019,92 @@ func (q *Queries) GetCustomImageRevisionForUpdate(ctx context.Context, arg GetCu
 	return i, err
 }
 
+const getEnsureImageBuild = `-- name: GetEnsureImageBuild :one
+SELECT b.id, b.tenant_id, b.project_id, b.custom_image_id, b.revision, b.runtime_version_id, b.base_image_ref, b.platform, b.trigger, b.status, b.error_code, b.error, b.image_ref, b.layers, b.added_bytes, b.scan_status, b.scan_summary, b.scan_db_version, b.scan_waiver, b.verification_status, b.verification_id, b.stripped_files, b.builder_target_id, b.builder_node_id, b.log_bytes, b.log_truncated, b.started_at, b.finished_at, b.created_by, b.created_at, b.updated_at, b.unreferenced_since, b.deadline_at, b.cancel_requested_at, b.last_report_at, b.build_seconds, b.image_repository, b.scan_findings, b.scanned_at, b.source_build_id, b.image_tag, b.failure_notified_at, b.verification_exempt FROM custom_image_builds b
+WHERE b.tenant_id = $1 AND b.id = $2
+  AND b.custom_image_id = $3 AND b.runtime_version_id = $4
+  AND b.image_ref = $5 AND (
+    EXISTS (SELECT 1 FROM usable_custom_image_builds u WHERE u.tenant_id = b.tenant_id AND u.id = b.id
+            AND u.runtime_status IN ('published', 'deprecated'))
+    OR (b.status = 'verifying' AND b.verification_status = 'running' AND EXISTS (
+        SELECT 1 FROM runtime_verifications v
+        JOIN runtime_versions rv ON rv.id = v.runtime_version_id AND rv.metadata_revision = v.metadata_revision
+        WHERE rv.status <> 'blocked' AND v.id = b.verification_id AND v.custom_image_build_id = b.id AND v.tenant_id = b.tenant_id
+          AND v.runtime_version_id = b.runtime_version_id AND v.status = 'running' AND v.instance_id = $6::text
+    ))
+  )
+`
+
+type GetEnsureImageBuildParams struct {
+	TenantID         string
+	ID               string
+	CustomImageID    string
+	RuntimeVersionID string
+	ImageRef         string
+	InstanceID       string
+}
+
+// 验证中的镜像只能由该轮验证绑定的实例启动。
+func (q *Queries) GetEnsureImageBuild(ctx context.Context, arg GetEnsureImageBuildParams) (CustomImageBuild, error) {
+	row := q.db.QueryRow(ctx, getEnsureImageBuild,
+		arg.TenantID,
+		arg.ID,
+		arg.CustomImageID,
+		arg.RuntimeVersionID,
+		arg.ImageRef,
+		arg.InstanceID,
+	)
+	var i CustomImageBuild
+	err := row.Scan(
+		&i.ID,
+		&i.TenantID,
+		&i.ProjectID,
+		&i.CustomImageID,
+		&i.Revision,
+		&i.RuntimeVersionID,
+		&i.BaseImageRef,
+		&i.Platform,
+		&i.Trigger,
+		&i.Status,
+		&i.ErrorCode,
+		&i.Error,
+		&i.ImageRef,
+		&i.Layers,
+		&i.AddedBytes,
+		&i.ScanStatus,
+		&i.ScanSummary,
+		&i.ScanDbVersion,
+		&i.ScanWaiver,
+		&i.VerificationStatus,
+		&i.VerificationID,
+		&i.StrippedFiles,
+		&i.BuilderTargetID,
+		&i.BuilderNodeID,
+		&i.LogBytes,
+		&i.LogTruncated,
+		&i.StartedAt,
+		&i.FinishedAt,
+		&i.CreatedBy,
+		&i.CreatedAt,
+		&i.UpdatedAt,
+		&i.UnreferencedSince,
+		&i.DeadlineAt,
+		&i.CancelRequestedAt,
+		&i.LastReportAt,
+		&i.BuildSeconds,
+		&i.ImageRepository,
+		&i.ScanFindings,
+		&i.ScannedAt,
+		&i.SourceBuildID,
+		&i.ImageTag,
+		&i.FailureNotifiedAt,
+		&i.VerificationExempt,
+	)
+	return i, err
+}
+
 const getImageBuildOfNode = `-- name: GetImageBuildOfNode :one
-SELECT id, tenant_id, project_id, custom_image_id, revision, runtime_version_id, base_image_ref, platform, trigger, status, error_code, error, image_ref, layers, added_bytes, scan_status, scan_summary, scan_db_version, scan_waiver, verification_status, verification_id, stripped_files, builder_target_id, builder_node_id, log_bytes, log_truncated, started_at, finished_at, created_by, created_at, updated_at, unreferenced_since, deadline_at, cancel_requested_at, last_report_at, build_seconds, image_repository, scan_findings, scanned_at, source_build_id, image_tag, failure_notified_at FROM custom_image_builds
+SELECT id, tenant_id, project_id, custom_image_id, revision, runtime_version_id, base_image_ref, platform, trigger, status, error_code, error, image_ref, layers, added_bytes, scan_status, scan_summary, scan_db_version, scan_waiver, verification_status, verification_id, stripped_files, builder_target_id, builder_node_id, log_bytes, log_truncated, started_at, finished_at, created_by, created_at, updated_at, unreferenced_since, deadline_at, cancel_requested_at, last_report_at, build_seconds, image_repository, scan_findings, scanned_at, source_build_id, image_tag, failure_notified_at, verification_exempt FROM custom_image_builds
 WHERE tenant_id = $1 AND id = $2 AND builder_node_id = $3
 FOR UPDATE
 `
@@ -1066,6 +1161,7 @@ func (q *Queries) GetImageBuildOfNode(ctx context.Context, arg GetImageBuildOfNo
 		&i.SourceBuildID,
 		&i.ImageTag,
 		&i.FailureNotifiedAt,
+		&i.VerificationExempt,
 	)
 	return i, err
 }
@@ -1102,7 +1198,7 @@ func (q *Queries) GetLatestCustomImageRevision(ctx context.Context, arg GetLates
 }
 
 const getLatestImageBuildFor = `-- name: GetLatestImageBuildFor :one
-SELECT id, tenant_id, project_id, custom_image_id, revision, runtime_version_id, base_image_ref, platform, trigger, status, error_code, error, image_ref, layers, added_bytes, scan_status, scan_summary, scan_db_version, scan_waiver, verification_status, verification_id, stripped_files, builder_target_id, builder_node_id, log_bytes, log_truncated, started_at, finished_at, created_by, created_at, updated_at, unreferenced_since, deadline_at, cancel_requested_at, last_report_at, build_seconds, image_repository, scan_findings, scanned_at, source_build_id, image_tag, failure_notified_at FROM custom_image_builds
+SELECT id, tenant_id, project_id, custom_image_id, revision, runtime_version_id, base_image_ref, platform, trigger, status, error_code, error, image_ref, layers, added_bytes, scan_status, scan_summary, scan_db_version, scan_waiver, verification_status, verification_id, stripped_files, builder_target_id, builder_node_id, log_bytes, log_truncated, started_at, finished_at, created_by, created_at, updated_at, unreferenced_since, deadline_at, cancel_requested_at, last_report_at, build_seconds, image_repository, scan_findings, scanned_at, source_build_id, image_tag, failure_notified_at, verification_exempt FROM custom_image_builds
 WHERE tenant_id = $1 AND custom_image_id = $2 AND revision = $3
   AND runtime_version_id = $4 AND platform = $5
 ORDER BY created_at DESC, id DESC
@@ -1169,12 +1265,13 @@ func (q *Queries) GetLatestImageBuildFor(ctx context.Context, arg GetLatestImage
 		&i.SourceBuildID,
 		&i.ImageTag,
 		&i.FailureNotifiedAt,
+		&i.VerificationExempt,
 	)
 	return i, err
 }
 
 const getLatestRevisionBuild = `-- name: GetLatestRevisionBuild :one
-SELECT id, tenant_id, project_id, custom_image_id, revision, runtime_version_id, base_image_ref, platform, trigger, status, error_code, error, image_ref, layers, added_bytes, scan_status, scan_summary, scan_db_version, scan_waiver, verification_status, verification_id, stripped_files, builder_target_id, builder_node_id, log_bytes, log_truncated, started_at, finished_at, created_by, created_at, updated_at, unreferenced_since, deadline_at, cancel_requested_at, last_report_at, build_seconds, image_repository, scan_findings, scanned_at, source_build_id, image_tag, failure_notified_at FROM custom_image_builds
+SELECT id, tenant_id, project_id, custom_image_id, revision, runtime_version_id, base_image_ref, platform, trigger, status, error_code, error, image_ref, layers, added_bytes, scan_status, scan_summary, scan_db_version, scan_waiver, verification_status, verification_id, stripped_files, builder_target_id, builder_node_id, log_bytes, log_truncated, started_at, finished_at, created_by, created_at, updated_at, unreferenced_since, deadline_at, cancel_requested_at, last_report_at, build_seconds, image_repository, scan_findings, scanned_at, source_build_id, image_tag, failure_notified_at, verification_exempt FROM custom_image_builds
 WHERE tenant_id = $1 AND custom_image_id = $2 AND revision = $3
 ORDER BY created_at DESC, id DESC
 LIMIT 1
@@ -1232,16 +1329,17 @@ func (q *Queries) GetLatestRevisionBuild(ctx context.Context, arg GetLatestRevis
 		&i.SourceBuildID,
 		&i.ImageTag,
 		&i.FailureNotifiedAt,
+		&i.VerificationExempt,
 	)
 	return i, err
 }
 
 const getPublishableBuild = `-- name: GetPublishableBuild :one
-SELECT b.id, b.tenant_id, b.project_id, b.custom_image_id, b.revision, b.runtime_version_id, b.base_image_ref, b.platform, b.trigger, b.status, b.error_code, b.error, b.image_ref, b.layers, b.added_bytes, b.scan_status, b.scan_summary, b.scan_db_version, b.scan_waiver, b.verification_status, b.verification_id, b.stripped_files, b.builder_target_id, b.builder_node_id, b.log_bytes, b.log_truncated, b.started_at, b.finished_at, b.created_by, b.created_at, b.updated_at, b.unreferenced_since, b.deadline_at, b.cancel_requested_at, b.last_report_at, b.build_seconds, b.image_repository, b.scan_findings, b.scanned_at, b.source_build_id, b.image_tag, b.failure_notified_at FROM custom_image_builds b
-JOIN runtime_versions rv ON rv.id = b.runtime_version_id
-WHERE b.tenant_id = $1 AND b.custom_image_id = $2 AND b.revision = $3 AND b.status = 'succeeded' AND rv.status = 'published'
+SELECT b.id, b.tenant_id, b.project_id, b.custom_image_id, b.revision, b.runtime_version_id, b.base_image_ref, b.platform, b.trigger, b.status, b.error_code, b.error, b.image_ref, b.layers, b.added_bytes, b.scan_status, b.scan_summary, b.scan_db_version, b.scan_waiver, b.verification_status, b.verification_id, b.stripped_files, b.builder_target_id, b.builder_node_id, b.log_bytes, b.log_truncated, b.started_at, b.finished_at, b.created_by, b.created_at, b.updated_at, b.unreferenced_since, b.deadline_at, b.cancel_requested_at, b.last_report_at, b.build_seconds, b.image_repository, b.scan_findings, b.scanned_at, b.source_build_id, b.image_tag, b.failure_notified_at, b.verification_exempt FROM custom_image_builds b
+JOIN usable_custom_image_builds u ON u.tenant_id = b.tenant_id AND u.id = b.id
+WHERE b.tenant_id = $1 AND b.custom_image_id = $2 AND b.revision = $3 AND u.runtime_status = 'published'
 ORDER BY b.finished_at DESC NULLS LAST, b.id DESC
-LIMIT 1
+LIMIT 1 FOR SHARE OF u
 `
 
 type GetPublishableBuildParams struct {
@@ -1296,12 +1394,13 @@ func (q *Queries) GetPublishableBuild(ctx context.Context, arg GetPublishableBui
 		&i.SourceBuildID,
 		&i.ImageTag,
 		&i.FailureNotifiedAt,
+		&i.VerificationExempt,
 	)
 	return i, err
 }
 
 const getPublishedRuntimeVersion = `-- name: GetPublishedRuntimeVersion :one
-SELECT id, version, image_ref, t3_version, runtime_agent_version, min_client_version, agent_constraints, status, is_default, blocked_reason, created_at, updated_at, features, installed_clis, manifest_source, cli_order, settings_defaults_digest, t3_v2_migrations, controlled_access_v2 FROM runtime_versions WHERE (id = $1 OR version = $1) AND status = 'published'
+SELECT id, version, image_ref, t3_version, runtime_agent_version, min_client_version, agent_constraints, status, is_default, blocked_reason, created_at, updated_at, features, installed_clis, manifest_source, cli_order, settings_defaults_digest, t3_v2_migrations, controlled_access_v2, controlled_access_v2_known, installed_clis_known, manifest_version, metadata_revision, metadata_sources FROM runtime_versions WHERE (id = $1 OR version = $1) AND status = 'published'
 `
 
 func (q *Queries) GetPublishedRuntimeVersion(ctx context.Context, id string) (RuntimeVersion, error) {
@@ -1327,6 +1426,101 @@ func (q *Queries) GetPublishedRuntimeVersion(ctx context.Context, id string) (Ru
 		&i.SettingsDefaultsDigest,
 		&i.T3V2Migrations,
 		&i.ControlledAccessV2,
+		&i.ControlledAccessV2Known,
+		&i.InstalledClisKnown,
+		&i.ManifestVersion,
+		&i.MetadataRevision,
+		&i.MetadataSources,
+	)
+	return i, err
+}
+
+const getRevisionVerification = `-- name: GetRevisionVerification :one
+SELECT b.verification_id FROM custom_image_builds b
+JOIN usable_custom_image_builds u ON u.tenant_id = b.tenant_id AND u.id = b.id
+WHERE b.tenant_id = $1 AND b.custom_image_id = $2 AND b.revision = $3
+  AND b.runtime_version_id = $4 AND b.verification_status = 'passed'
+ORDER BY b.finished_at DESC NULLS LAST, b.id DESC
+LIMIT 1 FOR SHARE OF u
+`
+
+type GetRevisionVerificationParams struct {
+	TenantID         string
+	CustomImageID    string
+	Revision         int32
+	RuntimeVersionID string
+}
+
+func (q *Queries) GetRevisionVerification(ctx context.Context, arg GetRevisionVerificationParams) (pgtype.Text, error) {
+	row := q.db.QueryRow(ctx, getRevisionVerification,
+		arg.TenantID,
+		arg.CustomImageID,
+		arg.Revision,
+		arg.RuntimeVersionID,
+	)
+	var verification_id pgtype.Text
+	err := row.Scan(&verification_id)
+	return verification_id, err
+}
+
+const getUsableCustomImageBuild = `-- name: GetUsableCustomImageBuild :one
+SELECT b.id, b.tenant_id, b.project_id, b.custom_image_id, b.revision, b.runtime_version_id, b.base_image_ref, b.platform, b.trigger, b.status, b.error_code, b.error, b.image_ref, b.layers, b.added_bytes, b.scan_status, b.scan_summary, b.scan_db_version, b.scan_waiver, b.verification_status, b.verification_id, b.stripped_files, b.builder_target_id, b.builder_node_id, b.log_bytes, b.log_truncated, b.started_at, b.finished_at, b.created_by, b.created_at, b.updated_at, b.unreferenced_since, b.deadline_at, b.cancel_requested_at, b.last_report_at, b.build_seconds, b.image_repository, b.scan_findings, b.scanned_at, b.source_build_id, b.image_tag, b.failure_notified_at, b.verification_exempt FROM custom_image_builds b
+JOIN usable_custom_image_builds u ON u.tenant_id = b.tenant_id AND u.id = b.id
+WHERE b.tenant_id = $1 AND b.id = $2 AND u.runtime_status IN ('published', 'deprecated')
+`
+
+type GetUsableCustomImageBuildParams struct {
+	TenantID string
+	ID       string
+}
+
+func (q *Queries) GetUsableCustomImageBuild(ctx context.Context, arg GetUsableCustomImageBuildParams) (CustomImageBuild, error) {
+	row := q.db.QueryRow(ctx, getUsableCustomImageBuild, arg.TenantID, arg.ID)
+	var i CustomImageBuild
+	err := row.Scan(
+		&i.ID,
+		&i.TenantID,
+		&i.ProjectID,
+		&i.CustomImageID,
+		&i.Revision,
+		&i.RuntimeVersionID,
+		&i.BaseImageRef,
+		&i.Platform,
+		&i.Trigger,
+		&i.Status,
+		&i.ErrorCode,
+		&i.Error,
+		&i.ImageRef,
+		&i.Layers,
+		&i.AddedBytes,
+		&i.ScanStatus,
+		&i.ScanSummary,
+		&i.ScanDbVersion,
+		&i.ScanWaiver,
+		&i.VerificationStatus,
+		&i.VerificationID,
+		&i.StrippedFiles,
+		&i.BuilderTargetID,
+		&i.BuilderNodeID,
+		&i.LogBytes,
+		&i.LogTruncated,
+		&i.StartedAt,
+		&i.FinishedAt,
+		&i.CreatedBy,
+		&i.CreatedAt,
+		&i.UpdatedAt,
+		&i.UnreferencedSince,
+		&i.DeadlineAt,
+		&i.CancelRequestedAt,
+		&i.LastReportAt,
+		&i.BuildSeconds,
+		&i.ImageRepository,
+		&i.ScanFindings,
+		&i.ScannedAt,
+		&i.SourceBuildID,
+		&i.ImageTag,
+		&i.FailureNotifiedAt,
+		&i.VerificationExempt,
 	)
 	return i, err
 }
@@ -1431,7 +1625,7 @@ func (q *Queries) ListAutoRebuildImages(ctx context.Context) ([]CustomImage, err
 }
 
 const listCustomImageBuildsPage = `-- name: ListCustomImageBuildsPage :many
-SELECT id, tenant_id, project_id, custom_image_id, revision, runtime_version_id, base_image_ref, platform, trigger, status, error_code, error, image_ref, layers, added_bytes, scan_status, scan_summary, scan_db_version, scan_waiver, verification_status, verification_id, stripped_files, builder_target_id, builder_node_id, log_bytes, log_truncated, started_at, finished_at, created_by, created_at, updated_at, unreferenced_since, deadline_at, cancel_requested_at, last_report_at, build_seconds, image_repository, scan_findings, scanned_at, source_build_id, image_tag, failure_notified_at FROM custom_image_builds
+SELECT id, tenant_id, project_id, custom_image_id, revision, runtime_version_id, base_image_ref, platform, trigger, status, error_code, error, image_ref, layers, added_bytes, scan_status, scan_summary, scan_db_version, scan_waiver, verification_status, verification_id, stripped_files, builder_target_id, builder_node_id, log_bytes, log_truncated, started_at, finished_at, created_by, created_at, updated_at, unreferenced_since, deadline_at, cancel_requested_at, last_report_at, build_seconds, image_repository, scan_findings, scanned_at, source_build_id, image_tag, failure_notified_at, verification_exempt FROM custom_image_builds
 WHERE tenant_id = $1 AND custom_image_id = $2
   AND ($3::timestamptz IS NULL
        OR (created_at, id) < ($3::timestamptz, $4::text))
@@ -1505,6 +1699,7 @@ func (q *Queries) ListCustomImageBuildsPage(ctx context.Context, arg ListCustomI
 			&i.SourceBuildID,
 			&i.ImageTag,
 			&i.FailureNotifiedAt,
+			&i.VerificationExempt,
 		); err != nil {
 			return nil, err
 		}
@@ -1788,7 +1983,7 @@ func (q *Queries) ListImageBuilderNodes(ctx context.Context, heartbeatAfter pgty
 }
 
 const listOverdueImageBuilds = `-- name: ListOverdueImageBuilds :many
-SELECT id, tenant_id, project_id, custom_image_id, revision, runtime_version_id, base_image_ref, platform, trigger, status, error_code, error, image_ref, layers, added_bytes, scan_status, scan_summary, scan_db_version, scan_waiver, verification_status, verification_id, stripped_files, builder_target_id, builder_node_id, log_bytes, log_truncated, started_at, finished_at, created_by, created_at, updated_at, unreferenced_since, deadline_at, cancel_requested_at, last_report_at, build_seconds, image_repository, scan_findings, scanned_at, source_build_id, image_tag, failure_notified_at FROM custom_image_builds
+SELECT id, tenant_id, project_id, custom_image_id, revision, runtime_version_id, base_image_ref, platform, trigger, status, error_code, error, image_ref, layers, added_bytes, scan_status, scan_summary, scan_db_version, scan_waiver, verification_status, verification_id, stripped_files, builder_target_id, builder_node_id, log_bytes, log_truncated, started_at, finished_at, created_by, created_at, updated_at, unreferenced_since, deadline_at, cancel_requested_at, last_report_at, build_seconds, image_repository, scan_findings, scanned_at, source_build_id, image_tag, failure_notified_at, verification_exempt FROM custom_image_builds
 WHERE status IN ('preparing', 'building', 'scanning', 'publishing')
   AND (deadline_at < $1
        OR cancel_requested_at < $2
@@ -1856,6 +2051,7 @@ func (q *Queries) ListOverdueImageBuilds(ctx context.Context, arg ListOverdueIma
 			&i.SourceBuildID,
 			&i.ImageTag,
 			&i.FailureNotifiedAt,
+			&i.VerificationExempt,
 		); err != nil {
 			return nil, err
 		}
@@ -1981,7 +2177,7 @@ func (q *Queries) ListPlatformImageBuilds(ctx context.Context, arg ListPlatformI
 }
 
 const listQueuedImageBuilds = `-- name: ListQueuedImageBuilds :many
-SELECT id, tenant_id, project_id, custom_image_id, revision, runtime_version_id, base_image_ref, platform, trigger, status, error_code, error, image_ref, layers, added_bytes, scan_status, scan_summary, scan_db_version, scan_waiver, verification_status, verification_id, stripped_files, builder_target_id, builder_node_id, log_bytes, log_truncated, started_at, finished_at, created_by, created_at, updated_at, unreferenced_since, deadline_at, cancel_requested_at, last_report_at, build_seconds, image_repository, scan_findings, scanned_at, source_build_id, image_tag, failure_notified_at FROM custom_image_builds
+SELECT id, tenant_id, project_id, custom_image_id, revision, runtime_version_id, base_image_ref, platform, trigger, status, error_code, error, image_ref, layers, added_bytes, scan_status, scan_summary, scan_db_version, scan_waiver, verification_status, verification_id, stripped_files, builder_target_id, builder_node_id, log_bytes, log_truncated, started_at, finished_at, created_by, created_at, updated_at, unreferenced_since, deadline_at, cancel_requested_at, last_report_at, build_seconds, image_repository, scan_findings, scanned_at, source_build_id, image_tag, failure_notified_at, verification_exempt FROM custom_image_builds
 WHERE status = 'queued'
   AND platform = ANY($1::text[])
   AND NOT (tenant_id = ANY($2::text[]))
@@ -2059,6 +2255,7 @@ func (q *Queries) ListQueuedImageBuilds(ctx context.Context, arg ListQueuedImage
 			&i.SourceBuildID,
 			&i.ImageTag,
 			&i.FailureNotifiedAt,
+			&i.VerificationExempt,
 		); err != nil {
 			return nil, err
 		}
@@ -2072,11 +2269,11 @@ func (q *Queries) ListQueuedImageBuilds(ctx context.Context, arg ListQueuedImage
 
 const listResolvableImageBuilds = `-- name: ListResolvableImageBuilds :many
 SELECT b.id, b.runtime_version_id, b.platform, b.image_ref, b.finished_at,
-       rv.status AS runtime_status, rv.created_at AS runtime_created_at
+       u.runtime_status, u.runtime_created_at
 FROM custom_image_builds b
-JOIN runtime_versions rv ON rv.id = b.runtime_version_id
+JOIN usable_custom_image_builds u ON u.tenant_id = b.tenant_id AND u.id = b.id
 WHERE b.tenant_id = $1 AND b.custom_image_id = $2 AND b.revision = $3
-  AND b.status = 'succeeded' AND b.image_ref <> '' AND rv.status IN ('published', 'deprecated')
+  AND u.runtime_status IN ('published', 'deprecated')
 ORDER BY b.finished_at DESC NULLS LAST, b.id DESC
 `
 
@@ -2114,6 +2311,56 @@ func (q *Queries) ListResolvableImageBuilds(ctx context.Context, arg ListResolva
 			&i.RuntimeStatus,
 			&i.RuntimeCreatedAt,
 		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
+const listRetainedSandboxBases = `-- name: ListRetainedSandboxBases :many
+SELECT DISTINCT b.base_image_ref, b.platform
+FROM custom_image_builds b
+JOIN custom_images img ON img.tenant_id = b.tenant_id AND img.id = b.custom_image_id
+JOIN usable_custom_image_builds u ON u.tenant_id = b.tenant_id AND u.id = b.id
+WHERE b.tenant_id = $1 AND b.runtime_version_id = $2 AND b.image_ref = $3
+  AND (img.project_id IS NULL OR img.project_id = $4::text)
+  AND (b.project_id IS NULL OR b.project_id = $4::text)
+  AND u.runtime_status IN ('published', 'deprecated')
+LIMIT 2
+`
+
+type ListRetainedSandboxBasesParams struct {
+	TenantID         string
+	RuntimeVersionID string
+	ImageRef         string
+	ProjectID        string
+}
+
+type ListRetainedSandboxBasesRow struct {
+	BaseImageRef string
+	Platform     string
+}
+
+// 沙箱恢复时仍运行原摘要。重复扫描可共享产物，基础镜像与架构必须唯一。
+func (q *Queries) ListRetainedSandboxBases(ctx context.Context, arg ListRetainedSandboxBasesParams) ([]ListRetainedSandboxBasesRow, error) {
+	rows, err := q.db.Query(ctx, listRetainedSandboxBases,
+		arg.TenantID,
+		arg.RuntimeVersionID,
+		arg.ImageRef,
+		arg.ProjectID,
+	)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []ListRetainedSandboxBasesRow{}
+	for rows.Next() {
+		var i ListRetainedSandboxBasesRow
+		if err := rows.Scan(&i.BaseImageRef, &i.Platform); err != nil {
 			return nil, err
 		}
 		items = append(items, i)
@@ -2287,7 +2534,7 @@ func (q *Queries) ListUntaggedImageBuilds(ctx context.Context, arg ListUntaggedI
 }
 
 const listWhenIdleImageInstances = `-- name: ListWhenIdleImageInstances :many
-SELECT i.id, i.tenant_id, i.project_id, i.owner_id, i.name, i.state, i.desired_state, i.target_id, i.node_id, i.instance_class, i.cpu_millis, i.memory_bytes, i.disk_bytes, i.runtime_version_id, i.image, i.sandbox_runtime, i.actual_state, i.actual_detail, i.status_reason, i.status_message, i.delete_after, i.pinned, i.last_active_at, i.state_changed_at, i.created_at, i.updated_at, i.sandbox_level, i.keep_awake_until, i.session_revoke_version, i.actual_state_changed_at, i.node_recovery_attempts, i.node_recovery_not_before, i.tunnel_cert_serial, i.snapshot_key, i.reclaim_notice_ref, i.reclaim_notice_day, i.reclaim_notice_at, i.archive_snapshot_id, i.archive_expires_at, i.pending_runtime_version_id, i.next_scheduled_run_at, i.data_generation, i.custom_image_id, i.custom_image_build_id, i.pending_image, i.platform_entry, i.image_warning, i.session_deadline, i.session_checked_at, i.sandbox_image, i.sandbox_runtime_version_id, i.egress_warning, i.session_warned_at, i.rebuild_warning, i.model_restart_required_at, i.agent_versions, i.model_platform_restarted_at, i.environment_id_status, i.environment_id_run_op_id, i.revision, i.capability_restart_required_at, i.capability_platform_restarted_at, i.delivered_direct_mcp_run_op_id, i.delivered_direct_mcp_env_keys, i.mcp_gateway_unsupported_servers, i.capability_sync_revision, i.runtime_run_op_id, i.last_ensure_op_id, i.data_class, i.resolved_agent_versions, i.desired_managed_policy_digest, i.applied_managed_policy_digest, i.policy_restart_required_at, i.policy_platform_restarted_at, i.last_runtime_rollout_id, i.runtime_version_mutation_seq, i.t3_migration_config_seq, i.t3_migration_observed_run_op_id, i.t3_migration_boot_epoch, i.t3_migration_max_seen_boot_id, i.t3_recorded_migrations, i.t3_migration_unverified_runtime_id FROM agent_instances i
+SELECT i.id, i.tenant_id, i.project_id, i.owner_id, i.name, i.state, i.desired_state, i.target_id, i.node_id, i.instance_class, i.cpu_millis, i.memory_bytes, i.disk_bytes, i.runtime_version_id, i.image, i.sandbox_runtime, i.actual_state, i.actual_detail, i.status_reason, i.status_message, i.delete_after, i.pinned, i.last_active_at, i.state_changed_at, i.created_at, i.updated_at, i.sandbox_level, i.keep_awake_until, i.session_revoke_version, i.actual_state_changed_at, i.node_recovery_attempts, i.node_recovery_not_before, i.tunnel_cert_serial, i.snapshot_key, i.reclaim_notice_ref, i.reclaim_notice_day, i.reclaim_notice_at, i.archive_snapshot_id, i.archive_expires_at, i.pending_runtime_version_id, i.next_scheduled_run_at, i.data_generation, i.custom_image_id, i.custom_image_build_id, i.pending_image, i.platform_entry, i.image_warning, i.session_deadline, i.session_checked_at, i.sandbox_image, i.sandbox_runtime_version_id, i.egress_warning, i.session_warned_at, i.rebuild_warning, i.model_restart_required_at, i.agent_versions, i.model_platform_restarted_at, i.environment_id_status, i.environment_id_run_op_id, i.revision, i.capability_restart_required_at, i.capability_platform_restarted_at, i.delivered_direct_mcp_run_op_id, i.delivered_direct_mcp_env_keys, i.mcp_gateway_unsupported_servers, i.capability_sync_revision, i.runtime_run_op_id, i.last_ensure_op_id, i.data_class, i.resolved_agent_versions, i.desired_managed_policy_digest, i.applied_managed_policy_digest, i.policy_restart_required_at, i.policy_platform_restarted_at, i.last_runtime_rollout_id, i.runtime_version_mutation_seq, i.t3_migration_config_seq, i.t3_migration_observed_run_op_id, i.t3_migration_boot_epoch, i.t3_migration_max_seen_boot_id, i.t3_recorded_migrations, i.t3_migration_unverified_runtime_id, i.policy_generation, i.policy_remote_pending, i.policy_receipt, i.policy_receipt_seq, i.capability_desired_revision, i.capability_desired_digest, i.capability_desired_grants, i.capability_applied_grants, i.capability_revocation_pending, i.data_owner_op_id, i.data_dispatched, i.data_verified FROM agent_instances i
 WHERE (i.tenant_id = $1 OR app_platform_scope()) AND i.state = 'running'
   AND i.pending_image IS NOT NULL AND (i.pending_image ->> 'when_idle')::boolean IS TRUE
   AND i.id > $2 ORDER BY i.id LIMIT $3
@@ -2392,6 +2639,18 @@ func (q *Queries) ListWhenIdleImageInstances(ctx context.Context, arg ListWhenId
 			&i.T3MigrationMaxSeenBootID,
 			&i.T3RecordedMigrations,
 			&i.T3MigrationUnverifiedRuntimeID,
+			&i.PolicyGeneration,
+			&i.PolicyRemotePending,
+			&i.PolicyReceipt,
+			&i.PolicyReceiptSeq,
+			&i.CapabilityDesiredRevision,
+			&i.CapabilityDesiredDigest,
+			&i.CapabilityDesiredGrants,
+			&i.CapabilityAppliedGrants,
+			&i.CapabilityRevocationPending,
+			&i.DataOwnerOpID,
+			&i.DataDispatched,
+			&i.DataVerified,
 		); err != nil {
 			return nil, err
 		}
@@ -2401,6 +2660,49 @@ func (q *Queries) ListWhenIdleImageInstances(ctx context.Context, arg ListWhenId
 		return nil, err
 	}
 	return items, nil
+}
+
+const lockEphemeralEnsureRuntime = `-- name: LockEphemeralEnsureRuntime :one
+SELECT rv.id FROM runtime_versions rv
+JOIN ephemeral_instance_leases l ON l.tenant_id = $1 AND l.instance_id = $2
+WHERE rv.id = $3 AND rv.status <> 'blocked' AND l.state = 'active'
+  AND (l.owner_kind = 'agent_eval' OR (l.owner_kind = 'runtime_verification' AND EXISTS (
+    SELECT 1 FROM runtime_verifications v
+    WHERE v.id = l.owner_ref_id AND v.tenant_id = l.tenant_id AND v.instance_id = l.instance_id
+      AND v.runtime_version_id = rv.id AND v.metadata_revision = rv.metadata_revision
+      AND v.custom_image_build_id IS NULL AND v.status = 'running'
+  )))
+FOR SHARE OF rv
+`
+
+type LockEphemeralEnsureRuntimeParams struct {
+	TenantID         string
+	InstanceID       string
+	RuntimeVersionID string
+}
+
+// 验证用临时实例绑定到原始验证任务，普通评测实例没有验证记录。
+func (q *Queries) LockEphemeralEnsureRuntime(ctx context.Context, arg LockEphemeralEnsureRuntimeParams) (string, error) {
+	row := q.db.QueryRow(ctx, lockEphemeralEnsureRuntime, arg.TenantID, arg.InstanceID, arg.RuntimeVersionID)
+	var id string
+	err := row.Scan(&id)
+	return id, err
+}
+
+const lockVerificationRuntime = `-- name: LockVerificationRuntime :one
+SELECT metadata_revision, status FROM runtime_versions WHERE id = $1 FOR SHARE
+`
+
+type LockVerificationRuntimeRow struct {
+	MetadataRevision int64
+	Status           string
+}
+
+func (q *Queries) LockVerificationRuntime(ctx context.Context, id string) (LockVerificationRuntimeRow, error) {
+	row := q.db.QueryRow(ctx, lockVerificationRuntime, id)
+	var i LockVerificationRuntimeRow
+	err := row.Scan(&i.MetadataRevision, &i.Status)
+	return i, err
 }
 
 const markImageBuildFailureNotified = `-- name: MarkImageBuildFailureNotified :execrows
@@ -2430,6 +2732,14 @@ SET pending_image = jsonb_build_object('custom_image_id', i.custom_image_id)
     updated_at = now()
 WHERE i.tenant_id = $2 AND i.custom_image_id = $3 AND i.pending_image IS NULL
   AND i.state <> 'purged'
+  AND (i.last_runtime_rollout_id = '' OR (i.pending_runtime_version_id IS NULL AND NOT EXISTS (
+      SELECT 1 FROM runtime_rollout_instances ri
+      JOIN runtime_rollouts r ON r.id = ri.rollout_id
+      WHERE ri.tenant_id = i.tenant_id AND ri.instance_id = i.id AND ri.rollout_id = i.last_runtime_rollout_id
+        AND ri.applied_mutation_seq = i.runtime_version_mutation_seq
+        AND ((ri.status = 'waiting_image' AND r.status IN ('active', 'paused') AND r.rollback_status = '')
+             OR (r.rollback_status = 'rolling_back' AND ri.rollback_state IN ('pending', 'waiting_active_op', 'rolling_back')))
+  )))
   AND NOT EXISTS (SELECT 1 FROM runtime_verifications v WHERE v.tenant_id = i.tenant_id AND v.instance_id = i.id)
 `
 
@@ -2506,7 +2816,7 @@ INSERT INTO custom_image_builds (
 )
 ON CONFLICT (custom_image_id, revision, runtime_version_id, platform)
     WHERE status IN ('queued', 'preparing', 'building', 'scanning', 'publishing', 'verifying') DO NOTHING
-RETURNING id, tenant_id, project_id, custom_image_id, revision, runtime_version_id, base_image_ref, platform, trigger, status, error_code, error, image_ref, layers, added_bytes, scan_status, scan_summary, scan_db_version, scan_waiver, verification_status, verification_id, stripped_files, builder_target_id, builder_node_id, log_bytes, log_truncated, started_at, finished_at, created_by, created_at, updated_at, unreferenced_since, deadline_at, cancel_requested_at, last_report_at, build_seconds, image_repository, scan_findings, scanned_at, source_build_id, image_tag, failure_notified_at
+RETURNING id, tenant_id, project_id, custom_image_id, revision, runtime_version_id, base_image_ref, platform, trigger, status, error_code, error, image_ref, layers, added_bytes, scan_status, scan_summary, scan_db_version, scan_waiver, verification_status, verification_id, stripped_files, builder_target_id, builder_node_id, log_bytes, log_truncated, started_at, finished_at, created_by, created_at, updated_at, unreferenced_since, deadline_at, cancel_requested_at, last_report_at, build_seconds, image_repository, scan_findings, scanned_at, source_build_id, image_tag, failure_notified_at, verification_exempt
 `
 
 type QueueImageBuildParams struct {
@@ -2580,6 +2890,7 @@ func (q *Queries) QueueImageBuild(ctx context.Context, arg QueueImageBuildParams
 		&i.SourceBuildID,
 		&i.ImageTag,
 		&i.FailureNotifiedAt,
+		&i.VerificationExempt,
 	)
 	return i, err
 }
@@ -2611,7 +2922,7 @@ func (q *Queries) RecordImageBuildLogBytes(ctx context.Context, arg RecordImageB
 const requestImageBuildCancel = `-- name: RequestImageBuildCancel :one
 UPDATE custom_image_builds SET cancel_requested_at = coalesce(cancel_requested_at, $1), updated_at = now()
 WHERE tenant_id = $2 AND id = $3 AND status IN ('preparing', 'building', 'scanning', 'publishing')
-RETURNING id, tenant_id, project_id, custom_image_id, revision, runtime_version_id, base_image_ref, platform, trigger, status, error_code, error, image_ref, layers, added_bytes, scan_status, scan_summary, scan_db_version, scan_waiver, verification_status, verification_id, stripped_files, builder_target_id, builder_node_id, log_bytes, log_truncated, started_at, finished_at, created_by, created_at, updated_at, unreferenced_since, deadline_at, cancel_requested_at, last_report_at, build_seconds, image_repository, scan_findings, scanned_at, source_build_id, image_tag, failure_notified_at
+RETURNING id, tenant_id, project_id, custom_image_id, revision, runtime_version_id, base_image_ref, platform, trigger, status, error_code, error, image_ref, layers, added_bytes, scan_status, scan_summary, scan_db_version, scan_waiver, verification_status, verification_id, stripped_files, builder_target_id, builder_node_id, log_bytes, log_truncated, started_at, finished_at, created_by, created_at, updated_at, unreferenced_since, deadline_at, cancel_requested_at, last_report_at, build_seconds, image_repository, scan_findings, scanned_at, source_build_id, image_tag, failure_notified_at, verification_exempt
 `
 
 type RequestImageBuildCancelParams struct {
@@ -2666,6 +2977,7 @@ func (q *Queries) RequestImageBuildCancel(ctx context.Context, arg RequestImageB
 		&i.SourceBuildID,
 		&i.ImageTag,
 		&i.FailureNotifiedAt,
+		&i.VerificationExempt,
 	)
 	return i, err
 }
@@ -2740,32 +3052,13 @@ func (q *Queries) ReviewCustomImageRevision(ctx context.Context, arg ReviewCusto
 	return i, err
 }
 
-const revisionVerified = `-- name: RevisionVerified :one
-SELECT EXISTS (
-    SELECT 1 FROM custom_image_builds
-    WHERE tenant_id = $1 AND custom_image_id = $2 AND revision = $3 AND verification_status = 'passed'
-)::boolean
-`
-
-type RevisionVerifiedParams struct {
-	TenantID      string
-	CustomImageID string
-	Revision      int32
-}
-
-func (q *Queries) RevisionVerified(ctx context.Context, arg RevisionVerifiedParams) (bool, error) {
-	row := q.db.QueryRow(ctx, revisionVerified, arg.TenantID, arg.CustomImageID, arg.Revision)
-	var column_1 bool
-	err := row.Scan(&column_1)
-	return column_1, err
-}
-
 const setImageBuildOutcome = `-- name: SetImageBuildOutcome :one
 UPDATE custom_image_builds
 SET status = $1, error_code = $2, error = $3,
-    verification_status = $4, verification_id = $5, updated_at = now()
-WHERE tenant_id = $6 AND id = $7 AND status IN ('built', 'verifying', 'rejected')
-RETURNING id, tenant_id, project_id, custom_image_id, revision, runtime_version_id, base_image_ref, platform, trigger, status, error_code, error, image_ref, layers, added_bytes, scan_status, scan_summary, scan_db_version, scan_waiver, verification_status, verification_id, stripped_files, builder_target_id, builder_node_id, log_bytes, log_truncated, started_at, finished_at, created_by, created_at, updated_at, unreferenced_since, deadline_at, cancel_requested_at, last_report_at, build_seconds, image_repository, scan_findings, scanned_at, source_build_id, image_tag, failure_notified_at
+    verification_status = $4, verification_id = $5,
+    verification_exempt = $6, updated_at = now()
+WHERE tenant_id = $7 AND id = $8 AND status IN ('built', 'verifying', 'rejected')
+RETURNING id, tenant_id, project_id, custom_image_id, revision, runtime_version_id, base_image_ref, platform, trigger, status, error_code, error, image_ref, layers, added_bytes, scan_status, scan_summary, scan_db_version, scan_waiver, verification_status, verification_id, stripped_files, builder_target_id, builder_node_id, log_bytes, log_truncated, started_at, finished_at, created_by, created_at, updated_at, unreferenced_since, deadline_at, cancel_requested_at, last_report_at, build_seconds, image_repository, scan_findings, scanned_at, source_build_id, image_tag, failure_notified_at, verification_exempt
 `
 
 type SetImageBuildOutcomeParams struct {
@@ -2774,6 +3067,7 @@ type SetImageBuildOutcomeParams struct {
 	Error              string
 	VerificationStatus string
 	VerificationID     pgtype.Text
+	VerificationExempt bool
 	TenantID           string
 	ID                 string
 }
@@ -2785,6 +3079,7 @@ func (q *Queries) SetImageBuildOutcome(ctx context.Context, arg SetImageBuildOut
 		arg.Error,
 		arg.VerificationStatus,
 		arg.VerificationID,
+		arg.VerificationExempt,
 		arg.TenantID,
 		arg.ID,
 	)
@@ -2832,6 +3127,7 @@ func (q *Queries) SetImageBuildOutcome(ctx context.Context, arg SetImageBuildOut
 		&i.SourceBuildID,
 		&i.ImageTag,
 		&i.FailureNotifiedAt,
+		&i.VerificationExempt,
 	)
 	return i, err
 }
@@ -2842,7 +3138,7 @@ SET scan_status = $1, scan_summary = $2, scan_findings = $3,
     scan_db_version = $4, scanned_at = $5, stripped_files = $6,
     updated_at = now()
 WHERE tenant_id = $7 AND id = $8 AND status = 'built'
-RETURNING id, tenant_id, project_id, custom_image_id, revision, runtime_version_id, base_image_ref, platform, trigger, status, error_code, error, image_ref, layers, added_bytes, scan_status, scan_summary, scan_db_version, scan_waiver, verification_status, verification_id, stripped_files, builder_target_id, builder_node_id, log_bytes, log_truncated, started_at, finished_at, created_by, created_at, updated_at, unreferenced_since, deadline_at, cancel_requested_at, last_report_at, build_seconds, image_repository, scan_findings, scanned_at, source_build_id, image_tag, failure_notified_at
+RETURNING id, tenant_id, project_id, custom_image_id, revision, runtime_version_id, base_image_ref, platform, trigger, status, error_code, error, image_ref, layers, added_bytes, scan_status, scan_summary, scan_db_version, scan_waiver, verification_status, verification_id, stripped_files, builder_target_id, builder_node_id, log_bytes, log_truncated, started_at, finished_at, created_by, created_at, updated_at, unreferenced_since, deadline_at, cancel_requested_at, last_report_at, build_seconds, image_repository, scan_findings, scanned_at, source_build_id, image_tag, failure_notified_at, verification_exempt
 `
 
 type SetImageBuildScanParams struct {
@@ -2911,6 +3207,7 @@ func (q *Queries) SetImageBuildScan(ctx context.Context, arg SetImageBuildScanPa
 		&i.SourceBuildID,
 		&i.ImageTag,
 		&i.FailureNotifiedAt,
+		&i.VerificationExempt,
 	)
 	return i, err
 }
@@ -3104,7 +3401,7 @@ UPDATE custom_image_builds
 SET scan_status = 'waived', scan_waiver = $1, status = 'built', error_code = '', error = '', updated_at = now()
 WHERE tenant_id = $2 AND id = $3 AND status = 'rejected' AND scan_status = 'blocked'
   AND error_code = 'IMAGE_SCAN_BLOCKED'
-RETURNING id, tenant_id, project_id, custom_image_id, revision, runtime_version_id, base_image_ref, platform, trigger, status, error_code, error, image_ref, layers, added_bytes, scan_status, scan_summary, scan_db_version, scan_waiver, verification_status, verification_id, stripped_files, builder_target_id, builder_node_id, log_bytes, log_truncated, started_at, finished_at, created_by, created_at, updated_at, unreferenced_since, deadline_at, cancel_requested_at, last_report_at, build_seconds, image_repository, scan_findings, scanned_at, source_build_id, image_tag, failure_notified_at
+RETURNING id, tenant_id, project_id, custom_image_id, revision, runtime_version_id, base_image_ref, platform, trigger, status, error_code, error, image_ref, layers, added_bytes, scan_status, scan_summary, scan_db_version, scan_waiver, verification_status, verification_id, stripped_files, builder_target_id, builder_node_id, log_bytes, log_truncated, started_at, finished_at, created_by, created_at, updated_at, unreferenced_since, deadline_at, cancel_requested_at, last_report_at, build_seconds, image_repository, scan_findings, scanned_at, source_build_id, image_tag, failure_notified_at, verification_exempt
 `
 
 type WaiveImageBuildScanParams struct {
@@ -3159,6 +3456,7 @@ func (q *Queries) WaiveImageBuildScan(ctx context.Context, arg WaiveImageBuildSc
 		&i.SourceBuildID,
 		&i.ImageTag,
 		&i.FailureNotifiedAt,
+		&i.VerificationExempt,
 	)
 	return i, err
 }

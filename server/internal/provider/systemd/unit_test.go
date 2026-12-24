@@ -43,7 +43,7 @@ func TestRenderEnv(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if strings.Contains(env, "OPENGENT_TUNNEL_TOKEN") {
+	if strings.Contains(env, "OPENGENT_TUNNEL_TOKEN=") || !strings.Contains(env, `OPENGENT_TUNNEL_TOKEN_DELIVERY="file"`) {
 		t.Fatalf("persistent env must strip OPENGENT_TUNNEL_TOKEN:\n%s", env)
 	}
 	for _, want := range []string{

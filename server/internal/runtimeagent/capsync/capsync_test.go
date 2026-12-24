@@ -150,3 +150,30 @@ func TestBuildMarketplaceRejectsNullPluginManifest(t *testing.T) {
 		t.Fatalf("null manifest must be rejected: installed=%v failures=%v", installed, e.Report.Failures)
 	}
 }
+
+func TestBuildMarketplaceKeepsPreviousReleaseWhenUpgradeIsInvalid(t *testing.T) {
+	e := Env{Home: t.TempDir(), Report: &Report{}}
+	mk := Marketplace{
+		Dir: ".opengent/marketplace", ManifestPath: "marketplace.json", PluginManifest: "plugin.json",
+		Entry: func(name, path, version string) map[string]any {
+			return map[string]any{"name": name, "source": path, "version": version}
+		},
+	}
+	valid := Plugin{Name: "stable", Tag: "1", Zip: zipOf(t, map[string]string{"plugin.json": "{\"name\":\"stable\"}"})}
+	if _, err := BuildMarketplace(e, mk, []Plugin{valid}); err != nil {
+		t.Fatal(err)
+	}
+	old, err := os.ReadFile(e.Path(".opengent/marketplace/plugins/stable/plugin.json"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	reportFailures := len(e.Report.Failures)
+	invalid := Plugin{Name: "stable", Tag: "2", Zip: zipOf(t, map[string]string{"plugin.json": "null"})}
+	if _, err := BuildMarketplace(e, mk, []Plugin{invalid}); err != nil {
+		t.Fatal(err)
+	}
+	got, err := os.ReadFile(e.Path(".opengent/marketplace/plugins/stable/plugin.json"))
+	if err != nil || string(got) != string(old) || len(e.Report.Failures) <= reportFailures {
+		t.Fatalf("previous marketplace was not preserved: old=%q got=%q err=%v failures=%v", old, got, err, e.Report.Failures)
+	}
+}

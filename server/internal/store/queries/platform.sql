@@ -215,3 +215,11 @@ LEFT JOIN (
 WHERE NOT t.system
 ORDER BY running_instances DESC, instances_total DESC, t.created_at DESC, t.id DESC
 LIMIT sqlc.arg('limit_count');
+
+-- name: GetPlatformT3PolicyForShare :one
+-- scope: platform 租户编辑策略时先固定平台上限，再锁租户。
+SELECT t3_policy FROM platform_settings WHERE id = 'default' FOR SHARE;
+
+-- name: ListPolicyTenantIDs :many
+-- scope: platform 暂停后恢复的租户也需要重新确认受管策略。
+SELECT id FROM tenants WHERE NOT system AND status IN ('active', 'suspended') ORDER BY id;

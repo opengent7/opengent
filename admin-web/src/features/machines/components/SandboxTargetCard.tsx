@@ -1,17 +1,28 @@
+import {
+  isStaleSandboxRevision,
+  type SandboxRevision,
+} from "~/features/machines/sandboxCapabilities";
 import type { components } from "@opengent/sdk";
-import { useQuery } from "@tanstack/react-query";
+import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { PencilIcon } from "~/components/icons";
 import { maskSecretLast4 } from "~/lib/format";
 import { Fragment, useState } from "react";
 import { useTranslation } from "react-i18next";
 
+import { ErrorAlert } from "~/components/ErrorAlert";
 import { api } from "~/api/client";
 import { Badge } from "~/components/ui/badge";
 import { Button } from "~/components/ui/button";
 import { Card, CardAction, CardContent, CardHeader, CardTitle } from "~/components/ui/card";
 import { StatusBadge } from "~/components/StatusBadge";
 import { Spinner } from "~/components/ui/spinner";
-import { machineKeys, sandboxDriversQuery, tenantHeaders } from "~/features/machines/api";
+import {
+  hasDriverSchema,
+  isBuiltinDriver,
+  machineKeys,
+  sandboxDriversQuery,
+  tenantHeaders,
+} from "~/features/machines/api";
 import { EgressModeEditor } from "~/features/machines/components/EgressModeEditor";
 import { PlatformEntryMigrationEditor } from "~/features/machines/components/PlatformEntryMigrationEditor";
 import { SandboxConfigEditor } from "~/features/machines/components/SandboxConfigEditor";
@@ -29,6 +40,7 @@ import {
   SandboxCredentialForm,
 } from "~/features/machines/components/SandboxCredentialForm";
 import {
+  sandboxRevision,
   enabledSandboxCapabilities,
   formatLimits,
   hasLimits,
@@ -44,6 +56,7 @@ type SandboxTargetCardProps = { tenant: string; target: Target };
 export function SandboxTargetCard({ tenant, target }: SandboxTargetCardProps) {
   const { t, i18n } = useTranslation(["machines", "common"]);
   const { formatDateTime } = useTimeZoneFormats();
+  const queryClient = useQueryClient();
   const [editing, setEditing] = useState(false);
   const [replacing, setReplacing] = useState(false);
   const driversQuery = useQuery({
@@ -62,6 +75,17 @@ export function SandboxTargetCard({ tenant, target }: SandboxTargetCardProps) {
     success: t("machines:sandbox.verified"),
   });
   if (!sb) return null;
+  const revision = sandboxRevision(sb);
+  const legacy =
+    isBuiltinDriver(sb.driver) &&
+    !sb.configuration_schema &&
+    sb.configuration_revision === undefined;
+  const readOnly =
+    !legacy &&
+    (!hasDriverSchema(sb.configuration_schema) ||
+      !Number.isSafeInteger(sb.configuration_revision) ||
+      (sb.configuration_revision ?? -1) < 0 ||
+      (!isBuiltinDriver(sb.driver) && !target.extension_sandbox));
   const missing = sb.key_last4 === "";
   const driverName = sandboxDriverDisplayName(sb.driver, driversQuery.data?.items, (key) =>
     i18n.exists(`machines:sandbox.drivers.${key}`)
@@ -83,7 +107,7 @@ export function SandboxTargetCard({ tenant, target }: SandboxTargetCardProps) {
     <Card>
       <CardHeader>
         <CardTitle>{t("machines:sandbox.title")}</CardTitle>
-        {editing ? null : (
+        {editing || readOnly ? null : (
           <CardAction>
             <Button variant="outline" size="sm" onClick={() => setEditing(true)}>
               <PencilIcon data-icon="inline-start" />
@@ -93,10 +117,10 @@ export function SandboxTargetCard({ tenant, target }: SandboxTargetCardProps) {
         )}
       </CardHeader>
       <CardContent className="flex flex-col gap-4">
-        {editing ? (
+        {editing && !readOnly ? (
           <SandboxConfigEditor tenant={tenant} target={target} onDone={() => setEditing(false)} />
         ) : (
-          <dl className="grid grid-cols-[8rem_1fr] gap-x-4 gap-y-2 text-xs">
+          <dl className="grid grid-cols-[minmax(0,8rem)_minmax(0,1fr)] gap-x-4 gap-y-2 text-xs">
             <dt className="text-muted-foreground">{t("machines:sandbox.driver")}</dt>
             <dd>{driverName}</dd>
             <dt className="text-muted-foreground">{t("machines:sandbox.hosting")}</dt>
@@ -111,7 +135,8 @@ export function SandboxTargetCard({ tenant, target }: SandboxTargetCardProps) {
             ) : null}
             <dt className="text-muted-foreground">{t("machines:sandbox.platformEntry")}</dt>
             <dd>{t(`machines:sandbox.platformEntries.${sb.platform_entry}`)}</dd>
-            {sb.egress_policy === "cluster" || sb.driver === "opensandbox" ? (
+            {sb.egress_policy === "cluster" ||
+            (sb.configuration_schema?.allows_cluster_egress ?? sb.driver === "opensandbox") ? (
               <>
                 <dt className="text-muted-foreground">{t("machines:sandbox.egressPolicy")}</dt>
                 <dd>{t(`machines:sandbox.egressPolicies.${sb.egress_policy}`)}</dd>
@@ -130,6 +155,14 @@ export function SandboxTargetCard({ tenant, target }: SandboxTargetCardProps) {
                 </Fragment>
               ) : null,
             )}
+            {sb.configuration_schema?.option_specs
+              ?.filter((spec) => spec.storage === "extra_options")
+              .map((spec) => (
+                <Fragment key={spec.key}>
+                  <dt className="text-muted-foreground break-words">{spec.label || spec.key}</dt>
+                  <dd className="font-mono break-all">{sb.extra_options?.[spec.key] || "—"}</dd>
+                </Fragment>
+              ))}
             <dt className="text-muted-foreground">{t("machines:sandbox.hibernate")}</dt>
             <dd className="flex flex-col gap-1">
               <span>{t(`machines:sandbox.hibernates.${sb.capabilities.hibernate}`)}</span>
@@ -141,7 +174,8 @@ export function SandboxTargetCard({ tenant, target }: SandboxTargetCardProps) {
             </dd>
             <dt className="text-muted-foreground">{t("machines:sandbox.persistence")}</dt>
             <dd>{t(`machines:sandbox.persistences.${sb.capabilities.persistence}`)}</dd>
-            {sb.capabilities.max_run_seconds > 0 || supportsSessionCap(sb.driver) ? (
+            {sb.capabilities.max_run_seconds > 0 ||
+            (sb.configuration_schema?.supports_session_cap ?? supportsSessionCap(sb.driver)) ? (
               <>
                 <dt className="text-muted-foreground">{t("machines:sandbox.maxRun")}</dt>
                 <dd className="tabular-nums">
@@ -209,72 +243,106 @@ export function SandboxTargetCard({ tenant, target }: SandboxTargetCardProps) {
             ) : null}
           </dl>
         )}
-        {sb.driver_offered ? null : <DriverNotOfferedAlert driver={driverName} />}
-        <SandboxTargetSettingsEditor
-          key={`settings:${JSON.stringify(sb.settings)}`}
-          tenant={tenant}
-          targetId={target.id}
-          driver={sb.driver}
-          settings={sb.settings}
-          driverCustomImage={sb.capabilities.custom_image || sb.settings.custom_images === false}
-        />
-        <PlatformEntryEditor
-          key={sb.platform_entry}
-          tenant={tenant}
-          targetId={target.id}
-          current={sb.platform_entry}
-          relayAvailable={sb.relay_available}
-          relaySelectable={sb.relay_selectable}
-          editable={sb.platform_entry_editable}
-          onOtherEntry={sb.instances_on_other_entry}
-        />
-        {sb.relay_available && (sb.platform_entry_editable || sb.instances_on_other_entry > 0) ? (
-          <PlatformEntryMigrationEditor
-            key={`migration:${sb.platform_entry_migration}`}
-            tenant={tenant}
-            targetId={target.id}
-            current={sb.platform_entry_migration}
-          />
-        ) : null}
-        {sb.egress_modes.includes("platform") ||
-        sb.egress_mode === "platform" ||
-        sb.egress_pending > 0 ? (
-          <EgressModeEditor
-            key={sb.egress_mode}
-            tenant={tenant}
-            targetId={target.id}
-            current={sb.egress_mode}
-            modes={sb.egress_modes}
-            pending={sb.egress_pending}
-          />
+        {readOnly ? (
+          <p role="alert">{t("machines:sandbox.unsupported")}</p>
+        ) : sb.driver_offered ? null : (
+          <DriverNotOfferedAlert driver={driverName} />
+        )}
+        {sb.configuration_revision !== undefined ? (
+          <div className="flex flex-wrap items-center gap-2 text-xs">
+            {t("machines:sandbox.revision", { revision: sb.configuration_revision })}
+            <Button
+              size="sm"
+              variant="outline"
+              onClick={() =>
+                void queryClient.invalidateQueries({
+                  queryKey: machineKeys.target(tenant, target.id),
+                })
+              }
+            >
+              {t("machines:sandbox.reload")}
+            </Button>
+          </div>
         ) : null}
         {sb.templates?.length ? <SandboxTemplates templates={sb.templates} /> : null}
-        {missing || replacing ? (
-          <SandboxCredentialForm
-            tenant={tenant}
-            targetId={target.id}
-            onSaved={() => setReplacing(false)}
-            onCancel={missing ? undefined : () => setReplacing(false)}
-          />
-        ) : (
+        {readOnly && sb.check ? <SandboxCheckResult check={sb.check} /> : null}
+        {!readOnly ? (
           <>
-            {sb.check ? <SandboxCheckResult check={sb.check} /> : null}
-            <div className="flex gap-2">
-              <Button
-                variant="outline"
-                size="sm"
-                disabled={verify.isPending}
-                onClick={() => verify.mutate()}
-              >
-                {verify.isPending ? <Spinner data-icon="inline-start" /> : null}
-                {t("machines:sandbox.verify")}
-              </Button>
-              <Button variant="ghost" size="sm" onClick={() => setReplacing(true)}>
-                {t("machines:sandbox.replace")}
-              </Button>
-            </div>
+            <SandboxTargetSettingsEditor
+              key={`settings:${JSON.stringify(sb.settings)}`}
+              tenant={tenant}
+              revision={revision}
+              targetId={target.id}
+              schema={sb.configuration_schema}
+              driver={sb.driver}
+              settings={sb.settings}
+              driverCustomImage={
+                sb.capabilities.custom_image || sb.settings.custom_images === false
+              }
+            />
+            <PlatformEntryEditor
+              key={sb.platform_entry}
+              tenant={tenant}
+              revision={revision}
+              targetId={target.id}
+              current={sb.platform_entry}
+              relayAvailable={sb.relay_available}
+              relaySelectable={sb.relay_selectable}
+              editable={sb.platform_entry_editable}
+              onOtherEntry={sb.instances_on_other_entry}
+            />
+            {sb.relay_available &&
+            (sb.platform_entry_editable || sb.instances_on_other_entry > 0) ? (
+              <PlatformEntryMigrationEditor
+                key={`migration:${sb.platform_entry_migration}`}
+                tenant={tenant}
+                revision={revision}
+                targetId={target.id}
+                current={sb.platform_entry_migration}
+              />
+            ) : null}
+            {sb.egress_modes.includes("platform") ||
+            sb.egress_mode === "platform" ||
+            sb.egress_pending > 0 ? (
+              <EgressModeEditor
+                key={sb.egress_mode}
+                tenant={tenant}
+                revision={revision}
+                targetId={target.id}
+                current={sb.egress_mode}
+                modes={sb.egress_modes}
+                pending={sb.egress_pending}
+              />
+            ) : null}
+            {missing || replacing ? (
+              <SandboxCredentialForm
+                tenant={tenant}
+                revision={revision}
+                targetId={target.id}
+                onSaved={() => setReplacing(false)}
+                onCancel={missing ? undefined : () => setReplacing(false)}
+              />
+            ) : (
+              <>
+                {sb.check ? <SandboxCheckResult check={sb.check} /> : null}
+                <div className="flex gap-2">
+                  <Button
+                    variant="outline"
+                    size="sm"
+                    disabled={verify.isPending}
+                    onClick={() => verify.mutate()}
+                  >
+                    {verify.isPending ? <Spinner data-icon="inline-start" /> : null}
+                    {t("machines:sandbox.verify")}
+                  </Button>
+                  <Button variant="ghost" size="sm" onClick={() => setReplacing(true)}>
+                    {t("machines:sandbox.replace")}
+                  </Button>
+                </div>
+              </>
+            )}
           </>
-        )}
+        ) : null}
       </CardContent>
     </Card>
   );
@@ -282,6 +350,7 @@ export function SandboxTargetCard({ tenant, target }: SandboxTargetCardProps) {
 
 type PlatformEntryEditorProps = {
   tenant: string;
+  revision?: SandboxRevision;
   targetId: string;
   current: PlatformEntry;
   relayAvailable: boolean;
@@ -293,6 +362,7 @@ type PlatformEntryEditorProps = {
 export function PlatformEntryEditor({
   tenant,
   targetId,
+  revision,
   current,
   relayAvailable,
   relaySelectable,
@@ -306,13 +376,20 @@ export function PlatformEntryEditor({
       api.targets.update({
         path: { target: targetId },
         headers: tenantHeaders(tenant),
-        body: { platform_entry: entry },
+        body: { ...revision, platform_entry: entry },
       }),
     invalidate: [machineKeys.targets(tenant)],
     success: t("machines:sandbox.platformEntrySaved"),
+    toastError: false,
   });
   return (
     <div className="flex flex-col gap-2">
+      {save.error ? (
+        <ErrorAlert
+          error={save.error}
+          message={isStaleSandboxRevision(save.error) ? t("machines:sandbox.stale") : undefined}
+        />
+      ) : null}
       <PlatformEntryField
         value={entry}
         relayAvailable={relayAvailable}
@@ -332,7 +409,11 @@ export function PlatformEntryEditor({
             {t("machines:sandbox.platformEntryEffect")}
           </p>
           <div>
-            <Button size="sm" disabled={save.isPending} onClick={() => save.mutate()}>
+            <Button
+              size="sm"
+              disabled={save.isPending || isStaleSandboxRevision(save.error)}
+              onClick={() => save.mutate()}
+            >
               {save.isPending ? <Spinner data-icon="inline-start" /> : null}
               {t("common:actions.save")}
             </Button>

@@ -30,10 +30,67 @@ func TestSortCLIOverridesBySemverDesc(t *testing.T) {
 	assert.Equal(t, "0.174.0", rows[2].Version)
 	assert.Equal(t, "0.162.1", rows[3].Version)
 
-	active := activeOverrideVersionByKey(rows)
+	active := selectedTestOverrides(rows)
 	assert.Equal(t, "2.1.337", active["claude-code"])
 	_, hasCodex := active["codex"]
 	assert.False(t, hasCodex)
+}
+
+func TestCLIOverrideReceiptVersions(t *testing.T) {
+	const driver = domain.ProviderDriverCodex
+	catalog := agentDeliveryCatalog{agents: []sqlc.AgentDefinition{{ID: "codex", Key: "codex", Kind: domain.AgentKindBuiltin}}}
+	for _, tc := range []struct {
+		name, published, reported, constraint string
+		failed, selected, available           bool
+	}{
+		{"prefixed", "v1.2.3", "v1.2.3", "", false, true, true},
+		{"legacy", "release_1", "release_1", "", false, true, true},
+		{"different", "release_1", "release_2", "", false, true, false},
+		{"constrained", "v1.2.3", "v1.2.3", ">=1", false, false, false},
+		{"alias", "8.1+aaa", "8.1.0+aaa", ">=8", false, true, true},
+		{"build", "8.1+aaa", "8.1.0+bbb", "", false, true, false},
+		{"failed", "release_1", "release_1", "", true, true, false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			rt := agentDeliveryRuntime{platforms: []string{"linux-x64"}, runtimeVersionContext: runtimeVersionContext{constraints: map[string]string{"codex": tc.constraint}}}
+			pkgs := domain.AgentPackages{Binary: map[string]domain.BinaryPackage{"linux-x64": {URL: "https://example.org/codex", SHA256: strings.Repeat("a", 64), Command: "bin/codex"}}}
+			row := sqlc.RuntimeCliOverride{Driver: driver, Version: tc.published, Status: domain.CLIOverrideStatusPublished, Packages: []byte(mustJSON(t, pkgs))}
+			active := map[string]string{}
+			for _, selected := range selectCLIOverrides([]sqlc.RuntimeCliOverride{row}, rt, &catalog) {
+				active["codex"] = selected.Version
+			}
+			require.Equal(t, tc.selected, len(active) == 1)
+			st := runtimeagent.ACPAgentStatus{Key: "codex", Version: tc.reported, State: runtimeagent.ACPReady}
+			if tc.failed {
+				st.State = runtimeagent.ACPInstallFailed
+			}
+			status := &runtimeagent.StatusResponse{CLIOverrides: []runtimeagent.ACPAgentStatus{st}}
+			result := cliDeliveryResult{unavailable: map[string]bool{}}
+			versions, err := result.observedVersions(status, domain.AgentCLISourceImage, active, nil, catalog, rt)
+			require.NoError(t, err)
+			require.NoError(t, result.checkCLIInventory(catalog, rt, domain.AgentCLISourceImage, versions))
+			assert.Equal(t, tc.available, !result.unavailable[driver])
+		})
+	}
+}
+
+func TestCLIOverridePrecedence(t *testing.T) {
+	for _, tc := range []struct{ older, newer, want string }{
+		{"8.1.0+zzz", "8.1.0+aaa", "8.1.0+zzz"},
+		{"8.1.0", "8.1", "8.1.0"},
+		{"1.0.0", "v2", "1.0.0"},
+		{"release_z", "release_a", "release_a"},
+	} {
+		rows := []sqlc.RuntimeCliOverride{
+			{Driver: domain.ProviderDriverCodex, Version: tc.newer, Status: domain.CLIOverrideStatusPublished, CreatedAt: pgtype.Timestamptz{Time: time.Unix(2, 0), Valid: true}},
+			{Driver: domain.ProviderDriverCodex, Version: tc.older, Status: domain.CLIOverrideStatusPublished, CreatedAt: pgtype.Timestamptz{Time: time.Unix(1, 0), Valid: true}},
+		}
+		assert.Equal(t, tc.want, selectedTestOverrides(rows)["codex"])
+		sortCLIOverridesBySemverDesc(rows)
+		rows[0].Status = domain.CLIOverrideStatusBlocked
+		assert.Empty(t, selectedTestOverrides(rows))
+		assert.Equal(t, rows[1].Version, selectedTestOverrides(rows[1:])["codex"])
+	}
 }
 
 func TestAgentNPMPackageOf(t *testing.T) {
@@ -219,4 +276,44 @@ func TestCLIOverrideDeliveryFiltersByEffectiveRuntimeConstraints(t *testing.T) {
 	assert.Equal(t, domain.ProviderDriverClaudeAgent, got[0].Driver)
 	assert.Equal(t, "2.2.0", got[0].Version)
 	assert.Equal(t, []string{"rtv_new"}, queriedRT)
+}
+
+func TestCLIOverrideBlockedBuildAliases(t *testing.T) {
+	for _, tc := range []struct {
+		published, blocked string
+		allowed            bool
+	}{
+		{"8.1.0+aaa", "8.1+aaa", false},
+		{"8.1+aaa", "8.1.0+aaa", false},
+		{"8.1.0+bbb", "8.1+aaa", true},
+	} {
+		rows := []sqlc.RuntimeCliOverride{
+			{Driver: domain.ProviderDriverCodex, Version: tc.published, Status: domain.CLIOverrideStatusPublished},
+			{Driver: domain.ProviderDriverCodex, Version: tc.blocked, Status: domain.CLIOverrideStatusBlocked},
+			{Driver: domain.ProviderDriverCodex, Version: "7.1", Status: domain.CLIOverrideStatusPublished},
+			{Driver: domain.ProviderDriverClaudeAgent, Version: tc.published, Status: domain.CLIOverrideStatusPublished},
+		}
+		for range 2 {
+			active := selectedTestOverrides(rows)
+			assert.Equal(t, tc.published, active["claude-code"])
+			if tc.allowed {
+				assert.Equal(t, tc.published, active["codex"])
+			} else {
+				assert.NotContains(t, active, "codex", tc.published)
+			}
+			rows[0], rows[1] = rows[1], rows[0]
+		}
+	}
+}
+
+func selectedTestOverrides(rows []sqlc.RuntimeCliOverride) map[string]string {
+	for i := range rows {
+		rows[i].Packages = []byte(`{"npm":"test@1.0.0"}`)
+	}
+	active := map[string]string{}
+	for _, row := range selectCLIOverrides(rows, agentDeliveryRuntime{}, nil) {
+		spec, _ := domain.LookupCLIOverrideSpec(row.Driver)
+		active[spec.Key] = row.Version
+	}
+	return active
 }

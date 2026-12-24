@@ -69,7 +69,7 @@ func (a *API) DenyBreakGlassGrant(ctx context.Context, req gen.DenyBreakGlassGra
 }
 
 func (a *API) RevokeBreakGlassGrant(ctx context.Context, req gen.RevokeBreakGlassGrantRequestObject) (gen.RevokeBreakGlassGrantResponseObject, error) {
-	g, err := a.BreakGlass.Revoke(ctx, req.Grant)
+	g, err := a.BreakGlass.Revoke(requestContext(ctx), req.Grant)
 	if err != nil {
 		return nil, err
 	}

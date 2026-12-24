@@ -19,6 +19,7 @@ import (
 	"github.com/opengent7/opengent/server/internal/i18n"
 	"github.com/opengent7/opengent/server/internal/pkg/errs"
 	"github.com/opengent7/opengent/server/internal/pkg/ids"
+	"github.com/opengent7/opengent/server/internal/runtimeagent"
 	"github.com/opengent7/opengent/server/internal/store/sqlc"
 )
 
@@ -579,6 +580,20 @@ func (s *TenantService) SetSecurityPolicy(ctx context.Context, p domain.Security
 		}
 		if err := q.SetTenantSecurityPolicy(ctx, sqlc.SetTenantSecurityPolicyParams{ID: tenantID, SecurityPolicy: p.JSON()}); err != nil {
 			return err
+		}
+		var withdrawn []string
+		if !cur.CapabilitiesManagedOnly() && p.CapabilitiesManagedOnly() {
+			withdrawn = append(withdrawn, personalGrant)
+		}
+		if !cur.BlocksHighRiskStdioMCP() && p.BlocksHighRiskStdioMCP() {
+			withdrawn = append(withdrawn, runtimeagent.HighRiskStdioGrant)
+		}
+		if len(withdrawn) > 0 {
+			if _, err := q.RevokeCapabilityGrants(ctx, sqlc.RevokeCapabilityGrantsParams{
+				TenantID: tenantID, Keys: withdrawn, LegacyKeys: withdrawn,
+			}); err != nil {
+				return err
+			}
 		}
 		if clearBody || clearPII || clearErr {
 			cleared, err := q.ClearTenantLLMRequestPayloadFields(ctx, sqlc.ClearTenantLLMRequestPayloadFieldsParams{

@@ -37,6 +37,10 @@ type ensureWithIDProvider interface {
 	EnsureWithID(ctx context.Context, spec docker.Spec) (string, error)
 }
 
+type dataProtectionEnsurer interface {
+	EnsureWithDataProtection(ctx context.Context, spec docker.Spec, generation int32, ownerOpID string, allowCreate bool) (containerID string, dataVerified bool, err error)
+}
+
 type containerStopper interface {
 	StopContainer(ctx context.Context, instanceID, expectedContainerID string, grace time.Duration) error
 }
@@ -257,13 +261,23 @@ func (a *Agent) HandleControl(sessionCtx context.Context, msg *tunnelv1.ControlM
 		stopGrace                               time.Duration
 		ensuredContainerID                      string
 		storageAbsentVerified                   bool
+		dataProtection                          bool
+		dataGeneration                          int32
+		dataOwnerOpID                           string
+		dataVerified                            bool
+		allowCreateData                         bool
 		run                                     func(ctx context.Context) error
 	)
 	switch m := msg.GetPayload().(type) {
 	case *tunnelv1.ControlMessage_Ensure:
 		kind = "ensure"
 		e := m.Ensure
+		if e == nil || e.GetInstanceId() == "" {
+			return
+		}
 		opID, instanceID, fenceSeq = e.GetOperationId(), e.GetInstanceId(), e.GetFenceSeq()
+		dataProtection = e.AllowCreateData != nil
+		dataGeneration, dataOwnerOpID = e.GetDataGeneration(), e.GetDataOwnerOpId()
 		spec := docker.Spec{
 			InstanceID: instanceID, TenantID: e.GetTenantId(), Image: e.GetImage(),
 			CPUMillis: e.GetLimits().GetCpuMillis(), MemoryBytes: e.GetLimits().GetMemoryBytes(),
@@ -276,6 +290,25 @@ func (a *Agent) HandleControl(sessionCtx context.Context, msg *tunnelv1.ControlM
 		run = func(ctx context.Context) error {
 			if !spec.InPlaceIdentityRepair && a.packages != nil && len(packages) > 0 {
 				spec.AgentPackages = a.packages.Prepare(ctx, packages, packageWait)
+			}
+			if dataProtection {
+				p, ok := a.prov.(dataProtectionEnsurer)
+				if !ok {
+					return provider.ErrDataProtectionUnsupported
+				}
+				if err := ctx.Err(); err != nil {
+					return err
+				}
+				cid, verified, err := p.EnsureWithDataProtection(ctx, spec, dataGeneration, dataOwnerOpID, allowCreateData)
+				if err != nil {
+					return err
+				}
+				if !verified {
+					return fmt.Errorf("%w: provider did not verify generation %d owned by %s", provider.ErrDataAuthorization, dataGeneration, dataOwnerOpID)
+				}
+				dataVerified = true
+				ensuredContainerID = cid
+				return nil
 			}
 			if ep, ok := a.prov.(ensureWithIDProvider); ok {
 				cid, err := ep.EnsureWithID(ctx, spec)
@@ -341,8 +374,25 @@ func (a *Agent) HandleControl(sessionCtx context.Context, msg *tunnelv1.ControlM
 		defer a.wg.Done()
 		unlock := a.lockInstance(instanceID)
 		defer unlock()
-		ctx, cancel := context.WithTimeout(context.WithoutCancel(sessionCtx), operationTimeout)
+		parent := context.WithoutCancel(sessionCtx)
+		if dataProtection {
+			parent = sessionCtx
+		}
+		ctx, cancel := context.WithTimeout(parent, operationTimeout)
 		defer cancel()
+		if dataProtection {
+			if ctx.Err() != nil {
+				return
+			}
+			if !a.supportsDataProtection() ||
+				(msg.GetEnsure().GetInPlaceIdentityRepair() && !a.supportsIdentityRepair()) {
+				a.reportOperation(ctx, instanceID, &tunnelv1.OperationResult{
+					OperationId: opID, ErrorCode: provider.CodeDataProtectionUnsupported,
+					Message: "upgrade the node and configure persistent operation state before protected startup",
+				})
+				return
+			}
+		}
 		if kind == "ensure" && a.ops != nil && opID != "" {
 			if stale, reason := a.ops.checkEnsure(instanceID, opID, fenceSeq); stale {
 				a.logger.Warn("rejecting stale ensure operation on node", "operation_id", opID, "instance_id", instanceID, "reason", reason)
@@ -543,6 +593,9 @@ func (a *Agent) HandleControl(sessionCtx context.Context, msg *tunnelv1.ControlM
 		if msg.GetEnsure() != nil && a.ensureGate != nil {
 			if err := a.ensureGate.Check(ctx); err != nil {
 				res := &tunnelv1.OperationResult{OperationId: opID, Ok: false, ErrorCode: errorCode(err), Message: err.Error()}
+				if a.ops != nil && a.ops.unusedDataGrant(msg.GetEnsure()) {
+					res.DataGeneration, res.DataOwnerOpId = dataGeneration, dataOwnerOpID
+				}
 				a.logger.Warn("instance operation blocked by ensure gate", "operation_id", opID, "instance_id", instanceID, "error", err)
 				if a.ops != nil {
 					_ = a.ops.record(instanceID, kind, opID, fenceSeq, res)
@@ -552,7 +605,15 @@ func (a *Agent) HandleControl(sessionCtx context.Context, msg *tunnelv1.ControlM
 			}
 		}
 		if a.ops != nil {
-			if berr := a.ops.beginForExecution(instanceID, kind, opID, expectedRunOpID, fenceSeq, verifiedContainerID); berr != nil {
+			berr := a.ops.beginInternal(instanceID, kind, opID, expectedRunOpID, fenceSeq, verifiedContainerID,
+				kind == "stop" && opID != "", msg.GetEnsure(), &allowCreateData)
+			if errors.Is(berr, provider.ErrDataAuthorization) {
+				a.reportOperation(ctx, instanceID, &tunnelv1.OperationResult{
+					OperationId: opID, ErrorCode: provider.CodeDataAuthorization, Message: berr.Error(),
+				})
+				return
+			}
+			if berr != nil {
 				a.logger.Error("persist node op state before execution failed; refusing to mutate instance",
 					"operation_id", opID, "instance_id", instanceID, "kind", kind, "error", berr)
 				if kind == "stop" && !errors.Is(berr, errUncertainPersist) {
@@ -608,6 +669,9 @@ func (a *Agent) HandleControl(sessionCtx context.Context, msg *tunnelv1.ControlM
 			Ok:                    err == nil,
 			StorageAbsentVerified: err == nil && storageAbsentVerified,
 		}
+		if err == nil && dataVerified {
+			res.DataGeneration, res.DataOwnerOpId, res.DataVerified = dataGeneration, dataOwnerOpID, true
+		}
 		if err != nil {
 			res.ErrorCode, res.Message = errorCode(err), err.Error()
 			a.logger.Warn("instance operation failed", "operation_id", opID, "instance_id", instanceID, "error", err)
@@ -619,6 +683,7 @@ func (a *Agent) HandleControl(sessionCtx context.Context, msg *tunnelv1.ControlM
 				if res.GetOk() {
 					res.Ok = false
 					res.StorageAbsentVerified = false
+					res.DataGeneration, res.DataOwnerOpId, res.DataVerified = 0, "", false
 					res.ErrorCode = "STATE_PERSIST_ERROR"
 					res.Message = fmt.Sprintf("failed to persist %s result (%s): %v", kind, opID, perr)
 				} else if kind == "stop" && isDefinitiveStopRejection(res.GetErrorCode()) {
@@ -839,6 +904,20 @@ func (a *Agent) ReportFirewallHealth(ctx context.Context, health FirewallHealth)
 	return s.Send(sendCtx, &tunnelv1.AgentMessage{Payload: &tunnelv1.AgentMessage_Heartbeat{Heartbeat: hb}})
 }
 
+func (a *Agent) supportsDataProtection() bool {
+	if _, ok := a.prov.(dataProtectionEnsurer); !ok || a.ops == nil {
+		return false
+	}
+	a.ops.mu.Lock()
+	defer a.ops.mu.Unlock()
+	return a.ops.statePath != "" && !a.ops.corrupted
+}
+
+func (a *Agent) supportsIdentityRepair() bool {
+	p, ok := a.prov.(interface{ SupportsInPlaceIdentityRepair() bool })
+	return ok && p.SupportsInPlaceIdentityRepair()
+}
+
 func (a *Agent) NodeInfo() *tunnelv1.NodeInfo {
 	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
 	defer cancel()
@@ -847,6 +926,8 @@ func (a *Agent) NodeInfo() *tunnelv1.NodeInfo {
 		Hostname: host, AgentVersion: a.version, Os: runtime.GOOS, Arch: runtime.GOARCH,
 		FormFactor: DetectFormFactor(), Kvm: kvmAvailable(), DurableStopAck: true,
 	}
+	n.DataProtection = a.supportsDataProtection()
+	n.InPlaceIdentityRepair = n.DataProtection && a.supportsIdentityRepair()
 	if c, err := a.prov.Info(ctx); err == nil {
 		n.Kernel, n.SandboxRuntimes, n.CgroupVersion = c.Kernel, c.SandboxRuntimes, c.CgroupVersion
 		n.Capacity = &tunnelv1.Resources{CpuMillis: c.CPUMillis, MemoryBytes: c.MemoryBytes, DiskBytes: diskBytes(c.DockerRootDir)}
@@ -892,6 +973,10 @@ func statusMsg(s docker.Status) *tunnelv1.InstanceStatus {
 
 func errorCode(err error) string {
 	switch {
+	case errors.Is(err, provider.ErrDataProtectionUnsupported):
+		return provider.CodeDataProtectionUnsupported
+	case errors.Is(err, provider.ErrDataAuthorization):
+		return provider.CodeDataAuthorization
 	case errors.Is(err, provider.ErrStaleStop):
 		return provider.CodeStaleStop
 	case errors.Is(err, provider.ErrStopNotDispatched):

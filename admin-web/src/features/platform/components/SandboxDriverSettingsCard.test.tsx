@@ -37,7 +37,7 @@ it("dynamically renders every registered driver from the API including custom dr
   expect(
     screen.getByRole("switch", { name: i18n.t("machines:sandbox.drivers.space") }),
   ).toBeChecked();
-  expect(screen.getByRole("switch", { name: "custom-sandbox" })).toBeChecked();
+  expect(screen.getByRole("switch", { name: "custom-sandbox" })).toHaveAttribute("data-disabled");
   expect(screen.getAllByRole("switch")).toHaveLength(5);
 
   expect(screen.getByRole("button", { name: i18n.t("common:actions.save") })).toBeDisabled();

@@ -7,6 +7,7 @@ import (
 	"log/slog"
 	"net/netip"
 	"os"
+	"sync"
 	"sync/atomic"
 	"time"
 )
@@ -42,6 +43,7 @@ func NewTable(f PolicyFile) (*Table, error) {
 		}
 		t.matchers[name] = p.Compile()
 	}
+	var ambiguous []netip.Addr
 	for _, c := range f.Instances {
 		if !c.IP.IsValid() {
 			return nil, fmt.Errorf("instance %s: invalid ip", c.InstanceID)
@@ -49,7 +51,14 @@ func NewTable(f PolicyFile) (*Table, error) {
 		if _, ok := f.Policies[c.Policy]; !ok {
 			return nil, fmt.Errorf("instance %s: unknown policy %q", c.InstanceID, c.Policy)
 		}
-		t.clients[c.IP.Unmap()] = c
+		ip := c.IP.Unmap()
+		if existing, ok := t.clients[ip]; ok && existing != c {
+			ambiguous = append(ambiguous, ip)
+		}
+		t.clients[ip] = c
+	}
+	for _, ip := range ambiguous {
+		delete(t.clients, ip)
 	}
 	return t, nil
 }
@@ -77,7 +86,9 @@ func (t *Table) lookupMatcher(ip netip.Addr) (Client, *Matcher, bool) {
 }
 
 type Tables struct {
-	cur atomic.Pointer[Table]
+	cur   atomic.Pointer[Table]
+	mu    sync.Mutex
+	flows map[netip.Addr]*flowPolicy
 }
 
 func (ts *Tables) Current() *Table {
@@ -87,7 +98,42 @@ func (ts *Tables) Current() *Table {
 	return &Table{}
 }
 
-func (ts *Tables) Set(t *Table) { ts.cur.Store(t) }
+func (ts *Tables) Set(t *Table) {
+	ts.mu.Lock()
+	defer ts.mu.Unlock()
+	for ip, policy := range ts.flows {
+		c, matcher, ok := t.lookupMatcher(ip)
+		if !ok || !policy.matches(c) {
+			policy.replace(nil, time.Time{})
+			delete(ts.flows, ip)
+			continue
+		}
+		policy.replace(matcher, time.Time{})
+	}
+	ts.cur.Store(t)
+}
+
+func (ts *Tables) flowPolicy(c Client) *flowPolicy {
+	ts.mu.Lock()
+	defer ts.mu.Unlock()
+	ip := c.IP.Unmap()
+	current, matcher, ok := ts.Current().lookupMatcher(ip)
+	if !ok {
+		return nil
+	}
+	p := ts.flows[ip]
+	if p == nil {
+		if ts.flows == nil {
+			ts.flows = make(map[netip.Addr]*flowPolicy)
+		}
+		p = &flowPolicy{client: current, matcher: matcher}
+		ts.flows[ip] = p
+	}
+	if !p.matches(c) {
+		return nil
+	}
+	return p
+}
 
 func LoadFile(path string) (*Table, error) {
 	raw, err := os.ReadFile(path) //nolint:gosec // 路径来自本进程配置
@@ -102,15 +148,14 @@ func LoadFile(path string) (*Table, error) {
 }
 
 func (ts *Tables) Watch(ctx context.Context, path string, interval time.Duration, logger *slog.Logger) {
-	var lastMod time.Time
-	var lastSize int64 = -1
+	var previous os.FileInfo
 	check := func() {
 		info, err := os.Stat(path)
 		if err != nil {
 			logger.WarnContext(ctx, "stat egress policy file", "error", err)
 			return
 		}
-		if info.ModTime().Equal(lastMod) && info.Size() == lastSize {
+		if previous != nil && os.SameFile(previous, info) && info.ModTime().Equal(previous.ModTime()) && info.Size() == previous.Size() {
 			return
 		}
 		t, err := LoadFile(path)
@@ -118,7 +163,7 @@ func (ts *Tables) Watch(ctx context.Context, path string, interval time.Duration
 			logger.ErrorContext(ctx, "load egress policy file; keeping the previous rules", "error", err)
 			return
 		}
-		lastMod, lastSize = info.ModTime(), info.Size()
+		previous = info
 		ts.Set(t)
 		logger.InfoContext(ctx, "egress policy loaded", "instances", len(t.clients), "policies", len(t.policies))
 	}

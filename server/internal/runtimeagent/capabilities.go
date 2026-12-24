@@ -1,6 +1,7 @@
 package runtimeagent
 
 import (
+	"slices"
 	"strings"
 
 	"github.com/opengent7/opengent/server/internal/domain"
@@ -8,16 +9,40 @@ import (
 )
 
 type Capabilities struct {
-	ManagedOnly        bool                        `json:"managed_only,omitempty"`
-	Revision           int64                       `json:"revision,omitempty"`
-	Skills             []capsync.Skill             `json:"skills"`
-	ManagedSkillStates []capsync.ManagedSkillState `json:"managed_skill_states,omitempty"`
-	MCP                []MCPPayload                `json:"mcp"`
-	PolicyMCPs         []domain.ManagedPolicyMCP   `json:"policy_mcps,omitempty"`
-	Plugins            []PluginPayload             `json:"plugins"`
-	Instructions       []capsync.Instruction       `json:"instructions,omitempty"`
-	Subagents          []capsync.Subagent          `json:"subagents,omitempty"`
-	SkippedGatewayMCPs []string                    `json:"-"`
+	ManagedOnly           bool                        `json:"managed_only,omitempty"`
+	Revision              int64                       `json:"revision,omitempty"`
+	Skills                []capsync.Skill             `json:"skills"`
+	ManagedSkillStates    []capsync.ManagedSkillState `json:"managed_skill_states,omitempty"`
+	MCP                   []MCPPayload                `json:"mcp"`
+	PolicyMCPs            []domain.ManagedPolicyMCP   `json:"policy_mcps,omitempty"`
+	Plugins               []PluginPayload             `json:"plugins"`
+	Instructions          []capsync.Instruction       `json:"instructions,omitempty"`
+	Subagents             []capsync.Subagent          `json:"subagents,omitempty"`
+	SkippedGatewayMCPs    []string                    `json:"-"`
+	LegacyUnsupportedMCPs []string                    `json:"-"`
+	HighRiskStdio         bool                        `json:"-"`
+}
+
+const HighRiskStdioGrant = "high_risk_stdio"
+
+func (c *Capabilities) MCPGrants() []string {
+	grants := make([]string, 0, len(c.MCP))
+	if c.HighRiskStdio {
+		grants = append(grants, HighRiskStdioGrant)
+	}
+	for _, server := range c.MCP {
+		key := domain.CapabilityMCP + ":" + server.ID
+		grants = append(grants, key)
+		for _, entries := range [][]MCPValue{server.Env, server.Headers} {
+			for _, v := range entries {
+				if id, _, ok := strings.Cut(v.SecretRef, "@"); v.Secret && ok && id != "" {
+					grants = append(grants, "secret:"+id, key+":secret:"+v.SecretRef)
+				}
+			}
+		}
+	}
+	slices.Sort(grants)
+	return slices.Compact(grants)
 }
 
 type MCPValue struct {

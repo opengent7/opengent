@@ -7,6 +7,8 @@ import (
 	"errors"
 	"fmt"
 	"net/http"
+	"net/url"
+	"path/filepath"
 	"testing"
 	"time"
 
@@ -17,6 +19,7 @@ import (
 	"github.com/opengent7/opengent/server/internal/authz"
 	"github.com/opengent7/opengent/server/internal/domain"
 	"github.com/opengent7/opengent/server/internal/pkg/clock"
+	"github.com/opengent7/opengent/server/internal/pkg/ids"
 	"github.com/opengent7/opengent/server/internal/runtimeagent"
 	"github.com/opengent7/opengent/server/internal/service"
 	"github.com/opengent7/opengent/server/internal/store"
@@ -126,9 +129,8 @@ func TestCapabilityChangeAndQueueAreAtomic(t *testing.T) {
 	r := c.do(http.MethodPost, "/skills", map[string]any{"scope": "tenant", "name": "atomic"}, bearer(w.adminA), tenantHeader(w.slugA))
 	expect(t, r, http.StatusCreated, "")
 	id := r.str("id")
-	me := c.do(http.MethodGet, "/me", nil, bearer(w.adminA))
-	expect(t, me, http.StatusOK, "")
-	ctx := tenant.With(auth.WithIdentity(context.Background(), auth.Identity{UserID: me.str("id")}), tenant.Scope{TenantID: w.tenantA, Role: authz.TenantAdmin})
+	adminID := userIDOf(t, c, w.adminA)
+	ctx := tenant.With(auth.WithIdentity(context.Background(), auth.Identity{UserID: adminID}), tenant.Scope{TenantID: w.tenantA, Role: authz.TenantAdmin})
 	s := service.NewCapabilityService(db, audit.NewRecorder(clock.Real{}), nil, nil, discard)
 	queueErr := errors.New("queue unavailable")
 	s.SetSyncer(capabilitySyncFunc(func(ctx context.Context, tx pgx.Tx, tenantID, instanceID string) error {
@@ -166,7 +168,20 @@ func TestCapabilityChangeAndQueueAreAtomic(t *testing.T) {
 		t.Fatal(err)
 	}
 	check(description, 1)
-	inst := sqlc.AgentInstance{TenantID: w.tenantA, ProjectID: w.p1}
+	image := fakeDigestImage()
+	runtimeID := useDefaultRuntime(t, c, w.super, image)
+	var inst sqlc.AgentInstance
+	if err := db.WithTenant(ctx, w.tenantA, "", func(q *sqlc.Queries) error {
+		var err error
+		inst, err = q.CreateInstance(ctx, sqlc.CreateInstanceParams{
+			ID: ids.New(ids.Instance), TenantID: w.tenantA, ProjectID: w.p1, OwnerID: adminID, Name: "empty-plan",
+			InstanceClass: "standard-2c4g", CpuMillis: 2000, MemoryBytes: 4 << 30, DiskBytes: 10 << 30,
+			RuntimeVersionID: runtimeID, Image: image, SandboxLevel: "standard",
+		})
+		return err
+	}); err != nil {
+		t.Fatal(err)
+	}
 	first, err := s.InstancePayload(ctx, inst)
 	if err != nil {
 		t.Fatal(err)
@@ -231,51 +246,118 @@ func TestManagedOnlyCapabilityPolicyAndQueueAreAtomic(t *testing.T) {
 	check(false, 1)
 }
 
+func useIsolatedTestDatabase(t *testing.T) {
+	t.Helper()
+	ctx := context.Background()
+	admin, err := pgx.Connect(ctx, dbURL)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = admin.Close(ctx) })
+	u, err := url.Parse(dbURL)
+	if err != nil {
+		t.Fatal("invalid test database URL")
+	}
+	name := "isolated_" + ids.New(ids.Operation)
+	identifier := pgx.Identifier{name}.Sanitize()
+	if _, err := admin.Exec(ctx, "CREATE DATABASE "+identifier); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() {
+		if _, err := admin.Exec(ctx, "DROP DATABASE "+identifier); err != nil {
+			t.Error(err)
+		}
+	})
+	u.Path = "/" + name
+	if err := store.Migrate(ctx, u.String(), discard); err != nil {
+		t.Fatal(err)
+	}
+	isolated, err := store.Open(ctx, u.String(), 10, "opengent_app")
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(isolated.Close)
+	shared, passwordFile := db, initialPasswordFile
+	dir := t.TempDir()
+	t.Cleanup(func() {
+		db, initialPasswordFile = shared, passwordFile
+	})
+	db, initialPasswordFile = isolated, filepath.Join(dir, "initial-admin-password")
+}
+
 func TestCapabilityReconciliationRecoversFailedInstances(t *testing.T) {
+	useIsolatedTestDatabase(t)
 	lp := startLifecyclePlatform(t)
 	c, w := lp.c, lp.w
+	queueDB := lp.built.DB
 	useDefaultRuntime(t, c, w.super, fakeDigestImage())
-	f, _, _ := lp.setupFakeNode(t)
+	var runtimes []*fakeRuntime
+	h := tenantHeader(w.slugA)
 	for _, name := range []string{"reconcile-first", "reconcile-second"} {
-		r := c.do(http.MethodPost, "/instances", map[string]any{"name": name, "project_id": w.p1}, bearer(w.memberA), tenantHeader(w.slugA))
+		created := c.do(http.MethodPost, "/targets", map[string]any{"name": name, "type": "docker"}, bearer(w.adminA), h)
+		expect(t, created, http.StatusCreated, "")
+		target := created.str("id")
+		node, _ := lp.setupFakeNodeForTarget(t, target)
+		r := c.do(http.MethodPost, "/instances", map[string]any{"name": name, "project_id": w.p1, "target_id": target}, bearer(w.memberA), h)
 		expect(t, r, http.StatusAccepted, "")
-		lp.waitState(t, instOf(r)["id"].(string), "running")
+		if got := lp.waitState(t, instOf(r)["id"].(string), "running"); got.str("target_id") != target {
+			t.Fatal("reconciliation instance was scheduled to the wrong target")
+		}
+		node.rt.failCapabilities.Store(true)
+		runtimes = append(runtimes, node.rt)
 	}
-	f.rt.failCapabilities.Store(true)
 	ctx := context.Background()
-	enqueue := func(tenantID string) {
+	enqueue := func(tenantID string) int64 {
 		t.Helper()
-		if err := db.WithScopeTx(ctx, store.Scope{Platform: true}, func(_ *sqlc.Queries, tx pgx.Tx) error {
-			return lp.built.Lifecycle.Queue.EnqueueCapabilitySync(ctx, tx, tenantID, "")
+		var fanoutID int64
+		if err := queueDB.WithScopeTx(ctx, store.Scope{Platform: true}, func(_ *sqlc.Queries, tx pgx.Tx) error {
+			if err := lp.built.Lifecycle.Queue.EnqueueCapabilitySync(ctx, tx, tenantID, ""); err != nil {
+				return err
+			}
+			return tx.QueryRow(ctx, `SELECT max(id) FROM river_job
+WHERE kind='capability_sync' AND args->>'tenant_id'=$1 AND NOT (args ? 'instance_id')`, tenantID).Scan(&fanoutID)
 		}); err != nil {
 			t.Fatal(err)
 		}
+		return fanoutID
 	}
-	countJobs := func(condition string) int {
+	countJobs := func(after int64, condition string) int {
 		t.Helper()
 		var n int
-		err := db.WithScopeTx(ctx, store.Scope{TenantID: w.tenantA}, func(_ *sqlc.Queries, tx pgx.Tx) error {
+		err := queueDB.WithScopeTx(ctx, store.Scope{TenantID: w.tenantA}, func(_ *sqlc.Queries, tx pgx.Tx) error {
 			return tx.QueryRow(ctx, `SELECT count(DISTINCT args->>'instance_id') FROM river_job
-WHERE kind='capability_sync' AND args->>'tenant_id'=$1 AND args->>'instance_id'<>'' AND `+condition, w.tenantA).Scan(&n)
+WHERE kind='capability_sync' AND args->>'tenant_id'=$1 AND args->>'instance_id'<>'' AND id>$2 AND `+condition, w.tenantA, after).Scan(&n)
 		})
 		if err != nil {
 			t.Fatal(err)
 		}
 		return n
 	}
-	enqueue(w.tenantA)
-	eventually(t, "both instances get independent failed attempts", func() bool { return countJobs("cardinality(errors)>0") == 2 })
-	if err := db.WithScopeTx(ctx, store.Scope{TenantID: w.tenantA}, func(_ *sqlc.Queries, tx pgx.Tx) error {
+	const rejected = "cardinality(errors)>0 AND errors[1]->>'error' LIKE '%PUT /v1/capabilities: status 503%'"
+	failed := enqueue(w.tenantA)
+	eventually(t, "both instances get independent failed attempts", func() bool {
+		return countJobs(failed, rejected) == 2
+	})
+	first, second := runtimes[0], runtimes[1]
+	firstBefore, secondBefore := first.pushes.Load(), second.pushes.Load()
+	first.failCapabilities.Store(false)
+	partial := enqueue(w.tenantA)
+	eventually(t, "one instance recovers while the other still rejects capabilities", func() bool {
+		return first.pushes.Load() > firstBefore && second.pushes.Load() == secondBefore &&
+			countJobs(partial, "state='completed'") == 1 && countJobs(partial, rejected) == 1
+	})
+	if err := queueDB.WithScopeTx(ctx, store.Scope{TenantID: w.tenantA}, func(_ *sqlc.Queries, tx pgx.Tx) error {
 		_, err := tx.Exec(ctx, `UPDATE river_job SET state='discarded', finalized_at=now()
-WHERE kind='capability_sync' AND args->>'tenant_id'=$1 AND args->>'instance_id'<>''`, w.tenantA)
+WHERE kind='capability_sync' AND args->>'tenant_id'=$1 AND args->>'instance_id'<>'' AND state IN ('available','retryable','scheduled')`, w.tenantA)
 		return err
 	}); err != nil {
 		t.Fatal(err)
 	}
-	f.rt.failCapabilities.Store(false)
-	pushes := f.rt.pushes.Load()
-	enqueue("")
+	firstBefore = first.pushes.Load()
+	second.failCapabilities.Store(false)
+	recovery := enqueue("")
 	eventually(t, "periodic reconciliation reaches both recovered instances", func() bool {
-		return countJobs("state='completed'") == 2 && f.rt.pushes.Load() >= pushes+2
+		return countJobs(recovery, "state='completed'") == 2 &&
+			first.pushes.Load() > firstBefore && second.pushes.Load() > secondBefore
 	})
 }

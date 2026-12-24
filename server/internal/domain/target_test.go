@@ -3,6 +3,7 @@ package domain
 import (
 	"errors"
 	"net/netip"
+	"strings"
 	"testing"
 	"time"
 )
@@ -28,6 +29,26 @@ func TestTargetValidation(t *testing.T) {
 	for _, c := range cases {
 		if (ValidateVisibility(c.mode, c.ids) == nil) != c.ok {
 			t.Errorf("visibility %s %v", c.mode, c.ids)
+		}
+	}
+}
+
+func TestRegisteredSandboxOptionsUseDescriptorWhitelist(t *testing.T) {
+	desc := SandboxDriverDescriptor{
+		Driver:      "acme-v2",
+		Hostings:    []string{SandboxSelfHosted},
+		OptionSpecs: []SandboxDriverOptionSpec{{Key: "workspace", Storage: SandboxOptionStorageExtraOptions, Required: true, Addressing: true, MaxLength: 64}},
+	}
+	if err := ValidateSandboxExtraOptionsWithDescriptor(desc, map[string]string{"workspace": "team-7"}); err != nil {
+		t.Fatalf("valid registered option rejected: %v", err)
+	}
+	for _, opts := range []map[string]string{
+		{},
+		{"workspace": strings.Repeat("a", 65)},
+		{"unknown": "value"},
+	} {
+		if err := ValidateSandboxExtraOptionsWithDescriptor(desc, opts); err == nil {
+			t.Fatalf("invalid options accepted: %#v", opts)
 		}
 	}
 }

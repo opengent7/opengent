@@ -734,18 +734,15 @@ func TestBreakGlassShareLabelAndAbortPairing(t *testing.T) {
 	}))
 	defer ts.Close()
 
-	binDir := t.TempDir()
-	fakeT3 := filepath.Join(binDir, "t3")
-	require.NoError(t, os.WriteFile(fakeT3, []byte("#!/bin/sh\necho admin-tok-123\n"), 0o700)) //nolint:gosec // test fixture script
-	ae := &AgentExec{
-		Home:            t.TempDir(),
-		T3Bin:           fakeT3,
-		LoopbackBaseURL: ts.URL,
-		HTTPClient:      ts.Client(),
-		skipCredentials: true,
+	agentFor := func(server *httptest.Server) *AgentExec {
+		rt, _ := authCommandFixture(t, "")
+		rt.Agent.LoopbackBaseURL = server.URL
+		rt.Agent.HTTPClient = server.Client()
+		return rt.Agent
 	}
+	ae := agentFor(ts)
 	require.NoError(t, ae.AbortPairing(context.Background(), "pair_abc123"))
-	require.Equal(t, "Bearer admin-tok-123", gotAuth)
+	require.Equal(t, "Bearer fixture", gotAuth)
 	require.Equal(t, map[string]string{"id": "pair_abc123"}, gotBody)
 
 	revokeCalls := 0
@@ -759,13 +756,7 @@ func TestBreakGlassShareLabelAndAbortPairing(t *testing.T) {
 		http.NotFound(w, r)
 	}))
 	defer baselineTS.Close()
-	aeBaseline := &AgentExec{
-		Home:            t.TempDir(),
-		T3Bin:           fakeT3,
-		LoopbackBaseURL: baselineTS.URL,
-		HTTPClient:      baselineTS.Client(),
-		skipCredentials: true,
-	}
+	aeBaseline := agentFor(baselineTS)
 	require.ErrorIs(t, aeBaseline.AbortPairing(context.Background(), "pair_baseline"), ErrAbortPairingUnsupported)
 	require.Equal(t, 0, revokeCalls, "abort_pairing against baseline T3 must never invoke /api/opengent/sessions/revoke")
 
@@ -774,13 +765,7 @@ func TestBreakGlassShareLabelAndAbortPairing(t *testing.T) {
 		_, _ = w.Write([]byte(`{"revoked":0}`))
 	}))
 	defer unackedTS.Close()
-	aeUnacked := &AgentExec{
-		Home:            t.TempDir(),
-		T3Bin:           fakeT3,
-		LoopbackBaseURL: unackedTS.URL,
-		HTTPClient:      unackedTS.Client(),
-		skipCredentials: true,
-	}
+	aeUnacked := agentFor(unackedTS)
 	require.Error(t, aeUnacked.AbortPairing(context.Background(), "pair_unacked"))
 
 	ag := &fakeFullAgent{}

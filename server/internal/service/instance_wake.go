@@ -26,6 +26,9 @@ func (s *InstanceService) WakeForAccess(ctx context.Context, tenantID, instanceI
 		if inst.State != string(domain.StateHibernated) {
 			return nil
 		}
+		if err := recheckAccessWake(ctx, q, inst, userID, s.clock.Now()); err != nil {
+			return err
+		}
 		op, cur, err := s.beginRunning(ctx, q, tx, inst, lifecycle.OpWake, domain.StateWaking, lifecycle.Actor{UserID: userID}, "")
 		if err != nil {
 			return err
@@ -90,6 +93,25 @@ func (s *InstanceService) WakeForSchedule(ctx context.Context, tenantID, instanc
 		inst, err := q.LockInstance(ctx, sqlc.LockInstanceParams{TenantID: tenantID, ID: instanceID})
 		if err != nil {
 			return err
+		}
+		if inst.State == string(domain.StateHibernated) {
+			_, dec, err := loadAccessDecision(ctx, q, tenantID, instanceID, inst.OwnerID, s.clock.Now(), false)
+			if err != nil {
+				return err
+			}
+			if err := decisionError(dec); err != nil {
+				return err
+			}
+			owner, err := q.GetUser(ctx, inst.OwnerID)
+			if err != nil {
+				return err
+			}
+			if owner.Status != "active" {
+				return errAccountDisabled
+			}
+			if err := checkInstanceRemotePolicy(ctx, q, inst.TenantID, inst.PolicyRemotePending); err != nil {
+				return err
+			}
 		}
 		if err := q.SetInstanceNextScheduledRun(ctx, sqlc.SetInstanceNextScheduledRunParams{TenantID: tenantID, ID: instanceID}); err != nil {
 			return err

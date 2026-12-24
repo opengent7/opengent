@@ -44,7 +44,7 @@ func TestOgGateBStepScriptEndToEndAllEightSteps(t *testing.T) {
 		switch r.URL.Path {
 		case "/.well-known/t3/environment":
 			w.Header().Set("Content-Type", "application/json")
-			_, _ = w.Write([]byte(`{"environmentId":"env_gateb_test_01"}`))
+			_, _ = w.Write([]byte(`{"environmentId":"env_gateb_test_01","orchestrationProtocolVersion":2}`))
 		case "/api/orchestration/shell":
 			if r.Header.Get("Authorization") != "Bearer tok-gateb-123" {
 				w.WriteHeader(http.StatusUnauthorized)
@@ -162,10 +162,10 @@ func TestOgGateBStepScriptEndToEndAllEightSteps(t *testing.T) {
 		)
 		out, err := cmd.CombinedOutput()
 		if err != nil {
-			t.Fatalf("step %s failed: %v\noutput:\n%s", step, err, out)
+			t.Fatalf("step %s failed: %v", step, err)
 		}
 		if strings.Contains(string(out), placeholder) || strings.Contains(string(out), "tok-gateb-123") {
-			t.Fatalf("step %s leaked secret/token to stdout/stderr: %s", step, out)
+			t.Fatalf("step %s leaked private output", step)
 		}
 		if step == "restart_t3" {
 			if _, err := sessions.RecordT3Restart(context.Background(), key); err != nil {
@@ -193,8 +193,183 @@ func TestOgGateBStepScriptEndToEndAllEightSteps(t *testing.T) {
 		"OPENGENT_T3_ADDR="+strings.TrimPrefix(t3Srv.URL, "http://"),
 		"OPENGENT_GATE_B_STATE_DIR="+stateDir,
 	)
-	if out, err := ccCmd.CombinedOutput(); err != nil {
-		t.Fatalf("claude-code thread_create failed: %v\noutput:\n%s", err, out)
+	if err := ccCmd.Run(); err != nil {
+		t.Fatalf("claude-code thread_create failed: %v", err)
+	}
+}
+
+func TestGateBThreadCreateProbe(t *testing.T) {
+	if _, err := exec.LookPath("python3"); err != nil {
+		t.Skip("python3 not installed")
+	}
+	if _, err := exec.LookPath("git"); err != nil {
+		t.Skip("git not installed")
+	}
+	const (
+		platform = `{"environmentId":"env_test","orchestrationProtocolVersion":2,"capabilities":{"opengentPlatform":true}}`
+		legacy   = `{"environmentId":"env_test","orchestrationProtocolVersion":2}`
+		denied   = `{"code":"auth_invalid","reason":"missing_credential","traceId":"test"}`
+		threads  = `{"threads":[]}`
+	)
+	for _, tc := range []struct {
+		name, descriptor, issue string
+		status                  int
+		reply                   string
+		wantExit                int
+	}{
+		{"managed requires rejection", platform, "", 401, denied, 0},
+		{"managed anonymous success", platform, "", 200, threads, 33},
+		{"unrelated forbidden", platform, "", 403, denied, 34},
+		{"empty rejection", platform, "", 401, "", 34},
+		{"wrong reason", platform, "", 401, `{"code":"auth_invalid","reason":"invalid_credential"}`, 34},
+		{"conflicting reason", platform, "", 401, `{"code":"auth_invalid","reason":"invalid_credential","reason":"missing_credential"}`, 34},
+		{"missing denial code", platform, "", 401, `{"reason":"missing_credential"}`, 34},
+		{"anonymous server error", platform, "", 500, denied, 34},
+		{"wrong protocol", `{"environmentId":"env","orchestrationProtocolVersion":1,"capabilities":{"opengentPlatform":true}}`, "", 0, "", 24},
+		{"wrong protocol type", `{"environmentId":"env","orchestrationProtocolVersion":"2"}`, "", 0, "", 24},
+		{"ambiguous environment", `{"environmentId":"env","environment_id":"env2","orchestrationProtocolVersion":2}`, "", 0, "", 22},
+		{"missing protocol", `{"environmentId":"env"}`, "", 0, "", 24},
+		{"empty id", `{"environmentId":" ","orchestrationProtocolVersion":2}`, "", 0, "", 22},
+		{"bad capability", `{"environmentId":"env","orchestrationProtocolVersion":2,"capabilities":{"opengentPlatform":"true"}}`, "", 0, "", 22},
+		{"compat authenticated", legacy, "ok", 200, threads, 0},
+		{"compat legacy identifier", `{"environment_id":"env","orchestrationProtocolVersion":2,"capabilities":{"opengentPlatform":false}}`, "ok", 200, threads, 0},
+		{"compat requires session", legacy, "fail", 0, "", 25},
+		{"compat empty session", legacy, "empty", 0, "", 27},
+		{"compat noisy session", legacy, "noise", 0, "", 27},
+		{"compat shell unauthorized", legacy, "ok", 401, denied, 30},
+		{"compat shell forbidden", legacy, "ok", 403, denied, 31},
+		{"compat invalid shell", legacy, "ok", 200, `{"threads":null}`, 32},
+		{"compat empty shell", legacy, "ok", 200, "", 32},
+		{"compat redirect", legacy, "ok", 302, "", 28},
+		{"compat shell unavailable", legacy, "ok", 503, "", 28},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			tmp := t.TempDir()
+			fake := filepath.Join(tmp, "t3")
+			const stub = `#!/bin/sh
+touch "$HOME/issued"
+echo private-sentinel >&2
+test "$*" = "auth session issue --token-only --ttl 5m --label opengent-gate-b --scope orchestration:read" || exit 12
+case "$RESPONSE" in
+  ok) echo private-sentinel ;;
+  noise) echo "noise private-sentinel" ;;
+  empty) exit 0 ;;
+  *) exit 1 ;;
+esac
+`
+			if err := os.WriteFile(fake, []byte(stub), 0o700); err != nil { //nolint:gosec // executable in t.TempDir
+				t.Fatal(err)
+			}
+			var calls atomic.Int32
+			srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				w.Header().Set("Content-Type", "application/json")
+				switch r.URL.Path {
+				case "/.well-known/t3/environment":
+					_, _ = io.WriteString(w, tc.descriptor)
+				case "/api/orchestration/shell":
+					calls.Add(1)
+					if r.Header.Get("X-T3-Orchestration-Protocol") != "2" {
+						t.Error("missing protocol header")
+					}
+					wantAuth := ""
+					if tc.issue == "ok" {
+						wantAuth = "Bearer private-sentinel"
+					}
+					if r.Header.Get("Authorization") != wantAuth {
+						t.Error("unexpected auth mode")
+					}
+					if tc.status == 0 {
+						w.WriteHeader(http.StatusBadRequest)
+						return
+					}
+					if tc.status == 302 {
+						w.Header().Set("Location", "/forbidden-redirect")
+					}
+					w.WriteHeader(tc.status)
+					_, _ = io.WriteString(w, tc.reply)
+				default:
+					t.Error("unexpected request")
+					w.WriteHeader(http.StatusNotFound)
+				}
+			}))
+			defer srv.Close()
+			cmd := exec.Command("../../../runtime/bin/og-gate-b-step", "--cli", "t3", "--step", "thread_create")
+			cmd.Env = []string{
+				"PATH=" + os.Getenv("PATH"), "HOME=" + tmp, "OPENGENT_T3_BIN=" + fake,
+				"OPENGENT_T3_ADDR=" + srv.URL, "OPENGENT_GATE_B_ALLOW_UNAUTH_T3=1", "RESPONSE=" + tc.issue,
+			}
+			out, err := cmd.CombinedOutput()
+			if cmd.ProcessState == nil {
+				t.Fatal(err)
+			}
+			if strings.Contains(string(out), "private-sentinel") || strings.Contains(string(out), "Traceback") {
+				t.Fatal("probe leaked private output")
+			}
+			if code := cmd.ProcessState.ExitCode(); code != tc.wantExit {
+				t.Errorf("exit %d, want %d", code, tc.wantExit)
+			}
+			_, issuedErr := os.Stat(filepath.Join(tmp, "issued"))
+			if (issuedErr == nil) != (tc.issue != "") {
+				t.Error("unexpected session issuance")
+			}
+			if n := calls.Load(); (tc.status == 0 && n != 0) || (tc.status != 0 && n != 1) {
+				t.Errorf("shell calls %d", n)
+			}
+			_, stateErr := os.Stat(filepath.Join(tmp, ".opengent", "gate-b", "t3", "state.json"))
+			if (stateErr == nil) != (tc.wantExit == 0) {
+				t.Error("unexpected thread state")
+			}
+		})
+	}
+}
+
+func TestGateBFailureOutput(t *testing.T) {
+	if _, err := exec.LookPath("python3"); err != nil {
+		t.Skip("python3 not installed")
+	}
+	tmp := t.TempDir()
+	for _, name := range []string{"git", "pi", "t3"} {
+		if err := os.WriteFile(filepath.Join(tmp, name), []byte("#!/bin/sh\necho private-sentinel >&2\nexit 1\n"), 0o700); err != nil { //nolint:gosec // executable test doubles
+			t.Fatal(err)
+		}
+	}
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		switch r.URL.Path {
+		case "/.well-known/t3/environment":
+			_, _ = io.WriteString(w, `{"environmentId":"env","orchestrationProtocolVersion":2,"capabilities":{"opengentPlatform":true}}`)
+		case "/api/orchestration/shell":
+			w.WriteHeader(http.StatusUnauthorized)
+			_, _ = io.WriteString(w, `{"code":"auth_invalid","reason":"missing_credential"}`)
+		case "/m/chat/v1/chat/completions":
+			http.Error(w, "private-sentinel", http.StatusBadGateway)
+		default:
+			t.Error("unexpected request")
+			w.WriteHeader(http.StatusNotFound)
+		}
+	}))
+	defer srv.Close()
+	for _, tc := range []struct {
+		cli, step, stage string
+		exit             int
+	}{
+		{"pi", "thread_create", "cli_version", 20},
+		{"t3", "thread_create", "git_init", 35},
+		{"t3", "stream_output", "replay_502", 43},
+	} {
+		cmd := exec.Command("../../../runtime/bin/og-gate-b-step", "--cli", tc.cli, "--step", tc.step)
+		cmd.Env = []string{
+			"PATH=" + tmp + string(os.PathListSeparator) + os.Getenv("PATH"),
+			"HOME=" + tmp, "OPENGENT_T3_BIN=" + filepath.Join(tmp, "t3"),
+			"OPENGENT_T3_ADDR=" + srv.URL, "OPENGENT_MODEL_GATEWAY_URL=" + srv.URL,
+			"OPENGENT_MODEL_GATEWAY_TOKEN=private-sentinel",
+		}
+		out, err := cmd.CombinedOutput()
+		if cmd.ProcessState == nil {
+			t.Fatal(err)
+		}
+		if cmd.ProcessState.ExitCode() != tc.exit || string(out) != "og-gate-b-step: "+tc.stage+"\n" {
+			t.Errorf("%s: wrong exit code or unsafe output", tc.stage)
+		}
 	}
 }
 

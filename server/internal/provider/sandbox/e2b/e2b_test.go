@@ -64,6 +64,7 @@ type fakeTemplate struct {
 }
 
 type fakeSandbox struct {
+	metadata                      map[string]any
 	id, instance, state, template string
 	started                       time.Time
 }
@@ -104,7 +105,7 @@ func (f *fakeE2B) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	}
 	notFound := func() { writeJSON(http.StatusNotFound, map[string]any{"code": 404, "message": "not found"}) }
 	session := func(s *fakeSandbox) map[string]any {
-		return map[string]any{"sandboxID": s.id, "templateID": "t", "clientID": "c", "envdVersion": "0.5.0", "envdAccessToken": "tok-" + s.id}
+		return map[string]any{"sandboxID": s.id, "templateID": s.template, "clientID": "c", "envdVersion": "0.5.0", "envdAccessToken": "tok-" + s.id}
 	}
 	switch {
 	case p == "/v2/sandboxes" && r.Method == http.MethodGet:
@@ -125,19 +126,19 @@ func (f *fakeE2B) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 				continue
 			}
 			if (want == "" || s.instance == want) && (len(states) == 0 || contains(states, s.state)) {
-				items = append(items, map[string]any{"sandboxID": s.id, "state": s.state, "startedAt": s.started.Format(time.RFC3339Nano), "templateID": s.template})
+				items = append(items, map[string]any{"metadata": s.metadata, "sandboxID": s.id, "state": s.state, "startedAt": s.started.Format(time.RFC3339Nano), "templateID": s.template})
 			}
 		}
 		writeJSON(http.StatusOK, items)
 	case p == "/sandboxes" && r.Method == http.MethodPost:
 		tpl := body["templateID"].(string)
-		if t, ok := f.templates[tpl]; !ok || t.status != "ready" {
+		if t := f.byID(tpl); t == nil || t.status != "ready" {
 			writeJSON(http.StatusBadRequest, map[string]any{"code": 400, "message": "template not ready"})
 			return
 		}
 		f.created = append(f.created, body)
 		f.seq++
-		s := &fakeSandbox{id: fmt.Sprintf("sb%d", f.seq), instance: body["metadata"].(map[string]any)[e2bwire.MetaInstance].(string), state: "running", started: f.clock(), template: f.templates[tpl].id}
+		s := &fakeSandbox{metadata: body["metadata"].(map[string]any), id: fmt.Sprintf("sb%d", f.seq), instance: body["metadata"].(map[string]any)[e2bwire.MetaInstance].(string), state: "running", started: f.clock(), template: tpl}
 		f.sandboxes[s.id] = s
 		writeJSON(http.StatusCreated, session(s))
 	case len(parts) == 3 && parts[0] == "sandboxes" && r.Method == http.MethodPost:
@@ -184,7 +185,7 @@ func (f *fakeE2B) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 			notFound()
 			return
 		}
-		writeJSON(http.StatusOK, map[string]any{"sandboxID": s.id, "state": s.state})
+		writeJSON(http.StatusOK, map[string]any{"sandboxID": s.id, "state": s.state, "metadata": s.metadata})
 	case len(parts) == 2 && parts[0] == "sandboxes" && r.Method == http.MethodDelete:
 		if _, ok := f.sandboxes[parts[1]]; !ok {
 			notFound()
@@ -335,7 +336,7 @@ func setup(t *testing.T) (*fakeE2B, *Driver, sandbox.Target, *recorder) {
 		Allow: []string{"localhost:7443", "localhost:7444", "10.0.0.5:7445"}, PollInterval: time.Millisecond, TTL: 30 * time.Minute, Templates: rec,
 		Resolve: fakeResolve,
 	}
-	return f, d, sandbox.Target{Driver: "e2b", Endpoint: srv.URL, APIKey: "key", SandboxURL: srv.URL}, rec
+	return f, d, sandbox.Target{TenantID: "tnt_1", Driver: "e2b", Endpoint: srv.URL, APIKey: "key", SandboxURL: srv.URL}, rec
 }
 
 func ensureReq(id string) provider.EnsureRequest {
@@ -357,7 +358,7 @@ func TestEnsureBuildsTemplateCreatesSandboxAndStartsInit(t *testing.T) {
 	require.Contains(t, f.templates, name)
 	require.Len(t, f.created, 1)
 	c := f.created[0]
-	assert.Equal(t, name, c["templateID"])
+	assert.Equal(t, f.templates[name].id, c["templateID"])
 	assert.Equal(t, true, c["autoPause"])
 	assert.EqualValues(t, 1800, c["timeout"])
 	assert.Equal(t, map[string]any{"denyOut": []any{"0.0.0.0/0"}, "allowOut": []any{"127.0.0.1", "10.0.0.5"}}, c["network"],
@@ -369,6 +370,8 @@ func TestEnsureBuildsTemplateCreatesSandboxAndStartsInit(t *testing.T) {
 	s := f.starts[0]
 	assert.Equal(t, "Basic cm9vdDo=", s.auth, "og-init starts as root")
 	assert.Equal(t, "tok-sb2", s.token)
+	assert.Empty(t, s.env[sandbox.TokenEnv], "bootstrap token must stay out of the long-running envd process")
+	assert.Equal(t, "file", s.env["OPENGENT_TUNNEL_TOKEN_DELIVERY"])
 	assert.Contains(t, s.script, "og-init")
 	assert.Equal(t, []string{"-c", e2bwire.BaseStartScript, "og-start", "127.0.0.1 localhost"}, s.args, "the platform host name is pinned in /etc/hosts")
 	assert.Equal(t, "b", s.env["OPENGENT_BOOTSTRAP"])
@@ -762,7 +765,7 @@ func TestIsStoppedTransientEmptyListingIsUnknown(t *testing.T) {
 	defer srv.Close()
 
 	d := &Driver{HTTP: srv.Client(), PollInterval: time.Millisecond, Allow: []string{"198.51.100.1:8444"}}
-	tgt := sandbox.Target{ID: "tgt_1", Driver: "e2b", Endpoint: srv.URL, SandboxURL: srv.URL, APIKey: "key"}
+	tgt := sandbox.Target{TenantID: "tnt_1", ID: "tgt_1", Driver: "e2b", Endpoint: srv.URL, SandboxURL: srv.URL, APIKey: "key"}
 	inst := provider.Instance{ID: "ins_transient", TenantID: "tnt_1", TargetID: "tgt_1"}
 
 	require.NoError(t, d.Ensure(ctx, tgt, ensureReq(inst.ID)))
@@ -948,7 +951,8 @@ func TestE2BEphemeralDescriptorAndUnfencedStop(t *testing.T) {
 	assert.Equal(t, false, f.created[0]["autoPause"])
 	rawCreate, _ := json.Marshal(f.created[0])
 	assert.NotContains(t, string(rawCreate), "ogi_e2b_tok")
-	assert.Equal(t, "ogi_e2b_tok", f.starts[0].env[sandbox.TokenEnv])
+	assert.Empty(t, f.starts[0].env[sandbox.TokenEnv])
+	require.NoError(t, d.DeliverToken(ctx, tgt, req.Instance, "ogi_e2b_tok"))
 
 	absent, err := d.VerifyEphemeralAbsent(ctx, tgt, req.Instance, f.starts[0].sandbox)
 	require.NoError(t, err)
@@ -958,4 +962,93 @@ func TestE2BEphemeralDescriptorAndUnfencedStop(t *testing.T) {
 	absent, err = d.VerifyEphemeralAbsent(ctx, tgt, req.Instance, f.starts[0].sandbox)
 	require.NoError(t, err)
 	assert.True(t, absent)
+}
+
+type recoveryRegistry struct {
+	prior     sandbox.TemplateRegistration
+	records   []sandbox.Template
+	failWrite bool
+}
+
+func (r *recoveryRegistry) LookupSandboxTemplate(context.Context, sandbox.Target, sandbox.Template) (sandbox.TemplateRegistration, error) {
+	return r.prior, nil
+}
+
+func (r *recoveryRegistry) ClaimSandboxTemplateBuild(context.Context, sandbox.Target, sandbox.Template) error {
+	return nil
+}
+
+func (r *recoveryRegistry) RecordSandboxTemplate(_ context.Context, _ sandbox.Target, tpl sandbox.Template) error {
+	r.records = append(r.records, tpl)
+	if r.failWrite {
+		return sandbox.ErrTemplateIdentity
+	}
+	return nil
+}
+
+func TestTemplateInterruptedFailure(t *testing.T) {
+	for _, tc := range []struct {
+		name, status, local, newJob string
+		rejectWrite                 bool
+	}{
+		{"error", "error", "building", "", false},
+		{"failed", "failed", "building", "", false},
+		{"write rejected", "failed", "building", "", true},
+		{"retry on owned template", "failed", "failed", "retry", false},
+		{"replayed build", "failed", "failed", "job", false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			reg := &recoveryRegistry{prior: sandbox.TemplateRegistration{
+				ResourceID: "tpl", BuildID: "job", Bound: true, Status: tc.local,
+			}, failWrite: tc.rejectWrite}
+			var creates, starts int
+			d := &Driver{Templates: reg, HTTP: &http.Client{Transport: responseTransport(func(r *http.Request) (*http.Response, error) {
+				var raw string
+				switch {
+				case strings.HasPrefix(r.URL.Path, "/templates/aliases/"):
+					raw = `{"templateID":"tpl"}`
+				case r.URL.Path == "/templates/tpl":
+					raw = fmt.Sprintf(`{"builds":[{"buildID":"job","status":%q}]}`, tc.status)
+				case r.URL.Path == "/templates/tpl/builds/job/status":
+					raw = fmt.Sprintf(`{"buildID":"job","status":%q,"reason":{"message":"pull failed"}}`, tc.status)
+				case r.URL.Path == "/v3/templates":
+					creates++
+					raw = fmt.Sprintf(`{"templateID":"tpl","buildID":%q}`, tc.newJob)
+				case r.URL.Path == "/v2/templates/tpl/builds/retry":
+					starts++
+				case r.URL.Path == "/templates/tpl/builds/retry/status":
+					raw = `{"buildID":"retry","status":"ready"}`
+				default:
+					t.Fatalf("unexpected request %s %s", r.Method, r.URL.Path)
+				}
+				return &http.Response{StatusCode: http.StatusOK, Body: io.NopCloser(strings.NewReader(raw))}, nil
+			})}}
+			err := d.Prepare(t.Context(), sandbox.Target{Endpoint: "https://e2b.test"}, "image", provider.Resources{})
+			if tc.local == "building" {
+				require.Zero(t, creates)
+				require.Zero(t, starts)
+				require.ErrorContains(t, err, "pull failed")
+				if tc.rejectWrite {
+					require.ErrorIs(t, err, sandbox.ErrTemplateIdentity)
+				}
+				require.Len(t, reg.records, 1)
+				require.Equal(t, "failed", reg.records[0].Status)
+				require.Equal(t, "tpl", reg.records[0].ResourceID)
+				require.Equal(t, "job", reg.records[0].BuildID)
+				return
+			}
+			require.Equal(t, 1, creates)
+			if tc.newJob == "job" {
+				require.ErrorIs(t, err, sandbox.ErrTemplateIdentity)
+				require.Empty(t, reg.records)
+				require.Zero(t, starts)
+				return
+			}
+			require.NoError(t, err)
+			require.Equal(t, 1, starts)
+			require.Len(t, reg.records, 2)
+			require.Equal(t, "retry", reg.records[0].BuildID)
+			require.Equal(t, "ready", reg.records[1].Status)
+		})
+	}
 }

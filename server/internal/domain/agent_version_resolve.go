@@ -66,6 +66,50 @@ func ParseAgentSemver(v string) (*semver.Version, error) {
 	return sv, nil
 }
 
+func SameAgentBuild(a, b *semver.Version) bool {
+	return a != nil && b != nil && a.String() == b.String()
+}
+
+func SameAgentBuildString(a, b string) bool {
+	if a == b {
+		return true
+	}
+	left, _ := ParseAgentSemver(a)
+	right, _ := ParseAgentSemver(b)
+	return SameAgentBuild(left, right)
+}
+
+type AgentBuildBlocks map[string]bool
+
+func agentBuildKey(version string) string {
+	if sv, err := ParseAgentSemver(version); err == nil {
+		return sv.String()
+	}
+	return version
+}
+
+func (blocks AgentBuildBlocks) Add(version string) {
+	blocks[agentBuildKey(version)] = true
+}
+
+func BlockedAgentBuilds(candidates []AgentVersionCandidate) AgentBuildBlocks {
+	blocks := make(AgentBuildBlocks)
+	for _, c := range candidates {
+		if c.Status != AgentVersionBlocked {
+			continue
+		}
+		blocks.Add(c.Version)
+	}
+	return blocks
+}
+
+func (blocks AgentBuildBlocks) Contains(version string) bool {
+	if len(blocks) == 0 {
+		return false
+	}
+	return blocks[agentBuildKey(version)]
+}
+
 func ValidateAgentSemver(v string) error {
 	_, err := ParseAgentSemver(v)
 	return err
@@ -76,12 +120,12 @@ func IsAgentSemver(v string) bool {
 }
 
 func ValidateVersionRange(expr string) error {
+	if len(expr) > 128 {
+		return ErrInvalidVersionRange
+	}
 	expr = strings.TrimSpace(expr)
 	if expr == "" {
 		return nil
-	}
-	if len(expr) > 128 {
-		return ErrInvalidVersionRange
 	}
 	if _, err := semver.NewConstraint(expr); err != nil {
 		return ErrInvalidVersionRange
@@ -90,12 +134,12 @@ func ValidateVersionRange(expr string) error {
 }
 
 func ValidateCompatibleRuntimeRange(expr string) error {
+	if len(expr) > 128 {
+		return ErrInvalidVersionRange
+	}
 	expr = strings.TrimSpace(expr)
 	if expr == "" {
 		return nil
-	}
-	if len(expr) > 128 {
-		return ErrInvalidVersionRange
 	}
 	if _, err := constraintOf(expr); err != nil {
 		return ErrInvalidVersionRange
@@ -160,8 +204,14 @@ func DefaultAgentVersionPolicy() AgentVersionPolicy {
 func ParseAgentVersionPolicy(raw []byte) (AgentVersionPolicy, error) {
 	p := DefaultAgentVersionPolicy()
 	if len(raw) > 0 {
-		if err := json.Unmarshal(raw, &p); err != nil {
+		fields := &AgentVersionPolicyUpdate{
+			Range: &p.Range, AutoDiscover: &p.AutoDiscover, AutoPublish: &p.AutoPublish, CooldownHours: &p.CooldownHours,
+		}
+		if err := json.Unmarshal(raw, &fields); err != nil {
 			return p, fmt.Errorf("decode agent version policy: %w", err)
+		}
+		if fields == nil || fields.Range == nil || fields.AutoDiscover == nil || fields.AutoPublish == nil || fields.CooldownHours == nil {
+			return p, errors.New("null agent version policy or field")
 		}
 	}
 	p.Range = strings.TrimSpace(p.Range)
@@ -190,10 +240,10 @@ func (p AgentVersionPolicy) JSON() []byte {
 }
 
 type AgentVersionPolicyUpdate struct {
-	Range         *string
-	AutoDiscover  *bool
-	AutoPublish   *string
-	CooldownHours *int
+	Range         *string `json:"range,omitempty"`
+	AutoDiscover  *bool   `json:"auto_discover,omitempty"`
+	AutoPublish   *string `json:"auto_publish,omitempty"`
+	CooldownHours *int    `json:"cooldown_hours,omitempty"`
 }
 
 func (u AgentVersionPolicyUpdate) Apply(prev AgentVersionPolicy) AgentVersionPolicy {
@@ -272,6 +322,10 @@ type parsedCandidate struct {
 }
 
 func ResolveAgentVersion(in AgentVersionResolveInput) AgentVersionResolveResult {
+	blocks := BlockedAgentBuilds(in.Candidates)
+	if len(blocks) > 0 {
+		in.Candidates = slices.DeleteFunc(slices.Clone(in.Candidates), func(c AgentVersionCandidate) bool { return blocks.Contains(c.Version) })
+	}
 	channel := in.Channel
 	if channel != "beta" {
 		channel = "stable"
@@ -289,13 +343,13 @@ func ResolveAgentVersion(in AgentVersionResolveInput) AgentVersionResolveResult 
 
 	platformC, platformOK := compileRange(in.PlatformRange)
 	tenantRange := strings.TrimSpace(in.TenantRange)
-	pinnedID := ""
+	pinnedID, pinnedVersion := "", ""
 	if tenantRange == "" && in.PinnedVersionID != "" {
 		for _, c := range in.Candidates {
 			if !c.IsImage && c.ID == in.PinnedVersionID && c.Status == AgentVersionPublished {
 				if _, err := ParseAgentSemver(c.Version); err == nil {
 					tenantRange = "=" + c.Version
-					pinnedID = c.ID
+					pinnedID, pinnedVersion = c.ID, c.Version
 				}
 				break
 			}
@@ -312,7 +366,7 @@ func ResolveAgentVersion(in AgentVersionResolveInput) AgentVersionResolveResult 
 		ConstraintIncludesPrerelease(tenantRange) ||
 		ConstraintIncludesPrerelease(in.RuntimeConstraint)
 
-	eligibleBySemver := map[string]parsedCandidate{}
+	eligibleByVersion := map[string]parsedCandidate{}
 	for _, c := range in.Candidates {
 		if !c.IsImage {
 			if c.Status != AgentVersionPublished {
@@ -347,18 +401,21 @@ func ResolveAgentVersion(in AgentVersionResolveInput) AgentVersionResolveResult 
 		if !hasAnyConstraint && sv.Prerelease() != "" && !allowPrerelease && channel != "beta" && (pinnedID == "" || c.ID != pinnedID) {
 			continue
 		}
-		key := sv.String()
-		if prev, dup := eligibleBySemver[key]; dup {
+		if pinnedID != "" && c.ID != pinnedID && (!c.IsImage || !SameAgentBuildString(c.Version, pinnedVersion)) {
+			continue
+		}
+		key := c.Version
+		if prev, dup := eligibleByVersion[key]; dup {
 			if c.IsImage && !prev.cand.IsImage {
-				eligibleBySemver[key] = parsedCandidate{cand: c, sv: sv}
+				eligibleByVersion[key] = parsedCandidate{cand: c, sv: sv}
 			}
 			continue
 		}
-		eligibleBySemver[key] = parsedCandidate{cand: c, sv: sv}
+		eligibleByVersion[key] = parsedCandidate{cand: c, sv: sv}
 	}
 
-	eligible := make([]parsedCandidate, 0, len(eligibleBySemver))
-	for _, pc := range eligibleBySemver {
+	eligible := make([]parsedCandidate, 0, len(eligibleByVersion))
+	for _, pc := range eligibleByVersion {
 		eligible = append(eligible, pc)
 	}
 	slices.SortFunc(eligible, func(a, b parsedCandidate) int {
@@ -388,9 +445,20 @@ func ResolveAgentVersion(in AgentVersionResolveInput) AgentVersionResolveResult 
 		if target == "" {
 			return parsedCandidate{}, false
 		}
+		if imageCand != nil && SameAgentBuildString(imageCand.Version, target) {
+			if image, ok := eligibleByVersion[imageCand.Version]; ok && image.cand.IsImage {
+				return image, true
+			}
+		}
+		if exact, ok := eligibleByVersion[target]; ok {
+			return exact, true
+		}
 		targetSV, err := ParseAgentSemver(target)
+		if err != nil {
+			return parsedCandidate{}, false
+		}
 		for _, pc := range eligible {
-			if pc.cand.Version == target || (err == nil && pc.sv.Equal(targetSV)) {
+			if SameAgentBuild(pc.sv, targetSV) {
 				return pc, true
 			}
 		}
@@ -402,16 +470,16 @@ func ResolveAgentVersion(in AgentVersionResolveInput) AgentVersionResolveResult 
 		if pc, ok := findVersion(member); ok {
 			winner = pc
 		}
-	} else if upgradePolicy == TenantAgentUpgradeKeep && strings.TrimSpace(in.RecordedVersion) != "" {
-		if pc, ok := findVersion(in.RecordedVersion); ok {
+	} else if strings.TrimSpace(in.RecordedVersion) != "" {
+		if pc, ok := findVersion(in.RecordedVersion); !ok {
+			res.RecordedInvalid = true
+			res.Warning = VersionWarningRecordedInvalidated
+		} else if upgradePolicy == TenantAgentUpgradeKeep {
 			winner = pc
 			res.KeptRecorded = true
 			if latest.sv.GreaterThan(pc.sv) {
 				res.UpgradeAvailable = true
 			}
-		} else {
-			res.RecordedInvalid = true
-			res.Warning = VersionWarningRecordedInvalidated
 		}
 	}
 

@@ -61,6 +61,9 @@ type StatusError struct {
 }
 
 func (e *StatusError) Error() string {
+	if e.Body == "" {
+		return fmt.Sprintf("%s %s: status %d", e.Method, e.Path, e.Code)
+	}
 	return fmt.Sprintf("%s %s: status %d: %s", e.Method, e.Path, e.Code, e.Body)
 }
 
@@ -94,7 +97,12 @@ func (c *Client) http() *http.Client {
 				return tc, nil
 			},
 		}
-		c.client = &http.Client{Transport: c.tr}
+		c.client = &http.Client{
+			Transport: c.tr,
+			CheckRedirect: func(*http.Request, []*http.Request) error {
+				return http.ErrUseLastResponse
+			},
+		}
 	})
 	return c.client
 }
@@ -124,6 +132,10 @@ func (c *Client) do(ctx context.Context, method, path string, body, out any, wan
 		return nil
 	}
 	if resp.StatusCode != want {
+		switch path {
+		case "/v1/pairing", "/v1/pairing:abort", "/v1/sessions:revoke":
+			return &StatusError{Method: method, Path: path, Code: resp.StatusCode}
+		}
 		limit := int64(512)
 		if _, ok := out.(*SyncResult); ok {
 			limit = 1 << 20
@@ -150,7 +162,15 @@ func (c *Client) do(ctx context.Context, method, path string, body, out any, wan
 		return &StatusError{Method: method, Path: path, Code: resp.StatusCode, Body: string(bytes.TrimSpace(msg))}
 	}
 	if out != nil {
-		return json.NewDecoder(io.LimitReader(resp.Body, 1<<20)).Decode(out)
+		const maxReply = 1 << 20
+		data, err := io.ReadAll(io.LimitReader(resp.Body, maxReply+1))
+		if err != nil {
+			return err
+		}
+		if len(data) > maxReply {
+			return errors.New("runtime agent response too large")
+		}
+		return json.Unmarshal(data, out)
 	}
 	return nil
 }
@@ -197,22 +217,29 @@ func (c *Client) Status(ctx context.Context) (StatusResponse, error) {
 }
 
 func (c *Client) IssuePairing(ctx context.Context) (Pairing, error) {
-	var out Pairing
-	err := c.do(ctx, http.MethodPost, "/v1/pairing", nil, &out, http.StatusOK)
-	return out, err
+	return c.issuePairing(ctx, nil)
 }
 
 func (c *Client) IssueBreakGlassPairing(ctx context.Context, scopes []string, label string) (Pairing, error) {
-	var out Pairing
-	err := c.do(ctx, http.MethodPost, "/v1/pairing", map[string]any{"scopes": scopes, "label": label}, &out, http.StatusOK)
-	return out, err
+	if err := oginit.ValidBreakGlassPairing(scopes, label); err != nil {
+		return Pairing{}, err
+	}
+	return c.issuePairing(ctx, pairingRequest{Scopes: scopes, Label: label})
+}
+
+func (c *Client) issuePairing(ctx context.Context, body any) (Pairing, error) {
+	var out oginit.Pairing
+	if err := c.do(ctx, http.MethodPost, "/v1/pairing", body, &out, http.StatusOK); err != nil {
+		return Pairing{}, err
+	}
+	return Pairing(out), nil
 }
 
 func (c *Client) AbortPairing(ctx context.Context, pairingID string) error {
-	var out struct {
-		OK      bool `json:"ok"`
-		Aborted bool `json:"aborted"`
+	if !oginit.ValidPairingID(pairingID) {
+		return errors.New("invalid pairing id")
 	}
+	var out json.RawMessage
 	err := c.do(ctx, http.MethodPost, "/v1/pairing:abort", map[string]string{"id": pairingID}, &out, http.StatusOK)
 	if err != nil {
 		var se *StatusError
@@ -221,26 +248,25 @@ func (c *Client) AbortPairing(ctx context.Context, pairingID string) error {
 		}
 		return err
 	}
-	if !out.Aborted {
+	if !oginit.ValidAbortReceipt(out) {
 		return errors.New("runtime agent did not acknowledge abort_pairing")
 	}
 	return nil
 }
 
 func (c *Client) RevokeLabeledSessions(ctx context.Context, label string) (int, error) {
-	var out struct {
-		Revoked int `json:"revoked"`
+	if !oginit.ValidGrantLabel(label) {
+		return 0, errors.New("invalid session label")
 	}
+	var out revocationReceipt
 	err := c.do(ctx, http.MethodPost, "/v1/sessions:revoke", map[string]string{"label": label}, &out, http.StatusOK)
-	return out.Revoked, err
+	return out.count, err
 }
 
 func (c *Client) RevokeSessions(ctx context.Context) (int, error) {
-	var out struct {
-		Revoked int `json:"revoked"`
-	}
+	var out revocationReceipt
 	err := c.do(ctx, http.MethodPost, "/v1/sessions:revoke", nil, &out, http.StatusOK)
-	return out.Revoked, err
+	return out.count, err
 }
 
 func (c *Client) Activity(ctx context.Context) (Activity, error) {
@@ -367,9 +393,7 @@ func (c *Client) EnvironmentID(ctx context.Context) (string, error) {
 	if err != nil {
 		return "", err
 	}
-	hc := c.http()
-	hc.CheckRedirect = func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }
-	resp, err := hc.Do(req)
+	resp, err := c.http().Do(req)
 	if err != nil {
 		return "", &DescriptorError{Category: "transport", err: err}
 	}

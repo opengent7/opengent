@@ -3,6 +3,7 @@ package service
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"io"
 	"log/slog"
 	"net/url"
@@ -20,6 +21,7 @@ import (
 	"github.com/opengent7/opengent/server/internal/domain"
 	"github.com/opengent7/opengent/server/internal/pkg/errs"
 	"github.com/opengent7/opengent/server/internal/store/sqlc"
+	"github.com/opengent7/opengent/server/internal/tenant"
 )
 
 type allowAllLimiter struct{}
@@ -73,6 +75,71 @@ func TestSSOAuthorizeV2RedirectsWithoutInitiatorNonce(t *testing.T) {
 	}
 }
 
+func TestSSOFailureAuditUsesVerifiedScopeOnly(t *testing.T) {
+	for _, verified := range []string{"", "tnt_verified"} {
+		calls := 0
+		db := mockQueryDB{exec: func(query string, args ...any) (pgconn.CommandTag, error) {
+			calls++
+			id := args[1].(pgtype.Text)
+			if !strings.Contains(query, "-- name: InsertAuditLog ") || id.Valid != (verified != "") || id.String != verified ||
+				args[3] != "anonymous" || args[4] != "" || args[9] != verified || args[11] != audit.ResultFailure {
+				t.Fatal("failure audit attributed to an unverified tenant or actor")
+			}
+			var params map[string]string
+			if err := json.Unmarshal(args[10].([]byte), &params); err != nil || len(params) != 2 ||
+				params["stage"] != "callback" || params["reason"] != "exchange_failed" {
+				t.Fatal("failure audit must contain only the stage and controlled reason")
+			}
+			return pgconn.NewCommandTag("INSERT 0 1"), nil
+		}}
+		svc := newTestSSOV2Service(sqlc.New(db), time.Now())
+		var log strings.Builder
+		svc.logger = slog.New(slog.NewJSONHandler(&log, nil))
+		ctx := tenant.With(t.Context(), tenant.Scope{TenantID: "tnt_request", Role: authz.TenantAdmin})
+		svc.recordSSOFailure(ctx, verified, actionSSO, "callback", ssoErr("exchange_failed", errors.New("external response")))
+		if verified == "" {
+			var event map[string]string
+			if err := json.Unmarshal([]byte(log.String()), &event); err != nil || calls != 0 ||
+				event["stage"] != "callback" || event["reason"] != "exchange_failed" || event["action"] != actionSSO ||
+				strings.Contains(log.String(), "external response") || strings.Contains(log.String(), "tnt_request") {
+				t.Fatal("unmatched state must produce a sanitized anonymous log only")
+			}
+		} else if calls != 1 || log.Len() != 0 {
+			t.Fatal("expected a single independent failure audit")
+		}
+	}
+}
+
+func TestSSOCompletionReplayAnonymousLog(t *testing.T) {
+	db := mockQueryDB{queryRow: func(query string, _ ...any) pgx.Row {
+		return funcRow{scan: func(dest ...any) error {
+			switch {
+			case strings.Contains(query, "-- name: GetTenantBySlug "):
+				*dest[0].(*string) = "tnt_unverified"
+				return nil
+			case strings.Contains(query, "-- name: LockOIDCCompletion "):
+				return pgx.ErrNoRows
+			default:
+				t.Fatalf("unexpected query: %s", query)
+				return nil
+			}
+		}}
+	}}
+	svc := newTestSSOV2Service(sqlc.New(db), time.Now())
+	var log strings.Builder
+	svc.logger = slog.New(slog.NewJSONHandler(&log, nil))
+	_, err := svc.CompleteLogin(t.Context(), "unverified.replay-marker", "binding-marker")
+	if err == nil || errs.From(err).Code != errs.CodeUnauthenticated {
+		t.Fatal("replayed completion must be rejected")
+	}
+	var event map[string]string
+	if err := json.Unmarshal([]byte(log.String()), &event); err != nil || event["action"] != actionSSO ||
+		event["stage"] != "complete" || event["reason"] != string(errs.CodeUnauthenticated) ||
+		strings.Contains(log.String(), "unverified") || strings.Contains(log.String(), "marker") {
+		t.Fatal("expected anonymous replay log without slug, tenant or credentials")
+	}
+}
+
 func TestSSOCompleteLoginV2BindingExpiryAndBoundFlow(t *testing.T) {
 	now := time.Unix(1_800_000_000, 0).UTC()
 	bindingCookie := "browser-binding-secret-1"
@@ -93,7 +160,7 @@ func TestSSOCompleteLoginV2BindingExpiryAndBoundFlow(t *testing.T) {
 		q := sqlc.New(mockQueryDB{
 			queryRow: func(query string, _ ...any) pgx.Row {
 				switch {
-				case strings.Contains(query, "-- name: GetTenantBySlug "):
+				case strings.Contains(query, "-- name: GetTenantBySlug "), strings.Contains(query, "-- name: GetSSOTenantForShare "):
 					return funcRow{scan: func(dest ...any) error {
 						*dest[0].(*string) = "tnt_1"
 						*dest[1].(*string) = "Acme"
@@ -117,9 +184,10 @@ func TestSSOCompleteLoginV2BindingExpiryAndBoundFlow(t *testing.T) {
 						*dest[15].(*pgtype.Text) = pgtype.Text{String: "https://idp.example.com", Valid: true}
 						*dest[16].(*pgtype.Text) = pgtype.Text{String: "sub_1", Valid: true}
 						*dest[20].(*[]byte) = groupsJSON
+						*dest[21].(*string) = "revision-1"
 						return nil
 					}}
-				case strings.Contains(query, "-- name: GetTenantSSOProvider "):
+				case strings.Contains(query, "-- name: GetSSOProviderForShare "):
 					return funcRow{scan: func(dest ...any) error {
 						*dest[0].(*string) = "sso_1"
 						*dest[1].(*string) = "tnt_1"
@@ -129,19 +197,21 @@ func TestSSOCompleteLoginV2BindingExpiryAndBoundFlow(t *testing.T) {
 						*dest[7].(*[]byte) = mappingsJSON
 						*dest[9].(*bool) = true
 						*dest[12].(*string) = ssoProtocolOIDC
+						*dest[15].(*string) = "revision-1"
 						return nil
 					}}
-				case strings.Contains(query, "-- name: GetMember "):
+				case strings.Contains(query, "-- name: GetSSOMembershipForUpdate "):
 					if !opts.memberExists {
 						return funcRow{scan: func(...any) error { return pgx.ErrNoRows }}
 					}
 					return funcRow{scan: func(dest ...any) error {
-						*dest[0].(*string) = "usr_1"
-						*dest[1].(*string) = opts.memberRole
-						*dest[2].(*string) = "active"
+						*dest[0].(*string) = "tnt_1"
+						*dest[1].(*string) = "usr_1"
+						*dest[2].(*string) = opts.memberRole
+						*dest[3].(*string) = "active"
 						return nil
 					}}
-				case strings.Contains(query, "-- name: GetOIDCIdentity "):
+				case strings.Contains(query, "-- name: GetSSOIdentityForShare "):
 					return funcRow{scan: func(dest ...any) error {
 						*dest[0].(*string) = "tnt_1"
 						*dest[1].(*string) = "https://idp.example.com"
@@ -149,13 +219,14 @@ func TestSSOCompleteLoginV2BindingExpiryAndBoundFlow(t *testing.T) {
 						*dest[3].(*string) = "usr_1"
 						return nil
 					}}
-				case strings.Contains(query, "-- name: GetUser "):
+				case strings.Contains(query, "-- name: GetSSOUserForUpdate "):
 					return funcRow{scan: func(dest ...any) error {
 						*dest[0].(*string) = "usr_1"
 						*dest[1].(*string) = "alice@acme.test"
 						*dest[2].(*string) = "Alice"
 						*dest[4].(*string) = "active"
 						*dest[5].(*bool) = false
+						*dest[18].(*string) = "human"
 						return nil
 					}}
 				case strings.Contains(query, "-- name: CountActiveTenantAdmins "):

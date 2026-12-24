@@ -90,6 +90,7 @@ func buildFullRuntimeOverlayImage(t *testing.T, cli *dockerclient.Client, baseIm
 
 	dockerfile := fmt.Sprintf(`FROM %s
 COPY og-init runtime-agent /opt/opengent/runtime/
+RUN ln -sf og-init /opt/opengent/runtime/og-identity
 COPY bin/ /opt/opengent/bin/
 RUN chmod 0755 /opt/opengent/runtime/og-init /opt/opengent/runtime/runtime-agent /opt/opengent/bin/*
 `, baseImage)

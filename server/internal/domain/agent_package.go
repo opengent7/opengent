@@ -4,6 +4,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"regexp"
 	"slices"
 	"strings"
 
@@ -200,8 +201,10 @@ func versionOf(v string) (*semver.Version, error) {
 	return semver.NewVersion(v)
 }
 
+var runtimeOperandPrefix = regexp.MustCompile(`(^|[\s,=<>~^]|\|\|)rt-(v?[0-9xX*])`)
+
 func constraintOf(c string) (*semver.Constraints, error) {
-	return semver.NewConstraint(strings.ReplaceAll(strings.TrimSpace(c), "rt-", ""))
+	return semver.NewConstraint(runtimeOperandPrefix.ReplaceAllString(strings.TrimSpace(c), "$1$2"))
 }
 
 func AgentVersionCompatible(agentVersion, compatibleRuntime, runtimeVersion, agentConstraint string) bool {

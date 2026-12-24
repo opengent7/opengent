@@ -52,7 +52,10 @@ test.describe("skills, MCP and plugins", () => {
     await page.goto("./t/acme/capabilities?tab=mcp");
     await page.getByRole("button", { name: "新建 MCP Server" }).first().click();
     const dialog = page.getByRole("dialog");
+    await dialog.getByLabel("名称").fill("t3-code-direct");
+    await expect(dialog.getByText(/T3.*48.*t3-code-direct/)).toBeVisible();
     await dialog.getByLabel("名称").fill("jira");
+    await expect(dialog.getByText(/T3.*48.*t3-code-direct/)).toHaveCount(0);
     await dialog.getByRole("button", { name: "远程" }).click();
     await dialog.getByRole("button", { name: "实例直连" }).click();
     await dialog.getByLabel("地址").fill("https://jira.example.com/mcp");

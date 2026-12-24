@@ -6,10 +6,12 @@ import (
 	"fmt"
 	"time"
 
+	"github.com/jackc/pgx/v5"
 	"golang.org/x/sync/errgroup"
 
 	"github.com/opengent7/opengent/server/internal/audit"
 	"github.com/opengent7/opengent/server/internal/domain"
+	"github.com/opengent7/opengent/server/internal/lifecycle"
 	"github.com/opengent7/opengent/server/internal/pkg/errs"
 	"github.com/opengent7/opengent/server/internal/provider"
 	"github.com/opengent7/opengent/server/internal/provider/sandbox"
@@ -30,11 +32,12 @@ const (
 )
 
 type EgressReapplyResult struct {
-	InstanceID string
-	Name       string
-	State      string
-	Status     string
-	Message    string
+	InstanceID     string
+	Name           string
+	State          string
+	Status         string
+	Message        string
+	reconciliation string
 }
 
 type EgressReapplyView struct {
@@ -72,27 +75,49 @@ func (s *TargetService) ReapplySandboxEgress(ctx context.Context, targetID strin
 		return nil, err
 	}
 	view := s.reapply(ctx, cfg, insts)
-	if err := s.manage(ctx, func(q *sqlc.Queries, _ tenantScope) error {
-		return s.audit.Record(ctx, q, reapplyAudit(view, "manual"))
+	auditCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 5*time.Second)
+	defer cancel()
+	if err := s.manage(auditCtx, func(q *sqlc.Queries, _ tenantScope) error {
+		return s.recordReapply(auditCtx, q, cfg, insts, view, "manual")
 	}); err != nil {
 		return nil, err
 	}
 	return view, nil
 }
 
-func reapplyAudit(v *EgressReapplyView, trigger string) audit.Entry {
+func (s *TargetService) recordReapply(ctx context.Context, q *sqlc.Queries, cfg sqlc.TargetSandboxConfig, insts []sqlc.AgentInstance, v *EgressReapplyView, trigger string) error {
+	reconciled := map[string]string{}
 	applied := []string{}
-	for _, r := range v.Results {
-		if r.Status == EgressReapplyApplied {
-			applied = append(applied, r.InstanceID)
+	for i := range v.Results {
+		r := &v.Results[i]
+		if r.reconciliation != "" {
+			reconciled[r.InstanceID] = r.reconciliation
 		}
+		if r.Status != EgressReapplyApplied {
+			continue
+		}
+		expected := egressReplay{cfg, insts[i]}
+		current, err := expected.load(ctx, q)
+		if err != nil && !errors.Is(err, pgx.ErrNoRows) {
+			return err
+		}
+		if err != nil || !expected.matches(current) {
+			r.Status, r.Message = EgressReapplyFailed, errEgressReplayChanged.Error()
+			continue
+		}
+		applied = append(applied, r.InstanceID)
 	}
-	return audit.Entry{
+	e := audit.Entry{
 		Action: "reapplyTargetSandboxEgress", ResourceType: "target", ResourceID: v.TargetID,
 		Params: map[string]any{
 			"driver": v.Driver, "supported": v.Supported, "trigger": trigger, "counts": v.counts(), "applied_instance_ids": applied,
+			"configuration_revision": cfg.ConfigurationRevision, "reconciliation": reconciled,
 		},
 	}
+	if trigger == "startup" {
+		e.TenantID, e.ActorType, e.ActorID = cfg.TenantID, audit.ActorSystem, "system"
+	}
+	return s.audit.Record(ctx, q, e)
 }
 
 func (s *TargetService) reapply(ctx context.Context, cfg sqlc.TargetSandboxConfig, insts []sqlc.AgentInstance) *EgressReapplyView {
@@ -100,7 +125,8 @@ func (s *TargetService) reapply(ctx context.Context, cfg sqlc.TargetSandboxConfi
 	for i, inst := range insts {
 		view.Results[i] = EgressReapplyResult{InstanceID: inst.ID, Name: inst.Name, State: inst.State, Status: EgressReapplyUnsupported}
 	}
-	ra, ok := s.sandboxDrivers[cfg.Driver].(sandbox.TunnelEgressReapplier)
+	driver, _ := s.sandboxDriver(cfg.Driver)
+	ra, ok := driver.(sandbox.TunnelEgressReapplier)
 	if !ok {
 		for i := range view.Results {
 			view.Results[i].Message = sandbox.ErrEgressReapplyUnsupported.Error()
@@ -114,18 +140,11 @@ func (s *TargetService) reapply(ctx context.Context, cfg sqlc.TargetSandboxConfi
 		return view
 	}
 	view.Supported = true
-	t, err := s.decryptedTarget(cfg)
-	if err != nil {
-		for i := range view.Results {
-			view.Results[i].Status, view.Results[i].Message = EgressReapplyFailed, err.Error()
-		}
-		return view
-	}
 	g, gctx := errgroup.WithContext(ctx)
 	g.SetLimit(egressReapplyConcurrency)
 	for i, inst := range insts {
 		g.Go(func() error {
-			view.Results[i].Status, view.Results[i].Message = s.reapplyOne(gctx, ra, t, inst)
+			s.reapplyOne(gctx, ra, egressReplay{cfg, inst}, &view.Results[i])
 			return nil
 		})
 	}
@@ -133,26 +152,222 @@ func (s *TargetService) reapply(ctx context.Context, cfg sqlc.TargetSandboxConfi
 	return view
 }
 
-func (s *TargetService) reapplyOne(ctx context.Context, ra sandbox.TunnelEgressReapplier, t sandbox.Target, inst sqlc.AgentInstance) (string, string) {
-	addrs, err := s.install.PlatformEntry(inst.PlatformEntry.String)
+var errEgressReplayChanged = errors.New("sandbox configuration or running instance changed during egress reapply")
+
+type egressReplay struct {
+	cfg  sqlc.TargetSandboxConfig
+	inst sqlc.AgentInstance
+}
+
+func (r egressReplay) load(ctx context.Context, q *sqlc.Queries) (egressReplay, error) {
+	cfg, err := q.GetTargetSandboxConfigForUpdate(ctx, sqlc.GetTargetSandboxConfigForUpdateParams{TenantID: r.cfg.TenantID, TargetID: r.cfg.TargetID})
 	if err != nil {
-		return EgressReapplyFailed, err.Error()
+		return egressReplay{}, err
 	}
-	cctx, cancel := context.WithTimeout(ctx, egressReapplyTimeout)
-	defer cancel()
-	err = ra.ReapplyTunnelEgress(cctx, t, provider.Instance{
-		ID: inst.ID, TenantID: inst.TenantID, ProjectID: inst.ProjectID, TargetID: inst.TargetID.String,
-	}, addrs.List())
+	inst, err := q.GetInstanceForShare(ctx, sqlc.GetInstanceForShareParams{TenantID: r.cfg.TenantID, ID: r.inst.ID})
+	return egressReplay{cfg, inst}, err
+}
+
+func (r egressReplay) sameRun(next egressReplay) bool {
+	a, b := r.inst, next.inst
+	return r.cfg.TenantID == next.cfg.TenantID && r.cfg.TargetID == next.cfg.TargetID && r.cfg.Driver == next.cfg.Driver &&
+		a.TenantID == r.cfg.TenantID && a.TargetID.Valid && a.TargetID.String == r.cfg.TargetID &&
+		a.ID == b.ID && a.TenantID == b.TenantID && a.TargetID == b.TargetID && a.OwnerID == b.OwnerID && a.ProjectID == b.ProjectID &&
+		a.State == string(domain.StateRunning) && a.State == b.State && a.DesiredState == "running" && a.DesiredState == b.DesiredState &&
+		a.StateChangedAt == b.StateChangedAt && a.RuntimeRunOpID == b.RuntimeRunOpID && a.LastEnsureOpID == b.LastEnsureOpID && a.DataGeneration == b.DataGeneration
+}
+
+func (r egressReplay) matches(next egressReplay) bool {
+	return r.sameRun(next) && next.cfg.EgressMode == r.cfg.EgressMode &&
+		next.cfg.ConfigurationRevision == r.cfg.ConfigurationRevision && next.inst.PlatformEntry == r.inst.PlatformEntry
+}
+
+func (s *TargetService) currentReplay(ctx context.Context, r egressReplay) (egressReplay, error) {
+	var current egressReplay
+	err := s.store.WithScopeTx(ctx, store.Scope{TenantID: r.cfg.TenantID}, func(q *sqlc.Queries, _ pgx.Tx) error {
+		var err error
+		current, err = r.load(ctx, q)
+		return err
+	})
+	return current, err
+}
+
+func (s *TargetService) dispatchReplay(ctx context.Context, ra sandbox.TunnelEgressReapplier, r egressReplay) (bool, error) {
+	check := func(ctx context.Context) error {
+		current, err := s.currentReplay(ctx, r)
+		if err != nil {
+			return err
+		}
+		if !r.matches(current) {
+			return errEgressReplayChanged
+		}
+		return ctx.Err()
+	}
+	addrs, err := s.install.PlatformEntry(r.inst.PlatformEntry.String)
+	if err != nil {
+		return false, err
+	}
+	if checker, ok := ra.(sandbox.TargetEgressReapplyChecker); ok && !checker.SupportsTunnelEgressReapply(sandboxConfigTarget(r.cfg, "")) {
+		return false, sandbox.ErrEgressReapplyUnsupported
+	}
+	if err := check(ctx); err != nil {
+		return false, err
+	}
+	t, err := s.decryptedTarget(r.cfg)
+	if err != nil {
+		return false, err
+	}
+	inst := provider.Instance{ID: r.inst.ID, TenantID: r.inst.TenantID, ProjectID: r.inst.ProjectID, TargetID: r.cfg.TargetID, DataClass: r.inst.DataClass}
+	if t.EgressMode == domain.SandboxEgressModePlatform {
+		pins, ok := ra.(sandbox.PlatformPinRefresher)
+		if !ok {
+			return false, sandbox.ErrEgressReapplyUnsupported
+		}
+		return true, pins.RefreshPlatformPins(ctx, t, inst, addrs.List(), check)
+	}
+	if checked, ok := ra.(sandbox.CheckedTunnelEgressReapplier); ok {
+		return true, checked.ReapplyTunnelEgressChecked(ctx, t, inst, addrs.List(), check)
+	}
+	return true, ra.ReapplyTunnelEgress(ctx, t, inst, addrs.List())
+}
+
+func (s *TargetService) reapplyOne(ctx context.Context, ra sandbox.TunnelEgressReapplier, r egressReplay, result *EgressReapplyResult) {
+	if r.inst.State != string(domain.StateRunning) || r.inst.DesiredState != "running" {
+		result.Status = EgressReapplyNotRunning
+		return
+	}
+	result.Status, result.Message = EgressReapplyFailed, "sandbox egress reapply failed"
+	if r.cfg.EgressMode != domain.SandboxEgressModeTunnel {
+		return
+	}
+	callCtx, cancel := context.WithTimeout(ctx, egressReapplyTimeout)
+	dispatched, err := s.dispatchReplay(callCtx, ra, r)
+	cancel()
 	switch {
-	case err == nil:
-		return EgressReapplyApplied, ""
 	case errors.Is(err, sandbox.ErrNoRunningSandbox):
-		return EgressReapplyNotRunning, ""
+		result.Status, result.Message = EgressReapplyNotRunning, ""
+		return
 	case errors.Is(err, sandbox.ErrEgressReapplyUnsupported):
-		return EgressReapplyUnsupported, err.Error()
+		result.Status, result.Message = EgressReapplyUnsupported, sandbox.ErrEgressReapplyUnsupported.Error()
+		return
 	}
-	s.log().WarnContext(ctx, "reapply sandbox egress rules", "tenant_id", inst.TenantID, "instance_id", inst.ID, "error", err)
-	return EgressReapplyFailed, truncate(err.Error(), 500)
+	if !dispatched {
+		if errors.Is(err, errEgressReplayChanged) {
+			result.Message = err.Error()
+		}
+		return
+	}
+	repairCtx, stop := context.WithTimeout(context.WithoutCancel(ctx), egressReapplyTimeout)
+	defer stop()
+	current, readErr := s.currentReplay(repairCtx, r)
+	if readErr != nil {
+		if !errors.Is(readErr, pgx.ErrNoRows) {
+			result.reconciliation = s.forceReplaySync(repairCtx, r)
+		}
+		return
+	}
+	if r.matches(current) {
+		if err == nil {
+			result.Status, result.Message = EgressReapplyApplied, ""
+		}
+		return
+	}
+	result.Message = errEgressReplayChanged.Error()
+	if !r.sameRun(current) {
+		return
+	}
+	result.reconciliation = s.reconcileReplay(repairCtx, ra, r, current)
+}
+
+func (s *TargetService) reconcileReplay(ctx context.Context, ra sandbox.TunnelEgressReapplier, previous, r egressReplay) string {
+	for range 2 {
+		var err error
+		var outcome string
+		switch r.cfg.EgressMode {
+		case domain.SandboxEgressModeTunnel:
+			_, err = s.dispatchReplay(ctx, ra, r)
+			if errors.Is(err, sandbox.ErrNoRunningSandbox) || errors.Is(err, sandbox.ErrEgressReapplyUnsupported) {
+				return "failed"
+			}
+			outcome = "tunnel"
+		case domain.SandboxEgressModePlatform:
+			outcome = s.forceReplaySync(ctx, r)
+			if _, ok := ra.(sandbox.PlatformPinRefresher); ok && previous.inst.PlatformEntry != r.inst.PlatformEntry {
+				_, err = s.dispatchReplay(ctx, ra, r)
+			}
+			if outcome != "synced" {
+				return outcome
+			}
+		default:
+			return "failed"
+		}
+		current, readErr := s.currentReplay(ctx, r)
+		if readErr != nil || !r.sameRun(current) {
+			return "failed"
+		}
+		if r.matches(current) {
+			if err == nil {
+				return outcome
+			}
+			if r.cfg.EgressMode == domain.SandboxEgressModePlatform {
+				return "failed"
+			}
+			break
+		}
+		previous, r = r, current
+	}
+	return s.forceReplaySync(ctx, r)
+}
+
+func (s *TargetService) forceReplaySync(ctx context.Context, r egressReplay) string {
+	syncer, ok := s.egress.(lifecycle.PlatformInstanceEgressSyncer)
+	if !ok {
+		return "failed"
+	}
+	driver, _ := s.sandboxDriver(r.cfg.Driver)
+	if _, ok := sandbox.AsEgressApplier(driver); !ok {
+		return "failed"
+	}
+	now := s.clock.Now()
+	err := s.store.WithScopeTx(ctx, store.Scope{TenantID: r.cfg.TenantID}, func(q *sqlc.Queries, _ pgx.Tx) error {
+		current, err := r.load(ctx, q)
+		if err != nil {
+			return err
+		}
+		if !r.sameRun(current) {
+			return errEgressReplayChanged
+		}
+		r = current
+		return q.InvalidateInstancePlatformEgressOnLeaseLoss(ctx, sqlc.InvalidateInstancePlatformEgressOnLeaseLossParams{
+			TenantID: r.cfg.TenantID, TargetID: r.cfg.TargetID, InstanceID: r.inst.ID, Now: ts(now),
+			PendingDigest: "stale-tunnel-reapply", LastError: errEgressReplayChanged.Error(),
+		})
+	})
+	if err != nil {
+		return "failed"
+	}
+	retry, err := syncer.SyncPlatformEgressInstance(ctx, r.cfg.TenantID, r.inst.ID, now, true)
+	if err == nil && retry == 0 {
+		var applied bool
+		err = s.store.WithScope(ctx, store.Scope{TenantID: r.cfg.TenantID}, func(q *sqlc.Queries) error {
+			state, err := q.GetInstancePlatformEgress(ctx, sqlc.GetInstancePlatformEgressParams{TenantID: r.cfg.TenantID, InstanceID: r.inst.ID})
+			if errors.Is(err, pgx.ErrNoRows) && r.cfg.EgressMode == domain.SandboxEgressModeTunnel {
+				applied = true
+				return nil
+			}
+			applied = state.TargetID == r.cfg.TargetID && state.PendingDigest == "" && state.AppliedDigest != ""
+			return err
+		})
+		if err == nil && applied {
+			return "synced"
+		}
+	}
+	if s.queue != nil {
+		if err := s.queue.EnqueuePlatformEgressSyncNow(ctx); err != nil {
+			s.log().WarnContext(ctx, "schedule sandbox egress reconciliation", "instance_id", r.inst.ID, "error", err)
+		}
+	}
+	return "pending"
 }
 
 func (s *TargetService) decryptedTarget(cfg sqlc.TargetSandboxConfig) (sandbox.Target, error) {
@@ -185,7 +400,8 @@ func (s *TargetService) ReapplyEgressOnStartup(ctx context.Context) error {
 		if ctx.Err() != nil {
 			return ctx.Err()
 		}
-		if _, ok := s.sandboxDrivers[tr.Driver].(sandbox.TunnelEgressReapplier); !ok {
+		driver, _ := s.sandboxDriver(tr.Driver)
+		if _, ok := driver.(sandbox.TunnelEgressReapplier); !ok {
 			continue
 		}
 		if err := s.reapplyAsSystem(ctx, tr.TenantID, tr.TargetID); err != nil {
@@ -214,13 +430,14 @@ func (s *TargetService) reapplyAsSystem(ctx context.Context, tenantID, targetID 
 	if len(insts) == 0 || cfg.EgressMode != domain.SandboxEgressModeTunnel {
 		return nil
 	}
-	if checker, hasChecker := s.sandboxDrivers[cfg.Driver].(sandbox.TargetEgressReapplyChecker); hasChecker && !checker.SupportsTunnelEgressReapply(sandboxConfigTarget(cfg, "")) {
+	driver, _ := s.sandboxDriver(cfg.Driver)
+	if checker, hasChecker := driver.(sandbox.TargetEgressReapplyChecker); hasChecker && !checker.SupportsTunnelEgressReapply(sandboxConfigTarget(cfg, "")) {
 		return nil
 	}
 	view := s.reapply(ctx, cfg, insts)
-	return s.store.WithScope(ctx, scope, func(q *sqlc.Queries) error {
-		e := reapplyAudit(view, "startup")
-		e.TenantID, e.ActorType, e.ActorID = tenantID, audit.ActorSystem, "system"
-		return s.audit.Record(ctx, q, e)
+	auditCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 5*time.Second)
+	defer cancel()
+	return s.store.WithScope(auditCtx, scope, func(q *sqlc.Queries) error {
+		return s.recordReapply(auditCtx, q, cfg, insts, view, "startup")
 	})
 }

@@ -81,7 +81,7 @@ func (s *EnrollmentServer) registerInstance(ctx context.Context, req *tunnelv1.R
 		return nil, status.Error(codes.PermissionDenied, "invalid registration token")
 	}
 	if err != nil {
-		s.Logger.ErrorContext(ctx, "redeem instance bootstrap token", "error", err)
+		s.Logger.ErrorContext(ctx, "instance enrollment failed")
 		return nil, status.Error(codes.Internal, "registration failed")
 	}
 	s.Logger.InfoContext(ctx, "instance tunnel enrolled", "instance_id", instanceID, "target_id", targetID)

@@ -83,7 +83,7 @@ func (a *API) DeleteModelGatewayPolicy(ctx context.Context, req gen.DeleteModelG
 
 func (a *API) TestModelGatewayPiiMasking(ctx context.Context, req gen.TestModelGatewayPiiMaskingRequestObject) (gen.TestModelGatewayPiiMaskingResponseObject, error) {
 	res, err := requireBody(req.Body, func(b *gen.TestModelGatewayPiiRequest) (service.TestPIIMaskingResult, error) {
-		return a.ModelRouteGroups.TestPIIMasking(ctx, b.Text, piiConfigFromDTO(b.Config))
+		return a.ModelRouteGroups.TestPIIMasking(requestContext(ctx), b.Text, piiConfigFromDTO(b.Config))
 	})
 	if err != nil {
 		return nil, err

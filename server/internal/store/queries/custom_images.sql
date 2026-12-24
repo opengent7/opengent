@@ -38,6 +38,11 @@ WHERE i.tenant_id = sqlc.arg('tenant_id')
   AND i.state <> 'purged'
   AND (i.custom_image_id = sqlc.arg('custom_image_id')::text
        OR i.pending_image ->> 'custom_image_id' = sqlc.arg('custom_image_id')::text
+       OR EXISTS (
+           SELECT 1 FROM custom_image_builds b
+           WHERE b.tenant_id = i.tenant_id AND b.custom_image_id = sqlc.arg('custom_image_id')::text
+             AND b.image_ref = i.sandbox_image AND b.image_ref <> '' AND b.runtime_version_id = i.sandbox_runtime_version_id
+       )
        OR i.custom_image_build_id IN (
            SELECT b.id FROM custom_image_builds b
            WHERE b.tenant_id = sqlc.arg('tenant_id') AND b.custom_image_id = sqlc.arg('custom_image_id')::text
@@ -295,7 +300,8 @@ RETURNING *;
 -- name: SetImageBuildOutcome :one
 UPDATE custom_image_builds
 SET status = sqlc.arg('status'), error_code = sqlc.arg('error_code'), error = sqlc.arg('error'),
-    verification_status = sqlc.arg('verification_status'), verification_id = sqlc.narg('verification_id'), updated_at = now()
+    verification_status = sqlc.arg('verification_status'), verification_id = sqlc.narg('verification_id'),
+    verification_exempt = sqlc.arg('verification_exempt'), updated_at = now()
 WHERE tenant_id = sqlc.arg('tenant_id') AND id = sqlc.arg('id') AND status IN ('built', 'verifying', 'rejected')
 RETURNING *;
 
@@ -306,18 +312,69 @@ WHERE tenant_id = sqlc.arg('tenant_id') AND id = sqlc.arg('id') AND status = 're
   AND error_code = 'IMAGE_SCAN_BLOCKED'
 RETURNING *;
 
--- name: RevisionVerified :one
-SELECT EXISTS (
-    SELECT 1 FROM custom_image_builds
-    WHERE tenant_id = $1 AND custom_image_id = $2 AND revision = $3 AND verification_status = 'passed'
-)::boolean;
+-- name: GetRevisionVerification :one
+SELECT b.verification_id FROM custom_image_builds b
+JOIN usable_custom_image_builds u ON u.tenant_id = b.tenant_id AND u.id = b.id
+WHERE b.tenant_id = $1 AND b.custom_image_id = $2 AND b.revision = $3
+  AND b.runtime_version_id = $4 AND b.verification_status = 'passed'
+ORDER BY b.finished_at DESC NULLS LAST, b.id DESC
+LIMIT 1 FOR SHARE OF u;
+
+-- name: GetUsableCustomImageBuild :one
+SELECT b.* FROM custom_image_builds b
+JOIN usable_custom_image_builds u ON u.tenant_id = b.tenant_id AND u.id = b.id
+WHERE b.tenant_id = $1 AND b.id = $2 AND u.runtime_status IN ('published', 'deprecated');
+
+-- name: ListRetainedSandboxBases :many
+-- 沙箱恢复时仍运行原摘要。重复扫描可共享产物，基础镜像与架构必须唯一。
+SELECT DISTINCT b.base_image_ref, b.platform
+FROM custom_image_builds b
+JOIN custom_images img ON img.tenant_id = b.tenant_id AND img.id = b.custom_image_id
+JOIN usable_custom_image_builds u ON u.tenant_id = b.tenant_id AND u.id = b.id
+WHERE b.tenant_id = @tenant_id AND b.runtime_version_id = @runtime_version_id AND b.image_ref = @image_ref
+  AND (img.project_id IS NULL OR img.project_id = @project_id::text)
+  AND (b.project_id IS NULL OR b.project_id = @project_id::text)
+  AND u.runtime_status IN ('published', 'deprecated')
+LIMIT 2;
+
+-- name: LockVerificationRuntime :one
+SELECT metadata_revision, status FROM runtime_versions WHERE id = $1 FOR SHARE;
+
+-- name: LockEphemeralEnsureRuntime :one
+-- 验证用临时实例绑定到原始验证任务，普通评测实例没有验证记录。
+SELECT rv.id FROM runtime_versions rv
+JOIN ephemeral_instance_leases l ON l.tenant_id = sqlc.arg('tenant_id') AND l.instance_id = sqlc.arg('instance_id')
+WHERE rv.id = sqlc.arg('runtime_version_id') AND rv.status <> 'blocked' AND l.state = 'active'
+  AND (l.owner_kind = 'agent_eval' OR (l.owner_kind = 'runtime_verification' AND EXISTS (
+    SELECT 1 FROM runtime_verifications v
+    WHERE v.id = l.owner_ref_id AND v.tenant_id = l.tenant_id AND v.instance_id = l.instance_id
+      AND v.runtime_version_id = rv.id AND v.metadata_revision = rv.metadata_revision
+      AND v.custom_image_build_id IS NULL AND v.status = 'running'
+  )))
+FOR SHARE OF rv;
+
+-- name: GetEnsureImageBuild :one
+-- 验证中的镜像只能由该轮验证绑定的实例启动。
+SELECT b.* FROM custom_image_builds b
+WHERE b.tenant_id = sqlc.arg('tenant_id') AND b.id = sqlc.arg('id')
+  AND b.custom_image_id = sqlc.arg('custom_image_id') AND b.runtime_version_id = sqlc.arg('runtime_version_id')
+  AND b.image_ref = sqlc.arg('image_ref') AND (
+    EXISTS (SELECT 1 FROM usable_custom_image_builds u WHERE u.tenant_id = b.tenant_id AND u.id = b.id
+            AND u.runtime_status IN ('published', 'deprecated'))
+    OR (b.status = 'verifying' AND b.verification_status = 'running' AND EXISTS (
+        SELECT 1 FROM runtime_verifications v
+        JOIN runtime_versions rv ON rv.id = v.runtime_version_id AND rv.metadata_revision = v.metadata_revision
+        WHERE rv.status <> 'blocked' AND v.id = b.verification_id AND v.custom_image_build_id = b.id AND v.tenant_id = b.tenant_id
+          AND v.runtime_version_id = b.runtime_version_id AND v.status = 'running' AND v.instance_id = sqlc.arg('instance_id')::text
+    ))
+  );
 
 -- name: GetPublishableBuild :one
 SELECT b.* FROM custom_image_builds b
-JOIN runtime_versions rv ON rv.id = b.runtime_version_id
-WHERE b.tenant_id = $1 AND b.custom_image_id = $2 AND b.revision = $3 AND b.status = 'succeeded' AND rv.status = 'published'
+JOIN usable_custom_image_builds u ON u.tenant_id = b.tenant_id AND u.id = b.id
+WHERE b.tenant_id = $1 AND b.custom_image_id = $2 AND b.revision = $3 AND u.runtime_status = 'published'
 ORDER BY b.finished_at DESC NULLS LAST, b.id DESC
-LIMIT 1;
+LIMIT 1 FOR SHARE OF u;
 
 -- name: GetLatestRevisionBuild :one
 SELECT * FROM custom_image_builds
@@ -434,11 +491,11 @@ WHERE older.tenant_id = sqlc.arg('tenant_id')
 
 -- name: ListResolvableImageBuilds :many
 SELECT b.id, b.runtime_version_id, b.platform, b.image_ref, b.finished_at,
-       rv.status AS runtime_status, rv.created_at AS runtime_created_at
+       u.runtime_status, u.runtime_created_at
 FROM custom_image_builds b
-JOIN runtime_versions rv ON rv.id = b.runtime_version_id
+JOIN usable_custom_image_builds u ON u.tenant_id = b.tenant_id AND u.id = b.id
 WHERE b.tenant_id = sqlc.arg('tenant_id') AND b.custom_image_id = sqlc.arg('custom_image_id') AND b.revision = sqlc.arg('revision')
-  AND b.status = 'succeeded' AND b.image_ref <> '' AND rv.status IN ('published', 'deprecated')
+  AND u.runtime_status IN ('published', 'deprecated')
 ORDER BY b.finished_at DESC NULLS LAST, b.id DESC;
 
 -- name: GetLatestImageBuildFor :one
@@ -474,6 +531,14 @@ SET pending_image = jsonb_build_object('custom_image_id', i.custom_image_id)
     updated_at = now()
 WHERE i.tenant_id = sqlc.arg('tenant_id') AND i.custom_image_id = sqlc.arg('custom_image_id') AND i.pending_image IS NULL
   AND i.state <> 'purged'
+  AND (i.last_runtime_rollout_id = '' OR (i.pending_runtime_version_id IS NULL AND NOT EXISTS (
+      SELECT 1 FROM runtime_rollout_instances ri
+      JOIN runtime_rollouts r ON r.id = ri.rollout_id
+      WHERE ri.tenant_id = i.tenant_id AND ri.instance_id = i.id AND ri.rollout_id = i.last_runtime_rollout_id
+        AND ri.applied_mutation_seq = i.runtime_version_mutation_seq
+        AND ((ri.status = 'waiting_image' AND r.status IN ('active', 'paused') AND r.rollback_status = '')
+             OR (r.rollback_status = 'rolling_back' AND ri.rollback_state IN ('pending', 'waiting_active_op', 'rolling_back')))
+  )))
   AND NOT EXISTS (SELECT 1 FROM runtime_verifications v WHERE v.tenant_id = i.tenant_id AND v.instance_id = i.id);
 
 -- name: ListTenantImageDefaults :one

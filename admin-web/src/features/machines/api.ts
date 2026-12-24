@@ -1,3 +1,4 @@
+import type { components } from "@opengent/sdk";
 import {
   queryOptions,
   useMutation,
@@ -34,11 +35,79 @@ export const tenantHeaders = (tenant: string) => ({ "X-OpenGent-Tenant": tenant 
 const isSSHInstallTerminal = (status: string | undefined) =>
   status === "succeeded" || status === "failed";
 
+type Target = components["schemas"]["Target"];
+
+type BuiltinDriver = components["schemas"]["SandboxDriverSettings"]["hidden_drivers"][number];
+
+const legacyDriverKeys = {
+  opensandbox: true,
+  e2b: true,
+  cubesandbox: true,
+  space: true,
+  vercel: true,
+  daytona: true,
+} satisfies Record<BuiltinDriver, boolean>;
+export function isBuiltinDriver(driver: string): driver is BuiltinDriver {
+  return Object.hasOwn(legacyDriverKeys, driver);
+}
+
+export function hasDriverSchema(schema?: components["schemas"]["SandboxConfigurationSchema"]) {
+  if (!schema || !Array.isArray(schema.option_specs)) return false;
+  const flags = [
+    schema.private_http_allowed,
+    schema.uses_traffic_url,
+    schema.saas_requires_https,
+    schema.allows_cluster_egress,
+    schema.supports_templates,
+    schema.supports_session_cap,
+    schema.supports_snapshot_settings,
+    schema.supports_resource_shape,
+    schema.requires_public_entry,
+  ];
+  return (
+    flags.every((flag) => typeof flag === "boolean") &&
+    schema.option_specs.every(
+      (spec) =>
+        spec &&
+        typeof spec.key === "string" &&
+        typeof spec.required === "boolean" &&
+        typeof spec.addressing === "boolean" &&
+        Number.isInteger(spec.max_length) &&
+        spec.max_length > 0 &&
+        ["text", "identifier", "duration"].includes(spec.format) &&
+        (spec.storage === "extra_options" ||
+          (spec.storage === "options" &&
+            ["team_id", "project_id", "region", "session_cap"].includes(spec.key))),
+    )
+  );
+}
+
+export function normalizeTarget(target: Target): Target {
+  return target.extension_sandbox && !target.sandbox
+    ? { ...target, sandbox: target.extension_sandbox }
+    : target;
+}
+
 export const sandboxDriversQuery = (tenant: string) =>
   queryOptions({
     queryKey: machineKeys.sandboxDrivers(tenant),
     queryFn: ({ signal }) =>
       api.targets.listSandboxDrivers({ headers: tenantHeaders(tenant), signal }),
+    select: (data) => {
+      const extensions = (data.extension_items ?? []).filter((d) => !isBuiltinDriver(d.driver));
+      const items = [...data.items, ...extensions];
+      const unsupported = items.filter((d) =>
+        isBuiltinDriver(d.driver)
+          ? d.configuration_schema !== undefined && !hasDriverSchema(d.configuration_schema)
+          : !extensions.includes(d) || !hasDriverSchema(d.configuration_schema),
+      );
+      return {
+        ...data,
+        items,
+        unsupported,
+        selectable: items.filter((d) => !unsupported.includes(d)),
+      };
+    },
   });
 
 export const k8sRbacManifestQuery = (tenant: string) =>
@@ -53,6 +122,7 @@ export const targetsQuery = (tenant: string, project?: string) =>
     queryKey: machineKeys.targetList(tenant, project),
     queryFn: ({ signal }) =>
       api.targets.list({ query: { project_id: project }, headers: tenantHeaders(tenant), signal }),
+    select: (data) => ({ ...data, items: data.items.map(normalizeTarget) }),
     refetchInterval: (q) =>
       q.state.data?.items.some((t) => t.status === "pending") ? 5000 : false,
   });
@@ -73,6 +143,7 @@ export const targetQuery = (tenant: string, id: string) =>
     queryKey: machineKeys.target(tenant, id),
     queryFn: ({ signal }) =>
       api.targets.get({ path: { target: id }, headers: tenantHeaders(tenant), signal }),
+    select: normalizeTarget,
     refetchInterval: (q) => (q.state.data?.status === "pending" ? 5000 : false),
   });
 

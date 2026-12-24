@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"net/http"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 
@@ -259,6 +260,38 @@ func TestSecretBindingsAndInjection(t *testing.T) {
 	}
 }
 
+var secretDeliveryCases = []struct {
+	opts    lifecycle.ConfigOptions
+	deliver bool
+}{
+	{lifecycle.ConfigOptions{}, false},
+	{lifecycle.ConfigOptions{UserIsolation: true}, false},
+	{lifecycle.ConfigOptions{SecretInjectionReady: true}, false},
+	{lifecycle.ConfigOptions{UserIsolation: true, SecretInjectionReady: true}, true},
+}
+
+func checkDirectProviderKey(t *testing.T, svc *service.ModelProviderService, inst sqlc.AgentInstance, providerID, wantKey string) {
+	t.Helper()
+	for _, tc := range secretDeliveryCases {
+		before := auditCount(t, "useModelProviderKeys", inst.ID, "success")
+		cfg, err := svc.InstanceConfig(t.Context(), inst, tc.opts)
+		if err != nil {
+			t.Fatal(err)
+		}
+		used := auditCount(t, "useModelProviderKeys", inst.ID, "success") - before
+		if !tc.deliver {
+			if len(cfg.ModelProviders) != 0 || used != 0 {
+				t.Fatalf("unexpected direct provider use: isolation=%t injection=%t providers=%d audits=%d",
+					tc.opts.UserIsolation, tc.opts.SecretInjectionReady, len(cfg.ModelProviders), used)
+			}
+			continue
+		}
+		if len(cfg.ModelProviders) != 1 || cfg.ModelProviders[0].ID != providerID || cfg.ModelProviders[0].APIKey != wantKey || used != 1 {
+			t.Fatalf("expected the current direct provider key and one use audit, got providers=%d audits=%d", len(cfg.ModelProviders), used)
+		}
+	}
+}
+
 func TestMigrateLegacyProviderKeys(t *testing.T) {
 	c := newClient(t, nil)
 	w := setupWorld(t, c)
@@ -283,17 +316,26 @@ func TestMigrateLegacyProviderKeys(t *testing.T) {
 	}); err != nil {
 		t.Fatal(err)
 	}
+	t.Cleanup(func() {
+		execSQL(t, store.Scope{TenantID: w.tenantA}, `DELETE FROM model_providers WHERE tenant_id = $1 AND id = $2`, w.tenantA, providerID)
+	})
 	svc := service.NewModelProviderService(db, audit.NewRecorder(clock.Real{}), box)
-	cfg, err := svc.InstanceConfig(ctx, sqlc.AgentInstance{ID: ids.New(ids.Instance), TenantID: w.tenantA, ProjectID: w.p1}, lifecycle.ConfigOptions{UserIsolation: true})
-	if err != nil || len(cfg.ModelProviders) != 1 || cfg.ModelProviders[0].APIKey != "sk-legacy-abcd" {
-		t.Fatalf("legacy create compatibility: %+v %v", cfg.ModelProviders, err)
-	}
-	for i, want := range []int{1, 0} {
-		n, err := svc.MigrateLegacyKeys(ctx)
-		if err != nil || n != want {
-			t.Fatalf("run %d: migrated %d, want %d (%v)", i, n, want, err)
+	inst := sqlc.AgentInstance{ID: ids.New(ids.Instance), TenantID: w.tenantA, ProjectID: w.p1}
+	checkDirectProviderKey(t, svc, inst, providerID, "sk-legacy-abcd")
+	checkMigration := func(action string) {
+		t.Helper()
+		for i, want := range []int{1, 0} {
+			before := auditCount(t, action, providerID, "success")
+			n, err := svc.MigrateLegacyKeys(ctx)
+			if err != nil || n != want {
+				t.Fatalf("%s run %d: changed %d, want %d (%v)", action, i, n, want, err)
+			}
+			if auditCount(t, action, providerID, "success") != before+want {
+				t.Fatalf("%s run %d: expected %d new audits for the provider", action, i, want)
+			}
 		}
 	}
+	checkMigration("migrateModelProviderKey")
 	var secretID, boundDest string
 	var aadVersion int16
 	var value, legacyValue []byte
@@ -312,11 +354,11 @@ func TestMigrateLegacyProviderKeys(t *testing.T) {
 	}
 	plain, err := box.Open(value, purpose)
 	if err != nil || string(plain) != "sk-legacy-abcd" {
-		t.Fatalf("migrated value: %q %v (aad=%d dest=%q)", plain, err, aadVersion, boundDest)
+		t.Fatalf("migrated key mismatch (aad=%d): %v", aadVersion, err)
 	}
 	legacyPlain, err := box.Open(legacyValue, "model_provider:"+w.tenantA+":"+providerID)
 	if err != nil || string(legacyPlain) != "sk-legacy-abcd" || legacyLast4 != "abcd" {
-		t.Fatalf("legacy compatibility value: %q %q %v", legacyPlain, legacyLast4, err)
+		t.Fatalf("legacy compatibility key or metadata mismatch: %v", err)
 	}
 
 	if err := db.WithScopeTx(ctx, store.Scope{Platform: true}, func(_ *sqlc.Queries, tx pgx.Tx) error {
@@ -325,11 +367,12 @@ func TestMigrateLegacyProviderKeys(t *testing.T) {
 	}); err != nil {
 		t.Fatal(err)
 	}
-	for i, want := range []int{1, 0} {
-		n, err := svc.MigrateLegacyKeys(ctx)
-		if err != nil || n != want {
-			t.Fatalf("repair run %d: repaired %d, want %d (%v)", i, n, want, err)
-		}
+	checkMigration("repairModelProviderLegacyKey")
+	scan(t, store.Scope{TenantID: w.tenantA}, `SELECT api_key_enc, api_key_last4 FROM model_providers WHERE id = $1 AND secret_id = $2`,
+		[]any{providerID, secretID}, &legacyValue, &legacyLast4)
+	legacyPlain, err = box.Open(legacyValue, "model_provider:"+w.tenantA+":"+providerID)
+	if err != nil || string(legacyPlain) != "sk-legacy-abcd" || legacyLast4 != "abcd" {
+		t.Fatalf("repaired compatibility key or metadata mismatch: %v", err)
 	}
 
 	secretOnly := "sk-secret-only-ijkl"
@@ -346,12 +389,9 @@ func TestMigrateLegacyProviderKeys(t *testing.T) {
 	r := c.do(http.MethodGet, "/model-providers/"+providerID, nil, bearer(w.adminA), tenantHeader(w.slugA))
 	expect(t, r, http.StatusOK, "")
 	if r.str("api_key_last4") != "ijkl" {
-		t.Fatalf("provider view must use the referenced secret: %v", r.body)
+		t.Fatal("provider view must use the referenced secret")
 	}
-	cfg, err = svc.InstanceConfig(ctx, sqlc.AgentInstance{ID: ids.New(ids.Instance), TenantID: w.tenantA, ProjectID: w.p1}, lifecycle.ConfigOptions{UserIsolation: true})
-	if err != nil || len(cfg.ModelProviders) != 1 || cfg.ModelProviders[0].APIKey != secretOnly {
-		t.Fatalf("referenced secret authority: %+v %v", cfg.ModelProviders, err)
-	}
+	checkDirectProviderKey(t, svc, inst, providerID, secretOnly)
 }
 
 func TestModelProviderReferenceWaitsForSecretRotation(t *testing.T) {
@@ -382,30 +422,28 @@ func TestModelProviderReferenceWaitsForSecretRotation(t *testing.T) {
 		t.Fatal(err)
 	}
 
+	ctx, cancel := context.WithTimeout(t.Context(), 30*time.Second)
+	var requests sync.WaitGroup
+	defer func() {
+		cancel()
+		requests.Wait()
+	}()
 	created := make(chan response, 1)
-	err = db.WithScopeTx(context.Background(), store.Scope{Platform: true}, func(_ *sqlc.Queries, tx pgx.Tx) error {
+	err = db.WithScopeTx(ctx, store.Scope{Platform: true}, func(_ *sqlc.Queries, tx pgx.Tx) error {
 		var blockerPID int32
-		if err := tx.QueryRow(context.Background(), `SELECT pg_backend_pid() FROM secrets WHERE id = $1 FOR UPDATE`, secretID).Scan(&blockerPID); err != nil {
+		if err := tx.QueryRow(ctx, `SELECT pg_backend_pid() FROM secrets WHERE id = $1 FOR UPDATE`, secretID).Scan(&blockerPID); err != nil {
 			return err
 		}
-		go func() {
+		requests.Go(func() {
 			created <- c.do(http.MethodPost, "/model-providers", map[string]any{
 				"type": "openai", "name": "OpenAI", "secret_id": secretID,
 				"models": []map[string]any{{"slug": "gpt-6-luna"}},
-			}, bearer(w.adminA), h)
-		}()
-		eventually(t, "provider reference to wait for the secret lock", func() bool {
-			var blocked bool
-			if err := db.WithScopeTx(context.Background(), store.Scope{Platform: true}, func(_ *sqlc.Queries, checkTx pgx.Tx) error {
-				return checkTx.QueryRow(context.Background(), `SELECT EXISTS (
-					SELECT 1 FROM pg_stat_activity WHERE $1 = ANY(pg_blocking_pids(pid))
-				)`, blockerPID).Scan(&blocked)
-			}); err != nil {
-				t.Fatal(err)
-			}
-			return blocked
+			}, bearer(w.adminA), h, func(r *http.Request) { *r = *r.WithContext(ctx) })
 		})
-		_, err := tx.Exec(context.Background(), `UPDATE secrets SET value_enc = $2, last4 = 'wxyz' WHERE id = $1`, secretID, rotatedEnc)
+		if err := waitModelKeyWrites(ctx, blockerPID, 1); err != nil {
+			return fmt.Errorf("provider reference did not wait for the secret lock: %w", err)
+		}
+		_, err := tx.Exec(ctx, `UPDATE secrets SET value_enc = $2, last4 = 'wxyz' WHERE id = $1`, secretID, rotatedEnc)
 		return err
 	})
 	if err != nil {
@@ -418,7 +456,7 @@ func TestModelProviderReferenceWaitsForSecretRotation(t *testing.T) {
 		t.Fatal("provider reference did not resume after secret rotation")
 	}
 	if r.str("api_key_last4") != "wxyz" {
-		t.Fatalf("provider response used stale secret metadata: %v", r.body)
+		t.Fatal("provider response used stale secret metadata")
 	}
 	providerID := r.str("id")
 
@@ -430,13 +468,9 @@ func TestModelProviderReferenceWaitsForSecretRotation(t *testing.T) {
 	}
 	legacy, err := box.Open(legacyEnc, "model_provider:"+w.tenantA+":"+providerID)
 	if err != nil || string(legacy) != rotated {
-		t.Fatalf("compatibility key was stale: %q %v", legacy, err)
+		t.Fatalf("compatibility key was stale: %v", err)
 	}
 	svc := service.NewModelProviderService(db, audit.NewRecorder(clock.Real{}), box)
-	cfg, err := svc.InstanceConfig(context.Background(), sqlc.AgentInstance{
-		ID: ids.New(ids.Instance), TenantID: w.tenantA, ProjectID: w.p1,
-	}, lifecycle.ConfigOptions{UserIsolation: true})
-	if err != nil || len(cfg.ModelProviders) != 1 || cfg.ModelProviders[0].APIKey != rotated {
-		t.Fatalf("instance config used stale key: %+v %v", cfg.ModelProviders, err)
-	}
+	inst := sqlc.AgentInstance{ID: ids.New(ids.Instance), TenantID: w.tenantA, ProjectID: w.p1}
+	checkDirectProviderKey(t, svc, inst, providerID, rotated)
 }

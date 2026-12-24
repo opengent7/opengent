@@ -1,6 +1,6 @@
 import type { components } from "@opengent/sdk";
 import { useQuery } from "@tanstack/react-query";
-import { useState } from "react";
+import { useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
 
 import { api } from "~/api/client";
@@ -14,7 +14,7 @@ import {
   Trash2Icon,
   TriangleAlertIcon,
 } from "~/components/icons";
-import { Alert, AlertDescription } from "~/components/ui/alert";
+import { Alert, AlertDescription, AlertTitle } from "~/components/ui/alert";
 import { Badge } from "~/components/ui/badge";
 import { Button } from "~/components/ui/button";
 import {
@@ -43,6 +43,12 @@ import { tenantT3PolicyKeys, tenantT3PolicyQuery } from "~/features/agents/api";
 import { T3PolicyPreviewSheet } from "~/features/agents/components/T3PolicyPreviewSheet";
 import { OptionSelect } from "~/features/config/components/OptionSelect";
 import { useApiMutation } from "~/hooks/useApiMutation";
+import { instanceKeys } from "~/features/instances/api";
+import {
+  handleSupportUrlPaste,
+  trimSupportUrl,
+  isValidSupportUrl,
+} from "~/features/agents/t3PolicyValidation";
 
 type TenantT3Policy = components["schemas"]["TenantT3Policy"];
 type UpdateTenantT3PolicyRequest = components["schemas"]["UpdateTenantT3PolicyRequest"];
@@ -51,6 +57,7 @@ type T3TenantRuntimeMode = components["schemas"]["T3TenantRuntimeMode"];
 type T3PolicyClient = components["schemas"]["T3PolicyClient"];
 type T3PolicyToggle = components["schemas"]["T3PolicyToggle"];
 type T3ManagedSettingRule = components["schemas"]["T3ManagedSettingRule"];
+type T3PolicyConflict = components["schemas"]["T3PolicyConflict"];
 
 const RUNTIME_MODES: readonly T3TenantRuntimeMode[] = [
   "inherit",
@@ -126,17 +133,6 @@ function effectiveToggleFor(
   return { effective: true, clamped: false };
 }
 
-function isValidSupportUrl(raw: string): boolean {
-  const trimmed = raw.trim();
-  if (!trimmed) return true;
-  try {
-    const parsed = new URL(trimmed);
-    return parsed.protocol === "https:" || parsed.protocol === "http:";
-  } catch {
-    return false;
-  }
-}
-
 export function TenantT3PolicySection({ tenant }: { tenant: string }) {
   const query = useQuery(tenantT3PolicyQuery(tenant));
 
@@ -149,7 +145,11 @@ export function TenantT3PolicySection({ tenant }: { tenant: string }) {
   }
 
   return (
-    <TenantT3PolicyForm key={JSON.stringify(query.data)} tenant={tenant} policy={query.data} />
+    <TenantT3PolicyForm
+      key={tenant + JSON.stringify(query.data)}
+      tenant={tenant}
+      policy={query.data}
+    />
   );
 }
 
@@ -184,7 +184,9 @@ function TenantT3PolicyForm({ tenant, policy }: { tenant: string; policy: Tenant
   const [saveError, setSaveError] = useState<unknown>(null);
 
   const usedKeys = new Set(managedRows.map((row) => row.key));
-  const availableSettingKeys = policy.allowed_setting_keys.filter((key) => !usedKeys.has(key));
+  const availableSettingKeys = policy.allowed_setting_keys.filter(
+    (key) => !usedKeys.has(key) && !policy.platform_managed_settings?.[key]?.locked,
+  );
   const addKeyCandidate =
     selectedNewKey && availableSettingKeys.includes(selectedNewKey)
       ? selectedNewKey
@@ -202,8 +204,14 @@ function TenantT3PolicyForm({ tenant, policy }: { tenant: string; policy: Tenant
   }
 
   const supportUrlValid = isValidSupportUrl(supportUrl);
-  const clientsValid = clientMode === "inherit" || allowedClients.length > 0;
-  const formValid = supportUrlValid && clientsValid && invalidSettingKeys.size === 0;
+  const reviewButton = useRef<HTMLButtonElement>(null);
+  const platformInvalid =
+    !policy.platform_allowed_clients.includes("local-browser") ||
+    policy.conflicts?.some((issue) => issue.field === "platform_policy");
+  const clientsValid =
+    clientMode === "inherit" ||
+    (allowedClients.includes("local-browser") &&
+      allowedClients.every((client) => policy.platform_allowed_clients.includes(client)));
 
   const effectiveClientsList: T3PolicyClient[] =
     clientMode === "inherit"
@@ -212,7 +220,7 @@ function TenantT3PolicyForm({ tenant, policy }: { tenant: string; policy: Tenant
 
   const nextPayload: UpdateTenantT3PolicyRequest = {
     organization: organization.trim(),
-    support_url: supportUrl.trim(),
+    support_url: trimSupportUrl(supportUrl),
     max_runtime_mode: maxRuntimeMode,
     allowed_clients: clientMode === "inherit" ? [] : [...allowedClients],
     allow_webhook_tasks: allowWebhookTasks,
@@ -235,7 +243,7 @@ function TenantT3PolicyForm({ tenant, policy }: { tenant: string; policy: Tenant
   });
   const currentSignature = JSON.stringify({
     organization: organization.trim(),
-    support_url: supportUrl.trim(),
+    support_url: trimSupportUrl(supportUrl),
     max_runtime_mode: maxRuntimeMode,
     allowed_clients: clientMode === "inherit" ? [] : [...allowedClients].sort(),
     allow_webhook_tasks: allowWebhookTasks,
@@ -252,12 +260,73 @@ function TenantT3PolicyForm({ tenant, policy }: { tenant: string; policy: Tenant
         headers: { "X-OpenGent-Tenant": tenant },
         body: nextPayload,
       }),
-    invalidate: [tenantT3PolicyKeys.all(tenant)],
+    invalidate: [tenantT3PolicyKeys.all(tenant), instanceKeys.all(tenant)],
     success: t("agents:t3Policy.saved"),
     toastError: false,
   });
 
   const modeOutcome = effectiveModeFor(maxRuntimeMode, policy.platform_max_runtime_mode_ceiling);
+  const conflicts: T3PolicyConflict[] = [...(policy.conflicts ?? [])];
+  const addConflict = (field: string, reason: string, key?: string) => {
+    if (!conflicts.some((issue) => issue.field === field && issue.key === key))
+      conflicts.push({ field, reason, key });
+  };
+  if (platformInvalid) addConflict("platform_policy", "invalid_platform_policy");
+  if (!RUNTIME_MODES.includes(maxRuntimeMode)) addConflict("max_runtime_mode", "invalid_value");
+  if (modeOutcome.clamped) addConflict("max_runtime_mode", "platform_ceiling");
+  if (!clientsValid)
+    addConflict(
+      "allowed_clients",
+      allowedClients.includes("local-browser") ? "platform_restricted" : "local_browser_required",
+    );
+  if (!supportUrlValid && policy.support_url) addConflict("support_url", "https_required");
+  const lockedKeys = new Set<string>();
+  for (const row of managedRows) {
+    if (!policy.allowed_setting_keys.includes(row.key))
+      addConflict("managed_settings", "invalid_key", row.key);
+    const rule = policy.platform_managed_settings?.[row.key];
+    if (
+      rule?.locked &&
+      (!row.locked || JSON.stringify(rule.value) !== JSON.stringify(parsedSettings[row.key]?.value))
+    ) {
+      lockedKeys.add(row.key);
+      addConflict("managed_settings", "platform_locked", row.key);
+    }
+  }
+
+  const repairConflict = (conflict: T3PolicyConflict) => {
+    switch (conflict.field) {
+      case "support_url":
+        setSupportUrl("");
+        break;
+      case "max_runtime_mode":
+        setMaxRuntimeMode("inherit");
+        break;
+      case "allowed_clients":
+        setClientMode("inherit");
+        setAllowedClients([]);
+        break;
+      case "allow_webhook_tasks":
+        setAllowWebhookTasks("inherit");
+        break;
+      case "allow_preview_tunnel":
+        setAllowPreviewTunnel("inherit");
+        break;
+      case "allow_worktree_layout_commands":
+        setAllowWorktreeLayoutCommands("inherit");
+        break;
+      case "allow_linked_environments":
+        setAllowLinkedEnvironments("inherit");
+        break;
+      case "managed_settings":
+        if (conflict.key) {
+          setManagedRows((prev) => prev.filter((row) => row.key !== conflict.key));
+        }
+        break;
+      default:
+        break;
+    }
+  };
 
   const toggleItems: {
     key: FeatureToggleKey;
@@ -290,6 +359,36 @@ function TenantT3PolicyForm({ tenant, policy }: { tenant: string; policy: Tenant
       platformAllowed: policy.platform_allow_linked_environments,
     },
   ];
+
+  for (const item of toggleItems) {
+    if (!TOGGLE_STATES.includes(item.value)) addConflict(item.key, "invalid_value");
+    if (!item.platformAllowed && item.value === "enabled")
+      addConflict(item.key, "platform_disabled");
+  }
+  const unresolved = conflicts.filter(({ field, key, reason }) => {
+    if (field === "allowed_clients") return !clientsValid;
+    if (field === "max_runtime_mode")
+      return modeOutcome.clamped || !RUNTIME_MODES.includes(maxRuntimeMode);
+    if (field === "managed_settings")
+      return (
+        key &&
+        usedKeys.has(key) &&
+        (reason === "platform_locked"
+          ? lockedKeys.has(key)
+          : reason !== "invalid_value" ||
+            JSON.stringify(policy.managed_settings?.[key]?.value) ===
+              JSON.stringify(parsedSettings[key]?.value))
+      );
+    if (field === "support_url") return !supportUrlValid;
+    const toggle = toggleItems.find((item) => item.key === field);
+    return (
+      !toggle ||
+      !TOGGLE_STATES.includes(toggle.value) ||
+      (!toggle.platformAllowed && toggle.value === "enabled")
+    );
+  });
+  const formValid =
+    supportUrlValid && clientsValid && invalidSettingKeys.size === 0 && unresolved.length === 0;
 
   const toggleClient = (client: T3PolicyClient, checked: boolean) => {
     setAllowedClients((prev) =>
@@ -334,7 +433,9 @@ function TenantT3PolicyForm({ tenant, policy }: { tenant: string; policy: Tenant
             type="button"
             variant="outline"
             size="sm"
+            ref={reviewButton}
             data-testid="t3-policy-preview-button"
+            disabled={!formValid || save.isPending}
             onClick={() => setPreviewOpen(true)}
           >
             <FileCode2Icon data-icon="inline-start" />
@@ -345,6 +446,51 @@ function TenantT3PolicyForm({ tenant, policy }: { tenant: string; policy: Tenant
         <CardContent>
           <FieldGroup>
             {saveError ? <ErrorAlert error={saveError} /> : null}
+
+            {platformInvalid ? (
+              <p role="alert">{t("agents:t3Policy.conflicts.platformInvalid")}</p>
+            ) : policy.runnable === false ? (
+              <p role="alert">{t("agents:t3Policy.conflicts.blocked")}</p>
+            ) : null}
+            {conflicts.length > 0 ? (
+              <Alert variant="destructive" data-testid="t3-policy-conflicts" aria-live="polite">
+                <TriangleAlertIcon />
+                <AlertTitle>{t("agents:t3Policy.conflicts.title")}</AlertTitle>
+                <AlertDescription>
+                  <p>{t("agents:t3Policy.conflicts.description")}</p>
+                  <ul className="mt-2 list-disc pl-5">
+                    {conflicts.map((conflict) => (
+                      <li key={JSON.stringify([conflict.field, conflict.key, conflict.reason])}>
+                        <span className="font-mono">{conflict.field}</span>
+                        {conflict.key ? " (" + conflict.key + ")" : ""}:{" "}
+                        {t(("agents:t3Policy.reasons." + conflict.reason) as never, {
+                          defaultValue: conflict.reason,
+                        })}
+                      </li>
+                    ))}
+                  </ul>
+                  {unresolved.length === 0 ? (
+                    <p role="status">{t("agents:t3Policy.conflicts.ready")}</p>
+                  ) : null}
+                  <Button
+                    type="button"
+                    variant="outline"
+                    size="sm"
+                    className="mt-3"
+                    disabled={
+                      save.isPending ||
+                      !unresolved.some((issue) => issue.field !== "platform_policy")
+                    }
+                    onClick={() => {
+                      unresolved.forEach(repairConflict);
+                      requestAnimationFrame(() => reviewButton.current?.focus());
+                    }}
+                  >
+                    {t("agents:t3Policy.conflicts.repair")}
+                  </Button>
+                </AlertDescription>
+              </Alert>
+            ) : null}
 
             <Alert>
               <LockIcon className="text-muted-foreground" />
@@ -359,13 +505,17 @@ function TenantT3PolicyForm({ tenant, policy }: { tenant: string; policy: Tenant
                 <Input
                   id="t3-policy-org"
                   maxLength={128}
-                  placeholder={policy.effective_organization}
+                  placeholder={policy.organization ? "" : policy.effective_organization}
                   value={organization}
                   onChange={(e) => setOrganization(e.target.value)}
                 />
                 <FieldDescription>
                   {t("agents:t3Policy.fields.organizationHelp", {
-                    effective: organization.trim() || policy.effective_organization,
+                    effective:
+                      organization.trim() ||
+                      (policy.organization
+                        ? t("agents:t3Policy.conflicts.inherit")
+                        : policy.effective_organization),
                   })}
                 </FieldDescription>
               </Field>
@@ -377,17 +527,25 @@ function TenantT3PolicyForm({ tenant, policy }: { tenant: string; policy: Tenant
                 <Input
                   id="t3-policy-support-url"
                   className="font-mono"
-                  maxLength={512}
-                  placeholder={policy.effective_support_url || "https://support.example.com"}
+                  aria-invalid={!supportUrlValid}
+                  aria-describedby="tenant-url-hint"
+                  placeholder={
+                    policy.support_url
+                      ? ""
+                      : policy.effective_support_url || "https://support.example.com"
+                  }
                   value={supportUrl}
+                  onPaste={(event) => handleSupportUrlPaste(event, setSupportUrl)}
                   onChange={(e) => setSupportUrl(e.target.value)}
                 />
-                <FieldDescription>
+                <FieldDescription id="tenant-url-hint" aria-live="polite">
                   {supportUrlValid
                     ? t("agents:t3Policy.fields.supportUrlHelp", {
                         effective:
-                          supportUrl.trim() ||
-                          policy.effective_support_url ||
+                          trimSupportUrl(supportUrl) ||
+                          (policy.support_url
+                            ? t("agents:t3Policy.conflicts.inherit")
+                            : policy.effective_support_url) ||
                           t("agents:t3Policy.none"),
                       })
                     : t("agents:t3Policy.fields.supportUrlInvalid")}
@@ -424,6 +582,8 @@ function TenantT3PolicyForm({ tenant, policy }: { tenant: string; policy: Tenant
                 value={maxRuntimeMode}
                 options={RUNTIME_MODES.map((mode) => ({
                   value: mode,
+                  disabled: effectiveModeFor(mode, policy.platform_max_runtime_mode_ceiling)
+                    .clamped,
                   label: t(`agents:t3Policy.runtimeModes.${mode}`),
                 }))}
                 onChange={(v) => setMaxRuntimeMode(v as T3TenantRuntimeMode)}
@@ -497,6 +657,9 @@ function TenantT3PolicyForm({ tenant, policy }: { tenant: string; policy: Tenant
                         <Checkbox
                           id={`t3-policy-client-${client}`}
                           checked={checked}
+                          disabled={!platformAllows && !checked}
+                          aria-invalid={!clientsValid}
+                          aria-describedby="tenant-client-hint"
                           onCheckedChange={(c) => toggleClient(client, Boolean(c))}
                         />
                         <FieldLabel htmlFor={`t3-policy-client-${client}`} className="font-normal">
@@ -512,7 +675,7 @@ function TenantT3PolicyForm({ tenant, policy }: { tenant: string; policy: Tenant
                   })}
                 </div>
               ) : null}
-              <FieldDescription>
+              <FieldDescription id="tenant-client-hint" aria-live="polite">
                 {clientsValid
                   ? t("agents:t3Policy.fields.allowedClientsHelp")
                   : t("agents:t3Policy.fields.allowedClientsRequired")}
@@ -587,7 +750,11 @@ function TenantT3PolicyForm({ tenant, policy }: { tenant: string; policy: Tenant
                         }}
                       >
                         {TOGGLE_STATES.map((state) => (
-                          <ToggleGroupItem key={state} value={state}>
+                          <ToggleGroupItem
+                            key={state}
+                            value={state}
+                            disabled={state === "enabled" && !item.platformAllowed}
+                          >
                             {t(`agents:t3Policy.toggles.${state}`)}
                           </ToggleGroupItem>
                         ))}
@@ -643,6 +810,17 @@ function TenantT3PolicyForm({ tenant, policy }: { tenant: string; policy: Tenant
                 </div>
               ) : null}
 
+              {Object.entries(policy.platform_managed_settings ?? {}).map(([key, rule]) => (
+                <p key={key} className="text-xs break-all">
+                  {t("agents:t3Policy.conflicts.platformSetting", {
+                    key,
+                    value: JSON.stringify(rule.value),
+                    state: rule.locked
+                      ? t("agents:t3Policy.managedSettings.locked")
+                      : t("agents:t3Policy.managedSettings.defaultOnly"),
+                  })}
+                </p>
+              ))}
               {managedRows.length === 0 ? (
                 <p className="text-xs text-muted-foreground">
                   {t("agents:t3Policy.managedSettings.empty")}
@@ -668,6 +846,8 @@ function TenantT3PolicyForm({ tenant, policy }: { tenant: string; policy: Tenant
                             className="font-mono text-xs"
                             placeholder={t("agents:t3Policy.managedSettings.valuePlaceholder")}
                             value={row.valueText}
+                            disabled={policy.platform_managed_settings?.[row.key]?.locked}
+                            aria-describedby={invalid ? "setting-error-" + row.key : undefined}
                             onChange={(e) => {
                               const nextText = e.target.value;
                               setManagedRows((prev) =>
@@ -678,7 +858,10 @@ function TenantT3PolicyForm({ tenant, policy }: { tenant: string; policy: Tenant
                             }}
                           />
                           {invalid ? (
-                            <span className="text-xs text-destructive">
+                            <span
+                              id={"setting-error-" + row.key}
+                              className="text-xs text-destructive"
+                            >
                               {t("agents:t3Policy.managedSettings.invalidJson")}
                             </span>
                           ) : null}
@@ -690,6 +873,7 @@ function TenantT3PolicyForm({ tenant, policy }: { tenant: string; policy: Tenant
                               key: row.key,
                             })}
                             checked={row.locked}
+                            disabled={policy.platform_managed_settings?.[row.key]?.locked}
                             onCheckedChange={(checked) =>
                               setManagedRows((prev) =>
                                 prev.map((item) =>

@@ -57,6 +57,8 @@ service NodeControlService {
   // SendControlV2 与 SendControl 相同，但要求 Gateway 严格校验版本化前置条件（如 StopInstance.require_durable_stop_ack）；
   // 未实现该 RPC 的旧版 Gateway 返回 Unimplemented，防止控制面经旧 Gateway 向降级旧节点投递受保护自动重启 Stop（D-126）。
   rpc SendControlV2(SendControlRequest) returns (SendControlResponse);
+  // Require end-to-end data protection support, including the selected node session.
+  rpc SendControlV3(SendControlRequest) returns (SendControlResponse);
   // Dial 打开一条到实例端口的数据流。首帧（客户端发送）只带 DialTarget；服务端回一个只带 stream_id 的帧
   // 表示已连通，或带 error 的帧表示失败；之后双方收发数据帧，语义同 OpenData。
   rpc Dial(stream DialFrame) returns (stream DataFrame);
@@ -104,6 +106,8 @@ message NodeInfo {
   // 节点支持持久化停止确认回执（重连重放 OperationResult、[stopped_attempt=<op>.<n>] 对账标签与跨操作 Stop 围栏，D-126）。
   // 旧版 Node Agent / Operator 不发送该字段（默认 false），控制面不向旧节点调度自动能力清理重启而保留重启提示。
   bool durable_stop_ack = 13;
+  bool data_protection = 14;
+  bool in_place_identity_repair = 15;
 }
 
 // ClusterInfo 是 Operator 上报的集群版本、节点、StorageClass 与 RuntimeClass（需求文档 §8.3、§8.7）。
@@ -311,6 +315,9 @@ message OperationResult {
   string message = 4;
   // 节点或集群内 Operator 已完成存储与凭据缺席实证（Docker 容器+双卷、SSH unit+目录、K8s 模式 A CR+Pod+PVC+Bootstrap Secret，D-144）。
   bool storage_absent_verified = 5;
+  int32 data_generation = 6;
+  bool data_verified = 7;
+  string data_owner_op_id = 8;
 }
 
 // ReconcileReport 是节点启动、重连及每个心跳周期上报的全量实例状态（以容器标签为准）。
@@ -491,6 +498,10 @@ message EnsureInstance {
   bool ephemeral = 16;
   // 为 true 时表示运行中实例的原位身份修复（仅对已运行受管容器补投递 bootstrap-token，严禁镜像拉取、网络/卷变更或强制删除重建容器）。
   bool in_place_identity_repair = 17;
+  // Absent only for legacy senders. False requires existing, verified storage.
+  optional bool allow_create_data = 18;
+  int32 data_generation = 19;
+  string data_owner_op_id = 20;
 }
 
 // AgentPackage 是一个 Agent 制品：节点按自己的架构从 files 中选择。

@@ -5,6 +5,7 @@ package test
 import (
 	"bytes"
 	"context"
+	"encoding/json"
 	"log/slog"
 	"net/http"
 	"strconv"
@@ -23,6 +24,7 @@ import (
 	"github.com/opengent7/opengent/server/internal/pkg/clock/clocktest"
 	"github.com/opengent7/opengent/server/internal/pkg/ids"
 	"github.com/opengent7/opengent/server/internal/service"
+	"github.com/opengent7/opengent/server/internal/store"
 	"github.com/opengent7/opengent/server/internal/store/sqlc"
 )
 
@@ -239,6 +241,7 @@ func TestAgentPackageMemberVersionChoice(t *testing.T) {
 	t.Cleanup(func() { resetAgentPackageSettings(t, c, w.super) })
 	resetAgentPackageSettings(t, c, w.super)
 	hidePublishedAgentVersions(t, "claude-code")
+	hidePublishedAgentVersions(t, "codex")
 	expect(t, c.do(http.MethodPut, "/platform/agent-package-settings", map[string]any{"cli_source": "package", "auto_fetch_on_publish": false}, bearer(w.super)), http.StatusOK, "")
 
 	r := c.do(http.MethodPost, "/runtimes", map[string]any{
@@ -248,8 +251,7 @@ func TestAgentPackageMemberVersionChoice(t *testing.T) {
 	rv := r.str("id")
 	expect(t, c.do(http.MethodPost, "/runtimes/"+rv+":publish", nil, bearer(w.super)), http.StatusOK, "")
 	expect(t, c.do(http.MethodPost, "/runtimes/"+rv+":set-default", runtimeTestOverride(), bearer(w.super)), http.StatusOK, "")
-	publishWith := func(compatible string) string {
-		v := strings.ReplaceAll(uniqueSlug("8"), "-", ".")
+	publishWith := func(v, compatible string) string {
 		expect(t, c.do(http.MethodPost, "/agents/claude-code/versions", map[string]any{"version": v, "compatible_runtime": compatible}, bearer(w.super)), http.StatusCreated, "")
 		expect(t, c.do(http.MethodPost, "/agents/claude-code/versions/"+v+":verify", nil, bearer(w.super)), http.StatusOK, "")
 		expect(t, c.do(http.MethodPost, "/agents/claude-code/versions/"+v+":publish", map[string]any{"channel": "stable"}, bearer(w.super)), http.StatusOK, "")
@@ -258,10 +260,12 @@ func TestAgentPackageMemberVersionChoice(t *testing.T) {
 		}
 		return v
 	}
-	publish := func() string { return publishWith("") }
-	chosen := publish()
-	incompatible := publishWith(">=rt-999.0.0")
-	latest := publish()
+	version := func() string { return strings.ReplaceAll(uniqueSlug("8"), "-", ".") }
+	base := version()
+	chosen := publishWith(base+"+aaa", "")
+	sibling := publishWith(base+"+bbb", "")
+	incompatible := publishWith(version(), ">=rt-999.0.0")
+	latest := publishWith(version(), "")
 	draft := strings.ReplaceAll(uniqueSlug("8"), "-", ".")
 	expect(t, c.do(http.MethodPost, "/agents/claude-code/versions", map[string]any{"version": draft}, bearer(w.super)), http.StatusCreated, "")
 
@@ -303,7 +307,7 @@ func TestAgentPackageMemberVersionChoice(t *testing.T) {
 	if r.body["member_version_choice"] != false || r.body["applies"] != true || r.body["not_applied_reason"] != nil {
 		t.Fatalf("choice when disabled: %v", r.body)
 	}
-	if agents, _ := r.body["agents"].([]any); len(agents) != 0 {
+	if agents, ok := r.body["agents"].([]any); !ok || len(agents) != 0 {
 		t.Fatalf("choice agents when disabled: %v", r.body)
 	}
 	expect(t, choice(w.memberB, w.slugB), http.StatusNotFound, "NOT_FOUND")
@@ -316,6 +320,22 @@ func TestAgentPackageMemberVersionChoice(t *testing.T) {
 	expect(t, r, http.StatusOK, "")
 	if av, _ := r.body["agent_versions"].(map[string]any); av["claude-code"] != chosen {
 		t.Fatalf("instance agent_versions: %v", r.body)
+	}
+	for _, tc := range []struct{ name, raw string }{
+		{"missing replacement", `{}`},
+		{"null replacement", `{"agent_versions":null}`},
+		{"null expectation", `{"agent_versions":{},"expected_agent_versions":null}`},
+		{"null selection", `{"agent_versions":{"claude-code":null}}`},
+		{"null expected selection", `{"agent_versions":{},"expected_agent_versions":{"claude-code":null}}`},
+		{"duplicate replacement", `{"agent_versions":{},"agent_versions":{}}`},
+		{"duplicate expectation", `{"agent_versions":{},"expected_agent_versions":{},"expected_agent_\u0076ersions":null}`},
+		{"duplicate selection", `{"agent_versions":{"claude-code":"1","claude-code":""}}`},
+		{"duplicate expected selection", `{"agent_versions":{},"expected_agent_versions":{"codex":"1","code\u0078":""}}`},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			got := c.do(http.MethodPut, "/instances/"+instID+"/agent-versions", json.RawMessage(tc.raw), bearer(w.memberA), h)
+			expect(t, got, http.StatusBadRequest, "INVALID_ARGUMENT")
+		})
 	}
 	if n := auditCount(t, "setInstanceAgentVersions", instID, "success"); n != 2 {
 		t.Fatalf("agent version audits: %d", n)
@@ -339,7 +359,7 @@ func TestAgentPackageMemberVersionChoice(t *testing.T) {
 		m := v.(map[string]any)
 		offered[m["version"].(string)] = m["ready"] == true && m["channel"] == "stable"
 	}
-	if !offered[chosen] || !offered[latest] {
+	if !offered[chosen] || !offered[sibling] || !offered[latest] {
 		t.Fatalf("offered versions: %v", claude["versions"])
 	}
 	if _, ok := offered[incompatible]; ok {
@@ -348,6 +368,90 @@ func TestAgentPackageMemberVersionChoice(t *testing.T) {
 	if _, ok := offered[draft]; ok {
 		t.Fatalf("unpublished version offered: %v", claude["versions"])
 	}
+
+	conditionalSave := func(expected, next map[string]string) response {
+		return c.do(http.MethodPut, "/instances/"+instID+"/agent-versions", map[string]any{
+			"agent_versions": next, "expected_agent_versions": expected,
+		}, bearer(w.memberA), h)
+	}
+	original := map[string]string{"claude-code": chosen}
+	replacement := map[string]string{"claude-code": latest}
+	empty := map[string]string{}
+	for range 2 {
+		read := choice(w.memberA, w.slugA)
+		expect(t, read, http.StatusOK, "")
+		var observed string
+		for _, item := range read.body["agents"].([]any) {
+			agent := item.(map[string]any)
+			if agent["agent_key"] == "claude-code" {
+				observed, _ = agent["selected_version"].(string)
+			}
+		}
+		if observed != chosen {
+			t.Fatal("reader did not observe the initial choice")
+		}
+	}
+	for name, invalid := range map[string]map[string]string{
+		"unknown":  {"unknown-agent": ""},
+		"invalid":  {"claude-code": "invalid version"},
+		"oversize": {"claude-code": strings.Repeat("1", 256)},
+	} {
+		t.Run(name, func(t *testing.T) {
+			expect(t, conditionalSave(invalid, replacement), http.StatusBadRequest, "INVALID_ARGUMENT")
+		})
+	}
+	expect(t, conditionalSave(map[string]string{"claude-code": " " + chosen + " ", "codex": ""}, replacement), http.StatusOK, "")
+	expect(t, conditionalSave(original, empty), http.StatusConflict, "CONFLICT")
+	expect(t, conditionalSave(empty, original), http.StatusConflict, "CONFLICT")
+	expect(t, conditionalSave(replacement, empty), http.StatusOK, "")
+	expect(t, conditionalSave(map[string]string{"claude-code": ""}, original), http.StatusOK, "")
+	if n := auditCount(t, "setInstanceAgentVersions", instID, "success"); n != 5 {
+		t.Fatalf("conditional agent version audits: %d", n)
+	}
+	start := make(chan struct{})
+	type saveResult struct {
+		response response
+		versions map[string]string
+	}
+	results := make(chan saveResult, 2)
+	for _, next := range []map[string]string{replacement, empty} {
+		go func() {
+			<-start
+			results <- saveResult{conditionalSave(original, next), next}
+		}()
+	}
+	close(start)
+	winner, loser := <-results, <-results
+	if winner.response.status != http.StatusOK {
+		winner, loser = loser, winner
+	}
+	expect(t, winner.response, http.StatusOK, "")
+	expect(t, loser.response, http.StatusConflict, "CONFLICT")
+	expect(t, conditionalSave(winner.versions, original), http.StatusOK, "")
+	if n := auditCount(t, "setInstanceAgentVersions", instID, "success"); n != 7 {
+		t.Fatalf("concurrent agent version audits: %d", n)
+	}
+
+	currentVersion := r.str("runtime_version")
+	pending := createPublishedRuntime(t, c, w.super, fakeDigestImage(), map[string]any{
+		"features": []string{"agent-packages"}, "agent_constraints": map[string]string{"claude-code": "<0.0.1"},
+	})
+	execPlatform(t, "UPDATE agent_instances SET pending_runtime_version_id=$1 WHERE id=$2", pending, instID)
+	for _, status := range []string{"published", "deprecated", "blocked"} {
+		execPlatform(t, "UPDATE runtime_versions SET status=$1 WHERE id=$2", status, pending)
+		preview := choice(w.memberA, w.slugA)
+		expect(t, preview, http.StatusOK, "")
+		if (preview.str("runtime_version") == currentVersion) != (status == "blocked") {
+			t.Fatalf("unexpected preview runtime for %s pending release", status)
+		}
+		save := setVersions(w.memberA, w.slugA, map[string]string{"claude-code": chosen})
+		if status == "blocked" {
+			expect(t, save, http.StatusOK, "")
+		} else {
+			expect(t, save, http.StatusBadRequest, "INVALID_ARGUMENT")
+		}
+	}
+	execPlatform(t, "UPDATE agent_instances SET pending_runtime_version_id=NULL WHERE id=$1", instID)
 
 	expect(t, c.do(http.MethodPut, "/platform/agent-package-settings", map[string]any{
 		"cli_source": "package", "auto_fetch_on_publish": false, "start_wait": "never", "fail_on_noncompliant_image": true,
@@ -367,13 +471,287 @@ func TestAgentPackageMemberVersionChoice(t *testing.T) {
 	if v, _, _ := ensured(); v != latest {
 		t.Fatalf("choice ignored when disabled: %s", v)
 	}
+	r = choice(w.memberA, w.slugA)
+	expect(t, r, http.StatusOK, "")
+	if agents, ok := r.body["agents"].([]any); !ok || len(agents) != 0 {
+		t.Fatalf("choice agents when disabled after a saved selection: %v", r.body)
+	}
 
 	expect(t, c.do(http.MethodPatch, "/agent-package-policy", map[string]any{"member_version_choice": true}, bearer(w.adminA), h), http.StatusOK, "")
+	r = choice(w.memberA, w.slugA)
+	expect(t, r, http.StatusOK, "")
+	if r.body["member_version_choice"] != true {
+		t.Fatalf("member version choice was not re-enabled: %v", r.body)
+	}
+	var restored map[string]any
+	for _, a := range r.body["agents"].([]any) {
+		if m := a.(map[string]any); m["agent_key"] == "claude-code" {
+			restored = m
+		}
+	}
+	if restored == nil || restored["selected_version"] != chosen {
+		t.Fatalf("saved choice was not restored: %v", r.body)
+	}
+	restart()
+	if v, _, _ := ensured(); v != chosen {
+		t.Fatalf("restored choice ensure: %s", v)
+	}
+	node.rt.agentPackagesMissing.Store(true)
+	restart()
+	eventually(t, "missing package receipt", func() bool {
+		for _, event := range instanceWarnings(context.Background(), t, w.tenantA, instID) {
+			if event["agent"] == "claude-code" && event["version"] == chosen && event["reason"] == domain.AgentPackageNotInstalled {
+				return true
+			}
+		}
+		return false
+	})
+	node.rt.agentPackagesMissing.Store(false)
+	beforeRetry := node.rt.configs.Load()
+	restart()
+	eventually(t, "retry after missing package receipt", func() bool {
+		return node.rt.configs.Load() > beforeRetry
+	})
+	if v, _, _ := ensured(); v != chosen {
+		t.Fatalf("retry ensure: %s", v)
+	}
+	if packages := node.rt.lastConfig().AgentPackages; len(packages) != 1 || packages[0].Key != "claude-code" || packages[0].Version != chosen {
+		t.Fatalf("retry runtime config: %v", packages)
+	}
 	cr = c.do(http.MethodPost, "/instances", map[string]any{"name": "pick2", "project_id": w.p1, "agent_versions": map[string]string{"claude-code": chosen}},
 		bearer(w.memberA), h)
 	expect(t, cr, http.StatusAccepted, "")
 	if av, _ := instOf(cr)["agent_versions"].(map[string]any); av["claude-code"] != chosen {
 		t.Fatalf("created with agent_versions: %v", instOf(cr))
+	}
+	expect(t, setVersions(w.memberA, w.slugA, replacement), http.StatusOK, "")
+	restart()
+	if v, _, _ := ensured(); v != latest {
+		t.Fatalf("plain version ensure: %s", v)
+	}
+	equivalent := publishWith(latest+"+bbb", "")
+	r = choice(w.memberA, w.slugA)
+	expect(t, r, http.StatusOK, "")
+	found := false
+	for _, item := range r.body["agents"].([]any) {
+		ag := item.(map[string]any)
+		if ag["agent_key"] == "claude-code" {
+			found = true
+			if ag["resolved_version"] != latest || ag["latest_version"] != equivalent || ag["upgrade_available"] != false {
+				t.Fatalf("build metadata must not imply an upgrade: %v", ag)
+			}
+		}
+	}
+	if !found {
+		t.Fatal("missing claude-code choice")
+	}
+}
+
+func TestAgentPackageSwitchesArchitectureAndInvalidation(t *testing.T) {
+	ctx := context.Background()
+	storeCfg, objects := startArtifactStore(t)
+	c := newClient(t, func(cfg *config.Server) { cfg.ObjectStore = storeCfg })
+	w := setupWorld(t, c)
+	h := tenantHeader(w.slugA)
+	resetAgentPackageSettings(t, c, w.super)
+	t.Cleanup(func() { resetAgentPackageSettings(t, c, w.super) })
+	hidePublishedAgentVersions(t, "claude-code")
+	hidePublishedAgentVersions(t, "codex")
+	expect(t, c.do(http.MethodPut, "/platform/agent-package-settings", map[string]any{"cli_source": "package", "auto_fetch_on_publish": false}, bearer(w.super)), http.StatusOK, "")
+	expect(t, c.do(http.MethodPatch, "/agent-package-policy", map[string]any{"member_version_choice": true}, bearer(w.adminA), h), http.StatusOK, "")
+	rt := c.do(http.MethodPost, "/runtimes", map[string]any{
+		"version": uniqueSlug("rt"), "image": fakeDigestImage(), "t3_version": "test", "features": []string{"agent-packages"},
+	}, bearer(w.super))
+	expect(t, rt, http.StatusCreated, "")
+	expect(t, c.do(http.MethodPost, "/runtimes/"+rt.str("id")+":publish", nil, bearer(w.super)), http.StatusOK, "")
+	expect(t, c.do(http.MethodPost, "/runtimes/"+rt.str("id")+":set-default", runtimeTestOverride(), bearer(w.super)), http.StatusOK, "")
+	target := createTargetOfType(t, w.tenantA, "docker")
+	node := ids.New(ids.Node)
+	scope := store.Scope{TenantID: w.tenantA}
+	if err := db.WithScope(ctx, scope, func(q *sqlc.Queries) error {
+		return q.CreateTargetNode(ctx, sqlc.CreateTargetNodeParams{
+			ID: node, TenantID: w.tenantA, TargetID: target, Hostname: "arm-node", AgentVersion: "test", Arch: "arm64",
+		})
+	}); err != nil {
+		t.Fatal(err)
+	}
+	id := insertRecoverableInstance(t, w, target, node, mustUserID(t, c, w.memberA))
+	read := func() sqlc.AgentInstance {
+		t.Helper()
+		var inst sqlc.AgentInstance
+		if err := db.WithScope(ctx, scope, func(q *sqlc.Queries) error {
+			var err error
+			inst, err = q.GetInstance(ctx, sqlc.GetInstanceParams{TenantID: w.tenantA, ID: id})
+			return err
+		}); err != nil {
+			t.Fatal(err)
+		}
+		return inst
+	}
+	inst := read()
+	d := service.NewAgentPackageDelivery(db, objects, func(context.Context, sqlc.AgentInstance) string { return "docker" }, discard)
+	const agent = "claude-code"
+	path := "/instances/" + id + "/agent-versions"
+	put := func(versions map[string]string) response {
+		return c.do(http.MethodPut, path, map[string]any{"agent_versions": versions}, bearer(w.memberA), h)
+	}
+	publish := func(key, platform string) string {
+		t.Helper()
+		version := strings.ReplaceAll(uniqueSlug("8"), "-", ".")
+		base := "/agents/" + key + "/versions"
+		expect(t, c.do(http.MethodPost, base, map[string]any{"version": version}, bearer(w.super)), http.StatusCreated, "")
+		base += "/" + version
+		expect(t, c.do(http.MethodPost, base+":verify", nil, bearer(w.super)), http.StatusOK, "")
+		expect(t, c.do(http.MethodPost, base+":publish", map[string]any{"channel": "stable"}, bearer(w.super)), http.StatusOK, "")
+		if platform != "" {
+			expect(t, c.putGzip(base+"/artifacts/"+platform, artifactTarball(t, key, version, platform), bearer(w.super)), http.StatusOK, "")
+		}
+		return version
+	}
+	preview := func() map[string]any {
+		t.Helper()
+		r := c.do(http.MethodGet, path, nil, bearer(w.memberA), h)
+		expect(t, r, http.StatusOK, "")
+		for _, a := range r.body["agents"].([]any) {
+			if m := a.(map[string]any); m["agent_key"] == agent {
+				return m
+			}
+		}
+		t.Fatal("missing agent preview")
+		return nil
+	}
+	assertDelivery := func(version string) {
+		t.Helper()
+		pkgs, _ := d.EnsurePackages(ctx, inst)
+		want, skips := d.ConfigPackages(ctx, inst)
+		if version == "" {
+			if len(pkgs)+len(want) != 0 || len(skips) == 0 {
+				t.Errorf("expected an unavailable package, got ensure=%d config=%v skips=%v", len(pkgs), want, skips)
+			}
+		} else {
+			if len(pkgs) != 1 || pkgs[0].Agent != agent || pkgs[0].Version != version || len(pkgs[0].Files) != 1 || pkgs[0].Files[0].Platform != "linux-arm64" || pkgs[0].Files[0].URL == "" {
+				t.Errorf("missing arm64 ensure for %s (package count %d)", version, len(pkgs))
+			}
+			if len(want) != 1 || want[0].Key != agent || want[0].Version != version {
+				t.Errorf("config=%v, want %s", want, version)
+			}
+		}
+		resolved := domain.ParseMemberAgentVersions(read().ResolvedAgentVersions)
+		if resolved[agent] != version || resolved["codex"] != "" {
+			t.Errorf("resolved=%v, want only %q", resolved, version)
+		}
+	}
+	good := publish(agent, "linux-arm64")
+	wrong := publish(agent, "linux-x64")
+	missing := publish("codex", "")
+	ag := preview()
+	ready := map[string]bool{}
+	for _, item := range ag["versions"].([]any) {
+		v := item.(map[string]any)
+		ready[v["version"].(string)] = v["ready"] == true
+	}
+	if !ready[good] || ready[wrong] || ag["default_version"] != good || ag["latest_version"] != good {
+		t.Errorf("wrong arm64 preview: %v", ag)
+	}
+	expect(t, put(map[string]string{agent: wrong, "codex": missing}), http.StatusOK, "")
+	var wg sync.WaitGroup
+	for i := range 6 {
+		wg.Go(func() {
+			if i%2 == 0 {
+				d.EnsurePackages(ctx, inst)
+			} else {
+				d.ConfigPackages(ctx, inst)
+			}
+		})
+	}
+	wg.Wait()
+	assertDelivery(good)
+	other := inst
+	other.TenantID = w.tenantB
+	if pkgs, _ := d.EnsurePackages(ctx, other); len(pkgs) != 0 {
+		t.Fatal("cross-tenant delivery from caller snapshot")
+	}
+
+	if selected := preview()["selected_version"]; selected != wrong {
+		t.Errorf("lost requested version: %v", selected)
+	}
+	changes := func() []map[string]any {
+		var result []map[string]any
+		for _, event := range instanceWarnings(ctx, t, w.tenantA, id) {
+			if event["code"] == "agent_version_changed" {
+				result = append(result, event)
+			}
+		}
+		return result
+	}
+	if got := changes(); len(got) != 2 {
+		t.Errorf("expected one version change per invalid agent across retries: %v", got)
+	} else {
+		for _, change := range got {
+			if change["reason"] != domain.AgentPackageNotFetched {
+				t.Errorf("missing architecture or package reason: %v", change)
+			}
+		}
+	}
+	if got := auditCount(t, "agent_version_changed", id, "success"); got != 1 {
+		t.Errorf("resolution audits=%d, want one atomic update", got)
+	}
+	if err := db.WithScope(ctx, scope, func(q *sqlc.Queries) error {
+		logs, err := q.ListAuditLogsPage(ctx, sqlc.ListAuditLogsPageParams{
+			TenantID: pgtype.Text{String: w.tenantA, Valid: true}, Action: pgtype.Text{String: "agent_version_changed", Valid: true},
+			ResourceID: pgtype.Text{String: id, Valid: true}, PageLimit: 1,
+		})
+		if err != nil {
+			return err
+		}
+		var params struct {
+			Code    string           `json:"code"`
+			Changes []map[string]any `json:"changes"`
+		}
+		if len(logs) != 1 || json.Unmarshal(logs[0].ParamsDigest, &params) != nil || params.Code != "agent_version_changed" || len(params.Changes) != 2 {
+			t.Error("missing version-change audit metadata")
+		}
+		return nil
+	}); err != nil {
+		t.Fatal(err)
+	}
+	expect(t, put(map[string]string{agent: ""}), http.StatusOK, "")
+	if versions := domain.ParseMemberAgentVersions(read().AgentVersions); len(versions) != 0 {
+		t.Fatalf("omitted and explicitly cleared selections: %v", versions)
+	}
+	assertDelivery(good)
+	newer := publish(agent, "linux-arm64")
+	assertDelivery(good)
+	expect(t, c.do(http.MethodPatch, "/tenant-agents/"+agent, map[string]any{"upgrade_policy": "follow_latest"}, bearer(w.adminA), h), http.StatusOK, "")
+	assertDelivery(newer)
+	block := func(version string) {
+		t.Helper()
+		expect(t, c.do(http.MethodPost, "/agents/"+agent+"/versions/"+version+":block", map[string]any{"reason": "withdrawn"}, bearer(w.super)), http.StatusOK, "")
+	}
+	before := len(changes())
+	block(newer)
+	assertDelivery(good)
+	assertDelivery(good)
+	if got := changes(); len(got) != before+1 || got[before]["previous_version"] != newer || got[before]["version"] != good {
+		t.Errorf("blocked retained version: %v", got)
+	}
+	expect(t, put(map[string]string{agent: newer, "codex": missing}), http.StatusBadRequest, "INVALID_ARGUMENT")
+	if len(domain.ParseMemberAgentVersions(read().AgentVersions)) != 0 {
+		t.Fatal("an invalid replacement wrote a partial selection")
+	}
+
+	block(good)
+	assertDelivery("")
+	assertDelivery("")
+	if got := changes(); len(got) != before+2 || got[before+1]["previous_version"] != good || got[before+1]["version"] != "" {
+		t.Errorf("empty candidate warning: %v", got)
+	}
+	expect(t, c.putGzip("/agents/"+agent+"/versions/"+wrong+"/artifacts/linux-arm64", artifactTarball(t, agent, wrong, "linux-arm64"), bearer(w.super)), http.StatusOK, "")
+	if want, _ := d.ConfigPackages(ctx, inst); len(want) != 1 || want[0].Version != wrong {
+		t.Fatalf("missing delivery after retry: %v", want)
+	}
+	if pkgs, _ := d.EnsurePackages(ctx, inst); len(pkgs) != 1 || pkgs[0].Version != wrong || len(pkgs[0].Files) != 2 {
+		t.Fatal("missing dual-architecture package on retry")
 	}
 }
 

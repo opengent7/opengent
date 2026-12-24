@@ -79,6 +79,7 @@ type MCP struct {
 	Name          string           `json:"name"`
 	Agents        []string         `json:"agents,omitempty"`
 	Kind          string           `json:"kind"`
+	Delivery      string           `json:"delivery,omitempty"`
 	Command       string           `json:"command,omitempty"`
 	Args          []string         `json:"args,omitempty"`
 	Env           map[string]Value `json:"env,omitempty"`
@@ -88,6 +89,12 @@ type MCP struct {
 	DisabledTools []string         `json:"disabled_tools,omitempty"`
 	Version       int32            `json:"version,omitempty"`
 }
+
+const (
+	MCPDeliveryNative  = "native"
+	MCPDeliveryT3      = "t3"
+	MCPDeliveryBlocked = "blocked"
+)
 
 func NormalizeMCPToolToken(s string) string {
 	var b strings.Builder
@@ -260,6 +267,15 @@ func SyncSkillDirs(e Env, root string, skills []Skill) error {
 	for _, s := range skills {
 		want[s.Name] = s
 	}
+	packages := make(map[string]archive.Files, len(want))
+	for name, s := range want {
+		files, ferr := archive.FromZip(s.Zip)
+		if ferr != nil {
+			e.Report.Fail("skill %s: %v", name, ferr)
+			continue
+		}
+		packages[name] = files
+	}
 	entries, err := os.ReadDir(dir)
 	if err != nil {
 		return err
@@ -277,7 +293,7 @@ func SyncSkillDirs(e Env, root string, skills []Skill) error {
 		}
 	}
 	for name, m := range current {
-		if s, ok := want[name]; !ok || s.Tag != m.Tag {
+		if s, ok := want[name]; !ok || (s.Tag != m.Tag && packages[name] != nil) {
 			if err := archive.RemoveAll(filepath.Join(dir, name)); err != nil {
 				return err
 			}
@@ -288,9 +304,8 @@ func SyncSkillDirs(e Env, root string, skills []Skill) error {
 		if _, ok := current[name]; ok {
 			continue
 		}
-		files, err := archive.FromZip(s.Zip)
-		if err != nil {
-			e.Report.Fail("skill %s: %v", name, err)
+		files, ok := packages[name]
+		if !ok {
 			continue
 		}
 		if err := installDir(filepath.Join(dir, name), files, marker{Source: "opengent", ID: s.ID, Tag: s.Tag}); err != nil {
@@ -324,9 +339,10 @@ func installDir(dst string, files archive.Files, m marker) error {
 }
 
 type managedState struct {
-	Sections map[string][]string          `json:"sections"`
-	Top      []string                     `json:"top"`
-	Sources  map[string]map[string]Origin `json:"sources,omitempty"`
+	Sections map[string][]string                   `json:"sections"`
+	Top      []string                              `json:"top"`
+	Sources  map[string]map[string]Origin          `json:"sources,omitempty"`
+	Values   map[string]map[string]json.RawMessage `json:"values,omitempty"`
 }
 
 type Origin struct {
@@ -345,19 +361,33 @@ func (m MCP) Origin() Origin {
 	}
 }
 
-func loadState(e Env, name string) managedState {
-	st := managedState{Sections: map[string][]string{}, Sources: map[string]map[string]Origin{}}
+func loadState(e Env, name string) (managedState, error) {
+	var st managedState
 	b, err := os.ReadFile(e.Path(StateDir + "/" + name)) //nolint:gosec // 家目录内的固定文件名
-	if err == nil {
-		_ = json.Unmarshal(b, &st)
+	if errors.Is(err, os.ErrNotExist) {
+		return st, nil
 	}
-	if st.Sections == nil {
-		st.Sections = map[string][]string{}
+	if err != nil {
+		return st, err
 	}
-	if st.Sources == nil {
-		st.Sources = map[string]map[string]Origin{}
+	if err := json.Unmarshal(b, &st); err != nil {
+		return managedState{}, err
 	}
-	return st
+	return st, nil
+}
+
+func (st managedState) ownsMCP(section, name string, current any) bool {
+	origin := st.Sources[section][name]
+	if origin.Source != "opengent" || origin.Name != name {
+		return false
+	}
+	previous := st.Values[section][name]
+	if len(previous) == 0 {
+		return false
+	}
+	var compact bytes.Buffer
+	raw, err := json.Marshal(current)
+	return err == nil && json.Compact(&compact, previous) == nil && bytes.Equal(compact.Bytes(), raw)
 }
 
 func saveState(e Env, name string, st managedState) error {
@@ -411,8 +441,11 @@ func MergeConfig(e Env, rel, format, stateName string, m Managed) error {
 			}
 		}
 	}
-	prev := loadState(e, stateName)
-	next := managedState{Sections: map[string][]string{}, Sources: map[string]map[string]Origin{}}
+	prev, err := loadState(e, stateName)
+	if err != nil {
+		return fmt.Errorf("read managed state %s: %w", stateName, err)
+	}
+	next := managedState{Sections: map[string][]string{}, Sources: map[string]map[string]Origin{}, Values: map[string]map[string]json.RawMessage{}}
 	for _, k := range prev.Top {
 		if _, keep := m.Top[k]; !keep {
 			delete(doc, k)
@@ -437,7 +470,15 @@ func MergeConfig(e Env, rel, format, stateName string, m Managed) error {
 		if table == nil {
 			table = map[string]any{}
 		}
-		for _, name := range append(slices.Clone(prev.Sections[section]), m.Owned[section]...) {
+		_, tracksMCP := m.Origins[section]
+		for _, name := range prev.Sections[section] {
+			_, stillManaged := m.Sections[section][name]
+			if tracksMCP && !stillManaged && !prev.ownsMCP(section, name, table[name]) {
+				continue
+			}
+			delete(table, name)
+		}
+		for _, name := range m.Owned[section] {
 			delete(table, name)
 		}
 		if prefix, only := m.Only[section]; only {
@@ -454,6 +495,12 @@ func MergeConfig(e Env, rel, format, stateName string, m Managed) error {
 			}
 			table[name] = m.Sections[section][name]
 			next.Sections[section] = append(next.Sections[section], name)
+			if raw, merr := json.Marshal(m.Sections[section][name]); merr == nil {
+				if next.Values[section] == nil {
+					next.Values[section] = map[string]json.RawMessage{}
+				}
+				next.Values[section][name] = append(json.RawMessage(nil), raw...)
+			}
 			if origin, ok := m.Origins[section][name]; ok {
 				if next.Sources[section] == nil {
 					next.Sources[section] = map[string]Origin{}
@@ -530,31 +577,46 @@ type Marketplace struct {
 
 func BuildMarketplace(e Env, mk Marketplace, plugins []Plugin) ([]Plugin, error) {
 	dir := e.Path(mk.Dir)
-	if err := archive.RemoveAll(dir); err != nil {
+	stage := dir + ".og-stage"
+	backup := dir + ".og-backup"
+	if err := archive.RemoveAll(stage); err != nil {
+		return nil, err
+	}
+	if err := archive.RemoveAll(backup); err != nil {
+		return nil, err
+	}
+	if err := os.MkdirAll(filepath.Join(stage, "plugins"), 0o755); err != nil { //nolint:gosec // Agent 需要读取市场
 		return nil, err
 	}
 	var entries []map[string]any
 	var ok []Plugin
+	failed := false
 	for _, p := range plugins {
 		files, err := archive.FromZip(p.Zip)
 		if err != nil {
 			e.Report.Fail("plugin %s: %v", p.Name, err)
+			failed = true
 			continue
 		}
 		manifest := map[string]any{}
 		f, has := files[mk.PluginManifest]
 		if !has || json.Unmarshal(f.Data, &manifest) != nil || manifest == nil {
 			e.Report.Fail("plugin %s: missing or invalid %s", p.Name, mk.PluginManifest)
+			failed = true
 			continue
 		}
 		manifest["version"] = p.Tag
 		b, _ := json.MarshalIndent(manifest, "", "  ")
 		files[mk.PluginManifest] = archive.File{Data: b}
-		if err := files.Extract(filepath.Join(dir, "plugins", p.Name)); err != nil {
+		if err := files.Extract(filepath.Join(stage, "plugins", p.Name)); err != nil {
 			return nil, fmt.Errorf("extract plugin %s: %w", p.Name, err)
 		}
 		entries = append(entries, mk.Entry(p.Name, "./plugins/"+p.Name, p.Tag))
 		ok = append(ok, p)
+	}
+	if failed {
+		_ = archive.RemoveAll(stage)
+		return nil, nil
 	}
 	doc := map[string]any{"name": MarketplaceName, "plugins": entries}
 	for k, v := range mk.Header {
@@ -564,11 +626,25 @@ func BuildMarketplace(e Env, mk Marketplace, plugins []Plugin) ([]Plugin, error)
 		doc["plugins"] = []any{}
 	}
 	b, _ := json.MarshalIndent(doc, "", "  ")
-	mp := filepath.Join(dir, filepath.FromSlash(mk.ManifestPath))
+	mp := filepath.Join(stage, filepath.FromSlash(mk.ManifestPath))
 	if err := os.MkdirAll(filepath.Dir(mp), 0o755); err != nil { //nolint:gosec // Agent 需要读取市场
 		return nil, err
 	}
 	if err := os.WriteFile(mp, b, 0o444); err != nil { //nolint:gosec // 同上
+		return nil, err
+	}
+	if err := os.Rename(dir, backup); err != nil && !errors.Is(err, os.ErrNotExist) {
+		_ = archive.RemoveAll(stage)
+		return nil, err
+	}
+	if err := os.Rename(stage, dir); err != nil {
+		if _, statErr := os.Stat(backup); statErr == nil {
+			_ = os.Rename(backup, dir)
+		}
+		_ = archive.RemoveAll(stage)
+		return nil, err
+	}
+	if err := archive.RemoveAll(backup); err != nil {
 		return nil, err
 	}
 	return ok, nil

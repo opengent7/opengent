@@ -8,7 +8,7 @@ import (
 )
 
 func (a *API) RevokeInstanceSessions(ctx context.Context, req gen.RevokeInstanceSessionsRequestObject) (gen.RevokeInstanceSessionsResponseObject, error) {
-	out, err := a.Instances.RevokeSessions(ctx, req.Instance)
+	out, err := a.Instances.RevokeSessions(requestContext(ctx), req.Instance)
 	if err != nil {
 		return nil, err
 	}

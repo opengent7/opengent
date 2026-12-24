@@ -36,7 +36,7 @@ func (q *Queries) GetPlatformProviderPolicy(ctx context.Context) ([]byte, error)
 }
 
 const getPlatformSettings = `-- name: GetPlatformSettings :one
-SELECT id, branding, default_locale, default_timezone, created_at, updated_at, verification, image_build, relay, secret_env, image_build_service_on, sandbox_drivers, sandbox_instance, model_gateway, agent_packages, instance_logs, environment_id_rollout, environment_id_resync_seq, mcp_gateway_writes_frozen, runtime_registration, provider_policy, t3_policy, default_runtime_revision FROM platform_settings WHERE id = 'default'
+SELECT id, branding, default_locale, default_timezone, created_at, updated_at, verification, image_build, relay, secret_env, image_build_service_on, sandbox_drivers, sandbox_instance, model_gateway, agent_packages, instance_logs, environment_id_rollout, environment_id_resync_seq, mcp_gateway_writes_frozen, runtime_registration, provider_policy, t3_policy, default_runtime_revision, sandbox_drivers_revision FROM platform_settings WHERE id = 'default'
 `
 
 func (q *Queries) GetPlatformSettings(ctx context.Context) (PlatformSetting, error) {
@@ -66,6 +66,7 @@ func (q *Queries) GetPlatformSettings(ctx context.Context) (PlatformSetting, err
 		&i.ProviderPolicy,
 		&i.T3Policy,
 		&i.DefaultRuntimeRevision,
+		&i.SandboxDriversRevision,
 	)
 	return i, err
 }
@@ -77,6 +78,18 @@ SELECT t3_policy FROM platform_settings WHERE id = 'default'
 // scope: platform 读取平台级 T3 ManagedPolicy 与 ServerSettings 基线治理配置。
 func (q *Queries) GetPlatformT3Policy(ctx context.Context) ([]byte, error) {
 	row := q.db.QueryRow(ctx, getPlatformT3Policy)
+	var t3_policy []byte
+	err := row.Scan(&t3_policy)
+	return t3_policy, err
+}
+
+const getPlatformT3PolicyForShare = `-- name: GetPlatformT3PolicyForShare :one
+SELECT t3_policy FROM platform_settings WHERE id = 'default' FOR SHARE
+`
+
+// scope: platform 租户编辑策略时先固定平台上限，再锁租户。
+func (q *Queries) GetPlatformT3PolicyForShare(ctx context.Context) ([]byte, error) {
+	row := q.db.QueryRow(ctx, getPlatformT3PolicyForShare)
 	var t3_policy []byte
 	err := row.Scan(&t3_policy)
 	return t3_policy, err
@@ -355,6 +368,31 @@ func (q *Queries) ListPlatformUsers(ctx context.Context, arg ListPlatformUsersPa
 			return nil, err
 		}
 		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
+const listPolicyTenantIDs = `-- name: ListPolicyTenantIDs :many
+SELECT id FROM tenants WHERE NOT system AND status IN ('active', 'suspended') ORDER BY id
+`
+
+// scope: platform 暂停后恢复的租户也需要重新确认受管策略。
+func (q *Queries) ListPolicyTenantIDs(ctx context.Context) ([]string, error) {
+	rows, err := q.db.Query(ctx, listPolicyTenantIDs)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []string{}
+	for rows.Next() {
+		var id string
+		if err := rows.Scan(&id); err != nil {
+			return nil, err
+		}
+		items = append(items, id)
 	}
 	if err := rows.Err(); err != nil {
 		return nil, err
@@ -717,7 +755,7 @@ func (q *Queries) SetImageBuildServiceOn(ctx context.Context, on bool) (int64, e
 }
 
 const setImageBuildSettings = `-- name: SetImageBuildSettings :one
-UPDATE platform_settings SET image_build = $1, updated_at = now() WHERE id = 'default' RETURNING id, branding, default_locale, default_timezone, created_at, updated_at, verification, image_build, relay, secret_env, image_build_service_on, sandbox_drivers, sandbox_instance, model_gateway, agent_packages, instance_logs, environment_id_rollout, environment_id_resync_seq, mcp_gateway_writes_frozen, runtime_registration, provider_policy, t3_policy, default_runtime_revision
+UPDATE platform_settings SET image_build = $1, updated_at = now() WHERE id = 'default' RETURNING id, branding, default_locale, default_timezone, created_at, updated_at, verification, image_build, relay, secret_env, image_build_service_on, sandbox_drivers, sandbox_instance, model_gateway, agent_packages, instance_logs, environment_id_rollout, environment_id_resync_seq, mcp_gateway_writes_frozen, runtime_registration, provider_policy, t3_policy, default_runtime_revision, sandbox_drivers_revision
 `
 
 func (q *Queries) SetImageBuildSettings(ctx context.Context, imageBuild []byte) (PlatformSetting, error) {
@@ -747,12 +785,13 @@ func (q *Queries) SetImageBuildSettings(ctx context.Context, imageBuild []byte) 
 		&i.ProviderPolicy,
 		&i.T3Policy,
 		&i.DefaultRuntimeRevision,
+		&i.SandboxDriversRevision,
 	)
 	return i, err
 }
 
 const setInstanceLogSettings = `-- name: SetInstanceLogSettings :one
-UPDATE platform_settings SET instance_logs = $1, updated_at = now() WHERE id = 'default' RETURNING id, branding, default_locale, default_timezone, created_at, updated_at, verification, image_build, relay, secret_env, image_build_service_on, sandbox_drivers, sandbox_instance, model_gateway, agent_packages, instance_logs, environment_id_rollout, environment_id_resync_seq, mcp_gateway_writes_frozen, runtime_registration, provider_policy, t3_policy, default_runtime_revision
+UPDATE platform_settings SET instance_logs = $1, updated_at = now() WHERE id = 'default' RETURNING id, branding, default_locale, default_timezone, created_at, updated_at, verification, image_build, relay, secret_env, image_build_service_on, sandbox_drivers, sandbox_instance, model_gateway, agent_packages, instance_logs, environment_id_rollout, environment_id_resync_seq, mcp_gateway_writes_frozen, runtime_registration, provider_policy, t3_policy, default_runtime_revision, sandbox_drivers_revision
 `
 
 func (q *Queries) SetInstanceLogSettings(ctx context.Context, instanceLogs []byte) (PlatformSetting, error) {
@@ -782,12 +821,13 @@ func (q *Queries) SetInstanceLogSettings(ctx context.Context, instanceLogs []byt
 		&i.ProviderPolicy,
 		&i.T3Policy,
 		&i.DefaultRuntimeRevision,
+		&i.SandboxDriversRevision,
 	)
 	return i, err
 }
 
 const setSecretEnvSettings = `-- name: SetSecretEnvSettings :one
-UPDATE platform_settings SET secret_env = $1, updated_at = now() WHERE id = 'default' RETURNING id, branding, default_locale, default_timezone, created_at, updated_at, verification, image_build, relay, secret_env, image_build_service_on, sandbox_drivers, sandbox_instance, model_gateway, agent_packages, instance_logs, environment_id_rollout, environment_id_resync_seq, mcp_gateway_writes_frozen, runtime_registration, provider_policy, t3_policy, default_runtime_revision
+UPDATE platform_settings SET secret_env = $1, updated_at = now() WHERE id = 'default' RETURNING id, branding, default_locale, default_timezone, created_at, updated_at, verification, image_build, relay, secret_env, image_build_service_on, sandbox_drivers, sandbox_instance, model_gateway, agent_packages, instance_logs, environment_id_rollout, environment_id_resync_seq, mcp_gateway_writes_frozen, runtime_registration, provider_policy, t3_policy, default_runtime_revision, sandbox_drivers_revision
 `
 
 func (q *Queries) SetSecretEnvSettings(ctx context.Context, secretEnv []byte) (PlatformSetting, error) {
@@ -817,6 +857,7 @@ func (q *Queries) SetSecretEnvSettings(ctx context.Context, secretEnv []byte) (P
 		&i.ProviderPolicy,
 		&i.T3Policy,
 		&i.DefaultRuntimeRevision,
+		&i.SandboxDriversRevision,
 	)
 	return i, err
 }
@@ -894,7 +935,7 @@ const updatePlatformSettings = `-- name: UpdatePlatformSettings :one
 UPDATE platform_settings
 SET branding = $1, default_locale = $2, default_timezone = $3, verification = coalesce($4::jsonb, verification), updated_at = now()
 WHERE id = 'default'
-RETURNING id, branding, default_locale, default_timezone, created_at, updated_at, verification, image_build, relay, secret_env, image_build_service_on, sandbox_drivers, sandbox_instance, model_gateway, agent_packages, instance_logs, environment_id_rollout, environment_id_resync_seq, mcp_gateway_writes_frozen, runtime_registration, provider_policy, t3_policy, default_runtime_revision
+RETURNING id, branding, default_locale, default_timezone, created_at, updated_at, verification, image_build, relay, secret_env, image_build_service_on, sandbox_drivers, sandbox_instance, model_gateway, agent_packages, instance_logs, environment_id_rollout, environment_id_resync_seq, mcp_gateway_writes_frozen, runtime_registration, provider_policy, t3_policy, default_runtime_revision, sandbox_drivers_revision
 `
 
 type UpdatePlatformSettingsParams struct {
@@ -936,6 +977,7 @@ func (q *Queries) UpdatePlatformSettings(ctx context.Context, arg UpdatePlatform
 		&i.ProviderPolicy,
 		&i.T3Policy,
 		&i.DefaultRuntimeRevision,
+		&i.SandboxDriversRevision,
 	)
 	return i, err
 }

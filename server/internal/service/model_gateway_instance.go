@@ -153,6 +153,19 @@ func (s *ModelProviderService) InstanceGatewayModels(ctx context.Context, inst s
 			out.DriverPolicyEnforced = true
 			out.DriverPolicies = providerPol.driverPolicies
 		}
+		cfg := runtimeagent.ConfigRequest{
+			DriverPolicies: out.DriverPolicies, DriverPolicyEnforced: out.DriverPolicyEnforced,
+			PersonalLoginDrivers: out.PersonalLoginDrivers,
+		}
+		rt, err := loadAgentDeliveryRuntime(ctx, q, inst, agentRuntimeRunning)
+		if err != nil {
+			return err
+		}
+		if err := filterObservedCLIs(ctx, q, inst, rt, &cfg, opts.ModelSyncStatus, nil); err != nil {
+			return err
+		}
+		out.DriverPolicies, out.DriverPolicyEnforced = cfg.DriverPolicies, cfg.DriverPolicyEnforced
+		out.PersonalLoginDrivers = cfg.PersonalLoginDrivers
 		out.ModelProviders = append(out.ModelProviders, routes.entriesForProtocols(allowed)...)
 		out.ApplyRemovals = policy.ApplyModelRemovals()
 		ok = true

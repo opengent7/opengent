@@ -8909,36 +8909,6 @@ func (e SandboxCheckWarnings) Valid() bool {
 	}
 }
 
-// Defines values for SandboxDriverDriver.
-const (
-	SandboxDriverDriverCubesandbox SandboxDriverDriver = "cubesandbox"
-	SandboxDriverDriverDaytona     SandboxDriverDriver = "daytona"
-	SandboxDriverDriverE2b         SandboxDriverDriver = "e2b"
-	SandboxDriverDriverOpensandbox SandboxDriverDriver = "opensandbox"
-	SandboxDriverDriverSpace       SandboxDriverDriver = "space"
-	SandboxDriverDriverVercel      SandboxDriverDriver = "vercel"
-)
-
-// Valid indicates whether the value is a known member of the SandboxDriverDriver enum.
-func (e SandboxDriverDriver) Valid() bool {
-	switch e {
-	case SandboxDriverDriverCubesandbox:
-		return true
-	case SandboxDriverDriverDaytona:
-		return true
-	case SandboxDriverDriverE2b:
-		return true
-	case SandboxDriverDriverOpensandbox:
-		return true
-	case SandboxDriverDriverSpace:
-		return true
-	case SandboxDriverDriverVercel:
-		return true
-	default:
-		return false
-	}
-}
-
 // Defines values for SandboxDriverHosting.
 const (
 	SandboxDriverHostingSaas       SandboxDriverHosting = "saas"
@@ -8951,6 +8921,45 @@ func (e SandboxDriverHosting) Valid() bool {
 	case SandboxDriverHostingSaas:
 		return true
 	case SandboxDriverHostingSelfHosted:
+		return true
+	default:
+		return false
+	}
+}
+
+// Defines values for SandboxDriverOptionFormat.
+const (
+	Duration   SandboxDriverOptionFormat = "duration"
+	Identifier SandboxDriverOptionFormat = "identifier"
+	Text       SandboxDriverOptionFormat = "text"
+)
+
+// Valid indicates whether the value is a known member of the SandboxDriverOptionFormat enum.
+func (e SandboxDriverOptionFormat) Valid() bool {
+	switch e {
+	case Duration:
+		return true
+	case Identifier:
+		return true
+	case Text:
+		return true
+	default:
+		return false
+	}
+}
+
+// Defines values for SandboxDriverOptionStorage.
+const (
+	ExtraOptions SandboxDriverOptionStorage = "extra_options"
+	Options      SandboxDriverOptionStorage = "options"
+)
+
+// Valid indicates whether the value is a known member of the SandboxDriverOptionStorage enum.
+func (e SandboxDriverOptionStorage) Valid() bool {
+	switch e {
+	case ExtraOptions:
+		return true
+	case Options:
 		return true
 	default:
 		return false
@@ -9041,36 +9050,6 @@ func (e SandboxPlatformEntryMigration) Valid() bool {
 	}
 }
 
-// Defines values for SandboxTargetConfigDriver.
-const (
-	SandboxTargetConfigDriverCubesandbox SandboxTargetConfigDriver = "cubesandbox"
-	SandboxTargetConfigDriverDaytona     SandboxTargetConfigDriver = "daytona"
-	SandboxTargetConfigDriverE2b         SandboxTargetConfigDriver = "e2b"
-	SandboxTargetConfigDriverOpensandbox SandboxTargetConfigDriver = "opensandbox"
-	SandboxTargetConfigDriverSpace       SandboxTargetConfigDriver = "space"
-	SandboxTargetConfigDriverVercel      SandboxTargetConfigDriver = "vercel"
-)
-
-// Valid indicates whether the value is a known member of the SandboxTargetConfigDriver enum.
-func (e SandboxTargetConfigDriver) Valid() bool {
-	switch e {
-	case SandboxTargetConfigDriverCubesandbox:
-		return true
-	case SandboxTargetConfigDriverDaytona:
-		return true
-	case SandboxTargetConfigDriverE2b:
-		return true
-	case SandboxTargetConfigDriverOpensandbox:
-		return true
-	case SandboxTargetConfigDriverSpace:
-		return true
-	case SandboxTargetConfigDriverVercel:
-		return true
-	default:
-		return false
-	}
-}
-
 // Defines values for SandboxTargetConfigEgressPolicy.
 const (
 	SandboxTargetConfigEgressPolicyCluster SandboxTargetConfigEgressPolicy = "cluster"
@@ -9101,36 +9080,6 @@ func (e SandboxTargetConfigHosting) Valid() bool {
 	case SandboxTargetConfigHostingSaas:
 		return true
 	case SandboxTargetConfigHostingSelfHosted:
-		return true
-	default:
-		return false
-	}
-}
-
-// Defines values for SandboxTargetInputDriver.
-const (
-	SandboxTargetInputDriverCubesandbox SandboxTargetInputDriver = "cubesandbox"
-	SandboxTargetInputDriverDaytona     SandboxTargetInputDriver = "daytona"
-	SandboxTargetInputDriverE2b         SandboxTargetInputDriver = "e2b"
-	SandboxTargetInputDriverOpensandbox SandboxTargetInputDriver = "opensandbox"
-	SandboxTargetInputDriverSpace       SandboxTargetInputDriver = "space"
-	SandboxTargetInputDriverVercel      SandboxTargetInputDriver = "vercel"
-)
-
-// Valid indicates whether the value is a known member of the SandboxTargetInputDriver enum.
-func (e SandboxTargetInputDriver) Valid() bool {
-	switch e {
-	case SandboxTargetInputDriverCubesandbox:
-		return true
-	case SandboxTargetInputDriverDaytona:
-		return true
-	case SandboxTargetInputDriverE2b:
-		return true
-	case SandboxTargetInputDriverOpensandbox:
-		return true
-	case SandboxTargetInputDriverSpace:
-		return true
-	case SandboxTargetInputDriverVercel:
 		return true
 	default:
 		return false
@@ -11624,36 +11573,6 @@ func (e UpdateRuntimeRegistrationSettingsRequestPromotionRequires) Valid() bool 
 	}
 }
 
-// Defines values for UpdateSandboxTargetRequestDriver.
-const (
-	UpdateSandboxTargetRequestDriverCubesandbox UpdateSandboxTargetRequestDriver = "cubesandbox"
-	UpdateSandboxTargetRequestDriverDaytona     UpdateSandboxTargetRequestDriver = "daytona"
-	UpdateSandboxTargetRequestDriverE2b         UpdateSandboxTargetRequestDriver = "e2b"
-	UpdateSandboxTargetRequestDriverOpensandbox UpdateSandboxTargetRequestDriver = "opensandbox"
-	UpdateSandboxTargetRequestDriverSpace       UpdateSandboxTargetRequestDriver = "space"
-	UpdateSandboxTargetRequestDriverVercel      UpdateSandboxTargetRequestDriver = "vercel"
-)
-
-// Valid indicates whether the value is a known member of the UpdateSandboxTargetRequestDriver enum.
-func (e UpdateSandboxTargetRequestDriver) Valid() bool {
-	switch e {
-	case UpdateSandboxTargetRequestDriverCubesandbox:
-		return true
-	case UpdateSandboxTargetRequestDriverDaytona:
-		return true
-	case UpdateSandboxTargetRequestDriverE2b:
-		return true
-	case UpdateSandboxTargetRequestDriverOpensandbox:
-		return true
-	case UpdateSandboxTargetRequestDriverSpace:
-		return true
-	case UpdateSandboxTargetRequestDriverVercel:
-		return true
-	default:
-		return false
-	}
-}
-
 // Defines values for UpdateSandboxTargetRequestEgressPolicy.
 const (
 	UpdateSandboxTargetRequestEgressPolicyCluster UpdateSandboxTargetRequestEgressPolicy = "cluster"
@@ -13212,7 +13131,10 @@ type AgentDefinition struct {
 	EnvRequirements []string `json:"env_requirements"`
 	Executable      string   `json:"executable"`
 	Id              string   `json:"id"`
-	Key             string   `json:"key"`
+
+	// InvalidPolicyFields 需要修复的版本策略字段。列出的字段仅展示默认值，保存策略时必须显式提供修复值。原策略为非对象时须完整重填。
+	InvalidPolicyFields *[]string `json:"invalid_policy_fields,omitempty"`
+	Key                 string    `json:"key"`
 
 	// Kind `builtin` 是 T3 原生 Provider（预装在 Runtime 镜像中）；`acp` 是经审核的 ACP Agent（M6，D-074），
 	// 条目由平台预置，版本必须固定制品，租户启用后才会下发。
@@ -14621,6 +14543,7 @@ type CreateRuntimeCliOverrideRequestDriver string
 
 // CreateRuntimeRequest defines model for CreateRuntimeRequest.
 type CreateRuntimeRequest struct {
+	// AgentConstraints 使用 Agent 规范键，每个键只能出现一次。值为最长 128 字节的版本范围字符串，空字符串表示无限制。版本操作数可带 rt- 前缀。
 	AgentConstraints       *map[string]string `json:"agent_constraints,omitempty"`
 	ControlledAccessV2     *bool              `json:"controlled_access_v2,omitempty"`
 	Features               *[]RuntimeFeature  `json:"features,omitempty"`
@@ -16327,6 +16250,9 @@ type Instance struct {
 	// 运行中的进程会重启）。与 `session_deadline` 同时给出；最迟的强制重启时间见 `forced_restart_at`。
 	PlannedRestartAt *time.Time `json:"planned_restart_at,omitempty"`
 
+	// PolicyApplication 最近一次受管策略加载的非敏感回执。无回执时状态未知。
+	PolicyApplication *T3PolicyApplication `json:"policy_application,omitempty"`
+
 	// PolicyRestartRequiredAt 运行中实例存在需要重启才能生效的 T3 ManagedPolicy 变更时的标记时间（重启并由新运行代次确认加载后清除）
 	PolicyRestartRequiredAt *time.Time `json:"policy_restart_required_at,omitempty"`
 	ProjectId               string     `json:"project_id"`
@@ -16386,7 +16312,7 @@ type InstanceState string
 type InstanceAgentVersionChoice struct {
 	Agents []InstanceAgentVersionOptions `json:"agents"`
 
-	// Applies 选择是否对这个实例起作用（实际的 Agent CLI 来源为 `package`、Runtime 声明了 agent-packages、机器是 Docker 或 SSH）
+	// Applies 当前投递方式是否适用。受管模式适用于各类执行目标。旧版 package 需要对象存储、支持 agent-packages 的 Runtime 及 Docker 或 SSH 目标。
 	Applies bool `json:"applies"`
 
 	// MemberVersionChoice 租户是否允许成员为自己的实例选择版本（租户的 Agent 制品策略 `member_version_choice`）
@@ -16410,7 +16336,7 @@ type InstanceAgentVersionChoiceNotAppliedReason string
 type InstanceAgentVersionOption struct {
 	Channel InstanceAgentVersionOptionChannel `json:"channel"`
 
-	// Ready 是否已有就绪的制品或通道 C 安装包；没有时实例启动会使用镜像中的 CLI 并发出实例警告 `agent_package_unavailable`
+	// Ready 是否已有匹配实例平台的可用制品、受管安装包或镜像内版本。启动时按组织策略选择可用版本，缺少合格版本时该 Agent 可能不可用。
 	Ready      bool       `json:"ready"`
 	ReleasedAt *time.Time `json:"released_at,omitempty"`
 	Version    string     `json:"version"`
@@ -16423,9 +16349,15 @@ type InstanceAgentVersionOptionChannel string
 type InstanceAgentVersionOptions struct {
 	AgentKey string `json:"agent_key"`
 
-	// DefaultVersion 不选择时使用的版本（按有效范围解析的最大版本）；没有可用的发布版本时为空
+	// DefaultVersion 跟随组织策略时解析出的版本，可能保留已有版本。没有可用版本时为空。
 	DefaultVersion string `json:"default_version"`
-	DisplayName    string `json:"display_name"`
+
+	// DeliveredVersion 当前运行代次中 Runtime 已收到的 Agent 版本。没有同代回执时省略。
+	DeliveredVersion *string `json:"delivered_version,omitempty"`
+	DisplayName      string  `json:"display_name"`
+
+	// InstalledVersion 当前运行代次中 Runtime 已确认安装就绪的 Agent 版本。缺失或安装失败时省略。
+	InstalledVersion *string `json:"installed_version,omitempty"`
 
 	// LatestVersion 当前有效范围内可升级到的最大版本号
 	LatestVersion *string `json:"latest_version,omitempty"`
@@ -16435,6 +16367,9 @@ type InstanceAgentVersionOptions struct {
 
 	// SelectedVersion 成员当前的选择（`agent_versions`）；没有选择时为空。可能已不在 `versions` 中（之后被下线、拉黑或不再兼容）
 	SelectedVersion string `json:"selected_version"`
+
+	// SelectedVersionInvalidReason 当前选择失效的原因，区分版本不可用、策略限制与缺少匹配制品。选择仍可用或已继承时省略。
+	SelectedVersionInvalidReason *string `json:"selected_version_invalid_reason,omitempty"`
 
 	// UpgradeAvailable 实例当前保留的版本是否低于范围内最新可用版本
 	UpgradeAvailable *bool                        `json:"upgrade_available,omitempty"`
@@ -16537,7 +16472,10 @@ type InstanceContentAccess struct {
 	// GrantId 匹配的分享授权 ID（仅 `access=share` 返回）
 	GrantId  *string                       `json:"grant_id,omitempty"`
 	Instance InstanceContentAccessInstance `json:"instance"`
-	Scopes   []string                      `json:"scopes"`
+
+	// InstanceClientVersionHeader 仅明确为 true 时，Web 与桌面跨源实例 HTTP 请求可发送客户端版本头。重新授权后重新发现。
+	InstanceClientVersionHeader *bool    `json:"instance_client_version_header,omitempty"`
+	Scopes                      []string `json:"scopes"`
 }
 
 // InstanceContentAccessAccess defines model for InstanceContentAccess.Access.
@@ -20854,6 +20792,7 @@ type PlatformT3Policy struct {
 
 	// AllowedSettingKeys 允许管理员在 `managed_settings` 中配置的 T3 `ServerSettings` 安全白名单键列表
 	AllowedSettingKeys *[]string                       `json:"allowed_setting_keys,omitempty"`
+	Conflicts          *[]T3PolicyConflict             `json:"conflicts,omitempty"`
 	ManagedSettings    map[string]T3ManagedSettingRule `json:"managed_settings"`
 
 	// MaxRuntimeModeCeiling T3 Code 线程运行权限等级（从最严格到最宽松）
@@ -20861,6 +20800,9 @@ type PlatformT3Policy struct {
 
 	// Organization T3 `ManagedPolicy.organization` 平台默认组织展示名
 	Organization string `json:"organization"`
+
+	// Runnable 有效客户端策略是否满足云实例本地监听要求。
+	Runnable *bool `json:"runnable,omitempty"`
 
 	// SupportUrl T3 `ManagedPolicy.supportUrl` 平台默认支持链接（空字符串表示未配置）
 	SupportUrl string `json:"support_url"`
@@ -21482,6 +21424,7 @@ type RefreshRequest struct {
 
 // RegisterRuntimeFromImageRequest defines model for RegisterRuntimeFromImageRequest.
 type RegisterRuntimeFromImageRequest struct {
+	// AgentConstraints 使用 Agent 规范键，每个键只能出现一次。值为最长 128 字节的版本范围字符串，空字符串表示无限制。版本操作数可带 rt- 前缀。
 	AgentConstraints *map[string]string `json:"agent_constraints,omitempty"`
 
 	// AutoVerify 可选：覆盖平台设置 `auto_verify_on_register`；省略时按平台设置决定
@@ -21493,7 +21436,7 @@ type RegisterRuntimeFromImageRequest struct {
 	// Manifest 可选：离线环境直接提供 `/opt/opengent/runtime.json` 内容，免去控制面访问镜像仓库
 	Manifest *RuntimeManifest `json:"manifest,omitempty"`
 
-	// Version 可选：覆盖清单中的 Runtime 版本号
+	// Version 新登记时可覆盖清单中的 Runtime 版本号，补齐元数据时须与已有版本号一致
 	Version *string `json:"version,omitempty"`
 }
 
@@ -21737,8 +21680,11 @@ type RuntimeFeature string
 // RuntimeManifest Runtime 镜像自描述清单（`/opt/opengent/runtime.json`，schema=1，D-131）
 type RuntimeManifest struct {
 	// CliOrder 可选：模块化 full 镜像尾部 COPY --link CLI 层顺序，用于 D-143 离线登记后支持变体合成
-	CliOrder               *[]string             `json:"cli_order,omitempty"`
-	Clis                   *map[string]string    `json:"clis,omitempty"`
+	CliOrder *[]string          `json:"cli_order,omitempty"`
+	Clis     *map[string]string `json:"clis,omitempty"`
+
+	// ClisKnown 兼容旧版清单。true 且省略 clis 表示已知空库存，false 时不得提供 clis。新清单直接使用 clis，空库存传 {}。
+	ClisKnown              *bool                 `json:"clis_known,omitempty"`
 	ControlledAccessV2     *bool                 `json:"controlled_access_v2,omitempty"`
 	Features               []RuntimeFeature      `json:"features"`
 	MinClientVersion       *string               `json:"min_client_version,omitempty"`
@@ -21761,7 +21707,7 @@ type RuntimeRegistrationSettings struct {
 	// AutoPromote Runtime 验证通过后的晋升策略：`manual`（默认，人工发布/设为默认）或 `on_verified`（验证通过后自动发布并设为默认）
 	AutoPromote RuntimeRegistrationSettingsAutoPromote `json:"auto_promote"`
 
-	// AutoVerifyOnRegister 自动登记新 Runtime 版本且已配置验证项目时，是否自动发起验证（默认 true）
+	// AutoVerifyOnRegister 已配置验证项目时，自动登记新 Runtime 版本或补齐元数据后是否发起验证（默认 true）
 	AutoVerifyOnRegister bool `json:"auto_verify_on_register"`
 
 	// PromotionRequires 发布晋升、手动设默认与灰度发布统一要求通过的验证门禁集合（D-144，默认 ["selfcheck", "gate_b"]；可显式设为 ["selfcheck"] 兼容历史 D-070 报告或未内置 og-gate-b-step 的旧镜像）
@@ -21846,12 +21792,15 @@ type RuntimeRolloutRollbackSummary struct {
 
 // RuntimeVerification defines model for RuntimeVerification.
 type RuntimeVerification struct {
-	CreatedAt        time.Time                 `json:"created_at"`
-	CreatedBy        string                    `json:"created_by"`
-	Error            string                    `json:"error"`
-	FinishedAt       *time.Time                `json:"finished_at,omitempty"`
-	Id               string                    `json:"id"`
-	InstanceId       *string                   `json:"instance_id,omitempty"`
+	CreatedAt  time.Time  `json:"created_at"`
+	CreatedBy  string     `json:"created_by"`
+	Error      string     `json:"error"`
+	FinishedAt *time.Time `json:"finished_at,omitempty"`
+	Id         string     `json:"id"`
+	InstanceId *string    `json:"instance_id,omitempty"`
+
+	// MetadataRevision 验证所依据的 Runtime 元数据代次。
+	MetadataRevision *int64                    `json:"metadata_revision,omitempty"`
 	Report           RuntimeVerificationReport `json:"report"`
 	RuntimeVersionId string                    `json:"runtime_version_id"`
 	Status           RuntimeVerificationStatus `json:"status"`
@@ -21926,10 +21875,13 @@ type RuntimeVersion struct {
 	BlockedReason    string            `json:"blocked_reason"`
 
 	// ControlledAccessV2 镜像内置 T3 Server 是否支持受控访问可信授权头与原子 `revoke_grant`/`abort_pairing` 薄插槽
-	ControlledAccessV2 *bool            `json:"controlled_access_v2,omitempty"`
-	CreatedAt          time.Time        `json:"created_at"`
-	Features           []RuntimeFeature `json:"features"`
-	Id                 string           `json:"id"`
+	ControlledAccessV2 *bool `json:"controlled_access_v2,omitempty"`
+
+	// ControlledAccessV2Known 是否已有可信证据确认受控访问 v2 的支持状态。
+	ControlledAccessV2Known *bool            `json:"controlled_access_v2_known,omitempty"`
+	CreatedAt               time.Time        `json:"created_at"`
+	Features                []RuntimeFeature `json:"features"`
+	Id                      string           `json:"id"`
 
 	// Image 固定 digest 的镜像引用
 	Image string `json:"image"`
@@ -21940,9 +21892,15 @@ type RuntimeVersion struct {
 	LatestVerification *RuntimeVerificationSummary `json:"latest_verification,omitempty"`
 
 	// ManifestSource Runtime 元数据来源（D-131）
-	ManifestSource      *RuntimeVersionManifestSource `json:"manifest_source,omitempty"`
-	MinClientVersion    string                        `json:"min_client_version"`
-	RuntimeAgentVersion string                        `json:"runtime_agent_version"`
+	ManifestSource *RuntimeVersionManifestSource `json:"manifest_source,omitempty"`
+
+	// ManifestVersion 镜像原始版本，独立于登记时指定的版本别名。
+	ManifestVersion *string `json:"manifest_version,omitempty"`
+
+	// MetadataRevision 验证所依据的 Runtime 元数据代次。
+	MetadataRevision    *int64 `json:"metadata_revision,omitempty"`
+	MinClientVersion    string `json:"min_client_version"`
+	RuntimeAgentVersion string `json:"runtime_agent_version"`
 
 	// SettingsDefaultsDigest 镜像内置 T3 `ServerSettings` 默认结构摘要
 	SettingsDefaultsDigest *string              `json:"settings_defaults_digest,omitempty"`
@@ -22158,6 +22116,20 @@ type SandboxCheck struct {
 // SandboxCheckWarnings defines model for SandboxCheck.Warnings.
 type SandboxCheckWarnings string
 
+// SandboxConfigurationSchema 部署中已验证的驱动选项及能力。使用前仍需校验租户权限和目标状态。
+type SandboxConfigurationSchema struct {
+	AllowsClusterEgress      bool                  `json:"allows_cluster_egress"`
+	OptionSpecs              []SandboxDriverOption `json:"option_specs"`
+	PrivateHttpAllowed       bool                  `json:"private_http_allowed"`
+	RequiresPublicEntry      bool                  `json:"requires_public_entry"`
+	SaasRequiresHttps        bool                  `json:"saas_requires_https"`
+	SupportsResourceShape    bool                  `json:"supports_resource_shape"`
+	SupportsSessionCap       bool                  `json:"supports_session_cap"`
+	SupportsSnapshotSettings bool                  `json:"supports_snapshot_settings"`
+	SupportsTemplates        bool                  `json:"supports_templates"`
+	UsesTrafficUrl           bool                  `json:"uses_traffic_url"`
+}
+
 // SandboxCredential defines model for SandboxCredential.
 type SandboxCredential struct {
 	Check     SandboxCheck `json:"check"`
@@ -22168,6 +22140,12 @@ type SandboxCredential struct {
 // SandboxCredentialInput defines model for SandboxCredentialInput.
 type SandboxCredentialInput struct {
 	ApiKey *string `json:"api_key,omitempty"`
+
+	// ExpectedDriver 修改扩展目标需要同时提交当前驱动和配置代次。新建及预检禁止提交。
+	ExpectedDriver *string `json:"expected_driver,omitempty"`
+
+	// IfConfigurationRevision 配置已改变时返回 409。新建及预检禁止提交。
+	IfConfigurationRevision *int64 `json:"if_configuration_revision,omitempty"`
 }
 
 // SandboxDriver defines model for SandboxDriver.
@@ -22175,6 +22153,9 @@ type SandboxDriver struct {
 	// Capabilities 沙箱目标（或驱动）的能力声明（M7-1，`arch-provider.md`"能力声明"）：驱动默认值按目标配置覆盖托管方式。
 	// `hibernate=stop` 的目标休眠即停止：唤醒为冷启动，正在运行的进程会重启（界面须标注）。
 	Capabilities SandboxCapabilities `json:"capabilities"`
+
+	// ConfigurationSchema 部署中已验证的驱动选项及能力。使用前仍需校验租户权限和目标状态。
+	ConfigurationSchema *SandboxConfigurationSchema `json:"configuration_schema,omitempty"`
 
 	// DisplayName 驱动展示名称（如 OpenSandbox、E2B、CubeSandbox、Perplexity SPACE、Daytona、Vercel）
 	DisplayName *string             `json:"display_name,omitempty"`
@@ -22190,15 +22171,13 @@ type SandboxDriver struct {
 	Limits SandboxResourceLimits `json:"limits"`
 }
 
-// SandboxDriverDriver defines model for SandboxDriver.Driver.
-type SandboxDriverDriver string
-
 // SandboxDriverHosting defines model for SandboxDriver.Hosting.
 type SandboxDriverHosting string
 
 // SandboxDriverList defines model for SandboxDriverList.
 type SandboxDriverList struct {
-	Items []SandboxDriver `json:"items"`
+	ExtensionItems *[]SandboxDriver `json:"extension_items,omitempty"`
+	Items          []SandboxDriver  `json:"items"`
 
 	// RelayAvailable 部署是否配置了公网中继地址（`tunnel.relay_entry`），即沙箱目标能否选择 `platform_entry=relay`
 	RelayAvailable bool `json:"relay_available"`
@@ -22207,13 +22186,36 @@ type SandboxDriverList struct {
 	RelaySelectable bool `json:"relay_selectable"`
 }
 
-// SandboxDriverSettings 平台提供哪些沙箱驱动（第 119、126 项）。记录隐藏的驱动：将来新注册的驱动默认提供。读取时忽略未知的驱动名。
+// SandboxDriverOption defines model for SandboxDriverOption.
+type SandboxDriverOption struct {
+	Addressing bool                       `json:"addressing"`
+	Format     SandboxDriverOptionFormat  `json:"format"`
+	Key        string                     `json:"key"`
+	Label      string                     `json:"label"`
+	MaxLength  int                        `json:"max_length"`
+	Required   bool                       `json:"required"`
+	Storage    SandboxDriverOptionStorage `json:"storage"`
+}
+
+// SandboxDriverOptionFormat defines model for SandboxDriverOption.Format.
+type SandboxDriverOptionFormat string
+
+// SandboxDriverOptionStorage defines model for SandboxDriverOption.Storage.
+type SandboxDriverOptionStorage string
+
+// SandboxDriverSettings 平台提供哪些沙箱驱动（第 119、126 项）。hidden_drivers 仅管理内置项，扩展项按名称合并，保留暂时未注册的历史隐藏项。
 type SandboxDriverSettings struct {
+	// ExtensionChanges 按已注册扩展驱动名更新隐藏状态，必须同时提交 if_revision。
+	ExtensionChanges *map[string]bool          `json:"extension_changes,omitempty"`
+	ExtensionDrivers *[]SandboxExtensionDriver `json:"extension_drivers,omitempty"`
+
 	// HiddenDrivers 不提供给新目标的驱动（空数组为全部提供，默认）
 	HiddenDrivers []SandboxDriverSettingsHiddenDrivers `json:"hidden_drivers"`
+	IfRevision    *int64                               `json:"if_revision,omitempty"`
 
 	// RegisteredDrivers 部署中注册的驱动
 	RegisteredDrivers *[]string `json:"registered_drivers,omitempty"`
+	Revision          *int64    `json:"revision,omitempty"`
 }
 
 // SandboxDriverSettingsHiddenDrivers defines model for SandboxDriverSettings.HiddenDrivers.
@@ -22225,6 +22227,13 @@ type SandboxDriverSettingsHiddenDrivers string
 // （`getTargetEgressTranslation`）。规则收紧 60 秒内没能下发到平台时实例改为只放行平台地址（实例警告 `egress_policy_fallback`），
 // 仍失败则停止实例（`egress_policy_unenforced`）。
 type SandboxEgressMode string
+
+// SandboxExtensionDriver defines model for SandboxExtensionDriver.
+type SandboxExtensionDriver struct {
+	Hidden     bool   `json:"hidden"`
+	Key        string `json:"key"`
+	Registered bool   `json:"registered"`
+}
 
 // SandboxInstanceSettings defines model for SandboxInstanceSettings.
 type SandboxInstanceSettings struct {
@@ -22265,10 +22274,14 @@ type SandboxResourceLimits struct {
 type SandboxTargetConfig struct {
 	// Capabilities 沙箱目标（或驱动）的能力声明（M7-1，`arch-provider.md`"能力声明"）：驱动默认值按目标配置覆盖托管方式。
 	// `hibernate=stop` 的目标休眠即停止：唤醒为冷启动，正在运行的进程会重启（界面须标注）。
-	Capabilities  SandboxCapabilities       `json:"capabilities"`
-	Check         *SandboxCheck             `json:"check,omitempty"`
-	DataProcessor string                    `json:"data_processor"`
-	Driver        SandboxTargetConfigDriver `json:"driver"`
+	Capabilities          SandboxCapabilities `json:"capabilities"`
+	Check                 *SandboxCheck       `json:"check,omitempty"`
+	ConfigurationRevision *int64              `json:"configuration_revision,omitempty"`
+
+	// ConfigurationSchema 部署中已验证的驱动选项及能力。使用前仍需校验租户权限和目标状态。
+	ConfigurationSchema *SandboxConfigurationSchema `json:"configuration_schema,omitempty"`
+	DataProcessor       string                      `json:"data_processor"`
+	Driver              SandboxTargetConfigDriver   `json:"driver"`
 
 	// DriverOffered 平台是否仍提供该驱动（`getSandboxDriverSettings`）；为 false 时不能再用它新建目标，这个目标与其上的实例照常工作
 	DriverOffered bool `json:"driver_offered"`
@@ -22289,7 +22302,10 @@ type SandboxTargetConfig struct {
 	// EgressPolicy 实例出站的网络层限制由谁执行（见 `SandboxTargetInput.egress_policy`）
 	EgressPolicy SandboxTargetConfigEgressPolicy `json:"egress_policy"`
 	Endpoint     string                          `json:"endpoint"`
-	Hosting      SandboxTargetConfigHosting      `json:"hosting"`
+
+	// ExtraOptions 注册表声明的非机密选项，更新按键合并，空字符串清除可选项。
+	ExtraOptions *map[string]string         `json:"extra_options,omitempty"`
+	Hosting      SandboxTargetConfigHosting `json:"hosting"`
 
 	// InstancesOnOtherEntry 仍使用另一个入口创建的沙箱的实例数（修改入口后，重建之前沿用原入口）
 	InstancesOnOtherEntry int `json:"instances_on_other_entry"`
@@ -22341,9 +22357,6 @@ type SandboxTargetConfig struct {
 	Templates *[]SandboxTemplate `json:"templates,omitempty"`
 }
 
-// SandboxTargetConfigDriver defines model for SandboxTargetConfig.Driver.
-type SandboxTargetConfigDriver string
-
 // SandboxTargetConfigEgressPolicy 实例出站的网络层限制由谁执行（见 `SandboxTargetInput.egress_policy`）
 type SandboxTargetConfigEgressPolicy string
 
@@ -22366,6 +22379,9 @@ type SandboxTargetInput struct {
 
 	// Endpoint 平台 API 地址（http(s) URL）
 	Endpoint string `json:"endpoint"`
+
+	// ExtraOptions 注册表声明的非机密选项，更新按键合并，空字符串清除可选项。
+	ExtraOptions *map[string]string `json:"extra_options,omitempty"`
 
 	// Hosting `opensandbox`、`cubesandbox`、`space` 只支持 `self-hosted`；`e2b` 支持 `self-hosted` 与 `saas`；`vercel`、`daytona` 只支持 `saas`；`saas` 需要套餐开放（`allow_saas_sandbox`）并确认数据处理
 	Hosting SandboxTargetInputHosting `json:"hosting"`
@@ -22399,9 +22415,6 @@ type SandboxTargetInput struct {
 	// `INVALID_ARGUMENT`。
 	Settings *SandboxTargetSettings `json:"settings,omitempty"`
 }
-
-// SandboxTargetInputDriver 只接受已通过一致性测试并注册的驱动（`listSandboxDrivers`）；未注册或被平台隐藏的驱动返回 `INVALID_ARGUMENT`
-type SandboxTargetInputDriver string
 
 // SandboxTargetInputEgressPolicy 省略时为 `sandbox`。实例出站的网络层限制由谁执行。`sandbox`（默认）：平台在创建沙箱时下发默认拒绝、只放行平台地址的网络策略。`cluster`：只用于自托管的 `opensandbox`，平台不下发网络策略（例如 OpenSandbox 的 gVisor 运行时不支持网络策略），由管理员在集群中用 NetworkPolicy 把沙箱的出站限制为平台地址（`ops-sandbox-target.md`）。两种方式下实例的出站规则都由 Gateway 执行
 type SandboxTargetInputEgressPolicy string
@@ -22631,6 +22644,9 @@ type SetEvalSuiteCaptureResponse struct {
 type SetInstanceAgentVersionsRequest struct {
 	// AgentVersions 成员为实例选择的内置 Agent 版本（第 249 项 / D-146）：键是 Agent 的 key（如 `claude-code`、`codex`、`opencode`、`pi`、`antigravity`），值是已发布的版本号；空字符串表示不选择。
 	AgentVersions InstanceAgentVersions `json:"agent_versions"`
+
+	// ExpectedAgentVersions 成员为实例选择的内置 Agent 版本（第 249 项 / D-146）：键是 Agent 的 key（如 `claude-code`、`codex`、`opencode`、`pi`、`antigravity`），值是已发布的版本号；空字符串表示不选择。
+	ExpectedAgentVersions *InstanceAgentVersions `json:"expected_agent_versions,omitempty"`
 
 	// ResolvedAgentVersions 实例首次启动解析并保留的各 Agent 版本（D-146，键为 Agent key，值为版本号）
 	ResolvedAgentVersions *map[string]string `json:"resolved_agent_versions,omitempty"`
@@ -23143,8 +23159,47 @@ type T3ManagedSettingRule struct {
 	Value interface{} `json:"value,omitempty"`
 }
 
+// T3McpLimitation 受管 MCP 未投递的范围。仅包含服务器名称、受影响的驱动和固定原因码。
+type T3McpLimitation struct {
+	// Driver 受影响的 Provider 驱动。缺省时该 MCP 整项不可用。
+	Driver *string `json:"driver,omitempty"`
+	Name   string  `json:"name"`
+
+	// Reason policy_disabled、agent_unavailable、agent_unsupported、tool_filter_unsupported、transport_unsupported、gateway_unsupported、name_unsupported 或 runtime_upgrade_required。
+	Reason string `json:"reason"`
+}
+
+// T3PolicyApplication 最近一次受管策略加载的非敏感回执。无回执时状态未知。
+type T3PolicyApplication struct {
+	CapabilityRevision *int64 `json:"capability_revision,omitempty"`
+	ConfigSeq          *int64 `json:"config_seq,omitempty"`
+
+	// Failures 失败项的固定分类代码。
+	Failures *[]string `json:"failures,omitempty"`
+
+	// McpLimitations 当前运行代次已确认的 MCP 限制。loaded 表示策略加载成功，逐项投递结果以此列表为准。
+	McpLimitations    *[]T3McpLimitation `json:"mcp_limitations,omitempty"`
+	NormalizedDigest  *string            `json:"normalized_digest,omitempty"`
+	ProjectionVersion *int               `json:"projection_version,omitempty"`
+	Retryable         *bool              `json:"retryable,omitempty"`
+
+	// State unknown、pending、loaded 或 failed。只有已确认的当前代次可以返回 loaded。
+	State string `json:"state"`
+}
+
 // T3PolicyClient T3 Server 允许接入的客户端形态
 type T3PolicyClient string
+
+// T3PolicyConflict defines model for T3PolicyConflict.
+type T3PolicyConflict struct {
+	Field string `json:"field"`
+
+	// Key 受管设置的关联键。
+	Key *string `json:"key,omitempty"`
+
+	// Reason 与平台上限、监听要求或锁定设置冲突的机器可读原因。
+	Reason string `json:"reason"`
+}
 
 // T3PolicyToggle 租户三态策略开关；`inherit` 跟随平台基线，`enabled`/`disabled` 显式覆盖（始终受平台上限收敛）
 type T3PolicyToggle string
@@ -23161,14 +23216,15 @@ type Target struct {
 	AccessMode TargetAccessMode `json:"access_mode"`
 
 	// BuildEnabled 兼作本租户的构建机（单租户部署）
-	BuildEnabled    *bool                 `json:"build_enabled,omitempty"`
-	CreatedAt       time.Time             `json:"created_at"`
-	Id              string                `json:"id"`
-	Labels          map[string]string     `json:"labels"`
-	MinSandboxLevel TargetMinSandboxLevel `json:"min_sandbox_level"`
-	Name            string                `json:"name"`
-	NodesReady      int                   `json:"nodes_ready"`
-	NodesTotal      int                   `json:"nodes_total"`
+	BuildEnabled     *bool                 `json:"build_enabled,omitempty"`
+	CreatedAt        time.Time             `json:"created_at"`
+	ExtensionSandbox *SandboxTargetConfig  `json:"extension_sandbox,omitempty"`
+	Id               string                `json:"id"`
+	Labels           map[string]string     `json:"labels"`
+	MinSandboxLevel  TargetMinSandboxLevel `json:"min_sandbox_level"`
+	Name             string                `json:"name"`
+	NodesReady       int                   `json:"nodes_ready"`
+	NodesTotal       int                   `json:"nodes_total"`
 
 	// Pool 平台资源池的机器（超级管理员分配给本租户，只读；不显示节点与标签，实例至少运行在 gVisor 中，模型凭据只允许代换）
 	Pool bool `json:"pool"`
@@ -23927,10 +23983,11 @@ type TenantT3Policy struct {
 	AllowWorktreeLayoutCommands T3PolicyToggle `json:"allow_worktree_layout_commands"`
 
 	// AllowedClients 租户允许的客户端类型；为空数组时继承平台 `allowed_clients`
-	AllowedClients              []T3PolicyClient  `json:"allowed_clients"`
-	AllowedSettingKeys          *[]string         `json:"allowed_setting_keys,omitempty"`
-	EffectiveClients            *[]T3PolicyClient `json:"effective_clients,omitempty"`
-	EffectiveLinkedEnvironments *bool             `json:"effective_linked_environments,omitempty"`
+	AllowedClients              []T3PolicyClient    `json:"allowed_clients"`
+	AllowedSettingKeys          *[]string           `json:"allowed_setting_keys,omitempty"`
+	Conflicts                   *[]T3PolicyConflict `json:"conflicts,omitempty"`
+	EffectiveClients            *[]T3PolicyClient   `json:"effective_clients,omitempty"`
+	EffectiveLinkedEnvironments *bool               `json:"effective_linked_environments,omitempty"`
 
 	// EffectiveMaxRuntimeMode T3 Code 线程运行权限等级（从最严格到最宽松）
 	EffectiveMaxRuntimeMode         T3RuntimeMode                   `json:"effective_max_runtime_mode"`
@@ -23945,15 +24002,19 @@ type TenantT3Policy struct {
 	MaxRuntimeMode T3TenantRuntimeMode `json:"max_runtime_mode"`
 
 	// Organization 租户自定义组织名；为空字符串时继承平台 `organization`
-	Organization                        string            `json:"organization"`
-	PlatformAllowLinkedEnvironments     *bool             `json:"platform_allow_linked_environments,omitempty"`
-	PlatformAllowPreviewTunnel          *bool             `json:"platform_allow_preview_tunnel,omitempty"`
-	PlatformAllowWebhookTasks           *bool             `json:"platform_allow_webhook_tasks,omitempty"`
-	PlatformAllowWorktreeLayoutCommands *bool             `json:"platform_allow_worktree_layout_commands,omitempty"`
-	PlatformAllowedClients              *[]T3PolicyClient `json:"platform_allowed_clients,omitempty"`
+	Organization                        string                           `json:"organization"`
+	PlatformAllowLinkedEnvironments     *bool                            `json:"platform_allow_linked_environments,omitempty"`
+	PlatformAllowPreviewTunnel          *bool                            `json:"platform_allow_preview_tunnel,omitempty"`
+	PlatformAllowWebhookTasks           *bool                            `json:"platform_allow_webhook_tasks,omitempty"`
+	PlatformAllowWorktreeLayoutCommands *bool                            `json:"platform_allow_worktree_layout_commands,omitempty"`
+	PlatformAllowedClients              *[]T3PolicyClient                `json:"platform_allowed_clients,omitempty"`
+	PlatformManagedSettings             *map[string]T3ManagedSettingRule `json:"platform_managed_settings,omitempty"`
 
 	// PlatformMaxRuntimeModeCeiling T3 Code 线程运行权限等级（从最严格到最宽松）
 	PlatformMaxRuntimeModeCeiling T3RuntimeMode `json:"platform_max_runtime_mode_ceiling"`
+
+	// Runnable 有效客户端策略是否满足云实例本地监听要求。
+	Runnable *bool `json:"runnable,omitempty"`
 
 	// SupportUrl 租户自定义支持链接；为空字符串时继承平台 `support_url`
 	SupportUrl string `json:"support_url"`
@@ -23967,10 +24028,16 @@ type TenantT3PolicyPreview struct {
 	// DesiredDigest 实例当前持久化的期望策略摘要（仅 `scope=instance` 返回）
 	DesiredDigest *string `json:"desired_digest,omitempty"`
 
+	// DesiredMcpLimitations 根据当前配置和已知运行能力推算的 MCP 限制。
+	DesiredMcpLimitations *[]T3McpLimitation `json:"desired_mcp_limitations,omitempty"`
+
 	// EffectiveDigest 合成策略规范化 JSON 的 SHA-256 十六进制摘要
 	EffectiveDigest string   `json:"effective_digest"`
 	InstanceId      *string  `json:"instance_id,omitempty"`
 	LockedSettings  []string `json:"locked_settings"`
+
+	// PolicyApplication 最近一次受管策略加载的非敏感回执。无回执时状态未知。
+	PolicyApplication *T3PolicyApplication `json:"policy_application,omitempty"`
 
 	// PolicyJson 合成后的原生 T3 `/etc/t3code/policy.json` 文档
 	PolicyJson map[string]interface{} `json:"policy_json"`
@@ -24545,8 +24612,8 @@ type UpdateRuntimeRegistrationSettingsRequestPromotionRequires string
 // UpdateSandboxTargetRequest 沙箱目标配置的部分修改（只用于 `type=sandbox` 的目标，省略的项保持不变）。
 // 修改 `driver`、`hosting` 或寻址选项（`options.team_id`、`options.project_id`、`options.region`）要求目标上没有未清除的实例，
 // 否则返回 `INVALID_STATE`（`details.reason=target_has_instances`）。切换托管方式为 `saas` 需要套餐开放 `allow_saas_sandbox`
-// 并设置 `acknowledge_data_processing=true`。修改 `driver`、`hosting`、`endpoint`、`sandbox_url` 或 `options` 且已保存 API Key 时，
-// 服务端会用已保存的 Key 重新校验并更新目标健康状态。
+// 并设置 `acknowledge_data_processing=true`。修改驱动、托管方式或凭据接收地址将清除旧密钥，需重新配置。
+// 同一受信目的地内的选项变更可使用已保存的密钥重新校验。
 type UpdateSandboxTargetRequest struct {
 	// AcknowledgeDataProcessing 切换托管方式为 `saas` 时必须为 true
 	AcknowledgeDataProcessing *bool `json:"acknowledge_data_processing,omitempty"`
@@ -24562,6 +24629,9 @@ type UpdateSandboxTargetRequest struct {
 
 	// Endpoint 平台 API 地址（http(s) URL）
 	Endpoint *string `json:"endpoint,omitempty"`
+
+	// ExtraOptions 注册表声明的非机密选项，更新按键合并，空字符串清除可选项。
+	ExtraOptions *map[string]string `json:"extra_options,omitempty"`
 
 	// Hosting 托管方式（目标无未清除实例时可改；切换为 `saas` 需套餐开放并确认数据处理）
 	Hosting *UpdateSandboxTargetRequestHosting `json:"hosting,omitempty"`
@@ -24583,9 +24653,6 @@ type UpdateSandboxTargetRequest struct {
 	// SandboxUrl 只用于 `e2b`、`cubesandbox`、`space`：沙箱流量入口；传空字符串表示清空并按平台约定推导
 	SandboxUrl *string `json:"sandbox_url,omitempty"`
 }
-
-// UpdateSandboxTargetRequestDriver 驱动（目标无未清除实例时可改；须为平台已注册且当前提供的驱动）
-type UpdateSandboxTargetRequestDriver string
 
 // UpdateSandboxTargetRequestEgressPolicy 实例出站的网络层限制由谁执行（`cluster` 只用于自托管的 `opensandbox`）
 type UpdateSandboxTargetRequestEgressPolicy string
@@ -24667,6 +24734,12 @@ type UpdateTargetRequest struct {
 	// 仍失败则停止实例（`egress_policy_unenforced`）。
 	EgressMode *SandboxEgressMode `json:"egress_mode,omitempty"`
 
+	// ExpectedDriver 修改扩展目标需要同时提交当前驱动和配置代次。新建及预检禁止提交。
+	ExpectedDriver *string `json:"expected_driver,omitempty"`
+
+	// IfConfigurationRevision 配置已改变时返回 409。新建及预检禁止提交。
+	IfConfigurationRevision *int64 `json:"if_configuration_revision,omitempty"`
+
 	// Labels 键 1–63 个字符且不含空白，值最多 255 个字符
 	Labels          *map[string]string                  `json:"labels,omitempty"`
 	MinSandboxLevel *UpdateTargetRequestMinSandboxLevel `json:"min_sandbox_level,omitempty"`
@@ -24685,8 +24758,8 @@ type UpdateTargetRequest struct {
 	// Sandbox 沙箱目标配置的部分修改（只用于 `type=sandbox` 的目标，省略的项保持不变）。
 	// 修改 `driver`、`hosting` 或寻址选项（`options.team_id`、`options.project_id`、`options.region`）要求目标上没有未清除的实例，
 	// 否则返回 `INVALID_STATE`（`details.reason=target_has_instances`）。切换托管方式为 `saas` 需要套餐开放 `allow_saas_sandbox`
-	// 并设置 `acknowledge_data_processing=true`。修改 `driver`、`hosting`、`endpoint`、`sandbox_url` 或 `options` 且已保存 API Key 时，
-	// 服务端会用已保存的 Key 重新校验并更新目标健康状态。
+	// 并设置 `acknowledge_data_processing=true`。修改驱动、托管方式或凭据接收地址将清除旧密钥，需重新配置。
+	// 同一受信目的地内的选项变更可使用已保存的密钥重新校验。
 	Sandbox *UpdateSandboxTargetRequest `json:"sandbox,omitempty"`
 
 	// SandboxSettings 沙箱目标创建后可以修改的设置（D-083；用户待确认第 99、121 / 130 / 143、129、140 项）。与 `options`（沙箱的寻址，创建后不能修改）
@@ -24917,6 +24990,9 @@ type AuditSince = time.Time
 
 // AuditUntil defines model for AuditUntil.
 type AuditUntil = time.Time
+
+// ClientVersionHeader defines model for ClientVersionHeader.
+type ClientVersionHeader = string
 
 // IdempotencyKey defines model for IdempotencyKey.
 type IdempotencyKey = string
@@ -25360,6 +25436,11 @@ type ApproveBreakGlassGrantParams struct {
 type ConnectBreakGlassGrantParams struct {
 	// Wake 实例处于 `hibernated` 时是否自动触发唤醒（默认 `true`；被动自动重连传 `false`）
 	Wake *bool `form:"wake,omitempty" json:"wake,omitempty"`
+
+	// XOpenGentClientVersion 调用方的 T3 Code 版本，供当前实例实际运行的 Runtime 校验最低版本。兼容旧客户端省略。
+	// 具备访问权限时，版本格式错误返回 400 INVALID_ARGUMENT，低于最低版本返回 409 CLIENT_UPGRADE_REQUIRED。
+	// 受管策略禁用远程访问或仍在等待重新加载时返回 403 T3_POLICY_BLOCKED。
+	XOpenGentClientVersion *ClientVersionHeader `json:"X-OpenGent-Client-Version,omitempty"`
 
 	// XOpenGentTenant 当前租户的 ID 或 slug（需求文档 §15.1）
 	XOpenGentTenant TenantHeader `json:"X-OpenGent-Tenant"`
@@ -26021,6 +26102,11 @@ type ConnectInstanceParams struct {
 	// Wake 实例处于 `hibernated` 时是否自动触发唤醒（默认 `true`；被动自动重连传 `false`）
 	Wake *bool `form:"wake,omitempty" json:"wake,omitempty"`
 
+	// XOpenGentClientVersion 调用方的 T3 Code 版本，供当前实例实际运行的 Runtime 校验最低版本。兼容旧客户端省略。
+	// 具备访问权限时，版本格式错误返回 400 INVALID_ARGUMENT，低于最低版本返回 409 CLIENT_UPGRADE_REQUIRED。
+	// 受管策略禁用远程访问或仍在等待重新加载时返回 403 T3_POLICY_BLOCKED。
+	XOpenGentClientVersion *ClientVersionHeader `json:"X-OpenGent-Client-Version,omitempty"`
+
 	// XOpenGentTenant 当前租户的 ID 或 slug（需求文档 §15.1）
 	XOpenGentTenant TenantHeader `json:"X-OpenGent-Tenant"`
 }
@@ -26045,12 +26131,22 @@ type KeepInstanceAwakeParams struct {
 
 // CreateMcpConnectionParams defines parameters for CreateMcpConnection.
 type CreateMcpConnectionParams struct {
+	// XOpenGentClientVersion 调用方的 T3 Code 版本，供当前实例实际运行的 Runtime 校验最低版本。兼容旧客户端省略。
+	// 具备访问权限时，版本格式错误返回 400 INVALID_ARGUMENT，低于最低版本返回 409 CLIENT_UPGRADE_REQUIRED。
+	// 受管策略禁用远程访问或仍在等待重新加载时返回 403 T3_POLICY_BLOCKED。
+	XOpenGentClientVersion *ClientVersionHeader `json:"X-OpenGent-Client-Version,omitempty"`
+
 	// XOpenGentTenant 当前租户的 ID 或 slug（需求文档 §15.1）
 	XOpenGentTenant TenantHeader `json:"X-OpenGent-Tenant"`
 }
 
 // OpenInstanceIdeParams defines parameters for OpenInstanceIde.
 type OpenInstanceIdeParams struct {
+	// XOpenGentClientVersion 调用方的 T3 Code 版本，供当前实例实际运行的 Runtime 校验最低版本。兼容旧客户端省略。
+	// 具备访问权限时，版本格式错误返回 400 INVALID_ARGUMENT，低于最低版本返回 409 CLIENT_UPGRADE_REQUIRED。
+	// 受管策略禁用远程访问或仍在等待重新加载时返回 403 T3_POLICY_BLOCKED。
+	XOpenGentClientVersion *ClientVersionHeader `json:"X-OpenGent-Client-Version,omitempty"`
+
 	// XOpenGentTenant 当前租户的 ID 或 slug（需求文档 §15.1）
 	XOpenGentTenant TenantHeader `json:"X-OpenGent-Tenant"`
 }
@@ -26231,6 +26327,14 @@ type SetInstanceCapabilitiesParams struct {
 
 // GetInstanceContentAccessParams defines parameters for GetInstanceContentAccess.
 type GetInstanceContentAccessParams struct {
+	// ExpectedAccess 核对上一次的授权，取 owner 或 share/<grant_id>。授权已替换时返回 404，省略时查询当前授权。
+	ExpectedAccess *string `form:"expected_access,omitempty" json:"expected_access,omitempty"`
+
+	// XOpenGentClientVersion 调用方的 T3 Code 版本，供当前实例实际运行的 Runtime 校验最低版本。兼容旧客户端省略。
+	// 具备访问权限时，版本格式错误返回 400 INVALID_ARGUMENT，低于最低版本返回 409 CLIENT_UPGRADE_REQUIRED。
+	// 受管策略禁用远程访问或仍在等待重新加载时返回 403 T3_POLICY_BLOCKED。
+	XOpenGentClientVersion *ClientVersionHeader `json:"X-OpenGent-Client-Version,omitempty"`
+
 	// XOpenGentTenant 当前租户的 ID 或 slug（需求文档 §15.1）
 	XOpenGentTenant TenantHeader `json:"X-OpenGent-Tenant"`
 }
@@ -26253,6 +26357,11 @@ type ListInstanceEventsParamsType string
 
 // CreateGatewayTicketParams defines parameters for CreateGatewayTicket.
 type CreateGatewayTicketParams struct {
+	// XOpenGentClientVersion 调用方的 T3 Code 版本，供当前实例实际运行的 Runtime 校验最低版本。兼容旧客户端省略。
+	// 具备访问权限时，版本格式错误返回 400 INVALID_ARGUMENT，低于最低版本返回 409 CLIENT_UPGRADE_REQUIRED。
+	// 受管策略禁用远程访问或仍在等待重新加载时返回 403 T3_POLICY_BLOCKED。
+	XOpenGentClientVersion *ClientVersionHeader `json:"X-OpenGent-Client-Version,omitempty"`
+
 	// XOpenGentTenant 当前租户的 ID 或 slug（需求文档 §15.1）
 	XOpenGentTenant TenantHeader `json:"X-OpenGent-Tenant"`
 }
@@ -26284,6 +26393,11 @@ type OpenInstancePreviewJSONBody struct {
 
 // OpenInstancePreviewParams defines parameters for OpenInstancePreview.
 type OpenInstancePreviewParams struct {
+	// XOpenGentClientVersion 调用方的 T3 Code 版本，供当前实例实际运行的 Runtime 校验最低版本。兼容旧客户端省略。
+	// 具备访问权限时，版本格式错误返回 400 INVALID_ARGUMENT，低于最低版本返回 409 CLIENT_UPGRADE_REQUIRED。
+	// 受管策略禁用远程访问或仍在等待重新加载时返回 403 T3_POLICY_BLOCKED。
+	XOpenGentClientVersion *ClientVersionHeader `json:"X-OpenGent-Client-Version,omitempty"`
+
 	// XOpenGentTenant 当前租户的 ID 或 slug（需求文档 §15.1）
 	XOpenGentTenant TenantHeader `json:"X-OpenGent-Tenant"`
 }
@@ -33793,6 +33907,25 @@ func (siw *ServerInterfaceWrapper) ConnectBreakGlassGrant(c *gin.Context) {
 
 	headers := c.Request.Header
 
+	// ------------- Optional header parameter "X-OpenGent-Client-Version" -------------
+	if valueList, found := headers[http.CanonicalHeaderKey("X-OpenGent-Client-Version")]; found {
+		var XOpenGentClientVersion ClientVersionHeader
+		n := len(valueList)
+		if n != 1 {
+			siw.ErrorHandler(c, fmt.Errorf("Expected one value for X-OpenGent-Client-Version, got %d", n), http.StatusBadRequest)
+			return
+		}
+
+		err = runtime.BindStyledParameterWithOptions("simple", "X-OpenGent-Client-Version", valueList[0], &XOpenGentClientVersion, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationHeader, Explode: false, Required: false, Type: "string", Format: ""})
+		if err != nil {
+			siw.ErrorHandler(c, fmt.Errorf("Invalid format for parameter X-OpenGent-Client-Version: %w", err), http.StatusBadRequest)
+			return
+		}
+
+		params.XOpenGentClientVersion = &XOpenGentClientVersion
+
+	}
+
 	// ------------- Required header parameter "X-OpenGent-Tenant" -------------
 	if valueList, found := headers[http.CanonicalHeaderKey("X-OpenGent-Tenant")]; found {
 		var XOpenGentTenant TenantHeader
@@ -38398,6 +38531,25 @@ func (siw *ServerInterfaceWrapper) ConnectInstance(c *gin.Context) {
 
 	headers := c.Request.Header
 
+	// ------------- Optional header parameter "X-OpenGent-Client-Version" -------------
+	if valueList, found := headers[http.CanonicalHeaderKey("X-OpenGent-Client-Version")]; found {
+		var XOpenGentClientVersion ClientVersionHeader
+		n := len(valueList)
+		if n != 1 {
+			siw.ErrorHandler(c, fmt.Errorf("Expected one value for X-OpenGent-Client-Version, got %d", n), http.StatusBadRequest)
+			return
+		}
+
+		err = runtime.BindStyledParameterWithOptions("simple", "X-OpenGent-Client-Version", valueList[0], &XOpenGentClientVersion, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationHeader, Explode: false, Required: false, Type: "string", Format: ""})
+		if err != nil {
+			siw.ErrorHandler(c, fmt.Errorf("Invalid format for parameter X-OpenGent-Client-Version: %w", err), http.StatusBadRequest)
+			return
+		}
+
+		params.XOpenGentClientVersion = &XOpenGentClientVersion
+
+	}
+
 	// ------------- Required header parameter "X-OpenGent-Tenant" -------------
 	if valueList, found := headers[http.CanonicalHeaderKey("X-OpenGent-Tenant")]; found {
 		var XOpenGentTenant TenantHeader
@@ -38592,6 +38744,25 @@ func (siw *ServerInterfaceWrapper) CreateMcpConnection(c *gin.Context) {
 
 	headers := c.Request.Header
 
+	// ------------- Optional header parameter "X-OpenGent-Client-Version" -------------
+	if valueList, found := headers[http.CanonicalHeaderKey("X-OpenGent-Client-Version")]; found {
+		var XOpenGentClientVersion ClientVersionHeader
+		n := len(valueList)
+		if n != 1 {
+			siw.ErrorHandler(c, fmt.Errorf("Expected one value for X-OpenGent-Client-Version, got %d", n), http.StatusBadRequest)
+			return
+		}
+
+		err = runtime.BindStyledParameterWithOptions("simple", "X-OpenGent-Client-Version", valueList[0], &XOpenGentClientVersion, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationHeader, Explode: false, Required: false, Type: "string", Format: ""})
+		if err != nil {
+			siw.ErrorHandler(c, fmt.Errorf("Invalid format for parameter X-OpenGent-Client-Version: %w", err), http.StatusBadRequest)
+			return
+		}
+
+		params.XOpenGentClientVersion = &XOpenGentClientVersion
+
+	}
+
 	// ------------- Required header parameter "X-OpenGent-Tenant" -------------
 	if valueList, found := headers[http.CanonicalHeaderKey("X-OpenGent-Tenant")]; found {
 		var XOpenGentTenant TenantHeader
@@ -38643,6 +38814,25 @@ func (siw *ServerInterfaceWrapper) OpenInstanceIde(c *gin.Context) {
 	var params OpenInstanceIdeParams
 
 	headers := c.Request.Header
+
+	// ------------- Optional header parameter "X-OpenGent-Client-Version" -------------
+	if valueList, found := headers[http.CanonicalHeaderKey("X-OpenGent-Client-Version")]; found {
+		var XOpenGentClientVersion ClientVersionHeader
+		n := len(valueList)
+		if n != 1 {
+			siw.ErrorHandler(c, fmt.Errorf("Expected one value for X-OpenGent-Client-Version, got %d", n), http.StatusBadRequest)
+			return
+		}
+
+		err = runtime.BindStyledParameterWithOptions("simple", "X-OpenGent-Client-Version", valueList[0], &XOpenGentClientVersion, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationHeader, Explode: false, Required: false, Type: "string", Format: ""})
+		if err != nil {
+			siw.ErrorHandler(c, fmt.Errorf("Invalid format for parameter X-OpenGent-Client-Version: %w", err), http.StatusBadRequest)
+			return
+		}
+
+		params.XOpenGentClientVersion = &XOpenGentClientVersion
+
+	}
 
 	// ------------- Required header parameter "X-OpenGent-Tenant" -------------
 	if valueList, found := headers[http.CanonicalHeaderKey("X-OpenGent-Tenant")]; found {
@@ -40076,7 +40266,34 @@ func (siw *ServerInterfaceWrapper) GetInstanceContentAccess(c *gin.Context) {
 	// Parameter object where we will unmarshal all parameters from the context
 	var params GetInstanceContentAccessParams
 
+	// ------------- Optional query parameter "expected_access" -------------
+
+	err = runtime.BindQueryParameterWithOptions("form", true, false, "expected_access", c.Request.URL.Query(), &params.ExpectedAccess, runtime.BindQueryParameterOptions{Type: "string", Format: ""})
+	if err != nil {
+		siw.ErrorHandler(c, fmt.Errorf("Invalid format for parameter expected_access: %w", err), http.StatusBadRequest)
+		return
+	}
+
 	headers := c.Request.Header
+
+	// ------------- Optional header parameter "X-OpenGent-Client-Version" -------------
+	if valueList, found := headers[http.CanonicalHeaderKey("X-OpenGent-Client-Version")]; found {
+		var XOpenGentClientVersion ClientVersionHeader
+		n := len(valueList)
+		if n != 1 {
+			siw.ErrorHandler(c, fmt.Errorf("Expected one value for X-OpenGent-Client-Version, got %d", n), http.StatusBadRequest)
+			return
+		}
+
+		err = runtime.BindStyledParameterWithOptions("simple", "X-OpenGent-Client-Version", valueList[0], &XOpenGentClientVersion, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationHeader, Explode: false, Required: false, Type: "string", Format: ""})
+		if err != nil {
+			siw.ErrorHandler(c, fmt.Errorf("Invalid format for parameter X-OpenGent-Client-Version: %w", err), http.StatusBadRequest)
+			return
+		}
+
+		params.XOpenGentClientVersion = &XOpenGentClientVersion
+
+	}
 
 	// ------------- Required header parameter "X-OpenGent-Tenant" -------------
 	if valueList, found := headers[http.CanonicalHeaderKey("X-OpenGent-Tenant")]; found {
@@ -40205,6 +40422,25 @@ func (siw *ServerInterfaceWrapper) CreateGatewayTicket(c *gin.Context) {
 	var params CreateGatewayTicketParams
 
 	headers := c.Request.Header
+
+	// ------------- Optional header parameter "X-OpenGent-Client-Version" -------------
+	if valueList, found := headers[http.CanonicalHeaderKey("X-OpenGent-Client-Version")]; found {
+		var XOpenGentClientVersion ClientVersionHeader
+		n := len(valueList)
+		if n != 1 {
+			siw.ErrorHandler(c, fmt.Errorf("Expected one value for X-OpenGent-Client-Version, got %d", n), http.StatusBadRequest)
+			return
+		}
+
+		err = runtime.BindStyledParameterWithOptions("simple", "X-OpenGent-Client-Version", valueList[0], &XOpenGentClientVersion, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationHeader, Explode: false, Required: false, Type: "string", Format: ""})
+		if err != nil {
+			siw.ErrorHandler(c, fmt.Errorf("Invalid format for parameter X-OpenGent-Client-Version: %w", err), http.StatusBadRequest)
+			return
+		}
+
+		params.XOpenGentClientVersion = &XOpenGentClientVersion
+
+	}
 
 	// ------------- Required header parameter "X-OpenGent-Tenant" -------------
 	if valueList, found := headers[http.CanonicalHeaderKey("X-OpenGent-Tenant")]; found {
@@ -40385,6 +40621,25 @@ func (siw *ServerInterfaceWrapper) OpenInstancePreview(c *gin.Context) {
 	var params OpenInstancePreviewParams
 
 	headers := c.Request.Header
+
+	// ------------- Optional header parameter "X-OpenGent-Client-Version" -------------
+	if valueList, found := headers[http.CanonicalHeaderKey("X-OpenGent-Client-Version")]; found {
+		var XOpenGentClientVersion ClientVersionHeader
+		n := len(valueList)
+		if n != 1 {
+			siw.ErrorHandler(c, fmt.Errorf("Expected one value for X-OpenGent-Client-Version, got %d", n), http.StatusBadRequest)
+			return
+		}
+
+		err = runtime.BindStyledParameterWithOptions("simple", "X-OpenGent-Client-Version", valueList[0], &XOpenGentClientVersion, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationHeader, Explode: false, Required: false, Type: "string", Format: ""})
+		if err != nil {
+			siw.ErrorHandler(c, fmt.Errorf("Invalid format for parameter X-OpenGent-Client-Version: %w", err), http.StatusBadRequest)
+			return
+		}
+
+		params.XOpenGentClientVersion = &XOpenGentClientVersion
+
+	}
 
 	// ------------- Required header parameter "X-OpenGent-Tenant" -------------
 	if valueList, found := headers[http.CanonicalHeaderKey("X-OpenGent-Tenant")]; found {

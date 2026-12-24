@@ -5,6 +5,8 @@ import (
 	"errors"
 	"fmt"
 	"net"
+	"net/url"
+	"slices"
 	"strconv"
 	"strings"
 )
@@ -31,13 +33,16 @@ func parsePreviewServerName(name string) (int, bool) {
 		return 0, false
 	}
 	port, err := strconv.Atoi(s)
-	if err != nil || port < MinPreviewPort || port > MaxPreviewPort {
+	if err != nil || port < MinPreviewPort || port > MaxPreviewPort || s != strconv.Itoa(port) {
 		return 0, false
 	}
 	return port, true
 }
 
 func addrPort(addr string) int {
+	if u, err := url.Parse(addr); err == nil && u.Host != "" {
+		addr = u.Host
+	}
 	_, p, err := net.SplitHostPort(addr)
 	if err != nil {
 		return 0
@@ -54,14 +59,50 @@ func (a *Agent) previewTarget(cs tls.ConnectionState) (string, error) {
 	if !ok {
 		return "", fmt.Errorf("invalid preview server name %q", cs.ServerName)
 	}
-	reservedAddrs := []string{a.cfg.RuntimeAddr, a.cfg.ForwardAddr, a.cfg.ControlAddr, a.cfg.ModelAddr, a.cfg.AgentProxy, DefaultConnectAddr}
-	if a.mdl != nil {
-		reservedAddrs = append(reservedAddrs, a.mdl.Addr().String())
+	reserved := a.reservedPreviewPorts()
+	if len(reserved) == 0 {
+		return "", errors.New("cannot determine internal listener ports")
 	}
-	for _, reserved := range reservedAddrs {
-		if reserved != "" && addrPort(reserved) == port {
-			return "", fmt.Errorf("port %d is reserved", port)
-		}
+	if slices.Contains(reserved, port) {
+		return "", fmt.Errorf("port %d is reserved", port)
 	}
 	return net.JoinHostPort("127.0.0.1", strconv.Itoa(port)), nil
+}
+
+func (a *Agent) reservedPreviewPorts() []int {
+	if a.fwd == nil || a.ctl == nil || (a.cfg.CredentialEndpoint != "" && a.cfg.ModelAddr != "" && a.mdl == nil) {
+		return nil
+	}
+	var ports []int
+	for _, listener := range []net.Listener{a.fwd, a.ctl, a.mdl} {
+		if listener == nil {
+			continue
+		}
+		bound, ok := listener.Addr().(*net.TCPAddr)
+		if !ok || bound == nil || bound.Port <= 0 || bound.Port > MaxPreviewPort {
+			return nil
+		}
+		ports = append(ports, bound.Port)
+	}
+	for _, addr := range []string{a.cfg.ForwardAddr, a.cfg.ControlAddr, a.cfg.ModelAddr} {
+		if port := addrPort(addr); port > 0 && port <= MaxPreviewPort {
+			ports = append(ports, port)
+		}
+	}
+	for _, addr := range []string{
+		a.cfg.RuntimeAddr,
+		a.cfg.AgentProxy, a.cfg.EgressProxy, a.cfg.ObjectProxy, a.cfg.CredentialEndpoint,
+		DefaultConnectAddr,
+	} {
+		if addr == "" {
+			continue
+		}
+		port := addrPort(strings.TrimSpace(addr))
+		if port <= 0 || port > MaxPreviewPort {
+			return nil
+		}
+		ports = append(ports, port)
+	}
+	slices.Sort(ports)
+	return slices.Compact(ports)
 }

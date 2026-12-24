@@ -369,9 +369,16 @@ func TestPropPreviewSameOriginAndCookieAuthHardening(t *testing.T) {
 			o:       InstanceOptions{CookieKey: key, Now: func() time.Time { return now }},
 			cookies: cookieCodec{key: key},
 		}
-		tok := ip.cookies.encode(sessionClaims{
-			InstanceID: instID, UserID: "usr_1", SessionID: "ses_1", Expires: now.Add(time.Hour).Unix(),
-		})
+		route := testBoundRoute(instID, ids.New(ids.User), ids.New(ids.Session), "")
+		route.TenantID = ids.New(ids.Tenant)
+		claims, err := claimsForRoute(route, 0, now.Add(time.Hour))
+		if err != nil {
+			t.Fatal(err)
+		}
+		tok, err := ip.cookies.encode(claims)
+		if err != nil {
+			t.Fatal(err)
+		}
 		if (method != http.MethodGet && method != http.MethodHead) || hasUpgrade {
 			_, err := ip.authorize(httptest.NewRecorder(), req, instID, Credentials{Session: tok})
 			if err == nil {

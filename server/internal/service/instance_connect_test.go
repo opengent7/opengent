@@ -63,7 +63,11 @@ func TestInstanceConnectProbesActiveTunnelAfterAuthz(t *testing.T) {
 		q := sqlc.New(mockQueryDB{
 			queryRow: func(query string, _ ...any) pgx.Row {
 				switch {
-				case strings.Contains(query, "-- name: GetInstance "):
+				case strings.Contains(query, "-- name: GetPlatformT3Policy "), strings.Contains(query, "-- name: GetTenantT3Policy "):
+					return allowRemotePolicyRow()
+				case strings.Contains(query, "-- name: GetActiveSessionUser "):
+					return loginTestRow()
+				case strings.Contains(query, "-- name: GetInstanceForShare "):
 					return sandboxRenewInstanceRow{inst: sqlc.AgentInstance{
 						ID:        "ins_1",
 						TenantID:  "tnt_1",
@@ -127,7 +131,7 @@ func TestInstanceConnectProbesActiveTunnelAfterAuthz(t *testing.T) {
 				},
 			},
 		)
-		ctx := auth.WithIdentity(context.Background(), auth.Identity{UserID: "usr_owner"})
+		ctx := auth.WithIdentity(context.Background(), auth.Identity{UserID: "usr_owner", SessionID: "ses_1"})
 		ctx = tenant.With(ctx, tenant.Scope{TenantID: "tnt_1", Role: authz.Member})
 		_, err := svc.Connect(ctx, "ins_1", false)
 		if !probed {
@@ -150,7 +154,11 @@ func TestInstanceConnectClientVersionEnforcement(t *testing.T) {
 		q := sqlc.New(mockQueryDB{
 			queryRow: func(query string, args ...any) pgx.Row {
 				switch {
-				case strings.Contains(query, "-- name: GetInstance "):
+				case strings.Contains(query, "-- name: GetPlatformT3Policy "), strings.Contains(query, "-- name: GetTenantT3Policy "):
+					return allowRemotePolicyRow()
+				case strings.Contains(query, "-- name: GetActiveSessionUser "):
+					return loginTestRow()
+				case strings.Contains(query, "-- name: GetInstanceForShare "):
 					return sandboxRenewInstanceRow{inst: inst}
 				case strings.Contains(query, "-- name: GetProjectMemberRole "):
 					return funcRow{scan: func(dest ...any) error {
@@ -200,7 +208,7 @@ func TestInstanceConnectClientVersionEnforcement(t *testing.T) {
 		RuntimeVersionID: "rtv_new",
 	}
 	ownerCtx := tenant.With(
-		auth.WithIdentity(context.Background(), auth.Identity{UserID: "usr_owner"}),
+		auth.WithIdentity(context.Background(), auth.Identity{UserID: "usr_owner", SessionID: "ses_1"}),
 		tenant.Scope{TenantID: "tnt_1", Role: authz.Member},
 	)
 

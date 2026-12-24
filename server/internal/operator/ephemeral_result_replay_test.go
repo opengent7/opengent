@@ -150,3 +150,30 @@ func TestOperatorPersistsAndReplaysStorageAbsentVerified(t *testing.T) {
 		t.Fatalf("replayed results = %+v, want 1 result with StorageAbsentVerified=true", replaySender.results)
 	}
 }
+
+func TestTunnelOnlyDeleteReceiptReplay(t *testing.T) {
+	ctx := context.Background()
+	msg := deleteCtrl("op_delete.1", instID, 5)
+	msg.GetDelete().TenantId, msg.GetDelete().ProjectId = "tnt_test", "prj_test"
+	store := &memOperatorResultStore{}
+	inst := &fakeScopedInstances{verifyResult: false}
+	agent := newStoreAgent(ctx, t, inst, store, &captureSender{failErr: context.DeadlineExceeded})
+	execCtrl(ctx, agent, msg)
+	saved := store.snap.Pending[instID]
+	if !saved.Ok || !saved.Durable || saved.OperationID != "op_delete.1" || saved.StorageAbsentVerified || saved.FenceSeq != 5 {
+		t.Fatalf("expected durable delegated deletion receipt, got %+v", saved)
+	}
+	replay := &captureSender{}
+	restarted := newStoreAgent(ctx, t, inst, store, replay)
+	restarted.ReplayResults(ctx, true)
+	if len(replay.results) != 1 || !replay.results[0].GetOk() || replay.results[0].GetStorageAbsentVerified() || replay.results[0].GetOperationId() != saved.OperationID {
+		t.Fatalf("unexpected delegated deletion replay: %+v", replay.results)
+	}
+
+	r := &recorder{}
+	failed := newStoreAgent(ctx, t, inst, &failingResultStore{failErr: context.DeadlineExceeded}, r)
+	result, status := run(t, failed, r, msg)
+	if result.GetOk() || result.GetStorageAbsentVerified() || result.GetErrorCode() != "STATE_PERSIST_ERROR" || status.GetState() != StateDeleting {
+		t.Fatalf("failed persistence must retain pending deletion: %+v %+v", result, status)
+	}
+}

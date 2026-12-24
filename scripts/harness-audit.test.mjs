@@ -2005,12 +2005,12 @@ test("classifyChangedFiles routes t3code submodule and harness-audit emits basel
 
     // 2) Advance t3code (2 files) AND push to t3code origin/main so git -C t3code merge-base HEAD origin/main === HEAD!
     mkdirSync(join(t3Dir, "apps/web/src/opengent"), { recursive: true });
-    mkdirSync(join(t3Dir, "apps/web/src/components/settings"), { recursive: true });
+    mkdirSync(join(t3Dir, "packages/client-runtime/src"), { recursive: true });
     mkdirSync(join(t3Dir, "apps/server/src"), { recursive: true });
     mkdirSync(join(t3Dir, "apps/mobile-nitro/src/state"), { recursive: true });
     writeFileSync(join(t3Dir, "apps/web/src/feature.ts"), "export const v = 2;\n");
     writeFileSync(join(t3Dir, "apps/web/src/opengent/trustDomain.ts"), "export const td = 'v2';\n");
-    writeFileSync(join(t3Dir, "apps/web/src/components/settings/mcpServerForm.logic.ts"), "export const form = 1;\n");
+    writeFileSync(join(t3Dir, "packages/client-runtime/src/mcpServerForm.ts"), "export const form = 1;\n");
     assert.equal(spawnSync("git", ["add", "."], { cwd: t3Dir, env: gitEnv }).status, 0);
     assert.equal(spawnSync("git", ["commit", "-q", "-m", "t3-merged-leg1"], { cwd: t3Dir, env: gitEnv }).status, 0);
     const t3MergedSha = spawnSync("git", ["rev-parse", "HEAD"], { cwd: t3Dir, env: gitEnv, encoding: "utf8" }).stdout.trim();
@@ -2057,7 +2057,7 @@ test("classifyChangedFiles routes t3code submodule and harness-audit emits basel
 
     writeFileSync(join(t3Dir, "apps/server/src/mcpServerSecrets.ts"), "export const sec = 1;\n");
     assert.equal(spawnSync("git", ["add", "apps/server/src/mcpServerSecrets.ts"], { cwd: t3Dir, env: gitEnv }).status, 0);
-    writeFileSync(join(t3Dir, "apps/web/src/components/settings/mcpServerForm.logic.ts"), "export const form = 2;\n");
+    writeFileSync(join(t3Dir, "packages/client-runtime/src/mcpServerForm.ts"), "export const form = 2;\n");
     writeFileSync(join(t3Dir, "apps/mobile-nitro/src/state/threadOutbox.logic.ts"), "export const outbox = 1;\n");
 
     const innerDiscovery = collectT3SubmoduleChangedFiles(outerRepo, { baseRef: outerBaseSha, env: cleanBaseEnv });
@@ -2066,9 +2066,9 @@ test("classifyChangedFiles routes t3code submodule and harness-audit emits basel
     assert.deepEqual(innerDiscovery.files, [
       "t3code/apps/mobile-nitro/src/state/threadOutbox.logic.ts",
       "t3code/apps/server/src/mcpServerSecrets.ts",
-      "t3code/apps/web/src/components/settings/mcpServerForm.logic.ts",
       "t3code/apps/web/src/feature.ts",
       "t3code/apps/web/src/opengent/trustDomain.ts",
+      "t3code/packages/client-runtime/src/mcpServerForm.ts",
     ]);
 
     for (const mode of ["preflight", "changed"]) {
@@ -2096,7 +2096,7 @@ test("classifyChangedFiles routes t3code submodule and harness-audit emits basel
             id: "secret-scrubbing-and-destination-binding",
             matchedFiles: [
               "t3code/apps/server/src/mcpServerSecrets.ts",
-              "t3code/apps/web/src/components/settings/mcpServerForm.logic.ts",
+              "t3code/packages/client-runtime/src/mcpServerForm.ts",
             ],
           },
           {
@@ -2135,7 +2135,7 @@ test("classifyChangedFiles routes t3code submodule and harness-audit emits basel
       assert.ok(idxPre >= 0, `${mode} Markdown missing Pre-review section:\n${mdRun.stdout}`);
       assert.ok(idxSeq > idxPre, `${mode} Markdown must render Review sequencing after Pre-review suites:\n${mdRun.stdout}`);
       assert.ok(idxPost > idxSeq, `${mode} Markdown must render Post-review suites after Review sequencing:\n${mdRun.stdout}`);
-      assert.match(mdRun.stdout, /`secret-scrubbing-and-destination-binding`.*mcpServerSecrets\.ts.*mcpServerForm\.logic\.ts/);
+      assert.match(mdRun.stdout, /`secret-scrubbing-and-destination-binding`.*mcpServerSecrets\.ts.*mcpServerForm\.ts/);
       assert.match(mdRun.stdout, /`trust-domain-draft-and-session-epoch`.*threadOutbox\.logic\.ts.*trustDomain\.ts/);
       assert.equal(
         mdRun.stdout.includes(`vp run check:changed ${t3BaseSha} --compact`),
@@ -2176,7 +2176,7 @@ test("classifyChangedFiles routes t3code submodule and harness-audit emits basel
         [
           {
             id: "secret-scrubbing-and-destination-binding",
-            matchedFiles: ["t3code/apps/web/src/components/settings/mcpServerForm.logic.ts"],
+            matchedFiles: ["t3code/packages/client-runtime/src/mcpServerForm.ts"],
           },
           {
             id: "trust-domain-draft-and-session-epoch",
@@ -2191,7 +2191,7 @@ test("classifyChangedFiles routes t3code submodule and harness-audit emits basel
         encoding: "utf8",
       });
       assert.equal(staleMdRun.status, 0, `${mode} stale inner checkout Markdown failed: ${staleMdRun.stderr}`);
-      assert.match(staleMdRun.stdout, /`secret-scrubbing-and-destination-binding` \(t3code\/apps\/web\/src\/components\/settings\/mcpServerForm\.logic\.ts\)/);
+      assert.match(staleMdRun.stdout, /`secret-scrubbing-and-destination-binding` \(t3code\/packages\/client-runtime\/src\/mcpServerForm\.ts\)/);
       assert.match(staleMdRun.stdout, /`trust-domain-draft-and-session-epoch` \(t3code\/apps\/web\/src\/opengent\/trustDomain\.ts\)/);
     }
 
@@ -2219,7 +2219,7 @@ test("classifyChangedFiles routes t3code submodule and harness-audit emits basel
           },
           {
             id: "secret-scrubbing-and-destination-binding",
-            matchedFiles: ["t3code/apps/web/src/components/settings/mcpServerForm.logic.ts"],
+            matchedFiles: ["t3code/packages/client-runtime/src/mcpServerForm.ts"],
           },
           {
             id: "trust-domain-draft-and-session-epoch",
@@ -2685,7 +2685,7 @@ test("computeBoundaryMatrixClasses and computeReviewSequencingHint classify pars
     "t3code\\apps\\server\\src\\workspace\\WorkspaceFileSystem.ts",
     "server/internal/oginit/cross_instance_secrets.go",
     "t3code/apps/server/src/mcpServerSecrets.ts",
-    "t3code/apps/web/src/components/settings/mcpServerForm.logic.ts",
+    "t3code/packages/client-runtime/src/mcpServerForm.ts",
     "t3code/apps/mobile-nitro/src/state/threadOutbox.logic.ts",
     "t3code/apps/web/src/lib/voiceRecordingStore.ts",
   ]);
@@ -2710,7 +2710,7 @@ test("computeBoundaryMatrixClasses and computeReviewSequencingHint classify pars
   assert.deepEqual(multi[2].matchedFiles, [
     "server/internal/oginit/cross_instance_secrets.go",
     "t3code/apps/server/src/mcpServerSecrets.ts",
-    "t3code/apps/web/src/components/settings/mcpServerForm.logic.ts",
+    "t3code/packages/client-runtime/src/mcpServerForm.ts",
   ]);
   assert.deepEqual(multi[3].matchedFiles, [
     "t3code/apps/mobile-nitro/src/state/threadOutbox.logic.ts",

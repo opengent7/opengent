@@ -10,9 +10,39 @@ import (
 
 	"github.com/jackc/pgx/v5/pgtype"
 
+	"github.com/opengent7/opengent/server/internal/domain"
 	"github.com/opengent7/opengent/server/internal/runtimeagent"
 	"github.com/opengent7/opengent/server/internal/store/sqlc"
 )
+
+func TestConfigForImageInventory(t *testing.T) {
+	var calls int
+	c := NewController(Options{ReadyTimeout: time.Minute, Config: func(context.Context, sqlc.AgentInstance, ConfigOptions) (runtimeagent.ConfigRequest, error) {
+		calls++
+		return runtimeagent.ConfigRequest{}, nil
+	}})
+	defer c.clearConfig("op_image")
+	for _, tc := range []struct {
+		epoch    string
+		manifest *domain.RuntimeManifest
+		want     int
+	}{
+		{"a", nil, 1},
+		{"a", &domain.RuntimeManifest{}, 1},
+		{"a", &domain.RuntimeManifest{CLIsKnown: true}, 2},
+		{"a", &domain.RuntimeManifest{Variant: "base"}, 2},
+		{"a", &domain.RuntimeManifest{CLIs: map[string]string{"codex": "1"}}, 3},
+		{"a", &domain.RuntimeManifest{CLIs: map[string]string{"codex": "1"}}, 3},
+		{"a", &domain.RuntimeManifest{CLIs: map[string]string{"codex": "2"}}, 4},
+		{"b", &domain.RuntimeManifest{CLIs: map[string]string{"codex": "2"}}, 5},
+		{"b", nil, 6},
+	} {
+		opts := ConfigOptions{ImageManifest: tc.manifest, BootEpoch: tc.epoch}
+		if _, err := c.configFor(t.Context(), "op_image", sqlc.AgentInstance{ID: "ins_image"}, opts); err != nil || calls != tc.want {
+			t.Fatalf("configFor(%+v): calls %d, want %d, error %v", opts, calls, tc.want, err)
+		}
+	}
+}
 
 func TestConfigForReusesSnapshotAndWaiterCanCancel(t *testing.T) {
 	started := make(chan struct{})

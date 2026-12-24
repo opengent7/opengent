@@ -51,6 +51,7 @@ type fakeE2BWireServer struct {
 	lingerAfterDel  bool
 	seq             int
 	onInit          func(sb *fakeE2BWireSandbox, env map[string]string)
+	onToken         func(sb *fakeE2BWireSandbox, token string)
 	onStop          func(sb *fakeE2BWireSandbox)
 	writeFileRegexp *regexp.Regexp
 	readFileRegexp  *regexp.Regexp
@@ -61,9 +62,9 @@ type fakeE2BWireTemplate struct {
 }
 
 type fakeE2BWireSandbox struct {
+	metadata                      map[string]any
 	id, instance, state, template string
 	started                       time.Time
-	initRunning                   bool
 	files                         map[string]string
 }
 
@@ -129,14 +130,14 @@ func (f *fakeE2BWireServer) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		items := []any{}
 		for _, s := range f.sandboxes {
 			if (want == "" || s.instance == want) && (len(states) == 0 || slices.Contains(states, s.state)) {
-				items = append(items, map[string]any{"sandboxID": s.id, "state": s.state, "startedAt": s.started.Format(time.RFC3339Nano), "templateID": s.template})
+				items = append(items, map[string]any{"sandboxID": s.id, "state": s.state, "startedAt": s.started.Format(time.RFC3339Nano), "templateID": s.template, "metadata": s.metadata})
 			}
 		}
 		writeJSON(http.StatusOK, items)
 	case p == "/sandboxes" && r.Method == http.MethodPost:
-		tplName, _ := body["templateID"].(string)
-		tpl, ok := f.templates[tplName]
-		if !ok || tpl.status != "ready" {
+		templateID, _ := body["templateID"].(string)
+		tpl := f.byTemplateID(templateID)
+		if tpl == nil || tpl.status != "ready" {
 			writeJSON(http.StatusBadRequest, map[string]any{"code": 400, "message": "template not ready"})
 			return
 		}
@@ -145,7 +146,8 @@ func (f *fakeE2BWireServer) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		meta, _ := body["metadata"].(map[string]any)
 		instID, _ := meta[e2bwire.MetaInstance].(string)
 		s := &fakeE2BWireSandbox{
-			id: fmt.Sprintf("sb%d", f.seq), instance: instID, state: "running",
+			metadata: meta,
+			id:       fmt.Sprintf("sb%d", f.seq), instance: instID, state: "running",
 			template: tpl.id, started: time.Now().UTC(), files: map[string]string{},
 		}
 		f.sandboxes[s.id] = s
@@ -186,7 +188,10 @@ func (f *fakeE2BWireServer) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 			notFound()
 			return
 		}
-		writeJSON(http.StatusOK, map[string]any{"sandboxID": s.id, "state": s.state})
+		writeJSON(http.StatusOK, map[string]any{
+			"sandboxID": s.id, "state": s.state, "startedAt": s.started.Format(time.RFC3339Nano),
+			"templateID": s.template, "metadata": s.metadata,
+		})
 	case len(parts) == 2 && parts[0] == "sandboxes" && r.Method == http.MethodDelete:
 		if s, ok := f.sandboxes[parts[1]]; ok {
 			if f.onStop != nil {
@@ -270,12 +275,9 @@ func (f *fakeE2BWireServer) serveStart(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	sid := r.Header.Get("E2b-Sandbox-Id")
-	if f.dialect != "e2b" {
-		if host, _, ok := strings.Cut(r.Host, "."); ok {
-			if _, hsid, has := strings.Cut(host, "-"); has {
-				sid = hsid
-			}
-		}
+	if f.dialect != "e2b" && r.Host != "49983-"+sid+".fake.e2b.test" {
+		w.WriteHeader(http.StatusNotFound)
+		return
 	}
 	sb, ok := f.sandboxes[sid]
 	if !ok || sb.state != "running" || r.Header.Get("X-Access-Token") != "tok-"+sid {
@@ -298,22 +300,13 @@ func (f *fakeE2BWireServer) serveStart(w http.ResponseWriter, r *http.Request) {
 		script = req.Process.Args[1]
 	}
 	switch {
+	case strings.Contains(script, "bootstrap-token"):
+		if f.onToken != nil {
+			f.onToken(sb, req.Process.Envs[e2bwire.TokenDeliveryEnv])
+		}
 	case strings.Contains(script, "/opt/opengent/runtime/og-init"):
-		if !sb.initRunning {
-			sb.initRunning = true
-			if f.onInit != nil {
-				envCopy := map[string]string{}
-				for k, v := range req.Process.Envs {
-					envCopy[k] = v
-				}
-				go f.onInit(sb, envCopy)
-			}
-		} else if f.onInit != nil {
-			envCopy := map[string]string{}
-			for k, v := range req.Process.Envs {
-				envCopy[k] = v
-			}
-			go f.onInit(sb, envCopy)
+		if f.onInit != nil {
+			f.onInit(sb, req.Process.Envs)
 		}
 	case f.writeFileRegexp.MatchString(script):
 		m := f.writeFileRegexp.FindStringSubmatch(script)
@@ -372,6 +365,9 @@ func startFakeE2BWireRuntime(t *testing.T, lp *lifecyclePlatform, f *fakeE2BWire
 	f.onInit = func(sb *fakeE2BWireSandbox, env map[string]string) {
 		rt.start(sb.instance, env)
 	}
+	f.onToken = func(sb *fakeE2BWireSandbox, token string) {
+		rt.deliver(sb.instance, token)
+	}
 	f.onStop = func(sb *fakeE2BWireSandbox) {
 		rt.stop(sb.instance)
 	}
@@ -383,6 +379,19 @@ func startFakeE2BWireRuntime(t *testing.T, lp *lifecyclePlatform, f *fakeE2BWire
 		}
 	})
 	return rt
+}
+
+func (rt *fakeE2BWireRuntime) deliver(instanceID, token string) {
+	rt.mu.Lock()
+	dir := rt.dirs[instanceID]
+	rt.mu.Unlock()
+	if dir == "" || token == "" {
+		rt.t.Errorf("one-shot token delivery missing for %s", instanceID)
+		return
+	}
+	if err := os.WriteFile(filepath.Join(dir, runtimeagent.BootstrapTokenFile), []byte(token), 0o600); err != nil {
+		rt.t.Errorf("write fake bootstrap token for %s: %v", instanceID, err)
+	}
 }
 
 func (rt *fakeE2BWireRuntime) start(instanceID string, env map[string]string) {
@@ -399,6 +408,10 @@ func (rt *fakeE2BWireRuntime) start(instanceID string, env map[string]string) {
 	}
 	rt.mu.Unlock()
 
+	go rt.enrollAndRun(ctx, instanceID, dir, env)
+}
+
+func (rt *fakeE2BWireRuntime) enrollAndRun(ctx context.Context, instanceID, dir string, env map[string]string) {
 	identity, err := runtimeagent.LoadOrEnrollIdentity(ctx, runtimeagent.IdentityConfig{
 		InstanceID: instanceID, EnrollAddr: rt.enroll, ServerName: env[service.EnvTunnelServerName],
 		CAFingerprint: env[service.EnvTunnelCAFingerprint], Token: env[service.EnvTunnelToken],
@@ -555,7 +568,7 @@ func TestProviderConformanceE2BWire(t *testing.T) {
 			providertest.Run(t, h)
 
 			f.mu.Lock()
-			if len(f.created) == 0 || len(f.starts) == 0 {
+			if len(f.created) != 1 || len(f.starts) == 0 {
 				f.mu.Unlock()
 				t.Fatalf("%s: expected creates and starts", dc.name)
 			}
@@ -563,6 +576,24 @@ func TestProviderConformanceE2BWire(t *testing.T) {
 			if strings.Contains(string(rawCreate), sandbox.TokenEnv) {
 				f.mu.Unlock()
 				t.Fatalf("%s: CreateBody leaked %s: %s", dc.name, sandbox.TokenEnv, rawCreate)
+			}
+			var deliveries int
+			for _, start := range f.starts {
+				if start.sandbox != f.starts[0].sandbox || start.env[sandbox.TokenEnv] != "" {
+					f.mu.Unlock()
+					t.Fatal("unexpected sandbox or inline bootstrap credential")
+				}
+				if start.env[e2bwire.TokenDeliveryEnv] != "" {
+					if len(start.args) < 2 || start.args[1] != e2bwire.DeliverBootstrapTokenScript {
+						f.mu.Unlock()
+						t.Fatal("bootstrap credential sent outside the delivery script")
+					}
+					deliveries++
+				}
+			}
+			if deliveries != 3 {
+				f.mu.Unlock()
+				t.Fatalf("bootstrap deliveries for initial ensure, retry and resume = %d, want 3", deliveries)
 			}
 			startScript := f.starts[0].args[1]
 			for _, dir := range []string{"/var/lib/opengent-runtime", "/run/opengent/secrets", "/run/opengent/t3-ephemeral"} {
@@ -619,7 +650,13 @@ func TestProviderConformanceE2BWire(t *testing.T) {
 					t.Fatal("space must implement sandbox.TemplateRemover")
 				}
 				tplName, cpus, memMB := space.TemplateName(image, ephReq.Resources)
-				tpl := sandbox.Template{Name: tplName, Image: image, CPUCount: cpus, MemoryMB: memMB}
+				f.mu.Lock()
+				created := f.templates[tplName]
+				f.mu.Unlock()
+				if created == nil || created.id == "" {
+					t.Fatal("missing SPACE template identity after Ensure")
+				}
+				tpl := sandbox.Template{Name: tplName, ResourceID: created.id, Image: image, CPUCount: cpus, MemoryMB: memMB}
 				busyReq := h.NewInstance(t)
 				if err := drv.Ensure(context.Background(), tgt, busyReq); err != nil {
 					t.Fatalf("space busy ensure: %v", err)

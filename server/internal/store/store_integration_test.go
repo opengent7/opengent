@@ -8,6 +8,7 @@ import (
 	"io"
 	"log/slog"
 	"os"
+	"runtime"
 	"strings"
 	"testing"
 	"time"
@@ -98,6 +99,25 @@ func TestWithTxCommitAndRollback(t *testing.T) {
 	}
 	if _, err := s.Queries().GetSchemaInfo(ctx, "rolled-back"); !errors.Is(err, pgx.ErrNoRows) {
 		t.Fatalf("rolled-back row must not exist, got err=%v", err)
+	}
+}
+
+func TestScopeRollbackOnGoexit(t *testing.T) {
+	s, _ := startPostgres(t)
+	done := make(chan struct{})
+	var tx pgx.Tx
+	go func() {
+		defer close(done)
+		err := s.WithScopeTx(t.Context(), Scope{}, func(_ *sqlc.Queries, current pgx.Tx) error {
+			tx = current
+			runtime.Goexit()
+			return nil
+		})
+		t.Errorf("scope unexpectedly returned: %v", err)
+	}()
+	<-done
+	if tx != nil && !errors.Is(tx.Rollback(t.Context()), pgx.ErrTxClosed) {
+		t.Fatal("scope leaked an open transaction after Goexit")
 	}
 }
 

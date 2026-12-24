@@ -3,6 +3,7 @@ package runtimeagent
 import (
 	"bytes"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"maps"
 	"slices"
@@ -43,6 +44,8 @@ type Expanded struct {
 	ACPAgents                    []string
 	BaseEnv                      map[string]string
 	CapEnvKeys                   map[string]struct{}
+	ManagedProjection            *domain.ManagedProjection
+	LegacyUnsupportedMCPs        []string
 }
 
 func (e Expanded) ManagedPolicyDigest() string {
@@ -233,6 +236,17 @@ func expandACPAgents(req ConfigRequest, sources modelSources, instances map[stri
 			continue
 		}
 		inst := maps.Clone(o.Instance)
+		if out.ManagedProjection != nil {
+			models := make([]domain.ProjectedModel, 0, len(o.Models))
+			for _, slug := range o.Models {
+				models = append(models, domain.ProjectedModel{Slug: slug})
+			}
+			projectedEnv := map[string]string{}
+			if req.EntryModelEnv && p.Gateway != "" {
+				projectedEnv = o.Env
+			}
+			addProjectedProvider(out.ManagedProjection, o.InstanceID, domain.ProviderDriverACPRegistry, models, projectedEnv)
+		}
 		if req.EntryModelEnv && p.Gateway != "" {
 			if envList := toProviderEnvList(o.Env); len(envList) > 0 {
 				inst["environment"] = envList
@@ -248,13 +262,31 @@ func expandACPAgents(req ConfigRequest, sources modelSources, instances map[stri
 	}
 }
 
+func availablePersonalLoginDrivers(drivers []string, installed map[string]bool) []string {
+	return slices.DeleteFunc(domain.CanonicalPersonalLoginDriversLenient(drivers), func(driver string) bool {
+		def, _ := domain.LookupProviderDefinition(driver)
+		ready, requested := installed[def.AgentKey]
+		return def.AgentKey != "" && requested && !ready
+	})
+}
+
 func Expand(req ConfigRequest) (Expanded, error) {
 	out := Expanded{Env: maps.Clone(req.Env)}
 	if out.Env == nil {
 		out.Env = map[string]string{}
 	}
+	delete(out.Env, domain.ManagedProjectionEnv)
+	if req.PolicyGeneration < 0 || req.ConfigSeq < 0 {
+		return Expanded{}, errors.New("invalid managed policy generation")
+	}
+	if req.ManagedPolicy && req.PolicyGeneration > 0 {
+		if req.RunOpID == "" || req.ConfigSeq == 0 {
+			return Expanded{}, errors.New("managed projection requires a run and configuration sequence")
+		}
+		out.ManagedProjection = &domain.ManagedProjection{Version: domain.ManagedProjectionVersion, RunOpID: req.RunOpID, ConfigSeq: req.ConfigSeq, PolicyGeneration: req.PolicyGeneration, CapabilityRevision: capabilityRevision(req.Capabilities), Providers: []domain.ProjectedProvider{}, MCP: domain.ProjectedMCP{Rules: []domain.ProjectedMCPRule{}}}
+	}
 	delete(out.Env, domain.EnvPersonalLoginDrivers)
-	personalLoginDrivers := domain.CanonicalPersonalLoginDriversLenient(req.PersonalLoginDrivers)
+	personalLoginDrivers := availablePersonalLoginDrivers(req.PersonalLoginDrivers, req.InstalledCLIs)
 	out.PersonalLoginDrivers = personalLoginDrivers
 	out.Files = append([]oginit.File(nil), req.Files...)
 	sources, err := resolveModelSources(req.ModelProviders, req.ModelGatewayOnly)
@@ -283,6 +315,24 @@ func Expand(req ConfigRequest) (Expanded, error) {
 				delete(out.Env, k)
 				out.Warnings = append(out.Warnings, fmt.Sprintf("environment variable %s dropped: it is reserved by the platform %s configuration", k, o.T3Driver))
 			}
+		}
+		if out.ManagedProjection != nil {
+			models := make([]domain.ProjectedModel, 0, len(o.CustomModels))
+			for _, model := range o.CustomModels {
+				models = append(models, domain.ProjectedModel{Slug: model["slug"], Name: model["name"]})
+			}
+			projectedEnv := map[string]string{}
+			if req.EntryModelEnv && p.Gateway != "" {
+				projectedEnv = maps.Clone(o.Env)
+				if o.T3Driver == domain.ProviderDriverCodex {
+					projectedEnv["OPENAI_BASE_URL"] = p.BaseURL
+				}
+				if cfg := projectedEnv[domain.OpenCodeConfigEnv]; cfg != "" {
+					out.Env[domain.OpenCodeConfigEnv] = cfg
+					delete(projectedEnv, domain.OpenCodeConfigEnv)
+				}
+			}
+			addProjectedProvider(out.ManagedProjection, o.T3Driver, o.T3Driver, models, projectedEnv)
 		}
 		inst := map[string]any{"driver": o.T3Driver, "usageAccess": "allowed"}
 		if req.EntryModelEnv && p.Gateway != "" {
@@ -327,7 +377,7 @@ func Expand(req ConfigRequest) (Expanded, error) {
 		}
 		seenDrivers[dp.Driver] = true
 		if ok, key := cliInstalled(dp.Driver); !ok {
-			if !slices.Contains(policyFallbackDrivers, dp.Driver) {
+			if _, failed := req.InstalledCLIs[key]; !failed && !slices.Contains(policyFallbackDrivers, dp.Driver) {
 				policyFallbackDrivers = append(policyFallbackDrivers, dp.Driver)
 			}
 			if !warnedMissingCLI[dp.Driver] {
@@ -403,6 +453,9 @@ func Expand(req ConfigRequest) (Expanded, error) {
 				enabledDrivers = append(enabledDrivers, drv)
 			}
 			if _, exists := instances[drv]; !exists {
+				if out.ManagedProjection != nil {
+					addProjectedProvider(out.ManagedProjection, drv, drv, []domain.ProjectedModel{}, nil)
+				}
 				instances[drv] = map[string]any{"driver": drv, "usageAccess": "allowed", "config": map[string]any{}}
 			}
 		}
@@ -413,15 +466,21 @@ func Expand(req ConfigRequest) (Expanded, error) {
 			})
 		}
 	}
-	settings, err := json.MarshalIndent(map[string]any{"providerInstances": instances}, "", "  ")
-	if err != nil {
-		return Expanded{}, err
+	if out.ManagedProjection != nil {
+		if err := finalizeManagedProjection(req, out.ManagedProjection); err != nil {
+			return Expanded{}, fmt.Errorf("build managed projection: %w", err)
+		}
+	} else {
+		settings, err := json.MarshalIndent(map[string]any{"providerInstances": instances}, "", "  ")
+		if err != nil {
+			return Expanded{}, err
+		}
+		file := oginit.File{Path: T3SettingsPath, Content: string(settings) + "\n", Mode: 0o600, MergeJSON: true}
+		if len(modelLists) > 0 {
+			file.ModelLists = modelLists
+		}
+		out.Files = append(out.Files, file)
 	}
-	file := oginit.File{Path: T3SettingsPath, Content: string(settings) + "\n", Mode: 0o600, MergeJSON: true}
-	if len(modelLists) > 0 {
-		file.ModelLists = modelLists
-	}
-	out.Files = append(out.Files, file)
 	if hasGatewayProxyMCP(req.Capabilities) {
 		protected[MCPGatewayAuthEnv] = true
 	}
@@ -441,9 +500,19 @@ func Expand(req ConfigRequest) (Expanded, error) {
 	}
 	out.BaseEnv = maps.Clone(out.Env)
 	if req.Capabilities != nil {
-		plan, capKeys := capabilityPlan(req.Capabilities, out.Env, func(format string, args ...any) {
+		out.LegacyUnsupportedMCPs = slices.Clone(req.Capabilities.LegacyUnsupportedMCPs)
+		capabilities := authorizedCapabilities(req.Capabilities, out.ManagedProjection)
+		var conflict bool
+		plan, capKeys := capabilityPlan(capabilities, out.Env, func(format string, args ...any) {
 			out.Warnings = append(out.Warnings, fmt.Sprintf(format, args...))
+			conflict = true
 		})
+		if out.ManagedProjection != nil {
+			if conflict {
+				return Expanded{}, errors.New("managed capability environment conflict")
+			}
+			plan.MCP = nil
+		}
 		plan.CodexProvider = out.Plan.CodexProvider
 		out.Plan = plan
 		out.CapEnvKeys = capKeys
@@ -484,8 +553,8 @@ func Expand(req ConfigRequest) (Expanded, error) {
 			DriverEnv:      managedDriverEnv,
 		}
 		managedOnly := req.Capabilities != nil && req.Capabilities.ManagedOnly
-		applyPolicyDoc := func(mcps []domain.ManagedPolicyMCP) (json.RawMessage, error) {
-			doc := domain.BuildManagedPolicyDocument(policyInput)
+		applyPolicyDoc := func(input domain.ManagedPolicyInput, mcps []domain.ManagedPolicyMCP) (json.RawMessage, error) {
+			doc := domain.BuildManagedPolicyDocument(input)
 			if hasEffectiveT3Pol {
 				doc = domain.ApplyEffectiveT3PolicyToDocument(doc, effectiveT3Policy, mcps, managedOnly)
 			} else if managedOnly || len(mcps) > 0 {
@@ -493,15 +562,36 @@ func Expand(req ConfigRequest) (Expanded, error) {
 			}
 			return domain.MarshalManagedPolicy(doc)
 		}
-		managedMCPs := managedPolicyMCPsFromCapabilities(req.Capabilities, req.ModelBaseURL, false)
-		raw, err := applyPolicyDoc(managedMCPs)
+		globalMCPs := func(base string, canonical bool) []domain.ManagedPolicyMCP {
+			items := managedPolicyMCPsFromCapabilities(req.Capabilities, base, canonical)
+			var legacyUnsupported []string
+			if req.Capabilities != nil {
+				legacyUnsupported = req.Capabilities.LegacyUnsupportedMCPs
+			}
+			blocked := make(map[string]bool, len(legacyUnsupported))
+			for _, name := range legacyUnsupported {
+				blocked[name] = true
+			}
+			if out.ManagedProjection == nil {
+				return slices.DeleteFunc(items, func(item domain.ManagedPolicyMCP) bool { return item.Enabled && blocked[item.Name] })
+			}
+			global := make(map[string]bool, len(out.ManagedProjection.MCP.Rules))
+			for _, rule := range out.ManagedProjection.MCP.Rules {
+				global[rule.Name] = rule.Source == "t3"
+			}
+			return slices.DeleteFunc(items, func(item domain.ManagedPolicyMCP) bool {
+				return !global[item.Name] || blocked[item.Name]
+			})
+		}
+		managedMCPs := globalMCPs(req.ModelBaseURL, false)
+		raw, err := applyPolicyDoc(policyInput, managedMCPs)
 		if err != nil {
 			return Expanded{}, fmt.Errorf("build managed policy: %w", err)
 		}
 		out.ManagedPolicy = raw
 		if base := strings.TrimRight(strings.TrimSpace(req.ModelBaseURL), "/"); base != "" && base != domain.DefaultModelProxyBaseURL {
-			canonicalMCPs := managedPolicyMCPsFromCapabilities(req.Capabilities, domain.DefaultModelProxyBaseURL, true)
-			canonicalRaw, cerr := applyPolicyDoc(canonicalMCPs)
+			canonicalMCPs := globalMCPs(domain.DefaultModelProxyBaseURL, true)
+			canonicalRaw, cerr := applyPolicyDoc(domain.CanonicalPolicyInput(policyInput, base), canonicalMCPs)
 			if cerr != nil {
 				return Expanded{}, fmt.Errorf("build canonical managed policy: %w", cerr)
 			}

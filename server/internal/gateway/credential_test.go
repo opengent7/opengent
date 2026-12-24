@@ -10,6 +10,7 @@ import (
 	"fmt"
 	"io"
 	"log/slog"
+	"net"
 	"net/http"
 	"net/http/httptest"
 	"net/url"
@@ -327,6 +328,8 @@ func TestCredentialProxyUpgradesWebSocket(t *testing.T) {
 		line, _ := rw.ReadString('\n')
 		_, _ = rw.WriteString("echo:" + line)
 		_ = rw.Flush()
+		_ = conn.SetReadDeadline(time.Now().Add(6 * time.Second))
+		_, _ = rw.ReadByte()
 	}))
 	defer upstream.Close()
 	e := newCredEnv(t, upstream, true)
@@ -346,6 +349,13 @@ func TestCredentialProxyUpgradesWebSocket(t *testing.T) {
 	line, _ := br.ReadString('\n')
 	if line != "echo:hello\n" {
 		t.Fatalf("websocket frame %q", line)
+	}
+	e.resolver.mu.Lock()
+	e.resolver.deny = true
+	e.resolver.mu.Unlock()
+	var timeout net.Error
+	if _, err := br.ReadByte(); err == nil || (errors.As(err, &timeout) && timeout.Timeout()) {
+		t.Fatalf("revoked credential websocket still open: %v", err)
 	}
 }
 

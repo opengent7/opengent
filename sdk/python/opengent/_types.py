@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import datetime
+import re
 import sys
 import types
 from collections.abc import Mapping
@@ -60,6 +61,19 @@ class File:
 class _StrEnum(str, Enum):
     def __str__(self) -> str:
         return str(self.value)
+
+
+class _SandboxDriver(_StrEnum):
+    """Accept registered extension keys without mutating the built-in member table."""
+
+    @classmethod
+    def _missing_(cls, value: object) -> _SandboxDriver | None:
+        if not isinstance(value, str) or not re.fullmatch(r"[a-z][a-z0-9-]{0,31}", value):
+            return None
+        member = str.__new__(cls, value)
+        member._name_ = value
+        member._value_ = value
+        return member
 
 
 class _IntEnum(IntEnum):

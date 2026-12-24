@@ -5,11 +5,17 @@ import (
 	"reflect"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/opengent7/opengent/sdk/go/gen"
 )
 
 type baselineOnlyClient struct{ gen.ClientInterface }
+
+type previewResponse = struct {
+	ExpiresAt time.Time `json:"expires_at"`
+	Url       string    `json:"url"` //nolint:revive // Must match the published anonymous OpenPreview response type exactly.
+}
 
 var (
 	_ gen.ClientInterface                      = baselineOnlyClient{}
@@ -21,6 +27,17 @@ var (
 	_ func(context.Context, gen.InstancePath, *gen.ConnectInstanceParams, ...gen.RequestEditorFn) (*gen.ConnectResponse, error) = (*InstancesResource)(nil).ConnectWithOptions
 	_ func(context.Context, string, ...gen.RequestEditorFn) (*gen.ConnectResponse, error)                                       = (*BreakGlassResource)(nil).ConnectGrant
 	_ func(context.Context, string, *gen.ConnectBreakGlassGrantParams, ...gen.RequestEditorFn) (*gen.ConnectResponse, error)    = (*BreakGlassResource)(nil).ConnectGrantWithOptions
+
+	_ func(context.Context, gen.InstancePath, ...gen.RequestEditorFn) (*gen.InstanceContentAccess, error)                                                                 = (*InstancesResource)(nil).GetContentAccess
+	_ func(context.Context, gen.InstancePath, *gen.GetInstanceContentAccessParams, ...gen.RequestEditorFn) (*gen.InstanceContentAccess, error)                            = (*InstancesResource)(nil).GetContentAccessWithOptions
+	_ func(context.Context, gen.InstancePath, ...gen.RequestEditorFn) (*gen.GatewayTicket, error)                                                                         = (*InstancesResource)(nil).CreateGatewayTicket
+	_ func(context.Context, gen.InstancePath, *gen.CreateGatewayTicketParams, ...gen.RequestEditorFn) (*gen.GatewayTicket, error)                                         = (*InstancesResource)(nil).CreateGatewayTicketWithOptions
+	_ func(context.Context, gen.InstancePath, gen.CreateMcpConnectionJSONRequestBody, ...gen.RequestEditorFn) (*gen.McpConnection, error)                                 = (*InstancesResource)(nil).CreateMcpConnection
+	_ func(context.Context, gen.InstancePath, *gen.CreateMcpConnectionParams, gen.CreateMcpConnectionJSONRequestBody, ...gen.RequestEditorFn) (*gen.McpConnection, error) = (*InstancesResource)(nil).CreateMcpConnectionWithOptions
+	_ func(context.Context, gen.InstancePath, ...gen.RequestEditorFn) (*gen.InstanceIde, error)                                                                           = (*InstancesResource)(nil).OpenIde
+	_ func(context.Context, gen.InstancePath, *gen.OpenInstanceIdeParams, ...gen.RequestEditorFn) (*gen.InstanceIde, error)                                               = (*InstancesResource)(nil).OpenIdeWithOptions
+	_ func(context.Context, gen.InstancePath, gen.OpenInstancePreviewJSONRequestBody, ...gen.RequestEditorFn) (*previewResponse, error)                                   = (*InstancesResource)(nil).OpenPreview
+	_ func(context.Context, gen.InstancePath, *gen.OpenInstancePreviewParams, gen.OpenInstancePreviewJSONRequestBody, ...gen.RequestEditorFn) (*previewResponse, error)   = (*InstancesResource)(nil).OpenPreviewWithOptions
 )
 
 func TestPublishedGoClientInterfacesPreserved(t *testing.T) {

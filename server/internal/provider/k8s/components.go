@@ -17,6 +17,8 @@ import (
 const (
 	TunnelDeployment    = "opengent-tunnel"
 	TunnelIdentity      = "opengent-tunnel-identity"
+	OperatorResults     = "opengent-operator-op-results"
+	OperatorLease       = "opengent-operator"
 	TunnelRegistration  = "opengent-tunnel-registration"
 	tunnelTokenMountDir = "/etc/opengent-operator/registration" //nolint:gosec // 挂载路径，不是凭据
 )

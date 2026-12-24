@@ -121,7 +121,7 @@ func sessionTarget(t *testing.T, lp *lifecyclePlatform, f *fakeSessionPlatform, 
 	c, w := lp.c, lp.w
 	h := tenantHeader(w.slugA)
 	ctx := context.Background()
-	lp.built.Lifecycle.Sandboxes.Drivers[driver] = f
+	lp.built.Lifecycle.Sandboxes.ReplaceFixtureDriver(driver, f)
 	lp.built.Targets.SetSandboxDrivers(map[string]service.SandboxDriver{driver: f})
 	r := c.do(http.MethodPost, "/targets", body, bearer(w.adminA), h)
 	expect(t, r, http.StatusCreated, "")

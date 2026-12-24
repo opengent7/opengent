@@ -4,6 +4,7 @@ package test
 
 import (
 	"context"
+	"encoding/json"
 	"fmt"
 	"net/http"
 	"testing"
@@ -13,6 +14,7 @@ import (
 	"github.com/stretchr/testify/require"
 
 	"github.com/opengent7/opengent/server/internal/domain"
+	"github.com/opengent7/opengent/server/internal/lifecycle"
 	"github.com/opengent7/opengent/server/internal/pkg/ids"
 	"github.com/opengent7/opengent/server/internal/store"
 	"github.com/opengent7/opengent/server/internal/store/sqlc"
@@ -49,6 +51,16 @@ func (f imageFixture) seedBuild(imageID string, revision int, runtimeID string) 
 	        SELECT $1, $2, $3, $4, rv.id, rv.image_ref, 'linux/amd64', 'manual', 'succeeded', $5, 'passed', 'skipped', now(), now()
 	        FROM runtime_versions rv WHERE rv.id = $6`, id, f.lp.w.tenantA, imageID, revision, ref, runtimeID)
 	return id, ref
+}
+
+func (f imageFixture) recordPass(buildID, runtimeID string) string {
+	f.t.Helper()
+	id := ids.New(ids.RuntimeVerification)
+	f.exec(`INSERT INTO runtime_verifications (id, runtime_version_id, tenant_id, status, created_by, custom_image_build_id, metadata_revision, finished_at)
+		SELECT $1, rv.id, $2, 'passed', 'test', $3, rv.metadata_revision, now() FROM runtime_versions rv WHERE rv.id = $4`,
+		id, f.lp.w.tenantA, buildID, runtimeID)
+	f.exec(`UPDATE custom_image_builds SET verification_status = 'passed', verification_id = $1 WHERE id = $2`, id, buildID)
+	return id
 }
 
 func (f imageFixture) publish(imageID string, revision int) {
@@ -348,7 +360,8 @@ func TestCustomImageRolloutWaitsForBuild(t *testing.T) {
 	lp := rf.lp
 	f := imageFixture{t: t, lp: lp}
 	img := f.createImage("rollout-img")
-	f.seedBuild(img, 1, rf.old)
+	oldBuild, _ := f.seedBuild(img, 1, rf.old)
+	f.recordPass(oldBuild, rf.old)
 	f.publish(img, 1)
 	r := f.create(lp.w.memberA, lp.w.p1, map[string]any{"custom_image_id": img, "target_id": rf.target})
 	expect(t, r, http.StatusAccepted, "")
@@ -378,11 +391,30 @@ func TestCustomImageRolloutWaitsForBuild(t *testing.T) {
 	rf.sweep(rf.now)
 	row, err = rf.row(id)
 	require.NoError(t, err)
+	require.Equal(t, "waiting_image", row.Status)
+	require.Nil(t, lp.instance(lp.w.memberA, id).body["pending_runtime_version_id"])
+	f.exec(`UPDATE custom_image_builds SET verification_status = 'skipped'
+	        WHERE custom_image_id = $1 AND runtime_version_id = $2`, img, target)
+	rf.sweep(rf.now)
+	row, err = rf.row(id)
+	require.NoError(t, err)
 	require.Equal(t, "pending", row.Status)
 	require.Equal(t, target, lp.instance(lp.w.memberA, id).str("pending_runtime_version_id"))
 	rf.action(id, "restart")
 	rf.waitApplied(id, target)
 	require.Equal(t, img, lp.instance(lp.w.memberA, id).str("custom_image_id"))
+
+	rf.change("pause", http.StatusOK, "")
+	f.exec(`UPDATE runtime_versions SET metadata_revision = metadata_revision + 1 WHERE id = $1`, rf.old)
+	rf.change("rollback", http.StatusOK, "")
+	rf.sweep(rf.now)
+	row, err = rf.row(id)
+	require.NoError(t, err)
+	require.Equal(t, oldBuild, row.PreviousCustomImageBuildID.String)
+	require.Equal(t, domain.RuntimeRolloutRollbackStateSkippedIncompatible, row.RollbackState)
+	require.Equal(t, "previous_custom_image_build_unavailable", row.RollbackReason)
+	require.Equal(t, target, rf.instanceRow(id).RuntimeVersionID)
+	require.False(t, rf.instanceRow(id).PendingRuntimeVersionID.Valid)
 }
 
 func TestCustomImageBlockedRuntimeFallback(t *testing.T) {
@@ -457,4 +489,126 @@ func TestCustomImageBlockedRuntimeFallback(t *testing.T) {
 		got := lp.instance(lp.w.memberA, id)
 		return got.str("state") == "running" && got.body["custom_image_id"] == img && got.body["image_warning"] == nil
 	})
+}
+
+func TestCustomImageVerificationRevision(t *testing.T) {
+	lp := startLifecyclePlatform(t)
+	c, w := lp.c, lp.w
+	ctx := t.Context()
+	f := imageFixture{t: t, lp: lp}
+	ref := fakeDigestImage()
+	runtimeID := useDefaultRuntime(t, c, w.super, ref)
+	imageID := f.createImage("verified-image")
+	buildID, buildRef := f.seedBuild(imageID, 1, runtimeID)
+	proof := f.recordPass(buildID, runtimeID)
+	reused, _ := f.seedBuild(imageID, 1, runtimeID)
+	f.exec(`UPDATE custom_image_builds SET verification_id = $1 WHERE id = $2`, proof, reused)
+	publish := func() response {
+		return c.do(http.MethodPost, "/custom-images/"+imageID+":publish", map[string]any{"revision": 1}, bearer(w.adminA), tenantHeader(w.slugA))
+	}
+	check := func(wantProof string, builds ...string) {
+		t.Helper()
+		require.NoError(t, db.WithTenant(ctx, w.tenantA, "", func(q *sqlc.Queries) error {
+			got, err := q.GetRevisionVerification(ctx, sqlc.GetRevisionVerificationParams{
+				TenantID: w.tenantA, CustomImageID: imageID, Revision: 1, RuntimeVersionID: runtimeID,
+			})
+			if wantProof == "" {
+				require.ErrorIs(t, err, pgx.ErrNoRows)
+			} else {
+				require.NoError(t, err)
+				require.Equal(t, wantProof, got.String)
+			}
+			rows, err := q.ListResolvableImageBuilds(ctx, sqlc.ListResolvableImageBuildsParams{
+				TenantID: w.tenantA, CustomImageID: imageID, Revision: 1,
+			})
+			require.NoError(t, err)
+			var actual []string
+			for _, row := range rows {
+				actual = append(actual, row.ID)
+			}
+			require.ElementsMatch(t, builds, actual)
+			return nil
+		}))
+	}
+	check(proof, buildID, reused)
+	f.exec(`UPDATE runtime_verifications SET tenant_id = $1 WHERE id = $2`, w.tenantB, proof)
+	check("")
+	f.exec(`UPDATE runtime_verifications SET tenant_id = $1, custom_image_build_id = $2 WHERE id = $3`, w.tenantA, reused, proof)
+	check("")
+	f.exec(`UPDATE runtime_verifications SET custom_image_build_id = $1, status = 'failed' WHERE id = $2`, buildID, proof)
+	check("")
+	f.exec(`UPDATE runtime_verifications SET status = 'passed' WHERE id = $1`, proof)
+	require.NoError(t, db.WithTenant(ctx, w.tenantB, "", func(q *sqlc.Queries) error {
+		_, err := q.GetUsableCustomImageBuild(ctx, sqlc.GetUsableCustomImageBuildParams{TenantID: w.tenantA, ID: buildID})
+		require.ErrorIs(t, err, pgx.ErrNoRows)
+		return nil
+	}))
+	expect(t, publish(), http.StatusOK, "")
+	legacy, _ := f.seedBuild(imageID, 1, runtimeID)
+	check(proof, buildID, reused, legacy)
+	published := auditCount(t, "publishCustomImage", imageID, "success")
+	before, err := db.Queries().GetRuntimeVersionByID(ctx, runtimeID)
+	require.NoError(t, err)
+	expect(t, c.do(http.MethodPost, "/runtimes:register-from-image", map[string]any{
+		"image": ref, "auto_verify": false, "manifest": map[string]any{
+			"schema": 1, "version": before.Version, "t3_version": before.T3Version, "features": []string{}, "clis_known": true,
+		},
+	}, bearer(w.super)), http.StatusOK, "")
+	after, err := db.Queries().GetRuntimeVersionByID(ctx, runtimeID)
+	require.NoError(t, err)
+	require.Equal(t, before.MetadataRevision+1, after.MetadataRevision)
+	check("")
+	expect(t, publish(), http.StatusConflict, "IMAGE_NOT_READY")
+	require.Equal(t, published, auditCount(t, "publishCustomImage", imageID, "success"))
+	require.NoError(t, db.WithTenant(ctx, w.tenantA, "", func(q *sqlc.Queries) error {
+		_, err := q.GetEnsureImageBuild(ctx, sqlc.GetEnsureImageBuildParams{
+			TenantID: w.tenantA, ID: buildID, RuntimeVersionID: runtimeID, CustomImageID: imageID, ImageRef: buildRef,
+		})
+		require.ErrorIs(t, err, pgx.ErrNoRows)
+		pending, err := json.Marshal(domain.PendingImage{CustomImageID: &imageID, CustomImageBuildID: buildID})
+		require.NoError(t, err)
+		inst := sqlc.AgentInstance{ID: ids.New(ids.Instance), TenantID: w.tenantA, RuntimeVersionID: runtimeID, Image: ref, PendingImage: pending}
+		eff, _, err := lifecycle.EffectiveEnsureInstance(ctx, q, inst)
+		require.NoError(t, err)
+		require.Equal(t, ref, eff.Image)
+		current, res, err := lifecycle.ApplyPending(ctx, q, inst)
+		require.NoError(t, err)
+		require.True(t, res.Waiting)
+		require.Equal(t, inst, current)
+		return nil
+	}))
+	newBuild, _ := f.seedBuild(imageID, 1, runtimeID)
+	fresh := f.recordPass(newBuild, runtimeID)
+	check(fresh, newBuild)
+	expect(t, publish(), http.StatusOK, "")
+	waitCtx, cancel := context.WithTimeout(ctx, 10*time.Second)
+	defer cancel()
+	result := make(chan response, 1)
+	require.NoError(t, db.WithScopeTx(waitCtx, store.Scope{Platform: true}, func(_ *sqlc.Queries, tx pgx.Tx) error {
+		if _, err := tx.Exec(waitCtx, `UPDATE runtime_versions SET metadata_revision = metadata_revision + 1 WHERE id = $1`, runtimeID); err != nil {
+			return err
+		}
+		go func() { result <- publish() }()
+		for {
+			var waiting bool
+			err := db.Pool().QueryRow(waitCtx, `SELECT EXISTS (SELECT 1 FROM pg_locks
+				WHERE NOT granted AND $1::int = ANY(pg_blocking_pids(pid)))`, tx.Conn().PgConn().PID()).Scan(&waiting)
+			if err != nil || waiting {
+				return err
+			}
+			select {
+			case r := <-result:
+				return fmt.Errorf("publish returned %d before the metadata transaction finished", r.status)
+			case <-time.After(10 * time.Millisecond):
+			}
+		}
+	}))
+	select {
+	case r := <-result:
+		expect(t, r, http.StatusConflict, "IMAGE_NOT_READY")
+	case <-waitCtx.Done():
+		t.Fatal(waitCtx.Err())
+	}
+	check("")
+	require.Equal(t, published+1, auditCount(t, "publishCustomImage", imageID, "success"))
 }

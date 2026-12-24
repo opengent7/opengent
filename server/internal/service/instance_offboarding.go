@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"slices"
 	"strings"
 	"unicode/utf8"
 
@@ -150,11 +151,7 @@ func (s *InstanceService) Transfer(ctx context.Context, instanceID, ownerID stri
 		if err := q.LockTenantInstances(ctx, inst.TenantID); err != nil {
 			return err
 		}
-		project, err := q.GetProject(ctx, sqlc.GetProjectParams{TenantID: inst.TenantID, ID: inst.ProjectID})
-		if err != nil {
-			return err
-		}
-		limits, err := loadLimits(ctx, q, project, ownerID)
+		limits, err := loadLimits(ctx, q, sqlc.Project{TenantID: inst.TenantID, ID: inst.ProjectID}, ownerID)
 		if err != nil {
 			return err
 		}
@@ -178,7 +175,7 @@ func (s *InstanceService) Transfer(ctx context.Context, instanceID, ownerID stri
 		if err != nil {
 			return err
 		}
-		if limits.member.Instances != nil && domain.InstanceState(inst.State).CountsAsInstance() && u.Member.Instances > *limits.member.Instances {
+		if limits.member.Instances != nil && slices.Contains(QuotaCountedStates(), inst.State) && u.Member.Instances > *limits.member.Instances {
 			qe := &domain.QuotaExceededError{Scope: "member", Quota: "instances", Limit: *limits.member.Instances}
 			return errs.New(errs.CodeQuotaExceeded, qe.Error()).
 				WithDetails(map[string]any{"scope": qe.Scope, "quota": qe.Quota, "limit": qe.Limit})

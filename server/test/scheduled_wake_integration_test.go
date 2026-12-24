@@ -13,6 +13,7 @@ import (
 
 	"github.com/opengent7/opengent/server/internal/audit"
 	"github.com/opengent7/opengent/server/internal/pkg/clock"
+	"github.com/opengent7/opengent/server/internal/pkg/errs"
 	"github.com/opengent7/opengent/server/internal/runtimeagent"
 	"github.com/opengent7/opengent/server/internal/service"
 )
@@ -26,7 +27,8 @@ func TestScheduledWake(t *testing.T) {
 	built := lp.built
 	rec := audit.NewRecorder(clock.Real{})
 	sweeper := service.NewIdleService(db, built.Lifecycle.Queue, built.Lifecycle.Controller, rec, slog.New(slog.DiscardHandler))
-	sweeper.SetScheduledWaker(service.NewInstanceService(db, rec, clock.Real{}, built.Lifecycle.Queue, service.ConnectOptions{}))
+	waker := service.NewInstanceService(db, rec, clock.Real{}, built.Lifecycle.Queue, service.ConnectOptions{})
+	sweeper.SetScheduledWaker(waker)
 	sweep := func(at time.Time) {
 		t.Helper()
 		if err := sweeper.SweepIdle(context.Background(), at); err != nil {
@@ -73,6 +75,45 @@ func TestScheduledWake(t *testing.T) {
 	sweep(start.Add(50 * time.Minute))
 	if s := lp.instance(w.memberA, id).str("state"); s != "hibernated" {
 		t.Fatalf("woke too early: %s", s)
+	}
+	owner := mustUserID(t, c, w.memberA)
+	for _, tc := range []struct {
+		block, restore, key string
+		code                errs.Code
+	}{
+		{"UPDATE tenants SET status='suspended' WHERE id=$1", "UPDATE tenants SET status='active' WHERE id=$1", w.tenantA, errs.CodeTenantSuspended},
+		{"UPDATE users SET status='disabled' WHERE id=$1", "UPDATE users SET status='active' WHERE id=$1", owner, errs.CodeAccountDisabled},
+		{"UPDATE agent_instances SET policy_remote_pending=true WHERE id=$1", "UPDATE agent_instances SET policy_remote_pending=false WHERE id=$1", id, errs.CodeT3PolicyBlocked},
+	} {
+		t.Run(string(tc.code), func(t *testing.T) {
+			tx, err := db.DB().Begin()
+			if err != nil {
+				t.Fatal(err)
+			}
+			defer func() { _ = tx.Rollback() }()
+			if _, err := tx.Exec("SELECT set_config('app.platform_scope','on',true)"); err != nil {
+				t.Fatal(err)
+			}
+			if _, err := tx.Exec("SELECT id FROM agent_instances WHERE id=$1 FOR UPDATE", id); err != nil {
+				t.Fatal(err)
+			}
+			result := make(chan error, 1)
+			go func() { result <- waker.WakeForSchedule(t.Context(), w.tenantA, id) }()
+			waitForBlockedSQL(t, "%LockInstance%", 1)
+			if _, err := tx.Exec(tc.block, tc.key); err != nil {
+				t.Fatal(err)
+			}
+			if err := tx.Commit(); err != nil {
+				t.Fatal(err)
+			}
+			defer execPlatform(t, tc.restore, tc.key)
+			if err := <-result; err == nil || errs.From(err).Code != tc.code {
+				t.Fatalf("scheduled wake after lock wait = %v, want %s", err, tc.code)
+			}
+			if at := nextRun(id); !at.Valid || !at.Time.Equal(later.Truncate(time.Microsecond)) || auditCount(t, "wakeInstance", id, "success") != 0 {
+				t.Fatal("blocked scheduled wake consumed the scheduled run")
+			}
+		})
 	}
 	sweep(start.Add(58 * time.Minute))
 	lp.waitState(t, id, "running")

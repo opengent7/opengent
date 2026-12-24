@@ -65,7 +65,8 @@ func (s *TargetService) setSandboxPlatformEntry(ctx context.Context, q *sqlc.Que
 }
 
 func (s *TargetService) entryWarnings(ctx context.Context, cfg sqlc.TargetSandboxConfig) []string {
-	if (cfg.Driver != domain.SandboxDriverE2B && cfg.Driver != domain.SandboxDriverSpace && cfg.Driver != domain.SandboxDriverDaytona) || cfg.PlatformEntry == domain.PlatformEntryRelay {
+	desc, ok := s.driverDescriptor(cfg.Driver)
+	if !ok || !desc.RequiresPublicEntry || cfg.PlatformEntry == domain.PlatformEntryRelay {
 		return nil
 	}
 	for _, a := range []string{s.install.EnrollAddr, s.install.HubAddr, s.install.CredentialAddr} {

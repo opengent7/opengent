@@ -1,13 +1,14 @@
 import { useQuery } from "@tanstack/react-query";
 import { Link } from "@tanstack/react-router";
 import { InfoIcon, MoreHorizontalIcon, PinIcon } from "~/components/icons";
-import { type ReactNode, useState } from "react";
+import { type ReactNode, useId, useState } from "react";
 import { useTranslation } from "react-i18next";
 
 import { api } from "~/api/client";
 import { BackLink } from "~/components/BackLink";
 import { ConfirmDialog } from "~/components/ConfirmDialog";
 import { CopyButton } from "~/components/CopyButton";
+import { isApiError } from "~/api/errors";
 import { ErrorAlert } from "~/components/ErrorAlert";
 import { StatusBadge } from "~/components/StatusBadge";
 import { Alert, AlertDescription, AlertTitle } from "~/components/ui/alert";
@@ -45,6 +46,7 @@ import {
   isHibernateColdStart,
   type InstanceAction,
 } from "~/features/instances/actions";
+import { PolicyApplication } from "~/features/agents/components/PolicyApplication";
 import { instanceKeys, instanceQuery, instanceRuntimesQuery } from "~/features/instances/api";
 import { InstanceActivityCard } from "~/features/instances/components/InstanceActivityCard";
 import { InstanceAgentVersionsCard } from "~/features/instances/components/InstanceAgentVersionsCard";
@@ -204,6 +206,9 @@ export function InstanceDetailPage({ tenant, instanceId }: InstanceDetailPagePro
   const targetCapabilities = target?.sandbox?.capabilities;
   const coldStartHibernate = isHibernateColdStart(targetCapabilities, inst.sandbox);
   const project = projects.data?.find((p) => p.id === inst.project_id);
+  const runningId =
+    inst.sandbox?.upgrade_pending?.sandbox_runtime_version_id ?? inst.runtime_version_id;
+  const actualVersion = runtimes.data?.items.find((version) => version.id === runningId);
   const publishedRuntimes = runtimes.data?.items.filter((rt) => rt.status === "published") ?? [];
   const hasOtherRuntime = publishedRuntimes.some(
     (rt) => rt.id !== inst.runtime_version_id && rt.id !== inst.pending_runtime_version_id,
@@ -432,12 +437,14 @@ export function InstanceDetailPage({ tenant, instanceId }: InstanceDetailPagePro
         </Alert>
       ) : null}
       {runtimes.isError ? (
-        <div className="flex flex-col gap-2">
-          <ErrorAlert error={runtimes.error} />
-          <Button className="w-fit" variant="outline" onClick={() => void runtimes.refetch()}>
-            {t("common:actions.retry")}
-          </Button>
-        </div>
+        <ErrorAlert
+          error={runtimes.error}
+          onRetry={
+            isApiError(runtimes.error, "PERMISSION_DENIED")
+              ? undefined
+              : () => void runtimes.refetch()
+          }
+        />
       ) : null}
       {inst.status_reason || inst.status_message ? (
         <Alert variant={s === "failed" || s === "unavailable" ? "destructive" : "default"}>
@@ -574,21 +581,29 @@ export function InstanceDetailPage({ tenant, instanceId }: InstanceDetailPagePro
               </Row>
               <Row label={t("instances:fields.runtime")}>
                 <span className="flex flex-wrap items-center gap-2">
-                  <span className="font-mono">
-                    {runtimes.data?.items.find((rt) => rt.id === inst.runtime_version_id)
-                      ?.version ?? inst.runtime_version_id}
-                  </span>
-                  {inst.pending_runtime_version_id ? (
+                  <span className="font-mono">{actualVersion?.version ?? runningId}</span>
+                  {inst.pending_runtime_version_id || inst.sandbox?.upgrade_pending ? (
                     <Badge variant="secondary">
                       {t("instances:upgrade.pending", {
                         version:
                           runtimes.data?.items.find(
-                            (rt) => rt.id === inst.pending_runtime_version_id,
-                          )?.version ?? inst.pending_runtime_version_id,
+                            (rt) =>
+                              rt.id ===
+                              (inst.pending_runtime_version_id ?? inst.runtime_version_id),
+                          )?.version ??
+                          inst.pending_runtime_version_id ??
+                          inst.runtime_version_id,
                       })}
                     </Badge>
                   ) : null}
                 </span>
+              </Row>
+              <Row label={t("instances:t3.minimum")}>
+                {actualVersion?.min_client_version || t("instances:t3.unknown")}
+              </Row>
+              <Row label={t("instances:t3.connection")}>{t("instances:t3.connectionUnknown")}</Row>
+              <Row label={t("instances:t3.application")}>
+                <PolicyApplication receipt={inst.policy_application} />
               </Row>
               <Row label={t("instances:fields.image")}>
                 <InstanceImage
@@ -639,6 +654,7 @@ export function InstanceDetailPage({ tenant, instanceId }: InstanceDetailPagePro
         key={`agent-versions:${inst.id}`}
         tenant={tenant}
         instance={inst}
+        isOwner={me.user.id === inst.owner_id}
         canManage={admin || me.user.id === inst.owner_id}
       />
       <InstanceCapabilitiesCard
@@ -695,10 +711,15 @@ export function InstanceDetailPage({ tenant, instanceId }: InstanceDetailPagePro
 type RowProps = { label: string; children: ReactNode };
 
 function Row({ label, children }: RowProps) {
+  const labelId = useId();
   return (
     <>
-      <dt className="text-muted-foreground">{label}</dt>
-      <dd className="min-w-0 truncate">{children}</dd>
+      <dt id={labelId} className="text-muted-foreground">
+        {label}
+      </dt>
+      <dd aria-labelledby={labelId} className="min-w-0 break-words">
+        {children}
+      </dd>
     </>
   );
 }

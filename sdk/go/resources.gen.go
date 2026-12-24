@@ -809,9 +809,19 @@ func (r *InstancesResource) CreateGatewayTicket(ctx context.Context, instance ge
 	return doJSON[gen.GatewayTicket](r.c.raw.CreateGatewayTicket(ctx, instance, nil, reqEditors...))
 }
 
+// CreateGatewayTicketWithOptions 调用 createGatewayTicket（POST /instances/{instance}/gateway-tickets）。
+func (r *InstancesResource) CreateGatewayTicketWithOptions(ctx context.Context, instance gen.InstancePath, params *gen.CreateGatewayTicketParams, reqEditors ...gen.RequestEditorFn) (*gen.GatewayTicket, error) {
+	return doJSON[gen.GatewayTicket](r.c.raw.CreateGatewayTicket(ctx, instance, params, reqEditors...))
+}
+
 // CreateMcpConnection 调用 createMcpConnection（POST /instances/{instance}:mcp-connection）。
 func (r *InstancesResource) CreateMcpConnection(ctx context.Context, instance gen.InstancePath, body gen.CreateMcpConnectionJSONRequestBody, reqEditors ...gen.RequestEditorFn) (*gen.McpConnection, error) {
 	return doJSON[gen.McpConnection](r.c.raw.CreateMcpConnection(ctx, instance, nil, body, reqEditors...))
+}
+
+// CreateMcpConnectionWithOptions 调用 createMcpConnection（POST /instances/{instance}:mcp-connection）。
+func (r *InstancesResource) CreateMcpConnectionWithOptions(ctx context.Context, instance gen.InstancePath, params *gen.CreateMcpConnectionParams, body gen.CreateMcpConnectionJSONRequestBody, reqEditors ...gen.RequestEditorFn) (*gen.McpConnection, error) {
+	return doJSON[gen.McpConnection](r.c.raw.CreateMcpConnection(ctx, instance, params, body, reqEditors...))
 }
 
 // Delete 调用 deleteInstance（DELETE /instances/{instance}）。
@@ -832,6 +842,11 @@ func (r *InstancesResource) GetAgentVersions(ctx context.Context, instance gen.I
 // GetContentAccess 调用 getInstanceContentAccess（GET /instances/{instance}/content-access）。
 func (r *InstancesResource) GetContentAccess(ctx context.Context, instance gen.InstancePath, reqEditors ...gen.RequestEditorFn) (*gen.InstanceContentAccess, error) {
 	return doJSON[gen.InstanceContentAccess](r.c.raw.GetInstanceContentAccess(ctx, instance, nil, reqEditors...))
+}
+
+// GetContentAccessWithOptions 调用 getInstanceContentAccess（GET /instances/{instance}/content-access）。
+func (r *InstancesResource) GetContentAccessWithOptions(ctx context.Context, instance gen.InstancePath, params *gen.GetInstanceContentAccessParams, reqEditors ...gen.RequestEditorFn) (*gen.InstanceContentAccess, error) {
+	return doJSON[gen.InstanceContentAccess](r.c.raw.GetInstanceContentAccess(ctx, instance, params, reqEditors...))
 }
 
 // GetLogs 调用 getInstanceLogs（GET /instances/{instance}/logs）。
@@ -879,12 +894,26 @@ func (r *InstancesResource) OpenIde(ctx context.Context, instance gen.InstancePa
 	return doJSON[gen.InstanceIde](r.c.raw.OpenInstanceIde(ctx, instance, nil, reqEditors...))
 }
 
+// OpenIdeWithOptions 调用 openInstanceIde（POST /instances/{instance}:open-ide）。
+func (r *InstancesResource) OpenIdeWithOptions(ctx context.Context, instance gen.InstancePath, params *gen.OpenInstanceIdeParams, reqEditors ...gen.RequestEditorFn) (*gen.InstanceIde, error) {
+	return doJSON[gen.InstanceIde](r.c.raw.OpenInstanceIde(ctx, instance, params, reqEditors...))
+}
+
 // OpenPreview 调用 openInstancePreview（POST /instances/{instance}/previews）。
 func (r *InstancesResource) OpenPreview(ctx context.Context, instance gen.InstancePath, body gen.OpenInstancePreviewJSONRequestBody, reqEditors ...gen.RequestEditorFn) (out *struct {
 	ExpiresAt time.Time `json:"expires_at"`
 	Url       string    `json:"url"`
 }, err error) {
 	resp, err := r.c.raw.OpenInstancePreview(ctx, instance, nil, body, reqEditors...)
+	return doJSONFor(out, resp, err)
+}
+
+// OpenPreviewWithOptions 调用 openInstancePreview（POST /instances/{instance}/previews）。
+func (r *InstancesResource) OpenPreviewWithOptions(ctx context.Context, instance gen.InstancePath, params *gen.OpenInstancePreviewParams, body gen.OpenInstancePreviewJSONRequestBody, reqEditors ...gen.RequestEditorFn) (out *struct {
+	ExpiresAt time.Time `json:"expires_at"`
+	Url       string    `json:"url"`
+}, err error) {
+	resp, err := r.c.raw.OpenInstancePreview(ctx, instance, params, body, reqEditors...)
 	return doJSONFor(out, resp, err)
 }
 

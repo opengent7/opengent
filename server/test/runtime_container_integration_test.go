@@ -50,6 +50,7 @@ RUN addgroup -g 10001 agent && adduser -D -u 10001 -G agent -h /home/agent agent
  && addgroup -g 10002 og-runtime && adduser -D -H -u 10002 -G og-runtime -h /nonexistent og-runtime \
  && chmod 0700 /home/agent && mkdir -p /workspace && chown agent:agent /workspace
 COPY og-init runtime-agent /opt/opengent/runtime/
+RUN ln -sf og-init /opt/opengent/runtime/og-identity
 COPY t3 /usr/local/bin/t3
 COPY og-egress-probe /usr/local/bin/og-egress-probe
 ENTRYPOINT ["/opt/opengent/runtime/og-init"]
@@ -271,10 +272,11 @@ func TestRuntimeProcessesInHardenedContainer(t *testing.T) {
 	var pairing map[string]any
 	_ = json.NewDecoder(resp.Body).Decode(&pairing)
 	_ = resp.Body.Close()
-	if pairing["credential"] != "fake-pairing-credential" || len(pairing["scopes"].([]any)) != 12 {
-		t.Fatalf("pairing: %v", pairing)
+	scopes, _ := pairing["scopes"].([]any)
+	if resp.StatusCode != http.StatusOK || pairing["credential"] != "fake-pairing-credential" || len(scopes) != 12 {
+		t.Fatalf("pairing status=%d scopes=%d", resp.StatusCode, len(scopes))
 	}
-	if got := dockerExec(t, "agent", name, "cat", "/home/agent/.t3/pairing.log"); !strings.Contains(got, "uid=10001 scopes=12") {
+	if got := dockerExec(t, "agent", name, "cat", "/home/agent/.t3/pairing.log"); !strings.Contains(got, "uid=10001 scopes=12 loopback=true") {
 		t.Fatalf("pairing must be issued by t3 running as agent with 12 scopes: %q", got)
 	}
 	if got := dockerExec(t, "agent", name, "t3", "probe-init"); !strings.Contains(got, "forbidden") || strings.Contains(got, "credential") {
@@ -287,7 +289,7 @@ func TestRuntimeProcessesInHardenedContainer(t *testing.T) {
 	var revoked map[string]int
 	_ = json.NewDecoder(resp.Body).Decode(&revoked)
 	_ = resp.Body.Close()
-	if revoked["revoked"] != 2 {
+	if resp.StatusCode != http.StatusOK || revoked["revoked"] != 2 {
 		t.Fatalf("revoke: %v", revoked)
 	}
 

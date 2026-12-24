@@ -108,11 +108,11 @@ func (s *RuntimeVerificationService) SetRuntimePublishedHook(fn func(ctx context
 	s.onRuntimePublished = fn
 }
 
-func (s *RuntimeVerificationService) StartIfConfigured(ctx context.Context, runtimeID, actorID string, system bool) (string, error) {
+func (s *RuntimeVerificationService) StartIfConfigured(ctx context.Context, runtimeID string, revision int64, actorID string, system bool) (string, error) {
 	var createdID string
 	err := s.store.WithScopeTx(ctx, store.Scope{Platform: true}, func(q *sqlc.Queries, tx pgx.Tx) error {
-		rv, err := q.GetRuntimeVersion(ctx, runtimeID)
-		if errors.Is(err, pgx.ErrNoRows) || (err == nil && rv.Status == domain.RuntimeBlocked) {
+		rv, err := q.LockRuntimeVersionByID(ctx, runtimeID)
+		if errors.Is(err, pgx.ErrNoRows) || (err == nil && (rv.Status == domain.RuntimeBlocked || rv.MetadataRevision != revision)) {
 			return nil
 		}
 		if err != nil {
@@ -141,6 +141,7 @@ func (s *RuntimeVerificationService) StartIfConfigured(ctx context.Context, runt
 		}
 		out, err := q.WithTx(nested).CreateRuntimeVerification(ctx, sqlc.CreateRuntimeVerificationParams{
 			ID: ids.New(ids.RuntimeVerification), RuntimeVersionID: rv.ID, TenantID: cfg.TenantID, Report: report, CreatedBy: actorID,
+			MetadataRevision: rv.MetadataRevision,
 		})
 		if err != nil {
 			if rbErr := nested.Rollback(ctx); rbErr != nil {
@@ -194,7 +195,10 @@ func (s *RuntimeVerificationService) Create(ctx context.Context, ref string) (Ru
 		if err != nil {
 			return err
 		}
-		out, err = q.CreateRuntimeVerification(ctx, sqlc.CreateRuntimeVerificationParams{ID: ids.New(ids.RuntimeVerification), RuntimeVersionID: rv.ID, TenantID: cfg.TenantID, Report: report, CreatedBy: userID})
+		out, err = q.CreateRuntimeVerification(ctx, sqlc.CreateRuntimeVerificationParams{
+			ID: ids.New(ids.RuntimeVerification), RuntimeVersionID: rv.ID, TenantID: cfg.TenantID, Report: report, CreatedBy: userID,
+			MetadataRevision: rv.MetadataRevision,
+		})
 		if err != nil {
 			return conflictOr(err, "runtime verification is already in progress")
 		}
@@ -454,8 +458,8 @@ func (s *RuntimeVerificationService) advance(ctx context.Context, id string, now
 				} else {
 					cov.SelfCheck = domain.GateCoveragePassed
 					if s.gateB != nil && !v.CustomImageBuildID.Valid {
-						rv, rerr := q.GetRuntimeVersion(ctx, v.RuntimeVersionID)
-						if rerr != nil {
+						rv, rerr := q.GetRuntimeVersionByID(ctx, v.RuntimeVersionID)
+						if rerr != nil || rv.Status == domain.RuntimeBlocked || rv.MetadataRevision != v.MetadataRevision {
 							cov.GateB = domain.GateCoverageBlocked
 						} else {
 							ev, gstatus, _ := s.gateB.RunGateB(ctx, v, rv, inst)
@@ -509,7 +513,37 @@ func verificationPassed(checks []runtimeagent.Check) bool {
 	return true
 }
 
+func verificationRuntimeFailure(ctx context.Context, q *sqlc.Queries, v sqlc.RuntimeVerification) (string, error) {
+	rv, err := q.LockVerificationRuntime(ctx, v.RuntimeVersionID)
+	if err != nil {
+		return "", err
+	}
+	if rv.Status == domain.RuntimeBlocked {
+		return "verification runtime version is blocked", nil
+	}
+	if rv.MetadataRevision != v.MetadataRevision {
+		return "runtime metadata changed during verification", nil
+	}
+	return "", nil
+}
+
 func (s *RuntimeVerificationService) finish(ctx context.Context, q *sqlc.Queries, v sqlc.RuntimeVerification, report RuntimeVerificationReport, now time.Time, failure string) (*sqlc.RuntimeVersion, error) {
+	if v.CustomImageBuildID.Valid {
+		var err error
+		failure, err = finishImageVerification(ctx, q, s.audit, v, failure)
+		if err != nil {
+			return nil, err
+		}
+	} else if failure == "" {
+		if _, err := q.LockPlatformDefaultRuntimeRevision(ctx); err != nil {
+			return nil, err
+		}
+		var err error
+		failure, err = verificationRuntimeFailure(ctx, q, v)
+		if err != nil {
+			return nil, err
+		}
+	}
 	status := "passed"
 	if failure != "" {
 		status = "failed"
@@ -527,9 +561,6 @@ func (s *RuntimeVerificationService) finish(ctx context.Context, q *sqlc.Queries
 		return nil, err
 	}
 	if v.CustomImageBuildID.Valid {
-		if err := finishImageVerification(ctx, q, s.audit, v, failure); err != nil {
-			return nil, err
-		}
 		return nil, s.audit.Record(ctx, q, audit.Entry{
 			TenantID: v.TenantID, ActorType: audit.ActorSystem, ActorID: imageVerificationActor, Action: "imageVerificationFinished",
 			ResourceType: "custom_image_build", ResourceID: v.CustomImageBuildID.String,
@@ -561,21 +592,21 @@ func (s *RuntimeVerificationService) maybeAutoPromoteRuntime(ctx context.Context
 	if ok, _ := domain.EvaluateRuntimePromotionGates(report.Coverage, "passed", regSettings.EffectivePromotionRequires()); !ok {
 		return nil, nil
 	}
-	rv, err := q.GetRuntimeVersion(ctx, v.RuntimeVersionID)
+	if _, _, perr := lockAndCheckRuntimePromotion(ctx, q, promotionOpAutoPromote, "", v.RuntimeVersionID, nil); perr != nil {
+		if errs.From(perr).Code == errs.CodeConflict {
+			return nil, nil
+		}
+		return nil, perr
+	}
+	rv, err := q.LockRuntimeVersionByID(ctx, v.RuntimeVersionID)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return nil, nil
 	}
 	if err != nil {
 		return nil, err
 	}
-	if rv.Status != domain.RuntimeTesting {
+	if rv.ID != v.RuntimeVersionID || rv.MetadataRevision != v.MetadataRevision || rv.Status != domain.RuntimeTesting {
 		return nil, nil
-	}
-	if _, _, perr := lockAndCheckRuntimePromotion(ctx, q, promotionOpAutoPromote, "", rv.ID, nil); perr != nil {
-		if errs.From(perr).Code == errs.CodeConflict {
-			return nil, nil
-		}
-		return nil, perr
 	}
 	var prevDefaultID string
 	if curDef, err := q.GetDefaultRuntimeVersion(ctx); err == nil {

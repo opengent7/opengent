@@ -15,6 +15,7 @@ import (
 	"github.com/opengent7/opengent/server/internal/audit"
 	"github.com/opengent7/opengent/server/internal/authz"
 	"github.com/opengent7/opengent/server/internal/domain"
+	"github.com/opengent7/opengent/server/internal/lifecycle"
 	"github.com/opengent7/opengent/server/internal/pkg/errs"
 	"github.com/opengent7/opengent/server/internal/pkg/ids"
 	"github.com/opengent7/opengent/server/internal/store/sqlc"
@@ -82,10 +83,7 @@ func newImageAccess(ctx context.Context, q *sqlc.Queries, tenantID string, p aut
 }
 
 func availableTo(img sqlc.CustomImage, projectID string) bool {
-	if img.ProjectID.Valid {
-		return img.ProjectID.String == projectID
-	}
-	return len(img.AllowedProjectIds) == 0 || slices.Contains(img.AllowedProjectIds, projectID)
+	return lifecycle.ImageAvailableTo(img, projectID)
 }
 
 func (a imageAccess) adminOf(img sqlc.CustomImage) bool {

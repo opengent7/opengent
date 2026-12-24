@@ -12,6 +12,7 @@ import (
 	"time"
 
 	"github.com/opengent7/opengent/server/internal/pkg/errs"
+	"github.com/opengent7/opengent/server/internal/pkg/ids"
 )
 
 type reauthOnlyAuthorizer struct {
@@ -63,24 +64,34 @@ func TestWebSocketRevalidationHasNoInitialAccessSideEffects(t *testing.T) {
 	}
 }
 
-func TestRuntimeSessionRevocationOnlyForAuthorizationLoss(t *testing.T) {
-	for _, tt := range []struct {
-		code errs.Code
-		want bool
-	}{
-		{errs.CodeUnauthenticated, true},
-		{errs.CodePermissionDenied, true},
-		{errs.CodeNotFound, true},
-		{errs.CodeAccountDisabled, true},
-		{errs.CodePasswordChangeRequired, true},
-		{errs.CodeTenantSuspended, true},
-		{errs.CodeInternal, false},
-		{errs.CodeUnavailable, false},
-		{errs.CodeInstanceStopped, false},
+type deniedStream struct {
+	*routeReturningAuthorizer
+	code errs.Code
+}
+
+func (d deniedStream) ReauthorizeSession(context.Context, string, string, string) (Route, error) {
+	return Route{}, errs.New(d.code, "denied")
+}
+
+func TestStreamFailureOnlyCancelsCurrentRequest(t *testing.T) {
+	for _, code := range []errs.Code{
+		errs.CodeUnauthenticated, errs.CodePermissionDenied, errs.CodeNotFound, errs.CodeAccountDisabled,
+		errs.CodePasswordChangeRequired, errs.CodeTenantSuspended, errs.CodeInternal, errs.CodeUnavailable, errs.CodeInstanceStopped, errs.CodeClientUpgradeRequired,
 	} {
-		if got := revokesRuntimeSessions(tt.code); got != tt.want {
-			t.Errorf("code %s: got %v, want %v", tt.code, got, tt.want)
+		p := instanceProxy{o: InstanceOptions{WebSocketReauthorizeInterval: time.Millisecond, Authorizer: deniedStream{&routeReturningAuthorizer{}, code}}}
+		root, stop := context.WithCancel(context.Background())
+		ctx, cancel := context.WithCancel(root)
+		go p.monitorWebSocket(ctx, cancel, Route{InstanceID: "ins_1"})
+		select {
+		case <-ctx.Done():
+			if root.Err() != nil {
+				t.Fatal("other sessions canceled")
+			}
+		case <-time.After(time.Second):
+			t.Fatalf("did not terminate for %s", code)
 		}
+		cancel()
+		stop()
 	}
 }
 
@@ -156,12 +167,12 @@ func TestInstanceProxyModifyResponseSanitizesRuntimeHeaders(t *testing.T) {
 func TestCookieOnlyAllowsReadsOnly(t *testing.T) {
 	now := time.Unix(1_800_000_000, 0)
 	key := DeriveCookieKey([]byte("seed-0123456789abcdef0123456789ab"))
-	authorizer := &reauthOnlyAuthorizer{}
+	authorizer := &routeReturningAuthorizer{route: testBoundRoute("ins_a", "usr_a", "ses_a", "")}
 	p := &instanceProxy{
 		o:       InstanceOptions{Authorizer: authorizer, CookieKey: key, PublicScheme: "https", Now: func() time.Time { return now }},
 		cookies: cookieCodec{key: key},
 	}
-	session := p.cookies.encode(sessionClaims{InstanceID: "ins_a", UserID: "usr_a", SessionID: "ses_a", Expires: now.Add(SessionTTL).Unix()})
+	session := testCookie(t, p.cookies, authorizer.route, 0, now)
 	for _, tt := range []struct {
 		name    string
 		method  string
@@ -179,7 +190,7 @@ func TestCookieOnlyAllowsReadsOnly(t *testing.T) {
 			for k, v := range tt.headers {
 				r.Header.Set(k, v)
 			}
-			_, err := p.authorize(httptest.NewRecorder(), r, "ins_a", Credentials{Session: session})
+			_, err := p.authorize(httptest.NewRecorder(), r, authorizer.route.InstanceID, Credentials{Session: session})
 			var got errs.Code
 			if err != nil {
 				got = errs.From(err).Code
@@ -330,20 +341,15 @@ func TestCookieGrantIDBindingRejectsMismatch(t *testing.T) {
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
-			authz := &routeReturningAuthorizer{route: Route{
-				InstanceID: "ins_a", UserID: "usr_a", SessionID: "ses_a",
-				Grant: tc.routeGrantID != "", GrantID: tc.routeGrantID,
-			}}
+			authz := &routeReturningAuthorizer{route: testBoundRoute("ins_a", "usr_a", "ses_a", tc.routeGrantID)}
 			p := &instanceProxy{
 				o:       InstanceOptions{Authorizer: authz, CookieKey: key, PublicScheme: "https", Now: func() time.Time { return now }},
 				cookies: cookieCodec{key: key},
 			}
-			tok := p.cookies.encode(sessionClaims{
-				InstanceID: "ins_a", UserID: "usr_a", SessionID: "ses_a",
-				GrantID: tc.cookieGrant, Expires: now.Add(SessionTTL).Unix(),
-			})
+			bound := testBoundRoute(authz.route.InstanceID, authz.route.UserID, authz.route.SessionID, tc.cookieGrant)
+			tok := testCookie(t, p.cookies, bound, 0, now)
 			req := httptest.NewRequest(http.MethodGet, "https://ins_a.env.example/api/state", nil)
-			_, err := p.authorize(httptest.NewRecorder(), req, "ins_a", Credentials{Session: tok})
+			_, err := p.authorize(httptest.NewRecorder(), req, authz.route.InstanceID, Credentials{Session: tok})
 			if tc.wantErr {
 				if err == nil || errs.From(err).Code != errs.CodeUnauthenticated {
 					t.Fatalf("err = %v, want CodeUnauthenticated", err)
@@ -358,18 +364,21 @@ func TestCookieGrantIDBindingRejectsMismatch(t *testing.T) {
 }
 
 func TestMonitorWebSocketCancelsOnGrantOrScopeChange(t *testing.T) {
-	initial := Route{
-		InstanceID: "ins_1", UserID: "usr_1", SessionID: "ses_1",
-		Grant: true, GrantID: "bkg_1", SessionLabel: "opengent-share-bkg_1",
-		AllowedScopes: []string{"env:read", "threads:read"},
-	}
+	initial := testBoundRoute("ins_1", "usr_1", "ses_1", "bkg_1")
+	initial.SessionLabel = "opengent-share-" + initial.GrantID
+	changedID := initial
+	changedID.GrantID = validCookieTestID(ids.BreakGlassGrant, "bkg_2")
+	changedFlag := initial
+	changedFlag.Grant = false
+	changedScopes := initial
+	changedScopes.AllowedScopes = []string{"orchestration:read", "filesystem:read"}
 	cases := []struct {
 		name string
 		next Route
 	}{
-		{name: "grant_flag_flipped", next: Route{InstanceID: "ins_1", UserID: "usr_1", SessionID: "ses_1"}},
-		{name: "grant_id_changed", next: Route{InstanceID: "ins_1", UserID: "usr_1", SessionID: "ses_1", Grant: true, GrantID: "bkg_2", AllowedScopes: []string{"env:read", "threads:read"}}},
-		{name: "scopes_changed", next: Route{InstanceID: "ins_1", UserID: "usr_1", SessionID: "ses_1", Grant: true, GrantID: "bkg_1", AllowedScopes: []string{"env:read"}}},
+		{name: "grant_flag_flipped", next: changedFlag},
+		{name: "grant_id_changed", next: changedID},
+		{name: "scopes_changed", next: changedScopes},
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
@@ -387,5 +396,16 @@ func TestMonitorWebSocketCancelsOnGrantOrScopeChange(t *testing.T) {
 				t.Fatal("websocket context was not canceled after grant/scope change")
 			}
 		})
+	}
+}
+
+func TestGatewayRecheckRequiresVerifiedGrantLabel(t *testing.T) {
+	r := testBoundRoute("ins_1", "usr_1", "ses_1", "bkg_1")
+	for _, label := range []string{"", "owner", "opengent-break-glass-" + r.GrantID, "opengent-share-" + r.GrantID} {
+		r.SessionLabel = label
+		err := recheckRoute(t.Context(), &routeReturningAuthorizer{route: r}, nil, r)
+		if (err == nil) != (label == "opengent-share-"+r.GrantID) {
+			t.Errorf("share route with label %q: %v", label, err)
+		}
 	}
 }

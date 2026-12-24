@@ -23,6 +23,7 @@ import { toast } from "~/components/ui/toast";
 import { ToggleGroup, ToggleGroupItem } from "~/components/ui/toggle-group";
 import { capKeys } from "~/features/capabilities/api";
 import { AgentPicker, type AgentKind } from "~/features/capabilities/components/AgentPicker";
+import { McpNameWarning } from "~/features/capabilities/components/McpNameWarning";
 import type { ValueRef } from "~/features/capabilities/components/ValueRows";
 import { CAPABILITY_NAME_RE, valueRowsValid } from "~/features/capabilities/limits";
 import { type ParsedMcpServer, recordToValueRefs } from "~/features/capabilities/mcpPaste";
@@ -387,16 +388,19 @@ export function McpPasteManyDialog({
                       </p>
                     ) : null}
                     {!p.blockReason && !isCreated ? (
-                      <Input
-                        aria-label={t("capabilities:fields.name")}
-                        className="mt-1 h-7 max-w-64 font-mono text-xs"
-                        aria-invalid={nameInvalid}
-                        value={targetName}
-                        disabled={importMut.isPending}
-                        onChange={(e) =>
-                          setNames((prev) => ({ ...prev, [p.index]: e.target.value }))
-                        }
-                      />
+                      <>
+                        <Input
+                          aria-label={t("capabilities:fields.name")}
+                          className="mt-1 h-7 max-w-64 font-mono text-xs"
+                          aria-invalid={nameInvalid}
+                          value={targetName}
+                          disabled={importMut.isPending}
+                          onChange={(e) =>
+                            setNames((prev) => ({ ...prev, [p.index]: e.target.value }))
+                          }
+                        />
+                        <McpNameWarning name={targetName} />
+                      </>
                     ) : null}
                   </div>
                 </div>

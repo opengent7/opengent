@@ -351,6 +351,7 @@ var TunnelService_ServiceDesc = grpc.ServiceDesc{
 const (
 	NodeControlService_SendControl_FullMethodName   = "/tunnel.v1.NodeControlService/SendControl"
 	NodeControlService_SendControlV2_FullMethodName = "/tunnel.v1.NodeControlService/SendControlV2"
+	NodeControlService_SendControlV3_FullMethodName = "/tunnel.v1.NodeControlService/SendControlV3"
 	NodeControlService_Dial_FullMethodName          = "/tunnel.v1.NodeControlService/Dial"
 )
 
@@ -366,6 +367,8 @@ type NodeControlServiceClient interface {
 	// SendControlV2 与 SendControl 相同，但要求 Gateway 严格校验版本化前置条件（如 StopInstance.require_durable_stop_ack）；
 	// 未实现该 RPC 的旧版 Gateway 返回 Unimplemented，防止控制面经旧 Gateway 向降级旧节点投递受保护自动重启 Stop（D-126）。
 	SendControlV2(ctx context.Context, in *SendControlRequest, opts ...grpc.CallOption) (*SendControlResponse, error)
+	// Require end-to-end data protection support, including the selected node session.
+	SendControlV3(ctx context.Context, in *SendControlRequest, opts ...grpc.CallOption) (*SendControlResponse, error)
 	// Dial 打开一条到实例端口的数据流。首帧（客户端发送）只带 DialTarget；服务端回一个只带 stream_id 的帧
 	// 表示已连通，或带 error 的帧表示失败；之后双方收发数据帧，语义同 OpenData。
 	Dial(ctx context.Context, opts ...grpc.CallOption) (grpc.BidiStreamingClient[DialFrame, DataFrame], error)
@@ -399,6 +402,16 @@ func (c *nodeControlServiceClient) SendControlV2(ctx context.Context, in *SendCo
 	return out, nil
 }
 
+func (c *nodeControlServiceClient) SendControlV3(ctx context.Context, in *SendControlRequest, opts ...grpc.CallOption) (*SendControlResponse, error) {
+	cOpts := append([]grpc.CallOption{grpc.StaticMethod()}, opts...)
+	out := new(SendControlResponse)
+	err := c.cc.Invoke(ctx, NodeControlService_SendControlV3_FullMethodName, in, out, cOpts...)
+	if err != nil {
+		return nil, err
+	}
+	return out, nil
+}
+
 func (c *nodeControlServiceClient) Dial(ctx context.Context, opts ...grpc.CallOption) (grpc.BidiStreamingClient[DialFrame, DataFrame], error) {
 	cOpts := append([]grpc.CallOption{grpc.StaticMethod()}, opts...)
 	stream, err := c.cc.NewStream(ctx, &NodeControlService_ServiceDesc.Streams[0], NodeControlService_Dial_FullMethodName, cOpts...)
@@ -424,6 +437,8 @@ type NodeControlServiceServer interface {
 	// SendControlV2 与 SendControl 相同，但要求 Gateway 严格校验版本化前置条件（如 StopInstance.require_durable_stop_ack）；
 	// 未实现该 RPC 的旧版 Gateway 返回 Unimplemented，防止控制面经旧 Gateway 向降级旧节点投递受保护自动重启 Stop（D-126）。
 	SendControlV2(context.Context, *SendControlRequest) (*SendControlResponse, error)
+	// Require end-to-end data protection support, including the selected node session.
+	SendControlV3(context.Context, *SendControlRequest) (*SendControlResponse, error)
 	// Dial 打开一条到实例端口的数据流。首帧（客户端发送）只带 DialTarget；服务端回一个只带 stream_id 的帧
 	// 表示已连通，或带 error 的帧表示失败；之后双方收发数据帧，语义同 OpenData。
 	Dial(grpc.BidiStreamingServer[DialFrame, DataFrame]) error
@@ -442,6 +457,9 @@ func (UnimplementedNodeControlServiceServer) SendControl(context.Context, *SendC
 }
 func (UnimplementedNodeControlServiceServer) SendControlV2(context.Context, *SendControlRequest) (*SendControlResponse, error) {
 	return nil, status.Error(codes.Unimplemented, "method SendControlV2 not implemented")
+}
+func (UnimplementedNodeControlServiceServer) SendControlV3(context.Context, *SendControlRequest) (*SendControlResponse, error) {
+	return nil, status.Error(codes.Unimplemented, "method SendControlV3 not implemented")
 }
 func (UnimplementedNodeControlServiceServer) Dial(grpc.BidiStreamingServer[DialFrame, DataFrame]) error {
 	return status.Error(codes.Unimplemented, "method Dial not implemented")
@@ -503,6 +521,24 @@ func _NodeControlService_SendControlV2_Handler(srv interface{}, ctx context.Cont
 	return interceptor(ctx, in, info, handler)
 }
 
+func _NodeControlService_SendControlV3_Handler(srv interface{}, ctx context.Context, dec func(interface{}) error, interceptor grpc.UnaryServerInterceptor) (interface{}, error) {
+	in := new(SendControlRequest)
+	if err := dec(in); err != nil {
+		return nil, err
+	}
+	if interceptor == nil {
+		return srv.(NodeControlServiceServer).SendControlV3(ctx, in)
+	}
+	info := &grpc.UnaryServerInfo{
+		Server:     srv,
+		FullMethod: NodeControlService_SendControlV3_FullMethodName,
+	}
+	handler := func(ctx context.Context, req interface{}) (interface{}, error) {
+		return srv.(NodeControlServiceServer).SendControlV3(ctx, req.(*SendControlRequest))
+	}
+	return interceptor(ctx, in, info, handler)
+}
+
 func _NodeControlService_Dial_Handler(srv interface{}, stream grpc.ServerStream) error {
 	return srv.(NodeControlServiceServer).Dial(&grpc.GenericServerStream[DialFrame, DataFrame]{ServerStream: stream})
 }
@@ -524,6 +560,10 @@ var NodeControlService_ServiceDesc = grpc.ServiceDesc{
 		{
 			MethodName: "SendControlV2",
 			Handler:    _NodeControlService_SendControlV2_Handler,
+		},
+		{
+			MethodName: "SendControlV3",
+			Handler:    _NodeControlService_SendControlV3_Handler,
 		},
 	},
 	Streams: []grpc.StreamDesc{

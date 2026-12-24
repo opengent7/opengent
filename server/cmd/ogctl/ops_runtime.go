@@ -95,14 +95,14 @@ func runPlatformRuntimeRegister(c *client, env config.OGCTLEntrypoint, cat *opsC
 		if len(raw) > maxManifestBytes {
 			return fmt.Errorf("--manifest-file %s exceeds %d bytes", path, maxManifestBytes)
 		}
-		m, err := domain.ParseRuntimeManifestJSON(raw)
+		m, err := domain.DecodeRuntimeManifestBase(raw)
 		if err != nil {
 			return fmt.Errorf("parse --manifest-file %s: %w", path, err)
 		}
+		var frags []domain.RuntimeCLIFragment
 		if path != "-" {
 			fragDir := filepath.Join(filepath.Dir(path), "runtime.d", "cli")
 			if entries, rerr := os.ReadDir(fragDir); rerr == nil {
-				var frags []domain.RuntimeCLIFragment
 				for _, e := range entries {
 					if e.IsDir() || !strings.HasSuffix(e.Name(), ".json") {
 						continue
@@ -128,10 +128,13 @@ func runPlatformRuntimeRegister(c *client, env config.OGCTLEntrypoint, cat *opsC
 					}
 					frags = append(frags, frag)
 				}
-				if m, err = domain.MergeRuntimeCLIFragments(m, frags); err != nil {
-					return fmt.Errorf("merge cli fragments for %s: %w", path, err)
-				}
+			} else if !os.IsNotExist(rerr) {
+				return fmt.Errorf("read cli fragments for %s: %w", path, rerr)
 			}
+		}
+		m, err = domain.MergeRuntimeCLIFragments(m, frags)
+		if err != nil {
+			return fmt.Errorf("merge cli fragments for %s: %w", path, err)
 		}
 		payload["manifest"] = m
 	}

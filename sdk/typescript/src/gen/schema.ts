@@ -2290,8 +2290,8 @@ export interface paths {
     /**
      * 启用 / 停用 ACP Agent 或固定版本
      * @description 租户管理员（M6 A1）。ACP Agent 可以启用 / 停用并固定版本；内置 Agent 恒为启用，可以固定版本或选择通道（`channel`），只在
-     *     平台的 Agent CLI 来源为 `package` 时影响实例（需求文档 §9.5，docs/runtime/arch-platform.md）。固定的版本必须已发布（`published`）。
-     *     ACP Agent 已固定的版本被拉黑后对本租户强制失效（`effective_version` 为空），需要重新选择；内置 Agent 退回通道推荐版本。
+     *     生效的 Agent CLI 来源为 `managed` 或 `package` 时影响实例（需求文档 §9.5，docs/runtime/arch-platform.md）。固定的版本必须已发布（`published`）。
+     *     固定版本被拉黑或下线后，保留原固定记录并按策略重新选版。ACP Agent 优先选择符合约束的最新稳定版，无可用版本时 `effective_version` 为空。
      *     变更在实例下次启动时生效。错误码：`PERMISSION_DENIED`、`NOT_FOUND`（租户、Agent 或版本）、`INVALID_ARGUMENT`（启用 / 停用内置
      *     Agent、ACP Agent 选择通道、版本未发布）。
      */
@@ -2340,7 +2340,7 @@ export interface paths {
      * 租户的 Agent 制品策略
      * @deprecated
      * @description 租户管理员（需求文档 §9.5、§9.7，docs/runtime/arch-platform.md）。`cli_source`：`inherit`（默认）
-     *     跟随平台的 Agent CLI 来源，`image` / `package` 只在平台允许租户覆盖（`tenant_override_allowed`）时生效。
+     *     跟随平台的 Agent CLI 来源，`image` / `managed` / `package` 只在平台允许租户覆盖（`tenant_override_allowed`）时生效。
      *     `member_version_choice`：成员可以为自己的实例选择已发布的版本（`setInstanceAgentVersions`，默认关）。`compatible_fallback`：
      *     解析出的版本与实例的 Runtime 不兼容时，`enabled` 选用通道中满足约束的最新发布版本，`disabled` 使用镜像中的 CLI 并告警，
      *     `inherit`（默认）跟随平台。只读字段给出平台设置与实际生效的值。错误码：`PERMISSION_DENIED`、`NOT_FOUND`（租户）。
@@ -2661,8 +2661,9 @@ export interface paths {
      * 从镜像自描述元数据自动登记 Runtime 版本
      * @description 超级管理员（D-131）。根据固定 digest 的镜像引用读取 OCI Config Labels（`io.opengent.runtime.*`），
      *     或在离线场景下直接接受请求体中的 `manifest`（`/opt/opengent/runtime.json` 内容），幂等登记 Runtime 版本。
-     *     同一 `image` 已存在时直接返回既有记录（`created=false`，本次请求中的 `version`/`agent_constraints` 等覆盖项忽略）；新登记且已配置验证项目、且 `auto_verify` 生效时自动发起验证。
-     *     错误码：`PERMISSION_DENIED`、`INVALID_ARGUMENT`、`ADDRESS_NOT_ALLOWED`、`CONFLICT`（版本号已存在但镜像 digest 不同）、`UNAVAILABLE`（读取镜像仓库失败）。
+     *     同一 `image` 已存在时返回既有记录（`created=false`），仅在清单与已有证据一致时补齐缺失的元数据。保留已有版本号与 Agent 约束。同一镜像有多条记录时，须用 `version` 指定要补齐的已有版本。
+     *     新登记或补齐元数据后，若已配置验证项目且 `auto_verify` 生效，系统对当前修订发起验证。重复提交相同证据可安全重试。
+     *     错误码：`PERMISSION_DENIED`、`INVALID_ARGUMENT`、`ADDRESS_NOT_ALLOWED`、`CONFLICT`（镜像、版本别名或清单证据冲突）、`UNAVAILABLE`（读取镜像仓库失败）。
      */
     post: operations["registerRuntimeFromImage"];
     delete?: never;
@@ -4671,23 +4672,25 @@ export interface paths {
     /**
      * 实例可选的 Agent 版本
      * @deprecated
-     * @description 成员选择版本（需求文档 §9.5"成员选择"，待确认第 249、321 项）的界面数据：租户是否允许成员选择（`member_version_choice`），
-     *     选择对这个实例是否起作用（`applies`；Agent CLI 来源不是 `package`、Runtime 不支持制品或机器不是 Docker / SSH 时不起作用，
-     *     原因见 `not_applied_reason`），以及每个可以改用制品的内置 Agent（`claude-code`、`codex`）的当前选择、不选择时使用的版本
-     *     （租户的固定版本或通道）与可选版本：已发布（`published`）并与实例下次启动使用的 Runtime 版本（有待生效的 Runtime 版本时取它）
-     *     兼容的版本，按创建时间倒序，`ready` 表示已有就绪的制品。租户没有打开 `member_version_choice` 时 `agents` 为空。
+     * @description 返回租户的成员选择开关、实例的投递适用性和内置 Agent 的版本选择。关闭 `member_version_choice` 时 `agents` 为空。
+     *     `managed` 支持各类执行目标，包括 Kubernetes 和云沙箱，可选 Agent 取决于受管 CLI 规格和启用的驱动。
+     *     旧版 `package` 需要对象存储、支持 agent-packages 的 Runtime 及 Docker 或 SSH 目标。
+     *     `applies` 表示投递方式是否适用，具体限制见 `not_applied_reason`。
+     *     候选为已发布且满足平台、租户和下次启动所用 Runtime 约束的版本，按 SemVer 降序排列。
+     *     `ready` 表示当前有匹配的制品或安装来源。实际投递与安装结果以运行端回执为准。
      *     所有者、所在项目的项目管理员与租户管理员可以读取，其他人 `NOT_FOUND`。错误码：`NOT_FOUND`。
      */
     get: operations["getInstanceAgentVersions"];
     /**
      * 为实例选择 Agent 版本
      * @deprecated
-     * @description 成员为自己的实例选择内置 Agent（`claude-code`、`codex`）的已发布版本（需求文档 §9.5"成员选择"，待确认第 249 项）。整体替换：
-     *     省略的 Agent 与空字符串表示不选择（跟随租户的固定版本或通道）。要求租户的 Agent 制品策略打开 `member_version_choice`，否则
-     *     `PERMISSION_DENIED`（`details.reason=member_version_choice_disabled`）；设置为空映射总是允许（清除选择）。版本必须已发布
-     *     （`published`），否则 `INVALID_ARGUMENT`（`details.field=agent_versions`）。所有者、所在项目的项目管理员与租户管理员可以修改，
-     *     其他人 `NOT_FOUND`。只在实例使用制品时生效（Agent CLI 来源为 `package`、Docker 与 SSH 机器），在实例下次启动、唤醒或重启时
-     *     生效；选择的版本之后被拉黑时退回租户的固定版本或通道，租户关闭开关后选择被忽略（保留，不删除）。写审计。
+     * @description 整体替换实例的内置 Agent 版本选择。省略的 Agent 和空字符串表示跟随组织策略，空映射可清除全部选择。
+     *     非空选择要求租户启用 `member_version_choice`，否则返回 `PERMISSION_DENIED`。版本必须已发布且符合策略和 Runtime 约束。
+     *     所有者、所在项目的项目管理员与租户管理员可以修改，其他人收到 `NOT_FOUND`。写入操作记录审计。
+     *     `managed` 在各类执行目标上按受管 CLI 规格解析版本，旧版 `package` 在支持制品挂载的 Docker 和 SSH 目标上生效。
+     *     实例启动、唤醒或重启时根据组织策略及可用制品重新解析版本。租户关闭开关后保留已有选择并暂停应用。
+     *     新客户端可用 `expected_agent_versions` 提交上次读取的完整选择（包括已失效项，未选择时传空对象）。
+     *     若保存时原选择已变化则返回 409 `CONFLICT`，请重新读取后再编辑。省略该字段沿用直接替换行为。
      *     错误码：`INVALID_ARGUMENT`、`NOT_FOUND`、`PERMISSION_DENIED`、`INVALID_STATE`（删除中或已清除）。
      */
     put: operations["setInstanceAgentVersions"];
@@ -8839,7 +8842,7 @@ export interface paths {
     };
     /**
      * Runtime 自动登记设置
-     * @description 超级管理员（D-131）。控制新登记 Runtime 版本时的自动验证（`auto_verify_on_register`，默认 `true`）
+     * @description 超级管理员（D-131）。控制新登记 Runtime 版本和补齐元数据时的自动验证（`auto_verify_on_register`，默认 `true`）
      *     以及验证通过后是否自动晋升为默认版本（`auto_promote`：`manual`（默认）或 `on_verified`）。
      *     错误码：`PERMISSION_DENIED`。
      */
@@ -8867,7 +8870,10 @@ export interface paths {
     /**
      * 列出通用 CLI 覆盖版本（通道 C）
      * @description 超级管理员（D-131 Phase 3）。列出平台登记的通用应急 / 长尾 CLI 覆盖版本（适用于 Docker、SSH、Kubernetes 与全部沙箱执行目标）。
-     *     同一 driver 下按创建时间倒序取最新一条 `published` 记录自动下发到实例 `~/.opengent/cli/<key>/current/opengent-entry`。
+     *     同一 driver 下优先按语义版本降序排列，优先级相同时按原始版本字符串降序比较（包括构建元数据和短写差异）。
+     *     非语义版本排在其后，仅在 Runtime 无版本约束时可用。其余并列项按创建时间、ID 降序排列。
+     *     选择首个满足 Runtime 约束的记录。仅下发已发布、符合策略且支持目标架构的覆盖到实例 `~/.opengent/cli/<key>/current/opengent-entry`。
+     *     所选记录被封禁、违反策略或缺少目标架构制品时，停止下发该驱动的应急覆盖，不再尝试排序靠后的记录。
      *     错误码：`PERMISSION_DENIED`。
      */
     get: operations["listRuntimeCliOverrides"];
@@ -8875,9 +8881,8 @@ export interface paths {
     /**
      * 创建并发布通用 CLI 覆盖版本（通道 C）
      * @description 超级管理员，写审计（D-131 Phase 3）。为指定内置 CLI driver 登记一条经供应链完整性校验的通道 C 覆盖版本
-     *     （npm 精确 `<pkg>@<version>` + `sha512` `integrity`，或 HTTPS `binary` + `sha256`）。实例下次启动/重启时
-     *     自动在持久卷 `/home/agent/.opengent/cli/<key>` 安装并覆盖镜像预装 CLI（全目标通用，含 K8s 与沙箱）；
-     *     拉黑或删除后实例下次启动自动清理覆盖目录并回退镜像 CLI。
+     *     （npm 精确 `<pkg>@<version>` + `sha512` `integrity`，或 HTTPS `binary` + `sha256`）。实例下次启动时按 `listRuntimeCliOverrides` 的规则选版。
+     *     入选且通过同构建封禁、策略和架构检查的版本安装到 `/home/agent/.opengent/cli/<key>`，优先于常规 CLI 来源。
      *     错误码：`PERMISSION_DENIED`、`INVALID_ARGUMENT`、`CONFLICT`。
      */
     post: operations["createRuntimeCliOverride"];
@@ -8902,7 +8907,9 @@ export interface paths {
     post?: never;
     /**
      * 删除通用 CLI 覆盖版本
-     * @description 超级管理员，写审计（D-131 Phase 3）。删除后实例下次启动自动清理对应覆盖目录并回退到 Runtime 镜像 CLI。错误码：`PERMISSION_DENIED`、`NOT_FOUND`。
+     * @description 超级管理员，写审计（D-131 Phase 3）。删除后实例下次启动按 `listRuntimeCliOverrides` 的规则重新选择剩余记录。
+     *     无可用应急覆盖时清理原覆盖，按组织的 `image`、`managed` 或 `package` 策略解析常规 CLI，缺少合规版本时停用该驱动。
+     *     错误码：`PERMISSION_DENIED`、`NOT_FOUND`。
      */
     delete: operations["deleteRuntimeCliOverride"];
     options?: never;
@@ -8924,7 +8931,10 @@ export interface paths {
     put?: never;
     /**
      * 拉黑通用 CLI 覆盖版本
-     * @description 超级管理员，写审计（D-131 Phase 3）。必须填写原因；拉黑后不再下发该覆盖，实例下次启动自动清理并回退到镜像 CLI（或另一条未拉黑的发布记录）。错误码：`PERMISSION_DENIED`、`NOT_FOUND`、`INVALID_ARGUMENT`。
+     * @description 超级管理员，写审计（D-131 Phase 3）。必须填写原因。拉黑记录仍参与排序，若命中首个满足 Runtime 约束的记录，则停止该驱动的应急覆盖，不尝试后续记录。
+     *     封禁覆盖同一驱动的镜像预装和目录版本。语义版本按构建匹配，包含短写别名，区分构建元数据。其他版本按完整版本字符串精确匹配。
+     *     实例下次启动清理已停发的覆盖，按组织的 `image`、`managed` 或 `package` 策略解析常规 CLI，缺少合规版本时停用该驱动。
+     *     错误码：`PERMISSION_DENIED`、`NOT_FOUND`、`INVALID_ARGUMENT`。
      */
     post: operations["blockRuntimeCliOverride"];
     delete?: never;
@@ -9051,8 +9061,8 @@ export interface paths {
     get: operations["getSandboxDriverSettings"];
     /**
      * 修改平台提供的沙箱驱动
-     * @description 超级管理员，整体替换并写审计 `updateSandboxDriverSettings`（修改前后的隐藏列表）。`hidden_drivers` 只能是已知的驱动名且不重复
-     *     （否则 `INVALID_ARGUMENT`，`details.field=hidden_drivers`）。只约束之后新建的目标。错误码：`PERMISSION_DENIED`、`INVALID_ARGUMENT`。
+     * @description 超级管理员，替换内置隐藏列表并写审计 `updateSandboxDriverSettings`（修改前后的隐藏列表）。`hidden_drivers` 只能是已知的驱动名且不重复
+     *     （否则 `INVALID_ARGUMENT`，`details.field=hidden_drivers`）。扩展隐藏状态按 extension_changes 增量合并，须同时提供 if_revision，修订冲突返回 409。只约束之后新建的目标。错误码：`PERMISSION_DENIED`、`INVALID_ARGUMENT`。
      */
     put: operations["updateSandboxDriverSettings"];
     post?: never;
@@ -9194,7 +9204,8 @@ export interface paths {
      *     `rebuild_data_not_protected`（重建被拒绝，原沙箱与卷保持不动，`reason` 为 `no_snapshot` / `volumes_not_retained` /
      *     `confirmation_required`（租户要求确认后才从历史快照恢复，附 `snapshot_id`、`snapshot_completed_at`）；同时保存在实例的
      *     `rebuild_warning` 上）、
-     *     `no_model_route`、`agent_package_unavailable`（平台开关"Agent CLI 来源"为 `package` 时这个内置 Agent 仍使用镜像中的 CLI，
+     *     `no_model_route`、`image_cli_unverified`（`agent` 对应的 CLI 存在已封禁版本，且无法确认镜像中的版本，本次启动禁用该 Agent）、
+     *     `agent_package_unavailable`（平台开关"Agent CLI 来源"为 `package` 时这个内置 Agent 仍使用镜像中的 CLI，
      *     `agent`、`version`，`reason` 为 `no_version` / `incompatible` / `not_fetched` / `not_installed`）、`custom_image_unavailable`（自定义镜像无法在推荐的 Runtime 上就绪，下次启动换回标准镜像；
      *     `custom_image_id`、`runtime_version_id`、`reason` 与实例的 `image_warning` 相同，后者保存在实例上）、
      *     `egress_policy_fallback`（`egress=platform` 的沙箱目标上收紧后的出站策略 60 秒内没能下发，实例暂时只能访问平台地址，`target_id`）、
@@ -10585,6 +10596,7 @@ export interface components {
       | "SESSION_CHANGED"
       | "CREDENTIAL_REBIND_REQUIRED"
       | "CLIENT_POLICY_BEHIND"
+      | "T3_POLICY_BLOCKED"
       | "CLIENT_UPGRADE_REQUIRED"
       | "RUNTIME_UPGRADE_REQUIRED";
     ErrorBody: {
@@ -11877,6 +11889,8 @@ export interface components {
       readonly npm_package?: string;
       /** @description 该 Agent 是否支持上游版本自动发现与同步（npm 源或官方二进制发布清单） */
       readonly upstream_sync_supported?: boolean;
+      /** @description 需要修复的版本策略字段。列出的字段仅展示默认值，保存策略时必须显式提供修复值。原策略为非对象时须完整重填。 */
+      readonly invalid_policy_fields?: string[];
       version_policy?: components["schemas"]["AgentVersionPolicy"];
     };
     /** @description 平台级 Agent 版本范围与上游自动发现/发布策略（D-146）。 */
@@ -12217,6 +12231,7 @@ export interface components {
     };
     SetInstanceAgentVersionsRequest: {
       agent_versions: components["schemas"]["InstanceAgentVersions"];
+      expected_agent_versions?: components["schemas"]["InstanceAgentVersions"];
       /** @description 实例首次启动解析并保留的各 Agent 版本（D-146，键为 Agent key，值为版本号） */
       readonly resolved_agent_versions?: {
         [key: string]: string;
@@ -12226,7 +12241,7 @@ export interface components {
     InstanceAgentVersionChoice: {
       /** @description 租户是否允许成员为自己的实例选择版本（租户的 Agent 制品策略 `member_version_choice`） */
       member_version_choice: boolean;
-      /** @description 选择是否对这个实例起作用（实际的 Agent CLI 来源为 `package`、Runtime 声明了 agent-packages、机器是 Docker 或 SSH） */
+      /** @description 当前投递方式是否适用。受管模式适用于各类执行目标。旧版 package 需要对象存储、支持 agent-packages 的 Runtime 及 Docker 或 SSH 目标。 */
       applies: boolean;
       /**
        * @description `applies` 为 false 的原因：`cli_source_image` 实例使用镜像中的 CLI（Agent CLI 来源为 `image` 或部署没有配置对象存储），
@@ -12246,10 +12261,16 @@ export interface components {
       display_name: string;
       /** @description 成员当前的选择（`agent_versions`）；没有选择时为空。可能已不在 `versions` 中（之后被下线、拉黑或不再兼容） */
       selected_version: string;
-      /** @description 不选择时使用的版本（按有效范围解析的最大版本）；没有可用的发布版本时为空 */
+      /** @description 跟随组织策略时解析出的版本，可能保留已有版本。没有可用版本时为空。 */
       default_version: string;
       /** @description 实例当前已保留的 Agent 版本（`resolved_agent_versions`）；首次启动前为空 */
       resolved_version?: string;
+      /** @description 当前运行代次中 Runtime 已收到的 Agent 版本。没有同代回执时省略。 */
+      readonly delivered_version?: string;
+      /** @description 当前运行代次中 Runtime 已确认安装就绪的 Agent 版本。缺失或安装失败时省略。 */
+      readonly installed_version?: string;
+      /** @description 当前选择失效的原因，区分版本不可用、策略限制与缺少匹配制品。选择仍可用或已继承时省略。 */
+      readonly selected_version_invalid_reason?: string;
       /** @description 当前有效范围内可升级到的最大版本号 */
       latest_version?: string;
       /** @description 实例当前保留的版本是否低于范围内最新可用版本 */
@@ -12262,7 +12283,7 @@ export interface components {
       channel: "stable" | "beta";
       /** Format: date-time */
       released_at?: string;
-      /** @description 是否已有就绪的制品或通道 C 安装包；没有时实例启动会使用镜像中的 CLI 并发出实例警告 `agent_package_unavailable` */
+      /** @description 是否已有匹配实例平台的可用制品、受管安装包或镜像内版本。启动时按组织策略选择可用版本，缺少合格版本时该 Agent 可能不可用。 */
       ready: boolean;
     };
     /** @description 成员为实例选择的内置 Agent 版本（第 249 项 / D-146）：键是 Agent 的 key（如 `claude-code`、`codex`、`opencode`、`pi`、`antigravity`），值是已发布的版本号；空字符串表示不选择。 */
@@ -12434,6 +12455,11 @@ export interface components {
       duration_ms?: number;
     };
     RuntimeVerification: {
+      /**
+       * Format: int64
+       * @description 验证所依据的 Runtime 元数据代次。
+       */
+      readonly metadata_revision?: number;
       id: string;
       runtime_version_id: string;
       /** @enum {string} */
@@ -12451,6 +12477,15 @@ export interface components {
       finished_at?: string;
     };
     RuntimeVersion: {
+      /**
+       * Format: int64
+       * @description 验证所依据的 Runtime 元数据代次。
+       */
+      readonly metadata_revision?: number;
+      /** @description 是否已有可信证据确认受控访问 v2 的支持状态。 */
+      readonly controlled_access_v2_known?: boolean;
+      /** @description 镜像原始版本，独立于登记时指定的版本别名。 */
+      readonly manifest_version?: string;
       latest_verification?: components["schemas"]["RuntimeVerificationSummary"];
       id: string;
       version: string;
@@ -12502,6 +12537,8 @@ export interface components {
       clis?: {
         [key: string]: string;
       };
+      /** @description 兼容旧版清单。true 且省略 clis 表示已知空库存，false 时不得提供 clis。新清单直接使用 clis，空库存传 {}。 */
+      clis_known?: boolean;
       settings_defaults_digest?: string;
       t3_v2_migrations?: number[];
       controlled_access_v2?: boolean;
@@ -12511,8 +12548,9 @@ export interface components {
       image: string;
       /** @description 可选：离线环境直接提供 `/opt/opengent/runtime.json` 内容，免去控制面访问镜像仓库 */
       manifest?: components["schemas"]["RuntimeManifest"];
-      /** @description 可选：覆盖清单中的 Runtime 版本号 */
+      /** @description 新登记时可覆盖清单中的 Runtime 版本号，补齐元数据时须与已有版本号一致 */
       version?: string;
+      /** @description 使用 Agent 规范键，每个键只能出现一次。值为最长 128 字节的版本范围字符串，空字符串表示无限制。版本操作数可带 rt- 前缀。 */
       agent_constraints?: {
         [key: string]: string;
       };
@@ -12527,7 +12565,7 @@ export interface components {
       verification_id?: string;
     };
     RuntimeRegistrationSettings: {
-      /** @description 自动登记新 Runtime 版本且已配置验证项目时，是否自动发起验证（默认 true） */
+      /** @description 已配置验证项目时，自动登记新 Runtime 版本或补齐元数据后是否发起验证（默认 true） */
       auto_verify_on_register: boolean;
       /**
        * @description Runtime 验证通过后的晋升策略：`manual`（默认，人工发布/设为默认）或 `on_verified`（验证通过后自动发布并设为默认）
@@ -12585,6 +12623,7 @@ export interface components {
       t3_version: string;
       runtime_agent_version?: string;
       min_client_version?: string;
+      /** @description 使用 Agent 规范键，每个键只能出现一次。值为最长 128 字节的版本范围字符串，空字符串表示无限制。版本操作数可带 rt- 前缀。 */
       agent_constraints?: {
         [key: string]: string;
       };
@@ -12734,6 +12773,7 @@ export interface components {
       error?: string;
     };
     Target: {
+      extension_sandbox?: components["schemas"]["SandboxTargetConfig"];
       id: string;
       name: string;
       /** @enum {string} */
@@ -12823,13 +12863,38 @@ export interface components {
       sandbox: components["schemas"]["SandboxTargetInput"];
       credential: components["schemas"]["SandboxCredentialInput"];
     };
+    SandboxDriverOption: {
+      key: string;
+      label: string;
+      /** @enum {string} */
+      storage: "options" | "extra_options";
+      required: boolean;
+      addressing: boolean;
+      max_length: number;
+      /** @enum {string} */
+      format: "text" | "identifier" | "duration";
+    };
+    /** @description 部署中已验证的驱动选项及能力。使用前仍需校验租户权限和目标状态。 */
+    SandboxConfigurationSchema: {
+      uses_traffic_url: boolean;
+      allows_cluster_egress: boolean;
+      private_http_allowed: boolean;
+      saas_requires_https: boolean;
+      supports_templates: boolean;
+      supports_session_cap: boolean;
+      supports_snapshot_settings: boolean;
+      supports_resource_shape: boolean;
+      requires_public_entry: boolean;
+      option_specs: components["schemas"]["SandboxDriverOption"][];
+    };
     /** @description `type=sandbox` 时必填（需求文档 §8.8.3）。可在 `createTarget` 中配合 `sandbox_credential` 一次完成校验并接入，也可省略凭据稍后经 `setTargetSandboxCredential` 填写；无未清除实例时支持经 `updateTarget` 修改驱动、托管方式与端点（变更目的地会自动清空原凭据）。 */
     SandboxTargetInput: {
-      /**
-       * @description 只接受已通过一致性测试并注册的驱动（`listSandboxDrivers`）；未注册或被平台隐藏的驱动返回 `INVALID_ARGUMENT`
-       * @enum {string}
-       */
-      driver: "opensandbox" | "e2b" | "cubesandbox" | "space" | "vercel" | "daytona";
+      /** @description 注册表声明的非机密选项，更新按键合并，空字符串清除可选项。 */
+      extra_options?: {
+        [key: string]: string;
+      };
+      /** @description 只接受已通过一致性测试并注册的驱动（`listSandboxDrivers`）；未注册或被平台隐藏的驱动返回 `INVALID_ARGUMENT` */
+      driver: string;
       /**
        * @description `opensandbox`、`cubesandbox`、`space` 只支持 `self-hosted`；`e2b` 支持 `self-hosted` 与 `saas`；`vercel`、`daytona` 只支持 `saas`；`saas` 需要套餐开放（`allow_saas_sandbox`）并确认数据处理
        * @enum {string}
@@ -12977,6 +13042,13 @@ export interface components {
      */
     SandboxPlatformEntryMigration: "keep_until_rebuild" | "rebuild_on_next_wake";
     SandboxTargetConfig: {
+      /** Format: int64 */
+      readonly configuration_revision?: number;
+      configuration_schema?: components["schemas"]["SandboxConfigurationSchema"];
+      /** @description 注册表声明的非机密选项，更新按键合并，空字符串清除可选项。 */
+      extra_options?: {
+        [key: string]: string;
+      };
       settings: components["schemas"]["SandboxTargetSettings"];
       /** @description 平台是否仍提供该驱动（`getSandboxDriverSettings`）；为 false 时不能再用它新建目标，这个目标与其上的实例照常工作 */
       driver_offered: boolean;
@@ -12985,8 +13057,7 @@ export interface components {
       egress_modes: components["schemas"]["SandboxEgressMode"][];
       /** @description 原生出站策略最近一次没能下发的运行中实例数（`egress_mode=platform`，或改回 `tunnel` 后尚未收回） */
       egress_pending: number;
-      /** @enum {string} */
-      driver: "opensandbox" | "e2b" | "cubesandbox" | "space" | "vercel" | "daytona";
+      driver: string;
       options: components["schemas"]["SandboxTargetOptions"];
       capabilities: components["schemas"]["SandboxCapabilities"];
       limits: components["schemas"]["SandboxResourceLimits"];
@@ -13054,6 +13125,13 @@ export interface components {
       limits?: components["schemas"]["SandboxResourceLimits"];
     };
     SandboxCredentialInput: {
+      /** @description 修改扩展目标需要同时提交当前驱动和配置代次。新建及预检禁止提交。 */
+      expected_driver?: string;
+      /**
+       * Format: int64
+       * @description 配置已改变时返回 409。新建及预检禁止提交。
+       */
+      if_configuration_revision?: number;
       api_key: string;
     };
     /**
@@ -13075,18 +13153,19 @@ export interface components {
       updated_at: string;
     };
     SandboxDriver: {
+      configuration_schema?: components["schemas"]["SandboxConfigurationSchema"];
       /** @description 驱动展示名称（如 OpenSandbox、E2B、CubeSandbox、Perplexity SPACE、Daytona、Vercel） */
       display_name?: string;
       /** @description 驱动支持的出站方式（M7-6） */
       egress_modes: components["schemas"]["SandboxEgressMode"][];
-      /** @enum {string} */
-      driver: "opensandbox" | "e2b" | "cubesandbox" | "space" | "vercel" | "daytona";
+      driver: string;
       capabilities: components["schemas"]["SandboxCapabilities"];
       limits: components["schemas"]["SandboxResourceLimits"];
       /** @description 该驱动支持、且当前租户可以使用的托管方式（套餐未开放时不含 saas） */
       hosting: ("self-hosted" | "saas")[];
     };
     SandboxDriverList: {
+      extension_items?: components["schemas"]["SandboxDriver"][];
       items: components["schemas"]["SandboxDriver"][];
       /** @description 部署是否配置了公网中继地址（`tunnel.relay_entry`），即沙箱目标能否选择 `platform_entry=relay` */
       relay_available: boolean;
@@ -13234,6 +13313,13 @@ export interface components {
       updated_at: string;
     };
     UpdateTargetRequest: {
+      /** @description 修改扩展目标需要同时提交当前驱动和配置代次。新建及预检禁止提交。 */
+      expected_driver?: string;
+      /**
+       * Format: int64
+       * @description 配置已改变时返回 409。新建及预检禁止提交。
+       */
+      if_configuration_revision?: number;
       name?: string;
       /** @enum {string} */
       min_sandbox_level?: "standard" | "gvisor" | "kata";
@@ -13265,15 +13351,16 @@ export interface components {
      * @description 沙箱目标配置的部分修改（只用于 `type=sandbox` 的目标，省略的项保持不变）。
      *     修改 `driver`、`hosting` 或寻址选项（`options.team_id`、`options.project_id`、`options.region`）要求目标上没有未清除的实例，
      *     否则返回 `INVALID_STATE`（`details.reason=target_has_instances`）。切换托管方式为 `saas` 需要套餐开放 `allow_saas_sandbox`
-     *     并设置 `acknowledge_data_processing=true`。修改 `driver`、`hosting`、`endpoint`、`sandbox_url` 或 `options` 且已保存 API Key 时，
-     *     服务端会用已保存的 Key 重新校验并更新目标健康状态。
+     *     并设置 `acknowledge_data_processing=true`。修改驱动、托管方式或凭据接收地址将清除旧密钥，需重新配置。
+     *     同一受信目的地内的选项变更可使用已保存的密钥重新校验。
      */
     UpdateSandboxTargetRequest: {
-      /**
-       * @description 驱动（目标无未清除实例时可改；须为平台已注册且当前提供的驱动）
-       * @enum {string}
-       */
-      driver?: "opensandbox" | "e2b" | "cubesandbox" | "space" | "vercel" | "daytona";
+      /** @description 注册表声明的非机密选项，更新按键合并，空字符串清除可选项。 */
+      extra_options?: {
+        [key: string]: string;
+      };
+      /** @description 驱动（目标无未清除实例时可改；须为平台已注册且当前提供的驱动） */
+      driver?: string;
       /**
        * @description 托管方式（目标无未清除实例时可改；切换为 `saas` 需套餐开放并确认数据处理）
        * @enum {string}
@@ -13484,6 +13571,8 @@ export interface components {
       environment_id_pending: boolean;
     };
     InstanceContentAccess: {
+      /** @description 仅明确为 true 时，Web 与桌面跨源实例 HTTP 请求可发送客户端版本头。重新授权后重新发现。 */
+      readonly instance_client_version_header?: boolean;
       /** @enum {string} */
       access: "owner" | "share";
       scopes: string[];
@@ -13526,6 +13615,7 @@ export interface components {
      *     }
      */
     Instance: {
+      policy_application?: components["schemas"]["T3PolicyApplication"];
       id: string;
       /**
        * Format: int64
@@ -19614,8 +19704,22 @@ export interface components {
       /** @description 部署是否配置了公网中继地址（`tunnel.relay_entry`） */
       readonly relay_available?: boolean;
     };
-    /** @description 平台提供哪些沙箱驱动（第 119、126 项）。记录隐藏的驱动：将来新注册的驱动默认提供。读取时忽略未知的驱动名。 */
+    SandboxExtensionDriver: {
+      key: string;
+      registered: boolean;
+      hidden: boolean;
+    };
+    /** @description 平台提供哪些沙箱驱动（第 119、126 项）。hidden_drivers 仅管理内置项，扩展项按名称合并，保留暂时未注册的历史隐藏项。 */
     SandboxDriverSettings: {
+      readonly extension_drivers?: components["schemas"]["SandboxExtensionDriver"][];
+      /** Format: int64 */
+      readonly revision?: number;
+      /** @description 按已注册扩展驱动名更新隐藏状态，必须同时提交 if_revision。 */
+      extension_changes?: {
+        [key: string]: boolean;
+      };
+      /** Format: int64 */
+      if_revision?: number;
       /** @description 不提供给新目标的驱动（空数组为全部提供，默认） */
       hidden_drivers: ("opensandbox" | "e2b" | "cubesandbox" | "space" | "vercel" | "daytona")[];
       /** @description 部署中注册的驱动 */
@@ -20408,7 +20512,41 @@ export interface components {
       /** @description 为 `true` 时锁定该设置，禁止成员与 Agent 修改；为 `false` 时仅提供默认初值 */
       locked: boolean;
     };
+    T3PolicyConflict: {
+      field: string;
+      /** @description 与平台上限、监听要求或锁定设置冲突的机器可读原因。 */
+      reason: string;
+      /** @description 受管设置的关联键。 */
+      key?: string;
+    };
+    /** @description 受管 MCP 未投递的范围。仅包含服务器名称、受影响的驱动和固定原因码。 */
+    T3McpLimitation: {
+      name: string;
+      /** @description 受影响的 Provider 驱动。缺省时该 MCP 整项不可用。 */
+      driver?: string;
+      /** @description policy_disabled、agent_unavailable、agent_unsupported、tool_filter_unsupported、transport_unsupported、gateway_unsupported、name_unsupported 或 runtime_upgrade_required。 */
+      reason: string;
+    };
+    /** @description 最近一次受管策略加载的非敏感回执。无回执时状态未知。 */
+    T3PolicyApplication: {
+      /** @description unknown、pending、loaded 或 failed。只有已确认的当前代次可以返回 loaded。 */
+      state: string;
+      projection_version?: number;
+      /** Format: int64 */
+      config_seq?: number;
+      /** Format: int64 */
+      capability_revision?: number;
+      normalized_digest?: string;
+      /** @description 当前运行代次已确认的 MCP 限制。loaded 表示策略加载成功，逐项投递结果以此列表为准。 */
+      mcp_limitations?: components["schemas"]["T3McpLimitation"][];
+      /** @description 失败项的固定分类代码。 */
+      failures?: string[];
+      retryable?: boolean;
+    };
     PlatformT3Policy: {
+      readonly conflicts?: components["schemas"]["T3PolicyConflict"][];
+      /** @description 有效客户端策略是否满足云实例本地监听要求。 */
+      readonly runnable?: boolean;
       /** @description T3 `ManagedPolicy.organization` 平台默认组织展示名 */
       organization: string;
       /** @description T3 `ManagedPolicy.supportUrl` 平台默认支持链接（空字符串表示未配置） */
@@ -20440,6 +20578,12 @@ export interface components {
       };
     };
     TenantT3Policy: {
+      readonly conflicts?: components["schemas"]["T3PolicyConflict"][];
+      /** @description 有效客户端策略是否满足云实例本地监听要求。 */
+      readonly runnable?: boolean;
+      readonly platform_managed_settings?: {
+        [key: string]: components["schemas"]["T3ManagedSettingRule"];
+      };
       /** @description 租户自定义组织名；为空字符串时继承平台 `organization` */
       organization: string;
       /** @description 租户自定义支持链接；为空字符串时继承平台 `support_url` */
@@ -20490,6 +20634,9 @@ export interface components {
       draft_policy?: components["schemas"]["UpdateTenantT3PolicyRequest"];
     };
     TenantT3PolicyPreview: {
+      /** @description 根据当前配置和已知运行能力推算的 MCP 限制。 */
+      desired_mcp_limitations?: components["schemas"]["T3McpLimitation"][];
+      policy_application?: components["schemas"]["T3PolicyApplication"];
       /** @enum {string} */
       scope: "template" | "instance";
       instance_id?: string;
@@ -21182,6 +21329,12 @@ export interface components {
     LlmUsageRetriedOnly: boolean;
     /** @description 趋势分桶粒度：`day`（默认，只返回 `daily`）或 `hour`（额外返回 `hourly` 按小时分桶，仅当时间范围不超过 14 天时生效） */
     LlmUsageGranularity: "day" | "hour";
+    /**
+     * @description 调用方的 T3 Code 版本，供当前实例实际运行的 Runtime 校验最低版本。兼容旧客户端省略。
+     *     具备访问权限时，版本格式错误返回 400 INVALID_ARGUMENT，低于最低版本返回 409 CLIENT_UPGRADE_REQUIRED。
+     *     受管策略禁用远程访问或仍在等待重新加载时返回 403 T3_POLICY_BLOCKED。
+     */
+    ClientVersionHeader: string;
     /** @description 当前租户的 ID 或 slug（需求文档 §15.1） */
     TenantHeader: string;
     /** @description 租户 ID 或 slug */
@@ -23195,6 +23348,12 @@ export interface operations {
       header: {
         /** @description 当前租户的 ID 或 slug（需求文档 §15.1） */
         "X-OpenGent-Tenant": components["parameters"]["TenantHeader"];
+        /**
+         * @description 调用方的 T3 Code 版本，供当前实例实际运行的 Runtime 校验最低版本。兼容旧客户端省略。
+         *     具备访问权限时，版本格式错误返回 400 INVALID_ARGUMENT，低于最低版本返回 409 CLIENT_UPGRADE_REQUIRED。
+         *     受管策略禁用远程访问或仍在等待重新加载时返回 403 T3_POLICY_BLOCKED。
+         */
+        "X-OpenGent-Client-Version"?: components["parameters"]["ClientVersionHeader"];
       };
       path: {
         grant: string;
@@ -23212,6 +23371,7 @@ export interface operations {
           "application/json": components["schemas"]["ConnectResponse"];
         };
       };
+      400: components["responses"]["Error"];
       401: components["responses"]["Error"];
       403: components["responses"]["Error"];
       404: components["responses"]["Error"];
@@ -30953,6 +31113,12 @@ export interface operations {
       header: {
         /** @description 当前租户的 ID 或 slug（需求文档 §15.1） */
         "X-OpenGent-Tenant": components["parameters"]["TenantHeader"];
+        /**
+         * @description 调用方的 T3 Code 版本，供当前实例实际运行的 Runtime 校验最低版本。兼容旧客户端省略。
+         *     具备访问权限时，版本格式错误返回 400 INVALID_ARGUMENT，低于最低版本返回 409 CLIENT_UPGRADE_REQUIRED。
+         *     受管策略禁用远程访问或仍在等待重新加载时返回 403 T3_POLICY_BLOCKED。
+         */
+        "X-OpenGent-Client-Version"?: components["parameters"]["ClientVersionHeader"];
       };
       path: {
         instance: components["parameters"]["InstancePath"];
@@ -30978,6 +31144,7 @@ export interface operations {
           "application/json": components["schemas"]["ConnectResponse"];
         };
       };
+      400: components["responses"]["Error"];
       401: components["responses"]["Error"];
       403: components["responses"]["Error"];
       404: components["responses"]["Error"];
@@ -30991,6 +31158,12 @@ export interface operations {
       header: {
         /** @description 当前租户的 ID 或 slug（需求文档 §15.1） */
         "X-OpenGent-Tenant": components["parameters"]["TenantHeader"];
+        /**
+         * @description 调用方的 T3 Code 版本，供当前实例实际运行的 Runtime 校验最低版本。兼容旧客户端省略。
+         *     具备访问权限时，版本格式错误返回 400 INVALID_ARGUMENT，低于最低版本返回 409 CLIENT_UPGRADE_REQUIRED。
+         *     受管策略禁用远程访问或仍在等待重新加载时返回 403 T3_POLICY_BLOCKED。
+         */
+        "X-OpenGent-Client-Version"?: components["parameters"]["ClientVersionHeader"];
       };
       path: {
         instance: components["parameters"]["InstancePath"];
@@ -31042,6 +31215,12 @@ export interface operations {
       header: {
         /** @description 当前租户的 ID 或 slug（需求文档 §15.1） */
         "X-OpenGent-Tenant": components["parameters"]["TenantHeader"];
+        /**
+         * @description 调用方的 T3 Code 版本，供当前实例实际运行的 Runtime 校验最低版本。兼容旧客户端省略。
+         *     具备访问权限时，版本格式错误返回 400 INVALID_ARGUMENT，低于最低版本返回 409 CLIENT_UPGRADE_REQUIRED。
+         *     受管策略禁用远程访问或仍在等待重新加载时返回 403 T3_POLICY_BLOCKED。
+         */
+        "X-OpenGent-Client-Version"?: components["parameters"]["ClientVersionHeader"];
       };
       path: {
         instance: components["parameters"]["InstancePath"];
@@ -31066,6 +31245,7 @@ export interface operations {
           "application/json": components["schemas"]["InstanceIde"];
         };
       };
+      400: components["responses"]["Error"];
       401: components["responses"]["Error"];
       403: components["responses"]["Error"];
       404: components["responses"]["Error"];
@@ -31415,10 +31595,19 @@ export interface operations {
   };
   getInstanceContentAccess: {
     parameters: {
-      query?: never;
+      query?: {
+        /** @description 核对上一次的授权，取 owner 或 share/<grant_id>。授权已替换时返回 404，省略时查询当前授权。 */
+        expected_access?: string;
+      };
       header: {
         /** @description 当前租户的 ID 或 slug（需求文档 §15.1） */
         "X-OpenGent-Tenant": components["parameters"]["TenantHeader"];
+        /**
+         * @description 调用方的 T3 Code 版本，供当前实例实际运行的 Runtime 校验最低版本。兼容旧客户端省略。
+         *     具备访问权限时，版本格式错误返回 400 INVALID_ARGUMENT，低于最低版本返回 409 CLIENT_UPGRADE_REQUIRED。
+         *     受管策略禁用远程访问或仍在等待重新加载时返回 403 T3_POLICY_BLOCKED。
+         */
+        "X-OpenGent-Client-Version"?: components["parameters"]["ClientVersionHeader"];
       };
       path: {
         instance: components["parameters"]["InstancePath"];
@@ -31458,9 +31647,11 @@ export interface operations {
           "application/json": components["schemas"]["InstanceContentAccess"];
         };
       };
+      400: components["responses"]["Error"];
       401: components["responses"]["Error"];
       403: components["responses"]["Error"];
       404: components["responses"]["Error"];
+      409: components["responses"]["Error"];
     };
   };
   createGatewayTicket: {
@@ -31469,6 +31660,12 @@ export interface operations {
       header: {
         /** @description 当前租户的 ID 或 slug（需求文档 §15.1） */
         "X-OpenGent-Tenant": components["parameters"]["TenantHeader"];
+        /**
+         * @description 调用方的 T3 Code 版本，供当前实例实际运行的 Runtime 校验最低版本。兼容旧客户端省略。
+         *     具备访问权限时，版本格式错误返回 400 INVALID_ARGUMENT，低于最低版本返回 409 CLIENT_UPGRADE_REQUIRED。
+         *     受管策略禁用远程访问或仍在等待重新加载时返回 403 T3_POLICY_BLOCKED。
+         */
+        "X-OpenGent-Client-Version"?: components["parameters"]["ClientVersionHeader"];
       };
       path: {
         instance: components["parameters"]["InstancePath"];
@@ -31492,6 +31689,7 @@ export interface operations {
           "application/json": components["schemas"]["GatewayTicket"];
         };
       };
+      400: components["responses"]["Error"];
       401: components["responses"]["Error"];
       403: components["responses"]["Error"];
       404: components["responses"]["Error"];
@@ -31504,6 +31702,12 @@ export interface operations {
       header: {
         /** @description 当前租户的 ID 或 slug（需求文档 §15.1） */
         "X-OpenGent-Tenant": components["parameters"]["TenantHeader"];
+        /**
+         * @description 调用方的 T3 Code 版本，供当前实例实际运行的 Runtime 校验最低版本。兼容旧客户端省略。
+         *     具备访问权限时，版本格式错误返回 400 INVALID_ARGUMENT，低于最低版本返回 409 CLIENT_UPGRADE_REQUIRED。
+         *     受管策略禁用远程访问或仍在等待重新加载时返回 403 T3_POLICY_BLOCKED。
+         */
+        "X-OpenGent-Client-Version"?: components["parameters"]["ClientVersionHeader"];
       };
       path: {
         instance: components["parameters"]["InstancePath"];
@@ -42843,6 +43047,7 @@ export interface operations {
       400: components["responses"]["Error"];
       401: components["responses"]["Error"];
       403: components["responses"]["Error"];
+      409: components["responses"]["Error"];
     };
   };
   listRelayCertRenewals: {

@@ -225,5 +225,9 @@ describe("zero-hardcode dynamic sandbox driver views", () => {
     setup(<SandboxTargetCard tenant="acme" target={DYNAMIC_SANDBOX_TARGET} />);
     expect(await screen.findByText("Acme Cloud Sandbox")).toBeVisible();
     expect(screen.getByText(i18n.t("machines:sandbox.customImageHelp.supported"))).toBeVisible();
+    expect(screen.getByText(i18n.t("machines:sandbox.unsupported"))).toBeVisible();
+    expect(
+      screen.queryByRole("button", { name: i18n.t("machines:sandbox.editConfig") }),
+    ).toBeNull();
   });
 });

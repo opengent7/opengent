@@ -318,6 +318,7 @@ func (s *CapabilityService) UpdateAgentPlugin(ctx context.Context, id string, in
 		}
 		arg := sqlc.UpdateAgentPluginParams{TenantID: a.tenantID, ID: id}
 		changed := map[string]any{}
+		refsRevoked := false
 		if in.Description != nil {
 			arg.Description, changed["description"] = text(*in.Description), true
 		}
@@ -349,11 +350,21 @@ func (s *CapabilityService) UpdateAgentPlugin(ctx context.Context, id string, in
 			if arg.SecretRefs, err = json.Marshal(refs); err != nil {
 				return err
 			}
+			var previous []PluginSecretRef
+			if err := json.Unmarshal(cur.SecretRefs, &previous); err != nil {
+				return err
+			}
+			refsRevoked = losesCapabilityItems(previous, refs)
 			arg.SecretIds, changed["secret_refs"] = secretIDs, refs
 		}
 		r, err := q.UpdateAgentPlugin(ctx, arg)
 		if err != nil {
 			return err
+		}
+		if cur.Status == domain.CapabilityActive && cur.CurrentVersionID.Valid && (r.Status != domain.CapabilityActive || refsRevoked) {
+			if err := revokeUpdatedCapability(ctx, q, a, "", domain.CapabilityPlugin, id); err != nil {
+				return err
+			}
 		}
 		views, err := pluginViews(ctx, q, a.tenantID, "", []sqlc.AgentPlugin{r})
 		if err != nil {
@@ -521,6 +532,11 @@ func (s *CapabilityService) ApproveAgentPluginVersion(ctx context.Context, plugi
 		r, err := q.UpdateAgentPlugin(ctx, sqlc.UpdateAgentPluginParams{TenantID: a.tenantID, ID: pluginID, CurrentVersionID: text(versionID)})
 		if err != nil {
 			return err
+		}
+		if cur.Status == domain.CapabilityActive && cur.CurrentVersionID.Valid && cur.CurrentVersionID != r.CurrentVersionID {
+			if err := revokeUpdatedCapability(ctx, q, a, "", domain.CapabilityPlugin, pluginID); err != nil {
+				return err
+			}
 		}
 		views, err := pluginViews(ctx, q, a.tenantID, "", []sqlc.AgentPlugin{r})
 		if err != nil {

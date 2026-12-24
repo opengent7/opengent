@@ -2,6 +2,8 @@ package service
 
 import (
 	"context"
+	"crypto/hmac"
+	"crypto/sha256"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -10,6 +12,7 @@ import (
 	"strings"
 
 	"github.com/jackc/pgx/v5"
+	"github.com/jackc/pgx/v5/pgconn"
 
 	"github.com/opengent7/opengent/server/internal/audit"
 	"github.com/opengent7/opengent/server/internal/capability"
@@ -17,6 +20,7 @@ import (
 	"github.com/opengent7/opengent/server/internal/domain"
 	"github.com/opengent7/opengent/server/internal/runtimeagent"
 	"github.com/opengent7/opengent/server/internal/runtimeagent/capsync"
+	"github.com/opengent7/opengent/server/internal/secret"
 	"github.com/opengent7/opengent/server/internal/store"
 	"github.com/opengent7/opengent/server/internal/store/sqlc"
 )
@@ -48,95 +52,157 @@ func (s *CapabilityService) InstancePayloadWithOptions(ctx context.Context, inst
 }
 
 func (s *CapabilityService) InstancePayloadWithReadiness(ctx context.Context, inst sqlc.AgentInstance, mcpGatewaySupported bool, readiness domain.SecretDeliveryReadiness) (*runtimeagent.Capabilities, error) {
-	out := &runtimeagent.Capabilities{
-		Skills:             []capsync.Skill{},
-		ManagedSkillStates: []capsync.ManagedSkillState{},
-		MCP:                []runtimeagent.MCPPayload{},
-		Plugins:            []runtimeagent.PluginPayload{},
-		Instructions:       []capsync.Instruction{},
-		Subagents:          []capsync.Subagent{},
-	}
-	err := s.store.WithScope(ctx, store.Scope{TenantID: inst.TenantID}, func(q *sqlc.Queries) error {
-		revision, err := q.NextCapabilitySyncRevision(ctx)
-		if err != nil {
-			return err
+	managed := inst.PolicyGeneration > 0
+	scope := store.Scope{TenantID: inst.TenantID, RepeatableRead: true}
+	for attempt := 0; ; attempt++ {
+		out := &runtimeagent.Capabilities{
+			Skills:             []capsync.Skill{},
+			ManagedSkillStates: []capsync.ManagedSkillState{},
+			MCP:                []runtimeagent.MCPPayload{},
+			Plugins:            []runtimeagent.PluginPayload{},
+			Instructions:       []capsync.Instruction{},
+			Subagents:          []capsync.Subagent{},
 		}
-		out.Revision = revision
-		secPol, err := instanceSecurityPolicy(ctx, q, inst)
-		if err != nil {
-			return err
-		}
-		out.ManagedOnly = secPol.CapabilitiesManagedOnly()
-		items, err := instanceCapabilities(ctx, q, inst)
-		if err != nil {
-			return err
-		}
-		skillWinners := selectWinningSkills(items)
-		policyMCPs, err := synthesizeInstanceManagedMCPs(ctx, q, inst, secPol.BlocksHighRiskStdioMCP())
-		if err != nil {
-			return err
-		}
-		out.PolicyMCPs = policyMCPs
-		enabled := map[string]bool{}
-		for _, it := range items {
-			if it.Enabled {
-				enabled[capKey(it.Type, it.ID)] = true
+		err := s.store.WithScope(ctx, scope, func(q *sqlc.Queries) error {
+			cur, err := q.LockInstance(ctx, sqlc.LockInstanceParams{TenantID: inst.TenantID, ID: inst.ID})
+			if err != nil {
+				return err
 			}
-		}
-		if len(enabled) == 0 && len(skillWinners) == 0 {
-			return nil
-		}
-		gwSecrets, err := gatewayMcpSecretSet(ctx, q, inst.TenantID)
-		if err != nil {
-			return err
-		}
-		d := delivery{
-			s:                     s,
-			q:                     q,
-			inst:                  inst,
-			mcpGateway:            mcpGatewaySupported,
-			readiness:             readiness,
-			blockHighRiskSkills:   secPol.BlocksHighRiskSkills(),
-			blockHighRiskStdioMCP: secPol.BlocksHighRiskStdioMCP(),
-			gwSecrets:             gwSecrets,
-		}
-		if err := d.skills(ctx, skillWinners, out); err != nil {
-			return err
-		}
-		if err := d.mcpServers(ctx, enabled, out); err != nil {
-			return err
-		}
-		if err := d.plugins(ctx, enabled, out); err != nil {
-			return err
-		}
-		if err := d.instructions(ctx, enabled, out); err != nil {
-			return err
-		}
-		if err := d.subagents(ctx, enabled, out); err != nil {
-			return err
-		}
-		out.SkippedGatewayMCPs = d.skippedGatewayMCPs
-		if len(d.secretIDs) == 0 && len(d.skippedPlugins) == 0 && len(d.skippedHighRiskSkills) == 0 && len(d.skippedHighRiskMCPs) == 0 {
-			return nil
-		}
-		params := map[string]any{
-			"secret_ids": d.secretIDs, "skipped_secret_ids": d.skipped, "skipped_plugin_ids": d.skippedPlugins,
-		}
-		if len(d.skippedHighRiskSkills) > 0 {
-			params["skipped_high_risk_skill_ids"] = d.skippedHighRiskSkills
-		}
-		if len(d.skippedHighRiskMCPs) > 0 {
-			params["skipped_high_risk_mcp_ids"] = d.skippedHighRiskMCPs
-		}
-		return s.audit.Record(ctx, q, audit.Entry{
-			TenantID: inst.TenantID, ActorType: audit.ActorSystem, ActorID: "lifecycle", Action: "useCapabilitySecrets",
-			ResourceType: "instance", ResourceID: inst.ID, Params: params,
+			if cur.PolicyGeneration != inst.PolicyGeneration || cur.T3MigrationConfigSeq != inst.T3MigrationConfigSeq ||
+				cur.RuntimeRunOpID != inst.RuntimeRunOpID || cur.ProjectID != inst.ProjectID || cur.OwnerID != inst.OwnerID {
+				return runtimeagent.ErrStaleCapabilities
+			}
+			d := delivery{s: s, q: q, inst: cur, mcpGateway: mcpGatewaySupported, readiness: readiness}
+			if !managed {
+				revision, err := q.NextCapabilitySyncRevision(ctx)
+				if err != nil {
+					return err
+				}
+				out.Revision = revision
+			}
+			if err := d.populate(ctx, out); err != nil {
+				return err
+			}
+			if !managed {
+				return d.trackLegacyMCPGrants(ctx, out)
+			}
+			return d.assignRevision(ctx, out, inst.CapabilityDesiredRevision)
 		})
+		if err == nil {
+			return out, nil
+		}
+		var pgErr *pgconn.PgError
+		if attempt >= 2 || ctx.Err() != nil || !errors.As(err, &pgErr) || (pgErr.Code != "40001" && pgErr.Code != "40P01") {
+			return nil, fmt.Errorf("instance %s capabilities: %w", inst.ID, err)
+		}
+	}
+}
+
+func (d *delivery) assignRevision(ctx context.Context, out *runtimeagent.Capabilities, observedRevision int64) error {
+	digest, err := d.desiredDigest(*out)
+	if err != nil {
+		return err
+	}
+	inst := d.inst
+	if inst.CapabilityDesiredRevision > 0 && inst.CapabilityDesiredRevision >= inst.CapabilitySyncRevision && hmac.Equal(inst.CapabilityDesiredDigest, digest) {
+		out.Revision = inst.CapabilityDesiredRevision
+		return nil
+	}
+	if observedRevision != inst.CapabilityDesiredRevision {
+		return runtimeagent.ErrStaleCapabilities
+	}
+	revision, err := d.q.NextCapabilitySyncRevision(ctx)
+	if err != nil {
+		return err
+	}
+	floor := max(inst.CapabilityDesiredRevision, inst.CapabilitySyncRevision)
+	if revision <= floor {
+		revision = floor + 1
+		if revision <= 0 {
+			return errors.New("capability revision exhausted")
+		}
+	}
+	grants := d.capabilityGrants(out)
+	revoke := inst.State == string(domain.StateRunning) && inst.CapabilitySyncRevision > 0 &&
+		grantsWithdrawn(inst.CapabilityAppliedGrants, grants)
+	n, err := d.q.SetInstanceCapabilityDesired(ctx, sqlc.SetInstanceCapabilityDesiredParams{
+		TenantID: inst.TenantID, ID: inst.ID, Revision: revision, Digest: digest,
+		Grants: grants, Revoke: revoke,
 	})
 	if err != nil {
-		return nil, fmt.Errorf("instance %s capabilities: %w", inst.ID, err)
+		return err
 	}
-	return out, nil
+	if n != 1 {
+		return runtimeagent.ErrStaleCapabilities
+	}
+	if err := d.s.audit.Record(ctx, d.q, audit.Entry{
+		TenantID: inst.TenantID, ActorType: audit.ActorSystem, ActorID: "lifecycle", Action: "setInstanceCapabilityDesired",
+		ResourceType: "instance", ResourceID: inst.ID,
+		Params: map[string]any{"previous_revision": inst.CapabilityDesiredRevision, "revision": revision},
+	}); err != nil {
+		return err
+	}
+	out.Revision = revision
+	return nil
+}
+
+func (d *delivery) populate(ctx context.Context, out *runtimeagent.Capabilities) error {
+	q, inst := d.q, d.inst
+	secPol, err := instanceSecurityPolicy(ctx, q, inst)
+	if err != nil {
+		return err
+	}
+	out.ManagedOnly = secPol.CapabilitiesManagedOnly()
+	items, subagents, err := instanceCapabilitiesWithSubagents(ctx, q, inst)
+	if err != nil {
+		return err
+	}
+	skillWinners := selectWinningSkills(items)
+	enabled := map[string]bool{}
+	for _, it := range items {
+		if it.Enabled {
+			enabled[capKey(it.Type, it.ID)] = true
+		}
+	}
+	if len(enabled) > 0 {
+		d.gwSecrets, err = gatewayMcpSecretSet(ctx, q, inst.TenantID)
+		if err != nil {
+			return err
+		}
+	}
+	if err := projectSelectedMCPs(ctx, q, inst, items, secPol.BlocksHighRiskStdioMCP(), d.mcpGateway, out, d); err != nil {
+		return err
+	}
+	if len(enabled) == 0 && len(skillWinners) == 0 {
+		return nil
+	}
+	d.blockHighRiskSkills = secPol.BlocksHighRiskSkills()
+	if err := d.skills(ctx, skillWinners, out); err != nil {
+		return err
+	}
+	if err := d.plugins(ctx, enabled, out); err != nil {
+		return err
+	}
+	if err := d.instructions(ctx, enabled, out); err != nil {
+		return err
+	}
+	out.Subagents = append(out.Subagents, subagents...)
+	if len(d.secretIDs) == 0 && len(d.skippedPlugins) == 0 && len(d.skippedHighRiskSkills) == 0 && len(d.skippedHighRiskMCPs) == 0 {
+		return nil
+	}
+	params := map[string]any{
+		"secret_ids": d.secretIDs, "skipped_secret_ids": d.skipped, "skipped_plugin_ids": d.skippedPlugins,
+	}
+	if len(d.skippedHighRiskSkills) > 0 {
+		params["skipped_high_risk_skill_ids"] = d.skippedHighRiskSkills
+	}
+	if len(d.skippedHighRiskMCPs) > 0 {
+		params["skipped_high_risk_mcp_ids"] = d.skippedHighRiskMCPs
+	}
+	return d.s.audit.Record(ctx, q, audit.Entry{
+		TenantID: inst.TenantID, ActorType: audit.ActorSystem, ActorID: "lifecycle", Action: "useCapabilitySecrets",
+		ResourceType: "instance", ResourceID: inst.ID, Params: params,
+	})
 }
 
 func instanceManagedOnly(ctx context.Context, q *sqlc.Queries, inst sqlc.AgentInstance) (bool, error) {
@@ -166,14 +232,62 @@ type delivery struct {
 	mcpGateway            bool
 	readiness             domain.SecretDeliveryReadiness
 	blockHighRiskSkills   bool
-	blockHighRiskStdioMCP bool
 	gwSecrets             map[string]bool
 	secretIDs             []string
+	pluginSecretRefs      map[string]map[string]string
 	skipped               []string
 	skippedPlugins        []string
-	skippedGatewayMCPs    []string
 	skippedHighRiskSkills []string
 	skippedHighRiskMCPs   []string
+}
+
+func (d *delivery) desiredDigest(caps runtimeagent.Capabilities) ([]byte, error) {
+	caps.Revision = 0
+	caps.Skills = slices.Clone(caps.Skills)
+	for i := range caps.Skills {
+		sum := sha256.Sum256(caps.Skills[i].Zip)
+		caps.Skills[i].Zip = sum[:]
+	}
+	caps.Plugins = slices.Clone(caps.Plugins)
+	hasSecrets := false
+	for i := range caps.Plugins {
+		sum := sha256.Sum256(caps.Plugins[i].Zip)
+		caps.Plugins[i].Zip = sum[:]
+		hasSecrets = hasSecrets || len(caps.Plugins[i].Env) != 0
+	}
+	var mcpRefs []string
+	for _, m := range caps.MCP {
+		for _, values := range [][]runtimeagent.MCPValue{m.Env, m.Headers} {
+			for _, v := range values {
+				if v.Secret {
+					hasSecrets = true
+					mcpRefs = append(mcpRefs, v.SecretRef)
+				}
+			}
+		}
+	}
+	digest := sha256.New()
+	if d.s.box != nil && d.s.box.Configured() {
+		key, err := d.s.box.DeriveKey("capability-desired/v1")
+		if err != nil {
+			return nil, err
+		}
+		digest = hmac.New(sha256.New, key)
+		clear(key)
+	} else if hasSecrets {
+		return nil, secret.ErrNotConfigured
+	}
+	input := struct {
+		TenantID, InstanceID string
+		Payload              runtimeagent.Capabilities
+		SkippedGatewayMCPs   []string
+		MCPSecretRefs        []string
+		PluginSecretRefs     map[string]map[string]string
+	}{d.inst.TenantID, d.inst.ID, caps, caps.SkippedGatewayMCPs, mcpRefs, d.pluginSecretRefs}
+	if err := json.NewEncoder(digest).Encode(input); err != nil {
+		return nil, err
+	}
+	return digest.Sum(nil), nil
 }
 
 func selectWinningSkills(items []InstanceCapability) []InstanceCapability {
@@ -216,6 +330,57 @@ func skillWinnerBeats(candidate, current InstanceCapability) bool {
 		return candProj
 	}
 	return candidate.ID < current.ID
+}
+
+func winningCapabilityIDs(items []InstanceCapability, typ string) map[string]string {
+	winners := map[string]InstanceCapability{}
+	for _, item := range items {
+		if item.Type != typ || strings.TrimSpace(item.Name) == "" {
+			continue
+		}
+		key := strings.ToLower(strings.TrimSpace(item.Name))
+		current, exists := winners[key]
+		if !exists || namedCapabilityWinnerBeats(item, current) {
+			winners[key] = item
+		}
+	}
+	out := make(map[string]string, len(winners))
+	for key, item := range winners {
+		out[key] = item.ID
+	}
+	return out
+}
+
+func namedCapabilityWinnerBeats(candidate, current InstanceCapability) bool {
+	candidateProject := candidate.Source == "project"
+	currentProject := current.Source == "project"
+	if candidateProject != currentProject {
+		return candidateProject
+	}
+	return candidate.ID < current.ID
+}
+
+func deduplicatePolicyMCPs(items []domain.ManagedPolicyMCP) []domain.ManagedPolicyMCP {
+	winners := make(map[string]domain.ManagedPolicyMCP, len(items))
+	for _, item := range items {
+		key := strings.ToLower(strings.TrimSpace(item.Name))
+		if key == "" {
+			continue
+		}
+		if _, exists := winners[key]; !exists {
+			winners[key] = item
+		}
+	}
+	keys := make([]string, 0, len(winners))
+	for key := range winners {
+		keys = append(keys, key)
+	}
+	sort.Strings(keys)
+	out := make([]domain.ManagedPolicyMCP, 0, len(keys))
+	for _, key := range keys {
+		out = append(out, winners[key])
+	}
+	return out
 }
 
 func (d *delivery) skills(ctx context.Context, winners []InstanceCapability, out *runtimeagent.Capabilities) error {
@@ -311,6 +476,9 @@ func (d *delivery) secretValue(ctx context.Context, secretID string) (string, st
 		d.skipped = append(d.skipped, secretID)
 		return "", "", false, nil
 	}
+	if d.s.box == nil {
+		return "", "", false, secret.ErrNotConfigured
+	}
 	v, err := openSecretValue(d.s.box, sec.TenantID, sec.ID, sec.ValueEnc, sec.BoundDestination, sec.AadVersion)
 	if err != nil {
 		return "", "", false, fmt.Errorf("decrypt secret %s: %w", sec.ID, err)
@@ -339,60 +507,17 @@ func (d *delivery) values(ctx context.Context, vals []domain.MCPValue) ([]runtim
 	return out, nil
 }
 
-func (d *delivery) mcpServers(ctx context.Context, enabled map[string]bool, out *runtimeagent.Capabilities) error {
-	rows, err := d.q.ListMcpServers(ctx, d.inst.TenantID)
-	if err != nil {
-		return err
+func (d *delivery) materializeMCP(ctx context.Context, cfg domain.MCPConfig, m *runtimeagent.MCPPayload) error {
+	var err error
+	switch {
+	case cfg.Stdio != nil:
+		m.Env, err = d.values(ctx, cfg.Stdio.Env)
+	case m.GatewayProxy:
+		m.URL = ""
+	case cfg.Remote != nil:
+		m.Headers, err = d.values(ctx, cfg.Remote.Headers)
 	}
-	for _, r := range rows {
-		if !enabled[capKey(domain.CapabilityMCP, r.ID)] {
-			continue
-		}
-		var cfg domain.MCPConfig
-		if err := json.Unmarshal(r.Config, &cfg); err != nil {
-			return fmt.Errorf("decode mcp %s: %w", r.ID, err)
-		}
-		if r.Kind == "stdio" && d.blockHighRiskStdioMCP {
-			blocked := r.ScanStatus == skillscan.StatusHigh
-			if !blocked && (r.ScanStatus == "" || r.ScanStatus == skillscan.StatusPending) && cfg.Stdio != nil {
-				if scanMcpStdioConfig(cfg.Stdio).Status == skillscan.StatusHigh {
-					blocked = true
-				}
-			}
-			if blocked {
-				d.skippedHighRiskMCPs = append(d.skippedHighRiskMCPs, r.ID)
-				continue
-			}
-		}
-		m := runtimeagent.MCPPayload{
-			ID: r.ID, TenantID: r.TenantID, ProjectID: r.ProjectID,
-			Name: r.Name, Agents: r.ApplicableAgents, Kind: r.Kind, Version: r.ConfigVersion,
-			DisabledTools: slices.Clone(cfg.DisabledTools),
-		}
-		if st := cfg.Stdio; st != nil {
-			m.Command, m.Args = st.Command, st.Args
-			if m.Env, err = d.values(ctx, st.Env); err != nil {
-				return err
-			}
-		}
-		if rm := cfg.Remote; rm != nil {
-			if rm.IsGatewayProxied() {
-				if !d.mcpGateway {
-					d.skippedGatewayMCPs = append(d.skippedGatewayMCPs, r.Name)
-					continue
-				}
-				m.Transport = rm.Transport
-				m.GatewayProxy = true
-			} else {
-				m.URL, m.Transport = rm.URL, rm.Transport
-				if m.Headers, err = d.values(ctx, rm.Headers); err != nil {
-					return err
-				}
-			}
-		}
-		out.MCP = append(out.MCP, m)
-	}
-	return nil
+	return err
 }
 
 func (d *delivery) plugins(ctx context.Context, enabled map[string]bool, out *runtimeagent.Capabilities) error {
@@ -435,8 +560,9 @@ func (d *delivery) plugins(ctx context.Context, enabled map[string]bool, out *ru
 			ID: r.ID, Name: r.Name, Agent: r.Agent, Tag: capsync.PluginTag(manifest.Version, pkg.Version), Zip: pkg.Content,
 		}}
 		var available []PluginSecretRef
+		var versions map[string]string
 		for _, ref := range refs {
-			v, _, ok, err := d.secretValue(ctx, ref.SecretID)
+			v, version, ok, err := d.secretValue(ctx, ref.SecretID)
 			if err != nil {
 				return err
 			}
@@ -444,13 +570,21 @@ func (d *delivery) plugins(ctx context.Context, enabled map[string]bool, out *ru
 				available = append(available, ref)
 				if p.Env == nil {
 					p.Env = map[string]string{}
+					versions = map[string]string{}
 				}
 				p.Env[ref.EnvName] = v
+				versions[ref.EnvName] = version
 			}
 		}
 		if err := checkRequiredPluginSecrets(manifest.Env, available); err != nil {
 			d.skippedPlugins = append(d.skippedPlugins, r.ID)
 			continue
+		}
+		if len(versions) != 0 {
+			if d.pluginSecretRefs == nil {
+				d.pluginSecretRefs = make(map[string]map[string]string)
+			}
+			d.pluginSecretRefs[r.ID] = versions
 		}
 		out.Plugins = append(out.Plugins, p)
 	}
@@ -476,25 +610,48 @@ func (d *delivery) instructions(ctx context.Context, enabled map[string]bool, ou
 	return nil
 }
 
-func (d *delivery) subagents(ctx context.Context, enabled map[string]bool, out *runtimeagent.Capabilities) error {
-	rows, err := d.q.ListSubagents(ctx, d.inst.TenantID)
-	if err != nil {
-		return err
+func selectWinningSubagents(items []InstanceCapability, rows map[string]*sqlc.Subagent) []capsync.Subagent {
+	if len(rows) == 0 {
+		return nil
 	}
-	for _, r := range rows {
-		if !enabled[capKey(domain.CapabilitySubagent, r.ID)] {
+	targets := make(map[string][]string)
+	var eligible []InstanceCapability
+	for _, agent := range domain.SupportedAgents {
+		if !capsync.SupportsSubagents(agent) {
 			continue
 		}
-		out.Subagents = append(out.Subagents, capsync.Subagent{
-			ID:          r.ID,
-			Name:        r.Name,
-			Description: r.Description,
-			Model:       r.Model,
-			Effort:      r.Effort,
-			Tools:       r.Tools,
-			Prompt:      r.Prompt,
-			Agents:      r.ApplicableAgents,
+		eligible = eligible[:0]
+		for _, item := range items {
+			if item.Type != domain.CapabilitySubagent || !item.Enabled {
+				continue
+			}
+			agents := rows[item.ID].ApplicableAgents
+			if len(agents) == 0 || slices.Contains(agents, agent) {
+				eligible = append(eligible, item)
+			}
+		}
+		for _, id := range winningCapabilityIDs(eligible, domain.CapabilitySubagent) {
+			targets[id] = append(targets[id], agent)
+		}
+	}
+
+	out := make([]capsync.Subagent, 0, len(targets))
+	for i := range items {
+		item := &items[i]
+		if item.Type != domain.CapabilitySubagent {
+			continue
+		}
+		agents := targets[item.ID]
+		item.Enabled = len(agents) > 0
+		if !item.Enabled {
+			continue
+		}
+		r := rows[item.ID]
+		out = append(out, capsync.Subagent{
+			ID: r.ID, Name: item.Name, Agents: agents,
+			Description: r.Description, Model: r.Model, Effort: r.Effort, Tools: r.Tools, Prompt: r.Prompt,
 		})
 	}
-	return nil
+	sort.Slice(out, func(i, j int) bool { return out[i].ID < out[j].ID })
+	return out
 }

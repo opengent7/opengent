@@ -13,6 +13,7 @@ import (
 	"slices"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -152,7 +153,8 @@ func TestEnsureSyncsImageCreatesPersistentSandboxAndStartsInit(t *testing.T) {
 	require.True(t, ok)
 	assert.True(t, st.Mounted, "the identity directory is mounted as tmpfs before og-init starts")
 	assert.True(t, st.InitRunning)
-	assert.Equal(t, "ogi_1", st.InitEnv[sandbox.TokenEnv], "the bootstrap token is passed in og-init's command environment")
+	assert.NotContains(t, st.InitEnv, sandbox.TokenEnv)
+	assert.Equal(t, []string{"ogi_1"}, st.Tokens)
 }
 
 func TestEnsureIsIdempotentAndNeverResumesARunningSandbox(t *testing.T) {
@@ -163,9 +165,21 @@ func TestEnsureIsIdempotentAndNeverResumesARunningSandbox(t *testing.T) {
 	require.NoError(t, x.d.Ensure(ctx, x.target, x.req("ins_01ABC", "ogi_2")))
 	second, _ := x.f.Session("og-01ABC")
 	assert.Equal(t, first.ID, second.ID)
-	assert.Equal(t, "ogi_1", second.InitEnv[sandbox.TokenEnv], "og-init is not started twice in one session")
+	assert.NotContains(t, second.InitEnv, sandbox.TokenEnv)
+	assert.Equal(t, []string{"ogi_1", "ogi_2"}, second.Tokens)
+	assert.Equal(t, 5, countCalls(x.f, "POST /v2/sandboxes/sessions/"), "two preparations, two deliveries and just one init")
 	assert.Equal(t, 0, x.f.Resumes())
 	assert.Equal(t, 1, countCalls(x.f, "POST /v3/sandboxes"))
+}
+
+func TestEnsureWithTokenBindsTokenToTheVerifiedSession(t *testing.T) {
+	x := setup(t)
+	req := x.req("ins_01ABC", "")
+	require.NoError(t, x.d.EnsureWithToken(context.Background(), x.target, req, "ogi_bound"))
+	s, ok := x.f.Session("og-01ABC")
+	require.True(t, ok)
+	assert.Empty(t, s.InitEnv[sandbox.TokenEnv])
+	assert.Equal(t, []string{"ogi_bound"}, s.Tokens)
 }
 
 func countCalls(f *verceltest.Server, prefix string) int {
@@ -318,6 +332,7 @@ func TestDeletePurgesSandboxAndSnapshots(t *testing.T) {
 
 func TestDeleteReportsCleanupRequiredWhenSnapshotsRemain(t *testing.T) {
 	x := setup(t)
+	x.d.Proofs = &proofStore{}
 	ctx := context.Background()
 	req := x.req("ins_01ABC", "ogi_1")
 	require.NoError(t, x.d.Ensure(ctx, x.target, req))
@@ -428,7 +443,27 @@ func TestRetriesRateLimitsAndWaitsForImagePreparation(t *testing.T) {
 	x.f.Fail(http.MethodPost, "/v3/sandboxes", http.StatusBadRequest, codeImageNotReady, 2)
 	require.NoError(t, x.d.Ensure(context.Background(), x.target, x.req("ins_01ABC", "ogi_1")))
 	assert.Equal(t, 3, countCalls(x.f, "POST /v3/sandboxes"), "image_not_ready is retried")
-	assert.Equal(t, 3, countCalls(x.f, "GET /v2/sandboxes/og-01ABC?"), "429 is retried with Retry-After")
+	assert.Equal(t, 9, countCalls(x.f, "GET /v2/sandboxes/og-01ABC?"), "two 429 retries, initial read, three create checks and three command checks")
+}
+
+func TestEnsureRetriesOneRead503WithoutRepeatingResume(t *testing.T) {
+	x := setup(t)
+	ctx := context.Background()
+	req := x.req("ins_01ABC", "ogi_1")
+	require.NoError(t, x.d.Ensure(ctx, x.target, req))
+	require.NoError(t, x.d.Stop(ctx, x.target, provider.StopRequest{Instance: req.Instance}))
+	x.f.Fail(http.MethodGet, "/v2/sandboxes/og-01ABC", http.StatusServiceUnavailable, "unavailable", 1)
+	before := x.f.Calls()
+	require.NoError(t, x.d.Ensure(ctx, x.target, req))
+	assert.Equal(t, 1, x.f.Resumes(), "a transient read failure must not duplicate the resume mutation")
+	after := x.f.Calls()
+	reads := 0
+	for _, c := range after[len(before):] {
+		if strings.HasPrefix(c, "GET /v2/sandboxes/og-01ABC?") && !strings.Contains(c, "resume=true") {
+			reads++
+		}
+	}
+	assert.Equal(t, 6, reads, "one retry, one read and four rechecks before resume, prepare, init and delivery")
 }
 
 func TestImageSyncIsIdempotentByDigest(t *testing.T) {
@@ -575,7 +610,8 @@ func TestErrorMapping(t *testing.T) {
 	assert.False(t, isGone(e(410, codeSnapshotNotFound, "")), "a lost snapshot is not a stopped session")
 	assert.True(t, isSnapshotLost(e(410, codeSnapshotNotFound, "")))
 	assert.True(t, isImageNotReady(e(400, codeImageNotReady, "")))
-	assert.True(t, isNameTaken(e(409, "conflict", "")))
+	assert.False(t, isNameTaken(e(409, "conflict", "")))
+	assert.True(t, isNameTaken(e(409, "sandbox_already_exists", "")))
 	assert.True(t, isNameTaken(e(400, "bad_request", "A sandbox with the name 'x' already exists for this project.")))
 	assert.False(t, isNameTaken(e(400, "bad_request", "invalid resources")))
 	assert.True(t, isAuth(e(401, "", "")))
@@ -615,6 +651,88 @@ func TestSnapshotRetentionFollowsTargetSettings(t *testing.T) {
 	before := countCalls(x.f, "PATCH /v2/sandboxes/og-01ABC")
 	require.NoError(t, x.d.Ensure(ctx, x.target, req))
 	assert.Equal(t, before, countCalls(x.f, "PATCH /v2/sandboxes/og-01ABC"))
+}
+
+func TestSnapshotsRejectAmbiguousPagination(t *testing.T) {
+	for _, tc := range []struct {
+		name  string
+		pages int
+		ok    bool
+	}{
+		{"cursor self loop", 2, false},
+		{"alternating cursors", 3, false},
+		{"duplicate snapshot", 2, false},
+		{"page limit", 100, false},
+		{"empty first page", 2, true},
+		{"large numeric cursor", 2, true},
+		{"invalid cursor", 1, false},
+		{"snapshot list missing", 1, false},
+		{"pagination missing", 1, false},
+		{"count missing", 1, false},
+		{"last allowed page", 100, true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			var pages atomic.Int32
+			srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				page := int(pages.Add(1))
+				cursor := r.URL.Query().Get("cursor")
+				item := apiSnapshot{ID: "snap_1", SourceSessionID: "sbx_1", Status: "created"}
+				items := []apiSnapshot{}
+				var next any
+				switch tc.name {
+				case "cursor self loop":
+					next = "same"
+				case "alternating cursors":
+					next = "a"
+					if cursor == "a" {
+						next = "b"
+					}
+				case "duplicate snapshot":
+					items = append(items, item)
+					if page == 1 {
+						next = "next"
+					}
+				case "page limit", "last allowed page":
+					if page < 100 || !tc.ok {
+						next = page
+					} else {
+						items = append(items, item)
+					}
+				case "empty first page", "large numeric cursor":
+					if page == 1 {
+						next = "next"
+						if tc.name == "large numeric cursor" {
+							next = int64(9007199254740993)
+						}
+					} else if cursor == "next" || cursor == "9007199254740993" {
+						items = append(items, item)
+					}
+				case "invalid cursor":
+					next = true
+				case "snapshot list missing":
+					items = nil
+				case "pagination missing":
+					_ = json.NewEncoder(w).Encode(map[string]any{"snapshots": items})
+					return
+				case "count missing":
+					_ = json.NewEncoder(w).Encode(map[string]any{"snapshots": items, "pagination": map[string]any{"next": nil}})
+					return
+				}
+				_ = json.NewEncoder(w).Encode(map[string]any{"snapshots": items, "pagination": map[string]any{"count": len(items), "next": next}})
+			}))
+			defer srv.Close()
+			d := &Driver{HTTP: srv.Client()}
+			target := sandbox.Target{TenantID: "tnt_1", Endpoint: srv.URL, Options: map[string]string{OptionTeamID: "team_1", OptionProjectID: "prj_1"}}
+			sources, err := d.snapshots(t.Context(), target, "og-01ABC")
+			require.Equal(t, tc.pages, int(pages.Load()))
+			if tc.ok {
+				require.NoError(t, err)
+				require.Equal(t, map[string]string{"snap_1": "sbx_1"}, sources)
+			} else {
+				require.ErrorIs(t, err, ErrOwnership)
+			}
+		})
+	}
 }
 
 func TestShapeMismatch(t *testing.T) {
@@ -658,6 +776,21 @@ func TestStrictPlanCheck(t *testing.T) {
 }
 
 func TestStopPinsSessionAndRespectsAllowAbsent(t *testing.T) {
+	project := func(w http.ResponseWriter) {
+		_, _ = io.WriteString(w, `{"id":"prj_1","accountId":"team_1","name":"opengent"}`)
+	}
+	emptySnapshots := func(w http.ResponseWriter) {
+		_, _ = io.WriteString(w, `{"snapshots":[],"pagination":{"count":0,"next":null}}`)
+	}
+	running := func(id, status string) map[string]any {
+		return map[string]any{
+			"sandbox": map[string]any{
+				"name": "og-01ABC", "teamId": "team_1", "projectId": "prj_1", "status": status, "currentSessionId": id,
+				"tags": map[string]string{tagInstance: "ins_01ABC", tagTenant: "tnt_1"},
+			},
+			"session": map[string]any{"id": id, "teamId": "team_1", "projectId": "prj_1", "sourceSandboxName": "og-01ABC", "status": status},
+		}
+	}
 	var (
 		mu             sync.Mutex
 		status         = "running"
@@ -669,6 +802,10 @@ func TestStopPinsSessionAndRespectsAllowAbsent(t *testing.T) {
 		mu.Lock()
 		defer mu.Unlock()
 		switch {
+		case r.URL.Path == "/v9/projects/prj_1":
+			project(w)
+		case r.URL.Path == "/v2/sandboxes/snapshots":
+			emptySnapshots(w)
 		case r.Method == http.MethodGet && strings.HasPrefix(r.URL.Path, "/v2/sandboxes/"):
 			if missing {
 				w.WriteHeader(http.StatusNotFound)
@@ -676,13 +813,7 @@ func TestStopPinsSessionAndRespectsAllowAbsent(t *testing.T) {
 				return
 			}
 			w.Header().Set("Content-Type", "application/json")
-			_ = json.NewEncoder(w).Encode(map[string]any{
-				"sandbox": map[string]any{
-					"name":             "og-01ABC",
-					"status":           status,
-					"currentSessionId": currentSession,
-				},
-			})
+			_ = json.NewEncoder(w).Encode(running(currentSession, status))
 		case r.Method == http.MethodPost && strings.HasPrefix(r.URL.Path, "/v2/sandboxes/sessions/") && strings.HasSuffix(r.URL.Path, "/stop"):
 			sess := strings.TrimSuffix(strings.TrimPrefix(r.URL.Path, "/v2/sandboxes/sessions/"), "/stop")
 			stoppedSess = append(stoppedSess, sess)
@@ -697,7 +828,7 @@ func TestStopPinsSessionAndRespectsAllowAbsent(t *testing.T) {
 
 	d := &Driver{HTTP: srv.Client(), PollInterval: 2 * time.Millisecond}
 	tgt := sandbox.Target{
-		ID: "tgt_v", Driver: "vercel", Endpoint: srv.URL, APIKey: "tok",
+		ID: "tgt_v", TenantID: "tnt_1", Driver: "vercel", Endpoint: srv.URL, APIKey: "tok",
 		Options: map[string]string{OptionTeamID: "team_1", OptionProjectID: "prj_1"},
 	}
 	inst := provider.Instance{ID: "ins_01ABC", TenantID: "tnt_1", TargetID: "tgt_v"}
@@ -727,11 +858,13 @@ func TestStopPinsSessionAndRespectsAllowAbsent(t *testing.T) {
 		mu404.Lock()
 		defer mu404.Unlock()
 		switch {
+		case r.URL.Path == "/v9/projects/prj_1":
+			project(w)
+		case r.URL.Path == "/v2/sandboxes/snapshots":
+			emptySnapshots(w)
 		case r.Method == http.MethodGet && strings.Contains(r.URL.Path, "/v2/sandboxes/"):
 			w.Header().Set("Content-Type", "application/json")
-			_ = json.NewEncoder(w).Encode(map[string]any{
-				"sandbox": map[string]any{"name": "og-01ABC", "status": "running", "currentSessionId": cur404},
-			})
+			_ = json.NewEncoder(w).Encode(running(cur404, "running"))
 		case r.Method == http.MethodPost && strings.HasSuffix(r.URL.Path, "/stop"):
 			parts := strings.Split(strings.Trim(r.URL.Path, "/"), "/")
 			sid := parts[len(parts)-2]
@@ -746,7 +879,7 @@ func TestStopPinsSessionAndRespectsAllowAbsent(t *testing.T) {
 	defer srv404.Close()
 	d404 := &Driver{HTTP: srv404.Client(), PollInterval: 2 * time.Millisecond}
 	tgt404 := sandbox.Target{
-		ID: "tgt_v404", Driver: "vercel", Endpoint: srv404.URL, APIKey: "tok",
+		ID: inst.TargetID, TenantID: "tnt_1", Driver: "vercel", Endpoint: srv404.URL, APIKey: "tok",
 		Options: map[string]string{OptionTeamID: "team_1", OptionProjectID: "prj_1"},
 	}
 	err = d404.Stop(context.Background(), tgt404, provider.StopRequest{AttemptID: "op_404.1", Instance: inst, ExpectedRunID: "sess_old"})
@@ -767,11 +900,13 @@ func TestStopPinsSessionAndRespectsAllowAbsent(t *testing.T) {
 		muBusy.Lock()
 		defer muBusy.Unlock()
 		switch {
+		case r.URL.Path == "/v9/projects/prj_1":
+			project(w)
+		case r.URL.Path == "/v2/sandboxes/snapshots":
+			emptySnapshots(w)
 		case r.Method == http.MethodGet && strings.Contains(r.URL.Path, "/v2/sandboxes/"):
 			w.Header().Set("Content-Type", "application/json")
-			_ = json.NewEncoder(w).Encode(map[string]any{
-				"sandbox": map[string]any{"name": "og-01ABC", "status": "running", "currentSessionId": curBusy},
-			})
+			_ = json.NewEncoder(w).Encode(running(curBusy, "running"))
 		case r.Method == http.MethodPost && strings.HasSuffix(r.URL.Path, "/stop"):
 			switch busyMode {
 			case "switch":
@@ -803,7 +938,7 @@ func TestStopPinsSessionAndRespectsAllowAbsent(t *testing.T) {
 	defer srvBusy.Close()
 	dBusy := &Driver{HTTP: srvBusy.Client(), PollInterval: 25 * time.Millisecond}
 	tgtBusy := sandbox.Target{
-		ID: "tgt_vbusy", Driver: "vercel", Endpoint: srvBusy.URL, APIKey: "tok",
+		ID: inst.TargetID, TenantID: "tnt_1", Driver: "vercel", Endpoint: srvBusy.URL, APIKey: "tok",
 		Options: map[string]string{OptionTeamID: "team_1", OptionProjectID: "prj_1"},
 	}
 	err = dBusy.Stop(context.Background(), tgtBusy, provider.StopRequest{AttemptID: "op_busy_switch.1", Instance: inst, ExpectedRunID: "sess_snap"})

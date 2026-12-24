@@ -2,7 +2,6 @@ package service
 
 import (
 	"context"
-	"errors"
 	"fmt"
 
 	"github.com/jackc/pgx/v5"
@@ -67,24 +66,8 @@ func sandboxUpgradeRebuildDue(ctx context.Context, q *sqlc.Queries, inst sqlc.Ag
 }
 
 func pendingChangeApplies(ctx context.Context, q *sqlc.Queries, inst sqlc.AgentInstance) (bool, error) {
-	pending, err := domain.ParsePendingImage(inst.PendingImage)
-	if err != nil {
-		return false, err
-	}
-	if pending != nil {
-		return pendingImageReady(ctx, q, inst, pending)
-	}
-	if !inst.PendingRuntimeVersionID.Valid || inst.PendingRuntimeVersionID.String == inst.RuntimeVersionID {
-		return false, nil
-	}
-	rv, err := q.GetRuntimeVersion(ctx, inst.PendingRuntimeVersionID.String)
-	if errors.Is(err, pgx.ErrNoRows) {
-		return false, nil
-	}
-	if err != nil {
-		return false, err
-	}
-	return rv.Status == domain.RuntimePublished || rv.Status == domain.RuntimeDeprecated, nil
+	_, ready, err := lifecycle.PreviewPending(ctx, q, inst)
+	return ready, err
 }
 
 func (s *InstanceService) restartAsRebuild(ctx context.Context, q *sqlc.Queries, tx pgx.Tx, inst sqlc.AgentInstance, actor lifecycle.Actor,

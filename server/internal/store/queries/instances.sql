@@ -317,20 +317,21 @@ WHERE tenant_id = sqlc.arg('tenant_id')
 -- 同一实例已有进行中的操作时不插入、不返回行（调用方得到 ErrNoRows）：用 ON CONFLICT 而不是让唯一约束报错，
 -- 否则 PostgreSQL 会中止整个事务，调用方即使跳过这个实例，事务也无法提交。
 INSERT INTO operations (id, tenant_id, project_id, instance_id, type, status, phase, actor_type, requested_by, idempotency_key,
-                        started_at, finished_at, target_id, worker_version)
-VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, 2)
+                        started_at, finished_at, target_id, worker_version, created_at, phase_started_at, updated_at)
+VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, 2,
+        coalesce($11, statement_timestamp()), coalesce($11, statement_timestamp()), statement_timestamp())
 ON CONFLICT (instance_id) WHERE status IN ('pending', 'running') DO NOTHING
 RETURNING *;
 
 -- name: SetOperationSnapshotParams :one
 UPDATE operations
 SET snapshot_id = sqlc.narg('snapshot_id'), restore_snapshot_id = sqlc.narg('restore_snapshot_id'),
-    resume_state = sqlc.arg('resume_state'), rebuild_target_id = sqlc.narg('rebuild_target_id'), updated_at = now()
+    resume_state = sqlc.arg('resume_state'), rebuild_target_id = sqlc.narg('rebuild_target_id'), updated_at = statement_timestamp()
 WHERE tenant_id = sqlc.arg('tenant_id') AND id = sqlc.arg('id')
 RETURNING *;
 
 -- name: SetOperationRebuildFallbackAllowed :exec
-UPDATE operations SET rebuild_fallback_allowed = sqlc.arg('allowed'), updated_at = now()
+UPDATE operations SET rebuild_fallback_allowed = sqlc.arg('allowed'), updated_at = statement_timestamp()
 WHERE tenant_id = sqlc.arg('tenant_id') AND id = sqlc.arg('id');
 
 -- name: SetInstanceRebuildWarning :exec
@@ -362,7 +363,7 @@ SELECT pg_advisory_xact_lock(hashtextextended(
 ));
 
 -- name: SetOperationIdempotencyFingerprint :exec
-UPDATE operations SET idempotency_fingerprint = sqlc.arg('fingerprint'), updated_at = now()
+UPDATE operations SET idempotency_fingerprint = sqlc.arg('fingerprint'), updated_at = statement_timestamp()
 WHERE tenant_id = sqlc.arg('tenant_id') AND id = sqlc.arg('id');
 
 -- name: GetActiveOperation :one
@@ -403,6 +404,7 @@ SET phase = sqlc.arg('phase'), status = 'running', worker_version = 2,
     ensure_dispatched = ensure_dispatched OR sqlc.arg('phase')::text IN ('await_ensure', 'await_snapshot_ensure'),
     phase_attempts = phase_attempts + 1,
     node_result = '', node_error = '', node_storage_absent_verified = false,
+    node_data_generation = 0, node_data_owner_op_id = '', node_data_verified = false,
     waiting_reason = '', waiting_message = '', waiting_since = NULL,
     phase_started_at = now(), started_at = coalesce(started_at, now()), updated_at = now()
 WHERE tenant_id = sqlc.arg('tenant_id') AND id = sqlc.arg('id')
@@ -506,6 +508,9 @@ UPDATE operations o
 SET node_result = sqlc.arg('node_result'),
     node_error = sqlc.arg('node_error'),
     node_storage_absent_verified = sqlc.arg('storage_absent_verified'),
+    node_data_generation = sqlc.arg('node_data_generation'),
+    node_data_owner_op_id = sqlc.arg('node_data_owner_op_id'),
+    node_data_verified = sqlc.arg('node_data_verified'),
     updated_at = now()
 FROM agent_instances i
 WHERE o.id = sqlc.arg('id')
@@ -514,7 +519,22 @@ WHERE o.id = sqlc.arg('id')
   AND o.node_result = ''
   AND i.id = o.instance_id AND i.tenant_id = o.tenant_id AND i.node_id = sqlc.arg('node_id')
 RETURNING o.id, o.tenant_id, o.instance_id, o.type, o.attempts, o.node_storage_absent_verified,
-          i.data_class, i.data_generation, i.target_id;
+          o.node_data_generation, o.node_data_owner_op_id, o.node_data_verified, o.phase,
+          i.data_class, i.data_generation, i.data_owner_op_id, i.target_id;
+
+-- name: ReleaseUndeliveredInstanceData :execrows
+-- An explicit transport rejection proves that this attempt never reached the protected node.
+-- Do not release data ownership after an ambiguous delivery or a later result.
+UPDATE agent_instances i
+SET data_dispatched = false, data_owner_op_id = '', updated_at = now()
+FROM operations o
+WHERE i.tenant_id = sqlc.arg('tenant_id') AND i.id = sqlc.arg('instance_id')
+  AND i.data_generation = sqlc.arg('data_generation')
+  AND i.data_dispatched AND NOT i.data_verified
+  AND i.data_owner_op_id = sqlc.arg('data_owner_op_id')
+  AND o.tenant_id = i.tenant_id AND o.id = sqlc.arg('operation_id') AND o.instance_id = i.id
+  AND o.status = 'running' AND o.phase = 'await_ensure' AND o.attempts = sqlc.arg('attempts')
+  AND o.node_result = '' AND o.ensure_dispatched;
 
 -- name: RecordOperationProviderResult :execrows
 -- scope: platform 控制面在沙箱平台调用返回后按操作 ID 与命令序号写回结果。
@@ -533,7 +553,8 @@ SELECT * FROM agent_instances WHERE tenant_id = $1 AND id = $2;
 -- name: GetInstanceRoute :one
 -- scope: platform Gateway 按实例域名中的全局唯一实例 ID 查找路由与访问条件。
 SELECT i.id, i.tenant_id, i.project_id, i.owner_id, i.state, i.node_id,
-       t.status AS tenant_status,
+       i.runtime_version_id, i.sandbox_runtime_version_id, i.runtime_run_op_id, i.policy_remote_pending,
+       i.policy_generation, i.runtime_version_mutation_seq, t.status AS tenant_status,
        p.status AS project_status,
        coalesce(m.status, '')::text AS membership_status,
        (pm.user_id IS NOT NULL)::boolean AS owner_in_project
@@ -546,7 +567,8 @@ WHERE i.id = $1 AND i.state <> 'purged';
 
 -- name: GetInstanceAccessRow :one
 SELECT i.id, i.tenant_id, i.project_id, i.owner_id, i.state, i.node_id, i.environment_id_status,
-       t.status AS tenant_status,
+       i.runtime_version_id, i.sandbox_runtime_version_id, i.runtime_run_op_id, i.policy_remote_pending,
+       i.policy_generation, i.runtime_version_mutation_seq, t.status AS tenant_status,
        p.status AS project_status,
        coalesce(m.status, '')::text AS membership_status,
        (pm.user_id IS NOT NULL)::boolean AS owner_in_project
@@ -695,7 +717,8 @@ LIMIT 100;
 
 -- name: AdvanceInstanceDataGeneration :one
 -- 重建无法备份当前数据时换用下一组持久卷（D-079）；与操作进入调度阶段在同一事务中提交，重试不会重复递增。
-UPDATE agent_instances SET data_generation = data_generation + 1, updated_at = now()
+UPDATE agent_instances SET data_generation = data_generation + 1,
+    data_owner_op_id = '', data_dispatched = false, data_verified = false, updated_at = now()
 WHERE tenant_id = sqlc.arg('tenant_id') AND id = sqlc.arg('id')
 RETURNING *;
 
@@ -711,8 +734,46 @@ SET runtime_version_id = sqlc.arg('runtime_version_id'), image = sqlc.arg('image
 WHERE tenant_id = sqlc.arg('tenant_id') AND id = sqlc.arg('id')
 RETURNING *;
 
+-- name: BindRolloutOperation :execrows
+UPDATE operations
+SET applied_rollout_id = sqlc.arg('rollout_id')::text,
+    applied_rollout_seq = sqlc.arg('mutation_seq')::bigint,
+    updated_at = statement_timestamp()
+WHERE tenant_id = sqlc.arg('tenant_id') AND instance_id = sqlc.arg('instance_id')
+  AND id = sqlc.arg('operation_id') AND status IN ('pending', 'running')
+  AND applied_rollout_id IS NULL;
+
+-- name: GetAppliedRolloutOperation :one
+-- 节点围栏会随后续启动或快照前移，按实际切换的计划和代次查找执行操作。
+SELECT * FROM operations
+WHERE tenant_id = sqlc.arg('tenant_id') AND instance_id = sqlc.arg('instance_id')
+  AND applied_rollout_id = sqlc.arg('rollout_id')::text
+  AND applied_rollout_seq = sqlc.arg('mutation_seq')::bigint
+  AND created_at >= sqlc.arg('registered_at')
+ORDER BY created_at DESC, id DESC LIMIT 1;
+
+-- name: GetRolloutRecoveryOperation :one
+-- 版本已切换但启动失败时，取之后首次成功派发并完成的启动，避免后续普通重启再次改写归属。
+SELECT * FROM operations
+WHERE tenant_id = sqlc.arg('tenant_id') AND instance_id = sqlc.arg('instance_id')
+  AND created_at >= sqlc.arg('failed_at') AND applied_rollout_id IS NULL
+  AND status = 'succeeded' AND ensure_dispatched
+  AND type IN ('start', 'wake', 'restart', 'retry', 'rebuild', 'restore')
+ORDER BY created_at, id LIMIT 1;
+
+-- name: GetLegacyRolloutOperationBeforeSnapshot :one
+-- 旧副本没有切换记录，仅在快照改写围栏后回看此前派发的最近一次启动。
+SELECT o.* FROM operations o
+JOIN operations snap ON snap.tenant_id = o.tenant_id AND snap.instance_id = o.instance_id
+WHERE o.tenant_id = sqlc.arg('tenant_id') AND o.instance_id = sqlc.arg('instance_id')
+  AND snap.id = sqlc.arg('last_ensure_id') AND snap.type = 'snapshot' AND snap.ensure_dispatched
+  AND o.created_at >= sqlc.arg('registered_at') AND o.finished_at <= snap.created_at
+  AND o.status IN ('succeeded', 'failed') AND o.ensure_dispatched AND o.applied_rollout_id IS NULL
+  AND o.type IN ('start', 'wake', 'restart', 'retry', 'rebuild', 'restore')
+ORDER BY o.created_at DESC, o.id DESC LIMIT 1;
+
 -- name: ApplyRolloutInstanceRuntimeImage :one
--- 灰度待生效版本在启动前兑现时保留 last_runtime_rollout_id 与 runtime_version_mutation_seq，供 RefreshRuntimeRolloutProgress 归因。
+-- 灰度待生效版本在启动前兑现时保留 last_runtime_rollout_id 与 runtime_version_mutation_seq，供灰度进度核对实际生效版本及归因。
 UPDATE agent_instances
 SET runtime_version_id = sqlc.arg('runtime_version_id'), image = sqlc.arg('image'),
     custom_image_id = sqlc.narg('custom_image_id'), custom_image_build_id = sqlc.narg('custom_image_build_id'),
@@ -898,6 +959,8 @@ WHERE tenant_id = sqlc.arg('tenant_id') AND id = sqlc.arg('id');
 -- name: AllocateInstanceT3MigrationConfigSeq :one
 UPDATE agent_instances
 SET t3_migration_config_seq = t3_migration_config_seq + 1,
+    policy_generation = CASE WHEN sqlc.arg('enable_projection')::boolean AND policy_generation = 0
+                             THEN 1 ELSE policy_generation END,
     t3_migration_boot_epoch = '',
     t3_migration_max_seen_boot_id = 0,
     t3_migration_unverified_runtime_id = sqlc.arg('unverified_runtime_id'),
@@ -942,3 +1005,47 @@ WHERE tenant_id = sqlc.arg('tenant_id')
   AND t3_migration_config_seq = sqlc.arg('expected_config_seq')
   AND t3_migration_boot_epoch = sqlc.arg('expected_boot_epoch')
   AND sqlc.arg('observed_boot_id') >= t3_migration_max_seen_boot_id;
+
+-- name: MarkInstanceDataDispatched :one
+-- 仅允许本代的首个操作认领数据，重复派发不再次赋予建卷资格。
+UPDATE agent_instances
+SET data_owner_op_id = sqlc.arg('data_owner_op_id'), data_dispatched = true, updated_at = now()
+WHERE tenant_id = sqlc.arg('tenant_id') AND id = sqlc.arg('id')
+  AND data_generation = sqlc.arg('data_generation') AND NOT data_dispatched AND NOT data_verified
+  AND data_owner_op_id = '' AND sqlc.arg('data_owner_op_id')::text <> '' AND state <> 'purged'
+RETURNING *;
+
+-- name: MarkInstanceDataVerified :execrows
+UPDATE agent_instances
+SET data_verified = true, updated_at = now()
+WHERE tenant_id = sqlc.arg('tenant_id') AND id = sqlc.arg('id')
+  AND data_generation = sqlc.arg('data_generation') AND data_dispatched AND state <> 'purged'
+  AND data_owner_op_id = sqlc.arg('data_owner_op_id') AND data_owner_op_id <> '';
+
+-- name: AdvanceTenantPolicyGeneration :execrows
+-- 收紧时先关闭入口。后续放宽仍需同代运行端确认。
+UPDATE agent_instances
+SET policy_generation = policy_generation + 1,
+    policy_remote_pending = policy_remote_pending OR sqlc.arg('block_remote')::boolean,
+    updated_at = now()
+WHERE tenant_id = sqlc.arg('tenant_id') AND state <> 'purged';
+
+-- name: ConfirmInstancePolicyReceipt :execrows
+-- 仅提交经运行端和控制面共同验证的回执。同序只接受相同回执。
+UPDATE agent_instances
+SET policy_receipt = sqlc.arg('receipt')::jsonb,
+    policy_receipt_seq = sqlc.arg('config_seq'),
+    capability_applied_grants = CASE WHEN sqlc.arg('clear_pending')::boolean THEN capability_desired_grants ELSE capability_applied_grants END,
+    capability_revocation_pending = capability_revocation_pending AND NOT sqlc.arg('clear_pending')::boolean,
+    policy_remote_pending = CASE WHEN sqlc.arg('clear_pending')::boolean THEN false ELSE policy_remote_pending END,
+    updated_at = now()
+WHERE tenant_id = sqlc.arg('tenant_id') AND id = sqlc.arg('id') AND state <> 'purged'
+  AND policy_generation = sqlc.arg('policy_generation')
+  AND (capability_desired_revision = 0 OR capability_desired_revision = capability_sync_revision)
+  AND (NOT capability_revocation_pending OR
+       (sqlc.arg('clear_pending')::boolean AND policy_receipt_seq < sqlc.arg('config_seq')))
+  AND t3_migration_config_seq = sqlc.arg('config_seq') AND t3_migration_config_seq > 0
+  AND t3_migration_boot_epoch = sqlc.arg('boot_epoch') AND t3_migration_boot_epoch <> ''
+  AND t3_migration_observed_run_op_id = sqlc.arg('run_op_id') AND t3_migration_observed_run_op_id <> ''
+  AND (policy_receipt_seq < sqlc.arg('config_seq') OR
+       (policy_receipt_seq = sqlc.arg('config_seq') AND policy_receipt = sqlc.arg('receipt')::jsonb));

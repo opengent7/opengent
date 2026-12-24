@@ -9,6 +9,10 @@ import {
   parseManagedSettingValue,
   PlatformT3PolicyCard,
 } from "~/features/platform/components/PlatformT3PolicyCard";
+import {
+  checkSupportUrlControls,
+  supportUrlCases,
+} from "~/features/agents/t3PolicyValidation.fixtures";
 import { i18n } from "~/i18n";
 import { renderWithQueryClient } from "~/test/render";
 
@@ -29,13 +33,41 @@ const BASE_POLICY: PlatformT3Policy = {
 
 afterEach(() => vi.restoreAllMocks());
 
+it("applies the shared support URL contract to platform save", async () => {
+  vi.spyOn(api.platform, "getT3Policy").mockResolvedValue({
+    ...BASE_POLICY,
+    support_url: "https://old.example/",
+  });
+  renderWithQueryClient(<PlatformT3PolicyCard />);
+  const field = await screen.findByLabelText<HTMLInputElement>(
+    i18n.t("platform:t3Policy.supportUrl"),
+  );
+  const save = screen.getByRole<HTMLButtonElement>("button", {
+    name: i18n.t("common:actions.save"),
+  });
+  await checkSupportUrlControls(field, save);
+}, 15000);
+
 describe("PlatformT3PolicyCard helpers", () => {
+  it.each(supportUrlCases)("$name", ({ raw, valid }) => {
+    expect(isValidSupportUrl(raw)).toBe(valid);
+  });
+
   it.each([
     ["", true],
     ["   ", true],
     ["https://support.example.com", true],
-    ["http://internal.example.local/help", true],
+    ["http://internal.example.local/help", false],
     ["ftp://example.com", false],
+    [" HTTPS://支持.example:8443/帮助%20页 ", true],
+    ["https://example.com/%f", false],
+    ["https://user:pw@example.com", false],
+    ["https://@example.com", false],
+    ["https://example.com/\n", false],
+    ["https://exa mple.com/", false],
+    ["https:///example.com", false],
+    ["https://x/" + "中".repeat(167) + "a", true],
+    ["https://x/" + "中".repeat(167) + "ab", false],
     ["javascript:alert(1)", false],
     ["not-a-url", false],
   ] as const)("isValidSupportUrl(%j) -> %s", (input, expected) => {
@@ -64,7 +96,7 @@ describe("PlatformT3PolicyCard", () => {
       organization: "Acme Corp",
       support_url: "https://help.acme.example",
       max_runtime_mode_ceiling: "auto",
-      allowed_clients: ["desktop", "remote"],
+      allowed_clients: ["local-browser", "remote"],
       allow_webhook_tasks: true,
       allow_linked_environments: true,
       managed_settings: {
@@ -94,7 +126,7 @@ describe("PlatformT3PolicyCard", () => {
     );
 
     await user.click(
-      screen.getByRole("checkbox", { name: i18n.t("platform:t3Policy.clients.local-browser") }),
+      screen.getByRole("checkbox", { name: i18n.t("platform:t3Policy.clients.desktop") }),
     );
     await user.click(
       screen.getByRole("switch", {
@@ -129,7 +161,7 @@ describe("PlatformT3PolicyCard", () => {
           organization: "Acme Corp",
           support_url: "https://help.acme.example",
           max_runtime_mode_ceiling: "auto",
-          allowed_clients: ["desktop", "remote"],
+          allowed_clients: ["local-browser", "remote"],
           allow_webhook_tasks: true,
           allow_preview_tunnel: true,
           allow_worktree_layout_commands: true,
@@ -138,6 +170,32 @@ describe("PlatformT3PolicyCard", () => {
             defaultRuntimeMode: { value: "auto", locked: true },
           },
         },
+      }),
+    );
+  });
+
+  it("requires local-browser even in a non-empty legacy policy and preserves remote on repair", async () => {
+    vi.spyOn(api.platform, "getT3Policy").mockResolvedValue({
+      ...BASE_POLICY,
+      allowed_clients: ["remote"],
+    });
+    const update = vi.spyOn(api.platform, "updateT3Policy").mockResolvedValue(BASE_POLICY);
+    const user = userEvent.setup();
+    renderWithQueryClient(<PlatformT3PolicyCard />);
+    await user.type(
+      await screen.findByLabelText(i18n.t("platform:t3Policy.organization")),
+      " Test",
+    );
+    const save = screen.getByRole("button", { name: i18n.t("common:actions.save") });
+    expect(save).toBeDisabled();
+    await user.click(
+      screen.getByRole("button", { name: i18n.t("platform:t3Policy.conflicts.repair") }),
+    );
+    expect(update).not.toHaveBeenCalled();
+    await user.click(save);
+    await waitFor(() =>
+      expect(update).toHaveBeenCalledWith({
+        body: expect.objectContaining({ allowed_clients: ["local-browser", "remote"] }),
       }),
     );
   });
@@ -165,7 +223,9 @@ describe("PlatformT3PolicyCard", () => {
     await user.click(
       screen.getByRole("checkbox", { name: i18n.t("platform:t3Policy.clients.desktop") }),
     );
-    expect(screen.getByText(i18n.t("platform:t3Policy.allowedClientsInvalid"))).toBeVisible();
+    expect(screen.getByTestId("platform-t3-policy-conflicts")).toHaveTextContent(
+      i18n.t("platform:t3Policy.allowedClientsInvalid"),
+    );
     expect(saveBtn).toBeDisabled();
     await user.click(
       screen.getByRole("checkbox", { name: i18n.t("platform:t3Policy.clients.desktop") }),

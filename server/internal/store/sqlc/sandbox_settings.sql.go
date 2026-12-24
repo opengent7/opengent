@@ -20,8 +20,40 @@ func (q *Queries) GetSandboxDriverSettings(ctx context.Context) ([]byte, error) 
 	return sandbox_drivers, err
 }
 
+const getSandboxDriverSettingsRevision = `-- name: GetSandboxDriverSettingsRevision :one
+SELECT sandbox_drivers, sandbox_drivers_revision FROM platform_settings WHERE id = 'default'
+`
+
+type GetSandboxDriverSettingsRevisionRow struct {
+	SandboxDrivers         []byte
+	SandboxDriversRevision int64
+}
+
+func (q *Queries) GetSandboxDriverSettingsRevision(ctx context.Context) (GetSandboxDriverSettingsRevisionRow, error) {
+	row := q.db.QueryRow(ctx, getSandboxDriverSettingsRevision)
+	var i GetSandboxDriverSettingsRevisionRow
+	err := row.Scan(&i.SandboxDrivers, &i.SandboxDriversRevision)
+	return i, err
+}
+
+const lockSandboxDriverSettings = `-- name: LockSandboxDriverSettings :one
+SELECT sandbox_drivers, sandbox_drivers_revision FROM platform_settings WHERE id = 'default' FOR UPDATE
+`
+
+type LockSandboxDriverSettingsRow struct {
+	SandboxDrivers         []byte
+	SandboxDriversRevision int64
+}
+
+func (q *Queries) LockSandboxDriverSettings(ctx context.Context) (LockSandboxDriverSettingsRow, error) {
+	row := q.db.QueryRow(ctx, lockSandboxDriverSettings)
+	var i LockSandboxDriverSettingsRow
+	err := row.Scan(&i.SandboxDrivers, &i.SandboxDriversRevision)
+	return i, err
+}
+
 const setSandboxDriverSettings = `-- name: SetSandboxDriverSettings :one
-UPDATE platform_settings SET sandbox_drivers = $1, updated_at = now() WHERE id = 'default' RETURNING sandbox_drivers
+UPDATE platform_settings SET sandbox_drivers = $1, sandbox_drivers_revision = sandbox_drivers_revision + 1, updated_at = now() WHERE id = 'default' RETURNING sandbox_drivers
 `
 
 func (q *Queries) SetSandboxDriverSettings(ctx context.Context, sandboxDrivers []byte) ([]byte, error) {
@@ -34,7 +66,7 @@ func (q *Queries) SetSandboxDriverSettings(ctx context.Context, sandboxDrivers [
 const setTargetSandboxSettings = `-- name: SetTargetSandboxSettings :one
 UPDATE target_sandbox_configs SET settings = $1, healthy = $2, updated_at = now()
 WHERE tenant_id = $3 AND target_id = $4
-RETURNING target_id, tenant_id, driver, hosting, endpoint, region, data_processor, max_concurrency, credential_enc, key_last4, check_result, checked_at, healthy, created_by, created_at, updated_at, sandbox_url, egress_policy, platform_entry, options, egress_mode, platform_entry_migration, settings
+RETURNING target_id, tenant_id, driver, hosting, endpoint, region, data_processor, max_concurrency, credential_enc, key_last4, check_result, checked_at, healthy, created_by, created_at, updated_at, sandbox_url, egress_policy, platform_entry, options, egress_mode, platform_entry_migration, settings, extra_options, configuration_revision, credential_revision
 `
 
 type SetTargetSandboxSettingsParams struct {
@@ -76,6 +108,9 @@ func (q *Queries) SetTargetSandboxSettings(ctx context.Context, arg SetTargetSan
 		&i.EgressMode,
 		&i.PlatformEntryMigration,
 		&i.Settings,
+		&i.ExtraOptions,
+		&i.ConfigurationRevision,
+		&i.CredentialRevision,
 	)
 	return i, err
 }

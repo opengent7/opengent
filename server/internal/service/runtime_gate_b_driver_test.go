@@ -4,6 +4,10 @@ import (
 	"context"
 	"errors"
 	"net/http"
+	"os"
+	"regexp"
+	"strconv"
+	"strings"
 	"testing"
 
 	"github.com/opengent7/opengent/server/internal/domain"
@@ -125,4 +129,64 @@ func TestRuntimeAgentGateBDriverHonestBlockedAndRestartProof(t *testing.T) {
 			t.Fatalf("expected GateCoverageFailed on non-zero body rows, got cov=%s err=%v", cov, err)
 		}
 	})
+}
+
+func TestGateBFailureStageContract(t *testing.T) {
+	script, err := os.ReadFile("../../../runtime/bin/og-gate-b-step")
+	if err != nil {
+		t.Fatal(err)
+	}
+	declarations := regexp.MustCompile(`(?m)^    ([A-Z][A-Z0-9_]+) = ([0-9]+)$`).FindAllSubmatch(script, -1)
+	if len(declarations) != len(gateBFailureStages) {
+		t.Fatal("Gate B runner and driver declare different numbers of exit codes")
+	}
+	for _, declaration := range declarations {
+		code, err := strconv.Atoi(string(declaration[2]))
+		if err != nil || gateBFailureStages[code] != strings.ToLower(string(declaration[1])) {
+			t.Errorf("Gate B exit code %d has no matching driver stage", code)
+		}
+	}
+}
+
+func TestRuntimeGateBStepEvidence(t *testing.T) {
+	for _, tc := range []struct {
+		name       string
+		code       int
+		timeout    bool
+		httpStatus int
+		want       string
+		blocked    bool
+	}{
+		{"old script", 1, false, 0, "stage=unknown", false},
+		{"CLI", 20, false, 0, "stage=cli_version", false},
+		{"session timeout", 26, false, 0, "stage=t3_session_timeout", false},
+		{"anonymous access", 33, false, 0, "stage=t3_anonymous_access", false},
+		{"git timeout", 39, false, 0, "stage=git_timeout", false},
+		{"unmatched", 43, false, 0, "stage=replay_502", false},
+		{"outer timeout", -1, true, 0, "timed out after 15001ms", false},
+		{"unsupported", 127, false, 0, "does not bundle", true},
+		{"rejected", 0, false, 403, "HTTP 403", false},
+		{"agent unavailable", 0, false, 502, "HTTP 502", true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			drv := NewRuntimeAgentGateBDriver(&fakeGateBInstanceClient{
+				runVerify: func(_ context.Context, _ sqlc.AgentInstance, req oginit.VerifyRequest) (*oginit.VerifyResult, error) {
+					if req.RecipeID != "gate-b-pi-thread_create" || req.TimeoutSeconds != 30 {
+						t.Error("wrong probe recipe")
+					}
+					if tc.httpStatus != 0 {
+						return nil, &runtimeagent.StatusError{Code: tc.httpStatus, Body: "private-sentinel"}
+					}
+					return &oginit.VerifyResult{ExitCode: tc.code, FailedCount: 1, DurationMS: 15001, TimedOut: tc.timeout, LogPath: "private-sentinel"}, nil
+				},
+			})
+			err := drv.ExecuteStep(t.Context(), sqlc.AgentInstance{}, "pi", GateBStepThreadCreate)
+			if err == nil || !strings.Contains(err.Error(), tc.want) || strings.Contains(err.Error(), "private-sentinel") || errors.Is(err, ErrGateBBlocked) != tc.blocked {
+				t.Fatal("wrong or unsafe Gate B error")
+			}
+			if tc.httpStatus == 0 && !tc.blocked && !tc.timeout && !strings.Contains(err.Error(), "duration_ms=15001") {
+				t.Error("missing step duration")
+			}
+		})
+	}
 }

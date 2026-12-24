@@ -72,13 +72,16 @@ func (c *Controller) schedule(ctx context.Context, op sqlc.Operation, inst sqlc.
 					return perr
 				}
 			}
-			cur, err = ResolveTargetImage(ctx, q, cur)
+			cur, err = resolveTargetImage(ctx, q, cur, op.ID)
 			if err != nil {
 				return err
 			}
 			inst = cur
 			return nil
 		}); err != nil {
+			if errors.Is(err, errRolloutBusy) {
+				return waitFor(c.o.PollInterval), nil
+			}
 			return next{}, fmt.Errorf("resolve target image of %s: %w", inst.ID, err)
 		}
 	}
@@ -272,7 +275,12 @@ func (c *Controller) schedule(ctx context.Context, op sqlc.Operation, inst sqlc.
 				if err != nil {
 					return err
 				}
-				if len(rows) > 0 && rows[0].MaxConcurrency > 0 && rows[0].Running >= int64(rows[0].MaxConcurrency) {
+				if len(rows) != 1 {
+					return domain.ErrNoCapacity
+				}
+				row := rows[0]
+				_, caps := c.scheduleSandboxTarget(inst.TenantID, row)
+				if caps.Access == "" || (row.MaxConcurrency > 0 && row.Running >= int64(row.MaxConcurrency)) {
 					return domain.ErrNoCapacity
 				}
 			}
@@ -353,11 +361,16 @@ func (c *Controller) schedule(ctx context.Context, op sqlc.Operation, inst sqlc.
 		if err := lockForSchedule(); err != nil {
 			return err
 		}
-		if chosenBuild.BuildID != "" && lockedInst.CustomImageID.Valid && lockedInst.CustomImageID.String == inst.CustomImageID.String {
-			if _, err := q.SetInstanceImageBuild(ctx, sqlc.SetInstanceImageBuildParams{
-				TenantID: inst.TenantID, ID: inst.ID, Image: chosenBuild.ImageRef, CustomImageBuildID: text(chosenBuild.BuildID),
-			}); err != nil {
+		if chosenBuild.BuildID != "" {
+			if lockedInst.CustomImageID != inst.CustomImageID || lockedInst.CustomImageBuildID != inst.CustomImageBuildID {
+				return domain.ErrNoCapacity
+			}
+			_, bound, err := bindInstanceArchBuild(ctx, q, lockedInst, chosenBuild)
+			if err != nil {
 				return err
+			}
+			if !bound {
+				return domain.ErrNoCapacity
 			}
 		}
 		if err := q.SetInstancePlacement(ctx, sqlc.SetInstancePlacementParams{
@@ -447,6 +460,22 @@ func (c *Controller) setWaiting(ctx context.Context, op sqlc.Operation, reason, 
 	return nil
 }
 
+func (c *Controller) scheduleSandboxTarget(tenantID string, row sqlc.ListSchedulableSandboxTargetsRow) (sandbox.Target, provider.Capabilities) {
+	target := sandbox.Target{
+		ID: row.TargetID, TenantID: tenantID, Driver: row.Driver, Hosting: row.Hosting,
+		ConfigurationRevision: row.ConfigurationRevision, EgressMode: row.EgressMode,
+		ClusterEgress: row.EgressPolicy == domain.SandboxEgressCluster,
+		Settings:      sandbox.SettingsFrom(domain.ParseSandboxTargetSettings(row.Settings)),
+		Options:       map[string]string{}, ExtraOptions: map[string]string{},
+	}
+	if c.o.SandboxCapabilities == nil ||
+		(len(row.Options) > 0 && (json.Unmarshal(row.Options, &target.Options) != nil || target.Options == nil)) ||
+		(len(row.ExtraOptions) > 0 && (json.Unmarshal(row.ExtraOptions, &target.ExtraOptions) != nil || target.ExtraOptions == nil)) {
+		return sandbox.Target{}, provider.Capabilities{}
+	}
+	return target, c.o.SandboxCapabilities(target)
+}
+
 func (c *Controller) pickSandbox(ctx context.Context, q *sqlc.Queries, inst sqlc.AgentInstance, targetIDs []string, imageArch string) (string, error) {
 	rows, err := q.ListSchedulableSandboxTargets(ctx, sqlc.ListSchedulableSandboxTargetsParams{
 		ExcludeInstanceID: inst.ID, RunningStates: domain.RunningStates(), TenantID: inst.TenantID, TargetIds: targetIDs,
@@ -456,14 +485,12 @@ func (c *Controller) pickSandbox(ctx context.Context, q *sqlc.Queries, inst sqlc
 	}
 	cands := make([]domain.SandboxCandidate, 0, len(rows))
 	for _, r := range rows {
-		opts := map[string]string{}
-		_ = json.Unmarshal(r.Options, &opts)
-		st := sandbox.Target{
-			ID: r.TargetID, TenantID: inst.TenantID, Driver: r.Driver, Hosting: r.Hosting, Options: opts,
-			Settings: sandbox.SettingsFrom(domain.ParseSandboxTargetSettings(r.Settings)),
+		st, caps := c.scheduleSandboxTarget(inst.TenantID, r)
+		if caps.Access == "" {
+			continue
 		}
 		if inst.CustomImageID.Valid {
-			if c.o.SandboxCapabilities == nil || !c.o.SandboxCapabilities(st).CustomImage {
+			if !caps.CustomImage {
 				continue
 			}
 			if imageArch != "" && imageArch != sandbox.ImageArch {

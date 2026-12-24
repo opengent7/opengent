@@ -593,6 +593,9 @@ func (s *CapabilityService) createMcpServer(ctx context.Context, in McpInput, au
 		if err := setOwnMode(ctx, q, a.tenantID, domain.CapabilityMCP, r.ID, r.ProjectID, mode); err != nil {
 			return err
 		}
+		if err := revokeShadowedMCP(ctx, q, a, r); err != nil {
+			return err
+		}
 		views, err := mcpViews(ctx, q, a.tenantID, "", []sqlc.McpServer{r})
 		if err != nil {
 			return err
@@ -618,6 +621,23 @@ func (s *CapabilityService) createMcpServer(ctx context.Context, in McpInput, au
 	}
 	out.UncoveredDomains = s.uncovered(ctx, out.ProjectID, mcpTargets(out.row))
 	return out, nil
+}
+
+func revokeShadowedMCP(ctx context.Context, q *sqlc.Queries, a capAccess, row sqlc.McpServer) error {
+	if err := q.LockMcpName(ctx, sqlc.LockMcpNameParams{TenantID: a.tenantID, Name: row.Name}); err != nil {
+		return err
+	}
+	if row.Scope != "project" {
+		return nil
+	}
+	id, err := q.GetShadowedTenantMcp(ctx, sqlc.GetShadowedTenantMcpParams{TenantID: a.tenantID, Name: row.Name})
+	if errors.Is(err, pgx.ErrNoRows) {
+		return nil
+	}
+	if err != nil {
+		return err
+	}
+	return revokeUpdatedCapability(ctx, q, a, row.ProjectID, domain.CapabilityMCP, id)
 }
 
 func loadMcp(ctx context.Context, q *sqlc.Queries, a capAccess, id string, manage bool) (sqlc.McpServer, error) {
@@ -738,6 +758,8 @@ func (s *CapabilityService) updateMcpServer(ctx context.Context, id string, in M
 			arg.Status, changed["status"] = text(*in.Status), *in.Status
 		}
 		explicitGatewayDowngrade := false
+		configRevokes := false
+		credentialCleanup := false
 		requestedMode := ""
 		if in.DeliveryMode != nil {
 			requestedMode = *in.DeliveryMode
@@ -859,6 +881,8 @@ func (s *CapabilityService) updateMcpServer(ctx context.Context, id string, in M
 			if arg.Config, err = json.Marshal(cfg); err != nil {
 				return err
 			}
+			configRevokes = mcpConfigRevokes(curCfg, cfg)
+			credentialCleanup = nativeCredentialCleanup(curCfg, cfg)
 			scanStatus, scanReportJSON, scanRep := scanMcpConfig(cur.Kind, cfg)
 			targetStatus := cur.Status
 			if in.Status != nil {
@@ -898,6 +922,20 @@ func (s *CapabilityService) updateMcpServer(ctx context.Context, id string, in M
 		}
 		if err != nil {
 			return err
+		}
+		accessRevoked := r.Status != domain.CapabilityActive || mcpAgentsNarrowed(cur.ApplicableAgents, r.ApplicableAgents)
+		if cur.Status == domain.CapabilityActive && (accessRevoked || configRevokes) {
+			if err := revokeCapabilityGrants(ctx, q, sqlc.RevokeCapabilityGrantsParams{
+				TenantID: a.tenantID, ProjectID: cur.ProjectID, Keys: []string{capKey(domain.CapabilityMCP, id)},
+				AllowNativeSync: credentialCleanup && !accessRevoked,
+			}); err != nil {
+				return err
+			}
+		}
+		if cur.Status != domain.CapabilityActive && r.Status == domain.CapabilityActive {
+			if err := revokeShadowedMCP(ctx, q, a, r); err != nil {
+				return err
+			}
 		}
 		views, err := mcpViews(ctx, q, a.tenantID, "", []sqlc.McpServer{r})
 		if err != nil {

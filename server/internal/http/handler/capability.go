@@ -169,7 +169,7 @@ func marketplaceItemDTO(v service.MarketplaceItemView) gen.CapabilityMarketplace
 
 func (a *API) ListCapabilityMarketplace(ctx context.Context, req gen.ListCapabilityMarketplaceRequestObject) (gen.ListCapabilityMarketplaceResponseObject, error) {
 	size, token := pageParams(req.Params.PageSize, req.Params.PageToken)
-	res, err := a.Capabilities.ListMarketplace(ctx, service.ListMarketplaceInput{
+	res, err := a.Capabilities.ListMarketplace(requestContext(ctx), service.ListMarketplaceInput{
 		Kind:      enumStr(req.Params.Kind),
 		Category:  deref(req.Params.Category),
 		Query:     deref(req.Params.Q),
@@ -221,7 +221,7 @@ func (a *API) InstallCapabilityMarketplaceItem(ctx context.Context, req gen.Inst
 				}
 			})
 		}
-		return a.Capabilities.InstallMarketplaceItem(ctx, service.InstallMarketplaceInput{
+		return a.Capabilities.InstallMarketplaceItem(requestContext(ctx), service.InstallMarketplaceInput{
 			ID:               b.Id,
 			Scope:            enumStr(b.Scope),
 			ProjectID:        deref(b.ProjectId),
@@ -279,7 +279,7 @@ func (a *API) ProbeSkillSource(ctx context.Context, req gen.ProbeSkillSourceRequ
 			Zip:       b,
 		}
 	}
-	res, err := a.Capabilities.ProbeSkillSource(ctx, in)
+	res, err := a.Capabilities.ProbeSkillSource(requestContext(ctx), in)
 	if err != nil {
 		return nil, err
 	}
@@ -417,7 +417,7 @@ func (a *API) BatchImportSkills(ctx context.Context, req gen.BatchImportSkillsRe
 			return nil, err
 		}
 	}
-	results, err := a.Capabilities.BatchImportSkills(ctx, in)
+	results, err := a.Capabilities.BatchImportSkills(requestContext(ctx), in)
 	if err != nil {
 		return nil, err
 	}
@@ -483,7 +483,7 @@ func (a *API) CreateSkillVersion(ctx context.Context, req gen.CreateSkillVersion
 	if err != nil {
 		return nil, err
 	}
-	v, err := a.Capabilities.CreateSkillVersion(ctx, req.Skill, in)
+	v, err := a.Capabilities.CreateSkillVersion(requestContext(ctx), req.Skill, in)
 	if err != nil {
 		return nil, err
 	}
@@ -645,7 +645,7 @@ func (a *API) DeleteMcpServer(ctx context.Context, req gen.DeleteMcpServerReques
 }
 
 func (a *API) TestMcpServer(ctx context.Context, req gen.TestMcpServerRequestObject) (gen.TestMcpServerResponseObject, error) {
-	res, err := a.Capabilities.TestMcpServer(ctx, req.McpServer)
+	res, err := a.Capabilities.TestMcpServer(requestContext(ctx), req.McpServer)
 	if err != nil {
 		return nil, err
 	}
@@ -805,7 +805,7 @@ func (a *API) CreateAgentPluginVersion(ctx context.Context, req gen.CreateAgentP
 	if err != nil {
 		return nil, err
 	}
-	v, err := a.Capabilities.CreateAgentPluginVersion(ctx, req.Plugin, in)
+	v, err := a.Capabilities.CreateAgentPluginVersion(requestContext(ctx), req.Plugin, in)
 	if err != nil {
 		return nil, err
 	}

@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # 用 buildx 构建多架构 Runtime 镜像（make runtime-image-multiarch 调用；双架构二进制由 make 交叉编译到 runtime/.build/linux-<arch>/）。
 #
-#   scripts/build-runtime-multiarch.sh --image REPO:TAG [--target full|base] [--runtime-version VER] [--platforms linux/amd64,linux/arm64] [--builder NAME] [--push] [--update-bootstrap] [--register] [--no-auto-verify] [--token-file FILE] [--dry-run]
+#   scripts/build-runtime-multiarch.sh --image REPO:TAG [--target full|base] [--runtime-version VER] [--platforms linux/amd64,linux/arm64] [--builder NAME] [--load|--push] [--update-bootstrap] [--register] [--no-auto-verify] [--token-file FILE] [--dry-run]
 #
 # 默认只构建验证；--push 推送多架构 index 并输出 REPO@sha256:<digest>；--dry-run 仅校验并打印命令。
 # --update-bootstrap（需 --push）同步回填 Helm values.yaml 与 Compose .env.example 中的启动引导摘要；
@@ -12,14 +12,15 @@ cd "$(dirname "$0")/.."
 # shellcheck source=scripts/t3-version.sh
 . scripts/t3-version.sh
 
-IMAGE="" TARGET="${RUNTIME_TARGET:-full}" RUNTIME_VERSION="${RUNTIME_VERSION:-}" PLATFORMS="linux/amd64,linux/arm64" BUILDER="${BUILDX_BUILDER:-}" PUSH=0 DRY_RUN=0 UPDATE_BOOTSTRAP=0 REGISTER=0 NO_AUTO_VERIFY=0 TOKEN_FILE=""
+IMAGE="" TARGET="${RUNTIME_TARGET:-full}" requested_version="${RUNTIME_VERSION:-}" PLATFORMS="linux/amd64,linux/arm64" BUILDER="${BUILDX_BUILDER:-}" LOAD=0 PUSH=0 DRY_RUN=0 UPDATE_BOOTSTRAP=0 REGISTER=0 NO_AUTO_VERIFY=0 TOKEN_FILE=""
 while [ $# -gt 0 ]; do
   case "$1" in
     --image) IMAGE=$2; shift 2 ;;
     --target) TARGET=$2; shift 2 ;;
-    --runtime-version) RUNTIME_VERSION=$2; shift 2 ;;
+    --runtime-version) requested_version=$2; shift 2 ;;
     --platforms) PLATFORMS=$2; shift 2 ;;
     --builder) BUILDER=$2; shift 2 ;;
+    --load) LOAD=1; shift ;;
     --push) PUSH=1; shift ;;
     --update-bootstrap) UPDATE_BOOTSTRAP=1; shift ;;
     --register) REGISTER=1; shift ;;
@@ -31,23 +32,29 @@ while [ $# -gt 0 ]; do
   esac
 done
 [ -n "$IMAGE" ] || { echo "--image is required" >&2; exit 2; }
-case "$TARGET" in full|base) ;; *) echo "--target must be full or base (got: $TARGET)" >&2; exit 2 ;; esac
-if [ "$TARGET" = "base" ] && { [ "$UPDATE_BOOTSTRAP" = 1 ] || [ "$REGISTER" = 1 ]; }; then
-  echo "--target base cannot be combined with --update-bootstrap or --register (only full images may be registered as official Runtime versions)" >&2
-  exit 2
+if [ "$LOAD" = 1 ] && { [ "$PUSH" = 1 ] || [[ "$PLATFORMS" == *,* ]]; }; then
+  echo "--load requires one local platform without --push" >&2; exit 2
 fi
+validate_target() {
+  case "$TARGET" in full|base) ;; *) echo "--target must be full or base (got: $TARGET)" >&2; exit 2 ;; esac
+  if [ "$TARGET" = "base" ] && { [ "$UPDATE_BOOTSTRAP" = 1 ] || [ "$REGISTER" = 1 ]; }; then
+    echo "--target base cannot be combined with --update-bootstrap or --register (only full images may be registered as official Runtime versions)" >&2
+    exit 2
+  fi
+}
+validate_target
 case "$IMAGE" in *@*) echo "--image must be REPO:TAG (the digest is printed after the push)" >&2; exit 2 ;; esac
 case "${IMAGE##*/}" in *:*) ;; *) echo "--image must include a tag (REPO:TAG)" >&2; exit 2 ;; esac
 img_tag="${IMAGE##*:}"
 case "$(printf '%s' "$img_tag" | tr '[:upper:]' '[:lower:]')" in
   ""|latest|main|master) echo "--image tag '$img_tag' must not be empty or reserved (latest/main/master)" >&2; exit 2 ;;
 esac
-if [ -z "$RUNTIME_VERSION" ] && [ -n "${VERSION:-}" ]; then
-  RUNTIME_VERSION=$VERSION
+if [ -z "$requested_version" ] && [ -n "${VERSION:-}" ]; then
+  requested_version=$VERSION
 fi
-if [ -n "$RUNTIME_VERSION" ]; then
-  case "$(printf '%s' "$RUNTIME_VERSION" | tr '[:upper:]' '[:lower:]')" in
-    latest|main|master) echo "--runtime-version '$RUNTIME_VERSION' must not be a reserved tag (latest/main/master)" >&2; exit 2 ;;
+if [ -n "$requested_version" ]; then
+  case "$(printf '%s' "$requested_version" | tr '[:upper:]' '[:lower:]')" in
+    latest|main|master) echo "--runtime-version '$requested_version' must not be a reserved tag (latest/main/master)" >&2; exit 2 ;;
   esac
 fi
 if [ "$UPDATE_BOOTSTRAP" = 1 ] && [ "$PUSH" != 1 ]; then
@@ -104,12 +111,10 @@ trap 'rm -rf "$work"' EXIT
 context_dir="$work/context"
 
 # 在共享锁内原子完成校验并复制到私有 $work/context，隔绝构建期间的并发归档交换。
-python3 - "$rev" "$expected_version" "$base_version" "$PLATFORMS" "$context_dir" "$work/t3-version" "$work/t3-controlled-access-v2" <<'PY'
-import fcntl, glob, os, re, shutil, subprocess, sys
+python3 - "$rev" "$expected_version" "$base_version" "$PLATFORMS" "$context_dir" "$work/t3-version" "$LOAD" <<'PY'
+import fcntl, glob, os, re, shutil, sys
 
-rev, expected_version, base_version, platforms_csv, context_dir, t3_ver_out, ca_v2_out = (
-    sys.argv[1], sys.argv[2], sys.argv[3], sys.argv[4], sys.argv[5], sys.argv[6], sys.argv[7]
-)
+rev, expected_version, base_version, platforms_csv, context_dir, t3_ver_out, load = sys.argv[1:]
 if not re.fullmatch(r"[0-9a-f]{10}", rev):
     sys.stderr.write(f"invalid t3code short revision {rev!r}: expected 10 lowercase hex chars\n")
     sys.exit(1)
@@ -124,9 +129,9 @@ def archive_version_matches_rev(ver, target_rev, commit_proven):
     if re.search(r"[-.]og-[0-9a-f]{10}$", ver):
         return True
     return bool(commit_proven)
-platforms = [p for p in platforms_csv.split(",") if p]
-if not platforms:
-    sys.stderr.write("at least one platform is required\n")
+platforms = platforms_csv.split(",")
+if "" in platforms or len(set(platforms)) != len(platforms):
+    sys.stderr.write("platforms must be nonempty and unique\n")
     sys.exit(2)
 
 arch_keys = []
@@ -187,7 +192,13 @@ with open("runtime/.build/.t3-archive.lock", "a") as lock_file:
             base = os.path.basename(path)
             return base[len(prefix):-len(suffix)] if base.startswith(prefix) and base.endswith(suffix) else ""
 
-        if recorded_rev == rev and recorded_ver:
+        # Local builds also support an unstamped development archive or npm fallback.
+        if load == "1" and not recorded_rev and not recorded_ver:
+            if not found:
+                continue
+            target = found[0]
+            stale = found[1:]
+        elif recorded_rev == rev and recorded_ver:
             target = os.path.join(archive_dir, f"t3-{recorded_ver}-linux-{key}.tar.gz")
             if not os.path.isfile(target):
                 sys.stderr.write(f"missing the verified linux-{key} T3 archive {target} for t3code {rev} (make t3-fetch)\n")
@@ -226,7 +237,7 @@ with open("runtime/.build/.t3-archive.lock", "a") as lock_file:
         src = os.path.join("runtime", entry)
         dst = os.path.join(context_dir, entry)
         if os.path.isdir(src) and not os.path.islink(src):
-            shutil.copytree(src, dst, symlinks=True)
+            shutil.copytree(src, dst, symlinks=True, ignore=shutil.ignore_patterns("__pycache__"))
         else:
             shutil.copy2(src, dst, follow_symlinks=False)
 
@@ -248,21 +259,20 @@ with open("runtime/.build/.t3-archive.lock", "a") as lock_file:
         sys.stderr.write("runtime/.build/t3-archive changed concurrently while staging the build context; retry after T3 archive update finishes\n")
         sys.exit(1)
 
-    ca_v2_cmd = [sys.executable, "runtime/scripts/detect-controlled-access-v2.py"]
-    for t in selected_archives:
-        ca_v2_cmd.extend(["--archive", os.path.join(dst_archive_dir, os.path.basename(t))])
-    ca_v2_out_text = subprocess.check_output(ca_v2_cmd, text=True).strip() if selected_archives else "false"
-    ca_v2_supported = ca_v2_out_text == "true"
-
     with open(t3_ver_out, "w", encoding="utf-8") as fh:
-        fh.write(next(iter(selected_versions)))
-    with open(ca_v2_out, "w", encoding="utf-8") as fh:
-        fh.write("true" if ca_v2_supported else "false")
+        fh.write(next(iter(selected_versions), ""))
 PY
 
+archive_ca_v2=""
 shopt -s nullglob
 for staged_cli in "$context_dir/.build/t3-archive"/t3-*-linux-*.tar.gz; do
   verify_t3_archive_file "$staged_cli" cli "$rev"
+  detected=$(python3 "$context_dir/scripts/detect-controlled-access-v2.py" --archive "$staged_cli")
+  case "$detected" in true|false) ;; *) echo "invalid controlled_access_v2 detector result" >&2; exit 1 ;; esac
+  if [ -n "$archive_ca_v2" ] && [ "$archive_ca_v2" != "$detected" ]; then
+    echo "controlled_access_v2 differs across T3 archives" >&2; exit 1
+  fi
+  archive_ca_v2=$detected
 done
 shopt -u nullglob
 
@@ -270,8 +280,15 @@ shopt -u nullglob
 # 否则需 docker-container 驱动的 builder。
 builder_args=()
 [ -z "$BUILDER" ] || builder_args=(--builder "$BUILDER")
-driver=$(docker buildx inspect ${builder_args[@]+"${builder_args[@]}"} 2>/dev/null | awk '$1 == "Driver:" { print $2; exit }')
-if [ "$driver" = docker ]; then
+inspect_output="$work/buildx-inspect.txt"
+docker buildx inspect ${builder_args[@]+"${builder_args[@]}"} >"$inspect_output" || {
+  inspect_rc=$?
+  echo "docker buildx inspect failed ($inspect_rc)" >&2
+  exit "$inspect_rc"
+}
+driver=$(awk '$1 == "Driver:" && !found { value=$2; found=1 } END { print value }' "$inspect_output")
+[ -n "$driver" ] || { echo "docker buildx inspect returned no Driver" >&2; exit 1; }
+if [ "$driver" = docker ] && [[ "$PLATFORMS" == *,* ]]; then
   snapshotter=$(docker info --format '{{.DriverStatus}}' 2>/dev/null || true)
   case "$snapshotter" in
     *io.containerd.snapshotter.v1*) ;;
@@ -286,10 +303,10 @@ EOF
   esac
 fi
 
+# Resolve bare --build-arg values from the caller before applying our defaults.
+python3 "$context_dir/scripts/verify-runtime-build-inputs.py" --build-args >"$work/extra-args"
 t3_manifest_version=$(cat "$work/t3-version")
-if [ -z "$RUNTIME_VERSION" ]; then
-  RUNTIME_VERSION=${VERSION:-}
-fi
+RUNTIME_VERSION=$requested_version
 if [ -z "$RUNTIME_VERSION" ]; then
   RUNTIME_VERSION=$(git describe --tags --always --dirty 2>/dev/null || true)
 fi
@@ -311,41 +328,100 @@ if [ "$PUSH" = 1 ] && [[ "$RUNTIME_VERSION" == *-dirty ]]; then
   exit 2
 fi
 
-runtime_agent_version=${RUNTIME_AGENT_VERSION:-$RUNTIME_VERSION}
-archive_ca_v2=$(cat "$work/t3-controlled-access-v2" 2>/dev/null || echo "false")
-controlled_access_v2="false"
-if [ "$archive_ca_v2" = "true" ]; then
-  controlled_access_v2="true"
+RUNTIME_AGENT_VERSION=${RUNTIME_AGENT_VERSION:-$RUNTIME_VERSION}
+RUNTIME_FEATURES=ide:code-server,acp:qwen-code,agent-packages,managed_policy
+if [ -n "$t3_manifest_version" ]; then
+  T3_VERSION=$t3_manifest_version
+  RUNTIME_FEATURES="trusted_issuer,mcp_assertion,$RUNTIME_FEATURES"
+else
+  T3_VERSION=$(sed -n 's/^ARG T3_VERSION=//p' "$context_dir/Dockerfile")
 fi
 
-# 阿里云镜像仓库不接受 OCI attestation manifest，关闭 provenance/SBOM。
-cmd=(docker buildx build ${builder_args[@]+"${builder_args[@]}"} --platform "$PLATFORMS" --provenance=false --sbom=false
-  --target "$TARGET"
-  --metadata-file "$work/metadata.json" -f "$context_dir/Dockerfile" -t "$IMAGE"
-  --build-arg "T3_VERSION=$t3_manifest_version"
-  --build-arg "RUNTIME_VERSION=$RUNTIME_VERSION"
-  --build-arg "RUNTIME_AGENT_VERSION=$runtime_agent_version"
-  --build-arg "CONTROLLED_ACCESS_V2=$controlled_access_v2"
-  --build-arg "RUNTIME_FEATURES=trusted_issuer,mcp_assertion,ide:code-server,acp:qwen-code,agent-packages,managed_policy")
-[ -z "${MIN_CLIENT_VERSION:-}" ] || cmd+=(--build-arg "MIN_CLIENT_VERSION=$MIN_CLIENT_VERSION")
-[ -z "${SETTINGS_DEFAULTS_DIGEST:-}" ] || cmd+=(--build-arg "SETTINGS_DEFAULTS_DIGEST=$SETTINGS_DEFAULTS_DIGEST")
-[ -z "${T3_V2_MIGRATIONS:-}" ] || cmd+=(--build-arg "T3_V2_MIGRATIONS=$T3_V2_MIGRATIONS")
-if [ -n "${RUNTIME_BUILD_ARGS:-}" ]; then
-  if ! python3 -c 'import shlex, sys; shlex.split(sys.argv[1])' "$RUNTIME_BUILD_ARGS" >/dev/null 2>&1; then
-    echo "invalid RUNTIME_BUILD_ARGS: malformed shell quoting" >&2
-    exit 2
-  fi
-  extra_build_args=()
-  while IFS= read -r -d '' arg; do
-    extra_build_args+=("$arg")
-  done < <(python3 -c '
-import shlex, sys
-for tok in shlex.split(sys.argv[1]):
-    sys.stdout.write(tok + "\0")
-' "$RUNTIME_BUILD_ARGS")
-  cmd+=(${extra_build_args[@]+"${extra_build_args[@]}"})
+# Keep output, target and evidence arguments out of the scratch export.
+extra_args=()
+final_args=()
+local_output=0
+while IFS= read -r -d '' arg; do
+  case "$arg" in
+    --target|--label|--cache-to|--build-arg|--output|-o)
+      IFS= read -r -d '' value || { echo "missing value for $arg" >&2; exit 2; }
+      case "$arg" in
+        --target) TARGET=$value ;;
+        --label)
+          case "$value" in io.opengent.runtime.*) echo "reserved Runtime label" >&2; exit 2 ;; esac
+          final_args+=("$arg" "$value") ;;
+        --cache-to) final_args+=("$arg" "$value") ;;
+        --output|-o)
+          case "$value" in
+            *,type=*|*,push=*) echo "conflicting output options" >&2; exit 2 ;;
+            type=oci,*|type=docker,*|type=tar,*|type=local,*) final_args+=(--output "$value"); local_output=1 ;;
+            *) echo "use a local output or the --push script option" >&2; exit 2 ;;
+          esac ;;
+        --build-arg)
+          key=${value%%=*}
+          case "$key" in
+            RUNTIME_VERSION)
+              if [[ "$value" == *=* ]] && [ "${value#*=}" != "$RUNTIME_VERSION" ]; then
+                echo "RUNTIME_VERSION differs from --runtime-version" >&2; exit 2
+              fi ;;
+            T3_VERSION|RUNTIME_AGENT_VERSION|MIN_CLIENT_VERSION|SETTINGS_DEFAULTS_DIGEST|RUNTIME_FEATURES|T3_V2_MIGRATIONS|CONTROLLED_ACCESS_V2|T3_V2_MIGRATIONS_KNOWN|CONTROLLED_ACCESS_V2_KNOWN|RUNTIME_MANIFEST_SHA256)
+              if [[ "$value" == *=* ]]; then printf -v "$key" '%s' "${value#*=}"; fi ;;
+            *) extra_args+=("$arg" "$value") ;;
+          esac ;;
+      esac ;;
+    --load) [ "$LOAD" = 1 ] || { echo "use --load as a script option" >&2; exit 2; } ;;
+    --push*|--output*|-o*|--load=*|--platform*|-f*|--file*|--metadata-file*|--builder*|--tag*|-t*)
+      echo "RUNTIME_BUILD_ARGS cannot override build destination, context or platform" >&2; exit 2 ;;
+    *) extra_args+=("$arg") ;;
+  esac
+done <"$work/extra-args"
+validate_target
+if [ -n "$t3_manifest_version" ] && [ "$T3_VERSION" != "$t3_manifest_version" ]; then
+  echo "T3_VERSION differs from the selected archive" >&2; exit 1
 fi
-if [ "$PUSH" = 1 ]; then cmd+=(--push); else cmd+=(--output type=cacheonly); fi
+if [ -n "$archive_ca_v2" ]; then
+  if [ -n "${CONTROLLED_ACCESS_V2:-}" ] && [ "$CONTROLLED_ACCESS_V2" != "$archive_ca_v2" ]; then
+    echo "CONTROLLED_ACCESS_V2 differs from the selected archive" >&2; exit 1
+  fi
+  CONTROLLED_ACCESS_V2=$archive_ca_v2
+fi
+export RUNTIME_VERSION T3_VERSION RUNTIME_AGENT_VERSION MIN_CLIENT_VERSION SETTINGS_DEFAULTS_DIGEST RUNTIME_FEATURES
+export T3_V2_MIGRATIONS CONTROLLED_ACCESS_V2 T3_V2_MIGRATIONS_KNOWN CONTROLLED_ACCESS_V2_KNOWN RUNTIME_MANIFEST_SHA256
+
+# Use identical context, builder and build inputs for every seed and final target.
+build=(docker buildx build ${builder_args[@]+"${builder_args[@]}"} --provenance=false --sbom=false
+  -f "$context_dir/Dockerfile" --build-arg "T3_VERSION=$T3_VERSION" --build-arg "RUNTIME_VERSION=$RUNTIME_VERSION"
+  --build-arg "RUNTIME_AGENT_VERSION=$RUNTIME_AGENT_VERSION" --build-arg "RUNTIME_FEATURES=$RUNTIME_FEATURES"
+  --build-arg "MIN_CLIENT_VERSION=${MIN_CLIENT_VERSION:-}" --build-arg "SETTINGS_DEFAULTS_DIGEST=${SETTINGS_DEFAULTS_DIGEST:-}"
+  ${extra_args[@]+"${extra_args[@]}"})
+exports=()
+IFS=, read -r -a platforms <<<"$PLATFORMS"
+for platform in "${platforms[@]}"; do
+  dest="$work/${platform#linux/}"
+  exports+=("$dest")
+  seed=("${build[@]}" --platform "$platform" --target runtime-metadata --output "type=local,dest=$dest" "$context_dir")
+  if [ "$DRY_RUN" = 1 ]; then
+    printf '%q ' "${seed[@]}"; echo
+  else
+    "${seed[@]}" >&2
+  fi
+done
+cmd=("${build[@]}" --platform "$PLATFORMS" --target "$TARGET" --metadata-file "$work/metadata.json" -t "$IMAGE"
+  ${final_args[@]+"${final_args[@]}"})
+if [ "$DRY_RUN" = 1 ]; then
+  cmd+=(--build-arg 'T3_V2_MIGRATIONS=<from-seed>' --build-arg "CONTROLLED_ACCESS_V2=${archive_ca_v2:-<from-seed>}"
+    --build-arg 'RUNTIME_MANIFEST_SHA256=<from-seed>' --build-arg T3_V2_MIGRATIONS_KNOWN=true --build-arg CONTROLLED_ACCESS_V2_KNOWN=true)
+else
+  python3 "$context_dir/scripts/verify-runtime-build-inputs.py" --export "${exports[@]}" >"$work/labels"
+  while IFS= read -r label; do cmd+=(--build-arg "$label"); done <"$work/labels"
+fi
+if [ "$PUSH" = 1 ]; then
+  cmd+=(--push)
+elif [ "$LOAD" = 1 ]; then
+  cmd+=(--load)
+elif [ "$local_output" = 0 ]; then
+  cmd+=(--output type=cacheonly)
+fi
 cmd+=("$context_dir")
 
 if [ "$DRY_RUN" = 1 ]; then

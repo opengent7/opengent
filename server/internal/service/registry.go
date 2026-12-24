@@ -491,7 +491,13 @@ func (s *RegistryService) SweepImageGC(ctx context.Context, now time.Time) error
 func (s *RegistryService) pruneBuild(ctx context.Context, b sqlc.ListPrunableImageBuildsRow, cutoff pgtype.Timestamptz) error {
 	var marked int64
 	if err := s.store.WithScope(ctx, store.Scope{TenantID: b.TenantID}, func(q *sqlc.Queries) error {
-		var err error
+		_, err := q.GetCustomImageBuildForUpdate(ctx, sqlc.GetCustomImageBuildForUpdateParams{TenantID: b.TenantID, ID: b.ID})
+		if errors.Is(err, pgx.ErrNoRows) {
+			return nil
+		}
+		if err != nil {
+			return err
+		}
 		if marked, err = q.MarkImageBuildPruned(ctx, sqlc.MarkImageBuildPrunedParams{TenantID: b.TenantID, ID: b.ID, Cutoff: cutoff}); err != nil || marked == 0 {
 			return err
 		}

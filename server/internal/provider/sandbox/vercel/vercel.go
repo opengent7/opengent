@@ -73,11 +73,13 @@ type Driver struct {
 	TTL              time.Duration
 	PurgeWait        time.Duration
 	Templates        sandbox.TemplateRecorder
+	Proofs           ProofStore
 	PlatformEgress   bool
 	Now              func() time.Time
 
 	syncs        singleflight.Group
-	amd64Digests sync.Map
+	amd64Digests digestCache
+	resources    sync.Map
 	stopGate     sandbox.AttemptGate
 }
 
@@ -87,6 +89,7 @@ var (
 	_ sandbox.EphemeralAbsenceVerifier = (*Driver)(nil)
 	_ sandbox.StopStateInspector       = (*Driver)(nil)
 	_ sandbox.TokenDeliverer           = (*Driver)(nil)
+	_ sandbox.EnsureTokenDriver        = (*Driver)(nil)
 	_ sandbox.TemplatePreparer         = (*Driver)(nil)
 	_ sandbox.Renewer                  = (*Driver)(nil)
 	_ sandbox.Limits                   = (*Driver)(nil)
@@ -197,8 +200,8 @@ func (d *Driver) Check(ctx context.Context, t sandbox.Target) provider.SandboxCh
 		res.Warnings = append(res.Warnings, WarningPlanUnknown)
 	}
 	res.Limits = &limits
-	if err := d.do(ctx, t, http.MethodGet, "/v9/projects/"+url.PathEscape(t.Options[OptionProjectID]), nil, nil, nil); err != nil {
-		res.Error = "read project " + t.Options[OptionProjectID] + ": " + err.Error()
+	if _, err := d.project(ctx, t); err != nil {
+		res.Error = err.Error()
 		if isNotFound(err) {
 			res.Error = CheckProjectNotFound + ": " + res.Error
 		}
@@ -228,50 +231,60 @@ func (d *Driver) Check(ctx context.Context, t sandbox.Target) provider.SandboxCh
 	return res
 }
 
-func (d *Driver) get(ctx context.Context, t sandbox.Target, name string) (*sandboxResponse, error) {
-	var res sandboxResponse
-	err := d.do(ctx, t, http.MethodGet, "/v2/sandboxes/"+url.PathEscape(name), url.Values{"projectId": {t.Options[OptionProjectID]}}, nil, &res)
-	if isNotFound(err) {
-		return nil, nil
-	}
-	if err != nil {
-		return nil, err
-	}
-	return &res, nil
+func (d *Driver) Ensure(ctx context.Context, t sandbox.Target, req provider.EnsureRequest) error {
+	return d.EnsureWithToken(ctx, t, req, req.Env[sandbox.TokenEnv])
 }
 
-func (d *Driver) Ensure(ctx context.Context, t sandbox.Target, r provider.EnsureRequest) error {
-	name := SandboxName(r.Instance.ID)
-	pol, err := d.policy(r.Egress, r.Env)
+func (d *Driver) EnsureWithToken(ctx context.Context, t sandbox.Target, req provider.EnsureRequest, token string) error {
+	pol, err := d.policy(req.Egress, req.Env)
 	if err != nil {
 		return err
 	}
-	s, err := d.get(ctx, t, name)
+	r, release, err := d.acquire(ctx, t, req.Instance)
+	if err != nil {
+		return err
+	}
+	defer release()
+	s, err := r.waitForSandbox(ctx, nil)
 	if err != nil {
 		return err
 	}
 	if s == nil {
-		if !r.AllowCreateData {
-			return fmt.Errorf("%w (%s)", ErrSandboxMissing, name)
+		if !req.AllowCreateData || r.raw != nil {
+			return fmt.Errorf("%w (%s)", ErrSandboxMissing, r.proof.Scope.Name)
 		}
-		if s, err = d.create(ctx, t, name, r, pol); err != nil {
-			return err
-		}
-	} else if s, err = d.resume(ctx, t, name, s, pol); err != nil {
-		return err
-	}
-	if !r.Instance.IsEphemeral() {
-		if err := d.keepRetention(ctx, t, name, s); err != nil {
+		s, err = r.create(ctx, req, pol)
+		if err != nil {
 			return err
 		}
 	}
-	if s.Session == nil || s.Session.ID == "" {
-		return fmt.Errorf("vercel: sandbox %s has no current session", name)
-	}
-	if err := d.applySessionPolicy(ctx, t, s.Session, pol); err != nil {
+	if err := r.saveBound(ctx, s); err != nil {
 		return err
 	}
-	return d.startInit(ctx, t, s.Session.ID, r.Env)
+	if err := r.savePolicy(ctx, s, pol); err != nil {
+		return err
+	}
+	if s.Sandbox.Status == "stopped" {
+		s, err = r.resume(ctx, s)
+		if err != nil {
+			return err
+		}
+	}
+	if !req.Instance.IsEphemeral() {
+		if err := r.keepRetention(ctx, s); err != nil {
+			return err
+		}
+	}
+	if err := r.applySessionPolicy(ctx, s, pol); err != nil {
+		return err
+	}
+	if err := r.startInit(ctx, s, req.Env); err != nil {
+		return err
+	}
+	if token == "" {
+		return nil
+	}
+	return r.deliverToken(ctx, s, token)
 }
 
 // external: Vercel fixes memory at 2048 MB/vCPU and only accepts 1 or even vCPU counts.
@@ -283,20 +296,21 @@ func vcpus(res provider.Resources) (cpus, memMB int64) {
 	return cpus, cpus * 2048
 }
 
-func (d *Driver) create(ctx context.Context, t sandbox.Target, name string, r provider.EnsureRequest, pol networkPolicy) (*sandboxResponse, error) {
-	image, err := d.syncImage(ctx, t, r.Image, r.RegistryAuth)
+func (r *resource) create(ctx context.Context, req provider.EnsureRequest, pol networkPolicy) (*sandboxResponse, error) {
+	d, t, name := r.d, r.t, r.proof.Scope.Name
+	image, err := d.syncImage(ctx, t, req.Image, req.RegistryAuth)
 	if err != nil {
 		return nil, sandbox.ImagePrepareError(err)
 	}
-	cpus, mem := vcpus(r.Resources)
+	cpus, mem := vcpus(req.Resources)
 	body := map[string]any{
 		"name": name, "projectId": t.Options[OptionProjectID], "image": image,
 		"resources": map[string]any{"vcpus": cpus, "memory": mem},
-		"timeout":   d.ttl().Milliseconds(), "persistent": !r.Instance.IsEphemeral(),
+		"timeout":   d.ttl().Milliseconds(), "persistent": !req.Instance.IsEphemeral(),
 		"networkPolicy": pol,
-		"tags":          map[string]string{tagInstance: r.Instance.ID, tagTenant: r.Instance.TenantID},
+		"tags":          map[string]string{tagInstance: req.Instance.ID, tagTenant: req.Instance.TenantID},
 	}
-	if !r.Instance.IsEphemeral() {
+	if !req.Instance.IsEphemeral() {
 		body["snapshotExpiration"] = t.Settings.SnapshotExpiration.Milliseconds()
 		body["keepLastSnapshots"] = keepLastBody(t.Settings)
 	}
@@ -304,17 +318,39 @@ func (d *Driver) create(ctx context.Context, t sandbox.Target, name string, r pr
 		body["region"] = region
 	}
 	for {
+		if err := r.checkRevision(ctx); err != nil {
+			return nil, err
+		}
+		if existing, err := r.get(ctx); err != nil || existing != nil {
+			if err != nil {
+				return nil, err
+			}
+			return nil, fmt.Errorf("%w: sandbox appeared during image preparation", ErrOwnership)
+		}
+		snaps, err := d.snapshots(ctx, t, name)
+		if err != nil {
+			return nil, err
+		}
+		if len(snaps) != 0 {
+			return nil, fmt.Errorf("%w: snapshots predate sandbox creation", ErrOwnership)
+		}
 		var res sandboxResponse
-		err := d.do(ctx, t, http.MethodPost, "/v3/sandboxes", nil, body, &res)
+		err = d.do(ctx, t, http.MethodPost, "/v3/sandboxes", nil, body, &res)
 		switch {
 		case err == nil:
-			return &res, nil
+			if err := r.proof.Scope.verify(&res); err != nil {
+				return nil, err
+			}
+			if res.Sandbox.Status != "running" || res.Sandbox.CurrentSnapshotID != "" || res.Resumed {
+				return nil, fmt.Errorf("%w: unexpected create response", ErrOwnership)
+			}
+			return r.waitForSandbox(ctx, &res)
 		case isNameTaken(err):
-			s, gerr := d.get(ctx, t, name)
+			s, gerr := r.waitForSandbox(ctx, nil)
 			if gerr != nil || s == nil {
 				return nil, errors.Join(err, gerr)
 			}
-			return d.resume(ctx, t, name, s, pol)
+			return s, nil
 		case isImageNotReady(err):
 			if err := d.sleep(ctx, "waiting for the image to be prepared"); err != nil {
 				return nil, err
@@ -325,44 +361,42 @@ func (d *Driver) create(ctx context.Context, t sandbox.Target, name string, r pr
 	}
 }
 
-func (d *Driver) resume(ctx context.Context, t sandbox.Target, name string, s *sandboxResponse, pol networkPolicy) (*sandboxResponse, error) {
-	for {
-		switch {
-		case s.Sandbox.Status == "running" && s.Session != nil && s.Session.Status == "running":
-			return s, d.savePolicy(ctx, t, name, s, pol)
-		case s.Sandbox.Status == "stopped":
-			if err := d.savePolicy(ctx, t, name, s, pol); err != nil {
-				return nil, err
-			}
-			var res sandboxResponse
-			q := url.Values{"projectId": {t.Options[OptionProjectID]}, "resume": {"true"}}
-			err := d.do(ctx, t, http.MethodGet, "/v2/sandboxes/"+url.PathEscape(name), q, nil, &res)
-			switch {
-			case isSnapshotLost(err):
-				return nil, fmt.Errorf("%w (%s): %w", ErrSnapshotLost, name, err)
-			case isBusy(err):
-			case err != nil:
-				return nil, fmt.Errorf("vercel: resume sandbox %s: %w", name, err)
-			default:
-				s = &res
-				continue
-			}
-		}
-		if err := d.sleep(ctx, "waiting for sandbox "+name); err != nil {
+func (r *resource) resume(ctx context.Context, stopped *sandboxResponse) (*sandboxResponse, error) {
+	name := r.proof.Scope.Name
+	q := url.Values{"projectId": {r.proof.Scope.Project}, "resume": {"true"}}
+	for attempt := 0; ; attempt++ {
+		if err := r.recheck(ctx, stopped); err != nil {
 			return nil, err
 		}
-		next, err := d.get(ctx, t, name)
+		var res sandboxResponse
+		err := r.d.do(ctx, r.t, http.MethodGet, "/v2/sandboxes/"+url.PathEscape(name), q, nil, &res)
+		switch {
+		case isSnapshotLost(err):
+			return nil, fmt.Errorf("%w (%s): %w", ErrSnapshotLost, name, err)
+		case (isBusy(err) || isConflict(err)) && attempt < 4:
+			if err := r.d.sleep(ctx, "waiting for sandbox "+name); err != nil {
+				return nil, err
+			}
+			continue
+		case err != nil:
+			return nil, fmt.Errorf("vercel: resume sandbox %s: %w", name, err)
+		}
+		if err := r.proof.Scope.verify(&res); err != nil {
+			return nil, err
+		}
+		if !res.Resumed || res.Session.SourceSnapshotID != r.proof.Snapshot || res.Session.ID == r.proof.Session {
+			return nil, fmt.Errorf("%w: unexpected resume response", ErrOwnership)
+		}
+		s, err := r.waitForSandbox(ctx, &res)
 		if err != nil {
 			return nil, err
 		}
-		if next == nil {
-			return nil, fmt.Errorf("vercel: sandbox %s disappeared", name)
-		}
-		s = next
+		return s, r.saveBound(ctx, s)
 	}
 }
 
-func (d *Driver) keepRetention(ctx context.Context, t sandbox.Target, name string, s *sandboxResponse) error {
+func (r *resource) keepRetention(ctx context.Context, s *sandboxResponse) error {
+	d, t, name := r.d, r.t, r.proof.Scope.Name
 	sb := s.Sandbox
 	exp := t.Settings.SnapshotExpiration.Milliseconds()
 	drift := (sb.Persistent != nil && !*sb.Persistent) || (sb.SnapshotExpiration != nil && *sb.SnapshotExpiration != exp) ||
@@ -370,6 +404,9 @@ func (d *Driver) keepRetention(ctx context.Context, t sandbox.Target, name strin
 			(sb.KeepLastSnapshots.Expiration != nil && *sb.KeepLastSnapshots.Expiration != exp)))
 	if !drift {
 		return nil
+	}
+	if err := r.recheck(ctx, s); err != nil {
+		return err
 	}
 	body := map[string]any{"persistent": true, "snapshotExpiration": exp, "keepLastSnapshots": keepLastBody(t.Settings)}
 	if err := d.do(ctx, t, http.MethodPatch, "/v2/sandboxes/"+url.PathEscape(name), url.Values{"projectId": {t.Options[OptionProjectID]}}, body, nil); err != nil {
@@ -404,9 +441,12 @@ func (d *Driver) ShapeMismatch(t sandbox.Target, res provider.Resources) (string
 }
 
 func (d *Driver) Stop(ctx context.Context, t sandbox.Target, r provider.StopRequest) error {
+	if t.TenantID != r.Instance.TenantID || t.ID != r.Instance.TargetID {
+		return fmt.Errorf("%w: %w", provider.ErrStopNotDispatched, ErrOwnership)
+	}
 	key := ""
 	if r.AttemptID != "" {
-		key = t.ID + "\x00" + r.Instance.ID + "\x00" + r.AttemptID
+		key = strings.Join([]string{t.TenantID, t.ID, r.Instance.ID, r.AttemptID}, "\x00")
 	}
 	return d.stopGate.Do(ctx, key, func() error {
 		return d.stopOnce(ctx, t, r)
@@ -423,11 +463,21 @@ var ErrStopSupersededSession = errors.New("vercel: sandbox moved to newer runnin
 func (*Driver) StopGenerationFenced() bool { return true }
 
 func (d *Driver) stopOnce(ctx context.Context, t sandbox.Target, r provider.StopRequest) error {
+	ctx, cancel := context.WithTimeout(ctx, callTimeout)
+	defer cancel()
+	res, release, err := d.acquire(ctx, t, r.Instance)
+	if err != nil {
+		return fmt.Errorf("%w: %w", provider.ErrStopNotDispatched, err)
+	}
+	defer release()
+	if res.proof.Deleting {
+		return fmt.Errorf("%w: %w", provider.ErrStopNotDispatched, ErrDataCleanupRequired)
+	}
 	name := SandboxName(r.Instance.ID)
 	targetSession := r.ExpectedRunID
 	stopDispatched := false
 	for {
-		s, err := d.get(ctx, t, name)
+		s, err := res.get(ctx)
 		if err != nil {
 			if !stopDispatched {
 				return fmt.Errorf("%w: %w", provider.ErrStopNotDispatched, err)
@@ -444,7 +494,10 @@ func (d *Driver) stopOnce(ctx context.Context, t sandbox.Target, r provider.Stop
 			return fmt.Errorf("%w (%s)", ErrSandboxMissing, r.Instance.ID)
 		}
 		if s.Sandbox.Status == "stopped" {
-			return nil
+			if err := res.bind(ctx, s, false); err != nil {
+				return err
+			}
+			return res.saveBound(ctx, s)
 		}
 		if s.Sandbox.Status == "running" && s.Sandbox.CurrentSessionID != "" {
 			if targetSession == "" {
@@ -455,7 +508,22 @@ func (d *Driver) stopOnce(ctx context.Context, t sandbox.Target, r provider.Stop
 				}
 				return fmt.Errorf("%w (%s: session %s replaced %s)", ErrStopSupersededSession, name, s.Sandbox.CurrentSessionID, targetSession)
 			}
-			if !stopDispatched && r.AllowStop != nil {
+			if stopDispatched || s.Session.Status != "running" {
+				if err := d.sleep(ctx, "waiting for session state"); err != nil {
+					if !stopDispatched {
+						return fmt.Errorf("%w: %w", provider.ErrStopNotDispatched, err)
+					}
+					return err
+				}
+				continue
+			}
+			if err := res.bind(ctx, s, false); err != nil {
+				return fmt.Errorf("%w: %w", provider.ErrStopNotDispatched, err)
+			}
+			if err := res.saveBound(ctx, s); err != nil {
+				return fmt.Errorf("%w: %w", provider.ErrStopNotDispatched, err)
+			}
+			if r.AllowStop != nil {
 				allow, ferr := r.AllowStop(ctx)
 				if ferr != nil {
 					return fmt.Errorf("%w: %w", provider.ErrStopNotDispatched, ferr)
@@ -464,11 +532,30 @@ func (d *Driver) stopOnce(ctx context.Context, t sandbox.Target, r provider.Stop
 					return provider.ErrStaleStop
 				}
 			}
-			err := d.do(ctx, t, http.MethodPost, "/v2/sandboxes/sessions/"+url.PathEscape(targetSession)+"/stop", nil, map[string]any{}, nil)
+			if err := res.recheck(ctx, s); err != nil {
+				return fmt.Errorf("%w: %w", provider.ErrStopNotDispatched, err)
+			}
+			var ack sandboxResponse
+			err := d.do(ctx, t, http.MethodPost, "/v2/sandboxes/sessions/"+url.PathEscape(targetSession)+"/stop", nil, map[string]any{}, &ack)
 			switch {
 			case err == nil:
+				if ack.Session != nil && !res.proof.Scope.ownsSession(ack.Session, targetSession) {
+					return fmt.Errorf("%w: unexpected stop acknowledgement", ErrOwnership)
+				}
+				if ack.Sandbox.Name != "" {
+					if err := res.proof.Scope.verifySandbox(ack.Sandbox); err != nil {
+						return err
+					}
+					if ack.Sandbox.CurrentSessionID != targetSession {
+						return fmt.Errorf("%w: stop acknowledgement changed session", ErrOwnership)
+					}
+				}
+				if ack.Snapshot != nil && (ack.Sandbox.CurrentSnapshotID != ack.Snapshot.ID || ack.Snapshot.SourceSessionID != targetSession ||
+					!ack.Snapshot.matchesScope(t, name)) {
+					return fmt.Errorf("%w: unexpected stop snapshot acknowledgement", ErrOwnership)
+				}
 				stopDispatched = true
-			case isGone(err) || isNotFound(err) || isBusy(err):
+			case isGone(err) || isNotFound(err) || isBusy(err) || isConflict(err):
 			default:
 				if !stopDispatched {
 					if ae, ok := asAPI(err); ok && ae.Status >= 400 && ae.Status < 500 && ae.Status != http.StatusRequestTimeout && ae.Status != http.StatusTooManyRequests {
@@ -487,8 +574,16 @@ func (d *Driver) stopOnce(ctx context.Context, t sandbox.Target, r provider.Stop
 	}
 }
 
+func (d *Driver) inspect(ctx context.Context, t sandbox.Target, inst provider.Instance) (*sandboxResponse, error) {
+	r, err := d.resource(ctx, t, inst)
+	if err != nil {
+		return nil, err
+	}
+	return r.observe(ctx)
+}
+
 func (d *Driver) CurrentRunID(ctx context.Context, t sandbox.Target, inst provider.Instance) (runID string, ok bool, err error) {
-	s, err := d.get(ctx, t, SandboxName(inst.ID))
+	s, err := d.inspect(ctx, t, inst)
 	if err != nil {
 		return "", false, err
 	}
@@ -499,7 +594,7 @@ func (d *Driver) CurrentRunID(ctx context.Context, t sandbox.Target, inst provid
 }
 
 func (d *Driver) IsStopped(ctx context.Context, t sandbox.Target, inst provider.Instance) (stopped, known bool, err error) {
-	s, err := d.get(ctx, t, SandboxName(inst.ID))
+	s, err := d.inspect(ctx, t, inst)
 	if err != nil {
 		return false, false, err
 	}
@@ -516,125 +611,16 @@ func (d *Driver) IsStopped(ctx context.Context, t sandbox.Target, inst provider.
 	}
 }
 
-func (d *Driver) Delete(ctx context.Context, t sandbox.Target, r provider.DeleteRequest) error {
-	if r.KeepData {
-		return provider.ErrDataNotProtected
-	}
-	name := SandboxName(r.Instance.ID)
-	q := url.Values{"projectId": {t.Options[OptionProjectID]}, "deleteOrphanSnapshots": {"true"}}
-	wait := d.PurgeWait
-	if wait <= 0 {
-		wait = time.Minute
-	}
-	deadline := time.Now().Add(wait)
-	sandboxDeleted, snapshotDeleted := false, map[string]bool{}
-	for {
-		s, err := d.get(ctx, t, name)
-		if err != nil {
-			return err
-		}
-		if s != nil && !sandboxDeleted {
-			if err := d.do(ctx, t, http.MethodDelete, "/v2/sandboxes/"+url.PathEscape(name), q, nil, nil); err != nil && !isNotFound(err) && !isBusy(err) && !isConflict(err) {
-				return fmt.Errorf("vercel: delete sandbox %s: %w", name, err)
-			}
-			sandboxDeleted = true
-		}
-		snaps, err := d.snapshots(ctx, t, name)
-		if err != nil {
-			return err
-		}
-		if s == nil && len(snaps) == 0 {
-			return nil
-		}
-		for _, id := range snaps {
-			if snapshotDeleted[id] {
-				continue
-			}
-			if err := d.do(ctx, t, http.MethodDelete, "/v2/sandboxes/snapshots/"+url.PathEscape(id), nil, nil, nil); err != nil && !isNotFound(err) && !isBusy(err) && !isConflict(err) {
-				return fmt.Errorf("%w (%s: delete snapshot %s: %w)", ErrDataCleanupRequired, name, id, err)
-			}
-			snapshotDeleted[id] = true
-		}
-		if time.Now().After(deadline) {
-			return fmt.Errorf("%w (%s: sandbox present %t, %d snapshots)", ErrDataCleanupRequired, name, s != nil, len(snaps))
-		}
-		if err := d.sleep(ctx, "waiting for sandbox "+name+" to be deleted"); err != nil {
-			return err
-		}
-	}
-}
-
-func (d *Driver) snapshots(ctx context.Context, t sandbox.Target, name string) ([]string, error) {
-	var ids []string
-	cursor := ""
-	for range 100 {
-		q := url.Values{"project": {t.Options[OptionProjectID]}, "name": {name}, "limit": {"50"}}
-		if cursor != "" {
-			q.Set("cursor", cursor)
-		}
-		var res struct {
-			Snapshots []struct {
-				ID     string `json:"id"`
-				Status string `json:"status"`
-			} `json:"snapshots"`
-			Pagination struct {
-				Next any `json:"next"`
-			} `json:"pagination"`
-		}
-		if err := d.do(ctx, t, http.MethodGet, "/v2/sandboxes/snapshots", q, nil, &res); err != nil {
-			return nil, fmt.Errorf("vercel: list snapshots of sandbox %s: %w", name, err)
-		}
-		for _, s := range res.Snapshots {
-			if s.Status != "deleted" && s.ID != "" {
-				ids = append(ids, s.ID)
-			}
-		}
-		next := ""
-		switch v := res.Pagination.Next.(type) {
-		case string:
-			next = v
-		case float64:
-			next = fmt.Sprintf("%.0f", v)
-		}
-		if next == "" || next == cursor {
-			return ids, nil
-		}
-		cursor = next
-	}
-	return ids, nil
-}
-
-func (d *Driver) VerifyEphemeralAbsent(ctx context.Context, t sandbox.Target, inst provider.Instance, providerHandle string) (bool, error) {
-	names := []string{SandboxName(inst.ID)}
-	if providerHandle != "" && providerHandle != names[0] && !strings.HasPrefix(providerHandle, "sbx_") {
-		names = append(names, providerHandle)
-	}
-	for _, name := range names {
-		s, err := d.get(ctx, t, name)
-		if err != nil {
-			return false, err
-		}
-		if s != nil {
-			if s.Sandbox.Status != "stopped" || (s.Session != nil && s.Session.Status != "stopped") || s.Sandbox.CurrentSnapshotID != "" {
-				return false, nil
-			}
-		}
-		snaps, err := d.snapshots(ctx, t, name)
-		if err != nil {
-			return false, err
-		}
-		if len(snaps) > 0 {
-			return false, nil
-		}
-	}
-	return true, nil
-}
-
 func (d *Driver) Renew(ctx context.Context, t sandbox.Target, inst provider.Instance) error {
 	if inst.IsEphemeral() {
 		return nil
 	}
-	s, err := d.get(ctx, t, SandboxName(inst.ID))
+	r, release, err := d.acquire(ctx, t, inst)
+	if err != nil {
+		return err
+	}
+	defer release()
+	s, err := r.observe(ctx)
 	if err != nil || s == nil {
 		return err
 	}
@@ -651,8 +637,18 @@ func (d *Driver) Renew(ctx context.Context, t sandbox.Target, inst provider.Inst
 	if extend < time.Minute {
 		return nil
 	}
+	if err := r.saveBound(ctx, s); err != nil {
+		return err
+	}
+	if err := r.recheck(ctx, s); err != nil {
+		return err
+	}
+	var ack sandboxResponse
 	err = d.do(ctx, t, http.MethodPost, "/v2/sandboxes/sessions/"+url.PathEscape(s.Session.ID)+"/extend-timeout", nil,
-		map[string]any{"duration": extend.Milliseconds()}, nil)
+		map[string]any{"duration": extend.Milliseconds()}, &ack)
+	if err == nil && ack.Session != nil && !r.proof.Scope.ownsSession(ack.Session, s.Session.ID) {
+		return fmt.Errorf("%w: unexpected renewal acknowledgement", ErrOwnership)
+	}
 	if e, ok := asAPI(err); ok && e.Code == codeTimeoutInvalid {
 		return nil
 	}
@@ -667,7 +663,7 @@ func sessionStart(s *apiSession) time.Time {
 }
 
 func (d *Driver) SessionDeadline(ctx context.Context, t sandbox.Target, inst provider.Instance) (deadline time.Time, ok bool, err error) {
-	s, err := d.get(ctx, t, SandboxName(inst.ID))
+	s, err := d.inspect(ctx, t, inst)
 	if err != nil || s == nil || s.Sandbox.Status != "running" || s.Session == nil {
 		return time.Time{}, false, err
 	}
@@ -723,7 +719,11 @@ umask 077
 rm -f "$t" || exit 2
 printf %s "$OG_TOKEN" >"$t" && chown og-runtime:og-runtime "$t" && mv -f "$t" "$f"`
 
-func (d *Driver) startInit(ctx context.Context, t sandbox.Target, sessionID string, env map[string]string) error {
+func (r *resource) startInit(ctx context.Context, s *sandboxResponse, env map[string]string) error {
+	d, t, sessionID := r.d, r.t, s.Session.ID
+	if err := r.recheck(ctx, s); err != nil {
+		return err
+	}
 	res, err := d.runWait(ctx, t, sessionID, map[string]any{"command": "/bin/sh", "args": []string{"-c", prepareScript}})
 	if err != nil {
 		return fmt.Errorf("vercel: prepare og-init: %w", err)
@@ -737,12 +737,17 @@ func (d *Driver) startInit(ctx context.Context, t sandbox.Target, sessionID stri
 	var started struct {
 		Command commandRecord `json:"command"`
 	}
-	cmd := map[string]any{"command": "/bin/sh", "args": []string{"-c", initScript}, "env": maps.Clone(env)}
+	if err := r.recheck(ctx, s); err != nil {
+		return err
+	}
+	initEnv := maps.Clone(env)
+	delete(initEnv, sandbox.TokenEnv)
+	cmd := map[string]any{"command": "/bin/sh", "args": []string{"-c", initScript}, "env": initEnv}
 	if err := d.do(ctx, t, http.MethodPost, "/v2/sandboxes/sessions/"+url.PathEscape(sessionID)+"/cmd", nil, cmd, &started); err != nil {
 		return fmt.Errorf("vercel: start og-init: %w", err)
 	}
-	if started.Command.ID == "" {
-		return nil
+	if !validHandle(started.Command.ID) || started.Command.SessionID != sessionID {
+		return fmt.Errorf("%w: unexpected og-init command", ErrOwnership)
 	}
 	if err := d.sleepFor(ctx, min(d.interval(), 200*time.Millisecond), "starting og-init"); err != nil {
 		return err
@@ -754,6 +759,9 @@ func (d *Driver) startInit(ctx context.Context, t sandbox.Target, sessionID stri
 	if err := d.do(ctx, t, http.MethodGet, path, nil, nil, &st); err != nil {
 		return fmt.Errorf("vercel: read the og-init command: %w", err)
 	}
+	if st.Command.ID != started.Command.ID || st.Command.SessionID != sessionID {
+		return fmt.Errorf("%w: og-init command changed", ErrOwnership)
+	}
 	if st.Command.ExitCode != nil {
 		return fmt.Errorf("vercel: og-init exited with code %d", *st.Command.ExitCode)
 	}
@@ -761,18 +769,33 @@ func (d *Driver) startInit(ctx context.Context, t sandbox.Target, sessionID stri
 }
 
 func (d *Driver) DeliverToken(ctx context.Context, t sandbox.Target, inst provider.Instance, token string) error {
-	s, err := d.get(ctx, t, SandboxName(inst.ID))
+	r, release, err := d.acquire(ctx, t, inst)
+	if err != nil {
+		return err
+	}
+	defer release()
+	s, err := r.observe(ctx)
 	if err != nil {
 		return err
 	}
 	if s == nil || s.Sandbox.Status != "running" || s.Sandbox.CurrentSessionID == "" {
 		return sandbox.ErrNoRunningSandbox
 	}
-	res, err := d.runWait(ctx, t, s.Sandbox.CurrentSessionID, map[string]any{
+	if err := r.saveBound(ctx, s); err != nil {
+		return err
+	}
+	return r.deliverToken(ctx, s, token)
+}
+
+func (r *resource) deliverToken(ctx context.Context, s *sandboxResponse, token string) error {
+	if err := r.recheck(ctx, s); err != nil {
+		return err
+	}
+	res, err := r.d.runWait(ctx, r.t, s.Session.ID, map[string]any{
 		"command": "/bin/sh", "args": []string{"-c", tokenScript}, "env": map[string]string{"OG_TOKEN": token},
 	})
 	if err != nil {
-		return fmt.Errorf("vercel: deliver the bootstrap token: %w", err)
+		return fmt.Errorf("vercel: deliver the bootstrap token: %w", sandbox.RedactError(err, token, r.t.APIKey))
 	}
 	if res.ExitCode != 0 {
 		return fmt.Errorf("vercel: deliver the bootstrap token: exit code %d", res.ExitCode)
@@ -833,9 +856,13 @@ func (d *Driver) toPolicy(native provider.NativeEgress, serverName string) (netw
 	return networkPolicy{Allow: allow, Subnets: &subnets{Deny: slices.Compact(deny)}}, nil
 }
 
-func (d *Driver) savePolicy(ctx context.Context, t sandbox.Target, name string, s *sandboxResponse, pol networkPolicy) error {
+func (r *resource) savePolicy(ctx context.Context, s *sandboxResponse, pol networkPolicy) error {
+	d, t, name := r.d, r.t, r.proof.Scope.Name
 	if pol.matches(s.Sandbox.NetworkPolicy) {
 		return nil
+	}
+	if err := r.recheck(ctx, s); err != nil {
+		return err
 	}
 	if err := d.do(ctx, t, http.MethodPatch, "/v2/sandboxes/"+url.PathEscape(name), url.Values{"projectId": {t.Options[OptionProjectID]}},
 		map[string]any{"networkPolicy": pol}, nil); err != nil {
@@ -845,12 +872,20 @@ func (d *Driver) savePolicy(ctx context.Context, t sandbox.Target, name string, 
 	return nil
 }
 
-func (d *Driver) applySessionPolicy(ctx context.Context, t sandbox.Target, sess *apiSession, pol networkPolicy) error {
+func (r *resource) applySessionPolicy(ctx context.Context, s *sandboxResponse, pol networkPolicy) error {
+	d, t, sess := r.d, r.t, s.Session
 	if pol.matches(sess.NetworkPolicy) {
 		return nil
 	}
-	if err := d.do(ctx, t, http.MethodPost, "/v2/sandboxes/sessions/"+url.PathEscape(sess.ID)+"/network-policy", nil, pol, nil); err != nil {
+	if err := r.recheck(ctx, s); err != nil {
+		return err
+	}
+	var ack sandboxResponse
+	if err := d.do(ctx, t, http.MethodPost, "/v2/sandboxes/sessions/"+url.PathEscape(sess.ID)+"/network-policy", nil, pol, &ack); err != nil {
 		return fmt.Errorf("vercel: update the network policy of session %s: %w", sess.ID, err)
+	}
+	if ack.Session != nil && !r.proof.Scope.ownsSession(ack.Session, sess.ID) {
+		return fmt.Errorf("%w: unexpected policy acknowledgement", ErrOwnership)
 	}
 	sess.NetworkPolicy = pol.view()
 	return nil
@@ -865,23 +900,30 @@ func (p networkPolicy) view() *policyView {
 }
 
 func (d *Driver) ApplyEgress(ctx context.Context, t sandbox.Target, inst provider.Instance, policy provider.NativeEgress) error {
-	name := SandboxName(inst.ID)
 	pol, err := d.toPolicy(policy, d.ServerName)
 	if err != nil {
 		return err
 	}
-	s, err := d.get(ctx, t, name)
+	r, release, err := d.acquire(ctx, t, inst)
+	if err != nil {
+		return err
+	}
+	defer release()
+	s, err := r.observe(ctx)
 	if err != nil {
 		return err
 	}
 	if s == nil || s.Sandbox.Status != "running" || s.Session == nil || s.Session.Status != "running" {
 		return sandbox.ErrNoRunningSandbox
 	}
-	if err := d.applySessionPolicy(ctx, t, s.Session, pol); err != nil {
+	if err := r.saveBound(ctx, s); err != nil {
+		return err
+	}
+	if err := r.applySessionPolicy(ctx, s, pol); err != nil {
 		if isGone(err) {
 			return sandbox.ErrNoRunningSandbox
 		}
 		return err
 	}
-	return d.savePolicy(ctx, t, name, s, pol)
+	return r.savePolicy(ctx, s, pol)
 }

@@ -55,6 +55,7 @@
 | `CONTINUATION_EXPIRED` | 400 | 只出现在模型网关 `/m/responses/` 的协议错误中：`previous_response_id` 没有本调用方可用的 continuation 绑定——未知、已过期、属于其他实例 / 虚拟 Key / 成员 / 项目 / 租户（不区分原因，不泄露是否存在），回复没有被上游保存（`store: false`）、经协议转换产生或经外部连接产生（外部后端不保证继续请求回到保存回复的上游账户，不登记绑定；租户管理员确认 New API / Sub2API 连接 `single_upstream_account` 后例外），或连接已改指向另一个后端。客户端需要新建会话，Gateway 不回退到其他连接或最新发布版本 | — |
 | `CONTINUATION_REVOKED` | 403 | 只出现在 `/m/responses/`：绑定的路由组已停用或不再允许实例项目、连接 / 账户 / 目录条目停用、插件对租户不可用，或绑定的成员现在需要协议转换。撤销优先于旧发布版本，不改发到其他连接；恢复后同一 continuation 可以继续 | — |
 | `CONTINUATION_UNSUPPORTED` | 400 | 只出现在 `/m/responses/`：请求带有 `conversation`（上游会话对象），模型网关不支持；或 `previous_response_id` 绑定在不提供有状态 continuation 的连接上（外部连接 2026-10-25 之前登记的绑定，或租户管理员已撤销 `single_upstream_account` 确认的 New API / Sub2API 连接上的绑定），不发往后端。改用 `previous_response_id`（自有连接）或发送完整输入 | — |
+| `T3_POLICY_BLOCKED` | 403 | 平台与租户 T3 策略冲突、禁用远程客户端或实例尚未确认策略代次。核对策略预览和运行端应用回执后重试 | `reason`、`conflicts`、`remediation` |
 | `POLICY_DENIED` | 403 | 请求在模型网关 `/m/` 派发上游之前命中租户级声明式策略规则的 `deny` 动作（D-127）；响应仅返回固定错误码与静态提示，不回显提示词或请求正文 | — |
 | `INSTANCE_WAKE_FAILED` | 409 | 访问触发的唤醒没有成功：被拒绝（配额不足、项目已归档、节点正在排空），或唤醒操作在节点上失败 | `instance_id`、`state`、`reason`（`QUOTA_EXCEEDED`、`INVALID_STATE` 或失败原因码）、`message` |
 | `INSTANCE_UNAVAILABLE` | 409 | 实例处于不可访问状态（含休眠实例被动访问与 `:connect?wake=false`，D-141；以及失败、删除中），或未能响应 | `instance_id`、`state`（被动访问休眠实例时为 `hibernated`） |

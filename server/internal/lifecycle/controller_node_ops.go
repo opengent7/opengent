@@ -14,6 +14,7 @@ import (
 	"github.com/jackc/pgx/v5/pgtype"
 
 	"github.com/opengent7/opengent/server/internal/domain"
+	"github.com/opengent7/opengent/server/internal/pkg/ids"
 	"github.com/opengent7/opengent/server/internal/provider"
 	"github.com/opengent7/opengent/server/internal/runtimeagent"
 	"github.com/opengent7/opengent/server/internal/store"
@@ -23,7 +24,10 @@ import (
 
 func nodeOpID(op sqlc.Operation, attempt int32) string { return fmt.Sprintf("%s.%d", op.ID, attempt) }
 
-var errSendOperationAborted = errors.New("operation aborted before dispatch")
+var (
+	errSendOperationAborted = errors.New("operation aborted before dispatch")
+	errImageBuildIneligible = errors.New("the selected custom image build is no longer eligible")
+)
 
 func (c *Controller) send(ctx context.Context, op sqlc.Operation, inst sqlc.AgentInstance, sendPhase, awaitPhase string,
 	dispatch func(ctx context.Context, p Provider, attemptID string, fenceSeq uint64) error,
@@ -35,25 +39,55 @@ func (c *Controller) sendWithHolderGuard(ctx context.Context, op sqlc.Operation,
 	requireTrackedHolder bool,
 	dispatch func(ctx context.Context, p Provider, attemptID string, fenceSeq uint64) error,
 ) (next, error) {
+	return c.sendCommand(ctx, op, inst, sendPhase, awaitPhase, requireTrackedHolder, nil, dispatch)
+}
+
+func (c *Controller) sendCommand(ctx context.Context, op sqlc.Operation, inst sqlc.AgentInstance, sendPhase, awaitPhase string,
+	requireTrackedHolder bool, ensure *provider.EnsureRequest,
+	dispatch func(ctx context.Context, p Provider, attemptID string, fenceSeq uint64) error,
+) (next, error) {
 	trackAutoStop := (op.Type == OpRestart || op.Type == OpHibernate) && op.ActorType == "system" &&
 		(sendPhase == phaseStop || sendPhase == phaseStopWithPendingRevoke)
 	var (
 		updated       sqlc.Operation
 		fenceSeq      uint64
 		trackedHolder bool
+		pinnedHolder  *sqlc.CapabilityDrainHolder
 	)
 	if err := c.tx(ctx, op.TenantID, func(q *sqlc.Queries, _ pgx.Tx) error {
 		trackedHolder = false
-		if _, lerr := q.LockInstance(ctx, sqlc.LockInstanceParams{
-			TenantID: op.TenantID, ID: inst.ID,
-		}); lerr != nil && !errors.Is(lerr, pgx.ErrNoRows) {
+		pinnedHolder = nil
+		locked, lerr := q.LockInstance(ctx, sqlc.LockInstanceParams{TenantID: op.TenantID, ID: inst.ID})
+		if lerr != nil && !errors.Is(lerr, pgx.ErrNoRows) {
 			return lerr
 		}
+		if ensure != nil && (inst.CustomImageBuildID.Valid || locked.CustomImageBuildID.Valid || domain.IsEphemeral(locked.DataClass)) {
+			if lerr != nil || locked.CustomImageID != inst.CustomImageID || locked.CustomImageBuildID != inst.CustomImageBuildID ||
+				locked.RuntimeVersionID != inst.RuntimeVersionID || locked.Image != ensure.Image {
+				return errSendOperationAborted
+			}
+			if err := bindEnsureImage(ctx, q, locked, ensure); err != nil {
+				return err
+			}
+		}
+		if ensure != nil && ensure.DataProtection {
+			if lerr != nil {
+				return errSendOperationAborted
+			}
+			if err := authorizeNodeData(ctx, q, op, inst, locked, ensure); err != nil {
+				return err
+			}
+		}
 		if trackAutoStop {
-			if _, herr := q.GetCapabilityDrainHolderByRestartOp(ctx, sqlc.GetCapabilityDrainHolderByRestartOpParams{
+			if holder, herr := q.GetCapabilityDrainHolderByRestartOp(ctx, sqlc.GetCapabilityDrainHolderByRestartOpParams{
 				TenantID:    op.TenantID,
 				RestartOpID: op.ID,
 			}); herr == nil {
+				if op.Type == OpRestart && !isIdleDrainHolder(holder.Holder) && holder.UnackedStopAttempt == 0 &&
+					locked.DesiredState == "running" && locked.Pinned {
+					pinnedHolder = &holder
+					return errSendOperationAborted
+				}
 				trackedHolder = true
 			} else if errors.Is(herr, pgx.ErrNoRows) {
 				if requireTrackedHolder {
@@ -80,6 +114,9 @@ func (c *Controller) sendWithHolderGuard(ctx context.Context, op sqlc.Operation,
 		} else if serr == nil && seq > 0 {
 			fenceSeq = uint64(seq)
 		}
+		if ensure != nil && ensure.DataProtection && fenceSeq == 0 {
+			return provider.ErrDataAuthorization
+		}
 		if trackedHolder {
 			return q.SetCapabilityDrainHolderUnackedStopAttempt(ctx, sqlc.SetCapabilityDrainHolderUnackedStopAttemptParams{
 				UnackedStopAttempt: updated.Attempts,
@@ -102,7 +139,18 @@ func (c *Controller) sendWithHolderGuard(ctx context.Context, op sqlc.Operation,
 		return nil
 	}); err != nil {
 		if errors.Is(err, errSendOperationAborted) {
+			if pinnedHolder != nil {
+				_, n, deferErr := c.deferAutoCapabilityRestart(ctx, op, inst, *pinnedHolder, false, sendPhase,
+					"deferred automatic capability restart because the instance was pinned before stop")
+				return n, deferErr
+			}
 			return finished, nil
+		}
+		if errors.Is(err, errImageBuildIneligible) {
+			return c.fail(ctx, op, inst, ReasonImagePrepareFailed, err.Error())
+		}
+		if errors.Is(err, provider.ErrDataAuthorization) {
+			return c.fail(ctx, op, inst, ReasonNodeFailed, "persistent data ownership changed, verify or restore the instance data before starting")
 		}
 		return next{}, fmt.Errorf("begin command %s of %s: %w", awaitPhase, op.ID, err)
 	}
@@ -116,6 +164,20 @@ func (c *Controller) sendWithHolderGuard(ctx context.Context, op sqlc.Operation,
 	if err := dispatch(sctx, c.providerFor(ctx, inst), nodeOpID(updated, updated.Attempts), fenceSeq); err != nil {
 		c.o.Logger.WarnContext(ctx, "send instance command", "operation_id", op.ID, "instance_id", inst.ID,
 			"node_id", inst.NodeID.String, "error", err)
+		if ensure != nil && ensure.DataProtection && ensure.AllowCreateData && errors.Is(err, tunnel.ErrExplicitRejection) {
+			if releaseErr := c.releaseUndeliveredInstanceData(ctx, updated, inst, *ensure); releaseErr != nil {
+				if errors.Is(releaseErr, errSendOperationAborted) {
+					return waitFor(c.o.PollInterval), nil
+				}
+				return next{}, fmt.Errorf("release undelivered data authorization for %s: %w", inst.ID, releaseErr)
+			}
+		}
+		if ensure != nil && (errors.Is(err, tunnel.ErrDataProtectionRequired) || errors.Is(err, provider.ErrDataProtectionUnsupported)) {
+			return c.retryOrFail(ctx, updated, inst, sendPhase, ReasonNodeUnavailable, "upgrade the node, operator and relay to support protected instance startup")
+		}
+		if ensure != nil && ensure.DataProtection && !errors.Is(err, tunnel.ErrExplicitRejection) {
+			return waitFor(c.o.PollInterval), nil
+		}
 		if trackedHolder {
 			if errors.Is(err, provider.ErrStopNotDispatched) || errors.Is(err, provider.ErrStaleStop) {
 				if cerr := c.clearUnackedAutoStopAttempt(ctx, op.TenantID, op.ID, updated.Attempts); cerr != nil {
@@ -160,6 +222,34 @@ func (c *Controller) sendWithHolderGuard(ctx context.Context, op sqlc.Operation,
 	return waitFor(c.o.PollInterval), nil
 }
 
+func (c *Controller) releaseUndeliveredInstanceData(ctx context.Context, op sqlc.Operation, inst sqlc.AgentInstance, ensure provider.EnsureRequest) error {
+	return c.tx(ctx, op.TenantID, func(q *sqlc.Queries, _ pgx.Tx) error {
+		n, err := q.ReleaseUndeliveredInstanceData(ctx, sqlc.ReleaseUndeliveredInstanceDataParams{
+			TenantID:       op.TenantID,
+			InstanceID:     inst.ID,
+			OperationID:    op.ID,
+			Attempts:       op.Attempts,
+			DataGeneration: ensure.DataGeneration,
+			DataOwnerOpID:  ensure.DataOwnerOpID,
+		})
+		if err != nil {
+			return err
+		}
+		if n != 1 {
+			return errSendOperationAborted
+		}
+		_, err = q.RecordOperationNodeResultWithProof(ctx, sqlc.RecordOperationNodeResultWithProofParams{
+			ID: op.ID, Attempts: op.Attempts, NodeID: inst.NodeID, NodeResult: "error",
+			NodeError:         "NODE_UNAVAILABLE: protected startup rejected before delivery",
+			NodeDataOwnerOpID: ensure.DataOwnerOpID, NodeDataGeneration: ensure.DataGeneration,
+		})
+		if errors.Is(err, pgx.ErrNoRows) {
+			return errSendOperationAborted
+		}
+		return err
+	})
+}
+
 func (c *Controller) clearUnackedAutoStopAttempt(ctx context.Context, tenantID, opID string, attempt int32) error {
 	return c.tx(ctx, tenantID, func(q *sqlc.Queries, _ pgx.Tx) error {
 		return q.ClearCapabilityDrainHolderUnackedStopAttempt(ctx, sqlc.ClearCapabilityDrainHolderUnackedStopAttemptParams{
@@ -175,6 +265,14 @@ func (c *Controller) sendEnsure(ctx context.Context, op sqlc.Operation, inst sql
 }
 
 func (c *Controller) sendEnsureTo(ctx context.Context, op sqlc.Operation, inst sqlc.AgentInstance, sendPhase, awaitPhase string) (next, error) {
+	if err := c.tx(ctx, inst.TenantID, func(q *sqlc.Queries, _ pgx.Tx) error {
+		return checkRunnablePolicy(ctx, q, inst.TenantID)
+	}); err != nil {
+		if errors.Is(err, errManagedPolicyNotRunnable) {
+			return c.fail(ctx, op, inst, ReasonRuntimeNotReady, errManagedPolicyNotRunnable.Error())
+		}
+		return next{}, fmt.Errorf("check startup policy of %s: %w", inst.ID, err)
+	}
 	inPlaceRepair := IsSystemInPlaceIdentityRepair(op)
 	allowCreateData := !inPlaceRepair && op.Type == OpCreate && sendPhase != phaseSnapshotEnsure
 	if !inPlaceRepair && !allowCreateData && (op.Type == OpRetry || op.Type == OpStart) && sendPhase != phaseSnapshotEnsure && !inst.SandboxImage.Valid && inst.ActualState == "" {
@@ -207,13 +305,16 @@ func (c *Controller) sendEnsureTo(ctx context.Context, op sqlc.Operation, inst s
 			if err != nil {
 				return err
 			}
-			if cur, res, err = ApplyPending(ctx, q, cur); err != nil {
+			if cur, res, err = applyPending(ctx, q, cur, op.ID); err != nil {
 				return err
 			}
 			inst = cur
 			return nil
 		}); err != nil {
 			return next{}, fmt.Errorf("apply pending runtime of %s: %w", inst.ID, err)
+		}
+		if res.RolloutBusy {
+			return waitFor(c.o.PollInterval), nil
 		}
 		if res.Waiting {
 			c.o.Logger.InfoContext(ctx, "custom image not ready for the pending change; keeping the current image", "instance_id", inst.ID,
@@ -222,10 +323,6 @@ func (c *Controller) sendEnsureTo(ctx context.Context, op sqlc.Operation, inst s
 			c.o.Logger.InfoContext(ctx, "instance runtime upgraded", "instance_id", inst.ID, "runtime_version_id", inst.RuntimeVersionID,
 				"custom_image_id", inst.CustomImageID.String, "custom_image_build_id", inst.CustomImageBuildID.String)
 		}
-	}
-	arch, err := c.imageArch(ctx, inst)
-	if err != nil {
-		return next{}, err
 	}
 	p := c.providerFor(ctx, inst)
 	prepCtx, prepCancel := context.WithTimeout(ctx, 10*time.Second)
@@ -247,19 +344,77 @@ func (c *Controller) sendEnsureTo(ctx context.Context, op sqlc.Operation, inst s
 			ecancel()
 		}
 	}
-	return c.send(ctx, op, inst, sendPhase, awaitPhase, func(ctx context.Context, p Provider, attemptID string, fenceSeq uint64) error {
-		return p.Ensure(ctx, provider.EnsureRequest{
-			AttemptID: attemptID, Instance: instanceRef(inst), Image: inst.Image, RegistryAuth: registryAuth, Arch: arch,
-			AgentPackages: agentPackages, AgentPackageOptions: packageOpts,
-			Resources:             provider.Resources{CPUMillis: inst.CpuMillis, MemoryBytes: inst.MemoryBytes, DiskBytes: inst.DiskBytes},
-			SandboxRuntime:        inst.SandboxRuntime,
-			Env:                   env,
-			AllowCreateData:       allowCreateData,
-			DataGeneration:        inst.DataGeneration,
-			FenceSeq:              fenceSeq,
-			InPlaceIdentityRepair: inPlaceRepair,
-		})
+	req := provider.EnsureRequest{
+		Instance: instanceRef(inst), Image: inst.Image, RegistryAuth: registryAuth,
+		AgentPackages: agentPackages, AgentPackageOptions: packageOpts,
+		Resources:      provider.Resources{CPUMillis: inst.CpuMillis, MemoryBytes: inst.MemoryBytes, DiskBytes: inst.DiskBytes},
+		SandboxRuntime: inst.SandboxRuntime, Env: env, AllowCreateData: allowCreateData,
+		DataGeneration: inst.DataGeneration, DataOwnerOpID: inst.DataOwnerOpID,
+		DataProtection:        p.Capabilities().Nodes && inst.DataClass != domain.DataClassEphemeral,
+		InPlaceIdentityRepair: inPlaceRepair,
+	}
+	return c.sendCommand(ctx, op, inst, sendPhase, awaitPhase, false, &req, func(ctx context.Context, _ Provider, attemptID string, fenceSeq uint64) error {
+		req.AttemptID, req.FenceSeq = attemptID, fenceSeq
+		return p.Ensure(ctx, req)
 	})
+}
+
+func authorizeNodeData(ctx context.Context, q *sqlc.Queries, op sqlc.Operation, inst, locked sqlc.AgentInstance, req *provider.EnsureRequest) error {
+	current, err := q.LockOperation(ctx, sqlc.LockOperationParams{TenantID: op.TenantID, ID: op.ID})
+	if errors.Is(err, pgx.ErrNoRows) {
+		return errSendOperationAborted
+	}
+	if err != nil {
+		return err
+	}
+	if current.InstanceID != locked.ID || current.Type != op.Type || current.Phase != op.Phase || current.Attempts != op.Attempts ||
+		(current.Phase != phaseEnsure && current.Phase != phaseSnapshotEnsure) ||
+		(current.Status != OpStatusPending && current.Status != OpStatusRunning) ||
+		current.CancelRequestedAt.Valid || current.WithdrawReason != "" || locked.NodeID != inst.NodeID || locked.TargetID != inst.TargetID ||
+		locked.DataGeneration != inst.DataGeneration || locked.State != inst.State || locked.DesiredState != inst.DesiredState ||
+		locked.DataClass != inst.DataClass || locked.State == string(domain.StatePurged) {
+		return errSendOperationAborted
+	}
+	if !ids.Valid(ids.Operation, current.ID) || locked.DataGeneration < 0 || (locked.DataVerified && !locked.DataDispatched) ||
+		locked.DataDispatched != (locked.DataOwnerOpID != "") ||
+		(locked.DataDispatched && !ids.Valid(ids.Operation, locked.DataOwnerOpID)) {
+		return provider.ErrDataAuthorization
+	}
+	rejected := current.EnsureDispatched && !current.NodeDataVerified && current.NodeDataOwnerOpID == current.ID &&
+		current.NodeDataGeneration == locked.DataGeneration
+	if rejected && (current.Type == OpStart || current.Type == OpRetry) && !locked.SandboxImage.Valid {
+		req.AllowCreateData = true
+	}
+	if locked.DataDispatched {
+		req.DataOwnerOpID = locked.DataOwnerOpID
+		req.AllowCreateData = rejected && !locked.DataVerified && locked.DataOwnerOpID == current.ID &&
+			req.AllowCreateData && !req.InPlaceIdentityRepair && current.Phase == phaseEnsure
+		return nil
+	}
+	if !current.EnsureDispatched && (current.Type == OpRetry || current.Type == OpStart) &&
+		locked.LastEnsureOpID.Valid && !req.InPlaceIdentityRepair && current.Phase == phaseEnsure && !locked.SandboxImage.Valid {
+		previous, err := q.GetOperation(ctx, sqlc.GetOperationParams{TenantID: locked.TenantID, ID: locked.LastEnsureOpID.String})
+		if err != nil && !errors.Is(err, pgx.ErrNoRows) {
+			return err
+		}
+		if err == nil && previous.InstanceID == locked.ID && previous.Status == OpStatusFailed &&
+			(previous.Type == OpCreate || previous.Type == OpRetry || previous.Type == OpStart) &&
+			previous.NodeDataOwnerOpID == previous.ID && previous.NodeDataGeneration == locked.DataGeneration &&
+			previous.EnsureDispatched && !previous.NodeDataVerified && previous.NodeResult == "error" && nodeErrorCode(previous.NodeError) == ReasonNodeUnavailable {
+			req.AllowCreateData = true
+		}
+	}
+	newRebuild := current.Type == OpRebuild && locked.State == string(domain.StateRebuilding) && locked.DataGeneration > 0
+	req.DataOwnerOpID = current.ID
+	req.AllowCreateData = req.AllowCreateData && !req.InPlaceIdentityRepair && current.Phase == phaseEnsure &&
+		(!current.EnsureDispatched || rejected || newRebuild)
+	_, err = q.MarkInstanceDataDispatched(ctx, sqlc.MarkInstanceDataDispatchedParams{
+		TenantID: locked.TenantID, ID: locked.ID, DataGeneration: locked.DataGeneration, DataOwnerOpID: current.ID,
+	})
+	if errors.Is(err, pgx.ErrNoRows) {
+		return errSendOperationAborted
+	}
+	return err
 }
 
 func (c *Controller) prepareEnsure(ctx context.Context, p Provider, inst sqlc.AgentInstance) (
@@ -298,23 +453,31 @@ func (c *Controller) prepareEnsure(ctx context.Context, p Provider, inst sqlc.Ag
 	return env, registryAuth, agentPackages, packageOpts, nil
 }
 
-func (c *Controller) imageArch(ctx context.Context, inst sqlc.AgentInstance) (string, error) {
+func bindEnsureImage(ctx context.Context, q *sqlc.Queries, inst sqlc.AgentInstance, req *provider.EnsureRequest) error {
 	if !inst.CustomImageBuildID.Valid {
-		return "", nil
-	}
-	var platform string
-	err := c.tx(ctx, inst.TenantID, func(q *sqlc.Queries, _ pgx.Tx) error {
-		p, err := q.GetImageBuildPlatform(ctx, sqlc.GetImageBuildPlatformParams{TenantID: inst.TenantID, ID: inst.CustomImageBuildID.String})
+		_, err := q.LockEphemeralEnsureRuntime(ctx, sqlc.LockEphemeralEnsureRuntimeParams{
+			TenantID: inst.TenantID, InstanceID: inst.ID, RuntimeVersionID: inst.RuntimeVersionID,
+		})
 		if errors.Is(err, pgx.ErrNoRows) {
-			return nil
+			return errImageBuildIneligible
 		}
-		platform = p
 		return err
-	})
-	if err != nil {
-		return "", fmt.Errorf("load image build platform of %s: %w", inst.ID, err)
 	}
-	return domain.PlatformArch(platform), nil
+	if _, err := q.LockVerificationRuntime(ctx, inst.RuntimeVersionID); err != nil {
+		return err
+	}
+	build, err := q.GetEnsureImageBuild(ctx, sqlc.GetEnsureImageBuildParams{
+		TenantID: inst.TenantID, ID: inst.CustomImageBuildID.String, CustomImageID: inst.CustomImageID.String,
+		RuntimeVersionID: inst.RuntimeVersionID, ImageRef: inst.Image, InstanceID: inst.ID,
+	})
+	if errors.Is(err, pgx.ErrNoRows) {
+		return errImageBuildIneligible
+	}
+	if err != nil {
+		return err
+	}
+	req.Arch = domain.PlatformArch(build.Platform)
+	return nil
 }
 
 func runtimeKnownInactive(actualState string) bool {
@@ -449,6 +612,20 @@ func (c *Controller) awaitNode(ctx context.Context, op sqlc.Operation, inst sqlc
 ) (next, error) {
 	switch op.NodeResult {
 	case "ok":
+		if (retryPhase == phaseEnsure || retryPhase == phaseSnapshotEnsure) && (inst.DataDispatched || inst.DataOwnerOpID != "") &&
+			(!inst.DataDispatched || !inst.DataVerified || !op.NodeDataVerified || op.NodeDataGeneration != inst.DataGeneration ||
+				op.NodeDataOwnerOpID == "" || op.NodeDataOwnerOpID != inst.DataOwnerOpID) {
+			return c.retryOrFail(ctx, op, inst, retryPhase, ReasonNodeFailed, "missing or mismatched persistent data receipt, verify storage ownership before startup")
+		}
+		verifyDelete := retryPhase == phaseDelete || retryPhase == phaseRebuildDelete || retryPhase == phaseReclaimDelete
+		if verifyDelete && inst.NodeID.Valid && inst.DataClass != domain.DataClassEphemeral && c.o.K8sModeBVerifier != nil {
+			vctx, cancel := context.WithTimeout(ctx, 30*time.Second)
+			modeB, absent, err := c.o.K8sModeBVerifier(vctx, inst)
+			cancel()
+			if err != nil || modeB && !absent {
+				return c.retryOrFail(ctx, op, inst, retryPhase, ReasonNodeFailed, "could not verify Kubernetes resource removal")
+			}
+		}
 		return onOK(ctx, op, inst)
 	case "error":
 		if retryPhase == phaseEnsure && nodeErrorCode(op.NodeError) == ReasonHostFirewallUnhealthy {

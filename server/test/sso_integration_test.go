@@ -598,8 +598,13 @@ func seedOIDCVerification(t *testing.T, tenantID, issuer, subject, email, token 
 	}
 	ctx := context.Background()
 	err := db.WithPlatformScope(ctx, func(q *sqlc.Queries) error {
+		prov, err := q.GetTenantSSOProvider(ctx, tenantID)
+		if err != nil {
+			return err
+		}
 		return q.CreateOIDCVerification(ctx, sqlc.CreateOIDCVerificationParams{
-			TokenHash: auth.HashToken(token), TenantID: tenantID, Issuer: issuer, Subject: subject,
+			IdentityRevision: prov.IdentityRevision,
+			TokenHash:        auth.HashToken(token), TenantID: tenantID, Issuer: issuer, Subject: subject,
 			Email: email, Name: email, Groups: []byte("[]"), ReturnTo: returnPath, FlowVersion: 1,
 			ExpiresAt: pgtype.Timestamptz{Time: time.Now().Add(10 * time.Minute), Valid: true},
 		})
@@ -768,4 +773,322 @@ func mustUserIDByEmail(t *testing.T, email string) string {
 		t.Fatal(err)
 	}
 	return id
+}
+
+func requestBehindLock(t *testing.T, stmt string, args []any, request func() response) response {
+	t.Helper()
+	ctx, cancel := context.WithTimeout(t.Context(), 10*time.Second)
+	defer cancel()
+	tx, err := db.Pool().Begin(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = tx.Rollback(ctx) }()
+	var pid int
+	if err := tx.QueryRow(ctx, `SELECT pg_backend_pid() FROM set_config('app.platform_scope', 'on', true)`).Scan(&pid); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := tx.Exec(ctx, stmt, args...); err != nil {
+		t.Fatal(err)
+	}
+	done := make(chan response, 1)
+	go func() { done <- request() }()
+	for {
+		select {
+		case result := <-done:
+			t.Fatalf("request returned HTTP %d before writer committed", result.status)
+		case <-time.After(10 * time.Millisecond):
+		}
+		var blocked bool
+		if err := db.Pool().QueryRow(ctx, `SELECT EXISTS (SELECT FROM pg_stat_activity WHERE $1 = ANY(pg_blocking_pids(pid)))`, pid).Scan(&blocked); err != nil {
+			t.Fatal(err)
+		}
+		if blocked {
+			break
+		}
+	}
+	if err := tx.Commit(ctx); err != nil {
+		t.Fatal(err)
+	}
+	select {
+	case r := <-done:
+		return r
+	case <-ctx.Done():
+		t.Fatal("request remained blocked after writer committed")
+	}
+	return response{}
+}
+
+func ssoCompletionRequest(t *testing.T, c *client, w world, issuer, uid, subject, kind, email string) func() response {
+	t.Helper()
+	code := w.slugA + "." + subject + "-completion"
+	binding := "binding-" + subject
+	_, dom, _ := strings.Cut(email, "@")
+	execPlatform(t, `INSERT INTO oidc_login_states (tenant_id,state_hash,code_verifier,nonce,return_to,expires_at,
+		flow_version,status,browser_binding_hash,completion_code_hash,completion_user_id,completion_kind,
+		completion_issuer,completion_subject,completion_groups,completion_email,completion_domain,identity_revision)
+		VALUES ($1,$2,'verifier','nonce','/',now()+interval '2 minutes',2,'pending_completion',$3,$4,NULLIF($5,''),$6,$7,$8,'[]',$9,$10,(SELECT identity_revision FROM tenant_sso_providers WHERE tenant_id=$1))`,
+		w.tenantA, auth.HashToken("state-"+code), auth.HashToken(binding), auth.HashToken(code), uid, kind, issuer, subject, email, dom)
+	return func() response {
+		return c.do(http.MethodPost, "/auth/oidc:complete", map[string]any{"code": code}, func(req *http.Request) {
+			req.AddCookie(&http.Cookie{Name: "__Host-og_sso", Value: binding, Path: "/", Secure: true, HttpOnly: true, SameSite: http.SameSiteLaxMode})
+		})
+	}
+}
+
+func expectRejectedSSO(t *testing.T, r response) {
+	t.Helper()
+	if r.status != http.StatusUnauthorized || r.code() != "UNAUTHENTICATED" || r.refreshCookie() != "" || r.str("access_token") != "" {
+		t.Fatalf("expected rejected login without session, got HTTP %d", r.status)
+	}
+}
+
+func TestSSOProviderRevision(t *testing.T) {
+	c := newSSOClient(t, config.Mail{})
+	w := setupWorld(t, c)
+	uid := mustUserID(t, c, w.memberA)
+	issuer := "https://login." + w.slugA + ".example.com"
+	email := "member-" + w.slugA + "@example.com"
+	configure := func(claim, role string) {
+		t.Helper()
+		r := c.do(http.MethodPut, "/tenants/"+w.slugA+"/sso", map[string]any{
+			"issuer": issuer, "client_id": "opengent", "client_secret": dexFixtureValue,
+			"groups_claim": claim, "role_mappings": []map[string]string{{"group": "admins", "role": role}},
+			"default_role": "member", "enabled": true,
+		}, bearer(w.adminA))
+		expect(t, r, http.StatusOK, "")
+	}
+	configure("groups", "member")
+	execPlatform(t, `INSERT INTO oidc_identities (tenant_id,issuer,subject,user_id) VALUES ($1,$2,'bound',$3)`, w.tenantA, issuer, uid)
+	complete := ssoCompletionRequest(t, c, w, issuer, uid, "bound", "bound", email)
+	execPlatform(t, `UPDATE oidc_login_states SET completion_groups='["admins"]' WHERE tenant_id=$1`, w.tenantA)
+	configure("managed_groups", "tenant_admin")
+	expectRejectedSSO(t, complete())
+	if auditCount(t, "oidcLogin", uid, "success") != 0 || c.do(http.MethodGet, "/quotas", nil, bearer(w.memberA), tenantHeader(w.slugA)).status != http.StatusForbidden {
+		t.Fatal("stale claims changed privileges or issued a session")
+	}
+	legacy := ssoCompletionRequest(t, c, w, issuer, uid, "bound", "bound", email)
+	execPlatform(t, `UPDATE oidc_login_states SET identity_revision='' WHERE tenant_id=$1`, w.tenantA)
+	expectRejectedSSO(t, legacy())
+	current := ssoCompletionRequest(t, c, w, issuer, uid, "bound", "bound", email)
+	configure("managed_groups", "member")
+	if r := current(); r.status != http.StatusOK || r.refreshCookie() == "" {
+		t.Fatalf("current identity rejected after role-only edit, HTTP %d", r.status)
+	}
+}
+
+func TestSSOConcurrentRevocation(t *testing.T) {
+	c := newSSOClient(t, config.Mail{})
+	for _, tc := range []struct{ name, stmt string }{
+		{"tenant", `UPDATE tenants SET status='suspended' WHERE id=$1`},
+		{"provider", `UPDATE tenant_sso_providers SET enabled=false WHERE tenant_id=$1`},
+		{"client", `UPDATE tenant_sso_providers SET client_id='next' WHERE tenant_id=$1`},
+		{"groups", `UPDATE tenant_sso_providers SET groups_claim='new_groups', default_role='tenant_admin' WHERE tenant_id=$1`},
+		{"org", `UPDATE tenant_sso_providers SET org_id='next' WHERE tenant_id=$1`},
+		{"agent", `UPDATE tenant_sso_providers SET agent_id='next' WHERE tenant_id=$1`},
+		{"identity", `DELETE FROM oidc_identities WHERE tenant_id=$1`},
+		{"member", `UPDATE memberships SET status='disabled' WHERE tenant_id=$1 AND role='member'`},
+		{"user", `UPDATE users SET status='disabled' WHERE id IN (SELECT user_id FROM memberships WHERE tenant_id=$1 AND role='member')`},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			w := setupWorld(t, c)
+			uid := mustUserID(t, c, w.memberA)
+			issuer := "https://login." + w.slugA + ".example.com"
+			expect(t, putSSO(t, c, w.adminA, w.slugA, issuer, nil, "member"), http.StatusOK, "")
+			execPlatform(t, `INSERT INTO oidc_identities (tenant_id,issuer,subject,user_id) VALUES ($1,$2,'bound',$3)`, w.tenantA, issuer, uid)
+			complete := ssoCompletionRequest(t, c, w, issuer, uid, "bound", "bound", "member-"+w.slugA+"@example.com")
+			before := auditCount(t, "oidcLogin", w.tenantA, "failure")
+			r := requestBehindLock(t, tc.stmt, []any{w.tenantA}, complete)
+			expectRejectedSSO(t, r)
+			if auditCount(t, "oidcLogin", uid, "success") != 0 || auditCount(t, "oidcLogin", w.tenantA, "failure") != before+1 {
+				t.Fatal("revoked login issued a session or missed the scoped failure audit")
+			}
+		})
+	}
+}
+
+func TestSSOVerificationDisabledMemberDoesNotBind(t *testing.T) {
+	c := newSSOClient(t, config.Mail{})
+	w := setupWorld(t, c)
+	uid := mustUserID(t, c, w.memberA)
+	issuer := "https://login." + w.slugA + ".example.com"
+	expect(t, putSSO(t, c, w.adminA, w.slugA, issuer, nil, "member"), http.StatusOK, "")
+	token := "ogv_disabled_" + w.slugA
+	seedOIDCVerification(t, w.tenantA, issuer, "disabled", "member-"+w.slugA+"@example.com", token)
+	execPlatform(t, `UPDATE memberships SET status='disabled' WHERE tenant_id=$1 AND user_id=$2`, w.tenantA, uid)
+	r := c.do(http.MethodPost, "/auth/oidc:verify", map[string]any{"token": token})
+	expect(t, r, http.StatusUnauthorized, "UNAUTHENTICATED")
+	err := db.WithPlatformScope(t.Context(), func(q *sqlc.Queries) error {
+		_, err := q.GetOIDCIdentity(t.Context(), sqlc.GetOIDCIdentityParams{TenantID: w.tenantA, Issuer: issuer, Subject: "disabled"})
+		return err
+	})
+	if !errors.Is(err, pgx.ErrNoRows) {
+		t.Fatalf("identity persisted after disabled verification: %v", err)
+	}
+}
+
+func TestSSOCompletionReplayAndAutoJoin(t *testing.T) {
+	c, dns := tenantDomainClient(t, config.Mail{})
+	w := setupWorld(t, c)
+	issuer := "https://login." + w.slugA + ".example.com"
+	expect(t, putSSO(t, c, w.adminA, w.slugA, issuer, nil, "member"), http.StatusOK, "")
+	name := w.slugA + ".example.com"
+	d := createDomain(t, c, w.adminA, w.tenantA, name)
+	dns.set(d)
+	path := "/tenant-domains/" + d.str("id")
+	opts := []opt{bearer(w.adminA), tenantHeader(w.tenantA)}
+	expect(t, c.do(http.MethodPost, path+":verify", nil, opts...), http.StatusOK, "")
+	expect(t, c.do(http.MethodPatch, path, map[string]any{"auto_join": true}, opts...), http.StatusOK, "")
+	email := "new@" + name
+	stale := ssoCompletionRequest(t, c, w, issuer, "", "stale", "auto_join", email)
+	execPlatform(t, `UPDATE tenant_sso_providers SET groups_claim='new_groups' WHERE tenant_id=$1`, w.tenantA)
+	execPlatform(t, `UPDATE tenant_sso_providers SET groups_claim='groups' WHERE tenant_id=$1`, w.tenantA)
+	expectRejectedSSO(t, stale())
+	cancelled := ssoCompletionRequest(t, c, w, issuer, "", "cancelled", "auto_join", email)
+	r := requestBehindLock(t, `UPDATE tenant_domains SET auto_join=false WHERE tenant_id=$1`, []any{w.tenantA}, cancelled)
+	expect(t, r, http.StatusUnauthorized, "UNAUTHENTICATED")
+	if auditCount(t, "autoJoinTenantDomain", d.str("id"), "success") != 0 {
+		t.Fatal("joined after domain revocation")
+	}
+	expect(t, c.do(http.MethodPatch, path, map[string]any{"auto_join": true}, opts...), http.StatusOK, "")
+	complete := ssoCompletionRequest(t, c, w, issuer, "", "fresh", "auto_join", email)
+	anonymous := auditCount(t, "oidcLogin", "", "failure")
+	scoped := auditCount(t, "oidcLogin", w.tenantA, "failure")
+	results := make(chan response, 2)
+	for range 2 {
+		go func() { results <- complete() }()
+	}
+	var accepted, denied int
+	for range 2 {
+		r := <-results
+		switch r.status {
+		case http.StatusOK:
+			accepted++
+		case http.StatusUnauthorized:
+			denied++
+		default:
+			t.Fatalf("unexpected concurrent completion status %d", r.status)
+		}
+	}
+	if accepted != 1 || denied != 1 || auditCount(t, "autoJoinTenantDomain", d.str("id"), "success") != 1 {
+		t.Fatal("completion must admit exactly one auto-join")
+	}
+	uid := mustUserIDByEmail(t, email)
+	if auditCount(t, "oidcLogin", uid, "success") != 1 {
+		t.Fatal("completion must create exactly one login")
+	}
+	for _, slug := range []string{w.slugA, w.slugB} {
+		r := c.do(http.MethodPost, "/auth/oidc:complete", map[string]any{"code": slug + ".unknown-completion"})
+		expect(t, r, http.StatusUnauthorized, "UNAUTHENTICATED")
+	}
+	if auditCount(t, "oidcLogin", "", "failure") != anonymous || auditCount(t, "oidcLogin", w.tenantA, "failure") != scoped || auditCount(t, "oidcLogin", w.tenantB, "failure") != 0 {
+		t.Fatal("consumed and forged codes must not inject audit rows into any scope")
+	}
+	other := ssoCompletionRequest(t, c, w, issuer, "", "other", "auto_join", email)
+	expect(t, other(), http.StatusUnauthorized, "UNAUTHENTICATED")
+}
+
+func TestSSOExistingSessionAndStreamFollowRole(t *testing.T) {
+	c := newSSOClient(t, config.Mail{})
+	w := setupWorld(t, c)
+	uid := mustUserID(t, c, w.memberA)
+	idp := startDomainIDP(t)
+	idp.claims("member-"+w.slugA+"@example.com", "bound")
+	execPlatform(t, `INSERT INTO oidc_identities(tenant_id,issuer,subject,user_id) VALUES ($1,$2,'bound',$3)`, w.tenantA, idp.server.URL, uid)
+	b := browser{t: t, c: c}
+	change := func(role string, status int) {
+		t.Helper()
+		expect(t, putSSO(t, c, w.adminA, w.slugA, idp.server.URL, nil, role), http.StatusOK, "")
+		if r := b.login(w.slugA, "/admin"); r.Header().Get("Location") != ssoPublicURL+"/admin" {
+			t.Fatal("bound login failed")
+		}
+		if got := c.do(http.MethodGet, "/quotas", nil, bearer(w.memberA), tenantHeader(w.slugA)).status; got != status {
+			t.Fatalf("original session got %d, want %d", got, status)
+		}
+	}
+	change("tenant_admin", http.StatusOK)
+	srv := httptest.NewServer(c.h)
+	t.Cleanup(srv.Close)
+	stream, status := openStream(t, srv, w.memberA, w.slugA, "?scope=tenant", "")
+	if status != http.StatusOK {
+		t.Fatalf("stream status %d", status)
+	}
+	change("member", http.StatusForbidden)
+	nextEvent(t, stream, 20*time.Second, func(e sseEvent) bool { return e.typ == "resync" })
+	expect(t, c.do(http.MethodDelete, "/tenants/"+w.slugA+"/members/"+uid, nil, bearer(w.adminA)), http.StatusNoContent, "")
+	expect(t, c.do(http.MethodGet, "/quotas", nil, bearer(w.memberA), tenantHeader(w.slugA)), http.StatusNotFound, "NOT_FOUND")
+	select {
+	case _, ok := <-stream:
+		if ok {
+			t.Fatal("disabled membership continued receiving events")
+		}
+	case <-time.After(20 * time.Second):
+		t.Fatal("stream stayed open after membership removal")
+	}
+}
+
+func TestSSOV1RechecksBindingAndLocksMembership(t *testing.T) {
+	c := newSSOClient(t, config.Mail{})
+	w := setupWorld(t, c)
+	uid := mustUserID(t, c, w.memberA)
+	idp := startDomainIDP(t)
+	idp.claims("member-"+w.slugA+"@example.com", "bound")
+	expect(t, putSSO(t, c, w.adminA, w.slugA, idp.server.URL, nil, "member"), http.StatusOK, "")
+	execPlatform(t, `INSERT INTO oidc_identities(tenant_id,issuer,subject,user_id) VALUES ($1,$2,'bound',$3)`, w.tenantA, idp.server.URL, uid)
+	b := browser{t: t, c: c}
+	callback := func() func() response {
+		auth := b.get("/api/v1/auth/oidc/" + w.slugA + "/authorize?return_to=/admin")
+		back := b.followIDP(auth.Header().Get("Location"))
+		return func() response {
+			r := b.get(back.RequestURI())
+			return response{status: r.Code, header: r.Header()}
+		}
+	}
+	late := callback()
+	execPlatform(t, `UPDATE tenant_sso_providers SET groups_claim='other' WHERE tenant_id=$1`, w.tenantA)
+	execPlatform(t, `UPDATE tenant_sso_providers SET groups_claim='groups' WHERE tenant_id=$1`, w.tenantA)
+	if r := late(); r.header.Get("Location") != ssoPublicURL+"/admin/login?sso_error=invalid_state" || r.refreshCookie() != "" {
+		t.Fatal("late callback accepted after identity configuration changed twice")
+	}
+	r := requestBehindLock(t, `SELECT user_id FROM memberships WHERE tenant_id=$1 AND user_id=$2 FOR SHARE`, []any{w.tenantA, uid}, callback())
+	if r.header.Get("Location") != ssoPublicURL+"/admin" || r.refreshCookie() == "" {
+		t.Fatal("valid bound login failed")
+	}
+	r = requestBehindLock(t, `DELETE FROM oidc_identities WHERE tenant_id=$1 AND user_id=$2`, []any{w.tenantA, uid}, callback())
+	if r.header.Get("Location") != ssoPublicURL+"/admin/login?sso_error=invalid_state" || r.refreshCookie() != "" || auditCount(t, "oidcLogin", uid, "success") != 1 {
+		t.Fatal("removed identity must fail as invalid state without issuing a session")
+	}
+}
+
+func TestSSOVerificationConcurrentRevocation(t *testing.T) {
+	c := newSSOClient(t, config.Mail{})
+	for _, tc := range []struct{ name, stmt string }{
+		{"tenant", `UPDATE tenants SET status='suspended' WHERE id=$1`},
+		{"issuer", `UPDATE tenant_sso_providers SET issuer='https://replacement.example.com' WHERE tenant_id=$1`},
+		{"client", `UPDATE tenant_sso_providers SET client_id='next' WHERE tenant_id=$1`},
+		{"groups", `UPDATE tenant_sso_providers SET groups_claim='new_groups', default_role='tenant_admin' WHERE tenant_id=$1`},
+		{"org", `UPDATE tenant_sso_providers SET org_id='next' WHERE tenant_id=$1`},
+		{"agent", `UPDATE tenant_sso_providers SET agent_id='next' WHERE tenant_id=$1`},
+		{"identity", `DELETE FROM oidc_identities WHERE tenant_id=$1`},
+		{"user", `UPDATE users SET status='disabled' WHERE id IN (SELECT user_id FROM memberships WHERE tenant_id=$1 AND role='member')`},
+		{"member", `UPDATE memberships SET status='disabled' WHERE tenant_id=$1 AND role='member'`},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			w := setupWorld(t, c)
+			uid := mustUserID(t, c, w.memberA)
+			issuer := "https://login." + w.slugA + ".example.com"
+			expect(t, putSSO(t, c, w.adminA, w.slugA, issuer, nil, "member"), http.StatusOK, "")
+			token := "ogv_verification_" + w.slugA
+			if tc.name == "identity" {
+				execPlatform(t, `INSERT INTO oidc_identities (tenant_id,issuer,subject,user_id) VALUES ($1,$2,'pending',$3)`, w.tenantA, issuer, uid)
+			}
+			seedOIDCVerification(t, w.tenantA, issuer, "pending", "member-"+w.slugA+"@example.com", token)
+			r := requestBehindLock(t, tc.stmt, []any{w.tenantA}, func() response {
+				return c.do(http.MethodPost, "/auth/oidc:verify", map[string]any{"token": token})
+			})
+			if r.status != http.StatusUnauthorized || r.refreshCookie() != "" || auditCount(t, "oidcLogin", uid, "success") != 0 {
+				t.Fatal("revoked verification started a session")
+			}
+		})
+	}
 }

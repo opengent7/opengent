@@ -26,7 +26,8 @@ func (a *API) ListRuntimeVerifications(ctx context.Context, req gen.ListRuntimeV
 
 func runtimeVerificationDTO(v service.RuntimeVerificationView) gen.RuntimeVerification {
 	out := gen.RuntimeVerification{
-		Id: v.ID, RuntimeVersionId: v.RuntimeVersionID, Status: gen.RuntimeVerificationStatus(v.Status), TenantId: v.TenantID,
+		MetadataRevision: ptr(v.MetadataRevision),
+		Id:               v.ID, RuntimeVersionId: v.RuntimeVersionID, Status: gen.RuntimeVerificationStatus(v.Status), TenantId: v.TenantID,
 		InstanceId: optStr(v.InstanceID), Error: v.Error, CreatedBy: v.CreatedBy,
 		CreatedAt: v.CreatedAt, UpdatedAt: v.UpdatedAt, FinishedAt: v.FinishedAt,
 		Report: gen.RuntimeVerificationReport{StartedAt: v.Report.StartedAt, DurationMs: v.Report.DurationMS},

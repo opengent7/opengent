@@ -59,9 +59,10 @@ func (r *instanceRecorder) InstanceConnected(_ context.Context, id, serial strin
 	if r.serials[id] != serial {
 		return errors.New("not the current certificate")
 	}
-	r.connected <- id
 	return nil
 }
+
+func (r *instanceRecorder) InstanceReady(_ context.Context, id string) { r.connected <- id }
 
 func (r *instanceRecorder) InstanceMessage(_ context.Context, _ string, msg *tunnelv1.AgentMessage) error {
 	r.mu.Lock()
@@ -280,7 +281,7 @@ func TestInstanceTunnelEgress(t *testing.T) {
 	agentDone := make(chan struct{})
 	go func() { _ = a.Run(actx); close(agentDone) }()
 	t.Cleanup(func() { stopAgent(); <-agentDone })
-	waitFor(t, p.instances.connected, "instance connect")
+	waitFor(t, p.instances.connected, "instance ready for egress policy")
 	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
 	defer cancel()
 

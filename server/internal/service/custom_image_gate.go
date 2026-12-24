@@ -136,16 +136,23 @@ func gateBuiltImage(ctx context.Context, q *sqlc.Queries, rec *audit.Recorder, b
 }
 
 func continueAfterScan(ctx context.Context, q *sqlc.Queries, rec *audit.Recorder, b sqlc.CustomImageBuild) error {
-	verified, err := q.RevisionVerified(ctx, sqlc.RevisionVerifiedParams{TenantID: b.TenantID, CustomImageID: b.CustomImageID, Revision: b.Revision})
-	if err != nil {
-		return err
-	}
 	policy, switches, err := tenantImageSwitches(ctx, q, b.TenantID)
 	if err != nil {
 		return err
 	}
-	if !domain.VerificationRequired(switches.VerificationMode, b.Trigger, verified) {
+	if !domain.VerificationRequired(switches.VerificationMode, b.Trigger, false) {
 		return setBuildOutcome(ctx, q, rec, b, domain.BuildSucceeded, "", "", domain.VerificationSkipped, "")
+	}
+	if switches.VerificationMode == domain.VerificationModeFirstBuild {
+		proof, err := q.GetRevisionVerification(ctx, sqlc.GetRevisionVerificationParams{
+			TenantID: b.TenantID, CustomImageID: b.CustomImageID, Revision: b.Revision, RuntimeVersionID: b.RuntimeVersionID,
+		})
+		if err == nil {
+			return setBuildOutcome(ctx, q, rec, b, domain.BuildSucceeded, "", "", domain.VerificationSkipped, proof.String)
+		}
+		if !errors.Is(err, pgx.ErrNoRows) {
+			return err
+		}
 	}
 	img, err := q.GetCustomImage(ctx, sqlc.GetCustomImageParams{TenantID: b.TenantID, ID: b.CustomImageID})
 	if err != nil {
@@ -187,9 +194,13 @@ func continueAfterScan(ctx context.Context, q *sqlc.Queries, rec *audit.Recorder
 	if createdBy == "" {
 		createdBy = imageVerificationActor
 	}
+	runtimeVersion, err := q.GetRuntimeVersionByID(ctx, b.RuntimeVersionID)
+	if err != nil {
+		return err
+	}
 	v, err := q.CreateImageVerification(ctx, sqlc.CreateImageVerificationParams{
 		ID: ids.New(ids.RuntimeVerification), RuntimeVersionID: b.RuntimeVersionID, TenantID: b.TenantID, Report: report,
-		CreatedBy: createdBy, CustomImageBuildID: text(b.ID),
+		CreatedBy: createdBy, CustomImageBuildID: text(b.ID), MetadataRevision: runtimeVersion.MetadataRevision,
 	})
 	if err != nil {
 		return err
@@ -236,6 +247,7 @@ func setBuildOutcome(ctx context.Context, q *sqlc.Queries, rec *audit.Recorder, 
 	} else {
 		arg.VerificationID = b.VerificationID
 	}
+	arg.VerificationExempt = status == domain.BuildSucceeded && verification == domain.VerificationSkipped && !arg.VerificationID.Valid
 	out, err := q.SetImageBuildOutcome(ctx, arg)
 	if err != nil {
 		return err
@@ -253,21 +265,27 @@ func setBuildOutcome(ctx context.Context, q *sqlc.Queries, rec *audit.Recorder, 
 	})
 }
 
-func finishImageVerification(ctx context.Context, q *sqlc.Queries, rec *audit.Recorder, v sqlc.RuntimeVerification, failure string) error {
+func finishImageVerification(ctx context.Context, q *sqlc.Queries, rec *audit.Recorder, v sqlc.RuntimeVerification, failure string) (string, error) {
 	b, err := q.GetCustomImageBuildForUpdate(ctx, sqlc.GetCustomImageBuildForUpdateParams{TenantID: v.TenantID, ID: v.CustomImageBuildID.String})
-	if errors.Is(err, pgx.ErrNoRows) {
-		return nil
+	if errors.Is(err, pgx.ErrNoRows) || (err == nil && (b.Status != domain.BuildVerifying || b.VerificationID.String != v.ID)) {
+		return "image verification no longer belongs to this build", nil
 	}
 	if err != nil {
-		return err
+		return "", err
 	}
-	if b.Status != domain.BuildVerifying || b.VerificationID.String != v.ID {
-		return nil
+	if failure == "" && b.RuntimeVersionID != v.RuntimeVersionID {
+		failure = "verification instance runtime version changed"
+	}
+	if failure == "" {
+		failure, err = verificationRuntimeFailure(ctx, q, v)
+		if err != nil {
+			return "", err
+		}
 	}
 	if failure != "" {
-		return setBuildOutcome(ctx, q, rec, b, domain.BuildRejected, domain.BuildErrVerificationFailed, failure, domain.VerificationFailed, v.ID)
+		return failure, setBuildOutcome(ctx, q, rec, b, domain.BuildRejected, domain.BuildErrVerificationFailed, failure, domain.VerificationFailed, v.ID)
 	}
-	return setBuildOutcome(ctx, q, rec, b, domain.BuildSucceeded, "", "", domain.VerificationPassed, v.ID)
+	return "", setBuildOutcome(ctx, q, rec, b, domain.BuildSucceeded, "", "", domain.VerificationPassed, v.ID)
 }
 
 func (s *CustomImageService) WaiveScan(ctx context.Context, buildID, reason string) (CustomImageBuildView, error) {
@@ -341,6 +359,13 @@ func (s *CustomImageService) Rescan(ctx context.Context, buildID string) (Custom
 		if !s.buildEnabled {
 			return errs.New(errs.CodeBuildServiceUnavailable, "the image build service is not enabled")
 		}
+		if _, err := q.LockVerificationRuntime(ctx, src.RuntimeVersionID); err != nil {
+			return err
+		}
+		src, err = q.GetCustomImageBuildForUpdate(ctx, sqlc.GetCustomImageBuildForUpdateParams{TenantID: a.tenantID, ID: src.ID})
+		if err != nil {
+			return notFoundOr(err, "custom image build")
+		}
 		if !domain.RescanSourceAllowed(src.Status, src.ScanStatus, src.ImageRef) {
 			return errs.New(errs.CodeInvalidState, "the build has no pushed image to rescan").
 				WithDetails(map[string]any{"status": src.Status, "scan_status": src.ScanStatus})
@@ -402,7 +427,10 @@ func (s *CustomImageService) Publish(ctx context.Context, id string, revision in
 	}
 	var out CustomImageView
 	err := s.withWrite(ctx, func(q *sqlc.Queries, a imageAccess) error {
-		img, err := s.loadImage(ctx, q, a, id, true)
+		if err := q.LockCustomImageForPublish(ctx, sqlc.LockCustomImageForPublishParams{TenantID: a.tenantID, ID: id}); err != nil {
+			return err
+		}
+		img, err := s.loadImage(ctx, q, a, id, false)
 		if err != nil {
 			return err
 		}
@@ -416,6 +444,32 @@ func (s *CustomImageService) Publish(ctx context.Context, id string, revision in
 		if !domain.RevisionPublishable(rev.ApprovalStatus) {
 			return errs.New(errs.CodeImageApprovalRequired, "the revision must be approved by a tenant admin").
 				WithDetails(map[string]any{"revision": revision, "approval_status": rev.ApprovalStatus})
+		}
+		if rollout == "" {
+			policy, _, err := tenantImageSwitches(ctx, q, a.tenantID)
+			if err != nil {
+				return err
+			}
+			rollout = policy.RevisionRollout
+		}
+		if err := q.LockImagePublishInstances(ctx, sqlc.LockImagePublishInstancesParams{TenantID: a.tenantID, CustomImageID: text(id)}); err != nil {
+			return err
+		}
+		pending, err := q.MarkImageInstancesForRevision(ctx, sqlc.MarkImageInstancesForRevisionParams{
+			TenantID: a.tenantID, CustomImageID: text(id), WhenIdle: rollout == domain.RevisionRolloutWhenIdle,
+		})
+		if err != nil {
+			return err
+		}
+		if err := q.LockImageRevisionRuntimes(ctx, sqlc.LockImageRevisionRuntimesParams{
+			TenantID: a.tenantID, CustomImageID: id, Revision: revision,
+		}); err != nil {
+			return err
+		}
+		if err := q.LockImageRevisionBuilds(ctx, sqlc.LockImageRevisionBuildsParams{
+			TenantID: a.tenantID, CustomImageID: id, Revision: revision,
+		}); err != nil {
+			return err
 		}
 		build, err := q.GetPublishableBuild(ctx, sqlc.GetPublishableBuildParams{TenantID: a.tenantID, CustomImageID: id, Revision: revision})
 		if errors.Is(err, pgx.ErrNoRows) {
@@ -445,19 +499,6 @@ func (s *CustomImageService) Publish(ctx context.Context, id string, revision in
 			return err
 		}
 		if out, err = imageView(ctx, q, img); err != nil {
-			return err
-		}
-		if rollout == "" {
-			policy, _, err := tenantImageSwitches(ctx, q, a.tenantID)
-			if err != nil {
-				return err
-			}
-			rollout = policy.RevisionRollout
-		}
-		pending, err := q.MarkImageInstancesForRevision(ctx, sqlc.MarkImageInstancesForRevisionParams{
-			TenantID: a.tenantID, CustomImageID: text(id), WhenIdle: rollout == domain.RevisionRolloutWhenIdle,
-		})
-		if err != nil {
 			return err
 		}
 		return s.audit.Record(ctx, q, audit.Entry{

@@ -28,7 +28,7 @@ type ProcSpec struct {
 	GID          uint32
 	Dir          string
 	DropLine     func(line string) bool
-	BeforeStart  func(ctx context.Context) error
+	BeforeStart  func(ctx context.Context) (stdin []byte, err error)
 	AfterAttempt func()
 }
 
@@ -214,6 +214,7 @@ func (p *Proc) cleanupAttemptIfCurrent(gen int, spec ProcSpec) {
 func (p *Proc) runOnceExit(gen int, spec ProcSpec) (*int, error) {
 	ctx, cancel := context.WithCancel(context.Background())
 	defer cancel()
+	var input []byte
 	for {
 		p.mu.Lock()
 		if p.gen != gen {
@@ -239,7 +240,9 @@ func (p *Proc) runOnceExit(gen int, spec ProcSpec) (*int, error) {
 		p.launchDone = done
 		p.mu.Unlock()
 
-		err := spec.BeforeStart(ctx)
+		var err error
+		input, err = spec.BeforeStart(ctx)
+		defer clear(input)
 		p.mu.Lock()
 		if p.gen == gen {
 			p.cancelLaunch = nil
@@ -264,6 +267,9 @@ func (p *Proc) runOnceExit(gen int, spec ProcSpec) (*int, error) {
 	cmd := exec.Command(spec.Path, spec.Args...) //nolint:gosec // 规格来自 og-init 内部，不来自外部输入
 	cmd.Env = spec.Env
 	cmd.Dir = spec.Dir
+	if len(input) > 0 {
+		cmd.Stdin = bytes.NewReader(input)
+	}
 	sysAttr := &syscall.SysProcAttr{
 		Setpgid: true,
 	}

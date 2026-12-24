@@ -42,6 +42,8 @@ other = "该租户已停用"
 other = "邀请链接无效、已过期或已被使用"
 [error.CLIENT_POLICY_BEHIND]
 other = "客户端受管策略已过期，请刷新或重连后再试"
+[error.T3_POLICY_BLOCKED]
+other = "受管策略暂时阻止访问，请联系管理员核对客户端权限和策略加载状态"
 [error.CLIENT_UPGRADE_REQUIRED]
 other = "当前客户端版本低于该运行环境要求的最低版本，请升级 T3 Code 客户端"
 [error.RUNTIME_UPGRADE_REQUIRED]
@@ -458,7 +460,7 @@ other = "自定义镜像 {{.Image}}（修订 {{.Revision}}）在 Runtime {{.Vers
 other = "Runtime 发布计划已自动暂停"
 
 [notification.runtime_rollout_paused.body]
-other = "发布计划 {{.Rollout}} 已自动暂停。{{if .Blocked}}目标 Runtime 版本已被拉黑。{{else}}实例升级失败率达到 {{.Threshold}}% 暂停阈值。{{end}}请检查实例升级结果后恢复或取消。"
+other = "发布计划 {{.Rollout}} 已自动暂停。{{if .Blocked}}目标 Runtime 版本已被拉黑。{{else if .MetadataChanged}}目标 Runtime 元数据或默认版本已更改。{{else}}实例升级失败率达到 {{.Threshold}}% 暂停阈值。{{end}}请检查实例升级结果后恢复或取消。"
 [notification.tenant_deletion_scheduled.title]
 other = "租户将被删除：{{.Tenant}}"
 [notification.tenant_deletion_scheduled.body]

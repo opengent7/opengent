@@ -181,6 +181,8 @@ func (f *fakeInit) Do(_ context.Context, req oginit.Request) (*oginit.Response, 
 			LastExitCode:   code,
 			RunOpID:        f.drain.RunOpID(),
 		}}, nil
+	case oginit.OpSyncCapabilities:
+		return &oginit.Response{OK: true}, nil
 	case oginit.OpSyncModels:
 		if len(req.CapabilityBaseline) > 0 {
 			f.baseline = append(json.RawMessage(nil), req.CapabilityBaseline...)
@@ -195,7 +197,7 @@ func (f *fakeInit) Do(_ context.Context, req oginit.Request) (*oginit.Response, 
 		f.tokens++
 		return &oginit.Response{OK: true, Token: fmt.Sprintf("reader-%d", f.tokens)}, nil
 	}
-	return &oginit.Response{Error: "unknown"}, nil
+	return &oginit.Response{Error: "unknown operation"}, nil
 }
 
 func TestPutConfigDoesNotCacheStaleConfiguration(t *testing.T) {

@@ -87,15 +87,34 @@ SET sessions_revoked = true,
     revoke_next_attempt_at = NULL,
     revoke_attempts = 0,
     updated_at = now()
-WHERE tenant_id = sqlc.arg('tenant_id') AND id = sqlc.arg('id');
+WHERE tenant_id = sqlc.arg('tenant_id') AND id = sqlc.arg('id')
+  AND status IN ('expired', 'revoked') AND activated_at IS NOT NULL
+  AND sessions_revoked = sqlc.arg('expected_revoked')::boolean
+  AND (NOT sessions_revoked OR legacy_resweep_after <= now());
 
 -- name: AdvanceBreakGlassRevokeBackoff :exec
 UPDATE break_glass_grants
 SET revoke_attempts = sqlc.arg('attempts'),
     revoke_next_attempt_at = sqlc.arg('next_attempt_at'),
     updated_at = now()
-WHERE tenant_id = sqlc.arg('tenant_id') AND id = sqlc.arg('id');
+WHERE tenant_id = sqlc.arg('tenant_id') AND id = sqlc.arg('id')
+  AND status IN ('expired', 'revoked') AND activated_at IS NOT NULL
+  AND sessions_revoked = sqlc.arg('expected_revoked')::boolean
+  AND (NOT sessions_revoked OR legacy_resweep_after <= now())
+  AND revoke_attempts = sqlc.arg('attempts')::int - 1;
 
 -- name: ListActiveTenantMemberContacts :many
 SELECT u.id, u.email, u.locale FROM memberships m JOIN users u ON u.id = m.user_id
 WHERE m.tenant_id = $1 AND m.status = 'active' AND u.status = 'active' AND u.kind = 'human';
+
+-- name: ListActiveBreakGlassGrants :many
+-- scope: platform 跨租户按稳定游标发现待复验授权。写入前在租户作用域锁行复核。
+SELECT tenant_id, id FROM break_glass_grants
+WHERE status = 'active' AND id > sqlc.arg('after_id')
+ORDER BY id LIMIT sqlc.arg('max_rows');
+
+-- name: ListUserActiveBreakGlassGrants :many
+-- scope: platform 账户资格变更事务内复查该用户的授权。
+SELECT * FROM break_glass_grants
+WHERE requester_id = sqlc.arg('requester_id') AND status = 'active'
+ORDER BY tenant_id, id FOR UPDATE;

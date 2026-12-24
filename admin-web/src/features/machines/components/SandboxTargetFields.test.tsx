@@ -5,13 +5,16 @@ import { useState } from "react";
 import { expect, it } from "vite-plus/test";
 
 import {
+  applyDriverSwitch,
   emptySandboxInput,
   flattenSandboxOptions,
   sandboxAdvancedHasErrors,
   SandboxAdvancedFields,
   sandboxBody,
   sandboxInputValid,
+  sandboxOptions,
   SandboxTargetFields,
+  sandboxTransportValid,
   secureOrPrivate,
   sessionCapValid,
   suggestSandboxName,
@@ -365,4 +368,169 @@ it("fills Daytona defaults and prompts inline for unknown data residency region"
       i18n.t("machines:sandbox.driverLimits", { limits: "4 vCPU / 8 GiB / 10 GiB" }),
     ),
   ).toBeVisible();
+});
+
+const trafficSchema: components["schemas"]["SandboxConfigurationSchema"] = {
+  uses_traffic_url: true,
+  allows_cluster_egress: false,
+  private_http_allowed: true,
+  saas_requires_https: true,
+  supports_templates: false,
+  supports_session_cap: true,
+  supports_snapshot_settings: false,
+  supports_resource_shape: false,
+  requires_public_entry: false,
+  option_specs: [],
+};
+
+it("explains the actual transport restriction for a SaaS extension", () => {
+  const value = {
+    ...vercel,
+    driver: "acme-v2",
+    schema: trafficSchema,
+    endpoint: "http://10.0.0.1",
+  };
+  const { rerender } = render(
+    <SandboxAdvancedFields value={value} relayAvailable={false} onChange={() => {}} />,
+  );
+  expect(screen.getByText(i18n.t("machines:sandbox.httpsOnly"))).toBeVisible();
+  expect(screen.queryByText(i18n.t("machines:sandbox.plainHttp"))).toBeNull();
+  rerender(
+    <SandboxAdvancedFields
+      value={{ ...value, schema: undefined }}
+      relayAvailable={false}
+      onChange={() => {}}
+    />,
+  );
+  expect(screen.getByText(i18n.t("machines:sandbox.schemaUnavailable"))).toBeVisible();
+});
+
+it.each([
+  ["acme-v2", trafficSchema, "http://acme.example", false],
+  ["acme-v2", trafficSchema, "http://10.0.0.1", false],
+  ["acme-v2", { ...trafficSchema, uses_traffic_url: false }, "http://acme.example", false],
+  ["acme-v2", { ...trafficSchema, saas_requires_https: false }, "http://10.0.0.1", false],
+  ["acme-v2", trafficSchema, "https://acme.example", true],
+  ["acme-v2", undefined, "https://acme.example", false],
+  ["e2b", trafficSchema, "http://10.0.0.1", false],
+  ["e2b", { ...trafficSchema, saas_requires_https: false }, "http://10.0.0.1", true],
+  ["e2b", undefined, "http://10.0.0.1", true],
+  ["daytona", undefined, "http://10.0.0.1", false],
+] as const)(
+  "matches SaaS transport and advanced errors for %s (case %#)",
+  (driver, schema, endpoint, valid) => {
+    const value = { ...vercel, driver, schema, endpoint };
+    expect(sandboxTransportValid(value)).toBe(valid);
+    expect(sandboxInputValid(value)).toBe(valid);
+    expect(sandboxAdvancedHasErrors(value)).toBe(!valid);
+  },
+);
+
+it.each([
+  ["acme-v2", trafficSchema, true, true],
+  ["acme-v2", undefined, false, false],
+  ["acme-v2", { ...trafficSchema, uses_traffic_url: false }, false, true],
+  ["e2b", { ...trafficSchema, supports_session_cap: false }, true, false],
+  ["e2b", { ...trafficSchema, uses_traffic_url: false }, false, true],
+  ["e2b", undefined, true, true],
+] as const)(
+  "uses the incoming capabilities when refreshing %s (case %#)",
+  (driver, schema, traffic, cap) => {
+    const value = {
+      ...emptySandboxInput,
+      driver,
+      sandboxUrl: "https://traffic.example",
+      sessionCap: "6h",
+    };
+    const patch = applyDriverSwitch(value, {
+      driver,
+      hosting: ["self-hosted"],
+      configuration_schema: schema,
+    });
+    expect({ ...value, ...patch }).toMatchObject({
+      sandboxUrl: traffic ? value.sandboxUrl : "",
+      sessionCap: cap ? value.sessionCap : "",
+    });
+  },
+);
+
+it("clears driver-specific options on a driver switch even when both drivers support session caps", () => {
+  const value = {
+    ...emptySandboxInput,
+    driver: "e2b",
+    sandboxUrl: "https://traffic.example",
+    sessionCap: "6h",
+    extraOptions: { zone: "eu-1" },
+  };
+  const patch = applyDriverSwitch(value, {
+    driver: "acme-v2",
+    hosting: ["saas"],
+    configuration_schema: trafficSchema,
+  });
+  expect({ ...value, ...patch }).toMatchObject({
+    sandboxUrl: "",
+    sessionCap: "",
+    extraOptions: {},
+  });
+});
+
+it("validates discovered extension addressing and only clears supplied optional fields on updates", () => {
+  const schema: components["schemas"]["SandboxConfigurationSchema"] = {
+    ...trafficSchema,
+    uses_traffic_url: false,
+    private_http_allowed: false,
+    supports_session_cap: false,
+    option_specs: [
+      {
+        key: "zone",
+        label: "Zone",
+        storage: "extra_options",
+        required: true,
+        addressing: true,
+        max_length: 4,
+        format: "identifier",
+      },
+      {
+        key: "pool",
+        label: "Pool",
+        storage: "extra_options",
+        required: false,
+        addressing: false,
+        max_length: 10,
+        format: "text",
+      },
+    ],
+  };
+  const value: SandboxInput = {
+    ...emptySandboxInput,
+    driver: "lab",
+    endpoint: "https://lab.example",
+    schema,
+    extraOptions: { zone: "eu-1", pool: "", ignored: "test" },
+  };
+  expect(sandboxInputValid(value)).toBe(true);
+  expect(sandboxInputValid({ ...value, schema: undefined })).toBe(false);
+  for (const zone of ["", "too-long", "$", "a b"])
+    expect(sandboxInputValid({ ...value, extraOptions: { zone } })).toBe(false);
+  expect(sandboxOptions(value)).toEqual({ extra_options: { zone: "eu-1" } });
+  expect(sandboxOptions(value, true)).toEqual({
+    options: {},
+    extra_options: { zone: "eu-1", pool: "" },
+  });
+  expect(sandboxOptions({ ...value, extraOptions: { zone: "eu-1" } }, true)).toEqual({
+    options: {},
+    extra_options: { zone: "eu-1" },
+  });
+  const local = { ...value, endpoint: "http://10.0.0.1" };
+  expect(sandboxInputValid(local)).toBe(false);
+  expect(sandboxInputValid({ ...local, schema: { ...schema, private_http_allowed: true } })).toBe(
+    true,
+  );
+  expect(
+    sandboxInputValid({
+      ...local,
+      driver: "opensandbox",
+      schema: { ...schema, option_specs: [], saas_requires_https: false },
+    }),
+  ).toBe(true);
 });

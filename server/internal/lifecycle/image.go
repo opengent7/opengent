@@ -9,7 +9,9 @@ import (
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgtype"
 
+	"github.com/opengent7/opengent/server/internal/audit"
 	"github.com/opengent7/opengent/server/internal/domain"
+	"github.com/opengent7/opengent/server/internal/pkg/clock"
 	"github.com/opengent7/opengent/server/internal/store/sqlc"
 )
 
@@ -156,9 +158,95 @@ func ImageBuildFor(ctx context.Context, q *sqlc.Queries, inst sqlc.AgentInstance
 	return build, platform, ok, nil
 }
 
+func ImageAvailableTo(img sqlc.CustomImage, projectID string) bool {
+	if img.ProjectID.Valid {
+		return img.ProjectID.String == projectID
+	}
+	return len(img.AllowedProjectIds) == 0 || slices.Contains(img.AllowedProjectIds, projectID)
+}
+
+func retainsCustomImage(ctx context.Context, q *sqlc.Queries, inst sqlc.AgentInstance, imageID string) (bool, error) {
+	if inst.CustomImageID.String != imageID || !inst.CustomImageBuildID.Valid {
+		return false, nil
+	}
+	current, err := q.GetCustomImageBuild(ctx, sqlc.GetCustomImageBuildParams{TenantID: inst.TenantID, ID: inst.CustomImageBuildID.String})
+	if errors.Is(err, pgx.ErrNoRows) {
+		return false, nil
+	}
+	if err != nil {
+		return false, err
+	}
+	return current.CustomImageID == imageID && current.ImageRef == inst.Image && current.RuntimeVersionID == inst.RuntimeVersionID &&
+		(!current.ProjectID.Valid || current.ProjectID.String == inst.ProjectID), nil
+}
+
+func pendingImageBuild(ctx context.Context, q *sqlc.Queries, inst sqlc.AgentInstance, plan domain.PendingApply, pending *domain.PendingImage, lock bool) (sqlc.CustomImageBuild, bool, error) {
+	var empty sqlc.CustomImageBuild
+	params := sqlc.GetCustomImageParams{TenantID: inst.TenantID, ID: plan.ImageID}
+	var buildID string
+	if pending != nil {
+		buildID = pending.CustomImageBuildID
+	}
+	pinned := buildID != ""
+	if !pinned {
+		img, err := q.GetCustomImage(ctx, params)
+		if errors.Is(err, pgx.ErrNoRows) {
+			return empty, false, nil
+		}
+		if err != nil {
+			return empty, false, err
+		}
+		candidate, _, ok, err := ImageBuildFor(ctx, q, inst, img, plan.RuntimeID)
+		if err != nil || !ok {
+			return empty, false, err
+		}
+		buildID = candidate.BuildID
+	}
+	var build sqlc.CustomImageBuild
+	var err error
+	if lock {
+		build, err = LockUsableImageBuild(ctx, q, inst.TenantID, buildID)
+	} else {
+		build, err = q.GetUsableCustomImageBuild(ctx, sqlc.GetUsableCustomImageBuildParams{TenantID: inst.TenantID, ID: buildID})
+	}
+	if errors.Is(err, pgx.ErrNoRows) {
+		return empty, false, nil
+	}
+	if err != nil {
+		return empty, false, err
+	}
+	img, err := q.GetCustomImage(ctx, params)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return empty, false, nil
+	}
+	if err != nil {
+		return empty, false, err
+	}
+	if img.ProjectID.Valid && img.ProjectID.String != inst.ProjectID {
+		return empty, false, nil
+	}
+	rollback := pinned && inst.PendingRuntimeVersionID.Valid && inst.LastRuntimeRolloutID != ""
+	if !rollback && (img.Status != domain.CustomImageActive || !ImageAvailableTo(img, inst.ProjectID)) {
+		retained, err := retainsCustomImage(ctx, q, inst, img.ID)
+		if err != nil || !retained {
+			return empty, false, err
+		}
+	}
+	if !pinned && (!img.PublishedRevision.Valid || img.PublishedRevision.Int32 != build.Revision) {
+		return empty, false, nil
+	}
+	if build.Status != domain.BuildSucceeded || build.CustomImageID != img.ID || build.RuntimeVersionID != plan.RuntimeID ||
+		(build.ProjectID.Valid && build.ProjectID.String != inst.ProjectID) || domain.ValidateImageRef(build.ImageRef) != nil {
+		return empty, false, nil
+	}
+	return build, true, nil
+}
+
 type PendingResult struct {
 	Applied            bool
 	Waiting            bool
+	RolloutBusy        bool
+	retryRollout       *sqlc.RuntimeRolloutInstance
 	Incompatible       bool
 	IncompatibleReason string
 }
@@ -193,156 +281,146 @@ func checkPendingRuntimeMigrationCompatibility(ctx context.Context, q *sqlc.Quer
 	return domain.EvaluateT3MigrationCompatibility(recorded, targetKnown, inst.T3MigrationUnverifiedRuntimeID, unverifiedKnown, unverifiedNewer, targetRV.ID), nil
 }
 
-func ApplyPending(ctx context.Context, q *sqlc.Queries, inst sqlc.AgentInstance) (sqlc.AgentInstance, PendingResult, error) {
+func resolvePending(ctx context.Context, q *sqlc.Queries, inst sqlc.AgentInstance, lock bool) (sqlc.SetInstanceImageParams, PendingResult, error) {
+	var empty sqlc.SetInstanceImageParams
 	pending, err := domain.ParsePendingImage(inst.PendingImage)
-	if err != nil {
-		return inst, PendingResult{}, err
+	if err != nil || (!inst.PendingRuntimeVersionID.Valid && pending == nil) {
+		return empty, PendingResult{}, err
 	}
-	if !inst.PendingRuntimeVersionID.Valid && pending == nil {
-		return inst, PendingResult{}, nil
+	loadRuntime := q.GetRuntimeVersionByID
+	if lock {
+		loadRuntime = q.GetRuntimeVersionForShare
 	}
+	var rv sqlc.RuntimeVersion
 	usable := false
 	if inst.PendingRuntimeVersionID.Valid {
-		rv, err := q.GetRuntimeVersion(ctx, inst.PendingRuntimeVersionID.String)
+		rv, err = loadRuntime(ctx, inst.PendingRuntimeVersionID.String)
 		if err != nil && !errors.Is(err, pgx.ErrNoRows) {
-			return inst, PendingResult{}, err
+			return empty, PendingResult{}, err
 		}
 		usable = err == nil && (rv.Status == domain.RuntimePublished || rv.Status == domain.RuntimeDeprecated)
+		if !usable && inst.LastRuntimeRolloutID != "" {
+			return empty, PendingResult{Waiting: true}, nil
+		}
 	}
 	plan := domain.PlanPendingApply(inst.RuntimeVersionID, inst.PendingRuntimeVersionID.String, usable, inst.CustomImageID.String, pending)
-	if !plan.RuntimeChanged && !plan.ImageChanged {
-		cur, err := q.SetPendingRuntime(ctx, sqlc.SetPendingRuntimeParams{TenantID: inst.TenantID, ID: inst.ID})
-		return cur, PendingResult{Applied: true}, err
+	if (plan.RuntimeChanged || plan.ImageChanged) && rv.ID != plan.RuntimeID {
+		rv, err = loadRuntime(ctx, plan.RuntimeID)
+		if err != nil {
+			return empty, PendingResult{}, fmt.Errorf("load runtime %s: %w", plan.RuntimeID, err)
+		}
 	}
-	rv, err := q.GetRuntimeVersion(ctx, plan.RuntimeID)
-	if err != nil {
-		return inst, PendingResult{}, fmt.Errorf("load runtime %s: %w", plan.RuntimeID, err)
+	set, result, err := pendingTarget(ctx, q, inst, rv, plan, pending, lock)
+	if err != nil || result.Waiting || !inst.PendingRuntimeVersionID.Valid || inst.LastRuntimeRolloutID == "" {
+		return set, result, err
+	}
+	allowed, err := rolloutPendingAllowed(ctx, q, inst, rv, lock, &result)
+	if errors.Is(err, errRolloutBusy) {
+		return empty, PendingResult{Waiting: true, RolloutBusy: true}, nil
+	}
+	if err != nil || !allowed {
+		return empty, PendingResult{Waiting: true}, err
+	}
+	return set, result, nil
+}
+
+func pendingTarget(ctx context.Context, q *sqlc.Queries, inst sqlc.AgentInstance, rv sqlc.RuntimeVersion,
+	plan domain.PendingApply, pending *domain.PendingImage, lock bool,
+) (sqlc.SetInstanceImageParams, PendingResult, error) {
+	var empty sqlc.SetInstanceImageParams
+	if !plan.RuntimeChanged && !plan.ImageChanged {
+		return empty, PendingResult{}, nil
 	}
 	if plan.RuntimeChanged && rv.ID != effectiveRuntimeVersionID(inst) {
-		compat, cerr := checkPendingRuntimeMigrationCompatibility(ctx, q, inst, rv)
-		if cerr != nil {
-			return inst, PendingResult{}, cerr
+		compat, err := checkPendingRuntimeMigrationCompatibility(ctx, q, inst, rv)
+		if err != nil {
+			return empty, PendingResult{}, err
 		}
 		if !compat.Compatible {
-			cur, err := q.SetPendingRuntime(ctx, sqlc.SetPendingRuntimeParams{TenantID: inst.TenantID, ID: inst.ID})
-			if err != nil {
-				return inst, PendingResult{}, err
-			}
-			if pending != nil {
-				cur, err = q.SetPendingImage(ctx, sqlc.SetPendingImageParams{TenantID: inst.TenantID, ID: inst.ID})
-				if err != nil {
-					return inst, PendingResult{}, err
-				}
-			}
-			return cur, PendingResult{Incompatible: true, IncompatibleReason: compat.Reason}, nil
+			return empty, PendingResult{Incompatible: true, IncompatibleReason: compat.Reason}, nil
 		}
 	}
 	set := sqlc.SetInstanceImageParams{TenantID: inst.TenantID, ID: inst.ID, RuntimeVersionID: rv.ID, Image: rv.ImageRef}
 	if plan.ImageID != "" {
-		img, err := q.GetCustomImage(ctx, sqlc.GetCustomImageParams{TenantID: inst.TenantID, ID: plan.ImageID})
-		if errors.Is(err, pgx.ErrNoRows) {
-			return inst, PendingResult{Waiting: true}, nil
+		build, ok, err := pendingImageBuild(ctx, q, inst, plan, pending, lock)
+		if err != nil || !ok {
+			return empty, PendingResult{Waiting: err == nil}, err
 		}
+		set.Image, set.CustomImageID, set.CustomImageBuildID = build.ImageRef, text(build.CustomImageID), text(build.ID)
+	}
+	return set, PendingResult{}, nil
+}
+
+func ApplyPending(ctx context.Context, q *sqlc.Queries, inst sqlc.AgentInstance) (sqlc.AgentInstance, PendingResult, error) {
+	return applyPending(ctx, q, inst, "")
+}
+
+func applyPending(ctx context.Context, q *sqlc.Queries, inst sqlc.AgentInstance, operationID string) (sqlc.AgentInstance, PendingResult, error) {
+	set, result, err := resolvePending(ctx, q, inst, true)
+	if err != nil || result.Waiting {
+		return inst, result, err
+	}
+	if set.RuntimeVersionID == "" {
+		if !inst.PendingRuntimeVersionID.Valid {
+			return inst, result, nil
+		}
+		cur, err := q.SetPendingRuntime(ctx, sqlc.SetPendingRuntimeParams{TenantID: inst.TenantID, ID: inst.ID})
 		if err != nil {
 			return inst, PendingResult{}, err
 		}
-		if pending != nil && pending.CustomImageBuildID != "" {
-			b, err := q.GetCustomImageBuild(ctx, sqlc.GetCustomImageBuildParams{TenantID: inst.TenantID, ID: pending.CustomImageBuildID})
-			if errors.Is(err, pgx.ErrNoRows) {
-				return inst, PendingResult{Waiting: true}, nil
-			}
+		if result.Incompatible && len(inst.PendingImage) > 0 {
+			cur, err = q.SetPendingImage(ctx, sqlc.SetPendingImageParams{TenantID: inst.TenantID, ID: inst.ID})
 			if err != nil {
 				return inst, PendingResult{}, err
 			}
-			if b.Status != domain.BuildSucceeded || b.CustomImageID != img.ID || b.RuntimeVersionID != rv.ID || b.ImageRef == "" {
-				return inst, PendingResult{Waiting: true}, nil
+		}
+		result.Applied = !result.Incompatible
+		return cur, result, nil
+	}
+	var cur sqlc.AgentInstance
+	if inst.PendingRuntimeVersionID.Valid && inst.LastRuntimeRolloutID != "" {
+		if tr := result.retryRollout; tr != nil {
+			rec := audit.NewRecorder(clock.Real{})
+			if err := UpdateForwardRolloutProgress(ctx, q, rec, tr, "pending", "pending_apply_retry", pgtype.Text{}, pgtype.Text{}); err != nil {
+				return inst, PendingResult{}, err
 			}
-			set.Image, set.CustomImageID, set.CustomImageBuildID = b.ImageRef, text(img.ID), text(b.ID)
-		} else {
-			build, _, ok, err := ImageBuildFor(ctx, q, inst, img, rv.ID)
+		}
+		if operationID != "" {
+			n, err := q.BindRolloutOperation(ctx, sqlc.BindRolloutOperationParams{
+				TenantID: inst.TenantID, InstanceID: inst.ID, OperationID: operationID,
+				RolloutID: inst.LastRuntimeRolloutID, MutationSeq: inst.RuntimeVersionMutationSeq,
+			})
 			if err != nil {
 				return inst, PendingResult{}, err
 			}
-			if !ok {
-				return inst, PendingResult{Waiting: true}, nil
+			if n != 1 {
+				return inst, PendingResult{}, domain.ErrInvalidState
 			}
-			set.Image, set.CustomImageID, set.CustomImageBuildID = build.ImageRef, text(img.ID), text(build.BuildID)
 		}
+		cur, err = q.ApplyRolloutInstanceRuntimeImage(ctx, sqlc.ApplyRolloutInstanceRuntimeImageParams(set))
+	} else {
+		cur, err = q.SetInstanceImage(ctx, set)
 	}
-	if pending == nil && inst.PendingRuntimeVersionID.Valid && inst.LastRuntimeRolloutID != "" {
-		cur, err := q.ApplyRolloutInstanceRuntimeImage(ctx, sqlc.ApplyRolloutInstanceRuntimeImageParams(set))
-		if err != nil {
-			return inst, PendingResult{}, err
-		}
-		return cur, PendingResult{Applied: true}, nil
-	}
-	cur, err := q.SetInstanceImage(ctx, set)
 	if err != nil {
 		return inst, PendingResult{}, err
 	}
 	return cur, PendingResult{Applied: true}, nil
 }
 
+func PreviewPending(ctx context.Context, q *sqlc.Queries, inst sqlc.AgentInstance) (sqlc.AgentInstance, bool, error) {
+	set, _, err := resolvePending(ctx, q, inst, false)
+	if err != nil || set.RuntimeVersionID == "" {
+		return inst, false, err
+	}
+	inst.RuntimeVersionID, inst.Image = set.RuntimeVersionID, set.Image
+	inst.CustomImageID, inst.CustomImageBuildID = set.CustomImageID, set.CustomImageBuildID
+	return inst, true, nil
+}
+
 func EffectiveEnsureInstance(ctx context.Context, q *sqlc.Queries, inst sqlc.AgentInstance) (sqlc.AgentInstance, string, error) {
-	eff := inst
-	pending, err := domain.ParsePendingImage(inst.PendingImage)
+	eff, _, err := PreviewPending(ctx, q, inst)
 	if err != nil {
 		return inst, "", err
-	}
-	if inst.PendingRuntimeVersionID.Valid || pending != nil {
-		usable := false
-		if inst.PendingRuntimeVersionID.Valid {
-			rv, err := q.GetRuntimeVersion(ctx, inst.PendingRuntimeVersionID.String)
-			if err != nil && !errors.Is(err, pgx.ErrNoRows) {
-				return inst, "", err
-			}
-			usable = err == nil && (rv.Status == domain.RuntimePublished || rv.Status == domain.RuntimeDeprecated)
-		}
-		plan := domain.PlanPendingApply(inst.RuntimeVersionID, inst.PendingRuntimeVersionID.String, usable, inst.CustomImageID.String, pending)
-		if plan.RuntimeChanged || plan.ImageChanged {
-			rv, err := q.GetRuntimeVersion(ctx, plan.RuntimeID)
-			if err != nil {
-				return inst, "", fmt.Errorf("load runtime %s: %w", plan.RuntimeID, err)
-			}
-			if plan.ImageID == "" {
-				eff.RuntimeVersionID = rv.ID
-				eff.Image = rv.ImageRef
-				eff.CustomImageID = pgtype.Text{}
-				eff.CustomImageBuildID = pgtype.Text{}
-			} else {
-				img, err := q.GetCustomImage(ctx, sqlc.GetCustomImageParams{TenantID: inst.TenantID, ID: plan.ImageID})
-				if err != nil && !errors.Is(err, pgx.ErrNoRows) {
-					return inst, "", err
-				}
-				if err == nil {
-					if pending != nil && pending.CustomImageBuildID != "" {
-						b, berr := q.GetCustomImageBuild(ctx, sqlc.GetCustomImageBuildParams{TenantID: inst.TenantID, ID: pending.CustomImageBuildID})
-						if berr != nil && !errors.Is(berr, pgx.ErrNoRows) {
-							return inst, "", berr
-						}
-						if berr == nil && b.Status == domain.BuildSucceeded && b.CustomImageID == img.ID && b.RuntimeVersionID == rv.ID && b.ImageRef != "" {
-							eff.RuntimeVersionID = rv.ID
-							eff.Image = b.ImageRef
-							eff.CustomImageID = text(img.ID)
-							eff.CustomImageBuildID = text(b.ID)
-							return eff, domain.PlatformArch(b.Platform), nil
-						}
-					} else {
-						build, _, ok, err := ImageBuildFor(ctx, q, inst, img, rv.ID)
-						if err != nil {
-							return inst, "", err
-						}
-						if ok {
-							eff.RuntimeVersionID = rv.ID
-							eff.Image = build.ImageRef
-							eff.CustomImageID = text(img.ID)
-							eff.CustomImageBuildID = text(build.BuildID)
-							return eff, domain.PlatformArch(build.Platform), nil
-						}
-					}
-				}
-			}
-		}
 	}
 	imageArch := ""
 	if eff.CustomImageBuildID.Valid {
@@ -370,10 +448,19 @@ func ResolveInstanceArchBuild(ctx context.Context, q *sqlc.Queries, inst sqlc.Ag
 			if curBuild.Status == domain.BuildVerifying {
 				return domain.ImageBuildCandidate{}, false, nil
 			}
+			if curBuild.CustomImageID != inst.CustomImageID.String || curBuild.RuntimeVersionID != inst.RuntimeVersionID {
+				return domain.ImageBuildCandidate{}, false, nil
+			}
 			if curBuild.Platform != "" && slices.Contains(platforms, curBuild.Platform) {
-				return domain.ImageBuildCandidate{
-					BuildID: curBuild.ID, RuntimeVersionID: curBuild.RuntimeVersionID, Platform: curBuild.Platform, ImageRef: curBuild.ImageRef,
-				}, true, nil
+				build, err := q.GetUsableCustomImageBuild(ctx, sqlc.GetUsableCustomImageBuildParams{TenantID: inst.TenantID, ID: curBuild.ID})
+				if err == nil {
+					return domain.ImageBuildCandidate{
+						BuildID: build.ID, RuntimeVersionID: build.RuntimeVersionID, Platform: build.Platform, ImageRef: build.ImageRef,
+					}, true, nil
+				}
+				if !errors.Is(err, pgx.ErrNoRows) {
+					return domain.ImageBuildCandidate{}, false, err
+				}
 			}
 			currentRevision = curBuild.Revision
 			hasCurrentRevision = true
@@ -408,6 +495,10 @@ func ResolveInstanceArchBuild(ctx context.Context, q *sqlc.Queries, inst sqlc.Ag
 }
 
 func ResolveTargetImage(ctx context.Context, q *sqlc.Queries, inst sqlc.AgentInstance) (sqlc.AgentInstance, error) {
+	return resolveTargetImage(ctx, q, inst, "")
+}
+
+func resolveTargetImage(ctx context.Context, q *sqlc.Queries, inst sqlc.AgentInstance, operationID string) (sqlc.AgentInstance, error) {
 	if inst.NodeID.Valid {
 		return inst, nil
 	}
@@ -421,7 +512,10 @@ func ResolveTargetImage(ctx context.Context, q *sqlc.Queries, inst sqlc.AgentIns
 		}
 	}
 	if inst.PendingRuntimeVersionID.Valid || len(inst.PendingImage) > 0 {
-		cur, _, err := ApplyPending(ctx, q, inst)
+		cur, result, err := applyPending(ctx, q, inst, operationID)
+		if result.RolloutBusy {
+			return inst, errRolloutBusy
+		}
 		if err != nil {
 			return inst, err
 		}
@@ -438,7 +532,20 @@ func ResolveTargetImage(ctx context.Context, q *sqlc.Queries, inst sqlc.AgentIns
 	if err != nil || !ok || chosen.BuildID == inst.CustomImageBuildID.String {
 		return inst, err
 	}
-	return q.SetInstanceImageBuild(ctx, sqlc.SetInstanceImageBuildParams{
+	cur, _, err := bindInstanceArchBuild(ctx, q, inst, chosen)
+	return cur, err
+}
+
+func bindInstanceArchBuild(ctx context.Context, q *sqlc.Queries, inst sqlc.AgentInstance, chosen domain.ImageBuildCandidate) (sqlc.AgentInstance, bool, error) {
+	if inst.NodeID.Valid || !inst.CustomImageID.Valid || inst.RuntimeVersionID != chosen.RuntimeVersionID {
+		return inst, false, nil
+	}
+	ok, err := LockImageBuildForBinding(ctx, q, inst.TenantID, inst.ProjectID, inst.CustomImageID.String, chosen)
+	if err != nil || !ok {
+		return inst, false, err
+	}
+	cur, err := q.SetInstanceImageBuild(ctx, sqlc.SetInstanceImageBuildParams{
 		TenantID: inst.TenantID, ID: inst.ID, Image: chosen.ImageRef, CustomImageBuildID: text(chosen.BuildID),
 	})
+	return cur, err == nil, err
 }

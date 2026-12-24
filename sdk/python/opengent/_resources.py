@@ -1127,9 +1127,17 @@ class BreakGlassResource:
             headers={"Idempotency-Key": idempotency_key},
         )
 
-    def connect_grant(self, grant: str, *, wake: Unset | bool = True) -> ConnectResponse:
+    def connect_grant(
+        self, grant: str, *, x_open_gent_client_version: Unset | str = UNSET, wake: Unset | bool = True
+    ) -> ConnectResponse:
         """connectBreakGlassGrant (POST /break-glass-grants/{grant}:connect)."""
-        return self._c._call("POST", f"/break-glass-grants/{_q(grant)}:connect", ConnectResponse, params={"wake": wake})
+        return self._c._call(
+            "POST",
+            f"/break-glass-grants/{_q(grant)}:connect",
+            ConnectResponse,
+            params={"wake": wake},
+            headers={"X-OpenGent-Client-Version": x_open_gent_client_version},
+        )
 
     def create_grant(
         self, instance: str, *, body: CreateBreakGlassGrantRequest, idempotency_key: Unset | str = UNSET
@@ -1745,9 +1753,17 @@ class InstancesResource:
             "POST", f"/operations/{_q(operation)}:cancel", Operation, headers={"Idempotency-Key": idempotency_key}
         )
 
-    def connect(self, instance: str, *, wake: Unset | bool = True) -> ConnectResponse:
+    def connect(
+        self, instance: str, *, x_open_gent_client_version: Unset | str = UNSET, wake: Unset | bool = True
+    ) -> ConnectResponse:
         """connectInstance (POST /instances/{instance}:connect)."""
-        return self._c._call("POST", f"/instances/{_q(instance)}:connect", ConnectResponse, params={"wake": wake})
+        return self._c._call(
+            "POST",
+            f"/instances/{_q(instance)}:connect",
+            ConnectResponse,
+            params={"wake": wake},
+            headers={"X-OpenGent-Client-Version": x_open_gent_client_version},
+        )
 
     def create(self, *, body: CreateInstanceRequest, idempotency_key: Unset | str = UNSET) -> InstanceOperation:
         """createInstance (POST /instances)."""
@@ -1755,18 +1771,28 @@ class InstancesResource:
             "POST", "/instances", InstanceOperation, headers={"Idempotency-Key": idempotency_key}, body=body
         )
 
-    def create_gateway_ticket(self, instance: str) -> GatewayTicket:
+    def create_gateway_ticket(self, instance: str, *, x_open_gent_client_version: Unset | str = UNSET) -> GatewayTicket:
         """createGatewayTicket (POST /instances/{instance}/gateway-tickets)."""
-        return self._c._call("POST", f"/instances/{_q(instance)}/gateway-tickets", GatewayTicket)
+        return self._c._call(
+            "POST",
+            f"/instances/{_q(instance)}/gateway-tickets",
+            GatewayTicket,
+            headers={"X-OpenGent-Client-Version": x_open_gent_client_version},
+        )
 
     def create_mcp_connection(
-        self, instance: str, *, body: Unset | CreateMcpConnectionRequest = UNSET
+        self,
+        instance: str,
+        *,
+        body: Unset | CreateMcpConnectionRequest = UNSET,
+        x_open_gent_client_version: Unset | str = UNSET,
     ) -> McpConnection:
         """createMcpConnection (POST /instances/{instance}:mcp-connection)."""
         return self._c._call(
             "POST",
             f"/instances/{_q(instance)}:mcp-connection",
             McpConnection,
+            headers={"X-OpenGent-Client-Version": x_open_gent_client_version},
             body=CreateMcpConnectionRequest() if isinstance(body, Unset) else body,
         )
 
@@ -1790,9 +1816,17 @@ class InstancesResource:
         """getInstanceAgentVersions (GET /instances/{instance}/agent-versions)."""
         return self._c._call("GET", f"/instances/{_q(instance)}/agent-versions", InstanceAgentVersionChoice)
 
-    def get_content_access(self, instance: str) -> InstanceContentAccess:
+    def get_content_access(
+        self, instance: str, *, x_open_gent_client_version: Unset | str = UNSET, expected_access: Unset | str = UNSET
+    ) -> InstanceContentAccess:
         """getInstanceContentAccess (GET /instances/{instance}/content-access)."""
-        return self._c._call("GET", f"/instances/{_q(instance)}/content-access", InstanceContentAccess)
+        return self._c._call(
+            "GET",
+            f"/instances/{_q(instance)}/content-access",
+            InstanceContentAccess,
+            params={"expected_access": expected_access},
+            headers={"X-OpenGent-Client-Version": x_open_gent_client_version},
+        )
 
     def get_logs(self, instance: str, *, tail: Unset | int = 200) -> InstanceLogs:
         """getInstanceLogs (GET /instances/{instance}/logs)."""
@@ -1885,13 +1919,26 @@ class InstancesResource:
             params={"page_size": page_size, "page_token": page_token},
         )
 
-    def open_ide(self, instance: str) -> InstanceIde:
+    def open_ide(self, instance: str, *, x_open_gent_client_version: Unset | str = UNSET) -> InstanceIde:
         """openInstanceIde (POST /instances/{instance}:open-ide)."""
-        return self._c._call("POST", f"/instances/{_q(instance)}:open-ide", InstanceIde)
+        return self._c._call(
+            "POST",
+            f"/instances/{_q(instance)}:open-ide",
+            InstanceIde,
+            headers={"X-OpenGent-Client-Version": x_open_gent_client_version},
+        )
 
-    def open_preview(self, instance: str, *, body: OpenInstancePreviewBody) -> OpenInstancePreviewResponse201:
+    def open_preview(
+        self, instance: str, *, body: OpenInstancePreviewBody, x_open_gent_client_version: Unset | str = UNSET
+    ) -> OpenInstancePreviewResponse201:
         """openInstancePreview (POST /instances/{instance}/previews)."""
-        return self._c._call("POST", f"/instances/{_q(instance)}/previews", OpenInstancePreviewResponse201, body=body)
+        return self._c._call(
+            "POST",
+            f"/instances/{_q(instance)}/previews",
+            OpenInstancePreviewResponse201,
+            headers={"X-OpenGent-Client-Version": x_open_gent_client_version},
+            body=body,
+        )
 
     def pin(self, instance: str, *, idempotency_key: Unset | str = UNSET) -> Instance:
         """pinInstance (POST /instances/{instance}:pin)."""
@@ -5784,10 +5831,16 @@ class AsyncBreakGlassResource:
             headers={"Idempotency-Key": idempotency_key},
         )
 
-    async def connect_grant(self, grant: str, *, wake: Unset | bool = True) -> ConnectResponse:
+    async def connect_grant(
+        self, grant: str, *, x_open_gent_client_version: Unset | str = UNSET, wake: Unset | bool = True
+    ) -> ConnectResponse:
         """connectBreakGlassGrant (POST /break-glass-grants/{grant}:connect)."""
         return await self._c._call(
-            "POST", f"/break-glass-grants/{_q(grant)}:connect", ConnectResponse, params={"wake": wake}
+            "POST",
+            f"/break-glass-grants/{_q(grant)}:connect",
+            ConnectResponse,
+            params={"wake": wake},
+            headers={"X-OpenGent-Client-Version": x_open_gent_client_version},
         )
 
     async def create_grant(
@@ -6416,9 +6469,17 @@ class AsyncInstancesResource:
             "POST", f"/operations/{_q(operation)}:cancel", Operation, headers={"Idempotency-Key": idempotency_key}
         )
 
-    async def connect(self, instance: str, *, wake: Unset | bool = True) -> ConnectResponse:
+    async def connect(
+        self, instance: str, *, x_open_gent_client_version: Unset | str = UNSET, wake: Unset | bool = True
+    ) -> ConnectResponse:
         """connectInstance (POST /instances/{instance}:connect)."""
-        return await self._c._call("POST", f"/instances/{_q(instance)}:connect", ConnectResponse, params={"wake": wake})
+        return await self._c._call(
+            "POST",
+            f"/instances/{_q(instance)}:connect",
+            ConnectResponse,
+            params={"wake": wake},
+            headers={"X-OpenGent-Client-Version": x_open_gent_client_version},
+        )
 
     async def create(self, *, body: CreateInstanceRequest, idempotency_key: Unset | str = UNSET) -> InstanceOperation:
         """createInstance (POST /instances)."""
@@ -6426,18 +6487,30 @@ class AsyncInstancesResource:
             "POST", "/instances", InstanceOperation, headers={"Idempotency-Key": idempotency_key}, body=body
         )
 
-    async def create_gateway_ticket(self, instance: str) -> GatewayTicket:
+    async def create_gateway_ticket(
+        self, instance: str, *, x_open_gent_client_version: Unset | str = UNSET
+    ) -> GatewayTicket:
         """createGatewayTicket (POST /instances/{instance}/gateway-tickets)."""
-        return await self._c._call("POST", f"/instances/{_q(instance)}/gateway-tickets", GatewayTicket)
+        return await self._c._call(
+            "POST",
+            f"/instances/{_q(instance)}/gateway-tickets",
+            GatewayTicket,
+            headers={"X-OpenGent-Client-Version": x_open_gent_client_version},
+        )
 
     async def create_mcp_connection(
-        self, instance: str, *, body: Unset | CreateMcpConnectionRequest = UNSET
+        self,
+        instance: str,
+        *,
+        body: Unset | CreateMcpConnectionRequest = UNSET,
+        x_open_gent_client_version: Unset | str = UNSET,
     ) -> McpConnection:
         """createMcpConnection (POST /instances/{instance}:mcp-connection)."""
         return await self._c._call(
             "POST",
             f"/instances/{_q(instance)}:mcp-connection",
             McpConnection,
+            headers={"X-OpenGent-Client-Version": x_open_gent_client_version},
             body=CreateMcpConnectionRequest() if isinstance(body, Unset) else body,
         )
 
@@ -6461,9 +6534,17 @@ class AsyncInstancesResource:
         """getInstanceAgentVersions (GET /instances/{instance}/agent-versions)."""
         return await self._c._call("GET", f"/instances/{_q(instance)}/agent-versions", InstanceAgentVersionChoice)
 
-    async def get_content_access(self, instance: str) -> InstanceContentAccess:
+    async def get_content_access(
+        self, instance: str, *, x_open_gent_client_version: Unset | str = UNSET, expected_access: Unset | str = UNSET
+    ) -> InstanceContentAccess:
         """getInstanceContentAccess (GET /instances/{instance}/content-access)."""
-        return await self._c._call("GET", f"/instances/{_q(instance)}/content-access", InstanceContentAccess)
+        return await self._c._call(
+            "GET",
+            f"/instances/{_q(instance)}/content-access",
+            InstanceContentAccess,
+            params={"expected_access": expected_access},
+            headers={"X-OpenGent-Client-Version": x_open_gent_client_version},
+        )
 
     async def get_logs(self, instance: str, *, tail: Unset | int = 200) -> InstanceLogs:
         """getInstanceLogs (GET /instances/{instance}/logs)."""
@@ -6556,14 +6637,25 @@ class AsyncInstancesResource:
             params={"page_size": page_size, "page_token": page_token},
         )
 
-    async def open_ide(self, instance: str) -> InstanceIde:
+    async def open_ide(self, instance: str, *, x_open_gent_client_version: Unset | str = UNSET) -> InstanceIde:
         """openInstanceIde (POST /instances/{instance}:open-ide)."""
-        return await self._c._call("POST", f"/instances/{_q(instance)}:open-ide", InstanceIde)
+        return await self._c._call(
+            "POST",
+            f"/instances/{_q(instance)}:open-ide",
+            InstanceIde,
+            headers={"X-OpenGent-Client-Version": x_open_gent_client_version},
+        )
 
-    async def open_preview(self, instance: str, *, body: OpenInstancePreviewBody) -> OpenInstancePreviewResponse201:
+    async def open_preview(
+        self, instance: str, *, body: OpenInstancePreviewBody, x_open_gent_client_version: Unset | str = UNSET
+    ) -> OpenInstancePreviewResponse201:
         """openInstancePreview (POST /instances/{instance}/previews)."""
         return await self._c._call(
-            "POST", f"/instances/{_q(instance)}/previews", OpenInstancePreviewResponse201, body=body
+            "POST",
+            f"/instances/{_q(instance)}/previews",
+            OpenInstancePreviewResponse201,
+            headers={"X-OpenGent-Client-Version": x_open_gent_client_version},
+            body=body,
         )
 
     async def pin(self, instance: str, *, idempotency_key: Unset | str = UNSET) -> Instance:

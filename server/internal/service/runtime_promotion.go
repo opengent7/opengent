@@ -2,7 +2,6 @@ package service
 
 import (
 	"context"
-	"encoding/json"
 	"errors"
 	"fmt"
 
@@ -157,35 +156,4 @@ func setDefaultRuntimeCoordinated(
 		return rv, err
 	}
 	return setDefaultRuntime(ctx, q, rv, override)
-}
-
-func persistRuntimeT3Metadata(
-	ctx context.Context,
-	q *sqlc.Queries,
-	rv sqlc.RuntimeVersion,
-	settingsDigest string,
-	migrations []int,
-	controlledAccessV2 bool,
-) (sqlc.RuntimeVersion, error) {
-	if settingsDigest == "" && len(migrations) == 0 && !controlledAccessV2 {
-		return rv, nil
-	}
-	var migRaw []byte
-	if len(migrations) > 0 {
-		var err error
-		migRaw, err = json.Marshal(migrations)
-		if err != nil {
-			return rv, err
-		}
-	}
-	out, err := q.SetRuntimeVersionT3Metadata(ctx, sqlc.SetRuntimeVersionT3MetadataParams{
-		ID:                     rv.ID,
-		SettingsDefaultsDigest: settingsDigest,
-		T3V2Migrations:         migRaw,
-		ControlledAccessV2:     controlledAccessV2,
-	})
-	if err != nil {
-		return rv, fmt.Errorf("set runtime %s t3 metadata: %w", rv.ID, err)
-	}
-	return out, nil
 }

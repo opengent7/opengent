@@ -44,20 +44,23 @@ type Server struct {
 	PreparePolls                                    int
 	StoppingPolls                                   int
 	KeepOrphans                                     bool
+	FailFirstReadAfterResume                        bool
 	OnInit                                          func(ctx context.Context, s Session)
 	Dir                                             string
 
 	API, VCR, Source *httptest.Server
 
-	mu        sync.Mutex
-	now       func() time.Time
-	seq       int
-	sandboxes map[string]*Sandbox
-	snapshots map[string]*Snapshot
-	images    map[string]*image
-	calls     []string
-	failures  []failure
-	resumes   int
+	mu                 sync.Mutex
+	now                func() time.Time
+	seq                int
+	sandboxes          map[string]*Sandbox
+	snapshots          map[string]*Snapshot
+	stoppedSessions    map[string]map[string]any
+	images             map[string]*image
+	calls              []string
+	failures           []failure
+	resumes            int
+	resumeReadFailures int
 }
 
 type Session struct {
@@ -82,6 +85,7 @@ type Sandbox struct {
 	Sessions                    int
 	CreateBody                  map[string]any
 	stopping                    int
+	stoppedID                   string
 }
 
 type session struct {
@@ -101,9 +105,9 @@ type session struct {
 }
 
 type Snapshot struct {
-	ID, Sandbox, Status string
-	Expiration          int64
-	background          int
+	ID, Sandbox, Status, SourceSessionID string
+	Expiration                           int64
+	background                           int
 }
 
 type image struct {
@@ -123,6 +127,7 @@ func New(dir string) *Server {
 		Token: "vercel-token", TeamID: "team_test", TeamSlug: "acme", ProjectID: "prj_test", ProjectName: "opengent",
 		Plan: "pro", Dir: dir, now: time.Now,
 		sandboxes: map[string]*Sandbox{}, snapshots: map[string]*Snapshot{}, images: map[string]*image{},
+		stoppedSessions: make(map[string]map[string]any),
 	}
 	s.API = httptest.NewServer(http.HandlerFunc(s.serveAPI))
 	s.VCR = httptest.NewServer(s.vcrHandler(registry.New(registry.Logger(discardLogger()))))
@@ -169,6 +174,12 @@ func (s *Server) Resumes() int {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	return s.resumes
+}
+
+func (s *Server) ResumeReadFailures() int {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return s.resumeReadFailures
 }
 
 func (s *Server) Get(name string) *Sandbox {
@@ -317,7 +328,7 @@ func (s *Server) serveAPI(w http.ResponseWriter, r *http.Request) {
 	case r.Method == http.MethodGet && strings.HasPrefix(p, "/v2/teams/"):
 		apiErr(w, http.StatusNotFound, "not_found", "Team not found")
 	case r.Method == http.MethodGet && p == "/v9/projects/"+s.ProjectID:
-		writeJSON(w, http.StatusOK, map[string]any{"id": s.ProjectID, "name": s.ProjectName})
+		writeJSON(w, http.StatusOK, map[string]any{"id": s.ProjectID, "accountId": s.TeamID, "name": s.ProjectName})
 	case r.Method == http.MethodGet && strings.HasPrefix(p, "/v9/projects/"):
 		apiErr(w, http.StatusNotFound, "not_found", "Project not found")
 	case r.Method == http.MethodGet && p == "/v5/user/tokens/current":
@@ -338,6 +349,16 @@ func (s *Server) serveAPI(w http.ResponseWriter, r *http.Request) {
 		}
 		sn.Status = "deleted"
 		writeJSON(w, http.StatusOK, map[string]any{"snapshot": s.snapshotView(sn)})
+	case r.Method == http.MethodGet && len(parts) == 4 && parts[1] == "sandboxes" && parts[2] == "sessions":
+		session := s.stoppedSessions[parts[3]]
+		if sb := s.findSession(parts[3]); sb != nil {
+			session = s.sessionView(sb)
+		}
+		if session == nil {
+			apiErr(w, http.StatusNotFound, "not_found", "Session not found")
+			return
+		}
+		writeJSON(w, http.StatusOK, map[string]any{"session": session})
 	case len(parts) >= 5 && parts[1] == "sandboxes" && parts[2] == "sessions":
 		s.serveSession(w, r, parts[3], parts[4:], body)
 	case len(parts) == 3 && parts[0] == "v2" && parts[1] == "sandboxes":
@@ -471,6 +492,7 @@ func (s *Server) create(w http.ResponseWriter, body map[string]any) {
 
 func (s *Server) startSession(sb *Sandbox) {
 	s.seq++
+	sb.stoppedID = ""
 	dir := filepath.Join(s.Dir, fmt.Sprintf("session-%d", s.seq))
 	sb.Session = &session{
 		id: fmt.Sprintf("sbx_%d", s.seq), status: "running", startedAt: s.now().UnixMilli(), timeout: sb.Timeout,
@@ -484,11 +506,14 @@ func (s *Server) stop(sb *Sandbox) {
 	if sb.Session == nil {
 		return
 	}
+	sessionID := sb.Session.id
+	sb.stoppedID = sessionID
 	s.endSession(sb)
+	s.stoppedSessions[sessionID] = s.sessionView(sb)
 	sb.Session = nil
 	if sb.Persistent {
 		s.seq++
-		sn := &Snapshot{ID: fmt.Sprintf("snap_%028d", s.seq), Sandbox: sb.Name, Status: "created", Expiration: sb.SnapshotExpiration}
+		sn := &Snapshot{ID: fmt.Sprintf("snap_%028d", s.seq), Sandbox: sb.Name, SourceSessionID: sessionID, Status: "created", Expiration: sb.SnapshotExpiration}
 		s.snapshots[sn.ID] = sn
 		sb.CurrentSnapshot = sn.ID
 		if sb.KeepLast > 0 && sb.DeleteEvicted {
@@ -537,6 +562,11 @@ func (s *Server) serveSandbox(w http.ResponseWriter, r *http.Request, name strin
 	}
 	switch r.Method {
 	case http.MethodGet:
+		if s.FailFirstReadAfterResume && sb.Sessions > 1 && first(q, "resume") != "true" && s.resumeReadFailures == 0 {
+			s.resumeReadFailures++
+			apiErr(w, http.StatusServiceUnavailable, "unavailable", "injected read failure after resume")
+			return
+		}
 		if sb.Status == "stopping" {
 			if sb.stopping > 0 {
 				sb.stopping--
@@ -587,7 +617,7 @@ func (s *Server) serveSandbox(w http.ResponseWriter, r *http.Request, name strin
 				}
 			}
 		}
-		writeJSON(w, http.StatusOK, map[string]any{"sandbox": map[string]any{"name": name, "status": "stopped"}})
+		writeJSON(w, http.StatusOK, map[string]any{"sandbox": s.sandboxView(sb)})
 	default:
 		apiErr(w, http.StatusMethodNotAllowed, "bad_request", "method not allowed")
 	}
@@ -618,7 +648,7 @@ func (s *Server) listSnapshots(w http.ResponseWriter, q map[string][]string) {
 }
 
 func (s *Server) snapshotView(sn *Snapshot) map[string]any {
-	return map[string]any{"id": sn.ID, "sourceSessionId": "", "status": sn.Status, "expiration": sn.Expiration}
+	return map[string]any{"id": sn.ID, "sourceSessionId": sn.SourceSessionID, "status": sn.Status, "expiration": sn.Expiration}
 }
 
 func (s *Server) findSession(id string) *Sandbox {
@@ -640,7 +670,11 @@ func (s *Server) serveSession(w http.ResponseWriter, r *http.Request, id string,
 	switch {
 	case r.Method == http.MethodPost && rest[0] == "stop":
 		s.stop(sb)
-		writeJSON(w, http.StatusOK, map[string]any{"sandbox": s.sandboxView(sb), "session": map[string]any{"id": id, "status": "stopped"}})
+		res := s.response(sb, false)
+		if sn := s.snapshots[sb.CurrentSnapshot]; sn != nil {
+			res["snapshot"] = s.snapshotView(sn)
+		}
+		writeJSON(w, http.StatusOK, res)
 	case r.Method == http.MethodPost && rest[0] == "extend-timeout":
 		d, _ := body["duration"].(float64)
 		if d < 1000 || time.Duration(ss.timeout+int64(d))*time.Millisecond > SessionCap {
@@ -648,11 +682,11 @@ func (s *Server) serveSession(w http.ResponseWriter, r *http.Request, id string,
 			return
 		}
 		ss.timeout += int64(d)
-		writeJSON(w, http.StatusOK, map[string]any{"session": s.sessionView(ss)})
+		writeJSON(w, http.StatusOK, map[string]any{"session": s.sessionView(sb)})
 	case r.Method == http.MethodPost && rest[0] == "network-policy":
 		ss.policy, _ = json.Marshal(body)
 		ss.policyUpdates++
-		writeJSON(w, http.StatusOK, map[string]any{"session": s.sessionView(ss)})
+		writeJSON(w, http.StatusOK, map[string]any{"session": s.sessionView(sb)})
 	case r.Method == http.MethodPost && rest[0] == "cmd" && len(rest) == 1:
 		s.command(w, sb, body)
 	case r.Method == http.MethodGet && rest[0] == "cmd" && len(rest) == 2:
@@ -661,7 +695,7 @@ func (s *Server) serveSession(w http.ResponseWriter, r *http.Request, id string,
 			apiErr(w, http.StatusNotFound, "command_not_found_or_exited", "command not found")
 			return
 		}
-		writeJSON(w, http.StatusOK, map[string]any{"command": map[string]any{"id": rest[1], "exitCode": code}})
+		writeJSON(w, http.StatusOK, map[string]any{"command": map[string]any{"id": rest[1], "sessionId": id, "exitCode": code}})
 	case r.Method == http.MethodGet && rest[0] == "cmd" && len(rest) == 3 && rest[2] == "logs":
 		if _, ok := ss.commands[rest[1]]; !ok {
 			apiErr(w, http.StatusNotFound, "command_not_found_or_exited", "command not found")
@@ -727,7 +761,10 @@ func (s *Server) command(w http.ResponseWriter, sb *Sandbox, body map[string]any
 		exit = 3
 		if ss.mounted {
 			dir := filepath.Join(ss.stateDir, "identity")
-			if os.MkdirAll(dir, 0o700) == nil && os.WriteFile(filepath.Join(dir, "bootstrap-token"), []byte(env["OG_TOKEN"]), 0o600) == nil {
+			path := filepath.Join(dir, "bootstrap-token")
+			if os.MkdirAll(dir, 0o700) == nil &&
+				os.WriteFile(path+".tmp", []byte(env["OG_TOKEN"]), 0o600) == nil &&
+				os.Rename(path+".tmp", path) == nil {
 				ss.tokens = append(ss.tokens, env["OG_TOKEN"])
 				exit = 0
 			}
@@ -768,18 +805,27 @@ func (s *Server) command(w http.ResponseWriter, sb *Sandbox, body map[string]any
 	_ = enc.Encode(map[string]any{"command": done})
 }
 
-func (s *Server) sessionView(ss *session) map[string]any {
-	return map[string]any{
+func (s *Server) sessionView(sb *Sandbox) map[string]any {
+	ss := sb.Session
+	if ss == nil {
+		return s.stoppedSessions[sb.stoppedID]
+	}
+	v := map[string]any{
+		"projectId": s.ProjectID, "sourceSandboxName": sb.Name, "region": sb.Region,
 		"id": ss.id, "status": ss.status, "timeout": ss.timeout, "requestedAt": ss.startedAt, "startedAt": ss.startedAt,
 		"networkPolicy": legacyPolicy(ss.policy),
 	}
+	if sb.CurrentSnapshot != "" {
+		v["sourceSnapshotId"] = sb.CurrentSnapshot
+	}
+	return v
 }
 
 func (s *Server) sandboxView(sb *Sandbox) map[string]any {
 	v := map[string]any{
 		"name": sb.Name, "status": sb.Status, "persistent": sb.Persistent, "region": sb.Region, "image": sb.Image,
 		"vcpus": sb.VCPUs, "memory": sb.Memory, "timeout": sb.Timeout, "snapshotExpiration": sb.SnapshotExpiration,
-		"networkPolicy": legacyPolicy(sb.Policy), "tags": sb.Tags, "currentSessionId": "",
+		"networkPolicy": legacyPolicy(sb.Policy), "tags": sb.Tags, "currentSessionId": sb.stoppedID,
 	}
 	if sb.KeepLast > 0 {
 		v["keepLastSnapshots"] = map[string]any{"count": sb.KeepLast, "deleteEvicted": sb.DeleteEvicted}
@@ -795,8 +841,8 @@ func (s *Server) sandboxView(sb *Sandbox) map[string]any {
 
 func (s *Server) response(sb *Sandbox, resumed bool) map[string]any {
 	res := map[string]any{"sandbox": s.sandboxView(sb), "routes": []any{}, "resumed": resumed}
-	if sb.Session != nil {
-		res["session"] = s.sessionView(sb.Session)
+	if sb.Session != nil || sb.stoppedID != "" {
+		res["session"] = s.sessionView(sb)
 	}
 	return res
 }

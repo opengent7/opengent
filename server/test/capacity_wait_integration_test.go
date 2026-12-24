@@ -873,7 +873,8 @@ func TestMixedArchKubernetesClusterSchedulesMatchingCustomImage(t *testing.T) {
 		Allocatable: &tunnelv1.Resources{CpuMillis: 4000, MemoryBytes: 8 << 30},
 	})
 	legacyOpInfo := &tunnelv1.NodeInfo{
-		Hostname: "big-mixed-cluster", AgentVersion: "0.0.9-legacy", Os: "linux", Arch: "arm64", Kernel: "6.8.0",
+		DataProtection: true,
+		Hostname:       "big-mixed-cluster", AgentVersion: "0.0.9-legacy", Os: "linux", Arch: "arm64", Kernel: "6.8.0",
 		FormFactor: "kubernetes", SandboxRuntimes: []string{"runc"},
 		Capacity: &tunnelv1.Resources{CpuMillis: 501 * 4000, MemoryBytes: 501 * (8 << 30)},
 		Cluster:  &tunnelv1.ClusterInfo{Version: "v1.32.0", Nodes: clusterNodes501},

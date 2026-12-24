@@ -9,6 +9,7 @@ import (
 	"net/netip"
 	"net/url"
 	"slices"
+	"strings"
 	"time"
 
 	"github.com/opengent7/opengent/server/internal/domain"
@@ -42,6 +43,7 @@ type Driver struct {
 
 var (
 	_ sandbox.Driver                   = (*Driver)(nil)
+	_ sandbox.TokenDeliverer           = (*Driver)(nil)
 	_ sandbox.DescriptorProvider       = (*Driver)(nil)
 	_ sandbox.EphemeralAbsenceVerifier = (*Driver)(nil)
 	_ sandbox.StopGenerationFencer     = (*Driver)(nil)
@@ -64,6 +66,7 @@ func (*Driver) StopGenerationFenced() bool { return false }
 
 func (d *Driver) wire() *e2bwire.Client {
 	return &e2bwire.Client{
+		EnvdRoute:        e2bwire.RouteHeader,
 		Prefix:           "e2b",
 		HTTP:             d.HTTP,
 		SaaSHTTP:         d.SaaSHTTP,
@@ -142,6 +145,10 @@ func (d *Driver) Check(ctx context.Context, t sandbox.Target) provider.SandboxCh
 }
 
 func (d *Driver) Ensure(ctx context.Context, t sandbox.Target, r provider.EnsureRequest) error {
+	return d.EnsureWithToken(ctx, t, r, "")
+}
+
+func (d *Driver) EnsureWithToken(ctx context.Context, t sandbox.Target, r provider.EnsureRequest, token string) error {
 	w := d.wire()
 	addrs := d.policyPlatform(r.Egress, r.Env)
 	type egressRes struct {
@@ -153,7 +160,7 @@ func (d *Driver) Ensure(ctx context.Context, t sandbox.Target, r provider.Ensure
 		eg, err := w.PlatformEgress(ctx, addrs)
 		egCh <- egressRes{eg: eg, err: err}
 	}()
-	s, err := w.Find(ctx, t, r.Instance.ID)
+	s, err := w.FindInstance(ctx, t, r.Instance)
 	if err != nil {
 		return err
 	}
@@ -161,7 +168,7 @@ func (d *Driver) Ensure(ctx context.Context, t sandbox.Target, r provider.Ensure
 	var eg e2bwire.PlatformEgress
 	env := r.Env
 	if s != nil {
-		sess, err = w.Connect(ctx, t, s.SandboxID)
+		sess, err = w.ResumeSession(ctx, t, s, r, TemplateName)
 		if err != nil {
 			return err
 		}
@@ -204,10 +211,11 @@ func (d *Driver) Ensure(ctx context.Context, t sandbox.Target, r provider.Ensure
 			return err
 		}
 	}
-	if sess.SandboxID == "" && s != nil {
-		sess.SandboxID = s.SandboxID
-	}
-	return w.RunScript(ctx, t, sess, e2bwire.BaseStartScript, env, eg.Pins, e2bwire.RouteHeader)
+	return w.StartRuntime(ctx, t, r.Instance, sess, e2bwire.BaseStartScript, env, eg.Pins, token)
+}
+
+func (d *Driver) DeliverToken(ctx context.Context, t sandbox.Target, inst provider.Instance, token string) error {
+	return d.wire().DeliverToken(ctx, t, inst, token)
 }
 
 func (d *Driver) VerifyEphemeralAbsent(ctx context.Context, t sandbox.Target, inst provider.Instance, providerHandle string) (bool, error) {
@@ -247,6 +255,19 @@ func (d *Driver) Prepare(ctx context.Context, t sandbox.Target, image string, re
 	return err
 }
 
+func unambiguousBuild(templateID string, latest e2bwire.TemplateBuild, older []e2bwire.TemplateBuild) bool {
+	if latest.TemplateID != "" && latest.TemplateID != templateID {
+		return false
+	}
+	for _, other := range older {
+		if other.CreatedAt.IsZero() || !latest.CreatedAt.After(other.CreatedAt) ||
+			other.BuildID == latest.BuildID || other.TemplateID != "" && other.TemplateID != templateID {
+			return false
+		}
+	}
+	return true
+}
+
 func (d *Driver) template(ctx context.Context, t sandbox.Target, image string, res provider.Resources, auth *provider.RegistryAuth) (string, error) {
 	w := d.wire()
 	secrets := []string{}
@@ -255,29 +276,94 @@ func (d *Driver) template(ctx context.Context, t sandbox.Target, image string, r
 	}
 	name, cpus, memMB := TemplateName(image, res)
 	rec := sandbox.Template{Name: name, Image: image, CPUCount: cpus, MemoryMB: memMB}
-	var alias struct {
-		TemplateID string `json:"templateID"`
-	}
-	err := w.Do(ctx, t, http.MethodGet, "/templates/aliases/"+url.PathEscape(name), nil, &alias)
-	if err != nil && !e2bwire.NotFound(err) {
+	if err := sandbox.ObserveTemplate(ctx, w.Templates, t, &rec); err != nil {
 		return "", err
 	}
-	if err == nil {
-		var tpl struct {
-			Builds []e2bwire.TemplateBuild `json:"builds"`
-		}
-		if err := w.Do(ctx, t, http.MethodGet, "/templates/"+url.PathEscape(alias.TemplateID), nil, &tpl); err != nil {
+	var tpl struct {
+		TemplateID string                  `json:"templateID"`
+		Builds     []e2bwire.TemplateBuild `json:"builds"`
+	}
+	previousID, err := w.LookupTemplateDetail(ctx, t, &rec, &tpl)
+	if err != nil {
+		return "", err
+	}
+	hiddenBuild := previousID == "" && rec.Prior != nil && rec.Prior.Bound && rec.Prior.Status == "building"
+	if hiddenBuild {
+		previousID = rec.Prior.ResourceID
+		if err := w.Do(ctx, t, http.MethodGet, "/templates/"+url.PathEscape(previousID), nil, &tpl); err != nil {
 			return "", err
+		}
+	}
+	if previousID != "" {
+		if tpl.TemplateID != "" && tpl.TemplateID != previousID {
+			return "", sandbox.ErrTemplateIdentity
 		}
 		slices.SortFunc(tpl.Builds, func(a, b e2bwire.TemplateBuild) int { return b.CreatedAt.Compare(a.CreatedAt) })
 		if len(tpl.Builds) > 0 {
-			switch b := tpl.Builds[0]; b.Status {
-			case "ready":
-				return name, nil
-			case "building", "waiting":
-				return name, w.WaitBuild(ctx, t, alias.TemplateID, b.BuildID, rec, secrets...)
+			b := tpl.Builds[0]
+			if !unambiguousBuild(previousID, b, tpl.Builds[1:]) {
+				return "", sandbox.ErrTemplateIdentity
 			}
+			owned := rec.Prior != nil && rec.Prior.Bound && rec.Prior.ResourceID == previousID && rec.Prior.BuildID == b.BuildID && e2bwire.ValidID(b.BuildID)
+			status := strings.ToLower(b.Status)
+			if prior := rec.Prior; prior != nil && prior.ResourceID == previousID && prior.BuildID != "" && !owned {
+				return "", fmt.Errorf("e2b: template build changed, reconciliation required: %w", sandbox.ErrTemplateIdentity)
+			}
+			if hiddenBuild {
+				if !owned {
+					return "", sandbox.ErrTemplateIdentity
+				}
+				return previousID, w.ResumeBuild(ctx, t, rec, auth, secrets...)
+			}
+			if prior := rec.Prior; prior != nil && prior.Bound && prior.Status == "failed" {
+				if !owned || status != "error" && status != "failed" {
+					return "", sandbox.ErrTemplateIdentity
+				}
+			}
+			switch status {
+			case "ready":
+				if err := w.VerifyTemplateAlias(ctx, t, name, previousID); err != nil {
+					return "", err
+				}
+				if owned && rec.Prior.Status == "building" {
+					rec.ResourceID, rec.BuildID = previousID, b.BuildID
+					rec.Status = "ready"
+					return previousID, sandbox.RecordTemplate(ctx, w.Templates, t, rec)
+				}
+				return previousID, nil
+			case "waiting":
+				if !owned || rec.Prior.Status != "building" {
+					return "", fmt.Errorf("e2b: waiting build requires verified registration, reconciliation required: %w", sandbox.ErrTemplateIdentity)
+				}
+				rec.ResourceID, rec.BuildID = previousID, b.BuildID
+				return rec.ResourceID, w.StartBuild(ctx, t, rec, auth, secrets...)
+			case "error", "failed":
+				if owned && rec.Prior.Status == "building" {
+					return previousID, w.WaitBuild(ctx, t, previousID, b.BuildID, rec, secrets...)
+				}
+				if prior := rec.Prior; prior != nil && prior.Bound && prior.Status != "failed" {
+					return "", sandbox.ErrTemplateIdentity
+				}
+			case "building":
+				if !e2bwire.ValidID(b.BuildID) {
+					return "", sandbox.ErrTemplateIdentity
+				}
+				if !owned {
+					w.Templates = nil
+				}
+				return previousID, w.WaitBuild(ctx, t, previousID, b.BuildID, rec, secrets...)
+			default:
+				return "", sandbox.ErrTemplateIdentity
+			}
+		} else if rec.Prior == nil || !rec.Prior.Bound || rec.Prior.Status != "building" {
+			return "", sandbox.ErrTemplateIdentity
 		}
+	}
+	if prior := rec.Prior; prior != nil && prior.Bound && prior.Status == "building" {
+		return prior.ResourceID, w.ResumeBuild(ctx, t, rec, auth, secrets...)
+	}
+	if rec.Prior != nil && rec.Prior.Bound && rec.Prior.CredentialChanged {
+		return "", sandbox.ErrTemplateIdentity
 	}
 	var created struct {
 		TemplateID string `json:"templateID"`
@@ -286,16 +372,10 @@ func (d *Driver) template(ctx context.Context, t sandbox.Target, image string, r
 	if err := w.Do(ctx, t, http.MethodPost, "/v3/templates", map[string]any{"name": name, "cpuCount": cpus, "memoryMB": memMB}, &created); err != nil {
 		return "", w.RecordFailure(ctx, t, rec, err, secrets...)
 	}
-	rec.Status = "building"
-	w.Record(ctx, t, rec)
-	start := map[string]any{"fromImage": image}
-	if auth.Robot() {
-		start["fromImageRegistry"] = map[string]any{"type": "registry", "username": auth.Username, "password": auth.Password}
+	if err := w.RecordBuild(ctx, t, &rec, previousID, created.TemplateID, created.BuildID); err != nil {
+		return "", err
 	}
-	if err := w.Do(ctx, t, http.MethodPost, "/v2/templates/"+url.PathEscape(created.TemplateID)+"/builds/"+url.PathEscape(created.BuildID), start, nil); err != nil {
-		return "", w.RecordFailure(ctx, t, rec, err, secrets...)
-	}
-	return name, w.WaitBuild(ctx, t, created.TemplateID, created.BuildID, rec, secrets...)
+	return rec.ResourceID, w.StartBuild(ctx, t, rec, auth, secrets...)
 }
 
 func (d *Driver) RemoveTemplate(ctx context.Context, t sandbox.Target, tpl sandbox.Template) error {

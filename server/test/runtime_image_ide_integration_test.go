@@ -53,10 +53,6 @@ func TestRealRuntimeIDE(t *testing.T) {
 	defer func() { _ = cli.Close() }()
 	name := "og-" + spec.InstanceID
 	t.Cleanup(func() {
-		if t.Failed() {
-			out, _ := dockerLogs(name)
-			t.Logf("container logs:\n%s", out)
-		}
 		_ = prov.Delete(ctx, spec.InstanceID, false)
 		_, _ = cli.NetworkRemove(ctx, "og-"+spec.TenantID, dockerclient.NetworkRemoveOptions{})
 	})
@@ -162,7 +158,7 @@ func TestRealRuntimeIDE(t *testing.T) {
 		}
 	}
 	if !found {
-		t.Fatalf("code-server process not found:\n%s", ps)
+		t.Fatal("code-server process not found")
 	}
 	if out, err := dockerOutput("exec", "-u", "10001", name, "test", "-d", "/home/agent/.opengent/code-server/data"); err != nil {
 		t.Fatalf("user data directory: %v %s", err, out)

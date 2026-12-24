@@ -701,7 +701,8 @@ func (q *Queries) ListEgressBlocks(ctx context.Context, arg ListEgressBlocksPara
 }
 
 const listEgressNodes = `-- name: ListEgressNodes :many
-SELECT id, tenant_id, egress_policy_hash FROM target_nodes WHERE last_heartbeat_at > $1
+SELECT id, tenant_id, egress_policy_hash FROM target_nodes
+WHERE connected_at IS NOT NULL AND last_heartbeat_at > $1
 `
 
 type ListEgressNodesRow struct {
@@ -721,6 +722,88 @@ func (q *Queries) ListEgressNodes(ctx context.Context, cutoff pgtype.Timestamptz
 	for rows.Next() {
 		var i ListEgressNodesRow
 		if err := rows.Scan(&i.ID, &i.TenantID, &i.EgressPolicyHash); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
+const listEgressPackageRuntimes = `-- name: ListEgressPackageRuntimes :many
+WITH tenant_runs AS (
+    SELECT unnest(ARRAY[i.runtime_version_id, i.sandbox_runtime_version_id, i.pending_runtime_version_id]) AS runtime_id,
+           i.resolved_agent_versions
+    FROM agent_instances i
+    WHERE i.tenant_id = $1 AND i.state <> 'purged'
+)
+SELECT r.version, r.agent_constraints,
+       coalesce(jsonb_agg(DISTINCT t.resolved_agent_versions)
+           FILTER (WHERE t.resolved_agent_versions <> '{}'::jsonb), '[]'::jsonb)::jsonb AS recorded
+FROM runtime_versions r
+LEFT JOIN tenant_runs t ON t.runtime_id = r.id
+WHERE r.status <> 'blocked' AND (r.is_default OR t.runtime_id IS NOT NULL)
+GROUP BY r.id
+ORDER BY r.id
+`
+
+type ListEgressPackageRuntimesRow struct {
+	Version          string
+	AgentConstraints []byte
+	Recorded         []byte
+}
+
+// 当前和待切换的 Runtime 都可能安装制品。已有实例还可能保留旧 ACP 版本。
+func (q *Queries) ListEgressPackageRuntimes(ctx context.Context, tenantID string) ([]ListEgressPackageRuntimesRow, error) {
+	rows, err := q.db.Query(ctx, listEgressPackageRuntimes, tenantID)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []ListEgressPackageRuntimesRow{}
+	for rows.Next() {
+		var i ListEgressPackageRuntimesRow
+		if err := rows.Scan(&i.Version, &i.AgentConstraints, &i.Recorded); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
+const listEgressPackageTargets = `-- name: ListEgressPackageTargets :many
+SELECT t.type AS target_type, coalesce(n.arch, '')::text AS arch, coalesce(n.cluster, '{}'::jsonb)::jsonb AS cluster
+FROM execution_targets t
+LEFT JOIN target_nodes n ON n.tenant_id = t.tenant_id AND n.target_id = t.id
+WHERE t.tenant_id = $1
+   OR (t.tenant_id = app_pool_tenant() AND EXISTS (
+       SELECT 1 FROM target_pool_grants g JOIN tenants tn ON tn.id = $1
+       WHERE g.target_id = t.id AND (g.tenant_id = tn.id OR g.plan_id = tn.plan_id)
+   ))
+`
+
+type ListEgressPackageTargetsRow struct {
+	TargetType string
+	Arch       string
+	Cluster    []byte
+}
+
+// 租户级制品预设覆盖自有机器和获授权的资源池，按调度可用架构合并。
+func (q *Queries) ListEgressPackageTargets(ctx context.Context, tenantID string) ([]ListEgressPackageTargetsRow, error) {
+	rows, err := q.db.Query(ctx, listEgressPackageTargets, tenantID)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []ListEgressPackageTargetsRow{}
+	for rows.Next() {
+		var i ListEgressPackageTargetsRow
+		if err := rows.Scan(&i.TargetType, &i.Arch, &i.Cluster); err != nil {
 			return nil, err
 		}
 		items = append(items, i)

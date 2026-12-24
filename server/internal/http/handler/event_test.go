@@ -4,14 +4,22 @@ import (
 	"context"
 	"errors"
 	"io"
+	"net/http"
+	"net/http/httptest"
 	"testing"
 	"time"
+
+	"github.com/gin-gonic/gin"
+
+	"github.com/opengent7/opengent/server/internal/auth"
+	"github.com/opengent7/opengent/server/internal/http/gen"
+	"github.com/opengent7/opengent/server/internal/tenant"
 )
 
 func TestStreamPipeCancellationUnblocksWriter(t *testing.T) {
 	ctx, cancel := context.WithCancel(context.Background())
 	defer cancel()
-	reader, writer, closeStream := newStreamPipe(ctx)
+	_, reader, writer, closeStream := newStreamPipe(ctx)
 	defer closeStream()
 	defer func() {
 		if err := reader.Close(); err != nil {
@@ -37,7 +45,7 @@ func TestStreamPipeCancellationUnblocksWriter(t *testing.T) {
 }
 
 func TestStreamPipeCloseFinishesReader(t *testing.T) {
-	reader, _, closeStream := newStreamPipe(context.Background())
+	_, reader, _, closeStream := newStreamPipe(context.Background())
 	defer func() {
 		if err := reader.Close(); err != nil {
 			t.Error(err)
@@ -47,5 +55,59 @@ func TestStreamPipeCloseFinishesReader(t *testing.T) {
 	closeStream()
 	if _, err := reader.Read(make([]byte, 1)); !errors.Is(err, io.EOF) {
 		t.Fatalf("read error = %v, want EOF", err)
+	}
+}
+
+type failedStreamResponse struct{ *httptest.ResponseRecorder }
+
+func (failedStreamResponse) Write([]byte) (int, error) { return 0, io.ErrClosedPipe }
+
+func TestStreamPipeWriteFailureCancelsWorker(t *testing.T) {
+	for _, kind := range []string{"events", "build-logs"} {
+		t.Run(kind, func(t *testing.T) {
+			parent := auth.WithIdentity(t.Context(), auth.Identity{UserID: "user"})
+			parent = tenant.With(parent, tenant.Scope{TenantID: "tenant"})
+			c, engine := gin.CreateTestContext(httptest.NewRecorder())
+			engine.ContextWithFallback = true
+			c.Request = httptest.NewRequestWithContext(parent, http.MethodGet, "/", nil)
+			ctx, reader, writer, finish := newStreamPipe(c)
+			defer finish()
+
+			c.Request = httptest.NewRequest(http.MethodGet, "/", nil)
+			id, ok := auth.FromContext(ctx)
+			scope, scoped := tenant.FromContext(ctx)
+			if !ok || id.UserID != "user" || !scoped || scope.TenantID != "tenant" {
+				t.Fatal("stream lost the original identity or tenant")
+			}
+			done := make(chan struct{})
+			go func() {
+				defer close(done)
+				defer finish()
+				if _, err := io.WriteString(writer, ": connected\n\n"); err == nil {
+					<-ctx.Done()
+				}
+			}()
+
+			w := failedStreamResponse{httptest.NewRecorder()}
+			var err error
+			if kind == "events" {
+				resp := gen.StreamEvents200TexteventStreamResponse{Body: reader}
+				err = resp.VisitStreamEventsResponse(w)
+			} else {
+				resp := gen.GetCustomImageBuildLogs200TexteventStreamResponse{Body: reader}
+				err = resp.VisitGetCustomImageBuildLogsResponse(w)
+			}
+			if !errors.Is(err, io.ErrClosedPipe) {
+				t.Fatalf("response error = %v", err)
+			}
+			select {
+			case <-done:
+				if !errors.Is(ctx.Err(), context.Canceled) || parent.Err() != nil {
+					t.Fatalf("stream error = %v, parent error = %v", ctx.Err(), parent.Err())
+				}
+			case <-time.After(time.Second):
+				t.Fatal("worker still waiting after response write failure")
+			}
+		})
 	}
 }

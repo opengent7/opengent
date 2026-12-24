@@ -148,7 +148,7 @@ func (s *CredentialService) resolveCaller(ctx context.Context, instanceID, certS
 	if inst.OnPool {
 		meta.TargetScope = domain.LLMTargetPlatform
 	}
-	if inst.TunnelCertSerial == "" || inst.TunnelCertSerial != certSerial ||
+	if inst.CapabilityRevocationPending || inst.TunnelCertSerial == "" || inst.TunnelCertSerial != certSerial ||
 		inst.State == string(domain.StateStopping) || !slices.Contains(domain.RunningStates(), inst.State) || !callerAccessActive(inst) {
 		return meta, inst, gateway.ErrCredentialDenied
 	}

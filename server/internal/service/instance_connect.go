@@ -5,16 +5,19 @@ import (
 	"errors"
 	"fmt"
 	"net/url"
+	"slices"
 	"strconv"
 	"strings"
 	"time"
 
-	"github.com/jackc/pgx/v5"
+	"github.com/jackc/pgx/v5/pgtype"
 
 	"github.com/opengent7/opengent/server/internal/audit"
 	"github.com/opengent7/opengent/server/internal/auth"
 	"github.com/opengent7/opengent/server/internal/authz"
 	"github.com/opengent7/opengent/server/internal/domain"
+	"github.com/opengent7/opengent/server/internal/gateway"
+	"github.com/opengent7/opengent/server/internal/oginit"
 	"github.com/opengent7/opengent/server/internal/pkg/errs"
 	"github.com/opengent7/opengent/server/internal/pkg/ids"
 	"github.com/opengent7/opengent/server/internal/provider"
@@ -40,38 +43,80 @@ func ClientVersionFromContext(ctx context.Context) string {
 	return strings.TrimSpace(v)
 }
 
+func clientVersionEvidenceFromContext(ctx context.Context) domain.ClientVersionEvidence {
+	if a := gateway.RequestAccess(ctx); a.Version.State != "" {
+		return a.Version
+	}
+	return domain.ParseClientVersionEvidence(ClientVersionFromContext(ctx))
+}
+
 func checkClientVersionForInstance(ctx context.Context, q *sqlc.Queries, inst sqlc.AgentInstance) error {
-	clientVersion := ClientVersionFromContext(ctx)
-	if clientVersion == "" {
-		return nil
+	if err := checkInstanceRemotePolicy(ctx, q, inst.TenantID, inst.PolicyRemotePending); err != nil {
+		return err
+	}
+	request := gateway.RequestAccess(ctx)
+	if request.Ambiguous || strings.Contains(ClientVersionFromContext(ctx), ",") {
+		return invalidArgument("client_version", errors.New("expected one client version"))
+	}
+	current := clientVersionEvidenceFromContext(ctx)
+	original := current
+	if request.Binding != nil {
+		original = request.Binding.Version
+	}
+	if original.Validate() != nil || current.Validate() != nil {
+		return errs.New(errs.CodeUnauthenticated, "invalid gateway version binding")
 	}
 	rtID := effectiveInstanceRuntimeVersionID(inst)
-	if rtID == "" {
+	if current.State == "absent" && original.State == "absent" {
 		return nil
 	}
 	rv, err := q.GetRuntimeVersionByID(ctx, rtID)
-	if errors.Is(err, pgx.ErrNoRows) {
-		return nil
-	}
 	if err != nil {
 		return fmt.Errorf("load runtime %s for client version check: %w", rtID, err)
 	}
-	return checkClientVersionMeetsRuntime(clientVersion, rv.MinClientVersion)
-}
-
-func checkClientVersionMeetsRuntime(clientVersion, minClientVersion string) error {
-	ok, err := domain.ClientVersionMeetsMinimum(clientVersion, minClientVersion)
-	if err != nil {
-		return invalidArgument("client_version", err)
+	if domain.ParseClientVersionEvidence(rv.MinClientVersion).State != "valid" {
+		return nil
 	}
-	if !ok {
-		return errs.New(errs.CodeClientUpgradeRequired, "client version is below the minimum required by this instance's runtime").
-			WithDetails(map[string]any{
-				"client_version":     strings.TrimSpace(clientVersion),
-				"min_client_version": strings.TrimSpace(minClientVersion),
-			})
+	for _, evidence := range []domain.ClientVersionEvidence{original, current} {
+		ok, err := evidence.MeetsMinimum(rv.MinClientVersion)
+		if err != nil {
+			return invalidArgument("client_version", errors.New("invalid client version"))
+		}
+		if !ok {
+			version := strings.Join(evidence.Parts[:3], ".")
+			if evidence.Parts[3] != "" {
+				version += "-" + evidence.Parts[3]
+			}
+			return errs.New(errs.CodeClientUpgradeRequired, "client version is below the minimum required by this instance's runtime").
+				WithDetails(map[string]any{"client_version": version, "min_client_version": strings.TrimSpace(rv.MinClientVersion)})
+		}
+		if original == current {
+			break
+		}
 	}
 	return nil
+}
+
+func instanceRunGeneration(inst sqlc.AgentInstance) gateway.RunGeneration {
+	return gateway.RunGeneration{
+		OperationID: inst.RuntimeRunOpID.String, RuntimeID: effectiveInstanceRuntimeVersionID(inst),
+		MutationSeq: inst.RuntimeVersionMutationSeq, PolicyGeneration: inst.PolicyGeneration,
+	}
+}
+
+func sameInstanceRun(before, after sqlc.AgentInstance) bool {
+	return before.ID == after.ID && before.TenantID == after.TenantID && before.OwnerID == after.OwnerID &&
+		before.ProjectID == after.ProjectID && before.NodeID == after.NodeID && before.TargetID == after.TargetID &&
+		instanceRunGeneration(before) == instanceRunGeneration(after)
+}
+
+func checkLoginSession(ctx context.Context, q *sqlc.Queries, now time.Time) error {
+	id, ok := auth.FromContext(ctx)
+	if !ok || id.SessionID == "" || id.TokenID != "" {
+		return errInvalidSession
+	}
+	user, err := q.GetActiveSessionUser(ctx, sqlc.GetActiveSessionUserParams{FamilyID: id.SessionID, UserID: id.UserID, Now: ts(now)})
+	return validateSessionUser(user, err, id.SessionID)
 }
 
 const GatewayTicketTTL = 60 * time.Second
@@ -99,8 +144,73 @@ type GatewayTicket struct {
 	ExpiresAt time.Time
 }
 
+type gatewayTicketBinding struct {
+	TenantID   string
+	InstanceID string
+	UserID     string
+	SessionID  string
+	Purpose    string
+	Port       int32
+	AccessKind instanceAccessKind
+	GrantID    string
+	Scopes     []string
+	Version    domain.ClientVersionEvidence
+	Run        gateway.RunGeneration
+}
+
+func accessGrantID(grant *sqlc.BreakGlassGrant) string {
+	if grant == nil {
+		return ""
+	}
+	return grant.ID
+}
+
+func accessScopesForDecision(dec instanceAccessDecision) []string {
+	if dec.Kind == instanceAccessOwner {
+		return slices.Clone(oginit.MemberScopes)
+	}
+	if dec.Grant == nil {
+		return nil
+	}
+	return domain.BreakGlassScopes(dec.Grant.IncludeFilesystem)
+}
+
+func persistGatewayTicket(ctx context.Context, q *sqlc.Queries, tokenHash string, expiresAt time.Time, binding gatewayTicketBinding) (string, error) {
+	if binding.Purpose == GatewayTicketPurposePreview {
+		current, err := q.GetInstanceForShare(ctx, sqlc.GetInstanceForShareParams{TenantID: binding.TenantID, ID: binding.InstanceID})
+		if err != nil {
+			return "", notFoundOr(err, "instance")
+		}
+		if current.OwnerID != binding.UserID || binding.AccessKind != instanceAccessOwner || current.State != string(domain.StateRunning) {
+			return "", errs.NotFound("instance")
+		}
+		binding.Run = instanceRunGeneration(current)
+	}
+	if binding.Version.Validate() != nil || len(binding.Scopes) == 0 || binding.SessionID == "" || binding.Run.RuntimeID == "" {
+		return "", errors.New("incomplete gateway ticket binding")
+	}
+	ticketID := ids.New(ids.GatewayTicket)
+	accessKind := pgtype.Text{String: string(binding.AccessKind), Valid: true}
+	grantID := pgtype.Text{String: binding.GrantID, Valid: binding.GrantID != ""}
+	versionState := pgtype.Text{String: binding.Version.State, Valid: true}
+	err := q.CreateGatewayTicket(ctx, sqlc.CreateGatewayTicketParams{
+		ID: ticketID, TenantID: binding.TenantID, InstanceID: binding.InstanceID, UserID: binding.UserID,
+		SessionID: binding.SessionID, TokenHash: tokenHash, Purpose: binding.Purpose, Port: binding.Port,
+		ExpiresAt: ts(expiresAt), AccessKind: accessKind, GrantID: grantID, AccessScopes: binding.Scopes,
+		ClientVersionState: versionState, ClientVersionParts: binding.Version.MarshalParts(),
+		RunOpID:          pgtype.Text{String: binding.Run.OperationID, Valid: true},
+		RuntimeID:        pgtype.Text{String: binding.Run.RuntimeID, Valid: true},
+		MutationSeq:      pgtype.Int8{Int64: binding.Run.MutationSeq, Valid: true},
+		PolicyGeneration: pgtype.Int8{Int64: binding.Run.PolicyGeneration, Valid: true},
+	})
+	if err != nil {
+		return "", err
+	}
+	return ticketID, nil
+}
+
 func ownedInstance(ctx context.Context, q *sqlc.Queries, tenantID, instanceID string, p authz.Principal) (sqlc.AgentInstance, error) {
-	inst, err := q.GetInstance(ctx, sqlc.GetInstanceParams{TenantID: tenantID, ID: instanceID})
+	inst, err := q.GetInstanceForShare(ctx, sqlc.GetInstanceForShareParams{TenantID: tenantID, ID: instanceID})
 	if err != nil {
 		return inst, notFoundOr(err, "instance")
 	}
@@ -136,6 +246,9 @@ func (s *InstanceService) Connect(ctx context.Context, instanceID string, wake b
 	var inst sqlc.AgentInstance
 	err = s.store.WithScope(ctx, store.Scope{TenantID: sc.TenantID, UserID: p.UserID}, func(q *sqlc.Queries) error {
 		if inst, err = ownedInstance(ctx, q, sc.TenantID, instanceID, p); err != nil {
+			return err
+		}
+		if err := checkLoginSession(ctx, q, s.clock.Now()); err != nil {
 			return err
 		}
 		if err := checkClientVersionForInstance(ctx, q, inst); err != nil {
@@ -202,12 +315,32 @@ func (s *InstanceService) Connect(ctx context.Context, instanceID string, wake b
 	pair.Path = "/pair"
 	pair.Fragment = url.Values{"token": {pairing.Credential}}.Encode()
 	if err := s.store.WithScope(ctx, store.Scope{TenantID: sc.TenantID, UserID: p.UserID}, func(q *sqlc.Queries) error {
+		current, err := ownedInstance(ctx, q, sc.TenantID, instanceID, p)
+		if err != nil {
+			return err
+		}
+		if err := checkLoginSession(ctx, q, s.clock.Now()); err != nil {
+			return err
+		}
+		if err := checkClientVersionForInstance(ctx, q, current); err != nil {
+			return err
+		}
+		if !sameInstanceRun(inst, current) || current.State != string(domain.StateRunning) {
+			return errs.New(errs.CodeInstanceUnavailable, "instance changed during pairing")
+		}
 		return s.audit.Record(ctx, q, audit.Entry{
 			Action: "connectInstance", ResourceType: "instance", ResourceID: inst.ID,
 			Params: map[string]any{"pairing_id": pairing.ID, "scopes": len(pairing.Scopes)},
 		})
 	}); err != nil {
-		return nil, fmt.Errorf("audit connect %s: %w", instanceID, err)
+		if aborter, ok := s.conn.Pairing.(interface {
+			AbortBreakGlassPairing(context.Context, sqlc.AgentInstance, string) error
+		}); ok && pairing.ID != "" {
+			abortCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 5*time.Second)
+			defer cancel()
+			_ = aborter.AbortBreakGlassPairing(abortCtx, inst, pairing.ID)
+		}
+		return nil, fmt.Errorf("recheck connect %s: %w", instanceID, err)
 	}
 	return &ConnectResult{EnvironmentURL: env, PairingURL: pair.String(), Credential: pairing.Credential, ExpiresAt: pairing.ExpiresAt}, nil
 }
@@ -250,40 +383,36 @@ func (s *InstanceService) IssueGatewayTicket(ctx context.Context, instanceID str
 	now := s.clock.Now()
 	out := &GatewayTicket{Ticket: token, ExpiresAt: now.Add(GatewayTicketTTL)}
 	err = s.store.WithScope(ctx, store.Scope{TenantID: sc.TenantID, UserID: p.UserID}, func(q *sqlc.Queries) error {
-		row, err := q.GetInstanceAccessRow(ctx, sqlc.GetInstanceAccessRowParams{TenantID: sc.TenantID, ID: instanceID})
+		inst, err := q.GetInstanceForShare(ctx, sqlc.GetInstanceForShareParams{TenantID: sc.TenantID, ID: instanceID})
 		if err != nil {
 			return notFoundOr(err, "instance")
 		}
-		accessRow := instanceAccessRow{
-			ID: row.ID, TenantID: row.TenantID, ProjectID: row.ProjectID, OwnerID: row.OwnerID,
-			State: row.State, NodeID: row.NodeID.String, EnvironmentIDStatus: row.EnvironmentIDStatus,
-			TenantStatus: row.TenantStatus, ProjectStatus: row.ProjectStatus,
-			MembershipStatus: row.MembershipStatus, OwnerInProject: row.OwnerInProject,
-		}
-		dec, err := evaluateInstanceAccess(ctx, q, accessRow, p.UserID, now, true)
+		row, dec, err := loadAccessDecision(ctx, q, sc.TenantID, instanceID, p.UserID, s.clock.Now(), true)
 		if err != nil {
-			return fmt.Errorf("evaluate gateway ticket access: %w", err)
+			return err
 		}
-		switch dec.Reason {
-		case accessReasonNotFound:
-			return errs.NotFound("instance")
-		case accessReasonTenantSuspended:
-			return errs.New(errs.CodeTenantSuspended, "tenant is suspended")
-		case accessReasonProjectArchived:
-			return errs.New(errs.CodePermissionDenied, "project is archived")
-		case accessReasonOwnerRevoked:
-			return errs.New(errs.CodePermissionDenied, "access to this instance has been revoked")
+		if err := decisionError(dec); err != nil {
+			return err
+		}
+		if err := checkLoginSession(ctx, q, s.clock.Now()); err != nil {
+			return err
+		}
+		if err := checkClientVersionForInstance(ctx, q, inst); err != nil {
+			return err
 		}
 		if err := q.DeleteExpiredGatewayTickets(ctx, sqlc.DeleteExpiredGatewayTicketsParams{
-			TenantID: sc.TenantID, Before: ts(now.Add(-time.Hour)),
+			TenantID: sc.TenantID, Before: ts(s.clock.Now().Add(-time.Hour)),
 		}); err != nil {
 			return err
 		}
-		ticketID := ids.New(ids.GatewayTicket)
-		if err := q.CreateGatewayTicket(ctx, sqlc.CreateGatewayTicketParams{
-			ID: ticketID, TenantID: sc.TenantID, InstanceID: row.ID, UserID: p.UserID, SessionID: id.SessionID,
-			TokenHash: hash, Purpose: GatewayTicketPurposeInstance, Port: 0, ExpiresAt: ts(out.ExpiresAt),
-		}); err != nil {
+		out.ExpiresAt = s.clock.Now().Add(GatewayTicketTTL)
+		version := clientVersionEvidenceFromContext(ctx)
+		ticketID, err := persistGatewayTicket(ctx, q, hash, out.ExpiresAt, gatewayTicketBinding{
+			TenantID: sc.TenantID, InstanceID: row.ID, UserID: p.UserID, SessionID: id.SessionID,
+			Purpose: GatewayTicketPurposeInstance, AccessKind: dec.Kind, GrantID: accessGrantID(dec.Grant),
+			Scopes: accessScopesForDecision(dec), Version: version, Run: instanceRunGeneration(inst),
+		})
+		if err != nil {
 			return err
 		}
 		return s.audit.Record(ctx, q, audit.Entry{

@@ -3,7 +3,6 @@ package egress
 import (
 	"context"
 	"fmt"
-	"io"
 	"log/slog"
 	"net"
 	"net/netip"
@@ -35,12 +34,7 @@ type TunnelEgress struct {
 	now     func() time.Time
 
 	mu       sync.Mutex
-	policies map[string]tunnelPolicy
-}
-
-type tunnelPolicy struct {
-	client  Client
-	matcher *Matcher
+	policies map[string]*flowPolicy
 }
 
 func NewTunnelEgress(cfg TunnelEgressConfig) *TunnelEgress {
@@ -56,7 +50,7 @@ func NewTunnelEgress(cfg TunnelEgressConfig) *TunnelEgress {
 		d := net.Dialer{Control: DialControlNoLoopback}
 		cfg.Dial = d.DialContext
 	}
-	t := &TunnelEgress{now: cfg.Now, policies: map[string]tunnelPolicy{}}
+	t := &TunnelEgress{now: cfg.Now, policies: map[string]*flowPolicy{}}
 	t.batcher = &BlockBatcher{Send: cfg.SendBlocks, Logger: cfg.Logger}
 	t.proxy = &Proxy{
 		Resolve: cfg.Resolve, Dial: cfg.Dial, Report: t, Now: cfg.Now, Logger: cfg.Logger,
@@ -82,51 +76,64 @@ func (t *TunnelEgress) Run(ctx context.Context) {
 }
 
 func (t *TunnelEgress) SetPolicy(instanceID string, p *tunnelv1.EgressPolicy) error {
+	until := t.now().Add(tunnelPolicyLifetime)
+	var client Client
+	var matcher *Matcher
 	for _, in := range p.GetInstances() {
 		if in.GetInstanceId() != instanceID {
 			continue
 		}
-		rules, ok := p.GetPolicies()[in.GetPolicy()]
-		if !ok {
-			break
+		rules := p.GetPolicies()[in.GetPolicy()]
+		if rules == nil || matcher != nil {
+			t.Forget(instanceID)
+			return fmt.Errorf("invalid egress policy of %s", instanceID)
 		}
 		pol, err := PolicyFromProto(rules)
+		if err == nil {
+			err = pol.Validate()
+		}
 		if err != nil {
+			t.Forget(instanceID)
 			return fmt.Errorf("egress policy of %s: %w", instanceID, err)
 		}
-		t.mu.Lock()
-		t.policies[instanceID] = tunnelPolicy{
-			matcher: pol.Compile(),
-			client:  Client{InstanceID: instanceID, TenantID: in.GetTenantId(), ProjectID: in.GetProjectId(), Policy: in.GetPolicy()},
-		}
-		t.mu.Unlock()
+		client = Client{InstanceID: instanceID, TenantID: in.GetTenantId(), ProjectID: in.GetProjectId(), Policy: in.GetPolicy()}
+		matcher = pol.Compile()
+	}
+	if matcher == nil {
+		t.Forget(instanceID)
 		return nil
 	}
-	t.Forget(instanceID)
+	t.mu.Lock()
+	defer t.mu.Unlock()
+	if previous := t.policies[instanceID]; previous != nil {
+		if previous.matches(client) {
+			previous.replace(matcher, until)
+			return nil
+		}
+		previous.replace(nil, time.Time{})
+	}
+	t.policies[instanceID] = &flowPolicy{client: client, matcher: matcher, until: until}
 	return nil
 }
 
 func (t *TunnelEgress) Forget(instanceID string) {
 	t.mu.Lock()
-	delete(t.policies, instanceID)
-	t.mu.Unlock()
+	defer t.mu.Unlock()
+	if p := t.policies[instanceID]; p != nil {
+		p.replace(nil, time.Time{})
+		delete(t.policies, instanceID)
+	}
 }
 
 func (t *TunnelEgress) Serve(ctx context.Context, instanceID, mode string, port uint16, conn net.Conn) {
 	t.mu.Lock()
-	p, ok := t.policies[instanceID]
+	p := t.policies[instanceID]
 	t.mu.Unlock()
-	if !ok {
-		if mode == TunnelModeConnect {
-			_, _ = io.WriteString(conn, "HTTP/1.1 403 Forbidden\r\nConnection: close\r\n\r\n")
-		}
-		return
-	}
 	switch mode {
 	case TunnelModeConnect:
-		t.proxy.connectWithMatcher(ctx, conn, p.client, p.matcher)
+		t.proxy.connectWithMatcher(ctx, conn, p)
 	case TunnelModeTransparent:
-		t.proxy.transparentWithMatcher(ctx, conn, port, p.client, p.matcher)
+		t.proxy.transparentWithMatcher(ctx, conn, port, p)
 	}
 }
 

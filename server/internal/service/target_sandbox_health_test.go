@@ -106,7 +106,7 @@ func (db *fakeSandboxHealthDB) QueryRow(_ context.Context, query string, args ..
 		tenantID := args[0].(string)
 		targetID := args[1].(string)
 		healthy := args[4].(bool)
-		if db.casMismatch[targetID] {
+		if db.casMismatch[targetID] || args[13].(int64) != db.configs[tenantID+"/"+targetID].ConfigurationRevision {
 			return secretSingleRow{err: pgx.ErrNoRows}
 		}
 		cfg := db.configs[tenantID+"/"+targetID]
@@ -212,7 +212,7 @@ func TestSandboxTargetHealthSweeperProbesActiveOfferedTargets(t *testing.T) {
 			},
 			"tnt_1/tgt_recover": {
 				TargetID: "tgt_recover", TenantID: "tnt_1", Driver: domain.SandboxDriverE2B, Hosting: domain.SandboxSelfHosted,
-				Endpoint: "https://e2b.example", CredentialEnc: seal("tnt_1", "tgt_recover", "sk-2222"), KeyLast4: "2222", Healthy: false,
+				Endpoint: "https://e2b.example", CredentialEnc: seal("tnt_1", "tgt_recover", "sk-2222"), KeyLast4: "2222", Healthy: false, ConfigurationRevision: 7,
 			},
 			"tnt_1/tgt_hidden": {
 				TargetID: "tgt_hidden", TenantID: "tnt_1", Driver: domain.SandboxDriverVercel, Hosting: domain.SandboxSaaS,
@@ -258,5 +258,16 @@ func TestSandboxTargetHealthSweeperProbesActiveOfferedTargets(t *testing.T) {
 	}
 	if !db.updatedHealthy["tgt_recover"] {
 		t.Fatal("tgt_recover should be recorded healthy")
+	}
+	db.casMismatch = map[string]bool{"tgt_recover": true}
+	delete(db.updatedHealthy, "tgt_recover")
+	e2bDrv.results["tgt_recover"] = provider.SandboxCheck{Error: "stale"}
+	var logs bytes.Buffer
+	targets.logger = slog.New(slog.NewTextHandler(&logs, nil))
+	if err := targets.ProbeSandboxHealth(context.Background(), "tnt_1", "tgt_recover"); err != nil {
+		t.Fatal(err)
+	}
+	if _, written := db.updatedHealthy["tgt_recover"]; written || bytes.Contains(logs.Bytes(), []byte("health changed")) {
+		t.Fatal("stale health result was written or reported")
 	}
 }

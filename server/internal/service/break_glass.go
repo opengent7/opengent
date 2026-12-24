@@ -53,6 +53,10 @@ func BreakGlassLabel(grantID string) string { return "opengent-break-glass-" + g
 
 func ShareLabel(grantID string) string { return "opengent-share-" + grantID }
 
+func validGrantIdentity(g sqlc.BreakGlassGrant) bool {
+	return ids.Valid(ids.BreakGlassGrant, g.ID) && strings.ToLower(g.ID) == g.ID && (g.Kind == domain.GrantKindShare || g.Kind == domain.GrantKindBreakGlass)
+}
+
 func grantLabel(g sqlc.BreakGlassGrant) string {
 	if g.Kind == domain.GrantKindShare {
 		return ShareLabel(g.ID)
@@ -452,6 +456,26 @@ func revokeBreakGlassGrantsFor(
 				if keepProjectAdmins[g.ProjectID] {
 					continue
 				}
+				locked, err := q.GetBreakGlassGrantForUpdate(ctx, sqlc.GetBreakGlassGrantForUpdateParams{
+					TenantID: tenantID, ID: g.ID,
+				})
+				if errors.Is(err, pgx.ErrNoRows) {
+					continue
+				}
+				if err != nil {
+					return revoked, err
+				}
+				if locked.Status != st {
+					continue
+				}
+				g = locked
+				stillAuthorized, err := grantStillAuthorized(ctx, q, g)
+				if err != nil {
+					return revoked, err
+				}
+				if stillAuthorized {
+					continue
+				}
 				if _, err := q.RevokeBreakGlassGrant(ctx, sqlc.RevokeBreakGlassGrantParams{
 					TenantID: tenantID, ID: g.ID, Now: ts(now), RevokedBy: optText(actorID),
 				}); err != nil && !errors.Is(err, pgx.ErrNoRows) {
@@ -469,6 +493,52 @@ func revokeBreakGlassGrantsFor(
 		}
 	}
 	return revoked, nil
+}
+
+func grantStillAuthorized(ctx context.Context, q *sqlc.Queries, g sqlc.BreakGlassGrant) (bool, error) {
+	requester, err := q.GetUser(ctx, g.RequesterID)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return false, nil
+	}
+	if err != nil {
+		return false, err
+	}
+	if requester.Status != "active" || requester.Kind != "human" {
+		return false, nil
+	}
+
+	ok, err := validateGrantGrantee(ctx, q, g.TenantID, g.ProjectID, g, g.RequesterID, true)
+	if err != nil || !ok {
+		return ok, err
+	}
+	if g.Kind != domain.GrantKindShare {
+		return true, nil
+	}
+
+	owner, err := q.GetUser(ctx, g.OwnerID)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return false, nil
+	}
+	if err != nil {
+		return false, err
+	}
+	if owner.Status != "active" || owner.Kind != "human" {
+		return false, nil
+	}
+	ownerMembership, err := q.GetMembership(ctx, sqlc.GetMembershipParams{TenantID: g.TenantID, UserID: g.OwnerID})
+	if errors.Is(err, pgx.ErrNoRows) || (err == nil && ownerMembership.Status != "active") {
+		return false, nil
+	}
+	if err != nil {
+		return false, err
+	}
+	_, err = q.GetProjectMemberRole(ctx, sqlc.GetProjectMemberRoleParams{
+		TenantID: g.TenantID, ProjectID: g.ProjectID, UserID: g.OwnerID,
+	})
+	if errors.Is(err, pgx.ErrNoRows) {
+		return false, nil
+	}
+	return err == nil, err
 }
 
 type connectLockHint struct {
@@ -538,11 +608,11 @@ func (s *BreakGlassService) validateConnectGrant(ctx context.Context, q *sqlc.Qu
 	if g.Status != domain.BreakGlassActive || !g.ExpiresAt.Time.After(now) {
 		return g, sqlc.AgentInstance{}, errs.New(errs.CodeInvalidState, "the grant is not active").WithDetails(map[string]any{"status": g.Status})
 	}
-	inst, err := q.GetInstance(ctx, sqlc.GetInstanceParams{TenantID: tenantID, ID: g.InstanceID})
+	inst, err := q.GetInstanceForShare(ctx, sqlc.GetInstanceForShareParams{TenantID: tenantID, ID: g.InstanceID})
 	if err != nil {
 		return g, sqlc.AgentInstance{}, notFoundOr(err, "instance")
 	}
-	if g.OwnerID != inst.OwnerID {
+	if g.OwnerID != inst.OwnerID || g.ProjectID != inst.ProjectID || g.TenantID != tenantID || g.InstanceID != inst.ID || !validGrantIdentity(g) {
 		return g, inst, errs.New(errs.CodePermissionDenied, "the grant is no longer valid after instance transfer")
 	}
 	if lockForCommit && (g.Kind != lockHint.kind || inst.OwnerID != lockHint.ownerID || inst.ProjectID != lockHint.projectID) {
@@ -591,6 +661,29 @@ func (s *BreakGlassService) validateConnectGrant(ctx context.Context, q *sqlc.Qu
 			return g, inst, errs.New(errs.CodePermissionDenied, "only tenant admins and project admins can use break-glass access")
 		}
 	}
+	tenant, err := q.GetTenant(ctx, tenantID)
+	if err != nil {
+		return g, inst, err
+	}
+	if tenant.Status != "active" {
+		return g, inst, errs.New(errs.CodeTenantSuspended, "tenant is suspended")
+	}
+	eligible, err := validateGrantGrantee(ctx, q, tenantID, inst.ProjectID, g, p.UserID, true)
+	if err != nil {
+		return g, inst, err
+	}
+	if !eligible {
+		return g, inst, errs.New(errs.CodePermissionDenied, "access to this instance has been revoked")
+	}
+	if err := checkLoginSession(ctx, q, s.clock.Now()); err != nil {
+		return g, inst, err
+	}
+	if err := checkClientVersionForInstance(ctx, q, inst); err != nil {
+		return g, inst, err
+	}
+	if !g.ExpiresAt.Valid || !g.ExpiresAt.Time.After(s.clock.Now()) {
+		return g, inst, errs.New(errs.CodeInvalidState, "the grant is not active")
+	}
 	return g, inst, nil
 }
 
@@ -612,9 +705,6 @@ func (s *BreakGlassService) Connect(ctx context.Context, grantID string, wake bo
 		if err != nil {
 			return err
 		}
-		if err := checkClientVersionForInstance(ctx, q, inst); err != nil {
-			return err
-		}
 		if inst.State == string(domain.StateHibernated) {
 			if !wake {
 				return errs.New(errs.CodeInstanceUnavailable, "the instance is hibernated").
@@ -631,7 +721,7 @@ func (s *BreakGlassService) Connect(ctx context.Context, grantID string, wake bo
 		return nil, fmt.Errorf("break-glass connect %s: %w", grantID, err)
 	}
 	if inst.State == string(domain.StateHibernated) {
-		return nil, s.instances.WakeForAccess(ctx, sc.TenantID, inst.ID, p.UserID)
+		return nil, s.instances.WakeForAccess(withWakeGrant(ctx, g, inst), sc.TenantID, inst.ID, p.UserID)
 	}
 	if s.runtime == nil {
 		return nil, errs.New(errs.CodeUnavailable, "instance access is not configured")
@@ -652,8 +742,12 @@ func (s *BreakGlassService) Connect(ctx context.Context, grantID string, wake bo
 	}
 	recheckErr := s.store.WithScope(ctx, store.Scope{TenantID: sc.TenantID, UserID: p.UserID}, func(q *sqlc.Queries) error {
 		hint := &connectLockHint{kind: g.Kind, ownerID: inst.OwnerID, projectID: inst.ProjectID}
-		if _, _, verr := s.validateConnectGrant(ctx, q, sc.TenantID, grantID, p, s.clock.Now(), hint); verr != nil {
-			return verr
+		currentGrant, current, err := s.validateConnectGrant(ctx, q, sc.TenantID, grantID, p, s.clock.Now(), hint)
+		if err != nil {
+			return err
+		}
+		if currentGrant.IncludeFilesystem != g.IncludeFilesystem || currentGrant.ID != g.ID || !sameInstanceRun(inst, current) || current.State != string(domain.StateRunning) {
+			return errs.New(errs.CodeInstanceUnavailable, "instance or grant changed during pairing")
 		}
 		return s.audit.Record(ctx, q, audit.Entry{
 			Action: "connectBreakGlassGrant", ResourceType: "instance", ResourceID: inst.ID,
@@ -691,7 +785,9 @@ func (s *BreakGlassService) Sweep(ctx context.Context, now time.Time) error {
 		for _, g := range ended {
 			inst, err := q.GetInstanceAnyState(ctx, sqlc.GetInstanceAnyStateParams{TenantID: g.TenantID, ID: g.InstanceID})
 			if errors.Is(err, pgx.ErrNoRows) {
-				s.logger.WarnContext(ctx, "break-glass expired grant references missing instance", "grant_id", g.ID, "instance_id", g.InstanceID)
+				if s.logger != nil {
+					s.logger.WarnContext(ctx, "break-glass expired grant references missing instance", "grant_id", g.ID, "instance_id", g.InstanceID)
+				}
 				inst = sqlc.AgentInstance{ID: g.InstanceID, TenantID: g.TenantID, State: string(domain.StatePurged)}
 			} else if err != nil {
 				return err
@@ -720,6 +816,7 @@ func (s *BreakGlassService) Sweep(ctx context.Context, now time.Time) error {
 	for _, n := range notices {
 		s.sendMail(ctx, n)
 	}
+	qualificationErr := s.sweepActiveQualifications(ctx, now)
 	var pending []sqlc.BreakGlassGrant
 	if err := s.store.WithScope(ctx, store.Scope{Platform: true}, func(q *sqlc.Queries) error {
 		var err error
@@ -736,15 +833,107 @@ func (s *BreakGlassService) Sweep(ctx context.Context, now time.Time) error {
 			return qerr
 		})
 		if errors.Is(err, pgx.ErrNoRows) {
-			s.logger.WarnContext(ctx, "break-glass revoke sessions references missing instance", "grant_id", g.ID, "instance_id", g.InstanceID)
+			if s.logger != nil {
+				s.logger.WarnContext(ctx, "break-glass revoke sessions references missing instance", "grant_id", g.ID, "instance_id", g.InstanceID)
+			}
 			inst = sqlc.AgentInstance{ID: g.InstanceID, TenantID: g.TenantID, State: string(domain.StatePurged)}
 		} else if err != nil {
-			s.logger.WarnContext(ctx, "load instance for break-glass session revocation", "grant_id", g.ID, "instance_id", g.InstanceID, "error", err)
+			if s.logger != nil {
+				s.logger.WarnContext(ctx, "load instance for break-glass session revocation", "grant_id", g.ID, "instance_id", g.InstanceID, "error", err)
+			}
 			continue
 		}
 		s.revokeSessions(ctx, g, inst)
 	}
-	return nil
+	return qualificationErr
+}
+
+func (s *BreakGlassService) sweepActiveQualifications(ctx context.Context, now time.Time) error {
+	const batchSize = 200
+	afterID := ""
+	var firstErr error
+	for {
+		var rows []sqlc.ListActiveBreakGlassGrantsRow
+		if err := s.store.WithScope(ctx, store.Scope{Platform: true}, func(q *sqlc.Queries) error {
+			var err error
+			rows, err = q.ListActiveBreakGlassGrants(ctx, sqlc.ListActiveBreakGlassGrantsParams{
+				AfterID: afterID, MaxRows: batchSize,
+			})
+			return err
+		}); err != nil {
+			return err
+		}
+		if len(rows) == 0 {
+			return firstErr
+		}
+		for _, row := range rows {
+			var notice *pendingNotice
+			err := s.store.WithScope(ctx, store.Scope{TenantID: row.TenantID}, func(q *sqlc.Queries) error {
+				g, err := q.GetBreakGlassGrantForUpdate(ctx, sqlc.GetBreakGlassGrantForUpdateParams(row))
+				if errors.Is(err, pgx.ErrNoRows) {
+					return nil
+				}
+				if err != nil {
+					return err
+				}
+				if g.Status != domain.BreakGlassActive {
+					return nil
+				}
+				currentTime := s.clock.Now()
+				if currentTime.Before(now) {
+					currentTime = now
+				}
+				if !g.ExpiresAt.Valid || !g.ExpiresAt.Time.After(currentTime) {
+					return nil
+				}
+				inst, err := q.GetInstanceAnyState(ctx, sqlc.GetInstanceAnyStateParams{TenantID: g.TenantID, ID: g.InstanceID})
+				if err != nil {
+					return err
+				}
+				if !validGrantIdentity(g) {
+					return errors.New("invalid grant identity")
+				}
+				ok := inst.OwnerID == g.OwnerID && inst.ProjectID == g.ProjectID && inst.State != string(domain.StatePurged)
+				if ok {
+					ok, err = grantStillAuthorized(ctx, q, g)
+				}
+				if err != nil || ok {
+					return err
+				}
+				out, err := q.RevokeBreakGlassGrant(ctx, sqlc.RevokeBreakGlassGrantParams{
+					TenantID: row.TenantID, ID: row.ID, Now: ts(currentTime),
+				})
+				if errors.Is(err, pgx.ErrNoRows) {
+					return nil
+				}
+				if err != nil {
+					return err
+				}
+				if notice, err = s.notifyUser(ctx, q, out, inst, out.RequesterID, noticeKey(out, "break_glass_revoked"), now); err != nil {
+					return err
+				}
+				if s.audit == nil {
+					return errors.New("grant audit unavailable")
+				}
+				return s.audit.Record(ctx, q, audit.Entry{
+					TenantID: out.TenantID, ActorType: audit.ActorSystem, ActorID: "system",
+					Action: "revokeBreakGlassGrant", ResourceType: "instance", ResourceID: out.InstanceID,
+					Params: map[string]any{"grant_id": out.ID, "kind": out.Kind, "reason": "qualification_lost"},
+				})
+			})
+			if err != nil {
+				if firstErr == nil {
+					firstErr = fmt.Errorf("recheck grant %s: %w", row.ID, err)
+				}
+				continue
+			}
+			s.sendMail(ctx, notice)
+		}
+		afterID = rows[len(rows)-1].ID
+		if len(rows) < batchSize {
+			return firstErr
+		}
+	}
 }
 
 const (
@@ -761,16 +950,19 @@ func breakGlassRevokeBackoff(attempts int32) time.Duration {
 	return min(breakGlassRevokeBaseBackoff<<shift, breakGlassRevokeMaxBackoff)
 }
 
-func (s *BreakGlassService) runtimeSupportsControlledAccessV2(ctx context.Context, q *sqlc.Queries, inst sqlc.AgentInstance) bool {
+func runtimeRevocationSupport(ctx context.Context, q *sqlc.Queries, inst sqlc.AgentInstance) (v2 bool, err error) {
 	rtID := effectiveInstanceRuntimeVersionID(inst)
 	if rtID == "" {
-		return false
+		return false, errors.New("missing runtime version")
 	}
 	rv, err := q.GetRuntimeVersionByID(ctx, rtID)
 	if err != nil {
-		return false
+		return false, err
 	}
-	return rv.ControlledAccessV2
+	if !rv.ControlledAccessV2Known && !rv.ControlledAccessV2 {
+		return false, errors.New("unknown runtime revocation support")
+	}
+	return rv.ControlledAccessV2, nil
 }
 
 func (s *BreakGlassService) revokeSessions(ctx context.Context, g sqlc.BreakGlassGrant, inst sqlc.AgentInstance) {
@@ -780,15 +972,21 @@ func (s *BreakGlassService) revokeSessions(ctx context.Context, g sqlc.BreakGlas
 		nextAt := now.Add(breakGlassRevokeBackoff(attempts))
 		if berr := s.store.WithScope(ctx, store.Scope{TenantID: g.TenantID}, func(q *sqlc.Queries) error {
 			return q.AdvanceBreakGlassRevokeBackoff(ctx, sqlc.AdvanceBreakGlassRevokeBackoffParams{
-				TenantID:      g.TenantID,
-				ID:            g.ID,
-				Attempts:      attempts,
-				NextAttemptAt: ts(nextAt),
+				TenantID:        g.TenantID,
+				ID:              g.ID,
+				Attempts:        attempts,
+				NextAttemptAt:   ts(nextAt),
+				ExpectedRevoked: g.SessionsRevoked,
 			})
 		}); berr != nil && s.logger != nil {
 			s.logger.WarnContext(ctx, "advance break-glass revoke backoff", "grant_id", g.ID, "error", berr)
 		}
 	}
+	if g.TenantID != inst.TenantID || g.InstanceID != inst.ID || !validGrantIdentity(g) {
+		scheduleBackoff()
+		return
+	}
+	var v2 bool
 	switch inst.State {
 	case string(domain.StatePurged):
 	case string(domain.StateRunning):
@@ -797,6 +995,14 @@ func (s *BreakGlassService) revokeSessions(ctx context.Context, g sqlc.BreakGlas
 				s.logger.WarnContext(ctx, "break-glass runtime revoker unavailable; deferring revocation",
 					"grant_id", g.ID, "instance_id", inst.ID)
 			}
+			scheduleBackoff()
+			return
+		}
+		if err := s.store.WithScope(ctx, store.Scope{TenantID: g.TenantID, ReadOnly: true}, func(q *sqlc.Queries) error {
+			var err error
+			v2, err = runtimeRevocationSupport(ctx, q, inst)
+			return err
+		}); err != nil {
 			scheduleBackoff()
 			return
 		}
@@ -817,13 +1023,13 @@ func (s *BreakGlassService) revokeSessions(ctx context.Context, g sqlc.BreakGlas
 	}
 	if err := s.store.WithScope(ctx, store.Scope{TenantID: g.TenantID}, func(q *sqlc.Queries) error {
 		var legacyResweepAfter pgtype.Timestamptz
-		if s.runtime != nil && inst.State == string(domain.StateRunning) && !g.SessionsRevoked &&
-			!s.runtimeSupportsControlledAccessV2(ctx, q, inst) {
+		if inst.State == string(domain.StateRunning) && !g.SessionsRevoked && !v2 {
 			legacyResweepAfter = ts(now.Add(breakGlassLegacyResweepDelay))
 		}
 		return q.MarkBreakGlassSessionsRevokedWithLegacyResweep(ctx, sqlc.MarkBreakGlassSessionsRevokedWithLegacyResweepParams{
 			TenantID:           g.TenantID,
 			ID:                 g.ID,
+			ExpectedRevoked:    g.SessionsRevoked,
 			LegacyResweepAfter: legacyResweepAfter,
 		})
 	}); err != nil && s.logger != nil {
@@ -886,7 +1092,9 @@ func (s *BreakGlassService) sendMail(ctx context.Context, n *pendingNotice) {
 		return
 	}
 	if err := s.notifier.SendTemplate(ctx, n.to, n.locale, n.key, n.data); err != nil {
-		s.logger.DebugContext(ctx, "break-glass mail not sent", "template", n.key, "error", err)
+		if s.logger != nil {
+			s.logger.DebugContext(ctx, "break-glass mail not sent", "template", n.key, "error", err)
+		}
 	}
 }
 

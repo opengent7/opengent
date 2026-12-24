@@ -22,6 +22,7 @@ import { Spinner } from "~/components/ui/spinner";
 import { ToggleGroup, ToggleGroupItem } from "~/components/ui/toggle-group";
 import { capKeys, mcpQuery } from "~/features/capabilities/api";
 import { AgentPicker, type AgentKind } from "~/features/capabilities/components/AgentPicker";
+import { McpNameWarning } from "~/features/capabilities/components/McpNameWarning";
 import { CAPABILITY_NAME_RE } from "~/features/capabilities/limits";
 import { filterMcpSecrets, gatewayMcpSecretIds } from "~/features/capabilities/secretFilter";
 import { secretsQuery } from "~/features/config/api";
@@ -187,6 +188,7 @@ export function MarketplaceInstallDialog({
                 onChange={(e) => setName(e.target.value)}
               />
               <FieldDescription>{t("capabilities:marketplace.dialog.nameHelp")}</FieldDescription>
+              {item.kind === "mcp" && <McpNameWarning name={name} />}
             </Field>
 
             {item.kind !== "plugin" ? (

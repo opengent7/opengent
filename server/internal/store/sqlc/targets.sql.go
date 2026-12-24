@@ -26,6 +26,35 @@ func (q *Queries) AddTargetAssignment(ctx context.Context, arg AddTargetAssignme
 	return err
 }
 
+const claimSandboxTemplateBuild = `-- name: ClaimSandboxTemplateBuild :execrows
+UPDATE sandbox_templates SET build_start_until = now() + interval '2 minutes'
+WHERE tenant_id = $1 AND target_id = $2 AND name = $3
+  AND resource_id = $4 AND build_id = $5 AND status = 'building'
+  AND (build_start_until IS NULL OR build_start_until <= now())
+`
+
+type ClaimSandboxTemplateBuildParams struct {
+	TenantID   string
+	TargetID   string
+	Name       string
+	ResourceID string
+	BuildID    string
+}
+
+func (q *Queries) ClaimSandboxTemplateBuild(ctx context.Context, arg ClaimSandboxTemplateBuildParams) (int64, error) {
+	result, err := q.db.Exec(ctx, claimSandboxTemplateBuild,
+		arg.TenantID,
+		arg.TargetID,
+		arg.Name,
+		arg.ResourceID,
+		arg.BuildID,
+	)
+	if err != nil {
+		return 0, err
+	}
+	return result.RowsAffected(), nil
+}
+
 const countActiveTargetProbeLeases = `-- name: CountActiveTargetProbeLeases :one
 SELECT count(*) FROM target_probe_leases
 WHERE tenant_id = $1 AND expires_at > $2
@@ -909,7 +938,7 @@ func (q *Queries) GetTargetProbeBucketForUpdate(ctx context.Context, tenantID st
 }
 
 const getTargetSandboxConfig = `-- name: GetTargetSandboxConfig :one
-SELECT target_id, tenant_id, driver, hosting, endpoint, region, data_processor, max_concurrency, credential_enc, key_last4, check_result, checked_at, healthy, created_by, created_at, updated_at, sandbox_url, egress_policy, platform_entry, options, egress_mode, platform_entry_migration, settings FROM target_sandbox_configs WHERE tenant_id = $1 AND target_id = $2
+SELECT target_id, tenant_id, driver, hosting, endpoint, region, data_processor, max_concurrency, credential_enc, key_last4, check_result, checked_at, healthy, created_by, created_at, updated_at, sandbox_url, egress_policy, platform_entry, options, egress_mode, platform_entry_migration, settings, extra_options, configuration_revision, credential_revision FROM target_sandbox_configs WHERE tenant_id = $1 AND target_id = $2
 `
 
 type GetTargetSandboxConfigParams struct {
@@ -944,12 +973,15 @@ func (q *Queries) GetTargetSandboxConfig(ctx context.Context, arg GetTargetSandb
 		&i.EgressMode,
 		&i.PlatformEntryMigration,
 		&i.Settings,
+		&i.ExtraOptions,
+		&i.ConfigurationRevision,
+		&i.CredentialRevision,
 	)
 	return i, err
 }
 
 const getTargetSandboxConfigForUpdate = `-- name: GetTargetSandboxConfigForUpdate :one
-SELECT target_id, tenant_id, driver, hosting, endpoint, region, data_processor, max_concurrency, credential_enc, key_last4, check_result, checked_at, healthy, created_by, created_at, updated_at, sandbox_url, egress_policy, platform_entry, options, egress_mode, platform_entry_migration, settings FROM target_sandbox_configs WHERE tenant_id = $1 AND target_id = $2 FOR UPDATE
+SELECT target_id, tenant_id, driver, hosting, endpoint, region, data_processor, max_concurrency, credential_enc, key_last4, check_result, checked_at, healthy, created_by, created_at, updated_at, sandbox_url, egress_policy, platform_entry, options, egress_mode, platform_entry_migration, settings, extra_options, configuration_revision, credential_revision FROM target_sandbox_configs WHERE tenant_id = $1 AND target_id = $2 FOR UPDATE
 `
 
 type GetTargetSandboxConfigForUpdateParams struct {
@@ -985,6 +1017,9 @@ func (q *Queries) GetTargetSandboxConfigForUpdate(ctx context.Context, arg GetTa
 		&i.EgressMode,
 		&i.PlatformEntryMigration,
 		&i.Settings,
+		&i.ExtraOptions,
+		&i.ConfigurationRevision,
+		&i.CredentialRevision,
 	)
 	return i, err
 }
@@ -1023,9 +1058,9 @@ func (q *Queries) InsertTargetProbeLease(ctx context.Context, arg InsertTargetPr
 
 const insertTargetSandboxConfig = `-- name: InsertTargetSandboxConfig :one
 INSERT INTO target_sandbox_configs (target_id, tenant_id, driver, hosting, endpoint, region, data_processor, max_concurrency, created_by,
-                                    sandbox_url, egress_policy, platform_entry, options)
-VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13)
-RETURNING target_id, tenant_id, driver, hosting, endpoint, region, data_processor, max_concurrency, credential_enc, key_last4, check_result, checked_at, healthy, created_by, created_at, updated_at, sandbox_url, egress_policy, platform_entry, options, egress_mode, platform_entry_migration, settings
+                                    sandbox_url, egress_policy, platform_entry, options, extra_options)
+VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, coalesce($14::jsonb, '{}'::jsonb))
+RETURNING target_id, tenant_id, driver, hosting, endpoint, region, data_processor, max_concurrency, credential_enc, key_last4, check_result, checked_at, healthy, created_by, created_at, updated_at, sandbox_url, egress_policy, platform_entry, options, egress_mode, platform_entry_migration, settings, extra_options, configuration_revision, credential_revision
 `
 
 type InsertTargetSandboxConfigParams struct {
@@ -1042,6 +1077,7 @@ type InsertTargetSandboxConfigParams struct {
 	EgressPolicy   string
 	PlatformEntry  string
 	Options        []byte
+	ExtraOptions   []byte
 }
 
 func (q *Queries) InsertTargetSandboxConfig(ctx context.Context, arg InsertTargetSandboxConfigParams) (TargetSandboxConfig, error) {
@@ -1059,6 +1095,7 @@ func (q *Queries) InsertTargetSandboxConfig(ctx context.Context, arg InsertTarge
 		arg.EgressPolicy,
 		arg.PlatformEntry,
 		arg.Options,
+		arg.ExtraOptions,
 	)
 	var i TargetSandboxConfig
 	err := row.Scan(
@@ -1085,6 +1122,9 @@ func (q *Queries) InsertTargetSandboxConfig(ctx context.Context, arg InsertTarge
 		&i.EgressMode,
 		&i.PlatformEntryMigration,
 		&i.Settings,
+		&i.ExtraOptions,
+		&i.ConfigurationRevision,
+		&i.CredentialRevision,
 	)
 	return i, err
 }
@@ -1330,8 +1370,11 @@ func (q *Queries) ListPoolGrants(ctx context.Context, targetID pgtype.Text) ([]L
 }
 
 const listPrunedSandboxTemplates = `-- name: ListPrunedSandboxTemplates :many
-SELECT t.target_id, t.tenant_id, t.name, t.image, t.cpu_count, t.memory_mb
+SELECT t.target_id, t.tenant_id, t.name, t.image, t.cpu_count, t.memory_mb,
+       t.resource_id, t.build_id, t.resource_scope, t.registered_revision, t.resource_account,
+       c.driver, c.configuration_revision, t.xmin::text AS template_version
 FROM sandbox_templates t
+JOIN target_sandbox_configs c ON c.tenant_id = t.tenant_id AND c.target_id = t.target_id
 WHERE EXISTS (SELECT 1 FROM custom_image_builds b WHERE b.tenant_id = t.tenant_id AND b.image_ref = t.image AND b.status = 'pruned')
   AND NOT EXISTS (SELECT 1 FROM custom_image_builds b WHERE b.tenant_id = t.tenant_id AND b.image_ref = t.image AND b.status <> 'pruned')
   AND (t.error NOT LIKE 'cleanup:%' OR t.updated_at < $1::timestamptz)
@@ -1345,12 +1388,20 @@ type ListPrunedSandboxTemplatesParams struct {
 }
 
 type ListPrunedSandboxTemplatesRow struct {
-	TargetID string
-	TenantID string
-	Name     string
-	Image    string
-	CpuCount int32
-	MemoryMb int32
+	TargetID              string
+	TenantID              string
+	Name                  string
+	Image                 string
+	CpuCount              int32
+	MemoryMb              int32
+	ResourceID            string
+	BuildID               string
+	ResourceScope         []byte
+	RegisteredRevision    int64
+	ResourceAccount       string
+	Driver                string
+	ConfigurationRevision int64
+	TemplateVersion       string
 }
 
 // scope: platform 模板清扫任务扫描已回收构建遗留的沙箱模板。
@@ -1370,6 +1421,14 @@ func (q *Queries) ListPrunedSandboxTemplates(ctx context.Context, arg ListPruned
 			&i.Image,
 			&i.CpuCount,
 			&i.MemoryMb,
+			&i.ResourceID,
+			&i.BuildID,
+			&i.ResourceScope,
+			&i.RegisteredRevision,
+			&i.ResourceAccount,
+			&i.Driver,
+			&i.ConfigurationRevision,
+			&i.TemplateVersion,
 		); err != nil {
 			return nil, err
 		}
@@ -1422,7 +1481,7 @@ func (q *Queries) ListRenewableSandboxInstances(ctx context.Context, arg ListRen
 }
 
 const listSandboxTemplates = `-- name: ListSandboxTemplates :many
-SELECT target_id, tenant_id, name, image, cpu_count, memory_mb, status, error, created_at, updated_at FROM sandbox_templates WHERE tenant_id = $1 AND target_id = $2 ORDER BY updated_at DESC LIMIT 50
+SELECT target_id, tenant_id, name, image, cpu_count, memory_mb, status, error, created_at, updated_at, resource_id, resource_scope, registered_revision, build_id, build_start_until, resource_account FROM sandbox_templates WHERE tenant_id = $1 AND target_id = $2 ORDER BY updated_at DESC LIMIT 50
 `
 
 type ListSandboxTemplatesParams struct {
@@ -1450,6 +1509,12 @@ func (q *Queries) ListSandboxTemplates(ctx context.Context, arg ListSandboxTempl
 			&i.Error,
 			&i.CreatedAt,
 			&i.UpdatedAt,
+			&i.ResourceID,
+			&i.ResourceScope,
+			&i.RegisteredRevision,
+			&i.BuildID,
+			&i.BuildStartUntil,
+			&i.ResourceAccount,
 		); err != nil {
 			return nil, err
 		}
@@ -1462,9 +1527,10 @@ func (q *Queries) ListSandboxTemplates(ctx context.Context, arg ListSandboxTempl
 }
 
 const listSandboxTemplatesByTargets = `-- name: ListSandboxTemplatesByTargets :many
-SELECT target_id, tenant_id, name, image, cpu_count, memory_mb, status, error, created_at, updated_at
+SELECT target_id, tenant_id, name, image, cpu_count, memory_mb, status, error, created_at, updated_at,
+       resource_id, resource_scope, registered_revision, build_id, build_start_until, resource_account
 FROM (
-    SELECT t.target_id, t.tenant_id, t.name, t.image, t.cpu_count, t.memory_mb, t.status, t.error, t.created_at, t.updated_at, row_number() OVER (PARTITION BY t.target_id ORDER BY t.updated_at DESC) AS rn
+    SELECT t.target_id, t.tenant_id, t.name, t.image, t.cpu_count, t.memory_mb, t.status, t.error, t.created_at, t.updated_at, t.resource_id, t.resource_scope, t.registered_revision, t.build_id, t.build_start_until, t.resource_account, row_number() OVER (PARTITION BY t.target_id ORDER BY t.updated_at DESC) AS rn
     FROM sandbox_templates t
     WHERE t.tenant_id = $1 AND t.target_id = ANY($2::text[])
 ) ranked
@@ -1497,6 +1563,12 @@ func (q *Queries) ListSandboxTemplatesByTargets(ctx context.Context, arg ListSan
 			&i.Error,
 			&i.CreatedAt,
 			&i.UpdatedAt,
+			&i.ResourceID,
+			&i.ResourceScope,
+			&i.RegisteredRevision,
+			&i.BuildID,
+			&i.BuildStartUntil,
+			&i.ResourceAccount,
 		); err != nil {
 			return nil, err
 		}
@@ -1509,7 +1581,8 @@ func (q *Queries) ListSandboxTemplatesByTargets(ctx context.Context, arg ListSan
 }
 
 const listSchedulableSandboxTargets = `-- name: ListSchedulableSandboxTargets :many
-SELECT c.target_id, c.max_concurrency, c.healthy, c.driver, c.hosting, c.options, c.settings, c.check_result,
+SELECT c.target_id, c.max_concurrency, c.healthy, c.driver, c.hosting, c.options, c.extra_options,
+       c.settings, c.check_result, c.egress_policy, c.egress_mode, c.configuration_revision,
        (SELECT count(*) FROM agent_instances i
         WHERE i.tenant_id = c.tenant_id AND i.target_id = c.target_id
           AND i.id <> $1
@@ -1536,15 +1609,19 @@ type ListSchedulableSandboxTargetsParams struct {
 }
 
 type ListSchedulableSandboxTargetsRow struct {
-	TargetID       string
-	MaxConcurrency int32
-	Healthy        bool
-	Driver         string
-	Hosting        string
-	Options        []byte
-	Settings       []byte
-	CheckResult    []byte
-	Running        int64
+	TargetID              string
+	MaxConcurrency        int32
+	Healthy               bool
+	Driver                string
+	Hosting               string
+	Options               []byte
+	ExtraOptions          []byte
+	Settings              []byte
+	CheckResult           []byte
+	EgressPolicy          string
+	EgressMode            string
+	ConfigurationRevision int64
+	Running               int64
 }
 
 // 统计已占并发时排除自身及仍在 schedule 阶段等待容量的操作，避免并发等待互相占位。
@@ -1569,8 +1646,12 @@ func (q *Queries) ListSchedulableSandboxTargets(ctx context.Context, arg ListSch
 			&i.Driver,
 			&i.Hosting,
 			&i.Options,
+			&i.ExtraOptions,
 			&i.Settings,
 			&i.CheckResult,
+			&i.EgressPolicy,
+			&i.EgressMode,
+			&i.ConfigurationRevision,
 			&i.Running,
 		); err != nil {
 			return nil, err
@@ -1584,7 +1665,7 @@ func (q *Queries) ListSchedulableSandboxTargets(ctx context.Context, arg ListSch
 }
 
 const listSessionCappedInstances = `-- name: ListSessionCappedInstances :many
-SELECT i.id, i.tenant_id, i.project_id, i.owner_id, i.name, i.state, i.desired_state, i.target_id, i.node_id, i.instance_class, i.cpu_millis, i.memory_bytes, i.disk_bytes, i.runtime_version_id, i.image, i.sandbox_runtime, i.actual_state, i.actual_detail, i.status_reason, i.status_message, i.delete_after, i.pinned, i.last_active_at, i.state_changed_at, i.created_at, i.updated_at, i.sandbox_level, i.keep_awake_until, i.session_revoke_version, i.actual_state_changed_at, i.node_recovery_attempts, i.node_recovery_not_before, i.tunnel_cert_serial, i.snapshot_key, i.reclaim_notice_ref, i.reclaim_notice_day, i.reclaim_notice_at, i.archive_snapshot_id, i.archive_expires_at, i.pending_runtime_version_id, i.next_scheduled_run_at, i.data_generation, i.custom_image_id, i.custom_image_build_id, i.pending_image, i.platform_entry, i.image_warning, i.session_deadline, i.session_checked_at, i.sandbox_image, i.sandbox_runtime_version_id, i.egress_warning, i.session_warned_at, i.rebuild_warning, i.model_restart_required_at, i.agent_versions, i.model_platform_restarted_at, i.environment_id_status, i.environment_id_run_op_id, i.revision, i.capability_restart_required_at, i.capability_platform_restarted_at, i.delivered_direct_mcp_run_op_id, i.delivered_direct_mcp_env_keys, i.mcp_gateway_unsupported_servers, i.capability_sync_revision, i.runtime_run_op_id, i.last_ensure_op_id, i.data_class, i.resolved_agent_versions, i.desired_managed_policy_digest, i.applied_managed_policy_digest, i.policy_restart_required_at, i.policy_platform_restarted_at, i.last_runtime_rollout_id, i.runtime_version_mutation_seq, i.t3_migration_config_seq, i.t3_migration_observed_run_op_id, i.t3_migration_boot_epoch, i.t3_migration_max_seen_boot_id, i.t3_recorded_migrations, i.t3_migration_unverified_runtime_id
+SELECT i.id, i.tenant_id, i.project_id, i.owner_id, i.name, i.state, i.desired_state, i.target_id, i.node_id, i.instance_class, i.cpu_millis, i.memory_bytes, i.disk_bytes, i.runtime_version_id, i.image, i.sandbox_runtime, i.actual_state, i.actual_detail, i.status_reason, i.status_message, i.delete_after, i.pinned, i.last_active_at, i.state_changed_at, i.created_at, i.updated_at, i.sandbox_level, i.keep_awake_until, i.session_revoke_version, i.actual_state_changed_at, i.node_recovery_attempts, i.node_recovery_not_before, i.tunnel_cert_serial, i.snapshot_key, i.reclaim_notice_ref, i.reclaim_notice_day, i.reclaim_notice_at, i.archive_snapshot_id, i.archive_expires_at, i.pending_runtime_version_id, i.next_scheduled_run_at, i.data_generation, i.custom_image_id, i.custom_image_build_id, i.pending_image, i.platform_entry, i.image_warning, i.session_deadline, i.session_checked_at, i.sandbox_image, i.sandbox_runtime_version_id, i.egress_warning, i.session_warned_at, i.rebuild_warning, i.model_restart_required_at, i.agent_versions, i.model_platform_restarted_at, i.environment_id_status, i.environment_id_run_op_id, i.revision, i.capability_restart_required_at, i.capability_platform_restarted_at, i.delivered_direct_mcp_run_op_id, i.delivered_direct_mcp_env_keys, i.mcp_gateway_unsupported_servers, i.capability_sync_revision, i.runtime_run_op_id, i.last_ensure_op_id, i.data_class, i.resolved_agent_versions, i.desired_managed_policy_digest, i.applied_managed_policy_digest, i.policy_restart_required_at, i.policy_platform_restarted_at, i.last_runtime_rollout_id, i.runtime_version_mutation_seq, i.t3_migration_config_seq, i.t3_migration_observed_run_op_id, i.t3_migration_boot_epoch, i.t3_migration_max_seen_boot_id, i.t3_recorded_migrations, i.t3_migration_unverified_runtime_id, i.policy_generation, i.policy_remote_pending, i.policy_receipt, i.policy_receipt_seq, i.capability_desired_revision, i.capability_desired_digest, i.capability_desired_grants, i.capability_applied_grants, i.capability_revocation_pending, i.data_owner_op_id, i.data_dispatched, i.data_verified
 FROM agent_instances i
 JOIN target_sandbox_configs c ON c.tenant_id = i.tenant_id AND c.target_id = i.target_id
 WHERE i.state = 'running' AND c.driver = ANY($1::text[])
@@ -1684,6 +1765,18 @@ func (q *Queries) ListSessionCappedInstances(ctx context.Context, drivers []stri
 			&i.T3MigrationMaxSeenBootID,
 			&i.T3RecordedMigrations,
 			&i.T3MigrationUnverifiedRuntimeID,
+			&i.PolicyGeneration,
+			&i.PolicyRemotePending,
+			&i.PolicyReceipt,
+			&i.PolicyReceiptSeq,
+			&i.CapabilityDesiredRevision,
+			&i.CapabilityDesiredDigest,
+			&i.CapabilityDesiredGrants,
+			&i.CapabilityAppliedGrants,
+			&i.CapabilityRevocationPending,
+			&i.DataOwnerOpID,
+			&i.DataDispatched,
+			&i.DataVerified,
 		); err != nil {
 			return nil, err
 		}
@@ -1929,7 +2022,7 @@ func (q *Queries) ListTargetNodesByTargets(ctx context.Context, arg ListTargetNo
 }
 
 const listTargetSandboxConfigsByTargets = `-- name: ListTargetSandboxConfigsByTargets :many
-SELECT target_id, tenant_id, driver, hosting, endpoint, region, data_processor, max_concurrency, credential_enc, key_last4, check_result, checked_at, healthy, created_by, created_at, updated_at, sandbox_url, egress_policy, platform_entry, options, egress_mode, platform_entry_migration, settings FROM target_sandbox_configs
+SELECT target_id, tenant_id, driver, hosting, endpoint, region, data_processor, max_concurrency, credential_enc, key_last4, check_result, checked_at, healthy, created_by, created_at, updated_at, sandbox_url, egress_policy, platform_entry, options, egress_mode, platform_entry_migration, settings, extra_options, configuration_revision, credential_revision FROM target_sandbox_configs
 WHERE tenant_id = $1 AND target_id = ANY($2::text[])
 `
 
@@ -1971,6 +2064,9 @@ func (q *Queries) ListTargetSandboxConfigsByTargets(ctx context.Context, arg Lis
 			&i.EgressMode,
 			&i.PlatformEntryMigration,
 			&i.Settings,
+			&i.ExtraOptions,
+			&i.ConfigurationRevision,
+			&i.CredentialRevision,
 		); err != nil {
 			return nil, err
 		}
@@ -2093,6 +2189,107 @@ func (q *Queries) ListVisibleTargets(ctx context.Context, arg ListVisibleTargets
 		return nil, err
 	}
 	return items, nil
+}
+
+const lockPrunedSandboxTemplate = `-- name: LockPrunedSandboxTemplate :one
+SELECT t.name
+FROM sandbox_templates t
+WHERE t.tenant_id = $1 AND t.target_id = $2 AND t.name = $3
+  AND t.xmin::text = $4::text
+  AND EXISTS (SELECT 1 FROM custom_image_builds b WHERE b.tenant_id = t.tenant_id AND b.image_ref = t.image AND b.status = 'pruned')
+  AND NOT EXISTS (SELECT 1 FROM custom_image_builds b WHERE b.tenant_id = t.tenant_id AND b.image_ref = t.image AND b.status <> 'pruned')
+FOR UPDATE
+`
+
+type LockPrunedSandboxTemplateParams struct {
+	TenantID        string
+	TargetID        string
+	Name            string
+	TemplateVersion string
+}
+
+// The tuple version ties the candidate to a single registration, including same-name and same-image replacements.
+func (q *Queries) LockPrunedSandboxTemplate(ctx context.Context, arg LockPrunedSandboxTemplateParams) (string, error) {
+	row := q.db.QueryRow(ctx, lockPrunedSandboxTemplate,
+		arg.TenantID,
+		arg.TargetID,
+		arg.Name,
+		arg.TemplateVersion,
+	)
+	var name string
+	err := row.Scan(&name)
+	return name, err
+}
+
+const lockSandboxTemplate = `-- name: LockSandboxTemplate :one
+SELECT t.target_id, t.tenant_id, t.name, t.image, t.cpu_count, t.memory_mb, t.status, t.error, t.created_at, t.updated_at, t.resource_id, t.resource_scope, t.registered_revision, t.build_id, t.build_start_until, t.resource_account, t.xmin::text AS template_version,
+       coalesce(t.build_id <> '' AND t.status = 'building' AND
+                ((t.resource_id = '' AND t.updated_at > clock_timestamp() - interval '1 second' * $1::int)
+                 OR ($2::boolean AND t.build_start_until > clock_timestamp())), false)::boolean AS publishing
+FROM sandbox_templates t
+WHERE t.tenant_id = $3 AND t.target_id = $4 AND t.name = $5
+FOR UPDATE
+`
+
+type LockSandboxTemplateParams struct {
+	PublicationSeconds int32
+	Vercel             bool
+	TenantID           string
+	TargetID           string
+	Name               string
+}
+
+type LockSandboxTemplateRow struct {
+	TargetID           string
+	TenantID           string
+	Name               string
+	Image              string
+	CpuCount           int32
+	MemoryMb           int32
+	Status             string
+	Error              string
+	CreatedAt          pgtype.Timestamptz
+	UpdatedAt          pgtype.Timestamptz
+	ResourceID         string
+	ResourceScope      []byte
+	RegisteredRevision int64
+	BuildID            string
+	BuildStartUntil    pgtype.Timestamptz
+	ResourceAccount    string
+	TemplateVersion    string
+	Publishing         bool
+}
+
+func (q *Queries) LockSandboxTemplate(ctx context.Context, arg LockSandboxTemplateParams) (LockSandboxTemplateRow, error) {
+	row := q.db.QueryRow(ctx, lockSandboxTemplate,
+		arg.PublicationSeconds,
+		arg.Vercel,
+		arg.TenantID,
+		arg.TargetID,
+		arg.Name,
+	)
+	var i LockSandboxTemplateRow
+	err := row.Scan(
+		&i.TargetID,
+		&i.TenantID,
+		&i.Name,
+		&i.Image,
+		&i.CpuCount,
+		&i.MemoryMb,
+		&i.Status,
+		&i.Error,
+		&i.CreatedAt,
+		&i.UpdatedAt,
+		&i.ResourceID,
+		&i.ResourceScope,
+		&i.RegisteredRevision,
+		&i.BuildID,
+		&i.BuildStartUntil,
+		&i.ResourceAccount,
+		&i.TemplateVersion,
+		&i.Publishing,
+	)
+	return i, err
 }
 
 const lockTarget = `-- name: LockTarget :one
@@ -2471,7 +2668,7 @@ func (q *Queries) SetTargetK8sCredentialCheckIfMatches(ctx context.Context, arg 
 const setTargetSandboxCheck = `-- name: SetTargetSandboxCheck :one
 UPDATE target_sandbox_configs SET check_result = $3, checked_at = $4, healthy = $5, updated_at = now()
 WHERE tenant_id = $1 AND target_id = $2
-RETURNING target_id, tenant_id, driver, hosting, endpoint, region, data_processor, max_concurrency, credential_enc, key_last4, check_result, checked_at, healthy, created_by, created_at, updated_at, sandbox_url, egress_policy, platform_entry, options, egress_mode, platform_entry_migration, settings
+RETURNING target_id, tenant_id, driver, hosting, endpoint, region, data_processor, max_concurrency, credential_enc, key_last4, check_result, checked_at, healthy, created_by, created_at, updated_at, sandbox_url, egress_policy, platform_entry, options, egress_mode, platform_entry_migration, settings, extra_options, configuration_revision, credential_revision
 `
 
 type SetTargetSandboxCheckParams struct {
@@ -2515,6 +2712,9 @@ func (q *Queries) SetTargetSandboxCheck(ctx context.Context, arg SetTargetSandbo
 		&i.EgressMode,
 		&i.PlatformEntryMigration,
 		&i.Settings,
+		&i.ExtraOptions,
+		&i.ConfigurationRevision,
+		&i.CredentialRevision,
 	)
 	return i, err
 }
@@ -2530,24 +2730,25 @@ WHERE tenant_id = $1 AND target_id = $2
   AND sandbox_url = $10
   AND platform_entry = $11
   AND options = $12
-  AND settings = $13
-RETURNING target_id, tenant_id, driver, hosting, endpoint, region, data_processor, max_concurrency, credential_enc, key_last4, check_result, checked_at, healthy, created_by, created_at, updated_at, sandbox_url, egress_policy, platform_entry, options, egress_mode, platform_entry_migration, settings
+  AND settings = $13 AND configuration_revision = $14
+RETURNING target_id, tenant_id, driver, hosting, endpoint, region, data_processor, max_concurrency, credential_enc, key_last4, check_result, checked_at, healthy, created_by, created_at, updated_at, sandbox_url, egress_policy, platform_entry, options, egress_mode, platform_entry_migration, settings, extra_options, configuration_revision, credential_revision
 `
 
 type SetTargetSandboxCheckIfCredentialMatchesParams struct {
-	TenantID      string
-	TargetID      string
-	CheckResult   []byte
-	CheckedAt     pgtype.Timestamptz
-	Healthy       bool
-	CredentialEnc []byte
-	Driver        string
-	Hosting       string
-	Endpoint      string
-	SandboxUrl    string
-	PlatformEntry string
-	Options       []byte
-	Settings      []byte
+	TenantID              string
+	TargetID              string
+	CheckResult           []byte
+	CheckedAt             pgtype.Timestamptz
+	Healthy               bool
+	CredentialEnc         []byte
+	Driver                string
+	Hosting               string
+	Endpoint              string
+	SandboxUrl            string
+	PlatformEntry         string
+	Options               []byte
+	Settings              []byte
+	ConfigurationRevision int64
 }
 
 // 手动重新校验仅在凭据密文与影响探测/健康判定的配置均未变更时写回，避免旧探测覆盖并发轮换或配置变更结果。
@@ -2566,6 +2767,7 @@ func (q *Queries) SetTargetSandboxCheckIfCredentialMatches(ctx context.Context, 
 		arg.PlatformEntry,
 		arg.Options,
 		arg.Settings,
+		arg.ConfigurationRevision,
 	)
 	var i TargetSandboxConfig
 	err := row.Scan(
@@ -2592,6 +2794,9 @@ func (q *Queries) SetTargetSandboxCheckIfCredentialMatches(ctx context.Context, 
 		&i.EgressMode,
 		&i.PlatformEntryMigration,
 		&i.Settings,
+		&i.ExtraOptions,
+		&i.ConfigurationRevision,
+		&i.CredentialRevision,
 	)
 	return i, err
 }
@@ -2600,7 +2805,7 @@ const setTargetSandboxCredential = `-- name: SetTargetSandboxCredential :one
 UPDATE target_sandbox_configs
 SET credential_enc = $3, key_last4 = $4, check_result = $5, checked_at = $6, healthy = $7, updated_at = now()
 WHERE tenant_id = $1 AND target_id = $2
-RETURNING target_id, tenant_id, driver, hosting, endpoint, region, data_processor, max_concurrency, credential_enc, key_last4, check_result, checked_at, healthy, created_by, created_at, updated_at, sandbox_url, egress_policy, platform_entry, options, egress_mode, platform_entry_migration, settings
+RETURNING target_id, tenant_id, driver, hosting, endpoint, region, data_processor, max_concurrency, credential_enc, key_last4, check_result, checked_at, healthy, created_by, created_at, updated_at, sandbox_url, egress_policy, platform_entry, options, egress_mode, platform_entry_migration, settings, extra_options, configuration_revision, credential_revision
 `
 
 type SetTargetSandboxCredentialParams struct {
@@ -2648,6 +2853,9 @@ func (q *Queries) SetTargetSandboxCredential(ctx context.Context, arg SetTargetS
 		&i.EgressMode,
 		&i.PlatformEntryMigration,
 		&i.Settings,
+		&i.ExtraOptions,
+		&i.ConfigurationRevision,
+		&i.CredentialRevision,
 	)
 	return i, err
 }
@@ -2655,7 +2863,7 @@ func (q *Queries) SetTargetSandboxCredential(ctx context.Context, arg SetTargetS
 const setTargetSandboxEgressMode = `-- name: SetTargetSandboxEgressMode :one
 UPDATE target_sandbox_configs SET egress_mode = $3, updated_at = now()
 WHERE tenant_id = $1 AND target_id = $2
-RETURNING target_id, tenant_id, driver, hosting, endpoint, region, data_processor, max_concurrency, credential_enc, key_last4, check_result, checked_at, healthy, created_by, created_at, updated_at, sandbox_url, egress_policy, platform_entry, options, egress_mode, platform_entry_migration, settings
+RETURNING target_id, tenant_id, driver, hosting, endpoint, region, data_processor, max_concurrency, credential_enc, key_last4, check_result, checked_at, healthy, created_by, created_at, updated_at, sandbox_url, egress_policy, platform_entry, options, egress_mode, platform_entry_migration, settings, extra_options, configuration_revision, credential_revision
 `
 
 type SetTargetSandboxEgressModeParams struct {
@@ -2691,6 +2899,9 @@ func (q *Queries) SetTargetSandboxEgressMode(ctx context.Context, arg SetTargetS
 		&i.EgressMode,
 		&i.PlatformEntryMigration,
 		&i.Settings,
+		&i.ExtraOptions,
+		&i.ConfigurationRevision,
+		&i.CredentialRevision,
 	)
 	return i, err
 }
@@ -2698,7 +2909,7 @@ func (q *Queries) SetTargetSandboxEgressMode(ctx context.Context, arg SetTargetS
 const setTargetSandboxPlatformEntry = `-- name: SetTargetSandboxPlatformEntry :one
 UPDATE target_sandbox_configs SET platform_entry = $3, updated_at = now()
 WHERE tenant_id = $1 AND target_id = $2
-RETURNING target_id, tenant_id, driver, hosting, endpoint, region, data_processor, max_concurrency, credential_enc, key_last4, check_result, checked_at, healthy, created_by, created_at, updated_at, sandbox_url, egress_policy, platform_entry, options, egress_mode, platform_entry_migration, settings
+RETURNING target_id, tenant_id, driver, hosting, endpoint, region, data_processor, max_concurrency, credential_enc, key_last4, check_result, checked_at, healthy, created_by, created_at, updated_at, sandbox_url, egress_policy, platform_entry, options, egress_mode, platform_entry_migration, settings, extra_options, configuration_revision, credential_revision
 `
 
 type SetTargetSandboxPlatformEntryParams struct {
@@ -2734,6 +2945,9 @@ func (q *Queries) SetTargetSandboxPlatformEntry(ctx context.Context, arg SetTarg
 		&i.EgressMode,
 		&i.PlatformEntryMigration,
 		&i.Settings,
+		&i.ExtraOptions,
+		&i.ConfigurationRevision,
+		&i.CredentialRevision,
 	)
 	return i, err
 }
@@ -2741,7 +2955,7 @@ func (q *Queries) SetTargetSandboxPlatformEntry(ctx context.Context, arg SetTarg
 const setTargetSandboxPlatformEntryMigration = `-- name: SetTargetSandboxPlatformEntryMigration :one
 UPDATE target_sandbox_configs SET platform_entry_migration = $3, updated_at = now()
 WHERE tenant_id = $1 AND target_id = $2
-RETURNING target_id, tenant_id, driver, hosting, endpoint, region, data_processor, max_concurrency, credential_enc, key_last4, check_result, checked_at, healthy, created_by, created_at, updated_at, sandbox_url, egress_policy, platform_entry, options, egress_mode, platform_entry_migration, settings
+RETURNING target_id, tenant_id, driver, hosting, endpoint, region, data_processor, max_concurrency, credential_enc, key_last4, check_result, checked_at, healthy, created_by, created_at, updated_at, sandbox_url, egress_policy, platform_entry, options, egress_mode, platform_entry_migration, settings, extra_options, configuration_revision, credential_revision
 `
 
 type SetTargetSandboxPlatformEntryMigrationParams struct {
@@ -2777,6 +2991,9 @@ func (q *Queries) SetTargetSandboxPlatformEntryMigration(ctx context.Context, ar
 		&i.EgressMode,
 		&i.PlatformEntryMigration,
 		&i.Settings,
+		&i.ExtraOptions,
+		&i.ConfigurationRevision,
+		&i.CredentialRevision,
 	)
 	return i, err
 }
@@ -3021,9 +3238,10 @@ const updateTargetSandboxConfig = `-- name: UpdateTargetSandboxConfig :one
 UPDATE target_sandbox_configs
 SET driver = $3, hosting = $4, endpoint = $5, sandbox_url = $6, egress_policy = $7,
     region = $8, data_processor = $9, max_concurrency = $10, options = $11,
-    settings = $12, egress_mode = $13, updated_at = now()
+    settings = $12, egress_mode = $13,
+    extra_options = coalesce($14::jsonb, extra_options), updated_at = now()
 WHERE tenant_id = $1 AND target_id = $2
-RETURNING target_id, tenant_id, driver, hosting, endpoint, region, data_processor, max_concurrency, credential_enc, key_last4, check_result, checked_at, healthy, created_by, created_at, updated_at, sandbox_url, egress_policy, platform_entry, options, egress_mode, platform_entry_migration, settings
+RETURNING target_id, tenant_id, driver, hosting, endpoint, region, data_processor, max_concurrency, credential_enc, key_last4, check_result, checked_at, healthy, created_by, created_at, updated_at, sandbox_url, egress_policy, platform_entry, options, egress_mode, platform_entry_migration, settings, extra_options, configuration_revision, credential_revision
 `
 
 type UpdateTargetSandboxConfigParams struct {
@@ -3040,6 +3258,7 @@ type UpdateTargetSandboxConfigParams struct {
 	Options        []byte
 	Settings       []byte
 	EgressMode     string
+	ExtraOptions   []byte
 }
 
 func (q *Queries) UpdateTargetSandboxConfig(ctx context.Context, arg UpdateTargetSandboxConfigParams) (TargetSandboxConfig, error) {
@@ -3057,6 +3276,7 @@ func (q *Queries) UpdateTargetSandboxConfig(ctx context.Context, arg UpdateTarge
 		arg.Options,
 		arg.Settings,
 		arg.EgressMode,
+		arg.ExtraOptions,
 	)
 	var i TargetSandboxConfig
 	err := row.Scan(
@@ -3083,28 +3303,48 @@ func (q *Queries) UpdateTargetSandboxConfig(ctx context.Context, arg UpdateTarge
 		&i.EgressMode,
 		&i.PlatformEntryMigration,
 		&i.Settings,
+		&i.ExtraOptions,
+		&i.ConfigurationRevision,
+		&i.CredentialRevision,
 	)
 	return i, err
 }
 
 const upsertSandboxTemplate = `-- name: UpsertSandboxTemplate :exec
-INSERT INTO sandbox_templates (target_id, tenant_id, name, image, cpu_count, memory_mb, status, error)
-VALUES ($1, $2, $3, $4, $5, $6, $7, $8)
+INSERT INTO sandbox_templates (target_id, tenant_id, name, image, cpu_count, memory_mb, status, error,
+                               resource_id, resource_scope, registered_revision, build_id, resource_account)
+VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13)
 ON CONFLICT (target_id, name) DO UPDATE
 SET image = EXCLUDED.image, cpu_count = EXCLUDED.cpu_count, memory_mb = EXCLUDED.memory_mb, status = EXCLUDED.status,
-    error = EXCLUDED.error, updated_at = now()
+    error = EXCLUDED.error, updated_at = now(), resource_id = EXCLUDED.resource_id,
+    resource_scope = EXCLUDED.resource_scope, registered_revision = EXCLUDED.registered_revision, build_id = EXCLUDED.build_id,
+    resource_account = EXCLUDED.resource_account,
+    build_start_until = CASE
+        WHEN $14::int > 0 THEN clock_timestamp() + interval '1 second' * $14::int
+        WHEN $15::boolean THEN NULL
+        WHEN sandbox_templates.resource_id = EXCLUDED.resource_id
+        AND sandbox_templates.build_id = EXCLUDED.build_id AND EXCLUDED.status <> 'ready'
+        THEN sandbox_templates.build_start_until END
 WHERE sandbox_templates.tenant_id = EXCLUDED.tenant_id
+  AND (sandbox_templates.resource_id = '' OR EXCLUDED.resource_id <> '')
 `
 
 type UpsertSandboxTemplateParams struct {
-	TargetID string
-	TenantID string
-	Name     string
-	Image    string
-	CpuCount int32
-	MemoryMb int32
-	Status   string
-	Error    string
+	TargetID           string
+	TenantID           string
+	Name               string
+	Image              string
+	CpuCount           int32
+	MemoryMb           int32
+	Status             string
+	Error              string
+	ResourceID         string
+	ResourceScope      []byte
+	RegisteredRevision int64
+	BuildID            string
+	ResourceAccount    string
+	RepublishSeconds   int32
+	Vercel             bool
 }
 
 func (q *Queries) UpsertSandboxTemplate(ctx context.Context, arg UpsertSandboxTemplateParams) error {
@@ -3117,6 +3357,13 @@ func (q *Queries) UpsertSandboxTemplate(ctx context.Context, arg UpsertSandboxTe
 		arg.MemoryMb,
 		arg.Status,
 		arg.Error,
+		arg.ResourceID,
+		arg.ResourceScope,
+		arg.RegisteredRevision,
+		arg.BuildID,
+		arg.ResourceAccount,
+		arg.RepublishSeconds,
+		arg.Vercel,
 	)
 	return err
 }

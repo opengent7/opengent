@@ -46,7 +46,7 @@ type ClusterInfo struct {
 
 func (c *ClusterInfo) NodeInfo(ctx context.Context) *tunnelv1.NodeInfo {
 	n := &tunnelv1.NodeInfo{
-		Hostname: c.ClusterName, AgentVersion: c.AgentVersion, Os: "linux", FormFactor: "kubernetes",
+		Hostname: c.ClusterName, AgentVersion: c.AgentVersion, Os: "linux", FormFactor: "kubernetes", DataProtection: true,
 		SandboxRuntimes: []string{"runc"}, Capacity: &tunnelv1.Resources{}, Cluster: &tunnelv1.ClusterInfo{},
 	}
 	if c.ServerVersion != nil {

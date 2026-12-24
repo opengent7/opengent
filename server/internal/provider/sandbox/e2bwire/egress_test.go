@@ -2,14 +2,19 @@ package e2bwire
 
 import (
 	"context"
+	"encoding/binary"
 	"encoding/json"
+	"io"
 	"net/http"
 	"net/http/httptest"
 	"os"
 	"os/exec"
 	"path/filepath"
 	"strings"
+	"sync/atomic"
 	"testing"
+	"testing/synctest"
+	"time"
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
@@ -89,6 +94,9 @@ func TestMountTmpfsScriptFailsClosedAndMountsThreeDirs(t *testing.T) {
 		assert.Contains(t, BaseStartScript, dir)
 	}
 	assert.Contains(t, MountTmpfsScript, "size=16m")
+	assert.Contains(t, MountTmpfsScript, "df -Pk")
+	assert.Contains(t, MountTmpfsScript, "nosuid")
+	assert.Contains(t, MountTmpfsScript, "stat -c %u")
 	assert.NotContains(t, MountTmpfsScript, "|| echo")
 
 	sh, err := exec.LookPath("sh")
@@ -130,6 +138,66 @@ func TestCreateBodyEphemeralAndNeverIncludesToken(t *testing.T) {
 	assert.Equal(t, true, durableBody["autoPause"])
 }
 
+func TestTokenDeliveryUsesOneShotRPCAndNeverStartsInitWithToken(t *testing.T) {
+	var starts atomic.Int32
+	var delivered, sawInitToken atomic.Bool
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		switch r.URL.Path {
+		case "/v2/sandboxes":
+			_, _ = w.Write([]byte(`[ {"sandboxID":"sb_live","state":"running","startedAt":"2026-12-01T00:00:00Z","metadata":{"opengent.instance":"ins_eph","opengent.tenant":"tnt_1"}} ]`))
+		case "/sandboxes/sb_live/connect":
+			_, _ = w.Write([]byte(`{"sandboxID":"sb_live","envdAccessToken":"temporary"}`))
+		case "/process.Process/Start":
+			starts.Add(1)
+			raw, err := io.ReadAll(r.Body)
+			if !assert.NoError(t, err) || !assert.Greater(t, len(raw), 5) {
+				w.WriteHeader(http.StatusBadRequest)
+				return
+			}
+			assert.Zero(t, raw[0])
+			assert.EqualValues(t, len(raw)-5, binary.BigEndian.Uint32(raw[1:5]))
+			var req struct {
+				Process struct {
+					Args []string          `json:"args"`
+					Envs map[string]string `json:"envs"`
+				} `json:"process"`
+			}
+			if !assert.NoError(t, json.Unmarshal(raw[5:], &req)) || !assert.Greater(t, len(req.Process.Args), 1) {
+				w.WriteHeader(http.StatusBadRequest)
+				return
+			}
+			if strings.Contains(req.Process.Args[1], "og-init") && (req.Process.Envs[sandbox.TokenEnv] != "" || req.Process.Envs[TokenDeliveryEnv] != "") {
+				sawInitToken.Store(true)
+			}
+			if strings.Contains(req.Process.Args[1], "bootstrap-token") && req.Process.Envs[TokenDeliveryEnv] == "ogi-one-shot-test" {
+				delivered.Store(true)
+			}
+			w.Header().Set("Content-Type", "application/connect+json")
+			const payload = `{"event":{"end":{"exitCode":0,"status":"ok"}}}`
+			var header [5]byte
+			binary.BigEndian.PutUint32(header[1:], uint32(len(payload)))
+			_, err = w.Write(header[:])
+			assert.NoError(t, err)
+			_, err = io.WriteString(w, payload)
+			assert.NoError(t, err)
+		default:
+			w.WriteHeader(http.StatusNotFound)
+		}
+	}))
+	defer srv.Close()
+	c := &Client{HTTP: srv.Client()}
+	target := sandbox.Target{ID: "target", TenantID: "tnt_1", SandboxURL: srv.URL, Endpoint: srv.URL}
+	inst := provider.Instance{ID: "ins_eph", TenantID: "tnt_1", TargetID: "target"}
+	require.NoError(t, c.RunScript(context.Background(), target, Session{SandboxID: "sb_live"}, BaseStartScript, map[string]string{sandbox.TokenEnv: "ogi-one-shot-test"}, nil))
+	require.NoError(t, c.DeliverToken(context.Background(), target, inst, "ogi-one-shot-test"))
+	require.Equal(t, int32(2), starts.Load())
+	require.False(t, sawInitToken.Load())
+	require.True(t, delivered.Load())
+	require.Contains(t, DeliverBootstrapTokenScript, `"$`+TokenDeliveryEnv+`"`)
+	require.Contains(t, DeliverBootstrapTokenScript, "instance.pem", "a retry after successful enrollment must not re-publish a consumed token")
+	require.Contains(t, DeliverBootstrapTokenScript, ".needs-token")
+}
+
 func TestVerifyEphemeralAbsentHandleAndPagination(t *testing.T) {
 	ctx := context.Background()
 	inst := provider.Instance{ID: "ins_eph", TenantID: "tnt_1", DataClass: "ephemeral"}
@@ -138,13 +206,13 @@ func TestVerifyEphemeralAbsentHandleAndPagination(t *testing.T) {
 		srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 			if r.URL.Path == "/sandboxes/sb_live" {
 				w.WriteHeader(http.StatusOK)
-				_, _ = w.Write([]byte(`{"sandboxID":"sb_live"}`))
+				_, _ = w.Write([]byte(`{"sandboxID":"sb_live","metadata":{"opengent.instance":"ins_eph","opengent.tenant":"tnt_1"}}`))
 				return
 			}
 			w.WriteHeader(http.StatusNotFound)
 		}))
 		defer srv.Close()
-		c := &Client{Prefix: "e2b", HTTP: srv.Client()}
+		c := &Client{Prefix: "e2b", HTTP: srv.Client(), PollInterval: time.Millisecond}
 		absent, err := c.VerifyEphemeralAbsent(ctx, sandbox.Target{Endpoint: srv.URL, APIKey: "k"}, inst, "sb_live")
 		require.NoError(t, err)
 		assert.False(t, absent)
@@ -161,10 +229,10 @@ func TestVerifyEphemeralAbsentHandleAndPagination(t *testing.T) {
 				_, _ = w.Write([]byte(`[]`))
 				return
 			}
-			_, _ = w.Write([]byte(`[{"sandboxID":"sb_page2","state":"running"}]`))
+			_, _ = w.Write([]byte(`[{"sandboxID":"sb_page2","state":"running","metadata":{"opengent.instance":"ins_eph","opengent.tenant":"tnt_1"}}]`))
 		}))
 		defer srv.Close()
-		c := &Client{Prefix: "e2b", HTTP: srv.Client()}
+		c := &Client{Prefix: "e2b", HTTP: srv.Client(), PollInterval: time.Millisecond}
 		absent, err := c.VerifyEphemeralAbsent(ctx, sandbox.Target{Endpoint: srv.URL, APIKey: "k"}, inst, "sb_gone")
 		require.NoError(t, err)
 		assert.False(t, absent)
@@ -184,10 +252,96 @@ func TestVerifyEphemeralAbsentHandleAndPagination(t *testing.T) {
 			_, _ = w.Write([]byte(`[]`))
 		}))
 		defer srv.Close()
-		c := &Client{Prefix: "e2b", HTTP: srv.Client()}
+		c := &Client{Prefix: "e2b", HTTP: srv.Client(), PollInterval: time.Millisecond}
 		absent, err := c.VerifyEphemeralAbsent(ctx, sandbox.Target{Endpoint: srv.URL, APIKey: "k"}, inst, "sb_gone")
 		require.NoError(t, err)
 		assert.True(t, absent)
-		assert.Equal(t, 2, pages)
+		assert.Equal(t, 4, pages)
+	})
+}
+
+func TestHostRoutedTokenDelivery(t *testing.T) {
+	for _, tc := range []struct {
+		name, domain, current, state string
+		starts                       int32
+	}{
+		{"same session", "proxy.test", "sb-live", "running", 2},
+		{"padded domain", " proxy.test ", "sb-live", "running", 2},
+		{"missing domain", "", "sb-live", "running", 0},
+		{"wrong route", "wrong.test", "sb-live", "running", 0},
+		{"replaced", "proxy.test", "sb-other", "running", 1},
+		{"paused", "proxy.test", "sb-live", "paused", 1},
+		{"disappeared", "proxy.test", "", "", 1},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			var starts atomic.Int32
+			srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				switch r.URL.Path {
+				case "/v2/sandboxes":
+					items := []Listed{}
+					if tc.current != "" {
+						items = append(items, Listed{SandboxID: tc.current, State: tc.state, Metadata: map[string]string{MetaInstance: "ins", MetaTenant: "tenant"}})
+					}
+					_ = json.NewEncoder(w).Encode(items)
+				case "/sandboxes/sb-live/connect":
+					_ = json.NewEncoder(w).Encode(Session{SandboxID: "sb-live", Domain: &tc.domain})
+				case "/process.Process/Start":
+					if r.Host != "49983-sb-live.proxy.test" || r.Header.Get("E2b-Sandbox-Id") != "sb-live" {
+						w.WriteHeader(http.StatusNotFound)
+						return
+					}
+					n := starts.Add(1)
+					raw, err := io.ReadAll(r.Body)
+					assert.NoError(t, err)
+					assert.Equal(t, n > 1, strings.Contains(string(raw), "test-only-value"))
+					const payload = `{"event":{"end":{"exitCode":0}}}`
+					var header [5]byte
+					binary.BigEndian.PutUint32(header[1:], uint32(len(payload)))
+					_, _ = w.Write(header[:])
+					_, _ = io.WriteString(w, payload)
+				default:
+					t.Errorf("unexpected request %s", r.URL.Path)
+					w.WriteHeader(http.StatusBadRequest)
+				}
+			}))
+			defer srv.Close()
+			c := &Client{HTTP: srv.Client(), EnvdRoute: RouteHost}
+			target := sandbox.Target{TenantID: "tenant", Endpoint: srv.URL, SandboxURL: srv.URL}
+			inst := provider.Instance{ID: "ins", TenantID: "tenant"}
+			sess := Session{SandboxID: "sb-live", Domain: &tc.domain}
+			err := c.StartRuntime(t.Context(), target, inst, sess, BaseStartScript, map[string]string{TokenDeliveryEnv: "test-only-value"}, nil, "test-only-value")
+			require.Equal(t, tc.starts, starts.Load())
+			if tc.starts == 2 {
+				require.NoError(t, err)
+				require.NoError(t, c.DeliverToken(t.Context(), target, inst, "test-only-value"))
+				require.EqualValues(t, 3, starts.Load())
+			} else {
+				require.Error(t, err)
+				require.NotContains(t, err.Error(), "test-only-value")
+			}
+		})
+	}
+}
+
+type emptySandboxTransport struct{ reads int }
+
+func (t *emptySandboxTransport) RoundTrip(_ *http.Request) (*http.Response, error) {
+	t.reads++
+	return &http.Response{StatusCode: http.StatusOK, Body: io.NopCloser(strings.NewReader("[]"))}, nil
+}
+
+func TestAbsencePollBudget(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		transport := &emptySandboxTransport{}
+		client := Client{HTTP: &http.Client{Transport: transport}, AbsencePolls: MissingPolls}
+		ctx, cancel := context.WithTimeout(t.Context(), 60*time.Second)
+		defer cancel()
+		inst := provider.Instance{ID: "instance", TenantID: "tenant"}
+		target := sandbox.Target{Endpoint: "https://space.test", TenantID: inst.TenantID}
+		require.NoError(t, client.Delete(ctx, target, provider.DeleteRequest{Instance: inst}))
+		absent, err := client.VerifyEphemeralAbsent(ctx, target, inst, "")
+		require.NoError(t, err)
+		require.True(t, absent)
+		require.Equal(t, 2*(MissingPolls+1), transport.reads)
 	})
 }

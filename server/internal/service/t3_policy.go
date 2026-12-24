@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"slices"
 	"strings"
+	"time"
 
 	"github.com/jackc/pgx/v5"
 
@@ -16,6 +17,7 @@ import (
 	"github.com/opengent7/opengent/server/internal/capability/skillscan"
 	"github.com/opengent7/opengent/server/internal/domain"
 	"github.com/opengent7/opengent/server/internal/pkg/errs"
+	"github.com/opengent7/opengent/server/internal/runtimeagent"
 	"github.com/opengent7/opengent/server/internal/store"
 	"github.com/opengent7/opengent/server/internal/store/sqlc"
 )
@@ -36,6 +38,8 @@ type PlatformT3PolicyView struct {
 	AllowLinkedEnvironments     bool                                `json:"allow_linked_environments"`
 	ManagedSettings             map[string]T3ManagedSettingRuleView `json:"managed_settings"`
 	AllowedSettingKeys          []string                            `json:"allowed_setting_keys"`
+	Runnable                    bool                                `json:"runnable"`
+	Conflicts                   []domain.T3PolicyConflict           `json:"conflicts"`
 }
 
 type UpdatePlatformT3PolicyInput struct {
@@ -75,6 +79,9 @@ type TenantT3PolicyView struct {
 	PlatformAllowPreviewTunnel          bool                                `json:"platform_allow_preview_tunnel"`
 	PlatformAllowWorktreeLayoutCommands bool                                `json:"platform_allow_worktree_layout_commands"`
 	PlatformAllowLinkedEnvironments     bool                                `json:"platform_allow_linked_environments"`
+	PlatformManagedSettings             map[string]T3ManagedSettingRuleView `json:"platform_managed_settings"`
+	Runnable                            bool                                `json:"runnable"`
+	Conflicts                           []domain.T3PolicyConflict           `json:"conflicts"`
 }
 
 type UpdateTenantT3PolicyInput struct {
@@ -95,19 +102,43 @@ type PreviewTenantT3PolicyInput struct {
 }
 
 type TenantT3PolicyPreviewView struct {
-	Scope           string         `json:"scope"`
-	InstanceID      string         `json:"instance_id,omitempty"`
-	PolicyJSON      map[string]any `json:"policy_json"`
-	EffectiveDigest string         `json:"effective_digest"`
-	DesiredDigest   string         `json:"desired_digest,omitempty"`
-	AppliedDigest   string         `json:"applied_digest,omitempty"`
-	RestartRequired bool           `json:"restart_required"`
-	LockedSettings  []string       `json:"locked_settings"`
+	Scope                 string                 `json:"scope"`
+	InstanceID            string                 `json:"instance_id,omitempty"`
+	PolicyJSON            map[string]any         `json:"policy_json"`
+	EffectiveDigest       string                 `json:"effective_digest"`
+	DesiredDigest         string                 `json:"desired_digest,omitempty"`
+	AppliedDigest         string                 `json:"applied_digest,omitempty"`
+	RestartRequired       bool                   `json:"restart_required"`
+	LockedSettings        []string               `json:"locked_settings"`
+	PolicyApplication     *PolicyApplicationView `json:"policy_application,omitempty"`
+	DesiredMCPLimitations []domain.MCPLimitation `json:"desired_mcp_limitations,omitempty"`
+}
+
+type PolicyApplicationView struct {
+	State string `json:"state"`
+	domain.PolicyReceipt
 }
 
 type T3PolicyService struct {
-	store Store
-	audit *audit.Recorder
+	agentPackages  *AgentPackageDelivery
+	store          Store
+	instanceSync   CapabilitySyncer
+	audit          *audit.Recorder
+	runtimeStatus  func(context.Context, sqlc.AgentInstance) (runtimeagent.StatusResponse, error)
+	gatewayEnabled bool
+}
+
+func (s *T3PolicyService) SetAgentPackageDelivery(d *AgentPackageDelivery) {
+	s.agentPackages = d
+}
+
+func (s *T3PolicyService) SetPolicyRuntime(status func(context.Context, sqlc.AgentInstance) (runtimeagent.StatusResponse, error), gatewayEnabled bool) {
+	s.runtimeStatus = status
+	s.gatewayEnabled = gatewayEnabled
+}
+
+func (s *T3PolicyService) SetInstanceSyncer(syncer CapabilitySyncer) {
+	s.instanceSync = syncer
 }
 
 func NewT3PolicyService(s Store, rec *audit.Recorder) *T3PolicyService {
@@ -120,11 +151,18 @@ func (s *T3PolicyService) GetPlatformPolicy(ctx context.Context) (PlatformT3Poli
 	}
 	var out PlatformT3PolicyView
 	err := s.store.WithScope(ctx, store.Scope{Platform: true, ReadOnly: true}, func(q *sqlc.Queries) error {
-		plat, err := loadPlatformT3Policy(ctx, q)
+		raw, err := q.GetPlatformT3Policy(ctx)
+		if err != nil {
+			return err
+		}
+		plat, legacyURL, err := domain.ParseStoredPlatformT3Policy(raw)
 		if err != nil {
 			return err
 		}
 		out = platformT3PolicyView(plat)
+		if legacyURL != "" {
+			out.SupportURL = legacyURL
+		}
 		return nil
 	})
 	if err != nil {
@@ -141,19 +179,22 @@ func (s *T3PolicyService) UpdatePlatformPolicy(ctx context.Context, in UpdatePla
 		return PlatformT3PolicyView{}, err
 	}
 	var out PlatformT3PolicyView
-	err := s.store.WithScopeTx(ctx, store.Scope{Platform: true}, func(q *sqlc.Queries, _ pgx.Tx) error {
+	err := s.store.WithScopeTx(ctx, store.Scope{Platform: true}, func(q *sqlc.Queries, tx pgx.Tx) error {
 		raw, err := q.LockPlatformT3Policy(ctx)
 		if err != nil {
 			return err
 		}
-		prev, err := domain.ParsePlatformT3Policy(raw)
+		prev, legacyURL, err := domain.ParseStoredPlatformT3Policy(raw)
 		if err != nil {
-			prev = domain.DefaultPlatformT3Policy()
+			return t3PolicyBlocked("invalid_platform_policy", nil)
 		}
 		next := applyPlatformT3PolicyPatch(prev, in)
 		norm, err := next.NormalizeAndValidate()
 		if err != nil {
 			return mapT3PolicyError(err, true)
+		}
+		if !slices.Contains(norm.AllowedClients, domain.T3PolicyClientLocalBrowser) {
+			return invalidArgument("allowed_clients", errors.New("platform policy must include local-browser"))
 		}
 		encoded, err := norm.JSON()
 		if err != nil {
@@ -165,7 +206,7 @@ func (s *T3PolicyService) UpdatePlatformPolicy(ctx context.Context, in UpdatePla
 		}
 		persisted, err := domain.ParsePlatformT3Policy(saved)
 		if err != nil {
-			persisted = norm
+			return err
 		}
 		if err := s.audit.Record(ctx, q, audit.Entry{
 			Action:       "updatePlatformT3Policy",
@@ -184,25 +225,30 @@ func (s *T3PolicyService) UpdatePlatformPolicy(ctx context.Context, in UpdatePla
 		}); err != nil {
 			return err
 		}
-		if !prev.Equal(persisted) {
-			tenantIDs, err := q.ListActiveTenantIDs(ctx)
+		if legacyURL != "" || !prev.Equal(persisted) {
+			tenantIDs, err := q.ListPolicyTenantIDs(ctx)
 			if err != nil {
 				return err
 			}
 			for _, tid := range tenantIDs {
-				ten, err := loadTenantT3Policy(ctx, q, tid)
+				tenantRaw, err := q.LockTenantT3Policy(ctx, tid)
 				if err != nil {
 					if errors.Is(err, pgx.ErrNoRows) {
 						continue
 					}
 					return err
 				}
+				ten, err := domain.ParseTenantT3Policy(tenantRaw)
+				if err != nil {
+					return fmt.Errorf("parse locked tenant %s T3 policy: %w", tid, err)
+				}
 				prevEff := domain.ResolveEffectiveT3Policy(prev, ten)
 				nextEff := domain.ResolveEffectiveT3Policy(persisted, ten)
-				if prevEff.Equal(nextEff) {
+				removeInheritedLink := legacyURL != "" && prevEff.SupportURL == ""
+				if prevEff.Equal(nextEff) && !removeInheritedLink {
 					continue
 				}
-				if err := reconcileTenantPolicyDigests(ctx, q, tid, nextEff); err != nil {
+				if err := s.reconcileTenantPolicyDigests(ctx, q, tx, tid, prevEff, nextEff); err != nil {
 					return err
 				}
 			}
@@ -225,7 +271,7 @@ func (s *T3PolicyService) GetTenantPolicy(ctx context.Context) (TenantT3PolicyVi
 		return TenantT3PolicyView{}, err
 	}
 	var out TenantT3PolicyView
-	err = s.store.WithScope(ctx, store.Scope{TenantID: sc.TenantID, ReadOnly: true}, func(q *sqlc.Queries) error {
+	err = s.store.WithScope(ctx, store.Scope{TenantID: sc.TenantID, ReadOnly: true, RepeatableRead: true}, func(q *sqlc.Queries) error {
 		plat, err := loadPlatformT3Policy(ctx, q)
 		if err != nil {
 			return err
@@ -255,10 +301,14 @@ func (s *T3PolicyService) UpdateTenantPolicy(ctx context.Context, in UpdateTenan
 		return TenantT3PolicyView{}, err
 	}
 	var out TenantT3PolicyView
-	err = s.store.WithScopeTx(ctx, store.Scope{TenantID: sc.TenantID}, func(q *sqlc.Queries, _ pgx.Tx) error {
-		plat, err := loadPlatformT3Policy(ctx, q)
+	err = s.store.WithScopeTx(ctx, store.Scope{TenantID: sc.TenantID}, func(q *sqlc.Queries, tx pgx.Tx) error {
+		platformRaw, err := q.GetPlatformT3PolicyForShare(ctx)
 		if err != nil {
 			return err
+		}
+		plat, err := domain.ParsePlatformT3Policy(platformRaw)
+		if err != nil {
+			return fmt.Errorf("parse shared-locked platform T3 policy: %w", err)
 		}
 		raw, err := q.LockTenantT3Policy(ctx, sc.TenantID)
 		if err != nil {
@@ -266,12 +316,12 @@ func (s *T3PolicyService) UpdateTenantPolicy(ctx context.Context, in UpdateTenan
 		}
 		prev, err := domain.ParseTenantT3Policy(raw)
 		if err != nil {
-			prev = domain.DefaultTenantT3Policy()
+			return t3PolicyBlocked("invalid_tenant_policy", nil)
 		}
 		next := applyTenantT3PolicyPatch(prev, in)
-		norm, err := next.NormalizeAndValidate(plat)
+		norm, err := normalizeTenantPolicyForWrite(next, plat)
 		if err != nil {
-			return mapT3PolicyError(err, false)
+			return err
 		}
 		encoded, err := norm.JSON()
 		if err != nil {
@@ -286,7 +336,7 @@ func (s *T3PolicyService) UpdateTenantPolicy(ctx context.Context, in UpdateTenan
 		}
 		persisted, err := domain.ParseTenantT3Policy(saved)
 		if err != nil {
-			persisted = norm
+			return err
 		}
 		if err := s.audit.Record(ctx, q, audit.Entry{
 			Action:       "updateTenantT3Policy",
@@ -308,7 +358,7 @@ func (s *T3PolicyService) UpdateTenantPolicy(ctx context.Context, in UpdateTenan
 		prevEff := domain.ResolveEffectiveT3Policy(plat, prev)
 		nextEff := domain.ResolveEffectiveT3Policy(plat, persisted)
 		if !prevEff.Equal(nextEff) {
-			if err := reconcileTenantPolicyDigests(ctx, q, sc.TenantID, nextEff); err != nil {
+			if err := s.reconcileTenantPolicyDigests(ctx, q, tx, sc.TenantID, prevEff, nextEff); err != nil {
 				return err
 			}
 		}
@@ -331,8 +381,10 @@ func (s *T3PolicyService) PreviewTenantPolicy(ctx context.Context, in PreviewTen
 	}
 	instID := strings.TrimSpace(in.InstanceID)
 	var out TenantT3PolicyPreviewView
-	scope := store.Scope{TenantID: sc.TenantID, ReadOnly: instID == ""}
-	err = s.store.WithScope(ctx, scope, func(q *sqlc.Queries) error {
+	scope := store.Scope{TenantID: sc.TenantID, UserID: p.UserID, ReadOnly: instID == "", RepeatableRead: true}
+	var probe *sqlc.AgentInstance
+	var status *runtimeagent.StatusResponse
+	preview := func(q *sqlc.Queries) error {
 		plat, err := loadPlatformT3Policy(ctx, q)
 		if err != nil {
 			return err
@@ -343,19 +395,20 @@ func (s *T3PolicyService) PreviewTenantPolicy(ctx context.Context, in PreviewTen
 		}
 		if in.DraftPolicy != nil {
 			ten = applyTenantT3PolicyPatch(ten, *in.DraftPolicy)
-			ten, err = ten.NormalizeAndValidate(plat)
+			ten, err = normalizeTenantPolicyForWrite(ten, plat)
 			if err != nil {
-				return mapT3PolicyError(err, false)
+				return err
 			}
 		}
 		effective := domain.ResolveEffectiveT3Policy(plat, ten)
+		if !effective.Runnable {
+			return t3PolicyBlocked("policy_not_runnable", effective.Conflicts)
+		}
 
 		if instID == "" {
-			managedOnly := false
-			if rawSec, serr := q.GetTenantSecurityPolicy(ctx, sc.TenantID); serr == nil {
-				if sec, perr := domain.ParseSecurityPolicy(rawSec); perr == nil {
-					managedOnly = sec.CapabilitiesManagedOnly()
-				}
+			managedOnly, err := instanceManagedOnly(ctx, q, sqlc.AgentInstance{TenantID: sc.TenantID})
+			if err != nil {
+				return err
 			}
 			baseDoc := domain.BuildManagedPolicyDocument(domain.ManagedPolicyInput{
 				Organization: effective.Organization,
@@ -384,35 +437,60 @@ func (s *T3PolicyService) PreviewTenantPolicy(ctx context.Context, in PreviewTen
 			return notFoundOr(err, "instance")
 		}
 		if inst.OwnerID != p.UserID {
-			mem, merr := q.GetMembership(ctx, sqlc.GetMembershipParams{TenantID: sc.TenantID, UserID: p.UserID})
-			if merr != nil || mem.Status != "active" || mem.Role != authz.TenantAdmin {
+			if probe != nil {
 				return errs.NotFound("instance")
 			}
+			mem, err := q.GetMembership(ctx, sqlc.GetMembershipParams{TenantID: sc.TenantID, UserID: p.UserID})
+			if err != nil {
+				return notFoundOr(err, "instance")
+			}
+			if mem.Status != "active" || mem.Role != authz.TenantAdmin {
+				return errs.NotFound("instance")
+			}
+		} else if probe != nil || s.canObservePolicyRuntime(ctx, inst) {
+			if err := authorizePolicyObservation(ctx, q, inst); err != nil {
+				return err
+			}
+			if probe == nil {
+				probe = &inst
+				return nil
+			}
+			if !samePolicyObservation(*probe, inst) {
+				status = nil
+			}
 		}
-		doc, err := synthesizeInstanceManagedPolicy(ctx, q, inst, effective)
+		projection, err := s.projectInstancePolicy(ctx, q, inst, effective, status)
 		if err != nil {
 			return err
 		}
-		raw, err := domain.MarshalManagedPolicy(doc)
-		if err != nil {
+		raw := projection.ManagedPolicy
+		var doc domain.ManagedPolicyDocument
+		if err := json.Unmarshal(raw, &doc); err != nil {
 			return err
 		}
 		var policyObj map[string]any
 		if err := json.Unmarshal(raw, &policyObj); err != nil {
 			return err
 		}
-		effectiveDigest := domain.ManagedPolicyDigest(raw)
-		restartRequired := inst.PolicyRestartRequiredAt.Valid ||
+		effectiveDigest := projection.ManagedPolicyDigest()
+		application := previewPolicyApplication(inst, status, projection)
+		limitations := legacyMCPLimitations(projection.LegacyUnsupportedMCPs)
+		if projection.ManagedProjection != nil {
+			limitations = projection.ManagedProjection.MCPLimitations
+		}
+		restartRequired := inst.PolicyRestartRequiredAt.Valid || policyInputsRequireRestart(inst) ||
 			(inst.AppliedManagedPolicyDigest != "" && effectiveDigest != inst.AppliedManagedPolicyDigest)
 		out = TenantT3PolicyPreviewView{
-			Scope:           "instance",
-			InstanceID:      inst.ID,
-			PolicyJSON:      policyObj,
-			EffectiveDigest: effectiveDigest,
-			DesiredDigest:   inst.DesiredManagedPolicyDigest,
-			AppliedDigest:   inst.AppliedManagedPolicyDigest,
-			RestartRequired: restartRequired,
-			LockedSettings:  domain.ManagedPolicyLockedSettings(doc),
+			Scope:                 "instance",
+			InstanceID:            inst.ID,
+			PolicyJSON:            policyObj,
+			EffectiveDigest:       effectiveDigest,
+			DesiredDigest:         inst.DesiredManagedPolicyDigest,
+			AppliedDigest:         inst.AppliedManagedPolicyDigest,
+			RestartRequired:       restartRequired,
+			LockedSettings:        domain.ManagedPolicyLockedSettings(doc),
+			PolicyApplication:     application,
+			DesiredMCPLimitations: limitations,
 		}
 		return s.audit.Record(ctx, q, audit.Entry{
 			Action:       "previewTenantT3Policy",
@@ -423,31 +501,136 @@ func (s *T3PolicyService) PreviewTenantPolicy(ctx context.Context, in PreviewTen
 				"effective_digest": effectiveDigest,
 			},
 		})
-	})
+	}
+	err = s.store.WithScope(ctx, scope, preview)
+	if err == nil && probe != nil {
+		status = currentRuntimeObservation(ctx, *probe, s.runtimeStatus)
+		err = s.store.WithScope(ctx, scope, preview)
+	}
 	if err != nil {
 		return TenantT3PolicyPreviewView{}, fmt.Errorf("preview tenant T3 policy: %w", err)
 	}
 	return out, nil
 }
 
+func (s *T3PolicyService) canObservePolicyRuntime(ctx context.Context, inst sqlc.AgentInstance) bool {
+	id, ok := auth.FromContext(ctx)
+	return s.runtimeStatus != nil && ok && id.UserID == inst.OwnerID && id.SessionID != "" && id.TokenID == "" &&
+		inst.State == string(domain.StateRunning) && inst.RuntimeRunOpID.Valid && inst.RuntimeRunOpID.String != "" &&
+		inst.RuntimeRunOpID.String == inst.T3MigrationObservedRunOpID && inst.T3MigrationBootEpoch != "" && inst.T3MigrationConfigSeq > 0
+}
+
+func authorizePolicyObservation(ctx context.Context, q *sqlc.Queries, inst sqlc.AgentInstance) error {
+	now := time.Now()
+	if err := checkLoginSession(ctx, q, now); err != nil {
+		return err
+	}
+	_, decision, err := loadAccessDecision(ctx, q, inst.TenantID, inst.ID, inst.OwnerID, now, false)
+	if err != nil {
+		return err
+	}
+	if decision.Kind != instanceAccessOwner {
+		return errs.NotFound("instance")
+	}
+	return decisionError(decision)
+}
+
+func samePolicyObservation(before, after sqlc.AgentInstance) bool {
+	return sameInstanceRun(before, after) && after.State == string(domain.StateRunning) &&
+		before.RuntimeRunOpID == after.RuntimeRunOpID && before.T3MigrationObservedRunOpID == after.T3MigrationObservedRunOpID &&
+		before.T3MigrationConfigSeq == after.T3MigrationConfigSeq && before.T3MigrationBootEpoch == after.T3MigrationBootEpoch &&
+		before.T3MigrationMaxSeenBootID == after.T3MigrationMaxSeenBootID &&
+		before.CapabilitySyncRevision == after.CapabilitySyncRevision && before.CapabilityDesiredRevision == after.CapabilityDesiredRevision &&
+		before.PolicyRemotePending == after.PolicyRemotePending
+}
+
+func normalizeTenantPolicyForWrite(tenant domain.TenantT3Policy, platform domain.PlatformT3Policy) (domain.TenantT3Policy, error) {
+	normalized, err := tenant.NormalizeAndValidate(platform)
+	if err == nil {
+		tenant = normalized
+	}
+	effective := domain.ResolveEffectiveT3Policy(platform, tenant)
+	if conflicts := tenantPolicyConflicts(tenant, effective); len(conflicts) > 0 {
+		return domain.TenantT3Policy{}, tenantPolicyConflictsError(conflicts)
+	}
+	if err != nil {
+		return domain.TenantT3Policy{}, mapT3PolicyError(err, false)
+	}
+	return normalized, nil
+}
+
+func tenantPolicyConflicts(tenant domain.TenantT3Policy, effective domain.EffectiveT3Policy) []domain.T3PolicyConflict {
+	const key = "defaultRuntimeMode"
+	conflicts := effective.Conflicts
+	requested, ok := tenant.ManagedSettings[key].Value.(string)
+	if !ok || requested == effective.ManagedSettings[key].Value {
+		return conflicts
+	}
+	for _, conflict := range conflicts {
+		if conflict.Field == "managed_settings" && conflict.Key == key {
+			return conflicts
+		}
+	}
+	return append(conflicts, domain.T3PolicyConflict{Field: "managed_settings", Key: key, Reason: "platform_ceiling"})
+}
+
+func tenantPolicyConflictsError(conflicts []domain.T3PolicyConflict) error {
+	return errs.New(errs.CodeInvalidArgument, "tenant T3 policy conflicts with the platform policy").WithDetails(map[string]any{
+		"field": "policy", "conflicts": conflicts,
+	})
+}
+
+func effectivePolicyForTenant(ctx context.Context, q *sqlc.Queries, tenantID string) (domain.EffectiveT3Policy, error) {
+	plat, err := loadPlatformT3Policy(ctx, q)
+	if err != nil {
+		return domain.EffectiveT3Policy{}, err
+	}
+	ten, err := loadTenantT3Policy(ctx, q, tenantID)
+	if err != nil {
+		return domain.EffectiveT3Policy{}, notFoundOr(err, "tenant")
+	}
+	return domain.ResolveEffectiveT3Policy(plat, ten), nil
+}
+
 func (s *T3PolicyService) EffectivePolicyForTenant(ctx context.Context, tenantID string) (domain.EffectiveT3Policy, error) {
 	var out domain.EffectiveT3Policy
-	err := s.store.WithScope(ctx, store.Scope{TenantID: tenantID, ReadOnly: true}, func(q *sqlc.Queries) error {
-		plat, err := loadPlatformT3Policy(ctx, q)
-		if err != nil {
-			return err
-		}
-		ten, err := loadTenantT3Policy(ctx, q, tenantID)
-		if err != nil {
-			return notFoundOr(err, "tenant")
-		}
-		out = domain.ResolveEffectiveT3Policy(plat, ten)
-		return nil
+	err := s.store.WithScope(ctx, store.Scope{TenantID: tenantID, ReadOnly: true, RepeatableRead: true}, func(q *sqlc.Queries) error {
+		var err error
+		out, err = effectivePolicyForTenant(ctx, q, tenantID)
+		return err
 	})
 	if err != nil {
 		return domain.EffectiveT3Policy{}, fmt.Errorf("resolve effective T3 policy for %s: %w", tenantID, err)
 	}
+	if !out.Runnable {
+		return domain.EffectiveT3Policy{}, t3PolicyBlocked("policy_not_runnable", out.Conflicts)
+	}
 	return out, nil
+}
+
+func checkInstanceRemotePolicy(ctx context.Context, q *sqlc.Queries, tenantID string, remotePending bool) error {
+	if remotePending {
+		return t3PolicyBlocked("policy_generation_pending", nil)
+	}
+	effective, err := effectivePolicyForTenant(ctx, q, tenantID)
+	if err != nil {
+		return err
+	}
+	if !effective.Runnable {
+		return t3PolicyBlocked("policy_not_runnable", effective.Conflicts)
+	}
+	if !slices.Contains(effective.Clients, domain.T3PolicyClientRemote) {
+		return t3PolicyBlocked("remote_client_disabled", effective.Conflicts)
+	}
+	return nil
+}
+
+func t3PolicyBlocked(reason string, conflicts []domain.T3PolicyConflict) error {
+	return errs.New(errs.CodeT3PolicyBlocked, "instance access is blocked by the effective T3 policy").WithDetails(map[string]any{
+		"reason":      reason,
+		"conflicts":   conflicts,
+		"remediation": "review platform and tenant T3 policy, then apply a policy generation confirmed by the runtime",
+	})
 }
 
 func (s *T3PolicyService) EffectivePolicyJSON(ctx context.Context, tenantID string) (json.RawMessage, error) {
@@ -473,14 +656,11 @@ func authorizePlatformT3Policy(ctx context.Context) error {
 func loadPlatformT3Policy(ctx context.Context, q *sqlc.Queries) (domain.PlatformT3Policy, error) {
 	raw, err := q.GetPlatformT3Policy(ctx)
 	if err != nil {
-		if errors.Is(err, pgx.ErrNoRows) {
-			return domain.DefaultPlatformT3Policy(), nil
-		}
 		return domain.PlatformT3Policy{}, err
 	}
 	plat, err := domain.ParsePlatformT3Policy(raw)
 	if err != nil {
-		return domain.DefaultPlatformT3Policy(), nil
+		return domain.PlatformT3Policy{}, err
 	}
 	return plat, nil
 }
@@ -492,7 +672,7 @@ func loadTenantT3Policy(ctx context.Context, q *sqlc.Queries, tenantID string) (
 	}
 	ten, err := domain.ParseTenantT3Policy(raw)
 	if err != nil {
-		return domain.DefaultTenantT3Policy(), nil
+		return domain.TenantT3Policy{}, err
 	}
 	return ten, nil
 }
@@ -590,6 +770,7 @@ func cloneT3ManagedSettingMap(in map[string]domain.T3ManagedSettingRule) map[str
 }
 
 func platformT3PolicyView(p domain.PlatformT3Policy) PlatformT3PolicyView {
+	eff := domain.ResolveEffectiveT3Policy(p, domain.DefaultTenantT3Policy())
 	clients := slices.Clone(p.AllowedClients)
 	if clients == nil {
 		clients = []string{}
@@ -605,6 +786,8 @@ func platformT3PolicyView(p domain.PlatformT3Policy) PlatformT3PolicyView {
 		AllowLinkedEnvironments:     p.AllowLinkedEnvironments,
 		ManagedSettings:             viewManagedSettingsFromDomain(p.ManagedSettings),
 		AllowedSettingKeys:          domain.AllowedT3SettingKeysSlice(),
+		Runnable:                    eff.Runnable,
+		Conflicts:                   eff.Conflicts,
 	}
 }
 
@@ -647,6 +830,9 @@ func tenantT3PolicyView(plat domain.PlatformT3Policy, ten domain.TenantT3Policy)
 		PlatformAllowPreviewTunnel:          plat.AllowPreviewTunnel,
 		PlatformAllowWorktreeLayoutCommands: plat.AllowWorktreeLayoutCommands,
 		PlatformAllowLinkedEnvironments:     plat.AllowLinkedEnvironments,
+		PlatformManagedSettings:             viewManagedSettingsFromDomain(plat.ManagedSettings),
+		Runnable:                            eff.Runnable,
+		Conflicts:                           tenantPolicyConflicts(ten, eff),
 	}
 }
 
@@ -673,7 +859,19 @@ func mapT3PolicyError(err error, platform bool) error {
 	return invalidArgument(field, err)
 }
 
-func reconcileTenantPolicyDigests(ctx context.Context, q *sqlc.Queries, tenantID string, effective domain.EffectiveT3Policy) error {
+func (s *T3PolicyService) reconcileTenantPolicyDigests(ctx context.Context, q *sqlc.Queries, tx pgx.Tx, tenantID string, previous, effective domain.EffectiveT3Policy) error {
+	block := !previous.Runnable || !effective.Runnable || !slices.Contains(previous.Clients, domain.T3PolicyClientRemote) || !slices.Contains(effective.Clients, domain.T3PolicyClientRemote)
+	if _, err := q.AdvanceTenantPolicyGeneration(ctx, sqlc.AdvanceTenantPolicyGenerationParams{TenantID: tenantID, BlockRemote: block}); err != nil {
+		return err
+	}
+	if s.instanceSync != nil {
+		if err := s.instanceSync.EnqueueCapabilitySync(ctx, tx, tenantID, ""); err != nil {
+			return fmt.Errorf("enqueue T3 policy reconciliation: %w", err)
+		}
+	}
+	if !effective.Runnable {
+		return nil
+	}
 	rows, err := q.ListRunningInstancesForSync(ctx, sqlc.ListRunningInstancesForSyncParams{
 		TenantID: tenantID,
 	})
@@ -681,15 +879,12 @@ func reconcileTenantPolicyDigests(ctx context.Context, q *sqlc.Queries, tenantID
 		return err
 	}
 	for _, inst := range rows {
-		doc, err := synthesizeInstanceManagedPolicy(ctx, q, inst, effective)
+		projected, err := s.projectInstancePolicy(ctx, q, inst, effective, nil)
 		if err != nil {
 			return err
 		}
-		desiredDigest, err := domain.ManagedPolicyDocumentDigest(doc)
-		if err != nil {
-			return err
-		}
-		if inst.AppliedManagedPolicyDigest != "" && desiredDigest == inst.AppliedManagedPolicyDigest {
+		desiredDigest := projected.ManagedPolicyDigest()
+		if !inst.PolicyRemotePending && inst.AppliedManagedPolicyDigest != "" && desiredDigest == inst.AppliedManagedPolicyDigest {
 			if _, err := q.SetInstanceManagedPolicyState(ctx, sqlc.SetInstanceManagedPolicyStateParams{
 				TenantID:             inst.TenantID,
 				ID:                   inst.ID,
@@ -714,103 +909,19 @@ func reconcileTenantPolicyDigests(ctx context.Context, q *sqlc.Queries, tenantID
 	return nil
 }
 
-func synthesizeInstanceManagedPolicy(ctx context.Context, q *sqlc.Queries, inst sqlc.AgentInstance, effective domain.EffectiveT3Policy) (domain.ManagedPolicyDocument, error) {
-	secPol := domain.DefaultSecurityPolicy()
-	if rawSec, err := q.GetTenantSecurityPolicy(ctx, inst.TenantID); err == nil {
-		if parsed, perr := domain.ParseSecurityPolicy(rawSec); perr == nil {
-			secPol = parsed
-		}
-	} else if !errors.Is(err, pgx.ErrNoRows) {
-		return domain.ManagedPolicyDocument{}, err
-	}
-	managedOnly := secPol.CapabilitiesManagedOnly()
-
-	onPool, err := q.InstanceOnPool(ctx, sqlc.InstanceOnPoolParams{TenantID: inst.TenantID, InstanceID: inst.ID})
-	if err != nil && !errors.Is(err, pgx.ErrNoRows) {
-		return domain.ManagedPolicyDocument{}, err
-	}
-
-	var availableProtocols []string
-	if routes, rerr := listProjectGatewayRoutes(ctx, q, inst.TenantID, inst.ProjectID); rerr == nil {
-		for _, proto := range instanceGatewayProtocols {
-			if len(routes.Models[proto]) > 0 {
-				availableProtocols = append(availableProtocols, proto)
-			}
-		}
-	}
-
-	state, err := loadTenantProviderState(ctx, q, inst.TenantID)
-	if err != nil && !errors.Is(err, pgx.ErrNoRows) {
-		return domain.ManagedPolicyDocument{}, err
-	}
-	_, _, effPersonal, err := loadTenantEffectivePersonalLogin(ctx, q, inst.TenantID)
-	if err != nil && !errors.Is(err, pgx.ErrNoRows) {
-		return domain.ManagedPolicyDocument{}, err
-	}
-	pol := buildInstanceProviderPolicy(state, effPersonal, availableProtocols, onPool)
-
-	var enabledDrivers []string
-	addDriver := func(drv string) {
-		if drv != "" && !slices.Contains(enabledDrivers, drv) {
-			enabledDrivers = append(enabledDrivers, drv)
-		}
-	}
-	if !pol.enforced {
-		addDriver(domain.ProviderDriverClaudeAgent)
-		addDriver(domain.ProviderDriverCodex)
-	} else {
-		for _, dp := range pol.driverPolicies {
-			addDriver(dp.Driver)
-		}
-	}
-	for _, drv := range pol.personalLoginDrivers {
-		addDriver(drv)
-	}
-
-	driverEnv := map[string][]domain.ManagedProviderEnvVar{}
-	if slices.Contains(enabledDrivers, domain.ProviderDriverClaudeAgent) && secPol.InstanceModelGateway {
-		driverEnv[domain.ProviderDriverClaudeAgent] = append(driverEnv[domain.ProviderDriverClaudeAgent], domain.ManagedProviderEnvVar{
-			Name:  "ANTHROPIC_BASE_URL",
-			Value: domain.DefaultModelProxyBaseURL + "/m/anthropic",
-		})
-	}
-	if len(pol.personalLoginDrivers) > 0 {
-		csv := domain.FormatPersonalLoginDriversEnv(pol.personalLoginDrivers)
-		for _, drv := range enabledDrivers {
-			driverEnv[drv] = append(driverEnv[drv], domain.ManagedProviderEnvVar{
-				Name:  domain.EnvPersonalLoginDrivers,
-				Value: csv,
-			})
-		}
-	}
-
-	hasACPAgents := secPol.InstanceModelGateway
-	for _, a := range state.acpAgents {
-		if a.enabled {
-			hasACPAgents = true
-			break
-		}
-	}
-
-	managedMCPs, err := synthesizeInstanceManagedMCPs(ctx, q, inst, secPol.BlocksHighRiskStdioMCP())
-	if err != nil {
-		return domain.ManagedPolicyDocument{}, err
-	}
-
-	baseDoc := domain.BuildManagedPolicyDocument(domain.ManagedPolicyInput{
-		Organization:   effective.Organization,
-		EnabledDrivers: enabledDrivers,
-		HasACPAgents:   hasACPAgents,
-		DriverEnv:      driverEnv,
-	})
-	return domain.ApplyEffectiveT3PolicyToDocument(baseDoc, effective, managedMCPs, managedOnly), nil
+func mcpNeedsProjection(agents, disabledTools []string) bool {
+	return len(agents) > 0 || len(disabledTools) > 0
 }
 
-func synthesizeInstanceManagedMCPs(ctx context.Context, q *sqlc.Queries, inst sqlc.AgentInstance, blockHighRiskStdio bool) ([]domain.ManagedPolicyMCP, error) {
+func projectPolicyMCPs(ctx context.Context, q *sqlc.Queries, inst sqlc.AgentInstance, blockHighRiskStdio, gateway bool, caps *runtimeagent.Capabilities) error {
 	items, err := instanceCapabilities(ctx, q, inst)
 	if err != nil {
-		return nil, err
+		return err
 	}
+	return projectSelectedMCPs(ctx, q, inst, items, blockHighRiskStdio, gateway, caps, nil)
+}
+
+func projectSelectedMCPs(ctx context.Context, q *sqlc.Queries, inst sqlc.AgentInstance, items []InstanceCapability, blockHighRiskStdio, gateway bool, caps *runtimeagent.Capabilities, deliver *delivery) error {
 	visibleMCPs := map[string]InstanceCapability{}
 	for _, it := range items {
 		if it.Type == domain.CapabilityMCP {
@@ -818,29 +929,57 @@ func synthesizeInstanceManagedMCPs(ctx context.Context, q *sqlc.Queries, inst sq
 		}
 	}
 	if len(visibleMCPs) == 0 {
-		return nil, nil
+		return nil
 	}
 	rows, err := q.ListMcpServers(ctx, inst.TenantID)
 	if err != nil {
-		return nil, err
+		return err
 	}
-	out := make([]domain.ManagedPolicyMCP, 0, len(visibleMCPs))
+	winners := winningCapabilityIDs(items, domain.CapabilityMCP)
 	for _, r := range rows {
 		it, ok := visibleMCPs[r.ID]
-		if !ok {
+		if !ok || winners[strings.ToLower(strings.TrimSpace(r.Name))] != r.ID {
 			continue
 		}
 		var cfg domain.MCPConfig
 		if err := json.Unmarshal(r.Config, &cfg); err != nil {
-			continue
+			return errors.New("invalid managed MCP configuration")
 		}
-		if r.Kind == "stdio" && blockHighRiskStdio && r.ScanStatus == skillscan.StatusHigh {
-			continue
+		highRisk := false
+		if r.Kind == "stdio" && it.Enabled {
+			highRisk = r.ScanStatus == skillscan.StatusHigh || ((r.ScanStatus == "" || r.ScanStatus == skillscan.StatusPending) && cfg.Stdio != nil && scanMcpStdioConfig(cfg.Stdio).Status == skillscan.StatusHigh)
+			if highRisk && blockHighRiskStdio {
+				it.Enabled = false
+				if deliver != nil {
+					deliver.skippedHighRiskMCPs = append(deliver.skippedHighRiskMCPs, r.ID)
+				}
+			}
+		}
+		if inst.PolicyGeneration == 0 && (mcpNeedsProjection(r.ApplicableAgents, cfg.DisabledTools) || !domain.ValidT3MCPServerName(r.Name)) {
+			if it.Enabled {
+				caps.LegacyUnsupportedMCPs = append(caps.LegacyUnsupportedMCPs, r.Name)
+			}
+			it.Enabled = false
+		}
+		proxied := cfg.Remote.IsGatewayProxied()
+		if it.Enabled && proxied && !gateway {
+			caps.SkippedGatewayMCPs = append(caps.SkippedGatewayMCPs, r.Name)
+			if inst.PolicyGeneration == 0 {
+				it.Enabled = false
+			}
 		}
 		m := domain.ManagedPolicyMCP{
 			Name:    r.Name,
 			Kind:    r.Kind,
 			Enabled: it.Enabled,
+		}
+		if !m.Enabled {
+			if inst.PolicyGeneration == 0 && !caps.ManagedOnly {
+				// external: Legacy T3 requires a transport for a per-name lock. Never expose the disabled server's real configuration.
+				m.Kind, m.Command = "stdio", "/bin/false"
+			}
+			caps.PolicyMCPs = append(caps.PolicyMCPs, m)
+			continue
 		}
 		if cfg.Stdio != nil {
 			m.Command = cfg.Stdio.Command
@@ -849,6 +988,9 @@ func synthesizeInstanceManagedMCPs(ctx context.Context, q *sqlc.Queries, inst sq
 				if v.SecretID != "" {
 					m.Env = append(m.Env, domain.ManagedPolicyMCPVar{Name: v.Name, Value: "${" + v.Name + "}"})
 				} else {
+					if domain.IsCredentialMCPEnv(v.Name, v.Value) {
+						return errors.New("unsafe managed MCP environment")
+					}
 					m.Env = append(m.Env, domain.ManagedPolicyMCPVar{Name: v.Name, Value: v.Value})
 				}
 			}
@@ -864,12 +1006,32 @@ func synthesizeInstanceManagedMCPs(ctx context.Context, q *sqlc.Queries, inst sq
 					if h.SecretID != "" {
 						m.Headers = append(m.Headers, domain.ManagedPolicyMCPVar{Name: h.Name, Value: "${" + domain.MCPHeaderEnvKey(r.Name, h.Name) + "}"})
 					} else {
+						if domain.IsCredentialMCPHeader(h.Name) || domain.IsCredentialMCPEnv("", h.Value) {
+							return errors.New("unsafe managed MCP header")
+						}
 						m.Headers = append(m.Headers, domain.ManagedPolicyMCPVar{Name: h.Name, Value: h.Value})
 					}
 				}
 			}
 		}
-		out = append(out, m)
+		caps.PolicyMCPs = append(caps.PolicyMCPs, m)
+		if !domain.ValidT3MCPServerName(m.Name) || (proxied && !gateway) {
+			continue
+		}
+		payload := runtimeagent.MCPPayload{
+			ID: r.ID, TenantID: r.TenantID, ProjectID: r.ProjectID, Version: r.ConfigVersion,
+			Name: r.Name, Kind: r.Kind, Command: m.Command, Args: m.Args, Transport: m.Transport,
+			URL: m.URL, GatewayProxy: proxied, Agents: r.ApplicableAgents, DisabledTools: slices.Clone(cfg.DisabledTools),
+		}
+		if deliver != nil {
+			if err := deliver.materializeMCP(ctx, cfg, &payload); err != nil {
+				return err
+			}
+			caps.HighRiskStdio = caps.HighRiskStdio || highRisk
+		}
+		caps.MCP = append(caps.MCP, payload)
 	}
-	return out, nil
+	caps.PolicyMCPs = deduplicatePolicyMCPs(caps.PolicyMCPs)
+	slices.Sort(caps.LegacyUnsupportedMCPs)
+	return nil
 }

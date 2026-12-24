@@ -24,7 +24,37 @@ type AgentView struct {
 	NPMPackage            string
 	UpstreamSyncSupported bool
 	VersionPolicy         domain.AgentVersionPolicy
+	InvalidPolicyFields   []string
 	ACP                   *domain.ACPSpec
+}
+
+func agentPolicyForDisplay(raw []byte) (domain.AgentVersionPolicy, []string) {
+	if policy, err := domain.ParseAgentVersionPolicy(raw); err == nil {
+		return policy, nil
+	}
+	fields := []string{"range", "auto_discover", "auto_publish", "cooldown_hours"}
+	var stored map[string]json.RawMessage
+	if json.Unmarshal(raw, &stored) != nil || stored == nil {
+		return domain.DefaultAgentVersionPolicy(), fields
+	}
+	var invalid []string
+	for _, key := range fields {
+		value, ok := stored[key]
+		if !ok {
+			continue
+		}
+		single, _ := json.Marshal(map[string]json.RawMessage{key: value})
+		if _, err := domain.ParseAgentVersionPolicy(single); err != nil {
+			invalid = append(invalid, key)
+			delete(stored, key)
+		}
+	}
+	clean, _ := json.Marshal(stored)
+	policy, err := domain.ParseAgentVersionPolicy(clean)
+	if err != nil || len(invalid) == 0 {
+		return domain.DefaultAgentVersionPolicy(), fields
+	}
+	return policy, invalid
 }
 
 func newAgentView(a sqlc.AgentDefinition) AgentView {
@@ -33,11 +63,7 @@ func newAgentView(a sqlc.AgentDefinition) AgentView {
 		Executable: a.Executable, EnvRequirements: a.EnvRequirements, AuthMethods: a.AuthMethods, EnabledByDefault: a.EnabledByDefault,
 		NPMPackage: agentNPMPackageOf(a), UpstreamSyncSupported: agentSupportsUpstreamSync(a),
 	}
-	if policy, err := domain.ParseAgentVersionPolicy(a.VersionPolicy); err == nil {
-		v.VersionPolicy = policy
-	} else {
-		v.VersionPolicy = domain.DefaultAgentVersionPolicy()
-	}
+	v.VersionPolicy, v.InvalidPolicyFields = agentPolicyForDisplay(a.VersionPolicy)
 	if spec, err := ACPSpecOf(a); err == nil {
 		v.ACP = spec
 	}
@@ -103,24 +129,27 @@ func newAgentArtifactView(a sqlc.AgentArtifact) AgentArtifactView {
 }
 
 type RuntimeVersionView struct {
-	ID                     string
-	Version                string
-	ImageRef               string
-	T3Version              string
-	RuntimeAgentVersion    string
-	MinClientVersion       string
-	SettingsDefaultsDigest string
-	T3V2Migrations         []int
-	ControlledAccessV2     bool
-	AgentConstraints       map[string]string
-	Status                 string
-	IsDefault              bool
-	BlockedReason          string
-	Features               []string
-	InstalledCLIs          map[string]string
-	ManifestSource         string
-	CreatedAt              time.Time
-	LatestVerification     *RuntimeVerificationSummary
+	MetadataRevision        int64
+	ManifestVersion         string
+	ControlledAccessV2Known bool
+	ID                      string
+	Version                 string
+	ImageRef                string
+	T3Version               string
+	RuntimeAgentVersion     string
+	MinClientVersion        string
+	SettingsDefaultsDigest  string
+	T3V2Migrations          []int
+	ControlledAccessV2      bool
+	AgentConstraints        map[string]string
+	Status                  string
+	IsDefault               bool
+	BlockedReason           string
+	Features                []string
+	InstalledCLIs           map[string]string
+	ManifestSource          string
+	CreatedAt               time.Time
+	LatestVerification      *RuntimeVerificationSummary
 }
 
 type RuntimeVerificationSummary struct {
@@ -151,6 +180,7 @@ func newRuntimeVersionView(rv sqlc.RuntimeVersion, latest *sqlc.RuntimeVerificat
 		manifestSource = domain.RuntimeManifestSourceManual
 	}
 	out := RuntimeVersionView{
+		MetadataRevision: rv.MetadataRevision, ManifestVersion: rv.ManifestVersion, ControlledAccessV2Known: rv.ControlledAccessV2Known || rv.ControlledAccessV2,
 		ID: rv.ID, Version: rv.Version, ImageRef: rv.ImageRef, T3Version: rv.T3Version,
 		RuntimeAgentVersion: rv.RuntimeAgentVersion, MinClientVersion: rv.MinClientVersion,
 		SettingsDefaultsDigest: rv.SettingsDefaultsDigest, T3V2Migrations: migrations,
@@ -166,6 +196,7 @@ func newRuntimeVersionView(rv sqlc.RuntimeVersion, latest *sqlc.RuntimeVerificat
 }
 
 type RuntimeVerificationView struct {
+	MetadataRevision int64
 	ID               string
 	RuntimeVersionID string
 	Status           string
@@ -199,7 +230,8 @@ func newRuntimeVerificationView(v sqlc.RuntimeVerification) (RuntimeVerification
 		return RuntimeVerificationView{}, fmt.Errorf("decode report of runtime verification %s: %w", v.ID, err)
 	}
 	return RuntimeVerificationView{
-		ID: v.ID, RuntimeVersionID: v.RuntimeVersionID, Status: v.Status, TenantID: v.TenantID,
+		MetadataRevision: v.MetadataRevision,
+		ID:               v.ID, RuntimeVersionID: v.RuntimeVersionID, Status: v.Status, TenantID: v.TenantID,
 		InstanceID: v.InstanceID.String, Error: v.Error, CreatedBy: v.CreatedBy,
 		Report: RuntimeVerificationReportView{
 			Checks: report.Checks, Coverage: report.Coverage, GateB: report.GateB,

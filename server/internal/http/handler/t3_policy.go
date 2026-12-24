@@ -3,6 +3,7 @@ package handler
 import (
 	"context"
 
+	"github.com/opengent7/opengent/server/internal/domain"
 	"github.com/opengent7/opengent/server/internal/http/gen"
 	"github.com/opengent7/opengent/server/internal/pkg/errs"
 	"github.com/opengent7/opengent/server/internal/service"
@@ -171,6 +172,8 @@ func nonNilStrings(in []string) []string {
 
 func platformT3PolicyDTO(v service.PlatformT3PolicyView) gen.PlatformT3Policy {
 	keys := nonNilStrings(v.AllowedSettingKeys)
+	runnable := v.Runnable
+	conflicts := policyConflictsDTO(v.Conflicts)
 	return gen.PlatformT3Policy{
 		Organization:                v.Organization,
 		SupportUrl:                  v.SupportURL,
@@ -182,6 +185,8 @@ func platformT3PolicyDTO(v service.PlatformT3PolicyView) gen.PlatformT3Policy {
 		AllowLinkedEnvironments:     v.AllowLinkedEnvironments,
 		ManagedSettings:             managedSettingsDTO(v.ManagedSettings),
 		AllowedSettingKeys:          &keys,
+		Runnable:                    &runnable,
+		Conflicts:                   &conflicts,
 	}
 }
 
@@ -189,6 +194,9 @@ func tenantT3PolicyDTO(v service.TenantT3PolicyView) gen.TenantT3Policy {
 	keys := nonNilStrings(v.AllowedSettingKeys)
 	effectiveClients := mapSlice(v.EffectiveClients, func(c string) gen.T3PolicyClient { return gen.T3PolicyClient(c) })
 	platformClients := mapSlice(v.PlatformAllowedClients, func(c string) gen.T3PolicyClient { return gen.T3PolicyClient(c) })
+	runnable := v.Runnable
+	conflicts := policyConflictsDTO(v.Conflicts)
+	platformManaged := managedSettingsDTO(v.PlatformManagedSettings)
 	return gen.TenantT3Policy{
 		Organization:                        v.Organization,
 		SupportUrl:                          v.SupportURL,
@@ -214,18 +222,60 @@ func tenantT3PolicyDTO(v service.TenantT3PolicyView) gen.TenantT3Policy {
 		PlatformAllowPreviewTunnel:          ptr(v.PlatformAllowPreviewTunnel),
 		PlatformAllowWorktreeLayoutCommands: ptr(v.PlatformAllowWorktreeLayoutCommands),
 		PlatformAllowLinkedEnvironments:     ptr(v.PlatformAllowLinkedEnvironments),
+		PlatformManagedSettings:             &platformManaged,
+		Runnable:                            &runnable,
+		Conflicts:                           &conflicts,
 	}
+}
+
+func policyConflictsDTO(in []domain.T3PolicyConflict) []gen.T3PolicyConflict {
+	out := make([]gen.T3PolicyConflict, 0, len(in))
+	for _, item := range in {
+		out = append(out, gen.T3PolicyConflict{Field: item.Field, Reason: item.Reason, Key: optStr(item.Key)})
+	}
+	return out
 }
 
 func tenantT3PolicyPreviewDTO(v service.TenantT3PolicyPreviewView) gen.TenantT3PolicyPreview {
 	return gen.TenantT3PolicyPreview{
-		Scope:           gen.TenantT3PolicyPreviewScope(v.Scope),
-		InstanceId:      optStr(v.InstanceID),
-		PolicyJson:      v.PolicyJSON,
-		EffectiveDigest: v.EffectiveDigest,
-		DesiredDigest:   optStr(v.DesiredDigest),
-		AppliedDigest:   optStr(v.AppliedDigest),
-		RestartRequired: v.RestartRequired,
-		LockedSettings:  nonNilStrings(v.LockedSettings),
+		DesiredMcpLimitations: mcpLimitationsDTO(v.DesiredMCPLimitations),
+		PolicyApplication:     policyApplicationDTO(v.PolicyApplication),
+		Scope:                 gen.TenantT3PolicyPreviewScope(v.Scope),
+		InstanceId:            optStr(v.InstanceID),
+		PolicyJson:            v.PolicyJSON,
+		EffectiveDigest:       v.EffectiveDigest,
+		DesiredDigest:         optStr(v.DesiredDigest),
+		AppliedDigest:         optStr(v.AppliedDigest),
+		RestartRequired:       v.RestartRequired,
+		LockedSettings:        nonNilStrings(v.LockedSettings),
 	}
+}
+
+func mcpLimitationsDTO(items []domain.MCPLimitation) *[]gen.T3McpLimitation {
+	var out []gen.T3McpLimitation
+	for _, item := range items {
+		if item.Valid() {
+			out = append(out, gen.T3McpLimitation{Name: item.Name, Driver: optStr(item.Driver), Reason: item.Reason})
+		}
+	}
+	if len(out) == 0 {
+		return nil
+	}
+	return &out
+}
+
+func policyApplicationDTO(v *service.PolicyApplicationView) *gen.T3PolicyApplication {
+	if v == nil {
+		return nil
+	}
+	out := &gen.T3PolicyApplication{State: v.State, McpLimitations: mcpLimitationsDTO(v.MCPLimitations)}
+	if v.ProjectionVersion > 0 {
+		out.ProjectionVersion = ptr(v.ProjectionVersion)
+		out.ConfigSeq = ptr(v.ConfigSeq)
+		out.CapabilityRevision = ptr(v.CapabilityRevision)
+		out.NormalizedDigest = optStr(v.NormalizedDigest)
+		out.Retryable = ptr(v.Retryable)
+		out.Failures = ptr(nonNilStrings(v.Failures))
+	}
+	return out
 }

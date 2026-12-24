@@ -78,6 +78,21 @@ func (s *RuntimeRolloutService) upgradeBlocked(ctx context.Context, candidate sq
 				return err
 			}
 		}
+		if inst.LastRuntimeRolloutID != "" {
+			r, err := q.GetRuntimeRollout(ctx, inst.LastRuntimeRolloutID)
+			if err != nil && !errors.Is(err, pgx.ErrNoRows) {
+				return err
+			}
+			if err == nil && r.RollbackStatus == domain.RuntimeRolloutRollbackRollingBack {
+				return nil
+			}
+		}
+		if _, err := q.GetActiveOperation(ctx, sqlc.GetActiveOperationParams{TenantID: inst.TenantID, InstanceID: inst.ID}); !errors.Is(err, pgx.ErrNoRows) {
+			return err
+		}
+		if _, err := q.GetInstanceRecovery(ctx, sqlc.GetInstanceRecoveryParams{TenantID: inst.TenantID, InstanceID: inst.ID}); !errors.Is(err, pgx.ErrNoRows) {
+			return err
+		}
 		target, err := q.GetDefaultRuntimeVersion(ctx)
 		if errors.Is(err, pgx.ErrNoRows) {
 			return nil
@@ -87,6 +102,10 @@ func (s *RuntimeRolloutService) upgradeBlocked(ctx context.Context, candidate sq
 		}
 		if target.Status != domain.RuntimePublished || target.ID == inst.RuntimeVersionID {
 			return nil
+		}
+		compat, err := checkInstanceRuntimeMigrationCompatibility(ctx, q, inst, target)
+		if err != nil || !compat.Compatible {
+			return err
 		}
 		pendingImage, err := domain.ParsePendingImage(inst.PendingImage)
 		if err != nil {
@@ -110,7 +129,7 @@ func (s *RuntimeRolloutService) upgradeBlocked(ctx context.Context, candidate sq
 				}
 			}
 		}
-		if !inst.PendingRuntimeVersionID.Valid || inst.PendingRuntimeVersionID.String != target.ID {
+		if inst.LastRuntimeRolloutID != "" || !inst.PendingRuntimeVersionID.Valid || inst.PendingRuntimeVersionID.String != target.ID {
 			if _, err := q.SetPendingRuntime(ctx, sqlc.SetPendingRuntimeParams{TenantID: inst.TenantID, ID: inst.ID, RuntimeVersionID: text(target.ID)}); err != nil {
 				return err
 			}
@@ -183,7 +202,11 @@ func (s *RuntimeRolloutService) notifyRolloutPaused(ctx context.Context, q *sqlc
 		return err
 	}
 	for _, admin := range admins {
-		title, body, err := s.notifier.Render("runtime_rollout_paused", i18n.Resolve(admin.Locale.String), map[string]any{"Rollout": r.ID, "Blocked": r.PauseReason == "target_runtime_blocked", "Threshold": r.FailureThresholdPercent})
+		title, body, err := s.notifier.Render("runtime_rollout_paused", i18n.Resolve(admin.Locale.String), map[string]any{
+			"Rollout": r.ID, "Threshold": r.FailureThresholdPercent,
+			"Blocked":         r.PauseReason == "target_runtime_blocked",
+			"MetadataChanged": r.PauseReason == "runtime_metadata_or_default_changed",
+		})
 		if err != nil {
 			return err
 		}

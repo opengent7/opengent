@@ -39,15 +39,38 @@ type ControlServer struct {
 
 func (s *ControlServer) Register(gs *grpc.Server) { tunnelv1.RegisterNodeControlServiceServer(gs, s) }
 
-var ErrExplicitRejection = errors.New("control message explicitly rejected before delivery")
+var (
+	ErrExplicitRejection = errors.New("control message explicitly rejected before delivery")
+	ErrRouteUnavailable  = errors.New("cannot resolve tunnel route")
+)
 
-const nodeOfflineTrailer = "x-opengent-node-offline"
+const (
+	nodeOfflineTrailer      = "x-opengent-node-offline"
+	routeUnavailableTrailer = "x-opengent-route-unavailable"
+)
+
+func IsOfflineBeforeSend(err error) bool {
+	return errors.Is(err, ErrExplicitRejection) && errors.Is(err, ErrNodeOffline) &&
+		!errors.Is(err, ErrRouteUnavailable) && !errors.Is(err, errInstanceSessionStale)
+}
+
+func routeUnavailable(cause error) error {
+	return fmt.Errorf("%w: %w: %w: %w", ErrExplicitRejection, ErrNodeOffline, ErrRouteUnavailable, cause)
+}
 
 func (s *ControlServer) SendControlV2(ctx context.Context, req *tunnelv1.SendControlRequest) (*tunnelv1.SendControlResponse, error) {
-	return s.SendControl(ctx, req)
+	return s.sendControl(ctx, req, false)
 }
 
 func (s *ControlServer) SendControl(ctx context.Context, req *tunnelv1.SendControlRequest) (*tunnelv1.SendControlResponse, error) {
+	return s.sendControl(ctx, req, false)
+}
+
+func (s *ControlServer) SendControlV3(ctx context.Context, req *tunnelv1.SendControlRequest) (*tunnelv1.SendControlResponse, error) {
+	return s.sendControl(ctx, req, true)
+}
+
+func (s *ControlServer) sendControl(ctx context.Context, req *tunnelv1.SendControlRequest, protected bool) (*tunnelv1.SendControlResponse, error) {
 	if err := platformPeer(ctx); err != nil {
 		return nil, err
 	}
@@ -57,15 +80,25 @@ func (s *ControlServer) SendControl(ctx context.Context, req *tunnelv1.SendContr
 	if req.GetMessage().GetOpenStream() != nil || req.GetMessage().GetHelloAck() != nil {
 		return nil, status.Error(codes.InvalidArgument, "use Dial to open streams")
 	}
+	if ensure := req.GetMessage().GetEnsure(); protectedEnsure(ensure) && !protected {
+		return nil, status.Error(codes.FailedPrecondition, ErrDataProtectionRequired.Error())
+	}
 	if err := s.Nodes.Send(markForwarded(ctx), req.GetNodeId(), req.GetMessage()); err != nil {
 		if errors.Is(err, ErrNodeOffline) {
 			if errors.Is(err, ErrExplicitRejection) {
-				_ = grpc.SetTrailer(ctx, metadata.Pairs(nodeOfflineTrailer, "1"))
+				route := "1"
+				if IsOfflineBeforeSend(err) {
+					route = "0"
+				}
+				_ = grpc.SetTrailer(ctx, metadata.Pairs(nodeOfflineTrailer, "1", routeUnavailableTrailer, route))
 			}
 			return nil, status.Error(codes.Unavailable, ErrNodeOffline.Error())
 		}
 		if errors.Is(err, ErrDurableStopAckRequired) {
 			return nil, status.Error(codes.FailedPrecondition, ErrDurableStopAckRequired.Error())
+		}
+		if errors.Is(err, ErrDataProtectionRequired) {
+			return nil, status.Error(codes.FailedPrecondition, ErrDataProtectionRequired.Error())
 		}
 		if errors.Is(err, ErrNotPermitted) {
 			return nil, status.Error(codes.PermissionDenied, err.Error())
@@ -186,18 +219,32 @@ func (c *ControlClient) Send(ctx context.Context, nodeID string, msg *tunnelv1.C
 	req := &tunnelv1.SendControlRequest{NodeId: nodeID, Message: msg}
 	var err error
 	requireV2 := msg.GetStop() != nil && msg.GetStop().GetRequireDurableStopAck()
-	if requireV2 {
+	requireV3 := protectedEnsure(msg.GetEnsure())
+	switch {
+	case requireV3:
+		_, err = c.client.SendControlV3(ctx, req, grpc.Trailer(&trailer))
+	case requireV2:
 		_, err = c.client.SendControlV2(ctx, req, grpc.Trailer(&trailer))
-	} else {
+	default:
 		_, err = c.client.SendControl(ctx, req, grpc.Trailer(&trailer))
 	}
 	if status.Code(err) == codes.Unavailable {
-		if slices.Contains(trailer.Get(nodeOfflineTrailer), "1") {
-			return fmt.Errorf("%w: %w: %w", ErrExplicitRejection, ErrNodeOffline, err)
+		offline := trailer.Get(nodeOfflineTrailer)
+		if slices.Contains(offline, "route") {
+			return routeUnavailable(err)
 		}
-		return fmt.Errorf("%w: %w", ErrNodeOffline, err)
+		if !slices.Contains(offline, "1") {
+			return fmt.Errorf("%w: %w", ErrNodeOffline, err)
+		}
+		if !slices.Equal(trailer.Get(routeUnavailableTrailer), []string{"0"}) {
+			return routeUnavailable(err)
+		}
+		return fmt.Errorf("%w: %w: %w", ErrExplicitRejection, ErrNodeOffline, err)
 	}
-	if status.Code(err) == codes.FailedPrecondition || (requireV2 && status.Code(err) == codes.Unimplemented) {
+	if status.Code(err) == codes.FailedPrecondition || ((requireV2 || requireV3) && status.Code(err) == codes.Unimplemented) {
+		if requireV3 {
+			return fmt.Errorf("%w: %w: SendControlV3 is unavailable", ErrExplicitRejection, ErrDataProtectionRequired)
+		}
 		return fmt.Errorf("%w: %w: %w", ErrExplicitRejection, ErrDurableStopAckRequired, err)
 	}
 	if status.Code(err) == codes.PermissionDenied {

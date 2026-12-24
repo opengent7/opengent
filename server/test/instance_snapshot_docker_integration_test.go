@@ -8,6 +8,7 @@ import (
 	"io"
 	"net"
 	"net/http"
+	"strconv"
 	"strings"
 	"testing"
 	"time"
@@ -19,6 +20,8 @@ import (
 	"github.com/opengent7/opengent/server/internal/app"
 	"github.com/opengent7/opengent/server/internal/config"
 	"github.com/opengent7/opengent/server/internal/objectstore"
+	"github.com/opengent7/opengent/server/internal/provider/docker"
+	"github.com/opengent7/opengent/server/internal/store/sqlc"
 	"github.com/opengent7/opengent/server/internal/tunnel"
 )
 
@@ -28,9 +31,13 @@ func TestInstanceSnapshotAndRebuildOnDocker(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	defer func() { _ = cli.Close() }()
+	t.Cleanup(func() { _ = cli.Close() })
 	buildRuntimeTestImage(t, cli, goarchOfDocker(t, cli))
 	image := pushToLocalRegistry(t, runtimeTestImage)
+	t.Cleanup(func() {
+		repo, _, _ := strings.Cut(image, "@")
+		_, _ = cli.ImageRemove(ctx, repo+":e2e", dockerclient.ImageRemoveOptions{})
+	})
 
 	const bucket = "opengent-snapshots"
 	s3, err := testcontainers.GenericContainer(ctx, testcontainers.GenericContainerRequest{
@@ -96,6 +103,7 @@ func TestInstanceSnapshotAndRebuildOnDocker(t *testing.T) {
 	r := c.do(http.MethodPost, "/instances", map[string]any{"name": "snap", "project_id": w.p1, "instance_class": "small-1c2g"}, bearer(w.memberA), h)
 	expect(t, r, http.StatusAccepted, "")
 	id := instOf(r)["id"].(string)
+	createOpID := opOf(r)["id"].(string)
 	name := "og-" + id
 	t.Cleanup(func() {
 		if t.Failed() {
@@ -108,7 +116,41 @@ func TestInstanceSnapshotAndRebuildOnDocker(t *testing.T) {
 		}
 		_, _ = cli.NetworkRemove(ctx, "og-"+w.tenantA, dockerclient.NetworkRemoveOptions{})
 	})
+	checkDataPair := func(generation int32, owner string) string {
+		t.Helper()
+		var inst sqlc.AgentInstance
+		if err := db.WithTenant(ctx, w.tenantA, "", func(q *sqlc.Queries) error {
+			var err error
+			inst, err = q.GetInstance(ctx, sqlc.GetInstanceParams{TenantID: w.tenantA, ID: id})
+			return err
+		}); err != nil {
+			t.Fatal(err)
+		}
+		if !inst.DataDispatched || !inst.DataVerified || inst.DataGeneration != generation || inst.DataOwnerOpID != owner {
+			t.Fatalf("expected verified generation %d owned by %s, got generation=%d owner=%q dispatched=%t verified=%t",
+				generation, owner, inst.DataGeneration, inst.DataOwnerOpID, inst.DataDispatched, inst.DataVerified)
+		}
+		var pair string
+		for _, kind := range []string{"home", "workspace"} {
+			v, err := cli.VolumeInspect(ctx, name+"-"+kind, dockerclient.VolumeInspectOptions{})
+			if err != nil {
+				t.Fatal(err)
+			}
+			labels := v.Volume.Labels
+			if labels[docker.LabelTenant] != w.tenantA || labels[docker.LabelInstance] != id ||
+				labels[docker.LabelDataProtected] != "true" || labels[docker.LabelDataKind] != kind ||
+				labels[docker.LabelDataGeneration] != strconv.Itoa(int(generation)) || labels[docker.LabelDataOwnerOpID] != owner {
+				t.Fatalf("%s volume does not match verified generation %d and owner %s", kind, generation, owner)
+			}
+			if key := labels[docker.LabelDataPair]; key == "" || (pair != "" && key != pair) {
+				t.Fatalf("%s volume has missing or mismatched pair at generation %d", kind, generation)
+			}
+			pair = labels[docker.LabelDataPair]
+		}
+		return pair
+	}
 	lp.waitState(t, id, "running")
+	pair := checkDataPair(0, createOpID)
 	write := func(content string) {
 		t.Helper()
 		dockerExec(t, "10001", name, "sh", "-c",
@@ -198,6 +240,9 @@ func TestInstanceSnapshotAndRebuildOnDocker(t *testing.T) {
 
 	expect(t, c.do(http.MethodPost, "/instances/"+id+":start", nil, bearer(w.memberA), h), http.StatusAccepted, "")
 	lp.waitState(t, id, "running")
+	if checkDataPair(0, createOpID) != pair {
+		t.Fatal("stop, snapshot and start must preserve the original data pair")
+	}
 	write("v3")
 	oldVolume, err := cli.VolumeInspect(ctx, name+"-workspace", dockerclient.VolumeInspectOptions{})
 	if err != nil {
@@ -213,6 +258,10 @@ func TestInstanceSnapshotAndRebuildOnDocker(t *testing.T) {
 		t.Fatalf("rebuild: %v", res)
 	}
 	lp.waitState(t, id, "running")
+	firstPair := checkDataPair(1, opOf(r)["id"].(string))
+	if firstPair == pair {
+		t.Fatal("rebuild reused the initial data pair")
+	}
 	if s := snapshotOf(pre); s.str("type") != "pre_rebuild" || s.str("status") != "available" {
 		t.Fatalf("pre-rebuild snapshot: %v", s.body)
 	}
@@ -233,6 +282,10 @@ func TestInstanceSnapshotAndRebuildOnDocker(t *testing.T) {
 		t.Fatalf("rebuild from an older snapshot: %v", res)
 	}
 	lp.waitState(t, id, "running")
+	secondPair := checkDataPair(2, opOf(r)["id"].(string))
+	if secondPair == firstPair {
+		t.Fatal("restore from the first snapshot reused the previous data pair")
+	}
 	if got := read(); got != "v1\nv1" {
 		t.Fatalf("data after rebuilding from the first snapshot = %q, want v1", got)
 	}
@@ -250,6 +303,9 @@ func TestInstanceSnapshotAndRebuildOnDocker(t *testing.T) {
 		t.Fatalf("rebuild after deleting the first snapshot: %v", res)
 	}
 	lp.waitState(t, id, "running")
+	if checkDataPair(3, opOf(r)["id"].(string)) == secondPair {
+		t.Fatal("restore from the second snapshot reused the previous data pair")
+	}
 	if got := read(); got != "v2\nv2" {
 		t.Fatalf("data after rebuilding from the second snapshot = %q, want v2", got)
 	}

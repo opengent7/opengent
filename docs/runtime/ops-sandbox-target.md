@@ -27,12 +27,14 @@
 6 个沙箱驱动中有 **5 个**（`opensandbox`、`e2b`、`cubesandbox`、`daytona`、`vercel`）支持运行租户的自定义镜像（`space` 驱动原生 `CustomImage=false`，不支持私有仓库拉取；各驱动的做法见 `arch-provider.md`"沙箱目标上的自定义镜像"）。使用自定义镜像的实例只调度到支持它、且构建为 linux/amd64 的沙箱目标。部署与接入时注意：
 
 - **平台镜像仓库须对沙箱平台可达**（Vercel 除外：由控制面拉取）：Daytona 的 runner、E2B / CubeSandbox 的模板构建器、OpenSandbox 的 Docker 主机或集群节点直接从平台仓库（`registry.host`）拉取，仓库的 token 接口（`/api/v1/registry/token`）也必须可达。E2B 云与 Daytona 在公网上，需要公网可达的仓库地址与有效证书；控制面拉取（Vercel）时 token 接口应与仓库同一主机（Compose 与 Helm 都经 Gateway 发布 `/v2/` 与 `/api/v1/`），或是公网地址——go-containerregistry 拒绝指向私有地址的其他 realm。
-- **凭据**：按"目标 × 租户"签发的机器人凭据（只能换取该租户仓库与平台目录的拉取令牌，60 天有效，剩余 30 天时签发新的一份，旧的保留到过期）。Daytona 把它保存在组织的镜像仓库条目中（`opengent-t-<租户>`，URL 为该租户的仓库前缀；API Key 需要 `write:registries`，缺少时校验提示 `daytona_registry_permission`，使用自定义镜像的实例失败），每次为自定义镜像准备 snapshot 时核对并在轮换后更新；E2B / CubeSandbox 只在模板构建请求中带上；OpenSandbox 放在创建请求的 `image.auth`（Kubernetes 后端写成随沙箱删除的 imagePullSecret，Pod 被重新调度到其他节点时用它重新拉取，凭据过期后会失败）；Vercel 的机器人凭据不离开控制面。
+- **凭据**：按"目标 × 租户"签发的机器人凭据（只能换取该租户仓库与平台目录的拉取令牌，60 天有效，剩余 30 天时签发新的一份，旧的保留到过期）。Daytona 把它保存在组织的镜像仓库条目中（`opengent-t-<租户>`，URL 为该租户的仓库前缀；API Key 需要 `write:registries`，缺少时校验提示 `daytona_registry_permission`，使用自定义镜像的实例失败），每次为自定义镜像准备 snapshot 时核对并刷新凭据。名称和完整仓库前缀须同时匹配唯一条目，且条目 ID 有效、唯一。若名称或前缀冲突，先在 Daytona 核对组织内的登记和引用，再重试；E2B / CubeSandbox 只在模板构建请求中带上；OpenSandbox 放在创建请求的 `image.auth`（Kubernetes 后端写成随沙箱删除的 imagePullSecret，Pod 被重新调度到其他节点时用它重新拉取，凭据过期后会失败）；Vercel 的机器人凭据不离开控制面。
 - **准备与失败**：Vercel 把构建推送到租户 VCR 的 `opengent-images`（tag `ci-<digest 前 12 位>`）；Daytona 与 E2B 按"构建 × 规格（× 区域）"各准备一个 snapshot / 模板，记录在机器详情的模板列表中。准备失败时实例以 `IMAGE_PREPARE_FAILED` 失败，消息带平台给出的原因（例如仓库拉取被拒绝、仓库不可达、架构不是 amd64）。
 - **换镜像与升级**：沙箱已存在时驱动只恢复它，`:upgrade` 换的镜像（与新的 Runtime 版本）在沙箱重新创建之后才实际运行。控制面记录每个沙箱创建时的镜像与 Runtime 版本（`agent_instances.sandbox_image` / `sandbox_runtime_version_id`，迁移时按当前记录回填），与实例记录不同、或已有沙箱而还有待生效的变更时，实例响应给出 `sandbox.upgrade_pending`，实例详情提示"升级待重建后生效"。租户策略 `sandbox_upgrade_apply`（租户设置 → 安全，D-084）决定何时重建：
   - `on_rebuild`（默认）：保持上述行为，由成员或管理员 `:rebuild`。
   - `auto_rebuild`：有待生效变更的沙箱实例在下一次启动、唤醒或重启时（含运行中实例的 `:upgrade`，返回的操作类型为 `rebuild`）改为受保护的重建——先做重建前快照，再删除沙箱、以新镜像新建并从快照恢复（与 `platform_entry_migration=rebuild_on_next_wake` 同一条路径，D-079 的数据保护与 `rebuild_snapshot_fallback` 同样适用），审计 `rebuildInstance`（`reason=sandbox_image_changed`）。不能安全重建（没有快照存储、有未完成的恢复、快照配额已满）时照常启动并发出实例警告 `sandbox_upgrade_rebuild_skipped`。自定义镜像在目标版本上还没有可用构建时不重建（启动保留当前镜像）。没有独立数据卷的平台（E2B、Vercel、Daytona）上重建依赖快照恢复，打开前确认快照存储可用。
-- **回收**：构建被回收（`pruned`，见 `ops-image-build.md`）后，回收任务删除它在沙箱目标上的副本：Vercel 删除 VCR 中的清单（VCR 是否支持 OCI 删除未在真实账号上核实，失败时记录在模板列表中，24 小时后重试，可在 Vercel 控制台手动删除）；Daytona 与 E2B 只在没有沙箱由该 snapshot / 模板创建时删除，否则记为"仍被使用"并在 24 小时后重试。Daytona 组织中的镜像仓库条目不随构建或目标删除，删除目标后请在 Daytona 控制台删除 `opengent-t-<租户>` 条目（其中的凭据会在 60 天内过期）。
+- **模板回收**。构建进入 `pruned` 后（见 `ops-image-build.md`），清扫任务按创建时的目标范围和资源标识核对模板。E2B、CubeSandbox、SPACE 和 Daytona 都须查清全部引用。别名消失或删除请求返回后，E2B 和 CubeSandbox 按原模板 ID 复查，SPACE 按原模板和构建 ID 复查，Daytona 按原快照 ID 复查。旧版 SPACE 调用只有模板 ID 时，须先确认别名指向该 ID，删除成功后再确认别名已消失。Vercel 核对团队、项目、仓库、标签和摘要，按摘要删除。标签消失或删除已受理时还要按原摘要复查。资源仍存在或复查失败时保留登记，等待重试。VCR 的 OCI 删除能力仍待真实账号验证。
+- **换钥与重试**。升级前先排空旧版清扫任务，待所有写入和清扫副本升级后恢复调度。换钥后需重新核实原资源身份。遇到旧登记缺少标识、同名资源已替换、引用分页不完整、凭据不可用或驱动缺失时，查看目标模板列表的 `cleanup:` 原因和 `removeSandboxTemplate` 审计。失败项保留登记并在 24 小时后重试。可恢复原账号的凭据或驱动。历史资源无法证明归属时，在厂商控制台核对创建记录和引用后人工处理。Daytona 的组织仓库条目由运维在下线目标后单独清理，`opengent-t-<租户>` 凭据在 60 天内过期。
+- **登记与续建**。按目标查 `registerSandboxTemplate` 审计，确认驱动、配置版本和状态。E2B 和 SPACE 的 `startSandboxTemplateBuild` 表示已取得启动资格，完成情况以模板状态为准。启动请求超时、断连或收到 503 后，原登记保留为 `building`。重新预热会按原模板和构建 ID 查证状态，即使别名暂时不可见也能恢复。构建停在 `waiting` 时，平台会复核镜像、规格和目标配置，启动资格由一个副本持有两分钟。首次构建和续建都要等别名指向登记的模板才能使用。确认失败的任务不能再次启动，重新预热须取得新的构建标识。Daytona 若在清理失败快照时中断，下一次预热会重新核对快照身份、状态和引用，确认原快照已清除后重建。遇到 `reconciliation required` 时，在厂商端核对创建记录和实际引用，先处理未能登记的构建，再重新预热。只要仍有资源归属证明，数据库就会拒绝回退模板身份迁移。
 - **验证状态**：E2B 云与 Daytona 已在真实账号上验证（见文末"自定义镜像与出站红线、会话上限"）；其余只在替身上验证（`TestSandboxCustomImageOnVercel`、`TestSandboxCustomImageOnDaytona` 与各驱动的单元测试）；真实 Vercel / CubeSandbox / OpenSandbox 上的私有仓库拉取待有账号或测试环境时验证。
 
 ## OpenSandbox（自托管）
@@ -100,9 +102,8 @@ OpenSandbox 服务端的要求（Docker 后端）：
 - **旧版数据须安全迁移**：旧沙箱的卷可能仍为 `deleteOnSandboxTermination=true`，升级不会修改其既有删除行为；不要手改 `retained-v1` 元数据假装已迁移。旧沙箱可正常运行时，重建先生成并保护完整快照，再删除旧资源、以新保留策略恢复。旧沙箱已 Failed 时，禁止普通启动或快照准备自动删除它；须先在后端保全卷与数据，恢复原卷可读性，或在确认已有完整恢复来源后迁移。历史快照不包含之后的写入，不能静默替代最新数据。
 - **缺卷即失败**：普通启动和快照准备不会补空卷。保留卷恢复仍要求底层卷可挂载；存储损坏、PVC 丢失等问题须修复存储或使用受保护快照恢复，不能删除旧资源来掩盖错误。
 - **恢复镜像也须升级**：新版控制面只接受 `staged-v1` 安全恢复能力及成功标记。旧实例仍固定旧镜像，缺能力时保留恢复来源并失败；发布包含本修复的 Runtime 后，可在受保护重试的 `:rebuild` 请求中指定 `runtime_version_id` 继续从同一快照恢复，不能解除保护后直接启动。升级顺序与暂存空间要求见 `spec-snapshots.md`。
-- Kubernetes 后端的暂停把容器提交为镜像：用 runc 时根文件系统上的实例证书会进入快照镜像（恢复后由新证书取代）；用 gVisor 时根文件系统的改动不会被提交。恢复后驱动经服务端代理调用沙箱内的 execd，把这次启动签发的引导令牌写入 `/var/lib/opengent-runtime/identity/bootstrap-token`（og-runtime 所有，0600），Runtime Agent 没有证书时优先使用它。 注册前将文件原子移为同目录的 `bootstrap-token.pending`，注册取消、失败或证书保存失败时保留该文件供重启继续使用；证书保存成功后只删除本次使用的 pending 文件，注册期间新补发的 `bootstrap-token` 保留。
-
-- 实例证书保存在 og-runtime 的 0700 目录 `/var/lib/opengent-runtime`：OpenSandbox 没有 tmpfs 挂载，目录在沙箱的根文件系统上（由 og-init 创建并交给 og-runtime），随沙箱删除，不进入快照。
+- 启动和补投都要验证三个独立的 tmpfs 挂载。/var/lib/opengent-runtime 由 og-runtime（10002）持有，/run/opengent/secrets 和 /run/opengent/t3-ephemeral 由 agent（10001）持有。目录权限均为 0700，挂载要求 rw、nosuid、nodev、noexec、容量不超过 16 MiB。后端须预挂载或支持在受管入口创建挂载。检查失败会阻止启动或投递。恢复时重新验证挂载并签发身份，实例证书和临时密钥均留在内存文件系统。
+- 控制面通过服务端代理调用沙箱内的 execd，把本次引导令牌写入 /var/lib/opengent-runtime/identity/bootstrap-token（og-runtime 所有，0600）。Runtime Agent 注册前将其原子移为同目录的 bootstrap-token.pending。注册取消、注册失败或证书保存失败时保留 pending 供重试。成功后只删除本次 pending，保留并发新投递的令牌。
 - OpenSandbox 的出站 sidecar 把实例的 DNS（53 端口）重定向到它自己的解析器，实例内 Runtime Agent 的回环 DNS（`127.0.0.53`，D-061）不会被使用；按域名的出站目前只对显式使用 CONNECT 入口（`127.0.0.1:3128`）的工具生效。
 
 ### 验证
@@ -144,8 +145,8 @@ OpenSandbox 服务端的要求（Docker 后端）：
 
 腾讯云 CubeSandbox 使用独立驱动 `cubesandbox`（仅自托管，`hosting=self-hosted`），与 `e2b` 共用底层 `e2bwire` 通道，不再通过 404 方言探测：
 
-- 模板：直接调用 CubeSandbox 的 `POST /templates`（CPU 毫核、内存 MiB、可写层按磁盘规格，主进程为镜像中的 envd，探针 `49983 /health`），模板详情按 `status` 判断就绪；自定义镜像在请求中携带 `registryUsername` / `registryPassword`。CubeSandbox 不会为镜像注入 envd，Runtime 镜像自带一份（`/usr/bin/envd`，取自 `cubesandbox-base`，E2B 上会被 E2B 自己的 envd 覆盖）。明文仓库在 CubeSandbox 中需要 `http://` 前缀，驱动只对回环地址上的仓库自动加（开发与测试用）。
-- 沙箱流量：目标的 `sandbox_url` 填 CubeProxy 的明文入口（单机版为宿主机的 80 端口，例如 `http://<主机>:80`）。驱动直接按 `Host: 49983-<沙箱>.<域名>` 路由到 CubeProxy。
+- 模板：直接调用 CubeSandbox 的 `POST /templates`（CPU 毫核、内存 MiB、可写层按磁盘规格，主进程为镜像中的 envd，探针 `49983 /health`），模板详情按 `status` 判断就绪；自定义镜像在请求中携带 `registryUsername` / `registryPassword`。CubeSandbox 不会为镜像注入 envd，Runtime 镜像自带一份（`/usr/bin/envd`，取自 `cubesandbox-base`，E2B 上会被 E2B 自己的 envd 覆盖）。明文仓库在 CubeSandbox 中需要 `http://` 前缀，驱动只对回环地址上的仓库自动加（开发与测试用）。可写层向上取整到 GiB，最小 1 GiB。模板名包含该值。升级后首次使用会按规格新建模板，旧模板仍按原登记的名称和资源 ID 回收。
+- 沙箱流量：目标的 `sandbox_url` 填 CubeProxy 的明文入口（单机版为宿主机的 80 端口，例如 `http://<主机>:80`）。驱动直接按 `Host: 49983-<沙箱>.<域名>` 路由到 CubeProxy。启动和单独投递引导令牌时均使用该 Host。配置了数据面入口时，沙箱会话必须返回路由域名。
 - 出站：仅支持 tunnel 出站（`egress_modes=[tunnel]`）。CubeSandbox 同样默认拒绝私有地址段，但显式的放行规则可以覆盖，因此平台地址可以是内网地址（凭据校验不报 `platform_entry_private` 警告）。
 - 鉴权：CubeSandbox 默认不启用鉴权，任何 Key 都能通过；生产环境用 `AUTH_CALLBACK_URL` 接入鉴权回调后再填写 API Key。
 - 单机版的 `cube-dev` 网卡占用 `192.168.0.0/18`，与使用该网段的局域网冲突（宿主机访问不到这些地址）；部署前确认网段。
@@ -154,9 +155,9 @@ OpenSandbox 服务端的要求（Docker 后端）：
 
 SPACE（`perplexityai/SPACE`，Apache-2.0，只能自托管）使用独立驱动 `space`（`hosting=self-hosted`，经 ECW 接口），原生声明 `CustomImage=false` 与仅 `tunnel` 出站：
 
-- 沙箱流量：驱动直接按 Host `<端口>-<沙箱>.<ECW 域名>` 路由。`sandbox_url` 填数据面地址（参考 Kind 部署为 `http://<主机>:8090`），Endpoint 填 API 地址（`:8080`）；Endpoint 的主机名必须在 SPACE 的 `SPACE_ECW_HOSTS` 的 `apiHost` 中（参考部署包含 `127.0.0.1`），否则 ECW 接口不可用。
-- 模板：不调用未实现的模板详情接口（`GET /templates/{id}`），直接以别名查询 200 视为已发布就绪，未发布时经 `POST /v3/templates` 与 `POST /v2/templates/{id}/builds/{buildID}`（仅传 `fromImage`）构建。由 OCI 镜像构建时 SPACE 用自己的基础系统账号替换 `/etc/passwd` 与 `/etc/group`，镜像中的 agent（10001）与 og-runtime（10002）丢失；`space` 驱动的启动脚本在缺少时补齐这两个账号（已有或 UID 被占用时不改动）。
-- 暂停：`pause` 偶尔在暂停已提交、旧 Pod 还在回收时返回 503，暂停随后完成，期间沙箱可能短暂不在列表中；`space` 驱动显式容忍 503 并轮询等待进入 paused（最多容忍 30 次看不到沙箱）。暂停是 SPACE 的 suspend（内存与文件系统都保存），恢复后进程仍在。
+- 沙箱流量：驱动直接按 Host `<端口>-<沙箱>.<ECW 域名>` 路由。`sandbox_url` 填数据面地址（参考 Kind 部署为 `http://<主机>:8090`），Endpoint 填 API 地址（`:8080`）；Endpoint 的主机名必须在 SPACE 的 `SPACE_ECW_HOSTS` 的 `apiHost` 中（参考部署包含 `127.0.0.1`），否则 ECW 接口不可用。启动和补投令牌共用沙箱会话返回的路由域名。
+- 模板：不调用未实现的模板详情接口（`GET /templates/{id}`），直接以别名查询 200 视为已发布就绪，未发布时经 `POST /v3/templates` 与 `POST /v2/templates/{id}/builds/{buildID}`（仅传 `fromImage`）构建。已登记的构建中途断开时，重试先按模板 ID 和构建 ID 查询状态，只有等待启动的构建需要重新申请启动。由 OCI 镜像构建时 SPACE 用自己的基础系统账号替换 `/etc/passwd` 与 `/etc/group`，镜像中的 agent（10001）与 og-runtime（10002）丢失；`space` 驱动的启动脚本在缺少时补齐这两个账号（已有或 UID 被占用时不改动）。
+- 暂停：`pause` 偶尔在暂停已提交、旧 Pod 还在回收时返回 503，暂停随后完成，期间沙箱可能短暂不在列表中；`space` 驱动显式容忍 503 并轮询等待进入 paused（最多容忍 30 次看不到沙箱）。暂停是 SPACE 的 suspend（内存与文件系统都保存），恢复后进程仍在。删除和缺失核验会覆盖同样的 30 次列表缺失，已知沙箱 ID 时同时查询该 ID。核验超时会保留回收任务。
 - 鉴权：ECW 的 API Key 由运维用 SPACE 的 `scripts/seed-api-key.sh` 登记（SPACE 只保存哈希）。
 
 限制：
@@ -167,7 +168,7 @@ SPACE（`perplexityai/SPACE`，Apache-2.0，只能自托管）使用独立驱动
   3. 接入时直接选择 `space` 驱动即可（自定义镜像与原生出站已自动关闭）。
   - 验证状态：产品负责人 2026-11-06 决定不再验证"Runtime 镜像发布到 Docker Hub 后由 SPACE 直接拉取"这一步（一致性测试已用自建镜像中转通过，见下文"验证"）；上面的部署前提保留，按 SPACE 接入的部署须自行发布公开镜像并按以上步骤登记。
 - 出站方式只能是 tunnel：`space` 驱动不实现 `EgressApplier`（SPACE ECW 无 `PUT /sandboxes/{id}/network`）。
-- 模板回收：`space` 驱动不实现 `TemplateRemover`（SPACE ECW 无 `DELETE /templates/{id}`），模板由运维按需清理。
+- SPACE 沿用 E2B 协议按创建时的模板 ID 请求回收。若部署的 ECW 未提供 `DELETE /templates/{id}`，应核对模板归属及全部引用后在厂商端清理。本轮使用协议替身验证。
 - "重新下发出站规则"对 SPACE 目标结果为 `unsupported`。
 - 平台地址：参考部署给沙箱 Pod 的 Kubernetes NetworkPolicy（`space-sandbox-network-policy` 的 `internetExcept`）拒绝 `10.0.0.0/8`、`172.16.0.0/12`、`192.168.0.0/16`、`100.64.0.0/10`、`169.254.0.0/16`，即使 allowOut 列出也不可达（实测）；平台地址必须在这些网段之外（与 E2B 相同，或用公网中继，直连私网时凭据校验会提示 `platform_entry_private`），或者由运维调整该 NetworkPolicy。SPACE 的出站网关本身固定拒绝元数据、链路本地、回环与 SPACE 自己的槽位网段，其余私有网段由默认拒绝覆盖。
 
@@ -202,7 +203,7 @@ E2B Embed 的主机要求见其文档（KVM、`/dev/net/tun`、内核 ≥ 6.8：
 ### 平台侧的行为
 
 - **snapshot**：Daytona 的沙箱由 snapshot（镜像模板）创建，CPU / 内存 / 磁盘由 snapshot 决定。平台按"Runtime 镜像 × 规格 × 区域"命名 snapshot（`opengent-<摘要>-c<vCPU>-m<GiB>-d<GiB>`），凭据校验通过后为默认 Runtime 版本 × 默认规格准备（默认规格超出上限时跳过），其他组合在实例首次启动时准备；状态显示在机器详情的模板列表中。snapshot 长期不用被 Daytona 停用时自动激活，构建失败的 snapshot 删除后重建。snapshot 的入口为 `sleep infinity`：Daytona 的守护进程是容器的 PID 1，在内部会话中执行入口，og-init 改由平台启动（下一条）。
-- **启动**：沙箱名 `og-<实例 ULID>`，标签 `opengent.instance` / `opengent.tenant`，`autoStopInterval=0`（Daytona 只把 Toolbox、预览与 SSH 计为活动，实例隧道与后台进程不算，空闲休眠由 OpenGent 的生命周期策略负责）、`autoDeleteInterval=-1`、`autoArchiveInterval=10080`、预览不公开。创建或启动后，平台经 Toolbox 以 root 执行启动脚本：刷新 `/etc/hosts` 中的平台固定解析、把 `/var/lib/opengent-runtime` 挂为 tmpfs、以 `setsid` 启动 og-init（已在运行时不重复）。这次启动的引导令牌只在该命令的环境中传入，并写入 `/var/lib/opengent-runtime/identity/bootstrap-token`；不写进沙箱的创建参数（Daytona 会保存并在接口中返回创建时的环境变量）。
+- **启动**：沙箱名 `og-<实例 ULID>`，标签 `opengent.instance` / `opengent.tenant`，`autoStopInterval=0`（Daytona 只把 Toolbox、预览与 SSH 计为活动，实例隧道与后台进程不算，空闲休眠由 OpenGent 的生命周期策略负责）、`autoDeleteInterval=-1`、`autoArchiveInterval=10080`、预览不公开。创建或启动后，平台经 Toolbox 以 root 执行启动脚本：刷新 `/etc/hosts` 中的平台固定解析、把 `/var/lib/opengent-runtime` 挂为 tmpfs、以 `setsid` 启动 og-init（已在运行时不重复）。og-init 启动后，平台通过独立的 Toolbox 命令将引导令牌写入 tmpfs，可在投递失败后补投。令牌文件位于 `/var/lib/opengent-runtime/identity/bootstrap-token`；不写进沙箱的创建参数（Daytona 会保存并在接口中返回创建时的环境变量）。
 - **休眠为停止**：容器沙箱没有暂停。休眠停止沙箱（进程结束，文件系统保留在 runner 上），唤醒是冷启动：运行中的进程会重启，实例证书在 tmpfs 中随之消失，Runtime Agent 用这次投递的令牌重新注册。停止满 7 天后 Daytona 把文件系统归档到对象存储，之后唤醒需要先取回，明显更慢。停止的容器沙箱仍占用组织的磁盘配额，归档后释放。
 - **恢复与删除**：可恢复的错误状态经 Daytona 的 recover 恢复，不可恢复时启动失败；实例应有沙箱而平台上已没有（例如在 Daytona 控制台删除）时启动失败（`no longer exists`），不会创建空沙箱冒充原实例，从快照重建。删除即删除数据（没有独立卷，`KeepData` 的重建返回 `DATA_NOT_PROTECTED`），平台等到 Daytona 报告已销毁。同名而标签不属于该实例的沙箱，驱动不做任何改动。
 
@@ -233,8 +234,8 @@ E2B Embed 的主机要求见其文档（KVM、`/dev/net/tun`、内核 ≥ 6.8：
 
 ### 平台侧的行为
 
-- **镜像同步**：凭据校验通过后，控制面用目标的 Token（docker 登录名为 team ID）把默认 Runtime 版本的 `linux/amd64` 清单按 digest 原样复制到 `vcr.vercel.com/<team slug>/<project name>/opengent-runtime`（tag `rt-<digest 前 12 位>`，已存在时不再推送），等待 VCR 准备好后才创建沙箱；其他 Runtime 版本在实例首次启动时同步（期间实例停在启动中）。状态显示在机器详情的"镜像同步"记录中。
-- **启动**：每个实例一个持久沙箱，名 `og-<实例 ULID>`（去掉 `ins_`），标签 `opengent-instance` / `opengent-tenant`；资源为 vCPU（1 或偶数）与每 vCPU 2 GB 内存，取能满足规格 CPU 与内存的最小值（例如 2 vCPU / 4 GiB 的规格为 2 vCPU / 4 GB，1 vCPU / 6 GiB 为 4 vCPU / 8 GB；目标设置 `resource_shape=reject` 时这样的规格不调度到这里）。快照的过期时间与保留份数按目标设置，默认永不过期（`snapshotExpiration=0`）、只保留最近 1 份（`keepLastSnapshots.count=1`）；每次启动核对，与设置不符时（在 Vercel 控制台被修改，或管理员改了设置）改为设置值，改不回时启动失败。Vercel 不执行镜像的 ENTRYPOINT：创建或恢复后，平台经命令接口以 `sudo` 把 `/var/lib/opengent-runtime` 挂为 tmpfs（失败即启动失败，实例证书私钥不进入 Vercel 的快照），再分离启动 og-init（同一会话中已在运行时不重复）。引导令牌只在启动 og-init 的命令环境中传入，并写入 tmpfs 中的 `identity/bootstrap-token`；不写进沙箱的创建参数（恢复时会重放）。
+- **镜像同步**。凭据校验通过后，控制面用目标的 Token（docker 登录名为 team ID）把默认 Runtime 版本的 `linux/amd64` 清单按 digest 原样复制到 `vcr.vercel.com/<team slug>/<project name>/opengent-runtime`（tag `rt-<digest 前 12 位>`，已存在时不再推送）。其他 Runtime 版本在实例首次启动时同步。VCR 返回 `ready` 或 `unoptimized` 后还须复核标签指向的摘要，随后才能创建沙箱。状态缺失、查询失败或摘要不符时，先核查项目权限、VCR 状态和标签，再重试。已登记的自定义镜像会按原摘要恢复同步。状态显示在机器详情的“镜像同步”记录中。
+- **启动**：每个实例一个持久沙箱，名 `og-<实例 ULID>`（去掉 `ins_`），标签 `opengent-instance` / `opengent-tenant`；资源为 vCPU（1 或偶数）与每 vCPU 2 GB 内存，取能满足规格 CPU 与内存的最小值（例如 2 vCPU / 4 GiB 的规格为 2 vCPU / 4 GB，1 vCPU / 6 GiB 为 4 vCPU / 8 GB；目标设置 `resource_shape=reject` 时这样的规格不调度到这里）。快照的过期时间与保留份数按目标设置，默认永不过期（`snapshotExpiration=0`）、只保留最近 1 份（`keepLastSnapshots.count=1`）；每次启动核对，与设置不符时（在 Vercel 控制台被修改，或管理员改了设置）改为设置值，改不回时启动失败。Vercel 不执行镜像的 ENTRYPOINT：创建或恢复后，平台经命令接口以 `sudo` 把 `/var/lib/opengent-runtime` 挂为 tmpfs（失败即启动失败，实例证书私钥不进入 Vercel 的快照），再分离启动 og-init（同一会话中已在运行时不重复）。og-init 启动后，平台通过独立命令将引导令牌写入 tmpfs，可在投递失败后补投。令牌文件位于 `identity/bootstrap-token`；不写进沙箱的创建参数（恢复时会重放）。
 - **休眠为停止**：休眠停止当前会话，Vercel 自动快照文件系统（进程与内存丢失）；唤醒恢复为新会话（冷启动：运行中的进程会重启，Runtime Agent 以这次的令牌重新注册）。只有唤醒会恢复沙箱，机器详情、续期与出站同步都不会意外唤醒已休眠的实例（Vercel 只在显式 `resume=true` 时恢复）。
 - **会话上限**：每次会话最长 24 小时。控制面每 5 分钟把运行中实例的剩余时长补到 1 小时，但不超过会话开始后 24 小时；到上限时 Vercel 停止沙箱（数据随快照保留），下一次进入实例时冷启动。上限前由控制面计划内重启（M7-5）：上限前 30 分钟起实例空闲时停止 + 恢复（冷启动，数据随快照保留），一直不空闲则上限前 5 分钟排空后强制重启并通知所有者（参数见下文"计划内重启的部署配置"）。控制面停止工作时沙箱最多 1 小时后被停止，不会持续计费。
 - **快照丢失**：快照过期或在 Vercel 控制台被删除时实例无法唤醒（`snapshot is gone`），平台不会用空沙箱代替，从 OpenGent 快照重建；实例应有沙箱而平台上已没有时同样启动失败。
@@ -395,3 +396,44 @@ Helm 为 `tunnel.relayEntry.{enrollAddr,hubAddr,credentialAddr}`，Compose 为 `
 - **Daytona 隧道排查**：若偶发成员进入实例卡在"正在连接…"且服务端报 `node is not connected`，先保留实例，从 Daytona 控制台或 Toolbox 检查沙箱内 `/var/log/opengent-init.log` 与 Runtime Agent 日志，并对照 Gateway 的 `instance tunnel disconnected` / `connected` 时间线。
 - **外部资源清理**：平台删除沙箱目标时不会删除上游平台已创建的 E2B 模板或 Daytona snapshot / `opengent-t-<租户>` 镜像仓库条目，下线目标后需在对应云控制台按需手工清理。
 
+## R6 OpenSandbox 三目录、身份与新旧脚本矩阵
+
+OpenSandbox 的三项受管目录必须在每个沙箱的实际 mount namespace 中独立存在，并由两段受管脚本共同维护。
+
+- `/var/lib/opengent-runtime` 使用 `0700`、`10002:10002`，保存实例身份与由 `og-runtime` 读取的引导令牌。
+- `/run/opengent/secrets` 使用 `0700`、`10001:10001`，只承载 T3 运行期的短期密钥注入。
+- `/run/opengent/t3-ephemeral` 使用 `0700`、`10001:10001`，只承载 T3 临时密钥存储材料。
+
+三个目录都必须是独立的真实 `tmpfs`，容量大于 0 且不超过 16 MiB，并带有 `rw,nosuid,nodev,noexec`。脚本会拒绝符号链接、异常子挂载、非 tmpfs、超限容量、只读挂载、错误用户或错误属主。预挂载成功后，启动脚本和投递前校验脚本都会重新核对实际状态，发现历史错误权限时先校正再复核。
+
+启动脚本在 OpenSandbox 创建入口执行。自定义入口会被受管前置包装，不能绕过三目录校验。令牌投递脚本在每次令牌写入前执行。令牌只通过 OpenSandbox execd 的 stdin 文件上传进入 `/var/lib/opengent-runtime/identity/bootstrap-token`，文件要求 `0600`、`10002:10002`、单链接。令牌不进入创建请求环境变量、命令参数、日志或持久卷。
+
+### 创建、暂停恢复与重登记
+
+创建、已有运行沙箱的补投、暂停恢复、Pending 或 Resuming 等待完成后的补投，以及有界重试都要绑定同一实例、租户、项目、目标和运行代次。控制面通过 `Driver.WithDispatch` 在每次副作用前开启短事务，复验实例和目标修订号、操作尝试、取消状态及 fencing 序号。校验事务提交后才发起网络请求。OpenSandbox 侧用 `EnsureWithToken` 将发现、恢复或创建与令牌投递保持在一次驱动操作内，避免两次查询之间选中替换资源。
+
+恢复前必须同时确认当前授权、租户与实例归属、运行代次、三目录实际就绪状态、T3 进程回执、实际配置和撤销状态。缺少任一证明时继续阻断。仅修正目录属主不能代替进程回执，也不能强停仍存活的 T3 进程。
+
+升级时先停用旧启动和投递副本，关闭旧投递入口及凭据，排空在途命令和重试。隔离脚本验证中，新启动后再执行旧投递的两组目录权限均再次降级。恢复前重新查询三项就绪状态、实际配置和进程回执，核对归属与当前代次，再开放新投递。回退时也要执行同样的检查。
+
+### 运行时故障定位
+
+1. 从控制面记录的实例、租户、项目、目标和运行代次开始核对 OpenSandbox 元数据。缺少或冲突的 `opengent.instance`、`opengent.tenant`、`opengent.project` 或 `opengent.target` 时停止操作并人工核验。
+2. 在目标沙箱的实际 namespace 中检查 `stat -c '%a:%u:%g'`、`stat -f`、`/proc/self/mounts` 与 `/proc/self/mountinfo`。不要只检查 OpenSandbox 控制面响应。
+3. 先检查 T3 `OpStatus` 的 `RuntimeIdentityReady`、`SecretInjectionReady`、`T3EphemeralReady`、当前进程启动代次和运行回执，再决定是否允许重登记。
+4. 失败重试必须重新查询归属、代次、授权、目录和进程状态。传输异常只允许有限次重试，超过上限保留未确认状态和清理意图。
+5. 持久卷由 OpenSandbox 1.1.1 保留。删除计算资源不等于数据清除。最终清除需要后端卷清理证据，驱动继续报告 `DATA_CLEANUP_REQUIRED`，不以无沙箱响应推断卷已清除。
+
+### 隔离 Linux VM 的新旧脚本矩阵
+
+在隔离 Linux VM 中准备与目标 Runtime 同代且包含 `agent` UID 10001、`og-runtime` UID 10002 的本地镜像，不要使用生产凭据。运行真实脚本矩阵：
+
+```sh
+cd server
+OPENGENT_OPENSANDBOX_MATRIX_IMAGE=<local-runtime-image> \
+  env -u OPENGENT_TEST_DATABASE_URL \
+  go test ./internal/provider/sandbox/opensandbox \
+  -run '^TestOpenSandboxLinuxNewOldScriptMatrix$' -count=1 -v
+```
+
+矩阵覆盖新启动加新投递、新启动加旧投递、旧启动加新投递和新启动加连续两次新投递。预期结果是三项新路径通过，新启动加旧投递失败并保持失败状态可见。该测试使用独立 tmpfs、无网络、只读根文件系统、无特权和受限能力运行，不连接外部 OpenSandbox 服务。

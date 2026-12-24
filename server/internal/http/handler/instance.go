@@ -4,8 +4,11 @@ import (
 	"context"
 	"encoding/json"
 	"log/slog"
+	"net/url"
 	"strings"
 	"time"
+
+	"github.com/gin-gonic/gin"
 
 	"github.com/opengent7/opengent/server/internal/domain"
 	"github.com/opengent7/opengent/server/internal/http/gen"
@@ -14,6 +17,9 @@ import (
 )
 
 func attachClientVersion(ctx context.Context) context.Context {
+	if c, ok := ctx.(*gin.Context); ok {
+		return service.WithClientVersion(requestContext(ctx), strings.Join(c.Request.Header.Values(service.ClientVersionHeader), ","))
+	}
 	if hg, ok := ctx.(interface{ GetHeader(string) string }); ok {
 		if v := strings.TrimSpace(hg.GetHeader(service.ClientVersionHeader)); v != "" {
 			return service.WithClientVersion(ctx, v)
@@ -50,7 +56,7 @@ type InstanceService interface {
 	Logs(ctx context.Context, instanceID string, tail *int) (*service.InstanceLogs, error)
 	KeepAwake(ctx context.Context, instanceID string, d time.Duration, idempotencyKey string) (*service.InstanceOp, error)
 	SetPinned(ctx context.Context, instanceID string, pinned bool) (service.InstanceView, error)
-	SetAgentVersions(ctx context.Context, instanceID string, in map[string]string) (service.InstanceView, error)
+	SetAgentVersions(ctx context.Context, instanceID string, in, expected map[string]string) (service.InstanceView, error)
 	UpgradeAgentVersions(ctx context.Context, instanceID string, agentKeys []string) (service.InstanceView, error)
 	AgentVersionChoice(ctx context.Context, instanceID string) (service.AgentVersionChoice, error)
 	Rename(ctx context.Context, instanceID, name string) (service.InstanceView, error)
@@ -124,7 +130,7 @@ func (a *API) CreateMcpConnection(ctx context.Context, req gen.CreateMcpConnecti
 	if req.Body != nil {
 		in.Access, in.Label = enumStr(req.Body.Access), deref(req.Body.Label)
 	}
-	out, err := a.MCP.CreateConnection(ctx, req.Instance, in)
+	out, err := a.MCP.CreateConnection(attachClientVersion(ctx), req.Instance, in)
 	if err != nil {
 		return nil, err
 	}
@@ -135,6 +141,13 @@ func (a *API) CreateMcpConnection(ctx context.Context, req gen.CreateMcpConnecti
 }
 
 func (a *API) GetInstanceContentAccess(ctx context.Context, req gen.GetInstanceContentAccessRequestObject) (gen.GetInstanceContentAccessResponseObject, error) {
+	raw := ""
+	if c, ok := ctx.(*gin.Context); ok {
+		raw = c.Request.URL.RawQuery
+	} else if req.Params.ExpectedAccess != nil {
+		raw = url.Values{"expected_access": {*req.Params.ExpectedAccess}}.Encode()
+	}
+	ctx = service.WithExpectedContentAccessRaw(attachClientVersion(ctx), raw)
 	before, err := a.instanceGate(ctx)
 	if err != nil {
 		return nil, err
@@ -156,13 +169,19 @@ func (a *API) GetInstanceContentAccess(ctx context.Context, req gen.GetInstanceC
 		EnvironmentIdStatus:  gen.InstanceContentAccessInstanceEnvironmentIdStatus(status),
 		EnvironmentIdPending: pending,
 	}
+	var capability *bool
+	if a.InstanceClientVersionHeader {
+		enabled := true
+		capability = &enabled
+	}
 	return gen.GetInstanceContentAccess200JSONResponse{
 		Body: gen.InstanceContentAccess{
-			Access:    gen.InstanceContentAccessAccess(out.Access),
-			Scopes:    out.Scopes,
-			ExpiresAt: out.ExpiresAt,
-			GrantId:   optStr(out.GrantID),
-			Instance:  inst,
+			InstanceClientVersionHeader: capability,
+			Access:                      gen.InstanceContentAccessAccess(out.Access),
+			Scopes:                      out.Scopes,
+			ExpiresAt:                   out.ExpiresAt,
+			GrantId:                     optStr(out.GrantID),
+			Instance:                    inst,
 		},
 		Headers: gen.GetInstanceContentAccess200ResponseHeaders{
 			XOpenGentContentAccess: "1",
@@ -172,7 +191,7 @@ func (a *API) GetInstanceContentAccess(ctx context.Context, req gen.GetInstanceC
 }
 
 func (a *API) CreateGatewayTicket(ctx context.Context, req gen.CreateGatewayTicketRequestObject) (gen.CreateGatewayTicketResponseObject, error) {
-	out, err := a.Instances.IssueGatewayTicket(ctx, req.Instance)
+	out, err := a.Instances.IssueGatewayTicket(attachClientVersion(ctx), req.Instance)
 	if err != nil {
 		return nil, err
 	}
@@ -181,7 +200,7 @@ func (a *API) CreateGatewayTicket(ctx context.Context, req gen.CreateGatewayTick
 
 func (a *API) OpenInstancePreview(ctx context.Context, req gen.OpenInstancePreviewRequestObject) (gen.OpenInstancePreviewResponseObject, error) {
 	out, err := requireBody(req.Body, func(b *gen.OpenInstancePreviewJSONRequestBody) (*service.InstancePreview, error) {
-		return a.Instances.OpenPreview(ctx, req.Instance, b.Port)
+		return a.Instances.OpenPreview(attachClientVersion(ctx), req.Instance, b.Port)
 	})
 	if err != nil {
 		return nil, err
@@ -190,7 +209,7 @@ func (a *API) OpenInstancePreview(ctx context.Context, req gen.OpenInstancePrevi
 }
 
 func (a *API) OpenInstanceIde(ctx context.Context, req gen.OpenInstanceIdeRequestObject) (gen.OpenInstanceIdeResponseObject, error) {
-	out, err := a.Instances.OpenIDE(ctx, req.Instance)
+	out, err := a.Instances.OpenIDE(attachClientVersion(ctx), req.Instance)
 	if err != nil {
 		return nil, err
 	}
@@ -395,6 +414,7 @@ func instanceDTO(i service.InstanceView, gate service.EnvironmentGate) gen.Insta
 		PolicyRestartRequiredAt:      i.PolicyRestartRequiredAt(),
 		DesiredManagedPolicyDigest:   optStr(i.DesiredManagedPolicyDigest()),
 		AppliedManagedPolicyDigest:   optStr(i.AppliedManagedPolicyDigest()),
+		PolicyApplication:            policyApplicationDTO(i.PolicyApplication()),
 		CapabilitySyncRevision:       optPos(i.CapabilitySyncRevision),
 		McpGatewayUnsupportedServers: optSliceClone(i.McpGatewayUnsupportedServers),
 		CreatedAt:                    i.CreatedAt, UpdatedAt: i.UpdatedAt,
@@ -548,7 +568,7 @@ func (a *API) UpdateInstance(ctx context.Context, req gen.UpdateInstanceRequestO
 func (a *API) SetInstanceAgentVersions(ctx context.Context, req gen.SetInstanceAgentVersionsRequestObject) (gen.SetInstanceAgentVersionsResponseObject, error) {
 	inst, err := a.gatedInstance(ctx, func() (service.InstanceView, error) {
 		return requireBody(req.Body, func(b *gen.SetInstanceAgentVersionsRequest) (service.InstanceView, error) {
-			return a.Instances.SetAgentVersions(ctx, req.Instance, b.AgentVersions)
+			return a.Instances.SetAgentVersions(ctx, req.Instance, b.AgentVersions, deref(b.ExpectedAgentVersions))
 		})
 	})
 	if err != nil {
@@ -583,6 +603,7 @@ func (a *API) GetInstanceAgentVersions(ctx context.Context, req gen.GetInstanceA
 			return gen.InstanceAgentVersionOptions{
 				AgentKey: ag.Key, DisplayName: ag.DisplayName, SelectedVersion: ag.Selected, DefaultVersion: ag.Default,
 				ResolvedVersion: optStr(ag.Resolved), LatestVersion: optStr(ag.Latest), UpgradeAvailable: &ag.UpgradeAvailable,
+				DeliveredVersion: optStr(ag.Delivered), InstalledVersion: optStr(ag.Installed), SelectedVersionInvalidReason: optStr(ag.SelectedInvalidReason),
 				Versions: mapSlice(ag.Versions, func(v service.AgentVersionChoiceOption) gen.InstanceAgentVersionOption {
 					ch := v.Channel
 					if ch == "" {

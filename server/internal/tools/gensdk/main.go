@@ -412,8 +412,13 @@ func run(specPath, dir string) error {
 }
 
 var compatOptionalParamsOps = map[string]bool{
-	"connectInstance":        true,
-	"connectBreakGlassGrant": true,
+	"getInstanceContentAccess": true,
+	"createGatewayTicket":      true,
+	"createMcpConnection":      true,
+	"openInstanceIde":          true,
+	"openInstancePreview":      true,
+	"connectInstance":          true,
+	"connectBreakGlassGrant":   true,
 }
 
 func (g *genClient) writeMethod(w *bytes.Buffer, o operation, used map[string]bool) error {

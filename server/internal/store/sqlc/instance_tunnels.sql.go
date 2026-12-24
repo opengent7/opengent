@@ -30,6 +30,20 @@ func (q *Queries) ClaimInstancePlatformEntry(ctx context.Context, arg ClaimInsta
 	return platform_entry, err
 }
 
+const clearInstanceTunnelRenewal = `-- name: ClearInstanceTunnelRenewal :exec
+DELETE FROM instance_tunnel_renewals WHERE tenant_id = $1 AND instance_id = $2
+`
+
+type ClearInstanceTunnelRenewalParams struct {
+	TenantID   string
+	InstanceID string
+}
+
+func (q *Queries) ClearInstanceTunnelRenewal(ctx context.Context, arg ClearInstanceTunnelRenewalParams) error {
+	_, err := q.db.Exec(ctx, clearInstanceTunnelRenewal, arg.TenantID, arg.InstanceID)
+	return err
+}
+
 const createInstanceTunnelToken = `-- name: CreateInstanceTunnelToken :one
 INSERT INTO instance_tunnel_tokens (id, tenant_id, instance_id, token_hash, expires_at)
 VALUES ($1, $2, $3, $4, $5)
@@ -67,7 +81,7 @@ func (q *Queries) CreateInstanceTunnelToken(ctx context.Context, arg CreateInsta
 }
 
 const getInstanceCredentialIdentity = `-- name: GetInstanceCredentialIdentity :one
-SELECT i.id, i.tenant_id, i.project_id, i.owner_id, i.target_id, i.state, i.tunnel_cert_serial,
+SELECT i.id, i.tenant_id, i.project_id, i.owner_id, i.target_id, i.state, i.tunnel_cert_serial, i.capability_revocation_pending,
        t.status AS tenant_status,
        p.status AS project_status,
        coalesce(u.status, '')::text AS user_status,
@@ -85,19 +99,20 @@ WHERE i.id = $1
 `
 
 type GetInstanceCredentialIdentityRow struct {
-	ID               string
-	TenantID         string
-	ProjectID        string
-	OwnerID          string
-	TargetID         pgtype.Text
-	State            string
-	TunnelCertSerial string
-	TenantStatus     string
-	ProjectStatus    string
-	UserStatus       string
-	MembershipStatus string
-	OwnerInProject   bool
-	OnPool           bool
+	ID                          string
+	TenantID                    string
+	ProjectID                   string
+	OwnerID                     string
+	TargetID                    pgtype.Text
+	State                       string
+	TunnelCertSerial            string
+	CapabilityRevocationPending bool
+	TenantStatus                string
+	ProjectStatus               string
+	UserStatus                  string
+	MembershipStatus            string
+	OwnerInProject              bool
+	OnPool                      bool
 }
 
 // scope: identity 凭据代换与模型网关按实例证书中的实例 ID 校验访问条件。
@@ -113,6 +128,7 @@ func (q *Queries) GetInstanceCredentialIdentity(ctx context.Context, id string) 
 		&i.TargetID,
 		&i.State,
 		&i.TunnelCertSerial,
+		&i.CapabilityRevocationPending,
 		&i.TenantStatus,
 		&i.ProjectStatus,
 		&i.UserStatus,
@@ -174,6 +190,36 @@ func (q *Queries) GetInstanceTunnelIdentity(ctx context.Context, id string) (Get
 	return i, err
 }
 
+const getInstanceTunnelRenewal = `-- name: GetInstanceTunnelRenewal :one
+SELECT certificate_der, recover_until FROM instance_tunnel_renewals
+WHERE tenant_id = $1 AND instance_id = $2 AND previous_serial = $3 AND issued_serial = $4
+  AND recover_until > clock_timestamp()
+`
+
+type GetInstanceTunnelRenewalParams struct {
+	TenantID       string
+	InstanceID     string
+	PreviousSerial string
+	IssuedSerial   string
+}
+
+type GetInstanceTunnelRenewalRow struct {
+	CertificateDer []byte
+	RecoverUntil   pgtype.Timestamptz
+}
+
+func (q *Queries) GetInstanceTunnelRenewal(ctx context.Context, arg GetInstanceTunnelRenewalParams) (GetInstanceTunnelRenewalRow, error) {
+	row := q.db.QueryRow(ctx, getInstanceTunnelRenewal,
+		arg.TenantID,
+		arg.InstanceID,
+		arg.PreviousSerial,
+		arg.IssuedSerial,
+	)
+	var i GetInstanceTunnelRenewalRow
+	err := row.Scan(&i.CertificateDer, &i.RecoverUntil)
+	return i, err
+}
+
 const getSandboxTargetEgressMode = `-- name: GetSandboxTargetEgressMode :one
 SELECT egress_mode FROM target_sandbox_configs WHERE tenant_id = $1 AND target_id = $2
 `
@@ -204,6 +250,32 @@ func (q *Queries) GetSandboxTargetPlatformEntry(ctx context.Context, arg GetSand
 	var platform_entry string
 	err := row.Scan(&platform_entry)
 	return platform_entry, err
+}
+
+const lockInstanceTunnelIdentity = `-- name: LockInstanceTunnelIdentity :one
+SELECT id, tenant_id, target_id, state, tunnel_cert_serial FROM agent_instances WHERE id = $1 FOR UPDATE
+`
+
+type LockInstanceTunnelIdentityRow struct {
+	ID               string
+	TenantID         string
+	TargetID         pgtype.Text
+	State            string
+	TunnelCertSerial string
+}
+
+// scope: identity 注册、续期及恢复均按已验证的实例 ID 锁定同一行，再检查当前证书与实例状态。
+func (q *Queries) LockInstanceTunnelIdentity(ctx context.Context, id string) (LockInstanceTunnelIdentityRow, error) {
+	row := q.db.QueryRow(ctx, lockInstanceTunnelIdentity, id)
+	var i LockInstanceTunnelIdentityRow
+	err := row.Scan(
+		&i.ID,
+		&i.TenantID,
+		&i.TargetID,
+		&i.State,
+		&i.TunnelCertSerial,
+	)
+	return i, err
 }
 
 const lockInstanceTunnelTokenByHash = `-- name: LockInstanceTunnelTokenByHash :one
@@ -267,6 +339,36 @@ func (q *Queries) RenewInstanceTunnelCertSerial(ctx context.Context, arg RenewIn
 		return 0, err
 	}
 	return result.RowsAffected(), nil
+}
+
+const saveInstanceTunnelRenewal = `-- name: SaveInstanceTunnelRenewal :exec
+INSERT INTO instance_tunnel_renewals (tenant_id, instance_id, previous_serial, issued_serial, certificate_der, recover_until)
+VALUES ($1, $2, $3, $4,
+        $5, LEAST($6::timestamptz, clock_timestamp() + interval '90 seconds'))
+ON CONFLICT (tenant_id, instance_id) DO UPDATE
+SET previous_serial = EXCLUDED.previous_serial, issued_serial = EXCLUDED.issued_serial,
+    certificate_der = EXCLUDED.certificate_der, recover_until = EXCLUDED.recover_until
+`
+
+type SaveInstanceTunnelRenewalParams struct {
+	TenantID       string
+	InstanceID     string
+	PreviousSerial string
+	IssuedSerial   string
+	CertificateDer []byte
+	RecoverUntil   pgtype.Timestamptz
+}
+
+func (q *Queries) SaveInstanceTunnelRenewal(ctx context.Context, arg SaveInstanceTunnelRenewalParams) error {
+	_, err := q.db.Exec(ctx, saveInstanceTunnelRenewal,
+		arg.TenantID,
+		arg.InstanceID,
+		arg.PreviousSerial,
+		arg.IssuedSerial,
+		arg.CertificateDer,
+		arg.RecoverUntil,
+	)
+	return err
 }
 
 const setInstanceTunnelCertSerial = `-- name: SetInstanceTunnelCertSerial :exec

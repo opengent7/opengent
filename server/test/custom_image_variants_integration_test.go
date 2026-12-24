@@ -48,6 +48,7 @@ func (n *variantCaptureNodes) OpenStream(context.Context, string, string, uint32
 }
 
 func TestCustomImageModularRuntimeVariants(t *testing.T) {
+	useIsolatedTestDatabase(t)
 	regEnv := newRegistryEnv(t, "registry.test", "")
 	c := newClient(t, func(cfg *config.Server) {
 		cfg.ImageBuild.Enabled = true
@@ -154,7 +155,7 @@ func TestCustomImageModularRuntimeVariants(t *testing.T) {
 
 	require.NoError(t, buildSvc.SweepImageBuilds(ctx, time.Now().UTC()))
 	require.Equal(t, int32(1), synthCalls.Load())
-	require.Len(t, nodes.sent, 1)
+	require.Equal(t, 1, len(nodes.sent))
 	require.Equal(t, build1ID, nodes.sent[0].BuildId)
 	require.Equal(t, wantVariantRef, nodes.sent[0].BaseImage)
 	require.NotNil(t, nodes.sent[0].BaseAuth)

@@ -2,14 +2,14 @@ package service
 
 import (
 	"context"
-	"errors"
 	"fmt"
 	"slices"
 	"time"
 
-	"github.com/jackc/pgx/v5"
-
+	"github.com/opengent7/opengent/server/internal/audit"
 	"github.com/opengent7/opengent/server/internal/domain"
+	"github.com/opengent7/opengent/server/internal/pkg/errs"
+	"github.com/opengent7/opengent/server/internal/runtimeagent"
 	"github.com/opengent7/opengent/server/internal/store"
 	"github.com/opengent7/opengent/server/internal/store/sqlc"
 )
@@ -21,12 +21,20 @@ type AgentVersionChoice struct {
 	Agents              []AgentVersionChoiceAgent
 }
 
+type agentVersionChoiceSnapshot struct {
+	AgentVersionChoice
+	settings domain.AgentPackageSettings
+	tenant   domain.TenantAgentPackagePolicy
+}
+
 type AgentVersionChoiceAgent struct {
-	Key, DisplayName  string
-	Selected, Default string
-	Resolved, Latest  string
-	UpgradeAvailable  bool
-	Versions          []AgentVersionChoiceOption
+	Key, DisplayName      string
+	Selected, Default     string
+	Resolved, Latest      string
+	Delivered, Installed  string
+	SelectedInvalidReason string
+	UpgradeAvailable      bool
+	Versions              []AgentVersionChoiceOption
 }
 
 type AgentVersionChoiceOption struct {
@@ -42,180 +50,170 @@ func (s *InstanceService) AgentVersionChoice(ctx context.Context, instanceID str
 	if err != nil {
 		return AgentVersionChoice{}, err
 	}
-	var out AgentVersionChoice
-	err = s.store.WithScope(ctx, store.Scope{TenantID: sc.TenantID, UserID: p.UserID, ReadOnly: true}, func(q *sqlc.Queries) error {
+	scope := store.Scope{TenantID: sc.TenantID, UserID: p.UserID, ReadOnly: true, RepeatableRead: true}
+	var out agentVersionChoiceSnapshot
+	var probe *sqlc.AgentInstance
+	var status *runtimeagent.StatusResponse
+	read := func(q *sqlc.Queries) error {
 		inst, err := q.GetInstance(ctx, sqlc.GetInstanceParams{TenantID: sc.TenantID, ID: instanceID})
 		if err != nil {
 			return notFoundOr(err, "instance")
 		}
+		if probe != nil && inst.OwnerID != p.UserID {
+			return errs.NotFound("instance")
+		}
 		if _, err := instanceAccess(ctx, q, inst, p); err != nil {
 			return err
 		}
-		out, err = s.agentPackages.versionChoice(ctx, q, inst)
-		return err
-	})
+		choice, err := s.agentPackages.versionChoice(ctx, q, inst)
+		if err != nil {
+			return err
+		}
+		if probe == nil && !s.canObserveAgentVersions(ctx, inst, choice.AgentVersionChoice) {
+			out = choice
+			return nil
+		}
+		if err := authorizePolicyObservation(ctx, q, inst); err != nil {
+			return err
+		}
+		if probe == nil {
+			out = choice
+			probe = &inst
+			return nil
+		}
+		if sameAgentObservation(*probe, inst, out, choice) {
+			applyAgentVersionObservation(status, &choice.AgentVersionChoice, domain.EffectiveAgentCLISource(choice.settings, choice.tenant) == domain.AgentCLISourcePackage)
+		}
+		out = choice
+		return s.audit.Record(ctx, q, audit.Entry{
+			Action: "getInstanceAgentVersions", ResourceType: "instance", ResourceID: inst.ID,
+		})
+	}
+	err = s.store.WithScope(ctx, scope, read)
+	if err == nil && probe != nil {
+		status = currentRuntimeObservation(ctx, *probe, s.conn.RuntimeStatus)
+		scope.ReadOnly = false
+		err = s.store.WithScope(ctx, scope, read)
+	}
 	if err != nil {
 		return AgentVersionChoice{}, fmt.Errorf("agent version choice of instance %s: %w", instanceID, err)
 	}
-	return out, nil
+	return out.AgentVersionChoice, nil
 }
 
-func (d *AgentPackageDelivery) versionChoice(ctx context.Context, q *sqlc.Queries, inst sqlc.AgentInstance) (AgentVersionChoice, error) {
+func (d *AgentPackageDelivery) versionChoice(ctx context.Context, q *sqlc.Queries, inst sqlc.AgentInstance) (agentVersionChoiceSnapshot, error) {
 	settings, tenant, err := loadAgentPackagePolicies(ctx, q, inst.TenantID)
 	if err != nil {
-		return AgentVersionChoice{}, err
+		return agentVersionChoiceSnapshot{}, err
 	}
 	effectiveSource := domain.EffectiveAgentCLISource(settings, tenant)
-	out := AgentVersionChoice{MemberVersionChoice: tenant.MemberVersionChoice, Agents: []AgentVersionChoiceAgent{}}
-	rvID := inst.RuntimeVersionID
-	if inst.PendingRuntimeVersionID.Valid && inst.PendingRuntimeVersionID.String != "" {
-		rvID = inst.PendingRuntimeVersionID.String
+	out := agentVersionChoiceSnapshot{
+		AgentVersionChoice: AgentVersionChoice{MemberVersionChoice: tenant.MemberVersionChoice, Agents: []AgentVersionChoiceAgent{}},
+		settings:           settings, tenant: tenant,
 	}
-	var rv sqlc.RuntimeVersion
-	var rtCtx runtimeVersionContext
-	switch rv, err = q.GetRuntimeVersionByID(ctx, rvID); {
-	case errors.Is(err, pgx.ErrNoRows):
-	case err != nil:
+	managed := effectiveSource == domain.AgentCLISourceManaged
+	rt, err := loadAgentDeliveryRuntime(ctx, q, inst, agentRuntimePreview)
+	if err != nil {
 		return out, err
-	default:
-		out.RuntimeVersion = rv.Version
-		rtCtx = runtimeVersionContextFromRow(rv)
 	}
+	out.RuntimeVersion = rt.version
 	objects, targetType := false, ""
 	if d != nil {
 		objects = d.objects != nil
 		targetType = d.targetType(ctx, inst)
 	}
-	out.NotApplied = domain.MemberVersionNotApplied(effectiveSource, objects, rv.Features, targetType)
-	resolved := domain.ParseMemberAgentVersions(inst.ResolvedAgentVersions)
-	if !tenant.MemberVersionChoice && effectiveSource != domain.AgentCLISourceManaged && len(resolved) == 0 {
+	out.NotApplied = domain.MemberVersionNotApplied(effectiveSource, objects, rt.features, targetType)
+	if !tenant.MemberVersionChoice {
 		return out, nil
 	}
 
-	agents, err := q.ListAgentDefinitions(ctx)
+	catalog, err := loadAgentDeliveryCatalog(ctx, q, inst.TenantID, nil)
 	if err != nil {
 		return out, err
 	}
-	rows, err := q.ListTenantAgents(ctx, inst.TenantID)
+	drivers, err := agentDeliveryDrivers(ctx, q, inst)
 	if err != nil {
 		return out, err
 	}
-	byAgent := map[string]sqlc.TenantAgent{}
-	for _, r := range rows {
-		byAgent[r.AgentID] = r
-	}
-	versions, err := q.ListAllAgentVersions(ctx)
-	if err != nil {
-		return out, err
-	}
-	byID := map[string]sqlc.AgentVersion{}
-	for _, v := range versions {
-		byID[v.ID] = v
-	}
-	member := domain.ParseMemberAgentVersions(inst.AgentVersions)
-	allowInstanceChoice := tenant.MemberVersionChoice || domain.IsEphemeral(inst.DataClass)
-	managed := effectiveSource == domain.AgentCLISourceManaged
-
-	type agentOptions struct {
-		agent            sqlc.AgentDefinition
-		def              string
-		resolvedVer      string
-		latestVer        string
-		upgradeAvailable bool
-		options          []domain.AgentVersionRef
-	}
-	var picked []agentOptions
-	var ids []string
-	for _, a := range agents {
-		if a.Kind != domain.AgentKindBuiltin {
-			continue
-		}
-		if managed {
-			if _, ok := domain.LookupCLIOverrideSpecByKey(a.Key); !ok {
-				continue
-			}
-		} else if !slices.Contains(domain.AgentPackageAgents, a.Key) {
-			continue
-		}
-		policy, _ := domain.ParseAgentVersionPolicy(a.VersionPolicy)
-		pinned, channel, versionRange, upgradePolicy := "", "stable", "", domain.TenantAgentUpgradeKeep
-		if row, ok := byAgent[a.ID]; ok {
-			if row.PinnedVersionID.Valid {
-				pinned = row.PinnedVersionID.String
-			}
-			if row.Channel != "" {
-				channel = row.Channel
-			}
-			versionRange = row.VersionRange
-			upgradePolicy = domain.NormalizeTenantAgentUpgradePolicy(row.UpgradePolicy)
-		}
-		agentVers := versionsForAgent(versions, a.ID)
-		imageVer := rtCtx.installedCLIs[a.Key]
-		recordedVer := resolved[a.Key]
-		if !allowInstanceChoice && recordedVer != "" && recordedVer == member[a.Key] {
-			recordedVer = ""
-		}
-		res := domain.ResolveAgentVersion(domain.AgentVersionResolveInput{
-			Candidates:        buildAgentCandidates(agentVers, imageVer),
-			PlatformRange:     policy.Range,
-			TenantRange:       versionRange,
-			PinnedVersionID:   pinned,
-			Channel:           channel,
-			RuntimeVersion:    rtCtx.version,
-			RuntimeConstraint: rtCtx.constraints[a.Key],
-			UpgradePolicy:     upgradePolicy,
-			RecordedVersion:   recordedVer,
-		})
-		catalogCandidates := buildAgentCandidates(agentVers, "")
-		compatible := func(v domain.AgentVersionRef) bool {
-			if rv.Version != "" && !domain.AgentVersionCompatible(v.Version, byID[v.ID].CompatibleRuntime, rv.Version, rtCtx.constraints[a.Key]) {
-				return false
-			}
-			return memberVersionAllowed(catalogCandidates, v.ID, v.Version, policy.Range, versionRange, pinned, channel, rtCtx.version, rtCtx.constraints[a.Key])
-		}
-		refs := agentVersionRefs(versions, a.ID)
-		domain.SortBySemverDesc(refs, func(r domain.AgentVersionRef) string { return r.Version }, nil)
-		options := domain.MemberAgentVersionOptions(refs, compatible)
-		for _, v := range options {
-			ids = append(ids, v.ID)
-		}
-		picked = append(picked, agentOptions{
-			agent:            a,
-			def:              res.Candidate.Version,
-			resolvedVer:      resolved[a.Key],
-			latestVer:        res.LatestVersion,
-			upgradeAvailable: res.UpgradeAvailable,
-			options:          options,
-		})
-	}
-	ready := map[string]bool{}
-	if !managed && len(ids) > 0 {
-		arts, err := q.ListReadyAgentArtifacts(ctx, ids)
+	var ready map[string][]sqlc.AgentArtifact
+	if !managed {
+		ready, err = readyAgentArtifacts(ctx, q, catalog.agents, catalog.versions, rt.platforms)
 		if err != nil {
 			return out, err
 		}
-		for _, it := range arts {
-			ready[it.AgentVersionID] = true
-		}
 	}
-	for _, p := range picked {
-		ag := AgentVersionChoiceAgent{
-			Key: p.agent.Key, DisplayName: p.agent.DisplayName,
-			Selected: member[p.agent.Key], Default: p.def,
-			Resolved: p.resolvedVer, Latest: p.latestVer, UpgradeAvailable: p.upgradeAvailable,
-			Versions: []AgentVersionChoiceOption{},
+	member := domain.ParseMemberAgentVersions(inst.AgentVersions)
+	resolved := domain.ParseMemberAgentVersions(inst.ResolvedAgentVersions)
+	fallback := managed || domain.EffectiveCompatibleFallback(settings, tenant)
+	for _, a := range catalog.agents {
+		if a.Kind != domain.AgentKindBuiltin {
+			continue
 		}
-		for _, v := range p.options {
-			isReady := ready[v.ID]
-			if managed {
-				pkgs, _ := PackagesOf(byID[v.ID])
-				isReady = !pkgs.Empty() || v.Version == rtCtx.installedCLIs[p.agent.Key]
+		spec, ok := domain.LookupCLIOverrideSpecByKey(a.Key)
+		if !ok {
+			continue
+		}
+		ag := AgentVersionChoiceAgent{
+			Key: a.Key, DisplayName: a.DisplayName, Selected: member[a.Key], Resolved: resolved[a.Key], Versions: []AgentVersionChoiceOption{},
+		}
+		if !drivers[spec.Driver] || (!managed && !slices.Contains(domain.AgentPackageAgents, a.Key)) || len(rt.platforms) == 0 {
+			if ag.Selected != "" {
+				ag.SelectedInvalidReason = "policy"
+				if drivers[spec.Driver] && len(rt.platforms) == 0 {
+					ag.SelectedInvalidReason = "artifact"
+				}
+			}
+			if ag.Selected != "" || ag.Resolved != "" {
+				out.Agents = append(out.Agents, ag)
+			}
+			continue
+		}
+		agentVersions := versionsForAgent(catalog.versions, a.ID)
+		plan, err := catalog.deliveryPlan(a, agentVersions, rt, ready, managed)
+		if err != nil {
+			return out, err
+		}
+		ag.SelectedInvalidReason = plan.selectedInvalidReason(ag.Selected, agentVersions)
+		recorded := ag.Resolved
+		if domain.SameAgentBuildString(recorded, ag.Selected) {
+			recorded = ""
+		}
+		if inherited, reason := plan.resolve("", recorded, fallback); reason == "" {
+			ag.Default = inherited.Candidate.Version
+			ag.Latest = inherited.LatestVersion
+			latest, latestErr := domain.ParseAgentSemver(ag.Latest)
+			resolved, resolvedErr := domain.ParseAgentSemver(ag.Resolved)
+			ag.UpgradeAvailable = latestErr == nil && resolvedErr == nil && latest.GreaterThan(resolved)
+		}
+		domain.SortBySemverDesc(agentVersions, func(v sqlc.AgentVersion) string { return v.Version }, nil)
+		for _, v := range agentVersions {
+			if !plan.eligible[v.ID] {
+				continue
 			}
 			ag.Versions = append(ag.Versions, AgentVersionChoiceOption{
-				Version: v.Version, Channel: v.Channel, ReleasedAt: utcTimePtr(byID[v.ID].ReleasedAt), Ready: isReady,
+				Version: v.Version, Channel: v.Channel.String, ReleasedAt: utcTimePtr(v.ReleasedAt), Ready: plan.ready[v.ID],
 			})
 		}
 		out.Agents = append(out.Agents, ag)
 	}
 	return out, nil
+}
+
+func (p agentDeliveryPlan) selectedInvalidReason(selected string, versions []sqlc.AgentVersion) string {
+	if selected == "" {
+		return ""
+	}
+	for _, v := range versions {
+		if v.Version != selected || v.Status != domain.AgentVersionPublished {
+			continue
+		}
+		if !p.eligible[v.ID] {
+			return "policy"
+		}
+		if !p.ready[v.ID] {
+			return "artifact"
+		}
+		return ""
+	}
+	return "unavailable"
 }

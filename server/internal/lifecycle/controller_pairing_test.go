@@ -19,16 +19,17 @@ func TestIssueBreakGlassPairingRequiresVerifiedScopes(t *testing.T) {
 		response string
 		wantErr  bool
 	}{
-		{name: "missing scopes", response: `{"credential":"` + credential + `"}`, wantErr: true},
-		{name: "null scopes", response: `{"credential":"` + credential + `","scopes":null}`, wantErr: true},
-		{name: "empty scopes", response: `{"credential":"` + credential + `","scopes":[]}`, wantErr: true},
+		{name: "missing id", response: `{"credential":"` + credential + `","scopes":["orchestration:read"]}`, wantErr: true},
+		{name: "missing scopes", response: `{"id":"pair","credential":"` + credential + `"}`, wantErr: true},
+		{name: "null scopes", response: `{"id":"pair","credential":"` + credential + `","scopes":null}`, wantErr: true},
+		{name: "empty scopes", response: `{"id":"pair","credential":"` + credential + `","scopes":[]}`, wantErr: true},
 		{
 			name:     "member permissions",
-			response: `{"credential":"` + credential + `","scopes":["orchestration:read","orchestration:operate"]}`,
+			response: `{"id":"pair","credential":"` + credential + `","scopes":["orchestration:read","orchestration:operate"]}`,
 			wantErr:  true,
 		},
-		{name: "requested scopes", response: `{"credential":"` + credential + `","scopes":["orchestration:read","filesystem:read"]}`},
-		{name: "narrower scopes", response: `{"credential":"` + credential + `","scopes":["orchestration:read"]}`},
+		{name: "requested scopes", response: `{"id":"pair","credential":"` + credential + `","scopes":["orchestration:read","filesystem:read"]}`},
+		{name: "narrower scopes", response: `{"id":"pair","credential":"` + credential + `","scopes":["orchestration:read"]}`},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
@@ -47,7 +48,7 @@ func TestIssueBreakGlassPairingRequiresVerifiedScopes(t *testing.T) {
 				context.Background(),
 				inst,
 				[]string{"orchestration:read", "filesystem:read"},
-				"opengent-break-glass-test",
+				"opengent-break-glass-bkg_01234567890123456789012345",
 			)
 			if (err != nil) != tt.wantErr {
 				t.Fatalf("pairing error = %v, want error %t", err, tt.wantErr)

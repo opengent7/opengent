@@ -17,6 +17,8 @@ import (
 	"github.com/opengent7/opengent/server/internal/provider/sandbox"
 )
 
+var ErrOwnership = errors.New("vercel: sandbox ownership evidence is missing or does not match the target; manual verification required")
+
 // external: Vercel API uses projectId in create bodies, ?projectId= for get-by-name, and ?project= for list.
 // 仅 ?resume=true 会恢复沙箱，只读观察严禁带 resume。
 
@@ -44,6 +46,28 @@ const (
 	codeImageNotReady    = "image_not_ready"
 	codeTimeoutInvalid   = "sandbox_timeout_invalid"
 )
+
+func validHandle(s string) bool {
+	if s == "" || len(s) > 128 {
+		return false
+	}
+	for _, r := range s {
+		if (r < 'a' || r > 'z') && (r < 'A' || r > 'Z') && (r < '0' || r > '9') && r != '_' && r != '-' {
+			return false
+		}
+	}
+	return true
+}
+
+type apiSnapshot struct {
+	ID              string  `json:"id"`
+	SourceSessionID string  `json:"sourceSessionId"`
+	SandboxName     *string `json:"sandboxName,omitempty"`
+	TeamID          *string `json:"teamId,omitempty"`
+	ProjectID       *string `json:"projectId,omitempty"`
+	Status          string  `json:"status"`
+	Region          string  `json:"region"`
+}
 
 func asAPI(err error) (*apiError, bool) {
 	var e *apiError
@@ -79,8 +103,11 @@ func isImageNotReady(err error) bool {
 // external: Vercel returns 409 or 400 bad_request "already exists" depending on API vs SDK fixture behavior.
 func isNameTaken(err error) bool {
 	e, ok := asAPI(err)
-	return ok && (e.Status == http.StatusConflict ||
-		(e.Status == http.StatusBadRequest && strings.Contains(strings.ToLower(e.Message), "already exists")))
+	if !ok || (e.Status != http.StatusConflict && e.Status != http.StatusBadRequest) {
+		return false
+	}
+	msg := strings.ToLower(e.Message)
+	return e.Code == "sandbox_already_exists" || (strings.Contains(msg, "sandbox") && strings.Contains(msg, "name") && strings.Contains(msg, "already exists"))
 }
 
 func isConflict(err error) bool {
@@ -128,10 +155,14 @@ func (d *Driver) do(ctx context.Context, t sandbox.Target, method, path string, 
 		if err != nil {
 			return err
 		}
-		data, err := io.ReadAll(io.LimitReader(resp.Body, 8<<20))
+		const limit = 8 << 20
+		data, err := io.ReadAll(io.LimitReader(resp.Body, limit+1))
 		_ = resp.Body.Close()
 		if err != nil {
 			return fmt.Errorf("vercel: read response body: %w", err)
+		}
+		if len(data) > limit {
+			return errors.New("vercel: response exceeds size limit")
 		}
 		if resp.StatusCode < 300 {
 			if out != nil && len(data) > 0 {
@@ -142,11 +173,14 @@ func (d *Driver) do(ctx context.Context, t sandbox.Target, method, path string, 
 			return nil
 		}
 		e := decodeError(resp, data, t.APIKey)
+		if method != http.MethodGet || q.Get("resume") == "true" {
+			return e
+		}
 		var wait time.Duration
 		switch {
 		case resp.StatusCode == http.StatusTooManyRequests && attempt < 3 && e.RetryAfter <= maxRetryAfter:
 			wait = max(e.RetryAfter, minRateLimitWait)
-		case resp.StatusCode >= 500 && attempt < 2 && (method == http.MethodGet || method == http.MethodDelete):
+		case resp.StatusCode >= 500 && attempt < 2:
 			wait, backoff = backoff, backoff*2
 		default:
 			return e
@@ -217,6 +251,8 @@ func decodeError(resp *http.Response, data []byte, token string) *apiError {
 }
 
 type apiSandbox struct {
+	TeamID             *string        `json:"teamId"`
+	ProjectID          *string        `json:"projectId"`
 	Name               string         `json:"name"`
 	Status             string         `json:"status"`
 	CurrentSessionID   string         `json:"currentSessionId"`
@@ -237,18 +273,25 @@ type keepLast struct {
 }
 
 type apiSession struct {
-	ID            string      `json:"id"`
-	Status        string      `json:"status"`
-	Timeout       int64       `json:"timeout"`
-	RequestedAt   int64       `json:"requestedAt"`
-	StartedAt     *int64      `json:"startedAt"`
-	NetworkPolicy *policyView `json:"networkPolicy"`
+	TeamID           *string     `json:"teamId"`
+	ProjectID        string      `json:"projectId"`
+	SandboxName      string      `json:"sourceSandboxName"`
+	LegacySandbox    *string     `json:"sandboxName"`
+	SourceSnapshotID string      `json:"sourceSnapshotId"`
+	Region           string      `json:"region"`
+	ID               string      `json:"id"`
+	Status           string      `json:"status"`
+	Timeout          int64       `json:"timeout"`
+	RequestedAt      int64       `json:"requestedAt"`
+	StartedAt        *int64      `json:"startedAt"`
+	NetworkPolicy    *policyView `json:"networkPolicy"`
 }
 
 type sandboxResponse struct {
-	Sandbox apiSandbox  `json:"sandbox"`
-	Session *apiSession `json:"session"`
-	Resumed bool        `json:"resumed"`
+	Sandbox  apiSandbox   `json:"sandbox"`
+	Session  *apiSession  `json:"session"`
+	Snapshot *apiSnapshot `json:"snapshot"`
+	Resumed  bool         `json:"resumed"`
 }
 
 type policyView struct {
@@ -296,8 +339,9 @@ func sameSet(a, b []string) bool {
 }
 
 type commandRecord struct {
-	ID       string `json:"id"`
-	ExitCode *int   `json:"exitCode"`
+	SessionID string `json:"sessionId"`
+	ID        string `json:"id"`
+	ExitCode  *int   `json:"exitCode"`
 }
 
 type commandResult struct {
@@ -308,6 +352,9 @@ type commandResult struct {
 
 // external: Vercel wait streams omit command output, which must be fetched separately from /cmd/{id}/logs (64 KiB cap).
 func (d *Driver) runWait(ctx context.Context, t sandbox.Target, sessionID string, cmd map[string]any) (commandResult, error) {
+	if !validHandle(sessionID) {
+		return commandResult{}, ErrOwnership
+	}
 	cmd["wait"] = true
 	raw, err := json.Marshal(cmd)
 	if err != nil {
@@ -324,6 +371,7 @@ func (d *Driver) runWait(ctx context.Context, t sandbox.Target, sessionID string
 		return commandResult{}, decodeError(resp, data, t.APIKey)
 	}
 	var res commandResult
+	var commandID string
 	sc := bufio.NewScanner(resp.Body)
 	sc.Buffer(make([]byte, 64<<10), 1<<20)
 	for sc.Scan() {
@@ -331,7 +379,14 @@ func (d *Driver) runWait(ctx context.Context, t sandbox.Target, sessionID string
 		if err != nil {
 			return res, err
 		}
-		if ev == nil || ev.Command == nil || ev.Command.ExitCode == nil {
+		if ev == nil || ev.Command == nil {
+			continue
+		}
+		if !validHandle(ev.Command.ID) || ev.Command.SessionID != sessionID || (commandID != "" && commandID != ev.Command.ID) {
+			return res, ErrOwnership
+		}
+		commandID = ev.Command.ID
+		if ev.Command.ExitCode == nil {
 			continue
 		}
 		res.ExitCode = *ev.Command.ExitCode

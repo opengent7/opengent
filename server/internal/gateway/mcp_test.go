@@ -7,6 +7,7 @@ import (
 	"testing"
 
 	"github.com/opengent7/opengent/server/internal/pkg/errs"
+	"github.com/opengent7/opengent/server/internal/pkg/ids"
 )
 
 func TestClassifyMCPPath(t *testing.T) {
@@ -116,5 +117,24 @@ func TestAuthorizeMCP(t *testing.T) {
 				t.Fatalf("code = %q, want %q (err %v)", got, tt.want, err)
 			}
 		})
+	}
+}
+
+func TestManagedProjectionIsInternal(t *testing.T) {
+	host := ids.New(ids.Instance) + ".env.example"
+	proxy := NewInstanceProxy(InstanceOptions{EnvDomain: "env.example", Authorizer: &stubRouteAuthorizer{}, MCP: fakeMCPAuthorizer{allowed: true}})
+	for _, alias := range []string{
+		"/api/opengent/managed-projection", "/API/OpenGent/MANAGED-PROJECTION/", "/api//opengent/./managed-projection",
+		"/x/../api/%6fpengent/managed-projection", "/api%2Fopengent%2Fmanaged-projection", "/api%5Copengent%5Cmanaged-projection",
+		"/api%252Fopengent%252Fmanaged-projection", "/api%09/opengent/managed-projection",
+	} {
+		for _, method := range []string{http.MethodGet, http.MethodPost} {
+			r := httptest.NewRequest(method, "https://"+host+alias, nil)
+			rec := httptest.NewRecorder()
+			proxy.ServeHTTP(rec, r)
+			if rec.Code != http.StatusNotFound {
+				t.Errorf("%s %s = %d", method, alias, rec.Code)
+			}
+		}
 	}
 }

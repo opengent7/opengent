@@ -320,6 +320,9 @@ func (s *InstanceService) Rebuild(ctx context.Context, instanceID string, in Reb
 				if !ok {
 					return imageNotReady(ctx, q, img, rv.ID, platform)
 				}
+				if err := lockRecoveryImageBuild(ctx, q, inst.ProjectID, img, b); err != nil {
+					return err
+				}
 				image, build = b.ImageRef, b
 			}
 			inst, err = q.SetInstanceRecoveryRuntime(ctx, sqlc.SetInstanceRecoveryRuntimeParams{
@@ -638,7 +641,15 @@ func (s *InstanceService) Restore(ctx context.Context, instanceID string, in Res
 		if err := q.ClearInstanceArchive(ctx, sqlc.ClearInstanceArchiveParams{TenantID: inst.TenantID, ID: inst.ID}); err != nil {
 			return err
 		}
-		if inst.CustomImageID.Valid && len(inst.PendingImage) == 0 {
+		refreshImage := inst.CustomImageID.Valid && len(inst.PendingImage) == 0
+		if refreshImage && inst.LastRuntimeRolloutID != "" {
+			owned, err := q.RolloutOwnsImageChange(ctx, sqlc.RolloutOwnsImageChangeParams{TenantID: inst.TenantID, InstanceID: inst.ID})
+			if err != nil {
+				return err
+			}
+			refreshImage = !owned
+		}
+		if refreshImage {
 			if inst, err = q.SetPendingImage(ctx, sqlc.SetPendingImageParams{
 				TenantID: inst.TenantID, ID: inst.ID, PendingImage: domain.MarshalPendingImage(inst.CustomImageID.String),
 			}); err != nil {

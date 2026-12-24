@@ -12,6 +12,7 @@ import (
 	"sync"
 	"testing"
 
+	"github.com/oklog/ulid/v2"
 	appsv1 "k8s.io/api/apps/v1"
 	corev1 "k8s.io/api/core/v1"
 	networkingv1 "k8s.io/api/networking/v1"
@@ -20,6 +21,7 @@ import (
 	"k8s.io/apimachinery/pkg/runtime"
 	"k8s.io/apimachinery/pkg/runtime/schema"
 	"k8s.io/apimachinery/pkg/runtime/serializer"
+	"k8s.io/apimachinery/pkg/types"
 	clientgoscheme "k8s.io/client-go/kubernetes/scheme"
 	"k8s.io/client-go/rest"
 	"sigs.k8s.io/controller-runtime/pkg/client"
@@ -30,12 +32,23 @@ import (
 	"github.com/opengent7/opengent/server/internal/domain"
 	"github.com/opengent7/opengent/server/internal/provider"
 	"github.com/opengent7/opengent/server/internal/provider/k8s/api/v1alpha1"
+	"github.com/opengent7/opengent/server/internal/tunnel"
 )
 
 const bootstrapToken = "ogit_bootstrap-token-must-stay-in-the-secret" //nolint:gosec // test fixture, not a credential
 
 func bootstrapEnv() map[string]string {
 	return map[string]string{"OPENGENT_INSTANCE_ID": instance, "OPENGENT_TUNNEL_TOKEN": bootstrapToken}
+}
+
+func createWithTestUID(ctx context.Context, c client.WithWatch, obj client.Object, opts ...client.CreateOption) error {
+	switch obj.(type) {
+	case *v1alpha1.AgentInstance, *corev1.PersistentVolumeClaim:
+		if obj.GetUID() == "" {
+			obj.SetUID(types.UID(ulid.Make().String()))
+		}
+	}
+	return c.Create(ctx, obj, opts...)
 }
 
 func fakeCluster(t *testing.T, forbidSecrets bool, objs ...client.Object) client.Client {
@@ -48,19 +61,22 @@ func fakeCluster(t *testing.T, forbidSecrets bool, objs ...client.Object) client
 		t.Fatal(err)
 	}
 	c := fake.NewClientBuilder().WithScheme(s).WithObjects(objs...).WithStatusSubresource(&v1alpha1.AgentInstance{}).
-		WithInterceptorFuncs(interceptor.Funcs{Apply: func(ctx context.Context, c client.WithWatch, obj runtime.ApplyConfiguration, opts ...client.ApplyOption) error {
-			if u, ok := obj.(interface{ UnstructuredContent() map[string]any }); ok && u.UnstructuredContent()["kind"] == "NetworkPolicy" {
-				np := &networkingv1.NetworkPolicy{}
-				if err := runtime.DefaultUnstructuredConverter.FromUnstructured(u.UnstructuredContent(), np); err != nil {
-					return err
+		WithInterceptorFuncs(interceptor.Funcs{
+			Create: createWithTestUID,
+			Apply: func(ctx context.Context, c client.WithWatch, obj runtime.ApplyConfiguration, opts ...client.ApplyOption) error {
+				if u, ok := obj.(interface{ UnstructuredContent() map[string]any }); ok && u.UnstructuredContent()["kind"] == "NetworkPolicy" {
+					np := &networkingv1.NetworkPolicy{}
+					if err := runtime.DefaultUnstructuredConverter.FromUnstructured(u.UnstructuredContent(), np); err != nil {
+						return err
+					}
+					if err := c.Create(ctx, np); err != nil && !apierrors.IsAlreadyExists(err) {
+						return err
+					}
+					return nil
 				}
-				if err := c.Create(ctx, np); err != nil && !apierrors.IsAlreadyExists(err) {
-					return err
-				}
-				return nil
-			}
-			return c.Apply(ctx, obj, opts...)
-		}}).Build()
+				return c.Apply(ctx, obj, opts...)
+			},
+		}).Build()
 	if forbidSecrets {
 		return withoutSecrets(c)
 	}
@@ -228,6 +244,42 @@ func TestEnsureWithoutEnvLeavesTheSecretToTheControlPlane(t *testing.T) {
 	}
 }
 
+func TestBootstrapSecretRequiresInstanceController(t *testing.T) {
+	ai := sample()
+	ai.UID = "current-instance"
+	owner := metav1.NewControllerRef(ai, v1alpha1.GroupVersion.WithKind("AgentInstance"))
+	for _, tc := range []struct {
+		name string
+		edit func(*metav1.OwnerReference)
+	}{
+		{"different name", func(ref *metav1.OwnerReference) { ref.Name = "other" }},
+		{"different kind", func(ref *metav1.OwnerReference) { ref.Kind = "Other" }},
+		{"different API group", func(ref *metav1.OwnerReference) { ref.APIVersion = "other.io/v1alpha1" }},
+		{"different UID", func(ref *metav1.OwnerReference) { ref.UID = "previous-instance" }},
+		{"not controller", func(ref *metav1.OwnerReference) { ref.Controller = ptr(false) }},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			secret, err := RenderBootstrapSecret(tenant, project, instance, bootstrapEnv())
+			if err != nil {
+				t.Fatal(err)
+			}
+			secret.OwnerReferences = []metav1.OwnerReference{*owner}
+			tc.edit(&secret.OwnerReferences[0])
+			c := fakeCluster(t, false, ai, secret)
+			if err := attachBootstrapSecretOwner(t.Context(), c, c, ai, *owner, true); err == nil {
+				t.Error("accepted a conflicting bootstrap controller")
+			}
+			if err := WriteBootstrapSecretForAttempt(t.Context(), c, tenant, project, instance, ai.Spec.AttemptID, nil); err == nil {
+				t.Error("rotated credentials belonging to a different controller")
+			}
+			got, err := getBootstrapSecret(t, c)
+			if err != nil || string(got.Data["OPENGENT_TUNNEL_TOKEN"]) != bootstrapToken {
+				t.Fatal("foreign bootstrap data was lost")
+			}
+		})
+	}
+}
+
 func TestEnsureFallsBackToBootstrapEnvWhenSecretsAreForbidden(t *testing.T) {
 	reconciler := fakeCluster(t, false).(client.WithWatch)
 	spec := ensureSpec("", false)
@@ -256,7 +308,7 @@ func TestReconcilerMovesLegacyBootstrapEnvIntoTheSecret(t *testing.T) {
 			Running:   true, AttemptID: "op_1.1", BootstrapEnv: bootstrapEnv(),
 		},
 	}
-	c := fakeCluster(t, false, legacy)
+	c := fakeCluster(t, false, legacy, ownedTestHome(t, legacy))
 	reconcileInstance(t, c)
 	ai := getInstance(t, c)
 	assertNoToken(t, ai)
@@ -351,6 +403,39 @@ func TestAPIBootstrapWritesTheSecretBeforeEnsure(t *testing.T) {
 	}}
 	if err := failing.Ensure(ctx, req); err == nil || len(nodes.ensured) != 2 {
 		t.Fatalf("err = %v, forwarded %d", err, len(nodes.ensured))
+	}
+}
+
+func TestAPIBootstrapProtectedDispatchBoundary(t *testing.T) {
+	spec := dataSpec()
+	instanceRef := provider.Instance{ID: instance, TenantID: tenant, ProjectID: project, TargetID: "api"}
+	req := provider.EnsureRequest{Instance: instanceRef, AttemptID: spec.AttemptID, Env: bootstrapEnv(), DataProtection: true, DataOwnerOpID: spec.DataOwnerOpID}
+	for _, tc := range []string{"missing", "denied", "no client", "ambiguous"} {
+		t.Run(tc, func(t *testing.T) {
+			req := req
+			req.AllowCreateData = tc != "missing"
+			c := fakeCluster(t, tc == "denied")
+			sent := false
+			p := &APIBootstrap{
+				Client: func(context.Context, string, string) (client.Client, error) {
+					if tc == "no client" {
+						return nil, context.DeadlineExceeded
+					}
+					return c, nil
+				},
+				NodeProvider: &tunnelForwardingNodes{ensureFn: func(_ context.Context, r provider.EnsureRequest) error {
+					sent = true
+					if len(r.Env) != 0 {
+						t.Fatal("platform bootstrap forwarded credentials to the tunnel")
+					}
+					return context.DeadlineExceeded
+				}},
+			}
+			err := p.Ensure(t.Context(), req)
+			if err == nil || sent != (tc == "ambiguous") || errors.Is(err, tunnel.ErrExplicitRejection) == sent {
+				t.Fatalf("dispatch boundary: sent=%t err=%v", sent, err)
+			}
+		})
 	}
 }
 
@@ -563,7 +648,7 @@ func TestBootstrapSecretRejectsSupersededAttemptsInBothModes(t *testing.T) {
 
 	t.Run("mode B APIBootstrap.Ensure sequential replay of older attempt preserves .2 Secret and CR", func(t *testing.T) {
 		c := fakeCluster(t, false)
-		tunnelCluster := NewCluster(withoutSecrets(c.(client.WithWatch)))
+		tunnelCluster := NewCluster(withoutSecrets(c.(client.WithWatch))).WithTunnelOnly(true)
 		var forwarded int
 		nodes := &tunnelForwardingNodes{
 			ensureFn: func(ctx context.Context, req provider.EnsureRequest) error {
@@ -737,7 +822,7 @@ func TestStaleReconcilerWithLegacyBootstrapEnvCannotOverwriteNewerSecretOrCR(t *
 					BootstrapEnv: map[string]string{"OPENGENT_INSTANCE_ID": instance, "OPENGENT_TUNNEL_TOKEN": "one"},
 				},
 			}
-			live := fakeCluster(t, false, legacyV1).(client.WithWatch)
+			live := fakeCluster(t, false, legacyV1, ownedTestHome(t, legacyV1)).(client.WithWatch)
 
 			fetchedOldCR := make(chan struct{})
 			resumeStaleReconcile := make(chan struct{})
@@ -800,7 +885,7 @@ func TestStaleReconcilerWithLegacyBootstrapEnvCannotOverwriteNewerSecretOrCR(t *
 				BootstrapEnv: map[string]string{"OPENGENT_INSTANCE_ID": instance, "OPENGENT_TUNNEL_TOKEN": "one"},
 			},
 		}
-		live := fakeCluster(t, false, legacyV1).(client.WithWatch)
+		live := fakeCluster(t, false, legacyV1, ownedTestHome(t, legacyV1)).(client.WithWatch)
 
 		secretWritten := make(chan struct{})
 		reconcileDone := make(chan struct{})

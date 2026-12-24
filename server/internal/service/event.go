@@ -6,11 +6,13 @@ import (
 	"errors"
 	"fmt"
 	"log/slog"
+	"slices"
 	"strconv"
 	"time"
 
 	"github.com/jackc/pgx/v5"
 
+	"github.com/opengent7/opengent/server/internal/auth"
 	"github.com/opengent7/opengent/server/internal/authz"
 	"github.com/opengent7/opengent/server/internal/domain"
 	"github.com/opengent7/opengent/server/internal/pkg/errs"
@@ -25,7 +27,10 @@ const EventRetention = 24 * time.Hour
 
 const maxBacklog = 1000
 
-const eventAuthorizationTimeout = 5 * time.Second
+const (
+	eventAuthorizationTimeout  = 5 * time.Second
+	eventAuthorizationInterval = 15 * time.Second
+)
 
 const (
 	EventResync            = "resync"
@@ -116,12 +121,19 @@ type EventStream struct {
 	logger           *slog.Logger
 	store            Store
 	scope            string
+	identity         auth.Identity
+	hasIdentity      bool
+	lastAuthCheck    time.Time
 }
 
 func (s *EventService) Open(ctx context.Context, scope, lastEventID string) (*EventStream, error) {
 	sc, p, err := tenantAuth(ctx, authz.TenantRead)
 	if err != nil {
 		return nil, err
+	}
+	identity, ok := auth.FromContext(ctx)
+	if !ok || identity.UserID != p.UserID {
+		return nil, errs.New(errs.CodeUnauthenticated, "event stream identity is unavailable")
 	}
 	var last int64
 	if lastEventID != "" {
@@ -143,6 +155,8 @@ func (s *EventService) Open(ctx context.Context, scope, lastEventID string) (*Ev
 		live: live, filter: eventFilter{tenantID: sc.TenantID, userID: p.UserID}, last: last,
 		logger: s.logger, store: s.store, scope: scope,
 	}
+	st.identity, st.hasIdentity = identity, true
+	st.lastAuthCheck = time.Now()
 	err = s.store.WithScope(ctx, store.Scope{TenantID: sc.TenantID, UserID: p.UserID, ReadOnly: true, RepeatableRead: true}, func(q *sqlc.Queries) error {
 		st.filter, err = loadEventFilter(ctx, q, sc.TenantID, p.UserID, scope)
 		if err != nil {
@@ -264,6 +278,9 @@ func (st *EventStream) Next(ctx context.Context, heartbeat <-chan time.Time, bea
 	if ctx.Err() != nil {
 		return Event{}, false
 	}
+	if e, ok, done := st.recheckIfDue(ctx); done {
+		return e, ok
+	}
 	if len(st.backlog) > 0 {
 		if st.backlog[0].Seq > 0 {
 			if e, ok, interrupted := st.drainLive(ctx, nil, false, true); interrupted {
@@ -289,6 +306,9 @@ func (st *EventStream) Next(ctx context.Context, heartbeat <-chan time.Time, bea
 		}
 	}
 	for {
+		if e, ok, done := st.recheckIfDue(ctx); done {
+			return e, ok
+		}
 		select {
 		case <-ctx.Done():
 			return Event{}, false
@@ -506,12 +526,25 @@ func (st *EventStream) recheck(ctx context.Context) (e Event, ok, done bool) {
 	return Event{}, false, false
 }
 
+func (st *EventStream) recheckIfDue(ctx context.Context) (Event, bool, bool) {
+	if st.store == nil || time.Since(st.lastAuthCheck) < eventAuthorizationInterval {
+		return Event{}, false, false
+	}
+	return st.recheck(ctx)
+}
+
 func (st *EventStream) refreshAuthorization(ctx context.Context) (filterChanged, rolloutChanged bool, err error) {
+	if !st.hasIdentity || st.identity.UserID != st.filter.userID {
+		return false, false, errors.New("event stream authorization cannot be revalidated")
+	}
 	checkCtx, cancel := context.WithTimeout(ctx, eventAuthorizationTimeout)
 	defer cancel()
 	var next eventFilter
 	var rolloutState sqlc.GetEnvironmentIDRolloutStateRow
 	err = st.store.WithScope(checkCtx, store.Scope{TenantID: st.filter.tenantID, UserID: st.filter.userID, ReadOnly: true}, func(q *sqlc.Queries) error {
+		if qErr := validateStreamIdentity(checkCtx, q, st.identity); qErr != nil {
+			return qErr
+		}
 		var qErr error
 		if next, qErr = loadEventFilter(checkCtx, q, st.filter.tenantID, st.filter.userID, st.scope); qErr != nil {
 			return qErr
@@ -522,10 +555,50 @@ func (st *EventStream) refreshAuthorization(ctx context.Context) (filterChanged,
 	if err != nil {
 		return false, false, err
 	}
+	st.lastAuthCheck = time.Now()
 	filterChanged = !st.filter.equal(next)
 	rolloutChanged = st.rollout != rolloutState.EnvironmentIDRollout || st.resyncSeq != rolloutState.EnvironmentIDResyncSeq
 	st.filter, st.rollout, st.resyncSeq = next, rolloutState.EnvironmentIDRollout, rolloutState.EnvironmentIDResyncSeq
 	return filterChanged, rolloutChanged, nil
+}
+
+func validateStreamIdentity(ctx context.Context, q *sqlc.Queries, identity auth.Identity) error {
+	now := ts(time.Now())
+	if identity.TokenID == "" {
+		if identity.SessionID == "" {
+			return errors.New("stream session identity is missing")
+		}
+		user, err := q.GetActiveSessionUser(ctx, sqlc.GetActiveSessionUserParams{
+			FamilyID: identity.SessionID, UserID: identity.UserID, Now: now,
+		})
+		if err != nil {
+			return err
+		}
+		if user.Status != "active" {
+			return errors.New("stream user is inactive")
+		}
+		return nil
+	}
+	user, err := q.GetUser(ctx, identity.UserID)
+	if err != nil {
+		return err
+	}
+	if user.Status != "active" {
+		return errors.New("stream user is inactive")
+	}
+	tokens, err := q.ListUserApiTokens(ctx, sqlc.ListUserApiTokensParams{UserID: identity.UserID, Now: now})
+	if err != nil {
+		return err
+	}
+	for _, token := range tokens {
+		if token.ID == identity.TokenID {
+			if !slices.Equal(token.Scopes, identity.Scopes) {
+				return errors.New("stream API token scopes changed")
+			}
+			return nil
+		}
+	}
+	return errors.New("stream API token is no longer active")
 }
 
 func sanitizeInstanceEventData(eventType string, raw json.RawMessage, seq int64, rollout string, resyncSeq int64) json.RawMessage {

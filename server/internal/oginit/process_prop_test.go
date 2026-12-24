@@ -58,7 +58,7 @@ func newProcPropMachine(t *testing.T) *procPropMachine {
 	return m
 }
 
-func (m *procPropMachine) sleeperSpec(beforeStart func(context.Context) error) ProcSpec {
+func (m *procPropMachine) sleeperSpec(beforeStart func(context.Context) ([]byte, error)) ProcSpec {
 	return ProcSpec{
 		Path:        "/bin/sh",
 		Args:        []string{"-c", "exec sleep 30"},
@@ -122,9 +122,9 @@ func (m *procPropMachine) Step(g *proptest.Gen) proptest.Action {
 			Run: func(t *testing.T) {
 				oldPID := m.currentPID
 				var prepCalls atomic.Int32
-				m.proc.Run(m.sleeperSpec(func(context.Context) error {
+				m.proc.Run(m.sleeperSpec(func(context.Context) ([]byte, error) {
 					prepCalls.Add(1)
-					return nil
+					return nil, nil
 				}), 100*time.Millisecond)
 				newPID := m.waitForPID(t, oldPID)
 				if prepCalls.Load() < 1 {
@@ -148,12 +148,12 @@ func (m *procPropMachine) Step(g *proptest.Gen) proptest.Action {
 				var enteredOnce, finishedOnce sync.Once
 				var ctxCanceled atomic.Bool
 
-				m.proc.Run(m.sleeperSpec(func(ctx context.Context) error {
+				m.proc.Run(m.sleeperSpec(func(ctx context.Context) ([]byte, error) {
 					enteredOnce.Do(func() { close(entered) })
 					<-release
 					ctxCanceled.Store(ctx.Err() != nil)
 					finishedOnce.Do(func() { close(finished) })
-					return nil
+					return nil, nil
 				}), 100*time.Millisecond)
 
 				select {
@@ -295,11 +295,11 @@ func (m *procPropMachine) Step(g *proptest.Gen) proptest.Action {
 			Run: func(t *testing.T) {
 				oldPID := m.currentPID
 				var attempts atomic.Int32
-				m.proc.Run(m.sleeperSpec(func(context.Context) error {
+				m.proc.Run(m.sleeperSpec(func(context.Context) ([]byte, error) {
 					if attempts.Add(1) == 1 {
-						return errors.New("transient before-start error")
+						return nil, errors.New("transient before-start error")
 					}
-					return nil
+					return nil, nil
 				}), 100*time.Millisecond)
 				newPID := m.waitForPID(t, oldPID)
 				if attempts.Load() < 2 {

@@ -277,6 +277,9 @@ func (s *TenantService) SetPlan(ctx context.Context, planID string, overrides do
 	}
 	var v *TenantView
 	err = s.store.WithScope(ctx, sc, func(q *sqlc.Queries) error {
+		if err := q.LockTenantInstances(ctx, sc.TenantID); err != nil {
+			return err
+		}
 		if _, err := q.GetPlan(ctx, planID); err != nil {
 			return notFoundOr(err, "plan")
 		}

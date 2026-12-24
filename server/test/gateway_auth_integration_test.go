@@ -164,10 +164,12 @@ func TestConnectAndGatewayAuth(t *testing.T) {
 		t.Fatalf("authorized websocket did not survive revalidation: %q %v", echo, err)
 	}
 
-	f.rt.revokeFailures.Store(2)
+	beforeRevoke := f.rt.revokeCalls.Load()
 	execPlatform(t, `UPDATE auth_sessions SET revoked_at = now() WHERE user_id = $1 AND revoked_at IS NULL`, mustUserID(t, c, w.memberA))
 	expectConnClosed(t, ws, wsReader, 5*time.Second, "websocket remained open after its platform session was revoked")
-	eventually(t, "runtime session revocation retried", func() bool { return f.rt.revokeCalls.Load() == 3 })
+	if f.rt.revokeCalls.Load() != beforeRevoke {
+		t.Fatal("one revoked login triggered instance-wide session revocation")
+	}
 	if resp, _ := gwRequest(t, gw, http.MethodGet, host, "/", withCookie(nil)); resp.StatusCode != http.StatusUnauthorized {
 		t.Fatalf("cookie of a revoked session: %d", resp.StatusCode)
 	}
@@ -229,4 +231,117 @@ func TestProjectMemberRemovalRevokesRuntimeSessionsBeforeBackendStops(t *testing
 	if revokeAt < 0 || stopAt < 0 || revokeAt > stopAt {
 		t.Fatalf("runtime session revocation must precede Node Stop: %v", events)
 	}
+}
+
+func preparePinnedMCPRevocation(t *testing.T, lp *lifecyclePlatform, instanceID, mcpID string) func() {
+	t.Helper()
+	c, w := lp.c, lp.w
+	h := tenantHeader(w.slugA)
+	if mcpID == "" {
+		r := c.do(http.MethodPost, "/mcp-servers", map[string]any{
+			"scope": "tenant", "name": "pinned-stdio", "kind": "stdio", "stdio": map[string]any{"command": "echo"},
+		}, bearer(w.adminA), h)
+		expect(t, r, http.StatusCreated, "")
+		mcpID = r.str("id")
+	}
+	execPlatform(t, `UPDATE agent_instances SET pinned=true, policy_generation=1,
+		capability_desired_revision=1, capability_sync_revision=1, capability_desired_digest=sha256(convert_to($2::text, 'UTF8')),
+		capability_desired_grants=ARRAY[$2::text], capability_applied_grants=ARRAY[$2::text]
+		WHERE id=$1`, instanceID, "mcp:"+mcpID)
+	return func() {
+		t.Helper()
+		expect(t, c.do(http.MethodDelete, "/mcp-servers/"+mcpID, nil, bearer(w.adminA), h), http.StatusNoContent, "")
+		var remote, revoked bool
+		var generation int64
+		if err := platformRow(`SELECT policy_remote_pending, capability_revocation_pending, policy_generation
+			FROM agent_instances WHERE id=$1`, instanceID).Scan(&remote, &revoked, &generation); err != nil {
+			t.Fatal(err)
+		}
+		if !remote || !revoked || generation != 2 {
+			t.Fatalf("after deletion remote=%t revoked=%t generation=%d", remote, revoked, generation)
+		}
+	}
+}
+
+func TestGatewayPinnedCapabilityRevocation(t *testing.T) {
+	lp := startLifecyclePlatform(t)
+	c, w := lp.c, lp.w
+	h := tenantHeader(w.slugA)
+	useDefaultRuntime(t, c, w.super, fakeDigestImage())
+	f, _, _ := lp.setupFakeNode(t)
+	f.forward = startFakeForward(t, lp.nodePlatform)
+	create := func(name string) string {
+		t.Helper()
+		r := c.do(http.MethodPost, "/instances", map[string]any{"name": name, "project_id": w.p1}, bearer(w.memberA), h)
+		expect(t, r, http.StatusAccepted, "")
+		id := instOf(r)["id"].(string)
+		lp.waitState(t, id, "running")
+		return id
+	}
+	id, other := create("pinned"), create("peer")
+	revoke := preparePinnedMCPRevocation(t, lp, id, "")
+	gw := startGatewayWithReauthorizeInterval(t, lp, 100*time.Millisecond)
+	host := id + "." + envDomain
+	path := "/instances/" + id
+	connect := c.do(http.MethodPost, path+":connect", nil, bearer(w.memberA), h)
+	expect(t, connect, http.StatusOK, "")
+	pair := func(want int) {
+		t.Helper()
+		req, err := http.NewRequestWithContext(t.Context(), http.MethodPost, gw.URL+"/api/auth/browser-session",
+			strings.NewReader(`{"credential":"`+connect.str("pairing_credential")+`"}`))
+		if err != nil {
+			t.Fatal(err)
+		}
+		req.Host = host
+		req.Header.Set("X-OpenGent-Authorization", "Bearer "+w.memberA)
+		req.Header.Set("Content-Type", "application/json")
+		resp, err := gw.Client().Do(req)
+		if err != nil {
+			t.Fatal(err)
+		}
+		_ = resp.Body.Close()
+		if resp.StatusCode != want {
+			t.Fatalf("pairing request through gateway got %d, want %d", resp.StatusCode, want)
+		}
+	}
+	pair(http.StatusOK)
+	ticket := func() string {
+		t.Helper()
+		r := c.do(http.MethodPost, path+"/gateway-tickets", nil, bearer(w.memberA), h)
+		expect(t, r, http.StatusCreated, "")
+		return r.str("ticket")
+	}
+	session, _ := gwRequest(t, gw, http.MethodGet, host, "/_og/session?og_ticket="+ticket(), nil)
+	if session.StatusCode != http.StatusNoContent || len(session.Cookies()) != 1 {
+		t.Fatal("missing gateway cookie")
+	}
+	stale := ticket()
+	ws, err := net.DialTimeout("tcp", strings.TrimPrefix(gw.URL, "http://"), 3*time.Second)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = ws.Close() }()
+	_ = ws.SetDeadline(time.Now().Add(5 * time.Second))
+	_, _ = io.WriteString(ws, "GET /ws?og_ticket="+ticket()+" HTTP/1.1\r\nHost: "+host+"\r\nUpgrade: websocket\r\nConnection: Upgrade\r\n"+
+		"Sec-WebSocket-Key: dGhlIHNhbXBsZSBub25jZQ==\r\nSec-WebSocket-Version: 13\r\n\r\n")
+	reader := bufio.NewReader(ws)
+	upgraded, err := http.ReadResponse(reader, nil)
+	if err != nil || upgraded.StatusCode != http.StatusSwitchingProtocols {
+		t.Fatalf("websocket upgrade failed: %v", err)
+	}
+	_ = upgraded.Body.Close()
+	revoke()
+	expectConnClosed(t, ws, reader, 5*time.Second, "old websocket survived capability revocation")
+	pair(http.StatusForbidden)
+	if resp, _ := gwRequest(t, gw, http.MethodGet, host, "/_og/session?og_ticket="+stale, nil); resp.StatusCode != http.StatusForbidden {
+		t.Fatalf("stale ticket got %d", resp.StatusCode)
+	}
+	if resp, _ := gwRequest(t, gw, http.MethodGet, host, "/", map[string]string{"Cookie": "og_gw=" + session.Cookies()[0].Value}); resp.StatusCode != http.StatusForbidden {
+		t.Fatalf("stale cookie got %d", resp.StatusCode)
+	}
+	expect(t, c.do(http.MethodPost, path+":connect", nil, bearer(w.memberA), h), http.StatusForbidden, "T3_POLICY_BLOCKED")
+	expect(t, c.do(http.MethodPost, path+"/gateway-tickets", nil, bearer(w.memberA), h), http.StatusForbidden, "T3_POLICY_BLOCKED")
+	expect(t, c.do(http.MethodPost, "/instances/"+other+":connect", nil, bearer(w.memberA), h), http.StatusOK, "")
+	expect(t, c.do(http.MethodGet, path, nil, bearer(w.memberA), h), http.StatusOK, "")
+	expect(t, c.do(http.MethodPost, path+":restart", nil, bearer(w.memberA), h), http.StatusAccepted, "")
 }

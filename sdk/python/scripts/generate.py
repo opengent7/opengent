@@ -184,6 +184,7 @@ class EnumDef:
     name: str
     is_int: bool
     members: list[tuple[str, Any]]
+    extensible: bool = False
 
 
 @dataclass
@@ -348,6 +349,12 @@ class SchemaCompiler:
             return self.compile_component(ref_raw)
         if "allOf" in schema and len(schema["allOf"]) == 1 and "$ref" in schema["allOf"][0]:
             return self.resolve_type(schema["allOf"][0], inline_name)
+        if "x-extensible-enum" in schema:
+            if schema.get("pattern") != "^[a-z][a-z0-9-]{0,31}$":
+                raise ValueError(f"unsupported extensible enum pattern for {inline_name}")
+            name = self._register_enum(inline_name, {**schema, "enum": schema["x-extensible-enum"]})
+            self.enums[name].extensible = True
+            return name
         if "enum" in schema:
             return self._register_enum(inline_name, schema)
         stype = schema.get("type")
@@ -498,13 +505,15 @@ def render_models(compiler: SchemaCompiler) -> str:
         "",
         "from attrs import define",
         "",
-        "from ._types import UNSET, Unset, _ExtraModel, _IntEnum, _Model, _StrEnum",
+        "from ._types import UNSET, Unset, _ExtraModel, _IntEnum, _Model, _SandboxDriver, _StrEnum",
         "",
     ]
 
     for ename in sorted(compiler.enums):
         edef = compiler.enums[ename]
         base = "_IntEnum" if edef.is_int else "_StrEnum"
+        if edef.extensible:
+            base = "_SandboxDriver"
         lines.append("")
         lines.append(f"class {edef.name}({base}):")
         for k, v in edef.members:

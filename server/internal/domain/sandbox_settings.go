@@ -4,6 +4,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"regexp"
 	"slices"
 )
 
@@ -50,15 +51,28 @@ func (s SandboxTargetSettings) Apply(driver string, p SandboxTargetSettingsPatch
 	if !ok {
 		return s, ErrInvalidSandboxDriver
 	}
+	return s.ApplyWithDescriptor(desc, p)
+}
+
+func (s SandboxTargetSettings) ApplyWithDescriptor(desc SandboxDriverDescriptor, p SandboxTargetSettingsPatch) (SandboxTargetSettings, error) {
+	if desc.Driver == "" {
+		return s, ErrInvalidSandboxDriver
+	}
+	unsupported := func(name string) error {
+		if _, builtin := LookupSandboxDriverDescriptor(desc.Driver); builtin {
+			return fmt.Errorf("%w: %s is only for vercel targets", ErrInvalidSandboxSettings, name)
+		}
+		return fmt.Errorf("%w: %s is unsupported by this driver", ErrInvalidSandboxSettings, name)
+	}
 	requireSnapshotSettings := func(name string) error {
 		if !desc.SupportsSnapshotSettings {
-			return fmt.Errorf("%w: %s is only for vercel targets", ErrInvalidSandboxSettings, name)
+			return unsupported(name)
 		}
 		return nil
 	}
 	requireResourceShape := func(name string) error {
 		if !desc.SupportsResourceShape {
-			return fmt.Errorf("%w: %s is only for vercel targets", ErrInvalidSandboxSettings, name)
+			return unsupported(name)
 		}
 		return nil
 	}
@@ -136,8 +150,15 @@ func jsonInt(v any) (int, bool) {
 	return int(f), true
 }
 
+var sandboxDriverKeyRE = regexp.MustCompile(`^[a-z][a-z0-9-]{0,31}$`)
+
+func ValidSandboxDriverKey(key string) bool { return sandboxDriverKeyRE.MatchString(key) }
+
 type SandboxDriverSettings struct {
-	Hidden []string `json:"hidden_drivers"`
+	Invalid          bool            `json:"-"`
+	Hidden           []string        `json:"hidden_drivers"`
+	ExtensionChanges map[string]bool `json:"-"`
+	IfRevision       *int64          `json:"-"`
 }
 
 var ErrInvalidSandboxDriverSettings = errors.New("hidden_drivers must list distinct known sandbox drivers (opensandbox, e2b, cubesandbox, space, vercel, daytona)")
@@ -153,9 +174,36 @@ func (s SandboxDriverSettings) Validate() error {
 	return nil
 }
 
-func (s SandboxDriverSettings) Offered(driver string) bool { return !slices.Contains(s.Hidden, driver) }
+func (s SandboxDriverSettings) Offered(driver string) bool {
+	return !s.Invalid && !slices.Contains(s.Hidden, driver)
+}
+
+func StoredSandboxDriverSettings(raw []byte) SandboxDriverSettings {
+	invalid := SandboxDriverSettings{Invalid: true, Hidden: []string{}}
+	var fields map[string]json.RawMessage
+	if json.Unmarshal(raw, &fields) != nil || fields == nil {
+		return invalid
+	}
+	out := SandboxDriverSettings{Hidden: []string{}}
+	if len(fields) == 0 {
+		return out
+	}
+	if json.Unmarshal(fields["hidden_drivers"], &out.Hidden) != nil || out.Hidden == nil {
+		return invalid
+	}
+	slices.Sort(out.Hidden)
+	for i, key := range out.Hidden {
+		if !ValidSandboxDriverKey(key) || i > 0 && out.Hidden[i-1] == key {
+			return invalid
+		}
+	}
+	return out
+}
 
 func ParseSandboxDriverSettings(raw []byte) SandboxDriverSettings {
+	if stored := StoredSandboxDriverSettings(raw); !stored.Invalid {
+		return stored
+	}
 	out := SandboxDriverSettings{Hidden: []string{}}
 	var v map[string]any
 	if json.Unmarshal(raw, &v) != nil {

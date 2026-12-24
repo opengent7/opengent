@@ -35,7 +35,7 @@ func (p *platform) startReplica(owners OwnerStore) *replica {
 	hubLis, ctlLis := listen(), listen()
 	r := &replica{hubAddr: hubLis.Addr().String(), ctlAddr: ctlLis.Addr().String()}
 	r.hub = NewHub(HubConfig{
-		Logger: quiet, Handler: p.rec, CA: p.ca, HeartbeatInterval: time.Second,
+		Logger: quiet, Handler: p.rec, Instances: p.instances, CA: p.ca, HeartbeatInterval: time.Second,
 		Owners: owners, Self: r.ctlAddr, OwnerTTL: 150 * time.Millisecond,
 	})
 	cert, err := p.ca.IssueServer([]string{"localhost"}, time.Hour)
@@ -89,6 +89,87 @@ func waitOwner(t *testing.T, owners OwnerStore, nodeID, want string) {
 			t.Fatalf("owner of %s = %q (present %v), want %q", nodeID, got, ok, want)
 		}
 		time.Sleep(20 * time.Millisecond)
+	}
+}
+
+type unavailableOwnerStore struct {
+	*cache.Memory
+	err error
+}
+
+func (o unavailableOwnerStore) Get(context.Context, string) (string, bool, error) {
+	return "", false, o.err
+}
+
+func TestRouterSendRouteErrors(t *testing.T) {
+	ctx := t.Context()
+	failure := errors.New("route lookup failed")
+	for _, tc := range []struct {
+		name      string
+		owner     string
+		storeErr  bool
+		noPeers   bool
+		wantRoute bool
+	}{
+		{name: "no owner"},
+		{name: "self offline", owner: "self"},
+		{name: "owner store failure", storeErr: true, wantRoute: true},
+		{name: "peer creation failure", owner: "remote", wantRoute: true},
+		{name: "missing peer resolver", owner: "remote", noPeers: true, wantRoute: true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			var owners OwnerStore = cache.NewMemory()
+			if tc.storeErr {
+				owners = unavailableOwnerStore{Memory: cache.NewMemory(), err: failure}
+			}
+			if tc.owner != "" {
+				if err := owners.Set(ctx, ownerKey("ins_test"), tc.owner, time.Minute); err != nil {
+					t.Fatal(err)
+				}
+			}
+			router := &Router{
+				Hub:    NewHub(HubConfig{Owners: owners, Self: "self", Logger: quiet}),
+				Self:   "self",
+				Logger: quiet,
+				Peers: func(addr string) (NodeControl, error) {
+					if addr != "remote" {
+						t.Fatalf("unexpected peer lookup for %q", addr)
+					}
+					return nil, failure
+				},
+			}
+			if tc.noPeers {
+				router.Peers = nil
+			}
+			err := router.Send(ctx, "ins_test", &tunnelv1.ControlMessage{})
+			if !errors.Is(err, ErrExplicitRejection) || !errors.Is(err, ErrNodeOffline) ||
+				errors.Is(err, ErrRouteUnavailable) != tc.wantRoute || IsOfflineBeforeSend(err) == tc.wantRoute {
+				t.Fatalf("Send returned %v, want route failure=%v", err, tc.wantRoute)
+			}
+			if tc.wantRoute && !tc.noPeers && !errors.Is(err, failure) {
+				t.Fatalf("Send lost the route lookup cause: %v", err)
+			}
+		})
+	}
+}
+
+func TestRouterUnverifiedInstanceIsNotConfirmedOffline(t *testing.T) {
+	const id = "ins_test"
+	owners := cache.NewMemory()
+	if err := owners.Set(t.Context(), ownerKey(id), "self", time.Minute); err != nil {
+		t.Fatal(err)
+	}
+	validator := &failingSessionValidator{instanceRecorder: newInstanceRecorder()}
+	validator.failed.Store(true)
+	hub := NewHub(HubConfig{Instances: validator, Owners: owners, Self: "self", Logger: quiet})
+	ctx, cancel := context.WithCancel(t.Context())
+	defer cancel()
+	hub.install(&session{nodeID: id, instance: true, cancel: cancel, send: make(chan queuedControl, 1)})
+	router := &Router{Hub: hub, Self: "self", Logger: quiet}
+	msg := &tunnelv1.ControlMessage{Payload: &tunnelv1.ControlMessage_EgressPolicy{EgressPolicy: &tunnelv1.EgressPolicy{}}}
+	err := router.Send(t.Context(), id, msg)
+	if ctx.Err() == nil || !errors.Is(err, ErrExplicitRejection) || IsOfflineBeforeSend(err) {
+		t.Fatalf("unverified instance must be disconnected and retried: %v", err)
 	}
 }
 
@@ -310,7 +391,8 @@ func TestPeerClientsCloseGuardsDoubleCloseAndPostCloseLease(t *testing.T) {
 	}
 	peers.mu.Unlock()
 
-	if err := peerA.Send(ctx, e.NodeID, &tunnelv1.ControlMessage{}); !errors.Is(err, errPeerClientsClosed) {
+	if err := peerA.Send(ctx, e.NodeID, &tunnelv1.ControlMessage{}); !errors.Is(err, errPeerClientsClosed) ||
+		!errors.Is(err, ErrRouteUnavailable) || !errors.Is(err, ErrExplicitRejection) || IsOfflineBeforeSend(err) {
 		t.Fatalf("retained lease Send after Close = %v, want %v", err, errPeerClientsClosed)
 	}
 	if _, err := peerA.OpenStream(ctx, e.NodeID, "ins_1", 7443); !errors.Is(err, errPeerClientsClosed) {

@@ -19,6 +19,7 @@ import (
 	"regexp"
 	"strconv"
 	"strings"
+	"sync"
 	"syscall"
 	"time"
 
@@ -37,6 +38,11 @@ type AgentExec struct {
 	HTTPClient      *http.Client
 	LoopbackBaseURL string
 	skipCredentials bool
+
+	authMu     sync.Mutex
+	auth       *t3AuthBoot
+	helperMu   sync.Mutex
+	helperPath string
 }
 
 type CapabilityApplyError struct {
@@ -76,9 +82,12 @@ func parseTrustedEgressProxy(raw string) string {
 }
 
 func (a *AgentExec) RuntimeSpec(env map[string]string) ProcSpec {
+	a.helperMu.Lock()
+	a.helperPath = "/run/opengent/t3-helper-sessions.json"
+	a.helperMu.Unlock()
 	e := a.baseEnv()
 	for k, v := range env {
-		if k == EnvT3EgressProxy {
+		if k == EnvT3EgressProxy || k == envT3AuthKeyStdin || k == envT3SessionKeyStdin || k == "T3CODE_BOOTSTRAP_FD" {
 			continue
 		}
 		e = append(e, k+"="+v)
@@ -294,35 +303,152 @@ func providerReloadFile(home, t3Home string, revision int64, now time.Time) (Fil
 }
 
 func (a *AgentExec) IssuePairing(ctx context.Context, scopes []string, label string) (*Pairing, error) {
-	args := []string{"auth", "pairing", "create", "--json", "--label", label}
+	args := []string{"pairing", "create", "--json", "--label", label}
 	for _, s := range scopes {
 		args = append(args, "--scope", s)
 	}
-	out, err := a.run(ctx, nil, a.T3Bin, args...)
+	out, err := a.runT3Auth(ctx, a.authBoot(), args...)
 	if err != nil {
 		return nil, err
 	}
 	var p Pairing
-	if err := json.Unmarshal(lastJSON(out), &p); err != nil || p.Credential == "" {
+	if err := json.Unmarshal(lastJSON(out), &p); err != nil {
 		return nil, errors.New("unexpected output from t3 auth pairing create")
 	}
 	return &p, nil
 }
 
+type helperSession struct {
+	Label     string `json:"label"`
+	Digest    string `json:"digest"`
+	ExpiresAt int64  `json:"expiresAt"`
+}
+
 func (a *AgentExec) IssueSession(ctx context.Context, scopes []string, ttl, label string) (string, error) {
-	args := []string{"auth", "session", "issue", "--token-only", "--ttl", ttl, "--label", label}
-	for _, s := range scopes {
-		args = append(args, "--scope", s)
+	if !isInternalHelperSessionRequest(label, scopes, ttl) {
+		return "", errors.New("unsupported internal session scope")
 	}
-	out, err := a.run(ctx, nil, a.T3Bin, args...)
+	a.helperMu.Lock()
+	defer a.helperMu.Unlock()
+	if a.helperPath == "" {
+		return "", errors.New("T3 helper registry unavailable")
+	}
+	boot := a.authBoot()
+	out, err := a.runT3Auth(ctx, boot, "session", "issue", "--json", "--ttl", ttl, "--label", label, "--scope", scopes[0])
 	if err != nil {
 		return "", err
 	}
-	lines := strings.Fields(strings.TrimSpace(string(out)))
-	if len(lines) == 0 {
+	var result struct {
+		ID        string    `json:"sessionId"`
+		Token     string    `json:"token"`
+		ExpiresAt time.Time `json:"expiresAt"`
+	}
+	now := time.Now()
+	lifetime, _ := time.ParseDuration(ttl)
+	if json.Unmarshal(lastJSON(out), &result) != nil || result.ID == "" || result.Token == "" ||
+		!result.ExpiresAt.After(now) || result.ExpiresAt.After(now.Add(lifetime)) {
 		return "", errors.New("unexpected output from t3 auth session issue")
 	}
-	return lines[len(lines)-1], nil
+	digest := sha256.Sum256([]byte(result.Token))
+	registered, err := readHelperSessions(a.helperPath)
+	if err != nil {
+		return "", err
+	}
+	updated := make(map[string]helperSession, len(registered)+1)
+	for id, entry := range registered {
+		if entry.ExpiresAt > now.UnixMilli() {
+			updated[id] = entry
+		}
+	}
+	updated[result.ID] = helperSession{Label: label, Digest: hex.EncodeToString(digest[:]), ExpiresAt: result.ExpiresAt.UnixMilli()}
+	a.authMu.Lock()
+	defer a.authMu.Unlock()
+	if a.auth != boot || !boot.active() {
+		return "", errAuthBootChanged
+	}
+	if err := writeHelperSessions(a.helperPath, updated); err != nil {
+		return "", err
+	}
+	return result.Token, nil
+}
+
+func writeHelperSessions(path string, helpers map[string]helperSession) error {
+	dir := filepath.Dir(path)
+	info, err := os.Lstat(dir)
+	if err != nil {
+		return err
+	}
+	stat, ok := info.Sys().(*syscall.Stat_t)
+	if !ok || !info.IsDir() || info.Mode().Perm()&0o022 != 0 || int(stat.Uid) != os.Geteuid() {
+		return errors.New("unsafe helper session directory")
+	}
+	if existing, err := os.Lstat(path); err == nil {
+		owner, ok := existing.Sys().(*syscall.Stat_t)
+		if !ok || !existing.Mode().IsRegular() || int(owner.Uid) != os.Geteuid() {
+			return errors.New("unsafe helper session registry target")
+		}
+	} else if !errors.Is(err, os.ErrNotExist) {
+		return err
+	}
+	tmp, err := os.CreateTemp(dir, ".t3-helpers-*")
+	if err != nil {
+		return err
+	}
+	defer func() { _ = os.Remove(tmp.Name()) }()
+	if err = json.NewEncoder(tmp).Encode(helpers); err == nil {
+		err = tmp.Chmod(0o444) //nolint:gosec // Only public session metadata and SHA-256 digests.
+	}
+	if closeErr := tmp.Close(); err != nil || closeErr != nil {
+		return errors.Join(err, closeErr)
+	}
+	return os.Rename(tmp.Name(), path)
+}
+
+func readHelperSessions(path string) (map[string]helperSession, error) {
+	if path == "" {
+		return map[string]helperSession{}, nil
+	}
+	info, err := os.Lstat(path)
+	if errors.Is(err, os.ErrNotExist) {
+		return map[string]helperSession{}, nil
+	}
+	if err != nil {
+		return nil, err
+	}
+	stat, ok := info.Sys().(*syscall.Stat_t)
+	if !ok || !info.Mode().IsRegular() || int(stat.Uid) != os.Geteuid() || info.Mode().Perm()&0o022 != 0 {
+		return nil, errors.New("unsafe helper session registry")
+	}
+	data, err := os.ReadFile(path) //nolint:gosec // Fixed root-owned path under /run/opengent.
+	if err != nil {
+		return nil, err
+	}
+	var helpers map[string]helperSession
+	if err := json.Unmarshal(data, &helpers); err != nil || helpers == nil {
+		return nil, errors.New("invalid helper session registry")
+	}
+	return helpers, nil
+}
+
+func isInternalHelperSessionRequest(label string, scopes []string, ttl string) bool {
+	if !isInternalHelperSession(label, scopes) {
+		return false
+	}
+	if label == "opengent-activity" {
+		return ttl == "24h"
+	}
+	return ttl == "10m"
+}
+
+func (a *AgentExec) isIssuedHelper(id, label string, scopes []string) bool {
+	a.helperMu.Lock()
+	defer a.helperMu.Unlock()
+	registered, err := readHelperSessions(a.helperPath)
+	if err != nil {
+		return false
+	}
+	entry, ok := registered[id]
+	return ok && entry.Label == label && entry.ExpiresAt > time.Now().UnixMilli() && isInternalHelperSession(label, scopes)
 }
 
 func isInternalHelperSession(label string, scopes []string) bool {
@@ -342,7 +468,8 @@ func isInternalHelperSession(label string, scopes []string) bool {
 }
 
 func (a *AgentExec) RevokeSessions(ctx context.Context, label string) (int, error) {
-	out, err := a.run(ctx, nil, a.T3Bin, "auth", "session", "list", "--json")
+	boot := a.authBoot()
+	out, err := a.runT3Auth(ctx, boot, "session", "list", "--json")
 	if err != nil {
 		return 0, err
 	}
@@ -353,22 +480,24 @@ func (a *AgentExec) RevokeSessions(ctx context.Context, label string) (int, erro
 			Label string `json:"label"`
 		} `json:"client"`
 	}
-	if err := json.Unmarshal(lastJSON(out), &sessions); err != nil {
+	if err := json.Unmarshal(lastJSON(out), &sessions); err != nil || sessions == nil {
 		return 0, errors.New("unexpected output from t3 auth session list")
+	}
+	for _, s := range sessions {
+		if s.SessionID == "" || strings.TrimSpace(s.SessionID) != s.SessionID || strings.HasPrefix(s.SessionID, "-") {
+			return 0, errors.New("invalid session identifier in t3 auth session list")
+		}
 	}
 	n := 0
 	for _, s := range sessions {
-		if s.SessionID == "" {
-			continue
-		}
 		if label != "" {
 			if s.Client.Label != label {
 				continue
 			}
-		} else if isInternalHelperSession(s.Client.Label, s.Scopes) {
+		} else if a.isIssuedHelper(s.SessionID, s.Client.Label, s.Scopes) {
 			continue
 		}
-		if _, err := a.run(ctx, nil, a.T3Bin, "auth", "session", "revoke", s.SessionID); err != nil {
+		if _, err := a.runT3Auth(ctx, boot, "session", "revoke", s.SessionID); err != nil {
 			return n, err
 		}
 		n++
@@ -405,15 +534,15 @@ func (a *AgentExec) AbortPairing(ctx context.Context, pairingID string) error {
 	}
 	req.Header.Set("Authorization", "Bearer "+token)
 	req.Header.Set("Content-Type", "application/json")
-	client := a.HTTPClient
-	if client == nil {
-		client = &http.Client{Timeout: 10 * time.Second}
+	client := NewT3LoopbackClient(10 * time.Second)
+	if a.HTTPClient != nil {
+		client.Transport = a.HTTPClient.Transport
 	}
 	resp, err := client.Do(req)
 	if err != nil {
 		return fmt.Errorf("loopback abort_pairing: %w", err)
 	}
-	body, _ := io.ReadAll(io.LimitReader(resp.Body, 16<<10))
+	body, readErr := io.ReadAll(io.LimitReader(resp.Body, (16<<10)+1))
 	_ = resp.Body.Close()
 	if resp.StatusCode == http.StatusNotFound || resp.StatusCode == http.StatusMethodNotAllowed {
 		return ErrAbortPairingUnsupported
@@ -421,10 +550,7 @@ func (a *AgentExec) AbortPairing(ctx context.Context, pairingID string) error {
 	if resp.StatusCode != http.StatusOK {
 		return fmt.Errorf("loopback abort_pairing: HTTP %d", resp.StatusCode)
 	}
-	var ack struct {
-		Aborted bool `json:"aborted"`
-	}
-	if err := json.Unmarshal(body, &ack); err != nil || !ack.Aborted {
+	if readErr != nil || len(body) > 16<<10 || !ValidAbortReceipt(body) {
 		return errors.New("loopback abort_pairing: runtime did not acknowledge aborted=true")
 	}
 	return nil

@@ -46,6 +46,7 @@ type fakeTemplate struct {
 }
 
 type fakeSandbox struct {
+	metadata                      map[string]any
 	id, instance, state, template string
 	started                       time.Time
 }
@@ -116,19 +117,19 @@ func (f *fakeCube) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		items := []any{}
 		for _, s := range f.sandboxes {
 			if (want == "" || s.instance == want) && (len(states) == 0 || slices.Contains(states, s.state)) {
-				items = append(items, map[string]any{"sandboxID": s.id, "state": s.state, "startedAt": s.started.Format(time.RFC3339Nano), "templateID": s.template})
+				items = append(items, map[string]any{"metadata": s.metadata, "sandboxID": s.id, "state": s.state, "startedAt": s.started.Format(time.RFC3339Nano), "templateID": s.template})
 			}
 		}
 		writeJSON(http.StatusOK, items)
 	case p == "/sandboxes" && r.Method == http.MethodPost:
 		tpl := body["templateID"].(string)
-		if t, ok := f.templates[tpl]; !ok || t.status != "ready" {
+		if t := f.byID(tpl); t == nil || t.status != "ready" {
 			writeJSON(http.StatusBadRequest, map[string]any{"code": 400, "message": "template not ready"})
 			return
 		}
 		f.created = append(f.created, body)
 		f.seq++
-		s := &fakeSandbox{id: fmt.Sprintf("sb%d", f.seq), instance: body["metadata"].(map[string]any)[e2bwire.MetaInstance].(string), state: "running", started: f.clock(), template: f.templates[tpl].id}
+		s := &fakeSandbox{metadata: body["metadata"].(map[string]any), id: fmt.Sprintf("sb%d", f.seq), instance: body["metadata"].(map[string]any)[e2bwire.MetaInstance].(string), state: "running", started: f.clock(), template: tpl}
 		f.sandboxes[s.id] = s
 		writeJSON(http.StatusCreated, session(s))
 	case len(parts) == 3 && parts[0] == "sandboxes" && r.Method == http.MethodPost:
@@ -158,7 +159,7 @@ func (f *fakeCube) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 			notFound()
 			return
 		}
-		writeJSON(http.StatusOK, map[string]any{"sandboxID": s.id, "state": s.state})
+		writeJSON(http.StatusOK, map[string]any{"sandboxID": s.id, "state": s.state, "metadata": s.metadata})
 	case len(parts) == 2 && parts[0] == "sandboxes" && r.Method == http.MethodDelete:
 		delete(f.sandboxes, parts[1])
 		w.WriteHeader(http.StatusNoContent)
@@ -279,7 +280,7 @@ func setup(t *testing.T) (*fakeCube, *Driver, sandbox.Target, *recorder) {
 			return []netip.Addr{netip.MustParseAddr("10.0.0.5")}, nil
 		},
 	}
-	return f, d, sandbox.Target{Driver: "cubesandbox", Hosting: "self-hosted", Endpoint: srv.URL, SandboxURL: srv.URL, APIKey: "key"}, rec
+	return f, d, sandbox.Target{TenantID: "tnt_1", Driver: "cubesandbox", Hosting: "self-hosted", Endpoint: srv.URL, SandboxURL: srv.URL, APIKey: "key"}, rec
 }
 
 func ensureReq(id string) provider.EnsureRequest {

@@ -2,10 +2,68 @@ package domain
 
 import (
 	"errors"
+	"slices"
 	"strings"
 	"testing"
 	"time"
 )
+
+func TestAgentVersionBlockedBuildIdentity(t *testing.T) {
+	for _, tc := range []struct {
+		blocked, alias, other string
+	}{
+		{"release_1", "release_1", "release_2"},
+		{"v1.2.3", "v1.2.3", "1.2.3"},
+		{"1.2+aaa", "1.2.0+aaa", "1.2.0+bbb"},
+	} {
+		versions := []AgentVersionCandidate{
+			{Version: tc.blocked, Status: AgentVersionBlocked},
+			{Version: tc.alias, IsImage: true},
+		}
+		blocks := BlockedAgentBuilds(versions)
+		if !blocks.Contains(tc.alias) || blocks.Contains(tc.other) {
+			t.Errorf("unexpected blocked builds for %+v: %v", tc, blocks)
+		}
+		if got := ResolveAgentVersion(AgentVersionResolveInput{Candidates: versions}); got.Source != VersionSourceNone {
+			t.Errorf("blocked build %q returned as %q", tc.alias, got.Source)
+		}
+	}
+}
+
+func TestAgentVersionRuntimeOperandPrefix(t *testing.T) {
+	for _, expr := range []string{">=1rt-0", "rt-rt-1", "rt-", "rt- 1", "1.rt-2.3", ">=rt-1 <rt-rt-2", "rt-<1", "rt-1 || rt-"} {
+		if ValidateCompatibleRuntimeRange(expr) == nil {
+			t.Errorf("accepted invalid range %q", expr)
+		}
+	}
+	for _, tc := range []struct {
+		expr, version string
+		match         bool
+	}{
+		{"=1.2.3-rt-1", "1.2.3-rt-1", true},
+		{"=1.2.3-rt-1", "1.2.3-1", false},
+		{"!=rt-1.2.3-rt-1", "1.2.3-rt-1", false},
+		{"=rt-1.2.3+rt-", "1.2.3", true},
+		{">=rt-1.0.0, <rt-2", "1.1.0", true},
+		{"rt-1.0.0 - rt-2.0.0", "2.0.0", true},
+		{"<rt-1||rt-2.x", "2.3.0", true},
+		{"~> rt-1.2.3 || ^rt-3.0.0", "2.1.0", false},
+	} {
+		if err := ValidateCompatibleRuntimeRange(tc.expr); err != nil {
+			t.Errorf("range %q: %v", tc.expr, err)
+		}
+		got := ResolveAgentVersion(AgentVersionResolveInput{
+			RuntimeConstraint: tc.expr,
+			Candidates:        []AgentVersionCandidate{{Version: tc.version, Status: AgentVersionPublished}},
+		})
+		if (got.Source == VersionSourceVersion) != tc.match ||
+			CLIOverrideSatisfiesRuntimeConstraint(tc.version, tc.expr) != tc.match ||
+			AgentVersionCompatible(tc.version, "", "", tc.expr) != tc.match ||
+			AgentVersionCompatible("1", tc.expr, "rt-"+tc.version, "") != tc.match {
+			t.Errorf("range %q, version %q: expected match %t, resolved %q", tc.expr, tc.version, tc.match, got.Source)
+		}
+	}
+}
 
 func TestAgentSemverAndRangeValidation(t *testing.T) {
 	for _, good := range []string{"0.1.0", "2.1.300", "2.1.300-beta.1", "2026.10.20", "1.2"} {
@@ -22,12 +80,12 @@ func TestAgentSemverAndRangeValidation(t *testing.T) {
 		}
 	}
 
-	for _, good := range []string{"", ">=2.1.300 <3.0.0", "~2.1", "^1.0.0", "=2.1.320", ">=2.1.0 !=2.1.337", ">=2.2.0-0"} {
+	for _, good := range []string{"", strings.Repeat(" ", 128), strings.Repeat(" ", 125) + ">=1", ">=2.1.300 <3.0.0", "~2.1", "^1.0.0", "=2.1.320", ">=2.1.0 !=2.1.337", ">=2.2.0-0"} {
 		if err := ValidateVersionRange(good); err != nil {
 			t.Errorf("ValidateVersionRange(%q) unexpected error: %v", good, err)
 		}
 	}
-	for _, bad := range []string{"newest", ">=abc", strings.Repeat(">=1.0.0 ", 20)} {
+	for _, bad := range []string{"newest", ">=abc", strings.Repeat(">=1.0.0 ", 20), strings.Repeat(" ", 129), strings.Repeat(" ", 126) + ">=1", strings.Repeat("\u3000", 43)} {
 		if err := ValidateVersionRange(bad); !errors.Is(err, ErrInvalidVersionRange) {
 			t.Errorf("ValidateVersionRange(%q) = %v, want ErrInvalidVersionRange", bad, err)
 		}
@@ -140,6 +198,21 @@ func TestResolveAgentVersionD146(t *testing.T) {
 		}
 	})
 
+	for _, policy := range []string{TenantAgentUpgradeKeep, TenantAgentUpgradeFollowLatest} {
+		for _, previous := range []string{"2.1.300", "2.1.340", "2.1.345"} {
+			for _, constraint := range []string{">=2.1.320 <3.0.0", ">3.0.0"} {
+				in := AgentVersionResolveInput{Candidates: baseCandidates, PlatformRange: constraint, Channel: "stable", UpgradePolicy: policy, RecordedVersion: previous}
+				got := ResolveAgentVersion(in)
+				wantWarning := VersionWarningRecordedInvalidated
+				if constraint == ">3.0.0" {
+					wantWarning = VersionWarningNoCompatible
+				}
+				if !got.RecordedInvalid || got.Warning != wantWarning {
+					t.Errorf("policy=%s previous=%s constraint=%s: %+v", policy, previous, constraint, got)
+				}
+			}
+		}
+	}
 	t.Run("follow_latest always upgrades to max semver", func(t *testing.T) {
 		res := ResolveAgentVersion(AgentVersionResolveInput{
 			Candidates:      baseCandidates,
@@ -148,7 +221,7 @@ func TestResolveAgentVersionD146(t *testing.T) {
 			UpgradePolicy:   TenantAgentUpgradeFollowLatest,
 			RecordedVersion: "2.1.300",
 		})
-		if res.Candidate.Version != "2.1.337" || res.KeptRecorded || res.UpgradeAvailable {
+		if res.Candidate.Version != "2.1.337" || res.KeptRecorded || res.UpgradeAvailable || res.RecordedInvalid {
 			t.Fatalf("got %+v", res)
 		}
 	})
@@ -242,5 +315,122 @@ func TestNormalizePlatformPackages(t *testing.T) {
 		},
 	}); !errors.Is(err, ErrInvalidPlatformPackage) {
 		t.Fatalf("expected ErrInvalidPlatformPackage, got %v", err)
+	}
+}
+
+func TestResolveAgentBuildIdentity(t *testing.T) {
+	chosen := AgentVersionCandidate{ID: "package", Version: "1.2.0+aaa", Status: AgentVersionPublished}
+	for _, image := range []bool{false, true} {
+		other := AgentVersionCandidate{ID: "other", Version: "1.2.0+bbb", Status: AgentVersionPublished, IsImage: image}
+		for _, candidates := range [][]AgentVersionCandidate{{chosen, other}, {other, chosen}} {
+			pinned := ResolveAgentVersion(AgentVersionResolveInput{Candidates: candidates, PinnedVersionID: chosen.ID})
+			if pinned.Candidate.ID != chosen.ID {
+				t.Errorf("pin changed build: %+v", pinned)
+			}
+			for _, version := range []string{chosen.Version, "1.2+aaa"} {
+				in := AgentVersionResolveInput{Candidates: candidates, MemberVersion: version}
+				if got := ResolveAgentVersion(in); got.Candidate.ID != chosen.ID {
+					t.Errorf("member %s with image=%t chose %s", version, image, got.Candidate.Version)
+				}
+				in.MemberVersion, in.RecordedVersion, in.UpgradePolicy = "", version, TenantAgentUpgradeKeep
+				if got := ResolveAgentVersion(in); !got.KeptRecorded || got.Candidate.ID != chosen.ID || got.UpgradeAvailable {
+					t.Errorf("keep %s with image=%t: %+v", version, image, got)
+				}
+				in.RecordedVersion = "1.2.0+missing"
+				if got := ResolveAgentVersion(in); !got.RecordedInvalid || got.KeptRecorded {
+					t.Errorf("missing build treated as retained: %+v", got)
+				}
+			}
+		}
+	}
+}
+
+func TestResolveAgentVersionExactSpelling(t *testing.T) {
+	short := AgentVersionCandidate{ID: "short", Version: "1.2", Status: AgentVersionPublished}
+	full := AgentVersionCandidate{ID: "full", Version: "1.2.0", Status: AgentVersionPublished}
+	for _, candidates := range [][]AgentVersionCandidate{{short, full}, {full, short}} {
+		for _, c := range candidates {
+			got := ResolveAgentVersion(AgentVersionResolveInput{Candidates: candidates, MemberVersion: c.Version})
+			if got.Candidate.ID != c.ID {
+				t.Errorf("selected %s, got %+v", c.Version, got)
+			}
+		}
+	}
+}
+
+func TestResolveAgentVersionBlockedAlias(t *testing.T) {
+	const version = "8.1.0+aaa"
+	const alias = "8.1+aaa"
+	const sibling = "8.1.0+bbb"
+	candidates := []AgentVersionCandidate{
+		{ID: "a", Version: version, Status: AgentVersionPublished},
+		{ID: "b", Version: alias, Status: AgentVersionBlocked, Channel: "beta", CompatibleRuntime: ">=rt-9.0.0"},
+		{Version: version, IsImage: true},
+		{ID: "safe", Version: sibling, Status: AgentVersionPublished},
+	}
+	for range 2 {
+		before := slices.Clone(candidates)
+		for _, tc := range []struct{ name, member, pin, policy, platform, want string }{
+			{"member", version, "", "", "", sibling},
+			{"pin", "", "a", "", "", sibling},
+			{"keep", "", "", TenantAgentUpgradeKeep, "", sibling},
+			{"follow", "", "", TenantAgentUpgradeFollowLatest, "", sibling},
+			{"empty intersection", "", "", "", "<1.0.0", ""},
+			{"invalid range", "", "", "", "bad", ""},
+		} {
+			t.Run(tc.name, func(t *testing.T) {
+				res := ResolveAgentVersion(AgentVersionResolveInput{
+					Candidates: candidates, MemberVersion: tc.member, PinnedVersionID: tc.pin,
+					RecordedVersion: version, UpgradePolicy: tc.policy,
+					PlatformRange: tc.platform, RuntimeVersion: "rt-1.0.0",
+				})
+				if res.Candidate.Version != tc.want || res.LatestVersion != tc.want || res.KeptRecorded || (tc.name == "keep" && !res.RecordedInvalid) {
+					t.Fatalf("unexpected resolution %+v", res)
+				}
+			})
+		}
+		if !slices.Equal(before, candidates) {
+			t.Fatal("mutated catalog")
+		}
+		slices.Reverse(candidates)
+	}
+}
+
+func TestResolveAgentImageAlias(t *testing.T) {
+	for _, tc := range []struct {
+		name, version, image string
+		same                 bool
+	}{
+		{"short_image", "8.1.0+aaa", "8.1+aaa", true},
+		{"short_row", "8.1+aaa", "8.1.0+aaa", true},
+		{"exact", "8.1.0+aaa", "8.1.0+aaa", true},
+		{"plain", "8.1.0", "8.1", true},
+		{"different_build", "8.1.0+aaa", "8.1+bbb", false},
+		{"missing_build", "8.1.0+aaa", "8.1", false},
+		{"case", "8.1.0+aaa", "8.1+AAA", false},
+		{"patch", "8.1.0+aaa", "8.1.1+aaa", false},
+		{"prerelease", "8.1.0+aaa", "8.1.0-rc.1+aaa", false},
+		{"invalid", "8.1.0+aaa", "bad", false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			row := AgentVersionCandidate{ID: "row", Version: tc.version, Status: AgentVersionPublished}
+			image := AgentVersionCandidate{Version: tc.image, IsImage: true}
+			high := AgentVersionCandidate{ID: "high", Version: "9.0.0", Status: AgentVersionPublished, HasPackages: true}
+			for _, candidates := range [][]AgentVersionCandidate{{row, image, high}, {high, image, row}} {
+				for _, in := range []AgentVersionResolveInput{
+					{PinnedVersionID: row.ID}, {MemberVersion: row.Version}, {RecordedVersion: row.Version}, {PinnedVersionID: row.ID, MemberVersion: row.Version},
+				} {
+					in.Candidates = candidates
+					got := ResolveAgentVersion(in)
+					want, source := row, VersionSourceVersion
+					if tc.same {
+						want, source = image, VersionSourceImage
+					}
+					if got.Source != source || got.Candidate != want || got.KeptRecorded != (in.RecordedVersion != "") || got.UpgradeAvailable != (in.RecordedVersion != "") {
+						t.Errorf("pin=%q member=%q recorded=%q got %+v, want %+v", in.PinnedVersionID, in.MemberVersion, in.RecordedVersion, got, want)
+					}
+				}
+			}
+		})
 	}
 }

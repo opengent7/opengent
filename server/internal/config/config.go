@@ -358,17 +358,18 @@ type Mail struct {
 }
 
 type HTTP struct {
-	Addr                     string        `koanf:"addr" desc:"Addr 是 API 的监听地址；对外入口是 Gateway，控制面默认只监听回环。"`
-	ReadTimeout              time.Duration `koanf:"read_timeout" desc:"ReadTimeout 是读取整个请求（含请求体）的上限。"`
-	ShutdownTimeout          time.Duration `koanf:"shutdown_timeout" desc:"ShutdownTimeout 是收到停止信号后等待进行中请求结束的上限。"`
-	PublicURL                string        `koanf:"public_url" desc:"PublicURL 是用户访问平台的地址（不带结尾斜杠），用于邮件中的链接。"`
-	TrustedProxies           []string      `koanf:"trusted_proxies" desc:"TrustedProxies 是可信反向代理（如 Gateway）的 IP 或 CIDR，逗号分隔；只采信它们给出的 X-Forwarded-For。"`
-	EnvDomain                string        `koanf:"env_domain" desc:"EnvDomain 与 EnvScheme 组成实例地址 {scheme}://{instanceId}.{env_domain}，由 :connect 返回给客户端（与 Gateway 的 http.env_domain 一致，需求文档 §7.7）。"`
-	RequireDistinctEnvDomain bool          `koanf:"require_distinct_env_domain" desc:"RequireDistinctEnvDomain 为 true 时，要求 http.env_domain 与 http.public_url 使用不同的可注册站点（SaaS 多租户生产强约束，需求文档 §7.7 / §18.1）；私有化同域降级可保持 false。"`
-	PreviewDomain            string        `koanf:"preview_domain" desc:"PreviewDomain 与 EnvScheme 组成端口预览地址 {scheme}://{port}-{instanceId}.{preview_domain}（M6 P）；为空表示不提供。"`
-	EnvScheme                string        `koanf:"env_scheme" desc:"PreviewDomain 与 EnvScheme 组成端口预览地址 {scheme}://{port}-{instanceId}.{preview_domain}（M6 P）；为空表示不提供。"`
-	EnvPort                  int           `koanf:"env_port" desc:"EnvPort 是实例地址中的端口；0 表示协议默认端口（本地部署 Gateway 监听 8080 时设置）。"`
-	MaxBodyBytes             int64         `koanf:"max_body_bytes" desc:"MaxBodyBytes 是 API 请求体大小上限（字节）。"`
+	InstanceClientVersionHeader bool          `koanf:"instance_client_version_header" desc:"仅在所有实例 Gateway 已允许跨源的 X-OpenGent-Client-Version 头后启用，向已授权的客户端声明该能力。"`
+	Addr                        string        `koanf:"addr" desc:"Addr 是 API 的监听地址；对外入口是 Gateway，控制面默认只监听回环。"`
+	ReadTimeout                 time.Duration `koanf:"read_timeout" desc:"ReadTimeout 是读取整个请求（含请求体）的上限。"`
+	ShutdownTimeout             time.Duration `koanf:"shutdown_timeout" desc:"ShutdownTimeout 是收到停止信号后等待进行中请求结束的上限。"`
+	PublicURL                   string        `koanf:"public_url" desc:"PublicURL 是用户访问平台的地址（不带结尾斜杠），用于邮件中的链接。"`
+	TrustedProxies              []string      `koanf:"trusted_proxies" desc:"TrustedProxies 是可信反向代理（如 Gateway）的 IP 或 CIDR，逗号分隔；只采信它们给出的 X-Forwarded-For。"`
+	EnvDomain                   string        `koanf:"env_domain" desc:"EnvDomain 与 EnvScheme 组成实例地址 {scheme}://{instanceId}.{env_domain}，由 :connect 返回给客户端（与 Gateway 的 http.env_domain 一致，需求文档 §7.7）。"`
+	RequireDistinctEnvDomain    bool          `koanf:"require_distinct_env_domain" desc:"RequireDistinctEnvDomain 为 true 时，要求 http.env_domain 与 http.public_url 使用不同的可注册站点（SaaS 多租户生产强约束，需求文档 §7.7 / §18.1）；私有化同域降级可保持 false。"`
+	PreviewDomain               string        `koanf:"preview_domain" desc:"PreviewDomain 与 EnvScheme 组成端口预览地址 {scheme}://{port}-{instanceId}.{preview_domain}（M6 P）；为空表示不提供。"`
+	EnvScheme                   string        `koanf:"env_scheme" desc:"PreviewDomain 与 EnvScheme 组成端口预览地址 {scheme}://{port}-{instanceId}.{preview_domain}（M6 P）；为空表示不提供。"`
+	EnvPort                     int           `koanf:"env_port" desc:"EnvPort 是实例地址中的端口；0 表示协议默认端口（本地部署 Gateway 监听 8080 时设置）。"`
+	MaxBodyBytes                int64         `koanf:"max_body_bytes" desc:"MaxBodyBytes 是 API 请求体大小上限（字节）。"`
 }
 
 type Auth struct {

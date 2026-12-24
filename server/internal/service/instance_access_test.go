@@ -16,12 +16,15 @@ import (
 	"github.com/opengent7/opengent/server/internal/auth"
 	"github.com/opengent7/opengent/server/internal/authz"
 	"github.com/opengent7/opengent/server/internal/domain"
+	"github.com/opengent7/opengent/server/internal/gateway"
 	"github.com/opengent7/opengent/server/internal/oginit"
 	"github.com/opengent7/opengent/server/internal/pkg/errs"
 	"github.com/opengent7/opengent/server/internal/runtimeagent"
 	"github.com/opengent7/opengent/server/internal/store/sqlc"
 	"github.com/opengent7/opengent/server/internal/tenant"
 )
+
+const accessTestGrantID = "bkg_01m905xemfyzgvfw5b4q8gkjhz"
 
 type fixedClock time.Time
 
@@ -175,7 +178,7 @@ func TestActiveBreakGlassRoleAndOwnerRevalidation(t *testing.T) {
 			q := sqlc.New(mockQueryDB{queryRow: func(query string, _ ...any) pgx.Row {
 				switch {
 				case strings.Contains(query, "-- name: GetActiveBreakGlassGrant "):
-					return grantRow("bgg_1", "tnt_1", "prj_1", "ins_1", tc.grantOwner, "usr_req", domain.BreakGlassActive, tc.grantKind, exp)
+					return grantRow(accessTestGrantID, "tnt_1", "prj_1", "ins_1", tc.grantOwner, "usr_req", domain.BreakGlassActive, tc.grantKind, exp)
 				case strings.Contains(query, "-- name: GetMembership "):
 					if tc.noMembership {
 						return instanceErrorRow{err: pgx.ErrNoRows}
@@ -280,9 +283,13 @@ func TestBreakGlassConnectRevalidation(t *testing.T) {
 		t.Run(tc.name, func(t *testing.T) {
 			q := sqlc.New(mockQueryDB{queryRow: func(query string, args ...any) pgx.Row {
 				switch {
+				case strings.Contains(query, "-- name: GetPlatformT3Policy "), strings.Contains(query, "-- name: GetTenantT3Policy "):
+					return allowRemotePolicyRow()
+				case strings.Contains(query, "-- name: GetActiveSessionUser "):
+					return loginTestRow()
 				case strings.Contains(query, "-- name: GetBreakGlassGrant "):
-					return grantRow("bgg_1", "tnt_1", "prj_1", "ins_1", tc.grantOwner, "usr_req", domain.BreakGlassActive, tc.kind, exp)
-				case strings.Contains(query, "-- name: GetInstance "):
+					return grantRow(accessTestGrantID, "tnt_1", "prj_1", "ins_1", tc.grantOwner, "usr_req", domain.BreakGlassActive, tc.kind, exp)
+				case strings.Contains(query, "-- name: GetInstanceForShare "):
 					return funcRow{scan: func(dest ...any) error {
 						*dest[0].(*string) = "ins_1"
 						*dest[1].(*string) = "tnt_1"
@@ -328,9 +335,9 @@ func TestBreakGlassConnectRevalidation(t *testing.T) {
 				}
 			}})
 			svc := &BreakGlassService{store: instanceErrorStore{q: q}, clock: fixedClock(now)}
-			ctx := auth.WithIdentity(context.Background(), auth.Identity{UserID: "usr_req"})
+			ctx := auth.WithIdentity(context.Background(), auth.Identity{UserID: "usr_req", SessionID: "ses_1"})
 			ctx = tenant.With(ctx, tenant.Scope{TenantID: "tnt_1", Role: tc.tenantRole})
-			_, err := svc.Connect(ctx, "bgg_1", true)
+			_, err := svc.Connect(ctx, accessTestGrantID, true)
 			if got := errs.From(err).Code; got != tc.wantCode {
 				t.Fatalf("Connect() code = %q (err=%v), want %q", got, err, tc.wantCode)
 			}
@@ -379,8 +386,12 @@ func TestFinishRouteShareRequiresActiveOwnerMembership(t *testing.T) {
 		t.Run(tc.name, func(t *testing.T) {
 			q := sqlc.New(mockQueryDB{queryRow: func(query string, _ ...any) pgx.Row {
 				switch {
+				case strings.Contains(query, "-- name: GetPlatformT3Policy "), strings.Contains(query, "-- name: GetTenantT3Policy "):
+					return allowRemotePolicyRow()
+				case strings.Contains(query, "-- name: GetActiveSessionUser "):
+					return loginTestRow()
 				case strings.Contains(query, "-- name: GetActiveBreakGlassGrant "):
-					return grantRow("bgg_1", "tnt_1", "prj_1", "ins_1", "usr_owner", "usr_req", domain.BreakGlassActive, tc.kind, exp)
+					return grantRow(accessTestGrantID, "tnt_1", "prj_1", "ins_1", "usr_owner", "usr_req", domain.BreakGlassActive, tc.kind, exp)
 				case strings.Contains(query, "-- name: GetMembership "):
 					role := authz.Member
 					if tc.kind == domain.GrantKindBreakGlass {
@@ -406,7 +417,6 @@ func TestFinishRouteShareRequiresActiveOwnerMembership(t *testing.T) {
 					return nil
 				}
 			}})
-			svc := &InstanceAccessService{store: instanceErrorStore{q: q}, clock: fixedClock(now)}
 			row := sqlc.GetInstanceRouteRow{
 				ID:               "ins_1",
 				TenantID:         "tnt_1",
@@ -418,18 +428,18 @@ func TestFinishRouteShareRequiresActiveOwnerMembership(t *testing.T) {
 				MembershipStatus: tc.ownerStatus,
 				OwnerInProject:   tc.ownerInProject,
 			}
-			route, err := svc.finishRoute(context.Background(), row, "usr_req", false)
+			route, err := resolveRoute(context.Background(), q, row, InstanceRoute{UserID: "usr_req"}, now)
 			if tc.wantCode == "" {
 				if err != nil {
 					t.Fatalf("finishRoute() err = %v, want nil", err)
 				}
-				wantLabel := BreakGlassLabel("bgg_1")
+				wantLabel := BreakGlassLabel(accessTestGrantID)
 				if tc.kind == domain.GrantKindShare {
-					wantLabel = ShareLabel("bgg_1")
+					wantLabel = ShareLabel(accessTestGrantID)
 				}
-				if !route.Grant || route.GrantID != "bgg_1" || route.SessionLabel != wantLabel ||
+				if !route.Grant || route.GrantID != accessTestGrantID || route.SessionLabel != wantLabel ||
 					!slices.Equal(route.AllowedScopes, domain.BreakGlassScopes(false)) {
-					t.Fatalf("finishRoute() route = %+v, want GrantID=bgg_1 SessionLabel=%s", route, wantLabel)
+					t.Fatalf("finishRoute() route = %+v, want test grant SessionLabel=%s", route, wantLabel)
 				}
 				return
 			}
@@ -438,6 +448,20 @@ func TestFinishRouteShareRequiresActiveOwnerMembership(t *testing.T) {
 			}
 		})
 	}
+}
+
+func allowRemotePolicyRow() pgx.Row {
+	return funcRow{scan: func(dest ...any) error {
+		*dest[0].(*[]byte) = []byte("{}")
+		return nil
+	}}
+}
+
+func loginTestRow() pgx.Row {
+	return funcRow{scan: func(dest ...any) error {
+		*dest[4].(*string) = "active"
+		return nil
+	}}
 }
 
 func instanceAccessTestRow(state, envIDStatus, tenantStatus, projectStatus, ownerStatus string, ownerInProject bool) pgx.Row {
@@ -449,10 +473,10 @@ func instanceAccessTestRow(state, envIDStatus, tenantStatus, projectStatus, owne
 		*dest[4].(*string) = state
 		*dest[5].(*pgtype.Text) = pgtype.Text{String: "nod_1", Valid: true}
 		*dest[6].(*string) = envIDStatus
-		*dest[7].(*string) = tenantStatus
-		*dest[8].(*string) = projectStatus
-		*dest[9].(*string) = ownerStatus
-		*dest[10].(*bool) = ownerInProject
+		*dest[13].(*string) = tenantStatus
+		*dest[14].(*string) = projectStatus
+		*dest[15].(*string) = ownerStatus
+		*dest[16].(*bool) = ownerInProject
 		return nil
 	}}
 }
@@ -549,6 +573,10 @@ func TestGetContentAccess(t *testing.T) {
 		t.Run(tc.name, func(t *testing.T) {
 			q := sqlc.New(mockQueryDB{queryRow: func(query string, _ ...any) pgx.Row {
 				switch {
+				case strings.Contains(query, "-- name: GetPlatformT3Policy "), strings.Contains(query, "-- name: GetTenantT3Policy "):
+					return allowRemotePolicyRow()
+				case strings.Contains(query, "-- name: GetActiveSessionUser "):
+					return loginTestRow()
 				case strings.Contains(query, "-- name: GetInstanceAccessRow "):
 					return instanceAccessTestRow(tc.state, tc.envIDStatus, tc.tenantStatus, tc.projectStatus, tc.ownerStatus, tc.ownerInProject)
 				case strings.Contains(query, "-- name: GetActiveBreakGlassGrant "):
@@ -556,7 +584,7 @@ func TestGetContentAccess(t *testing.T) {
 						return funcRow{scan: func(...any) error { return pgx.ErrNoRows }}
 					}
 					return funcRow{scan: func(dest ...any) error {
-						*dest[0].(*string) = "bgg_share_1"
+						*dest[0].(*string) = accessTestGrantID
 						*dest[1].(*string) = "tnt_1"
 						*dest[2].(*string) = "prj_1"
 						*dest[3].(*string) = "ins_1"
@@ -619,7 +647,7 @@ func TestGetContentAccess(t *testing.T) {
 				t.Fatalf("Instance = %+v", got.Instance)
 			}
 			if tc.wantAccess == "share" {
-				if got.GrantID != "bgg_share_1" || got.ExpiresAt == nil || !got.ExpiresAt.Equal(exp) {
+				if got.GrantID != accessTestGrantID || got.ExpiresAt == nil || !got.ExpiresAt.Equal(exp) {
 					t.Fatalf("share metadata = grant:%q exp:%v", got.GrantID, got.ExpiresAt)
 				}
 			}
@@ -648,10 +676,16 @@ func TestIssueGatewayTicketAllowsShareAndOutOfProjectBreakGlass(t *testing.T) {
 			q := sqlc.New(mockQueryDB{
 				queryRow: func(query string, _ ...any) pgx.Row {
 					switch {
+					case strings.Contains(query, "-- name: GetPlatformT3Policy "), strings.Contains(query, "-- name: GetTenantT3Policy "):
+						return allowRemotePolicyRow()
+					case strings.Contains(query, "-- name: GetActiveSessionUser "):
+						return loginTestRow()
+					case strings.Contains(query, "-- name: GetInstanceForShare "):
+						return sandboxRenewInstanceRow{inst: sqlc.AgentInstance{ID: "ins_1", TenantID: "tnt_1", OwnerID: "usr_owner", ProjectID: "prj_1", State: "running", RuntimeVersionID: "rtv_1"}}
 					case strings.Contains(query, "-- name: GetInstanceAccessRow "):
 						return instanceAccessTestRow(string(domain.StateRunning), domain.EnvironmentIDApplied, "active", "active", "active", true)
 					case strings.Contains(query, "-- name: GetActiveBreakGlassGrant "):
-						return grantRow("bgg_1", "tnt_1", "prj_1", "ins_1", "usr_owner", tc.callerID, domain.BreakGlassActive, tc.grantKind, exp)
+						return grantRow(accessTestGrantID, "tnt_1", "prj_1", "ins_1", "usr_owner", tc.callerID, domain.BreakGlassActive, tc.grantKind, exp)
 					case strings.Contains(query, "-- name: GetMembership "):
 						return funcRow{scan: func(dest ...any) error {
 							*dest[0].(*string) = "tnt_1"
@@ -698,7 +732,7 @@ func TestIssueGatewayTicketAllowsShareAndOutOfProjectBreakGlass(t *testing.T) {
 				t.Fatalf("IssueGatewayTicket() err = %v", err)
 			}
 			if !createdTicket || !strings.HasPrefix(got.Ticket, GatewayTicketPrefix) {
-				t.Fatalf("unexpected ticket result: created=%v ticket=%q", createdTicket, got.Ticket)
+				t.Fatalf("unexpected ticket result: created=%v", createdTicket)
 			}
 		})
 	}
@@ -736,11 +770,15 @@ func TestBreakGlassConnectAbortsPairingOnRecheckFailure(t *testing.T) {
 	q := sqlc.New(mockQueryDB{
 		queryRow: func(query string, _ ...any) pgx.Row {
 			switch {
+			case strings.Contains(query, "-- name: GetPlatformT3Policy "), strings.Contains(query, "-- name: GetTenantT3Policy "):
+				return allowRemotePolicyRow()
+			case strings.Contains(query, "-- name: GetActiveSessionUser "):
+				return loginTestRow()
 			case strings.Contains(query, "-- name: GetBreakGlassGrant "):
-				return grantRow("bkg_1", "tnt_1", "prj_1", "ins_1", "usr_owner", "usr_req", domain.BreakGlassActive, domain.GrantKindShare, exp)
+				return grantRow(accessTestGrantID, "tnt_1", "prj_1", "ins_1", "usr_owner", "usr_req", domain.BreakGlassActive, domain.GrantKindShare, exp)
 			case strings.Contains(query, "-- name: GetBreakGlassGrantForUpdate "):
-				return grantRow("bkg_1", "tnt_1", "prj_1", "ins_1", "usr_owner", "usr_req", domain.BreakGlassRevoked, domain.GrantKindShare, exp)
-			case strings.Contains(query, "-- name: GetInstance "):
+				return grantRow(accessTestGrantID, "tnt_1", "prj_1", "ins_1", "usr_owner", "usr_req", domain.BreakGlassRevoked, domain.GrantKindShare, exp)
+			case strings.Contains(query, "-- name: GetInstanceForShare "):
 				return funcRow{scan: func(dest ...any) error {
 					*dest[0].(*string) = "ins_1"
 					*dest[1].(*string) = "tnt_1"
@@ -749,6 +787,8 @@ func TestBreakGlassConnectAbortsPairingOnRecheckFailure(t *testing.T) {
 					*dest[5].(*string) = string(domain.StateRunning)
 					return nil
 				}}
+			case strings.Contains(query, "-- name: GetTenant "):
+				return funcRow{scan: func(dest ...any) error { *dest[3].(*string) = "active"; return nil }}
 			case strings.Contains(query, "-- name: GetProject "):
 				return funcRow{scan: func(dest ...any) error {
 					*dest[0].(*string) = "prj_1"
@@ -790,9 +830,9 @@ func TestBreakGlassConnectAbortsPairingOnRecheckFailure(t *testing.T) {
 		runtime: rt,
 		audit:   audit.NewRecorder(fixedClock(now)),
 	}
-	ctx := auth.WithIdentity(context.Background(), auth.Identity{UserID: "usr_req"})
+	ctx := auth.WithIdentity(context.Background(), auth.Identity{UserID: "usr_req", SessionID: "ses_1"})
 	ctx = tenant.With(ctx, tenant.Scope{TenantID: "tnt_1", Role: authz.Member})
-	_, err := svc.Connect(ctx, "bkg_1", false)
+	_, err := svc.Connect(ctx, accessTestGrantID, false)
 	if err == nil {
 		t.Fatal("Connect() unexpectedly succeeded after grant revoked during recheck")
 	}
@@ -815,7 +855,7 @@ func TestBreakGlassRevokeSessionsLegacyResweepAndBackoff(t *testing.T) {
 				if strings.Contains(query, "-- name: GetRuntimeVersionByID ") {
 					return funcRow{scan: func(dest ...any) error {
 						*dest[0].(*string) = "rtv_legacy"
-						*dest[18].(*bool) = false
+						*dest[19].(*bool) = true
 						return nil
 					}}
 				}
@@ -833,14 +873,14 @@ func TestBreakGlassRevokeSessionsLegacyResweepAndBackoff(t *testing.T) {
 		svc := &BreakGlassService{store: instanceErrorStore{q: q}, clock: fixedClock(now), runtime: rt}
 		svc.revokeSessions(
 			context.Background(),
-			sqlc.BreakGlassGrant{ID: "bkg_1", TenantID: "tnt_1", Kind: domain.GrantKindShare},
+			sqlc.BreakGlassGrant{ID: accessTestGrantID, InstanceID: "ins_1", TenantID: "tnt_1", Kind: domain.GrantKindShare},
 			sqlc.AgentInstance{ID: "ins_1", TenantID: "tnt_1", State: string(domain.StateRunning), RuntimeVersionID: "rtv_legacy"},
 		)
 		if !marked || !gotResweep.Valid || !gotResweep.Time.Equal(now.Add(5*time.Minute+30*time.Second)) {
 			t.Fatalf("marked=%v resweep=%+v, want %v", marked, gotResweep, now.Add(5*time.Minute+30*time.Second))
 		}
-		if !slices.Equal(rt.revoked, []string{"opengent-share-bkg_1"}) {
-			t.Fatalf("revoked = %v, want [opengent-share-bkg_1]", rt.revoked)
+		if !slices.Equal(rt.revoked, []string{"opengent-share-" + accessTestGrantID}) {
+			t.Fatalf("revoked = %v, want the grant-specific share label", rt.revoked)
 		}
 	})
 
@@ -848,6 +888,9 @@ func TestBreakGlassRevokeSessionsLegacyResweepAndBackoff(t *testing.T) {
 		var gotResweep pgtype.Timestamptz
 		var marked bool
 		q := sqlc.New(mockQueryDB{
+			queryRow: func(string, ...any) pgx.Row {
+				return funcRow{scan: func(dest ...any) error { *dest[19].(*bool) = true; return nil }}
+			},
 			exec: func(query string, args ...any) (pgconn.CommandTag, error) {
 				if strings.Contains(query, "-- name: MarkBreakGlassSessionsRevokedWithLegacyResweep ") {
 					marked = true
@@ -859,7 +902,7 @@ func TestBreakGlassRevokeSessionsLegacyResweepAndBackoff(t *testing.T) {
 		svc := &BreakGlassService{store: instanceErrorStore{q: q}, clock: fixedClock(now), runtime: &fakeBreakGlassRuntime{}}
 		svc.revokeSessions(
 			context.Background(),
-			sqlc.BreakGlassGrant{ID: "bkg_1", TenantID: "tnt_1", Kind: domain.GrantKindBreakGlass, SessionsRevoked: true},
+			sqlc.BreakGlassGrant{ID: accessTestGrantID, InstanceID: "ins_1", TenantID: "tnt_1", Kind: domain.GrantKindBreakGlass, SessionsRevoked: true},
 			sqlc.AgentInstance{ID: "ins_1", TenantID: "tnt_1", State: string(domain.StateRunning), RuntimeVersionID: "rtv_legacy"},
 		)
 		if !marked || gotResweep.Valid {
@@ -892,7 +935,7 @@ func TestBreakGlassRevokeSessionsLegacyResweepAndBackoff(t *testing.T) {
 		svc := &BreakGlassService{store: instanceErrorStore{q: q}, clock: fixedClock(now), runtime: &fakeBreakGlassRuntime{}}
 		svc.revokeSessions(
 			context.Background(),
-			sqlc.BreakGlassGrant{ID: "bkg_2", TenantID: "tnt_1", Kind: domain.GrantKindBreakGlass},
+			sqlc.BreakGlassGrant{ID: accessTestGrantID, InstanceID: "ins_1", TenantID: "tnt_1", Kind: domain.GrantKindBreakGlass},
 			sqlc.AgentInstance{ID: "ins_1", TenantID: "tnt_1", State: string(domain.StateRunning), RuntimeVersionID: "rtv_v2"},
 		)
 		if !marked || gotResweep.Valid {
@@ -905,6 +948,9 @@ func TestBreakGlassRevokeSessionsLegacyResweepAndBackoff(t *testing.T) {
 		var gotNext pgtype.Timestamptz
 		var marked bool
 		q := sqlc.New(mockQueryDB{
+			queryRow: func(string, ...any) pgx.Row {
+				return funcRow{scan: func(dest ...any) error { *dest[19].(*bool) = true; return nil }}
+			},
 			exec: func(query string, args ...any) (pgconn.CommandTag, error) {
 				switch {
 				case strings.Contains(query, "-- name: AdvanceBreakGlassRevokeBackoff "):
@@ -923,8 +969,8 @@ func TestBreakGlassRevokeSessionsLegacyResweepAndBackoff(t *testing.T) {
 		}
 		svc.revokeSessions(
 			context.Background(),
-			sqlc.BreakGlassGrant{ID: "bkg_3", TenantID: "tnt_1", Kind: domain.GrantKindBreakGlass, RevokeAttempts: 2},
-			sqlc.AgentInstance{ID: "ins_1", TenantID: "tnt_1", State: string(domain.StateRunning)},
+			sqlc.BreakGlassGrant{ID: accessTestGrantID, InstanceID: "ins_1", TenantID: "tnt_1", Kind: domain.GrantKindBreakGlass, RevokeAttempts: 2},
+			sqlc.AgentInstance{ID: "ins_1", TenantID: "tnt_1", State: string(domain.StateRunning), RuntimeVersionID: "rtv_legacy"},
 		)
 		if marked {
 			t.Fatal("failed revocation must not mark sessions revoked")
@@ -933,4 +979,47 @@ func TestBreakGlassRevokeSessionsLegacyResweepAndBackoff(t *testing.T) {
 			t.Fatalf("backoff = (attempts=%d, next=%v), want (3, %v)", gotAttempts, gotNext, now.Add(2*time.Minute))
 		}
 	})
+}
+
+func TestInstanceBoundRunAndVersion(t *testing.T) {
+	row := sqlc.GetInstanceRouteRow{ID: "ins_a", OwnerID: "usr_owner", TenantID: "tnt_1", TenantStatus: "active", ProjectStatus: "active", MembershipStatus: "active", OwnerInProject: true, State: "running", RuntimeVersionID: "rtv_1", RuntimeRunOpID: pgtype.Text{Valid: true, String: "op_1"}, RuntimeVersionMutationSeq: 3, PolicyGeneration: 2}
+	owner := InstanceRoute{UserID: row.OwnerID, SessionID: "ses_1"}
+	now := time.Now()
+	for _, tc := range []struct {
+		name, version, current, minimum string
+		change                          func(*InstanceRoute)
+		want                            errs.Code
+	}{
+		{"valid", "2.0.0", "", "2", nil, ""},
+		{"invalid without minimum", "bad", "", "", nil, ""},
+		{"invalid legacy minimum", "bad", "", "legacy", nil, ""},
+		{"replaced header", "1.5.0", "3.0", "2", nil, errs.CodeClientUpgradeRequired},
+		{"explicit lower", "3", "1.9", "2", nil, errs.CodeClientUpgradeRequired},
+		{"invalid", "bad", "3", "2", nil, errs.CodeInvalidArgument},
+		{"operation changed", "2", "", "2", func(r *InstanceRoute) { r.Run.OperationID = "op_2" }, errs.CodeUnauthenticated},
+		{"runtime changed", "2", "", "2", func(r *InstanceRoute) { r.Run.RuntimeID = "rtv_2" }, errs.CodeUnauthenticated},
+		{"mutation changed", "2", "", "2", func(r *InstanceRoute) { r.Run.MutationSeq++ }, errs.CodeUnauthenticated},
+		{"policy changed", "2", "", "2", func(r *InstanceRoute) { r.Run.PolicyGeneration++ }, errs.CodeUnauthenticated},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			q := sqlc.New(mockQueryDB{queryRow: func(query string, _ ...any) pgx.Row {
+				if strings.Contains(query, "GetRuntimeVersionByID") {
+					return runtimeVersionTestRow{rv: sqlc.RuntimeVersion{MinClientVersion: tc.minimum}}
+				}
+				return allowRemotePolicyRow()
+			}})
+			r, err := resolveRoute(context.Background(), q, row, owner, now)
+			if err != nil {
+				t.Fatal(err)
+			}
+			r.Version = domain.ParseClientVersionEvidence(tc.version)
+			if tc.change != nil {
+				tc.change(&r)
+			}
+			_, err = resolveRoute(gateway.WithBinding(WithClientVersion(context.Background(), tc.current), r), q, row, owner, now)
+			if (err == nil) != (tc.want == "") || (err != nil && errs.From(err).Code != tc.want) {
+				t.Fatalf("got %v, want %s", err, tc.want)
+			}
+		})
+	}
 }

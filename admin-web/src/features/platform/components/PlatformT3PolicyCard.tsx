@@ -6,6 +6,7 @@ import { useTranslation } from "react-i18next";
 
 import { api } from "~/api/client";
 import { Badge } from "~/components/ui/badge";
+import { Alert, AlertDescription, AlertTitle } from "~/components/ui/alert";
 import { Button } from "~/components/ui/button";
 import { Checkbox } from "~/components/ui/checkbox";
 import {
@@ -28,11 +29,17 @@ import {
 } from "~/features/platform/components/SettingsCardForm";
 import { tenantKeys } from "~/features/tenants/api";
 import { useApiMutation } from "~/hooks/useApiMutation";
+import {
+  handleSupportUrlPaste,
+  trimSupportUrl,
+  isValidSupportUrl as validateSupportUrl,
+} from "~/features/agents/t3PolicyValidation";
 
 type PlatformT3Policy = components["schemas"]["PlatformT3Policy"];
 type T3RuntimeMode = components["schemas"]["T3RuntimeMode"];
 type T3PolicyClient = components["schemas"]["T3PolicyClient"];
 type T3ManagedSettingRule = components["schemas"]["T3ManagedSettingRule"];
+type T3PolicyConflict = components["schemas"]["T3PolicyConflict"];
 
 const RUNTIME_MODES: readonly T3RuntimeMode[] = [
   "approval-required",
@@ -49,16 +56,7 @@ type ManagedSettingDraft = {
   locked: boolean;
 };
 
-export function isValidSupportUrl(raw: string): boolean {
-  const trimmed = raw.trim();
-  if (trimmed === "") return true;
-  try {
-    const parsed = new URL(trimmed);
-    return parsed.protocol === "http:" || parsed.protocol === "https:";
-  } catch {
-    return false;
-  }
-}
+export const isValidSupportUrl = validateSupportUrl;
 
 export function parseManagedSettingValue(
   raw: string,
@@ -119,7 +117,7 @@ type PlatformT3PolicyFormProps = {
 };
 
 export function PlatformT3PolicyForm({ policy }: PlatformT3PolicyFormProps) {
-  const { t } = useTranslation(["platform", "common"]);
+  const { t } = useTranslation(["platform", "common", "agents"]);
   const [organization, setOrganization] = useState(policy.organization);
   const [supportUrl, setSupportUrl] = useState(policy.support_url);
   const [maxRuntimeMode, setMaxRuntimeMode] = useState<T3RuntimeMode>(
@@ -145,7 +143,7 @@ export function PlatformT3PolicyForm({ policy }: PlatformT3PolicyFormProps) {
     pendingKey && remainingKeys.includes(pendingKey) ? pendingKey : (remainingKeys[0] ?? "");
 
   const supportUrlValid = isValidSupportUrl(supportUrl);
-  const clientsValid = allowedClients.length > 0;
+  const clientsValid = allowedClients.includes("local-browser");
 
   const parsedEntries = entries.map((entry) => ({
     entry,
@@ -164,7 +162,7 @@ export function PlatformT3PolicyForm({ policy }: PlatformT3PolicyFormProps) {
   }
 
   const trimmedOrg = organization.trim();
-  const trimmedSupportUrl = supportUrl.trim();
+  const trimmedSupportUrl = trimSupportUrl(supportUrl);
   const dirty =
     trimmedOrg !== policy.organization ||
     trimmedSupportUrl !== policy.support_url ||
@@ -178,7 +176,8 @@ export function PlatformT3PolicyForm({ policy }: PlatformT3PolicyFormProps) {
     canonicalManagedSettings(managedSettingsPayload) !==
       canonicalManagedSettings(policy.managed_settings ?? {});
 
-  const canSave = dirty && supportUrlValid && clientsValid && entriesValid;
+  const canSave = dirty && trimmedOrg.length > 0 && supportUrlValid && clientsValid && entriesValid;
+  const conflicts = policy.conflicts ?? [];
 
   const save = useApiMutation({
     mutationFn: () =>
@@ -224,12 +223,49 @@ export function PlatformT3PolicyForm({ policy }: PlatformT3PolicyFormProps) {
       onSave={() => save.mutate()}
     >
       <p className="text-xs text-muted-foreground">{t("platform:t3Policy.description")}</p>
+      {conflicts.length > 0 || policy.runnable === false || !clientsValid ? (
+        <Alert variant="destructive" data-testid="platform-t3-policy-conflicts" aria-live="polite">
+          <AlertTitle>{t("platform:t3Policy.conflicts.title")}</AlertTitle>
+          <AlertDescription>
+            <p>
+              {!clientsValid
+                ? t("platform:t3Policy.allowedClientsInvalid")
+                : t("platform:t3Policy.conflicts.description")}
+            </p>
+            <ul className="mt-2 list-disc pl-5">
+              {conflicts.map((conflict: T3PolicyConflict) => (
+                <li key={JSON.stringify([conflict.field, conflict.key, conflict.reason])}>
+                  <span className="font-mono">{conflict.field}</span>
+                  {conflict.key ? " (" + conflict.key + ")" : ""}:{" "}
+                  {t(("agents:t3Policy.reasons." + conflict.reason) as never, {
+                    defaultValue: conflict.reason,
+                  })}
+                </li>
+              ))}
+            </ul>
+            {!clientsValid ? (
+              <Button
+                type="button"
+                size="sm"
+                variant="outline"
+                disabled={save.isPending}
+                onClick={() => toggleClient("local-browser", true)}
+              >
+                {t("platform:t3Policy.conflicts.repair")}
+              </Button>
+            ) : null}
+          </AlertDescription>
+        </Alert>
+      ) : null}
       <FieldGroup>
         <div className="grid gap-4 sm:grid-cols-2">
           <Field>
             <FieldLabel htmlFor="platform-t3-org">{t("platform:t3Policy.organization")}</FieldLabel>
             <Input
               id="platform-t3-org"
+              maxLength={128}
+              required
+              aria-invalid={!trimmedOrg}
               disabled={save.isPending}
               value={organization}
               onChange={(e) => setOrganization(e.target.value)}
@@ -245,13 +281,17 @@ export function PlatformT3PolicyForm({ policy }: PlatformT3PolicyFormProps) {
               className="font-mono"
               placeholder={t("platform:t3Policy.supportUrlPlaceholder")}
               aria-invalid={!supportUrlValid}
+              aria-describedby={!supportUrlValid ? "platform-url-error" : undefined}
               disabled={save.isPending}
               value={supportUrl}
+              onPaste={(event) => handleSupportUrlPaste(event, setSupportUrl)}
               onChange={(e) => setSupportUrl(e.target.value)}
             />
             <FieldDescription>{t("platform:t3Policy.supportUrlHelp")}</FieldDescription>
             {!supportUrlValid ? (
-              <FieldError>{t("platform:t3Policy.supportUrlInvalid")}</FieldError>
+              <FieldError id="platform-url-error">
+                {t("platform:t3Policy.supportUrlInvalid")}
+              </FieldError>
             ) : null}
           </Field>
         </div>
@@ -260,7 +300,7 @@ export function PlatformT3PolicyForm({ policy }: PlatformT3PolicyFormProps) {
           <FieldLabel>{t("platform:t3Policy.maxRuntimeModeCeiling")}</FieldLabel>
           <OptionSelect
             label={t("platform:t3Policy.maxRuntimeModeCeiling")}
-            className="w-80"
+            className="w-full sm:w-80"
             disabled={save.isPending}
             value={maxRuntimeMode}
             options={RUNTIME_MODES.map((mode) => ({
@@ -284,6 +324,8 @@ export function PlatformT3PolicyForm({ policy }: PlatformT3PolicyFormProps) {
                     id={id}
                     disabled={save.isPending}
                     checked={allowedClients.includes(client)}
+                    aria-invalid={!clientsValid}
+                    aria-describedby={!clientsValid ? "platform-client-error" : undefined}
                     onCheckedChange={(checked) => toggleClient(client, checked === true)}
                   />
                   <FieldLabel htmlFor={id}>{t(`platform:t3Policy.clients.${client}`)}</FieldLabel>
@@ -292,7 +334,9 @@ export function PlatformT3PolicyForm({ policy }: PlatformT3PolicyFormProps) {
             })}
           </div>
           {!clientsValid ? (
-            <FieldError>{t("platform:t3Policy.allowedClientsInvalid")}</FieldError>
+            <FieldError id="platform-client-error">
+              {t("platform:t3Policy.allowedClientsInvalid")}
+            </FieldError>
           ) : null}
         </FieldSet>
 

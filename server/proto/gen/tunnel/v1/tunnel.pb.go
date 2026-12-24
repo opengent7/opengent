@@ -420,9 +420,11 @@ type NodeInfo struct {
 	External *Resources `protobuf:"bytes,12,opt,name=external,proto3" json:"external,omitempty"`
 	// 节点支持持久化停止确认回执（重连重放 OperationResult、[stopped_attempt=<op>.<n>] 对账标签与跨操作 Stop 围栏，D-126）。
 	// 旧版 Node Agent / Operator 不发送该字段（默认 false），控制面不向旧节点调度自动能力清理重启而保留重启提示。
-	DurableStopAck bool `protobuf:"varint,13,opt,name=durable_stop_ack,json=durableStopAck,proto3" json:"durable_stop_ack,omitempty"`
-	unknownFields  protoimpl.UnknownFields
-	sizeCache      protoimpl.SizeCache
+	DurableStopAck        bool `protobuf:"varint,13,opt,name=durable_stop_ack,json=durableStopAck,proto3" json:"durable_stop_ack,omitempty"`
+	DataProtection        bool `protobuf:"varint,14,opt,name=data_protection,json=dataProtection,proto3" json:"data_protection,omitempty"`
+	InPlaceIdentityRepair bool `protobuf:"varint,15,opt,name=in_place_identity_repair,json=inPlaceIdentityRepair,proto3" json:"in_place_identity_repair,omitempty"`
+	unknownFields         protoimpl.UnknownFields
+	sizeCache             protoimpl.SizeCache
 }
 
 func (x *NodeInfo) Reset() {
@@ -542,6 +544,20 @@ func (x *NodeInfo) GetExternal() *Resources {
 func (x *NodeInfo) GetDurableStopAck() bool {
 	if x != nil {
 		return x.DurableStopAck
+	}
+	return false
+}
+
+func (x *NodeInfo) GetDataProtection() bool {
+	if x != nil {
+		return x.DataProtection
+	}
+	return false
+}
+
+func (x *NodeInfo) GetInPlaceIdentityRepair() bool {
+	if x != nil {
+		return x.InPlaceIdentityRepair
 	}
 	return false
 }
@@ -2183,7 +2199,10 @@ type OperationResult struct {
 	ErrorCode   string                 `protobuf:"bytes,3,opt,name=error_code,json=errorCode,proto3" json:"error_code,omitempty"`
 	Message     string                 `protobuf:"bytes,4,opt,name=message,proto3" json:"message,omitempty"`
 	// 节点或集群内 Operator 已完成存储与凭据缺席实证（Docker 容器+双卷、SSH unit+目录、K8s 模式 A CR+Pod+PVC+Bootstrap Secret，D-144）。
-	StorageAbsentVerified bool `protobuf:"varint,5,opt,name=storage_absent_verified,json=storageAbsentVerified,proto3" json:"storage_absent_verified,omitempty"`
+	StorageAbsentVerified bool   `protobuf:"varint,5,opt,name=storage_absent_verified,json=storageAbsentVerified,proto3" json:"storage_absent_verified,omitempty"`
+	DataGeneration        int32  `protobuf:"varint,6,opt,name=data_generation,json=dataGeneration,proto3" json:"data_generation,omitempty"`
+	DataVerified          bool   `protobuf:"varint,7,opt,name=data_verified,json=dataVerified,proto3" json:"data_verified,omitempty"`
+	DataOwnerOpId         string `protobuf:"bytes,8,opt,name=data_owner_op_id,json=dataOwnerOpId,proto3" json:"data_owner_op_id,omitempty"`
 	unknownFields         protoimpl.UnknownFields
 	sizeCache             protoimpl.SizeCache
 }
@@ -2251,6 +2270,27 @@ func (x *OperationResult) GetStorageAbsentVerified() bool {
 		return x.StorageAbsentVerified
 	}
 	return false
+}
+
+func (x *OperationResult) GetDataGeneration() int32 {
+	if x != nil {
+		return x.DataGeneration
+	}
+	return 0
+}
+
+func (x *OperationResult) GetDataVerified() bool {
+	if x != nil {
+		return x.DataVerified
+	}
+	return false
+}
+
+func (x *OperationResult) GetDataOwnerOpId() string {
+	if x != nil {
+		return x.DataOwnerOpId
+	}
+	return ""
 }
 
 // ReconcileReport 是节点启动、重连及每个心跳周期上报的全量实例状态（以容器标签为准）。
@@ -3332,8 +3372,12 @@ type EnsureInstance struct {
 	Ephemeral bool `protobuf:"varint,16,opt,name=ephemeral,proto3" json:"ephemeral,omitempty"`
 	// 为 true 时表示运行中实例的原位身份修复（仅对已运行受管容器补投递 bootstrap-token，严禁镜像拉取、网络/卷变更或强制删除重建容器）。
 	InPlaceIdentityRepair bool `protobuf:"varint,17,opt,name=in_place_identity_repair,json=inPlaceIdentityRepair,proto3" json:"in_place_identity_repair,omitempty"`
-	unknownFields         protoimpl.UnknownFields
-	sizeCache             protoimpl.SizeCache
+	// Absent only for legacy senders. False requires existing, verified storage.
+	AllowCreateData *bool  `protobuf:"varint,18,opt,name=allow_create_data,json=allowCreateData,proto3,oneof" json:"allow_create_data,omitempty"`
+	DataGeneration  int32  `protobuf:"varint,19,opt,name=data_generation,json=dataGeneration,proto3" json:"data_generation,omitempty"`
+	DataOwnerOpId   string `protobuf:"bytes,20,opt,name=data_owner_op_id,json=dataOwnerOpId,proto3" json:"data_owner_op_id,omitempty"`
+	unknownFields   protoimpl.UnknownFields
+	sizeCache       protoimpl.SizeCache
 }
 
 func (x *EnsureInstance) Reset() {
@@ -3483,6 +3527,27 @@ func (x *EnsureInstance) GetInPlaceIdentityRepair() bool {
 		return x.InPlaceIdentityRepair
 	}
 	return false
+}
+
+func (x *EnsureInstance) GetAllowCreateData() bool {
+	if x != nil && x.AllowCreateData != nil {
+		return *x.AllowCreateData
+	}
+	return false
+}
+
+func (x *EnsureInstance) GetDataGeneration() int32 {
+	if x != nil {
+		return x.DataGeneration
+	}
+	return 0
+}
+
+func (x *EnsureInstance) GetDataOwnerOpId() string {
+	if x != nil {
+		return x.DataOwnerOpId
+	}
+	return ""
 }
 
 // AgentPackage 是一个 Agent 制品：节点按自己的架构从 files 中选择。
@@ -4119,7 +4184,7 @@ const file_tunnel_v1_tunnel_proto_rawDesc = "" +
 	"\tDialFrame\x12/\n" +
 	"\x06target\x18\x01 \x01(\v2\x15.tunnel.v1.DialTargetH\x00R\x06target\x12,\n" +
 	"\x05frame\x18\x02 \x01(\v2\x14.tunnel.v1.DataFrameH\x00R\x05frameB\t\n" +
-	"\apayload\"\xcc\x03\n" +
+	"\apayload\"\xae\x04\n" +
 	"\bNodeInfo\x12\x1a\n" +
 	"\bhostname\x18\x01 \x01(\tR\bhostname\x12#\n" +
 	"\ragent_version\x18\x02 \x01(\tR\fagentVersion\x12\x0e\n" +
@@ -4135,7 +4200,9 @@ const file_tunnel_v1_tunnel_proto_rawDesc = "" +
 	" \x01(\v2\x14.tunnel.v1.ResourcesR\bcapacity\x120\n" +
 	"\acluster\x18\v \x01(\v2\x16.tunnel.v1.ClusterInfoR\acluster\x120\n" +
 	"\bexternal\x18\f \x01(\v2\x14.tunnel.v1.ResourcesR\bexternal\x12(\n" +
-	"\x10durable_stop_ack\x18\r \x01(\bR\x0edurableStopAck\"\xd9\x01\n" +
+	"\x10durable_stop_ack\x18\r \x01(\bR\x0edurableStopAck\x12'\n" +
+	"\x0fdata_protection\x18\x0e \x01(\bR\x0edataProtection\x127\n" +
+	"\x18in_place_identity_repair\x18\x0f \x01(\bR\x15inPlaceIdentityRepair\"\xd9\x01\n" +
 	"\vClusterInfo\x12\x18\n" +
 	"\aversion\x18\x01 \x01(\tR\aversion\x12,\n" +
 	"\x05nodes\x18\x02 \x03(\v2\x16.tunnel.v1.ClusterNodeR\x05nodes\x12@\n" +
@@ -4269,14 +4336,17 @@ const file_tunnel_v1_tunnel_proto_rawDesc = "" +
 	"\vinstance_id\x18\x01 \x01(\tR\n" +
 	"instanceId\x12\x14\n" +
 	"\x05state\x18\x02 \x01(\tR\x05state\x12\x16\n" +
-	"\x06detail\x18\x03 \x01(\tR\x06detail\"\xb5\x01\n" +
+	"\x06detail\x18\x03 \x01(\tR\x06detail\"\xac\x02\n" +
 	"\x0fOperationResult\x12!\n" +
 	"\foperation_id\x18\x01 \x01(\tR\voperationId\x12\x0e\n" +
 	"\x02ok\x18\x02 \x01(\bR\x02ok\x12\x1d\n" +
 	"\n" +
 	"error_code\x18\x03 \x01(\tR\terrorCode\x12\x18\n" +
 	"\amessage\x18\x04 \x01(\tR\amessage\x126\n" +
-	"\x17storage_absent_verified\x18\x05 \x01(\bR\x15storageAbsentVerified\"J\n" +
+	"\x17storage_absent_verified\x18\x05 \x01(\bR\x15storageAbsentVerified\x12'\n" +
+	"\x0fdata_generation\x18\x06 \x01(\x05R\x0edataGeneration\x12#\n" +
+	"\rdata_verified\x18\a \x01(\bR\fdataVerified\x12'\n" +
+	"\x10data_owner_op_id\x18\b \x01(\tR\rdataOwnerOpId\"J\n" +
 	"\x0fReconcileReport\x127\n" +
 	"\tinstances\x18\x01 \x03(\v2\x19.tunnel.v1.InstanceStatusR\tinstances\"\xb3\x04\n" +
 	"\x0eControlMessage\x122\n" +
@@ -4360,7 +4430,7 @@ const file_tunnel_v1_tunnel_proto_rawDesc = "" +
 	"\bHelloAck\x12\x17\n" +
 	"\anode_id\x18\x01 \x01(\tR\x06nodeId\x12<\n" +
 	"\x1aheartbeat_interval_seconds\x18\x02 \x01(\x05R\x18heartbeatIntervalSeconds\x126\n" +
-	"\x17supports_control_reject\x18\x03 \x01(\bR\x15supportsControlReject\"\x99\x06\n" +
+	"\x17supports_control_reject\x18\x03 \x01(\bR\x15supportsControlReject\"\xb2\a\n" +
 	"\x0eEnsureInstance\x12!\n" +
 	"\foperation_id\x18\x01 \x01(\tR\voperationId\x12\x1f\n" +
 	"\vinstance_id\x18\x02 \x01(\tR\n" +
@@ -4381,10 +4451,14 @@ const file_tunnel_v1_tunnel_proto_rawDesc = "" +
 	"\x1aagent_package_strict_image\x18\x0e \x01(\bR\x17agentPackageStrictImage\x12\x1b\n" +
 	"\tfence_seq\x18\x0f \x01(\x04R\bfenceSeq\x12\x1c\n" +
 	"\tephemeral\x18\x10 \x01(\bR\tephemeral\x127\n" +
-	"\x18in_place_identity_repair\x18\x11 \x01(\bR\x15inPlaceIdentityRepair\x1a6\n" +
+	"\x18in_place_identity_repair\x18\x11 \x01(\bR\x15inPlaceIdentityRepair\x12/\n" +
+	"\x11allow_create_data\x18\x12 \x01(\bH\x00R\x0fallowCreateData\x88\x01\x01\x12'\n" +
+	"\x0fdata_generation\x18\x13 \x01(\x05R\x0edataGeneration\x12'\n" +
+	"\x10data_owner_op_id\x18\x14 \x01(\tR\rdataOwnerOpId\x1a6\n" +
 	"\bEnvEntry\x12\x10\n" +
 	"\x03key\x18\x01 \x01(\tR\x03key\x12\x14\n" +
-	"\x05value\x18\x02 \x01(\tR\x05value:\x028\x01\"q\n" +
+	"\x05value\x18\x02 \x01(\tR\x05value:\x028\x01B\x14\n" +
+	"\x12_allow_create_data\"q\n" +
 	"\fAgentPackage\x12\x14\n" +
 	"\x05agent\x18\x01 \x01(\tR\x05agent\x12\x18\n" +
 	"\aversion\x18\x02 \x01(\tR\aversion\x121\n" +
@@ -4441,10 +4515,11 @@ const file_tunnel_v1_tunnel_proto_rawDesc = "" +
 	"\aConnect\x12\x17.tunnel.v1.AgentMessage\x1a\x19.tunnel.v1.ControlMessage(\x010\x01\x12:\n" +
 	"\bOpenData\x12\x14.tunnel.v1.DataFrame\x1a\x14.tunnel.v1.DataFrame(\x010\x01\x12[\n" +
 	"\x10RenewCertificate\x12\".tunnel.v1.RenewCertificateRequest\x1a#.tunnel.v1.RenewCertificateResponse\x128\n" +
-	"\x06Egress\x12\x14.tunnel.v1.DataFrame\x1a\x14.tunnel.v1.DataFrame(\x010\x012\xea\x01\n" +
+	"\x06Egress\x12\x14.tunnel.v1.DataFrame\x1a\x14.tunnel.v1.DataFrame(\x010\x012\xba\x02\n" +
 	"\x12NodeControlService\x12L\n" +
 	"\vSendControl\x12\x1d.tunnel.v1.SendControlRequest\x1a\x1e.tunnel.v1.SendControlResponse\x12N\n" +
-	"\rSendControlV2\x12\x1d.tunnel.v1.SendControlRequest\x1a\x1e.tunnel.v1.SendControlResponse\x126\n" +
+	"\rSendControlV2\x12\x1d.tunnel.v1.SendControlRequest\x1a\x1e.tunnel.v1.SendControlResponse\x12N\n" +
+	"\rSendControlV3\x12\x1d.tunnel.v1.SendControlRequest\x1a\x1e.tunnel.v1.SendControlResponse\x126\n" +
 	"\x04Dial\x12\x14.tunnel.v1.DialFrame\x1a\x14.tunnel.v1.DataFrame(\x010\x01BCZAgithub.com/opengent7/opengent/server/proto/gen/tunnel/v1;tunnelv1b\x06proto3"
 
 var (
@@ -4584,17 +4659,19 @@ var file_tunnel_v1_tunnel_proto_depIdxs = []int32{
 	47, // 64: tunnel.v1.TunnelService.Egress:input_type -> tunnel.v1.DataFrame
 	2,  // 65: tunnel.v1.NodeControlService.SendControl:input_type -> tunnel.v1.SendControlRequest
 	2,  // 66: tunnel.v1.NodeControlService.SendControlV2:input_type -> tunnel.v1.SendControlRequest
-	5,  // 67: tunnel.v1.NodeControlService.Dial:input_type -> tunnel.v1.DialFrame
-	1,  // 68: tunnel.v1.EnrollmentService.Register:output_type -> tunnel.v1.RegisterResponse
-	29, // 69: tunnel.v1.TunnelService.Connect:output_type -> tunnel.v1.ControlMessage
-	47, // 70: tunnel.v1.TunnelService.OpenData:output_type -> tunnel.v1.DataFrame
-	49, // 71: tunnel.v1.TunnelService.RenewCertificate:output_type -> tunnel.v1.RenewCertificateResponse
-	47, // 72: tunnel.v1.TunnelService.Egress:output_type -> tunnel.v1.DataFrame
-	3,  // 73: tunnel.v1.NodeControlService.SendControl:output_type -> tunnel.v1.SendControlResponse
-	3,  // 74: tunnel.v1.NodeControlService.SendControlV2:output_type -> tunnel.v1.SendControlResponse
-	47, // 75: tunnel.v1.NodeControlService.Dial:output_type -> tunnel.v1.DataFrame
-	68, // [68:76] is the sub-list for method output_type
-	60, // [60:68] is the sub-list for method input_type
+	2,  // 67: tunnel.v1.NodeControlService.SendControlV3:input_type -> tunnel.v1.SendControlRequest
+	5,  // 68: tunnel.v1.NodeControlService.Dial:input_type -> tunnel.v1.DialFrame
+	1,  // 69: tunnel.v1.EnrollmentService.Register:output_type -> tunnel.v1.RegisterResponse
+	29, // 70: tunnel.v1.TunnelService.Connect:output_type -> tunnel.v1.ControlMessage
+	47, // 71: tunnel.v1.TunnelService.OpenData:output_type -> tunnel.v1.DataFrame
+	49, // 72: tunnel.v1.TunnelService.RenewCertificate:output_type -> tunnel.v1.RenewCertificateResponse
+	47, // 73: tunnel.v1.TunnelService.Egress:output_type -> tunnel.v1.DataFrame
+	3,  // 74: tunnel.v1.NodeControlService.SendControl:output_type -> tunnel.v1.SendControlResponse
+	3,  // 75: tunnel.v1.NodeControlService.SendControlV2:output_type -> tunnel.v1.SendControlResponse
+	3,  // 76: tunnel.v1.NodeControlService.SendControlV3:output_type -> tunnel.v1.SendControlResponse
+	47, // 77: tunnel.v1.NodeControlService.Dial:output_type -> tunnel.v1.DataFrame
+	69, // [69:78] is the sub-list for method output_type
+	60, // [60:69] is the sub-list for method input_type
 	60, // [60:60] is the sub-list for extension type_name
 	60, // [60:60] is the sub-list for extension extendee
 	0,  // [0:60] is the sub-list for field type_name
@@ -4633,6 +4710,7 @@ func file_tunnel_v1_tunnel_proto_init() {
 		(*ControlMessage_CancelImageBuild)(nil),
 		(*ControlMessage_NodeSettings)(nil),
 	}
+	file_tunnel_v1_tunnel_proto_msgTypes[40].OneofWrappers = []any{}
 	type x struct{}
 	out := protoimpl.TypeBuilder{
 		File: protoimpl.DescBuilder{

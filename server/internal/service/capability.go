@@ -21,6 +21,7 @@ import (
 	"github.com/opengent7/opengent/server/internal/pkg/clock"
 	"github.com/opengent7/opengent/server/internal/pkg/errs"
 	"github.com/opengent7/opengent/server/internal/ratelimit"
+	"github.com/opengent7/opengent/server/internal/runtimeagent/capsync"
 	"github.com/opengent7/opengent/server/internal/secret"
 	"github.com/opengent7/opengent/server/internal/store"
 	"github.com/opengent7/opengent/server/internal/store/sqlc"
@@ -317,6 +318,15 @@ func deleteCapability[Row any](
 		}
 		if err := del(q, a.tenantID); err != nil {
 			return err
+		}
+		if capType == domain.CapabilityMCP || capType == domain.CapabilityPlugin {
+			var projectID string
+			if mcp, ok := any(cur).(sqlc.McpServer); ok {
+				projectID = mcp.ProjectID
+			}
+			if err := revokeUpdatedCapability(ctx, q, a, projectID, capType, id); err != nil {
+				return err
+			}
 		}
 		return s.audit.Record(ctx, q, audit.Entry{
 			Action: action, ResourceType: resourceType, ResourceID: id, Params: params(cur),
@@ -617,6 +627,7 @@ type capItem struct {
 	entry    domain.CapabilityEntry
 	id, name string
 	version  int32
+	subagent *sqlc.Subagent
 }
 
 func tenantItems(ctx context.Context, q *sqlc.Queries, tenantID string) ([]capItem, error) {
@@ -669,10 +680,9 @@ func tenantItems(ctx context.Context, q *sqlc.Queries, tenantID string) ([]capIt
 	if err != nil {
 		return nil, err
 	}
-	for _, r := range subagents {
-		out = append(out, capItem{id: r.ID, name: r.Name, version: r.Version, entry: domain.CapabilityEntry{
-			Type: domain.CapabilitySubagent, Scope: r.Scope, ProjectID: r.ProjectID, Status: r.Status, Published: true,
-		}})
+	for i := range subagents {
+		r := &subagents[i]
+		out = append(out, capItem{id: r.ID, name: r.Name, version: r.Version, entry: subagentEntry(*r), subagent: r})
 	}
 	return out, nil
 }
@@ -758,10 +768,34 @@ type AssignmentInput struct {
 	ProjectID, Type, ID, Mode string
 }
 
+func lockCapabilityAssignments(ctx context.Context, q *sqlc.Queries, tenantID string, items []InstanceToggle) error {
+	var mcps, plugins []string
+	for _, item := range items {
+		switch item.Type {
+		case domain.CapabilityMCP:
+			mcps = append(mcps, item.ID)
+		case domain.CapabilityPlugin:
+			plugins = append(plugins, item.ID)
+		}
+	}
+	if len(mcps) > 0 {
+		if err := q.LockMcpAssignments(ctx, sqlc.LockMcpAssignmentsParams{TenantID: tenantID, Ids: mcps}); err != nil {
+			return err
+		}
+	}
+	if len(plugins) > 0 {
+		return q.LockPluginAssignments(ctx, sqlc.LockPluginAssignmentsParams{TenantID: tenantID, Ids: plugins})
+	}
+	return nil
+}
+
 func (s *CapabilityService) SetAssignment(ctx context.Context, in AssignmentInput) (AssignmentView, error) {
 	var out AssignmentView
 	err := s.withChange(ctx, "", func(q *sqlc.Queries, a capAccess) error {
 		if err := s.assignmentAccess(ctx, q, a, in.ProjectID); err != nil {
+			return err
+		}
+		if err := lockCapabilityAssignments(ctx, q, a.tenantID, []InstanceToggle{{Type: in.Type, ID: in.ID}}); err != nil {
 			return err
 		}
 		items, err := tenantItems(ctx, q, a.tenantID)
@@ -775,11 +809,24 @@ func (s *CapabilityService) SetAssignment(ctx context.Context, in AssignmentInpu
 		if err := domain.ValidAssignment(it.entry, in.ProjectID != "", in.Mode); err != nil {
 			return invalidArgument("mode", err)
 		}
+		modes, err := loadModes(ctx, q, a.tenantID, in.ProjectID)
+		if err != nil {
+			return err
+		}
+		key := capKey(in.Type, in.ID)
+		next := modes[key]
+		previous := ownMode(it.entry, in.ProjectID, next)
 		if in.Mode == domain.ModeInherit {
+			next.Project = ""
 			err = q.DeleteCapabilityAssignment(ctx, sqlc.DeleteCapabilityAssignmentParams{
 				TenantID: a.tenantID, ProjectID: in.ProjectID, CapabilityType: in.Type, CapabilityID: in.ID,
 			})
 		} else {
+			if in.ProjectID == "" {
+				next.Tenant = in.Mode
+			} else {
+				next.Project = in.Mode
+			}
 			err = q.UpsertCapabilityAssignment(ctx, sqlc.UpsertCapabilityAssignmentParams{
 				TenantID: a.tenantID, ProjectID: in.ProjectID, CapabilityType: in.Type, CapabilityID: in.ID, Mode: in.Mode,
 			})
@@ -787,11 +834,19 @@ func (s *CapabilityService) SetAssignment(ctx context.Context, in AssignmentInpu
 		if err != nil {
 			return err
 		}
-		modes, err := loadModes(ctx, q, a.tenantID, in.ProjectID)
-		if err != nil {
-			return err
+		out = assignmentView(it, in.ProjectID, next)
+		restricted := out.Mode != previous && (out.Mode == domain.ModeDisabled || previous == domain.ModeDefault)
+		if restricted && (in.Type == domain.CapabilityMCP || in.Type == domain.CapabilityPlugin) {
+			revoke := sqlc.RevokeCapabilityGrantsParams{
+				TenantID: a.tenantID, ProjectID: in.ProjectID, Keys: []string{key},
+			}
+			if out.Mode == domain.ModeOptional {
+				revoke.OptionalID, revoke.OptionalType = in.ID, in.Type
+			}
+			if err := revokeCapabilityGrants(ctx, q, revoke); err != nil {
+				return err
+			}
 		}
-		out = assignmentView(it, in.ProjectID, modes[capKey(in.Type, in.ID)])
 		return s.audit.Record(ctx, q, audit.Entry{
 			Action: "setCapabilityAssignment", ResourceType: "capability_assignment", ResourceID: in.ID,
 			Params: map[string]any{"capability_type": in.Type, "capability_id": in.ID, "project_id": in.ProjectID, "mode": in.Mode},
@@ -810,23 +865,29 @@ type InstanceCapability struct {
 }
 
 func instanceCapabilities(ctx context.Context, q *sqlc.Queries, inst sqlc.AgentInstance) ([]InstanceCapability, error) {
+	items, _, err := instanceCapabilitiesWithSubagents(ctx, q, inst)
+	return items, err
+}
+
+func instanceCapabilitiesWithSubagents(ctx context.Context, q *sqlc.Queries, inst sqlc.AgentInstance) ([]InstanceCapability, []capsync.Subagent, error) {
 	items, err := tenantItems(ctx, q, inst.TenantID)
 	if err != nil {
-		return nil, err
+		return nil, nil, err
 	}
 	modes, err := loadModes(ctx, q, inst.TenantID, inst.ProjectID)
 	if err != nil {
-		return nil, err
+		return nil, nil, err
 	}
 	overrides, err := q.ListInstanceCapabilityOverrides(ctx, sqlc.ListInstanceCapabilityOverridesParams{TenantID: inst.TenantID, InstanceID: inst.ID})
 	if err != nil {
-		return nil, err
+		return nil, nil, err
 	}
 	member := map[string]bool{}
 	for _, o := range overrides {
 		member[capKey(o.CapabilityType, o.CapabilityID)] = o.Enabled
 	}
 	out := []InstanceCapability{}
+	subagents := map[string]*sqlc.Subagent{}
 	for _, it := range items {
 		key := capKey(it.entry.Type, it.id)
 		m := modes[key]
@@ -837,13 +898,19 @@ func instanceCapabilities(ctx context.Context, q *sqlc.Queries, inst sqlc.AgentI
 		if v, ok := member[key]; ok {
 			setting = &v
 		}
-		out = append(out, InstanceCapability{
+		item := InstanceCapability{
 			Type: it.entry.Type, ID: it.id, Name: it.name, Source: it.entry.Scope,
 			Mode: domain.EffectiveMode(it.entry, inst.ProjectID, m), Enabled: domain.InstanceEnabled(it.entry, inst.ProjectID, m, setting),
 			MemberSet: setting != nil, Version: it.version,
-		})
+		}
+		if it.subagent != nil {
+			item.Name = strings.ToLower(strings.TrimSpace(item.Name))
+			item.Enabled = item.Enabled && domain.ValidCapabilityName(item.Name)
+			subagents[it.id] = it.subagent
+		}
+		out = append(out, item)
 	}
-	return out, nil
+	return out, selectWinningSubagents(out, subagents), nil
 }
 
 type InstanceCapabilityList struct {
@@ -891,13 +958,21 @@ func (s *CapabilityService) SetInstance(ctx context.Context, instanceID string, 
 		if err != nil {
 			return err
 		}
+		if err := lockCapabilityAssignments(ctx, q, a.tenantID, toggles); err != nil {
+			return err
+		}
 		current, err := instanceCapabilities(ctx, q, inst)
 		if err != nil {
 			return err
 		}
+		type capabilityRef struct{ typ, id string }
+		previous := make(map[capabilityRef]bool, len(current))
+		for _, item := range current {
+			previous[capabilityRef{item.Type, item.ID}] = item.Enabled
+		}
 		params := make([]map[string]any, 0, len(toggles))
 		for _, t := range toggles {
-			if !slices.ContainsFunc(current, func(c InstanceCapability) bool { return c.Type == t.Type && c.ID == t.ID }) {
+			if _, ok := previous[capabilityRef{t.Type, t.ID}]; !ok {
 				return invalidArgument("items", fmt.Errorf("%s %s is not available to this instance", t.Type, t.ID))
 			}
 			if t.Enabled == nil {
@@ -916,6 +991,22 @@ func (s *CapabilityService) SetInstance(ctx context.Context, instanceID string, 
 		}
 		if out, err = instanceCapabilityList(ctx, q, inst); err != nil {
 			return err
+		}
+		var removed []string
+		for _, item := range out.Items {
+			if item.Enabled || (item.Type != domain.CapabilityMCP && item.Type != domain.CapabilityPlugin) {
+				continue
+			}
+			if previous[capabilityRef{item.Type, item.ID}] {
+				removed = append(removed, capKey(item.Type, item.ID))
+			}
+		}
+		if len(removed) > 0 {
+			if err := revokeCapabilityGrants(ctx, q, sqlc.RevokeCapabilityGrantsParams{
+				TenantID: a.tenantID, InstanceID: instanceID, Keys: removed,
+			}); err != nil {
+				return err
+			}
 		}
 		return s.audit.Record(ctx, q, audit.Entry{
 			Action: "setInstanceCapabilities", ResourceType: "instance", ResourceID: inst.ID, Params: map[string]any{"items": params},

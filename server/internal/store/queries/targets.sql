@@ -216,8 +216,8 @@ ORDER BY t.id;
 
 -- name: InsertTargetSandboxConfig :one
 INSERT INTO target_sandbox_configs (target_id, tenant_id, driver, hosting, endpoint, region, data_processor, max_concurrency, created_by,
-                                    sandbox_url, egress_policy, platform_entry, options)
-VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13)
+                                    sandbox_url, egress_policy, platform_entry, options, extra_options)
+VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, coalesce(sqlc.narg('extra_options')::jsonb, '{}'::jsonb))
 RETURNING *;
 
 -- name: GetTargetSandboxConfig :one
@@ -273,7 +273,7 @@ WHERE tenant_id = $1 AND target_id = $2
   AND sandbox_url = $10
   AND platform_entry = $11
   AND options = $12
-  AND settings = $13
+  AND settings = $13 AND configuration_revision = $14
 RETURNING *;
 
 -- name: EnsureTargetProbeBucket :exec
@@ -319,7 +319,8 @@ WHERE tenant_id = $1 AND id = $2;
 UPDATE target_sandbox_configs
 SET driver = $3, hosting = $4, endpoint = $5, sandbox_url = $6, egress_policy = $7,
     region = $8, data_processor = $9, max_concurrency = $10, options = $11,
-    settings = $12, egress_mode = $13, updated_at = now()
+    settings = $12, egress_mode = $13,
+    extra_options = coalesce(sqlc.narg('extra_options')::jsonb, extra_options), updated_at = now()
 WHERE tenant_id = $1 AND target_id = $2
 RETURNING *;
 
@@ -339,7 +340,8 @@ SELECT p.allow_saas_sandbox FROM tenants t JOIN plans p ON p.id = t.plan_id WHER
 
 -- name: ListSchedulableSandboxTargets :many
 -- 统计已占并发时排除自身及仍在 schedule 阶段等待容量的操作，避免并发等待互相占位。
-SELECT c.target_id, c.max_concurrency, c.healthy, c.driver, c.hosting, c.options, c.settings, c.check_result,
+SELECT c.target_id, c.max_concurrency, c.healthy, c.driver, c.hosting, c.options, c.extra_options,
+       c.settings, c.check_result, c.egress_policy, c.egress_mode, c.configuration_revision,
        (SELECT count(*) FROM agent_instances i
         WHERE i.tenant_id = c.tenant_id AND i.target_id = c.target_id
           AND i.id <> sqlc.arg('exclude_instance_id')
@@ -360,13 +362,38 @@ ORDER BY c.target_id;
 -- name: GetTargetType :one
 SELECT type FROM execution_targets WHERE (tenant_id = $1 OR tenant_id = app_pool_tenant()) AND id = $2;
 
+-- name: LockSandboxTemplate :one
+SELECT t.*, t.xmin::text AS template_version,
+       coalesce(t.build_id <> '' AND t.status = 'building' AND
+                ((t.resource_id = '' AND t.updated_at > clock_timestamp() - interval '1 second' * @publication_seconds::int)
+                 OR (@vercel::boolean AND t.build_start_until > clock_timestamp())), false)::boolean AS publishing
+FROM sandbox_templates t
+WHERE t.tenant_id = @tenant_id AND t.target_id = @target_id AND t.name = @name
+FOR UPDATE;
+
+-- name: ClaimSandboxTemplateBuild :execrows
+UPDATE sandbox_templates SET build_start_until = now() + interval '2 minutes'
+WHERE tenant_id = @tenant_id AND target_id = @target_id AND name = @name
+  AND resource_id = @resource_id AND build_id = @build_id AND status = 'building'
+  AND (build_start_until IS NULL OR build_start_until <= now());
+
 -- name: UpsertSandboxTemplate :exec
-INSERT INTO sandbox_templates (target_id, tenant_id, name, image, cpu_count, memory_mb, status, error)
-VALUES ($1, $2, $3, $4, $5, $6, $7, $8)
+INSERT INTO sandbox_templates (target_id, tenant_id, name, image, cpu_count, memory_mb, status, error,
+                               resource_id, resource_scope, registered_revision, build_id, resource_account)
+VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13)
 ON CONFLICT (target_id, name) DO UPDATE
 SET image = EXCLUDED.image, cpu_count = EXCLUDED.cpu_count, memory_mb = EXCLUDED.memory_mb, status = EXCLUDED.status,
-    error = EXCLUDED.error, updated_at = now()
-WHERE sandbox_templates.tenant_id = EXCLUDED.tenant_id;
+    error = EXCLUDED.error, updated_at = now(), resource_id = EXCLUDED.resource_id,
+    resource_scope = EXCLUDED.resource_scope, registered_revision = EXCLUDED.registered_revision, build_id = EXCLUDED.build_id,
+    resource_account = EXCLUDED.resource_account,
+    build_start_until = CASE
+        WHEN @republish_seconds::int > 0 THEN clock_timestamp() + interval '1 second' * @republish_seconds::int
+        WHEN @vercel::boolean THEN NULL
+        WHEN sandbox_templates.resource_id = EXCLUDED.resource_id
+        AND sandbox_templates.build_id = EXCLUDED.build_id AND EXCLUDED.status <> 'ready'
+        THEN sandbox_templates.build_start_until END
+WHERE sandbox_templates.tenant_id = EXCLUDED.tenant_id
+  AND (sandbox_templates.resource_id = '' OR EXCLUDED.resource_id <> '');
 
 -- name: ListSandboxTemplates :many
 SELECT * FROM sandbox_templates WHERE tenant_id = $1 AND target_id = $2 ORDER BY updated_at DESC LIMIT 50;
@@ -458,13 +485,26 @@ GROUP BY target_id;
 
 -- name: ListPrunedSandboxTemplates :many
 -- scope: platform 模板清扫任务扫描已回收构建遗留的沙箱模板。
-SELECT t.target_id, t.tenant_id, t.name, t.image, t.cpu_count, t.memory_mb
+SELECT t.target_id, t.tenant_id, t.name, t.image, t.cpu_count, t.memory_mb,
+       t.resource_id, t.build_id, t.resource_scope, t.registered_revision, t.resource_account,
+       c.driver, c.configuration_revision, t.xmin::text AS template_version
 FROM sandbox_templates t
+JOIN target_sandbox_configs c ON c.tenant_id = t.tenant_id AND c.target_id = t.target_id
 WHERE EXISTS (SELECT 1 FROM custom_image_builds b WHERE b.tenant_id = t.tenant_id AND b.image_ref = t.image AND b.status = 'pruned')
   AND NOT EXISTS (SELECT 1 FROM custom_image_builds b WHERE b.tenant_id = t.tenant_id AND b.image_ref = t.image AND b.status <> 'pruned')
   AND (t.error NOT LIKE 'cleanup:%' OR t.updated_at < @retry_before::timestamptz)
 ORDER BY t.updated_at, t.target_id, t.name
 LIMIT @max_rows;
+
+-- name: LockPrunedSandboxTemplate :one
+-- The tuple version ties the candidate to a single registration, including same-name and same-image replacements.
+SELECT t.name
+FROM sandbox_templates t
+WHERE t.tenant_id = @tenant_id AND t.target_id = @target_id AND t.name = @name
+  AND t.xmin::text = @template_version::text
+  AND EXISTS (SELECT 1 FROM custom_image_builds b WHERE b.tenant_id = t.tenant_id AND b.image_ref = t.image AND b.status = 'pruned')
+  AND NOT EXISTS (SELECT 1 FROM custom_image_builds b WHERE b.tenant_id = t.tenant_id AND b.image_ref = t.image AND b.status <> 'pruned')
+FOR UPDATE;
 
 -- name: DeleteSandboxTemplate :execrows
 DELETE FROM sandbox_templates WHERE tenant_id = $1 AND target_id = $2 AND name = $3;
@@ -499,7 +539,8 @@ SELECT * FROM target_sandbox_configs
 WHERE tenant_id = sqlc.arg('tenant_id') AND target_id = ANY(sqlc.arg('target_ids')::text[]);
 
 -- name: ListSandboxTemplatesByTargets :many
-SELECT target_id, tenant_id, name, image, cpu_count, memory_mb, status, error, created_at, updated_at
+SELECT target_id, tenant_id, name, image, cpu_count, memory_mb, status, error, created_at, updated_at,
+       resource_id, resource_scope, registered_revision, build_id, build_start_until, resource_account
 FROM (
     SELECT t.*, row_number() OVER (PARTITION BY t.target_id ORDER BY t.updated_at DESC) AS rn
     FROM sandbox_templates t

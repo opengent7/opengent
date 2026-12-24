@@ -44,12 +44,19 @@ func TestT3PolicyDTOConversions(t *testing.T) {
 			"workflowsEnabled": {Value: false, Locked: true},
 		},
 		AllowedSettingKeys: domain.AllowedT3SettingKeysSlice(),
+		Runnable:           false,
+		Conflicts: []domain.T3PolicyConflict{{
+			Field: "allowed_clients", Reason: "empty_intersection",
+		}},
 	})
 	if platDTO.Organization != "Acme" || platDTO.MaxRuntimeModeCeiling != gen.T3RuntimeModeAuto {
 		t.Fatalf("unexpected platform DTO: %+v", platDTO)
 	}
 	if platDTO.AllowedSettingKeys == nil || !slices.Contains(*platDTO.AllowedSettingKeys, "defaultRuntimeMode") {
 		t.Fatalf("missing allowed_setting_keys in platform DTO: %+v", platDTO.AllowedSettingKeys)
+	}
+	if platDTO.Runnable == nil || *platDTO.Runnable || platDTO.Conflicts == nil || len(*platDTO.Conflicts) != 1 || (*platDTO.Conflicts)[0].Reason != "empty_intersection" {
+		t.Fatalf("policy conflict and runnable state missing from DTO: %+v", platDTO)
 	}
 	if !platDTO.ManagedSettings["workflowsEnabled"].Locked || platDTO.ManagedSettings["workflowsEnabled"].Value != false {
 		t.Fatalf("unexpected managed_settings in platform DTO: %+v", platDTO.ManagedSettings)
@@ -91,12 +98,19 @@ func TestT3PolicyDTOConversions(t *testing.T) {
 		AppliedDigest:   "def456",
 		RestartRequired: true,
 		LockedSettings:  nil,
+		PolicyApplication: &service.PolicyApplicationView{
+			State:         "loaded",
+			PolicyReceipt: domain.PolicyReceipt{ProjectionVersion: 1, ConfigSeq: 4, PolicyGeneration: 3, NormalizedDigest: "digest", Loaded: true},
+		},
 	})
 	if prevDTO.Scope != gen.TenantT3PolicyPreviewScopeInstance || prevDTO.InstanceId == nil || *prevDTO.InstanceId != "ins_1" || !prevDTO.RestartRequired {
 		t.Fatalf("unexpected preview DTO: %+v", prevDTO)
 	}
 	if prevDTO.LockedSettings == nil || len(prevDTO.LockedSettings) != 0 {
 		t.Fatalf("nil LockedSettings must serialize as empty non-nil slice: %+v", prevDTO.LockedSettings)
+	}
+	if prevDTO.PolicyApplication == nil || prevDTO.PolicyApplication.State != "loaded" || prevDTO.PolicyApplication.ConfigSeq == nil || *prevDTO.PolicyApplication.ConfigSeq != 4 {
+		t.Fatalf("unexpected policy application DTO: %+v", prevDTO.PolicyApplication)
 	}
 
 	mode := gen.T3TenantRuntimeModeAuto

@@ -239,7 +239,7 @@ func (q *Queries) GetAgentVersionByID(ctx context.Context, id string) (AgentVers
 }
 
 const getRuntimeVersionByID = `-- name: GetRuntimeVersionByID :one
-SELECT id, version, image_ref, t3_version, runtime_agent_version, min_client_version, agent_constraints, status, is_default, blocked_reason, created_at, updated_at, features, installed_clis, manifest_source, cli_order, settings_defaults_digest, t3_v2_migrations, controlled_access_v2 FROM runtime_versions WHERE id = $1
+SELECT id, version, image_ref, t3_version, runtime_agent_version, min_client_version, agent_constraints, status, is_default, blocked_reason, created_at, updated_at, features, installed_clis, manifest_source, cli_order, settings_defaults_digest, t3_v2_migrations, controlled_access_v2, controlled_access_v2_known, installed_clis_known, manifest_version, metadata_revision, metadata_sources FROM runtime_versions WHERE id = $1
 `
 
 func (q *Queries) GetRuntimeVersionByID(ctx context.Context, id string) (RuntimeVersion, error) {
@@ -265,6 +265,11 @@ func (q *Queries) GetRuntimeVersionByID(ctx context.Context, id string) (Runtime
 		&i.SettingsDefaultsDigest,
 		&i.T3V2Migrations,
 		&i.ControlledAccessV2,
+		&i.ControlledAccessV2Known,
+		&i.InstalledClisKnown,
+		&i.ManifestVersion,
+		&i.MetadataRevision,
+		&i.MetadataSources,
 	)
 	return i, err
 }

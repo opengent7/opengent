@@ -330,15 +330,27 @@ func (s *NodeService) heartbeat(ctx context.Context, nodeID string, hb *tunnelv1
 	return nil
 }
 
+var errStaleNodeReceipt = errors.New("stale node receipt")
+
 func (s *NodeService) result(ctx context.Context, nodeID string, r *tunnelv1.OperationResult) error {
 	opID, attemptText, ok := strings.Cut(r.GetOperationId(), ".")
 	attempt, err := strconv.ParseInt(attemptText, 10, 32)
-	if !ok || err != nil || !ids.Valid(ids.Operation, opID) {
+	if !ok || err != nil || attempt <= 0 || strconv.FormatInt(attempt, 10) != attemptText || !ids.Valid(ids.Operation, opID) {
 		return nil
 	}
 	result, detail := "ok", ""
 	if !r.GetOk() {
 		result, detail = "error", truncate(strings.TrimSpace(r.GetErrorCode()+": "+r.GetMessage()), 500)
+	}
+	if r.GetDataGeneration() < 0 || (r.GetDataOwnerOpId() != "" && !ids.Valid(ids.Operation, r.GetDataOwnerOpId())) ||
+		(r.GetOk() && !r.GetDataVerified() && (r.GetDataOwnerOpId() != "" || r.GetDataGeneration() != 0)) ||
+		(r.GetDataVerified() && (!r.GetOk() || r.GetStorageAbsentVerified() || r.GetDataOwnerOpId() == "")) {
+		return nil
+	}
+	var generation int32
+	var owner string
+	if r.GetDataVerified() || (!r.GetOk() && r.GetErrorCode() == lifecycle.ReasonHostFirewallUnhealthy && r.GetDataOwnerOpId() == opID) {
+		generation, owner = r.GetDataGeneration(), r.GetDataOwnerOpId()
 	}
 	err = s.store.WithScopeTx(ctx, store.Scope{Platform: true}, func(q *sqlc.Queries, _ pgx.Tx) error {
 		row, err := q.RecordOperationNodeResultWithProof(ctx, sqlc.RecordOperationNodeResultWithProofParams{
@@ -348,14 +360,45 @@ func (s *NodeService) result(ctx context.Context, nodeID string, r *tunnelv1.Ope
 			NodeResult:            result,
 			NodeError:             detail,
 			StorageAbsentVerified: r.GetOk() && r.GetStorageAbsentVerified(),
+			NodeDataGeneration:    generation,
+			NodeDataOwnerOpID:     owner,
+			NodeDataVerified:      r.GetOk() && r.GetDataVerified(),
 		})
 		if errors.Is(err, pgx.ErrNoRows) {
-			return nil
+			return errStaleNodeReceipt
 		}
 		if err != nil {
 			return err
 		}
-		if !r.GetOk() || !row.NodeStorageAbsentVerified || row.DataClass != domain.DataClassEphemeral || row.Type != lifecycle.OpPurge {
+		ensure := row.Phase == "await_ensure" || row.Phase == "await_snapshot_ensure"
+		protected := ensure && row.DataClass != domain.DataClassEphemeral && row.DataOwnerOpID != ""
+		if row.NodeDataVerified != (r.GetOk() && protected) {
+			return errStaleNodeReceipt
+		}
+		if row.NodeDataOwnerOpID != "" || row.NodeDataGeneration != 0 {
+			if !protected || row.NodeDataGeneration != row.DataGeneration || row.NodeDataOwnerOpID != row.DataOwnerOpID {
+				return errStaleNodeReceipt
+			}
+		}
+		if row.NodeDataVerified {
+			op, err := q.GetOperation(ctx, sqlc.GetOperationParams{TenantID: row.TenantID, ID: row.ID})
+			if err != nil {
+				return err
+			}
+			if op.CancelRequestedAt.Valid || op.WithdrawReason != "" {
+				return errStaleNodeReceipt
+			}
+			n, err := q.MarkInstanceDataVerified(ctx, sqlc.MarkInstanceDataVerifiedParams{
+				TenantID: row.TenantID, ID: row.InstanceID, DataGeneration: row.DataGeneration, DataOwnerOpID: row.DataOwnerOpID,
+			})
+			if err != nil {
+				return err
+			}
+			if n != 1 {
+				return errStaleNodeReceipt
+			}
+		}
+		if !r.GetOk() || row.Phase != "await_delete" || !row.NodeStorageAbsentVerified || row.DataClass != domain.DataClassEphemeral || row.Type != lifecycle.OpPurge {
 			return nil
 		}
 		if !row.TargetID.Valid || row.TargetID.String == "" {
@@ -382,6 +425,9 @@ func (s *NodeService) result(ctx context.Context, nodeID string, r *tunnelv1.Ope
 		})
 		return err
 	})
+	if errors.Is(err, errStaleNodeReceipt) {
+		return nil
+	}
 	if err != nil {
 		return fmt.Errorf("record result of %s from %s: %w", opID, nodeID, err)
 	}

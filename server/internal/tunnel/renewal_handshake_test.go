@@ -9,9 +9,27 @@ import (
 	"testing"
 	"time"
 
+	"google.golang.org/grpc/codes"
+	"google.golang.org/grpc/status"
+
 	"github.com/opengent7/opengent/server/internal/pkg/ids"
 	"github.com/opengent7/opengent/server/internal/pki"
+	tunnelv1 "github.com/opengent7/opengent/server/proto/gen/tunnel/v1"
 )
+
+type gatedRenewal struct {
+	*instanceRecorder
+	release chan struct{}
+}
+
+func (r *gatedRenewal) InstanceCertificateRenewed(ctx context.Context, id, previous, next string) error {
+	select {
+	case <-r.release:
+		return r.instanceRecorder.InstanceCertificateRenewed(ctx, id, previous, next)
+	case <-ctx.Done():
+		return ctx.Err()
+	}
+}
 
 type gatedCertStore struct {
 	*MemoryCertStore
@@ -42,6 +60,8 @@ func TestInstanceRenewalRebuildsTLSAndClosesOldStreams(t *testing.T) {
 	p.instances.mu.Unlock()
 	e.Cert = tls.Certificate{Certificate: [][]byte{short.Raw}, PrivateKey: key, Leaf: short}
 	store := &gatedCertStore{MemoryCertStore: NewMemoryCertStore(e.Cert), ready: make(chan struct{}), release: make(chan struct{})}
+	renewal := &gatedRenewal{instanceRecorder: p.instances, release: make(chan struct{})}
+	p.hub.cfg.Instances = renewal
 	var releaseOnce sync.Once
 	release := func() { releaseOnce.Do(func() { close(store.release) }) }
 	fe := &fakeEgress{policies: map[string]string{}, forgot: make(chan string, 16)}
@@ -58,7 +78,6 @@ func TestInstanceRenewalRebuildsTLSAndClosesOldStreams(t *testing.T) {
 	})
 	t.Cleanup(release)
 	waitFor(t, connected, "first connection")
-	waitFor(t, store.ready, "renewal response")
 	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
 	defer cancel()
 	old, err := a.OpenEgress(ctx, "connect")
@@ -69,6 +88,20 @@ func TestInstanceRenewalRebuildsTLSAndClosesOldStreams(t *testing.T) {
 	prefix := make([]byte, len(id)+len(" connect 0\n"))
 	if _, err := io.ReadFull(old, prefix); err != nil {
 		t.Fatal(err)
+	}
+	close(renewal.release)
+	waitFor(t, store.ready, "renewal response")
+	if err := p.hub.Send(ctx, id, &tunnelv1.ControlMessage{Payload: &tunnelv1.ControlMessage_EgressPolicy{EgressPolicy: &tunnelv1.EgressPolicy{Version: "stale"}}}); err == nil {
+		t.Error("draining session accepted a new policy")
+	}
+	stale, err := a.OpenEgress(ctx, "connect")
+	if err != nil {
+		t.Fatal(err)
+	}
+	_, err = stale.Read(make([]byte, 1))
+	_ = stale.Close()
+	if status.Code(err) != codes.PermissionDenied {
+		t.Errorf("new egress on a replaced identity must be rejected: %v", err)
 	}
 	release()
 	waitFor(t, connected, "connection using renewed TLS identity")

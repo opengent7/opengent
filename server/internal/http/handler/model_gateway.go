@@ -148,7 +148,7 @@ func (a *API) CreateModelGatewayProvider(ctx context.Context, req gen.CreateMode
 				}
 			})
 		}
-		return a.ModelGateway.CreateProvider(ctx, service.GatewayProviderInput{
+		return a.ModelGateway.CreateProvider(requestContext(ctx), service.GatewayProviderInput{
 			PluginKey: string(b.PluginKey), Conversion: strPtr(b.Conversion), UpstreamProvider: enumStr(b.UpstreamProvider), Name: &b.Name,
 			UpstreamBaseURL: b.UpstreamBaseUrl, UpstreamConfig: upstreamConfigFromDTO(b.UpstreamConfig),
 			BaseAPI: strPtr(b.BaseApi), ChatBaseURL: b.ChatBaseUrl,
@@ -188,7 +188,7 @@ func (a *API) UpdateModelGatewayProvider(ctx context.Context, req gen.UpdateMode
 				accountKeys[i] = service.AccountKeyReplacement{AccountID: ak.AccountId, APIKey: ak.ApiKey}
 			}
 		}
-		return a.ModelGateway.UpdateProvider(ctx, req.Provider, service.GatewayProviderInput{
+		return a.ModelGateway.UpdateProvider(requestContext(ctx), req.Provider, service.GatewayProviderInput{
 			PluginKey: enumStr(b.PluginKey), UpstreamProvider: enumStr(b.UpstreamProvider),
 			Name: b.Name, Conversion: strPtr(b.Conversion), UpstreamBaseURL: b.UpstreamBaseUrl,
 			UpstreamConfig: upstreamConfigFromDTO(b.UpstreamConfig),
@@ -257,7 +257,7 @@ func (a *API) PreviewDeleteModelGatewayProvider(ctx context.Context, req gen.Pre
 }
 
 func (a *API) TestModelGatewayProvider(ctx context.Context, req gen.TestModelGatewayProviderRequestObject) (gen.TestModelGatewayProviderResponseObject, error) {
-	res, err := a.ModelGateway.TestProvider(ctx, req.Provider)
+	res, err := a.ModelGateway.TestProvider(requestContext(ctx), req.Provider)
 	if err != nil {
 		return nil, err
 	}
@@ -277,7 +277,7 @@ func connectionTestDTO(r gateway.ConnectionTestResult) gen.ModelGatewayConnectio
 }
 
 func (a *API) ListModelGatewayProviderUpstreamModels(ctx context.Context, req gen.ListModelGatewayProviderUpstreamModelsRequestObject) (gen.ListModelGatewayProviderUpstreamModelsResponseObject, error) {
-	res, err := a.ModelGateway.ListUpstreamModels(ctx, req.Provider)
+	res, err := a.ModelGateway.ListUpstreamModels(requestContext(ctx), req.Provider)
 	if err != nil {
 		return nil, err
 	}
@@ -322,7 +322,7 @@ func (a *API) DetectModelGatewayProtocols(ctx context.Context, req gen.DetectMod
 			b.ProviderId, b.BaseUrl, b.ChatBaseUrl, b.ResponsesBaseUrl, b.AnthropicBaseUrl, b.GeminiBaseUrl, b.ModelsUrl, b.ApiKey,
 			enumStr(b.BaseApi), enumStr(b.AuthHeader), enumStr(b.UpstreamProvider), b.UpstreamConfig,
 		)
-		return a.ModelGateway.DetectProtocols(ctx, gateway.ProtocolDetectRequest{
+		return a.ModelGateway.DetectProtocols(requestContext(ctx), gateway.ProtocolDetectRequest{
 			ProviderID: f.ProviderID, UpstreamProvider: f.UpstreamProvider, UpstreamConfig: f.UpstreamConfig,
 			BaseURL: f.BaseURL, BaseURLCleared: f.BaseURLCleared, BaseAPI: f.BaseAPI,
 			ChatBaseURL: f.ChatBaseURL, ChatBaseURLCleared: f.ChatBaseURLCleared,
@@ -357,7 +357,7 @@ func protocolProbeItemsDTO(items []gateway.ProtocolProbeItem) []gen.ProtocolProb
 
 func (a *API) FetchModelGatewayUpstreamModels(ctx context.Context, req gen.FetchModelGatewayUpstreamModelsRequestObject) (gen.FetchModelGatewayUpstreamModelsResponseObject, error) {
 	res, err := requireBody(req.Body, func(b *gen.FetchModelGatewayUpstreamModelsRequest) (gateway.ModelDiscoveryResult, error) {
-		return a.ModelGateway.FetchUpstreamModels(ctx, fetchModelsRequest(
+		return a.ModelGateway.FetchUpstreamModels(requestContext(ctx), fetchModelsRequest(
 			b.ProviderId, b.BaseUrl, b.ChatBaseUrl, b.ResponsesBaseUrl, b.AnthropicBaseUrl, b.GeminiBaseUrl, b.ModelsUrl, b.ApiKey,
 			enumStr(b.BaseApi), enumStr(b.AuthHeader), enumStr(b.UpstreamProvider), b.UpstreamConfig,
 		))
@@ -388,7 +388,7 @@ func upstreamModelsDTO(r gateway.ModelDiscoveryResult) gen.ModelGatewayUpstreamM
 }
 
 func (a *API) SyncModelGatewayProviderModels(ctx context.Context, req gen.SyncModelGatewayProviderModelsRequestObject) (gen.SyncModelGatewayProviderModelsResponseObject, error) {
-	v, err := a.ModelGateway.SyncModels(ctx, req.Provider)
+	v, err := a.ModelGateway.SyncModels(requestContext(ctx), req.Provider)
 	if err != nil {
 		return nil, err
 	}
@@ -480,7 +480,7 @@ func (a *API) UpdateModelGatewayAccount(ctx context.Context, req gen.UpdateModel
 }
 
 func (a *API) DeleteModelGatewayAccount(ctx context.Context, req gen.DeleteModelGatewayAccountRequestObject) (gen.DeleteModelGatewayAccountResponseObject, error) {
-	if err := a.ModelGateway.DeleteAccount(ctx, req.Provider, req.Account); err != nil {
+	if err := a.ModelGateway.DeleteAccount(requestContext(ctx), req.Provider, req.Account); err != nil {
 		return nil, err
 	}
 	return gen.DeleteModelGatewayAccount204Response{}, nil
@@ -488,7 +488,7 @@ func (a *API) DeleteModelGatewayAccount(ctx context.Context, req gen.DeleteModel
 
 func (a *API) StartModelGatewayDeviceSignin(ctx context.Context, req gen.StartModelGatewayDeviceSigninRequestObject) (gen.StartModelGatewayDeviceSigninResponseObject, error) {
 	v, err := requireBody(req.Body, func(b *gen.StartModelGatewayDeviceSigninRequest) (*service.GatewaySubscriptionSignin, error) {
-		return a.ModelGateway.StartDeviceSignin(ctx, req.Provider, service.StartDeviceSigninInput{
+		return a.ModelGateway.StartDeviceSignin(requestContext(ctx), req.Provider, service.StartDeviceSigninInput{
 			AccountLabel:   deref(b.AccountLabel),
 			FlowKind:       enumStr(b.FlowKind),
 			EnterpriseHost: deref(b.EnterpriseHost),
@@ -519,7 +519,7 @@ func (a *API) CancelModelGatewayDeviceSignin(ctx context.Context, req gen.Cancel
 
 func (a *API) CompleteModelGatewayDeviceSigninCallback(ctx context.Context, req gen.CompleteModelGatewayDeviceSigninCallbackRequestObject) (gen.CompleteModelGatewayDeviceSigninCallbackResponseObject, error) {
 	v, err := requireBody(req.Body, func(b *gen.CompleteModelGatewayDeviceSigninCallbackRequest) (*service.GatewaySubscriptionSignin, error) {
-		return a.ModelGateway.CompleteDeviceSigninCallback(ctx, req.Signin, b.CallbackUrl)
+		return a.ModelGateway.CompleteDeviceSigninCallback(requestContext(ctx), req.Signin, b.CallbackUrl)
 	})
 	if err != nil {
 		return nil, err
@@ -528,7 +528,7 @@ func (a *API) CompleteModelGatewayDeviceSigninCallback(ctx context.Context, req 
 }
 
 func (a *API) RefreshModelGatewayAccountUsage(ctx context.Context, req gen.RefreshModelGatewayAccountUsageRequestObject) (gen.RefreshModelGatewayAccountUsageResponseObject, error) {
-	v, err := a.ModelGateway.RefreshAccountUsage(ctx, req.Account)
+	v, err := a.ModelGateway.RefreshAccountUsage(requestContext(ctx), req.Account)
 	if err != nil {
 		return nil, err
 	}
@@ -698,7 +698,7 @@ func upstreamConfigDTO(c domain.UpstreamCloudConfig) *gen.ModelGatewayUpstreamCo
 }
 
 func (a *API) CheckModelGatewayProviderManagement(ctx context.Context, req gen.CheckModelGatewayProviderManagementRequestObject) (gen.CheckModelGatewayProviderManagementResponseObject, error) {
-	p, err := a.ModelGateway.CheckManagement(ctx, req.Provider)
+	p, err := a.ModelGateway.CheckManagement(requestContext(ctx), req.Provider)
 	if err != nil {
 		return nil, err
 	}
@@ -821,7 +821,7 @@ func managementErrorClass(class string) *gen.ModelGatewayManagementErrorClass {
 }
 
 func (a *API) GetModelGatewayProviderExternalQuota(ctx context.Context, req gen.GetModelGatewayProviderExternalQuotaRequestObject) (gen.GetModelGatewayProviderExternalQuotaResponseObject, error) {
-	res, err := a.ModelGateway.ExternalQuota(ctx, req.Provider)
+	res, err := a.ModelGateway.ExternalQuota(requestContext(ctx), req.Provider)
 	if err != nil {
 		return nil, err
 	}
@@ -840,7 +840,7 @@ func (a *API) GetModelGatewayProviderExternalQuota(ctx context.Context, req gen.
 }
 
 func (a *API) GetModelGatewayProviderExternalUsage(ctx context.Context, req gen.GetModelGatewayProviderExternalUsageRequestObject) (gen.GetModelGatewayProviderExternalUsageResponseObject, error) {
-	res, err := a.ModelGateway.ExternalUsage(ctx, req.Provider, optDate(req.Params.From), optDate(req.Params.To), service.ExternalUsageFilter{
+	res, err := a.ModelGateway.ExternalUsage(requestContext(ctx), req.Provider, optDate(req.Params.From), optDate(req.Params.To), service.ExternalUsageFilter{
 		RequestID: deref(req.Params.RequestId), TokenName: deref(req.Params.TokenName),
 	})
 	if err != nil {
@@ -857,7 +857,7 @@ func (a *API) GetModelGatewayProviderExternalUsage(ctx context.Context, req gen.
 }
 
 func (a *API) GetModelGatewayProviderExternalPricing(ctx context.Context, req gen.GetModelGatewayProviderExternalPricingRequestObject) (gen.GetModelGatewayProviderExternalPricingResponseObject, error) {
-	res, err := a.ModelGateway.ExternalPricing(ctx, req.Provider)
+	res, err := a.ModelGateway.ExternalPricing(requestContext(ctx), req.Provider)
 	if err != nil {
 		return nil, err
 	}
@@ -871,7 +871,7 @@ func (a *API) GetModelGatewayProviderExternalPricing(ctx context.Context, req ge
 }
 
 func (a *API) GetModelGatewayProviderExternalRoutes(ctx context.Context, req gen.GetModelGatewayProviderExternalRoutesRequestObject) (gen.GetModelGatewayProviderExternalRoutesResponseObject, error) {
-	res, err := a.ModelGateway.ExternalRoutes(ctx, req.Provider)
+	res, err := a.ModelGateway.ExternalRoutes(requestContext(ctx), req.Provider)
 	if err != nil {
 		return nil, err
 	}
@@ -885,7 +885,7 @@ func (a *API) GetModelGatewayProviderExternalRoutes(ctx context.Context, req gen
 }
 
 func (a *API) GetModelGatewayProviderExternalAccounts(ctx context.Context, req gen.GetModelGatewayProviderExternalAccountsRequestObject) (gen.GetModelGatewayProviderExternalAccountsResponseObject, error) {
-	res, err := a.ModelGateway.ExternalAccounts(ctx, req.Provider)
+	res, err := a.ModelGateway.ExternalAccounts(requestContext(ctx), req.Provider)
 	if err != nil {
 		return nil, err
 	}
@@ -954,7 +954,7 @@ func gatewayOperationView(op service.GatewayOperationView) gen.ModelGatewayOpera
 }
 
 func (a *API) RotateModelGatewayProviderInferenceKey(ctx context.Context, req gen.RotateModelGatewayProviderInferenceKeyRequestObject) (gen.RotateModelGatewayProviderInferenceKeyResponseObject, error) {
-	op, err := a.ModelGateway.RotateInferenceKey(ctx, req.Provider)
+	op, err := a.ModelGateway.RotateInferenceKey(requestContext(ctx), req.Provider)
 	if err != nil {
 		return nil, err
 	}

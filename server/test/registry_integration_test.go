@@ -353,6 +353,42 @@ func TestRegistryImageGC(t *testing.T) {
 			t.Fatalf("after first sweep build %d = %s (all %v)", i, st[builds[i]], st)
 		}
 	}
+	if err := db.WithScopeTx(ctx, store.Scope{TenantID: w.tenantA}, func(q *sqlc.Queries, tx pgx.Tx) error {
+		if _, err := tx.Exec(ctx, `UPDATE agent_instances i SET sandbox_image=b.image_ref, sandbox_runtime_version_id=b.runtime_version_id,
+			pending_image=jsonb_build_object('custom_image_id', b.custom_image_id, 'custom_image_build_id', $3::text)
+			FROM custom_image_builds b WHERE i.id=$1 AND b.id=$2 AND i.tenant_id=b.tenant_id`, instanceID, builds[1], builds[2]); err != nil {
+			return err
+		}
+		for _, id := range builds[1:3] {
+			marked, err := q.MarkImageBuildPruned(ctx, sqlc.MarkImageBuildPrunedParams{
+				TenantID: w.tenantA, ID: id, Cutoff: pgtype.Timestamptz{Time: now.Add(time.Hour), Valid: true},
+			})
+			if err != nil || marked != 0 {
+				return fmt.Errorf("pruned retained build %s: %d, %v", id, marked, err)
+			}
+		}
+		return nil
+	}); err != nil {
+		t.Fatal(err)
+	}
+	if err := env.svc.SweepImageGC(ctx, now); err != nil {
+		t.Fatal(err)
+	}
+	st = status()
+	for _, id := range builds[1:3] {
+		if got := st[id]; got != "succeeded" {
+			t.Fatalf("retained build %s still queued for collection: %s", id, got)
+		}
+	}
+	if err := db.WithScopeTx(ctx, store.Scope{TenantID: w.tenantA}, func(_ *sqlc.Queries, tx pgx.Tx) error {
+		_, err := tx.Exec(ctx, `UPDATE agent_instances SET sandbox_image=NULL, sandbox_runtime_version_id=NULL, pending_image=NULL WHERE id=$1`, instanceID)
+		return err
+	}); err != nil {
+		t.Fatal(err)
+	}
+	if err := env.svc.SweepImageGC(ctx, now); err != nil {
+		t.Fatal(err)
+	}
 	if err := db.WithScopeTx(ctx, store.Scope{TenantID: w.tenantA}, func(_ *sqlc.Queries, tx pgx.Tx) error {
 		_, err := tx.Exec(ctx, `DELETE FROM agent_instances WHERE id = $1`, instanceID)
 		return err

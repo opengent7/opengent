@@ -78,7 +78,8 @@ publish-plan: ## 预览按改动范围推导的增量发布目标与触发文件
 	./scripts/detect-publish-targets.sh $(if $(BASE),--base "$(BASE)") --head "$(HEAD)" $(if $(TARGETS),--targets "$(TARGETS)") $(if $(filter 1,$(INCLUDE_UNTRACKED)),--include-untracked)
 
 publish-changed: ## 按改动范围增量构建/发布受影响组件（默认仅验证；PUSH=1 推送，TAG_LATEST=1 更新改动组件 latest，ALIAS_FROM=<tag> 服务端零上传别称未改动组件，DRY_RUN=1 预览）
-	IMAGE_NAMESPACE="$(IMAGE_NAMESPACE)" IMAGE_PLATFORMS="$(IMAGE_PLATFORMS)" ./scripts/publish-changed.sh \
+	@RUNTIME_BUILD_ARGS='$(subst ','\'',$(value RUNTIME_BUILD_ARGS))' \
+		IMAGE_NAMESPACE="$(IMAGE_NAMESPACE)" IMAGE_PLATFORMS="$(IMAGE_PLATFORMS)" ./scripts/publish-changed.sh \
 		$(if $(filter-out file default,$(origin VERSION)),--version "$(VERSION)") \
 		$(if $(BASE),--base "$(BASE)") --head "$(HEAD)" $(if $(TARGETS),--targets "$(TARGETS)") \
 		$(if $(filter 1,$(PUSH)),--push) $(if $(filter 1,$(TAG_LATEST)),--tag-latest) \
@@ -286,22 +287,16 @@ define runtime_binaries
 endef
 runtime-image: ## 构建实例 Runtime 镜像（T3 + Codex + Claude Code + code-server + og-init + runtime-agent），一次一种架构（RUNTIME_ARCH）
 	$(call runtime_binaries,$(RUNTIME_ARCH))
-	@case "$(RUNTIME_ARCH)" in amd64) key=x64 ;; arm64) key=arm64 ;; *) key="$(RUNTIME_ARCH)" ;; esac; \
-	archive=$$(find runtime/.build/t3-archive -maxdepth 1 -name "t3-*-linux-$$key.tar.gz" 2>/dev/null | sort | tail -n 1); \
-	meta_args=(--build-arg "RUNTIME_VERSION=$(VERSION)"); \
-	if [ -n "$$archive" ]; then \
-	  t3_ver=$$(basename "$$archive"); t3_ver=$${t3_ver#t3-}; t3_ver=$${t3_ver%-linux-$$key.tar.gz}; \
-	  meta_args+=(--build-arg "T3_VERSION=$$t3_ver" --build-arg "RUNTIME_FEATURES=trusted_issuer,mcp_assertion,ide:code-server,acp:qwen-code,agent-packages,managed_policy"); \
-	else \
-	  meta_args+=(--build-arg "RUNTIME_FEATURES=ide:code-server,acp:qwen-code,agent-packages,managed_policy"); \
-	fi; \
-	docker build --platform linux/$(RUNTIME_ARCH) "$${meta_args[@]}" $(RUNTIME_BUILD_ARGS) -f runtime/Dockerfile -t $(RUNTIME_IMAGE) runtime
+	RUNTIME_BUILD_ARGS='$(subst ','\'',$(value RUNTIME_BUILD_ARGS))' ./scripts/build-runtime-multiarch.sh --load --image "$(RUNTIME_IMAGE)" --runtime-version "$(VERSION)" --platforms "linux/$(RUNTIME_ARCH)" \
+		$(if $(RUNTIME_BUILDER),--builder "$(RUNTIME_BUILDER)") $(if $(filter 1,$(DRY_RUN)),--dry-run)
 
 RUNTIME_REGISTRY ?= localhost:$(or $(OPENGENT_REGISTRY_PORT),5000)
 runtime-image-push: runtime-image ## 构建 Runtime 镜像并推送到本地仓库，输出固定 digest 的引用（用于登记 Runtime 版本）
+ifneq ($(DRY_RUN),1)
 	docker tag $(RUNTIME_IMAGE) $(RUNTIME_REGISTRY)/opengent/runtime:$(VERSION)
 	docker push -q $(RUNTIME_REGISTRY)/opengent/runtime:$(VERSION) >/dev/null
 	@docker image inspect --format '{{range .RepoDigests}}{{println .}}{{end}}' $(RUNTIME_REGISTRY)/opengent/runtime:$(VERSION) | grep '^$(RUNTIME_REGISTRY)/'
+endif
 
 # 需开启 containerd 镜像存储（如 OrbStack）或 docker-container buildx builder（RUNTIME_BUILDER）与双架构归档（make t3-fetch）；DRY_RUN=1 仅打印命令。
 RUNTIME_PLATFORMS ?= linux/amd64,linux/arm64

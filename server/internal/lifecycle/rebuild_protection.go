@@ -183,7 +183,7 @@ func (c *Controller) rebuildKeptDeleted(ctx context.Context, op sqlc.Operation, 
 		snapAt = snap.CompletedAt.Time.UTC()
 	}
 	err := c.tx(ctx, op.TenantID, func(q *sqlc.Queries, _ pgx.Tx) error {
-		cur, err := q.AdvanceInstanceDataGeneration(ctx, sqlc.AdvanceInstanceDataGenerationParams{TenantID: inst.TenantID, ID: inst.ID})
+		cur, err := transitionRecoveryData(ctx, q, op, inst, true)
 		if err != nil {
 			return err
 		}
@@ -205,6 +205,9 @@ func (c *Controller) rebuildKeptDeleted(ctx context.Context, op sqlc.Operation, 
 		_, err = q.SetOperationPhase(ctx, sqlc.SetOperationPhaseParams{TenantID: op.TenantID, ID: op.ID, Phase: phaseSchedule})
 		return err
 	})
+	if errors.Is(err, errStaleRecoveryTransition) {
+		return finished, nil
+	}
 	if err != nil {
 		return next{}, fmt.Errorf("switch %s to fresh volumes: %w", inst.ID, err)
 	}

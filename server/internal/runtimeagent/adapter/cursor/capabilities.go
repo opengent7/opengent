@@ -31,7 +31,7 @@ func ApplyCapabilities(_ context.Context, e capsync.Env, p capsync.Plan) error {
 	}
 	servers := map[string]any{}
 	origins := map[string]capsync.Origin{}
-	for _, m := range capsync.For(p.MCP, Agent) {
+	for _, m := range capsync.AdapterMCP(e.Report, p.MCP, Agent) {
 		if s, ok := mcpServer(e, m); ok {
 			servers[m.Name] = s
 			origins[m.Name] = m.Origin()

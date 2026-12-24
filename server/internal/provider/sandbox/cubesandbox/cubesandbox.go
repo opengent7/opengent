@@ -40,6 +40,7 @@ type Driver struct {
 
 var (
 	_ sandbox.Driver                   = (*Driver)(nil)
+	_ sandbox.TokenDeliverer           = (*Driver)(nil)
 	_ sandbox.DescriptorProvider       = (*Driver)(nil)
 	_ sandbox.EphemeralAbsenceVerifier = (*Driver)(nil)
 	_ sandbox.StopGenerationFencer     = (*Driver)(nil)
@@ -61,6 +62,7 @@ func (*Driver) StopGenerationFenced() bool { return false }
 
 func (d *Driver) wire() *e2bwire.Client {
 	return &e2bwire.Client{
+		EnvdRoute:    e2bwire.RouteHost,
 		Prefix:       "cubesandbox",
 		HTTP:         d.HTTP,
 		PollInterval: d.PollInterval,
@@ -94,8 +96,12 @@ func (d *Driver) Check(ctx context.Context, t sandbox.Target) provider.SandboxCh
 }
 
 func (d *Driver) Ensure(ctx context.Context, t sandbox.Target, r provider.EnsureRequest) error {
+	return d.EnsureWithToken(ctx, t, r, "")
+}
+
+func (d *Driver) EnsureWithToken(ctx context.Context, t sandbox.Target, r provider.EnsureRequest, token string) error {
 	w := d.wire()
-	s, err := w.Find(ctx, t, r.Instance.ID)
+	s, err := w.FindInstance(ctx, t, r.Instance)
 	if err != nil {
 		return err
 	}
@@ -104,7 +110,7 @@ func (d *Driver) Ensure(ctx context.Context, t sandbox.Target, r provider.Ensure
 	var eg e2bwire.PlatformEgress
 	env := r.Env
 	if s != nil {
-		sess, err = w.Connect(ctx, t, s.SandboxID)
+		sess, err = w.ResumeSession(ctx, t, s, r, TemplateName)
 		if err != nil {
 			return err
 		}
@@ -133,10 +139,11 @@ func (d *Driver) Ensure(ctx context.Context, t sandbox.Target, r provider.Ensure
 			return err
 		}
 	}
-	if sess.SandboxID == "" && s != nil {
-		sess.SandboxID = s.SandboxID
-	}
-	return w.RunScript(ctx, t, sess, e2bwire.BaseStartScript, env, eg.Pins, e2bwire.RouteHost)
+	return w.StartRuntime(ctx, t, r.Instance, sess, e2bwire.BaseStartScript, env, eg.Pins, token)
+}
+
+func (d *Driver) DeliverToken(ctx context.Context, t sandbox.Target, inst provider.Instance, token string) error {
+	return d.wire().DeliverToken(ctx, t, inst, token)
 }
 
 func (d *Driver) VerifyEphemeralAbsent(ctx context.Context, t sandbox.Target, inst provider.Instance, providerHandle string) (bool, error) {
@@ -168,7 +175,12 @@ func (d *Driver) SessionDeadline(ctx context.Context, t sandbox.Target, inst pro
 }
 
 func TemplateName(image string, res provider.Resources) (name string, cpus, memMB int64) {
-	return e2bwire.TemplateName(image, res)
+	name, cpus, memMB = e2bwire.TemplateName(image, res)
+	return fmt.Sprintf("%s-d%d", name, writableLayerGiB(res.DiskBytes)), cpus, memMB
+}
+
+func writableLayerGiB(bytes int64) int64 {
+	return 1 + ((max(bytes, 1) - 1) >> 30)
 }
 
 func (d *Driver) Prepare(ctx context.Context, t sandbox.Target, image string, res provider.Resources) error {
@@ -184,36 +196,85 @@ func (d *Driver) template(ctx context.Context, t sandbox.Target, image string, r
 	}
 	name, cpus, memMB := TemplateName(image, res)
 	rec := sandbox.Template{Name: name, Image: image, CPUCount: cpus, MemoryMB: memMB}
-	var alias struct {
-		TemplateID string `json:"templateID"`
-	}
-	err := w.Do(ctx, t, http.MethodGet, "/templates/aliases/"+url.PathEscape(name), nil, &alias)
-	if err != nil && !e2bwire.NotFound(err) {
+	if err := sandbox.ObserveTemplate(ctx, w.Templates, t, &rec); err != nil {
 		return "", err
 	}
-	if err == nil {
-		var tpl struct {
-			Status string `json:"status"`
-		}
-		if err := w.Do(ctx, t, http.MethodGet, "/templates/"+url.PathEscape(alias.TemplateID), nil, &tpl); err != nil {
-			return "", err
-		}
-		switch strings.ToLower(tpl.Status) {
-		case "ready":
-			return name, nil
-		case "failed", "error":
-		default:
-			return name, d.waitTemplate(ctx, t, alias.TemplateID, rec)
+	type templateDetail struct {
+		TemplateID string `json:"templateID"`
+		BuildID    string `json:"buildID"`
+		JobID      string `json:"jobID"`
+		Status     string `json:"status"`
+	}
+	var tpl templateDetail
+	previousID, err := w.LookupTemplateDetail(ctx, t, &rec, &tpl)
+	if err != nil {
+		return "", err
+	}
+	if prior := rec.Prior; previousID == "" && prior != nil && prior.Bound && prior.Status == "building" {
+		return prior.ResourceID, w.WaitBuild(ctx, t, prior.ResourceID, prior.BuildID, rec, secrets...)
+	}
+	expectedJob := ""
+	if prior := rec.Prior; previousID != "" && prior != nil && prior.Bound && prior.ResourceID == previousID {
+		expectedJob = prior.BuildID
+		if (prior.Status == "building" || expectedJob != "") && !e2bwire.ValidID(expectedJob) {
+			return "", sandbox.ErrTemplateIdentity
 		}
 	}
-	disk := max((res.DiskBytes+(1<<30)-1)>>30, 1)
+	for poll := 0; previousID != ""; poll++ {
+		if tpl.TemplateID != "" && tpl.TemplateID != previousID {
+			return "", sandbox.ErrTemplateIdentity
+		}
+		for _, id := range []string{tpl.JobID, tpl.BuildID} {
+			if id == "" {
+				continue
+			}
+			if !e2bwire.ValidID(id) || (expectedJob != "" && id != expectedJob) {
+				return "", sandbox.ErrTemplateIdentity
+			}
+			expectedJob = id
+		}
+		if prior := rec.Prior; prior != nil && prior.Bound && prior.ResourceID == previousID && prior.Status == "building" {
+			return previousID, w.WaitBuild(ctx, t, previousID, prior.BuildID, rec, secrets...)
+		}
+		status := strings.ToLower(tpl.Status)
+		if prior := rec.Prior; prior != nil && prior.Status == "failed" && prior.ResourceID == previousID && status != "failed" && status != "error" {
+			return "", sandbox.ErrTemplateIdentity
+		}
+		if status == "ready" {
+			return previousID, w.VerifyTemplateAlias(ctx, t, name, previousID)
+		}
+		if status == "failed" || status == "error" {
+			if poll > 0 {
+				return "", fmt.Errorf("cubesandbox: template %s is %s", name, status)
+			}
+			prior := rec.Prior
+			if prior != nil && prior.Bound && (prior.Status != "failed" || !e2bwire.ValidID(prior.BuildID) ||
+				tpl.JobID == "" && tpl.BuildID == "") {
+				return "", sandbox.ErrTemplateIdentity
+			}
+			break
+		}
+		select {
+		case <-ctx.Done():
+			return "", fmt.Errorf("cubesandbox: waiting for template %s: %w", name, ctx.Err())
+		case <-time.After(w.Interval()):
+		}
+		tpl = templateDetail{}
+		if err := w.Do(ctx, t, http.MethodGet, "/templates/"+url.PathEscape(previousID), nil, &tpl); err != nil {
+			return "", err
+		}
+	}
+
+	if rec.Prior != nil && rec.Prior.Bound && rec.Prior.CredentialChanged {
+		return "", sandbox.ErrTemplateIdentity
+	}
 	var job struct {
 		JobID      string `json:"jobID"`
 		TemplateID string `json:"templateID"`
 	}
 	body := map[string]any{
 		"name": rec.Name, "image": cubeImageRef(image), "cpu": rec.CPUCount * 1000, "memory": rec.MemoryMB,
-		"writableLayerSize": fmt.Sprintf("%dG", disk), "command": cubeEnvdCommand,
+		"writableLayerSize": fmt.Sprintf("%dG", writableLayerGiB(res.DiskBytes)), "command": cubeEnvdCommand,
 		"exposedPorts": []int{e2bwire.EnvdPort}, "probePort": e2bwire.EnvdPort, "probePath": "/health",
 	}
 	if auth.Robot() {
@@ -222,34 +283,10 @@ func (d *Driver) template(ctx context.Context, t sandbox.Target, image string, r
 	if err := w.Do(ctx, t, http.MethodPost, "/templates", body, &job); err != nil {
 		return "", w.RecordFailure(ctx, t, rec, err, secrets...)
 	}
-	rec.Status = "building"
-	w.Record(ctx, t, rec)
-	return name, w.WaitBuild(ctx, t, job.TemplateID, job.JobID, rec, secrets...)
-}
-
-func (d *Driver) waitTemplate(ctx context.Context, t sandbox.Target, templateID string, rec sandbox.Template) error {
-	w := d.wire()
-	for {
-		var tpl struct {
-			Status string `json:"status"`
-		}
-		if err := w.Do(ctx, t, http.MethodGet, "/templates/"+url.PathEscape(templateID), nil, &tpl); err != nil {
-			return err
-		}
-		switch strings.ToLower(tpl.Status) {
-		case "ready":
-			rec.Status = "ready"
-			w.Record(ctx, t, rec)
-			return nil
-		case "failed", "error":
-			return w.RecordFailure(ctx, t, rec, fmt.Errorf("cubesandbox: template %s is %s", rec.Name, tpl.Status))
-		}
-		select {
-		case <-ctx.Done():
-			return fmt.Errorf("cubesandbox: waiting for template %s: %w", rec.Name, ctx.Err())
-		case <-time.After(w.Interval()):
-		}
+	if err := w.RecordBuild(ctx, t, &rec, previousID, job.TemplateID, job.JobID); err != nil {
+		return "", err
 	}
+	return job.TemplateID, w.WaitBuild(ctx, t, job.TemplateID, job.JobID, rec, secrets...)
 }
 
 // external: CubeSandbox defaults to HTTPS pulls, so local/test loopback registries need an explicit http:// prefix.

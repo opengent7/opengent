@@ -392,13 +392,7 @@ func TestEphemeralLeaseSweeperProductionWiring(t *testing.T) {
 	require.GreaterOrEqual(t, node.count(node.deletes, placedID), 1)
 
 	plainDrv := &unverifiableSandboxDriver{}
-	origE2B := lp.built.Lifecycle.Sandboxes.Drivers["e2b"]
-	origOpenSandbox := lp.built.Lifecycle.Sandboxes.Drivers["opensandbox"]
-	t.Cleanup(func() {
-		lp.built.Lifecycle.Sandboxes.Drivers["e2b"] = origE2B
-		lp.built.Lifecycle.Sandboxes.Drivers["opensandbox"] = origOpenSandbox
-	})
-	lp.built.Lifecycle.Sandboxes.Drivers["e2b"] = plainDrv
+	lp.built.Lifecycle.Sandboxes.ReplaceFixtureDriver("e2b", plainDrv)
 	plainTargetID := seedSandboxTarget("e2b")
 	plainInstID := seedExpiredLease("eph-sbx-plain-"+uniqueSlug("s"), plainTargetID, "", "")
 	for range 5 {
@@ -412,7 +406,7 @@ func TestEphemeralLeaseSweeperProductionWiring(t *testing.T) {
 	require.Equal(t, 1, auditCount(t, "ephemeralCleanupRequired", plainInstID, "success"))
 
 	verDrv := &verifiableSandboxDriver{}
-	lp.built.Lifecycle.Sandboxes.Drivers["opensandbox"] = verDrv
+	lp.built.Lifecycle.Sandboxes.ReplaceFixtureDriver("opensandbox", verDrv)
 	verTargetID := seedSandboxTarget("opensandbox")
 	verInstID := seedExpiredLease("eph-sbx-ok-"+uniqueSlug("v"), verTargetID, "", "")
 	require.NoError(t, lp.built.EphemeralSweeper.Sweep(ctx, time.Now().UTC()))

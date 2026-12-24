@@ -1,6 +1,7 @@
 // Command faket3 是测试用的 T3 CLI 替身（只在 B4 的容器集成测试中使用）：
 //
 //	t3 serve --host 127.0.0.1 --port 3773 --no-browser   在回环端口回显；启动时打印一行假凭据（用于验证日志过滤）
+//	t3 auth session issue --json ...                       使用当次启动的标准输入签发本机管理会话
 //	t3 auth pairing create --json --scope ...              输出 JSON 凭据，并把调用参数与 uid 记录到 $T3CODE_HOME/pairing.log
 //	t3 auth session list --json                             输出两个会话
 //	t3 auth session revoke <id>                             记录被吊销的会话
@@ -11,6 +12,7 @@ package main
 import (
 	"bufio"
 	"bytes"
+	"crypto/sha256"
 	"encoding/json"
 	"fmt"
 	"io"
@@ -18,7 +20,11 @@ import (
 	"net/http"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
+	"time"
+
+	"github.com/opengent7/opengent/server/internal/oginit"
 )
 
 func main() {
@@ -36,6 +42,10 @@ func main() {
 		logf("selfcheck.log", fmt.Sprintf("uid=%d", os.Getuid()))
 		fmt.Println("t3 1.2.3")
 	case len(args) > 0 && args[0] == "serve":
+		var adminToken string
+		if os.Getenv("T3CODE_OPENGENT_SESSION_KEY_STDIN") == "serve" {
+			adminToken = sessionToken()
+		}
 		lis, err := net.Listen("tcp", "127.0.0.1:3773")
 		if err != nil {
 			fmt.Println("listen:", err)
@@ -49,8 +59,13 @@ func main() {
 			if err != nil {
 				return
 			}
-			go serveConn(c)
+			go serveConn(c, adminToken, logf)
 		}
+	case slices.Equal(args, []string{"auth", "session", "issue", "--json", "--ttl", "10m", "--label", "opengent-admin", "--scope", "access:write"}) &&
+		os.Getenv("T3CODE_OPENGENT_SESSION_KEY_STDIN") == "helper":
+		_ = json.NewEncoder(os.Stdout).Encode(map[string]any{
+			"sessionId": "test-admin", "token": sessionToken(), "expiresAt": time.Now().UTC().Add(5 * time.Minute),
+		})
 	case len(args) >= 3 && args[0] == "auth" && args[1] == "pairing" && args[2] == "create":
 		var scopes []string
 		for i := 0; i < len(args)-1; i++ {
@@ -78,13 +93,22 @@ func main() {
 	case len(args) > 0 && args[0] == "whoami":
 		fmt.Printf("uid=%d\n", os.Getuid())
 	default:
-		fmt.Println("unsupported:", strings.Join(args, " "))
+		fmt.Println("unsupported invocation")
 		os.Exit(2)
 	}
 }
 
+func sessionToken() string {
+	input, err := io.ReadAll(io.LimitReader(os.Stdin, 33))
+	if err != nil || len(input) != 32 {
+		os.Exit(1)
+	}
+	defer clear(input)
+	return fmt.Sprintf("%x", sha256.Sum256(input))
+}
+
 // serveConn 对 HTTP 请求返回 JSON（收到的路径、Host 与是否带有平台层凭据），其他字节原样回显。
-func serveConn(c net.Conn) {
+func serveConn(c net.Conn, adminToken string, logf func(string, string)) {
 	defer func() { _ = c.Close() }()
 	br := bufio.NewReader(c)
 	head, err := br.Peek(4)
@@ -98,12 +122,28 @@ func serveConn(c net.Conn) {
 			return
 		}
 		_, _ = io.Copy(io.Discard, req.Body)
-		body, _ := json.Marshal(map[string]any{
+		status := http.StatusOK
+		result := map[string]any{
 			"t3": true, "path": req.URL.Path, "host": req.Host,
 			"platform_auth": req.Header.Get("X-OpenGent-Authorization") != "",
-		})
+		}
+		if req.URL.Path == "/api/opengent/pairing" || req.URL.Path == "/api/opengent/sessions/revoke" {
+			switch {
+			case req.Method != http.MethodPost || adminToken == "" || req.Header.Get("Authorization") != "Bearer "+adminToken:
+				status = http.StatusUnauthorized
+			case req.URL.Path == "/api/opengent/pairing":
+				logf("pairing.log", fmt.Sprintf("uid=%d scopes=%d loopback=true", os.Getuid(), len(oginit.MemberScopes)))
+				result = map[string]any{
+					"id": "pair-1", "credential": "fake-pairing-credential", "scopes": oginit.MemberScopes,
+					"expiresAt": time.Now().UTC().Add(5 * time.Minute),
+				}
+			default:
+				result = map[string]any{"revoked": 2}
+			}
+		}
+		body, _ := json.Marshal(result)
 		resp := &http.Response{
-			StatusCode: http.StatusOK, ProtoMajor: 1, ProtoMinor: 1, Request: req,
+			StatusCode: status, ProtoMajor: 1, ProtoMinor: 1, Request: req,
 			Header:        http.Header{"Content-Type": {"application/json"}},
 			ContentLength: int64(len(body)), Body: io.NopCloser(bytes.NewReader(body)),
 		}

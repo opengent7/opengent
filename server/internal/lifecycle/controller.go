@@ -88,6 +88,9 @@ type Store interface {
 type ConfigSource func(ctx context.Context, inst sqlc.AgentInstance, opts ConfigOptions) (runtimeagent.ConfigRequest, error)
 
 type ConfigOptions struct {
+	ModelSyncStatus      *runtimeagent.StatusResponse
+	ImageManifest        *domain.RuntimeManifest
+	BootEpoch            string
 	Substitute           bool
 	UserIsolation        bool
 	RuntimeIdentityReady bool
@@ -102,7 +105,15 @@ type ConfigOptions struct {
 	DrainRunID           string
 }
 
+func (opts ConfigOptions) sameConfig(other ConfigOptions) bool {
+	image, prior := opts.ImageManifest.ImageCLIInventory(), other.ImageManifest.ImageCLIInventory()
+	opts.ImageManifest, other.ImageManifest = nil, nil
+	return opts == other && (image == nil) == (prior == nil) && maps.Equal(image, prior)
+}
+
 type CapabilitySource func(ctx context.Context, inst sqlc.AgentInstance, opts ConfigOptions) (*runtimeagent.Capabilities, error)
+
+type ReadyPolicyReconciler func(context.Context, *sqlc.Queries, sqlc.AgentInstance, runtimeagent.StatusResponse) (sqlc.AgentInstance, error)
 
 type ModelSource func(ctx context.Context, inst sqlc.AgentInstance, opts ConfigOptions) (models runtimeagent.ModelsRequest, ok bool, err error)
 
@@ -206,6 +217,7 @@ type Controller struct {
 	agentPackages            func(context.Context, sqlc.AgentInstance) ([]provider.AgentPackage, provider.AgentPackageOptions)
 	registryAuth             func(context.Context, sqlc.AgentInstance) (*provider.RegistryAuth, error)
 	caps                     CapabilitySource
+	readyPolicy              ReadyPolicyReconciler
 	models                   ModelSource
 	notifier                 *notify.Notifier
 	hibernateGrace           func(context.Context, sqlc.AgentInstance) (time.Duration, error)
@@ -408,7 +420,7 @@ func (c *Controller) configFor(ctx context.Context, opID string, inst sqlc.Agent
 	if c.configByOp == nil {
 		c.configByOp = make(map[string]*configEntry)
 	}
-	if entry, ok := c.configByOp[opID]; ok && entry.opts != cacheOpts {
+	if entry, ok := c.configByOp[opID]; ok && !entry.opts.sameConfig(cacheOpts) {
 		delete(c.configByOp, opID)
 		if entry.timer != nil {
 			entry.timer.Stop()

@@ -3,9 +3,12 @@ package nodeagent
 import (
 	"errors"
 	"fmt"
+	"math"
 	"sort"
+	"strconv"
 	"strings"
 
+	"github.com/opengent7/opengent/server/internal/pkg/ids"
 	"github.com/opengent7/opengent/server/internal/provider"
 	"github.com/opengent7/opengent/server/internal/provider/docker"
 	tunnelv1 "github.com/opengent7/opengent/server/proto/gen/tunnel/v1"
@@ -606,14 +609,80 @@ func (t *opTracker) checkDelete(instanceID, opID string, fenceSeq uint64) (stale
 }
 
 func (t *opTracker) begin(instanceID, kind, opID string, fenceSeq uint64) error {
-	return t.beginInternal(instanceID, kind, opID, "", fenceSeq, "", false)
+	return t.beginInternal(instanceID, kind, opID, "", fenceSeq, "", false, nil, nil)
 }
 
 func (t *opTracker) beginForExecution(instanceID, kind, opID, expectedRunOpID string, fenceSeq uint64, targetToken string) error {
-	return t.beginInternal(instanceID, kind, opID, expectedRunOpID, fenceSeq, targetToken, kind == "stop" && opID != "")
+	return t.beginInternal(instanceID, kind, opID, expectedRunOpID, fenceSeq, targetToken, kind == "stop" && opID != "", nil, nil)
 }
 
-func (t *opTracker) beginInternal(instanceID, kind, opID, expectedRunOpID string, fenceSeq uint64, targetToken string, markInFlight bool) error {
+func (t *opTracker) unusedDataGrant(e *tunnelv1.EnsureInstance) bool {
+	if !e.GetAllowCreateData() {
+		return false
+	}
+	t.mu.Lock()
+	defer t.mu.Unlock()
+	if t.corrupted {
+		return false
+	}
+	rec := t.instances[e.GetInstanceId()].clone()
+	if rec == nil {
+		if _, deleted := t.deletedTombstones[e.GetInstanceId()]; deleted {
+			return false
+		}
+		rec = &instanceOpRecord{}
+	}
+	var grant bool
+	return bindDataAuthorization(rec, e, &grant) == nil && grant
+}
+
+func bindDataAuthorization(rec *instanceOpRecord, e *tunnelv1.EnsureInstance, grant *bool) error {
+	if e == nil || e.AllowCreateData == nil {
+		if rec.DataDispatched || e.GetDataGeneration() != 0 || e.GetDataOwnerOpId() != "" {
+			return provider.ErrDataAuthorization
+		}
+		return nil
+	}
+	*grant = false
+	base, attempt, valid := parseOpAttempt(e.GetOperationId())
+	owner, generation := e.GetDataOwnerOpId(), e.GetDataGeneration()
+	if !valid || attempt > math.MaxInt32 || base+"."+strconv.FormatInt(attempt, 10) != e.GetOperationId() ||
+		!ids.Valid(ids.Operation, base) || !ids.Valid(ids.Operation, owner) || e.GetFenceSeq() == 0 ||
+		generation < 0 || e.GetEphemeral() || e.GetTenantId() == "" ||
+		(e.GetAllowCreateData() && (owner != base || e.GetInPlaceIdentityRepair())) {
+		return provider.ErrDataAuthorization
+	}
+	if rec.DataDispatched {
+		if generation < rec.DataGeneration || rec.DataTenantID != e.GetTenantId() ||
+			(rec.Deleted && generation <= rec.DataGeneration) {
+			return provider.ErrDataAuthorization
+		}
+		if generation == rec.DataGeneration {
+			if owner != rec.DataOwnerOpID {
+				return provider.ErrDataAuthorization
+			}
+			return nil
+		}
+		if e.GetFenceSeq() <= rec.MaxFenceSeq || e.GetInPlaceIdentityRepair() {
+			return provider.ErrDataAuthorization
+		}
+		if rec.PendingResult != nil && rec.PendingResult.DataVerified {
+			rec.PendingResult = nil
+		}
+		if rec.LastResult != nil && rec.LastResult.DataVerified {
+			rec.LastResult = nil
+		}
+	}
+	rec.DataGeneration = generation
+	rec.DataOwnerOpID = owner
+	rec.DataTenantID = e.GetTenantId()
+	rec.DataDispatched = true
+	rec.DataVerified = false
+	*grant = e.GetAllowCreateData()
+	return nil
+}
+
+func (t *opTracker) beginInternal(instanceID, kind, opID, expectedRunOpID string, fenceSeq uint64, targetToken string, markInFlight bool, ensure *tunnelv1.EnsureInstance, grant *bool) error {
 	if instanceID == "" {
 		return nil
 	}
@@ -628,6 +697,12 @@ func (t *opTracker) beginInternal(instanceID, kind, opID, expectedRunOpID string
 	rec, mut, err := t.ensureRecordLocked(instanceID)
 	if err != nil {
 		return err
+	}
+	if kind == "ensure" {
+		if err := bindDataAuthorization(rec, ensure, grant); err != nil {
+			t.rollbackRecordMutationLocked(instanceID, prevRec, mut, prevOrder, prevTombOrder)
+			return err
+		}
 	}
 	authoritativeNewer := fenceSeq > 0 && fenceSeq > rec.MaxFenceSeq
 	if authoritativeNewer {
@@ -724,6 +799,10 @@ func (t *opTracker) record(instanceID, kind, opID string, fenceSeq uint64, res *
 	}
 	isDefRejection := kind == "stop" && !res.GetOk() && isDefinitiveStopRejection(res.GetErrorCode())
 	if res.GetOk() {
+		if kind == "ensure" && res.GetDataVerified() && rec.DataDispatched &&
+			res.GetDataGeneration() == rec.DataGeneration && res.GetDataOwnerOpId() == rec.DataOwnerOpID {
+			rec.DataVerified = true
+		}
 		switch kind {
 		case "stop":
 			rec.Deleted = false
@@ -915,7 +994,10 @@ func (t *opTracker) markDelivered(instanceID string, res *tunnelv1.OperationResu
 	if rec.PendingResult.OperationID != res.GetOperationId() ||
 		rec.PendingResult.Ok != res.GetOk() ||
 		rec.PendingResult.ErrorCode != res.GetErrorCode() ||
-		rec.PendingResult.StorageAbsentVerified != res.GetStorageAbsentVerified() {
+		rec.PendingResult.StorageAbsentVerified != res.GetStorageAbsentVerified() ||
+		rec.PendingResult.DataGeneration != res.GetDataGeneration() ||
+		rec.PendingResult.DataVerified != res.GetDataVerified() ||
+		rec.PendingResult.DataOwnerOpID != res.GetDataOwnerOpId() {
 		return
 	}
 	prevPending := rec.PendingResult

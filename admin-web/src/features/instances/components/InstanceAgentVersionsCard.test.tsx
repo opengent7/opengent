@@ -31,10 +31,39 @@ const INSTANCE: Instance = {
 afterEach(() => vi.restoreAllMocks());
 
 describe("InstanceAgentVersionsCard", () => {
+  it("does not treat a retained version as current when the selection is invalid", async () => {
+    vi.spyOn(api.instances, "getAgentVersions").mockResolvedValue({
+      member_version_choice: true,
+      applies: true,
+      runtime_version: "0.4.0",
+      agents: [
+        {
+          agent_key: "codex",
+          display_name: "Codex",
+          selected_version: "0.170.0",
+          default_version: "",
+          selected_version_invalid_reason: "artifact",
+          delivered_version: "0.165.0",
+          versions: [],
+        },
+      ],
+    });
+    renderWithQueryClient(
+      <InstanceAgentVersionsCard tenant="acme" instance={INSTANCE} canManage={false} isOwner />,
+    );
+    expect(await screen.findByText("Codex")).toBeVisible();
+    expect(screen.queryByText(i18n.t("instances:agentVersions.upToDate"))).toBeNull();
+    expect(screen.getByText("0.170.0")).toBeVisible();
+    expect(screen.getByText("0.162.1")).toBeVisible();
+    expect(screen.getByText("0.165.0")).toBeVisible();
+    expect(screen.getByText(i18n.t("instances:agentVersions.invalid.artifact"))).toBeVisible();
+    expect(screen.getByText(i18n.t("instances:t3.unknown"))).toBeVisible();
+  });
+
   it("shows retained vs latest agent versions and upgrades single or all agents", async () => {
     const user = userEvent.setup();
     vi.spyOn(api.instances, "getAgentVersions").mockResolvedValue({
-      member_version_choice: false,
+      member_version_choice: true,
       applies: true,
       runtime_version: "0.4.0",
       agents: [
@@ -44,6 +73,8 @@ describe("InstanceAgentVersionsCard", () => {
           selected_version: "",
           default_version: "2.1.340",
           resolved_version: "2.1.300",
+          delivered_version: "2.1.310",
+          installed_version: "2.1.310",
           latest_version: "2.1.340",
           upgrade_available: true,
           versions: [],
@@ -65,11 +96,12 @@ describe("InstanceAgentVersionsCard", () => {
       .mockResolvedValue({ ...INSTANCE, resolved_agent_versions: { codex: "0.162.1" } });
 
     renderWithQueryClient(
-      <InstanceAgentVersionsCard tenant="acme" instance={INSTANCE} canManage />,
+      <InstanceAgentVersionsCard tenant="acme" instance={INSTANCE} canManage isOwner={false} />,
     );
 
     expect(await screen.findByText("Claude Code")).toBeVisible();
     expect(screen.getByText("2.1.300")).toBeVisible();
+    expect(screen.queryByText("2.1.310")).toBeNull();
     expect(screen.getByText("2.1.340")).toBeVisible();
     expect(screen.getByText(i18n.t("instances:agentVersions.upgradeAvailable"))).toBeVisible();
     expect(screen.getByText(i18n.t("instances:agentVersions.upToDate"))).toBeVisible();

@@ -32,7 +32,7 @@ func (c *Client) EnvdURL(t sandbox.Target, sess Session) (string, error) {
 	}
 	domain := ""
 	if sess.Domain != nil {
-		domain = *sess.Domain
+		domain = strings.TrimSpace(*sess.Domain)
 	}
 	if domain == "" {
 		u, err := url.Parse(t.Endpoint)
@@ -47,14 +47,26 @@ func (c *Client) EnvdURL(t sandbox.Target, sess Session) (string, error) {
 	return "https://" + strconv.Itoa(EnvdPort) + "-" + sess.SandboxID + "." + domain, nil
 }
 
-func (c *Client) RunScript(ctx context.Context, t sandbox.Target, sess Session, script string, env map[string]string, args []string, route RouteMode) error {
+func (c *Client) RunScript(ctx context.Context, t sandbox.Target, sess Session, script string, env map[string]string, args []string) error {
 	base, err := c.EnvdURL(t, sess)
 	if err != nil {
 		return err
 	}
 	args = append([]string{"-c", script, "og-start"}, args...)
+	cleanEnv := maps.Clone(env)
+	if cleanEnv == nil {
+		cleanEnv = map[string]string{}
+	}
+	delete(cleanEnv, sandbox.TokenEnv)
+	if script != DeliverBootstrapTokenScript {
+		delete(cleanEnv, TokenDeliveryEnv)
+	}
+	cleanEnv["OPENGENT_TUNNEL_TOKEN_DELIVERY"] = "file"
+	cleanEnv["OPENGENT_IDENTITY_DIR"] = "/var/lib/opengent-runtime/identity"
+	cleanEnv["OPENGENT_AGENT_UID"], cleanEnv["OPENGENT_AGENT_GID"] = "10001", "10001"
+	cleanEnv["OPENGENT_RUNTIME_UID"], cleanEnv["OPENGENT_RUNTIME_GID"] = "10002", "10002"
 	msg, err := json.Marshal(map[string]any{
-		"process": map[string]any{"cmd": "/bin/sh", "args": args, "envs": maps.Clone(env), "cwd": "/"},
+		"process": map[string]any{"cmd": "/bin/sh", "args": args, "envs": cleanEnv, "cwd": "/"},
 	})
 	if err != nil {
 		return err
@@ -62,8 +74,15 @@ func (c *Client) RunScript(ctx context.Context, t sandbox.Target, sess Session, 
 	ctx, cancel := context.WithTimeout(ctx, CallTimeout)
 	defer cancel()
 	host := ""
-	if route == RouteHost && sess.Domain != nil && *sess.Domain != "" {
-		host = strconv.Itoa(EnvdPort) + "-" + sess.SandboxID + "." + *sess.Domain
+	if c.EnvdRoute == RouteHost && t.SandboxURL != "" {
+		domain := ""
+		if sess.Domain != nil {
+			domain = strings.TrimSpace(*sess.Domain)
+		}
+		if domain == "" {
+			return fmt.Errorf("%s: missing sandbox domain for envd host routing", c.prefix())
+		}
+		host = strconv.Itoa(EnvdPort) + "-" + sess.SandboxID + "." + domain
 	}
 	return c.startProcess(ctx, t, base, host, sess, msg)
 }

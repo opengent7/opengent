@@ -21,7 +21,10 @@ import { cn } from "~/lib/utils";
 type Rollout = components["schemas"]["RuntimeRollout"];
 type RollbackSummary = components["schemas"]["RuntimeRolloutRollbackSummary"];
 type RollbackCategoryKey = keyof RollbackSummary;
-type RuntimeRolloutsSectionProps = { versions: components["schemas"]["RuntimeVersion"][] };
+type RuntimeRolloutsSectionProps = {
+  onVersions?: () => void;
+  versions: components["schemas"]["RuntimeVersion"][];
+};
 
 const counts = [
   "pending",
@@ -58,7 +61,7 @@ function canRollbackRollout(rollout: Rollout): boolean {
   return true;
 }
 
-export function RuntimeRolloutsSection({ versions }: RuntimeRolloutsSectionProps) {
+export function RuntimeRolloutsSection({ versions, onVersions }: RuntimeRolloutsSectionProps) {
   const { t } = useTranslation(["platform", "common", "status"]);
   const { formatDateTime } = useTimeZoneFormats();
   const query = useQuery(rolloutsQuery());
@@ -232,6 +235,10 @@ export function RuntimeRolloutsSection({ versions }: RuntimeRolloutsSectionProps
     },
   ];
 
+  const currentDefault = versions.find((version) => version.is_default);
+  const defaultNotice = t("platform:rollouts.defaultNotice", {
+    version: currentDefault?.version ?? "—",
+  });
   const hasPublished = versions.some((rt) => rt.status === "published");
   const hasActiveRollout = Boolean(
     query.data?.some(
@@ -265,6 +272,14 @@ export function RuntimeRolloutsSection({ versions }: RuntimeRolloutsSectionProps
           ) : null}
         </div>
       </div>
+      <div className="flex flex-wrap items-center gap-2 text-xs">
+        <span role="status">{defaultNotice}</span>
+        {onVersions ? (
+          <Button variant="outline" size="sm" onClick={onVersions}>
+            {t("platform:rollouts.reviewDefault")}
+          </Button>
+        ) : null}
+      </div>
       <DataTable
         columns={columns}
         data={query.data}
@@ -287,7 +302,7 @@ export function RuntimeRolloutsSection({ versions }: RuntimeRolloutsSectionProps
       {rollingBack ? (
         <ReasonDialog
           title={t("platform:rollouts.rollbackTitle", { version: versionLabel(rollingBack) })}
-          description={t("platform:rollouts.rollbackDescription")}
+          description={t("platform:rollouts.rollbackDescription") + " " + defaultNotice}
           label={t("platform:rollouts.rollbackReason")}
           confirmLabel={t("platform:rollouts.rollback")}
           optional

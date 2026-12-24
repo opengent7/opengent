@@ -65,7 +65,7 @@ func TestSandboxSchedulingLimits(t *testing.T) {
 		t: t, runtime: runtimeAddr, enroll: lp.enrollAddr, hub: lp.hubAddr, dirs: map[string]string{}, running: map[string]context.CancelFunc{}, calls: map[string]int{},
 	}}
 	platform.set(provider.ResourceLimits{MaxCPUMillis: 1000}, nil)
-	lp.built.Lifecycle.Sandboxes.Drivers["opensandbox"] = platform
+	lp.built.Lifecycle.Sandboxes.ReplaceFixtureDriver("opensandbox", platform)
 	lp.built.Targets.SetSandboxDrivers(map[string]service.SandboxDriver{"opensandbox": platform})
 	t.Cleanup(func() {
 		platform.mu.Lock()

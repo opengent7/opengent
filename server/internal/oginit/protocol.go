@@ -1,13 +1,17 @@
 package oginit
 
 import (
+	"bytes"
 	"encoding/json"
 	"errors"
 	"fmt"
+	"io"
 	"path"
 	"regexp"
 	"strings"
 	"time"
+
+	"github.com/opengent7/opengent/server/internal/domain"
 )
 
 const (
@@ -19,6 +23,7 @@ const (
 	OpIssueReaderSession = "issue_reader_session"
 	OpNextScheduledRun   = "next_scheduled_run"
 	OpSyncCapabilities   = "sync_capabilities"
+	OpRevokeCapabilities = "revoke_capabilities"
 	OpIssueDrainSession  = "issue_drain_session"
 	OpIssueAdminSession  = "issue_admin_session"
 	OpDrainState         = "drain_state"
@@ -58,9 +63,13 @@ var BreakGlassAllowedScopes = []string{"orchestration:read", "filesystem:read"}
 
 var breakGlassLabel = regexp.MustCompile(`^opengent-(?:break-glass|share)-bkg_[a-z0-9]{26}$`)
 
+func ValidGrantLabel(label string) bool {
+	return breakGlassLabel.MatchString(label)
+}
+
 func ValidBreakGlassPairing(scopes []string, label string) error {
-	if !breakGlassLabel.MatchString(label) {
-		return fmt.Errorf("invalid break-glass label %q", label)
+	if !ValidGrantLabel(label) {
+		return errors.New("invalid break-glass label")
 	}
 	if len(scopes) == 0 {
 		return errors.New("break-glass pairing needs at least one scope")
@@ -96,37 +105,43 @@ const (
 	EnvT3SecretStoreKeyFile       = "T3CODE_OPENGENT_SECRET_STORE_KEY_FILE"   //nolint:gosec // 环境变量名，不是凭据
 	EnvT3EgressProxy              = "T3CODE_OPENGENT_EGRESS_PROXY"            //nolint:gosec // 环境变量名，不是凭据
 	EnvEphemeralTmpfsMode         = "OPENGENT_EPHEMERAL_TMPFS_MODE"           //nolint:gosec // 挂载校验模式环境变量名，不是凭据
+	EnvT3ReservedPorts            = "T3CODE_OPENGENT_RESERVED_PORTS"
 	EphemeralTmpfsModeK8sEmptyDir = "k8s-emptydir"
 )
 
 type Request struct {
-	Op                     string            `json:"op"`
-	Env                    map[string]string `json:"env,omitempty"`
-	Files                  []File            `json:"files,omitempty"`
-	Secrets                []SecretFile      `json:"secrets,omitempty"`
-	T3SecretStoreKey       string            `json:"t3_secret_store_key,omitempty"`
-	Capabilities           json.RawMessage   `json:"capabilities,omitempty"`
-	Format                 int               `json:"format,omitempty"`
-	Scopes                 []string          `json:"scopes,omitempty"`
-	Label                  string            `json:"label,omitempty"`
-	ACP                    []ACPInstall      `json:"acp,omitempty"`
-	CLI                    []ACPInstall      `json:"cli,omitempty"`
-	SyncCLI                bool              `json:"sync_cli,omitempty"`
-	IDE                    *IDEOptions       `json:"ide,omitempty"`
-	Tail                   int               `json:"tail,omitempty"`
-	RunOpID                string            `json:"run_op_id,omitempty"`
-	Drain                  *DrainCommand     `json:"drain,omitempty"`
-	CapabilityBaseline     json.RawMessage   `json:"capability_baseline,omitempty"`
-	ManagedPolicy          json.RawMessage   `json:"managed_policy,omitempty"`
-	PersonalLoginDrivers   []string          `json:"personal_login_drivers,omitempty"`
-	AllowWarm              bool              `json:"allow_warm,omitempty"`
-	Verify                 *VerifyRequest    `json:"verify,omitempty"`
-	ConfigSeq              int64             `json:"config_seq,omitempty"`
-	InPlaceIdentityRepair  bool              `json:"in_place_identity_repair,omitempty"`
-	WarmOrReserveOnly      bool              `json:"warm_or_reserve_only,omitempty"`
-	ReserveOnly            bool              `json:"reserve_only,omitempty"`
-	ColdStartReservationID string            `json:"cold_start_reservation_id,omitempty"`
-	AbortPairingID         string            `json:"abort_pairing_id,omitempty"`
+	CapabilityRevocation *domain.CapabilityRevocation `json:"capability_revocation,omitempty"`
+
+	ReservedPorts          []int                     `json:"reserved_ports,omitempty"`
+	PolicyGeneration       int64                     `json:"policy_generation,omitempty"`
+	ManagedProjection      *domain.ManagedProjection `json:"managed_projection,omitempty"`
+	Op                     string                    `json:"op"`
+	Env                    map[string]string         `json:"env,omitempty"`
+	Files                  []File                    `json:"files,omitempty"`
+	Secrets                []SecretFile              `json:"secrets,omitempty"`
+	T3SecretStoreKey       string                    `json:"t3_secret_store_key,omitempty"`
+	Capabilities           json.RawMessage           `json:"capabilities,omitempty"`
+	Format                 int                       `json:"format,omitempty"`
+	Scopes                 []string                  `json:"scopes,omitempty"`
+	Label                  string                    `json:"label,omitempty"`
+	ACP                    []ACPInstall              `json:"acp,omitempty"`
+	CLI                    []ACPInstall              `json:"cli,omitempty"`
+	SyncCLI                bool                      `json:"sync_cli,omitempty"`
+	IDE                    *IDEOptions               `json:"ide,omitempty"`
+	Tail                   int                       `json:"tail,omitempty"`
+	RunOpID                string                    `json:"run_op_id,omitempty"`
+	Drain                  *DrainCommand             `json:"drain,omitempty"`
+	CapabilityBaseline     json.RawMessage           `json:"capability_baseline,omitempty"`
+	ManagedPolicy          json.RawMessage           `json:"managed_policy,omitempty"`
+	PersonalLoginDrivers   []string                  `json:"personal_login_drivers,omitempty"`
+	AllowWarm              bool                      `json:"allow_warm,omitempty"`
+	Verify                 *VerifyRequest            `json:"verify,omitempty"`
+	ConfigSeq              int64                     `json:"config_seq,omitempty"`
+	InPlaceIdentityRepair  bool                      `json:"in_place_identity_repair,omitempty"`
+	WarmOrReserveOnly      bool                      `json:"warm_or_reserve_only,omitempty"`
+	ReserveOnly            bool                      `json:"reserve_only,omitempty"`
+	ColdStartReservationID string                    `json:"cold_start_reservation_id,omitempty"`
+	AbortPairingID         string                    `json:"abort_pairing_id,omitempty"`
 }
 
 type DrainCommand struct {
@@ -195,35 +210,38 @@ func MSPtr(d time.Duration) *int64 {
 }
 
 type Response struct {
-	OK                     bool               `json:"ok"`
-	Error                  string             `json:"error,omitempty"`
-	Stale                  bool               `json:"stale,omitempty"`
-	Pairing                *Pairing           `json:"pairing,omitempty"`
-	Revoked                int                `json:"revoked,omitempty"`
-	Warnings               []string           `json:"warnings,omitempty"`
-	Removed                []string           `json:"removed,omitempty"`
-	ScrubbedSubscriptions  []string           `json:"scrubbed_subscriptions,omitempty"`
-	Status                 *Status            `json:"status,omitempty"`
-	Checks                 []Check            `json:"checks,omitempty"`
-	Token                  string             `json:"token,omitempty"`
-	NextScheduledRun       *time.Time         `json:"next_scheduled_run,omitempty"`
-	ACP                    []ACPInstallResult `json:"acp,omitempty"`
-	CLI                    []ACPInstallResult `json:"cli,omitempty"`
-	InstalledCLIOverrides  []string           `json:"installed_cli_overrides,omitempty"`
-	IDE                    *IDEStatus         `json:"ide,omitempty"`
-	Logs                   *LogTail           `json:"logs,omitempty"`
-	Drain                  *DrainState        `json:"drain,omitempty"`
-	CapabilityBaseline     json.RawMessage    `json:"capability_baseline,omitempty"`
-	Warm                   bool               `json:"warm,omitempty"`
-	Verify                 *VerifyResult      `json:"verify,omitempty"`
-	Timings                *ConfigureTimings  `json:"timings,omitempty"`
-	InstallsMatched        bool               `json:"installs_matched,omitempty"`
-	EffectiveRunOpID       string             `json:"effective_run_op_id,omitempty"`
-	ColdStartReservationID string             `json:"cold_start_reservation_id,omitempty"`
-	AppliedPolicyRunOpID   string             `json:"applied_policy_run_op_id,omitempty"`
-	OgInitBootEpoch        string             `json:"og_init_boot_epoch,omitempty"`
-	ObservedConfigSeq      int64              `json:"observed_config_seq,omitempty"`
-	CurrentProcessBootID   int64              `json:"current_process_boot_id,omitempty"`
+	CapabilityRevocation *domain.CapabilityRevocation `json:"capability_revocation,omitempty"`
+
+	PolicyReceipt          *domain.PolicyReceipt `json:"policy_receipt,omitempty"`
+	OK                     bool                  `json:"ok"`
+	Error                  string                `json:"error,omitempty"`
+	Stale                  bool                  `json:"stale,omitempty"`
+	Pairing                *Pairing              `json:"pairing,omitempty"`
+	Revoked                int                   `json:"revoked,omitempty"`
+	Warnings               []string              `json:"warnings,omitempty"`
+	Removed                []string              `json:"removed,omitempty"`
+	ScrubbedSubscriptions  []string              `json:"scrubbed_subscriptions,omitempty"`
+	Status                 *Status               `json:"status,omitempty"`
+	Checks                 []Check               `json:"checks,omitempty"`
+	Token                  string                `json:"token,omitempty"`
+	NextScheduledRun       *time.Time            `json:"next_scheduled_run,omitempty"`
+	ACP                    []ACPInstallResult    `json:"acp,omitempty"`
+	CLI                    []ACPInstallResult    `json:"cli,omitempty"`
+	InstalledCLIOverrides  []string              `json:"installed_cli_overrides,omitempty"`
+	IDE                    *IDEStatus            `json:"ide,omitempty"`
+	Logs                   *LogTail              `json:"logs,omitempty"`
+	Drain                  *DrainState           `json:"drain,omitempty"`
+	CapabilityBaseline     json.RawMessage       `json:"capability_baseline,omitempty"`
+	Warm                   bool                  `json:"warm,omitempty"`
+	Verify                 *VerifyResult         `json:"verify,omitempty"`
+	Timings                *ConfigureTimings     `json:"timings,omitempty"`
+	InstallsMatched        bool                  `json:"installs_matched,omitempty"`
+	EffectiveRunOpID       string                `json:"effective_run_op_id,omitempty"`
+	ColdStartReservationID string                `json:"cold_start_reservation_id,omitempty"`
+	AppliedPolicyRunOpID   string                `json:"applied_policy_run_op_id,omitempty"`
+	OgInitBootEpoch        string                `json:"og_init_boot_epoch,omitempty"`
+	ObservedConfigSeq      int64                 `json:"observed_config_seq,omitempty"`
+	CurrentProcessBootID   int64                 `json:"current_process_boot_id,omitempty"`
 }
 
 type LogTail struct {
@@ -236,11 +254,90 @@ type CapabilityReport struct {
 	Removed  []string `json:"removed,omitempty"`
 }
 
+func AccessFields(data []byte) (map[string]json.RawMessage, error) {
+	dec := json.NewDecoder(bytes.NewReader(data))
+	if token, err := dec.Token(); err != nil || token != json.Delim('{') {
+		return nil, errors.New("invalid access object")
+	}
+	fields := make(map[string]json.RawMessage)
+	for dec.More() {
+		token, err := dec.Token()
+		key, ok := token.(string)
+		if err != nil || !ok || fields[key] != nil {
+			return nil, errors.New("invalid or duplicate access field")
+		}
+		var raw json.RawMessage
+		if err := dec.Decode(&raw); err != nil {
+			return nil, errors.New("invalid access value")
+		}
+		fields[key] = raw
+	}
+	if token, err := dec.Token(); err != nil || token != json.Delim('}') {
+		return nil, errors.New("incomplete access object")
+	}
+	if _, err := dec.Token(); err != io.EOF {
+		return nil, errors.New("trailing access data")
+	}
+	return fields, nil
+}
+
+func ValidPairingID(id string) bool {
+	return id != "" && len(id) <= 256 && strings.TrimSpace(id) == id && !strings.ContainsAny(id, "\r\n\x00")
+}
+
+func ValidAbortReceipt(data []byte) bool {
+	fields, err := AccessFields(data)
+	return err == nil && string(fields["aborted"]) == "true" && (fields["ok"] == nil || string(fields["ok"]) == "true")
+}
+
 type Pairing struct {
 	ID         string   `json:"id"`
 	Credential string   `json:"credential"`
 	Scopes     []string `json:"scopes"`
 	ExpiresAt  string   `json:"expiresAt"`
+}
+
+func (p *Pairing) Valid() bool {
+	return p != nil && ValidPairingID(p.ID) && p.Credential != "" && p.Credential != p.ID &&
+		strings.TrimSpace(p.Credential) == p.Credential
+}
+
+func (p *Pairing) UnmarshalJSON(data []byte) error {
+	fields, err := AccessFields(data)
+	if err != nil {
+		return err
+	}
+	var out Pairing
+	for key, raw := range fields {
+		var dst any
+		switch key {
+		case "id":
+			dst = &out.ID
+		case "credential":
+			dst = &out.Credential
+		case "scopes":
+			dst = &out.Scopes
+		case "expiresAt", "expires_at":
+			if fields["expiresAt"] != nil && fields["expires_at"] != nil {
+				return errors.New("ambiguous pairing expiry")
+			}
+			dst = &out.ExpiresAt
+		default:
+			switch strings.ToLower(key) {
+			case "id", "credential", "scopes", "expiresat", "expires_at":
+				return errors.New("invalid pairing field")
+			}
+			continue
+		}
+		if json.Unmarshal(raw, dst) != nil {
+			return errors.New("invalid pairing receipt")
+		}
+	}
+	if !out.Valid() {
+		return errors.New("incomplete pairing receipt")
+	}
+	*p = out
+	return nil
 }
 
 const RestoreProtocolStagedV1 = "staged-v1"
@@ -251,27 +348,29 @@ type T3MigrationEntry struct {
 }
 
 type Status struct {
-	RestoreProtocol        string             `json:"restore_protocol,omitempty"`
-	CrossInstanceSanitize  bool               `json:"cross_instance_sanitize,omitempty"`
-	RuntimeRunning         bool               `json:"runtime_running"`
-	Restarts               int                `json:"restarts"`
-	RunRestarts            int                `json:"run_restarts,omitempty"`
-	LastExitCode           *int               `json:"last_exit_code,omitempty"`
-	RunOpID                string             `json:"run_op_id,omitempty"`
-	ManagedPolicy          bool               `json:"managed_policy,omitempty"`
-	RuntimeIdentityReady   bool               `json:"runtime_identity_ready,omitempty"`
-	SecretInjectionReady   bool               `json:"secret_injection_ready,omitempty"`
-	T3EphemeralReady       bool               `json:"t3_ephemeral_ready,omitempty"`
-	AppliedPolicyRunOpID   string             `json:"applied_policy_run_op_id,omitempty"`
-	OgInitBootEpoch        string             `json:"og_init_boot_epoch,omitempty"`
-	ObservedConfigSeq      int64              `json:"observed_config_seq,omitempty"`
-	CurrentProcessBootID   int64              `json:"current_process_boot_id,omitempty"`
-	ObservedProcessBootID  int64              `json:"observed_process_boot_id,omitempty"`
-	ObservedRunOpID        string             `json:"observed_run_op_id,omitempty"`
-	VerifiedMigrationState string             `json:"verified_migration_state,omitempty"`
-	RecordedMigrations     []T3MigrationEntry `json:"recorded_migrations,omitempty"`
-	WorkspaceDiskBytes     int64              `json:"workspace_disk_bytes,omitempty"`
-	AgentHomeDiskBytes     int64              `json:"agent_home_disk_bytes,omitempty"`
+	ManagedProjectionVersion int                   `json:"managed_projection_version,omitempty"`
+	PolicyReceipt            *domain.PolicyReceipt `json:"policy_receipt,omitempty"`
+	RestoreProtocol          string                `json:"restore_protocol,omitempty"`
+	CrossInstanceSanitize    bool                  `json:"cross_instance_sanitize,omitempty"`
+	RuntimeRunning           bool                  `json:"runtime_running"`
+	Restarts                 int                   `json:"restarts"`
+	RunRestarts              int                   `json:"run_restarts,omitempty"`
+	LastExitCode             *int                  `json:"last_exit_code,omitempty"`
+	RunOpID                  string                `json:"run_op_id,omitempty"`
+	ManagedPolicy            bool                  `json:"managed_policy,omitempty"`
+	RuntimeIdentityReady     bool                  `json:"runtime_identity_ready,omitempty"`
+	SecretInjectionReady     bool                  `json:"secret_injection_ready,omitempty"`
+	T3EphemeralReady         bool                  `json:"t3_ephemeral_ready,omitempty"`
+	AppliedPolicyRunOpID     string                `json:"applied_policy_run_op_id,omitempty"`
+	OgInitBootEpoch          string                `json:"og_init_boot_epoch,omitempty"`
+	ObservedConfigSeq        int64                 `json:"observed_config_seq,omitempty"`
+	CurrentProcessBootID     int64                 `json:"current_process_boot_id,omitempty"`
+	ObservedProcessBootID    int64                 `json:"observed_process_boot_id,omitempty"`
+	ObservedRunOpID          string                `json:"observed_run_op_id,omitempty"`
+	VerifiedMigrationState   string                `json:"verified_migration_state,omitempty"`
+	RecordedMigrations       []T3MigrationEntry    `json:"recorded_migrations,omitempty"`
+	WorkspaceDiskBytes       int64                 `json:"workspace_disk_bytes,omitempty"`
+	AgentHomeDiskBytes       int64                 `json:"agent_home_disk_bytes,omitempty"`
 }
 
 var envKey = regexp.MustCompile(`^[A-Z_][A-Z0-9_]{0,127}$`)
@@ -302,10 +401,18 @@ const (
 )
 
 func ValidModelSettingsFiles(files []File) error {
+	return validateModelFiles(files, false)
+}
+
+func validateModelSyncFiles(req Request) error {
+	return validateModelFiles(req.Files, req.ManagedProjection != nil)
+}
+
+func validateModelFiles(files []File, projected bool) error {
 	if err := ValidateFiles(files); err != nil {
 		return err
 	}
-	if len(files) == 0 || len(files) > 2 {
+	if (len(files) == 0 && !projected) || len(files) > 2 {
 		return errors.New("sync_models accepts one merged T3 settings file and an optional Pi models file")
 	}
 	var seenSettings, seenPi bool
@@ -313,6 +420,9 @@ func ValidModelSettingsFiles(files []File) error {
 		clean := path.Clean(f.Path)
 		switch clean {
 		case T3SettingsFile:
+			if projected {
+				return errors.New("projected model sync cannot write personal settings")
+			}
 			if seenSettings || !f.MergeJSON || f.Delete {
 				return errors.New("sync_models requires a single merged T3 settings file")
 			}
@@ -344,7 +454,7 @@ func ValidModelSettingsFiles(files []File) error {
 			return fmt.Errorf("sync_models cannot modify %q", f.Path)
 		}
 	}
-	if !seenSettings {
+	if !seenSettings && !projected {
 		return errors.New("sync_models requires a merged T3 settings file")
 	}
 	return nil

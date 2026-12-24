@@ -1028,6 +1028,23 @@ func (q *Queries) GetMcpServerForUpdate(ctx context.Context, arg GetMcpServerFor
 	return i, err
 }
 
+const getShadowedTenantMcp = `-- name: GetShadowedTenantMcp :one
+SELECT id FROM mcp_servers
+WHERE tenant_id = $1 AND scope = 'tenant' AND project_id = '' AND name = $2 AND status = 'active'
+`
+
+type GetShadowedTenantMcpParams struct {
+	TenantID string
+	Name     string
+}
+
+func (q *Queries) GetShadowedTenantMcp(ctx context.Context, arg GetShadowedTenantMcpParams) (string, error) {
+	row := q.db.QueryRow(ctx, getShadowedTenantMcp, arg.TenantID, arg.Name)
+	var id string
+	err := row.Scan(&id)
+	return id, err
+}
+
 const getSkill = `-- name: GetSkill :one
 SELECT id, tenant_id, scope, project_id, name, description, applicable_agents, status, current_version_id, created_by, created_at, updated_at, project_ref_id FROM skills WHERE tenant_id = $1 AND id = $2
 `
@@ -1831,7 +1848,7 @@ func (q *Queries) ListPendingCapabilityDrainHoldersScope(ctx context.Context, ar
 }
 
 const listRunningInstancesForSync = `-- name: ListRunningInstancesForSync :many
-SELECT id, tenant_id, project_id, owner_id, name, state, desired_state, target_id, node_id, instance_class, cpu_millis, memory_bytes, disk_bytes, runtime_version_id, image, sandbox_runtime, actual_state, actual_detail, status_reason, status_message, delete_after, pinned, last_active_at, state_changed_at, created_at, updated_at, sandbox_level, keep_awake_until, session_revoke_version, actual_state_changed_at, node_recovery_attempts, node_recovery_not_before, tunnel_cert_serial, snapshot_key, reclaim_notice_ref, reclaim_notice_day, reclaim_notice_at, archive_snapshot_id, archive_expires_at, pending_runtime_version_id, next_scheduled_run_at, data_generation, custom_image_id, custom_image_build_id, pending_image, platform_entry, image_warning, session_deadline, session_checked_at, sandbox_image, sandbox_runtime_version_id, egress_warning, session_warned_at, rebuild_warning, model_restart_required_at, agent_versions, model_platform_restarted_at, environment_id_status, environment_id_run_op_id, revision, capability_restart_required_at, capability_platform_restarted_at, delivered_direct_mcp_run_op_id, delivered_direct_mcp_env_keys, mcp_gateway_unsupported_servers, capability_sync_revision, runtime_run_op_id, last_ensure_op_id, data_class, resolved_agent_versions, desired_managed_policy_digest, applied_managed_policy_digest, policy_restart_required_at, policy_platform_restarted_at, last_runtime_rollout_id, runtime_version_mutation_seq, t3_migration_config_seq, t3_migration_observed_run_op_id, t3_migration_boot_epoch, t3_migration_max_seen_boot_id, t3_recorded_migrations, t3_migration_unverified_runtime_id FROM agent_instances
+SELECT id, tenant_id, project_id, owner_id, name, state, desired_state, target_id, node_id, instance_class, cpu_millis, memory_bytes, disk_bytes, runtime_version_id, image, sandbox_runtime, actual_state, actual_detail, status_reason, status_message, delete_after, pinned, last_active_at, state_changed_at, created_at, updated_at, sandbox_level, keep_awake_until, session_revoke_version, actual_state_changed_at, node_recovery_attempts, node_recovery_not_before, tunnel_cert_serial, snapshot_key, reclaim_notice_ref, reclaim_notice_day, reclaim_notice_at, archive_snapshot_id, archive_expires_at, pending_runtime_version_id, next_scheduled_run_at, data_generation, custom_image_id, custom_image_build_id, pending_image, platform_entry, image_warning, session_deadline, session_checked_at, sandbox_image, sandbox_runtime_version_id, egress_warning, session_warned_at, rebuild_warning, model_restart_required_at, agent_versions, model_platform_restarted_at, environment_id_status, environment_id_run_op_id, revision, capability_restart_required_at, capability_platform_restarted_at, delivered_direct_mcp_run_op_id, delivered_direct_mcp_env_keys, mcp_gateway_unsupported_servers, capability_sync_revision, runtime_run_op_id, last_ensure_op_id, data_class, resolved_agent_versions, desired_managed_policy_digest, applied_managed_policy_digest, policy_restart_required_at, policy_platform_restarted_at, last_runtime_rollout_id, runtime_version_mutation_seq, t3_migration_config_seq, t3_migration_observed_run_op_id, t3_migration_boot_epoch, t3_migration_max_seen_boot_id, t3_recorded_migrations, t3_migration_unverified_runtime_id, policy_generation, policy_remote_pending, policy_receipt, policy_receipt_seq, capability_desired_revision, capability_desired_digest, capability_desired_grants, capability_applied_grants, capability_revocation_pending, data_owner_op_id, data_dispatched, data_verified FROM agent_instances
 WHERE tenant_id = $1 AND state = 'running' AND (node_id IS NOT NULL OR target_id IS NOT NULL)
   AND ($2::text IS NULL OR id = $2)
 `
@@ -1933,6 +1950,18 @@ func (q *Queries) ListRunningInstancesForSync(ctx context.Context, arg ListRunni
 			&i.T3MigrationMaxSeenBootID,
 			&i.T3RecordedMigrations,
 			&i.T3MigrationUnverifiedRuntimeID,
+			&i.PolicyGeneration,
+			&i.PolicyRemotePending,
+			&i.PolicyReceipt,
+			&i.PolicyReceiptSeq,
+			&i.CapabilityDesiredRevision,
+			&i.CapabilityDesiredDigest,
+			&i.CapabilityDesiredGrants,
+			&i.CapabilityAppliedGrants,
+			&i.CapabilityRevocationPending,
+			&i.DataOwnerOpID,
+			&i.DataDispatched,
+			&i.DataVerified,
 		); err != nil {
 			return nil, err
 		}
@@ -2082,6 +2111,49 @@ func (q *Queries) ListSkills(ctx context.Context, tenantID string) ([]Skill, err
 		return nil, err
 	}
 	return items, nil
+}
+
+const lockMcpAssignments = `-- name: LockMcpAssignments :exec
+SELECT id FROM mcp_servers WHERE tenant_id = $1 AND id = ANY($2::text[]) ORDER BY id FOR UPDATE
+`
+
+type LockMcpAssignmentsParams struct {
+	TenantID string
+	Ids      []string
+}
+
+func (q *Queries) LockMcpAssignments(ctx context.Context, arg LockMcpAssignmentsParams) error {
+	_, err := q.db.Exec(ctx, lockMcpAssignments, arg.TenantID, arg.Ids)
+	return err
+}
+
+const lockMcpName = `-- name: LockMcpName :exec
+SELECT pg_advisory_xact_lock(hashtextextended('opengent.mcp_name:' || $1::text || ':' || $2::text, 0))
+`
+
+type LockMcpNameParams struct {
+	TenantID string
+	Name     string
+}
+
+// scope: tenant 同名项目和租户条目可并发创建，按租户和名称串行化覆盖关系。
+func (q *Queries) LockMcpName(ctx context.Context, arg LockMcpNameParams) error {
+	_, err := q.db.Exec(ctx, lockMcpName, arg.TenantID, arg.Name)
+	return err
+}
+
+const lockPluginAssignments = `-- name: LockPluginAssignments :exec
+SELECT id FROM agent_plugins WHERE tenant_id = $1 AND id = ANY($2::text[]) ORDER BY id FOR UPDATE
+`
+
+type LockPluginAssignmentsParams struct {
+	TenantID string
+	Ids      []string
+}
+
+func (q *Queries) LockPluginAssignments(ctx context.Context, arg LockPluginAssignmentsParams) error {
+	_, err := q.db.Exec(ctx, lockPluginAssignments, arg.TenantID, arg.Ids)
+	return err
 }
 
 const markCapabilityDrainHolderReleasing = `-- name: MarkCapabilityDrainHolderReleasing :execrows
@@ -2342,6 +2414,88 @@ func (q *Queries) RecordInstanceModelPlatformRestart(ctx context.Context, arg Re
 	return err
 }
 
+const revokeCapabilityGrants = `-- name: RevokeCapabilityGrants :execrows
+WITH candidates AS MATERIALIZED (
+    SELECT a.id, a.tenant_id, a.state, a.policy_generation,
+           CASE WHEN a.policy_generation = 0 THEN
+               coalesce(a.capability_desired_grants && $2::text[], a.capability_sync_revision > 0)
+               -- 个人工具可在启动后添加。旧端即使没有平台 MCP，也可能仍允许个人工具。
+               OR ('personal' = ANY($2::text[])
+                   AND a.state IN ('running', 'provisioning', 'starting', 'waking', 'restarting', 'rebuilding')
+                   AND NOT coalesce('native_sync' = ANY(a.capability_desired_grants), false))
+           ELSE
+               coalesce(a.capability_applied_grants && $3::text[], false)
+               OR (a.state <> 'running' AND coalesce(a.capability_desired_grants && $3::text[], false))
+               OR (a.capability_applied_grants IS NULL AND a.capability_sync_revision > 0)
+           END AS withdrawn
+    FROM agent_instances a
+    WHERE a.tenant_id = $1
+      AND a.state NOT IN ('purged', 'archived', 'stopped', 'hibernated')
+      AND (a.policy_generation > 0 OR ($2::text[] IS NOT NULL
+           AND NOT ($4::boolean AND a.state = 'running'
+                    AND coalesce('native_sync' = ANY(a.capability_desired_grants), false))))
+      AND ($5::text = '' OR a.project_id = $5)
+      AND ($6::text = '' OR a.id = $6)
+      AND NOT (a.project_id = ANY(COALESCE($7::text[], '{}'::text[])))
+      AND (a.state <> 'running' OR a.capability_applied_grants IS NULL
+           OR a.capability_applied_grants && $3::text[])
+      AND ($8::text = '' OR (
+           NOT EXISTS (
+               SELECT 1 FROM instance_capabilities c
+               WHERE c.tenant_id = a.tenant_id AND c.instance_id = a.id AND c.enabled
+                 AND c.capability_type = $9 AND c.capability_id = $8
+           )
+           AND NOT EXISTS (
+               SELECT 1 FROM capability_assignments p
+               WHERE p.tenant_id = a.tenant_id AND p.project_id = a.project_id AND p.mode = 'default'
+                 AND p.capability_type = $9 AND p.capability_id = $8
+           )
+      ))
+    ORDER BY a.id FOR UPDATE
+)
+UPDATE agent_instances AS i
+SET policy_generation = i.policy_generation + c.withdrawn::int,
+    policy_remote_pending = i.policy_remote_pending OR c.withdrawn,
+    capability_revocation_pending = i.capability_revocation_pending OR c.withdrawn,
+    updated_at = CASE WHEN c.withdrawn THEN now() ELSE i.updated_at END
+FROM candidates c
+WHERE i.tenant_id = $1 AND i.tenant_id = c.tenant_id AND i.id = c.id
+  AND (c.withdrawn OR c.policy_generation = 0 OR c.state IN ('provisioning', 'starting', 'waking', 'restarting', 'rebuilding'))
+`
+
+type RevokeCapabilityGrantsParams struct {
+	TenantID         string
+	LegacyKeys       []string
+	Keys             []string
+	AllowNativeSync  bool
+	ProjectID        string
+	InstanceID       string
+	RetainedProjects []string
+	OptionalID       string
+	OptionalType     string
+}
+
+// 正在启动的实例即使还没有投递记录，也要写出新行版本。并发 REPEATABLE READ 的
+// 首次投递会重试并读到最新授权。旧端没有应用回执，按可能驻留的 MCP 集合判断。
+// legacy_keys 为 NULL 时不涉及旧端，空数组只命中没有历史授权明细的旧实例。
+func (q *Queries) RevokeCapabilityGrants(ctx context.Context, arg RevokeCapabilityGrantsParams) (int64, error) {
+	result, err := q.db.Exec(ctx, revokeCapabilityGrants,
+		arg.TenantID,
+		arg.LegacyKeys,
+		arg.Keys,
+		arg.AllowNativeSync,
+		arg.ProjectID,
+		arg.InstanceID,
+		arg.RetainedProjects,
+		arg.OptionalID,
+		arg.OptionalType,
+	)
+	if err != nil {
+		return 0, err
+	}
+	return result.RowsAffected(), nil
+}
+
 const setCapabilityDrainHolderUnackedStopAttempt = `-- name: SetCapabilityDrainHolderUnackedStopAttempt :exec
 UPDATE capability_drain_holders
 SET unacked_stop_attempt = $1
@@ -2364,26 +2518,66 @@ func (q *Queries) SetCapabilityDrainHolderUnackedStopAttempt(ctx context.Context
 	return err
 }
 
+const setInstanceCapabilityDesired = `-- name: SetInstanceCapabilityDesired :execrows
+UPDATE agent_instances
+SET capability_desired_revision = $1, capability_desired_digest = $2,
+    capability_desired_grants = $3::text[],
+    capability_revocation_pending = capability_revocation_pending OR $4::boolean,
+    policy_remote_pending = policy_remote_pending OR $4::boolean
+WHERE tenant_id = $5 AND id = $6 AND state <> 'purged'
+  AND capability_desired_revision < $1 AND capability_sync_revision < $1
+`
+
+type SetInstanceCapabilityDesiredParams struct {
+	Revision int64
+	Digest   []byte
+	Grants   []string
+	Revoke   bool
+	TenantID string
+	ID       string
+}
+
+func (q *Queries) SetInstanceCapabilityDesired(ctx context.Context, arg SetInstanceCapabilityDesiredParams) (int64, error) {
+	result, err := q.db.Exec(ctx, setInstanceCapabilityDesired,
+		arg.Revision,
+		arg.Digest,
+		arg.Grants,
+		arg.Revoke,
+		arg.TenantID,
+		arg.ID,
+	)
+	if err != nil {
+		return 0, err
+	}
+	return result.RowsAffected(), nil
+}
+
 const setInstanceDeliveredDirectMCPEnvKeys = `-- name: SetInstanceDeliveredDirectMCPEnvKeys :exec
 UPDATE agent_instances
 SET delivered_direct_mcp_run_op_id = $1,
     runtime_run_op_id = COALESCE(NULLIF($1::text, ''), runtime_run_op_id),
     delivered_direct_mcp_env_keys = $2::text[],
+    capability_desired_grants = CASE
+        WHEN policy_generation = 0 AND $3::bigint > capability_sync_revision
+        THEN coalesce($4::text[], capability_desired_grants)
+        ELSE capability_desired_grants
+    END,
     mcp_gateway_unsupported_servers = CASE
-        WHEN $3::bigint > capability_sync_revision THEN $4::text[]
+        WHEN $3::bigint > capability_sync_revision THEN $5::text[]
         ELSE mcp_gateway_unsupported_servers
     END,
     capability_sync_revision = CASE
         WHEN $3::bigint > capability_sync_revision THEN $3::bigint
         ELSE capability_sync_revision
     END
-WHERE tenant_id = $5 AND id = $6
+WHERE tenant_id = $6 AND id = $7
 `
 
 type SetInstanceDeliveredDirectMCPEnvKeysParams struct {
 	RunOpID                      pgtype.Text
 	DeliveredDirectMcpEnvKeys    []string
 	Revision                     int64
+	ColdLegacyMcpGrants          []string
 	McpGatewayUnsupportedServers []string
 	TenantID                     string
 	ID                           string
@@ -2395,6 +2589,7 @@ func (q *Queries) SetInstanceDeliveredDirectMCPEnvKeys(ctx context.Context, arg 
 		arg.RunOpID,
 		arg.DeliveredDirectMcpEnvKeys,
 		arg.Revision,
+		arg.ColdLegacyMcpGrants,
 		arg.McpGatewayUnsupportedServers,
 		arg.TenantID,
 		arg.ID,
@@ -2439,6 +2634,27 @@ func (q *Queries) SkillVersionNumbers(ctx context.Context, tenantID string) ([]S
 		return nil, err
 	}
 	return items, nil
+}
+
+const trackLegacyMCPGrants = `-- name: TrackLegacyMCPGrants :execrows
+UPDATE agent_instances SET capability_desired_grants = $1::text[]
+WHERE tenant_id = $2 AND id = $3 AND state <> 'purged'
+  AND policy_generation = 0 AND capability_desired_revision = 0
+`
+
+type TrackLegacyMCPGrantsParams struct {
+	Grants   []string
+	TenantID string
+	ID       string
+}
+
+// No receipt on old runtimes. Retain every possible grant until a confirmed cold configuration.
+func (q *Queries) TrackLegacyMCPGrants(ctx context.Context, arg TrackLegacyMCPGrantsParams) (int64, error) {
+	result, err := q.db.Exec(ctx, trackLegacyMCPGrants, arg.Grants, arg.TenantID, arg.ID)
+	if err != nil {
+		return 0, err
+	}
+	return result.RowsAffected(), nil
 }
 
 const updateAgentPlugin = `-- name: UpdateAgentPlugin :one

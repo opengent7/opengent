@@ -75,7 +75,7 @@ func ApplyCapabilities(ctx context.Context, e capsync.Env, p capsync.Plan) error
 			"name": "OpenGent", "base_url": cp.BaseURL, "env_key": cp.EnvKey, "wire_api": "responses",
 		}
 	}
-	for _, s := range capsync.For(p.MCP, Agent) {
+	for _, s := range capsync.AdapterMCP(e.Report, p.MCP, Agent) {
 		if v, ok := mcpServer(e, s); ok {
 			m.Sections["mcp_servers"][s.Name] = v
 			m.Origins["mcp_servers"][s.Name] = s.Origin()
@@ -169,9 +169,13 @@ func syncPlugins(ctx context.Context, e capsync.Env, plugins []capsync.Plugin) e
 	if len(plugins) == 0 && len(prev.Installed) == 0 {
 		return nil
 	}
+	failures := len(e.Report.Failures)
 	built, err := capsync.BuildMarketplace(e, marketplace, plugins)
 	if err != nil {
 		return fmt.Errorf("codex marketplace: %w", err)
+	}
+	if len(e.Report.Failures) > failures {
+		return capsync.SavePluginState(e, pluginState, prev)
 	}
 	want := map[string]string{}
 	for _, p := range built {

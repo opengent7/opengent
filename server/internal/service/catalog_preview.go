@@ -63,7 +63,7 @@ func (s *CatalogService) PreviewAgentVersionResolution(ctx context.Context, ref 
 		}
 		policy, err := domain.ParseAgentVersionPolicy(a.VersionPolicy)
 		if err != nil {
-			policy = domain.DefaultAgentVersionPolicy()
+			return err
 		}
 		platformRange := policy.Range
 		if rangeOverride != nil {
@@ -88,26 +88,26 @@ func (s *CatalogService) PreviewAgentVersionResolution(ctx context.Context, ref 
 		if err != nil {
 			return err
 		}
-		overrideVer := ""
-		if a.Kind != domain.AgentKindACP {
-			overrideVer = activeOverrideVersionByKey(overrides)[a.Key]
-		}
-
-		cands := buildAgentCandidates(versions, imageVer)
+		rtCtx.overrideBlocks = applyOverrideBlocks([]sqlc.AgentDefinition{a}, versions, overrides)
+		override := catalogOverrides(overrides, rtCtx, agentDeliveryCatalog{agents: []sqlc.AgentDefinition{a}, versions: versions})[a.Key]
+		cands := buildAgentCandidates(versions, rtCtx.imageCandidate(a))
 		resolveOne := func(ch, tenantRange, pinnedID string) AgentVersionResolutionOutcome {
-			if overrideVer != "" {
-				return AgentVersionResolutionOutcome{Version: overrideVer, Source: domain.VersionSourceOverride}
+			if override.version != "" {
+				return AgentVersionResolutionOutcome{Version: override.version, Source: domain.VersionSourceOverride}
 			}
-			res := domain.ResolveAgentVersion(domain.AgentVersionResolveInput{
+			res := resolveCatalogVersion(a.Kind, versions, domain.AgentVersionResolveInput{
 				Candidates:        cands,
 				PlatformRange:     platformRange,
 				TenantRange:       tenantRange,
 				PinnedVersionID:   pinnedID,
 				Channel:           ch,
 				RuntimeVersion:    rtCtx.version,
-				RuntimeConstraint: rtCtx.constraints[a.Key],
+				RuntimeConstraint: rtCtx.agentConstraint(a),
 				UpgradePolicy:     domain.TenantAgentUpgradeFollowLatest,
 			})
+			if override.pendingPlatform && res.Warning == "" {
+				res.Warning = "override_platform_pending"
+			}
 			return AgentVersionResolutionOutcome{
 				Version: res.Candidate.Version,
 				Source:  res.Source,
@@ -157,7 +157,7 @@ func (s *CatalogService) PreviewAgentVersionResolution(ctx context.Context, ref 
 			RuntimeVersion:  rtCtx.version,
 			ImageVersion:    imageVer,
 			PlatformRange:   platformRange,
-			OverrideVersion: overrideVer,
+			OverrideVersion: override.version,
 			DefaultStable:   resolveOne("stable", "", ""),
 			DefaultBeta:     resolveOne("beta", "", ""),
 			Tenants:         tenants,

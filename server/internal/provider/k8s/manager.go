@@ -37,8 +37,9 @@ func RunPlatformReconciler(ctx context.Context, cfg *rest.Config, leaderNamespac
 	}
 	managed := labels.SelectorFromSet(labels.Set{LabelManagedBy: ManagedBy})
 	byObject := map[client.Object]cache.ByObject{
-		&corev1.Pod{}:         {Label: managed},
-		&appsv1.StatefulSet{}: {Label: managed},
+		&corev1.Pod{}:                   {Label: managed},
+		&corev1.PersistentVolumeClaim{}: {Label: managed},
+		&appsv1.StatefulSet{}:           {Label: managed},
 	}
 	mgr, err := ctrl.NewManager(cfg, ctrl.Options{
 		Scheme:                        scheme,

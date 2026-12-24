@@ -68,8 +68,12 @@ func (s *CatalogService) ListTenantAgents(ctx context.Context) ([]TenantAgentVie
 			return err
 		}
 		rtCtx := loadDefaultRuntimeVersionContext(ctx, q)
-		overrides, _ := q.ListRuntimeCLIOverrides(ctx)
-		activeOverrideByKey := activeOverrideVersionByKey(overrides)
+		overrides, err := q.ListRuntimeCLIOverrides(ctx)
+		if err != nil {
+			return err
+		}
+		rtCtx.overrideBlocks = applyOverrideBlocks(agents, versions, overrides)
+		activeOverrideByKey := catalogOverrides(overrides, rtCtx, agentDeliveryCatalog{agents: agents, versions: versions})
 
 		byAgent := map[string]sqlc.TenantAgent{}
 		for _, r := range rows {
@@ -78,7 +82,7 @@ func (s *CatalogService) ListTenantAgents(ctx context.Context) ([]TenantAgentVie
 		out = make([]TenantAgentView, 0, len(agents))
 		for _, a := range agents {
 			row, configured := byAgent[a.ID]
-			v, err := tenantAgentView(a, row, configured, versionsForAgent(versions, a.ID), types, rtCtx, activeOverrideByKey[a.Key])
+			v, err := tenantAgentView(a, row, configured, versionsForAgent(versions, a.ID), types, rtCtx, activeOverrideByKey[a.Key].version)
 			if err != nil {
 				return err
 			}
@@ -169,6 +173,20 @@ func (s *CatalogService) UpdateTenantAgent(ctx context.Context, ref string, in T
 				if err != nil {
 					return notFoundOr(err, "agent version")
 				}
+				if v.Status == domain.AgentVersionPublished {
+					versions, err := q.ListAgentVersions(ctx, a.ID)
+					if err != nil {
+						return err
+					}
+					overrides, err := q.ListRuntimeCLIOverrides(ctx)
+					if err != nil {
+						return err
+					}
+					applyOverrideBlocks([]sqlc.AgentDefinition{a}, versions, overrides)
+					if domain.BlockedAgentBuilds(buildAgentCandidates(versions, "")).Contains(ver) {
+						return invalidArgument("pinned_version", domain.ErrPinnedVersionNotPublished)
+					}
+				}
 				if err := domain.ValidateTenantAgentUpdate(a.Kind, false, v.Status, ""); err != nil {
 					return errs.Wrap(errs.CodeInvalidArgument, err.Error(), err).WithDetails(map[string]any{"field": "pinned_version", "status": v.Status})
 				}
@@ -251,9 +269,13 @@ func (s *CatalogService) loadTenantAgent(ctx context.Context, q *sqlc.Queries, t
 		return err
 	}
 	rtCtx := loadDefaultRuntimeVersionContext(ctx, q)
-	overrides, _ := q.ListRuntimeCLIOverrides(ctx)
-	activeOverrideByKey := activeOverrideVersionByKey(overrides)
-	*out, err = tenantAgentView(a, row, configured, versions, types, rtCtx, activeOverrideByKey[a.Key])
+	overrides, err := q.ListRuntimeCLIOverrides(ctx)
+	if err != nil {
+		return err
+	}
+	rtCtx.overrideBlocks = applyOverrideBlocks([]sqlc.AgentDefinition{a}, versions, overrides)
+	activeOverrideByKey := catalogOverrides(overrides, rtCtx, agentDeliveryCatalog{agents: []sqlc.AgentDefinition{a}, versions: versions})
+	*out, err = tenantAgentView(a, row, configured, versions, types, rtCtx, activeOverrideByKey[a.Key].version)
 	return err
 }
 
@@ -291,9 +313,30 @@ func versionsForAgent(versions []sqlc.AgentVersion, agentID string) []sqlc.Agent
 }
 
 type runtimeVersionContext struct {
-	version       string
-	installedCLIs map[string]string
-	constraints   map[string]string
+	version        string
+	installedCLIs  map[string]string
+	constraints    map[string]string
+	overrideBlocks map[string]domain.AgentBuildBlocks
+}
+
+func (rt runtimeVersionContext) imageCandidate(a sqlc.AgentDefinition) string {
+	version := rt.installedCLIs[a.Key]
+	if a.Kind == domain.AgentKindACP || rt.overrideBlocks[a.ID].Contains(version) {
+		return ""
+	}
+	return version
+}
+
+func (rt runtimeVersionContext) agentConstraint(a sqlc.AgentDefinition) string {
+	canonical, ok := rt.constraints[a.Key]
+	legacy, found := rt.constraints[a.ID]
+	if !found || a.ID == "" || a.ID == a.Key {
+		return canonical
+	}
+	if ok && canonical != legacy {
+		return "conflicting agent constraints"
+	}
+	return legacy
 }
 
 func loadDefaultRuntimeVersionContext(ctx context.Context, q *sqlc.Queries) runtimeVersionContext {
@@ -341,6 +384,60 @@ func buildAgentCandidates(versions []sqlc.AgentVersion, imageVersion string) []d
 	return cands
 }
 
+func resolveCatalogVersion(kind string, versions []sqlc.AgentVersion, in domain.AgentVersionResolveInput) domain.AgentVersionResolveResult {
+	if kind != domain.AgentKindBuiltin {
+		return domain.ResolveAgentVersion(in)
+	}
+	restricted := managedBuildRestrictions(versions, in.RuntimeVersion)
+	pinnedVersion := ""
+	if in.TenantRange == "" && in.PinnedVersionID != "" {
+		blocks := domain.BlockedAgentBuilds(in.Candidates)
+		for _, c := range in.Candidates {
+			if c.ID != in.PinnedVersionID || c.Status != domain.AgentVersionPublished || blocks.Contains(c.Version) {
+				continue
+			}
+			if restricted.Contains(c.Version) {
+				return domain.ResolveAgentVersion(domain.AgentVersionResolveInput{})
+			}
+			pinnedVersion = c.Version
+			break
+		}
+	}
+	if len(restricted) > 0 {
+		in.Candidates = slices.DeleteFunc(slices.Clone(in.Candidates), func(c domain.AgentVersionCandidate) bool {
+			return restricted.Contains(c.Version)
+		})
+	}
+	result := domain.ResolveAgentVersion(in)
+	if !result.Candidate.IsImage {
+		return result
+	}
+	image := result.Candidate.Version
+	in.Candidates = slices.DeleteFunc(slices.Clone(in.Candidates), func(c domain.AgentVersionCandidate) bool {
+		return c.IsImage
+	})
+	pinned := pinnedVersion != ""
+	if result.Source == domain.VersionSourceFallbackImage || (pinned && !domain.SameAgentBuildString(pinnedVersion, image)) {
+		return domain.ResolveAgentVersion(in)
+	}
+	plan := agentDeliveryPlan{input: in, eligible: make(map[string]bool)}
+	sv, _ := domain.ParseAgentSemver(image)
+	for _, c := range in.Candidates {
+		other, err := domain.ParseAgentSemver(c.Version)
+		if err != nil || !domain.SameAgentBuild(sv, other) || (pinned && c.ID != in.PinnedVersionID) {
+			continue
+		}
+		single := in
+		single.Candidates = []domain.AgentVersionCandidate{c}
+		plan.eligible[c.ID] = domain.ResolveAgentVersion(single).Source == domain.VersionSourceVersion &&
+			domain.AgentVersionCompatible(c.Version, c.CompatibleRuntime, in.RuntimeVersion, in.RuntimeConstraint)
+	}
+	if plan.imageVersionAllowed(image, in.Candidates, pinned) {
+		return result
+	}
+	return domain.ResolveAgentVersion(in)
+}
+
 func tenantAgentView(
 	a sqlc.AgentDefinition,
 	row sqlc.TenantAgent,
@@ -350,10 +447,7 @@ func tenantAgentView(
 	rtCtx runtimeVersionContext,
 	overrideVersion string,
 ) (TenantAgentView, error) {
-	policy, err := domain.ParseAgentVersionPolicy(a.VersionPolicy)
-	if err != nil {
-		policy = domain.DefaultAgentVersionPolicy()
-	}
+	policy, policyErr := domain.ParseAgentVersionPolicy(a.VersionPolicy)
 	imageVer := ""
 	if a.Kind != domain.AgentKindACP {
 		imageVer = rtCtx.installedCLIs[a.Key]
@@ -377,7 +471,6 @@ func tenantAgentView(
 		Channel:           channel,
 		VersionRange:      versionRange,
 		UpgradePolicy:     upgradePolicy,
-		PlatformRange:     policy.Range,
 		ImageVersion:      imageVer,
 	}
 
@@ -402,20 +495,26 @@ func tenantAgentView(
 		}
 	}
 
+	if policyErr != nil {
+		out.EffectiveSource = domain.VersionSourceNone
+		return out, nil
+	}
+	out.PlatformRange = policy.Range
+	candidates := buildAgentCandidates(versions, rtCtx.imageCandidate(a))
 	if a.Kind != domain.AgentKindACP && overrideVersion != "" {
 		out.EffectiveVersion = overrideVersion
 		out.EffectiveSource = domain.VersionSourceOverride
 		return out, nil
 	}
 
-	res := domain.ResolveAgentVersion(domain.AgentVersionResolveInput{
-		Candidates:        buildAgentCandidates(versions, imageVer),
+	res := resolveCatalogVersion(a.Kind, versions, domain.AgentVersionResolveInput{
+		Candidates:        candidates,
 		PlatformRange:     policy.Range,
 		TenantRange:       versionRange,
 		PinnedVersionID:   pinnedID,
 		Channel:           channel,
 		RuntimeVersion:    rtCtx.version,
-		RuntimeConstraint: rtCtx.constraints[a.Key],
+		RuntimeConstraint: rtCtx.agentConstraint(a),
 		UpgradePolicy:     domain.TenantAgentUpgradeFollowLatest,
 	})
 	out.EffectiveVersion = res.Candidate.Version

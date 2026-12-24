@@ -25,8 +25,10 @@ import (
 
 	"github.com/opengent7/opengent/server/internal/app"
 	"github.com/opengent7/opengent/server/internal/config"
+	"github.com/opengent7/opengent/server/internal/domain"
 	"github.com/opengent7/opengent/server/internal/oginit"
 	"github.com/opengent7/opengent/server/internal/pkg/ids"
+	"github.com/opengent7/opengent/server/internal/provider/sandbox"
 	"github.com/opengent7/opengent/server/internal/runtimeagent"
 	"github.com/opengent7/opengent/server/internal/store"
 	"github.com/opengent7/opengent/server/internal/store/sqlc"
@@ -41,6 +43,11 @@ type lifecyclePlatform struct {
 }
 
 func startLifecyclePlatform(t *testing.T, mutate ...func(*config.Server)) *lifecyclePlatform {
+	t.Helper()
+	return startLifecyclePlatformWithDrivers(t, nil, mutate...)
+}
+
+func startLifecyclePlatformWithDrivers(t *testing.T, extensions []sandbox.Registration, mutate ...func(*config.Server)) *lifecyclePlatform {
 	t.Helper()
 	controlLis, err := net.Listen("tcp", "127.0.0.1:0")
 	if err != nil {
@@ -61,7 +68,7 @@ func startLifecyclePlatform(t *testing.T, mutate ...func(*config.Server)) *lifec
 		if cfg.Tunnel.EnrollListenAddr != "" {
 			enrollListen = cfg.Tunnel.EnrollListenAddr
 		}
-	})
+	}, extensions...)
 	np := startNodePlatformListen(t, built, built.Nodes, enrollListen)
 	cert, err := built.CA.IssueServer([]string{"localhost"}, time.Hour)
 	if err != nil {
@@ -176,6 +183,11 @@ func (f *fakeNode) HandleControl(ctx context.Context, msg *tunnelv1.ControlMessa
 			Ok:                    ok,
 			StorageAbsentVerified: ok && state == "missing",
 		}
+		if ensure := msg.GetEnsure(); ok && ensure != nil && ensure.AllowCreateData != nil {
+			res.DataOwnerOpId = ensure.GetDataOwnerOpId()
+			res.DataGeneration = ensure.GetDataGeneration()
+			res.DataVerified = res.DataOwnerOpId != "" && res.DataGeneration >= 0
+		}
 		if !ok {
 			f.mu.Lock()
 			res.ErrorCode = f.ensureErrorCode
@@ -251,6 +263,9 @@ type fakeRuntime struct {
 	lastLogTail             atomic.Int32
 	modelGateway            atomic.Bool
 	mcpGateway              atomic.Bool
+	managedPolicy           atomic.Bool
+	projection              atomic.Bool
+	appliedPolicy           runtimeagent.SyncResult
 	modelsRestart           atomic.Bool
 	models                  []runtimeagent.ModelsRequest
 	onRunVerify             func(oginit.VerifyRequest) (*oginit.VerifyResult, error)
@@ -339,6 +354,37 @@ func (r *fakeRuntime) matchesRunOpLocked(runOpID string) bool {
 	return false
 }
 
+const fakePolicyBootEpoch = "delivery-test-boot"
+
+func expandProjectedConfig(req runtimeagent.ConfigRequest) (runtimeagent.Expanded, error) {
+	req.ModelBaseURL = domain.DefaultModelProxyBaseURL
+	req.ModelProviders = slices.Clone(req.ModelProviders)
+	for i, provider := range req.ModelProviders {
+		if provider.Substitute {
+			req.ModelProviders[i].BaseURL = req.ModelBaseURL + "/p/" + provider.ID
+		}
+	}
+	return runtimeagent.Expand(req)
+}
+
+func projectedConfigResult(req runtimeagent.ConfigRequest) (runtimeagent.SyncResult, bool) {
+	expanded, err := expandProjectedConfig(req)
+	p := expanded.ManagedProjection
+	if err != nil || p == nil {
+		return runtimeagent.SyncResult{}, false
+	}
+	return runtimeagent.SyncResult{
+		EffectiveRunOpID: p.RunOpID, AppliedPolicyRunOpID: p.RunOpID, ObservedConfigSeq: p.ConfigSeq,
+		OgInitBootEpoch: fakePolicyBootEpoch, CurrentProcessBootID: p.ConfigSeq,
+		ManagedPolicyDigest: expanded.ManagedPolicyDigest(),
+		PolicyReceipt: &domain.PolicyReceipt{
+			ProjectionVersion: p.Version, RunOpID: p.RunOpID, BootEpoch: fakePolicyBootEpoch,
+			PolicyGeneration: p.PolicyGeneration, ConfigSeq: p.ConfigSeq, CapabilityRevision: p.CapabilityRevision,
+			NormalizedDigest: p.NormalizedDigest, MCPLimitations: p.MCPLimitations, Loaded: true,
+		},
+	}, true
+}
+
 func startFakeRuntimeAgent(t *testing.T, np *nodePlatform) (string, *fakeRuntime) {
 	t.Helper()
 	rt := &fakeRuntime{}
@@ -350,7 +396,17 @@ func startFakeRuntimeAgent(t *testing.T, np *nodePlatform) (string, *fakeRuntime
 			http.Error(w, "bad config", http.StatusBadRequest)
 			return
 		}
+		var result runtimeagent.SyncResult
+		if rt.projection.Load() {
+			var ok bool
+			if result, ok = projectedConfigResult(req); !ok {
+				t.Error("runtime could not expand the projected configuration")
+				w.WriteHeader(http.StatusUnprocessableEntity)
+				return
+			}
+		}
 		rt.mu.Lock()
+		rt.appliedPolicy = result
 		rt.last = req
 		if req.RunOpID != "" {
 			rt.runOpID = req.RunOpID
@@ -370,7 +426,6 @@ func startFakeRuntimeAgent(t *testing.T, np *nodePlatform) (string, *fakeRuntime
 		rt.draining.Store(false)
 		rt.events = append(rt.events, "config")
 		rt.drainTrace = append(rt.drainTrace, "config")
-		var result runtimeagent.SyncResult
 		if req.Capabilities != nil && req.Capabilities.ManagedOnly {
 			result.Removed = rt.unmanagedCapabilities
 			rt.unmanagedCapabilities = nil
@@ -391,7 +446,7 @@ func startFakeRuntimeAgent(t *testing.T, np *nodePlatform) (string, *fakeRuntime
 		}
 		rt.mu.Unlock()
 		configs.Add(1)
-		if len(result.Removed) > 0 || len(result.ACPAgents) > 0 || len(result.AgentPackages) > 0 {
+		if result.PolicyReceipt != nil || len(result.Removed) > 0 || len(result.ACPAgents) > 0 || len(result.AgentPackages) > 0 {
 			_ = json.NewEncoder(w).Encode(result)
 			return
 		}
@@ -410,6 +465,18 @@ func startFakeRuntimeAgent(t *testing.T, np *nodePlatform) (string, *fakeRuntime
 		rt.mu.Lock()
 		rt.lastCaps = caps
 		result := runtimeagent.SyncResult{RestartRequired: rt.capsRestart.Load()}
+		if rt.projection.Load() {
+			next := rt.last
+			next.Capabilities = &caps
+			applied := rt.appliedPolicy.PolicyReceipt
+			proposed, ok := projectedConfigResult(next)
+			if !ok || applied == nil || proposed.PolicyReceipt.NormalizedDigest != applied.NormalizedDigest ||
+				proposed.ManagedPolicyDigest != rt.appliedPolicy.ManagedPolicyDigest {
+				result.RestartRequired = true
+			} else {
+				result.PolicyReceipt = applied
+			}
+		}
 		if caps.ManagedOnly {
 			result.Removed = rt.unmanagedCapabilities
 			rt.unmanagedCapabilities = nil
@@ -421,6 +488,28 @@ func startFakeRuntimeAgent(t *testing.T, np *nodePlatform) (string, *fakeRuntime
 		if afterHook != nil {
 			afterHook()
 		}
+	})
+	mux.HandleFunc("POST /v1/capabilities/revoke", func(w http.ResponseWriter, r *http.Request) {
+		if !rt.projection.Load() {
+			http.NotFound(w, r)
+			return
+		}
+		var req domain.CapabilityRevocation
+		if json.NewDecoder(r.Body).Decode(&req) != nil || !req.Valid() {
+			w.WriteHeader(http.StatusBadRequest)
+			return
+		}
+		rt.mu.Lock()
+		applied := rt.appliedPolicy.PolicyReceipt
+		rt.mu.Unlock()
+		if applied == nil || req.RunOpID != applied.RunOpID || req.ConfigSeq != applied.ConfigSeq ||
+			req.BootEpoch != applied.BootEpoch || req.PolicyGeneration != applied.PolicyGeneration ||
+			req.CapabilityRevision != applied.CapabilityRevision {
+			w.WriteHeader(http.StatusConflict)
+			return
+		}
+		rt.recordEvent("revoke_capabilities")
+		_ = json.NewEncoder(w).Encode(req)
 	})
 	mux.HandleFunc("POST /v1/pairing", func(w http.ResponseWriter, r *http.Request) {
 		var req struct {
@@ -476,13 +565,28 @@ func startFakeRuntimeAgent(t *testing.T, np *nodePlatform) (string, *fakeRuntime
 				ready = false
 			}
 		}
+		applied := rt.appliedPolicy
 		rt.mu.Unlock()
-		_ = json.NewEncoder(w).Encode(runtimeagent.StatusResponse{
+		status := runtimeagent.StatusResponse{
 			Ready: ready, RuntimeRunning: ready, CredentialProxy: cp, RestoreProtocol: protocol,
 			RuntimeIdentityReady: true, SecretInjectionReady: true, T3EphemeralReady: true,
 			IDEOptions: rt.ideOptions.Load(), ModelGateway: rt.modelGateway.Load(), MCPGateway: rt.mcpGateway.Load(),
 			Undrain: !rt.noUndrain.Load(), DrainRunID: curRunOpID,
-		})
+			ManagedPolicy: rt.managedPolicy.Load(),
+		}
+		if rt.projection.Load() {
+			status.ManagedProjectionVersion = domain.ManagedProjectionVersion
+			status.OgInitBootEpoch = fakePolicyBootEpoch
+			status.ConfigApplied = applied.PolicyReceipt != nil
+			status.PolicyReceipt = applied.PolicyReceipt
+			status.AppliedPolicyRunOpID = applied.AppliedPolicyRunOpID
+			status.ManagedPolicyDigest = applied.ManagedPolicyDigest
+			status.ObservedConfigSeq = applied.ObservedConfigSeq
+			status.ObservedRunOpID = applied.EffectiveRunOpID
+			status.CurrentProcessBootID = applied.CurrentProcessBootID
+			status.ObservedProcessBootID = applied.CurrentProcessBootID
+		}
+		_ = json.NewEncoder(w).Encode(status)
 	})
 	mux.HandleFunc("PUT /v1/models", func(w http.ResponseWriter, r *http.Request) {
 		var req runtimeagent.ModelsRequest
@@ -763,7 +867,7 @@ func (np *nodePlatform) runFakeNode(token string, f *fakeNode) string {
 	info := &tunnelv1.NodeInfo{
 		Hostname: "fake-node", AgentVersion: "0.1.0-test", Os: "linux", Arch: "amd64", SandboxRuntimes: []string{"runc"},
 		CgroupVersion: "2", Capacity: &tunnelv1.Resources{CpuMillis: 8000, MemoryBytes: 16 << 30, DiskBytes: 200 << 30},
-		DurableStopAck: true,
+		DurableStopAck: true, DataProtection: true, InPlaceIdentityRepair: true,
 	}
 	if f.sandboxRuntimes != nil {
 		info.SandboxRuntimes = f.sandboxRuntimes

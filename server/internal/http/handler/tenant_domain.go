@@ -36,7 +36,7 @@ func (a *API) CreateTenantDomain(ctx context.Context, req gen.CreateTenantDomain
 }
 
 func (a *API) VerifyTenantDomain(ctx context.Context, req gen.VerifyTenantDomainRequestObject) (gen.VerifyTenantDomainResponseObject, error) {
-	d, err := a.TenantDomains.Verify(ctx, req.Id)
+	d, err := a.TenantDomains.Verify(requestContext(ctx), req.Id)
 	if err != nil {
 		return nil, err
 	}

@@ -6,7 +6,6 @@ import (
 	"context"
 	"crypto/sha256"
 	"encoding/hex"
-	"encoding/json"
 	"errors"
 	"fmt"
 	"io/fs"
@@ -23,6 +22,7 @@ import (
 	"strings"
 	"sync"
 	"sync/atomic"
+	"syscall"
 	"time"
 
 	"github.com/opengent7/opengent/server/internal/pkg/netns"
@@ -71,13 +71,15 @@ func (realNetNS) Do(name string, fn func() error) error { return netns.Do(name, 
 func (realNetNS) Path(name string) string { return netns.Path(name) }
 
 type record struct {
-	Slot          int      `json:"slot"`
-	TenantID      string   `json:"tenant_id"`
-	Image         string   `json:"image"`
-	Rootfs        string   `json:"rootfs"`
-	CPUMillis     int64    `json:"cpu_millis"`
-	MemoryBytes   int64    `json:"memory_bytes"`
-	AgentPackages []string `json:"agent_packages,omitempty"`
+	Slot          int            `json:"slot"`
+	TenantID      string         `json:"tenant_id"`
+	Image         string         `json:"image"`
+	Rootfs        string         `json:"rootfs"`
+	CPUMillis     int64          `json:"cpu_millis"`
+	MemoryBytes   int64          `json:"memory_bytes"`
+	AgentPackages []string       `json:"agent_packages,omitempty"`
+	Data          *dataOwnership `json:"data,omitempty"`
+	Staged        string         `json:"staged,omitempty"`
 }
 
 type pullFlight struct {
@@ -102,6 +104,7 @@ type Provider struct {
 	pullMu        sync.RWMutex
 	pullFlightMu  sync.Mutex
 	pullFlights   map[string]*pullFlight
+	openIdentity  func(string, string, record, int) (*os.Root, error)
 	inFlightPulls atomic.Int32
 	recs          map[string]record
 	stateFile     string
@@ -134,14 +137,15 @@ func New(o Options) (*Provider, error) {
 		o.Run = runCommand
 	}
 	if o.Chown == nil {
-		o.Chown = os.Chown
+		o.Chown = os.Lchown
 	}
 	if o.NetNS == nil {
 		o.NetNS = realNetNS{}
 	}
 	p := &Provider{
 		o: o, recs: map[string]record{}, pullFlights: map[string]*pullFlight{},
-		stateFile: filepath.Join(o.DataDir, "systemd-instances.json"),
+		stateFile:    filepath.Join(o.DataDir, "systemd-instances.json"),
+		openIdentity: openProcessIdentity,
 	}
 	if o.Pull == nil {
 		p.o.Pull = func(ctx context.Context, image, registryToken string) (string, error) {
@@ -177,15 +181,8 @@ func New(o Options) (*Provider, error) {
 			}
 		}
 	}
-	b, err := os.ReadFile(p.stateFile)
-	switch {
-	case errors.Is(err, fs.ErrNotExist):
-	case err != nil:
+	if err := p.loadRecords(); err != nil {
 		return nil, err
-	default:
-		if err := json.Unmarshal(b, &p.recs); err != nil {
-			return nil, fmt.Errorf("parse %s: %w", p.stateFile, err)
-		}
 	}
 	return p, nil
 }
@@ -214,102 +211,83 @@ func (p *Provider) bootstrapEnvPath(id string) string {
 	return filepath.Join(p.bootstrapEnvDir(id), "bootstrap.env")
 }
 
-func (p *Provider) writeBootstrapEnv(id, token string) error {
-	if token == "" {
-		return p.WipeBootstrapEnv(id)
-	}
-	content, err := RenderBootstrapEnv(token)
-	if err != nil {
-		return err
-	}
-	dir := p.bootstrapEnvDir(id)
-	if err := os.MkdirAll(dir, 0o700); err != nil {
-		return fmt.Errorf("create bootstrap env dir %s: %w", dir, err)
-	}
-	dst := p.bootstrapEnvPath(id)
-	tmp, err := os.CreateTemp(dir, ".bootstrap-*.tmp")
-	if err != nil {
-		return fmt.Errorf("create temp bootstrap env: %w", err)
-	}
-	tmpPath := tmp.Name()
-	if err := tmp.Chmod(0o600); err != nil {
-		_ = tmp.Close()
-		_ = os.Remove(tmpPath)
-		return err
-	}
-	if _, err := tmp.WriteString(content); err != nil {
-		_ = tmp.Close()
-		_ = os.Remove(tmpPath)
-		return err
-	}
-	if err := tmp.Close(); err != nil {
-		_ = os.Remove(tmpPath)
-		return err
-	}
-	if err := os.Rename(tmpPath, dst); err != nil {
-		_ = os.Remove(tmpPath)
-		return err
-	}
-	return nil
-}
-
 func (p *Provider) WipeBootstrapEnv(id string) error {
-	dst := p.bootstrapEnvPath(id)
-	if info, err := os.Lstat(dst); err == nil && info.Mode().IsRegular() {
-		if f, oerr := os.OpenFile(dst, os.O_WRONLY, 0o600); oerr == nil { //nolint:gosec // controlled runtime bootstrap path
-			if info.Size() > 0 {
-				_, _ = f.WriteAt(make([]byte, min(info.Size(), 64<<10)), 0)
-			}
-			_ = f.Close()
-		}
+	if !safeID.MatchString(id) {
+		return errors.New("invalid instance identifier")
 	}
-	if err := os.Remove(dst); err != nil && !errors.Is(err, fs.ErrNotExist) {
-		return err
-	}
-	if err := os.Remove(p.bootstrapEnvDir(id)); err != nil && !errors.Is(err, fs.ErrNotExist) {
+	base, err := os.OpenRoot(p.o.RunDir)
+	if errors.Is(err, fs.ErrNotExist) {
 		return nil
 	}
-	return nil
-}
-
-func (p *Provider) saveLocked() error {
-	b, err := json.MarshalIndent(p.recs, "", "  ")
 	if err != nil {
 		return err
 	}
-	tmp := p.stateFile + ".tmp"
-	if err := os.MkdirAll(p.o.DataDir, 0o700); err != nil {
+	defer func() { _ = base.Close() }()
+	instances, err := privateSubdir(base, "instances")
+	if errors.Is(err, fs.ErrNotExist) {
+		return nil
+	}
+	if err != nil {
 		return err
 	}
-	if err := os.WriteFile(tmp, b, 0o600); err != nil {
+	defer func() { _ = instances.Close() }()
+	dir, err := privateSubdir(instances, id)
+	if errors.Is(err, fs.ErrNotExist) {
+		return nil
+	}
+	if err != nil {
 		return err
 	}
-	return os.Rename(tmp, p.stateFile)
+	defer func() { _ = dir.Close() }()
+	const name = "bootstrap.env"
+	f, info, err := openPrivateFile(dir, name, os.O_WRONLY, 256<<10, os.Geteuid())
+	if err != nil && !errors.Is(err, fs.ErrNotExist) {
+		return err
+	}
+	if err == nil {
+		_, writeErr := f.WriteAt(make([]byte, info.Size()), 0)
+		if err := errors.Join(writeErr, f.Sync(), f.Close()); err != nil {
+			return err
+		}
+		if err := dir.Remove(name); err != nil && !errors.Is(err, fs.ErrNotExist) {
+			return err
+		}
+	}
+	_ = instances.Remove(id)
+	return nil
+}
+
+func privateSubdir(parent *os.Root, name string) (*os.Root, error) {
+	info, err := parent.Lstat(name)
+	if err != nil {
+		return nil, err
+	}
+	if info.Mode() != os.ModeDir|0o700 || int(info.Sys().(*syscall.Stat_t).Uid) != os.Geteuid() {
+		return nil, errors.New("unsafe bootstrap directory")
+	}
+	dir, err := parent.OpenRoot(name)
+	if err != nil {
+		return nil, err
+	}
+	actual, err := dir.Stat(".")
+	if err != nil || !os.SameFile(info, actual) {
+		_ = dir.Close()
+		return nil, errors.New("bootstrap directory changed while opening")
+	}
+	return dir, nil
 }
 
 func (p *Provider) allocate(spec docker.Spec) (record, error) {
-	p.mu.Lock()
-	defer p.mu.Unlock()
-	r, ok := p.recs[spec.InstanceID]
-	if !ok {
-		used := map[int]bool{}
-		for _, x := range p.recs {
-			used[x.Slot] = true
-		}
-		r.Slot = -1
-		for i := 0; i < p.o.MaxInstances; i++ {
-			if !used[i] {
-				r.Slot = i
-				break
-			}
-		}
-		if r.Slot < 0 {
-			return r, fmt.Errorf("the node has no free instance slot (max %d)", p.o.MaxInstances)
+	used := map[int]bool{}
+	for _, x := range p.recs {
+		used[x.Slot] = true
+	}
+	for slot := 0; slot < p.o.MaxInstances; slot++ {
+		if !used[slot] {
+			return record{Slot: slot, TenantID: spec.TenantID}, nil
 		}
 	}
-	r.TenantID, r.Image, r.CPUMillis, r.MemoryBytes = spec.TenantID, spec.Image, spec.CPUMillis, spec.MemoryBytes
-	p.recs[spec.InstanceID] = r
-	return r, p.saveLocked()
+	return record{}, fmt.Errorf("the node has no free instance slot (max %d)", p.o.MaxInstances)
 }
 
 func (p *Provider) lookup(id string) (record, bool) {
@@ -332,15 +310,44 @@ func shortName(instanceID string) string {
 }
 
 func (p *Provider) Ensure(ctx context.Context, spec docker.Spec) error {
+	return p.ensure(ctx, spec, nil)
+}
+
+func (p *Provider) ensure(ctx context.Context, spec docker.Spec, grant *dataGrant) error {
 	if len(spec.Cmd) > 0 {
 		return errors.New("custom commands are not supported on SSH targets")
 	}
-	p.pullMu.RLock()
-	defer p.pullMu.RUnlock()
-	r, err := p.allocate(spec)
+	if !safeID.MatchString(spec.InstanceID) || !safeID.MatchString(spec.TenantID) || spec.Image == "" {
+		return errors.New("valid instance, tenant and image are required on SSH targets")
+	}
+	lock, err := p.lock(ctx, "unit-"+spec.InstanceID)
 	if err != nil {
 		return err
 	}
+	defer func() { _ = lock.Close() }()
+	token := strings.TrimSpace(spec.BootstrapToken)
+	if token == "" {
+		token = strings.TrimSpace(spec.Env[envTunnelToken])
+	}
+	if len(token) > 64<<10 || strings.ContainsAny(token, "\x00\r\n") {
+		return errors.New("invalid SSH bootstrap token")
+	}
+	var r record
+	if err := p.withRecords(ctx, func() error {
+		var err error
+		r, err = p.prepareData(ctx, spec, grant)
+		return err
+	}); err != nil {
+		return err
+	}
+	if spec.InPlaceIdentityRepair {
+		if token == "" || r.Image != spec.Image || r.Rootfs == "" {
+			return errors.New("identity repair requires the existing SSH runtime and a bootstrap token")
+		}
+		return p.deliverIdentity(ctx, spec.InstanceID, r, token, spec.Env["OPENGENT_TUNNEL_CA_FINGERPRINT"])
+	}
+	p.pullMu.RLock()
+	defer p.pullMu.RUnlock()
 	rootfs, err := p.o.Pull(ctx, spec.Image, spec.RegistryToken)
 	if err != nil {
 		return err
@@ -353,19 +360,15 @@ func (p *Provider) Ensure(ctx context.Context, spec docker.Spec) error {
 	id := p.identity(r)
 	dir := p.instanceDir(spec.InstanceID)
 	home, ws := filepath.Join(dir, "home"), filepath.Join(dir, "workspace")
-	if err := os.MkdirAll(dir, 0o700); err != nil {
+	if err := ctx.Err(); err != nil {
 		return err
 	}
-	for _, d := range []string{home, ws} {
-		if err := os.MkdirAll(d, 0o700); err != nil {
+	if r.Data != nil {
+		if err := verifyData(dir, *r.Data); err != nil {
 			return err
 		}
-		if err := p.o.Chown(d, id.AgentUID, id.AgentUID); err != nil {
-			return fmt.Errorf("chown %s: %w", d, err)
-		}
-		if err := os.Chmod(d, 0o700); err != nil { //nolint:gosec // 实例目录
-			return err
-		}
+	} else if _, err := inspectData(dir, dataOwnership{}); err != nil {
+		return err
 	}
 	if p.o.CreateUsers {
 		p.ensureUsers(ctx, spec.InstanceID, id)
@@ -378,7 +381,7 @@ func (p *Provider) Ensure(ctx context.Context, spec docker.Spec) error {
 		if err != nil {
 			return fmt.Errorf("read %s from the runtime image: %w", f.name, err)
 		}
-		if err := os.WriteFile(filepath.Join(dir, f.name), RewriteAccounts(src, f.group, id), 0o644); err != nil { //nolint:gosec // 账户文件只读挂入
+		if err := replaceFile(filepath.Join(dir, f.name), RewriteAccounts(src, f.group, id), 0o644); err != nil { //nolint:gosec // 账户文件只读挂入
 			return err
 		}
 	}
@@ -386,7 +389,7 @@ func (p *Provider) Ensure(ctx context.Context, spec docker.Spec) error {
 		"resolv.conf": "nameserver " + entryDNS.Addr().String() + "\noptions ndots:1\n",
 		"hosts":       "127.0.0.1 localhost\n::1 localhost\n",
 	} {
-		if err := os.WriteFile(filepath.Join(dir, name), []byte(content), 0o644); err != nil { //nolint:gosec // 只读挂入
+		if err := replaceFile(filepath.Join(dir, name), []byte(content), 0o644); err != nil { //nolint:gosec // 只读挂入
 			return err
 		}
 	}
@@ -399,19 +402,15 @@ func (p *Provider) Ensure(ctx context.Context, spec docker.Spec) error {
 			return fmt.Errorf("start egress entries: %w", err)
 		}
 	}
-	token := strings.TrimSpace(spec.BootstrapToken)
-	if token == "" && spec.Env != nil {
-		token = strings.TrimSpace(spec.Env[envTunnelToken])
-	}
 	envText, err := RenderEnv(spec.Env, id)
 	if err != nil {
 		return err
 	}
 	envFile := filepath.Join(dir, "env")
-	if err := os.WriteFile(envFile, []byte(envText), 0o600); err != nil {
+	if err := replaceFile(envFile, []byte(envText), 0o600); err != nil {
 		return err
 	}
-	if err := p.writeBootstrapEnv(spec.InstanceID, token); err != nil {
+	if err := p.WipeBootstrapEnv(spec.InstanceID); err != nil {
 		return err
 	}
 	packages, err := p.agentPackageBinds(rootfs, spec.AgentPackages, spec.AgentPackagesStrict)
@@ -426,35 +425,53 @@ func (p *Provider) Ensure(ctx context.Context, spec docker.Spec) error {
 		AgentPackages: packages,
 		InstanceID:    spec.InstanceID, Rootfs: rootfs, Home: home, Workspace: ws,
 		Passwd: filepath.Join(dir, "passwd"), Group: filepath.Join(dir, "group"), EnvFile: envFile,
-		BootstrapEnvFile: p.bootstrapEnvPath(spec.InstanceID),
-		Resolv:           filepath.Join(dir, "resolv.conf"), Hosts: filepath.Join(dir, "hosts"), NetNS: p.o.NetNS.Path(ns),
+		Resolv: filepath.Join(dir, "resolv.conf"), Hosts: filepath.Join(dir, "hosts"), NetNS: p.o.NetNS.Path(ns),
 		CPUMillis: spec.CPUMillis, MemoryBytes: spec.MemoryBytes, TasksMax: p.o.TasksMax,
 		StopGraceSec: int(p.o.StopGrace / time.Second), Identity: id,
 	})
-	r.Rootfs = rootfs
-	p.mu.Lock()
-	p.recs[spec.InstanceID] = r
-	err = p.saveLocked()
-	p.mu.Unlock()
-	if err != nil {
+	r.Rootfs, r.Image, r.CPUMillis, r.MemoryBytes = rootfs, spec.Image, spec.CPUMillis, spec.MemoryBytes
+	if err := p.withRecords(ctx, func() error {
+		p.recs[spec.InstanceID] = r
+		return p.saveLocked()
+	}); err != nil {
 		return err
 	}
 	name := UnitName(spec.InstanceID)
 	path := filepath.Join(p.o.UnitDir, name)
 	old, _ := os.ReadFile(path) //nolint:gosec // 单元目录中的本实例单元
-	if !bytes.Equal(old, []byte(unit)) {
-		if err := os.WriteFile(path, []byte(unit), 0o644); err != nil { //nolint:gosec // 单元文件
+	changed := !bytes.Equal(old, []byte(unit))
+	if changed {
+		if err := replaceFile(path, []byte(unit), 0o644); err != nil { //nolint:gosec // 单元文件
 			return err
 		}
+	}
+	var st string
+	if !changed {
+		st, err = p.unitState(ctx, name)
+	}
+	if changed || err != nil || (st != "active" && st != "activating") {
 		if _, err := p.o.Run(ctx, "systemctl", "daemon-reload"); err != nil {
 			return err
 		}
+		st, err = p.unitState(ctx, name)
+		if err != nil {
+			return err
+		}
 	}
-	if st, _ := p.unitState(ctx, name); st == "active" || st == "activating" {
-		return nil
+	if r.Data != nil {
+		if err := verifyData(dir, *r.Data); err != nil {
+			return err
+		}
 	}
-	_, err = p.o.Run(ctx, "systemctl", "start", name)
-	return err
+	if st != "active" && st != "activating" {
+		if _, err := p.o.Run(ctx, "systemctl", "start", name); err != nil {
+			return err
+		}
+	}
+	if token != "" {
+		return p.deliverIdentity(ctx, spec.InstanceID, r, token, spec.Env["OPENGENT_TUNNEL_CA_FINGERPRINT"])
+	}
+	return nil
 }
 
 func (p *Provider) ensureUsers(ctx context.Context, instanceID string, id Identity) {
@@ -474,6 +491,9 @@ func (p *Provider) unitState(ctx context.Context, name string) (string, error) {
 }
 
 func (p *Provider) Stop(ctx context.Context, instanceID string, _ time.Duration) error {
+	if !safeID.MatchString(instanceID) {
+		return dataError("invalid instance identifier")
+	}
 	name := UnitName(instanceID)
 	unitPath := filepath.Join(p.o.UnitDir, name)
 	if _, err := os.Stat(unitPath); err == nil {
@@ -487,13 +507,35 @@ func (p *Provider) Stop(ctx context.Context, instanceID string, _ time.Duration)
 }
 
 func (p *Provider) Delete(ctx context.Context, instanceID string, keepVolume bool) error {
-	_, tracked := p.lookup(instanceID)
+	if !safeID.MatchString(instanceID) {
+		return dataError("invalid instance identifier")
+	}
+	lock, err := p.lock(ctx, "unit-"+instanceID)
+	if err != nil {
+		return err
+	}
+	defer func() { _ = lock.Close() }()
+	if err := p.withRecords(ctx, func() error { return nil }); err != nil {
+		return err
+	}
+	r, tracked := p.lookup(instanceID)
+	if err := checkDir(filepath.Dir(p.instanceDir(instanceID))); err != nil && !errors.Is(err, fs.ErrNotExist) {
+		return dataError("refusing to delete through an unsafe instance data parent")
+	}
 	name := UnitName(instanceID)
 	unitPath := filepath.Join(p.o.UnitDir, name)
 	_, unitErr := os.Lstat(unitPath)
 	unitExists := unitErr == nil
 	if unitErr != nil && !errors.Is(unitErr, fs.ErrNotExist) {
 		return unitErr
+	}
+	if !tracked && unitExists {
+		return dataError("refusing to manage an untracked instance unit")
+	}
+	if !tracked {
+		if _, err := os.Lstat(p.instanceDir(instanceID)); !errors.Is(err, fs.ErrNotExist) {
+			return dataError("refusing to manage an untracked instance directory")
+		}
 	}
 	if unitExists || tracked {
 		if err := p.Stop(ctx, instanceID, 0); err != nil {
@@ -522,7 +564,35 @@ func (p *Provider) Delete(ctx context.Context, instanceID string, keepVolume boo
 	if keepVolume {
 		return nil
 	}
-	if err := os.RemoveAll(p.instanceDir(instanceID)); err != nil {
+	dir := p.instanceDir(instanceID)
+	if tracked && r.Staged != "" {
+		if r.Data == nil || filepath.Base(r.Staged) != r.Staged || !strings.HasPrefix(r.Staged, ".new-"+instanceID+"-") {
+			return dataError("refusing to remove an invalid staged data allocation")
+		}
+		staged := filepath.Join(filepath.Dir(dir), r.Staged)
+		if _, err := os.Lstat(staged); !errors.Is(err, fs.ErrNotExist) {
+			if err := verifyData(staged, *r.Data); err != nil {
+				return err
+			}
+			if err := os.RemoveAll(staged); err != nil {
+				return err
+			}
+		}
+	}
+	if _, err := os.Lstat(dir); !errors.Is(err, fs.ErrNotExist) {
+		if !tracked {
+			return dataError("refusing to remove an untracked directory")
+		}
+		if r.Data != nil {
+			if r.Data.Instance != instanceID || r.Data.Tenant != r.TenantID || r.Data.Slot != r.Slot {
+				return dataError("refusing to delete a mismatched allocation")
+			}
+			if err := verifyData(dir, *r.Data); err != nil {
+				return err
+			}
+		}
+	}
+	if err := os.RemoveAll(dir); err != nil {
 		return err
 	}
 	if err := p.WipeBootstrapEnv(instanceID); err != nil {
@@ -534,12 +604,11 @@ func (p *Provider) Delete(ctx context.Context, instanceID string, keepVolume boo
 		_, _ = p.o.Run(ctx, "userdel", n+"-rt")
 	}
 	if tracked {
-		p.mu.Lock()
-		delete(p.recs, instanceID)
-		saveErr := p.saveLocked()
-		p.mu.Unlock()
-		if saveErr != nil {
-			return saveErr
+		if err := p.withRecords(ctx, func() error {
+			delete(p.recs, instanceID)
+			return p.saveLocked()
+		}); err != nil {
+			return err
 		}
 	}
 	absent, err := p.VerifyStorageAbsent(ctx, instanceID)
@@ -562,6 +631,9 @@ func isInactiveUnitState(active string) bool {
 }
 
 func (p *Provider) VerifyStorageAbsent(ctx context.Context, instanceID string) (bool, error) {
+	if !safeID.MatchString(instanceID) {
+		return false, dataError("invalid instance identifier")
+	}
 	unitPath := filepath.Join(p.o.UnitDir, UnitName(instanceID))
 	if _, err := os.Lstat(unitPath); err == nil {
 		return false, nil
@@ -601,14 +673,19 @@ func statusOf(id, active string) docker.Status {
 }
 
 func (p *Provider) Status(ctx context.Context, instanceID string) (docker.Status, error) {
-	if _, ok := p.lookup(instanceID); !ok {
+	r, ok := p.lookup(instanceID)
+	if !ok {
 		return docker.Status{InstanceID: instanceID, State: docker.StateMissing}, nil
 	}
 	st, err := p.unitState(ctx, UnitName(instanceID))
 	if err != nil {
 		return docker.Status{}, err
 	}
-	return statusOf(instanceID, st), nil
+	status := statusOf(instanceID, st)
+	if st == "active" && r.Data != nil && p.identityMissing(ctx, instanceID, r) {
+		status.Detail = docker.DetailIdentityMissing
+	}
+	return status, nil
 }
 
 func (p *Provider) List(ctx context.Context) ([]docker.Status, error) {

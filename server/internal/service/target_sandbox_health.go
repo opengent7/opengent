@@ -193,7 +193,7 @@ func (s *TargetService) ProbeSandboxHealth(ctx context.Context, tenantID, target
 			return err
 		}
 		if err == nil {
-			offering = domain.ParseSandboxDriverSettings(raw)
+			offering = domain.StoredSandboxDriverSettings(raw)
 		}
 		return nil
 	}); err != nil {
@@ -215,9 +215,12 @@ func (s *TargetService) ProbeSandboxHealth(ctx context.Context, tenantID, target
 			skip = true
 			return nil
 		}
-		if _, ok := s.sandboxDrivers[got.Driver]; !ok {
+		if _, ok := s.sandboxDriver(got.Driver); !ok {
 			skip = true
 			return nil
+		}
+		if err := s.validateStoredSandboxOptions(got); err != nil {
+			return err
 		}
 		decrypted, err := s.box.Open(got.CredentialEnc, sandboxCredentialPurpose(tenantID, targetID))
 		if err != nil {
@@ -247,21 +250,23 @@ func (s *TargetService) ProbeSandboxHealth(ctx context.Context, tenantID, target
 	}
 	err = s.store.WithScope(ctx, store.Scope{TenantID: tenantID}, func(q *sqlc.Queries) error {
 		_, qerr := q.SetTargetSandboxCheckIfCredentialMatches(ctx, sqlc.SetTargetSandboxCheckIfCredentialMatchesParams{
-			TenantID:      tenantID,
-			TargetID:      targetID,
-			CheckResult:   checkBytes,
-			CheckedAt:     ts(res.CheckedAt),
-			Healthy:       res.OK(),
-			CredentialEnc: origEnc,
-			Driver:        cfg.Driver,
-			Hosting:       cfg.Hosting,
-			Endpoint:      cfg.Endpoint,
-			SandboxUrl:    cfg.SandboxUrl,
-			PlatformEntry: cfg.PlatformEntry,
-			Options:       cfg.Options,
-			Settings:      cfg.Settings,
+			TenantID:              tenantID,
+			TargetID:              targetID,
+			CheckResult:           checkBytes,
+			CheckedAt:             ts(res.CheckedAt),
+			Healthy:               res.OK(),
+			CredentialEnc:         origEnc,
+			Driver:                cfg.Driver,
+			Hosting:               cfg.Hosting,
+			Endpoint:              cfg.Endpoint,
+			SandboxUrl:            cfg.SandboxUrl,
+			PlatformEntry:         cfg.PlatformEntry,
+			Options:               cfg.Options,
+			Settings:              cfg.Settings,
+			ConfigurationRevision: cfg.ConfigurationRevision,
 		})
 		if errors.Is(qerr, pgx.ErrNoRows) {
+			skip = true
 			return nil
 		}
 		return qerr
@@ -269,7 +274,7 @@ func (s *TargetService) ProbeSandboxHealth(ctx context.Context, tenantID, target
 	if err != nil {
 		return err
 	}
-	if cfg.Healthy != res.OK() {
+	if !skip && cfg.Healthy != res.OK() {
 		s.log().InfoContext(ctx, "sandbox target health changed",
 			"tenant_id", tenantID, "target_id", targetID, "driver", cfg.Driver,
 			"previous_healthy", cfg.Healthy, "healthy", res.OK())

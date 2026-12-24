@@ -9,6 +9,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"maps"
 	"net"
 	"net/http"
 	"net/netip"
@@ -27,13 +28,16 @@ import (
 	"github.com/opengent7/opengent/server/internal/pkg/clock"
 	"github.com/opengent7/opengent/server/internal/provider"
 	"github.com/opengent7/opengent/server/internal/provider/sandbox"
+	"github.com/opengent7/opengent/server/internal/provider/sandbox/e2bwire"
 )
 
 const (
-	DefaultEndpoint    = "https://app.daytona.io/api"
+	cloudOrigin        = "https://app.daytona.io"
+	DefaultEndpoint    = cloudOrigin + "/api"
 	defaultToolbox     = "https://proxy.app.daytona.io/toolbox"
 	LabelInstance      = "opengent.instance"
 	LabelTenant        = "opengent.tenant"
+	labelSnapshot      = "opengent.snapshot"
 	OptionRegion       = "region"
 	callTimeout        = 60 * time.Second
 	execTimeout        = 60
@@ -85,6 +89,7 @@ var (
 	_ sandbox.StopStateInspector       = (*Driver)(nil)
 	_ sandbox.Limits                   = (*Driver)(nil)
 	_ sandbox.TokenDeliverer           = (*Driver)(nil)
+	_ sandbox.EnsureTokenDriver        = (*Driver)(nil)
 	_ sandbox.TemplatePreparer         = (*Driver)(nil)
 	_ sandbox.TemplateRemover          = (*Driver)(nil)
 	_ sandbox.AccountChecker           = (*Driver)(nil)
@@ -158,11 +163,30 @@ func statusIs(err error, codes ...int) bool {
 	return errors.As(err, &e) && slices.Contains(codes, e.Status)
 }
 
-func (d *Driver) client() *http.Client {
-	if d.HTTP != nil {
-		return d.HTTP
+type noRedirectTransport struct{ http.RoundTripper }
+
+func (t noRedirectTransport) RoundTrip(req *http.Request) (*http.Response, error) {
+	resp, err := t.RoundTripper.RoundTrip(req)
+	if err != nil || resp == nil || resp.StatusCode < 300 || resp.StatusCode >= 400 {
+		return resp, err
 	}
-	return http.DefaultClient
+	if resp.Body != nil {
+		_ = resp.Body.Close()
+	}
+	return nil, &APIError{Status: resp.StatusCode, Message: "refusing redirect"}
+}
+
+func (d *Driver) client() *http.Client {
+	client := d.HTTP
+	if client == nil {
+		client = http.DefaultClient
+	}
+	c := *client
+	if c.Transport == nil {
+		c.Transport = http.DefaultTransport
+	}
+	c.Transport = noRedirectTransport{c.Transport}
+	return &c
 }
 
 func (d *Driver) interval() time.Duration {
@@ -329,6 +353,7 @@ func orgLimits(o organization) provider.ResourceLimits {
 }
 
 type sandboxInfo struct {
+	OrganizationID   string            `json:"organizationId"`
 	ID               string            `json:"id"`
 	Name             string            `json:"name"`
 	Snapshot         string            `json:"snapshot"`
@@ -361,33 +386,54 @@ func SandboxName(instanceID string) string {
 	return "og-" + strings.ToLower(strings.TrimPrefix(instanceID, "ins_"))
 }
 
-func (d *Driver) get(ctx context.Context, t sandbox.Target, instanceID string) (*sandboxInfo, error) {
+func (s *sandboxInfo) checkIdentity(t sandbox.Target, instanceID, expectedID string) error {
+	name := SandboxName(instanceID)
+	if !validResourceKey(s.ID) || (expectedID != "" && s.ID != expectedID) {
+		return fmt.Errorf("daytona: cannot verify the original sandbox ID for %s", name)
+	}
+	if s.Name != name || s.Labels[LabelInstance] != instanceID || t.TenantID == "" || s.Labels[LabelTenant] != t.TenantID {
+		return fmt.Errorf("daytona: sandbox %s is not labelled for instance %s; refusing to touch it", name, instanceID)
+	}
+	return nil
+}
+
+func (d *Driver) get(ctx context.Context, t sandbox.Target, instanceID, expectedID string) (*sandboxInfo, error) {
 	var s sandboxInfo
-	err := d.do(ctx, t, http.MethodGet, "/sandbox/"+url.PathEscape(SandboxName(instanceID)), nil, &s)
+	name := SandboxName(instanceID)
+	err := d.do(ctx, t, http.MethodGet, "/sandbox/"+url.PathEscape(name), nil, &s)
+	// external: Daytona resolves both names and IDs, and a name can disappear before its sandbox.
+	byID := statusIs(err, http.StatusNotFound) && expectedID != "" && expectedID != name
+	if byID {
+		err = d.do(ctx, t, http.MethodGet, "/sandbox/"+url.PathEscape(expectedID), nil, &s)
+	}
 	if statusIs(err, http.StatusNotFound) {
 		return nil, nil
 	}
 	if err != nil {
 		return nil, err
 	}
+	if err := s.checkIdentity(t, instanceID, expectedID); err != nil {
+		return nil, err
+	}
 	if s.State == stateDestroyed {
 		return nil, nil
 	}
-	if s.Labels[LabelInstance] != instanceID {
-		return nil, fmt.Errorf("daytona: sandbox %s is not labelled for instance %s; refusing to touch it", SandboxName(instanceID), instanceID)
+	if byID {
+		return nil, fmt.Errorf("daytona: the original sandbox for %s is still present but its name is unavailable", name)
 	}
 	return &s, nil
 }
 
-func (d *Driver) waitStable(ctx context.Context, t sandbox.Target, instanceID string, want ...string) (*sandboxInfo, error) {
+func (d *Driver) waitStable(ctx context.Context, t sandbox.Target, instanceID, expectedID string, want ...string) (*sandboxInfo, error) {
 	if len(want) == 0 {
 		want = stable
 	}
 	for {
-		s, err := d.get(ctx, t, instanceID)
+		s, err := d.get(ctx, t, instanceID, expectedID)
 		if err != nil || s == nil || slices.Contains(want, s.State) {
 			return s, err
 		}
+		expectedID = s.ID
 		if !slices.Contains(want, stateError) && (s.State == stateError || s.State == stateBuildFail) {
 			return s, fmt.Errorf("daytona: sandbox %s is %s: %s", s.Name, s.State, s.ErrorReason)
 		}
@@ -400,69 +446,93 @@ func (d *Driver) waitStable(ctx context.Context, t sandbox.Target, instanceID st
 }
 
 func (d *Driver) Ensure(ctx context.Context, t sandbox.Target, r provider.EnsureRequest) error {
+	return d.EnsureWithToken(ctx, t, r, "")
+}
+
+func (d *Driver) EnsureWithToken(ctx context.Context, t sandbox.Target, r provider.EnsureRequest, token string) error {
+	if r.Instance.TenantID == "" || r.Instance.TenantID != t.TenantID {
+		return errors.New("daytona: sandbox tenant mismatch")
+	}
 	eg, err := d.platformEgress(ctx, sandbox.PlatformAddrs(r.Env, d.Allow))
 	if err != nil {
 		return err
 	}
-	s, err := d.get(ctx, t, r.Instance.ID)
+	s, err := d.get(ctx, t, r.Instance.ID, "")
 	if err != nil {
 		return err
 	}
+	var source *sandbox.Template
 	if s == nil {
 		if !r.AllowCreateData {
 			return fmt.Errorf("%w: %s", ErrSandboxMissing, SandboxName(r.Instance.ID))
 		}
-		if s, err = d.create(ctx, t, r, eg); err != nil {
-			return err
+		source, err = d.snapshot(ctx, t, r.Image, r.Resources, r.RegistryAuth, true)
+		if err != nil {
+			return sandbox.ImagePrepareError(err)
 		}
+		s, err = d.create(ctx, t, r, eg, source)
 	} else {
-		if s, err = d.start(ctx, t, s); err != nil {
-			return err
+		source, err = d.restartSource(ctx, t, r, s)
+		if err != nil {
+			return sandbox.ImagePrepareError(err)
 		}
-		if s, err = d.reconcile(ctx, t, s, eg); err != nil {
-			return err
-		}
+		s, err = d.start(ctx, t, s, source)
 	}
-	return d.startInit(ctx, t, s, r.Env, eg.pins)
+	if err != nil {
+		return err
+	}
+	s, err = d.reconcile(ctx, t, s, eg)
+	if err != nil {
+		return err
+	}
+	if err := d.startInit(ctx, t, s, r.Env, eg, source); err != nil || token == "" {
+		return err
+	}
+	return d.deliverToken(ctx, t, r.Instance, token, s.ID, &eg, source)
 }
 
-func (d *Driver) create(ctx context.Context, t sandbox.Target, r provider.EnsureRequest, eg platformEgress) (*sandboxInfo, error) {
-	if r.RegistryAuth.Robot() {
-		if err := d.ensureRegistry(ctx, t, r.RegistryAuth); err != nil {
-			return nil, sandbox.ImagePrepareError(err)
-		}
-	}
-	secrets := []string{}
-	if r.RegistryAuth != nil {
-		secrets = append(secrets, r.RegistryAuth.Password, r.RegistryAuth.Token)
-	}
-	snap, err := d.snapshot(ctx, t, r.Image, r.Resources, secrets...)
-	if err != nil {
-		return nil, sandbox.ImagePrepareError(err)
-	}
-	var created sandboxInfo
-	err = d.do(ctx, t, http.MethodPost, "/sandbox", d.createRequest(t, r, snap, eg), &created)
-	if err != nil && !statusIs(err, http.StatusConflict) {
+func (d *Driver) create(ctx context.Context, t sandbox.Target, r provider.EnsureRequest, eg platformEgress, source *sandbox.Template) (*sandboxInfo, error) {
+	if err := d.verifySource(ctx, t, source, nil); err != nil {
 		return nil, err
 	}
-	s, err := d.waitStable(ctx, t, r.Instance.ID)
+	var created sandboxInfo
+	err := d.do(ctx, t, http.MethodPost, "/sandbox", d.createRequest(t, r, source, eg), &created)
+	if err == nil {
+		if created.Snapshot != "" && created.Snapshot != source.Name || created.OrganizationID != "" && accountDigest(created.OrganizationID) != source.ResourceAccount {
+			return nil, sandbox.ImagePrepareError(sandbox.ErrTemplateIdentity)
+		}
+		if !validResourceKey(created.ID) {
+			return nil, errors.New("daytona: invalid sandbox ID in create response")
+		}
+	} else if !statusIs(err, http.StatusConflict) {
+		return nil, err
+	}
+	s, err := d.waitStable(ctx, t, r.Instance.ID, created.ID)
 	if err != nil {
 		return nil, err
 	}
 	if s == nil {
 		return nil, fmt.Errorf("daytona: sandbox %s disappeared while starting", SandboxName(r.Instance.ID))
 	}
-	if s.State == stateError || s.State == stateBuildFail {
-		return nil, d.discard(ctx, t, s, fmt.Errorf("daytona: the new sandbox %s is %s: %s", s.Name, s.State, s.ErrorReason))
+	if err := d.verifySource(ctx, t, source, s); err != nil {
+		return nil, err
 	}
-	if s.AutoDestroyAt != "" {
-		return nil, d.discard(ctx, t, s, errors.New("daytona: the organization enforces a maximum sandbox lifespan (ttl), so Daytona would destroy the instance and its data; remove the lifespan limit for the region"))
+	switch {
+	case s.State == stateError || s.State == stateBuildFail:
+		err = fmt.Errorf("daytona: the new sandbox %s is %s: %s", s.Name, s.State, s.ErrorReason)
+	case s.AutoDestroyAt != "":
+		err = errors.New("daytona: the organization enforces a maximum sandbox lifespan (ttl), so Daytona would destroy the instance and its data; remove the lifespan limit for the region")
+	case !networkMatches(s, eg):
+		err = ErrNetworkNotApplied
 	}
-	if !networkMatches(s, eg) {
-		return nil, d.discard(ctx, t, s, ErrNetworkNotApplied)
+	if err != nil {
+		if created.ID != "" {
+			err = d.discard(ctx, t, s, err)
+		}
+		return nil, err
 	}
 	if s.State != stateStarted {
-		return d.start(ctx, t, s)
+		return d.start(ctx, t, s, source)
 	}
 	return s, nil
 }
@@ -476,16 +546,16 @@ func (d *Driver) discard(ctx context.Context, t sandbox.Target, s *sandboxInfo, 
 
 // external: Daytona treats an empty network allow list as unrestricted and persists creation-time env vars in its API.
 // 不在创建体传 env：Daytona 会持久化并在接口返回创建期环境变量。
-func (d *Driver) createRequest(t sandbox.Target, r provider.EnsureRequest, snapshot string, eg platformEgress) map[string]any {
+func (d *Driver) createRequest(t sandbox.Target, r provider.EnsureRequest, source *sandbox.Template, eg platformEgress) map[string]any {
 	autoDelete := -1
 	if r.Instance.IsEphemeral() {
 		autoDelete = 0
 	}
 	body := map[string]any{
 		"name":     SandboxName(r.Instance.ID),
-		"snapshot": snapshot,
+		"snapshot": source.Name,
 		// external: Daytona user field is metadata-only; the container still runs as the image root user.
-		"labels": map[string]string{LabelInstance: r.Instance.ID, LabelTenant: r.Instance.TenantID},
+		"labels": map[string]string{LabelInstance: r.Instance.ID, LabelTenant: r.Instance.TenantID, labelSnapshot: sourceLabel(source)},
 		"public": false,
 		// external: Daytona auto-stop only counts Toolbox, preview, and SSH activity, ignoring background processes and tunnel traffic.
 		"autoStopInterval":    0,
@@ -524,10 +594,10 @@ func normalizeCIDRs(list string) []string {
 	return slices.Compact(out)
 }
 
-func (d *Driver) start(ctx context.Context, t sandbox.Target, s *sandboxInfo) (*sandboxInfo, error) {
+func (d *Driver) start(ctx context.Context, t sandbox.Target, s *sandboxInfo, source *sandbox.Template) (*sandboxInfo, error) {
 	id := s.Labels[LabelInstance]
 	if s.State != stateDestroying && !slices.Contains(stable, s.State) {
-		next, err := d.waitStable(ctx, t, id)
+		next, err := d.waitStable(ctx, t, id, s.ID)
 		if err != nil {
 			return nil, err
 		}
@@ -535,6 +605,22 @@ func (d *Driver) start(ctx context.Context, t sandbox.Target, s *sandboxInfo) (*
 			return nil, fmt.Errorf("daytona: sandbox %s disappeared while starting", s.Name)
 		}
 		s = next
+	}
+	if s.State != stateStarted && s.State != stateDestroying {
+		current, err := d.get(ctx, t, id, s.ID)
+		if err != nil {
+			return nil, err
+		}
+		if current == nil || !matchesSource(source, s) {
+			return nil, sandbox.ImagePrepareError(sandbox.ErrTemplateIdentity)
+		}
+		if current.State != s.State && current.State != stateStarted {
+			return nil, fmt.Errorf("daytona: sandbox %s changed state before start", s.Name)
+		}
+		s = current
+	}
+	if err := d.verifySource(ctx, t, source, s); err != nil {
+		return nil, err
 	}
 	switch s.State {
 	case stateStarted:
@@ -553,12 +639,15 @@ func (d *Driver) start(ctx context.Context, t sandbox.Target, s *sandboxInfo) (*
 			return nil, err
 		}
 	}
-	next, err := d.waitStable(ctx, t, id, stateStarted, stateError, stateBuildFail)
+	next, err := d.waitStable(ctx, t, id, s.ID, stateStarted, stateError, stateBuildFail)
 	if err != nil {
 		return nil, err
 	}
 	if next == nil {
 		return nil, fmt.Errorf("daytona: sandbox %s disappeared while starting", s.Name)
+	}
+	if err := d.verifySource(ctx, t, source, next); err != nil {
+		return nil, err
 	}
 	if next.State != stateStarted {
 		return nil, fmt.Errorf("daytona: sandbox %s did not start: %s %s", s.Name, next.State, next.ErrorReason)
@@ -567,30 +656,41 @@ func (d *Driver) start(ctx context.Context, t sandbox.Target, s *sandboxInfo) (*
 }
 
 func (d *Driver) reconcile(ctx context.Context, t sandbox.Target, s *sandboxInfo, eg platformEgress) (*sandboxInfo, error) {
+	if s.AutoDestroyAt != "" {
+		return nil, errors.New("daytona: sandbox has an enforced lifespan")
+	}
 	if !networkMatches(s, eg) {
 		body := map[string]any{"networkAllowList": strings.Join(eg.allow, ","), "domainAllowList": ""}
 		if len(eg.allow) == 0 {
 			body = map[string]any{"networkBlockAll": true, "domainAllowList": ""}
 		}
-		var updated sandboxInfo
-		if err := d.do(ctx, t, http.MethodPost, "/sandbox/"+url.PathEscape(s.ID)+"/network-settings", body, &updated); err != nil {
+		updated := new(sandboxInfo)
+		if err := d.do(ctx, t, http.MethodPost, "/sandbox/"+url.PathEscape(s.ID)+"/network-settings", body, updated); err != nil {
 			return nil, fmt.Errorf("daytona: update the network allow list of %s: %w", s.Name, err)
 		}
-		if updated.ID == "" {
-			updated = *s
-			updated.NetworkAllowList, updated.NetworkBlockAll, updated.DomainAllowList = strings.Join(eg.allow, ","), len(eg.allow) == 0, ""
+		if updated.ID != "" {
+			if err := updated.checkIdentity(t, s.Labels[LabelInstance], s.ID); err != nil {
+				return nil, err
+			}
+			if updated.State != stateStarted || !networkMatches(updated, eg) {
+				return nil, ErrNetworkNotApplied
+			}
 		}
-		if !networkMatches(&updated, eg) {
+		updated, err := d.get(ctx, t, s.Labels[LabelInstance], s.ID)
+		if err != nil {
+			return nil, err
+		}
+		if updated == nil || updated.State != stateStarted || updated.AutoDestroyAt != "" || !networkMatches(updated, eg) {
 			return nil, ErrNetworkNotApplied
 		}
 		updated.ToolboxProxyURL = cmpOr(updated.ToolboxProxyURL, s.ToolboxProxyURL)
-		s = &updated
+		s = updated
 	}
 	if s.AutoStopInterval != 0 {
 		if err := d.do(ctx, t, http.MethodPost, "/sandbox/"+url.PathEscape(s.ID)+"/autostop/0", nil, nil); err != nil {
 			return nil, fmt.Errorf("daytona: disable auto-stop of %s: %w", s.Name, err)
 		}
-		s.AutoStopInterval = 0
+		return d.runningSandbox(ctx, t, s.Labels[LabelInstance], s.ID, &eg)
 	}
 	return s, nil
 }
@@ -613,7 +713,7 @@ func (d *Driver) Stop(ctx context.Context, t sandbox.Target, r provider.StopRequ
 }
 
 func (d *Driver) stopOnce(ctx context.Context, t sandbox.Target, r provider.StopRequest) error {
-	s, err := d.get(ctx, t, r.Instance.ID)
+	s, err := d.get(ctx, t, r.Instance.ID, "")
 	if err != nil {
 		return fmt.Errorf("%w: %w", provider.ErrStopNotDispatched, err)
 	}
@@ -624,7 +724,7 @@ func (d *Driver) stopOnce(ctx context.Context, t sandbox.Target, r provider.Stop
 		return fmt.Errorf("%w: %w (%s)", provider.ErrStopNotDispatched, ErrSandboxMissing, r.Instance.ID)
 	}
 	if s.State != stateDestroying && !slices.Contains(stable, s.State) {
-		if s, err = d.waitStable(ctx, t, r.Instance.ID); err != nil {
+		if s, err = d.waitStable(ctx, t, r.Instance.ID, s.ID); err != nil {
 			return fmt.Errorf("%w: %w", provider.ErrStopNotDispatched, err)
 		}
 		if s == nil {
@@ -635,7 +735,10 @@ func (d *Driver) stopOnce(ctx context.Context, t sandbox.Target, r provider.Stop
 		}
 	}
 	if s.State != stateStarted && s.State != statePaused {
-		return nil
+		if s.State == stateStopped || s.State == stateArchived {
+			return nil
+		}
+		return fmt.Errorf("%w: daytona: stop state %s is unconfirmed for sandbox %s", provider.ErrStopNotDispatched, s.State, s.Name)
 	}
 	if r.AllowStop != nil {
 		allow, ferr := r.AllowStop(ctx)
@@ -653,7 +756,7 @@ func (d *Driver) stopOnce(ctx context.Context, t sandbox.Target, r provider.Stop
 		}
 		return err
 	}
-	s, err = d.waitStable(ctx, t, r.Instance.ID, stateStopped, stateArchived, stateError, stateBuildFail)
+	s, err = d.waitStable(ctx, t, r.Instance.ID, s.ID, stateStopped, stateArchived, stateDestroyed)
 	if err != nil {
 		return err
 	}
@@ -667,7 +770,7 @@ func (d *Driver) stopOnce(ctx context.Context, t sandbox.Target, r provider.Stop
 }
 
 func (d *Driver) IsStopped(ctx context.Context, t sandbox.Target, inst provider.Instance) (stopped, known bool, err error) {
-	s, err := d.get(ctx, t, inst.ID)
+	s, err := d.get(ctx, t, inst.ID, "")
 	if err != nil {
 		return false, false, err
 	}
@@ -688,12 +791,12 @@ func (d *Driver) Delete(ctx context.Context, t sandbox.Target, r provider.Delete
 	if r.KeepData {
 		return provider.ErrDataNotProtected
 	}
-	s, err := d.get(ctx, t, r.Instance.ID)
+	s, err := d.get(ctx, t, r.Instance.ID, "")
 	if err != nil || s == nil {
 		return err
 	}
 	if s.State != stateDestroying && !slices.Contains(stable, s.State) {
-		if s, err = d.waitStable(ctx, t, r.Instance.ID, append(slices.Clone(stable), stateDestroying)...); err != nil || s == nil {
+		if s, err = d.waitStable(ctx, t, r.Instance.ID, s.ID, append(slices.Clone(stable), stateDestroying)...); err != nil || s == nil {
 			return err
 		}
 	}
@@ -702,8 +805,9 @@ func (d *Driver) Delete(ctx context.Context, t sandbox.Target, r provider.Delete
 			return err
 		}
 	}
+	expectedID := s.ID
 	for {
-		s, err := d.get(ctx, t, r.Instance.ID)
+		s, err := d.get(ctx, t, r.Instance.ID, expectedID)
 		if err != nil || s == nil {
 			return err
 		}
@@ -716,17 +820,28 @@ func (d *Driver) Delete(ctx context.Context, t sandbox.Target, r provider.Delete
 }
 
 func (d *Driver) VerifyEphemeralAbsent(ctx context.Context, t sandbox.Target, inst provider.Instance, providerHandle string) (bool, error) {
+	if inst.TenantID == "" || t.TenantID != inst.TenantID {
+		return false, errors.New("daytona: sandbox handle ownership could not be verified")
+	}
 	if providerHandle != "" && providerHandle != SandboxName(inst.ID) {
+		if !validResourceKey(providerHandle) {
+			return false, errors.New("daytona: sandbox handle ownership could not be verified")
+		}
 		var s sandboxInfo
 		err := d.do(ctx, t, http.MethodGet, "/sandbox/"+url.PathEscape(providerHandle), nil, &s)
-		if err == nil && s.State != stateDestroyed {
-			return false, nil
+		if err == nil {
+			if err := s.checkIdentity(t, inst.ID, providerHandle); err != nil {
+				return false, err
+			}
+			if s.State != stateDestroyed {
+				return false, nil
+			}
 		}
 		if err != nil && !statusIs(err, http.StatusNotFound) {
 			return false, err
 		}
 	}
-	s, err := d.get(ctx, t, inst.ID)
+	s, err := d.get(ctx, t, inst.ID, "")
 	if err != nil {
 		return false, err
 	}
@@ -822,7 +937,7 @@ const startScript = `{
 cat /etc/hosts.opengent >/etc/hosts || exit 1
 rm -f /etc/hosts.opengent
 og_mount_tmpfs() {
-  d="$1"; opts="$2"; label="$3"
+  d="$1"; opts="$2"; label="$3"; uid="$4"; gid="$5"
   case "$d" in
     /var/lib/opengent-runtime)
       for p in /var /var/lib "$d"; do [ ! -L "$p" ] || exit 1; done ;;
@@ -836,11 +951,17 @@ og_mount_tmpfs() {
     [ ! -L "$d" ] || exit 1
     mount -t tmpfs -o "$opts" "$label" "$d" || exit 1
   fi
-  grep -qs " $d tmpfs " /proc/mounts || exit 1
+  grep -Fqs " $d tmpfs " /proc/mounts || exit 1
+  opts_seen=$(awk -v d="$d" '$2==d && $3=="tmpfs" {print $4; count++} index($2,d"/")==1 {count++} END {if (count!=1) exit 1}' /proc/mounts) || exit 1
+  for required in nosuid nodev noexec; do case ",$opts_seen," in *,"$required",*) ;; *) exit 1;; esac; done
+  case ",$opts_seen," in *,ro,*) exit 1;; esac
+  chmod 0700 "$d" && chown "$uid:$gid" "$d" || exit 1
+  [ "$(stat -c %a "$d")" = 700 ] && [ "$(stat -c %u "$d")" = "$uid" ] && [ "$(stat -c %g "$d")" = "$gid" ] || exit 1
+  df -Pk "$d" | awk 'END {if ($2 < 1 || $2 > 16384) exit 1}' || exit 1
 }
-og_mount_tmpfs /var/lib/opengent-runtime mode=0700,uid=10002,gid=10002,size=16m,nosuid,nodev,noexec og-runtime
-og_mount_tmpfs /run/opengent/secrets mode=0700,uid=10001,gid=10001,size=16m,nosuid,nodev,noexec og-secrets
-og_mount_tmpfs /run/opengent/t3-ephemeral mode=0700,uid=10001,gid=10001,size=16m,nosuid,nodev,noexec og-t3-ephemeral
+og_mount_tmpfs /var/lib/opengent-runtime mode=0700,uid=10002,gid=10002,size=16m,nosuid,nodev,noexec og-runtime 10002 10002
+og_mount_tmpfs /run/opengent/secrets mode=0700,uid=10001,gid=10001,size=16m,nosuid,nodev,noexec og-secrets 10001 10001
+og_mount_tmpfs /run/opengent/t3-ephemeral mode=0700,uid=10001,gid=10001,size=16m,nosuid,nodev,noexec og-t3-ephemeral 10001 10001
 p=/run/opengent-init.pid
 if [ -f "$p" ]; then
   pid=$(cat "$p")
@@ -851,7 +972,7 @@ if command -v tini >/dev/null 2>&1; then set -- tini -s -- "$init"; else set -- 
 setsid "$@" </dev/null >>/var/log/opengent-init.log 2>&1 &
 echo $! >"$p"`
 
-const tokenEnv = "OG_BOOTSTRAP_TOKEN" //nolint:gosec // 环境变量名，不是凭据
+const tokenEnv = e2bwire.TokenDeliveryEnv //nolint:gosec // 环境变量名，不是凭据
 
 var tokenScript = fmt.Sprintf(`r=%s
 d=%s
@@ -861,14 +982,22 @@ for p in /var /var/lib "$r" "$d" "$f" "$t"; do
   [ ! -L "$p" ] || exit 2
 done
 grep -qs " $r tmpfs " /proc/mounts || exit 3
-if grep -qs " $d " /proc/mounts && ! grep -qs " $d tmpfs " /proc/mounts; then exit 3; fi
+opts_seen=$(awk -v d="$r" '$2==d && $3=="tmpfs" {print $4; count++} index($2,d"/")==1 {count++} END {if (count!=1) exit 1}' /proc/mounts) || exit 3
+case ",$opts_seen," in *,nosuid,*) ;; *) exit 3;; esac
+case ",$opts_seen," in *,nodev,*) ;; *) exit 3;; esac
+case ",$opts_seen," in *,noexec,*) ;; *) exit 3;; esac
+case ",$opts_seen," in *,ro,*) exit 3;; esac
+df -Pk "$r" | awk 'END {if ($2 < 1 || $2 > 16384) exit 1}' || exit 3
+if [ -s "$d/instance.pem" ] && [ ! -e "$d/.needs-token" ]; then exit 0; fi
 umask 077
 [ -d "$d" ] || install -d -m 0700 -o og-runtime -g og-runtime "$d" || exit 1
+chmod 0700 "$d" && chown 10002:10002 "$d" || exit 1
+[ "$(stat -c %%a "$d")" = 700 ] && [ "$(stat -c %%u "$d")" = 10002 ] && [ "$(stat -c %%g "$d")" = 10002 ] || exit 1
 for p in /var /var/lib "$r" "$d" "$f" "$t"; do
   [ ! -L "$p" ] || exit 2
 done
 rm -f "$t" || exit 1
-printf %%s "$%s" >"$t" && chown og-runtime:og-runtime "$t" && mv -f "$t" "$f"`,
+printf %%s "$%s" >"$t" && chown 10002:10002 "$t" && chmod 0600 "$t" && mv -f "$t" "$f"`,
 	path.Dir(path.Dir(sandbox.TokenFile)), path.Dir(sandbox.TokenFile), sandbox.TokenFile, tokenEnv)
 
 func shellQuote(s string) string { return "'" + strings.ReplaceAll(s, "'", `'\''`) + "'" }
@@ -883,22 +1012,61 @@ func InitCommand(pins []string) string {
 	return b.String()
 }
 
-func (d *Driver) startInit(ctx context.Context, t sandbox.Target, s *sandboxInfo, env map[string]string, pins []string) error {
-	if err := d.exec(ctx, t, s, InitCommand(pins), env); err != nil {
+func (d *Driver) startInit(ctx context.Context, t sandbox.Target, s *sandboxInfo, env map[string]string, eg platformEgress, source *sandbox.Template) error {
+	clean := maps.Clone(env)
+	if clean == nil {
+		clean = map[string]string{}
+	}
+	delete(clean, sandbox.TokenEnv)
+	clean["OPENGENT_TUNNEL_TOKEN_DELIVERY"] = "file"
+	clean["OPENGENT_IDENTITY_DIR"] = "/var/lib/opengent-runtime/identity"
+	clean["OPENGENT_AGENT_UID"], clean["OPENGENT_AGENT_GID"] = "10001", "10001"
+	clean["OPENGENT_RUNTIME_UID"], clean["OPENGENT_RUNTIME_GID"] = "10002", "10002"
+	if err := d.exec(ctx, t, s, InitCommand(eg.pins), clean, &eg, source); err != nil {
 		return fmt.Errorf("daytona: start og-init in %s: %w", s.Name, err)
 	}
 	return nil
 }
 
 func (d *Driver) DeliverToken(ctx context.Context, t sandbox.Target, inst provider.Instance, token string) error {
-	s, err := d.get(ctx, t, inst.ID)
+	return d.deliverToken(ctx, t, inst, token, "", nil, nil)
+}
+
+func (d *Driver) runningSandbox(ctx context.Context, t sandbox.Target, instanceID, expectedID string, eg *platformEgress) (*sandboxInfo, error) {
+	s, err := d.get(ctx, t, instanceID, expectedID)
+	if err != nil {
+		return nil, err
+	}
+	if s == nil || s.State != stateStarted {
+		return nil, fmt.Errorf("daytona: the sandbox of %s is not running", instanceID)
+	}
+	if s.AutoDestroyAt != "" || s.AutoStopInterval != 0 {
+		return nil, errors.New("daytona: automatic stop or destruction is enabled")
+	}
+	if eg != nil && !networkMatches(s, *eg) {
+		return nil, ErrNetworkNotApplied
+	}
+	return s, nil
+}
+
+func (d *Driver) deliverToken(ctx context.Context, t sandbox.Target, inst provider.Instance, token, expectedID string, eg *platformEgress, source *sandbox.Template) error {
+	if inst.TenantID != "" && inst.TenantID != t.TenantID {
+		return errors.New("daytona: sandbox tenant mismatch")
+	}
+	s, err := d.runningSandbox(ctx, t, inst.ID, expectedID, eg)
 	if err != nil {
 		return err
 	}
-	if s == nil || s.State != stateStarted {
-		return fmt.Errorf("daytona: the sandbox of %s is not running", inst.ID)
+	if source == nil {
+		if _, err := d.toolboxBase(ctx, t, s); err != nil {
+			return err
+		}
+		source, err = d.deliverySource(ctx, t, s)
+		if err != nil {
+			return sandbox.ImagePrepareError(err)
+		}
 	}
-	return d.exec(ctx, t, s, tokenScript, map[string]string{tokenEnv: token})
+	return sandbox.RedactError(d.exec(ctx, t, s, tokenScript, map[string]string{tokenEnv: token}, eg, source), token)
 }
 
 type execResult struct {
@@ -906,19 +1074,38 @@ type execResult struct {
 	Result   string `json:"result"`
 }
 
-func (d *Driver) exec(ctx context.Context, t sandbox.Target, s *sandboxInfo, command string, env map[string]string) error {
-	base, err := d.toolboxBase(ctx, t, s)
-	if err != nil {
-		return err
-	}
+func (d *Driver) exec(ctx context.Context, t sandbox.Target, s *sandboxInfo, command string, env map[string]string, eg *platformEgress, source *sandbox.Template) error {
 	body := map[string]any{"command": command, "cwd": "/", "timeout": execTimeout}
 	if len(env) > 0 {
 		body["envs"] = env
 	}
 	var last error
 	for attempt := range 10 {
+		if attempt > 0 {
+			current, err := d.runningSandbox(ctx, t, s.Labels[LabelInstance], s.ID, eg)
+			if err != nil {
+				return err
+			}
+			s = current
+		}
+		base, err := d.toolboxBase(ctx, t, s)
+		if err != nil {
+			return err
+		}
+		if source != nil {
+			if !matchesSource(source, s) {
+				return sandbox.ImagePrepareError(sandbox.ErrTemplateIdentity)
+			}
+			current, err := d.runningSandbox(ctx, t, s.Labels[LabelInstance], s.ID, eg)
+			if err != nil {
+				return err
+			}
+			if err := d.verifySource(ctx, t, source, current); err != nil {
+				return err
+			}
+		}
 		var res execResult
-		err := d.call(ctx, t.APIKey, http.MethodPost, base+"/process/execute", body, &res)
+		err = d.call(ctx, t.APIKey, http.MethodPost, base+"/process/execute", body, &res)
 		if err == nil {
 			if res.ExitCode != 0 {
 				return fmt.Errorf("exit code %d: %s", res.ExitCode, strings.TrimSpace(res.Result[:min(len(res.Result), 500)]))
@@ -943,30 +1130,67 @@ func (d *Driver) exec(ctx context.Context, t sandbox.Target, s *sandboxInfo, com
 }
 
 func (d *Driver) toolboxBase(ctx context.Context, t sandbox.Target, s *sandboxInfo) (string, error) {
-	raw := s.ToolboxProxyURL
-	if raw == "" {
+	return d.ToolboxBaseURL(ctx, t, s.ID, s.ToolboxProxyURL)
+}
+
+func (d *Driver) ToolboxBaseURL(ctx context.Context, t sandbox.Target, sandboxID, proxyURL string) (string, error) {
+	if !validResourceKey(sandboxID) {
+		return "", errors.New("daytona: invalid sandbox ID for toolbox")
+	}
+	ep, ok := parseBaseURL(t.Endpoint)
+	if !ok {
+		return "", errors.New("daytona: invalid control endpoint")
+	}
+	if proxyURL == "" {
 		var u struct {
 			URL string `json:"url"`
 		}
-		if err := d.do(ctx, t, http.MethodGet, "/sandbox/"+url.PathEscape(s.ID)+"/toolbox-proxy-url", nil, &u); err != nil && !statusIs(err, http.StatusNotFound) {
+		if err := d.do(ctx, t, http.MethodGet, "/sandbox/"+sandboxID+"/toolbox-proxy-url", nil, &u); err != nil && !statusIs(err, http.StatusNotFound) {
 			return "", err
 		}
-		raw = cmpOr(u.URL, defaultToolbox)
+		proxyURL = cmpOr(u.URL, defaultToolbox)
 	}
-	u, err := url.Parse(raw)
-	if err != nil || u.Host == "" || u.User != nil {
-		return "", fmt.Errorf("daytona: invalid toolbox URL %q", raw)
+	u, ok := parseBaseURL(proxyURL)
+	if !ok {
+		return "", errors.New("daytona: invalid toolbox URL")
 	}
-	if u.Scheme != "https" {
-		ep, err := url.Parse(t.Endpoint)
-		if err != nil || ep.Scheme != "http" || ep.Host != u.Host {
-			return "", fmt.Errorf("daytona: refusing to send the API key to the non-https toolbox URL %s", raw)
+	if u.Scheme != ep.Scheme || u.Host != ep.Host {
+		if u.Scheme != "https" {
+			return "", errors.New("daytona: refusing to send the API key to a non-https toolbox URL")
+		}
+		if ep.Scheme+"://"+ep.Host != cloudOrigin || u.String() != defaultToolbox {
+			return "", errors.New("daytona: refusing to send the API key to an untrusted toolbox URL")
 		}
 	}
-	return strings.TrimRight(raw, "/") + "/" + url.PathEscape(s.ID), nil
+	return u.String() + "/" + sandboxID, nil
+}
+
+func parseBaseURL(raw string) (*url.URL, bool) {
+	u, err := url.Parse(raw)
+	if err != nil || u.Hostname() == "" || u.User != nil || strings.ContainsAny(raw, "?#") || strings.HasSuffix(u.Host, ":") {
+		return nil, false
+	}
+	if u.Scheme != "https" && u.Scheme != "http" {
+		return nil, false
+	}
+	u.Path = strings.TrimRight(u.Path, "/")
+	if u.RawPath != "" || strings.ContainsAny(u.Path, "\\%") || (u.Path != "" && path.Clean(u.Path) != u.Path) {
+		return nil, false
+	}
+	u.Host = strings.ToLower(u.Host)
+	if u.Scheme == "https" {
+		u.Host = strings.TrimSuffix(u.Host, ":443")
+	} else {
+		u.Host = strings.TrimSuffix(u.Host, ":80")
+	}
+	return u, true
 }
 
 type snapshotInfo struct {
+	CPU         int64  `json:"cpu"`
+	Memory      int64  `json:"mem"`
+	Disk        int64  `json:"disk"`
+	ImageName   string `json:"imageName"`
 	ID          string `json:"id"`
 	Name        string `json:"name"`
 	State       string `json:"state"`
@@ -1004,7 +1228,7 @@ func (d *Driver) Prepare(ctx context.Context, t sandbox.Target, image string, re
 	if exceedsLimits(res) {
 		return nil
 	}
-	_, err := d.snapshot(ctx, t, image, res)
+	_, err := d.snapshot(ctx, t, image, res, nil, false)
 	return err
 }
 
@@ -1012,37 +1236,216 @@ func exceedsLimits(res provider.Resources) bool {
 	return res.CPUMillis > sandboxLimits.MaxCPUMillis || res.MemoryBytes > sandboxLimits.MaxMemoryBytes || res.DiskBytes > sandboxLimits.MaxDiskBytes
 }
 
-func (d *Driver) snapshot(ctx context.Context, t sandbox.Target, image string, res provider.Resources, secrets ...string) (string, error) {
+func (d *Driver) snapshotAccount(ctx context.Context, t sandbox.Target) (string, error) {
+	var key apiKeyInfo
+	if err := d.do(ctx, t, http.MethodGet, "/api-keys/current", nil, &key); err != nil {
+		return "", sandbox.RedactError(err, t.APIKey)
+	}
+	if !validResourceKey(key.OrganizationID) {
+		return "", sandbox.ErrTemplateIdentity
+	}
+	return accountDigest(key.OrganizationID), nil
+}
+
+func (d *Driver) observeSnapshot(ctx context.Context, t sandbox.Target, rec *sandbox.Template) error {
+	if err := sandbox.ObserveTemplate(ctx, d.Templates, t, rec); err != nil {
+		return err
+	}
+	prior := rec.Prior
+	if prior == nil || !prior.Bound {
+		return nil
+	}
+	account, err := d.snapshotAccount(ctx, t)
+	if err != nil {
+		return err
+	}
+	rec.ResourceAccount = account
+	if prior.CredentialChanged {
+		if err := sandbox.ObserveTemplate(ctx, d.Templates, t, rec); err != nil {
+			return err
+		}
+		if rec.Prior.Version != prior.Version || (prior.ResourceID != "" && rec.Prior.ResourceID != prior.ResourceID) {
+			return sandbox.ErrTemplateIdentity
+		}
+	}
+	if !rec.Prior.Bound || !validResourceKey(rec.Prior.ResourceID) || rec.Prior.ResourceAccount != account {
+		return sandbox.ErrTemplateIdentity
+	}
+	return nil
+}
+
+func accountDigest(org string) string { return fmt.Sprintf("%x", sha256.Sum256([]byte(org))) }
+
+// external: Daytona may accept a create request and lose its reply. Retain the source across retries.
+func sourceLabel(source *sandbox.Template) string {
+	bound := source.Prior != nil && source.Prior.Bound
+	identity := fmt.Sprintf("%s\x00%s\x00%s\x00%t", source.Name, source.ResourceID, source.ResourceAccount, bound)
+	return fmt.Sprintf("%x", sha256.Sum256([]byte(identity)))
+}
+
+func matchesSource(source *sandbox.Template, s *sandboxInfo) bool {
+	label, present := s.Labels[labelSnapshot]
+	return s.Snapshot == source.Name && validResourceKey(s.OrganizationID) && accountDigest(s.OrganizationID) == source.ResourceAccount && (!present || label == sourceLabel(source))
+}
+
+func (d *Driver) restartSource(ctx context.Context, t sandbox.Target, r provider.EnsureRequest, s *sandboxInfo) (*sandbox.Template, error) {
+	name, cpus, memGiB, _ := SnapshotName(r.Image, t.Options[OptionRegion], r.Resources)
+	if s.Snapshot != name {
+		return nil, sandbox.ErrTemplateIdentity
+	}
+	rec := sandbox.Template{Name: name, Image: r.Image, CPUCount: cpus, MemoryMB: memGiB << 10}
+	if err := d.observeSnapshot(ctx, t, &rec); err != nil {
+		return nil, err
+	}
+	if rec.Prior != nil && rec.Prior.Bound {
+		if rec.Prior.Status == "failed" {
+			return nil, sandbox.ErrTemplateIdentity
+		}
+		rec.ResourceID = rec.Prior.ResourceID
+	} else {
+		if rec.Prior != nil && r.RegistryAuth.Robot() {
+			return nil, sandbox.ErrTemplateIdentity
+		}
+		account, err := d.snapshotAccount(ctx, t)
+		if err != nil {
+			return nil, err
+		}
+		rec.ResourceAccount = account
+	}
+	current, err := d.getSnapshot(ctx, t, name, r.Image)
+	if err != nil {
+		return nil, err
+	}
+	if current == nil || current.failed() || current.State == "removing" || rec.ResourceID != "" && current.ID != rec.ResourceID {
+		return nil, sandbox.ErrTemplateIdentity
+	}
+	rec.ResourceID = current.ID
+	if !matchesSource(&rec, s) {
+		return nil, sandbox.ErrTemplateIdentity
+	}
+	return &rec, nil
+}
+
+func (d *Driver) deliverySource(ctx context.Context, t sandbox.Target, s *sandboxInfo) (*sandbox.Template, error) {
+	if !validResourceKey(s.Snapshot) {
+		return nil, sandbox.ErrTemplateIdentity
+	}
+	var snap snapshotInfo
+	if err := d.do(ctx, t, http.MethodGet, "/snapshots/"+url.PathEscape(s.Snapshot), nil, &snap); err != nil {
+		if statusIs(err, http.StatusNotFound) {
+			return nil, sandbox.ErrTemplateIdentity
+		}
+		return nil, err
+	}
+	if snap.ImageName == "" || !snap.matches(s.Snapshot, snap.ImageName) {
+		return nil, sandbox.ErrTemplateIdentity
+	}
+	req := provider.EnsureRequest{Image: snap.ImageName, Resources: provider.Resources{CPUMillis: snap.CPU * 1000, MemoryBytes: snap.Memory << 30, DiskBytes: snap.Disk << 30}}
+	source, err := d.restartSource(ctx, t, req, s)
+	if err != nil {
+		return nil, err
+	}
+	if source.ResourceID != snap.ID {
+		return nil, sandbox.ErrTemplateIdentity
+	}
+	return source, nil
+}
+
+// external: Daytona may deactivate a snapshot after sandbox creation.
+func (d *Driver) verifySource(ctx context.Context, t sandbox.Target, source *sandbox.Template, s *sandboxInfo) error {
+	if s != nil && !matchesSource(source, s) {
+		return sandbox.ImagePrepareError(sandbox.ErrTemplateIdentity)
+	}
+	account, err := d.snapshotAccount(ctx, t)
+	if err != nil {
+		return sandbox.ImagePrepareError(err)
+	}
+	if account != source.ResourceAccount {
+		return sandbox.ImagePrepareError(sandbox.ErrTemplateIdentity)
+	}
+	current, err := d.getSnapshot(ctx, t, source.Name, source.Image)
+	if err != nil {
+		return sandbox.ImagePrepareError(err)
+	}
+	if current == nil || current.ID != source.ResourceID || current.failed() || current.State == "removing" || s == nil && current.State != "active" {
+		return sandbox.ImagePrepareError(sandbox.ErrTemplateIdentity)
+	}
+	check := *source
+	if err := sandbox.ObserveTemplate(ctx, d.Templates, t, &check); err != nil {
+		return sandbox.ImagePrepareError(err)
+	}
+	if (check.Prior == nil) != (source.Prior == nil) || check.Prior != nil && *check.Prior != *source.Prior {
+		return sandbox.ImagePrepareError(sandbox.ErrTemplateIdentity)
+	}
+	return nil
+}
+
+func (d *Driver) snapshot(ctx context.Context, t sandbox.Target, image string, res provider.Resources, auth *provider.RegistryAuth, forCreate bool) (*sandbox.Template, error) {
 	if exceedsLimits(res) {
-		return "", errors.New("daytona: the instance class exceeds Daytona's per-sandbox limits (4 vCPU / 8 GiB / 10 GiB)")
+		return nil, errors.New("daytona: the instance class exceeds Daytona's per-sandbox limits (4 vCPU / 8 GiB / 10 GiB)")
 	}
 	if err := validImage(image); err != nil {
-		return "", err
+		return nil, err
 	}
 	name, cpus, memGiB, diskGiB := SnapshotName(image, t.Options[OptionRegion], res)
 	rec := sandbox.Template{Name: name, Image: image, CPUCount: cpus, MemoryMB: memGiB << 10}
-	s, err := d.getSnapshot(ctx, t, name)
-	if err != nil {
-		return "", err
+	if err := d.observeSnapshot(ctx, t, &rec); err != nil {
+		return nil, err
 	}
-	if s != nil {
-		switch s.State {
-		case "active":
-			return name, nil
-		case "error", "build_failed":
-			if err := d.removeSnapshot(ctx, t, s); err != nil {
-				return "", d.recordFailure(ctx, t, rec, err, secrets...)
+	if forCreate && rec.ResourceAccount == "" {
+		account, err := d.snapshotAccount(ctx, t)
+		if err != nil {
+			return nil, err
+		}
+		rec.ResourceAccount = account
+	}
+	var secrets []string
+	if auth != nil {
+		secrets = []string{auth.Password, auth.Token}
+	}
+	s, err := d.getSnapshot(ctx, t, name, image)
+	if err != nil {
+		return nil, err
+	}
+	prior := rec.Prior
+	if prior != nil && prior.Bound {
+		if s == nil {
+			if err := d.confirmSnapshotAbsent(ctx, t, prior.ResourceID); err != nil {
+				return nil, err
 			}
-			s = nil
-		case "removing":
-			if err := d.waitSnapshotGone(ctx, t, name); err != nil {
-				return "", err
-			}
-			s = nil
-		case "inactive":
-			if err := d.activate(ctx, t, s); err != nil {
-				return "", d.recordFailure(ctx, t, rec, err, secrets...)
-			}
+		} else if s.ID != prior.ResourceID {
+			return nil, sandbox.ErrTemplateIdentity
+		}
+	}
+	if s != nil && s.State == "removing" {
+		if err := d.waitSnapshotGone(ctx, t, s); err != nil {
+			return nil, err
+		}
+		s = nil
+	}
+	if s != nil && prior != nil && prior.Bound && prior.Status == "failed" {
+		if s.ID != prior.ResourceID || !s.failed() {
+			return nil, sandbox.ErrTemplateIdentity
+		}
+		failed := rec
+		failed.ResourceID, failed.Status = prior.ResourceID, prior.Status
+		if err := d.RemoveTemplate(ctx, t, failed); err != nil {
+			return nil, sandbox.RedactError(err, secrets...)
+		}
+		s = nil
+	}
+	if rec.ResourceAccount == "" && (auth.Robot() || (s == nil && rec.Prior != nil)) {
+		rec.ResourceAccount, err = d.snapshotAccount(ctx, t)
+		if err != nil {
+			return nil, err
+		}
+	}
+	if auth.Robot() {
+		if rec.Prior != nil && !rec.Prior.Bound && (rec.Prior.Version != "" || s != nil) {
+			return nil, sandbox.ErrTemplateIdentity
+		}
+		if err := d.ensureRegistry(ctx, t, auth); err != nil {
+			return nil, err
 		}
 	}
 	if s == nil {
@@ -1052,16 +1455,51 @@ func (d *Driver) snapshot(ctx context.Context, t sandbox.Target, image string, r
 		if region := t.Options[OptionRegion]; region != "" {
 			body["regionId"] = region
 		}
-		if err := d.do(ctx, t, http.MethodPost, "/snapshots", body, nil); err != nil && !statusIs(err, http.StatusConflict) {
-			return "", d.recordFailure(ctx, t, rec, err, secrets...)
+		var created snapshotInfo
+		err := d.do(ctx, t, http.MethodPost, "/snapshots", body, &created)
+		if err == nil {
+			if !created.matches(name, image) {
+				return nil, sandbox.ErrTemplateIdentity
+			}
+			rec.ResourceID = created.ID
+			rec.Status = "building"
+			if err := sandbox.RecordTemplate(ctx, d.Templates, t, rec); err != nil {
+				return nil, err
+			}
+		} else if !statusIs(err, http.StatusConflict) {
+			return nil, d.recordFailure(ctx, t, rec, err, secrets...)
+		} else if auth.Robot() && rec.Prior != nil && !rec.Prior.Bound {
+			return nil, sandbox.ErrTemplateIdentity
 		}
-		rec.Status = "building"
-		d.record(ctx, t, rec)
 	}
-	return name, d.waitSnapshot(ctx, t, rec, secrets...)
+	if err := d.waitSnapshot(ctx, t, &rec, s, secrets...); err != nil {
+		return nil, err
+	}
+	if forCreate && rec.Status == "ready" && rec.Prior != nil {
+		if err := sandbox.ObserveTemplate(ctx, d.Templates, t, &rec); err != nil {
+			return nil, err
+		}
+		prior := rec.Prior
+		if !prior.Bound || prior.ResourceID != rec.ResourceID || prior.ResourceAccount != rec.ResourceAccount || prior.Status != "ready" {
+			return nil, sandbox.ErrTemplateIdentity
+		}
+	}
+	return &rec, nil
 }
 
-func (d *Driver) getSnapshot(ctx context.Context, t sandbox.Target, name string) (*snapshotInfo, error) {
+func validResourceKey(key string) bool {
+	return key != "" && key != "." && key != ".." && url.PathEscape(key) == key
+}
+
+func (s snapshotInfo) matches(name, image string) bool {
+	return s.Name == name && validResourceKey(s.ID) && (s.ImageName == "" || s.ImageName == image)
+}
+
+func (s snapshotInfo) failed() bool {
+	return s.State == "error" || s.State == "build_failed"
+}
+
+func (d *Driver) getSnapshot(ctx context.Context, t sandbox.Target, name, image string) (*snapshotInfo, error) {
 	var s snapshotInfo
 	err := d.do(ctx, t, http.MethodGet, "/snapshots/"+url.PathEscape(name), nil, &s)
 	if statusIs(err, http.StatusNotFound) {
@@ -1069,6 +1507,9 @@ func (d *Driver) getSnapshot(ctx context.Context, t sandbox.Target, name string)
 	}
 	if err != nil {
 		return nil, err
+	}
+	if !s.matches(name, image) {
+		return nil, sandbox.ErrTemplateIdentity
 	}
 	return &s, nil
 }
@@ -1085,14 +1526,36 @@ func (d *Driver) removeSnapshot(ctx context.Context, t sandbox.Target, s *snapsh
 	if err := d.do(ctx, t, http.MethodDelete, "/snapshots/"+url.PathEscape(s.ID), nil, nil); err != nil && !statusIs(err, http.StatusNotFound) {
 		return err
 	}
-	return d.waitSnapshotGone(ctx, t, s.Name)
+	return d.waitSnapshotGone(ctx, t, s)
 }
 
-func (d *Driver) waitSnapshotGone(ctx context.Context, t sandbox.Target, name string) error {
+// external: Daytona can resolve a snapshot by ID while its name is unavailable.
+func (d *Driver) confirmSnapshotAbsent(ctx context.Context, t sandbox.Target, id string) error {
+	if !validResourceKey(id) {
+		return sandbox.ErrTemplateIdentity
+	}
+	err := d.do(ctx, t, http.MethodGet, "/snapshots/"+url.PathEscape(id), nil, nil)
+	if statusIs(err, http.StatusNotFound) {
+		return nil
+	}
+	if err == nil {
+		return sandbox.ErrTemplateIdentity
+	}
+	return err
+}
+
+func (d *Driver) waitSnapshotGone(ctx context.Context, t sandbox.Target, original *snapshotInfo) error {
+	name := original.Name
 	for {
-		s, err := d.getSnapshot(ctx, t, name)
-		if err != nil || s == nil {
+		s, err := d.getSnapshot(ctx, t, name, original.ImageName)
+		if err != nil {
 			return err
+		}
+		if s == nil {
+			return d.confirmSnapshotAbsent(ctx, t, original.ID)
+		}
+		if s.ID != original.ID {
+			return sandbox.ErrTemplateIdentity
 		}
 		select {
 		case <-ctx.Done():
@@ -1102,44 +1565,76 @@ func (d *Driver) waitSnapshotGone(ctx context.Context, t sandbox.Target, name st
 	}
 }
 
-func (d *Driver) waitSnapshot(ctx context.Context, t sandbox.Target, rec sandbox.Template, secrets ...string) error {
-	for {
-		s, err := d.getSnapshot(ctx, t, rec.Name)
-		if err != nil {
-			return err
+func (d *Driver) waitSnapshot(ctx context.Context, t sandbox.Target, rec *sandbox.Template, s *snapshotInfo, secrets ...string) error {
+	expectedID := rec.ResourceID
+	// external: Daytona's 409 response omits the snapshot ID.
+	if prior := rec.Prior; expectedID == "" && prior != nil && prior.Bound {
+		if prior.Status == "failed" || !validResourceKey(prior.ResourceID) {
+			return sandbox.ErrTemplateIdentity
 		}
+		expectedID = prior.ResourceID
+		if prior.Status == "building" && expectedID != "" {
+			rec.ResourceID, rec.BuildID, rec.Status = expectedID, prior.BuildID, prior.Status
+		}
+	}
+	for {
 		if s == nil {
-			return d.recordFailure(ctx, t, rec, fmt.Errorf("daytona: snapshot %s disappeared while building", rec.Name))
+			var err error
+			s, err = d.getSnapshot(ctx, t, rec.Name, rec.Image)
+			if err != nil {
+				return err
+			}
+		}
+		if s == nil || (expectedID != "" && expectedID != s.ID) {
+			return sandbox.ErrTemplateIdentity
+		}
+		if expectedID == "" {
+			expectedID = s.ID
 		}
 		switch s.State {
 		case "active":
+			if rec.ResourceID == "" {
+				rec.ResourceID = s.ID
+				return nil
+			}
 			rec.Status = "ready"
-			d.record(ctx, t, rec)
-			return nil
+			return sandbox.RecordTemplate(ctx, d.Templates, t, *rec)
 		case "error", "build_failed":
-			return d.recordFailure(ctx, t, rec, fmt.Errorf("daytona: snapshot %s is %s: %s", rec.Name, s.State, cmpOr(s.ErrorReason, "no reason given")), secrets...)
+			if rec.ResourceID == "" {
+				return sandbox.ErrTemplateIdentity
+			}
+			cause := fmt.Errorf("daytona: snapshot %s is %s: %s", rec.Name, s.State, cmpOr(s.ErrorReason, "no reason given"))
+			return d.recordFailure(ctx, t, *rec, cause, secrets...)
 		case "inactive":
+			if rec.ResourceID == "" && rec.Prior != nil && (!rec.Prior.Bound || rec.Prior.ResourceID != s.ID) {
+				return sandbox.ErrTemplateIdentity
+			}
 			if err := d.activate(ctx, t, s); err != nil {
-				return d.recordFailure(ctx, t, rec, err, secrets...)
+				return sandbox.RedactError(err, append([]string{t.APIKey}, secrets...)...)
 			}
 		}
 		select {
 		case <-ctx.Done():
 			return fmt.Errorf("daytona: waiting for snapshot %s (%s): %w", rec.Name, s.State, ctx.Err())
 		case <-time.After(d.interval()):
+			s = nil
 		}
-	}
-}
-
-func (d *Driver) record(ctx context.Context, t sandbox.Target, rec sandbox.Template) {
-	if d.Templates != nil {
-		_ = d.Templates.RecordSandboxTemplate(ctx, t, rec)
 	}
 }
 
 func (d *Driver) recordFailure(ctx context.Context, t sandbox.Target, rec sandbox.Template, err error, secrets ...string) error {
 	err = sandbox.RedactError(err, append([]string{t.APIKey}, secrets...)...)
+	if rec.ResourceID == "" {
+		return err
+	}
+	wasBuilding := rec.Status == "building"
 	rec.Status, rec.Error = "failed", err.Error()
-	d.record(ctx, t, rec)
+	if writeErr := sandbox.RecordTemplate(ctx, d.Templates, t, rec); writeErr != nil {
+		return errors.Join(err, writeErr)
+	}
+	if wasBuilding {
+		cleanupErr := d.RemoveTemplate(ctx, t, rec)
+		return errors.Join(err, sandbox.RedactError(cleanupErr, secrets...))
+	}
 	return err
 }

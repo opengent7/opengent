@@ -22,7 +22,7 @@ import (
 	tunnelv1 "github.com/opengent7/opengent/server/proto/gen/tunnel/v1"
 )
 
-const DefaultResultStoreConfigMap = "opengent-operator-op-results"
+const DefaultResultStoreConfigMap = k8s.OperatorResults
 
 const (
 	resultStoreDataKey         = "pending.json"
@@ -40,6 +40,9 @@ type StoredOperatorResult struct {
 	ErrorCode             string `json:"error_code,omitempty"`
 	Message               string `json:"message,omitempty"`
 	StorageAbsentVerified bool   `json:"storage_absent_verified,omitempty"`
+	DataGeneration        int32  `json:"data_generation,omitempty"`
+	DataOwnerOpID         string `json:"data_owner_op_id,omitempty"`
+	DataVerified          bool   `json:"data_verified,omitempty"`
 	FenceSeq              uint64 `json:"fence_seq,omitempty"`
 	Durable               bool   `json:"durable,omitempty"`
 }
@@ -51,6 +54,7 @@ func (s StoredOperatorResult) toProto() *tunnelv1.OperationResult {
 		ErrorCode:             s.ErrorCode,
 		Message:               s.Message,
 		StorageAbsentVerified: s.StorageAbsentVerified,
+		DataGeneration:        s.DataGeneration, DataOwnerOpId: s.DataOwnerOpID, DataVerified: s.DataVerified,
 	}
 }
 
@@ -72,8 +76,9 @@ func toStoredOperatorResult(res *tunnelv1.OperationResult, fenceSeq uint64, dura
 		ErrorCode:             res.GetErrorCode(),
 		Message:               truncateUTF8(res.GetMessage(), maxStoredMessageBytes),
 		StorageAbsentVerified: res.GetStorageAbsentVerified(),
-		FenceSeq:              fenceSeq,
-		Durable:               durable,
+		DataGeneration:        res.GetDataGeneration(), DataOwnerOpID: res.GetDataOwnerOpId(), DataVerified: res.GetDataVerified(),
+		FenceSeq: fenceSeq,
+		Durable:  durable,
 	}
 }
 

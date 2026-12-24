@@ -107,9 +107,13 @@ func TestT3ArchiveWriterCancellationAndAtomicSwap(t *testing.T) {
 		}
 		scriptContents[name] = raw
 	}
-	caV2DetectorBytes, err := os.ReadFile(filepath.Join(repoRoot, "runtime", "scripts", "detect-controlled-access-v2.py"))
-	if err != nil {
-		t.Fatal(err)
+	runtimeScripts := make(map[string][]byte)
+	for _, name := range []string{"detect-controlled-access-v2.py", "write-runtime-manifest.py", "verify-runtime-build-inputs.py"} {
+		raw, err := os.ReadFile(filepath.Join(repoRoot, "runtime", "scripts", name))
+		if err != nil {
+			t.Fatal(err)
+		}
+		runtimeScripts[name] = raw
 	}
 
 	const siteCustomize = `import os, select, signal, sys, time
@@ -191,8 +195,10 @@ if os.environ.get("_T3_ARCHIVE_LOCKED") != "ex":
 		if err := os.WriteFile(filepath.Join(tmp, "runtime", "t3", "build.Dockerfile"), []byte("FROM scratch\n"), 0o600); err != nil {
 			t.Fatal(err)
 		}
-		if err := os.WriteFile(filepath.Join(tmp, "runtime", "scripts", "detect-controlled-access-v2.py"), caV2DetectorBytes, 0o600); err != nil {
-			t.Fatal(err)
+		for name, raw := range runtimeScripts {
+			if err := os.WriteFile(filepath.Join(tmp, "runtime", "scripts", name), raw, 0o600); err != nil {
+				t.Fatal(err)
+			}
 		}
 		for name, raw := range scriptContents {
 			dst := filepath.Join(scriptsDir, name)
@@ -206,7 +212,7 @@ if os.environ.get("_T3_ARCHIVE_LOCKED") != "ex":
 		invokedMarker := filepath.Join(tmp, "docker-invoked")
 		mockDocker := filepath.Join(binDir, "docker")
 		mockDockerSrc := `#!/usr/bin/env python3
-import hashlib, io, json, os, sys, tarfile
+import hashlib, io, json, os, subprocess, sys, tarfile
 with open(` + strconvQuote(invokedMarker) + `, "a", encoding="utf-8") as fp:
     fp.write("1\n")
 cmd = sys.argv[1] if len(sys.argv) > 1 else ""
@@ -231,6 +237,42 @@ if cmd == "info":
     print(os.environ.get("MOCK_DOCKER_DRIVER_STATUS", ""))
     sys.exit(0)
 if cmd == "buildx" and len(sys.argv) > 2 and sys.argv[2] == "build":
+    if "--target" in sys.argv:
+        target = sys.argv[sys.argv.index("--target") + 1]
+        platform = sys.argv[sys.argv.index("--platform") + 1]
+        build = dict(sys.argv[i + 1].split("=", 1) for i, arg in enumerate(sys.argv) if arg == "--build-arg")
+        with open("runtime-build.log", "a", encoding="utf-8") as log:
+            print(target, platform, "push" if "--push" in sys.argv else "local", file=log)
+        if target == "runtime-metadata":
+            output = sys.argv[sys.argv.index("--output") + 1]
+            if not output.startswith("type=local,dest=") or "--push" in sys.argv or "--load" in sys.argv:
+                sys.exit("expected local metadata export")
+            dest = output.split("dest=", 1)[1]
+            os.makedirs(dest, exist_ok=True)
+            key = {"linux/amd64": "x64", "linux/arm64": "arm64"}[platform]
+            archive = f't3-{build["T3_VERSION"]}-linux-{key}.tar.gz'
+            if not os.path.isfile(os.path.join(sys.argv[-1], ".build", "t3-archive", archive)):
+                sys.exit("missing staged archive")
+            source = os.path.join(os.path.dirname(dest), "SOURCE-" + key)
+            with open(source, "w", encoding="utf-8") as fh:
+                fh.write("archive " + archive)
+            migrations = os.path.join(dest, "MIGRATIONS.json")
+            with open(migrations, "w", encoding="utf-8") as fh:
+                json.dump([1, 3] if platform == os.getenv("MOCK_MIGRATION_CONFLICT") else [1, 2], fh)
+            manifest = os.path.join(dest, "runtime.json")
+            subprocess.run([
+                sys.executable, os.path.join(sys.argv[-1], "scripts", "write-runtime-manifest.py"),
+                build["RUNTIME_VERSION"], build["T3_VERSION"], build.get("MIN_CLIENT_VERSION", ""), build["RUNTIME_FEATURES"],
+                "--runtime-agent-version", build["RUNTIME_AGENT_VERSION"],
+                "--settings-defaults-digest", build.get("SETTINGS_DEFAULTS_DIGEST", ""),
+                "--migrations-file", migrations, "--controlled-access-v2=false",
+            ], env=dict(os.environ, OPENGENT_T3_SOURCE_PATH=source, OPENGENT_MANIFEST_OUTPUT_PATH=manifest), check=True)
+            sys.exit(0)
+        if target in ("full", "base"):
+            expected = {"T3_V2_MIGRATIONS": "1,2", "T3_V2_MIGRATIONS_KNOWN": "true",
+                        "CONTROLLED_ACCESS_V2": "false", "CONTROLLED_ACCESS_V2_KNOWN": "true"}
+            if any(build.get(key) != value for key, value in expected.items()) or not build.get("RUNTIME_MANIFEST_SHA256"):
+                sys.exit("final runtime metadata missing or inconsistent")
     meta_file = ""
     for idx, arg in enumerate(sys.argv):
         if arg == "--metadata-file" and idx + 1 < len(sys.argv):
@@ -727,17 +769,46 @@ sys.exit(1)
 		const digest = "sha256:1234567890abcdef1234567890abcdef1234567890abcdef1234567890abcdef"
 		const wantRef = "registry.example.com/opengent/runtime@" + digest
 
-		pushCmd := exec.Command("bash", "scripts/build-runtime-multiarch.sh",
-			"--image", "registry.example.com/opengent/runtime:v0.1.15",
-			"--runtime-version", "v0.1.15",
-			"--push", "--update-bootstrap", "--register", "--no-auto-verify", "--token-file", tokenFile)
-		pushCmd.Dir = fx.dir
-		pushCmd.Env = append(append([]string{}, fx.baseEnv...), "T3_REV="+shortRev, "MOCK_PUSH_DIGEST="+digest)
+		newPush := func() *exec.Cmd {
+			cmd := exec.Command("bash", "scripts/build-runtime-multiarch.sh",
+				"--image", "registry.example.com/opengent/runtime:v0.1.15",
+				"--runtime-version", "v0.1.15",
+				"--push", "--update-bootstrap", "--register", "--no-auto-verify", "--token-file", tokenFile)
+			cmd.Dir = fx.dir
+			cmd.Env = append(append([]string{}, fx.baseEnv...), "T3_REV="+shortRev, "MOCK_PUSH_DIGEST="+digest)
+			return cmd
+		}
+		buildLog := filepath.Join(fx.dir, "runtime-build.log")
+		const exports = "runtime-metadata linux/amd64 local\nruntime-metadata linux/arm64 local\n"
+		conflict := newPush()
+		conflict.Env = append(conflict.Env, "MOCK_MIGRATION_CONFLICT=linux/arm64")
+		if out, err := conflict.CombinedOutput(); err == nil || !strings.Contains(string(out), "T3_V2_MIGRATIONS differs across platforms") {
+			t.Fatalf("expected migration conflict before push: %v (%s)", err, out)
+		}
+		if log, err := os.ReadFile(buildLog); err != nil || string(log) != exports {
+			t.Fatalf("expected only local exports on conflict, got %q (%v)", log, err)
+		}
+		if _, err := os.Stat(ogctlLog); !errors.Is(err, os.ErrNotExist) {
+			t.Fatalf("unexpected registration on conflict: %v", err)
+		}
+		for _, file := range []string{helmFile, composeFile} {
+			if raw, err := os.ReadFile(file); err != nil || strings.Contains(string(raw), wantRef) {
+				t.Fatalf("unexpected bootstrap update on conflict for %s: %v", file, err)
+			}
+		}
+		if err := os.Remove(buildLog); err != nil {
+			t.Fatal(err)
+		}
+
+		pushCmd := newPush()
 		var stdout, stderr strings.Builder
 		pushCmd.Stdout = &stdout
 		pushCmd.Stderr = &stderr
 		if err := pushCmd.Run(); err != nil {
 			t.Fatalf("push+update-bootstrap+register failed: %v (stdout=%q stderr=%q)", err, stdout.String(), stderr.String())
+		}
+		if log, err := os.ReadFile(buildLog); err != nil || string(log) != exports+"full linux/amd64,linux/arm64 push\n" {
+			t.Fatalf("expected two local exports followed by one push, got %q (%v)", log, err)
 		}
 		if got := strings.TrimSpace(stdout.String()); got != wantRef {
 			t.Fatalf("stdout = %q, want %q (stderr=%q)", got, wantRef, stderr.String())

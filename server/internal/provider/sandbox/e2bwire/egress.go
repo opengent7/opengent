@@ -28,25 +28,49 @@ const PinScript = `if [ "${OG_KEEP_PINS:-0}" != "1" ]; then
 fi`
 
 const MountTmpfsScript = `og_mount_tmpfs() {
-  d="$1"; opts="$2"; label="$3"
+  d="$1"; opts="$2"; label="$3"; uid="$4"; gid="$5"
   case "$d" in
-    /var/lib/opengent-runtime)
-      for p in /var /var/lib "$d"; do [ ! -L "$p" ] || exit 1; done ;;
-    /run/opengent/*)
-      for p in /run /run/opengent "$d"; do [ ! -L "$p" ] || exit 1; done ;;
-    *)
-      [ ! -L "$d" ] || exit 1 ;;
+    /var/lib/opengent-runtime) for p in /var /var/lib "$d"; do [ ! -L "$p" ] || exit 1; done ;;
+    /run/opengent/*) for p in /run /run/opengent "$d"; do [ ! -L "$p" ] || exit 1; done ;;
+    *) [ ! -L "$d" ] || exit 1 ;;
   esac
-  if ! grep -qs " $d tmpfs " /proc/mounts; then
+  if ! grep -Fqs " $d tmpfs " /proc/mounts; then
     mkdir -p "$d" || exit 1
     [ ! -L "$d" ] || exit 1
     mount -t tmpfs -o "$opts" "$label" "$d" || exit 1
   fi
-  grep -qs " $d tmpfs " /proc/mounts || exit 1
+  grep -Fqs " $d tmpfs " /proc/mounts || exit 1
+  opts_seen=$(awk -v d="$d" '$2==d && $3=="tmpfs" {print $4; count++} index($2,d"/")==1 {count++} END {if (count!=1) exit 1}' /proc/mounts) || exit 1
+  for required in nosuid nodev noexec; do case ",$opts_seen," in *,"$required",*) ;; *) exit 1;; esac; done
+  case ",$opts_seen," in *,ro,*) exit 1;; esac
+  df -Pk "$d" | awk 'END {if ($2 < 1 || $2 > 16384) exit 1}' || exit 1
+  chmod 0700 "$d" && chown "$uid:$gid" "$d" || exit 1
+  [ "$(stat -c %a "$d")" = 700 ] && [ "$(stat -c %u "$d")" = "$uid" ] && [ "$(stat -c %g "$d")" = "$gid" ] || exit 1
 }
-og_mount_tmpfs /var/lib/opengent-runtime mode=0700,uid=10002,gid=10002,size=16m,nosuid,nodev,noexec og-runtime
-og_mount_tmpfs /run/opengent/secrets mode=0700,uid=10001,gid=10001,size=16m,nosuid,nodev,noexec og-secrets
-og_mount_tmpfs /run/opengent/t3-ephemeral mode=0700,uid=10001,gid=10001,size=16m,nosuid,nodev,noexec og-t3-ephemeral`
+og_mount_tmpfs /var/lib/opengent-runtime mode=0700,uid=10002,gid=10002,size=16m,nosuid,nodev,noexec og-runtime 10002 10002
+og_mount_tmpfs /run/opengent/secrets mode=0700,uid=10001,gid=10001,size=16m,nosuid,nodev,noexec og-secrets 10001 10001
+og_mount_tmpfs /run/opengent/t3-ephemeral mode=0700,uid=10001,gid=10001,size=16m,nosuid,nodev,noexec og-t3-ephemeral 10001 10001`
+
+const TokenDeliveryEnv = "OG_BOOTSTRAP_TOKEN" //nolint:gosec // 环境变量名，不是凭据
+
+const DeliverBootstrapTokenScript = `d=/var/lib/opengent-runtime/identity
+f="$d/bootstrap-token"
+t="$d/.bootstrap-token.tmp"
+for p in /var /var/lib /var/lib/opengent-runtime /var/lib/opengent-runtime/identity "$f" "$t"; do [ ! -L "$p" ] || exit 2; done
+grep -Fqs ' /var/lib/opengent-runtime tmpfs ' /proc/mounts || exit 3
+opts_seen=$(awk '$2=="/var/lib/opengent-runtime" && $3=="tmpfs" {print $4; count++} index($2,"/var/lib/opengent-runtime/")==1 {count++} END {if (count!=1) exit 1}' /proc/mounts) || exit 3
+case ",$opts_seen," in *,nosuid,*) ;; *) exit 3;; esac
+case ",$opts_seen," in *,nodev,*) ;; *) exit 3;; esac
+case ",$opts_seen," in *,noexec,*) ;; *) exit 3;; esac
+case ",$opts_seen," in *,ro,*) exit 3;; esac
+df -Pk /var/lib/opengent-runtime | awk 'END {if ($2 < 1 || $2 > 16384) exit 1}' || exit 3
+if [ -s "$d/instance.pem" ] && [ ! -e "$d/.needs-token" ]; then exit 0; fi
+install -d -m 0700 -o 10002 -g 10002 "$d" || exit 1
+chmod 0700 "$d" && chown 10002:10002 "$d" || exit 1
+[ "$(stat -c %a "$d")" = 700 ] && [ "$(stat -c %u "$d")" = 10002 ] && [ "$(stat -c %g "$d")" = 10002 ] || exit 1
+umask 077
+rm -f "$t" || exit 1
+printf %s "$` + TokenDeliveryEnv + `" >"$t" && chown 10002:10002 "$t" && chmod 0600 "$t" && mv -f "$t" "$f"`
 
 const LaunchInitScript = MountTmpfsScript + `
 p=/run/opengent-init.pid
@@ -66,6 +90,7 @@ if [ -f "$p" ] && kill -0 "$(cat "$p")" 2>/dev/null; then
   exit 0
 fi
 init=/opt/opengent/runtime/og-init
+export OPENGENT_TUNNEL_TOKEN_DELIVERY=file
 if command -v tini >/dev/null 2>&1; then set -- tini -s -- "$init"; else set -- "$init"; fi
 setsid "$@" </dev/null >>/var/log/opengent-init.log 2>&1 &
 echo $! >"$p"`

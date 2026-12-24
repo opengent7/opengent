@@ -194,7 +194,14 @@ func runBuilderNode(t *testing.T, np *nodePlatform, token string, kit nodeagent.
 	actx, acancel := context.WithCancel(context.Background())
 	done := make(chan struct{})
 	go func() { _ = tun.Run(actx); close(done) }()
-	t.Cleanup(func() { acancel(); <-done; agent.Wait() })
+	t.Cleanup(func() {
+		acancel()
+		<-done
+		agent.Wait()
+		if _, err := platformExec(`UPDATE target_nodes SET cordoned = true WHERE id = $1`, e.NodeID); err != nil {
+			t.Errorf("cordon stopped test builder: %v", err)
+		}
+	})
 	return e.NodeID
 }
 
@@ -221,6 +228,7 @@ func platformExec(query string, args ...any) (pgconn.CommandTag, error) {
 }
 
 func TestCustomImageBuildPipeline(t *testing.T) {
+	useIsolatedTestDatabase(t)
 	reg := startTokenRegistry(t)
 	lp := startLifecyclePlatform(t, func(cfg *config.Server) {
 		cfg.ImageBuild.Enabled = true

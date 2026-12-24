@@ -191,7 +191,7 @@ func (a *API) DeleteSubagent(ctx context.Context, req gen.DeleteSubagentRequestO
 }
 
 func (a *API) DiscoverMcpServerOAuth(ctx context.Context, req gen.DiscoverMcpServerOAuthRequestObject) (gen.DiscoverMcpServerOAuthResponseObject, error) {
-	res, err := a.Capabilities.DiscoverMCPOAuth(ctx, req.McpServer)
+	res, err := a.Capabilities.DiscoverMCPOAuth(requestContext(ctx), req.McpServer)
 	if err != nil {
 		return nil, err
 	}
@@ -209,7 +209,7 @@ func (a *API) AuthorizeMcpServerOAuth(ctx context.Context, req gen.AuthorizeMcpS
 		return nil, errs.New(errs.CodeUnavailable, "platform public_url is not configured for OAuth callbacks")
 	}
 	callbackURL := base + "/api/v1/mcp-oauth/callback"
-	res, err := a.Capabilities.AuthorizeMCPOAuth(ctx, req.McpServer, callbackURL)
+	res, err := a.Capabilities.AuthorizeMCPOAuth(requestContext(ctx), req.McpServer, callbackURL)
 	if err != nil {
 		return nil, err
 	}
@@ -268,7 +268,7 @@ func mcpOAuthCallbackLocation(publicURL string, redir service.MCPOAuthCallbackRe
 
 func (a *API) CompleteMcpOAuthCallback(ctx context.Context, req gen.CompleteMcpOAuthCallbackRequestObject) (gen.CompleteMcpOAuthCallbackResponseObject, error) {
 	redir, err := a.Capabilities.CompleteMCPOAuthCallback(
-		ctx,
+		requestContext(ctx),
 		deref(req.Params.Code),
 		deref(req.Params.State),
 		deref(req.Params.Error),

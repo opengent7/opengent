@@ -73,11 +73,15 @@ func (c *Controller) syncCapabilities(ctx context.Context, tenantID, instanceID 
 		failures = append(failures, fmt.Errorf("reconcile drain holders for %s: %w", instanceID, relErr))
 	}
 	var rows []sqlc.AgentInstance
+	var policyErr error
 	err := c.o.Store.WithScope(ctx, store.Scope{TenantID: tenantID}, func(q *sqlc.Queries) error {
 		var err error
 		rows, err = q.ListRunningInstancesForSync(ctx, sqlc.ListRunningInstancesForSyncParams{
 			TenantID: tenantID, ID: pgtype.Text{String: instanceID, Valid: instanceID != ""},
 		})
+		if err == nil && len(rows) > 0 && rows[0].PolicyGeneration > 0 {
+			policyErr = checkRunnablePolicy(ctx, q, tenantID)
+		}
 		return err
 	})
 	if err != nil {
@@ -90,17 +94,69 @@ func (c *Controller) syncCapabilities(ctx context.Context, tenantID, instanceID 
 		if !inst.NodeID.Valid && c.providerFor(ctx, inst).Capabilities().Nodes {
 			continue
 		}
-		opts, ready, err := c.configOptions(ctx, inst)
+		if LegacyMCPRevocationPending(inst) {
+			if err := c.stopLegacyMCPRun(ctx, inst); err != nil {
+				failures = append(failures, err)
+			}
+			continue
+		}
+		opts, st, ready, err := c.configOptionsWithStatus(ctx, inst)
 		if err != nil {
+			if inst.CapabilityRevocationPending {
+				err = errors.Join(err, c.requestPolicyRestart(ctx, inst, ConfigOptions{}))
+			}
 			failures = append(failures, fmt.Errorf("runtime status for %s: %w", inst.ID, err))
 			continue
 		}
+		if inst.CapabilityRevocationPending {
+			if policyErr != nil {
+				opts.Undrain = false
+			}
+			if err := errors.Join(policyErr, c.revokeAndRestart(ctx, inst, opts, st)); err != nil {
+				failures = append(failures, fmt.Errorf("reconcile revoked capabilities for %s: %w", inst.ID, err))
+			}
+			continue
+		}
+		if policyErr != nil {
+			failures = append(failures, policyErr)
+			continue
+		}
 		if !ready {
+			if inst.PolicyGeneration > 0 {
+				failures = append(failures, errManagedPolicyReceiptUnavailable)
+			}
+			continue
+		}
+		enableProjection, err := projectionProtocol(inst, st)
+		if err != nil {
+			failures = append(failures, fmt.Errorf("runtime projection for %s: %w", inst.ID, err))
+			continue
+		}
+		if enableProjection && inst.PolicyGeneration == 0 {
+			if err := c.requestPolicyRestart(ctx, inst, opts); err != nil {
+				failures = append(failures, err)
+			}
+			continue
+		}
+		if inst.PolicyGeneration > 0 {
+			if err := c.reconcileManagedCapabilities(ctx, inst, opts, st); err != nil {
+				failures = append(failures, fmt.Errorf("sync managed capabilities for %s: %w", inst.ID, err))
+			}
 			continue
 		}
 		caps, err := c.caps(ctx, inst, opts)
 		if err != nil {
 			failures = append(failures, fmt.Errorf("build capabilities for %s: %w", inst.ID, err))
+			continue
+		}
+		if caps == nil {
+			failures = append(failures, fmt.Errorf("no capability payload for %s", inst.ID))
+			continue
+		}
+		if inst.CapabilityDesiredGrants == nil && inst.CapabilitySyncRevision > 0 && len(caps.LegacyUnsupportedMCPs) > 0 {
+			if err := c.stopLegacyMCPRun(ctx, inst); err != nil {
+				failures = append(failures, err)
+			}
 			continue
 		}
 		cctx, cancel := context.WithTimeout(ctx, runtimeConfigureTimeout)
@@ -122,17 +178,75 @@ func (c *Controller) syncCapabilities(ctx context.Context, tenantID, instanceID 
 		restarted, applied, err := c.applyCapabilitySyncResult(ctx, inst, caps.Revision, skippedGateway, curDirectKeys, opts, res.RestartRequired)
 		if err != nil {
 			failures = append(failures, fmt.Errorf("apply capability sync state for %s: %w", inst.ID, err))
+			continue
 		}
 		c.o.Logger.InfoContext(ctx, "capabilities pushed", "instance_id", inst.ID, "revision", caps.Revision,
 			"applied", applied, "restarted", restarted, "skipped_gateway_mcps", len(skippedGateway), "warnings", len(res.Warnings))
 		if restarted {
 			continue
 		}
+		opts.ModelSyncStatus = &st
 		if err := c.pushModelsWithOptions(ctx, inst, opts); err != nil {
 			failures = append(failures, fmt.Errorf("push models to %s: %w", inst.ID, err))
 		}
 	}
 	return errors.Join(failures...)
+}
+
+func (c *Controller) syncManagedCapabilities(ctx context.Context, inst sqlc.AgentInstance, opts ConfigOptions, st runtimeagent.StatusResponse, caps *runtimeagent.Capabilities) error {
+	opts.ModelSyncStatus = &st
+	if caps.Revision < inst.CapabilitySyncRevision {
+		return runtimeagent.ErrStaleCapabilities
+	}
+	if !st.Ready || !st.RuntimeRunning || st.DrainRunID == "" || st.DrainRunID != effectiveDrainRunID(inst, opts) {
+		return errManagedPolicyReceiptUnavailable
+	}
+	var previous domain.PolicyReceipt
+	hasPrevious := json.Unmarshal(inst.PolicyReceipt, &previous) == nil && validPolicyReceipt(&previous)
+	modelRetry := inst.PolicyReceiptSeq > 0 && inst.PolicyReceiptSeq < inst.T3MigrationConfigSeq
+	if (!st.ConfigApplied && !modelRetry) || strings.HasPrefix(st.DrainRunID, oginit.BootRunPrefix) || caps.Revision != inst.CapabilitySyncRevision ||
+		(hasPrevious && previous.PolicyGeneration != inst.PolicyGeneration) ||
+		hasStaleDirectMCP(directMCPDeliveryTracked(inst), inst.DeliveredDirectMcpEnvKeys, directSecretMCPEnvKeys(caps), !opts.MCPGateway) {
+		return c.requestPolicyRestart(ctx, inst, opts)
+	}
+	if !opts.ManagedPolicy || st.AppliedPolicyRunOpID != st.DrainRunID {
+		return errManagedPolicyReceiptUnavailable
+	}
+	if st.OgInitBootEpoch != inst.T3MigrationBootEpoch {
+		return c.requestPolicyRestart(ctx, inst, opts)
+	}
+	if !policyStatusMatches(inst, st) {
+		if !hasPrevious || !modelRetry || !receiptMatchesHandshake(inst, &previous, inst.PolicyReceiptSeq) ||
+			st.ObservedConfigSeq < inst.PolicyReceiptSeq || st.ObservedConfigSeq > inst.T3MigrationConfigSeq {
+			return errManagedPolicyReceiptUnavailable
+		}
+		if st.PolicyReceipt != nil && st.PolicyReceipt.Loaded && (!receiptMatchesHandshake(inst, st.PolicyReceipt, st.ObservedConfigSeq) ||
+			(st.ObservedConfigSeq == inst.PolicyReceiptSeq && previous.NormalizedDigest != st.PolicyReceipt.NormalizedDigest)) {
+			return errManagedPolicyReceiptUnavailable
+		}
+		if c.models == nil || !opts.ModelGateway {
+			return errManagedPolicyReceiptUnavailable
+		}
+		return c.pushModelsWithOptions(ctx, inst, opts)
+	}
+	cctx, cancel := context.WithTimeout(ctx, runtimeConfigureTimeout)
+	defer cancel()
+	res, err := c.agent(inst).PutCapabilities(cctx, *caps)
+	auditErr := c.auditRemovedCapabilities(ctx, inst, res.Removed)
+	if res.RestartRequired || res.SecurityRestartRequired {
+		return errors.Join(err, auditErr, c.requestPolicyRestart(ctx, inst, opts))
+	}
+	if err != nil || auditErr != nil {
+		return errors.Join(err, auditErr)
+	}
+	if res.PolicyReceipt == nil || res.PolicyReceipt.NormalizedDigest != st.PolicyReceipt.NormalizedDigest ||
+		!slices.Equal(res.PolicyReceipt.MCPLimitations, st.PolicyReceipt.MCPLimitations) {
+		return errManagedPolicyReceiptUnavailable
+	}
+	if err := c.confirmPolicyReceipt(ctx, inst, res); err != nil {
+		return err
+	}
+	return c.pushModelsWithOptions(ctx, inst, opts)
 }
 
 func (c *Controller) applyCapabilitySyncResult(
@@ -176,10 +290,14 @@ func (c *Controller) applyCapabilitySyncResult(
 		if cur.State != string(domain.StateRunning) {
 			return nil
 		}
-		if !sameCapabilityRunRound(cur, inst) {
+		if !sameCapabilityRunRound(cur, inst) || cur.PolicyGeneration != inst.PolicyGeneration ||
+			(inst.PolicyGeneration > 0 && !samePolicySnapshot(cur, inst)) {
 			return nil
 		}
 		if revision > 0 {
+			if !matchesDesiredRevision(cur, revision) {
+				return runtimeagent.ErrStaleCapabilities
+			}
 			if revision <= cur.CapabilitySyncRevision {
 				return nil
 			}
@@ -803,10 +921,10 @@ func confirmAppliedPolicyStateTx(
 	if appliedPolicyRunOpID != expectedRunOpID {
 		return false, nil
 	}
-	desiredDigest := cur.DesiredManagedPolicyDigest
-	if desiredDigest == "" {
-		desiredDigest = appliedDigest
+	if cur.PolicyGeneration > 0 && (cur.PolicyRemotePending || !policyReceiptMatchesInstance(cur, cur.PolicyGeneration)) {
+		return false, nil
 	}
+	desiredDigest := cur.DesiredManagedPolicyDigest
 	clearRestart := shouldClearPolicyRestartRequired(expectedRunOpID, appliedPolicyRunOpID, desiredDigest, appliedDigest)
 	if _, err := q.SetInstanceManagedPolicyState(ctx, sqlc.SetInstanceManagedPolicyStateParams{
 		TenantID:             cur.TenantID,
@@ -870,15 +988,45 @@ func (c *Controller) pushModelsWithOptions(ctx context.Context, inst sqlc.AgentI
 		return err
 	}
 	if !ok {
+		if inst.PolicyGeneration > 0 && inst.PolicyReceiptSeq != inst.T3MigrationConfigSeq {
+			return c.requestPolicyRestart(ctx, inst, opts)
+		}
 		return c.handleLegacyModelRestartIfMarked(ctx, inst, opts)
+	}
+	if inst.PolicyGeneration > 0 {
+		if !opts.ManagedPolicy || opts.DrainRunID != runtimeRunOpID(inst) {
+			return errManagedPolicyReceiptUnavailable
+		}
+		inst, err = c.allocateModelSequence(ctx, inst)
+		if err != nil {
+			return err
+		}
+		models.RunOpID = inst.T3MigrationObservedRunOpID
+		models.ConfigSeq = inst.T3MigrationConfigSeq
+		models.PolicyGeneration = inst.PolicyGeneration
 	}
 	cctx, cancel := context.WithTimeout(ctx, runtimeConfigureTimeout)
 	defer cancel()
 	res, err := c.agent(inst).PutModels(cctx, models)
-	if errors.Is(err, runtimeagent.ErrModelsNotSupported) {
+	if errors.Is(err, runtimeagent.ErrModelsNotSupported) && inst.PolicyGeneration == 0 {
 		return nil
 	}
 	auditErr := c.auditScrubbedSubscriptions(ctx, inst, res.ScrubbedSubscriptions)
+	if inst.PolicyGeneration > 0 {
+		if res.SecurityRestartRequired || res.RestartRequired || errors.Is(err, runtimeagent.ErrModelsNotSupported) {
+			return errors.Join(err, auditErr, c.requestPolicyRestart(ctx, inst, opts))
+		}
+		if err != nil || auditErr != nil {
+			return errors.Join(err, auditErr)
+		}
+		if res.EffectiveRunOpID != models.RunOpID || res.AppliedPolicyRunOpID != models.RunOpID ||
+			res.ObservedConfigSeq != models.ConfigSeq || res.OgInitBootEpoch != inst.T3MigrationBootEpoch {
+			return errManagedPolicyReceiptUnavailable
+		}
+		if err := c.confirmPolicyReceipt(ctx, inst, res); err != nil {
+			return err
+		}
+	}
 	var restartErr error
 	if res.SecurityRestartRequired {
 		restartErr = c.handleModelRestart(ctx, inst, true, true)

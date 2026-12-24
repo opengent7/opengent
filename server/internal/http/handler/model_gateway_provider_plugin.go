@@ -20,7 +20,7 @@ func (a *API) ListModelGatewayProviderPluginCatalog(ctx context.Context, req gen
 	if err := a.requireProviderPlugins(); err != nil {
 		return nil, err
 	}
-	res, err := a.ProviderPlugins.ListCatalog(ctx, deref(req.Params.Q))
+	res, err := a.ProviderPlugins.ListCatalog(requestContext(ctx), deref(req.Params.Q))
 	if err != nil {
 		return nil, err
 	}
@@ -73,7 +73,7 @@ func (a *API) InstallModelGatewayProviderPlugin(ctx context.Context, req gen.Ins
 		if b.PluginOptions != nil {
 			opts = *b.PluginOptions
 		}
-		return a.ProviderPlugins.Install(ctx, service.InstallProviderPluginInput{
+		return a.ProviderPlugins.Install(requestContext(ctx), service.InstallProviderPluginInput{
 			Spec:    b.Spec,
 			Options: opts,
 		})
@@ -115,7 +115,7 @@ func (a *API) DeleteModelGatewayProviderPlugin(ctx context.Context, req gen.Dele
 	if err := a.requireProviderPlugins(); err != nil {
 		return nil, err
 	}
-	if err := a.ProviderPlugins.Delete(ctx, req.Plugin); err != nil {
+	if err := a.ProviderPlugins.Delete(requestContext(ctx), req.Plugin); err != nil {
 		return nil, err
 	}
 	return gen.DeleteModelGatewayProviderPlugin204Response{}, nil
@@ -125,7 +125,7 @@ func (a *API) SyncModelGatewayProviderPlugin(ctx context.Context, req gen.SyncMo
 	if err := a.requireProviderPlugins(); err != nil {
 		return nil, err
 	}
-	p, err := a.ProviderPlugins.Sync(ctx, req.Plugin)
+	p, err := a.ProviderPlugins.Sync(requestContext(ctx), req.Plugin)
 	if err != nil {
 		return nil, err
 	}
@@ -172,7 +172,7 @@ func (a *API) CreateProviderFromMagpiePlugin(ctx context.Context, req gen.Create
 		in.Name = deref(req.Body.Name)
 		in.AllowedProjectIDs = req.Body.AllowedProjectIds
 	}
-	p, err := a.ProviderPlugins.CreateProviderFromPlugin(ctx, req.Plugin, in)
+	p, err := a.ProviderPlugins.CreateProviderFromPlugin(requestContext(ctx), req.Plugin, in)
 	if err != nil {
 		return nil, err
 	}
@@ -190,7 +190,7 @@ func (a *API) StartModelGatewayProviderPluginOAuth(ctx context.Context, req gen.
 			in.Inputs = *req.Body.Inputs
 		}
 	}
-	res, err := a.ProviderPlugins.StartOAuth(ctx, req.Plugin, in)
+	res, err := a.ProviderPlugins.StartOAuth(requestContext(ctx), req.Plugin, in)
 	if err != nil {
 		return nil, err
 	}
@@ -212,7 +212,7 @@ func (a *API) FinishModelGatewayProviderPluginOAuth(ctx context.Context, req gen
 		return nil, err
 	}
 	acc, err := requireBody(req.Body, func(b *gen.FinishProviderPluginOAuthRequest) (*service.GatewayAccount, error) {
-		return a.ProviderPlugins.FinishOAuth(ctx, req.Plugin, service.FinishProviderPluginOAuthInput{
+		return a.ProviderPlugins.FinishOAuth(requestContext(ctx), req.Plugin, service.FinishProviderPluginOAuthInput{
 			ProviderID:   b.ProviderId,
 			SessionID:    b.SessionId,
 			Code:         deref(b.Code),
@@ -234,7 +234,7 @@ func (a *API) AddModelGatewayProviderPluginAPIKey(ctx context.Context, req gen.A
 		if b.Inputs != nil {
 			inputs = *b.Inputs
 		}
-		return a.ProviderPlugins.AddAPIKeyAccount(ctx, req.Plugin, service.AddProviderPluginAPIKeyInput{
+		return a.ProviderPlugins.AddAPIKeyAccount(requestContext(ctx), req.Plugin, service.AddProviderPluginAPIKeyInput{
 			ProviderID:   b.ProviderId,
 			MethodIndex:  deref(b.MethodIndex),
 			Inputs:       inputs,

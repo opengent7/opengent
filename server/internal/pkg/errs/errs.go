@@ -73,6 +73,7 @@ const (
 	CodeSessionChanged                 Code = "SESSION_CHANGED"
 	CodeCredentialRebindRequired       Code = "CREDENTIAL_REBIND_REQUIRED" //nolint:gosec // error code identifier, not a credential
 	CodeClientPolicyBehind             Code = "CLIENT_POLICY_BEHIND"
+	CodeT3PolicyBlocked                Code = "T3_POLICY_BLOCKED"
 	CodeClientUpgradeRequired          Code = "CLIENT_UPGRADE_REQUIRED"
 	CodeRuntimeUpgradeRequired         Code = "RUNTIME_UPGRADE_REQUIRED"
 )
@@ -135,6 +136,7 @@ var statusByCode = map[Code]int{
 	CodeSessionChanged:                 http.StatusConflict,
 	CodeCredentialRebindRequired:       http.StatusConflict,
 	CodeClientPolicyBehind:             http.StatusConflict,
+	CodeT3PolicyBlocked:                http.StatusForbidden,
 	CodeClientUpgradeRequired:          http.StatusConflict,
 	CodeRuntimeUpgradeRequired:         http.StatusConflict,
 }

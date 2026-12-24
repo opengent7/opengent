@@ -3,10 +3,14 @@
 package test
 
 import (
+	"bytes"
 	"context"
+	"crypto/sha256"
 	"encoding/json"
 	"fmt"
+	"io"
 	"log/slog"
+	"maps"
 	"net"
 	"net/http"
 	"os"
@@ -36,7 +40,6 @@ import (
 	"github.com/opengent7/opengent/server/internal/domain"
 	"github.com/opengent7/opengent/server/internal/modelgateway/replay"
 	"github.com/opengent7/opengent/server/internal/pkg/clock"
-	"github.com/opengent7/opengent/server/internal/pkg/ids"
 	"github.com/opengent7/opengent/server/internal/provider/k8s"
 	"github.com/opengent7/opengent/server/internal/service"
 	"github.com/opengent7/opengent/server/internal/store/sqlc"
@@ -46,12 +49,10 @@ import (
 const gateBMatrixMasterKey = "MDEyMzQ1Njc4OWFiY2RlZjAxMjM0NTY3ODlhYmNkZWY="
 
 type gateBMatrixVariant struct {
-	name          string
-	imageRef      string
-	installedCLIs map[string]string
-	cliOrder      []string
-	expectedCLIs  []string
-	expectFull    bool
+	name         string
+	imageRef     string
+	manifest     domain.RuntimeManifest
+	expectedCLIs []string
 }
 
 type gateBMatrixHooks struct {
@@ -119,6 +120,8 @@ func TestRuntimeGateBMatrixKubernetes(t *testing.T) {
 	if restCfg == nil || fullImage == "" || baseImage == "" || advertiseHost == "" {
 		t.Skip("set OPENGENT_GATE_B_KUBECONFIG (or OPENGENT_TEST_KUBECONTEXT), OPENGENT_GATE_B_FULL_IMAGE, OPENGENT_GATE_B_BASE_IMAGE, and OPENGENT_GATE_B_ADVERTISE_HOST to run real K8s Gate B matrix")
 	}
+	variants, metadataErr := gateBMatrixVariants(fullImage, baseImage, false)
+	require.NoError(t, metadataErr)
 	runs := gateBMatrixRunCount(t)
 
 	ctx := context.Background()
@@ -128,10 +131,26 @@ func TestRuntimeGateBMatrixKubernetes(t *testing.T) {
 
 	sysPodsBefore, err := kube.CoreV1().Pods(k8s.SystemNamespace).List(ctx, metav1.ListOptions{})
 	require.NoError(t, err)
-	beforePodUIDs := make(map[string]string, len(sysPodsBefore.Items))
-	for _, p := range sysPodsBefore.Items {
-		beforePodUIDs[p.Name] = string(p.UID)
+	t.Cleanup(func() {
+		after, err := kube.CoreV1().Pods(k8s.SystemNamespace).List(context.Background(), metav1.ListOptions{})
+		require.NoError(t, err)
+		require.Equal(t, gateBSystemPods(sysPodsBefore), gateBSystemPods(after), "system pod UID or restart count changed")
+	})
+	mode := strings.TrimSpace(os.Getenv("OPENGENT_GATE_B_K8S_MODE"))
+	if mode == "" {
+		mode = service.AccessModeAgent
 	}
+	require.Contains(t, []string{service.AccessModeAgent, service.AccessModeAPI}, mode)
+	apiMode := mode == service.AccessModeAPI
+	operatorImage := strings.TrimSpace(os.Getenv("OPENGENT_GATE_B_OPERATOR_IMAGE"))
+	egressImage := strings.TrimSpace(os.Getenv("OPENGENT_GATE_B_EGRESS_IMAGE"))
+	var hubAddr string
+	if apiMode {
+		require.NotEmpty(t, operatorImage, "set OPENGENT_GATE_B_OPERATOR_IMAGE to the operator under test")
+		require.NotEmpty(t, egressImage, "set OPENGENT_GATE_B_EGRESS_IMAGE to the egress component under test")
+		hubAddr = net.JoinHostPort(advertiseHost, strconv.Itoa(allocateWildcardTCPPort(t)))
+	}
+	installKubernetesManifest(t, restCfg, apiMode)
 	nodesList, err := kube.CoreV1().Nodes().List(ctx, metav1.ListOptions{})
 	require.NoError(t, err)
 	nodeNames := make([]string, 0, len(nodesList.Items))
@@ -140,7 +159,7 @@ func TestRuntimeGateBMatrixKubernetes(t *testing.T) {
 	}
 	slices.Sort(nodeNames)
 	t.Logf("connected to real Kubernetes (%s): nodes=%v opengent-system pods=%d runs_per_variant=%d",
-		kubeSource, nodeNames, len(beforePodUIDs), runs)
+		kubeSource, nodeNames, len(sysPodsBefore.Items), runs)
 
 	enrollPort := allocateWildcardTCPPort(t)
 	credPort := allocateWildcardTCPPort(t)
@@ -157,7 +176,14 @@ func TestRuntimeGateBMatrixKubernetes(t *testing.T) {
 		cfg.ModelGateway.Enabled = true
 		cfg.Tunnel.EnrollListenAddr, cfg.Tunnel.EnrollPublicAddr = enrollListen, enrollPublic
 		cfg.Tunnel.CredentialPublicAddr = credPublic
+		if apiMode {
+			cfg.Tunnel.HubPublicAddr = hubAddr
+			cfg.Tunnel.K8sOperatorImage, cfg.Tunnel.K8sEgressImage = operatorImage, egressImage
+		}
 	})
+	if apiMode {
+		serveHubOn(t, lp, hubAddr)
+	}
 	c, w := lp.c, lp.w
 	hA := tenantHeader(w.slugA)
 
@@ -181,73 +207,29 @@ func TestRuntimeGateBMatrixKubernetes(t *testing.T) {
 	require.NoError(t, err)
 	t.Cleanup(stopCred)
 
-	targetID := c.do(http.MethodPost, "/targets", map[string]any{"name": "gate-b-k3s-matrix", "type": "kubernetes"}, bearer(w.adminA), hA).str("id")
-	regToken := c.do(http.MethodPost, "/targets/"+targetID+"/registration-tokens", nil, bearer(w.adminA), hA).str("token")
-
-	rawSuffix := ids.New(ids.Node)
-	opNS := "og-gateb-op-" + strings.ToLower(rawSuffix[len(rawSuffix)-8:])
-	_, err = kube.CoreV1().Namespaces().Create(ctx, &corev1.Namespace{ObjectMeta: metav1.ObjectMeta{Name: opNS}}, metav1.CreateOptions{})
-	require.NoError(t, err)
-
 	instNS, err := k8s.NamespaceName(w.tenantA, w.p1)
 	require.NoError(t, err)
-	t.Cleanup(func() {
-		cleanCtx, cancel := context.WithTimeout(context.Background(), 2*time.Minute)
-		defer cancel()
-		for _, ns := range []string{instNS, opNS} {
-			_ = kube.CoreV1().Namespaces().Delete(cleanCtx, ns, metav1.DeleteOptions{})
-		}
-		for _, ns := range []string{instNS, opNS} {
-			deadline := time.Now().Add(90 * time.Second)
-			for time.Now().Before(deadline) {
-				if _, gerr := kube.CoreV1().Namespaces().Get(cleanCtx, ns, metav1.GetOptions{}); apierrors.IsNotFound(gerr) {
-					break
-				}
-				time.Sleep(500 * time.Millisecond)
-			}
-		}
-		sysPodsAfter, lerr := kube.CoreV1().Pods(k8s.SystemNamespace).List(cleanCtx, metav1.ListOptions{})
-		if lerr == nil {
-			for name, uid := range beforePodUIDs {
-				found := false
-				for _, p := range sysPodsAfter.Items {
-					if p.Name == name && string(p.UID) == uid {
-						found = true
-						break
-					}
-				}
-				if !found {
-					t.Errorf("opengent-system pod %s (uid=%s) was unexpectedly modified or restarted", name, uid)
-				}
-			}
-		}
-	})
-
 	allowGateBMatrixNetworkPolicy(t, kube, w.tenantA, w.p1, advertiseHost, enrollPort, credPort)
-
-	tokenFile := filepath.Join(t.TempDir(), "token")
-	require.NoError(t, os.WriteFile(tokenFile, []byte(regToken), 0o600))
-
-	opCtx, stopOp := context.WithCancel(ctx)
-	opDone := make(chan struct{})
-	go func() {
-		_ = app.RunOperatorWithConfig(opCtx, rest.CopyConfig(restCfg), config.OperatorEntrypoint{
-			Namespace:      opNS,
-			IdentitySecret: "identity",
-			EnrollAddr:     lp.enrollAddr,
-			HubAddr:        lp.hubAddr,
-			ServerName:     "localhost",
-			CAFingerprint:  tunnel.CertificateFingerprint(lp.built.CA.Certificate()),
-			TokenFile:      tokenFile,
-			ClusterName:    "gate-b-k3s-matrix",
-			HealthAddr:     "0",
-			MetricsAddr:    "0",
-			TunnelOnly:     true,
-			Builds:         config.OperatorBuildsOff,
-		}, gwLogger)
-		close(opDone)
-	}()
-	t.Cleanup(func() { stopOp(); <-opDone })
+	var targetID string
+	if apiMode {
+		targetID, _ = createKubernetesAPITarget(t, lp, kube, restCfg)
+		assertTunnelPermissions(t, apiServiceAccount(t, kube, restCfg, k8s.TunnelServiceAccount))
+		startKubernetesAPIRunner(t, lp)
+		eventuallyFor(t, 2*time.Minute, "restricted tunnel and egress workloads ready", func() bool {
+			deployment, err := kube.AppsV1().Deployments(k8s.SystemNamespace).Get(ctx, k8s.TunnelDeployment, metav1.GetOptions{})
+			if err != nil || deployment.Status.ReadyReplicas < 1 || deployment.Spec.Template.Spec.ServiceAccountName != k8s.TunnelServiceAccount {
+				return false
+			}
+			egress, err := kube.AppsV1().DaemonSets(k8s.SystemNamespace).Get(ctx, k8s.EgressProxyApp, metav1.GetOptions{})
+			return err == nil && egress.Status.NumberReady > 0 && egress.Status.NumberReady == egress.Status.DesiredNumberScheduled
+		})
+	} else {
+		targetID = c.do(http.MethodPost, "/targets", map[string]any{
+			"name": "gate-b-k3s-matrix", "type": "kubernetes", "access_mode": mode,
+		}, bearer(w.adminA), hA).str("id")
+		regToken := c.do(http.MethodPost, "/targets/"+targetID+"/registration-tokens", nil, bearer(w.adminA), hA).str("token")
+		startChartOperator(t, lp, kube, restCfg, regToken, "gate-b-k3s-matrix")
+	}
 
 	var nodeID string
 	eventuallyFor(t, time.Minute, "k8s tunnel operator connected and ready", func() bool {
@@ -259,7 +241,7 @@ func TestRuntimeGateBMatrixKubernetes(t *testing.T) {
 		nodeID, _ = m["id"].(string)
 		return nodeID != "" && m["status"] == "ready" && lp.hub.Connected(nodeID)
 	})
-	t.Logf("k8s TunnelOnly operator ready: target=%s node=%s opNS=%s instNS=%s", targetID, nodeID, opNS, instNS)
+	t.Logf("k8s operator ready: mode=%s target=%s node=%s instNS=%s", mode, targetID, nodeID, instNS)
 
 	hooks := gateBMatrixHooks{
 		environment: "kubernetes-k3s",
@@ -283,27 +265,73 @@ func TestRuntimeGateBMatrixKubernetes(t *testing.T) {
 				_, stsErr := kube.AppsV1().StatefulSets(instNS).Get(ctx, name, metav1.GetOptions{})
 				_, podErr := kube.CoreV1().Pods(instNS).Get(ctx, name+"-0", metav1.GetOptions{})
 				_, pvcErr := kube.CoreV1().PersistentVolumeClaims(instNS).Get(ctx, name+"-home", metav1.GetOptions{})
+				_, secretErr := kube.CoreV1().Secrets(instNS).Get(ctx, name+"-bootstrap", metav1.GetOptions{})
 				return apierrors.IsNotFound(aiErr) && apierrors.IsNotFound(stsErr) &&
-					apierrors.IsNotFound(podErr) && apierrors.IsNotFound(pvcErr)
+					apierrors.IsNotFound(podErr) && apierrors.IsNotFound(pvcErr) && apierrors.IsNotFound(secretErr)
 			})
+			assertGateBKubernetesReceipt(ctx, t, w.tenantA, instID, targetID, apiMode)
 		},
 	}
 
-	runGateBMatrixSuite(t, lp, fullImage, baseImage, runs, hooks)
+	runGateBMatrixSuite(t, lp, variants, runs, hooks)
+}
+
+func gateBSystemPods(pods *corev1.PodList) map[string]map[string]int32 {
+	out := make(map[string]map[string]int32, len(pods.Items))
+	for _, pod := range pods.Items {
+		restarts := make(map[string]int32)
+		for _, status := range slices.Concat(pod.Status.InitContainerStatuses, pod.Status.ContainerStatuses, pod.Status.EphemeralContainerStatuses) {
+			restarts[status.Name] = status.RestartCount
+		}
+		out[pod.Name+"/"+string(pod.UID)] = restarts
+	}
+	return out
+}
+
+func assertGateBKubernetesReceipt(ctx context.Context, t *testing.T, tenantID, instanceID, targetID string, apiMode bool) {
+	t.Helper()
+	var lease sqlc.EphemeralInstanceLease
+	var inst sqlc.AgentInstance
+	var op sqlc.Operation
+	require.NoError(t, db.WithTenant(ctx, tenantID, "", func(q *sqlc.Queries) error {
+		var err error
+		inst, err = q.GetInstanceAnyState(ctx, sqlc.GetInstanceAnyStateParams{TenantID: tenantID, ID: instanceID})
+		if err != nil {
+			return err
+		}
+		lease, err = q.GetEphemeralLeaseByInstance(ctx, sqlc.GetEphemeralLeaseByInstanceParams{TenantID: tenantID, InstanceID: instanceID})
+		if err != nil {
+			return err
+		}
+		opID, _, _ := strings.Cut(lease.CurrentDeleteAttemptID, ".")
+		op, err = q.GetOperation(ctx, sqlc.GetOperationParams{TenantID: tenantID, ID: opID})
+		return err
+	}))
+	require.Equal(t, domain.EphemeralLeasePurged, lease.State)
+	require.True(t, lease.PurgeVerifiedAt.Valid)
+	require.Equal(t, targetID, lease.TargetID)
+	require.Equal(t, inst.DataGeneration, lease.DataGeneration)
+	require.Equal(t, instanceID, op.InstanceID)
+	require.Equal(t, "ok", op.NodeResult)
+	require.Equal(t, fmt.Sprintf("%s.%d", op.ID, op.Attempts), lease.CurrentDeleteAttemptID)
+	require.Equal(t, lease.CurrentDeleteAttemptID, lease.VerifiedDeleteAttemptID)
+	require.Equal(t, !apiMode, op.NodeStorageAbsentVerified, "storage proof must come from the PVC-capable principal")
+}
+
+func gateBDockerImage(variant string) string {
+	if ref := strings.TrimSpace(os.Getenv("OPENGENT_GATE_B_DOCKER_" + variant + "_IMAGE")); ref != "" {
+		return ref
+	}
+	return strings.TrimSpace(os.Getenv("OPENGENT_GATE_B_" + variant + "_IMAGE"))
 }
 
 func TestRuntimeGateBMatrixDocker(t *testing.T) {
-	fullImage := strings.TrimSpace(os.Getenv("OPENGENT_GATE_B_DOCKER_FULL_IMAGE"))
-	if fullImage == "" {
-		fullImage = strings.TrimSpace(os.Getenv("OPENGENT_GATE_B_FULL_IMAGE"))
-	}
-	baseImage := strings.TrimSpace(os.Getenv("OPENGENT_GATE_B_DOCKER_BASE_IMAGE"))
-	if baseImage == "" {
-		baseImage = strings.TrimSpace(os.Getenv("OPENGENT_GATE_B_BASE_IMAGE"))
-	}
+	fullImage, baseImage := gateBDockerImage("FULL"), gateBDockerImage("BASE")
 	if fullImage == "" || baseImage == "" {
 		t.Skip("set OPENGENT_GATE_B_DOCKER_FULL_IMAGE and OPENGENT_GATE_B_DOCKER_BASE_IMAGE (or OPENGENT_GATE_B_FULL_IMAGE / OPENGENT_GATE_B_BASE_IMAGE) to run real Docker Gate B matrix")
 	}
+	variants, metadataErr := gateBMatrixVariants(fullImage, baseImage, true)
+	require.NoError(t, metadataErr)
 	runs := gateBMatrixRunCount(t)
 
 	ctx := context.Background()
@@ -390,7 +418,7 @@ func TestRuntimeGateBMatrixDocker(t *testing.T) {
 		},
 	}
 
-	runGateBMatrixSuite(t, lp, fullImage, baseImage, runs, hooks)
+	runGateBMatrixSuite(t, lp, variants, runs, hooks)
 }
 
 func allowGateBMatrixNetworkPolicy(t *testing.T, kube kubernetes.Interface, tenantID, projectID, advertiseHost string, enrollPort, credPort int) {
@@ -398,9 +426,7 @@ func allowGateBMatrixNetworkPolicy(t *testing.T, kube kubernetes.Interface, tena
 	ctx := context.Background()
 	nsObj, err := k8s.RenderNamespace(tenantID, projectID, k8s.NamespaceQuota{})
 	require.NoError(t, err)
-	if _, err := kube.CoreV1().Namespaces().Create(ctx, nsObj.Namespace, metav1.CreateOptions{}); err != nil && !apierrors.IsAlreadyExists(err) {
-		require.NoError(t, err)
-	}
+	createInstanceNamespace(t, kube, nsObj.Namespace)
 	tcp := corev1.ProtocolTCP
 	port := func(p int32) networkingv1.NetworkPolicyPort {
 		v := intstr.FromInt32(p)
@@ -428,7 +454,7 @@ func allowGateBMatrixNetworkPolicy(t *testing.T, kube kubernetes.Interface, tena
 	require.NoError(t, err)
 }
 
-func runGateBMatrixSuite(t *testing.T, lp *lifecyclePlatform, fullImage, baseImage string, runs int, hooks gateBMatrixHooks) {
+func runGateBMatrixSuite(t *testing.T, lp *lifecyclePlatform, variants []gateBMatrixVariant, runs int, hooks gateBMatrixHooks) {
 	t.Helper()
 	ctx := context.Background()
 	c, w := lp.c, lp.w
@@ -463,55 +489,10 @@ func runGateBMatrixSuite(t *testing.T, lp *lifecyclePlatform, fullImage, baseIma
 		},
 	}, bearer(w.super)), http.StatusOK, "")
 
-	variants := []gateBMatrixVariant{
-		{
-			name:     "full",
-			imageRef: fullImage,
-			installedCLIs: map[string]string{
-				"antigravity": "1.5.26",
-				"claude-code": "2.1.300",
-				"codex":       "0.162.1",
-				"opencode":    "2.4.6",
-				"pi":          "1.8.0",
-			},
-			cliOrder:     []string{"claude-code", "codex", "opencode", "pi", "antigravity"},
-			expectedCLIs: []string{"antigravity", "claude-code", "codex", "opencode", "pi"},
-			expectFull:   true,
-		},
-		{
-			name:          "base",
-			imageRef:      baseImage,
-			installedCLIs: map[string]string{},
-			cliOrder:      []string{},
-			expectedCLIs:  []string{"t3"},
-			expectFull:    false,
-		},
-	}
-
 	for _, v := range variants {
 		t.Run(hooks.environment+"/"+v.name, func(t *testing.T) {
-			rtVersion := fmt.Sprintf("gateb-%s-%s", v.name, ids.New(ids.RuntimeVersion)[4:14])
-			createResp := c.do(http.MethodPost, "/runtimes", map[string]any{
-				"version":    rtVersion,
-				"image":      v.imageRef,
-				"t3_version": "0.1.15-og-ea95579761",
-			}, bearer(w.super))
-			expect(t, createResp, http.StatusCreated, "")
-			rtID := createResp.str("id")
-
-			if len(v.installedCLIs) > 0 || len(v.cliOrder) > 0 {
-				rawCLIs, merr := json.Marshal(v.installedCLIs)
-				require.NoError(t, merr)
-				require.NoError(t, db.WithPlatformScope(ctx, func(q *sqlc.Queries) error {
-					_, uerr := q.BackfillRuntimeVersionManifestMetadata(ctx, sqlc.BackfillRuntimeVersionManifestMetadataParams{
-						ID:            rtID,
-						InstalledClis: rawCLIs,
-						CliOrder:      v.cliOrder,
-					})
-					return uerr
-				}))
-			}
-
+			registered := registerGateBCandidate(t, c, w.super, v)
+			rtID := registered.ID
 			expectedFixture := replay.DefaultGateBFixtureForCLIs(v.expectedCLIs)
 			expectedDigest, derr := expectedFixture.Digest()
 			require.NoError(t, derr)
@@ -557,36 +538,27 @@ func runGateBMatrixSuite(t *testing.T, lp *lifecyclePlatform, fullImage, baseIma
 				}
 
 				require.Equal(t, "passed", latestVer.Status,
-					"[%s/%s run %d/%d] verification failed: error=%q report=%s",
-					hooks.environment, v.name, runIdx, runs, latestVer.Error, string(latestVer.Report))
+					"[%s/%s run %d/%d] verification failed: ver=%s inst=%s elapsed=%s",
+					hooks.environment, v.name, runIdx, runs, verID, instID, elapsed.Round(time.Millisecond))
 
 				var report service.RuntimeVerificationReport
 				require.NoError(t, json.Unmarshal(latestVer.Report, &report))
 				require.NotNil(t, report.Coverage)
 				require.Equal(t, domain.GateCoveragePassed, report.Coverage.SelfCheck)
 				require.Equal(t, domain.GateCoveragePassed, report.Coverage.GateB,
-					"[%s/%s run %d/%d] gate_b did not pass: report=%s",
-					hooks.environment, v.name, runIdx, runs, string(latestVer.Report))
+					"[%s/%s run %d/%d] gate_b did not pass: ver=%s inst=%s elapsed=%s evidence=%+v",
+					hooks.environment, v.name, runIdx, runs, verID, instID, elapsed.Round(time.Millisecond), report.GateB)
 
-				checkMap := map[string]string{}
-				for _, ch := range report.Checks {
-					checkMap[ch.Name] = ch.Status
-				}
-				require.Equal(t, "pass", checkMap["t3"])
-				require.Equal(t, "pass", checkMap["home_writable"])
-				require.Equal(t, "pass", checkMap["runtime_running"])
-				if v.expectFull {
-					require.Equal(t, "pass", checkMap["claude"], "full variant selfcheck must pass claude")
-					require.Equal(t, "pass", checkMap["codex"], "full variant selfcheck must pass codex")
-				} else {
-					require.Equal(t, "skip", checkMap["claude"], "base variant selfcheck must skip claude")
-					require.Equal(t, "skip", checkMap["codex"], "base variant selfcheck must skip codex")
-				}
+				require.Equal(t, registered.MetadataRevision, latestVer.MetadataRevision)
+				require.Equal(t, rtID, latestVer.RuntimeVersionID)
+				require.NoError(t, checkGateBSelfChecks(report, v))
 
 				require.NotNil(t, report.GateB)
 				gb := report.GateB
 				require.Equal(t, v.imageRef, gb.RuntimeDigest)
 				require.Equal(t, v.name, gb.RuntimeVariant)
+				require.Equal(t, v.manifest.T3Version, gb.T3Version)
+				require.True(t, maps.Equal(v.manifest.CLIs, gb.CLIVersions), "Gate B CLI versions differ from the registered manifest")
 				require.Equal(t, expectedFixture.FixtureID, gb.FixtureID)
 				require.Equal(t, expectedDigest, gb.FixtureDigest)
 				require.Equal(t, len(v.expectedCLIs), gb.ExpectedSteps)
@@ -648,4 +620,236 @@ func runGateBMatrixSuite(t *testing.T, lp *lifecyclePlatform, fullImage, baseIma
 			t.Logf("SUMMARY [%s/%s]: %d/%d consecutive PASS runs (nodes_observed=%v)", hooks.environment, v.name, runs, runs, nodesObserved)
 		})
 	}
+}
+
+func gateBMatrixVariants(fullImage, baseImage string, docker bool) ([]gateBMatrixVariant, error) {
+	prefix := "OPENGENT_GATE_B_"
+	if docker && (os.Getenv(prefix+"DOCKER_FULL_METADATA_FILE") != "" || os.Getenv(prefix+"DOCKER_BASE_METADATA_FILE") != "") {
+		prefix += "DOCKER_"
+	}
+	fullPath, basePath := os.Getenv(prefix+"FULL_METADATA_FILE"), os.Getenv(prefix+"BASE_METADATA_FILE")
+	if (fullPath == "") != (basePath == "") {
+		return nil, fmt.Errorf("provide %sFULL_METADATA_FILE and %sBASE_METADATA_FILE together", prefix, prefix)
+	}
+	if len(fullImage) > 512 || len(baseImage) > 512 || domain.ValidateImageRef(fullImage) != nil || domain.ValidateImageRef(baseImage) != nil {
+		return nil, domain.ErrInvalidImageRef
+	}
+	_, fullDigest, _ := strings.Cut(fullImage, "@")
+	_, baseDigest, _ := strings.Cut(baseImage, "@")
+	if fullDigest == baseDigest {
+		return nil, fmt.Errorf("full and base must have distinct image digests")
+	}
+
+	variants := []gateBMatrixVariant{
+		{name: domain.RuntimeVariantFull, imageRef: fullImage, expectedCLIs: []string{"antigravity", "claude-code", "codex", "opencode", "pi"}},
+		{name: domain.RuntimeVariantBase, imageRef: baseImage, expectedCLIs: []string{"t3"}},
+	}
+	for i, path := range []string{fullPath, basePath} {
+		v := &variants[i]
+		if path == "" {
+			v.manifest = legacyGateBManifest(v.name)
+			continue
+		}
+		manifest, err := readGateBMetadata(path, v.name, v.imageRef)
+		if err != nil {
+			return nil, fmt.Errorf("%s runtime metadata: %w", v.name, err)
+		}
+		v.manifest = manifest
+	}
+	full, base := variants[0].manifest, variants[1].manifest
+	if full.Version != base.Version || full.T3Version != base.T3Version || full.RuntimeAgentVersion != base.RuntimeAgentVersion ||
+		full.MinClientVersion != base.MinClientVersion || full.SettingsDefaultsDigest != base.SettingsDefaultsDigest ||
+		full.ControlledAccessV2 != base.ControlledAccessV2 || !slices.Equal(full.Features, base.Features) ||
+		!slices.Equal(full.T3V2Migrations, base.T3V2Migrations) {
+		return nil, fmt.Errorf("full and base must share the same runtime build metadata")
+	}
+	return variants, nil
+}
+
+var gateBFullCLIOrder = []string{"claude-code", "codex", "opencode", "pi", "antigravity"}
+
+func legacyGateBManifest(variant string) domain.RuntimeManifest {
+	m := domain.RuntimeManifest{
+		Schema: domain.RuntimeManifestSchema, Version: "gateb-legacy", T3Version: "0.1.15-og-ea95579761",
+		Variant: variant, Features: []string{}, CLIsKnown: true,
+	}
+	if variant == domain.RuntimeVariantFull {
+		m.CLIs = map[string]string{
+			"antigravity": "1.5.26", "claude-code": "2.1.300", "codex": "0.162.1", "opencode": "2.4.6", "pi": "1.8.0",
+		}
+		m.CLIOrder = slices.Clone(gateBFullCLIOrder)
+	}
+	return m
+}
+
+func gateBMetadataObject(raw []byte) (map[string]json.RawMessage, error) {
+	dec := json.NewDecoder(bytes.NewReader(raw))
+	if token, err := dec.Token(); err != nil || token != json.Delim('{') {
+		return nil, fmt.Errorf("expected JSON object")
+	}
+	fields := make(map[string]json.RawMessage)
+	for dec.More() {
+		token, err := dec.Token()
+		key, ok := token.(string)
+		if err != nil || !ok || fields[key] != nil {
+			return nil, fmt.Errorf("invalid or duplicate JSON field")
+		}
+		var value json.RawMessage
+		if err := dec.Decode(&value); err != nil {
+			return nil, err
+		}
+		fields[key] = value
+	}
+	if token, err := dec.Token(); err != nil || token != json.Delim('}') {
+		return nil, fmt.Errorf("incomplete JSON object")
+	}
+	if _, err := dec.Token(); err != io.EOF {
+		return nil, fmt.Errorf("trailing JSON data")
+	}
+	return fields, nil
+}
+
+func readGateBMetadata(path, variant, image string) (domain.RuntimeManifest, error) {
+	var empty domain.RuntimeManifest
+	file, err := os.Open(path)
+	if err != nil {
+		return empty, err
+	}
+	defer func() { _ = file.Close() }()
+	raw, err := io.ReadAll(io.LimitReader(file, domain.MaxRuntimeManifestBytes+1))
+	if err != nil {
+		return empty, err
+	}
+	if len(raw) > domain.MaxRuntimeManifestBytes {
+		return empty, domain.ErrRuntimeManifestTooLarge
+	}
+	fields, err := gateBMetadataObject(raw)
+	if err != nil {
+		return empty, err
+	}
+	var ref string
+	if len(fields) != 2 || json.Unmarshal(fields["image"], &ref) != nil || ref != image {
+		return empty, fmt.Errorf("metadata must bind the exact candidate image reference")
+	}
+	rawLabels, err := gateBMetadataObject(fields["labels"])
+	if err != nil {
+		return empty, err
+	}
+	labels := make(map[string]string, len(rawLabels))
+	for key, value := range rawLabels {
+		var s string
+		if value[0] != '"' || json.Unmarshal(value, &s) != nil {
+			return empty, fmt.Errorf("expected OCI string label")
+		}
+		if strings.HasPrefix(key, domain.RuntimeLabelPrefix) {
+			labels[key] = s
+		}
+	}
+	m, err := domain.ParseRuntimeManifestLabels(labels)
+	if err != nil {
+		return empty, err
+	}
+	if m.Variant != variant || m.RuntimeAgentVersion == "" || !m.MinClientVersionKnown || !m.SettingsDefaultsDigestKnown ||
+		!m.ControlledAccessV2Known || len(m.T3V2Migrations) == 0 || len(m.Features) == 0 || !m.CLIsKnown {
+		return empty, fmt.Errorf("incorrect variant or incomplete runtime evidence")
+	}
+	if variant == domain.RuntimeVariantFull {
+		if !slices.Equal(m.CLIOrder, gateBFullCLIOrder) || len(m.CLIs) != len(gateBFullCLIOrder) {
+			return empty, fmt.Errorf("full must declare the five provider layers in order")
+		}
+		for _, key := range gateBFullCLIOrder {
+			if m.CLIs[key] == "" {
+				return empty, fmt.Errorf("missing CLI %s", key)
+			}
+		}
+	} else if len(m.CLIs) != 0 || m.CLIOrderKnown {
+		return empty, fmt.Errorf("base cannot declare provider layers")
+	}
+	canonical, err := m.Labels()
+	if err != nil {
+		return empty, err
+	}
+	features := strings.Split(labels[domain.RuntimeLabelFeatures], ",")
+	slices.Sort(features)
+	labels[domain.RuntimeLabelFeatures] = strings.Join(features, ",")
+	if !maps.Equal(labels, canonical) {
+		for key, value := range canonical {
+			if got, ok := labels[key]; !ok || got != value {
+				return empty, fmt.Errorf("missing or noncanonical %s", key)
+			}
+		}
+		return empty, fmt.Errorf("unexpected runtime labels")
+	}
+	return m, nil
+}
+
+func registerGateBCandidate(t *testing.T, c *client, super string, v gateBMatrixVariant) sqlc.RuntimeVersion {
+	t.Helper()
+	alias := fmt.Sprintf("gateb-%s-%.16x", v.name, sha256.Sum256([]byte(v.imageRef)))
+	resp := c.do(http.MethodPost, "/runtimes:register-from-image", map[string]any{
+		"image": v.imageRef, "version": alias, "manifest": v.manifest, "auto_verify": false,
+	}, bearer(super))
+	expect(t, resp, http.StatusOK, "")
+	require.Empty(t, resp.str("verification_id"))
+	runtime, ok := resp.body["runtime"].(map[string]any)
+	require.True(t, ok)
+	require.NotEmpty(t, runtime["id"])
+	var row sqlc.RuntimeVersion
+	require.NoError(t, db.WithPlatformScope(t.Context(), func(q *sqlc.Queries) error {
+		var err error
+		row, err = q.GetRuntimeVersionByImageRef(t.Context(), v.imageRef)
+		return err
+	}))
+	require.Equal(t, runtime["id"], row.ID)
+	require.Equal(t, alias, row.Version)
+	require.Equal(t, v.imageRef, row.ImageRef)
+	require.Positive(t, row.MetadataRevision)
+	require.Equal(t, domain.RuntimeManifestSourceManifest, row.ManifestSource)
+	require.Equal(t, v.manifest.Version, row.ManifestVersion)
+	require.Equal(t, v.manifest.T3Version, row.T3Version)
+	require.Equal(t, v.manifest.RuntimeAgentVersion, row.RuntimeAgentVersion)
+	require.Equal(t, v.manifest.MinClientVersion, row.MinClientVersion)
+	require.Equal(t, v.manifest.SettingsDefaultsDigest, row.SettingsDefaultsDigest)
+	require.Equal(t, v.manifest.ControlledAccessV2Known, row.ControlledAccessV2Known)
+	require.Equal(t, v.manifest.ControlledAccessV2, row.ControlledAccessV2)
+	require.True(t, row.InstalledClisKnown)
+	var installed map[string]string
+	require.NoError(t, json.Unmarshal(row.InstalledClis, &installed))
+	require.True(t, maps.Equal(v.manifest.CLIs, installed))
+	require.True(t, slices.Equal(v.manifest.CLIOrder, row.CliOrder))
+	require.ElementsMatch(t, v.manifest.Features, row.Features)
+	if v.manifest.T3V2MigrationsKnown {
+		var migrations []int
+		require.NoError(t, json.Unmarshal(row.T3V2Migrations, &migrations))
+		require.Equal(t, v.manifest.T3V2Migrations, migrations)
+	} else {
+		require.Empty(t, row.T3V2Migrations)
+	}
+	return row
+}
+
+func checkGateBSelfChecks(report service.RuntimeVerificationReport, v gateBMatrixVariant) error {
+	order := []string{"t3", "codex", "claude", "home_writable"}
+	if v.manifest.T3V2MigrationsKnown {
+		order = append(order, "opencode", "pi", "antigravity", "capability_adapters")
+	}
+	order = append(order, "runtime_running")
+	var got []string
+	for _, check := range report.Checks {
+		if !slices.Contains(order, check.Name) {
+			continue
+		}
+		got = append(got, check.Name)
+		want := "pass"
+		if v.name == domain.RuntimeVariantBase && slices.Contains([]string{"codex", "claude", "opencode", "pi", "antigravity"}, check.Name) {
+			want = "skip"
+		}
+		if check.Status != want {
+			return fmt.Errorf("expected %s selfcheck %s, got %s", check.Name, want, check.Status)
+		}
+	}
+	if !slices.Equal(got, order) {
+		return fmt.Errorf("expected selfchecks %v in order, got %v", order, got)
+	}
+	return nil
 }

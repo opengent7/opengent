@@ -32,6 +32,7 @@ import (
 	"github.com/opengent7/opengent/server/internal/secret"
 	"github.com/opengent7/opengent/server/internal/store"
 	"github.com/opengent7/opengent/server/internal/store/sqlc"
+	"github.com/opengent7/opengent/server/internal/tenant"
 )
 
 const (
@@ -269,7 +270,7 @@ func (s *SSOService) Test(ctx context.Context) (*SSOTestResult, error) {
 			return nil, err
 		}
 		if err := p.CheckCredentials(ctx); err != nil {
-			s.logger.InfoContext(ctx, "sso credential check failed", "protocol", prov.Protocol, "error", err)
+			s.logger.InfoContext(ctx, "sso credential check failed", "protocol", prov.Protocol)
 			return &SSOTestResult{Error: "the identity provider rejected the app credentials"}, nil
 		}
 		return &SSOTestResult{OK: true, AuthorizationEndpoint: p.AuthEndpoint()}, nil
@@ -391,7 +392,7 @@ func (s *SSOService) Authorize(ctx context.Context, slug, returnTo, initiatorNon
 			return err
 		}
 		return q.CreateOIDCLoginState(ctx, sqlc.CreateOIDCLoginStateParams{
-			StateHash: auth.HashToken(state), TenantID: t.ID, CodeVerifier: verifier, Nonce: nonce,
+			IdentityRevision: prov.IdentityRevision, StateHash: auth.HashToken(state), TenantID: t.ID, CodeVerifier: verifier, Nonce: nonce,
 			ReturnTo: safeReturn, ExpiresAt: ts(now.Add(loginStateTTL)), InApp: inApp,
 			FlowVersion:        flowVersion,
 			BrowserBindingHash: pgtype.Text{String: bindingHash, Valid: bindingHash != ""},
@@ -418,41 +419,42 @@ func (s *SSOService) Callback(ctx context.Context, slug, code, state, idpError, 
 			return nil, rateLimited(retry)
 		}
 	}
-	res, tenantID, email, attributable, err := s.callback(ctx, slug, code, state, idpError, bindingCookie)
+	res, tenantID, err := s.callback(ctx, slug, code, state, idpError, bindingCookie)
 	if err != nil {
-		reason := "internal"
-		var se *SSOError
-		if errors.As(err, &se) {
-			reason = se.Reason
-		}
-		if reason != "verification_required" {
-			if attributable && tenantID != "" {
-				s.recordSSOFailure(ctx, audit.Entry{
-					TenantID: tenantID, ActorType: audit.ActorUser, ActorID: "anonymous",
-					Action: actionSSO, ResourceType: "tenant", ResourceID: tenantID,
-					Params: map[string]any{"reason": reason, "email": email, "slug": slug},
-				})
-			} else {
-				s.logger.WarnContext(ctx, "sso callback rejected before state verification",
-					"slug", slug, "reason", reason)
-			}
-		}
-		if reason == "internal" {
-			s.logger.ErrorContext(ctx, "sso callback failed", "slug", slug, "error", err)
-		}
+		s.recordSSOFailure(ctx, tenantID, actionSSO, "callback", err)
 		return nil, err
 	}
 	return res, nil
 }
 
-func (s *SSOService) recordSSOFailure(ctx context.Context, entry audit.Entry) {
+func (s *SSOService) recordSSOFailure(ctx context.Context, tenantID, action, stage string, err error) {
+	if err == nil {
+		return
+	}
+	reason := string(errs.From(err).Code)
+	var se *SSOError
+	if errors.As(err, &se) {
+		if se.Reason == "verification_required" {
+			return
+		}
+		reason = se.Reason
+	}
+	if tenantID == "" {
+		s.logger.WarnContext(ctx, "anonymous sso failure", "action", action, "stage", stage, "reason", reason)
+		return
+	}
+	entry := audit.Entry{
+		TenantID: tenantID, ActorType: audit.ActorUser, ActorID: "anonymous",
+		Action: action, ResourceType: "tenant", ResourceID: tenantID, Result: audit.ResultFailure,
+		Params: map[string]any{"stage": stage, "reason": reason},
+	}
 	auditCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), ssoAuditTTL)
 	defer cancel()
-	entry.Result = audit.ResultFailure
+	auditCtx = tenant.With(auditCtx, tenant.Scope{TenantID: tenantID})
 	if err := s.store.WithTx(auditCtx, func(q *sqlc.Queries) error {
 		return s.audit.Record(auditCtx, q, entry)
 	}); err != nil {
-		s.logger.ErrorContext(auditCtx, "audit sso failure", "action", entry.Action, "error", err)
+		s.logger.ErrorContext(auditCtx, "audit sso failure", "action", action, "stage", stage)
 	}
 }
 
@@ -464,16 +466,15 @@ func bindingMatches(cookie string, storedHash pgtype.Text) bool {
 	return subtle.ConstantTimeCompare([]byte(got), []byte(storedHash.String)) == 1
 }
 
-func (s *SSOService) callback(ctx context.Context, slug, code, state, idpError, bindingCookie string) (*CallbackResult, string, string, bool, error) {
+func (s *SSOService) callback(ctx context.Context, slug, code, state, idpError, bindingCookie string) (*CallbackResult, string, error) {
 	if idpError != "" {
-		return nil, "", "", false, ssoErr("idp_denied", errors.New(idpError))
+		return nil, "", ssoErr("idp_denied", nil)
 	}
 	t, prov, err := s.loadEnabled(ctx, slug)
 	if err != nil {
-		return nil, "", "", false, err
+		return nil, "", err
 	}
 	stateHash := auth.HashToken(state)
-	now := s.clock.Now()
 	var (
 		st          sqlc.OidcLoginState
 		stateReason string
@@ -489,7 +490,7 @@ func (s *SSOService) callback(ctx context.Context, slug, code, state, idpError, 
 		if err != nil {
 			return err
 		}
-		if row.TenantID != t.ID || !row.ExpiresAt.Time.After(now) {
+		if row.TenantID != t.ID || row.IdentityRevision != prov.IdentityRevision || !row.ExpiresAt.Time.After(s.clock.Now()) {
 			stateReason = "invalid_state"
 			return q.DeleteOIDCLoginStateByHash(ctx, sqlc.DeleteOIDCLoginStateByHashParams{
 				TenantID: t.ID, StateHash: stateHash,
@@ -513,10 +514,10 @@ func (s *SSOService) callback(ctx context.Context, slug, code, state, idpError, 
 		return err
 	})
 	if err != nil {
-		return nil, t.ID, "", false, err
+		return nil, "", err
 	}
 	if stateReason != "" {
-		return nil, t.ID, "", false, ssoErr(stateReason, nil)
+		return nil, "", ssoErr(stateReason, nil)
 	}
 	var who ssoIdentity
 	if prov.Protocol == ssoProtocolOIDC {
@@ -525,47 +526,73 @@ func (s *SSOService) callback(ctx context.Context, slug, code, state, idpError, 
 		who, err = s.domesticIdentity(ctx, slug, prov, st, code)
 	}
 	if err != nil {
-		return nil, t.ID, who.email, true, err
+		return nil, t.ID, err
 	}
-	email, name := who.email, who.name
-	var mappings []domain.RoleMapping
-	if err := json.Unmarshal(prov.RoleMappings, &mappings); err != nil {
-		return nil, t.ID, email, true, err
+	if who.subject == "" || len(who.subject) > 512 {
+		return nil, t.ID, ssoErr("invalid_id_token", nil)
 	}
-	role, err := domain.MapRole(who.groups, mappings, prov.DefaultRole.String)
-	if err != nil {
-		return nil, t.ID, email, true, ssoErr("no_role", err)
+	if _, err := ssoRole(prov, who.groups); err != nil {
+		return nil, t.ID, err
 	}
 	if st.FlowVersion == 2 {
-		res, tid, em, cerr := s.callbackV2(ctx, t, prov, st, who, slug)
-		return res, tid, em, true, cerr
+		res, err := s.callbackV2(ctx, t, prov, st, who, slug)
+		return res, t.ID, err
 	}
-	user, err := s.identityUser(ctx, t.ID, prov.Issuer, who.subject)
-	if errors.Is(err, pgx.ErrNoRows) {
-		tokens, joinErr := s.autoJoinDomain(ctx, t, prov.Issuer, who.subject, email, name, role)
-		if joinErr != nil {
-			return nil, t.ID, email, true, joinErr
+	candidate, err := s.identityUser(ctx, t.ID, prov.Issuer, who.subject)
+	if err != nil && !errors.Is(err, pgx.ErrNoRows) {
+		return nil, t.ID, err
+	}
+	var tokens *Tokens
+	err = s.store.WithScope(ctx, store.Scope{TenantID: t.ID}, func(q *sqlc.Queries) error {
+		current, err := lockSSOProvider(ctx, q, t.ID, prov.Issuer, prov.IdentityRevision)
+		if err != nil {
+			return err
 		}
-		if tokens != nil {
-			return &CallbackResult{Tokens: tokens, ReturnTo: st.ReturnTo, FlowVersion: 1}, t.ID, email, true, nil
+		role, err := ssoRole(current, who.groups)
+		if err != nil {
+			return err
 		}
-		err = s.requestEmailVerification(ctx, t, prov.Issuer, who.subject, email, name, who.groups, st.ReturnTo, 1, "", "")
+		tokens, err = s.loginWithQueries(ctx, q, t.ID, prov.Issuer, who, candidate.ID, role, st.ExpiresAt.Time)
+		return err
+	})
+	if err != nil {
+		return nil, t.ID, err
+	}
+	if tokens == nil {
+		err = s.requestEmailVerification(ctx, t, prov, who.subject, who.email, who.name, who.groups, st.ReturnTo, 1, "", "")
 		if err == nil {
 			err = ssoErr("verification_required", nil)
 		}
-		return nil, t.ID, email, true, err
+		return nil, t.ID, err
 	}
-	if err == nil {
-		err = s.syncMembership(ctx, t, user, role)
+	return &CallbackResult{Tokens: tokens, ReturnTo: st.ReturnTo, FlowVersion: 1}, t.ID, nil
+}
+
+func lockSSOProvider(ctx context.Context, q *sqlc.Queries, tenantID, issuer, revision string) (sqlc.TenantSsoProvider, error) {
+	t, err := q.GetSSOTenantForShare(ctx, tenantID)
+	if errors.Is(err, pgx.ErrNoRows) || (err == nil && t.Status != domain.TenantActive) {
+		return sqlc.TenantSsoProvider{}, ssoErr("not_configured", nil)
 	}
 	if err != nil {
-		return nil, t.ID, email, true, err
+		return sqlc.TenantSsoProvider{}, err
 	}
-	tokens, err := s.auth.StartSession(ctx, user, "sso", actionSSO, map[string]any{"tenant_id": t.ID, "role": role})
+	prov, err := q.GetSSOProviderForShare(ctx, tenantID)
+	if errors.Is(err, pgx.ErrNoRows) || (err == nil && (!prov.Enabled || prov.Issuer != issuer || revision == "" || prov.IdentityRevision != revision)) {
+		return sqlc.TenantSsoProvider{}, ssoErr("not_configured", nil)
+	}
+	return prov, err
+}
+
+func ssoRole(prov sqlc.TenantSsoProvider, groups []string) (string, error) {
+	var mappings []domain.RoleMapping
+	if err := json.Unmarshal(prov.RoleMappings, &mappings); err != nil {
+		return "", err
+	}
+	role, err := domain.MapRole(groups, mappings, prov.DefaultRole.String)
 	if err != nil {
-		return nil, t.ID, email, true, err
+		return "", ssoErr("no_role", err)
 	}
-	return &CallbackResult{Tokens: tokens, ReturnTo: st.ReturnTo, FlowVersion: 1}, t.ID, email, true, nil
+	return role, nil
 }
 
 func (s *SSOService) callbackV2(
@@ -575,10 +602,10 @@ func (s *SSOService) callbackV2(
 	st sqlc.OidcLoginState,
 	who ssoIdentity,
 	slug string,
-) (*CallbackResult, string, string, error) {
+) (*CallbackResult, error) {
 	groupsJSON, err := json.Marshal(who.groups)
 	if err != nil {
-		return nil, t.ID, who.email, err
+		return nil, err
 	}
 	completionCode := slug + "." + randomToken()
 	completionHash := auth.HashToken(completionCode)
@@ -588,34 +615,30 @@ func (s *SSOService) callbackV2(
 	if err == nil {
 		if user.Status != "active" || user.IsSuperAdmin {
 			_ = s.deleteLoginState(ctx, t.ID, st.StateHash)
-			return nil, t.ID, who.email, ssoErr("account_disabled", nil)
+			return nil, ssoErr("account_disabled", nil)
 		}
-		if err := s.transitionCompletion(ctx, sqlc.TransitionOIDCLoginStateToCompletionParams{
+		if err := s.transitionCompletion(ctx, st.IdentityRevision, sqlc.TransitionOIDCLoginStateToCompletionParams{
 			TenantID: t.ID, StateHash: st.StateHash, CompletionCodeHash: pgtype.Text{String: completionHash, Valid: true},
 			CompletionUserID: pgtype.Text{String: user.ID, Valid: true}, CompletionKind: pgtype.Text{String: "bound", Valid: true},
 			CompletionIssuer: pgtype.Text{String: prov.Issuer, Valid: true}, CompletionSubject: pgtype.Text{String: who.subject, Valid: true},
 			CompletionEmail: pgtype.Text{String: who.email, Valid: true}, CompletionName: pgtype.Text{String: who.name, Valid: true},
 			CompletionGroups: groupsJSON, ExpiresAt: ts(completionExpires),
 		}); err != nil {
-			return nil, t.ID, who.email, err
+			return nil, err
 		}
 		return &CallbackResult{
 			FlowVersion: 2, CompletionCode: completionCode, InitiatorNonce: st.InitiatorNonce.String,
-		}, t.ID, who.email, nil
+		}, nil
 	}
 	if !errors.Is(err, pgx.ErrNoRows) {
-		return nil, t.ID, who.email, err
-	}
-	if who.subject == "" || len(who.subject) > 512 {
-		_ = s.deleteLoginState(ctx, t.ID, st.StateHash)
-		return nil, t.ID, who.email, ssoErr("invalid_id_token", nil)
+		return nil, err
 	}
 	autoJoinDomain, canAutoJoin, err := s.checkAutoJoinCandidate(ctx, t.ID, who.email)
 	if err != nil {
-		return nil, t.ID, who.email, err
+		return nil, err
 	}
 	if canAutoJoin {
-		if err := s.transitionCompletion(ctx, sqlc.TransitionOIDCLoginStateToCompletionParams{
+		if err := s.transitionCompletion(ctx, st.IdentityRevision, sqlc.TransitionOIDCLoginStateToCompletionParams{
 			TenantID: t.ID, StateHash: st.StateHash, CompletionCodeHash: pgtype.Text{String: completionHash, Valid: true},
 			CompletionKind:   pgtype.Text{String: "auto_join", Valid: true},
 			CompletionIssuer: pgtype.Text{String: prov.Issuer, Valid: true}, CompletionSubject: pgtype.Text{String: who.subject, Valid: true},
@@ -623,33 +646,54 @@ func (s *SSOService) callbackV2(
 			CompletionDomain: pgtype.Text{String: autoJoinDomain, Valid: true},
 			CompletionGroups: groupsJSON, ExpiresAt: ts(completionExpires),
 		}); err != nil {
-			return nil, t.ID, who.email, err
+			return nil, err
 		}
 		return &CallbackResult{
 			FlowVersion: 2, CompletionCode: completionCode, InitiatorNonce: st.InitiatorNonce.String,
-		}, t.ID, who.email, nil
+		}, nil
 	}
-	_ = s.deleteLoginState(ctx, t.ID, st.StateHash)
+	if err := s.deleteLoginState(ctx, t.ID, st.StateHash); err != nil {
+		return nil, err
+	}
 	err = s.requestEmailVerification(
-		ctx, t, prov.Issuer, who.subject, who.email, who.name, who.groups, st.ReturnTo,
+		ctx, t, prov, who.subject, who.email, who.name, who.groups, st.ReturnTo,
 		2, st.BrowserBindingHash.String, st.InitiatorNonce.String,
 	)
 	if err == nil {
 		err = ssoErr("verification_required", nil)
 	}
-	return nil, t.ID, who.email, err
+	return nil, err
+}
+
+func (s *SSOService) lockPendingCallback(ctx context.Context, q *sqlc.Queries, tenantID, stateHash string) error {
+	row, err := q.LockOIDCLoginStateForCallback(ctx, sqlc.LockOIDCLoginStateForCallbackParams{
+		TenantID: tenantID, StateHash: stateHash,
+	})
+	if errors.Is(err, pgx.ErrNoRows) || (err == nil && (row.FlowVersion != 2 || !row.ExpiresAt.Time.After(s.clock.Now()))) {
+		return ssoErr("invalid_state", nil)
+	}
+	return err
 }
 
 func (s *SSOService) deleteLoginState(ctx context.Context, tenantID, stateHash string) error {
 	return s.store.WithScope(ctx, store.Scope{TenantID: tenantID}, func(q *sqlc.Queries) error {
+		if err := s.lockPendingCallback(ctx, q, tenantID, stateHash); err != nil {
+			return err
+		}
 		return q.DeleteOIDCLoginStateByHash(ctx, sqlc.DeleteOIDCLoginStateByHashParams{
 			TenantID: tenantID, StateHash: stateHash,
 		})
 	})
 }
 
-func (s *SSOService) transitionCompletion(ctx context.Context, arg sqlc.TransitionOIDCLoginStateToCompletionParams) error {
+func (s *SSOService) transitionCompletion(ctx context.Context, revision string, arg sqlc.TransitionOIDCLoginStateToCompletionParams) error {
 	return s.store.WithScope(ctx, store.Scope{TenantID: arg.TenantID}, func(q *sqlc.Queries) error {
+		if err := s.lockPendingCallback(ctx, q, arg.TenantID, arg.StateHash); err != nil {
+			return err
+		}
+		if _, err := lockSSOProvider(ctx, q, arg.TenantID, arg.CompletionIssuer.String, revision); err != nil {
+			return err
+		}
 		_, err := q.TransitionOIDCLoginStateToCompletion(ctx, arg)
 		if errors.Is(err, pgx.ErrNoRows) {
 			return ssoErr("invalid_state", err)
@@ -661,7 +705,7 @@ func (s *SSOService) transitionCompletion(ctx context.Context, arg sqlc.Transiti
 func (s *SSOService) checkAutoJoinCandidate(ctx context.Context, tenantID, email string) (string, bool, error) {
 	dom := emailDomain(email)
 	var ok bool
-	err := s.store.WithScope(ctx, store.Scope{TenantID: tenantID, ReadOnly: true}, func(q *sqlc.Queries) error {
+	err := s.store.WithScope(ctx, store.Scope{TenantID: tenantID}, func(q *sqlc.Queries) error {
 		if _, err := q.GetUserByEmail(ctx, email); err == nil {
 			return nil
 		} else if !errors.Is(err, pgx.ErrNoRows) {
@@ -685,22 +729,13 @@ func invalidSSOCompletion() error {
 }
 
 func (s *SSOService) CompleteLogin(ctx context.Context, code, bindingCookie string) (_ *OIDCVerificationResult, retErr error) {
-	var auditTenantID string
-	defer func() {
-		if retErr == nil || auditTenantID == "" {
-			return
-		}
-		s.recordSSOFailure(ctx, audit.Entry{
-			TenantID: auditTenantID, ActorType: audit.ActorUser, ActorID: "anonymous",
-			Action: actionSSO, ResourceType: "tenant", ResourceID: auditTenantID,
-			Params: map[string]any{"stage": "complete", "code": errs.From(retErr).Code},
-		})
-	}()
 	if s.limiter != nil {
 		if ok, retry := s.limiter.Allow("sso:complete:" + clientinfo.From(ctx).IP); !ok {
 			return nil, rateLimited(retry)
 		}
 	}
+	var auditTenantID string
+	defer func() { s.recordSSOFailure(ctx, auditTenantID, actionSSO, "complete", retErr) }()
 	slug, secretPart, ok := strings.Cut(strings.TrimSpace(code), ".")
 	if !ok || slug == "" || secretPart == "" || len(code) > 256 {
 		return nil, invalidSSOCompletion()
@@ -717,11 +752,6 @@ func (s *SSOService) CompleteLogin(ctx context.Context, code, bindingCookie stri
 	if err != nil {
 		return nil, fmt.Errorf("load tenant for sso completion: %w", err)
 	}
-	if t.Status != domain.TenantActive {
-		return nil, invalidSSOCompletion()
-	}
-
-	now := s.clock.Now()
 	codeHash := auth.HashToken(code)
 	var (
 		tokens      *Tokens
@@ -739,186 +769,58 @@ func (s *SSOService) CompleteLogin(ctx context.Context, code, bindingCookie stri
 		if err != nil {
 			return err
 		}
-		auditTenantID = t.ID
-		if !row.ExpiresAt.Time.After(now) {
+		auditTenantID = row.TenantID
+		reject := func() error {
 			completeErr = invalidSSOCompletion()
-			return q.DeleteOIDCLoginStateByHash(ctx, sqlc.DeleteOIDCLoginStateByHashParams{
-				TenantID: t.ID, StateHash: row.StateHash,
-			})
+			return q.DeleteOIDCLoginStateByHash(ctx, sqlc.DeleteOIDCLoginStateByHashParams{TenantID: t.ID, StateHash: row.StateHash})
+		}
+		if !row.ExpiresAt.Time.After(s.clock.Now()) {
+			return reject()
 		}
 		if !bindingMatches(bindingCookie, row.BrowserBindingHash) {
-			completeErr = invalidSSOCompletion()
-			return nil
+			return invalidSSOCompletion()
 		}
-		prov, err := q.GetTenantSSOProvider(ctx, t.ID)
-		if errors.Is(err, pgx.ErrNoRows) || (err == nil && (!prov.Enabled || prov.Issuer != row.CompletionIssuer.String)) {
-			completeErr = invalidSSOCompletion()
-			return nil
+		prov, err := lockSSOProvider(ctx, q, t.ID, row.CompletionIssuer.String, row.IdentityRevision)
+		var failure *SSOError
+		if errors.As(err, &failure) {
+			return reject()
 		}
 		if err != nil {
 			return err
 		}
-		var (
-			groups   []string
-			mappings []domain.RoleMapping
-		)
-		if err := json.Unmarshal(row.CompletionGroups, &groups); err != nil {
+		who := ssoIdentity{subject: row.CompletionSubject.String, email: row.CompletionEmail.String, name: row.CompletionName.String}
+		if who.subject == "" || len(who.subject) > 512 {
+			return reject()
+		}
+		if err := json.Unmarshal(row.CompletionGroups, &who.groups); err != nil {
 			return err
 		}
-		if err := json.Unmarshal(prov.RoleMappings, &mappings); err != nil {
-			return err
+		role, err := ssoRole(prov, who.groups)
+		if errors.As(err, &failure) {
+			return reject()
 		}
-		role, err := domain.MapRole(groups, mappings, prov.DefaultRole.String)
 		if err != nil {
-			completeErr = invalidSSOCompletion()
-			return q.DeleteOIDCLoginStateByHash(ctx, sqlc.DeleteOIDCLoginStateByHashParams{
-				TenantID: t.ID, StateHash: row.StateHash,
-			})
+			return err
 		}
 		switch row.CompletionKind.String {
 		case "bound":
 			if !row.CompletionUserID.Valid || row.CompletionUserID.String == "" {
-				completeErr = invalidSSOCompletion()
-				return q.DeleteOIDCLoginStateByHash(ctx, sqlc.DeleteOIDCLoginStateByHashParams{
-					TenantID: t.ID, StateHash: row.StateHash,
-				})
-			}
-			userID := row.CompletionUserID.String
-			if err := q.LockTenantAdmins(ctx, t.ID); err != nil {
-				return err
-			}
-			m, err := q.GetMember(ctx, sqlc.GetMemberParams{TenantID: t.ID, UserID: userID})
-			if errors.Is(err, pgx.ErrNoRows) || (err == nil && m.Status != "active") {
-				completeErr = invalidSSOCompletion()
-				return q.DeleteOIDCLoginStateByHash(ctx, sqlc.DeleteOIDCLoginStateByHashParams{
-					TenantID: t.ID, StateHash: row.StateHash,
-				})
-			}
-			if err != nil {
-				return err
-			}
-			identity, err := q.GetOIDCIdentity(ctx, sqlc.GetOIDCIdentityParams{
-				TenantID: t.ID, Issuer: row.CompletionIssuer.String, Subject: row.CompletionSubject.String,
-			})
-			if errors.Is(err, pgx.ErrNoRows) || (err == nil && identity.UserID != userID) {
-				completeErr = invalidSSOCompletion()
-				return q.DeleteOIDCLoginStateByHash(ctx, sqlc.DeleteOIDCLoginStateByHashParams{
-					TenantID: t.ID, StateHash: row.StateHash,
-				})
-			}
-			if err != nil {
-				return err
-			}
-			user, err := q.GetUser(ctx, userID)
-			if errors.Is(err, pgx.ErrNoRows) || (err == nil && (user.Status != "active" || user.IsSuperAdmin)) {
-				completeErr = invalidSSOCompletion()
-				return q.DeleteOIDCLoginStateByHash(ctx, sqlc.DeleteOIDCLoginStateByHashParams{
-					TenantID: t.ID, StateHash: row.StateHash,
-				})
-			}
-			if err != nil {
-				return err
-			}
-			if m.Role != role {
-				admins, err := q.CountActiveTenantAdmins(ctx, t.ID)
-				if err != nil {
-					return err
-				}
-				if domain.CheckTenantAdminChange(admins, m.Role, m.Status, role, m.Status) != nil {
-					s.logger.WarnContext(ctx, "sso completion role sync skipped to keep the last tenant admin", "tenant_id", t.ID, "user_id", user.ID)
-				} else {
-					if err := q.UpdateMembership(ctx, sqlc.UpdateMembershipParams{
-						TenantID: t.ID, UserID: user.ID, Role: role, Status: m.Status,
-					}); err != nil {
-						return err
-					}
-					if m.Role == authz.TenantAdmin && role != authz.TenantAdmin {
-						if err := revokeBreakGlassOnTenantAdminDemotion(ctx, q, t.ID, user.ID, s.clock.Now(), ""); err != nil {
-							return err
-						}
-					}
-				}
-			}
-			tokens, err = s.auth.startSessionWithQueries(ctx, q, user, "sso", actionSSO, t.ID, map[string]any{
-				"tenant_id": t.ID, "role": role,
-			})
-			if err != nil {
-				return err
+				return reject()
 			}
 		case "auto_join":
-			if err := q.LockOIDCSubject(ctx, sqlc.LockOIDCSubjectParams{
-				TenantID: t.ID, Issuer: row.CompletionIssuer.String, Subject: row.CompletionSubject.String,
-			}); err != nil {
-				return err
-			}
-			if err := q.LockOIDCEmail(ctx, row.CompletionEmail.String); err != nil {
-				return err
-			}
-			if _, err := q.GetOIDCIdentity(ctx, sqlc.GetOIDCIdentityParams{
-				TenantID: t.ID, Issuer: row.CompletionIssuer.String, Subject: row.CompletionSubject.String,
-			}); err == nil {
-				completeErr = invalidSSOCompletion()
-				return q.DeleteOIDCLoginStateByHash(ctx, sqlc.DeleteOIDCLoginStateByHashParams{
-					TenantID: t.ID, StateHash: row.StateHash,
-				})
-			} else if !errors.Is(err, pgx.ErrNoRows) {
-				return err
-			}
-			dom := row.CompletionDomain.String
-			if dom == "" {
-				dom = emailDomain(row.CompletionEmail.String)
-			}
-			d, err := q.GetAutoJoinTenantDomain(ctx, sqlc.GetAutoJoinTenantDomainParams{TenantID: t.ID, Domain: dom})
-			if errors.Is(err, pgx.ErrNoRows) {
-				completeErr = invalidSSOCompletion()
-				return q.DeleteOIDCLoginStateByHash(ctx, sqlc.DeleteOIDCLoginStateByHashParams{
-					TenantID: t.ID, StateHash: row.StateHash,
-				})
-			}
-			if err != nil {
-				return err
-			}
-			user, err := s.bindOIDCEmailWithQueries(
-				ctx, q, t.ID, row.CompletionIssuer.String, row.CompletionSubject.String,
-				row.CompletionEmail.String, row.CompletionName.String, false,
-			)
-			if errors.Is(err, errExistingOIDCEmail) {
-				completeErr = invalidSSOCompletion()
-				return q.DeleteOIDCLoginStateByHash(ctx, sqlc.DeleteOIDCLoginStateByHashParams{
-					TenantID: t.ID, StateHash: row.StateHash,
-				})
-			}
-			if err != nil {
-				return err
-			}
-			if err := s.syncMembershipWithQueries(ctx, q, t, user, role); err != nil {
-				var ssoFailure *SSOError
-				if errors.As(err, &ssoFailure) &&
-					(ssoFailure.Reason == "account_disabled" || ssoFailure.Reason == "membership_disabled") {
-					completeErr = invalidSSOCompletion()
-					return q.DeleteOIDCLoginStateByHash(ctx, sqlc.DeleteOIDCLoginStateByHashParams{
-						TenantID: t.ID, StateHash: row.StateHash,
-					})
-				}
-				return err
-			}
-			if err := s.audit.Record(ctx, q, audit.Entry{
-				TenantID: t.ID, ActorType: audit.ActorUser, ActorID: user.ID,
-				Action: "autoJoinTenantDomain", ResourceType: "tenant_domain", ResourceID: d.ID,
-			}); err != nil {
-				return err
-			}
-			tokens, err = s.auth.startSessionWithQueries(ctx, q, user, "sso", actionSSO, t.ID, map[string]any{
-				"tenant_id": t.ID, "role": role,
-			})
-			if err != nil {
-				return err
+			if row.CompletionUserID.Valid || !validEmail(who.email) ||
+				(row.CompletionDomain.String != "" && row.CompletionDomain.String != emailDomain(who.email)) {
+				return reject()
 			}
 		default:
-			completeErr = invalidSSOCompletion()
-			return q.DeleteOIDCLoginStateByHash(ctx, sqlc.DeleteOIDCLoginStateByHashParams{
-				TenantID: t.ID, StateHash: row.StateHash,
-			})
+			return reject()
+		}
+		tokens, err = s.loginWithQueries(ctx, q, t.ID, prov.Issuer, who, row.CompletionUserID.String, role, row.ExpiresAt.Time)
+		if errors.As(err, &failure) || (err == nil && tokens == nil) {
+			return reject()
+		}
+		if err != nil {
+			return err
 		}
 		returnTo = domain.SafeReturnTo(row.ReturnTo)
 		return q.DeleteOIDCLoginStateByHash(ctx, sqlc.DeleteOIDCLoginStateByHashParams{
@@ -934,55 +836,43 @@ func (s *SSOService) CompleteLogin(ctx context.Context, code, bindingCookie stri
 	return &OIDCVerificationResult{Tokens: tokens, ReturnTo: returnTo}, nil
 }
 
-func (s *SSOService) syncMembership(ctx context.Context, t sqlc.Tenant, user sqlc.User, role string) error {
-	if user.Status != "active" || user.IsSuperAdmin {
-		return ssoErr("account_disabled", nil)
+func (s *SSOService) syncMembershipWithQueries(ctx context.Context, q *sqlc.Queries, tenantID string, user sqlc.User, role string, allowCreate bool) (string, error) {
+	if user.Status != "active" || user.IsSuperAdmin || user.Kind != "human" {
+		return "", ssoErr("account_disabled", nil)
 	}
-	return s.store.WithScope(ctx, store.Scope{TenantID: t.ID}, func(q *sqlc.Queries) error {
-		return s.syncMembershipWithQueries(ctx, q, t, user, role)
-	})
-}
-
-func (s *SSOService) syncMembershipWithQueries(
-	ctx context.Context,
-	q *sqlc.Queries,
-	t sqlc.Tenant,
-	user sqlc.User,
-	role string,
-) error {
-	if user.Status != "active" || user.IsSuperAdmin {
-		return ssoErr("account_disabled", nil)
+	if err := q.LockTenantAdmins(ctx, tenantID); err != nil {
+		return "", err
 	}
-	if err := q.LockTenantAdmins(ctx, t.ID); err != nil {
-		return err
-	}
-	m, err := q.GetMember(ctx, sqlc.GetMemberParams{TenantID: t.ID, UserID: user.ID})
+	m, err := q.GetSSOMembershipForUpdate(ctx, sqlc.GetSSOMembershipForUpdateParams{TenantID: tenantID, UserID: user.ID})
 	switch {
 	case errors.Is(err, pgx.ErrNoRows):
-		_, err = q.CreateMembership(ctx, sqlc.CreateMembershipParams{TenantID: t.ID, UserID: user.ID, Role: role})
-		return err
+		if !allowCreate {
+			return "", ssoErr("membership_disabled", nil)
+		}
+		_, err = q.CreateMembership(ctx, sqlc.CreateMembershipParams{TenantID: tenantID, UserID: user.ID, Role: role})
+		return role, err
 	case err != nil:
-		return err
+		return "", err
 	case m.Status != "active":
-		return ssoErr("membership_disabled", nil)
+		return "", ssoErr("membership_disabled", nil)
 	case m.Role == role:
-		return nil
+		return role, nil
 	}
-	admins, err := q.CountActiveTenantAdmins(ctx, t.ID)
+	admins, err := q.CountActiveTenantAdmins(ctx, tenantID)
 	if err != nil {
-		return err
+		return "", err
 	}
 	if domain.CheckTenantAdminChange(admins, m.Role, m.Status, role, m.Status) != nil {
-		s.logger.WarnContext(ctx, "sso role sync skipped to keep the last tenant admin", "tenant_id", t.ID, "user_id", user.ID)
-		return nil
+		s.logger.WarnContext(ctx, "sso role sync skipped to keep the last tenant admin", "tenant_id", tenantID, "user_id", user.ID)
+		return m.Role, nil
 	}
-	if err := q.UpdateMembership(ctx, sqlc.UpdateMembershipParams{TenantID: t.ID, UserID: user.ID, Role: role, Status: m.Status}); err != nil {
-		return err
+	if err := q.UpdateMembership(ctx, sqlc.UpdateMembershipParams{TenantID: tenantID, UserID: user.ID, Role: role, Status: m.Status}); err != nil {
+		return "", err
 	}
 	if m.Role == authz.TenantAdmin && role != authz.TenantAdmin {
-		return revokeBreakGlassOnTenantAdminDemotion(ctx, q, t.ID, user.ID, s.clock.Now(), "")
+		err = revokeBreakGlassOnTenantAdminDemotion(ctx, q, tenantID, user.ID, s.clock.Now(), "")
 	}
-	return nil
+	return role, err
 }
 
 func revokeBreakGlassOnTenantAdminDemotion(ctx context.Context, q *sqlc.Queries, tenantID, userID string, now time.Time, actorID string) error {

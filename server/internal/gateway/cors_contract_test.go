@@ -500,6 +500,7 @@ func TestDesktopOriginAndHeadersCORSContract(t *testing.T) {
 			"Idempotency-Key",
 			"X-OpenGent-Tenant",
 			"X-OpenGent-Client",
+			"X-OpenGent-Client-Version",
 			"traceparent",
 			"tracestate",
 		}
@@ -555,6 +556,7 @@ func TestDesktopOriginAndHeadersCORSContract(t *testing.T) {
 			"If-Modified-Since",
 			"Range",
 			"X-OpenGent-Authorization",
+			"X-OpenGent-Client-Version",
 			"X-Requested-With",
 			"X-T3-Orchestration-Protocol",
 			"traceparent",
@@ -600,9 +602,13 @@ func TestDesktopOriginAndHeadersCORSContract(t *testing.T) {
 	t.Run("instanceProxy preserves Range request header and Content-Range CORS exposure", func(t *testing.T) {
 		in := httptest.NewRequest(http.MethodGet, "https://ins-01j00000000000000000000000.env.opengent.example.com/api/fs/read", nil)
 		in.Header.Set("Range", "bytes=-512")
+		in.Header.Set("X-OpenGent-Client-Version", "1.5")
 		in.Header.Set(AuthorizationHeader, "Bearer platform-token")
 		out := in.Clone(in.Context())
 		scrubInstanceForwardRequest(in, out)
+		if out.Header.Get("X-OpenGent-Client-Version") != "" {
+			t.Fatal("client version reached instance")
+		}
 		if got := out.Header.Get("Range"); got != "bytes=-512" {
 			t.Fatalf("Range header after scrub = %q, want %q", got, "bytes=-512")
 		}

@@ -185,7 +185,16 @@ export function TargetDetailPage({ tenant, targetId, tab, onTabChange }: TargetD
               <K8sCredentialCard tenant={tenant} targetId={targetId} />
             ) : null}
             {query.data.type === "sandbox" ? (
-              <SandboxTargetCard tenant={tenant} target={query.data} />
+              <SandboxTargetCard
+                key={[
+                  tenant,
+                  targetId,
+                  query.data.sandbox?.driver,
+                  query.data.sandbox?.configuration_revision,
+                ].join(":")}
+                tenant={tenant}
+                target={query.data}
+              />
             ) : null}
             {showEgressReapply ? <EgressReapplyCard tenant={tenant} targetId={targetId} /> : null}
             {query.data.type === "sandbox" ? null : (

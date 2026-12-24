@@ -801,9 +801,6 @@ func TestScopedListAndUsageSkipOtherScopes(t *testing.T) {
 				{"Id":"mine","State":"running","Labels":{"opengent.managed":"true","opengent.instance_id":"ins_mine","opengent.scope":"opengent-e2e"}},
 				{"Id":"dev","State":"running","Labels":{"opengent.managed":"true","opengent.instance_id":"ins_dev"}}
 			]`))
-		case r.Method == http.MethodHead && path == "/containers/mine/archive":
-			w.WriteHeader(http.StatusNotFound)
-			_, _ = w.Write([]byte(`{"message":"not found"}`))
 		case r.Method == http.MethodGet && path == "/containers/mine/json":
 			inspected = append(inspected, "mine")
 			w.Header().Set("Content-Type", "application/json")
@@ -878,7 +875,7 @@ func TestEnsureWithIDAndStopContainerByImmutableID(t *testing.T) {
 		case r.Method == http.MethodGet && path == "/networks/og-tnt_1":
 			_, _ = w.Write([]byte(`{"Id":"net1","Name":"og-tnt_1","Internal":false}`))
 		case r.Method == http.MethodGet && strings.HasPrefix(path, "/volumes/"):
-			_, _ = w.Write([]byte(`{"Name":"vol"}`))
+			_ = json.NewEncoder(w).Encode(map[string]any{"Name": strings.TrimPrefix(path, "/volumes/"), "Driver": "local", "Scope": "local", "Labels": map[string]string{LabelManaged: "true", LabelInstance: "ins_imm", LabelTenant: "tnt_1"}})
 		case r.Method == http.MethodGet && strings.HasPrefix(path, "/images/"):
 			_, _ = w.Write([]byte(`{"Id":"img1"}`))
 		case r.Method == http.MethodGet && path == "/containers/og-ins_imm/json":

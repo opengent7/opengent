@@ -4,7 +4,7 @@
 #   1. 5 个内置 Provider CLI 在独立多阶段目标中并行安装，各自仅输出自身文件与 /opt/opengent/runtime.d/cli/<key>.json；
 #   2. base 目标（0 Provider，~531 MiB）：基础 OS 与 Chrome 依赖 → envd → code-server → R8 包装脚本与 /etc 配置 → T3 归档 → 平台二进制与基础清单；
 #   3. full 默认目标：FROM base + 5 个 COPY --link 独立 CLI 层（零父层耦合，供控制面按需直接合成任意 Provider 子集变体基座）。
-# 版本元数据（OCI Labels 与 /opt/opengent/runtime.json + /opt/opengent/runtime.d/cli/*.json）统一由构建脚本注入，直接 docker build 时回退到默认值。
+# 版本元数据（OCI Labels 与 /opt/opengent/runtime.json + /opt/opengent/runtime.d/cli/*.json）统一由构建脚本注入，先导出 runtime-metadata，验证通过后构建 base/full。
 # 基础镜像按多架构 index digest 固定，升级时同步更新标签与顶部 index digest：
 #   docker buildx imagetools inspect node:24-trixie-slim
 
@@ -121,7 +121,7 @@ RUN set -eu; case "$(uname -m)" in \
 # ---------------------------------------------------------------------------
 # base 目标（0 Provider 最小底座，~531 MiB）
 # ---------------------------------------------------------------------------
-FROM os-deps AS base
+FROM os-deps AS runtime-seed
 ARG TARGETARCH
 # agent（10001，家目录 0700）：工作负载；og-runtime（10002，无登录 shell/家目录）：平台伴随进程。
 RUN groupadd -g 10001 agent && useradd -m -u 10001 -g agent -s /bin/bash agent && chmod 0700 /home/agent \
@@ -166,6 +166,7 @@ RUN mkdir -p /etc/t3code && chown root:root /etc/t3code && chmod 0755 /etc/t3cod
 # ARG 紧贴使用层声明，仅改动 og-init / runtime-agent 时本层同样命中缓存。
 ARG T3_VERSION=0.1.17
 RUN --mount=type=bind,source=.build/t3-archive,target=/tmp/t3-archive,ro \
+    --mount=type=bind,source=scripts/read-t3-migration-ids.py,target=/tmp/read-t3-migration-ids.py,ro \
     set -eu; case "$(uname -m)" in x86_64) key=linux-x64 ;; aarch64) key=linux-arm64 ;; *) key=unknown ;; esac; \
     archive="$(find /tmp/t3-archive -maxdepth 1 -name "*-$key.tar.gz" | sort | tail -n 1)"; \
     if [ -n "$archive" ]; then \
@@ -247,7 +248,7 @@ RUN --mount=type=bind,source=.build/t3-archive,target=/tmp/t3-archive,ro \
        ' \
     && test -f /tmp/t3-ephemeral-home/.seed-ready \
     && test -f /tmp/t3-ephemeral-home/.t3/userdata/statev2.sqlite \
-    && python3 -c 'import json, sqlite3; con = sqlite3.connect("file:/tmp/t3-ephemeral-home/.t3/userdata/statev2.sqlite?mode=ro", uri=True); rows = sorted({int(r[0]) for r in con.execute("SELECT migration_id FROM effect_sql_migrations ORDER BY migration_id").fetchall()}); con.close(); assert rows and all(x > 0 for x in rows), "empty effect_sql_migrations"; open("/opt/t3/MIGRATIONS.json", "w", encoding="utf-8").write(json.dumps(rows) + "\n")' \
+    && python3 /tmp/read-t3-migration-ids.py /tmp/t3-ephemeral-home/.t3/userdata/statev2.sqlite > /opt/t3/MIGRATIONS.json \
     && chown root:root /opt/t3/MIGRATIONS.json \
     && chmod 0644 /opt/t3/MIGRATIONS.json \
     && test -s /opt/t3/MIGRATIONS.json \
@@ -259,29 +260,40 @@ RUN --mount=type=bind,source=.build/t3-archive,target=/tmp/t3-archive,ro \
          && chmod -R a+rX /opt/t3/compile-cache-seed; \
        fi \
     && rm -rf /tmp/t3-cache-seed /tmp/t3-ephemeral-home
-COPY .build/linux-${TARGETARCH}/og-init .build/linux-${TARGETARCH}/runtime-agent /opt/opengent/runtime/
 # 镜像自描述元数据（D-131、D-143）：base 的 runtime.json 仅声明空 clis，各 Provider CLI 层通过 /opt/opengent/runtime.d/cli/<key>.json 独立补充。
 ARG RUNTIME_VERSION=""
 ARG RUNTIME_AGENT_VERSION=""
 ARG MIN_CLIENT_VERSION=""
 ARG SETTINGS_DEFAULTS_DIGEST=""
-ARG T3_V2_MIGRATIONS=""
-ARG CONTROLLED_ACCESS_V2="false"
 ARG RUNTIME_FEATURES="ide:code-server,acp:qwen-code,agent-packages,managed_policy"
 RUN --mount=type=bind,source=scripts/write-runtime-manifest.py,target=/tmp/write-runtime-manifest.py,ro \
     --mount=type=bind,source=scripts/detect-controlled-access-v2.py,target=/tmp/detect-controlled-access-v2.py,ro \
-    mkdir -p /opt/opengent/runtime.d/cli && chmod 0755 /opt/opengent /opt/opengent/runtime.d /opt/opengent/runtime.d/cli \
- && detected_ca_v2="$(python3 /tmp/detect-controlled-access-v2.py --dir /opt/t3)" \
- && set -- \
-      "${RUNTIME_VERSION:-${T3_VERSION}}" \
-      "${T3_VERSION}" \
-      "${MIN_CLIENT_VERSION}" \
-      "${RUNTIME_FEATURES}"; \
-    if [ -n "${RUNTIME_AGENT_VERSION}" ]; then set -- "$@" --runtime-agent-version "${RUNTIME_AGENT_VERSION}"; fi; \
-    if [ -n "${SETTINGS_DEFAULTS_DIGEST}" ]; then set -- "$@" --settings-defaults-digest "${SETTINGS_DEFAULTS_DIGEST}"; fi; \
-    if [ -f /opt/t3/MIGRATIONS.json ]; then set -- "$@" --migrations-file /opt/t3/MIGRATIONS.json; elif [ -n "${T3_V2_MIGRATIONS}" ]; then set -- "$@" --t3-v2-migrations "${T3_V2_MIGRATIONS}"; fi; \
-    if [ "${detected_ca_v2}" = "true" ]; then set -- "$@" --controlled-access-v2; fi; \
-    python3 /tmp/write-runtime-manifest.py "$@"
+    set -eu; \
+    mkdir -p /opt/opengent/runtime.d/cli; chmod 0755 /opt/opengent /opt/opengent/runtime.d /opt/opengent/runtime.d/cli; \
+    if [ -x /opt/t3/t3 ]; then \
+      detected_ca_v2="$(python3 /tmp/detect-controlled-access-v2.py --dir /opt/t3)"; \
+    else \
+      detected_ca_v2="$(python3 /tmp/detect-controlled-access-v2.py --dir "$(npm root -g)/t3")"; \
+    fi; \
+    python3 /tmp/write-runtime-manifest.py "${RUNTIME_VERSION:-${T3_VERSION}}" "${T3_VERSION}" "${MIN_CLIENT_VERSION}" "${RUNTIME_FEATURES}" \
+      --runtime-agent-version "${RUNTIME_AGENT_VERSION}" --settings-defaults-digest "${SETTINGS_DEFAULTS_DIGEST}" \
+      --migrations-file /opt/t3/MIGRATIONS.json --controlled-access-v2="${detected_ca_v2}"
+
+# 两个入口只取出清单与真实启动得到的迁移 ID，不导出 T3 或 SQLite 文件。
+FROM scratch AS runtime-metadata
+COPY --from=runtime-seed /opt/opengent/runtime.json /runtime.json
+COPY --from=runtime-seed /opt/t3/MIGRATIONS.json /MIGRATIONS.json
+
+FROM runtime-seed AS base
+ARG T3_V2_MIGRATIONS
+ARG T3_V2_MIGRATIONS_KNOWN
+ARG CONTROLLED_ACCESS_V2
+ARG CONTROLLED_ACCESS_V2_KNOWN
+ARG RUNTIME_MANIFEST_SHA256
+RUN --mount=type=bind,source=scripts/verify-runtime-build-inputs.py,target=/tmp/verify-runtime-build-inputs.py,ro \
+    python3 /tmp/verify-runtime-build-inputs.py --final
+COPY .build/linux-${TARGETARCH}/og-init .build/linux-${TARGETARCH}/runtime-agent /opt/opengent/runtime/
+RUN ln -s og-init /opt/opengent/runtime/og-identity
 LABEL io.opengent.runtime.schema="1" \
       io.opengent.runtime.version="${RUNTIME_VERSION:-${T3_VERSION}}" \
       io.opengent.runtime.t3_version="${T3_VERSION}" \
@@ -289,8 +301,11 @@ LABEL io.opengent.runtime.schema="1" \
       io.opengent.runtime.min_client_version="${MIN_CLIENT_VERSION}" \
       io.opengent.runtime.settings_defaults_digest="${SETTINGS_DEFAULTS_DIGEST}" \
       io.opengent.runtime.t3_v2_migrations="${T3_V2_MIGRATIONS}" \
+      io.opengent.runtime.t3_v2_migrations_known="${T3_V2_MIGRATIONS_KNOWN}" \
       io.opengent.runtime.controlled_access_v2="${CONTROLLED_ACCESS_V2}" \
+      io.opengent.runtime.controlled_access_v2_known="${CONTROLLED_ACCESS_V2_KNOWN}" \
       io.opengent.runtime.features="${RUNTIME_FEATURES}" \
+      io.opengent.runtime.clis_known="true" \
       io.opengent.runtime.variant="base"
 ENV OPENGENT_T3_BIN=/usr/local/bin/t3
 ENTRYPOINT ["tini", "--", "/opt/opengent/runtime/og-init"]

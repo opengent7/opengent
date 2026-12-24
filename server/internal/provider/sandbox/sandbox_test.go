@@ -19,6 +19,52 @@ import (
 
 type plainDriver struct{ deletes int }
 
+type templateWriteProbe struct {
+	calls  int
+	cancel context.CancelFunc
+}
+
+func (p *templateWriteProbe) RecordSandboxTemplate(_ context.Context, target Target, _ Template) error {
+	p.calls++
+	if p.cancel != nil {
+		p.cancel()
+	}
+	return fmt.Errorf("%w: %s", io.ErrUnexpectedEOF, target.APIKey)
+}
+
+func TestTemplateRegistrationLimit(t *testing.T) {
+	target := Target{ID: "target", APIKey: "test-private-value"}
+	tpl := Template{Name: "template", ResourceID: "created"}
+	for _, tc := range []struct {
+		name      string
+		wantCalls int
+		wantErr   error
+	}{
+		{"already canceled", 0, context.Canceled},
+		{"canceled during registration", 1, context.Canceled},
+		{"store unavailable", 3, io.ErrUnexpectedEOF},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			ctx, cancel := context.WithCancel(t.Context())
+			defer cancel()
+			probe := &templateWriteProbe{}
+			switch tc.wantCalls {
+			case 0:
+				cancel()
+			case 1:
+				probe.cancel = cancel
+			}
+			err := RecordTemplate(ctx, probe, target, tpl)
+			if !errors.Is(err, tc.wantErr) || probe.calls != tc.wantCalls {
+				t.Fatalf("unexpected registration result after %d calls", probe.calls)
+			}
+			if strings.Contains(err.Error(), target.APIKey) {
+				t.Fatal("registration error exposed private data")
+			}
+		})
+	}
+}
+
 func (d *plainDriver) Capabilities() provider.Capabilities { return provider.Capabilities{} }
 func (d *plainDriver) Check(context.Context, Target) provider.SandboxCheck {
 	return provider.SandboxCheck{}
