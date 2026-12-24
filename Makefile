@@ -143,9 +143,16 @@ test: ## 单元测试：go test（server + sdk/go）+ sdk/python + admin-web vp 
 	@if command -v uv >/dev/null 2>&1; then cd sdk/python && uv run --frozen pytest -q; else echo "uv 不可用，跳过 sdk/python"; fi
 	$(WEB) test && pnpm test:dependency-security $(NO_PNPM)
 
+# factoryctl 的账本回归在 -race 下整包耗时超过 Go 默认的 10 分钟。
+TEST_RACE_TIMEOUT ?= 25m
+
 test-race: ## 单元测试加竞态检测（go test -race，server 与 sdk/go；不含集成测试）
-	cd $(SERVER_DIR) && go test -race ./...
+	cd $(SERVER_DIR) && go test -race -timeout $(TEST_RACE_TIMEOUT) ./...
 	cd sdk/go && go test -race ./...
+
+.PHONY: test-factory-race
+test-factory-race: ## 单独运行 factoryctl 竞态测试，使用与 server 全量测试相同的包超时
+	cd $(SERVER_DIR) && go test -race -timeout $(TEST_RACE_TIMEOUT) ./internal/tools/factoryctl/...
 
 fuzz: ## 模糊测试：server 中每个 Fuzz 目标各运行 FUZZTIME（默认 20s）；种子语料平时随 make test 运行
 	./scripts/go-fuzz.sh $(FUZZTIME)

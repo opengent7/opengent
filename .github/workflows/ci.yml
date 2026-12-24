@@ -503,7 +503,7 @@ jobs:
       - name: validate .factory spec and factoryctl tests
         run: |
           make factory-check
-          cd server && go test -race ./internal/tools/factoryctl/...
+          make test-factory-race
 
   # 唯一需要设为必需检查的任务：汇总全部任务，按改动范围跳过的任务视为通过。
   ci-ok:
