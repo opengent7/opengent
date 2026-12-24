@@ -2,7 +2,6 @@ package daytona
 
 import (
 	"context"
-	"crypto/sha256"
 	"errors"
 	"fmt"
 	"maps"
@@ -29,9 +28,7 @@ func RegistryName(scope string) string {
 
 func registryFlightKey(t sandbox.Target, auth provider.RegistryAuth) string {
 	parts := []string{t.TenantID, t.ID, t.Endpoint, t.APIKey, auth.Server, auth.Scope, auth.Username, auth.Password, auth.Token}
-	h := sha256.New()
-	_, _ = fmt.Fprintf(h, "%d:%q:%q:%q", t.ConfigurationRevision, parts, t.Options, t.ExtraOptions)
-	return string(h.Sum(nil))
+	return sandbox.FlightKey("daytona-registry", t.ConfigurationRevision, parts, t.Options, t.ExtraOptions)
 }
 
 func (d *Driver) ensureRegistry(ctx context.Context, t sandbox.Target, auth *provider.RegistryAuth) error {

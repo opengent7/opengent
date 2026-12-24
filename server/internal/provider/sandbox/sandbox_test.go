@@ -3,6 +3,7 @@ package sandbox
 import (
 	"bytes"
 	"context"
+	"crypto/rand"
 	"errors"
 	"fmt"
 	"io"
@@ -16,6 +17,25 @@ import (
 
 	"github.com/opengent7/opengent/server/internal/provider"
 )
+
+func TestFlightKeyIsolation(t *testing.T) {
+	parts := []string{"tenant", "registry"}
+	options := map[string]string{"region": "one", "project": "two"}
+	key := FlightKey("registry", 1, parts, options)
+	if key != FlightKey("registry", 1, parts, map[string]string{"project": "two", "region": "one"}) {
+		t.Fatal("equivalent requests must share a flight")
+	}
+	if key == FlightKey("image", 1, parts, options) {
+		t.Fatal("different operations shared a flight")
+	}
+
+	original := flightKeySecret
+	t.Cleanup(func() { flightKeySecret = original })
+	flightKeySecret = []byte(rand.Text())
+	if key == FlightKey("registry", 1, parts, options) {
+		t.Fatal("flight key was independent of the process secret")
+	}
+}
 
 type plainDriver struct{ deletes int }
 

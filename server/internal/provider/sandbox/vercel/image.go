@@ -116,9 +116,7 @@ func imageFlightKey(t sandbox.Target, image string, auth *provider.RegistryAuth)
 	if auth != nil {
 		parts = append(parts, auth.Server, auth.Scope, auth.Username, auth.Password, auth.Token)
 	}
-	h := sha256.New()
-	_, _ = fmt.Fprintf(h, "%d:%q", t.ConfigurationRevision, parts)
-	return string(h.Sum(nil))
+	return sandbox.FlightKey("vercel-image", t.ConfigurationRevision, parts)
 }
 
 func (d *Driver) syncImage(ctx context.Context, t sandbox.Target, image string, auth *provider.RegistryAuth) (string, error) {

@@ -2,6 +2,9 @@ package sandbox
 
 import (
 	"context"
+	"crypto/hmac"
+	"crypto/rand"
+	"crypto/sha256"
 	"errors"
 	"fmt"
 	"log/slog"
@@ -15,6 +18,14 @@ import (
 	"github.com/opengent7/opengent/server/internal/domain"
 	"github.com/opengent7/opengent/server/internal/provider"
 )
+
+var flightKeySecret = []byte(rand.Text())
+
+func FlightKey(operation string, revision int64, parts []string, options ...map[string]string) string {
+	mac := hmac.New(sha256.New, flightKeySecret)
+	_, _ = fmt.Fprintf(mac, "%q:%d:%q:%q", operation, revision, parts, options)
+	return string(mac.Sum(nil))
+}
 
 type Target struct {
 	ConfigurationRevision int64
