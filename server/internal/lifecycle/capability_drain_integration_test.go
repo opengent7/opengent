@@ -195,10 +195,6 @@ func TestCheckRestartOperationPersistedRequiresInstanceRowLock(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	serverCert, err := ca.IssuePlatformClient("runtime", time.Hour)
-	if err != nil {
-		t.Fatal(err)
-	}
 	clientCert, err := ca.IssuePlatformClient("control-plane", time.Hour)
 	if err != nil {
 		t.Fatal(err)
@@ -216,16 +212,10 @@ func TestCheckRestartOperationPersistedRequiresInstanceRowLock(t *testing.T) {
 		undrainDeletes.Add(1)
 		w.WriteHeader(http.StatusNoContent)
 	})
-	tlsLis, err := tls.Listen("tcp", "127.0.0.1:0", &tls.Config{
-		MinVersion:   tls.VersionTLS13,
-		Certificates: []tls.Certificate{serverCert},
-	})
-	if err != nil {
-		t.Fatal(err)
-	}
-	srv := &http.Server{Handler: mux, ReadHeaderTimeout: 5 * time.Second}
-	go func() { _ = srv.Serve(tlsLis) }()
-	t.Cleanup(func() { _ = srv.Close() })
+	srv := httptest.NewUnstartedServer(mux)
+	srv.TLS = &tls.Config{MinVersion: tls.VersionTLS13}
+	srv.StartTLS()
+	t.Cleanup(srv.Close)
 
 	ctrlWithRT := NewController(Options{
 		Logger:       logger,
@@ -234,7 +224,7 @@ func TestCheckRestartOperationPersistedRequiresInstanceRowLock(t *testing.T) {
 		Nodes: &reliabilityNodeControl{
 			dial: func(ctx context.Context) (net.Conn, error) {
 				var d net.Dialer
-				return d.DialContext(ctx, "tcp", tlsLis.Addr().String())
+				return d.DialContext(ctx, "tcp", srv.Listener.Addr().String())
 			},
 		},
 	})
@@ -516,10 +506,6 @@ func TestCapabilityDrainHolderCompetitionAndPreStopDefer(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	serverCert, err := ca.IssuePlatformClient("runtime", time.Hour)
-	if err != nil {
-		t.Fatal(err)
-	}
 	clientCert, err := ca.IssuePlatformClient("control-plane", time.Hour)
 	if err != nil {
 		t.Fatal(err)
@@ -602,16 +588,10 @@ func TestCapabilityDrainHolderCompetitionAndPreStopDefer(t *testing.T) {
 		}
 		w.WriteHeader(http.StatusNoContent)
 	})
-	tlsLis, err := tls.Listen("tcp", "127.0.0.1:0", &tls.Config{
-		MinVersion:   tls.VersionTLS13,
-		Certificates: []tls.Certificate{serverCert},
-	})
-	if err != nil {
-		t.Fatal(err)
-	}
-	srv := &http.Server{Handler: mux, ReadHeaderTimeout: 5 * time.Second}
-	go func() { _ = srv.Serve(tlsLis) }()
-	t.Cleanup(func() { _ = srv.Close() })
+	srv := httptest.NewUnstartedServer(mux)
+	srv.TLS = &tls.Config{MinVersion: tls.VersionTLS13}
+	srv.StartTLS()
+	t.Cleanup(srv.Close)
 
 	prov := &drainStopRecordingProvider{
 		dial: func(ctx context.Context) (net.Conn, error) {
@@ -619,7 +599,7 @@ func TestCapabilityDrainHolderCompetitionAndPreStopDefer(t *testing.T) {
 				return nil, errors.New("sandbox paused: runtime unreachable")
 			}
 			var d net.Dialer
-			return d.DialContext(ctx, "tcp", tlsLis.Addr().String())
+			return d.DialContext(ctx, "tcp", srv.Listener.Addr().String())
 		},
 		onStop: func(attemptID string) error {
 			stopCalls.Add(1)

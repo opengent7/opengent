@@ -30,6 +30,43 @@ var ErrNotNodeCertificate = errors.New("certificate does not identify a node")
 
 var ErrNotInstanceCertificate = errors.New("certificate does not identify an instance")
 
+// external: Enrollment receives only a CA fingerprint and D-020 uses a tunnel-bound
+// self-signed leaf. Both trust anchors are available only during the handshake.
+func PinnedClientTLSConfig(serverName string, selectRoot func([]*x509.Certificate) (*x509.Certificate, error)) *tls.Config {
+	cfg := &tls.Config{MinVersion: tls.VersionTLS13, ServerName: serverName}
+	if selectRoot == nil {
+		return cfg
+	}
+	cfg.VerifyConnection = func(cs tls.ConnectionState) error {
+		if len(cs.PeerCertificates) == 0 {
+			return errors.New("missing server certificate")
+		}
+		root, err := selectRoot(cs.PeerCertificates)
+		if err != nil {
+			return err
+		}
+		if root == nil {
+			return errors.New("missing pinned trust anchor")
+		}
+		roots := x509.NewCertPool()
+		roots.AddCert(root)
+		intermediates := x509.NewCertPool()
+		for _, cert := range cs.PeerCertificates[1:] {
+			intermediates.AddCert(cert)
+		}
+		_, err = cs.PeerCertificates[0].Verify(x509.VerifyOptions{
+			Roots: roots, Intermediates: intermediates, DNSName: serverName,
+			KeyUsages: []x509.ExtKeyUsage{x509.ExtKeyUsageServerAuth},
+		})
+		if err != nil {
+			return fmt.Errorf("verify server certificate: %w", err)
+		}
+		return nil
+	}
+	cfg.InsecureSkipVerify = cfg.VerifyConnection != nil //nolint:gosec // G402: VerifyConnection runs x509.Verify against the pinned root.
+	return cfg
+}
+
 type CA struct {
 	cert  *x509.Certificate
 	key   crypto.Signer

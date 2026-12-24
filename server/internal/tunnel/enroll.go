@@ -116,35 +116,17 @@ func CertificateFingerprint(cert *x509.Certificate) string {
 
 func PinnedTLSConfig(serverName, caFingerprint string) *tls.Config {
 	want := strings.ToLower(strings.ReplaceAll(caFingerprint, ":", ""))
-	return &tls.Config{
-		MinVersion:         tls.VersionTLS13,
-		ServerName:         serverName,
-		InsecureSkipVerify: true, //nolint:gosec // 链与主机名在 VerifyConnection 中校验
-		VerifyConnection: func(cs tls.ConnectionState) error {
-			var root *x509.Certificate
-			for _, c := range cs.PeerCertificates {
-				if CertificateFingerprint(c) == want {
-					root = c
-				}
+	return pki.PinnedClientTLSConfig(serverName, func(chain []*x509.Certificate) (*x509.Certificate, error) {
+		if serverName == "" || len(chain) < 2 {
+			return nil, errors.New("enrollment requires a server name and a pinned CA chain")
+		}
+		for _, c := range chain[1:] {
+			if c.IsCA && CertificateFingerprint(c) == want {
+				return c, nil
 			}
-			if root == nil {
-				return errors.New("server certificate chain does not contain the pinned CA")
-			}
-			pool := x509.NewCertPool()
-			pool.AddCert(root)
-			inter := x509.NewCertPool()
-			for _, c := range cs.PeerCertificates[1:] {
-				inter.AddCert(c)
-			}
-			_, err := cs.PeerCertificates[0].Verify(x509.VerifyOptions{
-				Roots: pool, Intermediates: inter, DNSName: serverName,
-			})
-			if err != nil {
-				return fmt.Errorf("verify server certificate: %w", err)
-			}
-			return nil
-		},
-	}
+		}
+		return nil, errors.New("server certificate chain does not contain the pinned CA")
+	})
 }
 
 type Enrollment struct {

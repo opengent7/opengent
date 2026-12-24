@@ -130,8 +130,8 @@ func New(dir string) *Server {
 		stoppedSessions: make(map[string]map[string]any),
 	}
 	s.API = httptest.NewServer(http.HandlerFunc(s.serveAPI))
-	s.VCR = httptest.NewServer(s.vcrHandler(registry.New(registry.Logger(discardLogger()))))
-	s.Source = httptest.NewServer(registry.New(registry.Logger(discardLogger())))
+	s.VCR = httptest.NewServer(s.vcrHandler(testRegistry()))
+	s.Source = httptest.NewServer(testRegistry())
 	return s
 }
 
@@ -893,6 +893,16 @@ func legacyPolicy(raw json.RawMessage) map[string]any {
 	return out
 }
 
+func testRegistry() http.Handler {
+	reg := registry.New(registry.Logger(discardLogger()))
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Disposition", "attachment")
+		w.Header().Set("X-Content-Type-Options", "nosniff")
+		w.Header().Set("Content-Security-Policy", "default-src 'none'; sandbox")
+		reg.ServeHTTP(w, r)
+	})
+}
+
 func (s *Server) vcrHandler(reg http.Handler) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		user, pass, ok := r.BasicAuth()
@@ -906,7 +916,7 @@ func (s *Server) vcrHandler(reg http.Handler) http.Handler {
 			w.WriteHeader(http.StatusForbidden)
 			return
 		}
-		rec := &statusRecorder{ResponseWriter: w}
+		rec := &statusRecorder{ResponseWriter: w, status: http.StatusOK}
 		reg.ServeHTTP(rec, r)
 		if r.Method == http.MethodPut && strings.Contains(r.URL.Path, "/manifests/") && rec.status/100 == 2 {
 			repo, ref, _ := strings.Cut(strings.TrimPrefix(r.URL.Path, "/v2/"), "/manifests/")
@@ -930,13 +940,6 @@ type statusRecorder struct {
 func (r *statusRecorder) WriteHeader(code int) {
 	r.status = code
 	r.ResponseWriter.WriteHeader(code)
-}
-
-func (r *statusRecorder) Write(b []byte) (int, error) {
-	if r.status == 0 {
-		r.status = http.StatusOK
-	}
-	return r.ResponseWriter.Write(b)
 }
 
 func (s *Server) Pushed(ref string) bool {

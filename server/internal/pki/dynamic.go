@@ -1,17 +1,24 @@
 package pki
 
 import (
+	"crypto/ecdsa"
+	"crypto/elliptic"
+	"crypto/rand"
 	"crypto/tls"
+	"crypto/x509"
+	"crypto/x509/pkix"
 	"errors"
 	"slices"
 	"sync"
 	"time"
+
+	"github.com/opengent7/opengent/server/internal/pkg/clock"
 )
 
 const defaultRenewBefore = 30 * 24 * time.Hour
 
 type DynamicCertificate struct {
-	ca          *CA
+	clock       clock.Clock
 	ttl         time.Duration
 	renewBefore time.Duration
 	issue       func() (tls.Certificate, error)
@@ -26,7 +33,7 @@ func NewDynamicServerCert(ca *CA, dnsNames []string, ttl time.Duration) (*Dynami
 		return nil, errors.New("platform CA is required")
 	}
 	names := slices.Clone(dnsNames)
-	return newDynamicCertificate(ca, ttl, func() (tls.Certificate, error) {
+	return newDynamicCertificate(ca.clock, ttl, func() (tls.Certificate, error) {
 		return ca.IssueServer(names, ttl)
 	})
 }
@@ -35,12 +42,37 @@ func NewDynamicPlatformClientCert(ca *CA, component string, ttl time.Duration) (
 	if ca == nil {
 		return nil, errors.New("platform CA is required")
 	}
-	return newDynamicCertificate(ca, ttl, func() (tls.Certificate, error) {
+	return newDynamicCertificate(ca.clock, ttl, func() (tls.Certificate, error) {
 		return ca.IssuePlatformClient(component, ttl)
 	})
 }
 
-func newDynamicCertificate(ca *CA, ttl time.Duration, issue func() (tls.Certificate, error)) (*DynamicCertificate, error) {
+func NewRuntimeServerCert(clk clock.Clock) (*DynamicCertificate, error) {
+	const ttl = 30 * 24 * time.Hour
+	key, err := ecdsa.GenerateKey(elliptic.P256(), rand.Reader)
+	if err != nil {
+		return nil, err
+	}
+	return newDynamicCertificate(clk, ttl, func() (tls.Certificate, error) {
+		now := clk.Now()
+		tmpl := &x509.Certificate{
+			SerialNumber: randomSerial(), Subject: pkix.Name{CommonName: "opengent-runtime-agent"},
+			NotBefore: now.Add(-clockSkew), NotAfter: now.Add(ttl),
+			KeyUsage: x509.KeyUsageDigitalSignature, ExtKeyUsage: []x509.ExtKeyUsage{x509.ExtKeyUsageServerAuth},
+		}
+		der, err := x509.CreateCertificate(rand.Reader, tmpl, tmpl, key.Public(), key)
+		if err != nil {
+			return tls.Certificate{}, err
+		}
+		leaf, err := x509.ParseCertificate(der)
+		if err != nil {
+			return tls.Certificate{}, err
+		}
+		return tls.Certificate{Certificate: [][]byte{der}, PrivateKey: key, Leaf: leaf}, nil
+	})
+}
+
+func newDynamicCertificate(clk clock.Clock, ttl time.Duration, issue func() (tls.Certificate, error)) (*DynamicCertificate, error) {
 	if ttl <= 0 {
 		return nil, errors.New("certificate TTL must be positive")
 	}
@@ -56,10 +88,10 @@ func newDynamicCertificate(ca *CA, ttl time.Duration, issue func() (tls.Certific
 	if initial.Leaf != nil {
 		notAfter = initial.Leaf.NotAfter
 	} else {
-		notAfter = ca.clock.Now().Add(ttl)
+		notAfter = clk.Now().Add(ttl)
 	}
 	return &DynamicCertificate{
-		ca:          ca,
+		clock:       clk,
 		ttl:         ttl,
 		renewBefore: renewBefore,
 		issue:       issue,
@@ -69,7 +101,7 @@ func newDynamicCertificate(ca *CA, ttl time.Duration, issue func() (tls.Certific
 }
 
 func (d *DynamicCertificate) Certificate() (*tls.Certificate, error) {
-	now := d.ca.clock.Now()
+	now := d.clock.Now()
 	d.mu.RLock()
 	if now.Add(d.renewBefore).Before(d.notAfter) {
 		c := d.cert
@@ -80,7 +112,7 @@ func (d *DynamicCertificate) Certificate() (*tls.Certificate, error) {
 
 	d.mu.Lock()
 	defer d.mu.Unlock()
-	now = d.ca.clock.Now()
+	now = d.clock.Now()
 	if now.Add(d.renewBefore).Before(d.notAfter) {
 		c := d.cert
 		return &c, nil

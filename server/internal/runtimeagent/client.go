@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"crypto/tls"
+	"crypto/x509"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -11,12 +12,15 @@ import (
 	"net"
 	"net/http"
 	"net/url"
+	"slices"
 	"strconv"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	"github.com/opengent7/opengent/server/internal/oginit"
+	"github.com/opengent7/opengent/server/internal/pki"
 	"github.com/opengent7/opengent/server/internal/runtimeagent/adapter"
 )
 
@@ -67,8 +71,36 @@ func (e *StatusError) Error() string {
 	return fmt.Sprintf("%s %s: status %d: %s", e.Method, e.Path, e.Code, e.Body)
 }
 
+// external: D-020 authenticates the instance through the tunnel. Bind subsequent
+// connections to the key that completed the first TLS handshake for this client.
+type runtimePeer struct {
+	first atomic.Pointer[x509.Certificate]
+}
+
+func (p *runtimePeer) checkKey(leaf *x509.Certificate) error {
+	if first := p.first.Load(); first != nil && !bytes.Equal(first.RawSubjectPublicKeyInfo, leaf.RawSubjectPublicKeyInfo) {
+		return errors.New("runtime server key changed")
+	}
+	return nil
+}
+
+func (p *runtimePeer) trustAnchor(chain []*x509.Certificate) (*x509.Certificate, error) {
+	if len(chain) != 1 {
+		return nil, errors.New("expected a single runtime certificate")
+	}
+	leaf := chain[0]
+	if !bytes.Equal(leaf.RawIssuer, leaf.RawSubject) || !slices.Contains(leaf.ExtKeyUsage, x509.ExtKeyUsageServerAuth) {
+		return nil, errors.New("invalid runtime server certificate")
+	}
+	if err := leaf.CheckSignature(leaf.SignatureAlgorithm, leaf.RawTBSCertificate, leaf.Signature); err != nil {
+		return nil, fmt.Errorf("verify runtime self-signature: %w", err)
+	}
+	return leaf, p.checkKey(leaf)
+}
+
 func (c *Client) http() *http.Client {
 	c.once.Do(func() {
+		var peer runtimePeer
 		c.tr = &http.Transport{
 			DisableKeepAlives:   !c.ReuseConnections,
 			MaxIdleConns:        8,
@@ -80,10 +112,7 @@ func (c *Client) http() *http.Client {
 				if err != nil {
 					return nil, err
 				}
-				tlsCfg := &tls.Config{
-					MinVersion:         tls.VersionTLS13,
-					InsecureSkipVerify: true, //nolint:gosec // D-020：服务端证书自签名，实例身份由隧道路径保证
-				}
+				tlsCfg := pki.PinnedClientTLSConfig("", peer.trustAnchor)
 				if c.GetClientCertificate != nil {
 					tlsCfg.GetClientCertificate = c.GetClientCertificate
 				} else {
@@ -93,6 +122,13 @@ func (c *Client) http() *http.Client {
 				if err := tc.HandshakeContext(ctx); err != nil {
 					_ = raw.Close()
 					return nil, err
+				}
+				leaf := tc.ConnectionState().PeerCertificates[0]
+				if !peer.first.CompareAndSwap(nil, leaf) {
+					if err := peer.checkKey(leaf); err != nil {
+						_ = raw.Close()
+						return nil, err
+					}
 				}
 				return tc, nil
 			},

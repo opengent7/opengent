@@ -488,10 +488,7 @@ func (rw *ResponseWriter) processSSELine(line []byte) error {
 		return err
 	}
 	rw.suppressBlank = false
-	out := make([]byte, 0, len("data: ")+len(rewritten)+1)
-	out = append(out, "data: "...)
-	out = append(out, rewritten...)
-	out = append(out, '\n')
+	out := slices.Concat([]byte("data: "), rewritten, []byte("\n"))
 	_, err := rw.w.Write(out)
 	return err
 }
@@ -516,16 +513,11 @@ func (rw *ResponseWriter) flushHeldDeltas(scope flushScope) error {
 		if b == nil {
 			continue
 		}
-		out := make([]byte, 0, len(hs.eventHdr)+len("data: ")+len(b)+2)
-		if len(hs.eventHdr) > 0 {
-			out = append(out, hs.eventHdr...)
-			if out[len(out)-1] != '\n' {
-				out = append(out, '\n')
-			}
+		header := hs.eventHdr
+		if len(header) > 0 && header[len(header)-1] != '\n' {
+			header = append(header, '\n')
 		}
-		out = append(out, "data: "...)
-		out = append(out, b...)
-		out = append(out, '\n', '\n')
+		out := slices.Concat(header, []byte("data: "), b, []byte("\n\n"))
 		if _, err := rw.w.Write(out); err != nil {
 			rw.streamOrder = kept
 			return err

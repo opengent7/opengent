@@ -3,19 +3,14 @@ package runtimeagent
 import (
 	"bufio"
 	"context"
-	"crypto/ecdsa"
-	"crypto/elliptic"
-	"crypto/rand"
 	"crypto/tls"
 	"crypto/x509"
-	"crypto/x509/pkix"
 	"encoding/json"
 	"errors"
 	"fmt"
 	"io"
 	"log/slog"
 	"maps"
-	"math/big"
 	"net"
 	"net/http"
 	"os"
@@ -30,6 +25,8 @@ import (
 
 	"github.com/opengent7/opengent/server/internal/domain"
 	"github.com/opengent7/opengent/server/internal/oginit"
+	"github.com/opengent7/opengent/server/internal/pkg/clock"
+	"github.com/opengent7/opengent/server/internal/pki"
 	"github.com/opengent7/opengent/server/internal/runtimeagent/adapter"
 	"github.com/opengent7/opengent/server/internal/runtimeagent/capsync"
 	"github.com/opengent7/opengent/server/internal/snapshot"
@@ -130,7 +127,7 @@ func New(cfg Config) (*Agent, error) {
 	if cfg.CA == nil {
 		return nil, errors.New("platform CA is required")
 	}
-	cert, err := selfSigned()
+	cert, err := pki.NewRuntimeServerCert(clock.Real{})
 	if err != nil {
 		return nil, err
 	}
@@ -154,7 +151,7 @@ func New(cfg Config) (*Agent, error) {
 		cfg.Logger.Warn("ignore invalid runtime manifest", "error_class", manifestErrCode, "error", manifestErr)
 	}
 	return &Agent{cfg: cfg, activity: reader, drain: drain, access: access, manifest: manifest, manifestError: manifestErrCode, tls: &tls.Config{
-		MinVersion: tls.VersionTLS13, Certificates: []tls.Certificate{cert},
+		MinVersion: tls.VersionTLS13, GetCertificate: cert.GetCertificate,
 		ClientAuth: tls.RequireAndVerifyClientCert, ClientCAs: pool,
 	}}, nil
 }
@@ -1588,27 +1585,6 @@ func writeJSON(w http.ResponseWriter, status int, v any) {
 	w.Header().Set("Content-Type", "application/json")
 	w.WriteHeader(status)
 	_ = json.NewEncoder(w).Encode(v)
-}
-
-func selfSigned() (tls.Certificate, error) {
-	key, err := ecdsa.GenerateKey(elliptic.P256(), rand.Reader)
-	if err != nil {
-		return tls.Certificate{}, err
-	}
-	serial, err := rand.Int(rand.Reader, new(big.Int).Lsh(big.NewInt(1), 127))
-	if err != nil {
-		return tls.Certificate{}, err
-	}
-	tmpl := &x509.Certificate{
-		SerialNumber: serial, Subject: pkix.Name{CommonName: "opengent-runtime-agent"},
-		NotBefore: time.Now().Add(-5 * time.Minute), NotAfter: time.Now().Add(30 * 24 * time.Hour),
-		KeyUsage: x509.KeyUsageDigitalSignature, ExtKeyUsage: []x509.ExtKeyUsage{x509.ExtKeyUsageServerAuth},
-	}
-	der, err := x509.CreateCertificate(rand.Reader, tmpl, tmpl, key.Public(), key)
-	if err != nil {
-		return tls.Certificate{}, err
-	}
-	return tls.Certificate{Certificate: [][]byte{der}, PrivateKey: key}, nil
 }
 
 func (a *Agent) logs(w http.ResponseWriter, r *http.Request) {

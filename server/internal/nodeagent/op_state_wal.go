@@ -486,9 +486,7 @@ func (t *opTracker) persistTransactionalLocked() (pathRestored bool, err error) 
 	if merr != nil {
 		return true, fmt.Errorf("encode node op tx backup: %w", merr)
 	}
-	txBytes := make([]byte, 2+len(txJSON))
-	txBytes[0], txBytes[1] = '0', '\n'
-	copy(txBytes[2:], txJSON)
+	txBytes := append([]byte{'0', '\n'}, txJSON...)
 	if werr := t.writeAndRenameWALTemp(txPath+".tmp", txPath, txBytes); werr != nil {
 		return true, fmt.Errorf("write node op tx backup: %w", werr)
 	}
