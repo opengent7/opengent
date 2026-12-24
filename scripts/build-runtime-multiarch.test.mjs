@@ -504,7 +504,10 @@ test("scratch metadata stays small and base/full retain the identity helper and 
   ]);
   const [base, full] = dockerfile.split("FROM runtime-seed AS base")[1].split("FROM base AS full");
   assert.match(base, /verify-runtime-build-inputs\.py --final[\s\S]*LABEL io\.opengent\.runtime\.schema/);
-  assert.match(base, /ln -s og-init \/opt\/opengent\/runtime\/og-identity/);
+  const e2e = fs.readFileSync(path.join(REPO_ROOT, "deploy/e2e/runtime-test.Dockerfile"), "utf8");
+  for (const stage of [base, e2e]) {
+    assert.match(stage, /ln -s og-init \/opt\/opengent\/runtime\/og-identity/);
+  }
   const keys = ["claude-code", "codex", "opencode", "pi", "antigravity"];
   assert.deepEqual([...full.matchAll(/^COPY --link --from=cli-(\S+)/gm)].map((match) => match[1]), keys);
   assert.ok(full.includes('io.opengent.runtime.cli_order="' + keys.join(",") + '"'));

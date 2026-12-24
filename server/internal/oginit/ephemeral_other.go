@@ -33,9 +33,5 @@ func verifyTmpfsDirPlatform(dir string, expectedUID, expectedGID uint32) error {
 			return fmt.Errorf("ephemeral directory %s group gid %d does not match %d", dir, st.Gid, expectedGID)
 		}
 	}
-	return verifyTmpfsMount(dir)
-}
-
-func verifyTmpfsMount(string) error {
 	return errNonLinuxTmpfsUnavailable
 }

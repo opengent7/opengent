@@ -375,8 +375,16 @@ func verifyHibernateWake(e *m1bEnv) error {
 	if n := wakes() - before; n != 1 {
 		return fmt.Errorf("concurrent :connect must wake the instance once, got %d wakes", n)
 	}
+	stale := e.c.do(http.MethodGet, "/api/ping", nil, host(e.instanceHost), e.ownerCookie)
+	if err := expect("pre-hibernation cookie rejected after wake", stale, http.StatusUnauthorized, "UNAUTHENTICATED"); err != nil {
+		return err
+	}
+	_, cookie, err := ownerGatewaySession(e.c, e.member, e.s.Tenant, e.instanceID, e.instanceHost)
+	if err != nil {
+		return err
+	}
 	if err := wait("runtime reachable after wake", time.Minute, func() (bool, string) {
-		r := e.c.do(http.MethodGet, "/api/ping", nil, host(e.instanceHost), e.ownerCookie)
+		r := e.c.do(http.MethodGet, "/api/ping", nil, host(e.instanceHost), cookie)
 		return r.status == http.StatusOK, fmt.Sprintf("HTTP %d %s", r.status, r.code())
 	}); err != nil {
 		return err

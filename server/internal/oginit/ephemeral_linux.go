@@ -123,7 +123,3 @@ func verifyTmpfsDirPlatform(dir string, expectedUID, expectedGID uint32) error {
 		mountInfoMountPoint: mi.mountPoint,
 	})
 }
-
-func verifyTmpfsMount(dir string) error {
-	return verifyTmpfsDirPlatform(dir, 0, 0)
-}
