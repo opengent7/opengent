@@ -465,7 +465,9 @@ test("bounded migration evidence, required metadata and final-stage checks", (t)
     assert.notEqual(verify().status, 0);
   }
   fs.writeFileSync(migrations, "[1,2]");
-  for (const raw of [JSON.stringify(doc) + " ".repeat(65536), JSON.stringify(doc).replace("{", '{"schema":1,')]) {
+  const serialized = JSON.stringify(doc);
+  const duplicateSchema = `{"schema":1,${serialized.slice(1)}`;
+  for (const raw of [serialized + " ".repeat(65536), duplicateSchema]) {
     fs.writeFileSync(manifest, raw);
     assert.notEqual(verify().status, 0);
   }

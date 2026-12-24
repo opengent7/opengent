@@ -13,7 +13,8 @@ const repoRoot = path.resolve(scriptDir, "..");
 let cachedTs;
 function getTs() {
   if (!cachedTs) {
-    cachedTs = require(path.join(repoRoot, "admin-web/node_modules/typescript"));
+    const adminTs = path.join(repoRoot, "admin-web/node_modules/typescript");
+    cachedTs = require(fs.existsSync(adminTs) ? adminTs : path.join(repoRoot, "sdk/typescript/node_modules/typescript"));
   }
   return cachedTs;
 }
