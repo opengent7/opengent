@@ -141,7 +141,7 @@ func TestControlClientThroughGateway(t *testing.T) {
 		return d.DialContext(ctx, "tcp", echo)
 	}
 	_, ctl, _ := p.startAgent(e, dial, nil)
-	waitFor(t, p.rec.connected, "connect")
+	p.waitForNodeSession(e.NodeID)
 	addr := p.serveControl()
 
 	cert, err := p.ca.IssuePlatformClient("control-plane", time.Hour)

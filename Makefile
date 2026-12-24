@@ -1,4 +1,22 @@
 SHELL := /bin/bash
+
+# GNU Make 4.4 会为 $(shell ...) 构造导出环境。首次调用前先保护原样传递的参数。
+unexport RUNTIME_BUILD_ARGS
+ifneq ($(origin FACTORY_ARGS),undefined)
+override FACTORY_ARGS := $(value FACTORY_ARGS)
+export FACTORY_ARGS
+FACTORY_ARGS_FLAG := --args-from-env FACTORY_ARGS
+else
+FACTORY_ARGS_FLAG :=
+endif
+ifneq ($(origin FACTORY_LEDGER_DIR),undefined)
+override FACTORY_LEDGER_DIR := $(value FACTORY_LEDGER_DIR)
+export FACTORY_LEDGER_DIR
+FACTORY_LEDGER_FLAG := --ledger-dir "$$FACTORY_LEDGER_DIR"
+else
+FACTORY_LEDGER_FLAG :=
+endif
+
 SERVER_DIR := server
 COMPOSE := docker compose -f deploy/compose/docker-compose.yml --env-file deploy/compose/.env
 COMPONENTS := server gateway node operator runtime-agent og-init egress relay
@@ -200,20 +218,6 @@ fmt: ## 格式化：gofumpt / goimports + vp fmt
 	cd $(SERVER_DIR) && go tool golangci-lint fmt ./...
 	$(WEB) fmt $(NO_PNPM)
 
-ifneq ($(origin FACTORY_ARGS),undefined)
-override FACTORY_ARGS := $(value FACTORY_ARGS)
-export FACTORY_ARGS
-FACTORY_ARGS_FLAG := --args-from-env FACTORY_ARGS
-else
-FACTORY_ARGS_FLAG :=
-endif
-ifneq ($(origin FACTORY_LEDGER_DIR),undefined)
-override FACTORY_LEDGER_DIR := $(value FACTORY_LEDGER_DIR)
-export FACTORY_LEDGER_DIR
-FACTORY_LEDGER_FLAG := --ledger-dir "$$FACTORY_LEDGER_DIR"
-else
-FACTORY_LEDGER_FLAG :=
-endif
 factory-check: ## 校验统一 Software Factory 规范（.factory/factory.yaml、Open Factory Spec v0.1 Schema、图连通性与扩展契约）
 	@cd $(SERVER_DIR) && go run ./internal/tools/factoryctl check --repo .. $(FACTORY_ARGS_FLAG)
 
@@ -306,7 +310,6 @@ UPDATE_BOOTSTRAP ?=
 REGISTER ?=
 NO_AUTO_VERIFY ?=
 OGCTL_TOKEN_FILE ?=
-unexport RUNTIME_BUILD_ARGS
 runtime-image-multiarch: ## buildx 构建 linux/amd64 + linux/arm64 Runtime 镜像；PUSH=1 推送到阿里云并输出 digest；UPDATE_BOOTSTRAP=1 同步回填 Helm/Compose 引导摘要；REGISTER=1 推送后经 ogctl 自动登记
 	$(call runtime_binaries,$(subst linux/,,$(subst $(comma), ,$(RUNTIME_PLATFORMS))))
 	RUNTIME_BUILD_ARGS='$(subst ','\'',$(value RUNTIME_BUILD_ARGS))' ./scripts/build-runtime-multiarch.sh --image "$(RUNTIME_PUBLISH_IMAGE)" --runtime-version "$(VERSION)" --platforms "$(RUNTIME_PLATFORMS)" \

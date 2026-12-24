@@ -266,7 +266,7 @@ test("both runtime entry points export real metadata for each platform before bu
 
 test("publish-changed forwards literal Runtime arguments and checks assertions", (t) => {
   const run = runtimeFixture(t);
-  const literal = "EXAMPLE=$(shell printf expanded) $(printf expanded) `printf expanded`";
+  const literal = "EXAMPLE=$(error premature expansion) $(shell printf expanded) $(printf expanded) `printf expanded`";
   const args = "--target=base --build-arg MIN_CLIENT_VERSION=0.9 --build-arg RUNTIME_FEATURES=run_verify --build-arg '" + literal + "'";
   for (const result of [
     run({ RUNTIME_BUILD_ARGS: args }, "publish-changed"),
