@@ -17,6 +17,7 @@ import (
 )
 
 func TestAgentCatalog(t *testing.T) {
+	useIsolatedTestDatabase(t)
 	c := newClient(t, nil)
 	w := setupWorld(t, c)
 

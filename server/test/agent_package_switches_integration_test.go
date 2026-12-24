@@ -548,6 +548,7 @@ func TestAgentPackageMemberVersionChoice(t *testing.T) {
 }
 
 func TestAgentPackageSwitchesArchitectureAndInvalidation(t *testing.T) {
+	useIsolatedTestDatabase(t)
 	ctx := context.Background()
 	storeCfg, objects := startArtifactStore(t)
 	c := newClient(t, func(cfg *config.Server) { cfg.ObjectStore = storeCfg })

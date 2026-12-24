@@ -24,6 +24,7 @@ import (
 )
 
 func TestAgentPackageSettingsAndDelivery(t *testing.T) {
+	useIsolatedTestDatabase(t)
 	storeCfg, objects := startArtifactStore(t)
 	c := newClient(t, func(cfg *config.Server) { cfg.ObjectStore = storeCfg })
 	w := setupWorld(t, c)
@@ -184,12 +185,8 @@ func TestAgentPackageSettingsAndDelivery(t *testing.T) {
 func hidePublishedAgentVersions(t *testing.T, agentKey string) func() {
 	t.Helper()
 	ctx := context.Background()
-	conn, err := pgx.Connect(ctx, dbURL)
-	if err != nil {
-		t.Fatal(err)
-	}
-	defer func() { _ = conn.Close(ctx) }()
-	rows, err := conn.Query(ctx, `UPDATE agent_versions SET status = 'deprecated'
+	pool := db.Pool()
+	rows, err := pool.Query(ctx, `UPDATE agent_versions SET status = 'deprecated'
 		WHERE status = 'published' AND agent_id = (SELECT id FROM agent_definitions WHERE key = $1) RETURNING id`, agentKey)
 	if err != nil {
 		t.Fatal(err)
@@ -201,13 +198,7 @@ func hidePublishedAgentVersions(t *testing.T, agentKey string) func() {
 	var once sync.Once
 	restore := func() {
 		once.Do(func() {
-			conn, err := pgx.Connect(ctx, dbURL)
-			if err != nil {
-				t.Error(err)
-				return
-			}
-			defer func() { _ = conn.Close(ctx) }()
-			if _, err := conn.Exec(ctx, `UPDATE agent_versions SET status = 'published' WHERE id = ANY($1)`, hidden); err != nil {
+			if _, err := pool.Exec(ctx, `UPDATE agent_versions SET status = 'published' WHERE id = ANY($1)`, hidden); err != nil {
 				t.Error(err)
 			}
 		})
