@@ -2,6 +2,8 @@ package pii
 
 import (
 	"encoding/json"
+	"errors"
+	"io"
 	"net/http"
 	"net/http/httptest"
 	"strconv"
@@ -150,6 +152,120 @@ func TestResponseWriterRestoresNonStreamingJSON(t *testing.T) {
 	}
 	if !strings.Contains(rec.Body.String(), "Contact alice@corp.example") {
 		t.Fatalf("expected restored JSON body, got %s", rec.Body.String())
+	}
+}
+
+func TestResponseWriterCommitsSafeMediaType(t *testing.T) {
+	sess := NewRegistry(4).NewSession("tnt_media")
+	defer sess.Clear()
+	token, _ := MaskText("alice@corp.example", sess)
+	const markup = "<script>example()</script>"
+	const stream = "text/event-stream; charset=utf-8"
+	for _, tc := range []struct {
+		name     string
+		sess     *Session
+		upstream string
+		chunks   []string
+		wantType string
+	}{
+		{"implicit header", nil, "", []string{markup}, "application/json"},
+		{"passthrough", nil, "text/html", []string{markup}, "application/json"},
+		{"header only", nil, "image/svg+xml", nil, "application/json"},
+		{"invalid JSON", sess, "text/html; charset=utf-8", []string{markup}, "application/json"},
+		{"restored JSON", sess, "application/json", []string{`{"text":"` + token + markup + `"}`}, "application/json"},
+		{"oversized JSON", sess, "application/xhtml+xml", []string{strings.Repeat("x", maxRestoreJSON), markup}, "application/json"},
+		{"SSE", sess, "TEXT/EVENT-STREAM; charset=iso-8859-1", []string{"event: test\n", "data: " + markup + "\n\n", ": comment\ndata: {broken}\n\n"}, stream},
+		{"oversized SSE", sess, "text/event-stream; malformed", []string{"data: " + strings.Repeat("x", maxRestoreSSELine), markup, "\r\n\r\n"}, stream},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			rec := httptest.NewRecorder()
+			rec.Code = 0
+			rw := NewResponseWriter(rec, wire.Chat, tc.sess)
+			wantStream := tc.wantType == stream
+			wantStatus := http.StatusOK
+			if tc.upstream != "" {
+				wantStatus = http.StatusAccepted
+				rw.Header().Set("Content-Type", tc.upstream)
+				rw.Header().Add("Content-Type", "text/html")
+				rw.WriteHeader(wantStatus)
+				if committed := rec.Code != 0; committed != wantStream {
+					t.Fatalf("unexpected status immediately after WriteHeader: %d", rec.Code)
+				}
+				rw.Flush()
+				if rec.Flushed != wantStream {
+					t.Fatalf("unexpected flush before body: %v", rec.Flushed)
+				}
+			}
+			total := 0
+			controller := http.NewResponseController(rw)
+			for _, chunk := range tc.chunks {
+				if n, err := rw.Write([]byte(chunk)); err != nil || n != len(chunk) {
+					t.Fatalf("write = %d, %v", n, err)
+				}
+				rec.Flushed = false
+				if err := controller.Flush(); err != nil || rec.Flushed != wantStream {
+					t.Fatalf("downstream flush = %v, error = %v", rec.Flushed, err)
+				}
+				total += len(chunk)
+				wantCommitted := wantStream || tc.sess == nil || total > maxRestoreJSON
+				if committed := rec.Code != 0; committed != wantCommitted {
+					t.Fatalf("unexpected status after %d bytes: %d", total, rec.Code)
+				}
+				completeEvent := strings.HasSuffix(chunk, "\n\n") || strings.HasSuffix(chunk, "\r\n\r\n")
+				if wantCommitted && (!wantStream || completeEvent) && rec.Body.Len() != total {
+					t.Fatalf("before Finish wrote %d of %d bytes", rec.Body.Len(), total)
+				}
+			}
+			if err := rw.Finish(); err != nil {
+				t.Fatal(err)
+			}
+			res := rec.Result()
+			defer func() { _ = res.Body.Close() }()
+			if ct := res.Header.Values("Content-Type"); len(ct) != 1 || ct[0] != tc.wantType || res.Header.Get("X-Content-Type-Options") != "nosniff" {
+				t.Errorf("unsafe committed headers: %v", res.Header)
+			}
+			want := strings.ReplaceAll(strings.Join(tc.chunks, ""), token, "alice@corp.example")
+			if res.StatusCode != wantStatus || rec.Body.String() != want {
+				t.Errorf("status = %d, response length = %d, want %d bytes", res.StatusCode, rec.Body.Len(), len(want))
+			}
+		})
+	}
+}
+
+type disconnectedWriter struct {
+	*httptest.ResponseRecorder
+	writes int
+}
+
+func (w *disconnectedWriter) Write([]byte) (int, error) {
+	w.writes++
+	return 0, io.ErrClosedPipe
+}
+
+func (w *disconnectedWriter) FlushError() error { return io.ErrClosedPipe }
+
+func TestResponseWriterDownstreamErrors(t *testing.T) {
+	sess := NewRegistry(4).NewSession("tnt_disconnect")
+	defer sess.Clear()
+	MaskText("alice@corp.example", sess)
+	w := &disconnectedWriter{ResponseRecorder: httptest.NewRecorder()}
+	rw := NewResponseWriter(w, wire.Chat, sess)
+	if _, err := rw.Write([]byte("{")); err != nil {
+		t.Fatal(err)
+	}
+	if err := rw.FlushError(); err != nil || w.Flushed {
+		t.Fatalf("buffered JSON flush = %v, error = %v", w.Flushed, err)
+	}
+	n, err := rw.Write(make([]byte, maxRestoreJSON))
+	if !errors.Is(err, io.ErrClosedPipe) || n != 0 || w.writes != 1 {
+		t.Fatalf("buffer spill = %d, %v, downstream writes = %d", n, err, w.writes)
+	}
+
+	rw = NewResponseWriter(&disconnectedWriter{ResponseRecorder: httptest.NewRecorder()}, wire.Chat, sess)
+	rw.Header().Set("Content-Type", "text/event-stream")
+	rw.WriteHeader(http.StatusOK)
+	if err := rw.FlushError(); !errors.Is(err, io.ErrClosedPipe) {
+		t.Fatalf("SSE flush = %v", err)
 	}
 }
 
