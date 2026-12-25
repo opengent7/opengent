@@ -26,13 +26,15 @@ import { platformKeys, plansQuery, systemSettingsQuery } from "~/features/platfo
 import { suggestSlug } from "~/features/projects/slug";
 import { useApiMutation } from "~/hooks/useApiMutation";
 import { useDirtyGuard } from "~/hooks/useDirtyGuard";
-import { useTimeZoneOptions } from "~/hooks/useTimeZoneLabel";
+import { useTimeZoneLabel, useTimeZoneOptions } from "~/hooks/useTimeZoneLabel";
 import { LOCALES } from "~/i18n";
-import { TIME_ZONES } from "~/lib/timezones";
+import { getTimeZones, isKnownTimeZone } from "~/lib/timezones";
 import { TENANT_SLUG } from "~/features/auth/signup";
 
 type Result = components["schemas"]["CreateTenantResponse"];
 const DEFAULT_TENANT_TIMEZONE = "Asia/Shanghai";
+const ADMIN_EMAIL_SCHEMA = z.email().max(254);
+const EMPTY_ZONES: readonly string[] = [];
 type CreateTenantDialogProps = { onClose: () => void };
 
 export function CreateTenantDialog({ onClose }: CreateTenantDialogProps) {
@@ -45,17 +47,23 @@ export function CreateTenantDialog({ onClose }: CreateTenantDialogProps) {
   const settings = useQuery(systemSettingsQuery());
   const [locale, setLocale] = useState<"zh-CN" | "en-US" | undefined>();
   const [zone, setZone] = useState<string | undefined>();
-  const timeZoneOptions = useTimeZoneOptions(TIME_ZONES);
+  const [tzLoaded, setTzLoaded] = useState(false);
+  const zoneLabel = useTimeZoneLabel();
+  const timeZoneOptions = useTimeZoneOptions(tzLoaded ? getTimeZones() : EMPTY_ZONES, {
+    enabled: tzLoaded,
+  });
   const effectiveLocale = locale ?? settings.data?.default_locale ?? "zh-CN";
   const effectiveZone = zone ?? settings.data?.default_timezone ?? DEFAULT_TENANT_TIMEZONE;
-  const effectiveTimeZoneOptions = timeZoneOptions.some((o) => o.value === effectiveZone)
-    ? timeZoneOptions
-    : [{ value: effectiveZone, label: effectiveZone }, ...timeZoneOptions];
+  const effectiveTimeZoneOptions = tzLoaded
+    ? isKnownTimeZone(effectiveZone)
+      ? timeZoneOptions
+      : [{ value: effectiveZone, label: zoneLabel(effectiveZone) }, ...timeZoneOptions]
+    : [{ value: effectiveZone, label: zoneLabel(effectiveZone) }];
   const [email, setEmail] = useState("");
   const [adminName, setAdminName] = useState("");
   const [result, setResult] = useState<Result | null>(null);
   const [error, setError] = useState<unknown>(null);
-  const emailValid = z.email().max(254).safeParse(email.trim()).success;
+  const emailValid = ADMIN_EMAIL_SCHEMA.safeParse(email.trim()).success;
   const valid =
     name.trim() !== "" &&
     name.trim().length <= 100 &&
@@ -183,6 +191,9 @@ export function CreateTenantDialog({ onClose }: CreateTenantDialogProps) {
                     label={t("platform:tenants.timezone")}
                     value={effectiveZone}
                     options={effectiveTimeZoneOptions}
+                    onOpenChange={(next) => {
+                      if (next) setTzLoaded(true);
+                    }}
                     onChange={setZone}
                   />
                 </Field>

@@ -55,7 +55,8 @@ export function SecretsTable({ tenant, scope, projectId }: SecretsTableProps) {
         )
       : scopedRows
     : undefined;
-  const projectName = (id: string) => projects.data?.find((p) => p.id === id)?.name ?? id;
+  const projectNameById = new Map((projects.data ?? []).map((p) => [p.id, p.name]));
+  const projectName = (id: string) => projectNameById.get(id) ?? id;
 
   const columns: ColumnDef<Secret>[] = [
     {

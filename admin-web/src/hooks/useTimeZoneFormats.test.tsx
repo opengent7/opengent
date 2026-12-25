@@ -1,5 +1,5 @@
 import { act, render, screen } from "@testing-library/react";
-import { afterEach, describe, expect, it } from "vite-plus/test";
+import { afterEach, describe, expect, it, vi } from "vite-plus/test";
 
 import { useTimeZoneFormats } from "~/hooks/useTimeZoneFormats";
 import { setCurrentTimeZone } from "~/lib/timezones";
@@ -39,5 +39,18 @@ describe("useTimeZoneFormats", () => {
     act(() => setCurrentTimeZone(undefined, "Europe/London"));
     expect(screen.getByTestId("date")).toHaveAttribute("data-time-zone", "Europe/London");
     expect(screen.getByTestId("date")).toHaveTextContent("Jan 1, 2026");
+  });
+
+  it("reuses cached Intl.DateTimeFormat instances across re-renders in the same time zone", () => {
+    setCurrentTimeZone("Asia/Tokyo");
+    const dtfSpy = vi.spyOn(Intl, "DateTimeFormat");
+    try {
+      const { rerender } = render(<DateProbe />);
+      const countAfterMount = dtfSpy.mock.calls.length;
+      rerender(<DateProbe />);
+      expect(dtfSpy.mock.calls.length).toBe(countAfterMount);
+    } finally {
+      dtfSpy.mockRestore();
+    }
   });
 });

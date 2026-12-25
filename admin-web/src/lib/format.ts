@@ -3,6 +3,55 @@ import { getCurrentTimeZone, resolveTimeZone } from "~/lib/timezones";
 
 export { getCurrentTimeZone, setCurrentTimeZone } from "~/lib/timezones";
 
+const MAX_FORMATTER_CACHE = 64;
+const dateTimeFormatCache = new Map<string, Intl.DateTimeFormat>();
+const numberFormatCache = new Map<string, Intl.NumberFormat>();
+const relativeTimeFormatCache = new Map<string, Intl.RelativeTimeFormat>();
+
+function getCached<T>(cache: Map<string, T>, key: string, create: () => T): T {
+  const existing = cache.get(key);
+  if (existing !== undefined) return existing;
+  const created = create();
+  if (cache.size >= MAX_FORMATTER_CACHE) {
+    const oldest = cache.keys().next().value;
+    if (oldest !== undefined) cache.delete(oldest);
+  }
+  cache.set(key, created);
+  return created;
+}
+
+function getDateTimeFormatter(
+  locale: string,
+  cacheKey: string,
+  options: Intl.DateTimeFormatOptions,
+): Intl.DateTimeFormat {
+  return getCached(
+    dateTimeFormatCache,
+    `${locale}\u0000${cacheKey}`,
+    () => new Intl.DateTimeFormat(locale, options),
+  );
+}
+
+function getNumberFormatter(
+  locale: string,
+  cacheKey: string,
+  options?: Intl.NumberFormatOptions,
+): Intl.NumberFormat {
+  return getCached(
+    numberFormatCache,
+    `${locale}\u0000${cacheKey}`,
+    () => new Intl.NumberFormat(locale, options),
+  );
+}
+
+function getRelativeTimeFormatter(locale: string): Intl.RelativeTimeFormat {
+  return getCached(
+    relativeTimeFormatCache,
+    locale,
+    () => new Intl.RelativeTimeFormat(locale, { numeric: "auto" }),
+  );
+}
+
 type DateTimeParts = {
   year: number;
   month: number;
@@ -13,9 +62,10 @@ type DateTimeParts = {
 };
 
 const LOCAL_DATE_TIME = /^(\d{4})-(\d{2})-(\d{2})T(\d{2}):(\d{2})(?::(\d{2})(?:\.(\d{1,3}))?)?$/;
+const PROBE_DELTAS_MS = [-24 * 60 * 60 * 1000, 0, 24 * 60 * 60 * 1000] as const;
 
 function partsInTimeZone(epoch: number, timeZone: string): DateTimeParts {
-  const parts = new Intl.DateTimeFormat("en-CA", {
+  const parts = getDateTimeFormatter("en-CA", `parts\u0000${timeZone}`, {
     timeZone,
     year: "numeric",
     month: "2-digit",
@@ -25,15 +75,46 @@ function partsInTimeZone(epoch: number, timeZone: string): DateTimeParts {
     second: "2-digit",
     hourCycle: "h23",
   }).formatToParts(epoch);
-  const part = (type: Intl.DateTimeFormatPartTypes) =>
-    Number(parts.find((item) => item.type === type)?.value);
+  let year = 0;
+  let month = 0;
+  let day = 0;
+  let hour = 0;
+  let minute = 0;
+  let second = 0;
+  for (const item of parts) {
+    if (item.type === "year") year = Number(item.value);
+    else if (item.type === "month") month = Number(item.value);
+    else if (item.type === "day") day = Number(item.value);
+    else if (item.type === "hour") hour = Number(item.value);
+    else if (item.type === "minute") minute = Number(item.value);
+    else if (item.type === "second") second = Number(item.value);
+  }
+  return { year, month, day, hour, minute, second };
+}
+
+export function formatIsoDateParts(
+  date: Date,
+  timeZone: string,
+): { year: number; month: number; day: number; iso: string } {
+  const parts = getDateTimeFormatter("en-CA", `ymd\u0000${timeZone}`, {
+    timeZone,
+    year: "numeric",
+    month: "2-digit",
+    day: "2-digit",
+  }).formatToParts(date);
+  let yearStr = "";
+  let monthStr = "";
+  let dayStr = "";
+  for (const item of parts) {
+    if (item.type === "year") yearStr = item.value;
+    else if (item.type === "month") monthStr = item.value;
+    else if (item.type === "day") dayStr = item.value;
+  }
   return {
-    year: part("year"),
-    month: part("month"),
-    day: part("day"),
-    hour: part("hour"),
-    minute: part("minute"),
-    second: part("second"),
+    year: Number(yearStr),
+    month: Number(monthStr),
+    day: Number(dayStr),
+    iso: `${yearStr}-${monthStr}-${dayStr}`,
   };
 }
 
@@ -93,18 +174,20 @@ export function localDateTimeToRFC3339(
 
   try {
     const resolvedTimeZone = resolveTimeZone(timeZone, getCurrentTimeZone());
-    const candidates = new Set<number>();
-    for (let delta = -48; delta <= 48; delta += 6) {
-      const offset = offsetAt(wallTime + delta * 60 * 60 * 1000, resolvedTimeZone);
+    const checkedInstants = new Set<number>();
+    let earliest: number | undefined;
+    for (const deltaMs of PROBE_DELTAS_MS) {
+      const offset = offsetAt(wallTime + deltaMs, resolvedTimeZone);
       const instant = wallTime - offset;
+      if (checkedInstants.has(instant)) continue;
+      checkedInstants.add(instant);
       if (sameDateTime(partsInTimeZone(instant, resolvedTimeZone), requested)) {
-        candidates.add(instant);
+        if (earliest === undefined || instant < earliest) earliest = instant;
       }
     }
-    if (candidates.size === 0) return undefined;
-    const instant = Math.min(...candidates);
+    if (earliest === undefined) return undefined;
     const milliseconds = Number((match[7] ?? "").padEnd(3, "0"));
-    return new Date(instant + milliseconds).toISOString();
+    return new Date(earliest + milliseconds).toISOString();
   } catch {
     return undefined;
   }
@@ -140,7 +223,7 @@ export function formatRelative(
   locale = i18n.language,
 ): string {
   const diff = (new Date(date).getTime() - now.getTime()) / 1000;
-  const rtf = new Intl.RelativeTimeFormat(locale, { numeric: "auto" });
+  const rtf = getRelativeTimeFormatter(locale);
   for (const [unit, seconds] of UNITS) {
     if (Math.abs(diff) >= seconds || unit === "second") {
       return rtf.format(Math.round(diff / seconds), unit);
@@ -154,10 +237,11 @@ export function formatDateTime(
   locale = i18n.language,
   timeZone = getCurrentTimeZone(),
 ): string {
-  return new Intl.DateTimeFormat(locale, {
+  const resolvedTimeZone = resolveTimeZone(timeZone, getCurrentTimeZone());
+  return getDateTimeFormatter(locale, `dt\u0000${resolvedTimeZone}`, {
     dateStyle: "medium",
     timeStyle: "short",
-    timeZone: resolveTimeZone(timeZone, getCurrentTimeZone()),
+    timeZone: resolvedTimeZone,
   }).format(new Date(date));
 }
 
@@ -179,11 +263,15 @@ export function formatBytes(bytes: number, locale = i18n.language): string {
     unit++;
   }
   const digits = unit === 0 || value >= 100 ? 0 : 1;
-  return `${new Intl.NumberFormat(locale, { maximumFractionDigits: digits }).format(value)} ${BYTE_UNITS[unit]}`;
+  return `${getNumberFormatter(locale, `max${digits}`, { maximumFractionDigits: digits }).format(value)} ${BYTE_UNITS[unit]}`;
 }
 
 export function formatNumber(n: number, locale = i18n.language): string {
-  return new Intl.NumberFormat(locale).format(n);
+  return getNumberFormatter(locale, "num").format(n);
+}
+
+export function formatCompactNumber(n: number, locale = i18n.language): string {
+  return getNumberFormatter(locale, "compact", { notation: "compact" }).format(n);
 }
 
 export function formatDate(
@@ -191,9 +279,22 @@ export function formatDate(
   locale = i18n.language,
   timeZone = getCurrentTimeZone(),
 ): string {
-  return new Intl.DateTimeFormat(locale, {
+  const resolvedTimeZone = resolveTimeZone(timeZone, getCurrentTimeZone());
+  return getDateTimeFormatter(locale, `d\u0000${resolvedTimeZone}`, {
     dateStyle: "medium",
-    timeZone: resolveTimeZone(timeZone, getCurrentTimeZone()),
+    timeZone: resolvedTimeZone,
+  }).format(new Date(date));
+}
+
+export function formatMonthDay(
+  date: string | Date,
+  locale = i18n.language,
+  timeZone?: string,
+): string {
+  return getDateTimeFormatter(locale, `md\u0000${timeZone ?? ""}`, {
+    month: "numeric",
+    day: "numeric",
+    ...(timeZone ? { timeZone } : {}),
   }).format(new Date(date));
 }
 

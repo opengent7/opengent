@@ -132,13 +132,16 @@ function ProviderRequestsTableContent({
   const [approving, setApproving] = useState<ProviderEnableRequest | null>(null);
   const [rejecting, setRejecting] = useState<ProviderEnableRequest | null>(null);
 
-  const providerLabel = (req: Pick<ProviderEnableRequest, "driver" | "acp_key">) => {
-    const match = (providers.data?.items ?? []).find(
-      (p) => p.driver === req.driver && (p.acp_key ?? "") === (req.acp_key ?? ""),
-    );
-    return match?.display_name ?? providerCode(req);
-  };
-  const projectName = (id: string) => projects.data?.find((p) => p.id === id)?.name ?? id;
+  const providerNameByKey = new Map(
+    (providers.data?.items ?? []).map((p) => [
+      `${p.driver}\u0000${p.acp_key ?? ""}`,
+      p.display_name,
+    ]),
+  );
+  const projectNameById = new Map((projects.data ?? []).map((p) => [p.id, p.name]));
+  const providerLabel = (req: Pick<ProviderEnableRequest, "driver" | "acp_key">) =>
+    providerNameByKey.get(`${req.driver}\u0000${req.acp_key ?? ""}`) ?? providerCode(req);
+  const projectName = (id: string) => projectNameById.get(id) ?? id;
 
   const columns: ColumnDef<ProviderEnableRequest>[] = [
     {

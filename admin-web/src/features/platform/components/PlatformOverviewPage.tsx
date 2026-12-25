@@ -38,7 +38,7 @@ import {
 import { PlatformOverviewFeeds } from "~/features/platform/components/PlatformOverviewFeeds";
 import { PlatformSetupChecklist } from "~/features/platform/components/PlatformSetupChecklist";
 import { useTimeZoneFormats } from "~/hooks/useTimeZoneFormats";
-import { formatBytes, formatNumber } from "~/lib/format";
+import { formatBytes, formatMonthDay, formatNumber } from "~/lib/format";
 import { cn } from "~/lib/utils";
 
 type Runtime = components["schemas"]["RuntimeVersion"];
@@ -143,9 +143,7 @@ export function PlatformOverviewPage({
       : "—";
 
   const trend = dailyItems.map((d) => ({
-    day: new Intl.DateTimeFormat(i18n.language, { month: "numeric", day: "numeric" }).format(
-      new Date(`${d.date}T00:00:00`),
-    ),
+    day: formatMonthDay(`${d.date}T00:00:00`, i18n.language),
     hours: Math.round((d.instance_running_seconds / 3600) * 10) / 10,
   }));
 

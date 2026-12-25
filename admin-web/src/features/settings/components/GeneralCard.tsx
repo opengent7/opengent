@@ -15,10 +15,12 @@ import { platformKeys } from "~/features/platform/api";
 import { useMe } from "~/features/shell/context";
 import { tenantKeys } from "~/features/tenants/api";
 import { useApiMutation } from "~/hooks/useApiMutation";
-import { useTimeZoneOptions } from "~/hooks/useTimeZoneLabel";
+import { useTimeZoneLabel, useTimeZoneOptions } from "~/hooks/useTimeZoneLabel";
 import { LOCALES } from "~/i18n";
 import { setCurrentTimeZone } from "~/lib/format";
-import { TIME_ZONES } from "~/lib/timezones";
+import { getTimeZones } from "~/lib/timezones";
+
+const EMPTY_ZONES: readonly string[] = [];
 
 type Tenant = components["schemas"]["Tenant"];
 type GeneralCardProps = { tenant: Tenant };
@@ -30,7 +32,11 @@ export function GeneralCard({ tenant }: GeneralCardProps) {
   const [locale, setLocale] = useState<string>(tenant.default_locale);
   const [zone, setZone] = useState(tenant.default_timezone);
   const [zoneSearch, setZoneSearch] = useState("");
-  const timeZoneOptions = useTimeZoneOptions(TIME_ZONES);
+  const [tzLoaded, setTzLoaded] = useState(false);
+  const zoneLabel = useTimeZoneLabel();
+  const timeZoneOptions = useTimeZoneOptions(tzLoaded ? getTimeZones() : EMPTY_ZONES, {
+    enabled: tzLoaded,
+  });
   const zoneNeedle = zoneSearch.trim().toLowerCase();
   const filteredZoneOptions = zoneNeedle
     ? timeZoneOptions.filter(
@@ -38,8 +44,7 @@ export function GeneralCard({ tenant }: GeneralCardProps) {
           o.label.toLowerCase().includes(zoneNeedle) || o.value.toLowerCase().includes(zoneNeedle),
       )
     : timeZoneOptions;
-  const selectedZoneOption =
-    timeZoneOptions.find((o) => o.value === zone) ?? (zone ? { value: zone, label: zone } : null);
+  const selectedZoneOption = zone ? { value: zone, label: zoneLabel(zone) } : null;
   const dirty =
     name !== tenant.name || locale !== tenant.default_locale || zone !== tenant.default_timezone;
   const save = useApiMutation({
@@ -100,6 +105,9 @@ export function GeneralCard({ tenant }: GeneralCardProps) {
                 onChange={(o) => {
                   setZoneSearch("");
                   setZone(o.value);
+                }}
+                onOpenChange={(next) => {
+                  if (next) setTzLoaded(true);
                 }}
                 emptyText={t("common:search.noTimeZones")}
               />

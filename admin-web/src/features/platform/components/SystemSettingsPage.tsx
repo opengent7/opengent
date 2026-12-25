@@ -38,9 +38,11 @@ import { envDomainIsLocalOnPublicSite, sharesSite } from "~/features/platform/sa
 import { SYSTEM_SETTINGS_TABS, type SystemSettingsTab } from "~/features/platform/search";
 import { BrandingFields, brandingValid } from "~/features/settings/components/BrandingFields";
 import { useApiMutation } from "~/hooks/useApiMutation";
-import { useTimeZoneOptions } from "~/hooks/useTimeZoneLabel";
+import { useTimeZoneLabel, useTimeZoneOptions } from "~/hooks/useTimeZoneLabel";
 import { LOCALES } from "~/i18n";
-import { TIME_ZONES } from "~/lib/timezones";
+import { getTimeZones, isKnownTimeZone } from "~/lib/timezones";
+
+const EMPTY_ZONES: readonly string[] = [];
 
 type Settings = components["schemas"]["SystemSettings"];
 type SettingsFormProps = { settings: Settings };
@@ -159,11 +161,14 @@ function SettingsForm({ settings }: SettingsFormProps) {
   const [locale, setLocale] = useState<string>(settings.default_locale);
   const [zone, setZone] = useState(settings.default_timezone);
   const [zoneSearch, setZoneSearch] = useState("");
+  const [tzLoaded, setTzLoaded] = useState(false);
+  const zoneLabel = useTimeZoneLabel();
+  const baseZones = tzLoaded ? getTimeZones() : EMPTY_ZONES;
   const zoneList =
-    settings.default_timezone && !TIME_ZONES.includes(settings.default_timezone)
-      ? [settings.default_timezone, ...TIME_ZONES]
-      : TIME_ZONES;
-  const timeZoneOptions = useTimeZoneOptions(zoneList);
+    tzLoaded && settings.default_timezone && !isKnownTimeZone(settings.default_timezone)
+      ? [settings.default_timezone, ...baseZones]
+      : baseZones;
+  const timeZoneOptions = useTimeZoneOptions(zoneList, { enabled: tzLoaded });
   const zoneNeedle = zoneSearch.trim().toLowerCase();
   const filteredZoneOptions = zoneNeedle
     ? timeZoneOptions.filter(
@@ -171,8 +176,7 @@ function SettingsForm({ settings }: SettingsFormProps) {
           o.label.toLowerCase().includes(zoneNeedle) || o.value.toLowerCase().includes(zoneNeedle),
       )
     : timeZoneOptions;
-  const selectedZoneOption =
-    timeZoneOptions.find((o) => o.value === zone) ?? (zone ? { value: zone, label: zone } : null);
+  const selectedZoneOption = zone ? { value: zone, label: zoneLabel(zone) } : null;
   const dirty =
     JSON.stringify(branding) !== JSON.stringify(settings.branding) ||
     locale !== settings.default_locale ||
@@ -256,6 +260,9 @@ function SettingsForm({ settings }: SettingsFormProps) {
                 onChange={(o) => {
                   setZoneSearch("");
                   setZone(o.value);
+                }}
+                onOpenChange={(next) => {
+                  if (next) setTzLoaded(true);
                 }}
                 emptyText={t("common:search.noTimeZones")}
               />

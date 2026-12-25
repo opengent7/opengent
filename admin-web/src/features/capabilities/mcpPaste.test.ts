@@ -19,6 +19,13 @@ describe("mcpPaste", () => {
       a: "hello, }",
       b: [1, 2],
     });
+    const clean = `{"a":"no trailing","b":[1,2]}`;
+    expect(jsonWithoutTrailingCommas(clean)).toBe(clean);
+    const escaped = `{"a":"quote \\", }", "b": [1, 2, ], }`;
+    expect(JSON.parse(jsonWithoutTrailingCommas(escaped))).toEqual({
+      a: 'quote ", }',
+      b: [1, 2],
+    });
   });
 
   it("parses mcpServers, servers, mcp, context_servers, bare entries, and unwrapped fragments", () => {

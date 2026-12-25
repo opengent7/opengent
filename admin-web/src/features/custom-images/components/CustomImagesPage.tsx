@@ -82,8 +82,8 @@ export function CustomImagesPage({ tenant, filters, onFiltersChange }: CustomIma
     dirty: policyDirty || defaultDirty,
     onClose: () => set({ tab: "images" }),
   });
-  const projectName = (id?: string) =>
-    id ? (projects.data?.find((p) => p.id === id)?.name ?? id) : "";
+  const projectNameById = new Map((projects.data ?? []).map((p) => [p.id, p.name]));
+  const projectName = (id?: string) => (id ? (projectNameById.get(id) ?? id) : "");
   const rows = query.data?.items.filter(
     (img) =>
       (!filters.scope || img.scope === filters.scope) &&

@@ -26,30 +26,33 @@ export function slugifyCapabilityName(raw: string): string {
 
 export function jsonWithoutTrailingCommas(text: string): string {
   const closer = /\s*[}\]]/y;
-  let out = "";
+  const parts: string[] = [];
+  let segStart = 0;
   let inString = false;
   let escape = false;
   for (let i = 0; i < text.length; i++) {
-    const c = text[i]!;
+    const code = text.charCodeAt(i);
     if (inString) {
-      out += c;
       if (escape) escape = false;
-      else if (c === "\\") escape = true;
-      else if (c === '"') inString = false;
+      else if (code === 92) escape = true;
+      else if (code === 34) inString = false;
       continue;
     }
-    if (c === '"') {
+    if (code === 34) {
       inString = true;
-      out += c;
       continue;
     }
-    if (c === ",") {
+    if (code === 44) {
       closer.lastIndex = i + 1;
-      if (closer.test(text)) continue;
+      if (closer.test(text)) {
+        parts.push(text.slice(segStart, i));
+        segStart = i + 1;
+      }
     }
-    out += c;
   }
-  return out;
+  if (segStart === 0) return text;
+  parts.push(text.slice(segStart));
+  return parts.join("");
 }
 
 function toStringRecord(v: unknown): Record<string, string> {

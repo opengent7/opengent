@@ -116,10 +116,11 @@ export function InstancesTable({
     { list: "instances", tenant, ...f, q: f.q || undefined, cursor: undefined },
   );
 
-  const projectName = (id: string) => projects.data?.find((p) => p.id === id)?.name ?? id;
+  const projectNameById = new Map((projects.data ?? []).map((p) => [p.id, p.name]));
+  const targetMap = new Map((targets.data?.items ?? []).map((x) => [x.id, x]));
+  const projectName = (id: string) => projectNameById.get(id) ?? id;
   const member = (id: string) => members.member(id);
-  const targetById = (id?: string) =>
-    id ? targets.data?.items.find((x) => x.id === id) : undefined;
+  const targetById = (id?: string) => (id ? targetMap.get(id) : undefined);
   const targetName = (id?: string) => (id ? (targetById(id)?.name ?? id) : "—");
 
   const columns: ColumnDef<Instance>[] = [
