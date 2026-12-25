@@ -398,6 +398,61 @@ describe("logBuffer", () => {
     expect(emptyGapFreshOverflow.lines.join("")).toBe(fullText(emptyGapFreshOverflow.chunks));
     expect(emptyGapFreshOverflow.totalBytes).toBe(1);
     assertWellFormed(emptyGapFreshOverflow.lines.join(""));
+
+    for (const maxChunks of [1, 2]) {
+      let s = appendLogChunks(EMPTY_LOG_BUFFER, [{ seq: 0, text: "a\uD83D" }], maxChunks);
+      for (let step = 1; step <= maxChunks; step++) {
+        s = appendLogChunks(s, [{ seq: step, text: "" }], maxChunks);
+      }
+      expect(s.evictedTrailingHighSurrogate).toBe(true);
+      s = appendLogChunks(s, [{ seq: maxChunks + 1, text: "\uDE00b" }], maxChunks);
+      expect(s.truncated).toBe(true);
+      expect(s.evictedTrailingHighSurrogate).toBe(false);
+      expect(s.lines.join("")).toBe("b");
+      expect(s.lines.join("")).toBe(fullText(s.chunks));
+      expect(s.totalBytes).toBe(1);
+      assertWellFormed(s.lines.join(""));
+    }
+
+    const evictedThenNoEvictAppend = appendLogChunks(
+      appendLogChunks(
+        appendLogChunks(EMPTY_LOG_BUFFER, [{ seq: 0, text: "a\uD83D" }], 1),
+        [{ seq: 1, text: "" }],
+        1,
+      ),
+      [{ seq: 2, text: "\uDE00b" }],
+      2,
+    );
+    expect(evictedThenNoEvictAppend.lines.join("")).toBe("b");
+    expect(evictedThenNoEvictAppend.lines.join("")).toBe(fullText(evictedThenNoEvictAppend.chunks));
+    expect(evictedThenNoEvictAppend.totalBytes).toBe(1);
+    expect(evictedThenNoEvictAppend.evictedTrailingHighSurrogate).toBe(false);
+    assertWellFormed(evictedThenNoEvictAppend.lines.join(""));
+
+    const evictedThenNormalText = appendLogChunks(
+      appendLogChunks(
+        appendLogChunks(EMPTY_LOG_BUFFER, [{ seq: 0, text: "a\uD83D" }], 1),
+        [{ seq: 1, text: "" }],
+        1,
+      ),
+      [{ seq: 2, text: "ok\n" }],
+      1,
+    );
+    expect(evictedThenNormalText.lines.join("")).toBe("ok\n");
+    expect(evictedThenNormalText.evictedTrailingHighSurrogate).toBe(false);
+    assertWellFormed(evictedThenNormalText.lines.join(""));
+
+    const byteEvictedThenLowSurrogate = appendLogChunks(
+      appendLogChunks(EMPTY_LOG_BUFFER, [{ seq: 0, text: "a\uD83D" }], 10, 10, 2),
+      [{ seq: 1, text: "\uDE00b" }],
+      10,
+      10,
+      10,
+    );
+    expect(byteEvictedThenLowSurrogate.lines.join("")).toBe("b");
+    expect(byteEvictedThenLowSurrogate.totalBytes).toBe(1);
+    expect(byteEvictedThenLowSurrogate.evictedTrailingHighSurrogate).toBe(false);
+    assertWellFormed(byteEvictedThenLowSurrogate.lines.join(""));
   });
 
   it("keeps incremental offsets exact across out-of-order snapshots, tail-line closes, wrap changes, and forked appends", () => {

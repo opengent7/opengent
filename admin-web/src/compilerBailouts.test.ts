@@ -37,17 +37,11 @@ const ALLOWED_BAILOUTS: readonly AllowlistEntry[] = [
     reason: "Use of incompatible library",
     count: 1,
   },
-  // external: Owned by parallel PR-A / PR-C branches and excluded here to avoid merge conflicts.
+  // external: Owned by parallel PR-A scope and excluded here to avoid merge conflicts.
   {
     file: "src/features/instances/components/InstanceSnapshotsCard.tsx",
     kind: "CompileError",
     reason: "(BuildHIR::lowerStatement) Handle TryStatement with a finalizer ('finally') clause",
-    count: 1,
-  },
-  {
-    file: "src/features/instances/components/InstancesTable.tsx",
-    kind: "CompileError",
-    reason: "(BuildHIR::lowerExpression) Support UpdateExpression where argument is a global",
     count: 1,
   },
 ];

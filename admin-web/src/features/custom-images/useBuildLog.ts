@@ -18,6 +18,7 @@ export type BuildLogState = {
   lines: readonly string[];
   totalBytes?: number;
   chainKey?: LogOffsetToken;
+  evictedTrailingHighSurrogate?: boolean;
   hasText: boolean;
   phase: LogPhase;
   truncated: boolean;
@@ -37,6 +38,7 @@ const INITIAL: BuildLogState = {
   lines: EMPTY_LOG_BUFFER.lines,
   totalBytes: EMPTY_LOG_BUFFER.totalBytes,
   chainKey: EMPTY_LOG_BUFFER.chainKey,
+  evictedTrailingHighSurrogate: EMPTY_LOG_BUFFER.evictedTrailingHighSurrogate,
   hasText: false,
   phase: "loading",
   truncated: false,
@@ -61,6 +63,7 @@ function reducer(state: BuildLogState, action: Action): BuildLogState {
         lines: next.lines,
         totalBytes: next.totalBytes,
         chainKey: next.chainKey,
+        evictedTrailingHighSurrogate: next.evictedTrailingHighSurrogate,
         hasText: next.lines.length > 0,
         truncated: next.truncated,
       };
@@ -75,6 +78,7 @@ function reducer(state: BuildLogState, action: Action): BuildLogState {
         lines: next.lines,
         totalBytes: next.totalBytes,
         chainKey: next.chainKey,
+        evictedTrailingHighSurrogate: next.evictedTrailingHighSurrogate,
         hasText: next.lines.length > 0,
         phase: "ended",
         status: action.status ?? state.status,

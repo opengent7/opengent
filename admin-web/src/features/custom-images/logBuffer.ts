@@ -20,6 +20,7 @@ export type LogBufferState = {
   truncated: boolean;
   totalBytes?: number;
   chainKey?: LogOffsetToken;
+  evictedTrailingHighSurrogate?: boolean;
 };
 
 export const EMPTY_LOG_BUFFER: LogBufferState = {
@@ -27,6 +28,7 @@ export const EMPTY_LOG_BUFFER: LogBufferState = {
   lines: [],
   truncated: false,
   totalBytes: 0,
+  evictedTrailingHighSurrogate: false,
 };
 
 const EMPTY_OFFSETS = new Float64Array(0);
@@ -121,9 +123,9 @@ function lastNonEmptyCharCode(chunks: readonly LogChunk[], start: number, end: n
   return -1;
 }
 
-function trimLeadingLowSurrogate(chunks: LogChunk[], lines: string[]): void {
+function trimLeadingLowSurrogate(chunks: LogChunk[], lines: string[]): boolean {
   if (lines.length === 0 || lines[0]!.length === 0 || !isLowSurrogate(lines[0]!.charCodeAt(0))) {
-    return;
+    return false;
   }
   const remainder = lines[0]!.slice(1);
   if (remainder === "") lines.shift();
@@ -134,6 +136,7 @@ function trimLeadingLowSurrogate(chunks: LogChunk[], lines: string[]): void {
       break;
     }
   }
+  return true;
 }
 
 function linesUtf8ByteLength(lines: readonly string[]): number {
@@ -310,6 +313,7 @@ export function appendLogChunks(
   let nextLines: string[];
   let nextBytes = prevBytes;
   let evicted = false;
+  let pendingHighSurrogate = Boolean(state.evictedTrailingHighSurrogate);
 
   if (total <= maxChunks) {
     let prevTailCode = -1;
@@ -328,6 +332,12 @@ export function appendLogChunks(
     nextChunks = state.chunks.concat(fresh);
     nextLines = state.lines.slice();
     for (const chunk of fresh) appendTextToLines(nextLines, chunk.text);
+    if (pendingHighSurrogate && nextLines.length > 0) {
+      if (trimLeadingLowSurrogate(nextChunks, nextLines)) {
+        nextBytes = linesUtf8ByteLength(nextLines);
+      }
+      pendingHighSurrogate = false;
+    }
   } else {
     evicted = true;
     const evictCount = total - maxChunks;
@@ -337,17 +347,28 @@ export function appendLogChunks(
       if (evictedTailCode === -1) {
         evictedTailCode = lastNonEmptyCharCode(state.chunks, 0, state.chunks.length);
       }
+      const evictedHigh =
+        evictedTailCode === -1 ? pendingHighSurrogate : isHighSurrogate(evictedTailCode);
       nextChunks = fresh.slice(dropFromFresh);
       nextLines = [];
       for (const chunk of nextChunks) {
         appendTextToLines(nextLines, chunk.text);
       }
-      if (isHighSurrogate(evictedTailCode)) {
-        trimLeadingLowSurrogate(nextChunks, nextLines);
+      if (evictedHigh) {
+        if (nextLines.length > 0) {
+          trimLeadingLowSurrogate(nextChunks, nextLines);
+          pendingHighSurrogate = false;
+        } else {
+          pendingHighSurrogate = true;
+        }
+      } else {
+        pendingHighSurrogate = false;
       }
       nextBytes = linesUtf8ByteLength(nextLines);
     } else {
       const evictedTailCode = lastNonEmptyCharCode(state.chunks, 0, evictCount);
+      const evictedHigh =
+        evictedTailCode === -1 ? pendingHighSurrogate : isHighSurrogate(evictedTailCode);
       let dropLines = 0;
       let trimLeadingChars = 0;
       for (let i = 0; i < evictCount; i++) {
@@ -377,14 +398,28 @@ export function appendLogChunks(
         else nextLines[0] = remainder;
       }
       for (const chunk of fresh) appendTextToLines(nextLines, chunk.text);
-      if (isHighSurrogate(evictedTailCode)) {
-        trimLeadingLowSurrogate(nextChunks, nextLines);
+      if (evictedHigh) {
+        if (nextLines.length > 0) {
+          trimLeadingLowSurrogate(nextChunks, nextLines);
+          pendingHighSurrogate = false;
+        } else {
+          pendingHighSurrogate = true;
+        }
+      } else {
+        pendingHighSurrogate = false;
       }
       nextBytes = linesUtf8ByteLength(nextLines);
     }
   }
 
+  const preCapTailCode =
+    nextLines.length > 0
+      ? nextLines[nextLines.length - 1]!.charCodeAt(nextLines[nextLines.length - 1]!.length - 1)
+      : -1;
   const capped = enforceLineAndByteCaps(nextChunks, nextLines, nextBytes, maxLines, maxBytes);
+  if (capped.evicted) {
+    pendingHighSurrogate = capped.lines.length === 0 && isHighSurrogate(preCapTailCode);
+  }
   const didEvict = evicted || capped.evicted;
   const prevToken = state.chainKey;
   let chainId: number;
@@ -401,6 +436,7 @@ export function appendLogChunks(
     truncated: state.truncated || didEvict,
     totalBytes: capped.totalBytes,
     chainKey,
+    evictedTrailingHighSurrogate: pendingHighSurrogate,
   };
 }
 
