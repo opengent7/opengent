@@ -6,6 +6,8 @@ import (
 	"encoding/json"
 	"errors"
 	"log/slog"
+	"net/url"
+	"reflect"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -16,9 +18,13 @@ import (
 	"github.com/jackc/pgx/v5/pgconn"
 	"github.com/jackc/pgx/v5/pgtype"
 
+	"github.com/opengent7/opengent/server/internal/audit"
 	"github.com/opengent7/opengent/server/internal/domain"
 	"github.com/opengent7/opengent/server/internal/gateway"
+	"github.com/opengent7/opengent/server/internal/modelgateway/route"
+	"github.com/opengent7/opengent/server/internal/modelgateway/wire"
 	"github.com/opengent7/opengent/server/internal/pkg/clock/clocktest"
+	"github.com/opengent7/opengent/server/internal/pubsub"
 	"github.com/opengent7/opengent/server/internal/secret"
 	"github.com/opengent7/opengent/server/internal/store"
 	"github.com/opengent7/opengent/server/internal/store/sqlc"
@@ -136,6 +142,7 @@ type mockCredStore struct {
 
 	beforeRouteLoad func(ctx context.Context)
 	beforeCredLoad  func(ctx context.Context)
+	beforeProvLoad  func(ctx context.Context)
 
 	routeLoads  atomic.Int64
 	credLoads   atomic.Int64
@@ -340,6 +347,12 @@ func (m *mockCredStore) QueryRow(ctx context.Context, query string, _ ...any) pg
 	case strings.Contains(query, "-- name: GetModelProviderWithKey"):
 		m.provLoads.Add(1)
 		m.mu.Lock()
+		hook := m.beforeProvLoad
+		m.mu.Unlock()
+		if hook != nil {
+			hook(ctx)
+		}
+		m.mu.Lock()
 		defer m.mu.Unlock()
 		if m.provErr != nil {
 			return genericSingleRow{err: m.provErr}
@@ -398,6 +411,7 @@ func TestModelRouteCacheHitTTLMutationIsolationAndInvalidation(t *testing.T) {
 	creds := NewCredentialService(st, box)
 	creds.SetClock(clk)
 	creds.SetCacheTTL(5 * time.Second)
+	creds.EnableSingleProcessCache()
 	defer func() { _ = creds.Close() }()
 
 	callerA := gateway.Upstream{TenantID: "tnt_1", ProjectID: "prj_1"}
@@ -432,7 +446,7 @@ func TestModelRouteCacheHitTTLMutationIsolationAndInvalidation(t *testing.T) {
 	st.mu.Lock()
 	st.routeRevisionID = "mrr_v2"
 	st.mu.Unlock()
-	notifyModelGatewayConfigChanged("tnt_1")
+	notifyModelGatewayConfigChanged(context.Background(), nil, "tnt_1")
 
 	rtB, err := creds.ResolveModelRoute(context.Background(), callerB, "gpt-4o")
 	if err != nil || rtB.RevisionID != "mrr_v1" {
@@ -446,7 +460,7 @@ func TestModelRouteCacheHitTTLMutationIsolationAndInvalidation(t *testing.T) {
 		t.Fatalf("routeLoads = %d, want 3", got)
 	}
 
-	notifyModelGatewayConfigChanged("")
+	notifyModelGatewayConfigChanged(context.Background(), nil, "")
 	rtB2, err := creds.ResolveModelRoute(context.Background(), callerB, "gpt-4o")
 	if err != nil || rtB2.RevisionID != "mrr_v2" {
 		t.Fatalf("tnt_2 should reload after global invalidation, got (%+v, %v)", rtB2, err)
@@ -489,6 +503,7 @@ func TestModelCredentialCacheZeroizationVersionAndRaceSafety(t *testing.T) {
 	creds := NewCredentialService(st, box)
 	creds.SetClock(clk)
 	creds.SetCacheTTL(5 * time.Second)
+	creds.EnableSingleProcessCache()
 	creds.cacheMaxEntries = 2
 	defer func() { _ = creds.Close() }()
 
@@ -593,7 +608,7 @@ func TestModelCredentialCacheZeroizationVersionAndRaceSafety(t *testing.T) {
 	st.aadVersion = aad2
 	st.beforeCredLoad = nil
 	st.mu.Unlock()
-	notifyModelGatewayConfigChanged("tnt_1")
+	notifyModelGatewayConfigChanged(context.Background(), nil, "tnt_1")
 	close(release)
 	if err := <-done; err != nil {
 		t.Fatal(err)
@@ -618,6 +633,7 @@ func TestResolveCredentialCachesProviderOnlyAndKeepsRevocationLive(t *testing.T)
 	creds := NewCredentialService(st, box)
 	creds.SetClock(clk)
 	creds.SetCacheTTL(5 * time.Second)
+	creds.EnableSingleProcessCache()
 	defer func() { _ = creds.Close() }()
 
 	up1, err := creds.ResolveCredential(context.Background(), "ins_1", "abc123", "mdp_1")
@@ -658,7 +674,7 @@ func TestResolveCredentialCachesProviderOnlyAndKeepsRevocationLive(t *testing.T)
 	creds.provCredMu.Lock()
 	rawKey := creds.provCredCache[pk].keyBytes
 	creds.provCredMu.Unlock()
-	notifyModelGatewayConfigChanged("tnt_1")
+	notifyModelGatewayConfigChanged(context.Background(), nil, "tnt_1")
 	for i, b := range rawKey {
 		if b != 0 {
 			t.Fatalf("provider key byte[%d] = 0x%02x, want 0x00", i, b)
@@ -672,6 +688,7 @@ func TestModelGatewayCacheStampedeCancelledCallerAndDroppedConn(t *testing.T) {
 	st.rttLatency = 15 * time.Millisecond
 	creds := NewCredentialService(st, box)
 	creds.SetCacheTTL(5 * time.Second)
+	creds.EnableSingleProcessCache()
 	defer func() { _ = creds.Close() }()
 
 	caller := gateway.Upstream{TenantID: "tnt_1", ProjectID: "prj_1"}
@@ -994,6 +1011,7 @@ func BenchmarkModelGatewayRouteAndCredSlowRTT(b *testing.B) {
 		st.rttLatency = time.Millisecond
 		creds := NewCredentialService(st, box)
 		creds.SetCacheTTL(5 * time.Second)
+		creds.EnableSingleProcessCache()
 		defer func() { _ = creds.Close() }()
 		rt, err := creds.ResolveModelRoute(ctx, caller, "gpt-4o")
 		if err != nil {
@@ -1013,4 +1031,1127 @@ func BenchmarkModelGatewayRouteAndCredSlowRTT(b *testing.B) {
 			}
 		}
 	})
+}
+
+type fakeModelGatewayPubSub struct {
+	mu        sync.Mutex
+	subCh     chan []byte
+	published []publishedCacheEvent
+	blockSub  chan struct{}
+	subErr    error
+	subCount  atomic.Int64
+	lastSubCh string
+}
+
+type publishedCacheEvent struct {
+	channel string
+	payload string
+}
+
+var _ pubsub.PubSub = (*fakeModelGatewayPubSub)(nil)
+
+func (f *fakeModelGatewayPubSub) Subscribe(ctx context.Context, channel string) (<-chan []byte, error) {
+	f.subCount.Add(1)
+	f.mu.Lock()
+	f.lastSubCh = channel
+	block := f.blockSub
+	err := f.subErr
+	f.mu.Unlock()
+	if block != nil {
+		select {
+		case <-block:
+		case <-ctx.Done():
+			return nil, ctx.Err()
+		}
+	}
+	if err != nil {
+		return nil, err
+	}
+	ch := make(chan []byte, 32)
+	f.mu.Lock()
+	f.subCh = ch
+	f.mu.Unlock()
+	go func() {
+		<-ctx.Done()
+		f.mu.Lock()
+		if f.subCh == ch {
+			f.subCh = nil
+			close(ch)
+		}
+		f.mu.Unlock()
+	}()
+	return ch, nil
+}
+
+func (f *fakeModelGatewayPubSub) Publish(_ context.Context, channel, payload string) error {
+	f.mu.Lock()
+	f.published = append(f.published, publishedCacheEvent{channel: channel, payload: payload})
+	ch := f.subCh
+	f.mu.Unlock()
+	if ch != nil {
+		ch <- []byte(payload)
+	}
+	return nil
+}
+
+func (f *fakeModelGatewayPubSub) deliver(payload string) {
+	f.mu.Lock()
+	ch := f.subCh
+	f.mu.Unlock()
+	if ch != nil {
+		ch <- []byte(payload)
+	}
+}
+
+func (f *fakeModelGatewayPubSub) disconnect(blockReconnect chan struct{}) {
+	f.mu.Lock()
+	f.blockSub = blockReconnect
+	ch := f.subCh
+	f.subCh = nil
+	f.mu.Unlock()
+	if ch != nil {
+		close(ch)
+	}
+}
+
+func (f *fakeModelGatewayPubSub) events() []publishedCacheEvent {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	out := make([]publishedCacheEvent, len(f.published))
+	copy(out, f.published)
+	return out
+}
+
+func waitUntil(t *testing.T, timeout time.Duration, desc string, cond func() bool) {
+	t.Helper()
+	deadline := time.Now().Add(timeout)
+	for time.Now().Before(deadline) {
+		if cond() {
+			return
+		}
+		time.Sleep(5 * time.Millisecond)
+	}
+	t.Fatalf("timed out waiting for %s", desc)
+}
+
+func assertAllBytesZero(t *testing.T, label string, b []byte) {
+	t.Helper()
+	for i, v := range b {
+		if v != 0 {
+			t.Fatalf("%s: byte[%d] = 0x%02x, want 0x00", label, i, v)
+		}
+	}
+}
+
+func TestModelGatewayCacheFailClosedWithoutPubSubOrSingleProcessFlag(t *testing.T) {
+	box := testSecretBox(t)
+	st := newSealedCredStore(t, box)
+	st.legacyProvAllowed = []string{"prj_1"}
+	creds := NewCredentialService(st, box)
+	creds.SetCacheTTL(5 * time.Second)
+	defer func() { _ = creds.Close() }()
+
+	caller := gateway.Upstream{TenantID: "tnt_1", ProjectID: "prj_1"}
+	for i := 1; i <= 2; i++ {
+		if _, err := creds.ResolveModelRoute(context.Background(), caller, "gpt-4o"); err != nil {
+			t.Fatal(err)
+		}
+		if _, err := creds.ModelCredentialAtVersion(context.Background(), "tnt_1", "mgw_1", "mga_1", st.providerUpdatedAt); err != nil {
+			t.Fatal(err)
+		}
+		if _, err := creds.ResolveCredential(context.Background(), "ins_1", "abc123", "mdp_1"); err != nil {
+			t.Fatal(err)
+		}
+		if st.routeLoads.Load() != int64(i) || st.credLoads.Load() != int64(i) || st.provLoads.Load() != int64(i) {
+			t.Fatalf("call %d without single-process or pubsub must bypass cache: route=%d cred=%d prov=%d",
+				i, st.routeLoads.Load(), st.credLoads.Load(), st.provLoads.Load())
+		}
+	}
+
+	creds.EnableSingleProcessCache()
+	creds.AttachPubSub(nil, slog.New(slog.DiscardHandler))
+	if creds.PubSubLive() {
+		t.Fatal("AttachPubSub(nil) must not mark pubsub live")
+	}
+	if _, err := creds.ResolveModelRoute(context.Background(), caller, "gpt-4o"); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := creds.ResolveModelRoute(context.Background(), caller, "gpt-4o"); err != nil {
+		t.Fatal(err)
+	}
+	if st.routeLoads.Load() != 4 {
+		t.Fatalf("AttachPubSub(nil) must bypass cache, routeLoads=%d want 4", st.routeLoads.Load())
+	}
+}
+
+func TestModelGatewayCachePubSubCrossProcessInvalidationAndFailClosedDisconnect(t *testing.T) {
+	box := testSecretBox(t)
+	st := newSealedCredStore(t, box)
+	st.legacyProvAllowed = []string{"prj_1"}
+	clk := clocktest.New(time.Date(2026, 12, 25, 12, 0, 0, 0, time.UTC))
+
+	pub := &fakeModelGatewayPubSub{blockSub: make(chan struct{})}
+	SetModelGatewayCachePublisher(pub)
+	t.Cleanup(func() { SetModelGatewayCachePublisher(nil) })
+
+	notifyModelGatewayConfigChanged(context.Background(), nil, "tnt_pub")
+	notifyModelGatewayConfigChanged(context.Background(), nil, "")
+	evs := pub.events()
+	if len(evs) != 2 || evs[0] != (publishedCacheEvent{ModelGatewayCacheChannel, "tnt_pub"}) || evs[1] != (publishedCacheEvent{ModelGatewayCacheChannel, "*"}) {
+		t.Fatalf("unexpected published events: %+v", evs)
+	}
+
+	creds := NewCredentialService(st, box)
+	creds.SetClock(clk)
+	creds.SetCacheTTL(5 * time.Second)
+	creds.AttachPubSub(pub, slog.New(slog.DiscardHandler))
+	defer func() { _ = creds.Close() }()
+
+	callerA := gateway.Upstream{TenantID: "tnt_1", ProjectID: "prj_1"}
+	callerB := gateway.Upstream{TenantID: "tnt_2", ProjectID: "prj_2"}
+
+	if creds.PubSubLive() {
+		t.Fatal("expected PubSubLive() == false while Subscribe is blocked")
+	}
+	if _, err := creds.ResolveModelRoute(context.Background(), callerA, "gpt-4o"); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := creds.ResolveModelRoute(context.Background(), callerA, "gpt-4o"); err != nil {
+		t.Fatal(err)
+	}
+	if st.routeLoads.Load() != 2 {
+		t.Fatalf("expected bypass before LISTEN connected, routeLoads=%d want 2", st.routeLoads.Load())
+	}
+
+	close(pub.blockSub)
+	waitCtx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
+	defer cancel()
+	if err := creds.WaitPubSubReady(waitCtx); err != nil {
+		t.Fatalf("WaitPubSubReady: %v", err)
+	}
+	if !creds.PubSubLive() {
+		t.Fatal("expected PubSubLive() == true after Subscribe")
+	}
+
+	if _, err := creds.ResolveModelRoute(context.Background(), callerA, "gpt-4o"); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := creds.ResolveModelRoute(context.Background(), callerB, "gpt-4o"); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := creds.ModelCredentialAtVersion(context.Background(), "tnt_1", "mgw_1", "mga_1", st.providerUpdatedAt); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := creds.ResolveCredential(context.Background(), "ins_1", "abc123", "mdp_1"); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := creds.ResolveModelRoute(context.Background(), callerA, "gpt-4o"); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := creds.ModelCredentialAtVersion(context.Background(), "tnt_1", "mgw_1", "mga_1", st.providerUpdatedAt); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := creds.ResolveCredential(context.Background(), "ins_1", "abc123", "mdp_1"); err != nil {
+		t.Fatal(err)
+	}
+	if st.routeLoads.Load() != 4 || st.credLoads.Load() != 1 || st.provLoads.Load() != 1 {
+		t.Fatalf("expected cache hits when pubsub live: route=%d cred=%d prov=%d",
+			st.routeLoads.Load(), st.credLoads.Load(), st.provLoads.Load())
+	}
+
+	ck := modelCredCacheKey{tenantID: "tnt_1", providerID: "mgw_1", accountID: "mga_1", hasExpectedTime: true, expectedUnixNS: st.providerUpdatedAt.UTC().UnixNano()}
+	pk := providerCredCacheKey{tenantID: "tnt_1", providerID: "mdp_1"}
+	creds.credMu.Lock()
+	credBuf := creds.credCache[ck].secretBytes
+	creds.credMu.Unlock()
+	creds.provCredMu.Lock()
+	provBuf := creds.provCredCache[pk].keyBytes
+	creds.provCredMu.Unlock()
+
+	st.mu.Lock()
+	st.routeRevisionID = "mrr_remote_v2"
+	st.mu.Unlock()
+	pub.deliver("tnt_1")
+
+	waitUntil(t, 2*time.Second, "tnt_1 cache purge on remote pubsub message", func() bool {
+		creds.credMu.Lock()
+		nCred := len(creds.credCache)
+		creds.credMu.Unlock()
+		return nCred == 0
+	})
+	assertAllBytesZero(t, "remote pubsub tenant invalidation credBuf", credBuf)
+	assertAllBytesZero(t, "remote pubsub tenant invalidation provBuf", provBuf)
+
+	rtB, err := creds.ResolveModelRoute(context.Background(), callerB, "gpt-4o")
+	if err != nil || rtB.RevisionID != "mrr_v1" {
+		t.Fatalf("tnt_2 should remain cached on mrr_v1, got (%+v, %v)", rtB, err)
+	}
+	rtA, err := creds.ResolveModelRoute(context.Background(), callerA, "gpt-4o")
+	if err != nil || rtA.RevisionID != "mrr_remote_v2" {
+		t.Fatalf("tnt_1 should reload mrr_remote_v2, got (%+v, %v)", rtA, err)
+	}
+
+	pub.deliver("*")
+	waitUntil(t, 2*time.Second, "global cache purge on remote * message", func() bool {
+		creds.routeMu.Lock()
+		n := len(creds.routeCache)
+		creds.routeMu.Unlock()
+		return n == 0
+	})
+
+	if _, err := creds.ResolveModelRoute(context.Background(), callerA, "gpt-4o"); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := creds.ModelCredentialAtVersion(context.Background(), "tnt_1", "mgw_1", "mga_1", st.providerUpdatedAt); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := creds.ResolveCredential(context.Background(), "ins_1", "abc123", "mdp_1"); err != nil {
+		t.Fatal(err)
+	}
+	creds.credMu.Lock()
+	credBuf2 := creds.credCache[ck].secretBytes
+	creds.credMu.Unlock()
+	creds.provCredMu.Lock()
+	provBuf2 := creds.provCredCache[pk].keyBytes
+	creds.provCredMu.Unlock()
+
+	blockReconnect := make(chan struct{})
+	pub.disconnect(blockReconnect)
+
+	waitUntil(t, 2*time.Second, "fail-closed PubSubLive=false on LISTEN disconnect", func() bool {
+		return !creds.PubSubLive()
+	})
+	assertAllBytesZero(t, "LISTEN disconnect credBuf2", credBuf2)
+	assertAllBytesZero(t, "LISTEN disconnect provBuf2", provBuf2)
+	creds.routeMu.Lock()
+	routeLen := len(creds.routeCache)
+	creds.routeMu.Unlock()
+	if routeLen != 0 {
+		t.Fatalf("routeCache not purged on LISTEN disconnect (len=%d)", routeLen)
+	}
+
+	beforeR, beforeC, beforeP := st.routeLoads.Load(), st.credLoads.Load(), st.provLoads.Load()
+	for i := int64(1); i <= 2; i++ {
+		if _, err := creds.ResolveModelRoute(context.Background(), callerA, "gpt-4o"); err != nil {
+			t.Fatal(err)
+		}
+		if _, err := creds.ModelCredentialAtVersion(context.Background(), "tnt_1", "mgw_1", "mga_1", st.providerUpdatedAt); err != nil {
+			t.Fatal(err)
+		}
+		if _, err := creds.ResolveCredential(context.Background(), "ins_1", "abc123", "mdp_1"); err != nil {
+			t.Fatal(err)
+		}
+		if st.routeLoads.Load() != beforeR+i || st.credLoads.Load() != beforeC+i || st.provLoads.Load() != beforeP+i {
+			t.Fatalf("disconnected call %d did not bypass cache", i)
+		}
+	}
+
+	close(blockReconnect)
+	waitCtx2, cancel2 := context.WithTimeout(context.Background(), 2*time.Second)
+	defer cancel2()
+	if err := creds.WaitPubSubReady(waitCtx2); err != nil {
+		t.Fatalf("WaitPubSubReady after reconnect: %v", err)
+	}
+	beforeR = st.routeLoads.Load()
+	if _, err := creds.ResolveModelRoute(context.Background(), callerA, "gpt-4o"); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := creds.ResolveModelRoute(context.Background(), callerA, "gpt-4o"); err != nil {
+		t.Fatal(err)
+	}
+	if st.routeLoads.Load() != beforeR+1 {
+		t.Fatalf("expected cache hit after reconnect, got %d loads (want +1)", st.routeLoads.Load()-beforeR)
+	}
+}
+
+func TestModelGatewayCacheSlowQueryTTLClampedToLoadStartTime(t *testing.T) {
+	box := testSecretBox(t)
+	st := newSealedCredStore(t, box)
+	st.legacyProvAllowed = []string{"prj_1"}
+	clk := clocktest.New(time.Date(2026, 12, 25, 12, 0, 0, 0, time.UTC))
+	creds := NewCredentialService(st, box)
+	creds.SetClock(clk)
+	creds.SetCacheTTL(5 * time.Second)
+	creds.EnableSingleProcessCache()
+	defer func() { _ = creds.Close() }()
+
+	caller := gateway.Upstream{TenantID: "tnt_1", ProjectID: "prj_1"}
+
+	st.mu.Lock()
+	st.beforeRouteLoad = func(context.Context) { clk.Advance(3 * time.Second) }
+	st.beforeCredLoad = func(context.Context) { clk.Advance(3 * time.Second) }
+	st.beforeProvLoad = func(context.Context) { clk.Advance(3 * time.Second) }
+	st.mu.Unlock()
+
+	if _, err := creds.ResolveModelRoute(context.Background(), caller, "gpt-4o"); err != nil {
+		t.Fatal(err)
+	}
+	clk.Advance(time.Second)
+	if _, err := creds.ResolveModelRoute(context.Background(), caller, "gpt-4o"); err != nil {
+		t.Fatal(err)
+	}
+	if st.routeLoads.Load() != 1 {
+		t.Fatalf("expected cache hit at t=4s, routeLoads=%d", st.routeLoads.Load())
+	}
+	st.mu.Lock()
+	st.beforeRouteLoad = nil
+	st.mu.Unlock()
+	clk.Advance(time.Second)
+	if _, err := creds.ResolveModelRoute(context.Background(), caller, "gpt-4o"); err != nil {
+		t.Fatal(err)
+	}
+	if st.routeLoads.Load() != 2 {
+		t.Fatalf("expected cache miss at t=5s (startedAt+5s), routeLoads=%d", st.routeLoads.Load())
+	}
+
+	if _, err := creds.ModelCredentialAtVersion(context.Background(), "tnt_1", "mgw_1", "mga_1", st.providerUpdatedAt); err != nil {
+		t.Fatal(err)
+	}
+	clk.Advance(time.Second)
+	if _, err := creds.ModelCredentialAtVersion(context.Background(), "tnt_1", "mgw_1", "mga_1", st.providerUpdatedAt); err != nil {
+		t.Fatal(err)
+	}
+	if st.credLoads.Load() != 1 {
+		t.Fatalf("expected cred cache hit at +4s from start, credLoads=%d", st.credLoads.Load())
+	}
+	st.mu.Lock()
+	st.beforeCredLoad = nil
+	st.mu.Unlock()
+	clk.Advance(time.Second)
+	if _, err := creds.ModelCredentialAtVersion(context.Background(), "tnt_1", "mgw_1", "mga_1", st.providerUpdatedAt); err != nil {
+		t.Fatal(err)
+	}
+	if st.credLoads.Load() != 2 {
+		t.Fatalf("expected cred cache miss at +5s from start, credLoads=%d", st.credLoads.Load())
+	}
+
+	if _, err := creds.ResolveCredential(context.Background(), "ins_1", "abc123", "mdp_1"); err != nil {
+		t.Fatal(err)
+	}
+	clk.Advance(time.Second)
+	if _, err := creds.ResolveCredential(context.Background(), "ins_1", "abc123", "mdp_1"); err != nil {
+		t.Fatal(err)
+	}
+	if st.provLoads.Load() != 1 {
+		t.Fatalf("expected prov cache hit at +4s from start, provLoads=%d", st.provLoads.Load())
+	}
+	st.mu.Lock()
+	st.beforeProvLoad = nil
+	st.mu.Unlock()
+	clk.Advance(time.Second)
+	if _, err := creds.ResolveCredential(context.Background(), "ins_1", "abc123", "mdp_1"); err != nil {
+		t.Fatal(err)
+	}
+	if st.provLoads.Load() != 2 {
+		t.Fatalf("expected prov cache miss at +5s from start, provLoads=%d", st.provLoads.Load())
+	}
+
+	creds.InvalidateAll()
+	st.mu.Lock()
+	st.beforeRouteLoad = func(context.Context) { clk.Advance(6 * time.Second) }
+	st.beforeCredLoad = func(context.Context) { clk.Advance(6 * time.Second) }
+	st.beforeProvLoad = func(context.Context) { clk.Advance(6 * time.Second) }
+	st.mu.Unlock()
+	if _, err := creds.ResolveModelRoute(context.Background(), caller, "gpt-4o"); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := creds.ModelCredentialAtVersion(context.Background(), "tnt_1", "mgw_1", "mga_1", st.providerUpdatedAt); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := creds.ResolveCredential(context.Background(), "ins_1", "abc123", "mdp_1"); err != nil {
+		t.Fatal(err)
+	}
+	creds.routeMu.Lock()
+	rLen := len(creds.routeCache)
+	creds.routeMu.Unlock()
+	creds.credMu.Lock()
+	cLen := len(creds.credCache)
+	creds.credMu.Unlock()
+	creds.provCredMu.Lock()
+	pLen := len(creds.provCredCache)
+	creds.provCredMu.Unlock()
+	if rLen != 0 || cLen != 0 || pLen != 0 {
+		t.Fatalf("queries slower than TTL must not be cached: route=%d cred=%d prov=%d", rLen, cLen, pLen)
+	}
+}
+
+func TestModelGatewayCacheSingleflightEpochIsolationAndNoStaleReturn(t *testing.T) {
+	t.Run("ResolveModelRoute", func(t *testing.T) {
+		box := testSecretBox(t)
+		st := newSealedCredStore(t, box)
+		creds := NewCredentialService(st, box)
+		creds.SetCacheTTL(5 * time.Second)
+		creds.EnableSingleProcessCache()
+		defer func() { _ = creds.Close() }()
+
+		caller := gateway.Upstream{TenantID: "tnt_1", ProjectID: "prj_1"}
+		flight1Entered := make(chan struct{})
+		flight1Release := make(chan struct{})
+		var flight1Started atomic.Bool
+
+		st.mu.Lock()
+		st.routeRevisionID = "mrr_v1"
+		st.beforeRouteLoad = func(context.Context) {
+			if flight1Started.CompareAndSwap(false, true) {
+				close(flight1Entered)
+				<-flight1Release
+			}
+		}
+		st.mu.Unlock()
+
+		type res struct {
+			rt  gateway.ModelRoute
+			err error
+		}
+		res1Ch := make(chan res, 1)
+		go func() {
+			rt, err := creds.ResolveModelRoute(context.Background(), caller, "gpt-4o")
+			res1Ch <- res{rt, err}
+		}()
+
+		<-flight1Entered
+
+		st.mu.Lock()
+		st.routeRevisionID = "mrr_v2"
+		st.mu.Unlock()
+		creds.InvalidateTenant("tnt_1")
+
+		res2Ch := make(chan res, 1)
+		go func() {
+			rt, err := creds.ResolveModelRoute(context.Background(), caller, "gpt-4o")
+			res2Ch <- res{rt, err}
+		}()
+
+		select {
+		case r2 := <-res2Ch:
+			if r2.err != nil || r2.rt.RevisionID != "mrr_v2" {
+				t.Fatalf("concurrent request 2 got (%+v, %v), want mrr_v2", r2.rt, r2.err)
+			}
+		case <-time.After(2 * time.Second):
+			t.Fatal("request 2 coalesced onto stale flight 1 instead of running under new epoch")
+		}
+
+		close(flight1Release)
+		r1 := <-res1Ch
+		if r1.err != nil || r1.rt.RevisionID != "mrr_v2" {
+			t.Fatalf("request 1 after mid-flight invalidation got (%+v, %v), want fresh mrr_v2", r1.rt, r1.err)
+		}
+	})
+
+	t.Run("ModelCredentialAtVersion", func(t *testing.T) {
+		box := testSecretBox(t)
+		st := newSealedCredStore(t, box)
+		creds := NewCredentialService(st, box)
+		creds.SetCacheTTL(5 * time.Second)
+		creds.EnableSingleProcessCache()
+		defer func() { _ = creds.Close() }()
+
+		flight1Entered := make(chan struct{})
+		flight1Release := make(chan struct{})
+		var flight1Started atomic.Bool
+
+		st.mu.Lock()
+		st.beforeCredLoad = func(context.Context) {
+			if flight1Started.CompareAndSwap(false, true) {
+				close(flight1Entered)
+				<-flight1Release
+			}
+		}
+		st.mu.Unlock()
+
+		type res struct {
+			val string
+			err error
+		}
+		res1Ch := make(chan res, 1)
+		go func() {
+			c, err := creds.ModelCredentialAtVersion(context.Background(), "tnt_1", "mgw_1", "mga_1", st.providerUpdatedAt)
+			res1Ch <- res{c.Value, err}
+		}()
+
+		<-flight1Entered
+
+		enc2, aad2, err := sealSecretForDestination(box, "tnt_1", st.secretID, "sk-rotated-v2", st.boundDest)
+		if err != nil {
+			t.Fatal(err)
+		}
+		st.mu.Lock()
+		st.secretEnc = enc2
+		st.aadVersion = aad2
+		st.mu.Unlock()
+		creds.InvalidateTenant("tnt_1")
+
+		res2Ch := make(chan res, 1)
+		go func() {
+			c, err := creds.ModelCredentialAtVersion(context.Background(), "tnt_1", "mgw_1", "mga_1", st.providerUpdatedAt)
+			res2Ch <- res{c.Value, err}
+		}()
+
+		select {
+		case r2 := <-res2Ch:
+			if r2.err != nil || r2.val != "sk-rotated-v2" {
+				t.Fatalf("concurrent request 2 got (%q, %v), want sk-rotated-v2", r2.val, r2.err)
+			}
+		case <-time.After(2 * time.Second):
+			t.Fatal("request 2 coalesced onto stale credential flight 1")
+		}
+
+		close(flight1Release)
+		r1 := <-res1Ch
+		if r1.err != nil || r1.val != "sk-rotated-v2" {
+			t.Fatalf("request 1 after mid-flight rotation got (%q, %v), want sk-rotated-v2", r1.val, r1.err)
+		}
+	})
+
+	t.Run("ResolveCredential_LegacyProviderAuthRevocation", func(t *testing.T) {
+		box := testSecretBox(t)
+		st := newSealedCredStore(t, box)
+		st.legacyProvAllowed = []string{"prj_1"}
+		creds := NewCredentialService(st, box)
+		creds.SetCacheTTL(5 * time.Second)
+		creds.EnableSingleProcessCache()
+		defer func() { _ = creds.Close() }()
+
+		flight1Entered := make(chan struct{})
+		flight1Release := make(chan struct{})
+		var flight1Started atomic.Bool
+
+		st.mu.Lock()
+		st.beforeProvLoad = func(context.Context) {
+			if flight1Started.CompareAndSwap(false, true) {
+				close(flight1Entered)
+				<-flight1Release
+			}
+		}
+		st.mu.Unlock()
+
+		res1Ch := make(chan error, 1)
+		go func() {
+			_, err := creds.ResolveCredential(context.Background(), "ins_1", "abc123", "mdp_1")
+			res1Ch <- err
+		}()
+
+		<-flight1Entered
+
+		st.mu.Lock()
+		st.legacyProvAllowed = []string{"prj_other"}
+		st.mu.Unlock()
+		creds.InvalidateTenant("tnt_1")
+
+		res2Ch := make(chan error, 1)
+		go func() {
+			_, err := creds.ResolveCredential(context.Background(), "ins_1", "abc123", "mdp_1")
+			res2Ch <- err
+		}()
+
+		select {
+		case err2 := <-res2Ch:
+			if !errors.Is(err2, gateway.ErrCredentialDenied) {
+				t.Fatalf("concurrent request 2 after project revocation got %v, want ErrCredentialDenied", err2)
+			}
+		case <-time.After(2 * time.Second):
+			t.Fatal("request 2 coalesced onto stale /p/ credential flight 1")
+		}
+
+		close(flight1Release)
+		if err1 := <-res1Ch; !errors.Is(err1, gateway.ErrCredentialDenied) {
+			t.Fatalf("request 1 after mid-flight revocation got %v, want ErrCredentialDenied", err1)
+		}
+	})
+}
+
+func TestModelRouteDeepCloneMutationIsolation(t *testing.T) {
+	bTrue, bFalse := true, false
+	i32A, i32B := int32(4), int32(60)
+	i64Val := int64(4096)
+	iMin, iMax, iCap := 100, 5000, 2048
+	expTime := time.Date(2026, 12, 31, 0, 0, 0, 0, time.UTC)
+	baseURL, _ := url.Parse("https://user:pass@api.openai.com/v1")
+	protoURL, _ := url.Parse("https://proto.example.com/v1")
+	decURL, _ := url.Parse("https://decision.example.com/v1")
+
+	makeOriginal := func() gateway.ModelRoute {
+		return gateway.ModelRoute{
+			RouteGroupID: "mrg_deep",
+			ModelSlug:    "gpt-4o",
+			RevisionID:   "mrr_deep",
+			Strategy:     domain.RouteStrategyOrder,
+			Members: []route.Member{{
+				ProviderID:    "mgw_1",
+				Accounts:      []string{"mga_1", "mga_2"},
+				AccountLimits: map[string]route.Limits{"mga_1": {MaxConcurrency: 2, MaxRPM: 30}},
+				AccountQuotas: map[string]route.AccountQuota{"mga_1": {Known: true, UsedPercent: 12.5}},
+			}},
+			MemberIndexes: []int{0, 1},
+			BaseURLs:      map[string]*url.URL{"mgw_1": cloneURL(baseURL)},
+			ProviderURLs: map[string]map[wire.Protocol]gateway.ResolvedUpstreamURL{
+				"mgw_1": {
+					wire.Chat: {
+						URL:         cloneURL(protoURL),
+						AuthHeader:  "Authorization",
+						CloudConfig: domain.UpstreamCloudConfig{PluginOptions: map[string]bool{"opt_a": true}},
+					},
+				},
+			},
+			ProviderUpdatedAt: map[string]time.Time{"mgw_1": expTime},
+			AccountLimits:     map[string]domain.AccountLimits{"mga_1": {MaxConcurrency: clonePtr(&i32A), MaxRPM: clonePtr(&i32B)}},
+			AccountMeta:       map[string]gateway.AccountRouteMeta{"mga_1": {PlanType: "pro", TokenExpiresAt: clonePtr(&expTime)}},
+			Prices:            []*gateway.ModelPriceSnapshot{{CatalogEntryID: "mce_1", Price: domain.ModelPrice{Currency: "USD", InputPerMTok: "2.5"}}},
+			Skipped:           []gateway.SkippedMember{{ProviderID: "mgw_skip", Reason: "disabled"}},
+			PIIMasking:        true,
+			PIIConfig: &domain.PIIMaskingConfig{
+				Emails:         clonePtr(&bTrue),
+				Phones:         clonePtr(&bTrue),
+				IPs:            clonePtr(&bFalse),
+				Secrets:        clonePtr(&bTrue),
+				CreditCards:    clonePtr(&bTrue),
+				NationalIDs:    clonePtr(&bFalse),
+				CustomTerms:    []string{"ACME-SECRET", "PROJECT-X"},
+				AllowlistTerms: []string{"public@example.com"},
+			},
+			ContentRoutingEnabled: true,
+			ContentRouting: &domain.ContentRoutingPolicy{
+				Rules: []domain.ContentRoutingRule{{
+					ID:                "crr_1",
+					Name:              "code",
+					HasTools:          clonePtr(&bTrue),
+					HasImages:         clonePtr(&bFalse),
+					MinMessageChars:   clonePtr(&iMin),
+					MaxMessageChars:   clonePtr(&iMax),
+					Keywords:          []string{"refactor", "sql"},
+					TargetMemberIndex: 0,
+				}},
+				DecisionModel: &domain.DecisionModelConfig{
+					ProviderID:   "mgw_1",
+					BackendModel: "gpt-4o-mini",
+					Protocol:     domain.GatewayProtocolChat,
+					TimeoutMS:    1500,
+					Hints:        []string{"prefer-fast"},
+				},
+			},
+			DecisionTarget: &gateway.DecisionTarget{
+				ProviderID:  "mgw_1",
+				BaseURL:     cloneURL(decURL),
+				CloudConfig: domain.UpstreamCloudConfig{PluginOptions: map[string]bool{"dec_opt": true}},
+				Accounts:    []string{"mga_1"},
+				Hints:       []string{"hint_1"},
+				Price:       &gateway.ModelPriceSnapshot{CatalogEntryID: "mce_dec", Price: domain.ModelPrice{Currency: "USD", InputPerMTok: "0.1"}},
+			},
+			Policies: []domain.ModelGatewayPolicy{{
+				ID:       "mgp_1",
+				TenantID: "tnt_1",
+				Name:     "strict-policy",
+				Enabled:  true,
+				Priority: 10,
+				Mode:     domain.PolicyModeEnforce,
+				Conditions: domain.ModelGatewayPolicyConditions{
+					CallerKinds:     []string{domain.LLMCallerInstance},
+					ProjectIDs:      []string{"prj_1"},
+					RouteGroupIDs:   []string{"mrg_deep"},
+					ModelSlugs:      []string{"gpt-4o"},
+					Protocols:       []string{domain.GatewayProtocolChat},
+					Stream:          clonePtr(&bTrue),
+					RequestBytesGT:  clonePtr(&i64Val),
+					TimeWindowUTC:   &domain.PolicyTimeWindowUTC{StartHour: 9, EndHour: 17},
+					HasTools:        clonePtr(&bTrue),
+					HasImages:       clonePtr(&bFalse),
+					MinMessageChars: clonePtr(&iMin),
+					MaxMessageChars: clonePtr(&iMax),
+					PromptRegexes:   []string{"secret-[0-9]+"},
+				},
+				Actions: domain.ModelGatewayPolicyActions{
+					CapMaxTokens:      clonePtr(&iCap),
+					PreferProviderIDs: []string{"mgw_1"},
+					InjectSystemPrompt: &domain.PolicySystemPromptAction{
+						Mode:    domain.PolicySystemPromptPrepend,
+						Content: "Follow corporate policy.",
+					},
+				},
+			}},
+		}
+	}
+
+	box := testSecretBox(t)
+	st := newSealedCredStore(t, box)
+	clk := clocktest.New(time.Date(2026, 12, 25, 12, 0, 0, 0, time.UTC))
+	creds := NewCredentialService(st, box)
+	creds.SetClock(clk)
+	creds.SetCacheTTL(5 * time.Second)
+	creds.EnableSingleProcessCache()
+	defer func() { _ = creds.Close() }()
+
+	orig := makeOriginal()
+	rk := modelRouteCacheKey{tenantID: "tnt_1", projectID: "prj_1", model: "gpt-4o"}
+	g, te := creds.epochs("tnt_1")
+	creds.putCachedRoute(rk, orig, clk.Now().Add(5*time.Second), clk.Now(), g, te)
+
+	got1, ok := creds.getCachedRoute(rk, clk.Now())
+	if !ok {
+		t.Fatal("expected cached route hit")
+	}
+
+	got1.Members[0].Accounts[0] = "MUTATED"
+	got1.Members[0].AccountLimits["mga_1"] = route.Limits{MaxConcurrency: 999}
+	got1.Members[0].AccountQuotas["mga_1"] = route.AccountQuota{UsedPercent: 99.9}
+	got1.MemberIndexes[0] = 999
+	got1.BaseURLs["mgw_1"].Host = "evil.example"
+	got1.BaseURLs["mgw_1"].User = url.User("evil")
+	got1.ProviderURLs["mgw_1"][wire.Chat].URL.Host = "evil.example"
+	got1.ProviderURLs["mgw_1"][wire.Chat].CloudConfig.PluginOptions["opt_a"] = false
+	got1.ProviderUpdatedAt["mgw_1"] = time.Time{}
+	*got1.AccountLimits["mga_1"].MaxConcurrency = 999
+	*got1.AccountLimits["mga_1"].MaxRPM = 999
+	*got1.AccountMeta["mga_1"].TokenExpiresAt = time.Time{}
+	got1.Prices[0].Price.InputPerMTok = "9999"
+	got1.Skipped[0].Reason = "MUTATED"
+
+	*got1.PIIConfig.Emails = false
+	*got1.PIIConfig.Phones = false
+	*got1.PIIConfig.IPs = true
+	*got1.PIIConfig.Secrets = false
+	*got1.PIIConfig.CreditCards = false
+	*got1.PIIConfig.NationalIDs = true
+	got1.PIIConfig.CustomTerms[0] = "MUTATED"
+	got1.PIIConfig.AllowlistTerms[0] = "MUTATED"
+
+	*got1.ContentRouting.Rules[0].HasTools = false
+	*got1.ContentRouting.Rules[0].HasImages = true
+	*got1.ContentRouting.Rules[0].MinMessageChars = 999
+	*got1.ContentRouting.Rules[0].MaxMessageChars = 999
+	got1.ContentRouting.Rules[0].Keywords[0] = "MUTATED"
+	got1.ContentRouting.DecisionModel.BackendModel = "MUTATED"
+	got1.ContentRouting.DecisionModel.Hints[0] = "MUTATED"
+
+	got1.DecisionTarget.BaseURL.Host = "evil.example"
+	got1.DecisionTarget.CloudConfig.PluginOptions["dec_opt"] = false
+	got1.DecisionTarget.Accounts[0] = "MUTATED"
+	got1.DecisionTarget.Hints[0] = "MUTATED"
+	got1.DecisionTarget.Price.Price.InputPerMTok = "9999"
+
+	got1.Policies[0].Conditions.CallerKinds[0] = "MUTATED"
+	got1.Policies[0].Conditions.ProjectIDs[0] = "MUTATED"
+	got1.Policies[0].Conditions.RouteGroupIDs[0] = "MUTATED"
+	got1.Policies[0].Conditions.ModelSlugs[0] = "MUTATED"
+	got1.Policies[0].Conditions.Protocols[0] = "MUTATED"
+	*got1.Policies[0].Conditions.Stream = false
+	*got1.Policies[0].Conditions.RequestBytesGT = 999999
+	got1.Policies[0].Conditions.TimeWindowUTC.StartHour = 23
+	*got1.Policies[0].Conditions.HasTools = false
+	*got1.Policies[0].Conditions.HasImages = true
+	*got1.Policies[0].Conditions.MinMessageChars = 999
+	*got1.Policies[0].Conditions.MaxMessageChars = 999
+	got1.Policies[0].Conditions.PromptRegexes[0] = "MUTATED"
+	*got1.Policies[0].Actions.CapMaxTokens = 1
+	got1.Policies[0].Actions.PreferProviderIDs[0] = "MUTATED"
+	got1.Policies[0].Actions.InjectSystemPrompt.Content = "MUTATED"
+
+	got2, ok := creds.getCachedRoute(rk, clk.Now())
+	if !ok {
+		t.Fatal("expected second cached route hit")
+	}
+	if !reflect.DeepEqual(got2, makeOriginal()) {
+		t.Fatalf("cached ModelRoute was mutated through returned copy!\ngot:  %+v\nwant: %+v", got2, makeOriginal())
+	}
+
+	pk := providerCredCacheKey{tenantID: "tnt_1", providerID: "mdp_1"}
+	creds.putCachedProviderCred(pk, []string{"prj_1"}, []string{"prj_key_1"}, baseURL, true, []byte("sk-p"), clk.Now().Add(5*time.Second), clk.Now(), g, te)
+	a1, ka1, u1, _, _, ok := creds.getCachedProviderCred(pk, clk.Now())
+	if !ok {
+		t.Fatal("expected cached provider cred hit")
+	}
+	a1[0] = "MUTATED"
+	ka1[0] = "MUTATED"
+	u1.Host = "evil.example"
+
+	a2, ka2, u2, _, _, ok := creds.getCachedProviderCred(pk, clk.Now())
+	if !ok {
+		t.Fatal("expected second cached provider cred hit")
+	}
+	if !reflect.DeepEqual(a2, []string{"prj_1"}) || !reflect.DeepEqual(ka2, []string{"prj_key_1"}) || u2.Host != "api.openai.com" {
+		t.Fatalf("/p/ cached provider cred was mutated: allowed=%v keyAllowed=%v host=%q", a2, ka2, u2.Host)
+	}
+}
+
+func TestModelGatewayCacheSweeperZeroizesIdleExpiredCredentials(t *testing.T) {
+	box := testSecretBox(t)
+	st := newSealedCredStore(t, box)
+	st.legacyProvAllowed = []string{"prj_1"}
+	clk := clocktest.New(time.Date(2026, 12, 25, 12, 0, 0, 0, time.UTC))
+	creds := NewCredentialService(st, box)
+	creds.SetClock(clk)
+	creds.SetCacheTTL(5 * time.Second)
+	creds.SetCacheSweepInterval(10 * time.Millisecond)
+	creds.EnableSingleProcessCache()
+	defer func() { _ = creds.Close() }()
+
+	caller := gateway.Upstream{TenantID: "tnt_1", ProjectID: "prj_1"}
+	if _, err := creds.ResolveModelRoute(context.Background(), caller, "gpt-4o"); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := creds.ModelCredentialAtVersion(context.Background(), "tnt_1", "mgw_1", "mga_1", st.providerUpdatedAt); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := creds.ResolveCredential(context.Background(), "ins_1", "abc123", "mdp_1"); err != nil {
+		t.Fatal(err)
+	}
+
+	ck := modelCredCacheKey{tenantID: "tnt_1", providerID: "mgw_1", accountID: "mga_1", hasExpectedTime: true, expectedUnixNS: st.providerUpdatedAt.UTC().UnixNano()}
+	pk := providerCredCacheKey{tenantID: "tnt_1", providerID: "mdp_1"}
+	creds.credMu.Lock()
+	credSlice := creds.credCache[ck].secretBytes
+	creds.credMu.Unlock()
+	creds.provCredMu.Lock()
+	provSlice := creds.provCredCache[pk].keyBytes
+	creds.provCredMu.Unlock()
+
+	clk.Advance(6 * time.Second)
+
+	waitUntil(t, 2*time.Second, "sweeper to purge expired idle caches", func() bool {
+		creds.routeMu.Lock()
+		rLen := len(creds.routeCache)
+		creds.routeMu.Unlock()
+		creds.credMu.Lock()
+		cLen := len(creds.credCache)
+		creds.credMu.Unlock()
+		creds.provCredMu.Lock()
+		pLen := len(creds.provCredCache)
+		creds.provCredMu.Unlock()
+		return rLen == 0 && cLen == 0 && pLen == 0
+	})
+	assertAllBytesZero(t, "sweeper idle credSlice", credSlice)
+	assertAllBytesZero(t, "sweeper idle provSlice", provSlice)
+}
+
+func TestModelGatewayCacheCloseBlocksInFlightRepopulation(t *testing.T) {
+	box := testSecretBox(t)
+	st := newSealedCredStore(t, box)
+	st.legacyProvAllowed = []string{"prj_1"}
+	clk := clocktest.New(time.Date(2026, 12, 25, 12, 0, 0, 0, time.UTC))
+	creds := NewCredentialService(st, box)
+	creds.SetClock(clk)
+	creds.SetCacheTTL(5 * time.Second)
+	creds.EnableSingleProcessCache()
+
+	credEntered := make(chan struct{})
+	credRelease := make(chan struct{})
+	provEntered := make(chan struct{})
+	provRelease := make(chan struct{})
+	var credOnce, provOnce sync.Once
+	st.mu.Lock()
+	st.beforeCredLoad = func(context.Context) {
+		credOnce.Do(func() {
+			close(credEntered)
+			<-credRelease
+		})
+	}
+	st.beforeProvLoad = func(context.Context) {
+		provOnce.Do(func() {
+			close(provEntered)
+			<-provRelease
+		})
+	}
+	st.mu.Unlock()
+
+	credDone := make(chan error, 1)
+	go func() {
+		_, err := creds.ModelCredentialAtVersion(context.Background(), "tnt_1", "mgw_1", "mga_1", st.providerUpdatedAt)
+		credDone <- err
+	}()
+	provDone := make(chan error, 1)
+	go func() {
+		_, err := creds.ResolveCredential(context.Background(), "ins_1", "abc123", "mdp_1")
+		provDone <- err
+	}()
+
+	<-credEntered
+	<-provEntered
+
+	if err := creds.Close(); err != nil {
+		t.Fatal(err)
+	}
+	close(credRelease)
+	close(provRelease)
+	if err := <-credDone; err != nil {
+		t.Fatal(err)
+	}
+	if err := <-provDone; err != nil {
+		t.Fatal(err)
+	}
+
+	g, te := creds.epochs("tnt_1")
+	creds.putCachedCred(modelCredCacheKey{tenantID: "tnt_1", providerID: "mgw_1", accountID: "mga_1"}, []byte("sk-late"), st.boundDest, st.secretID, st.secretUpdatedAt, st.providerUpdatedAt, clk.Now().Add(5*time.Second), clk.Now(), g, te)
+	creds.putCachedProviderCred(providerCredCacheKey{tenantID: "tnt_1", providerID: "mdp_1"}, []string{"prj_1"}, nil, nil, true, []byte("sk-late-p"), clk.Now().Add(5*time.Second), clk.Now(), g, te)
+
+	creds.credMu.Lock()
+	cLen := len(creds.credCache)
+	creds.credMu.Unlock()
+	creds.provCredMu.Lock()
+	pLen := len(creds.provCredCache)
+	creds.provCredMu.Unlock()
+	if cLen != 0 || pLen != 0 {
+		t.Fatalf("closed cache must never be repopulated by in-flight or late loads: cred=%d prov=%d", cLen, pLen)
+	}
+}
+
+type mockDeviceSigninStore struct {
+	box        *secret.Box
+	tenantID   string
+	signinID   string
+	providerID string
+	stateEnc   []byte
+	now        time.Time
+}
+
+func (m *mockDeviceSigninStore) Queries() *sqlc.Queries { return sqlc.New(m) }
+func (m *mockDeviceSigninStore) WithTx(ctx context.Context, fn func(*sqlc.Queries) error) error {
+	return m.WithScope(ctx, store.Scope{}, fn)
+}
+
+func (m *mockDeviceSigninStore) WithScope(ctx context.Context, sc store.Scope, fn func(*sqlc.Queries) error) error {
+	return m.WithScopeTx(ctx, sc, func(q *sqlc.Queries, _ pgx.Tx) error { return fn(q) })
+}
+
+func (m *mockDeviceSigninStore) WithScopeTx(_ context.Context, _ store.Scope, fn func(*sqlc.Queries, pgx.Tx) error) error {
+	return fn(sqlc.New(m), nil)
+}
+
+func (m *mockDeviceSigninStore) Exec(context.Context, string, ...any) (pgconn.CommandTag, error) {
+	return pgconn.NewCommandTag("INSERT 0 1"), nil
+}
+
+func (m *mockDeviceSigninStore) Query(context.Context, string, ...any) (pgx.Rows, error) {
+	return &genericSliceRows{}, nil
+}
+
+func (m *mockDeviceSigninStore) QueryRow(_ context.Context, query string, args ...any) pgx.Row {
+	switch {
+	case strings.Contains(query, "-- name: GetModelGatewaySubscriptionSignin"):
+		return genericSingleRow{vals: []any{
+			m.signinID, m.tenantID, m.providerID,
+			pgtype.Text{},
+			domain.UpstreamCopilot, domain.SigninFlowDeviceCode, "", "copilot-acct",
+			"ABCD-1234", "https://github.com/login/device", "", m.stateEnc,
+			int32(5), int32(0), domain.SigninStatusWaiting, "",
+			pgtype.Text{String: "usr_1", Valid: true},
+			ts(m.now),
+			ts(m.now.Add(10 * time.Minute)),
+			pgtype.Text{String: "usr_1", Valid: true},
+			ts(m.now), ts(m.now),
+		}}
+	case strings.Contains(query, "-- name: GetModelGatewaySettings"):
+		return genericSingleRow{vals: []any{[]byte(`{"allow_subscription_providers":true}`)}}
+	case strings.Contains(query, "-- name: GetTenantSecurityPolicy"):
+		return genericSingleRow{vals: []any{[]byte(`{"model_gateway_subscription_providers":true}`)}}
+	case strings.Contains(query, "-- name: FindSubscriptionAccountByExternalRef"):
+		return genericSingleRow{err: pgx.ErrNoRows}
+	case strings.Contains(query, "-- name: CreateModelGatewaySecret"):
+		return genericSingleRow{vals: []any{
+			args[0].(string), m.tenantID, domain.SecretScopeTenant, "", "",
+			args[2].(string), domain.SecretTypeAPIKey, "", "", args[3].(string),
+			args[4].([]byte), args[5].(string), []string(nil), args[6].(pgtype.Text),
+			ts(m.now), ts(m.now), args[7].(string), int64(1),
+			pgtype.Text{},
+			args[8].(string), args[9].(int16),
+		}}
+	case strings.Contains(query, "-- name: CreateSubscriptionGatewayAccountIfLabelFree"):
+		return genericSingleRow{vals: []any{
+			args[0].(string), m.tenantID, m.providerID, args[3].(pgtype.Text),
+			args[4].(string), args[5].(string), args[6].(string), args[7].(string),
+			args[11].(pgtype.Timestamptz), args[10].([]byte), args[14].(pgtype.Text),
+			ts(m.now), ts(m.now),
+			pgtype.Int4{},
+			pgtype.Int4{},
+			args[8].(string), args[9].(pgtype.Timestamptz), int64(1), "",
+			args[12].(pgtype.Text), args[13].(pgtype.Timestamptz),
+		}}
+	case strings.Contains(query, "-- name: CompleteModelGatewaySubscriptionSignin"):
+		return genericSingleRow{vals: []any{
+			m.signinID, m.tenantID, m.providerID, args[0].(pgtype.Text),
+			domain.UpstreamCopilot, domain.SigninFlowDeviceCode, "", "copilot-acct",
+			"ABCD-1234", "https://github.com/login/device", "", m.stateEnc,
+			int32(5), int32(0), domain.SigninStatusCompleted, "",
+			pgtype.Text{String: "usr_1", Valid: true},
+			ts(m.now),
+			ts(m.now.Add(10 * time.Minute)),
+			pgtype.Text{String: "usr_1", Valid: true},
+			ts(m.now), ts(m.now),
+		}}
+	}
+	return genericSingleRow{err: pgx.ErrNoRows}
+}
+
+type stubReadySubscriptionTransport struct {
+	SubscriptionTransport
+	resp gateway.SubscriptionPollDeviceResponse
+}
+
+func (s *stubReadySubscriptionTransport) PollSubscriptionDevice(context.Context, gateway.SubscriptionPollDeviceRequest) (gateway.SubscriptionPollDeviceResponse, error) {
+	return s.resp, nil
+}
+
+func TestPollSingleDeviceSigninExplicitlyInvalidatesTenantCache(t *testing.T) {
+	box := testSecretBox(t)
+	now := time.Date(2026, 12, 25, 12, 0, 0, 0, time.UTC)
+	clk := clocktest.New(now)
+
+	pub := &fakeModelGatewayPubSub{}
+	SetModelGatewayCachePublisher(pub)
+	t.Cleanup(func() { SetModelGatewayCachePublisher(nil) })
+
+	credStore := newSealedCredStore(t, box)
+	creds := NewCredentialService(credStore, box)
+	creds.SetClock(clk)
+	creds.SetCacheTTL(5 * time.Second)
+	creds.EnableSingleProcessCache()
+	defer func() { _ = creds.Close() }()
+
+	if _, err := creds.ResolveModelRoute(context.Background(), gateway.Upstream{TenantID: "tnt_1", ProjectID: "prj_1"}, "gpt-4o"); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := creds.ResolveModelRoute(context.Background(), gateway.Upstream{TenantID: "tnt_2", ProjectID: "prj_2"}, "gpt-4o"); err != nil {
+		t.Fatal(err)
+	}
+
+	rawState, _ := json.Marshal(signinEncryptedState{DeviceID: "dev_1", UserCode: "ABCD-1234"})
+	stateEnc, err := box.Seal(rawState, signinStatePurpose("tnt_1", "mgs_1"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	signinStore := &mockDeviceSigninStore{
+		box:        box,
+		tenantID:   "tnt_1",
+		signinID:   "mgs_1",
+		providerID: "mgw_1",
+		stateEnc:   stateEnc,
+		now:        now,
+	}
+	tr := &stubReadySubscriptionTransport{
+		resp: gateway.SubscriptionPollDeviceResponse{
+			OK:                true,
+			Status:            "ready",
+			CredentialJSON:    `{"access_token":"ghu_test_token_1234"}`,
+			ExternalAccountID: "ext_acct_1",
+			DisplayIdentity:   "dev@example.com",
+			PlanType:          "pro",
+		},
+	}
+	svc := NewModelGatewayService(signinStore, audit.NewRecorder(clk), box).
+		WithSubscriptionTransport(tr)
+
+	svc.pollSingleDeviceSignin(context.Background(), tr, "tnt_1", "mgs_1", now)
+
+	evs := pub.events()
+	if len(evs) != 1 || evs[0] != (publishedCacheEvent{ModelGatewayCacheChannel, "tnt_1"}) {
+		t.Fatalf("expected explicit pubsub invalidation for tnt_1, got %+v", evs)
+	}
+	creds.routeMu.Lock()
+	_, hasTnt1 := creds.routeCache[modelRouteCacheKey{tenantID: "tnt_1", projectID: "prj_1", model: "gpt-4o"}]
+	_, hasTnt2 := creds.routeCache[modelRouteCacheKey{tenantID: "tnt_2", projectID: "prj_2", model: "gpt-4o"}]
+	creds.routeMu.Unlock()
+	if hasTnt1 {
+		t.Fatal("tnt_1 route cache was NOT invalidated after pollSingleDeviceSignin completed")
+	}
+	if !hasTnt2 {
+		t.Fatal("tnt_2 route cache should remain intact after tnt_1 device signin")
+	}
 }

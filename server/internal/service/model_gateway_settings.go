@@ -195,6 +195,6 @@ func (s *PlatformService) UpdateModelGatewaySettings(ctx context.Context, in Mod
 	if err != nil {
 		return domain.ModelGatewaySettings{}, fmt.Errorf("update model gateway settings: %w", err)
 	}
-	notifyModelGatewayConfigChanged("")
+	notifyModelGatewayConfigChanged(ctx, s.store, "")
 	return out, nil
 }

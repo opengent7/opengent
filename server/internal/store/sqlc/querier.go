@@ -583,14 +583,6 @@ type Querier interface {
 	GetProject(ctx context.Context, arg GetProjectParams) (Project, error)
 	GetProjectCounts(ctx context.Context, arg GetProjectCountsParams) (GetProjectCountsRow, error)
 	GetProjectLLMBudget(ctx context.Context, arg GetProjectLLMBudgetParams) (ProjectLlmBudget, error)
-	// 混合小时汇总 + 原始尾部预算窗口：
-	// 1. 仅当 month_start 与 day_start 均按 UTC 整点对齐，且本租户已存在 llm_usage_hourly 行时启用小时汇总；
-	// 2. 水位线 watermark 取 (max(period_start) - 1h)、(date_trunc('hour', now(), 'UTC') - 2h) 与 date_trunc('hour', before, 'UTC')
-	//    三者的最小值（不低于 month_start），确保：
-	//    - 闭合 RollupTenant 重算边界与 MarkLateModelUsageHour 两小时门槛之间的窗口；
-	//    - 不包含 before 所在不完整小时的后续事件；
-	// 3. [month_start, watermark) 内的脏标记小时（llm_usage_rollup_marks）从小时汇总排除并回退到原始事件逐小时范围扫描，
-	//    保证零漏算、零重算且避免单个历史脏标记拉回整月扫描。
 	GetProjectLLMUsageBudgetWindow(ctx context.Context, arg GetProjectLLMUsageBudgetWindowParams) (GetProjectLLMUsageBudgetWindowRow, error)
 	GetProjectMemberRole(ctx context.Context, arg GetProjectMemberRoleParams) (string, error)
 	// 创建实例分享前对项目成员行加共享锁，与移除项目成员的 DELETE project_members 串行化，防止并发创建分享逃逸吊销。

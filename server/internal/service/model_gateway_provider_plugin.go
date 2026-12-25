@@ -550,7 +550,7 @@ func (s *ModelGatewayProviderPluginService) Install(ctx context.Context, in Inst
 	if err != nil {
 		return domain.MagpieProviderPlugin{}, fmt.Errorf("persist provider plugin: %w", err)
 	}
-	notifyModelGatewayConfigChanged(out.TenantID)
+	notifyModelGatewayConfigChanged(ctx, s.store, out.TenantID)
 	return out, nil
 }
 
@@ -644,7 +644,7 @@ func (s *ModelGatewayProviderPluginService) Sync(ctx context.Context, id string)
 	if err != nil {
 		return domain.MagpieProviderPlugin{}, fmt.Errorf("sync provider plugin %s: %w", id, err)
 	}
-	notifyModelGatewayConfigChanged(out.TenantID)
+	notifyModelGatewayConfigChanged(ctx, s.store, out.TenantID)
 	return out, nil
 }
 
@@ -700,7 +700,7 @@ func (s *ModelGatewayProviderPluginService) Update(ctx context.Context, id strin
 	if err != nil {
 		return domain.MagpieProviderPlugin{}, fmt.Errorf("update provider plugin %s: %w", id, err)
 	}
-	notifyModelGatewayConfigChanged(out.TenantID)
+	notifyModelGatewayConfigChanged(ctx, s.store, out.TenantID)
 	if optionsChanged && s.runtime != nil && out.Status != domain.ProviderPluginStatusDisabled {
 		if synced, serr := s.Sync(ctx, id); serr == nil {
 			return synced, nil
@@ -775,7 +775,7 @@ func (s *ModelGatewayProviderPluginService) Delete(ctx context.Context, id strin
 		return err
 	}
 	if evictTenantID != "" {
-		notifyModelGatewayConfigChanged(evictTenantID)
+		notifyModelGatewayConfigChanged(ctx, s.store, evictTenantID)
 	}
 	if evictTenantID != "" && evictSpec != "" {
 		if evictor, ok := s.runtime.(magpiePluginEvictor); ok && evictor != nil {
@@ -1115,7 +1115,7 @@ func (s *ModelGatewayProviderPluginService) persistPluginAccount(
 		return nil, err
 	}
 	if changedTenantID != "" {
-		notifyModelGatewayConfigChanged(changedTenantID)
+		notifyModelGatewayConfigChanged(ctx, s.store, changedTenantID)
 	}
 	return out, nil
 }

@@ -115,7 +115,7 @@ func withGatewayChange(ctx context.Context, st Store, syncer CapabilitySyncer, a
 		return syncer.EnqueueCapabilitySync(ctx, tx, sc.TenantID, "")
 	})
 	if err == nil && changedTenantID != "" {
-		notifyModelGatewayConfigChanged(changedTenantID)
+		notifyModelGatewayConfigChanged(ctx, st, changedTenantID)
 	}
 	return err
 }

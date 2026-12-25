@@ -569,7 +569,7 @@ func (s *SecretService) Update(ctx context.Context, id string, in SecretInput) (
 		return SecretView{}, fmt.Errorf("update secret: %w", err)
 	}
 	if updatedTenantID != "" {
-		notifyModelGatewayConfigChanged(updatedTenantID)
+		notifyModelGatewayConfigChanged(ctx, s.store, updatedTenantID)
 	}
 	return out, nil
 }
@@ -647,7 +647,7 @@ func (s *SecretService) Delete(ctx context.Context, id string) error {
 		return fmt.Errorf("delete secret: %w", err)
 	}
 	if deletedTenantID != "" {
-		notifyModelGatewayConfigChanged(deletedTenantID)
+		notifyModelGatewayConfigChanged(ctx, s.store, deletedTenantID)
 	}
 	return nil
 }

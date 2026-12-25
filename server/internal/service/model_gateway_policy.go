@@ -245,7 +245,7 @@ func (s *ModelGatewayPolicyService) Create(ctx context.Context, in ModelGatewayP
 		return nil
 	})
 	if err == nil && changedTenantID != "" {
-		notifyModelGatewayConfigChanged(changedTenantID)
+		notifyModelGatewayConfigChanged(ctx, s.store, changedTenantID)
 	}
 	return out, err
 }
@@ -358,7 +358,7 @@ func (s *ModelGatewayPolicyService) Update(ctx context.Context, id string, in Mo
 		return nil
 	})
 	if err == nil && changedTenantID != "" {
-		notifyModelGatewayConfigChanged(changedTenantID)
+		notifyModelGatewayConfigChanged(ctx, s.store, changedTenantID)
 	}
 	return out, err
 }
@@ -388,7 +388,7 @@ func (s *ModelGatewayPolicyService) Delete(ctx context.Context, id string) error
 		})
 	})
 	if err == nil && changedTenantID != "" {
-		notifyModelGatewayConfigChanged(changedTenantID)
+		notifyModelGatewayConfigChanged(ctx, s.store, changedTenantID)
 	}
 	return err
 }

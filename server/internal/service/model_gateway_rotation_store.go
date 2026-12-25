@@ -137,7 +137,7 @@ func (s *CredentialService) StoreRotatedKey(ctx context.Context, tenantID string
 	})
 	if err == nil {
 		s.InvalidateTenant(tenantID)
-		notifyModelGatewayConfigChanged(tenantID)
+		notifyModelGatewayConfigChanged(ctx, s.store, tenantID)
 	}
 	return err
 }

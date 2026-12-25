@@ -9,6 +9,7 @@ import (
 	"net/url"
 	"slices"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	"github.com/jackc/pgx/v5"
@@ -35,6 +36,26 @@ type CredentialService struct {
 
 	cacheTTL        time.Duration
 	cacheMaxEntries int
+
+	closed             atomic.Bool
+	singleProcessCache atomic.Bool
+	pubsubAttached     atomic.Bool
+	pubsubLive         atomic.Bool
+	globalEpoch        atomic.Uint64
+	tenantEpochs       sync.Map
+
+	pubsubMu          sync.Mutex
+	pubsubCancel      context.CancelFunc
+	pubsubDone        chan struct{}
+	pubsubReadyCh     chan struct{}
+	pubsubReadyClosed bool
+	ownedPubSubClose  func()
+
+	sweeperMu      sync.Mutex
+	sweeperStarted bool
+	sweeperStop    chan struct{}
+	sweeperDone    chan struct{}
+	sweepInterval  time.Duration
 
 	routeMu    sync.Mutex
 	routeCache map[modelRouteCacheKey]*routeCacheEntry
@@ -99,9 +120,8 @@ func (s *CredentialService) ResolveCredential(ctx context.Context, instanceID, c
 	if err := ctx.Err(); err != nil {
 		return meta, err
 	}
-	ttl := s.effectiveCacheTTL()
 	key := providerCredCacheKey{tenantID: inst.TenantID, providerID: providerID}
-	if ttl > 0 {
+	if s.cacheActive() {
 		if allowed, keyAllowed, baseURL, bearer, keyVal, ok := s.getCachedProviderCred(key, s.now()); ok {
 			meta.ProviderID = providerID
 			if !domain.ProjectAllowed(allowed, inst.ProjectID) || !domain.ProjectAllowed(keyAllowed, inst.ProjectID) {
@@ -118,8 +138,9 @@ func (s *CredentialService) ResolveCredential(ctx context.Context, instanceID, c
 		bearer               bool
 		keyVal               string
 	}
-	load := func(loadCtx context.Context) (providerCredLoaded, error) {
-		genGlobal, genTenant := gatewayCacheBus.epochs(inst.TenantID)
+	load := func(loadCtx context.Context, writeCache bool, genGlobal, genTenant uint64) (providerCredLoaded, error) {
+		startedAt := s.now()
+		ttl := s.effectiveCacheTTL()
 		var p sqlc.GetModelProviderWithKeyRow
 		err := s.store.WithScope(loadCtx, store.Scope{TenantID: inst.TenantID, ReadOnly: true}, func(q *sqlc.Queries) error {
 			var err error
@@ -137,39 +158,77 @@ func (s *CredentialService) ResolveCredential(ctx context.Context, instanceID, c
 			return providerCredLoaded{}, err
 		}
 		defer clear(keyBytes)
-		if ttl > 0 {
-			s.putCachedProviderCred(key, p.AllowedProjectIds, p.KeyAllowedProjectIds, up.BaseURL, up.Bearer, keyBytes, s.now(), ttl, genGlobal, genTenant)
+		if writeCache && ttl > 0 {
+			s.putCachedProviderCred(key, p.AllowedProjectIds, p.KeyAllowedProjectIds, up.BaseURL, up.Bearer, keyBytes, startedAt.Add(ttl), s.now(), genGlobal, genTenant)
 		}
 		return providerCredLoaded{
-			allowedProjectIDs:    p.AllowedProjectIds,
-			keyAllowedProjectIDs: p.KeyAllowedProjectIds,
+			allowedProjectIDs:    slices.Clone(p.AllowedProjectIds),
+			keyAllowedProjectIDs: slices.Clone(p.KeyAllowedProjectIds),
 			baseURL:              up.BaseURL,
 			bearer:               up.Bearer,
 			keyVal:               string(keyBytes),
 		}, nil
 	}
 	var loaded providerCredLoaded
-	if ttl > 0 {
-		sfKey := inst.TenantID + "\x00" + providerID
+	if s.cacheActive() {
+		genGlobal, genTenant := s.epochs(inst.TenantID)
+		sfKey := providerCredSingleflightKey(inst.TenantID, providerID, genGlobal, genTenant)
 		ch := s.provCredSF.DoChan(sfKey, func() (any, error) {
+			if !s.cacheActive() {
+				return nil, errCacheBypassed
+			}
+			if curG, curT := s.epochs(inst.TenantID); curG != genGlobal || curT != genTenant {
+				return nil, errCacheEpochChanged
+			}
+			if allowed, keyAllowed, baseURL, bearer, keyVal, ok := s.getCachedProviderCred(key, s.now()); ok {
+				return providerCredLoaded{
+					allowedProjectIDs:    allowed,
+					keyAllowedProjectIDs: keyAllowed,
+					baseURL:              baseURL,
+					bearer:               bearer,
+					keyVal:               keyVal,
+				}, nil
+			}
 			fetchCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), modelGatewayCacheFetchTimeout)
 			defer cancel()
-			return load(fetchCtx)
+			return load(fetchCtx, true, genGlobal, genTenant)
 		})
 		select {
 		case <-ctx.Done():
 			return meta, ctx.Err()
 		case r := <-ch:
+			curG, curT := s.epochs(inst.TenantID)
+			stale := !s.cacheActive() || curG != genGlobal || curT != genTenant
 			if r.Err != nil {
+				if errors.Is(r.Err, errCacheBypassed) || errors.Is(r.Err, errCacheEpochChanged) || stale {
+					loaded, err = load(ctx, false, 0, 0)
+					if err != nil {
+						if errors.Is(err, gateway.ErrCredentialDenied) {
+							meta.ProviderID = providerID
+						}
+						return meta, err
+					}
+					break
+				}
 				if errors.Is(r.Err, gateway.ErrCredentialDenied) {
 					meta.ProviderID = providerID
 				}
 				return meta, r.Err
 			}
+			if stale {
+				loaded, err = load(ctx, false, 0, 0)
+				if err != nil {
+					if errors.Is(err, gateway.ErrCredentialDenied) {
+						meta.ProviderID = providerID
+					}
+					return meta, err
+				}
+				break
+			}
 			loaded = r.Val.(providerCredLoaded)
 		}
 	} else {
-		loaded, err = load(ctx)
+		loaded, err = load(ctx, false, 0, 0)
 		if err != nil {
 			if errors.Is(err, gateway.ErrCredentialDenied) {
 				meta.ProviderID = providerID

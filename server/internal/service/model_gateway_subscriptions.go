@@ -328,7 +328,7 @@ func (s *ModelGatewayService) StartDeviceSignin(ctx context.Context, providerID 
 	}); err != nil {
 		return nil, err
 	}
-	notifyModelGatewayConfigChanged(tenantID)
+	notifyModelGatewayConfigChanged(ctx, s.store, tenantID)
 	return out, nil
 }
 
@@ -810,7 +810,7 @@ func (s *ModelGatewayService) refreshAccountUsageInternal(ctx context.Context, t
 	}); err != nil {
 		return nil, err
 	}
-	notifyModelGatewayConfigChanged(tenantID)
+	notifyModelGatewayConfigChanged(ctx, s.store, tenantID)
 	return out, nil
 }
 
@@ -918,7 +918,7 @@ func (s *ModelGatewayService) refreshSubscriptionAccountTokenInternal(ctx contex
 		return nil
 	})
 	if err == nil {
-		notifyModelGatewayConfigChanged(tenantID)
+		notifyModelGatewayConfigChanged(ctx, s.store, tenantID)
 	}
 	if err == nil && revokedErr != nil {
 		err = revokedErr
@@ -956,7 +956,7 @@ func (s *ModelGatewayService) markSubscriptionAccountError(ctx context.Context, 
 		})
 	})
 	if err == nil {
-		notifyModelGatewayConfigChanged(tenantID)
+		notifyModelGatewayConfigChanged(ctx, s.store, tenantID)
 	}
 	return err
 }
@@ -1202,6 +1202,7 @@ func (s *ModelGatewayService) pollSingleDeviceSignin(ctx context.Context, tr Sub
 			}
 		}
 		if completed {
+			notifyModelGatewayConfigChanged(ctx, s.store, tenantID)
 			s.reconcileAutoGroupsForTenantBestEffort(ctx, tenantID)
 		}
 	default:

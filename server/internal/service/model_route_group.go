@@ -124,7 +124,7 @@ func (s *ModelRouteGroupService) changeConditional(ctx context.Context, fn func(
 		return fmt.Errorf("model route group: %w", err)
 	}
 	if changedTenantID != "" {
-		notifyModelGatewayConfigChanged(changedTenantID)
+		notifyModelGatewayConfigChanged(ctx, s.store, changedTenantID)
 	}
 	return nil
 }

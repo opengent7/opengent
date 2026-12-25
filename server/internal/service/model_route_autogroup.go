@@ -62,7 +62,7 @@ func (s *ModelRouteGroupService) ReconcileAutoGroupsForTenant(ctx context.Contex
 		return nil
 	})
 	if err == nil && anyChanged {
-		notifyModelGatewayConfigChanged(tenantID)
+		notifyModelGatewayConfigChanged(ctx, s.store, tenantID)
 	}
 	return res, err
 }
