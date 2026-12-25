@@ -1,20 +1,20 @@
 import type { AppIcon } from "~/components/icons";
-import type { ReactNode } from "react";
-import { Bar, BarChart, CartesianGrid, XAxis, YAxis } from "recharts";
+import { lazy, type ReactNode, Suspense } from "react";
 
 import { ErrorAlert } from "~/components/ErrorAlert";
 import { StatusBadge } from "~/components/StatusBadge";
 import { Card, CardAction, CardContent, CardHeader, CardTitle } from "~/components/ui/card";
-import {
-  type ChartConfig,
-  ChartContainer,
-  ChartTooltip,
-  ChartTooltipContent,
-} from "~/components/ui/chart";
+import type { ChartConfig } from "~/components/ui/chart";
 import { Skeleton } from "~/components/ui/skeleton";
 import { ToggleGroup, ToggleGroupItem } from "~/components/ui/toggle-group";
 import { formatMonthDay, formatNumber } from "~/lib/format";
 import { cn } from "~/lib/utils";
+
+const LazyDashboardTrendChart = lazy(() =>
+  import("~/features/dashboard/components/DashboardCharts").then((m) => ({
+    default: m.DashboardTrendChart,
+  })),
+);
 
 export type OverviewTrendDays = 7 | 30;
 export const OVERVIEW_TREND_DAYS: readonly OverviewTrendDays[] = [7, 30];
@@ -307,25 +307,14 @@ export function RunningHoursTrendCard({
             <ErrorAlert error={error} onRetry={onRetry} />
           </div>
         ) : (
-          <ChartContainer
-            config={trendConfig}
-            className="h-56 w-full"
-            role="img"
-            aria-label={title}
-          >
-            <BarChart data={trend}>
-              <CartesianGrid vertical={false} />
-              <XAxis dataKey="day" tickLine={false} axisLine={false} />
-              <YAxis tickLine={false} axisLine={false} width={32} />
-              <ChartTooltip content={<ChartTooltipContent />} />
-              <Bar
-                dataKey="hours"
-                fill="var(--color-hours)"
-                radius={0}
-                maxBarSize={days === 7 ? 40 : 18}
-              />
-            </BarChart>
-          </ChartContainer>
+          <Suspense fallback={<Skeleton className="h-56 w-full" />}>
+            <LazyDashboardTrendChart
+              data={trend}
+              config={trendConfig}
+              ariaLabel={title}
+              maxBarSize={days === 7 ? 40 : 18}
+            />
+          </Suspense>
         )}
       </CardContent>
     </Card>

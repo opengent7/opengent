@@ -65,27 +65,13 @@ function useScrollFade(
   return fade;
 }
 
-function TabsList({
-  className,
-  variant = "default",
-  ...props
-}: TabsPrimitive.List.Props & VariantProps<typeof tabsListVariants>) {
+function LineTabsList({ className, ...props }: TabsPrimitive.List.Props) {
   const { t } = useTranslation("shell");
   const ref = React.useRef<HTMLDivElement>(null);
-  const fade = useScrollFade(ref, variant === "line");
+  const fade = useScrollFade(ref, true);
   const scrollBy = (delta: number) => {
     ref.current?.scrollBy({ left: delta, behavior: "smooth" });
   };
-  const list = (
-    <TabsPrimitive.List
-      ref={ref}
-      data-slot="tabs-list"
-      data-variant={variant}
-      className={cn(tabsListVariants({ variant }), className)}
-      {...props}
-    />
-  );
-  if (variant !== "line") return list;
   return (
     <div className="relative flex min-w-0 items-center">
       {fade.start ? (
@@ -99,7 +85,13 @@ function TabsList({
           <ChevronLeftIcon className="size-3.5" />
         </button>
       ) : null}
-      {list}
+      <TabsPrimitive.List
+        ref={ref}
+        data-slot="tabs-list"
+        data-variant="line"
+        className={cn(tabsListVariants({ variant: "line" }), className)}
+        {...props}
+      />
       {fade.end ? (
         <button
           type="button"
@@ -112,6 +104,24 @@ function TabsList({
         </button>
       ) : null}
     </div>
+  );
+}
+
+function TabsList({
+  className,
+  variant = "default",
+  ...props
+}: TabsPrimitive.List.Props & VariantProps<typeof tabsListVariants>) {
+  if (variant === "line") {
+    return <LineTabsList className={className} {...props} />;
+  }
+  return (
+    <TabsPrimitive.List
+      data-slot="tabs-list"
+      data-variant={variant}
+      className={cn(tabsListVariants({ variant }), className)}
+      {...props}
+    />
   );
 }
 
