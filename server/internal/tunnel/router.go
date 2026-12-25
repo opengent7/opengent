@@ -46,7 +46,7 @@ func (r *Router) Send(ctx context.Context, nodeID string, msg *tunnelv1.ControlM
 	var localErr error
 	if r.Hub.Connected(nodeID) || isLocalOnly(ctx) {
 		localErr = r.Hub.Send(ctx, nodeID, msg)
-		if !errors.Is(localErr, errInstanceSessionStale) || isLocalOnly(ctx) {
+		if (!errors.Is(localErr, errInstanceSessionStale) && !IsOfflineBeforeSend(localErr)) || isLocalOnly(ctx) {
 			return localErr
 		}
 	}
@@ -71,14 +71,19 @@ func (r *Router) StreamGeneration(nodeID string) string {
 }
 
 func (r *Router) OpenStream(ctx context.Context, nodeID, instanceID string, port uint32) (net.Conn, error) {
+	var localErr error
 	if r.Hub.Connected(nodeID) || isLocalOnly(ctx) {
 		conn, err := r.Hub.OpenStream(ctx, nodeID, instanceID, port)
-		if !errors.Is(err, errInstanceSessionStale) || isLocalOnly(ctx) {
+		if (!errors.Is(err, errInstanceSessionStale) && !IsOfflineBeforeSend(err)) || isLocalOnly(ctx) {
 			return conn, err
 		}
+		localErr = err
 	}
 	peer, err := r.peer(ctx, nodeID)
 	if err != nil {
+		if localErr != nil && IsOfflineBeforeSend(err) {
+			return nil, localErr
+		}
 		return nil, err
 	}
 	return peer.OpenStream(metadata.AppendToOutgoingContext(ctx, forwardedKey, "1"), nodeID, instanceID, port)
