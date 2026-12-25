@@ -49,13 +49,13 @@ export function useSyncedDebouncedFilter(
 
   const resetDraft = () => {
     setPendingCommit(null);
+    setLastCommitted("");
     setText("");
   };
 
   const clear = () => {
     resetDraft();
     if (effectiveValue !== "") {
-      setLastCommitted("");
       onCommitRef.current(undefined);
     }
   };
