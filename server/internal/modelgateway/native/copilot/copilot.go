@@ -612,7 +612,29 @@ func BackfillChatSSEChunkObject(line []byte) []byte {
 const (
 	maxBackfillRetainedBuf = 64 << 10
 	maxBackfillLineBytes   = 1 << 20
+	maxBackfillInCap       = maxBackfillLineBytes + maxBackfillRetainedBuf
 )
+
+var backfillInCaps = [...]int{
+	8 << 10,
+	16 << 10,
+	32 << 10,
+	64 << 10,
+	128 << 10,
+	256 << 10,
+	512 << 10,
+	1 << 20,
+	maxBackfillInCap,
+}
+
+func nextBackfillInCap(curLen, readChunk int) int {
+	for _, c := range backfillInCaps {
+		if c-curLen >= readChunk {
+			return c
+		}
+	}
+	return maxBackfillInCap
+}
 
 func NewChatObjectBackfillReader(r io.Reader) io.Reader {
 	return &chatObjectBackfillReader{r: r}
@@ -680,22 +702,8 @@ func (b *chatObjectBackfillReader) Read(p []byte) (int, error) {
 			readChunk = maxBackfillRetainedBuf
 		}
 		if cap(b.in)-len(b.in) < readChunk {
-			const maxBackfillInCap = maxBackfillLineBytes + maxBackfillRetainedBuf
-			need := len(b.in) + readChunk
-			newCap := cap(b.in)
-			if newCap > maxBackfillInCap/2 {
-				newCap = maxBackfillInCap
-			} else {
-				newCap *= 2
-			}
-			if newCap < need {
-				newCap = need
-			}
-			if newCap > maxBackfillInCap {
-				newCap = maxBackfillInCap
-			}
-			grown := make([]byte, len(b.in), newCap)
-			copy(grown, b.in)
+			grown := make([]byte, 0, nextBackfillInCap(len(b.in), readChunk))
+			grown = append(grown, b.in...)
 			b.in = grown
 		}
 		n, err := b.r.Read(b.in[len(b.in):cap(b.in)])
