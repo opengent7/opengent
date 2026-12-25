@@ -35,8 +35,14 @@ func (i *Identity) PlaceholderReadOnly() (string, error) {
 	if i == nil {
 		return "", errPlaceholderUnavailable
 	}
+	if cached := i.placeholder.Load(); cached != nil {
+		return *cached, nil
+	}
 	i.mu.Lock()
 	defer i.mu.Unlock()
+	if cached := i.placeholder.Load(); cached != nil {
+		return *cached, nil
+	}
 	p := filepath.Join(i.dir, placeholderFile)
 	b, err := os.ReadFile(p) //nolint:gosec // 固定的本机目录
 	if err != nil {
@@ -46,15 +52,26 @@ func (i *Identity) PlaceholderReadOnly() (string, error) {
 	if !strings.HasPrefix(v, PlaceholderPrefix) || len(v) <= len(PlaceholderPrefix) {
 		return "", errPlaceholderUnavailable
 	}
+	i.placeholder.Store(&v)
 	return v, nil
 }
 
 func (i *Identity) Placeholder() (string, error) {
+	if i == nil {
+		return "", errPlaceholderUnavailable
+	}
+	if cached := i.placeholder.Load(); cached != nil {
+		return *cached, nil
+	}
 	i.mu.Lock()
 	defer i.mu.Unlock()
+	if cached := i.placeholder.Load(); cached != nil {
+		return *cached, nil
+	}
 	p := filepath.Join(i.dir, placeholderFile)
 	if b, err := os.ReadFile(p); err == nil { //nolint:gosec // 固定的本机目录
 		if v := strings.TrimSpace(string(b)); strings.HasPrefix(v, PlaceholderPrefix) && len(v) > len(PlaceholderPrefix) {
+			i.placeholder.Store(&v)
 			return v, nil
 		}
 	}
@@ -66,12 +83,36 @@ func (i *Identity) Placeholder() (string, error) {
 	if err := writeFileAtomic(p, []byte(v), 0o600); err != nil {
 		return "", err
 	}
+	i.placeholder.Store(&v)
 	return v, nil
 }
 
+const modelProxyBufSize = 32 * 1024
+
+type modelProxyBufferPool struct {
+	pool sync.Pool
+}
+
+func (p *modelProxyBufferPool) Get() []byte {
+	if bp, ok := p.pool.Get().(*[modelProxyBufSize]byte); ok && bp != nil {
+		return bp[:]
+	}
+	return new([modelProxyBufSize]byte)[:]
+}
+
+func (p *modelProxyBufferPool) Put(b []byte) {
+	if cap(b) < modelProxyBufSize {
+		return
+	}
+	b = b[:modelProxyBufSize]
+	p.pool.Put((*[modelProxyBufSize]byte)(b))
+}
+
+var sharedModelProxyBufferPool httputil.BufferPool = &modelProxyBufferPool{}
+
 type modelProxy struct {
 	a  *Agent
-	mu sync.Mutex
+	mu sync.RWMutex
 	rp *httputil.ReverseProxy
 	id *Identity
 }
@@ -271,6 +312,14 @@ func (m *modelProxy) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 }
 
 func (m *modelProxy) proxy(id *Identity) (*httputil.ReverseProxy, error) {
+	m.mu.RLock()
+	if m.rp != nil && m.id == id {
+		rp := m.rp
+		m.mu.RUnlock()
+		return rp, nil
+	}
+	m.mu.RUnlock()
+
 	m.mu.Lock()
 	defer m.mu.Unlock()
 	if m.rp != nil && m.id == id {
@@ -299,6 +348,7 @@ func (m *modelProxy) proxy(id *Identity) (*httputil.ReverseProxy, error) {
 			pr.Out.Header.Del("Proxy-Authorization")
 		},
 		FlushInterval: -1,
+		BufferPool:    sharedModelProxyBufferPool,
 		Transport:     client.Transport,
 		ErrorHandler: func(w http.ResponseWriter, _ *http.Request, err error) {
 			logger.Warn("credential endpoint unreachable", "error", err)

@@ -10,6 +10,7 @@ import (
 	"path/filepath"
 	"regexp"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/opengent7/opengent/server/internal/domain"
@@ -53,7 +54,7 @@ func selfCheck(ctx context.Context, home, t3 string, run func(context.Context, s
 
 func selfCheckWithOptions(ctx context.Context, home, t3, manifestPath, realBinDir string, run func(context.Context, string) ([]byte, error)) []Check {
 	installedCLIs, hasManifest := loadSelfCheckManifestCLIs(manifestPath)
-	checks := make([]Check, 0, 8)
+	checks := make([]Check, 8)
 	runCLICheck := func(name, bin, cliKey string, optional bool) Check {
 		realPath := ""
 		if realBinDir != "" {
@@ -80,16 +81,30 @@ func selfCheckWithOptions(ctx context.Context, home, t3, manifestPath, realBinDi
 		}
 		return c
 	}
-	for _, cli := range []struct {
+
+	type cliCheckSpec struct {
+		idx               int
 		name, bin, cliKey string
 		optional          bool
-	}{
-		{"t3", t3, "", false},
-		{"codex", "codex", "codex", true},
-		{"claude", "claude", "claude-code", true},
-	} {
-		checks = append(checks, runCLICheck(cli.name, cli.bin, cli.cliKey, cli.optional))
 	}
+	cliSpecs := [...]cliCheckSpec{
+		{0, "t3", t3, "", false},
+		{1, "codex", "codex", "codex", true},
+		{2, "claude", "claude", "claude-code", true},
+		{4, "opencode", "opencode", "opencode", true},
+		{5, "pi", "pi", "pi", true},
+		{6, "antigravity", "agy", "antigravity", true},
+	}
+
+	var wg sync.WaitGroup
+	wg.Add(len(cliSpecs))
+	for _, spec := range cliSpecs {
+		go func(spec cliCheckSpec) {
+			defer wg.Done()
+			checks[spec.idx] = runCLICheck(spec.name, spec.bin, spec.cliKey, spec.optional)
+		}(spec)
+	}
+
 	c := Check{Name: "home_writable", Status: "pass", Detail: "temporary file created and removed"}
 	f, err := os.CreateTemp(home, ".opengent-selfcheck-*")
 	if err == nil {
@@ -99,17 +114,10 @@ func selfCheckWithOptions(ctx context.Context, home, t3, manifestPath, realBinDi
 	if err != nil {
 		c.Status, c.Detail = "fail", "home temporary file check failed"
 	}
-	checks = append(checks, c)
-	for _, cli := range []struct {
-		name, bin, cliKey string
-	}{
-		{"opencode", "opencode", "opencode"},
-		{"pi", "pi", "pi"},
-		{"antigravity", "agy", "antigravity"},
-	} {
-		checks = append(checks, runCLICheck(cli.name, cli.bin, cli.cliKey, true))
-	}
-	checks = append(checks, checkCapabilityAdapters(home))
+	checks[3] = c
+	checks[7] = checkCapabilityAdapters(home)
+
+	wg.Wait()
 	return checks
 }
 

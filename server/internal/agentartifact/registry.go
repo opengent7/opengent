@@ -7,6 +7,7 @@ import (
 	"slices"
 	"sort"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/Masterminds/semver/v3"
@@ -139,16 +140,87 @@ func (b *NPMBuilder) DiscoverVersions(ctx context.Context, pkg, platformRange st
 		return strings.Compare(b.ver, a.ver)
 	})
 
-	out := make([]DiscoveredNPMVersion, 0, min(len(matched), maxDiscoverPerSync))
+	selected := make([]candidate, 0, min(len(matched), maxDiscoverPerSync))
 	for _, c := range matched {
 		if existing[c.ver] {
 			skipped++
 			continue
 		}
-		if len(out) >= maxDiscoverPerSync {
+		if len(selected) >= maxDiscoverPerSync {
 			skipped++
 			continue
 		}
+		selected = append(selected, c)
+	}
+
+	type optDepTask struct {
+		verIdx int
+		depIdx int
+		name   string
+		spec   string
+	}
+	type resolvedSlot struct {
+		dep npmVersion
+		ok  bool
+	}
+
+	perVersionDeps := make([][]resolvedSlot, len(selected))
+	var tasks []optDepTask
+	for verIdx, c := range selected {
+		if len(c.meta.OptionalDependencies) == 0 {
+			continue
+		}
+		names := make([]string, 0, len(c.meta.OptionalDependencies))
+		for name := range c.meta.OptionalDependencies {
+			names = append(names, name)
+		}
+		sort.Strings(names)
+		perVersionDeps[verIdx] = make([]resolvedSlot, len(names))
+		for depIdx, name := range names {
+			tasks = append(tasks, optDepTask{
+				verIdx: verIdx,
+				depIdx: depIdx,
+				name:   name,
+				spec:   c.meta.OptionalDependencies[name],
+			})
+		}
+	}
+
+	if len(tasks) > 0 {
+		cache := newNPMResolveCache()
+		workers := min(len(tasks), maxNPMBuildConcurrency)
+		if workers == 1 {
+			t := tasks[0]
+			if dep, err := b.resolveWithCache(ctx, ctx, cache, t.name, t.spec); err == nil {
+				perVersionDeps[t.verIdx][t.depIdx] = resolvedSlot{dep: dep, ok: true}
+			}
+		} else {
+			jobs := make(chan optDepTask, len(tasks))
+			for _, t := range tasks {
+				jobs <- t
+			}
+			close(jobs)
+			var wg sync.WaitGroup
+			wg.Add(workers)
+			for range workers {
+				go func() {
+					defer wg.Done()
+					for t := range jobs {
+						if ctx.Err() != nil {
+							continue
+						}
+						if dep, err := b.resolveWithCache(ctx, ctx, cache, t.name, t.spec); err == nil {
+							perVersionDeps[t.verIdx][t.depIdx] = resolvedSlot{dep: dep, ok: true}
+						}
+					}
+				}()
+			}
+			wg.Wait()
+		}
+	}
+
+	out := make([]DiscoveredNPMVersion, len(selected))
+	for verIdx, c := range selected {
 		var publishedAt *time.Time
 		if rawTime := strings.TrimSpace(doc.Time[c.ver]); rawTime != "" {
 			if parsed, err := time.Parse(time.RFC3339Nano, rawTime); err == nil {
@@ -156,40 +228,27 @@ func (b *NPMBuilder) DiscoverVersions(ctx context.Context, pkg, platformRange st
 				publishedAt = &t
 			}
 		}
-		platPkgs := b.resolvePlatformOptionalDeps(ctx, c.meta.OptionalDependencies)
-		out = append(out, DiscoveredNPMVersion{
+		var resolved []npmVersion
+		for _, slot := range perVersionDeps[verIdx] {
+			if slot.ok {
+				resolved = append(resolved, slot.dep)
+			}
+		}
+		out[verIdx] = DiscoveredNPMVersion{
 			Version:          c.ver,
 			NPM:              pkg + "@" + c.ver,
 			Integrity:        c.sha,
 			PublishedAt:      publishedAt,
-			PlatformPackages: platPkgs,
-		})
+			PlatformPackages: platformPackagesFromResolved(resolved),
+		}
 	}
 	return out, skipped, nil
 }
 
-func (b *NPMBuilder) resolvePlatformOptionalDeps(ctx context.Context, optDeps map[string]string) map[string][]PlatformNPM {
-	if len(optDeps) == 0 {
-		return nil
-	}
-	names := make([]string, 0, len(optDeps))
-	for name := range optDeps {
-		names = append(names, name)
-	}
-	sort.Strings(names)
-
-	resolved := make([]npmVersion, 0, len(names))
-	for _, name := range names {
-		dep, err := b.resolve(ctx, name, optDeps[name])
-		if err != nil {
-			continue
-		}
-		resolved = append(resolved, dep)
-	}
+func platformPackagesFromResolved(resolved []npmVersion) map[string][]PlatformNPM {
 	if len(resolved) == 0 {
 		return nil
 	}
-
 	out := map[string][]PlatformNPM{}
 	for _, platform := range Platforms {
 		for _, dep := range resolved {

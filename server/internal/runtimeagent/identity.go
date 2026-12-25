@@ -12,6 +12,7 @@ import (
 	"fmt"
 	"io"
 	"log/slog"
+	"math/big"
 	"net"
 	"net/http"
 	"net/url"
@@ -19,6 +20,7 @@ import (
 	"path/filepath"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"syscall"
 	"time"
 
@@ -65,6 +67,8 @@ type Identity struct {
 	CA  *x509.Certificate
 	mu  sync.Mutex
 	crt tls.Certificate
+
+	placeholder atomic.Pointer[string]
 
 	enrollCfg  IdentityConfig
 	hasEnroll  bool
@@ -117,7 +121,17 @@ func (i *Identity) Replace(cert tls.Certificate) error {
 		return err
 	}
 	i.crt = cert
+	i.placeholder.Store(nil)
 	return nil
+}
+
+func (i *Identity) InvalidatePlaceholder() {
+	if i == nil {
+		return
+	}
+	i.mu.Lock()
+	i.placeholder.Store(nil)
+	i.mu.Unlock()
 }
 
 var _ tunnel.CertStore = (*Identity)(nil)
@@ -503,12 +517,14 @@ func (i *Identity) CredentialClient(serverName, proxy string) (*http.Client, err
 	return &http.Client{Transport: &rotatingTransport{id: i, serverName: serverName, proxy: proxyURL}}, nil
 }
 
+const rotatingTransportMaxIdleConnsPerHost = 64
+
 type rotatingTransport struct {
 	id         *Identity
 	serverName string
 	proxy      *url.URL
-	mu         sync.Mutex
-	serial     string
+	mu         sync.RWMutex
+	serial     *big.Int
 	tr         *http.Transport
 }
 
@@ -525,10 +541,17 @@ func (r *rotatingTransport) current() (*http.Transport, error) {
 	if err != nil || crt == nil || crt.Leaf == nil {
 		return nil, errors.New("instance certificate is unavailable")
 	}
-	serial := crt.Leaf.SerialNumber.Text(16)
+	r.mu.RLock()
+	if r.tr != nil && r.serial != nil && r.serial.Cmp(crt.Leaf.SerialNumber) == 0 {
+		tr := r.tr
+		r.mu.RUnlock()
+		return tr, nil
+	}
+	r.mu.RUnlock()
+
 	r.mu.Lock()
 	defer r.mu.Unlock()
-	if r.tr != nil && r.serial == serial {
+	if r.tr != nil && r.serial != nil && r.serial.Cmp(crt.Leaf.SerialNumber) == 0 {
 		return r.tr, nil
 	}
 	if r.tr != nil {
@@ -542,6 +565,7 @@ func (r *rotatingTransport) current() (*http.Transport, error) {
 		pool.AddCert(ca)
 	}
 	tr := http.DefaultTransport.(*http.Transport).Clone()
+	tr.MaxIdleConnsPerHost = rotatingTransportMaxIdleConnsPerHost
 	tr.Proxy = nil
 	if r.proxy != nil {
 		tr.Proxy = http.ProxyURL(r.proxy)
@@ -549,7 +573,7 @@ func (r *rotatingTransport) current() (*http.Transport, error) {
 	tr.TLSClientConfig = &tls.Config{
 		MinVersion: tls.VersionTLS13, RootCAs: pool, ServerName: r.serverName, Certificates: []tls.Certificate{*crt},
 	}
-	r.serial, r.tr = serial, tr
+	r.serial, r.tr = new(big.Int).Set(crt.Leaf.SerialNumber), tr
 	return tr, nil
 }
 
@@ -561,6 +585,7 @@ func (i *Identity) handleExpiredIdentity(ctx context.Context, logger *slog.Logge
 	enrollCfg := i.enrollCfg
 	enrollFn := i.onReenroll
 	i.crt = tls.Certificate{}
+	i.placeholder.Store(nil)
 	i.mu.Unlock()
 
 	if agent != nil {
@@ -597,6 +622,7 @@ func (i *Identity) handleExpiredIdentity(ctx context.Context, logger *slog.Logge
 	i.mu.Lock()
 	i.CA = next.CA
 	i.crt = *nextCert
+	i.placeholder.Store(nil)
 	agent = i.agent
 	i.mu.Unlock()
 	if agent != nil {
