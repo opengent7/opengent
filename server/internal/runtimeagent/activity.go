@@ -22,6 +22,7 @@ import (
 const (
 	runtimeActivityPath    = "/api/opengent/activity"
 	defaultCPUSampleWindow = 200 * time.Millisecond
+	maxPriorBusyWindow     = 5 * time.Second
 )
 
 var errActivityEndpointUnsupported = errors.New("loopback runtime activity endpoint unsupported")
@@ -140,6 +141,13 @@ type shellSnapshot struct {
 	} `json:"threads"`
 }
 
+type procCPUSample struct {
+	startTime  uint64
+	cpuTicks   uint64
+	sampledAt  time.Time
+	lastBusyAt time.Time
+}
+
 type activityReader struct {
 	init            InitClient
 	runtimeAddr     string
@@ -147,11 +155,21 @@ type activityReader struct {
 	agentUID        int
 	cpuSampleWindow time.Duration
 	client          *http.Client
+	nowFunc         func() time.Time
 
-	mu                   sync.Mutex
-	token                string
-	wasLocalBusy         bool
-	lastLocalWorkEndedAt time.Time
+	mu                    sync.Mutex
+	token                 string
+	wasLocalBusy          bool
+	lastLocalWorkEndedAt  time.Time
+	prevDetachedSamples   map[int]procCPUSample
+	prevDetachedSampledAt time.Time
+}
+
+func (r *activityReader) now() time.Time {
+	if r.nowFunc != nil {
+		return r.nowFunc()
+	}
+	return time.Now()
 }
 
 var interactiveShells = map[string]bool{
@@ -382,16 +400,17 @@ func (r *activityReader) readerToken(ctx context.Context, renew bool) (string, e
 }
 
 type procInfo struct {
-	pid      int
-	dir      string
-	comm     string
-	state    byte
-	ppid     int
-	pgrp     int
-	ttyNr    int
-	tpgid    int
-	cpuTicks uint64
-	uid      int
+	pid       int
+	dir       string
+	comm      string
+	state     byte
+	ppid      int
+	pgrp      int
+	ttyNr     int
+	tpgid     int
+	cpuTicks  uint64
+	startTime uint64
+	uid       int
 }
 
 func (r *activityReader) terminalProcesses(ctx context.Context) (int, error) {
@@ -440,8 +459,31 @@ func (r *activityReader) terminalProcesses(ctx context.Context) (int, error) {
 
 	supervised := markSupervisedSubtree(allProcs, children)
 
+	var (
+		prevSamples map[int]procCPUSample
+		nextSamples map[int]procCPUSample
+		scanNow     time.Time
+	)
+	if r.cpuSampleWindow > 0 {
+		scanNow = r.now()
+		r.mu.Lock()
+		prevSamples = r.prevDetachedSamples
+		r.mu.Unlock()
+		nextSamples = make(map[int]procCPUSample)
+	}
+
+	type detachedCandidate struct {
+		proc        procInfo
+		countedBusy bool
+		lastBusyAt  time.Time
+	}
+
 	n := 0
-	var detachedCandidates []procInfo
+	var (
+		detachedCandidates []detachedCandidate
+		needWindow         bool
+	)
+	recentBusyWindow := max(maxPriorBusyWindow, 5*r.cpuSampleWindow)
 	for _, p := range allProcs {
 		if r.agentUID > 0 && p.uid != r.agentUID {
 			continue
@@ -470,30 +512,113 @@ func (r *activityReader) terminalProcesses(ctx context.Context) (int, error) {
 		}
 		if p.state == 'R' || p.state == 'D' {
 			n++
+			if r.cpuSampleWindow > 0 {
+				nextSamples[p.pid] = procCPUSample{
+					startTime:  p.startTime,
+					cpuTicks:   p.cpuTicks,
+					sampledAt:  scanNow,
+					lastBusyAt: scanNow,
+				}
+				detachedCandidates = append(detachedCandidates, detachedCandidate{
+					proc:        p,
+					countedBusy: true,
+					lastBusyAt:  scanNow,
+				})
+			}
 			continue
 		}
 		if r.cpuSampleWindow > 0 {
-			detachedCandidates = append(detachedCandidates, p)
+			prev, ok := prevSamples[p.pid]
+			if !ok || prev.startTime != p.startTime || p.cpuTicks < prev.cpuTicks {
+				needWindow = true
+				detachedCandidates = append(detachedCandidates, detachedCandidate{proc: p})
+				continue
+			}
+			if p.cpuTicks > prev.cpuTicks {
+				elapsed := scanNow.Sub(prev.sampledAt)
+				if elapsed >= 0 && elapsed <= recentBusyWindow {
+					n++
+					nextSamples[p.pid] = procCPUSample{
+						startTime:  p.startTime,
+						cpuTicks:   p.cpuTicks,
+						sampledAt:  scanNow,
+						lastBusyAt: scanNow,
+					}
+					detachedCandidates = append(detachedCandidates, detachedCandidate{
+						proc:        p,
+						countedBusy: true,
+						lastBusyAt:  scanNow,
+					})
+					continue
+				}
+				needWindow = true
+				detachedCandidates = append(detachedCandidates, detachedCandidate{proc: p})
+				continue
+			}
+			lastBusy := prev.lastBusyAt
+			countedBusy := false
+			if !lastBusy.IsZero() && scanNow.Sub(lastBusy) < r.cpuSampleWindow {
+				n++
+				countedBusy = true
+			}
+			nextSamples[p.pid] = procCPUSample{
+				startTime:  p.startTime,
+				cpuTicks:   p.cpuTicks,
+				sampledAt:  scanNow,
+				lastBusyAt: lastBusy,
+			}
+			detachedCandidates = append(detachedCandidates, detachedCandidate{
+				proc:        p,
+				countedBusy: countedBusy,
+				lastBusyAt:  lastBusy,
+			})
 		}
 	}
 
-	if len(detachedCandidates) > 0 && r.cpuSampleWindow > 0 {
+	publishAt := scanNow
+	if needWindow && len(detachedCandidates) > 0 && r.cpuSampleWindow > 0 {
 		timer := time.NewTimer(r.cpuSampleWindow)
 		select {
 		case <-ctx.Done():
 			timer.Stop()
 			return 0, ctx.Err()
 		case <-timer.C:
+			afterNow := r.now()
+			publishAt = afterNow
+			nextSamples = make(map[int]procCPUSample, len(detachedCandidates))
 			for _, cand := range detachedCandidates {
-				after, ok := procStat(cand.dir, cand.pid)
+				after, ok := procStat(cand.proc.dir, cand.proc.pid)
 				if !ok || after.state == 'Z' || after.state == 'X' || after.state == 'x' {
 					continue
 				}
-				if after.state == 'R' || after.state == 'D' || after.cpuTicks > cand.cpuTicks {
-					n++
+				sameProc := after.startTime == cand.proc.startTime
+				busyNow := after.state == 'R' || after.state == 'D' || (sameProc && after.cpuTicks > cand.proc.cpuTicks)
+				lastBusy := cand.lastBusyAt
+				if !sameProc {
+					lastBusy = time.Time{}
+				}
+				if busyNow {
+					if !cand.countedBusy {
+						n++
+					}
+					lastBusy = afterNow
+				}
+				nextSamples[cand.proc.pid] = procCPUSample{
+					startTime:  after.startTime,
+					cpuTicks:   after.cpuTicks,
+					sampledAt:  afterNow,
+					lastBusyAt: lastBusy,
 				}
 			}
 		}
+	}
+	if r.cpuSampleWindow > 0 {
+		r.mu.Lock()
+		if !publishAt.Before(r.prevDetachedSampledAt) {
+			r.prevDetachedSamples = nextSamples
+			r.prevDetachedSampledAt = publishAt
+		}
+		r.mu.Unlock()
 	}
 	return n, nil
 }
@@ -623,16 +748,21 @@ func procStat(dir string, pid int) (procInfo, bool) {
 		st, _ := strconv.ParseUint(f[12], 10, 64)
 		cpuTicks = u + st
 	}
+	var startTime uint64
+	if len(f) >= 20 {
+		startTime, _ = strconv.ParseUint(f[19], 10, 64)
+	}
 	return procInfo{
-		pid:      pid,
-		dir:      dir,
-		comm:     comm,
-		state:    state,
-		ppid:     ppid,
-		pgrp:     pgrp,
-		ttyNr:    ttyNr,
-		tpgid:    tpgid,
-		cpuTicks: cpuTicks,
+		pid:       pid,
+		dir:       dir,
+		comm:      comm,
+		state:     state,
+		ppid:      ppid,
+		pgrp:      pgrp,
+		ttyNr:     ttyNr,
+		tpgid:     tpgid,
+		cpuTicks:  cpuTicks,
+		startTime: startTime,
 	}, true
 }
 

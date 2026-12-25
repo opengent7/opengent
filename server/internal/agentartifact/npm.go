@@ -2,6 +2,7 @@ package agentartifact
 
 import (
 	"archive/tar"
+	"bytes"
 	"compress/gzip"
 	"context"
 	"crypto/sha256"
@@ -15,13 +16,16 @@ import (
 	"net"
 	"net/http"
 	"net/url"
+	"os"
 	"path"
 	"slices"
 	"sort"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/Masterminds/semver/v3"
+	"golang.org/x/sync/singleflight"
 )
 
 type NPMBuilder struct {
@@ -129,13 +133,122 @@ type resolvedPackage struct {
 
 var fixedTime = time.Date(2000, 1, 1, 0, 0, 0, 0, time.UTC)
 
-const maxMetadataBytes = 64 << 20
+const (
+	maxMetadataBytes       = 64 << 20
+	maxNPMBuildConcurrency = 16
+	maxInMemTarballBytes   = 4 << 20
+)
 
 func (b *NPMBuilder) client() *http.Client {
 	if b.HTTP != nil {
 		return b.HTTP
 	}
-	return &http.Client{Transport: &http.Transport{Proxy: http.ProxyFromEnvironment, TLSHandshakeTimeout: 30 * time.Second}}
+	return &http.Client{Transport: &http.Transport{
+		Proxy:               http.ProxyFromEnvironment,
+		MaxIdleConnsPerHost: maxNPMBuildConcurrency,
+		TLSHandshakeTimeout: 30 * time.Second,
+	}}
+}
+
+type npmResolveCache struct {
+	packumentsMu sync.RWMutex
+	packuments   map[string]*npmPackument
+	packumentSF  singleflight.Group
+
+	versionsMu sync.RWMutex
+	versions   map[string]npmVersion
+	versionSF  singleflight.Group
+}
+
+func newNPMResolveCache() *npmResolveCache {
+	return &npmResolveCache{
+		packuments: make(map[string]*npmPackument),
+		versions:   make(map[string]npmVersion),
+	}
+}
+
+func (c *npmResolveCache) getVersion(ctx, fetchCtx context.Context, b *NPMBuilder, name, spec string) (npmVersion, error) {
+	key := name + "\x00" + spec
+	c.versionsMu.RLock()
+	if v, ok := c.versions[key]; ok {
+		c.versionsMu.RUnlock()
+		return v, nil
+	}
+	c.versionsMu.RUnlock()
+
+	ch := c.versionSF.DoChan(key, func() (any, error) {
+		c.versionsMu.RLock()
+		if v, ok := c.versions[key]; ok {
+			c.versionsMu.RUnlock()
+			return v, nil
+		}
+		c.versionsMu.RUnlock()
+
+		u, err := b.registryURL(name, spec)
+		if err != nil {
+			return npmVersion{}, err
+		}
+		var meta npmVersion
+		if err := b.getJSON(fetchCtx, u, false, &meta); err != nil {
+			return npmVersion{}, err
+		}
+		if meta.Name != name || meta.Version != spec {
+			return npmVersion{}, fmt.Errorf("npm registry returned %s@%s for %s@%s", meta.Name, meta.Version, name, spec)
+		}
+		c.versionsMu.Lock()
+		c.versions[key] = meta
+		c.versionsMu.Unlock()
+		return meta, nil
+	})
+	select {
+	case <-ctx.Done():
+		return npmVersion{}, fmt.Errorf("npm registry: %w", &npmRequestError{cause: ctx.Err()})
+	case res := <-ch:
+		if res.Err != nil {
+			return npmVersion{}, res.Err
+		}
+		return res.Val.(npmVersion), nil
+	}
+}
+
+func (c *npmResolveCache) getPackument(ctx, fetchCtx context.Context, b *NPMBuilder, name string) (*npmPackument, error) {
+	c.packumentsMu.RLock()
+	if doc, ok := c.packuments[name]; ok {
+		c.packumentsMu.RUnlock()
+		return doc, nil
+	}
+	c.packumentsMu.RUnlock()
+
+	ch := c.packumentSF.DoChan(name, func() (any, error) {
+		c.packumentsMu.RLock()
+		if doc, ok := c.packuments[name]; ok {
+			c.packumentsMu.RUnlock()
+			return doc, nil
+		}
+		c.packumentsMu.RUnlock()
+
+		u, err := b.registryURL(name)
+		if err != nil {
+			return nil, err
+		}
+		var doc npmPackument
+		if err := b.getJSON(fetchCtx, u, true, &doc); err != nil {
+			return nil, err
+		}
+		c.packumentsMu.Lock()
+		c.packuments[name] = &doc
+		c.packumentsMu.Unlock()
+		return &doc, nil
+	})
+	select {
+	case <-ctx.Done():
+		return nil, fmt.Errorf("npm registry: %w", &npmRequestError{cause: ctx.Err()})
+	case res := <-ch:
+		if res.Err != nil {
+			return nil, res.Err
+		}
+		return res.Val.(*npmPackument), nil
+	}
 }
 
 func (b *NPMBuilder) registryURL(name string, suffix ...string) (string, error) {
@@ -179,6 +292,10 @@ func (b *NPMBuilder) getJSON(ctx context.Context, rawURL string, abbreviated boo
 }
 
 func (b *NPMBuilder) resolve(ctx context.Context, name, spec string) (npmVersion, error) {
+	return b.resolveWithCache(ctx, ctx, nil, name, spec)
+}
+
+func (b *NPMBuilder) resolveWithCache(ctx, fetchCtx context.Context, cache *npmResolveCache, name, spec string) (npmVersion, error) {
 	if alias, ok := strings.CutPrefix(spec, "npm:"); ok {
 		at := strings.LastIndex(alias, "@")
 		if at <= 0 {
@@ -188,6 +305,9 @@ func (b *NPMBuilder) resolve(ctx context.Context, name, spec string) (npmVersion
 	}
 	var meta npmVersion
 	if _, err := semver.StrictNewVersion(spec); err == nil {
+		if cache != nil {
+			return cache.getVersion(ctx, fetchCtx, b, name, spec)
+		}
 		u, err := b.registryURL(name, spec)
 		if err != nil {
 			return meta, err
@@ -203,13 +323,23 @@ func (b *NPMBuilder) resolve(ctx context.Context, name, spec string) (npmVersion
 	if strings.ContainsAny(spec, ":/") {
 		return meta, fmt.Errorf("unsupported dependency spec for %s (only registry versions are supported)", name)
 	}
-	u, err := b.registryURL(name)
-	if err != nil {
-		return meta, err
-	}
-	var doc npmPackument
-	if err := b.getJSON(ctx, u, true, &doc); err != nil {
-		return meta, err
+	var doc *npmPackument
+	if cache != nil {
+		var err error
+		doc, err = cache.getPackument(ctx, fetchCtx, b, name)
+		if err != nil {
+			return meta, err
+		}
+	} else {
+		u, err := b.registryURL(name)
+		if err != nil {
+			return meta, err
+		}
+		var fetched npmPackument
+		if err := b.getJSON(ctx, u, true, &fetched); err != nil {
+			return meta, err
+		}
+		doc = &fetched
 	}
 	version := doc.DistTags[spec]
 	if version == "" {
@@ -245,6 +375,9 @@ func (b *NPMBuilder) resolve(ctx context.Context, name, spec string) (npmVersion
 	if meta.Version == "" {
 		meta.Version = version
 	}
+	if meta.Name != name || meta.Version != version {
+		return meta, fmt.Errorf("npm registry returned %s@%s for %s@%s", meta.Name, meta.Version, name, version)
+	}
 	return meta, nil
 }
 
@@ -279,55 +412,136 @@ func matchesPlatform(m npmVersion, platform string) bool {
 	return listAllows(m.OS, osName) && listAllows(m.CPU, cpu) && listAllows(m.Libc, "glibc")
 }
 
-func (b *NPMBuilder) collect(ctx context.Context, root npmVersion, platform string) ([]resolvedPackage, error) {
+func (b *NPMBuilder) collect(ctx context.Context, cache *npmResolveCache, root npmVersion, platform string) ([]resolvedPackage, error) {
 	limit := b.MaxPackages
 	if limit <= 0 {
 		limit = 200
 	}
 	out := []resolvedPackage{{dir: root.Name, meta: root}}
 	seen := map[string]string{root.Name: root.Version}
-	for i := 0; i < len(out); i++ {
-		m := out[i].meta
-		deps := make([]string, 0, len(m.Dependencies)+len(m.OptionalDependencies))
-		for name := range m.Dependencies {
-			deps = append(deps, name)
-		}
-		for name := range m.OptionalDependencies {
-			if _, dup := m.Dependencies[name]; !dup {
-				deps = append(deps, name)
-			}
-		}
-		sort.Strings(deps)
-		for _, name := range deps {
-			spec, optional := m.OptionalDependencies[name]
-			if !optional {
-				spec = m.Dependencies[name]
-			}
-			dep, err := b.resolve(ctx, name, spec)
-			if err != nil {
-				if optional && ctx.Err() == nil {
-					continue
-				}
-				return nil, err
-			}
-			if !matchesPlatform(dep, platform) {
-				if optional {
-					continue
-				}
-				return nil, fmt.Errorf("dependency %s@%s does not support %s", name, dep.Version, platform)
-			}
-			if v, ok := seen[name]; ok {
-				if v != dep.Version {
-					return nil, fmt.Errorf("dependency %s is required in versions %s and %s; upload the package manually", name, v, dep.Version)
-				}
+	frontier := []npmVersion{root}
+
+	type depEdge struct {
+		name     string
+		spec     string
+		optional bool
+	}
+	type edgeResult struct {
+		dep npmVersion
+		err error
+	}
+
+	for len(frontier) > 0 {
+		var edges []depEdge
+		for _, m := range frontier {
+			if len(m.Dependencies) == 0 && len(m.OptionalDependencies) == 0 {
 				continue
 			}
-			seen[name] = dep.Version
-			out = append(out, resolvedPackage{dir: name, meta: dep})
-			if len(out) > limit {
-				return nil, fmt.Errorf("package has more than %d dependencies", limit)
+			deps := make([]string, 0, len(m.Dependencies)+len(m.OptionalDependencies))
+			for name := range m.Dependencies {
+				deps = append(deps, name)
+			}
+			for name := range m.OptionalDependencies {
+				if _, dup := m.Dependencies[name]; !dup {
+					deps = append(deps, name)
+				}
+			}
+			sort.Strings(deps)
+			for _, name := range deps {
+				spec, optional := m.OptionalDependencies[name]
+				if !optional {
+					spec = m.Dependencies[name]
+				}
+				edges = append(edges, depEdge{name: name, spec: spec, optional: optional})
 			}
 		}
+		if len(edges) == 0 {
+			break
+		}
+
+		var nextFrontier []npmVersion
+		for pos := 0; pos < len(edges); {
+			remaining := (limit + 1) - len(out)
+			chunkSize := min(max(remaining, 1), maxNPMBuildConcurrency)
+			batchEnd := min(pos+chunkSize, len(edges))
+			chunk := edges[pos:batchEnd]
+			results := make([]edgeResult, len(chunk))
+			var (
+				fatalOnce sync.Once
+				fatalErr  error
+			)
+			if len(chunk) == 1 {
+				dep, err := b.resolveWithCache(ctx, ctx, cache, chunk[0].name, chunk[0].spec)
+				results[0] = edgeResult{dep: dep, err: err}
+			} else {
+				waveCtx, waveCancel := context.WithCancel(ctx)
+				workers := min(len(chunk), maxNPMBuildConcurrency)
+				jobs := make(chan int, len(chunk))
+				for idx := range chunk {
+					jobs <- idx
+				}
+				close(jobs)
+
+				var wg sync.WaitGroup
+				wg.Add(workers)
+				for range workers {
+					go func() {
+						defer wg.Done()
+						for idx := range jobs {
+							if waveCtx.Err() != nil {
+								results[idx] = edgeResult{err: waveCtx.Err()}
+								continue
+							}
+							edge := chunk[idx]
+							dep, err := b.resolveWithCache(waveCtx, waveCtx, cache, edge.name, edge.spec)
+							results[idx] = edgeResult{dep: dep, err: err}
+							if err != nil && !edge.optional {
+								fatalOnce.Do(func() {
+									fatalErr = err
+									waveCancel()
+								})
+							}
+						}
+					}()
+				}
+				wg.Wait()
+				waveCancel()
+			}
+
+			for idx, edge := range chunk {
+				res := results[idx]
+				if res.err != nil {
+					if edge.optional && ctx.Err() == nil {
+						continue
+					}
+					if ctx.Err() == nil && errors.Is(res.err, context.Canceled) && fatalErr != nil {
+						return nil, fatalErr
+					}
+					return nil, res.err
+				}
+				dep := res.dep
+				if !matchesPlatform(dep, platform) {
+					if edge.optional {
+						continue
+					}
+					return nil, fmt.Errorf("dependency %s@%s does not support %s", edge.name, dep.Version, platform)
+				}
+				if v, ok := seen[edge.name]; ok {
+					if v != dep.Version {
+						return nil, fmt.Errorf("dependency %s is required in versions %s and %s; upload the package manually", edge.name, v, dep.Version)
+					}
+					continue
+				}
+				seen[edge.name] = dep.Version
+				out = append(out, resolvedPackage{dir: edge.name, meta: dep})
+				if len(out) > limit {
+					return nil, fmt.Errorf("package has more than %d dependencies", limit)
+				}
+				nextFrontier = append(nextFrontier, dep)
+			}
+			pos = batchEnd
+		}
+		frontier = nextFrontier
 	}
 	sort.SliceStable(out[1:], func(i, j int) bool { return out[1+i].dir < out[1+j].dir })
 	return out, nil
@@ -386,11 +600,12 @@ func (b *NPMBuilder) Build(ctx context.Context, req BuildRequest, out io.Writer)
 		defer local.HTTP.CloseIdleConnections()
 		b = &local
 	}
-	root, err := b.resolve(ctx, req.Package, req.Version)
+	cache := newNPMResolveCache()
+	root, err := b.resolveWithCache(ctx, ctx, cache, req.Package, req.Version)
 	if err != nil {
 		return BuildResult{}, err
 	}
-	pkgs, err := b.collect(ctx, root, req.Platform)
+	pkgs, err := b.collect(ctx, cache, root, req.Platform)
 	if err != nil {
 		return BuildResult{}, err
 	}
@@ -411,11 +626,17 @@ func (b *NPMBuilder) Build(ctx context.Context, req BuildRequest, out io.Writer)
 	counter := &countingWriter{}
 	gz := gzip.NewWriter(io.MultiWriter(out, sum, counter))
 	tw := tar.NewWriter(gz)
-	w := &artifactWriter{tw: tw, files: map[string]bool{}, links: map[string]string{}, entry: entry}
-	for _, p := range pkgs {
-		if err := b.addPackage(ctx, w, p); err != nil {
+	w := &artifactWriter{tw: tw, files: map[string]bool{}, links: map[string]string{}, entry: entry, copyBuf: make([]byte, 32*1024)}
+	if len(pkgs) == 1 {
+		if err := b.addPackage(ctx, w, pkgs[0]); err != nil {
 			return BuildResult{}, err
 		}
+	} else {
+		if err := b.addPackagesConcurrent(ctx, w, pkgs); err != nil {
+			return BuildResult{}, err
+		}
+	}
+	for _, p := range pkgs {
 		m.Sources = append(m.Sources, Source{Dir: p.dir, Name: p.meta.Name, Version: p.meta.Version, Integrity: p.meta.Dist.Integrity})
 	}
 	if !w.files[entry] {
@@ -454,6 +675,7 @@ type artifactWriter struct {
 	entries  int
 	unpacked int64
 	entry    string
+	copyBuf  []byte
 }
 
 func (w *artifactWriter) header(name string, mode int64, size int64) *tar.Header {
@@ -468,40 +690,264 @@ func (w *artifactWriter) file(name string, mode int64, content []byte) error {
 	return err
 }
 
-func (b *NPMBuilder) addPackage(ctx context.Context, w *artifactWriter, p resolvedPackage) error {
+func (b *NPMBuilder) openTarball(ctx context.Context, p resolvedPackage) (*http.Response, []byte, error) {
 	want, err := integritySHA512(p.meta.Dist.Integrity)
 	if err != nil {
-		return fmt.Errorf("%s@%s: %w", p.meta.Name, p.meta.Version, err)
+		return nil, nil, fmt.Errorf("%s@%s: %w", p.meta.Name, p.meta.Version, err)
 	}
 	u, err := url.Parse(p.meta.Dist.Tarball)
 	if err != nil || (u.Scheme != "https" && u.Scheme != "http") || u.Host == "" || u.User != nil {
-		return fmt.Errorf("%s@%s: invalid tarball url", p.meta.Name, p.meta.Version)
+		return nil, nil, fmt.Errorf("%s@%s: invalid tarball url", p.meta.Name, p.meta.Version)
 	}
 	if !b.tarballHostAllowed(u) {
-		return fmt.Errorf("%s@%s: %w: %s", p.meta.Name, p.meta.Version, ErrTarballHostNotAllowed, u.Host)
+		return nil, nil, fmt.Errorf("%s@%s: %w: %s", p.meta.Name, p.meta.Version, ErrTarballHostNotAllowed, u.Host)
 	}
 	req, err := http.NewRequestWithContext(ctx, http.MethodGet, u.String(), nil)
 	if err != nil {
-		return fmt.Errorf("create package request: %w", &npmRequestError{cause: err})
+		return nil, nil, fmt.Errorf("create package request: %w", &npmRequestError{cause: err})
 	}
 	resp, err := b.tarballClient().Do(req)
 	if err != nil {
-		return fmt.Errorf("download %s@%s: %w", p.meta.Name, p.meta.Version, &npmRequestError{cause: err})
+		return nil, nil, fmt.Errorf("download %s@%s: %w", p.meta.Name, p.meta.Version, &npmRequestError{cause: err})
+	}
+	if resp.StatusCode != http.StatusOK {
+		_ = resp.Body.Close()
+		return nil, nil, fmt.Errorf("download %s@%s: HTTP %d", p.meta.Name, p.meta.Version, resp.StatusCode)
+	}
+	return resp, want, nil
+}
+
+type fetchedTarball struct {
+	data     []byte
+	tempPath string
+	err      error
+}
+
+func (f *fetchedTarball) cleanup() {
+	if f.tempPath != "" {
+		_ = os.Remove(f.tempPath)
+		f.tempPath = ""
+	}
+}
+
+func (b *NPMBuilder) fetchVerifiedTarball(ctx context.Context, p resolvedPackage) fetchedTarball {
+	resp, want, err := b.openTarball(ctx, p)
+	if err != nil {
+		return fetchedTarball{err: err}
 	}
 	defer func() { _ = resp.Body.Close() }()
-	if resp.StatusCode != http.StatusOK {
-		return fmt.Errorf("download %s@%s: HTTP %d", p.meta.Name, p.meta.Version, resp.StatusCode)
-	}
+
 	h := sha512.New()
-	read := &countingWriter{}
-	body := io.TeeReader(io.LimitReader(resp.Body, MaxArchiveBytes+1), io.MultiWriter(h, read))
-	gz, err := gzip.NewReader(body)
+	var (
+		memBuf   bytes.Buffer
+		tmpFile  *os.File
+		tmpPath  string
+		total    int64
+		buf      = make([]byte, 32*1024)
+		limited  = io.LimitReader(resp.Body, MaxArchiveBytes+1)
+		writeErr error
+	)
+	cleanupTmp := func() {
+		if tmpFile != nil {
+			_ = tmpFile.Close()
+			tmpFile = nil
+		}
+		if tmpPath != "" {
+			_ = os.Remove(tmpPath)
+			tmpPath = ""
+		}
+	}
+	for {
+		n, rerr := limited.Read(buf)
+		if n > 0 {
+			chunk := buf[:n]
+			total += int64(n)
+			if total > MaxArchiveBytes {
+				cleanupTmp()
+				return fetchedTarball{err: fmt.Errorf("%s@%s: tarball is too large", p.meta.Name, p.meta.Version)}
+			}
+			_, _ = h.Write(chunk)
+			if tmpFile == nil && int64(memBuf.Len()+n) <= maxInMemTarballBytes {
+				_, _ = memBuf.Write(chunk)
+			} else {
+				if tmpFile == nil {
+					f, cerr := os.CreateTemp("", "opengent-npm-tgz-*")
+					if cerr != nil {
+						return fetchedTarball{err: fmt.Errorf("download %s@%s: %w", p.meta.Name, p.meta.Version, cerr)}
+					}
+					tmpFile = f
+					tmpPath = f.Name()
+					if memBuf.Len() > 0 {
+						if _, werr := tmpFile.Write(memBuf.Bytes()); werr != nil {
+							cleanupTmp()
+							return fetchedTarball{err: fmt.Errorf("download %s@%s: %w", p.meta.Name, p.meta.Version, werr)}
+						}
+						memBuf.Reset()
+					}
+				}
+				if _, werr := tmpFile.Write(chunk); werr != nil {
+					writeErr = werr
+					break
+				}
+			}
+		}
+		if errors.Is(rerr, io.EOF) {
+			break
+		}
+		if rerr != nil {
+			cleanupTmp()
+			return fetchedTarball{err: fmt.Errorf("download %s@%s: %w", p.meta.Name, p.meta.Version, rerr)}
+		}
+	}
+	if writeErr != nil {
+		cleanupTmp()
+		return fetchedTarball{err: fmt.Errorf("download %s@%s: %w", p.meta.Name, p.meta.Version, writeErr)}
+	}
+	if tmpFile != nil {
+		if err := tmpFile.Close(); err != nil {
+			cleanupTmp()
+			return fetchedTarball{err: fmt.Errorf("download %s@%s: %w", p.meta.Name, p.meta.Version, err)}
+		}
+		tmpFile = nil
+	}
+	if got := h.Sum(nil); !slices.Equal(got, want) {
+		cleanupTmp()
+		return fetchedTarball{err: fmt.Errorf("%s@%s: integrity mismatch", p.meta.Name, p.meta.Version)}
+	}
+	if tmpPath != "" {
+		return fetchedTarball{tempPath: tmpPath}
+	}
+	return fetchedTarball{data: memBuf.Bytes()}
+}
+
+func (b *NPMBuilder) addPackagesConcurrent(ctx context.Context, w *artifactWriter, pkgs []resolvedPackage) error {
+	dlCtx, dlCancel := context.WithCancel(ctx)
+	defer dlCancel()
+
+	workers := min(len(pkgs), maxNPMBuildConcurrency)
+	prefetchSlots := make(chan struct{}, workers*2)
+	slots := make([]chan fetchedTarball, len(pkgs))
+	for i := range slots {
+		slots[i] = make(chan fetchedTarball, 1)
+	}
+
+	var (
+		firstErrOnce sync.Once
+		firstErr     error
+		wg           sync.WaitGroup
+	)
+	jobs := make(chan int)
+	wg.Add(workers)
+	for range workers {
+		go func() {
+			defer wg.Done()
+			for idx := range jobs {
+				if dlCtx.Err() != nil {
+					slots[idx] <- fetchedTarball{err: dlCtx.Err()}
+					continue
+				}
+				res := b.fetchVerifiedTarball(dlCtx, pkgs[idx])
+				if res.err != nil {
+					firstErrOnce.Do(func() {
+						firstErr = res.err
+						dlCancel()
+					})
+				}
+				slots[idx] <- res
+			}
+		}()
+	}
+
+	dispatchDone := make(chan struct{})
+	go func() {
+		defer close(dispatchDone)
+		defer close(jobs)
+		for idx := range pkgs {
+			select {
+			case prefetchSlots <- struct{}{}:
+			case <-dlCtx.Done():
+				for rem := idx; rem < len(pkgs); rem++ {
+					slots[rem] <- fetchedTarball{err: dlCtx.Err()}
+				}
+				return
+			}
+			select {
+			case jobs <- idx:
+			case <-dlCtx.Done():
+				<-prefetchSlots
+				for rem := idx; rem < len(pkgs); rem++ {
+					slots[rem] <- fetchedTarball{err: dlCtx.Err()}
+				}
+				return
+			}
+		}
+	}()
+
+	var writeErr error
+	consumed := 0
+	for idx, p := range pkgs {
+		fetched := <-slots[idx]
+		consumed = idx + 1
+		select {
+		case <-prefetchSlots:
+		default:
+		}
+		if fetched.err != nil {
+			fetched.cleanup()
+			if ctx.Err() == nil && errors.Is(fetched.err, context.Canceled) && firstErr != nil {
+				writeErr = firstErr
+			} else {
+				writeErr = fetched.err
+			}
+			dlCancel()
+			break
+		}
+		var err error
+		if fetched.tempPath != "" {
+			f, oerr := os.Open(fetched.tempPath) //nolint:gosec // self-created temp file
+			if oerr != nil {
+				fetched.cleanup()
+				writeErr = oerr
+				dlCancel()
+				break
+			}
+			err = writeTarballEntries(w, p, f)
+			_ = f.Close()
+			fetched.cleanup()
+		} else {
+			err = writeTarballEntries(w, p, bytes.NewReader(fetched.data))
+		}
+		if err != nil {
+			writeErr = err
+			dlCancel()
+			break
+		}
+	}
+
+	<-dispatchDone
+	wg.Wait()
+	for idx := consumed; idx < len(pkgs); idx++ {
+		select {
+		case leftover := <-slots[idx]:
+			leftover.cleanup()
+		default:
+		}
+	}
+	return writeErr
+}
+
+func writeTarballEntries(w *artifactWriter, p resolvedPackage, r io.Reader) error {
+	gz, err := gzip.NewReader(r)
 	if err != nil {
 		return fmt.Errorf("%s@%s: read gzip: %w", p.meta.Name, p.meta.Version, err)
 	}
 	defer func() { _ = gz.Close() }()
 	tr := tar.NewReader(gz)
 	prefix := "node_modules/" + p.dir + "/"
+	copyBuf := w.copyBuf
+	if len(copyBuf) == 0 {
+		copyBuf = make([]byte, 32*1024)
+	}
 	for {
 		hd, err := tr.Next()
 		if errors.Is(err, io.EOF) {
@@ -542,7 +988,11 @@ func (b *NPMBuilder) addPackage(ctx context.Context, w *artifactWriter, p resolv
 			if err := w.tw.WriteHeader(w.header(name, mode, hd.Size)); err != nil {
 				return err
 			}
-			if _, err := io.CopyN(w.tw, tr, hd.Size); err != nil {
+			n, err := io.CopyBuffer(w.tw, io.LimitReader(tr, hd.Size), copyBuf)
+			if err == nil && n != hd.Size {
+				err = io.ErrUnexpectedEOF
+			}
+			if err != nil {
 				return fmt.Errorf("%s@%s: copy %q: %w", p.meta.Name, p.meta.Version, rest, err)
 			}
 			w.files[name] = true
@@ -557,6 +1007,21 @@ func (b *NPMBuilder) addPackage(ctx context.Context, w *artifactWriter, p resolv
 			w.links[name] = hd.Linkname
 		default:
 		}
+	}
+	return nil
+}
+
+func (b *NPMBuilder) addPackage(ctx context.Context, w *artifactWriter, p resolvedPackage) error {
+	resp, want, err := b.openTarball(ctx, p)
+	if err != nil {
+		return err
+	}
+	defer func() { _ = resp.Body.Close() }()
+	h := sha512.New()
+	read := &countingWriter{}
+	body := io.TeeReader(io.LimitReader(resp.Body, MaxArchiveBytes+1), io.MultiWriter(h, read))
+	if err := writeTarballEntries(w, p, body); err != nil {
+		return err
 	}
 	if _, err := io.Copy(io.Discard, body); err != nil {
 		return fmt.Errorf("download %s@%s: %w", p.meta.Name, p.meta.Version, err)

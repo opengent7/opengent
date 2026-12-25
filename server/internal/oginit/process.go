@@ -11,6 +11,7 @@ import (
 	"log/slog"
 	"os"
 	"os/exec"
+	"reflect"
 	"strconv"
 	"strings"
 	"sync"
@@ -306,7 +307,9 @@ func (p *Proc) runOnceExit(gen int, spec ProcSpec) (*int, error) {
 	abortOutput := make(chan struct{})
 	outputDone := make(chan error, 1)
 	go func() {
-		outputDone <- copyProcessOutput(stdout, procAbortWriter{proc: p, abort: abortOutput}, spec.DropLine)
+		pw := &procAbortWriter{proc: p, abort: abortOutput}
+		defer func() { _ = pw.Close() }()
+		outputDone <- copyProcessOutput(stdout, pw, spec.DropLine)
 	}()
 
 	waitErr := cmd.Wait()
@@ -389,25 +392,110 @@ func (p *Proc) cleanupProcessGroup(pgid int, spec ProcSpec, grace time.Duration)
 	_ = pollUntilDead(killWait)
 }
 
+const (
+	processOutputReadBufSize  = 64 * 1024
+	processOutputMaxLineBytes = 1024 * 1024
+	processOutputBatchBytes   = 32 * 1024
+)
+
+var dropSecretLineFuncPtr = reflect.ValueOf(dropSecretLine).Pointer()
+
 func copyProcessOutput(stdout io.Reader, out io.Writer, dropLine func(string) bool) error {
-	sc := bufio.NewScanner(stdout)
-	sc.Buffer(make([]byte, 64*1024), 1024*1024)
-	var outputErr error
-	for sc.Scan() {
-		line := sc.Text()
-		if dropLine != nil && dropLine(line) {
-			continue
+	useSecretBytes := dropLine != nil && reflect.ValueOf(dropLine).Pointer() == dropSecretLineFuncPtr
+	br := bufio.NewReaderSize(stdout, processOutputReadBufSize)
+	batch := make([]byte, 0, processOutputBatchBytes)
+	var longLine []byte
+
+	flushBatch := func() error {
+		if len(batch) == 0 {
+			return nil
 		}
-		if _, err := io.WriteString(out, line+"\n"); err != nil {
-			outputErr = fmt.Errorf("write process output: %w", err)
+		_, err := out.Write(batch)
+		batch = batch[:0]
+		if err != nil {
+			return fmt.Errorf("write process output: %w", err)
+		}
+		return nil
+	}
+
+	var outputErr error
+	for {
+		frag, err := br.ReadSlice('\n')
+		var line []byte
+		if errors.Is(err, bufio.ErrBufferFull) {
+			longLine = append(longLine[:0], frag...)
+			for errors.Is(err, bufio.ErrBufferFull) {
+				if len(longLine) > processOutputMaxLineBytes {
+					break
+				}
+				frag, err = br.ReadSlice('\n')
+				longLine = append(longLine, frag...)
+			}
+			line = longLine
+		} else {
+			line = frag
+		}
+
+		hasNewline := len(line) > 0 && line[len(line)-1] == '\n'
+		if hasNewline {
+			line = line[:len(line)-1]
+		}
+		if len(line) > processOutputMaxLineBytes || (errors.Is(err, bufio.ErrBufferFull) && len(line) >= processOutputMaxLineBytes) {
+			if ferr := flushBatch(); ferr != nil {
+				outputErr = ferr
+			} else {
+				outputErr = fmt.Errorf("read process output: %w", bufio.ErrTooLong)
+			}
+			break
+		}
+		if len(line) > 0 && line[len(line)-1] == '\r' {
+			line = line[:len(line)-1]
+		}
+
+		if len(line) > 0 || hasNewline {
+			dropped := false
+			if useSecretBytes {
+				dropped = dropSecretLineBytes(line)
+			} else if dropLine != nil {
+				dropped = dropLine(string(line))
+			}
+			if !dropped {
+				batch = append(batch, line...)
+				batch = append(batch, '\n')
+			}
+		}
+
+		shouldFlush := len(batch) >= processOutputBatchBytes || err != nil
+		if !shouldFlush && len(batch) > 0 {
+			buffered := br.Buffered()
+			if buffered == 0 {
+				shouldFlush = true
+			} else if peek, perr := br.Peek(buffered); perr != nil || bytes.IndexByte(peek, '\n') < 0 {
+				shouldFlush = true
+			}
+		}
+		if shouldFlush {
+			if ferr := flushBatch(); ferr != nil {
+				outputErr = ferr
+				break
+			}
+		}
+
+		if err != nil {
+			if !errors.Is(err, io.EOF) && !errors.Is(err, os.ErrClosed) {
+				outputErr = fmt.Errorf("read process output: %w", err)
+			}
 			break
 		}
 	}
-	if err := sc.Err(); err != nil && !errors.Is(err, os.ErrClosed) {
-		outputErr = fmt.Errorf("read process output: %w", err)
+
+	if outputErr == nil {
+		if ferr := flushBatch(); ferr != nil {
+			outputErr = ferr
+		}
 	}
 	if outputErr != nil {
-		_, drainErr := io.Copy(io.Discard, stdout)
+		_, drainErr := io.Copy(io.Discard, br)
 		if errors.Is(drainErr, os.ErrClosed) {
 			drainErr = nil
 		}
@@ -482,55 +570,98 @@ func (p *Proc) Stop(grace time.Duration) {
 var errDrainProcessOutputTimedOut = errors.New("drain process output timed out")
 
 type procAbortWriter struct {
-	proc  *Proc
-	abort <-chan struct{}
+	proc   *Proc
+	abort  <-chan struct{}
+	reqCh  chan []byte
+	errCh  chan error
+	buf    []byte
+	active bool
 }
 
-func (w procAbortWriter) Write(b []byte) (int, error) {
-	return w.proc.writeOutput(w.abort, b)
-}
-
-func (p *Proc) writeOutput(abort <-chan struct{}, b []byte) (int, error) {
-	if p.out == nil {
-		return len(b), nil
+func (w *procAbortWriter) ensureWorker() error {
+	if w.active {
+		return nil
 	}
 	for {
-		p.outMu.Lock()
-		busy := p.outBusy
+		w.proc.outMu.Lock()
+		busy := w.proc.outBusy
 		if busy == nil {
 			busy = make(chan struct{})
-			p.outBusy = busy
-			p.outMu.Unlock()
+			w.proc.outBusy = busy
+			w.proc.outMu.Unlock()
 
-			data := bytes.Clone(b)
-			done := make(chan error, 1)
+			reqCh := make(chan []byte)
+			errCh := make(chan error, 1)
+			w.reqCh = reqCh
+			w.errCh = errCh
+			w.active = true
+			out := w.proc.out
 			go func() {
-				_, err := p.out.Write(data)
-				p.outMu.Lock()
-				p.outBusy = nil
-				close(busy)
-				p.outMu.Unlock()
-				done <- err
-			}()
-
-			select {
-			case err := <-done:
-				if err != nil {
-					return 0, err
+				defer func() {
+					w.proc.outMu.Lock()
+					if w.proc.outBusy == busy {
+						w.proc.outBusy = nil
+					}
+					close(busy)
+					w.proc.outMu.Unlock()
+				}()
+				for data := range reqCh {
+					_, err := out.Write(data)
+					errCh <- err
+					if err != nil {
+						return
+					}
 				}
-				return len(b), nil
-			case <-abort:
-				return 0, errDrainProcessOutputTimedOut
-			}
+			}()
+			return nil
 		}
-		p.outMu.Unlock()
+		w.proc.outMu.Unlock()
 
 		select {
 		case <-busy:
-		case <-abort:
-			return 0, errDrainProcessOutputTimedOut
+		case <-w.abort:
+			return errDrainProcessOutputTimedOut
 		}
 	}
+}
+
+func (w *procAbortWriter) Write(b []byte) (int, error) {
+	if w.proc.out == nil {
+		return len(b), nil
+	}
+	select {
+	case <-w.abort:
+		return 0, errDrainProcessOutputTimedOut
+	default:
+	}
+	if err := w.ensureWorker(); err != nil {
+		return 0, err
+	}
+	w.buf = append(w.buf[:0], b...)
+	select {
+	case w.reqCh <- w.buf:
+	case <-w.abort:
+		return 0, errDrainProcessOutputTimedOut
+	}
+	select {
+	case err := <-w.errCh:
+		if err != nil {
+			_ = w.Close()
+			return 0, err
+		}
+		return len(b), nil
+	case <-w.abort:
+		w.buf = nil
+		return 0, errDrainProcessOutputTimedOut
+	}
+}
+
+func (w *procAbortWriter) Close() error {
+	if w.active {
+		w.active = false
+		close(w.reqCh)
+	}
+	return nil
 }
 
 const maxBufferedProcLogs = 64

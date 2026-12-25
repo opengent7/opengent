@@ -17,6 +17,7 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+	"sync"
 	"testing"
 )
 
@@ -70,6 +71,7 @@ func integrityOf(b []byte) string {
 
 type fakeRegistry struct {
 	srv      *httptest.Server
+	mu       sync.RWMutex
 	versions map[string]map[string]map[string]any
 	tarballs map[string][]byte
 	corrupt  map[string]bool
@@ -82,26 +84,40 @@ func newFakeRegistry(t *testing.T) *fakeRegistry {
 	return r
 }
 
+func (r *fakeRegistry) setCorrupt(key string, v bool) {
+	r.mu.Lock()
+	if v {
+		r.corrupt[key] = true
+	} else {
+		delete(r.corrupt, key)
+	}
+	r.mu.Unlock()
+}
+
 func (r *fakeRegistry) add(t *testing.T, name, version string, doc map[string]any, files []tarEntry) {
 	t.Helper()
 	tgz := makeTarGz(t, files)
 	key := name + "@" + version
-	r.tarballs[key] = tgz
 	if doc == nil {
 		doc = map[string]any{}
 	}
 	doc["name"], doc["version"] = name, version
 	doc["dist"] = map[string]any{"tarball": r.srv.URL + "/-/tarball/" + tarballKey(key), "integrity": integrityOf(tgz)}
+	r.mu.Lock()
+	r.tarballs[key] = tgz
 	if r.versions[name] == nil {
 		r.versions[name] = map[string]map[string]any{}
 	}
 	r.versions[name][version] = doc
+	r.mu.Unlock()
 }
 
 func tarballKey(s string) string { return strings.NewReplacer("/", "_", "@", "~").Replace(s) }
 
 func (r *fakeRegistry) serve(w http.ResponseWriter, req *http.Request) {
 	p := req.URL.EscapedPath()
+	r.mu.RLock()
+	defer r.mu.RUnlock()
 	if rest, ok := strings.CutPrefix(p, "/-/tarball/"); ok {
 		for key, b := range r.tarballs {
 			if tarballKey(key) == rest {
@@ -259,8 +275,8 @@ func TestBuildFailures(t *testing.T) {
 		})
 	}
 	t.Run("integrity mismatch", func(t *testing.T) {
-		r.corrupt["helper@2.1.0"] = true
-		defer delete(r.corrupt, "helper@2.1.0")
+		r.setCorrupt("helper@2.1.0", true)
+		defer r.setCorrupt("helper@2.1.0", false)
 		_, err := b.Build(context.Background(), base, &bytes.Buffer{})
 		if err == nil || !strings.Contains(err.Error(), "integrity") {
 			t.Fatalf("want integrity error, got %v", err)

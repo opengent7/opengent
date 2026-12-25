@@ -24,6 +24,7 @@ import (
 	"slices"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	"github.com/opengent7/opengent/server/internal/egress"
@@ -422,7 +423,7 @@ func (i *ACPInstaller) installNPM(ctx context.Context, tmp, stage string, in ACP
 	if err := os.Mkdir(pack, 0o700); err != nil {
 		return "", err
 	}
-	packAndVerify := func(subDir, spec, wantIntegrity, label string) (string, error) {
+	packAndVerify := func(pctx context.Context, subDir, spec, wantIntegrity, label string) (string, error) {
 		dest := pack
 		if subDir != "" {
 			dest = filepath.Join(pack, subDir)
@@ -430,7 +431,7 @@ func (i *ACPInstaller) installNPM(ctx context.Context, tmp, stage string, in ACP
 				return "", err
 			}
 		}
-		if err := i.run(ctx, tmp, "npm", "pack", spec, "--registry", in.Registry, "--pack-destination", dest,
+		if err := i.run(pctx, tmp, "npm", "pack", spec, "--registry", in.Registry, "--pack-destination", dest,
 			"--cache", cache, "--ignore-scripts", "--loglevel=error"); err != nil {
 			return "", err
 		}
@@ -448,22 +449,76 @@ func (i *ACPInstaller) installNPM(ctx context.Context, tmp, stage string, in ACP
 		return tarballs[0], nil
 	}
 
-	mainTarball, err := packAndVerify("", in.NPM, in.Integrity, "package")
-	if err != nil {
-		return "", err
-	}
 	installArgs := []string{
 		"install", "--prefix", stage, "--registry", in.Registry, "--cache", cache,
 		"--ignore-scripts", "--no-audit", "--no-fund", "--no-save", "--omit=dev", "--loglevel=error",
 	}
-	installTarballs := []string{mainTarball}
-	if len(in.PlatformPackages) > 0 {
+	var installTarballs []string
+	if len(in.PlatformPackages) == 0 {
+		mainTarball, err := packAndVerify(ctx, "", in.NPM, in.Integrity, "package")
+		if err != nil {
+			return "", err
+		}
+		installTarballs = []string{mainTarball}
+	} else {
+		type packTask struct {
+			subDir        string
+			spec          string
+			wantIntegrity string
+			label         string
+		}
+		tasks := make([]packTask, 0, 1+len(in.PlatformPackages))
+		tasks = append(tasks, packTask{subDir: "", spec: in.NPM, wantIntegrity: in.Integrity, label: "package"})
 		for idx, pp := range in.PlatformPackages {
-			platTarball, err := packAndVerify(fmt.Sprintf("plat-%d", idx), pp.NPM, pp.Integrity, "platform package "+pp.NPM)
+			tasks = append(tasks, packTask{
+				subDir:        fmt.Sprintf("plat-%d", idx),
+				spec:          pp.NPM,
+				wantIntegrity: pp.Integrity,
+				label:         "platform package " + pp.NPM,
+			})
+		}
+		installTarballs = make([]string, len(tasks))
+		errs := make([]error, len(tasks))
+		packCtx, packCancel := context.WithCancel(ctx)
+		defer packCancel()
+		var (
+			firstErrOnce     sync.Once
+			firstErr         error
+			internalCanceled atomic.Bool
+		)
+		sem := make(chan struct{}, min(len(tasks), maxConcurrentACPInstalls))
+		var wg sync.WaitGroup
+		for idx, task := range tasks {
+			wg.Add(1)
+			go func(idx int, task packTask) {
+				defer wg.Done()
+				select {
+				case sem <- struct{}{}:
+					defer func() { <-sem }()
+				case <-packCtx.Done():
+					errs[idx] = packCtx.Err()
+					return
+				}
+				tb, err := packAndVerify(packCtx, task.subDir, task.spec, task.wantIntegrity, task.label)
+				installTarballs[idx] = tb
+				errs[idx] = err
+				if err != nil {
+					firstErrOnce.Do(func() {
+						firstErr = err
+						internalCanceled.Store(true)
+						packCancel()
+					})
+				}
+			}(idx, task)
+		}
+		wg.Wait()
+		if ctx.Err() == nil && internalCanceled.Load() && firstErr != nil {
+			return "", firstErr
+		}
+		for _, err := range errs {
 			if err != nil {
 				return "", err
 			}
-			installTarballs = append(installTarballs, platTarball)
 		}
 		installArgs = append(installArgs, "--omit=optional")
 	}
@@ -563,6 +618,7 @@ func validateACPDownloadURL(u *url.URL) error {
 func newDefaultACPHTTPClient() *http.Client {
 	base := &http.Transport{
 		Proxy:                 http.ProxyFromEnvironment,
+		MaxIdleConnsPerHost:   16,
 		TLSHandshakeTimeout:   10 * time.Second,
 		ResponseHeaderTimeout: 15 * time.Second,
 	}
@@ -706,6 +762,7 @@ func untarGz(src, stage string) error {
 	}
 	defer func() { _ = gz.Close() }()
 	tr := tar.NewReader(gz)
+	copyBuf := make([]byte, 32*1024)
 	for {
 		h, err := tr.Next()
 		if errors.Is(err, io.EOF) {
@@ -727,7 +784,7 @@ func untarGz(src, stage string) error {
 				return err
 			}
 		case tar.TypeReg:
-			if err := writeEntry(root, dst, tr, h.FileInfo().Mode()); err != nil {
+			if err := writeEntry(root, dst, tr, h.FileInfo().Mode(), copyBuf); err != nil {
 				return err
 			}
 		case tar.TypeSymlink:
@@ -757,6 +814,7 @@ func unzip(src, stage string) error {
 		return err
 	}
 	defer func() { _ = zr.Close() }()
+	copyBuf := make([]byte, 32*1024)
 	for _, zf := range zr.File {
 		dst, err := safeTarget(".", zf.Name)
 		if err != nil {
@@ -776,7 +834,7 @@ func unzip(src, stage string) error {
 			if err != nil {
 				return err
 			}
-			err = writeEntry(root, dst, rc, mode)
+			err = writeEntry(root, dst, rc, mode, copyBuf)
 			_ = rc.Close()
 			if err != nil {
 				return err
@@ -788,7 +846,7 @@ func unzip(src, stage string) error {
 	return nil
 }
 
-func writeEntry(root *os.Root, dst string, r io.Reader, mode os.FileMode) error {
+func writeEntry(root *os.Root, dst string, r io.Reader, mode os.FileMode, copyBuf []byte) error {
 	if err := root.MkdirAll(filepath.Dir(dst), 0o700); err != nil {
 		return err
 	}
@@ -800,7 +858,7 @@ func writeEntry(root *os.Root, dst string, r io.Reader, mode os.FileMode) error 
 	if err != nil {
 		return err
 	}
-	n, err := io.Copy(f, io.LimitReader(r, maxACPDownload+1))
+	n, err := io.CopyBuffer(f, io.LimitReader(r, maxACPDownload+1), copyBuf)
 	if cerr := f.Close(); err == nil {
 		err = cerr
 	}

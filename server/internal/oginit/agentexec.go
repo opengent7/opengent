@@ -112,7 +112,85 @@ func (a *AgentExec) RuntimeSpec(env map[string]string) ProcSpec {
 
 var secretLine = regexp.MustCompile(`(?i)(token|pair|credential|secret|password)`)
 
-func dropSecretLine(line string) bool { return secretLine.MatchString(line) }
+func eqFoldASCII(s, lower string) bool {
+	for i := range len(lower) {
+		if (s[i] | 0x20) != lower[i] {
+			return false
+		}
+	}
+	return true
+}
+
+func eqFoldASCIIBytes(b []byte, lower string) bool {
+	for i := range len(lower) {
+		if (b[i] | 0x20) != lower[i] {
+			return false
+		}
+	}
+	return true
+}
+
+func dropSecretLine(line string) bool {
+	for i := range len(line) {
+		c := line[i]
+		if c >= 0x80 {
+			return secretLine.MatchString(line)
+		}
+		switch c | 0x20 {
+		case 't':
+			if i+5 <= len(line) && eqFoldASCII(line[i:i+5], "token") {
+				return true
+			}
+		case 'p':
+			if i+4 <= len(line) && eqFoldASCII(line[i:i+4], "pair") {
+				return true
+			}
+			if i+8 <= len(line) && eqFoldASCII(line[i:i+8], "password") {
+				return true
+			}
+		case 'c':
+			if i+10 <= len(line) && eqFoldASCII(line[i:i+10], "credential") {
+				return true
+			}
+		case 's':
+			if i+6 <= len(line) && eqFoldASCII(line[i:i+6], "secret") {
+				return true
+			}
+		}
+	}
+	return false
+}
+
+func dropSecretLineBytes(line []byte) bool {
+	for i := range len(line) {
+		c := line[i]
+		if c >= 0x80 {
+			return secretLine.Match(line)
+		}
+		switch c | 0x20 {
+		case 't':
+			if i+5 <= len(line) && eqFoldASCIIBytes(line[i:i+5], "token") {
+				return true
+			}
+		case 'p':
+			if i+4 <= len(line) && eqFoldASCIIBytes(line[i:i+4], "pair") {
+				return true
+			}
+			if i+8 <= len(line) && eqFoldASCIIBytes(line[i:i+8], "password") {
+				return true
+			}
+		case 'c':
+			if i+10 <= len(line) && eqFoldASCIIBytes(line[i:i+10], "credential") {
+				return true
+			}
+		case 's':
+			if i+6 <= len(line) && eqFoldASCIIBytes(line[i:i+6], "secret") {
+				return true
+			}
+		}
+	}
+	return false
+}
 
 func (a *AgentExec) run(ctx context.Context, stdin []byte, path string, args ...string) ([]byte, error) {
 	return a.runFor(ctx, 60*time.Second, stdin, path, args...)

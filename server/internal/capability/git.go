@@ -427,47 +427,90 @@ func isHexSHA(s string) bool {
 	return true
 }
 
+const maxTreeDepth = 1024
+
 func treeFiles(tree *object.Tree, dir string) (Files, error) {
 	if dir != "" {
 		if _, err := cleanPath(dir); err != nil {
 			return nil, err
 		}
 	}
+	target := tree
+	startDepth := 0
+	if dir != "" {
+		sub, err := tree.Tree(dir)
+		if err != nil {
+			if errors.Is(err, object.ErrDirectoryNotFound) || errors.Is(err, object.ErrEntryNotFound) {
+				return nil, invalid("directory %q is empty or missing in the repository", dir)
+			}
+			return nil, err
+		}
+		target = sub
+		startDepth = strings.Count(dir, "/") + 1
+	}
 	out := Files{}
 	var total int64
-	err := tree.Files().ForEach(func(f *object.File) error {
-		rel := f.Name
-		if dir != "" {
-			var ok bool
-			if rel, ok = strings.CutPrefix(f.Name, dir+"/"); !ok {
-				return nil
+	var walk func(cur *object.Tree, relPrefix string, depth int) error
+	walk = func(cur *object.Tree, relPrefix string, depth int) error {
+		if depth > maxTreeDepth {
+			return invalid("directory nesting exceeds %d levels", maxTreeDepth)
+		}
+		for i := range cur.Entries {
+			entry := cur.Entries[i]
+			if entry.Mode == filemode.Submodule {
+				continue
 			}
+			rel := entry.Name
+			if relPrefix != "" {
+				rel = relPrefix + "/" + entry.Name
+			}
+			if _, err := cleanPath(rel); err != nil {
+				return err
+			}
+			if entry.Mode == filemode.Dir {
+				sub, err := cur.Tree(entry.Name)
+				if err != nil {
+					return err
+				}
+				if err := walk(sub, rel, depth+1); err != nil {
+					return err
+				}
+				continue
+			}
+			fullName := rel
+			if dir != "" {
+				fullName = dir + "/" + rel
+			}
+			switch entry.Mode {
+			case filemode.Regular, filemode.Executable, filemode.Deprecated:
+			default:
+				return invalid("%q is not a regular file (symbolic links and submodules are not allowed)", fullName)
+			}
+			if len(out) >= MaxFiles {
+				return invalid("more than %d files", MaxFiles)
+			}
+			f, err := cur.TreeEntryFile(&entry)
+			if err != nil {
+				return err
+			}
+			total += f.Size
+			if total > MaxUncompressedBytes {
+				return invalid("package is larger than %d bytes uncompressed", MaxUncompressedBytes)
+			}
+			r, err := f.Reader()
+			if err != nil {
+				return err
+			}
+			data, err := io.ReadAll(io.LimitReader(r, f.Size+1))
+			_ = r.Close()
+			if err != nil {
+				return err
+			}
+			out[rel] = File{Data: data, Exec: entry.Mode == filemode.Executable}
 		}
-		switch f.Mode {
-		case filemode.Regular, filemode.Executable, filemode.Deprecated:
-		default:
-			return invalid("%q is not a regular file (symbolic links and submodules are not allowed)", f.Name)
-		}
-		if len(out) >= MaxFiles {
-			return invalid("more than %d files", MaxFiles)
-		}
-		total += f.Size
-		if total > MaxUncompressedBytes {
-			return invalid("package is larger than %d bytes uncompressed", MaxUncompressedBytes)
-		}
-		r, err := f.Reader()
-		if err != nil {
-			return err
-		}
-		data, err := io.ReadAll(io.LimitReader(r, f.Size+1))
-		_ = r.Close()
-		if err != nil {
-			return err
-		}
-		out[rel] = File{Data: data, Exec: f.Mode == filemode.Executable}
 		return nil
-	})
-	if err != nil {
+	}
+	if err := walk(target, "", startDepth); err != nil {
 		return nil, err
 	}
 	if len(out) == 0 {
@@ -542,39 +585,78 @@ func resolveSource(raw json.RawMessage) (*GitSource, string, error) {
 const maxSkillDiscoveryDepth = 6
 
 func collectSkillDirsInTree(tree *object.Tree, baseDir string) ([]string, map[string][]byte, error) {
+	startTree := tree
+	if baseDir != "" {
+		sub, err := tree.Tree(baseDir)
+		if err != nil {
+			if errors.Is(err, object.ErrDirectoryNotFound) || errors.Is(err, object.ErrEntryNotFound) {
+				return nil, map[string][]byte{}, nil
+			}
+			return nil, nil, err
+		}
+		startTree = sub
+	}
 	rawDirs := []string{}
 	byDir := map[string][]byte{}
-	err := tree.Files().ForEach(func(f *object.File) error {
-		if path.Base(f.Name) != "SKILL.md" {
-			return nil
+	var walk func(cur *object.Tree, relDir string, depth int) error
+	walk = func(cur *object.Tree, relDir string, depth int) error {
+		for i := range cur.Entries {
+			entry := cur.Entries[i]
+			if entry.Mode == filemode.Dir {
+				if depth >= maxSkillDiscoveryDepth {
+					continue
+				}
+				if entry.Name == ".git" || entry.Name == "node_modules" || entry.Name == "__MACOSX" {
+					continue
+				}
+				sub, err := cur.Tree(entry.Name)
+				if err != nil {
+					return err
+				}
+				nextRel := entry.Name
+				if relDir != "" {
+					nextRel = relDir + "/" + entry.Name
+				}
+				if err := walk(sub, nextRel, depth+1); err != nil {
+					return err
+				}
+				continue
+			}
+			if entry.Name != "SKILL.md" {
+				continue
+			}
+			switch entry.Mode {
+			case filemode.Regular, filemode.Executable, filemode.Deprecated:
+			default:
+				continue
+			}
+			f, rerr := cur.TreeEntryFile(&entry)
+			if rerr != nil {
+				continue
+			}
+			r, rerr := f.Reader()
+			if rerr != nil {
+				continue
+			}
+			data, rerr := io.ReadAll(io.LimitReader(r, maxFrontmatterReadBytes))
+			_ = r.Close()
+			if rerr != nil {
+				continue
+			}
+			dir := relDir
+			if baseDir != "" {
+				if relDir == "" {
+					dir = baseDir
+				} else {
+					dir = baseDir + "/" + relDir
+				}
+			}
+			rawDirs = append(rawDirs, dir)
+			byDir[dir] = data
 		}
-		switch f.Mode {
-		case filemode.Regular, filemode.Executable, filemode.Deprecated:
-		default:
-			return nil
-		}
-		dir := path.Dir(f.Name)
-		if dir == "." {
-			dir = ""
-		}
-		rel, ok := skillRelDir(dir, baseDir)
-		if !ok || skipSkillRelDir(rel) {
-			return nil
-		}
-		r, rerr := f.Reader()
-		if rerr != nil {
-			return nil
-		}
-		data, rerr := io.ReadAll(io.LimitReader(r, maxFrontmatterReadBytes))
-		_ = r.Close()
-		if rerr != nil {
-			return nil
-		}
-		rawDirs = append(rawDirs, dir)
-		byDir[dir] = data
 		return nil
-	})
-	if err != nil {
+	}
+	if err := walk(startTree, "", 0); err != nil {
 		return nil, nil, err
 	}
 	return rawDirs, byDir, nil

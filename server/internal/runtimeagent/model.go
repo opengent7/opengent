@@ -6,6 +6,7 @@ import (
 	"encoding/hex"
 	"errors"
 	"fmt"
+	"io"
 	"log/slog"
 	"net/http"
 	"net/http/httputil"
@@ -31,47 +32,135 @@ const PlaceholderPrefix = "og-ph-"
 
 var errPlaceholderUnavailable = errors.New("placeholder credential is unavailable")
 
+func placeholderMatchesStat(cached *cachedPlaceholder, cur os.FileInfo) bool {
+	return cached != nil && cur != nil &&
+		os.SameFile(cached.info, cur) &&
+		cur.Size() == cached.info.Size() &&
+		cur.ModTime().Equal(cached.info.ModTime()) &&
+		cur.Mode() == cached.info.Mode()
+}
+
+func readValidPlaceholder(p string) (*cachedPlaceholder, error) {
+	f, err := os.Open(p) //nolint:gosec // 固定的本机目录
+	if err != nil {
+		return nil, fmt.Errorf("%w: %w", errPlaceholderUnavailable, err)
+	}
+	defer func() { _ = f.Close() }()
+	st, err := f.Stat()
+	if err != nil {
+		return nil, fmt.Errorf("%w: %w", errPlaceholderUnavailable, err)
+	}
+	b, err := io.ReadAll(io.LimitReader(f, 4096))
+	if err != nil {
+		return nil, fmt.Errorf("%w: %w", errPlaceholderUnavailable, err)
+	}
+	v := strings.TrimSpace(string(b))
+	if !strings.HasPrefix(v, PlaceholderPrefix) || len(v) <= len(PlaceholderPrefix) {
+		return nil, errPlaceholderUnavailable
+	}
+	return &cachedPlaceholder{value: v, info: st}, nil
+}
+
 func (i *Identity) PlaceholderReadOnly() (string, error) {
 	if i == nil {
 		return "", errPlaceholderUnavailable
 	}
-	i.mu.Lock()
-	defer i.mu.Unlock()
 	p := filepath.Join(i.dir, placeholderFile)
-	b, err := os.ReadFile(p) //nolint:gosec // 固定的本机目录
+	st, err := os.Stat(p)
 	if err != nil {
+		i.placeholder.Store(nil)
 		return "", fmt.Errorf("%w: %w", errPlaceholderUnavailable, err)
 	}
-	v := strings.TrimSpace(string(b))
-	if !strings.HasPrefix(v, PlaceholderPrefix) || len(v) <= len(PlaceholderPrefix) {
-		return "", errPlaceholderUnavailable
+	if cached := i.placeholder.Load(); placeholderMatchesStat(cached, st) {
+		return cached.value, nil
 	}
-	return v, nil
+	i.mu.Lock()
+	defer i.mu.Unlock()
+	st, err = os.Stat(p)
+	if err != nil {
+		i.placeholder.Store(nil)
+		return "", fmt.Errorf("%w: %w", errPlaceholderUnavailable, err)
+	}
+	if cached := i.placeholder.Load(); placeholderMatchesStat(cached, st) {
+		return cached.value, nil
+	}
+	entry, err := readValidPlaceholder(p)
+	if err != nil {
+		i.placeholder.Store(nil)
+		return "", err
+	}
+	i.placeholder.Store(entry)
+	return entry.value, nil
 }
 
 func (i *Identity) Placeholder() (string, error) {
+	if i == nil {
+		return "", errPlaceholderUnavailable
+	}
+	p := filepath.Join(i.dir, placeholderFile)
+	if st, err := os.Stat(p); err == nil {
+		if cached := i.placeholder.Load(); placeholderMatchesStat(cached, st) {
+			return cached.value, nil
+		}
+	}
 	i.mu.Lock()
 	defer i.mu.Unlock()
-	p := filepath.Join(i.dir, placeholderFile)
-	if b, err := os.ReadFile(p); err == nil { //nolint:gosec // 固定的本机目录
-		if v := strings.TrimSpace(string(b)); strings.HasPrefix(v, PlaceholderPrefix) && len(v) > len(PlaceholderPrefix) {
-			return v, nil
+	if st, err := os.Stat(p); err == nil {
+		if cached := i.placeholder.Load(); placeholderMatchesStat(cached, st) {
+			return cached.value, nil
 		}
+	}
+	if entry, err := readValidPlaceholder(p); err == nil {
+		i.placeholder.Store(entry)
+		return entry.value, nil
 	}
 	buf := make([]byte, 24)
 	if _, err := rand.Read(buf); err != nil {
+		i.placeholder.Store(nil)
 		return "", err
 	}
 	v := PlaceholderPrefix + hex.EncodeToString(buf)
 	if err := writeFileAtomic(p, []byte(v), 0o600); err != nil {
+		i.placeholder.Store(nil)
 		return "", err
 	}
+	if i.afterPlaceholderWrite != nil {
+		i.afterPlaceholderWrite()
+	}
+	if entry, err := readValidPlaceholder(p); err == nil {
+		i.placeholder.Store(entry)
+		return entry.value, nil
+	}
+	i.placeholder.Store(nil)
 	return v, nil
 }
 
+const modelProxyBufSize = 32 * 1024
+
+type modelProxyBufferPool struct {
+	pool sync.Pool
+}
+
+func (p *modelProxyBufferPool) Get() []byte {
+	if bp, ok := p.pool.Get().(*[modelProxyBufSize]byte); ok && bp != nil {
+		return bp[:]
+	}
+	return new([modelProxyBufSize]byte)[:]
+}
+
+func (p *modelProxyBufferPool) Put(b []byte) {
+	if cap(b) < modelProxyBufSize {
+		return
+	}
+	b = b[:modelProxyBufSize]
+	p.pool.Put((*[modelProxyBufSize]byte)(b))
+}
+
+var sharedModelProxyBufferPool httputil.BufferPool = &modelProxyBufferPool{}
+
 type modelProxy struct {
 	a  *Agent
-	mu sync.Mutex
+	mu sync.RWMutex
 	rp *httputil.ReverseProxy
 	id *Identity
 }
@@ -271,6 +360,14 @@ func (m *modelProxy) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 }
 
 func (m *modelProxy) proxy(id *Identity) (*httputil.ReverseProxy, error) {
+	m.mu.RLock()
+	if m.rp != nil && m.id == id {
+		rp := m.rp
+		m.mu.RUnlock()
+		return rp, nil
+	}
+	m.mu.RUnlock()
+
 	m.mu.Lock()
 	defer m.mu.Unlock()
 	if m.rp != nil && m.id == id {
@@ -299,6 +396,7 @@ func (m *modelProxy) proxy(id *Identity) (*httputil.ReverseProxy, error) {
 			pr.Out.Header.Del("Proxy-Authorization")
 		},
 		FlushInterval: -1,
+		BufferPool:    sharedModelProxyBufferPool,
 		Transport:     client.Transport,
 		ErrorHandler: func(w http.ResponseWriter, _ *http.Request, err error) {
 			logger.Warn("credential endpoint unreachable", "error", err)
