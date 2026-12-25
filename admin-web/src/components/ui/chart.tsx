@@ -4,7 +4,20 @@ import * as RechartsPrimitive from "recharts";
 import type { TooltipValueType } from "recharts";
 
 const INITIAL_DIMENSION = { width: 320, height: 200 } as const;
+const DEFAULT_AXIS_MAX_TICKS = 8;
+const DEFAULT_RESIZE_DEBOUNCE_MS = 150;
+const EMPTY_GRID_COORDINATES = (): number[] => [];
 type TooltipNameType = number | string;
+
+function computeAxisTickInterval(count: number, maxTicks = DEFAULT_AXIS_MAX_TICKS): number {
+  if (!Number.isFinite(count) || count <= 0) return 0;
+  const limit = Math.max(
+    1,
+    Math.floor(Number.isFinite(maxTicks) ? maxTicks : DEFAULT_AXIS_MAX_TICKS),
+  );
+  if (count <= limit) return 0;
+  return Math.max(0, Math.ceil(count / limit) - 1);
+}
 
 // external: Browsers block inline <style> tags under strict CSP, so chart colors must be applied via CSSOM style properties.
 export type ChartConfig = Record<
@@ -38,6 +51,7 @@ function ChartContainer({
   children,
   config,
   initialDimension = INITIAL_DIMENSION,
+  debounce = DEFAULT_RESIZE_DEBOUNCE_MS,
   style,
   ...props
 }: React.ComponentProps<"div"> & {
@@ -47,6 +61,7 @@ function ChartContainer({
     width: number;
     height: number;
   };
+  debounce?: number;
 }) {
   const uniqueId = React.useId();
   const chartId = `chart-${id ?? uniqueId.replace(/:/g, "")}`;
@@ -65,7 +80,10 @@ function ChartContainer({
         style={mergedStyle}
         {...props}
       >
-        <RechartsPrimitive.ResponsiveContainer initialDimension={initialDimension}>
+        <RechartsPrimitive.ResponsiveContainer
+          initialDimension={initialDimension}
+          debounce={debounce}
+        >
           {children}
         </RechartsPrimitive.ResponsiveContainer>
       </div>
@@ -304,4 +322,12 @@ function getPayloadConfigFromPayload(config: ChartConfig, payload: unknown, key:
   return configLabelKey in config ? config[configLabelKey] : config[key];
 }
 
-export { ChartContainer, ChartTooltip, ChartTooltipContent, ChartLegend, ChartLegendContent };
+export {
+  ChartContainer,
+  ChartTooltip,
+  ChartTooltipContent,
+  ChartLegend,
+  ChartLegendContent,
+  computeAxisTickInterval,
+  EMPTY_GRID_COORDINATES,
+};

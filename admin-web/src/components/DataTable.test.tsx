@@ -421,4 +421,135 @@ describe("DataTable states", () => {
       vi.stubGlobal("cancelAnimationFrame", origCancelRaf);
     }
   });
+
+  it("coalesces scroll events in rAF, skips horizontal overflow layout reads on pure vertical scroll, and updates overflow on horizontal scroll or resize", () => {
+    const manyRows: Item[] = Array.from({ length: 120 }, (_, i) => ({
+      id: `row_${i}`,
+      name: `Row ${i}`,
+      role: "Member",
+    }));
+    const actionCols: ColumnDef<Item>[] = [
+      ...COLUMNS,
+      { id: "actions", header: "", cell: () => <button type="button">Edit</button> },
+    ];
+
+    const callbacks = new Map<number, FrameRequestCallback>();
+    let nextId = 1;
+    let resizeCallback: ResizeObserverCallback | null = null;
+    const origRaf = globalThis.requestAnimationFrame;
+    const origCancelRaf = globalThis.cancelAnimationFrame;
+    const origRO = globalThis.ResizeObserver;
+
+    const rafSpy = vi.fn((cb: FrameRequestCallback) => {
+      const id = nextId++;
+      callbacks.set(id, cb);
+      return id;
+    });
+    const cancelRafSpy = vi.fn((id: number) => {
+      callbacks.delete(id);
+    });
+    const flushAll = () => {
+      const pending = [...callbacks.entries()];
+      callbacks.clear();
+      for (const [, cb] of pending) cb(0);
+    };
+    class FakeResizeObserver {
+      constructor(cb: ResizeObserverCallback) {
+        resizeCallback = cb;
+      }
+      observe() {}
+      unobserve() {}
+      disconnect() {}
+    }
+
+    vi.stubGlobal("requestAnimationFrame", rafSpy);
+    vi.stubGlobal("cancelAnimationFrame", cancelRafSpy);
+    vi.stubGlobal("ResizeObserver", FakeResizeObserver);
+
+    try {
+      const { container, unmount } = renderWithQueryClient(
+        <DataTable
+          columns={actionCols}
+          data={manyRows}
+          isPending={false}
+          error={null}
+          getRowId={(r) => r.id}
+          empty={{ icon: InboxIcon, title: "Empty" }}
+        />,
+      );
+
+      const scroller = container.querySelector<HTMLElement>('[data-slot="table-container"]')!;
+      let scrollWidthVal = 1200;
+      let clientWidthVal = 600;
+      let scrollLeftVal = 0;
+      let scrollWidthReads = 0;
+
+      Object.defineProperty(scroller, "scrollWidth", {
+        configurable: true,
+        get: () => {
+          scrollWidthReads += 1;
+          return scrollWidthVal;
+        },
+      });
+      Object.defineProperty(scroller, "clientWidth", {
+        configurable: true,
+        get: () => clientWidthVal,
+      });
+      Object.defineProperty(scroller, "clientHeight", { configurable: true, value: 520 });
+      Object.defineProperty(scroller, "scrollLeft", {
+        configurable: true,
+        get: () => scrollLeftVal,
+        set: (v: number) => {
+          scrollLeftVal = v;
+        },
+      });
+
+      expect(scrollWidthReads).toBe(0);
+      act(() => {
+        flushAll();
+      });
+      expect(scrollWidthReads).toBe(1);
+
+      const actionHeader = () => container.querySelectorAll("thead th")[2]!;
+      expect(actionHeader().className).toContain("sticky right-0");
+
+      scrollWidthReads = 0;
+      rafSpy.mockClear();
+      for (let i = 1; i <= 10; i++) {
+        scroller.scrollTop = i * 52;
+        fireEvent.scroll(scroller);
+      }
+      expect(rafSpy).toHaveBeenCalledTimes(1);
+      act(() => {
+        flushAll();
+      });
+      expect(scrollWidthReads).toBe(0);
+
+      scrollLeftVal = 600;
+      fireEvent.scroll(scroller);
+      act(() => {
+        flushAll();
+      });
+      expect(scrollWidthReads).toBe(1);
+      expect(actionHeader().className).not.toContain("sticky right-0");
+
+      scrollWidthVal = 1400;
+      act(() => {
+        resizeCallback?.([], {} as ResizeObserver);
+      });
+      expect(scrollWidthReads).toBe(2);
+      expect(actionHeader().className).toContain("sticky right-0");
+
+      scrollLeftVal = 200;
+      fireEvent.scroll(scroller);
+      const pendingId = rafSpy.mock.results.at(-1)?.value as number;
+      unmount();
+      expect(cancelRafSpy).toHaveBeenCalledWith(pendingId);
+      expect(callbacks.size).toBe(0);
+    } finally {
+      vi.stubGlobal("requestAnimationFrame", origRaf);
+      vi.stubGlobal("cancelAnimationFrame", origCancelRaf);
+      vi.stubGlobal("ResizeObserver", origRO);
+    }
+  });
 });

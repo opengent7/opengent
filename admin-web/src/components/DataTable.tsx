@@ -177,6 +177,28 @@ export function DataTable<T>({
       return;
     }
     let rafId: number | null = null;
+    let scheduled = false;
+    let lastScrollLeft = 0;
+    let lastOverflow: boolean | null = null;
+    const cancelScheduledFrame = () => {
+      if (rafId !== null) {
+        cancelAnimationFrame(rafId);
+        rafId = null;
+      }
+      scheduled = false;
+    };
+    const scheduleFrame = (fn: () => void) => {
+      if (scheduled) return;
+      scheduled = true;
+      const id = requestAnimationFrame(() => {
+        scheduled = false;
+        rafId = null;
+        fn();
+      });
+      if (scheduled) {
+        rafId = id;
+      }
+    };
     const syncVirtualWindow = () => {
       if (!isVirtualized) return;
       const viewportHeight = scroller.clientHeight || DEFAULT_VIEWPORT_HEIGHT;
@@ -196,30 +218,37 @@ export function DataTable<T>({
         setScrollMetrics({ scrollTop: scroller.scrollTop, viewportHeight });
       }
     };
-    const updateOverflow = () => {
-      setHasRightOverflow(scroller.scrollWidth - scroller.clientWidth - scroller.scrollLeft > 1);
+    const updateOverflow = (scrollLeft = scroller.scrollLeft) => {
+      lastScrollLeft = scrollLeft;
+      const next = scroller.scrollWidth - scroller.clientWidth - scrollLeft > 1;
+      if (next !== lastOverflow) {
+        lastOverflow = next;
+        setHasRightOverflow(next);
+      }
     };
     const updateAll = () => {
+      cancelScheduledFrame();
       updateOverflow();
       syncVirtualWindow();
     };
     const onScroll = () => {
-      updateOverflow();
-      if (!isVirtualized || rafId !== null) return;
-      rafId = requestAnimationFrame(() => {
-        rafId = null;
+      scheduleFrame(() => {
+        const scrollLeft = scroller.scrollLeft;
+        if (scrollLeft !== lastScrollLeft) {
+          updateOverflow(scrollLeft);
+        }
         syncVirtualWindow();
       });
     };
     lastWindowRef.current = { startIndex: -1, endIndex: -1 };
-    updateAll();
     scroller.addEventListener("scroll", onScroll, { passive: true });
     const observer = typeof ResizeObserver === "function" ? new ResizeObserver(updateAll) : null;
     observer?.observe(scroller);
     const tableEl = scroller.querySelector("table");
     if (tableEl) observer?.observe(tableEl);
+    scheduleFrame(updateAll);
     return () => {
-      if (rafId !== null) cancelAnimationFrame(rafId);
+      cancelScheduledFrame();
       scroller.removeEventListener("scroll", onScroll);
       observer?.disconnect();
     };

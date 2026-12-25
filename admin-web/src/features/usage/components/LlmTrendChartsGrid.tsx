@@ -9,6 +9,8 @@ import {
   ChartContainer,
   ChartTooltip,
   ChartTooltipContent,
+  computeAxisTickInterval,
+  EMPTY_GRID_COORDINATES,
 } from "~/components/ui/chart";
 import { Skeleton } from "~/components/ui/skeleton";
 import { formatCurrency, formatHourBucket } from "~/features/usage/format";
@@ -19,6 +21,8 @@ type LlmMetrics = components["schemas"]["LlmUsageMetrics"];
 type LlmCost = components["schemas"]["LlmUsageCost"];
 
 const ANIMATION_POINT_LIMIT = 30;
+const DAILY_AXIS_MAX_TICKS = 7;
+const HOURLY_AXIS_MAX_TICKS = 5;
 
 function tokenTotal(m: LlmMetrics): number {
   return m.input_tokens + m.output_tokens + m.cache_read_tokens + m.cache_write_tokens;
@@ -71,6 +75,10 @@ export const LlmTrendChartsGrid = memo(function LlmTrendChartsGrid({
     ? (["requests", "tokens", "cost"] as const)
     : (["requests", "tokens"] as const);
   const animateBars = trend.length <= ANIMATION_POINT_LIMIT;
+  const xAxisInterval = computeAxisTickInterval(
+    trend.length,
+    useHourlySeries ? HOURLY_AXIS_MAX_TICKS : DAILY_AXIS_MAX_TICKS,
+  );
 
   return (
     <div
@@ -95,9 +103,18 @@ export const LlmTrendChartsGrid = memo(function LlmTrendChartsGrid({
                   aria-label={t(titleKey)}
                 >
                   <BarChart data={trend} accessibilityLayer>
-                    <CartesianGrid vertical={false} />
-                    <XAxis dataKey="date" tickLine={false} axisLine={false} minTickGap={16} />
+                    <CartesianGrid
+                      vertical={false}
+                      verticalCoordinatesGenerator={EMPTY_GRID_COORDINATES}
+                    />
+                    <XAxis
+                      dataKey="date"
+                      interval={xAxisInterval}
+                      tickLine={false}
+                      axisLine={false}
+                    />
                     <YAxis
+                      interval={0}
                       tickLine={false}
                       axisLine={false}
                       width={56}

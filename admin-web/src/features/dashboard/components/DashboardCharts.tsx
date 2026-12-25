@@ -5,7 +5,12 @@ import {
   ChartContainer,
   ChartTooltip,
   ChartTooltipContent,
+  computeAxisTickInterval,
+  EMPTY_GRID_COORDINATES,
 } from "~/components/ui/chart";
+
+const ANIMATION_POINT_LIMIT = 30;
+const CAPACITY_Y_AXIS_MAX_TICKS = 6;
 
 export type TrendPoint = { day: string; hours: number };
 export type CapacityPoint = { name: string; cpu: number; memory: number };
@@ -21,14 +26,23 @@ export function DashboardTrendChart({
   ariaLabel: string;
   maxBarSize: number;
 }) {
+  const xAxisInterval = computeAxisTickInterval(data.length);
+  const animateBars = data.length <= ANIMATION_POINT_LIMIT;
+
   return (
     <ChartContainer config={config} className="h-56 w-full" role="img" aria-label={ariaLabel}>
       <BarChart data={data}>
-        <CartesianGrid vertical={false} />
-        <XAxis dataKey="day" tickLine={false} axisLine={false} />
-        <YAxis tickLine={false} axisLine={false} width={32} />
+        <CartesianGrid vertical={false} verticalCoordinatesGenerator={EMPTY_GRID_COORDINATES} />
+        <XAxis dataKey="day" interval={xAxisInterval} tickLine={false} axisLine={false} />
+        <YAxis interval={0} tickLine={false} axisLine={false} width={32} />
         <ChartTooltip content={<ChartTooltipContent />} />
-        <Bar dataKey="hours" fill="var(--color-hours)" radius={0} maxBarSize={maxBarSize} />
+        <Bar
+          dataKey="hours"
+          fill="var(--color-hours)"
+          radius={0}
+          maxBarSize={maxBarSize}
+          isAnimationActive={animateBars}
+        />
       </BarChart>
     </ChartContainer>
   );
@@ -43,15 +57,44 @@ export function DashboardCapacityChart({
   config: ChartConfig;
   ariaLabel: string;
 }) {
+  const yAxisInterval = computeAxisTickInterval(data.length, CAPACITY_Y_AXIS_MAX_TICKS);
+  const animateBars = data.length <= ANIMATION_POINT_LIMIT;
+
   return (
     <ChartContainer config={config} className="h-48 w-full" role="img" aria-label={ariaLabel}>
       <BarChart data={data} layout="vertical">
-        <CartesianGrid horizontal={false} />
-        <XAxis type="number" domain={[0, 100]} unit="%" tickLine={false} axisLine={false} />
-        <YAxis type="category" dataKey="name" tickLine={false} axisLine={false} width={96} />
+        <CartesianGrid horizontal={false} horizontalCoordinatesGenerator={EMPTY_GRID_COORDINATES} />
+        <XAxis
+          type="number"
+          domain={[0, 100]}
+          unit="%"
+          interval={0}
+          tickLine={false}
+          axisLine={false}
+        />
+        <YAxis
+          type="category"
+          dataKey="name"
+          interval={yAxisInterval}
+          tickLine={false}
+          axisLine={false}
+          width={96}
+        />
         <ChartTooltip content={<ChartTooltipContent />} />
-        <Bar dataKey="cpu" fill="var(--color-cpu)" radius={0} maxBarSize={40} />
-        <Bar dataKey="memory" fill="var(--color-memory)" radius={0} maxBarSize={40} />
+        <Bar
+          dataKey="cpu"
+          fill="var(--color-cpu)"
+          radius={0}
+          maxBarSize={40}
+          isAnimationActive={animateBars}
+        />
+        <Bar
+          dataKey="memory"
+          fill="var(--color-memory)"
+          radius={0}
+          maxBarSize={40}
+          isAnimationActive={animateBars}
+        />
       </BarChart>
     </ChartContainer>
   );
