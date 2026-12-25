@@ -872,7 +872,7 @@ type Querier interface {
 	ListMcpProxyRequests(ctx context.Context, arg ListMcpProxyRequestsParams) ([]McpProxyRequest, error)
 	ListMcpServers(ctx context.Context, tenantID string) ([]McpServer, error)
 	ListMembersPage(ctx context.Context, arg ListMembersPageParams) ([]ListMembersPageRow, error)
-	// scope: user 登录用户列出自己所属的全部租户成员关系。
+	// scope: user 登录用户列出自己所属的全部租户成员关系（含各租户是否担任项目管理员）。
 	ListMembershipsForUser(ctx context.Context, userID string) ([]ListMembershipsForUserRow, error)
 	ListModelCatalogBackendModels(ctx context.Context, arg ListModelCatalogBackendModelsParams) ([]string, error)
 	ListModelCatalogEntries(ctx context.Context, arg ListModelCatalogEntriesParams) ([]ModelCatalogEntry, error)
