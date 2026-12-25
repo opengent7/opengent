@@ -276,6 +276,115 @@ func lookupCatalog(ctx context.Context, q *sqlc.Queries, tenantID string, m doma
 	return p, &e, nil
 }
 
+type catalogMemberKey struct {
+	providerID      string
+	backendModel    string
+	backendRouteRef string
+}
+
+func batchLookupCatalogForShare(
+	ctx context.Context,
+	q *sqlc.Queries,
+	tenantID string,
+	members []domain.RouteMember,
+) (map[string]sqlc.ModelGatewayProvider, map[catalogMemberKey]sqlc.ModelCatalogEntry, error) {
+	providers := make(map[string]sqlc.ModelGatewayProvider)
+	entries := make(map[catalogMemberKey]sqlc.ModelCatalogEntry)
+	if len(members) == 0 {
+		return providers, entries, nil
+	}
+	providerIDs := make([]string, 0, len(members))
+	seenProv := make(map[string]struct{}, len(members))
+	keyProvIDs := make([]string, 0, len(members))
+	keyModels := make([]string, 0, len(members))
+	keyRefs := make([]string, 0, len(members))
+	seenKeys := make(map[catalogMemberKey]struct{}, len(members))
+	for _, m := range members {
+		if _, ok := seenProv[m.ProviderID]; !ok {
+			seenProv[m.ProviderID] = struct{}{}
+			providerIDs = append(providerIDs, m.ProviderID)
+		}
+		k := catalogMemberKey{providerID: m.ProviderID, backendModel: m.BackendModel, backendRouteRef: m.BackendRouteRef}
+		if _, ok := seenKeys[k]; !ok {
+			seenKeys[k] = struct{}{}
+			keyProvIDs = append(keyProvIDs, m.ProviderID)
+			keyModels = append(keyModels, m.BackendModel)
+			keyRefs = append(keyRefs, m.BackendRouteRef)
+		}
+	}
+	slices.Sort(providerIDs)
+	pRows, err := q.ListModelGatewayProvidersForShareByIDs(ctx, sqlc.ListModelGatewayProvidersForShareByIDsParams{
+		TenantID: tenantID,
+		Ids:      providerIDs,
+	})
+	if err != nil {
+		return nil, nil, err
+	}
+	for _, p := range pRows {
+		providers[p.ID] = p
+	}
+	if len(providers) == 0 {
+		return providers, entries, nil
+	}
+	eRows, err := q.ListModelCatalogEntriesForShareByKeys(ctx, sqlc.ListModelCatalogEntriesForShareByKeysParams{
+		TenantID:         tenantID,
+		ProviderIds:      keyProvIDs,
+		BackendModels:    keyModels,
+		BackendRouteRefs: keyRefs,
+	})
+	if err != nil {
+		return nil, nil, err
+	}
+	for _, e := range eRows {
+		k := catalogMemberKey{providerID: e.ProviderID, backendModel: e.BackendModel, backendRouteRef: e.BackendRouteRef}
+		entries[k] = e
+	}
+	return providers, entries, nil
+}
+
+func insertModelRouteMembersBatch(ctx context.Context, q *sqlc.Queries, tenantID, groupID string, members []domain.RouteMember) error {
+	if len(members) == 0 {
+		return nil
+	}
+	params := sqlc.CreateModelRouteMembersBatchParams{
+		Ids:              make([]string, len(members)),
+		TenantID:         tenantID,
+		RouteGroupID:     groupID,
+		ProviderIds:      make([]string, len(members)),
+		BackendModels:    make([]string, len(members)),
+		BackendRouteRefs: make([]string, len(members)),
+		Protocols:        make([]string, len(members)),
+		Priorities:       make([]int32, len(members)),
+		Weights:          make([]int32, len(members)),
+		Enableds:         make([]bool, len(members)),
+		ReasoningEfforts: make([]string, len(members)),
+	}
+	for i, m := range members {
+		params.Ids[i] = m.ID
+		params.ProviderIds[i] = m.ProviderID
+		params.BackendModels[i] = m.BackendModel
+		params.BackendRouteRefs[i] = m.BackendRouteRef
+		params.Protocols[i] = m.Protocol
+		params.Priorities[i] = m.Priority
+		params.Weights[i] = m.Weight
+		params.Enableds[i] = m.IsEnabled()
+		params.ReasoningEfforts[i] = m.ReasoningEffort
+	}
+	return q.CreateModelRouteMembersBatch(ctx, params)
+}
+
+func groupRouteMembersByGroupID(rows []sqlc.ModelRouteMember) map[string][]domain.RouteMember {
+	byGroup := make(map[string][]domain.RouteMember)
+	for _, r := range rows {
+		enabled := r.Enabled
+		byGroup[r.RouteGroupID] = append(byGroup[r.RouteGroupID], domain.RouteMember{
+			ID: r.ID, ProviderID: r.ProviderID, BackendModel: r.BackendModel, BackendRouteRef: r.BackendRouteRef,
+			Protocol: r.Protocol, Priority: r.Priority, Weight: r.Weight, Enabled: &enabled, ReasoningEffort: r.ReasoningEffort,
+		})
+	}
+	return byGroup
+}
+
 func replaceMembers(ctx context.Context, q *sqlc.Queries, tenantID, groupID string, members []domain.RouteMember) ([]domain.RouteMember, map[string]string, error) {
 	existingRows, err := q.ListModelRouteMembers(ctx, sqlc.ListModelRouteMembersParams{TenantID: tenantID, RouteGroupID: groupID})
 	if err != nil {
@@ -285,16 +394,18 @@ func replaceMembers(ctx context.Context, q *sqlc.Queries, tenantID, groupID stri
 	for _, r := range existingRows {
 		existingIDs[r.ID] = true
 	}
+	providersByID, entriesByKey, err := batchLookupCatalogForShare(ctx, q, tenantID, members)
+	if err != nil {
+		return nil, nil, err
+	}
 	for i, m := range members {
-		p, e, err := lookupCatalog(ctx, q, tenantID, m)
-		if err != nil {
-			return nil, nil, err
-		}
 		field := fmt.Sprintf("members[%d]", i)
-		if p.ID == "" {
+		p, ok := providersByID[m.ProviderID]
+		if !ok || p.ID == "" {
 			return nil, nil, invalidArgument(field+".provider_id", fmt.Errorf("provider %s does not exist", m.ProviderID))
 		}
-		if e == nil {
+		e, hasEntry := entriesByKey[catalogMemberKey{providerID: m.ProviderID, backendModel: m.BackendModel, backendRouteRef: m.BackendRouteRef}]
+		if !hasEntry {
 			return nil, nil, invalidArgument(field+".backend_model", fmt.Errorf("model %s is not in the catalog of %s", m.BackendModel, m.ProviderID))
 		}
 		if !slices.Contains(e.Protocols, m.Protocol) {
@@ -320,16 +431,12 @@ func replaceMembers(ctx context.Context, q *sqlc.Queries, tenantID, groupID stri
 			}
 		}
 		enabled := m.IsEnabled()
-		if err := q.CreateModelRouteMember(ctx, sqlc.CreateModelRouteMemberParams{
-			ID: id, TenantID: tenantID, RouteGroupID: groupID, ProviderID: m.ProviderID,
-			BackendModel: m.BackendModel, BackendRouteRef: m.BackendRouteRef, Protocol: m.Protocol, Priority: m.Priority, Weight: m.Weight,
-			Enabled: enabled, ReasoningEffort: m.ReasoningEffort,
-		}); err != nil {
-			return nil, nil, err
-		}
 		m.ID = id
 		m.Enabled = &enabled
 		out[i] = m
+	}
+	if err := insertModelRouteMembersBatch(ctx, q, tenantID, groupID, out); err != nil {
+		return nil, nil, err
 	}
 	return out, idMap, nil
 }
@@ -444,11 +551,31 @@ func (s *ModelRouteGroupService) List(ctx context.Context, pageSize int, pageTok
 		if err != nil {
 			return err
 		}
-		out, err = buildPageErr(rows, size,
-			func(r sqlc.ModelRouteGroup) (time.Time, string) { return r.CreatedAt.Time, r.ID },
-			func(r sqlc.ModelRouteGroup) (*RouteGroup, error) { return routeGroupView(ctx, q, r) },
-		)
-		return err
+		rows, nextToken := paginate(rows, size, func(r sqlc.ModelRouteGroup) (time.Time, string) { return r.CreatedAt.Time, r.ID })
+		items := make([]*RouteGroup, len(rows))
+		if len(rows) > 0 {
+			groupIDs := make([]string, len(rows))
+			for i, r := range rows {
+				groupIDs[i] = r.ID
+			}
+			memberRows, err := q.ListModelRouteMembersByGroups(ctx, sqlc.ListModelRouteMembersByGroupsParams{
+				TenantID:      tenantID,
+				RouteGroupIds: groupIDs,
+			})
+			if err != nil {
+				return fmt.Errorf("load route members batch: %w", err)
+			}
+			byGroup := groupRouteMembersByGroupID(memberRows)
+			for i, r := range rows {
+				members := byGroup[r.ID]
+				if members == nil {
+					members = []domain.RouteMember{}
+				}
+				items[i] = newRouteGroup(r, members)
+			}
+		}
+		out = Page[*RouteGroup]{Items: items, NextPageToken: nextToken}
+		return nil
 	})
 	return &out, err
 }
@@ -953,8 +1080,7 @@ func publishRouteGroupTx(ctx context.Context, q *sqlc.Queries, clk clock.Clock, 
 	if err != nil {
 		return nil, nil, err
 	}
-	out, err := routeGroupView(ctx, q, g)
-	return out, rev, err
+	return newRouteGroup(g, draft.Members), rev, nil
 }
 
 func providerHasProtocolURL(p sqlc.ModelGatewayProvider, proto string) bool {
@@ -1109,24 +1235,42 @@ func validateRouteGroupPublishCandidates(
 	members []domain.RouteMember,
 	contentRouting *domain.ContentRoutingPolicy,
 ) (map[string]string, *domain.ContentRoutingPolicy, error) {
+	lookupMembers := members
+	var normalizedCR *domain.ContentRoutingPolicy
+	checkCR := contentRouting.Active() && cur.Strategy != domain.RouteStrategyManual
+	if checkCR {
+		var err error
+		if normalizedCR, err = domain.NormalizeContentRouting(contentRouting, len(members)); err != nil {
+			return nil, nil, gatewayFieldErr(err)
+		}
+		if normalizedCR != nil && normalizedCR.DecisionModel != nil {
+			d := normalizedCR.DecisionModel
+			lookupMembers = make([]domain.RouteMember, len(members)+1)
+			copy(lookupMembers, members)
+			lookupMembers[len(members)] = domain.RouteMember{
+				ProviderID: d.ProviderID, BackendModel: d.BackendModel, Protocol: d.Protocol,
+			}
+		}
+	}
+	providersByID, entriesByKey, err := batchLookupCatalogForShare(ctx, q, tenantID, lookupMembers)
+	if err != nil {
+		return nil, nil, err
+	}
 	cands := make([]domain.PublishCandidate, 0, len(members))
 	pluginByProvider := make(map[string]string, len(members))
 	for _, m := range members {
-		p, e, err := lookupCatalog(ctx, q, tenantID, m)
-		if err != nil {
-			return nil, nil, err
-		}
+		p, hasProv := providersByID[m.ProviderID]
 		c := domain.PublishCandidate{
-			Member: m, ProviderFound: p.ID != "", ProviderStatus: p.Status, ProviderAllowed: p.AllowedProjectIds,
+			Member: m, ProviderFound: hasProv && p.ID != "", ProviderStatus: p.Status, ProviderAllowed: p.AllowedProjectIds,
 			ProviderPluginKey: p.PluginKey,
 		}
-		if p.ID != "" {
+		if hasProv && p.ID != "" {
 			hasURL := providerHasProtocolURL(p, m.Protocol)
 			c.ProviderHasURL = &hasURL
 			pluginByProvider[p.ID] = p.PluginKey
-		}
-		if e != nil {
-			c.EntryFound, c.EntryEnabled, c.EntryProtocols = true, e.Enabled, e.Protocols
+			if e, hasEntry := entriesByKey[catalogMemberKey{providerID: m.ProviderID, backendModel: m.BackendModel, backendRouteRef: m.BackendRouteRef}]; hasEntry {
+				c.EntryFound, c.EntryEnabled, c.EntryProtocols = true, e.Enabled, e.Protocols
+			}
 		}
 		cands = append(cands, c)
 	}
@@ -1138,35 +1282,16 @@ func validateRouteGroupPublishCandidates(
 		}
 		return nil, nil, errs.Wrap(errs.CodeInvalidState, err.Error(), err).WithDetails(details)
 	}
-	var normalizedCR *domain.ContentRoutingPolicy
-	if contentRouting.Active() && cur.Strategy != domain.RouteStrategyManual {
-		var err error
-		if normalizedCR, err = domain.NormalizeContentRouting(contentRouting, len(members)); err != nil {
-			return nil, nil, gatewayFieldErr(err)
+	if checkCR && normalizedCR != nil && normalizedCR.DecisionModel != nil {
+		d := normalizedCR.DecisionModel
+		p, hasProv := providersByID[d.ProviderID]
+		if !hasProv || p.ID == "" || p.Status != domain.GatewayStatusActive || p.ProviderKind != domain.GatewayKindNative || p.PluginKey != domain.GatewayPluginOpenGent {
+			return nil, nil, errs.New(errs.CodeInvalidState, "decision model provider must be an active native connection")
 		}
-		if err := validateDecisionModelPublish(ctx, q, tenantID, normalizedCR); err != nil {
-			return nil, nil, err
+		e, hasEntry := entriesByKey[catalogMemberKey{providerID: d.ProviderID, backendModel: d.BackendModel}]
+		if !hasEntry || !e.Enabled || !slices.Contains(e.Protocols, d.Protocol) {
+			return nil, nil, errs.New(errs.CodeInvalidState, "decision model catalog entry must be enabled and support the configured protocol")
 		}
 	}
 	return pluginByProvider, normalizedCR, nil
-}
-
-func validateDecisionModelPublish(ctx context.Context, q *sqlc.Queries, tenantID string, cr *domain.ContentRoutingPolicy) error {
-	if cr == nil || cr.DecisionModel == nil {
-		return nil
-	}
-	d := cr.DecisionModel
-	p, e, err := lookupCatalog(ctx, q, tenantID, domain.RouteMember{
-		ProviderID: d.ProviderID, BackendModel: d.BackendModel, Protocol: d.Protocol,
-	})
-	if err != nil {
-		return err
-	}
-	if p.ID == "" || p.Status != domain.GatewayStatusActive || p.ProviderKind != domain.GatewayKindNative || p.PluginKey != domain.GatewayPluginOpenGent {
-		return errs.New(errs.CodeInvalidState, "decision model provider must be an active native connection")
-	}
-	if e == nil || !e.Enabled || !slices.Contains(e.Protocols, d.Protocol) {
-		return errs.New(errs.CodeInvalidState, "decision model catalog entry must be enabled and support the configured protocol")
-	}
-	return nil
 }

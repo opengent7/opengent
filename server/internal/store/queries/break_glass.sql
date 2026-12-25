@@ -104,3 +104,61 @@ WHERE m.tenant_id = $1 AND m.status = 'active' AND u.status = 'active' AND u.kin
 SELECT tenant_id, id FROM break_glass_grants
 WHERE status = 'active' AND id > sqlc.arg('after_id')
 ORDER BY id LIMIT sqlc.arg('max_rows');
+
+-- name: ListDisqualifiedActiveBreakGlassGrants :many
+-- scope: platform 跨租户只读预筛不再满足授权条件的活跃授权（严格保守：任何缺失/空值均返回，写入前仍在租户作用域锁行复核）。
+SELECT g.tenant_id, g.id
+FROM break_glass_grants g
+LEFT JOIN agent_instances i ON i.tenant_id = g.tenant_id AND i.id = g.instance_id
+LEFT JOIN users req_u ON req_u.id = g.requester_id
+LEFT JOIN memberships req_m ON req_m.tenant_id = g.tenant_id AND req_m.user_id = g.requester_id
+LEFT JOIN project_members req_pm ON req_pm.tenant_id = g.tenant_id AND req_pm.project_id = g.project_id AND req_pm.user_id = g.requester_id
+LEFT JOIN users own_u ON own_u.id = g.owner_id
+LEFT JOIN memberships own_m ON own_m.tenant_id = g.tenant_id AND own_m.user_id = g.owner_id
+LEFT JOIN project_members own_pm ON own_pm.tenant_id = g.tenant_id AND own_pm.project_id = g.project_id AND own_pm.user_id = g.owner_id
+WHERE g.status = 'active'
+  AND g.expires_at > sqlc.arg('now')
+  AND g.id > sqlc.arg('after_id')
+  AND (
+      g.id ~ '^bkg_[0-7][0-9a-hjkmnp-tv-z]{25}$'
+      AND g.kind IN ('break_glass', 'share')
+      AND i.owner_id = g.owner_id
+      AND i.project_id = g.project_id
+      AND i.state <> 'purged'
+      AND req_u.status = 'active'
+      AND req_u.kind = 'human'
+      AND (
+          (
+              g.kind = 'break_glass'
+              AND (
+                  (req_m.user_id IS NULL AND req_u.is_super_admin)
+                  OR (
+                      req_m.status = 'active'
+                      AND (req_m.role = 'tenant_admin' OR req_u.is_super_admin OR req_pm.role = 'project_admin')
+                  )
+              )
+          )
+          OR (
+              g.kind = 'share'
+              AND req_m.status = 'active'
+              AND req_pm.user_id IS NOT NULL
+              AND own_u.status = 'active'
+              AND own_u.kind = 'human'
+              AND own_m.status = 'active'
+              AND own_pm.user_id IS NOT NULL
+          )
+      )
+  ) IS NOT TRUE
+ORDER BY g.id
+LIMIT sqlc.arg('max_rows');
+
+-- name: ListInstancesAnyStateByTenantAndIDs :many
+-- scope: platform 批量加载指定 (tenant_id, instance_id) 对的实例（含已清除状态）。
+WITH req AS (
+    SELECT DISTINCT
+        unnest(sqlc.arg('tenant_ids')::text[]) AS tenant_id,
+        unnest(sqlc.arg('instance_ids')::text[]) AS instance_id
+)
+SELECT i.*
+FROM agent_instances i
+JOIN req p ON p.tenant_id = i.tenant_id AND p.instance_id = i.id;

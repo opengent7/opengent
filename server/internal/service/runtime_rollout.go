@@ -13,6 +13,7 @@ import (
 
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgtype"
+	"golang.org/x/sync/errgroup"
 
 	"github.com/opengent7/opengent/server/internal/audit"
 	"github.com/opengent7/opengent/server/internal/authz"
@@ -825,6 +826,18 @@ func rolloutCandidate(ctx context.Context, q *sqlc.Queries, r sqlc.RuntimeRollou
 	return evaluateRolloutCandidate(r, inst, tracked), nil
 }
 
+const runtimeRolloutSweeperConcurrency = 8
+
+func rolloutCandidateWithCancelled(r sqlc.RuntimeRollout, inst sqlc.AgentInstance, tracked *sqlc.RuntimeRolloutInstance, cancelled bool) rolloutCandidateAction {
+	if tracked == nil && inst.PendingRuntimeVersionID.Valid && inst.LastRuntimeRolloutID != "" && inst.LastRuntimeRolloutID != r.ID && cancelled {
+		if isTransientInstanceState(inst.State) && inst.DataClass == domain.DataClassDurable && rolloutIncludes(r, inst) {
+			return candidateWaitOperation
+		}
+		inst.PendingRuntimeVersionID = pgtype.Text{}
+	}
+	return evaluateRolloutCandidate(r, inst, tracked)
+}
+
 func (s *RuntimeRolloutService) view(ctx context.Context, q *sqlc.Queries, r sqlc.RuntimeRollout) (RuntimeRolloutView, error) {
 	progress, err := q.GetRuntimeRolloutProgress(ctx, sqlc.GetRuntimeRolloutProgressParams{RolloutID: r.ID})
 	if err != nil {
@@ -848,15 +861,45 @@ func (s *RuntimeRolloutService) view(ctx context.Context, q *sqlc.Queries, r sql
 		if err != nil {
 			return RuntimeRolloutView{}, err
 		}
+		var (
+			checkTenants   []string
+			checkInstances []string
+			checkRollouts  []string
+			checkSeqs      []int64
+			checkPending   []string
+		)
+		for _, inst := range rows {
+			if _, ok := trackedByInst[inst.ID]; !ok && inst.PendingRuntimeVersionID.Valid && inst.LastRuntimeRolloutID != "" && inst.LastRuntimeRolloutID != r.ID {
+				checkTenants = append(checkTenants, inst.TenantID)
+				checkInstances = append(checkInstances, inst.ID)
+				checkRollouts = append(checkRollouts, inst.LastRuntimeRolloutID)
+				checkSeqs = append(checkSeqs, inst.RuntimeVersionMutationSeq)
+				checkPending = append(checkPending, inst.PendingRuntimeVersionID.String)
+			}
+		}
+		var cancelledSet map[string]bool
+		if len(checkInstances) > 0 {
+			cancelledIDs, err := q.ListCancelledRolloutPendingInstances(ctx, sqlc.ListCancelledRolloutPendingInstancesParams{
+				TenantIds:       checkTenants,
+				InstanceIds:     checkInstances,
+				RolloutIds:      checkRollouts,
+				MutationSeqs:    checkSeqs,
+				PendingRuntimes: checkPending,
+			})
+			if err != nil {
+				return RuntimeRolloutView{}, err
+			}
+			cancelledSet = make(map[string]bool, len(cancelledIDs))
+			for _, id := range cancelledIDs {
+				cancelledSet[id] = true
+			}
+		}
 		for _, inst := range rows {
 			var trackedPtr *sqlc.RuntimeRolloutInstance
 			if tr, ok := trackedByInst[inst.ID]; ok {
 				trackedPtr = &tr
 			}
-			act, err := rolloutCandidate(ctx, q, r, inst, trackedPtr)
-			if err != nil {
-				return RuntimeRolloutView{}, err
-			}
+			act := rolloutCandidateWithCancelled(r, inst, trackedPtr, cancelledSet[inst.ID])
 			if countsTowardRemainingEligible(act) {
 				remaining++
 			}
@@ -911,17 +954,33 @@ func (s *RuntimeRolloutService) reconcileCancelledRollouts(ctx context.Context, 
 		if err != nil {
 			return err
 		}
-		for _, row := range rows {
+		if len(rows) == 1 {
+			row := rows[0]
 			if err := s.store.WithScope(ctx, store.Scope{TenantID: row.TenantID}, func(q *sqlc.Queries) error {
 				return s.reconcileCancelledInstance(ctx, q, row, now)
 			}); err != nil {
 				return err
 			}
-			page.AfterRollout, page.AfterInstance = row.RolloutID, row.InstanceID
+		} else if len(rows) > 1 {
+			eg, gctx := errgroup.WithContext(ctx)
+			eg.SetLimit(runtimeRolloutSweeperConcurrency)
+			for _, row := range rows {
+				r := row
+				eg.Go(func() error {
+					return s.store.WithScope(gctx, store.Scope{TenantID: r.TenantID}, func(q *sqlc.Queries) error {
+						return s.reconcileCancelledInstance(gctx, q, r, now)
+					})
+				})
+			}
+			if err := eg.Wait(); err != nil {
+				return err
+			}
 		}
 		if len(rows) < runtimeRolloutBatch {
 			return nil
 		}
+		last := rows[len(rows)-1]
+		page.AfterRollout, page.AfterInstance = last.RolloutID, last.InstanceID
 	}
 }
 

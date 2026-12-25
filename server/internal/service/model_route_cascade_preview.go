@@ -3,10 +3,7 @@ package service
 import (
 	"context"
 	"encoding/json"
-	"errors"
 	"slices"
-
-	"github.com/jackc/pgx/v5"
 
 	"github.com/opengent7/opengent/server/internal/domain"
 	"github.com/opengent7/opengent/server/internal/store/sqlc"
@@ -140,15 +137,29 @@ func (s *ModelGatewayService) PreviewDeleteProvider(ctx context.Context, id stri
 		matchMember := func(m domain.RouteMember) bool { return m.ProviderID == id }
 		matchDecision := func(dm *domain.DecisionModelConfig) bool { return dm != nil && dm.ProviderID == id }
 
+		var membersByGroup map[string][]domain.RouteMember
+		var pubRevByGroup map[string]sqlc.ModelRouteRevision
+		if len(groups) > 0 {
+			allMemberRows, err := q.ListAllModelRouteMembers(ctx, tenantID)
+			if err != nil {
+				return err
+			}
+			membersByGroup = groupRouteMembersByGroupID(allMemberRows)
+			pubRevs, err := q.ListPublishedModelRouteRevisions(ctx, tenantID)
+			if err != nil {
+				return err
+			}
+			pubRevByGroup = make(map[string]sqlc.ModelRouteRevision, len(pubRevs))
+			for _, r := range pubRevs {
+				pubRevByGroup[r.RouteGroupID] = r
+			}
+		}
+
 		minAutoProviders := domain.DefaultAutoGroupMinProviders
 		loadedAutoMin := false
 
 		for _, g := range groups {
-			rows, err := q.ListModelRouteMembers(ctx, sqlc.ListModelRouteMembersParams{TenantID: tenantID, RouteGroupID: g.ID})
-			if err != nil {
-				return err
-			}
-			draftMembers := rowsToRouteMembers(rows)
+			draftMembers := membersByGroup[g.ID]
 			draftCR, err := domain.ParseContentRouting(g.ContentRouting)
 			if err != nil {
 				return err
@@ -160,13 +171,7 @@ func (s *ModelGatewayService) PreviewDeleteProvider(ctx context.Context, id stri
 			publishedAffected := false
 			published := g.Status == domain.RouteGroupPublished
 			if published && g.PublishedRevisionID.Valid {
-				prevRev, rerr := q.GetModelRouteRevision(ctx, sqlc.GetModelRouteRevisionParams{
-					TenantID: tenantID, RouteGroupID: g.ID, ID: g.PublishedRevisionID.String,
-				})
-				if rerr != nil && !errors.Is(rerr, pgx.ErrNoRows) {
-					return rerr
-				}
-				if rerr == nil {
+				if prevRev, ok := pubRevByGroup[g.ID]; ok && prevRev.ID == g.PublishedRevisionID.String {
 					publishedAffected = publishedRevisionMatches(prevRev.StrategySnapshot, prevRev.MembersSnapshot, matchMember, matchDecision)
 				}
 			}

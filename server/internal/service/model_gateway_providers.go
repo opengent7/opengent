@@ -344,11 +344,13 @@ func (s *ModelGatewayService) ListProviders(ctx context.Context, pageSize int, p
 		if err != nil {
 			return err
 		}
-		out, err = buildPageErr(rows, size,
-			func(r sqlc.ModelGatewayProvider) (time.Time, string) { return r.CreatedAt.Time, r.ID },
-			func(r sqlc.ModelGatewayProvider) (*GatewayProvider, error) { return gatewayProviderView(ctx, q, r) },
-		)
-		return err
+		rows, nextToken := paginate(rows, size, func(r sqlc.ModelGatewayProvider) (time.Time, string) { return r.CreatedAt.Time, r.ID })
+		items, err := gatewayProviderViews(ctx, q, tenantID, rows)
+		if err != nil {
+			return err
+		}
+		out = Page[*GatewayProvider]{Items: items, NextPageToken: nextToken}
+		return nil
 	})
 	return &out, err
 }

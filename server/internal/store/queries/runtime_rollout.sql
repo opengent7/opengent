@@ -36,6 +36,31 @@ SELECT EXISTS (
       AND r.runtime_version_id = @pending_runtime
 );
 
+-- name: ListCancelledRolloutPendingInstances :many
+-- scope: platform 批量判定候选实例当前待生效版本是否归属于已取消灰度。
+WITH req AS (
+    SELECT
+        unnest(sqlc.arg('tenant_ids')::text[]) AS tenant_id,
+        unnest(sqlc.arg('instance_ids')::text[]) AS instance_id,
+        unnest(sqlc.arg('rollout_ids')::text[]) AS rollout_id,
+        unnest(sqlc.arg('mutation_seqs')::bigint[]) AS mutation_seq,
+        unnest(sqlc.arg('pending_runtimes')::text[]) AS pending_runtime
+)
+SELECT DISTINCT req.instance_id::text AS instance_id
+FROM req
+JOIN runtime_rollout_instances ri
+  ON ri.tenant_id = req.tenant_id
+ AND ri.instance_id = req.instance_id
+ AND ri.rollout_id = req.rollout_id
+ AND ri.applied_mutation_seq = req.mutation_seq
+JOIN runtime_rollouts r
+  ON r.id = ri.rollout_id
+WHERE ri.status IN ('pending', 'upgrading', 'failed')
+  AND ri.rollback_state = ''
+  AND r.status = 'cancelled'
+  AND r.rollback_status = ''
+  AND r.runtime_version_id = req.pending_runtime;
+
 -- name: ClearFailedRolloutChanges :many
 -- scope: platform 按归属与代次回收失败终态的残留，仍有操作时保留恢复凭据。
 WITH stale AS (

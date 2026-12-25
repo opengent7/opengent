@@ -198,3 +198,17 @@ func (q *Queries) PruneModelContinuationBindings(ctx context.Context, arg PruneM
 	}
 	return result.RowsAffected(), nil
 }
+
+const pruneModelContinuationBindingsPlatform = `-- name: PruneModelContinuationBindingsPlatform :execrows
+DELETE FROM model_continuation_bindings
+WHERE ctid IN (SELECT sub.ctid FROM model_continuation_bindings sub WHERE sub.expires_at <= $1::timestamptz LIMIT 5000)
+`
+
+// scope: platform 跨租户分批清理过期续答绑定记录。
+func (q *Queries) PruneModelContinuationBindingsPlatform(ctx context.Context, before pgtype.Timestamptz) (int64, error) {
+	result, err := q.db.Exec(ctx, pruneModelContinuationBindingsPlatform, before)
+	if err != nil {
+		return 0, err
+	}
+	return result.RowsAffected(), nil
+}

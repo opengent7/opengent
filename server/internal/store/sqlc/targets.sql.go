@@ -26,6 +26,30 @@ func (q *Queries) AddTargetAssignment(ctx context.Context, arg AddTargetAssignme
 	return err
 }
 
+const batchSetNodeSettingsHash = `-- name: BatchSetNodeSettingsHash :exec
+WITH req AS (
+    SELECT
+        unnest($2::text[]) AS tenant_id,
+        unnest($3::text[]) AS id
+)
+UPDATE target_nodes n
+SET node_settings_hash = $1
+FROM req
+WHERE n.tenant_id = req.tenant_id AND n.id = req.id
+`
+
+type BatchSetNodeSettingsHashParams struct {
+	NodeSettingsHash string
+	TenantIds        []string
+	Ids              []string
+}
+
+// scope: platform 批量回写已成功下发节点配置的节点哈希。
+func (q *Queries) BatchSetNodeSettingsHash(ctx context.Context, arg BatchSetNodeSettingsHashParams) error {
+	_, err := q.db.Exec(ctx, batchSetNodeSettingsHash, arg.NodeSettingsHash, arg.TenantIds, arg.Ids)
+	return err
+}
+
 const claimSandboxTemplateBuild = `-- name: ClaimSandboxTemplateBuild :execrows
 UPDATE sandbox_templates SET build_start_until = now() + interval '2 minutes'
 WHERE tenant_id = $1 AND target_id = $2 AND name = $3

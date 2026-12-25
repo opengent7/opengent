@@ -3,9 +3,6 @@ package service
 import (
 	"context"
 	"encoding/json"
-	"errors"
-
-	"github.com/jackc/pgx/v5"
 
 	"github.com/opengent7/opengent/server/internal/audit"
 	"github.com/opengent7/opengent/server/internal/domain"
@@ -232,11 +229,10 @@ func detachFromRouteGroupsTx(
 	)
 }
 
-func routeGroupAffected(
-	ctx context.Context,
-	q *sqlc.Queries,
-	tenantID string,
+func routeGroupAffectedPreloaded(
 	g sqlc.ModelRouteGroup,
+	draftMembers []domain.RouteMember,
+	pubRev *sqlc.ModelRouteRevision,
 	matchMember func(domain.RouteMember) bool,
 	matchDecision func(*domain.DecisionModelConfig) bool,
 ) (bool, error) {
@@ -250,26 +246,14 @@ func routeGroupAffected(
 		}
 	}
 	if matchMember != nil {
-		rows, err := q.ListModelRouteMembers(ctx, sqlc.ListModelRouteMembersParams{TenantID: tenantID, RouteGroupID: g.ID})
-		if err != nil {
-			return false, err
-		}
-		for _, m := range rowsToRouteMembers(rows) {
+		for _, m := range draftMembers {
 			if matchMember(m) {
 				return true, nil
 			}
 		}
 	}
-	if g.Status == domain.RouteGroupPublished && g.PublishedRevisionID.Valid {
-		rev, err := q.GetModelRouteRevision(ctx, sqlc.GetModelRouteRevisionParams{
-			TenantID: tenantID, RouteGroupID: g.ID, ID: g.PublishedRevisionID.String,
-		})
-		if err != nil && !errors.Is(err, pgx.ErrNoRows) {
-			return false, err
-		}
-		if err == nil && publishedRevisionMatches(rev.StrategySnapshot, rev.MembersSnapshot, matchMember, matchDecision) {
-			return true, nil
-		}
+	if pubRev != nil && publishedRevisionMatches(pubRev.StrategySnapshot, pubRev.MembersSnapshot, matchMember, matchDecision) {
+		return true, nil
 	}
 	return false, nil
 }

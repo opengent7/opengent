@@ -573,6 +573,66 @@ func (q *Queries) ListCancelledRolloutChanges(ctx context.Context, arg ListCance
 	return items, nil
 }
 
+const listCancelledRolloutPendingInstances = `-- name: ListCancelledRolloutPendingInstances :many
+WITH req AS (
+    SELECT
+        unnest($1::text[]) AS tenant_id,
+        unnest($2::text[]) AS instance_id,
+        unnest($3::text[]) AS rollout_id,
+        unnest($4::bigint[]) AS mutation_seq,
+        unnest($5::text[]) AS pending_runtime
+)
+SELECT DISTINCT req.instance_id::text AS instance_id
+FROM req
+JOIN runtime_rollout_instances ri
+  ON ri.tenant_id = req.tenant_id
+ AND ri.instance_id = req.instance_id
+ AND ri.rollout_id = req.rollout_id
+ AND ri.applied_mutation_seq = req.mutation_seq
+JOIN runtime_rollouts r
+  ON r.id = ri.rollout_id
+WHERE ri.status IN ('pending', 'upgrading', 'failed')
+  AND ri.rollback_state = ''
+  AND r.status = 'cancelled'
+  AND r.rollback_status = ''
+  AND r.runtime_version_id = req.pending_runtime
+`
+
+type ListCancelledRolloutPendingInstancesParams struct {
+	TenantIds       []string
+	InstanceIds     []string
+	RolloutIds      []string
+	MutationSeqs    []int64
+	PendingRuntimes []string
+}
+
+// scope: platform 批量判定候选实例当前待生效版本是否归属于已取消灰度。
+func (q *Queries) ListCancelledRolloutPendingInstances(ctx context.Context, arg ListCancelledRolloutPendingInstancesParams) ([]string, error) {
+	rows, err := q.db.Query(ctx, listCancelledRolloutPendingInstances,
+		arg.TenantIds,
+		arg.InstanceIds,
+		arg.RolloutIds,
+		arg.MutationSeqs,
+		arg.PendingRuntimes,
+	)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []string{}
+	for rows.Next() {
+		var instance_id string
+		if err := rows.Scan(&instance_id); err != nil {
+			return nil, err
+		}
+		items = append(items, instance_id)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
 const listForwardRolloutChanges = `-- name: ListForwardRolloutChanges :many
 SELECT ri.tenant_id, ri.rollout_id, ri.instance_id, ri.operation_id, ri.status, ri.created_at, ri.updated_at, ri.previous_runtime_version_id, ri.previous_image, ri.previous_custom_image_id, ri.previous_custom_image_build_id, ri.applied_mutation_seq, ri.rollback_state, ri.rollback_operation_id, ri.rollback_reason FROM runtime_rollout_instances ri
 JOIN agent_instances i ON i.tenant_id = ri.tenant_id AND i.id = ri.instance_id

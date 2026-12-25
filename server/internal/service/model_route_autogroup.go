@@ -124,6 +124,15 @@ func (s *ModelRouteGroupService) reconcileAutoGroupsTx(ctx context.Context, q *s
 		}
 	}
 
+	var membersByGroup map[string][]domain.RouteMember
+	if len(autoByKey) > 0 {
+		allMemberRows, err := q.ListAllModelRouteMembers(ctx, tenantID)
+		if err != nil {
+			return false, err
+		}
+		membersByGroup = groupRouteMembersByGroupID(allMemberRows)
+	}
+
 	candidates := buildAutoGroupCandidates(entries)
 	anyChanged := false
 
@@ -169,6 +178,14 @@ func (s *ModelRouteGroupService) reconcileAutoGroupsTx(ctx context.Context, q *s
 			autoByKey[k] = created
 			res.Created++
 			anyChanged = true
+			continue
+		}
+
+		preNeedsUpdate := !sameAutoMembers(membersByGroup[existing.ID], members) ||
+			existing.Strategy != strategy ||
+			!slices.Equal(existing.AllowedProjectIds, cand.allowedProjects) ||
+			existing.Status != domain.RouteGroupPublished
+		if !preNeedsUpdate {
 			continue
 		}
 
