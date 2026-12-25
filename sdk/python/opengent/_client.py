@@ -206,10 +206,7 @@ def _batch_import_kwargs(
 
 
 def _agent_artifact_path(agent: str, version: str, platform: str) -> str:
-    return (
-        f"/agents/{_quote(agent, safe='')}/versions/{_quote(version, safe='')}"
-        f"/artifacts/{_quote(platform, safe='')}"
-    )
+    return f"/agents/{_quote(agent, safe='')}/versions/{_quote(version, safe='')}/artifacts/{_quote(platform, safe='')}"
 
 
 def _probe_skill_params(scope: str | None, project_id: str | None) -> dict[str, str] | None:
