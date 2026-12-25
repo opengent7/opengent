@@ -149,7 +149,7 @@ function RefToggleField({
         <div className="flex items-center gap-2">
           <Input
             aria-label={label}
-            placeholder={t("search.placeholder")}
+            placeholder={t("search.placeholderGeneric")}
             value={query}
             onChange={(e) => {
               setQuery(e.target.value);

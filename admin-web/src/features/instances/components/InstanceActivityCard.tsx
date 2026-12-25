@@ -101,7 +101,7 @@ function OperationsTable({ tenant, instance }: InstanceActivityCardProps) {
   const visible = items.slice(rows.startIndex, rows.endIndex);
   const members = useMemberNames(
     tenant,
-    visible.map((op) => op.requested_by),
+    items.map((op) => op.requested_by),
   );
   if (query.isPending) {
     return <ListSkeleton />;
@@ -185,6 +185,8 @@ function OperationsTable({ tenant, instance }: InstanceActivityCardProps) {
   );
 }
 
+const EVENT_HEIGHT = 56;
+
 function EventsTimeline({ tenant, instance }: InstanceActivityCardProps) {
   const { t } = useTranslation(["instances", "common"]);
   const { formatDateTime } = useTimeZoneFormats();
@@ -196,7 +198,7 @@ function EventsTimeline({ tenant, instance }: InstanceActivityCardProps) {
     range: rows,
     ref: scroller,
     enabled,
-  } = useRowWindow<HTMLDivElement>(query.isError ? 0 : items.length, 56);
+  } = useRowWindow<HTMLDivElement>(query.isError ? 0 : items.length, EVENT_HEIGHT);
   if (query.isPending) {
     return <ListSkeleton />;
   }
@@ -219,13 +221,17 @@ function EventsTimeline({ tenant, instance }: InstanceActivityCardProps) {
             {items.slice(rows.startIndex, rows.endIndex).map((e) => (
               <li
                 key={e.seq}
-                style={enabled ? { minHeight: 56 } : undefined}
-                className="flex items-start gap-3 py-2 text-sm"
+                style={enabled ? { height: EVENT_HEIGHT } : undefined}
+                className={
+                  enabled
+                    ? "flex flex-col justify-center gap-1 overflow-hidden text-sm"
+                    : "flex items-start gap-3 py-2 text-sm"
+                }
               >
                 <span className="w-40 shrink-0 text-xs text-muted-foreground tabular-nums">
                   {formatDateTime(e.created_at)}
                 </span>
-                <EventSummary event={e} />
+                <EventSummary event={e} compact={enabled} />
               </li>
             ))}
           </ol>
@@ -245,22 +251,25 @@ function str(v: unknown): string {
   return typeof v === "string" ? v : "";
 }
 
-function EventSummary({ event }: { event: InstanceEvent }) {
+function EventSummary({ event, compact }: { event: InstanceEvent; compact: boolean }) {
   const { t } = useTranslation(["instances"]);
   const d = event.data;
+  const className = compact
+    ? "flex min-w-0 items-center gap-2 overflow-hidden whitespace-nowrap"
+    : "flex min-w-0 flex-wrap items-center gap-2";
   if (event.type === "instance.warning") {
     const detail = str(d.message) || str(d.reason);
     return (
-      <div className="flex min-w-0 flex-wrap items-center gap-2">
+      <div className={className} title={[str(d.code), detail].filter(Boolean).join(": ")}>
         <Badge variant="outline">{t("instances:activity.warning")}</Badge>
-        <span className="font-mono text-xs">{str(d.code)}</span>
+        <span className="max-w-1/2 truncate font-mono text-xs">{str(d.code)}</span>
         {detail ? <span className="truncate text-xs text-muted-foreground">{detail}</span> : null}
       </div>
     );
   }
   const reason = [str(d.status_reason), str(d.status_message)].filter(Boolean).join(": ");
   return (
-    <div className="flex min-w-0 flex-wrap items-center gap-2">
+    <div className={className} title={reason}>
       {str(d.state) ? <StatusBadge kind="instance" status={str(d.state)} /> : null}
       {reason ? <span className="truncate text-xs text-muted-foreground">{reason}</span> : null}
     </div>

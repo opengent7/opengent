@@ -78,6 +78,7 @@ describe("PolicyDialog unsaved draft guard", () => {
 it("bounds large policy lists and saves a project from the last search result", async () => {
   const { update } = setup(5000);
   const input = await screen.findByRole("textbox", { name: /限定项目/ });
+  expect(input).toHaveAttribute("placeholder", "输入关键词搜索…");
   expect(screen.getAllByRole("button").length).toBeLessThan(220);
   expect(screen.queryByText("Reference 4999")).toBeNull();
   fireEvent.change(input, { target: { value: "ref_4999" } });

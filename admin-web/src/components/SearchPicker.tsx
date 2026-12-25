@@ -64,6 +64,11 @@ export function SearchPicker({
 }: SearchPickerProps) {
   const { t } = useTranslation("common");
   const [open, setOpen] = useState(false);
+  const batchSize =
+    Number.isFinite(maxVisible) && maxVisible >= 1 ? Math.floor(maxVisible) : DEFAULT_MAX_VISIBLE;
+  const [expanded, setExpanded] = useState({ query: search, batches: 1 });
+  const batches = expanded.query === search ? expanded.batches : 1;
+  const visibleLimit = batchSize * batches;
   const [activeValue, setActiveValue] = useState("");
   const [listEl, setListEl] = useState<HTMLDivElement | null>(null);
   const listboxId = open ? listEl?.id || undefined : undefined;
@@ -72,31 +77,40 @@ export function SearchPicker({
     setOpen(next);
     onOpenChange?.(next);
     if (!next) {
+      setExpanded({ query: "", batches: 1 });
       setActiveValue("");
       if (search) onSearchChange("");
     }
   };
 
-  const visibleOptions: SearchPickerOption[] = [];
+  const exact: SearchPickerOption[] = [];
+  const partial: SearchPickerOption[] = [];
+  let selected: SearchPickerOption | undefined;
   let total = 0;
   if (open) {
-    const needle = options.length > maxVisible ? search.trim().toLowerCase() : "";
+    const needle = options.length > batchSize ? search.trim().toLowerCase() : "";
     for (const option of options) {
-      if (
-        needle &&
-        !option.label.toLowerCase().includes(needle) &&
-        !option.value.toLowerCase().includes(needle)
-      )
-        continue;
+      const label = needle ? option.label.toLowerCase() : "";
+      const id = needle ? option.value.toLowerCase() : "";
+      if (needle && !label.includes(needle) && !id.includes(needle)) continue;
       total++;
-      if (visibleOptions.length < maxVisible) visibleOptions.push(option);
-      else if (value?.value === option.value && maxVisible > 0) {
-        visibleOptions.pop();
-        visibleOptions.unshift(option);
+      if (option.value === value?.value) selected = option;
+      if (needle && (id === needle || label === needle)) {
+        if (exact.length < visibleLimit) {
+          exact.push(option);
+          if (exact.length + partial.length > visibleLimit) partial.pop();
+        }
+      } else if (exact.length + partial.length < visibleLimit) {
+        partial.push(option);
       }
     }
   }
-  const clientTruncated = total > maxVisible;
+  if (selected && partial.length && !partial.includes(selected) && !exact.includes(selected)) {
+    partial.pop();
+    partial.unshift(selected);
+  }
+  const visibleOptions = exact.concat(partial);
+  const clientTruncated = total > visibleLimit;
   const commandValue = (option: SearchPickerOption) => `option:${option.value}`;
   const activeOption =
     visibleOptions.find((o) => !o.disabled && commandValue(o) === activeValue) ??
@@ -130,7 +144,11 @@ export function SearchPicker({
           <Command shouldFilter={false} value={effectiveValue} onValueChange={setActiveValue}>
             <CommandInput
               value={search}
-              onValueChange={onSearchChange}
+              onValueChange={(query) => {
+                setExpanded({ query, batches: 1 });
+                setActiveValue("");
+                onSearchChange(query);
+              }}
               placeholder={inputPlaceholder}
               aria-label={inputPlaceholder}
             />
@@ -181,6 +199,16 @@ export function SearchPicker({
             </CommandList>
           </Command>
         ) : null}
+        {open && clientTruncated ? (
+          <Button
+            type="button"
+            variant="ghost"
+            size="sm"
+            onClick={() => setExpanded({ query: search, batches: batches + 1 })}
+          >
+            {t("actions.showMore")}
+          </Button>
+        ) : null}
       </PopoverContent>
     </Popover>
   );
@@ -207,13 +235,18 @@ export function SearchableSelect({
 }) {
   const { t } = useTranslation("common");
   const [search, setSearch] = useState("");
+  const selected =
+    value === undefined || (value === "" && placeholder !== undefined)
+      ? null
+      : (options.find((o) => o.value === value) ?? { value, label: value });
   return (
     <SearchPicker
       label={label}
       triggerLabel={label}
       triggerClassName={`${className} justify-between font-normal`}
       options={options}
-      value={options.find((o) => o.value === value) ?? null}
+      value={selected}
+      searchPlaceholder={t("search.placeholderGeneric")}
       placeholder={placeholder ?? ""}
       disabled={disabled}
       onOpenChange={onOpenChange}

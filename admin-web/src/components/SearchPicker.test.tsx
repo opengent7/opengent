@@ -211,3 +211,85 @@ it("preserves placeholder and keyboard selection of an empty value in a large se
   await user.keyboard("{Enter}");
   expect(change).toHaveBeenCalledWith("");
 });
+
+it.each([60, 61])("echoes unknown values and sentinels at %i options", (count) => {
+  const options = Array.from({ length: count }, (_, i) => ({
+    label: "Choice " + i,
+    value: String(i),
+  }));
+  const props = { label: "Test", options, onChange: vi.fn() };
+  const view = render(<FilterSelect {...props} allLabel="All" />);
+  for (const value of ["missing", "", "__all__", undefined]) {
+    view.rerender(<FilterSelect {...props} value={value} allLabel="All" />);
+    expect(screen.getByRole("combobox").firstElementChild?.textContent).toBe(
+      value === undefined || value === "__all__" ? "All" : value,
+    );
+    view.rerender(<OptionSelect {...props} value={value} placeholder="Choose" />);
+    expect(screen.getByRole("combobox").firstElementChild?.textContent).toBe(value || "Choose");
+  }
+  const withEmpty = [{ value: "", label: "Default" }, ...options.slice(1)];
+  view.rerender(<OptionSelect {...props} options={withEmpty} value="" placeholder="Choose" />);
+  expect(screen.getByRole("combobox")).toHaveTextContent("Choose");
+  view.rerender(<OptionSelect {...props} options={withEmpty} value="" />);
+  expect(screen.getByRole("combobox")).toHaveTextContent("Default");
+});
+
+it.each(["value", "label"])("puts an exact %s before 60 substring matches", async (field) => {
+  const options = Array.from({ length: 60 }, (_, i) => ({ label: "Entry " + i, value: "v1" + i }));
+  options.push(
+    field === "value" ? { value: "v1", label: "Exact" } : { value: "exact", label: "V1" },
+  );
+  const onChange = vi.fn();
+  const user = userEvent.setup();
+  render(<OptionSelect options={options} label="Choice" value="v159" onChange={onChange} />);
+  await user.click(screen.getByRole("combobox"));
+  const input = screen.getByPlaceholderText("输入关键词搜索…");
+  await user.type(input, "v1");
+  expect(screen.getAllByRole("option")[0]).toHaveTextContent(options[60]!.label);
+  await user.keyboard("{Enter}");
+  expect(onChange).toHaveBeenCalledWith(options[60]!.value);
+});
+
+it("expands duplicate labels in batches and resets on query changes and close", async () => {
+  const options = Array.from({ length: 125 }, (_, i) => ({ value: String(i), label: "Repeated" }));
+  const user = userEvent.setup();
+  const onChange = vi.fn();
+  render(<FilterSelect label="Choices" options={options} allLabel="All" onChange={onChange} />);
+  const trigger = screen.getByRole("combobox");
+  await user.click(trigger);
+  const input = screen.getByPlaceholderText("输入关键词搜索…");
+  const more = () => screen.getByRole("button", { name: "显示更多" });
+  await user.click(more());
+  expect(screen.getAllByRole("option")).toHaveLength(120);
+  fireEvent.change(input, { target: { value: "Repeated" } });
+  expect(screen.getAllByRole("option")).toHaveLength(60);
+  await user.click(more());
+  await user.keyboard("{Escape}");
+  await user.click(trigger);
+  expect(screen.getAllByRole("option")).toHaveLength(60);
+  await user.click(more());
+  await user.click(more());
+  expect(screen.queryByRole("button", { name: "显示更多" })).toBeNull();
+  await user.click(screen.getAllByRole("option").at(-1)!);
+  expect(onChange).toHaveBeenCalledWith("124");
+});
+
+it.each([0, -1, NaN, Infinity, 2.9])("normalizes the visible limit %s", async (limit) => {
+  const options = Array.from({ length: 80 }, (_, i) => ({ value: String(i), label: String(i) }));
+  render(
+    <SearchPicker
+      options={options}
+      value={options.at(-1)!}
+      label="Choice"
+      maxVisible={limit}
+      placeholder=""
+      search=""
+      onSearchChange={vi.fn()}
+      onChange={vi.fn()}
+      emptyText="none"
+    />,
+  );
+  await userEvent.setup().click(screen.getByRole("combobox"));
+  expect(screen.getAllByRole("option")).toHaveLength(limit === 2.9 ? 2 : 60);
+  expect(screen.getByRole("option", { name: "79" })).toBeVisible();
+});
