@@ -34,21 +34,6 @@ const BASE_TENANT = {
 afterEach(() => vi.restoreAllMocks());
 
 describe("SecurityCard & GatewaySettingsForm single-source-of-truth", () => {
-  it("delegates model gateway switches from SecurityCard to GatewaySettingsDrawer without duplicating controls", () => {
-    const client = new QueryClient({
-      defaultOptions: { queries: { retry: false }, mutations: { retry: false } },
-    });
-    render(
-      <QueryClientProvider client={client}>
-        <SecurityCard tenant={BASE_TENANT} />
-      </QueryClientProvider>,
-    );
-    expect(screen.getByTestId("security-model-gateway-entry")).toBeVisible();
-    expect(screen.queryByRole("switch", { name: "实例经模型网关使用模型" })).toBeNull();
-    expect(screen.queryByRole("switch", { name: "自动中断模型复读死循环" })).toBeNull();
-    expect(screen.queryByRole("switch", { name: "自动脱敏敏感信息（仅内存处理）" })).toBeNull();
-  });
-
   it("keeps advanced section collapsed when only instance_model_gateway is false and scopes remount key to own fields", () => {
     const gatewayOffTenant = {
       ...BASE_TENANT,

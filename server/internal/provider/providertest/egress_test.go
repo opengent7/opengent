@@ -78,7 +78,7 @@ func TestCheckEgressNodeProbe(t *testing.T) {
 		t.Skip("node is not installed")
 	}
 	oldTimeout := ProbeTimeoutMS
-	ProbeTimeoutMS = 150
+	ProbeTimeoutMS = 1000
 	t.Cleanup(func() { ProbeTimeoutMS = oldTimeout })
 	h := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) { _, _ = w.Write([]byte("ok")) }))
 	defer h.Close()

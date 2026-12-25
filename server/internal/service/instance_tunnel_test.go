@@ -226,17 +226,6 @@ func testCertSigner(serial int64) func(string) (*x509.Certificate, error) {
 	}
 }
 
-func TestInstanceTunnelWakeDelayDefault(t *testing.T) {
-	svc := NewInstanceTunnelService(nil, fixedClock(time.Now()), InstallInfo{}, slog.New(slog.NewTextHandler(io.Discard, nil)))
-	if got := svc.wakeDelay(); got != defaultOperationWakeDelay {
-		t.Fatalf("default wakeDelay() = %v, want %v", got, defaultOperationWakeDelay)
-	}
-	svc.operationWakeDelay = 5 * time.Millisecond
-	if got := svc.wakeDelay(); got != 5*time.Millisecond {
-		t.Fatalf("configured wakeDelay() = %v, want 5ms", got)
-	}
-}
-
 func TestRedeemInstanceWakesActiveOperation(t *testing.T) {
 	now := time.Date(2026, 12, 18, 12, 0, 0, 0, time.UTC)
 

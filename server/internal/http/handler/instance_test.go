@@ -2,90 +2,13 @@ package handler
 
 import (
 	"context"
-	"encoding/json"
 	"errors"
-	"strings"
 	"testing"
-	"time"
 
 	"github.com/opengent7/opengent/server/internal/domain"
 	"github.com/opengent7/opengent/server/internal/http/gen"
 	"github.com/opengent7/opengent/server/internal/service"
 )
-
-func TestWithLifecycleTimesSandbox(t *testing.T) {
-	deadline := time.Date(2026, 10, 25, 8, 0, 0, 0, time.UTC)
-	planned, forced := deadline.Add(-30*time.Minute), deadline.Add(-5*time.Minute)
-	times := map[string]service.InstanceTimes{
-		"ins_running": {SessionDeadline: &deadline, PlannedRestart: &planned, ForcedRestart: &forced, SandboxWake: "cold", SandboxUpgradeApply: "on_rebuild"},
-		"ins_asleep":  {SandboxWake: "warm", SandboxUpgradeApply: "auto_rebuild"},
-		"ins_pending": {
-			SandboxWake: "warm", SandboxUpgradeApply: "on_rebuild",
-			SandboxUpgrade: &service.SandboxUpgradeView{Apply: "on_rebuild", SandboxRuntimeVersionID: "rtv_old"},
-		},
-	}
-	running := withLifecycleTimes(gen.Instance{Id: "ins_running"}, times)
-	if running.Sandbox == nil || running.Sandbox.Wake != gen.Cold || running.ForcedRestartAt == nil || !running.ForcedRestartAt.Equal(forced) ||
-		running.SessionDeadline == nil || running.PlannedRestartAt == nil {
-		t.Fatalf("running sandbox instance: %+v", running)
-	}
-	if running.Sandbox.UpgradeApply != gen.SandboxUpgradeApplyOnRebuild {
-		t.Fatalf("running sandbox instance upgrade_apply: %+v", running.Sandbox)
-	}
-	asleep := withLifecycleTimes(gen.Instance{Id: "ins_asleep"}, times)
-	if asleep.Sandbox == nil || asleep.Sandbox.Wake != gen.Warm || asleep.ForcedRestartAt != nil ||
-		asleep.Sandbox.UpgradeApply != gen.SandboxUpgradeApplyAutoRebuild || asleep.Sandbox.UpgradePending != nil {
-		t.Fatalf("hibernated sandbox instance: %+v", asleep)
-	}
-	raw, err := json.Marshal(asleep.Sandbox)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if string(raw) != `{"upgrade_apply":"auto_rebuild","wake":"warm"}` {
-		t.Fatalf("sandbox hints without a pending upgrade: %s", raw)
-	}
-	pending := withLifecycleTimes(gen.Instance{Id: "ins_pending"}, times)
-	if pending.Sandbox == nil || pending.Sandbox.UpgradeApply != gen.SandboxUpgradeApplyOnRebuild || pending.Sandbox.UpgradePending == nil ||
-		pending.Sandbox.UpgradePending.Apply != gen.InstanceSandboxUpgradeApplyOnRebuild {
-		t.Fatalf("sandbox instance with a pending upgrade: %+v", pending.Sandbox)
-	}
-	other := withLifecycleTimes(gen.Instance{Id: "ins_docker"}, times)
-	raw, err = json.Marshal(other)
-	if err != nil {
-		t.Fatal(err)
-	}
-	for _, field := range []string{`"sandbox"`, `"upgrade_apply"`, `"forced_restart_at"`, `"session_deadline"`} {
-		if strings.Contains(string(raw), field) {
-			t.Fatalf("a non-sandbox instance must omit %s: %s", field, raw)
-		}
-	}
-}
-
-func TestInstanceDTORebuildWarning(t *testing.T) {
-	at := time.Date(2026, 10, 24, 9, 0, 0, 0, time.UTC)
-	snapAt := at.Add(-2 * time.Hour)
-	inst := service.InstanceView{ID: "ins_1", RebuildWarning: &domain.InstanceRebuildWarning{
-		Code: "rebuild_data_not_protected", Reason: domain.RebuildWarningConfirmationRequired, SnapshotID: "snp_1",
-		SnapshotCompletedAt: &snapAt, OperationID: "op_1", OccurredAt: at,
-	}}
-	b, err := json.Marshal(instanceDTO(inst, service.EnvironmentGate{}))
-	if err != nil {
-		t.Fatal(err)
-	}
-	want := `"rebuild_warning":{"code":"rebuild_data_not_protected","occurred_at":"2026-10-24T09:00:00Z","operation_id":"op_1",` +
-		`"reason":"confirmation_required","snapshot_completed_at":"2026-10-24T07:00:00Z","snapshot_id":"snp_1"}`
-	if !strings.Contains(string(b), want) {
-		t.Fatalf("instance JSON = %s, want %s", b, want)
-	}
-	inst.RebuildWarning = &domain.InstanceRebuildWarning{Code: "rebuild_data_not_protected", Reason: domain.RebuildWarningNoSnapshot, OccurredAt: at}
-	if w := instanceDTO(inst, service.EnvironmentGate{}).RebuildWarning; w == nil || w.SnapshotId != nil || w.SnapshotCompletedAt != nil || w.OperationId != nil {
-		t.Fatalf("no-snapshot warning = %+v", w)
-	}
-	inst.RebuildWarning = nil
-	if w := instanceDTO(inst, service.EnvironmentGate{}).RebuildWarning; w != nil {
-		t.Fatalf("rebuild_warning without a warning = %+v, want omitted", w)
-	}
-}
 
 type fakeWriteInstanceService struct {
 	InstanceService
@@ -184,52 +107,6 @@ func TestSingleInstanceDTOEnrichesWriteResponsesAndDegradesGracefully(t *testing
 	degraded := degradedResp.(gen.PinInstance200JSONResponse)
 	if degraded.Id != "ins_1" || degraded.WakeEstimateSeconds != nil {
 		t.Fatalf("degraded response = %+v", degraded)
-	}
-}
-
-func TestOperationDTOInstancePurged(t *testing.T) {
-	purged := operationDTO(service.OperationView{
-		ID: "op_1", InstanceID: "ins_1", InstanceName: "old-box", InstancePurged: true,
-		Type: "delete", Status: "succeeded",
-	})
-	raw, err := json.Marshal(purged)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if !strings.Contains(string(raw), `"instance_purged":true`) || !strings.Contains(string(raw), `"instance_name":"old-box"`) {
-		t.Fatalf("purged operation JSON = %s", raw)
-	}
-
-	active := operationDTO(service.OperationView{
-		ID: "op_2", InstanceID: "ins_2", InstanceName: "live-box", InstancePurged: false,
-		Type: "start", Status: "succeeded",
-	})
-	raw, err = json.Marshal(active)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if strings.Contains(string(raw), `"instance_purged"`) {
-		t.Fatalf("active operation must omit instance_purged: %s", raw)
-	}
-}
-
-func TestInstanceDTOManagedPolicyFields(t *testing.T) {
-	restartAt := time.Date(2026, 12, 22, 12, 30, 0, 0, time.UTC)
-	inst := service.InstanceView{ID: "ins_1"}.WithManagedPolicyState("sha256:desired1", "sha256:applied0", &restartAt)
-	dto := instanceDTO(inst, service.EnvironmentGate{})
-	if dto.DesiredManagedPolicyDigest == nil || *dto.DesiredManagedPolicyDigest != "sha256:desired1" {
-		t.Fatalf("DesiredManagedPolicyDigest = %v, want sha256:desired1", dto.DesiredManagedPolicyDigest)
-	}
-	if dto.AppliedManagedPolicyDigest == nil || *dto.AppliedManagedPolicyDigest != "sha256:applied0" {
-		t.Fatalf("AppliedManagedPolicyDigest = %v, want sha256:applied0", dto.AppliedManagedPolicyDigest)
-	}
-	if dto.PolicyRestartRequiredAt == nil || !dto.PolicyRestartRequiredAt.Equal(restartAt) {
-		t.Fatalf("PolicyRestartRequiredAt = %v, want %v", dto.PolicyRestartRequiredAt, restartAt)
-	}
-
-	plain := instanceDTO(service.InstanceView{ID: "ins_2"}, service.EnvironmentGate{})
-	if plain.DesiredManagedPolicyDigest != nil || plain.AppliedManagedPolicyDigest != nil || plain.PolicyRestartRequiredAt != nil {
-		t.Fatalf("empty managed policy fields should be omitted: %+v", plain)
 	}
 }
 

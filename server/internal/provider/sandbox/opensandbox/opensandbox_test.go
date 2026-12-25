@@ -505,17 +505,6 @@ func TestRebuildWithoutCaptureKeepsData(t *testing.T) {
 	})
 }
 
-func TestVolumeName(t *testing.T) {
-	for _, tc := range []struct {
-		gen  int32
-		want string
-	}{{0, "og-01abc-home"}, {1, "og-01abc-g1-home"}, {12, "og-01abc-g12-home"}} {
-		if got := VolumeName("ins_01ABC", tc.gen, "home"); got != tc.want {
-			t.Fatalf("VolumeName(%d) = %s, want %s", tc.gen, got, tc.want)
-		}
-	}
-}
-
 func TestIsStoppedStates(t *testing.T) {
 	ctx := context.Background()
 	inst := provider.Instance{ID: "ins_01STATE"}

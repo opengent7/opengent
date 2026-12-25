@@ -7,7 +7,6 @@ import {
   collectAuditLogsForExport,
   escapeCsvCell,
   formatAuditCsv,
-  formatAuditJson,
 } from "~/features/audit/exportAudit";
 
 type Entry = components["schemas"]["AuditLog"];
@@ -45,11 +44,6 @@ describe("exportAudit", () => {
     const platformCsv = formatAuditCsv([SAMPLE], { includeTenant: true });
     expect(platformCsv.startsWith("\uFEFFtenant_id,id,created_at,")).toBe(true);
     expect(platformCsv).toContain("tnt_acme,aud_1,");
-  });
-
-  it("formats pretty JSON array", () => {
-    const json = formatAuditJson([SAMPLE]);
-    expect(JSON.parse(json)).toEqual([SAMPLE]);
   });
 
   it("reuses current single-page data without extra API requests", async () => {

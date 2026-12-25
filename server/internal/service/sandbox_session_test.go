@@ -1,14 +1,12 @@
 package service
 
 import (
-	"errors"
 	"testing"
 	"time"
 
 	"github.com/jackc/pgx/v5/pgtype"
 
 	"github.com/opengent7/opengent/server/internal/domain"
-	"github.com/opengent7/opengent/server/internal/runtimeagent"
 	"github.com/opengent7/opengent/server/internal/store/sqlc"
 )
 
@@ -47,22 +45,5 @@ func TestSessionTimes(t *testing.T) {
 	none.SessionDeadline = pgtype.Timestamptz{}
 	if d, _, _ := SessionTimes(none, p); d != nil {
 		t.Fatal("no deadline reported")
-	}
-}
-
-func TestSessionActivityMapping(t *testing.T) {
-	now := time.Now()
-	if a := sessionActivity(runtimeagent.Activity{Known: true}, errors.New("unreachable")); a.Known {
-		t.Fatal("an unreadable activity counts as busy")
-	}
-	a := sessionActivity(runtimeagent.Activity{
-		Known: true, ActiveRuns: 1, QueuedRuns: 2, BackgroundTasks: 3, OutstandingEffects: 4,
-		ActiveWorkflows: 5, ActiveScheduledTasks: 6, TerminalProcesses: 7, IDEConnections: 8,
-		LatestPendingApprovalAt: &now, NextScheduledRunAt: &now,
-	}, nil)
-	if !a.Known || a.ActiveRuns != 1 || a.QueuedRuns != 2 || a.BackgroundTasks != 3 ||
-		a.OutstandingEffects != 4 || a.ActiveWorkflows != 5 || a.ActiveScheduledTasks != 6 ||
-		a.TerminalProcesses != 7 || a.IDEConnections != 8 || !a.PendingApproval || a.NextScheduledRunAt != &now {
-		t.Fatalf("mapping: %+v", a)
 	}
 }

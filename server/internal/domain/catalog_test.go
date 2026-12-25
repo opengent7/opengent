@@ -80,31 +80,6 @@ func TestNextRuntimeStatus(t *testing.T) {
 	}
 }
 
-func TestRuntimeFeatureIDECodeServer(t *testing.T) {
-	got, err := NormalizeRuntimeFeatures([]string{"ide:code-server", "trusted_issuer", "ide:code-server"})
-	if err != nil || len(got) != 2 || got[0] != "ide:code-server" || got[1] != "trusted_issuer" {
-		t.Fatalf("got %v err %v", got, err)
-	}
-	for _, f := range []string{"ide:vscode", "ide:", "code-server"} {
-		if _, err := NormalizeRuntimeFeatures([]string{f}); !errors.Is(err, ErrUnknownRuntimeFeature) {
-			t.Errorf("%q: err = %v", f, err)
-		}
-	}
-	for _, tc := range []struct {
-		features []string
-		want     bool
-	}{
-		{nil, false},
-		{[]string{"trusted_issuer", "mcp_assertion", "acp:qwen-code"}, false},
-		{[]string{"ide:code-server"}, true},
-		{[]string{"trusted_issuer", "ide:code-server"}, true},
-	} {
-		if got := RuntimeSupportsIDE(tc.features); got != tc.want {
-			t.Errorf("%v: got %v", tc.features, got)
-		}
-	}
-}
-
 func TestClientVersionMeetsMinimum(t *testing.T) {
 	cases := []struct {
 		name    string

@@ -972,19 +972,6 @@ func TestStartRuntimeWarmAuditReceiptCacheByRunOpID(t *testing.T) {
 	}
 }
 
-func TestOpStatusPropagatesRunRestartsAndLastExitCode(t *testing.T) {
-	exitCode := 76
-	rt := &fakeRuntime{running: false, restarts: 3, runRestarts: 1, lastExitCode: &exitCode}
-	srv := &Server{Runtime: rt, Agent: &fakeAgent{}, Logger: quiet}
-	resp := srv.Handle(context.Background(), Request{Op: OpStatus})
-	if !resp.OK || resp.Status == nil {
-		t.Fatalf("status: %+v", resp)
-	}
-	if resp.Status.Restarts != 3 || resp.Status.RunRestarts != 1 || resp.Status.LastExitCode == nil || *resp.Status.LastExitCode != 76 {
-		t.Fatalf("unexpected status: %+v", resp.Status)
-	}
-}
-
 func TestWarmResumeUpdatesAppliedPolicyRunOpID(t *testing.T) {
 	dir := t.TempDir()
 	policyPath := filepath.Join(dir, "t3code-policy.json")

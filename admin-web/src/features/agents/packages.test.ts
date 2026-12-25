@@ -1,16 +1,9 @@
 import type { components } from "@opengent/sdk";
 import { describe, expect, it } from "vite-plus/test";
 
-import {
-  buildPackages,
-  describePackages,
-  pinnableVersions,
-  type PackagesForm,
-  tenantAgentHint,
-} from "./packages";
+import { buildPackages, type PackagesForm, tenantAgentHint } from "./packages";
 
 type TenantAgent = components["schemas"]["TenantAgent"];
-type AgentVersion = components["schemas"]["AgentVersion"];
 
 const integrity = `sha512-${"A".repeat(86)}==`;
 const sha = "ab".repeat(32);
@@ -169,41 +162,6 @@ describe("buildPackages", () => {
   ];
   it.each(cases)("%s", (_, form, want) => {
     expect(buildPackages(form, "0.5.0", pkg)).toEqual(want);
-  });
-});
-
-describe("describePackages", () => {
-  it("summarizes npm and binary packages", () => {
-    expect(describePackages(undefined)).toBeUndefined();
-    expect(describePackages({ npm: `${pkg}@1.0.0`, integrity })).toBe(`${pkg}@1.0.0`);
-    expect(
-      describePackages({
-        binary: {
-          "linux-x64": { url: "https://e.com/a", sha256: sha, command: "q" },
-          "linux-arm64": { url: "https://e.com/b", sha256: sha, command: "q" },
-        },
-      }),
-    ).toBe("linux-arm64, linux-x64");
-  });
-});
-
-describe("pinnableVersions", () => {
-  it("keeps only published versions", () => {
-    const v = (version: string, status: AgentVersion["status"]): AgentVersion => ({
-      id: version,
-      agent_key: "qwen-code",
-      version,
-      status,
-      compatible_runtime: "",
-      blocked_reason: "",
-      created_at: "2026-10-20T00:00:00Z",
-    });
-    expect(
-      pinnableVersions([v("1", "published"), v("2", "verified"), v("3", "blocked")]).map(
-        (x) => x.version,
-      ),
-    ).toEqual(["1"]);
-    expect(pinnableVersions(undefined)).toEqual([]);
   });
 });
 

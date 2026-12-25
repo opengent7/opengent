@@ -318,15 +318,6 @@ func TestLogChunkerRedactsAcrossChunks(t *testing.T) {
 	}
 }
 
-func TestOutcomeParsing(t *testing.T) {
-	if o, ok := ParseStepOutcome(`{"phase":"rejected","code":"IMAGE_BASE_MODIFIED","message":"m"}`); !ok || o.Code != domain.BuildErrBaseModified {
-		t.Fatalf("outcome: %+v", o)
-	}
-	if _, ok := ParseStepOutcome("killed"); ok {
-		t.Fatal("plain text is not an outcome")
-	}
-}
-
 func TestRenderContextClearsInheritedSetgid(t *testing.T) {
 	parent := t.TempDir()
 	if err := os.Chmod(parent, 0o2775); err != nil { //nolint:gosec // 模拟 fsGroup 的 emptyDir

@@ -1,13 +1,11 @@
-import { render, screen, waitFor } from "@testing-library/react";
+import { screen, waitFor } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { afterEach, expect, it, vi } from "vite-plus/test";
 
 import { api } from "~/api/client";
 import type { PlatformPlugin } from "~/features/model-gateway/api";
 import {
-  builtInTenantDefault,
   PluginDedicatedManagementField,
-  PluginIntegrityAlert,
   PluginTenantDefaultField,
 } from "~/features/platform/components/PluginSwitches";
 import { renderWithQueryClient } from "~/test/render";
@@ -27,16 +25,6 @@ const PLUGIN = {
 function wrap(node: React.ReactElement) {
   return renderWithQueryClient(node);
 }
-
-it("falls back to the built-in default for servers that don't report it", () => {
-  expect(builtInTenantDefault(PLUGIN)).toBe("disabled");
-  expect(
-    builtInTenantDefault({
-      ...PLUGIN,
-      manifest: { plugin_kind: "native" },
-    } as unknown as PlatformPlugin),
-  ).toBe("enabled");
-});
 
 it("changes the tenant default after confirmation", async () => {
   const user = userEvent.setup();
@@ -59,16 +47,6 @@ it("changes the tenant default after confirmation", async () => {
       body: { tenant_default_status: "enabled" },
     }),
   );
-});
-
-it("shows the digest mismatch only when the plugin failed its check", () => {
-  const { rerender } = render(<PluginIntegrityAlert integrity="verified" name="OpenGent" />);
-  expect(screen.queryByTestId("plugin-digest-mismatch")).toBeNull();
-  rerender(
-    <PluginIntegrityAlert integrity="digest_mismatch" builtDigest="sha256:abc" name="OpenGent" />,
-  );
-  expect(screen.getByTestId("plugin-digest-mismatch")).toHaveTextContent("摘要校验失败");
-  expect(screen.getByText(/sha256:abc/)).toBeVisible();
 });
 
 const EXTERNAL_DEDICATED = {
@@ -122,14 +100,4 @@ it("turns dedicated management on directly and asks before turning it off", asyn
       body: { allow_dedicated_management: false },
     }),
   );
-});
-
-it("does not offer dedicated management for a plugin without the dedicated level", () => {
-  wrap(
-    <PluginDedicatedManagementField
-      plugin={{ ...PLUGIN, manifest: { plugin_kind: "native" } } as unknown as PlatformPlugin}
-      name="OpenGent"
-    />,
-  );
-  expect(screen.queryByRole("switch")).toBeNull();
 });

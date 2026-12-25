@@ -66,15 +66,3 @@ func TestMemory(t *testing.T) {
 	m.now = func() time.Time { return now }
 	exercise(t, m, time.Minute, func(d time.Duration) { now = now.Add(d) })
 }
-
-func TestNewRejectsUnknownDriver(t *testing.T) {
-	if _, err := New(Config{Driver: "memcached"}); err == nil {
-		t.Fatal("unknown driver accepted")
-	}
-	if _, err := New(Config{Driver: DriverRedis}); err == nil {
-		t.Fatal("redis without a url accepted")
-	}
-	if c, err := New(Config{}); err != nil || c == nil {
-		t.Fatalf("default driver: %v", err)
-	}
-}

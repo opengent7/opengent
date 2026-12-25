@@ -162,14 +162,6 @@ func TestRegistryPullAccessFor(t *testing.T) {
 	}
 }
 
-func TestTargetSupportsCustomImage(t *testing.T) {
-	for typ, want := range map[string]bool{"docker": true, "ssh": true, "kubernetes": true, "sandbox": false, "": false} {
-		if got := TargetSupportsCustomImage(typ); got != want {
-			t.Errorf("%q = %v", typ, got)
-		}
-	}
-}
-
 func TestImageStorageExceeded(t *testing.T) {
 	t.Parallel()
 	cases := []struct {

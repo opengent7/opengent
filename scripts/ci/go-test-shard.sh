@@ -1,97 +1,175 @@
 #!/usr/bin/env bash
 # CI Go 集成测试分片：scripts/ci/go-test-shard.sh <分片数> <序号>
-# 将 server/test 与 server/internal/service 拆至测试函数，并与其余包按 CI 实测耗时做 LPT 均衡分配（Linux 无需 macOS 的 -p 1 限制）。
+# 将 server/test 与 server/internal/service 拆至测试/模糊/示例函数，与其余包按估计耗时做 LPT 分配。
+# 兼容 macOS Bash 3.2 与 Linux Bash 5+，所有枚举与排序步骤显式检查退出码，杜绝静默漏跑。
 set -euo pipefail
-total=$1 index=$2
-cd "$(dirname "$0")/../../server"
-long_test=github.com/opengent7/opengent/server/test
-long_service=github.com/opengent7/opengent/server/internal/service
-declare -A weight=(
-  [github.com/opengent7/opengent/server/internal/store]=123
-  [github.com/opengent7/opengent/server/internal/lifecycle]=81
-  [github.com/opengent7/opengent/server/internal/tools/factoryctl]=37
-  [github.com/opengent7/opengent/server/internal/provider/docker]=35
-  [github.com/opengent7/opengent/server/internal/version]=23
-  [github.com/opengent7/opengent/server/internal/http/handler]=19
-  [github.com/opengent7/opengent/server/internal/pubsub]=15
-  [github.com/opengent7/opengent/server/internal/provider/sandbox/vercel]=12
-  [github.com/opengent7/opengent/server/internal/gateway]=11
-  [github.com/opengent7/opengent/server/internal/oginit]=10
-  [github.com/opengent7/opengent/server/internal/nodeagent]=10
-  [github.com/opengent7/opengent/server/internal/provider/k8s]=9
-  [github.com/opengent7/opengent/server/internal/modelgateway/replay]=8
-  [github.com/opengent7/opengent/server/internal/eval]=5
-  [github.com/opengent7/opengent/server/internal/domain]=5
-  [github.com/opengent7/opengent/server/internal/provider/sandbox/e2bwire]=5
-  [github.com/opengent7/opengent/server/internal/operator]=5
-  [github.com/opengent7/opengent/server/internal/modelgateway/wire]=5
-  [github.com/opengent7/opengent/server/internal/cache]=5
-  [github.com/opengent7/opengent/server/internal/objectstore]=4
-  [github.com/opengent7/opengent/server/internal/ratelimit]=4
-  [github.com/opengent7/opengent/server/internal/provider/sandbox/opensandbox]=3
-  [github.com/opengent7/opengent/server/internal/provider/providertest]=3
-  [github.com/opengent7/opengent/server/internal/tunnel]=3
-  [github.com/opengent7/opengent/server/internal/http]=3
-)
-declare -A duration=()
-while read -r secs name; do
-  [ -n "$name" ] || continue
-  duration[$name]=$secs
-done < <(grep -vE '^\s*(#|$)' ../scripts/ci/go-test-durations.txt)
 
-# 分别枚举并校验三个来源，避免命令替换内前序 pipeline 失败被后续成功命令静默覆盖。
-raw_test_list=$(go test -tags=integration -list '.*' ./test)
-test_names=$(grep -E '^Test' <<<"$raw_test_list")
-[ -n "$test_names" ] || { echo "ERROR: failed to enumerate tests in ./test" >&2; exit 1; }
+if [ "$#" -ne 2 ]; then
+  echo "usage: $0 <total-shards> <shard-index>" >&2
+  exit 2
+fi
+total=$1
+index=$2
+if ! [[ "$total" =~ ^[1-9][0-9]*$ ]] || ! [[ "$index" =~ ^[0-9]+$ ]] || [ "$index" -ge "$total" ]; then
+  echo "invalid shard arguments: total=$total index=$index" >&2
+  exit 2
+fi
 
-raw_svc_list=$(go test -tags=integration -list '.*' ./internal/service)
-svc_names=$(grep -E '^Test' <<<"$raw_svc_list")
-[ -n "$svc_names" ] || { echo "ERROR: failed to enumerate tests in ./internal/service" >&2; exit 1; }
+SCRIPT_DIR="$(cd "$(dirname "$0")" && pwd)"
+REPO_ROOT="$(cd "$SCRIPT_DIR/../.." && pwd)"
+GO_BIN="${GO_BIN:-go}"
+DURATIONS_FILE="${GO_TEST_DURATIONS_FILE:-$REPO_ROOT/scripts/ci/go-test-durations.txt}"
 
-raw_pkg_list=$(go list -tags=integration ./...)
-other_pkgs=$(grep -vxF "$long_test" <<<"$raw_pkg_list" | grep -vxF "$long_service")
-[ -n "$other_pkgs" ] || { echo "ERROR: failed to enumerate server packages" >&2; exit 1; }
+cd "$REPO_ROOT/server"
 
-# 条目：“耗时 类型 名称”，类型 t 为 server/test 的测试，s 为 server/internal/service 的测试，p 为其余包。
-items=$(
-  while read -r t; do [ -n "$t" ] && echo "${duration[$t]:-1} t $t"; done <<<"$test_names"
-  while read -r t; do [ -n "$t" ] && echo "${duration[$t]:-1} s $t"; done <<<"$svc_names"
-  while read -r p; do [ -n "$p" ] && echo "${weight[$p]:-1} p $p"; done <<<"$other_pkgs"
-)
-sorted_items=$(sort -k1,1nr -k2,2 -k3 <<<"$items")
-[ -n "$sorted_items" ] || { echo "ERROR: empty sorted shard item list" >&2; exit 1; }
+long="github.com/opengent7/opengent/server/test"
+svc="github.com/opengent7/opengent/server/internal/service"
 
-declare -a load
-for ((i = 0; i < total; i++)); do load[i]=0; done
-pkgs=() svc_tests=() tests=()
-while read -r w kind name; do
-  [ -n "$name" ] || continue
-  best=0
-  for ((i = 1; i < total; i++)); do ((load[i] < load[best])) && best=$i; done
-  load[best]=$((load[best] + w))
-  if ((best == index)); then
-    case "$kind" in
-      t) tests+=("$name") ;;
-      s) svc_tests+=("$name") ;;
-      *) pkgs+=("$name") ;;
-    esac
-  fi
-done <<<"$sorted_items"
-echo "shard $index/$total: ${#pkgs[@]} packages + ${#svc_tests[@]} internal/service tests + ${#tests[@]} server/test tests (estimated ${load[index]}s; all shards: ${load[*]})"
+tmpdir="$(mktemp -d)"
+trap 'rm -rf "$tmpdir"' EXIT
 
-log=$(mktemp)
+# 1) 分别枚举 server/test、server/internal/service 及全仓包列表；任一步失败立即退出（不吞错）。
+"$GO_BIN" test -tags=integration -list '.*' ./test >"$tmpdir/test_list.raw"
+"$GO_BIN" test -tags=integration -list '.*' ./internal/service >"$tmpdir/svc_list.raw"
+"$GO_BIN" list -tags=integration ./... >"$tmpdir/pkg_list.raw"
+
+if [ ! -s "$tmpdir/pkg_list.raw" ]; then
+  echo "go list -tags=integration ./... returned empty package list" >&2
+  exit 1
+fi
+
+# 2) 用 awk 为每项打权（包含 Test*、Fuzz* 与 Example*，避免遗漏模糊种子语料与可执行示例），
+#    随后使用 sort + awk 做确定性 LPT 分片，全部通过临时文件显式传播退出码。
+awk -v long_pkg="$long" -v svc_pkg="$svc" '
+  FILENAME == ARGV[1] {
+    sub(/#.*/, "")
+    if (NF >= 2) dur[$2] = int($1)
+    next
+  }
+  FILENAME == ARGV[2] {
+    if ($0 ~ /^(Test|Fuzz|Example)/) {
+      w = ($0 in dur) ? dur[$0] : 1
+      printf "%d t %s\n", w, $0
+    }
+    next
+  }
+  FILENAME == ARGV[3] {
+    if ($0 ~ /^(Test|Fuzz|Example)/) {
+      if ($0 in dur) {
+        w = dur[$0]
+      } else if ($0 ~ /[Ii]ntegration/) {
+        w = 10
+      } else {
+        w = 1
+      }
+      printf "%d s %s\n", w, $0
+    }
+    next
+  }
+  FILENAME == ARGV[4] {
+    if ($0 == "" || $0 == long_pkg || $0 == svc_pkg) next
+    w = 1
+    if ($0 == "github.com/opengent7/opengent/server/internal/store") w = 231
+    else if ($0 == "github.com/opengent7/opengent/server/internal/lifecycle") w = 74
+    else if ($0 == "github.com/opengent7/opengent/server/internal/provider/docker") w = 35
+    else if ($0 == "github.com/opengent7/opengent/server/internal/version") w = 33
+    else if ($0 == "github.com/opengent7/opengent/server/internal/tools/factoryctl") w = 25
+    else if ($0 == "github.com/opengent7/opengent/server/internal/provider/sandbox/vercel") w = 18
+    else if ($0 == "github.com/opengent7/opengent/server/internal/http/handler") w = 15
+    else if ($0 == "github.com/opengent7/opengent/server/internal/pubsub") w = 15
+    else if ($0 == "github.com/opengent7/opengent/server/internal/modelgateway/replay") w = 13
+    else if ($0 == "github.com/opengent7/opengent/server/internal/operator") w = 11
+    else if ($0 == "github.com/opengent7/opengent/server/internal/eval") w = 10
+    else if ($0 == "github.com/opengent7/opengent/server/internal/gateway") w = 10
+    else if ($0 == "github.com/opengent7/opengent/server/internal/oginit") w = 9
+    else if ($0 == "github.com/opengent7/opengent/server/internal/nodeagent") w = 9
+    else if ($0 == "github.com/opengent7/opengent/server/internal/provider/k8s") w = 9
+    else if ($0 == "github.com/opengent7/opengent/server/internal/objectstore") w = 8
+    else if ($0 == "github.com/opengent7/opengent/server/internal/cache") w = 7
+    else if ($0 == "github.com/opengent7/opengent/server/internal/domain") w = 6
+    else if ($0 == "github.com/opengent7/opengent/server/internal/provider/providertest") w = 5
+    else if ($0 == "github.com/opengent7/opengent/server/internal/ratelimit") w = 5
+    printf "%d p %s\n", w, $0
+  }
+' "$DURATIONS_FILE" "$tmpdir/test_list.raw" "$tmpdir/svc_list.raw" "$tmpdir/pkg_list.raw" >"$tmpdir/items.raw"
+
+if [ ! -s "$tmpdir/items.raw" ]; then
+  echo "no integration packages or tests discovered" >&2
+  exit 1
+fi
+
+LC_ALL=C sort -k1,1nr -k2,2 -k3,3 "$tmpdir/items.raw" >"$tmpdir/items.sorted"
+
+awk -v total="$total" -v target="$index" \
+    -v pkg_out="$tmpdir/shard_pkgs.txt" \
+    -v svc_out="$tmpdir/shard_svc.txt" \
+    -v tst_out="$tmpdir/shard_tests.txt" '
+  BEGIN {
+    for (i = 0; i < total; i++) load[i] = 0
+  }
+  {
+    w = int($1); kind = $2; name = $3
+    best = 0
+    for (i = 1; i < total; i++) {
+      if (load[i] < load[best]) best = i
+    }
+    load[best] += w
+    if (best == target) {
+      if (kind == "t") print name > tst_out
+      else if (kind == "s") print name > svc_out
+      else print name > pkg_out
+    }
+  }
+  END {
+    summary = ""
+    for (i = 0; i < total; i++) {
+      summary = (i == 0 ? load[i] : summary " " load[i])
+    }
+    printf "%d %s\n", load[target], summary
+  }
+' "$tmpdir/items.sorted" >"$tmpdir/load_summary.txt"
+
+pkgs=()
+if [ -f "$tmpdir/shard_pkgs.txt" ]; then
+  while IFS= read -r line; do [ -n "$line" ] && pkgs+=("$line"); done <"$tmpdir/shard_pkgs.txt"
+fi
+svc_tests=()
+if [ -f "$tmpdir/shard_svc.txt" ]; then
+  while IFS= read -r line; do [ -n "$line" ] && svc_tests+=("$line"); done <"$tmpdir/shard_svc.txt"
+fi
+tests=()
+if [ -f "$tmpdir/shard_tests.txt" ]; then
+  while IFS= read -r line; do [ -n "$line" ] && tests+=("$line"); done <"$tmpdir/shard_tests.txt"
+fi
+
+read -r shard_load all_loads <"$tmpdir/load_summary.txt"
+echo "shard $index/$total: ${#pkgs[@]} packages + ${#svc_tests[@]} service tests + ${#tests[@]} server/test tests (estimated ${shard_load}s; all shards: $all_loads)"
+
+if [ "${GO_SHARD_DRY_RUN:-0}" = "1" ]; then
+  if [ "${#pkgs[@]}" -gt 0 ]; then for p in "${pkgs[@]}"; do echo "PKG $p"; done; fi
+  if [ "${#svc_tests[@]}" -gt 0 ]; then for t in "${svc_tests[@]}"; do echo "SVC $t"; done; fi
+  if [ "${#tests[@]}" -gt 0 ]; then for t in "${tests[@]}"; do echo "TST $t"; done; fi
+  if [ "$index" = "0" ]; then echo "SDK sdk/go"; fi
+  exit 0
+fi
+
+log="$tmpdir/go-test.log"
 set +e
 {
   status=0
-  if [ ${#pkgs[@]} -gt 0 ]; then go test -tags=integration -timeout 20m -v "${pkgs[@]}" || status=$?; fi
-  if [ ${#svc_tests[@]} -gt 0 ]; then
-    go test -tags=integration -timeout 20m -v -run "^($(IFS='|'; echo "${svc_tests[*]}"))\$" ./internal/service || status=$?
+  if [ "${#pkgs[@]}" -gt 0 ]; then
+    "$GO_BIN" test -tags=integration -timeout 20m -v "${pkgs[@]}" || status=$?
   fi
-  if [ ${#tests[@]} -gt 0 ]; then
-    go test -tags=integration -timeout 30m -v -run "^($(IFS='|'; echo "${tests[*]}"))\$" ./test || status=$?
+  if [ "${#svc_tests[@]}" -gt 0 ]; then
+    "$GO_BIN" test -tags=integration -timeout 20m -v -run "^($(IFS='|'; echo "${svc_tests[*]}"))\$" ./internal/service || status=$?
   fi
-  if [ "$index" = 0 ]; then (cd ../sdk/go && go test ./...) || status=$?; fi
-  exit $status
+  if [ "${#tests[@]}" -gt 0 ]; then
+    "$GO_BIN" test -tags=integration -timeout 30m -v -run "^($(IFS='|'; echo "${tests[*]}"))\$" ./test || status=$?
+  fi
+  if [ "$index" = "0" ]; then
+    (cd ../sdk/go && "$GO_BIN" test ./...) || status=$?
+  fi
+  exit "$status"
 } 2>&1 | tee "$log" | sed -E '/^\s*(=== (RUN|PAUSE|CONT|NAME)|--- PASS)/d'
 status=${PIPESTATUS[0]}
 set -e

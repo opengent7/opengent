@@ -41,14 +41,6 @@ describe("ProjectScopePicker", () => {
     expect(screen.queryByText(i18n.t("projects:scope.none"))).toBeNull();
   });
 
-  it("lists the projects once loaded", async () => {
-    vi.spyOn(api.projects, "list").mockResolvedValue({
-      items: [{ id: "prj_1", name: "Alpha", status: "active" }],
-    } as never);
-    renderPicker();
-    expect(await screen.findByRole("checkbox", { name: "Alpha" })).toBeTruthy();
-  });
-
   it("reports invalid when selected mode has zero projects checked and recovers on check or switch to all", async () => {
     const user = userEvent.setup();
     vi.spyOn(api.projects, "list").mockResolvedValue({

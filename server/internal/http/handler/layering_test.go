@@ -16,6 +16,9 @@ var storeTypePkgs = map[string]bool{
 }
 
 func TestHandlerDoesNotUseStoreTypes(t *testing.T) {
+	if raceDetectorEnabled {
+		t.Skip("static go/packages type check runs in non-race go test")
+	}
 	cfg := &packages.Config{Mode: packages.NeedName | packages.NeedFiles | packages.NeedSyntax | packages.NeedTypes | packages.NeedTypesInfo}
 	pkgs, err := packages.Load(cfg, ".")
 	if err != nil {

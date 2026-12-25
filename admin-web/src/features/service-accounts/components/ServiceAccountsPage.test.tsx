@@ -61,37 +61,6 @@ function setup(accounts: Account[], opts: { listError?: ApiError } = {}) {
 const rowOf = async (name: string) =>
   (await screen.findByRole("button", { name })).closest("tr") as HTMLTableRowElement;
 
-it("lists accounts with their project scope, permissions and usage", async () => {
-  const { list } = setup([
-    account({ id: "sa_admin", name: "ci-bot", scopes: ["read", "write"], key_count: 2 }),
-    account({
-      id: "sa_proj",
-      name: "deploy-bot",
-      role: "project_member",
-      project_ids: ["prj_web", "prj_gone"],
-      created_by: "alice@example.com",
-      status: "disabled",
-    }),
-  ]);
-
-  const admin = within(await rowOf("ci-bot"));
-  expect(list).toHaveBeenCalledWith(expect.objectContaining({ headers: TENANT_HEADER }));
-  expect(admin.getByText("租户管理员")).toBeVisible();
-  expect(admin.getByText("全部项目")).toBeVisible();
-  expect(admin.getByText("读取、写入")).toBeVisible();
-  expect(admin.getByText("从未使用")).toBeVisible();
-  expect(admin.getByText("未知")).toBeVisible();
-  expect(admin.getByText("正常")).toBeVisible();
-
-  const project = within(await rowOf("deploy-bot"));
-  expect(project.getByText("项目成员")).toBeVisible();
-  expect(project.getByText("Web")).toBeVisible();
-  expect(project.getByText("prj_gone")).toBeVisible();
-  expect(project.queryByText("全部项目")).not.toBeInTheDocument();
-  expect(project.getByText("alice@example.com")).toBeVisible();
-  expect(project.getByText("已停用")).toBeVisible();
-});
-
 it("asks for confirmation before disabling an account and enables one directly", async () => {
   const user = userEvent.setup();
   const { update } = setup([

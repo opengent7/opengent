@@ -272,7 +272,7 @@ test("member Web on a real Runtime, including P5, CSP and no upstream T3 service
     await page.getByRole("menuitem", { name: "个人设置" }).click();
     await Promise.all(
       ["个人资料", "个人模型密钥与 Git 凭据", "登录设备"].map((name) =>
-        expect(dialog.getByText(name, { exact: true })).toBeVisible(),
+        expect(dialog.getByRole("heading", { name, exact: true })).toBeVisible(),
       ),
     );
     const secretName = `m3-secret-${Date.now()}`;

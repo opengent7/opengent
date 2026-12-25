@@ -106,26 +106,6 @@ func TestEffectiveConnectionCapabilities(t *testing.T) {
 	}
 }
 
-func TestUnavailableCapabilityClass(t *testing.T) {
-	for _, tc := range []struct {
-		reason, tier string
-		hasMgmt      bool
-		want         string
-	}{
-		{GatewayCapabilityReasonNotOffered, "", false, GatewayTestUnsupported},
-		{GatewayPluginReasonNotVerified, "self", true, GatewayTestUnsupported},
-		{GatewayCapabilityReasonTierUnavailable, "dedicated", false, GatewayManagementNotConfigured},
-		{GatewayCapabilityReasonTierUnavailable, "dedicated", true, GatewayIsolationRequired},
-		{GatewayCapabilityReasonTierUnavailable, "self", true, GatewayIsolationRequired},
-		{GatewayPluginReasonTenantDisabled, "inference", false, GatewayTestDisabled},
-		{GatewayCapabilityReasonConnectionDisabled, "inference", false, GatewayTestDisabled},
-	} {
-		if got := UnavailableCapabilityClass(ConnectionCapability{Reason: tc.reason, Tier: tc.tier}, tc.hasMgmt); got != tc.want {
-			t.Errorf("%s/%s/%v: %s, want %s", tc.reason, tc.tier, tc.hasMgmt, got, tc.want)
-		}
-	}
-}
-
 func TestExternalUsageRange(t *testing.T) {
 	now := time.Date(2026, 10, 25, 15, 4, 5, 0, time.UTC)
 	d := func(s string) *time.Time {

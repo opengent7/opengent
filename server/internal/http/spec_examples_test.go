@@ -3,6 +3,7 @@ package http
 import (
 	"context"
 	"strings"
+	"sync"
 	"testing"
 
 	"github.com/getkin/kin-openapi/openapi3"
@@ -10,8 +11,10 @@ import (
 	"github.com/opengent7/opengent/server/internal/http/gen"
 )
 
+var cachedTestSpec = sync.OnceValues(gen.GetSpec)
+
 func TestSpecExamplesMatchSchemas(t *testing.T) {
-	doc, err := gen.GetSpec()
+	doc, err := cachedTestSpec()
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -21,7 +24,7 @@ func TestSpecExamplesMatchSchemas(t *testing.T) {
 }
 
 func TestSpecOperationsHaveExamples(t *testing.T) {
-	doc, err := gen.GetSpec()
+	doc, err := cachedTestSpec()
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -57,7 +60,7 @@ func TestSpecOperationsHaveExamples(t *testing.T) {
 var notFoundExempt = map[string]bool{"oidcAuthorize": true, "oidcCallback": true, "updateDesktopReleasePolicy": true}
 
 func TestSpecErrorResponses(t *testing.T) {
-	doc, err := gen.GetSpec()
+	doc, err := cachedTestSpec()
 	if err != nil {
 		t.Fatal(err)
 	}

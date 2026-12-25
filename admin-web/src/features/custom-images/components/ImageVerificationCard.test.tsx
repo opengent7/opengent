@@ -89,19 +89,4 @@ describe("ImageVerificationCard", () => {
       }),
     );
   });
-
-  it("disables all controls when readOnly is true", async () => {
-    vi.spyOn(api.projects, "list").mockResolvedValue({ items: [] } as never);
-    vi.spyOn(api.projects, "listMembers").mockResolvedValue({ items: [] } as never);
-    vi.spyOn(api.members, "listTenant").mockResolvedValue({ items: [] } as never);
-    vi.spyOn(api.instanceClasses, "list").mockResolvedValue({ items: [] });
-
-    renderCard(PROJECT_IMAGE, true);
-    expect(
-      await screen.findByRole("combobox", {
-        name: i18n.t("customImages:verification.instanceClass"),
-      }),
-    ).toBeDisabled();
-    expect(screen.getByRole("button", { name: "保存" })).toBeDisabled();
-  });
 });

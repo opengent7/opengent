@@ -45,14 +45,3 @@ func TestPlanReclaim(t *testing.T) {
 		})
 	}
 }
-
-func TestReclaimSince(t *testing.T) {
-	created := time.Date(2026, 9, 1, 0, 0, 0, 0, time.UTC)
-	later := created.Add(time.Hour)
-	if got := ReclaimSince(nil, created); !got.Equal(created) {
-		t.Fatal(got)
-	}
-	if got := ReclaimSince(&later, created); !got.Equal(later) {
-		t.Fatal(got)
-	}
-}

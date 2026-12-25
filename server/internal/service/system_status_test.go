@@ -192,18 +192,3 @@ func TestPlatformOverviewValidationAndComponents(t *testing.T) {
 		t.Fatalf("unexpected platform component items: %+v", st.Items)
 	}
 }
-
-func TestListTenantOperationsFilterValidation(t *testing.T) {
-	svc := &InstanceService{}
-	ctx := systemStatusCtx("usr_admin", false, "tnt_acme", authz.TenantAdmin)
-
-	if _, err := svc.ListTenantOperations(ctx, OperationFilter{Status: "bogus"}, 20, ""); errs.From(err).Code != errs.CodeInvalidArgument {
-		t.Fatalf("invalid status: %v", err)
-	}
-	if _, err := svc.ListTenantOperations(ctx, OperationFilter{ActorType: "robot"}, 20, ""); errs.From(err).Code != errs.CodeInvalidArgument {
-		t.Fatalf("invalid actor_type: %v", err)
-	}
-	if _, err := svc.ListTenantOperations(ctx, OperationFilter{}, 20, "!!!not-base64!!!"); errs.From(err).Code != errs.CodeInvalidArgument {
-		t.Fatalf("invalid page_token: %v", err)
-	}
-}

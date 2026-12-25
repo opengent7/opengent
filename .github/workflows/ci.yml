@@ -232,8 +232,6 @@ jobs:
             sdk/go/go.sum
             scripts/go-fuzz.sh
       - name: unit tests with the race detector (shard ${{ matrix.shard }} of 4)
-        env:
-          SKIP_FACTORYCTL: ${{ needs.changes.outputs.factory == 'true' && '1' || '0' }}
         run: scripts/ci/go-race-shard.sh 4 ${{ matrix.shard }}
 
   # govulncheck 只报告代码实际调用到的已知漏洞（server 与 Go SDK）。漏洞库随时间更新：与改动无关的拉取请求也可能因为
@@ -510,8 +508,8 @@ jobs:
       - uses: actions/setup-node@v7
         with:
           node-version: 26
-      - name: offline, publish and harness audit script tests (parallel)
-        run: node --test scripts/offline-and-publish.test.mjs scripts/harness-audit.test.mjs
+      - name: offline, publish, harness audit and CI sharding script tests (parallel)
+        run: node --test scripts/offline-and-publish.test.mjs scripts/harness-audit.test.mjs scripts/ci-sharding.test.mjs
 
   # 统一 Software Factory 规范校验（Open Factory Spec v0.1 Schema、图连通性与 factoryctl 单元测试）。
   factory-check:
@@ -528,7 +526,11 @@ jobs:
       - name: validate .factory spec and factoryctl tests
         run: |
           make factory-check
-          make test-factory-race
+          if [ "${{ needs.changes.outputs.go }}" != "true" ]; then
+            make test-factory-race
+          else
+            (cd server && go test ./internal/tools/factoryctl/...)
+          fi
 
   # 唯一需要设为必需检查的任务：汇总全部任务，按改动范围跳过的任务视为通过。
   ci-ok:
