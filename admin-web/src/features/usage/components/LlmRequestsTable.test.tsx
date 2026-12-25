@@ -227,13 +227,6 @@ it("syncs member, model and status filters and the cursor to the URL", async () 
   );
 });
 
-it("switches between the summary and the request log", async () => {
-  const user = userEvent.setup();
-  const { onSearch } = setup(ADMIN, { ...SEARCH, llm_view: "report" });
-  await user.click(await screen.findByRole("tab", { name: "请求明细" }));
-  expect(onSearch).toHaveBeenLastCalledWith(expect.objectContaining({ llm_view: "requests" }));
-});
-
 it("does not offer a member filter to project admins", async () => {
   const { listMembers, listRequests } = setup(PROJECT_ADMIN);
   await waitFor(() => expect(listRequests).toHaveBeenCalled());

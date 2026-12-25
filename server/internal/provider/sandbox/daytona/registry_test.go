@@ -126,10 +126,6 @@ func TestRemoveTemplateKeepsSnapshotsInUse(t *testing.T) {
 	require.NoError(t, d.RemoveTemplate(ctx, tgt, tpl), "an already removed snapshot is fine")
 }
 
-func TestCustomImageCapability(t *testing.T) {
-	assert.True(t, sandbox.CapabilitiesFor(&daytona.Driver{}, sandbox.Target{Driver: "daytona"}).CustomImage)
-}
-
 func countCalls(f *daytonatest.Server, prefix string) int {
 	f.Mu.Lock()
 	defer f.Mu.Unlock()

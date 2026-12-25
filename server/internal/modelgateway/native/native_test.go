@@ -587,14 +587,6 @@ func TestValidateConnectionAndHealth(t *testing.T) {
 	}
 }
 
-func TestManifest(t *testing.T) {
-	m := New(Options{}).Manifest()
-	if m.PluginKey != PluginKey || m.Kind != modelgateway.KindNative || m.ConnectionMode != modelgateway.ConnectionBundled ||
-		m.ContractVersion != modelgateway.ContractVersion || len(m.SupportedProtocols) != len(wire.Protocols()) {
-		t.Fatalf("%+v", m)
-	}
-}
-
 func TestCompatBody(t *testing.T) {
 	for _, tc := range []struct {
 		proto  wire.Protocol

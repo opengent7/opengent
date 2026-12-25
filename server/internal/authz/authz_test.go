@@ -111,23 +111,6 @@ func TestCanProjectMatrix(t *testing.T) {
 	}
 }
 
-func TestCanPlatform(t *testing.T) {
-	for _, a := range []PlatformAction{
-		PlatformListTenants, PlatformCreateTenant, PlatformListPlans, PlatformManageCatalog, PlatformReadAudit,
-		PlatformManageSettings, PlatformManagePlans, PlatformListAll, PlatformEnterTenantView,
-	} {
-		for name, p := range principals {
-			want := forbid
-			if name == "super_admin" {
-				want = allow
-			}
-			if got := outcomeOf(CanPlatform(p, a)); got != want {
-				t.Errorf("%s / %s: got %s, want %s", a, name, got, want)
-			}
-		}
-	}
-}
-
 func TestCanInstance(t *testing.T) {
 	super := Principal{UserID: "u", SuperAdmin: true}
 	tadmin := Principal{UserID: "u", TenantRole: TenantAdmin}

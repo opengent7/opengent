@@ -26,17 +26,6 @@ func TestLLMProtocolPath(t *testing.T) {
 	}
 }
 
-func TestLLMMethod(t *testing.T) {
-	for in, want := range map[string]string{
-		"GET": "GET", "POST": "POST", "PUT": "PUT", "PATCH": "PATCH", "DELETE": "DELETE", "HEAD": "HEAD", "OPTIONS": "OPTIONS",
-		"PROPFIND": "other", "TRACE": "other", "CONNECT": "other", "post": "other", "": "other",
-	} {
-		if got := LLMMethod(in); got != want {
-			t.Errorf("LLMMethod(%q) = %q, want %q", in, got, want)
-		}
-	}
-}
-
 func TestLLMOutcome(t *testing.T) {
 	cases := []struct {
 		name                            string

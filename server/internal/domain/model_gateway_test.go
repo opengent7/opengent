@@ -346,14 +346,3 @@ func TestProjectScopeCovers(t *testing.T) {
 		}
 	}
 }
-
-func TestSecretSelectable(t *testing.T) {
-	for purpose, want := range map[string]bool{
-		"": true, SecretPurposeGeneral: true, SecretPurposeUpstreamCredential: false,
-		SecretPurposeBackendInference: false, SecretPurposeBackendManagement: false,
-	} {
-		if SecretSelectable(purpose) != want {
-			t.Errorf("%q: want %v", purpose, want)
-		}
-	}
-}

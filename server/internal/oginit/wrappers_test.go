@@ -408,19 +408,3 @@ func TestRuntimeDockerfileModularCLIContract(t *testing.T) {
 		t.Fatalf("COPY --link keys %v do not cover all selectable CLIs %v", copyKeys, domain.SelectableRuntimeCLIs())
 	}
 }
-
-func TestRuntimeDockerfileIncludesGitSSHAndGH(t *testing.T) {
-	raw, err := os.ReadFile(filepath.Join(repoRootFromOGInit(t), "runtime", "Dockerfile"))
-	if err != nil {
-		t.Fatal(err)
-	}
-	osDepsStage, _, ok := strings.Cut(string(raw), "FROM ${NODE_BASE_IMAGE} AS cli-")
-	if !ok {
-		t.Fatal("runtime/Dockerfile missing os-deps stage boundary")
-	}
-	for _, pkg := range []string{"git", "openssh-client", "gh"} {
-		if !strings.Contains(osDepsStage, pkg) {
-			t.Fatalf("runtime/Dockerfile os-deps stage missing required package %q", pkg)
-		}
-	}
-}

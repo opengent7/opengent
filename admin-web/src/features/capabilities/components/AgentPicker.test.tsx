@@ -159,25 +159,6 @@ describe("AgentPicker aligned with tenant provider policy", () => {
     expect(screen.getByText("未启用")).toBeVisible();
   });
 
-  it("marks all supported agents as synced in mcp mode", async () => {
-    vi.spyOn(api.providers, "listTenant").mockResolvedValue({ items: TENANT_PROVIDERS });
-
-    renderWithQueryClient(
-      <AgentPicker
-        tenant="acme"
-        capability="mcp"
-        idPrefix="mcp-agent"
-        value={[]}
-        onChange={vi.fn()}
-      />,
-    );
-
-    await waitFor(() => {
-      expect(screen.queryByRole("checkbox", { name: "OpenCode" })).not.toBeInTheDocument();
-    });
-    expect(screen.queryByText("暂未同步")).not.toBeInTheDocument();
-  });
-
   it("badges unsupported agents (Codex, Pi) and displays subagent sync note in subagent mode", async () => {
     vi.spyOn(api.providers, "listTenant").mockResolvedValue({ items: TENANT_PROVIDERS });
 

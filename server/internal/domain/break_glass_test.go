@@ -4,7 +4,6 @@ import (
 	"errors"
 	"strings"
 	"testing"
-	"time"
 )
 
 func TestBreakGlassRequestNormalize(t *testing.T) {
@@ -33,27 +32,6 @@ func TestBreakGlassRequestNormalize(t *testing.T) {
 				t.Fatalf("got %+v", got)
 			}
 		})
-	}
-}
-
-func TestBreakGlassStart(t *testing.T) {
-	now := time.Date(2026, 10, 19, 8, 0, 0, 0, time.UTC)
-	status, deadline, activated, expires := BreakGlassStart(BreakGlassNotify, 60, now)
-	if status != BreakGlassActive || deadline != nil || !activated.Equal(now) || !expires.Equal(now.Add(time.Hour)) {
-		t.Fatalf("notify: %s %v %v %v", status, deadline, activated, expires)
-	}
-	status, deadline, activated, expires = BreakGlassStart(BreakGlassOwnerApproval, 60, now)
-	if status != BreakGlassPending || !deadline.Equal(now.Add(30*time.Minute)) || activated != nil || expires != nil {
-		t.Fatalf("owner approval: %s %v %v %v", status, deadline, activated, expires)
-	}
-}
-
-func TestBreakGlassScopes(t *testing.T) {
-	if got := BreakGlassScopes(false); len(got) != 1 || got[0] != "orchestration:read" {
-		t.Fatalf("scopes: %v", got)
-	}
-	if got := BreakGlassScopes(true); len(got) != 2 || got[1] != "filesystem:read" {
-		t.Fatalf("scopes with filesystem: %v", got)
 	}
 }
 

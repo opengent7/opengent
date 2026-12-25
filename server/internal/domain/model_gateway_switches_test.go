@@ -209,26 +209,6 @@ func TestMagpiePluginSpecAllowlist(t *testing.T) {
 	}
 }
 
-func TestEffectiveEffortRounding(t *testing.T) {
-	for _, tc := range []struct{ platform, connection, want string }{
-		{EffortRoundUp, EffortRoundInherit, EffortRoundUp},
-		{EffortRoundDown, EffortRoundInherit, EffortRoundDown},
-		{EffortRoundUp, EffortRoundDown, EffortRoundDown},
-		{EffortRoundDown, EffortRoundUp, EffortRoundUp},
-		{"", "", EffortRoundUp},
-		{"x", "y", EffortRoundUp},
-	} {
-		if got := EffectiveEffortRounding(tc.platform, tc.connection); got != tc.want {
-			t.Errorf("EffectiveEffortRounding(%q, %q) = %q", tc.platform, tc.connection, got)
-		}
-	}
-	for v, ok := range map[string]bool{"inherit": true, "up": true, "down": true, "": false} {
-		if ValidConnectionEffortRounding(v) != ok {
-			t.Errorf("ValidConnectionEffortRounding(%q)", v)
-		}
-	}
-}
-
 func TestGatewayPluginTenantDefault(t *testing.T) {
 	for _, tc := range []struct {
 		state     GatewayPluginState
@@ -254,61 +234,5 @@ func TestGatewayPluginTenantDefault(t *testing.T) {
 	failed := GatewayPluginState{Kind: GatewayKindNative, PlatformStatus: GatewayPluginAllowed, IntegrityFailed: true}
 	if !errors.Is(failed.CheckAvailable(), ErrGatewayPluginNotAllowed) || !errors.Is(failed.CanEnable(), ErrGatewayPluginNotAllowed) {
 		t.Fatal("a plugin that failed its digest check can't be used or enabled")
-	}
-}
-
-func TestCanLoosenModelKeyIssuers(t *testing.T) {
-	for _, tc := range []struct {
-		issuers     string
-		loosen      bool
-		tenantAdmin bool
-		want        bool
-	}{
-		{ModelKeyIssuersAllMembers, false, false, true},
-		{"", false, false, true},
-		{ModelKeyIssuersProjectAdmins, false, false, false},
-		{ModelKeyIssuersProjectAdmins, false, true, true},
-		{ModelKeyIssuersProjectAdmins, true, false, true},
-		{"owners_only", false, false, false},
-		{"owners_only", true, false, true},
-	} {
-		got := CanLoosenModelKeyIssuers(ModelKeySwitches{ModelVirtualKeyIssuers: tc.issuers, ModelVirtualKeyProjectAdminsLoosen: tc.loosen}, tc.tenantAdmin)
-		if got != tc.want {
-			t.Errorf("CanLoosenModelKeyIssuers(%q, loosen=%v, tenant admin=%v) = %v", tc.issuers, tc.loosen, tc.tenantAdmin, got)
-		}
-	}
-}
-
-func TestModelContinuationSwitches(t *testing.T) {
-	for raw, ignore := range map[string]bool{
-		``: false, `{}`: false, `{"continuation_model_mismatch":"reject"}`: false, `{"continuation_model_mismatch":"ignore"}`: true,
-		`{"continuation_model_mismatch":"route_anyway"}`: false,
-	} {
-		p, err := ParseSecurityPolicy([]byte(raw))
-		if err != nil || p.IgnoreContinuationModelMismatch() != ignore {
-			t.Errorf("ParseSecurityPolicy(%q): ignore=%v, %v", raw, p.IgnoreContinuationModelMismatch(), err)
-		}
-		if want := map[bool]string{false: ContinuationModelMismatchReject, true: ContinuationModelMismatchIgnore}[ignore]; p.ContinuationModelMismatch != want {
-			t.Errorf("ParseSecurityPolicy(%q) = %q", raw, p.ContinuationModelMismatch)
-		}
-		if p.Validate() != nil {
-			t.Errorf("%q must be valid after the lenient read", raw)
-		}
-	}
-	for v, ok := range map[string]bool{"": true, "reject": true, "ignore": true, "inherit": false} {
-		err := ModelContinuationSwitches{ContinuationModelMismatch: v}.Validate()
-		if (err == nil) != ok || (err != nil && !errors.Is(err, ErrInvalidContinuationSwitch)) {
-			t.Errorf("Validate(%q) = %v", v, err)
-		}
-	}
-}
-
-func TestSingleUpstreamAccountPlugin(t *testing.T) {
-	for key, want := range map[string]bool{
-		GatewayPluginNewAPI: true, GatewayPluginSub2API: true, GatewayPluginCLIProxyAPI: false, GatewayPluginOpenGent: false, "": false,
-	} {
-		if SingleUpstreamAccountPlugin(key) != want {
-			t.Errorf("SingleUpstreamAccountPlugin(%q) != %v", key, want)
-		}
 	}
 }

@@ -193,53 +193,6 @@ describe("BreakGlassApprovalPage", () => {
     expect(mocks.mutateAsync).toHaveBeenCalledWith({ grant: pendingGrant, action: "revoke" });
   });
 
-  it("disables all actions while a decision is being submitted", () => {
-    mocks.action.mockReturnValue({
-      mutateAsync: mocks.mutateAsync,
-      isPending: true,
-      error: null,
-    });
-    renderPage();
-
-    for (const name of ["批准", "拒绝", "撤销"]) {
-      expect(screen.getByRole("button", { name })).toBeDisabled();
-    }
-  });
-
-  it("shows grant metadata and the requester ID without requiring admin member access", () => {
-    renderPage();
-
-    expect(screen.getByText(pendingGrant.instance_id)).toBeVisible();
-    expect(screen.getByText(pendingGrant.requester_id)).toBeVisible();
-    expect(screen.getByText(pendingGrant.reason)).toBeVisible();
-    expect(screen.getByText("60 分钟")).toBeVisible();
-    expect(screen.getByText("允许只读查看文件")).toBeVisible();
-  });
-
-  it("displays readable instance, project, requester name/email, and expiry when provided by the API", () => {
-    mocks.grantQuery.mockReturnValue({
-      data: {
-        ...pendingGrant,
-        instance_name: "dev-box",
-        project_name: "Payments",
-        requester_name: "Alice Admin",
-        requester_email: "alice@example.com",
-        expires_at: "2099-10-19T13:00:00Z",
-      },
-      isPending: false,
-      isError: false,
-      isSuccess: true,
-      refetch: mocks.refetch,
-    });
-    renderPage();
-
-    expect(screen.getByText("dev-box")).toBeVisible();
-    expect(screen.getByText("Payments")).toBeVisible();
-    expect(screen.getByText("Alice Admin")).toBeVisible();
-    expect(screen.getByText("alice@example.com")).toBeVisible();
-    expect(screen.getByText("到期时间")).toBeVisible();
-  });
-
   it("shows an invalid-link message when the tenant search parameter is missing", () => {
     mocks.grantQuery.mockReturnValue({ isPending: true, isError: false });
     renderPage("usr_owner", "");

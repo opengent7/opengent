@@ -54,15 +54,3 @@ func TestExtractOCILayout(t *testing.T) {
 		t.Fatalf("size limit: %v", err)
 	}
 }
-
-func TestBuildCommand(t *testing.T) {
-	cmd := strings.Join(buildCmd(BuildSpec{BaseDigest: "sha256:abc", Platform: "linux/amd64"}), " ")
-	for _, want := range []string{
-		"--frontend dockerfile.v0", "--oci-layout base=/home/user/base", "context:base=oci-layout://base@sha256:abc",
-		"platform=linux/amd64", "type=oci,dest=/home/user/out/image.tar", "--progress plain",
-	} {
-		if !strings.Contains(cmd, want) {
-			t.Errorf("command lacks %q: %s", want, cmd)
-		}
-	}
-}

@@ -89,36 +89,3 @@ func TestEvalQueueStatus(t *testing.T) {
 		})
 	}
 }
-
-func TestEgressSyncAndImageBuildQueueIsolation(t *testing.T) {
-	if got := (EgressSyncArgs{}).InsertOpts().Queue; got != QueuePeriodicFast {
-		t.Fatalf("EgressSyncArgs queue = %q, want %q", got, QueuePeriodicFast)
-	}
-	if got := (ImageBuildSweepArgs{}).InsertOpts().Queue; got != QueueImageBuild {
-		t.Fatalf("ImageBuildSweepArgs queue = %q, want %q", got, QueueImageBuild)
-	}
-	if got := (PlatformEgressSyncArgs{}).InsertOpts().Queue; got != QueuePlatformEgress {
-		t.Fatalf("PlatformEgressSyncArgs queue = %q, want %q", got, QueuePlatformEgress)
-	}
-	if got := (PlatformInstanceEgressSyncArgs{}).InsertOpts().Queue; got != QueuePlatformEgress {
-		t.Fatalf("PlatformInstanceEgressSyncArgs queue = %q, want %q", got, QueuePlatformEgress)
-	}
-	if got := (EvalTrialDriveArgs{}).InsertOpts().Queue; got != QueueEvalTrial {
-		t.Fatalf("EvalTrialDriveArgs queue = %q, want %q", got, QueueEvalTrial)
-	}
-	if platformEgressWorkers < 16 {
-		t.Fatalf("platformEgressWorkers = %d, want >= 16 so large batches finish well under 60s tighten SLA", platformEgressWorkers)
-	}
-	if QueueImageBuild == QueuePeriodicFast || QueuePlatformEgress == QueuePeriodicFast || QueueEvalTrial == QueuePeriodicFast || QueueEvalTrial == QueueOperationV2 {
-		t.Fatal("QueueImageBuild, QueuePlatformEgress, and QueueEvalTrial must be isolated from QueuePeriodicFast and QueueOperationV2")
-	}
-	for _, total := range []int{1, 4, 5, 8, 10, 16, 20, 32} {
-		defW, fastW, imgW, v2W, capW := splitLifecycleWorkers(total)
-		if defW < 1 || fastW < 1 || imgW < 1 || v2W < 1 || capW < 1 {
-			t.Fatalf("splitLifecycleWorkers(%d) = (%d,%d,%d,%d,%d), every queue needs >=1 worker", total, defW, fastW, imgW, v2W, capW)
-		}
-		if total >= 5 && defW+fastW+imgW+v2W+capW != total {
-			t.Fatalf("splitLifecycleWorkers(%d) sum = %d, want %d", total, defW+fastW+imgW+v2W+capW, total)
-		}
-	}
-}

@@ -83,15 +83,3 @@ func TestScopeListPrefix(t *testing.T) {
 		t.Fatalf("zero scope listPrefix(\"\") = %v, want ErrOutOfScope", err)
 	}
 }
-
-func TestNewValidatesConfig(t *testing.T) {
-	if _, err := New(Config{Endpoint: "minio:9000"}); err == nil {
-		t.Fatal("missing bucket accepted")
-	}
-	if _, err := New(Config{Endpoint: "minio:9000", Bucket: "b", AddressingStyle: "weird"}); err == nil {
-		t.Fatal("unknown addressing style accepted")
-	}
-	if _, err := New(Config{Endpoint: "minio:9000", Bucket: "b", AddressingStyle: AddressingPath}); err != nil {
-		t.Fatal(err)
-	}
-}

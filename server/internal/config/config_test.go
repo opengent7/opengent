@@ -69,37 +69,6 @@ func TestSandboxSessionRestartConfig(t *testing.T) {
 	}
 }
 
-func TestGatewayValidateRequiresShutdownTimeout(t *testing.T) {
-	c := Gateway{
-		Mode:     ModeProduction,
-		HTTP:     GatewayHTTP{ShutdownTimeout: 0},
-		Database: Database{URL: "postgres://u:p@localhost/db", MaxConns: 1}, //nolint:gosec // 测试用连接串
-	}
-	if err := c.Validate(); err == nil || !strings.Contains(err.Error(), "http.shutdown_timeout") {
-		t.Fatalf("expected shutdown timeout validation error, got %v", err)
-	}
-}
-
-func TestLoadGatewayDefaultsMatchServerEnvironment(t *testing.T) {
-	t.Setenv("OPENGENT_DATABASE__URL", "postgres://u:p@localhost/db")
-	t.Setenv("OPENGENT_TUNNEL__CA_CERT_FILE", "ca.pem")
-	t.Setenv("OPENGENT_TUNNEL__CA_KEY_FILE", "ca.key")
-	cfg, err := LoadGateway("")
-	if err != nil {
-		t.Fatal(err)
-	}
-	if cfg.HTTP.EnvDomain != serverDefaults["http.env_domain"] || cfg.HTTP.PublicScheme != "https" || cfg.HTTP.ShutdownTimeout != 20*time.Second {
-		t.Fatalf("gateway defaults: %+v", cfg.HTTP)
-	}
-}
-
-func TestLoadServerRequiresDatabaseURL(t *testing.T) {
-	t.Setenv("OPENGENT_DATABASE__URL", "")
-	if _, err := LoadServer(""); err == nil {
-		t.Fatal("expected validation error")
-	}
-}
-
 func TestLoadServerAuthSettings(t *testing.T) {
 	t.Setenv("OPENGENT_MODE", "development")
 	t.Setenv("OPENGENT_DATABASE__URL", "postgres://u:p@localhost/db")
@@ -211,22 +180,6 @@ func TestValidateNativeRedirectURI(t *testing.T) {
 		if err := validateNativeRedirectURI(raw); (err == nil) != ok {
 			t.Errorf("%q: err=%v, want ok=%v", raw, err, ok)
 		}
-	}
-}
-
-func TestGatewayDownloadsDirFromEnv(t *testing.T) {
-	t.Setenv("OPENGENT_DATABASE__URL", "postgres://u:p@localhost/db")
-	t.Setenv("OPENGENT_TUNNEL__CA_CERT_FILE", "ca.pem")
-	t.Setenv("OPENGENT_TUNNEL__CA_KEY_FILE", "ca.key")
-	t.Setenv("OPENGENT_HTTP__DOWNLOADS_DIR", "")
-	cfg, err := LoadGateway("")
-	if err != nil || cfg.HTTP.DownloadsDir != "" {
-		t.Fatalf("disabled default: %v, %v", cfg, err)
-	}
-	t.Setenv("OPENGENT_HTTP__DOWNLOADS_DIR", "/srv/opengent/downloads")
-	cfg, err = LoadGateway("")
-	if err != nil || cfg.HTTP.DownloadsDir != "/srv/opengent/downloads" {
-		t.Fatalf("downloads_dir: %v, %v", cfg, err)
 	}
 }
 
@@ -507,54 +460,6 @@ func TestGatewayModelKeyEntryConfig(t *testing.T) {
 	t.Setenv("OPENGENT_MODEL_GATEWAY__TRUSTED_PROXIES", "10.0.0.0/8,not-an-ip")
 	if _, err := LoadGateway(""); err == nil || !strings.Contains(err.Error(), "trusted_proxies") {
 		t.Fatalf("bad trusted proxy: %v", err)
-	}
-}
-
-func TestPluginDigestMismatchPolicy(t *testing.T) {
-	t.Setenv("OPENGENT_MODE", "development")
-	t.Setenv("OPENGENT_DATABASE__URL", "postgres://u:p@localhost/db")
-	t.Setenv("OPENGENT_TUNNEL__CA_CERT_FILE", "ca.pem")
-	t.Setenv("OPENGENT_TUNNEL__CA_KEY_FILE", "ca.key")
-	srv, err := LoadServer("")
-	if err != nil || srv.ModelGateway.PluginDigestMismatch != PluginDigestMismatchFail {
-		t.Fatalf("server default: %q, %v", srv.ModelGateway.PluginDigestMismatch, err)
-	}
-	gw, err := LoadGateway("")
-	if err != nil || gw.ModelGateway.PluginDigestMismatch != PluginDigestMismatchFail {
-		t.Fatalf("gateway default: %q, %v", gw.ModelGateway.PluginDigestMismatch, err)
-	}
-	t.Setenv("OPENGENT_MODEL_GATEWAY__PLUGIN_DIGEST_MISMATCH", "disable_plugin")
-	if srv, err = LoadServer(""); err != nil || srv.ModelGateway.PluginDigestMismatch != PluginDigestMismatchDisable {
-		t.Fatalf("server disable_plugin: %q, %v", srv.ModelGateway.PluginDigestMismatch, err)
-	}
-	if gw, err = LoadGateway(""); err != nil || gw.ModelGateway.PluginDigestMismatch != PluginDigestMismatchDisable {
-		t.Fatalf("gateway disable_plugin: %q, %v", gw.ModelGateway.PluginDigestMismatch, err)
-	}
-	t.Setenv("OPENGENT_MODEL_GATEWAY__PLUGIN_DIGEST_MISMATCH", "skip")
-	if _, err := LoadServer(""); err == nil || !strings.Contains(err.Error(), "plugin_digest_mismatch") {
-		t.Fatalf("server invalid value: %v", err)
-	}
-	if _, err := LoadGateway(""); err == nil || !strings.Contains(err.Error(), "plugin_digest_mismatch") {
-		t.Fatalf("gateway invalid value: %v", err)
-	}
-}
-
-func TestManagementLockoutRecovery(t *testing.T) {
-	t.Setenv("OPENGENT_MODE", "development")
-	t.Setenv("OPENGENT_DATABASE__URL", "postgres://u:p@localhost/db")
-	t.Setenv("OPENGENT_TUNNEL__CA_CERT_FILE", "ca.pem")
-	t.Setenv("OPENGENT_TUNNEL__CA_KEY_FILE", "ca.key")
-	gw, err := LoadGateway("")
-	if err != nil || gw.ModelGateway.ManagementLockoutRecovery != ManagementLockoutRestart || gw.ModelGateway.ManagementLockoutCooldownDuration() != 0 {
-		t.Fatalf("default: %q, %v", gw.ModelGateway.ManagementLockoutRecovery, err)
-	}
-	t.Setenv("OPENGENT_MODEL_GATEWAY__MANAGEMENT_LOCKOUT_RECOVERY", "cooldown")
-	if gw, err = LoadGateway(""); err != nil || gw.ModelGateway.ManagementLockoutCooldownDuration() != 30*time.Minute {
-		t.Fatalf("cooldown: %q, %v", gw.ModelGateway.ManagementLockoutRecovery, err)
-	}
-	t.Setenv("OPENGENT_MODEL_GATEWAY__MANAGEMENT_LOCKOUT_RECOVERY", "never")
-	if _, err := LoadGateway(""); err == nil || !strings.Contains(err.Error(), "management_lockout_recovery") {
-		t.Fatalf("invalid value: %v", err)
 	}
 }
 

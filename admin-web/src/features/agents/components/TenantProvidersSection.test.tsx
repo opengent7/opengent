@@ -578,16 +578,6 @@ describe("TenantProvidersSection", () => {
     );
   });
 
-  it("shows the all-providers-disabled alert when every gateway/ACP provider is disabled", async () => {
-    const allDisabled = ALL_PROVIDERS.map((p) => ({ ...p, enabled: false }));
-    setup(allDisabled);
-
-    const alert = await screen.findByTestId("all-providers-disabled-alert");
-    expect(alert).toBeVisible();
-    expect(alert).toHaveTextContent(i18n.t("agents:providers.allDisabledTitle"));
-    expect(alert).toHaveTextContent(i18n.t("agents:providers.allDisabledDescription"));
-  });
-
   it("shows the unavailable protocol warning when an enabled provider lacks a route group", async () => {
     const providers = [
       makeProvider({

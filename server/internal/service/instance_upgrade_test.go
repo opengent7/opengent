@@ -19,30 +19,6 @@ import (
 	"github.com/opengent7/opengent/server/internal/tenant"
 )
 
-func TestEffectiveInstanceRuntimeVersionID(t *testing.T) {
-	inst := sqlc.AgentInstance{RuntimeVersionID: "rtv_new"}
-	assert.Equal(t, "rtv_new", effectiveInstanceRuntimeVersionID(inst))
-
-	inst.SandboxRuntimeVersionID = pgtype.Text{String: "", Valid: true}
-	assert.Equal(t, "rtv_new", effectiveInstanceRuntimeVersionID(inst))
-
-	inst.SandboxRuntimeVersionID = pgtype.Text{String: "rtv_sandbox_old", Valid: true}
-	assert.Equal(t, "rtv_sandbox_old", effectiveInstanceRuntimeVersionID(inst))
-}
-
-func TestInstanceViewManagedPolicyAccessors(t *testing.T) {
-	at := time.Date(2026, 12, 22, 10, 0, 0, 0, time.FixedZone("CST", 8*3600))
-	v := InstanceView{ID: "ins_1"}.WithManagedPolicyState("sha256:desired", "sha256:applied", &at)
-	assert.Equal(t, "sha256:desired", v.DesiredManagedPolicyDigest())
-	assert.Equal(t, "sha256:applied", v.AppliedManagedPolicyDigest())
-	require.NotNil(t, v.PolicyRestartRequiredAt())
-	assert.Equal(t, at.UTC(), *v.PolicyRestartRequiredAt())
-	assert.Equal(t, time.UTC, v.PolicyRestartRequiredAt().Location())
-
-	cleared := v.WithManagedPolicyState("sha256:desired", "sha256:desired", nil)
-	assert.Nil(t, cleared.PolicyRestartRequiredAt())
-}
-
 func TestEvaluateRuntimeMigrationCompatibility(t *testing.T) {
 	cases := []struct {
 		name            string

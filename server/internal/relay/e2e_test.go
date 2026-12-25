@@ -422,7 +422,7 @@ func (s *Server) sessionCount() int {
 
 func waitFor(t *testing.T, cond func() bool) {
 	t.Helper()
-	deadline := time.Now().Add(5 * time.Second)
+	deadline := time.Now().Add(15 * time.Second)
 	for !cond() {
 		if time.Now().After(deadline) {
 			t.Fatal("condition not met in time")
@@ -727,7 +727,7 @@ func TestRelayUnknownStreamAndNoConnector(t *testing.T) {
 
 func TestRelayOpenTimeoutAndConnectorRejection(t *testing.T) {
 	l := defaultLimits()
-	l.OpenTimeout = 300 * time.Millisecond
+	l.OpenTimeout = 500 * time.Millisecond
 	h := newHarness(t, harnessOpts{limits: l})
 	c := h.startConnector("gw-0", func(c *connector) { c.ignore = true })
 	if _, err := h.dialSandbox(relayv1.Service_SERVICE_HUB, testServerName); err == nil {

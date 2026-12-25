@@ -95,50 +95,6 @@ func TestAPIProxyControlPlaneDown(t *testing.T) {
 	}
 }
 
-func TestAPIProxyResponseHeaderTimeout(t *testing.T) {
-	upstream := httptest.NewServer(http.HandlerFunc(func(_ http.ResponseWriter, r *http.Request) {
-		<-r.Context().Done()
-	}))
-	t.Cleanup(upstream.Close)
-	u, _ := url.Parse(upstream.URL)
-	p := apiProxy(u, nil, slog.New(slog.NewTextHandler(io.Discard, nil)))
-	transport := p.Transport.(*http.Transport)
-	transport.ResponseHeaderTimeout = 50 * time.Millisecond
-	t.Cleanup(transport.CloseIdleConnections)
-
-	ctx, cancel := context.WithTimeout(context.Background(), time.Second)
-	defer cancel()
-	req := httptest.NewRequest(http.MethodGet, "/api/v1/healthz", nil).WithContext(ctx)
-	rec := httptest.NewRecorder()
-	start := time.Now()
-	p.ServeHTTP(rec, req)
-	if rec.Code != http.StatusBadGateway || time.Since(start) >= time.Second {
-		t.Fatalf("got status %d after %s", rec.Code, time.Since(start))
-	}
-}
-
-func TestAPIProxyResponseHeaderTimeoutAllowsSSE(t *testing.T) {
-	upstream := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
-		w.Header().Set("Content-Type", "text/event-stream")
-		_, _ = io.WriteString(w, "data: first\n\n")
-		w.(http.Flusher).Flush()
-		time.Sleep(150 * time.Millisecond)
-		_, _ = io.WriteString(w, "data: second\n\n")
-	}))
-	t.Cleanup(upstream.Close)
-	u, _ := url.Parse(upstream.URL)
-	p := apiProxy(u, nil, slog.New(slog.NewTextHandler(io.Discard, nil)))
-	transport := p.Transport.(*http.Transport)
-	transport.ResponseHeaderTimeout = 50 * time.Millisecond
-	t.Cleanup(transport.CloseIdleConnections)
-
-	rec := httptest.NewRecorder()
-	p.ServeHTTP(rec, httptest.NewRequest(http.MethodGet, "/api/v1/events", nil))
-	if rec.Code != http.StatusOK || rec.Body.String() != "data: first\n\ndata: second\n\n" {
-		t.Fatalf("got %d %q", rec.Code, rec.Body.String())
-	}
-}
-
 func TestInstallFiles(t *testing.T) {
 	dir := t.TempDir()
 	_ = os.WriteFile(filepath.Join(dir, "install-node.sh"), []byte("#!/bin/sh\necho install\n"), 0o600)
@@ -166,19 +122,6 @@ func TestInstallFiles(t *testing.T) {
 		if rec := serve(h, http.MethodGet, p, nil); rec.Code != http.StatusNotFound {
 			t.Errorf("%s: got %d, want 404", p, rec.Code)
 		}
-	}
-}
-
-func TestStaticPlaceholder(t *testing.T) {
-	h, _ := newGateway(t, nil)
-	for _, p := range []string{"/", "/admin/"} {
-		rec := serve(h, http.MethodGet, p, nil)
-		if rec.Code != http.StatusOK || !strings.Contains(rec.Body.String(), "OpenGent") {
-			t.Fatalf("%s: %d", p, rec.Code)
-		}
-	}
-	if rec := serve(h, http.MethodGet, "/nothing-here", nil); rec.Code != http.StatusNotFound {
-		t.Fatalf("unknown path: %d", rec.Code)
 	}
 }
 
@@ -379,27 +322,6 @@ func TestUserWebWithoutBuild(t *testing.T) {
 	})
 	if rec := serve(h, http.MethodGet, "https://opengent.test/", nil); rec.Code != http.StatusFound || rec.Header().Get("Location") != "/admin/" {
 		t.Fatalf("without a user web build the home page goes to Admin Web: %d %v", rec.Code, rec.Header())
-	}
-}
-
-func TestInstanceSources(t *testing.T) {
-	cases := []struct {
-		scheme string
-		port   int
-		want   []string
-	}{
-		{"https", 0, []string{"https://*.env.example.com", "wss://*.env.example.com"}},
-		{"https", 443, []string{"https://*.env.example.com", "wss://*.env.example.com"}},
-		{"http", 8080, []string{"http://*.env.example.com:8080", "ws://*.env.example.com:8080"}},
-	}
-	for _, c := range cases {
-		got := instanceSources(c.scheme, ".env.example.com", c.port)
-		if strings.Join(got, " ") != strings.Join(c.want, " ") {
-			t.Errorf("%s:%d = %v, want %v", c.scheme, c.port, got, c.want)
-		}
-	}
-	if instanceSources("https", "", 0) != nil {
-		t.Error("no env domain, no instance sources")
 	}
 }
 

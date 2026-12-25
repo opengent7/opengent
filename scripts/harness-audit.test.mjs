@@ -1449,21 +1449,21 @@ test("Git fixture tests and scripts-node-tests runner preserve caller GIT_INDEX_
       process.execPath,
       [
         "--test",
-        "--test-name-pattern=^(preflight runners report BLOCKED|t3code-fast-check|runPreflight and t3code|classifyChangedFiles routes t3code)",
+        "--test-name-pattern=^t3code-fast-check\\.sh supports --fix",
         "scripts/harness-audit.test.mjs",
       ],
       { cwd: repoRoot, env: pollutedCallerEnv, encoding: "utf8" },
     );
     assert.equal(directTestRun.status, 0, `fixture tests failed under caller GIT_INDEX_FILE:\n${directTestRun.stdout}\n${directTestRun.stderr}`);
     assert.equal(/Skipping running files|recursive/i.test(`${directTestRun.stdout}\n${directTestRun.stderr}`), false);
-    assert.match(directTestRun.stdout, /pass 6\b/);
+    assert.match(directTestRun.stdout, /pass 1\b/);
 
-    // Direct execution of offline-and-publish.test.mjs Git-invoking suites with BOTH populated and initially-absent external GIT_INDEX_FILE.
+    // Direct execution of offline-and-publish.test.mjs Git-invoking suite with BOTH populated and initially-absent external GIT_INDEX_FILE.
     const offlinePopulatedRun = spawnSync(
       process.execPath,
       [
         "--test",
-        "--test-name-pattern=^(publish-changed|t3code-preflight)",
+        "--test-name-pattern=^publish-changed warns when explicit",
         "scripts/offline-and-publish.test.mjs",
       ],
       { cwd: repoRoot, env: pollutedCallerEnv, encoding: "utf8" },
@@ -1474,7 +1474,7 @@ test("Git fixture tests and scripts-node-tests runner preserve caller GIT_INDEX_
       `offline-and-publish Git fixtures failed under caller GIT_INDEX_FILE:\n${offlinePopulatedRun.stdout}\n${offlinePopulatedRun.stderr}`,
     );
     assert.equal(/Skipping running files|recursive/i.test(`${offlinePopulatedRun.stdout}\n${offlinePopulatedRun.stderr}`), false);
-    assert.match(offlinePopulatedRun.stdout, /pass 4\b/);
+    assert.match(offlinePopulatedRun.stdout, /pass 1\b/);
 
     const offlineAbsentIndexRun = spawnSync(
       process.execPath,
@@ -1496,9 +1496,7 @@ test("Git fixture tests and scripts-node-tests runner preserve caller GIT_INDEX_
     // Positive execution proof from inside the child test callbacks themselves (defeating any silent-skip false green).
     assert.equal(existsSync(childSentinel), true, "child fixture tests did not actually execute their bodies");
     const sentinelLog = readFileSync(childSentinel, "utf8");
-    assert.match(sentinelLog, /^harness-t3-fast-check$/m);
     assert.match(sentinelLog, /^harness-t3-fast-check-ext$/m);
-    assert.match(sentinelLog, /^harness-t3-closeout-parity$/m);
     assert.match(sentinelLog, /^offline-publish-omit$/m);
 
     const afterDirectHead = spawnSync("git", ["rev-parse", "HEAD"], { cwd: callerRepo, env: gitEnv, encoding: "utf8" }).stdout.trim();

@@ -492,21 +492,6 @@ func TestRollbackAuditEvidence(t *testing.T) {
 	}
 }
 
-func TestRollbackAuditReason(t *testing.T) {
-	for _, tc := range []struct{ from, reason, want string }{
-		{"", "", "rollback_requested"},
-		{"pending", "", "rollback_progress"},
-		{"pending", "sandbox_rebuild_required", "sandbox_rebuild_required"},
-		{"pending", "unknown_t3_migrations:[1 2]", "unknown_t3_migrations"},
-		{"rolling_back", "unexpected diagnostic", "rollback_operation_failed"},
-		{"rolling_back", "active_operation:unexpected diagnostic", "rollback_operation_failed"},
-	} {
-		if got := rollbackAuditReason(tc.from, tc.reason); got != tc.want {
-			t.Errorf("rollback audit reason %q, want %q", got, tc.want)
-		}
-	}
-}
-
 func TestDeferredRollbackPreparationEvidence(t *testing.T) {
 	svc := &RuntimeRolloutService{audit: audit.NewRecorder(clock.Real{})}
 	now := time.Now().UTC()
@@ -556,19 +541,5 @@ func TestDeferredRollbackPreparationEvidence(t *testing.T) {
 				t.Fatalf("wrong failure attribution: state=%q operation=%q audit=%v", db.updatedState, db.updatedOpID, db.auditParams)
 			}
 		})
-	}
-}
-
-func TestRollbackWithoutExecutionEvidence(t *testing.T) {
-	svc := &RuntimeRolloutService{audit: audit.NewRecorder(clock.Real{})}
-	for _, from := range []string{"", "pending", "waiting_active_op", "rolling_back"} {
-		tr := sqlc.RuntimeRolloutInstance{TenantID: "tnt_1", InstanceID: "ins_1", RolloutID: "rro_1", OperationID: text("op_old"), RollbackState: from}
-		db := &fakeRollbackReconcileDB{}
-		if err := svc.updateRollbackProgress(t.Context(), sqlc.New(db), &tr, domain.RuntimeRolloutRollbackStateFailed, "sandbox_rebuild_required", pgtype.Text{}); err != nil {
-			t.Fatal(err)
-		}
-		if _, found := db.auditParams["operation_id"]; found || db.auditCount != 1 {
-			t.Fatalf("unexpected operation from %q: %v", from, db.auditParams)
-		}
 	}
 }

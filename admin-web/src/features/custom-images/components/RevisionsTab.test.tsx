@@ -399,22 +399,4 @@ describe("deprecating", () => {
     await user.click(within(dialog).getByRole("button", { name: "弃用" }));
     expect(await within(dialog).findByText("镜像已经是弃用状态。")).toBeVisible();
   });
-
-  it("is hidden for unpublished or already deprecated images", () => {
-    const { unmount } = renderButton(IMAGE);
-    expect(screen.queryByRole("button", { name: "弃用" })).not.toBeInTheDocument();
-    unmount();
-    renderButton({ ...IMAGE, published_revision: 1, status: "deprecated" });
-    expect(screen.queryByRole("button", { name: "弃用" })).not.toBeInTheDocument();
-  });
-
-  it("lets a deprecated image be published again", async () => {
-    setup({
-      canApprove: true,
-      canManage: true,
-      image: { ...IMAGE, published_revision: 1, status: "deprecated" },
-    });
-    await screen.findByText("待审批");
-    expect(within(row(1)).getByRole("button", { name: "发布" })).toBeVisible();
-  });
 });

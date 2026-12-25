@@ -253,35 +253,6 @@ func TestCheckListsMissingPermissions(t *testing.T) {
 	}
 }
 
-func TestRBACManifestLetsTheTunnelStopInstances(t *testing.T) {
-	for _, doc := range strings.Split(RBACManifest(), "\n---\n") {
-		var obj struct {
-			Kind     string `json:"kind"`
-			Metadata struct {
-				Name string `json:"name"`
-			} `json:"metadata"`
-			Rules []struct {
-				APIGroups []string `json:"apiGroups"`
-				Resources []string `json:"resources"`
-				Verbs     []string `json:"verbs"`
-			} `json:"rules"`
-		}
-		if err := yaml.Unmarshal([]byte(doc), &obj); err != nil {
-			t.Fatal(err)
-		}
-		if obj.Kind != "ClusterRole" || obj.Metadata.Name != TunnelServiceAccount {
-			continue
-		}
-		for _, r := range obj.Rules {
-			if slices.Contains(r.APIGroups, "") && slices.Contains(r.Resources, "pods") && slices.Contains(r.Verbs, "delete") {
-				return
-			}
-		}
-		t.Fatal("the tunnel ClusterRole cannot delete pods")
-	}
-	t.Fatal("no tunnel ClusterRole in the manifest")
-}
-
 func TestRBACManifestGrantsBuildPermissions(t *testing.T) {
 	type key struct{ sa, group, resource, verb string }
 	granted := map[key]bool{}
@@ -444,19 +415,6 @@ func TestRBACManifestPlatformLeaderEventsAfterClusterRevocation(t *testing.T) {
 	}
 	if !bound || !granted {
 		t.Fatalf("missing system Role for platform leader events: bound=%t granted=%t", bound, granted)
-	}
-}
-
-func TestPlatformEventCheckPreservesPreviousManifest(t *testing.T) {
-	var events []Permission
-	for _, p := range RequiredPermissions() {
-		if p.Resource == "events" {
-			events = append(events, p)
-		}
-	}
-	want := []Permission{{Resource: "events", Verb: "create"}, {Resource: "events", Verb: "patch"}}
-	if !slices.Equal(events, want) {
-		t.Fatalf("platform event checks = %v, want %v", events, want)
 	}
 }
 

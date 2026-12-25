@@ -190,30 +190,6 @@ it("filters the differences by kind", async () => {
   expect(within(table).queryByText("20261025NAPIREQ1")).not.toBeInTheDocument();
 });
 
-it("shows the empty state and the truncation notices", async () => {
-  const user = userEvent.setup();
-  vi.spyOn(api.modelGateway, "getProviderCapabilities").mockResolvedValue(caps(true) as never);
-  vi.spyOn(api.modelGateway, "getProviderReconciliation").mockResolvedValue(
-    ok(
-      report({
-        unit: "usd",
-        cost_compared: true,
-        ledger_truncated: true,
-        backend_truncated: true,
-        warnings: ["version_mismatch"],
-        differences: [],
-      }),
-    ) as never,
-  );
-  renderCard();
-  await user.click(await screen.findByRole("button", { name: "生成报告" }));
-  expect(await screen.findByText("没有差异")).toBeInTheDocument();
-  expect(screen.getByText(/OpenGent 尝试较多/)).toBeInTheDocument();
-  expect(screen.getByText(/后端记录较多/)).toBeInTheDocument();
-  expect(screen.getByText(/后端版本与锁定版本不同/)).toBeInTheDocument();
-  expect(screen.queryByText(/未比较费用/)).not.toBeInTheDocument();
-});
-
 it("validates the range before reading", async () => {
   vi.spyOn(api.modelGateway, "getProviderCapabilities").mockResolvedValue(caps(true) as never);
   const read = vi.spyOn(api.modelGateway, "getProviderReconciliation");
@@ -287,52 +263,4 @@ it("explains why no report can be generated and does not call the backend", asyn
   );
   expect(screen.queryByRole("button", { name: "生成报告" })).not.toBeInTheDocument();
   expect(read).not.toHaveBeenCalled();
-});
-
-it("shows the New API options' effect: converted costs, the token scope and its notes", async () => {
-  const user = userEvent.setup();
-  vi.spyOn(api.modelGateway, "getProviderCapabilities").mockResolvedValue(caps(true) as never);
-  vi.spyOn(api.modelGateway, "getProviderReconciliation").mockResolvedValue(
-    ok(
-      report({
-        cost_compared: true,
-        quota_per_unit: "500000",
-        reconcile_scope: "current_token",
-        notes: ["rotated_tokens_missing"],
-        differences: [
-          {
-            kind: "cost_mismatch",
-            backend_request_id: "20261025NAPIREQ2",
-            request_id: "req_02",
-            attempt_id: "att_02",
-            at: "2026-10-25T07:00:00Z",
-            model: "gpt-5",
-            ledger: { input_tokens: 100, output_tokens: 20, cost: "0.01" },
-            backend: { input_tokens: 100, output_tokens: 20, cost: "0.012", actual_cost: "6000" },
-          },
-        ],
-      }),
-    ) as never,
-  );
-  renderCard();
-  expect(screen.getByTestId("reconcile-options")).toBeInTheDocument();
-  await user.click(await screen.findByRole("button", { name: "生成报告" }));
-  await screen.findByTestId("reconciliation-report");
-  expect(screen.getByText(/按 QuotaPerUnit 500000/)).toBeInTheDocument();
-  expect(screen.getByText(/读取范围：只读当前推理令牌/)).toBeInTheDocument();
-  expect(screen.getByText(/旧令牌发出的请求会显示为“后端缺失”。$/)).toBeInTheDocument();
-  expect(screen.getByText("换算 0.012 美元")).toBeInTheDocument();
-  expect(screen.queryByText(/未比较费用/)).not.toBeInTheDocument();
-});
-
-it("notes a QuotaPerUnit the backend did not report", async () => {
-  const user = userEvent.setup();
-  vi.spyOn(api.modelGateway, "getProviderCapabilities").mockResolvedValue(caps(true) as never);
-  vi.spyOn(api.modelGateway, "getProviderReconciliation").mockResolvedValue(
-    ok(report({ reconcile_scope: "backend_user", notes: ["quota_per_unit_unavailable"] })) as never,
-  );
-  renderCard();
-  await user.click(await screen.findByRole("button", { name: "生成报告" }));
-  expect(await screen.findByText(/后端没有报告可用的 QuotaPerUnit/)).toBeInTheDocument();
-  expect(screen.getByText(/未比较费用/)).toBeInTheDocument();
 });

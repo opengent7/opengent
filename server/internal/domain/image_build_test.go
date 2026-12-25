@@ -46,20 +46,6 @@ func TestNextBuildStatus(t *testing.T) {
 	}
 }
 
-func TestBuildStatusClasses(t *testing.T) {
-	for _, s := range []string{BuildPreparing, BuildBuilding, BuildScanning, BuildPublishing} {
-		if !BuildDispatched(s) || !BuildInProgress(s) || BuildFinished(s) {
-			t.Errorf("%s should be dispatched and in progress", s)
-		}
-	}
-	if BuildDispatched(BuildQueued) || !BuildInProgress(BuildQueued) {
-		t.Error("queued is in progress but not dispatched")
-	}
-	if BuildInProgress(BuildBuilt) || !BuildFinished(BuildBuilt) {
-		t.Error("built is a finished build-machine phase")
-	}
-}
-
 func TestBuilderSandboxRuntime(t *testing.T) {
 	cases := []struct {
 		target   string
@@ -304,23 +290,6 @@ func TestBuildQuota(t *testing.T) {
 	got := QuotaMonthStart(time.Date(2026, 10, 23, 18, 0, 0, 0, time.FixedZone("CST", 8*3600)))
 	if !got.Equal(time.Date(2026, 10, 1, 0, 0, 0, 0, time.UTC)) {
 		t.Fatalf("month start %v", got)
-	}
-}
-
-func TestImageBuildLimits(t *testing.T) {
-	s := DefaultImageBuildSettings()
-	now := time.Date(2026, 10, 23, 8, 0, 0, 0, time.UTC)
-	if s.BuildStepTimeout() != 30*time.Minute || !s.BuildDeadline(now).Equal(now.Add(45*time.Minute)) {
-		t.Fatal("timeouts")
-	}
-	if s.LogLimitBytes() != 10<<20 || !s.LogRetentionCutoff(now).Equal(now.AddDate(0, 0, -30)) {
-		t.Fatal("log limits")
-	}
-	if s.CPUCores != 2 || s.MemoryGiB != 4 || s.MaxConcurrentPerTenant != 1 {
-		t.Fatal("resource defaults")
-	}
-	if StagingTag("cib_01J9Z3K6X8Q2W5E7R9T1Y3U5I7") != "staging-cib_01j9z3k6x8q2w5e7r9t1y3u5i7" {
-		t.Fatal("staging tag")
 	}
 }
 

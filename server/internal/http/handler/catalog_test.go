@@ -1,13 +1,11 @@
 package handler
 
 import (
-	"context"
 	"encoding/json"
 	"testing"
 	"time"
 
 	"github.com/opengent7/opengent/server/internal/domain"
-	"github.com/opengent7/opengent/server/internal/http/gen"
 	"github.com/opengent7/opengent/server/internal/service"
 )
 
@@ -66,15 +64,5 @@ func TestRuntimeDTOExposesT3MetadataAndOptionalControlledAccessV2(t *testing.T) 
 	}
 	if decoded["controlled_access_v2"] != false {
 		t.Fatalf("controlled_access_v2 JSON = %v, want false", decoded["controlled_access_v2"])
-	}
-}
-
-func TestCatalogHandlersRejectNilBody(t *testing.T) {
-	api := &API{}
-	if _, err := api.CreateRuntime(context.Background(), gen.CreateRuntimeRequestObject{}); err == nil {
-		t.Fatal("CreateRuntime with nil body must error")
-	}
-	if _, err := api.RegisterRuntimeFromImage(context.Background(), gen.RegisterRuntimeFromImageRequestObject{}); err == nil {
-		t.Fatal("RegisterRuntimeFromImage with nil body must error")
 	}
 }

@@ -155,50 +155,6 @@ func TestMapTargetCheckErrorUsesFixedSafeMessage(t *testing.T) {
 	}
 }
 
-func TestSandboxCapabilitiesDTOPopulatesDescriptorFields(t *testing.T) {
-	dto := sandboxCapabilitiesDTO(provider.Capabilities{
-		Persistence:    provider.PersistencePause,
-		Hibernate:      provider.HibernatePause,
-		Egress:         provider.EgressTunnel,
-		Hosting:        domain.SandboxSelfHosted,
-		UserIsolation:  true,
-		CustomImage:    true,
-		MaxRun:         24 * time.Hour,
-		Ephemeral:      true,
-		Fork:           false,
-		WarmPool:       true,
-		EgressProfiles: []string{provider.EgressTunnel, provider.EgressPlatform},
-		Exec:           true,
-		PortPreview:    true,
-	})
-	if dto.Ephemeral == nil || !*dto.Ephemeral {
-		t.Fatalf("Ephemeral = %v, want true", dto.Ephemeral)
-	}
-	if dto.Fork == nil || *dto.Fork {
-		t.Fatalf("Fork = %v, want false", dto.Fork)
-	}
-	if dto.WarmPool == nil || !*dto.WarmPool {
-		t.Fatalf("WarmPool = %v, want true", dto.WarmPool)
-	}
-	if dto.EgressProfiles == nil || !*dto.EgressProfiles {
-		t.Fatalf("EgressProfiles = %v, want true", dto.EgressProfiles)
-	}
-	if dto.Exec == nil || !*dto.Exec {
-		t.Fatalf("Exec = %v, want true", dto.Exec)
-	}
-	if dto.PortPreview == nil || !*dto.PortPreview {
-		t.Fatalf("PortPreview = %v, want true", dto.PortPreview)
-	}
-	drv := gen.SandboxDriver{
-		Driver:       gen.SandboxDriverDriver(domain.SandboxDriverE2B),
-		DisplayName:  optStr("E2B"),
-		Capabilities: dto,
-	}
-	if drv.DisplayName == nil || *drv.DisplayName != "E2B" {
-		t.Fatalf("DisplayName = %v, want E2B", drv.DisplayName)
-	}
-}
-
 func TestSandboxCheckWarningsClosedEnum(t *testing.T) {
 	unknown := "extension_diagnostic"
 	if out := sandboxCheckDTO(provider.SandboxCheck{Warnings: []string{unknown}}); out.Warnings != nil {

@@ -1,10 +1,11 @@
 #!/usr/bin/env bash
 # CI Go 集成测试分片：scripts/ci/go-test-shard.sh <分片数> <序号>
-# 将 server/test 拆至测试函数并与其余包按估计耗时做 LPT 分配（Linux 无需 macOS 的 -p 1 限制）。
+# 将 server/test 与 server/internal/service 拆至测试函数，与其余包按估计耗时做 LPT 分配（Linux 无需 macOS 的 -p 1 限制）。
 set -euo pipefail
 total=$1 index=$2
 cd "$(dirname "$0")/../../server"
 long=github.com/opengent7/opengent/server/test
+svc=github.com/opengent7/opengent/server/internal/service
 declare -A weight=(
   [github.com/opengent7/opengent/server/internal/store]=110
   [github.com/opengent7/opengent/server/internal/provider/docker]=20
@@ -22,29 +23,45 @@ declare -A weight=(
 declare -A duration=()
 while read -r secs name; do duration[$name]=$secs; done < <(grep -vE '^\s*(#|$)' ../scripts/ci/go-test-durations.txt)
 
-# 条目：“耗时 类型 名称”，类型 t 为 server/test 的测试，p 为包。
+# 条目：“耗时 类型 名称”，类型 t 为 server/test 的测试，s 为 server/internal/service 的测试，p 为其余包。
 items=$(
   go test -tags=integration -list '.*' ./test | grep -E '^Test' | while read -r t; do echo "${duration[$t]:-1} t $t"; done
-  go list -tags=integration ./... | grep -vxF "$long" | while read -r p; do echo "${weight[$p]:-1} p $p"; done
+  go test -tags=integration -list '.*' ./internal/service | grep -E '^Test' | while read -r t; do
+    w=${duration[$t]:-}
+    if [ -z "$w" ]; then
+      if [[ "$t" == *Integration* || "$t" == *integration* ]]; then w=10; else w=1; fi
+    fi
+    echo "$w s $t"
+  done
+  go list -tags=integration ./... | grep -vxF "$long" | grep -vxF "$svc" | while read -r p; do echo "${weight[$p]:-1} p $p"; done
 )
 declare -a load
 for ((i = 0; i < total; i++)); do load[i]=0; done
-pkgs=() tests=()
+pkgs=() tests=() svc_tests=()
 while read -r w kind name; do
   best=0
   for ((i = 1; i < total; i++)); do ((load[i] < load[best])) && best=$i; done
   load[best]=$((load[best] + w))
   if ((best == index)); then
-    if [ "$kind" = t ]; then tests+=("$name"); else pkgs+=("$name"); fi
+    if [ "$kind" = t ]; then
+      tests+=("$name")
+    elif [ "$kind" = s ]; then
+      svc_tests+=("$name")
+    else
+      pkgs+=("$name")
+    fi
   fi
 done < <(sort -k1,1nr -k3 <<<"$items")
-echo "shard $index/$total: ${#pkgs[@]} packages + ${#tests[@]} server/test tests (estimated ${load[index]}s; all shards: ${load[*]})"
+echo "shard $index/$total: ${#pkgs[@]} packages + ${#svc_tests[@]} service tests + ${#tests[@]} server/test tests (estimated ${load[index]}s; all shards: ${load[*]})"
 
 log=$(mktemp)
 set +e
 {
   status=0
   if [ ${#pkgs[@]} -gt 0 ]; then go test -tags=integration -timeout 20m -v "${pkgs[@]}" || status=$?; fi
+  if [ ${#svc_tests[@]} -gt 0 ]; then
+    go test -tags=integration -timeout 20m -v -run "^($(IFS='|'; echo "${svc_tests[*]}"))\$" ./internal/service || status=$?
+  fi
   if [ ${#tests[@]} -gt 0 ]; then
     go test -tags=integration -timeout 30m -v -run "^($(IFS='|'; echo "${tests[*]}"))\$" ./test || status=$?
   fi

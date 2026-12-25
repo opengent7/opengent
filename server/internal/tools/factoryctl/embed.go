@@ -2,15 +2,33 @@ package main
 
 import (
 	"bytes"
+	"crypto/sha256"
 	"embed"
+	"encoding/binary"
 	"encoding/json"
 	"errors"
 	"fmt"
 	"path"
 	"strings"
+	"sync"
 
 	"github.com/santhosh-tekuri/jsonschema/v6"
 )
+
+var compiledSchemasCache sync.Map
+
+func schemaCacheKey(opengentSchemaRaw, stageResultRaw, ledgerEventRaw []byte) [sha256.Size]byte {
+	h := sha256.New()
+	var lenBuf [8]byte
+	for _, b := range [][]byte{opengentSchemaRaw, stageResultRaw, ledgerEventRaw} {
+		binary.LittleEndian.PutUint64(lenBuf[:], uint64(len(b)))
+		h.Write(lenBuf[:])
+		h.Write(b)
+	}
+	var sum [sha256.Size]byte
+	h.Sum(sum[:0])
+	return sum
+}
 
 //go:embed upstream/schemas/*.schema.json upstream/LICENSE
 var upstreamFS embed.FS
@@ -44,6 +62,11 @@ func compileAllSchemas(opengentSchemaRaw, stageResultRaw, ledgerEventRaw []byte)
 	}
 	if len(bytes.TrimSpace(ledgerEventRaw)) == 0 {
 		return nil, errors.New("missing or empty required contract schema: .factory/contracts/ledger-event.schema.json")
+	}
+
+	cacheKey := schemaCacheKey(opengentSchemaRaw, stageResultRaw, ledgerEventRaw)
+	if cached, ok := compiledSchemasCache.Load(cacheKey); ok {
+		return cached.(*compiledSchemas), nil
 	}
 
 	c := jsonschema.NewCompiler()
@@ -154,6 +177,7 @@ func compileAllSchemas(opengentSchemaRaw, stageResultRaw, ledgerEventRaw []byte)
 	if err := verifyContractSchemaStrength(out); err != nil {
 		return nil, err
 	}
+	compiledSchemasCache.Store(cacheKey, out)
 	return out, nil
 }
 

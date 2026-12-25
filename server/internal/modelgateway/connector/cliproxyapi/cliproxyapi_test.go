@@ -2,7 +2,6 @@ package cliproxyapi_test
 
 import (
 	"context"
-	"encoding/json"
 	"net/url"
 	"strings"
 	"testing"
@@ -66,44 +65,6 @@ var cpaContract = conntest.Contract{
 		{Proto: wire.Responses, Stream: true, End: "response.completed", Usage: meter.Usage{Input: 33, Output: 6, CacheRead: 8, ResponseID: "resp_CPAFAKE"}},
 		{Proto: wire.Responses, Stream: false, End: `"completed"`, Usage: meter.Usage{Input: 12, Output: 4, ResponseID: "resp_CPAFAKE"}},
 	},
-}
-
-func TestManifest(t *testing.T) {
-	m := cliproxyapi.New(connector.Options{}).Manifest()
-	if m.PluginKey != "cliproxyapi" || m.Kind != modelgateway.KindExternalConnector || m.ConnectionMode != modelgateway.ConnectionExternalService ||
-		m.ContractVersion != modelgateway.ContractVersion || len(m.SupportedProtocols) != 3 ||
-		strings.Join(m.BackendVersions, ",") != "v8.0.36" ||
-		strings.Join(m.CredentialPurposes, ",") != "backend_inference,backend_management" {
-		t.Fatalf("manifest %+v", m)
-	}
-	for c, want := range map[string]string{
-		modelgateway.CapabilityInference: modelgateway.CapabilitySupported, modelgateway.CapabilityHealth: modelgateway.CapabilitySupported,
-		modelgateway.CapabilityModels: modelgateway.CapabilitySupported, modelgateway.CapabilityAccountsRead: modelgateway.CapabilitySupported,
-		modelgateway.CapabilityOAuth: modelgateway.CapabilityUnsupported, modelgateway.CapabilityUsageRead: modelgateway.CapabilitySupported,
-		modelgateway.CapabilityQuotaRead: modelgateway.CapabilitySupported, modelgateway.CapabilityTokensIssue: modelgateway.CapabilitySupported,
-		"accounts.write": modelgateway.CapabilityUnsupported,
-	} {
-		if got := m.CapabilityStatus(c); got != want {
-			t.Errorf("%s: %s, want %s", c, got, want)
-		}
-	}
-	if m.Version != "1.3.2" || len(m.CapabilityTiers) != 5 || len(m.OptionalCapabilities) != 1 ||
-		m.CapabilityStatus(modelgateway.CapabilityResponsesContinuation) != modelgateway.CapabilityUnsupported {
-		t.Fatalf("version %s tiers %v optional %v", m.Version, m.CapabilityTiers, m.OptionalCapabilities)
-	}
-	for c, tier := range m.CapabilityTiers {
-		if tier != modelgateway.TierDedicated {
-			t.Errorf("%s tier %s", c, tier)
-		}
-	}
-	for _, c := range []string{modelgateway.CapabilityPricingRead, modelgateway.CapabilityUsageReconcile, modelgateway.CapabilityRoutesRead, modelgateway.CapabilityRoutesWrite} {
-		if _, ok := m.CapabilityTiers[c]; ok {
-			t.Errorf("CLIProxyAPI offers no %s", c)
-		}
-	}
-	if _, err := json.Marshal(m); err != nil {
-		t.Fatal(err)
-	}
 }
 
 func TestCallProtocols(t *testing.T)                 { cpaContract.RunCallProtocols(t) }

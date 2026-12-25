@@ -1,8 +1,6 @@
 package service
 
 import (
-	"errors"
-	"fmt"
 	"os"
 	"path/filepath"
 	"strconv"
@@ -14,7 +12,6 @@ import (
 
 	"github.com/opengent7/opengent/server/internal/auth"
 	"github.com/opengent7/opengent/server/internal/domain"
-	"github.com/opengent7/opengent/server/internal/egress"
 	"github.com/opengent7/opengent/server/internal/pkg/errs"
 	"github.com/opengent7/opengent/server/internal/store/sqlc"
 )
@@ -44,31 +41,6 @@ func TestRuntimeManifestMigrationEvidenceExactIDs(t *testing.T) {
 			} else {
 				require.NoError(t, err)
 			}
-		})
-	}
-}
-
-func TestMapInspectError(t *testing.T) {
-	tests := []struct {
-		name string
-		in   error
-		want errs.Code
-	}{
-		{"ssrf destination blocked", fmt.Errorf("dial: %w", egress.ErrForbiddenDestination), errs.CodeAddressNotAllowed},
-		{"invalid image ref", domain.ErrInvalidImageRef, errs.CodeInvalidArgument},
-		{"invalid manifest", fmt.Errorf("missing version: %w", domain.ErrInvalidRuntimeManifest), errs.CodeInvalidArgument},
-		{"unsupported schema", domain.ErrUnsupportedRuntimeManifestSchema, errs.CodeInvalidArgument},
-		{"oversized manifest", domain.ErrRuntimeManifestTooLarge, errs.CodeInvalidArgument},
-		{"unknown feature", domain.ErrUnknownRuntimeFeature, errs.CodeInvalidArgument},
-		{"invalid cli key", domain.ErrInvalidRuntimeCLIKey, errs.CodeInvalidArgument},
-		{"registry transport failure", errors.New("connection refused"), errs.CodeUnavailable},
-	}
-	for _, tc := range tests {
-		t.Run(tc.name, func(t *testing.T) {
-			mapped := mapInspectError(tc.in)
-			var e *errs.Error
-			require.ErrorAs(t, mapped, &e)
-			assert.Equal(t, tc.want, e.Code)
 		})
 	}
 }

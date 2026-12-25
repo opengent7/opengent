@@ -177,7 +177,7 @@ jobs:
           working-directory: sdk/go
           args: --config ../../server/.golangci.yml --timeout=15m
 
-  # Go 单元 + 集成测试（-tags=integration 是单元测试的超集，不再单独跑一遍 go test ./...），按实测耗时均衡分到 6 台 runner（server/test 约 25 分钟）。
+  # Go 单元 + 集成测试（-tags=integration 是单元测试的超集，不再单独跑一遍 go test ./...），按实测耗时均衡分到 8 台 runner。
   go-test:
     needs: changes
     if: needs.changes.outputs.go == 'true'
@@ -185,7 +185,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        shard: [0, 1, 2, 3, 4, 5]
+        shard: [0, 1, 2, 3, 4, 5, 6, 7]
     steps:
       - uses: actions/checkout@v7
       - uses: actions/setup-go@v7
@@ -194,15 +194,19 @@ jobs:
           cache-dependency-path: |
             server/go.sum
             sdk/go/go.sum
-      - name: tests (shard ${{ matrix.shard }} of 6)
-        run: scripts/ci/go-test-shard.sh 6 ${{ matrix.shard }}
+      - name: tests (shard ${{ matrix.shard }} of 8)
+        run: scripts/ci/go-test-shard.sh 8 ${{ matrix.shard }}
 
-  # 竞态检测只跑单元测试：-race 下耗时是平时的数倍，集成测试已经分 6 片，不再加一遍。隧道、Gateway 与中继是并发密集的
-  # 代码；Fuzz 目标的种子语料也随单元测试运行。缓存键多带一个文件，不与 go-test 的非 -race 缓存互相覆盖。
+  # 竞态检测只跑单元测试：按实测 -race 耗时分 3 片并行执行，避免单机长尾拖慢整条 CI。
+  # 缓存键多带一个文件，不与 go-test 的非 -race 缓存互相覆盖。
   go-race:
     needs: changes
     if: needs.changes.outputs.go == 'true'
     runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        shard: [0, 1, 2]
     steps:
       - uses: actions/checkout@v7
       - uses: actions/setup-go@v7
@@ -212,8 +216,8 @@ jobs:
             server/go.sum
             sdk/go/go.sum
             scripts/go-fuzz.sh
-      - name: unit tests with the race detector
-        run: make test-race
+      - name: unit tests with the race detector (shard ${{ matrix.shard }} of 3)
+        run: scripts/ci/go-race-shard.sh 3 ${{ matrix.shard }}
 
   # govulncheck 只报告代码实际调用到的已知漏洞（server 与 Go SDK）。漏洞库随时间更新：与改动无关的拉取请求也可能因为
   # 新公布的漏洞失败，这时升级受影响的依赖或 Go 版本，不要跳过本任务。

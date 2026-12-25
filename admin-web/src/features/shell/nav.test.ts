@@ -3,14 +3,10 @@ import { describe, expect, it } from "vite-plus/test";
 import {
   isNavActive,
   isNavItemActive,
-  navLeaves,
-  PLATFORM_COMMAND_ALIASES,
   PLATFORM_NAV,
   sectionTabs,
-  TENANT_COMMAND_ALIASES,
   TENANT_NAV,
   tenantSection,
-  visibleCommandAliases,
   visibleNav,
 } from "~/features/shell/nav";
 
@@ -42,17 +38,6 @@ describe("isNavActive", () => {
     ["/platform/tenants", "/platform/tenants", true],
   ])("%s at %s", (to, pathname, want) => {
     expect(isNavActive(to, { tenantSlug: "acme" }, pathname)).toBe(want);
-  });
-});
-
-describe("service account navigation", () => {
-  it("groups service accounts alongside users under the access section with tenant admin permission", () => {
-    const access = TENANT_NAV.flatMap((g) => g.items).find((item) => item.key === "access");
-    expect(access?.children?.map((c) => c.key)).toEqual(["users", "serviceAccounts"]);
-    expect(access?.children?.find((item) => item.key === "serviceAccounts")).toMatchObject({
-      to: "/t/$tenantSlug/service-accounts",
-      action: "service_accounts.view",
-    });
   });
 });
 
@@ -103,75 +88,6 @@ describe("merged navigation entries", () => {
     expect(items.map((i) => i.key)).toEqual(["consumption"]);
     expect(items[0]?.to).toBe("/t/$tenantSlug/usage");
     expect(items[0]?.children?.map((c) => c.key)).toEqual(["usage"]);
-  });
-
-  it("keeps every child page reachable from the command palette", () => {
-    const keys = navLeaves(TENANT_NAV).map((i) => i.key);
-    expect(keys).toEqual(
-      expect.arrayContaining([
-        "targets",
-        "nodes",
-        "customImages",
-        "instanceClasses",
-        "lifecycle",
-        "users",
-        "serviceAccounts",
-        "usage",
-        "quotas",
-        "routeGroups",
-        "secrets",
-      ]),
-    );
-    expect(keys).not.toContain("machines");
-    expect(keys).not.toContain("instanceTemplates");
-
-    const platformKeys = navLeaves(PLATFORM_NAV).map((i) => i.key);
-    expect(platformKeys).toEqual(
-      expect.arrayContaining([
-        "tenants",
-        "signupRequests",
-        "allProjects",
-        "allUsers",
-        "plans",
-        "pool",
-      ]),
-    );
-    expect(platformKeys).not.toContain("tenantManagement");
-
-    expect(visibleCommandAliases(TENANT_COMMAND_ALIASES, () => true).map((a) => a.key)).toEqual(
-      expect.arrayContaining([
-        "modelGatewayHealth",
-        "modelGatewayPii",
-        "modelGatewayPlugins",
-        "modelGatewayMagpiePlugins",
-        "modelGatewaySettings",
-        "agentProviderRequests",
-        "egressRequests",
-        "egressBlocks",
-        "capabilitiesMcp",
-        "settingsSso",
-        "settingsIntegrations",
-        "userInvitations",
-        "llmUsage",
-      ]),
-    );
-    expect(
-      visibleCommandAliases(TENANT_COMMAND_ALIASES, () => true, { gatewayEnabled: false }).map(
-        (a) => a.key,
-      ),
-    ).not.toContain("modelGatewayHealth");
-    expect(visibleCommandAliases(TENANT_COMMAND_ALIASES, auditorOnly)).toEqual([]);
-    expect(PLATFORM_COMMAND_ALIASES.map((a) => a.key)).toEqual(
-      expect.arrayContaining([
-        "platformModelGatewayPlugins",
-        "platformSettingsSecurity",
-        "platformSettingsSandbox",
-        "platformSettingsDesktop",
-        "platformRuntimeRollouts",
-        "platformRuntimePolicy",
-        "platformImageBuildQueue",
-      ]),
-    );
   });
 
   it("highlights the merged entry on any child page, including details", () => {

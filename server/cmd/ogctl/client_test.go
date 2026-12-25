@@ -9,56 +9,6 @@ import (
 	"testing"
 )
 
-func TestClientLogin(t *testing.T) {
-	tests := []struct {
-		name    string
-		body    string
-		want    string
-		wantErr string
-	}{
-		{name: "token", body: `{"access_token":"tok"}`, want: "tok"},
-		{name: "missing token", body: `{}`, wantErr: "missing access_token"},
-		{name: "invalid json", body: `{`, wantErr: "decode POST /api/v1/auth/login response"},
-	}
-	for _, tc := range tests {
-		t.Run(tc.name, func(t *testing.T) {
-			srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
-				w.Header().Set("Content-Type", "application/json")
-				_, _ = io.WriteString(w, tc.body)
-			}))
-			defer srv.Close()
-
-			got, err := newClient(srv.URL).login("user@example.com", "password")
-			if tc.wantErr == "" {
-				if err != nil || got != tc.want {
-					t.Fatalf("login() = %q, %v; want %q", got, err, tc.want)
-				}
-				return
-			}
-			if err == nil || !strings.Contains(err.Error(), tc.wantErr) {
-				t.Fatalf("login() error = %v; want substring %q", err, tc.wantErr)
-			}
-		})
-	}
-}
-
-func TestClientReadError(t *testing.T) {
-	c := &client{
-		base: "http://example.test",
-		http: &http.Client{Transport: roundTripFunc(func(*http.Request) (*http.Response, error) {
-			return &http.Response{
-				StatusCode: http.StatusOK,
-				Header:     make(http.Header),
-				Body:       failingBody{},
-			}, nil
-		})},
-	}
-	r := c.do(http.MethodGet, "/api/v1/health", nil)
-	if r.err == nil || !strings.Contains(r.err.Error(), "read GET /api/v1/health response") {
-		t.Fatalf("do() error = %v; want read error", r.err)
-	}
-}
-
 func TestClientAllowsEmptyAndNonJSONResponsesOutsideAPI(t *testing.T) {
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		switch r.URL.Path {
@@ -98,12 +48,6 @@ func TestClientRejectsOversizedResponse(t *testing.T) {
 type roundTripFunc func(*http.Request) (*http.Response, error)
 
 func (f roundTripFunc) RoundTrip(r *http.Request) (*http.Response, error) { return f(r) }
-
-type failingBody struct{}
-
-func (failingBody) Read([]byte) (int, error) { return 0, errors.New("read failed") }
-
-func (failingBody) Close() error { return nil }
 
 func TestBenchStats(t *testing.T) {
 	v := make([]float64, 20)

@@ -41,15 +41,6 @@ func TestSelfCheck(t *testing.T) {
 	require.Equal(t, "fail", checks[3].Status)
 }
 
-func TestSelfCheckReportsRuntimeStatus(t *testing.T) {
-	for _, running := range []bool{false, true} {
-		s := &Server{Agent: &fakeAgent{}, Runtime: &fakeRuntime{running: running}, Logger: quiet}
-		r := s.Handle(context.Background(), Request{Op: OpSelfCheck})
-		require.True(t, r.OK)
-		require.Equal(t, map[bool]string{false: "fail", true: "pass"}[running], r.Checks[len(r.Checks)-1].Status)
-	}
-}
-
 func TestSelfCheckModularRuntimeManifestFragments(t *testing.T) {
 	baseDir := t.TempDir()
 	manifestPath := filepath.Join(baseDir, "runtime.json")

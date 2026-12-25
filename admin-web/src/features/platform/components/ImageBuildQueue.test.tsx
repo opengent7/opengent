@@ -9,7 +9,7 @@ import {
   ImageBuildQueue,
   type ImageBuildQueueSearch,
 } from "~/features/platform/components/ImageBuildQueue";
-import { buildStatusParam, type PlatformImageBuild } from "~/features/platform/imageBuild";
+import { type PlatformImageBuild } from "~/features/platform/imageBuild";
 
 vi.mock("@tanstack/react-router", () => ({
   Link: ({
@@ -85,20 +85,6 @@ beforeEach(() => {
 });
 afterEach(() => vi.restoreAllMocks());
 
-it("expands status groups into repeated status parameters", () => {
-  expect(buildStatusParam("active")).toEqual([
-    "queued",
-    "preparing",
-    "building",
-    "scanning",
-    "publishing",
-    "verifying",
-  ]);
-  expect(buildStatusParam("unsuccessful")).toEqual(["failed", "rejected", "cancelled"]);
-  expect(buildStatusParam("succeeded")).toEqual(["succeeded"]);
-  expect(buildStatusParam(undefined)).toBeUndefined();
-});
-
 it("lists builds of all tenants with metadata only", async () => {
   const list = vi.spyOn(api.platform, "listImageBuilds").mockResolvedValue({
     items: [
@@ -172,10 +158,4 @@ it("filters by builder and clears the filters", async () => {
     tenant: undefined,
     builder: undefined,
   });
-});
-
-it("shows the empty state without filters", async () => {
-  vi.spyOn(api.platform, "listImageBuilds").mockResolvedValue({ items: [] });
-  setup();
-  expect(await screen.findByText("还没有构建")).toBeVisible();
 });

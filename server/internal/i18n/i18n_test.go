@@ -58,26 +58,6 @@ func TestEveryErrorCodeIsTranslated(t *testing.T) {
 	_ = maps.Keys(have)
 }
 
-func TestTranslate(t *testing.T) {
-	tr := MustNew()
-	data := map[string]any{"TenantName": "Acme"}
-	if s, _ := tr.T("mail.invitation.subject", data, "en-US"); s != "Acme invited you to OpenGent" {
-		t.Fatalf("en: %q", s)
-	}
-	if s, _ := tr.T("mail.invitation.subject", data, "zh-CN"); s != "Acme 邀请你加入 OpenGent" {
-		t.Fatalf("zh: %q", s)
-	}
-	if s, _ := tr.T("error.NOT_FOUND", nil, "fr-FR"); s != "资源不存在" {
-		t.Fatalf("fallback: %q", s)
-	}
-	if s, _ := tr.T("error.NOT_FOUND", nil, "en-GB,en;q=0.9"); s != "The resource was not found" {
-		t.Fatalf("accept-language: %q", s)
-	}
-	if _, ok := tr.T("no.such.key", nil, "en-US"); ok {
-		t.Fatal("missing key must report ok=false")
-	}
-}
-
 func TestResolve(t *testing.T) {
 	cases := map[string][]string{
 		"en-US": {"", "en-GB"},

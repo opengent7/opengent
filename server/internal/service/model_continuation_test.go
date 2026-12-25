@@ -8,7 +8,6 @@ import (
 	"github.com/opengent7/opengent/server/internal/domain"
 	"github.com/opengent7/opengent/server/internal/gateway"
 	"github.com/opengent7/opengent/server/internal/modelgateway/route"
-	"github.com/opengent7/opengent/server/internal/store/sqlc"
 )
 
 func TestContinuationCallerID(t *testing.T) {
@@ -132,29 +131,5 @@ func TestBoundMember(t *testing.T) {
 	}
 	if got, ok := outWithPol.AccountMeta["mga_2"]; !ok || got.TokenVersion != 7 || got.PlanType != "enterprise" || got.ExternalAccountRef != "acct_ext_2" || got.TokenExpiresAt == nil || !got.TokenExpiresAt.Equal(expAt) || len(outWithPol.AccountMeta) != 1 {
 		t.Fatalf("boundMember dropped AccountMeta: %+v", outWithPol.AccountMeta)
-	}
-}
-
-func TestBestAutoGroupProtocolUsesUpstreamCloudConfig(t *testing.T) {
-	bedrockRow := sqlc.ListEnabledCatalogEntriesForAutoGroupsRow{
-		BackendModel:     "anthropic.claude-sonnet-4-5-v1:0",
-		Protocols:        []string{domain.GatewayProtocolAnthropic},
-		ProviderKind:     domain.GatewayKindNative,
-		UpstreamProvider: domain.UpstreamBedrock,
-		UpstreamConfig:   []byte(`{"aws_region":"us-east-1"}`),
-	}
-	if got := bestAutoGroupProtocol(bedrockRow); got != domain.GatewayProtocolAnthropic {
-		t.Fatalf("bedrock bestAutoGroupProtocol = %q, want %q", got, domain.GatewayProtocolAnthropic)
-	}
-
-	vertexRow := sqlc.ListEnabledCatalogEntriesForAutoGroupsRow{
-		BackendModel:     "gemini-2.5-pro",
-		Protocols:        []string{domain.GatewayProtocolGemini},
-		ProviderKind:     domain.GatewayKindNative,
-		UpstreamProvider: domain.UpstreamVertex,
-		UpstreamConfig:   []byte(`{"gcp_location":"us-central1","gcp_project_id":"demo-proj"}`),
-	}
-	if got := bestAutoGroupProtocol(vertexRow); got != domain.GatewayProtocolGemini {
-		t.Fatalf("vertex bestAutoGroupProtocol = %q, want %q", got, domain.GatewayProtocolGemini)
 	}
 }

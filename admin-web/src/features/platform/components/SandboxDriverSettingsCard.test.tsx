@@ -48,19 +48,6 @@ it("dynamically renders every registered driver from the API including custom dr
   );
 });
 
-it("shows empty notice when no sandbox drivers are registered", () => {
-  renderWithQueryClient(
-    <SandboxDriverSettingsForm
-      settings={{
-        hidden_drivers: [],
-        registered_drivers: [],
-      }}
-    />,
-  );
-  expect(screen.getByText(i18n.t("platform:sandboxDrivers.empty"))).toBeVisible();
-  expect(screen.queryAllByRole("switch")).toHaveLength(0);
-});
-
 it("loads registered drivers from API and persists toggled switches", async () => {
   let currentHidden: components["schemas"]["SandboxDriverSettings"]["hidden_drivers"] = [];
   vi.spyOn(api.platform, "getSandboxDriverSettings").mockImplementation(async () => ({

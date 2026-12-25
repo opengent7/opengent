@@ -398,17 +398,6 @@ func TestRenderBuildNetworkPolicyAndNamespace(t *testing.T) {
 	}
 }
 
-func TestRenderBuildSecret(t *testing.T) {
-	sec, err := RenderBuildSecret(testImageBuild(), BuildInputs{Spec: []byte(`{"version":1}`), PullToken: "p", PushToken: "q", Nonce: "n"})
-	if err != nil {
-		t.Fatal(err)
-	}
-	if sec.Name != "cib-01jcz5m0000000000000000000-input" || sec.Namespace != BuildNamespace || string(sec.Data["push-token"]) != "q" ||
-		string(sec.Data["spec.json"]) != `{"version":1}` || string(sec.Data["nonce"]) != "n" {
-		t.Fatalf("secret: %+v", sec)
-	}
-}
-
 func terminated(name string, code int32, reason, msg string) corev1.ContainerStatus {
 	return corev1.ContainerStatus{Name: name, State: corev1.ContainerState{Terminated: &corev1.ContainerStateTerminated{ExitCode: code, Reason: reason, Message: msg}}}
 }

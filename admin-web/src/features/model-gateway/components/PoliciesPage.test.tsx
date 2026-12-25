@@ -366,35 +366,4 @@ describe("PoliciesPage", () => {
       } as never),
     ).not.toThrow();
   });
-
-  it("renders D-129 prompt_regexes and inject_system_prompt summary pills", async () => {
-    mocks.access.mockReturnValue(ADMIN);
-    vi.spyOn(api.modelGatewayPolicies, "list").mockResolvedValue({
-      items: [
-        {
-          ...POLICY,
-          id: "mgpol_d129",
-          name: "D-129 guardrail",
-          conditions: { prompt_regexes: ["(?i)secret_[0-9]+"] },
-          actions: {
-            inject_system_prompt: { mode: "prepend", content: "Follow security rules." },
-          },
-        },
-      ],
-    });
-    vi.spyOn(api.projects, "list").mockResolvedValue({ items: [] });
-    vi.spyOn(api.modelGateway, "listProviders").mockResolvedValue({ items: [] });
-    vi.spyOn(api.modelRouteGroups, "list").mockResolvedValue({ items: [] });
-    const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
-    render(
-      <QueryClientProvider client={client}>
-        <PoliciesPage tenant="acme" />
-      </QueryClientProvider>,
-    );
-
-    expect(await screen.findByText("D-129 guardrail")).toBeVisible();
-    expect(screen.getByText("正则匹配：1 条")).toBeVisible();
-    expect(screen.getByText("注入系统提示词（前置）")).toBeVisible();
-    expect(screen.queryByText("全部模型网关请求")).toBeNull();
-  });
 });

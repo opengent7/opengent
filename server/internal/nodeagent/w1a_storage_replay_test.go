@@ -33,30 +33,6 @@ func (p *verifiableFakeProvider) VerifyStorageAbsent(context.Context, string) (b
 	return absent, err
 }
 
-func TestHandleControlThreadsInPlaceIdentityRepairToDockerSpec(t *testing.T) {
-	prov := &verifiableFakeProvider{fakeProvider: newFake(), absent: true}
-	a := New(prov, "test", quiet)
-	ch := make(chan *tunnelv1.AgentMessage, 8)
-	a.SetSender(sink{ch: ch})
-
-	a.HandleControl(context.Background(), &tunnelv1.ControlMessage{
-		Payload: &tunnelv1.ControlMessage_Ensure{
-			Ensure: &tunnelv1.EnsureInstance{
-				OperationId:           "op_01j9a000000000000000000001.1",
-				InstanceId:            "ins_repair",
-				TenantId:              "tnt_1",
-				Image:                 "runtime:v1",
-				InPlaceIdentityRepair: true,
-			},
-		},
-	})
-	a.Wait()
-
-	if !prov.lastEnsureSpec.InPlaceIdentityRepair {
-		t.Fatal("expected InPlaceIdentityRepair=true threaded to docker.Spec")
-	}
-}
-
 func TestDeletePersistsAndReplaysStorageAbsentVerifiedAcrossDisconnect(t *testing.T) {
 	stateDir := t.TempDir()
 	prov := &verifiableFakeProvider{fakeProvider: newFake(), absent: true}

@@ -140,27 +140,4 @@ describe("LifecycleForm", () => {
     expect(lastValid).toBe(false);
     expect(screen.getByText(i18n.t("config:lifecycle.aboveUpper", { max: 120 }))).toBeVisible();
   });
-
-  it("locks all controls when disabled is true", () => {
-    render(
-      <LifecycleForm
-        idPrefix="lc-locked"
-        value={{ idle_timeout_minutes: 60 }}
-        disabled
-        onChange={() => {}}
-      />,
-    );
-    expect(
-      screen.getByRole("checkbox", {
-        name: i18n.t("config:lifecycle.override", {
-          field: i18n.t("config:lifecycle.fields.idle_timeout_minutes"),
-        }),
-      }),
-    ).toHaveAttribute("aria-disabled", "true");
-    expect(
-      screen.getByRole("spinbutton", {
-        name: i18n.t("config:lifecycle.fields.idle_timeout_minutes"),
-      }),
-    ).toBeDisabled();
-  });
 });

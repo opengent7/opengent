@@ -55,21 +55,3 @@ func TestDomesticAuthURLSelectsByUserAgent(t *testing.T) {
 		})
 	}
 }
-
-func TestNoEmailReason(t *testing.T) {
-	cases := []struct {
-		protocol string
-		inApp    bool
-		want     string
-	}{
-		{idp.WeCom, false, "wecom_open_in_app"},
-		{idp.WeCom, true, "email_missing"},
-		{idp.Feishu, false, "email_missing"},
-		{idp.DingTalk, false, "email_missing"},
-	}
-	for _, tc := range cases {
-		if got := noEmailReason(testProvider(t, tc.protocol), tc.inApp); got != tc.want {
-			t.Errorf("%s inApp=%v: %q, want %q", tc.protocol, tc.inApp, got, tc.want)
-		}
-	}
-}

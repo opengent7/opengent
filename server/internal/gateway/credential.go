@@ -425,7 +425,7 @@ func (p *CredentialProxy) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	defer func() {
 		v := recover()
 		clientGone := r.Context().Err() != nil
-		outcome, errorClass := domain.LLMOutcome(cw.status, proxyFailed, v != nil, clientGone)
+		outcome, errorClass := domain.LLMOutcome(cw.status, proxyFailed, v != nil || cw.writeErr, clientGone)
 		if forbidden {
 			outcome, errorClass = domain.LLMStatusDenied, domain.LLMErrorDenied
 		}
@@ -615,9 +615,10 @@ func joinUnder(base *url.URL, rest string) (*url.URL, bool) {
 
 type countingWriter struct {
 	http.ResponseWriter
-	status int
-	n      int64
-	first  time.Time
+	status   int
+	n        int64
+	first    time.Time
+	writeErr bool
 }
 
 func (c *countingWriter) WriteHeader(code int) {
@@ -636,6 +637,9 @@ func (c *countingWriter) Write(b []byte) (int, error) {
 	c.mark()
 	n, err := c.ResponseWriter.Write(b)
 	c.n += int64(n)
+	if err != nil {
+		c.writeErr = true
+	}
 	return n, err
 }
 

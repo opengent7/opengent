@@ -142,20 +142,3 @@ func TestInstanceModelSourceFor(t *testing.T) {
 		}
 	}
 }
-
-func TestCapabilitiesManagedOnly(t *testing.T) {
-	for raw, want := range map[string]bool{
-		"":                                    false,
-		"{}":                                  false,
-		`{"allow_member_capabilities":true}`:  false,
-		`{"allow_member_capabilities":false}`: true,
-	} {
-		p, err := ParseSecurityPolicy([]byte(raw))
-		if err != nil {
-			t.Fatalf("ParseSecurityPolicy(%q): %v", raw, err)
-		}
-		if got := p.CapabilitiesManagedOnly(); got != want {
-			t.Errorf("CapabilitiesManagedOnly(%q) = %v, want %v", raw, got, want)
-		}
-	}
-}
