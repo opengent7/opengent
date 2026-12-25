@@ -258,10 +258,10 @@ func (b *egressBlockBatch) appendBlock(blk *tunnelv1.EgressBlock) {
 	b.ids = append(b.ids, ids.New(ids.EgressBlock))
 	b.tenantIDs = append(b.tenantIDs, blk.GetTenantId())
 	b.targetIDs = append(b.targetIDs, blk.GetInstanceId())
-	b.hosts = append(b.hosts, truncate(blk.GetHost(), 253))
-	b.addrs = append(b.addrs, truncate(blk.GetAddr(), 64))
+	b.hosts = append(b.hosts, sanitizePGText(blk.GetHost(), 253))
+	b.addrs = append(b.addrs, sanitizePGText(blk.GetAddr(), 64))
 	b.ports = append(b.ports, int32(port)) //nolint:gosec // port <= 65535
-	b.reasons = append(b.reasons, truncate(blk.GetReason(), 32))
+	b.reasons = append(b.reasons, sanitizePGText(blk.GetReason(), 32))
 	b.counts = append(b.counts, int32(min(blk.GetCount(), 1<<30))) //nolint:gosec // 已截断
 	b.firstSeenAts = append(b.firstSeenAts, ts(first))
 	b.lastSeenAts = append(b.lastSeenAts, ts(last))
@@ -518,8 +518,8 @@ func prepareReconcileStatuses(instances []*tunnelv1.InstanceStatus) (idsList, st
 		if !ids.Valid(ids.Instance, id) {
 			continue
 		}
-		state := truncate(st.GetState(), 32)
-		detail := truncate(st.GetDetail(), 255)
+		state := sanitizePGText(st.GetState(), 32)
+		detail := sanitizePGText(st.GetDetail(), 255)
 		if idx, exists := idxByID[id]; exists {
 			states[idx] = state
 			details[idx] = detail
@@ -562,8 +562,9 @@ func (s *NodeService) reconcile(ctx context.Context, nodeID string, r *tunnelv1.
 				return err
 			}
 			if node.FirewallHealthy {
+				recoveryNow := s.clock.Now()
 				if recoveryTenants, err = q.ListPoolNodeRecoveryTenants(ctx, sqlc.ListPoolNodeRecoveryTenantsParams{
-					NodeID: nodeID, AsOf: ts(observedAt),
+					NodeID: nodeID, AsOf: ts(recoveryNow),
 				}); err != nil {
 					return err
 				}
@@ -585,8 +586,9 @@ func (s *NodeService) reconcile(ctx context.Context, nodeID string, r *tunnelv1.
 			return err
 		}
 		if node.FirewallHealthy {
+			recoveryNow := s.clock.Now()
 			hasDue, err := q.HasTenantNodeRecoveryInstances(ctx, sqlc.HasTenantNodeRecoveryInstancesParams{
-				TenantID: node.TenantID, NodeID: nodeID, AsOf: ts(observedAt),
+				TenantID: node.TenantID, NodeID: nodeID, AsOf: ts(recoveryNow),
 			})
 			if err != nil {
 				return err
@@ -699,6 +701,16 @@ type resourceJSON struct {
 
 func resources(r *tunnelv1.Resources) resourceJSON {
 	return resourceJSON{CPUMillis: r.GetCpuMillis(), MemoryBytes: r.GetMemoryBytes(), DiskBytes: r.GetDiskBytes()}
+}
+
+func sanitizePGText(s string, maxBytes int) string {
+	if strings.IndexByte(s, 0) >= 0 {
+		s = strings.ReplaceAll(s, "\x00", "")
+	}
+	if !utf8.ValidString(s) {
+		s = strings.ToValidUTF8(s, "")
+	}
+	return truncate(s, maxBytes)
 }
 
 func truncate(s string, n int) string {

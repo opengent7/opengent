@@ -21,6 +21,7 @@ import (
 	"github.com/opengent7/opengent/server/internal/audit"
 	"github.com/opengent7/opengent/server/internal/lifecycle"
 	"github.com/opengent7/opengent/server/internal/pkg/clock"
+	"github.com/opengent7/opengent/server/internal/pkg/clock/clocktest"
 	"github.com/opengent7/opengent/server/internal/pkg/ids"
 	"github.com/opengent7/opengent/server/internal/store"
 	"github.com/opengent7/opengent/server/internal/store/sqlc"
@@ -33,6 +34,7 @@ type pgWireTracer struct {
 	sqlQueries atomic.Int64
 	wireOps    atomic.Int64
 	rtt        atomic.Int64
+	onQuery    atomic.Pointer[func(sql string)]
 }
 
 func (tr *pgWireTracer) reset() {
@@ -50,6 +52,9 @@ func (tr *pgWireTracer) TraceQueryStart(ctx context.Context, _ *pgx.Conn, data p
 		strings.HasPrefix(sqlText, "SELECT set_config('app.tenant_id'"):
 	default:
 		tr.sqlQueries.Add(1)
+	}
+	if fn := tr.onQuery.Load(); fn != nil {
+		(*fn)(sqlText)
 	}
 	if d := time.Duration(tr.rtt.Load()); d > 0 {
 		select {
@@ -612,6 +617,83 @@ func TestNodeBatchSecurityAndSemanticsIntegration(t *testing.T) {
 		require.Equal(t, 1, tunCount)
 	})
 
+	t.Run("egress_blocks_nul_and_invalid_utf8_do_not_rollback_batch", func(t *testing.T) {
+		nowUnix := time.Now().Unix()
+		validInst := f.poolInstances[0]
+		validBuild := f.poolBuilds[0]
+		tunnelInst := f.tunnelInsts[0]
+
+		require.NoError(t, svc.NodeMessage(ctx, f.poolNodeID, &tunnelv1.AgentMessage{Payload: &tunnelv1.AgentMessage_EgressBlocks{
+			EgressBlocks: &tunnelv1.EgressBlocks{Blocks: []*tunnelv1.EgressBlock{
+				{
+					TenantId: validInst.tenantID, InstanceId: validInst.id,
+					Host: "s2.clean.inst", Addr: "203.0.113.10", Port: 443, Reason: "domain_not_allowed", Count: 1,
+					FirstAtUnix: nowUnix, LastAtUnix: nowUnix,
+				},
+				{
+					TenantId: validInst.tenantID, InstanceId: validInst.id,
+					Host: "s2.nul\x00.inst\xff", Addr: "203.0.\x00113.11\xfe", Port: 443, Reason: "bad\x00\xc3reason", Count: 2,
+					FirstAtUnix: nowUnix, LastAtUnix: nowUnix,
+				},
+				{
+					TenantId: validBuild.tenantID, InstanceId: validBuild.id,
+					Host: "s2.clean.build", Addr: "203.0.113.20", Port: 443, Reason: "domain_not_allowed", Count: 1,
+					FirstAtUnix: nowUnix, LastAtUnix: nowUnix,
+				},
+				{
+					TenantId: validBuild.tenantID, InstanceId: validBuild.id,
+					Host: "s2.nul\x00.build\xff", Addr: "203.0.\x00113.21", Port: 443, Reason: "bld\x00reason", Count: 2,
+					FirstAtUnix: nowUnix, LastAtUnix: nowUnix,
+				},
+			}},
+		}}))
+
+		require.NoError(t, tunnelSvc.RecordEgressBlocks(ctx, &tunnelv1.AgentMessage{Payload: &tunnelv1.AgentMessage_EgressBlocks{
+			EgressBlocks: &tunnelv1.EgressBlocks{Blocks: []*tunnelv1.EgressBlock{
+				{
+					TenantId: tunnelInst.tenantID, InstanceId: tunnelInst.id,
+					Host: "s2.clean.tun", Addr: "203.0.113.30", Port: 80, Reason: "domain_not_allowed", Count: 1,
+					FirstAtUnix: nowUnix, LastAtUnix: nowUnix,
+				},
+				{
+					TenantId: tunnelInst.tenantID, InstanceId: tunnelInst.id,
+					Host: "s2.nul\x00.tun\xff", Addr: "203.0.\x00113.31\xfe", Port: 80, Reason: "tun\x00\xc3reason", Count: 3,
+					FirstAtUnix: nowUnix, LastAtUnix: nowUnix,
+				},
+			}},
+		}}))
+
+		type row struct {
+			host   string
+			addr   string
+			reason string
+		}
+		var got []row
+		require.NoError(t, st.WithScopeTx(ctx, store.Scope{Platform: true}, func(_ *sqlc.Queries, tx pgx.Tx) error {
+			rs, err := tx.Query(ctx, `SELECT host, addr, reason FROM egress_blocks WHERE host LIKE 's2.%' ORDER BY host`)
+			if err != nil {
+				return err
+			}
+			defer rs.Close()
+			for rs.Next() {
+				var r row
+				if err := rs.Scan(&r.host, &r.addr, &r.reason); err != nil {
+					return err
+				}
+				got = append(got, r)
+			}
+			return rs.Err()
+		}))
+		require.Equal(t, []row{
+			{host: "s2.clean.build", addr: "203.0.113.20", reason: "domain_not_allowed"},
+			{host: "s2.clean.inst", addr: "203.0.113.10", reason: "domain_not_allowed"},
+			{host: "s2.clean.tun", addr: "203.0.113.30", reason: "domain_not_allowed"},
+			{host: "s2.nul.build", addr: "203.0.113.21", reason: "bldreason"},
+			{host: "s2.nul.inst", addr: "203.0.113.11", reason: "badreason"},
+			{host: "s2.nul.tun", addr: "203.0.113.31", reason: "tunreason"},
+		}, got)
+	})
+
 	t.Run("reconcile_isolation_duplicates_xmin_and_recovery", func(t *testing.T) {
 		instStop := f.poolInstances[0]
 		instMissing := f.poolInstances[1]
@@ -768,6 +850,75 @@ func TestNodeBatchSecurityAndSemanticsIntegration(t *testing.T) {
 		require.ErrorIs(t, svc.NodeMessage(ctx, removedNodeID, &tunnelv1.AgentMessage{Payload: &tunnelv1.AgentMessage_Status{
 			Status: &tunnelv1.InstanceStatus{InstanceId: healthyInst.id, State: "stopped"},
 		}}), tunnel.ErrNodeRemoved)
+	})
+
+	t.Run("reconcile_clock_advance_across_not_before_triggers_recovery_same_tick", func(t *testing.T) {
+		t0 := time.Date(2026, 12, 25, 12, 0, 0, 0, time.UTC)
+		fakeClk := clocktest.New(t0)
+		fakeSvc := NewNodeService(st, audit.NewRecorder(fakeClk), fakeClk, queue, nil, discard)
+
+		poolInst := f.poolInstances[7]
+		tenantInst := f.tenantInsts[2]
+		require.NoError(t, st.WithScopeTx(ctx, store.Scope{Platform: true}, func(_ *sqlc.Queries, tx pgx.Tx) error {
+			if _, err := tx.Exec(ctx, `UPDATE target_nodes SET firewall_status='healthy', firewall_healthy=true WHERE id IN ($1, $2)`,
+				f.poolNodeID, f.tenantNodeID); err != nil {
+				return err
+			}
+			_, err := tx.Exec(ctx, `
+				UPDATE agent_instances
+				SET actual_state = 'stopped', node_recovery_not_before = $1
+				WHERE id IN ($2, $3)`, t0.Add(2*time.Second), poolInst.id, tenantInst.id)
+			return err
+		}))
+
+		advanceOnActual := func(sql string) {
+			if strings.Contains(sql, "RecordPoolNodeInstancesActualStateBatch") {
+				fakeClk.Advance(5 * time.Second)
+			}
+		}
+		st.tracer.onQuery.Store(&advanceOnActual)
+		t.Cleanup(func() { st.tracer.onQuery.Store(nil) })
+
+		require.NoError(t, fakeSvc.NodeMessage(ctx, f.poolNodeID, &tunnelv1.AgentMessage{Payload: &tunnelv1.AgentMessage_Reconcile{
+			Reconcile: &tunnelv1.ReconcileReport{Instances: []*tunnelv1.InstanceStatus{
+				{InstanceId: poolInst.id, State: "stopped", Detail: "oom\x00\xff"},
+			}},
+		}}))
+
+		fakeClk = clocktest.New(t0)
+		fakeSvc = NewNodeService(st, audit.NewRecorder(fakeClk), fakeClk, queue, nil, discard)
+		advanceOnActualTenant := func(sql string) {
+			if strings.Contains(sql, "RecordTenantNodeInstancesActualStateBatch") {
+				fakeClk.Advance(5 * time.Second)
+			}
+		}
+		st.tracer.onQuery.Store(&advanceOnActualTenant)
+
+		require.NoError(t, fakeSvc.NodeMessage(ctx, f.tenantNodeID, &tunnelv1.AgentMessage{Payload: &tunnelv1.AgentMessage_Reconcile{
+			Reconcile: &tunnelv1.ReconcileReport{Instances: []*tunnelv1.InstanceStatus{
+				{InstanceId: tenantInst.id, State: "stopped", Detail: "oom\x00\xff"},
+			}},
+		}}))
+		st.tracer.onQuery.Store(nil)
+
+		var poolOps, tenantOps int
+		var poolDetail, tenantDetail string
+		require.NoError(t, st.WithScopeTx(ctx, store.Scope{Platform: true}, func(_ *sqlc.Queries, tx pgx.Tx) error {
+			if err := tx.QueryRow(ctx, `SELECT count(*) FROM operations WHERE instance_id=$1 AND type='restart'`, poolInst.id).Scan(&poolOps); err != nil {
+				return err
+			}
+			if err := tx.QueryRow(ctx, `SELECT count(*) FROM operations WHERE instance_id=$1 AND type='restart'`, tenantInst.id).Scan(&tenantOps); err != nil {
+				return err
+			}
+			if err := tx.QueryRow(ctx, `SELECT actual_detail FROM agent_instances WHERE id=$1`, poolInst.id).Scan(&poolDetail); err != nil {
+				return err
+			}
+			return tx.QueryRow(ctx, `SELECT actual_detail FROM agent_instances WHERE id=$1`, tenantInst.id).Scan(&tenantDetail)
+		}))
+		require.Equal(t, 1, poolOps)
+		require.Equal(t, 1, tenantOps)
+		require.Equal(t, "oom", poolDetail)
+		require.Equal(t, "oom", tenantDetail)
 	})
 
 	t.Run("mid_stream_context_cancellation_no_corruption_or_leak", func(t *testing.T) {

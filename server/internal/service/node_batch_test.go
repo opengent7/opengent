@@ -15,9 +15,11 @@ import (
 
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgconn"
+	"github.com/jackc/pgx/v5/pgtype"
 	"github.com/stretchr/testify/require"
 
 	"github.com/opengent7/opengent/server/internal/pkg/clock"
+	"github.com/opengent7/opengent/server/internal/pkg/clock/clocktest"
 	"github.com/opengent7/opengent/server/internal/pkg/ids"
 	"github.com/opengent7/opengent/server/internal/store"
 	"github.com/opengent7/opengent/server/internal/store/sqlc"
@@ -32,10 +34,14 @@ type batchCountingDB struct {
 	failOnSubstring string
 	failErr         error
 	rtt             time.Duration
+	onQuery         func(query string, args []any)
+	poolDueFn       func(asOf time.Time) []string
+	tenantDueFn     func(asOf time.Time) bool
 
 	queries     atomic.Int64
 	wireRTTs    atomic.Int64
 	lastSQLs    []string
+	lastArgs    [][]any
 	lastArgsLen int
 }
 
@@ -54,12 +60,16 @@ func (d *batchCountingDB) sleepRTT(ctx context.Context) error {
 	}
 }
 
-func (d *batchCountingDB) maybeFail(ctx context.Context, query string) error {
+func (d *batchCountingDB) maybeFail(ctx context.Context, query string, args []any) error {
 	if err := d.sleepRTT(ctx); err != nil {
 		return err
 	}
 	d.queries.Add(1)
 	d.lastSQLs = append(d.lastSQLs, query)
+	d.lastArgs = append(d.lastArgs, args)
+	if d.onQuery != nil {
+		d.onQuery(query, args)
+	}
 	if d.failOnSubstring != "" && strings.Contains(query, d.failOnSubstring) {
 		return d.failErr
 	}
@@ -68,21 +78,29 @@ func (d *batchCountingDB) maybeFail(ctx context.Context, query string) error {
 
 func (d *batchCountingDB) Exec(ctx context.Context, query string, args ...any) (pgconn.CommandTag, error) {
 	d.lastArgsLen = len(args)
-	if err := d.maybeFail(ctx, query); err != nil {
+	if err := d.maybeFail(ctx, query, args); err != nil {
 		return pgconn.CommandTag{}, err
 	}
 	return pgconn.NewCommandTag("OK 1"), nil
 }
 
-func (d *batchCountingDB) Query(ctx context.Context, query string, _ ...any) (pgx.Rows, error) {
-	if err := d.maybeFail(ctx, query); err != nil {
+func (d *batchCountingDB) Query(ctx context.Context, query string, args ...any) (pgx.Rows, error) {
+	if err := d.maybeFail(ctx, query, args); err != nil {
 		return nil, err
+	}
+	if strings.Contains(query, "ListPoolNodeRecoveryTenants") && d.poolDueFn != nil && len(args) >= 2 {
+		if asOf, ok := args[1].(pgtype.Timestamptz); ok {
+			return &batchStringRows{items: d.poolDueFn(asOf.Time)}, nil
+		}
+	}
+	if strings.Contains(query, "ListNodeRecoveryInstances") {
+		return &batchStringRows{}, nil
 	}
 	return &batchStringRows{items: d.recoveryTenants}, nil
 }
 
-func (d *batchCountingDB) QueryRow(ctx context.Context, query string, _ ...any) pgx.Row {
-	if err := d.maybeFail(ctx, query); err != nil {
+func (d *batchCountingDB) QueryRow(ctx context.Context, query string, args ...any) pgx.Row {
+	if err := d.maybeFail(ctx, query, args); err != nil {
 		return nodeResultRow{err: err}
 	}
 	if strings.Contains(query, "GetNodeByID") {
@@ -92,6 +110,11 @@ func (d *batchCountingDB) QueryRow(ctx context.Context, query string, _ ...any) 
 		return nodeResultRow{value: d.node}
 	}
 	if strings.Contains(query, "HasTenantNodeRecoveryInstances") {
+		if d.tenantDueFn != nil && len(args) >= 3 {
+			if asOf, ok := args[2].(pgtype.Timestamptz); ok {
+				return singleValueRow{val: d.tenantDueFn(asOf.Time)}
+			}
+		}
 		return singleValueRow{val: d.hasTenantDue}
 	}
 	return nodeResultRow{err: pgx.ErrNoRows}
@@ -148,6 +171,7 @@ func (s *batchCountingStore) reset() {
 	s.db.queries.Store(0)
 	s.db.wireRTTs.Store(0)
 	s.db.lastSQLs = nil
+	s.db.lastArgs = nil
 }
 
 func (s *batchCountingStore) WithTx(ctx context.Context, fn func(q *sqlc.Queries) error) error {
@@ -189,13 +213,41 @@ func TestPrepareReconcileStatusesBoundaryMatrix(t *testing.T) {
 		{InstanceId: "invalid-id", State: "running"},
 		{InstanceId: id1, State: "running", Detail: "first"},
 		{InstanceId: id2, State: longState, Detail: longDetail},
-		{InstanceId: id1, State: "stopped", Detail: "oom"},
+		{InstanceId: id1, State: "stopped\x00", Detail: "oom\x00\xffdetail"},
 	})
 	require.Equal(t, []string{id1, id2}, idsList)
 	require.Equal(t, []string{"stopped", strings.Repeat("a", 32)}, states)
-	require.Equal(t, "oom", details[0])
+	require.Equal(t, "oomdetail", details[0])
 	require.LessOrEqual(t, len(details[1]), 255)
 	require.True(t, utf8.ValidString(details[1]))
+	require.False(t, strings.ContainsRune(details[0], 0))
+}
+
+func TestSanitizePGTextBoundaryMatrix(t *testing.T) {
+	cases := []struct {
+		name     string
+		in       string
+		maxBytes int
+		want     string
+	}{
+		{name: "empty", in: "", maxBytes: 32, want: ""},
+		{name: "ascii_unchanged", in: "blocked.example.com", maxBytes: 253, want: "blocked.example.com"},
+		{name: "embedded_nul", in: "bad\x00host\x00.test", maxBytes: 253, want: "badhost.test"},
+		{name: "only_nuls", in: "\x00\x00\x00", maxBytes: 32, want: ""},
+		{name: "invalid_utf8_within_limit", in: "abc\xff\xfe\x80def", maxBytes: 32, want: "abcdef"},
+		{name: "invalid_utf8_trailing_partial_rune_within_limit", in: strings.Repeat("a", 31) + "\xc3", maxBytes: 32, want: strings.Repeat("a", 31)},
+		{name: "leading_nuls_stripped_before_truncation", in: strings.Repeat("\x00", 64) + "ok.test", maxBytes: 32, want: "ok.test"},
+		{name: "nul_invalid_utf8_and_multibyte_truncation", in: "\x00\xff" + strings.Repeat("界", 15), maxBytes: 32, want: strings.Repeat("界", 10)},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			got := sanitizePGText(tc.in, tc.maxBytes)
+			require.Equal(t, tc.want, got)
+			require.LessOrEqual(t, len(got), tc.maxBytes)
+			require.True(t, utf8.ValidString(got))
+			require.NotContains(t, got, "\x00")
+		})
+	}
 }
 
 func TestPrepareEgressBlockBatchesBoundaryMatrix(t *testing.T) {
@@ -221,12 +273,18 @@ func TestPrepareEgressBlockBatchesBoundaryMatrix(t *testing.T) {
 			Port: 70000, Reason: strings.Repeat("界", 20), Count: 1 << 31,
 			FirstAtUnix: 200, LastAtUnix: 100,
 		},
-		{TenantId: tid, InstanceId: bid, Host: "bld", Port: 443, Reason: "r", Count: 2, FirstAtUnix: 10, LastAtUnix: 20},
+		{
+			TenantId: tid, InstanceId: iid,
+			Host: "nul\x00host\xff.test", Addr: "10.0.\x000.1\xfe",
+			Port: 443, Reason: "domain\x00_\xc3not_allowed", Count: 3,
+			FirstAtUnix: 10, LastAtUnix: 20,
+		},
+		{TenantId: tid, InstanceId: bid, Host: "bld\x00\xff.test", Addr: "198.51.\x00100.1", Port: 443, Reason: "r\x00", Count: 2, FirstAtUnix: 10, LastAtUnix: 20},
 		{TenantId: "bad-tnt", InstanceId: iid, Host: "drop"},
 		{TenantId: tid, InstanceId: "bad-id", Host: "drop"},
 	}
 	instB, buildB = prepareEgressBlockBatches(&tunnelv1.EgressBlocks{Blocks: blocks}, true)
-	require.Len(t, instB.ids, 1)
+	require.Len(t, instB.ids, 2)
 	require.Len(t, buildB.ids, 1)
 	require.Len(t, instB.hosts[0], 253)
 	require.Len(t, instB.addrs[0], 64)
@@ -235,10 +293,111 @@ func TestPrepareEgressBlockBatchesBoundaryMatrix(t *testing.T) {
 	require.True(t, utf8.ValidString(instB.reasons[0]))
 	require.Equal(t, int32(1<<30), instB.counts[0])
 	require.True(t, instB.firstSeenAts[0].Time.Equal(instB.lastSeenAts[0].Time))
+	require.Equal(t, "nulhost.test", instB.hosts[1])
+	require.Equal(t, "10.0.0.1", instB.addrs[1])
+	require.Equal(t, "domain_not_allowed", instB.reasons[1])
+	require.Equal(t, "bld.test", buildB.hosts[0])
+	require.Equal(t, "198.51.100.1", buildB.addrs[0])
+	require.Equal(t, "r", buildB.reasons[0])
 
 	instB, buildB = prepareEgressBlockBatches(&tunnelv1.EgressBlocks{Blocks: blocks}, false)
-	require.Len(t, instB.ids, 1)
+	require.Len(t, instB.ids, 2)
 	require.Empty(t, buildB.ids)
+}
+
+func TestReconcileRereadsClockBeforeRecoveryPrefilter(t *testing.T) {
+	nodeID := ids.New(ids.Node)
+	tenantID := ids.New(ids.Tenant)
+	instID := ids.New(ids.Instance)
+	discard := slog.New(slog.NewTextHandler(io.Discard, nil))
+
+	for _, tc := range []struct {
+		name         string
+		nodeTenantID string
+		actualQuery  string
+		missingQuery string
+		prefilterSQL string
+	}{
+		{
+			name:         "pool_node",
+			nodeTenantID: ids.PoolTenant,
+			actualQuery:  "RecordPoolNodeInstancesActualStateBatch",
+			missingQuery: "MarkPoolNodeUnreportedInstancesMissing",
+			prefilterSQL: "ListPoolNodeRecoveryTenants",
+		},
+		{
+			name:         "tenant_node",
+			nodeTenantID: tenantID,
+			actualQuery:  "RecordTenantNodeInstancesActualStateBatch",
+			missingQuery: "MarkUnreportedInstancesMissing",
+			prefilterSQL: "HasTenantNodeRecoveryInstances",
+		},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			t0 := time.Date(2026, 12, 25, 10, 0, 0, 0, time.UTC)
+			notBefore := t0.Add(2 * time.Second)
+			clk := clocktest.New(t0)
+
+			var observedActualAt, observedMissingAt, prefilterAsOf, recoveryAsOf time.Time
+			var recoveryQueried bool
+			db := &batchCountingDB{
+				node: sqlc.TargetNode{ID: nodeID, TenantID: tc.nodeTenantID, FirewallHealthy: true},
+				poolDueFn: func(asOf time.Time) []string {
+					prefilterAsOf = asOf
+					if !asOf.Before(notBefore) {
+						return []string{tenantID}
+					}
+					return nil
+				},
+				tenantDueFn: func(asOf time.Time) bool {
+					prefilterAsOf = asOf
+					return !asOf.Before(notBefore)
+				},
+				onQuery: func(query string, args []any) {
+					switch {
+					case strings.Contains(query, tc.actualQuery):
+						for _, arg := range args {
+							if tsVal, ok := arg.(pgtype.Timestamptz); ok {
+								observedActualAt = tsVal.Time
+								break
+							}
+						}
+						clk.Advance(5 * time.Second)
+					case strings.Contains(query, tc.missingQuery):
+						for _, arg := range args {
+							if tsVal, ok := arg.(pgtype.Timestamptz); ok {
+								observedMissingAt = tsVal.Time
+								break
+							}
+						}
+					case strings.Contains(query, "ListNodeRecoveryInstances"):
+						recoveryQueried = true
+						for _, arg := range args {
+							if tsVal, ok := arg.(pgtype.Timestamptz); ok {
+								recoveryAsOf = tsVal.Time
+								break
+							}
+						}
+					}
+				},
+			}
+			st := &batchCountingStore{db: db}
+			svc := NewNodeService(st, nil, clk, nil, nil, discard)
+
+			msg := &tunnelv1.AgentMessage{Payload: &tunnelv1.AgentMessage_Reconcile{
+				Reconcile: &tunnelv1.ReconcileReport{
+					Instances: []*tunnelv1.InstanceStatus{{InstanceId: instID, State: "stopped"}},
+				},
+			}}
+			require.NoError(t, svc.NodeMessage(t.Context(), nodeID, msg))
+			require.True(t, observedActualAt.Equal(t0), "actual-state batch must keep observedAt")
+			require.True(t, observedMissingAt.Equal(t0), "missing-mark query must keep observedAt")
+			require.True(t, prefilterAsOf.Equal(t0.Add(5*time.Second)), "recovery prefilter must re-read clock after actual-state queries")
+			require.True(t, recoveryQueried, "expired node_recovery_not_before must trigger recovery on the same tick")
+			require.True(t, recoveryAsOf.Equal(t0.Add(5*time.Second)))
+			require.Equal(t, int64(2), st.txs.Load())
+		})
+	}
 }
 
 func TestNodeServiceBatchQueryCountsAndSlowRTT(t *testing.T) {
