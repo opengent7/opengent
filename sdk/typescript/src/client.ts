@@ -131,7 +131,9 @@ export class Session {
     const base = options.baseUrl ?? env("OPENGENT_BASE_URL");
     if (!base)
       throw new Error("OpenGent baseUrl is required (option baseUrl or OPENGENT_BASE_URL)");
-    this.baseUrl = base.replace(/\/+$/, "");
+    let end = base.length;
+    while (end > 0 && base.charCodeAt(end - 1) === 47) end -= 1;
+    this.baseUrl = end === base.length ? base : base.slice(0, end);
     this._accessToken = options.accessToken ?? options.apiKey ?? env("OPENGENT_API_KEY");
     const id = jwtIdentity(this._accessToken);
     this._subject = id.sub;

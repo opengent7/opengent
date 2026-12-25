@@ -945,8 +945,13 @@ function extractAccountID(r) {
 
 function resolveTargetURL(incomingURL, loaderOpts, info, model) {
   const raw = String(incomingURL || "");
-  if (!raw.startsWith(SENTINEL_ORIGIN)) return raw;
-  const parsed = new URL(raw);
+  let parsed;
+  try {
+    parsed = new URL(raw);
+  } catch {
+    return raw;
+  }
+  if (parsed.origin !== SENTINEL_ORIGIN) return raw;
   const base = safeString(loaderOpts?.baseURL || model?.api?.url || info.api || "", 500);
   if (!base) return raw;
   const baseURL = new URL(base);
