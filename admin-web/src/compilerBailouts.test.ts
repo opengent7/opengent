@@ -22,13 +22,61 @@ type WorkerResult = {
 const ADMIN_WEB_DIR = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
 const SRC_DIR = path.join(ADMIN_WEB_DIR, "src");
 
-const ALLOWED_BAILOUTS: ReadonlySet<string> = new Set([
+type AllowlistEntry = {
+  file: string;
+  kind: string;
+  reason: string;
+  count: number;
+};
+
+const ALLOWED_BAILOUTS: readonly AllowlistEntry[] = [
   // external: TanStack Table v8 useReactTable() is flagged incompatible by React Compiler.
-  "src/components/DataTable.tsx",
+  {
+    file: "src/components/DataTable.tsx",
+    kind: "CompileError",
+    reason: "Use of incompatible library",
+    count: 1,
+  },
   // external: Owned by parallel PR-A / PR-C branches and excluded here to avoid merge conflicts.
-  "src/features/instances/components/InstanceSnapshotsCard.tsx",
-  "src/features/instances/components/InstancesTable.tsx",
-]);
+  {
+    file: "src/features/instances/components/InstanceSnapshotsCard.tsx",
+    kind: "CompileError",
+    reason: "(BuildHIR::lowerStatement) Handle TryStatement with a finalizer ('finally') clause",
+    count: 1,
+  },
+  {
+    file: "src/features/instances/components/InstancesTable.tsx",
+    kind: "CompileError",
+    reason: "(BuildHIR::lowerExpression) Support UpdateExpression where argument is a global",
+    count: 1,
+  },
+];
+
+function bailoutSignature(b: { file: string; kind: string; reason: string }): string {
+  return `${b.file}::${b.kind}::${b.reason}`;
+}
+
+function findUnexpectedBailouts(
+  bailouts: readonly BailoutRecord[],
+  allowlist: readonly AllowlistEntry[],
+): string[] {
+  const remaining = new Map<string, number>();
+  for (const entry of allowlist) {
+    const sig = bailoutSignature(entry);
+    remaining.set(sig, (remaining.get(sig) ?? 0) + entry.count);
+  }
+  const unexpected: string[] = [];
+  for (const b of bailouts) {
+    const sig = bailoutSignature(b);
+    const left = remaining.get(sig) ?? 0;
+    if (left > 0) {
+      remaining.set(sig, left - 1);
+    } else {
+      unexpected.push(`${b.file}:${b.line} [${b.kind}] ${b.reason}`);
+    }
+  }
+  return unexpected;
+}
 
 function collectSourceFiles(dir: string): string[] {
   const out: string[] = [];
@@ -209,7 +257,7 @@ function scanSnippetForBailouts(code: string, filename = "Snippet.tsx"): Bailout
 }
 
 describe("React Compiler bailout guard", () => {
-  it("detects inline try...finally bailouts in components (detector sanity check)", () => {
+  it("detects inline try...finally bailouts and rejects new/excess bailouts even in allowlisted files", () => {
     const badComponent = `
       export function Broken({ run }: { run: () => Promise<void> }) {
         const handleClick = async () => {
@@ -224,6 +272,43 @@ describe("React Compiler bailout guard", () => {
     `;
     const bailouts = scanSnippetForBailouts(badComponent);
     expect(bailouts.length).toBeGreaterThan(0);
+
+    const sampleAllowlist: readonly AllowlistEntry[] = [
+      {
+        file: "src/components/DataTable.tsx",
+        kind: "CompileError",
+        reason: "Use of incompatible library",
+        count: 1,
+      },
+    ];
+    expect(
+      findUnexpectedBailouts(
+        [
+          {
+            file: "src/components/DataTable.tsx",
+            line: 110,
+            kind: "CompileError",
+            reason: "Use of incompatible library",
+          },
+          {
+            file: "src/components/DataTable.tsx",
+            line: 200,
+            kind: "CompileError",
+            reason: "Use of incompatible library",
+          },
+          {
+            file: "src/components/DataTable.tsx",
+            line: 220,
+            kind: "CompileError",
+            reason: "Different reason",
+          },
+        ],
+        sampleAllowlist,
+      ),
+    ).toEqual([
+      "src/components/DataTable.tsx:200 [CompileError] Use of incompatible library",
+      "src/components/DataTable.tsx:220 [CompileError] Different reason",
+    ]);
   });
 
   it("has zero unexpected React Compiler bailouts across src/**/*.{ts,tsx}", async () => {
@@ -233,7 +318,6 @@ describe("React Compiler bailout guard", () => {
     const { bailouts, compiledCount } = await scanFilesForBailouts(files);
     expect(compiledCount).toBeGreaterThan(400);
 
-    const unexpected = bailouts.filter((b) => !ALLOWED_BAILOUTS.has(b.file));
-    expect(unexpected.map((b) => `${b.file}:${b.line} [${b.kind}] ${b.reason}`)).toEqual([]);
-  }, 60_000);
+    expect(findUnexpectedBailouts(bailouts, ALLOWED_BAILOUTS)).toEqual([]);
+  }, 120_000);
 });

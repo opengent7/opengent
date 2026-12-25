@@ -130,7 +130,12 @@ function isSimpleIdent(str: string, start: number, end: number): boolean {
   return true;
 }
 
-function tryFastFormat(res: string, options: Record<string, unknown> | undefined): string | null {
+function tryFastFormat(
+  res: string,
+  options: Record<string, unknown> | undefined,
+  lng: string,
+): string | null {
+  if (!isLocale(lng)) return null;
   if (res.includes("'") && ICU_QUOTE_ESCAPE.test(res)) return null;
   let open = res.indexOf("{");
   if (open === -1) {
@@ -163,7 +168,7 @@ export function createFastICU(): IcuInstance {
   icu.parse = function fastParse(res, options, lng, ns, key, info) {
     // external: i18next-icu invokes new IntlMessageFormat even for plain strings and simple {var} templates without ICU directives.
     if (typeof res === "string" && !icu.options?.escapeVariables) {
-      const formatted = tryFastFormat(res, options);
+      const formatted = tryFastFormat(res, options, lng);
       if (formatted !== null) return formatted;
     }
     return origParse(res, options, lng, ns, key, info);

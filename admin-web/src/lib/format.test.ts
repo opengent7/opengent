@@ -216,6 +216,19 @@ describe("cached Intl formatters and lazy timezone helpers", () => {
     const now = new Date("2026-05-01T08:35:00Z");
     expect(formatRelative(iso, now, "en-US")).toBe(formatRelative(asDate, now, "en-US"));
 
+    expect(formatDateTime(0 as unknown as Date, "en-US", "UTC")).toBe(
+      formatDateTime(new Date(0), "en-US", "UTC"),
+    );
+    expect(formatDate(-1 as unknown as Date, "en-US", "UTC")).toBe(
+      formatDate(new Date(-1), "en-US", "UTC"),
+    );
+    expect(formatMonthDay(0 as unknown as Date, "en-US", "UTC")).toBe(
+      formatMonthDay(new Date(0), "en-US", "UTC"),
+    );
+    expect(formatRelative(0 as unknown as Date, new Date(0), "en-US")).toBe(
+      formatRelative(new Date(0), new Date(0), "en-US"),
+    );
+
     expect(() => formatDateTime("not-a-date", "en-US", "UTC")).toThrow(RangeError);
     expect(() => formatDate("not-a-date", "en-US", "UTC")).toThrow(RangeError);
     expect(() => formatMonthDay("not-a-date", "en-US", "UTC")).toThrow(RangeError);

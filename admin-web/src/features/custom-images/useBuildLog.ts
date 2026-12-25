@@ -6,6 +6,7 @@ import {
   appendLogChunks,
   EMPTY_LOG_BUFFER,
   type LogChunk,
+  type LogOffsetToken,
 } from "~/features/custom-images/logBuffer";
 
 export type { LogChunk } from "~/features/custom-images/logBuffer";
@@ -16,7 +17,7 @@ export type BuildLogState = {
   chunks: readonly LogChunk[];
   lines: readonly string[];
   totalBytes?: number;
-  chainKey?: object;
+  chainKey?: LogOffsetToken;
   hasText: boolean;
   phase: LogPhase;
   truncated: boolean;

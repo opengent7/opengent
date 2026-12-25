@@ -275,6 +275,9 @@ describe("FastICU fast path, parity, and cache eviction", () => {
       const want = baseline.parse(res, opts, "en-US", "common", `edge_${i}`);
       expect(got, `edge case ${i}: ${res}`).toEqual(want);
     }
+    expect(fast.parse("Hello {name}", { name: "world" }, "en_US", "common", "bad_locale")).toEqual(
+      baseline.parse("Hello {name}", { name: "world" }, "en_US", "common", "bad_locale"),
+    );
   });
 
   it("achieves 100% output equivalence across every key in en-US and zh-CN against i18next-icu", () => {

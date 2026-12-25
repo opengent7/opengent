@@ -31,7 +31,9 @@ export function LocaleTimeZoneFields({
   const [tzLoaded, setTzLoaded] = useState(false);
   const zoneLabel = useTimeZoneLabel();
   const zoneNeedle = zoneSearch.trim().toLowerCase();
-  const zoneList = tzLoaded ? getTimeZonesWithExtra(extraTimeZone) : EMPTY_ZONES;
+  const zoneList = tzLoaded
+    ? getTimeZonesWithExtra(extraTimeZone || timeZone || undefined)
+    : EMPTY_ZONES;
   const timeZoneOptions = useTimeZoneOptions(zoneList, {
     enabled: tzLoaded,
     eagerLimit: zoneNeedle ? undefined : INITIAL_VISIBLE_ZONES,

@@ -218,7 +218,9 @@ const UNITS: [Intl.RelativeTimeFormatUnit, number][] = [
 ];
 
 function toEpochMs(date: string | Date): number {
-  return typeof date === "string" ? Date.parse(date) : date.getTime();
+  if (typeof date === "string") return Date.parse(date);
+  if (typeof date === "number") return date;
+  return date.getTime();
 }
 
 export function formatRelative(date: string | Date, now?: Date, locale = i18n.language): string {

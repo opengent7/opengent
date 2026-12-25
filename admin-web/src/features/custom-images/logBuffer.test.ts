@@ -9,11 +9,28 @@ import {
   EMPTY_LOG_BUFFER,
   type LogChunk,
   sliceLogWindow,
+  utf8ByteLength,
   VIRTUALIZE_THRESHOLD,
 } from "~/features/custom-images/logBuffer";
 
 function fullText(chunks: readonly LogChunk[]): string {
   return chunks.map((c) => c.text).join("");
+}
+
+function hasLoneSurrogate(str: string): boolean {
+  for (let i = 0; i < str.length; i++) {
+    const c = str.charCodeAt(i);
+    if (c >= 0xd800 && c <= 0xdbff) {
+      const next = i + 1 < str.length ? str.charCodeAt(i + 1) : 0;
+      if (next >= 0xdc00 && next <= 0xdfff) {
+        i += 1;
+        continue;
+      }
+      return true;
+    }
+    if (c >= 0xdc00 && c <= 0xdfff) return true;
+  }
+  return false;
 }
 
 describe("logBuffer", () => {
@@ -237,7 +254,7 @@ describe("logBuffer", () => {
       1_000_000,
     );
     expect(evicted.truncated).toBe(true);
-    expect(evicted.chainKey).not.toBe(state.chainKey);
+    expect(evicted.chainKey?.chainId).not.toBe(state.chainKey?.chainId);
     const oEvicted = buildLineOffsets(
       evicted.lines,
       DEFAULT_LINE_HEIGHT,
@@ -246,6 +263,152 @@ describe("logBuffer", () => {
     );
     expect(oEvicted).toEqual(
       buildLineOffsets(evicted.lines, DEFAULT_LINE_HEIGHT, DEFAULT_CHARS_PER_ROW),
+    );
+  });
+
+  it("counts true UTF-8 bytes and trims CJK, emoji surrogate pairs, and cross-chunk UTF-8 without lone surrogates", () => {
+    const encoder = new TextEncoder();
+    const samples = [
+      "",
+      "ascii-only\n",
+      "café naïve\n",
+      "中".repeat(100),
+      "😀🚀🧪mixed中A",
+      "\uD83D",
+      "\uDE00",
+    ];
+    for (const s of samples) {
+      expect(utf8ByteLength(s)).toBe(encoder.encode(s).byteLength);
+    }
+
+    const cjk = appendLogChunks(
+      EMPTY_LOG_BUFFER,
+      [{ seq: 0, text: "中".repeat(20) }],
+      100,
+      100,
+      32,
+    );
+    expect(cjk.truncated).toBe(true);
+    expect(cjk.totalBytes).toBe(30);
+    expect(encoder.encode(cjk.lines.join("")).byteLength).toBe(30);
+    expect(cjk.lines.join("")).toBe("中".repeat(10));
+    expect(cjk.lines.join("")).toBe(fullText(cjk.chunks));
+
+    const emoji = appendLogChunks(
+      EMPTY_LOG_BUFFER,
+      [{ seq: 0, text: `😀${"x".repeat(31)}` }],
+      100,
+      100,
+      32,
+    );
+    expect(emoji.truncated).toBe(true);
+    expect(emoji.totalBytes).toBe(31);
+    expect(encoder.encode(emoji.lines.join("")).byteLength).toBe(31);
+    expect(emoji.lines.join("")).toBe("x".repeat(31));
+    expect(hasLoneSurrogate(emoji.lines.join(""))).toBe(false);
+    expect(emoji.lines.join("")).toBe(fullText(emoji.chunks));
+
+    const crossChunk = appendLogChunks(
+      appendLogChunks(EMPTY_LOG_BUFFER, [{ seq: 0, text: "hi\uD83D" }], 10, 100, 100),
+      [{ seq: 1, text: "\uDE00中\n" }],
+      10,
+      100,
+      100,
+    );
+    expect(crossChunk.totalBytes).toBe(encoder.encode("hi😀中\n").byteLength);
+    expect(crossChunk.lines.join("")).toBe("hi😀中\n");
+    expect(hasLoneSurrogate(crossChunk.lines.join(""))).toBe(false);
+
+    const chunkEvictMidSurrogate = appendLogChunks(
+      appendLogChunks(
+        EMPTY_LOG_BUFFER,
+        [
+          { seq: 0, text: "a\uD83D" },
+          { seq: 1, text: "\uDE00b" },
+        ],
+        2,
+        100,
+        100,
+      ),
+      [{ seq: 2, text: "c\n" }],
+      2,
+      100,
+      100,
+    );
+    expect(chunkEvictMidSurrogate.truncated).toBe(true);
+    expect(chunkEvictMidSurrogate.lines.join("")).toBe("bc\n");
+    expect(hasLoneSurrogate(chunkEvictMidSurrogate.lines.join(""))).toBe(false);
+    expect(chunkEvictMidSurrogate.lines.join("")).toBe(fullText(chunkEvictMidSurrogate.chunks));
+    expect(chunkEvictMidSurrogate.totalBytes).toBe(
+      encoder.encode(chunkEvictMidSurrogate.lines.join("")).byteLength,
+    );
+
+    const afterEvict = appendLogChunks(emoji, [{ seq: 1, text: "\n中" }], 100, 100, 100);
+    expect(afterEvict.lines.join("")).toBe(`${"x".repeat(31)}\n中`);
+    expect(afterEvict.lines.join("")).toBe(fullText(afterEvict.chunks));
+    expect(afterEvict.totalBytes).toBe(encoder.encode(afterEvict.lines.join("")).byteLength);
+  });
+
+  it("keeps incremental offsets exact across out-of-order snapshots, tail-line closes, wrap changes, and forked appends", () => {
+    const oldState = appendLogChunks(EMPTY_LOG_BUFFER, [
+      { seq: 0, text: `${"x\n".repeat(VIRTUALIZE_THRESHOLD)}x` },
+    ]);
+    const newerState = appendLogChunks(oldState, [{ seq: 1, text: `${"x".repeat(32)}\n` }]);
+
+    const expectedOld = buildLineOffsets(oldState.lines, 20, 16);
+    const expectedNew = buildLineOffsets(newerState.lines, 20, 16);
+    expect(expectedOld[oldState.lines.length]).toBe(2420);
+    expect(expectedNew[newerState.lines.length]).toBe(2460);
+
+    const oOld1 = buildLineOffsets(oldState.lines, 20, 16, oldState.chainKey);
+    const oNew1 = buildLineOffsets(newerState.lines, 20, 16, newerState.chainKey);
+    const oOld2 = buildLineOffsets(oldState.lines, 20, 16, oldState.chainKey);
+    const oNew2 = buildLineOffsets(newerState.lines, 20, 16, newerState.chainKey);
+    expect(oOld1).toEqual(expectedOld);
+    expect(oNew1).toEqual(expectedNew);
+    expect(oOld2).toEqual(expectedOld);
+    expect(oNew2).toEqual(expectedNew);
+
+    const reverseOld = appendLogChunks(EMPTY_LOG_BUFFER, [
+      { seq: 0, text: `${"a\n".repeat(VIRTUALIZE_THRESHOLD)}a` },
+    ]);
+    const reverseNew = appendLogChunks(reverseOld, [{ seq: 1, text: `${"a".repeat(32)}\n` }]);
+    const rNew = buildLineOffsets(reverseNew.lines, 20, 16, reverseNew.chainKey);
+    const rOld = buildLineOffsets(reverseOld.lines, 20, 16, reverseOld.chainKey);
+    const rNewAgain = buildLineOffsets(reverseNew.lines, 20, 16, reverseNew.chainKey);
+    expect(rNew).toEqual(buildLineOffsets(reverseNew.lines, 20, 16));
+    expect(rOld).toEqual(buildLineOffsets(reverseOld.lines, 20, 16));
+    expect(rNewAgain).toEqual(buildLineOffsets(reverseNew.lines, 20, 16));
+
+    const openTail = appendLogChunks(EMPTY_LOG_BUFFER, [
+      { seq: 0, text: `${"m\n".repeat(VIRTUALIZE_THRESHOLD)}hi` },
+    ]);
+    const closedSameRow = appendLogChunks(openTail, [{ seq: 1, text: "!\n" }]);
+    const closedWrapped = appendLogChunks(closedSameRow, [{ seq: 2, text: `${"z".repeat(40)}\n` }]);
+    expect(buildLineOffsets(openTail.lines, 20, 16, openTail.chainKey)).toEqual(
+      buildLineOffsets(openTail.lines, 20, 16),
+    );
+    expect(buildLineOffsets(closedSameRow.lines, 20, 16, closedSameRow.chainKey)).toEqual(
+      buildLineOffsets(closedSameRow.lines, 20, 16),
+    );
+    expect(buildLineOffsets(closedWrapped.lines, 20, 16, closedWrapped.chainKey)).toEqual(
+      buildLineOffsets(closedWrapped.lines, 20, 16),
+    );
+
+    const base = appendLogChunks(EMPTY_LOG_BUFFER, [
+      { seq: 0, text: `${"k\n".repeat(VIRTUALIZE_THRESHOLD + 5)}` },
+    ]);
+    const branchA = appendLogChunks(base, [{ seq: 1, text: `${"w".repeat(64)}\n` }]);
+    const branchB = appendLogChunks(base, [{ seq: 1, text: "s\n" }]);
+    expect(branchA.chainKey?.chainId).not.toBe(branchB.chainKey?.chainId);
+    expect(buildLineOffsets(base.lines, 20, 16, base.chainKey)).toEqual(
+      buildLineOffsets(base.lines, 20, 16),
+    );
+    expect(buildLineOffsets(branchA.lines, 20, 16, branchA.chainKey)).toEqual(
+      buildLineOffsets(branchA.lines, 20, 16),
+    );
+    expect(buildLineOffsets(branchB.lines, 20, 16, branchB.chainKey)).toEqual(
+      buildLineOffsets(branchB.lines, 20, 16),
     );
   });
 });
