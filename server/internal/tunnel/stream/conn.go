@@ -46,12 +46,17 @@ type Conn struct {
 	halfClose func()
 
 	// external: gRPC streams forbid concurrent Send calls.
-	sendSem  chan struct{}
-	closed   chan struct{}
-	once     sync.Once
-	deadline atomic.Bool
+	sendSem      chan struct{}
+	closed       chan struct{}
+	once         sync.Once
+	deadline     atomic.Bool
+	peerEOF      atomic.Bool
+	streamEOF    atomic.Bool
+	localFinSent atomic.Bool
+	drainOnce    sync.Once
 
 	timerMu    sync.Mutex
+	aborted    bool
 	readTimer  *time.Timer
 	writeTimer *time.Timer
 	graceTimer *time.Timer
@@ -67,7 +72,17 @@ func NewConn(id string, s FrameStream, abort, halfClose func()) *Conn {
 		sendSem: make(chan struct{}, 1), closed: make(chan struct{}),
 	}
 	c.abort = func() {
-		c.stopGraceTimer()
+		c.timerMu.Lock()
+		c.aborted = true
+		tm, stop := c.graceTimer, c.stopGrace
+		c.graceTimer, c.stopGrace = nil, nil
+		c.timerMu.Unlock()
+		if tm != nil {
+			tm.Stop()
+		}
+		if stop != nil {
+			stop()
+		}
 		once.Do(abort)
 	}
 	return c
@@ -117,14 +132,18 @@ func (c *Conn) Read(p []byte) (int, error) {
 		switch {
 		case errors.Is(err, io.EOF):
 			c.rerr = io.EOF
+			c.markPeerEOF(true)
 		case err != nil:
+			c.markPeerEOF(true)
 			return 0, c.ioErr(err)
 		case f.GetError() != "":
 			c.rerr = errors.New("tunnel stream: " + f.GetError())
+			c.markPeerEOF(false)
 		default:
 			c.buf = f.GetData()
 			if f.GetFin() {
 				c.rerr = io.EOF
+				c.markPeerEOF(false)
 			}
 		}
 	}
@@ -187,20 +206,62 @@ func (c *Conn) Close() error {
 			if c.halfClose != nil {
 				c.halfClose()
 			}
-			c.timerMu.Lock()
-			if c.stream.Context().Err() == nil {
-				c.graceTimer = time.AfterFunc(grace, c.abort)
-				c.stopGrace = context.AfterFunc(c.stream.Context(), c.stopGraceTimer)
-			}
-			c.timerMu.Unlock()
-			if c.stream.Context().Err() != nil {
+			c.localFinSent.Store(true)
+			if c.peerEOF.Load() && (c.halfClose == nil || c.streamEOF.Load()) {
 				c.abort()
+				return
+			}
+			c.armGraceTimer(grace)
+			if c.peerEOF.Load() {
+				c.onMutualEOF()
 			}
 			return
 		}
 		c.abort()
 	})
 	return nil
+}
+
+func (c *Conn) markPeerEOF(streamEOF bool) {
+	if streamEOF {
+		c.streamEOF.Store(true)
+	}
+	c.peerEOF.Store(true)
+	if c.localFinSent.Load() {
+		c.onMutualEOF()
+	}
+}
+
+func (c *Conn) armGraceTimer(grace time.Duration) {
+	c.timerMu.Lock()
+	ctxDone := c.stream.Context().Err() != nil
+	if !c.aborted && !ctxDone {
+		c.graceTimer = time.AfterFunc(grace, c.abort)
+		c.stopGrace = context.AfterFunc(c.stream.Context(), c.stopGraceTimer)
+	}
+	c.timerMu.Unlock()
+	if ctxDone {
+		c.abort()
+	}
+}
+
+func (c *Conn) onMutualEOF() {
+	if c.halfClose == nil || c.streamEOF.Load() {
+		c.abort()
+		return
+	}
+	c.drainOnce.Do(func() {
+		go c.drainTrailer()
+	})
+}
+
+func (c *Conn) drainTrailer() {
+	for {
+		if _, err := c.stream.Recv(); err != nil {
+			break
+		}
+	}
+	c.abort()
 }
 
 func (c *Conn) SetDeadline(t time.Time) error {
