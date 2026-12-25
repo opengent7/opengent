@@ -444,10 +444,7 @@ func (c *Connector) handleOpen(ctx context.Context, s *connectorSession, open *r
 		go c.refuse(ctx, s, open, openMaxStreams, "max_streams exceeded")
 		return
 	}
-	go func() {
-		defer s.active.Add(-1)
-		c.serveOpen(ctx, s, open, log)
-	}()
+	go c.serveOpen(ctx, s, open, log)
 }
 
 func (c *Connector) serves(svc relayv1.Service) bool {
@@ -476,6 +473,12 @@ func (c *Connector) refuse(ctx context.Context, s *connectorSession, open *relay
 }
 
 func (c *Connector) serveOpen(ctx context.Context, s *connectorSession, open *relayv1.Open, log *slog.Logger) {
+	transferred := false
+	defer func() {
+		if !transferred {
+			s.active.Add(-1)
+		}
+	}()
 	svc := open.GetService()
 	label := serviceLabel(svc)
 	var (
@@ -523,17 +526,39 @@ func (c *Connector) serveOpen(ctx context.Context, s *connectorSession, open *re
 		return
 	}
 	conn := stream.NewConn(open.GetStreamId(), ds, cancel, func() { _ = ds.CloseSend() })
+	clientLabel := clientAddrLabel(open.GetClientAddr())
 	if target != nil {
-		a, b := net.Pipe()
-		remote := relayAddr("relay/" + s.peer.Name + "/" + clientAddrLabel(open.GetClientAddr()))
-		if err := target.deliver(sctx, &relayedConn{Conn: b, remote: remote}); err != nil {
-			_ = a.Close()
-			_ = b.Close()
-			_ = conn.Close()
+		var delivered net.Conn = conn
+		if svc == relayv1.Service_SERVICE_CREDENTIAL {
+			delivered = newReadDeadlineStreamConn(sctx, conn, ds)
+		}
+		rc := &relayedConn{
+			Conn:   delivered,
+			remote: relayAddr("relay/" + s.peer.Name + "/" + clientLabel),
+		}
+		if err := target.deliver(sctx, rc); err != nil {
+			_ = rc.Close()
 			c.metrics.opens.WithLabelValues(label, openUpstreamUnavailable).Inc()
 			return
 		}
-		upstream = a
+		c.metrics.opens.WithLabelValues(label, openForwarded).Inc()
+		gauge := c.metrics.streams.WithLabelValues(label)
+		start := time.Now()
+		transferred = rc.activate(sctx, func() {
+			gauge.Inc()
+			c.streams.Add(1)
+		}, func() {
+			gauge.Dec()
+			c.streams.Add(-1)
+			s.active.Add(-1)
+			log.DebugContext(ctx, "relay stream closed", "service", label, "relay_client_addr", clientLabel,
+				"duration", time.Since(start))
+		})
+		if !transferred {
+			log.DebugContext(ctx, "relay stream closed", "service", label, "relay_client_addr", clientLabel,
+				"duration", time.Since(start))
+		}
+		return
 	}
 	c.metrics.opens.WithLabelValues(label, openForwarded).Inc()
 	gauge := c.metrics.streams.WithLabelValues(label)
@@ -545,7 +570,7 @@ func (c *Connector) serveOpen(ctx context.Context, s *connectorSession, open *re
 	}()
 	start := time.Now()
 	stream.Pipe(conn, upstream)
-	log.DebugContext(ctx, "relay stream closed", "service", label, "relay_client_addr", clientAddrLabel(open.GetClientAddr()),
+	log.DebugContext(ctx, "relay stream closed", "service", label, "relay_client_addr", clientLabel,
 		"duration", time.Since(start))
 }
 

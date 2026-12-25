@@ -131,8 +131,32 @@ type MCPProbeResolver interface {
 
 func MCPSSESecretLabel() string { return mcpSSEKeyLabel }
 
+const (
+	mcpProxyBufSize = 32 << 10
+)
+
+type mcpReverseProxyBufferPool struct {
+	pool sync.Pool
+}
+
+func (p *mcpReverseProxyBufferPool) Get() []byte {
+	if bp, ok := p.pool.Get().(*[]byte); ok && bp != nil {
+		return *bp
+	}
+	return make([]byte, mcpProxyBufSize)
+}
+
+func (p *mcpReverseProxyBufferPool) Put(b []byte) {
+	if cap(b) < mcpProxyBufSize {
+		return
+	}
+	b = b[:mcpProxyBufSize]
+	p.pool.Put(&b)
+}
+
 var (
-	defaultPublicMCPTransport = sync.OnceValue(func() http.RoundTripper {
+	mcpProxyBufferPool        httputil.BufferPool = &mcpReverseProxyBufferPool{}
+	defaultPublicMCPTransport                     = sync.OnceValue(func() http.RoundTripper {
 		return egress.GuardPublicTransport(nil, nil)
 	})
 	defaultEphemeralSSEKey = sync.OnceValue(func() []byte {
@@ -447,6 +471,7 @@ func (p *CredentialProxy) serveMCPProxy(w http.ResponseWriter, r *http.Request, 
 			return nil
 		},
 		FlushInterval: -1,
+		BufferPool:    mcpProxyBufferPool,
 		Transport:     p.mcpTransport(),
 		ErrorHandler: func(w http.ResponseWriter, r *http.Request, err error) {
 			if errors.Is(err, egress.ErrForbiddenDestination) {

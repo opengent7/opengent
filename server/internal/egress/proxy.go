@@ -517,11 +517,26 @@ func parseClientHelloSNI(body []byte) ([]byte, bool) {
 	return sni, true
 }
 
+const egressPipeBufSize = 32 << 10
+
+var egressPipeBufPool = sync.Pool{
+	New: func() any {
+		b := make([]byte, egressPipeBufSize)
+		return &b
+	},
+}
+
 func pipe(a, b net.Conn) {
 	var wg sync.WaitGroup
 	cp := func(dst, src net.Conn) {
 		defer wg.Done()
-		_, _ = io.Copy(dst, src)
+		bufp, _ := egressPipeBufPool.Get().(*[]byte)
+		if bufp == nil {
+			buf := make([]byte, egressPipeBufSize)
+			bufp = &buf
+		}
+		defer egressPipeBufPool.Put(bufp)
+		_, _ = io.CopyBuffer(dst, src, *bufp)
 		if cw, ok := dst.(interface{ CloseWrite() error }); ok {
 			_ = cw.CloseWrite()
 		} else {
