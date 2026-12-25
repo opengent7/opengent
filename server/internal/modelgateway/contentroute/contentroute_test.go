@@ -220,3 +220,100 @@ func FuzzParseDecisionReply(f *testing.F) {
 		}
 	})
 }
+
+func TestExtractFeaturesMultiProtocolLastUserAndEdgeCases(t *testing.T) {
+	cases := []struct {
+		name         string
+		proto        wire.Protocol
+		body         string
+		wantTools    bool
+		wantImages   bool
+		wantLastUser string
+		minChars     int
+	}{
+		{
+			name:  "anthropic tool_result after user keeps last real user text",
+			proto: wire.Anthropic,
+			body: `{
+				"model":"claude-sonnet-4-5",
+				"tools":[{"name":"bash","input_schema":{"type":"object"}}],
+				"messages":[
+					{"role":"user","content":"first turn"},
+					{"role":"assistant","content":[{"type":"tool_use","id":"t1","name":"bash","input":{}}]},
+					{"content":[{"type":"text","text":"second \"escaped\" \u0041"},{"type":"text","text":"part two"}],"role":"user"},
+					{"role":"user","content":[{"type":"tool_result","tool_use_id":"t1","content":"ok"}]}
+				]
+			}`,
+			wantTools:    true,
+			wantLastUser: "second \"escaped\" A\npart two",
+			minChars:     30,
+		},
+		{
+			name:  "chat tool message does not overwrite last user text",
+			proto: wire.Chat,
+			body: `{
+				"model":"gpt-5",
+				"messages":[
+					{"role":"system","content":"sys"},
+					{"role":"user","content":"refactor module X"},
+					{"role":"assistant","content":"calling tool"},
+					{"role":"tool","tool_call_id":"c1","content":"tool output"}
+				]
+			}`,
+			wantLastUser: "refactor module X",
+			minChars:     30,
+		},
+		{
+			name:  "responses merges consecutive user turns and handles string input",
+			proto: wire.Responses,
+			body: `{
+				"model":"gpt-5",
+				"input":[
+					{"type":"message","role":"user","content":"old"},
+					{"type":"message","role":"assistant","content":"reply"},
+					{"type":"message","role":"user","content":[{"type":"input_text","text":"alpha"}]},
+					{"type":"message","role":"user","content":[{"type":"input_text","text":"beta"}]}
+				]
+			}`,
+			wantLastUser: "alpha\nbeta",
+			minChars:     15,
+		},
+		{
+			name:         "responses string input",
+			proto:        wire.Responses,
+			body:         `{"model":"gpt-5","instructions":"be brief","input":"hello\nresponses"}`,
+			wantLastUser: "hello\nresponses",
+			minChars:     len("be brief") + len("hello\nresponses"),
+		},
+		{
+			name:  "gemini skips thought parts and model turns",
+			proto: wire.Gemini,
+			body: `{
+				"contents":[
+					{"role":"user","parts":[{"thought":true,"text":"hidden"},{"text":"visible question"}]},
+					{"role":"model","parts":[{"text":"model answer"}]}
+				]
+			}`,
+			wantLastUser: "visible question",
+			minChars:     20,
+		},
+	}
+
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			f := ExtractFeatures(tc.proto, []byte(tc.body))
+			if f.HasTools != tc.wantTools || f.HasImages != tc.wantImages || f.LastUserText != tc.wantLastUser || f.MessageChars < tc.minChars {
+				t.Fatalf("ExtractFeatures=%+v, want tools=%v img=%v lastUser=%q minChars=%d",
+					f, tc.wantTools, tc.wantImages, tc.wantLastUser, tc.minChars)
+			}
+			obj, ok := wire.ParseTopLevelObject([]byte(tc.body))
+			if !ok {
+				t.Fatalf("ParseTopLevelObject failed")
+			}
+			f2 := ExtractFeaturesFromFields(tc.proto, obj.Src, obj.Fields)
+			if f2 != f {
+				t.Fatalf("ExtractFeaturesFromFields=%+v != ExtractFeatures=%+v", f2, f)
+			}
+		})
+	}
+}

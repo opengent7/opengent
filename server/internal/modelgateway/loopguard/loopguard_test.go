@@ -312,3 +312,35 @@ func TestLoopGuardBlankToolArguments(t *testing.T) {
 		}
 	})
 }
+
+func TestLoopGuardSSEEdgeCasesUnicodeKeyOrderAndDroppedStream(t *testing.T) {
+	t.Run("unicode escapes and arbitrary key order trip without retaining secrets", func(t *testing.T) {
+		g := New()
+		line := "data: {\"delta\":{\"text\":\"SECRET_TOKEN_\\u0041 repeat.\\n\",\"type\":\"text_delta\"},\"type\":\"content_block_delta\"}\n\n"
+		raw := []byte(strings.Repeat(line, 300))
+		tripped := false
+		for i := 0; i < len(raw) && !tripped; i++ {
+			if g.FeedSSE(raw[i : i+1]) {
+				tripped = true
+			}
+		}
+		if !tripped || !g.Tripped() {
+			t.Fatal("expected 1-byte fragmented unicode-escaped SSE loop to trip")
+		}
+		if dump := fmt.Sprintf("%+v", g); strings.Contains(dump, "SECRET_TOKEN") {
+			t.Fatalf("guard retained secret text after SSE trip: %s", dump)
+		}
+	})
+
+	t.Run("dropped mid-stream partial SSE frame does not panic or false-trip", func(t *testing.T) {
+		g := New()
+		g.FeedSSE([]byte("data: {\"choices\":[{\"delta\":{\"content\":\"normal sentence one.\\n\"}}]}\n"))
+		g.FeedSSE([]byte("data: {\"choices\":[{\"delta\":{\"content\":\"truncated mid-frame"))
+		if g.Tripped() {
+			t.Fatal("dropped mid-stream frame must not false-trip")
+		}
+		if len(g.pending) == 0 || len(g.pending) > pendingMost {
+			t.Fatalf("unexpected pending length: %d", len(g.pending))
+		}
+	})
+}

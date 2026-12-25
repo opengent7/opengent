@@ -10,7 +10,6 @@ import (
 	"github.com/opengent7/opengent/server/internal/domain"
 	mgpolicy "github.com/opengent7/opengent/server/internal/modelgateway/policy"
 	"github.com/opengent7/opengent/server/internal/modelgateway/route"
-	"github.com/opengent7/opengent/server/internal/modelgateway/translate"
 	"github.com/opengent7/opengent/server/internal/modelgateway/wire"
 )
 
@@ -34,46 +33,29 @@ type Decision struct {
 }
 
 func ExtractFeatures(proto wire.Protocol, body []byte) Features {
-	var f Features
-	if pf, ok := mgpolicy.ExtractFeatures(proto, body); ok {
-		f.HasTools = pf.HasTools
-		f.HasImages = pf.HasImages
-		f.MessageChars = pf.MessageChars
+	pf, lastUser, ok := mgpolicy.ExtractFeaturesWithLastUser(proto, body)
+	if !ok {
+		return Features{}
 	}
-	ir, err := translate.ParseRequest(proto, body)
-	if err != nil || ir == nil {
-		return f
+	return Features{
+		HasTools:     pf.HasTools,
+		HasImages:    pf.HasImages,
+		MessageChars: pf.MessageChars,
+		LastUserText: lastUser,
 	}
-	if len(ir.Tools) > 0 {
-		f.HasTools = true
+}
+
+func ExtractFeaturesFromFields(proto wire.Protocol, src []byte, fields []wire.TopLevelField) Features {
+	pf, lastUser, ok := mgpolicy.ExtractFeaturesFromFieldsWithLastUser(proto, src, fields)
+	if !ok {
+		return Features{}
 	}
-	irChars := len(ir.System)
-	for _, m := range ir.Messages {
-		var userBuf strings.Builder
-		for _, p := range m.Parts {
-			switch p.Kind {
-			case translate.Text:
-				irChars += len(p.Text)
-				if m.Role == "user" {
-					if userBuf.Len() > 0 {
-						userBuf.WriteByte('\n')
-					}
-					userBuf.WriteString(p.Text)
-				}
-			case translate.Image, translate.File:
-				f.HasImages = true
-			case translate.ToolResult:
-				irChars += len(p.Text)
-			}
-		}
-		if m.Role == "user" && userBuf.Len() > 0 {
-			f.LastUserText = userBuf.String()
-		}
+	return Features{
+		HasTools:     pf.HasTools,
+		HasImages:    pf.HasImages,
+		MessageChars: pf.MessageChars,
+		LastUserText: lastUser,
 	}
-	if irChars > f.MessageChars {
-		f.MessageChars = irChars
-	}
-	return f
 }
 
 func MatchRule(rules []domain.ContentRoutingRule, f Features) (Decision, bool) {

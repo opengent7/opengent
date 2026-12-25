@@ -9,12 +9,43 @@ import (
 	"slices"
 	"strconv"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/opengent7/opengent/server/internal/domain"
 	"github.com/opengent7/opengent/server/internal/modelgateway/route"
 	"github.com/opengent7/opengent/server/internal/modelgateway/wire"
 )
+
+const maxCachedPromptRegexes = 1024
+
+type cachedPromptRegex struct {
+	re      *regexp.Regexp
+	invalid bool
+}
+
+var (
+	promptRegexCacheMu sync.RWMutex
+	promptRegexCache   = make(map[string]cachedPromptRegex, 64)
+)
+
+func compilePromptRegex(pat string) (*regexp.Regexp, bool) {
+	promptRegexCacheMu.RLock()
+	entry, ok := promptRegexCache[pat]
+	promptRegexCacheMu.RUnlock()
+	if ok {
+		return entry.re, !entry.invalid
+	}
+	re, err := regexp.Compile(pat)
+	entry = cachedPromptRegex{re: re, invalid: err != nil}
+	promptRegexCacheMu.Lock()
+	if len(promptRegexCache) >= maxCachedPromptRegexes {
+		clear(promptRegexCache)
+	}
+	promptRegexCache[pat] = entry
+	promptRegexCacheMu.Unlock()
+	return entry.re, !entry.invalid
+}
 
 type Input struct {
 	CallerKind        string
@@ -337,8 +368,8 @@ func matches(c domain.ModelGatewayPolicyConditions, in Input, now time.Time) boo
 		}
 		matched := false
 		for _, pat := range c.PromptRegexes {
-			re, err := regexp.Compile(pat)
-			if err != nil {
+			re, ok := compilePromptRegex(pat)
+			if !ok {
 				continue
 			}
 			if re.MatchString(sample) {

@@ -62,3 +62,82 @@ func BenchmarkApplyReasoningEffort(b *testing.B) {
 		})
 	}
 }
+
+func buildContentRouteAgentPayload(proto wire.Protocol, targetBytes int, toolCount int) []byte {
+	var b bytes.Buffer
+	b.Grow(targetBytes + 8192)
+	b.WriteString(`{"model":"claude-sonnet-4-5","max_tokens":8192,"stream":true,`)
+	if proto == wire.Anthropic {
+		b.WriteString(`"system":"You are a senior systems engineer.",`)
+	}
+	b.WriteString(`"tools":[`)
+	for i := range toolCount {
+		if i > 0 {
+			b.WriteByte(',')
+		}
+		if proto == wire.Anthropic {
+			fmt.Fprintf(&b, `{"name":"tool_%02d","description":"Tool %d","input_schema":{"type":"object","properties":{"path":{"type":"string"}},"required":["path"]}}`, i, i)
+		} else {
+			fmt.Fprintf(&b, `{"type":"function","function":{"name":"tool_%02d","description":"Tool %d","parameters":{"type":"object","properties":{"path":{"type":"string"}},"required":["path"]}}}`, i, i)
+		}
+	}
+	b.WriteString(`],"messages":[`)
+	if proto == wire.Chat {
+		b.WriteString(`{"role":"system","content":"You are a senior systems engineer."},`)
+	}
+	snippet := strings.Repeat(`const result = await executePlan(step, workspace, options);\n`, 48)
+	for i := 0; b.Len() < targetBytes; i++ {
+		if i > 0 {
+			b.WriteByte(',')
+		}
+		if i%2 == 0 {
+			if proto == wire.Anthropic {
+				fmt.Fprintf(&b, `{"role":"user","content":[{"type":"text","text":"Step %d:\n%s"}]}`, i, snippet)
+			} else {
+				fmt.Fprintf(&b, `{"role":"user","content":"Step %d:\n%s"}`, i, snippet)
+			}
+		} else {
+			if proto == wire.Anthropic {
+				fmt.Fprintf(&b, `{"role":"assistant","content":[{"type":"text","text":"Done %d"}]}`, i)
+			} else {
+				fmt.Fprintf(&b, `{"role":"assistant","content":"Done %d"}`, i)
+			}
+		}
+	}
+	if proto == wire.Anthropic {
+		b.WriteString(`,{"role":"user","content":[{"type":"text","text":"Please refactor the gateway pipeline carefully."}]}`)
+	} else {
+		b.WriteString(`,{"role":"user","content":"Please refactor the gateway pipeline carefully."}`)
+	}
+	b.WriteString(`]}`)
+	return b.Bytes()
+}
+
+func BenchmarkExtractFeatures(b *testing.B) {
+	ant1MB := buildContentRouteAgentPayload(wire.Anthropic, 1<<20, 40)
+	chat1MB := buildContentRouteAgentPayload(wire.Chat, 1<<20, 40)
+
+	b.Run("Anthropic_1MB_40Tools", func(b *testing.B) {
+		b.SetBytes(int64(len(ant1MB)))
+		b.ReportAllocs()
+		b.ResetTimer()
+		for range b.N {
+			f := ExtractFeatures(wire.Anthropic, ant1MB)
+			if !f.HasTools || f.MessageChars == 0 || f.LastUserText == "" {
+				b.Fatalf("unexpected features: %+v", f)
+			}
+		}
+	})
+
+	b.Run("Chat_1MB_40Tools", func(b *testing.B) {
+		b.SetBytes(int64(len(chat1MB)))
+		b.ReportAllocs()
+		b.ResetTimer()
+		for range b.N {
+			f := ExtractFeatures(wire.Chat, chat1MB)
+			if !f.HasTools || f.MessageChars == 0 || f.LastUserText == "" {
+				b.Fatalf("unexpected features: %+v", f)
+			}
+		}
+	})
+}

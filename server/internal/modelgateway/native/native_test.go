@@ -609,10 +609,25 @@ func TestCompatBody(t *testing.T) {
 		{wire.Chat, `{"model":"a","stream":true,"stream_options":{"foo":1.0}}`, "", true, `{"model":"a","stream":true,"stream_options":{"foo":1.0,"include_usage":true}}`},
 		{wire.Chat, `{"model":"a"}`, "", false, `{"model":"a"}`},
 		{wire.Chat, `not json`, "b", true, `not json`},
+		{wire.Anthropic, `{"model":"a","max_tokens":100}`, "a", true, `{"model":"a","max_tokens":100}`},
+		{wire.Chat, `{"model":"a","stream":true,"stream_options":{"include_usage":true}}`, "a", true, `{"model":"a","stream":true,"stream_options":{"include_usage":true}}`},
+		{wire.Anthropic, `{"model":"a","model":"a"}`, "a", false, `{"model":"a"}`},
+		{wire.Anthropic, `{"model":"a\u0062"}`, "ab", false, `{"model":"ab"}`},
 	} {
 		if got := string(compatBody(tc.proto, []byte(tc.body), tc.model, tc.stream)); got != tc.want {
 			t.Errorf("%s %s -> %s, want %s", tc.proto, tc.body, got, tc.want)
 		}
+	}
+
+	noOpAnt := []byte(`{"model":"claude-sonnet-4-5","max_tokens":1024,"messages":[{"role":"user","content":"hi"}]}`)
+	outAnt := compatBody(wire.Anthropic, noOpAnt, "claude-sonnet-4-5", true)
+	if &outAnt[0] != &noOpAnt[0] {
+		t.Fatalf("expected zero-copy return for canonical same-model Anthropic body")
+	}
+	noOpChat := []byte(`{"model":"gpt-5","stream":true,"stream_options":{"include_usage":true},"messages":[]}`)
+	outChat := compatBody(wire.Chat, noOpChat, "gpt-5", true)
+	if &outChat[0] != &noOpChat[0] {
+		t.Fatalf("expected zero-copy return for canonical same-model Chat body with stream_options")
 	}
 }
 

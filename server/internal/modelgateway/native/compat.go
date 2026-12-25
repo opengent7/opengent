@@ -9,15 +9,22 @@ import (
 	"github.com/opengent7/opengent/server/internal/modelgateway/wire"
 )
 
-func scanTopObject(body []byte, backing []wire.TopLevelField) (wire.TopLevelObject, bool) {
-	n, overflow, ok := wire.ScanTopLevelFields(body, backing)
-	if !ok {
-		return wire.TopLevelObject{}, false
+func isSimpleJSONStringModel(s string) bool {
+	for i := range len(s) {
+		c := s[i]
+		if c < 0x20 || c >= 0x80 || c == '"' || c == '\\' {
+			return false
+		}
 	}
-	if !overflow {
-		return wire.TopLevelObject{Src: body, Fields: backing[:n]}, true
+	return true
+}
+
+func rawModelMatches(raw []byte, model string) bool {
+	if isSimpleJSONStringModel(model) {
+		return len(raw) == len(model)+2 && raw[0] == '"' && raw[len(raw)-1] == '"' && string(raw[1:len(raw)-1]) == model
 	}
-	return wire.ParseTopLevelObject(body)
+	var modelBuf [128]byte
+	return bytes.Equal(raw, wire.AppendJSONString(modelBuf[:0], model))
 }
 
 func compatBody(proto wire.Protocol, body []byte, model string, stream bool) []byte {
@@ -30,14 +37,54 @@ func compatBody(proto wire.Protocol, body []byte, model string, stream bool) []b
 		return body
 	}
 	var fieldBuf [16]wire.TopLevelField
-	obj, ok := scanTopObject(body, fieldBuf[:])
+	n, overflow, ok := wire.ScanTopLevelFields(body, fieldBuf[:])
 	if !ok {
 		return body
 	}
+	var fields []wire.TopLevelField
+	if !overflow {
+		fields = fieldBuf[:n]
+	} else {
+		obj, ok := wire.ParseTopLevelObject(body)
+		if !ok {
+			return body
+		}
+		fields = obj.Fields
+	}
+
+	needModel := false
+	if model != "" {
+		exactCount := 0
+		exactMatches := false
+		for i := range fields {
+			if fields[i].KeyEquals(body, "model") {
+				exactCount++
+				if exactCount == 1 {
+					exactMatches = rawModelMatches(fields[i].ValRaw(body), model)
+				} else {
+					exactMatches = false
+				}
+			}
+		}
+		needModel = exactCount != 1 || !exactMatches
+	}
+
+	var rawOpts []byte
+	setOpts := false
+	if needStreamOpts {
+		rawOpts, setOpts = ensureChatStreamOptions(body, fields)
+	}
+	if !needModel && !setOpts {
+		return body
+	}
+	return spliceCompatBody(body, fields, needModel, model, setOpts, rawOpts)
+}
+
+func spliceCompatBody(body []byte, fields []wire.TopLevelField, needModel bool, model string, setOpts bool, rawOpts []byte) []byte {
 	var ops [2]wire.SpliceOp
 	nOps := 0
-	if model != "" {
-		var modelBuf [128]byte
+	var modelBuf [128]byte
+	if needModel {
 		ops[nOps] = wire.SpliceOp{
 			Kind:     wire.SpliceSetExact,
 			Key:      "model",
@@ -45,35 +92,31 @@ func compatBody(proto wire.Protocol, body []byte, model string, stream bool) []b
 		}
 		nOps++
 	}
-	if needStreamOpts {
-		if rawOpts, set := ensureChatStreamOptions(obj); set {
-			ops[nOps] = wire.SpliceOp{
-				Kind:     wire.SpliceSetExact,
-				Key:      "stream_options",
-				RawValue: rawOpts,
-			}
-			nOps++
+	if setOpts {
+		ops[nOps] = wire.SpliceOp{
+			Kind:     wire.SpliceSetExact,
+			Key:      "stream_options",
+			RawValue: rawOpts,
 		}
+		nOps++
 	}
-	if nOps == 0 {
-		return body
-	}
+	obj := wire.TopLevelObject{Src: body, Fields: fields}
 	return obj.Splice(ops[:nOps]...)
 }
 
 var defaultStreamOptionsRaw = []byte(`{"include_usage":true}`)
 
-func ensureChatStreamOptions(obj wire.TopLevelObject) ([]byte, bool) {
+func ensureChatStreamOptions(src []byte, fields []wire.TopLevelField) ([]byte, bool) {
 	var exactVal, aliasVal []byte
-	for i := range obj.Fields {
-		f := &obj.Fields[i]
-		if !f.KeyEqualFold(obj.Src, "stream_options") {
+	for i := range fields {
+		f := &fields[i]
+		if !f.KeyEqualFold(src, "stream_options") {
 			continue
 		}
-		if f.KeyEquals(obj.Src, "stream_options") {
-			exactVal = f.ValRaw(obj.Src)
+		if f.KeyEquals(src, "stream_options") {
+			exactVal = f.ValRaw(src)
 		} else {
-			aliasVal = f.ValRaw(obj.Src)
+			aliasVal = f.ValRaw(src)
 		}
 	}
 	val := exactVal
@@ -83,24 +126,34 @@ func ensureChatStreamOptions(obj wire.TopLevelObject) ([]byte, bool) {
 	if val == nil || bytes.Equal(val, []byte("null")) {
 		return defaultStreamOptionsRaw, true
 	}
-	if val[0] != '{' {
+	if len(val) == 0 || val[0] != '{' {
 		return nil, false
 	}
 	var subBuf [8]wire.TopLevelField
-	subObj, ok := scanTopObject(val, subBuf[:])
+	sn, sOver, ok := wire.ScanTopLevelFields(val, subBuf[:])
 	if !ok {
 		return nil, false
 	}
+	var subFields []wire.TopLevelField
+	if !sOver {
+		subFields = subBuf[:sn]
+	} else {
+		subObj, ok := wire.ParseTopLevelObject(val)
+		if !ok {
+			return nil, false
+		}
+		subFields = subObj.Fields
+	}
 	var incExact, incAlias []byte
-	for i := range subObj.Fields {
-		f := &subObj.Fields[i]
-		if !f.KeyEqualFold(subObj.Src, "include_usage") {
+	for i := range subFields {
+		f := &subFields[i]
+		if !f.KeyEqualFold(val, "include_usage") {
 			continue
 		}
-		if f.KeyEquals(subObj.Src, "include_usage") {
-			incExact = f.ValRaw(subObj.Src)
+		if f.KeyEquals(val, "include_usage") {
+			incExact = f.ValRaw(val)
 		} else {
-			incAlias = f.ValRaw(subObj.Src)
+			incAlias = f.ValRaw(val)
 		}
 	}
 	incVal := incExact
@@ -110,9 +163,14 @@ func ensureChatStreamOptions(obj wire.TopLevelObject) ([]byte, bool) {
 	if bytes.Equal(incVal, []byte("true")) {
 		return nil, false
 	}
+	return spliceIncludeUsage(val, subFields), true
+}
+
+func spliceIncludeUsage(val []byte, subFields []wire.TopLevelField) []byte {
+	subObj := wire.TopLevelObject{Src: val, Fields: subFields}
 	return subObj.Splice(wire.SpliceOp{
 		Kind:     wire.SpliceSetExact,
 		Key:      "include_usage",
 		RawValue: []byte("true"),
-	}), true
+	})
 }
