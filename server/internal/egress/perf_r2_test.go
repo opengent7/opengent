@@ -1848,3 +1848,40 @@ func TestProxyCloseCancelsInFlightDialBeforeAttach(t *testing.T) {
 			active, dialing, total, running)
 	}
 }
+
+func TestCloseRevokedFlowsSecondSingleRevokeNotStarvedByFirst(t *testing.T) {
+	p := &Proxy{}
+	releaseA := make(chan struct{})
+	defer close(releaseA)
+
+	aPeer, aClient := net.Pipe()
+	defer func() { _ = aPeer.Close() }()
+	aBlocking := &blockingCloseConn{
+		Conn:    aClient,
+		started: make(chan struct{}),
+		release: releaseA,
+	}
+
+	bPeer, bClient := net.Pipe()
+	defer func() { _ = bPeer.Close() }()
+	bDone := make(chan struct{})
+	bFast := &blockingCloseConn{
+		Conn:    bClient,
+		started: bDone,
+		release: bDone,
+	}
+
+	closeRevokedFlows([]revokedFlow{{proxy: p, client: aBlocking}})
+	select {
+	case <-aBlocking.started:
+	case <-time.After(time.Second):
+		t.Fatal("first revoked client Close did not start")
+	}
+
+	closeRevokedFlows([]revokedFlow{{proxy: p, client: bFast}})
+	select {
+	case <-bDone:
+	case <-time.After(200 * time.Millisecond):
+		t.Fatal("second single-flow revoke was starved by first blocked Close worker")
+	}
+}

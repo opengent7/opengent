@@ -92,7 +92,7 @@ func (q *connCloseQueue) enqueue(conns ...net.Conn) {
 	q.mu.Lock()
 	q.queue = append(q.queue, conns...)
 	pending := len(q.queue) - q.head
-	need := min(pending, maxRevokeCloseWorkers) - q.workers
+	need := min(pending, maxRevokeCloseWorkers-q.workers)
 	if need > 0 {
 		q.workers += need
 	}
