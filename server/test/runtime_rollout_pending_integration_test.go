@@ -2215,7 +2215,7 @@ func TestRuntimeRolloutMemberOverride(t *testing.T) {
 			lp := f.lp
 			beforeRollout := lp.c.do(http.MethodGet, "/runtime-rollouts/"+f.rollout, nil, bearer(lp.w.super))
 			expect(t, beforeRollout, http.StatusOK, "")
-			beforeSummary := beforeRollout.body["rollback_summary"].(map[string]any)
+			beforeSkippedOverridden := beforeRollout.body["rollback_summary"].(map[string]any)["skipped_overridden"].(float64)
 			version, image := target, ""
 			body := map[string]any{"runtime_version_id": version}
 			if tc.image {
@@ -2277,8 +2277,8 @@ func TestRuntimeRolloutMemberOverride(t *testing.T) {
 			done := lp.c.do(http.MethodGet, "/runtime-rollouts/"+f.rollout, nil, bearer(lp.w.super))
 			expect(t, done, http.StatusOK, "")
 			summary := done.body["rollback_summary"].(map[string]any)
-			assert.Equal(t, beforeSummary["skipped_overridden"].(float64)+1, summary["skipped_overridden"])
-			assert.Equal(t, beforeSummary["failed"], summary["failed"])
+			assert.Equal(t, beforeSkippedOverridden+1, summary["skipped_overridden"])
+			assert.Equal(t, float64(0), summary["failed"])
 		})
 	}
 }

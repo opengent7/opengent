@@ -19,36 +19,40 @@ import (
 )
 
 var (
-	sharedBinOnce sync.Once
-	sharedBinDir  string
-	sharedBinPath string
-	sharedBinErr  error
+	sharedFactoryctlBinOnce sync.Once
+	sharedFactoryctlBinPath string
+	sharedFactoryctlBinDir  string
+	sharedFactoryctlBinErr  error
 )
 
 func TestMain(m *testing.M) {
 	code := m.Run()
-	if sharedBinDir != "" {
-		_ = os.RemoveAll(sharedBinDir)
+	if sharedFactoryctlBinDir != "" {
+		_ = os.RemoveAll(sharedFactoryctlBinDir)
 	}
 	os.Exit(code)
 }
 
 func sharedFactoryctlBin(t *testing.T) string {
 	t.Helper()
-	sharedBinOnce.Do(func() {
-		sharedBinDir, sharedBinErr = os.MkdirTemp("", "factoryctl-test-bin-*")
-		if sharedBinErr != nil {
+	sharedFactoryctlBinOnce.Do(func() {
+		dir, err := os.MkdirTemp("", "factoryctl-test-bin-*")
+		if err != nil {
+			sharedFactoryctlBinErr = err
 			return
 		}
-		sharedBinPath = filepath.Join(sharedBinDir, "factoryctl")
-		if out, err := exec.Command("go", "build", "-o", sharedBinPath, ".").CombinedOutput(); err != nil {
-			sharedBinErr = fmt.Errorf("build factoryctl: %w (%s)", err, string(out))
+		sharedFactoryctlBinDir = dir
+		bin := filepath.Join(dir, "factoryctl")
+		if out, err := exec.Command("go", "build", "-o", bin, ".").CombinedOutput(); err != nil {
+			sharedFactoryctlBinErr = fmt.Errorf("build factoryctl subprocess binary: %w\n%s", err, string(out))
+			return
 		}
+		sharedFactoryctlBinPath = bin
 	})
-	if sharedBinErr != nil {
-		t.Fatal(sharedBinErr)
+	if sharedFactoryctlBinErr != nil {
+		t.Fatal(sharedFactoryctlBinErr)
 	}
-	return sharedBinPath
+	return sharedFactoryctlBinPath
 }
 
 func repoRootForTest(t *testing.T) string {
