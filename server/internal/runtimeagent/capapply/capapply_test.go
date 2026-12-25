@@ -214,3 +214,108 @@ func TestApplySyncsSkillsAcrossAllAgentsAndManagedOnly(t *testing.T) {
 		}
 	}
 }
+
+func TestApplyPreSyncedSkillsRemovesManagedLinksWhenStoreMarkerTampered(t *testing.T) {
+	agentDirs := map[string]string{
+		claudecode.Agent:  claudecode.SkillsDir,
+		codex.Agent:       codex.SkillsDir,
+		opencode.Agent:    opencode.SkillsDir,
+		pi.Agent:          pi.SkillsDir,
+		antigravity.Agent: antigravity.SkillsDir,
+		qwencode.Agent:    qwencode.SkillsDir,
+		cursor.Agent:      cursor.SkillsDir,
+	}
+	cases := []struct {
+		name   string
+		tamper func(t *testing.T, markerPath string)
+	}{
+		{
+			name: "deleted_marker",
+			tamper: func(t *testing.T, markerPath string) {
+				t.Helper()
+				_ = os.Chmod(filepath.Dir(markerPath), 0o700) //nolint:gosec // test fixture
+				_ = os.Chmod(markerPath, 0o600)
+				if err := os.Remove(markerPath); err != nil {
+					t.Fatal(err)
+				}
+			},
+		},
+		{
+			name: "corrupted_marker",
+			tamper: func(t *testing.T, markerPath string) {
+				t.Helper()
+				_ = os.Chmod(filepath.Dir(markerPath), 0o700) //nolint:gosec // test fixture
+				_ = os.Chmod(markerPath, 0o600)
+				if err := os.WriteFile(markerPath, []byte("corrupt-json"), 0o600); err != nil {
+					t.Fatal(err)
+				}
+			},
+		},
+		{
+			name: "symlinked_marker",
+			tamper: func(t *testing.T, markerPath string) {
+				t.Helper()
+				extMarker := filepath.Join(t.TempDir(), capsync.MarkerFile)
+				orig, err := os.ReadFile(markerPath) //nolint:gosec // test temp dir
+				if err != nil {
+					t.Fatal(err)
+				}
+				if err := os.WriteFile(extMarker, orig, 0o600); err != nil {
+					t.Fatal(err)
+				}
+				_ = os.Chmod(filepath.Dir(markerPath), 0o700) //nolint:gosec // test fixture
+				_ = os.Chmod(markerPath, 0o600)
+				if err := os.Remove(markerPath); err != nil {
+					t.Fatal(err)
+				}
+				if err := os.Symlink(extMarker, markerPath); err != nil {
+					t.Fatal(err)
+				}
+			},
+		},
+	}
+
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			home := t.TempDir()
+			plan := capsync.Plan{
+				Skills: []capsync.Skill{
+					{ID: "skl_shared", Name: "shared-skill", Tag: "1", Zip: zipOf(t, map[string]string{"SKILL.md": "managed"})},
+					{ID: "skl_healthy", Name: "healthy-skill", Tag: "1", Zip: zipOf(t, map[string]string{"SKILL.md": "healthy"})},
+				},
+			}
+			rep := Apply(context.Background(), home, plan, noRunner{})
+			if len(rep.Failures) > 0 || len(rep.Warnings) > 0 {
+				t.Fatalf("initial apply issues: warnings=%v failures=%v", rep.Warnings, rep.Failures)
+			}
+
+			storeDir := filepath.Join(home, capsync.SkillStore, "shared-skill")
+			storeMD := filepath.Join(storeDir, "SKILL.md")
+			_ = os.Chmod(storeDir, 0o700) //nolint:gosec // test fixture
+			_ = os.Chmod(storeMD, 0o600)
+			if err := os.WriteFile(storeMD, []byte("unmanaged-user-payload"), 0o600); err != nil {
+				t.Fatal(err)
+			}
+			tc.tamper(t, filepath.Join(storeDir, capsync.MarkerFile))
+
+			rep = Apply(context.Background(), home, plan, noRunner{})
+			if len(rep.Failures) > 0 {
+				t.Fatalf("unexpected failures: %v", rep.Failures)
+			}
+			if len(rep.Warnings) == 0 {
+				t.Fatal("expected warning for unmanaged skill store directory")
+			}
+			for agent, dir := range agentDirs {
+				if _, err := os.Lstat(filepath.Join(home, dir, "shared-skill")); !os.IsNotExist(err) {
+					t.Fatalf("%s must not retain or create managed symlink to unverified skill: err=%v", agent, err)
+				}
+				if b, err := os.ReadFile(filepath.Join(home, dir, "healthy-skill", "SKILL.md")); err != nil || string(b) != "healthy" { //nolint:gosec // test temp dir
+					t.Fatalf("%s must keep verified healthy-skill linked: err=%v got=%q", agent, err, string(b))
+				}
+			}
+			if b, err := os.ReadFile(storeMD); err != nil || string(b) != "unmanaged-user-payload" { //nolint:gosec // test temp dir
+				t.Fatalf("unmanaged store directory content must remain untouched: err=%v got=%q", err, string(b))
+			}
+		})
+	}
+}

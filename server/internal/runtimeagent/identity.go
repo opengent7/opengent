@@ -42,6 +42,9 @@ type IdentityConfig struct {
 	Version          string
 	WaitForTokenFile bool
 	Logger           *slog.Logger
+
+	enrollFn      func(ctx context.Context, addr, serverName, caFingerprint, token string, node *tunnelv1.NodeInfo, opts ...grpc.DialOption) (*tunnel.Enrollment, error)
+	tokenPollWait time.Duration
 }
 
 const (
@@ -120,9 +123,29 @@ func (i *Identity) Replace(cert tls.Certificate) error {
 var _ tunnel.CertStore = (*Identity)(nil)
 
 const (
-	enrollRetryInitial = 200 * time.Millisecond
-	enrollRetryMax     = 5 * time.Second
+	enrollRetryInitial     = 200 * time.Millisecond
+	enrollRetryMax         = 5 * time.Second
+	tokenFilePollInterval  = 20 * time.Millisecond
+	tokenWatchFallbackWait = 250 * time.Millisecond
 )
+
+func waitTokenPoll(ctx context.Context, d time.Duration) error {
+	timer := time.NewTimer(d)
+	select {
+	case <-ctx.Done():
+		timer.Stop()
+		return ctx.Err()
+	case <-timer.C:
+		return nil
+	}
+}
+
+func ensureNeedsTokenMarker(dir string) error {
+	if _, err := os.Lstat(filepath.Join(dir, NeedsTokenFile)); err == nil {
+		return nil
+	}
+	return writeNeedsTokenMarker(dir)
+}
 
 func shouldWaitForTokenFile(cfg IdentityConfig) bool {
 	return cfg.WaitForTokenFile || cfg.Token == ""
@@ -229,8 +252,22 @@ func LoadOrEnrollIdentity(ctx context.Context, cfg IdentityConfig) (*Identity, e
 	waitForFile := shouldWaitForTokenFile(cfg)
 	fallbackToken := cfg.Token
 	node := &tunnelv1.NodeInfo{Hostname: cfg.InstanceID, AgentVersion: cfg.Version}
+	enrollFn := cfg.enrollFn
+	if enrollFn == nil {
+		enrollFn = tunnel.Enroll
+	}
+	pollInterval := cfg.tokenPollWait
+	if pollInterval <= 0 {
+		pollInterval = tokenFilePollInterval
+	}
+	var watcher *tokenDirWatcher
+	if waitForFile {
+		watcher = newTokenDirWatcher(cfg.Dir)
+		defer watcher.Close()
+	}
 	retryDelay := enrollRetryInitial
 	for {
+		watcher.Drain()
 		token, usingFile, pendingToken, err := claimBootstrapToken(cfg.Dir, fallbackToken)
 		if err != nil {
 			return nil, err
@@ -239,15 +276,10 @@ func LoadOrEnrollIdentity(ctx context.Context, cfg IdentityConfig) (*Identity, e
 			if !waitForFile {
 				return nil, errors.New("no instance certificate and no bootstrap token")
 			}
-			_ = writeNeedsTokenMarker(cfg.Dir)
-			timer := time.NewTimer(retryDelay)
-			select {
-			case <-ctx.Done():
-				timer.Stop()
-				return nil, ctx.Err()
-			case <-timer.C:
+			_ = ensureNeedsTokenMarker(cfg.Dir)
+			if err := watcher.Wait(ctx, pollInterval); err != nil {
+				return nil, err
 			}
-			retryDelay = min(retryDelay*2, enrollRetryMax)
 			if id, lerr := loadIdentity(cfg.Dir, cfg.InstanceID, cfg.CAFingerprint); lerr == nil {
 				removeNeedsTokenMarker(cfg.Dir)
 				return newEnrolledIdentity(cfg, id.CA, id.crt), nil
@@ -255,7 +287,7 @@ func LoadOrEnrollIdentity(ctx context.Context, cfg IdentityConfig) (*Identity, e
 			continue
 		}
 		ectx, cancel := context.WithTimeout(ctx, 30*time.Second)
-		e, err := tunnel.Enroll(ectx, cfg.EnrollAddr, cfg.ServerName, cfg.CAFingerprint, token, node, opts...)
+		e, err := enrollFn(ectx, cfg.EnrollAddr, cfg.ServerName, cfg.CAFingerprint, token, node, opts...)
 		cancel()
 		if err == nil {
 			if e.NodeID != cfg.InstanceID {

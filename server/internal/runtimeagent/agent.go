@@ -1485,8 +1485,10 @@ func (a *Agent) status(w http.ResponseWriter, r *http.Request) {
 	} else if a.manifestError != "" {
 		out.ManifestError = a.manifestError
 	}
+	var initRuntimeReady *bool
 	if resp, err := a.cfg.Init.Do(r.Context(), oginit.Request{Op: oginit.OpStatus}); err == nil && resp != nil && resp.OK && resp.Status != nil {
 		st := resp.Status
+		initRuntimeReady = st.RuntimeReady
 		out.RuntimeRunning, out.Restarts, out.DrainRunID = st.RuntimeRunning, st.Restarts, st.RunOpID
 		out.RunRestarts = st.RunRestarts
 		out.RuntimeIdentityReady = st.RuntimeIdentityReady
@@ -1533,7 +1535,11 @@ func (a *Agent) status(w http.ResponseWriter, r *http.Request) {
 		out.PolicyReceipt = nil
 		out.ManagedPolicyDigest = ""
 	} else if out.RuntimeRunning {
-		out.Ready = a.runtimeAnswers()
+		if initRuntimeReady != nil {
+			out.Ready = *initRuntimeReady && (out.ObservedProcessBootID == 0 || out.ObservedProcessBootID == out.CurrentProcessBootID)
+		} else {
+			out.Ready = a.runtimeAnswers()
+		}
 	}
 	writeJSON(w, http.StatusOK, out)
 }

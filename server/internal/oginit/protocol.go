@@ -353,6 +353,7 @@ type Status struct {
 	RestoreProtocol          string                `json:"restore_protocol,omitempty"`
 	CrossInstanceSanitize    bool                  `json:"cross_instance_sanitize,omitempty"`
 	RuntimeRunning           bool                  `json:"runtime_running"`
+	RuntimeReady             *bool                 `json:"runtime_ready,omitempty"`
 	Restarts                 int                   `json:"restarts"`
 	RunRestarts              int                   `json:"run_restarts,omitempty"`
 	LastExitCode             *int                  `json:"last_exit_code,omitempty"`

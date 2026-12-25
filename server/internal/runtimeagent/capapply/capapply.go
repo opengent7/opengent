@@ -40,6 +40,11 @@ func Apply(ctx context.Context, home string, plan capsync.Plan, runner capsync.R
 		runner = capsync.ExecRunner{Dir: home}
 	}
 	e := capsync.Env{Home: home, Runner: runner, Report: &rep}
+	if ctx.Err() == nil {
+		if verified, err := capsync.SyncSkillDirs(e, capsync.SkillStore, plan.Skills); err == nil {
+			e.PreSyncedSkills = verified
+		}
+	}
 	for _, apply := range adapters {
 		if err := ctx.Err(); err != nil {
 			rep.Fail("capability apply: %v", err)
