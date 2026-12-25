@@ -16,7 +16,12 @@ import {
   EmptyTitle,
 } from "~/components/ui/empty";
 import { Skeleton } from "~/components/ui/skeleton";
-import { can, hasAdminAccess, tenantAccess } from "~/features/access/permissions";
+import {
+  can,
+  hasAdminAccess,
+  needsProjectsForTenantAccess,
+  tenantAccess,
+} from "~/features/access/permissions";
 import { tenantProjectsQuery, tenantQuery } from "~/features/tenants/api";
 import { recordTenantView } from "~/features/tenants/tenantView";
 import { detectLocale, isLocale, LOCALE_STORAGE_KEY, setLocale } from "~/i18n";
@@ -27,12 +32,29 @@ export const Route = createFileRoute("/_app/t/$tenantSlug")({
   beforeLoad: async ({ context, params, location }) => {
     const slug = params.tenantSlug;
     const { queryClient, me } = context;
-    let tenant;
+    const knownMembership = me.tenants.find((t) => t.slug === slug || t.id === slug);
+    const shouldPrefetchProjects = needsProjectsForTenantAccess(me, knownMembership);
+    let tenant: components["schemas"]["Tenant"];
     let projects: components["schemas"]["Project"][] = [];
     try {
-      tenant = await ensureRouteQueryData(queryClient, tenantQuery(slug));
-      if (tenant.status !== "deleting" || me.user.is_super_admin) {
-        projects = await ensureRouteQueryData(queryClient, tenantProjectsQuery(slug));
+      if (shouldPrefetchProjects) {
+        const [tenantResult, projectsResult] = await Promise.allSettled([
+          ensureRouteQueryData(queryClient, tenantQuery(slug)),
+          ensureRouteQueryData(queryClient, tenantProjectsQuery(slug)),
+        ]);
+        if (tenantResult.status === "rejected") throw tenantResult.reason;
+        tenant = tenantResult.value;
+        const resolvedMembership = me.tenants.find((t) => t.id === tenant.id);
+        if (needsProjectsForTenantAccess(me, resolvedMembership, tenant.status)) {
+          if (projectsResult.status === "rejected") throw projectsResult.reason;
+          projects = projectsResult.value;
+        }
+      } else {
+        tenant = await ensureRouteQueryData(queryClient, tenantQuery(slug));
+        const resolvedMembership = me.tenants.find((t) => t.id === tenant.id);
+        if (needsProjectsForTenantAccess(me, resolvedMembership, tenant.status)) {
+          projects = await ensureRouteQueryData(queryClient, tenantProjectsQuery(slug));
+        }
       }
     } catch (err) {
       if (isApiError(err) && (err.status === 403 || err.status === 404)) {

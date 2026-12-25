@@ -103,15 +103,23 @@ func withGatewayAction(ctx context.Context, st Store, action authz.TenantAction,
 }
 
 func withGatewayChange(ctx context.Context, st Store, syncer CapabilitySyncer, action authz.TenantAction, fn func(q *sqlc.Queries, tenantID, userID string) error) error {
-	return withTenantTx(ctx, st, action, func(q *sqlc.Queries, tx pgx.Tx, sc store.Scope, _ authz.Principal) error {
+	var changedTenantID string
+	err := withTenantTx(ctx, st, action, func(q *sqlc.Queries, tx pgx.Tx, sc store.Scope, _ authz.Principal) error {
+		changedTenantID = sc.TenantID
 		if err := fn(q, sc.TenantID, sc.UserID); err != nil {
 			return err
 		}
-		if syncer == nil {
-			return nil
+		if syncer != nil {
+			if err := syncer.EnqueueCapabilitySync(ctx, tx, sc.TenantID, ""); err != nil {
+				return err
+			}
 		}
-		return syncer.EnqueueCapabilitySync(ctx, tx, sc.TenantID, "")
+		return notifyModelGatewayConfigChangedTx(ctx, tx, sc.TenantID)
 	})
+	if err == nil && changedTenantID != "" {
+		invalidateModelGatewayCache(changedTenantID)
+	}
+	return err
 }
 
 func (s *ModelGatewayService) manage(ctx context.Context, fn func(q *sqlc.Queries, tenantID, userID string) error) error {

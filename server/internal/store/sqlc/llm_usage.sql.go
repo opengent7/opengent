@@ -443,6 +443,151 @@ func (q *Queries) InsertModelRequest(ctx context.Context, arg InsertModelRequest
 	return result.RowsAffected(), nil
 }
 
+const insertModelRequestWithLateMark = `-- name: InsertModelRequestWithLateMark :execrows
+WITH ins AS (
+    INSERT INTO llm_usage_events (
+        event_id, event_kind, request_id, attempt_id, tenant_id, project_id, user_id, instance_id, caller_kind, virtual_key_id, target_scope,
+        provider_id, route_group_id, revision_id, account_id, requested_model, served_model, backend_request_id,
+        input_tokens, output_tokens, cache_read_tokens, cache_write_tokens, cache_write_1h_tokens, reasoning_tokens, web_search_requests,
+        stop_reason, stream,
+        usage_status, status, error_class, method, protocol_path, status_code, latency_ms,
+        bytes_in, bytes_out, session_hash, system_bytes, tools_bytes, messages_bytes,
+        client_aborted, price_snapshot, cost_amount, cost_currency, cost_status, cost_source, occurred_at,
+        first_byte_ms, client_protocol
+    ) VALUES (
+        $1, 'request_terminal', $1, $2, $3, $4,
+        $5, $6, $7, $8, $9,
+        $10,
+        $11, $12, $13, $14,
+        $15, $16, $17, $18,
+        $19, $20, $21, $22,
+        $23, $24, $25,
+        $26, $27, $28, $29, $30,
+        $31, $32, $33, $34,
+        $35, $36, $37, $38,
+        $39, $40, $41, $42,
+        $43, $44, $45, $46,
+        $47
+    ) ON CONFLICT (tenant_id, request_id) DO NOTHING
+    RETURNING 1
+),
+mark AS (
+    INSERT INTO llm_usage_rollup_marks (tenant_id, period_start)
+    SELECT $3, date_trunc('hour', $45::timestamptz, 'UTC')
+    WHERE EXISTS (SELECT 1 FROM ins)
+      AND date_trunc('hour', $45::timestamptz, 'UTC') < now() - interval '2 hours'
+    ON CONFLICT (tenant_id, period_start) DO UPDATE SET updated_at = now()
+)
+SELECT 1 FROM ins
+`
+
+type InsertModelRequestWithLateMarkParams struct {
+	RequestID          string
+	AttemptID          pgtype.Text
+	TenantID           string
+	ProjectID          string
+	UserID             string
+	InstanceID         string
+	CallerKind         string
+	VirtualKeyID       pgtype.Text
+	TargetScope        string
+	ProviderID         pgtype.Text
+	RouteGroupID       pgtype.Text
+	RevisionID         pgtype.Text
+	AccountID          pgtype.Text
+	RequestedModel     pgtype.Text
+	ServedModel        pgtype.Text
+	BackendRequestID   pgtype.Text
+	InputTokens        pgtype.Int8
+	OutputTokens       pgtype.Int8
+	CacheReadTokens    pgtype.Int8
+	CacheWriteTokens   pgtype.Int8
+	CacheWrite1hTokens pgtype.Int8
+	ReasoningTokens    pgtype.Int8
+	WebSearchRequests  pgtype.Int8
+	StopReason         pgtype.Text
+	Stream             pgtype.Bool
+	UsageStatus        string
+	Status             string
+	ErrorClass         string
+	Method             string
+	ProtocolPath       string
+	StatusCode         int32
+	LatencyMs          int64
+	BytesIn            int64
+	BytesOut           int64
+	SessionHash        pgtype.Text
+	SystemBytes        pgtype.Int8
+	ToolsBytes         pgtype.Int8
+	MessagesBytes      pgtype.Int8
+	ClientAborted      bool
+	PriceSnapshot      []byte
+	CostAmount         pgtype.Numeric
+	CostCurrency       pgtype.Text
+	CostStatus         pgtype.Text
+	CostSource         pgtype.Text
+	OccurredAt         pgtype.Timestamptz
+	FirstByteMs        pgtype.Int8
+	ClientProtocol     pgtype.Text
+}
+
+// 单语句原子写入请求终态事件并在确实插入且落在两小时前时写入跨小时重算标记，避免重复与额外往返。
+func (q *Queries) InsertModelRequestWithLateMark(ctx context.Context, arg InsertModelRequestWithLateMarkParams) (int64, error) {
+	result, err := q.db.Exec(ctx, insertModelRequestWithLateMark,
+		arg.RequestID,
+		arg.AttemptID,
+		arg.TenantID,
+		arg.ProjectID,
+		arg.UserID,
+		arg.InstanceID,
+		arg.CallerKind,
+		arg.VirtualKeyID,
+		arg.TargetScope,
+		arg.ProviderID,
+		arg.RouteGroupID,
+		arg.RevisionID,
+		arg.AccountID,
+		arg.RequestedModel,
+		arg.ServedModel,
+		arg.BackendRequestID,
+		arg.InputTokens,
+		arg.OutputTokens,
+		arg.CacheReadTokens,
+		arg.CacheWriteTokens,
+		arg.CacheWrite1hTokens,
+		arg.ReasoningTokens,
+		arg.WebSearchRequests,
+		arg.StopReason,
+		arg.Stream,
+		arg.UsageStatus,
+		arg.Status,
+		arg.ErrorClass,
+		arg.Method,
+		arg.ProtocolPath,
+		arg.StatusCode,
+		arg.LatencyMs,
+		arg.BytesIn,
+		arg.BytesOut,
+		arg.SessionHash,
+		arg.SystemBytes,
+		arg.ToolsBytes,
+		arg.MessagesBytes,
+		arg.ClientAborted,
+		arg.PriceSnapshot,
+		arg.CostAmount,
+		arg.CostCurrency,
+		arg.CostStatus,
+		arg.CostSource,
+		arg.OccurredAt,
+		arg.FirstByteMs,
+		arg.ClientProtocol,
+	)
+	if err != nil {
+		return 0, err
+	}
+	return result.RowsAffected(), nil
+}
+
 const insertModelUsageHourly = `-- name: InsertModelUsageHourly :exec
 INSERT INTO llm_usage_hourly (id, tenant_id, user_id, project_id, instance_id, provider_id, model, served_model, route_group_id,
     cost_currency, cost_basis, cost_source, cost_status, target_scope, period_start, request_count, failed_count,

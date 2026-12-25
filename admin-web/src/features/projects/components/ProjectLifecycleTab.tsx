@@ -44,10 +44,11 @@ export function ProjectLifecycleTab({ tenant, project, onDirtyChange }: ProjectL
   const key = [...configKeys.lifecycle(tenant), "project", project.id];
   const saved = useQuery({
     queryKey: key,
-    queryFn: () =>
+    queryFn: ({ signal }) =>
       api.lifecyclePolicies.get({
         headers: { "X-OpenGent-Tenant": tenant },
         path: { level: "project", scope_id: project.id },
+        signal,
       }),
   });
   const effective = useQuery(effectivePolicyQuery(tenant, { project_id: project.id }));

@@ -6,8 +6,7 @@ import { egressPendingCountQuery } from "~/features/config/api";
 import { customImagesQuery } from "~/features/custom-images/api";
 import { useCanApproveImages } from "~/features/custom-images/useImageAccess";
 import { PENDING_COUNT_STALE_MS } from "~/features/dashboard/api";
-import { platformOverviewQuery } from "~/features/platform/api";
-import { useTimeZoneFormats } from "~/hooks/useTimeZoneFormats";
+import { signupRequestsQuery } from "~/features/platform/api";
 
 export function useTenantPendingCounts(access: TenantAccess | null) {
   const tenant = access?.tenant.slug ?? "";
@@ -66,15 +65,18 @@ export function useTenantPendingCounts(access: TenantAccess | null) {
 }
 
 export function usePlatformPendingCounts(enabled: boolean) {
-  const { timeZone } = useTimeZoneFormats();
-  const overview = useQuery({
-    ...platformOverviewQuery(timeZone, 7),
+  const signups = useQuery({
+    ...signupRequestsQuery("pending_approval"),
     staleTime: PENDING_COUNT_STALE_MS,
-    refetchInterval: false,
     refetchOnWindowFocus: false,
     enabled,
   });
+  const count = signups.data
+    ? signups.data.next_page_token
+      ? Math.max(signups.data.items.length, 100)
+      : signups.data.items.length
+    : 0;
   return {
-    signupRequests: enabled ? (overview.data?.counts.signup_requests_pending ?? 0) : 0,
+    signupRequests: enabled ? count : 0,
   };
 }

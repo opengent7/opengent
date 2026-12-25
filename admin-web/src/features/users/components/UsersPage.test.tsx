@@ -131,6 +131,7 @@ it("lists members and marks the current user", async () => {
   expect(listMembers).toHaveBeenCalledExactlyOnceWith({
     path: { tenant: "acme" },
     query: { page_size: 50, page_token: undefined },
+    signal: expect.any(AbortSignal),
   });
 });
 
@@ -194,6 +195,7 @@ it("keeps the page cursor in the URL and drops it when switching tabs", async ()
   expect(listMembers).toHaveBeenCalledWith({
     path: { tenant: "acme" },
     query: { page_size: 50, page_token: "cur_2" },
+    signal: expect.any(AbortSignal),
   });
   await user.click(screen.getByRole("button", { name: "下一页" }));
   expect(lastSearch({ tab: "members", cursor: "cur_2" })).toEqual({

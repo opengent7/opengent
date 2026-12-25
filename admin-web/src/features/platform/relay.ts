@@ -28,18 +28,22 @@ export const relayKeys = {
 };
 
 export const relaySettingsQuery = () =>
-  queryOptions({ queryKey: relayKeys.settings(), queryFn: () => api.platform.getRelaySettings() });
+  queryOptions({
+    queryKey: relayKeys.settings(),
+    queryFn: ({ signal }) => api.platform.getRelaySettings({ signal }),
+  });
 
 export const relayRenewalsQuery = (openOnly?: boolean, cursor?: string) =>
   queryOptions({
     queryKey: relayKeys.renewals(openOnly, cursor),
-    queryFn: () =>
+    queryFn: ({ signal }) =>
       api.platform.listRelayCertRenewals({
         query: {
           page_size: 20,
           ...(openOnly ? { open_only: true } : {}),
           ...(cursor ? { page_token: cursor } : {}),
         },
+        signal,
       }),
     gcTime: LIST_QUERY_GC_TIME_MS,
     placeholderData: keepPreviousData,

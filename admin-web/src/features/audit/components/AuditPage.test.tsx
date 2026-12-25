@@ -171,6 +171,7 @@ describe("Tenant AuditPage MCP proxy audit tab", () => {
         page_token: "tok_next",
         page_size: 50,
       },
+      signal: expect.any(AbortSignal),
     });
   });
 
@@ -212,6 +213,7 @@ describe("Tenant AuditPage MCP proxy audit tab", () => {
         page_token: "tok_page2",
         page_size: 50,
       },
+      signal: expect.any(AbortSignal),
     });
   });
 
@@ -259,6 +261,7 @@ describe("Tenant AuditPage MCP proxy audit tab", () => {
         page_token: undefined,
         page_size: 50,
       },
+      signal: expect.any(AbortSignal),
     });
   });
 
@@ -288,6 +291,7 @@ describe("Tenant AuditPage MCP proxy audit tab", () => {
       expect(mcpListSpy).toHaveBeenLastCalledWith({
         headers: { "X-OpenGent-Tenant": "acme" },
         query: expect.objectContaining({ mcp_server_id: "abc" }),
+        signal: expect.any(AbortSignal),
       });
     });
     expect(auditListSpy).toHaveBeenCalledTimes(0);

@@ -15,7 +15,8 @@ export const tenantAgentKeys = {
 export const tenantAgentsQuery = (tenant: string) =>
   queryOptions({
     queryKey: tenantAgentKeys.all(tenant),
-    queryFn: () => api.agents.listTenant({ headers: { "X-OpenGent-Tenant": tenant } }),
+    queryFn: ({ signal }) =>
+      api.agents.listTenant({ headers: { "X-OpenGent-Tenant": tenant }, signal }),
   });
 
 export const tenantProviderKeys = {
@@ -25,7 +26,8 @@ export const tenantProviderKeys = {
 export const tenantProvidersQuery = (tenant: string) =>
   queryOptions({
     queryKey: tenantProviderKeys.all(tenant),
-    queryFn: () => api.providers.listTenant({ headers: { "X-OpenGent-Tenant": tenant } }),
+    queryFn: ({ signal }) =>
+      api.providers.listTenant({ headers: { "X-OpenGent-Tenant": tenant }, signal }),
   });
 
 export const tenantT3PolicyKeys = {
@@ -35,7 +37,8 @@ export const tenantT3PolicyKeys = {
 export const tenantT3PolicyQuery = (tenant: string) =>
   queryOptions({
     queryKey: tenantT3PolicyKeys.all(tenant),
-    queryFn: () => api.agents.getTenantT3Policy({ headers: { "X-OpenGent-Tenant": tenant } }),
+    queryFn: ({ signal }) =>
+      api.agents.getTenantT3Policy({ headers: { "X-OpenGent-Tenant": tenant }, signal }),
   });
 
 export const providerRequestKeys = {
@@ -66,7 +69,7 @@ export const providerRequestsQuery = (
   };
   return queryOptions({
     queryKey: providerRequestKeys.list(tenant, filter, opts?.cursor, opts?.include_total),
-    queryFn: () =>
+    queryFn: ({ signal }) =>
       api.providers.listRequests({
         headers: { "X-OpenGent-Tenant": tenant },
         query: {
@@ -75,6 +78,7 @@ export const providerRequestsQuery = (
           ...(opts?.cursor ? { page_token: opts.cursor } : {}),
           ...(opts?.include_total ? { include_total: true } : {}),
         },
+        signal,
       }),
     placeholderData: keepPreviousData,
   });
@@ -83,10 +87,11 @@ export const providerRequestsQuery = (
 export const providerRequestsPendingCountQuery = (tenant: string) =>
   queryOptions({
     queryKey: [...providerRequestKeys.all(tenant), "pending-count"] as const,
-    queryFn: () =>
+    queryFn: ({ signal }) =>
       api.providers.listRequests({
         headers: { "X-OpenGent-Tenant": tenant },
         query: { status: "pending", page_size: 1, include_total: true },
+        signal,
       }),
     select: (data) => data.total ?? data.items.length,
     staleTime: 60_000,

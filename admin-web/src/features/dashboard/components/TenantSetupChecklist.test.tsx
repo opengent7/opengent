@@ -186,5 +186,17 @@ describe("TenantSetupChecklist", () => {
       "/t/acme/instances",
     );
     expect(screen.getByRole("link", { name: "邀请成员" })).toHaveAttribute("href", "/t/acme/users");
+    expect(api.modelProviders.list).not.toHaveBeenCalled();
+  });
+
+  it("skips all setup queries when instanceCount is already greater than 0", async () => {
+    renderChecklist({ publishedRouteGroups: 0, instanceCount: 3 });
+    await Promise.resolve();
+    expect(screen.queryByText("租户环境就绪检查")).toBeNull();
+    expect(api.instanceClasses.list).not.toHaveBeenCalled();
+    expect(api.projects.list).not.toHaveBeenCalled();
+    expect(api.modelProviders.list).not.toHaveBeenCalled();
+    expect(api.modelGateway.listProviders).not.toHaveBeenCalled();
+    expect(api.modelRouteGroups.list).not.toHaveBeenCalled();
   });
 });

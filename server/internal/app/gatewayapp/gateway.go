@@ -36,6 +36,7 @@ import (
 	"github.com/opengent7/opengent/server/internal/objectstore"
 	"github.com/opengent7/opengent/server/internal/pkg/clock"
 	"github.com/opengent7/opengent/server/internal/pki"
+	"github.com/opengent7/opengent/server/internal/pubsub"
 	"github.com/opengent7/opengent/server/internal/ratelimit"
 	"github.com/opengent7/opengent/server/internal/secret"
 	"github.com/opengent7/opengent/server/internal/service"
@@ -113,7 +114,10 @@ func RunGateway(ctx context.Context, cfg *config.Gateway, logger *slog.Logger) e
 		if err != nil {
 			return err
 		}
-		proxy, err := newCredentialProxyWithDeps(cfg, db, ca, box, instances, clk, limiters, logger.With("component", "credential-proxy"))
+		bus := pubsub.NewPostgres(db.Pool(), logger.With("component", "pubsub"))
+		defer bus.Close()
+		service.SetModelGatewayCachePublisher(bus)
+		proxy, err := newCredentialProxyWithDeps(cfg, db, ca, box, instances, clk, limiters, bus, logger.With("component", "credential-proxy"))
 		if err != nil {
 			return err
 		}
@@ -430,8 +434,23 @@ func serveHTTP(h http.Handler, addr string, timeout time.Duration, logger *slog.
 const credentialRateLimit = 600
 
 func ServeCredentials(cfg *config.Gateway, db *store.Store, ca *pki.CA, clk clock.Clock, logger *slog.Logger, extra ...net.Listener) (func(), <-chan error, error) {
-	proxy, err := NewCredentialProxy(cfg, db, ca, clk, logger)
+	var bus *pubsub.Postgres
+	var pubBus pubsub.Bus
+	if db != nil && db.Pool() != nil {
+		pubsubLogger := logger
+		if pubsubLogger == nil {
+			pubsubLogger = slog.New(slog.DiscardHandler)
+		} else {
+			pubsubLogger = pubsubLogger.With("component", "pubsub")
+		}
+		bus = pubsub.NewPostgres(db.Pool(), pubsubLogger)
+		pubBus = bus
+	}
+	proxy, err := NewCredentialProxyWithPubSub(cfg, db, ca, clk, pubBus, logger)
 	if err != nil {
+		if bus != nil {
+			bus.Close()
+		}
 		return nil, nil, err
 	}
 	stopCred, errc, err := serveCredentialProxy(proxy, cfg, ca, logger, extra...)
@@ -439,6 +458,9 @@ func ServeCredentials(cfg *config.Gateway, db *store.Store, ca *pki.CA, clk cloc
 		drainCtx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
 		defer cancel()
 		_ = proxy.Close(drainCtx)
+		if bus != nil {
+			bus.Close()
+		}
 		return nil, nil, err
 	}
 	return func() {
@@ -447,6 +469,9 @@ func ServeCredentials(cfg *config.Gateway, db *store.Store, ca *pki.CA, clk cloc
 		defer cancel()
 		if err := proxy.Close(drainCtx); err != nil && logger != nil {
 			logger.Warn("credential proxy shutdown incomplete", "error", err)
+		}
+		if bus != nil {
+			bus.Close()
 		}
 	}, errc, nil
 }
@@ -503,6 +528,10 @@ func newConfiguredSecretBox(cfg *config.Gateway) (*secret.Box, error) {
 }
 
 func NewCredentialProxy(cfg *config.Gateway, db *store.Store, ca *pki.CA, clk clock.Clock, logger *slog.Logger) (*gateway.CredentialProxy, error) {
+	return NewCredentialProxyWithPubSub(cfg, db, ca, clk, nil, logger)
+}
+
+func NewCredentialProxyWithPubSub(cfg *config.Gateway, db *store.Store, ca *pki.CA, clk clock.Clock, bus pubsub.Bus, logger *slog.Logger) (*gateway.CredentialProxy, error) {
 	if ca == nil {
 		return nil, errors.New("the credential proxy requires the platform CA (tunnel.ca_cert_file / tunnel.ca_key_file)")
 	}
@@ -511,15 +540,21 @@ func NewCredentialProxy(cfg *config.Gateway, db *store.Store, ca *pki.CA, clk cl
 		return nil, err
 	}
 	renewer := service.NewInstanceTunnelService(db, clk, service.InstallInfo{}, logger).WithAudit(audit.NewRecorder(clk))
-	return newCredentialProxyWithDeps(cfg, db, ca, box, renewer, clk, nil, logger)
+	return newCredentialProxyWithDeps(cfg, db, ca, box, renewer, clk, nil, bus, logger)
 }
 
-func newCredentialProxyWithDeps(cfg *config.Gateway, db *store.Store, ca *pki.CA, box *secret.Box, renewer *service.InstanceTunnelService, clk clock.Clock, limiters *ratelimit.Factory, logger *slog.Logger) (*gateway.CredentialProxy, error) {
+func newCredentialProxyWithDeps(cfg *config.Gateway, db *store.Store, ca *pki.CA, box *secret.Box, renewer *service.InstanceTunnelService, clk clock.Clock, limiters *ratelimit.Factory, bus pubsub.Bus, logger *slog.Logger) (*gateway.CredentialProxy, error) {
 	if ca == nil {
 		return nil, errors.New("the credential proxy requires the platform CA (tunnel.ca_cert_file / tunnel.ca_key_file)")
 	}
 	creds := service.NewCredentialService(db, box)
+	creds.SetClock(clk)
 	creds.SetAuditRecorder(audit.NewRecorder(clk))
+	cacheLogger := logger
+	if cacheLogger != nil {
+		cacheLogger = cacheLogger.With("component", "model-gateway-cache")
+	}
+	creds.AttachPubSub(bus, cacheLogger)
 	llmUsage := service.NewLLMUsageService(db, logger.With("component", "llm-usage"))
 	mcpSSEKey, err := box.DeriveKey(gateway.MCPSSESecretLabel())
 	if err != nil {

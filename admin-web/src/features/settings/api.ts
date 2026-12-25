@@ -31,9 +31,9 @@ export const settingsKeys = {
 export const ssoQuery = (tenantSlug: string) =>
   queryOptions({
     queryKey: settingsKeys.sso(tenantSlug),
-    queryFn: async () => {
+    queryFn: async ({ signal }) => {
       try {
-        return await api.tenants.getSSO({ path: { tenant: tenantSlug } });
+        return await api.tenants.getSSO({ path: { tenant: tenantSlug }, signal });
       } catch (err) {
         if (isApiError(err) && err.status === 404) return null;
         throw err;
@@ -44,7 +44,7 @@ export const ssoQuery = (tenantSlug: string) =>
 export const availablePlansQuery = (tenantId: string) =>
   queryOptions({
     queryKey: settingsKeys.availablePlans(tenantId),
-    queryFn: () => api.tenants.listAvailablePlans({ path: { tenant: tenantId } }),
+    queryFn: ({ signal }) => api.tenants.listAvailablePlans({ path: { tenant: tenantId }, signal }),
   });
 
 export const alertChannelsQuery = (tenant: string) =>

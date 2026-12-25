@@ -464,8 +464,12 @@ func (s *SecretService) Update(ctx context.Context, id string, in SecretInput) (
 	if err != nil {
 		return SecretView{}, err
 	}
-	var out SecretView
+	var (
+		out             SecretView
+		updatedTenantID string
+	)
 	err = s.withAccessTx(ctx, func(q *sqlc.Queries, tx pgx.Tx, a secretAccess) error {
+		updatedTenantID = a.tenantID
 		cur, err := loadVisibleSecret(ctx, q, a, id, true)
 		if err != nil {
 			return err
@@ -563,10 +567,16 @@ func (s *SecretService) Update(ctx context.Context, id string, in SecretInput) (
 			}
 		}
 		out = newSecretView(r)
-		return s.audit.Record(ctx, q, audit.Entry{Action: "updateSecret", ResourceType: "secret", ResourceID: id, Params: changed})
+		if err := s.audit.Record(ctx, q, audit.Entry{Action: "updateSecret", ResourceType: "secret", ResourceID: id, Params: changed}); err != nil {
+			return err
+		}
+		return notifyModelGatewayConfigChangedTx(ctx, tx, a.tenantID)
 	})
 	if err != nil {
 		return SecretView{}, fmt.Errorf("update secret: %w", err)
+	}
+	if updatedTenantID != "" {
+		invalidateModelGatewayCache(updatedTenantID)
 	}
 	return out, nil
 }
@@ -603,7 +613,9 @@ func syncCapabilitySecret(ctx context.Context, q *sqlc.Queries, before, after sq
 }
 
 func (s *SecretService) Delete(ctx context.Context, id string) error {
-	err := s.withAccess(ctx, func(q *sqlc.Queries, a secretAccess) error {
+	var deletedTenantID string
+	err := s.withAccessTx(ctx, func(q *sqlc.Queries, tx pgx.Tx, a secretAccess) error {
+		deletedTenantID = a.tenantID
 		cur, err := loadVisibleSecret(ctx, q, a, id, true)
 		if err != nil {
 			return err
@@ -624,10 +636,16 @@ func (s *SecretService) Delete(ctx context.Context, id string) error {
 		if _, err := q.DeleteSecret(ctx, sqlc.DeleteSecretParams{TenantID: a.tenantID, ID: id}); err != nil {
 			return err
 		}
-		return s.audit.Record(ctx, q, audit.Entry{Action: "deleteSecret", ResourceType: "secret", ResourceID: id, Params: secretParams(cur)})
+		if err := s.audit.Record(ctx, q, audit.Entry{Action: "deleteSecret", ResourceType: "secret", ResourceID: id, Params: secretParams(cur)}); err != nil {
+			return err
+		}
+		return notifyModelGatewayConfigChangedTx(ctx, tx, a.tenantID)
 	})
 	if err != nil {
 		return fmt.Errorf("delete secret: %w", err)
+	}
+	if deletedTenantID != "" {
+		invalidateModelGatewayCache(deletedTenantID)
 	}
 	return nil
 }

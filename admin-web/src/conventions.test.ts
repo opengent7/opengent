@@ -1244,4 +1244,130 @@ describe("admin-web conventions", () => {
     }
     expect(bad).toEqual([]);
   });
+
+  it("forwards AbortSignal from every TanStack Query queryFn to its SDK calls", () => {
+    const missingParam: string[] = [];
+    const missingForward: string[] = [];
+    let checked = 0;
+
+    const unwrap = (expr: ts.Expression): ts.Expression => {
+      let cur = expr;
+      while (
+        ts.isAsExpression(cur) ||
+        ts.isSatisfiesExpression(cur) ||
+        ts.isParenthesizedExpression(cur)
+      ) {
+        cur = cur.expression;
+      }
+      return cur;
+    };
+
+    const objectHasSignal = (rawExpr: ts.Expression | undefined, signalIdent: string): boolean => {
+      if (!rawExpr) return false;
+      const expr = unwrap(rawExpr);
+      if (!ts.isObjectLiteralExpression(expr)) return false;
+      for (const prop of expr.properties) {
+        if (ts.isShorthandPropertyAssignment(prop) && prop.name.text === signalIdent) return true;
+        if (
+          ts.isPropertyAssignment(prop) &&
+          ts.isIdentifier(prop.name) &&
+          prop.name.text === "signal"
+        ) {
+          return true;
+        }
+      }
+      return false;
+    };
+
+    for (const [file, source] of Object.entries(appSources)) {
+      if (!source.includes("queryFn")) continue;
+      const sf = ts.createSourceFile(
+        file,
+        source,
+        ts.ScriptTarget.Latest,
+        true,
+        file.endsWith(".tsx") ? ts.ScriptKind.TSX : ts.ScriptKind.TS,
+      );
+
+      const visit = (node: ts.Node) => {
+        const isQueryFnProp =
+          ts.isPropertyAssignment(node) &&
+          ts.isIdentifier(node.name) &&
+          node.name.text === "queryFn" &&
+          (ts.isArrowFunction(node.initializer) || ts.isFunctionExpression(node.initializer));
+        const isQueryFnMethod =
+          ts.isMethodDeclaration(node) &&
+          ts.isIdentifier(node.name) &&
+          node.name.text === "queryFn";
+
+        if (isQueryFnProp || isQueryFnMethod) {
+          checked++;
+          const fn: ts.FunctionLikeDeclarationBase = isQueryFnProp
+            ? (node.initializer as ts.ArrowFunction | ts.FunctionExpression)
+            : (node as ts.MethodDeclaration);
+          const line = sf.getLineAndCharacterOfPosition(node.getStart(sf)).line + 1;
+
+          let signalIdent: string | null = null;
+          let ctxIdent: string | null = null;
+          const p0 = fn.parameters[0];
+          if (p0 && ts.isObjectBindingPattern(p0.name)) {
+            for (const el of p0.name.elements) {
+              const propName = el.propertyName ? el.propertyName.getText(sf) : el.name.getText(sf);
+              if (propName === "signal" && ts.isIdentifier(el.name)) {
+                signalIdent = el.name.text;
+              }
+            }
+          } else if (p0 && ts.isIdentifier(p0.name)) {
+            ctxIdent = p0.name.text;
+          }
+
+          const body = fn.body;
+          if (!body) return;
+          const bodyText = source.slice(body.getStart(sf), body.getEnd());
+          const hasSignal =
+            signalIdent !== null ||
+            (ctxIdent !== null && new RegExp(`\\b${ctxIdent}\\.signal\\b`).test(bodyText));
+          if (!hasSignal) {
+            missingParam.push(`${file}:${line}`);
+          } else {
+            const scanCalls = (n: ts.Node) => {
+              if (ts.isCallExpression(n) && ts.isPropertyAccessExpression(n.expression)) {
+                const lhs = n.expression.expression;
+                if (
+                  ts.isPropertyAccessExpression(lhs) &&
+                  ts.isIdentifier(lhs.expression) &&
+                  lhs.expression.text === "api"
+                ) {
+                  const argIndex = lhs.name.text === "raw" ? 1 : 0;
+                  const ok =
+                    signalIdent !== null
+                      ? objectHasSignal(n.arguments[argIndex], signalIdent)
+                      : ctxIdent !== null &&
+                        n.arguments[argIndex] !== undefined &&
+                        new RegExp(`\\b${ctxIdent}\\.signal\\b`).test(
+                          source.slice(
+                            n.arguments[argIndex]!.getStart(sf),
+                            n.arguments[argIndex]!.getEnd(),
+                          ),
+                        );
+                  if (!ok) {
+                    const callLine = sf.getLineAndCharacterOfPosition(n.getStart(sf)).line + 1;
+                    missingForward.push(`${file}:${callLine}`);
+                  }
+                }
+              }
+              ts.forEachChild(n, scanCalls);
+            };
+            scanCalls(body);
+          }
+        }
+        ts.forEachChild(node, visit);
+      };
+      visit(sf);
+    }
+
+    expect(checked).toBeGreaterThan(150);
+    expect(missingParam).toEqual([]);
+    expect(missingForward).toEqual([]);
+  });
 });

@@ -155,6 +155,7 @@ describe("ProviderRequestsSection", () => {
     expect(listRequests).toHaveBeenCalledWith({
       headers: { "X-OpenGent-Tenant": "acme" },
       query: { status: "pending", page_size: 50 },
+      signal: expect.any(AbortSignal),
     });
 
     await user.click(
@@ -180,6 +181,7 @@ describe("ProviderRequestsSection", () => {
       expect(listRequests).toHaveBeenCalledWith({
         headers: { "X-OpenGent-Tenant": "acme" },
         query: { page_size: 50 },
+        signal: expect.any(AbortSignal),
       }),
     );
   });

@@ -22,7 +22,7 @@ const instanceLogSettingsKey = () => [...platformKeys.all, "instance-log-setting
 const instanceLogSettingsQuery = () =>
   queryOptions({
     queryKey: instanceLogSettingsKey(),
-    queryFn: () => api.platform.getInstanceLogSettings(),
+    queryFn: ({ signal }) => api.platform.getInstanceLogSettings({ signal }),
   });
 
 export function InstanceLogSettingsCard() {

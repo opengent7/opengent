@@ -14,18 +14,19 @@ export const tenantKeys = {
 export const tenantQuery = (slug: string) =>
   queryOptions({
     queryKey: tenantKeys.detail(slug),
-    queryFn: () => api.tenants.get({ path: { tenant: slug } }),
+    queryFn: ({ signal }) => api.tenants.get({ path: { tenant: slug }, signal }),
     staleTime: 60_000,
   });
 
 export const tenantProjectsQuery = (slug: string) =>
   queryOptions({
     queryKey: tenantKeys.projects(slug),
-    queryFn: () =>
+    queryFn: ({ signal }) =>
       collect((page_token) =>
         api.projects.list({
           query: { page_size: 200, page_token },
           headers: { "X-OpenGent-Tenant": slug },
+          signal,
         }),
       ),
     staleTime: 60_000,
@@ -34,7 +35,8 @@ export const tenantProjectsQuery = (slug: string) =>
 export const platformTenantSearchQuery = (q: string) =>
   queryOptions({
     queryKey: ["platform", "tenants", "switcher", q] as const,
-    queryFn: () => api.tenants.list({ query: { page_size: 20, ...(q ? { q } : {}) } }),
+    queryFn: ({ signal }) =>
+      api.tenants.list({ query: { page_size: 20, ...(q ? { q } : {}) }, signal }),
     staleTime: 60_000,
     gcTime: LIST_QUERY_GC_TIME_MS,
   });

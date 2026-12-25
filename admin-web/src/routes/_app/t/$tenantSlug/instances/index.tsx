@@ -5,14 +5,30 @@ import { useTranslation } from "react-i18next";
 import { PageHeader } from "~/components/PageHeader";
 import { Button } from "~/components/ui/button";
 import { requireCan } from "~/features/access/guard";
+import { instancesQuery } from "~/features/instances/api";
 import { CreateInstanceDialog } from "~/features/instances/components/CreateInstanceDialog";
 import { InstancesTable } from "~/features/instances/components/InstancesTable";
 import { instanceSearch } from "~/features/instances/search";
+import { targetsQuery } from "~/features/machines/api";
 import { useCurrentTenant } from "~/features/shell/context";
+import { tenantProjectsQuery } from "~/features/tenants/api";
 
 export const Route = createFileRoute("/_app/t/$tenantSlug/instances/")({
   validateSearch: instanceSearch,
   beforeLoad: requireCan("instances.view"),
+  loaderDeps: ({ search }) => ({ search }),
+  loader: ({ context, params, deps }) => {
+    const { queryClient } = context;
+    const { tenantSlug } = params;
+    const filters = {
+      ...deps.search,
+      target: deps.search.target ?? deps.search.target_id,
+      target_id: undefined,
+    };
+    void queryClient.prefetchQuery(instancesQuery(tenantSlug, filters));
+    void queryClient.prefetchQuery(tenantProjectsQuery(tenantSlug));
+    void queryClient.prefetchQuery(targetsQuery(tenantSlug));
+  },
   component: InstancesRoute,
 });
 

@@ -113,6 +113,7 @@ it("rotates after confirmation, polls the operation and shows the result", async
   expect(get).toHaveBeenCalledWith({
     headers: { "X-OpenGent-Tenant": "acme" },
     path: { operation: "mgo_1" },
+    signal: expect.any(AbortSignal),
   });
   expect(get.mock.calls.length).toBeGreaterThanOrEqual(2);
   expect(latest).toHaveTextContent("新 Key 已生效");
@@ -155,6 +156,7 @@ it("keeps watching a rotation still running when the page opens", async () => {
   expect(get).toHaveBeenCalledWith({
     headers: { "X-OpenGent-Tenant": "acme" },
     path: { operation: "mgo_1" },
+    signal: expect.any(AbortSignal),
   });
 });
 

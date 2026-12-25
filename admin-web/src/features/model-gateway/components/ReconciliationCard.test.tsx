@@ -140,6 +140,7 @@ it("reads only when asked and shows the counts and differences", async () => {
     headers: { "X-OpenGent-Tenant": "acme" },
     path: { provider: "mgw_napi" },
     query: { from: "2026-10-25", to: "2026-10-25" },
+    signal: expect.any(AbortSignal),
   });
   expect(screen.getByText(/未比较费用：后端金额单位是额度点数/)).toBeInTheDocument();
   expect(screen.getByText(/后端版本 v1\.0\.0-rc\.44/)).toBeInTheDocument();

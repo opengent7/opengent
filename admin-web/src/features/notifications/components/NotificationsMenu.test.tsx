@@ -56,6 +56,7 @@ describe("NotificationsMenu", () => {
     await waitFor(() =>
       expect(listNotifications).toHaveBeenCalledWith({
         query: { page_size: 20, unread_only: true },
+        signal: expect.any(AbortSignal),
       }),
     );
     expect(await screen.findByText(i18n.t("shell:notifications.emptyUnread"))).toBeVisible();

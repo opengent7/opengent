@@ -1,5 +1,5 @@
 import type { components } from "@opengent/sdk";
-import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
+import { queryOptions, useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 
 import { api } from "~/api/client";
 import { backoffPollInterval } from "~/api/polling";
@@ -31,13 +31,14 @@ export const breakGlassKeys = {
     [...tenantKeys.all(tenantId), "breakGlass", "detail", grantId] as const,
 };
 
-export function useBreakGlassGrants(tenantId: string, instanceId: string, cursor?: string) {
-  return useQuery({
+export const breakGlassGrantsQuery = (tenantId: string, instanceId: string, cursor?: string) =>
+  queryOptions({
     queryKey: [...breakGlassKeys.list(tenantId, instanceId), cursor],
-    queryFn: () =>
+    queryFn: ({ signal }) =>
       api.breakGlass.listGrants({
         headers: { "X-OpenGent-Tenant": tenantId },
         query: { instance_id: instanceId, kind: "break_glass", page_size: 20, page_token: cursor },
+        signal,
       }),
     gcTime: LIST_QUERY_GC_TIME_MS,
     refetchInterval: (query) =>
@@ -48,15 +49,19 @@ export function useBreakGlassGrants(tenantId: string, instanceId: string, cursor
         query,
       ),
   });
+
+export function useBreakGlassGrants(tenantId: string, instanceId: string, cursor?: string) {
+  return useQuery(breakGlassGrantsQuery(tenantId, instanceId, cursor));
 }
 
 export function useBreakGlassGrant(tenantId: string, grantId: string) {
   return useQuery({
     queryKey: breakGlassKeys.detail(tenantId, grantId),
-    queryFn: () =>
+    queryFn: ({ signal }) =>
       api.breakGlass.getGrant({
         path: { grant: grantId },
         headers: { "X-OpenGent-Tenant": tenantId },
+        signal,
       }),
     enabled: Boolean(tenantId && grantId),
     refetchInterval: (query) =>

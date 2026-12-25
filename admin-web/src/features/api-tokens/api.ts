@@ -10,5 +10,5 @@ export const apiTokenKeys = {
 export const myAPITokensQuery = (user: string) =>
   queryOptions({
     queryKey: apiTokenKeys.list(user),
-    queryFn: () => api.me.listMyAPITokens(),
+    queryFn: ({ signal }) => api.me.listMyAPITokens({ signal }),
   });

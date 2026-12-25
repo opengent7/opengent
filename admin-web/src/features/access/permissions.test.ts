@@ -6,10 +6,11 @@ import {
   can,
   hasAdminAccess,
   landing,
+  membershipHasAdminAccess,
+  needsProjectsForTenantAccess,
   tenantAccess,
   type TenantAccess,
   tenantHome,
-  membershipHasAdminAccess,
 } from "~/features/access/permissions";
 
 type Me = components["schemas"]["Me"];
@@ -261,5 +262,66 @@ describe("membershipHasAdminAccess", () => {
     { role: "member" as const, manages: undefined, expected: true },
   ])("$role managing projects=$manages → $expected", ({ role, manages, expected }) => {
     expect(membershipHasAdminAccess({ ...base, role, manages_projects: manages })).toBe(expected);
+  });
+});
+
+describe("needsProjectsForTenantAccess", () => {
+  const base = { id: "tnt_a", slug: "acme", name: "Acme", status: "active" as const };
+  it.each([
+    {
+      name: "super admin skips projects",
+      user: me({ superAdmin: true }),
+      membership: undefined,
+      expected: false,
+    },
+    {
+      name: "tenant admin skips projects",
+      user: me({ role: "tenant_admin" }),
+      membership: { ...base, role: "tenant_admin" as const, manages_projects: true },
+      expected: false,
+    },
+    {
+      name: "auditor without managed projects skips projects",
+      user: me({ role: "auditor" }),
+      membership: { ...base, role: "auditor" as const, manages_projects: false },
+      expected: false,
+    },
+    {
+      name: "auditor with managed projects fetches projects",
+      user: me({ role: "auditor" }),
+      membership: { ...base, role: "auditor" as const, manages_projects: true },
+      expected: true,
+    },
+    {
+      name: "auditor with omitted manages_projects conservatively fetches projects",
+      user: me({ role: "auditor" }),
+      membership: { ...base, role: "auditor" as const },
+      expected: true,
+    },
+    {
+      name: "member without managed projects skips projects",
+      user: me({ role: "member" }),
+      membership: { ...base, role: "member" as const, manages_projects: false },
+      expected: false,
+    },
+    {
+      name: "project admin member fetches projects",
+      user: me({ role: "member" }),
+      membership: { ...base, role: "member" as const, manages_projects: true },
+      expected: true,
+    },
+    {
+      name: "deleting tenant skips projects for non-super-admin",
+      user: me({ role: "member" }),
+      membership: {
+        ...base,
+        status: "deleting" as const,
+        role: "member" as const,
+        manages_projects: true,
+      },
+      expected: false,
+    },
+  ])("$name", ({ user, membership, expected }) => {
+    expect(needsProjectsForTenantAccess(user, membership)).toBe(expected);
   });
 });

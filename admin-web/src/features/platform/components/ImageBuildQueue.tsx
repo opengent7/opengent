@@ -46,7 +46,7 @@ export function ImageBuildQueue({ search, onSearchChange }: ImageBuildQueueProps
   const pool = useQuery(targetsQuery(POOL_TENANT));
   const query = useQuery({
     queryKey: platformKeys.imageBuilds(search),
-    queryFn: () =>
+    queryFn: ({ signal }) =>
       api.platform.listImageBuilds({
         query: {
           status: buildStatusParam(search.status),
@@ -55,6 +55,7 @@ export function ImageBuildQueue({ search, onSearchChange }: ImageBuildQueueProps
           page_size: 50,
           page_token: search.cursor,
         },
+        signal,
       }),
     gcTime: LIST_QUERY_GC_TIME_MS,
     placeholderData: keepPreviousData,

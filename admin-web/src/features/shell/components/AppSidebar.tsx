@@ -103,7 +103,15 @@ function TenantHeader() {
     enabled: Boolean(currentTenant),
   });
   const tenant = tenantDetail.data ?? currentTenant;
-  const branding = useQuery(publicBrandingQuery());
+  const needsFallbackBranding =
+    !tenant ||
+    (!tenant.branding.display_name && !tenant.name) ||
+    !tenant.branding.logo_light_asset_id ||
+    !tenant.branding.logo_dark_asset_id;
+  const branding = useQuery({
+    ...publicBrandingQuery(),
+    enabled: needsFallbackBranding,
+  });
   const activeBranding = tenant?.branding ?? branding.data?.branding;
   const lightAssetId =
     tenant?.branding.logo_light_asset_id ?? branding.data?.branding.logo_light_asset_id;

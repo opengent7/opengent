@@ -11,12 +11,14 @@ export const desktopReleaseKeys = {
 export const desktopReleasesQuery = () =>
   queryOptions({
     queryKey: desktopReleaseKeys.releases(),
-    queryFn: () =>
-      collect((page_token) => api.desktopReleases.list({ query: { page_size: 200, page_token } })),
+    queryFn: ({ signal }) =>
+      collect((page_token) =>
+        api.desktopReleases.list({ query: { page_size: 200, page_token }, signal }),
+      ),
   });
 
 export const desktopReleasePolicyQuery = () =>
   queryOptions({
     queryKey: desktopReleaseKeys.policy(),
-    queryFn: () => api.desktopReleases.getPolicy(),
+    queryFn: ({ signal }) => api.desktopReleases.getPolicy({ signal }),
   });
