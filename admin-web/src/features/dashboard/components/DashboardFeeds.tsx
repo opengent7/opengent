@@ -9,7 +9,7 @@ import {
   PlugIcon,
   ServerCogIcon,
 } from "~/components/icons";
-import { type ReactNode, useState } from "react";
+import { type ReactNode, useState, useSyncExternalStore } from "react";
 import { useTranslation } from "react-i18next";
 
 import { ErrorAlert } from "~/components/ErrorAlert";
@@ -43,6 +43,26 @@ type FeedCardProps = {
   children: ReactNode;
 };
 
+type I18nBundleSource = ReturnType<typeof useTranslation>["i18n"];
+
+function subscribeI18nBundle(i18n: I18nBundleSource, onStoreChange: () => void) {
+  i18n.on?.("loaded", onStoreChange);
+  i18n.on?.("languageChanged", onStoreChange);
+  i18n.store?.on?.("added", onStoreChange);
+  i18n.store?.on?.("removed", onStoreChange);
+  return () => {
+    i18n.off?.("loaded", onStoreChange);
+    i18n.off?.("languageChanged", onStoreChange);
+    i18n.store?.off?.("added", onStoreChange);
+    i18n.store?.off?.("removed", onStoreChange);
+  };
+}
+
+function readBundleSnapshot(i18n: I18nBundleSource, ns: Namespace): string {
+  const lang = i18n.resolvedLanguage ?? i18n.language;
+  return `${lang}\0${i18n.hasResourceBundle(lang, ns) ? "1" : "0"}`;
+}
+
 async function reloadNamespace(
   i18n: { loadNamespaces: (ns: Namespace) => Promise<unknown> },
   ns: Namespace,
@@ -54,8 +74,14 @@ async function reloadNamespace(
 
 function useDeferredNamespace(ns: Namespace) {
   const { t, i18n, ready } = useTranslation(["dashboard", ns]);
-  const lang = i18n.resolvedLanguage ?? i18n.language;
-  const hasBundle = i18n.hasResourceBundle(lang, ns);
+  const bundleSnapshot = useSyncExternalStore(
+    (onStoreChange) => subscribeI18nBundle(i18n, onStoreChange),
+    () => readBundleSnapshot(i18n, ns),
+    () => readBundleSnapshot(i18n, ns),
+  );
+  const sep = bundleSnapshot.lastIndexOf("\0");
+  const lang = bundleSnapshot.slice(0, sep);
+  const hasBundle = bundleSnapshot.slice(sep + 1) === "1";
   const [retryState, setRetryState] = useState<{
     lang: string;
     retrying: boolean;

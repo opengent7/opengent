@@ -352,4 +352,29 @@ describe("React Compiler bailout guard", () => {
     expect(compiled).toMatch(/!==\s*errors\b/);
     expect(compiled).toMatch(/!==\s*isSubmitting\b/);
   });
+
+  it("reads deferred i18n bundle state via useSyncExternalStore in compiled DashboardFeeds", () => {
+    const adminReq = createRequire(path.join(ADMIN_WEB_DIR, "package.json"));
+    const rolldownBabelEntry = adminReq.resolve("@rolldown/plugin-babel");
+    const babelReq = createRequire(rolldownBabelEntry);
+    const babelCore = babelReq("@babel/core") as {
+      transformSync: (
+        source: string,
+        opts: Record<string, unknown>,
+      ) => { code?: string | null } | null;
+    };
+    const reactCompiler = adminReq("babel-plugin-react-compiler") as unknown;
+    const feedsPath = path.join(SRC_DIR, "features/dashboard/components/DashboardFeeds.tsx");
+    const res = babelCore.transformSync(fs.readFileSync(feedsPath, "utf8"), {
+      filename: feedsPath,
+      babelrc: false,
+      configFile: false,
+      parserOpts: { plugins: ["typescript", "jsx"] },
+      plugins: [reactCompiler],
+    });
+    const compiled = res?.code ?? "";
+    expect(compiled).toMatch(/useSyncExternalStore\(/);
+    expect(compiled).toMatch(/!==\s*bundleSnapshot\b/);
+    expect(compiled).not.toMatch(/hasResourceBundle\([^)]*\);\s*\$\[/);
+  });
 });
