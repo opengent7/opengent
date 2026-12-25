@@ -288,6 +288,16 @@ func batchLookupCatalogForShare(
 	tenantID string,
 	members []domain.RouteMember,
 ) (map[string]sqlc.ModelGatewayProvider, map[catalogMemberKey]sqlc.ModelCatalogEntry, error) {
+	return batchLookupCatalog(ctx, q, tenantID, members, true)
+}
+
+func batchLookupCatalog(
+	ctx context.Context,
+	q *sqlc.Queries,
+	tenantID string,
+	members []domain.RouteMember,
+	forShare bool,
+) (map[string]sqlc.ModelGatewayProvider, map[catalogMemberKey]sqlc.ModelCatalogEntry, error) {
 	providers := make(map[string]sqlc.ModelGatewayProvider)
 	entries := make(map[catalogMemberKey]sqlc.ModelCatalogEntry)
 	if len(members) == 0 {
@@ -313,10 +323,21 @@ func batchLookupCatalogForShare(
 		}
 	}
 	slices.Sort(providerIDs)
-	pRows, err := q.ListModelGatewayProvidersForShareByIDs(ctx, sqlc.ListModelGatewayProvidersForShareByIDsParams{
-		TenantID: tenantID,
-		Ids:      providerIDs,
-	})
+	var (
+		pRows []sqlc.ModelGatewayProvider
+		err   error
+	)
+	if forShare {
+		pRows, err = q.ListModelGatewayProvidersForShareByIDs(ctx, sqlc.ListModelGatewayProvidersForShareByIDsParams{
+			TenantID: tenantID,
+			Ids:      providerIDs,
+		})
+	} else {
+		pRows, err = q.ListModelGatewayProvidersByIDs(ctx, sqlc.ListModelGatewayProvidersByIDsParams{
+			TenantID: tenantID,
+			Ids:      providerIDs,
+		})
+	}
 	if err != nil {
 		return nil, nil, err
 	}
@@ -326,12 +347,22 @@ func batchLookupCatalogForShare(
 	if len(providers) == 0 {
 		return providers, entries, nil
 	}
-	eRows, err := q.ListModelCatalogEntriesForShareByKeys(ctx, sqlc.ListModelCatalogEntriesForShareByKeysParams{
-		TenantID:         tenantID,
-		ProviderIds:      keyProvIDs,
-		BackendModels:    keyModels,
-		BackendRouteRefs: keyRefs,
-	})
+	var eRows []sqlc.ModelCatalogEntry
+	if forShare {
+		eRows, err = q.ListModelCatalogEntriesForShareByKeys(ctx, sqlc.ListModelCatalogEntriesForShareByKeysParams{
+			TenantID:         tenantID,
+			ProviderIds:      keyProvIDs,
+			BackendModels:    keyModels,
+			BackendRouteRefs: keyRefs,
+		})
+	} else {
+		eRows, err = q.ListModelCatalogEntriesByKeys(ctx, sqlc.ListModelCatalogEntriesByKeysParams{
+			TenantID:         tenantID,
+			ProviderIds:      keyProvIDs,
+			BackendModels:    keyModels,
+			BackendRouteRefs: keyRefs,
+		})
+	}
 	if err != nil {
 		return nil, nil, err
 	}
@@ -1235,6 +1266,18 @@ func validateRouteGroupPublishCandidates(
 	members []domain.RouteMember,
 	contentRouting *domain.ContentRoutingPolicy,
 ) (map[string]string, *domain.ContentRoutingPolicy, error) {
+	return validateRouteGroupPublishCandidatesWithMode(ctx, q, tenantID, cur, members, contentRouting, true)
+}
+
+func validateRouteGroupPublishCandidatesWithMode(
+	ctx context.Context,
+	q *sqlc.Queries,
+	tenantID string,
+	cur sqlc.ModelRouteGroup,
+	members []domain.RouteMember,
+	contentRouting *domain.ContentRoutingPolicy,
+	forShare bool,
+) (map[string]string, *domain.ContentRoutingPolicy, error) {
 	lookupMembers := members
 	var normalizedCR *domain.ContentRoutingPolicy
 	checkCR := contentRouting.Active() && cur.Strategy != domain.RouteStrategyManual
@@ -1252,7 +1295,7 @@ func validateRouteGroupPublishCandidates(
 			}
 		}
 	}
-	providersByID, entriesByKey, err := batchLookupCatalogForShare(ctx, q, tenantID, lookupMembers)
+	providersByID, entriesByKey, err := batchLookupCatalog(ctx, q, tenantID, lookupMembers, forShare)
 	if err != nil {
 		return nil, nil, err
 	}

@@ -895,6 +895,7 @@ type Querier interface {
 	// scope: user 登录用户列出自己所属的全部租户成员关系（含各租户是否担任项目管理员）。
 	ListMembershipsForUser(ctx context.Context, userID string) ([]ListMembershipsForUserRow, error)
 	ListModelCatalogEntries(ctx context.Context, arg ListModelCatalogEntriesParams) ([]ModelCatalogEntry, error)
+	ListModelCatalogEntriesByKeys(ctx context.Context, arg ListModelCatalogEntriesByKeysParams) ([]ModelCatalogEntry, error)
 	ListModelCatalogEntriesForShareByKeys(ctx context.Context, arg ListModelCatalogEntriesForShareByKeysParams) ([]ModelCatalogEntry, error)
 	// 同步比对用的目录条目（锁定，避免与管理员的修改交错）。
 	ListModelCatalogEntriesForSync(ctx context.Context, arg ListModelCatalogEntriesForSyncParams) ([]ListModelCatalogEntriesForSyncRow, error)
@@ -907,6 +908,7 @@ type Querier interface {
 	ListModelGatewayPolicies(ctx context.Context, arg ListModelGatewayPoliciesParams) ([]ModelGatewayPolicy, error)
 	ListModelGatewayProviderOperations(ctx context.Context, arg ListModelGatewayProviderOperationsParams) ([]ModelGatewayOperation, error)
 	ListModelGatewayProviders(ctx context.Context, arg ListModelGatewayProvidersParams) ([]ModelGatewayProvider, error)
+	ListModelGatewayProvidersByIDs(ctx context.Context, arg ListModelGatewayProvidersByIDsParams) ([]ModelGatewayProvider, error)
 	ListModelGatewayProvidersForShareByIDs(ctx context.Context, arg ListModelGatewayProvidersForShareByIDsParams) ([]ModelGatewayProvider, error)
 	ListModelGatewaySecretLast4ByIDs(ctx context.Context, arg ListModelGatewaySecretLast4ByIDsParams) ([]ListModelGatewaySecretLast4ByIDsRow, error)
 	ListModelProviderEndpoints(ctx context.Context, tenantID string) ([]ListModelProviderEndpointsRow, error)
@@ -923,6 +925,7 @@ type Querier interface {
 	ListModelRouteMembersByGroups(ctx context.Context, arg ListModelRouteMembersByGroupsParams) ([]ModelRouteMember, error)
 	ListModelRouteProviders(ctx context.Context, arg ListModelRouteProvidersParams) ([]ListModelRouteProvidersRow, error)
 	ListModelRouteRevisions(ctx context.Context, arg ListModelRouteRevisionsParams) ([]ModelRouteRevision, error)
+	ListModelRouteRevisionsByIDs(ctx context.Context, arg ListModelRouteRevisionsByIDsParams) ([]ModelRouteRevision, error)
 	ListModelUsagePeriods(ctx context.Context, arg ListModelUsagePeriodsParams) ([]pgtype.Timestamptz, error)
 	ListModelUsageRollupMarks(ctx context.Context, arg ListModelUsageRollupMarksParams) ([]pgtype.Timestamptz, error)
 	ListModelUsageTenants(ctx context.Context) ([]string, error)

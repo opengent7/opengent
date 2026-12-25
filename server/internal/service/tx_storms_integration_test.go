@@ -53,18 +53,23 @@ func (m *queryMetrics) reset() {
 	m.mu.Unlock()
 }
 
-func (m *queryMetrics) recordSQL(sql string) {
-	m.queries.Add(1)
-	name := "raw"
+func sqlQueryName(sql string) string {
 	if idx := strings.Index(sql, "-- name: "); idx >= 0 {
 		rest := sql[idx+len("-- name: "):]
 		if sp := strings.IndexAny(rest, " \n\r"); sp > 0 {
-			name = rest[:sp]
+			return rest[:sp]
 		}
 	}
+	return "raw"
+}
+
+func (m *queryMetrics) recordSQL(sql string) string {
+	m.queries.Add(1)
+	name := sqlQueryName(sql)
 	m.mu.Lock()
 	m.queryCounts[name]++
 	m.mu.Unlock()
+	return name
 }
 
 func (m *queryMetrics) countOf(name string) int {
@@ -74,9 +79,10 @@ func (m *queryMetrics) countOf(name string) int {
 }
 
 type countingDBTX struct {
-	inner   sqlc.DBTX
-	metrics *queryMetrics
-	rtt     time.Duration
+	inner      sqlc.DBTX
+	metrics    *queryMetrics
+	rtt        time.Duration
+	afterQuery func(name string)
 }
 
 func (c *countingDBTX) sleepRTT() {
@@ -85,43 +91,73 @@ func (c *countingDBTX) sleepRTT() {
 	}
 }
 
+func (c *countingDBTX) fireAfter(name string) {
+	if c.afterQuery != nil {
+		c.afterQuery(name)
+	}
+}
+
 func (c *countingDBTX) Exec(ctx context.Context, sql string, args ...any) (pgconn.CommandTag, error) {
-	c.metrics.recordSQL(sql)
+	name := c.metrics.recordSQL(sql)
 	c.sleepRTT()
-	return c.inner.Exec(ctx, sql, args...)
+	tag, err := c.inner.Exec(ctx, sql, args...)
+	if err == nil {
+		c.fireAfter(name)
+	}
+	return tag, err
 }
 
 func (c *countingDBTX) Query(ctx context.Context, sql string, args ...any) (pgx.Rows, error) {
-	c.metrics.recordSQL(sql)
+	name := c.metrics.recordSQL(sql)
 	c.sleepRTT()
-	return c.inner.Query(ctx, sql, args...)
+	rows, err := c.inner.Query(ctx, sql, args...)
+	if err == nil {
+		c.fireAfter(name)
+	}
+	return rows, err
 }
 
 func (c *countingDBTX) QueryRow(ctx context.Context, sql string, args ...any) pgx.Row {
-	c.metrics.recordSQL(sql)
+	name := c.metrics.recordSQL(sql)
 	c.sleepRTT()
-	return c.inner.QueryRow(ctx, sql, args...)
+	row := c.inner.QueryRow(ctx, sql, args...)
+	c.fireAfter(name)
+	return row
 }
 
 type countingStore struct {
-	inner   *store.Store
-	metrics *queryMetrics
-	rtt     time.Duration
+	inner      *store.Store
+	metrics    *queryMetrics
+	rtt        time.Duration
+	hookMu     sync.RWMutex
+	afterQuery func(name string)
 }
 
 func newCountingStore(s *store.Store) *countingStore {
 	return &countingStore{inner: s, metrics: newQueryMetrics()}
 }
 
+func (c *countingStore) setAfterQuery(fn func(name string)) {
+	c.hookMu.Lock()
+	c.afterQuery = fn
+	c.hookMu.Unlock()
+}
+
+func (c *countingStore) currentAfterQuery() func(name string) {
+	c.hookMu.RLock()
+	defer c.hookMu.RUnlock()
+	return c.afterQuery
+}
+
 func (c *countingStore) Queries() *sqlc.Queries {
-	return sqlc.New(&countingDBTX{inner: c.inner.Pool(), metrics: c.metrics, rtt: c.rtt})
+	return sqlc.New(&countingDBTX{inner: c.inner.Pool(), metrics: c.metrics, rtt: c.rtt, afterQuery: c.currentAfterQuery()})
 }
 
 func (c *countingStore) WithTx(ctx context.Context, fn func(q *sqlc.Queries) error) error {
 	c.metrics.txTotal.Add(1)
 	c.metrics.txWrite.Add(1)
 	return c.inner.WithScopeTx(ctx, store.Scope{Platform: true}, func(_ *sqlc.Queries, tx pgx.Tx) error {
-		return fn(sqlc.New(&countingDBTX{inner: tx, metrics: c.metrics, rtt: c.rtt}))
+		return fn(sqlc.New(&countingDBTX{inner: tx, metrics: c.metrics, rtt: c.rtt, afterQuery: c.currentAfterQuery()}))
 	})
 }
 
@@ -133,7 +169,7 @@ func (c *countingStore) WithScope(ctx context.Context, scope store.Scope, fn fun
 		c.metrics.txWrite.Add(1)
 	}
 	return c.inner.WithScopeTx(ctx, scope, func(_ *sqlc.Queries, tx pgx.Tx) error {
-		return fn(sqlc.New(&countingDBTX{inner: tx, metrics: c.metrics, rtt: c.rtt}))
+		return fn(sqlc.New(&countingDBTX{inner: tx, metrics: c.metrics, rtt: c.rtt, afterQuery: c.currentAfterQuery()}))
 	})
 }
 
@@ -145,7 +181,7 @@ func (c *countingStore) WithScopeTx(ctx context.Context, scope store.Scope, fn f
 		c.metrics.txWrite.Add(1)
 	}
 	return c.inner.WithScopeTx(ctx, scope, func(_ *sqlc.Queries, tx pgx.Tx) error {
-		return fn(sqlc.New(&countingDBTX{inner: tx, metrics: c.metrics, rtt: c.rtt}), tx)
+		return fn(sqlc.New(&countingDBTX{inner: tx, metrics: c.metrics, rtt: c.rtt, afterQuery: c.currentAfterQuery()}), tx)
 	})
 }
 
@@ -435,20 +471,23 @@ func TestBreakGlassSweepDisqualifiedIntegration(t *testing.T) {
 		return err
 	}))
 
-	var discovered []sqlc.ListDisqualifiedActiveBreakGlassGrantsRow
-	require.NoError(t, db.WithScope(ctx, store.Scope{Platform: true, ReadOnly: true}, func(q *sqlc.Queries) error {
-		var err error
-		discovered, err = q.ListDisqualifiedActiveBreakGlassGrants(ctx, sqlc.ListDisqualifiedActiveBreakGlassGrantsParams{Now: ts(now), MaxRows: 200})
-		return err
-	}))
-	require.Len(t, discovered, 1)
-	require.Equal(t, reActGrant, discovered[0].ID)
+	var reactivated atomic.Bool
+	cs.setAfterQuery(func(name string) {
+		if name == "ListDisqualifiedActiveBreakGlassGrants" && reactivated.CompareAndSwap(false, true) {
+			require.NoError(t, db.WithScopeTx(ctx, platform, func(_ *sqlc.Queries, tx pgx.Tx) error {
+				_, err := tx.Exec(ctx, `UPDATE users SET status = 'active' WHERE id = $1`, reActUser)
+				return err
+			}))
+		}
+	})
+	defer cs.setAfterQuery(nil)
 
-	require.NoError(t, db.WithScopeTx(ctx, platform, func(_ *sqlc.Queries, tx pgx.Tx) error {
-		_, err := tx.Exec(ctx, `UPDATE users SET status = 'active' WHERE id = $1`, reActUser)
-		return err
-	}))
+	cs.metrics.reset()
 	require.NoError(t, svc.sweepActiveQualifications(ctx, now))
+	assert.True(t, reactivated.Load(), "re-activation hook must execute right after discovery")
+	assert.Equal(t, 1, cs.metrics.countOf("GetBreakGlassGrantForUpdate"), "locked re-check must execute for discovered candidate")
+	assert.Equal(t, 0, cs.metrics.countOf("RevokeBreakGlassGrant"), "locked re-check must skip revoking concurrently re-activated user")
+
 	var status string
 	require.NoError(t, db.WithScopeTx(ctx, platform, func(_ *sqlc.Queries, tx pgx.Tx) error {
 		return tx.QueryRow(ctx, `SELECT status FROM break_glass_grants WHERE id = $1`, reActGrant).Scan(&status)
@@ -465,8 +504,9 @@ func TestT3PolicyCachedGoldenParityIntegration(t *testing.T) {
 	platform := store.Scope{Platform: true}
 
 	const (
-		imageV1     = "registry.example.com/opengent/runtime@sha256:2222222222222222222222222222222222222222222222222222222222222222"
-		customImgV1 = "registry.example.com/custom/img@sha256:3333333333333333333333333333333333333333333333333333333333333333"
+		imageV1      = "registry.example.com/opengent/runtime@sha256:2222222222222222222222222222222222222222222222222222222222222222"
+		variantImgV1 = "registry.example.com/opengent/runtime@sha256:2222222222222222222222222222222222222222222222222222222222222299"
+		customImgV1  = "registry.example.com/custom/img@sha256:3333333333333333333333333333333333333333333333333333333333333333"
 	)
 
 	rtPub := ids.New(ids.RuntimeVersion)
@@ -475,6 +515,9 @@ func TestT3PolicyCachedGoldenParityIntegration(t *testing.T) {
 	tgtPool := ids.New(ids.Target)
 	nodeTenant := ids.New(ids.Node)
 	projB := ids.New(ids.Project)
+	projTenantB := ids.New(ids.Project)
+	tgtTenantB := ids.New(ids.Target)
+	mcpTenantBID := ids.New(ids.MCPServer)
 	customImgID := ids.New(ids.CustomImage)
 	customBuildID := ids.New(ids.CustomImageBuild)
 	mcpTenantID := ids.New(ids.MCPServer)
@@ -486,7 +529,7 @@ func TestT3PolicyCachedGoldenParityIntegration(t *testing.T) {
 	evalSuiteID := ids.New(ids.EvalSuite)
 	evalRunID := ids.New(ids.EvalRun)
 
-	matrixInstances := make([]sqlc.AgentInstance, 0, 108)
+	matrixInstances := make([]sqlc.AgentInstance, 0, 109)
 
 	require.NoError(t, db.WithScopeTx(ctx, platform, func(_ *sqlc.Queries, tx pgx.Tx) error {
 		if _, err := tx.Exec(ctx, `INSERT INTO runtime_versions (id, version, image_ref, t3_version, runtime_agent_version, status, features, installed_clis, installed_clis_known)
@@ -495,13 +538,21 @@ func TestT3PolicyCachedGoldenParityIntegration(t *testing.T) {
 			rtPub, imageV1, rtBlocked); err != nil {
 			return err
 		}
+		if _, err := tx.Exec(ctx, `INSERT INTO runtime_version_variants (runtime_version_id, variant_key, platform, image_ref, installed_clis, features)
+			VALUES ($1,'claude-plus','linux/amd64',$2,'{"claude-code":"2.0.0"}'::jsonb,ARRAY['provider_hot_reload'])`,
+			rtPub, variantImgV1); err != nil {
+			return err
+		}
 		if _, err := tx.Exec(ctx, `INSERT INTO projects (id, tenant_id, name, slug, model_gateway_defaults)
-			VALUES ($1,$2,'Project B','project-b','{"anthropic":"claude-sonnet"}'::jsonb)`, projB, f.tenantA); err != nil {
+			VALUES ($1,$2,'Project B','project-b','{"anthropic":"claude-sonnet"}'::jsonb),
+			       ($3,$4,'Tenant B Project','tenant-b-proj','{"openai":"tenant-b-gw-model"}'::jsonb)`,
+			projB, f.tenantA, projTenantB, f.tenantB); err != nil {
 			return err
 		}
 		if _, err := tx.Exec(ctx, `INSERT INTO execution_targets (id, tenant_id, name, type)
 			VALUES ($1,$2,'tenant-docker','docker'),
-			       ($3,$4,'pool-docker','docker')`, tgtTenant, f.tenantA, tgtPool, ids.PoolTenant); err != nil {
+			       ($3,$4,'pool-docker','docker'),
+			       ($5,$6,'tenantb-docker','docker')`, tgtTenant, f.tenantA, tgtPool, ids.PoolTenant, tgtTenantB, f.tenantB); err != nil {
 			return err
 		}
 		if _, err := tx.Exec(ctx, `INSERT INTO target_nodes (id, tenant_id, target_id, hostname, arch)
@@ -525,15 +576,17 @@ func TestT3PolicyCachedGoldenParityIntegration(t *testing.T) {
 		if _, err := tx.Exec(ctx, `INSERT INTO mcp_servers (id, tenant_id, scope, project_id, name, kind, status, config)
 			VALUES ($1,$4,'tenant','','tenant-docs','stdio','active','{"stdio":{"command":"npx","args":["docs"]}}'::jsonb),
 			       ($2,$4,'project',$5,'proj-tool','stdio','active','{"stdio":{"command":"npx","args":["proj"]}}'::jsonb),
-			       ($3,$4,'tenant','','gw-mcp','remote','active','{"remote":{"transport":"http","url":"https://mcp.example.com","delivery_mode":"gateway"}}'::jsonb)`,
-			mcpTenantID, mcpProjID, mcpRemoteGWID, f.tenantA, f.projectA); err != nil {
+			       ($3,$4,'tenant','','gw-mcp','remote','active','{"remote":{"transport":"http","url":"https://mcp.example.com","delivery_mode":"gateway"}}'::jsonb),
+			       ($6,$7,'tenant','','tenant-b-only-mcp','stdio','active','{"stdio":{"command":"npx","args":["tenant-b"]}}'::jsonb)`,
+			mcpTenantID, mcpProjID, mcpRemoteGWID, f.tenantA, f.projectA, mcpTenantBID, f.tenantB); err != nil {
 			return err
 		}
 		if _, err := tx.Exec(ctx, `INSERT INTO capability_assignments (tenant_id, project_id, capability_type, capability_id, mode)
 			VALUES ($1,'','mcp',$2,'default'),
 			       ($1,$3,'mcp',$4,'default'),
-			       ($1,'','mcp',$5,'optional')`,
-			f.tenantA, mcpTenantID, f.projectA, mcpProjID, mcpRemoteGWID); err != nil {
+			       ($1,'','mcp',$5,'optional'),
+			       ($6,'','mcp',$7,'default')`,
+			f.tenantA, mcpTenantID, f.projectA, mcpProjID, mcpRemoteGWID, f.tenantB, mcpTenantBID); err != nil {
 			return err
 		}
 		if err := tx.QueryRow(ctx, `INSERT INTO agent_definitions (id, key, display_name, t3_provider, executable, kind)
@@ -546,27 +599,50 @@ func TestT3PolicyCachedGoldenParityIntegration(t *testing.T) {
 			return err
 		}
 		legSecID := ids.New(ids.Secret)
+		legSecBID := ids.New(ids.Secret)
 		if _, err := tx.Exec(ctx, `INSERT INTO secrets (id, tenant_id, scope, project_id, owner_id, name, type, env_name, file_name, description, value_enc, last4)
-			VALUES ($1,$2,'tenant','','','legacy-key','api_key','ANTHROPIC_API_KEY','','','enc','9999')`, legSecID, f.tenantA); err != nil {
+			VALUES ($1,$2,'tenant','','','legacy-key','api_key','ANTHROPIC_API_KEY','','','enc','9999'),
+			       ($3,$4,'tenant','','','legacy-b-key','api_key','OPENAI_API_KEY','','','enc','8888')`,
+			legSecID, f.tenantA, legSecBID, f.tenantB); err != nil {
 			return err
 		}
 		if _, err := tx.Exec(ctx, `INSERT INTO model_providers (id, tenant_id, name, type, base_url, models, secret_id, credential_mode)
-			VALUES ($1,$2,'Legacy Anth','anthropic','https://api.anthropic.com','[{"slug":"claude-legacy","name":"Claude Legacy"}]'::jsonb,$3,'substitute')`,
-			ids.New(ids.ModelProvider), f.tenantA, legSecID); err != nil {
+			VALUES ($1,$2,'Legacy Anth','anthropic','https://api.anthropic.com','[{"slug":"claude-legacy","name":"Claude Legacy"}]'::jsonb,$3,'substitute'),
+			       ($4,$5,'Legacy OpenAI B','openai','https://api.openai.com/v1','[{"slug":"gpt-b-only","name":"GPT B Only"}]'::jsonb,$6,'substitute')`,
+			ids.New(ids.ModelProvider), f.tenantA, legSecID, ids.New(ids.ModelProvider), f.tenantB, legSecBID); err != nil {
+			return err
+		}
+		gwProvB := ids.New(ids.ModelGatewayProvider)
+		gwRGB := ids.New(ids.ModelRouteGroup)
+		gwRevB := ids.New(ids.ModelRouteRevision)
+		if _, err := tx.Exec(ctx, `INSERT INTO model_gateway_providers (id, tenant_id, plugin_key, provider_kind, name, upstream_provider, status)
+			VALUES ($1,$2,'opengent','native','Tenant B OpenAI','openai','active')`, gwProvB, f.tenantB); err != nil {
+			return err
+		}
+		if _, err := tx.Exec(ctx, `INSERT INTO model_route_groups (id, tenant_id, name, model_slug, strategy, status)
+			VALUES ($1,$2,'Tenant B Route','tenant-b-gw-model','order','draft')`, gwRGB, f.tenantB); err != nil {
+			return err
+		}
+		if _, err := tx.Exec(ctx, `INSERT INTO model_route_revisions (id, tenant_id, route_group_id, revision_no, strategy_snapshot, members_snapshot, published_at)
+			VALUES ($1,$2,$3,1,'{"strategy":"order"}'::jsonb,$4::jsonb,now())`,
+			gwRevB, f.tenantB, gwRGB, fmt.Sprintf(`[{"provider_id":%q,"backend_model":"gpt-4o","enabled":true,"priority":1,"weight":1}]`, gwProvB)); err != nil {
+			return err
+		}
+		if _, err := tx.Exec(ctx, `UPDATE model_route_groups SET status = 'published', published_revision_id = $2, published_at = now() WHERE id = $1`, gwRGB, gwRevB); err != nil {
 			return err
 		}
 
-		insertInst := func(name, proj, rt, img string, tgt, nod, cImg, cBld pgtype.Text, dataClass string) (string, error) {
+		insertInst := func(tenant, owner, name, proj, rt, img string, tgt, nod, cImg, cBld pgtype.Text, dataClass string) (string, error) {
 			iid := ids.New(ids.Instance)
 			_, err := tx.Exec(ctx, `INSERT INTO agent_instances
 				(id, tenant_id, project_id, owner_id, name, state, desired_state, instance_class, cpu_millis, memory_bytes, disk_bytes,
 				 runtime_version_id, image, target_id, node_id, custom_image_id, custom_image_build_id, data_class,
 				 policy_generation, t3_migration_config_seq, t3_migration_observed_run_op_id)
 				VALUES ($1,$2,$3,$4,$5,'running','running','standard',1000,1073741824,10737418240,$6,$7,$8,$9,$10,$11,$12,1,2,'op_run_1')`,
-				iid, f.tenantA, proj, f.memberA, name, rt, img, tgt, nod, cImg, cBld, dataClass)
+				iid, tenant, proj, owner, name, rt, img, tgt, nod, cImg, cBld, dataClass)
 			return iid, err
 		}
-		id1, err := insertInst("m-gw-override", f.projectA, rtPub, imageV1, text(tgtTenant), text(nodeTenant), pgtype.Text{}, pgtype.Text{}, domain.DataClassDurable)
+		id1, err := insertInst(f.tenantA, f.memberA, "m-gw-override", f.projectA, rtPub, imageV1, text(tgtTenant), text(nodeTenant), pgtype.Text{}, pgtype.Text{}, domain.DataClassDurable)
 		if err != nil {
 			return err
 		}
@@ -574,19 +650,22 @@ func TestT3PolicyCachedGoldenParityIntegration(t *testing.T) {
 			VALUES ($1,$2,'mcp',$3,false), ($1,$2,'mcp',$4,true)`, f.tenantA, id1, mcpTenantID, mcpRemoteGWID); err != nil {
 			return err
 		}
-		if _, err := insertInst("m-projb", projB, rtPub, imageV1, text(tgtTenant), pgtype.Text{}, pgtype.Text{}, pgtype.Text{}, domain.DataClassDurable); err != nil {
+		if _, err := insertInst(f.tenantA, f.memberA, "m-projb", projB, rtPub, imageV1, text(tgtTenant), pgtype.Text{}, pgtype.Text{}, pgtype.Text{}, domain.DataClassDurable); err != nil {
 			return err
 		}
-		if _, err := insertInst("m-pool", f.projectA, rtPub, imageV1, text(tgtPool), pgtype.Text{}, pgtype.Text{}, pgtype.Text{}, domain.DataClassDurable); err != nil {
+		if _, err := insertInst(f.tenantA, f.memberA, "m-pool", f.projectA, rtPub, imageV1, text(tgtPool), pgtype.Text{}, pgtype.Text{}, pgtype.Text{}, domain.DataClassDurable); err != nil {
 			return err
 		}
-		if _, err := insertInst("m-custom-img", f.projectA, rtPub, customImgV1, text(tgtTenant), text(nodeTenant), text(customImgID), text(customBuildID), domain.DataClassDurable); err != nil {
+		if _, err := insertInst(f.tenantA, f.memberA, "m-variant", f.projectA, rtPub, variantImgV1, text(tgtTenant), text(nodeTenant), pgtype.Text{}, pgtype.Text{}, domain.DataClassDurable); err != nil {
 			return err
 		}
-		if _, err := insertInst("m-blocked-rt", f.projectA, rtBlocked, imageV1, text(tgtTenant), pgtype.Text{}, pgtype.Text{}, pgtype.Text{}, domain.DataClassDurable); err != nil {
+		if _, err := insertInst(f.tenantA, f.memberA, "m-custom-img", f.projectA, rtPub, customImgV1, text(tgtTenant), text(nodeTenant), text(customImgID), text(customBuildID), domain.DataClassDurable); err != nil {
 			return err
 		}
-		idEval, err := insertInst("m-eval-ephem", f.projectA, rtPub, imageV1, text(tgtTenant), pgtype.Text{}, pgtype.Text{}, pgtype.Text{}, domain.DataClassEphemeral)
+		if _, err := insertInst(f.tenantA, f.memberA, "m-blocked-rt", f.projectA, rtBlocked, imageV1, text(tgtTenant), pgtype.Text{}, pgtype.Text{}, pgtype.Text{}, domain.DataClassDurable); err != nil {
+			return err
+		}
+		idEval, err := insertInst(f.tenantA, f.memberA, "m-eval-ephem", f.projectA, rtPub, imageV1, text(tgtTenant), pgtype.Text{}, pgtype.Text{}, pgtype.Text{}, domain.DataClassEphemeral)
 		if err != nil {
 			return err
 		}
@@ -607,9 +686,15 @@ func TestT3PolicyCachedGoldenParityIntegration(t *testing.T) {
 			return err
 		}
 		for i := range 100 {
-			if _, err := insertInst(fmt.Sprintf("scale-%03d", i), f.projectA, rtPub, imageV1, text(tgtTenant), text(nodeTenant), pgtype.Text{}, pgtype.Text{}, domain.DataClassDurable); err != nil {
+			if _, err := insertInst(f.tenantA, f.memberA, fmt.Sprintf("scale-%03d", i), f.projectA, rtPub, imageV1, text(tgtTenant), text(nodeTenant), pgtype.Text{}, pgtype.Text{}, domain.DataClassDurable); err != nil {
 				return err
 			}
+		}
+		if _, err := insertInst(f.tenantB, f.adminB, "tb-primary", projTenantB, rtPub, imageV1, text(tgtTenantB), pgtype.Text{}, pgtype.Text{}, pgtype.Text{}, domain.DataClassDurable); err != nil {
+			return err
+		}
+		if _, err := insertInst(f.tenantB, f.adminB, "tb-variant", projTenantB, rtPub, variantImgV1, text(tgtTenantB), pgtype.Text{}, pgtype.Text{}, pgtype.Text{}, domain.DataClassDurable); err != nil {
+			return err
 		}
 		return nil
 	}))
@@ -624,19 +709,24 @@ func TestT3PolicyCachedGoldenParityIntegration(t *testing.T) {
 		}
 		t.Run("golden_parity_"+modeName, func(t *testing.T) {
 			require.NoError(t, db.WithScopeTx(ctx, platform, func(_ *sqlc.Queries, tx pgx.Tx) error {
-				secJSON := fmt.Sprintf(`{"instance_model_gateway":%v}`, gwMode)
-				_, err := tx.Exec(ctx, `UPDATE tenants SET security_policy = $2::jsonb WHERE id = $1`, f.tenantA, secJSON)
+				secA := fmt.Sprintf(`{"instance_model_gateway":%v}`, gwMode)
+				secB := fmt.Sprintf(`{"instance_model_gateway":%v}`, !gwMode)
+				if _, err := tx.Exec(ctx, `UPDATE tenants SET security_policy = $2::jsonb WHERE id = $1`, f.tenantA, secA); err != nil {
+					return err
+				}
+				_, err := tx.Exec(ctx, `UPDATE tenants SET security_policy = $2::jsonb WHERE id = $1`, f.tenantB, secB)
 				return err
 			}))
 
 			effective := domain.ResolveEffectiveT3Policy(domain.DefaultPlatformT3Policy(), domain.DefaultTenantT3Policy())
 			policyJSON, err := json.Marshal(effective)
 			require.NoError(t, err)
+			sharedPlatCache := &t3PolicyPlatformCache{}
 
 			require.NoError(t, db.WithScopeTx(ctx, store.Scope{TenantID: f.tenantA, ReadOnly: true}, func(_ *sqlc.Queries, tx pgx.Tx) error {
 				rows, err := sqlc.New(tx).ListRunningInstancesForSync(ctx, sqlc.ListRunningInstancesForSyncParams{TenantID: f.tenantA})
 				require.NoError(t, err)
-				require.GreaterOrEqual(t, len(rows), 106)
+				require.GreaterOrEqual(t, len(rows), 107)
 				matrixInstances = rows
 
 				uncachedMetrics := newQueryMetrics()
@@ -653,19 +743,51 @@ func TestT3PolicyCachedGoldenParityIntegration(t *testing.T) {
 				cachedMetrics := newQueryMetrics()
 				cachedQ := sqlc.New(&countingDBTX{inner: tx, metrics: cachedMetrics})
 				cachedStart := time.Now()
-				platCache := &t3PolicyPlatformCache{}
-				tenantCache, err := newT3PolicyTenantCache(ctx, cachedQ, f.tenantA, rows, platCache)
+				tenantCache, err := newT3PolicyTenantCache(ctx, cachedQ, f.tenantA, rows, sharedPlatCache)
 				require.NoError(t, err)
 				for _, inst := range rows {
 					ex, err := svc.projectInstancePolicyCached(ctx, cachedQ, inst, effective, policyJSON, tenantCache)
 					require.NoError(t, err)
 					assert.Equal(t, string(uncachedDigests[inst.ID]), string(ex.ManagedPolicy), "managed policy mismatch for instance %s (%s)", inst.Name, inst.ID)
 					assert.Equal(t, domain.ManagedPolicyDigest(uncachedDigests[inst.ID]), ex.ManagedPolicyDigest(), "digest mismatch for instance %s", inst.Name)
+					assert.NotContains(t, string(ex.ManagedPolicy), "tenant-b-only-mcp", "tenant A must not see tenant B MCP")
 				}
 				cachedDur := time.Since(cachedStart)
+				assert.Equal(t, 1, cachedMetrics.countOf("ListRuntimeVersionVariantsByIDs"), "must batch preload runtime version variants in 1 query")
+				assert.Equal(t, 0, cachedMetrics.countOf("ListRuntimeVersionVariants"), "must not N+1 query single runtime version variants")
 				t.Logf("BENCH Win2 T3Policy [%s] (N=%d instances): BEFORE=%v (%d SQL) -> AFTER=%v (%d SQL) speedup=%.1fx",
 					modeName, len(rows), baseDur, uncachedMetrics.queries.Load(), cachedDur, cachedMetrics.queries.Load(),
 					float64(baseDur)/float64(max(cachedDur, time.Nanosecond)))
+				return nil
+			}))
+
+			require.NoError(t, db.WithScopeTx(ctx, store.Scope{TenantID: f.tenantB, ReadOnly: true}, func(_ *sqlc.Queries, tx pgx.Tx) error {
+				rowsB, err := sqlc.New(tx).ListRunningInstancesForSync(ctx, sqlc.ListRunningInstancesForSyncParams{TenantID: f.tenantB})
+				require.NoError(t, err)
+				require.Len(t, rowsB, 2)
+
+				uncachedQ := sqlc.New(tx)
+				uncachedB := make(map[string][]byte, len(rowsB))
+				for _, inst := range rowsB {
+					ex, err := svc.projectInstancePolicy(ctx, uncachedQ, inst, effective, nil)
+					require.NoError(t, err)
+					uncachedB[inst.ID] = ex.ManagedPolicy
+				}
+
+				cachedMetricsB := newQueryMetrics()
+				cachedQB := sqlc.New(&countingDBTX{inner: tx, metrics: cachedMetricsB})
+				tenantCacheB, err := newT3PolicyTenantCache(ctx, cachedQB, f.tenantB, rowsB, sharedPlatCache)
+				require.NoError(t, err)
+				assert.Equal(t, 0, cachedMetricsB.countOf("ListRuntimeVersionVariantsByIDs"), "shared platform cache must reuse preloaded runtime variants across tenants")
+				for _, inst := range rowsB {
+					ex, err := svc.projectInstancePolicyCached(ctx, cachedQB, inst, effective, policyJSON, tenantCacheB)
+					require.NoError(t, err)
+					assert.Equal(t, string(uncachedB[inst.ID]), string(ex.ManagedPolicy), "tenant B managed policy mismatch for %s", inst.Name)
+					assert.Equal(t, domain.ManagedPolicyDigest(uncachedB[inst.ID]), ex.ManagedPolicyDigest(), "tenant B digest mismatch for %s", inst.Name)
+					assert.Contains(t, string(ex.ManagedPolicy), "tenant-b-only-mcp", "tenant B must include its own MCP")
+					assert.NotContains(t, string(ex.ManagedPolicy), "tenant-docs", "tenant B must not bleed tenant A MCP")
+					assert.NotContains(t, string(ex.ManagedPolicy), "claude-legacy", "tenant B must not bleed tenant A legacy provider")
+				}
 				return nil
 			}))
 		})
@@ -862,6 +984,74 @@ func TestLLMUsagePrunePlatformIntegration(t *testing.T) {
 		numTenants, baseDur, baseTX, pruneDur, zeroDur, float64(baseDur)/float64(max(zeroDur, time.Nanosecond)))
 }
 
+func TestLLMUsagePrunePlatformLargeBacklogIntegration(t *testing.T) {
+	db := openRuntimeRegistrationTestStore(t)
+	cs := newCountingStore(db)
+	ctx, cancel := context.WithTimeout(t.Context(), 90*time.Second)
+	defer cancel()
+	platform := store.Scope{Platform: true}
+
+	now := time.Date(2026, 12, 26, 6, 0, 0, 0, time.UTC)
+	oldEv := now.Add(-UsageEventRetention - 24*time.Hour)
+	freshEv := now.Add(-time.Hour)
+	expiredAt := now.Add(-time.Hour)
+	futureAt := now.Add(time.Hour)
+
+	const (
+		perTenantExpired = 55000
+		perTenantFresh   = 5
+	)
+	userID := ids.New(ids.User)
+	tenants := []string{ids.New(ids.Tenant), ids.New(ids.Tenant)}
+	projects := []string{ids.New(ids.Project), ids.New(ids.Project)}
+
+	require.NoError(t, db.WithScopeTx(ctx, platform, func(_ *sqlc.Queries, tx pgx.Tx) error {
+		if _, err := tx.Exec(ctx, `INSERT INTO users (id, email, name, status, kind) VALUES ($1,'prune-large@test.local','Prune Large','active','human')`, userID); err != nil {
+			return err
+		}
+		for i, tid := range tenants {
+			if _, err := tx.Exec(ctx, `INSERT INTO tenants (id, name, slug, plan_id, default_locale, default_timezone)
+				VALUES ($1,$2,$3,'pln_default','en','UTC')`, tid, fmt.Sprintf("Large T%d", i), fmt.Sprintf("large-t%d", i)); err != nil {
+				return err
+			}
+			if _, err := tx.Exec(ctx, `INSERT INTO memberships (tenant_id, user_id, role, status) VALUES ($1,$2,'member','active')`, tid, userID); err != nil {
+				return err
+			}
+			if _, err := tx.Exec(ctx, `INSERT INTO projects (id, tenant_id, name, slug) VALUES ($1,$2,'P','p')`, projects[i], tid); err != nil {
+				return err
+			}
+			if _, err := tx.Exec(ctx, `INSERT INTO llm_request_payloads (request_id, tenant_id, project_id, user_id, occurred_at, request_body, expires_at)
+				SELECT $1 || g, $2, $3, $4, $5, '', $6
+				FROM generate_series(1, $7) AS g`,
+				fmt.Sprintf("mreq_exp_%d_", i), tid, projects[i], userID, oldEv, expiredAt, perTenantExpired); err != nil {
+				return err
+			}
+			if _, err := tx.Exec(ctx, `INSERT INTO llm_request_payloads (request_id, tenant_id, project_id, user_id, occurred_at, request_body, expires_at)
+				SELECT $1 || g, $2, $3, $4, $5, '', $6
+				FROM generate_series(1, $7) AS g`,
+				fmt.Sprintf("mreq_fresh_%d_", i), tid, projects[i], userID, freshEv, futureAt, perTenantFresh); err != nil {
+				return err
+			}
+		}
+		return nil
+	}))
+
+	svc := NewLLMUsageService(cs, slog.New(slog.NewTextHandler(io.Discard, nil)))
+	cs.metrics.reset()
+	deleted, err := svc.PruneUsage(ctx, now)
+	require.NoError(t, err)
+	assert.Equal(t, int64(2*perTenantExpired), deleted, "single PruneUsage tick must prune all 110,000 expired rows across 2 tenants")
+
+	require.NoError(t, db.WithScopeTx(ctx, store.Scope{Platform: true, ReadOnly: true}, func(_ *sqlc.Queries, tx pgx.Tx) error {
+		for _, tid := range tenants {
+			var rem int
+			require.NoError(t, tx.QueryRow(ctx, `SELECT count(*) FROM llm_request_payloads WHERE tenant_id = $1`, tid).Scan(&rem))
+			assert.Equal(t, perTenantFresh, rem, "tenant %s must retain all %d fresh rows", tid, perTenantFresh)
+		}
+		return nil
+	}))
+}
+
 func TestModelRouteAndGatewayBatchingIntegration(t *testing.T) {
 	db := openRuntimeRegistrationTestStore(t)
 	cs := newCountingStore(db)
@@ -973,10 +1163,116 @@ func TestModelRouteAndGatewayBatchingIntegration(t *testing.T) {
 	assert.Equal(t, 0, cs.metrics.countOf("ListModelRouteMembers"), "PreviewDeleteProvider must not N+1 query members")
 	assert.Equal(t, 0, cs.metrics.countOf("GetModelRouteRevision"), "PreviewDeleteProvider must not N+1 query revisions")
 	assert.Equal(t, 1, cs.metrics.countOf("ListAllModelRouteMembers"))
-	assert.Equal(t, 1, cs.metrics.countOf("ListPublishedModelRouteRevisions"))
+	assert.Equal(t, 1, cs.metrics.countOf("ListModelRouteRevisionsByIDs"))
 
 	t.Logf("BENCH Win4 ModelRoute/Gateway (N=%d groups/providers): ListProviders=%v (2 SQL) ListRouteGroups=%v (2 SQL) PreviewDeleteProvider=%v (O(1) SQL) ReconcileAutoGroupsUnchanged=%v (0 row locks)",
 		len(rgPage.Items), listProvDur, listRGDur, prevDur, reconcileDur)
+}
+
+func TestModelGatewayPreviewDeleteProviderConcurrentPublishIntegration(t *testing.T) {
+	db := openRuntimeRegistrationTestStore(t)
+	cs := newCountingStore(db)
+	f := seedProviderPolicyFixture(t, db)
+	ctx, cancel := context.WithTimeout(t.Context(), 60*time.Second)
+	defer cancel()
+	platform := store.Scope{Platform: true}
+
+	provP := ids.New(ids.ModelGatewayProvider)
+	provQ := ids.New(ids.ModelGatewayProvider)
+	require.NoError(t, db.WithScopeTx(ctx, platform, func(_ *sqlc.Queries, tx pgx.Tx) error {
+		for _, p := range []struct{ id, name string }{
+			{provP, "Concurrent Prov P"},
+			{provQ, "Concurrent Prov Q"},
+		} {
+			infSec := ids.New(ids.Secret)
+			mgmtSec := ids.New(ids.Secret)
+			for _, sec := range []struct{ id, purpose string }{
+				{infSec, domain.SecretPurposeBackendInference},
+				{mgmtSec, domain.SecretPurposeBackendManagement},
+			} {
+				if _, err := tx.Exec(ctx, `INSERT INTO secrets (id, tenant_id, scope, project_id, owner_id, name, type, env_name, file_name, description, value_enc, last4, purpose)
+					VALUES ($1,$2,'tenant','','',$3,'api_key','','','','enc','0000',$4)`,
+					sec.id, f.tenantA, p.id+"."+sec.purpose, sec.purpose); err != nil {
+					return err
+				}
+			}
+			if _, err := tx.Exec(ctx, `INSERT INTO model_gateway_providers
+				(id, tenant_id, plugin_key, provider_kind, name, inference_base_url, inference_secret_id, management_base_url, management_secret_id, status)
+				VALUES ($1,$2,'new-api','external_connector',$3,'https://gw.example.com',$4,'https://gw.example.com',$5,'active')`,
+				p.id, f.tenantA, p.name, infSec, mgmtSec); err != nil {
+				return err
+			}
+			if _, err := tx.Exec(ctx, `INSERT INTO model_catalog_entries
+				(id, tenant_id, provider_id, backend_model, backend_route_ref, model_slug, display_name, protocols, source, enabled)
+				VALUES ($1,$2,$3,'shared-model','','shared-model','Shared Model',ARRAY['chat'],'manual',true)`,
+				ids.New(ids.ModelCatalogEntry), f.tenantA, p.id); err != nil {
+				return err
+			}
+		}
+		return nil
+	}))
+
+	adminCtx := tenantUserCtx(ctx, f.tenantA, f.adminA, authz.TenantAdmin)
+	rgSvcDB := NewModelRouteGroupService(db, audit.NewRecorder(clock.Real{}), clock.Real{})
+	gwSvc := NewModelGatewayService(cs, audit.NewRecorder(clock.Real{}), testSecretBox(t))
+
+	name := "Concurrent Publish Group"
+	slug := "conc-pub-model"
+	strategy := domain.RouteStrategyOrder
+	enabled := true
+	membersP := []domain.RouteMember{{ProviderID: provP, BackendModel: "shared-model", Protocol: "chat", Enabled: &enabled, Priority: 1, Weight: 1}}
+	created, err := rgSvcDB.Create(adminCtx, RouteGroupInput{
+		Name:      &name,
+		ModelSlug: &slug,
+		Strategy:  &strategy,
+		Members:   &membersP,
+		Publish:   true,
+	})
+	require.NoError(t, err)
+	require.NotEmpty(t, created.PublishedRevisionID)
+	rev1ID := created.PublishedRevisionID
+
+	membersQ := []domain.RouteMember{{ProviderID: provQ, BackendModel: "shared-model", Protocol: "chat", Enabled: &enabled, Priority: 1, Weight: 1}}
+	updated, err := rgSvcDB.Update(adminCtx, created.ID, RouteGroupInput{
+		Members:         &membersQ,
+		ExpectedVersion: &created.DraftVersion,
+	})
+	require.NoError(t, err)
+
+	var (
+		publishedMidPreview atomic.Bool
+		rev2ID              string
+		publishErr          error
+	)
+	cs.setAfterQuery(func(qName string) {
+		if qName == "ListAllModelRouteGroups" && publishedMidPreview.CompareAndSwap(false, true) {
+			_, r2, err := rgSvcDB.Publish(adminCtx, updated.ID, updated.DraftVersion)
+			publishErr = err
+			if r2 != nil {
+				rev2ID = r2.ID
+			}
+		}
+	})
+	defer cs.setAfterQuery(nil)
+
+	prev, err := gwSvc.PreviewDeleteProvider(adminCtx, provP)
+	require.NoError(t, err)
+	require.True(t, publishedMidPreview.Load(), "concurrent publish hook must run mid-preview")
+	require.NoError(t, publishErr, "concurrent publish must succeed without blocking on read-only preview")
+	require.NotEmpty(t, rev2ID)
+	require.NotEqual(t, rev1ID, rev2ID)
+
+	require.Len(t, prev.AffectedRouteGroups, 1, "group whose R1 referenced provider P must remain reported despite concurrent publish to R2")
+	assert.Equal(t, created.ID, prev.AffectedRouteGroups[0].ID)
+	assert.True(t, prev.AffectedRouteGroups[0].Published)
+	assert.False(t, prev.AffectedRouteGroups[0].WillDisable)
+	assert.Equal(t, 1, prev.AffectedRouteGroups[0].RemainingMemberCount)
+
+	var currentPubRev string
+	require.NoError(t, db.WithScopeTx(ctx, store.Scope{TenantID: f.tenantA, ReadOnly: true}, func(_ *sqlc.Queries, tx pgx.Tx) error {
+		return tx.QueryRow(ctx, `SELECT published_revision_id FROM model_route_groups WHERE id = $1`, created.ID).Scan(&currentPubRev)
+	}))
+	assert.Equal(t, rev2ID, currentPubRev)
 }
 
 func TestRuntimeRolloutViewAndSweepersIntegration(t *testing.T) {
@@ -1068,9 +1364,17 @@ func TestRuntimeRolloutViewAndSweepersIntegration(t *testing.T) {
 	assert.Equal(t, 0, cs.metrics.countOf("SetNodeSettingsHash"), "must not update nodes one-by-one")
 	assert.Equal(t, 1, cs.metrics.countOf("BatchSetNodeSettingsHash"), "must batch update all 12 nodes in 1 query")
 
-	var staleCount int
-	require.NoError(t, db.Pool().QueryRow(ctx, `SELECT count(*) FROM target_nodes WHERE target_id = $1 AND node_settings_hash = 'stale'`, targetID).Scan(&staleCount))
-	assert.Equal(t, 0, staleCount, "all 12 online nodes must have updated settings hash")
+	_, expectedHash, err := nodeSettingsMessage(domain.DefaultImageBuildSettings())
+	require.NoError(t, err)
+	var totalCount, matchingHashCount int
+	require.NoError(t, db.WithScopeTx(ctx, store.Scope{Platform: true, ReadOnly: true}, func(_ *sqlc.Queries, tx pgx.Tx) error {
+		return tx.QueryRow(ctx,
+			`SELECT count(*), count(*) FILTER (WHERE node_settings_hash = $2) FROM target_nodes WHERE target_id = $1`,
+			targetID, expectedHash,
+		).Scan(&totalCount, &matchingHashCount)
+	}))
+	assert.Equal(t, 12, totalCount, "platform-scoped check must observe all 12 target_nodes rows")
+	assert.Equal(t, 12, matchingHashCount, "all 12 online nodes must have the synced settings hash")
 
 	t.Logf("BENCH Win5 RolloutView & NodeSettingsSync: view(N=%d)=%v (1 batch SQL) NodeSettingsSync(N=12)=%v (1 batch SQL)",
 		numInsts, viewDur, nodeDur)

@@ -1304,6 +1304,48 @@ func (q *Queries) ListModelRouteRevisions(ctx context.Context, arg ListModelRout
 	return items, nil
 }
 
+const listModelRouteRevisionsByIDs = `-- name: ListModelRouteRevisionsByIDs :many
+SELECT id, tenant_id, route_group_id, revision_no, strategy_snapshot, members_snapshot, published_by, published_at, created_at, updated_at FROM model_route_revisions
+WHERE tenant_id = $1
+  AND id = ANY($2::text[])
+`
+
+type ListModelRouteRevisionsByIDsParams struct {
+	TenantID string
+	Ids      []string
+}
+
+func (q *Queries) ListModelRouteRevisionsByIDs(ctx context.Context, arg ListModelRouteRevisionsByIDsParams) ([]ModelRouteRevision, error) {
+	rows, err := q.db.Query(ctx, listModelRouteRevisionsByIDs, arg.TenantID, arg.Ids)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []ModelRouteRevision{}
+	for rows.Next() {
+		var i ModelRouteRevision
+		if err := rows.Scan(
+			&i.ID,
+			&i.TenantID,
+			&i.RouteGroupID,
+			&i.RevisionNo,
+			&i.StrategySnapshot,
+			&i.MembersSnapshot,
+			&i.PublishedBy,
+			&i.PublishedAt,
+			&i.CreatedAt,
+			&i.UpdatedAt,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
 const listPublishedModelRouteRevisions = `-- name: ListPublishedModelRouteRevisions :many
 SELECT r.id, r.tenant_id, r.route_group_id, r.revision_no, r.strategy_snapshot, r.members_snapshot, r.published_by, r.published_at, r.created_at, r.updated_at FROM model_route_revisions r
 JOIN model_route_groups g ON g.tenant_id = r.tenant_id AND g.published_revision_id = r.id

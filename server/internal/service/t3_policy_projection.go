@@ -332,16 +332,40 @@ func (p *t3PolicyPlatformCache) preloadRuntimeVersions(ctx context.Context, q *s
 	return nil
 }
 
+func (p *t3PolicyPlatformCache) preloadRuntimeVariants(ctx context.Context, q *sqlc.Queries, ids []string) error {
+	var missing []string
+	for _, id := range ids {
+		if id == "" {
+			continue
+		}
+		if _, ok := p.runtimeVariants[id]; !ok {
+			missing = append(missing, id)
+		}
+	}
+	if len(missing) == 0 {
+		return nil
+	}
+	for _, id := range missing {
+		p.runtimeVariants[id] = nil
+	}
+	rows, err := q.ListRuntimeVersionVariantsByIDs(ctx, missing)
+	if err != nil {
+		return err
+	}
+	for _, v := range rows {
+		p.runtimeVariants[v.RuntimeVersionID] = append(p.runtimeVariants[v.RuntimeVersionID], v)
+	}
+	return nil
+}
+
 func (p *t3PolicyPlatformCache) getRuntimeVariants(ctx context.Context, q *sqlc.Queries, rvID string) ([]sqlc.RuntimeVersionVariant, error) {
 	if variants, ok := p.runtimeVariants[rvID]; ok {
 		return variants, nil
 	}
-	variants, err := q.ListRuntimeVersionVariants(ctx, rvID)
-	if err != nil {
+	if err := p.preloadRuntimeVariants(ctx, q, []string{rvID}); err != nil {
 		return nil, err
 	}
-	p.runtimeVariants[rvID] = variants
-	return variants, nil
+	return p.runtimeVariants[rvID], nil
 }
 
 func (p *t3PolicyPlatformCache) getReadyArtifacts(ctx context.Context, q *sqlc.Queries, platforms []string) (map[string][]sqlc.AgentArtifact, error) {
@@ -515,6 +539,27 @@ func newT3PolicyTenantCache(ctx context.Context, q *sqlc.Queries, tenantID strin
 	}
 
 	if err := plat.preloadRuntimeVersions(ctx, q, rtIDs); err != nil {
+		return nil, err
+	}
+	var variantRTIDs []string
+	seenVariantRT := map[string]struct{}{}
+	for _, inst := range rows {
+		rtID := effectiveInstanceRuntimeVersionID(inst)
+		if rtID == "" {
+			continue
+		}
+		rv, ok := plat.runtimeVersions[rtID]
+		if !ok || !rv.found {
+			continue
+		}
+		if inst.Image != rv.row.ImageRef || inst.SandboxImage.Valid || inst.CustomImageID.Valid || inst.CustomImageBuildID.Valid {
+			if _, seen := seenVariantRT[rtID]; !seen {
+				seenVariantRT[rtID] = struct{}{}
+				variantRTIDs = append(variantRTIDs, rtID)
+			}
+		}
+	}
+	if err := plat.preloadRuntimeVariants(ctx, q, variantRTIDs); err != nil {
 		return nil, err
 	}
 

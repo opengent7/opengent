@@ -729,6 +729,30 @@ func (s *LLMUsageService) RollupPeriod(ctx context.Context, tenantID string, sta
 	return n, nil
 }
 
+const maxPlatformPruneBatches = 200
+
+func pruneBatchedLimit(ctx context.Context, s Store, scope store.Scope, maxBatches int, step func(q *sqlc.Queries) (int64, error)) (int64, error) {
+	var total int64
+	for range maxBatches {
+		if ctx.Err() != nil {
+			return total, ctx.Err()
+		}
+		var n int64
+		if err := s.WithScope(ctx, scope, func(q *sqlc.Queries) error {
+			var err error
+			n, err = step(q)
+			return err
+		}); err != nil {
+			return total, err
+		}
+		total += n
+		if n < pruneBatchLimit {
+			break
+		}
+	}
+	return total, nil
+}
+
 func (s *LLMUsageService) PruneUsage(ctx context.Context, now time.Time) (int64, error) {
 	var total int64
 	evBefore := ts(now.Add(-UsageEventRetention))
@@ -748,7 +772,7 @@ func (s *LLMUsageService) PruneUsage(ctx context.Context, now time.Time) (int64,
 		{"payloads", func(q *sqlc.Queries) (int64, error) { return q.PruneExpiredLLMRequestPayloadsPlatform(ctx, nowTS) }},
 	}
 	for _, step := range steps {
-		n, err := pruneBatched(ctx, s.store, sc, step.run)
+		n, err := pruneBatchedLimit(ctx, s.store, sc, maxPlatformPruneBatches, step.run)
 		total += n
 		if err != nil {
 			return total, fmt.Errorf("prune model usage %s: %w", step.name, err)

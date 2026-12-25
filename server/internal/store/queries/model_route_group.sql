@@ -151,6 +151,11 @@ ORDER BY revision_no DESC LIMIT sqlc.arg('page_limit');
 -- name: GetModelRouteRevision :one
 SELECT * FROM model_route_revisions WHERE tenant_id = $1 AND route_group_id = $2 AND id = $3;
 
+-- name: ListModelRouteRevisionsByIDs :many
+SELECT * FROM model_route_revisions
+WHERE tenant_id = sqlc.arg('tenant_id')
+  AND id = ANY(sqlc.arg('ids')::text[]);
+
 -- name: ListPublishedModelRouteRevisions :many
 SELECT r.* FROM model_route_revisions r
 JOIN model_route_groups g ON g.tenant_id = r.tenant_id AND g.published_revision_id = r.id
