@@ -4,14 +4,15 @@ import (
 	"archive/zip"
 	"bytes"
 	"context"
+	"encoding/json"
+	"errors"
 	"fmt"
-	"io"
 	"net/http"
 	"net/http/httptest"
 	"reflect"
-	"runtime"
+	"slices"
 	"strings"
-	"sync/atomic"
+	"sync"
 	"testing"
 	"time"
 
@@ -108,17 +109,53 @@ func TestListAndGetInstanceUseSingleSnapshotFastPath(t *testing.T) {
 	}
 }
 
+type handlerExportAuditRec struct {
+	result string
+	phase  string
+}
+
 type handlerExportDB struct {
 	totalAudits int
 	now         pgtype.Timestamptz
-	auditCalls  atomic.Int64
+	mu          sync.Mutex
+	audits      []handlerExportAuditRec
 }
 
-func (d *handlerExportDB) Exec(_ context.Context, query string, _ ...any) (pgconn.CommandTag, error) {
+func (d *handlerExportDB) Exec(_ context.Context, query string, args ...any) (pgconn.CommandTag, error) {
 	if strings.Contains(query, "-- name: InsertAuditLog ") {
-		d.auditCalls.Add(1)
+		rec := handlerExportAuditRec{}
+		if len(args) >= 12 {
+			if r, ok := args[11].(string); ok {
+				rec.result = r
+			}
+		}
+		if len(args) >= 11 {
+			if raw, ok := args[10].([]byte); ok {
+				var p map[string]any
+				if json.Unmarshal(raw, &p) == nil {
+					if ph, ok := p["phase"].(string); ok {
+						rec.phase = ph
+					}
+				}
+			}
+		}
+		d.mu.Lock()
+		d.audits = append(d.audits, rec)
+		d.mu.Unlock()
 	}
 	return pgconn.NewCommandTag("INSERT 0 1"), nil
+}
+
+func (d *handlerExportDB) auditSnapshot() []handlerExportAuditRec {
+	d.mu.Lock()
+	defer d.mu.Unlock()
+	return slices.Clone(d.audits)
+}
+
+func (d *handlerExportDB) resetAudits() {
+	d.mu.Lock()
+	d.audits = nil
+	d.mu.Unlock()
 }
 
 type handlerEmptyRows struct {
@@ -224,7 +261,45 @@ func (s *handlerExportStore) WithScopeTx(_ context.Context, _ store.Scope, fn fu
 	return fn(sqlc.New(s.db), nil)
 }
 
-func TestExportTenantDataStreamingAndDisconnectZeroGoroutineLeak(t *testing.T) {
+type failingFinalWriteResponseWriter struct {
+	header      http.Header
+	status      int
+	buf         bytes.Buffer
+	failOnEOCD  bool
+	failOnFlush bool
+	writeErr    error
+	flushErr    error
+}
+
+func newFailingFinalWriteResponseWriter(failOnEOCD, failOnFlush bool) *failingFinalWriteResponseWriter {
+	return &failingFinalWriteResponseWriter{
+		header:      make(http.Header),
+		failOnEOCD:  failOnEOCD,
+		failOnFlush: failOnFlush,
+		writeErr:    errors.New("simulated client broken pipe on central directory"),
+		flushErr:    errors.New("simulated client broken pipe on final flush"),
+	}
+}
+
+func (w *failingFinalWriteResponseWriter) Header() http.Header { return w.header }
+
+func (w *failingFinalWriteResponseWriter) WriteHeader(code int) { w.status = code }
+
+func (w *failingFinalWriteResponseWriter) Write(p []byte) (int, error) {
+	if w.failOnEOCD && bytes.Contains(p, []byte("PK\x05\x06")) {
+		return 0, w.writeErr
+	}
+	return w.buf.Write(p)
+}
+
+func (w *failingFinalWriteResponseWriter) FlushError() error {
+	if w.failOnFlush {
+		return w.flushErr
+	}
+	return nil
+}
+
+func TestExportTenantDataStreamingAndFinalWriteFailureAudit(t *testing.T) {
 	now := time.Date(2026, 12, 25, 12, 0, 0, 0, time.UTC)
 	db := &handlerExportDB{totalAudits: 5000, now: pgtype.Timestamptz{Time: now, Valid: true}}
 	svc := service.NewTenantExportService(&handlerExportStore{db: db}, audit.NewRecorder(clocktest.New(now)), clocktest.New(now))
@@ -261,34 +336,45 @@ func TestExportTenantDataStreamingAndDisconnectZeroGoroutineLeak(t *testing.T) {
 	if _, err := zip.NewReader(bytes.NewReader(rec.Body.Bytes()), int64(rec.Body.Len())); err != nil {
 		t.Fatalf("invalid streamed zip: %v", err)
 	}
-	if db.auditCalls.Load() != 2 {
-		t.Fatalf("expected 2 audit records (started + completed), got %d", db.auditCalls.Load())
+	wantSuccess := []handlerExportAuditRec{
+		{result: audit.ResultSuccess, phase: "started"},
+		{result: audit.ResultSuccess, phase: "completed"},
+	}
+	if got := db.auditSnapshot(); !slices.Equal(got, wantSuccess) {
+		t.Fatalf("audits = %+v, want %+v", got, wantSuccess)
 	}
 
-	db.totalAudits = 200_000
-	runtime.GC()
-	baseG := runtime.NumGoroutine()
-	resp2, err := api.ExportTenantData(ctx, gen.ExportTenantDataRequestObject{})
+	db.resetAudits()
+	db.totalAudits = 200
+	respEOCD, err := api.ExportTenantData(ctx, gen.ExportTenantDataRequestObject{})
 	if err != nil {
-		t.Fatalf("ExportTenantData (disconnect): %v", err)
+		t.Fatalf("ExportTenantData (eocd fail): %v", err)
 	}
-	zipResp := resp2.(gen.ExportTenantData200ApplicationzipResponse)
-	buf := make([]byte, 128)
-	n, err := io.ReadFull(zipResp.Body, buf)
-	if err != nil || n != 128 {
-		t.Fatalf("ReadFull first 128 bytes: n=%d err=%v", n, err)
+	eocdWriter := newFailingFinalWriteResponseWriter(true, false)
+	if err := respEOCD.VisitExportTenantDataResponse(eocdWriter); !errors.Is(err, eocdWriter.writeErr) {
+		t.Fatalf("expected EOCD write error %v, got %v", eocdWriter.writeErr, err)
 	}
-	if err := zipResp.Body.(io.Closer).Close(); err != nil {
-		t.Fatalf("close body: %v", err)
+	wantFailed := []handlerExportAuditRec{
+		{result: audit.ResultSuccess, phase: "started"},
+		{result: audit.ResultFailure, phase: "failed"},
 	}
-	deadline := time.Now().Add(2 * time.Second)
-	for time.Now().Before(deadline) {
-		if runtime.NumGoroutine() <= baseG {
-			break
-		}
-		time.Sleep(10 * time.Millisecond)
+	if got := db.auditSnapshot(); !slices.Equal(got, wantFailed) {
+		t.Fatalf("EOCD failure audits = %+v, want %+v", got, wantFailed)
 	}
-	if afterG := runtime.NumGoroutine(); afterG > baseG {
-		t.Fatalf("goroutine leak after mid-stream client disconnect: before=%d after=%d", baseG, afterG)
+	if bytes.Contains(eocdWriter.buf.Bytes(), []byte(`"error"`)) {
+		t.Fatal("must not append JSON error payload to partial ZIP response")
+	}
+
+	db.resetAudits()
+	respFlush, err := api.ExportTenantData(ctx, gen.ExportTenantDataRequestObject{})
+	if err != nil {
+		t.Fatalf("ExportTenantData (flush fail): %v", err)
+	}
+	flushWriter := newFailingFinalWriteResponseWriter(false, true)
+	if err := respFlush.VisitExportTenantDataResponse(flushWriter); !errors.Is(err, flushWriter.flushErr) {
+		t.Fatalf("expected final flush error %v, got %v", flushWriter.flushErr, err)
+	}
+	if got := db.auditSnapshot(); !slices.Equal(got, wantFailed) {
+		t.Fatalf("final flush failure audits = %+v, want %+v", got, wantFailed)
 	}
 }

@@ -96,10 +96,11 @@ type routerPR9AuditRec struct {
 }
 
 type routerPR9ExportDB struct {
-	now           pgtype.Timestamptz
-	auditPageCall atomic.Int64
-	mu            sync.Mutex
-	audits        []routerPR9AuditRec
+	now            pgtype.Timestamptz
+	auditPageCall  atomic.Int64
+	failSecondPage bool
+	mu             sync.Mutex
+	audits         []routerPR9AuditRec
 }
 
 func (d *routerPR9ExportDB) Exec(_ context.Context, query string, args ...any) (pgconn.CommandTag, error) {
@@ -131,10 +132,17 @@ func (d *routerPR9ExportDB) Query(_ context.Context, query string, _ ...any) (pg
 	switch {
 	case strings.Contains(query, "-- name: ListAuditLogsPage "):
 		page := d.auditPageCall.Add(1)
-		if page >= 2 {
+		if d.failSecondPage && page >= 2 {
 			return nil, errors.New("simulated second-page database failure")
 		}
-		rows := make([]sqlc.AuditLog, 1000)
+		if !d.failSecondPage && page >= 2 {
+			return routerPR9EmptyRows{}, nil
+		}
+		count := 1000
+		if !d.failSecondPage {
+			count = 200
+		}
+		rows := make([]sqlc.AuditLog, count)
 		var rng uint64 = 0x9e3779b97f4a7c15
 		for i := range rows {
 			var b [128]byte
@@ -189,7 +197,7 @@ func (s *routerPR9Store) WithScopeTx(_ context.Context, _ store.Scope, fn func(*
 
 func TestExportTenantDataMidStreamDBErrorAbortsWithoutTrailingJSON(t *testing.T) {
 	now := time.Date(2026, 12, 25, 12, 0, 0, 0, time.UTC)
-	db := &routerPR9ExportDB{now: pgtype.Timestamptz{Time: now, Valid: true}}
+	db := &routerPR9ExportDB{now: pgtype.Timestamptz{Time: now, Valid: true}, failSecondPage: true}
 	api := &handler.API{
 		TenantExport: service.NewTenantExportService(&routerPR9Store{db: db}, audit.NewRecorder(clocktest.New(now)), clocktest.New(now)),
 	}
@@ -236,6 +244,72 @@ func TestExportTenantDataMidStreamDBErrorAbortsWithoutTrailingJSON(t *testing.T)
 		t.Fatal("truncated ZIP stream must not parse as a valid archive")
 	}
 
+	db.mu.Lock()
+	gotAudits := slices.Clone(db.audits)
+	db.mu.Unlock()
+	wantAudits := []routerPR9AuditRec{
+		{result: audit.ResultSuccess, phase: "started"},
+		{result: audit.ResultFailure, phase: "failed"},
+	}
+	if !slices.Equal(gotAudits, wantAudits) {
+		t.Fatalf("audits = %+v, want %+v", gotAudits, wantAudits)
+	}
+}
+
+type routerPR9FailEOCDResponseWriter struct {
+	header http.Header
+	status int
+	buf    bytes.Buffer
+}
+
+func (w *routerPR9FailEOCDResponseWriter) Header() http.Header { return w.header }
+
+func (w *routerPR9FailEOCDResponseWriter) WriteHeader(code int) { w.status = code }
+
+func (w *routerPR9FailEOCDResponseWriter) Write(p []byte) (int, error) {
+	if bytes.Contains(p, []byte("PK\x05\x06")) {
+		return 0, errors.New("broken pipe on final EOCD write")
+	}
+	return w.buf.Write(p)
+}
+
+func TestExportTenantDataRouterFinalEOCDWriteFailureAbortsWithoutJSON(t *testing.T) {
+	now := time.Date(2026, 12, 25, 12, 0, 0, 0, time.UTC)
+	db := &routerPR9ExportDB{now: pgtype.Timestamptz{Time: now, Valid: true}, failSecondPage: false}
+	api := &handler.API{
+		TenantExport: service.NewTenantExportService(&routerPR9Store{db: db}, audit.NewRecorder(clocktest.New(now)), clocktest.New(now)),
+	}
+	h, err := NewHandler(slog.New(slog.DiscardHandler), api, Options{
+		Authenticator: routerPR9Auth{},
+		Tenants:       routerPR9TenantResolver{},
+	})
+	if err != nil {
+		t.Fatalf("NewHandler: %v", err)
+	}
+
+	req := httptest.NewRequestWithContext(t.Context(), http.MethodGet, BaseURL+"/tenants/acme/export", nil)
+	req.Header.Set("Authorization", "Bearer test-token")
+	rw := &routerPR9FailEOCDResponseWriter{header: make(http.Header)}
+
+	var panicked any
+	func() {
+		defer func() { panicked = recover() }()
+		h.ServeHTTP(rw, req)
+	}()
+	if panicked != http.ErrAbortHandler {
+		t.Fatalf("expected panic(http.ErrAbortHandler) on committed stream write error, got %v", panicked)
+	}
+	if rw.status != http.StatusOK {
+		t.Fatalf("status = %d, want 200", rw.status)
+	}
+	if !bytes.HasPrefix(rw.buf.Bytes(), []byte("PK\x03\x04")) {
+		t.Fatalf("expected partial ZIP bytes before EOCD failure, got %d bytes", rw.buf.Len())
+	}
+	for _, forbidden := range []string{`"error"`, `"INTERNAL"`, `"request failed"`} {
+		if bytes.Contains(rw.buf.Bytes(), []byte(forbidden)) {
+			t.Fatalf("must not append JSON (%s) after EOCD failure", forbidden)
+		}
+	}
 	db.mu.Lock()
 	gotAudits := slices.Clone(db.audits)
 	db.mu.Unlock()

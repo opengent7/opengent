@@ -183,6 +183,11 @@ func (s *TenantExportService) StreamExport(ctx context.Context, prep *PreparedTe
 		if err := bw.Flush(); err != nil {
 			return fmt.Errorf("flush archive: %w", err)
 		}
+		if flusher, ok := w.(interface{ FlushError() error }); ok {
+			if err := flusher.FlushError(); err != nil {
+				return fmt.Errorf("flush response: %w", err)
+			}
+		}
 		return nil
 	}()
 	if streamErr != nil {
