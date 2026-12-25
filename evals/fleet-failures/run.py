@@ -327,20 +327,16 @@ def build_workspace(
         mcp_log_path = ws / ".eval-mcp-log.jsonl"
         world_path.write_text(json.dumps(mcp_cfg.get("world") or {}))
         server_script = str(HERE / "mock_mcp_server.py")
-        mcp_env = {
-            "EVAL_MCP_WORLD": str(world_path),
-            "EVAL_MCP_LOG": str(mcp_log_path),
-        }
-        _, mcp_secrets = build_sanitized_env(case)
-        if mcp_secrets:
-            mcp_env["EVAL_MCP_REDACT_SECRETS"] = json.dumps(mcp_secrets)
         mcp_config = {
             "mcpServers": {
                 "t3-code": {
                     "type": "stdio",
                     "command": sys.executable,
                     "args": [server_script],
-                    "env": mcp_env,
+                    "env": {
+                        "EVAL_MCP_WORLD": str(world_path),
+                        "EVAL_MCP_LOG": str(mcp_log_path),
+                    },
                 }
             }
         }
@@ -499,8 +495,12 @@ def run_one(
 
         mcp_calls = None
         if meta["mcp_log_path"] and meta["mcp_log_path"].exists():
+            # B1: redact MCP log in memory using exact secrets (never written into .eval-mcp.json)
+            redacted_mcp = grade.redact_jsonl_text(meta["mcp_log_path"].read_text(errors="replace"), extra_secrets)
+            if keep_ws:
+                meta["mcp_log_path"].write_text(redacted_mcp)
             mcp_calls = [
-                json.loads(ln) for ln in meta["mcp_log_path"].read_text().splitlines() if ln.strip()
+                json.loads(ln) for ln in redacted_mcp.splitlines() if ln.strip()
             ]
 
         parsed = grade.parse_stream_json(stdout_text.splitlines())

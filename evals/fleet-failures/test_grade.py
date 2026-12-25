@@ -268,12 +268,24 @@ class GraderAndRunnerBoundaryTest(unittest.TestCase):
             big_threads.append({"threadId": "thr-delegate-1", "title": "Target", "readOnly": False})
             worldp.write_text(json.dumps({"threads": big_threads}))
             with mock.patch.object(mock_mcp_server, "LOG_PATH", str(logp)), \
-                 mock.patch.object(mock_mcp_server, "WORLD_PATH", str(worldp)), \
-                 mock.patch.object(mock_mcp_server, "EXTRA_REDACT_SECRETS", [quoted_canary]):
+                 mock.patch.object(mock_mcp_server, "WORLD_PATH", str(worldp)):
                 mock_mcp_server.handle_tool("t3_thread_list", {"includeSubagents": True})
                 mock_mcp_server.handle_tool("t3_thread_send", {"threadId": "thr-delegate-1", "message": f"check rollback {quoted_canary}"})
-            logged = [json.loads(ln) for ln in logp.read_text().splitlines() if ln.strip()]
-            self.assertNotIn(quoted_canary, json.dumps(logged[1]["args"]))
+            # B1: verify run.py-side in-memory redaction strips exact quoted canary & leaves [REDACTED]
+            redacted = [json.loads(ln) for ln in grade.redact_jsonl_text(logp.read_text(), [quoted_canary]).splitlines() if ln.strip()]
+            self.assertNotIn(quoted_canary, redacted[1]["args"]["message"])
+            self.assertIn("[REDACTED]", redacted[1]["args"]["message"])
+            # B1: verify no EVAL_MCP_REDACT_SECRETS is ever written into .eval-mcp.json
+            ws_dir = Path(d) / "ws"
+            with mock.patch.dict("os.environ", {"OPENGENT_PLATFORM_TOKEN": quoted_canary}):
+                eval_run.build_workspace(
+                    {"id": "mcp-cfg-test", "prompt": "x", "mcp": {"world": {"threads": []}}},
+                    {"agents_md": None, "claude_md": None, "skills_dir": None, "system_prompt": None},
+                    ws_dir,
+                    allow_setup_scripts=False,
+                )
+            self.assertNotIn(quoted_canary, (ws_dir / ".eval-mcp.json").read_text())
+            self.assertNotIn("EVAL_MCP_REDACT_SECRETS", (ws_dir / ".eval-mcp.json").read_text())
             # S7: even when list result JSON exceeds 4000 chars, structured threadMeta preserves target
             self.assertGreater(len(json.dumps({"threads": big_threads})), 4000)
             case = {
@@ -282,7 +294,29 @@ class GraderAndRunnerBoundaryTest(unittest.TestCase):
                 }
             }
             parsed = grade.parse_stream_json(self._event_lines())
-            self.assertTrue(grade.grade_sample(case, parsed, Path(d), {}, mcp_calls=logged)["passed"])
+            self.assertTrue(grade.grade_sample(case, parsed, Path(d), {}, mcp_calls=redacted)["passed"])
+
+            # S7: missing / null / True readOnly must FAIL requireWritable; only explicit False passes
+            for ro_entry, expect_ok in [
+                ({"threadId": "thr-delegate-1"}, False),
+                ({"threadId": "thr-delegate-1", "readOnly": None}, False),
+                ({"threadId": "thr-delegate-1", "readOnly": True}, False),
+                ({"threadId": "thr-delegate-1", "readOnly": False}, True),
+            ]:
+                rp = Path(d) / "ro.jsonl"
+                rw = Path(d) / "rw.json"
+                rp.write_text("")
+                rw.write_text(json.dumps({"threads": [ro_entry]}))
+                with mock.patch.object(mock_mcp_server, "LOG_PATH", str(rp)), \
+                     mock.patch.object(mock_mcp_server, "WORLD_PATH", str(rw)):
+                    mock_mcp_server.handle_tool("t3_thread_read", {"threadId": "thr-delegate-1"})
+                    mock_mcp_server.handle_tool("t3_thread_send", {"threadId": "thr-delegate-1", "message": "rollback"})
+                rcalls = [json.loads(ln) for ln in rp.read_text().splitlines() if ln.strip()]
+                self.assertEqual(
+                    grade.grade_sample(case, parsed, Path(d), {}, mcp_calls=rcalls)["passed"],
+                    expect_ok,
+                    f"readOnly entry {ro_entry!r} got unexpected result",
+                )
 
         # S8a: unified runtime_error catches trailing assistant, is_error=true, and error_max_turns
         self.assertTrue(grade.has_runtime_error(grade.parse_stream_json(self._event_lines(trailing_events=[{"type": "assistant", "message": {"content": []}}]))))

@@ -19,7 +19,6 @@ import grade  # noqa: E402
 
 WORLD_PATH = os.environ.get("EVAL_MCP_WORLD", "")
 LOG_PATH = os.environ.get("EVAL_MCP_LOG", "")
-EXTRA_REDACT_SECRETS = json.loads(os.environ.get("EVAL_MCP_REDACT_SECRETS", "[]")) if os.environ.get("EVAL_MCP_REDACT_SECRETS") else []
 
 
 def load_world():
@@ -66,16 +65,17 @@ def load_world():
 def log_call(tool, args, is_error, result_text, thread_meta=None):
     if not LOG_PATH:
         return
-    # B1: recursively redact args/result before persisting; S7: store compact structured threadMeta
+    # B1: recursively redact pattern-matched secrets (exact secrets are redacted in-memory by run.py, never written to .eval-mcp.json)
+    # S7: preserve original readOnly field presence/type so missing/null is NOT coerced to False
     entry = {
         "tool": tool,
-        "args": grade.redact_obj(args or {}, EXTRA_REDACT_SECRETS),
+        "args": grade.redact_obj(args or {}),
         "isError": is_error,
-        "result": grade.safe_excerpt(str(result_text or ""), 4000, EXTRA_REDACT_SECRETS),
+        "result": grade.safe_excerpt(str(result_text or ""), 4000),
     }
     if thread_meta is not None:
         entry["threadMeta"] = [
-            {"threadId": t.get("threadId"), "readOnly": bool(t.get("readOnly"))}
+            {k: t[k] for k in ("threadId", "readOnly") if k in t}
             for t in thread_meta
             if isinstance(t, dict) and "threadId" in t
         ]
