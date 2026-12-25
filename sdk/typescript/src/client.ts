@@ -202,6 +202,7 @@ export class Session {
   private _sid?: string;
   refreshToken?: string;
   private tokenEpoch = 0;
+  private loginGeneration = 0;
   private refreshing?: Promise<boolean>;
   private refreshAbort?: AbortController;
   private authCookieQueue: Promise<void> = Promise.resolve();
@@ -256,6 +257,11 @@ export class Session {
   }
 
   invalidateSession(): number {
+    this.loginGeneration += 1;
+    return this.advanceTokenEpoch();
+  }
+
+  private advanceTokenEpoch(): number {
     this.tokenEpoch += 1;
     this.refreshing = undefined;
     this.refreshAbort?.abort();
@@ -320,8 +326,39 @@ export class Session {
     return typeof lang === "function" ? lang() : lang;
   }
 
+  runLogin(
+    request: (headers: Record<string, string>, signal?: AbortSignal) => Promise<Tokens>,
+  ): Promise<Tokens> {
+    if (this.accessToken || this.refreshToken) this.accessToken = undefined;
+    const generation = this.loginGeneration;
+    const checkGeneration = () => {
+      if (generation !== this.loginGeneration) {
+        throw new DOMException("Login superseded by a session change", "AbortError");
+      }
+    };
+    const runWithLock =
+      this.options.withRefreshLock ?? (<T>(fn: (signal?: AbortSignal) => Promise<T>) => fn());
+    return this.runCookieAuth((headers) => {
+      checkGeneration();
+      return runWithLock(async (signal) => {
+        signal?.throwIfAborted();
+        checkGeneration();
+        const tokens = await request(headers, signal);
+        signal?.throwIfAborted();
+        if (generation === this.loginGeneration) this.commitTokens(tokens);
+        return tokens;
+      });
+    });
+  }
+
   setTokens(tokens: Tokens): void {
-    this.accessToken = tokens.accessToken;
+    this.loginGeneration += 1;
+    this.commitTokens(tokens);
+  }
+
+  private commitTokens(tokens: Tokens): void {
+    this.replaceAccessToken(tokens.accessToken);
+    this.advanceTokenEpoch();
     this.refreshToken = tokens.refreshToken;
     this.options.onTokens?.(tokens);
   }
@@ -593,6 +630,7 @@ export class Session {
     this._subject = undefined;
     this._sid = undefined;
     this.refreshToken = undefined;
+    this.loginGeneration += 1;
     this.tokenEpoch += 1;
     if (this.options.onSessionChanged) {
       this.options.onSessionChanged();
@@ -671,6 +709,7 @@ export class Session {
                 this._subject = undefined;
                 this._sid = undefined;
                 this.refreshToken = undefined;
+                this.loginGeneration += 1;
                 this.tokenEpoch += 1;
                 this.options.onSessionExpired?.();
               }
@@ -767,29 +806,19 @@ export function createClient(options: ClientOptions = {}): OpenGentClient {
     session,
     setTokens: (t: Tokens) => session.setTokens(t),
     async login(email: string, password: string, device?: string): Promise<Tokens> {
-      if (session.accessToken || session.refreshToken) session.accessToken = undefined;
-      const runWithLock =
-        options.withRefreshLock ?? (<T>(fn: (signal?: AbortSignal) => Promise<T>) => fn());
-      return session.runCookieAuth((cookieHeaders) =>
-        runWithLock(async (lockSignal) => {
-          lockSignal?.throwIfAborted();
-          const epoch = session.currentEpoch;
-          const res = (await call("post", operations.auth.login.path, {
-            signal: lockSignal,
-            headers: cookieHeaders,
-            body: {
-              email,
-              password,
-              device,
-              refresh_token_delivery: options.credentials === "include" ? "cookie" : "body",
-            },
-          })) as { access_token: string; refresh_token?: string };
-          lockSignal?.throwIfAborted();
-          const tokens = { accessToken: res.access_token, refreshToken: res.refresh_token };
-          if (session.currentEpoch === epoch) session.setTokens(tokens);
-          return tokens;
-        }),
-      );
+      return session.runLogin(async (cookieHeaders, lockSignal) => {
+        const res = (await call("post", operations.auth.login.path, {
+          signal: lockSignal,
+          headers: cookieHeaders,
+          body: {
+            email,
+            password,
+            device,
+            refresh_token_delivery: options.credentials === "include" ? "cookie" : "body",
+          },
+        })) as { access_token: string; refresh_token?: string };
+        return { accessToken: res.access_token, refreshToken: res.refresh_token };
+      });
     },
   });
   return client;

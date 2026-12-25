@@ -2039,3 +2039,73 @@ it("aborts an automatic refresh with delayed body without committing tokens or a
   expect(client.session.currentEpoch).toBe(epoch);
   expect(client.session.accessToken).toBe(token);
 });
+
+describe.each(["cookie queue", "cross-tab lock", "HTTP response"])(
+  "login waiting for %s",
+  (stage) => {
+    it.each(["invalidateSession", "setTokens"])(
+      "preserves the session after %s",
+      async (change) => {
+        let release!: () => void;
+        const gate = new Promise<void>((resolve) => {
+          release = resolve;
+        });
+        let entered!: () => void;
+        const ready = new Promise<void>((resolve) => {
+          entered = resolve;
+        });
+        const wait = () => {
+          entered();
+          return gate;
+        };
+        const onTokens = vi.fn();
+        const fetch = vi.fn(async () => {
+          if (stage === "HTTP response") await wait();
+          return json(200, { access_token: "stale", refresh_token: "stale-refresh" });
+        });
+        const client = createClient({
+          baseUrl: "https://og.test",
+          onTokens,
+          fetch,
+          withRefreshLock: async (run) => {
+            if (stage === "cross-tab lock") await wait();
+            return run();
+          },
+        });
+        const queued = stage === "cookie queue" ? client.session.runCookieAuth(wait) : undefined;
+        const login = client.login("user@example.com", "pw");
+        await ready;
+        if (change === "invalidateSession") client.session.invalidateSession();
+        else client.setTokens({ accessToken: "new", refreshToken: "new-refresh" });
+        const epoch = client.session.currentEpoch;
+        onTokens.mockClear();
+        release();
+        await queued;
+        if (stage === "HTTP response") await login;
+        else await expect(login).rejects.toMatchObject({ name: "AbortError" });
+        expect(fetch).toHaveBeenCalledTimes(stage === "HTTP response" ? 1 : 0);
+        expect(onTokens).not.toHaveBeenCalled();
+        expect(client.session.currentEpoch).toBe(epoch);
+        expect(client.session.accessToken).toBe(change === "setTokens" ? "new" : undefined);
+        expect(client.session.refreshToken).toBe(
+          change === "setTokens" ? "new-refresh" : undefined,
+        );
+      },
+    );
+  },
+);
+
+it("commits two queued logins in order when no external session change intervenes", async () => {
+  const onTokens = vi.fn();
+  const fetch = vi
+    .fn()
+    .mockResolvedValueOnce(json(200, { access_token: "first" }))
+    .mockResolvedValueOnce(json(200, { access_token: "second" }));
+  const client = createClient({ baseUrl: "https://og.test", fetch, onTokens });
+  await Promise.all([
+    client.login("first@example.com", "pw"),
+    client.login("second@example.com", "pw"),
+  ]);
+  expect(onTokens.mock.calls.map(([tokens]) => tokens.accessToken)).toEqual(["first", "second"]);
+  expect(client.session.accessToken).toBe("second");
+});
