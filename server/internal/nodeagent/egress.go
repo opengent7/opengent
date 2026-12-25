@@ -17,6 +17,10 @@ type AddrResolver interface {
 	InstanceAddr(ctx context.Context, instanceID, tenantID string) (netip.Addr, error)
 }
 
+type BatchAddrResolver interface {
+	InstanceAddrs(ctx context.Context, targets []docker.InstanceAddrTarget) (map[string]netip.Addr, error)
+}
+
 type EgressWriter struct {
 	Dir      string
 	Addr     AddrResolver
@@ -30,9 +34,44 @@ func (w *EgressWriter) Render(ctx context.Context, p *tunnelv1.EgressPolicy) (in
 }
 
 func (w *EgressWriter) RenderWith(ctx context.Context, p *tunnelv1.EgressPolicy, static map[string]netip.Addr) (int, error) {
+	var (
+		batchAddrs map[string]netip.Addr
+		usedBatch  bool
+	)
+	if batch, ok := w.Addr.(BatchAddrResolver); ok {
+		seen := make(map[docker.InstanceAddrTarget]struct{}, len(p.GetInstances()))
+		missing := make([]docker.InstanceAddrTarget, 0, len(p.GetInstances()))
+		for _, in := range p.GetInstances() {
+			id := in.GetInstanceId()
+			if id == "" {
+				continue
+			}
+			if _, ok := static[id]; ok {
+				continue
+			}
+			target := docker.InstanceAddrTarget{InstanceID: id, TenantID: in.GetTenantId()}
+			if _, dup := seen[target]; dup {
+				continue
+			}
+			seen[target] = struct{}{}
+			missing = append(missing, target)
+		}
+		if len(missing) > 0 {
+			var err error
+			batchAddrs, err = batch.InstanceAddrs(ctx, missing)
+			if err != nil {
+				return 0, err
+			}
+		}
+		usedBatch = true
+	}
 	file, err := egress.BuildPolicyFile(p, func(in *tunnelv1.EgressInstance) (netip.Addr, bool, error) {
 		if addr, ok := static[in.GetInstanceId()]; ok {
 			return addr, true, nil
+		}
+		if usedBatch {
+			addr, ok := batchAddrs[in.GetInstanceId()]
+			return addr, ok, nil
 		}
 		addr, err := w.Addr.InstanceAddr(ctx, in.GetInstanceId(), in.GetTenantId())
 		if errors.Is(err, docker.ErrNotFound) {

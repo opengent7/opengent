@@ -348,6 +348,7 @@ func prepare(ctx context.Context, a stepArgs, log io.Writer) error {
 	if a.baseCache != "" {
 		base, err = cachedBase(a.baseCache, a.baseImage, a.platform)
 		if err == nil {
+			ensureCachedBaseIndex(ctx, a.baseCache, a.baseImage, a.platform, base)
 			if err = activateBaseCache(a.base, a.baseCache, a.baseImage, a.platform, base); err == nil {
 				_, _ = fmt.Fprintf(log, "[prepare] reused cached base image %s\n", base.Digest)
 			}
@@ -364,7 +365,7 @@ func prepare(ctx context.Context, a stepArgs, log io.Writer) error {
 				_, err = writeLayout(filepath.Join(a.base, Layout), baseImg)
 				return err
 			}
-			return storeBaseCache(a.baseCache, a.baseImage, a.platform, baseImg, base)
+			return storeBaseCacheContext(ctx, a.baseCache, a.baseImage, a.platform, baseImg, base)
 		})
 		if err == nil && a.baseCache != "" {
 			err = activateBaseCache(a.base, a.baseCache, a.baseImage, a.platform, base)
@@ -536,6 +537,23 @@ func cachedBase(root, ref, platform string) (Base, error) {
 	return b, nil
 }
 
+func ensureCachedBaseIndex(ctx context.Context, root, ref, platform string, b Base) {
+	cacheDir := filepath.Join(root, "base", cacheKey(ref, platform))
+	indexPath := filepath.Join(cacheDir, BaseIndexFile)
+	if _, ok := LoadBaseIndex(indexPath, b.Digest, platform); ok {
+		return
+	}
+	img, err := openLayoutImage(filepath.Join(cacheDir, Layout), filepath.Join(cacheDir, Digest))
+	if err != nil {
+		return
+	}
+	idx, err := BaseIndex(ctx, img)
+	if err != nil {
+		return
+	}
+	_ = SaveBaseIndex(indexPath, b.Digest, platform, idx)
+}
+
 func activateBaseCache(baseDir, root, ref, platform string, b Base) error {
 	cacheDir := filepath.Join(root, "base", cacheKey(ref, platform))
 	if err := os.MkdirAll(baseDir, 0o755); err != nil { //nolint:gosec // trusted build volume
@@ -545,10 +563,19 @@ func activateBaseCache(baseDir, root, ref, platform string, b Base) error {
 	if err := os.Symlink(filepath.Join(cacheDir, Layout), filepath.Join(baseDir, Layout)); err != nil {
 		return err
 	}
+	_ = os.Remove(filepath.Join(baseDir, BaseIndexFile))
+	cacheIdx := filepath.Join(cacheDir, BaseIndexFile)
+	if _, err := os.Stat(cacheIdx); err == nil {
+		_ = os.Symlink(cacheIdx, filepath.Join(baseDir, BaseIndexFile))
+	}
 	return writePublic(filepath.Join(baseDir, Digest), []byte(b.Digest))
 }
 
 func storeBaseCache(root, ref, platform string, img v1.Image, b Base) error {
+	return storeBaseCacheContext(context.Background(), root, ref, platform, img, b)
+}
+
+func storeBaseCacheContext(ctx context.Context, root, ref, platform string, img v1.Image, b Base) error {
 	if err := os.MkdirAll(filepath.Join(root, "base"), 0o755); err != nil { //nolint:gosec // trusted build volume
 		return err
 	}
@@ -562,6 +589,9 @@ func storeBaseCache(root, ref, platform string, img v1.Image, b Base) error {
 	}
 	if err := writePublic(filepath.Join(tmp, Digest), []byte(b.Digest)); err != nil {
 		return err
+	}
+	if idx, err := BaseIndex(ctx, img); err == nil {
+		_ = SaveBaseIndex(filepath.Join(tmp, BaseIndexFile), b.Digest, platform, idx)
 	}
 	dst := filepath.Join(root, "base", cacheKey(ref, platform))
 	if err := os.Rename(tmp, dst); err != nil {
@@ -643,7 +673,14 @@ func check(ctx context.Context, a stepArgs, log io.Writer) error {
 	if err != nil {
 		return err
 	}
-	bidx, err := BaseIndex(ctx, baseImg)
+	baseDigestBytes, _ := os.ReadFile(filepath.Join(a.base, Digest)) //nolint:gosec // trusted base dir
+	baseDigest := strings.TrimSpace(string(baseDigestBytes))
+	if baseDigest == "" {
+		if d, derr := baseImg.Digest(); derr == nil {
+			baseDigest = d.String()
+		}
+	}
+	bidx, err := loadOrBuildBaseIndex(ctx, a.base, baseDigest, a.platform, baseImg)
 	if err != nil {
 		return fmt.Errorf("index the base image: %w", err)
 	}
