@@ -2,11 +2,12 @@ import { useState } from "react";
 import { Bar, BarChart, CartesianGrid, XAxis, YAxis } from "recharts";
 
 import {
+  CenteredAxisTick,
   type ChartConfig,
   ChartContainer,
   ChartTooltip,
   ChartTooltipContent,
-  computeMaxAxisTicks,
+  computeAxisTickLayout,
   EdgeAlignedAxisTick,
   EMPTY_GRID_COORDINATES,
   sampleAxisTickIndices,
@@ -17,7 +18,19 @@ const TREND_Y_AXIS_WIDTH = 32;
 const TREND_RESERVED_WIDTH = TREND_Y_AXIS_WIDTH + 10;
 const TREND_LABEL_WIDTH_PX = 58;
 const TREND_MAX_TICKS = 8;
+const CAPACITY_Y_AXIS_WIDTH = 96;
+const CAPACITY_RESERVED_WIDTH = CAPACITY_Y_AXIS_WIDTH + 10;
 const CAPACITY_Y_AXIS_MAX_TICKS = 6;
+const CAPACITY_WIDE_TICKS = [0, 25, 50, 75, 100];
+const CAPACITY_NARROW_TICKS = [0, 50, 100];
+const CAPACITY_COMPACT_TICKS = [0, 100];
+
+function selectCapacityPercentTicks(containerWidth: number): number[] {
+  const plotWidth = Math.max(0, containerWidth - CAPACITY_RESERVED_WIDTH);
+  if (plotWidth >= 260) return CAPACITY_WIDE_TICKS;
+  if (plotWidth >= 100) return CAPACITY_NARROW_TICKS;
+  return CAPACITY_COMPACT_TICKS;
+}
 
 export type TrendPoint = { day: string; hours: number };
 export type CapacityPoint = { name: string; cpu: number; memory: number };
@@ -33,9 +46,15 @@ export function DashboardTrendChart({
   ariaLabel: string;
   maxBarSize: number;
 }) {
-  const [maxTicks, setMaxTicks] = useState(2);
+  const [containerWidth, setContainerWidth] = useState(0);
   const indexedData = data.map((point, idx) => ({ ...point, idx }));
-  const xAxisTicks = sampleAxisTickIndices(data.length, maxTicks);
+  const xAxisLayout = computeAxisTickLayout({
+    count: data.length,
+    containerWidth,
+    reservedWidth: TREND_RESERVED_WIDTH,
+    labelWidthPx: TREND_LABEL_WIDTH_PX,
+    maxTicksCap: TREND_MAX_TICKS,
+  });
   const animationActive = data.length <= ANIMATION_POINT_LIMIT ? "auto" : false;
 
   return (
@@ -45,23 +64,17 @@ export function DashboardTrendChart({
       role="img"
       aria-label={ariaLabel}
       onResize={(width) => {
-        const next = computeMaxAxisTicks(
-          width,
-          TREND_RESERVED_WIDTH,
-          TREND_LABEL_WIDTH_PX,
-          TREND_MAX_TICKS,
-        );
-        setMaxTicks((prev) => (prev === next ? prev : next));
+        setContainerWidth((prev) => (prev === width ? prev : width));
       }}
     >
       <BarChart data={indexedData}>
         <CartesianGrid vertical={false} verticalCoordinatesGenerator={EMPTY_GRID_COORDINATES} />
         <XAxis
           dataKey="idx"
-          ticks={xAxisTicks}
+          ticks={xAxisLayout.ticks}
           interval={0}
           tickFormatter={(idx) => data[Number(idx)]?.day ?? ""}
-          tick={EdgeAlignedAxisTick}
+          tick={xAxisLayout.alignEdges ? EdgeAlignedAxisTick : CenteredAxisTick}
           tickLine={false}
           axisLine={false}
         />
@@ -96,19 +109,31 @@ export function DashboardCapacityChart({
   config: ChartConfig;
   ariaLabel: string;
 }) {
+  const [containerWidth, setContainerWidth] = useState(0);
   const indexedData = data.map((point, idx) => ({ ...point, idx }));
+  const xAxisTicks = selectCapacityPercentTicks(containerWidth);
   const yAxisTicks = sampleAxisTickIndices(data.length, CAPACITY_Y_AXIS_MAX_TICKS);
   const animationActive = data.length <= ANIMATION_POINT_LIMIT ? "auto" : false;
 
   return (
-    <ChartContainer config={config} className="h-48 w-full" role="img" aria-label={ariaLabel}>
+    <ChartContainer
+      config={config}
+      className="h-48 w-full"
+      role="img"
+      aria-label={ariaLabel}
+      onResize={(width) => {
+        setContainerWidth((prev) => (prev === width ? prev : width));
+      }}
+    >
       <BarChart data={indexedData} layout="vertical">
         <CartesianGrid horizontal={false} horizontalCoordinatesGenerator={EMPTY_GRID_COORDINATES} />
         <XAxis
           type="number"
           domain={[0, 100]}
-          unit="%"
+          ticks={xAxisTicks}
           interval={0}
+          tickFormatter={(value) => `${value}%`}
+          tick={EdgeAlignedAxisTick}
           tickLine={false}
           axisLine={false}
         />
@@ -120,7 +145,7 @@ export function DashboardCapacityChart({
           tickFormatter={(idx) => data[Number(idx)]?.name ?? ""}
           tickLine={false}
           axisLine={false}
-          width={96}
+          width={CAPACITY_Y_AXIS_WIDTH}
         />
         <ChartTooltip
           content={

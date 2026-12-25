@@ -21,38 +21,66 @@ type AxisTickRenderProps = {
   fill?: string;
 };
 
-function computeAxisTickInterval(count: number, maxTicks = DEFAULT_AXIS_MAX_TICKS): number {
-  if (!Number.isFinite(count) || count <= 0) return 0;
-  const limit = Math.max(
-    1,
-    Math.floor(Number.isFinite(maxTicks) ? maxTicks : DEFAULT_AXIS_MAX_TICKS),
-  );
-  if (count <= limit) return 0;
-  return Math.max(0, Math.ceil(count / limit) - 1);
-}
+type AxisTickLayout = {
+  maxTicks: number;
+  ticks: number[];
+  alignEdges: boolean;
+};
 
-function computeMaxAxisTicks(
-  containerWidth: number,
-  reservedWidth: number,
-  labelWidthPx: number,
+function computeAxisTickLayout({
+  count,
+  containerWidth,
+  reservedWidth,
+  labelWidthPx,
   maxTicksCap = DEFAULT_AXIS_MAX_TICKS,
   minGapPx = DEFAULT_AXIS_MIN_GAP_PX,
-): number {
+}: {
+  count: number;
+  containerWidth: number;
+  reservedWidth: number;
+  labelWidthPx: number;
+  maxTicksCap?: number;
+  minGapPx?: number;
+}): AxisTickLayout {
+  if (!Number.isFinite(count) || count <= 0) {
+    return { maxTicks: 0, ticks: [], alignEdges: false };
+  }
+  const total = Math.floor(count);
   const safeCap = Math.max(
     1,
     Math.floor(Number.isFinite(maxTicksCap) ? maxTicksCap : DEFAULT_AXIS_MAX_TICKS),
   );
+  if (total === 1) {
+    return { maxTicks: 1, ticks: [0], alignEdges: false };
+  }
   if (!Number.isFinite(containerWidth) || containerWidth <= 0) {
-    return 1;
+    return { maxTicks: 1, ticks: [0], alignEdges: total > 2 };
   }
   const plotWidth = Math.max(0, containerWidth - Math.max(0, reservedWidth));
   const safeLabel = Math.max(1, Number.isFinite(labelWidthPx) ? labelWidthPx : 64);
   const safeGap = Math.max(0, Number.isFinite(minGapPx) ? minGapPx : DEFAULT_AXIS_MIN_GAP_PX);
-  if (plotWidth < 2 * safeLabel + safeGap) {
-    return 1;
+  const bandWidth = plotWidth / total;
+  const span = plotWidth * ((total - 1) / total);
+  const alignEdges = bandWidth < safeLabel;
+
+  let maxTicks: number;
+  if (!alignEdges) {
+    maxTicks =
+      span < safeLabel + safeGap
+        ? 1
+        : Math.min(safeCap, Math.floor(span / (safeLabel + safeGap)) + 1);
+  } else if (span < 2 * safeLabel + safeGap) {
+    maxTicks = 1;
+  } else {
+    const maxByEdgeGap = Math.floor(span / (1.5 * safeLabel + safeGap)) + 1;
+    maxTicks = Math.min(safeCap, Math.max(2, maxByEdgeGap));
   }
-  const maxByEdgeGap = Math.floor(plotWidth / (1.5 * safeLabel + safeGap)) + 1;
-  return Math.min(safeCap, Math.max(2, maxByEdgeGap));
+
+  return {
+    maxTicks,
+    ticks: sampleAxisTickIndices(total, maxTicks),
+    alignEdges,
+  };
 }
 
 function sampleAxisTickIndices(count: number, maxTicks = DEFAULT_AXIS_MAX_TICKS): number[] {
@@ -79,27 +107,19 @@ function sampleAxisTickIndices(count: number, maxTicks = DEFAULT_AXIS_MAX_TICKS)
   return indices;
 }
 
-function EdgeAlignedAxisTick({
-  x,
-  y,
-  index = 0,
-  visibleTicksCount = 1,
-  payload,
-  tickFormatter,
-  className,
-  fill,
-}: AxisTickRenderProps) {
+function renderAxisTick(props: AxisTickRenderProps, alignEdges: boolean) {
+  const { x, y, index = 0, visibleTicksCount = 1, payload, tickFormatter, className, fill } = props;
   const raw = payload?.value;
   if (raw === undefined || x === undefined || y === undefined) return null;
   const label = tickFormatter ? tickFormatter(raw, index) : String(raw);
-  const textAnchor =
-    visibleTicksCount <= 1
-      ? "middle"
-      : index === 0
-        ? "start"
-        : index === visibleTicksCount - 1
-          ? "end"
-          : "middle";
+  let textAnchor: "start" | "middle" | "end" = "middle";
+  if (alignEdges) {
+    if (visibleTicksCount <= 1 || index === 0) {
+      textAnchor = "start";
+    } else if (index === visibleTicksCount - 1) {
+      textAnchor = "end";
+    }
+  }
   return (
     <text
       x={x}
@@ -112,6 +132,14 @@ function EdgeAlignedAxisTick({
       {label}
     </text>
   );
+}
+
+function EdgeAlignedAxisTick(props: AxisTickRenderProps) {
+  return renderAxisTick(props, true);
+}
+
+function CenteredAxisTick(props: AxisTickRenderProps) {
+  return renderAxisTick(props, false);
 }
 
 // external: Browsers block inline <style> tags under strict CSP, so chart colors must be applied via CSSOM style properties.
@@ -435,13 +463,13 @@ function getPayloadConfigFromPayload(config: ChartConfig, payload: unknown, key:
 }
 
 export {
+  CenteredAxisTick,
   ChartContainer,
   ChartTooltip,
   ChartTooltipContent,
   ChartLegend,
   ChartLegendContent,
-  computeAxisTickInterval,
-  computeMaxAxisTicks,
+  computeAxisTickLayout,
   EdgeAlignedAxisTick,
   EMPTY_GRID_COORDINATES,
   sampleAxisTickIndices,

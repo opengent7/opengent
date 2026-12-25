@@ -5,14 +5,14 @@ import { Bar, BarChart, CartesianGrid, XAxis, YAxis } from "recharts";
 
 import { Card, CardContent, CardHeader, CardTitle } from "~/components/ui/card";
 import {
+  CenteredAxisTick,
   type ChartConfig,
   ChartContainer,
   ChartTooltip,
   ChartTooltipContent,
-  computeMaxAxisTicks,
+  computeAxisTickLayout,
   EdgeAlignedAxisTick,
   EMPTY_GRID_COORDINATES,
-  sampleAxisTickIndices,
 } from "~/components/ui/chart";
 import { Skeleton } from "~/components/ui/skeleton";
 import { formatCurrency, formatHourBucket } from "~/features/usage/format";
@@ -84,42 +84,15 @@ export const LlmTrendChartsGrid = memo(function LlmTrendChartsGrid({
     ? (["requests", "tokens", "cost"] as const)
     : (["requests", "tokens"] as const);
   const animationActive = trend.length <= ANIMATION_POINT_LIMIT ? "auto" : false;
-  const maxTicks = computeMaxAxisTicks(
+  const xAxisLayout = computeAxisTickLayout({
+    count: trend.length,
     containerWidth,
-    Y_AXIS_RESERVED_WIDTH,
-    useHourlySeries ? HOURLY_LABEL_WIDTH_PX : DAILY_LABEL_WIDTH_PX,
-    useHourlySeries ? HOURLY_AXIS_MAX_TICKS : DAILY_AXIS_MAX_TICKS,
-  );
-  const xAxisTicks = sampleAxisTickIndices(trend.length, maxTicks);
+    reservedWidth: Y_AXIS_RESERVED_WIDTH,
+    labelWidthPx: useHourlySeries ? HOURLY_LABEL_WIDTH_PX : DAILY_LABEL_WIDTH_PX,
+    maxTicksCap: useHourlySeries ? HOURLY_AXIS_MAX_TICKS : DAILY_AXIS_MAX_TICKS,
+  });
   const handleChartResize = (width: number) => {
-    setContainerWidth((prev) => {
-      if (prev === 0) return width;
-      const nextDaily = computeMaxAxisTicks(
-        width,
-        Y_AXIS_RESERVED_WIDTH,
-        DAILY_LABEL_WIDTH_PX,
-        DAILY_AXIS_MAX_TICKS,
-      );
-      const prevDaily = computeMaxAxisTicks(
-        prev,
-        Y_AXIS_RESERVED_WIDTH,
-        DAILY_LABEL_WIDTH_PX,
-        DAILY_AXIS_MAX_TICKS,
-      );
-      const nextHourly = computeMaxAxisTicks(
-        width,
-        Y_AXIS_RESERVED_WIDTH,
-        HOURLY_LABEL_WIDTH_PX,
-        HOURLY_AXIS_MAX_TICKS,
-      );
-      const prevHourly = computeMaxAxisTicks(
-        prev,
-        Y_AXIS_RESERVED_WIDTH,
-        HOURLY_LABEL_WIDTH_PX,
-        HOURLY_AXIS_MAX_TICKS,
-      );
-      return nextDaily !== prevDaily || nextHourly !== prevHourly ? width : prev;
-    });
+    setContainerWidth((prev) => (prev === width ? prev : width));
   };
 
   return (
@@ -152,10 +125,10 @@ export const LlmTrendChartsGrid = memo(function LlmTrendChartsGrid({
                     />
                     <XAxis
                       dataKey="idx"
-                      ticks={xAxisTicks}
+                      ticks={xAxisLayout.ticks}
                       interval={0}
                       tickFormatter={(idx) => trend[Number(idx)]?.date ?? ""}
-                      tick={EdgeAlignedAxisTick}
+                      tick={xAxisLayout.alignEdges ? EdgeAlignedAxisTick : CenteredAxisTick}
                       tickLine={false}
                       axisLine={false}
                     />

@@ -1,11 +1,7 @@
 import { render } from "@testing-library/react";
 import { afterEach, beforeAll, describe, expect, it, vi } from "vite-plus/test";
 
-import {
-  computeAxisTickInterval,
-  computeMaxAxisTicks,
-  sampleAxisTickIndices,
-} from "~/components/ui/chart";
+import { computeAxisTickLayout, sampleAxisTickIndices } from "~/components/ui/chart";
 import {
   DashboardCapacityChart,
   DashboardTrendChart,
@@ -118,69 +114,86 @@ function stubChartRect(width: number, height = 224) {
   };
 }
 
-describe("computeAxisTickInterval", () => {
-  it.each([
-    [0, undefined, 0],
-    [1, undefined, 0],
-    [7, undefined, 0],
-    [8, undefined, 0],
-    [9, undefined, 1],
-    [30, undefined, 3],
-    [366, undefined, 45],
-    [1000, undefined, 124],
-    [10000, undefined, 1249],
-    [30, 6, 4],
-    [366, 7, 52],
-    [24, 5, 4],
-  ] as const)("computes interval for count=%i maxTicks=%s -> %i", (count, maxTicks, expected) => {
-    const interval = computeAxisTickInterval(count, maxTicks);
-    expect(interval).toBe(expected);
-    if (count > 0) {
-      const limit = maxTicks ?? 8;
-      const renderedTicks = Math.ceil(count / (interval + 1));
-      expect(renderedTicks).toBeLessThanOrEqual(limit);
-      expect(renderedTicks).toBeGreaterThanOrEqual(1);
+describe("computeAxisTickLayout & sampleAxisTickIndices", () => {
+  it("guarantees zero overlap and zero edge clipping across the full width x count x label matrix", () => {
+    const widths = [236, 246, 260, 342, 640];
+    const counts = [1, 2, 3, 24, 336, 366];
+    const profiles = [
+      { reserved: 66, label: 84, cap: 5 },
+      { reserved: 66, label: 58, cap: 7 },
+      { reserved: 42, label: 58, cap: 8 },
+    ];
+    const minGap = 12;
+
+    for (const width of widths) {
+      for (const count of counts) {
+        for (const { reserved, label, cap } of profiles) {
+          const layout = computeAxisTickLayout({
+            count,
+            containerWidth: width,
+            reservedWidth: reserved,
+            labelWidthPx: label,
+            maxTicksCap: cap,
+            minGapPx: minGap,
+          });
+          expect(layout.ticks.length).toBeGreaterThanOrEqual(1);
+          expect(layout.ticks.length).toBeLessThanOrEqual(Math.min(count, cap));
+
+          const plotWidth = width - reserved;
+          const bandWidth = plotWidth / count;
+          const boxes = layout.ticks.map((tickIdx, i) => {
+            const cx = (tickIdx + 0.5) * bandWidth;
+            let anchor: "start" | "middle" | "end" = "middle";
+            if (layout.alignEdges) {
+              if (layout.ticks.length <= 1 || i === 0) anchor = "start";
+              else if (i === layout.ticks.length - 1) anchor = "end";
+            }
+            if (anchor === "start") return { left: cx, right: cx + label };
+            if (anchor === "end") return { left: cx - label, right: cx };
+            return { left: cx - label / 2, right: cx + label / 2 };
+          });
+
+          for (const box of boxes) {
+            expect(box.left).toBeGreaterThanOrEqual(-0.01);
+            expect(box.right).toBeLessThanOrEqual(plotWidth + 0.01);
+          }
+          for (let i = 1; i < boxes.length; i++) {
+            expect(boxes[i]!.left - boxes[i - 1]!.right).toBeGreaterThanOrEqual(minGap - 0.5);
+          }
+        }
+      }
     }
   });
 
-  it("handles negative, NaN, Infinity, and non-positive maxTicks safely", () => {
-    expect(computeAxisTickInterval(-10)).toBe(0);
-    expect(computeAxisTickInterval(Number.NaN)).toBe(0);
-    expect(computeAxisTickInterval(Number.POSITIVE_INFINITY)).toBe(0);
-    expect(computeAxisTickInterval(100, 0)).toBe(99);
-    expect(computeAxisTickInterval(100, -5)).toBe(99);
-    expect(computeAxisTickInterval(100, Number.NaN)).toBe(12);
+  it("handles invalid count and width inputs safely", () => {
+    expect(
+      computeAxisTickLayout({ count: 0, containerWidth: 640, reservedWidth: 66, labelWidthPx: 58 }),
+    ).toEqual({ maxTicks: 0, ticks: [], alignEdges: false });
+    expect(
+      computeAxisTickLayout({
+        count: -5,
+        containerWidth: 640,
+        reservedWidth: 66,
+        labelWidthPx: 58,
+      }),
+    ).toEqual({ maxTicks: 0, ticks: [], alignEdges: false });
+    expect(
+      computeAxisTickLayout({
+        count: 10,
+        containerWidth: 0,
+        reservedWidth: 66,
+        labelWidthPx: 58,
+      }),
+    ).toEqual({ maxTicks: 1, ticks: [0], alignEdges: true });
+    expect(
+      computeAxisTickLayout({
+        count: 10,
+        containerWidth: Number.NaN,
+        reservedWidth: 66,
+        labelWidthPx: 58,
+      }),
+    ).toEqual({ maxTicks: 1, ticks: [0], alignEdges: true });
   });
-});
-
-describe("computeMaxAxisTicks & sampleAxisTickIndices", () => {
-  it.each([
-    [220, 66, 84, 5, 1],
-    [260, 66, 84, 5, 2],
-    [360, 66, 84, 5, 3],
-    [640, 66, 84, 5, 5],
-    [220, 66, 58, 7, 2],
-    [260, 66, 58, 7, 2],
-    [360, 66, 58, 7, 3],
-    [640, 42, 58, 8, 7],
-    [1080, 42, 58, 8, 8],
-    [0, 66, 58, 7, 1],
-    [Number.NaN, 66, 58, 7, 1],
-  ] as const)(
-    "bounds max ticks for width=%i reserved=%i label=%i cap=%i -> %i without label overlap",
-    (width, reserved, labelWidth, cap, expected) => {
-      const k = computeMaxAxisTicks(width, reserved, labelWidth, cap);
-      expect(k).toBe(expected);
-      if (k >= 2) {
-        const plotWidth = width - reserved;
-        expect(plotWidth).toBeGreaterThanOrEqual(2 * labelWidth + 12);
-      }
-      if (k >= 3) {
-        const plotWidth = width - reserved;
-        expect(plotWidth / (k - 1)).toBeGreaterThanOrEqual(1.5 * labelWidth + 12);
-      }
-    },
-  );
 
   it.each([
     [0, 7, []],
@@ -206,7 +219,7 @@ describe("computeMaxAxisTicks & sampleAxisTickIndices", () => {
 });
 
 describe("Recharts width-aware ticks, reduced motion, and O(1) measurement guard", () => {
-  it("renders range start and end dates on 366-day series and adapts hourly ticks for narrow 260px containers", () => {
+  it("renders range start and end dates on 366-day series, uses centered ticks for short hourly series, and aligns Capacity 100% end tick", () => {
     stubChartRect(640, 224);
     const daily366 = makeDailySeries(366);
     const { container: wideLlm, unmount: unmountWide } = render(
@@ -257,11 +270,10 @@ describe("Recharts width-aware ticks, reduced motion, and O(1) measurement guard
     unmountDup();
 
     stubChartRect(260, 224);
-    const hourly24 = makeHourlySeries(24);
-    const { container: narrowLlm, unmount: unmountNarrow } = render(
+    const { container: shortHourly, unmount: unmountShort } = render(
       <LlmTrendChartsGrid
         daily={undefined}
-        hourly={hourly24}
+        hourly={makeHourlySeries(2)}
         effectiveGranularity="hour"
         costVisible={false}
         isPending={false}
@@ -269,15 +281,34 @@ describe("Recharts width-aware ticks, reduced motion, and O(1) measurement guard
         tz="UTC"
       />,
     );
-    const narrowLabels = Array.from(
-      narrowLlm
+    const shortLabels = Array.from(
+      shortHourly
         .querySelector('[data-slot="chart"]')!
         .querySelectorAll(".recharts-xAxis-tick-labels .recharts-cartesian-axis-tick-value"),
     );
-    expect(narrowLabels).toHaveLength(2);
-    expect(narrowLabels[0]).toHaveAttribute("text-anchor", "start");
-    expect(narrowLabels[1]).toHaveAttribute("text-anchor", "end");
-    unmountNarrow();
+    expect(shortLabels).toHaveLength(2);
+    expect(shortLabels[0]).toHaveAttribute("text-anchor", "middle");
+    expect(shortLabels[1]).toHaveAttribute("text-anchor", "middle");
+    unmountShort();
+
+    stubChartRect(236, 192);
+    const { container: narrowCap, unmount: unmountCap } = render(
+      <DashboardCapacityChart
+        data={[{ name: "node-1", cpu: 45, memory: 60 }]}
+        config={{
+          cpu: { label: "CPU", color: "var(--chart-1)" },
+          memory: { label: "Memory", color: "var(--chart-2)" },
+        }}
+        ariaLabel="Capacity"
+      />,
+    );
+    const capXLabels = Array.from(
+      narrowCap.querySelectorAll(".recharts-xAxis-tick-labels .recharts-cartesian-axis-tick-value"),
+    );
+    expect(capXLabels.map((el) => el.textContent)).toEqual(["0%", "50%", "100%"]);
+    expect(capXLabels[0]).toHaveAttribute("text-anchor", "start");
+    expect(capXLabels.at(-1)).toHaveAttribute("text-anchor", "end");
+    unmountCap();
   });
 
   it("respects prefers-reduced-motion via Recharts auto animation mode on small series", () => {
