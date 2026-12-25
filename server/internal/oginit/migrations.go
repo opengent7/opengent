@@ -121,6 +121,20 @@ func ReadT3MigrationsCommand(ctx context.Context, t3Home string) error {
 	return json.NewEncoder(os.Stdout).Encode(t3MigrationsOutput{Migrations: entries})
 }
 
+func (a *AgentExec) T3MigrationDBPath() string {
+	if a.T3Home == "" {
+		return ""
+	}
+	return filepath.Join(a.T3Home, "userdata", "statev2.sqlite")
+}
+
+func (a *AgentExec) T3MigrationCredentials() (uint32, uint32) {
+	if a.skipCredentials {
+		return uint32(os.Geteuid()), uint32(os.Getegid()) //nolint:gosec // effective uid/gid are non-negative on Unix
+	}
+	return a.UID, a.GID
+}
+
 func (a *AgentExec) ReadT3Migrations(ctx context.Context) ([]T3MigrationEntry, error) {
 	out, err := a.runFor(ctx, 10*time.Second, nil, a.Self, "read-t3-migrations", a.T3Home)
 	if err != nil {

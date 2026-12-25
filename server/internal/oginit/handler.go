@@ -14,6 +14,7 @@ import (
 	"net"
 	"os"
 	"path"
+	"path/filepath"
 	"slices"
 	"strconv"
 	"strings"
@@ -85,9 +86,52 @@ type T3MigrationReader interface {
 	ReadT3Migrations(ctx context.Context) ([]T3MigrationEntry, error)
 }
 
+type t3MigrationDBPathProvider interface {
+	T3MigrationDBPath() string
+}
+
+type t3MigrationCredentialsProvider interface {
+	T3MigrationCredentials() (uid, gid uint32)
+}
+
+type fileStatKey struct {
+	exists      bool
+	dev         uint64
+	ino         uint64
+	size        int64
+	modTimeSec  int64
+	modTimeNsec int64
+	chgTimeSec  int64
+	chgTimeNsec int64
+	mode        uint32
+	uid         uint32
+	gid         uint32
+}
+
+type t3MigrationCacheKey struct {
+	bootID    int64
+	dbPath    string
+	uid       uint32
+	gid       uint32
+	ancestors [sha256.Size]byte
+	db        fileStatKey
+	wal       fileStatKey
+	shm       fileStatKey
+}
+
+type t3MigrationCache struct {
+	valid   bool
+	key     t3MigrationCacheKey
+	entries []T3MigrationEntry
+}
+
 type PeerUID func(conn net.Conn) (uint32, error)
 
-const defaultDiskUsageTTL = 30 * time.Second
+const (
+	defaultDiskUsageTTL         = 30 * time.Second
+	defaultDiskUsageErrCooldown = 2 * time.Second
+	diskUsageRefreshTimeout     = 10 * time.Second
+)
 
 type Server struct {
 	Runtime                     Runtime
@@ -145,10 +189,19 @@ type Server struct {
 	lastWarmScrubbed        []string
 	revokeMu                sync.Mutex
 	diskMu                  sync.Mutex
+	diskShuttingDown        bool
+	diskCancel              context.CancelFunc
+	diskServeDone           <-chan struct{}
+	diskWG                  sync.WaitGroup
 	diskCached              bool
 	diskCachedAt            time.Time
+	diskRetryAfter          time.Time
 	diskWorkspaceBytes      int64
 	diskAgentHomeBytes      int64
+	diskRefreshing          bool
+	migMu                   sync.Mutex
+	migCache                t3MigrationCache
+	migPathHasACL           func(string) bool
 }
 
 func (s *Server) bootEpoch() string {
@@ -504,6 +557,29 @@ func (s *Server) Serve(lis net.Listener) error {
 }
 
 func (s *Server) ServeContext(ctx context.Context, lis net.Listener) error {
+	s.diskMu.Lock()
+	s.diskShuttingDown = false
+	s.diskServeDone = ctx.Done()
+	s.diskMu.Unlock()
+	stopCancel := context.AfterFunc(ctx, func() {
+		s.diskMu.Lock()
+		if s.diskCancel != nil {
+			s.diskCancel()
+		}
+		s.diskMu.Unlock()
+	})
+	defer func() {
+		stopCancel()
+		s.diskMu.Lock()
+		s.diskShuttingDown = true
+		if s.diskCancel != nil {
+			s.diskCancel()
+			s.diskCancel = nil
+		}
+		s.diskServeDone = nil
+		s.diskMu.Unlock()
+		s.diskWG.Wait()
+	}()
 	var tempDelay time.Duration
 	for {
 		conn, err := lis.Accept()
@@ -961,14 +1037,16 @@ func (s *Server) Handle(ctx context.Context, req Request) Response {
 				return response
 			}
 		}
-		if err := s.Agent.WriteSecrets(ctx, req.Secrets); err != nil {
-			timings.FilesSecretsMS = MSPtr(time.Since(filesSecretsStart))
-			timings.TotalMS = MSPtr(time.Since(opStart))
-			response := fail(err)
-			response.Removed = carryRemoved
-			response.ScrubbedSubscriptions = scrubbed
-			response.Timings = timings
-			return response
+		if len(req.Secrets) > 0 || !s.canSkipEmptySecretsWrite() {
+			if err := s.Agent.WriteSecrets(ctx, req.Secrets); err != nil {
+				timings.FilesSecretsMS = MSPtr(time.Since(filesSecretsStart))
+				timings.TotalMS = MSPtr(time.Since(opStart))
+				response := fail(err)
+				response.Removed = carryRemoved
+				response.ScrubbedSubscriptions = scrubbed
+				response.Timings = timings
+				return response
+			}
 		}
 		timings.FilesSecretsMS = MSPtr(time.Since(filesSecretsStart))
 		capSyncStart := time.Now()
@@ -1480,6 +1558,21 @@ func (s *Server) Handle(ctx context.Context, req Request) Response {
 	return fail(errors.New("unknown operation"))
 }
 
+func (s *Server) canSkipEmptySecretsWrite() bool {
+	if s.SecretsDir == "" {
+		return false
+	}
+	info, err := os.Lstat(s.SecretsDir)
+	if errors.Is(err, os.ErrNotExist) {
+		return true
+	}
+	if err != nil || info.Mode()&os.ModeSymlink != 0 || !info.IsDir() {
+		return false
+	}
+	entries, err := os.ReadDir(s.SecretsDir)
+	return err == nil && len(entries) == 0
+}
+
 func (s *Server) populateDiskUsage(ctx context.Context, st *Status) {
 	reader, ok := s.Agent.(DiskUsageReader)
 	if !ok {
@@ -1489,36 +1582,245 @@ func (s *Server) populateDiskUsage(ctx context.Context, st *Status) {
 	if ttl <= 0 {
 		ttl = defaultDiskUsageTTL
 	}
+	now := time.Now()
 	s.diskMu.Lock()
-	if s.diskCached && time.Since(s.diskCachedAt) < ttl {
+	if s.diskCached {
 		st.WorkspaceDiskBytes = s.diskWorkspaceBytes
 		st.AgentHomeDiskBytes = s.diskAgentHomeBytes
+	}
+	fresh := s.diskCached && now.Sub(s.diskCachedAt) < ttl
+	inCooldown := !s.diskRetryAfter.IsZero() && now.Before(s.diskRetryAfter)
+	serveStopped := false
+	if s.diskServeDone != nil {
+		select {
+		case <-s.diskServeDone:
+			serveStopped = true
+		default:
+		}
+	}
+	if fresh || inCooldown || s.diskRefreshing || s.diskShuttingDown || serveStopped || ctx.Err() != nil {
 		s.diskMu.Unlock()
 		return
 	}
+	rctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), diskUsageRefreshTimeout)
+	s.diskRefreshing = true
+	s.diskCancel = cancel
+	s.diskWG.Add(1)
 	s.diskMu.Unlock()
-	ws, home, err := reader.DiskUsage(ctx)
-	if err != nil {
-		return
-	}
+	go s.refreshDiskUsage(rctx, cancel, reader, ttl)
+}
+
+func (s *Server) refreshDiskUsage(rctx context.Context, cancel context.CancelFunc, reader DiskUsageReader, ttl time.Duration) {
+	defer s.diskWG.Done()
+	defer cancel()
+	ws, home, err := reader.DiskUsage(rctx)
 	s.diskMu.Lock()
-	s.diskWorkspaceBytes = ws
-	s.diskAgentHomeBytes = home
-	s.diskCachedAt = time.Now()
-	s.diskCached = true
+	s.diskRefreshing = false
+	s.diskCancel = nil
+	if err == nil {
+		s.diskWorkspaceBytes = ws
+		s.diskAgentHomeBytes = home
+		s.diskCachedAt = time.Now()
+		s.diskCached = true
+		s.diskRetryAfter = time.Time{}
+	} else {
+		s.diskRetryAfter = time.Now().Add(min(ttl, defaultDiskUsageErrCooldown))
+	}
 	s.diskMu.Unlock()
-	st.WorkspaceDiskBytes = ws
-	st.AgentHomeDiskBytes = home
+}
+
+func (s *Server) waitDiskUsage() {
+	s.diskWG.Wait()
+}
+
+func (s *Server) probeRuntimeReady(ctx context.Context) (ready, probed bool) {
+	if s.RuntimeReady != nil {
+		return s.RuntimeReady(ctx), true
+	}
+	if ae, ok := s.Agent.(*AgentExec); ok {
+		return ProbeT3LoopbackReady(ctx, ae.Port), true
+	}
+	return false, false
 }
 
 func (s *Server) isRuntimeReady(ctx context.Context) bool {
-	if s.RuntimeReady != nil {
-		return s.RuntimeReady(ctx)
+	ready, _ := s.probeRuntimeReady(ctx)
+	return ready
+}
+
+func canAccessBit(uid, gid uint32, key fileStatKey, needBit uint32) bool {
+	perm := key.mode & 0o777
+	switch {
+	case uid == key.uid:
+		return (perm>>6)&needBit == needBit
+	case gid == key.gid:
+		return (perm>>3)&needBit == needBit
+	default:
+		return perm&needBit == needBit
 	}
-	if ae, ok := s.Agent.(*AgentExec); ok {
-		return ProbeT3LoopbackReady(ctx, ae.Port)
+}
+
+func statRegularFileKey(p string, uid, gid uint32, hasACL func(string) bool) (fileStatKey, bool) {
+	info, err := os.Lstat(p)
+	if errors.Is(err, os.ErrNotExist) {
+		return fileStatKey{exists: false}, true
 	}
-	return false
+	if err != nil || info.Mode()&os.ModeSymlink != 0 || !info.Mode().IsRegular() {
+		return fileStatKey{}, false
+	}
+	key, ok := statFileKeyFromInfo(info)
+	if !ok || !canAccessBit(uid, gid, key, 0o4) {
+		return fileStatKey{}, false
+	}
+	if hasACL != nil && hasACL(p) {
+		return fileStatKey{}, false
+	}
+	return key, true
+}
+
+func statDirKey(p string, uid, gid uint32, hasACL func(string) bool) (fileStatKey, bool) {
+	info, err := os.Lstat(p)
+	if errors.Is(err, os.ErrNotExist) {
+		return fileStatKey{exists: false}, true
+	}
+	if err != nil || info.Mode()&os.ModeSymlink != 0 || !info.IsDir() {
+		return fileStatKey{}, false
+	}
+	key, ok := statFileKeyFromInfo(info)
+	if !ok || !canAccessBit(uid, gid, key, 0o1) {
+		return fileStatKey{}, false
+	}
+	if hasACL != nil && hasACL(p) {
+		return fileStatKey{}, false
+	}
+	return key, true
+}
+
+func migrationAncestorDirs(dbPath string) ([]string, bool) {
+	if dbPath == "" {
+		return nil, false
+	}
+	cleanDB := filepath.Clean(dbPath)
+	if !filepath.IsAbs(cleanDB) {
+		return nil, false
+	}
+	parent := filepath.Dir(cleanDB)
+	var rev []string
+	for cur := parent; ; cur = filepath.Dir(cur) {
+		rev = append(rev, cur)
+		next := filepath.Dir(cur)
+		if next == cur {
+			break
+		}
+	}
+	slices.Reverse(rev)
+	return rev, true
+}
+
+func migrationCacheKey(bootID int64, dbPath string, uid, gid uint32, hasACL func(string) bool) (t3MigrationCacheKey, bool) {
+	if dbPath == "" {
+		return t3MigrationCacheKey{}, false
+	}
+	cleanDB := filepath.Clean(dbPath)
+	ancestorsList, ok := migrationAncestorDirs(cleanDB)
+	if !ok {
+		return t3MigrationCacheKey{}, false
+	}
+	h := sha256.New()
+	missingParent := false
+	for _, dir := range ancestorsList {
+		dk, ok := statDirKey(dir, uid, gid, hasACL)
+		if !ok {
+			return t3MigrationCacheKey{}, false
+		}
+		if missingParent && dk.exists {
+			return t3MigrationCacheKey{}, false
+		}
+		if !dk.exists {
+			missingParent = true
+		}
+		_, _ = fmt.Fprintf(h, "%s:%t:%d:%d:%d:%d:%d:%d:%d:%d:%d:%d\n",
+			dir, dk.exists, dk.dev, dk.ino, dk.size, dk.modTimeSec, dk.modTimeNsec, dk.chgTimeSec, dk.chgTimeNsec, dk.mode, dk.uid, dk.gid)
+	}
+	dbStat, ok := statRegularFileKey(cleanDB, uid, gid, hasACL)
+	if !ok {
+		return t3MigrationCacheKey{}, false
+	}
+	walStat, ok := statRegularFileKey(cleanDB+"-wal", uid, gid, hasACL)
+	if !ok {
+		return t3MigrationCacheKey{}, false
+	}
+	shmStat, ok := statRegularFileKey(cleanDB+"-shm", uid, gid, hasACL)
+	if !ok {
+		return t3MigrationCacheKey{}, false
+	}
+	if missingParent && (dbStat.exists || walStat.exists || shmStat.exists) {
+		return t3MigrationCacheKey{}, false
+	}
+	var ancestors [sha256.Size]byte
+	h.Sum(ancestors[:0])
+	return t3MigrationCacheKey{
+		bootID:    bootID,
+		dbPath:    cleanDB,
+		uid:       uid,
+		gid:       gid,
+		ancestors: ancestors,
+		db:        dbStat,
+		wal:       walStat,
+		shm:       shmStat,
+	}, true
+}
+
+func (s *Server) readT3MigrationsCached(ctx context.Context, reader T3MigrationReader, bootID int64) ([]T3MigrationEntry, error) {
+	var dbPath string
+	if p, ok := reader.(t3MigrationDBPathProvider); ok {
+		dbPath = p.T3MigrationDBPath()
+	}
+	uid := uint32(os.Geteuid()) //nolint:gosec // effective uid/gid are non-negative on Unix
+	gid := uint32(os.Getegid()) //nolint:gosec // effective uid/gid are non-negative on Unix
+	if cp, ok := reader.(t3MigrationCredentialsProvider); ok {
+		uid, gid = cp.T3MigrationCredentials()
+	}
+	hasACL := s.migPathHasACL
+	if hasACL == nil {
+		hasACL = pathHasAccessACL
+	}
+	keyBefore, cacheable := migrationCacheKey(bootID, dbPath, uid, gid, hasACL)
+	if cacheable {
+		s.migMu.Lock()
+		if s.migCache.valid && s.migCache.key == keyBefore {
+			entries := slices.Clone(s.migCache.entries)
+			s.migMu.Unlock()
+			return entries, nil
+		}
+		s.migMu.Unlock()
+	} else {
+		s.migMu.Lock()
+		s.migCache = t3MigrationCache{}
+		s.migMu.Unlock()
+	}
+	entries, err := reader.ReadT3Migrations(ctx)
+	if err != nil {
+		s.migMu.Lock()
+		s.migCache = t3MigrationCache{}
+		s.migMu.Unlock()
+		return nil, err
+	}
+	if cacheable {
+		keyAfter, okAfter := migrationCacheKey(bootID, dbPath, uid, gid, hasACL)
+		s.migMu.Lock()
+		if okAfter && keyAfter == keyBefore {
+			s.migCache = t3MigrationCache{
+				valid:   true,
+				key:     keyAfter,
+				entries: slices.Clone(entries),
+			}
+		} else {
+			s.migCache = t3MigrationCache{}
+		}
+		s.migMu.Unlock()
+	}
+	return entries, nil
 }
 
 func (s *Server) observeT3Migrations(ctx context.Context, st *Status) {
@@ -1527,7 +1829,7 @@ func (s *Server) observeT3Migrations(ctx context.Context, st *Status) {
 		return
 	}
 	if bootBefore, quiescent := s.quiescentStoppedBootID(); quiescent {
-		entries, err := reader.ReadT3Migrations(ctx)
+		entries, err := s.readT3MigrationsCached(ctx, reader, bootBefore)
 		if err != nil {
 			st.VerifiedMigrationState = domain.T3MigrationStatePending
 			return
@@ -1547,22 +1849,44 @@ func (s *Server) observeT3Migrations(ctx context.Context, st *Status) {
 		st.VerifiedMigrationState = domain.T3MigrationStatePending
 		return
 	}
-	bootBefore := s.currentBootID()
-	runOpBefore := s.drain.RunOpID()
-	if st.RuntimeRunning && bootBefore > 0 && s.isRuntimeReady(ctx) {
-		if midStatus := s.Runtime.Status(); midStatus.RuntimeRunning && s.currentBootID() == bootBefore {
-			entries, err := reader.ReadT3Migrations(ctx)
-			afterStatus := s.Runtime.Status()
-			bootAfter := s.currentBootID()
-			runOpAfter := s.drain.RunOpID()
-			if err == nil && afterStatus.RuntimeRunning && bootAfter == bootBefore && runOpAfter == runOpBefore {
-				st.VerifiedMigrationState = domain.T3MigrationStatePostReady
-				st.RecordedMigrations = entries
-				st.ObservedProcessBootID = bootBefore
-				st.ObservedRunOpID = runOpBefore
-				st.CurrentProcessBootID = bootAfter
-				return
-			}
+	bootBefore := st.CurrentProcessBootID
+	if bootBefore <= 0 {
+		bootBefore = s.currentBootID()
+	}
+	runOpBefore := st.RunOpID
+	restartsBefore := st.Restarts
+	sameRunning := func() bool {
+		cur := s.Runtime.Status()
+		return cur.RuntimeRunning && cur.Restarts == restartsBefore && s.currentBootID() == bootBefore && s.drain.RunOpID() == runOpBefore
+	}
+	if st.RuntimeRunning && bootBefore > 0 {
+		ready, probed := s.probeRuntimeReady(ctx)
+		if !probed {
+			st.VerifiedMigrationState = domain.T3MigrationStatePending
+			return
+		}
+		if !ready || !sameRunning() {
+			falseVal := false
+			st.RuntimeReady = &falseVal
+			st.VerifiedMigrationState = domain.T3MigrationStatePending
+			return
+		}
+		entries, err := s.readT3MigrationsCached(ctx, reader, bootBefore)
+		if !sameRunning() {
+			falseVal := false
+			st.RuntimeReady = &falseVal
+			st.VerifiedMigrationState = domain.T3MigrationStatePending
+			return
+		}
+		trueVal := true
+		st.RuntimeReady = &trueVal
+		if err == nil {
+			st.VerifiedMigrationState = domain.T3MigrationStatePostReady
+			st.RecordedMigrations = entries
+			st.ObservedProcessBootID = bootBefore
+			st.ObservedRunOpID = runOpBefore
+			st.CurrentProcessBootID = bootBefore
+			return
 		}
 	}
 	st.VerifiedMigrationState = domain.T3MigrationStatePending

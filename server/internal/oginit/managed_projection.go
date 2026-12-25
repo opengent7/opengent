@@ -223,32 +223,52 @@ type projectionReader interface {
 }
 
 func (a *AgentExec) readManagedProjection(ctx context.Context, expected *domain.ManagedProjection) (*domain.PolicyReceipt, error) {
-	token, err := a.IssueSession(ctx, DrainScopes, "10m", "opengent-drain")
-	if err != nil || token == "" {
+	port := cmp.Or(a.Port, 3773)
+	client := a.projectionHTTPClient()
+	for attempt := 0; attempt < 2; attempt++ {
+		boot, token, err := a.projectionSessionToken(ctx, attempt > 0)
+		if err != nil || token == "" {
+			return nil, errProjectionUnconfirmed
+		}
+		receipt, statusCode, err := fetchManagedProjectionWithClient(ctx, client, port, token, expected)
+		if err == nil {
+			return receipt, nil
+		}
+		if statusCode == http.StatusUnauthorized || statusCode == http.StatusForbidden {
+			a.invalidateProjectionSessionToken(boot, token)
+			if attempt == 0 {
+				continue
+			}
+		}
 		return nil, errProjectionUnconfirmed
 	}
-	return fetchManagedProjection(ctx, cmp.Or(a.Port, 3773), token, expected)
+	return nil, errProjectionUnconfirmed
 }
 
 func fetchManagedProjection(ctx context.Context, port int, token string, expected *domain.ManagedProjection) (*domain.PolicyReceipt, error) {
+	receipt, _, err := fetchManagedProjectionWithClient(ctx, NewT3LoopbackClient(10*time.Second), port, token, expected)
+	return receipt, err
+}
+
+func fetchManagedProjectionWithClient(ctx context.Context, client *http.Client, port int, token string, expected *domain.ManagedProjection) (*domain.PolicyReceipt, int, error) {
 	endpoint := fmt.Sprintf("http://127.0.0.1:%d%s", port, managedProjectionEndpoint)
 	req, err := http.NewRequestWithContext(ctx, http.MethodGet, endpoint, nil)
 	if err != nil {
-		return nil, errProjectionUnconfirmed
+		return nil, 0, errProjectionUnconfirmed
 	}
 	req.Header.Set("Authorization", "Bearer "+token)
-	client := NewT3LoopbackClient(10 * time.Second)
 	resp, err := client.Do(req)
 	if err != nil {
-		return nil, errProjectionUnconfirmed
+		return nil, 0, errProjectionUnconfirmed
 	}
 	defer func() { _ = resp.Body.Close() }()
 	if resp.StatusCode != http.StatusOK {
-		return nil, errProjectionUnconfirmed
+		_, _ = io.Copy(io.Discard, io.LimitReader(resp.Body, 4<<10))
+		return nil, resp.StatusCode, errProjectionUnconfirmed
 	}
 	raw, err := io.ReadAll(io.LimitReader(resp.Body, 2*maxProjectionBytes+1))
 	if err != nil || len(raw) > 2*maxProjectionBytes {
-		return nil, errProjectionUnconfirmed
+		return nil, resp.StatusCode, errProjectionUnconfirmed
 	}
 	var ack struct {
 		Projection *domain.ManagedProjection
@@ -257,14 +277,14 @@ func fetchManagedProjection(ctx context.Context, port int, token string, expecte
 	dec := json.NewDecoder(bytes.NewReader(raw))
 	dec.DisallowUnknownFields()
 	if dec.Decode(&ack) != nil || dec.Decode(new(any)) != io.EOF || ack.Projection == nil || ack.Receipt == nil || ack.Receipt.BootEpoch != "" {
-		return nil, errProjectionUnconfirmed
+		return nil, resp.StatusCode, errProjectionUnconfirmed
 	}
 	got, err := json.Marshal(ack.Projection)
 	want, _ := json.Marshal(expected)
 	if err != nil || !bytes.Equal(got, want) || !projectionMatches(ack.Receipt, expected) {
-		return nil, errProjectionUnconfirmed
+		return nil, resp.StatusCode, errProjectionUnconfirmed
 	}
-	return ack.Receipt, nil
+	return ack.Receipt, resp.StatusCode, nil
 }
 
 func projectionMatches(r *domain.PolicyReceipt, p *domain.ManagedProjection) bool {
@@ -290,12 +310,16 @@ func (s *Server) observeProjection(ctx context.Context, p *domain.ManagedProject
 	}
 	ctx, cancel := context.WithTimeout(ctx, 45*time.Second)
 	defer cancel()
+	pollDelay := 15 * time.Millisecond
 	for !s.Runtime.Status().RuntimeRunning || !s.isRuntimeReady(ctx) {
+		timer := time.NewTimer(pollDelay)
 		select {
 		case <-ctx.Done():
+			timer.Stop()
 			return nil, errProjectionUnconfirmed
-		case <-time.After(150 * time.Millisecond):
+		case <-timer.C:
 		}
+		pollDelay = min(pollDelay*2, 150*time.Millisecond)
 	}
 	before := s.Runtime.Status()
 	receipt, err := reader.readManagedProjection(ctx, p)

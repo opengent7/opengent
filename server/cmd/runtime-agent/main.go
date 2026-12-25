@@ -25,7 +25,7 @@ import (
 
 const (
 	identityNeedsTokenFile = ".needs-token"
-	identityPollInitial    = 200 * time.Millisecond
+	identityPollInitial    = 25 * time.Millisecond
 	identityPollMax        = 2 * time.Second
 	identityWatchInterval  = 5 * time.Second
 )
@@ -359,6 +359,7 @@ func identityConfig(cfg config.RuntimeAgentEntrypoint) (runtimeagent.IdentityCon
 	ic := runtimeagent.IdentityConfig{
 		InstanceID: cfg.InstanceID, EnrollAddr: cfg.TunnelEnroll, ServerName: cfg.TunnelServerName,
 		CAFingerprint: cfg.TunnelCAFingerprint, Token: cfg.TunnelToken, Dir: cfg.IdentityDir, Version: version.Version,
+		WaitForTokenFile: isFileTokenDelivery(cfg),
 	}
 	if !cfg.InstanceTunnel {
 		ic.EgressProxy = cfg.EgressProxy

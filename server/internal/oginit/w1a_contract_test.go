@@ -905,8 +905,10 @@ func TestOpStatusReportsThreeDirsDiskUsageAndProcessBootBoundMigrations(t *testi
 	require.True(t, st0.Status.RuntimeIdentityReady)
 	require.True(t, st0.Status.SecretInjectionReady)
 	require.False(t, st0.Status.T3EphemeralReady)
-	require.Equal(t, int64(12345), st0.Status.WorkspaceDiskBytes)
-	require.Equal(t, int64(67890), st0.Status.AgentHomeDiskBytes)
+	require.Eventually(t, func() bool {
+		st := srv.Handle(ctx, Request{Op: OpStatus})
+		return st.OK && st.Status.WorkspaceDiskBytes == 12345 && st.Status.AgentHomeDiskBytes == 67890
+	}, time.Second, 5*time.Millisecond)
 	require.Equal(t, domain.T3MigrationStateAtRest, st0.Status.VerifiedMigrationState)
 	require.Equal(t, int64(0), st0.Status.ObservedProcessBootID)
 	require.Len(t, st0.Status.RecordedMigrations, 2)

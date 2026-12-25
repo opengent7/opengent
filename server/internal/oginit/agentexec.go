@@ -39,10 +39,12 @@ type AgentExec struct {
 	LoopbackBaseURL string
 	skipCredentials bool
 
-	authMu     sync.Mutex
-	auth       *t3AuthBoot
-	helperMu   sync.Mutex
-	helperPath string
+	authMu         sync.Mutex
+	auth           *t3AuthBoot
+	helperMu       sync.Mutex
+	helperPath     string
+	projClientOnce sync.Once
+	projClient     *http.Client
 }
 
 type CapabilityApplyError struct {
@@ -325,18 +327,23 @@ type helperSession struct {
 }
 
 func (a *AgentExec) IssueSession(ctx context.Context, scopes []string, ttl, label string) (string, error) {
+	_, token, _, err := a.issueSessionWithExpiry(ctx, scopes, ttl, label)
+	return token, err
+}
+
+func (a *AgentExec) issueSessionWithExpiry(ctx context.Context, scopes []string, ttl, label string) (*t3AuthBoot, string, time.Time, error) {
 	if !isInternalHelperSessionRequest(label, scopes, ttl) {
-		return "", errors.New("unsupported internal session scope")
+		return nil, "", time.Time{}, errors.New("unsupported internal session scope")
 	}
 	a.helperMu.Lock()
 	defer a.helperMu.Unlock()
 	if a.helperPath == "" {
-		return "", errors.New("T3 helper registry unavailable")
+		return nil, "", time.Time{}, errors.New("T3 helper registry unavailable")
 	}
 	boot := a.authBoot()
 	out, err := a.runT3Auth(ctx, boot, "session", "issue", "--json", "--ttl", ttl, "--label", label, "--scope", scopes[0])
 	if err != nil {
-		return "", err
+		return nil, "", time.Time{}, err
 	}
 	var result struct {
 		ID        string    `json:"sessionId"`
@@ -347,12 +354,12 @@ func (a *AgentExec) IssueSession(ctx context.Context, scopes []string, ttl, labe
 	lifetime, _ := time.ParseDuration(ttl)
 	if json.Unmarshal(lastJSON(out), &result) != nil || result.ID == "" || result.Token == "" ||
 		!result.ExpiresAt.After(now) || result.ExpiresAt.After(now.Add(lifetime)) {
-		return "", errors.New("unexpected output from t3 auth session issue")
+		return nil, "", time.Time{}, errors.New("unexpected output from t3 auth session issue")
 	}
 	digest := sha256.Sum256([]byte(result.Token))
 	registered, err := readHelperSessions(a.helperPath)
 	if err != nil {
-		return "", err
+		return nil, "", time.Time{}, err
 	}
 	updated := make(map[string]helperSession, len(registered)+1)
 	for id, entry := range registered {
@@ -364,12 +371,67 @@ func (a *AgentExec) IssueSession(ctx context.Context, scopes []string, ttl, labe
 	a.authMu.Lock()
 	defer a.authMu.Unlock()
 	if a.auth != boot || !boot.active() {
-		return "", errAuthBootChanged
+		return nil, "", time.Time{}, errAuthBootChanged
 	}
 	if err := writeHelperSessions(a.helperPath, updated); err != nil {
-		return "", err
+		return nil, "", time.Time{}, err
 	}
-	return result.Token, nil
+	return boot, result.Token, result.ExpiresAt, nil
+}
+
+const projectionSessionRefreshSkew = 30 * time.Second
+
+func (a *AgentExec) projectionSessionToken(ctx context.Context, forceRefresh bool) (*t3AuthBoot, string, error) {
+	a.authMu.Lock()
+	boot := a.auth
+	var cached string
+	var expiresAt time.Time
+	if boot != nil && !forceRefresh && len(boot.projToken) > 0 {
+		cached = string(boot.projToken)
+		expiresAt = boot.projTokenExpiry
+	}
+	a.authMu.Unlock()
+	if boot == nil || !boot.active() {
+		return nil, "", errAuthBootChanged
+	}
+	if cached != "" && time.Now().Add(projectionSessionRefreshSkew).Before(expiresAt) {
+		return boot, cached, nil
+	}
+	issuedBoot, token, expiry, err := a.issueSessionWithExpiry(ctx, DrainScopes, "10m", "opengent-drain")
+	if err != nil {
+		return nil, "", err
+	}
+	a.authMu.Lock()
+	if a.auth == issuedBoot && issuedBoot != nil {
+		clear(issuedBoot.projToken)
+		issuedBoot.projToken = []byte(token)
+		issuedBoot.projTokenExpiry = expiry
+	}
+	a.authMu.Unlock()
+	return issuedBoot, token, nil
+}
+
+func (a *AgentExec) invalidateProjectionSessionToken(boot *t3AuthBoot, token string) {
+	if boot == nil {
+		return
+	}
+	a.authMu.Lock()
+	defer a.authMu.Unlock()
+	if a.auth == boot && len(boot.projToken) > 0 && string(boot.projToken) == token {
+		clear(boot.projToken)
+		boot.projToken = nil
+		boot.projTokenExpiry = time.Time{}
+	}
+}
+
+func (a *AgentExec) projectionHTTPClient() *http.Client {
+	if a.HTTPClient != nil {
+		return a.HTTPClient
+	}
+	a.projClientOnce.Do(func() {
+		a.projClient = NewT3LoopbackClient(10 * time.Second)
+	})
+	return a.projClient
 }
 
 func writeHelperSessions(path string, helpers map[string]helperSession) error {
