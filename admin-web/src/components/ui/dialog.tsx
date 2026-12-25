@@ -4,10 +4,33 @@ import { useTranslation } from "react-i18next";
 import { cn } from "~/lib/utils";
 
 import { Button } from "~/components/ui/button";
+import {
+  ModalInlineOverlayHost,
+  ModalSurfaceBody,
+  ModalSurfaceProvider,
+  useModalSurface,
+} from "~/components/ui/modal-surface";
 import { XIcon } from "~/components/icons";
 
+function DialogRootWithSurface({ onOpenChange, ...props }: DialogPrimitive.Root.Props) {
+  const surface = useModalSurface();
+  const handleOpenChange: DialogPrimitive.Root.Props["onOpenChange"] = (nextOpen, details) => {
+    if (!nextOpen && surface?.hasActiveOverlay()) {
+      details.cancel();
+      surface.dismissTopOverlay();
+      return;
+    }
+    onOpenChange?.(nextOpen, details);
+  };
+  return <DialogPrimitive.Root data-slot="dialog" onOpenChange={handleOpenChange} {...props} />;
+}
+
 function Dialog({ ...props }: DialogPrimitive.Root.Props) {
-  return <DialogPrimitive.Root data-slot="dialog" {...props} />;
+  return (
+    <ModalSurfaceProvider>
+      <DialogRootWithSurface {...props} />
+    </ModalSurfaceProvider>
+  );
 }
 
 function DialogTrigger({ ...props }: DialogPrimitive.Trigger.Props) {
@@ -44,27 +67,39 @@ function DialogContent({
   showCloseButton?: boolean;
 }) {
   const { t } = useTranslation("common");
+  const flushBody = typeof className === "string" && /\bp-0\b/.test(className);
+  const noScroll = typeof className === "string" && /\boverflow-hidden\b/.test(className);
   return (
     <DialogPortal>
       <DialogOverlay />
       <DialogPrimitive.Popup
         data-slot="dialog-content"
         className={cn(
-          "fixed top-1/2 left-1/2 z-50 grid max-h-[calc(100dvh-2rem)] w-full max-w-[calc(100%-2rem)] -translate-x-1/2 -translate-y-1/2 gap-4 overflow-y-auto rounded-xl bg-popover p-6 text-sm text-popover-foreground shadow-2xl ring-1 ring-border duration-100 outline-none sm:max-w-sm data-open:animate-in data-open:fade-in-0 data-open:zoom-in-95 data-closed:animate-out data-closed:fade-out-0 data-closed:zoom-out-95 [&>form:not([class])]:grid [&>form:not([class])]:gap-4",
+          "fixed top-1/2 left-1/2 z-50 flex max-h-[calc(100dvh-2rem)] w-full max-w-[calc(100%-2rem)] -translate-x-1/2 -translate-y-1/2 flex-col overflow-hidden rounded-xl bg-popover p-0 text-sm text-popover-foreground shadow-2xl ring-1 ring-border duration-100 outline-none sm:max-w-sm data-open:animate-in data-open:fade-in-0 data-open:zoom-in-95 data-closed:animate-out data-closed:fade-out-0 data-closed:zoom-out-95",
           className,
+          "flex flex-col overflow-hidden p-0",
         )}
         {...props}
       >
-        {children}
-        {showCloseButton && (
-          <DialogPrimitive.Close
-            data-slot="dialog-close"
-            render={<Button variant="ghost" className="absolute top-4 right-4" size="icon-sm" />}
-          >
-            <XIcon />
-            <span className="sr-only">{t("actions.close")}</span>
-          </DialogPrimitive.Close>
-        )}
+        <ModalSurfaceBody
+          className={cn(
+            "grid min-h-0 flex-1 gap-4 [&>form:not([class])]:grid [&>form:not([class])]:gap-4",
+            !noScroll && "overflow-y-auto",
+            !flushBody && "p-6",
+          )}
+        >
+          {children}
+          {showCloseButton && (
+            <DialogPrimitive.Close
+              data-slot="dialog-close"
+              render={<Button variant="ghost" className="absolute top-4 right-4" size="icon-sm" />}
+            >
+              <XIcon />
+              <span className="sr-only">{t("actions.close")}</span>
+            </DialogPrimitive.Close>
+          )}
+        </ModalSurfaceBody>
+        <ModalInlineOverlayHost />
       </DialogPrimitive.Popup>
     </DialogPortal>
   );

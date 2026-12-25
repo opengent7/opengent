@@ -381,7 +381,7 @@ function ApproveProviderRequestDialog({
         <FieldGroup>
           {error ? <ErrorAlert error={error} /> : null}
 
-          <dl className="grid grid-cols-[6rem_1fr] items-center gap-x-3 gap-y-2 rounded-md border bg-muted/30 p-3 text-xs">
+          <dl className="grid grid-cols-[6rem_1fr] items-center gap-x-3 gap-y-2 rounded-md bg-muted/30 p-3 text-xs">
             <dt className="text-muted-foreground">
               {t("agents:providerRequests.approveDialog.driver")}
             </dt>
@@ -417,7 +417,7 @@ function ApproveProviderRequestDialog({
           </div>
 
           {isPersonalLogin ? (
-            <div className="flex flex-col gap-3 rounded-lg border p-3">
+            <div className="flex flex-col gap-3 rounded-lg bg-muted/25 p-3">
               <div className="flex flex-col gap-1.5">
                 <span className="text-xs font-medium text-foreground">
                   {t("agents:providerRequests.approveDialog.egressPresetTitle")}

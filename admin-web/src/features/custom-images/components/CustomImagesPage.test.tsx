@@ -14,6 +14,7 @@ import { DEFAULT_IMAGE_SWITCHES } from "~/test/imagePolicy";
 const mocks = vi.hoisted(() => ({ access: vi.fn() }));
 vi.mock("@tanstack/react-router", () => ({
   Link: ({ children }: { children?: ReactNode }) => <a href="/">{children}</a>,
+  useNavigate: () => vi.fn(),
 }));
 vi.mock("~/features/shell/context", () => ({ useCurrentAccess: mocks.access }));
 

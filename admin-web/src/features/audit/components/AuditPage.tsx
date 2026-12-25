@@ -451,6 +451,7 @@ export function AuditPage({ tenant, search, onSearch }: AuditPageProps) {
       error={query.error}
       onRetry={() => void query.refetch()}
       getRowId={(e) => e.id}
+      onRowClick={(row) => setOpen(row)}
       defaultHidden={["ip"]}
       pagination={pagination}
       toolbar={

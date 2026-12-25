@@ -15,6 +15,7 @@ const mocks = vi.hoisted(() => ({ access: vi.fn<() => TenantAccess>() }));
 
 vi.mock("@tanstack/react-router", () => ({
   Link: ({ children }: { children?: ReactNode }) => <a href="/">{children}</a>,
+  useNavigate: () => vi.fn(),
 }));
 vi.mock("~/features/shell/context", () => ({ useCurrentAccess: () => mocks.access() }));
 

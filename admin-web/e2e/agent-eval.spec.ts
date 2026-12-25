@@ -86,7 +86,7 @@ test("tenant admin runs end-to-end AgentEval suite, 3-tier capture, async multi-
 
   await trialRow.getByRole("button", { name: "Inspect" }).click();
   const sheet = page.getByRole("dialog");
-  await expect(sheet.getByText("Deterministic grader metadata (D-144 R2)")).toBeVisible();
+  await expect(sheet.getByRole("heading", { name: "Grader metadata" })).toBeVisible();
   await expect(sheet.getByText("/workspace/.opengent/verify/verify-unit.log")).toBeVisible();
   await sheet.getByRole("button", { name: "Load decrypted payloads" }).click();
   await expect(sheet.getByText("Fix hello.txt")).toBeVisible();

@@ -237,10 +237,12 @@ export function parseOfflineManifest(raw: string): ParseOfflineManifestResult {
 
 type RuntimesPageProps = {
   tab?: RuntimeTab;
+  status?: Runtime["status"];
   onTabChange?: (tab: RuntimeTab) => void;
+  onStatusChange?: (status: Runtime["status"] | undefined) => void;
 };
 
-export function RuntimesPage({ tab, onTabChange }: RuntimesPageProps = {}) {
+export function RuntimesPage({ tab, status, onTabChange, onStatusChange }: RuntimesPageProps = {}) {
   const { formatDate } = useTimeZoneFormats();
   const { t } = useTranslation(["platform", "nav", "common", "status"]);
   const [localTab, setLocalTab] = useState<RuntimeTab>("versions");
@@ -255,7 +257,12 @@ export function RuntimesPage({ tab, onTabChange }: RuntimesPageProps = {}) {
     query.data?.items,
     desktopPolicies.data?.items,
   );
-  const [statusFilter, setStatusFilter] = useState<Runtime["status"] | undefined>();
+  const [localStatusFilter, setLocalStatusFilter] = useState<Runtime["status"] | undefined>();
+  const statusFilter = onStatusChange ? status : localStatusFilter;
+  const setStatusFilter = (next: Runtime["status"] | undefined) => {
+    setLocalStatusFilter(next);
+    onStatusChange?.(next);
+  };
   const [adding, setAdding] = useState(false);
   const [blocking, setBlocking] = useState<Runtime | null>(null);
   const [reports, setReports] = useState<Runtime | null>(null);

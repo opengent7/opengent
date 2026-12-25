@@ -225,7 +225,7 @@ export function ContentRoutingEditor({
         </div>
 
         {rules.length === 0 ? (
-          <p className="rounded-lg border border-dashed px-3 py-2.5 text-xs text-muted-foreground">
+          <p className="rounded-lg bg-muted/30 px-3 py-2.5 text-xs text-muted-foreground">
             {t("modelGateway:routeEditor.rulesEmpty")}
           </p>
         ) : (
@@ -276,7 +276,7 @@ export function ContentRoutingEditor({
                 <div
                   key={ruleKey}
                   data-testid={`content-rule-row-${idx}`}
-                  className="flex flex-col gap-2 rounded-lg border bg-muted/15 p-3"
+                  className="flex flex-col gap-2 rounded-lg bg-muted/25 p-3"
                 >
                   <div className="flex flex-wrap items-center gap-1.5">
                     <Badge variant="outline" className="shrink-0 text-xs">

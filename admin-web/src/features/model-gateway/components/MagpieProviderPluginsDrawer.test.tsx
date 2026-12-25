@@ -1,10 +1,13 @@
+import { OpenGentApiError } from "@opengent/sdk";
 import { screen, waitFor } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { afterEach, describe, expect, it, vi } from "vite-plus/test";
 
 import { api } from "~/api/client";
 import * as access from "~/features/access/useCan";
+import type { ProviderPlugin } from "~/features/model-gateway/api";
 import { MagpieProviderPluginsDrawerButton } from "~/features/model-gateway/components/MagpieProviderPluginsDrawer";
+import { i18n } from "~/i18n";
 import { renderWithQueryClient } from "~/test/render";
 
 vi.mock("~/features/access/useCan", () => ({
@@ -85,7 +88,7 @@ describe("MagpieProviderPluginsDrawerButton", () => {
     expect(screen.queryByRole("link", { name: /Plain HTTP Plugin/ })).not.toBeInTheDocument();
   });
 
-  it("supports approving and revoking #31 Magpie plugin AgentEval approvals", async () => {
+  it("supports approving and revoking Magpie plugin AgentEval approvals inline without nested dialogs", async () => {
     const user = userEvent.setup();
     const basePlugin = {
       id: "mpp_1",
@@ -154,6 +157,17 @@ describe("MagpieProviderPluginsDrawerButton", () => {
     await user.click(screen.getByRole("button", { name: "Magpie 插件供应商" }));
     await user.click(await screen.findByRole("button", { name: "批准用于 AgentEval" }));
 
+    expect(screen.queryByRole("alertdialog")).toBeNull();
+    const cancelApproveBtn = screen.getByRole("button", { name: "取消" });
+    expect(cancelApproveBtn).toHaveFocus();
+    await user.keyboard("{Escape}");
+    expect(await screen.findByRole("button", { name: "批准用于 AgentEval" })).toHaveFocus();
+
+    await user.click(screen.getByRole("button", { name: "批准用于 AgentEval" }));
+    await user.click(screen.getByRole("button", { name: "取消" }));
+    expect(await screen.findByRole("button", { name: "批准用于 AgentEval" })).toHaveFocus();
+
+    await user.click(screen.getByRole("button", { name: "批准用于 AgentEval" }));
     const confirmApprove = screen.getByRole("button", { name: "确认批准" });
     expect(confirmApprove).toBeDisabled();
     await user.click(screen.getByRole("checkbox"));
@@ -170,6 +184,15 @@ describe("MagpieProviderPluginsDrawerButton", () => {
 
     expect(await screen.findByText("pea_01j9example0000000000000001")).toBeVisible();
     await user.click(screen.getByRole("button", { name: "撤销 Eval 审批" }));
+    expect(screen.getByRole("button", { name: "取消" })).toHaveFocus();
+    await user.keyboard("{Escape}");
+    expect(await screen.findByRole("button", { name: "撤销 Eval 审批" })).toHaveFocus();
+
+    await user.click(screen.getByRole("button", { name: "撤销 Eval 审批" }));
+    await user.click(screen.getByRole("button", { name: "取消" }));
+    expect(await screen.findByRole("button", { name: "撤销 Eval 审批" })).toHaveFocus();
+
+    await user.click(screen.getByRole("button", { name: "撤销 Eval 审批" }));
     await user.type(screen.getByLabelText("撤销原因（可选）"), "policy change");
     await user.click(screen.getByRole("button", { name: "确认撤销" }));
 
@@ -181,5 +204,94 @@ describe("MagpieProviderPluginsDrawerButton", () => {
       }),
     );
     await waitFor(() => expect(listSpy).toHaveBeenCalledTimes(3));
+  });
+
+  it("handles uninstall inline with focus restoration on Escape/Cancel, error isolation, and return to list on success", async () => {
+    const makePlugin = (id: string, name: string): ProviderPlugin =>
+      ({
+        id,
+        spec: `@example/${id}@1.0.0`,
+        display_name: name,
+        provider_id: id,
+        status: "ready",
+        resolved_version: "1.0.0",
+        package_digest: `sha256:${id}`,
+        discovered_models: [],
+        auth_methods: [],
+        plugin_options_schema: [],
+        plugin_options: {},
+      }) as unknown as ProviderPlugin;
+
+    const pluginA = makePlugin("alpha", "Alpha Plugin");
+    const pluginB = makePlugin("beta", "Beta Plugin");
+    let items = [pluginA, pluginB];
+
+    vi.spyOn(api.modelGatewayPlugins, "listModelGatewayProviderPlugins").mockImplementation(
+      async () =>
+        ({
+          items,
+          d129_platform_enabled: true,
+          d129_tenant_enabled: true,
+          d129_effective: true,
+        }) as never,
+    );
+    const remove = vi
+      .spyOn(api.modelGatewayPlugins, "deleteModelGatewayProviderPlugin")
+      .mockRejectedValueOnce(
+        new OpenGentApiError(500, "INTERNAL", "uninstall boom", {}, "req_uninst_1"),
+      )
+      .mockImplementationOnce(async () => {
+        items = [pluginA];
+        return undefined as never;
+      });
+
+    const user = userEvent.setup();
+    renderWithQueryClient(<MagpieProviderPluginsDrawerButton tenant="acme" open />);
+
+    expect(await screen.findByText("Alpha Plugin")).toBeVisible();
+    const uninstallButtons = screen.getAllByRole("button", {
+      name: i18n.t("modelGateway:magpiePlugins.installed.uninstall"),
+    });
+    await user.click(uninstallButtons[0]!);
+
+    const cancelBtn = await screen.findByRole("button", { name: i18n.t("common:actions.cancel") });
+    expect(cancelBtn).toHaveFocus();
+    expect(screen.queryByRole("alertdialog")).toBeNull();
+
+    await user.click(
+      screen.getByRole("button", {
+        name: i18n.t("modelGateway:magpiePlugins.installed.uninstall"),
+      }),
+    );
+    expect(await screen.findByText(/req_uninst_1/)).toBeVisible();
+
+    await user.keyboard("{Escape}");
+    expect(await screen.findByText("Beta Plugin")).toBeVisible();
+    const restoredAfterEscape = screen.getAllByRole("button", {
+      name: i18n.t("modelGateway:magpiePlugins.installed.uninstall"),
+    })[0]!;
+    expect(restoredAfterEscape).toHaveFocus();
+
+    await user.click(restoredAfterEscape);
+    await user.click(await screen.findByRole("button", { name: i18n.t("common:actions.cancel") }));
+    const restoredAfterCancel = screen.getAllByRole("button", {
+      name: i18n.t("modelGateway:magpiePlugins.installed.uninstall"),
+    })[0]!;
+    expect(restoredAfterCancel).toHaveFocus();
+
+    const secondPluginUninstall = screen.getAllByRole("button", {
+      name: i18n.t("modelGateway:magpiePlugins.installed.uninstall"),
+    })[1]!;
+    await user.click(secondPluginUninstall);
+    expect(screen.queryByText(/req_uninst_1/)).toBeNull();
+
+    await user.click(
+      screen.getByRole("button", {
+        name: i18n.t("modelGateway:magpiePlugins.installed.uninstall"),
+      }),
+    );
+    await waitFor(() => expect(remove).toHaveBeenCalledTimes(2));
+    expect(await screen.findByText("Alpha Plugin")).toBeVisible();
+    expect(screen.queryByText("Beta Plugin")).toBeNull();
   });
 });

@@ -699,7 +699,7 @@ function TenantT3PolicyForm({ tenant, policy }: { tenant: string; policy: Tenant
                     <div
                       key={item.key}
                       data-testid={`t3-policy-toggle-${item.key}`}
-                      className="flex flex-col gap-2.5 rounded-lg border bg-card p-3.5"
+                      className="flex flex-col gap-2.5 rounded-lg bg-muted/30 p-3.5"
                     >
                       <div className="flex flex-col gap-1">
                         <span className="text-sm font-medium text-foreground">
@@ -833,7 +833,7 @@ function TenantT3PolicyForm({ tenant, policy }: { tenant: string; policy: Tenant
                       <div
                         key={row.key}
                         data-testid={`t3-managed-setting-${row.key}`}
-                        className="flex flex-wrap items-center gap-3 rounded-lg border bg-card p-3"
+                        className="flex flex-wrap items-center gap-3 rounded-lg bg-muted/30 p-3"
                       >
                         <Badge variant="outline" className="font-mono text-xs">
                           {row.key}

@@ -33,7 +33,6 @@
     "nodes": "节点",
     "nodesReady": "就绪 / 全部",
     "instances": "实例",
-    "instancesBreakdown": "运行 {running}，休眠 {hibernated}，停止 {stopped}",
     "resources": "运行中占用",
     "memory": "内存 {memory}",
     "capabilities": "能力与工具",
@@ -63,7 +62,6 @@
   },
   "stateBreakdown": {
     "title": "实例状态分布",
-    "description": "当前租户全部实例的状态占比。",
     "empty": "还没有实例。",
     "running": "运行中",
     "hibernated": "已休眠",

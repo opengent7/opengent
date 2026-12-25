@@ -172,7 +172,7 @@ function T3PolicyPreviewPanel({
   return (
     <>
       <form
-        className="flex flex-col gap-3 rounded-lg border bg-card p-4"
+        className="flex flex-col gap-3 rounded-lg bg-muted/30 p-4"
         onSubmit={(e) => {
           e.preventDefault();
           runPreview(instanceId, includeDraft);
@@ -357,7 +357,7 @@ function T3PolicyPreviewPanel({
             <McpLimitations desired={result.desired_mcp_limitations} />
           )}
 
-          <div className="grid gap-2 rounded-lg border bg-card p-3.5 text-xs">
+          <div className="grid gap-2 rounded-lg bg-muted/30 p-3.5 text-xs">
             <div className="flex flex-col gap-0.5">
               <span className="text-muted-foreground">
                 {t("agents:t3Policy.preview.effectiveDigest")}
@@ -429,7 +429,7 @@ function T3PolicyPreviewPanel({
             </div>
             <pre
               data-testid="t3-policy-preview-json"
-              className="max-h-96 overflow-auto rounded-lg border bg-muted/40 p-3 font-mono text-xs text-foreground"
+              className="max-h-96 overflow-auto rounded-lg bg-muted/40 p-3 font-mono text-xs text-foreground"
             >
               {formattedJson}
             </pre>

@@ -22,6 +22,7 @@ import { ErrorAlert } from "~/components/ErrorAlert";
 import { FilterSelect } from "~/components/FilterSelect";
 import { PageHeader } from "~/components/PageHeader";
 import { StatusBadge } from "~/components/StatusBadge";
+import { VendorLogo } from "~/components/VendorLogo";
 import { Alert, AlertDescription } from "~/components/ui/alert";
 import { Badge } from "~/components/ui/badge";
 import { Button } from "~/components/ui/button";
@@ -112,10 +113,19 @@ const AGENT_KEY_TO_DRIVER: Record<string, CliOverrideDriver> = {
 
 export type AgentCatalogPageProps = {
   selectedAgent?: string;
+  status?: Version["status"];
+  channel?: "stable" | "beta";
   onSelectAgent?: (agentKey: string) => void;
+  onFilterChange?: (next: { status?: Version["status"]; channel?: "stable" | "beta" }) => void;
 };
 
-export function AgentCatalogPage({ selectedAgent, onSelectAgent }: AgentCatalogPageProps = {}) {
+export function AgentCatalogPage({
+  selectedAgent,
+  status,
+  channel,
+  onSelectAgent,
+  onFilterChange,
+}: AgentCatalogPageProps = {}) {
   const { t } = useTranslation(["platform", "agents", "nav"]);
   const agents = useQuery(agentsQuery());
   const runtimes = useQuery(runtimesQuery());
@@ -152,12 +162,11 @@ export function AgentCatalogPage({ selectedAgent, onSelectAgent }: AgentCatalogP
         <Tabs value={activeKey} onValueChange={(v) => handleTabChange(String(v))}>
           <TabsList variant="line">
             {items.map((a) => (
-              <TabsTrigger key={a.key} value={a.key}>
+              <TabsTrigger key={a.key} value={a.key} className="gap-1.5">
+                <VendorLogo vendor={a.key} />
                 <span>{a.display_name}</span>
                 {a.kind === "acp" ? (
-                  <Badge variant="outline" className="text-xs">
-                    {t("agents:kinds.acp")}
-                  </Badge>
+                  <span className="text-xs text-muted-foreground">{t("agents:kinds.acp")}</span>
                 ) : null}
               </TabsTrigger>
             ))}
@@ -170,6 +179,9 @@ export function AgentCatalogPage({ selectedAgent, onSelectAgent }: AgentCatalogP
                 defaultRuntime={defaultRuntime}
                 runtimes={runtimes.data?.items ?? []}
                 cliSource={packageSettings.data?.cli_source ?? "image"}
+                status={status}
+                channel={channel}
+                onFilterChange={onFilterChange}
               />
             </TabsContent>
           ))}
@@ -259,11 +271,17 @@ function AgentTabPanel({
   defaultRuntime,
   runtimes,
   cliSource,
+  status,
+  channel,
+  onFilterChange,
 }: {
   agent: Agent;
   defaultRuntime?: Runtime;
   runtimes: Runtime[];
   cliSource: CliSource;
+  status?: Version["status"];
+  channel?: "stable" | "beta";
+  onFilterChange?: (next: { status?: Version["status"]; channel?: "stable" | "beta" }) => void;
 }) {
   const { formatDate } = useTimeZoneFormats();
   const { t } = useTranslation(["platform", "agents", "common", "status"]);
@@ -275,8 +293,23 @@ function AgentTabPanel({
     setSyncedServerRange(serverRange);
     setDraftRange(serverRange);
   }
-  const [statusFilter, setStatusFilter] = useState<Version["status"] | undefined>();
-  const [channelFilter, setChannelFilter] = useState<"stable" | "beta" | undefined>();
+  const [localStatusFilter, setLocalStatusFilter] = useState<Version["status"] | undefined>();
+  const [localChannelFilter, setLocalChannelFilter] = useState<"stable" | "beta" | undefined>();
+  const statusFilter = onFilterChange ? status : localStatusFilter;
+  const channelFilter = onFilterChange ? channel : localChannelFilter;
+  const setStatusFilter = (next: Version["status"] | undefined) => {
+    setLocalStatusFilter(next);
+    onFilterChange?.({ status: next, channel: channelFilter });
+  };
+  const setChannelFilter = (next: "stable" | "beta" | undefined) => {
+    setLocalChannelFilter(next);
+    onFilterChange?.({ status: statusFilter, channel: next });
+  };
+  const resetFilters = () => {
+    setLocalStatusFilter(undefined);
+    setLocalChannelFilter(undefined);
+    onFilterChange?.({ status: undefined, channel: undefined });
+  };
   const [adding, setAdding] = useState(false);
   const [renaming, setRenaming] = useState(false);
   const [blocking, setBlocking] = useState<Version | null>(null);
@@ -639,14 +672,7 @@ function AgentTabPanel({
                   onChange={(v) => setChannelFilter(v as "stable" | "beta" | undefined)}
                 />
                 {statusFilter || channelFilter ? (
-                  <Button
-                    variant="ghost"
-                    size="sm"
-                    onClick={() => {
-                      setStatusFilter(undefined);
-                      setChannelFilter(undefined);
-                    }}
-                  >
+                  <Button variant="ghost" size="sm" onClick={resetFilters}>
                     <RotateCcwIcon data-icon="inline-start" />
                     {t("common:actions.resetFilters")}
                   </Button>
@@ -663,14 +689,7 @@ function AgentTabPanel({
                     icon: SearchIcon,
                     title: t("common:table.noMatch"),
                     action: (
-                      <Button
-                        variant="outline"
-                        size="sm"
-                        onClick={() => {
-                          setStatusFilter(undefined);
-                          setChannelFilter(undefined);
-                        }}
-                      >
+                      <Button variant="outline" size="sm" onClick={resetFilters}>
                         {t("common:actions.resetFilters")}
                       </Button>
                     ),

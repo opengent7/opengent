@@ -197,6 +197,12 @@ export function ProjectsPage({ q, status }: ProjectsPageProps) {
         error={query.error}
         onRetry={() => void query.refetch()}
         getRowId={(p) => p.id}
+        onRowClick={(row) =>
+          void navigate({
+            to: "/t/$tenantSlug/projects/$projectId",
+            params: { tenantSlug: tenant, projectId: row.id },
+          })
+        }
         toolbar={
           <>
             <InputGroup className="w-64">

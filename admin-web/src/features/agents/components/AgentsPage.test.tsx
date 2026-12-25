@@ -427,7 +427,8 @@ describe("AgentsPage (tenant)", () => {
     await user.click(
       within(drawer).getByRole("button", { name: i18n.t("agents:tenant.upgradeInstances") }),
     );
-    const confirm = await screen.findByRole("alertdialog");
+    const confirm = await within(drawer).findByTestId("upgrade-instances-confirm");
+    expect(screen.queryByRole("alertdialog")).toBeNull();
     await user.click(
       within(confirm).getByRole("button", { name: i18n.t("agents:tenant.upgradeInstances") }),
     );
@@ -439,7 +440,7 @@ describe("AgentsPage (tenant)", () => {
     );
   });
 
-  it("shows batch upgrade errors inside the open confirm dialog without firing a duplicate toast", async () => {
+  it("shows batch upgrade errors inline inside the open sheet without firing a duplicate toast", async () => {
     mockApi({ platform_range: ">=0.5.0", upgrade_policy: "keep", effective_source: "version" });
     vi.spyOn(api.agents, "upgradeTenantInstances").mockRejectedValue(
       new ApiError(500, "INTERNAL", "upgrade failed", {}, "req_upgrade_fail"),
@@ -452,7 +453,7 @@ describe("AgentsPage (tenant)", () => {
     await user.click(
       within(drawer).getByRole("button", { name: i18n.t("agents:tenant.upgradeInstances") }),
     );
-    const confirm = await screen.findByRole("alertdialog");
+    const confirm = await within(drawer).findByTestId("upgrade-instances-confirm");
     await user.click(
       within(confirm).getByRole("button", { name: i18n.t("agents:tenant.upgradeInstances") }),
     );

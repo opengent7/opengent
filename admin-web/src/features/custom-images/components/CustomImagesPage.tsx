@@ -1,5 +1,5 @@
 import { useQuery } from "@tanstack/react-query";
-import { Link } from "@tanstack/react-router";
+import { Link, useNavigate } from "@tanstack/react-router";
 import type { ColumnDef } from "@tanstack/react-table";
 import {
   ClipboardCheckIcon,
@@ -65,6 +65,7 @@ function matches(img: CustomImage, q: string | undefined): boolean {
 
 export function CustomImagesPage({ tenant, filters, onFiltersChange }: CustomImagesPageProps) {
   const { t } = useTranslation(["customImages", "nav", "common"]);
+  const navigate = useNavigate();
   const { formatDateTime } = useTimeZoneFormats();
   const query = useQuery(customImagesQuery(tenant, filters.project));
   const projects = useQuery(tenantProjectsQuery(tenant));
@@ -211,6 +212,12 @@ export function CustomImagesPage({ tenant, filters, onFiltersChange }: CustomIma
         error={query.error}
         onRetry={() => void query.refetch()}
         getRowId={(img) => img.id}
+        onRowClick={(row) =>
+          void navigate({
+            to: "/t/$tenantSlug/config/custom-images/$imageId",
+            params: { tenantSlug: tenant, imageId: row.id },
+          })
+        }
         defaultHidden={["autoRebuild"]}
         toolbar={
           <>

@@ -365,7 +365,7 @@
     "discoverMcpServerOAuth": "Discover MCP OAuth metadata",
     "enableModelGatewayPlugin": "Enable model gateway plugin",
     "finishModelGatewayProviderPluginOAuth": "Complete Magpie plugin OAuth sign-in",
-    "getLlmUsageRequestPayload": "View stored model request payload (D-129)",
+    "getLlmUsageRequestPayload": "View stored model request payload",
     "installModelGatewayProviderPlugin": "Install Magpie provider plugin",
     "probeSkillSource": "Probe Skill repository source",
     "refreshMcpOAuthToken": "Refresh MCP OAuth token",

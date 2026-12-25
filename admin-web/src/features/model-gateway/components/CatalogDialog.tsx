@@ -1,6 +1,6 @@
 import type { components } from "@opengent/sdk";
 import { zodResolver } from "@hookform/resolvers/zod";
-import { SparklesIcon } from "~/components/icons";
+import { SearchIcon } from "~/components/icons";
 import { useState } from "react";
 import { Controller, useForm, useWatch } from "react-hook-form";
 import { useTranslation } from "react-i18next";
@@ -475,7 +475,7 @@ export function CatalogDialog({ tenant, provider, initial, prefill, onClose }: C
                     {lookupBusy ? (
                       <Spinner data-icon="inline-start" />
                     ) : (
-                      <SparklesIcon data-icon="inline-start" />
+                      <SearchIcon data-icon="inline-start" />
                     )}
                     {t("modelGateway:models.lookupRefBtn")}
                   </Button>

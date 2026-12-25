@@ -13,7 +13,7 @@ import {
 } from "~/components/icons";
 import { type ReactNode, useState } from "react";
 import { useTranslation } from "react-i18next";
-import { Bar, BarChart, CartesianGrid, Cell, Pie, PieChart, XAxis, YAxis } from "recharts";
+import { Bar, BarChart, CartesianGrid, XAxis, YAxis } from "recharts";
 
 import { ErrorAlert } from "~/components/ErrorAlert";
 import { PageHeader } from "~/components/PageHeader";
@@ -50,6 +50,7 @@ type MetricProps = {
   label: string;
   value: string;
   hint: ReactNode;
+  footer?: ReactNode;
   loading: boolean;
   bad?: boolean;
   to?: PlatformMetricRoute;
@@ -58,9 +59,22 @@ type MetricProps = {
 
 const TREND_DAYS: readonly PlatformTrendDays[] = [7, 30];
 
-export function PlatformOverviewPage() {
+type PlatformOverviewPageProps = {
+  days?: PlatformTrendDays;
+  onDaysChange?: (days: PlatformTrendDays) => void;
+};
+
+export function PlatformOverviewPage({
+  days: controlledDays,
+  onDaysChange,
+}: PlatformOverviewPageProps = {}) {
   const { t, i18n } = useTranslation(["platform", "nav"]);
-  const [days, setDays] = useState<PlatformTrendDays>(7);
+  const [localDays, setLocalDays] = useState<PlatformTrendDays>(7);
+  const days = controlledDays ?? localDays;
+  const setDays = (next: PlatformTrendDays) => {
+    setLocalDays(next);
+    onDaysChange?.(next);
+  };
   const { timeZone } = useTimeZoneFormats();
 
   const overview = useQuery(platformOverviewQuery(timeZone, days));
@@ -87,10 +101,20 @@ export function PlatformOverviewPage() {
   const hibernatedCount = stateCount("hibernated");
   const stoppedCount = stateCount("stopped");
   const failedCount = stateCount("failed") + stateCount("unavailable");
+  const instancesTotal = instStats?.total ?? 0;
   const otherCount = Math.max(
     0,
-    (instStats?.total ?? 0) - runningCount - hibernatedCount - stoppedCount - failedCount,
+    instancesTotal - runningCount - hibernatedCount - stoppedCount - failedCount,
   );
+  const instanceStateItems = (
+    [
+      { key: "running", count: runningCount },
+      { key: "hibernated", count: hibernatedCount },
+      { key: "stopped", count: stoppedCount },
+      { key: "failed", count: failedCount },
+      { key: "other", count: otherCount },
+    ] as const
+  ).filter((s) => s.count > 0);
 
   const totalTargets =
     (targetStats?.tenant_targets_total ?? 0) + (targetStats?.pool_targets_total ?? 0);
@@ -125,26 +149,8 @@ export function PlatformOverviewPage() {
     hours: Math.round((d.instance_running_seconds / 3600) * 10) / 10,
   }));
 
-  const stateSlices = [
-    { key: "running", count: runningCount, fill: "var(--chart-2)" },
-    { key: "hibernated", count: hibernatedCount, fill: "var(--chart-1)" },
-    { key: "stopped", count: stoppedCount, fill: "var(--chart-3)" },
-    { key: "failed", count: failedCount, fill: "var(--chart-5)" },
-    { key: "other", count: otherCount, fill: "var(--chart-4)" },
-  ].filter((s) => s.count > 0);
-
   const trendConfig = {
     hours: { label: t("platform:overview.trend.hours"), color: "var(--chart-1)" },
-  } satisfies ChartConfig;
-  const stateConfig = {
-    running: { label: t("platform:overview.stateBreakdown.running"), color: "var(--chart-2)" },
-    hibernated: {
-      label: t("platform:overview.stateBreakdown.hibernated"),
-      color: "var(--chart-1)",
-    },
-    stopped: { label: t("platform:overview.stateBreakdown.stopped"), color: "var(--chart-3)" },
-    failed: { label: t("platform:overview.stateBreakdown.failed"), color: "var(--chart-5)" },
-    other: { label: t("platform:overview.stateBreakdown.other"), color: "var(--chart-4)" },
   } satisfies ChartConfig;
 
   const suspendedList = suspendedTenants.data?.items ?? [];
@@ -276,12 +282,25 @@ export function PlatformOverviewPage() {
           icon={BoxIcon}
           label={t("platform:overview.instances")}
           loading={overview.isPending}
-          value={formatNumber(instStats?.total ?? 0)}
-          hint={t("platform:overview.instancesBreakdown", {
-            running: runningCount,
-            hibernated: hibernatedCount,
-            stopped: stoppedCount,
-          })}
+          value={instStats ? formatNumber(instStats.total) : "—"}
+          hint={instStats?.total === 0 ? t("platform:overview.stateBreakdown.empty") : ""}
+          footer={
+            !overview.isPending && instanceStateItems.length > 0 ? (
+              <div
+                aria-label={t("platform:overview.stateBreakdown.title")}
+                className="flex flex-wrap items-center gap-x-2.5 gap-y-1 text-xs text-muted-foreground"
+              >
+                {instanceStateItems.map((s) => (
+                  <span key={s.key} className="inline-flex items-center gap-1">
+                    <span>{t(`platform:overview.stateBreakdown.${s.key}`)}</span>
+                    <span className="font-medium text-foreground tabular-nums">
+                      {formatNumber(s.count)}
+                    </span>
+                  </span>
+                ))}
+              </div>
+            ) : undefined
+          }
           bad={failedCount > 0}
         />
         <Metric
@@ -378,7 +397,7 @@ export function PlatformOverviewPage() {
                   <Bar
                     dataKey="hours"
                     fill="var(--color-hours)"
-                    radius={4}
+                    radius={0}
                     maxBarSize={days === 7 ? 40 : 18}
                   />
                 </BarChart>
@@ -421,65 +440,7 @@ export function PlatformOverviewPage() {
         </Card>
       </div>
 
-      <div className="grid gap-5 @3xl:grid-cols-2 @5xl:grid-cols-3">
-        <Card>
-          <CardHeader className="border-b">
-            <CardTitle>{t("platform:overview.stateBreakdown.title")}</CardTitle>
-          </CardHeader>
-          <CardContent>
-            {overview.isPending ? (
-              <Skeleton className="h-48" />
-            ) : overview.isError ? (
-              <ErrorAlert error={overview.error} onRetry={() => void overview.refetch()} />
-            ) : stateSlices.length === 0 ? (
-              <p className="text-xs text-muted-foreground">
-                {t("platform:overview.stateBreakdown.empty")}
-              </p>
-            ) : (
-              <div className="flex flex-col items-center gap-4 sm:flex-row">
-                <ChartContainer
-                  config={stateConfig}
-                  className="h-36 w-36 shrink-0"
-                  role="img"
-                  aria-label={t("platform:overview.stateBreakdown.title")}
-                >
-                  <PieChart>
-                    <ChartTooltip content={<ChartTooltipContent nameKey="key" />} />
-                    <Pie
-                      data={stateSlices}
-                      dataKey="count"
-                      nameKey="key"
-                      innerRadius={38}
-                      outerRadius={60}
-                      strokeWidth={2}
-                    >
-                      {stateSlices.map((s) => (
-                        <Cell key={s.key} fill={s.fill} />
-                      ))}
-                    </Pie>
-                  </PieChart>
-                </ChartContainer>
-                <ul className="flex w-full min-w-0 flex-1 flex-col gap-2 text-xs">
-                  {stateSlices.map((s) => (
-                    <li key={s.key} className="flex items-center justify-between gap-2">
-                      <span className="flex min-w-0 items-center gap-2">
-                        <span
-                          className="size-2.5 shrink-0 rounded-xs"
-                          style={{ backgroundColor: s.fill }}
-                        />
-                        <span className="truncate text-muted-foreground">
-                          {t(`platform:overview.stateBreakdown.${s.key}` as never)}
-                        </span>
-                      </span>
-                      <span className="font-medium tabular-nums">{formatNumber(s.count)}</span>
-                    </li>
-                  ))}
-                </ul>
-              </div>
-            )}
-          </CardContent>
-        </Card>
-
+      <div className="grid gap-5 @3xl:grid-cols-2">
         <Card>
           <CardHeader className="border-b">
             <CardTitle>{t("platform:overview.topTenants.title")}</CardTitle>
@@ -613,20 +574,29 @@ export function PlatformOverviewPage() {
   );
 }
 
-function Metric({ icon: Icon, label, value, hint, loading, bad, to, className }: MetricProps) {
+function Metric({
+  icon: Icon,
+  label,
+  value,
+  hint,
+  footer,
+  loading,
+  bad,
+  to,
+  className,
+}: MetricProps) {
   const body = (
     <div
       className={cn(
         "flex h-full flex-col justify-between gap-4 bg-card p-4 @5xl:p-5",
+        footer && "pb-2 @5xl:pb-2.5",
         to &&
           "transition-colors hover:bg-muted/40 group-focus-visible/metric:ring-2 group-focus-visible/metric:ring-ring group-focus-visible/metric:ring-inset group-active/metric:bg-muted/70",
       )}
     >
-      <div className="flex items-center gap-2.5">
-        <span className="flex size-8 shrink-0 items-center justify-center rounded-md bg-muted text-muted-foreground">
-          <Icon className="size-4" />
-        </span>
-        <span className="truncate text-sm font-medium">{label}</span>
+      <div className="flex items-center gap-2 text-muted-foreground">
+        <Icon className="size-4 shrink-0" />
+        <span className="truncate text-sm font-medium text-foreground">{label}</span>
       </div>
       {loading ? (
         <div className="flex items-end justify-between gap-3">
@@ -636,19 +606,35 @@ function Metric({ icon: Icon, label, value, hint, loading, bad, to, className }:
       ) : (
         <div className="flex items-end justify-between gap-3">
           <span className="truncate text-xl font-medium tracking-tight tabular-nums">{value}</span>
-          <span
-            title={typeof hint === "string" ? hint : undefined}
-            className={cn(
-              "min-h-5 truncate text-right text-xs text-muted-foreground",
-              bad && "text-warning-foreground",
-            )}
-          >
-            {hint}
-          </span>
+          {hint ? (
+            <span
+              title={typeof hint === "string" ? hint : undefined}
+              className={cn(
+                "min-h-5 truncate text-right text-xs text-muted-foreground",
+                bad && "text-warning-foreground",
+              )}
+            >
+              {hint}
+            </span>
+          ) : null}
         </div>
       )}
     </div>
   );
+  if (footer) {
+    return (
+      <div className={cn("flex h-full flex-col bg-card", className)}>
+        {to ? (
+          <Link to={to} className="group/metric relative flex-1 bg-card outline-none">
+            {body}
+          </Link>
+        ) : (
+          <div className="flex-1 bg-card">{body}</div>
+        )}
+        <div className="px-4 pb-4 @5xl:px-5 @5xl:pb-5">{footer}</div>
+      </div>
+    );
+  }
   return to ? (
     <Link to={to} className={cn("group/metric relative h-full bg-card outline-none", className)}>
       {body}

@@ -4,10 +4,33 @@ import { useTranslation } from "react-i18next";
 import { cn } from "~/lib/utils";
 
 import { Button } from "~/components/ui/button";
+import {
+  ModalInlineOverlayHost,
+  ModalSurfaceBody,
+  ModalSurfaceProvider,
+  useModalSurface,
+} from "~/components/ui/modal-surface";
 import { XIcon } from "~/components/icons";
 
+function SheetRootWithSurface({ onOpenChange, ...props }: SheetPrimitive.Root.Props) {
+  const surface = useModalSurface();
+  const handleOpenChange: SheetPrimitive.Root.Props["onOpenChange"] = (nextOpen, details) => {
+    if (!nextOpen && surface?.hasActiveOverlay()) {
+      details.cancel();
+      surface.dismissTopOverlay();
+      return;
+    }
+    onOpenChange?.(nextOpen, details);
+  };
+  return <SheetPrimitive.Root data-slot="sheet" onOpenChange={handleOpenChange} {...props} />;
+}
+
 function Sheet({ ...props }: SheetPrimitive.Root.Props) {
-  return <SheetPrimitive.Root data-slot="sheet" {...props} />;
+  return (
+    <ModalSurfaceProvider>
+      <SheetRootWithSurface {...props} />
+    </ModalSurfaceProvider>
+  );
 }
 
 function SheetTrigger({ ...props }: SheetPrimitive.Trigger.Props) {
@@ -46,6 +69,7 @@ function SheetContent({
   showCloseButton?: boolean;
 }) {
   const { t } = useTranslation("common");
+  const bodyScrolls = typeof className === "string" && /\boverflow-y-auto\b/.test(className);
   return (
     <SheetPortal>
       <SheetOverlay />
@@ -53,7 +77,7 @@ function SheetContent({
         data-slot="sheet-content"
         data-side={side}
         className={cn(
-          "fixed z-50 flex flex-col bg-popover bg-clip-padding text-sm text-popover-foreground shadow-lg transition duration-200 ease-in-out data-ending-style:opacity-0 data-starting-style:opacity-0",
+          "fixed z-50 flex flex-col overflow-hidden bg-popover bg-clip-padding p-0 text-sm text-popover-foreground shadow-lg transition duration-200 ease-in-out data-ending-style:opacity-0 data-starting-style:opacity-0",
           side === "right" &&
             "inset-y-0 right-0 h-full w-3/4 border-l sm:max-w-sm data-ending-style:translate-x-[2.5rem] data-starting-style:translate-x-[2.5rem]",
           side === "left" &&
@@ -63,19 +87,25 @@ function SheetContent({
           side === "bottom" &&
             "inset-x-0 bottom-0 h-auto border-t data-ending-style:translate-y-[2.5rem] data-starting-style:translate-y-[2.5rem]",
           className,
+          "overflow-hidden p-0",
         )}
         {...props}
       >
-        {children}
-        {showCloseButton && (
-          <SheetPrimitive.Close
-            data-slot="sheet-close"
-            render={<Button variant="ghost" className="absolute top-4 right-4" size="icon-sm" />}
-          >
-            <XIcon />
-            <span className="sr-only">{t("actions.close")}</span>
-          </SheetPrimitive.Close>
-        )}
+        <ModalSurfaceBody
+          className={cn("flex min-h-0 flex-1 flex-col", bodyScrolls && "overflow-y-auto")}
+        >
+          {children}
+          {showCloseButton && (
+            <SheetPrimitive.Close
+              data-slot="sheet-close"
+              render={<Button variant="ghost" className="absolute top-4 right-4" size="icon-sm" />}
+            >
+              <XIcon />
+              <span className="sr-only">{t("actions.close")}</span>
+            </SheetPrimitive.Close>
+          )}
+        </ModalSurfaceBody>
+        <ModalInlineOverlayHost />
       </SheetPrimitive.Popup>
     </SheetPortal>
   );

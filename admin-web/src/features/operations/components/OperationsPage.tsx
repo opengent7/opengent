@@ -1,6 +1,6 @@
 import type { components } from "@opengent/sdk";
 import { useQuery } from "@tanstack/react-query";
-import { Link } from "@tanstack/react-router";
+import { Link, useNavigate } from "@tanstack/react-router";
 import type { ColumnDef } from "@tanstack/react-table";
 import { ActivityIcon, RotateCcwIcon, SearchIcon } from "~/components/icons";
 import { useTranslation } from "react-i18next";
@@ -36,6 +36,7 @@ type OperationsPageProps = {
 
 export function OperationsPage({ tenant, search, onSearchChange }: OperationsPageProps) {
   const { t, i18n } = useTranslation(["instances", "status", "common"]);
+  const navigate = useNavigate();
   const { formatDateTime } = useTimeZoneFormats();
   const access = useCurrentAccess();
   const canAllInstances = useCan("instances.view");
@@ -165,6 +166,12 @@ export function OperationsPage({ tenant, search, onSearchChange }: OperationsPag
         error={query.error}
         onRetry={() => void query.refetch()}
         getRowId={(op) => op.id}
+        onRowClick={(row) =>
+          void navigate({
+            to: "/t/$tenantSlug/operations/$operationId",
+            params: { tenantSlug: tenant, operationId: row.id },
+          })
+        }
         pagination={pagination}
         toolbar={
           <div className="flex flex-wrap items-center gap-2">

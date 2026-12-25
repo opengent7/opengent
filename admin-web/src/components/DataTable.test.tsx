@@ -2,6 +2,7 @@ import { OpenGentApiError } from "@opengent/sdk";
 import type { ColumnDef } from "@tanstack/react-table";
 import { screen } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
+import { createPortal } from "react-dom";
 import { describe, expect, it, vi } from "vite-plus/test";
 
 import { DataTable } from "~/components/DataTable";
@@ -240,5 +241,119 @@ describe("DataTable states", () => {
     await user.click(roleItem);
     const nameItem = await screen.findByRole("menuitemcheckbox", { name: "Name" });
     expect(nameItem).toHaveAttribute("aria-disabled", "true");
+  });
+
+  it("supports full-row clicks with a visible cue while ignoring interactive controls, modifiers, selections, and non-clickable rows", async () => {
+    const onRowClick = vi.fn();
+    const onBtnClick = vi.fn();
+    const user = userEvent.setup();
+    const cols: ColumnDef<Item>[] = [
+      {
+        id: "select",
+        header: "",
+        cell: ({ row }) => <input type="checkbox" aria-label={`Select ${row.original.name}`} />,
+      },
+      {
+        id: "name",
+        header: "Name",
+        cell: ({ row }) => (
+          <a href={`#${row.original.id}`} onClick={(e) => e.preventDefault()}>
+            {row.original.name}
+          </a>
+        ),
+      },
+      { id: "role", header: "Role", accessorKey: "role" },
+      {
+        id: "actions",
+        header: "",
+        cell: () => (
+          <button type="button" onClick={onBtnClick}>
+            Inspect
+          </button>
+        ),
+      },
+    ];
+    const { container } = renderWithQueryClient(
+      <DataTable
+        columns={cols}
+        data={ROWS}
+        isPending={false}
+        error={null}
+        onRowClick={onRowClick}
+        isRowClickable={(row) => row.id === "1"}
+        empty={{ icon: InboxIcon, title: "Empty" }}
+      />,
+    );
+
+    const cues = container.querySelectorAll('[data-slot="row-click-cue"]');
+    expect(cues).toHaveLength(1);
+
+    const rows = screen.getAllByRole("row");
+    expect(rows[1]).toHaveClass("cursor-pointer");
+    expect(rows[2]).not.toHaveClass("cursor-pointer");
+
+    await user.click(screen.getByText("Admin"));
+    expect(onRowClick).toHaveBeenCalledTimes(1);
+    expect(onRowClick).toHaveBeenCalledWith(ROWS[0]);
+
+    await user.click(screen.getByText("Member"));
+    expect(onRowClick).toHaveBeenCalledTimes(1);
+
+    await user.click(screen.getAllByRole("button", { name: "Inspect" })[0]!);
+    expect(onBtnClick).toHaveBeenCalledTimes(1);
+    expect(onRowClick).toHaveBeenCalledTimes(1);
+
+    await user.click(screen.getByRole("link", { name: "Alice" }));
+    await user.click(screen.getByRole("checkbox", { name: "Select Alice" }));
+    expect(onRowClick).toHaveBeenCalledTimes(1);
+
+    for (const key of ["Control", "Meta", "Shift", "Alt"] as const) {
+      await user.keyboard(`{${key}>}`);
+      await user.click(screen.getByText("Admin"));
+      await user.keyboard(`{/${key}}`);
+    }
+    expect(onRowClick).toHaveBeenCalledTimes(1);
+
+    const getSelectionSpy = vi
+      .spyOn(window, "getSelection")
+      .mockReturnValue({ toString: () => "selected text" } as Selection);
+    await user.click(screen.getByText("Admin"));
+    getSelectionSpy.mockRestore();
+    expect(onRowClick).toHaveBeenCalledTimes(1);
+  });
+
+  it("ignores React portal clicks that bubble from row cells rendered outside the row DOM", async () => {
+    const onRowClick = vi.fn();
+    const onPortalAction = vi.fn();
+    const user = userEvent.setup();
+    const cols: ColumnDef<Item>[] = [
+      ...COLUMNS,
+      {
+        id: "actions",
+        header: "",
+        cell: ({ row }) =>
+          row.original.id === "1"
+            ? createPortal(
+                <button type="button" onClick={onPortalAction}>
+                  Portaled menu item
+                </button>,
+                document.body,
+              )
+            : null,
+      },
+    ];
+    renderWithQueryClient(
+      <DataTable
+        columns={cols}
+        data={ROWS}
+        isPending={false}
+        error={null}
+        onRowClick={onRowClick}
+        empty={{ icon: InboxIcon, title: "Empty" }}
+      />,
+    );
+    await user.click(screen.getByText("Portaled menu item"));
+    expect(onPortalAction).toHaveBeenCalledTimes(1);
+    expect(onRowClick).not.toHaveBeenCalled();
   });
 });

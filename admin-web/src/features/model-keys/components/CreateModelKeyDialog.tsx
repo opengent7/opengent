@@ -7,6 +7,7 @@ import { z } from "zod";
 
 import { ConfirmDialog } from "~/components/ConfirmDialog";
 import { ErrorAlert } from "~/components/ErrorAlert";
+import { HelpTip } from "~/components/HelpTip";
 import { Badge } from "~/components/ui/badge";
 import { Button } from "~/components/ui/button";
 import { Checkbox } from "~/components/ui/checkbox";
@@ -299,7 +300,10 @@ export function CreateModelKeyDialog({
               name="project_id"
               render={({ field }) => (
                 <Field data-invalid={Boolean(errors.project_id)}>
-                  <FieldLabel>{t("modelKeys:fields.project")}</FieldLabel>
+                  <div className="flex items-center gap-1.5">
+                    <FieldLabel>{t("modelKeys:fields.project")}</FieldLabel>
+                    <HelpTip content={t("modelKeys:projectHelp")} />
+                  </div>
                   <OptionSelect
                     label={t("modelKeys:fields.project")}
                     value={field.value || undefined}
@@ -318,7 +322,6 @@ export function CreateModelKeyDialog({
                       form.setValue("instance_id", "");
                     }}
                   />
-                  <FieldDescription>{t("modelKeys:projectHelp")}</FieldDescription>
                   <FieldError errors={[errors.project_id]} />
                 </Field>
               )}
@@ -335,7 +338,10 @@ export function CreateModelKeyDialog({
               <FieldError errors={[errors.name]} />
             </Field>
             <Field data-invalid={Boolean(errors.ttl_days)}>
-              <FieldLabel htmlFor={`${id}-ttl`}>{t("modelKeys:fields.ttlDays")}</FieldLabel>
+              <div className="flex items-center gap-1.5">
+                <FieldLabel htmlFor={`${id}-ttl`}>{t("modelKeys:fields.ttlDays")}</FieldLabel>
+                <HelpTip content={t("modelKeys:ttlHelp", { max: maxTTLDays })} />
+              </div>
               <Input
                 id={`${id}-ttl`}
                 type="number"
@@ -347,7 +353,6 @@ export function CreateModelKeyDialog({
                 aria-invalid={Boolean(errors.ttl_days)}
                 {...form.register("ttl_days", { valueAsNumber: true })}
               />
-              <FieldDescription>{t("modelKeys:ttlHelp", { max: maxTTLDays })}</FieldDescription>
               <FieldError errors={[errors.ttl_days]} />
             </Field>
             <Field data-invalid={Boolean(errors.model_patterns)}>

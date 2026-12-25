@@ -52,7 +52,7 @@
   },
   "trustedHost": {
     "label": "可信主机",
-    "description": "实例以 systemd 服务运行，共享宿主机内核，隔离弱于 Docker（L1）。请仅使用可信主机并按项目收窄可见范围；主机有 Docker 时建议使用 Docker 模式。SSH 主机不可加入平台资源池或 Compute Fleet 公共主机池（D-149）。"
+    "description": "实例以 systemd 服务运行，共享宿主机内核，隔离弱于 Docker。请仅使用可信主机并按项目收窄可见范围；主机有 Docker 时建议使用 Docker 模式。SSH 主机不可加入平台资源池或共享计算池。"
   },
   "labelsHelp": "用逗号分隔的 key=value，例如 env=prod, zone=sh-a；最多 50 个，键最长 63 个字符且不含空格，值最长 255 个字符。",
   "minSandboxHelp": "调度到这台机器的实例必须满足的最低沙箱隔离等级。",

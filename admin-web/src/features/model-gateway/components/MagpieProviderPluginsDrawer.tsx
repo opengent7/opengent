@@ -5,21 +5,20 @@ import {
   DownloadIcon,
   ExternalLinkIcon,
   KeyRoundIcon,
+  PlugIcon,
   PlusIcon,
   RefreshCwIcon,
   SearchIcon,
   ShieldCheckIcon,
   ShieldOffIcon,
-  SparklesIcon,
   StarIcon,
   Trash2Icon,
   XIcon,
 } from "~/components/icons";
-import { useState } from "react";
+import { type RefObject, useEffect, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
 
 import { api } from "~/api/client";
-import { ConfirmDialog } from "~/components/ConfirmDialog";
 import { CopyButton } from "~/components/CopyButton";
 import { ErrorAlert } from "~/components/ErrorAlert";
 import { Alert, AlertDescription } from "~/components/ui/alert";
@@ -27,14 +26,6 @@ import { Badge } from "~/components/ui/badge";
 import { Button } from "~/components/ui/button";
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "~/components/ui/card";
 import { Checkbox } from "~/components/ui/checkbox";
-import {
-  Dialog,
-  DialogContent,
-  DialogDescription,
-  DialogFooter,
-  DialogHeader,
-  DialogTitle,
-} from "~/components/ui/dialog";
 import {
   Empty,
   EmptyDescription,
@@ -88,6 +79,8 @@ export function MagpieProviderPluginsDrawerButton({
 }: MagpieProviderPluginsDrawerButtonProps) {
   const { t } = useTranslation("modelGateway");
   const [uncontrolledOpen, setUncontrolledOpen] = useState(false);
+  const [signInPlugin, setSignInPlugin] = useState<ProviderPlugin | null>(null);
+  const subViewCloseRef = useRef<(() => "handled" | "busy" | "none") | null>(null);
   const open = controlledOpen ?? uncontrolledOpen;
   const setOpen = (next: boolean) => {
     setUncontrolledOpen(next);
@@ -97,19 +90,30 @@ export function MagpieProviderPluginsDrawerButton({
   return (
     <>
       <Button type="button" variant="outline" size="sm" onClick={() => setOpen(true)}>
-        <SparklesIcon data-icon="inline-start" />
+        <PlugIcon data-icon="inline-start" />
         {t("magpiePlugins.button")}
       </Button>
-      <Sheet open={open} onOpenChange={setOpen}>
+      <Sheet
+        open={open && signInPlugin === null}
+        onOpenChange={(next) => {
+          if (!next) {
+            const handled = subViewCloseRef.current?.();
+            if (handled === "handled" || handled === "busy") return;
+          }
+          setOpen(next);
+        }}
+      >
         <SheetContent side="right" className="flex w-full flex-col p-0 sm:max-w-2xl">
           <SheetHeader className="border-b">
             <SheetTitle>{t("magpiePlugins.title")}</SheetTitle>
             <SheetDescription>{t("magpiePlugins.description")}</SheetDescription>
           </SheetHeader>
           <div className="flex-1 overflow-y-auto p-6">
-            {open ? (
+            {open && signInPlugin === null ? (
               <MagpieProviderPluginsPanel
                 tenant={tenant}
+                subViewCloseRef={subViewCloseRef}
+                onOpenSignIn={(plugin) => setSignInPlugin(plugin)}
                 onOpenSettings={() => {
                   setOpen(false);
                   onOpenSettings?.();
@@ -119,15 +123,24 @@ export function MagpieProviderPluginsDrawerButton({
           </div>
         </SheetContent>
       </Sheet>
+      <MagpiePluginSignInDialog
+        tenant={tenant}
+        plugin={signInPlugin}
+        onClose={() => setSignInPlugin(null)}
+      />
     </>
   );
 }
 
 function MagpieProviderPluginsPanel({
   tenant,
+  subViewCloseRef,
+  onOpenSignIn,
   onOpenSettings,
 }: {
   tenant: string;
+  subViewCloseRef: RefObject<(() => "handled" | "busy" | "none") | null>;
+  onOpenSignIn: (plugin: ProviderPlugin) => void;
   onOpenSettings?: () => void;
 }) {
   const { t, i18n } = useTranslation(["modelGateway", "common"]);
@@ -136,12 +149,14 @@ function MagpieProviderPluginsPanel({
   const [customSpec, setCustomSpec] = useState("");
   const [catalogSearch, setCatalogSearch] = useState("");
   const debouncedCatalogSearch = useDebouncedValue(catalogSearch.trim());
-  const [signInPlugin, setSignInPlugin] = useState<ProviderPlugin | null>(null);
   const [uninstalling, setUninstalling] = useState<ProviderPlugin | null>(null);
   const [approvingEval, setApprovingEval] = useState<ProviderPlugin | null>(null);
   const [evalTosAck, setEvalTosAck] = useState(false);
   const [revokingEval, setRevokingEval] = useState<ProviderPlugin | null>(null);
   const [revokeReason, setRevokeReason] = useState("");
+  const panelRef = useRef<HTMLDivElement>(null);
+  const pendingFocusKeyRef = useRef<string | null>(null);
+  const shouldRestoreFocusRef = useRef(false);
 
   const installedQuery = useQuery(providerPluginsQuery(tenant));
   const catalogQuery = useQuery({
@@ -236,6 +251,7 @@ function MagpieProviderPluginsPanel({
         headers: { "X-OpenGent-Tenant": tenant },
         path: { plugin: plugin.id },
       }),
+    toastError: false,
     invalidate: [
       modelGatewayKeys.providerPlugins(tenant),
       modelGatewayKeys.providerPluginCatalogAll(tenant),
@@ -250,6 +266,10 @@ function MagpieProviderPluginsPanel({
       t("modelGateway:magpiePlugins.installed.uninstalled", {
         name: plugin.display_name || plugin.provider_id || plugin.spec,
       }),
+    onSuccess: () => {
+      setUninstalling(null);
+      uninstallMutation.reset();
+    },
   });
 
   const approveEvalMutation = useApiMutation({
@@ -288,6 +308,67 @@ function MagpieProviderPluginsPanel({
     toastError: false,
   });
 
+  const captureFocusKey = (pluginId: string, action: "uninstall" | "approve" | "revoke") => {
+    pendingFocusKeyRef.current = `${pluginId}:${action}`;
+    shouldRestoreFocusRef.current = false;
+  };
+  const scheduleRestoreFocus = () => {
+    shouldRestoreFocusRef.current = true;
+  };
+  const cancelApproveEval = () => {
+    approveEvalMutation.reset();
+    setApprovingEval(null);
+    setEvalTosAck(false);
+    scheduleRestoreFocus();
+  };
+  const cancelRevokeEval = () => {
+    revokeEvalMutation.reset();
+    setRevokingEval(null);
+    setRevokeReason("");
+    scheduleRestoreFocus();
+  };
+  const cancelUninstall = () => {
+    uninstallMutation.reset();
+    setUninstalling(null);
+    scheduleRestoreFocus();
+  };
+
+  useEffect(() => {
+    if (approvingEval || revokingEval || uninstalling) return;
+    if (!shouldRestoreFocusRef.current || !pendingFocusKeyRef.current) return;
+    const key = pendingFocusKeyRef.current;
+    shouldRestoreFocusRef.current = false;
+    pendingFocusKeyRef.current = null;
+    const target = panelRef.current?.querySelector<HTMLButtonElement>(
+      `[data-focus-return="${key}"]`,
+    );
+    target?.focus();
+  }, [approvingEval, revokingEval, uninstalling]);
+
+  useEffect(() => {
+    subViewCloseRef.current = () => {
+      if (approvingEval) {
+        if (approveEvalMutation.isPending) return "busy";
+        cancelApproveEval();
+        return "handled";
+      }
+      if (revokingEval) {
+        if (revokeEvalMutation.isPending) return "busy";
+        cancelRevokeEval();
+        return "handled";
+      }
+      if (uninstalling) {
+        if (uninstallMutation.isPending) return "busy";
+        cancelUninstall();
+        return "handled";
+      }
+      return "none";
+    };
+    return () => {
+      subViewCloseRef.current = null;
+    };
+  });
+
   const pickLang = (fallback: string, map?: Record<string, string>) => {
     const lang = i18n.language;
     const base = lang.split("-")[0] ?? lang;
@@ -309,8 +390,167 @@ function MagpieProviderPluginsPanel({
 
   const installedItems = installedQuery.data.items;
 
+  if (approvingEval) {
+    return (
+      <div
+        role="region"
+        aria-labelledby="magpie-approve-eval-title"
+        aria-describedby="magpie-approve-eval-desc"
+        className="flex flex-col gap-4"
+      >
+        <div className="flex flex-col gap-1">
+          <h3 id="magpie-approve-eval-title" className="text-sm font-medium text-foreground">
+            {t("modelGateway:magpiePlugins.evalApproval.approveTitle", {
+              name: approvingEval.display_name || approvingEval.provider_id || approvingEval.spec,
+            })}
+          </h3>
+          <p id="magpie-approve-eval-desc" className="text-xs text-muted-foreground">
+            {t("modelGateway:magpiePlugins.evalApproval.approveDescription")}
+          </p>
+        </div>
+        {approveEvalMutation.error ? <ErrorAlert error={approveEvalMutation.error} /> : null}
+        <div className="rounded-md bg-muted/40 p-3 font-mono text-xs">
+          <div className="truncate">{approvingEval.spec}</div>
+          {approvingEval.resolved_version ? (
+            <div className="text-muted-foreground">v{approvingEval.resolved_version}</div>
+          ) : null}
+          <div className="truncate text-muted-foreground">{approvingEval.package_digest}</div>
+        </div>
+        <Field orientation="horizontal">
+          <Checkbox
+            id="magpie-eval-tos-ack"
+            checked={evalTosAck}
+            onCheckedChange={(checked) => setEvalTosAck(Boolean(checked))}
+          />
+          <FieldLabel htmlFor="magpie-eval-tos-ack" className="text-xs font-normal">
+            {t("modelGateway:magpiePlugins.evalApproval.tosAck")}
+          </FieldLabel>
+        </Field>
+        <div className="flex items-center justify-end gap-2">
+          <Button
+            type="button"
+            variant="outline"
+            autoFocus
+            disabled={approveEvalMutation.isPending}
+            onClick={cancelApproveEval}
+          >
+            {t("common:actions.cancel")}
+          </Button>
+          <Button
+            type="button"
+            disabled={!evalTosAck || approveEvalMutation.isPending}
+            onClick={() => approveEvalMutation.mutate(approvingEval)}
+          >
+            {approveEvalMutation.isPending ? <Spinner data-icon="inline-start" /> : null}
+            {t("modelGateway:magpiePlugins.evalApproval.approveConfirm")}
+          </Button>
+        </div>
+      </div>
+    );
+  }
+
+  if (revokingEval) {
+    return (
+      <div
+        role="region"
+        aria-labelledby="magpie-revoke-eval-title"
+        aria-describedby="magpie-revoke-eval-desc"
+        className="flex flex-col gap-4"
+      >
+        <div className="flex flex-col gap-1">
+          <h3 id="magpie-revoke-eval-title" className="text-sm font-medium text-foreground">
+            {t("modelGateway:magpiePlugins.evalApproval.revokeTitle", {
+              name: revokingEval.display_name || revokingEval.provider_id || revokingEval.spec,
+            })}
+          </h3>
+          <p id="magpie-revoke-eval-desc" className="text-xs text-muted-foreground">
+            {t("modelGateway:magpiePlugins.evalApproval.revokeDescription")}
+          </p>
+        </div>
+        {revokeEvalMutation.error ? <ErrorAlert error={revokeEvalMutation.error} /> : null}
+        <Field>
+          <FieldLabel htmlFor="magpie-eval-revoke-reason">
+            {t("modelGateway:magpiePlugins.evalApproval.revokeReason")}
+          </FieldLabel>
+          <Input
+            id="magpie-eval-revoke-reason"
+            value={revokeReason}
+            maxLength={256}
+            placeholder={t("modelGateway:magpiePlugins.evalApproval.revokeReasonPlaceholder")}
+            onChange={(e) => setRevokeReason(e.target.value)}
+          />
+        </Field>
+        <div className="flex items-center justify-end gap-2">
+          <Button
+            type="button"
+            variant="outline"
+            autoFocus
+            disabled={revokeEvalMutation.isPending}
+            onClick={cancelRevokeEval}
+          >
+            {t("common:actions.cancel")}
+          </Button>
+          <Button
+            type="button"
+            variant="destructive"
+            disabled={revokeEvalMutation.isPending}
+            onClick={() =>
+              revokeEvalMutation.mutate({ plugin: revokingEval, reason: revokeReason })
+            }
+          >
+            {revokeEvalMutation.isPending ? <Spinner data-icon="inline-start" /> : null}
+            {t("modelGateway:magpiePlugins.evalApproval.revokeConfirm")}
+          </Button>
+        </div>
+      </div>
+    );
+  }
+
+  if (uninstalling) {
+    return (
+      <div
+        role="region"
+        aria-labelledby="magpie-uninstall-title"
+        aria-describedby="magpie-uninstall-desc"
+        className="flex flex-col gap-4"
+      >
+        <div className="flex flex-col gap-1">
+          <h3 id="magpie-uninstall-title" className="text-sm font-medium text-foreground">
+            {t("modelGateway:magpiePlugins.installed.uninstallTitle", {
+              name: uninstalling.display_name || uninstalling.provider_id || uninstalling.spec,
+            })}
+          </h3>
+          <p id="magpie-uninstall-desc" className="text-xs text-muted-foreground">
+            {t("modelGateway:magpiePlugins.installed.uninstallDescription")}
+          </p>
+        </div>
+        {uninstallMutation.error ? <ErrorAlert error={uninstallMutation.error} /> : null}
+        <div className="flex items-center justify-end gap-2">
+          <Button
+            type="button"
+            variant="outline"
+            autoFocus
+            disabled={uninstallMutation.isPending}
+            onClick={cancelUninstall}
+          >
+            {t("common:actions.cancel")}
+          </Button>
+          <Button
+            type="button"
+            variant="destructive"
+            disabled={uninstallMutation.isPending}
+            onClick={() => uninstallMutation.mutate(uninstalling)}
+          >
+            {uninstallMutation.isPending ? <Spinner data-icon="inline-start" /> : null}
+            {t("modelGateway:magpiePlugins.installed.uninstall")}
+          </Button>
+        </div>
+      </div>
+    );
+  }
+
   return (
-    <div className="flex flex-col gap-4">
+    <div ref={panelRef} className="flex flex-col gap-4">
       {!d129Effective ? (
         <Alert>
           <CircleAlertIcon />
@@ -415,8 +655,13 @@ function MagpieProviderPluginsPanel({
                           type="button"
                           variant="ghost"
                           size="icon-sm"
+                          data-focus-return={`${plugin.id}:uninstall`}
                           aria-label={t("modelGateway:magpiePlugins.installed.uninstall")}
-                          onClick={() => setUninstalling(plugin)}
+                          onClick={() => {
+                            captureFocusKey(plugin.id, "uninstall");
+                            uninstallMutation.reset();
+                            setUninstalling(plugin);
+                          }}
                         >
                           <Trash2Icon className="size-4 text-destructive" />
                         </Button>
@@ -452,7 +697,7 @@ function MagpieProviderPluginsPanel({
                     </div>
 
                     {plugin.plugin_options_schema.length > 0 ? (
-                      <div className="flex flex-col gap-2 rounded-md border bg-muted/20 p-3">
+                      <div className="flex flex-col gap-2 rounded-md bg-muted/30 p-3">
                         <span className="text-xs font-medium text-muted-foreground">
                           {t("modelGateway:magpiePlugins.installed.optionsHeading")}
                         </span>
@@ -500,7 +745,7 @@ function MagpieProviderPluginsPanel({
                     ) : null}
 
                     {plugin.active_eval_approval ? (
-                      <div className="flex flex-wrap items-center justify-between gap-2 rounded-md border bg-muted/20 px-3 py-2 text-xs">
+                      <div className="flex flex-wrap items-center justify-between gap-2 rounded-md bg-muted/30 px-3 py-2 text-xs">
                         <div className="flex min-w-0 flex-wrap items-center gap-2">
                           <Badge variant="secondary">
                             <ShieldCheckIcon data-icon="inline-start" />
@@ -519,7 +764,10 @@ function MagpieProviderPluginsPanel({
                             type="button"
                             size="xs"
                             variant="outline"
+                            data-focus-return={`${plugin.id}:revoke`}
                             onClick={() => {
+                              captureFocusKey(plugin.id, "revoke");
+                              revokeEvalMutation.reset();
                               setRevokeReason("");
                               setRevokingEval(plugin);
                             }}
@@ -557,7 +805,7 @@ function MagpieProviderPluginsPanel({
                           size="sm"
                           variant="secondary"
                           disabled={!d129Effective || disabled}
-                          onClick={() => setSignInPlugin(plugin)}
+                          onClick={() => onOpenSignIn(plugin)}
                         >
                           <KeyRoundIcon data-icon="inline-start" />
                           {t("modelGateway:magpiePlugins.installed.signIn")}
@@ -585,8 +833,11 @@ function MagpieProviderPluginsPanel({
                             type="button"
                             size="sm"
                             variant="outline"
+                            data-focus-return={`${plugin.id}:approve`}
                             disabled={!d129Effective || disabled || !plugin.package_digest}
                             onClick={() => {
+                              captureFocusKey(plugin.id, "approve");
+                              approveEvalMutation.reset();
                               setEvalTosAck(false);
                               setApprovingEval(plugin);
                             }}
@@ -606,7 +857,7 @@ function MagpieProviderPluginsPanel({
 
         <TabsContent value="catalog" className="mt-4 flex flex-col gap-4">
           {canManage ? (
-            <div className="flex flex-col gap-2 rounded-lg border bg-muted/20 p-3.5">
+            <div className="flex flex-col gap-2 rounded-lg bg-muted/30 p-3.5">
               <div className="flex gap-2">
                 <Input
                   placeholder={t("modelGateway:magpiePlugins.install.placeholder")}
@@ -754,167 +1005,6 @@ function MagpieProviderPluginsPanel({
           )}
         </TabsContent>
       </Tabs>
-
-      <MagpiePluginSignInDialog
-        tenant={tenant}
-        plugin={signInPlugin}
-        onClose={() => setSignInPlugin(null)}
-      />
-
-      <Dialog
-        open={approvingEval !== null}
-        onOpenChange={(open) => {
-          if (!open && !approveEvalMutation.isPending) {
-            setApprovingEval(null);
-            setEvalTosAck(false);
-          }
-        }}
-      >
-        <DialogContent className="sm:max-w-md">
-          <DialogHeader>
-            <DialogTitle>
-              {t("modelGateway:magpiePlugins.evalApproval.approveTitle", {
-                name:
-                  approvingEval?.display_name ||
-                  approvingEval?.provider_id ||
-                  approvingEval?.spec ||
-                  "",
-              })}
-            </DialogTitle>
-            <DialogDescription>
-              {t("modelGateway:magpiePlugins.evalApproval.approveDescription")}
-            </DialogDescription>
-          </DialogHeader>
-          {approvingEval ? (
-            <div className="flex flex-col gap-3 text-xs">
-              {approveEvalMutation.error ? <ErrorAlert error={approveEvalMutation.error} /> : null}
-              <div className="rounded-md border bg-muted/30 p-3 font-mono">
-                <div className="truncate">{approvingEval.spec}</div>
-                {approvingEval.resolved_version ? (
-                  <div className="text-muted-foreground">v{approvingEval.resolved_version}</div>
-                ) : null}
-                <div className="truncate text-muted-foreground">{approvingEval.package_digest}</div>
-              </div>
-              <Field orientation="horizontal">
-                <Checkbox
-                  id="magpie-eval-tos-ack"
-                  checked={evalTosAck}
-                  onCheckedChange={(checked) => setEvalTosAck(Boolean(checked))}
-                />
-                <FieldLabel htmlFor="magpie-eval-tos-ack" className="text-xs font-normal">
-                  {t("modelGateway:magpiePlugins.evalApproval.tosAck")}
-                </FieldLabel>
-              </Field>
-            </div>
-          ) : null}
-          <DialogFooter>
-            <Button
-              type="button"
-              variant="outline"
-              disabled={approveEvalMutation.isPending}
-              onClick={() => {
-                setApprovingEval(null);
-                setEvalTosAck(false);
-              }}
-            >
-              {t("common:actions.cancel")}
-            </Button>
-            <Button
-              type="button"
-              disabled={!evalTosAck || approveEvalMutation.isPending || !approvingEval}
-              onClick={() => {
-                if (approvingEval) approveEvalMutation.mutate(approvingEval);
-              }}
-            >
-              {approveEvalMutation.isPending ? <Spinner data-icon="inline-start" /> : null}
-              {t("modelGateway:magpiePlugins.evalApproval.approveConfirm")}
-            </Button>
-          </DialogFooter>
-        </DialogContent>
-      </Dialog>
-
-      <Dialog
-        open={revokingEval !== null}
-        onOpenChange={(open) => {
-          if (!open && !revokeEvalMutation.isPending) {
-            setRevokingEval(null);
-            setRevokeReason("");
-          }
-        }}
-      >
-        <DialogContent className="sm:max-w-md">
-          <DialogHeader>
-            <DialogTitle>
-              {t("modelGateway:magpiePlugins.evalApproval.revokeTitle", {
-                name:
-                  revokingEval?.display_name ||
-                  revokingEval?.provider_id ||
-                  revokingEval?.spec ||
-                  "",
-              })}
-            </DialogTitle>
-            <DialogDescription>
-              {t("modelGateway:magpiePlugins.evalApproval.revokeDescription")}
-            </DialogDescription>
-          </DialogHeader>
-          <div className="flex flex-col gap-3">
-            {revokeEvalMutation.error ? <ErrorAlert error={revokeEvalMutation.error} /> : null}
-            <Field>
-              <FieldLabel htmlFor="magpie-eval-revoke-reason">
-                {t("modelGateway:magpiePlugins.evalApproval.revokeReason")}
-              </FieldLabel>
-              <Input
-                id="magpie-eval-revoke-reason"
-                value={revokeReason}
-                maxLength={256}
-                placeholder={t("modelGateway:magpiePlugins.evalApproval.revokeReasonPlaceholder")}
-                onChange={(e) => setRevokeReason(e.target.value)}
-              />
-            </Field>
-          </div>
-          <DialogFooter>
-            <Button
-              type="button"
-              variant="outline"
-              disabled={revokeEvalMutation.isPending}
-              onClick={() => {
-                setRevokingEval(null);
-                setRevokeReason("");
-              }}
-            >
-              {t("common:actions.cancel")}
-            </Button>
-            <Button
-              type="button"
-              variant="destructive"
-              disabled={revokeEvalMutation.isPending || !revokingEval}
-              onClick={() => {
-                if (revokingEval) {
-                  revokeEvalMutation.mutate({ plugin: revokingEval, reason: revokeReason });
-                }
-              }}
-            >
-              {revokeEvalMutation.isPending ? <Spinner data-icon="inline-start" /> : null}
-              {t("modelGateway:magpiePlugins.evalApproval.revokeConfirm")}
-            </Button>
-          </DialogFooter>
-        </DialogContent>
-      </Dialog>
-
-      <ConfirmDialog
-        open={uninstalling !== null}
-        onOpenChange={(open) => !open && setUninstalling(null)}
-        title={t("modelGateway:magpiePlugins.installed.uninstallTitle", {
-          name: uninstalling?.display_name || uninstalling?.provider_id || uninstalling?.spec || "",
-        })}
-        description={t("modelGateway:magpiePlugins.installed.uninstallDescription")}
-        confirmLabel={t("modelGateway:magpiePlugins.installed.uninstall")}
-        destructive
-        onConfirm={() => {
-          if (uninstalling) return uninstallMutation.mutateAsync(uninstalling);
-          return Promise.resolve();
-        }}
-      />
     </div>
   );
 }

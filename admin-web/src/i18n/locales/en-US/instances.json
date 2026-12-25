@@ -362,7 +362,7 @@
   },
   "secretBindings": {
     "title": "Secret bindings",
-    "description": "Bind project-visible environment variable or file secrets to this instance. Plaintext values are only injected into the running instance environment or tmpfs files.",
+    "description": "Bind project-visible environment variable or file secrets to this instance. Plaintext values are only injected into the running instance environment or temporary memory files.",
     "restartNotice": "This instance is currently running; secret binding changes take effect on the next restart.",
     "empty": "No bindable secrets are available in this project.",
     "updated": "Instance secret bindings updated",

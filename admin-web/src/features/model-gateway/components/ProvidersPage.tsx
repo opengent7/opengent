@@ -19,6 +19,7 @@ import { maskSecretLast4 } from "~/lib/format";
 import { DataTable } from "~/components/DataTable";
 import { PageHeader } from "~/components/PageHeader";
 import { StatusBadge } from "~/components/StatusBadge";
+import { VendorLogo } from "~/components/VendorLogo";
 import { Badge } from "~/components/ui/badge";
 import { Button } from "~/components/ui/button";
 import {
@@ -212,29 +213,35 @@ function ProvidersTable({
       id: "name",
       header: t("modelGateway:providers.fields.name"),
       cell: ({ row }) => (
-        <div className="flex flex-col">
-          {row.original.provider_kind === "native" ? (
-            <button
-              type="button"
-              className="max-w-44 truncate text-left font-medium hover:underline"
-              title={row.original.name}
-              onClick={() => setEditing(row.original)}
-            >
-              {row.original.name}
-            </button>
-          ) : (
-            <Link
-              to="/t/$tenantSlug/config/model-gateway/$providerId"
-              params={{ tenantSlug: tenant, providerId: row.original.id }}
-              className="max-w-44 truncate font-medium hover:underline"
-              title={row.original.name}
-            >
-              {row.original.name}
-            </Link>
-          )}
-          <span className="text-muted-foreground">
-            {t(`modelGateway:plugins.${row.original.plugin_key}`)}
-          </span>
+        <div className="flex items-center gap-2">
+          <VendorLogo
+            vendor={row.original.upstream_provider || row.original.plugin_key || row.original.name}
+            className="text-muted-foreground"
+          />
+          <div className="flex min-w-0 flex-col">
+            {row.original.provider_kind === "native" ? (
+              <button
+                type="button"
+                className="max-w-44 truncate text-left font-medium hover:underline"
+                title={row.original.name}
+                onClick={() => setEditing(row.original)}
+              >
+                {row.original.name}
+              </button>
+            ) : (
+              <Link
+                to="/t/$tenantSlug/config/model-gateway/$providerId"
+                params={{ tenantSlug: tenant, providerId: row.original.id }}
+                className="max-w-44 truncate font-medium hover:underline"
+                title={row.original.name}
+              >
+                {row.original.name}
+              </Link>
+            )}
+            <span className="text-muted-foreground">
+              {t(`modelGateway:plugins.${row.original.plugin_key}`)}
+            </span>
+          </div>
         </div>
       ),
     },
@@ -322,6 +329,16 @@ function ProvidersTable({
         error={needle ? (allProvidersQuery.error ?? query.error) : query.error}
         onRetry={() => void (needle ? allProvidersQuery.refetch() : query.refetch())}
         getRowId={(p) => p.id}
+        onRowClick={(row) => {
+          if (row.provider_kind === "native") {
+            setEditing(row);
+            return;
+          }
+          void navigate({
+            to: "/t/$tenantSlug/config/model-gateway/$providerId",
+            params: { tenantSlug: tenant, providerId: row.id },
+          });
+        }}
         pagination={needle ? undefined : pagination}
         toolbar={
           <div className="flex flex-wrap items-center gap-2">

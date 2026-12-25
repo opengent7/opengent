@@ -8,6 +8,7 @@ import { useTranslation } from "react-i18next";
 import { isApiError } from "~/api/errors";
 import { api } from "~/api/client";
 import { ErrorAlert } from "~/components/ErrorAlert";
+import { HelpTip } from "~/components/HelpTip";
 import { Alert, AlertDescription } from "~/components/ui/alert";
 import { Button } from "~/components/ui/button";
 import {
@@ -288,7 +289,10 @@ function CreateInstanceForm({
           <FieldGroup>
             {create.error ? <ErrorAlert error={create.error} /> : null}
             <Field data-invalid={name.length > 0 && !nameValid}>
-              <FieldLabel htmlFor="create-instance-name">{t("instances:fields.name")}</FieldLabel>
+              <div className="flex items-center gap-1.5">
+                <FieldLabel htmlFor="create-instance-name">{t("instances:fields.name")}</FieldLabel>
+                <HelpTip content={t("instances:create.nameHelp")} />
+              </div>
               <Input
                 id="create-instance-name"
                 autoFocus
@@ -298,7 +302,6 @@ function CreateInstanceForm({
                 value={name}
                 onChange={(e) => setName(e.target.value)}
               />
-              <FieldDescription>{t("instances:create.nameHelp")}</FieldDescription>
               {name.length > 0 && !nameValid ? (
                 <FieldError>{t("instances:actions.rename.nameInvalid")}</FieldError>
               ) : null}

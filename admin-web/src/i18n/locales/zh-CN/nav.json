@@ -122,7 +122,7 @@
     "customImages": "基于平台 Runtime 镜像追加系统包、语言包、文件与构建命令，构建后供成员实例使用。",
     "imageBuild": "自定义镜像构建的限额、架构与漏洞扫描的平台下限。",
     "modelVirtualKeys": "模型网关推理入口地址、接入代码片段，以及成员与服务账号签发的模型 API Key。",
-    "secrets": "供 Skill、MCP Server 与实例以环境变量或 tmpfs 文件方式引用的租户级环境密钥。"
+    "secrets": "供 Skill、MCP Server 与实例以环境变量或内存文件方式引用的租户级环境密钥。"
   },
   "commandKeywords": {
     "dashboard": "概览 仪表盘 首页 监控 overview home dashboard",

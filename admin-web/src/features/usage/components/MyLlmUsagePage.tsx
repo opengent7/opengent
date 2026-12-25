@@ -9,6 +9,7 @@ import { Bar, BarChart, CartesianGrid, XAxis, YAxis } from "recharts";
 
 import { DataTable } from "~/components/DataTable";
 import { ErrorAlert } from "~/components/ErrorAlert";
+import { HelpTip } from "~/components/HelpTip";
 import { PageHeader } from "~/components/PageHeader";
 import { StatusBadge } from "~/components/StatusBadge";
 import { Badge } from "~/components/ui/badge";
@@ -629,10 +630,10 @@ export function MyLlmUsagePage({ search }: { search: MyLlmUsageSearch }) {
                   : cards.map((card) => (
                       <Card key={card.key} size="sm">
                         <CardHeader>
-                          <CardDescription className="flex items-center gap-2">
-                            {card.label}
-                            {card.estimate ? (
-                              <Badge variant="outline">{t("llmUsage:cost.badge")}</Badge>
+                          <CardDescription className="flex items-center gap-1.5">
+                            <span>{card.label}</span>
+                            {card.estimate && totalCost ? (
+                              <HelpTip content={t("llmUsage:cost.note")} />
                             ) : null}
                           </CardDescription>
                         </CardHeader>
@@ -647,9 +648,6 @@ export function MyLlmUsagePage({ search }: { search: MyLlmUsageSearch }) {
                       </Card>
                     ))}
               </div>
-              {totalCost ? (
-                <p className="text-xs text-muted-foreground">{t("llmUsage:cost.note")}</p>
-              ) : null}
             </section>
           )}
           {overview.error ? null : (
@@ -712,7 +710,7 @@ export function MyLlmUsagePage({ search }: { search: MyLlmUsageSearch }) {
                             <Bar
                               dataKey={key}
                               fill={`var(--color-${key})`}
-                              radius={4}
+                              radius={0}
                               maxBarSize={40}
                             />
                           </BarChart>

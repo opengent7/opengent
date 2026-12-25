@@ -5,14 +5,13 @@ import {
   LockIcon,
   RefreshCwIcon,
   SearchIcon,
-  SparklesIcon,
   XIcon,
 } from "~/components/icons";
 import { useState } from "react";
 import { useTranslation } from "react-i18next";
 
 import { ErrorAlert } from "~/components/ErrorAlert";
-import { Badge } from "~/components/ui/badge";
+import { VendorLogo } from "~/components/VendorLogo";
 import { Button } from "~/components/ui/button";
 import { Input } from "~/components/ui/input";
 import { Skeleton } from "~/components/ui/skeleton";
@@ -83,7 +82,7 @@ export function ProviderPresetPicker({
 
   if (presetsQuery.isPending) {
     return (
-      <div className="rounded-lg border bg-muted/20 p-3.5" aria-busy="true">
+      <div className="rounded-lg bg-muted/30 p-3.5" aria-busy="true">
         <Skeleton className="mb-2.5 h-4 w-32" />
         <div className="grid grid-cols-2 gap-2 sm:grid-cols-4">
           <Skeleton className="h-9" />
@@ -98,12 +97,11 @@ export function ProviderPresetPicker({
   if (presetsQuery.isError) {
     return (
       <div
-        className="flex flex-col gap-2.5 rounded-lg border bg-muted/20 p-3.5"
+        className="flex flex-col gap-2.5 rounded-lg bg-muted/30 p-3.5"
         data-testid="provider-preset-picker"
       >
         <div className="flex items-center justify-between gap-2">
-          <div className="flex items-center gap-1.5 text-xs font-medium text-foreground">
-            <SparklesIcon className="size-3.5 text-muted-foreground" />
+          <div className="text-xs font-medium text-foreground">
             <span>{t("providerPresets.title")}</span>
           </div>
           <Button
@@ -138,12 +136,11 @@ export function ProviderPresetPicker({
 
   return (
     <div
-      className="flex flex-col gap-3 rounded-lg border bg-muted/20 p-3.5"
+      className="flex flex-col gap-3 rounded-lg bg-muted/30 p-3.5"
       data-testid="provider-preset-picker"
     >
       <div className="flex flex-wrap items-center justify-between gap-2">
-        <div className="flex items-center gap-1.5 text-xs font-medium text-foreground">
-          <SparklesIcon className="size-3.5 text-muted-foreground" />
+        <div className="text-xs font-medium text-foreground">
           <span>{t("providerPresets.title")}</span>
         </div>
         <div className="flex flex-wrap items-center gap-2">
@@ -204,15 +201,18 @@ export function ProviderPresetPicker({
                   onSelectPreset(preset, preset.regions?.[0] ?? null);
                 }}
                 className={cn(
-                  "flex items-center justify-between gap-1.5 rounded-md border px-2.5 py-1.5 text-left text-xs transition-colors",
+                  "flex items-center justify-between gap-1.5 rounded-md border px-2.5 py-1.5 text-left text-xs font-medium transition-colors",
                   selected
-                    ? "border-primary bg-primary/10 font-medium text-foreground"
+                    ? "border-primary bg-primary/10 text-foreground"
                     : "border-border/80 bg-background text-muted-foreground hover:border-foreground/30 hover:text-foreground",
                   disabled && "cursor-not-allowed opacity-50",
                 )}
                 data-preset-id={preset.id}
               >
-                <span className="truncate">{preset.short_name || preset.name}</span>
+                <span className="flex min-w-0 items-center gap-1.5">
+                  <VendorLogo vendor={preset.upstream_provider || preset.id} />
+                  <span className="truncate">{preset.short_name || preset.name}</span>
+                </span>
                 {selected ? (
                   <CheckIcon className="size-3 shrink-0 text-primary" />
                 ) : preset.category === "subscription" && subscriptionAllowed === false ? (
@@ -235,9 +235,10 @@ export function ProviderPresetPicker({
         <div className="flex flex-col gap-2.5 border-t pt-2.5">
           <div className="flex flex-wrap items-center justify-between gap-2">
             <div className="flex flex-wrap items-center gap-2 text-xs">
-              <Badge variant="secondary">
+              <span className="inline-flex items-center gap-1.5 font-medium text-foreground">
+                <VendorLogo vendor={activePreset.upstream_provider || activePreset.id} />
                 {t("providerPresets.selected", { name: activePreset.name })}
-              </Badge>
+              </span>
               {activePreset.note ? (
                 <span className="text-muted-foreground">{activePreset.note}</span>
               ) : null}
