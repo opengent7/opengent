@@ -432,6 +432,55 @@ func TestTenantLifecycleResolverParityAndBatching(t *testing.T) {
 	require.NotEmpty(t, emptyTimes)
 }
 
+func TestTenantLifecycleResolverLazyDecodeMalformedUnrelatedPolicy(t *testing.T) {
+	t.Parallel()
+	db := buildBadConditionLifecycleFixture(4)
+	db.policies = append(db.policies,
+		sqlc.LifecyclePolicy{
+			ID: "lp_broken_prj", TenantID: "ten_1", Level: string(domain.PolicyProject), ScopeID: "prj_broken",
+			Settings: []byte(`{not-valid-json`),
+		},
+		sqlc.LifecyclePolicy{
+			ID: "lp_broken_ins", TenantID: "ten_1", Level: string(domain.PolicyInstance), ScopeID: "ins_broken",
+			Settings: []byte(`{not-valid-json`),
+		},
+	)
+
+	st := newPR9CountingStore(db)
+	svc := NewInstanceService(st, nil, clocktest.New(time.Now().UTC()), nil, ConnectOptions{})
+	times, err := svc.LifecycleTimes(pr9AdminCtx("ten_1", "usr_1"), newInstanceViews(db.instances))
+	require.NoError(t, err, "malformed policy on unrelated project/instance must not fail healthy instances")
+	require.Len(t, times, 4)
+
+	badInsts := append(slices.Clone(db.instances[:1]), sqlc.AgentInstance{
+		ID: "ins_hit_broken_prj", TenantID: "ten_1", ProjectID: "prj_broken", OwnerID: "usr_1",
+		State: string(domain.StateRunning), InstanceClass: "class-0",
+	})
+	_, err = svc.LifecycleTimes(pr9AdminCtx("ten_1", "usr_1"), newInstanceViews(badInsts))
+	require.Error(t, err)
+	require.Contains(t, err.Error(), "policy lp_broken_prj")
+
+	pDB := &pr9PreviewDeleteDB{
+		pr9LifecycleDB: db,
+		roles: []sqlc.ListProjectRolesOfUserRow{
+			{ProjectID: "prj_00", Role: "project_member"},
+			{ProjectID: "prj_01", Role: "project_member"},
+			{ProjectID: "prj_broken", Role: "project_member"},
+		},
+		recoveries: map[string]bool{},
+		activeOps:  map[string]bool{},
+	}
+	pSvc := NewInstanceService(newPR9CountingStore(pDB), nil, clocktest.New(time.Now().UTC()), nil, ConnectOptions{})
+	prev, err := pSvc.PreviewDelete(pr9MemberCtx("ten_1", "usr_1"), []string{db.instances[0].ID, db.instances[1].ID}, false)
+	require.NoError(t, err)
+	require.Len(t, prev.Items, 2)
+
+	db.instances = append(db.instances, badInsts[1])
+	_, err = pSvc.PreviewDelete(pr9MemberCtx("ten_1", "usr_1"), []string{db.instances[0].ID, badInsts[1].ID}, false)
+	require.Error(t, err)
+	require.Contains(t, err.Error(), "policy lp_broken_prj")
+}
+
 func TestListAndGetSnapshotSingleRepeatableReadROTX(t *testing.T) {
 	t.Parallel()
 	db := buildBadConditionLifecycleFixture(100)
@@ -959,32 +1008,68 @@ func TestAuditServiceRecordFailureDirect1RTT(t *testing.T) {
 	require.Equal(t, int64(1), st.queryCount("InsertAuditLog"))
 
 	st.reset()
-	require.NoError(t, svc.RecordFailure(context.Background(), audit.Entry{ID: "aud_fixed", Action: "deleteInstance", ResourceType: "instance", ResourceID: "ins_1"}))
-	require.Equal(t, int64(1), st.txCount.Load(), "idempotent RecordFailure must run in WithTx")
+	require.NoError(t, svc.RecordFailure(pr9AdminCtx("ten_1", "usr_1"), audit.Entry{ID: "aud_fixed_ten", Action: "deleteInstance", ResourceType: "instance", ResourceID: "ins_1"}))
+	require.Equal(t, int64(1), st.txCount.Load(), "idempotent RecordFailure must run in WithScope")
 	require.Equal(t, int64(1), st.queryCount("InsertAuditLogIdempotent"))
+	require.Equal(t, "ten_1", st.scopes[0].TenantID)
+	require.False(t, st.scopes[0].Platform)
+
+	st.reset()
+	require.NoError(t, svc.RecordFailure(context.Background(), audit.Entry{ID: "aud_fixed_plat", Action: "login", ResourceType: "session", ResourceID: "ses_1"}))
+	require.Equal(t, int64(1), st.txCount.Load())
+	require.Equal(t, int64(1), st.queryCount("InsertAuditLogIdempotent"))
+	require.True(t, st.scopes[0].Platform, "platform idempotent RecordFailure must set Platform scope for ON CONFLICT SELECT RLS")
+}
+
+type pr9ExportAuditRecord struct {
+	result string
+	phase  string
 }
 
 type pr9ExportDB struct {
 	tenant        sqlc.Tenant
 	totalAudits   int
 	auditInserted atomic.Int64
-	lastAuditRes  string
+	failAuditOn   int64
+	auditErr      error
+	audits        []pr9ExportAuditRecord
 	mu            sync.Mutex
 	payload       []byte
 }
 
 func (d *pr9ExportDB) Exec(_ context.Context, query string, args ...any) (pgconn.CommandTag, error) {
 	if strings.Contains(query, "-- name: InsertAuditLog ") {
-		d.auditInserted.Add(1)
-		d.mu.Lock()
+		n := d.auditInserted.Add(1)
+		if d.failAuditOn > 0 && n == d.failAuditOn {
+			return pgconn.CommandTag{}, d.auditErr
+		}
+		rec := pr9ExportAuditRecord{}
 		if len(args) >= 12 {
 			if r, ok := args[11].(string); ok {
-				d.lastAuditRes = r
+				rec.result = r
 			}
 		}
+		if len(args) >= 11 {
+			if raw, ok := args[10].([]byte); ok {
+				var p map[string]any
+				if json.Unmarshal(raw, &p) == nil {
+					if ph, ok := p["phase"].(string); ok {
+						rec.phase = ph
+					}
+				}
+			}
+		}
+		d.mu.Lock()
+		d.audits = append(d.audits, rec)
 		d.mu.Unlock()
 	}
 	return pgconn.NewCommandTag("INSERT 0 1"), nil
+}
+
+func (d *pr9ExportDB) auditSnapshot() []pr9ExportAuditRecord {
+	d.mu.Lock()
+	defer d.mu.Unlock()
+	return slices.Clone(d.audits)
 }
 
 func (d *pr9ExportDB) Query(_ context.Context, query string, args ...any) (pgx.Rows, error) {
@@ -1048,12 +1133,15 @@ func (d *pr9ExportDB) QueryRow(_ context.Context, query string, _ ...any) pgx.Ro
 }
 
 type pr9NoActiveTxWriter struct {
-	st          *pr9CountingStore
-	dst         io.Writer
-	firstWriteQ int64
-	writes      int
-	maxActiveTx int64
-	failAfter   int
+	st                  *pr9CountingStore
+	db                  *pr9ExportDB
+	dst                 io.Writer
+	firstWriteQ         int64
+	firstWriteAudits    []pr9ExportAuditRecord
+	writes              int
+	maxActiveTx         int64
+	failAfter           int
+	failOnCentralDirEOF bool
 }
 
 func (w *pr9NoActiveTxWriter) Write(p []byte) (int, error) {
@@ -1063,6 +1151,12 @@ func (w *pr9NoActiveTxWriter) Write(p []byte) (int, error) {
 	w.writes++
 	if w.writes == 1 {
 		w.firstWriteQ = w.st.queryCount("ListAuditLogsPage")
+		if w.db != nil {
+			w.firstWriteAudits = w.db.auditSnapshot()
+		}
+	}
+	if w.failOnCentralDirEOF && bytes.Contains(p, []byte("PK\x05\x06")) {
+		return 0, io.ErrClosedPipe
 	}
 	if w.failAfter > 0 && w.writes >= w.failAfter {
 		return 0, io.ErrClosedPipe
@@ -1081,17 +1175,24 @@ func TestTenantExportStreamingNeverHoldsDBTxAcrossWritesAndAudits(t *testing.T) 
 	svc := NewTenantExportService(st, audit.NewRecorder(clocktest.New(now)), clocktest.New(now))
 
 	var buf bytes.Buffer
-	cw := &pr9NoActiveTxWriter{st: st, dst: &buf}
+	cw := &pr9NoActiveTxWriter{st: st, db: db, dst: &buf}
 	prep, err := svc.PrepareExport(pr9AdminCtx("ten_1", "usr_1"), TenantExportInput{})
 	require.NoError(t, err)
+	require.Equal(t, []pr9ExportAuditRecord{{result: audit.ResultSuccess, phase: "started"}}, db.auditSnapshot(),
+		"PrepareExport must commit durable pre-disclosure audit before streaming begins")
+
 	m, err := svc.StreamExport(pr9AdminCtx("ten_1", "usr_1"), prep, cw)
 	require.NoError(t, err)
 	require.Equal(t, int64(0), cw.maxActiveTx, "DB transaction MUST NOT be held open while writing to client stream")
 	require.Equal(t, int64(0), cw.firstWriteQ, "first stream bytes must flush before audit_logs pagination completes (fast TTFB)")
+	require.Equal(t, []pr9ExportAuditRecord{{result: audit.ResultSuccess, phase: "started"}}, cw.firstWriteAudits,
+		"completed audit must not be recorded before final archive flush")
 	require.Equal(t, 2500, m.Counts.AuditLogs)
 	require.False(t, m.AuditTruncated)
-	require.Equal(t, int64(1), db.auditInserted.Load())
-	require.Equal(t, audit.ResultSuccess, db.lastAuditRes)
+	require.Equal(t, []pr9ExportAuditRecord{
+		{result: audit.ResultSuccess, phase: "started"},
+		{result: audit.ResultSuccess, phase: "completed"},
+	}, db.auditSnapshot())
 
 	zr, err := zip.NewReader(bytes.NewReader(buf.Bytes()), int64(buf.Len()))
 	require.NoError(t, err)
@@ -1111,13 +1212,75 @@ func TestTenantExportStreamingNeverHoldsDBTxAcrossWritesAndAudits(t *testing.T) 
 		require.True(t, names[want], "missing %s", want)
 	}
 
-	db.auditInserted.Store(0)
+	db.mu.Lock()
+	db.audits = nil
+	db.mu.Unlock()
 	cwFail := &pr9NoActiveTxWriter{st: st, dst: io.Discard, failAfter: 2}
 	_, err = svc.StreamExport(pr9AdminCtx("ten_1", "usr_1"), prep, cwFail)
 	require.ErrorIs(t, err, io.ErrClosedPipe)
 	require.Equal(t, int64(0), cwFail.maxActiveTx)
-	require.Equal(t, int64(1), db.auditInserted.Load(), "aborted export must still record failure audit")
-	require.Equal(t, audit.ResultFailure, db.lastAuditRes)
+	require.Equal(t, []pr9ExportAuditRecord{{result: audit.ResultFailure, phase: "failed"}}, db.auditSnapshot(),
+		"aborted export must record terminal failure audit")
+}
+
+func TestTenantExportAuditFailureAndFinalFlushFailureMatrix(t *testing.T) {
+	t.Parallel()
+	now := time.Date(2026, 12, 25, 12, 0, 0, 0, time.UTC)
+
+	t.Run("pre_disclosure_audit_failure_prevents_disclosure", func(t *testing.T) {
+		db := &pr9ExportDB{
+			tenant:      sqlc.Tenant{ID: "ten_1", Slug: "acme", Name: "Acme"},
+			totalAudits: 100,
+			failAuditOn: 1,
+			auditErr:    io.ErrUnexpectedEOF,
+		}
+		st := newPR9CountingStore(db)
+		svc := NewTenantExportService(st, audit.NewRecorder(clocktest.New(now)), clocktest.New(now))
+		var buf bytes.Buffer
+		_, err := svc.Export(pr9AdminCtx("ten_1", "usr_1"), TenantExportInput{}, &buf)
+		require.ErrorIs(t, err, io.ErrUnexpectedEOF)
+		require.Zero(t, buf.Len(), "no sensitive bytes may be disclosed when pre-disclosure audit fails")
+		require.Zero(t, st.queryCount("ListMembersPage"))
+		require.Zero(t, st.queryCount("ListAuditLogsPage"))
+	})
+
+	t.Run("final_central_directory_flush_failure_records_failure_never_success", func(t *testing.T) {
+		db := &pr9ExportDB{
+			tenant:      sqlc.Tenant{ID: "ten_1", Slug: "acme", Name: "Acme"},
+			totalAudits: 50,
+		}
+		st := newPR9CountingStore(db)
+		svc := NewTenantExportService(st, audit.NewRecorder(clocktest.New(now)), clocktest.New(now))
+		prep, err := svc.PrepareExport(pr9AdminCtx("ten_1", "usr_1"), TenantExportInput{})
+		require.NoError(t, err)
+
+		cw := &pr9NoActiveTxWriter{st: st, dst: io.Discard, failOnCentralDirEOF: true}
+		_, err = svc.StreamExport(pr9AdminCtx("ten_1", "usr_1"), prep, cw)
+		require.ErrorIs(t, err, io.ErrClosedPipe)
+		require.Equal(t, []pr9ExportAuditRecord{
+			{result: audit.ResultSuccess, phase: "started"},
+			{result: audit.ResultFailure, phase: "failed"},
+		}, db.auditSnapshot(), "failure during final zw.Close()/bw.Flush() must persist failure, never completed success")
+	})
+
+	t.Run("terminal_audit_failure_after_partial_delivery_is_surfaced", func(t *testing.T) {
+		auditDown := fmt.Errorf("audit store unavailable")
+		db := &pr9ExportDB{
+			tenant:      sqlc.Tenant{ID: "ten_1", Slug: "acme", Name: "Acme"},
+			totalAudits: 100,
+			failAuditOn: 2,
+			auditErr:    auditDown,
+		}
+		st := newPR9CountingStore(db)
+		svc := NewTenantExportService(st, audit.NewRecorder(clocktest.New(now)), clocktest.New(now))
+		prep, err := svc.PrepareExport(pr9AdminCtx("ten_1", "usr_1"), TenantExportInput{})
+		require.NoError(t, err)
+
+		cw := &pr9NoActiveTxWriter{st: st, dst: io.Discard, failAfter: 1}
+		_, err = svc.StreamExport(pr9AdminCtx("ten_1", "usr_1"), prep, cw)
+		require.ErrorIs(t, err, io.ErrClosedPipe)
+		require.ErrorIs(t, err, auditDown, "audit persistence failure after partial delivery must be surfaced")
+	})
 }
 
 func TestTenantExportStreaming500kBoundedHeapAndTruncation(t *testing.T) {

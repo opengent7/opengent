@@ -9,6 +9,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"log/slog"
 	"strconv"
 	"time"
 
@@ -17,6 +18,7 @@ import (
 	"github.com/opengent7/opengent/server/internal/audit"
 	"github.com/opengent7/opengent/server/internal/authz"
 	"github.com/opengent7/opengent/server/internal/pkg/clock"
+	"github.com/opengent7/opengent/server/internal/pkg/ids"
 	"github.com/opengent7/opengent/server/internal/store"
 	"github.com/opengent7/opengent/server/internal/store/sqlc"
 )
@@ -62,6 +64,7 @@ type ExportManifest struct {
 
 type PreparedTenantExport struct {
 	scope      store.Scope
+	exportID   string
 	TenantID   string
 	Slug       string
 	Name       string
@@ -89,19 +92,28 @@ func (s *TenantExportService) PrepareExport(ctx context.Context, in TenantExport
 	if to.Sub(from) > maxExportAuditDays*24*time.Hour {
 		return nil, invalidArgument("from", fmt.Errorf("the audit range must not exceed %d days", maxExportAuditDays))
 	}
-	roScope := sc
-	roScope.ReadOnly = true
+	exportID := ids.New(ids.AuditLog)
 	var t sqlc.Tenant
-	err = s.store.WithScope(ctx, roScope, func(q *sqlc.Queries) error {
+	err = s.store.WithScope(ctx, sc, func(q *sqlc.Queries) error {
 		var err error
-		t, err = q.GetTenant(ctx, sc.TenantID)
-		return err
+		if t, err = q.GetTenant(ctx, sc.TenantID); err != nil {
+			return err
+		}
+		return s.audit.Record(ctx, q, audit.Entry{
+			Action: "exportTenantData", ResourceType: "tenant", ResourceID: t.ID,
+			Result: audit.ResultSuccess,
+			Params: map[string]any{
+				"phase": "started", "export_id": exportID,
+				"audit_from": from, "audit_to": to,
+			},
+		})
 	})
 	if err != nil {
 		return nil, fmt.Errorf("export tenant %s: %w", sc.TenantID, err)
 	}
 	return &PreparedTenantExport{
 		scope:      sc,
+		exportID:   exportID,
 		TenantID:   t.ID,
 		Slug:       t.Slug,
 		Name:       t.Name,
@@ -125,8 +137,9 @@ func (s *TenantExportService) StreamExport(ctx context.Context, prep *PreparedTe
 	bw := bufio.NewWriterSize(w, exportStreamBufferBytes)
 	zw := zip.NewWriter(bw)
 
-	recordAudit := func(auditCtx context.Context, result string, aborted bool) error {
+	recordAudit := func(auditCtx context.Context, result, phase string, aborted bool) error {
 		params := map[string]any{
+			"phase": phase, "export_id": prep.exportID,
 			"audit_from": prep.AuditFrom, "audit_to": prep.AuditTo, "members": m.Counts.Members, "projects": m.Counts.Projects,
 			"instances": m.Counts.Instances, "audit_logs": m.Counts.AuditLogs, "audit_truncated": m.AuditTruncated,
 		}
@@ -161,22 +174,33 @@ func (s *TenantExportService) StreamExport(ctx context.Context, prep *PreparedTe
 		}
 		enc := json.NewEncoder(mf)
 		enc.SetIndent("", "  ")
-		return enc.Encode(m)
+		if err := enc.Encode(m); err != nil {
+			return err
+		}
+		if err := zw.Close(); err != nil {
+			return fmt.Errorf("close archive: %w", err)
+		}
+		if err := bw.Flush(); err != nil {
+			return fmt.Errorf("flush archive: %w", err)
+		}
+		return nil
 	}()
 	if streamErr != nil {
 		auditCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), exportAbortAuditTimeout)
-		_ = recordAudit(auditCtx, audit.ResultFailure, true)
+		auditErr := recordAudit(auditCtx, audit.ResultFailure, "failed", true)
 		cancel()
+		if auditErr != nil {
+			slog.ErrorContext(ctx, "record failed tenant export audit", "tenant_id", prep.TenantID, "export_id", prep.exportID, "error", auditErr)
+			return nil, fmt.Errorf("export tenant %s: %w", prep.TenantID, errors.Join(streamErr, auditErr))
+		}
 		return nil, fmt.Errorf("export tenant %s: %w", prep.TenantID, streamErr)
 	}
-	if err := recordAudit(ctx, audit.ResultSuccess, false); err != nil {
-		return nil, fmt.Errorf("export tenant %s: %w", prep.TenantID, err)
-	}
-	if err := zw.Close(); err != nil {
-		return nil, fmt.Errorf("close tenant %s export archive: %w", prep.TenantID, err)
-	}
-	if err := bw.Flush(); err != nil {
-		return nil, fmt.Errorf("close tenant %s export archive: %w", prep.TenantID, err)
+	auditCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), exportAbortAuditTimeout)
+	auditErr := recordAudit(auditCtx, audit.ResultSuccess, "completed", false)
+	cancel()
+	if auditErr != nil {
+		slog.ErrorContext(ctx, "record completed tenant export audit", "tenant_id", prep.TenantID, "export_id", prep.exportID, "error", auditErr)
+		return nil, fmt.Errorf("export tenant %s: %w", prep.TenantID, auditErr)
 	}
 	return m, nil
 }

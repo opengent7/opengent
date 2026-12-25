@@ -108,6 +108,9 @@ func NewHandler(logger *slog.Logger, api gen.StrictServerInterface, opts Options
 		next := gen.StrictHandlerFunc(func(c *gin.Context, _ any) (_ any, err error) {
 			defer func() {
 				if recovered := recover(); recovered != nil {
+					if recovered == http.ErrAbortHandler {
+						panic(http.ErrAbortHandler)
+					}
 					logger.ErrorContext(c.Request.Context(), "panic recovered", "panic_type", fmt.Sprintf("%T", recovered), "stack", string(debug.Stack()))
 					err = errs.New(errs.CodeInternal, "internal error")
 				}
@@ -171,6 +174,15 @@ func NewHandler(logger *slog.Logger, api gen.StrictServerInterface, opts Options
 			writeError(c, logger, errs.From(err))
 		},
 		ResponseErrorHandlerFunc: func(c *gin.Context, err error) {
+			if c.Writer.Written() {
+				logger.ErrorContext(c.Request.Context(), "streaming response failed",
+					"method", c.Request.Method,
+					"path", c.Request.URL.Path,
+					"cause", safeCauseDiagnostic(err),
+				)
+				c.Abort()
+				panic(http.ErrAbortHandler)
+			}
 			writeError(c, logger, errs.Wrap(errs.CodeInternal, "internal error", err))
 		},
 	})
@@ -758,6 +770,10 @@ func safeCauseDiagnostic(cause error) string {
 }
 
 func writeLocalizedError(c *gin.Context, logger *slog.Logger, tr *i18n.Translator, e *errs.Error) {
+	if c.Writer.Written() {
+		c.Abort()
+		return
+	}
 	status := e.Status()
 	if v, ok := e.Details["retry_after_seconds"].(int); ok && v > 0 {
 		c.Header("Retry-After", strconv.Itoa(v))
@@ -832,8 +848,13 @@ func recovery(logger *slog.Logger, writeError func(*gin.Context, *slog.Logger, *
 	return func(c *gin.Context) {
 		defer func() {
 			if p := recover(); p != nil {
+				if p == http.ErrAbortHandler {
+					panic(http.ErrAbortHandler)
+				}
 				logger.ErrorContext(c.Request.Context(), "panic recovered", "panic_type", fmt.Sprintf("%T", p))
-				writeError(c, logger, errs.New(errs.CodeInternal, "internal error"))
+				if !c.Writer.Written() {
+					writeError(c, logger, errs.New(errs.CodeInternal, "internal error"))
+				}
 			}
 		}()
 		c.Next()

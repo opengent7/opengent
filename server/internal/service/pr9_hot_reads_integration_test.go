@@ -182,11 +182,27 @@ func TestPR9AuditRecordFailurePG18RLSIntegration(t *testing.T) {
 		Action: "login", ResourceType: "session", ResourceID: "ses_rls_1",
 	}))
 
+	idemTenantID := ids.New(ids.AuditLog)
+	require.NoError(t, auditSvc.RecordFailure(tenantCtx, audit.Entry{
+		ID: idemTenantID, Action: "deleteInstance", ResourceType: "instance", ResourceID: "ins_rls_idem",
+	}))
+	require.NoError(t, auditSvc.RecordFailure(tenantCtx, audit.Entry{
+		ID: idemTenantID, Action: "deleteInstance", ResourceType: "instance", ResourceID: "ins_rls_idem",
+	}))
+
+	idemPlatID := ids.New(ids.AuditLog)
+	require.NoError(t, auditSvc.RecordFailure(context.Background(), audit.Entry{
+		ID: idemPlatID, Action: "login", ResourceType: "session", ResourceID: "ses_rls_idem",
+	}))
+	require.NoError(t, auditSvc.RecordFailure(context.Background(), audit.Entry{
+		ID: idemPlatID, Action: "login", ResourceType: "session", ResourceID: "ses_rls_idem",
+	}))
+
 	var count int
 	require.NoError(t, db.WithScopeTx(ctx, store.Scope{Platform: true}, func(_ *sqlc.Queries, tx pgx.Tx) error {
-		return tx.QueryRow(ctx, `SELECT count(*) FROM audit_logs WHERE resource_id IN ('ins_rls_1', 'ses_rls_1') AND result = 'failure'`).Scan(&count)
+		return tx.QueryRow(ctx, `SELECT count(*) FROM audit_logs WHERE resource_id IN ('ins_rls_1', 'ses_rls_1', 'ins_rls_idem', 'ses_rls_idem') AND result = 'failure'`).Scan(&count)
 	}))
-	require.Equal(t, 2, count)
+	require.Equal(t, 4, count)
 }
 
 func TestPR9PreviewDeleteCatalogProvidersSecretsIntegration(t *testing.T) {
@@ -376,14 +392,22 @@ func TestPR9TenantExportStreamingDoesNotPinDBPoolIntegration(t *testing.T) {
 	require.NoError(t, err)
 	require.Len(t, zr.File, 5)
 
-	var auditCnt int
+	var startedCnt, completedCnt int
 	require.NoError(t, db.WithScopeTx(ctx, store.Scope{Platform: true}, func(_ *sqlc.Queries, tx pgx.Tx) error {
-		return tx.QueryRow(ctx, `SELECT count(*) FROM audit_logs WHERE tenant_id = $1 AND action = 'exportTenantData' AND result = 'success'`, tenantID).Scan(&auditCnt)
+		return tx.QueryRow(ctx, `SELECT count(*) FILTER (WHERE params_digest->>'phase' = 'started' AND result = 'success'),
+		                                count(*) FILTER (WHERE params_digest->>'phase' = 'completed' AND result = 'success')
+		                         FROM audit_logs WHERE tenant_id = $1 AND action = 'exportTenantData'`, tenantID).Scan(&startedCnt, &completedCnt)
 	}))
-	require.Equal(t, 1, auditCnt)
+	require.Equal(t, 1, startedCnt)
+	require.Equal(t, 1, completedCnt)
 
 	_, err = exportSvc.StreamExport(adminCtx, prep, errWriter{err: errors.New("client reset")})
 	require.Error(t, err)
+	var failedCnt int
+	require.NoError(t, db.WithScopeTx(ctx, store.Scope{Platform: true}, func(_ *sqlc.Queries, tx pgx.Tx) error {
+		return tx.QueryRow(ctx, `SELECT count(*) FROM audit_logs WHERE tenant_id = $1 AND action = 'exportTenantData' AND result = 'failure' AND params_digest->>'phase' = 'failed'`, tenantID).Scan(&failedCnt)
+	}))
+	require.Equal(t, 1, failedCnt)
 }
 
 type blockingWriter struct {

@@ -34,17 +34,29 @@ type fakeSnapshotInstanceService struct {
 	listSnapCalls int
 	getSnapCalls  int
 	gateCalls     int
+	snapGate      service.EnvironmentGate
+	recheckGate   service.EnvironmentGate
+	recheckErr    error
+	emptyList     bool
 }
 
 func (f *fakeSnapshotInstanceService) EnvironmentGate(context.Context) (service.EnvironmentGate, error) {
 	f.gateCalls++
-	return service.EnvironmentGate{}, nil
+	if f.recheckErr != nil {
+		return service.EnvironmentGate{}, f.recheckErr
+	}
+	return f.recheckGate, nil
 }
 
 func (f *fakeSnapshotInstanceService) ListSnapshot(context.Context, service.InstanceFilter, int, string) (*service.InstanceListSnapshot, error) {
 	f.listSnapCalls++
+	items := []service.InstanceView{{ID: "ins_1", State: "running"}}
+	if f.emptyList {
+		items = nil
+	}
 	return &service.InstanceListSnapshot{
-		Page:  &service.InstancePage{Items: []service.InstanceView{{ID: "ins_1", State: "running"}}},
+		Page:  &service.InstancePage{Items: items},
+		Gate:  f.snapGate,
 		Times: map[string]service.InstanceTimes{},
 	}, nil
 }
@@ -53,6 +65,7 @@ func (f *fakeSnapshotInstanceService) GetSnapshot(_ context.Context, id string) 
 	f.getSnapCalls++
 	return &service.InstanceGetSnapshot{
 		Instance: service.InstanceView{ID: id, State: "running"},
+		Gate:     f.snapGate,
 		Times:    map[string]service.InstanceTimes{},
 	}, nil
 }
@@ -81,8 +94,17 @@ func TestListAndGetInstanceUseSingleSnapshotFastPath(t *testing.T) {
 	}
 
 	if svc.listSnapCalls != 1 || svc.getSnapCalls != 1 || svc.gateCalls != 0 {
-		t.Fatalf("expected 1 ListSnapshot, 1 GetSnapshot, 0 standalone EnvironmentGate calls; got list=%d get=%d gate=%d",
+		t.Fatalf("expected 1 ListSnapshot, 1 GetSnapshot, 0 recheck EnvironmentGate calls when pending; got list=%d get=%d gate=%d",
 			svc.listSnapCalls, svc.getSnapCalls, svc.gateCalls)
+	}
+
+	emptySvc := &fakeSnapshotInstanceService{emptyList: true}
+	emptyAPI := &API{Instances: emptySvc}
+	if _, err := emptyAPI.ListInstances(ctx, gen.ListInstancesRequestObject{}); err != nil {
+		t.Fatalf("empty ListInstances: %v", err)
+	}
+	if emptySvc.gateCalls != 0 {
+		t.Fatalf("empty ListInstances must not call EnvironmentGate, got %d", emptySvc.gateCalls)
 	}
 }
 
@@ -239,8 +261,8 @@ func TestExportTenantDataStreamingAndDisconnectZeroGoroutineLeak(t *testing.T) {
 	if _, err := zip.NewReader(bytes.NewReader(rec.Body.Bytes()), int64(rec.Body.Len())); err != nil {
 		t.Fatalf("invalid streamed zip: %v", err)
 	}
-	if db.auditCalls.Load() != 1 {
-		t.Fatalf("expected 1 audit record, got %d", db.auditCalls.Load())
+	if db.auditCalls.Load() != 2 {
+		t.Fatalf("expected 2 audit records (started + completed), got %d", db.auditCalls.Load())
 	}
 
 	db.totalAudits = 200_000

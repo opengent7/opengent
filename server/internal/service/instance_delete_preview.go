@@ -171,7 +171,11 @@ func (s *InstanceService) PreviewDelete(ctx context.Context, instanceIDs []strin
 			it := &authorized[i]
 			if !force && it.state != domain.StateArchived && it.state != domain.StateDeletePending {
 				if resolver != nil {
-					it.graceHours = resolver.forInstance(it.inst).DeletionGraceHours
+					policy, perr := resolver.forInstance(it.inst)
+					if perr != nil {
+						return perr
+					}
+					it.graceHours = policy.DeletionGraceHours
 				} else {
 					policy, perr := instanceLifecycle(ctx, q, it.inst)
 					if perr != nil {

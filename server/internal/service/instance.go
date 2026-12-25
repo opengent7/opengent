@@ -1355,7 +1355,10 @@ func (s *InstanceService) lifecycleTimesInTx(ctx context.Context, q *sqlc.Querie
 			err    error
 		)
 		if resolver != nil {
-			policy = resolver.forInstance(inst)
+			policy, err = resolver.forInstance(inst)
+			if err != nil {
+				return err
+			}
 		} else {
 			policy, err = instanceLifecycle(ctx, q, inst)
 			if err != nil {

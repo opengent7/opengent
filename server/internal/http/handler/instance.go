@@ -231,9 +231,13 @@ func (a *API) ListInstances(ctx context.Context, req gen.ListInstancesRequestObj
 		if err != nil {
 			return nil, err
 		}
+		gate := snap.Gate
+		if len(snap.Page.Items) > 0 {
+			gate = a.confirmInstanceGate(ctx, gate)
+		}
 		return gen.ListInstances200JSONResponse{
 			Items: mapSlice(snap.Page.Items, func(inst service.InstanceView) gen.Instance {
-				return withLifecycleTimes(instanceDTO(inst, snap.Gate), snap.Times)
+				return withLifecycleTimes(instanceDTO(inst, gate), snap.Times)
 			}),
 			NextPageToken: optStr(snap.Page.NextPageToken),
 		}, nil
@@ -290,7 +294,8 @@ func (a *API) GetInstance(ctx context.Context, req gen.GetInstanceRequestObject)
 		if err != nil {
 			return nil, err
 		}
-		return gen.GetInstance200JSONResponse(withLifecycleTimes(instanceDTO(snap.Instance, snap.Gate), snap.Times)), nil
+		gate := a.confirmInstanceGate(ctx, snap.Gate)
+		return gen.GetInstance200JSONResponse(withLifecycleTimes(instanceDTO(snap.Instance, gate), snap.Times)), nil
 	}
 	gate, err := a.Instances.EnvironmentGate(ctx)
 	if err != nil {
