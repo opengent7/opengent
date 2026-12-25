@@ -687,15 +687,15 @@ func BackupContext(ctx context.Context, r io.Reader, o BackupOptions) (*BackupRe
 				return true
 			}
 			targetCap := nextExactPackCap(cap(pack), needed, o.PackSize)
-			delta := int64(targetCap) - packReserved
-			if !packMem.acquireHeld(packReserved, delta) {
+			oldReserved := packReserved
+			if !packMem.acquireHeld(oldReserved, int64(targetCap)) {
 				return false
 			}
 			next := make([]byte, len(pack), targetCap)
 			copy(next, pack)
 			pack = next
 			actualCap := int64(cap(pack))
-			packMem.adjust(actualCap - int64(targetCap))
+			packMem.adjust(actualCap - int64(targetCap) - oldReserved)
 			packReserved = actualCap
 			return true
 		}
