@@ -19,7 +19,7 @@ jobs:
   # 拉取请求与 main 推送均按改动范围决定运行哪些任务（未命中分组自动跳过，ci-ok 汇总结果）；
   # 仅在无法通过 paths-filter 判定的事件下保守全量运行。
   changes:
-    runs-on: ubuntu-latest
+    runs-on: ${{ vars.CI_RUNNER_LINUX_SMALL || 'ubuntu-latest' }}
     permissions:
       contents: read
       pull-requests: read
@@ -76,7 +76,7 @@ jobs:
   # 文档的相对链接、运行时文档"关联代码"中的路径与文档索引（scripts/check-doc-links.mjs，与 make lint 相同）。代码移动或删除也会
   # 让关联路径失效，所以每个拉取请求都运行；只用 Node 内置模块，不安装依赖。t3code 子模块未检出，其中的路径跳过。
   docs:
-    runs-on: ubuntu-latest
+    runs-on: ${{ vars.CI_RUNNER_LINUX_SMALL || 'ubuntu-latest' }}
     steps:
       - uses: actions/checkout@v7
         with:
@@ -126,7 +126,7 @@ jobs:
   gen:
     needs: changes
     if: needs.changes.outputs.go == 'true'
-    runs-on: ubuntu-latest
+    runs-on: ${{ vars.CI_RUNNER_LINUX || 'ubuntu-latest' }}
     steps:
       - uses: actions/checkout@v7
       - uses: actions/setup-go@v7
@@ -153,7 +153,7 @@ jobs:
   go-lint:
     needs: changes
     if: needs.changes.outputs.go == 'true'
-    runs-on: ubuntu-latest
+    runs-on: ${{ vars.CI_RUNNER_LINUX_LARGE || 'ubuntu-latest' }}
     steps:
       - uses: actions/checkout@v7
       - uses: actions/setup-go@v7
@@ -174,7 +174,7 @@ jobs:
   go-lint-sdk:
     needs: changes
     if: needs.changes.outputs.go == 'true'
-    runs-on: ubuntu-latest
+    runs-on: ${{ vars.CI_RUNNER_LINUX || 'ubuntu-latest' }}
     steps:
       - uses: actions/checkout@v7
       - uses: actions/setup-go@v7
@@ -196,7 +196,7 @@ jobs:
   go-test:
     needs: changes
     if: needs.changes.outputs.go == 'true'
-    runs-on: ubuntu-latest
+    runs-on: ${{ vars.CI_RUNNER_LINUX_LARGE || 'ubuntu-latest' }}
     strategy:
       fail-fast: false
       matrix:
@@ -217,7 +217,7 @@ jobs:
   go-race:
     needs: changes
     if: needs.changes.outputs.go == 'true'
-    runs-on: ubuntu-latest
+    runs-on: ${{ vars.CI_RUNNER_LINUX_LARGE || 'ubuntu-latest' }}
     strategy:
       fail-fast: false
       matrix:
@@ -241,7 +241,7 @@ jobs:
   go-vuln:
     needs: changes
     if: needs.changes.outputs.go == 'true'
-    runs-on: ubuntu-latest
+    runs-on: ${{ vars.CI_RUNNER_LINUX || 'ubuntu-latest' }}
     steps:
       - uses: actions/checkout@v7
       - uses: actions/setup-go@v7
@@ -258,7 +258,7 @@ jobs:
   web-build:
     needs: changes
     if: needs.changes.outputs.web == 'true'
-    runs-on: ubuntu-latest
+    runs-on: ${{ vars.CI_RUNNER_LINUX || 'ubuntu-latest' }}
     steps:
       - uses: actions/checkout@v7
       - uses: pnpm/action-setup@v6
@@ -278,7 +278,7 @@ jobs:
   web-check:
     needs: changes
     if: needs.changes.outputs.web == 'true'
-    runs-on: ubuntu-latest
+    runs-on: ${{ vars.CI_RUNNER_LINUX || 'ubuntu-latest' }}
     steps:
       - uses: actions/checkout@v7
       - uses: pnpm/action-setup@v6
@@ -298,7 +298,7 @@ jobs:
   web-test:
     needs: changes
     if: needs.changes.outputs.web == 'true'
-    runs-on: ubuntu-latest
+    runs-on: ${{ vars.CI_RUNNER_LINUX || 'ubuntu-latest' }}
     strategy:
       fail-fast: false
       matrix:
@@ -316,7 +316,7 @@ jobs:
 
   web-e2e:
     needs: web-build
-    runs-on: ubuntu-latest
+    runs-on: ${{ vars.CI_RUNNER_LINUX || 'ubuntu-latest' }}
     strategy:
       fail-fast: false
       matrix:
@@ -359,7 +359,7 @@ jobs:
   sdk-typescript:
     needs: changes
     if: needs.changes.outputs.sdk-ts == 'true'
-    runs-on: ubuntu-latest
+    runs-on: ${{ vars.CI_RUNNER_LINUX || 'ubuntu-latest' }}
     steps:
       - uses: actions/checkout@v7
       - uses: pnpm/action-setup@v6
@@ -376,7 +376,7 @@ jobs:
   sdk-python:
     needs: changes
     if: needs.changes.outputs.sdk-py == 'true'
-    runs-on: ubuntu-latest
+    runs-on: ${{ vars.CI_RUNNER_LINUX || 'ubuntu-latest' }}
     steps:
       - uses: actions/checkout@v7
       - uses: astral-sh/setup-uv@v10.4.2
@@ -390,7 +390,7 @@ jobs:
   t3-artifacts:
     needs: changes
     if: needs.changes.outputs.t3 == 'true'
-    runs-on: ubuntu-latest
+    runs-on: ${{ vars.CI_RUNNER_LINUX || 'ubuntu-latest' }}
     steps:
       - uses: actions/checkout@v7
       - uses: docker/login-action@v4
@@ -425,7 +425,7 @@ jobs:
   t3-submodule-tests:
     needs: changes
     if: needs.changes.outputs.t3-check == 'true'
-    runs-on: ubuntu-latest
+    runs-on: ${{ vars.CI_RUNNER_LINUX || 'ubuntu-latest' }}
     steps:
       - uses: actions/checkout@v7
       - uses: actions/setup-go@v7
@@ -455,7 +455,7 @@ jobs:
   e2e-m1b:
     needs: changes
     if: needs.changes.outputs.e2e == 'true'
-    runs-on: ubuntu-latest
+    runs-on: ${{ vars.CI_RUNNER_LINUX_LARGE || 'ubuntu-latest' }}
     steps:
       - uses: actions/checkout@v7
       - uses: actions/setup-go@v7
@@ -502,7 +502,7 @@ jobs:
   scripts-test:
     needs: changes
     if: needs.changes.outputs.scripts == 'true'
-    runs-on: ubuntu-latest
+    runs-on: ${{ vars.CI_RUNNER_LINUX_SMALL || 'ubuntu-latest' }}
     steps:
       - uses: actions/checkout@v7
         with:
@@ -517,7 +517,7 @@ jobs:
   factory-check:
     needs: changes
     if: needs.changes.outputs.factory == 'true'
-    runs-on: ubuntu-latest
+    runs-on: ${{ vars.CI_RUNNER_LINUX_LARGE || 'ubuntu-latest' }}
     steps:
       - uses: actions/checkout@v7
       - uses: actions/setup-go@v7
@@ -534,7 +534,7 @@ jobs:
   ci-ok:
     if: always()
     needs: [changes, docs, scripts-test, factory-check, gen, go-lint, go-lint-sdk, go-test, go-race, go-vuln, web-build, web-check, web-test, web-e2e, sdk-typescript, sdk-python, t3-artifacts, t3-submodule-tests, e2e-m1b]
-    runs-on: ubuntu-latest
+    runs-on: ${{ vars.CI_RUNNER_LINUX_SMALL || 'ubuntu-latest' }}
     steps:
       - name: all required jobs passed or were skipped
         run: |

@@ -852,4 +852,67 @@ if out_dir:
 			}
 		}
 	})
+
+	t.Run("parallel-builds-both-archs-and-node-install", func(t *testing.T) {
+		t.Parallel()
+		dir, _, env := setup(t)
+		cmd := exec.Command("bash", "scripts/build-image-binaries.sh", "--parallel", "--targets", "server gateway", "amd64", "arm64")
+		cmd.Dir = dir
+		cmd.Env = env
+		if out, err := cmd.CombinedOutput(); err != nil {
+			t.Fatalf("build-image-binaries.sh --parallel failed: %v\n%s", err, out)
+		}
+		for _, rel := range []string{
+			".build/images/linux-amd64/server",
+			".build/images/linux-amd64/gateway",
+			".build/images/linux-arm64/server",
+			".build/images/linux-arm64/gateway",
+			".build/images/install/opengent-node-linux-amd64",
+			".build/images/install/opengent-node-linux-amd64.sha256",
+			".build/images/install/opengent-node-linux-arm64",
+			".build/images/install/opengent-node-linux-arm64.sha256",
+		} {
+			if _, err := os.Stat(filepath.Join(dir, rel)); err != nil {
+				t.Errorf("missing expected parallel artifact %s: %v", rel, err)
+			}
+		}
+	})
+
+	t.Run("parallel-deduplicates-repeated-arch-args", func(t *testing.T) {
+		t.Parallel()
+		dir, goLog, env := setup(t)
+		cmd := exec.Command("bash", "scripts/build-image-binaries.sh", "--parallel", "--targets", "server", "amd64", "amd64")
+		cmd.Dir = dir
+		cmd.Env = env
+		if out, err := cmd.CombinedOutput(); err != nil {
+			t.Fatalf("build-image-binaries.sh --parallel amd64 amd64 failed: %v\n%s", err, out)
+		}
+		raw, err := os.ReadFile(goLog) //nolint:gosec // 读取测试日志
+		if err != nil {
+			t.Fatal(err)
+		}
+		want := "amd64:./cmd/server\n"
+		if string(raw) != want {
+			t.Fatalf("go calls = %q, want %q", string(raw), want)
+		}
+	})
+
+	t.Run("parallel-propagates-background-build-failure", func(t *testing.T) {
+		t.Parallel()
+		dir, _, env := setup(t)
+		failGo := filepath.Join(dir, "bin", "go")
+		failSrc := "#!/usr/bin/env bash\nif [ \"${GOARCH:-}\" = \"arm64\" ]; then echo 'simulated arm64 failure' >&2; exit 1; fi\nexit 0\n"
+		if err := os.WriteFile(failGo, []byte(failSrc), 0o600); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.Chmod(failGo, 0o700); err != nil { //nolint:gosec // 测试 mock go
+			t.Fatal(err)
+		}
+		cmd := exec.Command("bash", "scripts/build-image-binaries.sh", "--parallel", "--targets", "server", "amd64", "arm64")
+		cmd.Dir = dir
+		cmd.Env = env
+		if out, err := cmd.CombinedOutput(); err == nil {
+			t.Fatalf("expected failure when arm64 background build fails, got success:\n%s", out)
+		}
+	})
 }
