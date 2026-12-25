@@ -4,81 +4,405 @@ import (
 	"bytes"
 	"crypto/tls"
 	"errors"
+	"fmt"
 	"net"
-	"slices"
 	"strings"
+	"sync"
 )
 
 var (
 	errBadHello    = errors.New("bad ClientHello")
 	errSNIMismatch = errors.New("SNI does not match server_name")
 
-	errHelloTooLarge = errors.New("ClientHello exceeds the size limit")
-	errHelloCaptured = errors.New("ClientHello captured")
-	errReadOnly      = errors.New("relay never writes during ClientHello inspection")
+	errHelloTooLarge    = errors.New("ClientHello exceeds the size limit")
+	errBadHelloTooLarge = fmt.Errorf("%w: %w", errBadHello, errHelloTooLarge)
+)
+
+const (
+	defaultHelloPoolCap = 16 * 1024
+	maxPooledHelloCap   = 64 * 1024
+	tlsRecordHeaderLen  = 5
+	tlsHandshakeHeader  = 4
+	tlsRecordHandshake  = 0x16
+	tlsHandshakeClient  = 0x01
+	tlsMaxPlaintext     = 16384
+
+	extServerName    uint16 = 0x0000
+	extALPN          uint16 = 0x0010
+	extPreSharedKey  uint16 = 0x0029
+	extSupportedVers uint16 = 0x002b
 )
 
 type helloInfo struct {
-	ServerName        string
-	SupportedVersions []uint16
-	ALPN              []string
+	sni      []byte
+	hasTLS13 bool
+	hasH2    bool
 }
 
-// external: crypto/tls writes TLS alert bytes on handshake abort, so recording conn rejects all writes.
-type helloRecorder struct {
-	net.Conn
-	buf bytes.Buffer
-	max int
+type helloBuf struct {
+	raw  []byte
+	frag []byte
+	n    int
 }
 
-func (r *helloRecorder) Read(p []byte) (int, error) {
-	remaining := r.max - r.buf.Len()
-	if remaining <= 0 {
-		return 0, errHelloTooLarge
+var helloBufPool = sync.Pool{
+	New: func() any {
+		return &helloBuf{raw: make([]byte, defaultHelloPoolCap)}
+	},
+}
+
+func acquireHelloBuf(maxBytes int) *helloBuf {
+	b := helloBufPool.Get().(*helloBuf)
+	if cap(b.raw) < maxBytes {
+		b.raw = make([]byte, maxBytes)
+	} else {
+		b.raw = b.raw[:maxBytes]
 	}
-	if len(p) > remaining {
-		p = p[:remaining]
-	}
-	n, err := r.Conn.Read(p)
-	r.buf.Write(p[:n])
-	return n, err
+	b.frag = b.frag[:0]
+	b.n = 0
+	return b
 }
 
-func (r *helloRecorder) Write([]byte) (int, error) { return 0, errReadOnly }
+func (b *helloBuf) bytes() []byte {
+	if b == nil {
+		return nil
+	}
+	return b.raw[:b.n]
+}
+
+func (b *helloBuf) release() {
+	if b == nil {
+		return
+	}
+	if cap(b.raw) > maxPooledHelloCap || cap(b.frag) > maxPooledHelloCap {
+		return
+	}
+	b.n = 0
+	b.frag = b.frag[:0]
+	helloBufPool.Put(b)
+}
 
 func readClientHello(conn net.Conn, maxBytes int) (*helloInfo, []byte, error) {
-	rec := &helloRecorder{Conn: conn, max: maxBytes}
-	var info *helloInfo
-	srv := tls.Server(rec, &tls.Config{
-		MinVersion: tls.VersionTLS12,
-		GetConfigForClient: func(h *tls.ClientHelloInfo) (*tls.Config, error) {
-			info = &helloInfo{
-				ServerName:        h.ServerName,
-				SupportedVersions: slices.Clone(h.SupportedVersions),
-				ALPN:              slices.Clone(h.SupportedProtos),
-			}
-			return nil, errHelloCaptured
-		},
-	})
-	err := srv.Handshake()
-	if info == nil {
-		if err == nil {
-			err = errBadHello
-		}
-		return nil, nil, errors.Join(errBadHello, err)
+	info, buf, err := readClientHelloPooled(conn, maxBytes)
+	if err != nil {
+		return nil, nil, err
 	}
-	return info, rec.buf.Bytes(), nil
+	raw := bytes.Clone(buf.bytes())
+	sniCopy := bytes.Clone(info.sni)
+	buf.release()
+	info.sni = sniCopy
+	return &info, raw, nil
+}
+
+func readClientHelloPooled(conn net.Conn, maxBytes int) (helloInfo, *helloBuf, error) {
+	if maxBytes <= 0 {
+		return helloInfo{}, nil, errBadHelloTooLarge
+	}
+	b := acquireHelloBuf(maxBytes)
+
+	var (
+		recordOff    int
+		msgLen       = -1
+		hsTotal      int
+		firstPayload []byte
+		multiRecord  bool
+	)
+
+	for {
+		hdrEnd := recordOff + tlsRecordHeaderLen
+		if hdrEnd > maxBytes {
+			b.release()
+			return helloInfo{}, nil, errBadHelloTooLarge
+		}
+		for b.n < hdrEnd {
+			n, err := conn.Read(b.raw[b.n:maxBytes])
+			b.n += n
+			if b.n >= hdrEnd {
+				break
+			}
+			if err != nil {
+				b.release()
+				return helloInfo{}, nil, errors.Join(errBadHello, err)
+			}
+		}
+
+		hdr := b.raw[recordOff:hdrEnd]
+		typ := hdr[0]
+		recVer := uint16(hdr[1])<<8 | uint16(hdr[2])
+		recLen := int(hdr[3])<<8 | int(hdr[4])
+		if typ != tlsRecordHandshake || (recordOff == 0 && recVer >= 0x1000) {
+			b.release()
+			return helloInfo{}, nil, errBadHello
+		}
+		if recLen == 0 || recLen > tlsMaxPlaintext {
+			b.release()
+			return helloInfo{}, nil, errBadHello
+		}
+		recordEnd := hdrEnd + recLen
+		if recordEnd > maxBytes {
+			b.release()
+			return helloInfo{}, nil, errBadHelloTooLarge
+		}
+		for b.n < recordEnd {
+			n, err := conn.Read(b.raw[b.n:maxBytes])
+			b.n += n
+			if b.n >= recordEnd {
+				break
+			}
+			if err != nil {
+				b.release()
+				return helloInfo{}, nil, errors.Join(errBadHello, err)
+			}
+		}
+
+		payload := b.raw[hdrEnd:recordEnd]
+		recordOff = recordEnd
+		if hsTotal == 0 {
+			firstPayload = payload
+			hsTotal = len(payload)
+		} else {
+			if !multiRecord {
+				multiRecord = true
+				b.frag = append(b.frag[:0], firstPayload...)
+			}
+			b.frag = append(b.frag, payload...)
+			hsTotal += len(payload)
+		}
+
+		if msgLen < 0 && hsTotal >= tlsHandshakeHeader {
+			hs := firstPayload
+			if multiRecord {
+				hs = b.frag
+			}
+			if hs[0] != tlsHandshakeClient {
+				b.release()
+				return helloInfo{}, nil, errBadHello
+			}
+			bodyLen := int(hs[1])<<16 | int(hs[2])<<8 | int(hs[3])
+			msgLen = tlsHandshakeHeader + bodyLen
+			if msgLen > maxBytes {
+				b.release()
+				return helloInfo{}, nil, errBadHelloTooLarge
+			}
+		}
+
+		if msgLen >= 0 && hsTotal >= msgLen {
+			hs := firstPayload
+			if multiRecord {
+				hs = b.frag
+			}
+			info, ok := parseClientHelloMessage(hs[:msgLen])
+			if !ok {
+				b.release()
+				return helloInfo{}, nil, errBadHello
+			}
+			return info, b, nil
+		}
+	}
+}
+
+func parseClientHelloMessage(data []byte) (helloInfo, bool) {
+	if len(data) < tlsHandshakeHeader+2+32+1 {
+		return helloInfo{}, false
+	}
+	pos := tlsHandshakeHeader + 2 + 32
+
+	sessionIDLen := int(data[pos])
+	pos++
+	if pos+sessionIDLen+2 > len(data) {
+		return helloInfo{}, false
+	}
+	pos += sessionIDLen
+
+	csLen := int(data[pos])<<8 | int(data[pos+1])
+	pos += 2
+	if csLen%2 != 0 || pos+csLen+1 > len(data) {
+		return helloInfo{}, false
+	}
+	pos += csLen
+
+	compLen := int(data[pos])
+	pos++
+	if pos+compLen > len(data) {
+		return helloInfo{}, false
+	}
+	pos += compLen
+
+	if pos == len(data) {
+		return helloInfo{}, true
+	}
+	if pos+2 > len(data) {
+		return helloInfo{}, false
+	}
+	extTotalLen := int(data[pos])<<8 | int(data[pos+1])
+	pos += 2
+	if pos+extTotalLen != len(data) {
+		return helloInfo{}, false
+	}
+
+	var (
+		info      helloInfo
+		seenStack [64]uint16
+		seenCount int
+		seenMap   map[uint16]struct{}
+	)
+
+	for pos < len(data) {
+		if pos+4 > len(data) {
+			return helloInfo{}, false
+		}
+		extType := uint16(data[pos])<<8 | uint16(data[pos+1])
+		extLen := int(data[pos+2])<<8 | int(data[pos+3])
+		pos += 4
+		if pos+extLen > len(data) {
+			return helloInfo{}, false
+		}
+		extData := data[pos : pos+extLen]
+		pos += extLen
+
+		if seenMap != nil {
+			if _, dup := seenMap[extType]; dup {
+				return helloInfo{}, false
+			}
+			seenMap[extType] = struct{}{}
+		} else {
+			for i := range seenCount {
+				if seenStack[i] == extType {
+					return helloInfo{}, false
+				}
+			}
+			if seenCount < len(seenStack) {
+				seenStack[seenCount] = extType
+				seenCount++
+			} else {
+				seenMap = make(map[uint16]struct{}, len(seenStack)+8)
+				for _, id := range seenStack {
+					seenMap[id] = struct{}{}
+				}
+				seenMap[extType] = struct{}{}
+			}
+		}
+
+		switch extType {
+		case extServerName:
+			if len(extData) < 2 {
+				return helloInfo{}, false
+			}
+			listLen := int(extData[0])<<8 | int(extData[1])
+			if listLen == 0 || 2+listLen != len(extData) {
+				return helloInfo{}, false
+			}
+			ep := 2
+			for ep < len(extData) {
+				if ep+3 > len(extData) {
+					return helloInfo{}, false
+				}
+				nameType := extData[ep]
+				nameLen := int(extData[ep+1])<<8 | int(extData[ep+2])
+				ep += 3
+				if nameLen == 0 || ep+nameLen > len(extData) {
+					return helloInfo{}, false
+				}
+				name := extData[ep : ep+nameLen]
+				ep += nameLen
+				if nameType != 0 {
+					continue
+				}
+				if len(info.sni) != 0 || name[len(name)-1] == '.' {
+					return helloInfo{}, false
+				}
+				info.sni = name
+			}
+
+		case extALPN:
+			if len(extData) < 2 {
+				return helloInfo{}, false
+			}
+			listLen := int(extData[0])<<8 | int(extData[1])
+			if listLen == 0 || 2+listLen != len(extData) {
+				return helloInfo{}, false
+			}
+			ep := 2
+			for ep < len(extData) {
+				protoLen := int(extData[ep])
+				ep++
+				if protoLen == 0 || ep+protoLen > len(extData) {
+					return helloInfo{}, false
+				}
+				proto := extData[ep : ep+protoLen]
+				ep += protoLen
+				if protoLen == 2 && proto[0] == 'h' && proto[1] == '2' {
+					info.hasH2 = true
+				}
+			}
+
+		case extSupportedVers:
+			if len(extData) < 1 {
+				return helloInfo{}, false
+			}
+			listLen := int(extData[0])
+			if listLen == 0 || listLen%2 != 0 || 1+listLen != len(extData) {
+				return helloInfo{}, false
+			}
+			for ep := 1; ep < len(extData); ep += 2 {
+				v := uint16(extData[ep])<<8 | uint16(extData[ep+1])
+				if v == tls.VersionTLS13 {
+					info.hasTLS13 = true
+				}
+			}
+
+		case extPreSharedKey:
+			if pos != len(data) {
+				return helloInfo{}, false
+			}
+		}
+	}
+
+	return info, true
 }
 
 func (h *helloInfo) check(serverName string, requireH2 bool) error {
-	if !strings.EqualFold(h.ServerName, serverName) {
+	if !equalFoldHostname(h.sni, serverName) {
 		return errSNIMismatch
 	}
-	if !slices.Contains(h.SupportedVersions, tls.VersionTLS13) {
+	if !h.hasTLS13 {
 		return errBadHello
 	}
-	if requireH2 && !slices.Contains(h.ALPN, "h2") {
+	if requireH2 && !h.hasH2 {
 		return errBadHello
 	}
 	return nil
+}
+
+func equalFoldHostname(b []byte, target string) bool {
+	if len(b) != len(target) {
+		for _, c := range b {
+			if c >= 0x80 {
+				return strings.EqualFold(string(b), target)
+			}
+		}
+		for i := range len(target) {
+			if target[i] >= 0x80 {
+				return strings.EqualFold(string(b), target)
+			}
+		}
+		return false
+	}
+	for i := range len(b) {
+		cb := b[i]
+		ct := target[i]
+		if cb >= 0x80 || ct >= 0x80 {
+			return strings.EqualFold(string(b), target)
+		}
+		if cb >= 'A' && cb <= 'Z' {
+			cb += 'a' - 'A'
+		}
+		if ct >= 'A' && ct <= 'Z' {
+			ct += 'a' - 'A'
+		}
+		if cb != ct {
+			return false
+		}
+	}
+	return true
 }

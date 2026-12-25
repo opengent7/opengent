@@ -3,9 +3,12 @@ package relay
 import (
 	"bytes"
 	"crypto/tls"
+	"encoding/binary"
 	"errors"
 	"io"
 	"net"
+	"slices"
+	"strings"
 	"sync"
 	"testing"
 	"time"
@@ -159,3 +162,383 @@ type writeProbe struct {
 }
 
 func (p *writeProbe) Write(b []byte) (int, error) { return p.w.Write(b) }
+
+type refHelloInfo struct {
+	ServerName        string
+	SupportedVersions []uint16
+	ALPN              []string
+}
+
+func (h *refHelloInfo) check(serverName string, requireH2 bool) error {
+	if !strings.EqualFold(h.ServerName, serverName) {
+		return errSNIMismatch
+	}
+	if !slices.Contains(h.SupportedVersions, tls.VersionTLS13) {
+		return errBadHello
+	}
+	if requireH2 && !slices.Contains(h.ALPN, "h2") {
+		return errBadHello
+	}
+	return nil
+}
+
+type refHelloRecorder struct {
+	net.Conn
+	buf bytes.Buffer
+	max int
+}
+
+func (r *refHelloRecorder) Read(p []byte) (int, error) {
+	remaining := r.max - r.buf.Len()
+	if remaining <= 0 {
+		return 0, errHelloTooLarge
+	}
+	if len(p) > remaining {
+		p = p[:remaining]
+	}
+	n, err := r.Conn.Read(p)
+	r.buf.Write(p[:n])
+	return n, err
+}
+
+func (*refHelloRecorder) Write([]byte) (int, error) { return 0, io.ErrClosedPipe }
+
+func readClientHelloRef(conn net.Conn, maxBytes int) (*refHelloInfo, []byte, error) {
+	rec := &refHelloRecorder{Conn: conn, max: maxBytes}
+	var info *refHelloInfo
+	captured := errors.New("captured")
+	srv := tls.Server(rec, &tls.Config{
+		MinVersion: tls.VersionTLS12,
+		GetConfigForClient: func(h *tls.ClientHelloInfo) (*tls.Config, error) {
+			info = &refHelloInfo{
+				ServerName:        h.ServerName,
+				SupportedVersions: slices.Clone(h.SupportedVersions),
+				ALPN:              slices.Clone(h.SupportedProtos),
+			}
+			return nil, captured
+		},
+	})
+	err := srv.Handshake()
+	if info == nil {
+		if err == nil {
+			err = errBadHello
+		}
+		return nil, nil, errors.Join(errBadHello, err)
+	}
+	return info, rec.buf.Bytes(), nil
+}
+
+type rawExt struct {
+	typ  uint16
+	data []byte
+}
+
+type sniTestEntry struct {
+	typ  byte
+	name string
+}
+
+func buildSNIExt(entries ...sniTestEntry) rawExt {
+	var list []byte
+	for _, e := range entries {
+		list = append(list, e.typ)
+		list = binary.BigEndian.AppendUint16(list, uint16(len(e.name))) //nolint:gosec // test fixture name fits in uint16
+		list = append(list, e.name...)
+	}
+	var data []byte
+	data = binary.BigEndian.AppendUint16(data, uint16(len(list))) //nolint:gosec // test fixture list fits in uint16
+	data = append(data, list...)
+	return rawExt{typ: extServerName, data: data}
+}
+
+func buildALPNExt(protos ...string) rawExt {
+	var list []byte
+	for _, p := range protos {
+		list = append(list, byte(len(p))) //nolint:gosec // test fixture proto fits in uint8
+		list = append(list, p...)
+	}
+	var data []byte
+	data = binary.BigEndian.AppendUint16(data, uint16(len(list))) //nolint:gosec // test fixture list fits in uint16
+	data = append(data, list...)
+	return rawExt{typ: extALPN, data: data}
+}
+
+func buildSupportedVersionsExt(versions ...uint16) rawExt {
+	data := []byte{byte(len(versions) * 2)} //nolint:gosec // test fixture version list fits in uint8
+	for _, v := range versions {
+		data = binary.BigEndian.AppendUint16(data, v)
+	}
+	return rawExt{typ: extSupportedVers, data: data}
+}
+
+func buildRawClientHello(legacyVer uint16, cipherSuites []uint16, includeExtLen bool, exts ...rawExt) []byte {
+	var body []byte
+	body = binary.BigEndian.AppendUint16(body, legacyVer)
+	body = append(body, make([]byte, 32)...)
+	body = append(body, 0)
+	body = binary.BigEndian.AppendUint16(body, uint16(len(cipherSuites)*2)) //nolint:gosec // test fixture cipher suites fit in uint16
+	for _, cs := range cipherSuites {
+		body = binary.BigEndian.AppendUint16(body, cs)
+	}
+	body = append(body, 1, 0)
+	if includeExtLen {
+		var extBytes []byte
+		for _, e := range exts {
+			extBytes = binary.BigEndian.AppendUint16(extBytes, e.typ)
+			extBytes = binary.BigEndian.AppendUint16(extBytes, uint16(len(e.data))) //nolint:gosec // test fixture ext fits in uint16
+			extBytes = append(extBytes, e.data...)
+		}
+		body = binary.BigEndian.AppendUint16(body, uint16(len(extBytes))) //nolint:gosec // test fixture exts fit in uint16
+		body = append(body, extBytes...)
+	}
+	hs := make([]byte, 4+len(body))
+	hs[0] = tlsHandshakeClient
+	hs[1] = byte(len(body) >> 16) //nolint:gosec // test fixture handshake fits in uint24
+	hs[2] = byte(len(body) >> 8)  //nolint:gosec // test fixture handshake fits in uint24
+	hs[3] = byte(len(body))       //nolint:gosec // test fixture handshake fits in uint24
+	copy(hs[4:], body)
+
+	rec := make([]byte, 5+len(hs))
+	rec[0] = tlsRecordHandshake
+	rec[1] = 0x03
+	rec[2] = 0x01
+	binary.BigEndian.PutUint16(rec[3:5], uint16(len(hs))) //nolint:gosec // test fixture record fits in uint16
+	copy(rec[5:], hs)
+	return rec
+}
+
+func TestReadClientHelloDifferentialAgainstCryptoTLS(t *testing.T) {
+	sniEntry := func(typ byte, name string) sniTestEntry {
+		return sniTestEntry{typ: typ, name: name}
+	}
+
+	validTLS13H2 := captureClientHelloBytes(t, clientConfig(testServerName, "h2"))
+	tls12Cfg := clientConfig(testServerName, "h2")
+	tls12Cfg.MaxVersion = tls.VersionTLS12
+	tls12Only := captureClientHelloBytes(t, tls12Cfg)
+	nonH2ALPN := captureClientHelloBytes(t, clientConfig(testServerName, "http/1.1"))
+	multiALPN := captureClientHelloBytes(t, clientConfig(testServerName, "http/1.1", "h2"))
+	noSNI := captureClientHelloBytes(t, clientConfig("", "h2"))
+	ipLiteralFromTLS := captureClientHelloBytes(t, clientConfig("127.0.0.1", "h2"))
+	uppercaseSNI := buildRawClientHello(tls.VersionTLS12, []uint16{0x1301}, true,
+		buildSNIExt(sniEntry(0, "TuNnEl.ExAmPlE.cOm")),
+		buildSupportedVersionsExt(tls.VersionTLS13, tls.VersionTLS12),
+		buildALPNExt("h2"),
+	)
+	trailingDotSNI := buildRawClientHello(tls.VersionTLS12, []uint16{0x1301}, true,
+		buildSNIExt(sniEntry(0, testServerName+".")),
+		buildSupportedVersionsExt(tls.VersionTLS13),
+		buildALPNExt("h2"),
+	)
+	duplicateSNI := buildRawClientHello(tls.VersionTLS12, []uint16{0x1301}, true,
+		buildSNIExt(sniEntry(0, testServerName), sniEntry(0, "other.example.com")),
+		buildSupportedVersionsExt(tls.VersionTLS13),
+		buildALPNExt("h2"),
+	)
+	duplicateExtID := buildRawClientHello(tls.VersionTLS12, []uint16{0x1301}, true,
+		buildSNIExt(sniEntry(0, testServerName)),
+		buildSNIExt(sniEntry(0, testServerName)),
+		buildSupportedVersionsExt(tls.VersionTLS13),
+		buildALPNExt("h2"),
+	)
+	ipLiteralRawSNI := buildRawClientHello(tls.VersionTLS12, []uint16{0x1301}, true,
+		buildSNIExt(sniEntry(0, "127.0.0.1")),
+		buildSupportedVersionsExt(tls.VersionTLS13),
+		buildALPNExt("h2"),
+	)
+	nonZeroSNITypePlusHost := buildRawClientHello(tls.VersionTLS12, []uint16{0x1301}, true,
+		buildSNIExt(sniEntry(1, "ignored"), sniEntry(0, testServerName)),
+		buildSupportedVersionsExt(tls.VersionTLS13),
+		buildALPNExt("h2"),
+	)
+	greaseHello := buildRawClientHello(tls.VersionTLS12, []uint16{0x0a0a, 0x1301, 0xfafa}, true,
+		rawExt{typ: 0x0a0a, data: []byte{0x00}},
+		buildSNIExt(sniEntry(0, testServerName)),
+		buildSupportedVersionsExt(0x2a2a, tls.VersionTLS13, 0x3a3a, tls.VersionTLS12),
+		buildALPNExt("http/1.1", "h2"),
+		rawExt{typ: 0x4a4a, data: []byte{0x01, 0x02}},
+	)
+	noExtensions := buildRawClientHello(tls.VersionTLS12, []uint16{0x002f}, false)
+	emptySNIList := buildRawClientHello(tls.VersionTLS12, []uint16{0x1301}, true,
+		rawExt{typ: extServerName, data: []byte{0x00, 0x00}},
+		buildSupportedVersionsExt(tls.VersionTLS13),
+		buildALPNExt("h2"),
+	)
+	emptySNIName := buildRawClientHello(tls.VersionTLS12, []uint16{0x1301}, true,
+		buildSNIExt(sniEntry(0, "")),
+		buildSupportedVersionsExt(tls.VersionTLS13),
+		buildALPNExt("h2"),
+	)
+	trailingSNIByte := buildRawClientHello(tls.VersionTLS12, []uint16{0x1301}, true,
+		rawExt{typ: extServerName, data: append(buildSNIExt(sniEntry(0, testServerName)).data, 0xff)},
+		buildSupportedVersionsExt(tls.VersionTLS13),
+		buildALPNExt("h2"),
+	)
+	emptyALPNProto := buildRawClientHello(tls.VersionTLS12, []uint16{0x1301}, true,
+		buildSNIExt(sniEntry(0, testServerName)),
+		buildSupportedVersionsExt(tls.VersionTLS13),
+		buildALPNExt("", "h2"),
+	)
+	oddSupportedVersions := buildRawClientHello(tls.VersionTLS12, []uint16{0x1301}, true,
+		buildSNIExt(sniEntry(0, testServerName)),
+		rawExt{typ: extSupportedVers, data: []byte{0x03, 0x03, 0x04, 0x00}},
+		buildALPNExt("h2"),
+	)
+	emptySupportedVersions := buildRawClientHello(tls.VersionTLS12, []uint16{0x1301}, true,
+		buildSNIExt(sniEntry(0, testServerName)),
+		rawExt{typ: extSupportedVers, data: []byte{0x00}},
+		buildALPNExt("h2"),
+	)
+	pskNotLast := buildRawClientHello(tls.VersionTLS12, []uint16{0x1301}, true,
+		buildSNIExt(sniEntry(0, testServerName)),
+		rawExt{typ: extPreSharedKey, data: []byte{0x00, 0x01, 0x00}},
+		buildSupportedVersionsExt(tls.VersionTLS13),
+	)
+	emptyHandshakeRec := []byte{0x16, 0x03, 0x01, 0x00, 0x00}
+	wrongHandshakeType := func() []byte {
+		b := bytes.Clone(validTLS13H2)
+		b[5] = 0x02
+		return b
+	}()
+	trailingBodyByte := func() []byte {
+		b := bytes.Clone(validTLS13H2)
+		b = append(b, 0x00)
+		recLen := int(binary.BigEndian.Uint16(b[3:5])) + 1
+		binary.BigEndian.PutUint16(b[3:5], uint16(recLen)) //nolint:gosec // test fixture record fits in uint16
+		hsLen := (int(b[6])<<16 | int(b[7])<<8 | int(b[8])) + 1
+		b[6] = byte(hsLen >> 16) //nolint:gosec // test fixture handshake fits in uint24
+		b[7] = byte(hsLen >> 8)  //nolint:gosec // test fixture handshake fits in uint24
+		b[8] = byte(hsLen)       //nolint:gosec // test fixture handshake fits in uint24
+		return b
+	}()
+
+	cases := []struct {
+		name      string
+		raw       []byte
+		maxBytes  int
+		chunkSize int
+	}{
+		{"valid_tls13_h2", validTLS13H2, 16 * 1024, 0},
+		{"valid_tls13_h2_byte_by_byte", validTLS13H2, 16 * 1024, 1},
+		{"tls12_only", tls12Only, 16 * 1024, 0},
+		{"non_h2_alpn", nonH2ALPN, 16 * 1024, 0},
+		{"multi_alpn", multiALPN, 16 * 1024, 0},
+		{"missing_sni", noSNI, 16 * 1024, 0},
+		{"ip_literal_from_tls", ipLiteralFromTLS, 16 * 1024, 0},
+		{"ip_literal_raw_sni", ipLiteralRawSNI, 16 * 1024, 0},
+		{"uppercase_sni", uppercaseSNI, 16 * 1024, 0},
+		{"trailing_dot_sni", trailingDotSNI, 16 * 1024, 0},
+		{"duplicate_sni", duplicateSNI, 16 * 1024, 0},
+		{"duplicate_extension_id", duplicateExtID, 16 * 1024, 0},
+		{"non_zero_sni_type_plus_host", nonZeroSNITypePlusHost, 16 * 1024, 0},
+		{"grease_values", greaseHello, 16 * 1024, 0},
+		{"no_extensions", noExtensions, 16 * 1024, 0},
+		{"fragmented_37B", splitIntoTLSRecords(validTLS13H2, 37), 16 * 1024, 19},
+		{"fragmented_2B_splits_handshake_hdr", splitIntoTLSRecords(validTLS13H2, 2), 16 * 1024, 3},
+		{"oversized_exact_minus_1", validTLS13H2, len(validTLS13H2) - 1, 0},
+		{"oversized_fragmented", splitIntoTLSRecords(validTLS13H2, 37), 64, 0},
+		{"truncated_record_header", validTLS13H2[:3], 16 * 1024, 0},
+		{"truncated_record_body", validTLS13H2[:20], 16 * 1024, 0},
+		{"truncated_extension", validTLS13H2[:len(validTLS13H2)-5], 16 * 1024, 0},
+		{"empty_sni_list", emptySNIList, 16 * 1024, 0},
+		{"empty_sni_name", emptySNIName, 16 * 1024, 0},
+		{"trailing_sni_byte", trailingSNIByte, 16 * 1024, 0},
+		{"empty_alpn_proto", emptyALPNProto, 16 * 1024, 0},
+		{"odd_supported_versions", oddSupportedVersions, 16 * 1024, 0},
+		{"empty_supported_versions", emptySupportedVersions, 16 * 1024, 0},
+		{"psk_not_last", pskNotLast, 16 * 1024, 0},
+		{"empty_handshake_record", emptyHandshakeRec, 16 * 1024, 0},
+		{"wrong_handshake_type", wrongHandshakeType, 16 * 1024, 0},
+		{"trailing_body_byte", trailingBodyByte, 16 * 1024, 0},
+		{"garbage_http", []byte("GET / HTTP/1.1\r\nHost: tunnel.example.com\r\n\r\n"), 16 * 1024, 0},
+		{"garbage_zeros", make([]byte, 64), 16 * 1024, 0},
+		{"wrong_record_version_high", []byte{0x16, 0x10, 0x00, 0x00, 0x05, 1, 2, 3, 4, 5}, 16 * 1024, 0},
+		{"empty_input", nil, 16 * 1024, 0},
+	}
+
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			var cGot, cRef sliceConn
+			cGot.reset(tc.raw, tc.chunkSize)
+			cRef.reset(tc.raw, tc.chunkSize)
+
+			gotInfo, gotRaw, gotErr := readClientHello(&cGot, tc.maxBytes)
+			refInfo, refRaw, refErr := readClientHelloRef(&cRef, tc.maxBytes)
+
+			if (gotErr == nil) != (refErr == nil) {
+				t.Fatalf("parse mismatch: gotErr=%v refErr=%v", gotErr, refErr)
+			}
+			if gotErr != nil {
+				if !errors.Is(gotErr, errBadHello) {
+					t.Fatalf("gotErr=%v must wrap errBadHello", gotErr)
+				}
+				return
+			}
+			if !bytes.Equal(gotRaw, refRaw) {
+				t.Fatalf("raw bytes mismatch: got %d bytes, ref %d bytes", len(gotRaw), len(refRaw))
+			}
+			if string(gotInfo.sni) != refInfo.ServerName {
+				t.Fatalf("SNI mismatch: got %q, ref %q", gotInfo.sni, refInfo.ServerName)
+			}
+			for _, requireH2 := range []bool{true, false} {
+				gotCheck := gotInfo.check(testServerName, requireH2)
+				refCheck := refInfo.check(testServerName, requireH2)
+				if !errors.Is(gotCheck, refCheck) || !errors.Is(refCheck, gotCheck) {
+					t.Fatalf("check(requireH2=%v) mismatch: got=%v ref=%v", requireH2, gotCheck, refCheck)
+				}
+			}
+		})
+	}
+}
+
+func FuzzReadClientHello(f *testing.F) {
+	f.Add(buildRawClientHello(tls.VersionTLS12, []uint16{0x1301}, true,
+		buildSNIExt(sniTestEntry{0, testServerName}),
+		buildSupportedVersionsExt(tls.VersionTLS13, tls.VersionTLS12),
+		buildALPNExt("h2"),
+	))
+	f.Add(splitIntoTLSRecords(buildRawClientHello(tls.VersionTLS12, []uint16{0x1301}, true,
+		buildSNIExt(sniTestEntry{0, testServerName}),
+		buildSupportedVersionsExt(tls.VersionTLS13),
+		buildALPNExt("http/1.1", "h2"),
+	), 17))
+	f.Add([]byte("GET / HTTP/1.1\r\n\r\n"))
+	f.Add([]byte{0x16, 0x03, 0x01, 0x00, 0x04, 0x01, 0x00, 0x00, 0x00})
+
+	f.Fuzz(func(t *testing.T, data []byte) {
+		const maxBytes = 4096
+		var cGot, cRef sliceConn
+		cGot.reset(data, 0)
+		cRef.reset(data, 0)
+
+		gotInfo, gotRaw, gotErr := readClientHello(&cGot, maxBytes)
+		refInfo, _, refErr := readClientHelloRef(&cRef, maxBytes)
+
+		if gotErr == nil {
+			if len(gotRaw) == 0 || len(gotRaw) > maxBytes {
+				t.Fatalf("invalid raw length %d (max %d)", len(gotRaw), maxBytes)
+			}
+			if !bytes.Equal(gotRaw, data[:len(gotRaw)]) {
+				t.Fatal("raw bytes are not an exact prefix of input")
+			}
+		} else if !errors.Is(gotErr, errBadHello) {
+			t.Fatalf("error %v does not wrap errBadHello", gotErr)
+		}
+
+		if refErr == nil {
+			if gotErr != nil {
+				t.Fatalf("parser rejected ClientHello accepted by crypto/tls: %v", gotErr)
+			}
+			if string(gotInfo.sni) != refInfo.ServerName {
+				t.Fatalf("SNI mismatch: got %q, ref %q", gotInfo.sni, refInfo.ServerName)
+			}
+			refHasH2 := slices.Contains(refInfo.ALPN, "h2")
+			if gotInfo.hasH2 != refHasH2 {
+				t.Fatalf("hasH2 mismatch: got %v, ref %v", gotInfo.hasH2, refHasH2)
+			}
+			if gotInfo.hasTLS13 && !slices.Contains(refInfo.SupportedVersions, tls.VersionTLS13) {
+				t.Fatal("parser reported TLS 1.3 when crypto/tls did not")
+			}
+		}
+	})
+}
