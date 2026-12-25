@@ -552,4 +552,104 @@ describe("DataTable states", () => {
       vi.stubGlobal("ResizeObserver", origRO);
     }
   });
+
+  it("re-checks horizontal overflow in rAF when same-row-count data or columns widen without ResizeObserver", () => {
+    const actionCols: ColumnDef<Item>[] = [
+      ...COLUMNS,
+      { id: "actions", header: "", cell: () => <button type="button">Edit</button> },
+    ];
+    const widerCols: ColumnDef<Item>[] = [
+      ...COLUMNS,
+      { id: "extra", header: "Extra", cell: () => "Extra value" },
+      { id: "actions", header: "", cell: () => <button type="button">Edit</button> },
+    ];
+
+    const callbacks = new Map<number, FrameRequestCallback>();
+    let nextId = 1;
+    const origRaf = globalThis.requestAnimationFrame;
+    const origCancelRaf = globalThis.cancelAnimationFrame;
+    const origRO = globalThis.ResizeObserver;
+
+    vi.stubGlobal("requestAnimationFrame", (cb: FrameRequestCallback) => {
+      const id = nextId++;
+      callbacks.set(id, cb);
+      return id;
+    });
+    vi.stubGlobal("cancelAnimationFrame", (id: number) => {
+      callbacks.delete(id);
+    });
+    vi.stubGlobal("ResizeObserver", undefined);
+
+    const flushAll = () => {
+      const pending = [...callbacks.entries()];
+      callbacks.clear();
+      for (const [, cb] of pending) cb(0);
+    };
+
+    try {
+      const { container, rerender } = renderWithQueryClient(
+        <DataTable
+          columns={actionCols}
+          data={ROWS}
+          isPending={false}
+          error={null}
+          getRowId={(r) => r.id}
+          empty={{ icon: InboxIcon, title: "Empty" }}
+        />,
+      );
+
+      const scroller = container.querySelector<HTMLElement>('[data-slot="table-container"]')!;
+      let scrollWidthVal = 500;
+      Object.defineProperty(scroller, "scrollWidth", {
+        configurable: true,
+        get: () => scrollWidthVal,
+      });
+      Object.defineProperty(scroller, "clientWidth", { configurable: true, value: 600 });
+
+      act(() => {
+        flushAll();
+      });
+      expect(container.querySelectorAll("thead th")[2]!.className).not.toContain("sticky right-0");
+
+      scrollWidthVal = 900;
+      const widenedRows: Item[] = [
+        { id: "1", name: "Alice With A Much Wider Display Name", role: "Admin" },
+        { id: "2", name: "Bob With A Much Wider Display Name", role: "Member" },
+      ];
+      rerender(
+        <DataTable
+          columns={actionCols}
+          data={widenedRows}
+          isPending={false}
+          error={null}
+          getRowId={(r) => r.id}
+          empty={{ icon: InboxIcon, title: "Empty" }}
+        />,
+      );
+      act(() => {
+        flushAll();
+      });
+      expect(container.querySelectorAll("thead th")[2]!.className).toContain("sticky right-0");
+
+      scrollWidthVal = 500;
+      rerender(
+        <DataTable
+          columns={widerCols}
+          data={widenedRows}
+          isPending={false}
+          error={null}
+          getRowId={(r) => r.id}
+          empty={{ icon: InboxIcon, title: "Empty" }}
+        />,
+      );
+      act(() => {
+        flushAll();
+      });
+      expect(container.querySelectorAll("thead th")[3]!.className).not.toContain("sticky right-0");
+    } finally {
+      vi.stubGlobal("requestAnimationFrame", origRaf);
+      vi.stubGlobal("cancelAnimationFrame", origCancelRaf);
+      vi.stubGlobal("ResizeObserver", origRO);
+    }
+  });
 });

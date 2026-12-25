@@ -160,4 +160,94 @@ describe("SectionTabs scroll fade rAF coalescing", () => {
       vi.stubGlobal("ResizeObserver", origRO);
     }
   });
+
+  it("still computes fade and handles scroll when ResizeObserver is unavailable", async () => {
+    accessRef.current = {
+      tenant: { id: "tnt_acme", slug: "acme", name: "Acme", status: "active" },
+      isSuperAdmin: false,
+      tenantRole: "tenant_admin",
+      viaPlatform: false,
+      managedProjectIds: [],
+    };
+    vi.spyOn(api.tenants, "get").mockResolvedValue({
+      id: "tnt_acme",
+      slug: "acme",
+      name: "Acme",
+      status: "active",
+      branding: {},
+      security_policy: { instance_model_gateway: true },
+    } as never);
+
+    const callbacks = new Map<number, FrameRequestCallback>();
+    let nextId = 1;
+    const origRaf = globalThis.requestAnimationFrame;
+    const origCancelRaf = globalThis.cancelAnimationFrame;
+    const origRO = globalThis.ResizeObserver;
+
+    vi.stubGlobal("requestAnimationFrame", (cb: FrameRequestCallback) => {
+      const id = nextId++;
+      callbacks.set(id, cb);
+      return id;
+    });
+    vi.stubGlobal("cancelAnimationFrame", (id: number) => {
+      callbacks.delete(id);
+    });
+    vi.stubGlobal("ResizeObserver", undefined);
+
+    const flushAll = () => {
+      const pending = [...callbacks.entries()];
+      callbacks.clear();
+      for (const [, cb] of pending) cb(0);
+    };
+
+    try {
+      const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+      const root = createRootRoute();
+      const usageRoute = createRoute({
+        getParentRoute: () => root,
+        path: "/t/$tenantSlug/usage",
+        component: () => <SectionTabs />,
+      });
+      const router = createRouter({
+        routeTree: root.addChildren([usageRoute]),
+        history: createMemoryHistory({ initialEntries: ["/t/acme/usage"] }),
+      });
+
+      const { container } = render(
+        <QueryClientProvider client={client}>
+          <RouterProvider router={router} />
+        </QueryClientProvider>,
+      );
+
+      let nav: HTMLElement | null = null;
+      await vi.waitFor(() => {
+        nav = container.querySelector<HTMLElement>("nav");
+        expect(nav).not.toBeNull();
+      });
+      const el = nav!;
+      expect(el.dataset.fade).toBe("none");
+
+      let scrollLeftVal = 0;
+      Object.defineProperty(el, "clientWidth", { configurable: true, value: 200 });
+      Object.defineProperty(el, "scrollWidth", { configurable: true, value: 500 });
+      Object.defineProperty(el, "scrollLeft", {
+        configurable: true,
+        get: () => scrollLeftVal,
+        set: (v: number) => {
+          scrollLeftVal = v;
+        },
+      });
+
+      scrollLeftVal = 50;
+      fireEvent.scroll(el);
+      act(() => {
+        flushAll();
+      });
+      expect(el.dataset.fade).toBe("both");
+    } finally {
+      vi.stubGlobal("requestAnimationFrame", origRaf);
+      vi.stubGlobal("cancelAnimationFrame", origCancelRaf);
+      vi.stubGlobal("ResizeObserver", origRO);
+    }
+  });
 });

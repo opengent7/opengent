@@ -137,6 +137,7 @@ export function DataTable<T>({
     viewportHeight: DEFAULT_VIEWPORT_HEIGHT,
   });
   const lastWindowRef = useRef({ startIndex: -1, endIndex: -1 });
+  const scheduleOverflowCheckRef = useRef<(() => void) | null>(null);
   // oxlint-disable-next-line react/incompatible-library -- TanStack Table 返回不可记忆的函数，React Compiler 跳过本组件的记忆化是预期行为。
   const table = useReactTable({
     data: data ?? [],
@@ -178,6 +179,8 @@ export function DataTable<T>({
     }
     let rafId: number | null = null;
     let scheduled = false;
+    let needsOverflowCheck = false;
+    let needsVirtualSync = false;
     let lastScrollLeft = 0;
     let lastOverflow: boolean | null = null;
     const cancelScheduledFrame = () => {
@@ -186,18 +189,8 @@ export function DataTable<T>({
         rafId = null;
       }
       scheduled = false;
-    };
-    const scheduleFrame = (fn: () => void) => {
-      if (scheduled) return;
-      scheduled = true;
-      const id = requestAnimationFrame(() => {
-        scheduled = false;
-        rafId = null;
-        fn();
-      });
-      if (scheduled) {
-        rafId = id;
-      }
+      needsOverflowCheck = false;
+      needsVirtualSync = false;
     };
     const syncVirtualWindow = () => {
       if (!isVirtualized) return;
@@ -226,19 +219,40 @@ export function DataTable<T>({
         setHasRightOverflow(next);
       }
     };
+    const scheduleFlush = () => {
+      if (scheduled) return;
+      scheduled = true;
+      const id = requestAnimationFrame(() => {
+        scheduled = false;
+        rafId = null;
+        const checkOverflow = needsOverflowCheck;
+        const syncVirtual = needsVirtualSync;
+        needsOverflowCheck = false;
+        needsVirtualSync = false;
+        const scrollLeft = scroller.scrollLeft;
+        if (checkOverflow || scrollLeft !== lastScrollLeft) {
+          updateOverflow(scrollLeft);
+        }
+        if (syncVirtual) {
+          syncVirtualWindow();
+        }
+      });
+      if (scheduled) {
+        rafId = id;
+      }
+    };
     const updateAll = () => {
       cancelScheduledFrame();
       updateOverflow();
       syncVirtualWindow();
     };
     const onScroll = () => {
-      scheduleFrame(() => {
-        const scrollLeft = scroller.scrollLeft;
-        if (scrollLeft !== lastScrollLeft) {
-          updateOverflow(scrollLeft);
-        }
-        syncVirtualWindow();
-      });
+      needsVirtualSync = true;
+      scheduleFlush();
+    };
+    scheduleOverflowCheckRef.current = () => {
+      needsOverflowCheck = true;
+      scheduleFlush();
     };
     lastWindowRef.current = { startIndex: -1, endIndex: -1 };
     scroller.addEventListener("scroll", onScroll, { passive: true });
@@ -246,13 +260,21 @@ export function DataTable<T>({
     observer?.observe(scroller);
     const tableEl = scroller.querySelector("table");
     if (tableEl) observer?.observe(tableEl);
-    scheduleFrame(updateAll);
+    needsOverflowCheck = true;
+    needsVirtualSync = true;
+    scheduleFlush();
     return () => {
+      scheduleOverflowCheckRef.current = null;
       cancelScheduledFrame();
       scroller.removeEventListener("scroll", onScroll);
       observer?.disconnect();
     };
   }, [showTable, error, rowCount, visibility, isVirtualized, estimatedRowHeight]);
+
+  useEffect(() => {
+    if (!showTable) return;
+    scheduleOverflowCheckRef.current?.();
+  }, [showTable, data, columns, visibility]);
 
   let body: ReactNode;
   if ((isPending && !hasRows) || (hideStaleRows && !error && (isPending || isRefreshing))) {

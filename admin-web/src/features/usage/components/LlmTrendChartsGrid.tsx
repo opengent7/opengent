@@ -1,5 +1,5 @@
 import type { components } from "@opengent/sdk";
-import { memo } from "react";
+import { memo, useState } from "react";
 import { useTranslation } from "react-i18next";
 import { Bar, BarChart, CartesianGrid, XAxis, YAxis } from "recharts";
 
@@ -9,8 +9,10 @@ import {
   ChartContainer,
   ChartTooltip,
   ChartTooltipContent,
-  computeAxisTickInterval,
+  computeMaxAxisTicks,
+  EdgeAlignedAxisTick,
   EMPTY_GRID_COORDINATES,
+  sampleAxisTickIndices,
 } from "~/components/ui/chart";
 import { Skeleton } from "~/components/ui/skeleton";
 import { formatCurrency, formatHourBucket } from "~/features/usage/format";
@@ -21,6 +23,10 @@ type LlmMetrics = components["schemas"]["LlmUsageMetrics"];
 type LlmCost = components["schemas"]["LlmUsageCost"];
 
 const ANIMATION_POINT_LIMIT = 30;
+const Y_AXIS_WIDTH = 56;
+const Y_AXIS_RESERVED_WIDTH = Y_AXIS_WIDTH + 10;
+const DAILY_LABEL_WIDTH_PX = 58;
+const HOURLY_LABEL_WIDTH_PX = 84;
 const DAILY_AXIS_MAX_TICKS = 7;
 const HOURLY_AXIS_MAX_TICKS = 5;
 
@@ -52,15 +58,18 @@ export const LlmTrendChartsGrid = memo(function LlmTrendChartsGrid({
   tz,
 }: LlmTrendChartsGridProps) {
   const { t } = useTranslation("llmUsage");
+  const [containerWidth, setContainerWidth] = useState(0);
   const useHourlySeries = effectiveGranularity === "hour" && (hourly?.length ?? 0) > 0;
   const trend = useHourlySeries
-    ? (hourly ?? []).map((bucket) => ({
+    ? (hourly ?? []).map((bucket, idx) => ({
+        idx,
         date: formatHourBucket(bucket.hour, locale, tz),
         requests: bucket.metrics.request_count,
         tokens: tokenTotal(bucket.metrics),
         cost: Number(estimatedUSD(bucket.cost)?.amount ?? 0),
       }))
-    : (daily ?? []).map((day) => ({
+    : (daily ?? []).map((day, idx) => ({
+        idx,
         date: formatMonthDay(`${day.date}T00:00:00Z`, locale, "UTC"),
         requests: day.metrics.request_count,
         tokens: tokenTotal(day.metrics),
@@ -74,11 +83,44 @@ export const LlmTrendChartsGrid = memo(function LlmTrendChartsGrid({
   const chartKeys = costVisible
     ? (["requests", "tokens", "cost"] as const)
     : (["requests", "tokens"] as const);
-  const animateBars = trend.length <= ANIMATION_POINT_LIMIT;
-  const xAxisInterval = computeAxisTickInterval(
-    trend.length,
+  const animationActive = trend.length <= ANIMATION_POINT_LIMIT ? "auto" : false;
+  const maxTicks = computeMaxAxisTicks(
+    containerWidth,
+    Y_AXIS_RESERVED_WIDTH,
+    useHourlySeries ? HOURLY_LABEL_WIDTH_PX : DAILY_LABEL_WIDTH_PX,
     useHourlySeries ? HOURLY_AXIS_MAX_TICKS : DAILY_AXIS_MAX_TICKS,
   );
+  const xAxisTicks = sampleAxisTickIndices(trend.length, maxTicks);
+  const handleChartResize = (width: number) => {
+    setContainerWidth((prev) => {
+      if (prev === 0) return width;
+      const nextDaily = computeMaxAxisTicks(
+        width,
+        Y_AXIS_RESERVED_WIDTH,
+        DAILY_LABEL_WIDTH_PX,
+        DAILY_AXIS_MAX_TICKS,
+      );
+      const prevDaily = computeMaxAxisTicks(
+        prev,
+        Y_AXIS_RESERVED_WIDTH,
+        DAILY_LABEL_WIDTH_PX,
+        DAILY_AXIS_MAX_TICKS,
+      );
+      const nextHourly = computeMaxAxisTicks(
+        width,
+        Y_AXIS_RESERVED_WIDTH,
+        HOURLY_LABEL_WIDTH_PX,
+        HOURLY_AXIS_MAX_TICKS,
+      );
+      const prevHourly = computeMaxAxisTicks(
+        prev,
+        Y_AXIS_RESERVED_WIDTH,
+        HOURLY_LABEL_WIDTH_PX,
+        HOURLY_AXIS_MAX_TICKS,
+      );
+      return nextDaily !== prevDaily || nextHourly !== prevHourly ? width : prev;
+    });
+  };
 
   return (
     <div
@@ -101,6 +143,7 @@ export const LlmTrendChartsGrid = memo(function LlmTrendChartsGrid({
                   config={chartConfig}
                   className="aspect-auto h-56 w-full"
                   aria-label={t(titleKey)}
+                  onResize={handleChartResize}
                 >
                   <BarChart data={trend} accessibilityLayer>
                     <CartesianGrid
@@ -108,8 +151,11 @@ export const LlmTrendChartsGrid = memo(function LlmTrendChartsGrid({
                       verticalCoordinatesGenerator={EMPTY_GRID_COORDINATES}
                     />
                     <XAxis
-                      dataKey="date"
-                      interval={xAxisInterval}
+                      dataKey="idx"
+                      ticks={xAxisTicks}
+                      interval={0}
+                      tickFormatter={(idx) => trend[Number(idx)]?.date ?? ""}
+                      tick={EdgeAlignedAxisTick}
                       tickLine={false}
                       axisLine={false}
                     />
@@ -117,7 +163,7 @@ export const LlmTrendChartsGrid = memo(function LlmTrendChartsGrid({
                       interval={0}
                       tickLine={false}
                       axisLine={false}
-                      width={56}
+                      width={Y_AXIS_WIDTH}
                       tickFormatter={(v: number) =>
                         key === "cost"
                           ? formatCurrency(String(v), locale)
@@ -127,6 +173,11 @@ export const LlmTrendChartsGrid = memo(function LlmTrendChartsGrid({
                     <ChartTooltip
                       content={
                         <ChartTooltipContent
+                          labelFormatter={(_value, payload) =>
+                            String(
+                              (payload?.[0]?.payload as { date?: string } | undefined)?.date ?? "",
+                            )
+                          }
                           formatter={
                             key === "cost"
                               ? (val) => (
@@ -144,7 +195,7 @@ export const LlmTrendChartsGrid = memo(function LlmTrendChartsGrid({
                       fill={`var(--color-${key})`}
                       radius={0}
                       maxBarSize={40}
-                      isAnimationActive={animateBars}
+                      isAnimationActive={animationActive}
                     />
                   </BarChart>
                 </ChartContainer>

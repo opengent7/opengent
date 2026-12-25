@@ -57,7 +57,7 @@ export function SectionTabs() {
 
   useEffect(() => {
     const el = navRef.current;
-    if (!el || typeof ResizeObserver === "undefined" || tabs.length === 0) return;
+    if (!el || tabs.length === 0) return;
     let rafId: number | null = null;
     let scheduled = false;
     let lastFade = el.dataset.fade;
@@ -71,7 +71,7 @@ export function SectionTabs() {
       }
       setFade((prev) => (prev.start === start && prev.end === end ? prev : { start, end }));
     };
-    const onScroll = () => {
+    const scheduleUpdate = () => {
       if (scheduled) return;
       scheduled = true;
       const id = requestAnimationFrame(() => {
@@ -90,14 +90,18 @@ export function SectionTabs() {
       el.scrollLeft = active.offsetLeft + active.offsetWidth - el.clientWidth + 48;
     }
     update();
-    el.addEventListener("scroll", onScroll, { passive: true });
-    const observer = new ResizeObserver(update);
-    observer.observe(el);
+    el.addEventListener("scroll", scheduleUpdate, { passive: true });
+    const resizeObserver = typeof ResizeObserver === "function" ? new ResizeObserver(update) : null;
+    resizeObserver?.observe(el);
+    const mutationObserver =
+      typeof MutationObserver === "function" ? new MutationObserver(scheduleUpdate) : null;
+    mutationObserver?.observe(el, { childList: true });
     return () => {
       if (rafId !== null) cancelAnimationFrame(rafId);
       scheduled = false;
-      el.removeEventListener("scroll", onScroll);
-      observer.disconnect();
+      el.removeEventListener("scroll", scheduleUpdate);
+      resizeObserver?.disconnect();
+      mutationObserver?.disconnect();
     };
   }, [activeKey, tabs.length]);
 

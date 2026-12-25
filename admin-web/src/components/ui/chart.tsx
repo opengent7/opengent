@@ -5,9 +5,21 @@ import type { TooltipValueType } from "recharts";
 
 const INITIAL_DIMENSION = { width: 320, height: 200 } as const;
 const DEFAULT_AXIS_MAX_TICKS = 8;
+const DEFAULT_AXIS_MIN_GAP_PX = 12;
 const DEFAULT_RESIZE_DEBOUNCE_MS = 150;
 const EMPTY_GRID_COORDINATES = (): number[] => [];
 type TooltipNameType = number | string;
+
+type AxisTickRenderProps = {
+  x?: number | string;
+  y?: number | string;
+  index?: number;
+  visibleTicksCount?: number;
+  payload?: { value?: string | number };
+  tickFormatter?: (value: string | number, index: number) => string;
+  className?: string;
+  fill?: string;
+};
 
 function computeAxisTickInterval(count: number, maxTicks = DEFAULT_AXIS_MAX_TICKS): number {
   if (!Number.isFinite(count) || count <= 0) return 0;
@@ -17,6 +29,89 @@ function computeAxisTickInterval(count: number, maxTicks = DEFAULT_AXIS_MAX_TICK
   );
   if (count <= limit) return 0;
   return Math.max(0, Math.ceil(count / limit) - 1);
+}
+
+function computeMaxAxisTicks(
+  containerWidth: number,
+  reservedWidth: number,
+  labelWidthPx: number,
+  maxTicksCap = DEFAULT_AXIS_MAX_TICKS,
+  minGapPx = DEFAULT_AXIS_MIN_GAP_PX,
+): number {
+  const safeCap = Math.max(
+    1,
+    Math.floor(Number.isFinite(maxTicksCap) ? maxTicksCap : DEFAULT_AXIS_MAX_TICKS),
+  );
+  if (!Number.isFinite(containerWidth) || containerWidth <= 0) {
+    return 1;
+  }
+  const plotWidth = Math.max(0, containerWidth - Math.max(0, reservedWidth));
+  const safeLabel = Math.max(1, Number.isFinite(labelWidthPx) ? labelWidthPx : 64);
+  const safeGap = Math.max(0, Number.isFinite(minGapPx) ? minGapPx : DEFAULT_AXIS_MIN_GAP_PX);
+  if (plotWidth < 2 * safeLabel + safeGap) {
+    return 1;
+  }
+  const maxByEdgeGap = Math.floor(plotWidth / (1.5 * safeLabel + safeGap)) + 1;
+  return Math.min(safeCap, Math.max(2, maxByEdgeGap));
+}
+
+function sampleAxisTickIndices(count: number, maxTicks = DEFAULT_AXIS_MAX_TICKS): number[] {
+  if (!Number.isFinite(count) || count <= 0) return [];
+  const total = Math.floor(count);
+  const limit = Math.max(
+    1,
+    Math.floor(Number.isFinite(maxTicks) ? maxTicks : DEFAULT_AXIS_MAX_TICKS),
+  );
+  if (total <= limit) {
+    return Array.from({ length: total }, (_, i) => i);
+  }
+  if (limit === 1) {
+    return [0];
+  }
+  const step = (total - 1) / (limit - 1);
+  const indices: number[] = [];
+  for (let i = 0; i < limit; i++) {
+    const idx = i === limit - 1 ? total - 1 : Math.round(i * step);
+    if (indices.length === 0 || indices[indices.length - 1] !== idx) {
+      indices.push(idx);
+    }
+  }
+  return indices;
+}
+
+function EdgeAlignedAxisTick({
+  x,
+  y,
+  index = 0,
+  visibleTicksCount = 1,
+  payload,
+  tickFormatter,
+  className,
+  fill,
+}: AxisTickRenderProps) {
+  const raw = payload?.value;
+  if (raw === undefined || x === undefined || y === undefined) return null;
+  const label = tickFormatter ? tickFormatter(raw, index) : String(raw);
+  const textAnchor =
+    visibleTicksCount <= 1
+      ? "middle"
+      : index === 0
+        ? "start"
+        : index === visibleTicksCount - 1
+          ? "end"
+          : "middle";
+  return (
+    <text
+      x={x}
+      y={y}
+      dy="0.71em"
+      textAnchor={textAnchor}
+      fill={fill}
+      className={cn("fill-muted-foreground", className)}
+    >
+      {label}
+    </text>
+  );
 }
 
 // external: Browsers block inline <style> tags under strict CSP, so chart colors must be applied via CSSOM style properties.
@@ -52,6 +147,7 @@ function ChartContainer({
   config,
   initialDimension = INITIAL_DIMENSION,
   debounce = DEFAULT_RESIZE_DEBOUNCE_MS,
+  onResize,
   style,
   ...props
 }: React.ComponentProps<"div"> & {
@@ -62,15 +158,30 @@ function ChartContainer({
     height: number;
   };
   debounce?: number;
+  onResize?: (width: number, height: number) => void;
 }) {
   const uniqueId = React.useId();
   const chartId = `chart-${id ?? uniqueId.replace(/:/g, "")}`;
+  const containerRef = React.useRef<HTMLDivElement>(null);
+  const measuredRef = React.useRef(false);
   const contextValue = React.useMemo(() => ({ config }), [config]);
   const mergedStyle = React.useMemo(() => ({ ...chartColors(config), ...style }), [config, style]);
+
+  React.useEffect(() => {
+    if (measuredRef.current || !onResize) return;
+    const el = containerRef.current;
+    if (!el) return;
+    measuredRef.current = true;
+    const { width, height } = el.getBoundingClientRect();
+    if (width > 0 || height > 0) {
+      onResize(Math.round(width), Math.round(height));
+    }
+  }, [onResize]);
 
   return (
     <ChartContext.Provider value={contextValue}>
       <div
+        ref={containerRef}
         data-slot="chart"
         data-chart={chartId}
         className={cn(
@@ -83,6 +194,7 @@ function ChartContainer({
         <RechartsPrimitive.ResponsiveContainer
           initialDimension={initialDimension}
           debounce={debounce}
+          onResize={onResize}
         >
           {children}
         </RechartsPrimitive.ResponsiveContainer>
@@ -329,5 +441,8 @@ export {
   ChartLegend,
   ChartLegendContent,
   computeAxisTickInterval,
+  computeMaxAxisTicks,
+  EdgeAlignedAxisTick,
   EMPTY_GRID_COORDINATES,
+  sampleAxisTickIndices,
 };
