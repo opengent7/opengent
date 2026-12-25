@@ -251,6 +251,29 @@ func TestManagedProjectionFailureStatus(t *testing.T) {
 	}
 }
 
+func TestManagedProjectionWireAndLegacyHandshake(t *testing.T) {
+	legacy, err := Expand(ConfigRequest{ManagedPolicy: true})
+	if err != nil || legacy.ManagedProjection != nil {
+		t.Errorf("legacy request enabled projection: %v", err)
+	}
+	ex, err := Expand(ConfigRequest{ManagedPolicy: true, PolicyGeneration: 1, ConfigSeq: 2, RunOpID: "run-1", DriverPolicyEnforced: true})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if ex.ManagedProjection.Providers == nil || ex.ManagedProjection.MCP.Rules == nil {
+		t.Error("empty revocations must be arrays on the wire")
+	}
+	var m ModelsRequest
+	if err := json.Unmarshal([]byte(`{"config_seq":3,"policy_generation":2}`), &m); err != nil {
+		t.Fatal(err)
+	}
+	raw, _ := json.Marshal(m)
+	var fields map[string]any
+	if err := json.Unmarshal(raw, &fields); err != nil || fields["policy_generation"] != float64(2) || fields["config_seq"] != float64(3) {
+		t.Error("model sync drops generation fields")
+	}
+}
+
 func TestManagedProjectionProxyNormalizationAndACP(t *testing.T) {
 	expand := func(base string) Expanded {
 		t.Helper()

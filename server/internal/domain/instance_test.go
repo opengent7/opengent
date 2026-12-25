@@ -80,6 +80,82 @@ func expect(cell string, admin bool) error {
 	panic("unknown cell " + cell)
 }
 
+func TestTransitionsFollowTheStateDiagram(t *testing.T) {
+	edges := `provisioning>failed stopping>failed hibernating>failed waking>failed restarting>failed
+pending>provisioning pending>failed provisioning>starting starting>running starting>failed
+running>hibernating hibernating>hibernated hibernated>waking waking>running running>restarting restarting>running
+running>stopping stopping>stopped hibernated>stopped stopped>starting hibernated>reclaiming stopped>reclaiming
+reclaiming>archived reclaiming>purged reclaiming>hibernated reclaiming>stopped reclaiming>failed archived>provisioning archived>purged failed>pending
+running>unavailable hibernated>unavailable stopped>unavailable unavailable>running unavailable>hibernated unavailable>stopped
+running>snapshotting hibernated>snapshotting stopped>snapshotting failed>snapshotting
+snapshotting>running snapshotting>hibernated snapshotting>stopped snapshotting>failed
+running>rebuilding hibernated>rebuilding stopped>rebuilding failed>rebuilding unavailable>rebuilding
+rebuilding>starting rebuilding>failed
+running>delete_pending hibernated>delete_pending stopped>delete_pending failed>delete_pending unavailable>delete_pending
+running>deleting hibernated>deleting stopped>deleting failed>deleting unavailable>deleting
+delete_pending>stopped delete_pending>deleting deleting>purged`
+	want := map[[2]InstanceState]bool{}
+	for _, e := range strings.Fields(edges) {
+		from, to, _ := strings.Cut(e, ">")
+		want[[2]InstanceState{InstanceState(from), InstanceState(to)}] = true
+	}
+	for _, from := range AllInstanceStates {
+		for _, to := range AllInstanceStates {
+			if got := CanTransition(from, to); got != want[[2]InstanceState{from, to}] {
+				t.Errorf("CanTransition(%s, %s) = %v", from, to, got)
+			}
+		}
+	}
+}
+
+func TestCanTransitionOnCancel(t *testing.T) {
+	want := map[[2]InstanceState]bool{
+		{StatePending, StateFailed}:      true,
+		{StateProvisioning, StateFailed}: true,
+		{StateStarting, StateStopped}:    true,
+		{StateWaking, StateHibernated}:   true,
+		{StateWaking, StateStopped}:      true,
+	}
+	for _, from := range AllInstanceStates {
+		for _, to := range AllInstanceStates {
+			if got := CanTransitionOnCancel(from, to); got != want[[2]InstanceState{from, to}] {
+				t.Errorf("CanTransitionOnCancel(%s, %s) = %v, want %v", from, to, got, want[[2]InstanceState{from, to}])
+			}
+		}
+	}
+}
+
+func TestCanTransitionOnAbort(t *testing.T) {
+	want := map[[2]InstanceState]bool{
+		{StateHibernating, StateRunning}:  true,
+		{StateRestarting, StateRunning}:   true,
+		{StateSnapshotting, StateRunning}: true,
+	}
+	for _, from := range AllInstanceStates {
+		for _, to := range AllInstanceStates {
+			if got := CanTransitionOnAbort(from, to); got != want[[2]InstanceState{from, to}] {
+				t.Errorf("CanTransitionOnAbort(%s, %s) = %v, want %v", from, to, got, want[[2]InstanceState{from, to}])
+			}
+		}
+	}
+}
+
+func TestStateCounting(t *testing.T) {
+	for _, s := range AllInstanceStates {
+		if s.CountsAsRunning() && !s.CountsAsInstance() {
+			t.Errorf("%s counts as running but not as an instance", s)
+		}
+	}
+	for _, s := range []InstanceState{StateStopped, StateHibernated, StateFailed, StateDeletePending, StateArchived} {
+		if s.CountsAsRunning() {
+			t.Errorf("%s must not count as running", s)
+		}
+	}
+	if StatePurged.CountsAsInstance() || StateDeleting.CountsAsInstance() {
+		t.Error("purged and deleting instances must not count")
+	}
+}
+
 func TestValidateInstanceClass(t *testing.T) {
 	std := InstanceClass{CPUMillis: 2000, MemoryBytes: 4 << 30, DiskBytes: 20 << 30}
 	docker := []string{"docker"}
@@ -112,6 +188,50 @@ func TestValidateInstanceClass(t *testing.T) {
 	}
 	if StrongerSandbox("standard", "gvisor") != "gvisor" || StrongerSandbox("kata", "gvisor") != "kata" || StrongerSandbox("", "") != "standard" {
 		t.Fatal("StrongerSandbox")
+	}
+}
+
+func TestTargetTypeAllowed(t *testing.T) {
+	tests := []struct {
+		name    string
+		allowed []string
+		target  string
+		want    bool
+	}{
+		{name: "allowed", allowed: []string{"docker", "ssh"}, target: "docker", want: true},
+		{name: "different type", allowed: []string{"ssh"}, target: "docker"},
+		{name: "empty list", target: "docker"},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			if got := TargetTypeAllowed(tt.allowed, tt.target); got != tt.want {
+				t.Fatalf("TargetTypeAllowed(%v, %q) = %v, want %v", tt.allowed, tt.target, got, tt.want)
+			}
+		})
+	}
+}
+
+func TestDefaultInstanceClasses(t *testing.T) {
+	defaults := 0
+	allowed := DefaultAllowedTargetTypes()
+	for _, want := range []string{"docker", "kubernetes", "ssh", "sandbox"} {
+		if !TargetTypeAllowed(allowed, want) {
+			t.Fatalf("DefaultAllowedTargetTypes() = %v, missing %q", allowed, want)
+		}
+	}
+	for _, c := range DefaultInstanceClasses() {
+		if err := ValidateInstanceClass(c.Key, c.InstanceClass, "standard", allowed, ""); err != nil {
+			t.Errorf("%s: %v", c.Key, err)
+		}
+		if c.Default {
+			defaults++
+			if c.Key != DefaultInstanceClass || c.CPUMillis != 2000 || c.MemoryBytes != 4<<30 || c.DiskBytes != 20<<30 {
+				t.Errorf("default class: %+v", c)
+			}
+		}
+	}
+	if defaults != 1 {
+		t.Fatalf("exactly one default class, got %d", defaults)
 	}
 }
 
@@ -273,5 +393,21 @@ func TestPickSandboxTargetLimits(t *testing.T) {
 				t.Fatalf("message without a reason: %v", err)
 			}
 		})
+	}
+}
+
+func TestPreferredKataHandler(t *testing.T) {
+	for _, tc := range []struct {
+		in   []string
+		want string
+	}{
+		{[]string{"kata-clh", "kata-qemu"}, "kata-qemu"},
+		{[]string{"kata-runtime", "kata-qemu"}, "kata-runtime"},
+		{[]string{"kata-qemu-tdx", "kata-fc"}, ""},
+		{nil, ""},
+	} {
+		if got := PreferredKataHandler(tc.in); got != tc.want {
+			t.Errorf("%v: %q, want %q", tc.in, got, tc.want)
+		}
 	}
 }

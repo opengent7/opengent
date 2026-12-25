@@ -5,6 +5,7 @@ import { afterEach, beforeEach, expect, it, vi } from "vite-plus/test";
 import { api } from "~/api/client";
 import type { TenantAccess } from "~/features/access/permissions";
 import type { TenantPlugin } from "~/features/model-gateway/api";
+import { ModelGatewayGate } from "~/features/model-gateway/components/ModelGatewayGate";
 import { PluginList } from "~/features/model-gateway/components/PluginsPage";
 import { renderWithQueryClient } from "~/test/render";
 
@@ -19,6 +20,7 @@ const ADMIN: TenantAccess = {
   viaPlatform: false,
   managedProjectIds: [],
 };
+const MEMBER: TenantAccess = { ...ADMIN, tenantRole: "member" };
 
 beforeEach(() => mocks.access.mockReturnValue(ADMIN));
 afterEach(() => vi.restoreAllMocks());
@@ -88,6 +90,30 @@ function setup(items: TenantPlugin[]) {
   return { list };
 }
 
+it("shows first-party and external plugins with digest, locked versions, known issues and unsupported capabilities", async () => {
+  setup([plugin({ plugin_key: "cliproxyapi" }), plugin({ plugin_key: "opengent" })]);
+  const native = await screen.findByTestId("plugin-opengent");
+  const cpa = screen.getByTestId("plugin-cliproxyapi");
+  expect(native.compareDocumentPosition(cpa) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+  expect(within(native).getByText("一方内置")).toBeInTheDocument();
+  expect(within(native).getByText("已启用")).toBeInTheDocument();
+  expect(within(native).getByText("不适用（随平台发布）")).toBeInTheDocument();
+  expect(within(cpa).getByText("外部服务")).toBeInTheDocument();
+  expect(within(cpa).getByText("未启用")).toBeInTheDocument();
+  expect(within(cpa).getByTestId("plugin-digest-cliproxyapi")).toHaveTextContent(DIGEST);
+  expect(within(cpa).getByText("v8.0.36")).toBeInTheDocument();
+  expect(
+    within(cpa).getByText(/CLIProxyAPI 会把上游错误文本写到它自己的标准输出/),
+  ).toBeInTheDocument();
+  expect(within(cpa).getByText(/本租户未启用：不能新建该插件的连接/)).toBeInTheDocument();
+  expect(within(cpa).getByLabelText("accounts.read: 不支持：锁定版本上未验证")).toHaveAttribute(
+    "data-status",
+    "unsupported",
+  );
+  expect(within(cpa).getByText("不支持（锁定版本上未验证）：accounts.read")).toBeInTheDocument();
+  expect(within(native).getByLabelText("models: 可用")).toHaveAttribute("data-status", "supported");
+});
+
 it("enables a plugin after confirmation and disables it with a destructive confirmation", async () => {
   const user = userEvent.setup();
   const { list } = setup([plugin({ plugin_key: "cliproxyapi" })]);
@@ -132,4 +158,49 @@ it("enables a plugin after confirmation and disables it with a destructive confi
       path: { plugin: "mgp_00000000000000000000000002" },
     }),
   );
+});
+
+it("cannot enable a plugin denied by the platform", async () => {
+  setup([
+    plugin({
+      plugin_key: "cliproxyapi",
+      platform_status: "denied",
+      unavailable_reason: "platform_denied",
+    }),
+  ]);
+  const card = await screen.findByTestId("plugin-cliproxyapi");
+  expect(within(card).getByText("平台禁止")).toBeInTheDocument();
+  expect(within(card).getByRole("button", { name: "启用" })).toBeDisabled();
+  expect(within(card).getByText(/平台禁止了该插件：本租户不能启用/)).toBeInTheDocument();
+});
+
+it("renders the loading, empty and error states", async () => {
+  const pending = vi
+    .spyOn(api.modelGatewayPlugins, "list")
+    .mockReturnValue(new Promise(() => {}) as never);
+  const { unmount } = renderWithQueryClient(<PluginList tenant="acme" />);
+  expect(screen.getByTestId("plugins-loading")).toHaveAttribute("aria-busy", "true");
+  unmount();
+  pending.mockRestore();
+
+  setup([]);
+  expect(await screen.findByText("没有注册的插件")).toBeInTheDocument();
+});
+
+it("shows an error when the catalog cannot be loaded", async () => {
+  vi.spyOn(api.modelGatewayPlugins, "list").mockRejectedValue(new Error("boom"));
+  renderWithQueryClient(<PluginList tenant="acme" />);
+  expect(await screen.findByRole("alert")).toBeInTheDocument();
+});
+
+it("renders nothing for non-admins (gate)", () => {
+  mocks.access.mockReturnValue(MEMBER);
+  const list = vi.spyOn(api.modelGatewayPlugins, "list");
+  renderWithQueryClient(
+    <ModelGatewayGate>
+      <PluginList tenant="acme" />
+    </ModelGatewayGate>,
+  );
+  expect(screen.getByText("仅租户管理员可用")).toBeInTheDocument();
+  expect(list).not.toHaveBeenCalled();
 });
