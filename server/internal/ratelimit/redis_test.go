@@ -609,3 +609,275 @@ func TestSharedCircuitBreakerGenerationGuardsStaleCompletions(t *testing.T) {
 		t.Fatal("stale pre-recovery failure must not poison consecutive count and prematurely re-trip breaker")
 	}
 }
+
+type barrierResetStore struct {
+	mu           sync.Mutex
+	resetScripts []*scriptedCall
+	resetCalls   atomic.Int64
+	allowCalls   atomic.Int64
+	mem          *Memory
+}
+
+func (b *barrierResetStore) pushResetScript() *scriptedCall {
+	sc := &scriptedCall{
+		started: make(chan struct{}),
+		release: make(chan error, 1),
+	}
+	b.mu.Lock()
+	b.resetScripts = append(b.resetScripts, sc)
+	b.mu.Unlock()
+	return sc
+}
+
+func (b *barrierResetStore) popResetScript() *scriptedCall {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	if len(b.resetScripts) == 0 {
+		return nil
+	}
+	sc := b.resetScripts[0]
+	b.resetScripts = b.resetScripts[1:]
+	return sc
+}
+
+func (b *barrierResetStore) WindowAllow(_ context.Context, key string, _ int, _ time.Duration, cost int) (bool, time.Duration, error) {
+	b.allowCalls.Add(1)
+	ok, retry := b.mem.AllowN(key, cost)
+	return ok, retry, nil
+}
+
+func (b *barrierResetStore) WindowBlocked(_ context.Context, key string, _ int) (bool, time.Duration, error) {
+	blocked, retry := b.mem.Blocked(key)
+	return blocked, retry, nil
+}
+
+func (b *barrierResetStore) WindowReset(ctx context.Context, key string) error {
+	b.resetCalls.Add(1)
+	if sc := b.popResetScript(); sc != nil {
+		close(sc.started)
+		select {
+		case err := <-sc.release:
+			if err != nil {
+				return err
+			}
+		case <-ctx.Done():
+			return ctx.Err()
+		}
+	}
+	b.mem.Reset(key)
+	return nil
+}
+
+func TestSharedConcurrentFlushPendingResetSerializesPerKey(t *testing.T) {
+	clk := clocktest.New(time.Date(2026, 12, 15, 0, 0, 0, 0, time.UTC))
+	store := &barrierResetStore{mem: NewMemory(1, time.Minute, clk)}
+	lim := NewShared(store, "og:rl:ser", 1, time.Minute, clk, slog.New(slog.NewTextHandler(io.Discard, nil)))
+	lim.opTimeout = 2 * time.Second
+
+	if ok, _ := lim.Allow("k"); !ok {
+		t.Fatal("initial allow must succeed")
+	}
+	if ok, _ := lim.Allow("k"); ok {
+		t.Fatal("second allow must hit limit=1")
+	}
+
+	lim.cbMu.Lock()
+	lim.openUntil = clk.Now().Add(redisCircuitCooldown)
+	lim.cbMu.Unlock()
+	lim.Reset("k")
+	clk.Advance(redisCircuitCooldown)
+
+	if ok, _ := lim.Allow("probe_other"); !ok {
+		t.Fatal("recovery probe on other key must succeed")
+	}
+
+	sc := store.pushResetScript()
+	var (
+		wg      sync.WaitGroup
+		allowed atomic.Int64
+	)
+	wg.Add(1)
+	go func() {
+		defer wg.Done()
+		if ok, _ := lim.Allow("k"); ok {
+			allowed.Add(1)
+		}
+	}()
+	<-sc.started
+
+	wg.Add(1)
+	go func() {
+		defer wg.Done()
+		if ok, _ := lim.Allow("k"); ok {
+			allowed.Add(1)
+		}
+	}()
+
+	time.Sleep(15 * time.Millisecond)
+	sc.release <- nil
+	wg.Wait()
+
+	if got := store.resetCalls.Load(); got != 1 {
+		t.Fatalf("expected WindowReset to execute exactly once for concurrent AllowN flush, got %d", got)
+	}
+	if got := allowed.Load(); got != 1 {
+		t.Fatalf("expected exactly 1 of 2 concurrent AllowN calls to be allowed at limit=1, got %d", got)
+	}
+}
+
+func TestSharedConcurrentDirectResetInterleavingDoesNotResurrectStalePendingReset(t *testing.T) {
+	clk := clocktest.New(time.Date(2026, 12, 15, 0, 0, 0, 0, time.UTC))
+	store := &barrierResetStore{mem: NewMemory(1, time.Minute, clk)}
+	lim := NewShared(store, "og:rl:rst", 1, time.Minute, clk, slog.New(slog.NewTextHandler(io.Discard, nil)))
+	lim.opTimeout = 2 * time.Second
+
+	scA := store.pushResetScript()
+	scB := store.pushResetScript()
+
+	var wg sync.WaitGroup
+	wg.Add(1)
+	go func() {
+		defer wg.Done()
+		lim.Reset("k")
+	}()
+	<-scA.started
+
+	wg.Add(1)
+	go func() {
+		defer wg.Done()
+		lim.Reset("k")
+	}()
+	time.Sleep(15 * time.Millisecond)
+
+	scA.release <- errors.New("reset A failed")
+	<-scB.started
+	scB.release <- nil
+	wg.Wait()
+
+	if got := lim.pendingResetCount.Load(); got != 0 {
+		t.Fatalf("expected pendingResets empty after newer Reset B succeeded, got %d", got)
+	}
+	if ok, _ := lim.Allow("k"); !ok {
+		t.Fatal("first Allow after Reset B must succeed")
+	}
+	if ok, _ := lim.Allow("k"); ok {
+		t.Fatal("second Allow at limit=1 must be denied (stale Reset A must not wipe fresh count)")
+	}
+	if got := store.resetCalls.Load(); got != 2 {
+		t.Fatalf("expected exactly 2 WindowReset calls (failed A + succeeded B), got %d", got)
+	}
+}
+
+func TestSharedPendingResetsOverflowProtectionExpiryAndRetry(t *testing.T) {
+	t.Run("overflow_protects_all_keys_until_window_expires", func(t *testing.T) {
+		clk := clocktest.New(time.Date(2026, 12, 15, 0, 0, 0, 0, time.UTC))
+		store := &toggleWindowStore{mem: NewMemory(2, time.Minute, clk)}
+		lim := NewShared(store, "og:rl:ovf", 2, time.Minute, clk, slog.New(slog.NewTextHandler(io.Discard, nil)))
+		lim.opTimeout = 20 * time.Millisecond
+
+		if ok, _ := lim.Allow("k_0"); !ok {
+			t.Fatal("pre-outage fail 1")
+		}
+		if ok, _ := lim.Allow("k_0"); !ok {
+			t.Fatal("pre-outage fail 2")
+		}
+		if blocked, _ := lim.Blocked("k_0"); !blocked {
+			t.Fatal("k_0 must be blocked in Redis pre-outage")
+		}
+
+		store.blackhole.Store(true)
+		for i := range redisCircuitFailThreshold {
+			lim.Allow("trip_" + strconv.Itoa(i))
+		}
+
+		for i := range maxPendingResets + 10 {
+			lim.Reset("k_" + strconv.Itoa(i))
+		}
+		if !lim.inResetOverflow() {
+			t.Fatal("expected reset overflow guard active after exceeding maxPendingResets live entries")
+		}
+		if got := lim.pendingResetCount.Load(); got != 0 {
+			t.Fatalf("expected pendingResets cleared on overflow, got %d", got)
+		}
+
+		store.blackhole.Store(false)
+		clk.Advance(redisCircuitCooldown)
+		callsBefore := store.calls.Load()
+
+		if blocked, _ := lim.Blocked("k_0"); blocked {
+			t.Fatal("k_0 must not observe stale pre-reset Redis lockout during overflow window")
+		}
+		if ok, _ := lim.Allow("k_0"); !ok {
+			t.Fatal("k_0 must be allowed via local fallback during overflow window")
+		}
+		if store.calls.Load() != callsBefore {
+			t.Fatal("overflow window must bypass Redis so no evicted key reads stale pre-reset counts")
+		}
+
+		clk.Advance(time.Minute)
+		if lim.inResetOverflow() {
+			t.Fatal("overflow guard must clear once full window period elapsed")
+		}
+		if ok, _ := lim.Allow("k_0"); !ok {
+			t.Fatal("post-expiry request must succeed on Redis")
+		}
+		if store.calls.Load() == callsBefore {
+			t.Fatal("expected Redis traffic to resume cleanly once overflow window expired")
+		}
+	})
+
+	t.Run("expired_entries_reclaimed_without_overflow", func(t *testing.T) {
+		clk := clocktest.New(time.Date(2026, 12, 15, 0, 0, 0, 0, time.UTC))
+		store := &toggleWindowStore{mem: NewMemory(2, time.Minute, clk)}
+		lim := NewShared(store, "og:rl:exp", 2, time.Minute, clk, slog.New(slog.NewTextHandler(io.Discard, nil)))
+		lim.cbMu.Lock()
+		lim.openUntil = clk.Now().Add(10 * time.Minute)
+		lim.cbMu.Unlock()
+
+		for i := range maxPendingResets {
+			lim.Reset("old_" + strconv.Itoa(i))
+		}
+		clk.Advance(2 * time.Minute)
+		lim.Reset("fresh_after_expiry")
+		if lim.inResetOverflow() {
+			t.Fatal("expired pendingResets must be pruned without triggering overflow")
+		}
+		if got := lim.pendingResetCount.Load(); got >= maxPendingResets {
+			t.Fatalf("expected bounded prune to reclaim expired entries, got %d", got)
+		}
+	})
+
+	t.Run("flush_failure_preserves_pending_reset_for_retry", func(t *testing.T) {
+		clk := clocktest.New(time.Date(2026, 12, 15, 0, 0, 0, 0, time.UTC))
+		store := &barrierResetStore{mem: NewMemory(2, time.Minute, clk)}
+		lim := NewShared(store, "og:rl:retry", 2, time.Minute, clk, slog.New(slog.NewTextHandler(io.Discard, nil)))
+		lim.opTimeout = 2 * time.Second
+
+		if ok, _ := lim.Allow("u1"); !ok {
+			t.Fatal("setup 1")
+		}
+		if ok, _ := lim.Allow("u1"); !ok {
+			t.Fatal("setup 2")
+		}
+
+		failScript := store.pushResetScript()
+		failScript.release <- errors.New("transient del error")
+		lim.Reset("u1")
+		if got := lim.pendingResetCount.Load(); got != 1 {
+			t.Fatalf("failed remote Reset must preserve pendingReset, got %d", got)
+		}
+
+		if ok, _ := lim.Allow("u1"); !ok {
+			t.Fatal("next Allow must retry pending DEL before counting and allow request")
+		}
+		if got := lim.pendingResetCount.Load(); got != 0 {
+			t.Fatalf("pendingReset must clear after retry succeeds, got %d", got)
+		}
+		if ok, _ := lim.Allow("u1"); !ok {
+			t.Fatal("second post-reset Allow at limit=2 must succeed")
+		}
+		if ok, _ := lim.Allow("u1"); ok {
+			t.Fatal("third post-reset Allow at limit=2 must be denied")
+		}
+	})
+}

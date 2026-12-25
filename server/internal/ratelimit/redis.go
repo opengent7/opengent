@@ -2,6 +2,7 @@ package ratelimit
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"log/slog"
 	"strings"
@@ -23,7 +24,10 @@ const (
 	redisCircuitCooldown      = 5 * time.Second
 	redisWarnMinInterval      = 30 * time.Second
 	maxPendingResets          = 4096
+	pendingResetPruneLimit    = 64
 )
+
+var errResetOverflow = errors.New("ratelimit: pending reset table overflow")
 
 type WindowStore interface {
 	WindowAllow(ctx context.Context, key string, limit int, period time.Duration, cost int) (allowed bool, retry time.Duration, err error)
@@ -122,6 +126,8 @@ func (f *Factory) Close() error {
 type pendingResetEntry struct {
 	seq       uint64
 	expiresAt time.Time
+	inFlight  bool
+	done      chan struct{}
 }
 
 type Shared struct {
@@ -143,10 +149,11 @@ type Shared struct {
 	openUntil   time.Time
 	probing     bool
 
-	resetSeq          atomic.Uint64
 	pendingResetCount atomic.Int32
+	overflowUntilNano atomic.Int64
 	resetMu           sync.Mutex
-	pendingResets     map[string]pendingResetEntry
+	resetSeq          uint64
+	pendingResets     map[string]*pendingResetEntry
 
 	warnMu   sync.Mutex
 	lastWarn time.Time
@@ -242,87 +249,141 @@ func (s *Shared) endRedisCall(callGen uint64, ok, isProbe bool) {
 	s.cbMu.Unlock()
 }
 
-func (s *Shared) markPendingReset(key string, seq uint64, now time.Time) {
+func (s *Shared) releaseProbe(callGen uint64) {
+	s.cbMu.Lock()
+	if callGen == s.gen && s.probing {
+		s.gen++
+		s.probing = false
+	}
+	s.cbMu.Unlock()
+}
+
+func (s *Shared) inResetOverflow() bool {
+	until := s.overflowUntilNano.Load()
+	return until > 0 && s.clock.Now().UnixNano() < until
+}
+
+func (s *Shared) recordPendingReset(key string, now time.Time) (overflowed bool) {
+	expiresAt := now.Add(s.period)
+	expiresNano := expiresAt.UnixNano()
+
 	s.resetMu.Lock()
-	if s.pendingResets == nil {
-		s.pendingResets = make(map[string]pendingResetEntry)
-	}
-	if cur, ok := s.pendingResets[key]; ok && cur.seq > seq {
+	if until := s.overflowUntilNano.Load(); until > 0 && now.UnixNano() < until {
+		if expiresNano > until {
+			s.overflowUntilNano.Store(expiresNano)
+		}
 		s.resetMu.Unlock()
-		return
+		return true
 	}
-	if _, exists := s.pendingResets[key]; !exists && len(s.pendingResets) >= maxPendingResets {
+	if s.pendingResets == nil {
+		s.pendingResets = make(map[string]*pendingResetEntry)
+	}
+	if entry, exists := s.pendingResets[key]; exists {
+		s.resetSeq++
+		entry.seq = s.resetSeq
+		if expiresAt.After(entry.expiresAt) {
+			entry.expiresAt = expiresAt
+		}
+		s.resetMu.Unlock()
+		return false
+	}
+	if len(s.pendingResets) >= maxPendingResets {
+		inspected := 0
 		for k, e := range s.pendingResets {
-			if !now.Before(e.expiresAt) {
+			inspected++
+			if !e.inFlight && !now.Before(e.expiresAt) {
 				delete(s.pendingResets, k)
+			}
+			if inspected >= pendingResetPruneLimit {
+				break
 			}
 		}
 		if len(s.pendingResets) >= maxPendingResets {
-			var oldestKey string
-			var oldestExp time.Time
-			first := true
-			for k, e := range s.pendingResets {
-				if first || e.expiresAt.Before(oldestExp) {
-					oldestKey = k
-					oldestExp = e.expiresAt
-					first = false
-				}
+			if cur := s.overflowUntilNano.Load(); expiresNano > cur {
+				s.overflowUntilNano.Store(expiresNano)
 			}
-			if !first {
-				delete(s.pendingResets, oldestKey)
-			}
+			clear(s.pendingResets)
+			s.pendingResetCount.Store(0)
+			s.resetMu.Unlock()
+			return true
 		}
 	}
-	s.pendingResets[key] = pendingResetEntry{
-		seq:       seq,
-		expiresAt: now.Add(s.period),
+	s.resetSeq++
+	s.pendingResets[key] = &pendingResetEntry{
+		seq:       s.resetSeq,
+		expiresAt: expiresAt,
 	}
 	s.pendingResetCount.Store(int32(len(s.pendingResets))) //nolint:gosec // bounded by maxPendingResets
 	s.resetMu.Unlock()
+	return false
 }
 
-func (s *Shared) lookupPendingReset(key string, now time.Time) (uint64, bool) {
+func (s *Shared) flushPendingReset(ctx context.Context, key, fullKey string) (didRemoteReset bool, err error) {
 	if s.pendingResetCount.Load() == 0 {
-		return 0, false
+		if s.inResetOverflow() {
+			return false, errResetOverflow
+		}
+		return false, nil
 	}
-	s.resetMu.Lock()
-	entry, ok := s.pendingResets[key]
-	if !ok {
+	for {
+		if s.inResetOverflow() {
+			return didRemoteReset, errResetOverflow
+		}
+		now := s.clock.Now()
+		s.resetMu.Lock()
+		entry, ok := s.pendingResets[key]
+		if !ok {
+			s.resetMu.Unlock()
+			return didRemoteReset, nil
+		}
+		if entry.inFlight {
+			waitCh := entry.done
+			s.resetMu.Unlock()
+			select {
+			case <-waitCh:
+				continue
+			case <-ctx.Done():
+				return didRemoteReset, ctx.Err()
+			}
+		}
+		if !now.Before(entry.expiresAt) {
+			delete(s.pendingResets, key)
+			s.pendingResetCount.Store(int32(len(s.pendingResets))) //nolint:gosec // bounded by maxPendingResets
+			s.resetMu.Unlock()
+			return didRemoteReset, nil
+		}
+		flushSeq := entry.seq
+		doneCh := make(chan struct{})
+		entry.inFlight = true
+		entry.done = doneCh
 		s.resetMu.Unlock()
-		return 0, false
-	}
-	if !now.Before(entry.expiresAt) {
-		delete(s.pendingResets, key)
-		s.pendingResetCount.Store(int32(len(s.pendingResets))) //nolint:gosec // bounded by maxPendingResets
-		s.resetMu.Unlock()
-		return 0, false
-	}
-	s.resetMu.Unlock()
-	return entry.seq, true
-}
 
-func (s *Shared) clearPendingReset(key string, seq uint64) {
-	if s.pendingResetCount.Load() == 0 {
-		return
+		var (
+			resetErr  error
+			succeeded bool
+		)
+		func() {
+			defer func() {
+				s.resetMu.Lock()
+				if cur, exists := s.pendingResets[key]; exists && cur == entry {
+					entry.inFlight = false
+					entry.done = nil
+					if succeeded && entry.seq == flushSeq {
+						delete(s.pendingResets, key)
+						s.pendingResetCount.Store(int32(len(s.pendingResets))) //nolint:gosec // bounded by maxPendingResets
+					}
+				}
+				s.resetMu.Unlock()
+				close(doneCh)
+			}()
+			resetErr = s.store.WindowReset(ctx, fullKey)
+			succeeded = resetErr == nil
+		}()
+		didRemoteReset = true
+		if resetErr != nil {
+			return didRemoteReset, resetErr
+		}
 	}
-	s.resetMu.Lock()
-	if cur, ok := s.pendingResets[key]; ok && cur.seq <= seq {
-		delete(s.pendingResets, key)
-		s.pendingResetCount.Store(int32(len(s.pendingResets))) //nolint:gosec // bounded by maxPendingResets
-	}
-	s.resetMu.Unlock()
-}
-
-func (s *Shared) flushPendingReset(ctx context.Context, key, fullKey string) error {
-	seq, pending := s.lookupPendingReset(key, s.clock.Now())
-	if !pending {
-		return nil
-	}
-	if err := s.store.WindowReset(ctx, fullKey); err != nil {
-		return err
-	}
-	s.clearPendingReset(key, seq)
-	return nil
 }
 
 func (s *Shared) fullKey(key string) string {
@@ -340,6 +401,9 @@ func (s *Shared) AllowN(key string, cost int) (bool, time.Duration) {
 	if s.limit <= 0 {
 		return false, s.period
 	}
+	if s.inResetOverflow() {
+		return s.fallback.AllowN(key, cost)
+	}
 	gen, useRedis, isProbe := s.beginRedisCall()
 	if !useRedis {
 		return s.fallback.AllowN(key, cost)
@@ -353,8 +417,14 @@ func (s *Shared) AllowN(key string, cost int) (bool, time.Duration) {
 	ctx, cancel := context.WithTimeout(context.Background(), s.effectiveOpTimeout())
 	defer cancel()
 	fk := s.fullKey(key)
-	if err := s.flushPendingReset(ctx, key, fk); err != nil {
+	if _, err := s.flushPendingReset(ctx, key, fk); err != nil {
 		completed = true
+		if errors.Is(err, errResetOverflow) {
+			if isProbe {
+				s.releaseProbe(gen)
+			}
+			return s.fallback.AllowN(key, cost)
+		}
 		s.endRedisCall(gen, false, isProbe)
 		s.warnFallback("reset", err)
 		return s.fallback.AllowN(key, cost)
@@ -374,6 +444,9 @@ func (s *Shared) Blocked(key string) (bool, time.Duration) {
 	if s.limit <= 0 {
 		return true, s.period
 	}
+	if s.inResetOverflow() {
+		return s.fallback.Blocked(key)
+	}
 	gen, useRedis, isProbe := s.beginRedisCall()
 	if !useRedis {
 		return s.fallback.Blocked(key)
@@ -387,8 +460,14 @@ func (s *Shared) Blocked(key string) (bool, time.Duration) {
 	ctx, cancel := context.WithTimeout(context.Background(), s.effectiveOpTimeout())
 	defer cancel()
 	fk := s.fullKey(key)
-	if err := s.flushPendingReset(ctx, key, fk); err != nil {
+	if _, err := s.flushPendingReset(ctx, key, fk); err != nil {
 		completed = true
+		if errors.Is(err, errResetOverflow) {
+			if isProbe {
+				s.releaseProbe(gen)
+			}
+			return s.fallback.Blocked(key)
+		}
 		s.endRedisCall(gen, false, isProbe)
 		s.warnFallback("reset", err)
 		return s.fallback.Blocked(key)
@@ -406,10 +485,11 @@ func (s *Shared) Blocked(key string) (bool, time.Duration) {
 
 func (s *Shared) Reset(key string) {
 	s.fallback.Reset(key)
-	seq := s.resetSeq.Add(1)
+	if s.recordPendingReset(key, s.clock.Now()) {
+		return
+	}
 	gen, useRedis, isProbe := s.beginRedisCall()
 	if !useRedis {
-		s.markPendingReset(key, seq, s.clock.Now())
 		return
 	}
 	completed := false
@@ -420,16 +500,26 @@ func (s *Shared) Reset(key string) {
 	}()
 	ctx, cancel := context.WithTimeout(context.Background(), s.effectiveOpTimeout())
 	defer cancel()
-	err := s.store.WindowReset(ctx, s.fullKey(key))
+	flushed, err := s.flushPendingReset(ctx, key, s.fullKey(key))
 	completed = true
 	if err != nil {
-		s.markPendingReset(key, seq, s.clock.Now())
+		if errors.Is(err, errResetOverflow) {
+			if isProbe {
+				s.releaseProbe(gen)
+			}
+			return
+		}
 		s.endRedisCall(gen, false, isProbe)
 		s.warnFallback("reset", err)
 		return
 	}
-	s.clearPendingReset(key, seq)
-	s.endRedisCall(gen, true, isProbe)
+	if flushed {
+		s.endRedisCall(gen, true, isProbe)
+		return
+	}
+	if isProbe {
+		s.releaseProbe(gen)
+	}
 }
 
 func (s *Shared) warnFallback(op string, err error) {
