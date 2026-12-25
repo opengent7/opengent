@@ -276,3 +276,139 @@ func TestInstanceSessionClosesOnIdentityLookupFailure(t *testing.T) {
 		t.Fatalf("unverified control session was retained: %v", err)
 	}
 }
+
+type countingSessionValidator struct {
+	*instanceRecorder
+	validateCalls atomic.Int64
+	rtt           time.Duration
+}
+
+func (v *countingSessionValidator) ValidateInstanceTunnel(_ context.Context, id, serial string) error {
+	v.validateCalls.Add(1)
+	if v.rtt > 0 {
+		time.Sleep(v.rtt)
+	}
+	v.mu.Lock()
+	defer v.mu.Unlock()
+	if v.serials[id] != serial {
+		return errors.New("serial mismatch")
+	}
+	return nil
+}
+
+func (v *countingSessionValidator) ClaimInstanceTunnel(ctx context.Context, id, serial string, publish func() error) error {
+	if err := v.ValidateInstanceTunnel(ctx, id, serial); err != nil {
+		return err
+	}
+	return publish()
+}
+
+func TestHubStreamGenerationAvoidsDBAndDetectsInvalidation(t *testing.T) {
+	p := startPlatform(t)
+	validator := &countingSessionValidator{instanceRecorder: p.instances}
+	p.hub.cfg.Instances = validator
+	id := ids.New(ids.Instance)
+	e := p.enrollInstance(t, id)
+	ctx, cancel := context.WithTimeout(t.Context(), 5*time.Second)
+	defer cancel()
+	_, _ = connectTunnel(ctx, t, p.hubAddr, e)
+	waitFor(t, p.instances.connected, "instance ready")
+
+	before := validator.validateCalls.Load()
+	var firstGen string
+	for i := range 1000 {
+		gen := p.hub.StreamGeneration(id)
+		if gen == "" {
+			t.Fatalf("call %d returned empty generation", i)
+		}
+		if i == 0 {
+			firstGen = gen
+		} else if gen != firstGen {
+			t.Fatalf("generation drifted from %q to %q", firstGen, gen)
+		}
+	}
+	if delta := validator.validateCalls.Load() - before; delta != 0 {
+		t.Fatalf("1,000 StreamGeneration calls hit ValidateInstanceTunnel %d times, want 0", delta)
+	}
+
+	p.hub.mu.RLock()
+	s := p.hub.sessions[id]
+	p.hub.mu.RUnlock()
+	nextSerial := "deadbeef"
+	s.replacement.Store(&nextSerial)
+	if gen := p.hub.StreamGeneration(id); gen != "" {
+		t.Fatalf("StreamGeneration with replacement pending = %q, want empty", gen)
+	}
+	s.replacement.Store(nil)
+	if gen := p.hub.StreamGeneration(id); gen != firstGen {
+		t.Fatalf("StreamGeneration after clearing replacement = %q, want %q", gen, firstGen)
+	}
+
+	s.cancel()
+	select {
+	case <-s.done:
+	case <-time.After(time.Second):
+		t.Fatal("canceled session did not close done channel")
+	}
+	if gen := p.hub.StreamGeneration(id); gen != "" {
+		t.Fatalf("StreamGeneration after cancel = %q, want empty", gen)
+	}
+
+	expiredCanceled := make(chan struct{})
+	expiredHub := NewHub(HubConfig{})
+	expiredID := ids.New(ids.Instance)
+	expiredHub.sessions[expiredID] = &session{
+		nodeID:        expiredID,
+		certSerial:    "expired",
+		certExpiresAt: time.Now().Add(-time.Second),
+		gen:           "9",
+		instance:      true,
+		done:          make(chan struct{}),
+		cancel:        func() { close(expiredCanceled) },
+	}
+	if gen := expiredHub.StreamGeneration(expiredID); gen != "" {
+		t.Fatalf("StreamGeneration with expired cert = %q, want empty", gen)
+	}
+	select {
+	case <-expiredCanceled:
+	case <-time.After(time.Second):
+		t.Fatal("expired session was not canceled")
+	}
+}
+
+func BenchmarkHubStreamGeneration(b *testing.B) {
+	validator := &countingSessionValidator{
+		instanceRecorder: newInstanceRecorder(),
+		rtt:              time.Millisecond,
+	}
+	id := ids.New(ids.Instance)
+	validator.serials[id] = "abc123"
+	h := NewHub(HubConfig{Instances: validator})
+	s := &session{
+		nodeID:        id,
+		certSerial:    "abc123",
+		certExpiresAt: time.Now().Add(time.Hour),
+		gen:           "1",
+		instance:      true,
+		done:          make(chan struct{}),
+		cancel:        func() {},
+	}
+	h.sessions[id] = s
+
+	b.Run("Serial", func(b *testing.B) {
+		for i := 0; i < b.N; i++ {
+			if h.StreamGeneration(id) != "1" {
+				b.Fatal("unexpected empty gen")
+			}
+		}
+	})
+	b.Run("Parallel", func(b *testing.B) {
+		b.RunParallel(func(pb *testing.PB) {
+			for pb.Next() {
+				if h.StreamGeneration(id) != "1" {
+					b.Fatal("unexpected empty gen")
+				}
+			}
+		})
+	})
+}

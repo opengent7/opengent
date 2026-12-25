@@ -109,6 +109,15 @@ type ModelRequestEvent struct {
 	Payload            *ModelRequestPayload
 }
 
+type CredentialCaller struct {
+	InstanceID string
+	CertSerial string
+}
+
+type BatchCredentialCallerResolver interface {
+	ResolveCallers(ctx context.Context, callers []CredentialCaller) (map[CredentialCaller]bool, error)
+}
+
 type CredentialResolver interface {
 	ResolveCredential(ctx context.Context, instanceID, certSerial, providerID string) (Upstream, error)
 	ResolveCaller(ctx context.Context, instanceID, certSerial string) (Upstream, error)
@@ -145,9 +154,11 @@ type CredentialProxy struct {
 	mcpRLAuditMu sync.Mutex
 	mcpRLAudit   map[string]time.Time
 
-	watchMu sync.Mutex
-	watches map[credentialIdentity]*credentialWatch
-	closed  bool
+	watchMu          sync.RWMutex
+	watches          map[credentialIdentity]*credentialWatch
+	revocationStop   chan struct{}
+	revocationCancel context.CancelFunc
+	closed           bool
 
 	errLogOnce sync.Once
 	errLog     *log.Logger
@@ -196,6 +207,7 @@ func (p *CredentialProxy) Close(ctx context.Context) error {
 	p.closed = true
 	watches := p.watches
 	p.watches = nil
+	p.stopRevocationLoopLocked()
 	p.watchMu.Unlock()
 	for _, watch := range watches {
 		watch.stop()
@@ -401,6 +413,7 @@ func (p *CredentialProxy) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 			}
 		},
 		FlushInterval: -1,
+		BufferPool:    sharedProxyBufferPool,
 		Transport:     p.Transport,
 		ErrorHandler: func(w http.ResponseWriter, r *http.Request, err error) {
 			if errors.Is(err, egress.ErrForbiddenDestination) {

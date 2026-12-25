@@ -93,16 +93,28 @@ func NewPreviewProxy(o PreviewOptions) http.Handler {
 			DisableKeepAlives: true, IdleConnTimeout: 30 * time.Second, ResponseHeaderTimeout: 300 * time.Second,
 		},
 		FlushInterval: -1,
+		BufferPool:    sharedProxyBufferPool,
 		ModifyResponse: func(resp *http.Response) error {
 			stripGatewayCookie(resp.Header)
 			if resp.Request != nil {
 				ctx := resp.Request.Context()
-				if route, ok := ctx.Value(previewRouteKey{}).(previewRoute); ok && route.RefreshCookie && resp.StatusCode < http.StatusBadRequest {
-					if err := recheckRoute(ctx, p.o.Authorizer, p.o.Streams, route.Route); err != nil {
-						return err
+				if route, ok := ctx.Value(previewRouteKey{}).(previewRoute); ok {
+					if route.RefreshCookie && resp.StatusCode < http.StatusBadRequest {
+						if err := recheckRoute(ctx, p.o.Authorizer, p.o.Streams, route.Route); err != nil {
+							return err
+						}
+						if err := p.sessionCookie(resp.Header, route.Route, route.port); err != nil {
+							return err
+						}
 					}
-					if err := p.sessionCookie(resp.Header, route.Route, route.port); err != nil {
-						return err
+					if !route.monitored && p.o.Authorizer != nil && resp.Body != nil && isEventStreamHeader(resp.Header.Get("Content-Type")) {
+						mctx, stop := context.WithCancel(ctx)
+						body := resp.Body
+						go p.monitorWebSocket(mctx, func() {
+							stop()
+							_ = body.Close()
+						}, route.Route)
+						resp.Body = &monitoredReadCloser{ReadCloser: body, stop: stop}
 					}
 				}
 			}
@@ -176,13 +188,16 @@ func (p *previewProxy) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		p.errs.writeError(w, r, errs.New(errs.CodePermissionDenied, "only GET WebSocket upgrades are allowed"))
 		return
 	}
-	route.TunnelGeneration = streamGeneration(p.o.Streams, route)
-	if err := recheckRoute(r.Context(), p.o.Authorizer, p.o.Streams, route); err != nil {
-		p.errs.writeError(w, r, err)
+	if !route.validGrantLabel() {
+		p.errs.writeError(w, r, errs.New(errs.CodeUnauthenticated, "instance authorization changed"))
 		return
 	}
+	route.authorizedAt = time.Now()
+	route.TunnelGeneration = streamGeneration(p.o.Streams, route)
+	route.hasTunnelGen = true
 	ctx := r.Context()
-	if isWebSocketUpgrade(r) {
+	wsUpgrade := isWebSocketUpgrade(r)
+	if wsUpgrade {
 		release, ok := p.acquireWebSocket(id)
 		if !ok {
 			p.errs.writeError(w, r, errs.New(errs.CodeRateLimited, "too many connections to this instance").
@@ -191,9 +206,13 @@ func (p *previewProxy) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		}
 		defer release()
 	}
-	ctx, cancel := context.WithCancel(ctx)
-	defer cancel()
-	go p.monitorWebSocket(ctx, cancel, route)
+	if wsUpgrade || isEventStreamRequest(r) {
+		var cancel context.CancelFunc
+		ctx, cancel = context.WithCancel(ctx)
+		defer cancel()
+		route.monitored = true
+		go p.monitorWebSocket(ctx, cancel, route)
+	}
 	p.proxy.ServeHTTP(w, r.WithContext(context.WithValue(ctx, previewRouteKey{}, previewRoute{Route: route, port: port})))
 }
 
@@ -334,9 +353,8 @@ func (p *previewProxy) session(w http.ResponseWriter, r *http.Request, id string
 		p.errs.writeError(w, r, err)
 		return
 	}
-	route.TunnelGeneration = streamGeneration(p.o.Streams, route)
-	if err := recheckRoute(r.Context(), p.o.Authorizer, p.o.Streams, route); err != nil {
-		p.errs.writeError(w, r, err)
+	if !route.validGrantLabel() {
+		p.errs.writeError(w, r, errs.New(errs.CodeUnauthenticated, "instance authorization changed"))
 		return
 	}
 	if err := p.setCookie(w, route, port); err != nil {
@@ -424,9 +442,11 @@ func (p *previewProxy) dial(ctx context.Context, _, _ string) (net.Conn, error) 
 		_ = tc.Close()
 		return nil, fmt.Errorf("the instance runtime does not support port previews; upgrade the instance")
 	}
-	if err := recheckRoute(octx, p.o.Authorizer, p.o.Streams, route.Route); err != nil {
-		_ = tc.Close()
-		return nil, err
+	if p.o.Authorizer != nil && (route.authorizedAt.IsZero() || time.Since(route.authorizedAt) >= min(time.Second, p.o.WebSocketReauthorizeInterval)) {
+		if err := recheckRoute(octx, p.o.Authorizer, p.o.Streams, route.Route); err != nil {
+			_ = tc.Close()
+			return nil, err
+		}
 	}
 	return tc, nil
 }

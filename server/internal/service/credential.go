@@ -51,7 +51,10 @@ func NewCredentialService(st Store, box *secret.Box) *CredentialService {
 	return &CredentialService{store: st, box: box}
 }
 
-var _ gateway.CredentialResolver = (*CredentialService)(nil)
+var (
+	_ gateway.CredentialResolver            = (*CredentialService)(nil)
+	_ gateway.BatchCredentialCallerResolver = (*CredentialService)(nil)
+)
 
 func (s *CredentialService) ResolveCredential(ctx context.Context, instanceID, certSerial, providerID string) (gateway.Upstream, error) {
 	meta, inst, err := s.resolveCaller(ctx, instanceID, certSerial)
@@ -131,6 +134,60 @@ func (s *CredentialService) ResolveCaller(ctx context.Context, instanceID, certS
 	return meta, err
 }
 
+func (s *CredentialService) ResolveCallers(ctx context.Context, callers []gateway.CredentialCaller) (map[gateway.CredentialCaller]bool, error) {
+	if len(callers) == 0 {
+		return nil, nil
+	}
+	uniqueIDs := make([]string, 0, len(callers))
+	seen := make(map[string]int, len(callers))
+	for _, c := range callers {
+		if _, ok := seen[c.InstanceID]; !ok {
+			seen[c.InstanceID] = len(uniqueIDs)
+			uniqueIDs = append(uniqueIDs, c.InstanceID)
+		}
+	}
+	rows := make([]sqlc.GetInstanceCredentialIdentityRow, len(uniqueIDs))
+	missing := make([]bool, len(uniqueIDs))
+	const maxBatch = 256
+	for start := 0; start < len(uniqueIDs); start += maxBatch {
+		end := min(start+maxBatch, len(uniqueIDs))
+		chunk := uniqueIDs[start:end]
+		err := s.store.WithScopeTx(ctx, store.Scope{Platform: true, ReadOnly: true}, func(q *sqlc.Queries, tx pgx.Tx) error {
+			steps := make([]func(q *sqlc.Queries) error, len(chunk))
+			for j, instID := range chunk {
+				idx := start + j
+				id := instID
+				steps[j] = func(q *sqlc.Queries) error {
+					row, err := q.GetInstanceCredentialIdentity(ctx, id)
+					if errors.Is(err, pgx.ErrNoRows) {
+						missing[idx] = true
+						return nil
+					}
+					if err != nil {
+						return err
+					}
+					rows[idx] = row
+					return nil
+				}
+			}
+			return store.Batch(ctx, tx, q, steps...)
+		})
+		if err != nil {
+			return nil, fmt.Errorf("batch load instance credentials: %w", err)
+		}
+	}
+	valid := make(map[gateway.CredentialCaller]bool, len(callers))
+	for _, c := range callers {
+		idx := seen[c.InstanceID]
+		if missing[idx] {
+			valid[c] = false
+			continue
+		}
+		valid[c] = credentialCallerValid(rows[idx], c.CertSerial)
+	}
+	return valid, nil
+}
+
 func (s *CredentialService) resolveCaller(ctx context.Context, instanceID, certSerial string) (gateway.Upstream, sqlc.GetInstanceCredentialIdentityRow, error) {
 	var inst sqlc.GetInstanceCredentialIdentityRow
 	err := s.store.WithScope(ctx, store.Scope{Platform: true, ReadOnly: true}, func(q *sqlc.Queries) error {
@@ -148,11 +205,15 @@ func (s *CredentialService) resolveCaller(ctx context.Context, instanceID, certS
 	if inst.OnPool {
 		meta.TargetScope = domain.LLMTargetPlatform
 	}
-	if inst.CapabilityRevocationPending || inst.TunnelCertSerial == "" || inst.TunnelCertSerial != certSerial ||
-		inst.State == string(domain.StateStopping) || !slices.Contains(domain.RunningStates(), inst.State) || !callerAccessActive(inst) {
+	if !credentialCallerValid(inst, certSerial) {
 		return meta, inst, gateway.ErrCredentialDenied
 	}
 	return meta, inst, nil
+}
+
+func credentialCallerValid(inst sqlc.GetInstanceCredentialIdentityRow, certSerial string) bool {
+	return !inst.CapabilityRevocationPending && inst.TunnelCertSerial != "" && inst.TunnelCertSerial == certSerial &&
+		inst.State != string(domain.StateStopping) && slices.Contains(domain.RunningStates(), inst.State) && callerAccessActive(inst)
 }
 
 func callerAccessActive(inst sqlc.GetInstanceCredentialIdentityRow) bool {

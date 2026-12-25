@@ -319,7 +319,7 @@ func (s *InstanceTunnelService) ClaimInstanceTunnel(ctx context.Context, id, ser
 
 func (s *InstanceTunnelService) identity(ctx context.Context, instanceID string) (sqlc.GetInstanceTunnelIdentityRow, error) {
 	var inst sqlc.GetInstanceTunnelIdentityRow
-	err := s.store.WithScope(ctx, store.Scope{Platform: true}, func(q *sqlc.Queries) error {
+	err := s.store.WithScope(ctx, store.Scope{Platform: true, ReadOnly: true}, func(q *sqlc.Queries) error {
 		var err error
 		inst, err = q.GetInstanceTunnelIdentity(ctx, instanceID)
 		return err
