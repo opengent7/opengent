@@ -13,9 +13,47 @@ import (
 	"path/filepath"
 	"slices"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 )
+
+var (
+	sharedFactoryctlBinOnce sync.Once
+	sharedFactoryctlBinPath string
+	sharedFactoryctlBinDir  string
+	sharedFactoryctlBinErr  error
+)
+
+func TestMain(m *testing.M) {
+	code := m.Run()
+	if sharedFactoryctlBinDir != "" {
+		_ = os.RemoveAll(sharedFactoryctlBinDir)
+	}
+	os.Exit(code)
+}
+
+func sharedFactoryctlBin(t *testing.T) string {
+	t.Helper()
+	sharedFactoryctlBinOnce.Do(func() {
+		dir, err := os.MkdirTemp("", "factoryctl-test-bin-*")
+		if err != nil {
+			sharedFactoryctlBinErr = err
+			return
+		}
+		sharedFactoryctlBinDir = dir
+		bin := filepath.Join(dir, "factoryctl")
+		if out, err := exec.Command("go", "build", "-o", bin, ".").CombinedOutput(); err != nil {
+			sharedFactoryctlBinErr = fmt.Errorf("build factoryctl subprocess binary: %w\n%s", err, string(out))
+			return
+		}
+		sharedFactoryctlBinPath = bin
+	})
+	if sharedFactoryctlBinErr != nil {
+		t.Fatal(sharedFactoryctlBinErr)
+	}
+	return sharedFactoryctlBinPath
+}
 
 func repoRootForTest(t *testing.T) string {
 	t.Helper()
@@ -1881,6 +1919,7 @@ func TestRound5FinalRegressions(t *testing.T) {
 }
 
 func TestRound6FinalRegressions(t *testing.T) {
+	t.Parallel()
 	loaded, err := LoadAndValidateFactory(repoRootForTest(t))
 	if err != nil {
 		t.Fatal(err)
@@ -2166,6 +2205,7 @@ func TestRound6FinalRegressions(t *testing.T) {
 }
 
 func TestRound7FinalRegressions(t *testing.T) {
+	t.Parallel()
 	loaded, err := LoadAndValidateFactory(repoRootForTest(t))
 	if err != nil {
 		t.Fatal(err)
@@ -2410,6 +2450,7 @@ func TestRound7FinalRegressions(t *testing.T) {
 }
 
 func TestRound8FinalRegressions(t *testing.T) {
+	t.Parallel()
 	loaded, err := LoadAndValidateFactory(repoRootForTest(t))
 	if err != nil {
 		t.Fatal(err)
@@ -2580,6 +2621,7 @@ func TestRound8FinalRegressions(t *testing.T) {
 }
 
 func TestRound9FinalRegressions(t *testing.T) {
+	t.Parallel()
 	loaded, err := LoadAndValidateFactory(repoRootForTest(t))
 	if err != nil {
 		t.Fatal(err)
@@ -2747,6 +2789,7 @@ func TestRound9FinalRegressions(t *testing.T) {
 }
 
 func TestRound10FinalRegressions(t *testing.T) {
+	t.Parallel()
 	loaded, err := LoadAndValidateFactory(repoRootForTest(t))
 	if err != nil {
 		t.Fatal(err)
@@ -2892,6 +2935,7 @@ func TestRound10FinalRegressions(t *testing.T) {
 }
 
 func TestRound11FinalRegressions(t *testing.T) {
+	t.Parallel()
 	loaded, err := LoadAndValidateFactory(repoRootForTest(t))
 	if err != nil {
 		t.Fatal(err)
@@ -2998,6 +3042,7 @@ func TestRound11FinalRegressions(t *testing.T) {
 }
 
 func TestRound12FinalRegressions(t *testing.T) {
+	t.Parallel()
 	loaded, err := LoadAndValidateFactory(repoRootForTest(t))
 	if err != nil {
 		t.Fatal(err)
@@ -3156,6 +3201,7 @@ func TestRound12FinalRegressions(t *testing.T) {
 }
 
 func TestRound13FinalRegressions(t *testing.T) {
+	t.Parallel()
 	loaded, err := LoadAndValidateFactory(repoRootForTest(t))
 	if err != nil {
 		t.Fatal(err)
@@ -3418,6 +3464,7 @@ func TestRound13FinalRegressions(t *testing.T) {
 }
 
 func TestRound14FinalRegressions(t *testing.T) {
+	t.Parallel()
 	loaded, err := LoadAndValidateFactory(repoRootForTest(t))
 	if err != nil {
 		t.Fatal(err)
@@ -3599,6 +3646,7 @@ func TestRound14FinalRegressions(t *testing.T) {
 }
 
 func TestRound15FinalRegressions(t *testing.T) {
+	t.Parallel()
 	loaded, err := LoadAndValidateFactory(repoRootForTest(t))
 	if err != nil {
 		t.Fatal(err)
@@ -3794,6 +3842,7 @@ func TestRound15FinalRegressions(t *testing.T) {
 }
 
 func TestRound16FinalRegressions(t *testing.T) {
+	t.Parallel()
 	loaded, err := LoadAndValidateFactory(repoRootForTest(t))
 	if err != nil {
 		t.Fatal(err)
@@ -3922,6 +3971,7 @@ func TestRound16FinalRegressions(t *testing.T) {
 }
 
 func TestRound17FinalRegressions(t *testing.T) {
+	t.Parallel()
 	repo := repoRootForTest(t)
 	loaded, err := LoadAndValidateFactory(repo)
 	if err != nil {
@@ -4027,11 +4077,7 @@ func TestRound17FinalRegressions(t *testing.T) {
 	}
 
 	{
-		bin := filepath.Join(t.TempDir(), "factoryctl-test-bin")
-		buildCmd := exec.Command("go", "build", "-o", bin, ".")
-		if out, berr := buildCmd.CombinedOutput(); berr != nil {
-			t.Fatalf("build factoryctl subprocess binary: %v\n%s", berr, string(out))
-		}
+		bin := sharedFactoryctlBin(t)
 		cases := [][]string{
 			{"check", "--repo", repo, "--json=Bearer\t" + marker},
 			{"report", "--repo", repo, "--ledger-dir", t.TempDir(), "--new-tasks=Bearer\n" + marker},
@@ -4401,6 +4447,7 @@ func TestRound17FinalRegressions(t *testing.T) {
 }
 
 func TestRound18FinalRegressions(t *testing.T) {
+	t.Parallel()
 	repo := repoRootForTest(t)
 	loaded, err := LoadAndValidateFactory(repo)
 	if err != nil {
@@ -4444,10 +4491,7 @@ func TestRound18FinalRegressions(t *testing.T) {
 	}
 
 	{
-		bin := filepath.Join(t.TempDir(), "factoryctl-r18-bin")
-		if out, berr := exec.Command("go", "build", "-o", bin, ".").CombinedOutput(); berr != nil {
-			t.Fatalf("build subprocess binary: %v\n%s", berr, string(out))
-		}
+		bin := sharedFactoryctlBin(t)
 		for _, args := range [][]string{
 			{"check", "--repo", repo, "--json=x for flag -" + marker},
 			{"report", "--repo", repo, "--ledger-dir", t.TempDir(), "--new-tasks=x for flag -" + marker},
@@ -4753,6 +4797,7 @@ func TestRound18FinalRegressions(t *testing.T) {
 }
 
 func TestRound19FinalRegressions(t *testing.T) {
+	t.Parallel()
 	repo := repoRootForTest(t)
 	loaded, err := LoadAndValidateFactory(repo)
 	if err != nil {
@@ -4809,10 +4854,7 @@ func TestRound19FinalRegressions(t *testing.T) {
 			}
 		}
 
-		bin := filepath.Join(t.TempDir(), "factoryctl-r19-bin")
-		if out, berr := exec.Command("go", "build", "-o", bin, ".").CombinedOutput(); berr != nil {
-			t.Fatalf("build subprocess binary: %v\n%s", berr, string(out))
-		}
+		bin := sharedFactoryctlBin(t)
 		rawScore, _ := json.Marshal(JudgeInput{
 			ProjectID: "proj", RootThreadID: "t-pos", RunID: "r1", Status: "completed",
 			RecordedAt: "2026-12-11T10:00:00Z", TaskFinishedAt: "2026-12-11T10:00:00Z",
@@ -5108,6 +5150,7 @@ func TestRound19FinalRegressions(t *testing.T) {
 }
 
 func TestRound20FinalRegressions(t *testing.T) {
+	t.Parallel()
 	repo := repoRootForTest(t)
 	loaded, err := LoadAndValidateFactory(repo)
 	if err != nil {
@@ -5191,10 +5234,7 @@ func TestRound20FinalRegressions(t *testing.T) {
 			t.Fatalf("P1-03: --args-from-env must reject non-allowlisted env var")
 		}
 
-		bin := filepath.Join(t.TempDir(), "factoryctl-r20-bin")
-		if out, berr := exec.Command("go", "build", "-o", bin, ".").CombinedOutput(); berr != nil {
-			t.Fatalf("build subprocess binary: %v\n%s", berr, string(out))
-		}
+		bin := sharedFactoryctlBin(t)
 		rawScore, _ := json.Marshal(JudgeInput{
 			ProjectID: "proj", RootThreadID: "t-eq", RunID: "r1", Status: "completed",
 			RecordedAt: "2026-12-11T10:00:00Z", TaskFinishedAt: "2026-12-11T10:00:00Z",
@@ -5483,6 +5523,7 @@ func TestRound20FinalRegressions(t *testing.T) {
 }
 
 func TestRound21FinalRegressions(t *testing.T) {
+	t.Parallel()
 	repo := repoRootForTest(t)
 	loaded, err := LoadAndValidateFactory(repo)
 	if err != nil {
@@ -5655,10 +5696,7 @@ func TestRound21FinalRegressions(t *testing.T) {
 		if err := run([]string{"score-record", "--repo", repo, "--ledger-dir", d1, "--remaining-budget=0", "--remaining-budget=1", "--judge-driver", "drv", "--judge-model", "mdl"}, bytes.NewReader(rawSimpleScore), &dupBudgetOut); err == nil {
 			t.Fatalf("P2-02 duplicate --remaining-budget must be rejected")
 		}
-		bin := filepath.Join(t.TempDir(), "factoryctl-r21-bin")
-		if out, berr := exec.Command("go", "build", "-o", bin, ".").CombinedOutput(); berr != nil {
-			t.Fatalf("build factoryctl: %v (%s)", berr, string(out))
-		}
+		bin := sharedFactoryctlBin(t)
 		for _, badArgs := range [][]string{
 			{"score-record", "--repo", repo, "--judge-driver=--ledger-dir", "--judge-model", "mdl"},
 			{"score-record", "--repo", repo, "--judge-driver", "--ledger-dri=" + d1, "--judge-model", "mdl"},
@@ -5960,6 +5998,7 @@ func TestRound21FinalRegressions(t *testing.T) {
 }
 
 func TestRound22FinalRegressions(t *testing.T) {
+	t.Parallel()
 	repo := repoRootForTest(t)
 	loaded, err := LoadAndValidateFactory(repo)
 	if err != nil {
@@ -6363,6 +6402,7 @@ func TestRound22FinalRegressions(t *testing.T) {
 }
 
 func TestRound23FinalRegressions(t *testing.T) {
+	t.Parallel()
 	repo := repoRootForTest(t)
 	loaded, err := LoadAndValidateFactory(repo)
 	if err != nil {
@@ -6955,6 +6995,7 @@ func TestRound23FinalRegressions(t *testing.T) {
 }
 
 func TestRound24FinalRegressions(t *testing.T) {
+	t.Parallel()
 	repo := repoRootForTest(t)
 	loaded, err := LoadAndValidateFactory(repo)
 	if err != nil {
@@ -7377,6 +7418,7 @@ func TestRound24FinalRegressions(t *testing.T) {
 }
 
 func TestRound25FinalRegressions(t *testing.T) {
+	t.Parallel()
 	repo := repoRootForTest(t)
 	loaded, err := LoadAndValidateFactory(repo)
 	if err != nil {
@@ -7850,6 +7892,7 @@ func TestRound25FinalRegressions(t *testing.T) {
 }
 
 func TestRound26FinalRegressions(t *testing.T) {
+	t.Parallel()
 	repo := repoRootForTest(t)
 	loaded, err := LoadAndValidateFactory(repo)
 	if err != nil {
@@ -8521,6 +8564,7 @@ func copyFactorySpec(t *testing.T) string {
 }
 
 func TestRound27FinalRegressions(t *testing.T) {
+	t.Parallel()
 	repo := repoRootForTest(t)
 	loaded, err := LoadAndValidateFactory(repo)
 	if err != nil {
@@ -9024,6 +9068,7 @@ func TestRound27FinalRegressions(t *testing.T) {
 }
 
 func TestRound28FinalRegressions(t *testing.T) {
+	t.Parallel()
 	loaded, err := LoadAndValidateFactory(repoRootForTest(t))
 	if err != nil {
 		t.Fatal(err)
@@ -9504,6 +9549,7 @@ func TestRound28FinalRegressions(t *testing.T) {
 }
 
 func TestRound29FinalRegressions(t *testing.T) {
+	t.Parallel()
 	loaded, err := LoadAndValidateFactory(repoRootForTest(t))
 	if err != nil {
 		t.Fatal(err)
@@ -9968,6 +10014,7 @@ func TestRound29FinalRegressions(t *testing.T) {
 }
 
 func TestValidateResultReviewContract(t *testing.T) {
+	t.Parallel()
 	repo := repoRootForTest(t)
 
 	validPayloads := []struct {
