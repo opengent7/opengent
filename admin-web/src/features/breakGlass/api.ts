@@ -3,6 +3,7 @@ import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 
 import { api } from "~/api/client";
 import { backoffPollInterval } from "~/api/polling";
+import { LIST_QUERY_GC_TIME_MS } from "~/api/queryClient";
 import { getSessionEpoch } from "~/features/auth/session";
 import { tenantKeys } from "~/features/tenants/api";
 
@@ -38,6 +39,7 @@ export function useBreakGlassGrants(tenantId: string, instanceId: string, cursor
         headers: { "X-OpenGent-Tenant": tenantId },
         query: { instance_id: instanceId, kind: "break_glass", page_size: 20, page_token: cursor },
       }),
+    gcTime: LIST_QUERY_GC_TIME_MS,
     refetchInterval: (query) =>
       backoffPollInterval(
         query.state.data?.items.some((grant) => ["pending", "active"].includes(grant.status))

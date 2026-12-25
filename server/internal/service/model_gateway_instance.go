@@ -245,6 +245,7 @@ func listProjectGatewayRoutesForProtocols(ctx context.Context, q *sqlc.Queries, 
 	}
 	var allowed []group
 	var providerIDs []string
+	seenProviders := map[string]struct{}{}
 	for _, g := range groups {
 		if !domain.ProjectAllowed(g.AllowedProjectIds, projectID) {
 			continue
@@ -254,7 +255,8 @@ func listProjectGatewayRoutesForProtocols(ctx context.Context, q *sqlc.Queries, 
 			return out, fmt.Errorf("decode members of route group %s: %w", g.RouteGroupID, err)
 		}
 		for _, m := range members {
-			if !slices.Contains(providerIDs, m.ProviderID) {
+			if _, seen := seenProviders[m.ProviderID]; !seen {
+				seenProviders[m.ProviderID] = struct{}{}
 				providerIDs = append(providerIDs, m.ProviderID)
 			}
 		}
@@ -271,6 +273,7 @@ func listProjectGatewayRoutesForProtocols(ctx context.Context, q *sqlc.Queries, 
 	if err != nil {
 		return out, err
 	}
+	catalog := newCatalogIndex(entries)
 	accounts, err := q.ListModelRouteAccounts(ctx, sqlc.ListModelRouteAccountsParams{TenantID: tenantID, ProviderIds: providerIDs})
 	if err != nil {
 		return out, err
@@ -299,7 +302,7 @@ func listProjectGatewayRoutesForProtocols(ctx context.Context, q *sqlc.Queries, 
 					return false
 				}
 				up := wire.Protocol(m.Protocol)
-				_, servedByCatalog := catalogServes(entries, m)
+				_, servedByCatalog := catalog.serves(m)
 				return servedByCatalog && (up == client || translate.Supported(client, up))
 			}) {
 				continue
@@ -447,7 +450,7 @@ func tenantAvailableGatewayProtocols(ctx context.Context, q *sqlc.Queries, tenan
 type tenantGatewayRouteIndex struct {
 	parsed       []parsedInstanceRouteGroup
 	providerByID map[string]sqlc.ListModelRouteProvidersRow
-	entries      []sqlc.ListModelRouteCatalogEntriesRow
+	catalog      catalogIndex
 }
 
 type parsedInstanceRouteGroup struct {
@@ -462,13 +465,15 @@ func loadTenantGatewayRouteIndex(ctx context.Context, q *sqlc.Queries, tenantID 
 	}
 	var parsed []parsedInstanceRouteGroup
 	var providerIDs []string
+	seenProviders := map[string]struct{}{}
 	for _, g := range groups {
 		var members []domain.RouteMember
 		if err := json.Unmarshal(g.MembersSnapshot, &members); err != nil {
 			return tenantGatewayRouteIndex{}, fmt.Errorf("decode members of route group %s: %w", g.RouteGroupID, err)
 		}
 		for _, m := range members {
-			if !slices.Contains(providerIDs, m.ProviderID) {
+			if _, seen := seenProviders[m.ProviderID]; !seen {
+				seenProviders[m.ProviderID] = struct{}{}
 				providerIDs = append(providerIDs, m.ProviderID)
 			}
 		}
@@ -485,6 +490,7 @@ func loadTenantGatewayRouteIndex(ctx context.Context, q *sqlc.Queries, tenantID 
 	if err != nil {
 		return tenantGatewayRouteIndex{}, err
 	}
+	catalog := newCatalogIndex(entries)
 	accounts, err := q.ListModelRouteAccounts(ctx, sqlc.ListModelRouteAccountsParams{TenantID: tenantID, ProviderIds: providerIDs})
 	if err != nil {
 		return tenantGatewayRouteIndex{}, err
@@ -499,7 +505,7 @@ func loadTenantGatewayRouteIndex(ctx context.Context, q *sqlc.Queries, tenantID 
 			providerByID[p.ID] = p
 		}
 	}
-	return tenantGatewayRouteIndex{parsed: parsed, providerByID: providerByID, entries: entries}, nil
+	return tenantGatewayRouteIndex{parsed: parsed, providerByID: providerByID, catalog: catalog}, nil
 }
 
 func (idx tenantGatewayRouteIndex) servesProtocol(g parsedInstanceRouteGroup, client wire.Protocol) bool {
@@ -512,7 +518,7 @@ func (idx tenantGatewayRouteIndex) servesProtocol(g parsedInstanceRouteGroup, cl
 			return false
 		}
 		up := wire.Protocol(m.Protocol)
-		_, servedByCatalog := catalogServes(idx.entries, m)
+		_, servedByCatalog := idx.catalog.serves(m)
 		return servedByCatalog && (up == client || translate.Supported(client, up))
 	})
 }

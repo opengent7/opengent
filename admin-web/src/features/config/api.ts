@@ -1,6 +1,7 @@
 import { queryOptions } from "@tanstack/react-query";
 
 import { api } from "~/api/client";
+import { LIST_QUERY_GC_TIME_MS } from "~/api/queryClient";
 import { tenantKeys } from "~/features/tenants/api";
 
 export const configKeys = {
@@ -110,6 +111,7 @@ export const egressRequestsQuery = (
         query: { ...filter, page_size: 50, page_token: cursor },
         headers: tenantHeaders(tenant),
       }),
+    gcTime: LIST_QUERY_GC_TIME_MS,
   });
 
 export const egressPendingCountQuery = (tenant: string) =>
@@ -147,4 +149,5 @@ export const egressBlocksQuery = (
         },
         headers: tenantHeaders(tenant),
       }),
+    gcTime: LIST_QUERY_GC_TIME_MS,
   });

@@ -7,6 +7,7 @@ import (
 	"log/slog"
 	"slices"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 
@@ -30,6 +31,7 @@ type fakeEgressInstance struct {
 }
 
 type fakeEgressSyncDB struct {
+	mu        sync.Mutex
 	nodes     []sqlc.ListEgressNodesRow
 	instances []fakeEgressInstance
 	hashes    map[string]string
@@ -37,10 +39,12 @@ type fakeEgressSyncDB struct {
 
 func (db *fakeEgressSyncDB) Exec(_ context.Context, query string, args ...any) (pgconn.CommandTag, error) {
 	if strings.Contains(query, "SetNodeEgressPolicyHash") {
+		db.mu.Lock()
 		if db.hashes == nil {
 			db.hashes = map[string]string{}
 		}
 		db.hashes[args[1].(string)] = args[2].(string)
+		db.mu.Unlock()
 		return pgconn.NewCommandTag("UPDATE 1"), nil
 	}
 	return pgconn.CommandTag{}, errors.New("unexpected exec: " + query)
@@ -185,11 +189,14 @@ func (s *fakeEgressSyncStore) WithScopeTx(_ context.Context, _ store.Scope, fn f
 func (s *fakeEgressSyncStore) Queries() *sqlc.Queries { return sqlc.New(s.db) }
 
 type recordingEgressSender struct {
+	mu   sync.Mutex
 	sent map[string]*tunnelv1.EgressPolicy
 	fail map[string]error
 }
 
 func (r *recordingEgressSender) SendControl(_ context.Context, targetID string, msg *tunnelv1.ControlMessage) error {
+	r.mu.Lock()
+	defer r.mu.Unlock()
 	if r.sent == nil {
 		r.sent = map[string]*tunnelv1.EgressPolicy{}
 	}

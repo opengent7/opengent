@@ -11,6 +11,7 @@ const isVitest = Boolean(process.env.VITEST);
 
 const jsdomTsTests = [
   "src/api/errors.test.ts",
+  "src/api/queryClient.test.ts",
   "src/features/auth/session.test.ts",
   "src/features/auth/ssoVerify.test.ts",
   "src/features/custom-images/schema.test.ts",
@@ -20,7 +21,9 @@ const jsdomTsTests = [
   "src/hooks/useCursorPage.test.ts",
   "src/hooks/useCursorPage.prop.test.ts",
   "src/i18n/i18n.test.ts",
+  "src/lib/scrollRestoration.test.ts",
   "src/lib/status.test.ts",
+  "src/router.test.ts",
   "src/theme/brand.test.ts",
   "src/theme/theme.test.ts",
 ];

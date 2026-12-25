@@ -9,6 +9,7 @@ import (
 
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgtype"
+	"golang.org/x/sync/errgroup"
 
 	"github.com/opengent7/opengent/server/internal/audit"
 	"github.com/opengent7/opengent/server/internal/domain"
@@ -30,16 +31,27 @@ type IdleDrainer interface {
 
 var errIdleDrainHolderLost = errors.New("idle drain holder ownership lost")
 
-const idleBatch = 500
+const (
+	idleBatch        = 500
+	idleCheckTimeout = 30 * time.Second
+)
 
 type IdleService struct {
-	store    Store
-	queue    *lifecycle.Queue
-	activity ActivityReader
-	drainer  IdleDrainer
-	audit    *audit.Recorder
-	logger   *slog.Logger
-	waker    ScheduledWaker
+	store        Store
+	queue        *lifecycle.Queue
+	activity     ActivityReader
+	drainer      IdleDrainer
+	audit        *audit.Recorder
+	logger       *slog.Logger
+	waker        ScheduledWaker
+	checkTimeout time.Duration
+}
+
+func (s *IdleService) effectiveCheckTimeout() time.Duration {
+	if s.checkTimeout > 0 {
+		return s.checkTimeout
+	}
+	return idleCheckTimeout
 }
 
 func NewIdleService(s Store, q *lifecycle.Queue, a ActivityReader, rec *audit.Recorder, logger *slog.Logger) *IdleService {
@@ -79,6 +91,7 @@ func (s *IdleService) SetScheduledWaker(w ScheduledWaker) { s.waker = w }
 
 func (s *IdleService) SweepIdle(ctx context.Context, now time.Time) error {
 	wakeErr := s.wakeScheduled(ctx, now)
+	cache := newSweepLifecycleCache(s.store)
 	arg := sqlc.ListIdleCandidatesParams{
 		Cutoff: ts(now.Add(-domain.MinIdleTimeoutMinutes * time.Minute)), MaxRows: idleBatch,
 	}
@@ -92,13 +105,27 @@ func (s *IdleService) SweepIdle(ctx context.Context, now time.Time) error {
 		if err != nil {
 			return errors.Join(wakeErr, fmt.Errorf("list idle candidates: %w", err))
 		}
+		var g errgroup.Group
+		g.SetLimit(sweeperConcurrency)
 		for _, inst := range candidates {
-			if err := ctx.Err(); err != nil {
-				return errors.Join(wakeErr, err)
+			if ctx.Err() != nil {
+				break
 			}
-			if err := s.check(ctx, inst, now); err != nil {
-				s.logger.WarnContext(ctx, "idle check failed", "instance_id", inst.ID, "tenant_id", inst.TenantID, "error", err)
+			if domain.IsEphemeral(inst.DataClass) {
+				continue
 			}
+			g.Go(func() error {
+				ictx, cancel := context.WithTimeout(ctx, s.effectiveCheckTimeout())
+				defer cancel()
+				if err := s.checkWithCache(ictx, inst, now, cache); err != nil {
+					s.logger.WarnContext(ctx, "idle check failed", "instance_id", inst.ID, "tenant_id", inst.TenantID, "error", err)
+				}
+				return nil
+			})
+		}
+		_ = g.Wait()
+		if err := ctx.Err(); err != nil {
+			return errors.Join(wakeErr, err)
 		}
 		if len(candidates) < idleBatch {
 			return wakeErr
@@ -139,16 +166,28 @@ func (s *IdleService) advanceIdleFromLastWork(ctx context.Context, scope store.S
 }
 
 func (s *IdleService) check(ctx context.Context, inst sqlc.AgentInstance, now time.Time) error {
+	return s.checkWithCache(ctx, inst, now, nil)
+}
+
+func (s *IdleService) checkWithCache(ctx context.Context, inst sqlc.AgentInstance, now time.Time, cache *sweepLifecycleCache) error {
 	if domain.IsEphemeral(inst.DataClass) {
 		return nil
 	}
 	scope := store.Scope{TenantID: inst.TenantID}
-	var policy domain.Lifecycle
-	if err := s.store.WithScope(ctx, scope, func(q *sqlc.Queries) error {
-		var err error
-		policy, err = instanceLifecycle(ctx, q, inst)
-		return err
-	}); err != nil {
+	var (
+		policy domain.Lifecycle
+		err    error
+	)
+	if cache != nil {
+		policy, err = cache.forInstance(ctx, inst)
+	} else {
+		err = s.store.WithScope(ctx, scope, func(q *sqlc.Queries) error {
+			var perr error
+			policy, perr = instanceLifecycle(ctx, q, inst)
+			return perr
+		})
+	}
+	if err != nil {
 		return err
 	}
 	at := HibernateAt(inst, policy)
@@ -298,13 +337,24 @@ func (s *IdleService) wakeScheduled(ctx context.Context, now time.Time) error {
 	}); err != nil {
 		return fmt.Errorf("list scheduled wakes: %w", err)
 	}
+	var g errgroup.Group
+	g.SetLimit(sweeperConcurrency)
 	for _, d := range due {
-		if err := s.waker.WakeForSchedule(ctx, d.TenantID, d.ID); err != nil {
-			s.logger.WarnContext(ctx, "scheduled wake failed", "instance_id", d.ID, "tenant_id", d.TenantID, "error", err)
-			continue
+		if ctx.Err() != nil {
+			break
 		}
-		s.logger.InfoContext(ctx, "woke instance for a scheduled task", "instance_id", d.ID, "tenant_id", d.TenantID)
+		g.Go(func() error {
+			wctx, cancel := context.WithTimeout(ctx, s.effectiveCheckTimeout())
+			defer cancel()
+			if err := s.waker.WakeForSchedule(wctx, d.TenantID, d.ID); err != nil {
+				s.logger.WarnContext(ctx, "scheduled wake failed", "instance_id", d.ID, "tenant_id", d.TenantID, "error", err)
+				return nil
+			}
+			s.logger.InfoContext(ctx, "woke instance for a scheduled task", "instance_id", d.ID, "tenant_id", d.TenantID)
+			return nil
+		})
 	}
+	_ = g.Wait()
 	return nil
 }
 

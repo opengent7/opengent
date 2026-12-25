@@ -2,6 +2,7 @@ import { infiniteQueryOptions, queryOptions } from "@tanstack/react-query";
 
 import { api } from "~/api/client";
 import { backoffPollInterval } from "~/api/polling";
+import { LIST_QUERY_GC_TIME_MS } from "~/api/queryClient";
 import { isTransitional } from "~/features/instances/actions";
 import { tenantKeys } from "~/features/tenants/api";
 
@@ -43,6 +44,7 @@ export const instancesQuery = (tenant: string, f: InstanceFilters) =>
         },
         signal,
       }),
+    gcTime: LIST_QUERY_GC_TIME_MS,
     placeholderData: (previous, query) => (query?.queryKey[1] === tenant ? previous : undefined),
     refetchInterval: (q) =>
       backoffPollInterval(

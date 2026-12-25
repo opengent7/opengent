@@ -6,6 +6,7 @@ import { RotateCcwIcon, SearchIcon, UsersIcon, XIcon } from "~/components/icons"
 import { useTranslation } from "react-i18next";
 
 import { api } from "~/api/client";
+import { LIST_QUERY_GC_TIME_MS } from "~/api/queryClient";
 import { DataTable } from "~/components/DataTable";
 import { FilterSelect } from "~/components/FilterSelect";
 import { PageHeader } from "~/components/PageHeader";
@@ -57,6 +58,7 @@ export function PlatformUsersPage({ search }: PlatformUsersPageProps) {
           page_token: search.cursor,
         },
       }),
+    gcTime: LIST_QUERY_GC_TIME_MS,
     placeholderData: keepPreviousData,
   });
   const pagination = useCursorPage(

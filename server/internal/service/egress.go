@@ -14,6 +14,7 @@ import (
 	"time"
 
 	"github.com/jackc/pgx/v5"
+	"golang.org/x/sync/errgroup"
 
 	"github.com/opengent7/opengent/server/internal/agentartifact"
 	"github.com/opengent7/opengent/server/internal/audit"
@@ -49,6 +50,14 @@ type EgressService struct {
 	platformDriver    PlatformEgressDriver
 	platformAddrs     func(entry string) (PlatformAddrs, error)
 	platformSyncLocks sync.Map
+	sendTimeout       time.Duration
+}
+
+func (s *EgressService) effectiveSendTimeout() time.Duration {
+	if s.sendTimeout > 0 {
+		return s.sendTimeout
+	}
+	return egressSendTimeout
 }
 
 func (s *EgressService) SetAgentPackageRegistry(registry string) { s.npmRegistry = registry }
@@ -409,93 +418,497 @@ func egressInstanceStates() []string {
 	return append(domain.RunningStates(), string(domain.StateReclaiming))
 }
 
-const nodeHeartbeatGrace = 2 * time.Minute
+const (
+	nodeHeartbeatGrace    = 2 * time.Minute
+	egressSyncConcurrency = 32
+	egressSendTimeout     = 10 * time.Second
+)
+
+type egressPlatformSnapshot struct {
+	overrides      []sqlc.RuntimeCliOverride
+	pkgSettings    domain.AgentPackageSettings
+	agents         []sqlc.AgentDefinition
+	versions       []sqlc.AgentVersion
+	overrideBlocks map[string]domain.AgentBuildBlocks
+}
+
+type egressTenantSnapshot struct {
+	tenantRules  []domain.EgressRule
+	projectRules map[string][]domain.EgressRule
+	domains      []string
+	err          error
+}
+
+type egressRuleCacheKey struct {
+	tenantID              string
+	projectID             string
+	stripPrivateCIDRAllow bool
+}
+
+type egressSweepCache struct {
+	svc *EgressService
+	now time.Time
+
+	platformLoaded bool
+	platform       egressPlatformSnapshot
+	platformErr    error
+
+	tenants map[string]*egressTenantSnapshot
+
+	rulesMu sync.RWMutex
+	rules   map[egressRuleCacheKey]*tunnelv1.EgressRules
+}
+
+func newEgressSweepCache(svc *EgressService, now time.Time) *egressSweepCache {
+	return &egressSweepCache{
+		svc:     svc,
+		now:     now,
+		tenants: map[string]*egressTenantSnapshot{},
+		rules:   map[egressRuleCacheKey]*tunnelv1.EgressRules{},
+	}
+}
+
+func (c *egressSweepCache) preloadPlatform(ctx context.Context) {
+	if c.platformLoaded {
+		return
+	}
+	c.platformLoaded = true
+	c.platformErr = c.svc.store.WithScope(ctx, store.Scope{Platform: true}, func(q *sqlc.Queries) error {
+		overrides, err := q.ListRuntimeCLIOverrides(ctx)
+		if err != nil {
+			return err
+		}
+		rawSettings, err := q.GetAgentPackageSettings(ctx)
+		if err != nil {
+			return err
+		}
+		pkgSettings, err := domain.ParseAgentPackageSettings(rawSettings)
+		if err != nil {
+			return err
+		}
+		agents, err := q.ListAgentDefinitions(ctx)
+		if err != nil {
+			return err
+		}
+		versions, err := q.ListAllAgentVersions(ctx)
+		if err != nil {
+			return err
+		}
+		c.platform = egressPlatformSnapshot{
+			overrides:      overrides,
+			pkgSettings:    pkgSettings,
+			agents:         agents,
+			versions:       versions,
+			overrideBlocks: applyOverrideBlocks(agents, versions, overrides),
+		}
+		return nil
+	})
+}
+
+func (c *egressSweepCache) preloadTenants(ctx context.Context, tenantProjects map[string][]string) {
+	if len(tenantProjects) == 0 {
+		return
+	}
+	c.preloadPlatform(ctx)
+
+	var (
+		mu sync.Mutex
+		g  errgroup.Group
+	)
+	g.SetLimit(egressSyncConcurrency)
+	for tenantID, projects := range tenantProjects {
+		if ctx.Err() != nil {
+			break
+		}
+		sort.Strings(projects)
+		g.Go(func() error {
+			snap := c.loadTenant(ctx, tenantID, projects)
+			mu.Lock()
+			c.tenants[tenantID] = snap
+			mu.Unlock()
+			return nil
+		})
+	}
+	_ = g.Wait()
+}
+
+func (c *egressSweepCache) loadTenant(ctx context.Context, tenantID string, projects []string) *egressTenantSnapshot {
+	snap := &egressTenantSnapshot{projectRules: map[string][]domain.EgressRule{}}
+	snap.err = c.svc.store.WithScope(ctx, store.Scope{TenantID: tenantID}, func(q *sqlc.Queries) error {
+		rows, err := q.ListEgressRulesForProjects(ctx, sqlc.ListEgressRulesForProjectsParams{
+			TenantID:   tenantID,
+			ProjectIds: projects,
+		})
+		if err != nil {
+			return err
+		}
+		domains, err := c.svc.enabledPresetDomainsWithCache(ctx, q, tenantID, c)
+		if err != nil {
+			return err
+		}
+		snap.domains = domains
+		for _, r := range rows {
+			rule := ruleFromRow(r)
+			if !r.ProjectID.Valid {
+				snap.tenantRules = append(snap.tenantRules, rule)
+			} else {
+				pid := r.ProjectID.String
+				snap.projectRules[pid] = append(snap.projectRules[pid], rule)
+			}
+		}
+		return nil
+	})
+	return snap
+}
+
+func (c *egressSweepCache) compiledRules(tenantID, projectID string, stripPrivateCIDRAllow bool) (*tunnelv1.EgressRules, error) {
+	key := egressRuleCacheKey{
+		tenantID:              tenantID,
+		projectID:             projectID,
+		stripPrivateCIDRAllow: stripPrivateCIDRAllow,
+	}
+	c.rulesMu.RLock()
+	cached, ok := c.rules[key]
+	c.rulesMu.RUnlock()
+	if ok {
+		return cached, nil
+	}
+
+	snap, exists := c.tenants[tenantID]
+	if !exists {
+		return nil, fmt.Errorf("egress policy for %s: tenant snapshot not loaded", tenantID)
+	}
+	if snap.err != nil {
+		return nil, fmt.Errorf("egress policy for %s: %w", tenantID, snap.err)
+	}
+
+	rules := make([]domain.EgressRule, 0, len(c.svc.platform)+len(snap.tenantRules)+len(snap.projectRules[projectID]))
+	rules = append(rules, c.svc.platform...)
+	for _, r := range snap.tenantRules {
+		if stripPrivateCIDRAllow && r.Private() {
+			continue
+		}
+		rules = append(rules, r)
+	}
+	for _, r := range snap.projectRules[projectID] {
+		if stripPrivateCIDRAllow && r.Private() {
+			continue
+		}
+		rules = append(rules, r)
+	}
+	policy := domain.BuildEgressPolicy(rules, snap.domains, c.now)
+	deadline := c.now.Add(55 * time.Second)
+	for i := range policy.Rules {
+		rule := &policy.Rules[i]
+		if rule.Action == egress.ActionAllow && (rule.ExpiresAt.IsZero() || rule.ExpiresAt.After(deadline)) {
+			rule.ExpiresAt = deadline
+		}
+	}
+	proto := policyProto(policy)
+
+	c.rulesMu.Lock()
+	if existing, found := c.rules[key]; found {
+		c.rulesMu.Unlock()
+		return existing, nil
+	}
+	c.rules[key] = proto
+	c.rulesMu.Unlock()
+	return proto, nil
+}
+
+func (c *egressSweepCache) buildNodePolicy(insts []sqlc.ListNodeEgressInstancesRow, stripPrivateCIDRAllow bool) (*tunnelv1.EgressPolicy, error) {
+	msg := &tunnelv1.EgressPolicy{
+		Instances: make([]*tunnelv1.EgressInstance, 0, len(insts)),
+		Policies:  map[string]*tunnelv1.EgressRules{},
+	}
+	for _, in := range insts {
+		key := in.TenantID + "/" + in.ProjectID
+		msg.Instances = append(msg.Instances, &tunnelv1.EgressInstance{
+			InstanceId: in.ID, TenantId: in.TenantID, ProjectId: in.ProjectID, Policy: key,
+		})
+		if _, ok := msg.Policies[key]; !ok {
+			compiled, err := c.compiledRules(in.TenantID, in.ProjectID, stripPrivateCIDRAllow)
+			if err != nil {
+				return nil, err
+			}
+			msg.Policies[key] = compiled
+		}
+	}
+	sort.Slice(msg.Instances, func(i, j int) bool { return msg.Instances[i].InstanceId < msg.Instances[j].InstanceId })
+	raw, err := json.Marshal(struct {
+		I any `json:"i"`
+		P any `json:"p"`
+	}{I: msg.Instances, P: sortedPolicies(msg.Policies)})
+	if err != nil {
+		return nil, err
+	}
+	sum := sha256.Sum256(raw)
+	msg.Version = hex.EncodeToString(sum[:16])
+	return msg, nil
+}
+
+func (s *EgressService) enabledPresetDomainsWithCache(ctx context.Context, q *sqlc.Queries, tenantID string, cache *egressSweepCache) ([]string, error) {
+	settings, err := q.ListEgressPresetSettings(ctx, tenantID)
+	if err != nil {
+		return nil, err
+	}
+	enabled := make(map[string]bool, len(settings))
+	for _, st := range settings {
+		enabled[st.Preset] = st.Enabled
+	}
+	var domains []string
+	for _, preset := range domain.EgressPresets {
+		isEnabled := true
+		if e, ok := enabled[preset.Key]; ok {
+			isEnabled = e
+		}
+		if !isEnabled {
+			continue
+		}
+		v := EgressPresetView{Key: preset.Key, Enabled: true, Domains: slices.Clone(preset.Domains)}
+		if preset.Key == domain.PresetModelProviders {
+			providers, err := q.ListModelProviderEndpoints(ctx, tenantID)
+			if err != nil {
+				return nil, err
+			}
+			for _, provider := range providers {
+				if !domain.ModelProviderReachedDirectly(provider.CredentialMode, s.substitution) {
+					continue
+				}
+				if d := domain.ModelProviderDomain(provider.Type, provider.BaseUrl); d != "" && !slices.Contains(v.Domains, d) {
+					v.Domains = append(v.Domains, d)
+				}
+			}
+		}
+		if preset.Key == domain.PresetAgentPackages {
+			if err := s.agentPackageDomainsWithPlatform(ctx, q, tenantID, &v, cache); err != nil {
+				return nil, err
+			}
+		}
+		domains = append(domains, v.Domains...)
+	}
+	return domains, nil
+}
+
+func (s *EgressService) agentPackageDomainsWithPlatform(ctx context.Context, q *sqlc.Queries, tenantID string, v *EgressPresetView, cache *egressSweepCache) error {
+	if cache.platformErr != nil {
+		return cache.platformErr
+	}
+	registry := s.npmRegistry
+	if registry == "" {
+		registry = DefaultNPMRegistry
+	}
+	rawTenantPolicy, err := q.GetTenantAgentPackagePolicy(ctx, tenantID)
+	if err != nil {
+		return err
+	}
+	tenantPolicy, err := domain.ParseTenantAgentPackagePolicy(rawTenantPolicy)
+	if err != nil {
+		return err
+	}
+	managed := domain.EffectiveAgentCLISource(cache.platform.pkgSettings, tenantPolicy) == domain.AgentCLISourceManaged
+	hosts, err := deliveryPackageDomainsWithPlatform(ctx, q, tenantID, registry, cache.platform, managed)
+	if err != nil {
+		return err
+	}
+	for _, host := range hosts {
+		if !slices.Contains(v.Domains, host) {
+			v.Domains = append(v.Domains, host)
+		}
+	}
+	return nil
+}
 
 func (s *EgressService) SyncEgress(ctx context.Context, now time.Time) error {
 	if s.nodes == nil {
 		return nil
 	}
-	var syncErrors []error
-	var nodes []sqlc.ListEgressNodesRow
-	if err := s.store.WithScope(ctx, store.Scope{Platform: true}, func(q *sqlc.Queries) error {
-		var err error
-		nodes, err = q.ListEgressNodes(ctx, ts(now.Add(-nodeHeartbeatGrace)))
-		return err
-	}); err != nil {
-		syncErrors = append(syncErrors, fmt.Errorf("list egress nodes: %w", err))
-	} else {
-		for _, n := range nodes {
-			if err := s.syncNode(ctx, n, now); err != nil {
-				s.logger.WarnContext(ctx, "egress policy sync failed", "node_id", n.ID, "error", err)
-				syncErrors = append(syncErrors, fmt.Errorf("sync egress policy for node %s: %w", n.ID, err))
-			}
+	var (
+		errMu      sync.Mutex
+		syncErrors []error
+	)
+	addErr := func(err error) {
+		if err == nil {
+			return
 		}
-	}
-	if err := s.syncTunnelInstances(ctx, now); err != nil {
+		errMu.Lock()
 		syncErrors = append(syncErrors, err)
+		errMu.Unlock()
 	}
-	return errors.Join(syncErrors...)
-}
 
-func (s *EgressService) syncTunnelInstances(ctx context.Context, now time.Time) error {
-	var rows []sqlc.ListTunnelEgressInstancesRow
-	if err := s.store.WithScope(ctx, store.Scope{Platform: true}, func(q *sqlc.Queries) error {
-		var err error
-		rows, err = q.ListTunnelEgressInstances(ctx, egressInstanceStates())
-		return err
-	}); err != nil {
-		return fmt.Errorf("list tunnel egress instances: %w", err)
-	}
-	if len(rows) == 0 {
+	var (
+		nodes      []sqlc.ListEgressNodesRow
+		nodesErr   error
+		tunnelRows []sqlc.ListTunnelEgressInstancesRow
+		tunnelErr  error
+	)
+	var listGroup errgroup.Group
+	listGroup.Go(func() error {
+		nodesErr = s.store.WithScope(ctx, store.Scope{Platform: true}, func(q *sqlc.Queries) error {
+			var err error
+			nodes, err = q.ListEgressNodes(ctx, ts(now.Add(-nodeHeartbeatGrace)))
+			return err
+		})
 		return nil
+	})
+	listGroup.Go(func() error {
+		tunnelErr = s.store.WithScope(ctx, store.Scope{Platform: true}, func(q *sqlc.Queries) error {
+			var err error
+			tunnelRows, err = q.ListTunnelEgressInstances(ctx, egressInstanceStates())
+			return err
+		})
+		return nil
+	})
+	_ = listGroup.Wait()
+
+	if nodesErr != nil {
+		addErr(fmt.Errorf("list egress nodes: %w", nodesErr))
 	}
-	insts := make([]sqlc.ListNodeEgressInstancesRow, 0, len(rows))
-	for _, r := range rows {
-		insts = append(insts, sqlc.ListNodeEgressInstancesRow(r))
+	if tunnelErr != nil {
+		addErr(fmt.Errorf("list tunnel egress instances: %w", tunnelErr))
 	}
-	all, err := s.nodePolicy(ctx, insts, now, true)
-	if err != nil {
-		return err
-	}
-	var syncErrors []error
-	for _, in := range all.GetInstances() {
-		msg := &tunnelv1.EgressPolicy{
-			Version: all.GetVersion(), Instances: []*tunnelv1.EgressInstance{in},
-			Policies: map[string]*tunnelv1.EgressRules{in.GetPolicy(): all.GetPolicies()[in.GetPolicy()]},
-		}
-		if err := s.nodes.SendControl(ctx, in.GetInstanceId(), &tunnelv1.ControlMessage{Payload: &tunnelv1.ControlMessage_EgressPolicy{EgressPolicy: msg}}); err != nil {
-			s.logger.DebugContext(ctx, "egress policy not delivered to instance tunnel", "instance_id", in.GetInstanceId(), "error", err)
-			if tunnel.IsOfflineBeforeSend(err) {
+
+	nodeInsts := make([][]sqlc.ListNodeEgressInstancesRow, len(nodes))
+	nodeInstErrs := make([]error, len(nodes))
+	if nodesErr == nil && len(nodes) > 0 {
+		var fetchGroup errgroup.Group
+		fetchGroup.SetLimit(egressSyncConcurrency)
+		for i, n := range nodes {
+			if ctx.Err() != nil {
+				nodeInstErrs[i] = ctx.Err()
 				continue
 			}
-			syncErrors = append(syncErrors, fmt.Errorf("send egress policy to instance %s: %w", in.GetInstanceId(), err))
+			fetchGroup.Go(func() error {
+				err := s.store.WithScope(ctx, store.Scope{Platform: true}, func(q *sqlc.Queries) error {
+					var qerr error
+					nodeInsts[i], qerr = q.ListNodeEgressInstances(ctx, sqlc.ListNodeEgressInstancesParams{
+						NodeID: text(n.ID), States: egressInstanceStates(),
+					})
+					return qerr
+				})
+				nodeInstErrs[i] = err
+				return nil
+			})
+		}
+		_ = fetchGroup.Wait()
+	}
+
+	tenantProjects := map[string][]string{}
+	tenantProjectSet := map[string]map[string]struct{}{}
+	recordProject := func(tenantID, projectID string) {
+		set := tenantProjectSet[tenantID]
+		if set == nil {
+			set = map[string]struct{}{}
+			tenantProjectSet[tenantID] = set
+		}
+		if _, ok := set[projectID]; !ok {
+			set[projectID] = struct{}{}
+			tenantProjects[tenantID] = append(tenantProjects[tenantID], projectID)
 		}
 	}
-	return errors.Join(syncErrors...)
-}
+	for i := range nodes {
+		if nodeInstErrs[i] != nil {
+			continue
+		}
+		for _, in := range nodeInsts[i] {
+			recordProject(in.TenantID, in.ProjectID)
+		}
+	}
+	if tunnelErr == nil {
+		for _, r := range tunnelRows {
+			recordProject(r.TenantID, r.ProjectID)
+		}
+	}
 
-func (s *EgressService) syncNode(ctx context.Context, n sqlc.ListEgressNodesRow, now time.Time) error {
-	var insts []sqlc.ListNodeEgressInstancesRow
-	if err := s.store.WithScope(ctx, store.Scope{Platform: true}, func(q *sqlc.Queries) error {
-		var err error
-		insts, err = q.ListNodeEgressInstances(ctx, sqlc.ListNodeEgressInstancesParams{NodeID: text(n.ID), States: egressInstanceStates()})
-		return err
-	}); err != nil {
-		return err
+	cache := newEgressSweepCache(s, now)
+	cache.preloadTenants(ctx, tenantProjects)
+
+	var sendGroup errgroup.Group
+	sendGroup.SetLimit(egressSyncConcurrency)
+
+	if nodesErr == nil {
+		for i, n := range nodes {
+			if nodeInstErrs[i] != nil {
+				s.logger.WarnContext(ctx, "egress policy sync failed", "node_id", n.ID, "error", nodeInstErrs[i])
+				addErr(fmt.Errorf("sync egress policy for node %s: %w", n.ID, nodeInstErrs[i]))
+				continue
+			}
+			if ctx.Err() != nil {
+				addErr(fmt.Errorf("sync egress policy for node %s: %w", n.ID, ctx.Err()))
+				continue
+			}
+			msg, err := cache.buildNodePolicy(nodeInsts[i], n.TenantID == ids.PoolTenant)
+			if err != nil {
+				s.logger.WarnContext(ctx, "egress policy sync failed", "node_id", n.ID, "error", err)
+				addErr(fmt.Errorf("sync egress policy for node %s: %w", n.ID, err))
+				continue
+			}
+			if msg.Version == n.EgressPolicyHash {
+				continue
+			}
+			sendGroup.Go(func() error {
+				tctx, cancel := context.WithTimeout(ctx, s.effectiveSendTimeout())
+				defer cancel()
+				if err := s.nodes.SendControl(tctx, n.ID, &tunnelv1.ControlMessage{
+					Payload: &tunnelv1.ControlMessage_EgressPolicy{EgressPolicy: msg},
+				}); err != nil {
+					err = fmt.Errorf("send egress policy: %w", err)
+					s.logger.WarnContext(ctx, "egress policy sync failed", "node_id", n.ID, "error", err)
+					addErr(fmt.Errorf("sync egress policy for node %s: %w", n.ID, err))
+					return nil
+				}
+				if err := s.store.WithScope(tctx, store.Scope{TenantID: n.TenantID}, func(q *sqlc.Queries) error {
+					return q.SetNodeEgressPolicyHash(tctx, sqlc.SetNodeEgressPolicyHashParams{
+						TenantID: n.TenantID, ID: n.ID, EgressPolicyHash: msg.Version,
+					})
+				}); err != nil {
+					s.logger.WarnContext(ctx, "egress policy sync failed", "node_id", n.ID, "error", err)
+					addErr(fmt.Errorf("sync egress policy for node %s: %w", n.ID, err))
+				}
+				return nil
+			})
+		}
 	}
-	msg, err := s.nodePolicy(ctx, insts, now, n.TenantID == ids.PoolTenant)
-	if err != nil {
-		return err
+
+	if tunnelErr == nil && len(tunnelRows) > 0 {
+		insts := make([]sqlc.ListNodeEgressInstancesRow, 0, len(tunnelRows))
+		for _, r := range tunnelRows {
+			insts = append(insts, sqlc.ListNodeEgressInstancesRow(r))
+		}
+		all, err := cache.buildNodePolicy(insts, true)
+		if err != nil {
+			addErr(err)
+		} else {
+			for _, in := range all.GetInstances() {
+				if ctx.Err() != nil {
+					addErr(fmt.Errorf("send egress policy to instance %s: %w", in.GetInstanceId(), ctx.Err()))
+					continue
+				}
+				msg := &tunnelv1.EgressPolicy{
+					Version:   all.GetVersion(),
+					Instances: []*tunnelv1.EgressInstance{in},
+					Policies:  map[string]*tunnelv1.EgressRules{in.GetPolicy(): all.GetPolicies()[in.GetPolicy()]},
+				}
+				sendGroup.Go(func() error {
+					tctx, cancel := context.WithTimeout(ctx, s.effectiveSendTimeout())
+					defer cancel()
+					if err := s.nodes.SendControl(tctx, in.GetInstanceId(), &tunnelv1.ControlMessage{
+						Payload: &tunnelv1.ControlMessage_EgressPolicy{EgressPolicy: msg},
+					}); err != nil {
+						s.logger.DebugContext(ctx, "egress policy not delivered to instance tunnel", "instance_id", in.GetInstanceId(), "error", err)
+						if tunnel.IsOfflineBeforeSend(err) {
+							return nil
+						}
+						addErr(fmt.Errorf("send egress policy to instance %s: %w", in.GetInstanceId(), err))
+					}
+					return nil
+				})
+			}
+		}
 	}
-	if msg.Version == n.EgressPolicyHash {
-		return nil
-	}
-	if err := s.nodes.SendControl(ctx, n.ID, &tunnelv1.ControlMessage{Payload: &tunnelv1.ControlMessage_EgressPolicy{EgressPolicy: msg}}); err != nil {
-		return fmt.Errorf("send egress policy: %w", err)
-	}
-	return s.store.WithScope(ctx, store.Scope{TenantID: n.TenantID}, func(q *sqlc.Queries) error {
-		return q.SetNodeEgressPolicyHash(ctx, sqlc.SetNodeEgressPolicyHashParams{TenantID: n.TenantID, ID: n.ID, EgressPolicyHash: msg.Version})
-	})
+
+	_ = sendGroup.Wait()
+	return errors.Join(syncErrors...)
 }
 
 const egressSyncAdvisoryKey = "opengent.egress_sync"
@@ -716,15 +1129,37 @@ func (s *EgressService) BuildEgressRules(ctx context.Context, tenantID, projectI
 }
 
 func deliveryPackageDomains(ctx context.Context, q *sqlc.Queries, tenantID, registry string, rows []sqlc.RuntimeCliOverride, managed bool) ([]string, error) {
+	catalog, err := loadAgentDeliveryCatalog(ctx, q, tenantID, rows)
+	if err != nil {
+		return nil, err
+	}
+	return deliveryPackageDomainsWithCatalog(ctx, q, tenantID, registry, rows, catalog, managed)
+}
+
+func deliveryPackageDomainsWithPlatform(ctx context.Context, q *sqlc.Queries, tenantID, registry string, platform egressPlatformSnapshot, managed bool) ([]string, error) {
+	tenantAgents, err := q.ListTenantAgents(ctx, tenantID)
+	if err != nil {
+		return nil, err
+	}
+	byAgent := make(map[string]sqlc.TenantAgent, len(tenantAgents))
+	for _, row := range tenantAgents {
+		byAgent[row.AgentID] = row
+	}
+	catalog := agentDeliveryCatalog{
+		agents:         platform.agents,
+		versions:       platform.versions,
+		byAgent:        byAgent,
+		overrideBlocks: platform.overrideBlocks,
+	}
+	return deliveryPackageDomainsWithCatalog(ctx, q, tenantID, registry, platform.overrides, catalog, managed)
+}
+
+func deliveryPackageDomainsWithCatalog(ctx context.Context, q *sqlc.Queries, tenantID, registry string, rows []sqlc.RuntimeCliOverride, catalog agentDeliveryCatalog, managed bool) ([]string, error) {
 	providers, err := q.ListTenantProviders(ctx, tenantID)
 	if err != nil {
 		return nil, err
 	}
 	runtimes, err := q.ListEgressPackageRuntimes(ctx, tenantID)
-	if err != nil {
-		return nil, err
-	}
-	catalog, err := loadAgentDeliveryCatalog(ctx, q, tenantID, rows)
 	if err != nil {
 		return nil, err
 	}
