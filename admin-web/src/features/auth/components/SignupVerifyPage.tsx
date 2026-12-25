@@ -14,6 +14,29 @@ import { verifySignup } from "~/features/auth/session";
 import { useStripLocationHash } from "~/features/auth/ssoRedirect";
 import { meKeys } from "~/features/auth/api";
 
+async function runSignupVerify(args: {
+  token: string;
+  queryClient: ReturnType<typeof useQueryClient>;
+  navigate: ReturnType<typeof useNavigate>;
+  setPending: (v: boolean) => void;
+  setError: (err: unknown) => void;
+  setBusy: (v: boolean) => void;
+}): Promise<void> {
+  try {
+    const result = await verifySignup(args.token);
+    if (result.status === "pending_approval") args.setPending(true);
+    else {
+      args.queryClient.removeQueries({ queryKey: meKeys.all });
+      await args.navigate({ to: "/t/$tenantSlug", params: { tenantSlug: result.tenant_slug } });
+    }
+  } catch (err) {
+    if (err instanceof Error && err.name === "StaleAuthAttemptError") return;
+    args.setError(err);
+  } finally {
+    args.setBusy(false);
+  }
+}
+
 export function SignupVerifyPage() {
   const { t } = useTranslation("auth");
   const navigate = useNavigate();
@@ -27,19 +50,14 @@ export function SignupVerifyPage() {
     if (!token || busy || pending) return;
     setBusy(true);
     setError(null);
-    try {
-      const result = await verifySignup(token);
-      if (result.status === "pending_approval") setPending(true);
-      else {
-        queryClient.removeQueries({ queryKey: meKeys.all });
-        await navigate({ to: "/t/$tenantSlug", params: { tenantSlug: result.tenant_slug } });
-      }
-    } catch (err) {
-      if (err instanceof Error && err.name === "StaleAuthAttemptError") return;
-      setError(err);
-    } finally {
-      setBusy(false);
-    }
+    await runSignupVerify({
+      token,
+      queryClient,
+      navigate,
+      setPending,
+      setError,
+      setBusy,
+    });
   }
   return (
     <AuthLayout>

@@ -41,8 +41,9 @@ function SignupCard() {
   });
   const submit = form.handleSubmit(async (values) => {
     setError(null);
+    const locale = matchLocale(i18n.language) ?? "zh-CN";
     try {
-      await api.auth.signup({ body: { ...values, locale: matchLocale(i18n.language) ?? "zh-CN" } });
+      await api.auth.signup({ body: { ...values, locale } });
       form.reset();
       setSent(true);
     } catch (err) {

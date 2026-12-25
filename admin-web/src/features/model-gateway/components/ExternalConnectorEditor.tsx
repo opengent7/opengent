@@ -344,6 +344,7 @@ export function ExternalConnectorEditor({
 
   const save = useApiMutation({
     mutationFn: (v: Values) => {
+      const priceRate = Number(v.price_rate.trim() || "1");
       if (initial) {
         type UrlField =
           | "inference_base_url"
@@ -351,6 +352,25 @@ export function ExternalConnectorEditor({
           | "backend_version"
           | "external_scope_ref";
         const changed = (k: UrlField) => (v[k] !== initial[k] ? v[k] : undefined);
+        const nextEffortRounding =
+          v.effort_rounding !== (initial.effort_rounding ?? "inherit")
+            ? v.effort_rounding
+            : undefined;
+        const nextPriceRate = priceRate !== (initial.price_rate ?? 1) ? priceRate : undefined;
+        const nextCountFree =
+          v.count_free !== (initial.count_free ?? false) ? v.count_free : undefined;
+        const nextScope = scopeOf(v);
+        const nextManagementScope =
+          nextScope !== (initial.management_scope ?? "none") ? nextScope : undefined;
+        const nextDedicatedAttestation =
+          nextScope === "dedicated" && attestationNeeded(v)
+            ? v.dedicated_attestation.trim()
+            : undefined;
+        const nextSingleAccount =
+          singleAccountOffered &&
+          v.single_upstream_account !== (initial.single_upstream_account ?? false)
+            ? v.single_upstream_account
+            : undefined;
         return api.modelGateway.updateProvider({
           headers: { "X-OpenGent-Tenant": tenant },
           path: { provider: initial.id },
@@ -364,15 +384,9 @@ export function ExternalConnectorEditor({
             auto_disable_missing: v.auto_disable_missing,
             disable_on_empty_list: v.auto_disable_missing && v.disable_on_empty_list,
             notify_email: v.auto_disable_missing && v.notify_email,
-            effort_rounding:
-              v.effort_rounding !== (initial.effort_rounding ?? "inherit")
-                ? v.effort_rounding
-                : undefined,
-            price_rate:
-              Number(v.price_rate.trim() || "1") !== (initial.price_rate ?? 1)
-                ? Number(v.price_rate.trim() || "1")
-                : undefined,
-            count_free: v.count_free !== (initial.count_free ?? false) ? v.count_free : undefined,
+            effort_rounding: nextEffortRounding,
+            price_rate: nextPriceRate,
+            count_free: nextCountFree,
             inference_base_url: changed("inference_base_url"),
             inference_api_key: v.inference_api_key || undefined,
             management_base_url:
@@ -380,17 +394,9 @@ export function ExternalConnectorEditor({
             management_api_key: v.management_api_key || undefined,
             backend_version: changed("backend_version"),
             external_scope_ref: changed("external_scope_ref"),
-            management_scope:
-              scopeOf(v) !== (initial.management_scope ?? "none") ? scopeOf(v) : undefined,
-            dedicated_attestation:
-              scopeOf(v) === "dedicated" && attestationNeeded(v)
-                ? v.dedicated_attestation.trim()
-                : undefined,
-            single_upstream_account:
-              singleAccountOffered &&
-              v.single_upstream_account !== (initial.single_upstream_account ?? false)
-                ? v.single_upstream_account
-                : undefined,
+            management_scope: nextManagementScope,
+            dedicated_attestation: nextDedicatedAttestation,
+            single_upstream_account: nextSingleAccount,
           },
         });
       }
@@ -407,9 +413,7 @@ export function ExternalConnectorEditor({
           disable_on_empty_list: v.auto_disable_missing && v.disable_on_empty_list,
           notify_email: v.auto_disable_missing && v.notify_email,
           effort_rounding: v.effort_rounding === "inherit" ? undefined : v.effort_rounding,
-          ...(Number(v.price_rate.trim() || "1") !== 1
-            ? { price_rate: Number(v.price_rate.trim() || "1") }
-            : {}),
+          ...(priceRate !== 1 ? { price_rate: Number(v.price_rate.trim() || "1") } : {}),
           ...(v.count_free ? { count_free: true } : {}),
           inference_base_url: v.inference_base_url,
           inference_api_key: v.inference_api_key,

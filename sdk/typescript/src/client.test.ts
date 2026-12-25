@@ -681,6 +681,34 @@ describe("events", () => {
     }
   });
 
+  it("parses long split lines, chunk-boundary CRLF, and multi-event chunks accurately", async () => {
+    const bigText = "x".repeat(200_000);
+    const fullPayload = [
+      `id: 1\r\nevent: log\r\ndata: {"seq":1,"text":"${bigText}"}\r\n\r\n`,
+      `: heartbeat\n\n`,
+      `id: 2\nevent: log\ndata: {"seq":2,"text":"multi"}\n\n`,
+      `id: 3\nevent: end\ndata: {"status":"built"}\n\n`,
+    ].join("");
+    const encoded = new TextEncoder().encode(fullPayload);
+    const stream = new ReadableStream<Uint8Array>({
+      start(c) {
+        const firstCr = encoded.indexOf(13);
+        c.enqueue(encoded.subarray(0, firstCr + 1));
+        c.enqueue(encoded.subarray(firstCr + 1, firstCr + 2));
+        for (let off = firstCr + 2; off < encoded.length; off += 1024) {
+          c.enqueue(encoded.subarray(off, Math.min(encoded.length, off + 1024)));
+        }
+        c.close();
+      },
+    });
+    const events = [];
+    for await (const e of parseSSE(stream)) events.push(e);
+    expect(events).toHaveLength(3);
+    expect(events[0]).toEqual({ id: "1", type: "log", data: { seq: 1, text: bigText } });
+    expect(events[1]).toEqual({ id: "2", type: "log", data: { seq: 2, text: "multi" } });
+    expect(events[2]).toEqual({ id: "3", type: "end", data: { status: "built" } });
+  });
+
   it("resets backoff after a long-lived quiet heartbeat stream and normalizes non-object SSE payloads to {}", async () => {
     const parsed = [];
     for await (const e of parseSSE(

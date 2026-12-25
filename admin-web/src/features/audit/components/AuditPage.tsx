@@ -84,6 +84,59 @@ type InspectedAuditEntry = {
   resourceLink: ReturnType<typeof auditResourceLink> | ReturnType<typeof platformAuditResourceLink>;
 };
 
+type ExportRequest = {
+  format: "csv" | "json";
+  scopeKey: string;
+  tenant: string | undefined;
+  platform: boolean;
+  search: AuditSearch;
+  controller: AbortController;
+  reusablePage: { items: Entry[]; next_page_token?: string } | undefined;
+};
+
+type ExportRefs = {
+  mounted: { current: boolean };
+  activeScope: { current: string };
+  exportAbort: { current: AbortController | null };
+};
+
+async function runAuditExport(req: ExportRequest, refs: ExportRefs) {
+  const isCancelled = () =>
+    req.controller.signal.aborted ||
+    !refs.mounted.current ||
+    refs.activeScope.current !== req.scopeKey;
+  if (isCancelled()) {
+    return { count: 0, truncated: false, aborted: true };
+  }
+  try {
+    const { items, truncated } = await collectAuditLogsForExport(
+      req.tenant,
+      req.search,
+      req.reusablePage,
+      req.controller.signal,
+    );
+    if (isCancelled()) {
+      return { count: 0, truncated: false, aborted: true };
+    }
+    const content =
+      req.format === "csv"
+        ? formatAuditCsv(items, { includeTenant: req.platform })
+        : formatAuditJson(items);
+    const mime = req.format === "csv" ? "text/csv;charset=utf-8" : "application/json;charset=utf-8";
+    saveDownload(new Blob([content], { type: mime }), auditExportFilename(req.tenant, req.format));
+    return { count: items.length, truncated, aborted: false };
+  } catch (err) {
+    if (isCancelled()) {
+      return { count: 0, truncated: false, aborted: true };
+    }
+    throw err;
+  } finally {
+    if (refs.exportAbort.current === req.controller) {
+      refs.exportAbort.current = null;
+    }
+  }
+}
+
 export function AuditPage({ tenant, search, onSearch }: AuditPageProps) {
   const [inspected, setInspected] = useState<InspectedAuditEntry | null>(null);
   const platform = tenant === undefined;
@@ -196,56 +249,13 @@ const AuditPageContent = memo(function AuditPageContent({
       exportAbortRef.current = null;
     };
   }, [exportScopeKey]);
-  type ExportRequest = {
-    format: "csv" | "json";
-    scopeKey: string;
-    tenant: string | undefined;
-    platform: boolean;
-    search: AuditSearch;
-    controller: AbortController;
-    reusablePage: { items: Entry[]; next_page_token?: string } | undefined;
-  };
   const exportAudit = useApiMutation({
-    mutationFn: async (req: ExportRequest) => {
-      const isCancelled = () =>
-        req.controller.signal.aborted ||
-        !mountedRef.current ||
-        activeScopeRef.current !== req.scopeKey;
-      if (isCancelled()) {
-        return { count: 0, truncated: false, aborted: true };
-      }
-      try {
-        const { items, truncated } = await collectAuditLogsForExport(
-          req.tenant,
-          req.search,
-          req.reusablePage,
-          req.controller.signal,
-        );
-        if (isCancelled()) {
-          return { count: 0, truncated: false, aborted: true };
-        }
-        const content =
-          req.format === "csv"
-            ? formatAuditCsv(items, { includeTenant: req.platform })
-            : formatAuditJson(items);
-        const mime =
-          req.format === "csv" ? "text/csv;charset=utf-8" : "application/json;charset=utf-8";
-        saveDownload(
-          new Blob([content], { type: mime }),
-          auditExportFilename(req.tenant, req.format),
-        );
-        return { count: items.length, truncated, aborted: false };
-      } catch (err) {
-        if (isCancelled()) {
-          return { count: 0, truncated: false, aborted: true };
-        }
-        throw err;
-      } finally {
-        if (exportAbortRef.current === req.controller) {
-          exportAbortRef.current = null;
-        }
-      }
-    },
+    mutationFn: (req: ExportRequest) =>
+      runAuditExport(req, {
+        mounted: mountedRef,
+        activeScope: activeScopeRef,
+        exportAbort: exportAbortRef,
+      }),
     success: ({ count, truncated, aborted }) =>
       aborted
         ? undefined

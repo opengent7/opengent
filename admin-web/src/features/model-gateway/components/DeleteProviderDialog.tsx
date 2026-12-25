@@ -31,6 +31,11 @@ type DeleteProviderDialogProps = {
 
 let deleteProviderPreviewSeq = 0;
 
+function nextDeleteProviderPreviewSeq(): number {
+  deleteProviderPreviewSeq += 1;
+  return deleteProviderPreviewSeq;
+}
+
 export function DeleteProviderDialog({
   tenant,
   provider,
@@ -61,7 +66,7 @@ function DeleteProviderDialogContent({
   onDeleted?: () => unknown;
 }) {
   const { t, i18n } = useTranslation(["modelGateway", "common"]);
-  const [openSeq] = useState(() => ++deleteProviderPreviewSeq);
+  const [openSeq] = useState(nextDeleteProviderPreviewSeq);
   const [error, setError] = useState<unknown>(null);
   const [deleteKeys, setDeleteKeys] = useState(false);
   const external = provider.provider_kind === "external_connector";
@@ -160,12 +165,13 @@ function DeleteProviderDialogContent({
       typeToConfirm={provider.name}
       onConfirm={async () => {
         setError(null);
+        const payload = {
+          p: provider,
+          keys: external && deleteKeys,
+          affectedCount: affected.length,
+        };
         try {
-          await remove.mutateAsync({
-            p: provider,
-            keys: external && deleteKeys,
-            affectedCount: affected.length,
-          });
+          await remove.mutateAsync(payload);
           setDeleteKeys(false);
         } catch (err) {
           setError(err);

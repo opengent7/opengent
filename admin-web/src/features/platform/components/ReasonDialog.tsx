@@ -28,6 +28,25 @@ type ReasonDialogProps = {
   maxLength?: number;
 };
 
+async function runReasonConfirm(args: {
+  reason: string;
+  onConfirm: (reason: string) => Promise<unknown>;
+  onClose: () => void;
+  setBusy: (v: boolean) => void;
+  setError: (err: unknown) => void;
+}): Promise<void> {
+  args.setBusy(true);
+  args.setError(null);
+  try {
+    await args.onConfirm(args.reason);
+    args.onClose();
+  } catch (err) {
+    args.setError(err);
+  } finally {
+    args.setBusy(false);
+  }
+}
+
 export function ReasonDialog({
   title,
   description,
@@ -76,18 +95,15 @@ export function ReasonDialog({
               (maxLength !== undefined && reason.trim().length > maxLength) ||
               busy
             }
-            onClick={async () => {
-              setBusy(true);
-              setError(null);
-              try {
-                await onConfirm(reason.trim());
-                onClose();
-              } catch (err) {
-                setError(err);
-              } finally {
-                setBusy(false);
-              }
-            }}
+            onClick={() =>
+              void runReasonConfirm({
+                reason: reason.trim(),
+                onConfirm,
+                onClose,
+                setBusy,
+                setError,
+              })
+            }
           >
             {busy ? <Spinner data-icon="inline-start" /> : null}
             {confirmLabel}

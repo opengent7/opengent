@@ -124,4 +124,128 @@ describe("logBuffer", () => {
     expect(midWin.topHeight).toBeGreaterThan(0);
     expect(midWin.bottomHeight).toBeGreaterThan(0);
   });
+
+  it("enforces MAX_LOG_LINES and MAX_LOG_BYTES caps while preserving tail seq and chunk/line parity", () => {
+    let state = EMPTY_LOG_BUFFER;
+    for (let i = 0; i < 10; i++) {
+      const text = Array.from({ length: 5 }, (_, j) => `c${i}-l${j}\n`).join("");
+      state = appendLogChunks(state, [{ seq: i, text }], 100, 12, 100_000);
+      expect(state.lines.length).toBeLessThanOrEqual(12);
+      expect(state.lines.join("")).toBe(fullText(state.chunks));
+      expect(state.chunks.at(-1)?.seq).toBe(i);
+    }
+    expect(state.truncated).toBe(true);
+    expect(state.lines).toHaveLength(12);
+    expect(state.lines.at(-1)).toBe("c9-l4\n");
+
+    const giantLineChunk = Array.from({ length: 50 }, (_, i) => `row-${i}\n`).join("");
+    const lineCapped = appendLogChunks(
+      EMPTY_LOG_BUFFER,
+      [{ seq: 7, text: giantLineChunk }],
+      100,
+      10,
+      100_000,
+    );
+    expect(lineCapped.truncated).toBe(true);
+    expect(lineCapped.lines).toHaveLength(10);
+    expect(lineCapped.lines[0]).toBe("row-40\n");
+    expect(lineCapped.lines.at(-1)).toBe("row-49\n");
+    expect(lineCapped.lines.join("")).toBe(fullText(lineCapped.chunks));
+    expect(lineCapped.chunks.at(-1)?.seq).toBe(7);
+
+    let byteState = EMPTY_LOG_BUFFER;
+    for (let i = 0; i < 10; i++) {
+      byteState = appendLogChunks(
+        byteState,
+        [{ seq: i, text: `${String(i).repeat(19)}\n` }],
+        100,
+        100,
+        65,
+      );
+      expect(byteState.totalBytes).toBeLessThanOrEqual(65);
+      expect(byteState.lines.join("")).toBe(fullText(byteState.chunks));
+      expect(byteState.chunks.at(-1)?.seq).toBe(i);
+    }
+    expect(byteState.truncated).toBe(true);
+    expect(byteState.lines.at(-1)).toBe("9999999999999999999\n");
+
+    const singleHugeLine = appendLogChunks(
+      EMPTY_LOG_BUFFER,
+      [{ seq: 99, text: `prefix-${"z".repeat(200)}-tail` }],
+      100,
+      100,
+      50,
+    );
+    expect(singleHugeLine.truncated).toBe(true);
+    expect(singleHugeLine.totalBytes).toBe(50);
+    expect(singleHugeLine.lines.join("")).toBe(fullText(singleHugeLine.chunks));
+    expect(singleHugeLine.lines[0]!.endsWith("-tail")).toBe(true);
+    expect(singleHugeLine.chunks.at(-1)?.seq).toBe(99);
+  });
+
+  it("matches full buildLineOffsets identically across incremental appends, open-line wraps, eviction, and resize", () => {
+    let state = EMPTY_LOG_BUFFER;
+    const seed = Array.from({ length: 150 }, (_, i) => ({
+      seq: i,
+      text: `seed-${i}\n`,
+    }));
+    state = appendLogChunks(state, seed, 500, 1000, 1_000_000);
+    const o1 = buildLineOffsets(
+      state.lines,
+      DEFAULT_LINE_HEIGHT,
+      DEFAULT_CHARS_PER_ROW,
+      state.chainKey,
+    );
+    const o1Snapshot = new Float64Array(o1);
+    expect(o1).toEqual(buildLineOffsets(state.lines, DEFAULT_LINE_HEIGHT, DEFAULT_CHARS_PER_ROW));
+
+    state = appendLogChunks(state, [{ seq: 150, text: "open-part-" }], 500, 1000, 1_000_000);
+    const o2 = buildLineOffsets(
+      state.lines,
+      DEFAULT_LINE_HEIGHT,
+      DEFAULT_CHARS_PER_ROW,
+      state.chainKey,
+    );
+    expect(o2).toEqual(buildLineOffsets(state.lines, DEFAULT_LINE_HEIGHT, DEFAULT_CHARS_PER_ROW));
+    expect(o1).toEqual(o1Snapshot);
+    const o2Snapshot = new Float64Array(o2);
+
+    state = appendLogChunks(
+      state,
+      [{ seq: 151, text: `${"w".repeat(240)}\nafter-wrap-1\nafter-wrap-2\n` }],
+      500,
+      1000,
+      1_000_000,
+    );
+    const o3 = buildLineOffsets(
+      state.lines,
+      DEFAULT_LINE_HEIGHT,
+      DEFAULT_CHARS_PER_ROW,
+      state.chainKey,
+    );
+    expect(o3).toEqual(buildLineOffsets(state.lines, DEFAULT_LINE_HEIGHT, DEFAULT_CHARS_PER_ROW));
+    expect(o2).toEqual(o2Snapshot);
+
+    const oResized = buildLineOffsets(state.lines, 24, 40, state.chainKey);
+    expect(oResized).toEqual(buildLineOffsets(state.lines, 24, 40));
+
+    const evicted = appendLogChunks(
+      state,
+      Array.from({ length: 40 }, (_, i) => ({ seq: 200 + i, text: `evict-${i}\n` })),
+      500,
+      160,
+      1_000_000,
+    );
+    expect(evicted.truncated).toBe(true);
+    expect(evicted.chainKey).not.toBe(state.chainKey);
+    const oEvicted = buildLineOffsets(
+      evicted.lines,
+      DEFAULT_LINE_HEIGHT,
+      DEFAULT_CHARS_PER_ROW,
+      evicted.chainKey,
+    );
+    expect(oEvicted).toEqual(
+      buildLineOffsets(evicted.lines, DEFAULT_LINE_HEIGHT, DEFAULT_CHARS_PER_ROW),
+    );
+  });
 });

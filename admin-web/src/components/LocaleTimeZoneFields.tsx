@@ -6,9 +6,10 @@ import { Field, FieldLabel } from "~/components/ui/field";
 import { OptionSelect } from "~/features/config/components/OptionSelect";
 import { useTimeZoneLabel, useTimeZoneOptions } from "~/hooks/useTimeZoneLabel";
 import { LOCALES } from "~/i18n";
-import { getTimeZones, isKnownTimeZone } from "~/lib/timezones";
+import { getTimeZonesWithExtra } from "~/lib/timezones";
 
 const EMPTY_ZONES: readonly string[] = [];
+const INITIAL_VISIBLE_ZONES = 60;
 
 type LocaleTimeZoneFieldsProps = {
   locale: string;
@@ -29,13 +30,13 @@ export function LocaleTimeZoneFields({
   const [zoneSearch, setZoneSearch] = useState("");
   const [tzLoaded, setTzLoaded] = useState(false);
   const zoneLabel = useTimeZoneLabel();
-  const baseZones = tzLoaded ? getTimeZones() : EMPTY_ZONES;
-  const zoneList =
-    tzLoaded && extraTimeZone && !isKnownTimeZone(extraTimeZone)
-      ? [extraTimeZone, ...baseZones]
-      : baseZones;
-  const timeZoneOptions = useTimeZoneOptions(zoneList, { enabled: tzLoaded });
   const zoneNeedle = zoneSearch.trim().toLowerCase();
+  const zoneList = tzLoaded ? getTimeZonesWithExtra(extraTimeZone) : EMPTY_ZONES;
+  const timeZoneOptions = useTimeZoneOptions(zoneList, {
+    enabled: tzLoaded,
+    eagerLimit: zoneNeedle ? undefined : INITIAL_VISIBLE_ZONES,
+    selectedValue: timeZone || undefined,
+  });
   const filteredZoneOptions = zoneNeedle
     ? timeZoneOptions.filter(
         (o) =>

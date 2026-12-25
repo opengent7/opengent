@@ -38,6 +38,57 @@ type ModelSyncCardProps = {
   onAdd: (model: UpstreamModel) => void;
 };
 
+async function runBatchAddModels(args: {
+  tenant: string;
+  providerId: string;
+  targets: UpstreamModel[];
+  protocols: Protocol[];
+  queryClient: ReturnType<typeof useQueryClient>;
+  setBatchAdding: (v: boolean) => void;
+  clearSelected: () => void;
+  formatTitle: (added: number, failed: number) => string;
+}): Promise<void> {
+  args.setBatchAdding(true);
+  let added = 0;
+  let failed = 0;
+  try {
+    for (const m of args.targets) {
+      try {
+        await api.modelGateway.createModelCatalogEntry({
+          headers: { "X-OpenGent-Tenant": args.tenant },
+          path: { provider: args.providerId },
+          body: {
+            backend_model: m.id,
+            model_slug: m.id,
+            display_name: m.display_name ? m.display_name.slice(0, 128) : undefined,
+            context_tokens: m.context_tokens && m.context_tokens > 0 ? m.context_tokens : undefined,
+            protocols: args.protocols,
+            enabled: true,
+          },
+        });
+        added++;
+      } catch {
+        failed++;
+      }
+    }
+    args.clearSelected();
+    await Promise.all([
+      args.queryClient.invalidateQueries({
+        queryKey: modelGatewayKeys.models(args.tenant, args.providerId),
+      }),
+      ...catalogRouteFilters(args.queryClient, args.tenant, args.providerId).map((filter) =>
+        args.queryClient.invalidateQueries(filter),
+      ),
+    ]);
+    toast.add({
+      type: failed === 0 ? "success" : added > 0 ? "warning" : "error",
+      title: args.formatTitle(added, failed),
+    });
+  } finally {
+    args.setBatchAdding(false);
+  }
+}
+
 export function ModelSyncCard({ tenant, provider, onAdd }: ModelSyncCardProps) {
   const { t, i18n } = useTranslation(["modelGateway", "common"]);
   const { formatDateTime } = useTimeZoneFormats();
@@ -76,48 +127,19 @@ export function ModelSyncCard({ tenant, provider, onAdd }: ModelSyncCardProps) {
   const handleBatchAdd = async (models: UpstreamModel[]) => {
     const targets = models.filter((m) => selectedIds.has(m.id));
     if (targets.length === 0) return;
-    setBatchAdding(true);
-    const protocols = defaultProtocols();
-    let added = 0;
-    let failed = 0;
-    try {
-      for (const m of targets) {
-        try {
-          await api.modelGateway.createModelCatalogEntry({
-            headers: { "X-OpenGent-Tenant": tenant },
-            path: { provider: provider.id },
-            body: {
-              backend_model: m.id,
-              model_slug: m.id,
-              display_name: m.display_name ? m.display_name.slice(0, 128) : undefined,
-              context_tokens:
-                m.context_tokens && m.context_tokens > 0 ? m.context_tokens : undefined,
-              protocols,
-              enabled: true,
-            },
-          });
-          added++;
-        } catch {
-          failed++;
-        }
-      }
-      setSelectedIds(new Set());
-      await Promise.all([
-        queryClient.invalidateQueries({ queryKey: modelGatewayKeys.models(tenant, provider.id) }),
-        ...catalogRouteFilters(queryClient, tenant, provider.id).map((filter) =>
-          queryClient.invalidateQueries(filter),
-        ),
-      ]);
-      toast.add({
-        type: failed === 0 ? "success" : added > 0 ? "warning" : "error",
-        title:
-          failed === 0
-            ? t("modelGateway:modelSync.batchAdded", { count: added })
-            : t("modelGateway:modelSync.batchAddedPartial", { added, failed }),
-      });
-    } finally {
-      setBatchAdding(false);
-    }
+    await runBatchAddModels({
+      tenant,
+      providerId: provider.id,
+      targets,
+      protocols: defaultProtocols(),
+      queryClient,
+      setBatchAdding,
+      clearSelected: () => setSelectedIds(new Set()),
+      formatTitle: (added, failed) =>
+        failed === 0
+          ? t("modelGateway:modelSync.batchAdded", { count: added })
+          : t("modelGateway:modelSync.batchAddedPartial", { added, failed }),
+    });
   };
   const resultText = (result: SyncResult) => {
     if (result === "ok") return t("modelGateway:modelSync.resultOk");
