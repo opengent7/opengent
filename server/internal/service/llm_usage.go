@@ -11,6 +11,7 @@ import (
 	"slices"
 	"time"
 
+	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgtype"
 
 	"github.com/opengent7/opengent/server/internal/audit"
@@ -99,8 +100,35 @@ func (s *LLMUsageService) FinishAttempt(ctx context.Context, r gateway.ModelAtte
 	if err := validAttemptResult(r); err != nil {
 		return err
 	}
-	err := s.store.WithScope(ctx, store.Scope{TenantID: r.TenantID}, func(q *sqlc.Queries) error {
-		return finishAttempt(ctx, q, r)
+	finishParams, usageParams, at, err := prepareAttemptWriteParams(r)
+	if err != nil {
+		return err
+	}
+	err = s.store.WithScopeTx(ctx, store.Scope{TenantID: r.TenantID}, func(q *sqlc.Queries, tx pgx.Tx) error {
+		if usageParams == nil {
+			_, err := q.FinishLLMAttempt(ctx, finishParams)
+			return err
+		}
+		var usageInserted bool
+		if err := store.Batch(ctx, tx, q,
+			func(bq *sqlc.Queries) error {
+				_, err := bq.FinishLLMAttempt(ctx, finishParams)
+				return err
+			},
+			func(bq *sqlc.Queries) error {
+				n, err := bq.InsertLLMAttemptUsage(ctx, *usageParams)
+				if err == nil && n > 0 {
+					usageInserted = true
+				}
+				return err
+			},
+		); err != nil {
+			return err
+		}
+		if !usageInserted {
+			return nil
+		}
+		return markLateHour(ctx, q, r.TenantID, at)
 	})
 	if err != nil {
 		return fmt.Errorf("finish model attempt %s: %w", r.AttemptID, err)
@@ -120,19 +148,18 @@ func validAttemptResult(r gateway.ModelAttemptResult) error {
 	return domain.ValidateLLMAttemptResult(r.Status, r.ErrorClass, r.StatusCode, r.LatencyMS, r.FirstByteMS)
 }
 
-func finishAttempt(ctx context.Context, q *sqlc.Queries, r gateway.ModelAttemptResult) error {
-	if _, err := q.FinishLLMAttempt(ctx, sqlc.FinishLLMAttemptParams{
+func prepareAttemptWriteParams(r gateway.ModelAttemptResult) (sqlc.FinishLLMAttemptParams, *sqlc.InsertLLMAttemptUsageParams, time.Time, error) {
+	at := r.FinishedAt.UTC()
+	finishParams := sqlc.FinishLLMAttemptParams{
 		TenantID: r.TenantID, RequestID: r.RequestID, AttemptID: r.AttemptID, Status: r.Status,
 		ErrorClass: optText(r.ErrorClass), StatusCode: pgtype.Int4{Int32: r.StatusCode, Valid: r.StatusCode != 0},
 		Wrote: r.Wrote, FirstByteMs: pgtype.Int8{Int64: r.FirstByteMS, Valid: r.Wrote},
-		LatencyMs: pgtype.Int8{Int64: r.LatencyMS, Valid: true}, FinishedAt: ts(r.FinishedAt.UTC()),
+		LatencyMs: pgtype.Int8{Int64: r.LatencyMS, Valid: true}, FinishedAt: ts(at),
 		BackendTraceID: optText(modelgateway.CleanTraceID(r.BackendTraceID)),
-	}); err != nil {
-		return err
 	}
 	u := r.Usage
 	if u == nil {
-		return nil
+		return finishParams, nil, at, nil
 	}
 	usage := u.UsageStatus
 	if usage == "" {
@@ -149,10 +176,9 @@ func finishAttempt(ctx context.Context, q *sqlc.Queries, r gateway.ModelAttemptR
 		})
 	}
 	if err != nil {
-		return err
+		return finishParams, nil, at, err
 	}
-	at := r.FinishedAt.UTC()
-	n, err := q.InsertLLMAttemptUsage(ctx, sqlc.InsertLLMAttemptUsageParams{
+	usageParams := &sqlc.InsertLLMAttemptUsageParams{
 		TenantID: r.TenantID, RequestID: r.RequestID, AttemptID: r.AttemptID, ServedModel: optText(u.ServedModel),
 		Status: r.Status, ErrorClass: r.ErrorClass, UsageStatus: usage, InputTokens: tokens(u.InputTokens),
 		OutputTokens: tokens(u.OutputTokens), CacheReadTokens: tokens(u.CacheReadTokens), CacheWriteTokens: tokens(u.CacheWriteTokens),
@@ -160,11 +186,8 @@ func finishAttempt(ctx context.Context, q *sqlc.Queries, r gateway.ModelAttemptR
 		WebSearchRequests: tokens(u.WebSearchRequests),
 		PriceSnapshot:     cost.snapshot, CostAmount: cost.amount, CostCurrency: optText(cost.Currency),
 		CostStatus: optText(cost.Status), CostSource: optText(cost.Source), OccurredAt: ts(at),
-	})
-	if err != nil || n == 0 {
-		return err
 	}
-	return markLateHour(ctx, q, r.TenantID, at)
+	return finishParams, usageParams, at, nil
 }
 
 func markLateHour(ctx context.Context, q *sqlc.Queries, tenantID string, at time.Time) error {
@@ -227,6 +250,12 @@ func (s *LLMUsageService) RecordModelRequest(ctx context.Context, e gateway.Mode
 		return err
 	}
 	attemptID := ""
+	var (
+		hasFinalAttempt   bool
+		finalFinishParams sqlc.FinishLLMAttemptParams
+		finalUsageParams  *sqlc.InsertLLMAttemptUsageParams
+		finalAttemptAt    time.Time
+	)
 	if a := e.FinalAttempt; a != nil {
 		if a.TenantID != e.TenantID || a.RequestID != e.RequestID {
 			return domain.ErrInvalidLLMRequest
@@ -234,6 +263,12 @@ func (s *LLMUsageService) RecordModelRequest(ctx context.Context, e gateway.Mode
 		if err := validAttemptResult(*a); err != nil {
 			return err
 		}
+		var perr error
+		finalFinishParams, finalUsageParams, finalAttemptAt, perr = prepareAttemptWriteParams(*a)
+		if perr != nil {
+			return perr
+		}
+		hasFinalAttempt = true
 		attemptID = a.AttemptID
 	}
 	usage := e.UsageStatus
@@ -245,42 +280,63 @@ func (s *LLMUsageService) RecordModelRequest(ctx context.Context, e gateway.Mode
 	if err != nil {
 		return err
 	}
+	reqParams := sqlc.InsertModelRequestWithLateMarkParams{
+		RequestID: e.RequestID, AttemptID: optText(attemptID), TenantID: e.TenantID, ProjectID: e.ProjectID, UserID: e.UserID,
+		InstanceID: e.InstanceID, CallerKind: callerKind, VirtualKeyID: optText(e.VirtualKeyID),
+		TargetScope: e.TargetScope, ProviderID: optText(e.ProviderID),
+		RouteGroupID: optText(e.RouteGroupID), RevisionID: optText(e.RevisionID), AccountID: optText(e.AccountID),
+		RequestedModel: optText(e.RequestedModel), ServedModel: optText(e.ServedModel),
+		BackendRequestID: optText(e.BackendRequestID), InputTokens: tokens(e.InputTokens),
+		OutputTokens: tokens(e.OutputTokens), CacheReadTokens: tokens(e.CacheReadTokens),
+		CacheWriteTokens: tokens(e.CacheWriteTokens), CacheWrite1hTokens: tokens(e.CacheWrite1hTokens),
+		ReasoningTokens: tokens(e.ReasoningTokens), WebSearchRequests: tokens(e.WebSearchRequests),
+		StopReason: optText(e.StopReason), Stream: optBool(e.Stream),
+		UsageStatus: usage, Status: e.Status,
+		ErrorClass: e.ErrorClass, Method: e.Method, ProtocolPath: e.ProtocolPath, StatusCode: e.StatusCode,
+		LatencyMs: e.LatencyMS, BytesIn: e.BytesIn, BytesOut: e.BytesOut,
+		SessionHash:   optText(e.SessionHash),
+		SystemBytes:   optInt64Ptr(e.SystemBytes),
+		ToolsBytes:    optInt64Ptr(e.ToolsBytes),
+		MessagesBytes: optInt64Ptr(e.MessagesBytes),
+		ClientAborted: e.ClientAborted,
+		PriceSnapshot: cost.snapshot, CostAmount: cost.amount, CostCurrency: optText(cost.Currency),
+		CostStatus: optText(cost.Status), CostSource: optText(cost.Source), OccurredAt: ts(e.OccurredAt.UTC()),
+		FirstByteMs:    pgtype.Int8{Int64: e.FirstByteMS, Valid: e.HasFirstByte},
+		ClientProtocol: optText(e.ClientProtocol),
+	}
 	var inserted bool
-	err = s.store.WithScope(ctx, store.Scope{TenantID: e.TenantID}, func(q *sqlc.Queries) error {
-		if e.FinalAttempt != nil {
-			if err := finishAttempt(ctx, q, *e.FinalAttempt); err != nil {
+	err = s.store.WithScopeTx(ctx, store.Scope{TenantID: e.TenantID}, func(q *sqlc.Queries, tx pgx.Tx) error {
+		var attemptUsageInserted bool
+		steps := make([]func(bq *sqlc.Queries) error, 0, 3)
+		if hasFinalAttempt {
+			steps = append(steps, func(bq *sqlc.Queries) error {
+				_, err := bq.FinishLLMAttempt(ctx, finalFinishParams)
 				return err
+			})
+			if finalUsageParams != nil {
+				steps = append(steps, func(bq *sqlc.Queries) error {
+					n, err := bq.InsertLLMAttemptUsage(ctx, *finalUsageParams)
+					if err == nil && n > 0 {
+						attemptUsageInserted = true
+					}
+					return err
+				})
 			}
 		}
-		n, err := q.InsertModelRequest(ctx, sqlc.InsertModelRequestParams{
-			RequestID: e.RequestID, AttemptID: optText(attemptID), TenantID: e.TenantID, ProjectID: e.ProjectID, UserID: e.UserID,
-			InstanceID: e.InstanceID, CallerKind: callerKind, VirtualKeyID: optText(e.VirtualKeyID),
-			TargetScope: e.TargetScope, ProviderID: optText(e.ProviderID),
-			RouteGroupID: optText(e.RouteGroupID), RevisionID: optText(e.RevisionID), AccountID: optText(e.AccountID),
-			RequestedModel: optText(e.RequestedModel), ServedModel: optText(e.ServedModel),
-			BackendRequestID: optText(e.BackendRequestID), InputTokens: tokens(e.InputTokens),
-			OutputTokens: tokens(e.OutputTokens), CacheReadTokens: tokens(e.CacheReadTokens),
-			CacheWriteTokens: tokens(e.CacheWriteTokens), CacheWrite1hTokens: tokens(e.CacheWrite1hTokens),
-			ReasoningTokens: tokens(e.ReasoningTokens), WebSearchRequests: tokens(e.WebSearchRequests),
-			StopReason: optText(e.StopReason), Stream: optBool(e.Stream),
-			UsageStatus: usage, Status: e.Status,
-			ErrorClass: e.ErrorClass, Method: e.Method, ProtocolPath: e.ProtocolPath, StatusCode: e.StatusCode,
-			LatencyMs: e.LatencyMS, BytesIn: e.BytesIn, BytesOut: e.BytesOut,
-			SessionHash:   optText(e.SessionHash),
-			SystemBytes:   optInt64Ptr(e.SystemBytes),
-			ToolsBytes:    optInt64Ptr(e.ToolsBytes),
-			MessagesBytes: optInt64Ptr(e.MessagesBytes),
-			ClientAborted: e.ClientAborted,
-			PriceSnapshot: cost.snapshot, CostAmount: cost.amount, CostCurrency: optText(cost.Currency),
-			CostStatus: optText(cost.Status), CostSource: optText(cost.Source), OccurredAt: ts(e.OccurredAt.UTC()),
-			FirstByteMs:    pgtype.Int8{Int64: e.FirstByteMS, Valid: e.HasFirstByte},
-			ClientProtocol: optText(e.ClientProtocol),
+		steps = append(steps, func(bq *sqlc.Queries) error {
+			n, err := bq.InsertModelRequestWithLateMark(ctx, reqParams)
+			if err == nil && n > 0 {
+				inserted = true
+			}
+			return err
 		})
-		if err != nil || n == 0 {
+		if err := store.Batch(ctx, tx, q, steps...); err != nil {
 			return err
 		}
-		inserted = true
-		return markLateHour(ctx, q, e.TenantID, e.OccurredAt)
+		if attemptUsageInserted && (!inserted || !finalAttemptAt.Truncate(time.Hour).Equal(e.OccurredAt.UTC().Truncate(time.Hour))) {
+			return markLateHour(ctx, q, e.TenantID, finalAttemptAt)
+		}
+		return nil
 	})
 	if err != nil {
 		return fmt.Errorf("record model request %s: %w", e.RequestID, err)

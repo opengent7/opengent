@@ -468,3 +468,13 @@ func runScopeTx(ctx context.Context, beginner txBeginner, scope Scope, fn func(q
 func (s *Store) Pool() *pgxpool.Pool { return s.pool }
 
 func (s *Store) DB() *sql.DB { return stdlib.OpenDBFromPool(s.pool) }
+
+func (s *Store) Notify(ctx context.Context, channel, payload string) error {
+	if s == nil || s.pool == nil {
+		return nil
+	}
+	if _, err := s.pool.Exec(ctx, "SELECT pg_notify($1, $2)", channel, payload); err != nil {
+		return fmt.Errorf("notify %s: %w", channel, err)
+	}
+	return nil
+}

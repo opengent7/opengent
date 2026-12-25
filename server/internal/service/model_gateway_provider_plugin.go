@@ -23,6 +23,7 @@ import (
 	"github.com/opengent7/opengent/server/internal/pkg/errs"
 	"github.com/opengent7/opengent/server/internal/pkg/ids"
 	"github.com/opengent7/opengent/server/internal/secret"
+	"github.com/opengent7/opengent/server/internal/store"
 	"github.com/opengent7/opengent/server/internal/store/sqlc"
 )
 
@@ -496,7 +497,8 @@ func (s *ModelGatewayProviderPluginService) Install(ctx context.Context, in Inst
 	desc := gwRes.Result
 	now := time.Now().UTC()
 	var out domain.MagpieProviderPlugin
-	err = withGatewayAction(ctx, s.store, authz.ModelGatewayManage, func(q *sqlc.Queries, tid, _ string) error {
+	err = withTenantTx(ctx, s.store, authz.ModelGatewayManage, func(q *sqlc.Queries, tx pgx.Tx, sc store.Scope, _ authz.Principal) error {
+		tid := sc.TenantID
 		adm, err := requireMagpieProviderPluginsD129(ctx, q, tid, spec, desc.Package.PackageDigest)
 		if err != nil {
 			return err
@@ -542,14 +544,18 @@ func (s *ModelGatewayProviderPluginService) Install(ctx context.Context, in Inst
 		if adm.LegacyBareSpecWarning {
 			auditParams["legacy_bare_spec_warning"] = true
 		}
-		return s.audit.Record(ctx, q, audit.Entry{
+		if err := s.audit.Record(ctx, q, audit.Entry{
 			Action: "installModelGatewayProviderPlugin", ResourceType: "model_gateway_provider_plugin", ResourceID: id,
 			Params: auditParams,
-		})
+		}); err != nil {
+			return err
+		}
+		return notifyModelGatewayConfigChangedTx(ctx, tx, tid)
 	})
 	if err != nil {
 		return domain.MagpieProviderPlugin{}, fmt.Errorf("persist provider plugin: %w", err)
 	}
+	invalidateModelGatewayCache(out.TenantID)
 	return out, nil
 }
 
@@ -586,7 +592,8 @@ func (s *ModelGatewayProviderPluginService) Sync(ctx context.Context, id string)
 	}
 	now := time.Now().UTC()
 	var out domain.MagpieProviderPlugin
-	err = withGatewayAction(ctx, s.store, authz.ModelGatewayManage, func(q *sqlc.Queries, tid, _ string) error {
+	err = withTenantTx(ctx, s.store, authz.ModelGatewayManage, func(q *sqlc.Queries, tx pgx.Tx, sc store.Scope, _ authz.Principal) error {
+		tid := sc.TenantID
 		status := cur.Status
 		if status != domain.ProviderPluginStatusDisabled {
 			status = domain.ProviderPluginStatusReady
@@ -635,14 +642,18 @@ func (s *ModelGatewayProviderPluginService) Sync(ctx context.Context, id string)
 			auditParams["revoked_eval_approvals"] = revokedApprovals
 			auditParams["blocked_eval_trials"] = blockedTrials
 		}
-		return s.audit.Record(ctx, q, audit.Entry{
+		if err := s.audit.Record(ctx, q, audit.Entry{
 			Action: "syncModelGatewayProviderPlugin", ResourceType: "model_gateway_provider_plugin", ResourceID: id,
 			Params: auditParams,
-		})
+		}); err != nil {
+			return err
+		}
+		return notifyModelGatewayConfigChangedTx(ctx, tx, tid)
 	})
 	if err != nil {
 		return domain.MagpieProviderPlugin{}, fmt.Errorf("sync provider plugin %s: %w", id, err)
 	}
+	invalidateModelGatewayCache(out.TenantID)
 	return out, nil
 }
 
@@ -654,7 +665,8 @@ type UpdateProviderPluginInput struct {
 func (s *ModelGatewayProviderPluginService) Update(ctx context.Context, id string, in UpdateProviderPluginInput) (domain.MagpieProviderPlugin, error) {
 	var out domain.MagpieProviderPlugin
 	var optionsChanged bool
-	err := withGatewayAction(ctx, s.store, authz.ModelGatewayManage, func(q *sqlc.Queries, tid, _ string) error {
+	err := withTenantTx(ctx, s.store, authz.ModelGatewayManage, func(q *sqlc.Queries, tx pgx.Tx, sc store.Scope, _ authz.Principal) error {
+		tid := sc.TenantID
 		row, err := q.GetTenantProviderPlugin(ctx, sqlc.GetTenantProviderPluginParams{TenantID: tid, ID: id})
 		if err != nil {
 			return notFoundOr(err, "model gateway provider plugin")
@@ -690,14 +702,18 @@ func (s *ModelGatewayProviderPluginService) Update(ctx context.Context, id strin
 			return err
 		}
 		out = mapProviderPluginRow(updated)
-		return s.audit.Record(ctx, q, audit.Entry{
+		if err := s.audit.Record(ctx, q, audit.Entry{
 			Action: "updateModelGatewayProviderPlugin", ResourceType: "model_gateway_provider_plugin", ResourceID: id,
 			Params: map[string]any{"spec": cur.Spec, "status": nextStatus, "options_changed": optionsChanged},
-		})
+		}); err != nil {
+			return err
+		}
+		return notifyModelGatewayConfigChangedTx(ctx, tx, tid)
 	})
 	if err != nil {
 		return domain.MagpieProviderPlugin{}, fmt.Errorf("update provider plugin %s: %w", id, err)
 	}
+	invalidateModelGatewayCache(out.TenantID)
 	if optionsChanged && s.runtime != nil && out.Status != domain.ProviderPluginStatusDisabled {
 		if synced, serr := s.Sync(ctx, id); serr == nil {
 			return synced, nil
@@ -720,7 +736,12 @@ func (s *ModelGatewayProviderPluginService) Delete(ctx context.Context, id strin
 		if s.mg != nil {
 			return s.mg.change(ctx, fn)
 		}
-		return withGatewayAction(ctx, s.store, authz.ModelGatewayManage, fn)
+		return withTenantTx(ctx, s.store, authz.ModelGatewayManage, func(q *sqlc.Queries, tx pgx.Tx, sc store.Scope, _ authz.Principal) error {
+			if err := fn(q, sc.TenantID, sc.UserID); err != nil {
+				return err
+			}
+			return notifyModelGatewayConfigChangedTx(ctx, tx, sc.TenantID)
+		})
 	}
 	if err := run(func(q *sqlc.Queries, tid, uid string) error {
 		if err := q.LockTenantModelRouteAutoGroups(ctx, tid); err != nil {
@@ -770,6 +791,9 @@ func (s *ModelGatewayProviderPluginService) Delete(ctx context.Context, id strin
 		})
 	}); err != nil {
 		return err
+	}
+	if evictTenantID != "" && s.mg == nil {
+		invalidateModelGatewayCache(evictTenantID)
 	}
 	if evictTenantID != "" && evictSpec != "" {
 		if evictor, ok := s.runtime.(magpiePluginEvictor); ok && evictor != nil {
@@ -1087,22 +1111,33 @@ func (s *ModelGatewayProviderPluginService) persistPluginAccount(
 	}
 	defer clear(authJSON)
 	last4 := extractAuthLast4(authJSON)
-	var out *GatewayAccount
-	err = withGatewayAction(ctx, s.store, authz.ModelGatewayManage, func(q *sqlc.Queries, tid, uid string) error {
+	var (
+		out             *GatewayAccount
+		changedTenantID string
+	)
+	err = withTenantTx(ctx, s.store, authz.ModelGatewayManage, func(q *sqlc.Queries, tx pgx.Tx, sc store.Scope, _ authz.Principal) error {
+		tid, uid := sc.TenantID, sc.UserID
+		changedTenantID = tid
 		a, err := s.mg.insertAccountTx(ctx, q, tid, uid, providerID, label, authKind, string(authJSON), last4, domain.AccountStatusActive, "magpie-plugin:"+pluginID, domain.AccountLimits{})
 		if err != nil {
 			return err
 		}
 		out = newGatewayAccount(a, last4)
-		return s.audit.Record(ctx, q, audit.Entry{
+		if err := s.audit.Record(ctx, q, audit.Entry{
 			Action: auditAction, ResourceType: "model_gateway_provider_plugin", ResourceID: pluginID,
 			Params: map[string]any{
 				"provider_id": providerID, "account_id": a.ID, "account_label": label, "auth_kind": authKind,
 			},
-		})
+		}); err != nil {
+			return err
+		}
+		return notifyModelGatewayConfigChangedTx(ctx, tx, tid)
 	})
 	if err != nil {
 		return nil, err
+	}
+	if changedTenantID != "" {
+		invalidateModelGatewayCache(changedTenantID)
 	}
 	return out, nil
 }

@@ -212,7 +212,16 @@ func (p *CredentialProxy) Close(ctx context.Context) error {
 	for _, watch := range watches {
 		watch.stop()
 	}
-	return p.ModelGateway.Close(ctx)
+	var errsList []error
+	if closer, ok := p.Resolver.(interface{ Close() error }); ok && closer != nil {
+		if err := closer.Close(); err != nil {
+			errsList = append(errsList, err)
+		}
+	}
+	if err := p.ModelGateway.Close(ctx); err != nil {
+		errsList = append(errsList, err)
+	}
+	return errors.Join(errsList...)
 }
 
 const forbiddenProviderAddress = "model provider address is not allowed: cloud metadata and link-local destinations are blocked; ask a tenant admin to change the provider's base URL"

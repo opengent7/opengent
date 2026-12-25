@@ -208,7 +208,7 @@ func (s *ModelGatewayService) syncProvider(ctx context.Context, tenantID, id str
 		out   *ModelSyncView
 		mails []pendingMail
 	)
-	err := s.store.WithScope(ctx, scope, func(q *sqlc.Queries) error {
+	err := s.store.WithScopeTx(ctx, scope, func(q *sqlc.Queries, tx pgx.Tx) error {
 		mails = nil
 		if err := q.LockTenantModelRouteAutoGroups(ctx, tenantID); err != nil {
 			return err
@@ -309,11 +309,12 @@ func (s *ModelGatewayService) syncProvider(ctx context.Context, tenantID, id str
 			}
 			out.Reappeared = reappeared
 		}
-		return nil
+		return notifyModelGatewayConfigChangedTx(ctx, tx, tenantID)
 	})
 	if err != nil {
 		return nil, err
 	}
+	invalidateModelGatewayCache(tenantID)
 	if out != nil && len(out.Disabled) > 0 && s.autoGroups != nil {
 		reconcileCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 15*time.Second)
 		defer cancel()

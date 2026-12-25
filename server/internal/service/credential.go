@@ -9,6 +9,8 @@ import (
 	"net/url"
 	"slices"
 	"sync"
+	"sync/atomic"
+	"time"
 
 	"github.com/jackc/pgx/v5"
 	"golang.org/x/sync/singleflight"
@@ -16,6 +18,7 @@ import (
 	"github.com/opengent7/opengent/server/internal/audit"
 	"github.com/opengent7/opengent/server/internal/domain"
 	"github.com/opengent7/opengent/server/internal/gateway"
+	"github.com/opengent7/opengent/server/internal/pkg/clock"
 	"github.com/opengent7/opengent/server/internal/secret"
 	"github.com/opengent7/opengent/server/internal/store"
 	"github.com/opengent7/opengent/server/internal/store/sqlc"
@@ -25,10 +28,46 @@ type CredentialService struct {
 	store           Store
 	box             *secret.Box
 	audit           *audit.Recorder
+	clk             clock.Clock
 	failedPlugins   []string
 	oauthHTTPClient *http.Client
 	oauthRefreshSF  singleflight.Group
 	credLocks       [64]sync.Mutex
+
+	cacheTTL        atomic.Int64
+	cacheMaxEntries int
+
+	closed             atomic.Bool
+	singleProcessCache atomic.Bool
+	pubsubAttached     atomic.Bool
+	pubsubLive         atomic.Bool
+	globalEpoch        atomic.Uint64
+	tenantEpochs       sync.Map
+
+	pubsubMu          sync.Mutex
+	pubsubCancel      context.CancelFunc
+	pubsubDone        chan struct{}
+	pubsubReadyCh     chan struct{}
+	pubsubReadyClosed bool
+	ownedPubSubClose  func()
+
+	sweeperMu      sync.Mutex
+	sweeperStarted bool
+	sweeperStop    chan struct{}
+	sweeperDone    chan struct{}
+	sweepInterval  time.Duration
+
+	routeMu    sync.Mutex
+	routeCache map[modelRouteCacheKey]*routeCacheEntry
+	routeSF    singleflight.Group
+
+	credMu    sync.Mutex
+	credCache map[modelCredCacheKey]*credCacheEntry
+	credSF    singleflight.Group
+
+	provCredMu    sync.Mutex
+	provCredCache map[providerCredCacheKey]*providerCredCacheEntry
+	provCredSF    singleflight.Group
 }
 
 func (s *CredentialService) lockAccountCred(key string) func() {
@@ -41,14 +80,34 @@ func (s *CredentialService) lockAccountCred(key string) func() {
 
 func (s *CredentialService) SetPluginIntegrityFailures(keys []string) {
 	s.failedPlugins = slices.Clone(keys)
+	s.InvalidateAll()
 }
 
 func (s *CredentialService) SetAuditRecorder(rec *audit.Recorder) {
 	s.audit = rec
 }
 
+func (s *CredentialService) SetClock(clk clock.Clock) {
+	s.clk = clk
+}
+
+func (s *CredentialService) SetCacheTTL(ttl time.Duration) {
+	s.cacheTTL.Store(int64(ttl))
+	s.InvalidateAll()
+}
+
 func NewCredentialService(st Store, box *secret.Box) *CredentialService {
-	return &CredentialService{store: st, box: box}
+	s := &CredentialService{
+		store:           st,
+		box:             box,
+		cacheMaxEntries: defaultModelGatewayCacheMaxEntries,
+		routeCache:      make(map[modelRouteCacheKey]*routeCacheEntry),
+		credCache:       make(map[modelCredCacheKey]*credCacheEntry),
+		provCredCache:   make(map[providerCredCacheKey]*providerCredCacheEntry),
+	}
+	s.cacheTTL.Store(int64(defaultModelGatewayCacheTTL))
+	gatewayCacheBus.register(s)
+	return s
 }
 
 var (
@@ -61,53 +120,187 @@ func (s *CredentialService) ResolveCredential(ctx context.Context, instanceID, c
 	if err != nil {
 		return meta, err
 	}
-	var p sqlc.GetModelProviderWithKeyRow
-	err = s.store.WithScope(ctx, store.Scope{TenantID: inst.TenantID}, func(q *sqlc.Queries) error {
-		var err error
-		p, err = q.GetModelProviderWithKey(ctx, sqlc.GetModelProviderWithKeyParams{TenantID: inst.TenantID, ID: providerID})
-		return err
-	})
-	if errors.Is(err, pgx.ErrNoRows) {
-		return meta, gateway.ErrCredentialDenied
-	}
-	if err != nil {
-		return meta, fmt.Errorf("load model provider %s: %w", providerID, err)
-	}
-	meta.ProviderID = p.ID
-	if !domain.ProjectAllowed(p.AllowedProjectIds, inst.ProjectID) || !domain.ProjectAllowed(p.KeyAllowedProjectIds, inst.ProjectID) {
-		return meta, gateway.ErrCredentialDenied
-	}
-	up, err := s.providerUpstream(p)
-	if err != nil {
+	if err := ctx.Err(); err != nil {
 		return meta, err
 	}
-	meta.BaseURL, meta.Bearer, meta.Key = up.BaseURL, up.Bearer, up.Key
-	return meta, nil
+	key := providerCredCacheKey{tenantID: inst.TenantID, providerID: providerID}
+	if s.cacheActive() {
+		if allowed, keyAllowed, baseURL, bearer, keyVal, _, ok := s.getCachedProviderCred(key, s.now()); ok {
+			meta.ProviderID = providerID
+			if !domain.ProjectAllowed(allowed, inst.ProjectID) || !domain.ProjectAllowed(keyAllowed, inst.ProjectID) {
+				return meta, gateway.ErrCredentialDenied
+			}
+			meta.BaseURL, meta.Bearer, meta.Key = baseURL, bearer, keyVal
+			return meta, nil
+		}
+	}
+	type providerCredLoaded struct {
+		providerID           string
+		allowedProjectIDs    []string
+		keyAllowedProjectIDs []string
+		baseURL              *url.URL
+		bearer               bool
+		keyVal               string
+		expiresAt            time.Time
+		deniedForLeader      bool
+		upstreamErr          error
+	}
+	load := func(loadCtx context.Context, projectID string, writeCache bool, genGlobal, genTenant uint64) (providerCredLoaded, error) {
+		startedAt := s.now()
+		ttl := s.effectiveCacheTTL()
+		expiresAt := startedAt.Add(ttl)
+		var p sqlc.GetModelProviderWithKeyRow
+		err := s.store.WithScope(loadCtx, store.Scope{TenantID: inst.TenantID, ReadOnly: true}, func(q *sqlc.Queries) error {
+			var err error
+			p, err = q.GetModelProviderWithKey(loadCtx, sqlc.GetModelProviderWithKeyParams{TenantID: inst.TenantID, ID: providerID})
+			return err
+		})
+		if errors.Is(err, pgx.ErrNoRows) {
+			return providerCredLoaded{}, gateway.ErrCredentialDenied
+		}
+		if err != nil {
+			return providerCredLoaded{}, fmt.Errorf("load model provider %s: %w", providerID, err)
+		}
+		allowed := slices.Clone(p.AllowedProjectIds)
+		keyAllowed := slices.Clone(p.KeyAllowedProjectIds)
+		if !domain.ProjectAllowed(allowed, projectID) || !domain.ProjectAllowed(keyAllowed, projectID) {
+			return providerCredLoaded{
+				providerID:           p.ID,
+				allowedProjectIDs:    allowed,
+				keyAllowedProjectIDs: keyAllowed,
+				expiresAt:            expiresAt,
+				deniedForLeader:      true,
+			}, nil
+		}
+		up, keyBytes, err := s.providerUpstreamBytes(p)
+		if err != nil {
+			return providerCredLoaded{
+				providerID:           p.ID,
+				allowedProjectIDs:    allowed,
+				keyAllowedProjectIDs: keyAllowed,
+				expiresAt:            expiresAt,
+				upstreamErr:          err,
+			}, nil
+		}
+		defer clear(keyBytes)
+		if writeCache && ttl > 0 {
+			s.putCachedProviderCred(key, allowed, keyAllowed, up.BaseURL, up.Bearer, keyBytes, expiresAt, s.now(), genGlobal, genTenant)
+		}
+		return providerCredLoaded{
+			providerID:           p.ID,
+			allowedProjectIDs:    allowed,
+			keyAllowedProjectIDs: keyAllowed,
+			baseURL:              up.BaseURL,
+			bearer:               up.Bearer,
+			keyVal:               string(keyBytes),
+			expiresAt:            expiresAt,
+		}, nil
+	}
+	finalize := func(res providerCredLoaded) (gateway.Upstream, error) {
+		meta.ProviderID = res.providerID
+		if !domain.ProjectAllowed(res.allowedProjectIDs, inst.ProjectID) || !domain.ProjectAllowed(res.keyAllowedProjectIDs, inst.ProjectID) {
+			return meta, gateway.ErrCredentialDenied
+		}
+		if res.upstreamErr != nil {
+			return meta, res.upstreamErr
+		}
+		meta.BaseURL, meta.Bearer, meta.Key = cloneURL(res.baseURL), res.bearer, res.keyVal
+		return meta, nil
+	}
+	directResolve := func(writeCache bool, genG, genT uint64) (gateway.Upstream, error) {
+		res, lerr := load(ctx, inst.ProjectID, writeCache, genG, genT)
+		if lerr != nil {
+			return meta, lerr
+		}
+		return finalize(res)
+	}
+	if !s.cacheActive() {
+		return directResolve(false, 0, 0)
+	}
+	genGlobal, genTenant := s.epochs(inst.TenantID)
+	sfKey := providerCredSingleflightKey(inst.TenantID, providerID, genGlobal, genTenant)
+	ch := s.provCredSF.DoChan(sfKey, func() (any, error) {
+		if !s.cacheActive() {
+			return nil, errCacheBypassed
+		}
+		if curG, curT := s.epochs(inst.TenantID); curG != genGlobal || curT != genTenant {
+			return nil, errCacheEpochChanged
+		}
+		if allowed, keyAllowed, baseURL, bearer, keyVal, exp, ok := s.getCachedProviderCred(key, s.now()); ok {
+			return providerCredLoaded{
+				providerID:           key.providerID,
+				allowedProjectIDs:    allowed,
+				keyAllowedProjectIDs: keyAllowed,
+				baseURL:              baseURL,
+				bearer:               bearer,
+				keyVal:               keyVal,
+				expiresAt:            exp,
+			}, nil
+		}
+		fetchCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), modelGatewayCacheFetchTimeout)
+		defer cancel()
+		return load(fetchCtx, inst.ProjectID, true, genGlobal, genTenant)
+	})
+	select {
+	case <-ctx.Done():
+		return meta, ctx.Err()
+	case r := <-ch:
+		curG, curT := s.epochs(inst.TenantID)
+		stale := !s.cacheActive() || curG != genGlobal || curT != genTenant
+		if r.Err != nil {
+			if errors.Is(r.Err, errCacheBypassed) || errors.Is(r.Err, errCacheEpochChanged) || stale {
+				return directResolve(false, 0, 0)
+			}
+			return meta, r.Err
+		}
+		res := r.Val.(providerCredLoaded)
+		if stale || !s.now().Before(res.expiresAt) {
+			return directResolve(false, 0, 0)
+		}
+		if !domain.ProjectAllowed(res.allowedProjectIDs, inst.ProjectID) || !domain.ProjectAllowed(res.keyAllowedProjectIDs, inst.ProjectID) {
+			meta.ProviderID = res.providerID
+			return meta, gateway.ErrCredentialDenied
+		}
+		if res.deniedForLeader {
+			freshG, freshT := s.epochs(inst.TenantID)
+			return directResolve(s.cacheActive(), freshG, freshT)
+		}
+		return finalize(res)
+	}
 }
 
 func (s *CredentialService) providerUpstream(p sqlc.GetModelProviderWithKeyRow) (gateway.Upstream, error) {
+	up, keyBytes, err := s.providerUpstreamBytes(p)
+	if err != nil {
+		return gateway.Upstream{}, err
+	}
+	defer clear(keyBytes)
+	up.Key = string(keyBytes)
+	return up, nil
+}
+
+func (s *CredentialService) providerUpstreamBytes(p sqlc.GetModelProviderWithKeyRow) (gateway.Upstream, []byte, error) {
 	raw := domain.LegacyModelProviderEffectiveURL(p.Type, p.BaseUrl)
 	base, err := url.Parse(raw)
 	if err != nil || (base.Scheme != "https" && base.Scheme != "http") || base.Host == "" {
-		return gateway.Upstream{}, fmt.Errorf("model provider %s has an invalid base URL", p.ID)
+		return gateway.Upstream{}, nil, fmt.Errorf("model provider %s has an invalid base URL", p.ID)
 	}
 	var key []byte
 	if p.SecretID.Valid {
 		if !domain.BoundDestinationAllowsURL(p.KeyBoundDestination, raw, false) {
-			return gateway.Upstream{}, gateway.ErrCredentialDenied
+			return gateway.Upstream{}, nil, gateway.ErrCredentialDenied
 		}
 		key, err = openSecretValue(s.box, p.TenantID, p.SecretID.String, p.KeyEnc, p.KeyBoundDestination, p.KeyAadVersion)
 	} else {
 		key, err = s.box.Open(p.ApiKeyEnc, legacyKeyPurpose(p.TenantID, p.ID))
 	}
 	if err != nil {
-		return gateway.Upstream{}, fmt.Errorf("decrypt api key of %s: %w", p.ID, err)
+		return gateway.Upstream{}, nil, fmt.Errorf("decrypt api key of %s: %w", p.ID, err)
 	}
-	defer clear(key)
 	return gateway.Upstream{
 		TenantID: p.TenantID, ProviderID: p.ID, BaseURL: base,
-		Bearer: p.Type != domain.ModelProviderAnthropic || p.BaseUrl != "", Key: string(key),
-	}, nil
+		Bearer: p.Type != domain.ModelProviderAnthropic || p.BaseUrl != "",
+	}, key, nil
 }
 
 var _ gateway.ModelProviderProbeResolver = (*CredentialService)(nil)

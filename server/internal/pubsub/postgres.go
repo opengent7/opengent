@@ -35,11 +35,23 @@ func NewPostgres(pool *pgxpool.Pool, logger *slog.Logger) *Postgres {
 	}
 }
 
+var _ PubSub = (*Postgres)(nil)
+
 func (p *Postgres) Close() {
 	p.mu.Lock()
 	p.cancel()
 	p.mu.Unlock()
 	p.wg.Wait()
+}
+
+func (p *Postgres) Publish(ctx context.Context, channel, payload string) error {
+	if !validChannel(channel) {
+		return fmt.Errorf("invalid channel name %q", channel)
+	}
+	if _, err := p.pool.Exec(ctx, "SELECT pg_notify($1, $2)", channel, payload); err != nil {
+		return fmt.Errorf("notify %s: %w", channel, err)
+	}
+	return nil
 }
 
 func (p *Postgres) Subscribe(ctx context.Context, channel string) (<-chan []byte, error) {

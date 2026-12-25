@@ -49,16 +49,26 @@ func (s *ModelRouteGroupService) ReconcileAutoGroupsIfEnabled(ctx context.Contex
 
 func (s *ModelRouteGroupService) ReconcileAutoGroupsForTenant(ctx context.Context, tenantID string) (*AutoGroupReconcileResult, error) {
 	res := &AutoGroupReconcileResult{}
+	var anyChanged bool
 	err := s.store.WithScopeTx(ctx, store.Scope{TenantID: tenantID}, func(q *sqlc.Queries, tx pgx.Tx) error {
-		anyChanged, err := s.reconcileAutoGroupsTx(ctx, q, tenantID, "", false, res)
+		var err error
+		anyChanged, err = s.reconcileAutoGroupsTx(ctx, q, tenantID, "", false, res)
 		if err != nil {
 			return err
 		}
-		if anyChanged && s.instanceSync != nil {
-			return s.instanceSync.EnqueueCapabilitySync(ctx, tx, tenantID, "")
+		if anyChanged {
+			if s.instanceSync != nil {
+				if err := s.instanceSync.EnqueueCapabilitySync(ctx, tx, tenantID, ""); err != nil {
+					return err
+				}
+			}
+			return notifyModelGatewayConfigChangedTx(ctx, tx, tenantID)
 		}
 		return nil
 	})
+	if err == nil && anyChanged {
+		invalidateModelGatewayCache(tenantID)
+	}
 	return res, err
 }
 

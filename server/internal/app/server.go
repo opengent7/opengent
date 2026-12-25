@@ -744,6 +744,7 @@ func BuildServer(ctx context.Context, cfg *config.Server, db *store.Store,
 	tenants.SetNotifier(notifier, logger.With("component", "tenants"))
 	breakGlass := service.NewBreakGlassService(db, rec, clk, notifier, instances, pairing, logger.With("component", "break-glass"))
 	bus := pubsub.NewPostgres(db.Pool(), logger)
+	service.SetModelGatewayCachePublisher(bus)
 	policies := service.NewLifecyclePolicyService(db, rec, clk)
 	tenantDomains := service.NewTenantDomainService(db, rec, clk)
 	snapshots := service.NewSnapshotService(db, rec, snapshotObjects)

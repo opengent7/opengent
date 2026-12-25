@@ -59,6 +59,13 @@ func (s *PlatformService) platformSession(ctx context.Context, a authz.PlatformA
 	return s.platform(ctx, a, fn)
 }
 
+func (s *PlatformService) platformSessionTx(ctx context.Context, a authz.PlatformAction, fn func(q *sqlc.Queries, tx pgx.Tx, userID string) error) error {
+	if err := requireHumanSession(ctx); err != nil {
+		return err
+	}
+	return s.platformTx(ctx, a, fn)
+}
+
 func (s *PlatformService) platform(ctx context.Context, a authz.PlatformAction, fn func(q *sqlc.Queries, userID string) error) error {
 	id, ok := auth.FromContext(ctx)
 	if !ok {
@@ -69,6 +76,19 @@ func (s *PlatformService) platform(ctx context.Context, a authz.PlatformAction, 
 	}
 	return s.store.WithScope(ctx, store.Scope{Platform: true, UserID: id.UserID}, func(q *sqlc.Queries) error {
 		return fn(q, id.UserID)
+	})
+}
+
+func (s *PlatformService) platformTx(ctx context.Context, a authz.PlatformAction, fn func(q *sqlc.Queries, tx pgx.Tx, userID string) error) error {
+	id, ok := auth.FromContext(ctx)
+	if !ok {
+		return errs.New(errs.CodeUnauthenticated, "authentication required")
+	}
+	if err := authz.CanPlatform(authz.Principal{UserID: id.UserID, SuperAdmin: id.IsSuperAdmin}, a); err != nil {
+		return err
+	}
+	return s.store.WithScopeTx(ctx, store.Scope{Platform: true, UserID: id.UserID}, func(q *sqlc.Queries, tx pgx.Tx) error {
+		return fn(q, tx, id.UserID)
 	})
 }
 

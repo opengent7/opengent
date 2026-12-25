@@ -4,6 +4,8 @@ import (
 	"context"
 	"fmt"
 
+	"github.com/jackc/pgx/v5"
+
 	"github.com/opengent7/opengent/server/internal/audit"
 	"github.com/opengent7/opengent/server/internal/authz"
 	"github.com/opengent7/opengent/server/internal/domain"
@@ -55,7 +57,7 @@ func (s *PlatformService) UpdateModelGatewaySettings(ctx context.Context, in Mod
 	mayDisableRetention := (in.AllowBodyCapture != nil && !*in.AllowBodyCapture) ||
 		(in.AllowPIIAuditRecords != nil && !*in.AllowPIIAuditRecords) ||
 		(in.AllowUpstreamErrorEcho != nil && !*in.AllowUpstreamErrorEcho)
-	err := s.platformSession(ctx, authz.PlatformManageSettings, func(q *sqlc.Queries, _ string) error {
+	err := s.platformSessionTx(ctx, authz.PlatformManageSettings, func(q *sqlc.Queries, tx pgx.Tx, _ string) error {
 		if mayDisableRetention {
 			if err := q.LockPlatformD129Retention(ctx); err != nil {
 				return err
@@ -187,13 +189,17 @@ func (s *PlatformService) UpdateModelGatewaySettings(ctx context.Context, in Mod
 				auditParams["cancelled_native_subscription_sign_ins"] = revoked.CancelledSignins
 			}
 		}
-		return s.audit.Record(ctx, q, audit.Entry{
+		if err := s.audit.Record(ctx, q, audit.Entry{
 			Action: "updateModelGatewaySettings", ResourceType: "platform_settings", ResourceID: "model_gateway",
 			Params: auditParams,
-		})
+		}); err != nil {
+			return err
+		}
+		return notifyModelGatewayConfigChangedTx(ctx, tx, "")
 	})
 	if err != nil {
 		return domain.ModelGatewaySettings{}, fmt.Errorf("update model gateway settings: %w", err)
 	}
+	invalidateModelGatewayCache("")
 	return out, nil
 }
