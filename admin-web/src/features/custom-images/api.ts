@@ -55,7 +55,7 @@ export function buildCancellable(status: BuildStatus): boolean {
   return CANCELLABLE.has(status);
 }
 
-const BUILD_PAGE_SIZE = 20;
+export const BUILD_PAGE_SIZE = 20;
 const POLL_MS = 3000;
 
 export const customImageKeys = {
@@ -125,7 +125,9 @@ export const buildsQuery = (tenant: string, id: string, cursor?: string) =>
         query: { page_size: BUILD_PAGE_SIZE, page_token: cursor },
       }),
     refetchInterval: (q) =>
-      q.state.data?.items.some((b) => buildInProgress(b.status)) ? POLL_MS : false,
+      cursor === undefined && q.state.data?.items.some((b) => buildInProgress(b.status))
+        ? POLL_MS
+        : false,
   });
 
 export const buildQuery = (tenant: string, buildId: string) =>
@@ -177,19 +179,23 @@ export const scanQuery = (tenant: string, buildId: string, version: string) =>
 
 const RECENT_BUILDS = 200;
 
-export const recentBuildsQuery = (tenant: string, id: string) =>
+export const recentBuildsPageQuery = (tenant: string, id: string) =>
   queryOptions({
     queryKey: customImageKeys.recentBuilds(tenant, id),
-    queryFn: async () =>
-      (
-        await api.customImages.listBuilds({
-          headers: { "X-OpenGent-Tenant": tenant },
-          path: { custom_image: id },
-          query: { page_size: RECENT_BUILDS },
-        })
-      ).items,
+    queryFn: () =>
+      api.customImages.listBuilds({
+        headers: { "X-OpenGent-Tenant": tenant },
+        path: { custom_image: id },
+        query: { page_size: RECENT_BUILDS },
+      }),
     refetchInterval: (q) =>
-      q.state.data?.some((b) => buildInProgress(b.status)) ? POLL_MS : false,
+      q.state.data?.items.some((b) => buildInProgress(b.status)) ? POLL_MS : false,
+  });
+
+export const recentBuildsQuery = (tenant: string, id: string) =>
+  queryOptions({
+    ...recentBuildsPageQuery(tenant, id),
+    select: (data) => data.items,
   });
 
 export const imagePolicyQuery = (tenant: string) =>

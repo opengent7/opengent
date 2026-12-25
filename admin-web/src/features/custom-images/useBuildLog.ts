@@ -2,13 +2,20 @@ import { OpenGentApiError, parseSSE } from "@opengent/sdk";
 import { useEffect, useReducer } from "react";
 
 import { api } from "~/api/client";
+import {
+  appendLogChunks,
+  EMPTY_LOG_BUFFER,
+  type LogChunk,
+} from "~/features/custom-images/logBuffer";
 
-export type LogChunk = { seq: number; text: string };
+export type { LogChunk } from "~/features/custom-images/logBuffer";
 
 export type LogPhase = "loading" | "live" | "reconnecting" | "ended" | "error";
 
 export type BuildLogState = {
-  chunks: LogChunk[];
+  chunks: readonly LogChunk[];
+  lines: readonly string[];
+  hasText: boolean;
   phase: LogPhase;
   truncated: boolean;
   status?: string;
@@ -18,39 +25,53 @@ export type BuildLogState = {
 type Action =
   | { type: "append"; chunks: LogChunk[] }
   | { type: "phase"; phase: LogPhase }
-  | { type: "end"; status?: string; truncated: boolean }
+  | { type: "end"; chunks?: LogChunk[]; status?: string; truncated: boolean }
   | { type: "error"; error: unknown }
   | { type: "reset" };
 
-const INITIAL: BuildLogState = { chunks: [], phase: "loading", truncated: false };
-const MAX_LOG_CHUNKS = 5_000;
-const SSE_BATCH_MS = 50;
+const INITIAL: BuildLogState = {
+  chunks: EMPTY_LOG_BUFFER.chunks,
+  lines: EMPTY_LOG_BUFFER.lines,
+  hasText: false,
+  phase: "loading",
+  truncated: false,
+};
+
+const PAGE_LIMIT = 64;
+const CATCHUP_FLUSH_MS = 100;
+const SSE_BATCH_MS = 120;
+const SSE_BURST_LIMIT = 512;
+const MIN_RETRY_MS = 500;
+const MAX_RETRY_MS = 15_000;
+const STABLE_STREAM_MS = 5_000;
 
 function reducer(state: BuildLogState, action: Action): BuildLogState {
   switch (action.type) {
     case "append": {
-      const last = state.chunks.at(-1)?.seq ?? -1;
-      const fresh = action.chunks.filter((c) => c.seq > last).toSorted((a, b) => a.seq - b.seq);
-      if (fresh.length === 0) return state;
-      const merged = [...state.chunks, ...fresh];
-      if (merged.length > MAX_LOG_CHUNKS) {
-        return {
-          ...state,
-          chunks: merged.slice(merged.length - MAX_LOG_CHUNKS),
-          truncated: true,
-        };
-      }
-      return { ...state, chunks: merged };
+      const next = appendLogChunks(state, action.chunks);
+      if (next === state) return state;
+      return {
+        ...state,
+        chunks: next.chunks,
+        lines: next.lines,
+        hasText: next.lines.length > 0,
+        truncated: next.truncated,
+      };
     }
     case "phase":
       return state.phase === action.phase ? state : { ...state, phase: action.phase };
-    case "end":
+    case "end": {
+      const next = action.chunks?.length ? appendLogChunks(state, action.chunks) : state;
       return {
         ...state,
+        chunks: next.chunks,
+        lines: next.lines,
+        hasText: next.lines.length > 0,
         phase: "ended",
         status: action.status ?? state.status,
-        truncated: action.truncated || state.truncated,
+        truncated: action.truncated || next.truncated,
       };
+    }
     case "error":
       return { ...state, phase: "error", error: action.error };
     case "reset":
@@ -58,23 +79,104 @@ function reducer(state: BuildLogState, action: Action): BuildLogState {
   }
 }
 
-const PAGE_LIMIT = 64;
-const MIN_RETRY_MS = 500;
-const MAX_RETRY_MS = 15_000;
+function isPausedEnvironment(): boolean {
+  if (typeof document !== "undefined" && document.hidden) return true;
+  if (typeof navigator !== "undefined" && navigator.onLine === false) return true;
+  return false;
+}
 
-function pause(ms: number, signal: AbortSignal): Promise<void> {
-  if (signal.aborted) return Promise.resolve();
+function waitUntilActive(signal: AbortSignal): Promise<void> {
+  if (signal.aborted || !isPausedEnvironment()) return Promise.resolve();
   return new Promise((resolve) => {
-    const onAbort = () => {
-      clearTimeout(timer);
+    const done = () => {
+      signal.removeEventListener("abort", done);
+      if (typeof document !== "undefined") {
+        document.removeEventListener("visibilitychange", onChange);
+      }
+      if (typeof window !== "undefined") {
+        window.removeEventListener("online", onChange);
+      }
       resolve();
     };
-    const timer = setTimeout(() => {
-      signal.removeEventListener("abort", onAbort);
-      resolve();
-    }, ms);
-    signal.addEventListener("abort", onAbort, { once: true });
+    const onChange = () => {
+      if (!isPausedEnvironment()) done();
+    };
+    signal.addEventListener("abort", done, { once: true });
+    if (typeof document !== "undefined") {
+      document.addEventListener("visibilitychange", onChange);
+    }
+    if (typeof window !== "undefined") {
+      window.addEventListener("online", onChange);
+    }
+    if (!isPausedEnvironment()) done();
   });
+}
+
+function pauseBeforeReconnect(ms: number, signal: AbortSignal): Promise<boolean> {
+  if (signal.aborted) return Promise.resolve(false);
+  if (isPausedEnvironment()) {
+    return waitUntilActive(signal).then(() => true);
+  }
+  return new Promise((resolve) => {
+    let timer: ReturnType<typeof setTimeout> | null = null;
+    let paused = false;
+
+    const cleanup = () => {
+      if (timer !== null) {
+        clearTimeout(timer);
+        timer = null;
+      }
+      signal.removeEventListener("abort", onAbort);
+      if (typeof document !== "undefined") {
+        document.removeEventListener("visibilitychange", onEnvChange);
+      }
+      if (typeof window !== "undefined") {
+        window.removeEventListener("offline", onEnvChange);
+        window.removeEventListener("online", onEnvChange);
+      }
+    };
+
+    const finish = (resumedFromPause: boolean) => {
+      cleanup();
+      resolve(resumedFromPause);
+    };
+
+    const onAbort = () => finish(false);
+
+    const onEnvChange = () => {
+      if (isPausedEnvironment()) {
+        paused = true;
+        if (timer !== null) {
+          clearTimeout(timer);
+          timer = null;
+        }
+        return;
+      }
+      if (paused) finish(true);
+    };
+
+    signal.addEventListener("abort", onAbort, { once: true });
+    if (typeof document !== "undefined") {
+      document.addEventListener("visibilitychange", onEnvChange);
+    }
+    if (typeof window !== "undefined") {
+      window.addEventListener("offline", onEnvChange);
+      window.addEventListener("online", onEnvChange);
+    }
+
+    timer = setTimeout(() => {
+      timer = null;
+      if (isPausedEnvironment()) {
+        paused = true;
+        return;
+      }
+      finish(false);
+    }, ms);
+  });
+}
+
+function jitterDelay(delayMs: number): number {
+  return Math.round(delayMs * (0.8 + Math.random() * 0.4));
 }
 
 function permanent(err: unknown): boolean {
@@ -93,33 +195,52 @@ export function useBuildLog(tenant: string, buildId: string): BuildLogState {
     let pending: LogChunk[] = [];
     let flushTimer: ReturnType<typeof setTimeout> | null = null;
 
-    const flush = () => {
+    const takePending = (): LogChunk[] => {
       if (flushTimer !== null) {
         clearTimeout(flushTimer);
         flushTimer = null;
       }
-      if (pending.length === 0) return;
+      if (pending.length === 0) return [];
       const batch = pending;
       pending = [];
-      dispatch({ type: "append", chunks: batch });
+      return batch;
     };
 
-    const appendImmediate = (chunks: LogChunk[]) => {
+    const flush = () => {
+      const batch = takePending();
+      if (batch.length > 0) dispatch({ type: "append", chunks: batch });
+    };
+
+    const appendCatchup = (chunks: LogChunk[]) => {
       if (chunks.length === 0) return;
       for (const c of chunks) {
         if (c.seq > after) after = c.seq;
+        pending.push(c);
       }
-      dispatch({ type: "append", chunks });
+      if (flushTimer === null) {
+        flushTimer = setTimeout(flush, CATCHUP_FLUSH_MS);
+      }
     };
 
     const appendBatched = (chunk: LogChunk) => {
       if (chunk.seq > after) after = chunk.seq;
       pending.push(chunk);
-      if (pending.length >= PAGE_LIMIT) {
+      if (pending.length >= SSE_BURST_LIMIT) {
         flush();
       } else if (flushTimer === null) {
         flushTimer = setTimeout(flush, SSE_BATCH_MS);
       }
+    };
+
+    const fetchStreamOnce = async (req: Request): Promise<Response> => {
+      const spare = req.clone();
+      const decorated = api.session.decorate(req, tenant);
+      const res = await globalThis.fetch(decorated);
+      if (res.status === 401) {
+        void res.body?.cancel().catch(() => undefined);
+        return api.session.send(spare);
+      }
+      return res;
     };
 
     dispatch({ type: "reset" });
@@ -133,16 +254,30 @@ export function useBuildLog(tenant: string, buildId: string): BuildLogState {
           query: { after_seq: after, limit: PAGE_LIMIT },
           signal,
         });
-        appendImmediate(page.items);
+        appendCatchup(page.items);
         if (page.complete) {
-          dispatch({ type: "end", status: page.status, truncated: page.truncated });
+          dispatch({
+            type: "end",
+            chunks: takePending(),
+            status: page.status,
+            truncated: page.truncated,
+          });
           return;
         }
-        if (page.items.length < PAGE_LIMIT) break;
+        if (page.items.length < PAGE_LIMIT) {
+          flush();
+          break;
+        }
       }
 
       let delay = MIN_RETRY_MS;
       while (!signal.aborted) {
+        if (isPausedEnvironment()) {
+          dispatch({ type: "phase", phase: "reconnecting" });
+          await waitUntilActive(signal);
+          if (signal.aborted) return;
+          delay = MIN_RETRY_MS;
+        }
         try {
           const { response } = await api.raw.GET("/custom-image-builds/{build}/logs", {
             params: {
@@ -152,6 +287,7 @@ export function useBuildLog(tenant: string, buildId: string): BuildLogState {
             },
             headers: { Accept: "text/event-stream" },
             parseAs: "stream",
+            fetch: fetchStreamOnce,
             signal,
           });
           if (!response.ok || !response.body) {
@@ -162,16 +298,19 @@ export function useBuildLog(tenant: string, buildId: string): BuildLogState {
             await response.body.cancel().catch(() => {});
             throw new Error(`Unexpected build log content-type: ${contentType}`);
           }
+          const openedAt = Date.now();
+          let receivedChunk = false;
           dispatch({ type: "phase", phase: "live" });
-          delay = MIN_RETRY_MS;
           try {
             for await (const e of parseSSE(response.body)) {
               if (e.type === "log") {
+                receivedChunk = true;
+                delay = MIN_RETRY_MS;
                 appendBatched({ seq: Number(e.data.seq), text: String(e.data.text ?? "") });
               } else if (e.type === "end") {
-                flush();
                 dispatch({
                   type: "end",
+                  chunks: takePending(),
                   status: typeof e.data.status === "string" ? e.data.status : undefined,
                   truncated: e.data.truncated === true,
                 });
@@ -179,6 +318,9 @@ export function useBuildLog(tenant: string, buildId: string): BuildLogState {
               }
             }
             flush();
+            if (receivedChunk || Date.now() - openedAt >= STABLE_STREAM_MS) {
+              delay = MIN_RETRY_MS;
+            }
           } finally {
             if (signal.aborted) {
               void response.body.cancel().catch(() => {});
@@ -191,8 +333,9 @@ export function useBuildLog(tenant: string, buildId: string): BuildLogState {
         }
         if (signal.aborted) return;
         dispatch({ type: "phase", phase: "reconnecting" });
-        await pause(delay, signal);
-        delay = Math.min(MAX_RETRY_MS, delay * 2);
+        const resumedFromPause = await pauseBeforeReconnect(jitterDelay(delay), signal);
+        if (signal.aborted) return;
+        delay = resumedFromPause ? MIN_RETRY_MS : Math.min(MAX_RETRY_MS, delay * 2);
       }
     };
     /* oxlint-enable no-await-in-loop */
