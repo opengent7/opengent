@@ -42,6 +42,7 @@ const (
 	extPSKModes             uint16 = 0x002d
 	extSignatureAlgsCert    uint16 = 0x0032
 	extKeyShare             uint16 = 0x0033
+	extEncryptedClientHello uint16 = 0xfe0d
 	extRenegotiationInfo    uint16 = 0xff01
 )
 
@@ -406,6 +407,11 @@ func parseClientHelloMessage(data []byte) (helloInfo, bool) {
 				return helloInfo{}, false
 			}
 
+		case extEncryptedClientHello:
+			if !validECHExt(extData) {
+				return helloInfo{}, false
+			}
+
 		case extPreSharedKey:
 			if pos != len(data) || !validPreSharedKeyExt(extData) {
 				return helloInfo{}, false
@@ -461,6 +467,32 @@ func validKeyShareExt(extData []byte) bool {
 		ep += keyLen
 	}
 	return true
+}
+
+func validECHExt(extData []byte) bool {
+	if len(extData) == 0 {
+		return true
+	}
+	switch extData[0] {
+	case 1:
+		return len(extData) == 1
+	case 0:
+		if len(extData) < 8 {
+			return false
+		}
+		ep := 6
+		encapLen := int(extData[ep])<<8 | int(extData[ep+1])
+		ep += 2
+		if ep+encapLen+2 > len(extData) {
+			return false
+		}
+		ep += encapLen
+		payloadLen := int(extData[ep])<<8 | int(extData[ep+1])
+		ep += 2
+		return ep+payloadLen <= len(extData)
+	default:
+		return false
+	}
 }
 
 func validPreSharedKeyExt(extData []byte) bool {

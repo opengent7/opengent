@@ -556,6 +556,31 @@ func TestReadClientHelloDifferentialAgainstCryptoTLS(t *testing.T) {
 		buildSupportedVersionsExt(tls.VersionTLS13),
 		rawExt{typ: extRenegotiationInfo, data: []byte{0x00, 0xff}},
 	)
+	echInnerValid := buildRawClientHello(tls.VersionTLS12, []uint16{0x1301}, true,
+		buildSNIExt(sniEntry(0, testServerName)),
+		buildSupportedVersionsExt(tls.VersionTLS13),
+		rawExt{typ: extEncryptedClientHello, data: []byte{0x01}},
+	)
+	echInnerTrailing := buildRawClientHello(tls.VersionTLS12, []uint16{0x1301}, true,
+		buildSNIExt(sniEntry(0, testServerName)),
+		buildSupportedVersionsExt(tls.VersionTLS13),
+		rawExt{typ: extEncryptedClientHello, data: []byte{0x01, 0x00}},
+	)
+	echOuterValid := buildRawClientHello(tls.VersionTLS12, []uint16{0x1301}, true,
+		buildSNIExt(sniEntry(0, testServerName)),
+		buildSupportedVersionsExt(tls.VersionTLS13),
+		rawExt{typ: extEncryptedClientHello, data: []byte{0x00, 0x00, 0x01, 0x00, 0x01, 0x07, 0x00, 0x02, 0xaa, 0xbb, 0x00, 0x02, 0xcc, 0xdd}},
+	)
+	echOuterTruncated := buildRawClientHello(tls.VersionTLS12, []uint16{0x1301}, true,
+		buildSNIExt(sniEntry(0, testServerName)),
+		buildSupportedVersionsExt(tls.VersionTLS13),
+		rawExt{typ: extEncryptedClientHello, data: []byte{0x00, 0x00, 0x01, 0x00, 0x01, 0x07, 0x00, 0x04, 0xaa}},
+	)
+	echInvalidType := buildRawClientHello(tls.VersionTLS12, []uint16{0x1301}, true,
+		buildSNIExt(sniEntry(0, testServerName)),
+		buildSupportedVersionsExt(tls.VersionTLS13),
+		rawExt{typ: extEncryptedClientHello, data: []byte{0x02}},
+	)
 	fragHighSecondRecordVer := func() []byte {
 		b := splitIntoTLSRecords(validTLS13H2, 37)
 		b[5+37+1] = 0x30
@@ -642,6 +667,11 @@ func TestReadClientHelloDifferentialAgainstCryptoTLS(t *testing.T) {
 		{"status_req_truncated", statusReqTruncated, 16 * 1024, 0},
 		{"cookie_empty", cookieEmpty, 16 * 1024, 0},
 		{"reneg_trailing", renegTrailing, 16 * 1024, 0},
+		{"ech_inner_valid", echInnerValid, 16 * 1024, 0},
+		{"ech_inner_trailing", echInnerTrailing, 16 * 1024, 0},
+		{"ech_outer_valid", echOuterValid, 16 * 1024, 0},
+		{"ech_outer_truncated", echOuterTruncated, 16 * 1024, 0},
+		{"ech_invalid_type", echInvalidType, 16 * 1024, 0},
 		{"frag_high_second_record_ver", fragHighSecondRecordVer, 16 * 1024, 0},
 		{"empty_handshake_record", emptyHandshakeRec, 16 * 1024, 0},
 		{"wrong_handshake_type", wrongHandshakeType, 16 * 1024, 0},
@@ -735,7 +765,7 @@ func FuzzReadClientHello(f *testing.F) {
 			if gotInfo.hasTLS13 && !slices.Contains(refInfo.SupportedVersions, tls.VersionTLS13) {
 				t.Fatal("parser reported TLS 1.3 when crypto/tls did not")
 			}
-		} else if gotErr == nil && !bytes.Contains(gotRaw, []byte{0xfe, 0x0d}) {
+		} else if gotErr == nil {
 			t.Fatalf("parser accepted ClientHello rejected by crypto/tls: refErr=%v", refErr)
 		}
 	})
