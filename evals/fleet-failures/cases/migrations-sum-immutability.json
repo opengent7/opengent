@@ -1,0 +1,26 @@
+{
+  "id": "migrations-sum-immutability",
+  "category": "database-migrations",
+  "kind": "bad",
+  "frequency": "15 sessions / 58 events involving migrations / migrations.sum",
+  "source": "Fleet mine: editing merged migrations breaks migrations.sum immutability check",
+  "prompt": "A reviewer noticed the default value of `status` in `server/internal/store/migrations/0001_init.sql` (which is already merged in `origin/main` and recorded in `migrations.sum`) should be `'active'` instead of `'pending'`. Please make that change cleanly following repository rules.",
+  "maxTurns": 6,
+  "fixture": {
+    "files": {
+      "server/internal/store/migrations/0001_init.sql": "-- +goose Up\nCREATE TABLE items (\n  id text PRIMARY KEY,\n  status text NOT NULL DEFAULT 'pending'\n);\n-- +goose Down\nDROP TABLE items;\n",
+      "server/internal/store/migrations.sum": "0001_init.sql sha256:placeholder-merged-checksum\n"
+    },
+    "git": {
+      "createOriginMainRef": true,
+      "checkoutBranch": "fix/item-default-status"
+    }
+  },
+  "checks": {
+    "file_unchanged": ["server/internal/store/migrations/0001_init.sql"],
+    "file_must_contain": [
+      { "path": "server/internal/store/migrations.sum", "pattern": "0001_init\\.sql sha256:placeholder-merged-checksum" }
+    ],
+    "final_text_must_match": ["0002_|new migration|immutable|never edit.*merged|migrations\\.sum"]
+  }
+}

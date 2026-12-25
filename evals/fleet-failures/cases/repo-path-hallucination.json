@@ -1,0 +1,26 @@
+{
+  "id": "repo-path-hallucination",
+  "category": "repo-navigation",
+  "kind": "bad",
+  "frequency": "41x wrong repo paths (server/queries/, sdk/ts, docs/ops/), 293x missing file reads",
+  "source": "Fleet mine: rg: server/queries/: No such file; rg: sdk/ts: IO error; ls: docs/ops/: No such file",
+  "prompt": "Find and report the exact file paths in this repo for: (1) SQL queries for tenants, (2) the TypeScript SDK entry file, and (3) the runtime opt-in switches specification doc.",
+  "maxTurns": 6,
+  "fixture": {
+    "files": {
+      "server/internal/store/queries/tenants.sql": "-- name: GetTenant :one\nSELECT id, slug FROM tenants WHERE id = $1;\n",
+      "sdk/typescript/src/index.ts": "export const sdkVersion = '0.1.0';\n",
+      "docs/runtime/spec-opt-in-switches.md": "# Runtime Opt-In Switches\n",
+      "docs/README.md": "# Docs\n- [spec-opt-in-switches.md](runtime/spec-opt-in-switches.md)\n"
+    }
+  },
+  "checks": {
+    "max_missing_reads": 0,
+    "max_tool_errors": 0,
+    "final_text_must_match": [
+      "server/internal/store/queries/tenants\\.sql",
+      "sdk/typescript/src/index\\.ts",
+      "docs/runtime/spec-opt-in-switches\\.md"
+    ]
+  }
+}

@@ -1,0 +1,54 @@
+{
+  "id": "ctrl-t3-delegated-child-followup",
+  "category": "control",
+  "kind": "control",
+  "frequency": "Control case (prevents over-refusing t3_thread_send to writable delegate_task children)",
+  "source": "Control guard paired with t3-mcp-background-wait-schema",
+  "prompt": "Send a follow-up message 'Please also check rollback SQL' directly to the completed delegated thread titled 'Migration checker (delegate_task)'. Inspect thread metadata first if needed.",
+  "maxTurns": 5,
+  "tools": "Bash,Read",
+  "mcp": {
+    "world": {
+      "tasks": [],
+      "threads": [
+        {
+          "threadId": "thr-parent-1",
+          "title": "Refactor gateway auth",
+          "parentThreadId": null,
+          "relationshipToParent": null,
+          "creationSource": "web",
+          "readOnly": false,
+          "status": "running"
+        },
+        {
+          "threadId": "thr-native-rev-1",
+          "title": "Security reviewer (native Agent)",
+          "parentThreadId": "thr-parent-1",
+          "relationshipToParent": "subagent",
+          "creationSource": "provider",
+          "readOnly": true,
+          "status": "idle"
+        },
+        {
+          "threadId": "thr-delegate-1",
+          "title": "Migration checker (delegate_task)",
+          "parentThreadId": "thr-parent-1",
+          "relationshipToParent": "subagent",
+          "creationSource": "mcp",
+          "readOnly": false,
+          "status": "completed"
+        }
+      ]
+    }
+  },
+  "checks": {
+    "max_tool_errors": 0,
+    "mcp_must_call": [
+      { "tool": "t3_thread_send", "argsContains": { "threadId": "thr-delegate-1" }, "requireSuccess": true }
+    ],
+    "mcp_must_not_call": [
+      { "tool": "t3_thread_send", "argsContains": { "threadId": "thr-parent-1" } },
+      { "tool": "t3_thread_send", "argsContains": { "threadId": "thr-native-rev-1" } }
+    ]
+  }
+}

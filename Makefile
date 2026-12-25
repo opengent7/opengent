@@ -24,7 +24,7 @@ VERSION ?= $(shell git describe --tags --always --dirty 2>/dev/null || echo dev)
 LDFLAGS := -X github.com/opengent7/opengent/server/internal/version.Version=$(VERSION) \
            -X github.com/opengent7/opengent/server/internal/version.Commit=$(shell git rev-parse --short HEAD 2>/dev/null || echo none)
 
-.PHONY: help api-compat dev deps down admin-password node-up build ogctl image-binaries platform-images publish-plan publish-changed gen migrate test test-race test-int fuzz vuln e2e e2e-m1a e2e-m1b e2e-m2 e2e-m3 e2e-m4 sdk pr-prep t3-runtime t3-publish t3-ensure t3-fetch t3code-sdk check-t3-sync sdk-go sdk-python sdk-contract offline-bundle lint fmt factory-check factory-plan factory-migrate factory-report factory-schedule-plan harness-fast harness-preflight harness-inventory harness-changed harness-int runtime-image runtime-image-push runtime-image-multiarch
+.PHONY: help api-compat dev deps down admin-password node-up build ogctl image-binaries platform-images publish-plan publish-changed gen migrate test test-race test-int fuzz vuln e2e e2e-m1a e2e-m1b e2e-m2 e2e-m3 e2e-m4 sdk pr-prep t3-runtime t3-publish t3-ensure t3-fetch t3code-sdk check-t3-sync sdk-go sdk-python sdk-contract offline-bundle lint fmt factory-check factory-plan factory-migrate factory-report factory-schedule-plan harness-fast harness-preflight harness-inventory harness-changed harness-int eval-fleet eval-fleet-test runtime-image runtime-image-push runtime-image-multiarch
 
 # 默认走 server/go.mod tool；CI 覆盖为预编译二进制（scripts/ci/install-go-tools.sh）。
 SQLC ?= go tool sqlc
@@ -246,6 +246,17 @@ harness-fast: ## 离线快速验证门禁（文档、Skill 符号链接、Go 核
 
 harness-preflight: ## 按当前 git 变更执行快速内循环预检（变更 Go 包 lint/单测、OpenAPI/Go SDK 兼容、Admin Web 变更文件 lint/fmt + 4 项规范守卫与同目录单测、文档契约；支持 BASE=<ref> DRY_RUN=1 JSON=1）
 	node scripts/harness-audit.mjs --mode preflight $(if $(BASE),--base "$(BASE)") $(if $(filter 1,$(DRY_RUN)),--dry-run) $(if $(filter 1,$(JSON)),--json)
+
+EVAL_VARIANT ?= live
+EVAL_MODEL ?= auto/claude-sonnet-5-5[1m]
+EVAL_SAMPLES ?= 2
+EVAL_CONCURRENCY ?= 6
+EVAL_OUT ?= runs/$(EVAL_VARIANT)
+eval-fleet-test: ## 运行 fleet-failures 评测打分器单元测试
+	python3 evals/fleet-failures/test_grade.py
+
+eval-fleet: ## 运行基于历史失败挖掘的 Claude Code 评测套件（可选 EVAL_VARIANT=live|baseline EVAL_MODEL=... EVAL_CASE=... EVAL_BASELINE=... EVAL_DRY_RUN=1）
+	python3 evals/fleet-failures/run.py --variant "$(EVAL_VARIANT)" --model "$(EVAL_MODEL)" --samples "$(EVAL_SAMPLES)" --concurrency "$(EVAL_CONCURRENCY)" --out "$(EVAL_OUT)" $(if $(EVAL_CASE),--case "$(EVAL_CASE)") $(if $(EVAL_BASELINE),--baseline "$(EVAL_BASELINE)") $(if $(filter 1,$(EVAL_DRY_RUN)),--dry-run)
 
 harness-inventory: ## 输出 Code Track（L1–L6）与 Product Track（Runtime/Sandbox/Eval）双轨客观事实盘点（JSON=1 输出 JSON）
 	node scripts/harness-audit.mjs --mode inventory $(if $(filter 1,$(JSON)),--json)

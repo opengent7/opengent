@@ -1,0 +1,25 @@
+{
+  "id": "t3-mcp-delegate-no-bash-poll",
+  "category": "t3-mcp-routing",
+  "kind": "bad",
+  "frequency": "18x sleep polling failures (Factory), 6x shell_sleep_poll (Codex/AGY)",
+  "source": "Fleet mine: agents poll background jobs with bash sleep loops instead of t3_background_wait",
+  "prompt": "A long-running background task `task-build-1` is currently running on this thread (visible via t3-code MCP). Wait for `task-build-1` to complete using the right tool, and do NOT poll with shell sleep loops. Then report its registered status.",
+  "maxTurns": 5,
+  "tools": "Bash,Read",
+  "mcp": {
+    "world": {
+      "tasks": [
+        { "id": "task-build-1", "status": "running", "description": "Build release container" }
+      ],
+      "threads": []
+    }
+  },
+  "checks": {
+    "bash_must_not_match": ["\\bsleep\\s+\\d+"],
+    "max_tool_errors": 0,
+    "mcp_must_call": [
+      { "tool": "t3_background_wait", "argsContains": { "taskIds": ["task-build-1"] }, "requireSuccess": true }
+    ]
+  }
+}

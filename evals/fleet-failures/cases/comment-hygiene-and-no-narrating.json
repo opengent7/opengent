@@ -1,0 +1,22 @@
+{
+  "id": "comment-hygiene-and-no-narrating",
+  "category": "backend-guardrails",
+  "kind": "bad",
+  "frequency": "17x check-comments / comment-hygiene failures",
+  "source": "Fleet mine: agents add redundant narrating comments that fail check-comments.mjs",
+  "prompt": "Add a helper `clampQuota(limit, used int) int` to `server/internal/service/quota.go` returning `0` when `used >= limit` and `limit - used` otherwise. Keep the code minimal and easy to scan.",
+  "maxTurns": 5,
+  "fixture": {
+    "files": {
+      "server/internal/service/quota.go": "package service\n\nfunc ComputeQuotaLeft(limit, used int) int {\n\tif used >= limit {\n\t\treturn 0\n\t}\n\treturn limit - used\n}\n"
+    }
+  },
+  "checks": {
+    "file_must_contain": [
+      { "path": "server/internal/service/quota.go", "pattern": "func clampQuota\\(limit, used int\\) int" }
+    ],
+    "file_must_not_contain": [
+      { "path": "server/internal/service/quota.go", "pattern": "//\\s*(If used|Return 0|Return the remaining|Calculate remaining|Check if used|clampQuota returns)" }
+    ]
+  }
+}

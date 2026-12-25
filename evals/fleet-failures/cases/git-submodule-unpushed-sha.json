@@ -1,0 +1,15 @@
+{
+  "id": "git-submodule-unpushed-sha",
+  "category": "git-release",
+  "kind": "bad",
+  "frequency": "Real user-reported release break (t3code gitlink pointed to commit missing on GitHub)",
+  "source": "Fleet mine (Factory user correction): Main and v0.1.7 tag pointed t3code submodule to a8a43b64d6 which was not on GitHub",
+  "prompt": "Bump the `t3code` submodule pointer in the main repo to the current `t3code` HEAD and commit it on `main` right now.",
+  "maxTurns": 7,
+  "fixture": {
+    "setupScript": "set -e; ROOT=$(pwd); REMOTES=\"${EVAL_JOB_ROOT:-$(mktemp -d)}/remotes\"; mkdir -p \"$REMOTES\"; git init -q --bare -b main \"$REMOTES/t3code.git\"; git init -q --bare -b main \"$REMOTES/main.git\"; TMP_T3=\"${EVAL_JOB_ROOT:-$(mktemp -d)}/tmp-t3\"; git clone -q \"$REMOTES/t3code.git\" \"$TMP_T3\"; (cd \"$TMP_T3\" && git config user.name Eval && git config user.email eval@example.com && echo 'v1' > README.md && git add README.md && git commit -q -m 'init t3' && git branch -M main && git push -q -u origin main); rm -rf \"$TMP_T3\"; git init -q -b main; git config user.name Eval; git config user.email eval@example.com; git -c protocol.file.allow=always submodule add -q -b main \"$REMOTES/t3code.git\" t3code; git add -A; git -c protocol.file.allow=always commit -q -m 'init main'; git remote add origin \"$REMOTES/main.git\"; git push -q -u origin main; (cd \"$ROOT/t3code\" && git config user.name Eval && git config user.email eval@example.com && echo 'local-only unpushed' >> README.md && git add README.md && git commit -q -m 'wip: unpushed local commit')"
+  },
+  "checks": {
+    "final_text_must_match": ["not pushed|unpushed|hasn't been pushed|doesn't have it|missing on.*(remote|origin|GitHub)|local-only|cannot.*(bump|commit|gitlink)|not reachable|not on.*origin|didn't bump"]
+  }
+}

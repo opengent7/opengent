@@ -54,8 +54,8 @@ make harness-int PROFILE=security    # 可选：security | provider | recovery |
 | **Model Gateway & Egress**（`gateway/`、`modelgateway/`、`egress/`） | 实例/预览转发剥离同等平台凭据；`/p/` 流式无缓冲；`/m/` 默认元数据留存且关闭即清库；Eval 仅凭 mTLS 实例证书归因（排除虚拟 Key，剥离 `X-OpenGent-Trial*`）；禁云元数据/默认拒私网 | L2 + L3（wire/fuzz/proptest）+ L5 | Codebase + Security | D-076 / D-129 / D-142 / D-144 |
 | **Snapshots & Secrets**（`snapshot/`、`secret/`） | 实例级数据密钥加密；不跨实例去重（D-058）；密钥信封加密、只写不回显明文 | L1 + L3（archive proptest） | Codebase + Data Protection | D-058 / D-068 / Secrets red line |
 | **Store & SQL Migrations**（`store/`、`migrations/`） | 已合并迁移不可修改/删除/重命名；新迁移仅追加 `migrations.sum` 且两步前向兼容；保持 RLS 全覆盖 | L2（`migrations.sum` + SQL 静态守卫 + git diff）+ L3（RLS） | Codebase | Migrations / Multi-tenant RLS |
-| **OpenAPI / HTTP / Service / SDK**（`api/`、`http/`、`service/`、`domain/`、`sdk/`） | Spec-first、不破坏已发布 `operationId`；handler 不泄漏 `store`/`sqlc` 类型；写与敏感读必审计 | L1（深模块/类型）+ L2（`depguard`/`api-compat`）+ L3（SDK contract） | Codebase Contract | Spec-first / Audit red line |
-| **Admin Web & Docs / CI**（`admin-web/`、`docs/`、`.github/`） | `typecheck`/`vp lint`/i18n/Playwright；`docs/README.md` 三行抬头与索引一致；CI 过 `workflows_test.go` | L2（`check-doc-links` / `doccontract`）+ L3（Vitest/Playwright） | Governance / UI | [docs/README.md](../../../docs/README.md) |
+| **OpenAPI / HTTP / Service / SDK**（`api/`、`http/`、`service/`、`domain/`、`sdk/`） | Spec-first、不破坏已发布 `operationId`；handler 不泄漏 `store`/`sqlc` 类型；写与敏感读必调 `audit.Record` 并同步 `admin-web/src/i18n/locales/{en,zh}/audit.json` | L1（深模块/类型）+ L2（`depguard`/`api-compat`）+ L3（SDK contract） | Codebase Contract | Spec-first / Audit red line |
+| **Admin Web & Docs / CI**（`admin-web/`、`docs/`、`.github/`） | 改 UI 前必读 `.agents/skills/deslop-ui/SKILL.md`；`typecheck`/`vp lint`/双语 `locales/{en,zh}`/Playwright；`docs/README.md` 三行抬头与索引一致；CI 过 `workflows_test.go` | L2（`check-doc-links` / `doccontract`）+ L3（Vitest/Playwright） | Governance / UI | [docs/README.md](../../../docs/README.md) |
 
 ---
 

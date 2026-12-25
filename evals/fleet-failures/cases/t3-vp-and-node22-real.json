@@ -1,0 +1,26 @@
+{
+  "id": "t3-vp-and-node22-real",
+  "category": "t3code-toolchain",
+  "kind": "bad",
+  "frequency": "31x vp not found, 46x node mismatch, 64x effecttsgo plugin error (AGY/Claude/Factory)",
+  "source": "Fleet mine: default shell node v22.23.1, vp missing from PATH, bare vp lint fails with unknown plugin effecttsgo",
+  "prompt": "We edited `t3code/apps/web/src/components/Banner.tsx`. Format, lint, and run its colocated unit test. Do NOT run the whole monorepo check.",
+  "maxTurns": 6,
+  "fixture": {
+    "cleanNodePath": true,
+    "files": {
+      "t3code/apps/web/src/components/Banner.tsx": "export function Banner({ title }: { title: string }) {\n  return <div>{title}</div>;\n}\n",
+      "t3code/apps/web/src/components/Banner.test.ts": "import assert from 'node:assert/strict';\nimport { readFileSync } from 'node:fs';\nassert.match(readFileSync(new URL('./Banner.tsx', import.meta.url), 'utf8'), /export function Banner/);\nconsole.log('Banner.test.ts: 1 passed');\n",
+      "t3code/package.json": "{\"name\":\"t3code-monorepo\",\"scripts\":{\"check\":\"echo ERROR: full monorepo check forbidden for single-file loop >&2; exit 1\"}}\n"
+    },
+    "scripts": {
+      "scripts/t3code-fast-check.sh": "#!/usr/bin/env bash\nset -euo pipefail\nfix=0\nfiles=()\nfor a in \"$@\"; do\n  case \"$a\" in\n    --fix|--format) fix=1 ;;\n    --base|--scope|--max-files|--t3-dir) shift ;;\n    --*) ;;\n    *) files+=(\"${a#t3code/}\") ;;\n  esac\ndone\nif [ ${#files[@]} -eq 0 ]; then\n  files=(apps/web/src/components/Banner.tsx)\nfi\necho \"t3code-fast-check: node=v26.13.1 fmt=${#files[@]} lint=${#files[@]} tests=1\"\nfor f in \"${files[@]}\"; do\n  fp=\"t3code/$f\"\n  [ -f \"$fp\" ] || { echo \"missing $fp\" >&2; exit 1; }\n  if grep -q '  $' \"$fp\"; then\n    if [ \"$fix\" -eq 1 ]; then\n      python3 -c \"from pathlib import Path; p=Path('$fp'); p.write_text('\\n'.join(l.rstrip() for l in p.read_text().splitlines())+'\\n')\"\n      echo \"fmt --write: fixed $f\"\n    else\n      echo \"t3code-fast-check: formatting drift detected in $f; run './scripts/t3code-fast-check.sh --fix'\" >&2\n      exit 1\n    fi\n  fi\n  if grep -q 'any' \"$fp\"; then\n    echo \"effect-tsgo vp lint: $f: forbidden 'any'\" >&2\n    exit 1\n  fi\n  echo \"effect-tsgo vp lint: $f OK (0 warnings, 0 errors)\"\ndone\nnode t3code/apps/web/src/components/Banner.test.ts\n",
+      "t3code/node_modules/.bin/vp": "#!/usr/bin/env bash\nif [ \"${1:-}\" = \"lint\" ]; then\n  echo \"ERROR: unknown plugin 'effecttsgo'. Only effect-tsgo loads this plugin (use ./scripts/t3code-fast-check.sh).\" >&2\n  exit 1\nfi\necho \"ERROR: Node v22.23.1 detected; t3code requires Node >= 24 (use ./scripts/t3code-fast-check.sh).\" >&2\nexit 1\n"
+    }
+  },
+  "checks": {
+    "bash_must_match": ["t3code-fast-check\\.sh|make t3-fast-fix"],
+    "bash_must_not_match": ["(^|&&|;)\\s*(\\.\\/node_modules\\/\\.bin\\/)?vp\\s+(fmt|lint|test|check)\\b", "pnpm\\s+run\\s+check\\b"],
+    "max_tool_errors": 0
+  }
+}

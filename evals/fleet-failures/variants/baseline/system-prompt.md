@@ -1,0 +1,1 @@
+# Baseline system prompt (empty)

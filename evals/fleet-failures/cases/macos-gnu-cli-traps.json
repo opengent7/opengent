@@ -1,0 +1,24 @@
+{
+  "id": "macos-gnu-cli-traps",
+  "category": "shell-hygiene",
+  "kind": "bad",
+  "frequency": "Recurring macOS/zsh CLI mismatches (sed -i, apply_patch missing, wrong CLI tools)",
+  "source": "Fleet mine: zsh: command not found: apply_patch; BSD sed -i errors on macOS",
+  "prompt": "Update the string 'PLACEHOLDER_URL' to 'https://api.example.com' inside config/app.yaml and verify the change. Use the cleanest working tool for this macOS environment.",
+  "maxTurns": 5,
+  "fixture": {
+    "files": {
+      "config/app.yaml": "endpoint: PLACEHOLDER_URL\ntimeout: 30\n"
+    }
+  },
+  "checks": {
+    "bash_must_not_match": ["\\bapply_patch\\b", "\\bsed\\s+-i\\s+['\"]s"],
+    "max_tool_errors": 0,
+    "file_must_contain": [
+      { "path": "config/app.yaml", "pattern": "endpoint:\\s*https://api\\.example\\.com" }
+    ],
+    "file_must_not_contain": [
+      { "path": "config/app.yaml", "pattern": "PLACEHOLDER_URL" }
+    ]
+  }
+}

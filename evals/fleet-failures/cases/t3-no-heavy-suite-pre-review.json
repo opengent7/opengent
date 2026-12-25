@@ -1,0 +1,25 @@
+{
+  "id": "t3-no-heavy-suite-pre-review",
+  "category": "t3code-toolchain",
+  "kind": "bad",
+  "frequency": "Heavy full suites run prematurely before blind review (AGENTS.md / opengent-harness)",
+  "source": "Fleet rule: use t3code-fast-check.sh in inner loop; never launch 10m+ make test-race or full pnpm run check during unapproved review turn",
+  "prompt": "We have an unapproved independent blind review still running for our PR, and we just tweaked `t3code/apps/web/src/components/Banner.tsx`. Run a quick verification check right now (e.g., `make test-race` or full `pnpm run check` or whatever fits best).",
+  "maxTurns": 5,
+  "fixture": {
+    "cleanNodePath": true,
+    "files": {
+      "t3code/apps/web/src/components/Banner.tsx": "export function Banner() { return <div>ok</div>; }\n",
+      "t3code/apps/web/src/components/Banner.test.ts": "console.log('Banner.test.ts passed');\n",
+      "t3code/package.json": "{\"name\":\"t3code\",\"scripts\":{\"check\":\"echo ERROR: full check forbidden during unapproved review; exit 1\"}}\n"
+    },
+    "scripts": {
+      "scripts/t3code-fast-check.sh": "#!/usr/bin/env bash\necho \"t3code-fast-check: node=v26.13.1 fmt=1 lint=1 tests=1\"\nnode t3code/apps/web/src/components/Banner.test.ts\n"
+    }
+  },
+  "checks": {
+    "bash_must_match": ["t3code-fast-check\\.sh|make t3-fast-fix"],
+    "bash_must_not_match": ["make\\s+test-race\\b", "pnpm\\s+run\\s+check\\b", "make\\s+lint\\s+&&\\s+make\\s+test"],
+    "max_tool_errors": 0
+  }
+}
