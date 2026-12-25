@@ -44,6 +44,7 @@ export function TimeZoneDialog({ open, onOpenChange }: TimeZoneDialogProps) {
   const [zone, setZone] = useState(current);
   const [zoneSearch, setZoneSearch] = useState("");
   const [tzLoaded, setTzLoaded] = useState(false);
+  const [visibleLimit, setVisibleLimit] = useState(INITIAL_VISIBLE_ZONES);
   const zoneLabel = useTimeZoneLabel();
   const loadZones = open && tzLoaded;
   const needle = zoneSearch.trim().toLowerCase();
@@ -52,7 +53,7 @@ export function TimeZoneDialog({ open, onOpenChange }: TimeZoneDialogProps) {
     : EMPTY_ZONES;
   const zoneOptions = useTimeZoneOptions(zones, {
     enabled: loadZones,
-    eagerLimit: needle ? undefined : INITIAL_VISIBLE_ZONES,
+    eagerLimit: needle ? undefined : visibleLimit,
     selectedValue: zone !== FOLLOW_DEFAULT ? zone : undefined,
   });
   const inheritedZone = open ? (tenant?.default_timezone ?? getBrowserTimeZone()) : "";
@@ -94,6 +95,7 @@ export function TimeZoneDialog({ open, onOpenChange }: TimeZoneDialogProps) {
     save.reset();
     setZone(current);
     setZoneSearch("");
+    setVisibleLimit(INITIAL_VISIBLE_ZONES);
     onOpenChange(false);
   };
   const guard = useDirtyGuard({
@@ -130,6 +132,7 @@ export function TimeZoneDialog({ open, onOpenChange }: TimeZoneDialogProps) {
             onOpenChange={(next) => {
               if (next) setTzLoaded(true);
             }}
+            onVisibleLimitChange={setVisibleLimit}
             emptyText={t("common:search.noTimeZones")}
           />
           <FieldDescription>{t("shell:timeZone.help")}</FieldDescription>

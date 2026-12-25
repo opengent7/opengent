@@ -161,37 +161,51 @@ async function scanFilesForBailouts(files: readonly string[]): Promise<WorkerRes
     buckets[i % workerCount]!.push(files[i]!);
   }
 
-  const results = await Promise.all(
-    buckets.map(
-      (bucket) =>
-        new Promise<WorkerResult>((resolve, reject) => {
-          const worker = new Worker(WORKER_SCRIPT, {
-            eval: true,
-            workerData: {
-              adminDir: ADMIN_WEB_DIR,
-              files: bucket,
-              skipPattern: NON_REACT_TS_SKIP_RE.source,
-            },
-          });
-          let settled = false;
-          worker.on("message", (msg: WorkerResult) => {
-            settled = true;
-            resolve(msg);
-          });
-          worker.on("error", (err) => {
-            if (!settled) {
-              settled = true;
-              reject(err);
-            }
-          });
-          worker.on("exit", (code) => {
-            if (!settled && code !== 0) {
-              reject(new Error(`React Compiler worker exited with code ${code}`));
-            }
-          });
-        }),
-    ),
-  );
+  const workers: Worker[] = [];
+  let results: WorkerResult[];
+  try {
+    results = await Promise.all(
+      buckets.map(
+        (bucket) =>
+          new Promise<WorkerResult>((resolve, reject) => {
+            const worker = new Worker(WORKER_SCRIPT, {
+              eval: true,
+              workerData: {
+                adminDir: ADMIN_WEB_DIR,
+                files: bucket,
+                skipPattern: NON_REACT_TS_SKIP_RE.source,
+              },
+            });
+            workers.push(worker);
+            let settled = false;
+            worker.on("message", (msg: WorkerResult) => {
+              if (!settled) {
+                settled = true;
+                resolve(msg);
+              }
+            });
+            worker.on("error", (err) => {
+              if (!settled) {
+                settled = true;
+                reject(err);
+              }
+            });
+            worker.on("exit", (code) => {
+              if (!settled) {
+                settled = true;
+                reject(
+                  new Error(
+                    `React Compiler worker exited before posting result (exit code ${code})`,
+                  ),
+                );
+              }
+            });
+          }),
+      ),
+    );
+  } finally {
+    await Promise.allSettled(workers.map((worker) => worker.terminate()));
+  }
 
   const bailouts: BailoutRecord[] = [];
   let compiledCount = 0;

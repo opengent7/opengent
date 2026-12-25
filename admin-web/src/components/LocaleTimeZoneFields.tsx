@@ -29,6 +29,7 @@ export function LocaleTimeZoneFields({
   const { t } = useTranslation(["settings", "common"]);
   const [zoneSearch, setZoneSearch] = useState("");
   const [tzLoaded, setTzLoaded] = useState(false);
+  const [visibleLimit, setVisibleLimit] = useState(INITIAL_VISIBLE_ZONES);
   const zoneLabel = useTimeZoneLabel();
   const zoneNeedle = zoneSearch.trim().toLowerCase();
   const zoneList = tzLoaded
@@ -36,7 +37,7 @@ export function LocaleTimeZoneFields({
     : EMPTY_ZONES;
   const timeZoneOptions = useTimeZoneOptions(zoneList, {
     enabled: tzLoaded,
-    eagerLimit: zoneNeedle ? undefined : INITIAL_VISIBLE_ZONES,
+    eagerLimit: zoneNeedle ? undefined : visibleLimit,
     selectedValue: timeZone || undefined,
   });
   const filteredZoneOptions = zoneNeedle
@@ -75,6 +76,7 @@ export function LocaleTimeZoneFields({
           onOpenChange={(next) => {
             if (next) setTzLoaded(true);
           }}
+          onVisibleLimitChange={setVisibleLimit}
           emptyText={t("common:search.noTimeZones")}
         />
       </Field>

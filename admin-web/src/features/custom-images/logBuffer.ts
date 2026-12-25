@@ -113,6 +113,29 @@ function findUtf8PrefixCut(
   return { cutIndex: i, droppedBytes };
 }
 
+function lastNonEmptyCharCode(chunks: readonly LogChunk[], start: number, end: number): number {
+  for (let i = end - 1; i >= start; i--) {
+    const text = chunks[i]!.text;
+    if (text.length > 0) return text.charCodeAt(text.length - 1);
+  }
+  return -1;
+}
+
+function trimLeadingLowSurrogate(chunks: LogChunk[], lines: string[]): void {
+  if (lines.length === 0 || lines[0]!.length === 0 || !isLowSurrogate(lines[0]!.charCodeAt(0))) {
+    return;
+  }
+  const remainder = lines[0]!.slice(1);
+  if (remainder === "") lines.shift();
+  else lines[0] = remainder;
+  for (let i = 0; i < chunks.length; i++) {
+    if (chunks[i]!.text.length > 0) {
+      chunks[i] = { seq: chunks[i]!.seq, text: chunks[i]!.text.slice(1) };
+      break;
+    }
+  }
+}
+
 function linesUtf8ByteLength(lines: readonly string[]): number {
   let bytes = 0;
   for (const line of lines) bytes += utf8ByteLength(line);
@@ -309,13 +332,22 @@ export function appendLogChunks(
     evicted = true;
     const evictCount = total - maxChunks;
     if (evictCount >= state.chunks.length) {
-      nextChunks = fresh.slice(fresh.length - maxChunks);
+      const dropFromFresh = fresh.length - maxChunks;
+      let evictedTailCode = lastNonEmptyCharCode(fresh, 0, dropFromFresh);
+      if (evictedTailCode === -1) {
+        evictedTailCode = lastNonEmptyCharCode(state.chunks, 0, state.chunks.length);
+      }
+      nextChunks = fresh.slice(dropFromFresh);
       nextLines = [];
       for (const chunk of nextChunks) {
         appendTextToLines(nextLines, chunk.text);
       }
+      if (isHighSurrogate(evictedTailCode)) {
+        trimLeadingLowSurrogate(nextChunks, nextLines);
+      }
       nextBytes = linesUtf8ByteLength(nextLines);
     } else {
+      const evictedTailCode = lastNonEmptyCharCode(state.chunks, 0, evictCount);
       let dropLines = 0;
       let trimLeadingChars = 0;
       for (let i = 0; i < evictCount; i++) {
@@ -340,23 +372,14 @@ export function appendLogChunks(
       nextChunks = state.chunks.slice(evictCount).concat(fresh);
       nextLines = state.lines.slice(dropLines);
       if (trimLeadingChars > 0 && nextLines.length > 0) {
-        const firstLine = nextLines[0]!;
-        let extraChar = 0;
-        if (
-          trimLeadingChars < firstLine.length &&
-          isLowSurrogate(firstLine.charCodeAt(trimLeadingChars)) &&
-          isHighSurrogate(firstLine.charCodeAt(trimLeadingChars - 1))
-        ) {
-          extraChar = 1;
-        }
-        const remainder = firstLine.slice(trimLeadingChars + extraChar);
+        const remainder = nextLines[0]!.slice(trimLeadingChars);
         if (remainder === "") nextLines.shift();
         else nextLines[0] = remainder;
-        if (extraChar > 0) {
-          nextChunks = trimLeadingChunkChars(nextChunks, extraChar);
-        }
       }
       for (const chunk of fresh) appendTextToLines(nextLines, chunk.text);
+      if (isHighSurrogate(evictedTailCode)) {
+        trimLeadingLowSurrogate(nextChunks, nextLines);
+      }
       nextBytes = linesUtf8ByteLength(nextLines);
     }
   }

@@ -347,6 +347,57 @@ describe("logBuffer", () => {
     expect(afterEvict.lines.join("")).toBe(`${"x".repeat(31)}\n中`);
     expect(afterEvict.lines.join("")).toBe(fullText(afterEvict.chunks));
     expect(afterEvict.totalBytes).toBe(encoder.encode(afterEvict.lines.join("")).byteLength);
+
+    const assertWellFormed = (s: string) => {
+      expect(hasLoneSurrogate(s)).toBe(false);
+      expect((s as unknown as { isWellFormed: () => boolean }).isWellFormed()).toBe(true);
+    };
+
+    const freshOverflowSplit = appendLogChunks(
+      EMPTY_LOG_BUFFER,
+      [
+        { seq: 0, text: "a\uD83D" },
+        { seq: 1, text: "\uDE00b" },
+      ],
+      1,
+    );
+    expect(freshOverflowSplit.truncated).toBe(true);
+    expect(freshOverflowSplit.lines.join("")).toBe("b");
+    expect(freshOverflowSplit.lines.join("")).toBe(fullText(freshOverflowSplit.chunks));
+    expect(freshOverflowSplit.totalBytes).toBe(1);
+    assertWellFormed(freshOverflowSplit.lines.join(""));
+
+    const emptyGapOldToNew = appendLogChunks(
+      appendLogChunks(
+        EMPTY_LOG_BUFFER,
+        [
+          { seq: 0, text: "a\uD83D" },
+          { seq: 1, text: "" },
+        ],
+        2,
+      ),
+      [{ seq: 2, text: "\uDE00b" }],
+      2,
+    );
+    expect(emptyGapOldToNew.truncated).toBe(true);
+    expect(emptyGapOldToNew.lines.join("")).toBe("b");
+    expect(emptyGapOldToNew.lines.join("")).toBe(fullText(emptyGapOldToNew.chunks));
+    expect(emptyGapOldToNew.totalBytes).toBe(1);
+    assertWellFormed(emptyGapOldToNew.lines.join(""));
+
+    const emptyGapFreshOverflow = appendLogChunks(
+      appendLogChunks(EMPTY_LOG_BUFFER, [{ seq: 0, text: "a\uD83D" }], 1),
+      [
+        { seq: 1, text: "" },
+        { seq: 2, text: "\uDE00b" },
+      ],
+      1,
+    );
+    expect(emptyGapFreshOverflow.truncated).toBe(true);
+    expect(emptyGapFreshOverflow.lines.join("")).toBe("b");
+    expect(emptyGapFreshOverflow.lines.join("")).toBe(fullText(emptyGapFreshOverflow.chunks));
+    expect(emptyGapFreshOverflow.totalBytes).toBe(1);
+    assertWellFormed(emptyGapFreshOverflow.lines.join(""));
   });
 
   it("keeps incremental offsets exact across out-of-order snapshots, tail-line closes, wrap changes, and forked appends", () => {
