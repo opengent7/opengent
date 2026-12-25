@@ -12,8 +12,8 @@ import (
 
 func TestProviderCatalogMatchesT3CodeKnownDrivers(t *testing.T) {
 	cat := ProviderCatalog()
-	if len(cat) != 10 {
-		t.Fatalf("ProviderCatalog() len = %d, want 10", len(cat))
+	if len(cat) != 11 {
+		t.Fatalf("ProviderCatalog() len = %d, want 11", len(cat))
 	}
 	seen := map[string]bool{}
 	for _, d := range cat {
@@ -262,6 +262,7 @@ func TestProviderCatalogGVisorCompatibility(t *testing.T) {
 	wantUnsupported := []string{
 		ProviderDriverAntigravity,
 		ProviderDriverCursor,
+		ProviderDriverGitHubCopilot,
 		ProviderDriverKiro,
 		ProviderDriverFx,
 		ProviderDriverMuse,

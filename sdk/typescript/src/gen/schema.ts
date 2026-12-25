@@ -20358,6 +20358,7 @@ export interface components {
       | "acpRegistry"
       | "antigravity"
       | "cursor"
+      | "githubCopilot"
       | "kiro"
       | "fx"
       | "muse";

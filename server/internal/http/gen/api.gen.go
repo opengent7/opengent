@@ -8119,16 +8119,17 @@ func (e ProviderCategory) Valid() bool {
 
 // Defines values for ProviderDriverKind.
 const (
-	ProviderDriverKindAcpRegistry ProviderDriverKind = "acpRegistry"
-	ProviderDriverKindAntigravity ProviderDriverKind = "antigravity"
-	ProviderDriverKindClaudeAgent ProviderDriverKind = "claudeAgent"
-	ProviderDriverKindCodex       ProviderDriverKind = "codex"
-	ProviderDriverKindCursor      ProviderDriverKind = "cursor"
-	ProviderDriverKindFx          ProviderDriverKind = "fx"
-	ProviderDriverKindKiro        ProviderDriverKind = "kiro"
-	ProviderDriverKindMuse        ProviderDriverKind = "muse"
-	ProviderDriverKindOpencode    ProviderDriverKind = "opencode"
-	ProviderDriverKindPi          ProviderDriverKind = "pi"
+	ProviderDriverKindAcpRegistry   ProviderDriverKind = "acpRegistry"
+	ProviderDriverKindAntigravity   ProviderDriverKind = "antigravity"
+	ProviderDriverKindClaudeAgent   ProviderDriverKind = "claudeAgent"
+	ProviderDriverKindCodex         ProviderDriverKind = "codex"
+	ProviderDriverKindCursor        ProviderDriverKind = "cursor"
+	ProviderDriverKindFx            ProviderDriverKind = "fx"
+	ProviderDriverKindGithubCopilot ProviderDriverKind = "githubCopilot"
+	ProviderDriverKindKiro          ProviderDriverKind = "kiro"
+	ProviderDriverKindMuse          ProviderDriverKind = "muse"
+	ProviderDriverKindOpencode      ProviderDriverKind = "opencode"
+	ProviderDriverKindPi            ProviderDriverKind = "pi"
 )
 
 // Valid indicates whether the value is a known member of the ProviderDriverKind enum.
@@ -8145,6 +8146,8 @@ func (e ProviderDriverKind) Valid() bool {
 	case ProviderDriverKindCursor:
 		return true
 	case ProviderDriverKindFx:
+		return true
+	case ProviderDriverKindGithubCopilot:
 		return true
 	case ProviderDriverKindKiro:
 		return true

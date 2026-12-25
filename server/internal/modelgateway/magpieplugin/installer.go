@@ -58,6 +58,12 @@ type Runtime struct {
 	NPMExec string
 }
 
+func runtimeRunnable(execPath string) bool {
+	ctx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
+	defer cancel()
+	return exec.CommandContext(ctx, execPath, "--version").Run() == nil
+}
+
 func ResolveRuntime(configured string) (Runtime, error) {
 	if configured = strings.TrimSpace(configured); configured != "" {
 		path, err := exec.LookPath(configured)
@@ -71,10 +77,10 @@ func ResolveRuntime(configured string) (Runtime, error) {
 		npmPath, _ := exec.LookPath("npm")
 		return Runtime{Kind: RuntimeNode, Exec: path, NPMExec: npmPath}, nil
 	}
-	if bunPath, err := exec.LookPath("bun"); err == nil {
+	if bunPath, err := exec.LookPath("bun"); err == nil && runtimeRunnable(bunPath) {
 		return Runtime{Kind: RuntimeBun, Exec: bunPath}, nil
 	}
-	if nodePath, err := exec.LookPath("node"); err == nil {
+	if nodePath, err := exec.LookPath("node"); err == nil && runtimeRunnable(nodePath) {
 		npmPath, _ := exec.LookPath("npm")
 		return Runtime{Kind: RuntimeNode, Exec: nodePath, NPMExec: npmPath}, nil
 	}

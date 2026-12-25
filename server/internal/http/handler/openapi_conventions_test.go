@@ -4,10 +4,14 @@ import (
 	"fmt"
 	"os"
 	"regexp"
+	"slices"
 	"strings"
 	"testing"
 
 	"gopkg.in/yaml.v3"
+
+	"github.com/opengent7/opengent/server/internal/domain"
+	"github.com/opengent7/opengent/server/internal/http/gen"
 )
 
 var (
@@ -158,6 +162,38 @@ func TestOpenAPIConventions(t *testing.T) {
 			if !openAPISnakeCaseRE.MatchString(pname) {
 				t.Errorf("schema %s.%s: JSON field name must be snake_case", sname, pname)
 			}
+		}
+	}
+}
+
+func TestProviderCatalogDriversMatchOpenAPI(t *testing.T) {
+	raw, err := os.ReadFile("../../../api/openapi.yaml")
+	if err != nil {
+		t.Fatalf("read openapi.yaml: %v", err)
+	}
+	var root map[string]any
+	if err := yaml.Unmarshal(raw, &root); err != nil {
+		t.Fatalf("parse openapi.yaml: %v", err)
+	}
+	comps, _ := root["components"].(map[string]any)
+	schemas, _ := comps["schemas"].(map[string]any)
+	pdk, _ := schemas["ProviderDriverKind"].(map[string]any)
+	rawEnum, _ := pdk["enum"].([]any)
+	var specDrivers []string
+	for _, item := range rawEnum {
+		if s, ok := item.(string); ok {
+			specDrivers = append(specDrivers, s)
+		}
+	}
+	catalogDrivers := domain.KnownProviderDrivers()
+	slices.Sort(specDrivers)
+	slices.Sort(catalogDrivers)
+	if !slices.Equal(specDrivers, catalogDrivers) {
+		t.Fatalf("OpenAPI ProviderDriverKind enum drifted from domain.ProviderCatalog():\n  openapi: %v\n  catalog: %v", specDrivers, catalogDrivers)
+	}
+	for _, driver := range catalogDrivers {
+		if !gen.ProviderDriverKind(driver).Valid() {
+			t.Errorf("generated gen.ProviderDriverKind(%q).Valid() = false; run make gen", driver)
 		}
 	}
 }

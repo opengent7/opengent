@@ -21,6 +21,7 @@ export type Platform = {
 export type Recovery = Platform & {
   context: BrowserContext;
   instanceID: string;
+  instanceName: string;
   providers: ModelProvider[];
   browserSessionID: string;
 };
@@ -53,8 +54,9 @@ export const test = base.extend<{ client: Client }, { platform: Platform; recove
       try {
         await api.configureProviders(providers);
         await api.makeRoom();
+        const instanceName = `e2e-m3-recovery-${Date.now()}`;
         const created = await api.call<{ instance: { id: string } }>("/instances", "POST", {
-          name: `e2e-m3-recovery-${Date.now()}`,
+          name: instanceName,
           project_id: state.project,
         });
         instanceID = created.instance.id;
@@ -79,6 +81,7 @@ export const test = base.extend<{ client: Client }, { platform: Platform; recove
           api,
           context,
           instanceID,
+          instanceName,
           state,
           providers,
           browserSessionID: browserSessions[0]!.id,
@@ -97,7 +100,10 @@ export const test = base.extend<{ client: Client }, { platform: Platform; recove
     let page = await recovery.context.newPage();
     armTerminal(page);
     await page.goto("/");
-    await enter(page, recovery.instanceID);
+    await enter(page, recovery.instanceID, {
+      name: recovery.instanceName,
+      email: recovery.state.member_email,
+    });
     await newWorkspace(page);
     const client: Client = {
       page,

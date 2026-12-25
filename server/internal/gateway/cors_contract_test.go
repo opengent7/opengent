@@ -393,7 +393,7 @@ func verifyLiveHTTPCorsContract(src string, allowedOrigins []string) []string {
 
 	var errs []string
 	allowedLiterals, err := resolveArrayStrings(mod, "browserApiCorsAllowedHeaders", map[string]knownTSImport{
-		"ORCHESTRATION_PROTOCOL_HEADER": {from: "@t3tools/contracts", value: "x-t3-orchestration-protocol"},
+		"ORCHESTRATION_PROTOCOL_HEADER": {from: "@t3tools/contracts/environment", value: "x-t3-orchestration-protocol"},
 	})
 	if err != nil {
 		return []string{err.Error()}
@@ -681,7 +681,7 @@ func TestDesktopOriginAndHeadersCORSContract(t *testing.T) {
 
 	t.Run("live httpCors.ts parity guard rejects missing or commented D-152 tokens and malformed syntax", func(t *testing.T) {
 		validSrc := `
-import { ORCHESTRATION_PROTOCOL_HEADER } from "@t3tools/contracts";
+import { ORCHESTRATION_PROTOCOL_HEADER } from "@t3tools/contracts/environment";
 // "ignored-header" ]
 export const browserApiCorsAllowedHeaders = [
   "authorization",
@@ -700,7 +700,7 @@ export const DESKTOP_RENDERER_ORIGINS = ["t3code://app", 't3code-dev://app'] as 
 			t.Fatalf("valid CRLF synthetic httpCors.ts failed: %v", errs)
 		}
 		validMixedCaseSrc := `
-import { ORCHESTRATION_PROTOCOL_HEADER } from "@t3tools/contracts";
+import { ORCHESTRATION_PROTOCOL_HEADER } from "@t3tools/contracts/environment";
 export const browserApiCorsAllowedHeaders = ["Authorization", "Range", ORCHESTRATION_PROTOCOL_HEADER] as const;
 export const browserApiCorsExposedHeaders = ["ETag", "Content-Range"] as const;
 export const DESKTOP_RENDERER_ORIGINS = ["t3code://app", "t3code-dev://app"] as const;
@@ -1017,7 +1017,7 @@ export const browserApiCorsAllowedHeaders = ["authorization", "range", ORCHESTRA
 export const browserApiCorsExposedHeaders = ["etag", "content-range"] as const;
 export const DESKTOP_RENDERER_ORIGINS = ["t3code://app", "t3code-dev://app"] as const;
 `,
-				wantToken: `must be imported from "@t3tools/contracts"`,
+				wantToken: `must be imported from "@t3tools/contracts/environment"`,
 			},
 			{
 				name: "leading U+00A0 in content-range fails closed",

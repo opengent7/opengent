@@ -38430,7 +38430,7 @@ components:
           description: 设为 0 或省略清除每日 Token 预算限制
     ProviderDriverKind:
       type: string
-      enum: [claudeAgent, codex, opencode, pi, acpRegistry, antigravity, cursor, kiro, fx, muse]
+      enum: [claudeAgent, codex, opencode, pi, acpRegistry, antigravity, cursor, githubCopilot, kiro, fx, muse]
     ProviderCategory:
       type: string
       enum: [gateway, acp, hybrid, account_only]

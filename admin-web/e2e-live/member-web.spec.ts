@@ -1,7 +1,15 @@
 import { expect, type Request } from "@playwright/test";
 
 import { test } from "./memberRecoveryFixtures";
-import { readPrivateJSON, submitSignIn, type RecoveryState } from "./memberRecoverySupport";
+import {
+  cloudPopoverRow,
+  confirmSignOut,
+  openAddProject,
+  openCloudPopover,
+  readPrivateJSON,
+  submitSignIn,
+  type RecoveryState,
+} from "./memberRecoverySupport";
 
 async function privateFetch(url: string, init: RequestInit) {
   try {
@@ -57,6 +65,7 @@ test("member Web on a real Runtime, including P5, CSP and no upstream T3 service
     status?: number;
   }[] = [];
   const sockets: { origin: string; ticket: boolean }[] = [];
+  const connectResponses: { instanceId: string; status: number }[] = [];
   const upstreamRequests = new Set<string>();
   const externalHosts = new Set<string>();
   const recordHost = (raw: string) => {
@@ -101,6 +110,16 @@ test("member Web on a real Runtime, including P5, CSP and no upstream T3 service
   });
   page.on("response", (response) => {
     const url = new URL(response.url());
+    if (
+      url.origin === platformOrigin &&
+      response.request().method() === "POST" &&
+      /^\/api\/v1\/instances\/([^/]+):connect$/.test(url.pathname)
+    ) {
+      const match = /^\/api\/v1\/instances\/([^/]+):connect$/.exec(url.pathname);
+      if (match?.[1]) {
+        connectResponses.push({ instanceId: match[1], status: response.status() });
+      }
+    }
     if (url.hostname.startsWith("ins_") && url.pathname === "/.well-known/t3/environment") {
       const request = instanceRequests.find((entry) => entry.request === response.request());
       if (request) request.status = response.status();
@@ -113,7 +132,10 @@ test("member Web on a real Runtime, including P5, CSP and no upstream T3 service
 
     const instanceName = `e2e-m3-${Date.now()}`;
     const dialog = page.locator("[data-slot=dialog-popup]");
-    await page.getByRole("button", { name: "创建实例", exact: true }).first().click();
+    await page
+      .getByRole("button", { name: /^(新建云端环境|创建实例)$/ })
+      .first()
+      .click();
     await dialog.getByLabel("名称", { exact: true }).fill(instanceName);
     const created = page.waitForResponse(
       (r) => new URL(r.url()).pathname === "/api/v1/instances" && r.request().method() === "POST",
@@ -125,36 +147,90 @@ test("member Web on a real Runtime, including P5, CSP and no upstream T3 service
     instanceID = createdInstance.id;
     cleanupAPI.registerInstance(instanceID);
     expect(createdInstance.project_id).toBe(state!.project);
-    const row = page.locator("[data-instance-id]", { hasText: instanceName });
-    await expect(row).toContainText("运行中", { timeout: 180_000 });
-    const rowInstanceID = await row.getAttribute("data-instance-id");
-    expect(rowInstanceID).toBeTruthy();
-    expect(rowInstanceID).toBe(instanceID);
     expect(instanceID).toBeTruthy();
 
-    await page.locator("li", { has: row }).getByRole("button", { name: "实例操作" }).click();
-    await page.getByRole("menuitem", { name: /详情|设置/ }).click();
+    const popover = await openCloudPopover(page, state!.member_email);
+    const row = cloudPopoverRow(popover, instanceName);
+    await expect(row).toContainText("运行中", { timeout: 180_000 });
+    await row.getByText(instanceName, { exact: true }).click();
+    await dialog.getByRole("button", { name: /能力与 Agent|Capabilities/ }).click();
     await expect(dialog.getByText("实例能力", { exact: true })).toBeVisible();
     await page.keyboard.press("Escape");
-    await row.click();
-    await expect.poll(() => instanceRequests.some((r) => r.authorized)).toBe(true);
-    await expect.poll(() => sockets.some((s) => s.ticket)).toBe(true);
+
+    const openPopover = await openCloudPopover(page, state!.member_email);
+    await cloudPopoverRow(openPopover, instanceName)
+      .getByRole("button", { name: /^(打开|Open)$/ })
+      .click();
+    const targetHostPrefix = `${instanceID}.`;
+    await expect
+      .poll(() =>
+        connectResponses.some(
+          (entry) => entry.instanceId === instanceID && entry.status >= 200 && entry.status < 300,
+        ),
+      )
+      .toBe(true);
+    await expect
+      .poll(() =>
+        instanceRequests.some(
+          (r) => r.authorized && new URL(r.origin).hostname.startsWith(targetHostPrefix),
+        ),
+      )
+      .toBe(true);
+    await expect
+      .poll(() =>
+        sockets.some((s) => s.ticket && new URL(s.origin).hostname.startsWith(targetHostPrefix)),
+      )
+      .toBe(true);
 
     await page.goto("/settings/providers");
-    await expect(page.getByText("智能体由平台管理", { exact: true })).toBeVisible();
-    await expect(page.getByText("Binary path", { exact: true })).toHaveCount(0);
+    const settingsDialog = page.getByRole("dialog", { name: /^(Settings|设置)$/ });
+    await expect(settingsDialog).toBeVisible({ timeout: 30_000 });
     await expect(
-      page.getByRole("button", { name: /^(Install|Update|安装|更新)(\s|$)/i }),
+      settingsDialog.getByText(/由 OpenGent 管理|Managed by OpenGent|智能体由平台管理/).first(),
+    ).toBeVisible({ timeout: 30_000 });
+    const runtimeFold = settingsDialog
+      .getByRole("button", { name: /^(Runtime|运行环境)$/ })
+      .first();
+    if (
+      (await runtimeFold.isVisible().catch(() => false)) &&
+      (await runtimeFold.getAttribute("aria-expanded")) === "false"
+    ) {
+      await runtimeFold.click();
+    }
+    const binaryPathInputs = settingsDialog.locator(
+      'input[id$="-binaryPath"], input[aria-label*="binary path" i], input[aria-label*="可执行文件路径"]',
+    );
+    await expect(binaryPathInputs.first()).toBeVisible({ timeout: 30_000 });
+    const binaryPathCount = await binaryPathInputs.count();
+    expect(binaryPathCount).toBeGreaterThan(0);
+    for (let i = 0; i < binaryPathCount; i++) {
+      const lockedOrDisabled = await binaryPathInputs
+        .nth(i)
+        .evaluate(
+          (el) =>
+            (el as HTMLInputElement).disabled ||
+            Boolean(el.closest('[inert], [aria-disabled="true"]')),
+        );
+      expect(lockedOrDisabled).toBe(true);
+    }
+    const accessibleBinaryPaths = settingsDialog.getByRole("textbox", {
+      name: /binary path|可执行文件路径/i,
+    });
+    const accessibleBinaryPathCount = await accessibleBinaryPaths.count();
+    for (let i = 0; i < accessibleBinaryPathCount; i++) {
+      await expect(accessibleBinaryPaths.nth(i)).toBeDisabled();
+    }
+    await expect(
+      settingsDialog.getByRole("button", { name: /^(Add variable|添加变量)$/ }),
+    ).toBeDisabled();
+    await expect(
+      settingsDialog.getByRole("button", { name: /^(Install|Update|安装|更新)(\s|$)/i }),
     ).toHaveCount(0);
-    const settingsDialog = page.getByRole("dialog", { name: "Settings", exact: true });
-    await settingsDialog.getByRole("button", { name: "Close", exact: true }).click();
+    await settingsDialog.getByRole("button", { name: /^(Close|关闭)$/ }).click();
     await expect(settingsDialog).toHaveCount(0, { timeout: 30_000 });
 
-    await page
-      .getByRole("button", { name: /Add project|添加项目/ })
-      .first()
-      .click();
-    await page.getByText("Local folder", { exact: true }).click();
+    await openAddProject(page);
+    await page.getByText(/^(Local folder|本地文件夹)$/).click();
     const browser = page.getByRole("dialog");
     await expect(browser.getByText("/workspace", { exact: true }).first()).toBeVisible();
     await expect(browser.getByText("$HOME", { exact: true }).first()).toBeVisible();
@@ -174,18 +250,18 @@ test("member Web on a real Runtime, including P5, CSP and no upstream T3 service
     await expect(
       browser.getByRole("button", { name: /^(Create & Add|Add|添加)(\s|$)/ }),
     ).toBeDisabled();
-    await page.keyboard.press("Escape");
-    await page.keyboard.press("Escape");
-    await page
-      .getByRole("button", { name: /Add project|添加项目/ })
-      .first()
-      .click();
+    for (let attempt = 0; attempt < 3; attempt++) {
+      if ((await page.getByRole("dialog").count()) === 0) break;
+      await page.keyboard.press("Escape");
+      await page.waitForTimeout(200);
+    }
+    await expect(page.getByRole("dialog")).toHaveCount(0, { timeout: 15_000 });
+    await openAddProject(page);
     await page.getByText("新建工作区", { exact: true }).click();
-    const workspaceDialog = page.getByRole("dialog", { name: "Command palette" });
-    await workspaceDialog.getByPlaceholder("Project name").fill("e2e-ws");
+    const workspaceDialog = page.getByRole("dialog", { name: /^(Command palette|命令面板)$/ });
+    await workspaceDialog.getByPlaceholder(/^(Project name|项目名称)$/).fill("e2e-ws");
     const createWorkspace = workspaceDialog.getByRole("button", {
-      name: "Create (Enter)",
-      exact: true,
+      name: /^(Create \(Enter\)|创建(?:\s*\(Enter\))?)$/,
     });
     await expect(createWorkspace).toBeEnabled({ timeout: 30_000 });
     await createWorkspace.click();
@@ -232,7 +308,9 @@ test("member Web on a real Runtime, including P5, CSP and no upstream T3 service
     );
     expect(ticketResponse.status).toBe(201);
     const { ticket } = await privateJSON<{ ticket: string }>(ticketResponse);
-    const origin = instanceRequests.find((r) => r.authorized)!.origin;
+    const origin = instanceRequests.find(
+      (r) => r.authorized && new URL(r.origin).hostname.startsWith(targetHostPrefix),
+    )!.origin;
     const session = await privateFetch(
       `${origin}/_og/session?og_ticket=${encodeURIComponent(ticket)}`,
       { method: "GET", redirect: "manual" },
@@ -253,8 +331,7 @@ test("member Web on a real Runtime, including P5, CSP and no upstream T3 service
     expect(rejected.status).toBe(403);
 
     const logoutStartedAt = Date.now() - startedAt;
-    await page.getByRole("button", { name: state!.member_email, exact: true }).click();
-    await page.getByRole("menuitem", { name: "退出登录" }).click();
+    await confirmSignOut(page, state!.member_email);
     await expect(page.getByRole("heading", { name: "登录 OpenGent" })).toBeVisible();
     await page.waitForTimeout(500);
     const unauthorised = instanceRequests.filter((request) => !request.authorized);

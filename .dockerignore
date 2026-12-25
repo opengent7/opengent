@@ -11,6 +11,7 @@ docs
 .claude
 .agents
 runtime/.build
+server/.build
 **/.env
 **/*.pem
 **/*.key

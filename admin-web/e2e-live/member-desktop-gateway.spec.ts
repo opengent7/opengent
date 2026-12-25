@@ -18,11 +18,13 @@ import {
 
 import {
   RecoveryAPI,
+  accountButton,
+  cloudPopoverRow,
   composer,
   enter,
-  instanceRow,
   marker,
   newWorkspace,
+  openCloudPopover,
   pickModel,
   readPrivateJSON,
   readProviders,
@@ -30,6 +32,7 @@ import {
   send,
   threadURL,
   waitReply,
+  waitVisible,
   type AgentInstance,
   type ModelProvider,
   type RecoveryState,
@@ -121,6 +124,7 @@ test.describe("packaged desktop in platform mode with the model gateway", () => 
   let profile: string;
   let env: Record<string, string>;
   let instanceID: string;
+  let instanceName: string;
   let connection: string | undefined;
   const groups: string[] = [];
   let slugA: string;
@@ -217,8 +221,9 @@ test.describe("packaged desktop in platform mode with the model gateway", () => 
     await setInstanceModelGateway(api, state.tenant, true);
 
     await api.makeRoom();
+    instanceName = `e2e-m3-${Date.now()}`;
     const created = await api.call<{ instance: { id: string } }>("/instances", "POST", {
-      name: `e2e-m3-${Date.now()}`,
+      name: instanceName,
       project_id: state.project,
     });
     instanceID = created.instance.id;
@@ -268,10 +273,19 @@ test.describe("packaged desktop in platform mode with the model gateway", () => 
 
   test("first run: platform mode, system-browser sign-in, callback through the OS", async () => {
     const { app, window } = desktop;
-    await expect(window.getByText("选择使用方式", { exact: true })).toBeVisible({
-      timeout: 120_000,
-    });
-    await window.getByRole("button", { name: /OpenGent 平台/ }).click();
+    await expect(window.getByText("选择使用方式", { exact: true })).toHaveCount(0);
+    const signInTrigger = window.getByRole("button", { name: "登录 OpenGent", exact: true });
+    const welcomeStart = window.getByRole("button", { name: /^(开始|Start|跳过|Skip)$/ }).first();
+    await expect(signInTrigger.or(welcomeStart).first()).toBeVisible({ timeout: 120_000 });
+    if (
+      !(await signInTrigger.isVisible().catch(() => false)) &&
+      (await welcomeStart.isVisible().catch(() => false))
+    ) {
+      await welcomeStart.click();
+    }
+    await expect(signInTrigger).toBeVisible({ timeout: 90_000 });
+    await signInTrigger.click();
+    await window.getByRole("menuitem", { name: "登录 OpenGent", exact: true }).click();
     await window
       .getByLabel("平台地址")
       .fill((process.env.E2E_BASE_URL ?? "http://localhost:8080").replace(/\/$/, ""));
@@ -320,8 +334,12 @@ test.describe("packaged desktop in platform mode with the model gateway", () => 
     const pid = app.process().pid;
     const via = await deliver(app, callback!);
     test.info().annotations.push({ type: "callback delivery", description: via });
-    await expect(instanceRow(window, instanceID)).toBeVisible({ timeout: 60_000 });
-    await expect(instanceRow(window, instanceID)).toContainText("运行中");
+    await expect(accountButton(window, state.member_email)).toBeVisible({ timeout: 60_000 });
+    const popover = await openCloudPopover(window, state.member_email);
+    const row = cloudPopoverRow(popover, instanceName);
+    await expect(row).toBeVisible({ timeout: 60_000 });
+    await expect(row).toContainText("运行中", { timeout: 60_000 });
+    await window.keyboard.press("Escape");
     expect(app.process().pid).toBe(pid);
     expect(app.process().exitCode).toBeNull();
   });
@@ -336,8 +354,8 @@ test.describe("packaged desktop in platform mode with the model gateway", () => 
         () => undefined,
       );
     });
-    await enter(window, instanceID);
-    await newWorkspace(window);
+    await enter(window, instanceID, { name: instanceName, email: state.member_email });
+    await newWorkspace(window, instanceName);
     await expect.poll(() => descriptors.length, { timeout: 30_000 }).toBeGreaterThan(0);
     const descriptor = descriptors.at(-1)!;
     expect(descriptor.capabilities?.opengentPlatform).toBe(true);
@@ -391,8 +409,10 @@ test.describe("packaged desktop in platform mode with the model gateway", () => 
 
   test("hibernate and wake back to the same thread", async () => {
     const { window } = desktop;
-    const row = instanceRow(window, instanceID);
     await api.action(instanceID, "hibernate");
+    await api.waitState(instanceID, "hibernated");
+    const popover = await openCloudPopover(window, state.member_email);
+    const row = cloudPopoverRow(popover, instanceName);
     const phases = new Set<string>();
     await expect
       .poll(
@@ -405,9 +425,18 @@ test.describe("packaged desktop in platform mode with the model gateway", () => 
         { timeout: 60_000, intervals: [250, 500] },
       )
       .toBe(true);
-    await row.click();
+    const wakeBtn = row.getByRole("button", { name: /^(唤醒|打开|启动|Wake|Open|Start)$/ });
+    if (await waitVisible(wakeBtn, 5_000)) {
+      await wakeBtn.click();
+    } else {
+      await row.click();
+    }
     await api.waitState(instanceID, "running");
-    await expect(row).toContainText("运行中", { timeout: 120_000 });
+    const runningPopover = await openCloudPopover(window, state.member_email);
+    await expect(cloudPopoverRow(runningPopover, instanceName)).toContainText("运行中", {
+      timeout: 120_000,
+    });
+    await window.keyboard.press("Escape");
     test.info().annotations.push({ type: "wake phases", description: [...phases].join(" → ") });
     await expect
       .poll(() => threadID(window.url()), { timeout: 120_000 })

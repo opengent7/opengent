@@ -166,7 +166,7 @@ async function focusSurface(page: Page, surface: Locator) {
 async function ensureTerminalOpen(page: Page): Promise<Locator> {
   let surface = await terminalSurface(page, terminalsOpened.has(page));
   if (surface && (await focusSurface(page, surface))) return surface;
-  const toggle = page.getByRole("button", { name: "Toggle terminal drawer" });
+  const toggle = page.getByRole("button", { name: /^(Toggle terminal drawer|切换终端抽屉)$/ });
   await toggle.click();
   terminalsOpened.add(page);
   await expect
@@ -565,22 +565,22 @@ export async function checkBrowserPreview(page: Page, testInfo: TestInfo): Promi
   });
 
   try {
-    const launcher = page.locator('[aria-label="Open a surface"]');
+    const launcher = page.locator('[aria-label="Open a surface"], [aria-label="打开面板"]');
     if (!(await launcher.isVisible())) {
-      await page.getByRole("button", { name: "Toggle right panel" }).click();
+      await page.getByRole("button", { name: /^(Toggle right panel|切换右侧面板)$/ }).click();
     }
     await expect(launcher).toBeVisible({ timeout: 30_000 });
-    await launcher.getByRole("button", { name: /^Browser\s+B$/ }).click();
+    await launcher.getByRole("button", { name: /^(?:Browser|浏览器)\s+B$/ }).click();
     const framesBeforeNavigation = new Set(received.map((frame) => frame.fingerprint));
     const url = page.locator("[data-preview-url-input]");
     await expect(url).toBeVisible({ timeout: 30_000 });
-    const takeControl = page.getByRole("button", { name: "Take control", exact: true });
+    const takeControl = page.getByRole("button", { name: /^(Take control|接管控制)$/ });
     let requestedControl = false;
     try {
       await expect
         .poll(
           async () => {
-            const reconnect = page.getByRole("button", { name: "Reconnect", exact: true });
+            const reconnect = page.getByRole("button", { name: /^(Reconnect|重新连接)$/ });
             if (!(await url.isEnabled()) && (await reconnect.isVisible().catch(() => false))) {
               await reconnect.click().catch(() => {});
             }

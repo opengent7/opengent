@@ -2604,6 +2604,7 @@ class ProviderDriverKind(_StrEnum):
     ACPREGISTRY = "acpRegistry"
     ANTIGRAVITY = "antigravity"
     CURSOR = "cursor"
+    GITHUBCOPILOT = "githubCopilot"
     KIRO = "kiro"
     FX = "fx"
     MUSE = "muse"

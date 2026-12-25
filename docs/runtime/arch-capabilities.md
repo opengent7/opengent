@@ -77,11 +77,11 @@ Runtime 镜像构建时写入双份自描述清单：
 
 ---
 
-## 3. 10 驱动统一 Provider 目录与策略下发（D-131）
+## 3. 11 驱动统一 Provider 目录与策略下发（D-131）
 
-### 3.1 官方 10 驱动权威清单
+### 3.1 官方 11 驱动权威清单
 
-控制面 `server/internal/domain/provider_catalog.go` 与 T3 Code `t3code/apps/server/src/policy/managedProviders.ts` 保持 1:1 对齐，定义以下 **10 个** `ProviderDriverKind`：
+控制面 `server/internal/domain/provider_catalog.go` 与 T3 Code `t3code/apps/server/src/policy/managedProviders.ts` 保持 1:1 对齐，定义以下 **11 个** `ProviderDriverKind`：
 
 <!-- doccontract:providers:start -->
 | 驱动键 (`driver`) | 显示名 | 分类 (`category`) | 默认预装 | 默认启用 | 支持模型网关协议 | 包装路径 (`wrapper_path`) | 支持个人订阅登录 |
@@ -93,6 +93,7 @@ Runtime 镜像构建时写入双份自描述清单：
 | `acpRegistry` | ACP Registry | `acp` | 否 | 否 | `chat`, `anthropic` | — | 否 |
 | `antigravity` | Antigravity | `hybrid` | 是 | 否 | — | `/opt/opengent/bin/agy` | 是 |
 | `cursor` | Cursor | `account_only` | 否 | 否 | — | — | 是 |
+| `githubCopilot` | GitHub Copilot | `account_only` | 否 | 否 | — | — | 是 |
 | `kiro` | Kiro | `account_only` | 否 | 否 | — | — | 是 |
 | `fx` | FX | `account_only` | 否 | 否 | — | — | 是 |
 | `muse` | Muse | `account_only` | 否 | 否 | — | — | 是 |
