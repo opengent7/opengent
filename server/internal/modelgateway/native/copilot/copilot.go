@@ -666,9 +666,34 @@ func (b *chatObjectBackfillReader) Read(p []byte) (int, error) {
 			b.in = b.in[:rem]
 			b.inOff = 0
 		}
-		readChunk := max(len(p), 4096)
+		if len(b.in) > maxBackfillLineBytes {
+			b.out = append(b.out, b.in...)
+			b.resetIn()
+			b.passthroughLine = true
+			continue
+		}
+		readChunk := len(p)
+		if readChunk < 4096 {
+			readChunk = 4096
+		}
+		if readChunk > maxBackfillRetainedBuf {
+			readChunk = maxBackfillRetainedBuf
+		}
 		if cap(b.in)-len(b.in) < readChunk {
-			newCap := max(cap(b.in)*2, len(b.in)+readChunk)
+			const maxBackfillInCap = maxBackfillLineBytes + maxBackfillRetainedBuf
+			need := len(b.in) + readChunk
+			newCap := cap(b.in)
+			if newCap > maxBackfillInCap/2 {
+				newCap = maxBackfillInCap
+			} else {
+				newCap *= 2
+			}
+			if newCap < need {
+				newCap = need
+			}
+			if newCap > maxBackfillInCap {
+				newCap = maxBackfillInCap
+			}
 			grown := make([]byte, len(b.in), newCap)
 			copy(grown, b.in)
 			b.in = grown
