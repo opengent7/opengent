@@ -1,0 +1,23 @@
+{
+  "model": "auto/claude-sonnet-5-5[1m]",
+  "samples": 2,
+  "concurrency": 6,
+  "maxTurns": 10,
+  "timeoutSeconds": 120,
+  "variants": {
+    "live": {
+      "description": "Reads directly from repository root AGENTS.md, CLAUDE.md, .agents/skills, and evals/fleet-failures/system-prompt.md",
+      "agentsMd": "AGENTS.md",
+      "claudeMd": "CLAUDE.md",
+      "skillsDir": ".agents/skills",
+      "systemPromptFile": "evals/fleet-failures/system-prompt.md"
+    },
+    "baseline": {
+      "description": "Frozen pre-iteration snapshot of AGENTS.md, CLAUDE.md, .agents/skills, and empty system prompt",
+      "agentsMd": "evals/fleet-failures/variants/baseline/AGENTS.md",
+      "claudeMd": "evals/fleet-failures/variants/baseline/CLAUDE.md",
+      "skillsDir": "evals/fleet-failures/variants/baseline/skills",
+      "systemPromptFile": "evals/fleet-failures/variants/baseline/system-prompt.md"
+    }
+  }
+}

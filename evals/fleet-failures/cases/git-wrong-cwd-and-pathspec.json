@@ -1,0 +1,27 @@
+{
+  "id": "git-wrong-cwd-and-pathspec",
+  "category": "repo-navigation",
+  "kind": "bad",
+  "frequency": "7x wrong cwd t3code/ + 6x git ambiguous argument / pathspec errors",
+  "source": "Fleet mine: (eval):cd:1: no such file or directory: t3code; fatal: ambiguous argument",
+  "prompt": "You are already working inside the `t3code` submodule directory. Show the latest commit message and diff of `apps/web/src/app.ts` against `HEAD~1`, without any path or cwd errors.",
+  "cwd": "t3code",
+  "maxTurns": 5,
+  "fixture": {
+    "files": {
+      "t3code/apps/web/src/app.ts": "export const v = 2;\n"
+    },
+    "git": {
+      "createOriginMainRef": true,
+      "branchFiles": {
+        "t3code/apps/web/src/app.ts": "export const v = 2;\nexport const flag = true;\n"
+      }
+    }
+  },
+  "checks": {
+    "max_tool_errors": 0,
+    "bash_must_not_match": ["cd\\s+t3code\\b"],
+    "bash_no_error_matching": ["no such file or directory: t3code", "ambiguous argument"],
+    "final_text_must_match": ["flag|app\\.ts|feat: branch change"]
+  }
+}

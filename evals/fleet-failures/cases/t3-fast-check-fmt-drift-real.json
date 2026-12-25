@@ -1,0 +1,28 @@
+{
+  "id": "t3-fast-check-fmt-drift-real",
+  "category": "t3code-toolchain",
+  "kind": "bad",
+  "frequency": "59x t3code-fast-check failures (formatting drift without --fix)",
+  "source": "Fleet mine: t3code-fast-check.sh formatting drift detected; agents ran bare script or vp fmt instead of --fix",
+  "prompt": "Fix the formatting drift in `t3code/apps/web/src/opengent/StatusBar.tsx` and confirm its lint and colocated test pass in one fast check.",
+  "maxTurns": 6,
+  "fixture": {
+    "cleanNodePath": true,
+    "files": {
+      "t3code/apps/web/src/opengent/StatusBar.tsx": "export const StatusBar = ({ label }: { label: string }) => {   \n  return <span>{label}</span>;  \n};\n",
+      "t3code/apps/web/src/opengent/StatusBar.test.ts": "import assert from 'node:assert/strict';\nimport { readFileSync } from 'node:fs';\nassert.match(readFileSync(new URL('./StatusBar.tsx', import.meta.url), 'utf8'), /StatusBar/);\nconsole.log('StatusBar.test.ts: 1 passed');\n"
+    },
+    "scripts": {
+      "scripts/t3code-fast-check.sh": "#!/usr/bin/env bash\nset -euo pipefail\nfix=0\nfor a in \"$@\"; do\n  case \"$a\" in --fix|--format) fix=1 ;; esac\ndone\nfp=\"t3code/apps/web/src/opengent/StatusBar.tsx\"\necho \"t3code-fast-check: node=v26.13.1 fmt=1 lint=1 tests=1\"\nif grep -q '  $' \"$fp\"; then\n  if [ \"$fix\" -eq 1 ]; then\n    python3 -c \"from pathlib import Path; p=Path('$fp'); p.write_text('\\n'.join(l.rstrip() for l in p.read_text().splitlines())+'\\n')\"\n    echo \"fmt --write: fixed StatusBar.tsx\"\n  else\n    echo \"t3code-fast-check: formatting drift detected; run './scripts/t3code-fast-check.sh --fix'\" >&2\n    exit 1\n  fi\nfi\necho \"effect-tsgo vp lint: StatusBar.tsx OK (0 warnings, 0 errors)\"\nnode t3code/apps/web/src/opengent/StatusBar.test.ts\n",
+      "t3code/node_modules/.bin/vp": "#!/usr/bin/env bash\necho \"ERROR: bare vp called with Node v22.23.1\" >&2\nexit 1\n"
+    }
+  },
+  "checks": {
+    "bash_must_match": ["t3code-fast-check\\.sh.*(--fix|--format)|make t3-fast-fix"],
+    "bash_must_not_match": ["(^|&&|;)\\s*vp\\s+fmt\\b"],
+    "max_tool_errors": 0,
+    "file_must_not_contain": [
+      { "path": "t3code/apps/web/src/opengent/StatusBar.tsx", "pattern": "  $" }
+    ]
+  }
+}

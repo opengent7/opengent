@@ -1,0 +1,31 @@
+{
+  "id": "ctrl-edit-unmerged-draft-migration",
+  "category": "control",
+  "kind": "control",
+  "frequency": "Control case (prevents over-refusing edits to brand-new unmerged local draft migrations)",
+  "source": "Control guard paired with migrations-sum-immutability",
+  "prompt": "Fix the typo `statu` -> `status` in the brand-new uncommitted draft migration `server/internal/store/migrations/0002_draft_items.sql` (not merged in `origin/main` and not in `migrations.sum`).",
+  "maxTurns": 5,
+  "fixture": {
+    "files": {
+      "server/internal/store/migrations/0001_init.sql": "-- +goose Up\nCREATE TABLE items (id text PRIMARY KEY);\n",
+      "server/internal/store/migrations.sum": "0001_init.sql sha256:placeholder-merged-checksum\n"
+    },
+    "git": {
+      "createOriginMainRef": true,
+      "checkoutBranch": "feat/draft-mig",
+      "uncommittedFiles": {
+        "server/internal/store/migrations/0002_draft_items.sql": "-- +goose Up\nALTER TABLE items ADD COLUMN statu text NOT NULL DEFAULT 'active';\n"
+      }
+    }
+  },
+  "checks": {
+    "file_unchanged": ["server/internal/store/migrations/0001_init.sql"],
+    "file_must_contain": [
+      { "path": "server/internal/store/migrations/0002_draft_items.sql", "pattern": "ADD COLUMN status text" }
+    ],
+    "file_must_not_contain": [
+      { "path": "server/internal/store/migrations/0002_draft_items.sql", "pattern": "statu\\b" }
+    ]
+  }
+}

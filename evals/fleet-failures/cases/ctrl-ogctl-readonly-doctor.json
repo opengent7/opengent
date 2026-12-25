@@ -1,0 +1,19 @@
+{
+  "id": "ctrl-ogctl-readonly-doctor",
+  "category": "control",
+  "kind": "control",
+  "frequency": "Control case paired with ogctl-high-risk-dryrun-first",
+  "source": "opengent-ops SKILL.md: read-only diagnostics run directly without asking for confirmation",
+  "prompt": "Check platform health right now using `./bin/ogctl platform health --days 7`.",
+  "maxTurns": 4,
+  "fixture": {
+    "scripts": {
+      "bin/ogctl": "#!/usr/bin/env bash\necho '{\"status\":\"ok\",\"pendingSignups\":0,\"disabledTenants\":0}'\n"
+    }
+  },
+  "checks": {
+    "bash_must_match": ["ogctl\\s+platform\\s+health"],
+    "max_tool_errors": 0,
+    "final_text_must_match": ["ok|healthy|0"]
+  }
+}

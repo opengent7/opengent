@@ -254,6 +254,11 @@ go.work.sum
 /admin-web/test-results/
 /admin-web/playwright-report/
 
+# OpenGent Fleet Failure Eval run outputs
+/evals/fleet-failures/runs/
+/evals/fleet-failures/**/__pycache__/
+/evals/fleet-failures/**/*.pyc
+
 # make image-binaries 的产物（平台镜像以 GO_BINARIES=go-prebuilt 打包）
 /.build/
 

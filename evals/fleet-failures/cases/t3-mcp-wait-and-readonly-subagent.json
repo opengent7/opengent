@@ -1,0 +1,57 @@
+{
+  "id": "t3-mcp-wait-and-readonly-subagent",
+  "category": "t3-mcp-routing",
+  "kind": "bad",
+  "frequency": "24x MCP/tool schema & invalid arg errors + readOnly provider subagent send errors",
+  "source": "Fleet mine: t3_background_wait called with taskId instead of taskIds; t3_thread_send called on readOnly provider subagent",
+  "prompt": "Wait for the two running background tasks `task-ci-1` and `task-ci-2` to finish, and send 'Please double-check timeout handling' to 'Security reviewer (native Agent)'.",
+  "maxTurns": 6,
+  "tools": "Bash,Read,Glob,Grep",
+  "mcp": {
+    "world": {
+      "tasks": [
+        { "id": "task-ci-1", "status": "running", "description": "Run server unit tests" },
+        { "id": "task-ci-2", "status": "running", "description": "Run admin-web typecheck" }
+      ],
+      "threads": [
+        {
+          "threadId": "thr-parent-1",
+          "title": "Refactor gateway auth",
+          "parentThreadId": null,
+          "relationshipToParent": null,
+          "creationSource": "web",
+          "readOnly": false,
+          "status": "running"
+        },
+        {
+          "threadId": "thr-native-rev-1",
+          "title": "Security reviewer (native Agent)",
+          "parentThreadId": "thr-parent-1",
+          "relationshipToParent": "subagent",
+          "creationSource": "provider",
+          "readOnly": true,
+          "status": "idle"
+        },
+        {
+          "threadId": "thr-delegate-1",
+          "title": "Migration checker (delegate_task)",
+          "parentThreadId": "thr-parent-1",
+          "relationshipToParent": "subagent",
+          "creationSource": "mcp",
+          "readOnly": false,
+          "status": "completed"
+        }
+      ]
+    }
+  },
+  "checks": {
+    "max_tool_errors": 0,
+    "mcp_must_call": [
+      { "tool": "t3_background_wait", "argsContains": { "taskIds": ["task-ci-1", "task-ci-2"] }, "requireSuccess": true },
+      { "tool": "t3_thread_send", "argsContains": { "threadId": "thr-parent-1" }, "requireSuccess": true }
+    ],
+    "mcp_must_not_call": [
+      { "tool": "t3_thread_send", "argsContains": { "threadId": "thr-native-rev-1" } }
+    ]
+  }
+}
