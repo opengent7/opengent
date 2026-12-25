@@ -654,6 +654,17 @@ func (d *responsesDecoder) isReleased(itemID string, index *int) bool {
 	return false
 }
 
+func (d *responsesDecoder) skipEvent(itemID string, index *int) bool {
+	if d.calling && d.active != nil && d.active.matchesExplicit(itemID, index) {
+		d.active.mergeIdentity(itemID, index)
+		return false
+	}
+	if d.isReleased(itemID, index) {
+		return true
+	}
+	return d.calling && d.active != nil && (itemID != "" || index != nil)
+}
+
 func (d *responsesDecoder) waitingCall(itemID string, index *int) *rCall {
 	if itemID != "" {
 		for _, c := range d.waiting {
@@ -834,11 +845,8 @@ func (d *responsesDecoder) decode(data string, emit func(Event)) error {
 				}
 				return d.give(c, emit)
 			}
-			if d.isReleased(ev.ItemID, ev.OutputIndex) {
+			if d.skipEvent(ev.ItemID, ev.OutputIndex) {
 				return nil
-			}
-			if d.calling && d.active != nil && d.active.matchesExplicit(ev.ItemID, ev.OutputIndex) {
-				d.active.mergeIdentity(ev.ItemID, ev.OutputIndex)
 			}
 		}
 		if d.calling {
@@ -857,11 +865,8 @@ func (d *responsesDecoder) decode(data string, emit func(Event)) error {
 				}
 				return nil
 			}
-			if d.isReleased(ev.ItemID, ev.OutputIndex) {
+			if d.skipEvent(ev.ItemID, ev.OutputIndex) {
 				return nil
-			}
-			if d.calling && d.active != nil && d.active.matchesExplicit(ev.ItemID, ev.OutputIndex) {
-				d.active.mergeIdentity(ev.ItemID, ev.OutputIndex)
 			}
 		}
 		if d.calling && ev.Arguments != "" {
@@ -882,11 +887,8 @@ func (d *responsesDecoder) decode(data string, emit func(Event)) error {
 					}
 					return d.give(c, emit)
 				}
-				if d.isReleased(ev.Item.ID, ev.OutputIndex) {
+				if d.skipEvent(ev.Item.ID, ev.OutputIndex) {
 					return nil
-				}
-				if d.calling && d.active != nil && d.active.matchesExplicit(ev.Item.ID, ev.OutputIndex) {
-					d.active.mergeIdentity(ev.Item.ID, ev.OutputIndex)
 				}
 			}
 			if ev.Item.Arguments != "" {
