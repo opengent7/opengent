@@ -114,6 +114,7 @@ gen: ## oapi-codegen + sqlc + buf + controller-gen（K8s CRD）+ 模型网关插
 	cd $(SERVER_DIR) && go run ./internal/tools/gensdk api/openapi.yaml ../sdk/go
 	cd $(SERVER_DIR) && $(SQLC) generate
 	cd $(SERVER_DIR) && go run ./internal/tools/mgdigest internal/modelgateway/catalog/digests_gen.go
+	cd $(SERVER_DIR) && go run ./internal/tools/modelmetagen internal/modelgateway/modelmeta/bundled/api.json.gz internal/modelgateway/modelmeta/bundled/catalog.bin.gz
 	cd $(SERVER_DIR) && go test ./internal/config -run '^TestReference$$' -update
 	cd $(SERVER_DIR)/proto && $(BUF) lint && $(BUF) generate
 	cd $(SERVER_DIR) && $(CONTROLLER_GEN) object paths=./internal/provider/k8s/api/... crd paths=./internal/provider/k8s/api/... output:crd:dir=./internal/provider/k8s/crd
