@@ -59,11 +59,12 @@ type wireEvent struct {
 type EventService struct {
 	store  Store
 	bus    pubsub.Bus
+	hub    *eventHub
 	logger *slog.Logger
 }
 
 func NewEventService(s Store, bus pubsub.Bus, logger *slog.Logger) *EventService {
-	return &EventService{store: s, bus: bus, logger: logger}
+	return &EventService{store: s, bus: bus, hub: newEventHub(bus, logger), logger: logger}
 }
 
 type eventFilter struct {
@@ -112,7 +113,9 @@ func mapKeys(m map[string]bool) []string {
 type EventStream struct {
 	backlog          []wireEvent
 	pendingLive      []wireEvent
+	routed           <-chan routedEvent
 	live             <-chan []byte
+	unsubscribe      func()
 	filter           eventFilter
 	rollout          string
 	resyncSeq        int64
@@ -147,12 +150,12 @@ func (s *EventService) Open(ctx context.Context, scope, lastEventID string) (*Ev
 	default:
 		return nil, invalidArgument("scope", errors.New("scope must be mine or tenant"))
 	}
-	live, err := s.bus.Subscribe(ctx, EventChannel)
+	routed, unsubscribe, err := s.hub.subscribe(ctx, sc.TenantID)
 	if err != nil {
 		return nil, fmt.Errorf("subscribe events: %w", err)
 	}
 	st := &EventStream{
-		live: live, filter: eventFilter{tenantID: sc.TenantID, userID: p.UserID}, last: last,
+		routed: routed, unsubscribe: unsubscribe, filter: eventFilter{tenantID: sc.TenantID, userID: p.UserID}, last: last,
 		logger: s.logger, store: s.store, scope: scope,
 	}
 	st.identity, st.hasIdentity = identity, true
@@ -269,9 +272,17 @@ func (s *EventService) Open(ctx context.Context, scope, lastEventID string) (*Ev
 		return nil
 	})
 	if err != nil {
+		unsubscribe()
 		return nil, fmt.Errorf("open event stream in %s: %w", sc.TenantID, err)
 	}
 	return st, nil
+}
+
+func (st *EventStream) closeSubscription() {
+	if st.unsubscribe != nil {
+		st.unsubscribe()
+		st.unsubscribe = nil
+	}
 }
 
 func (st *EventStream) Next(ctx context.Context, heartbeat <-chan time.Time, beat func() error) (Event, bool) {
@@ -279,11 +290,17 @@ func (st *EventStream) Next(ctx context.Context, heartbeat <-chan time.Time, bea
 		return Event{}, false
 	}
 	if e, ok, done := st.recheckIfDue(ctx); done {
+		if !ok {
+			st.closeSubscription()
+		}
 		return e, ok
 	}
 	if len(st.backlog) > 0 {
 		if st.backlog[0].Seq > 0 {
-			if e, ok, interrupted := st.drainLive(ctx, nil, false, true); interrupted {
+			if e, ok, interrupted := st.drainLive(ctx, nil, nil, false, true); interrupted {
+				if !ok {
+					st.closeSubscription()
+				}
 				return e, ok
 			}
 		}
@@ -298,7 +315,10 @@ func (st *EventStream) Next(ctx context.Context, heartbeat <-chan time.Time, bea
 		}
 	}
 	if len(st.pendingLive) > 0 {
-		if e, ok, interrupted := st.drainLive(ctx, nil, false, true); interrupted {
+		if e, ok, interrupted := st.drainLive(ctx, nil, nil, false, true); interrupted {
+			if !ok {
+				st.closeSubscription()
+			}
 			return e, ok
 		}
 		if len(st.pendingLive) > 0 {
@@ -307,6 +327,9 @@ func (st *EventStream) Next(ctx context.Context, heartbeat <-chan time.Time, bea
 	}
 	for {
 		if e, ok, done := st.recheckIfDue(ctx); done {
+			if !ok {
+				st.closeSubscription()
+			}
 			return e, ok
 		}
 		select {
@@ -314,16 +337,34 @@ func (st *EventStream) Next(ctx context.Context, heartbeat <-chan time.Time, bea
 			return Event{}, false
 		case <-heartbeat:
 			if e, ok, done := st.recheck(ctx); done {
+				if !ok {
+					st.closeSubscription()
+				}
 				return e, ok
 			}
 			if beat() != nil {
+				st.closeSubscription()
 				return Event{}, false
+			}
+		case ev, ok := <-st.routed:
+			if !ok {
+				st.closeSubscription()
+				return Event{}, false
+			}
+			if e, ok, interrupted := st.drainLive(ctx, &ev, nil, true, false); interrupted {
+				if !ok {
+					st.closeSubscription()
+				}
+				return e, ok
+			}
+			if len(st.pendingLive) > 0 {
+				return st.popPendingLive(), true
 			}
 		case raw, ok := <-st.live:
 			if !ok {
 				return Event{}, false
 			}
-			if e, ok, interrupted := st.drainLive(ctx, raw, true, false); interrupted {
+			if e, ok, interrupted := st.drainLive(ctx, nil, raw, true, false); interrupted {
 				return e, ok
 			}
 			if len(st.pendingLive) > 0 {
@@ -346,14 +387,9 @@ func (st *EventStream) popPendingLive() Event {
 	}
 }
 
-func (st *EventStream) drainLive(ctx context.Context, first []byte, hasFirst, checkStore bool) (Event, bool, bool) {
+func (st *EventStream) drainLive(ctx context.Context, firstRouted *routedEvent, firstRaw []byte, hasFirst, checkStore bool) (Event, bool, bool) {
 	resyncNeeded := false
-	ingest := func(raw []byte) (Event, bool, bool) {
-		var w wireEvent
-		if err := json.Unmarshal(raw, &w); err != nil {
-			st.logger.WarnContext(ctx, "malformed event notification", "error", err)
-			return Event{}, false, false
-		}
+	ingestWire := func(w wireEvent) (Event, bool, bool) {
 		switch w.Type {
 		case EventEnvironmentResync:
 			prevResyncSeq := st.resyncSeq
@@ -419,10 +455,47 @@ func (st *EventStream) drainLive(ctx context.Context, first []byte, hasFirst, ch
 		st.pendingLive = append(st.pendingLive, w)
 		return Event{}, false, false
 	}
+	ingestRouted := func(ev routedEvent) (Event, bool, bool) {
+		if ev.parseErr != nil {
+			if st.logger != nil {
+				st.logger.WarnContext(ctx, "malformed event notification", "error", ev.parseErr)
+			}
+			return Event{}, false, false
+		}
+		return ingestWire(ev.wire)
+	}
+	ingestRaw := func(raw []byte) (Event, bool, bool) {
+		var w wireEvent
+		if err := json.Unmarshal(raw, &w); err != nil {
+			if st.logger != nil {
+				st.logger.WarnContext(ctx, "malformed event notification", "error", err)
+			}
+			return Event{}, false, false
+		}
+		return ingestWire(w)
+	}
 
 	if hasFirst {
-		if e, ok, stop := ingest(first); stop {
+		if firstRouted != nil {
+			if e, ok, stop := ingestRouted(*firstRouted); stop {
+				return e, ok, true
+			}
+		} else if e, ok, stop := ingestRaw(firstRaw); stop {
 			return e, ok, true
+		}
+	}
+	for st.routed != nil {
+		select {
+		case ev, ok := <-st.routed:
+			if !ok {
+				st.backlog, st.pendingLive = nil, nil
+				return Event{}, false, true
+			}
+			if e, ok, stop := ingestRouted(ev); stop {
+				return e, ok, true
+			}
+		default:
+			goto drained
 		}
 	}
 	for st.live != nil {
@@ -432,7 +505,7 @@ func (st *EventStream) drainLive(ctx context.Context, first []byte, hasFirst, ch
 				st.backlog, st.pendingLive = nil, nil
 				return Event{}, false, true
 			}
-			if e, ok, stop := ingest(raw); stop {
+			if e, ok, stop := ingestRaw(raw); stop {
 				return e, ok, true
 			}
 		default:

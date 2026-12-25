@@ -12,7 +12,7 @@ import (
 	"github.com/jackc/pgx/v5/pgxpool"
 )
 
-const subscriberBuffer = 256
+const subscriberBuffer = 4096
 
 type Postgres struct {
 	pool   *pgxpool.Pool
@@ -20,10 +20,10 @@ type Postgres struct {
 	ctx    context.Context //nolint:containedctx // lifecycle context created in NewPostgres and cancelled in Close
 	cancel context.CancelFunc
 
-	mu        sync.Mutex
+	mu        sync.RWMutex
 	listening map[string]bool
 	ready     map[string]chan struct{}
-	subs      map[string]map[chan []byte]struct{}
+	subs      map[string]map[chan []byte]func() bool
 	wg        sync.WaitGroup
 }
 
@@ -31,7 +31,7 @@ func NewPostgres(pool *pgxpool.Pool, logger *slog.Logger) *Postgres {
 	ctx, cancel := context.WithCancel(context.Background())
 	return &Postgres{
 		pool: pool, logger: logger, ctx: ctx, cancel: cancel,
-		listening: map[string]bool{}, ready: map[string]chan struct{}{}, subs: map[string]map[chan []byte]struct{}{},
+		listening: map[string]bool{}, ready: map[string]chan struct{}{}, subs: map[string]map[chan []byte]func() bool{},
 	}
 }
 
@@ -46,6 +46,9 @@ func (p *Postgres) Subscribe(ctx context.Context, channel string) (<-chan []byte
 	if !validChannel(channel) {
 		return nil, fmt.Errorf("invalid channel name %q", channel)
 	}
+	if err := ctx.Err(); err != nil {
+		return nil, err
+	}
 	ch := make(chan []byte, subscriberBuffer)
 	p.mu.Lock()
 	if p.ctx.Err() != nil {
@@ -53,9 +56,11 @@ func (p *Postgres) Subscribe(ctx context.Context, channel string) (<-chan []byte
 		return nil, errors.New("bus is closed")
 	}
 	if p.subs[channel] == nil {
-		p.subs[channel] = map[chan []byte]struct{}{}
+		p.subs[channel] = map[chan []byte]func() bool{}
 	}
-	p.subs[channel][ch] = struct{}{}
+	p.subs[channel][ch] = context.AfterFunc(ctx, func() {
+		p.drop(channel, ch)
+	})
 	if p.ready[channel] == nil {
 		p.ready[channel] = make(chan struct{})
 	}
@@ -66,17 +71,11 @@ func (p *Postgres) Subscribe(ctx context.Context, channel string) (<-chan []byte
 		go p.listen(channel)
 	}
 	p.mu.Unlock()
-	go func() {
-		select {
-		case <-ctx.Done():
-		case <-p.ctx.Done():
-		}
-		p.drop(channel, ch)
-	}()
 	select {
 	case <-ready:
 		return ch, nil
 	case <-ctx.Done():
+		p.drop(channel, ch)
 		return nil, ctx.Err()
 	case <-p.ctx.Done():
 		return nil, errors.New("bus is closed")
@@ -84,33 +83,63 @@ func (p *Postgres) Subscribe(ctx context.Context, channel string) (<-chan []byte
 }
 
 func (p *Postgres) drop(channel string, ch chan []byte) {
+	var stop func() bool
 	p.mu.Lock()
-	defer p.mu.Unlock()
-	if _, ok := p.subs[channel][ch]; ok {
+	if s, ok := p.subs[channel][ch]; ok {
+		stop = s
 		delete(p.subs[channel], ch)
 		close(ch)
+	}
+	p.mu.Unlock()
+	if stop != nil {
+		stop()
 	}
 }
 
 func (p *Postgres) dropAll(channel string) {
+	var stops []func() bool
 	p.mu.Lock()
-	defer p.mu.Unlock()
-	for ch := range p.subs[channel] {
+	for ch, stop := range p.subs[channel] {
 		delete(p.subs[channel], ch)
 		close(ch)
+		if stop != nil {
+			stops = append(stops, stop)
+		}
+	}
+	p.mu.Unlock()
+	for _, stop := range stops {
+		stop()
 	}
 }
 
 func (p *Postgres) dispatch(channel string, payload []byte) {
-	p.mu.Lock()
-	defer p.mu.Unlock()
+	var overflow []chan []byte
+	p.mu.RLock()
 	for ch := range p.subs[channel] {
 		select {
 		case ch <- payload:
 		default:
+			overflow = append(overflow, ch)
+		}
+	}
+	p.mu.RUnlock()
+	if len(overflow) == 0 {
+		return
+	}
+	var stops []func() bool
+	p.mu.Lock()
+	for _, ch := range overflow {
+		if stop, ok := p.subs[channel][ch]; ok {
 			delete(p.subs[channel], ch)
 			close(ch)
+			if stop != nil {
+				stops = append(stops, stop)
+			}
 		}
+	}
+	p.mu.Unlock()
+	for _, stop := range stops {
+		stop()
 	}
 }
 
@@ -137,17 +166,25 @@ func (p *Postgres) listen(channel string) {
 }
 
 func (p *Postgres) listenerDown(channel string) {
+	var stops []func() bool
 	p.mu.Lock()
-	defer p.mu.Unlock()
 	select {
 	case <-p.ready[channel]:
 	default:
+		p.mu.Unlock()
 		return
 	}
 	p.ready[channel] = make(chan struct{})
-	for ch := range p.subs[channel] {
+	for ch, stop := range p.subs[channel] {
 		delete(p.subs[channel], ch)
 		close(ch)
+		if stop != nil {
+			stops = append(stops, stop)
+		}
+	}
+	p.mu.Unlock()
+	for _, stop := range stops {
+		stop()
 	}
 }
 
