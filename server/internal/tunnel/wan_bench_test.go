@@ -23,48 +23,97 @@ type delayedPacket struct {
 	release time.Time
 }
 
+func pumpDelayed(ctx context.Context, dst, src net.Conn, oneWayDelay time.Duration, queueSize int) {
+	ch := make(chan delayedPacket, queueSize)
+	done := make(chan struct{})
+	go func() {
+		defer close(done)
+		for pkt := range ch {
+			if wait := time.Until(pkt.release); wait > 0 {
+				timer := time.NewTimer(wait)
+				select {
+				case <-timer.C:
+				case <-ctx.Done():
+					timer.Stop()
+					return
+				}
+			}
+			if _, werr := dst.Write(pkt.data); werr != nil {
+				_ = src.Close()
+				return
+			}
+		}
+	}()
+	buf := make([]byte, 32<<10)
+	for {
+		n, rerr := src.Read(buf)
+		if n > 0 {
+			cp := make([]byte, n)
+			copy(cp, buf[:n])
+			select {
+			case ch <- delayedPacket{data: cp, release: time.Now().Add(oneWayDelay)}:
+			case <-done:
+				rerr = io.ErrClosedPipe
+			case <-ctx.Done():
+				rerr = ctx.Err()
+			}
+		}
+		if rerr != nil {
+			break
+		}
+	}
+	close(ch)
+	<-done
+	_ = dst.Close()
+}
+
 func startWANDelayProxy(tb testing.TB, targetAddr string, oneWayDelay time.Duration) string {
+	tb.Helper()
+	addr, _ := startWANDelayProxyWithQueue(tb, targetAddr, oneWayDelay, 4096)
+	return addr
+}
+
+func startWANDelayProxyWithQueue(tb testing.TB, targetAddr string, oneWayDelay time.Duration, queueSize int) (string, func()) {
 	tb.Helper()
 	ln, err := net.Listen("tcp", "127.0.0.1:0")
 	if err != nil {
 		tb.Fatal(err)
 	}
-	var wg sync.WaitGroup
-	tb.Cleanup(func() {
-		_ = ln.Close()
-		wg.Wait()
-	})
-	pump := func(dst, src net.Conn) {
-		ch := make(chan delayedPacket, 4096)
-		done := make(chan struct{})
-		go func() {
-			defer close(done)
-			for pkt := range ch {
-				if wait := time.Until(pkt.release); wait > 0 {
-					time.Sleep(wait)
-				}
-				if _, werr := dst.Write(pkt.data); werr != nil {
-					_ = src.Close()
-					return
-				}
-			}
-		}()
-		buf := make([]byte, 32<<10)
-		for {
-			n, rerr := src.Read(buf)
-			if n > 0 {
-				cp := make([]byte, n)
-				copy(cp, buf[:n])
-				ch <- delayedPacket{data: cp, release: time.Now().Add(oneWayDelay)}
-			}
-			if rerr != nil {
-				break
-			}
+	proxyCtx, proxyCancel := context.WithCancel(context.Background())
+	var (
+		wg          sync.WaitGroup
+		stopOnce    sync.Once
+		connMu      sync.Mutex
+		activeConns = make(map[net.Conn]struct{})
+	)
+	trackConn := func(c net.Conn) bool {
+		connMu.Lock()
+		defer connMu.Unlock()
+		if proxyCtx.Err() != nil {
+			return false
 		}
-		close(ch)
-		<-done
-		_ = dst.Close()
+		activeConns[c] = struct{}{}
+		return true
 	}
+	untrackConn := func(c net.Conn) {
+		connMu.Lock()
+		delete(activeConns, c)
+		connMu.Unlock()
+	}
+	stop := func() {
+		stopOnce.Do(func() {
+			proxyCancel()
+			_ = ln.Close()
+			connMu.Lock()
+			for c := range activeConns {
+				_ = c.Close()
+			}
+			connMu.Unlock()
+		})
+		wg.Wait()
+	}
+	tb.Cleanup(stop)
+
 	wg.Add(1)
 	go func() {
 		defer wg.Done()
@@ -76,20 +125,37 @@ func startWANDelayProxy(tb testing.TB, targetAddr string, oneWayDelay time.Durat
 			wg.Add(1)
 			go func(client net.Conn) {
 				defer wg.Done()
-				up, err := net.DialTimeout("tcp", targetAddr, 5*time.Second)
-				if err != nil {
+				if !trackConn(client) {
 					_ = client.Close()
 					return
 				}
+				defer func() {
+					untrackConn(client)
+					_ = client.Close()
+				}()
+
+				up, err := (&net.Dialer{Timeout: 5 * time.Second}).DialContext(proxyCtx, "tcp", targetAddr)
+				if err != nil {
+					return
+				}
+				if !trackConn(up) {
+					_ = up.Close()
+					return
+				}
+				defer func() {
+					untrackConn(up)
+					_ = up.Close()
+				}()
+
 				var pwg sync.WaitGroup
 				pwg.Add(2)
-				go func() { defer pwg.Done(); pump(up, client) }()
-				go func() { defer pwg.Done(); pump(client, up) }()
+				go func() { defer pwg.Done(); pumpDelayed(proxyCtx, up, client, oneWayDelay, queueSize) }()
+				go func() { defer pwg.Done(); pumpDelayed(proxyCtx, client, up, oneWayDelay, queueSize) }()
 				pwg.Wait()
 			}(c)
 		}
 	}()
-	return ln.Addr().String()
+	return ln.Addr().String(), stop
 }
 
 func BenchmarkTunnelWANThroughput(b *testing.B) {

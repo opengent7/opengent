@@ -125,6 +125,7 @@ type readDeadline struct {
 	mu     sync.Mutex
 	timer  *time.Timer
 	cancel chan struct{}
+	gen    uint64
 }
 
 func newReadDeadline() *readDeadline {
@@ -134,6 +135,7 @@ func newReadDeadline() *readDeadline {
 func (d *readDeadline) set(t time.Time) {
 	d.mu.Lock()
 	defer d.mu.Unlock()
+	d.gen++
 	if d.timer != nil {
 		d.timer.Stop()
 		d.timer = nil
@@ -156,10 +158,12 @@ func (d *readDeadline) set(t time.Time) {
 		d.cancel = make(chan struct{})
 	}
 	ch := d.cancel
+	gen := d.gen
 	d.timer = time.AfterFunc(dur, func() {
 		d.mu.Lock()
-		if d.cancel == ch && !isClosedChan(ch) {
+		if d.gen == gen && d.cancel == ch && !isClosedChan(ch) {
 			close(ch)
+			d.timer = nil
 		}
 		d.mu.Unlock()
 	})
@@ -167,6 +171,7 @@ func (d *readDeadline) set(t time.Time) {
 
 func (d *readDeadline) stop() {
 	d.mu.Lock()
+	d.gen++
 	if d.timer != nil {
 		d.timer.Stop()
 		d.timer = nil
@@ -201,6 +206,7 @@ type readDeadlineStreamConn struct {
 	frames    chan recvFrame
 	closed    chan struct{}
 	closeOnce sync.Once
+	readMu    sync.Mutex
 	buf       []byte
 	rerr      error
 }
@@ -232,6 +238,9 @@ func newReadDeadlineStreamConn(ctx context.Context, conn *stream.Conn, ds stream
 }
 
 func (c *readDeadlineStreamConn) Read(p []byte) (int, error) {
+	c.readMu.Lock()
+	defer c.readMu.Unlock()
+
 	for len(c.buf) == 0 {
 		if c.rerr != nil {
 			return 0, c.rerr

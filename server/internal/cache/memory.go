@@ -103,9 +103,9 @@ func (m *Memory) Set(_ context.Context, key, value string, ttl time.Duration) er
 	if ttl <= 0 {
 		return ErrInvalidTTL
 	}
-	now := m.currentTime()
 	s := m.shard(key)
 	s.mu.Lock()
+	now := m.currentTime()
 	if s.items == nil {
 		s.items = make(map[string]item)
 		s.lastSweep = now
@@ -122,10 +122,10 @@ func (m *Memory) CompareAndExpire(_ context.Context, key, value string, ttl time
 	if ttl <= 0 {
 		return false, ErrInvalidTTL
 	}
-	now := m.currentTime()
 	s := m.shard(key)
 	s.mu.Lock()
 	defer s.mu.Unlock()
+	now := m.currentTime()
 	it, ok := s.liveLocked(key, now)
 	if !ok || it.value != value {
 		return false, nil
@@ -135,10 +135,10 @@ func (m *Memory) CompareAndExpire(_ context.Context, key, value string, ttl time
 }
 
 func (m *Memory) CompareAndDelete(_ context.Context, key, value string) (bool, error) {
-	now := m.currentTime()
 	s := m.shard(key)
 	s.mu.Lock()
 	defer s.mu.Unlock()
+	now := m.currentTime()
 	it, ok := s.liveLocked(key, now)
 	if !ok || it.value != value {
 		return false, nil

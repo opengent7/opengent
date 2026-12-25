@@ -8,6 +8,7 @@ import (
 	"fmt"
 	"io"
 	"net"
+	"runtime"
 	"sync"
 	"testing"
 	"time"
@@ -187,4 +188,155 @@ func TestTunnelWANMultiStreamIntegrity(t *testing.T) {
 	for err := range errCh {
 		t.Fatal(err)
 	}
+}
+
+func TestWANDelayProxyFullQueueMidStreamCloseNoHangOrLeak(t *testing.T) {
+	t.Run("pump exits cleanly when consumer errors while queue is full", func(t *testing.T) {
+		runtime.GC()
+		time.Sleep(10 * time.Millisecond)
+		baseGoroutines := runtime.NumGoroutine()
+
+		srcClient, srcProxy := net.Pipe()
+		dstProxy, dstServer := net.Pipe()
+		defer func() {
+			_ = srcClient.Close()
+			_ = dstServer.Close()
+		}()
+
+		pumpDone := make(chan struct{})
+		go func() {
+			defer close(pumpDone)
+			pumpDelayed(context.Background(), dstProxy, srcProxy, 40*time.Millisecond, 1)
+		}()
+
+		// Packet 1 is dequeued by the slow consumer; packet 2 fills queueSize=1;
+		// packet 3 blocks the producer on ch <- ...
+		payload := []byte("0123456789abcdef")
+		for i := range 3 {
+			if err := srcClient.SetWriteDeadline(time.Now().Add(time.Second)); err != nil {
+				t.Fatal(err)
+			}
+			if _, err := srcClient.Write(payload); err != nil {
+				t.Fatalf("setup write %d: %v", i, err)
+			}
+		}
+
+		// A 4th write blocks because the producer is stuck sending packet 3 into full ch.
+		if err := srcClient.SetWriteDeadline(time.Time{}); err != nil {
+			t.Fatal(err)
+		}
+		writeErrCh := make(chan error, 1)
+		go func() {
+			_, err := srcClient.Write(payload)
+			writeErrCh <- err
+		}()
+
+		// Mid-stream close on dst forces consumer's dst.Write to fail while ch is full.
+		_ = dstServer.Close()
+
+		select {
+		case <-pumpDone:
+		case <-time.After(2 * time.Second):
+			t.Fatal("pumpDelayed deadlocked when consumer exited with full queue")
+		}
+		select {
+		case err := <-writeErrCh:
+			if err == nil {
+				t.Fatal("expected blocked writer to fail after mid-stream close")
+			}
+		case <-time.After(2 * time.Second):
+			t.Fatal("blocked writer did not unblock after mid-stream close")
+		}
+
+		deadline := time.Now().Add(time.Second)
+		for time.Now().Before(deadline) {
+			runtime.GC()
+			if runtime.NumGoroutine() <= baseGoroutines+2 {
+				return
+			}
+			time.Sleep(10 * time.Millisecond)
+		}
+		t.Fatalf("goroutine leak after pump exit: got %d, baseline %d", runtime.NumGoroutine(), baseGoroutines)
+	})
+
+	t.Run("tcp proxy small queue slow consumer mid-stream close", func(t *testing.T) {
+		runtime.GC()
+		time.Sleep(10 * time.Millisecond)
+		baseGoroutines := runtime.NumGoroutine()
+
+		targetLn, err := net.Listen("tcp", "127.0.0.1:0")
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer func() { _ = targetLn.Close() }()
+
+		targetAccepted := make(chan *net.TCPConn, 1)
+		go func() {
+			c, err := targetLn.Accept()
+			if err != nil {
+				return
+			}
+			targetAccepted <- c.(*net.TCPConn)
+		}()
+
+		proxyAddr, stopProxy := startWANDelayProxyWithQueue(t, targetLn.Addr().String(), 40*time.Millisecond, 2)
+		client, err := net.DialTimeout("tcp", proxyAddr, 2*time.Second)
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer func() { _ = client.Close() }()
+
+		var targetConn *net.TCPConn
+		select {
+		case targetConn = <-targetAccepted:
+		case <-time.After(2 * time.Second):
+			t.Fatal("target did not accept proxy connection")
+		}
+
+		// Continuously stream chunks to guarantee the small 2-slot queue fills while
+		// the slow consumer is sleeping on the initial delay.
+		writerDone := make(chan struct{})
+		go func() {
+			defer close(writerDone)
+			chunk := make([]byte, 32<<10)
+			for {
+				_ = client.SetWriteDeadline(time.Now().Add(2 * time.Second))
+				if _, werr := client.Write(chunk); werr != nil {
+					return
+				}
+			}
+		}()
+
+		time.Sleep(15 * time.Millisecond)
+		// Send TCP RST mid-stream so dst.Write fails promptly while queue is full.
+		_ = targetConn.SetLinger(0)
+		_ = targetConn.Close()
+
+		select {
+		case <-writerDone:
+		case <-time.After(2 * time.Second):
+			t.Fatal("client writer hung after mid-stream target close")
+		}
+
+		stopDone := make(chan struct{})
+		go func() {
+			defer close(stopDone)
+			stopProxy()
+		}()
+		select {
+		case <-stopDone:
+		case <-time.After(2 * time.Second):
+			t.Fatal("WAN delay proxy cleanup hung after mid-stream close")
+		}
+
+		deadline := time.Now().Add(time.Second)
+		for time.Now().Before(deadline) {
+			runtime.GC()
+			if runtime.NumGoroutine() <= baseGoroutines+3 {
+				return
+			}
+			time.Sleep(10 * time.Millisecond)
+		}
+		t.Fatalf("goroutine leak after proxy shutdown: got %d, baseline %d", runtime.NumGoroutine(), baseGoroutines)
+	})
 }
