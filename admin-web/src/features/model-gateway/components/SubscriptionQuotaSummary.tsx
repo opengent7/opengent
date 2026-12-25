@@ -1,4 +1,4 @@
-import { AlertTriangleIcon, InfinityIcon, SparklesIcon } from "~/components/icons";
+import { AlertTriangleIcon, InfinityIcon, WalletCardsIcon } from "~/components/icons";
 import { useTranslation } from "react-i18next";
 
 import { Badge } from "~/components/ui/badge";
@@ -40,7 +40,7 @@ export function SubscriptionQuotaSummary({
         ) : null}
         {snap?.has_credits ? (
           <Badge variant="outline" className="gap-1 px-1.5 py-0 text-xs">
-            <SparklesIcon className="size-2.5" />
+            <WalletCardsIcon className="size-2.5" />
             {t("accounts.quotaCredits")}
           </Badge>
         ) : null}

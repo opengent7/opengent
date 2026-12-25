@@ -109,7 +109,6 @@ export {
   IconShieldExclamation as ShieldAlertIcon,
   IconShieldHalf as ShieldHalfIcon,
   IconShieldOff as ShieldOffIcon,
-  IconSparkles as SparklesIcon,
   IconSquareCheck as CheckSquareIcon,
   IconStack2 as LayersIcon,
   IconStar as StarIcon,

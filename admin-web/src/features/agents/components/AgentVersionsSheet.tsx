@@ -2,18 +2,18 @@ import type { components } from "@opengent/sdk";
 import { useQuery } from "@tanstack/react-query";
 import type { ColumnDef } from "@tanstack/react-table";
 import { BotIcon, RocketIcon, TriangleAlertIcon } from "~/components/icons";
-import { useState } from "react";
+import { type RefObject, useEffect, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
 
 import { api } from "~/api/client";
-import { ConfirmDialog } from "~/components/ConfirmDialog";
 import { DataTable } from "~/components/DataTable";
 import { ErrorAlert } from "~/components/ErrorAlert";
+import { HelpTip } from "~/components/HelpTip";
 import { StatusBadge } from "~/components/StatusBadge";
 import { Alert, AlertDescription } from "~/components/ui/alert";
 import { Badge } from "~/components/ui/badge";
 import { Button } from "~/components/ui/button";
-import { Field, FieldDescription, FieldLabel } from "~/components/ui/field";
+import { Field, FieldLabel } from "~/components/ui/field";
 import { Input } from "~/components/ui/input";
 import {
   Sheet,
@@ -42,6 +42,8 @@ type Agent = components["schemas"]["AgentDefinition"];
 type TenantAgent = components["schemas"]["TenantAgent"];
 type UpgradePolicy = NonNullable<TenantAgent["upgrade_policy"]>;
 
+type SheetCloseGuard = () => "handled" | "busy" | "none";
+
 type AgentCardProps = {
   tenant: string;
   agent: Agent;
@@ -50,6 +52,7 @@ type AgentCardProps = {
   versions?: Version[];
   pending: boolean;
   error: unknown;
+  closeGuardRef: RefObject<SheetCloseGuard | null>;
 };
 type TenantAgentControlsProps = {
   tenant: string;
@@ -75,24 +78,44 @@ export function AgentVersionsSheet({
   open,
   onOpenChange,
 }: AgentVersionsSheetProps) {
-  const { t } = useTranslation("agents");
+  const { t } = useTranslation(["agents", "common"]);
+  const closeGuardRef = useRef<SheetCloseGuard | null>(null);
   return (
-    <Sheet open={open} onOpenChange={onOpenChange}>
+    <Sheet
+      open={open}
+      onOpenChange={(next) => {
+        if (!next) {
+          const handled = closeGuardRef.current?.();
+          if (handled === "handled" || handled === "busy") return;
+        }
+        onOpenChange(next);
+      }}
+    >
       <SheetContent className="flex w-full flex-col gap-0 p-0 data-[side=right]:sm:max-w-3xl">
         <SheetHeader className="border-b px-6 py-4">
           <SheetTitle>{t("versions.title", { name: displayName })}</SheetTitle>
           <SheetDescription>{t("versions.description")}</SheetDescription>
         </SheetHeader>
         <div className="flex-1 overflow-y-auto px-6 py-5">
-          {open ? <AgentVersionsPanel tenant={tenant} agentKey={agentKey} /> : null}
+          {open ? (
+            <AgentVersionsPanel tenant={tenant} agentKey={agentKey} closeGuardRef={closeGuardRef} />
+          ) : null}
         </div>
       </SheetContent>
     </Sheet>
   );
 }
 
-function AgentVersionsPanel({ tenant, agentKey }: { tenant: string; agentKey: string }) {
-  const { t } = useTranslation("agents");
+function AgentVersionsPanel({
+  tenant,
+  agentKey,
+  closeGuardRef,
+}: {
+  tenant: string;
+  agentKey: string;
+  closeGuardRef: RefObject<SheetCloseGuard | null>;
+}) {
+  const { t } = useTranslation(["agents", "common"]);
   const agents = useQuery(agentsQuery());
   const settings = useQuery(tenantAgentsQuery(tenant));
   const versions = useQuery(agentVersionsQuery(agentKey));
@@ -114,6 +137,7 @@ function AgentVersionsPanel({ tenant, agentKey }: { tenant: string; agentKey: st
         versions={versions.data?.items as Version[] | undefined}
         pending={versions.isPending}
         error={versions.error}
+        closeGuardRef={closeGuardRef}
       />
     </div>
   );
@@ -127,9 +151,10 @@ function AgentCard({
   versions,
   pending,
   error,
+  closeGuardRef,
 }: AgentCardProps) {
   const { formatDate } = useTimeZoneFormats();
-  const { t } = useTranslation("agents");
+  const { t } = useTranslation(["agents", "common"]);
   const acp = agent.kind === "acp";
   const recommended = (ch: "stable" | "beta") =>
     versions?.find((v) => v.status === "published" && v.channel === ch)?.version;
@@ -254,6 +279,7 @@ function AgentCard({
           agent={agent}
           setting={setting}
           versions={versions}
+          closeGuardRef={closeGuardRef}
         />
       ) : null}
       {acp && setting ? <TenantAgentHintAlert setting={setting} /> : null}
@@ -279,15 +305,23 @@ function TenantVersionPolicyPanel({
   agent,
   setting,
   versions,
+  closeGuardRef,
 }: {
   tenant: string;
   agent: Agent;
   setting: TenantAgent;
   versions?: Version[];
+  closeGuardRef: RefObject<SheetCloseGuard | null>;
 }) {
-  const { t } = useTranslation("agents");
+  const { t } = useTranslation(["agents", "common"]);
   const [range, setRange] = useState(setting.version_range ?? "");
   const [confirmUpgrade, setConfirmUpgrade] = useState(false);
+  const upgradeTriggerRef = useRef<HTMLButtonElement>(null);
+  const cancelUpgrade = () => {
+    setConfirmUpgrade(false);
+    upgradeAll.reset();
+    queueMicrotask(() => upgradeTriggerRef.current?.focus());
+  };
   const rangeSuggestions = [
     ...new Set(
       (versions ?? [])
@@ -334,12 +368,31 @@ function TenantVersionPolicyPanel({
   const upgradePolicy: UpgradePolicy = setting.upgrade_policy ?? "keep";
   const rangeChanged = range.trim() !== (setting.version_range ?? "");
 
+  useEffect(() => {
+    closeGuardRef.current = () => {
+      if (upgradeAll.isPending) return "busy";
+      if (confirmUpgrade) {
+        cancelUpgrade();
+        return "handled";
+      }
+      return "none";
+    };
+    return () => {
+      closeGuardRef.current = null;
+    };
+  });
+
   return (
-    <div className="flex flex-col gap-3 rounded-md border p-3.5">
+    <div className="flex flex-col gap-3 rounded-lg bg-muted/30 p-3.5">
       {update.error ? <ErrorAlert error={update.error} /> : null}
       <div className="grid gap-3 sm:grid-cols-2">
         <Field>
-          <FieldLabel htmlFor={`tenant-range-${agent.key}`}>{t("tenant.versionRange")}</FieldLabel>
+          <div className="flex items-center gap-1.5">
+            <FieldLabel htmlFor={`tenant-range-${agent.key}`}>
+              {t("tenant.versionRange")}
+            </FieldLabel>
+            <HelpTip content={t("tenant.versionRangeHelp")} />
+          </div>
           <div className="flex items-center gap-2">
             <Input
               id={`tenant-range-${agent.key}`}
@@ -380,7 +433,6 @@ function TenantVersionPolicyPanel({
               </Button>
             ) : null}
           </div>
-          <FieldDescription>{t("tenant.versionRangeHelp")}</FieldDescription>
         </Field>
         <Field>
           <FieldLabel>{t("tenant.upgradePolicy")}</FieldLabel>
@@ -401,9 +453,10 @@ function TenantVersionPolicyPanel({
               }
             />
             <Button
+              ref={upgradeTriggerRef}
               size="sm"
               variant="outline"
-              disabled={upgradeAll.isPending}
+              disabled={upgradeAll.isPending || confirmUpgrade}
               onClick={() => {
                 upgradeAll.reset();
                 setConfirmUpgrade(true);
@@ -419,24 +472,57 @@ function TenantVersionPolicyPanel({
           </div>
         </Field>
       </div>
-      <ConfirmDialog
-        open={confirmUpgrade}
-        onOpenChange={(open) => {
-          setConfirmUpgrade(open);
-          if (!open) upgradeAll.reset();
-        }}
-        title={t("tenant.upgradeInstancesTitle", { name: agent.display_name })}
-        description={t("tenant.upgradeInstancesDescription", { name: agent.display_name })}
-        error={upgradeAll.error ? <ErrorAlert error={upgradeAll.error} /> : null}
-        confirmLabel={t("tenant.upgradeInstances")}
-        onConfirm={() => upgradeAll.mutateAsync()}
-      />
+      {confirmUpgrade ? (
+        <div
+          role="region"
+          aria-labelledby={`upgrade-confirm-title-${agent.key}`}
+          aria-describedby={`upgrade-confirm-desc-${agent.key}`}
+          data-testid="upgrade-instances-confirm"
+          className="flex flex-col gap-3 rounded-lg bg-card p-3.5 text-xs"
+        >
+          <div className="flex flex-col gap-1">
+            <span id={`upgrade-confirm-title-${agent.key}`} className="font-medium text-foreground">
+              {t("tenant.upgradeInstancesTitle", { name: agent.display_name })}
+            </span>
+            <span id={`upgrade-confirm-desc-${agent.key}`} className="text-muted-foreground">
+              {t("tenant.upgradeInstancesDescription", { name: agent.display_name })}
+            </span>
+          </div>
+          {upgradeAll.error ? <ErrorAlert error={upgradeAll.error} /> : null}
+          <div className="flex items-center justify-end gap-2">
+            <Button
+              type="button"
+              size="sm"
+              variant="outline"
+              autoFocus
+              disabled={upgradeAll.isPending}
+              onClick={cancelUpgrade}
+            >
+              {t("common:actions.cancel")}
+            </Button>
+            <Button
+              type="button"
+              size="sm"
+              disabled={upgradeAll.isPending}
+              onClick={async () => {
+                try {
+                  await upgradeAll.mutateAsync();
+                  setConfirmUpgrade(false);
+                } catch {}
+              }}
+            >
+              {upgradeAll.isPending ? <Spinner data-icon="inline-start" /> : null}
+              {t("tenant.upgradeInstances")}
+            </Button>
+          </div>
+        </div>
+      ) : null}
     </div>
   );
 }
 
 function TenantAgentControls({ tenant, agent, setting, versions }: TenantAgentControlsProps) {
-  const { t } = useTranslation("agents");
+  const { t } = useTranslation(["agents", "common"]);
   const update = useApiMutation({
     mutationFn: (body: components["schemas"]["UpdateTenantAgentRequest"]) =>
       api.agents.updateTenant({
@@ -478,7 +564,7 @@ function TenantAgentControls({ tenant, agent, setting, versions }: TenantAgentCo
 }
 
 function BuiltinAgentControls({ tenant, agent, setting, versions }: TenantAgentControlsProps) {
-  const { t } = useTranslation("agents");
+  const { t } = useTranslation(["agents", "common"]);
   const update = useApiMutation({
     mutationFn: (body: components["schemas"]["UpdateTenantAgentRequest"]) =>
       api.agents.updateTenant({
@@ -534,7 +620,7 @@ function BuiltinAgentControls({ tenant, agent, setting, versions }: TenantAgentC
 }
 
 function TenantAgentHintAlert({ setting }: { setting: TenantAgent }) {
-  const { t } = useTranslation("agents");
+  const { t } = useTranslation(["agents", "common"]);
   const hint = tenantAgentHint(setting);
   if (!hint) return null;
   return (

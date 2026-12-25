@@ -938,6 +938,7 @@ export function GatewaySettingsForm({
           description={t("modelGateway:gatewaySettings.discardForPiiDescription")}
           confirmLabel={t("modelGateway:gatewaySettings.discardForPiiConfirm")}
           destructive
+          inline
           onConfirm={async () => {
             setConfirmLeavePii(false);
             onOpenPii();

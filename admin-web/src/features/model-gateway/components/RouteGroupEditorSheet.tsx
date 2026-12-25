@@ -553,11 +553,11 @@ export function RouteGroupEditorSheet({
               </div>
 
               {members.length === 0 ? (
-                <p className="rounded-lg border border-dashed px-3 py-5 text-center text-xs text-muted-foreground">
+                <p className="rounded-lg bg-muted/30 px-3 py-5 text-center text-xs text-muted-foreground">
                   {t("modelGateway:members.emptyDescription")}
                 </p>
               ) : (
-                <div className="divide-y rounded-lg border bg-muted/15">
+                <div className="divide-y rounded-lg bg-muted/25">
                   {members.map((m, idx) => {
                     const isEnabled = m.enabled !== false;
                     const weight = m.weight ?? 1;
@@ -777,7 +777,7 @@ export function RouteGroupEditorSheet({
               </button>
 
               {showAdvanced ? (
-                <div className="mt-3 flex flex-col gap-5 rounded-lg border bg-muted/15 p-4">
+                <div className="mt-3 flex flex-col gap-5 rounded-lg bg-muted/25 p-4">
                   <div className="flex flex-col gap-1.5">
                     <Label className="text-xs">{t("modelGateway:affinity.label")}</Label>
                     <ToggleGroup

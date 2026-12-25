@@ -70,14 +70,14 @@ const PLAN_GRANT: PoolGrant = {
   created_at: "2026-10-20T08:00:00Z",
 };
 
-function setup() {
+function setup(props?: React.ComponentProps<typeof PoolPage>) {
   const client = new QueryClient({
     defaultOptions: { queries: { retry: false }, mutations: { retry: false } },
   });
   return render(
     <QueryClientProvider client={client}>
       <TooltipProvider>
-        <PoolPage />
+        <PoolPage {...props} />
       </TooltipProvider>
     </QueryClientProvider>,
   );
@@ -225,5 +225,35 @@ describe("PoolPage", () => {
     expect(grantAssignee(TENANT_GRANT)).toBe("Acme");
     expect(grantAssignee(PLAN_GRANT)).toBe("Default");
     expect(grantAssignee({ ...PLAN_GRANT, plan_name: undefined })).toBe("pln_default");
+  });
+
+  it("resets all machine filters atomically in controlled URL mode while preserving grantTarget", async () => {
+    vi.spyOn(api.targets, "list").mockResolvedValue({ items: [POOL_TARGET] });
+    vi.spyOn(api.poolGrants, "list").mockResolvedValue({ items: [TENANT_GRANT] });
+    const onSearchChange = vi.fn();
+    const user = userEvent.setup();
+    setup({
+      search: {
+        q: "nonexistent",
+        type: "docker",
+        status: "ready",
+        role: "instances",
+        grantTarget: "tgt_pool",
+      },
+      onSearchChange,
+    });
+
+    const resetBtn = await screen.findByRole("button", {
+      name: i18n.t("common:actions.resetFilters"),
+    });
+    await user.click(resetBtn);
+    expect(onSearchChange).toHaveBeenCalledTimes(1);
+    expect(onSearchChange).toHaveBeenCalledWith({
+      q: undefined,
+      type: undefined,
+      status: undefined,
+      role: undefined,
+      grantTarget: "tgt_pool",
+    });
   });
 });

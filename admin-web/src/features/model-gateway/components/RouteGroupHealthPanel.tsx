@@ -53,7 +53,6 @@ import {
 } from "~/features/model-gateway/errors";
 import { useApiMutation } from "~/hooks/useApiMutation";
 import { useTimeZoneFormats } from "~/hooks/useTimeZoneFormats";
-import { cn } from "~/lib/utils";
 
 const AUTO_REFRESH_MS = 10_000;
 
@@ -249,31 +248,28 @@ export function RouteGroupHealthPanel({ tenant, group }: RouteGroupHealthPanelPr
   return (
     <div className="flex flex-col gap-4" data-testid="route-group-health-panel">
       <div className="flex flex-wrap items-center justify-between gap-3 rounded-lg border bg-card px-4 py-3">
-        <div className="flex flex-wrap items-center gap-2.5 text-xs">
+        <div className="flex flex-wrap items-center gap-3 text-xs">
           {data.revision_no !== undefined ? (
-            <Badge variant="outline" className="font-mono">
+            <span className="font-mono font-medium text-foreground">
               {t("modelGateway:routeHealth.revisionTag", { n: data.revision_no })}
-            </Badge>
+            </span>
           ) : null}
-          <Badge variant="secondary">{t(`modelGateway:strategies.${data.strategy}`)}</Badge>
-          <Badge
-            variant="outline"
-            className={cn(
-              "gap-1.5",
-              data.gateway_reachable
-                ? "border-success/30 bg-success/10 text-success-foreground"
-                : "border-warning/30 bg-warning/10 text-warning-foreground",
-            )}
-          >
-            {data.gateway_reachable ? (
-              <span className="size-1.5 rounded-full bg-success" />
-            ) : (
+          <span className="text-muted-foreground">
+            {t(`modelGateway:strategies.${data.strategy}`)}
+          </span>
+          {data.gateway_reachable ? (
+            <span className="text-success-foreground">
+              {t("modelGateway:routeHealth.gatewayOnline")}
+            </span>
+          ) : (
+            <Badge
+              variant="outline"
+              className="gap-1.5 border-warning/30 bg-warning/10 text-warning-foreground"
+            >
               <WifiOffIcon className="size-3" />
-            )}
-            {data.gateway_reachable
-              ? t("modelGateway:routeHealth.gatewayOnline")
-              : t("modelGateway:routeHealth.gatewayOffline")}
-          </Badge>
+              {t("modelGateway:routeHealth.gatewayOffline")}
+            </Badge>
+          )}
           <span className="text-muted-foreground tabular-nums">
             {t("modelGateway:routeHealth.checkedAt", { time: formatDateTime(data.checked_at) })}
           </span>
@@ -393,21 +389,19 @@ export function RouteGroupHealthPanel({ tenant, group }: RouteGroupHealthPanelPr
               data-testid={`route-member-health-${member.member_index}`}
             >
               <div className="flex flex-wrap items-center justify-between gap-3 border-b bg-muted/20 px-4 py-3">
-                <div className="flex flex-wrap items-center gap-2">
+                <div className="flex flex-wrap items-center gap-2.5">
                   <span className="font-mono text-xs text-muted-foreground">
                     #{member.priority + 1}
                   </span>
                   <span className="text-sm font-medium">{member.provider_name}</span>
-                  <Badge variant="outline" className="font-mono text-xs">
+                  <span className="font-mono text-xs text-muted-foreground">
                     {member.backend_model}
-                  </Badge>
-                  <Badge variant="secondary" className="text-xs">
-                    {member.protocol}
-                  </Badge>
+                  </span>
+                  <span className="text-xs text-muted-foreground">{member.protocol}</span>
                   {data.strategy === "weighted" ? (
-                    <Badge variant="outline" className="tabular-nums text-xs">
+                    <span className="text-xs text-muted-foreground tabular-nums">
                       w={member.weight}
-                    </Badge>
+                    </span>
                   ) : null}
                   <StatusBadge
                     kind="routeMemberHealth"

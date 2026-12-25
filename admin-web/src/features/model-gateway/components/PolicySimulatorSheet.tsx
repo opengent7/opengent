@@ -584,16 +584,14 @@ export function PolicySimulatorSheet({
                       {unified.candidate_order.map((c, idx) => (
                         <div
                           key={`${c.member_index}-${c.provider_id}-${c.backend_model}`}
-                          className="flex flex-wrap items-center justify-between gap-2 rounded-md border bg-muted/20 px-3 py-1.5"
+                          className="flex flex-wrap items-center justify-between gap-2 rounded-md bg-muted/30 px-3 py-1.5"
                         >
                           <div className="flex items-center gap-2 font-mono">
                             <span className="text-muted-foreground">#{idx + 1}</span>
                             <span className="font-medium text-foreground">{c.provider_name}</span>
                             <span>/</span>
                             <span>{c.backend_model}</span>
-                            <Badge variant="outline" className="text-xs">
-                              {c.protocol}
-                            </Badge>
+                            <span className="text-xs text-muted-foreground">{c.protocol}</span>
                           </div>
                           <div className="flex items-center gap-1">
                             {c.promoted_by === "content_rule" ? (

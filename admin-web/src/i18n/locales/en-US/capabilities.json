@@ -234,7 +234,7 @@
       "stdio": "Local stdio"
     },
     "deliveryHelp": {
-      "gateway": "Traffic is authorized per request and proxied over mTLS by the Gateway. Secrets are injected in Gateway memory only and never enter the instance sandbox, with metadata-only audit and no instance egress allowlist required. Coexists seamlessly with local stdio MCP servers.",
+      "gateway": "Traffic is authorized per request and proxied by the Gateway. Secrets stay in Gateway memory and never enter the instance sandbox, with metadata-only audit and no instance egress allowlist required. Works alongside local stdio MCP servers.",
       "direct": "Instances connect directly to the remote URL and require confirming the domain in the egress allowlist; referenced secrets are injected via instance environment variables."
     },
     "test": "Test connection",

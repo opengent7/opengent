@@ -22,7 +22,6 @@
     "projectsAndUsers": "全平台项目与用户",
     "projectsAndUsersHint": "{activeProjects} 个活跃项目，{activeUsers} / {totalUsers} 位用户",
     "instances": "全平台实例",
-    "instancesBreakdown": "运行 {running}，休眠 {hibernated}，停止 {stopped}",
     "resources": "全平台运行占用",
     "resourcesHint": "内存 {memory}，机器 {readyTargets}/{totalTargets} 就绪",
     "defaultRuntime": "Runtime 与 Agent",
@@ -70,7 +69,6 @@
     },
     "stateBreakdown": {
       "title": "全平台实例状态分布",
-      "description": "跨全部租户实例的当前状态占比。",
       "empty": "全平台还没有实例。",
       "running": "运行中",
       "hibernated": "已休眠",
@@ -248,7 +246,7 @@
       "help": {
         "image": "默认使用 Runtime 镜像预装的 CLI。可用的紧急覆盖优先，已拉黑的版本在镜像中也会被禁用。",
         "managed": "实例启动时按平台/租户 semver 范围解析最大可用版本，经通道 C 校验 sha512 安装到持久卷（命中镜像版本时免安装），支持 Docker / SSH / K8s 与全部沙箱。",
-        "package": "旧版对象存储制品模式（D-131 已废弃）。建议切换为“Runtime 镜像预装”或“按版本范围托管交付”。"
+        "package": "旧版对象存储制品模式（已废弃）。建议切换为“Runtime 镜像预装”或“按版本范围托管交付”。"
       },
       "saved": "Agent CLI 交付模式已保存，实例下次启动时生效",
       "ineffective": {
@@ -580,7 +578,7 @@
       "description": "控制从镜像自描述自动登记新 Runtime 版本时的默认验证与晋升行为。",
       "autoVerify": "登记新版本时自动验证",
       "autoVerifyHelp": "通过镜像摘要登记或启动引导新增 Runtime 且已配置验证项目时，自动发起一次验证任务（默认开启）。",
-      "requireGateB": "晋升与发布要求通过 Gate B 闭环校验（D-144）",
+      "requireGateB": "晋升与发布要求通过 Gate B 闭环校验",
       "requireGateBHelp": "开启时要求 selfcheck 与 gate_b 均通过才允许发布、设默认或自动晋升；关闭后仅要求 selfcheck（用于兼容未内置 og-gate-b-step 的旧镜像）。",
       "requireGateBDowngradeTitle": "关闭 Gate B 晋升门禁？",
       "requireGateBDowngradeWarning": "关闭后发布、设默认与自动晋升将不再校验 Gate B（含零正文持久化闭环检查），仅建议在兼容旧镜像时临时使用。保存后立即生效。",

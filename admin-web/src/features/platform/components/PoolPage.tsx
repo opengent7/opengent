@@ -1,6 +1,6 @@
 import type { components } from "@opengent/sdk";
 import { useQuery } from "@tanstack/react-query";
-import { Link } from "@tanstack/react-router";
+import { Link, useNavigate } from "@tanstack/react-router";
 import type { ColumnDef } from "@tanstack/react-table";
 import {
   InfoIcon,
@@ -43,8 +43,22 @@ type PoolGrant = components["schemas"]["PoolGrant"];
 const TARGET_TYPES: readonly Target["type"][] = ["docker", "kubernetes"];
 const TARGET_STATUSES: readonly Target["status"][] = ["ready", "not_ready", "pending"];
 
-export function PoolPage() {
+type PoolSearch = {
+  q?: string;
+  type?: Target["type"];
+  status?: Target["status"];
+  role?: "builder" | "instances";
+  grantTarget?: string;
+};
+
+type PoolPageProps = {
+  search?: PoolSearch;
+  onSearchChange?: (next: PoolSearch) => void;
+};
+
+export function PoolPage({ search, onSearchChange }: PoolPageProps = {}) {
   const { t } = useTranslation(["platform", "machines", "nav", "status", "common"]);
+  const navigate = useNavigate();
   const { formatDate } = useTimeZoneFormats();
   const targets = useQuery(targetsQuery(POOL_TENANT));
   const grants = useQuery(poolGrantsQuery());
@@ -52,11 +66,42 @@ export function PoolPage() {
   const [granting, setGranting] = useState<{ targetId?: string } | null>(null);
   const [revoking, setRevoking] = useState<PoolGrant | null>(null);
   const [deleting, setDeleting] = useState<Target | null>(null);
-  const [searchText, setSearchText] = useState("");
-  const [typeFilter, setTypeFilter] = useState<Target["type"] | undefined>();
-  const [statusFilter, setStatusFilter] = useState<Target["status"] | undefined>();
-  const [roleFilter, setRoleFilter] = useState<"builder" | "instances" | undefined>();
-  const [grantTargetFilter, setGrantTargetFilter] = useState<string | undefined>();
+  const [localSearchText, setLocalSearchText] = useState("");
+  const [localTypeFilter, setLocalTypeFilter] = useState<Target["type"] | undefined>();
+  const [localStatusFilter, setLocalStatusFilter] = useState<Target["status"] | undefined>();
+  const [localRoleFilter, setLocalRoleFilter] = useState<"builder" | "instances" | undefined>();
+  const [localGrantTargetFilter, setLocalGrantTargetFilter] = useState<string | undefined>();
+  const searchText = search ? (search.q ?? "") : localSearchText;
+  const typeFilter = search ? search.type : localTypeFilter;
+  const statusFilter = search ? search.status : localStatusFilter;
+  const roleFilter = search ? search.role : localRoleFilter;
+  const grantTargetFilter = search ? search.grantTarget : localGrantTargetFilter;
+  const updateFilters = (patch: Partial<PoolSearch>) => {
+    const next: PoolSearch = {
+      q: "q" in patch ? patch.q || undefined : searchText || undefined,
+      type: "type" in patch ? patch.type : typeFilter,
+      status: "status" in patch ? patch.status : statusFilter,
+      role: "role" in patch ? patch.role : roleFilter,
+      grantTarget: "grantTarget" in patch ? patch.grantTarget : grantTargetFilter,
+    };
+    if ("q" in patch) setLocalSearchText(patch.q ?? "");
+    if ("type" in patch) setLocalTypeFilter(patch.type);
+    if ("status" in patch) setLocalStatusFilter(patch.status);
+    if ("role" in patch) setLocalRoleFilter(patch.role);
+    if ("grantTarget" in patch) setLocalGrantTargetFilter(patch.grantTarget);
+    onSearchChange?.(next);
+  };
+  const setSearchText = (next: string) => updateFilters({ q: next });
+  const setTypeFilter = (next: Target["type"] | undefined) => updateFilters({ type: next });
+  const setStatusFilter = (next: Target["status"] | undefined) => updateFilters({ status: next });
+  const setRoleFilter = (next: "builder" | "instances" | undefined) =>
+    updateFilters({ role: next });
+  const setGrantTargetFilter = (
+    next: string | undefined | ((prev: string | undefined) => string | undefined),
+  ) => {
+    const resolved = typeof next === "function" ? next(grantTargetFilter) : next;
+    updateFilters({ grantTarget: resolved });
+  };
   const revoke = useApiMutation({
     mutationFn: (id: string) => api.poolGrants.delete({ path: { pool_grant: id } }),
     invalidate: [platformKeys.poolGrants()],
@@ -102,10 +147,7 @@ export function PoolPage() {
     return hay.includes(needle);
   });
   const resetMachineFilters = () => {
-    setSearchText("");
-    setTypeFilter(undefined);
-    setStatusFilter(undefined);
-    setRoleFilter(undefined);
+    updateFilters({ q: undefined, type: undefined, status: undefined, role: undefined });
   };
   const allGrants = grants.data?.items;
   const grantTargetOptions = Array.from(
@@ -295,6 +337,9 @@ export function PoolPage() {
           error={targets.error}
           onRetry={() => void targets.refetch()}
           getRowId={(x) => x.id}
+          onRowClick={(row) =>
+            void navigate({ to: "/platform/pool/$targetId", params: { targetId: row.id } })
+          }
           toolbar={
             <div className="flex flex-wrap items-center gap-2">
               <InputGroup className="w-60">

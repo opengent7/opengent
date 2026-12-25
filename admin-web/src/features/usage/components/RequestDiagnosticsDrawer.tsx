@@ -60,21 +60,21 @@ export function RequestDiagnosticsDrawer({
         </SheetHeader>
         <div className="flex flex-1 flex-col gap-4 overflow-y-auto p-6">
           {request ? (
-            <div className="flex flex-col gap-2 rounded-lg border bg-muted/20 px-3.5 py-2.5 text-xs">
+            <div className="flex flex-col gap-2 rounded-lg bg-muted/30 px-3.5 py-2.5 text-xs">
               <div className="flex flex-wrap items-center gap-2">
                 <span className="font-mono font-medium">
                   {request.requested_model ?? request.served_model ?? "—"}
                 </span>
                 <StatusBadge kind="llmRequest" status={request.status} />
                 {request.stream ? (
-                  <Badge variant="outline" className="text-xs font-normal">
+                  <span className="text-xs text-muted-foreground">
                     {t("llmUsage:requests.diagnostics.streamTag")}
-                  </Badge>
+                  </span>
                 ) : null}
                 {request.stop_reason ? (
-                  <Badge variant="secondary" className="font-mono text-xs font-normal">
+                  <span className="font-mono text-xs text-muted-foreground">
                     {t("llmUsage:requests.diagnostics.stopReason", { reason: request.stop_reason })}
-                  </Badge>
+                  </span>
                 ) : null}
                 <span className="text-muted-foreground tabular-nums">
                   {t("llmUsage:requests.diagnostics.latency", {
@@ -155,7 +155,7 @@ export function RequestDiagnosticsDrawer({
           ) : query.isError ? (
             <ErrorAlert error={query.error} onRetry={() => void query.refetch()} />
           ) : (query.data?.items.length ?? 0) === 0 ? (
-            <p className="rounded-lg border border-dashed p-6 text-center text-xs text-muted-foreground">
+            <p className="rounded-lg bg-muted/30 p-6 text-center text-xs text-muted-foreground">
               {t("llmUsage:requests.diagnostics.empty")}
             </p>
           ) : (

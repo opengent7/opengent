@@ -246,7 +246,7 @@ export function TenantPersonalLoginForm({
                       key={driver}
                       orientation="horizontal"
                       data-testid={`tenant-personal-login-driver-${driver}`}
-                      className="rounded-lg border bg-card p-3"
+                      className="rounded-lg bg-muted/30 p-3"
                     >
                       <Checkbox
                         id={id}

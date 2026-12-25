@@ -275,7 +275,7 @@
       "api_key": "Referenced by model providers; can't be bound to instances."
     },
     "directInjectionRiskTitle": "Directly injected secrets are readable inside instances",
-    "directInjectionRisk": "Environment and file secrets are written to instance tmpfs and can be read by the instance owner and Agent processes inside bound instances (write-only API only prevents UI exposure). Prefer Model Gateway credential substitution for LLM keys and Gateway-proxied mode for remote MCP credentials.",
+    "directInjectionRisk": "Environment and file secrets are mounted in instance memory and can be read by the instance owner and Agent processes inside bound instances (write-only API only prevents UI exposure). Prefer Model Gateway credential substitution for LLM keys and Gateway-proxied mode for remote MCP credentials.",
     "fields": {
       "type": "Type",
       "name": "Name",

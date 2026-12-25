@@ -1,12 +1,6 @@
 import type { components } from "@opengent/sdk";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
-import {
-  FileArchiveIcon,
-  FolderGit2Icon,
-  SearchIcon,
-  SparklesIcon,
-  TriangleAlertIcon,
-} from "~/components/icons";
+import { FileArchiveIcon, FolderGit2Icon, SearchIcon, TriangleAlertIcon } from "~/components/icons";
 import { useId, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
 
@@ -486,7 +480,7 @@ function SkillCreateDialog({
                         setTab("market");
                       }}
                     >
-                      <SparklesIcon className="size-3.5" />
+                      <SearchIcon className="size-3.5" />
                       {t("capabilities:skill.import.tryMarketSearch", { q: gitInput.trim() })}
                     </button>
                   ) : null}

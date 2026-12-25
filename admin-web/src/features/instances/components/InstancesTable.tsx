@@ -1,6 +1,6 @@
 import type { components } from "@opengent/sdk";
 import { useQuery } from "@tanstack/react-query";
-import { Link } from "@tanstack/react-router";
+import { Link, useNavigate } from "@tanstack/react-router";
 import type { ColumnDef, RowSelectionState } from "@tanstack/react-table";
 import {
   ChevronDownIcon,
@@ -82,6 +82,7 @@ export function InstancesTable({
   onCreateInstance,
 }: InstancesTableProps) {
   const { t } = useTranslation(["instances", "common", "status"]);
+  const navigate = useNavigate();
   const canViewProjects = useCan("projects.view");
   const canViewMachines = useCan("machines.view");
   const f = fixedProject ? { ...filters, project: fixedProject } : filters;
@@ -576,6 +577,12 @@ export function InstancesTable({
         error={query.error}
         onRetry={() => void query.refetch()}
         getRowId={(i) => i.id}
+        onRowClick={(row) =>
+          void navigate({
+            to: "/t/$tenantSlug/instances/$instanceId",
+            params: { tenantSlug: tenant, instanceId: row.id },
+          })
+        }
         pagination={pagination}
         defaultHidden={[
           "runtime",

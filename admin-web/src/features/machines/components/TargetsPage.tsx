@@ -1,6 +1,6 @@
 import type { components } from "@opengent/sdk";
 import { useQuery } from "@tanstack/react-query";
-import { Link } from "@tanstack/react-router";
+import { Link, useNavigate } from "@tanstack/react-router";
 import type { ColumnDef } from "@tanstack/react-table";
 import {
   PencilIcon,
@@ -47,10 +47,21 @@ import { useApiMutation } from "~/hooks/useApiMutation";
 import { useTimeZoneFormats } from "~/hooks/useTimeZoneFormats";
 
 type Target = components["schemas"]["Target"];
-type TargetsPageProps = { tenant: string };
+type TargetsSearch = {
+  q?: string;
+  type?: string;
+  driver?: string;
+};
 
-export function TargetsPage({ tenant }: TargetsPageProps) {
+type TargetsPageProps = {
+  tenant: string;
+  search?: TargetsSearch;
+  onSearchChange?: (next: TargetsSearch) => void;
+};
+
+export function TargetsPage({ tenant, search, onSearchChange }: TargetsPageProps) {
   const { t, i18n } = useTranslation(["machines", "nav", "common"]);
+  const navigate = useNavigate();
   const canConfig = useCan("config.view");
   const query = useQuery(targetsQuery(tenant));
   const classes = useQuery({ ...instanceClassesQuery(tenant), enabled: canConfig });
@@ -70,9 +81,29 @@ export function TargetsPage({ tenant }: TargetsPageProps) {
     );
   const [wizard, setWizard] = useState(false);
   const [deleting, setDeleting] = useState<Target | null>(null);
-  const [searchText, setSearchText] = useState("");
-  const [typeFilter, setTypeFilter] = useState<string>("all");
-  const [driverFilter, setDriverFilter] = useState<string>("all");
+  const [localSearchText, setLocalSearchText] = useState("");
+  const [localTypeFilter, setLocalTypeFilter] = useState<string>("all");
+  const [localDriverFilter, setLocalDriverFilter] = useState<string>("all");
+  const searchText = search ? (search.q ?? "") : localSearchText;
+  const typeFilter = search ? (search.type ?? "all") : localTypeFilter;
+  const rawDriverFilter = search ? (search.driver ?? "all") : localDriverFilter;
+  const driverFilter = typeFilter === "all" || typeFilter === "sandbox" ? rawDriverFilter : "all";
+  const updateFilters = (patch: Partial<TargetsSearch>) => {
+    const nextQ = "q" in patch ? patch.q : searchText || undefined;
+    const nextType = "type" in patch ? (patch.type ?? "all") : typeFilter;
+    const rawNextDriver = "driver" in patch ? (patch.driver ?? "all") : driverFilter;
+    const nextDriver = nextType === "all" || nextType === "sandbox" ? rawNextDriver : "all";
+    if ("q" in patch) setLocalSearchText(patch.q ?? "");
+    if ("type" in patch) setLocalTypeFilter(nextType);
+    if ("driver" in patch || nextDriver !== driverFilter) setLocalDriverFilter(nextDriver);
+    onSearchChange?.({
+      q: nextQ || undefined,
+      type: nextType && nextType !== "all" ? nextType : undefined,
+      driver: nextDriver && nextDriver !== "all" ? nextDriver : undefined,
+    });
+  };
+  const setSearchText = (next: string) => updateFilters({ q: next });
+  const setDriverFilter = (next: string) => updateFilters({ driver: next });
   const availableDriverKeys = Array.from(
     new Set([
       ...sandboxDrivers.map((d) => d.driver),
@@ -215,6 +246,16 @@ export function TargetsPage({ tenant }: TargetsPageProps) {
         error={query.error}
         onRetry={() => void query.refetch()}
         getRowId={(x) => x.id}
+        onRowClick={(row) =>
+          void navigate(
+            managePool
+              ? { to: "/platform/pool/$targetId", params: { targetId: row.id } }
+              : {
+                  to: "/t/$tenantSlug/targets/$targetId",
+                  params: { tenantSlug: tenant, targetId: row.id },
+                },
+          )
+        }
         defaultHidden={["sandbox", "labels", "created"]}
         toolbar={
           <div className="flex flex-wrap items-center gap-2">
@@ -251,8 +292,10 @@ export function TargetsPage({ tenant }: TargetsPageProps) {
                 })),
               ]}
               onChange={(nextType) => {
-                setTypeFilter(nextType);
-                if (nextType !== "sandbox" && nextType !== "all") setDriverFilter("all");
+                updateFilters({
+                  type: nextType,
+                  driver: nextType !== "sandbox" && nextType !== "all" ? "all" : driverFilter,
+                });
               }}
             />
             {availableDriverKeys.length > 0 &&
@@ -284,9 +327,7 @@ export function TargetsPage({ tenant }: TargetsPageProps) {
                     variant="outline"
                     size="sm"
                     onClick={() => {
-                      setSearchText("");
-                      setTypeFilter("all");
-                      setDriverFilter("all");
+                      updateFilters({ q: "", type: "all", driver: "all" });
                     }}
                   >
                     {t("common:actions.resetFilters")}

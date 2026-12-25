@@ -1200,4 +1200,59 @@ describe("admin-web conventions", () => {
     }
     expect(bad).toEqual([]);
   });
+
+  it("enforces deslop-ui mechanical guards: no sparkle icons, no internal ADR IDs or raw backend identifiers in locales, no left-border accents, no gradients/blur/pulse", () => {
+    const bad: string[] = [];
+    const forbiddenSparkle = /\b(?:IconSparkles|SparklesIcon)\b/;
+    const forbiddenDecor =
+      /(?:^|[\s"'`])(?:[^\s"'`]+:)?!?(?:bg-gradient-|bg-linear-|backdrop-blur|blur-(?:xs|sm|md|lg|xl|2xl|3xl|\[)|animate-pulse|animate-ping|animate-bounce|border-l-[248]|border-l-(?:primary|destructive|warning|info|success|error))/;
+
+    for (const sample of [
+      "bg-gradient-to-r",
+      "hover:bg-linear-to-b",
+      "backdrop-blur-md",
+      "blur-sm",
+      "blur-[8px]",
+      "animate-pulse",
+      "border-l-4",
+      "border-l-primary",
+    ]) {
+      expect(forbiddenDecor.test(sample), `forbiddenDecor failed to reject ${sample}`).toBe(true);
+    }
+    for (const sample of ["bg-card", "border-b", "border-l", "animate-spin", "blur-none"]) {
+      expect(forbiddenDecor.test(sample), `forbiddenDecor false positive on ${sample}`).toBe(false);
+    }
+
+    const ALLOWED_UI_PULSE = new Set(["./components/ui/skeleton.tsx"]);
+    for (const [file, source] of Object.entries(allSources)) {
+      const code = stripComments(source);
+      if (forbiddenSparkle.test(code)) {
+        bad.push(`${file}: forbidden sparkle icon`);
+      }
+      if (!ALLOWED_UI_PULSE.has(file) && forbiddenDecor.test(code)) {
+        bad.push(`${file}: forbidden decorative class (gradient/blur/pulse/left-border accent)`);
+      }
+    }
+
+    const forbiddenLocaleTokens =
+      /\b(?:D-\d{3}|capture_epoch|eval_trial_payloads|use_first|no_stand_in|cap_max_tokens|set_reasoning_effort|ops_system_logs|allow_body_capture|eval_body_capture|allow_provider_plugins)\b/;
+    const walkJson = (file: string, obj: unknown, prefix = "") => {
+      if (typeof obj === "string") {
+        const hit = forbiddenLocaleTokens.exec(obj);
+        if (hit) {
+          bad.push(`${file}:${prefix}: leaks internal identifier '${hit[0]}'`);
+        }
+        return;
+      }
+      if (obj && typeof obj === "object") {
+        for (const [k, v] of Object.entries(obj)) {
+          walkJson(file, v, prefix ? `${prefix}.${k}` : k);
+        }
+      }
+    };
+    for (const [file, data] of Object.entries(localeSources)) {
+      walkJson(file, data);
+    }
+    expect(bad).toEqual([]);
+  });
 });

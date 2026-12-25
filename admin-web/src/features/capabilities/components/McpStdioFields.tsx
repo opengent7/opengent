@@ -1,4 +1,4 @@
-import { ChevronDownIcon, ChevronUpIcon, SparklesIcon } from "~/components/icons";
+import { ChevronDownIcon, ChevronUpIcon, PackageIcon } from "~/components/icons";
 import { useTranslation } from "react-i18next";
 
 import { Field, FieldDescription, FieldError, FieldLabel } from "~/components/ui/field";
@@ -165,7 +165,7 @@ export function McpStdioFields({
           className="inline-flex w-fit items-center gap-1.5 rounded-md border bg-muted/40 px-2.5 py-1 text-xs text-foreground hover:bg-muted"
           onClick={() => onInstallChange(detectedInstall)}
         >
-          <SparklesIcon className="size-3.5 text-primary" />
+          <PackageIcon className="size-3.5 text-primary" />
           {t("capabilities:mcp.detectedInstallHint", {
             type: detectedInstall.type === "npm" ? "npm" : "PyPI",
             pkg: detectedInstall.package,

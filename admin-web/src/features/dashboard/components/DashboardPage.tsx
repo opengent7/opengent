@@ -16,7 +16,7 @@ import {
 } from "~/components/icons";
 import { type ReactNode, useState } from "react";
 import { useTranslation } from "react-i18next";
-import { Bar, BarChart, CartesianGrid, Cell, Pie, PieChart, XAxis, YAxis } from "recharts";
+import { Bar, BarChart, CartesianGrid, XAxis, YAxis } from "recharts";
 
 import { ErrorAlert } from "~/components/ErrorAlert";
 import { PageHeader } from "~/components/PageHeader";
@@ -64,7 +64,11 @@ import { useTimeZoneFormats } from "~/hooks/useTimeZoneFormats";
 import { formatBytes, formatNumber } from "~/lib/format";
 import { cn } from "~/lib/utils";
 
-type DashboardPageProps = { tenant: string };
+type DashboardPageProps = {
+  tenant: string;
+  days?: TrendDays;
+  onDaysChange?: (days: TrendDays) => void;
+};
 type MetricRoute =
   | "/t/$tenantSlug/targets"
   | "/t/$tenantSlug/nodes"
@@ -76,6 +80,7 @@ type MetricProps = {
   label: string;
   value: string;
   hint: ReactNode;
+  footer?: ReactNode;
   loading: boolean;
   bad?: boolean;
   to?: MetricRoute;
@@ -85,9 +90,14 @@ type MetricProps = {
 
 const TREND_DAYS: readonly TrendDays[] = [7, 30];
 
-export function DashboardPage({ tenant }: DashboardPageProps) {
+export function DashboardPage({ tenant, days: controlledDays, onDaysChange }: DashboardPageProps) {
   const { t, i18n } = useTranslation(["dashboard", "nav"]);
-  const [days, setDays] = useState<TrendDays>(7);
+  const [localDays, setLocalDays] = useState<TrendDays>(7);
+  const days = controlledDays ?? localDays;
+  const setDays = (next: TrendDays) => {
+    setLocalDays(next);
+    onDaysChange?.(next);
+  };
   const access = useCurrentAccess();
   const canCaps = useCan("capabilities.view");
   const canInstances = useCan("instances.view");
@@ -184,17 +194,20 @@ export function DashboardPage({ tenant }: DashboardPageProps) {
   const hibernatedCount = count("hibernated");
   const stoppedCount = count("stopped");
   const failedCount = count("failed") + count("unavailable");
+  const instancesTotal = instances.data?.total ?? 0;
   const otherCount = Math.max(
     0,
-    (instances.data?.total ?? 0) - runningCount - hibernatedCount - stoppedCount - failedCount,
+    instancesTotal - runningCount - hibernatedCount - stoppedCount - failedCount,
   );
-  const stateSlices = [
-    { key: "running", count: runningCount, fill: "var(--chart-2)" },
-    { key: "hibernated", count: hibernatedCount, fill: "var(--chart-1)" },
-    { key: "stopped", count: stoppedCount, fill: "var(--chart-3)" },
-    { key: "failed", count: failedCount, fill: "var(--chart-5)" },
-    { key: "other", count: otherCount, fill: "var(--chart-4)" },
-  ].filter((s) => s.count > 0);
+  const instanceStateItems = (
+    [
+      { key: "running", count: runningCount },
+      { key: "hibernated", count: hibernatedCount },
+      { key: "stopped", count: stoppedCount },
+      { key: "failed", count: failedCount },
+      { key: "other", count: otherCount },
+    ] as const
+  ).filter((s) => s.count > 0);
 
   const trendConfig = {
     hours: { label: t("dashboard:trend.hours"), color: "var(--chart-1)" },
@@ -202,13 +215,6 @@ export function DashboardPage({ tenant }: DashboardPageProps) {
   const capacityConfig = {
     cpu: { label: t("dashboard:capacity.cpu"), color: "var(--chart-1)" },
     memory: { label: t("dashboard:capacity.memory"), color: "var(--chart-2)" },
-  } satisfies ChartConfig;
-  const stateConfig = {
-    running: { label: t("dashboard:stateBreakdown.running"), color: "var(--chart-2)" },
-    hibernated: { label: t("dashboard:stateBreakdown.hibernated"), color: "var(--chart-1)" },
-    stopped: { label: t("dashboard:stateBreakdown.stopped"), color: "var(--chart-3)" },
-    failed: { label: t("dashboard:stateBreakdown.failed"), color: "var(--chart-5)" },
-    other: { label: t("dashboard:stateBreakdown.other"), color: "var(--chart-4)" },
   } satisfies ChartConfig;
 
   const llmTotals = llmOverview.data?.totals;
@@ -276,12 +282,43 @@ export function DashboardPage({ tenant }: DashboardPageProps) {
           icon={BoxIcon}
           label={t("dashboard:metrics.instances")}
           loading={instances.isPending}
-          value={formatNumber(instances.data?.total ?? 0)}
-          hint={t("dashboard:metrics.instancesBreakdown", {
-            running: runningCount,
-            hibernated: hibernatedCount,
-            stopped: stoppedCount,
-          })}
+          value={instances.data ? formatNumber(instances.data.total) : "—"}
+          hint={instances.data?.total === 0 ? t("dashboard:stateBreakdown.empty") : ""}
+          footer={
+            !instances.isPending && instanceStateItems.length > 0 ? (
+              <nav
+                aria-label={t("dashboard:stateBreakdown.title")}
+                className="flex flex-wrap items-center gap-x-2.5 gap-y-1 text-xs text-muted-foreground"
+              >
+                {instanceStateItems.map((s) =>
+                  canInstances && s.key !== "other" ? (
+                    <Link
+                      key={s.key}
+                      to="/t/$tenantSlug/instances"
+                      params={{ tenantSlug: tenant }}
+                      search={{
+                        state: s.key === "failed" ? ["failed", "unavailable"] : [s.key],
+                      }}
+                      className="inline-flex items-center gap-1 transition-colors hover:text-foreground"
+                    >
+                      <span>{t(`dashboard:stateBreakdown.${s.key}`)}</span>
+                      <span className="font-medium text-foreground tabular-nums">
+                        {formatNumber(s.count)}
+                      </span>
+                    </Link>
+                  ) : (
+                    <span key={s.key} className="inline-flex items-center gap-1">
+                      <span>{t(`dashboard:stateBreakdown.${s.key}`)}</span>
+                      <span className="font-medium text-foreground tabular-nums">
+                        {formatNumber(s.count)}
+                      </span>
+                    </span>
+                  ),
+                )}
+              </nav>
+            ) : undefined
+          }
+          bad={failedCount > 0}
           to="/t/$tenantSlug/instances"
           tenant={tenant}
         />
@@ -380,7 +417,7 @@ export function DashboardPage({ tenant }: DashboardPageProps) {
                   <Bar
                     dataKey="hours"
                     fill="var(--color-hours)"
-                    radius={4}
+                    radius={0}
                     maxBarSize={days === 7 ? 40 : 18}
                   />
                 </BarChart>
@@ -685,96 +722,8 @@ export function DashboardPage({ tenant }: DashboardPageProps) {
         </Card>
       ) : null}
 
-      <div className="grid gap-5 @3xl:grid-cols-2 @5xl:grid-cols-3">
-        {canInstances ? (
-          <Card>
-            <CardHeader className="border-b">
-              <CardTitle>{t("dashboard:stateBreakdown.title")}</CardTitle>
-            </CardHeader>
-            <CardContent className="min-h-48">
-              {instances.isPending ? (
-                <Skeleton className="h-48" />
-              ) : instances.isError ? (
-                <ErrorAlert error={instances.error} onRetry={() => void instances.refetch()} />
-              ) : stateSlices.length === 0 ? (
-                <p className="text-xs text-muted-foreground">
-                  {t("dashboard:stateBreakdown.empty")}
-                </p>
-              ) : (
-                <div className="flex flex-col items-center gap-4 sm:flex-row">
-                  <ChartContainer
-                    config={stateConfig}
-                    className="h-36 w-36 shrink-0"
-                    role="img"
-                    aria-label={t("dashboard:stateBreakdown.title")}
-                  >
-                    <PieChart>
-                      <ChartTooltip content={<ChartTooltipContent nameKey="key" />} />
-                      <Pie
-                        data={stateSlices}
-                        dataKey="count"
-                        nameKey="key"
-                        innerRadius={38}
-                        outerRadius={60}
-                        strokeWidth={2}
-                      >
-                        {stateSlices.map((s) => (
-                          <Cell key={s.key} fill={s.fill} />
-                        ))}
-                      </Pie>
-                    </PieChart>
-                  </ChartContainer>
-                  <ul className="flex w-full min-w-0 flex-1 flex-col gap-2 text-xs">
-                    {stateSlices.map((s) => {
-                      const states =
-                        s.key === "running"
-                          ? (["running"] as const)
-                          : s.key === "hibernated"
-                            ? (["hibernated"] as const)
-                            : s.key === "stopped"
-                              ? (["stopped"] as const)
-                              : s.key === "failed"
-                                ? (["failed", "unavailable"] as const)
-                                : undefined;
-                      const content = (
-                        <>
-                          <span className="flex min-w-0 items-center gap-2">
-                            <span
-                              className="size-2.5 shrink-0 rounded-xs"
-                              style={{ backgroundColor: s.fill }}
-                            />
-                            <span className="truncate text-muted-foreground">
-                              {t(`dashboard:stateBreakdown.${s.key}` as never)}
-                            </span>
-                          </span>
-                          <span className="font-medium tabular-nums">{formatNumber(s.count)}</span>
-                        </>
-                      );
-                      return (
-                        <li key={s.key}>
-                          {states ? (
-                            <Link
-                              to="/t/$tenantSlug/instances"
-                              params={{ tenantSlug: tenant }}
-                              search={{ state: [...states] }}
-                              className="flex items-center justify-between gap-2 rounded-sm transition-colors hover:text-foreground"
-                            >
-                              {content}
-                            </Link>
-                          ) : (
-                            <div className="flex items-center justify-between gap-2">{content}</div>
-                          )}
-                        </li>
-                      );
-                    })}
-                  </ul>
-                </div>
-              )}
-            </CardContent>
-          </Card>
-        ) : null}
-
-        <Card className={cn(!canInstances && "lg:col-span-2")}>
+      <div className="grid gap-5 @3xl:grid-cols-2">
+        <Card>
           <CardHeader className="border-b">
             <CardTitle>{t("dashboard:capacity.title")}</CardTitle>
           </CardHeader>
@@ -807,8 +756,8 @@ export function DashboardPage({ tenant }: DashboardPageProps) {
                     width={96}
                   />
                   <ChartTooltip content={<ChartTooltipContent />} />
-                  <Bar dataKey="cpu" fill="var(--color-cpu)" radius={4} maxBarSize={40} />
-                  <Bar dataKey="memory" fill="var(--color-memory)" radius={4} maxBarSize={40} />
+                  <Bar dataKey="cpu" fill="var(--color-cpu)" radius={0} maxBarSize={40} />
+                  <Bar dataKey="memory" fill="var(--color-memory)" radius={0} maxBarSize={40} />
                 </BarChart>
               </ChartContainer>
             )}
@@ -870,6 +819,7 @@ function Metric({
   label,
   value,
   hint,
+  footer,
   loading,
   bad,
   to,
@@ -880,15 +830,14 @@ function Metric({
     <div
       className={cn(
         "flex h-full flex-col justify-between gap-3 bg-card p-4 @5xl:gap-5 @5xl:p-5",
+        footer && "pb-2 @5xl:pb-2.5",
         to &&
           "transition-colors hover:bg-muted/40 group-focus-visible/metric:ring-2 group-focus-visible/metric:ring-ring group-focus-visible/metric:ring-inset group-active/metric:bg-muted/70",
       )}
     >
-      <div className="flex items-center gap-2.5">
-        <span className="flex size-8 shrink-0 items-center justify-center rounded-md bg-muted text-muted-foreground">
-          <Icon className="size-4" />
-        </span>
-        <span className="truncate text-sm font-medium">{label}</span>
+      <div className="flex items-center gap-2 text-muted-foreground">
+        <Icon className="size-4 shrink-0" />
+        <span className="truncate text-sm font-medium text-foreground">{label}</span>
       </div>
       {loading ? (
         <div className="flex flex-col gap-1 @6xl:flex-row @6xl:items-end @6xl:justify-between @6xl:gap-3">
@@ -898,19 +847,39 @@ function Metric({
       ) : (
         <div className="flex flex-col gap-1 @6xl:flex-row @6xl:items-end @6xl:justify-between @6xl:gap-3">
           <span className="truncate text-xl font-medium tracking-tight tabular-nums">{value}</span>
-          <span
-            title={typeof hint === "string" ? hint : undefined}
-            className={cn(
-              "min-h-5 truncate text-xs text-muted-foreground @6xl:text-right",
-              bad && "text-warning-foreground",
-            )}
-          >
-            {hint}
-          </span>
+          {hint ? (
+            <span
+              title={typeof hint === "string" ? hint : undefined}
+              className={cn(
+                "min-h-5 truncate text-xs text-muted-foreground @6xl:text-right",
+                bad && "text-warning-foreground",
+              )}
+            >
+              {hint}
+            </span>
+          ) : null}
         </div>
       )}
     </div>
   );
+  if (footer) {
+    return (
+      <div className={cn("flex h-full flex-col bg-card", className)}>
+        {to && tenant ? (
+          <Link
+            to={to}
+            params={{ tenantSlug: tenant }}
+            className="group/metric relative flex-1 bg-card outline-none"
+          >
+            {body}
+          </Link>
+        ) : (
+          <div className="flex-1 bg-card">{body}</div>
+        )}
+        <div className="px-4 pb-4 @5xl:px-5 @5xl:pb-5">{footer}</div>
+      </div>
+    );
+  }
   return to && tenant ? (
     <Link
       to={to}

@@ -512,7 +512,7 @@ export function PolicyDialog({
             </div>
           </div>
 
-          <div className="flex flex-col gap-3 rounded-lg border border-border bg-muted/30 p-4">
+          <div className="flex flex-col gap-3 rounded-lg bg-muted/30 p-4">
             <h4 className="text-sm font-medium text-foreground">
               {t("modelGateway:policies.dialog.conditionsHeading")}
             </h4>
@@ -790,7 +790,7 @@ export function PolicyDialog({
             </div>
           </div>
 
-          <div className="flex flex-col gap-3 rounded-lg border border-border bg-muted/30 p-4">
+          <div className="flex flex-col gap-3 rounded-lg bg-muted/30 p-4">
             <h4 className="text-sm font-medium text-foreground">
               {t("modelGateway:policies.dialog.actionsHeading")}
             </h4>

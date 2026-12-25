@@ -33,7 +33,6 @@
     "nodes": "Nodes",
     "nodesReady": "Ready / total",
     "instances": "Instances",
-    "instancesBreakdown": "{running} running, {hibernated} hibernated, {stopped} stopped",
     "resources": "Running usage",
     "memory": "Memory {memory}",
     "capabilities": "Skills & tools",
@@ -63,7 +62,6 @@
   },
   "stateBreakdown": {
     "title": "Instances by state",
-    "description": "Current share of instances across states.",
     "empty": "No instances yet.",
     "running": "Running",
     "hibernated": "Hibernated",

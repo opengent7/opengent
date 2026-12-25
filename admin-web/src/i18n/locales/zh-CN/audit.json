@@ -365,7 +365,7 @@
     "discoverMcpServerOAuth": "发现 MCP OAuth 元数据",
     "enableModelGatewayPlugin": "启用模型网关插件",
     "finishModelGatewayProviderPluginOAuth": "完成 Magpie 插件 OAuth 授权",
-    "getLlmUsageRequestPayload": "查看模型请求留存正文（D-129）",
+    "getLlmUsageRequestPayload": "查看模型请求留存正文",
     "installModelGatewayProviderPlugin": "安装 Magpie 供应商插件",
     "probeSkillSource": "探测 Skill 仓库来源",
     "refreshMcpOAuthToken": "刷新 MCP OAuth 令牌",

@@ -14,6 +14,7 @@ export type DirtyGuardConfirmProps = {
   description: string;
   confirmLabel: string;
   destructive: true;
+  inline: true;
   onConfirm: () => Promise<void>;
 };
 
@@ -23,6 +24,10 @@ export function useDirtyGuard({ dirty, onClose, blocked = false }: UseDirtyGuard
 
   const requestClose = () => {
     if (blocked) return;
+    if (confirmOpen) {
+      setConfirmOpen(false);
+      return;
+    }
     if (dirty) {
       setConfirmOpen(true);
       return;
@@ -41,6 +46,7 @@ export function useDirtyGuard({ dirty, onClose, blocked = false }: UseDirtyGuard
     description: t("unsavedChanges.description"),
     confirmLabel: t("unsavedChanges.discard"),
     destructive: true,
+    inline: true,
     onConfirm: async () => {
       setConfirmOpen(false);
       onClose();

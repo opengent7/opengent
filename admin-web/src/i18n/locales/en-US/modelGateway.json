@@ -203,14 +203,14 @@
     "priceRateError": "Price multiplier must be between 0 and 100",
     "countFreeLabel": "Count as free / included plan",
     "countFreeHint": "Treats all models from this provider as $0 for free_first / free_cheapest routing and future estimates.",
-    "useFirstLabel": "Use first (use_first)",
+    "useFirstLabel": "Use first",
     "useFirstHint": "Prioritizes this provider's available capacity before fallback candidates in smart, pace, and free-first strategies.",
-    "noStandInLabel": "Disable model stand-in (no_stand_in)",
+    "noStandInLabel": "Disable model stand-in",
     "noStandInHint": "Restricts this provider to exact model matches so it is not chosen as a stand-in fallback for other models.",
     "subscriptionFixedEndpointsTitle": "Fixed official subscription endpoints",
     "subscriptionFixedEndpointsHint": "Native subscription connections talk directly to official Codex / GitHub Copilot API and OAuth endpoints; custom base URLs are not required or accepted.",
     "subscriptionSaveFirstHint": "Native subscription connections do not accept manual API keys. Save this connection first, then add one or more accounts via Subscription sign-in.",
-    "subscriptionDisabledWarning": "Native subscription providers are currently disabled (allow_subscription_providers / model_gateway_subscription_providers). Enable both the platform and tenant switches under Model gateway settings / D-129 before saving.",
+    "subscriptionDisabledWarning": "Native subscription providers are currently disabled. Enable both the platform and tenant switches under Model gateway settings before saving.",
     "autoPublishDone": "Auto-published route groups: {created} created, {updated} updated ({failed} failed)",
     "autoPublishSkippedDrafts": "Skipped {count} existing route group(s) with pending drafts or narrower project scope; review in Routing & policies",
     "autoPublishFailed": "Failed to auto-publish {failed} route group(s): {reason}",
@@ -963,7 +963,7 @@
         "responses_continuation_unsupported": "New API passes store and previous_response_id through but picks the channel per request (channel affinity only by prompt_cache_key, for 1 hour; a disabled channel is replaced), so a continuation can reach another upstream account. Stateful continuation is not available through it by default; continuing a reply gets CONTINUATION_EXPIRED, so clients send the full input. When the connection's models have a single channel, confirm \"Single upstream account on the backend\" on the connection to enable continuations."
       },
       "sub2api": {
-        "upstream_error_text_logged": "On upstream errors Sub2API writes the upstream error text to its own stdout and its ops_system_logs table (cannot be turned off); prompts and answers are not written.",
+        "upstream_error_text_logged": "On upstream errors Sub2API writes the upstream error text to its own stdout and system log table (cannot be turned off); prompts and answers are not written.",
         "responses_continuation_unsupported": "Sub2API passes store and previous_response_id through and keeps a continuation on the account that stored the reply for 1 hour only; when that account is unschedulable it uses another one. Stateful continuation is not available through it by default; continuing a reply gets CONTINUATION_EXPIRED, so clients send the full input. When the group has a single account, confirm \"Single upstream account on the backend\" on the connection to enable continuations."
       }
     },
@@ -1374,7 +1374,7 @@
       "subscription": "Subscriptions"
     },
     "subscriptionLockedBadge": "Opt-in required",
-    "subscriptionDisabledHint": "Native subscription accounts are disabled by default (D-129 / D-145). Enable both platform and tenant native subscription switches before saving.",
+    "subscriptionDisabledHint": "Native subscription accounts are disabled by default. Enable both platform and tenant native subscription switches before saving.",
     "custom": "Custom",
     "selected": "Preset applied: {name}",
     "clear": "Clear preset",
@@ -1474,7 +1474,7 @@
     "noCooldown": "Ready"
   },
   "policies": {
-    "subtitle": "Evaluate declarative, bounded, purely in-memory guardrail and routing preference rules before upstream dispatch (no regex or prompt storage by default; optional bounded RE2 regex and system prompt injection under D-129).",
+    "subtitle": "Evaluate declarative, bounded, purely in-memory guardrail and routing preference rules before upstream dispatch (no regex or prompt storage by default; optional bounded regex and system prompt injection when enabled).",
     "readOnlyNotice": "Read-only view (auditor role): you can inspect active policies and run the dry-run simulator, but cannot create, edit or delete rules.",
     "actions": {
       "create": "New policy",
@@ -1586,24 +1586,24 @@
       "hasImages": "Contains images or files",
       "minMessageChars": "Min message chars",
       "maxMessageChars": "Max message chars",
-      "promptRegexes": "Prompt RE2 regexes (D-129, one per line, max 8)",
+      "promptRegexes": "Prompt regexes (one per line, max 8)",
       "promptRegexesPlaceholder": "(?i)confidential|secret-project",
-      "promptRegexesDisabled": "Enable D-129 policy regex in platform & tenant gateway settings to save regex conditions.",
-      "injectSystemPrompt": "Inject system prompt (D-129)",
+      "promptRegexesDisabled": "Enable policy regex in platform & tenant gateway settings to save regex conditions.",
+      "injectSystemPrompt": "Inject system prompt",
       "injectSystemPromptUnset": "Do not inject",
       "injectSystemPromptPrepend": "Prepend to system prompt",
       "injectSystemPromptAppend": "Append to system prompt",
       "injectSystemPromptReplace": "Replace system prompt",
       "injectSystemPromptContent": "System prompt text",
       "injectSystemPromptPlaceholder": "Always respond in accordance with company security guidelines.",
-      "injectSystemPromptDisabled": "Enable D-129 system prompt injection in platform & tenant gateway settings to save this action.",
+      "injectSystemPromptDisabled": "Enable system prompt injection in platform & tenant gateway settings to save this action.",
       "actionsHeading": "Actions (configure at least one)",
       "actionKind": "Action type",
       "actionGuardrail": "Guardrail rewrite / routing preference",
       "actionDeny": "Deny pre-dispatch (403 POLICY_DENIED)",
       "denyHelp": "Rejects matching requests before upstream dispatch with fixed code POLICY_DENIED (never echoes prompts). Deny cannot be combined with mutating actions.",
-      "capMaxTokens": "Cap output tokens (cap_max_tokens, 1–1000000)",
-      "setReasoningEffort": "Override reasoning effort (set_reasoning_effort)",
+      "capMaxTokens": "Cap output tokens (1–1000000)",
+      "setReasoningEffort": "Override reasoning effort",
       "effortUnset": "Do not override",
       "preferProviders": "Prefer providers (ordered by selection; preserves context-window and cooldown partitioning)",
       "unavailableRef": "{id} (unavailable — click to remove)",
@@ -1652,7 +1652,7 @@
       "resultHeading": "Simulation result",
       "matchedKeywords": "Simulated matched keywords (comma-separated, dry-run only)",
       "matchedKeywordsPlaceholder": "e.g. urgent, translate",
-      "promptText": "Sample prompt text (optional, in-memory only for testing D-129 RE2 regex rules; never stored or logged)",
+      "promptText": "Sample prompt text (optional, in-memory only for testing regex rules; never stored or logged)",
       "promptTextPlaceholder": "Enter sample prompt text to test prompt_regexes matching",
       "simulateRouteBtn": "Simulate routing",
       "stageContentRoute": "Content routing",
@@ -1669,7 +1669,7 @@
       "overridesHeading": "Precedence & overrides",
       "overrides": {
         "policy_prefer_overrides_content_rule": "Policy prefer_provider_ids overrides the member promoted by the content rule.",
-        "policy_effort_overrides_content_rule": "Policy set_reasoning_effort overrides the effort set by the content rule.",
+        "policy_effort_overrides_content_rule": "Policy reasoning effort override takes precedence over the effort set by the content rule.",
         "content_routing_disabled_by_tenant": "Tenant content routing is disabled; content rules and decision models will not run on live traffic.",
         "decision_model_not_invoked_in_dry_run": "A decision model is configured on this route group; dry-run simulation skips live LLM calls.",
         "policy_pii_overrides_route_bypass": "A tenant policy enforces require_pii_redaction, which takes precedence over this route group's bypass override.",
@@ -1681,7 +1681,7 @@
       "deniedBy": "Denied by: {name} ({id})",
       "contentOn": "Tenant content inspection enabled",
       "contentOff": "Tenant content inspection disabled",
-      "skippedContent": "Skipped {count} policy rule(s) requiring request-shape inspection or D-129 RE2 regex (enable content routing or the D-129 regex switch).",
+      "skippedContent": "Skipped {count} policy rule(s) requiring request-shape inspection or regex matching (enable content routing or the policy regex switch).",
       "effectiveActions": "Effective merged actions",
       "noEffectiveActions": "No rewrite actions (dispatched with original request and route-group defaults).",
       "matchedHeading": "Matched policies (priority order)",
@@ -1694,7 +1694,7 @@
     "description": "Quickly adjust model-gateway switches here; changes are saved directly to tenant security policy.",
     "sections": {
       "protection": "Inference guardrails & privacy",
-      "d129": "D-129 Governance & Diagnostics (opt-in)",
+      "d129": "Governance & Diagnostics (opt-in)",
       "runtime": "Runtime & rollout behavior",
       "keys": "Model API keys (virtual keys)"
     },
@@ -1769,7 +1769,7 @@
   },
   "piiPage": {
     "title": "PII masking",
-    "description": "Mask sensitive data in Gateway memory before upstream calls and restore placeholders in streaming replies. Custom and allowlist terms use exact literal matching (zero regex, no ReDoS risk); dry-run tests execute strictly in Gateway memory over mTLS without logging.",
+    "description": "Mask sensitive data in Gateway memory before upstream calls and restore placeholders in streaming replies. Custom and allowlist terms use exact literal matching; dry-run tests run in Gateway memory without logging.",
     "masterToggle": "Enable tenant default PII masking",
     "masterHint": "When enabled, every route group set to Inherit masks matching content before forwarding to upstreams.",
     "categoriesHeading": "Built-in detection categories",
@@ -1821,7 +1821,7 @@
       "catalog": "Community catalog"
     },
     "gate": {
-      "platformOff": "Platform master gate allow_provider_plugins (D-129) is currently disabled. Ask a super-admin to enable it under Platform Settings / Model gateway.",
+      "platformOff": "Platform provider plugin support is currently disabled. Ask a super-admin to enable it under Platform Settings / Model gateway.",
       "tenantOff": "Magpie provider plugins are disabled for this tenant. Enable “Allow Magpie / OpenCode v1 provider plugins” in Model Gateway Settings.",
       "openSettings": "Open gateway settings"
     },
@@ -1891,7 +1891,7 @@
       "approvedBadge": "Approved for AgentEval",
       "approve": "Approve for AgentEval",
       "approveTitle": "Approve {name} for AgentEval?",
-      "approveDescription": "Records an append-only, digest-pinned approval (D-144 #31) for tenant AgentEval runs only. RuntimeVerification stays excluded; if the plugin digest changes after sync, re-approval is required.",
+      "approveDescription": "Records an append-only, digest-pinned approval for tenant evaluation runs only. Runtime verification stays excluded; if the plugin digest changes after sync, re-approval is required.",
       "tosAck": "I confirm this tenant accepts upstream Terms of Service (ToS) and compliance responsibility when using this plugin in AgentEval",
       "approveConfirm": "Approve for Eval",
       "approvedToast": "Approved for AgentEval (approval ID: {id})",

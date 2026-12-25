@@ -122,7 +122,7 @@
     "customImages": "Platform Runtime images extended with system and language packages, files and build commands, built for member instances.",
     "imageBuild": "Limits, architectures and the vulnerability scan floor for custom image builds.",
     "modelVirtualKeys": "Model gateway endpoints, ready-to-copy client snippets and model API keys issued by members and service accounts.",
-    "secrets": "Tenant-level environment secrets referenced as environment variables or tmpfs files by skills, MCP servers and instances."
+    "secrets": "Tenant-level environment secrets referenced as environment variables or temporary memory files by skills, MCP servers and instances."
   },
   "commandKeywords": {
     "dashboard": "overview home dashboard metrics alerts 概览 仪表盘",

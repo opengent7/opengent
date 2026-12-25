@@ -22,7 +22,6 @@
     "projectsAndUsers": "Projects & users",
     "projectsAndUsersHint": "{activeProjects} active projects, {activeUsers} / {totalUsers} users",
     "instances": "All-tenant instances",
-    "instancesBreakdown": "{running} running, {hibernated} hibernated, {stopped} stopped",
     "resources": "Running compute",
     "resourcesHint": "Memory {memory}, {readyTargets}/{totalTargets} targets ready",
     "defaultRuntime": "Runtime & agents",
@@ -70,7 +69,6 @@
     },
     "stateBreakdown": {
       "title": "All-tenant instances by state",
-      "description": "Share of instances across all tenants.",
       "empty": "No instances across tenants yet.",
       "running": "Running",
       "hibernated": "Hibernated",
@@ -248,7 +246,7 @@
       "help": {
         "image": "Instances use the CLI bundled with the Runtime image by default. Eligible emergency overrides take priority. Blocks also apply to bundled versions.",
         "managed": "Instances resolve the highest SemVer version inside platform/tenant ranges and install via Channel C with sha512 verification (skips install when matching the image CLI). Works across Docker, SSH, K8s, and all sandboxes.",
-        "package": "Legacy object-storage package mode (deprecated in D-131). Switch to Runtime image or Managed delivery."
+        "package": "Legacy object-storage package mode (deprecated). Switch to Runtime image or Managed delivery."
       },
       "saved": "Agent CLI delivery mode saved; takes effect on next instance start",
       "ineffective": {
@@ -580,7 +578,7 @@
       "description": "Controls automatic verification and default-version promotion when new Runtime versions are registered from image metadata.",
       "autoVerify": "Auto-verify on register",
       "autoVerifyHelp": "Automatically starts a verification run when a new Runtime is registered or bootstrapped and verification settings are configured (on by default).",
-      "requireGateB": "Require Gate B end-to-end check for promotion (D-144)",
+      "requireGateB": "Require Gate B end-to-end check for promotion",
       "requireGateBHelp": "When enabled, both selfcheck and gate_b must pass before publishing, setting default, or auto-promoting. Disable to require selfcheck only for legacy images without og-gate-b-step.",
       "requireGateBDowngradeTitle": "Disable the Gate B promotion gate?",
       "requireGateBDowngradeWarning": "Once disabled, publishing, setting default and auto-promotion no longer check Gate B (including the zero-body-persistence check). Use only temporarily for legacy images. Takes effect when saved.",

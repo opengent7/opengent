@@ -49,6 +49,16 @@ declare module "@tanstack/react-table" {
 
 const NONE: string[] = [];
 
+const ROW_CLICK_INTERACTIVE_SELECTOR =
+  'a, button, input, select, textarea, label, summary, [role="button"], [role="link"], [role="menuitem"], [role="checkbox"], [role="switch"], [data-row-click-ignore]';
+
+function isInteractiveRowTarget(target: EventTarget | null, rowEl: HTMLElement): boolean {
+  if (!(target instanceof Node) || !rowEl.contains(target)) return true;
+  if (!(target instanceof Element)) return false;
+  const interactive = target.closest(ROW_CLICK_INTERACTIVE_SELECTOR);
+  return Boolean(interactive && rowEl.contains(interactive));
+}
+
 // external: TanStack Table's flexRender uses createElement, which unmounts/remounts cell DOM when inline ColumnDef arrows are recreated.
 function renderTemplate<TProps extends object>(
   template: ColumnDefTemplate<TProps> | undefined,
@@ -77,6 +87,8 @@ type DataTableProps<T> = {
   toolbar?: ReactNode;
   pagination?: CursorPagination;
   defaultHidden?: string[];
+  onRowClick?: (row: T) => void;
+  isRowClickable?: (row: T) => boolean;
 };
 
 export function DataTable<T>({
@@ -91,6 +103,8 @@ export function DataTable<T>({
   toolbar,
   pagination,
   defaultHidden = NONE,
+  onRowClick,
+  isRowClickable,
 }: DataTableProps<T>) {
   const { t } = useTranslation();
   const [visibility, setVisibility] = useState<VisibilityState>(() =>
@@ -227,27 +241,58 @@ export function DataTable<T>({
                       : renderTemplate(h.column.columnDef.header, h.getContext())}
                   </TableHead>
                 ))}
+                {onRowClick ? <TableHead aria-hidden="true" className="w-8 px-2" /> : null}
               </TableRow>
             ))}
           </TableHeader>
           <TableBody>
-            {table.getRowModel().rows.map((row) => (
-              <TableRow key={row.id}>
-                {row.getVisibleCells().map((cell) => (
-                  <TableCell
-                    key={cell.id}
-                    className={cn(
-                      cell.column.columnDef.meta?.className,
-                      cell.column.id === "actions" &&
-                        hasRightOverflow &&
-                        "sticky right-0 z-10 bg-card shadow-[-1px_0_0_var(--border)]",
-                    )}
-                  >
-                    {renderTemplate(cell.column.columnDef.cell, cell.getContext())}
-                  </TableCell>
-                ))}
-              </TableRow>
-            ))}
+            {table.getRowModel().rows.map((row) => {
+              const rowClickable =
+                Boolean(onRowClick) && (isRowClickable ? isRowClickable(row.original) : true);
+              return (
+                <TableRow
+                  key={row.id}
+                  className={cn(rowClickable && "group/row cursor-pointer")}
+                  onClick={
+                    rowClickable && onRowClick
+                      ? (e) => {
+                          if (e.defaultPrevented) return;
+                          if (e.metaKey || e.ctrlKey || e.shiftKey || e.altKey) return;
+                          if (isInteractiveRowTarget(e.target, e.currentTarget)) return;
+                          if (typeof window !== "undefined" && window.getSelection()?.toString()) {
+                            return;
+                          }
+                          onRowClick(row.original);
+                        }
+                      : undefined
+                  }
+                >
+                  {row.getVisibleCells().map((cell) => (
+                    <TableCell
+                      key={cell.id}
+                      className={cn(
+                        cell.column.columnDef.meta?.className,
+                        cell.column.id === "actions" &&
+                          hasRightOverflow &&
+                          "sticky right-0 z-10 bg-card shadow-[-1px_0_0_var(--border)]",
+                      )}
+                    >
+                      {renderTemplate(cell.column.columnDef.cell, cell.getContext())}
+                    </TableCell>
+                  ))}
+                  {onRowClick ? (
+                    <TableCell aria-hidden="true" className="w-8 px-2 text-right">
+                      {rowClickable ? (
+                        <ChevronRightIcon
+                          data-slot="row-click-cue"
+                          className="inline-block size-4 text-muted-foreground/70 transition-colors group-hover/row:text-foreground"
+                        />
+                      ) : null}
+                    </TableCell>
+                  ) : null}
+                </TableRow>
+              );
+            })}
           </TableBody>
         </Table>
       </>
@@ -304,7 +349,7 @@ export function DataTable<T>({
           <div
             role="progressbar"
             aria-label={t("status.loading")}
-            className="pointer-events-none absolute inset-x-0 top-0 z-20 h-0.5 animate-pulse bg-primary/70"
+            className="pointer-events-none absolute inset-x-0 top-0 z-20 h-0.5 bg-primary/60"
           />
         ) : null}
         {body}

@@ -154,13 +154,14 @@ function setup(
 }
 
 it.each(["tenantAdmin", "superAdmin"])("shows the USD estimated cost to %s", async (role) => {
+  const user = userEvent.setup();
   setup(ROLES[role]!, true);
   const totals = within(await screen.findByRole("region", { name: "模型用量合计" }));
   expect(await totals.findByText("估算费用（USD）")).toBeVisible();
   expect(totals.getByText("US$12.50")).toBeVisible();
-  expect(totals.getAllByText("内部估算")).toHaveLength(1);
   expect(totals.getByText("未计价请求")).toBeVisible();
-  expect(screen.getByText(/内部估算，不用于结算/)).toBeVisible();
+  await user.click(totals.getByRole("button", { name: "查看说明" }));
+  expect(await screen.findByText(/内部估算，不用于结算/)).toBeVisible();
   expect(await screen.findByRole("columnheader", { name: "估算费用（USD）" })).toBeVisible();
   expect(screen.queryByRole("columnheader", { name: "估算费用（EUR）" })).toBeNull();
   expect(screen.getByRole("columnheader", { name: "上游尝试数" })).toBeVisible();
@@ -174,7 +175,7 @@ it.each(["auditor", "projectAdmin"])("shows cost to %s", async (role) => {
   expect(await totals.findByText("42")).toBeVisible();
   expect(totals.getByText("12,345")).toBeVisible();
   expect(totals.getByText("估算费用（USD）")).toBeVisible();
-  expect(totals.getByText("内部估算")).toBeVisible();
+  expect(totals.getByRole("button", { name: "查看说明" })).toBeVisible();
   expect(totals.getByText("未计价请求")).toBeVisible();
   expect(await screen.findByText("Alice")).toBeVisible();
 });

@@ -291,8 +291,60 @@ it("renders empty states and avoids partial capability counts on error", async (
   renderDashboard();
 
   expect(await screen.findByText("还没有实例。")).toBeVisible();
+  expect(screen.queryByRole("navigation", { name: "实例状态分布" })).toBeNull();
   expect((await screen.findAllByText("暂无记录。")).length).toBeGreaterThanOrEqual(1);
   expect(screen.queryByText("已启用 1")).toBeNull();
+});
+
+it("shows compact state filter links including other states and distinguishes all-other from zero instances", async () => {
+  setupMocks();
+  vi.spyOn(api.instances, "getStats").mockResolvedValue({
+    total: 12,
+    by_state: { running: 3, hibernated: 2, stopped: 1, failed: 1, unavailable: 2, creating: 3 },
+  });
+  renderDashboard();
+
+  const stateNav = await screen.findByRole("navigation", { name: "实例状态分布" });
+  expect(stateNav).toBeVisible();
+  expect(screen.queryByText("还没有实例。")).toBeNull();
+  const runningLink = screen.getByRole("link", { name: /运行中\s*3/ });
+  expect(runningLink.getAttribute("href")).toContain("/t/acme/instances");
+  expect(decodeURIComponent(runningLink.getAttribute("href") ?? "")).toContain('state=["running"]');
+  const hibernatedLink = screen.getByRole("link", { name: /已休眠\s*2/ });
+  expect(decodeURIComponent(hibernatedLink.getAttribute("href") ?? "")).toContain(
+    'state=["hibernated"]',
+  );
+  const stoppedLink = screen.getByRole("link", { name: /已停止\s*1/ });
+  expect(decodeURIComponent(stoppedLink.getAttribute("href") ?? "")).toContain('state=["stopped"]');
+  const failedLink = screen.getByRole("link", { name: /失败 \/ 不可用\s*3/ });
+  expect(decodeURIComponent(failedLink.getAttribute("href") ?? "")).toContain(
+    'state=["failed","unavailable"]',
+  );
+  expect(stateNav).toHaveTextContent(/其他\s*3/);
+});
+
+it("shows other state count when all instances are in transitional states", async () => {
+  setupMocks();
+  vi.spyOn(api.instances, "getStats").mockResolvedValue({
+    total: 3,
+    by_state: { creating: 3 },
+  });
+  renderDashboard();
+
+  const stateNav = await screen.findByRole("navigation", { name: "实例状态分布" });
+  expect(stateNav).toHaveTextContent(/其他\s*3/);
+  expect(screen.queryByText("还没有实例。")).toBeNull();
+});
+
+it("does not show the zero-instances empty hint when instance stats fail to load", async () => {
+  setupMocks();
+  vi.spyOn(api.instances, "getStats").mockRejectedValue(new Error("stats unavailable"));
+  renderDashboard();
+
+  expect((await screen.findAllByRole("alert")).length).toBeGreaterThanOrEqual(1);
+  expect(screen.queryByText("还没有实例。")).toBeNull();
+  expect(screen.queryByRole("navigation", { name: "实例状态分布" })).toBeNull();
+  expect(screen.getByRole("link", { name: /^实例\s*—$/ })).toBeVisible();
 });
 
 it("aggregates pending egress, provider requests, and image approvals in the pending actions card without duplicating egress in alerts", async () => {

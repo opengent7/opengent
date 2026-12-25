@@ -275,7 +275,7 @@
       "api_key": "供模型供应商引用，不能绑定到实例。"
     },
     "directInjectionRiskTitle": "直接注入的密钥在实例内可读",
-    "directInjectionRisk": "环境变量与文件型密钥以明文注入实例 tmpfs，实例所有者与实例内 Agent 进程均可读取（“可用不可见”仅防平台界面泄露）。模型推理请优先使用模型网关凭据代换，远程 MCP 凭据请优先使用 Gateway 代理模式。",
+    "directInjectionRisk": "环境变量与文件型密钥以明文注入实例内存，实例所有者与实例内 Agent 进程均可读取（“可用不可见”仅防平台界面泄露）。模型推理请优先使用模型网关凭据代换，远程 MCP 凭据请优先使用 Gateway 代理模式。",
     "fields": {
       "type": "类型",
       "name": "名称",

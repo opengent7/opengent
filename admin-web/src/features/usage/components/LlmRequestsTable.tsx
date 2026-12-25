@@ -67,6 +67,7 @@ export function LlmRequestsTable({ access, filters, search, onSearch }: LlmReque
   const { t, i18n } = useTranslation(["llmUsage", "status", "common"]);
   const locale = i18n.language;
   const canDiagnose = can(access, "model_gateway.manage");
+  const canInspectRequest = (r: LlmRequest) => canDiagnose && r.protocol_path === "model_gateway";
   const [inspecting, setInspecting] = useState<LlmRequest | null>(null);
   const [autoRefresh, setAutoRefresh] = useState(false);
   const requestFilters: LlmRequestFilters = {
@@ -307,7 +308,7 @@ export function LlmRequestsTable({ access, filters, search, onSearch }: LlmReque
                 : ""}
             </span>
           ) : null}
-          {canDiagnose && r.protocol_path === "model_gateway" ? (
+          {canInspectRequest(r) ? (
             <Button
               type="button"
               variant="ghost"
@@ -516,6 +517,8 @@ export function LlmRequestsTable({ access, filters, search, onSearch }: LlmReque
         error={requests.error}
         onRetry={() => void requests.refetch()}
         getRowId={(row) => row.request_id}
+        onRowClick={canDiagnose ? (row) => setInspecting(row) : undefined}
+        isRowClickable={canDiagnose ? canInspectRequest : undefined}
         pagination={pagination}
         toolbar={toolbar}
         empty={{

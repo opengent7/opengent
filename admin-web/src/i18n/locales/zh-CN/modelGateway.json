@@ -203,14 +203,14 @@
     "priceRateError": "价格倍率须在 0 到 100 之间",
     "countFreeLabel": "标记为免费 / 包月套餐",
     "countFreeHint": "开启后该供应商下所有模型的有效价格视为 0，优先命中 free_first / free_cheapest 路由。",
-    "useFirstLabel": "优先使用（use_first）",
+    "useFirstLabel": "优先使用",
     "useFirstHint": "开启后在 smart / pace / 免费优先等策略中优先消化该连接的可用额度，再回退到其他候选。",
-    "noStandInLabel": "禁止跨模型替补（no_stand_in）",
+    "noStandInLabel": "禁止跨模型替补",
     "noStandInHint": "开启后该连接仅响应精确匹配的模型请求，不作为其他模型的降级或替补候选。",
     "subscriptionFixedEndpointsTitle": "使用官方固定订阅端点",
     "subscriptionFixedEndpointsHint": "原生订阅连接通过内置的官方 Codex / Copilot 协议与 OAuth 令牌刷新端点通信，无需也不可手动填写自定义 Base URL。",
     "subscriptionSaveFirstHint": "原生订阅连接不支持手工粘贴 API Key。请先保存连接，再通过「登录订阅账户」绑定一个或多个订阅账户。",
-    "subscriptionDisabledWarning": "当前平台或租户未开启原生订阅开关（allow_subscription_providers / model_gateway_subscription_providers）。保存此连接前，请先在平台与租户的「模型网关设置 / D-129」中同时启用。",
+    "subscriptionDisabledWarning": "当前平台或租户未开启原生订阅开关。保存此连接前，请先在平台与租户的「模型网关设置」中同时启用。",
     "autoPublishDone": "已自动发布路由组：新建 {created} 个、更新 {updated} 个（失败 {failed} 个）",
     "autoPublishSkippedDrafts": "已跳过 {count} 个存在未发布草稿或项目范围不匹配的已有路由组，请前往「路由与策略」手动确认",
     "autoPublishFailed": "部分路由组自动发布失败（{failed} 个）：{reason}",
@@ -963,7 +963,7 @@
         "responses_continuation_unsupported": "New API 透传 store 与 previous_response_id，但按请求选择渠道（渠道亲和只按 prompt_cache_key，有效 1 小时；渠道停用后改用其他渠道），继续请求可能到另一个上游账户。经它默认不提供有状态 continuation；继续回复得到 CONTINUATION_EXPIRED，客户端请发送完整输入。连接的模型只有一个渠道时，可以在连接上确认“后端只有一个上游账户”开启续接。"
       },
       "sub2api": {
-        "upstream_error_text_logged": "上游出错时 Sub2API 会把上游错误文本写到它自己的标准输出与 ops_system_logs 表（无配置可关）；提示词与回答不写入。",
+        "upstream_error_text_logged": "上游出错时 Sub2API 会把上游错误文本写到它自己的标准输出与系统日志表（无配置可关）；提示词与回答不写入。",
         "responses_continuation_unsupported": "Sub2API 透传 store 与 previous_response_id，只在 1 小时内把继续请求粘在保存回复的账户上；该账户不可调度时改用其他账户。经它默认不提供有状态 continuation；继续回复得到 CONTINUATION_EXPIRED，客户端请发送完整输入。分组只有一个账号时，可以在连接上确认“后端只有一个上游账户”开启续接。"
       }
     },
@@ -1374,7 +1374,7 @@
       "subscription": "原生订阅"
     },
     "subscriptionLockedBadge": "需先开启开关",
-    "subscriptionDisabledHint": "原生订阅账户默认关闭（D-129 / D-145）：需平台与租户同时开启「允许接入原生订阅账户」后才可保存并登录。",
+    "subscriptionDisabledHint": "原生订阅账户默认关闭：需平台与租户同时开启「允许接入原生订阅账户」后才可保存并登录。",
     "custom": "自定义",
     "selected": "已应用预设：{name}",
     "clear": "取消预设",
@@ -1474,7 +1474,7 @@
     "noCooldown": "正常可调度"
   },
   "policies": {
-    "subtitle": "在模型网关派发上游前按优先级执行纯声明式、纯内存有界规则（默认无正则且不留存正文；开启 D-129 开关后支持受限 RE2 正则与系统提示词注入）。",
+    "subtitle": "在模型网关派发上游前按优先级执行纯声明式、纯内存有界规则（默认无正则且不留存正文；开启对应开关后支持受限正则与系统提示词注入）。",
     "readOnlyNotice": "当前为只读视图（审计员权限）：可以查看生效策略与运行干跑模拟，不能新增、修改或删除规则。",
     "actions": {
       "create": "新建策略",
@@ -1586,24 +1586,24 @@
       "hasImages": "包含图片或文件",
       "minMessageChars": "最小消息字符数",
       "maxMessageChars": "最大消息字符数",
-      "promptRegexes": "提示词 RE2 正则条件（D-129，每行一条，最多 8 条）",
+      "promptRegexes": "提示词正则条件（每行一条，最多 8 条）",
       "promptRegexesPlaceholder": "(?i)confidential|内部机密",
-      "promptRegexesDisabled": "需同时开启平台与租户的 D-129 策略正则开关后才可保存正则条件。",
-      "injectSystemPrompt": "注入系统提示词（D-129）",
+      "promptRegexesDisabled": "需同时开启平台与租户的策略正则开关后才可保存正则条件。",
+      "injectSystemPrompt": "注入系统提示词",
       "injectSystemPromptUnset": "不注入",
       "injectSystemPromptPrepend": "前置到系统提示词",
       "injectSystemPromptAppend": "追加到系统提示词",
       "injectSystemPromptReplace": "替换系统提示词",
       "injectSystemPromptContent": "系统提示词正文",
       "injectSystemPromptPlaceholder": "请始终遵守公司安全规范作答。",
-      "injectSystemPromptDisabled": "需同时开启平台与租户的 D-129 策略系统提示词开关后才可保存该动作。",
+      "injectSystemPromptDisabled": "需同时开启平台与租户的策略系统提示词开关后才可保存该动作。",
       "actionsHeading": "命中动作（至少配置一项）",
       "actionKind": "动作类型",
       "actionGuardrail": "护栏改写 / 路由偏好",
       "actionDeny": "派发前拒绝（403 POLICY_DENIED）",
       "denyHelp": "命中后立即拒绝并返回固定错误码 POLICY_DENIED，不调用上游也不回显提示词；拒绝动作不能与改写动作混用。",
-      "capMaxTokens": "封顶输出 Token（cap_max_tokens，1–1000000）",
-      "setReasoningEffort": "覆盖推理强度（set_reasoning_effort）",
+      "capMaxTokens": "封顶输出 Token（1–1000000）",
+      "setReasoningEffort": "覆盖推理强度",
       "effortUnset": "不覆盖",
       "preferProviders": "优先尝试连接（按点击顺序排列，自动保留上下文窗口与冷却安全分区）",
       "unavailableRef": "{id}（已删除/不可用，点击移除）",
@@ -1652,7 +1652,7 @@
       "resultHeading": "模拟结果",
       "matchedKeywords": "模拟命中关键词（逗号分隔，仅用于测试内容路由规则，不保存）",
       "matchedKeywordsPlaceholder": "例如 urgent, 翻译",
-      "promptText": "样例提示词正文（可选，仅在纯内存中用于测试 D-129 RE2 正则策略，不保存不记日志）",
+      "promptText": "样例提示词正文（可选，仅在纯内存中用于测试正则策略，不保存不记日志）",
       "promptTextPlaceholder": "输入一段样例提示词验证 prompt_regexes 命中效果",
       "simulateRouteBtn": "模拟路由",
       "stageContentRoute": "内容意图路由",
@@ -1669,7 +1669,7 @@
       "overridesHeading": "优先级与覆盖说明",
       "overrides": {
         "policy_prefer_overrides_content_rule": "策略优先连接（prefer_provider_ids）覆盖了内容规则选中的目标成员。",
-        "policy_effort_overrides_content_rule": "策略推理强度（set_reasoning_effort）覆盖了内容规则设置的推理强度。",
+        "policy_effort_overrides_content_rule": "策略推理强度覆盖了内容规则设置的推理强度。",
         "content_routing_disabled_by_tenant": "租户未开启“内容意图路由”，内容规则与决策模型在真实请求中不会生效。",
         "decision_model_not_invoked_in_dry_run": "该路由组配置了决策模型；干跑模拟不调用上游 LLM，仅展示确定性规则结果。",
         "policy_pii_overrides_route_bypass": "租户策略要求强制 PII 脱敏（require_pii_redaction），优先级高于路由组的“跳过脱敏”覆盖。",
@@ -1681,7 +1681,7 @@
       "deniedBy": "拦截策略：{name}（{id}）",
       "contentOn": "租户已开启内容结构特征检测",
       "contentOff": "租户未开启内容结构特征检测",
-      "skippedContent": "已跳过 {count} 条依赖请求结构特征或 D-129 RE2 正则的策略（请确认已开启“内容意图路由”或 D-129 正则开关）。",
+      "skippedContent": "已跳过 {count} 条依赖请求结构特征或正则匹配的策略（请确认已开启“内容意图路由”或策略正则开关）。",
       "effectiveActions": "合并后生效动作",
       "noEffectiveActions": "无改写动作（按原请求与路由组默认顺序派发）。",
       "matchedHeading": "命中的策略（按优先级顺序）",
@@ -1694,7 +1694,7 @@
     "description": "快捷调整与模型网关直接相关的安全与运行开关，保存后立即写入租户安全策略。",
     "sections": {
       "protection": "推理防护与隐私",
-      "d129": "D-129 治理与诊断（按需开启）",
+      "d129": "治理与诊断（按需开启）",
       "runtime": "网关运行与生效方式",
       "keys": "模型 API Key"
     },
@@ -1769,7 +1769,7 @@
   },
   "piiPage": {
     "title": "PII 脱敏配置",
-    "description": "在模型网关内存中实时脱敏并在流式回复中还原占位符；自定义词与白名单仅使用字面匹配（零正则，无 ReDoS 风险），试测请求经 mTLS 转发至 Gateway 内存执行且不落盘。",
+    "description": "在模型网关内存中实时脱敏并在流式回复中还原占位符；自定义词与白名单仅使用字面匹配，试测请求在网关内存中执行且不落盘。",
     "masterToggle": "启用租户默认 PII 脱敏",
     "masterHint": "开启后，所有设置为“继承租户默认”的路由组将在请求发往上游前自动脱敏。",
     "categoriesHeading": "内置检测类别",
@@ -1821,7 +1821,7 @@
       "catalog": "社区插件市场"
     },
     "gate": {
-      "platformOff": "平台总闸门 allow_provider_plugins（D-129）当前未开启。请联系超级管理员在「平台设置 / 模型网关」中放开。",
+      "platformOff": "平台供应商插件开关当前未开启。请联系超级管理员在「平台设置 / 模型网关」中放开。",
       "tenantOff": "当前租户尚未启用 Magpie 供应商插件。请前往「模型网关设置」开启“允许通过 Magpie / OpenCode v1 插件接入供应商”。",
       "openSettings": "打开网关设置"
     },
@@ -1891,7 +1891,7 @@
       "approvedBadge": "AgentEval 已批准",
       "approve": "批准用于 AgentEval",
       "approveTitle": "批准 {name} 用于 AgentEval？",
-      "approveDescription": "将在只追加审批台账中登记当前精确版本与包摘要（D-144 #31）。仅用于租户 AgentEval，不会放开 RuntimeVerification；如插件重新同步导致摘要变更，须重新审批。",
+      "approveDescription": "将在只追加审批台账中登记当前精确版本与包摘要。仅用于租户评测运行，不会放开 Runtime 验证；如插件重新同步导致摘要变更，须重新审批。",
       "tosAck": "我已评估并确认由本租户承担该插件用于 AgentEval 时的上游条款（ToS）与数据合规责任",
       "approveConfirm": "确认批准",
       "approvedToast": "已批准用于 AgentEval（审批 ID：{id}）",

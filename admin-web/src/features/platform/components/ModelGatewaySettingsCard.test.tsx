@@ -75,7 +75,7 @@ it("toggles tenant subscription plugin approval delegation gate", async () => {
     .mockImplementation(async ({ body }) => ({ ...DEFAULTS, ...body }));
   setup();
   const toggle = await screen.findByRole("switch", {
-    name: "允许租户管理员自主批准社区订阅认证插件（D-144）",
+    name: "允许租户管理员自主批准社区订阅认证插件",
   });
   expect(toggle).not.toBeChecked();
   await user.click(toggle);

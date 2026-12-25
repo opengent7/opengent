@@ -1,4 +1,4 @@
-import { SparklesIcon } from "~/components/icons";
+import { SearchIcon } from "~/components/icons";
 import type { MouseEvent } from "react";
 import { useTranslation } from "react-i18next";
 
@@ -94,7 +94,7 @@ export function ProviderBaseUrlSection({
             {detectPending ? (
               <Spinner data-icon="inline-start" />
             ) : (
-              <SparklesIcon data-icon="inline-start" />
+              <SearchIcon data-icon="inline-start" />
             )}
             {detectPending
               ? t("modelGateway:providerEditor.detecting")

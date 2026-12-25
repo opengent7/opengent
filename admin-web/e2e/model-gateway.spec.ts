@@ -815,7 +815,7 @@ test.describe("model usage", () => {
       "Token 合计",
       "缓存命中率",
       "平均耗时",
-      "估算费用（USD）内部估算",
+      "估算费用（USD）",
       "未计价请求",
     ]);
     await expect(totals.locator("[data-slot=card-content]")).toHaveText([
@@ -827,6 +827,7 @@ test.describe("model usage", () => {
       /US\$2\.10?|\$2\.10?/,
       "7",
     ]);
+    await totals.getByRole("button", { name: "查看说明" }).click();
     await expect(page.getByText(/不用于结算/)).toBeVisible();
     await expect(page.getByRole("columnheader", { name: "估算费用（USD）" })).toBeVisible();
     await expect
@@ -856,12 +857,12 @@ test.describe("model usage", () => {
       "Token 合计",
       "缓存命中率",
       "平均耗时",
-      "估算费用（USD）内部估算",
+      "估算费用（USD）",
       "未计价请求",
     ]);
     await expect(page.getByRole("columnheader", { name: /估算费用/ })).toBeVisible();
     await expect(totals.getByText("未计价请求", { exact: true })).toBeVisible();
-    await expect(page.getByText("内部估算", { exact: true })).toBeVisible();
+    await expect(totals.getByRole("button", { name: "查看说明" })).toBeVisible();
     expect(gw.llmRequests.length).toBeGreaterThan(0);
     expect(state.usageRequests).toEqual([]);
   });

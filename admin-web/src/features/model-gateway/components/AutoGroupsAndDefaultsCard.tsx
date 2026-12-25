@@ -1,6 +1,6 @@
 import type { components } from "@opengent/sdk";
 import { useQuery } from "@tanstack/react-query";
-import { RefreshCwIcon, SparklesIcon } from "~/components/icons";
+import { RefreshCwIcon, RouteIcon } from "~/components/icons";
 import { useState } from "react";
 import { useTranslation } from "react-i18next";
 
@@ -158,7 +158,7 @@ function AutoGroupsAndDefaultsInner({
     >
       <div className="flex flex-wrap items-center justify-between gap-3">
         <div className="flex items-start gap-2.5">
-          <SparklesIcon className="mt-0.5 size-4 shrink-0 text-primary" />
+          <RouteIcon className="mt-0.5 size-4 shrink-0 text-primary" />
           <div className="flex flex-col gap-0.5">
             <div className="flex flex-wrap items-center gap-2.5">
               <span className="text-sm font-medium">{t("modelGateway:autoGroups.title")}</span>

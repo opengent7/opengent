@@ -227,7 +227,10 @@ describe("PlatformOverviewPage", () => {
 
     expect(await screen.findByText("1 个正常，1 个已暂停")).toBeVisible();
     expect(await screen.findByText("3 个活跃项目，10 / 12 位用户")).toBeVisible();
-    expect(await screen.findByText("运行 3，休眠 2，停止 1")).toBeVisible();
+    const stateSummary = await screen.findByLabelText("全平台实例状态分布");
+    expect(stateSummary).toHaveTextContent(/运行中\s*3/);
+    expect(stateSummary).toHaveTextContent(/已休眠\s*2/);
+    expect(stateSummary).toHaveTextContent(/已停止\s*1/);
     expect(await screen.findByText("6 vCPU")).toBeVisible();
 
     expect(await screen.findByText("租户 Globex 已暂停")).toBeVisible();
@@ -249,5 +252,58 @@ describe("PlatformOverviewPage", () => {
 
     expect(listPlatformProjects).not.toHaveBeenCalled();
     expect(listPlatformUsers).not.toHaveBeenCalled();
+  });
+
+  it("shows failed and other instance states, distinguishes zero instances, and omits empty hint on overview error", async () => {
+    setupPlatformOverviewMocks();
+    vi.spyOn(api.platform, "getOverview").mockResolvedValueOnce({
+      counts: {
+        tenants_total: 1,
+        tenants_active: 1,
+        tenants_suspended: 0,
+        tenants_deleting: 0,
+        signup_requests_pending: 0,
+        projects_total: 1,
+        projects_active: 1,
+        users_total: 1,
+        users_active: 1,
+      },
+      instances: {
+        total: 5,
+        by_state: { failed: 1, unavailable: 1, creating: 3 },
+        running_cpu_millis: 0,
+        running_memory_bytes: 0,
+      },
+      targets: {
+        tenant_targets_total: 1,
+        tenant_targets_ready: 1,
+        tenant_nodes_total: 1,
+        tenant_nodes_ready: 1,
+        pool_targets_total: 0,
+        pool_targets_ready: 0,
+        pool_nodes_total: 0,
+        pool_nodes_ready: 0,
+      },
+      image_builds: { active: 0, failed_24h: 0 },
+      daily: [],
+      top_tenants: [],
+      system_status: { status: "ok", checked_at: "2026-12-01T10:00:00Z", items: [] },
+    } as never);
+    renderPlatformOverview();
+
+    const stateSummary = await screen.findByLabelText("全平台实例状态分布");
+    expect(stateSummary).toHaveTextContent(/失败 \/ 不可用\s*2/);
+    expect(stateSummary).toHaveTextContent(/其他\s*3/);
+    expect(screen.queryByText("全平台还没有实例。")).toBeNull();
+
+    cleanup();
+    vi.restoreAllMocks();
+    setupPlatformOverviewMocks();
+    vi.spyOn(api.platform, "getOverview").mockRejectedValueOnce(new Error("overview failed"));
+    renderPlatformOverview();
+
+    expect((await screen.findAllByRole("alert")).length).toBeGreaterThanOrEqual(1);
+    expect(screen.queryByText("全平台还没有实例。")).toBeNull();
+    expect(screen.queryByLabelText("全平台实例状态分布")).toBeNull();
   });
 });

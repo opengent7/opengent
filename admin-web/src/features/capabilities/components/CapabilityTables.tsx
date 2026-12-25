@@ -22,6 +22,7 @@ import { api } from "~/api/client";
 import { errorMessage, errorRequestId } from "~/api/errors";
 import { DataTable } from "~/components/DataTable";
 import { StatusBadge } from "~/components/StatusBadge";
+import { VendorLogo } from "~/components/VendorLogo";
 import { Badge } from "~/components/ui/badge";
 import { Button } from "~/components/ui/button";
 import {
@@ -86,11 +87,12 @@ function agentsColumn<T extends { applicable_agents: string[] }>(
       row.original.applicable_agents.length === 0 ? (
         <span className="text-muted-foreground">{t("capabilities:allAgents")}</span>
       ) : (
-        <div className="flex flex-wrap gap-1">
+        <div className="flex flex-wrap items-center gap-x-2.5 gap-y-1 text-xs text-muted-foreground">
           {row.original.applicable_agents.map((a) => (
-            <Badge key={a} variant="outline">
-              {t(`capabilities:agents.${a}`, a)}
-            </Badge>
+            <span key={a} className="inline-flex items-center gap-1 text-foreground">
+              <VendorLogo vendor={a} className="text-muted-foreground" />
+              <span>{t(`capabilities:agents.${a}`, a)}</span>
+            </span>
           ))}
         </div>
       ),
@@ -172,15 +174,9 @@ export function SkillsTable({ tenant, projectId }: CapabilityTableProps) {
         row.original.current_version > 0 ? (
           <div className="flex flex-wrap items-center gap-1.5">
             <span className="tabular-nums">v{row.original.current_version}</span>
-            {row.original.scan_status && row.original.scan_status !== "pending" ? (
+            {row.original.scan_status === "high" || row.original.scan_status === "warn" ? (
               <Badge
-                variant={
-                  row.original.scan_status === "high"
-                    ? "destructive"
-                    : row.original.scan_status === "warn"
-                      ? "outline"
-                      : "secondary"
-                }
+                variant={row.original.scan_status === "high" ? "destructive" : "outline"}
                 className="cursor-pointer text-xs hover:opacity-80 focus-visible:ring-2 focus-visible:ring-ring"
                 render={<button type="button" onClick={() => setHistory(row.original)} />}
               >

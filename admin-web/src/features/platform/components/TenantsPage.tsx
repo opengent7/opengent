@@ -248,6 +248,11 @@ export function TenantsPage({ search }: TenantsPageProps) {
         error={query.error}
         onRetry={() => void query.refetch()}
         getRowId={(x) => x.id}
+        isRowClickable={(row) => row.status !== "deleting"}
+        onRowClick={(row) => {
+          if (row.status === "deleting") return;
+          void navigate({ to: "/t/$tenantSlug", params: { tenantSlug: row.slug } });
+        }}
         pagination={pagination}
         toolbar={
           <>

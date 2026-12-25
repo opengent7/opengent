@@ -64,7 +64,7 @@ export function AppShell() {
             <div
               role="progressbar"
               aria-label={t("status.loading")}
-              className="pointer-events-none absolute inset-x-0 top-14 z-20 h-0.5 animate-pulse bg-primary"
+              className="pointer-events-none absolute inset-x-0 top-14 z-20 h-0.5 bg-primary/60"
             />
           ) : null}
           <TenantViewBanner />

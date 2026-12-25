@@ -78,7 +78,7 @@ it("tells Sub2API admins to turn on allow_messages_dispatch and New API admins t
   expect(list).toHaveTextContent("allow_messages_dispatch");
   expect(list).toHaveTextContent("只对 Messages 客户端冷却 30 分钟");
   expect(list).toHaveTextContent("按需部署");
-  expect(list).toHaveTextContent("ops_system_logs");
+  expect(list).toHaveTextContent("系统日志表");
   s2a.unmount();
 
   renderNotice("new-api");
