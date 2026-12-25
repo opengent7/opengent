@@ -18,6 +18,7 @@ const (
 	loopDistinct  = 24
 	unitMost      = 4096
 	unitKept      = 256
+	curBufMax     = unitMost * 2
 	pendingMost   = 1 << 20
 	pendingRetain = 64 << 10
 	runOnUnits    = 2
@@ -34,7 +35,6 @@ var (
 
 type Guard struct {
 	pending  []byte
-	scan     int
 	unescBuf [512]byte
 	think    unitRun
 	text     unitRun
@@ -46,10 +46,22 @@ func New() *Guard { return &Guard{} }
 
 func (g *Guard) Tripped() bool { return g.tripped }
 
-func (g *Guard) clearOnTrip() {
+func (g *Guard) clearPending() {
 	clear(g.pending[:cap(g.pending)])
 	g.pending = nil
-	g.scan = 0
+}
+
+func (g *Guard) releasePending() {
+	if cap(g.pending) > pendingRetain {
+		g.clearPending()
+		return
+	}
+	clear(g.pending)
+	g.pending = g.pending[:0]
+}
+
+func (g *Guard) clearOnTrip() {
+	g.clearPending()
 	clear(g.unescBuf[:])
 	g.think.cur.Clear()
 	g.text.cur.Clear()
@@ -199,86 +211,91 @@ func (g *Guard) feedTextBytes(b []byte) bool {
 	return g.tripped
 }
 
-func (g *Guard) FeedSSE(b []byte) bool {
-	if g.tripped || len(b) == 0 {
-		return g.tripped
+func (g *Guard) appendPending(part []byte) {
+	if len(part) == 0 {
+		return
 	}
-	if len(g.pending) == 0 {
-		off := 0
-		for off < len(b) {
-			i := bytes.IndexByte(b[off:], '\n')
-			if i < 0 {
+	if len(g.pending) > pendingMost || len(part) > pendingMost || len(part) > pendingMost-len(g.pending) {
+		g.clearPending()
+		return
+	}
+	need := len(g.pending) + len(part)
+	if need < len(g.pending) || need > pendingMost {
+		g.clearPending()
+		return
+	}
+	if need > cap(g.pending) {
+		old := g.pending
+		newCap := 256
+		for newCap < need {
+			if newCap >= pendingMost/2 {
+				newCap = pendingMost
 				break
 			}
-			line := b[off : off+i]
-			if len(line) > 0 && line[len(line)-1] == '\r' {
-				line = line[:len(line)-1]
-			}
-			off += i + 1
-			if g.feedSSELine(line) {
-				g.clearOnTrip()
-				return true
-			}
+			newCap *= 2
 		}
-		if off < len(b) {
-			rem := b[off:]
-			if len(rem) <= pendingMost {
-				g.pending = append(g.pending[:0], rem...)
-				g.scan = len(g.pending)
-			}
+		if newCap < len(old) || newCap > pendingMost {
+			g.clearPending()
+			return
 		}
-		return g.tripped
-	}
-
-	if len(g.pending)+len(b) > cap(g.pending) {
-		old := g.pending
-		newCap := max(cap(old)*2, 256, len(old)+len(b))
 		next := make([]byte, len(old), newCap)
 		copy(next, old)
 		clear(old[:cap(old)])
 		g.pending = next
 	}
-	g.pending = append(g.pending, b...)
-	off := 0
-	for off < len(g.pending) {
-		if g.scan < off || g.scan > len(g.pending) {
-			g.scan = off
-		}
-		i := bytes.IndexByte(g.pending[g.scan:], '\n')
+	g.pending = append(g.pending, part...)
+}
+
+func (g *Guard) FeedSSE(b []byte) bool {
+	if g.tripped || len(b) == 0 {
+		return g.tripped
+	}
+	if len(g.pending) > 0 {
+		i := bytes.IndexByte(b, '\n')
 		if i < 0 {
-			g.scan = len(g.pending)
+			g.appendPending(b)
+			return g.tripped
+		}
+		part := b[:i]
+		b = b[i+1:]
+		if len(g.pending) <= pendingMost && len(part) <= pendingMost-len(g.pending) {
+			g.appendPending(part)
+			line := g.pending
+			if len(line) > 0 && line[len(line)-1] == '\r' {
+				line = line[:len(line)-1]
+			}
+			tripped := g.feedSSELine(line)
+			g.releasePending()
+			if tripped {
+				g.clearOnTrip()
+				return true
+			}
+		} else {
+			g.clearPending()
+		}
+	}
+
+	off := 0
+	for off < len(b) {
+		i := bytes.IndexByte(b[off:], '\n')
+		if i < 0 {
 			break
 		}
-		term := g.scan + i
-		line := g.pending[off:term]
+		line := b[off : off+i]
 		if len(line) > 0 && line[len(line)-1] == '\r' {
 			line = line[:len(line)-1]
 		}
-		off = term + 1
-		g.scan = off
+		off += i + 1
 		if g.feedSSELine(line) {
 			g.clearOnTrip()
 			return true
 		}
 	}
-	if off == len(g.pending) {
-		clear(g.pending)
-		if cap(g.pending) > pendingRetain {
-			g.pending = nil
-		} else {
-			g.pending = g.pending[:0]
+	if off < len(b) {
+		rem := b[off:]
+		if len(rem) <= pendingMost {
+			g.appendPending(rem)
 		}
-		g.scan = 0
-	} else if off > 0 {
-		rem := copy(g.pending, g.pending[off:])
-		clear(g.pending[rem:])
-		g.pending = g.pending[:rem]
-		g.scan = rem
-	}
-	if len(g.pending) > pendingMost {
-		clear(g.pending)
-		g.pending = nil
-		g.scan = 0
 	}
 	return g.tripped
 }
@@ -567,11 +584,28 @@ type curBuf struct {
 func (b *curBuf) Len() int { return len(b.buf) }
 
 func (b *curBuf) grow(extra int) {
-	if len(b.buf)+extra <= cap(b.buf) {
+	if extra <= 0 || extra <= cap(b.buf)-len(b.buf) {
 		return
 	}
 	old := b.buf
-	newCap := max(cap(old)*2, 64, len(old)+extra)
+	if len(old) > curBufMax || extra > curBufMax || extra > curBufMax-len(old) {
+		panic("loopguard: curBuf capacity limit exceeded")
+	}
+	need := len(old) + extra
+	if need < len(old) || need > curBufMax {
+		panic("loopguard: curBuf capacity limit exceeded")
+	}
+	newCap := 64
+	for newCap < need {
+		if newCap >= curBufMax/2 {
+			newCap = curBufMax
+			break
+		}
+		newCap *= 2
+	}
+	if newCap < len(old) || newCap > curBufMax {
+		panic("loopguard: curBuf capacity limit exceeded")
+	}
 	next := make([]byte, len(old), newCap)
 	copy(next, old)
 	clear(old[:cap(old)])
@@ -579,7 +613,7 @@ func (b *curBuf) grow(extra int) {
 }
 
 func (b *curBuf) appendByte(c byte) {
-	if len(b.buf)+1 > cap(b.buf) {
+	if len(b.buf) >= cap(b.buf) {
 		b.grow(1)
 	}
 	b.buf = append(b.buf, c)
@@ -590,7 +624,7 @@ func (b *curBuf) appendRune(r rune) {
 		b.appendByte(byte(r))
 		return
 	}
-	if len(b.buf)+utf8.UTFMax > cap(b.buf) {
+	if cap(b.buf)-len(b.buf) < utf8.UTFMax {
 		b.grow(utf8.UTFMax)
 	}
 	b.buf = utf8.AppendRune(b.buf, r)
@@ -599,12 +633,12 @@ func (b *curBuf) appendRune(r rune) {
 func (b *curBuf) Bytes() []byte { return b.buf }
 
 func (b *curBuf) Reset() {
-	clear(b.buf)
-	if cap(b.buf) > unitMost*2 {
-		b.buf = nil
-	} else {
-		b.buf = b.buf[:0]
+	if cap(b.buf) > curBufMax {
+		b.Clear()
+		return
 	}
+	clear(b.buf)
+	b.buf = b.buf[:0]
 }
 
 func (b *curBuf) Clear() {
