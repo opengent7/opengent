@@ -307,10 +307,10 @@ describe("DataTable states", () => {
     await user.click(screen.getByRole("checkbox", { name: "Select Alice" }));
     expect(onRowClick).toHaveBeenCalledTimes(1);
 
-    for (const mod of ["{Control>}", "{Meta>}", "{Shift>}", "{Alt>}"] as const) {
-      await user.keyboard(mod);
+    for (const key of ["Control", "Meta", "Shift", "Alt"] as const) {
+      await user.keyboard(`{${key}>}`);
       await user.click(screen.getByText("Admin"));
-      await user.keyboard(mod.replace(">", "").replace("{", "{/"));
+      await user.keyboard(`{/${key}}`);
     }
     expect(onRowClick).toHaveBeenCalledTimes(1);
 
