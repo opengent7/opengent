@@ -298,7 +298,7 @@ func TestExportTenantDataRouterFinalEOCDWriteFailureAbortsWithoutJSON(t *testing
 			db.mu.Unlock()
 			ctx := t.Context()
 			if withServer {
-				ctx = context.WithValue(ctx, http.ServerContextKey, &http.Server{})
+				ctx = context.WithValue(ctx, http.ServerContextKey, &http.Server{ReadHeaderTimeout: time.Second})
 			}
 			req := httptest.NewRequestWithContext(ctx, http.MethodGet, BaseURL+"/tenants/acme/export", nil)
 			req.Header.Set("Authorization", "Bearer test-token")
