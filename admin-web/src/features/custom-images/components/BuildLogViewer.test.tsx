@@ -37,19 +37,51 @@ function sseStream() {
   };
 }
 
+function eofSseResponse(): Response {
+  const enc = new TextEncoder();
+  const body = new ReadableStream<Uint8Array>({
+    start(c) {
+      c.enqueue(enc.encode(": keepalive\n\n"));
+      c.close();
+    },
+  });
+  return new Response(body, { status: 200, headers: { "Content-Type": "text/event-stream" } });
+}
+
+function setDocumentHidden(hidden: boolean) {
+  Object.defineProperty(document, "hidden", { configurable: true, value: hidden });
+  Object.defineProperty(document, "visibilityState", {
+    configurable: true,
+    value: hidden ? "hidden" : "visible",
+  });
+  document.dispatchEvent(new Event("visibilitychange"));
+}
+
+function setNavigatorOnline(online: boolean) {
+  Object.defineProperty(navigator, "onLine", { configurable: true, value: online });
+  window.dispatchEvent(new Event(online ? "online" : "offline"));
+}
+
 const logArea = () => screen.getByRole("log", { name: "构建日志" });
 
 let scrollHeight = 0;
 
 beforeEach(() => {
   scrollHeight = 0;
+  setDocumentHidden(false);
+  setNavigatorOnline(true);
   Object.defineProperty(HTMLElement.prototype, "scrollHeight", {
     configurable: true,
     get: () => scrollHeight,
   });
 });
 
-afterEach(() => vi.restoreAllMocks());
+afterEach(() => {
+  vi.useRealTimers();
+  vi.restoreAllMocks();
+  setDocumentHidden(false);
+  setNavigatorOnline(true);
+});
 
 it("reads finished logs page by page without opening a stream", async () => {
   const first = Array.from({ length: 64 }, (_, i) => ({ seq: i, text: `line ${i}\n` }));
@@ -156,4 +188,164 @@ it("scrolls to the newest output only while auto-scroll is on", async () => {
   act(() => s.log({ seq: 2, text: "even more\n" }));
   await waitFor(() => expect(logArea()).toHaveTextContent("even more"));
   expect(logArea().scrollTop).toBe(500);
+});
+
+it("virtualizes large logs while downloading the full log and deferring revokeObjectURL", async () => {
+  const user = userEvent.setup();
+  const totalLines = 500;
+  const items = Array.from({ length: totalLines }, (_, i) => ({
+    seq: i,
+    text: `build line ${i}\n`,
+  }));
+  vi.spyOn(api.customImages, "getBuildLogs").mockImplementation(async (args) => {
+    const after = args?.query?.after_seq ?? -1;
+    const limit = args?.query?.limit ?? 64;
+    const slice = items.slice(after + 1, after + 1 + limit);
+    return page(slice, after + 1 + slice.length >= items.length, "succeeded");
+  });
+
+  let capturedBlob: Blob | null = null;
+  const createUrl = vi.spyOn(URL, "createObjectURL").mockImplementation((blob) => {
+    capturedBlob = blob as Blob;
+    return "blob:mock-log";
+  });
+  const revokeUrl = vi.spyOn(URL, "revokeObjectURL").mockImplementation(() => {});
+  const clickSpy = vi.spyOn(HTMLAnchorElement.prototype, "click").mockImplementation(() => {});
+  const timeoutSpy = vi.spyOn(window, "setTimeout");
+
+  render(<BuildLogViewer tenant="acme" buildId="cib_big" />);
+  expect(await screen.findByText("已结束")).toBeVisible();
+
+  const rendered = logArea().textContent ?? "";
+  expect(rendered).toContain("build line 499\n");
+  expect(rendered).not.toContain("build line 0\n");
+
+  timeoutSpy.mockClear();
+  await user.click(screen.getByRole("button", { name: "下载" }));
+  expect(createUrl).toHaveBeenCalledTimes(1);
+  expect(clickSpy).toHaveBeenCalledTimes(1);
+  expect(revokeUrl).not.toHaveBeenCalled();
+  expect(timeoutSpy).toHaveBeenCalledWith(expect.any(Function), 1000);
+  expect(capturedBlob).not.toBeNull();
+  const downloaded = await capturedBlob!.text();
+  expect(downloaded).toBe(items.map((c) => c.text).join(""));
+
+  const revokeCb = timeoutSpy.mock.calls.find(([, ms]) => ms === 1000)?.[0] as
+    | (() => void)
+    | undefined;
+  expect(revokeCb).toBeDefined();
+  revokeCb!();
+  expect(revokeUrl).toHaveBeenCalledWith("blob:mock-log");
+});
+
+it("backs off exponentially on immediate-EOF 200 SSE responses", async () => {
+  vi.useFakeTimers();
+  vi.spyOn(Math, "random").mockReturnValue(0.5);
+  vi.spyOn(api.customImages, "getBuildLogs").mockResolvedValue(page([], false));
+  const get = vi
+    .spyOn(api.raw, "GET")
+    .mockImplementation(async () => ({ response: eofSseResponse() }) as never);
+
+  const { unmount } = render(<BuildLogViewer tenant="acme" buildId="cib_eof" />);
+
+  await act(async () => {
+    await vi.advanceTimersByTimeAsync(100);
+  });
+  expect(get).toHaveBeenCalledTimes(1);
+
+  await act(async () => {
+    await vi.advanceTimersByTimeAsync(500);
+  });
+  expect(get).toHaveBeenCalledTimes(2);
+
+  await act(async () => {
+    await vi.advanceTimersByTimeAsync(500);
+  });
+  expect(get).toHaveBeenCalledTimes(2);
+
+  await act(async () => {
+    await vi.advanceTimersByTimeAsync(500);
+  });
+  expect(get).toHaveBeenCalledTimes(3);
+
+  await act(async () => {
+    await vi.advanceTimersByTimeAsync(1_500);
+  });
+  expect(get).toHaveBeenCalledTimes(3);
+
+  await act(async () => {
+    await vi.advanceTimersByTimeAsync(600);
+  });
+  expect(get).toHaveBeenCalledTimes(4);
+
+  unmount();
+});
+
+it("pauses SSE reconnects while hidden or offline and resumes immediately on active", async () => {
+  vi.useFakeTimers();
+  vi.spyOn(Math, "random").mockReturnValue(0.5);
+  vi.spyOn(api.customImages, "getBuildLogs").mockResolvedValue(page([], false));
+  const get = vi
+    .spyOn(api.raw, "GET")
+    .mockImplementation(async () => ({ response: eofSseResponse() }) as never);
+
+  const { unmount } = render(<BuildLogViewer tenant="acme" buildId="cib_pause" />);
+
+  await act(async () => {
+    await vi.advanceTimersByTimeAsync(50);
+  });
+  expect(get).toHaveBeenCalledTimes(1);
+
+  act(() => setDocumentHidden(true));
+  await act(async () => {
+    await vi.advanceTimersByTimeAsync(30_000);
+  });
+  expect(get).toHaveBeenCalledTimes(1);
+
+  act(() => setDocumentHidden(false));
+  await act(async () => {
+    await vi.advanceTimersByTimeAsync(50);
+  });
+  expect(get).toHaveBeenCalledTimes(2);
+
+  act(() => setNavigatorOnline(false));
+  await act(async () => {
+    await vi.advanceTimersByTimeAsync(30_000);
+  });
+  expect(get).toHaveBeenCalledTimes(2);
+
+  act(() => setNavigatorOnline(true));
+  await act(async () => {
+    await vi.advanceTimersByTimeAsync(50);
+  });
+  expect(get).toHaveBeenCalledTimes(3);
+
+  unmount();
+});
+
+it("does not amplify SSE 503 errors with SDK retries", async () => {
+  vi.useFakeTimers();
+  vi.spyOn(Math, "random").mockReturnValue(0.5);
+  vi.spyOn(api.customImages, "getBuildLogs").mockResolvedValue(page([], false));
+  const fetchSpy = vi.spyOn(globalThis, "fetch").mockImplementation(
+    async () =>
+      new Response(JSON.stringify({ error: { code: "UNAVAILABLE", message: "down" } }), {
+        status: 503,
+        headers: { "Content-Type": "application/json" },
+      }),
+  );
+
+  const { unmount } = render(<BuildLogViewer tenant="acme" buildId="cib_503" />);
+
+  await act(async () => {
+    await vi.advanceTimersByTimeAsync(100);
+  });
+  expect(fetchSpy).toHaveBeenCalledTimes(1);
+
+  await act(async () => {
+    await vi.advanceTimersByTimeAsync(450);
+  });
+  expect(fetchSpy).toHaveBeenCalledTimes(2);
+
+  unmount();
 });
