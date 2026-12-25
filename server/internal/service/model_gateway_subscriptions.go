@@ -328,6 +328,7 @@ func (s *ModelGatewayService) StartDeviceSignin(ctx context.Context, providerID 
 	}); err != nil {
 		return nil, err
 	}
+	notifyModelGatewayConfigChanged(tenantID)
 	return out, nil
 }
 
@@ -809,6 +810,7 @@ func (s *ModelGatewayService) refreshAccountUsageInternal(ctx context.Context, t
 	}); err != nil {
 		return nil, err
 	}
+	notifyModelGatewayConfigChanged(tenantID)
 	return out, nil
 }
 
@@ -915,6 +917,9 @@ func (s *ModelGatewayService) refreshSubscriptionAccountTokenInternal(ctx contex
 		outJSON = resp.CredentialJSON
 		return nil
 	})
+	if err == nil {
+		notifyModelGatewayConfigChanged(tenantID)
+	}
 	if err == nil && revokedErr != nil {
 		err = revokedErr
 	}
@@ -932,7 +937,7 @@ func (s *ModelGatewayService) refreshSubscriptionAccountTokenInternal(ctx contex
 }
 
 func (s *ModelGatewayService) markSubscriptionAccountError(ctx context.Context, tenantID, providerID, accountID, errorCode string) error {
-	return s.store.WithScope(ctx, store.Scope{TenantID: tenantID}, func(q *sqlc.Queries) error {
+	err := s.store.WithScope(ctx, store.Scope{TenantID: tenantID}, func(q *sqlc.Queries) error {
 		if _, err := q.MarkSubscriptionAccountError(ctx, sqlc.MarkSubscriptionAccountErrorParams{
 			TenantID:  tenantID,
 			ID:        accountID,
@@ -950,6 +955,10 @@ func (s *ModelGatewayService) markSubscriptionAccountError(ctx context.Context, 
 			Params:       map[string]any{"provider_id": providerID, "error_code": errorCode},
 		})
 	})
+	if err == nil {
+		notifyModelGatewayConfigChanged(tenantID)
+	}
+	return err
 }
 
 func (s *ModelGatewayService) bestEffortRevokeAccountToken(ctx context.Context, tenantID, upstreamProvider, accountID string, tokenVersion int64, secretID string) {

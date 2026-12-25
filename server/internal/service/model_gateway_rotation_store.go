@@ -89,7 +89,7 @@ func (s *CredentialService) UpdateManagedRef(ctx context.Context, tenantID strin
 }
 
 func (s *CredentialService) StoreRotatedKey(ctx context.Context, tenantID string, state gateway.KeyRotationState, newRef, oldRef gateway.ManagedRef, oldKey, key string) error {
-	return s.store.WithScope(ctx, store.Scope{TenantID: tenantID}, func(q *sqlc.Queries) error {
+	err := s.store.WithScope(ctx, store.Scope{TenantID: tenantID}, func(q *sqlc.Queries) error {
 		cur, err := q.LockModelGatewayInferenceSecret(ctx, sqlc.LockModelGatewayInferenceSecretParams{TenantID: tenantID, ID: state.SecretID})
 		if errors.Is(err, pgx.ErrNoRows) {
 			return gateway.ErrRotationConflict
@@ -135,4 +135,9 @@ func (s *CredentialService) StoreRotatedKey(ctx context.Context, tenantID string
 		}
 		return nil
 	})
+	if err == nil {
+		s.InvalidateTenant(tenantID)
+		notifyModelGatewayConfigChanged(tenantID)
+	}
+	return err
 }

@@ -448,8 +448,12 @@ func (s *SecretService) Update(ctx context.Context, id string, in SecretInput) (
 	if err != nil {
 		return SecretView{}, err
 	}
-	var out SecretView
+	var (
+		out             SecretView
+		updatedTenantID string
+	)
 	err = s.withAccessTx(ctx, func(q *sqlc.Queries, tx pgx.Tx, a secretAccess) error {
+		updatedTenantID = a.tenantID
 		cur, err := q.GetSecretForUpdate(ctx, sqlc.GetSecretForUpdateParams{TenantID: a.tenantID, ID: id})
 		if errors.Is(err, pgx.ErrNoRows) || (err == nil && !a.visible(cur)) {
 			return errs.NotFound("secret")
@@ -564,6 +568,9 @@ func (s *SecretService) Update(ctx context.Context, id string, in SecretInput) (
 	if err != nil {
 		return SecretView{}, fmt.Errorf("update secret: %w", err)
 	}
+	if updatedTenantID != "" {
+		notifyModelGatewayConfigChanged(updatedTenantID)
+	}
 	return out, nil
 }
 
@@ -599,7 +606,9 @@ func syncCapabilitySecret(ctx context.Context, q *sqlc.Queries, before, after sq
 }
 
 func (s *SecretService) Delete(ctx context.Context, id string) error {
+	var deletedTenantID string
 	err := s.withAccess(ctx, func(q *sqlc.Queries, a secretAccess) error {
+		deletedTenantID = a.tenantID
 		cur, err := q.GetSecretForUpdate(ctx, sqlc.GetSecretForUpdateParams{TenantID: a.tenantID, ID: id})
 		if errors.Is(err, pgx.ErrNoRows) || (err == nil && !a.visible(cur)) {
 			return errs.NotFound("secret")
@@ -636,6 +645,9 @@ func (s *SecretService) Delete(ctx context.Context, id string) error {
 	})
 	if err != nil {
 		return fmt.Errorf("delete secret: %w", err)
+	}
+	if deletedTenantID != "" {
+		notifyModelGatewayConfigChanged(deletedTenantID)
 	}
 	return nil
 }

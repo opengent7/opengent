@@ -736,6 +736,7 @@ func (s *TenantService) updateSettings(ctx context.Context, action string, param
 	if err != nil {
 		return nil, fmt.Errorf("%s %s: %w", action, sc.TenantID, err)
 	}
+	notifyModelGatewayConfigChanged(sc.TenantID)
 	return v, nil
 }
 

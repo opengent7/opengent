@@ -524,6 +524,7 @@ func newCredentialProxyWithDeps(cfg *config.Gateway, db *store.Store, ca *pki.CA
 		return nil, errors.New("the credential proxy requires the platform CA (tunnel.ca_cert_file / tunnel.ca_key_file)")
 	}
 	creds := service.NewCredentialService(db, box)
+	creds.SetClock(clk)
 	creds.SetAuditRecorder(audit.NewRecorder(clk))
 	llmUsage := service.NewLLMUsageService(db, logger.With("component", "llm-usage"))
 	mcpSSEKey, err := box.DeriveKey(gateway.MCPSSESecretLabel())

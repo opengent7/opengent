@@ -583,6 +583,14 @@ type Querier interface {
 	GetProject(ctx context.Context, arg GetProjectParams) (Project, error)
 	GetProjectCounts(ctx context.Context, arg GetProjectCountsParams) (GetProjectCountsRow, error)
 	GetProjectLLMBudget(ctx context.Context, arg GetProjectLLMBudgetParams) (ProjectLlmBudget, error)
+	// 混合小时汇总 + 原始尾部预算窗口：
+	// 1. 仅当 month_start 与 day_start 均按 UTC 整点对齐，且本租户已存在 llm_usage_hourly 行时启用小时汇总；
+	// 2. 水位线 watermark 取 (max(period_start) - 1h)、(date_trunc('hour', now(), 'UTC') - 2h) 与 date_trunc('hour', before, 'UTC')
+	//    三者的最小值（不低于 month_start），确保：
+	//    - 闭合 RollupTenant 重算边界与 MarkLateModelUsageHour 两小时门槛之间的窗口；
+	//    - 不包含 before 所在不完整小时的后续事件；
+	// 3. [month_start, watermark) 内的脏标记小时（llm_usage_rollup_marks）从小时汇总排除并回退到原始事件逐小时范围扫描，
+	//    保证零漏算、零重算且避免单个历史脏标记拉回整月扫描。
 	GetProjectLLMUsageBudgetWindow(ctx context.Context, arg GetProjectLLMUsageBudgetWindowParams) (GetProjectLLMUsageBudgetWindowRow, error)
 	GetProjectMemberRole(ctx context.Context, arg GetProjectMemberRoleParams) (string, error)
 	// 创建实例分享前对项目成员行加共享锁，与移除项目成员的 DELETE project_members 串行化，防止并发创建分享逃逸吊销。
@@ -697,6 +705,8 @@ type Querier interface {
 	InsertLLMAttemptUsage(ctx context.Context, arg InsertLLMAttemptUsageParams) (int64, error)
 	InsertMcpProxyRequest(ctx context.Context, arg InsertMcpProxyRequestParams) error
 	InsertModelRequest(ctx context.Context, arg InsertModelRequestParams) (int64, error)
+	// 单语句原子写入请求终态事件并在确实插入且落在两小时前时写入跨小时重算标记，避免重复与额外往返。
+	InsertModelRequestWithLateMark(ctx context.Context, arg InsertModelRequestWithLateMarkParams) (int64, error)
 	InsertModelUsageHourly(ctx context.Context, arg InsertModelUsageHourlyParams) error
 	// 小时级模型用量汇总批量写入：可空文本列以 '+' 前缀编码非空值、空串经 array_replace 转为 NULL，再经 substr 还原精确 NULL/空串语义。
 	InsertModelUsageHourlyBatch(ctx context.Context, arg InsertModelUsageHourlyBatchParams) error

@@ -181,8 +181,12 @@ func (s *ModelGatewayPolicyService) Create(ctx context.Context, in ModelGatewayP
 		return nil, fmt.Errorf("encode policy actions: %w", err)
 	}
 
-	var out *domain.ModelGatewayPolicy
+	var (
+		out             *domain.ModelGatewayPolicy
+		changedTenantID string
+	)
 	err = withGatewayAction(ctx, s.store, authz.ModelGatewayPolicyManage, func(q *sqlc.Queries, tenantID, userID string) error {
+		changedTenantID = tenantID
 		if err := q.LockTenantModelGatewayPolicies(ctx, tenantID); err != nil {
 			return fmt.Errorf("lock tenant model gateway policies: %w", err)
 		}
@@ -240,6 +244,9 @@ func (s *ModelGatewayPolicyService) Create(ctx context.Context, in ModelGatewayP
 		out = &p
 		return nil
 	})
+	if err == nil && changedTenantID != "" {
+		notifyModelGatewayConfigChanged(changedTenantID)
+	}
 	return out, err
 }
 
@@ -247,8 +254,12 @@ func (s *ModelGatewayPolicyService) Update(ctx context.Context, id string, in Mo
 	if !ids.Valid(ids.ModelGatewayPolicy, id) {
 		return nil, errs.NotFound("model_gateway_policy")
 	}
-	var out *domain.ModelGatewayPolicy
+	var (
+		out             *domain.ModelGatewayPolicy
+		changedTenantID string
+	)
 	err := withGatewayAction(ctx, s.store, authz.ModelGatewayPolicyManage, func(q *sqlc.Queries, tenantID, _ string) error {
+		changedTenantID = tenantID
 		existingRow, err := q.GetModelGatewayPolicyForUpdate(ctx, sqlc.GetModelGatewayPolicyForUpdateParams{
 			TenantID: tenantID,
 			ID:       id,
@@ -346,6 +357,9 @@ func (s *ModelGatewayPolicyService) Update(ctx context.Context, id string, in Mo
 		out = &p
 		return nil
 	})
+	if err == nil && changedTenantID != "" {
+		notifyModelGatewayConfigChanged(changedTenantID)
+	}
 	return out, err
 }
 
@@ -353,7 +367,9 @@ func (s *ModelGatewayPolicyService) Delete(ctx context.Context, id string) error
 	if !ids.Valid(ids.ModelGatewayPolicy, id) {
 		return errs.NotFound("model_gateway_policy")
 	}
-	return withGatewayAction(ctx, s.store, authz.ModelGatewayPolicyManage, func(q *sqlc.Queries, tenantID, _ string) error {
+	var changedTenantID string
+	err := withGatewayAction(ctx, s.store, authz.ModelGatewayPolicyManage, func(q *sqlc.Queries, tenantID, _ string) error {
+		changedTenantID = tenantID
 		n, err := q.DeleteModelGatewayPolicy(ctx, sqlc.DeleteModelGatewayPolicyParams{
 			TenantID: tenantID,
 			ID:       id,
@@ -371,6 +387,10 @@ func (s *ModelGatewayPolicyService) Delete(ctx context.Context, id string) error
 			ResourceID:   id,
 		})
 	})
+	if err == nil && changedTenantID != "" {
+		notifyModelGatewayConfigChanged(changedTenantID)
+	}
+	return err
 }
 
 func (s *ModelGatewayPolicyService) Evaluate(ctx context.Context, in EvaluatePolicyInput) (EvaluatePolicyResult, error) {

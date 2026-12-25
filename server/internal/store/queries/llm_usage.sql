@@ -24,6 +24,44 @@ INSERT INTO llm_usage_events (
     sqlc.narg('client_protocol')
 ) ON CONFLICT (tenant_id, request_id) DO NOTHING;
 
+-- name: InsertModelRequestWithLateMark :execrows
+-- 单语句原子写入请求终态事件并在确实插入且落在两小时前时写入跨小时重算标记，避免重复与额外往返。
+WITH ins AS (
+    INSERT INTO llm_usage_events (
+        event_id, event_kind, request_id, attempt_id, tenant_id, project_id, user_id, instance_id, caller_kind, virtual_key_id, target_scope,
+        provider_id, route_group_id, revision_id, account_id, requested_model, served_model, backend_request_id,
+        input_tokens, output_tokens, cache_read_tokens, cache_write_tokens, cache_write_1h_tokens, reasoning_tokens, web_search_requests,
+        stop_reason, stream,
+        usage_status, status, error_class, method, protocol_path, status_code, latency_ms,
+        bytes_in, bytes_out, session_hash, system_bytes, tools_bytes, messages_bytes,
+        client_aborted, price_snapshot, cost_amount, cost_currency, cost_status, cost_source, occurred_at,
+        first_byte_ms, client_protocol
+    ) VALUES (
+        sqlc.arg('request_id'), 'request_terminal', sqlc.arg('request_id'), sqlc.narg('attempt_id'), sqlc.arg('tenant_id'), sqlc.arg('project_id'),
+        sqlc.arg('user_id'), sqlc.arg('instance_id'), sqlc.arg('caller_kind'), sqlc.narg('virtual_key_id'), sqlc.arg('target_scope'),
+        sqlc.narg('provider_id'),
+        sqlc.narg('route_group_id'), sqlc.narg('revision_id'), sqlc.narg('account_id'), sqlc.narg('requested_model'),
+        sqlc.narg('served_model'), sqlc.narg('backend_request_id'), sqlc.narg('input_tokens'), sqlc.narg('output_tokens'),
+        sqlc.narg('cache_read_tokens'), sqlc.narg('cache_write_tokens'), sqlc.narg('cache_write_1h_tokens'), sqlc.narg('reasoning_tokens'),
+        sqlc.narg('web_search_requests'), sqlc.narg('stop_reason'), sqlc.narg('stream'),
+        sqlc.arg('usage_status'), sqlc.arg('status'), sqlc.arg('error_class'), sqlc.arg('method'), sqlc.arg('protocol_path'),
+        sqlc.arg('status_code'), sqlc.arg('latency_ms'), sqlc.arg('bytes_in'), sqlc.arg('bytes_out'),
+        sqlc.narg('session_hash'), sqlc.narg('system_bytes'), sqlc.narg('tools_bytes'), sqlc.narg('messages_bytes'),
+        sqlc.arg('client_aborted'), sqlc.narg('price_snapshot'), sqlc.narg('cost_amount'), sqlc.narg('cost_currency'),
+        sqlc.narg('cost_status'), sqlc.narg('cost_source'), sqlc.arg('occurred_at'), sqlc.narg('first_byte_ms'),
+        sqlc.narg('client_protocol')
+    ) ON CONFLICT (tenant_id, request_id) DO NOTHING
+    RETURNING 1
+),
+mark AS (
+    INSERT INTO llm_usage_rollup_marks (tenant_id, period_start)
+    SELECT sqlc.arg('tenant_id'), date_trunc('hour', sqlc.arg('occurred_at')::timestamptz, 'UTC')
+    WHERE EXISTS (SELECT 1 FROM ins)
+      AND date_trunc('hour', sqlc.arg('occurred_at')::timestamptz, 'UTC') < now() - interval '2 hours'
+    ON CONFLICT (tenant_id, period_start) DO UPDATE SET updated_at = now()
+)
+SELECT 1 FROM ins;
+
 -- name: LatestModelUsageHour :one
 SELECT max(period_start)::timestamptz AS period_start FROM llm_usage_hourly WHERE tenant_id = $1;
 

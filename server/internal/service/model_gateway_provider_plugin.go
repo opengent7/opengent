@@ -550,6 +550,7 @@ func (s *ModelGatewayProviderPluginService) Install(ctx context.Context, in Inst
 	if err != nil {
 		return domain.MagpieProviderPlugin{}, fmt.Errorf("persist provider plugin: %w", err)
 	}
+	notifyModelGatewayConfigChanged(out.TenantID)
 	return out, nil
 }
 
@@ -643,6 +644,7 @@ func (s *ModelGatewayProviderPluginService) Sync(ctx context.Context, id string)
 	if err != nil {
 		return domain.MagpieProviderPlugin{}, fmt.Errorf("sync provider plugin %s: %w", id, err)
 	}
+	notifyModelGatewayConfigChanged(out.TenantID)
 	return out, nil
 }
 
@@ -698,6 +700,7 @@ func (s *ModelGatewayProviderPluginService) Update(ctx context.Context, id strin
 	if err != nil {
 		return domain.MagpieProviderPlugin{}, fmt.Errorf("update provider plugin %s: %w", id, err)
 	}
+	notifyModelGatewayConfigChanged(out.TenantID)
 	if optionsChanged && s.runtime != nil && out.Status != domain.ProviderPluginStatusDisabled {
 		if synced, serr := s.Sync(ctx, id); serr == nil {
 			return synced, nil
@@ -770,6 +773,9 @@ func (s *ModelGatewayProviderPluginService) Delete(ctx context.Context, id strin
 		})
 	}); err != nil {
 		return err
+	}
+	if evictTenantID != "" {
+		notifyModelGatewayConfigChanged(evictTenantID)
 	}
 	if evictTenantID != "" && evictSpec != "" {
 		if evictor, ok := s.runtime.(magpiePluginEvictor); ok && evictor != nil {
@@ -1087,8 +1093,12 @@ func (s *ModelGatewayProviderPluginService) persistPluginAccount(
 	}
 	defer clear(authJSON)
 	last4 := extractAuthLast4(authJSON)
-	var out *GatewayAccount
+	var (
+		out             *GatewayAccount
+		changedTenantID string
+	)
 	err = withGatewayAction(ctx, s.store, authz.ModelGatewayManage, func(q *sqlc.Queries, tid, uid string) error {
+		changedTenantID = tid
 		a, err := s.mg.insertAccountTx(ctx, q, tid, uid, providerID, label, authKind, string(authJSON), last4, domain.AccountStatusActive, "magpie-plugin:"+pluginID, domain.AccountLimits{})
 		if err != nil {
 			return err
@@ -1103,6 +1113,9 @@ func (s *ModelGatewayProviderPluginService) persistPluginAccount(
 	})
 	if err != nil {
 		return nil, err
+	}
+	if changedTenantID != "" {
+		notifyModelGatewayConfigChanged(changedTenantID)
 	}
 	return out, nil
 }

@@ -94,8 +94,12 @@ func (s *ModelGatewayPluginService) DisableTenantPlugin(ctx context.Context, id 
 }
 
 func (s *ModelGatewayPluginService) setTenantStatus(ctx context.Context, id, status, action string) (TenantGatewayPlugin, error) {
-	var out TenantGatewayPlugin
+	var (
+		out             TenantGatewayPlugin
+		changedTenantID string
+	)
 	err := withGatewayAction(ctx, s.store, authz.ModelGatewayManage, func(q *sqlc.Queries, tenantID, userID string) error {
+		changedTenantID = tenantID
 		plugin, err := q.LockModelGatewayPlugin(ctx, id)
 		if err != nil {
 			return notFoundOr(err, "model gateway plugin")
@@ -144,6 +148,9 @@ func (s *ModelGatewayPluginService) setTenantStatus(ctx context.Context, id, sta
 	})
 	if err != nil {
 		return TenantGatewayPlugin{}, fmt.Errorf("model gateway plugin %s: %w", id, err)
+	}
+	if changedTenantID != "" {
+		notifyModelGatewayConfigChanged(changedTenantID)
 	}
 	return out, nil
 }
@@ -238,6 +245,7 @@ func (s *ModelGatewayPluginService) setPlatformStatus(ctx context.Context, id, s
 	if err != nil {
 		return PlatformGatewayPlugin{}, fmt.Errorf("model gateway plugin %s: %w", id, err)
 	}
+	notifyModelGatewayConfigChanged("")
 	return out, nil
 }
 
@@ -292,6 +300,7 @@ func (s *ModelGatewayPluginService) SetPlatformPluginTenantDefault(ctx context.C
 	if err != nil {
 		return PlatformGatewayPlugin{}, fmt.Errorf("model gateway plugin %s: %w", id, err)
 	}
+	notifyModelGatewayConfigChanged("")
 	return out, nil
 }
 
@@ -340,6 +349,7 @@ func (s *ModelGatewayPluginService) SetPlatformPluginDedicatedManagement(ctx con
 	if err != nil {
 		return PlatformGatewayPlugin{}, fmt.Errorf("model gateway plugin %s: %w", id, err)
 	}
+	notifyModelGatewayConfigChanged("")
 	return out, nil
 }
 

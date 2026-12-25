@@ -103,6 +103,7 @@ func (s *ModelRouteGroupService) change(ctx context.Context, fn func(q *sqlc.Que
 }
 
 func (s *ModelRouteGroupService) changeConditional(ctx context.Context, fn func(q *sqlc.Queries, tenantID, userID string) (bool, error)) error {
+	var changedTenantID string
 	if err := withTenantTx(ctx, s.store, authz.RouteGroupManage, func(q *sqlc.Queries, tx pgx.Tx, sc store.Scope, _ authz.Principal) error {
 		if err := q.LockTenantModelRouteAutoGroups(ctx, sc.TenantID); err != nil {
 			return err
@@ -111,6 +112,7 @@ func (s *ModelRouteGroupService) changeConditional(ctx context.Context, fn func(
 		if err != nil {
 			return err
 		}
+		changedTenantID = sc.TenantID
 		if !needsSync || s.instanceSync == nil {
 			return nil
 		}
@@ -120,6 +122,9 @@ func (s *ModelRouteGroupService) changeConditional(ctx context.Context, fn func(
 			return fmt.Errorf("model route group: %w", errs.Wrap(errs.CodeUnavailable, "route group is busy; retry shortly", err))
 		}
 		return fmt.Errorf("model route group: %w", err)
+	}
+	if changedTenantID != "" {
+		notifyModelGatewayConfigChanged(changedTenantID)
 	}
 	return nil
 }

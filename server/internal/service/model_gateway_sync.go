@@ -314,6 +314,7 @@ func (s *ModelGatewayService) syncProvider(ctx context.Context, tenantID, id str
 	if err != nil {
 		return nil, err
 	}
+	notifyModelGatewayConfigChanged(tenantID)
 	if out != nil && len(out.Disabled) > 0 && s.autoGroups != nil {
 		reconcileCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 15*time.Second)
 		defer cancel()
