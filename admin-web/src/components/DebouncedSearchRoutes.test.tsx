@@ -48,6 +48,7 @@ it.each([
       getParentRoute: () => root,
       path: route === Instances ? "/t/$tenantSlug/instances" : "/platform/tenants",
       validateSearch: route.options.validateSearch,
+      loaderDeps: route.options.loaderDeps as never,
       component: route.options.component,
       beforeLoad: ({ location }) => (location.searchStr === "" ? pending : undefined),
     });

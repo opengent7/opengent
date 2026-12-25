@@ -328,4 +328,28 @@ describe("React Compiler bailout guard", () => {
 
     expect(findUnexpectedBailouts(bailouts, ALLOWED_BAILOUTS)).toEqual([]);
   }, 120_000);
+
+  it("memoizes react-hook-form errors and isSubmitting directly in compiled SignupPage", () => {
+    const adminReq = createRequire(path.join(ADMIN_WEB_DIR, "package.json"));
+    const rolldownBabelEntry = adminReq.resolve("@rolldown/plugin-babel");
+    const babelReq = createRequire(rolldownBabelEntry);
+    const babelCore = babelReq("@babel/core") as {
+      transformSync: (
+        source: string,
+        opts: Record<string, unknown>,
+      ) => { code?: string | null } | null;
+    };
+    const reactCompiler = adminReq("babel-plugin-react-compiler") as unknown;
+    const signupPath = path.join(SRC_DIR, "features/auth/components/SignupPage.tsx");
+    const res = babelCore.transformSync(fs.readFileSync(signupPath, "utf8"), {
+      filename: signupPath,
+      babelrc: false,
+      configFile: false,
+      parserOpts: { plugins: ["typescript", "jsx"] },
+      plugins: [reactCompiler],
+    });
+    const compiled = res?.code ?? "";
+    expect(compiled).toMatch(/!==\s*errors\b/);
+    expect(compiled).toMatch(/!==\s*isSubmitting\b/);
+  });
 });

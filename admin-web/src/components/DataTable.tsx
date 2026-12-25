@@ -211,9 +211,10 @@ export function DataTable<T>({
         setScrollMetrics({ scrollTop: scroller.scrollTop, viewportHeight });
       }
     };
-    const updateOverflow = (scrollLeft = scroller.scrollLeft) => {
-      lastScrollLeft = scrollLeft;
-      const next = scroller.scrollWidth - scroller.clientWidth - scrollLeft > 1;
+    const updateOverflow = (scrollLeft?: number) => {
+      const nextScrollLeft = scrollLeft ?? scroller.scrollLeft;
+      lastScrollLeft = nextScrollLeft;
+      const next = scroller.scrollWidth - scroller.clientWidth - nextScrollLeft > 1;
       if (next !== lastOverflow) {
         lastOverflow = next;
         setHasRightOverflow(next);
