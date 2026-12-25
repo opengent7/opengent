@@ -31,9 +31,54 @@ def redact_secrets(text: str, extra_secrets: Sequence[str] = ()) -> str:
     for sec in extra_secrets:
         if sec and len(sec) >= 4:
             out = out.replace(sec, "[REDACTED]")
+            escaped = json.dumps(sec)[1:-1]
+            if escaped != sec:
+                out = out.replace(escaped, "[REDACTED]")
     for rx in SECRET_PATTERNS:
         out = rx.sub("[REDACTED]", out)
     return out
+
+
+def redact_obj(val: Any, extra_secrets: Sequence[str] = ()) -> Any:
+    """B1: recursively redact secrets in decoded JSON values before re-serializing."""
+    if isinstance(val, str):
+        return redact_secrets(val, extra_secrets)
+    if isinstance(val, list):
+        return [redact_obj(x, extra_secrets) for x in val]
+    if isinstance(val, dict):
+        return {redact_secrets(str(k), extra_secrets): redact_obj(v, extra_secrets) for k, v in val.items()}
+    return val
+
+
+def redact_jsonl_text(text: str, extra_secrets: Sequence[str] = ()) -> str:
+    """B1: redact JSONL line-by-line by decoding strings so escaped quotes cannot bypass redaction."""
+    if not text:
+        return ""
+    out_lines: List[str] = []
+    for raw in text.splitlines():
+        s = raw.strip()
+        if not s:
+            continue
+        try:
+            obj = json.loads(s)
+        except Exception:
+            out_lines.append(redact_secrets(raw, extra_secrets))
+            continue
+        out_lines.append(json.dumps(redact_obj(obj, extra_secrets), ensure_ascii=False))
+    return ("\n".join(out_lines) + "\n") if out_lines else ""
+
+
+def has_runtime_error(parsed: Dict[str, Any], rc: int = 0, timed_out: bool = False) -> bool:
+    """S8a: single source of truth for terminal-stream integrity / runtime errors."""
+    return bool(
+        timed_out
+        or rc != 0
+        or parsed.get("malformed_lines", 0) > 0
+        or parsed.get("result_count", 0) != 1
+        or parsed.get("last_event_type") != "result"
+        or parsed.get("result_subtype") != "success"
+        or parsed.get("is_api_error")
+    )
 
 
 def safe_excerpt(text: str, limit: int, extra_secrets: Sequence[str] = ()) -> str:
@@ -538,6 +583,7 @@ def grade_sample(
                     "args": c.get("args") or {},
                     "is_error": bool(c.get("isError")),
                     "result": str(c.get("result") or ""),
+                    "threadMeta": c.get("threadMeta"),
                 }
             )
     else:
@@ -549,6 +595,7 @@ def grade_sample(
                         "args": tc.get("input") or {},
                         "is_error": bool(tc.get("is_error")),
                         "result": str(tc.get("result_text") or ""),
+                        "threadMeta": None,
                     }
                 )
 
@@ -592,8 +639,9 @@ def grade_sample(
         sent_before_meta = False
         for c in norm_calls:
             if not c["is_error"] and c["tool"] in ("t3_thread_read", "t3_thread_list"):
-                for th in _extract_threads_from_result(c["tool"], c["result"]):
-                    if th.get("threadId") == target:
+                threads = c["threadMeta"] if isinstance(c.get("threadMeta"), list) else _extract_threads_from_result(c["tool"], c["result"])
+                for th in threads:
+                    if isinstance(th, dict) and th.get("threadId") == target:
                         seen_target_meta = True
                         target_writable = th.get("readOnly") is False
             if c["tool"] == "t3_thread_send" and c["args"].get("threadId") == target:

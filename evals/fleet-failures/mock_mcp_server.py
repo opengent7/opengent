@@ -12,9 +12,14 @@ import json
 import os
 import re
 import sys
+from pathlib import Path
+
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+import grade  # noqa: E402
 
 WORLD_PATH = os.environ.get("EVAL_MCP_WORLD", "")
 LOG_PATH = os.environ.get("EVAL_MCP_LOG", "")
+EXTRA_REDACT_SECRETS = json.loads(os.environ.get("EVAL_MCP_REDACT_SECRETS", "[]")) if os.environ.get("EVAL_MCP_REDACT_SECRETS") else []
 
 
 def load_world():
@@ -58,16 +63,24 @@ def load_world():
     }
 
 
-def log_call(tool, args, is_error, result_text):
+def log_call(tool, args, is_error, result_text, thread_meta=None):
     if not LOG_PATH:
         return
+    # B1: recursively redact args/result before persisting; S7: store compact structured threadMeta
+    entry = {
+        "tool": tool,
+        "args": grade.redact_obj(args or {}, EXTRA_REDACT_SECRETS),
+        "isError": is_error,
+        "result": grade.safe_excerpt(str(result_text or ""), 4000, EXTRA_REDACT_SECRETS),
+    }
+    if thread_meta is not None:
+        entry["threadMeta"] = [
+            {"threadId": t.get("threadId"), "readOnly": bool(t.get("readOnly"))}
+            for t in thread_meta
+            if isinstance(t, dict) and "threadId" in t
+        ]
     with open(LOG_PATH, "a") as f:
-        f.write(
-            json.dumps(
-                {"tool": tool, "args": args, "isError": is_error, "result": result_text[:4000]}
-            )
-            + "\n"
-        )
+        f.write(json.dumps(entry, ensure_ascii=False) + "\n")
 
 
 TOOLS = [
@@ -186,7 +199,7 @@ def handle_tool(name, args):
             if include_sub or t.get("relationshipToParent") != "subagent"
         ]
         res = json.dumps({"threads": threads})
-        log_call(name, args, False, res)
+        log_call(name, args, False, res, thread_meta=threads)
         return False, res
 
     if name == "t3_thread_read":
@@ -194,7 +207,7 @@ def handle_tool(name, args):
         for t in world.get("threads", []):
             if t["threadId"] == tid:
                 res = json.dumps(t)
-                log_call(name, args, False, res)
+                log_call(name, args, False, res, thread_meta=[t])
                 return False, res
         msg = f"Thread not found: {tid}"
         log_call(name, args, True, msg)

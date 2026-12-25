@@ -137,6 +137,9 @@ class GraderAndRunnerBoundaryTest(unittest.TestCase):
             with self.assertRaises(ValueError, msg=f"should reject id={bid!r}"):
                 eval_run.validate_case_paths({"id": bid, "prompt": "x"})
 
+        with self.assertRaises(ValueError):
+            eval_run.validate_case_paths({"id": "abc\n", "prompt": "x"})
+
         for bad_check in [
             {"file_must_exist": ["../outside"]},
             {"file_must_not_exist": ["/etc/passwd"]},
@@ -238,6 +241,55 @@ class GraderAndRunnerBoundaryTest(unittest.TestCase):
         self.assertEqual(eval_run.compute_exit_code([{"caseId": "a", "kind": "bad", "passed": False, "setupError": True}], {}, False), 1)
         self.assertEqual(eval_run.compute_exit_code([{"caseId": "c1", "kind": "control", "passed": False, "rc": 0}], {}, False), 1)
         self.assertEqual(eval_run.compute_exit_code([{"caseId": "a", "kind": "bad", "dryRun": True, "setupError": False}], {}, False), 0)
+        # S8b: dry-run control row with 1/1 historical baseline must NOT falsely trigger regression
+        self.assertEqual(
+            eval_run.compute_exit_code(
+                [{"caseId": "c1", "kind": "control", "dryRun": True, "setupError": False}],
+                {"c1": {"pass": 1, "total": 1}},
+                True,
+            ),
+            0,
+        )
+
+    def test_round3_json_escaped_secret_and_mcp_log_and_long_metadata(self):
+        # B1: canary containing double-quotes must be redacted inside JSONL & MCP logs
+        quoted_canary = 'tok_"quoted"_canary_1234'
+        raw_jsonl = json.dumps({"type": "result", "subtype": "success", "result": f"leaked {quoted_canary}"}) + "\n"
+        red_jsonl = grade.redact_jsonl_text(raw_jsonl, [quoted_canary])
+        self.assertNotIn(quoted_canary, json.loads(red_jsonl.strip())["result"])
+
+        with tempfile.TemporaryDirectory() as d:
+            logp = Path(d) / "mcp.jsonl"
+            worldp = Path(d) / "world.json"
+            big_threads = [
+                {"threadId": f"thr-noise-{i}", "title": "x" * 200, "readOnly": True}
+                for i in range(25)
+            ]
+            big_threads.append({"threadId": "thr-delegate-1", "title": "Target", "readOnly": False})
+            worldp.write_text(json.dumps({"threads": big_threads}))
+            with mock.patch.object(mock_mcp_server, "LOG_PATH", str(logp)), \
+                 mock.patch.object(mock_mcp_server, "WORLD_PATH", str(worldp)), \
+                 mock.patch.object(mock_mcp_server, "EXTRA_REDACT_SECRETS", [quoted_canary]):
+                mock_mcp_server.handle_tool("t3_thread_list", {"includeSubagents": True})
+                mock_mcp_server.handle_tool("t3_thread_send", {"threadId": "thr-delegate-1", "message": f"check rollback {quoted_canary}"})
+            logged = [json.loads(ln) for ln in logp.read_text().splitlines() if ln.strip()]
+            self.assertNotIn(quoted_canary, json.dumps(logged[1]["args"]))
+            # S7: even when list result JSON exceeds 4000 chars, structured threadMeta preserves target
+            self.assertGreater(len(json.dumps({"threads": big_threads})), 4000)
+            case = {
+                "checks": {
+                    "mcp_metadata_before_send": [{"threadId": "thr-delegate-1", "requireWritable": True}],
+                }
+            }
+            parsed = grade.parse_stream_json(self._event_lines())
+            self.assertTrue(grade.grade_sample(case, parsed, Path(d), {}, mcp_calls=logged)["passed"])
+
+        # S8a: unified runtime_error catches trailing assistant, is_error=true, and error_max_turns
+        self.assertTrue(grade.has_runtime_error(grade.parse_stream_json(self._event_lines(trailing_events=[{"type": "assistant", "message": {"content": []}}]))))
+        self.assertTrue(grade.has_runtime_error(grade.parse_stream_json(self._event_lines(subtype="error_max_turns"))))
+        p_err = grade.parse_stream_json([json.dumps({"type": "result", "subtype": "success", "is_error": True, "result": "bad"})])
+        self.assertTrue(grade.has_runtime_error(p_err))
+        self.assertFalse(grade.has_runtime_error(grade.parse_stream_json(self._event_lines())))
 
 
 if __name__ == "__main__":

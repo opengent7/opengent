@@ -74,7 +74,7 @@ def load_cases(cases_dir: Path, filter_ids: Optional[List[str]] = None) -> List[
         with open(p, "r") as f:
             c = json.load(f)
         cid = c.get("id")
-        if not isinstance(cid, str) or not CASE_ID_RE.match(cid):
+        if not isinstance(cid, str) or not CASE_ID_RE.fullmatch(cid):
             raise SystemExit(f"Invalid case id {cid!r} in {p}")
         if cid in seen_ids:
             raise SystemExit(f"Duplicate case id {cid!r} in {p}")
@@ -128,7 +128,7 @@ def _copy_tree(src: Path, dst: Path):
 def validate_case_paths(case: Dict[str, Any]):
     """S5: validate case ID plus every fixture and check path before dry-run or execution."""
     cid = case.get("id")
-    if not isinstance(cid, str) or not CASE_ID_RE.match(cid):
+    if not isinstance(cid, str) or not CASE_ID_RE.fullmatch(cid):
         raise ValueError(f"invalid case id: {cid!r}")
     fixture = case.get("fixture") or {}
     fake_root = Path("/__eval_root__")
@@ -327,16 +327,20 @@ def build_workspace(
         mcp_log_path = ws / ".eval-mcp-log.jsonl"
         world_path.write_text(json.dumps(mcp_cfg.get("world") or {}))
         server_script = str(HERE / "mock_mcp_server.py")
+        mcp_env = {
+            "EVAL_MCP_WORLD": str(world_path),
+            "EVAL_MCP_LOG": str(mcp_log_path),
+        }
+        _, mcp_secrets = build_sanitized_env(case)
+        if mcp_secrets:
+            mcp_env["EVAL_MCP_REDACT_SECRETS"] = json.dumps(mcp_secrets)
         mcp_config = {
             "mcpServers": {
                 "t3-code": {
                     "type": "stdio",
                     "command": sys.executable,
                     "args": [server_script],
-                    "env": {
-                        "EVAL_MCP_WORLD": str(world_path),
-                        "EVAL_MCP_LOG": str(mcp_log_path),
-                    },
+                    "env": mcp_env,
                 }
             }
         }
@@ -487,11 +491,11 @@ def run_one(
 
         elapsed_s = round(time.time() - t0, 2)
 
-        # B1: always redact before persisting transcripts
+        # B1: decode JSONL and recursively redact every string value before persisting
         tdir = out_dir / "transcripts"
         tdir.mkdir(parents=True, exist_ok=True)
         transcript_path = safe_join(tdir, f"{cid}-s{sample_idx}.jsonl")
-        transcript_path.write_text(grade.redact_secrets(stdout_text, extra_secrets))
+        transcript_path.write_text(grade.redact_jsonl_text(stdout_text, extra_secrets))
 
         mcp_calls = None
         if meta["mcp_log_path"] and meta["mcp_log_path"].exists():
@@ -526,7 +530,7 @@ def run_one(
             "model": model,
             "passed": graded["passed"],
             "setupError": False,
-            "runtimeError": bool(timed_out or rc != 0 or parsed.get("malformed_lines", 0) > 0 or parsed.get("result_count", 0) != 1),
+            "runtimeError": grade.has_runtime_error(parsed, rc=rc, timed_out=timed_out),
             "failures": graded["failures"],
             "passedChecks": graded["passed_checks"],
             "numToolCalls": graded["num_tool_calls"],
@@ -586,11 +590,12 @@ def compute_exit_code(
     """S8: exit non-zero on infra/runtime errors, control regressions, or (strict) any failure."""
     if not rows:
         return 2
-    for r in rows:
-        if r.get("setupError"):
-            return 1
-        if r.get("dryRun"):
-            continue
+    if any(r.get("setupError") for r in rows):
+        return 1
+    live_rows = [r for r in rows if not r.get("dryRun")]
+    if not live_rows:
+        return 0
+    for r in live_rows:
         if r.get("runtimeError") or r.get("timedOut"):
             return 1
         if r.get("rc") not in (0, None):
@@ -599,14 +604,14 @@ def compute_exit_code(
             return 1
     if base:
         by_case: Dict[str, List[Dict[str, Any]]] = defaultdict(list)
-        for r in rows:
+        for r in live_rows:
             by_case[r["caseId"]].append(r)
         for cid, rs in by_case.items():
             if cid in base and rs and rs[0].get("kind") == "control":
                 b = base[cid]
                 if b["pass"] == b["total"] and any(not r.get("passed") for r in rs):
                     return 1
-    if strict and any(not r.get("passed") for r in rows):
+    if strict and any(not r.get("passed") for r in live_rows):
         return 1
     return 0
 
