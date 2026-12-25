@@ -1,6 +1,7 @@
 package main
 
 import (
+	"bufio"
 	"context"
 	"encoding/json"
 	"errors"
@@ -78,19 +79,29 @@ func main() {
 		roots := snapshot.Roots{"home": agentHome, "workspace": workspaceDir}
 		var err error
 		raw := slices.Contains(os.Args[2:], "--raw")
-		var input io.Reader = os.Stdin
-		if slices.Contains(os.Args[2:], "--framed") {
-			input = &oginit.FrameReader{R: os.Stdin}
-		}
-		switch {
-		case os.Args[1] == "snapshot-pack" && raw:
-			err = snapshot.PackTar(os.Stdout, roots)
-		case os.Args[1] == "snapshot-pack":
-			err = snapshot.Pack(os.Stdout, roots)
-		case raw:
-			err = snapshot.UnpackTar(input, roots)
+		switch os.Args[1] {
+		case "snapshot-pack":
+			bw := bufio.NewWriterSize(os.Stdout, oginit.StreamBufferSize)
+			if raw {
+				err = snapshot.PackTar(bw, roots)
+			} else {
+				err = snapshot.Pack(bw, roots)
+			}
+			if ferr := bw.Flush(); err == nil {
+				err = ferr
+			}
 		default:
-			err = snapshot.Unpack(input, roots)
+			var input io.Reader
+			if slices.Contains(os.Args[2:], "--framed") {
+				input = oginit.NewFrameReader(os.Stdin)
+			} else {
+				input = bufio.NewReaderSize(os.Stdin, oginit.StreamBufferSize)
+			}
+			if raw {
+				err = snapshot.UnpackTar(input, roots)
+			} else {
+				err = snapshot.Unpack(input, roots)
+			}
 		}
 		if err != nil {
 			_, _ = os.Stderr.WriteString(err.Error() + "\n")
