@@ -2,6 +2,7 @@ import { collect, type components } from "@opengent/sdk";
 import { queryOptions } from "@tanstack/react-query";
 
 import { api } from "~/api/client";
+import { backoffPollInterval } from "~/api/polling";
 import { tenantKeys } from "~/features/tenants/api";
 
 export type GatewayProvider = components["schemas"]["ModelGatewayProvider"];
@@ -352,7 +353,10 @@ export const gatewayOperationQuery = (tenant: string, id: string) =>
         path: { operation: id },
       }),
     refetchInterval: (q) =>
-      q.state.data && operationInProgress(q.state.data.status) ? OPERATION_POLL_MS : false,
+      backoffPollInterval(
+        q.state.data && operationInProgress(q.state.data.status) ? OPERATION_POLL_MS : false,
+        q,
+      ),
   });
 
 const externalReadOptions = {
@@ -523,10 +527,11 @@ export const routeGroupQuery = (tenant: string, id: string) =>
 export const routeGroupHealthQuery = (tenant: string, id: string) =>
   queryOptions({
     queryKey: modelGatewayKeys.routeGroupHealth(tenant, id),
-    queryFn: () =>
+    queryFn: ({ signal }) =>
       api.modelRouteGroups.getHealth({
         headers: { "X-OpenGent-Tenant": tenant },
         path: { route_group: id },
+        signal,
       }),
     refetchOnWindowFocus: false,
     retry: false,
@@ -535,7 +540,8 @@ export const routeGroupHealthQuery = (tenant: string, id: string) =>
 export const globalRouteHealthQuery = (tenant: string) =>
   queryOptions({
     queryKey: modelGatewayKeys.globalHealth(tenant),
-    queryFn: () => api.modelRouteGroups.listHealth({ headers: { "X-OpenGent-Tenant": tenant } }),
+    queryFn: ({ signal }) =>
+      api.modelRouteGroups.listHealth({ headers: { "X-OpenGent-Tenant": tenant }, signal }),
     refetchOnWindowFocus: false,
     retry: false,
   });

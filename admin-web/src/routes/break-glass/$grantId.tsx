@@ -1,5 +1,6 @@
 import { createFileRoute, redirect } from "@tanstack/react-router";
 
+import { ensureRouteQueryData } from "~/api/queryClient";
 import { meQuery } from "~/features/auth/api";
 import { restoreSession } from "~/features/auth/session";
 import { BreakGlassApprovalPage } from "~/features/breakGlass/components/BreakGlassApprovalPage";
@@ -14,7 +15,7 @@ export const Route = createFileRoute("/break-glass/$grantId")({
     if (!(await restoreSession())) {
       throw redirect({ to: "/login", search: { redirect: location.href } });
     }
-    const me = await context.queryClient.ensureQueryData(meQuery());
+    const me = await ensureRouteQueryData(context.queryClient, meQuery());
     if (me.user.must_change_password) {
       throw redirect({ to: "/change-password", search: { redirect: location.href } });
     }

@@ -5,6 +5,7 @@ import { useTranslation } from "react-i18next";
 
 import { api } from "~/api/client";
 import { isApiError } from "~/api/errors";
+import { backoffPollInterval } from "~/api/polling";
 import { CopyButton } from "~/components/CopyButton";
 import { ErrorAlert } from "~/components/ErrorAlert";
 import { Alert, AlertDescription } from "~/components/ui/alert";
@@ -28,6 +29,7 @@ import {
   type GatewayProvider,
   modelGatewayKeys,
 } from "~/features/model-gateway/api";
+import { useCountdownTick } from "~/hooks/useSecondTick";
 import { safeHttpsUrl } from "~/lib/safeUrl";
 
 const GHE_HOST_RE = /^[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?\.ghe\.com$/i;
@@ -37,6 +39,20 @@ function formatRemaining(expiresAt: string, nowMs: number): string {
   const min = Math.floor(diffSec / 60);
   const sec = diffSec % 60;
   return `${min}:${String(sec).padStart(2, "0")}`;
+}
+
+function DeviceSigninCountdown({ expiresAt }: { expiresAt: string }) {
+  const { t } = useTranslation("modelGateway");
+  const expiresMs = Date.parse(expiresAt);
+  const targetMs = Number.isNaN(expiresMs) ? null : expiresMs;
+  const nowMs = useCountdownTick(targetMs);
+  return (
+    <span>
+      {t("accounts.signInDialog.waitingStatus", {
+        remaining: formatRemaining(expiresAt, nowMs),
+      })}
+    </span>
+  );
 }
 
 type SubscriptionSignInDialogProps = {
@@ -100,7 +116,6 @@ function SubscriptionSignInBody({
   const [signin, setSignin] = useState<GatewayDeviceSignin | null>(null);
   const [callbackUrl, setCallbackUrl] = useState("");
   const [error, setError] = useState<unknown>(null);
-  const [nowMs, setNowMs] = useState(() => Date.now());
   const completedRef = useRef(false);
 
   const trimmedHost = enterpriseHost.trim();
@@ -150,20 +165,13 @@ function SubscriptionSignInBody({
     refetchInterval: (q) => {
       const cur = q.state.data ?? signin;
       if (!cur || cur.status !== "waiting") return false;
-      return Math.max(cur.poll_interval_seconds || 5, 2) * 1000;
+      return backoffPollInterval(Math.max(cur.poll_interval_seconds || 5, 2) * 1000, q);
     },
     retry: false,
   });
 
   const activeSignin = signin && signin.status !== "waiting" ? signin : (pollQuery.data ?? signin);
-  const isWaiting = activeSignin?.status === "waiting";
   const isCompleted = activeSignin?.status === "completed";
-
-  useEffect(() => {
-    if (!isWaiting) return;
-    const timer = window.setInterval(() => setNowMs(Date.now()), 1000);
-    return () => window.clearInterval(timer);
-  }, [isWaiting]);
 
   useEffect(() => {
     if (!isCompleted || completedRef.current) return;
@@ -357,9 +365,7 @@ function SubscriptionSignInBody({
             <div className="flex items-center justify-between gap-2 text-xs text-muted-foreground">
               <span className="inline-flex items-center gap-2 tabular-nums">
                 <Spinner className="size-3.5" />
-                {t("modelGateway:accounts.signInDialog.waitingStatus", {
-                  remaining: formatRemaining(activeSignin.expires_at, nowMs),
-                })}
+                <DeviceSigninCountdown expiresAt={activeSignin.expires_at} />
               </span>
               {isChatGPT ? (
                 <button

@@ -1,4 +1,4 @@
-import { OpenGentOperationError, waitForOperation } from "@opengent/sdk";
+import { OpenGentOperationError } from "@opengent/sdk";
 import { type QueryClient, useQueryClient } from "@tanstack/react-query";
 import { useRouter } from "@tanstack/react-router";
 import { useEffect, useRef } from "react";
@@ -25,6 +25,12 @@ export type RunOptions = {
 };
 
 export const SNAPSHOT_FALLBACK_NOT_CONFIRMED = "SNAPSHOT_FALLBACK_NOT_CONFIRMED";
+export const BULK_ACTION_CONCURRENCY = 6;
+export const BULK_POLL_BATCH_SIZE = 6;
+
+const OPERATION_POLL_TIMEOUT_MS = 10 * 60_000;
+const POLL_BACKOFF_STEPS_MS = [1_500, 3_000, 5_000] as const;
+const POLL_JITTER = 0.2;
 
 const activeOperationPollers = new Set<AbortController>();
 
@@ -33,6 +39,179 @@ export function abortActiveOperationPollers(): void {
     ac.abort();
   }
   activeOperationPollers.clear();
+}
+
+function isPageHidden(): boolean {
+  return typeof document !== "undefined" && document.hidden === true;
+}
+
+function isOffline(): boolean {
+  return typeof navigator !== "undefined" && navigator.onLine === false;
+}
+
+function abortError(signal: AbortSignal): unknown {
+  return signal.reason ?? new DOMException("Aborted", "AbortError");
+}
+
+function waitUntilActive(signal: AbortSignal): Promise<void> {
+  if (signal.aborted) return Promise.reject(abortError(signal));
+  if (!isPageHidden() && !isOffline()) return Promise.resolve();
+  return new Promise<void>((resolve, reject) => {
+    const cleanup = () => {
+      if (typeof document !== "undefined") {
+        document.removeEventListener("visibilitychange", onChange);
+      }
+      if (typeof window !== "undefined") {
+        window.removeEventListener("online", onChange);
+      }
+      signal.removeEventListener("abort", onAbort);
+    };
+    const onAbort = () => {
+      cleanup();
+      reject(abortError(signal));
+    };
+    const onChange = () => {
+      if (!isPageHidden() && !isOffline()) {
+        cleanup();
+        resolve();
+      }
+    };
+    if (typeof document !== "undefined") {
+      document.addEventListener("visibilitychange", onChange);
+    }
+    if (typeof window !== "undefined") {
+      window.addEventListener("online", onChange);
+    }
+    signal.addEventListener("abort", onAbort, { once: true });
+  });
+}
+
+function sleepVisibilityAware(ms: number, signal: AbortSignal): Promise<void> {
+  if (signal.aborted) return Promise.reject(abortError(signal));
+  if (ms <= 0) return waitUntilActive(signal);
+  return new Promise<void>((resolve, reject) => {
+    const targetTime = Date.now() + ms;
+    let remaining = ms;
+    let startedAt = 0;
+    let timerId: ReturnType<typeof setTimeout> | null = null;
+
+    const clearTimer = () => {
+      if (timerId !== null) {
+        clearTimeout(timerId);
+        timerId = null;
+      }
+    };
+
+    const cleanup = () => {
+      clearTimer();
+      if (typeof document !== "undefined") {
+        document.removeEventListener("visibilitychange", onStateChange);
+      }
+      if (typeof window !== "undefined") {
+        window.removeEventListener("online", onStateChange);
+        window.removeEventListener("offline", onStateChange);
+      }
+      signal.removeEventListener("abort", onAbort);
+    };
+
+    const onAbort = () => {
+      cleanup();
+      reject(abortError(signal));
+    };
+
+    const schedule = () => {
+      if (signal.aborted) {
+        onAbort();
+        return;
+      }
+      if (isPageHidden() || isOffline()) {
+        if (timerId !== null) {
+          clearTimer();
+          remaining = Math.max(0, remaining - (Date.now() - startedAt));
+        }
+        return;
+      }
+      const wallRemaining = targetTime - Date.now();
+      if (wallRemaining <= 0 || remaining <= 0) {
+        cleanup();
+        resolve();
+        return;
+      }
+      if (timerId !== null) return;
+      const waitMs = Math.min(remaining, wallRemaining);
+      startedAt = Date.now();
+      timerId = setTimeout(() => {
+        timerId = null;
+        if (isPageHidden() || isOffline()) {
+          remaining = 0;
+          return;
+        }
+        cleanup();
+        resolve();
+      }, waitMs);
+    };
+
+    const onStateChange = () => {
+      schedule();
+    };
+
+    if (typeof document !== "undefined") {
+      document.addEventListener("visibilitychange", onStateChange);
+    }
+    if (typeof window !== "undefined") {
+      window.addEventListener("online", onStateChange);
+      window.addEventListener("offline", onStateChange);
+    }
+    signal.addEventListener("abort", onAbort, { once: true });
+    schedule();
+  });
+}
+
+function nextPollDelayMs(step: number): number {
+  const base = POLL_BACKOFF_STEPS_MS[Math.min(step, POLL_BACKOFF_STEPS_MS.length - 1)]!;
+  const factor = 1 + (Math.random() * 2 - 1) * POLL_JITTER;
+  return Math.round(base * factor);
+}
+
+async function pollOperationOnce(
+  tenant: string,
+  operationId: string,
+  signal: AbortSignal,
+): Promise<"succeeded" | "pending"> {
+  const op = await api.instances.getOperation({
+    path: { operation: operationId },
+    headers: { "X-OpenGent-Tenant": tenant },
+    signal,
+  });
+  if (op.status === "succeeded") return "succeeded";
+  if (op.status === "failed") {
+    throw new OpenGentOperationError(
+      operationId,
+      op.error_code ?? "OPERATION_FAILED",
+      op.error_message || `operation ${operationId} failed`,
+    );
+  }
+  return "pending";
+}
+
+async function waitForOperationVisibilityAware(
+  tenant: string,
+  operationId: string,
+  signal: AbortSignal,
+): Promise<void> {
+  const deadline = Date.now() + OPERATION_POLL_TIMEOUT_MS;
+  let step = 0;
+  for (;;) {
+    await waitUntilActive(signal);
+    const status = await pollOperationOnce(tenant, operationId, signal);
+    if (status === "succeeded") return;
+    const delay = nextPollDelayMs(step);
+    if (Date.now() + delay > deadline) {
+      throw new Error(`timed out waiting for operation ${operationId}`);
+    }
+    step += 1;
+    await sleepVisibilityAware(delay, signal);
+  }
 }
 
 function registerPoller(
@@ -221,11 +400,7 @@ export function useInstanceAction(tenant: string) {
     });
     void (async () => {
       try {
-        await waitForOperation(api, op.id, {
-          intervalMs: 1500,
-          headers: { "X-OpenGent-Tenant": tenant },
-          signal: ac.signal,
-        });
+        await waitForOperationVisibilityAware(tenant, op.id, ac.signal);
         if (ac.signal.aborted) return;
         toast.update(progress, {
           type: "success",
@@ -282,6 +457,17 @@ export function useInstanceAction(tenant: string) {
   };
 }
 
+type BulkTargetOutcome =
+  | { kind: "succeeded" }
+  | { kind: "failed"; detail: string }
+  | { kind: "unknown"; detail: string };
+
+type PendingBulkOp = {
+  idx: number;
+  inst: Target;
+  opId: string;
+};
+
 export function useBulkInstanceAction(tenant: string) {
   const { t, i18n } = useTranslation("instances");
   const queryClient = useQueryClient();
@@ -310,49 +496,150 @@ export function useBulkInstanceAction(tenant: string) {
     const unknown: string[] = [];
     let succeeded = 0;
     try {
-      const results = await Promise.allSettled(
-        targets.map(async (inst) => {
-          const result = (await callInstanceAction(tenant, action, inst, {})) as
-            | { operation?: { id: string; status: string } }
-            | undefined;
-          if (ac.signal.aborted) {
-            return { pollUnknown: null as string | null };
-          }
-          const op = result?.operation;
-          if (op && op.status !== "succeeded") {
+      const outcomes = new Array<BulkTargetOutcome | undefined>(targets.length);
+      const pendingOps: PendingBulkOp[] = [];
+      let nextIdx = 0;
+      const workerCount = Math.min(BULK_ACTION_CONCURRENCY, targets.length);
+      await Promise.all(
+        Array.from({ length: workerCount }, async () => {
+          while (!ac.signal.aborted) {
+            const idx = nextIdx;
+            if (idx >= targets.length) return;
+            nextIdx += 1;
+            const inst = targets[idx]!;
             try {
-              await waitForOperation(api, op.id, {
-                intervalMs: 1500,
-                headers: { "X-OpenGent-Tenant": tenant },
-                signal: ac.signal,
-              });
-            } catch (pollErr) {
-              if (pollErr instanceof OpenGentOperationError || ac.signal.aborted) {
-                throw pollErr;
+              const result = (await callInstanceAction(tenant, action, inst, {})) as
+                | { operation?: { id: string; status: string } }
+                | undefined;
+              if (ac.signal.aborted) return;
+              const op = result?.operation;
+              if (op && op.status !== "succeeded") {
+                pendingOps.push({ idx, inst, opId: op.id });
+              } else {
+                outcomes[idx] = { kind: "succeeded" };
               }
-              return { pollUnknown: errorMessage(pollErr) };
+            } catch (err) {
+              if (ac.signal.aborted) return;
+              const detail =
+                err instanceof OpenGentOperationError ? err.message : errorMessage(err);
+              outcomes[idx] = { kind: "failed", detail };
             }
           }
-          return { pollUnknown: null as string | null };
         }),
       );
+
       if (ac.signal.aborted) {
         toast.close?.(progress);
         return;
       }
-      const colon = i18n.language.startsWith("zh") ? "：" : ": ";
-      results.forEach((r, idx) => {
-        const inst = targets[idx]!;
-        if (r.status === "fulfilled") {
-          if (r.value.pollUnknown) {
-            unknown.push(`${inst.name}${colon}${r.value.pollUnknown}`);
-          } else {
-            succeeded += 1;
+
+      const deadline = Date.now() + OPERATION_POLL_TIMEOUT_MS;
+      let cursor = 0;
+      let idleStep = 0;
+      let unpolledInSweep = pendingOps.length;
+
+      while (pendingOps.length > 0 && !ac.signal.aborted) {
+        try {
+          await waitUntilActive(ac.signal);
+        } catch {
+          break;
+        }
+        if (ac.signal.aborted) break;
+
+        const batchCount = Math.min(BULK_POLL_BATCH_SIZE, pendingOps.length);
+        const batch: PendingBulkOp[] = [];
+        for (let i = 0; i < batchCount; i += 1) {
+          batch.push(pendingOps[(cursor + i) % pendingOps.length]!);
+        }
+
+        const resolvedIds = new Set<string>();
+        await Promise.all(
+          batch.map(async (item) => {
+            try {
+              const status = await pollOperationOnce(tenant, item.opId, ac.signal);
+              if (status === "succeeded") {
+                outcomes[item.idx] = { kind: "succeeded" };
+                resolvedIds.add(item.opId);
+              }
+            } catch (pollErr) {
+              if (ac.signal.aborted) return;
+              if (pollErr instanceof OpenGentOperationError) {
+                outcomes[item.idx] = { kind: "failed", detail: pollErr.message };
+              } else {
+                outcomes[item.idx] = { kind: "unknown", detail: errorMessage(pollErr) };
+              }
+              resolvedIds.add(item.opId);
+            }
+          }),
+        );
+
+        if (ac.signal.aborted) break;
+
+        unpolledInSweep -= batchCount;
+
+        if (resolvedIds.size > 0) {
+          let writeIdx = 0;
+          let removedBeforeCursor = 0;
+          for (let readIdx = 0; readIdx < pendingOps.length; readIdx += 1) {
+            const item = pendingOps[readIdx]!;
+            if (resolvedIds.has(item.opId)) {
+              if (readIdx < cursor) removedBeforeCursor += 1;
+            } else {
+              pendingOps[writeIdx] = item;
+              writeIdx += 1;
+            }
           }
+          pendingOps.length = writeIdx;
+          cursor =
+            pendingOps.length > 0
+              ? (cursor - removedBeforeCursor + (batchCount - resolvedIds.size)) % pendingOps.length
+              : 0;
+          idleStep = 0;
+          if (pendingOps.length === 0) break;
+          if (unpolledInSweep > 0) continue;
         } else {
-          const detail =
-            r.reason instanceof OpenGentOperationError ? r.reason.message : errorMessage(r.reason);
-          failures.push(`${inst.name}${colon}${detail}`);
+          cursor = (cursor + batchCount) % pendingOps.length;
+        }
+
+        if (unpolledInSweep <= 0) {
+          unpolledInSweep = pendingOps.length;
+        }
+
+        const delay = nextPollDelayMs(idleStep);
+        if (Date.now() + delay > deadline) {
+          for (const item of pendingOps) {
+            outcomes[item.idx] = {
+              kind: "unknown",
+              detail: errorMessage(new Error(`timed out waiting for operation ${item.opId}`)),
+            };
+          }
+          pendingOps.length = 0;
+          break;
+        }
+        if (resolvedIds.size === 0) {
+          idleStep += 1;
+        }
+        try {
+          await sleepVisibilityAware(delay, ac.signal);
+        } catch {
+          break;
+        }
+      }
+
+      if (ac.signal.aborted) {
+        toast.close?.(progress);
+        return;
+      }
+
+      const colon = i18n.language.startsWith("zh") ? "：" : ": ";
+      outcomes.forEach((outcome, idx) => {
+        const inst = targets[idx]!;
+        if (!outcome || outcome.kind === "succeeded") {
+          succeeded += 1;
+        } else if (outcome.kind === "unknown") {
+          unknown.push(`${inst.name}${colon}${outcome.detail}`);
+        } else {
+          failures.push(`${inst.name}${colon}${outcome.detail}`);
         }
       });
     } finally {

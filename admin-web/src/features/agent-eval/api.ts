@@ -2,6 +2,7 @@ import type { components } from "@opengent/sdk";
 import { queryOptions } from "@tanstack/react-query";
 
 import { api } from "~/api/client";
+import { backoffPollInterval } from "~/api/polling";
 import { isTrialActive } from "~/features/agent-eval/helpers";
 import { tenantKeys } from "~/features/tenants/api";
 
@@ -121,7 +122,8 @@ export const evalRunDetailQuery = (tenant: string, runId: string) =>
         headers: tenantHeaders(tenant),
         signal,
       }),
-    refetchInterval: (q) => (q.state.data?.trials.some(isTrialActive) ? 3000 : false),
+    refetchInterval: (q) =>
+      backoffPollInterval(q.state.data?.trials.some(isTrialActive) ? 3000 : false, q),
   });
 
 export const evalTrialQuery = (tenant: string, trialId: string) =>
@@ -133,7 +135,8 @@ export const evalTrialQuery = (tenant: string, trialId: string) =>
         headers: tenantHeaders(tenant),
         signal,
       }),
-    refetchInterval: (q) => (q.state.data && isTrialActive(q.state.data) ? 3000 : false),
+    refetchInterval: (q) =>
+      backoffPollInterval(q.state.data && isTrialActive(q.state.data) ? 3000 : false, q),
   });
 
 export const evalTrialPayloadsQuery = (tenant: string, trialId: string) =>

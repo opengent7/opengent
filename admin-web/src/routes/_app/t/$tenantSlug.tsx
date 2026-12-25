@@ -6,6 +6,7 @@ import { useTranslation } from "react-i18next";
 
 import { setCurrentTenant } from "~/api/client";
 import { isApiError } from "~/api/errors";
+import { ensureRouteQueryData } from "~/api/queryClient";
 import { buttonVariants } from "~/components/ui/button";
 import {
   Empty,
@@ -29,9 +30,9 @@ export const Route = createFileRoute("/_app/t/$tenantSlug")({
     let tenant;
     let projects: components["schemas"]["Project"][] = [];
     try {
-      tenant = await queryClient.ensureQueryData(tenantQuery(slug));
+      tenant = await ensureRouteQueryData(queryClient, tenantQuery(slug));
       if (tenant.status !== "deleting" || me.user.is_super_admin) {
-        projects = await queryClient.ensureQueryData(tenantProjectsQuery(slug));
+        projects = await ensureRouteQueryData(queryClient, tenantProjectsQuery(slug));
       }
     } catch (err) {
       if (isApiError(err) && (err.status === 403 || err.status === 404)) {

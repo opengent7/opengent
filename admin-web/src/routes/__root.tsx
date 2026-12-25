@@ -1,4 +1,5 @@
-import { createRootRouteWithContext, Link, Outlet } from "@tanstack/react-router";
+import { createRootRouteWithContext, Link, Outlet, useRouter } from "@tanstack/react-router";
+import { useEffect } from "react";
 import { useTranslation } from "react-i18next";
 
 import { ErrorAlert } from "~/components/ErrorAlert";
@@ -39,6 +40,22 @@ type RootErrorProps = { error: unknown; reset: () => void };
 
 function RootError({ error, reset }: RootErrorProps) {
   const { t } = useTranslation();
+  const router = useRouter();
+  const retry = () => {
+    reset();
+    void router.invalidate();
+  };
+
+  useEffect(() => {
+    if (!(error instanceof TypeError)) return;
+    const onOnline = () => {
+      reset();
+      void router.invalidate();
+    };
+    window.addEventListener("online", onOnline);
+    return () => window.removeEventListener("online", onOnline);
+  }, [error, reset, router]);
+
   return (
     <Empty className="min-h-svh">
       <EmptyHeader>
@@ -46,7 +63,7 @@ function RootError({ error, reset }: RootErrorProps) {
       </EmptyHeader>
       <EmptyContent className="max-w-md">
         <ErrorAlert error={error} />
-        <Button variant="outline" onClick={reset}>
+        <Button variant="outline" onClick={retry}>
           {t("actions.retry")}
         </Button>
       </EmptyContent>

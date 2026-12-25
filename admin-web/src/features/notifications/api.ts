@@ -1,6 +1,7 @@
 import { queryOptions } from "@tanstack/react-query";
 
 import { api } from "~/api/client";
+import { backoffPollInterval } from "~/api/polling";
 import { meKeys } from "~/features/auth/api";
 
 export const notificationsQuery = (unreadOnly = false) =>
@@ -10,6 +11,6 @@ export const notificationsQuery = (unreadOnly = false) =>
       api.me.listMyNotifications({
         query: { page_size: 20, ...(unreadOnly ? { unread_only: true } : {}) },
       }),
-    refetchInterval: 60_000,
+    refetchInterval: (q) => backoffPollInterval(60_000, q),
     staleTime: 30_000,
   });
