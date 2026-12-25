@@ -1342,6 +1342,59 @@ func TestResponsesMixedIdentifiableThenUnidentifiableToolCallsKeepOrder(t *testi
 				{id: "call_b", name: "tool_b", args: `{"b":2}`},
 			},
 		},
+		{
+			name: "waiting call ends before active call receives anonymous trailing delta",
+			chunks: []string{
+				`{"type":"response.output_item.added","output_index":0,"item":{"id":"fc_a","type":"function_call","call_id":"call_a","name":"tool_a"}}`,
+				`{"type":"response.function_call_arguments.delta","item_id":"fc_a","output_index":0,"delta":"{\"a\":"}`,
+				`{"type":"response.output_item.added","output_index":1,"item":{"id":"fc_b","type":"function_call","call_id":"call_b","name":"tool_b"}}`,
+				`{"type":"response.function_call_arguments.delta","item_id":"fc_b","output_index":1,"delta":"{\"b\":2}"}`,
+				`{"type":"response.output_item.done","output_index":1,"item":{"id":"fc_b","type":"function_call","call_id":"call_b","name":"tool_b","arguments":"{\"b\":2}"}}`,
+				`{"type":"response.function_call_arguments.delta","delta":"1}"}`,
+				`{"type":"response.completed","response":{"id":"r1","status":"completed","output":[]}}`,
+			},
+			want: []call{
+				{id: "call_a", name: "tool_a", args: `{"a":1}`},
+				{id: "call_b", name: "tool_b", args: `{"b":2}`},
+			},
+		},
+		{
+			name: "anonymous call does not prematurely release streaming identifiable call",
+			chunks: []string{
+				`{"type":"response.output_item.added","output_index":0,"item":{"id":"fc_a","type":"function_call","call_id":"call_a","name":"tool_a"}}`,
+				`{"type":"response.function_call_arguments.delta","item_id":"fc_a","output_index":0,"delta":"{\"a\":1}"}`,
+				`{"type":"response.output_item.added","output_index":1,"item":{"id":"fc_b","type":"function_call","call_id":"call_b","name":"tool_b"}}`,
+				`{"type":"response.function_call_arguments.delta","item_id":"fc_b","output_index":1,"delta":"{\"b\":"}`,
+				`{"type":"response.output_item.added","item":{"type":"function_call","call_id":"call_c","name":"tool_c"}}`,
+				`{"type":"response.function_call_arguments.delta","delta":"{\"c\":3}"}`,
+				`{"type":"response.function_call_arguments.delta","item_id":"fc_b","output_index":1,"delta":"2}"}`,
+				`{"type":"response.output_item.done","output_index":1,"item":{"id":"fc_b","type":"function_call","call_id":"call_b","name":"tool_b","arguments":"{\"b\":2}"}}`,
+				`{"type":"response.completed","response":{"id":"r1","status":"completed","output":[]}}`,
+			},
+			want: []call{
+				{id: "call_a", name: "tool_a", args: `{"a":1}`},
+				{id: "call_c", name: "tool_c", args: `{"c":3}`},
+				{id: "call_b", name: "tool_b", args: `{"b":2}`},
+			},
+		},
+		{
+			name: "anonymous call keeps streaming identifiable call isolated without output_item.done",
+			chunks: []string{
+				`{"type":"response.output_item.added","output_index":0,"item":{"id":"fc_a","type":"function_call","call_id":"call_a","name":"tool_a"}}`,
+				`{"type":"response.function_call_arguments.delta","item_id":"fc_a","output_index":0,"delta":"{\"a\":1}"}`,
+				`{"type":"response.output_item.added","output_index":1,"item":{"id":"fc_b","type":"function_call","call_id":"call_b","name":"tool_b"}}`,
+				`{"type":"response.function_call_arguments.delta","item_id":"fc_b","output_index":1,"delta":"{\"b\":"}`,
+				`{"type":"response.output_item.added","item":{"type":"function_call","call_id":"call_c","name":"tool_c"}}`,
+				`{"type":"response.function_call_arguments.delta","delta":"{\"c\":3}"}`,
+				`{"type":"response.function_call_arguments.delta","item_id":"fc_b","output_index":1,"delta":"2}"}`,
+				`{"type":"response.completed","response":{"id":"r1","status":"completed","output":[]}}`,
+			},
+			want: []call{
+				{id: "call_a", name: "tool_a", args: `{"a":1}`},
+				{id: "call_c", name: "tool_c", args: `{"c":3}`},
+				{id: "call_b", name: "tool_b", args: `{"b":2}`},
+			},
+		},
 	}
 	for _, tc := range tests {
 		t.Run(tc.name, func(t *testing.T) {

@@ -765,12 +765,14 @@ func TestRunWriterPostHeadErrorsPreserveErrorOverEOF(t *testing.T) {
 }
 
 type blockingStdinWriter struct {
-	started chan struct{}
-	release chan struct{}
-	once    sync.Once
-	mu      sync.Mutex
-	writes  int
-	buf     syncBuffer
+	started   chan struct{}
+	release   chan struct{}
+	once      sync.Once
+	closeOnce sync.Once
+	mu        sync.Mutex
+	writes    int
+	closed    bool
+	buf       syncBuffer
 }
 
 func (w *blockingStdinWriter) Write(p []byte) (int, error) {
@@ -779,9 +781,15 @@ func (w *blockingStdinWriter) Write(p []byte) (int, error) {
 		<-w.release
 	}
 	w.mu.Lock()
-	w.writes++
+	closed := w.closed
+	if !closed {
+		w.writes++
+	}
 	n, err := w.buf.Write(p)
 	w.mu.Unlock()
+	if closed {
+		return 0, io.ErrClosedPipe
+	}
 	return n, err
 }
 
@@ -791,7 +799,13 @@ func (w *blockingStdinWriter) writeCount() int {
 	return w.writes
 }
 
-func (w *blockingStdinWriter) Close() error { return nil }
+func (w *blockingStdinWriter) Close() error {
+	w.mu.Lock()
+	w.closed = true
+	w.mu.Unlock()
+	w.closeOnce.Do(func() { close(w.release) })
+	return nil
+}
 
 func TestFetchCancelAfterHeadFinishesBeforeAbortWrite(t *testing.T) {
 	stdin := &blockingStdinWriter{
@@ -845,8 +859,7 @@ func TestFetchCancelAfterHeadFinishesBeforeAbortWrite(t *testing.T) {
 	if got.err != nil {
 		t.Fatalf("fetch err = %v", got.err)
 	}
-	releaseOnce := sync.Once{}
-	release := func() { releaseOnce.Do(func() { close(stdin.release) }) }
+	release := func() { stdin.closeOnce.Do(func() { close(stdin.release) }) }
 	defer release()
 
 	cancel()
@@ -910,7 +923,7 @@ func TestFetchAbortWriteTimeoutTerminatesWedgedHost(t *testing.T) {
 		started: make(chan struct{}),
 		release: make(chan struct{}),
 	}
-	defer close(stdin.release)
+	defer func() { _ = stdin.Close() }()
 	p := &pluginProc{
 		stdin:             stdin,
 		abortWriteTimeout: 30 * time.Millisecond,
@@ -918,12 +931,14 @@ func TestFetchAbortWriteTimeoutTerminatesWedgedHost(t *testing.T) {
 		fetches:           make(map[string]*pendingFetch),
 		done:              make(chan struct{}),
 	}
+	pr, pw := io.Pipe()
+	defer func() { _ = pr.Close() }()
 	pf := &pendingFetch{
 		headCh:   make(chan rpcFrame, 1),
 		headSent: true,
 		chunks:   make(chan []byte, 1),
 		abortCh:  make(chan struct{}),
-		pw:       func() *io.PipeWriter { _, pw := io.Pipe(); return pw }(),
+		pw:       pw,
 	}
 	p.mu.Lock()
 	p.fetches["f_stuck"] = pf
@@ -936,11 +951,64 @@ func TestFetchAbortWriteTimeoutTerminatesWedgedHost(t *testing.T) {
 		p.mu.Lock()
 		dead := p.dead
 		remaining := len(p.fetches)
+		running := p.abortRunning
 		p.mu.Unlock()
-		if dead && remaining == 0 {
+		if dead && remaining == 0 && !running {
 			return
 		}
 		time.Sleep(5 * time.Millisecond)
 	}
-	t.Fatal("wedged abort write did not terminate host and reclaim fetches")
+	t.Fatal("wedged abort write did not terminate host, unblock writer, and reclaim fetches")
+}
+
+func TestFetchAbortWriteErrorFailsHostAndResetsConsumer(t *testing.T) {
+	writeErr := errors.New("abort stdin broken")
+	p := &pluginProc{
+		stdin:   failingWriteCloser{err: writeErr},
+		calls:   make(map[string]*pendingCall),
+		fetches: make(map[string]*pendingFetch),
+		done:    make(chan struct{}),
+	}
+	pr1, pw1 := io.Pipe()
+	defer func() { _ = pr1.Close() }()
+	pf1 := &pendingFetch{
+		headCh:   make(chan rpcFrame, 1),
+		headSent: true,
+		chunks:   make(chan []byte, 1),
+		abortCh:  make(chan struct{}),
+		pw:       pw1,
+	}
+	pr2, pw2 := io.Pipe()
+	defer func() { _ = pr2.Close() }()
+	pf2 := &pendingFetch{
+		headCh:   make(chan rpcFrame, 1),
+		headSent: true,
+		chunks:   make(chan []byte, 1),
+		abortCh:  make(chan struct{}),
+		pw:       pw2,
+	}
+	p.mu.Lock()
+	p.fetches["f1"] = pf1
+	p.fetches["f2"] = pf2
+	p.mu.Unlock()
+
+	p.cancelFetch("f1", pf1, errors.New("cancelled"))
+
+	waitDeadline := time.Now().Add(2 * time.Second)
+	for time.Now().Before(waitDeadline) {
+		p.mu.Lock()
+		dead := p.dead
+		running := p.abortRunning
+		remaining := len(p.fetches)
+		p.mu.Unlock()
+		if dead && !running && remaining == 0 {
+			var buf [1]byte
+			if _, err := pr2.Read(buf[:]); err == nil || !strings.Contains(err.Error(), "exited") {
+				t.Fatalf("second fetch read err = %v, want exited", err)
+			}
+			return
+		}
+		time.Sleep(time.Millisecond)
+	}
+	t.Fatal("abort write error did not mark host dead, reset abortRunning, and reclaim fetches")
 }

@@ -605,10 +605,12 @@ type responsesDecoder struct {
 }
 
 type rCall struct {
-	itemID string
-	index  int
-	lines  []string
-	ended  bool
+	itemID   string
+	index    int
+	lines    []string
+	done     bool
+	anonArgs bool
+	ended    bool
 }
 
 func (d *responsesDecoder) waitingCall(itemID string, index *int) *rCall {
@@ -627,11 +629,15 @@ func (d *responsesDecoder) waitingCall(itemID string, index *int) *rCall {
 		}
 	}
 	if itemID == "" && index == nil {
-		if d.lastAdded != nil && slices.Contains(d.waiting, d.lastAdded) {
+		if d.lastAdded != nil && !d.lastAdded.ended && slices.Contains(d.waiting, d.lastAdded) {
 			return d.lastAdded
 		}
-		if !d.calling && len(d.waiting) > 0 {
-			return d.waiting[0]
+		if !d.calling {
+			for _, c := range d.waiting {
+				if !c.ended {
+					return c
+				}
+			}
 		}
 	}
 	return nil
@@ -653,10 +659,14 @@ func (d *responsesDecoder) give(c *rCall, emit func(Event)) error {
 }
 
 func (d *responsesDecoder) giveWaiting(all bool, emit func(Event)) error {
+	return d.giveWaitingWhere(all, false, emit)
+}
+
+func (d *responsesDecoder) giveWaitingWhere(all, includeReady bool, emit func(Event)) error {
 	calls := slices.Clone(d.waiting)
 	slices.SortStableFunc(calls, func(a, b *rCall) int { return a.index - b.index })
 	for _, c := range calls {
-		if all || c.ended {
+		if all || c.ended || (includeReady && (c.done || c.anonArgs)) {
 			if err := d.give(c, emit); err != nil {
 				return err
 			}
@@ -733,9 +743,10 @@ func (d *responsesDecoder) decode(data string, emit func(Event)) error {
 				d.lastAdded = c
 				return nil
 			}
-			if err := d.giveWaiting(true, emit); err != nil {
+			if err := d.giveWaitingWhere(false, true, emit); err != nil {
 				return err
 			}
+			d.lastAdded = nil
 		}
 		d.endCall(emit)
 		if ev.Item.Type == "function_call" {
@@ -755,6 +766,9 @@ func (d *responsesDecoder) decode(data string, emit func(Event)) error {
 		if d.giving == nil {
 			if c := d.waitingCall(ev.ItemID, ev.OutputIndex); c != nil {
 				c.lines = append(c.lines, data)
+				if ev.ItemID == "" && ev.OutputIndex == nil {
+					c.anonArgs = true
+				}
 				if d.calling {
 					return nil
 				}
@@ -770,6 +784,10 @@ func (d *responsesDecoder) decode(data string, emit func(Event)) error {
 		if d.giving == nil {
 			if c := d.waitingCall(ev.ItemID, ev.OutputIndex); c != nil {
 				c.lines = append(c.lines, data)
+				c.done = true
+				if ev.ItemID == "" && ev.OutputIndex == nil {
+					c.anonArgs = true
+				}
 				return nil
 			}
 		}
@@ -782,6 +800,9 @@ func (d *responsesDecoder) decode(data string, emit func(Event)) error {
 				if c := d.waitingCall(ev.Item.ID, ev.OutputIndex); c != nil {
 					c.lines = append(c.lines, data)
 					c.ended = true
+					if d.lastAdded == c {
+						d.lastAdded = nil
+					}
 					if d.calling {
 						return nil
 					}
