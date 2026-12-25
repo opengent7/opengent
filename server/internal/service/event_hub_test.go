@@ -422,6 +422,86 @@ func TestEventHubSingleUpstreamAndIdleTeardown(t *testing.T) {
 	waitForGoroutinesToSettle(t, baseline)
 }
 
+func drainClosedWithTimeout(t *testing.T, ch <-chan routedEvent, timeout time.Duration, desc string) int {
+	t.Helper()
+	timer := time.NewTimer(timeout)
+	defer timer.Stop()
+	drained := 0
+	for {
+		select {
+		case _, ok := <-ch:
+			if !ok {
+				return drained
+			}
+			drained++
+		case <-timer.C:
+			t.Fatalf("timed out waiting for %s to close after draining %d events", desc, drained)
+		}
+	}
+}
+
+func emitAndDrainBurstWaves(
+	t *testing.T,
+	bus *fakeEventBus,
+	healthy []<-chan routedEvent,
+	tenantID string,
+	projectID string,
+	instanceID string,
+	ownerID string,
+	waves int,
+	waveSize int,
+) int64 {
+	t.Helper()
+	require.Less(t, waveSize, eventSubscriberBuffer, "waveSize must stay below subscriber buffer so healthy readers never overflow under CPU starvation")
+	require.Greater(t, waves*waveSize, eventSubscriberBuffer, "total burst must exceed subscriber buffer to exercise slow-client eviction")
+
+	var received atomic.Int64
+	for wave := range waves {
+		var waveWG sync.WaitGroup
+		errCh := make(chan error, len(healthy))
+		for idx, ch := range healthy {
+			waveWG.Go(func() {
+				timer := time.NewTimer(5 * time.Second)
+				defer timer.Stop()
+				for i := range waveSize {
+					select {
+					case ev, ok := <-ch:
+						if !ok {
+							errCh <- fmt.Errorf("healthy subscriber %d closed prematurely during wave %d event %d", idx, wave, i)
+							return
+						}
+						if ev.wire.TenantID != tenantID {
+							errCh <- fmt.Errorf("healthy subscriber %d got unexpected tenant %q during wave %d event %d", idx, ev.wire.TenantID, wave, i)
+							return
+						}
+						received.Add(1)
+					case <-timer.C:
+						errCh <- fmt.Errorf("healthy subscriber %d timed out draining wave %d event %d", idx, wave, i)
+						return
+					}
+				}
+			})
+		}
+
+		waveStart := int64(wave*waveSize) + 1
+		for i := range waveSize {
+			seq := waveStart + int64(i)
+			payload := fmt.Sprintf(
+				`{"seq":%d,"tenant_id":%q,"project_id":%q,"instance_id":%q,"owner_id":%q,"type":"instance.updated","data":{"id":%q}}`,
+				seq, tenantID, projectID, instanceID, ownerID, instanceID,
+			)
+			require.True(t, bus.emit([]byte(payload)))
+		}
+
+		waveWG.Wait()
+		close(errCh)
+		for err := range errCh {
+			require.NoError(t, err)
+		}
+	}
+	return received.Load()
+}
+
 func TestEventHubSlowClientIsolation(t *testing.T) {
 	t.Run("cross-tenant burst evicts 0 of 495 stalled unrelated subscribers", func(t *testing.T) {
 		bus := newFakeEventBus(1024)
@@ -431,7 +511,9 @@ func TestEventHubSlowClientIsolation(t *testing.T) {
 
 		const numTenants = 100
 		const subsPerTenant = 5
-		const burst = 500
+		const waveSize = 125
+		const waves = 4
+		const burst = waveSize * waves
 
 		healthyA := make([]<-chan routedEvent, subsPerTenant)
 		for i := range subsPerTenant {
@@ -450,26 +532,8 @@ func TestEventHubSlowClientIsolation(t *testing.T) {
 			}
 		}
 
-		var wg sync.WaitGroup
-		var received atomic.Int64
-		for _, ch := range healthyA {
-			wg.Go(func() {
-				for range burst {
-					ev, ok := <-ch
-					if !ok || ev.wire.TenantID != "tnt_000" {
-						return
-					}
-					received.Add(1)
-				}
-			})
-		}
-
-		for seq := int64(1); seq <= burst; seq++ {
-			payload := fmt.Sprintf(`{"seq":%d,"tenant_id":"tnt_000","project_id":"prj_0","instance_id":"ins_0","owner_id":"usr_0","type":"instance.updated","data":{"id":"ins_0"}}`, seq)
-			require.True(t, bus.emit([]byte(payload)))
-		}
-		wg.Wait()
-		require.Equal(t, int64(burst*subsPerTenant), received.Load())
+		received := emitAndDrainBurstWaves(t, bus, healthyA, "tnt_000", "prj_0", "ins_0", "usr_0", waves, waveSize)
+		require.Equal(t, int64(burst*subsPerTenant), received)
 
 		require.True(t, bus.emit([]byte(`{"type":"environment.resync","seq":999}`)))
 		evicted := 0
@@ -493,7 +557,9 @@ func TestEventHubSlowClientIsolation(t *testing.T) {
 		defer cancel()
 
 		const healthyCount = 9
-		const burst = 500
+		const waveSize = 125
+		const waves = 4
+		const burst = waveSize * waves
 
 		stalledSubA, err := hub.subscribe(ctx, "tnt_a")
 		require.NoError(t, err)
@@ -513,41 +579,13 @@ func TestEventHubSlowClientIsolation(t *testing.T) {
 			stalledOther[i] = sub.ch
 		}
 
-		var wg sync.WaitGroup
-		var maxLatency atomic.Int64
-		var received atomic.Int64
 		start := time.Now()
-		for _, ch := range healthyA {
-			wg.Go(func() {
-				for range burst {
-					ev, ok := <-ch
-					if !ok || ev.wire.TenantID != "tnt_a" {
-						return
-					}
-					received.Add(1)
-				}
-				elapsed := time.Since(start).Nanoseconds()
-				for {
-					prev := maxLatency.Load()
-					if elapsed <= prev || maxLatency.CompareAndSwap(prev, elapsed) {
-						break
-					}
-				}
-			})
-		}
+		received := emitAndDrainBurstWaves(t, bus, healthyA, "tnt_a", "prj_a", "ins_a", "usr_a", waves, waveSize)
+		elapsed := time.Since(start)
+		require.Equal(t, int64(burst*healthyCount), received)
+		require.Less(t, elapsed, 2*time.Second)
 
-		for seq := int64(1); seq <= burst; seq++ {
-			payload := fmt.Sprintf(`{"seq":%d,"tenant_id":"tnt_a","project_id":"prj_a","instance_id":"ins_a","owner_id":"usr_a","type":"instance.updated","data":{"id":"ins_a"}}`, seq)
-			require.True(t, bus.emit([]byte(payload)))
-		}
-		wg.Wait()
-		require.Equal(t, int64(burst*healthyCount), received.Load())
-		require.Less(t, time.Duration(maxLatency.Load()), 2*time.Second)
-
-		drained := 0
-		for range stalledA {
-			drained++
-		}
+		drained := drainClosedWithTimeout(t, stalledA, time.Second, "evicted stalled same-tenant subscriber")
 		require.Equal(t, eventSubscriberBuffer, drained)
 
 		require.True(t, bus.emit([]byte(`{"type":"environment.resync","seq":1001}`)))
@@ -590,10 +628,14 @@ func TestEventHubSlowClientIsolation(t *testing.T) {
 			t.Fatal("healthy subscriber missed global broadcast")
 		}
 
-		drained := 0
-		for range fullSub {
-			drained++
-		}
+		// Flush hub pump before draining fullSub so map iteration order cannot
+		// let us read from fullSub before the broadcast evicts it.
+		flushCtx, flushCancel := context.WithTimeout(ctx, time.Second)
+		defer flushCancel()
+		healthySubHandle.flush(flushCtx)
+		require.NoError(t, flushCtx.Err(), "timed out flushing hub after global broadcast")
+
+		drained := drainClosedWithTimeout(t, fullSub, time.Second, "evicted full subscriber")
 		require.Equal(t, eventSubscriberBuffer, drained)
 	})
 }
