@@ -866,3 +866,749 @@ func TestGuardedDialerAllowedPrivateCIDRs1000AndLazyInit(t *testing.T) {
 		})
 	}
 }
+
+func TestRejectUnknownConnectBodyAndConcurrentPoolReuse(t *testing.T) {
+	p := &Proxy{SniffTimeout: 500 * time.Millisecond}
+
+	cases := []struct {
+		name       string
+		raw        string
+		wantStatus int
+	}{
+		{
+			name:       "standard_connect",
+			raw:        "CONNECT api.github.com:443 HTTP/1.1\r\nHost: api.github.com:443\r\n\r\n",
+			wantStatus: http.StatusForbidden,
+		},
+		{
+			name:       "nonzero_content_length",
+			raw:        "POST / HTTP/1.1\r\nHost: api.github.com\r\nContent-Length: 16\r\n\r\n0123456789abcdef",
+			wantStatus: http.StatusForbidden,
+		},
+		{
+			name:       "chunked_body",
+			raw:        "POST / HTTP/1.1\r\nHost: api.github.com\r\nTransfer-Encoding: chunked\r\n\r\n5\r\nhello\r\n6\r\n world\r\n0\r\n\r\n",
+			wantStatus: http.StatusForbidden,
+		},
+	}
+
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			client, server := net.Pipe()
+			defer func() { _ = client.Close() }()
+			done := make(chan struct{})
+			go func() {
+				defer close(done)
+				defer func() { _ = server.Close() }()
+				p.RejectUnknownConnect(server)
+			}()
+			go func() {
+				_, _ = io.WriteString(client, tc.raw)
+			}()
+			_ = client.SetReadDeadline(time.Now().Add(2 * time.Second))
+			resp, err := http.ReadResponse(bufio.NewReader(client), &http.Request{Method: http.MethodConnect})
+			if err != nil {
+				t.Fatalf("read 403 response: %v", err)
+			}
+			_ = resp.Body.Close()
+			if resp.StatusCode != tc.wantStatus {
+				t.Fatalf("status = %d, want %d", resp.StatusCode, tc.wantStatus)
+			}
+			<-done
+		})
+	}
+
+	t.Run("stalled_body_bounded_by_deadline", func(t *testing.T) {
+		shortProxy := &Proxy{SniffTimeout: 40 * time.Millisecond}
+		client, server := net.Pipe()
+		defer func() { _ = client.Close() }()
+		done := make(chan struct{})
+		start := time.Now()
+		go func() {
+			defer close(done)
+			defer func() { _ = server.Close() }()
+			shortProxy.RejectUnknownConnect(server)
+		}()
+		_, _ = io.WriteString(client, "POST / HTTP/1.1\r\nHost: api.github.com\r\nContent-Length: 1000\r\n\r\npart")
+		select {
+		case <-done:
+		case <-time.After(time.Second):
+			t.Fatal("RejectUnknownConnect stalled beyond SniffTimeout on truncated body")
+		}
+		if elapsed := time.Since(start); elapsed > 500*time.Millisecond {
+			t.Fatalf("RejectUnknownConnect took %v, expected bounded by SniffTimeout", elapsed)
+		}
+	})
+
+	t.Run("concurrent_pool_reuse_race", func(t *testing.T) {
+		var wg sync.WaitGroup
+		errCh := make(chan error, 64*8)
+		for g := range 64 {
+			wg.Add(1)
+			go func(id int) {
+				defer wg.Done()
+				for i := range 8 {
+					tc := cases[(id+i)%len(cases)]
+					client, server := net.Pipe()
+					done := make(chan struct{})
+					go func() {
+						defer close(done)
+						defer func() { _ = server.Close() }()
+						p.RejectUnknownConnect(server)
+					}()
+					go func() {
+						_, _ = io.WriteString(client, tc.raw)
+					}()
+					_ = client.SetReadDeadline(time.Now().Add(3 * time.Second))
+					resp, err := http.ReadResponse(bufio.NewReader(client), &http.Request{Method: http.MethodConnect})
+					_ = client.Close()
+					<-done
+					if err != nil {
+						errCh <- fmt.Errorf("%s: %w", tc.name, err)
+						return
+					}
+					_ = resp.Body.Close()
+					if resp.StatusCode != http.StatusForbidden {
+						errCh <- fmt.Errorf("%s: status %d", tc.name, resp.StatusCode)
+						return
+					}
+				}
+			}(g)
+		}
+		wg.Wait()
+		close(errCh)
+		for err := range errCh {
+			t.Fatal(err)
+		}
+	})
+}
+
+type blockingCloseConn struct {
+	net.Conn
+	startedOnce sync.Once
+	started     chan struct{}
+	release     <-chan struct{}
+	closed      atomic.Bool
+}
+
+func (c *blockingCloseConn) Close() error {
+	c.startedOnce.Do(func() { close(c.started) })
+	<-c.release
+	c.closed.Store(true)
+	return c.Conn.Close()
+}
+
+type trackedCloseConn struct {
+	net.Conn
+	once   sync.Once
+	closed chan struct{}
+}
+
+func newTrackedCloseConn(c net.Conn) *trackedCloseConn {
+	return &trackedCloseConn{Conn: c, closed: make(chan struct{})}
+}
+
+func (c *trackedCloseConn) Close() error {
+	err := c.Conn.Close()
+	c.once.Do(func() { close(c.closed) })
+	return err
+}
+
+func TestCloseRevokedFlowsBlockingClientDoesNotStallOthersOrSweeper(t *testing.T) {
+	t.Run("same_batch_upstreams_and_fast_clients_close_immediately", func(t *testing.T) {
+		release := make(chan struct{})
+		blockStarted := make(chan struct{})
+		defer func() {
+			select {
+			case <-release:
+			default:
+				close(release)
+			}
+		}()
+
+		const n = 10
+		upstreams := make([]*trackedCloseConn, n)
+		fastClients := make([]*trackedCloseConn, 0, n-1)
+		revoked := make([]revokedFlow, n)
+
+		for i := range n {
+			u1, u2 := net.Pipe()
+			defer func() { _ = u2.Close() }()
+			upstreams[i] = newTrackedCloseConn(u1)
+
+			c1, c2 := net.Pipe()
+			defer func() { _ = c2.Close() }()
+			var cli net.Conn
+			if i == 0 {
+				cli = &blockingCloseConn{Conn: c1, started: blockStarted, release: release}
+			} else {
+				tc := newTrackedCloseConn(c1)
+				fastClients = append(fastClients, tc)
+				cli = tc
+			}
+			revoked[i] = revokedFlow{upstream: upstreams[i], client: cli}
+		}
+
+		start := time.Now()
+		closeRevokedFlows(revoked)
+		if elapsed := time.Since(start); elapsed > 100*time.Millisecond {
+			t.Fatalf("closeRevokedFlows blocked for %v on slow client.Close()", elapsed)
+		}
+
+		for i, up := range upstreams {
+			select {
+			case <-up.closed:
+			default:
+				t.Fatalf("upstream %d was not closed synchronously before return", i)
+			}
+		}
+		for i, fc := range fastClients {
+			select {
+			case <-fc.closed:
+			case <-time.After(200 * time.Millisecond):
+				t.Fatalf("fast client %d stalled behind blocking client.Close()", i+1)
+			}
+		}
+		select {
+		case <-blockStarted:
+		case <-time.After(200 * time.Millisecond):
+			t.Fatal("blocking client.Close() was never invoked")
+		}
+		close(release)
+	})
+
+	t.Run("shared_sweeper_not_stalled_by_blocking_client_close", func(t *testing.T) {
+		var nowUnix atomic.Int64
+		nowUnix.Store(time.Unix(1_700_000_000, 0).UnixNano())
+		nowFn := func() time.Time { return time.Unix(0, nowUnix.Load()) }
+
+		release := make(chan struct{})
+		blockStarted := make(chan struct{})
+		defer func() {
+			select {
+			case <-release:
+			default:
+				close(release)
+			}
+		}()
+
+		var upMu sync.Mutex
+		upstreams := map[string]*trackedCloseConn{}
+		te := NewTunnelEgress(TunnelEgressConfig{
+			BlockPrivate: true,
+			Logger:       slog.New(slog.DiscardHandler),
+			Now:          nowFn,
+			Resolve: func(context.Context, string) ([]netip.Addr, error) {
+				return []netip.Addr{netip.MustParseAddr("140.82.112.3")}, nil
+			},
+			Dial: func(_ context.Context, _, _ string) (net.Conn, error) {
+				c1, c2 := net.Pipe()
+				go func() {
+					defer func() { _ = c2.Close() }()
+					_, _ = io.Copy(io.Discard, c2)
+				}()
+				tc := newTrackedCloseConn(c1)
+				upMu.Lock()
+				upstreams[fmt.Sprintf("%d", len(upstreams))] = tc
+				upMu.Unlock()
+				return tc, nil
+			},
+		})
+		defer te.Close()
+
+		exp := nowFn().Add(5 * time.Second).Unix()
+		r1 := &tunnelv1.EgressRule{Domain: "api.github.com", Action: ActionAllow, Ports: []uint32{443}, ExpiresAtUnix: exp}
+		if err := te.SetPolicy("ins_block", flowMessage("ins_block", r1)); err != nil {
+			t.Fatal(err)
+		}
+		if err := te.SetPolicy("ins_other", flowMessage("ins_other", r1)); err != nil {
+			t.Fatal(err)
+		}
+
+		cBlock, sBlock := net.Pipe()
+		defer func() { _ = cBlock.Close() }()
+		wrappedBlock := &blockingCloseConn{Conn: sBlock, started: blockStarted, release: release}
+		doneBlock := make(chan struct{})
+		go func() {
+			defer close(doneBlock)
+			te.Serve(context.Background(), "ins_block", TunnelModeConnect, 0, wrappedBlock)
+		}()
+		_, _ = io.WriteString(cBlock, "CONNECT api.github.com:443 HTTP/1.1\r\nHost: api.github.com:443\r\n\r\n")
+		var respBuf [64]byte
+		if n, err := cBlock.Read(respBuf[:]); err != nil || !strings.Contains(string(respBuf[:n]), "200") {
+			t.Fatalf("ins_block connect: %q (%v)", respBuf[:n], err)
+		}
+
+		cOther, sOther := net.Pipe()
+		defer func() { _ = cOther.Close() }()
+		doneOther := make(chan struct{})
+		go func() {
+			defer close(doneOther)
+			defer func() { _ = sOther.Close() }()
+			te.Serve(context.Background(), "ins_other", TunnelModeConnect, 0, sOther)
+		}()
+		_, _ = io.WriteString(cOther, "CONNECT api.github.com:443 HTTP/1.1\r\nHost: api.github.com:443\r\n\r\n")
+		if n, err := cOther.Read(respBuf[:]); err != nil || !strings.Contains(string(respBuf[:n]), "200") {
+			t.Fatalf("ins_other connect: %q (%v)", respBuf[:n], err)
+		}
+
+		nowUnix.Add(int64(10 * time.Second))
+		sweepStart := time.Now()
+		te.proxy.sweeper.sweep(te.proxy)
+		if elapsed := time.Since(sweepStart); elapsed > 100*time.Millisecond {
+			t.Fatalf("shared sweeper stalled for %v on blocking client.Close()", elapsed)
+		}
+
+		select {
+		case <-doneOther:
+		case <-time.After(300 * time.Millisecond):
+			t.Fatal("ins_other flow did not close promptly while ins_block client.Close() blocked")
+		}
+		select {
+		case <-blockStarted:
+		case <-time.After(300 * time.Millisecond):
+			t.Fatal("ins_block client.Close() was not started by sweeper")
+		}
+		close(release)
+		select {
+		case <-doneBlock:
+		case <-time.After(2 * time.Second):
+			t.Fatal("ins_block did not exit after release")
+		}
+	})
+}
+
+func TestNewTunnelEgressPublicOnlyDualStackAAAARejection(t *testing.T) {
+	defaultTE := NewTunnelEgress(TunnelEgressConfig{BlockPrivate: true, Logger: slog.New(slog.DiscardHandler)})
+	defer defaultTE.Close()
+	if defaultTE.proxy.Resolve == nil || defaultTE.proxy.ResolveAll == nil {
+		t.Fatalf("NewTunnelEgress default constructor must wire both Resolve and ResolveAll (Resolve=%v ResolveAll=%v)",
+			defaultTE.proxy.Resolve != nil, defaultTE.proxy.ResolveAll != nil)
+	}
+
+	dualCases := []struct {
+		name      string
+		host      string
+		aaaa      string
+		wantAllow bool
+	}{
+		{"private_ula_aaaa", "ula.example.com", "fd12:3456::1", false},
+		{"metadata_v6_aaaa", "meta6.example.com", "fd00:ec2::254", false},
+		{"link_local_aaaa", "ll.example.com", "fe80::1", false},
+		{"loopback_aaaa", "lo6.example.com", "::1", false},
+		{"v4mapped_private_aaaa", "mapped.example.com", "::ffff:10.0.0.5", false},
+		{"public_dual_stack", "pub.example.com", "2606:2800:220:1:248:1893:25c8:1946", true},
+	}
+
+	v4Map := map[string][]netip.Addr{}
+	allMap := map[string][]netip.Addr{}
+	for _, tc := range dualCases {
+		v4Map[tc.host] = []netip.Addr{netip.MustParseAddr("140.82.112.3")}
+		allMap[tc.host] = []netip.Addr{netip.MustParseAddr("140.82.112.3"), netip.MustParseAddr(tc.aaaa)}
+	}
+
+	te := NewTunnelEgress(TunnelEgressConfig{
+		BlockPrivate: true,
+		Logger:       slog.New(slog.DiscardHandler),
+		Now:          func() time.Time { return now },
+		Resolve: func(_ context.Context, host string) ([]netip.Addr, error) {
+			return v4Map[host], nil
+		},
+		ResolveAll: func(_ context.Context, host string) ([]netip.Addr, error) {
+			return allMap[host], nil
+		},
+		Dial: func(context.Context, string, string) (net.Conn, error) {
+			c1, c2 := net.Pipe()
+			go func() {
+				defer func() { _ = c2.Close() }()
+				_, _ = io.Copy(c2, c2)
+			}()
+			return c1, nil
+		},
+	})
+	defer te.Close()
+
+	if err := te.SetPolicy("ins_1", flowMessage("ins_1", flowRule("*.example.com"))); err != nil {
+		t.Fatal(err)
+	}
+
+	doConnect := func(host string, publicOnly bool) *http.Response {
+		t.Helper()
+		client, server := net.Pipe()
+		defer func() { _ = client.Close() }()
+		go func() {
+			defer func() { _ = server.Close() }()
+			te.Serve(context.Background(), "ins_1", TunnelModeConnect, 0, server)
+		}()
+		hdr := ""
+		if publicOnly {
+			hdr = HeaderPublicOnly + ": 1\r\n"
+		}
+		go func() {
+			_, _ = fmt.Fprintf(client, "CONNECT %s:443 HTTP/1.1\r\nHost: %s:443\r\n%s\r\n", host, host, hdr)
+		}()
+		_ = client.SetReadDeadline(time.Now().Add(2 * time.Second))
+		resp, err := http.ReadResponse(bufio.NewReader(client), &http.Request{Method: http.MethodConnect})
+		if err != nil {
+			t.Fatalf("%s (publicOnly=%v) read response: %v", host, publicOnly, err)
+		}
+		_ = resp.Body.Close()
+		return resp
+	}
+
+	for _, tc := range dualCases {
+		t.Run(tc.name, func(t *testing.T) {
+			normalResp := doConnect(tc.host, false)
+			if normalResp.StatusCode != http.StatusOK {
+				t.Fatalf("normal CONNECT to %s = %d, want 200", tc.host, normalResp.StatusCode)
+			}
+			strictResp := doConnect(tc.host, true)
+			if tc.wantAllow {
+				if strictResp.StatusCode != http.StatusOK || strictResp.Header.Get(HeaderPublicOnly) != HeaderPublicOnlyEnforced {
+					t.Fatalf("public dual-stack %s: status=%d header=%q, want 200/enforced",
+						tc.host, strictResp.StatusCode, strictResp.Header.Get(HeaderPublicOnly))
+				}
+				return
+			}
+			if strictResp.StatusCode != http.StatusForbidden {
+				t.Fatalf("publicOnly CONNECT to %s (AAAA=%s) = %d, want 403", tc.host, tc.aaaa, strictResp.StatusCode)
+			}
+			if got := strictResp.Header.Get(HeaderPublicOnly); got != "" {
+				t.Fatalf("rejected publicOnly response must not emit %s header, got %q", HeaderPublicOnly, got)
+			}
+			if _, cached := te.proxy.cachedProxyAddrs(proxyDNSKey{host: tc.host, all: true}, now); cached {
+				t.Fatalf("rejected dual-stack host %s must not be cached under publicOnly key", tc.host)
+			}
+		})
+	}
+
+	var calls atomic.Int32
+	noAllProxy := &Proxy{
+		BlockPrivate: false,
+		Resolve: func(context.Context, string) ([]netip.Addr, error) {
+			if calls.Add(1) == 1 {
+				return []netip.Addr{netip.MustParseAddr("140.82.112.3")}, nil
+			}
+			return []netip.Addr{netip.MustParseAddr("10.0.0.5")}, nil
+		},
+		Dial: func(context.Context, string, string) (net.Conn, error) {
+			return scriptConn{r: bytes.NewReader(nil)}, nil
+		},
+		Report:       discardReporter{},
+		Now:          func() time.Time { return now },
+		Logger:       slog.New(slog.DiscardHandler),
+		DialTimeout:  time.Second,
+		SniffTimeout: time.Second,
+	}
+	defer noAllProxy.Close()
+	fp := newFlowPolicy(Client{InstanceID: "ins_1"}, Policy{Rules: []Rule{{Domain: "sep.example.com", Ports: []uint16{443}, Action: ActionAllow}}}.Compile(), time.Time{})
+	if f, _, ok := noAllProxy.connectTarget(context.Background(), fp, "sep.example.com", 443, false); !ok {
+		t.Fatal("first non-publicOnly lookup failed")
+	} else {
+		f.close()
+	}
+	if f, _, ok := noAllProxy.connectTarget(context.Background(), fp, "sep.example.com", 443, true); ok {
+		f.close()
+		t.Fatal("publicOnly lookup must not reuse all:false cache entry even when ResolveAll is nil")
+	}
+	if calls.Load() != 2 {
+		t.Fatalf("expected separate lookup for publicOnly=true, got %d total calls", calls.Load())
+	}
+}
+
+func TestProxyCloseFailClosedRevokesActiveAndRejectsNew(t *testing.T) {
+	t.Run("revokes_existing_and_rejects_subsequent", func(t *testing.T) {
+		te := NewTunnelEgress(TunnelEgressConfig{
+			BlockPrivate: true,
+			Logger:       slog.New(slog.DiscardHandler),
+			Now:          time.Now,
+			Resolve: func(context.Context, string) ([]netip.Addr, error) {
+				return []netip.Addr{netip.MustParseAddr("140.82.112.3")}, nil
+			},
+			Dial: func(context.Context, string, string) (net.Conn, error) {
+				c1, c2 := net.Pipe()
+				go func() {
+					defer func() { _ = c2.Close() }()
+					_, _ = io.Copy(c2, c2)
+				}()
+				return c1, nil
+			},
+		})
+		if err := te.SetPolicy("ins_1", flowMessage("ins_1", flowRule("api.github.com"))); err != nil {
+			t.Fatal(err)
+		}
+		if err := te.SetPolicy("ins_2", flowMessage("ins_2", flowRule("api.github.com"))); err != nil {
+			t.Fatal(err)
+		}
+
+		const perInstance = 10
+		streams := make([]flowStream, 0, perInstance*2)
+		for _, id := range []string{"ins_1", "ins_2"} {
+			for range perInstance {
+				s := startFlow(t, func(c net.Conn) {
+					te.Serve(context.Background(), id, TunnelModeConnect, 0, c)
+				}, "api.github.com", false, false, 200)
+				s.echo(t, "alive")
+				streams = append(streams, s)
+			}
+		}
+
+		te.Close()
+
+		for i, s := range streams {
+			select {
+			case <-s.done:
+			case <-time.After(2 * time.Second):
+				t.Fatalf("active flow %d survived Proxy.Close()", i)
+			}
+		}
+
+		te.proxy.sweeper.mu.Lock()
+		running := te.proxy.sweeper.running
+		closed := te.proxy.sweeper.closed
+		te.proxy.sweeper.mu.Unlock()
+		if running || !closed {
+			t.Fatalf("after Close(): running=%v closed=%v, want false/true", running, closed)
+		}
+
+		startFlow(t, func(c net.Conn) {
+			te.Serve(context.Background(), "ins_1", TunnelModeConnect, 0, c)
+		}, "api.github.com", false, false, 403)
+
+		te.proxy.sweeper.mu.Lock()
+		afterRunning := te.proxy.sweeper.running
+		afterTotal := te.proxy.sweeper.total
+		te.proxy.sweeper.mu.Unlock()
+		if afterRunning || afterTotal != 0 {
+			t.Fatalf("new flow tracked after Close(): running=%v total=%d", afterRunning, afterTotal)
+		}
+	})
+
+	t.Run("concurrent_attach_and_close_race", func(t *testing.T) {
+		for range 10 {
+			p := &Proxy{
+				BlockPrivate: true,
+				Resolve: func(context.Context, string) ([]netip.Addr, error) {
+					return []netip.Addr{netip.MustParseAddr("140.82.112.3")}, nil
+				},
+				Dial: func(context.Context, string, string) (net.Conn, error) {
+					c1, c2 := net.Pipe()
+					go func() {
+						defer func() { _ = c2.Close() }()
+						_, _ = io.Copy(io.Discard, c2)
+					}()
+					return c1, nil
+				},
+				Report:       discardReporter{},
+				Now:          time.Now,
+				Logger:       slog.New(slog.DiscardHandler),
+				DialTimeout:  time.Second,
+				SniffTimeout: time.Second,
+			}
+			fp := newFlowPolicy(
+				Client{InstanceID: "ins_1"},
+				Policy{Rules: []Rule{{Domain: "api.github.com", Ports: []uint16{443}, Action: ActionAllow}}}.Compile(),
+				time.Time{},
+			)
+
+			start := make(chan struct{})
+			var wg sync.WaitGroup
+			for range 24 {
+				wg.Add(1)
+				go func() {
+					defer wg.Done()
+					<-start
+					for range 4 {
+						f, up, ok := p.connectTarget(context.Background(), fp, "api.github.com", 443, false)
+						if !ok {
+							continue
+						}
+						cli, peer := net.Pipe()
+						attached := f.attachClient(context.Background(), cli)
+						if attached {
+							_ = peer.Close()
+							_ = up.Close()
+						} else {
+							_ = peer.Close()
+						}
+						f.close()
+					}
+				}()
+			}
+			wg.Add(1)
+			go func() {
+				defer wg.Done()
+				<-start
+				time.Sleep(time.Millisecond)
+				p.Close()
+			}()
+			close(start)
+			wg.Wait()
+
+			p.sweeper.mu.Lock()
+			remTotal := p.sweeper.total
+			remRunning := p.sweeper.running
+			p.sweeper.mu.Unlock()
+			fp.mu.Lock()
+			remActive := len(fp.active)
+			fp.mu.Unlock()
+			if remTotal != 0 || remRunning || remActive != 0 {
+				t.Fatalf("post-Close residual state: total=%d running=%v active=%d", remTotal, remRunning, remActive)
+			}
+		}
+	})
+}
+
+type chunkedReader struct {
+	data  []byte
+	chunk int
+	off   int
+}
+
+func (r *chunkedReader) Read(p []byte) (int, error) {
+	if r.off >= len(r.data) {
+		return 0, io.EOF
+	}
+	n := min(len(p), r.chunk, len(r.data)-r.off)
+	copy(p, r.data[r.off:r.off+n])
+	r.off += n
+	return n, nil
+}
+
+func TestConnectFallbackPreservesLargePreReadPayloads(t *testing.T) {
+	fallbackHeaders := []struct {
+		name string
+		head string
+	}{
+		{"host_mismatch", "CONNECT api.github.com:443 HTTP/1.1\r\nHost: other.example.com:443\r\n\r\n"},
+		{"transfer_encoding", "CONNECT api.github.com:443 HTTP/1.1\r\nHost: api.github.com:443\r\nTransfer-Encoding: chunked\r\n\r\n"},
+		{"obs_fold", "CONNECT api.github.com:443 HTTP/1.1\r\nHost: api.github.com:443\r\n continued\r\n\r\n"},
+	}
+	payloadSizes := []int{4096, 8192, 16384, 24576}
+	readModes := []struct {
+		name      string
+		chunkSize int
+	}{
+		{"single_large_read", 32768},
+		{"chunk_5000", 5000},
+		{"chunk_1500", 1500},
+	}
+
+	for _, fh := range fallbackHeaders {
+		for _, sz := range payloadSizes {
+			for _, rm := range readModes {
+				t.Run(fmt.Sprintf("%s/%dB/%s", fh.name, sz, rm.name), func(t *testing.T) {
+					payload := make([]byte, sz)
+					for i := range payload {
+						payload[i] = byte((i*31 + 7) & 0xff)
+					}
+					wire := append([]byte(fh.head), payload...)
+
+					var forwarded bytes.Buffer
+					p := &Proxy{
+						BlockPrivate: true,
+						Resolve: func(context.Context, string) ([]netip.Addr, error) {
+							return []netip.Addr{netip.MustParseAddr("140.82.112.3")}, nil
+						},
+						Dial: func(context.Context, string, string) (net.Conn, error) {
+							return scriptConn{r: bytes.NewReader(nil), w: &forwarded}, nil
+						},
+						Report:       discardReporter{},
+						Now:          func() time.Time { return now },
+						Logger:       slog.New(slog.DiscardHandler),
+						SniffTimeout: time.Second,
+						DialTimeout:  time.Second,
+					}
+					defer p.Close()
+
+					pol := Policy{Rules: []Rule{{Domain: "api.github.com", Ports: []uint16{443}, Action: ActionAllow}}}
+					fp := newFlowPolicy(Client{InstanceID: "ins_1"}, pol.Compile(), time.Time{})
+					var clientOut bytes.Buffer
+					conn := scriptConn{
+						r: &chunkedReader{data: wire, chunk: rm.chunkSize},
+						w: &clientOut,
+					}
+					p.connectWithMatcher(context.Background(), conn, fp)
+
+					if !strings.HasPrefix(clientOut.String(), "HTTP/1.1 200 Connection Established\r\n") {
+						t.Fatalf("unexpected CONNECT response: %q", clientOut.String())
+					}
+					if !bytes.Equal(forwarded.Bytes(), payload) {
+						t.Fatalf("forwarded payload len=%d, want %d (mismatch at first diff)", forwarded.Len(), len(payload))
+					}
+				})
+			}
+		}
+	}
+}
+
+func TestExtendUntilSamplesNowAfterLockAndRevokesExpired(t *testing.T) {
+	for _, tc := range []struct {
+		name        string
+		ruleExpiry  time.Duration
+		advanceWait time.Duration
+	}{
+		{"crosses_until_during_lock_wait", 0, tunnelPolicyLifetime + time.Second},
+		{"crosses_rule_expiry_during_lock_wait", 10 * time.Second, 11 * time.Second},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			var nowUnix atomic.Int64
+			nowUnix.Store(time.Unix(1_700_000_000, 0).UnixNano())
+			nowFn := func() time.Time { return time.Unix(0, nowUnix.Load()) }
+
+			te := NewTunnelEgress(TunnelEgressConfig{
+				BlockPrivate: true,
+				Logger:       slog.New(slog.DiscardHandler),
+				Now:          nowFn,
+				Resolve: func(context.Context, string) ([]netip.Addr, error) {
+					return []netip.Addr{netip.MustParseAddr("140.82.112.3")}, nil
+				},
+				Dial: func(context.Context, string, string) (net.Conn, error) {
+					c1, c2 := net.Pipe()
+					go func() {
+						defer func() { _ = c2.Close() }()
+						_, _ = io.Copy(c2, c2)
+					}()
+					return c1, nil
+				},
+			})
+			defer te.Close()
+
+			rule := flowRule("api.github.com")
+			if tc.ruleExpiry > 0 {
+				rule.ExpiresAtUnix = nowFn().Add(tc.ruleExpiry).Unix()
+			}
+			msg := flowMessage("ins_1", rule)
+			if err := te.SetPolicy("ins_1", msg); err != nil {
+				t.Fatal(err)
+			}
+
+			s := startFlow(t, func(c net.Conn) {
+				te.Serve(context.Background(), "ins_1", TunnelModeConnect, 0, c)
+			}, "api.github.com", false, false, 200)
+			s.echo(t, "before")
+
+			te.mu.RLock()
+			fp := te.policies["ins_1"]
+			te.mu.RUnlock()
+
+			fp.mu.Lock()
+			setErr := make(chan error, 1)
+			go func() {
+				setErr <- te.SetPolicy("ins_1", msg)
+			}()
+			time.Sleep(25 * time.Millisecond)
+			nowUnix.Add(int64(tc.advanceWait))
+			fp.mu.Unlock()
+
+			if err := <-setErr; err != nil {
+				t.Fatalf("SetPolicy failed: %v", err)
+			}
+			select {
+			case <-s.done:
+			case <-time.After(2 * time.Second):
+				t.Fatal("expired flow survived SetPolicy after clock crossed expiry while waiting on fp.mu")
+			}
+		})
+	}
+}

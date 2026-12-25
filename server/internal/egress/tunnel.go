@@ -26,6 +26,7 @@ const (
 
 type TunnelEgressConfig struct {
 	Resolve      func(ctx context.Context, host string) ([]netip.Addr, error)
+	ResolveAll   func(ctx context.Context, host string) ([]netip.Addr, error)
 	Dial         func(ctx context.Context, network, address string) (net.Conn, error)
 	SendBlocks   func(ctx context.Context, msg *tunnelv1.AgentMessage) error
 	Now          func() time.Time
@@ -49,9 +50,15 @@ func NewTunnelEgress(cfg TunnelEgressConfig) *TunnelEgress {
 	if cfg.Now == nil {
 		cfg.Now = func() time.Time { return time.Now().UTC() }
 	}
-	if cfg.Resolve == nil {
+	defaultResolve := cfg.Resolve == nil
+	if defaultResolve {
 		cfg.Resolve = func(ctx context.Context, host string) ([]netip.Addr, error) {
 			return net.DefaultResolver.LookupNetIP(ctx, "ip4", host)
+		}
+		if cfg.ResolveAll == nil {
+			cfg.ResolveAll = func(ctx context.Context, host string) ([]netip.Addr, error) {
+				return net.DefaultResolver.LookupNetIP(ctx, "ip", host)
+			}
 		}
 	}
 	if cfg.Dial == nil {
@@ -65,7 +72,7 @@ func NewTunnelEgress(cfg TunnelEgressConfig) *TunnelEgress {
 	}
 	t.batcher = &BlockBatcher{Send: cfg.SendBlocks, Logger: cfg.Logger}
 	t.proxy = &Proxy{
-		Resolve: cfg.Resolve, Dial: cfg.Dial, Report: t, Now: cfg.Now, Logger: cfg.Logger,
+		Resolve: cfg.Resolve, ResolveAll: cfg.ResolveAll, Dial: cfg.Dial, Report: t, Now: cfg.Now, Logger: cfg.Logger,
 		SniffTimeout: 10 * time.Second, DialTimeout: 10 * time.Second, BlockPrivate: cfg.BlockPrivate,
 	}
 	return t
@@ -178,8 +185,6 @@ func (t *TunnelEgress) compileCachedRules(rules *tunnelv1.EgressRules) (*Matcher
 }
 
 func (t *TunnelEgress) SetPolicy(instanceID string, p *tunnelv1.EgressPolicy) error {
-	now := t.now()
-	until := now.Add(tunnelPolicyLifetime)
 	var matched *tunnelv1.EgressInstance
 	var rules *tunnelv1.EgressRules
 	for _, in := range p.GetInstances() {
@@ -213,11 +218,11 @@ func (t *TunnelEgress) SetPolicy(instanceID string, p *tunnelv1.EgressPolicy) er
 	t.mu.RLock()
 	previous := t.policies[instanceID]
 	if previous != nil && previous.matches(client) {
-		if previous.extendUntil(matcher, until, now) {
+		if previous.extendUntil(matcher, tunnelPolicyLifetime, t.now) {
 			t.mu.RUnlock()
 			return nil
 		}
-		revoked := previous.replaceCollect(matcher, until)
+		revoked := previous.replaceCollect(matcher, t.now().Add(tunnelPolicyLifetime))
 		t.mu.RUnlock()
 		closeRevokedFlows(revoked)
 		return nil
@@ -228,8 +233,8 @@ func (t *TunnelEgress) SetPolicy(instanceID string, p *tunnelv1.EgressPolicy) er
 	var revoked []revokedFlow
 	if previous := t.policies[instanceID]; previous != nil {
 		if previous.matches(client) {
-			if !previous.extendUntil(matcher, until, now) {
-				revoked = previous.replaceCollect(matcher, until)
+			if !previous.extendUntil(matcher, tunnelPolicyLifetime, t.now) {
+				revoked = previous.replaceCollect(matcher, t.now().Add(tunnelPolicyLifetime))
 			}
 			t.mu.Unlock()
 			closeRevokedFlows(revoked)
@@ -237,7 +242,7 @@ func (t *TunnelEgress) SetPolicy(instanceID string, p *tunnelv1.EgressPolicy) er
 		}
 		revoked = previous.replaceCollect(nil, time.Time{})
 	}
-	t.policies[instanceID] = newFlowPolicy(client, matcher, until)
+	t.policies[instanceID] = newFlowPolicy(client, matcher, t.now().Add(tunnelPolicyLifetime))
 	t.mu.Unlock()
 	closeRevokedFlows(revoked)
 	return nil

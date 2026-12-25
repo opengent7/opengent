@@ -56,7 +56,11 @@ type Proxy struct {
 }
 
 func (p *Proxy) Close() {
-	p.sweeper.close()
+	p.sweeper.close(p)
+}
+
+func (p *Proxy) isClosed() bool {
+	return p != nil && p.sweeper.isClosed()
 }
 
 func (p *Proxy) now() time.Time {
@@ -66,8 +70,8 @@ func (p *Proxy) now() time.Time {
 	return time.Now()
 }
 
-func (p *Proxy) trackFlow(pol *flowPolicy) {
-	p.sweeper.track(p, pol)
+func (p *Proxy) trackFlow(pol *flowPolicy) bool {
+	return p.sweeper.track(p, pol)
 }
 
 func (p *Proxy) untrackFlow(pol *flowPolicy) {
@@ -131,9 +135,8 @@ func (p *Proxy) storeCachedProxyAddrs(key proxyDNSKey, addrs []netip.Addr, now t
 }
 
 func (p *Proxy) resolveHost(ctx context.Context, name string, publicOnly bool) ([]netip.Addr, error) {
-	useAll := publicOnly && p.ResolveAll != nil
 	resolveFn := p.Resolve
-	if useAll {
+	if publicOnly && p.ResolveAll != nil {
 		resolveFn = p.ResolveAll
 	}
 	if resolveFn == nil {
@@ -152,12 +155,12 @@ func (p *Proxy) resolveHost(ctx context.Context, name string, publicOnly bool) (
 	if err := ctx.Err(); err != nil {
 		return nil, err
 	}
-	key := proxyDNSKey{host: name, all: useAll}
+	key := proxyDNSKey{host: name, all: publicOnly}
 	if addrs, ok := p.cachedProxyAddrs(key, p.now()); ok {
 		return addrs, nil
 	}
 	sfKey := "ip4:" + name
-	if useAll {
+	if publicOnly {
 		sfKey = "ip:" + name
 	}
 	blockPrivateCache := p.BlockPrivate || publicOnly
@@ -346,12 +349,14 @@ func (p *Proxy) RejectUnknownConnect(conn net.Conn) {
 	}
 	br := getBufioReader(io.LimitReader(conn, maxSniffBytes))
 	req, err := http.ReadRequest(br)
+	if err == nil {
+		_ = req.Body.Close()
+	}
 	putBufioReader(br)
 	_ = conn.SetReadDeadline(time.Time{})
 	if err != nil {
 		return
 	}
-	_ = req.Body.Close()
 	if p.SniffTimeout > 0 {
 		_ = conn.SetWriteDeadline(time.Now().Add(p.SniffTimeout))
 	}
@@ -430,6 +435,9 @@ func isStrictPublicDisallowed(a netip.Addr) bool {
 }
 
 func (p *Proxy) connectTarget(ctx context.Context, pol *flowPolicy, host string, port uint16, publicOnly bool) (*activeFlow, net.Conn, bool) {
+	if p.isClosed() {
+		return nil, nil, false
+	}
 	c := pol.client
 	var addrs []netip.Addr
 	viaDomain := false
@@ -616,12 +624,13 @@ func readConnectRequest(conn net.Conn) (parsedConnect, bool) {
 }
 
 func readConnectFallback(conn net.Conn, cb *connectBuf, already []byte) (parsedConnect, bool) {
+	alreadyReader := bytes.NewReader(already)
 	rem := int64(maxSniffBytes - len(already))
 	var r io.Reader
 	if rem > 0 {
-		r = io.MultiReader(bytes.NewReader(already), io.LimitReader(conn, rem))
+		r = io.MultiReader(alreadyReader, io.LimitReader(conn, rem))
 	} else {
-		r = bytes.NewReader(already)
+		r = alreadyReader
 	}
 	br := getBufioReader(r)
 	req, err := http.ReadRequest(br)
@@ -646,9 +655,17 @@ func readConnectFallback(conn net.Conn, cb *connectBuf, already []byte) (parsedC
 		return strings.TrimSpace(v) == "1"
 	})
 	var trailing []byte
-	if bn := br.Buffered(); bn > 0 {
-		peek, _ := br.Peek(bn)
-		trailing = bytes.Clone(peek)
+	bn := br.Buffered()
+	unconsumed := alreadyReader.Len()
+	if bn > 0 || unconsumed > 0 {
+		trailing = make([]byte, 0, bn+unconsumed)
+		if bn > 0 {
+			peek, _ := br.Peek(bn)
+			trailing = append(trailing, peek...)
+		}
+		if unconsumed > 0 {
+			trailing = append(trailing, already[len(already)-unconsumed:]...)
+		}
 	}
 	putBufioReader(br)
 	putConnectBuf(cb)
