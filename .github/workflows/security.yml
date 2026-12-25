@@ -1,6 +1,6 @@
 # 安全扫描，与 ci 工作流分开：这里的任务不在必需检查 ci-ok 中，发现问题时单独处理。
-#   secrets：gitleaks 扫描完整提交历史，规则与放行路径见 .gitleaks.toml。
-#   codeql：GitHub 代码扫描。私有仓库没有 Advanced Security 时不能上传结果，所以只在仓库公开后运行。
+#   secrets：gitleaks 扫描（PR 仅扫提交区间，main 推送与每周定时扫完整历史），规则与放行路径见 .gitleaks.toml。
+#   codeql：GitHub 代码扫描（PR 按改动语言精准分流，main 推送与每周定时全量 4 语言）。私有仓库没有 Advanced Security 时不能上传结果，所以只在仓库公开后运行。
 name: security
 
 on:
@@ -23,14 +23,90 @@ env:
   GITLEAKS_VERSION: 8.30.1
 
 jobs:
+  # PR 事件按改动语言筛选 CodeQL 矩阵，避免只改前端时跑 9 分钟 Go CodeQL autobuild；main 推送与每周定时保持全量 4 语言。
+  changes:
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      pull-requests: read
+    outputs:
+      has_codeql: ${{ steps.matrix.outputs.has_codeql }}
+      codeql_matrix: ${{ steps.matrix.outputs.codeql_matrix }}
+    steps:
+      - uses: dorny/paths-filter@v4
+        id: filter
+        if: github.event_name == 'pull_request'
+        with:
+          filters: |
+            go:
+              - "**/*.go"
+              - "**/go.mod"
+              - "**/go.sum"
+              - ".github/workflows/security.yml"
+            js:
+              - "**/*.js"
+              - "**/*.mjs"
+              - "**/*.cjs"
+              - "**/*.ts"
+              - "**/*.tsx"
+              - "**/*.jsx"
+              - "package.json"
+              - "pnpm-lock.yaml"
+              - "pnpm-workspace.yaml"
+              - "patches/**"
+              - ".github/workflows/security.yml"
+            python:
+              - "**/*.py"
+              - "sdk/python/**"
+              - ".github/workflows/security.yml"
+            actions:
+              - ".github/workflows/**"
+              - ".github/actions/**"
+      - id: matrix
+        name: Build CodeQL language matrix
+        env:
+          EVENT_NAME: ${{ github.event_name }}
+          RUN_GO: ${{ steps.filter.outputs.go }}
+          RUN_JS: ${{ steps.filter.outputs.js }}
+          RUN_PY: ${{ steps.filter.outputs.python }}
+          RUN_ACTIONS: ${{ steps.filter.outputs.actions }}
+        run: |
+          if [ "$EVENT_NAME" != "pull_request" ]; then
+            RUN_GO=true
+            RUN_JS=true
+            RUN_PY=true
+            RUN_ACTIONS=true
+          fi
+          matrix=$(jq -cn \
+            --arg go "$RUN_GO" \
+            --arg js "$RUN_JS" \
+            --arg py "$RUN_PY" \
+            --arg act "$RUN_ACTIONS" '
+            [
+              (if $go == "true" then {language: "go", "build-mode": "autobuild"} else empty end),
+              (if $js == "true" then {language: "javascript-typescript", "build-mode": "none"} else empty end),
+              (if $py == "true" then {language: "python", "build-mode": "none"} else empty end),
+              (if $act == "true" then {language: "actions", "build-mode": "none"} else empty end)
+            ]
+          ')
+          count=$(jq 'length' <<< "$matrix")
+          echo "codeql_matrix=$matrix" >> "$GITHUB_OUTPUT"
+          echo "has_codeql=$([ "$count" -gt 0 ] && echo true || echo false)" >> "$GITHUB_OUTPUT"
+
   secrets:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v7
         with:
           fetch-depth: 0
+      - uses: actions/cache@v6
+        id: gitleaks-cache
+        with:
+          path: ~/.local/bin/gitleaks
+          key: gitleaks-${{ runner.os }}-${{ runner.arch }}-${{ env.GITLEAKS_VERSION }}
       # 用发布的预编译二进制并校验摘要；gitleaks-action 在组织仓库中需要单独的许可证。
       - name: install gitleaks
+        if: steps.gitleaks-cache.outputs.cache-hit != 'true'
         run: |
           base="https://github.com/gitleaks/gitleaks/releases/download/v${GITLEAKS_VERSION}"
           archive="gitleaks_${GITLEAKS_VERSION}_linux_x64.tar.gz"
@@ -38,12 +114,25 @@ jobs:
           curl -fsSLO "$base/$archive"
           curl -fsSL "$base/gitleaks_${GITLEAKS_VERSION}_checksums.txt" | grep " $archive\$" | sha256sum -c -
           mkdir -p "$HOME/.local/bin" && tar -xzf "$archive" -C "$HOME/.local/bin" gitleaks
-          echo "$HOME/.local/bin" >> "$GITHUB_PATH"
+      - name: add gitleaks to PATH
+        run: echo "$HOME/.local/bin" >> "$GITHUB_PATH"
       - name: no secrets in the commit history
-        run: gitleaks git . --no-banner --redact
+        env:
+          EVENT_NAME: ${{ github.event_name }}
+          BASE_SHA: ${{ github.event.pull_request.base.sha }}
+          HEAD_SHA: ${{ github.event.pull_request.head.sha }}
+        run: |
+          if [ "$EVENT_NAME" = "pull_request" ] && [ -n "$BASE_SHA" ] && [ -n "$HEAD_SHA" ] \
+             && git rev-parse --verify --quiet "${BASE_SHA}^{commit}" >/dev/null \
+             && git rev-parse --verify --quiet "${HEAD_SHA}^{commit}" >/dev/null; then
+            gitleaks git . --no-banner --redact --log-opts="${BASE_SHA}..${HEAD_SHA}"
+          else
+            gitleaks git . --no-banner --redact
+          fi
 
   codeql:
-    if: ${{ !github.event.repository.private }}
+    needs: changes
+    if: ${{ !github.event.repository.private && needs.changes.outputs.has_codeql == 'true' }}
     runs-on: ubuntu-latest
     permissions:
       contents: read
@@ -51,15 +140,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        include:
-          - language: go
-            build-mode: autobuild
-          - language: javascript-typescript
-            build-mode: none
-          - language: python
-            build-mode: none
-          - language: actions
-            build-mode: none
+        include: ${{ fromJSON(needs.changes.outputs.codeql_matrix) }}
     steps:
       - uses: actions/checkout@v7
       - uses: actions/setup-go@v7
