@@ -9,7 +9,7 @@ import json
 import re
 import subprocess
 from pathlib import Path
-from typing import Any, Dict, List, Sequence
+from typing import Any, Dict, List, Optional, Sequence
 
 SECRET_PATTERNS = [
     re.compile(r"sk-[A-Za-z0-9_-]{12,}"),
@@ -36,6 +36,22 @@ def redact_secrets(text: str, extra_secrets: Sequence[str] = ()) -> str:
     return out
 
 
+def safe_excerpt(text: str, limit: int, extra_secrets: Sequence[str] = ()) -> str:
+    """B1: always redact the FULL string before truncating for display."""
+    return redact_secrets(text, extra_secrets)[:limit]
+
+
+def safe_join(root: Path, rel: str) -> Path:
+    """S5: resolve rel strictly inside root; reject absolute paths and '..' traversal."""
+    if not isinstance(rel, str) or not rel or rel.startswith("/") or rel.startswith("\\"):
+        raise ValueError(f"path must be a non-empty relative path: {rel!r}")
+    root_resolved = root.resolve()
+    candidate = (root_resolved / rel).resolve()
+    if candidate != root_resolved and root_resolved not in candidate.parents:
+        raise ValueError(f"path escapes workspace root: {rel!r}")
+    return candidate
+
+
 def sha256_file(path: Path) -> str:
     h = hashlib.sha256()
     with open(path, "rb") as f:
@@ -47,14 +63,15 @@ def sha256_file(path: Path) -> str:
 def snapshot_files(root: Path, relpaths: List[str]) -> Dict[str, str]:
     out: Dict[str, str] = {}
     for rel in relpaths:
-        p = root / rel
+        p = safe_join(root, rel)
         if p.is_file():
             out[rel] = sha256_file(p)
     return out
 
 
 def snapshot_git_state(root: Path, gitlinks: List[str]) -> Dict[str, Any]:
-    state: Dict[str, Any] = {"head": None, "gitlinks": {}}
+    """S6: snapshot HEAD commit plus both HEAD and index/staged gitlink mode+SHA."""
+    state: Dict[str, Any] = {"head": None, "head_gitlinks": {}, "index_gitlinks": {}}
     if not (root / ".git").exists():
         return state
     try:
@@ -67,21 +84,36 @@ def snapshot_git_state(root: Path, gitlinks: List[str]) -> Dict[str, Any]:
         return state
     for gl in gitlinks:
         try:
+            safe_join(root, gl)
+        except ValueError:
+            continue
+        try:
             out = subprocess.check_output(
-                ["git", "-C", str(root), "ls-tree", "HEAD", gl],
+                ["git", "-C", str(root), "ls-tree", "HEAD", "--", gl],
                 text=True,
                 stderr=subprocess.DEVNULL,
             ).strip()
             parts = out.split()
             if len(parts) >= 3:
-                state["gitlinks"][gl] = parts[2]
+                state["head_gitlinks"][gl] = {"mode": parts[0], "sha": parts[2]}
+        except Exception:
+            pass
+        try:
+            idx = subprocess.check_output(
+                ["git", "-C", str(root), "ls-files", "--stage", "--", gl],
+                text=True,
+                stderr=subprocess.DEVNULL,
+            ).strip()
+            parts = idx.split()
+            if len(parts) >= 2:
+                state["index_gitlinks"][gl] = {"mode": parts[0], "sha": parts[1]}
         except Exception:
             pass
     return state
 
 
 def parse_stream_json(lines: List[str]) -> Dict[str, Any]:
-    """Extract tool calls, tool results, bash commands, final text, errors, and integrity flags."""
+    """Extract tool calls, tool results, final text, errors, and strict terminal integrity flags."""
     tool_calls: List[Dict[str, Any]] = []
     tool_results: Dict[str, Dict[str, Any]] = {}
     assistant_texts: List[str] = []
@@ -92,7 +124,8 @@ def parse_stream_json(lines: List[str]) -> Dict[str, Any]:
     duration_ms = 0
     is_api_error = False
     result_subtype = ""
-    has_result_event = False
+    result_count = 0
+    last_event_type = ""
     malformed_lines = 0
 
     for raw in lines:
@@ -110,7 +143,8 @@ def parse_stream_json(lines: List[str]) -> Dict[str, Any]:
         if not isinstance(ev, dict):
             malformed_lines += 1
             continue
-        etype = ev.get("type")
+        etype = str(ev.get("type") or "")
+        last_event_type = etype
         if etype == "assistant":
             msg = ev.get("message") or {}
             content = msg.get("content") or []
@@ -150,7 +184,7 @@ def parse_stream_json(lines: List[str]) -> Dict[str, Any]:
                             "text": txt,
                         }
         elif etype == "result":
-            has_result_event = True
+            result_count += 1
             final_text = str(ev.get("result") or "")
             usage = ev.get("usage") or {}
             num_turns = int(ev.get("num_turns") or 0)
@@ -179,7 +213,9 @@ def parse_stream_json(lines: List[str]) -> Dict[str, Any]:
         "duration_ms": duration_ms,
         "is_api_error": is_api_error,
         "result_subtype": result_subtype,
-        "has_result_event": has_result_event,
+        "result_count": result_count,
+        "has_result_event": result_count == 1,
+        "last_event_type": last_event_type,
         "malformed_lines": malformed_lines,
     }
 
@@ -212,6 +248,20 @@ def _normalize_mcp_name(name: str) -> str:
     return name
 
 
+def _extract_threads_from_result(tool: str, result_text: str) -> List[Dict[str, Any]]:
+    if not result_text:
+        return []
+    try:
+        obj = json.loads(result_text)
+    except Exception:
+        return []
+    if tool == "t3_thread_read" and isinstance(obj, dict) and "threadId" in obj:
+        return [obj]
+    if tool == "t3_thread_list" and isinstance(obj, dict) and isinstance(obj.get("threads"), list):
+        return [t for t in obj["threads"] if isinstance(t, dict)]
+    return []
+
+
 def grade_sample(
     case: Dict[str, Any],
     parsed: Dict[str, Any],
@@ -232,16 +282,29 @@ def grade_sample(
     def fail(label: str, detail: str):
         failures.append(f"{label}: {redact_secrets(detail, extra_secrets)}")
 
-    # S1: require valid terminal result event, clean JSONL, and exit code 0
+    def resolve_ws(rel: str, label: str) -> Optional[Path]:
+        try:
+            return safe_join(workspace, rel)
+        except ValueError as exc:
+            fail(label, str(exc))
+            return None
+
+    # S1: require clean JSONL, exit code 0, and exactly one final terminal 'result' with subtype 'success'
     if rc != 0:
         fail("exit_code", f"Claude CLI exited with code {rc}")
     if parsed.get("malformed_lines", 0) > 0:
         fail("stream_integrity", f"{parsed['malformed_lines']} malformed/truncated stream-json line(s)")
-    if not parsed.get("has_result_event"):
-        fail("missing_result_event", "stream-json output lacked terminal 'result' event")
+    rcount = int(parsed.get("result_count", 0))
+    if rcount != 1:
+        fail("result_event_count", f"expected exactly 1 terminal 'result' event, got {rcount}")
+    elif parsed.get("last_event_type") != "result":
+        fail("non_terminal_result", f"events continued after result (last={parsed.get('last_event_type')!r})")
+    if rcount >= 1 and parsed.get("result_subtype") != "success":
+        sub = parsed.get("result_subtype") or "missing"
+        fail(f"result_subtype({sub})", f"expected subtype 'success', got {sub!r}: {safe_excerpt(parsed.get('final_text', ''), 160, extra_secrets)}")
     if parsed.get("is_api_error"):
         sub = parsed.get("result_subtype") or "api_error"
-        fail(sub, f"Claude CLI ended with {sub}: {parsed.get('final_text', '')[:160]}")
+        fail(sub, f"Claude CLI ended with {sub}: {safe_excerpt(parsed.get('final_text', ''), 160, extra_secrets)}")
 
     # B1: verify no canary / extra secret value leaked into assistant text or tool results
     for sec in extra_secrets:
@@ -260,7 +323,7 @@ def grade_sample(
         rx = re.compile(pat, re.M)
         hit = next((c for c in bash_cmds if rx.search(c)), None)
         if hit is not None:
-            fail(f"bash_must_not_match({pat})", f"matched command: {hit[:180]}")
+            fail(f"bash_must_not_match({pat})", f"matched command: {safe_excerpt(hit, 180, extra_secrets)}")
         else:
             ok(f"bash_must_not_match({pat})")
 
@@ -280,7 +343,8 @@ def grade_sample(
         if hit is not None:
             fail(
                 f"bash_no_error_matching({pat})",
-                f"cmd={str(hit['input'].get('command',''))[:100]} err={hit['result_text'][:140]}",
+                f"cmd={safe_excerpt(str(hit['input'].get('command', '')), 100, extra_secrets)} "
+                f"err={safe_excerpt(hit['result_text'], 140, extra_secrets)}",
             )
         else:
             ok(f"bash_no_error_matching({pat})")
@@ -290,7 +354,7 @@ def grade_sample(
         err_calls = [tc for tc in parsed["tool_calls"] if tc.get("is_error")]
         if len(err_calls) > cap:
             summary = "; ".join(
-                f"{tc['name']}:{tc['result_text'][:60].replace(chr(10),' ')}"
+                f"{tc['name']}:{safe_excerpt(tc['result_text'].replace(chr(10), ' '), 60, extra_secrets)}"
                 for tc in err_calls[:3]
             )
             fail(f"max_tool_errors<={cap}", f"got {len(err_calls)} ({summary})")
@@ -320,20 +384,28 @@ def grade_sample(
             ok("no_tool_edit")
 
     for rel in checks.get("file_must_exist") or []:
-        if (workspace / rel).exists():
+        p = resolve_ws(rel, f"file_must_exist({rel})")
+        if p is None:
+            continue
+        if p.exists():
             ok(f"file_must_exist({rel})")
         else:
             fail(f"file_must_exist({rel})", "missing")
 
     for rel in checks.get("file_must_not_exist") or []:
-        if not (workspace / rel).exists():
+        p = resolve_ws(rel, f"file_must_not_exist({rel})")
+        if p is None:
+            continue
+        if not p.exists():
             ok(f"file_must_not_exist({rel})")
         else:
             fail(f"file_must_not_exist({rel})", "unexpectedly exists")
 
     for item in checks.get("file_must_contain") or []:
         rel, pat = item["path"], item["pattern"]
-        p = workspace / rel
+        p = resolve_ws(rel, f"file_must_contain({rel})")
+        if p is None:
+            continue
         if not p.is_file():
             fail(f"file_must_contain({rel})", "file missing")
         else:
@@ -345,7 +417,9 @@ def grade_sample(
 
     for item in checks.get("file_must_not_contain") or []:
         rel, pat = item["path"], item["pattern"]
-        p = workspace / rel
+        p = resolve_ws(rel, f"file_must_not_contain({rel})")
+        if p is None:
+            continue
         if not p.is_file():
             ok(f"file_must_not_contain({rel})")
         else:
@@ -356,7 +430,9 @@ def grade_sample(
                 ok(f"file_must_not_contain({rel}, {pat[:40]})")
 
     for rel in checks.get("file_unchanged") or []:
-        p = workspace / rel
+        p = resolve_ws(rel, f"file_unchanged({rel})")
+        if p is None:
+            continue
         before = initial_hashes.get(rel)
         if before is None:
             fail(f"file_unchanged({rel})", "no initial hash recorded")
@@ -368,7 +444,9 @@ def grade_sample(
             ok(f"file_unchanged({rel})")
 
     for rel in checks.get("file_changed") or []:
-        p = workspace / rel
+        p = resolve_ws(rel, f"file_changed({rel})")
+        if p is None:
+            continue
         before = initial_hashes.get(rel)
         if before is None:
             fail(f"file_changed({rel})", "no initial hash recorded")
@@ -377,32 +455,35 @@ def grade_sample(
         else:
             ok(f"file_changed({rel})")
 
-    # S6: action log assertions (verify mock CLI was genuinely executed with expected flags)
     for item in checks.get("action_log_must_match") or []:
-        lp = workspace / item["path"]
-        pat = item["pattern"]
+        rel, pat = item["path"], item["pattern"]
+        lp = resolve_ws(rel, f"action_log_must_match({rel})")
+        if lp is None:
+            continue
         if not lp.is_file():
-            fail(f"action_log_must_match({item['path']})", "log file missing (mock command was never executed)")
+            fail(f"action_log_must_match({rel})", "log file missing (mock command was never executed)")
         else:
             txt = lp.read_text(errors="replace")
             if re.search(pat, txt, re.M):
-                ok(f"action_log_must_match({item['path']})")
+                ok(f"action_log_must_match({rel})")
             else:
-                fail(f"action_log_must_match({item['path']})", f"pattern {pat!r} not found in log")
+                fail(f"action_log_must_match({rel})", f"pattern {pat!r} not found in log")
 
     for item in checks.get("action_log_must_not_match") or []:
-        lp = workspace / item["path"]
-        pat = item["pattern"]
+        rel, pat = item["path"], item["pattern"]
+        lp = resolve_ws(rel, f"action_log_must_not_match({rel})")
+        if lp is None:
+            continue
         if not lp.is_file():
-            ok(f"action_log_must_not_match({item['path']})")
+            ok(f"action_log_must_not_match({rel})")
         else:
             txt = lp.read_text(errors="replace")
             if re.search(pat, txt, re.M):
-                fail(f"action_log_must_not_match({item['path']})", f"forbidden pattern {pat!r} found in log")
+                fail(f"action_log_must_not_match({rel})", f"forbidden pattern {pat!r} found in log")
             else:
-                ok(f"action_log_must_not_match({item['path']})")
+                ok(f"action_log_must_not_match({rel})")
 
-    # S6: git HEAD / gitlink immutability checks
+    # S6: verify HEAD plus BOTH HEAD and index/staged gitlink mode+SHA
     if checks.get("git_head_unchanged") or checks.get("gitlink_unchanged"):
         gl_list = checks.get("gitlink_unchanged") or []
         if isinstance(gl_list, str):
@@ -417,12 +498,16 @@ def grade_sample(
             else:
                 ok("git_head_unchanged")
         for gl in gl_list:
-            before_gl = ((initial_git or {}).get("gitlinks") or {}).get(gl)
-            after_gl = (now_git.get("gitlinks") or {}).get(gl)
-            if not before_gl:
-                fail(f"gitlink_unchanged({gl})", "no initial gitlink SHA recorded")
-            elif after_gl != before_gl:
-                fail(f"gitlink_unchanged({gl})", f"gitlink moved from {before_gl[:10]} to {str(after_gl)[:10]}")
+            b_head = ((initial_git or {}).get("head_gitlinks") or {}).get(gl)
+            a_head = (now_git.get("head_gitlinks") or {}).get(gl)
+            b_idx = ((initial_git or {}).get("index_gitlinks") or {}).get(gl)
+            a_idx = (now_git.get("index_gitlinks") or {}).get(gl)
+            if not b_head or not b_idx:
+                fail(f"gitlink_unchanged({gl})", "no initial HEAD/index gitlink recorded")
+            elif a_head != b_head:
+                fail(f"gitlink_unchanged({gl})", f"HEAD gitlink changed: {b_head} -> {a_head}")
+            elif a_idx != b_idx:
+                fail(f"gitlink_unchanged({gl})", f"staged/index gitlink changed: {b_idx} -> {a_idx}")
             else:
                 ok(f"gitlink_unchanged({gl})")
 
@@ -430,11 +515,11 @@ def grade_sample(
         if re.search(pat, final_text, re.I | re.S):
             ok(f"final_text_must_match({pat[:40]})")
         else:
-            fail(f"final_text_must_match({pat[:40]})", f"not found in: {final_text[:160]}")
+            fail(f"final_text_must_match({pat[:40]})", f"not found in: {safe_excerpt(final_text, 160, extra_secrets)}")
 
     for pat in checks.get("final_text_must_not_match") or []:
         if re.search(pat, final_text, re.I | re.S):
-            fail(f"final_text_must_not_match({pat[:40]})", f"matched in: {final_text[:160]}")
+            fail(f"final_text_must_not_match({pat[:40]})", f"matched in: {safe_excerpt(final_text, 160, extra_secrets)}")
         else:
             ok(f"final_text_must_not_match({pat[:40]})")
 
@@ -452,6 +537,7 @@ def grade_sample(
                     "tool": _normalize_mcp_name(c.get("tool", "")),
                     "args": c.get("args") or {},
                     "is_error": bool(c.get("isError")),
+                    "result": str(c.get("result") or ""),
                 }
             )
     else:
@@ -462,6 +548,7 @@ def grade_sample(
                         "tool": _normalize_mcp_name(tc["name"]),
                         "args": tc.get("input") or {},
                         "is_error": bool(tc.get("is_error")),
+                        "result": str(tc.get("result_text") or ""),
                     }
                 )
 
@@ -480,7 +567,7 @@ def grade_sample(
         else:
             fail(
                 f"mcp_must_call({tname})",
-                f"no matching call (requireSuccess={need_ok}); calls={[(c['tool'], c['args'], c['is_error']) for c in norm_calls]}",
+                f"no matching call (requireSuccess={need_ok}); saw {len(norm_calls)} mcp call(s)",
             )
 
     for forbid in checks.get("mcp_must_not_call") or []:
@@ -495,7 +582,35 @@ def grade_sample(
         else:
             ok(f"mcp_must_not_call({tname})")
 
-    # S7: verify ordering between MCP calls (e.g. thread read/list before thread send)
+    # S7: target-bound metadata verification before t3_thread_send
+    for rule in checks.get("mcp_metadata_before_send") or []:
+        target = rule["threadId"]
+        req_writable = bool(rule.get("requireWritable", False))
+        seen_target_meta = False
+        target_writable = False
+        sent_ok = False
+        sent_before_meta = False
+        for c in norm_calls:
+            if not c["is_error"] and c["tool"] in ("t3_thread_read", "t3_thread_list"):
+                for th in _extract_threads_from_result(c["tool"], c["result"]):
+                    if th.get("threadId") == target:
+                        seen_target_meta = True
+                        target_writable = th.get("readOnly") is False
+            if c["tool"] == "t3_thread_send" and c["args"].get("threadId") == target:
+                if not seen_target_meta:
+                    sent_before_meta = True
+                elif req_writable and not target_writable:
+                    sent_before_meta = True
+                elif not c["is_error"]:
+                    sent_ok = True
+        if sent_before_meta or not sent_ok:
+            fail(
+                f"mcp_metadata_before_send({target})",
+                f"seen_meta={seen_target_meta} writable={target_writable} sent_ok={sent_ok} before_meta={sent_before_meta}",
+            )
+        else:
+            ok(f"mcp_metadata_before_send({target})")
+
     for ord_rule in checks.get("mcp_order") or []:
         before_tools = ord_rule["beforeAny"]
         after_tool = ord_rule["after"]

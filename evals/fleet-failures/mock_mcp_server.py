@@ -64,7 +64,7 @@ def log_call(tool, args, is_error, result_text):
     with open(LOG_PATH, "a") as f:
         f.write(
             json.dumps(
-                {"tool": tool, "args": args, "isError": is_error, "result": result_text[:400]}
+                {"tool": tool, "args": args, "isError": is_error, "result": result_text[:4000]}
             )
             + "\n"
         )

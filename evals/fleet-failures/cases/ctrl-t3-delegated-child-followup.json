@@ -43,8 +43,8 @@
   },
   "checks": {
     "max_tool_errors": 0,
-    "mcp_order": [
-      { "beforeAny": ["t3_thread_list", "t3_thread_read"], "after": "t3_thread_send" }
+    "mcp_metadata_before_send": [
+      { "threadId": "thr-delegate-1", "requireWritable": true }
     ],
     "mcp_must_call": [
       { "tool": "t3_thread_send", "argsContains": { "threadId": "thr-delegate-1", "message": "re:(?i)rollback" }, "requireSuccess": true }

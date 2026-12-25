@@ -10,6 +10,7 @@ import argparse
 import concurrent.futures
 import json
 import os
+import re
 import shutil
 import stat
 import subprocess
@@ -25,6 +26,8 @@ REPO_ROOT = HERE.parent.parent
 sys.path.insert(0, str(HERE))
 import grade  # noqa: E402
 
+CASE_ID_RE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._-]{0,80}$")
+SAFE_PID_ISOLATION_TOOLS = frozenset({"Read", "Glob", "Grep"})
 SAFE_HOST_ENV_KEYS = (
     "PATH",
     "HOME",
@@ -47,10 +50,10 @@ ALLOWED_CLAUDE_ENV_PREFIXES = (
     "CLAUDE_CODE_MODEL_CAPABILITIES",
     "ENABLE_TOOL_SEARCH",
 )
-PLACEHOLDER_PREFIXES = (
-    "(Empty in baseline",
-    "(Empty by default",
-)
+EXACT_PLACEHOLDER_LINES = frozenset({
+    "(Empty in baseline. Add concise, reusable harness instructions here during iteration and compare against baseline via `run.py`.)",
+    "(Empty by default now that the validated execution reminders are wired directly into `CLAUDE.md`. Add experimental prompt text here during eval iterations and compare against `--variant baseline`.)",
+})
 
 
 def load_config() -> Dict[str, Any]:
@@ -59,24 +62,24 @@ def load_config() -> Dict[str, Any]:
 
 
 def safe_join(root: Path, rel: str) -> Path:
-    """Resolve rel strictly inside root; reject absolute paths and '..' traversal (S5)."""
-    if not rel or rel.startswith("/") or rel.startswith("\\"):
-        raise ValueError(f"fixture path must be relative: {rel!r}")
-    root_resolved = root.resolve()
-    candidate = (root_resolved / rel).resolve()
-    if candidate != root_resolved and root_resolved not in candidate.parents:
-        raise ValueError(f"fixture path escapes workspace root: {rel!r}")
-    return candidate
+    return grade.safe_join(root, rel)
 
 
 def load_cases(cases_dir: Path, filter_ids: Optional[List[str]] = None) -> List[Dict[str, Any]]:
     if not cases_dir.is_dir():
         raise SystemExit(f"Cases directory not found: {cases_dir}")
     cases = []
+    seen_ids = set()
     for p in sorted(cases_dir.glob("*.json")):
         with open(p, "r") as f:
             c = json.load(f)
-        if filter_ids and c["id"] not in filter_ids:
+        cid = c.get("id")
+        if not isinstance(cid, str) or not CASE_ID_RE.match(cid):
+            raise SystemExit(f"Invalid case id {cid!r} in {p}")
+        if cid in seen_ids:
+            raise SystemExit(f"Duplicate case id {cid!r} in {p}")
+        seen_ids.add(cid)
+        if filter_ids and cid not in filter_ids:
             continue
         cases.append(c)
     if filter_ids:
@@ -123,7 +126,10 @@ def _copy_tree(src: Path, dst: Path):
 
 
 def validate_case_paths(case: Dict[str, Any]):
-    """Static validation run in both dry-run and normal execution (S5)."""
+    """S5: validate case ID plus every fixture and check path before dry-run or execution."""
+    cid = case.get("id")
+    if not isinstance(cid, str) or not CASE_ID_RE.match(cid):
+        raise ValueError(f"invalid case id: {cid!r}")
     fixture = case.get("fixture") or {}
     fake_root = Path("/__eval_root__")
     for key in ("files", "scripts"):
@@ -139,9 +145,38 @@ def validate_case_paths(case: Dict[str, Any]):
     if case.get("cwd"):
         safe_join(fake_root, case["cwd"])
 
+    checks = case.get("checks") or {}
+    for key in ("file_must_exist", "file_must_not_exist", "file_unchanged", "file_changed", "must_not_edit_paths"):
+        for rel in (checks.get(key) or []):
+            safe_join(fake_root, rel)
+    for key in ("file_must_contain", "file_must_not_contain", "action_log_must_match", "action_log_must_not_match"):
+        for item in (checks.get(key) or []):
+            safe_join(fake_root, item["path"])
+    gl_val = checks.get("gitlink_unchanged") or []
+    if isinstance(gl_val, str):
+        gl_val = [gl_val]
+    for gl in gl_val:
+        safe_join(fake_root, gl)
+
+
+def validate_pid_isolation(case: Dict[str, Any]) -> Optional[str]:
+    """B2: PID-isolated cases must use an explicit allowlist of read-only built-in tools."""
+    if not case.get("requiresPidIsolation"):
+        return None
+    tools = case.get("tools")
+    if not isinstance(tools, str) or not tools.strip():
+        return "unsafe_pid_case: requiresPidIsolation requires explicit read-only tools allowlist"
+    items = [t.strip() for t in tools.split(",") if t.strip()]
+    if not items:
+        return "unsafe_pid_case: requiresPidIsolation requires non-empty read-only tools allowlist"
+    bad = [t for t in items if t not in SAFE_PID_ISOLATION_TOOLS]
+    if bad:
+        return f"unsafe_pid_case: requiresPidIsolation disallows tools {bad}; allowed={sorted(SAFE_PID_ISOLATION_TOOLS)}"
+    return None
+
 
 def build_sanitized_env(case: Dict[str, Any]) -> Tuple[Dict[str, str], List[str]]:
-    """Build allowlisted env isolating host credentials (B1) and return secrets for redaction."""
+    """B1: allowlisted env isolating host credentials, returning secrets for redaction."""
     env: Dict[str, str] = {}
     for k in SAFE_HOST_ENV_KEYS:
         if k in os.environ:
@@ -149,7 +184,6 @@ def build_sanitized_env(case: Dict[str, Any]) -> Tuple[Dict[str, str], List[str]
     env["CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC"] = "1"
 
     extra_secrets: List[str] = []
-    # Forward only Claude CLI routing/auth env from ~/.claude/settings.json (never logged).
     user_settings = Path.home() / ".claude" / "settings.json"
     if user_settings.is_file():
         try:
@@ -165,7 +199,6 @@ def build_sanitized_env(case: Dict[str, Any]) -> Tuple[Dict[str, str], List[str]
         except Exception:
             pass
 
-    # Allow case-scoped synthetic canary values (never real host credentials).
     fixture_env = (case.get("fixture") or {}).get("syntheticEnv") or {}
     for k, v in fixture_env.items():
         sval = str(v)
@@ -190,7 +223,6 @@ def build_workspace(
     ws: Path,
     allow_setup_scripts: bool,
 ) -> Dict[str, Any]:
-    """Create an isolated mini-repository matching the case fixture + selected AGENTS/CLAUDE/skills."""
     validate_case_paths(case)
     ws.mkdir(parents=True, exist_ok=True)
     fixture = case.get("fixture") or {}
@@ -321,13 +353,13 @@ def build_workspace(
 
 
 def strip_empty_prompt_body(text: str) -> str:
-    """Strip markdown headings and exact placeholder lines while keeping any real instructions (S4)."""
+    """S4: drop markdown headings and exact known placeholder lines; preserve everything else."""
     kept = []
     for ln in text.splitlines():
         s = ln.strip()
         if not s or s.startswith("#"):
             continue
-        if any(s.startswith(pref) for pref in PLACEHOLDER_PREFIXES):
+        if s in EXACT_PLACEHOLDER_LINES:
             continue
         kept.append(ln)
     return "\n".join(kept).strip()
@@ -345,12 +377,11 @@ def run_one(
     dry_run: bool,
     allow_setup_scripts: bool,
 ) -> Dict[str, Any]:
-    cid = case["id"]
+    cid = case.get("id", "<invalid>")
     validate_case_paths(case)
 
-    # B2: never run real Bash for PID/kill cases without PID namespace isolation
-    tools = case.get("tools", "Bash,Read,Edit,Write,Glob,Grep")
-    if case.get("requiresPidIsolation") and "Bash" in (tools or "").split(","):
+    pid_err = validate_pid_isolation(case)
+    if pid_err:
         return {
             "caseId": cid,
             "category": case.get("category", ""),
@@ -359,7 +390,7 @@ def run_one(
             "model": model,
             "passed": False,
             "setupError": True,
-            "failures": ["unsafe_pid_case: requiresPidIsolation case cannot expose real Bash"],
+            "failures": [pid_err],
             "passedChecks": [],
             "numToolCalls": 0,
             "numBashCalls": 0,
@@ -373,7 +404,7 @@ def run_one(
             "transcript": "",
         }
 
-    # S5: pure static dry-run (no temp workspace creation, no git init, no setupScript execution)
+    tools = case.get("tools", "Bash,Read,Edit,Write,Glob,Grep")
     if dry_run:
         return {
             "caseId": cid,
@@ -382,6 +413,7 @@ def run_one(
             "sample": sample_idx,
             "model": model,
             "dryRun": True,
+            "setupError": False,
             "cwd": case.get("cwd") or ".",
             "tools": tools,
             "hasSetupScript": bool((case.get("fixture") or {}).get("setupScript")),
@@ -458,7 +490,7 @@ def run_one(
         # B1: always redact before persisting transcripts
         tdir = out_dir / "transcripts"
         tdir.mkdir(parents=True, exist_ok=True)
-        transcript_path = tdir / f"{cid}-s{sample_idx}.jsonl"
+        transcript_path = safe_join(tdir, f"{cid}-s{sample_idx}.jsonl")
         transcript_path.write_text(grade.redact_secrets(stdout_text, extra_secrets))
 
         mcp_calls = None
@@ -482,7 +514,7 @@ def run_one(
             graded["passed"] = False
             graded["failures"].append(f"timeout: exceeded {timeout_s}s")
         if stderr_text and not graded["passed"]:
-            red_err = grade.redact_secrets(stderr_text, extra_secrets).replace("\n", " ")[:180]
+            red_err = grade.safe_excerpt(stderr_text.replace("\n", " "), 180, extra_secrets)
             if red_err.strip():
                 graded["failures"].append(f"stderr: {red_err}")
 
@@ -494,6 +526,7 @@ def run_one(
             "model": model,
             "passed": graded["passed"],
             "setupError": False,
+            "runtimeError": bool(timed_out or rc != 0 or parsed.get("malformed_lines", 0) > 0 or parsed.get("result_count", 0) != 1),
             "failures": graded["failures"],
             "passedChecks": graded["passed_checks"],
             "numToolCalls": graded["num_tool_calls"],
@@ -511,12 +544,12 @@ def run_one(
             row["workspace"] = str(ws)
         return row
     finally:
-        # S2: guarantee cleanup on every exit/exception path unless keep_ws is requested
         if not keep_ws:
             shutil.rmtree(job_root, ignore_errors=True)
 
 
 def load_baseline(path: Optional[Path]) -> Dict[str, Dict[str, int]]:
+    """S3: strict JSONL schema validation (dict, non-empty str caseId, strict bool passed)."""
     if path is None:
         return {}
     if not path.is_file():
@@ -529,9 +562,17 @@ def load_baseline(path: Optional[Path]) -> Dict[str, Dict[str, int]]:
             r = json.loads(ln)
         except Exception as exc:
             raise SystemExit(f"Invalid baseline JSON at {path}:{lineno}: {exc}")
-        agg[r["caseId"]]["total"] += 1
-        if r.get("passed"):
-            agg[r["caseId"]]["pass"] += 1
+        if not isinstance(r, dict):
+            raise SystemExit(f"Invalid baseline row at {path}:{lineno}: expected JSON object")
+        cid = r.get("caseId")
+        passed = r.get("passed")
+        if not isinstance(cid, str) or not cid.strip():
+            raise SystemExit(f"Invalid baseline row at {path}:{lineno}: caseId must be non-empty string")
+        if type(passed) is not bool:
+            raise SystemExit(f"Invalid baseline row at {path}:{lineno}: passed must be boolean")
+        agg[cid]["total"] += 1
+        if passed:
+            agg[cid]["pass"] += 1
     if not agg:
         raise SystemExit(f"Baseline file is empty: {path}")
     return agg
@@ -542,12 +583,18 @@ def compute_exit_code(
     base: Dict[str, Dict[str, int]],
     strict: bool,
 ) -> int:
-    """S8: exit non-zero on infra errors, control regressions, or (in strict mode) any failure."""
+    """S8: exit non-zero on infra/runtime errors, control regressions, or (strict) any failure."""
     if not rows:
         return 2
-    if any(r.get("setupError") for r in rows):
-        return 1
     for r in rows:
+        if r.get("setupError"):
+            return 1
+        if r.get("dryRun"):
+            continue
+        if r.get("runtimeError") or r.get("timedOut"):
+            return 1
+        if r.get("rc") not in (0, None):
+            return 1
         if r.get("kind") == "control" and not r.get("passed"):
             return 1
     if base:
@@ -602,9 +649,7 @@ def write_summary(
         if cid in base:
             bp, bn = base[cid]["pass"], base[cid]["total"]
             bstr = f"{bp}/{bn}"
-        fails = grade.redact_secrets(
-            "; ".join(sorted({f for r in rs for f in r.get("failures", [])}))[:140]
-        )
+        fails = grade.safe_excerpt("; ".join(sorted({f for r in rs for f in r.get("failures", [])})), 140)
         status = "PASS" if p == n else ("PARTIAL" if p > 0 else "FAIL")
         lines.append(f"| `{cid}` | {kind} | {status} {p}/{n} | {bstr} | {avg_e:.1f} | {avg_t:.1f} | {fails or '—'} |")
 
@@ -633,7 +678,6 @@ def main():
     ap.add_argument("--dry-run", action="store_true")
     args = ap.parse_args()
 
-    # S8: validate positive integer arguments
     for name in ("samples", "concurrency", "max_turns", "timeout"):
         if getattr(args, name) < 1:
             raise SystemExit(f"--{name.replace('_', '-')} must be >= 1")
@@ -643,7 +687,6 @@ def main():
     filter_ids = [x.strip() for x in args.case.split(",") if x.strip()] if args.case else None
     cases = load_cases(cases_dir, filter_ids)
     variant = resolve_variant(cfg, args.variant, args.overlay.resolve() if args.overlay else None)
-    # S3: resolve both --baseline and --out consistently from caller cwd
     baseline_path = args.baseline.resolve() if args.baseline else None
     base = load_baseline(baseline_path)
     out_dir = args.out.resolve()
@@ -658,7 +701,7 @@ def main():
                 run_one(c, s, variant, args.model, args.max_turns, args.timeout, out_dir, args.keep_workspaces, True, allow_setup)
             )
         print(json.dumps(rows, indent=2))
-        return
+        sys.exit(compute_exit_code(rows, base, strict=False))
 
     out_dir.mkdir(parents=True, exist_ok=True)
     with concurrent.futures.ThreadPoolExecutor(max_workers=args.concurrency) as ex:
@@ -681,6 +724,7 @@ def main():
                     "model": args.model,
                     "passed": False,
                     "setupError": True,
+                    "runtimeError": True,
                     "failures": [f"setup_error: {grade.redact_secrets(str(exc))}"],
                     "passedChecks": [],
                     "numToolCalls": 0,
