@@ -396,6 +396,7 @@ func (s *EphemeralLeaseSweeper) ReclaimLease(
 	if err != nil {
 		return sqlc.EphemeralInstanceLease{}, fmt.Errorf("commit purged ephemeral lease %s: %w", lease.ID, err)
 	}
+	invalidateModelGatewayCache(tenantID)
 	return lease, nil
 }
 

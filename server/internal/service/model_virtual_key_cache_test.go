@@ -11,6 +11,7 @@ import (
 	"sync/atomic"
 	"testing"
 	"time"
+	"unsafe"
 
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgconn"
@@ -21,6 +22,7 @@ import (
 	"github.com/opengent7/opengent/server/internal/domain"
 	"github.com/opengent7/opengent/server/internal/gateway"
 	"github.com/opengent7/opengent/server/internal/pkg/ids"
+	"github.com/opengent7/opengent/server/internal/pubsub"
 	"github.com/opengent7/opengent/server/internal/store"
 	"github.com/opengent7/opengent/server/internal/store/sqlc"
 )
@@ -80,10 +82,11 @@ type vkAuthRowData struct {
 }
 
 type vkMockStore struct {
-	mu          sync.RWMutex
-	rows        map[string]vkAuthRowData
-	auditGlobal bool
-	poolSem     chan struct{}
+	mu            sync.RWMutex
+	rows          map[string]vkAuthRowData
+	auditGlobal   bool
+	rawMGSettings []byte
+	poolSem       chan struct{}
 
 	simDelay    time.Duration
 	onBeforeRow func(keyID string)
@@ -184,12 +187,15 @@ func (m *vkMockStore) queries() *sqlc.Queries {
 				m.mu.RLock()
 				d, ok := m.rows[keyID]
 				auditOn := m.auditGlobal
+				rawMG := m.rawMGSettings
 				m.mu.RUnlock()
 				if !ok {
 					return funcRow{scan: func(...any) error { return pgx.ErrNoRows }}
 				}
 				mgBytes := []byte(`{}`)
-				if auditOn {
+				if len(rawMG) > 0 {
+					mgBytes = rawMG
+				} else if auditOn {
 					mgBytes = []byte(`{"audit_virtual_key_requests":true}`)
 				}
 				row := d.row
@@ -353,9 +359,19 @@ func TestModelVirtualKeyAuthPubSubCacheHitSecretCheckAndDisconnectFailClosed(t *
 		t.Fatalf("cache entry was mutated via returned slice: %+v", caller2)
 	}
 
-	badTok := "ogvk." + keyID + ".wrongsecretvalue0000000000000000"
+	badTok, _, _, err := auth.NewVirtualKeyToken(keyID)
+	if err != nil {
+		t.Fatalf("NewVirtualKeyToken wrong secret: %v", err)
+	}
+	if _, ok := auth.ParseVirtualKeyToken(badTok); !ok {
+		t.Fatalf("expected format-valid bad token")
+	}
+	denyScopesBefore := st.scopeCalls.Load()
 	if _, err := svc.AuthenticateVirtualKey(context.Background(), badTok); !errors.Is(err, gateway.ErrVirtualKeyDenied) {
 		t.Fatalf("wrong secret on cached key: got %v, want ErrVirtualKeyDenied", err)
+	}
+	if st.scopeCalls.Load() != denyScopesBefore+1 {
+		t.Fatalf("format-valid wrong secret must reach constant-time VirtualKeyMatches + recordDeny, scopeCalls=%d want %d", st.scopeCalls.Load(), denyScopesBefore+1)
 	}
 	if _, err := svc.AuthenticateVirtualKey(context.Background(), tok); err != nil {
 		t.Fatalf("valid token after bad secret probe failed: %v", err)
@@ -559,12 +575,21 @@ func TestModelVirtualKeyAuthBadCondition100kUnknownAndMalformedKeys(t *testing.T
 		t.Fatalf("malformed keys must not hit DB, got %d reads", st.dbAuthReads.Load())
 	}
 
+	var lastTok string
 	for range 50_000 {
 		kid := ids.New(ids.ModelVirtualKey)
-		tok := "ogvk." + kid + ".unknownsecretvalue00000000000000"
+		tok, _, _, err := auth.NewVirtualKeyToken(kid)
+		if err != nil {
+			t.Fatalf("NewVirtualKeyToken: %v", err)
+		}
+		lastTok = tok
 		if _, err := svc.AuthenticateVirtualKey(context.Background(), tok); !errors.Is(err, gateway.ErrVirtualKeyDenied) {
 			t.Fatalf("unknown key: got %v", err)
 		}
+	}
+
+	if got := st.dbAuthReads.Load(); got != 50_000 {
+		t.Fatalf("format-valid unknown tokens must exercise DB miss path, got reads=%d want 50000", got)
 	}
 
 	svc.mu.Lock()
@@ -574,11 +599,280 @@ func TestModelVirtualKeyAuthBadCondition100kUnknownAndMalformedKeys(t *testing.T
 	cacheLen := len(svc.cache)
 	svc.cacheMu.Unlock()
 
-	if unknownLen > maxUnknownKeys {
-		t.Fatalf("unknown negative cache grew unbounded: %d > %d", unknownLen, maxUnknownKeys)
+	if unknownLen == 0 || unknownLen > maxUnknownKeys {
+		t.Fatalf("unknown negative cache out of bounds: %d (want 1..%d)", unknownLen, maxUnknownKeys)
 	}
 	if cacheLen != 0 {
 		t.Fatalf("unknown keys must never populate positive auth cache, got %d", cacheLen)
+	}
+	if _, err := svc.AuthenticateVirtualKey(context.Background(), lastTok); !errors.Is(err, gateway.ErrVirtualKeyDenied) {
+		t.Fatalf("re-probe of cached unknown key: got %v", err)
+	}
+	if got := st.dbAuthReads.Load(); got != 50_000 {
+		t.Fatalf("cached unknown key re-probe must not hit DB, got reads=%d", got)
+	}
+}
+
+type liveBacklogSub struct {
+	ch    chan []byte
+	alive atomic.Bool
+}
+
+func (s *liveBacklogSub) Events() <-chan []byte { return s.ch }
+func (s *liveBacklogSub) Alive() bool           { return s.alive.Load() }
+
+type liveBacklogBus struct {
+	mu  sync.Mutex
+	sub *liveBacklogSub
+}
+
+func (b *liveBacklogBus) Subscribe(_ context.Context, _ string) (<-chan []byte, error) {
+	return nil, errors.New("unexpected non-live Subscribe")
+}
+
+func (b *liveBacklogBus) SubscribeLive(_ context.Context, _ string) (pubsub.Subscription, error) {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	if b.sub != nil {
+		return nil, pubsub.ErrBusClosed
+	}
+	s := &liveBacklogSub{ch: make(chan []byte, 4096)}
+	s.alive.Store(true)
+	b.sub = s
+	return s, nil
+}
+
+func TestModelVirtualKeyAuthFailClosedImmediatelyOnBufferedBacklogDisconnect(t *testing.T) {
+	now := time.Date(2026, 12, 26, 8, 0, 0, 0, time.UTC)
+	st := newVKMockStore(0, 0)
+	keyID, tok := st.addKey("tnt_1", "prj_1", "usr_1", now)
+
+	bus := &liveBacklogBus{}
+	svc := NewModelVirtualKeyAuthService(st, fixedClock(now), slog.New(slog.DiscardHandler))
+	defer func() { _ = svc.Close() }()
+	svc.AttachPubSub(bus, slog.New(slog.DiscardHandler))
+	if err := svc.WaitPubSubReady(context.Background()); err != nil {
+		t.Fatalf("WaitPubSubReady: %v", err)
+	}
+
+	if _, err := svc.AuthenticateVirtualKey(context.Background(), tok); err != nil {
+		t.Fatalf("warm auth: %v", err)
+	}
+	if st.dbAuthReads.Load() != 1 {
+		t.Fatalf("want 1 DB read, got %d", st.dbAuthReads.Load())
+	}
+
+	st.mutateKey(keyID, func(r *sqlc.GetModelVirtualKeyAuthByIDRow) {
+		r.RevokedAt = pgtype.Timestamptz{Time: now, Valid: true}
+	})
+
+	bus.mu.Lock()
+	sub := bus.sub
+	bus.mu.Unlock()
+
+	for range 2048 {
+		select {
+		case sub.ch <- []byte("tnt_unrelated"):
+		default:
+		}
+	}
+	sub.alive.Store(false)
+
+	if svc.PubSubLive() {
+		t.Fatal("PubSubLive must immediately return false when live sub health drops, even with unread backlog")
+	}
+	if _, err := svc.AuthenticateVirtualKey(context.Background(), tok); !errors.Is(err, gateway.ErrVirtualKeyDenied) {
+		t.Fatalf("VERY NEXT auth after alive=false must immediately bypass cache and see revocation, got %v", err)
+	}
+	if st.dbAuthReads.Load() != 2 {
+		t.Fatalf("expected immediate DB bypass read, got %d", st.dbAuthReads.Load())
+	}
+	close(sub.ch)
+}
+
+func TestModelVirtualKeyAuthSingleflightClonesSlicesPerCaller(t *testing.T) {
+	now := time.Date(2026, 12, 26, 8, 0, 0, 0, time.UTC)
+	st := newVKMockStore(0, 0)
+	_, tok := st.addKey("tnt_sf", "prj_sf", "usr_sf", now)
+
+	started := make(chan struct{})
+	release := make(chan struct{})
+	var once sync.Once
+	st.mu.Lock()
+	st.onBeforeRow = func(string) {
+		once.Do(func() { close(started) })
+		<-release
+	}
+	st.mu.Unlock()
+
+	svc := NewModelVirtualKeyAuthService(st, fixedClock(now), slog.New(slog.DiscardHandler))
+	defer func() { _ = svc.Close() }()
+	svc.EnableSingleProcessCache()
+
+	const workers = 8
+	results := make([]gateway.ModelCaller, workers)
+	errsCh := make(chan error, workers)
+	var wg sync.WaitGroup
+	for i := range workers {
+		wg.Add(1)
+		go func(idx int) {
+			defer wg.Done()
+			c, err := svc.AuthenticateVirtualKey(context.Background(), tok)
+			if err != nil {
+				errsCh <- err
+				return
+			}
+			c.RouteGroupIDs[0] = fmt.Sprintf("worker_rg_%d", idx)
+			c.ModelPatterns[0] = fmt.Sprintf("worker_pat_%d", idx)
+			results[idx] = c
+		}(i)
+	}
+	<-started
+	time.Sleep(20 * time.Millisecond)
+	close(release)
+	wg.Wait()
+	close(errsCh)
+	for err := range errsCh {
+		t.Fatal(err)
+	}
+	if st.dbAuthReads.Load() != 1 {
+		t.Fatalf("expected 1 coalesced singleflight DB read, got %d", st.dbAuthReads.Load())
+	}
+	for i := range workers {
+		wantRG := fmt.Sprintf("worker_rg_%d", i)
+		wantPat := fmt.Sprintf("worker_pat_%d", i)
+		if results[i].RouteGroupIDs[0] != wantRG || results[i].ModelPatterns[0] != wantPat {
+			t.Fatalf("worker %d slice corrupted by sibling singleflight caller: got (%q, %q) want (%q, %q)",
+				i, results[i].RouteGroupIDs[0], results[i].ModelPatterns[0], wantRG, wantPat)
+		}
+	}
+	after, err := svc.AuthenticateVirtualKey(context.Background(), tok)
+	if err != nil {
+		t.Fatalf("post-singleflight cache hit: %v", err)
+	}
+	if after.RouteGroupIDs[0] != "rg_1" || after.ModelPatterns[0] != "claude-*" {
+		t.Fatalf("cached entry corrupted by singleflight caller mutation: %+v", after)
+	}
+}
+
+func TestModelVirtualKeyAuthNegativeCacheGatingEpochFenceAndClone(t *testing.T) {
+	now := time.Date(2026, 12, 26, 8, 0, 0, 0, time.UTC)
+	st := newVKMockStore(0, 0)
+	svc := NewModelVirtualKeyAuthService(st, fixedClock(now), slog.New(slog.DiscardHandler))
+	defer func() { _ = svc.Close() }()
+
+	kid1 := ids.New(ids.ModelVirtualKey)
+	tok1, _, _, err := auth.NewVirtualKeyToken(kid1)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for range 2 {
+		if _, err := svc.AuthenticateVirtualKey(context.Background(), tok1); !errors.Is(err, gateway.ErrVirtualKeyDenied) {
+			t.Fatalf("expected ErrVirtualKeyDenied, got %v", err)
+		}
+	}
+	if st.dbAuthReads.Load() != 2 {
+		t.Fatalf("when cache is inactive (pubsub down), unknown cache must be bypassed: reads=%d want 2", st.dbAuthReads.Load())
+	}
+	svc.mu.Lock()
+	if len(svc.unknown) != 0 {
+		svc.mu.Unlock()
+		t.Fatalf("when cache is inactive, unknown map must remain empty, got %d", len(svc.unknown))
+	}
+	svc.mu.Unlock()
+
+	svc.EnableSingleProcessCache()
+
+	kid2 := ids.New(ids.ModelVirtualKey)
+	tok2, _, _, err := auth.NewVirtualKeyToken(kid2)
+	if err != nil {
+		t.Fatal(err)
+	}
+	st.mu.Lock()
+	st.onBeforeRow = func(k string) {
+		if k == kid2 {
+			svc.InvalidateTenant("tnt_any")
+		}
+	}
+	st.mu.Unlock()
+	if _, err := svc.AuthenticateVirtualKey(context.Background(), tok2); !errors.Is(err, gateway.ErrVirtualKeyDenied) {
+		t.Fatalf("expected ErrVirtualKeyDenied for kid2, got %v", err)
+	}
+	svc.mu.Lock()
+	_, poisoned := svc.unknown[kid2]
+	svc.mu.Unlock()
+	if poisoned {
+		t.Fatal("in-flight ErrNoRows after epoch bump must NOT poison unknown cache")
+	}
+	st.mu.Lock()
+	st.onBeforeRow = nil
+	st.mu.Unlock()
+
+	kid3 := ids.New(ids.ModelVirtualKey)
+	tok3, hash3, _, err := auth.NewVirtualKeyToken(kid3)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := svc.AuthenticateVirtualKey(context.Background(), tok3); !errors.Is(err, gateway.ErrVirtualKeyDenied) {
+		t.Fatalf("expected ErrVirtualKeyDenied for absent kid3, got %v", err)
+	}
+	svc.mu.Lock()
+	var storedKey string
+	for k := range svc.unknown {
+		if k == kid3 {
+			storedKey = k
+			break
+		}
+	}
+	svc.mu.Unlock()
+	if storedKey == "" {
+		t.Fatal("expected kid3 to be stored in unknown cache")
+	}
+	tokStart := uintptr(unsafe.Pointer(unsafe.StringData(tok3))) //nolint:gosec // test verifies strings.Clone detached backing array
+	tokEnd := tokStart + uintptr(len(tok3))
+	keyPtr := uintptr(unsafe.Pointer(unsafe.StringData(storedKey))) //nolint:gosec // test verifies strings.Clone detached backing array
+	if keyPtr >= tokStart && keyPtr < tokEnd {
+		t.Fatal("stored unknown keyID must be strings.Clone'd and must not alias raw bearer token backing memory")
+	}
+
+	secPolicy, _ := json.Marshal(map[string]any{"allow_model_virtual_keys": true})
+	st.mu.Lock()
+	st.rows[kid3] = vkAuthRowData{
+		row: sqlc.GetModelVirtualKeyAuthByIDRow{
+			ID:               kid3,
+			TenantID:         "tnt_new",
+			UserID:           "usr_1",
+			ProjectID:        "prj_1",
+			SecretHash:       hash3,
+			ExpiresAt:        pgtype.Timestamptz{Time: now.Add(time.Hour), Valid: true},
+			TenantStatus:     domain.TenantActive,
+			SecurityPolicy:   secPolicy,
+			ProjectStatus:    domain.ProjectActive,
+			UserStatus:       "active",
+			MembershipStatus: "active",
+			InProject:        true,
+		},
+	}
+	st.mu.Unlock()
+	svc.InvalidateTenant("tnt_new")
+	if _, err := svc.AuthenticateVirtualKey(context.Background(), tok3); err != nil {
+		t.Fatalf("creating key + invalidating must immediately allow previously unknown keyID, got %v", err)
+	}
+}
+
+func TestModelVirtualKeyAuthCorruptModelGatewaySettingsFallsBackToDefault(t *testing.T) {
+	now := time.Date(2026, 12, 26, 8, 0, 0, 0, time.UTC)
+	st := newVKMockStore(0, 0)
+	st.rawMGSettings = []byte("{corrupt-json")
+	_, tok := st.addKey("tnt_1", "prj_1", "usr_1", now)
+
+	svc := NewModelVirtualKeyAuthService(st, fixedClock(now), slog.New(slog.DiscardHandler)).WithAudit(audit.NewRecorder(fixedClock(now)))
+	defer func() { _ = svc.Close() }()
+	if _, err := svc.AuthenticateVirtualKey(context.Background(), tok); err != nil {
+		t.Fatalf("corrupt platform_settings.model_gateway JSON must fall back to defaults instead of failing auth: %v", err)
+	}
+	if st.auditInserts.Load() != 0 {
+		t.Fatalf("default settings must not audit requests, got %d", st.auditInserts.Load())
 	}
 }
 

@@ -137,6 +137,9 @@ func (b *modelGatewayCacheBus) notifyLocal(tenantID string) {
 		}
 	}
 	for _, svc := range vkTargets {
+		if svc.ignoreLocalBus.Load() {
+			continue
+		}
 		if tenantID == "" {
 			svc.InvalidateAll()
 		} else {

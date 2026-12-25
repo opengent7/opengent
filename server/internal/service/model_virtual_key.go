@@ -410,7 +410,7 @@ func (s *ModelVirtualKeyService) CreateMine(ctx context.Context, in CreateModelV
 		return nil, err
 	}
 	out := &IssuedModelVirtualKey{Token: token, Endpoints: s.endpoints()}
-	err = s.store.WithScope(ctx, store.Scope{TenantID: tenantID, UserID: userID}, func(q *sqlc.Queries) error {
+	err = s.store.WithScopeTx(ctx, store.Scope{TenantID: tenantID, UserID: userID}, func(q *sqlc.Queries, tx pgx.Tx) error {
 		if err := q.LockModelVirtualKeyQuota(ctx, sqlc.LockModelVirtualKeyQuotaParams{TenantID: tenantID, UserID: userID}); err != nil {
 			return err
 		}
@@ -474,11 +474,15 @@ func (s *ModelVirtualKeyService) CreateMine(ctx context.Context, in CreateModelV
 			return err
 		}
 		out.ModelVirtualKeyView, err = getKeyView(ctx, q, tenantID, rec.ID, now)
-		return err
+		if err != nil {
+			return err
+		}
+		return notifyModelGatewayConfigChangedTx(ctx, tx, tenantID)
 	})
 	if err != nil {
 		return nil, fmt.Errorf("create model virtual key: %w", err)
 	}
+	invalidateModelGatewayCache(tenantID)
 	return out, nil
 }
 
@@ -870,6 +874,10 @@ type virtualKeyAuthCacheEntry struct {
 	lruElem                 *list.Element
 }
 
+type virtualKeyPubSubHealth struct {
+	alive func() bool
+}
+
 type ModelVirtualKeyAuthService struct {
 	store      Store
 	clock      clock.Clock
@@ -883,6 +891,8 @@ type ModelVirtualKeyAuthService struct {
 	singleProcessCache atomic.Bool
 	pubsubAttached     atomic.Bool
 	pubsubLive         atomic.Bool
+	ignoreLocalBus     atomic.Bool
+	pubsubHealth       atomic.Pointer[virtualKeyPubSubHealth]
 
 	pubsubMu          sync.Mutex
 	pubsubCancel      context.CancelFunc
@@ -965,7 +975,13 @@ func (s *ModelVirtualKeyAuthService) EnableSingleProcessCache() {
 }
 
 func (s *ModelVirtualKeyAuthService) PubSubLive() bool {
-	return s != nil && s.pubsubLive.Load()
+	if s == nil || !s.pubsubLive.Load() {
+		return false
+	}
+	if h := s.pubsubHealth.Load(); h != nil && h.alive != nil && !h.alive() {
+		return false
+	}
+	return true
 }
 
 func (s *ModelVirtualKeyAuthService) effectiveCacheTTL() time.Duration {
@@ -992,7 +1008,7 @@ func (s *ModelVirtualKeyAuthService) cacheActive() bool {
 		return false
 	}
 	if s.pubsubAttached.Load() {
-		return s.pubsubLive.Load()
+		return s.PubSubLive()
 	}
 	return s.singleProcessCache.Load()
 }
@@ -1114,6 +1130,7 @@ func (s *ModelVirtualKeyAuthService) markPubSubUp() {
 
 func (s *ModelVirtualKeyAuthService) markPubSubDown() {
 	s.pubsubLive.Store(false)
+	s.pubsubHealth.Store(nil)
 	s.InvalidateAll()
 	s.pubsubMu.Lock()
 	if s.pubsubReadyClosed {
@@ -1136,8 +1153,8 @@ func (s *ModelVirtualKeyAuthService) runPubSubLoop(ctx context.Context, bus pubs
 	defer close(done)
 	backoff := 200 * time.Millisecond
 	for ctx.Err() == nil && !s.closed.Load() {
-		established := s.runPubSubSession(ctx, bus, logger, backoff)
-		if ctx.Err() != nil || s.closed.Load() {
+		established, permanentClose := s.runPubSubSession(ctx, bus, logger, backoff)
+		if permanentClose || ctx.Err() != nil || s.closed.Load() {
 			return
 		}
 		if established {
@@ -1158,18 +1175,34 @@ func (s *ModelVirtualKeyAuthService) runPubSubLoop(ctx context.Context, bus pubs
 	}
 }
 
-func (s *ModelVirtualKeyAuthService) runPubSubSession(ctx context.Context, bus pubsub.Bus, logger *slog.Logger, retryIn time.Duration) bool {
+func (s *ModelVirtualKeyAuthService) runPubSubSession(ctx context.Context, bus pubsub.Bus, logger *slog.Logger, retryIn time.Duration) (established bool, permanentClose bool) {
 	subCtx, cancelSub := context.WithCancel(ctx)
 	defer cancelSub()
 
-	ch, err := bus.Subscribe(subCtx, ModelGatewayCacheChannel)
+	var (
+		ch  <-chan []byte
+		err error
+	)
+	if lb, ok := bus.(pubsub.LiveBus); ok {
+		var sub pubsub.Subscription
+		sub, err = lb.SubscribeLive(subCtx, ModelGatewayCacheChannel)
+		if err == nil {
+			s.pubsubHealth.Store(&virtualKeyPubSubHealth{alive: sub.Alive})
+			ch = sub.Events()
+		}
+	} else {
+		ch, err = bus.Subscribe(subCtx, ModelGatewayCacheChannel)
+	}
 	if err != nil {
 		s.markPubSubDown()
+		if errors.Is(err, pubsub.ErrBusClosed) {
+			return false, true
+		}
 		if logger != nil && ctx.Err() == nil && !s.closed.Load() {
 			logger.Warn("model virtual key cache pubsub subscribe failed; bypassing cache",
 				"channel", ModelGatewayCacheChannel, "error", err, "retry_in", retryIn)
 		}
-		return false
+		return false, false
 	}
 	s.markPubSubUp()
 	defer s.markPubSubDown()
@@ -1177,14 +1210,15 @@ func (s *ModelVirtualKeyAuthService) runPubSubSession(ctx context.Context, bus p
 	for {
 		select {
 		case <-ctx.Done():
-			return true
+			return true, false
 		case payload, ok := <-ch:
 			if !ok {
+				s.markPubSubDown()
 				if logger != nil && ctx.Err() == nil && !s.closed.Load() {
 					logger.Warn("model virtual key cache pubsub disconnected; purged cache and bypassing until reconnect",
 						"channel", ModelGatewayCacheChannel)
 				}
-				return true
+				return true, false
 			}
 			s.handlePubSubNotification(payload)
 		}
@@ -1375,11 +1409,11 @@ func (s *ModelVirtualKeyAuthService) AuthenticateVirtualKey(ctx context.Context,
 	if err := ctx.Err(); err != nil {
 		return gateway.ModelCaller{}, err
 	}
-	if s.knownAbsent(keyID) {
-		return gateway.ModelCaller{}, gateway.ErrVirtualKeyDenied
-	}
 	now := s.clock.Now()
 	if s.cacheActive() {
+		if s.knownAbsent(keyID) {
+			return gateway.ModelCaller{}, gateway.ErrVirtualKeyDenied
+		}
 		if entry, hit := s.getCachedAuth(keyID, now); hit {
 			if !auth.VirtualKeyMatches(token, entry.secretHash) {
 				s.recordDeny(ctx, entry.tenantID, keyID, domain.VirtualKeyDenySecret)
@@ -1434,7 +1468,9 @@ func (s *ModelVirtualKeyAuthService) AuthenticateVirtualKey(ctx context.Context,
 		row, err = fetchRow(ctx)
 	}
 	if errors.Is(err, pgx.ErrNoRows) {
-		s.rememberAbsent(keyID)
+		if useCache {
+			s.rememberAbsent(keyID, startSeq)
+		}
 		s.logger.DebugContext(ctx, "model virtual key denied", "virtual_key_id", keyID, "reason", domain.VirtualKeyDenyMalformedOrAbsent)
 		return gateway.ModelCaller{}, gateway.ErrVirtualKeyDenied
 	}
@@ -1449,9 +1485,11 @@ func (s *ModelVirtualKeyAuthService) AuthenticateVirtualKey(ctx context.Context,
 	}
 	var settings domain.ModelGatewaySettings
 	if s.audit != nil {
-		settings, err = domain.ParseModelGatewaySettings(row.ModelGatewaySettings)
-		if err != nil {
-			return gateway.ModelCaller{}, fmt.Errorf("decode model gateway settings: %w", err)
+		var parseErr error
+		settings, parseErr = domain.ParseModelGatewaySettings(row.ModelGatewaySettings)
+		if parseErr != nil {
+			s.logger.WarnContext(ctx, "decode model gateway settings for virtual key auth; using defaults",
+				"tenant_id", row.TenantID, "virtual_key_id", keyID, "error", parseErr)
 		}
 	}
 	verifyNow := s.clock.Now()
@@ -1470,7 +1508,9 @@ func (s *ModelVirtualKeyAuthService) AuthenticateVirtualKey(ctx context.Context,
 		Upstream: gateway.Upstream{
 			TenantID: row.TenantID, ProjectID: row.ProjectID, UserID: row.UserID, TargetScope: domain.LLMTargetTenant,
 		},
-		InstanceID: row.InstanceID, VirtualKeyID: row.ID, RouteGroupIDs: row.RouteGroupIds, ModelPatterns: row.ModelPatterns,
+		InstanceID: row.InstanceID, VirtualKeyID: row.ID,
+		RouteGroupIDs:     slices.Clone(row.RouteGroupIds),
+		ModelPatterns:     slices.Clone(row.ModelPatterns),
 		BudgetUSDDaily:    numericOptFloat64(row.BudgetUsdDaily),
 		BudgetUSDMonthly:  numericOptFloat64(row.BudgetUsdMonthly),
 		BudgetTokensDaily: int8OptPtr(row.BudgetTokensDaily),
@@ -1529,10 +1569,17 @@ func (s *ModelVirtualKeyAuthService) knownAbsent(keyID string) bool {
 	return ok
 }
 
-func (s *ModelVirtualKeyAuthService) rememberAbsent(keyID string) {
+func (s *ModelVirtualKeyAuthService) rememberAbsent(keyID string, startSeq uint64) {
+	if !s.cacheActive() || s.invalidationSeq.Load() != startSeq {
+		return
+	}
+	ownedKeyID := strings.Clone(keyID)
 	now := s.clock.Now()
 	s.mu.Lock()
 	defer s.mu.Unlock()
+	if s.closed.Load() || !s.cacheActive() || s.invalidationSeq.Load() != startSeq {
+		return
+	}
 	if len(s.unknown) >= maxUnknownKeys {
 		for k, until := range s.unknown {
 			if now.After(until) {
@@ -1543,7 +1590,7 @@ func (s *ModelVirtualKeyAuthService) rememberAbsent(keyID string) {
 			s.unknown = map[string]time.Time{}
 		}
 	}
-	s.unknown[keyID] = now.Add(unknownKeyTTL)
+	s.unknown[ownedKeyID] = now.Add(unknownKeyTTL)
 }
 
 func (s *ModelVirtualKeyAuthService) recordDeny(ctx context.Context, tenantID, keyID, reason string) {

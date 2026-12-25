@@ -49,6 +49,7 @@ func TestModelVirtualKeyAuthLivePGPubSubInvalidationAndFailClosed(t *testing.T) 
 	rec := audit.NewRecorder(clk)
 
 	authSvc := NewModelVirtualKeyAuthService(cs, clk, logger).WithAudit(rec)
+	authSvc.ignoreLocalBus.Store(true)
 	defer func() { _ = authSvc.Close() }()
 	authSvc.AttachPubSub(bus, logger)
 	readyCtx, readyCancel := context.WithTimeout(ctx, 5*time.Second)
@@ -150,6 +151,19 @@ func TestModelVirtualKeyAuthLivePGPubSubInvalidationAndFailClosed(t *testing.T) 
 		tenant.Scope{TenantID: tenantID, Slug: "vk-live", Status: domain.TenantActive, Role: authz.TenantAdmin, SuperAdmin: true},
 	)
 
+	waitSeqAdvance := func(label string, before uint64) {
+		t.Helper()
+		deadline := time.Now().Add(3 * time.Second)
+		for time.Now().Before(deadline) {
+			if authSvc.invalidationSeq.Load() > before {
+				return
+			}
+			time.Sleep(10 * time.Millisecond)
+		}
+		t.Fatalf("%s: expected PG NOTIFY invalidationSeq > %d", label, before)
+	}
+
+	seqBeforeCreate := authSvc.invalidationSeq.Load()
 	issued, err := vkSvc.CreateMine(memberCtx, CreateModelVirtualKeyInput{
 		ProjectID:     projectID,
 		Name:          "live-key",
@@ -159,6 +173,7 @@ func TestModelVirtualKeyAuthLivePGPubSubInvalidationAndFailClosed(t *testing.T) 
 	if err != nil {
 		t.Fatalf("CreateMine: %v", err)
 	}
+	waitSeqAdvance("CreateMine", seqBeforeCreate)
 
 	waitEvicted := func(label, keyID string) {
 		t.Helper()
@@ -268,10 +283,97 @@ func TestModelVirtualKeyAuthLivePGPubSubInvalidationAndFailClosed(t *testing.T) 
 		t.Fatalf("auth with delete_pending bound instance must be denied, got %v", err)
 	}
 
+	ephInstID := ids.New(ids.Instance)
+	ephLeaseID := ids.New(ids.EphemeralLease)
+	if err := db.WithScopeTx(ctx, store.Scope{Platform: true}, func(_ *sqlc.Queries, tx pgx.Tx) error {
+		if _, err := tx.Exec(ctx,
+			`INSERT INTO agent_instances (id, tenant_id, project_id, owner_id, name, state, desired_state, instance_class, cpu_millis, memory_bytes, disk_bytes, runtime_version_id, image, data_class)
+			 VALUES ($1, $2, $3, $4, 'eph-bound-inst', 'running', 'running', 'standard', 1000, 1073741824, 10737418240, $5, 'opengent-runtime:test', 'ephemeral')`,
+			ephInstID, tenantID, projectID, memberID, rtID,
+		); err != nil {
+			return err
+		}
+		_, err := tx.Exec(ctx,
+			`INSERT INTO ephemeral_instance_leases (id, tenant_id, instance_id, owner_kind, owner_ref_id, state, expires_at, delete_requested_at, provider_handle, target_id, data_generation, current_delete_attempt_id, verified_delete_attempt_id)
+			 VALUES ($1, $2, $3, 'runtime_verification', 'ver_1', 'deleting', now() + interval '1 hour', now(), 'sbx_1', '', 0, 'op_eph.1', 'op_eph.1')`,
+			ephLeaseID, tenantID, ephInstID,
+		)
+		return err
+	}); err != nil {
+		t.Fatalf("seed ephemeral bound instance: %v", err)
+	}
+	seqBeforeBind := authSvc.invalidationSeq.Load()
+	if _, err := vkSvc.UpdateMine(memberCtx, issued.ID, UpdateModelVirtualKeyInput{InstanceID: &ephInstID}); err != nil {
+		t.Fatalf("bind ephemeral instance: %v", err)
+	}
+	waitSeqAdvance("bind ephemeral instance", seqBeforeBind)
+	if _, err := authSvc.AuthenticateVirtualKey(ctx, rotated.Token); err != nil {
+		t.Fatalf("warm auth on ephemeral-bound key: %v", err)
+	}
+	if err := db.WithScopeTx(ctx, store.Scope{TenantID: tenantID}, func(q *sqlc.Queries, _ pgx.Tx) error {
+		_, committed, err := lifecycle.CommitVerifiedEphemeralPurgeInTx(ctx, q, lifecycle.EphemeralPurgeCommitParams{
+			TenantID:       tenantID,
+			InstanceID:     ephInstID,
+			TargetID:       "",
+			ProviderHandle: "sbx_1",
+			DataGeneration: 0,
+			AttemptID:      "op_eph.1",
+		})
+		if err != nil {
+			return err
+		}
+		if !committed {
+			return errors.New("expected CommitVerifiedEphemeralPurgeInTx to commit")
+		}
+		return nil
+	}); err != nil {
+		t.Fatalf("CommitVerifiedEphemeralPurgeInTx: %v", err)
+	}
+	waitEvicted("CommitVerifiedEphemeralPurgeInTx", issued.ID)
+	if _, err := authSvc.AuthenticateVirtualKey(ctx, rotated.Token); !errors.Is(err, gateway.ErrVirtualKeyDenied) {
+		t.Fatalf("auth after CommitVerifiedEphemeralPurgeInTx must be denied immediately, got %v", err)
+	}
+
+	rtPurgeInstID := ids.New(ids.Instance)
+	if err := db.WithScopeTx(ctx, store.Scope{Platform: true}, func(_ *sqlc.Queries, tx pgx.Tx) error {
+		_, err := tx.Exec(ctx,
+			`INSERT INTO agent_instances (id, tenant_id, project_id, owner_id, name, state, desired_state, instance_class, cpu_millis, memory_bytes, disk_bytes, runtime_version_id, image)
+			 VALUES ($1, $2, $3, $4, 'rt-purge-inst', 'running', 'running', 'standard', 1000, 1073741824, 10737418240, $5, 'opengent-runtime:test')`,
+			rtPurgeInstID, tenantID, projectID, memberID, rtID,
+		)
+		return err
+	}); err != nil {
+		t.Fatalf("seed runtime-purge instance: %v", err)
+	}
+	seqBeforeBind2 := authSvc.invalidationSeq.Load()
+	if _, err := vkSvc.UpdateMine(memberCtx, issued.ID, UpdateModelVirtualKeyInput{InstanceID: &rtPurgeInstID}); err != nil {
+		t.Fatalf("bind runtime-purge instance: %v", err)
+	}
+	waitSeqAdvance("bind runtime-purge instance", seqBeforeBind2)
+	if _, err := authSvc.AuthenticateVirtualKey(ctx, rotated.Token); err != nil {
+		t.Fatalf("warm auth on runtime-purge key: %v", err)
+	}
+	if err := db.WithScopeTx(ctx, store.Scope{TenantID: tenantID}, func(q *sqlc.Queries, _ pgx.Tx) error {
+		if _, err := q.UpdateInstanceState(ctx, sqlc.UpdateInstanceStateParams{
+			TenantID: tenantID, ID: rtPurgeInstID, State: string(domain.StatePurged),
+		}); err != nil {
+			return err
+		}
+		return q.NotifyModelGatewayCache(ctx, tenantID)
+	}); err != nil {
+		t.Fatalf("direct runtime-state purge: %v", err)
+	}
+	waitEvicted("direct runtime-state purge", issued.ID)
+	if _, err := authSvc.AuthenticateVirtualKey(ctx, rotated.Token); !errors.Is(err, gateway.ErrVirtualKeyDenied) {
+		t.Fatalf("auth after direct runtime-state purge must be denied immediately, got %v", err)
+	}
+
 	emptyInst := ""
+	seqBeforeUnbind := authSvc.invalidationSeq.Load()
 	if _, err := vkSvc.UpdateMine(memberCtx, issued.ID, UpdateModelVirtualKeyInput{InstanceID: &emptyInst}); err != nil {
 		t.Fatalf("unbind instance: %v", err)
 	}
+	waitSeqAdvance("unbind instance", seqBeforeUnbind)
 	if _, err := authSvc.AuthenticateVirtualKey(ctx, rotated.Token); err != nil {
 		t.Fatalf("auth after unbinding instance: %v", err)
 	}
@@ -287,10 +389,12 @@ func TestModelVirtualKeyAuthLivePGPubSubInvalidationAndFailClosed(t *testing.T) 
 	if _, err := projectSvc.AddMember(adminCtx, projectID, memberID, authz.ProjectMember); err != nil {
 		t.Fatalf("AddMember: %v", err)
 	}
+	seqBeforeCreate2 := authSvc.invalidationSeq.Load()
 	issued2, err := vkSvc.CreateMine(memberCtx, CreateModelVirtualKeyInput{ProjectID: projectID, Name: "live-key-2"})
 	if err != nil {
 		t.Fatalf("CreateMine 2: %v", err)
 	}
+	waitSeqAdvance("CreateMine 2", seqBeforeCreate2)
 	if _, err := authSvc.AuthenticateVirtualKey(ctx, issued2.Token); err != nil {
 		t.Fatalf("warm key 2: %v", err)
 	}
@@ -307,10 +411,12 @@ func TestModelVirtualKeyAuthLivePGPubSubInvalidationAndFailClosed(t *testing.T) 
 	if _, err := memberSvc.Update(adminCtx, memberID, MemberUpdate{Status: &active}); err != nil {
 		t.Fatalf("re-enable member: %v", err)
 	}
+	seqBeforeCreate3 := authSvc.invalidationSeq.Load()
 	issued3, err := vkSvc.CreateMine(memberCtx, CreateModelVirtualKeyInput{ProjectID: projectID, Name: "live-key-3"})
 	if err != nil {
 		t.Fatalf("CreateMine 3: %v", err)
 	}
+	waitSeqAdvance("CreateMine 3", seqBeforeCreate3)
 	if _, err := authSvc.AuthenticateVirtualKey(ctx, issued3.Token); err != nil {
 		t.Fatalf("warm key 3: %v", err)
 	}

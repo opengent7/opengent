@@ -13,17 +13,23 @@ import (
 	"github.com/opengent7/opengent/server/internal/gateway"
 	"github.com/opengent7/opengent/server/internal/pkg/clock"
 	"github.com/opengent7/opengent/server/internal/pki"
+	"github.com/opengent7/opengent/server/internal/pubsub"
 	"github.com/opengent7/opengent/server/internal/service"
 )
 
 type stubGatewayBus struct {
-	mu   sync.Mutex
-	subs []chan []byte
+	mu     sync.Mutex
+	closed bool
+	subs   []chan []byte
 }
 
 func (b *stubGatewayBus) Subscribe(ctx context.Context, _ string) (<-chan []byte, error) {
-	ch := make(chan []byte, 16)
 	b.mu.Lock()
+	if b.closed {
+		b.mu.Unlock()
+		return nil, pubsub.ErrBusClosed
+	}
+	ch := make(chan []byte, 16)
 	b.subs = append(b.subs, ch)
 	b.mu.Unlock()
 	go func() {
@@ -39,6 +45,17 @@ func (b *stubGatewayBus) Subscribe(ctx context.Context, _ string) (<-chan []byte
 		b.mu.Unlock()
 	}()
 	return ch, nil
+}
+
+func (b *stubGatewayBus) closeBus() {
+	b.mu.Lock()
+	b.closed = true
+	subs := b.subs
+	b.subs = nil
+	b.mu.Unlock()
+	for _, ch := range subs {
+		close(ch)
+	}
 }
 
 func (b *stubGatewayBus) dropAll() {
@@ -160,5 +177,23 @@ func TestNewModelKeyEntryFailClosedAndPubSubLifecycle(t *testing.T) {
 	closers[0]()
 	if vkWithPub.PubSubLive() {
 		t.Fatal("expected virtual key cache PubSubLive() == false after close")
+	}
+
+	bus2 := &stubGatewayBus{}
+	hNoCloser, err := NewModelKeyEntryWithPubSub(cfg.ModelGateway, proxy, nil, clock.Real{}, bus2, nil, slog.New(slog.DiscardHandler))
+	if err != nil {
+		t.Fatalf("NewModelKeyEntryWithPubSub nil closer: %v", err)
+	}
+	vkNoCloser := hNoCloser.(*gateway.ModelKeyEntry).Keys.(*service.ModelVirtualKeyAuthService)
+	if err := vkNoCloser.WaitPubSubReady(ctx); err != nil {
+		t.Fatalf("WaitPubSubReady bus2: %v", err)
+	}
+	bus2.closeBus()
+	deadline := time.Now().Add(2 * time.Second)
+	for time.Now().Before(deadline) && vkNoCloser.PubSubLive() {
+		time.Sleep(5 * time.Millisecond)
+	}
+	if vkNoCloser.PubSubLive() {
+		t.Fatal("expected virtual key cache to exit cleanly when bus closes without onClose")
 	}
 }

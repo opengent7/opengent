@@ -13,6 +13,7 @@ import (
 
 var errBatchQueued = errors.New("store: sqlc query queued into pgx.Batch")
 
+// external: sqlc methods cannot construct a pgx.Batch directly, so WithScopeReadBatch executes each step twice (capture then replay); steps must be non-nil, deterministic, and side-effect-free during capture.
 func (s *Store) WithScopeReadBatch(ctx context.Context, scope Scope, steps ...func(q *sqlc.Queries) error) error {
 	if len(steps) == 0 {
 		return nil
@@ -28,9 +29,12 @@ func (s *Store) WithScopeReadBatch(ctx context.Context, scope Scope, steps ...fu
 
 	capDB := &batchCaptureDBTX{batch: batch}
 	capQ := sqlc.New(capDB)
-	stepQueued := make([]bool, len(steps))
+	capturedCounts := make([]int, len(steps))
 	queryCount := 0
 	for i, step := range steps {
+		if step == nil {
+			return fmt.Errorf("store.WithScopeReadBatch: step %d is nil", i)
+		}
 		before := batch.Len()
 		err := step(capQ)
 		if err != nil && !errors.Is(err, errBatchQueued) {
@@ -40,10 +44,8 @@ func (s *Store) WithScopeReadBatch(ctx context.Context, scope Scope, steps ...fu
 		if after-before > 1 {
 			return fmt.Errorf("store.WithScopeReadBatch: step %d queued %d queries (max 1)", i, after-before)
 		}
-		if after > before {
-			stepQueued[i] = true
-			queryCount++
-		}
+		capturedCounts[i] = after - before
+		queryCount += after - before
 	}
 	if queryCount == 0 {
 		return nil
@@ -76,12 +78,19 @@ func (s *Store) WithScopeReadBatch(ctx context.Context, scope Scope, steps ...fu
 	repDB := &batchReplayDBTX{br: br, limit: queryCount}
 	repQ := sqlc.New(repDB)
 	for i, step := range steps {
-		if !stepQueued[i] {
-			continue
-		}
+		usedBefore := repDB.used
+		repDB.stepIdx = i
+		repDB.stepExpected = capturedCounts[i]
+		repDB.stepLimit = usedBefore + capturedCounts[i]
 		if err := step(repQ); err != nil {
 			return err
 		}
+		if consumed := repDB.used - usedBefore; consumed != capturedCounts[i] {
+			return fmt.Errorf("store.WithScopeReadBatch: step %d consumed %d queries on replay, want %d", i, consumed, capturedCounts[i])
+		}
+	}
+	if repDB.used != queryCount {
+		return fmt.Errorf("store.WithScopeReadBatch: consumed %d queries on replay, want %d", repDB.used, queryCount)
 	}
 
 	tag, commitErr := br.Exec()
@@ -92,6 +101,9 @@ func (s *Store) WithScopeReadBatch(ctx context.Context, scope Scope, steps ...fu
 	}
 	if tag.String() == "ROLLBACK" {
 		return fmt.Errorf("commit tx: %w", pgx.ErrTxCommitRollback)
+	}
+	if tag.String() != "COMMIT" {
+		return fmt.Errorf("commit tx: unexpected command tag %q", tag.String())
 	}
 	if closeErr != nil {
 		return fmt.Errorf("close scope read batch: %w", closeErr)
@@ -131,7 +143,7 @@ func Batch(ctx context.Context, tx pgx.Tx, q *sqlc.Queries, steps ...func(q *sql
 		return nil
 	}
 	br := tx.SendBatch(ctx, batch)
-	repDB := &batchReplayDBTX{br: br, limit: batch.Len()}
+	repDB := &batchReplayDBTX{br: br, limit: batch.Len(), stepLimit: -1}
 	repQ := sqlc.New(repDB)
 	for i, step := range steps {
 		if !stepQueued[i] {
@@ -169,12 +181,18 @@ type batchCaptureRow struct{}
 func (batchCaptureRow) Scan(_ ...any) error { return errBatchQueued }
 
 type batchReplayDBTX struct {
-	br    pgx.BatchResults
-	used  int
-	limit int
+	br           pgx.BatchResults
+	used         int
+	limit        int
+	stepLimit    int
+	stepIdx      int
+	stepExpected int
 }
 
 func (r *batchReplayDBTX) consume() error {
+	if r.stepLimit >= 0 && r.used >= r.stepLimit {
+		return fmt.Errorf("store.Batch: step %d issued more queries on replay than captured (%d)", r.stepIdx, r.stepExpected)
+	}
 	if r.used >= r.limit {
 		return fmt.Errorf("store.Batch: step issued more queries than queued (%d)", r.limit)
 	}

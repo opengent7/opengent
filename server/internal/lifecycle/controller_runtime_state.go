@@ -921,6 +921,11 @@ func (c *Controller) stopped(ctx context.Context, op sqlc.Operation, inst sqlc.A
 			}); err != nil {
 				return err
 			}
+			if isVirtualKeyInvalidatingInstanceState(to) {
+				if err := q.NotifyModelGatewayCache(ctx, cur.TenantID); err != nil {
+					return fmt.Errorf("notify model gateway cache: %w", err)
+				}
+			}
 		}
 		if op.Type == OpHibernate && cur.DesiredState == "running" {
 			if err := q.SetInstanceDesiredState(ctx, sqlc.SetInstanceDesiredStateParams{
@@ -1109,6 +1114,9 @@ func (c *Controller) purged(ctx context.Context, op sqlc.Operation, inst sqlc.Ag
 			TenantID: inst.TenantID, ID: inst.ID, State: string(domain.StatePurged),
 		}); err != nil {
 			return err
+		}
+		if err := q.NotifyModelGatewayCache(ctx, inst.TenantID); err != nil {
+			return fmt.Errorf("notify model gateway cache: %w", err)
 		}
 		_, err := q.FinishOperation(ctx, sqlc.FinishOperationParams{TenantID: op.TenantID, ID: op.ID, Status: OpStatusSucceeded})
 		return err

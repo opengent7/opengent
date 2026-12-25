@@ -166,3 +166,10 @@ func TestBatchFallsBackWhenTxNil(t *testing.T) {
 		t.Fatalf("calls=%d, want 2", db.calls)
 	}
 }
+
+func TestWithScopeReadBatchRejectsNilStep(t *testing.T) {
+	s := &Store{}
+	if err := s.WithScopeReadBatch(context.Background(), Scope{}, nil); err == nil {
+		t.Fatal("expected error for nil step / nil pool")
+	}
+}

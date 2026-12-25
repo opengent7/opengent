@@ -174,6 +174,63 @@ func TestWithScopeAndReadBatchConnectionHygiene(t *testing.T) {
 		t.Fatal("expected deadline error from pg_sleep")
 	}
 	assertCleanConn("after deadline exceeded in WithScopeTx")
+
+	if err := s.WithScopeTx(ctx, Scope{TenantID: tenantA, UserID: user}, func(_ *sqlc.Queries, tx pgx.Tx) error {
+		los := tx.LargeObjects()
+		oid, err := los.Create(ctx, 0)
+		if err != nil {
+			return err
+		}
+		return los.Unlink(ctx, oid)
+	}); err != nil {
+		t.Fatalf("WithScopeTx LargeObjects failed: %v", err)
+	}
+	assertCleanConn("after WithScopeTx LargeObjects")
+
+	if err := s.WithScopeReadBatch(ctx, Scope{TenantID: tenantA, UserID: user}, nil); err == nil || !strings.Contains(err.Error(), "nil") {
+		t.Fatalf("expected nil step error, got %v", err)
+	}
+	assertCleanConn("after WithScopeReadBatch nil step")
+
+	skipCall := 0
+	err = s.WithScopeReadBatch(ctx, Scope{TenantID: tenantA, UserID: user},
+		func(q *sqlc.Queries) error {
+			skipCall++
+			if skipCall == 1 {
+				_, err := q.GetTenant(ctx, tenantA)
+				return err
+			}
+			return nil
+		},
+		func(q *sqlc.Queries) error {
+			_, err := q.ListProjects(ctx, tenantA)
+			return err
+		},
+	)
+	if err == nil || !strings.Contains(err.Error(), "consumed 0 queries on replay, want 1") {
+		t.Fatalf("expected replay skip mismatch error, got %v", err)
+	}
+	assertCleanConn("after WithScopeReadBatch replay skip mismatch")
+
+	extraCall := 0
+	err = s.WithScopeReadBatch(ctx, Scope{TenantID: tenantA, UserID: user},
+		func(q *sqlc.Queries) error {
+			extraCall++
+			if extraCall == 1 {
+				return nil
+			}
+			_, err := q.GetTenant(ctx, tenantA)
+			return err
+		},
+		func(q *sqlc.Queries) error {
+			_, err := q.ListProjects(ctx, tenantA)
+			return err
+		},
+	)
+	if err == nil || !strings.Contains(err.Error(), "issued more queries on replay than captured (0)") {
+		t.Fatalf("expected replay extra query mismatch error, got %v", err)
+	}
+	assertCleanConn("after WithScopeReadBatch replay extra query mismatch")
 }
 
 type tcpDelayProxy struct {
