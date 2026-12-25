@@ -94,7 +94,8 @@ export function BuildsTab({ tenant, image, canManage = true, onBuild }: BuildsTa
   const activeError = cursor !== undefined ? overflowQuery.error : recentQuery.error;
   const retryActive = () =>
     void (cursor !== undefined ? overflowQuery.refetch() : recentQuery.refetch());
-  const runtimeName = (id: string) => runtimes.data?.find((r) => r.id === id)?.version ?? id;
+  const runtimeNameById = new Map((runtimes.data ?? []).map((r) => [r.id, r.version]));
+  const runtimeName = (id: string) => runtimeNameById.get(id) ?? id;
 
   const columns: ColumnDef<CustomImageBuild>[] = [
     {

@@ -26,7 +26,7 @@ import {
   type UsageDatePreset,
   usagePresetRange,
 } from "~/features/usage/search";
-import { formatNumber } from "~/lib/format";
+import { formatCompactNumber, formatMonthDay, formatNumber } from "~/lib/format";
 
 type LlmMetrics = components["schemas"]["LlmUsageMetrics"];
 type LlmCost = components["schemas"]["LlmUsageCost"];
@@ -155,11 +155,6 @@ export function LlmOverviewSection({
   const totalFailRate =
     metrics && metrics.request_count > 0 ? metrics.failed_count / metrics.request_count : null;
 
-  const shortDate = new Intl.DateTimeFormat(locale, {
-    month: "numeric",
-    day: "numeric",
-    timeZone: "UTC",
-  });
   const useHourlySeries = effectiveGranularity === "hour" && (overview?.hourly?.length ?? 0) > 0;
   const trend = useHourlySeries
     ? (overview?.hourly ?? []).map((bucket) => ({
@@ -169,7 +164,7 @@ export function LlmOverviewSection({
         cost: Number(estimatedUSD(bucket.cost)?.amount ?? 0),
       }))
     : (overview?.daily ?? []).map((day) => ({
-        date: shortDate.format(new Date(`${day.date}T00:00:00Z`)),
+        date: formatMonthDay(`${day.date}T00:00:00Z`, locale, "UTC"),
         requests: day.metrics.request_count,
         tokens: tokenTotal(day.metrics),
         cost: Number(estimatedUSD(day.cost)?.amount ?? 0),
@@ -344,7 +339,7 @@ export function LlmOverviewSection({
                           tickFormatter={(v: number) =>
                             key === "cost"
                               ? formatCurrency(String(v), locale)
-                              : new Intl.NumberFormat(locale, { notation: "compact" }).format(v)
+                              : formatCompactNumber(v, locale)
                           }
                         />
                         <ChartTooltip

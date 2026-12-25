@@ -1,20 +1,44 @@
-export const TIME_ZONES: string[] = (() => {
+const MAX_VALID_TIME_ZONE_CACHE = 512;
+const MAX_DESCRIPTION_CACHE = 2048;
+
+let cachedTimeZones: string[] | undefined;
+let cachedTimeZoneSet: ReadonlySet<string> | undefined;
+
+export function getTimeZones(): string[] {
+  if (cachedTimeZones) return cachedTimeZones;
   try {
     const zones = Intl.supportedValuesOf("timeZone");
-    return zones.includes("UTC") ? zones : ["UTC", ...zones];
+    cachedTimeZones = zones.includes("UTC") ? zones : ["UTC", ...zones];
   } catch {
-    return ["UTC", "Asia/Shanghai"];
+    cachedTimeZones = ["UTC", "Asia/Shanghai"];
   }
-})();
+  return cachedTimeZones;
+}
+
+export function isKnownTimeZone(zone: string): boolean {
+  if (!cachedTimeZoneSet) cachedTimeZoneSet = new Set(getTimeZones());
+  return cachedTimeZoneSet.has(zone);
+}
+
+const validTimeZoneCache = new Map<string, boolean>();
 
 export function isValidTimeZone(value?: string): value is string {
   if (!value) return false;
+  const cached = validTimeZoneCache.get(value);
+  if (cached !== undefined) return cached;
+  let valid = false;
   try {
     new Intl.DateTimeFormat("en-US", { timeZone: value }).format(0);
-    return true;
+    valid = true;
   } catch {
-    return false;
+    valid = false;
   }
+  if (validTimeZoneCache.size >= MAX_VALID_TIME_ZONE_CACHE) {
+    const oldest = validTimeZoneCache.keys().next().value;
+    if (oldest !== undefined) validTimeZoneCache.delete(oldest);
+  }
+  validTimeZoneCache.set(value, valid);
+  return valid;
 }
 
 export function getBrowserTimeZone(): string {
@@ -38,11 +62,12 @@ export function describeTimeZone(zone: string, locale: string): TimeZoneDescript
   const key = `${locale}\u0000${zone}`;
   const cached = descriptions.get(key);
   if (cached) return cached;
+  const now = Date.now();
   const part = (timeZoneName: "longGeneric" | "shortOffset") => {
     try {
       return (
         new Intl.DateTimeFormat(locale, { timeZone: zone, timeZoneName })
-          .formatToParts(Date.now())
+          .formatToParts(now)
           .find((p) => p.type === "timeZoneName")?.value ?? ""
       );
     } catch {
@@ -50,11 +75,15 @@ export function describeTimeZone(zone: string, locale: string): TimeZoneDescript
     }
   };
   const description = { name: part("longGeneric"), offset: part("shortOffset") };
+  if (descriptions.size >= MAX_DESCRIPTION_CACHE) {
+    const oldest = descriptions.keys().next().value;
+    if (oldest !== undefined) descriptions.delete(oldest);
+  }
   descriptions.set(key, description);
   return description;
 }
 
-let currentTimeZone = getBrowserTimeZone();
+let currentTimeZone: string | undefined;
 const listeners = new Set<() => void>();
 
 export function setCurrentTimeZone(user?: string, tenant?: string): void {
@@ -65,6 +94,9 @@ export function setCurrentTimeZone(user?: string, tenant?: string): void {
 }
 
 export function getCurrentTimeZone(): string {
+  if (currentTimeZone === undefined) {
+    currentTimeZone = getBrowserTimeZone();
+  }
   return currentTimeZone;
 }
 

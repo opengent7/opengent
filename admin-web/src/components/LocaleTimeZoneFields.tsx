@@ -4,16 +4,18 @@ import { useTranslation } from "react-i18next";
 import { SearchPicker } from "~/components/SearchPicker";
 import { Field, FieldLabel } from "~/components/ui/field";
 import { OptionSelect } from "~/features/config/components/OptionSelect";
-import { useTimeZoneOptions } from "~/hooks/useTimeZoneLabel";
+import { useTimeZoneLabel, useTimeZoneOptions } from "~/hooks/useTimeZoneLabel";
 import { LOCALES } from "~/i18n";
-import { TIME_ZONES } from "~/lib/timezones";
+import { getTimeZones, isKnownTimeZone } from "~/lib/timezones";
+
+const EMPTY_ZONES: readonly string[] = [];
 
 type LocaleTimeZoneFieldsProps = {
   locale: string;
   onLocaleChange: (locale: string) => void;
   timeZone: string;
   onTimeZoneChange: (timeZone: string) => void;
-  timeZones?: string[];
+  extraTimeZone?: string;
 };
 
 export function LocaleTimeZoneFields({
@@ -21,11 +23,18 @@ export function LocaleTimeZoneFields({
   onLocaleChange,
   timeZone,
   onTimeZoneChange,
-  timeZones = TIME_ZONES,
+  extraTimeZone,
 }: LocaleTimeZoneFieldsProps) {
   const { t } = useTranslation(["settings", "common"]);
   const [zoneSearch, setZoneSearch] = useState("");
-  const timeZoneOptions = useTimeZoneOptions(timeZones);
+  const [tzLoaded, setTzLoaded] = useState(false);
+  const zoneLabel = useTimeZoneLabel();
+  const baseZones = tzLoaded ? getTimeZones() : EMPTY_ZONES;
+  const zoneList =
+    tzLoaded && extraTimeZone && !isKnownTimeZone(extraTimeZone)
+      ? [extraTimeZone, ...baseZones]
+      : baseZones;
+  const timeZoneOptions = useTimeZoneOptions(zoneList, { enabled: tzLoaded });
   const zoneNeedle = zoneSearch.trim().toLowerCase();
   const filteredZoneOptions = zoneNeedle
     ? timeZoneOptions.filter(
@@ -33,9 +42,7 @@ export function LocaleTimeZoneFields({
           o.label.toLowerCase().includes(zoneNeedle) || o.value.toLowerCase().includes(zoneNeedle),
       )
     : timeZoneOptions;
-  const selectedZoneOption =
-    timeZoneOptions.find((o) => o.value === timeZone) ??
-    (timeZone ? { value: timeZone, label: timeZone } : null);
+  const selectedZoneOption = timeZone ? { value: timeZone, label: zoneLabel(timeZone) } : null;
 
   return (
     <div className="grid gap-3 sm:grid-cols-2">
@@ -61,6 +68,9 @@ export function LocaleTimeZoneFields({
           onChange={(o) => {
             setZoneSearch("");
             onTimeZoneChange(o.value);
+          }}
+          onOpenChange={(next) => {
+            if (next) setTzLoaded(true);
           }}
           emptyText={t("common:search.noTimeZones")}
         />

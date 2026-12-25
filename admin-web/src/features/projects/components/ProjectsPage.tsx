@@ -58,9 +58,10 @@ export function ProjectsPage({ q, status }: ProjectsPageProps) {
     void navigate({ search: (prev) => ({ ...prev, ...s }), replace: true });
 
   const needle = q.trim().toLowerCase();
+  const managedProjectIds = admin ? null : new Set(access.managedProjectIds);
   const rows = query.data?.filter(
     (p) =>
-      (admin || access.managedProjectIds.includes(p.id)) &&
+      (admin || managedProjectIds!.has(p.id)) &&
       (status === "all" || p.status === status) &&
       (!needle || p.name.toLowerCase().includes(needle) || p.slug.includes(needle)),
   );

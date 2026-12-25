@@ -37,7 +37,6 @@ import { envDomainIsLocalOnPublicSite, sharesSite } from "~/features/platform/sa
 import { SYSTEM_SETTINGS_TABS, type SystemSettingsTab } from "~/features/platform/search";
 import { BrandingFields, brandingValid } from "~/features/settings/components/BrandingFields";
 import { useApiMutation } from "~/hooks/useApiMutation";
-import { TIME_ZONES } from "~/lib/timezones";
 
 type Settings = components["schemas"]["SystemSettings"];
 type SettingsFormProps = { settings: Settings };
@@ -155,10 +154,6 @@ function SettingsForm({ settings }: SettingsFormProps) {
   const [branding, setBranding] = useState(settings.branding);
   const [locale, setLocale] = useState<string>(settings.default_locale);
   const [zone, setZone] = useState(settings.default_timezone);
-  const zoneList =
-    settings.default_timezone && !TIME_ZONES.includes(settings.default_timezone)
-      ? [settings.default_timezone, ...TIME_ZONES]
-      : TIME_ZONES;
   const dirty =
     JSON.stringify(branding) !== JSON.stringify(settings.branding) ||
     locale !== settings.default_locale ||
@@ -224,7 +219,7 @@ function SettingsForm({ settings }: SettingsFormProps) {
             onLocaleChange={setLocale}
             timeZone={zone}
             onTimeZoneChange={setZone}
-            timeZones={zoneList}
+            extraTimeZone={settings.default_timezone}
           />
         </FieldGroup>
       </SettingsCardForm>

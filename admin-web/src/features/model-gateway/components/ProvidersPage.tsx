@@ -185,7 +185,8 @@ function ProvidersTable({
     error: (err) => gatewayErrorMessage(err, "providerSave"),
   });
   const activeEditing = externalRequest ? "new" : editing;
-  const projectName = (id: string) => projects.data?.find((p) => p.id === id)?.name ?? id;
+  const projectNameById = new Map((projects.data ?? []).map((p) => [p.id, p.name]));
+  const projectName = (id: string) => projectNameById.get(id) ?? id;
   const sourceItems = needle ? (allProvidersQuery.data ?? query.data?.items) : query.data?.items;
   const filteredItems = sourceItems
     ? needle

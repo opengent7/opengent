@@ -71,7 +71,8 @@ export function lines(text: string): string[] {
     .filter((l) => l !== "");
 }
 
-const bytes = (s: string) => new TextEncoder().encode(s).length;
+const UTF8_ENCODER = new TextEncoder();
+const bytes = (s: string) => UTF8_ENCODER.encode(s).length;
 const msg = (key: string, values: Record<string, unknown> = {}): string =>
   String(i18n.t(`customImages:validation.${key}` as never, values));
 
@@ -100,82 +101,84 @@ export function imageMetadataShape() {
   };
 }
 
-export function specFormSchema() {
-  return z
-    .object({
-      baseVersion: z.union([z.literal(1), z.literal(2)]),
-      providersMode: z.enum(["default", "custom"]),
-      providers: z.array(z.enum(SELECTABLE_RUNTIME_PROVIDERS)),
-      apt: z.string(),
-      npm: z.string(),
-      pip: z.string(),
-      pathPrepend: z.string(),
-      env: z.array(z.object({ name: z.string(), value: z.string() })),
-      files: z.array(z.object({ path: z.string(), mode: z.string(), content: z.string() })),
-      run: z.array(z.object({ command: z.string() })),
-    })
-    .superRefine((v, ctx) => {
-      checkList(ctx, "apt", v.apt, APT_RE, LIMITS.apt);
-      checkList(ctx, "npm", v.npm, NPM_RE, LIMITS.npm);
-      checkList(ctx, "pip", v.pip, PIP_RE, LIMITS.pip);
-      checkList(ctx, "pathPrepend", v.pathPrepend, IMAGE_PATH_RE, LIMITS.pathPrepend);
+const SPEC_FORM_SCHEMA = z
+  .object({
+    baseVersion: z.union([z.literal(1), z.literal(2)]),
+    providersMode: z.enum(["default", "custom"]),
+    providers: z.array(z.enum(SELECTABLE_RUNTIME_PROVIDERS)),
+    apt: z.string(),
+    npm: z.string(),
+    pip: z.string(),
+    pathPrepend: z.string(),
+    env: z.array(z.object({ name: z.string(), value: z.string() })),
+    files: z.array(z.object({ path: z.string(), mode: z.string(), content: z.string() })),
+    run: z.array(z.object({ command: z.string() })),
+  })
+  .superRefine((v, ctx) => {
+    checkList(ctx, "apt", v.apt, APT_RE, LIMITS.apt);
+    checkList(ctx, "npm", v.npm, NPM_RE, LIMITS.npm);
+    checkList(ctx, "pip", v.pip, PIP_RE, LIMITS.pip);
+    checkList(ctx, "pathPrepend", v.pathPrepend, IMAGE_PATH_RE, LIMITS.pathPrepend);
 
-      if (v.env.length > LIMITS.env) {
-        ctx.addIssue({
-          code: "custom",
-          path: ["env"],
-          message: msg("tooMany", { max: LIMITS.env }),
-        });
-      }
-      const names = new Set<string>();
-      v.env.forEach((e, i) => {
-        const name = e.name.trim();
-        if (!ENV_NAME_RE.test(name)) {
-          ctx.addIssue({ code: "custom", path: ["env", i, "name"], message: msg("envName") });
-        } else if (names.has(name)) {
-          ctx.addIssue({ code: "custom", path: ["env", i, "name"], message: msg("envDuplicate") });
-        }
-        names.add(name);
-        if (bytes(e.value) > LIMITS.envValueBytes) {
-          ctx.addIssue({ code: "custom", path: ["env", i, "value"], message: msg("envValue") });
-        }
+    if (v.env.length > LIMITS.env) {
+      ctx.addIssue({
+        code: "custom",
+        path: ["env"],
+        message: msg("tooMany", { max: LIMITS.env }),
       });
-
-      if (v.files.length > LIMITS.files) {
-        ctx.addIssue({
-          code: "custom",
-          path: ["files"],
-          message: msg("tooMany", { max: LIMITS.files }),
-        });
+    }
+    const names = new Set<string>();
+    v.env.forEach((e, i) => {
+      const name = e.name.trim();
+      if (!ENV_NAME_RE.test(name)) {
+        ctx.addIssue({ code: "custom", path: ["env", i, "name"], message: msg("envName") });
+      } else if (names.has(name)) {
+        ctx.addIssue({ code: "custom", path: ["env", i, "name"], message: msg("envDuplicate") });
       }
-      let total = 0;
-      v.files.forEach((f, i) => {
-        if (!IMAGE_PATH_RE.test(f.path.trim())) {
-          ctx.addIssue({ code: "custom", path: ["files", i, "path"], message: msg("filePath") });
-        }
-        if (f.mode.trim() !== "" && !FILE_MODE_RE.test(f.mode.trim())) {
-          ctx.addIssue({ code: "custom", path: ["files", i, "mode"], message: msg("fileMode") });
-        }
-        total += bytes(f.content);
-      });
-      if (total > LIMITS.filesBytes) {
-        ctx.addIssue({ code: "custom", path: ["files"], message: msg("filesSize") });
+      names.add(name);
+      if (bytes(e.value) > LIMITS.envValueBytes) {
+        ctx.addIssue({ code: "custom", path: ["env", i, "value"], message: msg("envValue") });
       }
-
-      const commands = v.run.filter((r) => r.command.trim() !== "");
-      if (commands.length > LIMITS.run) {
-        ctx.addIssue({
-          code: "custom",
-          path: ["run"],
-          message: msg("tooMany", { max: LIMITS.run }),
-        });
-      }
-      v.run.forEach((r, i) => {
-        if (bytes(r.command) > LIMITS.runBytes) {
-          ctx.addIssue({ code: "custom", path: ["run", i, "command"], message: msg("runSize") });
-        }
-      });
     });
+
+    if (v.files.length > LIMITS.files) {
+      ctx.addIssue({
+        code: "custom",
+        path: ["files"],
+        message: msg("tooMany", { max: LIMITS.files }),
+      });
+    }
+    let total = 0;
+    v.files.forEach((f, i) => {
+      if (!IMAGE_PATH_RE.test(f.path.trim())) {
+        ctx.addIssue({ code: "custom", path: ["files", i, "path"], message: msg("filePath") });
+      }
+      if (f.mode.trim() !== "" && !FILE_MODE_RE.test(f.mode.trim())) {
+        ctx.addIssue({ code: "custom", path: ["files", i, "mode"], message: msg("fileMode") });
+      }
+      total += bytes(f.content);
+    });
+    if (total > LIMITS.filesBytes) {
+      ctx.addIssue({ code: "custom", path: ["files"], message: msg("filesSize") });
+    }
+
+    const commands = v.run.filter((r) => r.command.trim() !== "");
+    if (commands.length > LIMITS.run) {
+      ctx.addIssue({
+        code: "custom",
+        path: ["run"],
+        message: msg("tooMany", { max: LIMITS.run }),
+      });
+    }
+    v.run.forEach((r, i) => {
+      if (bytes(r.command) > LIMITS.runBytes) {
+        ctx.addIssue({ code: "custom", path: ["run", i, "command"], message: msg("runSize") });
+      }
+    });
+  });
+
+export function specFormSchema() {
+  return SPEC_FORM_SCHEMA;
 }
 
 export function toSpec(v: SpecFormValues): CustomImageSpec {

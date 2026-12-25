@@ -105,7 +105,8 @@ export function TenantsPage({ search }: TenantsPageProps) {
     onSuccess: (_, x) => queryClient.invalidateQueries({ queryKey: tenantKeys.detail(x.slug) }),
     success: (_, x) => t("platform:tenants.resumed", { name: x.name }),
   });
-  const planName = (id: string) => plans.data?.items.find((p) => p.id === id)?.name ?? id;
+  const planNameById = new Map((plans.data?.items ?? []).map((p) => [p.id, p.name]));
+  const planName = (id: string) => planNameById.get(id) ?? id;
   const columns: ColumnDef<Tenant>[] = [
     {
       id: "name",

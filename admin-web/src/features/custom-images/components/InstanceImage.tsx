@@ -18,7 +18,8 @@ export function involvesCustomImage(inst: Instance): boolean {
 
 export function useImageNames(tenant: string, enabled: boolean): (id: string) => string {
   const query = useQuery({ ...customImagesQuery(tenant), enabled });
-  return (id) => query.data?.items.find((x) => x.id === id)?.name ?? id;
+  const imageNameById = new Map((query.data?.items ?? []).map((x) => [x.id, x.name]));
+  return (id) => imageNameById.get(id) ?? id;
 }
 
 type InstanceImageProps = {

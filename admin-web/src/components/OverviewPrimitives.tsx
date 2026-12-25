@@ -13,7 +13,7 @@ import {
 } from "~/components/ui/chart";
 import { Skeleton } from "~/components/ui/skeleton";
 import { ToggleGroup, ToggleGroupItem } from "~/components/ui/toggle-group";
-import { formatNumber } from "~/lib/format";
+import { formatMonthDay, formatNumber } from "~/lib/format";
 import { cn } from "~/lib/utils";
 
 export type OverviewTrendDays = 7 | 30;
@@ -261,9 +261,8 @@ export function RunningHoursTrendCard({
   error,
   onRetry,
 }: RunningHoursTrendCardProps) {
-  const dayFormatter = new Intl.DateTimeFormat(language, { month: "numeric", day: "numeric" });
   const trend = daily.map((d) => ({
-    day: dayFormatter.format(new Date(`${d.date}T00:00:00`)),
+    day: formatMonthDay(`${d.date}T00:00:00`, language),
     hours: Math.round((d.instance_running_seconds / 3600) * 10) / 10,
   }));
   const trendConfig = {

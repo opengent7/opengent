@@ -42,7 +42,7 @@ export function ModelSyncCard({ tenant, provider, onAdd }: ModelSyncCardProps) {
   const { formatDateTime } = useTimeZoneFormats();
   const queryClient = useQueryClient();
   const query = useQuery(modelSyncQuery(tenant, provider.id));
-  const [selectedIds, setSelectedIds] = useState<string[]>([]);
+  const [selectedIds, setSelectedIds] = useState<ReadonlySet<string>>(() => new Set());
   const [batchAdding, setBatchAdding] = useState(false);
 
   const defaultProtocols = (): Protocol[] => {
@@ -79,7 +79,7 @@ export function ModelSyncCard({ tenant, provider, onAdd }: ModelSyncCardProps) {
   });
 
   const handleBatchAdd = async (models: UpstreamModel[]) => {
-    const targets = models.filter((m) => selectedIds.includes(m.id));
+    const targets = models.filter((m) => selectedIds.has(m.id));
     if (targets.length === 0) return;
     setBatchAdding(true);
     const protocols = defaultProtocols();
@@ -106,7 +106,7 @@ export function ModelSyncCard({ tenant, provider, onAdd }: ModelSyncCardProps) {
           failed++;
         }
       }
-      setSelectedIds([]);
+      setSelectedIds(new Set());
       await Promise.all([
         queryClient.invalidateQueries({ queryKey: modelGatewayKeys.models(tenant, provider.id) }),
         queryClient.invalidateQueries({ queryKey: modelGatewayKeys.provider(tenant, provider.id) }),
@@ -282,10 +282,10 @@ export function ModelSyncCard({ tenant, provider, onAdd }: ModelSyncCardProps) {
                 </div>
                 {s.addable.length > 1
                   ? (() => {
-                      const addableSet = new Set(s.addable.map((m) => m.id));
-                      const activeSelectedCount = selectedIds.filter((id) =>
-                        addableSet.has(id),
-                      ).length;
+                      let activeSelectedCount = 0;
+                      for (const m of s.addable) {
+                        if (selectedIds.has(m.id)) activeSelectedCount++;
+                      }
                       const allSelected = activeSelectedCount === s.addable.length;
                       return (
                         <div className="flex items-center gap-2">
@@ -293,7 +293,9 @@ export function ModelSyncCard({ tenant, provider, onAdd }: ModelSyncCardProps) {
                             variant="ghost"
                             size="sm"
                             onClick={() =>
-                              setSelectedIds(allSelected ? [] : s.addable.map((m) => m.id))
+                              setSelectedIds(
+                                allSelected ? new Set() : new Set(s.addable.map((m) => m.id)),
+                              )
                             }
                           >
                             {allSelected
@@ -337,7 +339,7 @@ export function ModelSyncCard({ tenant, provider, onAdd }: ModelSyncCardProps) {
                   aria-label={t("modelGateway:modelSync.addableTitle")}
                 >
                   {s.addable.map((m) => {
-                    const checked = selectedIds.includes(m.id);
+                    const checked = selectedIds.has(m.id);
                     return (
                       <li
                         key={m.id}
@@ -349,9 +351,12 @@ export function ModelSyncCard({ tenant, provider, onAdd }: ModelSyncCardProps) {
                               aria-label={m.id}
                               checked={checked}
                               onCheckedChange={(c) =>
-                                setSelectedIds((prev) =>
-                                  c ? [...prev, m.id] : prev.filter((x) => x !== m.id),
-                                )
+                                setSelectedIds((prev) => {
+                                  const next = new Set(prev);
+                                  if (c) next.add(m.id);
+                                  else next.delete(m.id);
+                                  return next;
+                                })
                               }
                             />
                           ) : null}

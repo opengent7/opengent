@@ -1,6 +1,9 @@
 import { z } from "zod";
 
+import { formatIsoDateParts } from "~/lib/format";
 import { isValidTimeZone } from "~/lib/timezones";
+
+const ISO_DATE_SCHEMA = z.iso.date();
 
 export const GROUP_BY = [
   "project",
@@ -93,20 +96,7 @@ export type LlmRequestFilters = Omit<LlmUsageFilters, "granularity"> & {
 export type UsageDatePreset = "today" | "7d" | "30d" | "this_month" | "last_month";
 
 function datePartsInZone(timeZone: string, now = new Date()) {
-  const parts = new Intl.DateTimeFormat("en-CA", {
-    timeZone,
-    year: "numeric",
-    month: "2-digit",
-    day: "2-digit",
-  }).formatToParts(now);
-  const part = (type: Intl.DateTimeFormatPartTypes) =>
-    parts.find((item) => item.type === type)!.value;
-  return {
-    year: Number(part("year")),
-    month: Number(part("month")),
-    day: Number(part("day")),
-    iso: `${part("year")}-${part("month")}-${part("day")}`,
-  };
+  return formatIsoDateParts(now, timeZone);
 }
 
 export function defaultUsageRange(timeZone: string, now = new Date()) {
@@ -151,7 +141,9 @@ export function usageRangeDays(from: string, to: string): number {
 }
 
 export function validUsageRange(from: string, to: string): boolean {
-  if (!z.iso.date().safeParse(from).success || !z.iso.date().safeParse(to).success) return false;
+  if (!ISO_DATE_SCHEMA.safeParse(from).success || !ISO_DATE_SCHEMA.safeParse(to).success) {
+    return false;
+  }
   const days = (Date.parse(to) - Date.parse(from)) / 86_400_000;
   return days >= 0 && days < 366;
 }
