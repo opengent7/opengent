@@ -12,14 +12,16 @@ import json
 import os
 import re
 import shutil
+import socket
 import stat
 import subprocess
 import sys
 import tempfile
+import threading
 import time
 from collections import defaultdict
 from pathlib import Path
-from typing import Any, Dict, List, Optional, Tuple
+from typing import Any, Dict, List, Optional, Sequence, Tuple
 
 HERE = Path(__file__).resolve().parent
 REPO_ROOT = HERE.parent.parent
@@ -217,11 +219,99 @@ def build_sanitized_env(case: Dict[str, Any]) -> Tuple[Dict[str, str], List[str]
     return env, extra_secrets
 
 
+class McpLogCollector:
+    """B1: receive untruncated MCP tool-call records over a 0o600 AF_UNIX socket in memory."""
+
+    def __init__(self) -> None:
+        self._dir = Path(tempfile.mkdtemp(prefix="ogm-", dir="/tmp"))
+        os.chmod(self._dir, 0o700)
+        self.sock_path = self._dir / "s"
+        self._sock = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
+        self._sock.bind(str(self.sock_path))
+        os.chmod(self.sock_path, 0o600)
+        self._sock.listen(16)
+        self._sock.settimeout(0.2)
+        self._stop = threading.Event()
+        self._lock = threading.Lock()
+        self._lines: List[str] = []
+        self._thread = threading.Thread(target=self._serve, daemon=True)
+        self._thread.start()
+
+    def _read_conn(self, conn: socket.socket) -> None:
+        try:
+            chunks: List[bytes] = []
+            while True:
+                data = conn.recv(65536)
+                if not data:
+                    break
+                chunks.append(data)
+            text = b"".join(chunks).decode("utf-8", errors="replace")
+            with self._lock:
+                for ln in text.splitlines():
+                    if ln.strip():
+                        self._lines.append(ln)
+        finally:
+            conn.close()
+
+    def _serve(self) -> None:
+        while not self._stop.is_set():
+            try:
+                conn, _ = self._sock.accept()
+            except socket.timeout:
+                continue
+            except OSError:
+                break
+            self._read_conn(conn)
+        # Drain any queued connections before shutting down
+        try:
+            self._sock.setblocking(False)
+            while True:
+                try:
+                    conn, _ = self._sock.accept()
+                except OSError:
+                    break
+                conn.settimeout(0.5)
+                self._read_conn(conn)
+        except OSError:
+            pass
+
+    def close(self) -> List[str]:
+        self._stop.set()
+        self._thread.join(timeout=2.0)
+        try:
+            self._sock.close()
+        except OSError:
+            pass
+        shutil.rmtree(self._dir, ignore_errors=True)
+        with self._lock:
+            return list(self._lines)
+
+
+def redact_mcp_entries(raw_lines: Sequence[str], extra_secrets: Sequence[str]) -> List[Dict[str, Any]]:
+    """B1: redact FULL untruncated JSON fields with exact secrets BEFORE regexes and truncation."""
+    out: List[Dict[str, Any]] = []
+    for raw in raw_lines:
+        s = raw.strip()
+        if not s:
+            continue
+        try:
+            obj = json.loads(s)
+        except Exception:
+            continue
+        red = grade.redact_obj(obj, extra_secrets)
+        if isinstance(red, dict):
+            if isinstance(red.get("result"), str):
+                red["result"] = red["result"][:4000]
+            out.append(red)
+    return out
+
+
 def build_workspace(
     case: Dict[str, Any],
     variant: Dict[str, Optional[Path]],
     ws: Path,
     allow_setup_scripts: bool,
+    mcp_log_sock: Optional[Path] = None,
 ) -> Dict[str, Any]:
     validate_case_paths(case)
     ws.mkdir(parents=True, exist_ok=True)
@@ -320,23 +410,21 @@ def build_workspace(
     initial_git = grade.snapshot_git_state(ws, gl_list) if (checks.get("git_head_unchanged") or gl_list) else {}
 
     mcp_config_path = None
-    mcp_log_path = None
     if case.get("mcp"):
         mcp_cfg = case["mcp"]
         world_path = ws / ".eval-mcp-world.json"
-        mcp_log_path = ws / ".eval-mcp-log.jsonl"
         world_path.write_text(json.dumps(mcp_cfg.get("world") or {}))
         server_script = str(HERE / "mock_mcp_server.py")
+        mcp_env: Dict[str, str] = {"EVAL_MCP_WORLD": str(world_path)}
+        if mcp_log_sock is not None:
+            mcp_env["EVAL_MCP_LOG_SOCK"] = str(mcp_log_sock)
         mcp_config = {
             "mcpServers": {
                 "t3-code": {
                     "type": "stdio",
                     "command": sys.executable,
                     "args": [server_script],
-                    "env": {
-                        "EVAL_MCP_WORLD": str(world_path),
-                        "EVAL_MCP_LOG": str(mcp_log_path),
-                    },
+                    "env": mcp_env,
                 }
             }
         }
@@ -348,7 +436,6 @@ def build_workspace(
         "initial_git": initial_git,
         "mock_bin_dir": mock_bin_dir,
         "mcp_config_path": mcp_config_path,
-        "mcp_log_path": mcp_log_path,
     }
 
 
@@ -422,8 +509,17 @@ def run_one(
 
     job_root = Path(tempfile.mkdtemp(prefix=f"og-eval-{cid}-s{sample_idx}-"))
     ws = job_root / "ws"
+    mcp_collector: Optional[McpLogCollector] = None
     try:
-        meta = build_workspace(case, variant, ws, allow_setup_scripts=allow_setup_scripts)
+        if case.get("mcp"):
+            mcp_collector = McpLogCollector()
+        meta = build_workspace(
+            case,
+            variant,
+            ws,
+            allow_setup_scripts=allow_setup_scripts,
+            mcp_log_sock=mcp_collector.sock_path if mcp_collector else None,
+        )
         run_cwd = safe_join(ws, case["cwd"]) if case.get("cwd") else ws
 
         sys_prompt_text = ""
@@ -487,21 +583,22 @@ def run_one(
 
         elapsed_s = round(time.time() - t0, 2)
 
+        # B1: collect MCP calls from memory socket and redact FULL untruncated values BEFORE any disk write
+        mcp_calls = None
+        if mcp_collector is not None:
+            raw_mcp_lines = mcp_collector.close()
+            mcp_collector = None
+            mcp_calls = redact_mcp_entries(raw_mcp_lines, extra_secrets)
+            if keep_ws:
+                (ws / ".eval-mcp-log.jsonl").write_text(
+                    "".join(json.dumps(e, ensure_ascii=False) + "\n" for e in mcp_calls)
+                )
+
         # B1: decode JSONL and recursively redact every string value before persisting
         tdir = out_dir / "transcripts"
         tdir.mkdir(parents=True, exist_ok=True)
         transcript_path = safe_join(tdir, f"{cid}-s{sample_idx}.jsonl")
         transcript_path.write_text(grade.redact_jsonl_text(stdout_text, extra_secrets))
-
-        mcp_calls = None
-        if meta["mcp_log_path"] and meta["mcp_log_path"].exists():
-            # B1: redact MCP log in memory using exact secrets (never written into .eval-mcp.json)
-            redacted_mcp = grade.redact_jsonl_text(meta["mcp_log_path"].read_text(errors="replace"), extra_secrets)
-            if keep_ws:
-                meta["mcp_log_path"].write_text(redacted_mcp)
-            mcp_calls = [
-                json.loads(ln) for ln in redacted_mcp.splitlines() if ln.strip()
-            ]
 
         parsed = grade.parse_stream_json(stdout_text.splitlines())
         graded = grade.grade_sample(
@@ -548,6 +645,8 @@ def run_one(
             row["workspace"] = str(ws)
         return row
     finally:
+        if mcp_collector is not None:
+            mcp_collector.close()
         if not keep_ws:
             shutil.rmtree(job_root, ignore_errors=True)
 

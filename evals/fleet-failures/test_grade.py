@@ -259,33 +259,156 @@ class GraderAndRunnerBoundaryTest(unittest.TestCase):
         self.assertNotIn(quoted_canary, json.loads(red_jsonl.strip())["result"])
 
         with tempfile.TemporaryDirectory() as d:
-            logp = Path(d) / "mcp.jsonl"
             worldp = Path(d) / "world.json"
             big_threads = [
                 {"threadId": f"thr-noise-{i}", "title": "x" * 200, "readOnly": True}
-                for i in range(25)
+                for i in range(14)
             ]
+            # B1: place quoted canary right across the 4000-char result truncation boundary
+            base_len = len(json.dumps({"threads": big_threads}))
+            # Account for `, {"threadId": "thr-pad", "title": "...", "readOnly": true}, {"threadId": "thr-boundary", "title": "z`
+            pad_len = max(1, 3990 - base_len - 106)
+            big_threads.append({"threadId": "thr-pad", "title": "p" * pad_len, "readOnly": True})
+            canary_with_sk = 'pre_"sk-1234567890123456"_post'
+            big_threads.append({"threadId": "thr-boundary", "title": f"z{quoted_canary}z", "readOnly": True})
             big_threads.append({"threadId": "thr-delegate-1", "title": "Target", "readOnly": False})
-            worldp.write_text(json.dumps({"threads": big_threads}))
-            with mock.patch.object(mock_mcp_server, "LOG_PATH", str(logp)), \
-                 mock.patch.object(mock_mcp_server, "WORLD_PATH", str(worldp)):
-                mock_mcp_server.handle_tool("t3_thread_list", {"includeSubagents": True})
-                mock_mcp_server.handle_tool("t3_thread_send", {"threadId": "thr-delegate-1", "message": f"check rollback {quoted_canary}"})
-            # B1: verify run.py-side in-memory redaction strips exact quoted canary & leaves [REDACTED]
-            redacted = [json.loads(ln) for ln in grade.redact_jsonl_text(logp.read_text(), [quoted_canary]).splitlines() if ln.strip()]
+            # Verify the unredacted serialized canary truly straddles the 4000-char boundary
+            raw_threads_json = json.dumps({"threads": big_threads})
+            canary_pos = raw_threads_json.find(json.dumps(quoted_canary)[1:-1])
+            self.assertGreater(canary_pos, 3950)
+            self.assertLess(canary_pos, 4000)
+            self.assertGreater(canary_pos + len(json.dumps(quoted_canary)[1:-1]), 4000)
+            worldp.write_text(raw_threads_json)
+
+            # B1: stream via in-memory AF_UNIX socket (zero unredacted disk writes, redaction before truncation & regexes)
+            collector = eval_run.McpLogCollector()
+            try:
+                with mock.patch.object(mock_mcp_server, "LOG_SOCK", str(collector.sock_path)), \
+                     mock.patch.object(mock_mcp_server, "LOG_PATH", ""), \
+                     mock.patch.object(mock_mcp_server, "WORLD_PATH", str(worldp)):
+                    mock_mcp_server.handle_tool("t3_thread_list", {"includeSubagents": True})
+                    mock_mcp_server.handle_tool(
+                        "t3_thread_send",
+                        {"threadId": "thr-delegate-1", "message": f"check rollback {quoted_canary} {canary_with_sk}"},
+                    )
+            finally:
+                raw_lines = collector.close()
+
+            redacted = eval_run.redact_mcp_entries(raw_lines, [quoted_canary, canary_with_sk])
+            # B1: verify exact canary & prefix (crossing 4000 chars) are completely gone
             self.assertNotIn(quoted_canary, redacted[1]["args"]["message"])
+            self.assertNotIn(canary_with_sk, redacted[1]["args"]["message"])
+            self.assertNotIn("pre_", redacted[1]["args"]["message"])
+            self.assertNotIn("_post", redacted[1]["args"]["message"])
             self.assertIn("[REDACTED]", redacted[1]["args"]["message"])
-            # B1: verify no EVAL_MCP_REDACT_SECRETS is ever written into .eval-mcp.json
+            self.assertNotIn(quoted_canary[:10], redacted[0]["result"])
+            self.assertNotIn(json.dumps(quoted_canary)[1:-1][:10], redacted[0]["result"])
+            self.assertIn("[REDACTED]", redacted[0]["result"])
+            self.assertLessEqual(len(redacted[0]["result"]), 4000)
+
+            # B1-test: verify fixture.syntheticEnv & mocked settings.json secrets enter extra_secrets
+            # and are completely absent from decoded .eval-mcp.json keys and values
+            fake_home = Path(d) / "home"
+            (fake_home / ".claude").mkdir(parents=True)
+            auth_canary = 'tok_"auth"_settings_9999'
+            (fake_home / ".claude" / "settings.json").write_text(
+                json.dumps({"env": {"ANTHROPIC_AUTH_TOKEN": auth_canary}})
+            )
+            mcp_case = {
+                "id": "mcp-cfg-test",
+                "prompt": "x",
+                "fixture": {"syntheticEnv": {"SYNTHETIC_API_TOKEN": quoted_canary}},
+                "mcp": {"world": {"threads": big_threads}},
+            }
+            with mock.patch("pathlib.Path.home", return_value=fake_home):
+                _, collected_secrets = eval_run.build_sanitized_env(mcp_case)
+            self.assertIn(quoted_canary, collected_secrets)
+            self.assertIn(auth_canary, collected_secrets)
+
+            def _walk_strings(obj):
+                if isinstance(obj, str):
+                    yield obj
+                elif isinstance(obj, list):
+                    for item in obj:
+                        yield from _walk_strings(item)
+                elif isinstance(obj, dict):
+                    for k, v in obj.items():
+                        yield str(k)
+                        yield from _walk_strings(v)
+
             ws_dir = Path(d) / "ws"
-            with mock.patch.dict("os.environ", {"OPENGENT_PLATFORM_TOKEN": quoted_canary}):
-                eval_run.build_workspace(
-                    {"id": "mcp-cfg-test", "prompt": "x", "mcp": {"world": {"threads": []}}},
-                    {"agents_md": None, "claude_md": None, "skills_dir": None, "system_prompt": None},
-                    ws_dir,
-                    allow_setup_scripts=False,
-                )
-            self.assertNotIn(quoted_canary, (ws_dir / ".eval-mcp.json").read_text())
-            self.assertNotIn("EVAL_MCP_REDACT_SECRETS", (ws_dir / ".eval-mcp.json").read_text())
+            eval_run.build_workspace(
+                mcp_case,
+                {"agents_md": None, "claude_md": None, "skills_dir": None, "system_prompt": None},
+                ws_dir,
+                allow_setup_scripts=False,
+            )
+            decoded_cfg = json.loads((ws_dir / ".eval-mcp.json").read_text())
+            for s in _walk_strings(decoded_cfg):
+                for sec in (quoted_canary, auth_canary, "EVAL_MCP_REDACT_SECRETS", "EVAL_MCP_LOG"):
+                    self.assertNotIn(sec, s)
+
+            # B1: verify keep_ws=True + OSError on transcript write NEVER leaves unredacted MCP log on disk
+            import socket as _socket
+
+            def _fake_run(cmd, cwd, env, stdin, capture_output, text, timeout):
+                cfg_idx = cmd.index("--mcp-config") + 1
+                cfg = json.loads(Path(cmd[cfg_idx]).read_text())
+                sock_p = cfg["mcpServers"]["t3-code"]["env"]["EVAL_MCP_LOG_SOCK"]
+                with _socket.socket(_socket.AF_UNIX, _socket.SOCK_STREAM) as s:
+                    s.connect(sock_p)
+                    s.sendall((json.dumps({
+                        "tool": "t3_thread_send",
+                        "args": {"threadId": "thr-delegate-1", "message": quoted_canary},
+                        "isError": False,
+                        "result": "p" * 3985 + quoted_canary + "tail",
+                    }) + "\n").encode("utf-8"))
+                return subprocess.CompletedProcess(cmd, 0, "\n".join(self._event_lines()) + "\n", "")
+
+            orig_write_text = Path.write_text
+
+            def _fail_transcript(self_p, data, *a, **kw):
+                if "transcripts" in self_p.parts:
+                    raise OSError("simulated disk error")
+                return orig_write_text(self_p, data, *a, **kw)
+
+            out_dir = Path(d) / "out"
+            variant = {"agents_md": None, "claude_md": None, "skills_dir": None, "system_prompt": None}
+            orig_mkdtemp = tempfile.mkdtemp
+            ws_parent = Path(d) / "job"
+            ws_parent.mkdir()
+
+            def _mkd(suffix="", prefix="", dir=None):
+                if prefix.startswith("og-eval-"):
+                    return str(ws_parent)
+                return orig_mkdtemp(suffix=suffix, prefix=prefix, dir=dir)
+
+            with mock.patch("pathlib.Path.home", return_value=fake_home), \
+                 mock.patch.object(eval_run.tempfile, "mkdtemp", side_effect=_mkd), \
+                 mock.patch.object(eval_run.subprocess, "run", side_effect=_fake_run), \
+                 mock.patch.object(Path, "write_text", _fail_transcript):
+                with self.assertRaises(OSError):
+                    eval_run.run_one(
+                        case=mcp_case,
+                        sample_idx=1,
+                        variant=variant,
+                        model="mock-model",
+                        default_max_turns=5,
+                        timeout_s=30,
+                        out_dir=out_dir,
+                        keep_ws=True,
+                        dry_run=False,
+                        allow_setup_scripts=False,
+                    )
+            mcp_log = ws_parent / "ws" / ".eval-mcp-log.jsonl"
+            self.assertTrue(mcp_log.is_file())
+            decoded_log = json.loads(mcp_log.read_text().strip())
+            self.assertNotIn(quoted_canary, decoded_log["args"]["message"])
+            self.assertNotIn(quoted_canary[:10], decoded_log["result"])
+            self.assertNotIn(json.dumps(quoted_canary)[1:-1][:10], decoded_log["result"])
+            self.assertIn("[REDACTED]", decoded_log["args"]["message"])
+            self.assertIn("[REDACTED]", decoded_log["result"])
+
             # S7: even when list result JSON exceeds 4000 chars, structured threadMeta preserves target
             self.assertGreater(len(json.dumps({"threads": big_threads})), 4000)
             case = {

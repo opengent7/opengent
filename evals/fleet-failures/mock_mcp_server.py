@@ -11,6 +11,7 @@ Simulates the real T3 Code MCP tools and error semantics mined from fleet logs:
 import json
 import os
 import re
+import socket
 import sys
 from pathlib import Path
 
@@ -18,6 +19,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parent))
 import grade  # noqa: E402
 
 WORLD_PATH = os.environ.get("EVAL_MCP_WORLD", "")
+LOG_SOCK = os.environ.get("EVAL_MCP_LOG_SOCK", "")
 LOG_PATH = os.environ.get("EVAL_MCP_LOG", "")
 
 
@@ -63,15 +65,16 @@ def load_world():
 
 
 def log_call(tool, args, is_error, result_text, thread_meta=None):
-    if not LOG_PATH:
+    if not LOG_SOCK and not LOG_PATH:
         return
-    # B1: recursively redact pattern-matched secrets (exact secrets are redacted in-memory by run.py, never written to .eval-mcp.json)
-    # S7: preserve original readOnly field presence/type so missing/null is NOT coerced to False
+    # B1: stream raw untruncated entry over 0o600 AF_UNIX socket into run.py memory so exact-secret
+    # redaction runs BEFORE regexes and BEFORE any truncation or disk persistence.
+    # S7: preserve original readOnly field presence/type so missing/null is NOT coerced to False.
     entry = {
         "tool": tool,
-        "args": grade.redact_obj(args or {}),
+        "args": (args or {}) if LOG_SOCK else grade.redact_obj(args or {}),
         "isError": is_error,
-        "result": grade.safe_excerpt(str(result_text or ""), 4000),
+        "result": str(result_text or "") if LOG_SOCK else grade.redact_secrets(str(result_text or "")),
     }
     if thread_meta is not None:
         entry["threadMeta"] = [
@@ -79,8 +82,15 @@ def log_call(tool, args, is_error, result_text, thread_meta=None):
             for t in thread_meta
             if isinstance(t, dict) and "threadId" in t
         ]
+    payload = json.dumps(entry, ensure_ascii=False) + "\n"
+    if LOG_SOCK:
+        with socket.socket(socket.AF_UNIX, socket.SOCK_STREAM) as s:
+            s.connect(LOG_SOCK)
+            s.sendall(payload.encode("utf-8"))
+        return
+    # Direct unit-test fallback only (never configured by run.py); do not truncate before redaction.
     with open(LOG_PATH, "a") as f:
-        f.write(json.dumps(entry, ensure_ascii=False) + "\n")
+        f.write(payload)
 
 
 TOOLS = [
