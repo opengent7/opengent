@@ -153,6 +153,29 @@ func TestMemory100kKeysConcurrent32Workers(t *testing.T) {
 	}
 }
 
+func TestMemoryColdShardsDrainedUnderSingleHotKey(t *testing.T) {
+	clk := clocktest.New(time.Date(2026, 10, 24, 0, 0, 0, 0, time.UTC))
+	m := NewMemory(1_000_000, time.Minute, clk)
+
+	const totalKeys = 100_000
+	for i := range totalKeys {
+		m.Allow("cold_tenant_" + strconv.Itoa(i))
+	}
+	if got := m.totalWindows(); got != totalKeys {
+		t.Fatalf("expected %d keys populated across shards, got %d", totalKeys, got)
+	}
+
+	clk.Advance(2 * time.Minute)
+	for range 2000 {
+		if ok, _ := m.Allow("single_hot_key"); !ok {
+			t.Fatal("single hot key must be allowed")
+		}
+	}
+	if got := m.totalWindows(); got != 1 {
+		t.Fatalf("expected all cold shards to drain expired entries under single-key traffic, got %d remaining", got)
+	}
+}
+
 func TestBlockedDoesNotCount(t *testing.T) {
 	clk := clocktest.New(time.Date(2026, 10, 24, 0, 0, 0, 0, time.UTC))
 	m := NewMemory(2, time.Minute, clk)

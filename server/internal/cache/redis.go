@@ -26,6 +26,8 @@ func NewRedis(url string) (*Redis, error) {
 	if err != nil {
 		return nil, errors.New("cache: invalid redis url")
 	}
+	// external: go-redis/v9 defaults ContextTimeoutEnabled to false and falls back to its multi-second ReadTimeout/WriteTimeout even when ctx has a shorter deadline.
+	opts.ContextTimeoutEnabled = true
 	return &Redis{cli: redis.NewClient(opts)}, nil
 }
 
