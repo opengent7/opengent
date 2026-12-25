@@ -36,7 +36,6 @@ const (
 	proxyMaxRedirects      = 8
 	proxyMaxReqBodyBytes   = 32 << 20
 	proxyMaxRespBodyBytes  = 64 << 20
-	proxyDialTimeout       = 15 * time.Second
 )
 
 type egressProxy struct {

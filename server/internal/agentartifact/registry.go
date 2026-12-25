@@ -52,16 +52,14 @@ func isNPMDeprecated(raw json.RawMessage) bool {
 }
 
 func extractSHA512Token(integrity string) (string, bool) {
-	if _, err := integritySHA512(integrity); err != nil {
-		return "", false
-	}
 	for _, part := range strings.Fields(integrity) {
-		if strings.HasPrefix(part, "sha512-") {
-			if i := strings.IndexByte(part, '?'); i >= 0 {
-				part = part[:i]
-			}
-			return part, true
+		if _, err := integritySHA512(part); err != nil {
+			continue
 		}
+		if i := strings.IndexByte(part, '?'); i >= 0 {
+			part = part[:i]
+		}
+		return part, true
 	}
 	return "", false
 }

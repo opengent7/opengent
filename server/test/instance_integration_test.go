@@ -1489,17 +1489,10 @@ func TestSessionRevocationVersionCASPreservesConcurrentMark(t *testing.T) {
 
 func instanceStateInDB(t *testing.T, id string) string {
 	t.Helper()
-	ctx := context.Background()
-	tx, err := db.DB().BeginTx(ctx, nil)
-	if err != nil {
-		t.Fatal(err)
-	}
-	defer func() { _ = tx.Rollback() }()
-	if _, err := tx.ExecContext(ctx, `SELECT set_config('app.platform_scope', 'on', true)`); err != nil {
-		t.Fatal(err)
-	}
 	var state string
-	if err := tx.QueryRowContext(ctx, `SELECT state FROM agent_instances WHERE id = $1`, id).Scan(&state); err != nil {
+	if err := db.WithScopeTx(context.Background(), store.Scope{Platform: true}, func(_ *sqlc.Queries, tx pgx.Tx) error {
+		return tx.QueryRow(context.Background(), `SELECT state FROM agent_instances WHERE id = $1`, id).Scan(&state)
+	}); err != nil {
 		t.Fatal(err)
 	}
 	return state
@@ -1507,17 +1500,10 @@ func instanceStateInDB(t *testing.T, id string) string {
 
 func instanceSessionRevokeVersionInDB(t *testing.T, id string) int64 {
 	t.Helper()
-	ctx := context.Background()
-	tx, err := db.DB().BeginTx(ctx, nil)
-	if err != nil {
-		t.Fatal(err)
-	}
-	defer func() { _ = tx.Rollback() }()
-	if _, err := tx.ExecContext(ctx, `SELECT set_config('app.platform_scope', 'on', true)`); err != nil {
-		t.Fatal(err)
-	}
 	var version int64
-	if err := tx.QueryRowContext(ctx, `SELECT session_revoke_version FROM agent_instances WHERE id = $1`, id).Scan(&version); err != nil {
+	if err := db.WithScopeTx(context.Background(), store.Scope{Platform: true}, func(_ *sqlc.Queries, tx pgx.Tx) error {
+		return tx.QueryRow(context.Background(), `SELECT session_revoke_version FROM agent_instances WHERE id = $1`, id).Scan(&version)
+	}); err != nil {
 		t.Fatal(err)
 	}
 	return version

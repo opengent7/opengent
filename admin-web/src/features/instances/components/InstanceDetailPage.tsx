@@ -368,56 +368,51 @@ export function InstanceDetailPage({ tenant, instanceId }: InstanceDetailPagePro
           <AlertDescription>{t("instances:hibernateColdStartNotice")}</AlertDescription>
         </Alert>
       ) : null}
-      {inst.capability_restart_required_at && s === "running" ? (
-        <Alert>
-          <InfoIcon />
-          <AlertTitle>{t("instances:capabilityRestartRequiredTitle")}</AlertTitle>
-          <AlertDescription className="flex flex-wrap items-center justify-between gap-2">
-            <span>{t("instances:capabilityRestartRequiredDescription")}</span>
-            {canRun(s, "restart", admin, tenantAdmin, targetCapabilities) ? (
-              <Button size="sm" variant="outline" onClick={() => ui.request("restart", inst)}>
-                {t("instances:actions.restart.label")}
-              </Button>
-            ) : null}
-          </AlertDescription>
-        </Alert>
-      ) : null}
-      {inst.model_restart_required_at && s === "running" ? (
-        <Alert>
-          <InfoIcon />
-          <AlertTitle>{t("instances:modelRestartRequiredTitle")}</AlertTitle>
-          <AlertDescription className="flex flex-wrap items-center justify-between gap-2">
-            <span>
-              {t("instances:modelRestartRequiredDescription", {
-                when: formatDateTime(inst.model_restart_required_at),
-              })}
-            </span>
-            {canRun(s, "restart", admin, tenantAdmin, targetCapabilities) ? (
-              <Button size="sm" variant="outline" onClick={() => ui.request("restart", inst)}>
-                {t("instances:actions.restart.label")}
-              </Button>
-            ) : null}
-          </AlertDescription>
-        </Alert>
-      ) : null}
-      {inst.policy_restart_required_at && s === "running" ? (
-        <Alert>
-          <InfoIcon />
-          <AlertTitle>{t("instances:policyRestartRequiredTitle")}</AlertTitle>
-          <AlertDescription className="flex flex-wrap items-center justify-between gap-2">
-            <span>
-              {t("instances:policyRestartRequiredDescription", {
-                when: formatDateTime(inst.policy_restart_required_at),
-              })}
-            </span>
-            {canRun(s, "restart", admin, tenantAdmin, targetCapabilities) ? (
-              <Button size="sm" variant="outline" onClick={() => ui.request("restart", inst)}>
-                {t("instances:actions.restart.label")}
-              </Button>
-            ) : null}
-          </AlertDescription>
-        </Alert>
-      ) : null}
+      {s === "running"
+        ? [
+            {
+              key: "capability",
+              active: Boolean(inst.capability_restart_required_at),
+              title: t("instances:capabilityRestartRequiredTitle"),
+              description: t("instances:capabilityRestartRequiredDescription"),
+            },
+            {
+              key: "model",
+              active: Boolean(inst.model_restart_required_at),
+              title: t("instances:modelRestartRequiredTitle"),
+              description: inst.model_restart_required_at
+                ? t("instances:modelRestartRequiredDescription", {
+                    when: formatDateTime(inst.model_restart_required_at),
+                  })
+                : "",
+            },
+            {
+              key: "policy",
+              active: Boolean(inst.policy_restart_required_at),
+              title: t("instances:policyRestartRequiredTitle"),
+              description: inst.policy_restart_required_at
+                ? t("instances:policyRestartRequiredDescription", {
+                    when: formatDateTime(inst.policy_restart_required_at),
+                  })
+                : "",
+            },
+          ]
+            .filter((item) => item.active)
+            .map((item) => (
+              <Alert key={item.key}>
+                <InfoIcon />
+                <AlertTitle>{item.title}</AlertTitle>
+                <AlertDescription className="flex flex-wrap items-center justify-between gap-2">
+                  <span>{item.description}</span>
+                  {canRun(s, "restart", admin, tenantAdmin, targetCapabilities) ? (
+                    <Button size="sm" variant="outline" onClick={() => ui.request("restart", inst)}>
+                      {t("instances:actions.restart.label")}
+                    </Button>
+                  ) : null}
+                </AlertDescription>
+              </Alert>
+            ))
+        : null}
       {(inst.mcp_gateway_unsupported_servers?.length ?? 0) > 0 ? (
         <Alert>
           <InfoIcon />

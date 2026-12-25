@@ -11,16 +11,12 @@ import (
 	"testing"
 	"time"
 
-	"github.com/jackc/pgx/v5"
-
 	"github.com/opengent7/opengent/server/internal/config"
 	"github.com/opengent7/opengent/server/internal/pkg/ids"
 	"github.com/opengent7/opengent/server/internal/provider"
 	"github.com/opengent7/opengent/server/internal/provider/sandbox"
 	"github.com/opengent7/opengent/server/internal/runtimeagent"
 	"github.com/opengent7/opengent/server/internal/service"
-	"github.com/opengent7/opengent/server/internal/store"
-	"github.com/opengent7/opengent/server/internal/store/sqlc"
 )
 
 type fakeSessionPlatform struct {
@@ -36,14 +32,7 @@ type fakeSessionPlatform struct {
 var _ sandbox.SessionLimiter = (*fakeSessionPlatform)(nil)
 
 func newFakeSessionPlatform(t *testing.T, lp *lifecyclePlatform, runtimeAddr string) *fakeSessionPlatform {
-	inner := &fakeSandboxPlatform{t: t, runtime: runtimeAddr, enroll: lp.enrollAddr, hub: lp.hubAddr, dirs: map[string]string{}, running: map[string]context.CancelFunc{}, calls: map[string]int{}}
-	t.Cleanup(func() {
-		inner.mu.Lock()
-		defer inner.mu.Unlock()
-		for _, cancel := range inner.running {
-			cancel()
-		}
-	})
+	inner := newFakeSandboxPlatform(t, lp, runtimeAddr)
 	return &fakeSessionPlatform{fakeSandboxPlatform: inner, cap: 24 * time.Hour, deadlines: map[string]time.Time{}, disk: map[string]string{}}
 }
 
@@ -118,23 +107,9 @@ func (f *fakeSessionPlatform) createFlags() []bool {
 
 func sessionTarget(t *testing.T, lp *lifecyclePlatform, f *fakeSessionPlatform, driver string, body map[string]any) string {
 	t.Helper()
-	c, w := lp.c, lp.w
-	h := tenantHeader(w.slugA)
-	ctx := context.Background()
 	lp.built.Lifecycle.Sandboxes.ReplaceFixtureDriver(driver, f)
 	lp.built.Targets.SetSandboxDrivers(map[string]service.SandboxDriver{driver: f})
-	r := c.do(http.MethodPost, "/targets", body, bearer(w.adminA), h)
-	expect(t, r, http.StatusCreated, "")
-	target := r.str("id")
-	expect(t, c.do(http.MethodPut, "/targets/"+target+"/sandbox-credential", map[string]any{"api_key": "good-key"}, bearer(w.adminA), h), http.StatusOK, "")
-	expect(t, c.do(http.MethodGet, "/instance-classes", nil, bearer(w.adminA), h), http.StatusOK, "")
-	if err := db.WithScopeTx(ctx, store.Scope{TenantID: w.tenantA}, func(_ *sqlc.Queries, tx pgx.Tx) error {
-		_, err := tx.Exec(ctx, `UPDATE instance_classes SET allowed_target_types = ARRAY['sandbox'] WHERE tenant_id = $1`, w.tenantA)
-		return err
-	}); err != nil {
-		t.Fatal(err)
-	}
-	return target
+	return registerSandboxTarget(t, lp, body)
 }
 
 func sessionInstance(t *testing.T, lp *lifecyclePlatform, name string) string {

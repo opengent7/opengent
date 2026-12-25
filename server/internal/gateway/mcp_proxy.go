@@ -213,12 +213,6 @@ func applyMCPUpstreamHeaders(dst http.Header, headers []MCPHeader) {
 		if domain.IsForbiddenMCPHeader(h.Name) {
 			continue
 		}
-		dst.Del(h.Name)
-	}
-	for _, h := range headers {
-		if domain.IsForbiddenMCPHeader(h.Name) {
-			continue
-		}
 		dst.Set(h.Name, h.Value)
 	}
 	dst.Del("Connection")
@@ -562,65 +556,38 @@ func (p *CredentialProxy) recordMCPRateLimited(r *http.Request, instanceID, seri
 }
 
 func (p *CredentialProxy) rejectMCPDisallowedMethod(w http.ResponseWriter, r *http.Request, instanceID, serial, mcpID string, start time.Time) {
-	totalBudget := p.usageTimeout()
-	lookupBudget := max(totalBudget/2, time.Millisecond)
-	ctx, cancel := context.WithTimeout(context.WithoutCancel(r.Context()), totalBudget)
-	defer cancel()
-	lookupCtx, lookupCancel := context.WithTimeout(ctx, lookupBudget)
-	defer lookupCancel()
-	up, hasResolver, err := p.resolveMCPAttributionForRejection(lookupCtx, instanceID, serial, mcpID)
-	allowHdr := "GET, POST, DELETE"
-	if err == nil && up.Authorized && up.Transport != "" {
-		if _, hdr := domain.MCPProxyMethodAllowed(up.Transport, false, r.Method); hdr != "" {
-			allowHdr = hdr
+	p.recordMCPRejection(r, instanceID, serial, mcpID, start, http.StatusMethodNotAllowed, domain.MCPProxyStatusDenied, domain.MCPProxyErrorBadRequest, func(up MCPUpstream, err error) {
+		allowHdr := "GET, POST, DELETE"
+		if err == nil && up.Authorized && up.Transport != "" {
+			if _, hdr := domain.MCPProxyMethodAllowed(up.Transport, false, r.Method); hdr != "" {
+				allowHdr = hdr
+			}
 		}
-	}
-	w.Header().Set("Allow", allowHdr)
-	http.Error(w, "method not allowed", http.StatusMethodNotAllowed)
-	if p.MCPUsage == nil {
-		return
-	}
-	if !hasResolver {
-		p.Logger.WarnContext(ctx, "mcp proxy early rejection skipped audit: no attribution resolver configured",
-			"instance_id", instanceID, "mcp_server_id", mcpID, "status", http.StatusMethodNotAllowed)
-		return
-	}
-	if err != nil && !errors.Is(err, ErrCredentialDenied) {
-		p.Logger.WarnContext(ctx, "resolve mcp proxy attribution for rejected request",
-			"instance_id", instanceID, "mcp_server_id", mcpID, "status", http.StatusMethodNotAllowed, "error", err)
-	}
-	if up.TenantID == "" || up.ProjectID == "" || up.UserID == "" {
-		p.Logger.WarnContext(ctx, "mcp proxy early rejection skipped audit: incomplete caller attribution",
-			"instance_id", instanceID, "mcp_server_id", mcpID, "status", http.StatusMethodNotAllowed)
-		return
-	}
-	p.recordMCPRequestWithContext(ctx, r, up, instanceID, mcpID, start, http.StatusMethodNotAllowed, domain.MCPProxyStatusDenied, domain.MCPProxyErrorBadRequest, 0, 0)
+		w.Header().Set("Allow", allowHdr)
+		http.Error(w, "method not allowed", http.StatusMethodNotAllowed)
+	})
 }
 
 func (p *CredentialProxy) resolveMCPAttributionForRejection(ctx context.Context, instanceID, serial, mcpID string) (MCPUpstream, bool, error) {
-	switch {
-	case p.MCPProxy != nil:
-		if ar, ok := p.MCPProxy.(MCPAttributionResolver); ok {
-			up, err := ar.ResolveMCPAttribution(ctx, instanceID, serial, mcpID)
-			return up, true, err
-		}
-		if p.Resolver != nil {
-			caller, err := p.Resolver.ResolveCaller(ctx, instanceID, serial)
-			return MCPUpstream{TenantID: caller.TenantID, ProjectID: caller.ProjectID, UserID: caller.UserID, MCPServerID: mcpID}, true, err
-		}
-		return MCPUpstream{}, false, nil
-	case p.Resolver != nil:
+	if ar, ok := p.MCPProxy.(MCPAttributionResolver); ok {
+		up, err := ar.ResolveMCPAttribution(ctx, instanceID, serial, mcpID)
+		return up, true, err
+	}
+	if p.Resolver != nil {
 		caller, err := p.Resolver.ResolveCaller(ctx, instanceID, serial)
 		return MCPUpstream{TenantID: caller.TenantID, ProjectID: caller.ProjectID, UserID: caller.UserID, MCPServerID: mcpID}, true, err
-	default:
-		return MCPUpstream{}, false, nil
 	}
+	return MCPUpstream{}, false, nil
 }
 
 func (p *CredentialProxy) recordMCPRejected(r *http.Request, instanceID, serial, mcpID string, start time.Time, statusCode int, outcome, errClass string) {
 	if p.MCPUsage == nil {
 		return
 	}
+	p.recordMCPRejection(r, instanceID, serial, mcpID, start, statusCode, outcome, errClass, nil)
+}
+
+func (p *CredentialProxy) recordMCPRejection(r *http.Request, instanceID, serial, mcpID string, start time.Time, statusCode int, outcome, errClass string, onResolved func(MCPUpstream, error)) {
 	totalBudget := p.usageTimeout()
 	lookupBudget := max(totalBudget/2, time.Millisecond)
 	ctx, cancel := context.WithTimeout(context.WithoutCancel(r.Context()), totalBudget)
@@ -628,6 +595,12 @@ func (p *CredentialProxy) recordMCPRejected(r *http.Request, instanceID, serial,
 	lookupCtx, lookupCancel := context.WithTimeout(ctx, lookupBudget)
 	defer lookupCancel()
 	up, hasResolver, err := p.resolveMCPAttributionForRejection(lookupCtx, instanceID, serial, mcpID)
+	if onResolved != nil {
+		onResolved(up, err)
+	}
+	if p.MCPUsage == nil {
+		return
+	}
 	if !hasResolver {
 		p.Logger.WarnContext(ctx, "mcp proxy early rejection skipped audit: no attribution resolver configured",
 			"instance_id", instanceID, "mcp_server_id", mcpID, "status", statusCode)

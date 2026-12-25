@@ -43,14 +43,6 @@ func (s *CapabilityService) withChange(ctx context.Context, instanceID string, f
 	})
 }
 
-func (s *CapabilityService) InstancePayload(ctx context.Context, inst sqlc.AgentInstance) (*runtimeagent.Capabilities, error) {
-	return s.InstancePayloadWithReadiness(ctx, inst, true, domain.SecretDeliveryReadiness{})
-}
-
-func (s *CapabilityService) InstancePayloadWithOptions(ctx context.Context, inst sqlc.AgentInstance, mcpGatewaySupported bool) (*runtimeagent.Capabilities, error) {
-	return s.InstancePayloadWithReadiness(ctx, inst, mcpGatewaySupported, domain.SecretDeliveryReadiness{})
-}
-
 func (s *CapabilityService) InstancePayloadWithReadiness(ctx context.Context, inst sqlc.AgentInstance, mcpGatewaySupported bool, readiness domain.SecretDeliveryReadiness) (*runtimeagent.Capabilities, error) {
 	managed := inst.PolicyGeneration > 0
 	scope := store.Scope{TenantID: inst.TenantID, RepeatableRead: true}
@@ -304,7 +296,7 @@ func selectWinningSkills(items []InstanceCapability) []InstanceCapability {
 			continue
 		}
 		cur, exists := winners[key]
-		if !exists || skillWinnerBeats(it, cur) {
+		if !exists || namedCapabilityWinnerBeats(it, cur) {
 			winners[key] = it
 		}
 	}
@@ -321,15 +313,6 @@ func selectWinningSkills(items []InstanceCapability) []InstanceCapability {
 		out = append(out, winners[k])
 	}
 	return out
-}
-
-func skillWinnerBeats(candidate, current InstanceCapability) bool {
-	candProj := candidate.Source == "project"
-	curProj := current.Source == "project"
-	if candProj != curProj {
-		return candProj
-	}
-	return candidate.ID < current.ID
 }
 
 func winningCapabilityIDs(items []InstanceCapability, typ string) map[string]string {

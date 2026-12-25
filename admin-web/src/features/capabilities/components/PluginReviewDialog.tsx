@@ -7,20 +7,18 @@ import { useTranslation } from "react-i18next";
 import { api } from "~/api/client";
 import { ConfirmDialog } from "~/components/ConfirmDialog";
 import { ErrorAlert } from "~/components/ErrorAlert";
+import { FormDialogFooter } from "~/components/FormDialogFooter";
 import { Alert, AlertDescription } from "~/components/ui/alert";
 import { Badge } from "~/components/ui/badge";
-import { Button } from "~/components/ui/button";
 import { Checkbox } from "~/components/ui/checkbox";
 import {
   Dialog,
   DialogContent,
   DialogDescription,
-  DialogFooter,
   DialogHeader,
   DialogTitle,
 } from "~/components/ui/dialog";
 import { Field, FieldLabel } from "~/components/ui/field";
-import { Spinner } from "~/components/ui/spinner";
 import { capKeys, mcpQuery } from "~/features/capabilities/api";
 import { gatewayMcpSecretIds } from "~/features/capabilities/secretFilter";
 import { configKeys, secretsQuery } from "~/features/config/api";
@@ -218,23 +216,21 @@ export function PluginReviewDialog({ tenant, plugin, version, onClose }: PluginR
             </div>
           ) : null}
         </div>
-        <DialogFooter>
-          <Button variant="outline" disabled={approve.isPending} onClick={guard.requestClose}>
-            {t("common:actions.cancel")}
-          </Button>
-          <Button
-            disabled={missingSecrets.length > 0 || approve.isPending}
-            onClick={() => {
-              setError(null);
-              approve.mutate(undefined, { onError: setError });
-            }}
-          >
-            {approve.isPending ? <Spinner data-icon="inline-start" /> : null}
-            {missingSecrets.length > 0
+        <FormDialogFooter
+          cancelLabel={t("common:actions.cancel")}
+          submitLabel={
+            missingSecrets.length > 0
               ? t("capabilities:review.needSecrets", { count: missingSecrets.length })
-              : t("capabilities:review.approve")}
-          </Button>
-        </DialogFooter>
+              : t("capabilities:review.approve")
+          }
+          onCancel={guard.requestClose}
+          onSubmit={() => {
+            setError(null);
+            approve.mutate(undefined, { onError: setError });
+          }}
+          disabled={missingSecrets.length > 0}
+          saving={approve.isPending}
+        />
       </DialogContent>
       <ConfirmDialog {...guard.confirmProps} />
     </Dialog>

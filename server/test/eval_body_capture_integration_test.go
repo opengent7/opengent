@@ -195,11 +195,6 @@ func TestEvalBodyCaptureThreeLevelPurgeEpochFenceSecretZeroLeakAndRecordingPipel
 		t.Fatalf("expected 1 payload in tenant A, got %d", countPayloads(w.tenantA))
 	}
 
-	if err := db.WithScope(ctx, store.Scope{TenantID: w.tenantA}, func(_ *sqlc.Queries) error {
-		return nil
-	}); err != nil {
-		t.Fatal(err)
-	}
 	if err := db.WithScopeTx(ctx, store.Scope{TenantID: w.tenantA}, func(_ *sqlc.Queries, tx pgx.Tx) error {
 		var rawReq, rawResp, rawJudge []byte
 		if err := tx.QueryRow(ctx, `SELECT encrypted_request_body, encrypted_response_body, encrypted_judge_rationale FROM eval_trial_payloads WHERE tenant_id = $1`, w.tenantA).

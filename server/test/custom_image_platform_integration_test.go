@@ -36,10 +36,7 @@ func TestCustomImagePlatformBuildQueue(t *testing.T) {
 	hA, hB, ph := tenantHeader(w.slugA), tenantHeader(w.slugB), tenantHeader("platform-pool")
 	exec := func(sql string, args ...any) {
 		t.Helper()
-		require.NoError(t, db.WithScopeTx(context.Background(), store.Scope{Platform: true}, func(_ *sqlc.Queries, tx pgx.Tx) error {
-			_, err := tx.Exec(context.Background(), sql, args...)
-			return err
-		}))
+		execSQL(t, store.Scope{Platform: true}, sql, args...)
 	}
 
 	version := "test-" + ids.New(ids.RuntimeVersion)[4:]
@@ -152,6 +149,32 @@ func tagSweepService(s service.Store, reg *service.RegistryService) *service.Ima
 	return service.NewImageBuildService(s, audit.NewRecorder(clk), clk, service.ImageBuildConfig{}, hub, reg, nil, discard)
 }
 
+func readCustomImageBuildTag(t *testing.T, buildID string) string {
+	t.Helper()
+	var tag string
+	require.NoError(t, db.WithScopeTx(context.Background(), store.Scope{Platform: true}, func(_ *sqlc.Queries, tx pgx.Tx) error {
+		return tx.QueryRow(context.Background(), `SELECT image_tag FROM custom_image_builds WHERE id = $1`, buildID).Scan(&tag)
+	}))
+	return tag
+}
+
+func newTestTagSweepFixture(t *testing.T, regSrv *httptest.Server) (*url.URL, *registry.Signer, *service.RegistryService, *service.ImageBuildService) {
+	t.Helper()
+	regURL, err := url.Parse(regSrv.URL)
+	require.NoError(t, err)
+	keyDir := t.TempDir()
+	key, cert, err := registry.LoadKeyPair(filepath.Join(keyDir, "token.key"), filepath.Join(keyDir, "token.crt"), true, time.Now())
+	require.NoError(t, err)
+	signer, err := registry.NewSigner(key, cert, "opengent", "opengent-registry", clock.Real{})
+	require.NoError(t, err)
+	regSvc := service.NewRegistryService(db, nil, audit.NewRecorder(clock.Real{}), clock.Real{}, service.RegistryConfig{
+		Enabled:   true,
+		Host:      regURL.Host,
+		Namespace: "opengent",
+	}, signer, registry.NewClient(regURL, regSrv.Client()), nil)
+	return regURL, signer, regSvc, tagSweepService(db, regSvc)
+}
+
 func TestCustomImageTagSucceededCursorAvoidsStarvation(t *testing.T) {
 	c := newClient(t, nil)
 	w := setupWorld(t, c)
@@ -160,18 +183,11 @@ func TestCustomImageTagSucceededCursorAvoidsStarvation(t *testing.T) {
 
 	exec := func(sql string, args ...any) {
 		t.Helper()
-		require.NoError(t, db.WithScopeTx(ctx, store.Scope{Platform: true}, func(_ *sqlc.Queries, tx pgx.Tx) error {
-			_, err := tx.Exec(ctx, sql, args...)
-			return err
-		}))
+		execSQL(t, store.Scope{Platform: true}, sql, args...)
 	}
 	readTag := func(buildID string) string {
 		t.Helper()
-		var tag string
-		require.NoError(t, db.WithScopeTx(ctx, store.Scope{Platform: true}, func(_ *sqlc.Queries, tx pgx.Tx) error {
-			return tx.QueryRow(ctx, `SELECT image_tag FROM custom_image_builds WHERE id = $1`, buildID).Scan(&tag)
-		}))
-		return tag
+		return readCustomImageBuildTag(t, buildID)
 	}
 
 	version := "1.0.0-" + strings.ToLower(ids.New(ids.RuntimeVersion)[4:])
@@ -208,20 +224,7 @@ func TestCustomImageTagSucceededCursorAvoidsStarvation(t *testing.T) {
 		}
 	}))
 	t.Cleanup(regSrv.Close)
-	regURL, err := url.Parse(regSrv.URL)
-	require.NoError(t, err)
-
-	keyDir := t.TempDir()
-	key, cert, err := registry.LoadKeyPair(filepath.Join(keyDir, "token.key"), filepath.Join(keyDir, "token.crt"), true, time.Now())
-	require.NoError(t, err)
-	signer, err := registry.NewSigner(key, cert, "opengent", "opengent-registry", clock.Real{})
-	require.NoError(t, err)
-	regSvc := service.NewRegistryService(db, nil, audit.NewRecorder(clock.Real{}), clock.Real{}, service.RegistryConfig{
-		Enabled:   true,
-		Host:      regURL.Host,
-		Namespace: "opengent",
-	}, signer, registry.NewClient(regURL, regSrv.Client()), nil)
-	buildSvc := tagSweepService(db, regSvc)
+	regURL, _, _, buildSvc := newTestTagSweepFixture(t, regSrv)
 
 	repo, err := domain.RegistryTenantPrefix("opengent", w.tenantA)
 	require.NoError(t, err)
@@ -272,18 +275,11 @@ func TestCustomImageSweepPurgesLogsUnderSlowTaggingAndKeepsLatestRevisionDigest(
 
 	exec := func(sql string, args ...any) {
 		t.Helper()
-		require.NoError(t, db.WithScopeTx(ctx, store.Scope{Platform: true}, func(_ *sqlc.Queries, tx pgx.Tx) error {
-			_, err := tx.Exec(ctx, sql, args...)
-			return err
-		}))
+		execSQL(t, store.Scope{Platform: true}, sql, args...)
 	}
 	readTag := func(buildID string) string {
 		t.Helper()
-		var tag string
-		require.NoError(t, db.WithScopeTx(ctx, store.Scope{Platform: true}, func(_ *sqlc.Queries, tx pgx.Tx) error {
-			return tx.QueryRow(ctx, `SELECT image_tag FROM custom_image_builds WHERE id = $1`, buildID).Scan(&tag)
-		}))
-		return tag
+		return readCustomImageBuildTag(t, buildID)
 	}
 	countLogs := func(buildID string) int {
 		t.Helper()
@@ -344,20 +340,7 @@ func TestCustomImageSweepPurgesLogsUnderSlowTaggingAndKeepsLatestRevisionDigest(
 		}
 	}))
 	t.Cleanup(regSrv.Close)
-	regURL, err := url.Parse(regSrv.URL)
-	require.NoError(t, err)
-
-	keyDir := t.TempDir()
-	key, cert, err := registry.LoadKeyPair(filepath.Join(keyDir, "token.key"), filepath.Join(keyDir, "token.crt"), true, time.Now())
-	require.NoError(t, err)
-	signer, err := registry.NewSigner(key, cert, "opengent", "opengent-registry", clock.Real{})
-	require.NoError(t, err)
-	regSvc := service.NewRegistryService(db, nil, audit.NewRecorder(clock.Real{}), clock.Real{}, service.RegistryConfig{
-		Enabled:   true,
-		Host:      regURL.Host,
-		Namespace: "opengent",
-	}, signer, registry.NewClient(regURL, regSrv.Client()), nil)
-	buildSvc := tagSweepService(db, regSvc)
+	regURL, _, _, buildSvc := newTestTagSweepFixture(t, regSrv)
 
 	repo, err := domain.RegistryTenantPrefix("opengent", w.tenantA)
 	require.NoError(t, err)
@@ -429,18 +412,11 @@ func TestCustomImageTagReconcileCoversLegacyDuplicatesSanitizedVersionsLockAndNe
 
 	exec := func(sql string, args ...any) {
 		t.Helper()
-		require.NoError(t, db.WithScopeTx(ctx, store.Scope{Platform: true}, func(_ *sqlc.Queries, tx pgx.Tx) error {
-			_, err := tx.Exec(ctx, sql, args...)
-			return err
-		}))
+		execSQL(t, store.Scope{Platform: true}, sql, args...)
 	}
 	readTag := func(buildID string) string {
 		t.Helper()
-		var tag string
-		require.NoError(t, db.WithScopeTx(ctx, store.Scope{Platform: true}, func(_ *sqlc.Queries, tx pgx.Tx) error {
-			return tx.QueryRow(ctx, `SELECT image_tag FROM custom_image_builds WHERE id = $1`, buildID).Scan(&tag)
-		}))
-		return tag
+		return readCustomImageBuildTag(t, buildID)
 	}
 
 	prefix := "1.0.0-" + strings.ToLower(ids.New(ids.RuntimeVersion)[4:])
@@ -513,20 +489,7 @@ func TestCustomImageTagReconcileCoversLegacyDuplicatesSanitizedVersionsLockAndNe
 		}
 	}))
 	t.Cleanup(regSrv.Close)
-	regURL, err := url.Parse(regSrv.URL)
-	require.NoError(t, err)
-
-	keyDir := t.TempDir()
-	key, cert, err := registry.LoadKeyPair(filepath.Join(keyDir, "token.key"), filepath.Join(keyDir, "token.crt"), true, time.Now())
-	require.NoError(t, err)
-	signer, err := registry.NewSigner(key, cert, "opengent", "opengent-registry", clock.Real{})
-	require.NoError(t, err)
-	regSvc := service.NewRegistryService(db, nil, audit.NewRecorder(clock.Real{}), clock.Real{}, service.RegistryConfig{
-		Enabled:   true,
-		Host:      regURL.Host,
-		Namespace: "opengent",
-	}, signer, registry.NewClient(regURL, regSrv.Client()), nil)
-	buildSvc := tagSweepService(db, regSvc)
+	regURL, signer, regSvc, buildSvc := newTestTagSweepFixture(t, regSrv)
 
 	repo, err := domain.RegistryTenantPrefix("opengent", w.tenantA)
 	require.NoError(t, err)

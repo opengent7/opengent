@@ -18,7 +18,7 @@ func TestRenderNftables(t *testing.T) {
 		{Instance: netip.MustParseAddr("10.213.1.2"), Proxy: netip.MustParseAddr("10.213.1.14"), InstanceID: "ins_1", TenantID: "tnt_1"},
 		{Instance: netip.MustParseAddr("fd00::2"), Proxy: netip.MustParseAddr("fd00::14")},
 	}
-	got := RenderNftables(pool, pairs)
+	got := renderNftablesPools([]netip.Prefix{pool.Masked()}, pairs, "opengent")
 	for _, want := range []string{
 		"table inet opengent\ndelete table inet opengent\ntable inet opengent {",
 		"elements = { 10.213.1.2 . 10.213.1.14, 10.213.4.2 . 10.213.4.14 }",
@@ -40,7 +40,7 @@ func TestRenderNftables(t *testing.T) {
 	if strings.Contains(got, "fd00") {
 		t.Fatal("IPv6 pairs must be skipped")
 	}
-	if empty := RenderNftables(pool, nil); strings.Contains(empty, "elements") {
+	if empty := renderNftablesPools([]netip.Prefix{pool.Masked()}, nil, "opengent"); strings.Contains(empty, "elements") {
 		t.Fatalf("empty set rendered elements:\n%s", empty)
 	}
 }

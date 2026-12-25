@@ -21,6 +21,7 @@ const FAMILY_PREVIEW_LIMIT = 12;
 function protoShortTag(p: Protocol): string {
   if (p === "chat") return "C";
   if (p === "responses") return "R";
+  if (p === "gemini") return "G";
   return "A";
 }
 

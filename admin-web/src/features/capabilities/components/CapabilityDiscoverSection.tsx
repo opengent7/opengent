@@ -51,6 +51,22 @@ export {
 
 const ALL_CATEGORIES = "__all__";
 
+function RepoExternalLink({ url, label }: { url?: string; label: string }) {
+  const href = safeHttpsUrl(url);
+  if (!href) return <span />;
+  return (
+    <a
+      href={href}
+      target="_blank"
+      rel="noopener noreferrer"
+      className="inline-flex items-center gap-1 text-xs text-muted-foreground hover:text-foreground"
+    >
+      <ExternalLinkIcon className="size-3" />
+      {label}
+    </a>
+  );
+}
+
 type DiscoverEntry = { kind: "item"; item: MarketplaceItem } | SkillRepoGroup;
 
 function groupSkillEntries(items: readonly MarketplaceItem[]): DiscoverEntry[] {
@@ -281,22 +297,10 @@ export function CapabilityDiscoverSection({
                     </div>
                   </CardContent>
                   <CardFooter className="justify-between gap-2 border-t pt-3">
-                    {(() => {
-                      const repoHref = safeHttpsUrl(`https://github.com/${entry.repo}`);
-                      return repoHref ? (
-                        <a
-                          href={repoHref}
-                          target="_blank"
-                          rel="noopener noreferrer"
-                          className="inline-flex items-center gap-1 text-xs text-muted-foreground hover:text-foreground"
-                        >
-                          <ExternalLinkIcon className="size-3" />
-                          {t("capabilities:marketplace.repoLink")}
-                        </a>
-                      ) : (
-                        <span />
-                      );
-                    })()}
+                    <RepoExternalLink
+                      url={`https://github.com/${entry.repo}`}
+                      label={t("capabilities:marketplace.repoLink")}
+                    />
                     {canInstall ? (
                       <Button
                         type="button"
@@ -371,24 +375,10 @@ export function CapabilityDiscoverSection({
                     </div>
                   </CardContent>
                   <CardFooter className="justify-between gap-2 border-t pt-3">
-                    {(() => {
-                      const repoHref = safeHttpsUrl(
-                        entry.item.repository_url || entry.item.homepage_url,
-                      );
-                      return repoHref ? (
-                        <a
-                          href={repoHref}
-                          target="_blank"
-                          rel="noopener noreferrer"
-                          className="inline-flex items-center gap-1 text-xs text-muted-foreground hover:text-foreground"
-                        >
-                          <ExternalLinkIcon className="size-3" />
-                          {t("capabilities:marketplace.repoLink")}
-                        </a>
-                      ) : (
-                        <span />
-                      );
-                    })()}
+                    <RepoExternalLink
+                      url={entry.item.repository_url || entry.item.homepage_url}
+                      label={t("capabilities:marketplace.repoLink")}
+                    />
                     {canInstall ? (
                       <Button
                         type="button"

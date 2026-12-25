@@ -172,7 +172,7 @@ func TestManagedMCPFirstDeliveryAfterRestriction(t *testing.T) {
 		_, err := svc.SetAssignment(ctx, AssignmentInput{ProjectID: f.projectA, Type: domain.CapabilityMCP, ID: server.ID, Mode: domain.ModeDisabled})
 		return err
 	}
-	delivered, err := svc.InstancePayload(ctx, inst)
+	delivered, err := svc.InstancePayloadWithReadiness(ctx, inst, true, domain.SecretDeliveryReadiness{})
 	require.NoError(t, err)
 	require.Nil(t, snapshot.restrict)
 	require.Empty(t, delivered.MCP)

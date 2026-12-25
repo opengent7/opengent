@@ -797,3 +797,131 @@ func TestStoppedOpHibernateUpdatesDesiredState(t *testing.T) {
 		}
 	})
 }
+
+func TestIdleDeferGuardsStaleAttemptEmptyPhaseAndMissingHolder(t *testing.T) {
+	cases := []struct {
+		name      string
+		opType    string
+		state     domain.InstanceState
+		phase     string
+		holder    string
+		callDefer func(c *Controller, op sqlc.Operation, inst sqlc.AgentInstance, h sqlc.CapabilityDrainHolder) (autoRestartVerifyOutcome, next, error)
+	}{
+		{
+			name:   "hibernate",
+			opType: OpHibernate,
+			state:  domain.StateHibernating,
+			phase:  phaseStop,
+			holder: "idle:hib_guard",
+			callDefer: func(c *Controller, op sqlc.Operation, inst sqlc.AgentInstance, h sqlc.CapabilityDrainHolder) (autoRestartVerifyOutcome, next, error) {
+				return c.deferIdleHibernate(context.Background(), op, inst, h, false, phaseStop, time.Time{}, "busy")
+			},
+		},
+		{
+			name:   "restart",
+			opType: OpRestart,
+			state:  domain.StateRestarting,
+			phase:  phaseStop,
+			holder: idleRestartModelPrefix + "guard",
+			callDefer: func(c *Controller, op sqlc.Operation, inst sqlc.AgentInstance, h sqlc.CapabilityDrainHolder) (autoRestartVerifyOutcome, next, error) {
+				return c.deferIdleRestart(context.Background(), op, inst, h, false, phaseStop, "busy")
+			},
+		},
+		{
+			name:   "snapshot",
+			opType: OpSnapshot,
+			state:  domain.StateSnapshotting,
+			phase:  phaseSnapshotUpload,
+			holder: "idle:snap_guard",
+			callDefer: func(c *Controller, op sqlc.Operation, inst sqlc.AgentInstance, h sqlc.CapabilityDrainHolder) (autoRestartVerifyOutcome, next, error) {
+				return c.deferIdleSnapshot(context.Background(), op, inst, h, false, phaseSnapshotUpload, "busy")
+			},
+		},
+	}
+
+	for _, tc := range cases {
+		t.Run(tc.name+"/stale_attempts", func(t *testing.T) {
+			inst := sqlc.AgentInstance{ID: "ins_guard", TenantID: "tnt_1", State: string(tc.state), DesiredState: "running"}
+			staleOp := sqlc.Operation{
+				ID: "op_guard", TenantID: "tnt_1", InstanceID: inst.ID,
+				Type: tc.opType, ActorType: "system", Status: OpStatusRunning, Phase: tc.phase, Attempts: 0,
+				SnapshotID: pgtype.Text{String: "snp_guard", Valid: tc.opType == OpSnapshot},
+			}
+			curOp := staleOp
+			curOp.Attempts = 1
+			st := newIdleDrainStore(inst, curOp)
+			holder := sqlc.CapabilityDrainHolder{
+				Holder: tc.holder, TenantID: "tnt_1", InstanceID: inst.ID, RunOpID: "op_run1", RestartOpID: curOp.ID,
+			}
+			st.holders[holder.Holder] = holder
+			c := newIdleDrainController(t, st, nil)
+
+			outcome, _, err := tc.callDefer(c, staleOp, inst, holder)
+			if err != nil {
+				t.Fatalf("defer err = %v", err)
+			}
+			if outcome != autoRestartVerifyRetry {
+				t.Fatalf("outcome = %v, want retry", outcome)
+			}
+			if st.finishedStatus != "" || st.inst.State != string(tc.state) || st.holders[holder.Holder].ReleaseRequestedAt.Valid || len(st.deletedSnapshots) != 0 {
+				t.Fatalf("stale defer mutated state: finished=%q state=%q releaseReq=%v deletedSnaps=%v",
+					st.finishedStatus, st.inst.State, st.holders[holder.Holder].ReleaseRequestedAt, st.deletedSnapshots)
+			}
+		})
+
+		t.Run(tc.name+"/empty_current_phase", func(t *testing.T) {
+			inst := sqlc.AgentInstance{ID: "ins_guard", TenantID: "tnt_1", State: string(tc.state), DesiredState: "running"}
+			op := sqlc.Operation{
+				ID: "op_guard", TenantID: "tnt_1", InstanceID: inst.ID,
+				Type: tc.opType, ActorType: "system", Status: OpStatusRunning, Phase: tc.phase, Attempts: 1,
+				SnapshotID: pgtype.Text{String: "snp_guard", Valid: tc.opType == OpSnapshot},
+			}
+			curOp := op
+			curOp.Phase = ""
+			st := newIdleDrainStore(inst, curOp)
+			holder := sqlc.CapabilityDrainHolder{
+				Holder: tc.holder, TenantID: "tnt_1", InstanceID: inst.ID, RunOpID: "op_run1", RestartOpID: curOp.ID,
+			}
+			st.holders[holder.Holder] = holder
+			c := newIdleDrainController(t, st, nil)
+
+			outcome, _, err := tc.callDefer(c, op, inst, holder)
+			if err != nil {
+				t.Fatalf("defer err = %v", err)
+			}
+			if outcome != autoRestartVerifyRetry {
+				t.Fatalf("outcome = %v, want retry when curOp.Phase is empty", outcome)
+			}
+			if st.finishedStatus != "" || st.inst.State != string(tc.state) || len(st.deletedSnapshots) != 0 {
+				t.Fatalf("empty-phase defer mutated state: finished=%q state=%q deletedSnaps=%v",
+					st.finishedStatus, st.inst.State, st.deletedSnapshots)
+			}
+		})
+
+		t.Run(tc.name+"/missing_holder", func(t *testing.T) {
+			inst := sqlc.AgentInstance{ID: "ins_guard", TenantID: "tnt_1", State: string(tc.state), DesiredState: "running"}
+			op := sqlc.Operation{
+				ID: "op_guard", TenantID: "tnt_1", InstanceID: inst.ID,
+				Type: tc.opType, ActorType: "system", Status: OpStatusRunning, Phase: tc.phase, Attempts: 1,
+				SnapshotID: pgtype.Text{String: "snp_guard", Valid: tc.opType == OpSnapshot},
+			}
+			st := newIdleDrainStore(inst, op)
+			holder := sqlc.CapabilityDrainHolder{
+				Holder: tc.holder, TenantID: "tnt_1", InstanceID: inst.ID, RunOpID: "op_run1", RestartOpID: op.ID,
+			}
+			c := newIdleDrainController(t, st, nil)
+
+			outcome, _, err := tc.callDefer(c, op, inst, holder)
+			if err != nil {
+				t.Fatalf("defer err = %v", err)
+			}
+			if outcome != autoRestartVerifyRetry {
+				t.Fatalf("outcome = %v, want retry when drain holder is missing", outcome)
+			}
+			if st.finishedStatus != "" || st.inst.State != string(tc.state) || len(st.deletedSnapshots) != 0 {
+				t.Fatalf("missing-holder defer mutated state: finished=%q state=%q deletedSnaps=%v",
+					st.finishedStatus, st.inst.State, st.deletedSnapshots)
+			}
+		})
+	}
+}

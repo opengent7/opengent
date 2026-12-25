@@ -42,21 +42,6 @@ func TestValidResponseID(t *testing.T) {
 }
 
 func TestContinuationTTL(t *testing.T) {
-	for _, tc := range []struct {
-		ttl  time.Duration
-		want bool
-	}{
-		{DefaultContinuationTTL, true},
-		{MinContinuationTTL, true},
-		{MaxContinuationTTL, true},
-		{MinContinuationTTL - time.Second, false},
-		{MaxContinuationTTL + time.Second, false},
-		{0, false},
-	} {
-		if got := ValidContinuationTTL(tc.ttl); got != tc.want {
-			t.Errorf("ValidContinuationTTL(%s) = %v, want %v", tc.ttl, got, tc.want)
-		}
-	}
 	created := time.Date(2026, 10, 25, 8, 0, 0, 0, time.FixedZone("CST", 8*3600))
 	exp := ContinuationExpiry(created, time.Hour)
 	if exp.Location() != time.UTC || !exp.Equal(created.Add(time.Hour)) {

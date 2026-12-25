@@ -124,18 +124,6 @@ func RuntimeSupportsManagedPolicy(features []string) bool {
 	return slices.Contains(features, RuntimeFeatureManagedPolicy)
 }
 
-func RuntimeSupportsRunVerify(features []string) bool {
-	return slices.Contains(features, RuntimeFeatureRunVerify)
-}
-
-func RuntimeSupportsHermeticEgress(features []string) bool {
-	return slices.Contains(features, RuntimeFeatureHermeticEgress)
-}
-
-func RuntimeSupportsPrePRGate(features []string) bool {
-	return slices.Contains(features, RuntimeFeaturePrePRGate)
-}
-
 func RuntimeSupportsProviderHotReload(features []string) bool {
 	return slices.Contains(features, RuntimeFeatureProviderHotReload)
 }

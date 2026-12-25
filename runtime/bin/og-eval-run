@@ -212,9 +212,6 @@ def _validate_path_value(workspace_real: pathlib.Path, candidate: str) -> None:
     for part in parts:
         if part.lower() in (".git", ".opengent"):
             raise ValueError(f"access to {part} directory is forbidden")
-    if candidate.startswith("/") or ".." in parts:
-        resolve_safe_path(workspace_real, candidate, allow_root=True)
-        return
     resolve_safe_path(workspace_real, candidate, allow_root=True)
 
 

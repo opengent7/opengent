@@ -5,7 +5,6 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
-	"log/slog"
 	"time"
 
 	"github.com/jackc/pgx/v5"
@@ -211,11 +210,10 @@ type RelayRenewalGate struct {
 	store   Store
 	clock   clock.Clock
 	replica string
-	logger  *slog.Logger
 }
 
-func NewRelayRenewalGate(st Store, clk clock.Clock, replica string, logger *slog.Logger) *RelayRenewalGate {
-	return &RelayRenewalGate{store: st, clock: clk, replica: replica, logger: logger}
+func NewRelayRenewalGate(st Store, clk clock.Clock, replica string) *RelayRenewalGate {
+	return &RelayRenewalGate{store: st, clock: clk, replica: replica}
 }
 
 func (g *RelayRenewalGate) Authorize(ctx context.Context, r relay.RenewalRequest) error {

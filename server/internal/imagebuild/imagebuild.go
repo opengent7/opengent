@@ -184,11 +184,6 @@ func baseImage(ctx context.Context, ref, platform string, reg Registry) (v1.Imag
 	return img, out, nil
 }
 
-func BaseLayers(ctx context.Context, ref, platform string, reg Registry) (Base, error) {
-	_, b, err := baseImage(ctx, ref, platform, reg)
-	return b, err
-}
-
 type Layer struct {
 	Digest string `json:"digest"`
 	Size   int64  `json:"size"`
@@ -227,9 +222,11 @@ func ExtractOCILayout(r io.Reader, dir string, limit int64) error {
 		if h.Typeflag != tar.TypeReg || !layoutEntryAllowed(entry) {
 			return fmt.Errorf("unexpected entry %q in image layout", h.Name)
 		}
-		total += h.Size
-		if limit > 0 && total > limit {
+		if limit > 0 && (h.Size < 0 || h.Size > limit-total) {
 			return ErrOutputTooLarge
+		}
+		if limit > 0 {
+			total += h.Size
 		}
 		f, err := os.OpenFile(filepath.Join(dir, filepath.FromSlash(entry)), os.O_CREATE|os.O_EXCL|os.O_WRONLY, 0o600) //nolint:gosec // 名称已校验
 		if err != nil {

@@ -169,7 +169,7 @@ func (f *fakeScanner) RunScan(_ context.Context, spec docker.ScanSpec, _ io.Writ
 	if err != nil {
 		return nil, err
 	}
-	diffs, err := diffIDs(img)
+	diffs, err := imagebuild.DiffIDs(img)
 	if err != nil {
 		return nil, err
 	}
@@ -319,7 +319,7 @@ func TestBuildNormalizesSetuidAndCapabilities(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		if h.Mode&0o6000 != 0 || hasCapability(h) {
+		if h.Mode&0o6000 != 0 || imagebuild.HasCapability(h) {
 			t.Fatalf("%s still has mode %o / capability", h.Name, h.Mode)
 		}
 	}
@@ -388,7 +388,7 @@ func TestParseTrivyReportAndSmokeScript(t *testing.T) {
 	}
 	vulns = append(vulns, map[string]any{"VulnerabilityID": "CVE-X", "PkgName": "lodash", "Severity": "CRITICAL", "FixedVersion": "1", "Title": strings.Repeat("é", 300)})
 	raw, _ := json.Marshal(map[string]any{"Results": []any{map[string]any{"Target": "t", "Type": "node-pkg", "Vulnerabilities": vulns}}})
-	r, err := parseTrivyReport(raw, []string{"sha256:base"})
+	r, err := imagebuild.ParseTrivyReport(raw, []string{"sha256:base"})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -397,10 +397,10 @@ func TestParseTrivyReportAndSmokeScript(t *testing.T) {
 		first.GetId() != "CVE-X" || first.GetBase() || len(first.GetTitle()) > 200 || r.GetVulnerabilities()[1].GetSeverity() != "LOW" || !r.GetVulnerabilities()[1].GetBase() {
 		t.Fatalf("parsed: total %d truncated %v first %+v", r.GetTotal(), r.GetTruncated(), first)
 	}
-	if _, err := parseTrivyReport([]byte("not json"), nil); err == nil {
+	if _, err := imagebuild.ParseTrivyReport([]byte("not json"), nil); err == nil {
 		t.Fatal("invalid report must fail")
 	}
-	script := smokeScript([]string{"ZED", "ALPHA"})
+	script := imagebuild.SmokeScript([]string{"ZED", "ALPHA"})
 	if !strings.Contains(script, "run env.ALPHA bash -lc 'test -n \"${ALPHA+x}\"'") || strings.Index(script, "env.ALPHA") > strings.Index(script, "env.ZED") ||
 		!strings.HasSuffix(script, "exit $fail\n") {
 		t.Fatalf("script:\n%s", script)

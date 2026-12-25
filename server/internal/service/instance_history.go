@@ -60,7 +60,7 @@ func (s *InstanceService) ListEvents(ctx context.Context, instanceID string, typ
 		return nil, err
 	}
 	for _, t := range types {
-		if !containsString(InstanceEventTypes, t) {
+		if !slices.Contains(InstanceEventTypes, t) {
 			return nil, errs.New(errs.CodeInvalidArgument, "unknown event type").WithDetails(map[string]any{"field": "type", "value": t})
 		}
 	}

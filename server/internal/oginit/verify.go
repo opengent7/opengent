@@ -140,28 +140,6 @@ func ValidateVerifyRequest(req VerifyRequest) error {
 	return nil
 }
 
-type PrePRGateConfig struct {
-	Enabled        bool   `json:"enabled"`
-	VerifyCommand  string `json:"verify_command,omitempty"`
-	HermeticEgress bool   `json:"hermetic_egress,omitempty"`
-}
-
-func RenderPrePRGateEnv(cfg PrePRGateConfig) map[string]string {
-	if !cfg.Enabled {
-		return nil
-	}
-	env := map[string]string{
-		"OPENGENT_PRE_PR_GATE": "1",
-	}
-	if cmd := strings.TrimSpace(cfg.VerifyCommand); cmd != "" {
-		env["OPENGENT_PRE_PR_VERIFY_CMD"] = cmd
-	}
-	if cfg.HermeticEgress {
-		env["OPENGENT_PRE_PR_HERMETIC"] = "1"
-	}
-	return env
-}
-
 type runVerifySubcommandInput struct {
 	Request  VerifyRequest     `json:"request"`
 	ExtraEnv map[string]string `json:"extra_env,omitempty"`
@@ -243,6 +221,10 @@ func runVerifyDirect(
 	if err != nil {
 		return nil, err
 	}
+	command, err := wrapVerifyCommandWithMemoryLimit(req.Command, req.MaxMemoryMB)
+	if err != nil {
+		return nil, err
+	}
 	profile := req.EgressProfile
 	if profile == "" {
 		profile = EgressProfileDefault
@@ -266,7 +248,7 @@ func runVerifyDirect(
 	runCtx, cancel := context.WithTimeout(ctx, timeout)
 	defer cancel()
 
-	cmd := exec.CommandContext(runCtx, req.Command[0], req.Command[1:]...) //nolint:gosec // bounded declarative recipe executed as agent user
+	cmd := exec.CommandContext(runCtx, command[0], command[1:]...) //nolint:gosec // bounded declarative recipe executed as agent user
 	cmd.Dir = workdir
 	env := append([]string(nil), baseEnv...)
 	env = append(env, "OPENGENT_VERIFY_RECIPE_ID="+req.RecipeID, "OPENGENT_EGRESS_PROFILE="+profile)

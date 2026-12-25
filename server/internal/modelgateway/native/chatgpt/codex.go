@@ -271,7 +271,7 @@ func RewriteResponsesBody(body []byte, modelOverride string) []byte {
 	if tc, ok := m["tool_choice"]; !ok || tc == nil || tc == "" {
 		m["tool_choice"] = "auto"
 	}
-	declareSearch(m, false)
+	declareSearch(m)
 	rewriteCodexToolNames(m)
 	rewriteCodexToolStrict(m)
 	if _, ok := m["parallel_tool_calls"]; !ok {
@@ -295,7 +295,7 @@ func RewriteResponsesBody(body []byte, modelOverride string) []byte {
 			}
 		}
 		include, _ := m["include"].([]any)
-		if !containsAny(include, "reasoning.encrypted_content") {
+		if !slices.Contains(include, any("reasoning.encrypted_content")) {
 			include = append(include, "reasoning.encrypted_content")
 		}
 		m["include"] = include
@@ -459,7 +459,7 @@ func cachedSearch() map[string]any {
 	return map[string]any{"type": "web_search", "external_web_access": false}
 }
 
-func declareSearch(m map[string]any, lite bool) bool {
+func declareSearch(m map[string]any) bool {
 	input, ok := m["input"].([]any)
 	if !ok {
 		return false
@@ -498,7 +498,7 @@ func declareSearch(m map[string]any, lite bool) bool {
 	}
 	offered = offered || len(tools) > 0
 	reasoning, _ := m["reasoning"].(map[string]any)
-	lite = lite || additional != nil || reasoning["context"] == "all_turns"
+	lite := additional != nil || reasoning["context"] == "all_turns"
 	switch {
 	case additional != nil:
 		have, _ := additional["tools"].([]any)
@@ -1097,8 +1097,4 @@ func firstLine(s string) string {
 		s = s[:i]
 	}
 	return s
-}
-
-func containsAny(list []any, s string) bool {
-	return slices.Contains(list, any(s))
 }

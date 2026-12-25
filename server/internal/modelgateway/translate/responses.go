@@ -433,7 +433,7 @@ func responsesParts(raw json.RawMessage) []Part {
 	return out
 }
 
-func buildResponses(r *Request, model, _ string, rejectTemp bool) []byte {
+func buildResponses(r *Request, model string) []byte {
 	var input []any
 	for _, m := range r.Messages {
 		var content []map[string]any
@@ -517,13 +517,11 @@ func buildResponses(r *Request, model, _ string, rejectTemp bool) []byte {
 	if r.MaxTokens > 0 {
 		out["max_output_tokens"] = r.MaxTokens
 	}
-	if !rejectTemp {
-		if r.Temp != nil {
-			out["temperature"] = *r.Temp
-		}
-		if r.TopP != nil {
-			out["top_p"] = *r.TopP
-		}
+	if r.Temp != nil {
+		out["temperature"] = *r.Temp
+	}
+	if r.TopP != nil {
+		out["top_p"] = *r.TopP
 	}
 	if r.Effort != "" && !r.ThinkOff {
 		out["reasoning"] = map[string]any{"effort": openAIEffortFamily(model).fit(r.Effort, r.EffortRoundDown), "summary": "auto"}
@@ -609,6 +607,7 @@ type rCall struct {
 	itemID string
 	index  int
 	lines  []string
+	done   bool
 	ended  bool
 }
 
@@ -646,10 +645,14 @@ func (d *responsesDecoder) give(c *rCall, emit func(Event)) error {
 }
 
 func (d *responsesDecoder) giveWaiting(all bool, emit func(Event)) error {
+	return d.giveWaitingWhere(all, false, emit)
+}
+
+func (d *responsesDecoder) giveWaitingWhere(all, includeDone bool, emit func(Event)) error {
 	calls := slices.Clone(d.waiting)
 	slices.SortStableFunc(calls, func(a, b *rCall) int { return a.index - b.index })
 	for _, c := range calls {
-		if all || c.ended {
+		if all || c.ended || (includeDone && c.done) {
 			if err := d.give(c, emit); err != nil {
 				return err
 			}
@@ -716,9 +719,8 @@ func (d *responsesDecoder) decode(data string, emit func(Event)) error {
 			emit(Event{Kind: KStart, MsgID: ev.Response.ID, Model: ev.Response.Model})
 		}
 	case "response.output_item.added":
-		d.endCall(emit)
-		if ev.Item.Type == "function_call" {
-			if d.giving == nil {
+		if ev.Item.Type == "function_call" && d.giving == nil {
+			if ev.Item.ID != "" || ev.OutputIndex != nil {
 				c := &rCall{itemID: ev.Item.ID, lines: []string{data}}
 				if ev.OutputIndex != nil {
 					c.index = *ev.OutputIndex
@@ -726,6 +728,12 @@ func (d *responsesDecoder) decode(data string, emit func(Event)) error {
 				d.waiting = append(d.waiting, c)
 				return nil
 			}
+			if err := d.giveWaitingWhere(false, true, emit); err != nil {
+				return err
+			}
+		}
+		d.endCall(emit)
+		if ev.Item.Type == "function_call" {
 			d.called, d.calling = true, true
 			emit(Event{Kind: KToolStart, ID: ev.Item.CallID, Name: ev.Item.Name})
 		}
@@ -757,6 +765,7 @@ func (d *responsesDecoder) decode(data string, emit func(Event)) error {
 		if d.giving == nil {
 			if c := d.waitingCall(ev.ItemID, ev.OutputIndex); c != nil {
 				c.lines = append(c.lines, data)
+				c.done = true
 				return nil
 			}
 		}

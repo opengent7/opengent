@@ -29,6 +29,7 @@ import {
 } from "~/features/platform/components/SettingsCardForm";
 import { tenantKeys } from "~/features/tenants/api";
 import { useApiMutation } from "~/hooks/useApiMutation";
+import { sameSet } from "~/lib/utils";
 import {
   handleSupportUrlPaste,
   trimSupportUrl,
@@ -80,12 +81,6 @@ function serializeManagedSettings(
       valueText: rule.value === undefined ? "null" : JSON.stringify(rule.value),
       locked: Boolean(rule.locked),
     }));
-}
-
-function sameClientSet(a: readonly T3PolicyClient[], b: readonly T3PolicyClient[]): boolean {
-  const sa = [...new Set(a)].sort();
-  const sb = [...new Set(b)].sort();
-  return sa.length === sb.length && sa.every((v, i) => v === sb[i]);
 }
 
 function canonicalManagedSettings(settings: Record<string, T3ManagedSettingRule>): string {
@@ -167,7 +162,7 @@ export function PlatformT3PolicyForm({ policy }: PlatformT3PolicyFormProps) {
     trimmedOrg !== policy.organization ||
     trimmedSupportUrl !== policy.support_url ||
     maxRuntimeMode !== policy.max_runtime_mode_ceiling ||
-    !sameClientSet(allowedClients, policy.allowed_clients) ||
+    !sameSet(allowedClients, policy.allowed_clients) ||
     allowWebhookTasks !== policy.allow_webhook_tasks ||
     allowPreviewTunnel !== policy.allow_preview_tunnel ||
     allowWorktreeLayoutCommands !== policy.allow_worktree_layout_commands ||

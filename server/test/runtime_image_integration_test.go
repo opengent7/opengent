@@ -8,10 +8,7 @@ import (
 	"context"
 	"crypto/tls"
 	"encoding/json"
-	"encoding/pem"
-	"net"
 	"net/http"
-	"os"
 	"os/exec"
 	"strings"
 	"testing"
@@ -19,75 +16,14 @@ import (
 
 	dockerclient "github.com/moby/moby/client"
 
-	"github.com/opengent7/opengent/server/internal/pkg/clock"
-	"github.com/opengent7/opengent/server/internal/pkg/ids"
-	"github.com/opengent7/opengent/server/internal/pki"
-	"github.com/opengent7/opengent/server/internal/provider/docker"
 	"github.com/opengent7/opengent/server/internal/runtimeagent"
 )
 
 func TestRealRuntimeImage(t *testing.T) {
-	image := os.Getenv("OPENGENT_TEST_RUNTIME_IMAGE")
-	if image == "" {
-		t.Skip("set OPENGENT_TEST_RUNTIME_IMAGE to run the real Runtime image smoke test")
-	}
-	ctx := context.Background()
-	prov, err := docker.New(docker.Options{ReadOnlyRootfs: true, StopGrace: 20 * time.Second, SubnetPool: testSubnetPool})
-	if err != nil {
-		t.Fatal(err)
-	}
-	defer func() { _ = prov.Close() }()
-	ca, _, _, err := pki.GenerateCA("Test Platform CA", clock.Real{})
-	if err != nil {
-		t.Fatal(err)
-	}
-	caPEM := pem.EncodeToMemory(&pem.Block{Type: "CERTIFICATE", Bytes: ca.Certificate().Raw})
-	spec := docker.Spec{
-		InstanceID: ids.New(ids.Instance), TenantID: ids.New(ids.Tenant), Image: image,
-		CPUMillis: 2000, MemoryBytes: 2 << 30, Env: map[string]string{"OPENGENT_PLATFORM_CA": string(caPEM)},
-	}
-	cli, err := dockerclient.New(dockerclient.FromEnv)
-	if err != nil {
-		t.Fatal(err)
-	}
-	defer func() { _ = cli.Close() }()
-	name := "og-" + spec.InstanceID
-	t.Cleanup(func() {
-		_ = prov.Delete(ctx, spec.InstanceID, false)
-		_, _ = cli.NetworkRemove(ctx, "og-"+spec.TenantID, dockerclient.NetworkRemoveOptions{})
-	})
-	if err := prov.Ensure(ctx, spec); err != nil {
-		t.Fatal(err)
-	}
-	platform, err := ca.IssuePlatformClient("control-plane", time.Hour)
-	if err != nil {
-		t.Fatal(err)
-	}
-	dialTLS := func(ctx context.Context, port uint32) (*tls.Conn, error) {
-		dctx, cancel := context.WithTimeout(ctx, 2*time.Second)
-		defer cancel()
-		raw, err := prov.Dial(dctx, spec.InstanceID, port)
-		if err != nil {
-			return nil, err
-		}
-		c := tls.Client(raw, &tls.Config{MinVersion: tls.VersionTLS13, InsecureSkipVerify: true, Certificates: []tls.Certificate{platform}}) //nolint:gosec // D-020
-		return c, c.HandshakeContext(ctx)
-	}
-	api := &http.Client{Timeout: 30 * time.Second, Transport: &http.Transport{
-		DisableKeepAlives: true,
-		DialTLSContext:    func(ctx context.Context, _, _ string) (net.Conn, error) { return dialTLS(ctx, 7444) },
-	}}
-	eventually(t, "runtime agent answering", func() bool { return statusOK(api) })
-
-	req, _ := http.NewRequest(http.MethodPut, "https://instance/v1/config", bytes.NewReader([]byte(`{"env":{},"files":[]}`)))
-	resp, err := api.Do(req)
-	if err != nil {
-		t.Fatal(err)
-	}
-	_ = resp.Body.Close()
-	if resp.StatusCode != http.StatusOK && resp.StatusCode != http.StatusNoContent {
-		t.Fatalf("put config: %d", resp.StatusCode)
-	}
+	f := startRealRuntimeContainer(t, "set OPENGENT_TEST_RUNTIME_IMAGE to run the real Runtime image smoke test")
+	ctx, prov, cli, spec, name, dialTLS := f.ctx, f.prov, f.cli, f.spec, f.name, f.dialTLS
+	api := f.client(7444, 30*time.Second)
+	f.putConfig(t, api, []byte(`{"env":{},"files":[]}`))
 	deadline := time.Now().Add(90 * time.Second)
 	for {
 		var st runtimeagent.StatusResponse
@@ -120,7 +56,7 @@ func TestRealRuntimeImage(t *testing.T) {
 		t.Fatalf("T3 must answer HTTP through the forward port: %q %v", line, err)
 	}
 
-	resp, err = api.Post("https://instance/v1/pairing", "application/json", nil)
+	resp, err := api.Post("https://instance/v1/pairing", "application/json", nil)
 	if err != nil {
 		t.Fatal(err)
 	}

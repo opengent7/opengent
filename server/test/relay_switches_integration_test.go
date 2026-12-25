@@ -187,7 +187,7 @@ func TestRelayCertRenewalApproval(t *testing.T) {
 	c := newClient(t, nil)
 	w := setupWorld(t, c)
 	name := "relay-it-" + w.slugA
-	gate := service.NewRelayRenewalGate(db, clock.Real{}, "gw-0", discard)
+	gate := service.NewRelayRenewalGate(db, clock.Real{}, "gw-0")
 	notAfter := time.Now().Add(10 * 24 * time.Hour).UTC().Truncate(time.Second)
 	req := relay.RenewalRequest{Name: name, SPKISHA256: strings.Repeat("ab", 32), CurrentNotAfter: notAfter}
 	listOpen := func() []any {

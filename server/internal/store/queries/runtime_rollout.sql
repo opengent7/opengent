@@ -127,11 +127,6 @@ WHERE (ri.tenant_id = @tenant_id OR app_platform_scope())
   AND (ri.rollout_id, ri.instance_id) > (@after_rollout::text, @after_instance::text)
 ORDER BY ri.rollout_id, ri.instance_id LIMIT @max_rows;
 
--- name: ListRuntimeRolloutTenants :many
--- scope: platform Runtime 灰度发布任务跨租户发现受影响的租户集合。
-SELECT DISTINCT tenant_id FROM runtime_rollout_instances
-WHERE (tenant_id = $1 OR app_platform_scope()) AND rollout_id = $2;
-
 -- name: GetRuntimeRolloutProgress :one
 -- scope: platform Runtime 灰度发布任务汇总全平台或单租户进度计数。
 SELECT count(*) FILTER (WHERE status = 'pending')::bigint AS pending,
@@ -167,17 +162,6 @@ ON CONFLICT DO NOTHING;
 -- name: SetTenantMaintenanceWindow :exec
 UPDATE tenants SET maintenance_window = $2, updated_at = now() WHERE id = $1;
 
--- name: ListRuntimeRolloutSuperAdmins :many
-SELECT id, email, locale FROM users WHERE is_super_admin AND status = 'active';
-
--- name: TrackWaitingRuntimeRolloutInstance :exec
-INSERT INTO runtime_rollout_instances (tenant_id, rollout_id, instance_id, status) VALUES ($1, $2, $3, 'waiting_image')
-ON CONFLICT (rollout_id, instance_id) DO NOTHING;
-
--- name: ResumeWaitingRuntimeRolloutInstance :execrows
-UPDATE runtime_rollout_instances SET status = 'pending', updated_at = statement_timestamp()
-WHERE tenant_id = $1 AND rollout_id = $2 AND instance_id = $3 AND status = 'waiting_image';
-
 -- name: GetBlockedRuntimeNoticeTime :one
 SELECT created_at FROM runtime_blocked_notices WHERE tenant_id = $1 AND instance_id = $2 AND runtime_version_id = $3;
 
@@ -193,15 +177,6 @@ RETURNING *;
 -- name: SetRolloutWaitingAttribution :one
 UPDATE agent_instances
 SET last_runtime_rollout_id = sqlc.arg('rollout_id'),
-    updated_at = now()
-WHERE tenant_id = sqlc.arg('tenant_id') AND id = sqlc.arg('id')
-RETURNING *;
-
--- name: ClearRolloutPendingForWaitingImage :one
-UPDATE agent_instances
-SET pending_runtime_version_id = NULL,
-    last_runtime_rollout_id = sqlc.arg('rollout_id'),
-    runtime_version_mutation_seq = runtime_version_mutation_seq + 1,
     updated_at = now()
 WHERE tenant_id = sqlc.arg('tenant_id') AND id = sqlc.arg('id')
 RETURNING *;

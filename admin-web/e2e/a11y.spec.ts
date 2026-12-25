@@ -1,11 +1,9 @@
-import AxeBuilder from "@axe-core/playwright";
-import { expect, type Page, test } from "@playwright/test";
+import { expect, test } from "@playwright/test";
 
+import { wcagViolations } from "./axe";
 import { mockAgentEval } from "./mockAgentEval";
 import { mockApi, type Persona } from "./mockApi";
 import { mockModelGateway, nativeProvider } from "./mockModelGateway";
-
-const WCAG_AA = ["wcag2a", "wcag2aa", "wcag21a", "wcag21aa"];
 
 const PAGES: {
   name: string;
@@ -55,27 +53,6 @@ const PAGES: {
   { name: "account sessions", persona: "tenantAdmin", path: "./account/sessions" },
 ];
 
-// external: axe-core misclassifies avatar initials as visible button text for WCAG 2.5.3.
-const INITIALS_AVATAR = "[data-slot=avatar-fallback]";
-
-async function violations(page: Page): Promise<string[]> {
-  const result = await new AxeBuilder({ page }).withTags(WCAG_AA).analyze();
-  const found: string[] = [];
-  for (const v of result.violations) {
-    for (const n of v.nodes) {
-      const target = n.target.join(" ");
-      if (
-        v.id === "label-content-name-mismatch" &&
-        (await page.locator(target).locator(INITIALS_AVATAR).count()) > 0
-      ) {
-        continue;
-      }
-      found.push(`${v.id}: ${target} — ${n.failureSummary ?? v.help}`);
-    }
-  }
-  return found;
-}
-
 for (const mode of ["light", "dark"] as const) {
   test.describe(`WCAG AA (${mode})`, () => {
     for (const { name, persona, path, loggedIn, ready, modelGateway, agentEval } of PAGES) {
@@ -98,7 +75,7 @@ for (const mode of ["light", "dark"] as const) {
         ).toBeVisible();
         await expect(page.locator("[data-slot=skeleton]")).toHaveCount(0);
         await expect(page.getByText("加载失败", { exact: true })).toHaveCount(0);
-        expect(await violations(page)).toEqual([]);
+        expect(await wcagViolations(page)).toEqual([]);
       });
     }
   });

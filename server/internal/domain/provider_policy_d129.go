@@ -205,13 +205,6 @@ func FormatPersonalLoginDriversEnv(drivers []string) string {
 	return strings.Join(norm, ",")
 }
 
-func ParsePersonalLoginDriversEnv(raw string) []string {
-	if strings.TrimSpace(raw) == "" {
-		return nil
-	}
-	return CanonicalPersonalLoginDriversLenient(strings.Split(raw, ","))
-}
-
 func ValidateProviderRequestMode(mode string) (string, error) {
 	m := strings.TrimSpace(mode)
 	switch m {

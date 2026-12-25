@@ -5,7 +5,6 @@ package test
 import (
 	"context"
 	"log/slog"
-	"net"
 	"net/http"
 	"strings"
 	"testing"
@@ -13,10 +12,8 @@ import (
 
 	"github.com/jackc/pgx/v5"
 
-	"github.com/opengent7/opengent/server/internal/app"
 	"github.com/opengent7/opengent/server/internal/config"
 	"github.com/opengent7/opengent/server/internal/modelgateway/connector/newapi/newapitest"
-	"github.com/opengent7/opengent/server/internal/pkg/clock"
 	"github.com/opengent7/opengent/server/internal/store"
 	"github.com/opengent7/opengent/server/internal/store/sqlc"
 )
@@ -28,12 +25,7 @@ func TestModelGatewayReconciliation(t *testing.T) {
 		napiKey   = "sk-napiRECONSECRETINFERENCE"
 		selfPAT   = "nap_RECON-SECRET-SELF42"
 	)
-	lis, err := net.Listen("tcp", "127.0.0.1:0")
-	if err != nil {
-		t.Fatal(err)
-	}
-	credAddr := lis.Addr().String()
-	_ = lis.Close()
+	credAddr := freeLocalAddr(t)
 	c, built := newNodeClientWith(t, func(cfg *config.Server) {
 		cfg.Secrets.MasterKey = masterKey
 		cfg.ModelGateway.Enabled = true
@@ -56,24 +48,9 @@ func TestModelGatewayReconciliation(t *testing.T) {
 	})
 	enableGatewayPlugin(t, c, w.adminA, hA, "new-api")
 	logs := &syncBuffer{}
-	stop, _, err := app.ServeCredentials(&config.Gateway{
-		Tunnel:  config.Tunnel{CredentialListenAddr: credAddr, ServerName: "localhost", NodeCertTTL: time.Hour},
-		Secrets: config.Secrets{MasterKey: masterKey},
-		ModelGateway: config.ModelGateway{
-			Enabled: true, MaxRequestBytes: 1 << 20, RequestReadTimeout: time.Minute, MaxAttempts: 3, AffinityTTL: time.Hour,
-		},
-	}, db, built.CA, clock.Real{}, slog.New(slog.NewJSONHandler(logs, &slog.HandlerOptions{Level: slog.LevelDebug})))
-	if err != nil {
-		t.Fatal(err)
-	}
-	defer stop()
-	eventually(t, "credential proxy listening", func() bool {
-		conn, err := net.Dial("tcp", credAddr)
-		if err == nil {
-			_ = conn.Close()
-		}
-		return err == nil
-	})
+	startTestCredentialProxy(t, credAddr, built.CA, config.ModelGateway{
+		Enabled: true, MaxRequestBytes: 1 << 20, RequestReadTimeout: time.Minute, MaxAttempts: 3, AffinityTTL: time.Hour,
+	}, slog.New(slog.NewJSONHandler(logs, &slog.HandlerOptions{Level: slog.LevelDebug})))
 	var bodies []string
 	keep := func(r response) response { bodies = append(bodies, r.raw()); return r }
 	create := func(body map[string]any) string {

@@ -38,34 +38,6 @@ func TestPropRetryBackoffRecurrenceNeverOverflows(t *testing.T) {
 		return time.Duration(int64(rng.Uint64())) //nolint:gosec // full int64 space
 	}
 
-	adversarialRetryAfter := []string{
-		"",
-		"0",
-		"-1",
-		"-60",
-		"-9223372036854775808",
-		"1",
-		"59",
-		"60",
-		"61",
-		"3600",
-		"9223372037",
-		"9223372036854775807",
-		"99999999999999999999999999999",
-		time.Now().Add(-2 * time.Hour).UTC().Format(http.TimeFormat),
-		time.Now().Add(48 * time.Hour).UTC().Format(http.TimeFormat),
-		"Wed, 21 Oct 2099 07:28:00 GMT",
-		"Thu, 01 Jan 1970 00:00:00 GMT",
-		"not-a-number",
-		"10s",
-		"1.5",
-		"NaN",
-		"Inf",
-		"+60",
-		" 30 ",
-		"\x00",
-	}
-
 	for iter := range 300 {
 		attempts := rng.IntN(1001)
 		base := pickDuration()
@@ -82,23 +54,12 @@ func TestPropRetryBackoffRecurrenceNeverOverflows(t *testing.T) {
 			maxDelay = 5 * time.Second
 		}
 		delay := min(maxDelay, base)
-		upperBound := max(maxDelay, 60*time.Second)
 
 		for attempt := 1; attempt <= effAttempts; attempt++ {
 			if delay <= 0 || delay > maxDelay {
 				t.Fatalf("iter %d attempt %d: invalid delay %v (base=%v max=%v)", iter, attempt, delay, base, maxDelay)
 			}
-
-			hdr := adversarialRetryAfter[rng.IntN(len(adversarialRetryAfter))]
-			waitDelay := delay
-			if s, err := strconv.Atoi(hdr); err == nil && s > 0 {
-				waitDelay = time.Duration(min(s, 60)) * time.Second
-			}
-			if waitDelay <= 0 || waitDelay > upperBound {
-				t.Fatalf("iter %d attempt %d hdr=%q: waitDelay %v out of (0, %v]", iter, attempt, hdr, waitDelay, upperBound)
-			}
-
-			next := delay + min(delay, maxDelay-delay)
+			next := doubleDurationCapped(delay, maxDelay)
 			if next < delay || next <= 0 || next > maxDelay {
 				t.Fatalf("iter %d attempt %d: backoff overflow/non-monotonic: prev=%v next=%v max=%v", iter, attempt, delay, next, maxDelay)
 			}

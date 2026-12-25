@@ -10,7 +10,6 @@ import (
 	"encoding/pem"
 	"fmt"
 	"io"
-	"net"
 	"net/http"
 	"net/http/httptest"
 	"net/netip"
@@ -411,18 +410,9 @@ func TestDaytonaConformance(t *testing.T) {
 		endpoint = daytona.DefaultEndpoint
 	}
 	ctx := context.Background()
-	listenOn := func() (listen, public string) {
-		l, err := net.Listen("tcp", "0.0.0.0:0")
-		if err != nil {
-			t.Fatal(err)
-		}
-		port := l.Addr().(*net.TCPAddr).Port
-		_ = l.Close()
-		return fmt.Sprintf("0.0.0.0:%d", port), net.JoinHostPort(platformHost, fmt.Sprint(port))
-	}
-	enrollListen, enrollPublic := listenOn()
+	enrollListen, enrollPublic := listenOnHost(t, platformHost)
 	lp := startLifecyclePlatform(t, func(cfg *config.Server) { cfg.Tunnel.EnrollListenAddr = enrollListen })
-	hubListen, hubPublic := listenOn()
+	hubListen, hubPublic := listenOnHost(t, platformHost)
 	serveHubOn(t, lp, hubListen)
 	install := service.InstallInfo{
 		EnrollAddr: enrollPublic, HubAddr: hubPublic, ServerName: "localhost",

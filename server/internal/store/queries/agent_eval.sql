@@ -21,12 +21,6 @@ SELECT id, tenant_id, plugin_id, spec, version, integrity_digest, tos_ack_actor,
 FROM plugin_eval_approvals
 WHERE tenant_id = $1 AND id = $2;
 
--- name: ListPluginEvalApprovalsByPlugin :many
-SELECT id, tenant_id, plugin_id, spec, version, integrity_digest, tos_ack_actor, approved_by, approved_at, revoked_at, revoked_by, revoke_reason
-FROM plugin_eval_approvals
-WHERE tenant_id = $1 AND plugin_id = $2
-ORDER BY approved_at DESC, id DESC;
-
 -- name: ListActivePluginEvalApprovalsForTenant :many
 SELECT id, tenant_id, plugin_id, spec, version, integrity_digest, tos_ack_actor, approved_by, approved_at, revoked_at, revoked_by, revoke_reason
 FROM plugin_eval_approvals
@@ -148,17 +142,6 @@ SELECT id, tenant_id, run_id, suite_id, run_kind, arm_key, target_id, route_grou
 FROM eval_trials
 WHERE tenant_id = $1 AND id = $2
 FOR UPDATE;
-
--- name: GetEvalTrialByInstance :one
-SELECT id, tenant_id, run_id, suite_id, run_kind, arm_key, target_id, route_group_id, agent_version,
-       instance_id, eval_approval_id, eval_approval_digest, max_concurrency, status, block_reason,
-       grader_results, ledger_summary, started_at, finished_at, created_at, updated_at,
-       requested_model, seed_status, seed_digest_observed,
-       task_spec, drive_state, drive_attempts, drive_last_error
-FROM eval_trials
-WHERE tenant_id = $1 AND instance_id = $2
-ORDER BY created_at DESC
-LIMIT 1;
 
 -- name: ListEvalTrialsByRun :many
 SELECT id, tenant_id, run_id, suite_id, run_kind, arm_key, target_id, route_group_id, agent_version,

@@ -63,6 +63,10 @@ func (s *State) RestUntil(c Candidate, why modelgateway.ErrorClass, until time.T
 	}
 	key := c.Who()
 	r := Rest{Why: why, Until: until, By: by, Failures: 1}
+	return s.storeRestLocked(now, key, r)
+}
+
+func (s *State) storeRestLocked(now time.Time, key string, r Rest) Rest {
 	if prev, ok := s.rests.m[key]; ok && prev.Until.After(r.Until) {
 		r.Until = prev.Until
 		r.By = prev.By
@@ -135,16 +139,7 @@ func (s *State) failedWithScopeLocked(c Candidate, class modelgateway.ErrorClass
 		}
 	}
 	r.Until = now.Add(d)
-	if prev, ok := s.rests.m[key]; ok && prev.Until.After(r.Until) {
-		r.Until = prev.Until
-		r.By = prev.By
-		r.Failures = max(r.Failures, prev.Failures)
-	}
-	if _, exists := s.rests.m[key]; !exists && s.opt.MaxRests > 0 && len(s.rests.m) >= s.opt.MaxRests {
-		s.evictRestsLocked(now)
-	}
-	s.rests.m[key] = r
-	return r
+	return s.storeRestLocked(now, key, r)
 }
 
 func (s *State) evictRestsLocked(now time.Time) {

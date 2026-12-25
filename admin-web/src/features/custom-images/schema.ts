@@ -91,6 +91,15 @@ function checkList(
   }
 }
 
+export function imageMetadataShape() {
+  return {
+    name: z.string().trim().min(1, msg("name")).max(100, msg("name")),
+    description: z.string().trim().max(500, msg("description")),
+    auto_rebuild: z.boolean(),
+    allowed_project_ids: z.array(z.string()),
+  };
+}
+
 export function specFormSchema() {
   return z
     .object({

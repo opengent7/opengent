@@ -800,9 +800,7 @@ func pairToolBlocks(msgs []aMessage) []aMessage {
 				continue
 			}
 			if !open[b.ToolUseID] {
-				if text := toolResultText(b); text != "" {
-					rest = append(rest, aBlock{Type: "text", Text: text})
-				}
+				rest = append(rest, aBlock{Type: "text", Text: toolResultText(b)})
 				continue
 			}
 			if answered[b.ToolUseID] {

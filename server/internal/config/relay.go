@@ -88,7 +88,7 @@ func (c *Relay) Validate() error {
 	if c.PlatformCAFile == "" {
 		errs = append(errs, errors.New("platform_ca_file is required (OPENGENT_RELAY_PLATFORM_CA_FILE)"))
 	}
-	if fp := strings.ReplaceAll(c.PlatformCAFingerprint, ":", ""); len(fp) != 64 {
+	if fp := strings.ReplaceAll(c.PlatformCAFingerprint, ":", ""); !isHex64(fp) {
 		errs = append(errs, errors.New("platform_ca_fingerprint must be the 64-hex-digit SHA-256 of the platform CA certificate (OPENGENT_RELAY_PLATFORM_CA_FINGERPRINT)"))
 	}
 	if c.CertFile == "" || c.KeyFile == "" {

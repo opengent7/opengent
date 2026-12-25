@@ -68,6 +68,51 @@ type budgetCacheEntry struct {
 	deltaTokensDaily int64
 }
 
+func (e *budgetCacheEntry) addDelta(dayKey, monthKey string, usd float64, tokens int64) {
+	if e.dayKey == dayKey {
+		e.deltaUSDDaily += usd
+		e.deltaTokensDaily += tokens
+	}
+	if e.monthKey == monthKey {
+		e.deltaUSDMonthly += usd
+	}
+}
+
+func recordPendingScope(pending *map[string]map[uint64]*pendingSpend, cache map[string]*budgetCacheEntry, refreshing map[string][]*budgetRefreshDelta, key string, id uint64, ps *pendingSpend, now time.Time) {
+	if *pending == nil {
+		*pending = map[string]map[uint64]*pendingSpend{}
+	}
+	pruneCommittedPending(*pending, key, now)
+	if (*pending)[key] == nil {
+		(*pending)[key] = map[uint64]*pendingSpend{}
+	}
+	(*pending)[key][id] = ps
+	if e := cache[key]; e != nil {
+		e.addDelta(ps.dayKey, ps.monthKey, ps.usd, ps.tokens)
+	}
+	for _, r := range refreshing[key] {
+		r.addAmount(ps.dayKey, ps.monthKey, ps.usd, ps.tokens)
+	}
+}
+
+func deletePendingScope(pending map[string]map[uint64]*pendingSpend, key string, id uint64) {
+	if m := pending[key]; m != nil {
+		delete(m, id)
+		if len(m) == 0 {
+			delete(pending, key)
+		}
+	}
+}
+
+func recordSpendScope(cache map[string]*budgetCacheEntry, refreshing map[string][]*budgetRefreshDelta, key string, occurredAt time.Time, dayKey, monthKey string, usd float64, tokens int64) {
+	if e := cache[key]; e != nil {
+		e.addDelta(dayKey, monthKey, usd, tokens)
+	}
+	for _, r := range refreshing[key] {
+		r.add(occurredAt, dayKey, monthKey, usd, tokens)
+	}
+}
+
 func (e *budgetCacheEntry) effectiveUsage() BudgetWindowUsage {
 	return BudgetWindowUsage{
 		USDDaily:    e.base.USDDaily + e.deltaUSDDaily,
@@ -195,13 +240,6 @@ func NewBudgetGuard(store BudgetStore, clk clock.Clock) *BudgetGuard {
 		projRefreshing: map[string][]*budgetRefreshDelta{},
 		vkRefreshing:   map[string][]*budgetRefreshDelta{},
 	}
-}
-
-func (g *BudgetGuard) WithCacheTTL(ttl time.Duration) *BudgetGuard {
-	if ttl > 0 {
-		g.cacheTTL = ttl
-	}
-	return g
 }
 
 func (g *BudgetGuard) now() time.Time {
@@ -378,48 +416,10 @@ func (g *BudgetGuard) BeginPendingSpend(tenantID, projectID, virtualKeyID string
 		tokens:     tokens,
 	}
 	if pKey != "" {
-		if g.projPending == nil {
-			g.projPending = map[string]map[uint64]*pendingSpend{}
-		}
-		pruneCommittedPending(g.projPending, pKey, now)
-		if g.projPending[pKey] == nil {
-			g.projPending[pKey] = map[uint64]*pendingSpend{}
-		}
-		g.projPending[pKey][id] = ps
-		if e := g.projCache[pKey]; e != nil {
-			if e.dayKey == dayKey {
-				e.deltaUSDDaily += usd
-				e.deltaTokensDaily += tokens
-			}
-			if e.monthKey == monthKey {
-				e.deltaUSDMonthly += usd
-			}
-		}
-		for _, r := range g.projRefreshing[pKey] {
-			r.addAmount(dayKey, monthKey, usd, tokens)
-		}
+		recordPendingScope(&g.projPending, g.projCache, g.projRefreshing, pKey, id, ps, now)
 	}
 	if vkKey != "" {
-		if g.vkPending == nil {
-			g.vkPending = map[string]map[uint64]*pendingSpend{}
-		}
-		pruneCommittedPending(g.vkPending, vkKey, now)
-		if g.vkPending[vkKey] == nil {
-			g.vkPending[vkKey] = map[uint64]*pendingSpend{}
-		}
-		g.vkPending[vkKey][id] = ps
-		if e := g.vkCache[vkKey]; e != nil {
-			if e.dayKey == dayKey {
-				e.deltaUSDDaily += usd
-				e.deltaTokensDaily += tokens
-			}
-			if e.monthKey == monthKey {
-				e.deltaUSDMonthly += usd
-			}
-		}
-		for _, r := range g.vkRefreshing[vkKey] {
-			r.addAmount(dayKey, monthKey, usd, tokens)
-		}
+		recordPendingScope(&g.vkPending, g.vkCache, g.vkRefreshing, vkKey, id, ps, now)
 	}
 	g.mu.Unlock()
 
@@ -435,20 +435,10 @@ func (g *BudgetGuard) BeginPendingSpend(tenantID, projectID, virtualKeyID string
 				return
 			}
 			if pKey != "" {
-				if m := g.projPending[pKey]; m != nil {
-					delete(m, id)
-					if len(m) == 0 {
-						delete(g.projPending, pKey)
-					}
-				}
+				deletePendingScope(g.projPending, pKey, id)
 			}
 			if vkKey != "" {
-				if m := g.vkPending[vkKey]; m != nil {
-					delete(m, id)
-					if len(m) == 0 {
-						delete(g.vkPending, vkKey)
-					}
-				}
+				deletePendingScope(g.vkPending, vkKey, id)
 			}
 		})
 	}
@@ -474,34 +464,10 @@ func (g *BudgetGuard) RecordSpendAt(tenantID, projectID, virtualKeyID string, oc
 	g.mu.Lock()
 	defer g.mu.Unlock()
 	if tenantID != "" && projectID != "" {
-		pKey := tenantID + "|" + projectID
-		if e := g.projCache[pKey]; e != nil {
-			if e.dayKey == dayKey {
-				e.deltaUSDDaily += usd
-				e.deltaTokensDaily += tokens
-			}
-			if e.monthKey == monthKey {
-				e.deltaUSDMonthly += usd
-			}
-		}
-		for _, r := range g.projRefreshing[pKey] {
-			r.add(occurredAt, dayKey, monthKey, usd, tokens)
-		}
+		recordSpendScope(g.projCache, g.projRefreshing, tenantID+"|"+projectID, occurredAt, dayKey, monthKey, usd, tokens)
 	}
 	if tenantID != "" && virtualKeyID != "" {
-		vkKey := tenantID + "|" + virtualKeyID
-		if e := g.vkCache[vkKey]; e != nil {
-			if e.dayKey == dayKey {
-				e.deltaUSDDaily += usd
-				e.deltaTokensDaily += tokens
-			}
-			if e.monthKey == monthKey {
-				e.deltaUSDMonthly += usd
-			}
-		}
-		for _, r := range g.vkRefreshing[vkKey] {
-			r.add(occurredAt, dayKey, monthKey, usd, tokens)
-		}
+		recordSpendScope(g.vkCache, g.vkRefreshing, tenantID+"|"+virtualKeyID, occurredAt, dayKey, monthKey, usd, tokens)
 	}
 }
 
@@ -510,10 +476,19 @@ type projectBudgetResult struct {
 	usage BudgetWindowUsage
 }
 
-func (g *BudgetGuard) getProjectBudgetAndUsage(ctx context.Context, tenantID, projectID string, now, dayStart, monthStart time.Time, dayKey, monthKey string) (BudgetLimit, BudgetWindowUsage, error) {
-	key := tenantID + "|" + projectID
+func (g *BudgetGuard) loadBudgetEntry(
+	ctx context.Context,
+	cachePtr *map[string]*budgetCacheEntry,
+	pending map[string]map[uint64]*pendingSpend,
+	refreshing map[string][]*budgetRefreshDelta,
+	flight *singleflight.Group,
+	key string,
+	now time.Time,
+	dayKey, monthKey string,
+	fetch func(ctx context.Context, cutoff time.Time) (BudgetLimit, BudgetWindowUsage, error),
+) (BudgetLimit, BudgetWindowUsage, error) {
 	g.mu.Lock()
-	if e, ok := g.projCache[key]; ok && e.dayKey == dayKey && e.monthKey == monthKey && now.Sub(e.fetchedAt) < g.cacheTTL {
+	if e, ok := (*cachePtr)[key]; ok && e.dayKey == dayKey && e.monthKey == monthKey && now.Sub(e.fetchedAt) < g.cacheTTL {
 		lim, usage := e.limit, e.effectiveUsage()
 		g.mu.Unlock()
 		return lim, usage, nil
@@ -521,34 +496,34 @@ func (g *BudgetGuard) getProjectBudgetAndUsage(ctx context.Context, tenantID, pr
 	g.mu.Unlock()
 
 	flightKey := key + "|" + dayKey + "|" + monthKey
-	ch := g.projFlight.DoChan(flightKey, func() (any, error) {
+	ch := flight.DoChan(flightKey, func() (any, error) {
 		g.mu.Lock()
 		cutoff := g.now()
-		if e, ok := g.projCache[key]; ok && e.dayKey == dayKey && e.monthKey == monthKey && cutoff.Sub(e.fetchedAt) < g.cacheTTL {
+		if e, ok := (*cachePtr)[key]; ok && e.dayKey == dayKey && e.monthKey == monthKey && cutoff.Sub(e.fetchedAt) < g.cacheTTL {
 			res := projectBudgetResult{limit: e.limit, usage: e.effectiveUsage()}
 			g.mu.Unlock()
 			return res, nil
 		}
 		tracker := &budgetRefreshDelta{dayKey: dayKey, monthKey: monthKey, cutoff: cutoff}
-		snapshotPendingForRefresh(g.projPending, key, tracker)
-		g.projRefreshing[key] = append(g.projRefreshing[key], tracker)
+		snapshotPendingForRefresh(pending, key, tracker)
+		refreshing[key] = append(refreshing[key], tracker)
 		g.mu.Unlock()
 		defer func() {
 			g.mu.Lock()
-			removeRefreshDelta(g.projRefreshing, key, tracker)
+			removeRefreshDelta(refreshing, key, tracker)
 			g.mu.Unlock()
 		}()
 
 		fetchCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), budgetFetchTimeout)
 		defer cancel()
-		lim, usage, err := g.store.GetProjectBudgetAndUsage(fetchCtx, tenantID, projectID, dayStart, monthStart, cutoff)
+		lim, usage, err := fetch(fetchCtx, cutoff)
 		if err != nil {
 			return nil, err
 		}
 		fetchedAt := g.now()
 		g.mu.Lock()
-		if len(g.projCache) >= maxBudgetCacheEntries {
-			g.projCache = map[string]*budgetCacheEntry{}
+		if len(*cachePtr) >= maxBudgetCacheEntries {
+			*cachePtr = map[string]*budgetCacheEntry{}
 		}
 		entry := &budgetCacheEntry{
 			fetchedAt:        fetchedAt,
@@ -560,7 +535,7 @@ func (g *BudgetGuard) getProjectBudgetAndUsage(ctx context.Context, tenantID, pr
 			deltaUSDMonthly:  tracker.usdMonthly,
 			deltaTokensDaily: tracker.tokensDaily,
 		}
-		g.projCache[key] = entry
+		(*cachePtr)[key] = entry
 		effective := entry.effectiveUsage()
 		g.mu.Unlock()
 		return projectBudgetResult{limit: lim, usage: effective}, nil
@@ -577,67 +552,18 @@ func (g *BudgetGuard) getProjectBudgetAndUsage(ctx context.Context, tenantID, pr
 	}
 }
 
+func (g *BudgetGuard) getProjectBudgetAndUsage(ctx context.Context, tenantID, projectID string, now, dayStart, monthStart time.Time, dayKey, monthKey string) (BudgetLimit, BudgetWindowUsage, error) {
+	return g.loadBudgetEntry(ctx, &g.projCache, g.projPending, g.projRefreshing, &g.projFlight, tenantID+"|"+projectID, now, dayKey, monthKey,
+		func(fetchCtx context.Context, cutoff time.Time) (BudgetLimit, BudgetWindowUsage, error) {
+			return g.store.GetProjectBudgetAndUsage(fetchCtx, tenantID, projectID, dayStart, monthStart, cutoff)
+		})
+}
+
 func (g *BudgetGuard) getVirtualKeyUsage(ctx context.Context, tenantID, virtualKeyID string, now, dayStart, monthStart time.Time, dayKey, monthKey string) (BudgetWindowUsage, error) {
-	key := tenantID + "|" + virtualKeyID
-	g.mu.Lock()
-	if e, ok := g.vkCache[key]; ok && e.dayKey == dayKey && e.monthKey == monthKey && now.Sub(e.fetchedAt) < g.cacheTTL {
-		usage := e.effectiveUsage()
-		g.mu.Unlock()
-		return usage, nil
-	}
-	g.mu.Unlock()
-
-	flightKey := key + "|" + dayKey + "|" + monthKey
-	ch := g.vkFlight.DoChan(flightKey, func() (any, error) {
-		g.mu.Lock()
-		cutoff := g.now()
-		if e, ok := g.vkCache[key]; ok && e.dayKey == dayKey && e.monthKey == monthKey && cutoff.Sub(e.fetchedAt) < g.cacheTTL {
-			usage := e.effectiveUsage()
-			g.mu.Unlock()
-			return usage, nil
-		}
-		tracker := &budgetRefreshDelta{dayKey: dayKey, monthKey: monthKey, cutoff: cutoff}
-		snapshotPendingForRefresh(g.vkPending, key, tracker)
-		g.vkRefreshing[key] = append(g.vkRefreshing[key], tracker)
-		g.mu.Unlock()
-		defer func() {
-			g.mu.Lock()
-			removeRefreshDelta(g.vkRefreshing, key, tracker)
-			g.mu.Unlock()
-		}()
-
-		fetchCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), budgetFetchTimeout)
-		defer cancel()
-		usage, err := g.store.GetVirtualKeyUsageWindow(fetchCtx, tenantID, virtualKeyID, dayStart, monthStart, cutoff)
-		if err != nil {
-			return nil, err
-		}
-		fetchedAt := g.now()
-		g.mu.Lock()
-		if len(g.vkCache) >= maxBudgetCacheEntries {
-			g.vkCache = map[string]*budgetCacheEntry{}
-		}
-		entry := &budgetCacheEntry{
-			fetchedAt:        fetchedAt,
-			dayKey:           dayKey,
-			monthKey:         monthKey,
-			base:             usage,
-			deltaUSDDaily:    tracker.usdDaily,
-			deltaUSDMonthly:  tracker.usdMonthly,
-			deltaTokensDaily: tracker.tokensDaily,
-		}
-		g.vkCache[key] = entry
-		effective := entry.effectiveUsage()
-		g.mu.Unlock()
-		return effective, nil
-	})
-	select {
-	case <-ctx.Done():
-		return BudgetWindowUsage{}, ctx.Err()
-	case r := <-ch:
-		if r.Err != nil {
-			return BudgetWindowUsage{}, r.Err
-		}
-		return r.Val.(BudgetWindowUsage), nil
-	}
+	_, usage, err := g.loadBudgetEntry(ctx, &g.vkCache, g.vkPending, g.vkRefreshing, &g.vkFlight, tenantID+"|"+virtualKeyID, now, dayKey, monthKey,
+		func(fetchCtx context.Context, cutoff time.Time) (BudgetLimit, BudgetWindowUsage, error) {
+			u, err := g.store.GetVirtualKeyUsageWindow(fetchCtx, tenantID, virtualKeyID, dayStart, monthStart, cutoff)
+			return BudgetLimit{}, u, err
+		})
+	return usage, err
 }

@@ -103,35 +103,6 @@ func TestNormalizeAgentPackagesTrims(t *testing.T) {
 	}
 }
 
-func TestEffectiveAgentVersion(t *testing.T) {
-	vs := []AgentVersionRef{
-		{ID: "v4", Version: "0.4.0", Status: AgentVersionVerified},
-		{ID: "v3", Version: "0.3.0", Status: AgentVersionPublished, Channel: "beta"},
-		{ID: "v2", Version: "0.2.0", Status: AgentVersionPublished, Channel: "stable"},
-		{ID: "v1", Version: "0.1.0", Status: AgentVersionPublished, Channel: "stable"},
-		{ID: "v0", Version: "0.0.9", Status: AgentVersionBlocked},
-		{ID: "vd", Version: "0.0.8", Status: AgentVersionDeprecated},
-	}
-	cases := []struct {
-		name, pinned, want string
-		versions           []AgentVersionRef
-	}{
-		{"latest stable", "", "0.2.0", vs},
-		{"pinned beta", "v3", "0.3.0", vs},
-		{"pinned older stable", "v1", "0.1.0", vs},
-		{"pinned then deprecated exits candidates", "vd", "", vs},
-		{"pinned then blocked", "v0", "", vs},
-		{"pinned unknown", "nope", "", vs},
-		{"no stable", "", "", vs[:2]},
-		{"no versions", "", "", nil},
-	}
-	for _, tc := range cases {
-		if got := EffectiveAgentVersion(tc.versions, tc.pinned); got != tc.want {
-			t.Errorf("%s: got %q, want %q", tc.name, got, tc.want)
-		}
-	}
-}
-
 func TestTenantAgentEnabled(t *testing.T) {
 	cases := []struct {
 		kind                string

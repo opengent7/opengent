@@ -15,7 +15,6 @@ import (
 	"github.com/opengent7/opengent/server/internal/config"
 	"github.com/opengent7/opengent/server/internal/provider"
 	"github.com/opengent7/opengent/server/internal/provider/sandbox"
-	"github.com/opengent7/opengent/server/internal/service"
 	"github.com/opengent7/opengent/server/internal/store"
 	"github.com/opengent7/opengent/server/internal/store/sqlc"
 )
@@ -77,31 +76,11 @@ func TestSandboxRebuildNeverLosesData(t *testing.T) {
 		fakeSandboxPlatform: &fakeSandboxPlatform{t: t, runtime: runtimeAddr, enroll: lp.enrollAddr, hub: lp.hubAddr, dirs: map[string]string{}, running: map[string]context.CancelFunc{}, calls: map[string]int{}},
 		deletes:             map[string][]provider.DeleteRequest{}, ensures: map[string][]provider.EnsureRequest{}, legacy: map[string]bool{},
 	}
-	lp.built.Lifecycle.Sandboxes.ReplaceFixtureDriver("opensandbox", platform)
-	lp.built.Targets.SetSandboxDrivers(map[string]service.SandboxDriver{"opensandbox": platform})
-	t.Cleanup(func() {
-		platform.fakeSandboxPlatform.mu.Lock()
-		defer platform.fakeSandboxPlatform.mu.Unlock()
-		for _, cancel := range platform.running {
-			cancel()
-		}
-	})
-	r := c.do(http.MethodPost, "/targets", map[string]any{"name": "osb", "type": "sandbox", "sandbox": map[string]any{
-		"driver": "opensandbox", "hosting": "self-hosted", "endpoint": "http://opensandbox.test:8090", "max_concurrency": 10,
-	}}, bearer(w.adminA), h)
-	expect(t, r, http.StatusCreated, "")
-	expect(t, c.do(http.MethodPut, "/targets/"+r.str("id")+"/sandbox-credential", map[string]any{"api_key": "good-key"}, bearer(w.adminA), h), http.StatusOK, "")
 	sql := func(query string, args ...any) {
 		t.Helper()
-		if err := db.WithScopeTx(ctx, store.Scope{TenantID: w.tenantA}, func(_ *sqlc.Queries, tx pgx.Tx) error {
-			_, err := tx.Exec(ctx, query, args...)
-			return err
-		}); err != nil {
-			t.Fatal(err)
-		}
+		execSQL(t, store.Scope{TenantID: w.tenantA}, query, args...)
 	}
-	expect(t, c.do(http.MethodGet, "/instance-classes", nil, bearer(w.adminA), h), http.StatusOK, "")
-	sql(`UPDATE instance_classes SET allowed_target_types = ARRAY['sandbox'] WHERE tenant_id = $1`, w.tenantA)
+	setupFakeSandboxTarget(t, lp, platform.fakeSandboxPlatform, platform, 10)
 
 	waitOp := func(opID, want string) response {
 		t.Helper()

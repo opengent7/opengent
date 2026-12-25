@@ -112,9 +112,14 @@ func replaceLiteralTerms(s string, terms []string, cfg Config, sess *Session) (s
 				winEnd := min(len(s), start+maxPlaceholderLen+len(placeholderSuffix))
 				if end := strings.Index(s[start:winEnd], placeholderSuffix); end >= 0 && end < maxPlaceholderLen {
 					endIdx := start + end + len(placeholderSuffix)
-					b.WriteString(s[i:endIdx])
-					i = endIdx
-					continue
+					cand := s[i:endIdx]
+					if rePlaceholder.MatchString(cand) {
+						if _, issued := sess.lookup(cand); issued {
+							b.WriteString(cand)
+							i = endIdx
+							continue
+						}
+					}
 				}
 			}
 			if strings.HasPrefix(s[i:], term) {

@@ -3,19 +3,16 @@
 package test
 
 import (
-	"context"
 	"net/http"
 	"strings"
 	"testing"
 	"time"
 
-	"github.com/jackc/pgx/v5"
 	"github.com/stretchr/testify/require"
 
 	"github.com/opengent7/opengent/server/internal/domain"
 	"github.com/opengent7/opengent/server/internal/pkg/ids"
 	"github.com/opengent7/opengent/server/internal/store"
-	"github.com/opengent7/opengent/server/internal/store/sqlc"
 )
 
 func TestCustomImageQuotaUsage(t *testing.T) {
@@ -23,13 +20,6 @@ func TestCustomImageQuotaUsage(t *testing.T) {
 	w := setupWorld(t, c)
 	h := tenantHeader(w.slugA)
 	memberID := mustUserID(t, c, w.memberA)
-	exec := func(sql string, args ...any) {
-		t.Helper()
-		require.NoError(t, db.WithScopeTx(context.Background(), store.Scope{Platform: true}, func(_ *sqlc.Queries, tx pgx.Tx) error {
-			_, err := tx.Exec(context.Background(), sql, args...)
-			return err
-		}))
-	}
 	create := func(token, key, project string) response {
 		t.Helper()
 		body := map[string]any{"key": key, "name": "Image " + key, "spec": map[string]any{"version": 1}}
@@ -83,7 +73,7 @@ func TestCustomImageQuotaUsage(t *testing.T) {
 		if project != "" {
 			proj = project
 		}
-		exec(`INSERT INTO custom_image_builds (id, tenant_id, project_id, custom_image_id, revision, runtime_version_id, base_image_ref, platform,
+		execSQL(t, store.Scope{Platform: true}, `INSERT INTO custom_image_builds (id, tenant_id, project_id, custom_image_id, revision, runtime_version_id, base_image_ref, platform,
 		      trigger, status, image_ref, layers, build_seconds, scan_status, verification_status, started_at, finished_at)
 		      SELECT $1, $2, $3, $4, 1, rv.id, rv.image_ref, 'linux/amd64', $5, $6, $7, $8::jsonb, $9, 'passed', 'skipped', $10, $10
 		      FROM runtime_versions rv WHERE rv.id = $11`,
@@ -131,7 +121,7 @@ func TestCustomImageQuotaUsage(t *testing.T) {
 	buildID := seed(tenantID, "", "manual", "succeeded", "registry.test/a@sha256:6", "[]", 30, day)
 	record := func(project, instance, metric string, value float64) {
 		t.Helper()
-		exec(`INSERT INTO usage_records (id, tenant_id, project_id, user_id, instance_id, metric, value, period_start, period_end)
+		execSQL(t, store.Scope{Platform: true}, `INSERT INTO usage_records (id, tenant_id, project_id, user_id, instance_id, metric, value, period_start, period_end)
 		      VALUES ($1, $2, $3, '', $4, $5, $6, $7, $8)`,
 			ids.New(ids.UsageRecord), w.tenantA, project, instance, metric, value, day.Add(9*time.Hour), day.Add(10*time.Hour))
 	}

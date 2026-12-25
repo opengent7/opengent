@@ -87,6 +87,24 @@ function DependencyStatus({
   ) : null;
 }
 
+function SelectionUnavailableAlert({
+  resetLabel,
+  onReset,
+}: {
+  resetLabel: string;
+  onReset: () => void;
+}) {
+  const { t } = useTranslation("instances");
+  return (
+    <div role="alert">
+      <FieldError>{t("create.selectionUnavailable")}</FieldError>
+      <Button type="button" size="sm" variant="outline" onClick={onReset}>
+        {resetLabel}
+      </Button>
+    </div>
+  );
+}
+
 function CreateInstanceForm({
   tenant,
   tenantId = tenant,
@@ -363,17 +381,10 @@ function CreateInstanceForm({
                 <FieldDescription>{t("instances:create.classDefault")}</FieldDescription>
               ) : null}
               {selectedClassUnavailable ? (
-                <div role="alert">
-                  <FieldError>{t("instances:create.selectionUnavailable")}</FieldError>
-                  <Button
-                    type="button"
-                    size="sm"
-                    variant="outline"
-                    onClick={() => setInstanceClass(DEFAULT_VALUE)}
-                  >
-                    {t("instances:create.classDefault")}
-                  </Button>
-                </div>
+                <SelectionUnavailableAlert
+                  resetLabel={t("instances:create.classDefault")}
+                  onReset={() => setInstanceClass(DEFAULT_VALUE)}
+                />
               ) : null}
             </Field>
             <Field>
@@ -398,17 +409,10 @@ function CreateInstanceForm({
                 <FieldDescription>{t("instances:create.targetAuto")}</FieldDescription>
               ) : null}
               {selectedTargetUnavailable ? (
-                <div role="alert">
-                  <FieldError>{t("instances:create.selectionUnavailable")}</FieldError>
-                  <Button
-                    type="button"
-                    size="sm"
-                    variant="outline"
-                    onClick={() => setTargetId(DEFAULT_VALUE)}
-                  >
-                    {t("instances:create.targetAuto")}
-                  </Button>
-                </div>
+                <SelectionUnavailableAlert
+                  resetLabel={t("instances:create.targetAuto")}
+                  onReset={() => setTargetId(DEFAULT_VALUE)}
+                />
               ) : null}
               <DependencyStatus
                 label={t("machines:sandbox.driver")}
@@ -446,17 +450,10 @@ function CreateInstanceForm({
                 <FieldDescription>{t("instances:create.imageDefault")}</FieldDescription>
               ) : null}
               {selectedImageUnavailable ? (
-                <div role="alert">
-                  <FieldError>{t("instances:create.selectionUnavailable")}</FieldError>
-                  <Button
-                    type="button"
-                    size="sm"
-                    variant="outline"
-                    onClick={() => setImageChoice(DEFAULT_VALUE)}
-                  >
-                    {t("instances:create.imageDefault")}
-                  </Button>
-                </div>
+                <SelectionUnavailableAlert
+                  resetLabel={t("instances:create.imageDefault")}
+                  onReset={() => setImageChoice(DEFAULT_VALUE)}
+                />
               ) : null}
               <DependencyStatus
                 label={t("instances:fields.runtime")}

@@ -94,57 +94,30 @@ func (r *Recorder) Record(ctx context.Context, w Writer, e Entry) error {
 		}
 	}
 	ci := clientinfo.From(ctx)
+	id := e.ID
+	if id == "" {
+		id = ids.New(ids.AuditLog)
+	}
+	p := sqlc.InsertAuditLogParams{
+		ID:           id,
+		TenantID:     pgtype.Text{String: e.TenantID, Valid: e.TenantID != ""},
+		ActorType:    e.ActorType,
+		ActorID:      e.ActorID,
+		ActorRole:    e.ActorRole,
+		Ip:           ci.IP,
+		UserAgent:    ci.UserAgent,
+		Action:       e.Action,
+		ResourceType: e.ResourceType,
+		ResourceID:   e.ResourceID,
+		ParamsDigest: params,
+		Result:       e.Result,
+		CreatedAt:    pgtype.Timestamptz{Time: r.clock.Now(), Valid: true},
+	}
 	var err error
-	if e.ID != "" {
-		if iw, ok := w.(idempotentWriter); ok {
-			err = iw.InsertAuditLogIdempotent(ctx, sqlc.InsertAuditLogIdempotentParams{
-				ID:           e.ID,
-				TenantID:     pgtype.Text{String: e.TenantID, Valid: e.TenantID != ""},
-				ActorType:    e.ActorType,
-				ActorID:      e.ActorID,
-				ActorRole:    e.ActorRole,
-				Ip:           ci.IP,
-				UserAgent:    ci.UserAgent,
-				Action:       e.Action,
-				ResourceType: e.ResourceType,
-				ResourceID:   e.ResourceID,
-				ParamsDigest: params,
-				Result:       e.Result,
-				CreatedAt:    pgtype.Timestamptz{Time: r.clock.Now(), Valid: true},
-			})
-		} else {
-			err = w.InsertAuditLog(ctx, sqlc.InsertAuditLogParams{
-				ID:           e.ID,
-				TenantID:     pgtype.Text{String: e.TenantID, Valid: e.TenantID != ""},
-				ActorType:    e.ActorType,
-				ActorID:      e.ActorID,
-				ActorRole:    e.ActorRole,
-				Ip:           ci.IP,
-				UserAgent:    ci.UserAgent,
-				Action:       e.Action,
-				ResourceType: e.ResourceType,
-				ResourceID:   e.ResourceID,
-				ParamsDigest: params,
-				Result:       e.Result,
-				CreatedAt:    pgtype.Timestamptz{Time: r.clock.Now(), Valid: true},
-			})
-		}
+	if iw, ok := w.(idempotentWriter); e.ID != "" && ok {
+		err = iw.InsertAuditLogIdempotent(ctx, sqlc.InsertAuditLogIdempotentParams(p))
 	} else {
-		err = w.InsertAuditLog(ctx, sqlc.InsertAuditLogParams{
-			ID:           ids.New(ids.AuditLog),
-			TenantID:     pgtype.Text{String: e.TenantID, Valid: e.TenantID != ""},
-			ActorType:    e.ActorType,
-			ActorID:      e.ActorID,
-			ActorRole:    e.ActorRole,
-			Ip:           ci.IP,
-			UserAgent:    ci.UserAgent,
-			Action:       e.Action,
-			ResourceType: e.ResourceType,
-			ResourceID:   e.ResourceID,
-			ParamsDigest: params,
-			Result:       e.Result,
-			CreatedAt:    pgtype.Timestamptz{Time: r.clock.Now(), Valid: true},
-		})
+		err = w.InsertAuditLog(ctx, p)
 	}
 	if err != nil {
 		return fmt.Errorf("insert audit log %s: %w", e.Action, err)

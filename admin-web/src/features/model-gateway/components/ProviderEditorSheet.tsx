@@ -221,10 +221,7 @@ function NativeProviderEditor({
   const effectiveCloudProvider = editing
     ? (editUpstreamProvider as GatewayProvider["upstream_provider"] | "")
     : presetUpstreamProvider;
-  const isCloudProvider =
-    effectiveCloudProvider === "bedrock" ||
-    effectiveCloudProvider === "vertex" ||
-    effectiveCloudProvider === "azure";
+  const isCloudProvider = isCloudUpstreamProvider(effectiveCloudProvider);
   const isSubscriptionProvider = isSubscriptionUpstreamProvider(effectiveCloudProvider);
   const [subSignInOpen, setSubSignInOpen] = useState<{ label?: string } | null>(null);
   const [refreshingUsageAccountId, setRefreshingUsageAccountId] = useState<string | null>(null);
@@ -506,6 +503,38 @@ function NativeProviderEditor({
   });
   const probeStale = probeResult !== null && probeResultSig !== probeConfigSig;
 
+  const buildProbeRequestBody = (baseUrl: string, protocol: Protocol, targetModelsUrl: string) => {
+    const probeUrlField = (cur: string, orig: string | undefined) => {
+      const trimmed = cur.trim();
+      if (trimmed !== "") return trimmed;
+      return editing && orig ? "" : undefined;
+    };
+    return {
+      provider_id: initial?.id,
+      upstream_provider: effectiveCloudProvider || undefined,
+      upstream_config: isCloudProvider ? upstreamConfig : undefined,
+      base_url: sendProbeUrls ? probeUrlField(baseUrl, initialAnyBaseUrl) : undefined,
+      base_api: protocol,
+      chat_base_url: sendProbeUrls ? probeUrlField(chatBaseUrl, initial?.chat_base_url) : undefined,
+      responses_base_url: sendProbeUrls
+        ? probeUrlField(responsesBaseUrl, initial?.responses_base_url)
+        : undefined,
+      anthropic_base_url: sendProbeUrls
+        ? probeUrlField(anthropicBaseUrl, initial?.anthropic_base_url)
+        : undefined,
+      gemini_base_url: sendProbeUrls
+        ? probeUrlField(geminiBaseUrl, initial?.gemini_base_url)
+        : undefined,
+      models_url: probeUrlField(targetModelsUrl, initial?.models_url),
+      api_key: editing
+        ? showRebindPanel
+          ? rebindProbeKey.trim() || undefined
+          : undefined
+        : accounts.firstDraftKey || undefined,
+      auth_header: advanced.authHeader || undefined,
+    };
+  };
+
   const detectMutation = useMutation({
     mutationFn: ({ perModel }: { perModel: boolean; sig: string; epoch: number }) => {
       const fallbackModels = !models.fetchModels
@@ -519,38 +548,10 @@ function NativeProviderEditor({
         officialUpstreamForDefaults,
       );
       const probeBaseUrl = probeTarget.usedOfficialFallback && editing ? "" : probeTarget.baseUrl;
-      const probeUrlField = (cur: string, orig: string | undefined) => {
-        const trimmed = cur.trim();
-        if (trimmed !== "") return trimmed;
-        return editing && orig ? "" : undefined;
-      };
       return api.modelGateway.detectProtocols({
         headers: { "X-OpenGent-Tenant": tenant },
         body: {
-          provider_id: initial?.id,
-          upstream_provider: effectiveCloudProvider || undefined,
-          upstream_config: isCloudProvider ? upstreamConfig : undefined,
-          base_url: sendProbeUrls ? probeUrlField(probeBaseUrl, initialAnyBaseUrl) : undefined,
-          base_api: probeTarget.protocol,
-          chat_base_url: sendProbeUrls
-            ? probeUrlField(chatBaseUrl, initial?.chat_base_url)
-            : undefined,
-          responses_base_url: sendProbeUrls
-            ? probeUrlField(responsesBaseUrl, initial?.responses_base_url)
-            : undefined,
-          anthropic_base_url: sendProbeUrls
-            ? probeUrlField(anthropicBaseUrl, initial?.anthropic_base_url)
-            : undefined,
-          gemini_base_url: sendProbeUrls
-            ? probeUrlField(geminiBaseUrl, initial?.gemini_base_url)
-            : undefined,
-          models_url: probeUrlField(modelsUrl, initial?.models_url),
-          api_key: editing
-            ? showRebindPanel
-              ? rebindProbeKey.trim() || undefined
-              : undefined
-            : accounts.firstDraftKey || undefined,
-          auth_header: advanced.authHeader || undefined,
+          ...buildProbeRequestBody(probeBaseUrl, probeTarget.protocol, modelsUrl),
           model: probeModel.trim() || undefined,
           models: perModel
             ? models.selectedModels.slice(0, 12).map((m) => m.id)
@@ -588,42 +589,11 @@ function NativeProviderEditor({
       baseUrl: string;
       effectiveBaseUrl: string;
       modelsUrl: string;
-    }) => {
-      const probeUrlField = (cur: string, orig: string | undefined) => {
-        const trimmed = cur.trim();
-        if (trimmed !== "") return trimmed;
-        return editing && orig ? "" : undefined;
-      };
-      return api.modelGateway.fetchUpstreamModels({
+    }) =>
+      api.modelGateway.fetchUpstreamModels({
         headers: { "X-OpenGent-Tenant": tenant },
-        body: {
-          provider_id: initial?.id,
-          upstream_provider: effectiveCloudProvider || undefined,
-          upstream_config: isCloudProvider ? upstreamConfig : undefined,
-          base_url: sendProbeUrls ? probeUrlField(vars.baseUrl, initialAnyBaseUrl) : undefined,
-          base_api: vars.protocol,
-          chat_base_url: sendProbeUrls
-            ? probeUrlField(chatBaseUrl, initial?.chat_base_url)
-            : undefined,
-          responses_base_url: sendProbeUrls
-            ? probeUrlField(responsesBaseUrl, initial?.responses_base_url)
-            : undefined,
-          anthropic_base_url: sendProbeUrls
-            ? probeUrlField(anthropicBaseUrl, initial?.anthropic_base_url)
-            : undefined,
-          gemini_base_url: sendProbeUrls
-            ? probeUrlField(geminiBaseUrl, initial?.gemini_base_url)
-            : undefined,
-          models_url: probeUrlField(vars.modelsUrl, initial?.models_url),
-          api_key: editing
-            ? showRebindPanel
-              ? rebindProbeKey.trim() || undefined
-              : undefined
-            : accounts.firstDraftKey || undefined,
-          auth_header: advanced.authHeader || undefined,
-        },
-      });
-    },
+        body: buildProbeRequestBody(vars.baseUrl, vars.protocol, vars.modelsUrl),
+      }),
     onSuccess: (res, vars) => {
       if (!guard.isEpochCurrent(vars.epoch)) return;
       models.setFetchError(null);
@@ -665,16 +635,12 @@ function NativeProviderEditor({
     fetchModelsMutation.reset();
   };
 
-  const setProtocolUrl = (proto: Protocol, val: string, cascadeFromBase = false) => {
-    guard.resetBlurKeyGuard();
-    const res = transitionProtocolUrl(
-      currentDraftState(),
-      proto,
-      val,
-      cascadeFromBase ? { syncBaseline: urlSyncBaselineRef.current } : undefined,
-    );
+  const applyUrlTransition = (
+    res: { state: ProviderDraftState; wasPreset: boolean; clearedKeys: boolean },
+    opts: { urlsTouched: boolean; resetSyncBaseline: boolean },
+  ) => {
     invalidateAsyncProbes(res.state.contextEpoch);
-    setUrlsTouched(true);
+    if (opts.urlsTouched) setUrlsTouched(true);
     guard.setKeyBinding(res.state.keyBinding);
     if (res.clearedKeys) accounts.clearDraftKeysUi();
     if (selectedPresetId) {
@@ -685,7 +651,18 @@ function NativeProviderEditor({
       setPresetUpstreamProvider(res.state.upstreamProvider);
     }
     models.reconcileForUrls(res.state.urls, { clearPresets: res.wasPreset });
-    applyDraftUrls(res.state.urls, !cascadeFromBase);
+    applyDraftUrls(res.state.urls, opts.resetSyncBaseline);
+  };
+
+  const setProtocolUrl = (proto: Protocol, val: string, cascadeFromBase = false) => {
+    guard.resetBlurKeyGuard();
+    const res = transitionProtocolUrl(
+      currentDraftState(),
+      proto,
+      val,
+      cascadeFromBase ? { syncBaseline: urlSyncBaselineRef.current } : undefined,
+    );
+    applyUrlTransition(res, { urlsTouched: true, resetSyncBaseline: !cascadeFromBase });
   };
 
   const handleSelectPreset = (preset: GatewayPreset, region: GatewayPresetRegion | null) => {
@@ -717,7 +694,7 @@ function NativeProviderEditor({
     }
     setBaseApi(nextBaseApi);
     applyDraftUrls(nextUrls, true);
-    advanced.setAuthHeader(aHeader);
+    advanced.onAuthHeaderChange(aHeader);
     setUrlsTouched(true);
     setShowMoreEndpoints(Boolean(nextUrls.models || configuredProtos.length > 1));
     setProbeResult(null);
@@ -746,18 +723,7 @@ function NativeProviderEditor({
     models.setFetchError(null);
     setProbeError(null);
     if (res.respelled) {
-      setUrlsTouched(true);
-      guard.setKeyBinding(res.state.keyBinding);
-      if (res.clearedKeys) accounts.clearDraftKeysUi();
-      if (selectedPresetId) {
-        setSelectedPresetId(null);
-        setSelectedRegionId(null);
-      }
-      if (res.state.upstreamProvider !== presetUpstreamProvider) {
-        setPresetUpstreamProvider(res.state.upstreamProvider);
-      }
-      models.reconcileForUrls(res.state.urls, { clearPresets: res.wasPreset });
-      applyDraftUrls(res.state.urls, true);
+      applyUrlTransition(res, { urlsTouched: true, resetSyncBaseline: true });
     } else {
       const cur = currentDraftUrls();
       if (isValidBaseSyncUrl(cur[nextApi])) {
@@ -1554,18 +1520,7 @@ function NativeProviderEditor({
                   onModelsUrlChange: (nextVal) => {
                     guard.resetBlurKeyGuard();
                     const res = transitionModelsUrl(currentDraftState(), nextVal);
-                    invalidateAsyncProbes(res.state.contextEpoch);
-                    guard.setKeyBinding(res.state.keyBinding);
-                    if (res.clearedKeys) accounts.clearDraftKeysUi();
-                    if (selectedPresetId) {
-                      setSelectedPresetId(null);
-                      setSelectedRegionId(null);
-                    }
-                    if (res.state.upstreamProvider !== presetUpstreamProvider) {
-                      setPresetUpstreamProvider(res.state.upstreamProvider);
-                    }
-                    models.reconcileForUrls(res.state.urls, { clearPresets: res.wasPreset });
-                    applyDraftUrls(res.state.urls, true);
+                    applyUrlTransition(res, { urlsTouched: false, resetSyncBaseline: true });
                   },
                   onUrlBlur: handleUrlInputBlur,
                   defaultPlaceholderForProtocol,

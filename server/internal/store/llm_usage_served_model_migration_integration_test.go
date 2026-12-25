@@ -6,49 +6,16 @@ import (
 	"context"
 	"testing"
 
-	"github.com/jackc/pgx/v5"
-	"github.com/jackc/pgx/v5/stdlib"
-	"github.com/pressly/goose/v3"
-
 	"github.com/opengent7/opengent/server/internal/pkg/ids"
 )
 
 func TestLLMUsageServedModelMigration(t *testing.T) {
 	const previousVersion, version = int64(20261022200000), int64(20261023100000)
 	ctx := context.Background()
-	url := startEmptyPostgres(t)
-	cfg, err := pgx.ParseConfig(url)
-	if err != nil {
-		t.Fatal(err)
-	}
-	db := stdlib.OpenDB(*cfg)
-	defer func() { _ = db.Close() }()
-	migrator, err := goose.NewProvider(goose.DialectPostgres, db, mustSub(migrations, "migrations"))
-	if err != nil {
-		t.Fatal(err)
-	}
-	if _, err := migrator.UpTo(ctx, previousVersion); err != nil {
-		t.Fatal(err)
-	}
-	s, err := Open(ctx, url, 2, "opengent_app")
-	if err != nil {
-		t.Fatal(err)
-	}
-	defer s.Close()
+	s, db, migrator := startMigratedPostgresAt(t, previousVersion)
 	tenant, _, _ := seed(t, s)
 	exec := func(query string, args ...any) error {
-		tx, err := db.BeginTx(ctx, nil)
-		if err != nil {
-			return err
-		}
-		defer func() { _ = tx.Rollback() }()
-		if _, err := tx.ExecContext(ctx, `SELECT set_config('app.platform_scope', 'on', true)`); err != nil {
-			return err
-		}
-		if _, err := tx.ExecContext(ctx, query, args...); err != nil {
-			return err
-		}
-		return tx.Commit()
+		return execPlatformScopedArgs(ctx, db, query, args...)
 	}
 	must := func(err error) {
 		t.Helper()

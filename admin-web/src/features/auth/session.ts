@@ -308,8 +308,11 @@ export async function signIn(
   }
 }
 
-export async function completeOIDCLogin(
-  code: string,
+async function finalizeOIDCAuth(
+  run: (opts: {
+    headers?: Record<string, string>;
+    signal: AbortSignal;
+  }) => Promise<TokenResponse & { return_to: string }>,
 ): Promise<{ mustChangePassword: boolean; returnTo: string }> {
   signingInDepth += 1;
   const reqSeq = beginAuthTransition();
@@ -322,8 +325,7 @@ export async function completeOIDCLogin(
       const ac = new AbortController();
       activeAuthAbort = ac;
       try {
-        const t = await api.auth.completeOIDCLogin({
-          body: { code },
+        const t = await run({
           ...(cookieHeaders ? { headers: cookieHeaders } : {}),
           signal: ac.signal,
         });
@@ -354,50 +356,16 @@ export async function completeOIDCLogin(
   }
 }
 
-export async function verifyOIDCEmail(
+export function completeOIDCLogin(
+  code: string,
+): Promise<{ mustChangePassword: boolean; returnTo: string }> {
+  return finalizeOIDCAuth((opts) => api.auth.completeOIDCLogin({ body: { code }, ...opts }));
+}
+
+export function verifyOIDCEmail(
   token: string,
 ): Promise<{ mustChangePassword: boolean; returnTo: string }> {
-  signingInDepth += 1;
-  const reqSeq = beginAuthTransition();
-  let accepted = false;
-  try {
-    return await runSerializedCookieOp(async (cookieHeaders) => {
-      if (isSigningOut() || authTransitionSeq !== reqSeq) {
-        throw new StaleAuthAttemptError();
-      }
-      const ac = new AbortController();
-      activeAuthAbort = ac;
-      try {
-        const t = await api.auth.verifyOIDCEmail({
-          body: { token },
-          ...(cookieHeaders ? { headers: cookieHeaders } : {}),
-          signal: ac.signal,
-        });
-        if (isSigningOut() || authTransitionSeq !== reqSeq) {
-          throw new StaleAuthAttemptError();
-        }
-        if (activeAuthAbort === ac) activeAuthAbort = undefined;
-        clearSSOInitiatorNonce();
-        commitNewLogin(t);
-        accepted = true;
-        return { mustChangePassword: t.must_change_password, returnTo: t.return_to };
-      } catch (err: unknown) {
-        if (ac.signal.aborted || isSigningOut() || authTransitionSeq !== reqSeq) {
-          throw new StaleAuthAttemptError();
-        }
-        throw err;
-      } finally {
-        if (activeAuthAbort === ac) activeAuthAbort = undefined;
-      }
-    });
-  } finally {
-    if (!accepted) {
-      advanceSessionEpoch();
-      sessionCacheClearer?.();
-      if (authTransitionSeq === reqSeq) api.session.invalidateSession?.();
-    }
-    signingInDepth -= 1;
-  }
+  return finalizeOIDCAuth((opts) => api.auth.verifyOIDCEmail({ body: { token }, ...opts }));
 }
 
 export async function getOIDCVerificationInfo(

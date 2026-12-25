@@ -71,6 +71,34 @@ function isExternalPluginKey(k: PluginKey | undefined): k is ExternalPluginKey {
   return k !== undefined && (EXTERNAL_PLUGIN_KEYS as readonly string[]).includes(k);
 }
 
+function computeRebindFlags(
+  editing: boolean,
+  initial: GatewayProvider | null,
+  hadManagement: boolean,
+  next: { plugin_key: ExternalPluginKey; inference_base_url: string; management_base_url: string },
+) {
+  const pluginChanged = editing && next.plugin_key !== initial?.plugin_key;
+  const inferenceDestChanged =
+    editing &&
+    (pluginChanged || !sameDestination(initial?.inference_base_url ?? "", next.inference_base_url));
+  const managementTargetChanged =
+    editing &&
+    next.management_base_url.trim() !== "" &&
+    (!hadManagement ||
+      pluginChanged ||
+      !sameDestination(initial?.management_base_url ?? "", next.management_base_url));
+  const managementDestChanged = hadManagement && managementTargetChanged;
+  const newApiCrossUse =
+    managementTargetChanged && (next.plugin_key === "new-api" || initial?.plugin_key === "new-api");
+  return {
+    pluginChanged,
+    inferenceDestChanged,
+    managementTargetChanged,
+    managementDestChanged,
+    newApiCrossUse,
+  };
+}
+
 export function ExternalConnectorEditor({
   tenant,
   initial,
@@ -165,29 +193,20 @@ export function ExternalConnectorEditor({
       if (!editing && v.inference_api_key === "") {
         issue("inference_api_key", t("modelGateway:validation.inferenceKey"));
       }
-      const isPluginChanged = editing && v.plugin_key !== initial?.plugin_key;
-      const isInfDestChanged =
+      const rebind = computeRebindFlags(editing, initial, hadManagement, v);
+      if (
         editing &&
-        (isPluginChanged ||
-          !sameDestination(initial?.inference_base_url ?? "", v.inference_base_url));
-      const isMgmtTargetChanged =
-        editing &&
-        v.management_base_url !== "" &&
-        (!hadManagement ||
-          isPluginChanged ||
-          !sameDestination(initial?.management_base_url ?? "", v.management_base_url));
-      const isMgmtDestChanged = hadManagement && isMgmtTargetChanged;
-      const newApiCrossUse =
-        isMgmtTargetChanged && (v.plugin_key === "new-api" || initial?.plugin_key === "new-api");
-      if (editing && (isInfDestChanged || newApiCrossUse) && v.inference_api_key === "") {
+        (rebind.inferenceDestChanged || rebind.newApiCrossUse) &&
+        v.inference_api_key === ""
+      ) {
         issue(
           "inference_api_key",
-          newApiCrossUse && !isInfDestChanged
+          rebind.newApiCrossUse && !rebind.inferenceDestChanged
             ? t("modelGateway:providerEditor.rebindNewApiInferenceHint")
             : t("modelGateway:providerEditor.rebindInferenceHint"),
         );
       }
-      if (editing && isMgmtDestChanged && v.management_api_key === "") {
+      if (editing && rebind.managementDestChanged && v.management_api_key === "") {
         issue("management_api_key", t("modelGateway:providerEditor.rebindManagementHint"));
       }
       const compat = connectorCompat(v.plugin_key);
@@ -282,19 +301,12 @@ export function ExternalConnectorEditor({
     selectedPlugin?.unavailable_reason === "digest_mismatch";
   const pluginDisabledOnTenant =
     selectedPlugin !== undefined && selectedPlugin.status === "disabled";
-  const pluginChanged = editing && pluginKey !== initial?.plugin_key;
-  const inferenceDestChanged =
-    editing &&
-    (pluginChanged || !sameDestination(initial?.inference_base_url ?? "", watchedInference));
-  const managementTargetChanged =
-    editing &&
-    watchedManagement.trim() !== "" &&
-    (!hadManagement ||
-      pluginChanged ||
-      !sameDestination(initial?.management_base_url ?? "", watchedManagement));
-  const managementDestChanged = hadManagement && managementTargetChanged;
-  const newApiCrossUse =
-    managementTargetChanged && (pluginKey === "new-api" || initial?.plugin_key === "new-api");
+  const { pluginChanged, inferenceDestChanged, managementDestChanged, newApiCrossUse } =
+    computeRebindFlags(editing, initial, hadManagement, {
+      plugin_key: pluginKey,
+      inference_base_url: watchedInference,
+      management_base_url: watchedManagement,
+    });
   const pluginBlocked = (!editing || pluginChanged) && (pluginDenied || pluginDisabledOnTenant);
 
   const enablePluginMutation = useApiMutation({

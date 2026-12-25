@@ -735,7 +735,7 @@ test("verify_t3_archive_contents fails inside if-condition when CLI archive is c
   }
 });
 
-test("build-runtime-multiarch rejects reserved tags (CLI args and VERSION env) and safely splits quoted RUNTIME_BUILD_ARGS", () => {
+test("build-runtime-multiarch rejects reserved tags (CLI args and VERSION env) and Makefile leaves RUNTIME_BUILD_ARGS unexpanded", () => {
   for (const args of [
     ["--image", "registry.example.test/opengent/runtime:latest", "--dry-run"],
     ["--image", "registry.example.test/opengent/runtime:main", "--dry-run"],
@@ -770,17 +770,6 @@ test("build-runtime-multiarch rejects reserved tags (CLI args and VERSION env) a
     envStatus = err.status ?? 1;
   }
   assert.equal(envStatus, 2, "expected exit 2 when VERSION=main is supplied via env");
-
-  const splitOut = execFileSync(
-    "python3",
-    [
-      "-c",
-      'import json, shlex, sys; print(json.dumps(shlex.split(sys.argv[1])))',
-      '--label "desc=hello world" --no-cache',
-    ],
-    { encoding: "utf8" },
-  );
-  assert.deepEqual(JSON.parse(splitOut), ["--label", "desc=hello world", "--no-cache"]);
 
   // Makefile must NOT expand Make $(shell ...) or shell $(...) inside RUNTIME_BUILD_ARGS (P2 #33).
   const makeDryRun = execFileSync("make", ["-n", "runtime-image-multiarch", "VERSION=v0.2.0"], {

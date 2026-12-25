@@ -22,7 +22,11 @@ function renderChecklist(
   settings: Parameters<typeof PlatformSetupChecklist>[0]["settings"],
 ) {
   const root = createRootRoute({
-    component: () => <PlatformSetupChecklist runtimes={runtimes} settings={settings} />,
+    component: () => (
+      <div data-testid="checklist-mount">
+        <PlatformSetupChecklist runtimes={runtimes} settings={settings} />
+      </div>
+    ),
   });
   const rtRoute = createRoute({ getParentRoute: () => root, path: "/platform/runtimes" });
   const settingsRoute = createRoute({ getParentRoute: () => root, path: "/platform/settings" });
@@ -30,7 +34,7 @@ function renderChecklist(
     routeTree: root.addChildren([rtRoute, settingsRoute]),
     history: createMemoryHistory({ initialEntries: ["/"] }),
   });
-  return render(<RouterProvider router={router} />);
+  return { ...render(<RouterProvider router={router} />), router };
 }
 
 describe("PlatformSetupChecklist", () => {
@@ -52,7 +56,7 @@ describe("PlatformSetupChecklist", () => {
 
     cleanup();
 
-    renderChecklist(
+    const { router } = renderChecklist(
       [{ id: "rtv_1", version: "0.1.13", status: "published", is_default: true } as never],
       {
         public_url: "https://opengent.example.com",
@@ -60,7 +64,8 @@ describe("PlatformSetupChecklist", () => {
         verification: { tenant_id: "tnt_1", project_id: "prj_1", owner_id: "usr_1" },
       } as never,
     );
-    await new Promise((r) => setTimeout(r, 20));
+    await router.load();
+    await screen.findByTestId("checklist-mount");
     expect(screen.queryByText(i18n.t("platform:overview.setup.title"))).not.toBeInTheDocument();
   });
 });

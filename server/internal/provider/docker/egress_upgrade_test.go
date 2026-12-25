@@ -533,6 +533,35 @@ func TestRunningUsageReportsInspectFailures(t *testing.T) {
 	}
 }
 
+func TestUsageSkipsNilHostConfig(t *testing.T) {
+	p := testProvider(t, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		path := strings.TrimPrefix(r.URL.Path, "/v1.52")
+		w.Header().Set("Content-Type", "application/json")
+		switch {
+		case r.Method == http.MethodGet && path == "/containers/json":
+			_, _ = w.Write([]byte(`[
+				{"Id":"ext-no-hc","Labels":{}},
+				{"Id":"inst-no-hc","Labels":{"opengent.managed":"true","opengent.instance_id":"ins_a"}}
+			]`))
+		case r.Method == http.MethodGet && path == "/containers/ext-no-hc/json":
+			_, _ = w.Write([]byte(`{"Id":"ext-no-hc"}`))
+		case r.Method == http.MethodGet && path == "/containers/inst-no-hc/json":
+			_, _ = w.Write([]byte(`{"Id":"inst-no-hc"}`))
+		default:
+			t.Errorf("unexpected Docker request: %s %s", r.Method, r.URL.String())
+			w.WriteHeader(http.StatusNotFound)
+		}
+	}), Options{})
+	cpu, memory, err := p.ExternalUsage(context.Background())
+	if err != nil || cpu != 0 || memory != 0 {
+		t.Fatalf("ExternalUsage(nil HostConfig) = cpu:%d memory:%d err:%v", cpu, memory, err)
+	}
+	cpu, memory, running, err := p.RunningUsage(context.Background())
+	if err != nil || cpu != 0 || memory != 0 || running != 1 {
+		t.Fatalf("RunningUsage(nil HostConfig) = cpu:%d memory:%d running:%d err:%v", cpu, memory, running, err)
+	}
+}
+
 func TestEgressImageUpgradePullsBeforeRemoveAndReconnectsAllNetworks(t *testing.T) {
 	var events []string
 	writeJSON := func(w http.ResponseWriter, status int, body string) {
@@ -600,17 +629,7 @@ func TestEgressImageUpgradePullsBeforeRemoveAndReconnectsAllNetworks(t *testing.
 			writeJSON(w, http.StatusNotFound, `{"message":"unexpected request"}`)
 		}
 	})
-	srv := httptest.NewServer(h)
-	defer srv.Close()
-	cli, err := client.New(
-		client.WithHTTPClient(srv.Client()),
-		client.WithHost("tcp://"+srv.Listener.Addr().String()),
-		client.WithAPIVersion("1.52"),
-	)
-	if err != nil {
-		t.Fatal(err)
-	}
-	p := &Provider{cli: cli, opts: Options{Egress: &EgressOptions{Image: "example.com/opengent-egress:new", PolicyDir: "/tmp/policies"}}}
+	p := testProvider(t, h, Options{Egress: &EgressOptions{Image: "example.com/opengent-egress:new", PolicyDir: "/tmp/policies"}})
 	if err := p.ensureEgressContainer(context.Background()); err != nil {
 		t.Fatal(err)
 	}
@@ -644,21 +663,8 @@ func TestEgressImageUpgradeFailureRequiresNetworkReconciliationRetry(t *testing.
 			_, _ = w.Write([]byte(`{"message":"unexpected request"}`))
 		}
 	})
-	srv := httptest.NewServer(h)
-	defer srv.Close()
-	cli, err := client.New(
-		client.WithHTTPClient(srv.Client()),
-		client.WithHost("tcp://"+srv.Listener.Addr().String()),
-		client.WithAPIVersion("1.52"),
-	)
-	if err != nil {
-		t.Fatal(err)
-	}
-	p := &Provider{
-		cli:              cli,
-		opts:             Options{Egress: &EgressOptions{Image: "example.com/opengent-egress:new", PolicyDir: "/tmp/policies"}},
-		egressReconciled: true,
-	}
+	p := testProvider(t, h, Options{Egress: &EgressOptions{Image: "example.com/opengent-egress:new", PolicyDir: "/tmp/policies"}})
+	p.egressReconciled = true
 	if err := p.ensureEgressContainer(context.Background()); err == nil {
 		t.Fatal("upgrade unexpectedly succeeded")
 	}

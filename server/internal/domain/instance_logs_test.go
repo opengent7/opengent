@@ -227,7 +227,7 @@ func TestVisibilitySwitchesInSecurityPolicy(t *testing.T) {
 func referenceRedactSecrets(line string, hits []int) (string, int) {
 	n := 0
 	for i, p := range logSecretPatterns {
-		locs := p.re.FindAllStringSubmatchIndex(line, -1)
+		locs := p.FindAllStringSubmatchIndex(line, -1)
 		if locs == nil {
 			continue
 		}
@@ -326,7 +326,7 @@ func TestRedactSecretsMatchesReference(t *testing.T) {
 	}
 	for i, h := range hits {
 		if h == 0 {
-			t.Errorf("pattern %d (%s) never matched a random line", i, logSecretPatterns[i].re)
+			t.Errorf("pattern %d (%s) never matched a random line", i, logSecretPatterns[i])
 		}
 	}
 	t.Logf("matches per pattern: %v", hits)

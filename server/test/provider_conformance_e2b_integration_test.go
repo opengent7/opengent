@@ -9,7 +9,6 @@ import (
 	"encoding/base64"
 	"encoding/binary"
 	"encoding/json"
-	"encoding/pem"
 	"fmt"
 	"io"
 	"net"
@@ -20,11 +19,8 @@ import (
 	"testing"
 	"time"
 
-	"github.com/jackc/pgx/v5"
-
 	"github.com/opengent7/opengent/server/internal/config"
 	"github.com/opengent7/opengent/server/internal/lifecycle"
-	"github.com/opengent7/opengent/server/internal/pkg/clock"
 	"github.com/opengent7/opengent/server/internal/pkg/ids"
 	"github.com/opengent7/opengent/server/internal/provider"
 	"github.com/opengent7/opengent/server/internal/provider/instancetunnel"
@@ -34,8 +30,6 @@ import (
 	"github.com/opengent7/opengent/server/internal/provider/sandbox/e2b"
 	"github.com/opengent7/opengent/server/internal/provider/sandbox/space"
 	"github.com/opengent7/opengent/server/internal/service"
-	"github.com/opengent7/opengent/server/internal/store"
-	"github.com/opengent7/opengent/server/internal/store/sqlc"
 	"github.com/opengent7/opengent/server/internal/tunnel"
 )
 
@@ -264,6 +258,17 @@ func TestSpaceConformance(t *testing.T) {
 	})
 }
 
+func listenOnHost(t *testing.T, platformHost string) (listen, public string) {
+	t.Helper()
+	l, err := net.Listen("tcp", "0.0.0.0:0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	port := l.Addr().(*net.TCPAddr).Port
+	_ = l.Close()
+	return fmt.Sprintf("0.0.0.0:%d", port), net.JoinHostPort(platformHost, fmt.Sprint(port))
+}
+
 func runE2BFamilyConformance(t *testing.T, driverName, envPrefix string, hostRoute bool, makeDriver func(allow []string) (sandbox.Driver, sandbox.Renewer, *e2b.Driver)) {
 	t.Helper()
 	endpoint, sandboxURL, apiKey, image, platformHost := os.Getenv(envPrefix+"ENDPOINT"), os.Getenv(envPrefix+"SANDBOX_URL"),
@@ -272,53 +277,17 @@ func runE2BFamilyConformance(t *testing.T, driverName, envPrefix string, hostRou
 		t.Skipf("set %s{ENDPOINT,SANDBOX_URL,API_KEY,IMAGE,PLATFORM_HOST} to run %s conformance", envPrefix, driverName)
 	}
 	ctx := context.Background()
-	listenOn := func() (listen, public string) {
-		l, err := net.Listen("tcp", "0.0.0.0:0")
-		if err != nil {
-			t.Fatal(err)
-		}
-		port := l.Addr().(*net.TCPAddr).Port
-		_ = l.Close()
-		return fmt.Sprintf("0.0.0.0:%d", port), net.JoinHostPort(platformHost, fmt.Sprint(port))
-	}
-	enrollListen, enrollPublic := listenOn()
+	enrollListen, enrollPublic := listenOnHost(t, platformHost)
 	lp := startLifecyclePlatform(t, func(cfg *config.Server) { cfg.Tunnel.EnrollListenAddr = enrollListen })
-	hubListen, hubPublic := listenOn()
+	hubListen, hubPublic := listenOnHost(t, platformHost)
 	serveHubOn(t, lp, hubListen)
 
 	w := lp.w
-	rv := useDefaultRuntime(t, lp.c, w.super, image)
 	install := service.InstallInfo{
 		EnrollAddr: enrollPublic, HubAddr: hubPublic, ServerName: "localhost",
 		CAFingerprint: tunnel.CertificateFingerprint(lp.built.CA.Certificate()),
 	}
-	issuer := service.NewInstanceTunnelService(db, clock.Real{}, install, discard)
-	memberID := mustUserID(t, lp.c, w.memberA)
-	newEnv := func(t *testing.T, instanceID string) map[string]string {
-		t.Helper()
-		if err := db.WithScopeTx(ctx, store.Scope{Platform: true}, func(q *sqlc.Queries, tx pgx.Tx) error {
-			if _, err := q.CreateInstance(ctx, sqlc.CreateInstanceParams{
-				ID: instanceID, TenantID: w.tenantA, ProjectID: w.p1, OwnerID: memberID, Name: "conformance-" + strings.ToLower(instanceID[len(instanceID)-6:]), InstanceClass: "standard-2c4g",
-				CpuMillis: 1000, MemoryBytes: 1 << 30, DiskBytes: 4 << 30, RuntimeVersionID: rv, Image: image, SandboxLevel: "standard",
-			}); err != nil {
-				return err
-			}
-			_, err := tx.Exec(ctx, `UPDATE agent_instances SET state = 'running', desired_state = 'running' WHERE id = $1`, instanceID)
-			return err
-		}); err != nil {
-			t.Fatal(err)
-		}
-		boot, err := issuer.BootstrapEnv(ctx, sqlc.AgentInstance{ID: instanceID, TenantID: w.tenantA}, true)
-		if err != nil {
-			t.Fatal(err)
-		}
-		caPEM := string(pem.EncodeToMemory(&pem.Block{Type: "CERTIFICATE", Bytes: lp.built.CA.Certificate().Raw}))
-		env := map[string]string{"OPENGENT_PLATFORM_CA": caPEM, "OPENGENT_INSTANCE_ID": instanceID}
-		for k, v := range boot {
-			env[k] = v
-		}
-		return env
-	}
+	newEnv, _ := daytonaEnv(lp, install, image)
 
 	driver, renewer, e2bDrv := makeDriver([]string{enrollPublic, hubPublic})
 	target := sandbox.Target{ID: ids.New(ids.Target), TenantID: w.tenantA, Driver: driverName, Endpoint: endpoint, APIKey: apiKey, SandboxURL: sandboxURL}

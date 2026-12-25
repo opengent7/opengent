@@ -203,7 +203,7 @@ func TestBudgetGuardRefreshPreservesInFlightSpend(t *testing.T) {
 		started:   started,
 		gate:      gate,
 	}
-	guard := NewBudgetGuard(st, clk).WithCacheTTL(10 * time.Second)
+	guard := NewBudgetGuard(st, clk)
 	mc := ModelCaller{
 		Upstream:       Upstream{TenantID: "tnt_1", ProjectID: "prj_1"},
 		VirtualKeyID:   "mvk_1",
@@ -295,7 +295,7 @@ func TestBudgetGuardRefreshPreservesUncommittedSpendBeforeCutoff(t *testing.T) {
 		projUsage: BudgetWindowUsage{USDDaily: 6.0, USDMonthly: 6.0, TokensDaily: 100},
 		vkUsage:   BudgetWindowUsage{USDDaily: 2.0, USDMonthly: 2.0, TokensDaily: 50},
 	}
-	guard := NewBudgetGuard(st, clk).WithCacheTTL(10 * time.Second)
+	guard := NewBudgetGuard(st, clk)
 	vkCaller := ModelCaller{
 		Upstream:       Upstream{TenantID: "tnt_1", ProjectID: "prj_1"},
 		VirtualKeyID:   "mvk_1",
@@ -342,7 +342,7 @@ func TestBudgetGuardRefreshPreservesUncommittedSpendBeforeCutoff(t *testing.T) {
 		projLimit: BudgetLimit{BudgetUSDDaily: f64p(10.0)},
 		projUsage: BudgetWindowUsage{USDDaily: 8.5, USDMonthly: 8.5},
 	}
-	guard2 := NewBudgetGuard(st2, clk).WithCacheTTL(10 * time.Second)
+	guard2 := NewBudgetGuard(st2, clk)
 	finishFrozen := guard2.BeginPendingSpend("tnt_1", "prj_1", "", clk.now, 2.0, 0)
 	finishFrozen(true)
 

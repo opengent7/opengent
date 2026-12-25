@@ -708,7 +708,7 @@ func evaluateRolloutCandidate(r sqlc.RuntimeRollout, inst sqlc.AgentInstance, tr
 		return candidateAdmit
 	}
 	switch tracked.Status {
-	case "waiting_image":
+	case "waiting_image", "pending":
 		switch evaluateTrackedNonUpgrading(r.ID, r.RuntimeVersionID, *tracked, inst) {
 		case nonUpgradingApplied:
 			return candidateMarkApplied
@@ -723,22 +723,8 @@ func evaluateRolloutCandidate(r sqlc.RuntimeRollout, inst sqlc.AgentInstance, tr
 			if inst.State != string(domain.StateRunning) && inst.State != string(domain.StateHibernated) && inst.State != string(domain.StateStopped) {
 				return candidateSkip
 			}
-			return candidateWaitImage
-		}
-	case "pending":
-		switch evaluateTrackedNonUpgrading(r.ID, r.RuntimeVersionID, *tracked, inst) {
-		case nonUpgradingApplied:
-			return candidateMarkApplied
-		case nonUpgradingFailed:
-			return candidateSkip
-		case nonUpgradingSuperseded:
-			return candidateMarkSuper
-		default:
-			if inst.DataClass != domain.DataClassDurable || !rolloutIncludes(r, inst) {
-				return candidateSkip
-			}
-			if inst.State != string(domain.StateRunning) && inst.State != string(domain.StateHibernated) && inst.State != string(domain.StateStopped) {
-				return candidateSkip
+			if tracked.Status == "waiting_image" {
+				return candidateWaitImage
 			}
 			return candidateContinue
 		}
@@ -1171,7 +1157,7 @@ func (s *RuntimeRolloutService) reconcileUpgradingRow(
 		return tr, true, nil
 	}
 	if dec.ClearInstancePendingForWaitingImage {
-		updatedInst, err := q.ClearRolloutPendingForWaitingImage(ctx, sqlc.ClearRolloutPendingForWaitingImageParams{
+		updatedInst, err := q.SetRolloutPendingRuntime(ctx, sqlc.SetRolloutPendingRuntimeParams{
 			TenantID:  inst.TenantID,
 			ID:        inst.ID,
 			RolloutID: r.ID,

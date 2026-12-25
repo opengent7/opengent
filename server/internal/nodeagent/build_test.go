@@ -411,13 +411,13 @@ func TestBuildRunnerCancel(t *testing.T) {
 			m := buildMsg(t, env, "cib_c", testSpec)
 			env.agent.HandleControl(context.Background(), &tunnelv1.ControlMessage{Payload: &tunnelv1.ControlMessage_RunImageBuild{RunImageBuild: m}})
 			deadline := time.Now().Add(10 * time.Second)
-			for len(env.agent.Heartbeat0()) == 0 || len(env.kit.specsLen()) == 0 {
+			for len(env.agent.activeBuilds()) == 0 || len(env.kit.specsLen()) == 0 {
 				if time.Now().After(deadline) {
 					t.Fatal("build did not start")
 				}
 				time.Sleep(10 * time.Millisecond)
 			}
-			if got := env.agent.Heartbeat0(); len(got) != 1 || got[0] != "cib_c" {
+			if got := env.agent.activeBuilds(); len(got) != 1 || got[0] != "cib_c" {
 				t.Fatalf("heartbeat active builds: %v", got)
 			}
 			env.agent.HandleControl(context.Background(), &tunnelv1.ControlMessage{Payload: &tunnelv1.ControlMessage_CancelImageBuild{
@@ -440,8 +440,6 @@ func (f *fakeBuildKit) specsLen() []docker.BuildSpec {
 	defer f.mu.Unlock()
 	return append([]docker.BuildSpec(nil), f.specs...)
 }
-
-func (a *Agent) Heartbeat0() []string { return a.activeBuilds() }
 
 func TestBuildRunnerNotABuilder(t *testing.T) {
 	a := New(nil, "test", slog.New(slog.NewTextHandler(io.Discard, nil)))

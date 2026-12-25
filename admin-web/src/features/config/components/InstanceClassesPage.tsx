@@ -19,6 +19,7 @@ import {
   DropdownMenuTrigger,
 } from "~/components/ui/dropdown-menu";
 import { configKeys, instanceClassesQuery } from "~/features/config/api";
+import { AllowedProjectsCell } from "~/features/config/components/AllowedProjectsCell";
 import { InstanceClassDialog } from "~/features/config/components/InstanceClassDialog";
 import { useCurrentTenant } from "~/features/shell/context";
 import { tenantProjectsQuery } from "~/features/tenants/api";
@@ -71,7 +72,6 @@ export function InstanceClassesPage({ tenant }: InstanceClassesPageProps) {
     invalidate,
     success: t("config:classes.deleted"),
   });
-  const projectName = (id: string) => projects.data?.find((p) => p.id === id)?.name ?? id;
 
   const columns: ColumnDef<InstanceClass>[] = [
     {
@@ -127,18 +127,12 @@ export function InstanceClassesPage({ tenant }: InstanceClassesPageProps) {
       id: "projects",
       header: t("config:classes.fields.projects"),
       meta: { label: t("config:classes.fields.projects") },
-      cell: ({ row }) =>
-        row.original.allowed_project_ids.length === 0 ? (
-          <span className="text-muted-foreground">{t("config:allProjects")}</span>
-        ) : (
-          <div className="flex flex-wrap gap-1">
-            {row.original.allowed_project_ids.map((id) => (
-              <Badge key={id} variant="outline">
-                {projectName(id)}
-              </Badge>
-            ))}
-          </div>
-        ),
+      cell: ({ row }) => (
+        <AllowedProjectsCell
+          projectIds={row.original.allowed_project_ids}
+          projects={projects.data}
+        />
+      ),
     },
     {
       id: "actions",

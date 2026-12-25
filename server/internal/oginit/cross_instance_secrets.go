@@ -632,26 +632,30 @@ func scrubMcpOAuth(oauth map[string]any) bool {
 	return changed
 }
 
+func scrubSecretFieldMap(m map[string]any) bool {
+	changed := false
+	if _, hasVR := m["valueRedacted"]; hasVR {
+		delete(m, "valueRedacted")
+		changed = true
+	}
+	if _, hasSA := m["storedAs"]; hasSA {
+		delete(m, "storedAs")
+		changed = true
+	}
+	if isNonEmptySecretString(m["value"]) {
+		m["value"] = ""
+		changed = true
+	}
+	return changed
+}
+
 func scrubMcpOAuthClientSecret(oauth map[string]any) bool {
 	rawCS, exists := oauth["clientSecret"]
 	if !exists || isSecretReferenceMap(rawCS) {
 		return false
 	}
 	if csMap, ok := rawCS.(map[string]any); ok {
-		changed := false
-		if _, hasVR := csMap["valueRedacted"]; hasVR {
-			delete(csMap, "valueRedacted")
-			changed = true
-		}
-		if _, hasSA := csMap["storedAs"]; hasSA {
-			delete(csMap, "storedAs")
-			changed = true
-		}
-		if isNonEmptySecretString(csMap["value"]) {
-			csMap["value"] = ""
-			changed = true
-		}
-		return changed
+		return scrubSecretFieldMap(csMap)
 	}
 	if isNonEmptySecretString(rawCS) {
 		oauth["clientSecret"] = ""
@@ -689,16 +693,7 @@ func scrubSecretVarRows(rows []any, kind secretVarRowKind) bool {
 		if isSecretReferenceMap(row["value"]) {
 			continue
 		}
-		if _, hasVR := row["valueRedacted"]; hasVR {
-			delete(row, "valueRedacted")
-			changed = true
-		}
-		if _, hasSA := row["storedAs"]; hasSA {
-			delete(row, "storedAs")
-			changed = true
-		}
-		if isNonEmptySecretString(row["value"]) {
-			row["value"] = ""
+		if scrubSecretFieldMap(row) {
 			changed = true
 		}
 	}

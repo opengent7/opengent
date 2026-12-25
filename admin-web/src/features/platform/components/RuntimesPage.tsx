@@ -25,6 +25,7 @@ import { StatusBadge } from "~/components/StatusBadge";
 import { Alert, AlertDescription, AlertTitle } from "~/components/ui/alert";
 import { Badge } from "~/components/ui/badge";
 import { Button } from "~/components/ui/button";
+import { Card, CardContent, CardHeader, CardTitle } from "~/components/ui/card";
 import { Checkbox } from "~/components/ui/checkbox";
 import {
   Dialog,
@@ -52,6 +53,7 @@ import {
   FieldSet,
 } from "~/components/ui/field";
 import { Input } from "~/components/ui/input";
+import { Skeleton } from "~/components/ui/skeleton";
 import { Spinner } from "~/components/ui/spinner";
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "~/components/ui/tabs";
 import { Textarea } from "~/components/ui/textarea";
@@ -827,6 +829,50 @@ function AddRuntimeDialog({ onClose }: AddRuntimeDialogProps) {
 
   const creationLocked = createdVersion !== null;
   const fieldsDisabled = creationLocked || addManual.isPending;
+  const autoDisabled = registerFromImage.isPending;
+  const imageField = (
+    <Field data-invalid={image !== "" && !imageOk}>
+      <FieldLabel htmlFor="rt-image">{t("platform:runtimes.image")}</FieldLabel>
+      <Input
+        id="rt-image"
+        className="font-mono"
+        placeholder="registry.example.com/opengent/runtime@sha256:…"
+        disabled={mode === "auto" ? autoDisabled : fieldsDisabled}
+        value={image}
+        onChange={(e) => setImage(e.target.value.trim())}
+      />
+      <FieldDescription>{t("platform:runtimes.imageHelp")}</FieldDescription>
+      {image !== "" && !imageOk ? (
+        <FieldError>{t("platform:runtimes.imageInvalid")}</FieldError>
+      ) : null}
+    </Field>
+  );
+
+  const renderFeatureCheckbox = (feature: RuntimeFeature) => {
+    const key = runtimeFeatureKey(feature);
+    if (!key) return null;
+    return (
+      <Field key={feature} orientation="horizontal">
+        <Checkbox
+          id={`rt-feature-${key}`}
+          disabled={fieldsDisabled}
+          checked={features.includes(feature)}
+          onCheckedChange={(checked) =>
+            setFeatures(checked ? [...features, feature] : features.filter((f) => f !== feature))
+          }
+        />
+        <FieldContent>
+          <FieldLabel htmlFor={`rt-feature-${key}`}>
+            {t(`platform:runtimes.features.items.${key}.label`)}
+            <span aria-hidden className="font-mono font-normal text-muted-foreground">
+              {feature}
+            </span>
+          </FieldLabel>
+          <FieldDescription>{t(`platform:runtimes.features.items.${key}.help`)}</FieldDescription>
+        </FieldContent>
+      </Field>
+    );
+  };
 
   const manualField = (k: keyof typeof manual, label: string, placeholder?: string) => (
     <Field>
@@ -868,21 +914,7 @@ function AddRuntimeDialog({ onClose }: AddRuntimeDialogProps) {
             <p className="text-xs text-muted-foreground">
               {t("platform:runtimes.autoRegisterHint")}
             </p>
-            <Field data-invalid={image !== "" && !imageOk}>
-              <FieldLabel htmlFor="rt-image">{t("platform:runtimes.image")}</FieldLabel>
-              <Input
-                id="rt-image"
-                className="font-mono"
-                placeholder="registry.example.com/opengent/runtime@sha256:…"
-                disabled={fieldsDisabled}
-                value={image}
-                onChange={(e) => setImage(e.target.value.trim())}
-              />
-              <FieldDescription>{t("platform:runtimes.imageHelp")}</FieldDescription>
-              {image !== "" && !imageOk ? (
-                <FieldError>{t("platform:runtimes.imageInvalid")}</FieldError>
-              ) : null}
-            </Field>
+            {imageField}
             <div>
               <Button
                 type="button"
@@ -890,6 +922,7 @@ function AddRuntimeDialog({ onClose }: AddRuntimeDialogProps) {
                 size="sm"
                 className="-ml-2 h-8 text-xs text-muted-foreground"
                 aria-expanded={showOffline}
+                disabled={autoDisabled}
                 onClick={() => setShowOffline((v) => !v)}
               >
                 {showOffline ? (
@@ -910,6 +943,7 @@ function AddRuntimeDialog({ onClose }: AddRuntimeDialogProps) {
                     id="rt-version-override"
                     className="font-mono"
                     placeholder="v0.4.0"
+                    disabled={autoDisabled}
                     value={versionOverride}
                     onChange={(e) => setVersionOverride(e.target.value.trim())}
                   />
@@ -924,6 +958,7 @@ function AddRuntimeDialog({ onClose }: AddRuntimeDialogProps) {
                     rows={5}
                     className="font-mono text-xs"
                     placeholder='{"schema":1,"version":"v0.4.0","t3_version":"0.1.15","features":["trusted_issuer"]}'
+                    disabled={autoDisabled}
                     value={manifestText}
                     onChange={(e) => setManifestText(e.target.value)}
                   />
@@ -948,6 +983,7 @@ function AddRuntimeDialog({ onClose }: AddRuntimeDialogProps) {
                 <Field orientation="horizontal">
                   <Checkbox
                     id="rt-skip-auto-verify"
+                    disabled={autoDisabled}
                     checked={skipAutoVerify}
                     onCheckedChange={(checked) => setSkipAutoVerify(checked === true)}
                   />
@@ -1002,21 +1038,7 @@ function AddRuntimeDialog({ onClose }: AddRuntimeDialogProps) {
               {manualField("version", t("platform:runtimes.version"), "0.4.0")}
               {manualField("t3_version", t("platform:runtimes.t3"), "0.0.46")}
             </div>
-            <Field data-invalid={image !== "" && !imageOk}>
-              <FieldLabel htmlFor="rt-image">{t("platform:runtimes.image")}</FieldLabel>
-              <Input
-                id="rt-image"
-                className="font-mono"
-                placeholder="registry.example.com/opengent/runtime@sha256:…"
-                disabled={fieldsDisabled}
-                value={image}
-                onChange={(e) => setImage(e.target.value.trim())}
-              />
-              <FieldDescription>{t("platform:runtimes.imageHelp")}</FieldDescription>
-              {image !== "" && !imageOk ? (
-                <FieldError>{t("platform:runtimes.imageInvalid")}</FieldError>
-              ) : null}
-            </Field>
+            {imageField}
             <div className="grid grid-cols-2 gap-3">
               {manualField("runtime_agent_version", t("platform:runtimes.agentVersion"))}
               {manualField("min_client_version", t("platform:runtimes.minClient"))}
@@ -1024,65 +1046,13 @@ function AddRuntimeDialog({ onClose }: AddRuntimeDialogProps) {
             <FieldSet>
               <FieldLegend variant="label">{t("platform:runtimes.features.label")}</FieldLegend>
               <FieldDescription>{t("platform:runtimes.features.help")}</FieldDescription>
-              {RUNTIME_FEATURES.filter((f) => f !== "agent-packages").map((feature) => {
-                const key = runtimeFeatureKey(feature);
-                if (!key) return null;
-                return (
-                  <Field key={feature} orientation="horizontal">
-                    <Checkbox
-                      id={`rt-feature-${key}`}
-                      disabled={fieldsDisabled}
-                      checked={features.includes(feature)}
-                      onCheckedChange={(checked) =>
-                        setFeatures(
-                          checked ? [...features, feature] : features.filter((f) => f !== feature),
-                        )
-                      }
-                    />
-                    <FieldContent>
-                      <FieldLabel htmlFor={`rt-feature-${key}`}>
-                        {t(`platform:runtimes.features.items.${key}.label`)}
-                        <span aria-hidden className="font-mono font-normal text-muted-foreground">
-                          {feature}
-                        </span>
-                      </FieldLabel>
-                      <FieldDescription>
-                        {t(`platform:runtimes.features.items.${key}.help`)}
-                      </FieldDescription>
-                    </FieldContent>
-                  </Field>
-                );
-              })}
+              {RUNTIME_FEATURES.filter((f) => f !== "agent-packages").map(renderFeatureCheckbox)}
               <AdvancedSection
                 title={t("platform:runtimes.features.deprecatedTitle")}
                 description={t("platform:runtimes.features.deprecatedDescription")}
                 defaultOpen={features.includes("agent-packages")}
               >
-                <Field orientation="horizontal">
-                  <Checkbox
-                    id="rt-feature-agent_packages"
-                    disabled={fieldsDisabled}
-                    checked={features.includes("agent-packages")}
-                    onCheckedChange={(checked) =>
-                      setFeatures(
-                        checked
-                          ? [...features, "agent-packages"]
-                          : features.filter((f) => f !== "agent-packages"),
-                      )
-                    }
-                  />
-                  <FieldContent>
-                    <FieldLabel htmlFor="rt-feature-agent_packages">
-                      {t("platform:runtimes.features.items.agent_packages.label")}
-                      <span aria-hidden className="font-mono font-normal text-muted-foreground">
-                        {"agent-packages"}
-                      </span>
-                    </FieldLabel>
-                    <FieldDescription>
-                      {t("platform:runtimes.features.items.agent_packages.help")}
-                    </FieldDescription>
-                  </FieldContent>
-                </Field>
+                {renderFeatureCheckbox("agent-packages")}
               </AdvancedSection>
               {missingTrustedIssuer(features) ? (
                 <Alert>
@@ -1132,8 +1102,24 @@ function AddRuntimeDialog({ onClose }: AddRuntimeDialogProps) {
 }
 
 function RuntimeVerificationSection() {
+  const { t } = useTranslation("platform");
   const settings = useQuery(systemSettingsQuery());
-  if (!settings.data) return null;
+  if (settings.isPending || settings.isError) {
+    return (
+      <Card data-testid="runtime-verification-settings-card">
+        <CardHeader>
+          <CardTitle>{t("verification.settingsTitle")}</CardTitle>
+        </CardHeader>
+        <CardContent>
+          {settings.isPending ? (
+            <Skeleton className="h-40" />
+          ) : (
+            <ErrorAlert error={settings.error} onRetry={() => void settings.refetch()} />
+          )}
+        </CardContent>
+      </Card>
+    );
+  }
   return (
     <RuntimeVerificationSettingsCard
       key={`verification:${JSON.stringify(settings.data.verification ?? null)}`}

@@ -136,10 +136,6 @@ func tokenizeSQL(s string) []string {
 			tokens = append(tokens, s[i:j])
 			i = j
 		case isSQLAlphaUnder(b):
-			if i > 0 && isSQLWordByte(s[i-1]) {
-				i++
-				continue
-			}
 			j := i + 1
 			for j < len(s) && isSQLWordByte(s[j]) {
 				j++
@@ -148,7 +144,7 @@ func tokenizeSQL(s string) []string {
 			i = j
 		default:
 			j := i + 1
-			for j < len(s) && !isSQLPunct(s[j]) && !isSQLSpace(s[j]) && !isSQLAlphaUnder(s[j]) {
+			for j < len(s) && !isSQLPunct(s[j]) && !isSQLSpace(s[j]) && (!isSQLAlphaUnder(s[j]) || isSQLWordByte(s[j-1])) {
 				j++
 			}
 			tokens = append(tokens, s[i:j])
@@ -1909,5 +1905,38 @@ func TestSQLBooleanProjectionsNullSafe(t *testing.T) {
 		if probs := checkBooleanProjectionsNullSafe("synthetic.sql", good); len(probs) > 0 {
 			t.Fatalf("expected null-safe ::boolean projection to be accepted, got %v:\n%s", probs, good)
 		}
+	}
+}
+
+func TestTokenizeSQLLossless(t *testing.T) {
+	cases := []struct {
+		in   string
+		want []string
+	}{
+		{in: "1e5", want: []string{"1e5"}},
+		{in: "0xff", want: []string{"0xff"}},
+		{in: "$1a", want: []string{"$1a"}},
+		{in: "1_000", want: []string{"1_000"}},
+		{in: "1a_b2c", want: []string{"1a_b2c"}},
+		{in: "1.2e-5", want: []string{"1.2e-5"}},
+		{in: "1e5::int", want: []string{"1e5::", "int"}},
+		{in: "1=a", want: []string{"1=", "a"}},
+		{in: "1+a", want: []string{"1+", "a"}},
+		{in: "1e5 AS n", want: []string{"1e5", " ", "AS", " ", "n"}},
+		{in: "1e5,2_000)", want: []string{"1e5", ",", "2_000", ")"}},
+		{in: "t1.tenant_id = $1", want: []string{"t1", ".", "tenant_id", " ", "=", " ", "$1"}},
+	}
+	for _, tc := range cases {
+		got := tokenizeSQL(tc.in)
+		if !slices.Equal(got, tc.want) {
+			t.Errorf("tokenizeSQL(%q) = %q, want %q", tc.in, got, tc.want)
+		}
+		if joined := strings.Join(got, ""); joined != tc.in {
+			t.Errorf("tokenizeSQL(%q) dropped or changed characters: joined=%q", tc.in, joined)
+		}
+	}
+	expr, outName := splitProjectionAlias("1e5 AS n")
+	if expr != "1e5" || outName != "n" {
+		t.Fatalf("splitProjectionAlias(%q) = (%q, %q), want (%q, %q)", "1e5 AS n", expr, outName, "1e5", "n")
 	}
 }

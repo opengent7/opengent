@@ -27,6 +27,34 @@ export type ProviderDraftAccount = {
 
 const MAX_BULK_KEYS = 50;
 
+let draftAccountIdSeq = 0;
+
+function nextDraftAccountTempId(): string {
+  draftAccountIdSeq += 1;
+  return `k_${Date.now()}_${draftAccountIdSeq}`;
+}
+
+class AccountValidationError extends Error {
+  constructor(message: string) {
+    super(message);
+    this.name = "AccountValidationError";
+  }
+}
+
+function parseOptionalAccountLimit(
+  raw: string,
+  max: number,
+  t: (key: "modelGateway:validation.limitRange", opts: { max: number }) => string,
+): number | undefined {
+  const trimmed = raw.trim();
+  if (trimmed === "") return undefined;
+  const parsed = Number(trimmed);
+  if (!Number.isInteger(parsed) || parsed < 0 || parsed > max) {
+    throw new AccountValidationError(t("modelGateway:validation.limitRange", { max }));
+  }
+  return parsed;
+}
+
 type PendingKeyAttempt = {
   idempotencyKey: string;
   label: string;
@@ -160,24 +188,19 @@ export function useProviderAccounts({
     mutationFn: async () => {
       if (!initial) return;
       const keys = parseBulkApiKeys(newAccKey);
-      if (keys.length === 0) throw new Error(t("modelGateway:validation.apiKey"));
+      if (keys.length === 0) throw new AccountValidationError(t("modelGateway:validation.apiKey"));
       if (keys.length > MAX_BULK_KEYS) {
-        throw new Error(t("modelGateway:providerEditor.maxBulkKeys", { max: MAX_BULK_KEYS }));
+        throw new AccountValidationError(
+          t("modelGateway:providerEditor.maxBulkKeys", { max: MAX_BULK_KEYS }),
+        );
       }
       for (const key of keys) {
-        if (!API_KEY_RE.test(key)) throw new Error(t("modelGateway:validation.apiKeyFormat"));
+        if (!API_KEY_RE.test(key)) {
+          throw new AccountValidationError(t("modelGateway:validation.apiKeyFormat"));
+        }
       }
-      const conc = newAccConc.trim() === "" ? undefined : Number(newAccConc.trim());
-      if (
-        conc !== undefined &&
-        (!Number.isInteger(conc) || conc < 0 || conc > MAX_ACCOUNT_CONCURRENCY)
-      ) {
-        throw new Error(t("modelGateway:validation.maxConcurrency"));
-      }
-      const rpm = newAccRpm.trim() === "" ? undefined : Number(newAccRpm.trim());
-      if (rpm !== undefined && (!Number.isInteger(rpm) || rpm < 0 || rpm > MAX_ACCOUNT_RPM)) {
-        throw new Error(t("modelGateway:validation.maxRpm"));
-      }
+      const conc = parseOptionalAccountLimit(newAccConc, MAX_ACCOUNT_CONCURRENCY, t);
+      const rpm = parseOptionalAccountLimit(newAccRpm, MAX_ACCOUNT_RPM, t);
       const existingCount = accountsQuery.data?.length ?? 0;
       const trimmedLabelInput = newAccLabel.trim();
       const keySet = new Set(keys);
@@ -275,7 +298,8 @@ export function useProviderAccounts({
       count && count > 1
         ? t("modelGateway:providerEditor.bulkKeysAdded", { count })
         : t("modelGateway:accounts.updated"),
-    error: (err) => gatewayErrorMessage(err, "accountSave"),
+    error: (err) =>
+      err instanceof AccountValidationError ? err.message : gatewayErrorMessage(err, "accountSave"),
     onSuccess: () => {
       pendingKeyAttemptsRef.current.clear();
       batchPrefixedKeysRef.current.clear();
@@ -341,24 +365,16 @@ export function useProviderAccounts({
     }) => {
       const trimmedLabel = label.trim();
       if (!trimmedLabel || trimmedLabel.length > 100) {
-        throw new Error(t("modelGateway:validation.accountLabel"));
+        throw new AccountValidationError(t("modelGateway:validation.accountLabel"));
       }
       const limits: { max_concurrency?: number; max_rpm?: number } = {};
-      if (conc.trim() !== "") {
-        const parsed = Number(conc.trim());
-        if (!Number.isInteger(parsed) || parsed < 0 || parsed > MAX_ACCOUNT_CONCURRENCY) {
-          throw new Error(
-            t("modelGateway:validation.limitRange", { max: MAX_ACCOUNT_CONCURRENCY }),
-          );
-        }
-        limits.max_concurrency = parsed;
+      const parsedConc = parseOptionalAccountLimit(conc, MAX_ACCOUNT_CONCURRENCY, t);
+      if (parsedConc !== undefined) {
+        limits.max_concurrency = parsedConc;
       }
-      if (rpm.trim() !== "") {
-        const parsed = Number(rpm.trim());
-        if (!Number.isInteger(parsed) || parsed < 0 || parsed > MAX_ACCOUNT_RPM) {
-          throw new Error(t("modelGateway:validation.limitRange", { max: MAX_ACCOUNT_RPM }));
-        }
-        limits.max_rpm = parsed;
+      const parsedRpm = parseOptionalAccountLimit(rpm, MAX_ACCOUNT_RPM, t);
+      if (parsedRpm !== undefined) {
+        limits.max_rpm = parsedRpm;
       }
       return api.modelGateway.updateAccount({
         headers: { "X-OpenGent-Tenant": tenant },
@@ -369,9 +385,7 @@ export function useProviderAccounts({
     invalidate: initial ? [modelGatewayKeys.accounts(tenant, initial.id)] : [],
     success: t("modelGateway:accounts.updated"),
     error: (err) =>
-      err instanceof Error && !("code" in err)
-        ? err.message
-        : gatewayErrorMessage(err, "accountSave"),
+      err instanceof AccountValidationError ? err.message : gatewayErrorMessage(err, "accountSave"),
     onSuccess: () => setEditingLimitsId(null),
   });
 
@@ -412,7 +426,7 @@ export function useProviderAccounts({
           return candidate;
         };
         const expanded: ProviderDraftAccount[] = keys.map((k, kIdx) => ({
-          tempId: kIdx === 0 ? tempId : `k_${Date.now()}_${kIdx}`,
+          tempId: kIdx === 0 ? tempId : nextDraftAccountTempId(),
           label: kIdx === 0 ? orig.label : nextFreeLabel(),
           apiKey: k,
           maxConcurrency: kIdx === 0 ? orig.maxConcurrency : "",
@@ -442,25 +456,11 @@ export function useProviderAccounts({
       .filter((a) => a.apiKey.trim() !== "")
       .map((a, idx) => {
         const key = a.apiKey.trim();
-        if (!API_KEY_RE.test(key)) throw new Error(t("modelGateway:validation.apiKeyFormat"));
-        let conc: number | undefined;
-        if (a.maxConcurrency.trim() !== "") {
-          const parsed = Number(a.maxConcurrency.trim());
-          if (!Number.isInteger(parsed) || parsed < 0 || parsed > MAX_ACCOUNT_CONCURRENCY) {
-            throw new Error(
-              t("modelGateway:validation.limitRange", { max: MAX_ACCOUNT_CONCURRENCY }),
-            );
-          }
-          conc = parsed;
+        if (!API_KEY_RE.test(key)) {
+          throw new AccountValidationError(t("modelGateway:validation.apiKeyFormat"));
         }
-        let rpm: number | undefined;
-        if (a.maxRpm.trim() !== "") {
-          const parsed = Number(a.maxRpm.trim());
-          if (!Number.isInteger(parsed) || parsed < 0 || parsed > MAX_ACCOUNT_RPM) {
-            throw new Error(t("modelGateway:validation.limitRange", { max: MAX_ACCOUNT_RPM }));
-          }
-          rpm = parsed;
-        }
+        const conc = parseOptionalAccountLimit(a.maxConcurrency, MAX_ACCOUNT_CONCURRENCY, t);
+        const rpm = parseOptionalAccountLimit(a.maxRpm, MAX_ACCOUNT_RPM, t);
         return {
           auth_kind: "api_key" as const,
           account_label: a.label.trim() || `Key ${idx + 1}`,
@@ -601,7 +601,7 @@ export function useProviderAccounts({
         return [
           ...prev,
           {
-            tempId: `k_${Date.now()}`,
+            tempId: nextDraftAccountTempId(),
             label,
             apiKey: "",
             maxConcurrency: "",

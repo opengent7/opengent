@@ -52,11 +52,6 @@ const (
 	SandboxEgressCluster     = "cluster"
 )
 
-func SandboxUsesTrafficURL(driver string) bool {
-	d, ok := LookupSandboxDriverDescriptor(driver)
-	return ok && d.UsesTrafficURL
-}
-
 type SandboxTarget struct {
 	Driver, Hosting, Endpoint, Region, DataProcessor string
 	MaxConcurrency                                   int32
@@ -68,14 +63,6 @@ type SandboxTarget struct {
 	Options                                          map[string]string
 	ExtraOptions                                     map[string]string
 	Settings                                         SandboxTargetSettingsPatch
-}
-
-func (t SandboxTarget) ResolvedSettings() SandboxTargetSettings {
-	s, err := DefaultSandboxTargetSettings().Apply(t.Driver, t.Settings)
-	if err != nil {
-		return DefaultSandboxTargetSettings()
-	}
-	return s
 }
 
 func (t SandboxTarget) ResolvedSettingsWithDescriptor(desc SandboxDriverDescriptor) SandboxTargetSettings {

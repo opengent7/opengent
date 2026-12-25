@@ -42,29 +42,6 @@ func computeSessionHash(rootKey []byte, tenantID, callerScope string, h http.Hea
 	return "sesh_" + hex.EncodeToString(tag[:16])
 }
 
-func measureContextSegments(proto wire.Protocol, body []byte) (systemBytes, toolsBytes, messagesBytes *int64) {
-	if len(body) == 0 {
-		return nil, nil, nil
-	}
-	var backing [32]wire.TopLevelField
-	n, overflow, ok := wire.ScanTopLevelFields(body, backing[:])
-	if !ok {
-		return nil, nil, nil
-	}
-	var fields []wire.TopLevelField
-	src := body
-	if !overflow {
-		fields = backing[:n]
-	} else {
-		obj, ok := wire.ParseTopLevelObject(body)
-		if !ok {
-			return nil, nil, nil
-		}
-		src, fields = obj.Src, obj.Fields
-	}
-	return measureContextSegmentsFromFields(proto, src, fields)
-}
-
 func measureContextSegmentsFromFields(proto wire.Protocol, src []byte, fields []wire.TopLevelField) (systemBytes, toolsBytes, messagesBytes *int64) {
 	var sysN, toolsN, msgN int64
 	for i := range fields {

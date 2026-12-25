@@ -252,27 +252,35 @@ func (s *Service) TenantGetTrial(ctx context.Context, trialID string) (Trial, er
 	return out, nil
 }
 
-func (s *Service) TenantDriveTrial(ctx context.Context, trialID string, in DriveTrialInput) (Trial, error) {
-	tid, uid, err := authorizeTenantAdmin(ctx)
+func (s *Service) authorizeTenantTrialProject(ctx context.Context, trialID string) (tenantID, userID, projectID string, err error) {
+	tenantID, userID, err = authorizeTenantAdmin(ctx)
 	if err != nil {
-		return Trial{}, err
+		return "", "", "", err
 	}
-	var projectID string
-	if err := s.store.WithScope(ctx, store.Scope{TenantID: tid, UserID: uid}, func(q *sqlc.Queries) error {
-		tr, qerr := q.GetEvalTrial(ctx, sqlc.GetEvalTrialParams{TenantID: tid, ID: trialID})
+	err = s.store.WithScope(ctx, store.Scope{TenantID: tenantID, UserID: userID}, func(q *sqlc.Queries) error {
+		tr, qerr := q.GetEvalTrial(ctx, sqlc.GetEvalTrialParams{TenantID: tenantID, ID: trialID})
 		if qerr != nil {
 			if errors.Is(qerr, pgx.ErrNoRows) {
 				return errs.NotFound("eval trial")
 			}
 			return qerr
 		}
-		suite, qerr := q.GetEvalSuite(ctx, sqlc.GetEvalSuiteParams{TenantID: tid, ID: tr.SuiteID})
+		suite, qerr := q.GetEvalSuite(ctx, sqlc.GetEvalSuiteParams{TenantID: tenantID, ID: tr.SuiteID})
 		if qerr != nil {
 			return qerr
 		}
 		projectID = suite.ProjectID
 		return nil
-	}); err != nil {
+	})
+	if err != nil {
+		return "", "", "", err
+	}
+	return tenantID, userID, projectID, nil
+}
+
+func (s *Service) TenantDriveTrial(ctx context.Context, trialID string, in DriveTrialInput) (Trial, error) {
+	tid, uid, projectID, err := s.authorizeTenantTrialProject(ctx, trialID)
+	if err != nil {
 		return Trial{}, err
 	}
 	in.TenantID = tid
@@ -283,26 +291,8 @@ func (s *Service) TenantDriveTrial(ctx context.Context, trialID string, in Drive
 }
 
 func (s *Service) TenantCompleteTrial(ctx context.Context, trialID string, in CompleteTrialInput) (Trial, error) {
-	tid, uid, err := authorizeTenantAdmin(ctx)
+	tid, uid, projectID, err := s.authorizeTenantTrialProject(ctx, trialID)
 	if err != nil {
-		return Trial{}, err
-	}
-	var projectID string
-	if err := s.store.WithScope(ctx, store.Scope{TenantID: tid, UserID: uid}, func(q *sqlc.Queries) error {
-		tr, qerr := q.GetEvalTrial(ctx, sqlc.GetEvalTrialParams{TenantID: tid, ID: trialID})
-		if qerr != nil {
-			if errors.Is(qerr, pgx.ErrNoRows) {
-				return errs.NotFound("eval trial")
-			}
-			return qerr
-		}
-		suite, qerr := q.GetEvalSuite(ctx, sqlc.GetEvalSuiteParams{TenantID: tid, ID: tr.SuiteID})
-		if qerr != nil {
-			return qerr
-		}
-		projectID = suite.ProjectID
-		return nil
-	}); err != nil {
 		return Trial{}, err
 	}
 	in.TenantID = tid

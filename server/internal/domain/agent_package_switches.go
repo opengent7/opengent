@@ -163,40 +163,6 @@ func MemberAgentVersionUsable(status string) bool {
 	return status == AgentVersionPublished
 }
 
-func ResolveBuiltinAgentVersion(versions []AgentVersionRef, memberVersion, pinnedID, channel string) AgentVersionRef {
-	if memberVersion != "" {
-		for _, v := range versions {
-			if v.Version == memberVersion && MemberAgentVersionUsable(v.Status) {
-				return v
-			}
-		}
-	}
-	return BuiltinAgentVersion(versions, pinnedID, channel)
-}
-
-func CompatibleChannelVersion(versions []AgentVersionRef, channel string, compatible func(AgentVersionRef) bool) AgentVersionRef {
-	pick := func(ch string) (AgentVersionRef, bool) {
-		var best AgentVersionRef
-		found := false
-		for _, v := range versions {
-			if v.Status != AgentVersionPublished || v.Channel != ch || !compatible(v) {
-				continue
-			}
-			if !found || CompareAgentVersionStringsDesc(v.Version, best.Version) < 0 {
-				best, found = v, true
-			}
-		}
-		return best, found
-	}
-	if channel == "beta" {
-		if v, ok := pick("beta"); ok {
-			return v
-		}
-	}
-	v, _ := pick("stable")
-	return v
-}
-
 var ErrArtifactVersionUnverified = errors.New("only verified versions can get artifacts on this platform (fetch_verified_only)")
 
 func CheckArtifactVerified(status string, verifiedOnly bool) error {
@@ -225,14 +191,4 @@ func MemberVersionNotApplied(cliSource string, objectStorage bool, runtimeFeatur
 		return MemberVersionNotAppliedTarget
 	}
 	return ""
-}
-
-func MemberAgentVersionOptions(versions []AgentVersionRef, compatible func(AgentVersionRef) bool) []AgentVersionRef {
-	out := []AgentVersionRef{}
-	for _, v := range versions {
-		if v.Status == AgentVersionPublished && compatible(v) {
-			out = append(out, v)
-		}
-	}
-	return out
 }

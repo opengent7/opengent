@@ -1122,10 +1122,6 @@ func (s *TargetService) checkSandbox(ctx context.Context, cfg sqlc.TargetSandbox
 	return res
 }
 
-func (s *TargetService) SetSandboxCredential(ctx context.Context, targetID, apiKey string) (*SandboxCredentialView, error) {
-	return s.SetSandboxCredentialWithRevision(ctx, targetID, apiKey, nil, nil)
-}
-
 func (s *TargetService) SetSandboxCredentialWithRevision(ctx context.Context, targetID, apiKey string, expectedDriver *string, expectedRevision *int64) (*SandboxCredentialView, error) {
 	if s.box == nil || !s.box.Configured() {
 		return nil, errs.New(errs.CodeUnavailable, "secret storage is not configured")
@@ -1545,54 +1541,10 @@ func (s *TargetService) loadDefaultRuntimePrepareTargets(ctx context.Context, rv
 		if !s.hasOfferedTemplatePreparer(offering) {
 			return nil
 		}
-		rows, err := q.ListPlatformTargetHealthRows(ctx)
-		if err != nil {
-			return fmt.Errorf("list platform target health rows: %w", err)
-		}
-		targetsByTenant = make(map[string][]string)
-		for _, row := range rows {
-			if row.Type != "sandbox" || !row.HasSandboxCfg || row.TenantID == "" || row.TenantID == ids.PoolTenant {
-				continue
-			}
-			if domain.SandboxTargetStatus(row.SandboxKeyLast4 != "", row.SandboxHealthy) != domain.TargetReady {
-				continue
-			}
-			targetsByTenant[row.TenantID] = append(targetsByTenant[row.TenantID], row.ID)
-		}
-		if len(targetsByTenant) == 0 {
-			return nil
-		}
-		tenantIDs := make([]string, 0, len(targetsByTenant))
-		for tenantID := range targetsByTenant {
-			tenantIDs = append(tenantIDs, tenantID)
-		}
-		slices.Sort(tenantIDs)
-		activeSet := make(map[string]struct{}, len(tenantIDs))
-		for start := 0; start < len(tenantIDs); start += sandboxPublishTenantBatch {
-			end := min(start+sandboxPublishTenantBatch, len(tenantIDs))
-			batch := tenantIDs[start:end]
-			tenants, err := q.ListTenants(ctx, sqlc.ListTenantsParams{
-				Status:    text(domain.TenantActive),
-				Ids:       batch,
-				PageLimit: sandboxPublishTenantBatch,
-			})
-			if err != nil {
-				return fmt.Errorf("list active tenants for sandbox template preparation: %w", err)
-			}
-			for _, tn := range tenants {
-				if tn.Status == domain.TenantActive {
-					activeSet[tn.ID] = struct{}{}
-				}
-			}
-		}
-		for _, tenantID := range tenantIDs {
-			if _, ok := activeSet[tenantID]; ok {
-				slices.Sort(targetsByTenant[tenantID])
-				targetsByTenant[tenantID] = slices.Compact(targetsByTenant[tenantID])
-				activeTenants = append(activeTenants, tenantID)
-			}
-		}
-		return nil
+		activeTenants, targetsByTenant, err = discoverActiveTenantSandboxTargets(ctx, q, "sandbox template preparation", func(row sqlc.ListPlatformTargetHealthRowsRow) bool {
+			return domain.SandboxTargetStatus(row.SandboxKeyLast4 != "", row.SandboxHealthy) == domain.TargetReady
+		})
+		return err
 	})
 	if err != nil {
 		s.log().WarnContext(ctx, "discover sandbox targets for default runtime template preparation",
@@ -1842,10 +1794,7 @@ func (s *TargetService) SandboxTarget(ctx context.Context, tenantID, targetID st
 	return s.openSandboxTarget(cfg)
 }
 
-func (s *TargetService) openSandboxTarget(cfg sqlc.TargetSandboxConfig) (sandbox.Target, error) {
-	if err := s.validateStoredSandboxOptions(cfg); err != nil {
-		return sandbox.Target{}, err
-	}
+func (s *TargetService) decryptSandboxTarget(cfg sqlc.TargetSandboxConfig) (sandbox.Target, error) {
 	if cfg.CredentialEnc == nil || s.box == nil {
 		return sandbox.Target{}, errors.New("the sandbox target has no API key")
 	}
@@ -1856,6 +1805,13 @@ func (s *TargetService) openSandboxTarget(cfg sqlc.TargetSandboxConfig) (sandbox
 	out := sandboxConfigTarget(cfg, string(key))
 	clear(key)
 	return out, nil
+}
+
+func (s *TargetService) openSandboxTarget(cfg sqlc.TargetSandboxConfig) (sandbox.Target, error) {
+	if err := s.validateStoredSandboxOptions(cfg); err != nil {
+		return sandbox.Target{}, err
+	}
+	return s.decryptSandboxTarget(cfg)
 }
 
 const sandboxTemplateCleanupRetry = 24 * time.Hour

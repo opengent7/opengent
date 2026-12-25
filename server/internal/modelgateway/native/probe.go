@@ -149,8 +149,8 @@ func (p *Plugin) probeOnce(ctx context.Context, up modelgateway.Upstream, model 
 		out.ErrorClass = string(modelgateway.ErrorUpstreamHTTP)
 		return out, probeRetryHints{}
 	}
-	if opts.stream && wire.IsEventStreamContentType(resp.Header.Get("Content-Type")) {
-		ok, errClass, errStatus := validateProtocolSSE(up.Protocol, resp.Body, resp.Header.Get("Retry-After"), p.clock)
+	checkSSE := func(r io.Reader) (ProtocolProbeResult, probeRetryHints) {
+		ok, errClass, errStatus := validateProtocolSSE(up.Protocol, r, resp.Header.Get("Retry-After"), p.clock)
 		if !ok {
 			if errStatus >= http.StatusBadRequest {
 				out.StatusCode = errStatus
@@ -163,21 +163,13 @@ func (p *Plugin) probeOnce(ctx context.Context, up modelgateway.Upstream, model 
 		out.LatencyMS = max(p.clock.Now().Sub(start).Milliseconds(), 0)
 		return out, probeRetryHints{}
 	}
+	if opts.stream && wire.IsEventStreamContentType(resp.Header.Get("Content-Type")) {
+		return checkSSE(resp.Body)
+	}
 	raw, _ := io.ReadAll(io.LimitReader(resp.Body, maxErrorBody))
 	defer clear(raw)
 	if opts.stream && bytes.Contains(raw, []byte("data:")) {
-		ok, errClass, errStatus := validateProtocolSSE(up.Protocol, bytes.NewReader(raw), resp.Header.Get("Retry-After"), p.clock)
-		if !ok {
-			if errStatus >= http.StatusBadRequest {
-				out.StatusCode = errStatus
-			}
-			out.ErrorClass = errClass
-			return out, probeRetryHints{}
-		}
-		out.OK = true
-		out.SuggestedBaseURL = out.BaseURL
-		out.LatencyMS = max(p.clock.Now().Sub(start).Milliseconds(), 0)
-		return out, probeRetryHints{}
+		return checkSSE(bytes.NewReader(raw))
 	}
 	if pe := pseudo200JSONError(raw, resp.Header.Get("Retry-After"), p.clock); pe != nil {
 		if pe.StatusCode >= http.StatusBadRequest {
@@ -431,10 +423,6 @@ func siblingProbeBase(base *url.URL, proto wire.Protocol) (*url.URL, bool) {
 		}
 	}
 	return nil, false
-}
-
-func DeriveProbeBaseURLs(typedBase, chatURL, responsesURL, anthropicURL string) map[wire.Protocol]string {
-	return DeriveProbeBaseURLsWithGemini(typedBase, chatURL, responsesURL, anthropicURL, "")
 }
 
 func DeriveProbeBaseURLsWithGemini(typedBase, chatURL, responsesURL, anthropicURL, geminiURL string) map[wire.Protocol]string {

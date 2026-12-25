@@ -140,7 +140,7 @@ func (a *Agent) putModels(w http.ResponseWriter, r *http.Request) {
 		next.PolicyGeneration = req.PolicyGeneration
 	}
 	next.ModelProviders = providers
-	next.ModelBaseURL = a.modelBaseURL()
+	next.ModelBaseURL = a.ModelBaseURL()
 	if req.DriverPolicyEnforced {
 		next.DriverPolicyEnforced = true
 		next.DriverPolicies = req.DriverPolicies

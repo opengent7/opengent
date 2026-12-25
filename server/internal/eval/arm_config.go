@@ -189,12 +189,3 @@ func ParseArmAgentVersions(arm ArmSpec, strict bool) (map[string]string, error) 
 	}
 	return out, nil
 }
-
-func BuildPromptTaskVerifyRequest(model, prompt string) (oginit.VerifyRequest, error) {
-	return BuildTaskRunVerifyRequest(TaskRunVerifyOptions{
-		Model:    model,
-		Driver:   AgentDriverGatewayPrompt,
-		MaxTurns: 1,
-		Prompt:   prompt,
-	})
-}

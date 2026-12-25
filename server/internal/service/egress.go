@@ -702,31 +702,11 @@ func policyProto(p egress.Policy) *tunnelv1.EgressRules {
 func (s *EgressService) BuildEgressRules(ctx context.Context, tenantID, projectID string, now time.Time) (*tunnelv1.EgressRules, error) {
 	var out *tunnelv1.EgressRules
 	err := s.store.WithScope(ctx, store.Scope{TenantID: tenantID}, func(q *sqlc.Queries) error {
-		projects := []string{}
-		if projectID != "" {
-			projects = append(projects, projectID)
-		}
-		rows, err := q.ListEgressRulesForProjects(ctx, sqlc.ListEgressRulesForProjectsParams{TenantID: tenantID, ProjectIds: projects})
+		rules, err := s.instanceEgressRules(ctx, q, tenantID, projectID, now)
 		if err != nil {
 			return err
 		}
-		presets, err := s.presetDomains(ctx, q, tenantID)
-		if err != nil {
-			return err
-		}
-		var domains []string
-		for _, p := range presets {
-			if p.Enabled {
-				domains = append(domains, p.Domains...)
-			}
-		}
-		var rules []domain.EgressRule
-		for _, r := range rows {
-			if !r.ProjectID.Valid || r.ProjectID.String == projectID {
-				rules = append(rules, ruleFromRow(r))
-			}
-		}
-		out = policyProto(domain.BuildEgressPolicy(rules, domains, now))
+		out = policyProto(egress.Policy{Rules: rules})
 		return nil
 	})
 	if err != nil {

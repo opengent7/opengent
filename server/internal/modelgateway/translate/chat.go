@@ -15,6 +15,7 @@ import (
 	"strconv"
 	"strings"
 
+	"github.com/opengent7/opengent/server/internal/modelgateway/meter"
 	"github.com/opengent7/opengent/server/internal/modelgateway/wire"
 	"github.com/opengent7/opengent/server/internal/pkg/clock"
 )
@@ -391,11 +392,11 @@ func buildChat(r *Request, model, host string, rejectTemp bool) []byte {
 		out["stop"] = r.Stop
 	}
 	fam := openAIEffortFamily(model)
-	if r.ThinkOff && r.Effort == "" {
+	if r.ThinkOff {
 		if fam.off != "" {
 			out["reasoning_effort"] = fam.off
 		}
-	} else if r.Effort != "" && !r.ThinkOff {
+	} else if r.Effort != "" {
 		out["reasoning_effort"] = fam.fit(r.Effort, r.EffortRoundDown)
 	}
 	if len(r.Tools) > 0 {
@@ -537,62 +538,6 @@ func emptyAssistant(m map[string]any) bool {
 	return strings.TrimSpace(s) == ""
 }
 
-type cUsage struct {
-	PromptTokens        int `json:"prompt_tokens"`
-	CompletionTokens    int `json:"completion_tokens"`
-	TotalTokens         int `json:"total_tokens"`
-	PromptTokensDetails *struct {
-		CachedTokens     int `json:"cached_tokens"`
-		CacheWriteTokens int `json:"cache_write_tokens"`
-	} `json:"prompt_tokens_details,omitempty"`
-	CompletionTokensDetails *struct {
-		ReasoningTokens int `json:"reasoning_tokens"`
-	} `json:"completion_tokens_details,omitempty"`
-	PromptCacheHitTokens     int `json:"prompt_cache_hit_tokens"`
-	CachedTokens             int `json:"cached_tokens"`
-	NumCachedTokens          int `json:"num_cached_tokens"`
-	CacheReadInputTokens     int `json:"cache_read_input_tokens"`
-	CacheCreationInputTokens int `json:"cache_creation_input_tokens"`
-	ReasoningTokens          int `json:"reasoning_tokens"`
-}
-
-func (u cUsage) counted() (Usage, bool) {
-	out := Usage{Output: u.CompletionTokens}
-	if d := u.PromptTokensDetails; d != nil {
-		out.CacheRead, out.CacheWrite = d.CachedTokens, d.CacheWriteTokens
-	}
-	for _, n := range []int{u.PromptCacheHitTokens, u.CachedTokens, u.NumCachedTokens} {
-		if out.CacheRead == 0 {
-			out.CacheRead = n
-		}
-	}
-	// external: OpenAI prompt_tokens includes cached tokens.
-	whole := true
-	if out.CacheRead == 0 && out.CacheWrite == 0 {
-		out.CacheRead, out.CacheWrite = u.CacheReadInputTokens, u.CacheCreationInputTokens
-		whole = u.PromptTokens >= out.CacheRead+out.CacheWrite
-	}
-	out.Input = u.PromptTokens
-	if whole {
-		out.Input = max(u.PromptTokens-out.CacheRead-out.CacheWrite, 0)
-	}
-	if u.CompletionTokensDetails != nil {
-		out.Reasoning = u.CompletionTokensDetails.ReasoningTokens
-	}
-	if out.Reasoning == 0 && u.ReasoningTokens > 0 {
-		out.Reasoning = u.ReasoningTokens
-	}
-	return out, whole
-}
-
-func (u cUsage) streamed(p *promptCount) Usage {
-	out, whole := u.counted()
-	if !whole {
-		return out
-	}
-	return p.fit(out, u.PromptTokens)
-}
-
 func (u Usage) chat() map[string]any {
 	in := u.prompt()
 	return map[string]any{
@@ -608,7 +553,7 @@ type chatDecoder struct {
 	toolID   string
 	toolName string
 	choice   string
-	prompt   promptCount
+	prompt   meter.PromptCount
 	// external: Open-source models and MiniMax Chat emit leading <think>...</think> blocks inline in content.
 	lead         string
 	thought      bool
@@ -704,8 +649,8 @@ func (d *chatDecoder) decode(data string, emit func(Event)) error {
 			} `json:"delta"`
 			FinishReason string `json:"finish_reason"`
 		} `json:"choices"`
-		Usage *cUsage         `json:"usage"`
-		Error json.RawMessage `json:"error"`
+		Usage *meter.ChatUsage `json:"usage"`
+		Error json.RawMessage  `json:"error"`
 	}
 	if json.Unmarshal([]byte(data), &ch) != nil {
 		return nil
@@ -770,7 +715,8 @@ func (d *chatDecoder) decode(data string, emit func(Event)) error {
 		}
 	}
 	if ch.Usage != nil && (ch.Usage.PromptTokens > 0 || ch.Usage.CompletionTokens > 0) {
-		emit(Event{Kind: KUsage, Usage: ch.Usage.streamed(&d.prompt)})
+		u, hasInput := ch.Usage.Streamed(&d.prompt)
+		emit(Event{Kind: KUsage, Usage: fromMeterUsage(u), hasInput: hasInput})
 	}
 	return nil
 }

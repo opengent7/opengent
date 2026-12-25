@@ -311,7 +311,9 @@ func (s *InstanceService) Rebuild(ctx context.Context, instanceID string, in Reb
 					return err
 				}
 				instForBuild := inst
-				instForBuild.TargetID = targetID
+				if targetID.Valid {
+					instForBuild.TargetID = targetID
+				}
 				instForBuild.NodeID = pgtype.Text{}
 				b, platform, ok, err := lifecycle.ImageBuildFor(ctx, q, instForBuild, img, rv.ID)
 				if err != nil {

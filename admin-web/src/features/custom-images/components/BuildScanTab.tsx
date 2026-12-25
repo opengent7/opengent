@@ -57,7 +57,7 @@ import {
   waiveState,
 } from "~/features/custom-images/scan";
 import type { FindingSearch } from "~/features/custom-images/search";
-import { useCanWaiveScan } from "~/features/custom-images/useImageAccess";
+import { useCanApproveImages } from "~/features/custom-images/useImageAccess";
 import { useTimeZoneFormats } from "~/hooks/useTimeZoneFormats";
 import { formatNumber, formatRelative } from "~/lib/format";
 
@@ -138,7 +138,7 @@ type ScanSummaryCardProps = {
 function ScanSummaryCard({ tenant, build: b, report, canManage }: ScanSummaryCardProps) {
   const { t } = useTranslation(["customImages", "status"]);
   const { formatDateTime } = useTimeZoneFormats();
-  const canWaive = useCanWaiveScan();
+  const canWaive = useCanApproveImages();
   const policy = useQuery({ ...imagePolicyQuery(tenant), enabled: canManage });
   const [waiving, setWaiving] = useState(false);
   const summary = parseScanSummary(report.summary);

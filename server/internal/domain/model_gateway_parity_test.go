@@ -34,9 +34,9 @@ func TestGatewayProviderSpecPerProtocolURLsAndOfficialGemini(t *testing.T) {
 	if err != nil {
 		t.Fatalf("Zhipu Normalize failed: %v", err)
 	}
-	resolved, ok := ResolveNativeProviderURL(zhipu.UpstreamProvider, zhipu.UpstreamBaseURL, zhipu.ChatBaseURL, "", "", GatewayProtocolChat)
+	resolved, ok := ResolveNativeProviderURLWithGemini(zhipu.UpstreamProvider, UpstreamCloudConfig{}, zhipu.UpstreamBaseURL, zhipu.ChatBaseURL, "", "", "", GatewayProtocolChat)
 	if !ok || resolved.Raw != "https://open.bigmodel.cn/api/paas/v4" || resolved.PathStyle != GatewayPathStyleVersioned {
-		t.Fatalf("ResolveNativeProviderURL(zhipu) = %+v, %v", resolved, ok)
+		t.Fatalf("ResolveNativeProviderURLWithGemini(zhipu) = %+v, %v", resolved, ok)
 	}
 
 	gem, ok := OfficialProviderURL(UpstreamGemini, GatewayProtocolChat)
@@ -116,10 +116,10 @@ func TestResolveNativeProviderURLNoCrossProtocolFallbackAndSavedOverrides(t *tes
 	if spec.UpstreamProvider != UpstreamOpenAICompatible {
 		t.Fatalf("expected openai_compatible (no official fallback), got %q", spec.UpstreamProvider)
 	}
-	if u, ok := ResolveNativeProviderURL(spec.UpstreamProvider, spec.UpstreamBaseURL, spec.ChatBaseURL, spec.ResponsesBaseURL, spec.AnthropicBaseURL, GatewayProtocolChat); ok {
+	if u, ok := ResolveNativeProviderURLWithGemini(spec.UpstreamProvider, UpstreamCloudConfig{}, spec.UpstreamBaseURL, spec.ChatBaseURL, spec.ResponsesBaseURL, spec.AnthropicBaseURL, "", GatewayProtocolChat); ok {
 		t.Fatalf("chat must NOT fall back when only anthropic_base_url is set, got %+v", u)
 	}
-	if u, ok := ResolveNativeProviderURL(spec.UpstreamProvider, spec.UpstreamBaseURL, spec.ChatBaseURL, spec.ResponsesBaseURL, spec.AnthropicBaseURL, GatewayProtocolAnthropic); !ok || u.Raw != "https://relay.example.com/api/anthropic" {
+	if u, ok := ResolveNativeProviderURLWithGemini(spec.UpstreamProvider, UpstreamCloudConfig{}, spec.UpstreamBaseURL, spec.ChatBaseURL, spec.ResponsesBaseURL, spec.AnthropicBaseURL, "", GatewayProtocolAnthropic); !ok || u.Raw != "https://relay.example.com/api/anthropic" {
 		t.Fatalf("anthropic URL = %+v ok=%v", u, ok)
 	}
 

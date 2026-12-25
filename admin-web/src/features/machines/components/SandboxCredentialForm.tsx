@@ -41,7 +41,7 @@ export function SandboxCredentialForm({
   const [apiKey, setApiKey] = useState("");
   const [error, setError] = useState<unknown>(null);
   const [result, setResult] = useState<Credential | null>(null);
-  const rejected = rejectedCheck(error);
+  const rejected = extractSandboxCheckError(error);
   const save = useApiMutation({
     mutationFn: () =>
       api.targets.setSandboxCredential({
@@ -114,12 +114,6 @@ export function extractSandboxCheckError(err: unknown): Check | null {
   return details.field === "sandbox_credential" || details.field === "api_key"
     ? details.check
     : null;
-}
-
-function rejectedCheck(err: unknown): Check | null {
-  if (!isApiError(err, "INVALID_ARGUMENT")) return null;
-  const details = err.details as { field?: string; check?: Check } | undefined;
-  return details?.field === "api_key" && details.check ? details.check : null;
 }
 
 type SandboxCheckResultProps = {

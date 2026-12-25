@@ -43,9 +43,13 @@ func (d *syncDeleteTestDriver) Delete(_ context.Context, t Target, _ provider.De
 
 type syncDeleteVerifiableDriver struct {
 	syncDeleteTestDriver
+	verifyErr error
 }
 
-func (d *syncDeleteVerifiableDriver) VerifyEphemeralAbsent(context.Context, Target, provider.Instance, string) (bool, error) {
+func (d *syncDeleteVerifiableDriver) VerifyEphemeralAbsent(_ context.Context, t Target, _ provider.Instance, _ string) (bool, error) {
+	if d.verifyErr != nil {
+		return false, errors.New("verify error with secret=" + t.APIKey)
+	}
 	return d.absent, nil
 }
 
@@ -100,5 +104,11 @@ func TestRouterDeleteEphemeralSyncAndAbsenceSupport(t *testing.T) {
 	err = router.DeleteEphemeralSync(ctx, provider.DeleteRequest{AttemptID: "op_epl_1.2", Instance: instChecked})
 	if err == nil || strings.Contains(err.Error(), "sk-super-secret-value-12345") {
 		t.Fatalf("expected redacted error, got %v", err)
+	}
+
+	verifiable.verifyErr = errors.New("boom")
+	absent, err = router.VerifyEphemeralAbsent(ctx, instChecked, "sbx_1")
+	if absent || err == nil || strings.Contains(err.Error(), "sk-super-secret-value-12345") || !strings.Contains(err.Error(), "[redacted]") {
+		t.Fatalf("VerifyEphemeralAbsent = (%v, %v), want redacted error", absent, err)
 	}
 }

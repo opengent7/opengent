@@ -437,40 +437,9 @@ func ScanArraySpansBuf(src []byte, backing []Span) ([]Span, bool) {
 }
 
 func ForEachArrayElement(src []byte, fn func(elem []byte) bool) bool {
-	n := len(src)
-	pos := skipJSONSpace(src, 0)
-	if pos >= n || src[pos] != '[' {
-		return false
-	}
-	pos = skipJSONSpace(src, pos+1)
-	if pos >= n {
-		return false
-	}
-	if src[pos] == ']' {
-		return skipJSONSpace(src, pos+1) == n
-	}
-	for {
-		elStart := pos
-		elEnd, ok := skipJSONValue(src, elStart)
-		if !ok {
-			return false
-		}
-		if fn(src[elStart:elEnd]) {
-			return true
-		}
-		pos = skipJSONSpace(src, elEnd)
-		if pos >= n {
-			return false
-		}
-		if src[pos] == ',' {
-			pos = skipJSONSpace(src, pos+1)
-			continue
-		}
-		if src[pos] == ']' {
-			return skipJSONSpace(src, pos+1) == n
-		}
-		return false
-	}
+	return VisitArraySpans(src, func(start, end int) bool {
+		return !fn(src[start:end])
+	})
 }
 
 func DecodeJSONStringValue(raw []byte) (unquoted []byte, hasEscape bool, ok bool) {

@@ -190,7 +190,6 @@ func jsonSuccess(op specOp) bool {
 }
 
 type genClient struct {
-	fset       *token.FileSet
 	types      map[string]bool
 	imports    map[string]string
 	methods    map[string]*ast.FuncType
@@ -205,7 +204,6 @@ func loadClient(path string) (*genClient, error) {
 		return nil, err
 	}
 	g := &genClient{
-		fset:       fset,
 		types:      map[string]bool{},
 		imports:    map[string]string{},
 		methods:    map[string]*ast.FuncType{},

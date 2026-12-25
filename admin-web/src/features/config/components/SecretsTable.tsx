@@ -1,7 +1,7 @@
 import type { components } from "@opengent/sdk";
 import { useQuery } from "@tanstack/react-query";
 import type { ColumnDef } from "@tanstack/react-table";
-import { KeyRoundIcon, PlusIcon, SearchIcon, XIcon } from "~/components/icons";
+import { KeyRoundIcon, PlusIcon } from "~/components/icons";
 import { useState } from "react";
 import { useTranslation } from "react-i18next";
 
@@ -9,15 +9,11 @@ import { api } from "~/api/client";
 import { ConfirmDialog } from "~/components/ConfirmDialog";
 import { CopyButton } from "~/components/CopyButton";
 import { DataTable } from "~/components/DataTable";
+import { SearchInput } from "~/components/SearchInput";
 import { Badge } from "~/components/ui/badge";
 import { Button } from "~/components/ui/button";
-import {
-  InputGroup,
-  InputGroupAddon,
-  InputGroupButton,
-  InputGroupInput,
-} from "~/components/ui/input-group";
 import { configKeys, secretsQuery } from "~/features/config/api";
+import { AllowedProjectsCell } from "~/features/config/components/AllowedProjectsCell";
 import { SecretDialog } from "~/features/config/components/SecretDialog";
 import { tenantProjectsQuery } from "~/features/tenants/api";
 import { useApiMutation } from "~/hooks/useApiMutation";
@@ -55,7 +51,6 @@ export function SecretsTable({ tenant, scope, projectId }: SecretsTableProps) {
         )
       : scopedRows
     : undefined;
-  const projectName = (id: string) => projects.data?.find((p) => p.id === id)?.name ?? id;
 
   const columns: ColumnDef<Secret>[] = [
     {
@@ -111,18 +106,12 @@ export function SecretsTable({ tenant, scope, projectId }: SecretsTableProps) {
             id: "projects",
             header: t("config:secrets.fields.projects"),
             meta: { label: t("config:secrets.fields.projects") },
-            cell: ({ row }) =>
-              row.original.allowed_project_ids.length === 0 ? (
-                <span className="text-muted-foreground">{t("config:allProjects")}</span>
-              ) : (
-                <div className="flex flex-wrap gap-1">
-                  {row.original.allowed_project_ids.map((id) => (
-                    <Badge key={id} variant="outline">
-                      {projectName(id)}
-                    </Badge>
-                  ))}
-                </div>
-              ),
+            cell: ({ row }) => (
+              <AllowedProjectsCell
+                projectIds={row.original.allowed_project_ids}
+                projects={projects.data}
+              />
+            ),
           } satisfies ColumnDef<Secret>,
         ]
       : []),
@@ -171,51 +160,24 @@ export function SecretsTable({ tenant, scope, projectId }: SecretsTableProps) {
         getRowId={(s) => s.id}
         toolbar={
           <div className="flex flex-wrap items-center gap-2">
-            <InputGroup className="w-60">
-              <InputGroupInput
-                aria-label={t("config:secrets.searchPlaceholder")}
-                placeholder={t("config:secrets.searchPlaceholder")}
-                value={searchText}
-                onChange={(e) => setSearchText(e.target.value)}
-              />
-              <InputGroupAddon>
-                <SearchIcon />
-              </InputGroupAddon>
-              {searchText ? (
-                <InputGroupAddon align="inline-end">
-                  <InputGroupButton
-                    aria-label={t("common:actions.clear")}
-                    onClick={() => setSearchText("")}
-                  >
-                    <XIcon />
-                  </InputGroupButton>
-                </InputGroupAddon>
-              ) : null}
-            </InputGroup>
+            <SearchInput
+              value={searchText}
+              onChange={setSearchText}
+              placeholder={t("config:secrets.searchPlaceholder")}
+            />
             <Button size="sm" onClick={() => setEditing("new")}>
               <PlusIcon data-icon="inline-start" />
               {t("config:secrets.create")}
             </Button>
           </div>
         }
-        empty={
-          needle
-            ? {
-                icon: SearchIcon,
-                title: t("common:table.noMatch"),
-                description: t("common:table.noMatchDescription"),
-                action: (
-                  <Button variant="outline" size="sm" onClick={() => setSearchText("")}>
-                    {t("common:actions.resetFilters")}
-                  </Button>
-                ),
-              }
-            : {
-                icon: KeyRoundIcon,
-                title: t("config:secrets.empty"),
-                description: t("config:secrets.emptyDescription"),
-              }
-        }
+        hasFilters={Boolean(needle)}
+        onResetFilters={() => setSearchText("")}
+        empty={{
+          icon: KeyRoundIcon,
+          title: t("config:secrets.empty"),
+          description: t("config:secrets.emptyDescription"),
+        }}
       />
       {editing ? (
         <SecretDialog

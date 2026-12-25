@@ -8,19 +8,10 @@ case ",${OPENGENT_PERSONAL_LOGIN_DRIVERS:-}," in
   *,opencode,*) personal_login_allowed=1 ;;
 esac
 if [ "$personal_login_allowed" != 1 ]; then
-  saw_auth=0
   for arg in "$@"; do
     case "$arg" in
       -- | run | serve | exec | acp | -p | --prompt | -m | --message)
         break
-        ;;
-      -*)
-        saw_auth=0
-        continue
-        ;;
-      auth)
-        saw_auth=1
-        continue
         ;;
       login)
         echo "OpenGent: personal subscription sign-in is disabled in this workspace; models are provided by the platform." >&2
@@ -28,9 +19,6 @@ if [ "$personal_login_allowed" != 1 ]; then
         exit 1
         ;;
     esac
-    if [ "$saw_auth" = 1 ]; then
-      saw_auth=0
-    fi
   done
 fi
 if [ ! -x "$real" ]; then

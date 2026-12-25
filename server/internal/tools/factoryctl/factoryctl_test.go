@@ -25,6 +25,175 @@ var (
 	sharedFactoryctlBinErr  error
 )
 
+func rewriteLedgerLine(t *testing.T, dir string, idx int, mutate func(*LedgerEvent), trailing string) {
+	t.Helper()
+	path := filepath.Join(dir, eventsV2Name)
+	raw, err := os.ReadFile(path) //nolint:gosec // temp ledger fixture
+	if err != nil {
+		t.Fatal(err)
+	}
+	lines := strings.Split(strings.TrimSuffix(string(raw), "\n"), "\n")
+	if idx < 0 {
+		idx = len(lines) + idx
+	}
+	var ev LedgerEvent
+	if err := json.Unmarshal([]byte(lines[idx]), &ev); err != nil {
+		t.Fatal(err)
+	}
+	mutate(&ev)
+	enc, err := marshalJSONNoEscape(ev)
+	if err != nil {
+		t.Fatal(err)
+	}
+	lines[idx] = string(enc)
+	if err := os.WriteFile(path, []byte(strings.Join(lines, "\n")+trailing), 0o600); err != nil {
+		t.Fatal(err)
+	}
+}
+
+func seedPostMergeFixture(t *testing.T, loaded *LoadedFactory, dir, prURL, taskPrefix string, postMergeCount int) {
+	t.Helper()
+	if _, _, err := RecordJudgeScores(loaded, dir, JudgeInput{
+		ProjectID: "proj", RootThreadID: "seed", RunID: "r1", Status: "completed",
+		RecordedAt: "2026-12-11T10:00:00Z", TaskFinishedAt: "2026-12-11T10:00:00Z",
+		Judgments: map[string]JudgeScoreItem{"efficiency": {Label: "mostly_inefficient", Category: "cause"}},
+	}, "rev", "drv", "mdl"); err != nil {
+		t.Fatal(err)
+	}
+	ref := LedgerFinding{Category: "cause", RefType: "pr", RefURL: prURL, MergedAt: "2026-12-11T12:00:00Z"}
+	if _, _, err := RecordFindingTransition(loaded, dir, FindingInput{
+		ProjectID: "proj", Event: "pr_merged", RecordedAt: "2026-12-11T12:00:00Z", Finding: ref,
+	}); err != nil {
+		t.Fatal(err)
+	}
+	for i := range postMergeCount {
+		if _, _, err := RecordJudgeScores(loaded, dir, JudgeInput{
+			ProjectID: "proj", RootThreadID: fmt.Sprintf("%s-%d", taskPrefix, i), RunID: "r1", Status: "completed",
+			RecordedAt: "2026-12-11T13:00:00Z", TaskFinishedAt: "2026-12-11T13:00:00Z",
+			Judgments: map[string]JudgeScoreItem{"efficiency": {Label: "mostly_efficient", Category: "pass"}},
+		}, "rev", "drv", "mdl"); err != nil {
+			t.Fatal(err)
+		}
+	}
+}
+
+func assertSecretPayloadsRejected(t *testing.T, repo string, loaded *LoadedFactory, label, canary string, payloads map[string]string, checkScoreCredErr, checkMetaField bool) {
+	t.Helper()
+	baseVR, err := json.Marshal(map[string]any{
+		"schemaVersion": "0.1", "stage": "measure", "status": "completed",
+		"factoryDigest": loaded.Digest, "newTasksScored": 0, "gateTriggered": false, "proposalAllowed": false,
+		"summary": "clean baseline summary", "artifacts": []string{}, "metrics": map[string]any{},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	var baseOut bytes.Buffer
+	if berr := run([]string{"validate-result", "--repo", repo, "--input", "-"}, bytes.NewReader(baseVR), &baseOut); berr != nil {
+		t.Fatalf("%s clean validate-result baseline failed: %v", label, berr)
+	}
+	for name, payload := range payloads {
+		dirSR := t.TempDir()
+		_, _, serr := RecordJudgeScores(loaded, dirSR, JudgeInput{
+			ProjectID: "proj", RootThreadID: "th-" + name, RunID: "r1", Status: "completed",
+			RecordedAt: "2026-12-11T10:00:00Z", TaskFinishedAt: "2026-12-11T10:00:00Z",
+			Judgments: map[string]JudgeScoreItem{"efficiency": {Label: "highly_efficient", Category: "pass", Summary: payload}},
+		}, "rev", "drv", "mdl")
+		if serr == nil || (checkScoreCredErr && !strings.Contains(serr.Error(), "payload rejected:")) {
+			t.Fatalf("%s score-record did not reject %s as expected: %v", label, name, serr)
+		}
+		selRows := []T3ThreadSummary{{ThreadID: "th-" + name, ProjectID: "proj", LatestRunID: "r1", Status: "completed", Title: payload, LastRunCompletedAt: "2026-12-11T10:00:00Z"}}
+		selRes, selErr := SelectCandidates(loaded, LedgerStateV2{}, T3ThreadListInput{ProjectID: "proj", Threads: &selRows}, "proj", "")
+		if selErr != nil {
+			t.Fatalf("%s select-candidates %s returned unexpected error: %v", label, name, selErr)
+		}
+		if len(selRes.Selected) == 0 || strings.Contains(selRes.Selected[0].Title, canary) || !strings.Contains(selRes.Selected[0].Title, "[REDACTED: contained potential credential]") {
+			t.Fatalf("%s select-candidates leaked or failed to redact %s in title: %+v", label, name, selRes)
+		}
+		if checkMetaField {
+			badRows := []T3ThreadSummary{{ThreadID: "th-" + name, ProjectID: "proj", LatestRunID: "r1", Status: payload, LastRunCompletedAt: "2026-12-11T10:00:00Z"}}
+			if _, berr := SelectCandidates(loaded, LedgerStateV2{}, T3ThreadListInput{ProjectID: "proj", Threads: &badRows}, "proj", ""); berr == nil {
+				t.Fatalf("%s select-candidates accepted %s in metadata field", label, name)
+			}
+		}
+		vrJSON, _ := json.Marshal(map[string]any{
+			"schemaVersion": "0.1", "stage": "measure", "status": "completed",
+			"factoryDigest": loaded.Digest, "newTasksScored": 0, "gateTriggered": false, "proposalAllowed": false,
+			"summary": payload, "artifacts": []string{}, "metrics": map[string]any{},
+		})
+		var vrOut bytes.Buffer
+		if verr := run([]string{"validate-result", "--repo", repo, "--input", "-"}, bytes.NewReader(vrJSON), &vrOut); verr == nil || !strings.Contains(verr.Error(), "payload rejected:") {
+			t.Fatalf("%s validate-result did not reject %s with credential error: %v", label, name, verr)
+		}
+		dirMig := t.TempDir()
+		v1Line, _ := json.Marshal(map[string]any{
+			"threadId": "v1-" + name, "timestamp": "2026-12-11T09:00:00Z",
+			"efficiency":  map[string]any{"score": 1.0, "label": "highly_efficient", "category": "pass", "reason": payload},
+			"testQuality": map[string]any{"score": 1.0, "label": "well_tested", "category": "pass"},
+		})
+		_ = os.WriteFile(filepath.Join(dirMig, v1ScoresName), append(v1Line, '\n'), 0o600)
+		if _, merr := MigrateV1Ledger(loaded, dirMig, "proj", false); merr == nil || !strings.Contains(merr.Error(), "payload rejected:") {
+			t.Fatalf("%s migrate-v1 did not reject %s with credential error: %v", label, name, merr)
+		}
+		entries, _ := os.ReadDir(dirMig)
+		for _, ent := range entries {
+			if strings.Contains(ent.Name(), "backup") {
+				t.Fatalf("%s migrate-v1 created backup despite rejected %s: %s", label, name, ent.Name())
+			}
+		}
+	}
+}
+
+type cliSecretCase struct {
+	name    string
+	payload string
+	marker  string
+}
+
+func assertCLISecretPayloadsRejected(t *testing.T, repo string, loaded *LoadedFactory, label, projectID, threadID, selThreadID, v1ThreadID string, cases []cliSecretCase) {
+	t.Helper()
+	for _, tc := range cases {
+		inScore, _ := marshalJSONNoEscape(JudgeInput{
+			ProjectID: projectID, RootThreadID: threadID, RunID: "r1", Status: "completed",
+			RecordedAt: "2026-12-11T10:00:00Z", TaskFinishedAt: "2026-12-11T10:00:00Z",
+			Judgments: map[string]JudgeScoreItem{"efficiency": {Label: "highly_efficient", Category: "pass", Summary: tc.payload}},
+		})
+		var outScore bytes.Buffer
+		if err := run([]string{"score-record", "--repo", repo, "--ledger-dir", t.TempDir(), "--judge-driver", "drv", "--judge-model", "mdl"}, bytes.NewReader(inScore), &outScore); err == nil || strings.Contains(err.Error(), tc.marker) {
+			t.Fatalf("%s score-record must reject %s without echoing marker: err=%v", label, tc.name, err)
+		}
+		inSel, _ := marshalJSONNoEscape(T3ThreadListInput{
+			ProjectID: projectID,
+			Threads: &[]T3ThreadSummary{{
+				ThreadID: selThreadID, ProjectID: projectID, LatestRunID: "r1", Status: "completed",
+				FirstMessageID: "ordinary", LastRunCompletedAt: "2026-12-11T10:00:00Z", Title: tc.payload,
+			}},
+		})
+		var outSel bytes.Buffer
+		if err := run([]string{"select-candidates", "--repo", repo, "--ledger-dir", t.TempDir()}, bytes.NewReader(inSel), &outSel); err != nil {
+			t.Fatalf("%s select-candidates %s unexpected error: %v", label, tc.name, err)
+		}
+		if strings.Contains(outSel.String(), tc.marker) || !strings.Contains(outSel.String(), "[REDACTED: contained potential credential]") {
+			t.Fatalf("%s select-candidates must redact %s without echoing marker: %s", label, tc.name, outSel.String())
+		}
+		inVal, _ := marshalJSONNoEscape(map[string]any{
+			"stage": "measure", "status": "completed", "next": "handoff",
+			"factoryDigest": loaded.Digest, "newTasksScored": 0, "gateTriggered": false, "proposalAllowed": false,
+			"summary": tc.payload,
+		})
+		var outVal bytes.Buffer
+		if err := run([]string{"validate-result", "--repo", repo}, bytes.NewReader(inVal), &outVal); err == nil || strings.Contains(err.Error(), tc.marker) || !strings.Contains(err.Error(), "payload rejected:") {
+			t.Fatalf("%s validate-result must reject %s with credential error (no echo): err=%v", label, tc.name, err)
+		}
+		dirMig := t.TempDir()
+		encReason, _ := json.Marshal(tc.payload)
+		v1Line := fmt.Sprintf(`{"timestamp":"2026-12-10T09:00:00Z","threadId":%q,"efficiency":{"label":"highly_efficient","score":1,"category":"pass","reason":%s},"testQuality":{"label":"well_tested","score":1,"category":"pass"}}`+"\n", v1ThreadID, string(encReason))
+		_ = os.WriteFile(filepath.Join(dirMig, v1ScoresName), []byte(v1Line), 0o600)
+		if _, merr := MigrateV1Ledger(loaded, dirMig, projectID, false); merr == nil || strings.Contains(merr.Error(), tc.marker) {
+			t.Fatalf("%s migrate-v1 must reject %s without echoing marker: err=%v", label, tc.name, merr)
+		}
+	}
+}
+
 func TestMain(m *testing.M) {
 	code := m.Run()
 	if sharedFactoryctlBinDir != "" {
@@ -1654,29 +1823,27 @@ func TestRound4HardeningRegressions(t *testing.T) {
 		}
 		raw, _ := os.ReadFile(filepath.Join(dDir, eventsV2Name))
 		lines := strings.Split(strings.TrimSuffix(string(raw), "\n"), "\n")
-		var ev LedgerEvent
-		_ = json.Unmarshal([]byte(lines[2]), &ev)
-		sc := ev.Scores["efficiency"]
+		var prev LedgerEvent
+		_ = json.Unmarshal([]byte(lines[0]), &prev)
 		suffix := "\n"
-		switch damage {
-		case "unterminated":
+		if damage == "unterminated" {
 			suffix = ""
-		case "invalidFinishedAt":
-			ev.Task.FinishedAt = "not-a-time"
-		case "conflictingEventID":
-			var prev LedgerEvent
-			_ = json.Unmarshal([]byte(lines[0]), &prev)
-			ev.EventID = prev.EventID
-		case "inconsistentPassed":
-			sc.Score = 1
-			sc.Passed = false
-		case "oversizeDigest":
-			sc.RubricDigest = strings.Repeat("z", 1024)
 		}
-		ev.Scores["efficiency"] = sc
-		enc, _ := marshalJSONNoEscape(ev)
-		lines[2] = string(enc)
-		_ = os.WriteFile(filepath.Join(dDir, eventsV2Name), []byte(strings.Join(lines, "\n")+suffix), 0o600)
+		rewriteLedgerLine(t, dDir, 2, func(ev *LedgerEvent) {
+			sc := ev.Scores["efficiency"]
+			switch damage {
+			case "invalidFinishedAt":
+				ev.Task.FinishedAt = "not-a-time"
+			case "conflictingEventID":
+				ev.EventID = prev.EventID
+			case "inconsistentPassed":
+				sc.Score = 1
+				sc.Passed = false
+			case "oversizeDigest":
+				sc.RubricDigest = strings.Repeat("z", 1024)
+			}
+			ev.Scores["efficiency"] = sc
+		}, suffix)
 		evs, corrupt, rerr := readLedgerEvents(dDir, loaded)
 		if rerr != nil {
 			t.Fatal(rerr)
@@ -1854,29 +2021,28 @@ func TestRound5FinalRegressions(t *testing.T) {
 				t.Fatal(err)
 			}
 		}
-		raw, _ := os.ReadFile(filepath.Join(dDir, eventsV2Name))
-		lines := strings.Split(strings.TrimSuffix(string(raw), "\n"), "\n")
-		var last LedgerEvent
-		_ = json.Unmarshal([]byte(lines[2]), &last)
-		switch damage {
-		case "incomplete":
-			*last.EvidenceComplete = false
-		case "legacy-live":
-			last.Task.RunID = "legacy"
-		case "score-label":
-			sc := last.Scores["efficiency"]
-			sc.Label = "highly_efficient"
-			last.Scores["efficiency"] = sc
-		case "duplicate-time":
+		if damage == "duplicate-time" || damage == "invalid-finding" {
+			raw, _ := os.ReadFile(filepath.Join(dDir, eventsV2Name))
+			lines := strings.Split(strings.TrimSuffix(string(raw), "\n"), "\n")
 			lines = append(lines, lines[2])
-			last.RecordedAt = ts4
-		case "invalid-finding":
-			lines = append(lines, lines[2])
-			last = LedgerEvent{SchemaVersion: 2, Event: "pr_closed", EventID: "evt_1234567890", ProjectID: "proj", RecordedAt: ts3, Source: "live", Finding: &LedgerFinding{Category: "cause", RefType: "pr", RefURL: "invalid"}}
+			_ = os.WriteFile(filepath.Join(dDir, eventsV2Name), []byte(strings.Join(lines, "\n")+"\n"), 0o600)
 		}
-		enc, _ := marshalJSONNoEscape(last)
-		lines[len(lines)-1] = string(enc)
-		_ = os.WriteFile(filepath.Join(dDir, eventsV2Name), []byte(strings.Join(lines, "\n")+"\n"), 0o600)
+		rewriteLedgerLine(t, dDir, -1, func(last *LedgerEvent) {
+			switch damage {
+			case "incomplete":
+				*last.EvidenceComplete = false
+			case "legacy-live":
+				last.Task.RunID = "legacy"
+			case "score-label":
+				sc := last.Scores["efficiency"]
+				sc.Label = "highly_efficient"
+				last.Scores["efficiency"] = sc
+			case "duplicate-time":
+				last.RecordedAt = ts4
+			case "invalid-finding":
+				*last = LedgerEvent{SchemaVersion: 2, Event: "pr_closed", EventID: "evt_1234567890", ProjectID: "proj", RecordedAt: ts3, Source: "live", Finding: &LedgerFinding{Category: "cause", RefType: "pr", RefURL: "invalid"}}
+			}
+		}, "\n")
 		evs, corrupt, rerr := readLedgerEvents(dDir, loaded)
 		if rerr != nil {
 			t.Fatal(rerr)
@@ -2122,39 +2288,34 @@ func TestRound6FinalRegressions(t *testing.T) {
 					t.Fatal(err)
 				}
 			}
-			raw, _ := os.ReadFile(filepath.Join(dDir, eventsV2Name))
-			lines := strings.Split(strings.TrimSuffix(string(raw), "\n"), "\n")
-			var last LedgerEvent
-			_ = json.Unmarshal([]byte(lines[len(lines)-1]), &last)
-			switch kind {
-			case "missing-cat":
-				last.Finding.Categories = nil
-				last.Finding.Category = ""
-			case "dup-cat":
-				last.Finding.Categories = []string{"cause", "cause"}
-			case "live-applicable":
-				sc := last.Scores["efficiency"]
-				sc.Applicable = false
-				last.Scores["efficiency"] = sc
-			case "frozen-threshold":
-				sc := last.Scores["efficiency"]
-				sc.PassingScore = 0.9
-				sc.Passed = false
-				sc.Category = "cause"
-				last.Scores["efficiency"] = sc
-			case "frozen-polarity":
-				sc := last.Scores["efficiency"]
-				sc.Score = 0.4
-				sc.Passed = false
-				sc.Category = "cause"
-				last.Scores["efficiency"] = sc
-			case "no-source-legacy":
-				last.Source = ""
-				last.Task.RunID = "legacy"
-			}
-			enc, _ := marshalJSONNoEscape(last)
-			lines[len(lines)-1] = string(enc)
-			_ = os.WriteFile(filepath.Join(dDir, eventsV2Name), []byte(strings.Join(lines, "\n")+"\n"), 0o600)
+			rewriteLedgerLine(t, dDir, -1, func(last *LedgerEvent) {
+				switch kind {
+				case "missing-cat":
+					last.Finding.Categories = nil
+					last.Finding.Category = ""
+				case "dup-cat":
+					last.Finding.Categories = []string{"cause", "cause"}
+				case "live-applicable":
+					sc := last.Scores["efficiency"]
+					sc.Applicable = false
+					last.Scores["efficiency"] = sc
+				case "frozen-threshold":
+					sc := last.Scores["efficiency"]
+					sc.PassingScore = 0.9
+					sc.Passed = false
+					sc.Category = "cause"
+					last.Scores["efficiency"] = sc
+				case "frozen-polarity":
+					sc := last.Scores["efficiency"]
+					sc.Score = 0.4
+					sc.Passed = false
+					sc.Category = "cause"
+					last.Scores["efficiency"] = sc
+				case "no-source-legacy":
+					last.Source = ""
+					last.Task.RunID = "legacy"
+				}
+			}, "\n")
 			evs, corrupt, rerr := readLedgerEvents(dDir, loaded)
 			if rerr != nil {
 				t.Fatal(rerr)
@@ -2354,14 +2515,9 @@ func TestRound7FinalRegressions(t *testing.T) {
 			}); err != nil {
 				t.Fatal(err)
 			}
-			raw, _ := os.ReadFile(filepath.Join(dir, eventsV2Name))
-			lines := strings.Split(strings.TrimSuffix(string(raw), "\n"), "\n")
-			var last LedgerEvent
-			_ = json.Unmarshal([]byte(lines[len(lines)-1]), &last)
-			last.Finding.TaskKeys = []string{badTK}
-			enc, _ := marshalJSONNoEscape(last)
-			lines[len(lines)-1] = string(enc)
-			_ = os.WriteFile(filepath.Join(dir, eventsV2Name), []byte(strings.Join(lines, "\n")+"\n"), 0o600)
+			rewriteLedgerLine(t, dir, -1, func(last *LedgerEvent) {
+				last.Finding.TaskKeys = []string{badTK}
+			}, "\n")
 			evs, corrupt, _ := readLedgerEvents(dir, loaded)
 			three := 3
 			st := ComputeLedgerState(loaded, evs, corrupt, "proj", &three)
@@ -2392,18 +2548,16 @@ func TestRound7FinalRegressions(t *testing.T) {
 			if err != nil {
 				t.Fatal(err)
 			}
-			raw, _ := os.ReadFile(filepath.Join(dir, eventsV2Name))
-			lines := strings.Split(strings.TrimSuffix(string(raw), "\n"), "\n")
 			if kind == "missing-predecessor" {
+				raw, _ := os.ReadFile(filepath.Join(dir, eventsV2Name))
+				lines := strings.Split(strings.TrimSuffix(string(raw), "\n"), "\n")
 				lines = append(lines[:2], lines[3:]...)
+				_ = os.WriteFile(filepath.Join(dir, eventsV2Name), []byte(strings.Join(lines, "\n")+"\n"), 0o600)
 			} else {
-				var last LedgerEvent
-				_ = json.Unmarshal([]byte(lines[len(lines)-1]), &last)
-				last.SupersedesEventID = evOne.EventID
-				enc, _ := marshalJSONNoEscape(last)
-				lines[len(lines)-1] = string(enc)
+				rewriteLedgerLine(t, dir, -1, func(last *LedgerEvent) {
+					last.SupersedesEventID = evOne.EventID
+				}, "\n")
 			}
-			_ = os.WriteFile(filepath.Join(dir, eventsV2Name), []byte(strings.Join(lines, "\n")+"\n"), 0o600)
 			evs, corrupt, _ := readLedgerEvents(dir, loaded)
 			two := 2
 			st := ComputeLedgerState(loaded, evs, corrupt, "proj", &two)
@@ -2424,21 +2578,16 @@ func TestRound7FinalRegressions(t *testing.T) {
 			if _, err := MigrateV1Ledger(loaded, dir, "proj", false); err != nil {
 				t.Fatal(err)
 			}
-			raw, _ := os.ReadFile(filepath.Join(dir, eventsV2Name))
-			lines := strings.Split(strings.TrimSuffix(string(raw), "\n"), "\n")
-			var last LedgerEvent
-			_ = json.Unmarshal([]byte(lines[len(lines)-1]), &last)
-			switch kind {
-			case "reopen-instead-of-merge":
-				last.Event = "finding_reopened"
-			case "wrong-run":
-				last.Task.RunID = "run"
-			case "missing-score":
-				delete(last.Scores, "efficiency")
-			}
-			enc, _ := marshalJSONNoEscape(last)
-			lines[len(lines)-1] = string(enc)
-			_ = os.WriteFile(filepath.Join(dir, eventsV2Name), []byte(strings.Join(lines, "\n")+"\n"), 0o600)
+			rewriteLedgerLine(t, dir, -1, func(last *LedgerEvent) {
+				switch kind {
+				case "reopen-instead-of-merge":
+					last.Event = "finding_reopened"
+				case "wrong-run":
+					last.Task.RunID = "run"
+				case "missing-score":
+					delete(last.Scores, "efficiency")
+				}
+			}, "\n")
 			evs, corrupt, _ := readLedgerEvents(dir, loaded)
 			two := 2
 			st := ComputeLedgerState(loaded, evs, corrupt, "proj", &two)
@@ -2458,7 +2607,6 @@ func TestRound8FinalRegressions(t *testing.T) {
 	const (
 		tsBefore = "2026-12-11T10:00:00Z"
 		tsMiddle = "2026-12-11T11:00:00Z"
-		tsCutoff = "2026-12-11T12:00:00Z"
 		tsAfter  = "2026-12-11T13:00:00Z"
 		v1Base   = `{"timestamp":"2026-12-11T12:00:00Z","threadId":"old","efficiency":{"label":"mostly_inefficient","score":0.4,"category":"cause"},"testQuality":{"label":"well_tested","score":1},"resolved":false}`
 	)
@@ -2512,12 +2660,9 @@ func TestRound8FinalRegressions(t *testing.T) {
 	if _, err := MigrateV1Ledger(loaded, wmDir, "proj", false); err != nil {
 		t.Fatal(err)
 	}
-	rawWM, _ := os.ReadFile(filepath.Join(wmDir, eventsV2Name))
-	var wmEv LedgerEvent
-	_ = json.Unmarshal(bytes.TrimSpace(rawWM), &wmEv)
-	wmEv.RecordedAt = tsBefore
-	encWM, _ := marshalJSONNoEscape(wmEv)
-	_ = os.WriteFile(filepath.Join(wmDir, eventsV2Name), append(encWM, '\n'), 0o600)
+	rewriteLedgerLine(t, wmDir, 0, func(wmEv *LedgerEvent) {
+		wmEv.RecordedAt = tsBefore
+	}, "\n")
 	if _, derr := MigrateV1Ledger(loaded, wmDir, "proj", true); derr == nil {
 		t.Fatalf("tampered v1 recordedAt must fail dry-run replay")
 	}
@@ -2555,18 +2700,13 @@ func TestRound8FinalRegressions(t *testing.T) {
 			if err != nil {
 				t.Fatal(err)
 			}
-			rawS, _ := os.ReadFile(filepath.Join(sDir, eventsV2Name))
-			linesS := strings.Split(strings.TrimSuffix(string(rawS), "\n"), "\n")
-			var lastS LedgerEvent
-			_ = json.Unmarshal([]byte(linesS[len(linesS)-1]), &lastS)
-			if mode == "missing" {
-				lastS.SupersedesEventID = ""
-			} else {
-				lastS.SupersedesEventID = otherEv.EventID
-			}
-			encS, _ := marshalJSONNoEscape(lastS)
-			linesS[len(linesS)-1] = string(encS)
-			_ = os.WriteFile(filepath.Join(sDir, eventsV2Name), []byte(strings.Join(linesS, "\n")+"\n"), 0o600)
+			rewriteLedgerLine(t, sDir, -1, func(lastS *LedgerEvent) {
+				if mode == "missing" {
+					lastS.SupersedesEventID = ""
+				} else {
+					lastS.SupersedesEventID = otherEv.EventID
+				}
+			}, "\n")
 			evsS, corruptS, _ := readLedgerEvents(sDir, loaded)
 			three := 3
 			stS := ComputeLedgerState(loaded, evsS, corruptS, "proj", &three)
@@ -2582,14 +2722,9 @@ func TestRound8FinalRegressions(t *testing.T) {
 	if _, err := MigrateV1Ledger(loaded, rtDir, "proj", false); err != nil {
 		t.Fatal(err)
 	}
-	rawRT, _ := os.ReadFile(filepath.Join(rtDir, eventsV2Name))
-	linesRT := strings.Split(strings.TrimSuffix(string(rawRT), "\n"), "\n")
-	var lastRT LedgerEvent
-	_ = json.Unmarshal([]byte(linesRT[len(linesRT)-1]), &lastRT)
-	lastRT.Finding.RefType = ""
-	encRT, _ := marshalJSONNoEscape(lastRT)
-	linesRT[len(linesRT)-1] = string(encRT)
-	_ = os.WriteFile(filepath.Join(rtDir, eventsV2Name), []byte(strings.Join(linesRT, "\n")+"\n"), 0o600)
+	rewriteLedgerLine(t, rtDir, -1, func(lastRT *LedgerEvent) {
+		lastRT.Finding.RefType = ""
+	}, "\n")
 	if _, corruptRT, _ := readLedgerEvents(rtDir, loaded); corruptRT == 0 {
 		t.Fatalf("missing finding.refType on migrated pr_opened must mark corrupt")
 	}
@@ -2617,7 +2752,6 @@ func TestRound8FinalRegressions(t *testing.T) {
 			t.Fatalf("shortFirst=%v must deterministically reject ambiguous short SHA, got: %v", shortFirst, ambErr)
 		}
 	}
-	_ = tsCutoff
 }
 
 func TestRound9FinalRegressions(t *testing.T) {
@@ -2686,18 +2820,13 @@ func TestRound9FinalRegressions(t *testing.T) {
 			if _, _, err := RecordJudgeScores(loaded, dir, newer, "rev", "drv", "mdl"); err != nil {
 				t.Fatal(err)
 			}
-			raw, _ := os.ReadFile(filepath.Join(dir, eventsV2Name))
-			lines := strings.Split(strings.TrimSuffix(string(raw), "\n"), "\n")
-			var last LedgerEvent
-			_ = json.Unmarshal([]byte(lines[len(lines)-1]), &last)
-			if mode == "damaged-finished-at" {
-				last.Task.FinishedAt = tsMiddle
-			} else {
-				last.Task.FinishedAt = ""
-			}
-			enc, _ := marshalJSONNoEscape(last)
-			lines[len(lines)-1] = string(enc)
-			_ = os.WriteFile(filepath.Join(dir, eventsV2Name), []byte(strings.Join(lines, "\n")+"\n"), 0o600)
+			rewriteLedgerLine(t, dir, -1, func(last *LedgerEvent) {
+				if mode == "damaged-finished-at" {
+					last.Task.FinishedAt = tsMiddle
+				} else {
+					last.Task.FinishedAt = ""
+				}
+			}, "\n")
 			evs, corrupt, _ := readLedgerEvents(dir, loaded)
 			one := 1
 			st := ComputeLedgerState(loaded, evs, corrupt, "proj", &one)
@@ -2890,14 +3019,9 @@ func TestRound10FinalRegressions(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	rawRev, _ := os.ReadFile(filepath.Join(revDir, eventsV2Name))
-	revLines := strings.Split(strings.TrimSuffix(string(rawRev), "\n"), "\n")
-	var lastRev LedgerEvent
-	_ = json.Unmarshal([]byte(revLines[len(revLines)-1]), &lastRev)
-	lastRev.Task.FinishedAt = ""
-	encRev, _ := marshalJSONNoEscape(lastRev)
-	revLines[len(revLines)-1] = string(encRev)
-	_ = os.WriteFile(filepath.Join(revDir, eventsV2Name), []byte(strings.Join(revLines, "\n")+"\n"), 0o600)
+	rewriteLedgerLine(t, revDir, -1, func(lastRev *LedgerEvent) {
+		lastRev.Task.FinishedAt = ""
+	}, "\n")
 	if _, corruptRev, _ := readLedgerEvents(revDir, loaded); corruptRev == 0 {
 		t.Fatalf("live revision of V1 thread with missing finishedAt must mark corrupt on replay")
 	}
@@ -2921,14 +3045,9 @@ func TestRound10FinalRegressions(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	rawMix, _ := os.ReadFile(filepath.Join(mixDir, eventsV2Name))
-	mixLines := strings.Split(strings.TrimSuffix(string(rawMix), "\n"), "\n")
-	var lastMix LedgerEvent
-	_ = json.Unmarshal([]byte(mixLines[len(mixLines)-1]), &lastMix)
-	lastMix.Scores["efficiency"] = effEv.Scores["efficiency"]
-	encMix, _ := marshalJSONNoEscape(lastMix)
-	mixLines[len(mixLines)-1] = string(encMix)
-	_ = os.WriteFile(filepath.Join(mixDir, eventsV2Name), []byte(strings.Join(mixLines, "\n")+"\n"), 0o600)
+	rewriteLedgerLine(t, mixDir, -1, func(lastMix *LedgerEvent) {
+		lastMix.Scores["efficiency"] = effEv.Scores["efficiency"]
+	}, "\n")
 	if _, corruptMix, _ := readLedgerEvents(mixDir, loaded); corruptMix == 0 {
 		t.Fatalf("unchanged overlapped scorer pointing to different predecessor must mark corrupt")
 	}
@@ -3017,14 +3136,9 @@ func TestRound11FinalRegressions(t *testing.T) {
 	}); err != nil {
 		t.Fatal(err)
 	}
-	rawLife, _ := os.ReadFile(filepath.Join(lifeDir, eventsV2Name))
-	lifeLines := strings.Split(strings.TrimSuffix(string(rawLife), "\n"), "\n")
-	var lastLife LedgerEvent
-	_ = json.Unmarshal([]byte(lifeLines[len(lifeLines)-1]), &lastLife)
-	lastLife.Finding.RefURL = refB
-	encLife, _ := marshalJSONNoEscape(lastLife)
-	lifeLines[len(lifeLines)-1] = string(encLife)
-	_ = os.WriteFile(filepath.Join(lifeDir, eventsV2Name), []byte(strings.Join(lifeLines, "\n")+"\n"), 0o600)
+	rewriteLedgerLine(t, lifeDir, -1, func(lastLife *LedgerEvent) {
+		lastLife.Finding.RefURL = refB
+	}, "\n")
 	if _, corruptLife, _ := readLedgerEvents(lifeDir, loaded); corruptLife == 0 {
 		t.Fatalf("mutating finding_reopened to conflicting full SHA B must mark ledger corrupt")
 	}
@@ -3891,21 +4005,9 @@ func TestRound16FinalRegressions(t *testing.T) {
 	}
 
 	dirVer := t.TempDir()
-	_, _, _ = RecordJudgeScores(loaded, dirVer, JudgeInput{
-		ProjectID: "proj", RootThreadID: "seed", RunID: "r1", Status: "completed",
-		RecordedAt: "2026-12-11T10:00:00Z", TaskFinishedAt: "2026-12-11T10:00:00Z",
-		Judgments: map[string]JudgeScoreItem{"efficiency": {Label: "mostly_inefficient", Category: "cause"}},
-	}, "rev", "drv", "mdl")
-	ref := LedgerFinding{Category: "cause", RefType: "pr", RefURL: "https://example.invalid/org/repo/pull/55", MergedAt: "2026-12-11T12:00:00Z"}
-	_, _, _ = RecordFindingTransition(loaded, dirVer, FindingInput{ProjectID: "proj", Event: "pr_merged", RecordedAt: "2026-12-11T12:00:00Z", Finding: ref})
-	for i := range 20 {
-		_, _, _ = RecordJudgeScores(loaded, dirVer, JudgeInput{
-			ProjectID: "proj", RootThreadID: fmt.Sprintf("p-%d", i), RunID: "r1", Status: "completed",
-			RecordedAt: "2026-12-11T13:00:00Z", TaskFinishedAt: "2026-12-11T13:00:00Z",
-			Judgments: map[string]JudgeScoreItem{"efficiency": {Label: "mostly_efficient", Category: "pass"}},
-		}, "rev", "drv", "mdl")
-	}
-	verRef := LedgerFinding{Category: "cause", RefType: "pr", RefURL: ref.RefURL}
+	prURL55 := "https://example.invalid/org/repo/pull/55"
+	seedPostMergeFixture(t, loaded, dirVer, prURL55, "p", 20)
+	verRef := LedgerFinding{Category: "cause", RefType: "pr", RefURL: prURL55}
 	if _, _, err := RecordFindingTransition(loaded, dirVer, FindingInput{ProjectID: "proj", Event: "verification_completed", RecordedAt: "2026-12-11T14:00:00Z", Finding: verRef}); err != nil {
 		t.Fatal(err)
 	}
@@ -4167,21 +4269,9 @@ func TestRound17FinalRegressions(t *testing.T) {
 
 	{
 		dir := t.TempDir()
-		_, _, _ = RecordJudgeScores(loaded, dir, JudgeInput{
-			ProjectID: "proj", RootThreadID: "seed", RunID: "r1", Status: "completed",
-			RecordedAt: "2026-12-11T10:00:00Z", TaskFinishedAt: "2026-12-11T10:00:00Z",
-			Judgments: map[string]JudgeScoreItem{"efficiency": {Label: "mostly_inefficient", Category: "cause"}},
-		}, "rev", "drv", "mdl")
-		ref := LedgerFinding{Category: "cause", RefType: "pr", RefURL: "https://example.invalid/org/repo/pull/77", MergedAt: "2026-12-11T12:00:00Z"}
-		_, _, _ = RecordFindingTransition(loaded, dir, FindingInput{ProjectID: "proj", Event: "pr_merged", RecordedAt: "2026-12-11T12:00:00Z", Finding: ref})
-		for i := range 20 {
-			_, _, _ = RecordJudgeScores(loaded, dir, JudgeInput{
-				ProjectID: "proj", RootThreadID: fmt.Sprintf("ok-%d", i), RunID: "r1", Status: "completed",
-				RecordedAt: "2026-12-11T13:00:00Z", TaskFinishedAt: "2026-12-11T13:00:00Z",
-				Judgments: map[string]JudgeScoreItem{"efficiency": {Label: "mostly_efficient", Category: "pass"}},
-			}, "rev", "drv", "mdl")
-		}
-		verRef := LedgerFinding{Category: "cause", RefType: "pr", RefURL: ref.RefURL}
+		prURL77 := "https://example.invalid/org/repo/pull/77"
+		seedPostMergeFixture(t, loaded, dir, prURL77, "ok", 20)
+		verRef := LedgerFinding{Category: "cause", RefType: "pr", RefURL: prURL77}
 		if _, _, err := RecordFindingTransition(loaded, dir, FindingInput{ProjectID: "proj", Event: "verification_completed", RecordedAt: "2026-12-11T14:00:00Z", Finding: verRef}); err != nil {
 			t.Fatal(err)
 		}
@@ -4571,21 +4661,9 @@ func TestRound18FinalRegressions(t *testing.T) {
 
 	{
 		dir := t.TempDir()
-		_, _, _ = RecordJudgeScores(loaded, dir, JudgeInput{
-			ProjectID: "proj", RootThreadID: "seed", RunID: "r1", Status: "completed",
-			RecordedAt: "2026-12-11T10:00:00Z", TaskFinishedAt: "2026-12-11T10:00:00Z",
-			Judgments: map[string]JudgeScoreItem{"efficiency": {Label: "mostly_inefficient", Category: "cause"}},
-		}, "rev", "drv", "mdl")
-		ref := LedgerFinding{Category: "cause", RefType: "pr", RefURL: "https://example.invalid/org/repo/pull/88", MergedAt: "2026-12-11T12:00:00Z"}
-		_, _, _ = RecordFindingTransition(loaded, dir, FindingInput{ProjectID: "proj", Event: "pr_merged", RecordedAt: "2026-12-11T12:00:00Z", Finding: ref})
-		for i := range 20 {
-			_, _, _ = RecordJudgeScores(loaded, dir, JudgeInput{
-				ProjectID: "proj", RootThreadID: fmt.Sprintf("clean-%d", i), RunID: "r1", Status: "completed",
-				RecordedAt: "2026-12-11T13:00:00Z", TaskFinishedAt: "2026-12-11T13:00:00Z",
-				Judgments: map[string]JudgeScoreItem{"efficiency": {Label: "mostly_efficient", Category: "pass"}},
-			}, "rev", "drv", "mdl")
-		}
-		verRef := LedgerFinding{Category: "cause", RefType: "pr", RefURL: ref.RefURL}
+		prURL88 := "https://example.invalid/org/repo/pull/88"
+		seedPostMergeFixture(t, loaded, dir, prURL88, "clean", 20)
+		verRef := LedgerFinding{Category: "cause", RefType: "pr", RefURL: prURL88}
 		if _, _, err := RecordFindingTransition(loaded, dir, FindingInput{ProjectID: "proj", Event: "verification_completed", RecordedAt: "2026-12-11T14:00:00Z", Finding: verRef}); err != nil {
 			t.Fatal(err)
 		}
@@ -4956,31 +5034,23 @@ func TestRound19FinalRegressions(t *testing.T) {
 		}
 
 		dirVer := t.TempDir()
-		_, _, _ = RecordJudgeScores(loaded, dirVer, JudgeInput{
-			ProjectID: "proj", RootThreadID: "seed", RunID: "r1", Status: "completed",
-			RecordedAt: "2026-12-11T10:00:00Z", TaskFinishedAt: "2026-12-11T10:00:00Z",
-			Judgments: map[string]JudgeScoreItem{"efficiency": {Label: "mostly_inefficient", Category: "cause"}},
-		}, "rev", "drv", "mdl")
-		ref := LedgerFinding{Category: "cause", RefType: "pr", RefURL: "https://example.invalid/org/repo/pull/99", MergedAt: "2026-12-11T12:00:00Z"}
-		_, _, _ = RecordFindingTransition(loaded, dirVer, FindingInput{ProjectID: "proj", Event: "pr_merged", RecordedAt: "2026-12-11T12:00:00Z", Finding: ref})
-		for i := range 19 {
-			_, _, _ = RecordJudgeScores(loaded, dirVer, JudgeInput{
-				ProjectID: "proj", RootThreadID: fmt.Sprintf("pm-%d", i), RunID: "r1", Status: "completed",
-				RecordedAt: "2026-12-11T13:00:00Z", TaskFinishedAt: "2026-12-11T13:00:00Z",
-				Judgments: map[string]JudgeScoreItem{"efficiency": {Label: "mostly_efficient", Category: "pass"}},
-			}, "rev", "drv", "mdl")
-		}
-		_, _, _ = RecordJudgeScores(loaded, dirVer, JudgeInput{
+		prURL99 := "https://example.invalid/org/repo/pull/99"
+		seedPostMergeFixture(t, loaded, dirVer, prURL99, "pm", 19)
+		if _, _, err := RecordJudgeScores(loaded, dirVer, JudgeInput{
 			ProjectID: "proj", RootThreadID: "pm-dismissed", RunID: "r1", Status: "completed",
 			RecordedAt: "2026-12-11T13:30:00Z", TaskFinishedAt: "2026-12-11T13:30:00Z",
 			Judgments: map[string]JudgeScoreItem{"efficiency": {Label: "mostly_efficient", Category: "pass"}},
-		}, "rev", "drv", "mdl")
-		_, _, _ = RecordJudgeScores(loaded, dirVer, JudgeInput{
+		}, "rev", "drv", "mdl"); err != nil {
+			t.Fatal(err)
+		}
+		if _, _, err := RecordJudgeScores(loaded, dirVer, JudgeInput{
 			ProjectID: "proj", RootThreadID: "pm-dismissed", RunID: "r1", Status: "completed", DismissReason: "excluded_self_improvement",
-		}, "rev", "drv", "mdl")
-		verRef := LedgerFinding{Category: "cause", RefType: "pr", RefURL: ref.RefURL}
-		if _, _, err := RecordFindingTransition(loaded, dirVer, FindingInput{ProjectID: "proj", Event: "verification_completed", RecordedAt: "2026-12-11T14:00:00Z", Finding: verRef}); err == nil {
-			t.Fatalf("P2-02b dismissed partial task must NOT count toward 20-task verification window")
+		}, "rev", "drv", "mdl"); err != nil {
+			t.Fatal(err)
+		}
+		verRef := LedgerFinding{Category: "cause", RefType: "pr", RefURL: prURL99}
+		if _, _, err := RecordFindingTransition(loaded, dirVer, FindingInput{ProjectID: "proj", Event: "verification_completed", RecordedAt: "2026-12-11T14:00:00Z", Finding: verRef}); err == nil || !strings.Contains(err.Error(), "19/20") {
+			t.Fatalf("P2-02b dismissed partial task must NOT count toward 20-task verification window (want 19/20): got %v", err)
 		}
 	}
 
@@ -6425,59 +6495,7 @@ func TestRound23FinalRegressions(t *testing.T) {
 			"shell_line_cont_split":  "tool --pass\\\nword " + canary,
 			"shell_line_cont_spaced": "tool --password \\\n" + canary,
 		}
-		for name, payload := range yamlPayloads {
-			dirSR := t.TempDir()
-			if _, _, serr := RecordJudgeScores(loaded, dirSR, JudgeInput{
-				ProjectID: "proj", RootThreadID: "th-" + name, RunID: "r1", Status: "completed",
-				RecordedAt: "2026-12-11T10:00:00Z", TaskFinishedAt: "2026-12-11T10:00:00Z",
-				Judgments: map[string]JudgeScoreItem{"efficiency": {Label: "highly_efficient", Category: "pass", Summary: payload}},
-			}, "rev", "drv", "mdl"); serr == nil {
-				t.Fatalf("R22 P1-01/02 score-record accepted %s", name)
-			}
-			selRows := []T3ThreadSummary{{ThreadID: "th-" + name, ProjectID: "proj", LatestRunID: "r1", Status: "completed", Title: payload, LastRunCompletedAt: "2026-12-11T10:00:00Z"}}
-			selRes, selErr := SelectCandidates(loaded, LedgerStateV2{}, T3ThreadListInput{ProjectID: "proj", Threads: &selRows}, "proj", "")
-			if selErr == nil && (len(selRes.Selected) == 0 || strings.Contains(selRes.Selected[0].Title, canary)) {
-				t.Fatalf("R22 P1-01/02 select-candidates leaked %s in title: %+v", name, selRes)
-			}
-			badRows := []T3ThreadSummary{{ThreadID: "th-" + name, ProjectID: "proj", LatestRunID: "r1", Status: payload, LastRunCompletedAt: "2026-12-11T10:00:00Z"}}
-			if _, berr := SelectCandidates(loaded, LedgerStateV2{}, T3ThreadListInput{ProjectID: "proj", Threads: &badRows}, "proj", ""); berr == nil {
-				t.Fatalf("R22 P1-01/02 select-candidates accepted %s in metadata field", name)
-			}
-			baseVR, _ := json.Marshal(map[string]any{
-				"schemaVersion": "0.1", "stage": "measure", "status": "completed",
-				"factoryDigest": loaded.Digest, "newTasksScored": 0, "gateTriggered": false, "proposalAllowed": false,
-				"summary": "clean baseline summary", "artifacts": []string{}, "metrics": map[string]any{},
-			})
-			var vrBaseOut bytes.Buffer
-			if berr := run([]string{"validate-result", "--repo", repo, "--input", "-"}, bytes.NewReader(baseVR), &vrBaseOut); berr != nil {
-				t.Fatalf("R22/R23 validate-result baseline must pass schema validation: %v", berr)
-			}
-			vrJSON, _ := json.Marshal(map[string]any{
-				"schemaVersion": "0.1", "stage": "measure", "status": "completed",
-				"factoryDigest": loaded.Digest, "newTasksScored": 0, "gateTriggered": false, "proposalAllowed": false,
-				"summary": payload, "artifacts": []string{}, "metrics": map[string]any{},
-			})
-			var vrOut bytes.Buffer
-			if verr := run([]string{"validate-result", "--repo", repo, "--input", "-"}, bytes.NewReader(vrJSON), &vrOut); verr == nil || !strings.Contains(verr.Error(), "payload rejected:") {
-				t.Fatalf("R22 P1-01/02 validate-result did not reject %s with credential error: %v", name, verr)
-			}
-			dirMig := t.TempDir()
-			v1Line, _ := json.Marshal(map[string]any{
-				"threadId": "v1-" + name, "timestamp": "2026-12-11T09:00:00Z",
-				"efficiency":  map[string]any{"score": 1.0, "label": "highly_efficient", "category": "pass", "reason": payload},
-				"testQuality": map[string]any{"score": 1.0, "label": "well_tested", "category": "pass"},
-			})
-			_ = os.WriteFile(filepath.Join(dirMig, v1ScoresName), append(v1Line, '\n'), 0o600)
-			if _, merr := MigrateV1Ledger(loaded, dirMig, "proj", false); merr == nil || !strings.Contains(merr.Error(), "payload rejected:") {
-				t.Fatalf("R22 P1-01/02 migrate-v1 did not reject %s with secret error: %v", name, merr)
-			}
-			entries, _ := os.ReadDir(dirMig)
-			for _, ent := range entries {
-				if strings.Contains(ent.Name(), "backup") {
-					t.Fatalf("R22 P1-01/02 migrate-v1 created backup despite rejected %s: %s", name, ent.Name())
-				}
-			}
-		}
+		assertSecretPayloadsRejected(t, repo, loaded, "R22 P1-01/02", canary, yamlPayloads, false, true)
 	}
 
 	{
@@ -7004,16 +7022,6 @@ func TestRound24FinalRegressions(t *testing.T) {
 	canary := "R24SYNTHCANARY847261"
 
 	{
-		baseVR, _ := json.Marshal(map[string]any{
-			"schemaVersion": "0.1", "stage": "measure", "status": "completed",
-			"factoryDigest": loaded.Digest, "newTasksScored": 0, "gateTriggered": false, "proposalAllowed": false,
-			"summary": "clean baseline summary", "artifacts": []string{}, "metrics": map[string]any{},
-		})
-		var baseOut bytes.Buffer
-		if berr := run([]string{"validate-result", "--repo", repo, "--input", "-"}, bytes.NewReader(baseVR), &baseOut); berr != nil {
-			t.Fatalf("R23 P2-06 clean validate-result baseline failed: %v", berr)
-		}
-
 		payloads := map[string]string{
 			"blockquote_yaml_seq":     "> - tool\n> - --password\n> - " + canary,
 			"blockquote_dash_seq":     "> -\n>   tool\n> -\n>   --password\n> -\n>   " + canary,
@@ -7030,46 +7038,7 @@ func TestRound24FinalRegressions(t *testing.T) {
 			"empty_quote_env_assign":  "password=''" + canary,
 			"empty_quote_bearer":      "Bearer ''" + canary,
 		}
-		for name, payload := range payloads {
-			dirSR := t.TempDir()
-			if _, _, serr := RecordJudgeScores(loaded, dirSR, JudgeInput{
-				ProjectID: "proj", RootThreadID: "th-" + name, RunID: "r1", Status: "completed",
-				RecordedAt: "2026-12-11T10:00:00Z", TaskFinishedAt: "2026-12-11T10:00:00Z",
-				Judgments: map[string]JudgeScoreItem{"efficiency": {Label: "highly_efficient", Category: "pass", Summary: payload}},
-			}, "rev", "drv", "mdl"); serr == nil || !strings.Contains(serr.Error(), "payload rejected:") {
-				t.Fatalf("R23 P1-01/02 score-record failed to reject %s with credential error: %v", name, serr)
-			}
-			selRows := []T3ThreadSummary{{ThreadID: "th-" + name, ProjectID: "proj", LatestRunID: "r1", Status: "completed", Title: payload, LastRunCompletedAt: "2026-12-11T10:00:00Z"}}
-			selRes, selErr := SelectCandidates(loaded, LedgerStateV2{}, T3ThreadListInput{ProjectID: "proj", Threads: &selRows}, "proj", "")
-			if selErr == nil && (len(selRes.Selected) == 0 || strings.Contains(selRes.Selected[0].Title, canary)) {
-				t.Fatalf("R23 P1-01/02 select-candidates leaked %s in title: %+v", name, selRes)
-			}
-			vrJSON, _ := json.Marshal(map[string]any{
-				"schemaVersion": "0.1", "stage": "measure", "status": "completed",
-				"factoryDigest": loaded.Digest, "newTasksScored": 0, "gateTriggered": false, "proposalAllowed": false,
-				"summary": payload, "artifacts": []string{}, "metrics": map[string]any{},
-			})
-			var vrOut bytes.Buffer
-			if verr := run([]string{"validate-result", "--repo", repo, "--input", "-"}, bytes.NewReader(vrJSON), &vrOut); verr == nil || !strings.Contains(verr.Error(), "payload rejected:") {
-				t.Fatalf("R23 P1-01/02 validate-result failed to reject %s with credential error: %v", name, verr)
-			}
-			dirMig := t.TempDir()
-			v1Line, _ := json.Marshal(map[string]any{
-				"threadId": "v1-" + name, "timestamp": "2026-12-11T09:00:00Z",
-				"efficiency":  map[string]any{"score": 1.0, "label": "highly_efficient", "category": "pass", "reason": payload},
-				"testQuality": map[string]any{"score": 1.0, "label": "well_tested", "category": "pass"},
-			})
-			_ = os.WriteFile(filepath.Join(dirMig, v1ScoresName), append(v1Line, '\n'), 0o600)
-			if _, merr := MigrateV1Ledger(loaded, dirMig, "proj", false); merr == nil || !strings.Contains(merr.Error(), "payload rejected:") {
-				t.Fatalf("R23 P1-01/02 migrate-v1 failed to reject %s with credential error: %v", name, merr)
-			}
-			entries, _ := os.ReadDir(dirMig)
-			for _, ent := range entries {
-				if strings.Contains(ent.Name(), "backup") {
-					t.Fatalf("R23 P1-01/02 migrate-v1 leaked backup on %s: %s", name, ent.Name())
-				}
-			}
-		}
+		assertSecretPayloadsRejected(t, repo, loaded, "R23 P1-01/02", canary, payloads, true, false)
 		for _, safe := range []string{
 			"tool --pa'ss'word ***",
 			"tool --pa'ss'word=${TOKEN}",
@@ -7427,16 +7396,6 @@ func TestRound25FinalRegressions(t *testing.T) {
 	canary := "R25SYNTHCANARY629104"
 
 	{
-		baseVR, _ := json.Marshal(map[string]any{
-			"schemaVersion": "0.1", "stage": "measure", "status": "completed",
-			"factoryDigest": loaded.Digest, "newTasksScored": 0, "gateTriggered": false, "proposalAllowed": false,
-			"summary": "clean baseline summary", "artifacts": []string{}, "metrics": map[string]any{},
-		})
-		var baseOut bytes.Buffer
-		if berr := run([]string{"validate-result", "--repo", repo, "--input", "-"}, bytes.NewReader(baseVR), &baseOut); berr != nil {
-			t.Fatalf("R24 clean validate-result baseline failed: %v", berr)
-		}
-
 		payloads := map[string]string{
 			"md_quote_explicit_map":     "note\n\n> ? password\n> : " + canary + "\n\nend",
 			"md_quote_folded_scalar":    "note\n\n> tool\n> --password\n> " + canary + "\n\nend",
@@ -7467,46 +7426,7 @@ func TestRound25FinalRegressions(t *testing.T) {
 			"kv_empty_quote_splice":     `password: ***""` + canary,
 			"json_glued_suffix":         `{"Authorization": "Bearer '${TOKEN}'` + canary + `"}`,
 		}
-		for name, payload := range payloads {
-			dirSR := t.TempDir()
-			if _, _, serr := RecordJudgeScores(loaded, dirSR, JudgeInput{
-				ProjectID: "proj", RootThreadID: "th-" + name, RunID: "r1", Status: "completed",
-				RecordedAt: "2026-12-11T10:00:00Z", TaskFinishedAt: "2026-12-11T10:00:00Z",
-				Judgments: map[string]JudgeScoreItem{"efficiency": {Label: "highly_efficient", Category: "pass", Summary: payload}},
-			}, "rev", "drv", "mdl"); serr == nil || !strings.Contains(serr.Error(), "payload rejected:") {
-				t.Fatalf("R24 P1-01..04 score-record did not reject %s with credential error: %v", name, serr)
-			}
-			selRows := []T3ThreadSummary{{ThreadID: "th-" + name, ProjectID: "proj", LatestRunID: "r1", Status: "completed", Title: payload, LastRunCompletedAt: "2026-12-11T10:00:00Z"}}
-			selRes, selErr := SelectCandidates(loaded, LedgerStateV2{}, T3ThreadListInput{ProjectID: "proj", Threads: &selRows}, "proj", "")
-			if selErr == nil && (len(selRes.Selected) == 0 || strings.Contains(selRes.Selected[0].Title, canary)) {
-				t.Fatalf("R24 P1-01..04 select-candidates leaked %s in title: %+v", name, selRes)
-			}
-			vrJSON, _ := json.Marshal(map[string]any{
-				"schemaVersion": "0.1", "stage": "measure", "status": "completed",
-				"factoryDigest": loaded.Digest, "newTasksScored": 0, "gateTriggered": false, "proposalAllowed": false,
-				"summary": payload, "artifacts": []string{}, "metrics": map[string]any{},
-			})
-			var vrOut bytes.Buffer
-			if verr := run([]string{"validate-result", "--repo", repo, "--input", "-"}, bytes.NewReader(vrJSON), &vrOut); verr == nil || !strings.Contains(verr.Error(), "payload rejected:") {
-				t.Fatalf("R24 P1-01..04 validate-result did not reject %s with credential error: %v", name, verr)
-			}
-			dirMig := t.TempDir()
-			v1Line, _ := json.Marshal(map[string]any{
-				"threadId": "v1-" + name, "timestamp": "2026-12-11T09:00:00Z",
-				"efficiency":  map[string]any{"score": 1.0, "label": "highly_efficient", "category": "pass", "reason": payload},
-				"testQuality": map[string]any{"score": 1.0, "label": "well_tested", "category": "pass"},
-			})
-			_ = os.WriteFile(filepath.Join(dirMig, v1ScoresName), append(v1Line, '\n'), 0o600)
-			if _, merr := MigrateV1Ledger(loaded, dirMig, "proj", false); merr == nil || !strings.Contains(merr.Error(), "payload rejected:") {
-				t.Fatalf("R24 P1-01..04 migrate-v1 did not reject %s with credential error: %v", name, merr)
-			}
-			entries, _ := os.ReadDir(dirMig)
-			for _, ent := range entries {
-				if strings.Contains(ent.Name(), "backup") {
-					t.Fatalf("R24 P1-01..04 migrate-v1 created backup despite rejected %s: %s", name, ent.Name())
-				}
-			}
-		}
+		assertSecretPayloadsRejected(t, repo, loaded, "R24 P1-01..04", canary, payloads, true, false)
 		for _, safe := range []string{
 			`gh auth login --with-token < token.txt`,
 			`tool --password <secret>`,
@@ -7927,46 +7847,7 @@ func TestRound26FinalRegressions(t *testing.T) {
 			"p104_kv_unclosed_quote":     `password: "` + canary,
 			"p104_bearer_unclosed_stars": `Authorization: Bearer "***`,
 		}
-		for name, payload := range payloads {
-			dirSR := t.TempDir()
-			if _, _, serr := RecordJudgeScores(loaded, dirSR, JudgeInput{
-				ProjectID: "proj", RootThreadID: "th-" + name, RunID: "r1", Status: "completed",
-				RecordedAt: "2026-12-11T10:00:00Z", TaskFinishedAt: "2026-12-11T10:00:00Z",
-				Judgments: map[string]JudgeScoreItem{"efficiency": {Label: "highly_efficient", Category: "pass", Summary: payload}},
-			}, "rev", "drv", "mdl"); serr == nil || !strings.Contains(serr.Error(), "payload rejected:") {
-				t.Fatalf("R25 %s score-record must reject with credential error: %v", name, serr)
-			}
-			selRows := []T3ThreadSummary{{ThreadID: "th-" + name, ProjectID: "proj", LatestRunID: "r1", Status: "completed", Title: payload, LastRunCompletedAt: "2026-12-11T10:00:00Z"}}
-			selRes, selErr := SelectCandidates(loaded, LedgerStateV2{}, T3ThreadListInput{ProjectID: "proj", Threads: &selRows}, "proj", "")
-			if selErr == nil && (len(selRes.Selected) == 0 || strings.Contains(selRes.Selected[0].Title, canary)) {
-				t.Fatalf("R25 %s select-candidates leaked canary: %+v", name, selRes)
-			}
-			vrJSON, _ := json.Marshal(map[string]any{
-				"schemaVersion": "0.1", "stage": "measure", "status": "completed",
-				"factoryDigest": loaded.Digest, "newTasksScored": 0, "gateTriggered": false, "proposalAllowed": false,
-				"summary": payload, "artifacts": []string{}, "metrics": map[string]any{},
-			})
-			var vrOut bytes.Buffer
-			if verr := run([]string{"validate-result", "--repo", repo, "--input", "-"}, bytes.NewReader(vrJSON), &vrOut); verr == nil || !strings.Contains(verr.Error(), "payload rejected:") {
-				t.Fatalf("R25 %s validate-result must reject with credential error: %v", name, verr)
-			}
-			dirMig := t.TempDir()
-			v1Line, _ := json.Marshal(map[string]any{
-				"threadId": "v1-" + name, "timestamp": "2026-12-11T09:00:00Z",
-				"efficiency":  map[string]any{"score": 1.0, "label": "highly_efficient", "category": "pass", "reason": payload},
-				"testQuality": map[string]any{"score": 1.0, "label": "well_tested", "category": "pass"},
-			})
-			_ = os.WriteFile(filepath.Join(dirMig, v1ScoresName), append(v1Line, '\n'), 0o600)
-			if _, merr := MigrateV1Ledger(loaded, dirMig, "proj", false); merr == nil || !strings.Contains(merr.Error(), "payload rejected:") {
-				t.Fatalf("R25 %s migrate-v1 must reject with credential error: %v", name, merr)
-			}
-			entries, _ := os.ReadDir(dirMig)
-			for _, ent := range entries {
-				if strings.Contains(ent.Name(), "backup") {
-					t.Fatalf("R25 %s migrate-v1 created backup despite rejection: %s", name, ent.Name())
-				}
-			}
-		}
+		assertSecretPayloadsRejected(t, repo, loaded, "R25", canary, payloads, true, false)
 		var fortySafeQuotes strings.Builder
 		for i := range 40 {
 			fmt.Fprintf(&fortySafeQuotes, "> benign status %d\n\n", i)
@@ -8421,8 +8302,12 @@ func TestRound26FinalRegressions(t *testing.T) {
 		if _, err := MigrateV1Ledger(loaded, dirV1, "proj", false); err == nil {
 			t.Fatalf("R25 P2-06 migration must reject hard-linked V1 backup")
 		}
-		if st, err := os.Stat(v1Path); err != nil || st.Mode().Perm() != 0o640 {
-			t.Fatalf("R25 P2-06 original V1 file permissions must remain 0640, got %v (err=%v)", st.Mode().Perm(), err)
+		st, err := os.Stat(v1Path)
+		if err != nil {
+			t.Fatalf("R25 P2-06 stat original V1 file failed: %v", err)
+		}
+		if st.Mode().Perm() != 0o640 {
+			t.Fatalf("R25 P2-06 original V1 file permissions must remain 0640, got %04o", st.Mode().Perm())
 		}
 
 		outerDir := t.TempDir()
@@ -8441,8 +8326,14 @@ func TestRound26FinalRegressions(t *testing.T) {
 		}, "rev", "drv", "mdl"); err == nil {
 			t.Fatalf("R25 P2-06 score-record must reject hard-linked events-v2.jsonl")
 		}
-		extData, _ := os.ReadFile(extPath)
-		extSt, _ := os.Stat(extPath)
+		extData, err := os.ReadFile(extPath) //nolint:gosec // temp fixture file
+		if err != nil {
+			t.Fatalf("R25 P2-06 read external hard-linked file failed: %v", err)
+		}
+		extSt, err := os.Stat(extPath)
+		if err != nil {
+			t.Fatalf("R25 P2-06 stat external hard-linked file failed: %v", err)
+		}
 		if len(extData) != 0 || extSt.Mode().Perm() != 0o644 {
 			t.Fatalf("R25 P2-06 external hard-linked file must remain untouched (len=%d mode=%04o)", len(extData), extSt.Mode().Perm())
 		}
@@ -9075,11 +8966,7 @@ func TestRound28FinalRegressions(t *testing.T) {
 	}
 
 	{
-		secretPayloads := []struct {
-			name    string
-			payload string
-			marker  string
-		}{
+		secretPayloads := []cliSecretCase{
 			{"json-pgpassword", `{"PGPASSWORD":"PGPW_R28_SECRET"}`, "PGPW_R28_SECRET"},
 			{"json-dbpassword", `{"dbPassword":"DBPW_R28_SECRET"}`, "DBPW_R28_SECRET"},
 			{"json-apitoken", `{"apiToken":"APITOK_R28_SECRET"}`, "APITOK_R28_SECRET"},
@@ -9103,48 +8990,7 @@ func TestRound28FinalRegressions(t *testing.T) {
 			{"json-argv-bundled", `["curl","-su","alice:ARGV_BUNDLED_R28","https://example.invalid"]`, "ARGV_BUNDLED_R28"},
 			{"yaml-argv-short-u", "args:\n  - curl\n  - -u\n  - alice:YAML_ARGV_R28\n", "YAML_ARGV_R28"},
 		}
-		for _, tc := range secretPayloads {
-			inScore, _ := marshalJSONNoEscape(JudgeInput{
-				ProjectID: "proj", RootThreadID: "t-sec", RunID: "r1", Status: "completed",
-				RecordedAt: "2026-12-11T10:00:00Z", TaskFinishedAt: "2026-12-11T10:00:00Z",
-				Judgments: map[string]JudgeScoreItem{"efficiency": {Label: "highly_efficient", Category: "pass", Summary: tc.payload}},
-			})
-			var outScore bytes.Buffer
-			if err := run([]string{"score-record", "--repo", repoRootForTest(t), "--ledger-dir", t.TempDir(), "--judge-driver", "drv", "--judge-model", "mdl"}, bytes.NewReader(inScore), &outScore); err == nil || strings.Contains(err.Error(), tc.marker) {
-				t.Fatalf("R27 P1 score-record must reject %s without echoing marker: err=%v", tc.name, err)
-			}
-			inSel, _ := marshalJSONNoEscape(T3ThreadListInput{
-				ProjectID: "proj",
-				Threads: &[]T3ThreadSummary{{
-					ThreadID: "t-sel", ProjectID: "proj", LatestRunID: "r1", Status: "completed",
-					LastRunCompletedAt: "2026-12-11T10:00:00Z", Title: tc.payload,
-				}},
-			})
-			var outSel bytes.Buffer
-			if err := run([]string{"select-candidates", "--repo", repoRootForTest(t), "--ledger-dir", t.TempDir()}, bytes.NewReader(inSel), &outSel); err != nil {
-				t.Fatalf("R27 P1 select-candidates %s unexpected error: %v", tc.name, err)
-			}
-			if strings.Contains(outSel.String(), tc.marker) || !strings.Contains(outSel.String(), "[REDACTED: contained potential credential]") {
-				t.Fatalf("R27 P1 select-candidates must redact %s without echoing marker: %s", tc.name, outSel.String())
-			}
-			validMeasure := map[string]any{
-				"stage": "measure", "status": "completed", "next": "handoff",
-				"factoryDigest": loaded.Digest, "newTasksScored": 0, "gateTriggered": false, "proposalAllowed": false,
-				"summary": tc.payload,
-			}
-			inVal, _ := marshalJSONNoEscape(validMeasure)
-			var outVal bytes.Buffer
-			if err := run([]string{"validate-result", "--repo", repoRootForTest(t)}, bytes.NewReader(inVal), &outVal); err == nil || strings.Contains(err.Error(), tc.marker) || !strings.Contains(err.Error(), "payload rejected:") {
-				t.Fatalf("R27 P1 validate-result must reject %s with credential error (no echo): err=%v", tc.name, err)
-			}
-			dirMig := t.TempDir()
-			encReason, _ := json.Marshal(tc.payload)
-			v1Line := fmt.Sprintf(`{"timestamp":"2026-12-10T09:00:00Z","threadId":"v1-sec","efficiency":{"label":"highly_efficient","score":1,"category":"pass","reason":%s},"testQuality":{"label":"well_tested","score":1,"category":"pass"}}`+"\n", string(encReason))
-			_ = os.WriteFile(filepath.Join(dirMig, v1ScoresName), []byte(v1Line), 0o600)
-			if _, merr := MigrateV1Ledger(loaded, dirMig, "proj", false); merr == nil || strings.Contains(merr.Error(), tc.marker) {
-				t.Fatalf("R27 P1 migrate-v1 must reject %s without echoing marker: err=%v", tc.name, merr)
-			}
-		}
+		assertCLISecretPayloadsRejected(t, repoRootForTest(t), loaded, "R27 P1", "proj", "t-sec", "t-sel", "v1-sec", secretPayloads)
 
 		posCtrl, _ := marshalJSONNoEscape(map[string]any{
 			"stage": "measure", "status": "completed", "next": "handoff",
@@ -9566,9 +9412,7 @@ func TestRound29FinalRegressions(t *testing.T) {
 			t.Fatalf("R28 P3-01 positive control failed: %v", err)
 		}
 
-		cases := []struct {
-			name, payload, marker string
-		}{
+		cases := []cliSecretCase{
 			{"pg-leading-comma", `PGPASSWORD=,Q28Demo psql`, "Q28Demo"},
 			{"pg-leading-brace", `PGPASSWORD={Q28Demo} psql`, "Q28Demo"},
 			{"pg-leading-rbrace", `PGPASSWORD=}Q28Demo psql`, "Q28Demo"},
@@ -9585,47 +9429,7 @@ func TestRound29FinalRegressions(t *testing.T) {
 			{"curl-argv-bundled-attached", `["curl","-sSualice:Q28Demo"]`, "Q28Demo"},
 			{"curl-argv-4u-numeric", `["curl","-4u","1234:987654"]`, "987654"},
 		}
-		for _, tc := range cases {
-			inScore, _ := marshalJSONNoEscape(JudgeInput{
-				ProjectID: "p", RootThreadID: "t", RunID: "r", Status: "completed",
-				RecordedAt: "2026-12-11T10:00:00Z", TaskFinishedAt: "2026-12-11T10:00:00Z",
-				Judgments: map[string]JudgeScoreItem{"efficiency": {Label: "highly_efficient", Category: "pass", Summary: tc.payload}},
-			})
-			var outScore bytes.Buffer
-			if err := run([]string{"score-record", "--repo", repoRootForTest(t), "--ledger-dir", t.TempDir(), "--judge-driver", "drv", "--judge-model", "mdl"}, bytes.NewReader(inScore), &outScore); err == nil || strings.Contains(err.Error(), tc.marker) {
-				t.Fatalf("R28 P1 score-record must reject %s without echo: err=%v", tc.name, err)
-			}
-			inSel, _ := marshalJSONNoEscape(T3ThreadListInput{
-				ProjectID: "p",
-				Threads: &[]T3ThreadSummary{{
-					ThreadID: "t", ProjectID: "p", LatestRunID: "r", Status: "completed",
-					FirstMessageID: "ordinary", LastRunCompletedAt: "2026-12-11T10:00:00Z", Title: tc.payload,
-				}},
-			})
-			var outSel bytes.Buffer
-			if err := run([]string{"select-candidates", "--repo", repoRootForTest(t), "--ledger-dir", t.TempDir()}, bytes.NewReader(inSel), &outSel); err != nil {
-				t.Fatalf("R28 P1 select-candidates %s err=%v", tc.name, err)
-			}
-			if strings.Contains(outSel.String(), tc.marker) || !strings.Contains(outSel.String(), "[REDACTED: contained potential credential]") {
-				t.Fatalf("R28 P1 select-candidates must redact %s: %s", tc.name, outSel.String())
-			}
-			inVal, _ := marshalJSONNoEscape(map[string]any{
-				"stage": "measure", "status": "completed", "next": "handoff",
-				"factoryDigest": loaded.Digest, "newTasksScored": 0, "gateTriggered": false, "proposalAllowed": false,
-				"summary": tc.payload,
-			})
-			var outVal bytes.Buffer
-			if err := run([]string{"validate-result", "--repo", repoRootForTest(t)}, bytes.NewReader(inVal), &outVal); err == nil || strings.Contains(err.Error(), tc.marker) || !strings.Contains(err.Error(), "payload rejected:") {
-				t.Fatalf("R28 P1 validate-result must reject %s with credential error: err=%v", tc.name, err)
-			}
-			dirMig := t.TempDir()
-			encReason, _ := json.Marshal(tc.payload)
-			v1Line := fmt.Sprintf(`{"timestamp":"2026-12-10T09:00:00Z","threadId":"v1","efficiency":{"label":"highly_efficient","score":1,"category":"pass","reason":%s},"testQuality":{"label":"well_tested","score":1,"category":"pass"}}`+"\n", string(encReason))
-			_ = os.WriteFile(filepath.Join(dirMig, v1ScoresName), []byte(v1Line), 0o600)
-			if _, merr := MigrateV1Ledger(loaded, dirMig, "p", false); merr == nil || strings.Contains(merr.Error(), tc.marker) {
-				t.Fatalf("R28 P1 migrate-v1 must reject %s without echo: err=%v", tc.name, merr)
-			}
-		}
+		assertCLISecretPayloadsRejected(t, repoRootForTest(t), loaded, "R28 P1", "p", "t", "t", "v1", cases)
 
 		basePrefix := fmt.Sprintf(`{"stage":"measure","status":"completed","next":"handoff","factoryDigest":%q,"newTasksScored":0,"gateTriggered":false,"proposalAllowed":false,"summary":"ok","artifacts":`, loaded.Digest)
 		for _, art := range []string{
@@ -10323,5 +10127,119 @@ func TestValidateResultReviewContract(t *testing.T) {
 		if tc.wantErr != "" && !strings.Contains(err.Error(), tc.wantErr) {
 			t.Fatalf("%s error = %q, want substring %q", tc.name, err.Error(), tc.wantErr)
 		}
+	}
+}
+
+func TestReopenAfterMergedAndSecondPRConsistency(t *testing.T) {
+	t.Parallel()
+	loaded, err := LoadAndValidateFactory(repoRootForTest(t))
+	if err != nil {
+		t.Fatal(err)
+	}
+	pr1 := "https://example.invalid/org/repo/pull/101"
+	pr2 := "https://example.invalid/org/repo/pull/102"
+
+	for _, pr2Mode := range []string{"open", "merged"} {
+		t.Run("pr2-"+pr2Mode, func(t *testing.T) {
+			dir := t.TempDir()
+			seedPostMergeFixture(t, loaded, dir, pr1, "post", 20)
+			if pr2Mode == "open" {
+				if _, _, err := RecordFindingTransition(loaded, dir, FindingInput{
+					ProjectID: "proj", Event: "pr_opened", RecordedAt: "2026-12-11T13:10:00Z",
+					Finding: LedgerFinding{Category: "cause", RefType: "pr", RefURL: pr2},
+				}); err != nil {
+					t.Fatal(err)
+				}
+			} else {
+				if _, _, err := RecordFindingTransition(loaded, dir, FindingInput{
+					ProjectID: "proj", Event: "pr_merged", RecordedAt: "2026-12-11T13:10:00Z",
+					Finding: LedgerFinding{Category: "cause", RefType: "pr", RefURL: pr2, MergedAt: "2026-12-11T13:10:00Z"},
+				}); err != nil {
+					t.Fatal(err)
+				}
+				for i := range 20 {
+					if _, _, err := RecordJudgeScores(loaded, dir, JudgeInput{
+						ProjectID: "proj", RootThreadID: fmt.Sprintf("post2-%d", i), RunID: "r1", Status: "completed",
+						RecordedAt: "2026-12-11T13:20:00Z", TaskFinishedAt: "2026-12-11T13:20:00Z",
+						Judgments: map[string]JudgeScoreItem{"efficiency": {Label: "mostly_efficient", Category: "pass"}},
+					}, "rev", "drv", "mdl"); err != nil {
+						t.Fatal(err)
+					}
+				}
+			}
+			_, stReopen, err := RecordFindingTransition(loaded, dir, FindingInput{
+				ProjectID: "proj", Event: "finding_reopened", RecordedAt: "2026-12-11T13:30:00Z",
+				Finding: LedgerFinding{Category: "cause"},
+			})
+			if err != nil {
+				t.Fatalf("empty-ref finding_reopened failed: %v", err)
+			}
+			if stReopen.Findings["cause"].Status != "reopened" || stReopen.Findings["cause"].ActiveRefURL != "" {
+				t.Fatalf("expected reopened with empty activeRefUrl, got %+v", stReopen.Findings["cause"])
+			}
+
+			if _, _, err := RecordFindingTransition(loaded, dir, FindingInput{
+				ProjectID: "proj", Event: "finding_reopened", RecordedAt: "2026-12-11T13:40:00Z",
+				Finding: LedgerFinding{Category: "cause"},
+			}); err == nil {
+				t.Fatalf("second empty-ref finding_reopened must be rejected")
+			}
+			for _, verRef := range []LedgerFinding{
+				{Category: "cause"},
+				{Category: "cause", RefType: "pr", RefURL: pr1},
+			} {
+				if _, _, err := RecordFindingTransition(loaded, dir, FindingInput{
+					ProjectID: "proj", Event: "verification_completed", RecordedAt: "2026-12-11T14:00:00Z", Finding: verRef,
+				}); err == nil {
+					t.Fatalf("verification_completed (%+v) must be rejected after reopen", verRef)
+				}
+			}
+
+			baseEvs, baseCorr, err := readLedgerEvents(dir, loaded)
+			if err != nil || baseCorr != 0 {
+				t.Fatalf("baseline replay failed: err=%v corr=%d", err, baseCorr)
+			}
+			origRaw, err := os.ReadFile(filepath.Join(dir, eventsV2Name)) //nolint:gosec // temp ledger fixture
+			if err != nil {
+				t.Fatal(err)
+			}
+			for _, bad := range []struct {
+				name string
+				ev   LedgerEvent
+			}{
+				{"second-empty-reopen", LedgerEvent{
+					SchemaVersion: 2, Event: "finding_reopened", EventID: "evt-b0104-reopen-2",
+					RecordedAt: "2026-12-11T13:40:00Z", ProjectID: "proj", Source: "live",
+					Finding: &LedgerFinding{Categories: []string{"cause"}},
+				}},
+				{"verify-empty-ref", LedgerEvent{
+					SchemaVersion: 2, Event: "verification_completed", EventID: "evt-b0104-ver-empty",
+					RecordedAt: "2026-12-11T14:00:00Z", ProjectID: "proj", Source: "live",
+					Finding: &LedgerFinding{Categories: []string{"cause"}},
+				}},
+				{"verify-pr1-ref", LedgerEvent{
+					SchemaVersion: 2, Event: "verification_completed", EventID: "evt-b0104-ver-pr1",
+					RecordedAt: "2026-12-11T14:00:00Z", ProjectID: "proj", Source: "live",
+					Finding: &LedgerFinding{Categories: []string{"cause"}, RefType: "pr", RefURL: pr1},
+				}},
+			} {
+				dCopy := t.TempDir()
+				hb, err := marshalJSONNoEscape(bad.ev)
+				if err != nil {
+					t.Fatal(err)
+				}
+				if err := os.WriteFile(filepath.Join(dCopy, eventsV2Name), append(append([]byte{}, origRaw...), append(hb, '\n')...), 0o600); err != nil {
+					t.Fatal(err)
+				}
+				_, corr, rerr := readLedgerEvents(dCopy, loaded)
+				if rerr != nil || corr != 1 {
+					t.Fatalf("%s must fail replay integrity with corrupt=1: err=%v corr=%d", bad.name, rerr, corr)
+				}
+				stDirect := ComputeLedgerState(loaded, append(append([]LedgerEvent{}, baseEvs...), bad.ev), 0, "proj", nil)
+				if stDirect.Findings["cause"].Status != "reopened" || stDirect.Findings["cause"].LastTransitionAt != "2026-12-11T13:30:00Z" {
+					t.Fatalf("%s mutated ComputeLedgerState unexpectedly: %+v", bad.name, stDirect.Findings["cause"])
+				}
+			}
+		})
 	}
 }

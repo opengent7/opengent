@@ -740,9 +740,11 @@ func (r *resource) startInit(ctx context.Context, s *sandboxResponse, env map[st
 	if err := r.recheck(ctx, s); err != nil {
 		return err
 	}
-	initEnv := maps.Clone(env)
-	delete(initEnv, sandbox.TokenEnv)
-	cmd := map[string]any{"command": "/bin/sh", "args": []string{"-c", initScript}, "env": initEnv}
+	cmd := map[string]any{"command": "/bin/sh", "args": []string{"-c", initScript}}
+	if initEnv := maps.Clone(env); initEnv != nil {
+		delete(initEnv, sandbox.TokenEnv)
+		cmd["env"] = initEnv
+	}
 	if err := d.do(ctx, t, http.MethodPost, "/v2/sandboxes/sessions/"+url.PathEscape(sessionID)+"/cmd", nil, cmd, &started); err != nil {
 		return fmt.Errorf("vercel: start og-init: %w", err)
 	}

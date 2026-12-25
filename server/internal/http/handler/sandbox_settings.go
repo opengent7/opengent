@@ -44,13 +44,6 @@ func sandboxDriverSettingsDTO(v service.SandboxDriverSettingsView) gen.SandboxDr
 	}
 }
 
-func mapBoolChanges(in *map[string]bool) map[string]bool {
-	if in == nil {
-		return nil
-	}
-	return *in
-}
-
 func (a *API) GetSandboxDriverSettings(ctx context.Context, _ gen.GetSandboxDriverSettingsRequestObject) (gen.GetSandboxDriverSettingsResponseObject, error) {
 	v, err := a.Platform.GetSandboxDriverSettings(ctx)
 	if err != nil {
@@ -62,7 +55,7 @@ func (a *API) GetSandboxDriverSettings(ctx context.Context, _ gen.GetSandboxDriv
 func (a *API) UpdateSandboxDriverSettings(ctx context.Context, req gen.UpdateSandboxDriverSettingsRequestObject) (gen.UpdateSandboxDriverSettingsResponseObject, error) {
 	v, err := requireBody(req.Body, func(b *gen.UpdateSandboxDriverSettingsJSONRequestBody) (service.SandboxDriverSettingsView, error) {
 		return a.Platform.UpdateSandboxDriverSettings(ctx, domain.SandboxDriverSettings{
-			Hidden: strs(b.HiddenDrivers), ExtensionChanges: mapBoolChanges(b.ExtensionChanges), IfRevision: b.IfRevision,
+			Hidden: strs(b.HiddenDrivers), ExtensionChanges: deref(b.ExtensionChanges), IfRevision: b.IfRevision,
 		})
 	})
 	if err != nil {

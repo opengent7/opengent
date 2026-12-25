@@ -47,6 +47,17 @@ func TestComputeSessionHashIsolationAndRotation(t *testing.T) {
 	}
 }
 
+func measureContextSegmentsForTest(proto wire.Protocol, body []byte) (systemBytes, toolsBytes, messagesBytes *int64) {
+	if len(body) == 0 {
+		return nil, nil, nil
+	}
+	obj, ok := wire.ParseTopLevelObject(body)
+	if !ok {
+		return nil, nil, nil
+	}
+	return measureContextSegmentsFromFields(proto, obj.Src, obj.Fields)
+}
+
 func TestMeasureContextSegmentsAcrossProtocols(t *testing.T) {
 	cases := []struct {
 		name     string
@@ -92,7 +103,7 @@ func TestMeasureContextSegmentsAcrossProtocols(t *testing.T) {
 
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
-			sys, tools, msg := measureContextSegments(tc.proto, []byte(tc.body))
+			sys, tools, msg := measureContextSegmentsForTest(tc.proto, []byte(tc.body))
 			if sys == nil || tools == nil || msg == nil {
 				t.Fatalf("expected non-nil counts, got sys=%v tools=%v msg=%v", sys, tools, msg)
 			}
@@ -108,13 +119,13 @@ func TestMeasureContextSegmentsAcrossProtocols(t *testing.T) {
 		})
 	}
 
-	sys, tools, msg := measureContextSegments(wire.Chat, []byte("not json"))
+	sys, tools, msg := measureContextSegmentsForTest(wire.Chat, []byte("not json"))
 	if sys != nil || tools != nil || msg != nil {
 		t.Fatalf("invalid JSON must return nil segment counts")
 	}
 
 	chatBody := `{"model":"gpt-4o","messages":[{"role":"system","content":"a, \"b\", [c]"},{"role":"developer","content":"d"},{"role":"user","content":"u"}]}`
-	csys, ctools, cmsg := measureContextSegments(wire.Chat, []byte(chatBody))
+	csys, ctools, cmsg := measureContextSegmentsForTest(wire.Chat, []byte(chatBody))
 	wantSys := int64(len(`{"role":"system","content":"a, \"b\", [c]"}`) + len(`{"role":"developer","content":"d"}`))
 	wantMsg := int64(len(`{"role":"user","content":"u"}`))
 	if csys == nil || *csys != wantSys || ctools == nil || *ctools != 0 || cmsg == nil || *cmsg != wantMsg {

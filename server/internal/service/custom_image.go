@@ -894,18 +894,8 @@ func (s *CustomImageService) ListBuilds(ctx context.Context, id string, pageSize
 func (s *CustomImageService) GetBuild(ctx context.Context, buildID string) (CustomImageBuildView, error) {
 	var out CustomImageBuildView
 	err := s.withAccess(ctx, func(q *sqlc.Queries, a imageAccess) error {
-		b, err := q.GetCustomImageBuild(ctx, sqlc.GetCustomImageBuildParams{TenantID: a.tenantID, ID: buildID})
+		b, err := s.loadManagedBuild(ctx, q, a, buildID)
 		if err != nil {
-			return notFoundOr(err, "custom image build")
-		}
-		img, err := s.loadImage(ctx, q, a, b.CustomImageID, false)
-		if err != nil {
-			if errs.From(err).Code == errs.CodeNotFound {
-				return errs.NotFound("custom image build")
-			}
-			return err
-		}
-		if err := a.canManage(img); err != nil {
 			return err
 		}
 		out, err = imageBuildView(b)

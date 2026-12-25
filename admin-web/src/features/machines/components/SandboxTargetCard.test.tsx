@@ -14,6 +14,75 @@ import {
 import { i18n } from "~/i18n";
 
 type Target = components["schemas"]["Target"];
+type SandboxConfig = NonNullable<Target["sandbox"]>;
+
+function makeSandboxTarget(
+  overrides: Partial<Omit<Target, "sandbox">> & {
+    sandbox?: Partial<Omit<SandboxConfig, "capabilities" | "limits">> & {
+      capabilities?: Partial<SandboxConfig["capabilities"]>;
+      limits?: Partial<SandboxConfig["limits"]>;
+    };
+  } = {},
+): Target {
+  const { sandbox: sb, ...rest } = overrides;
+  const { capabilities, limits, ...sbRest } = sb ?? {};
+  return {
+    id: "tgt_sb",
+    name: "sandbox",
+    type: "sandbox",
+    access_mode: "agent",
+    visibility: "tenant",
+    project_ids: [],
+    min_sandbox_level: "standard",
+    labels: {},
+    status: "ready",
+    nodes_total: 0,
+    nodes_ready: 0,
+    pool: false,
+    created_at: "2026-10-24T00:00:00Z",
+    ...rest,
+    sandbox: {
+      driver: "e2b",
+      hosting: "self-hosted",
+      endpoint: "http://10.0.0.5:3000",
+      region: "",
+      data_processor: "",
+      max_concurrency: 5,
+      running_instances: 0,
+      key_last4: "abcd",
+      egress_policy: "sandbox",
+      platform_entry: "direct",
+      relay_available: false,
+      instances_on_other_entry: 0,
+      platform_entry_migration: "keep_until_rebuild",
+      settings: { strict_account_checks: false, custom_images: true },
+      driver_offered: true,
+      platform_entry_editable: true,
+      relay_selectable: false,
+      options: {},
+      egress_mode: "tunnel",
+      egress_modes: ["tunnel"],
+      egress_pending: 0,
+      ...sbRest,
+      capabilities: {
+        persistence: "pause",
+        hibernate: "pause",
+        egress: "tunnel",
+        hosting: sbRest.hosting ?? "self-hosted",
+        user_isolation: true,
+        custom_image: true,
+        max_run_seconds: 0,
+        ...capabilities,
+      },
+      limits: {
+        max_cpu_millis: 0,
+        max_memory_bytes: 0,
+        max_disk_bytes: 0,
+        ...limits,
+      },
+    },
+  } as Target;
+}
 
 function wrap(node: ReactNode) {
   const client = new QueryClient({
@@ -136,49 +205,23 @@ it("shows the private platform address warning without failing the check", () =>
 });
 
 it("labels a stop-hibernating target with its cold start, limits and driver options", () => {
-  const target = {
+  const target = makeSandboxTarget({
     id: "tgt_vercel",
     name: "vercel",
-    type: "sandbox",
-    access_mode: "agent",
-    visibility: "tenant",
-    project_ids: [],
-    min_sandbox_level: "standard",
-    labels: {},
-    status: "ready",
-    nodes_total: 0,
-    nodes_ready: 0,
-    pool: false,
-    created_at: "2026-10-24T00:00:00Z",
     sandbox: {
       driver: "vercel",
       hosting: "saas",
       endpoint: "https://api.vercel.com",
       region: "iad1",
       data_processor: "Vercel Inc.",
-      max_concurrency: 5,
       running_instances: 1,
-      key_last4: "abcd",
-      egress_policy: "sandbox",
       platform_entry: "relay",
       relay_available: true,
-      instances_on_other_entry: 0,
-      platform_entry_migration: "keep_until_rebuild",
-      settings: { strict_account_checks: false, custom_images: true },
-      driver_offered: true,
-      platform_entry_editable: true,
       relay_selectable: true,
       options: { team_id: "team_abc", project_id: "prj_def" },
-      egress_mode: "tunnel",
-      egress_modes: ["tunnel"],
-      egress_pending: 0,
       capabilities: {
         persistence: "snapshot",
         hibernate: "stop",
-        egress: "tunnel",
-        hosting: "saas",
-        user_isolation: true,
-        custom_image: true,
         max_run_seconds: 86400,
       },
       limits: {
@@ -187,7 +230,7 @@ it("labels a stop-hibernating target with its cold start, limits and driver opti
         max_disk_bytes: 64 * 2 ** 30,
       },
     },
-  } as Target;
+  });
   wrap(<SandboxTargetCard tenant="acme" target={target} />);
   expect(screen.getByText(i18n.t("machines:sandbox.hibernates.stop"))).toBeVisible();
   expect(screen.getByText(i18n.t("machines:sandbox.hibernateStopHelp"))).toBeVisible();
@@ -202,54 +245,18 @@ it("labels a stop-hibernating target with its cold start, limits and driver opti
 });
 
 it("shows no limits and the pause label for existing drivers", () => {
-  const target = {
+  const target = makeSandboxTarget({
     id: "tgt_osb",
     name: "osb",
-    type: "sandbox",
-    access_mode: "agent",
-    visibility: "tenant",
-    project_ids: [],
-    min_sandbox_level: "standard",
-    labels: {},
-    status: "ready",
-    nodes_total: 0,
-    nodes_ready: 0,
-    pool: false,
-    created_at: "2026-10-24T00:00:00Z",
     sandbox: {
       driver: "opensandbox",
-      hosting: "self-hosted",
       endpoint: "http://10.0.0.5:8090",
-      region: "",
-      data_processor: "",
-      max_concurrency: 5,
-      running_instances: 0,
-      key_last4: "abcd",
-      egress_policy: "sandbox",
-      platform_entry: "direct",
-      relay_available: false,
-      instances_on_other_entry: 0,
-      platform_entry_migration: "keep_until_rebuild",
-      settings: { strict_account_checks: false, custom_images: true },
-      driver_offered: true,
-      platform_entry_editable: true,
-      relay_selectable: false,
-      options: {},
-      egress_mode: "tunnel",
-      egress_modes: ["tunnel"],
-      egress_pending: 0,
       capabilities: {
         persistence: "disk",
-        hibernate: "pause",
-        egress: "tunnel",
-        hosting: "self-hosted",
-        user_isolation: true,
         custom_image: false,
-        max_run_seconds: 0,
       },
-      limits: { max_cpu_millis: 0, max_memory_bytes: 0, max_disk_bytes: 0 },
     },
-  } as Target;
+  });
   wrap(<SandboxTargetCard tenant="acme" target={target} />);
   expect(screen.getByText(i18n.t("machines:sandbox.hibernates.pause"))).toBeVisible();
   expect(screen.queryByText(i18n.t("machines:sandbox.hibernateStopHelp"))).toBeNull();
@@ -260,54 +267,10 @@ it("shows no limits and the pause label for existing drivers", () => {
 });
 
 it("shows that a self-hosted E2B target has no session limit (item 136)", () => {
-  const target = {
+  const target = makeSandboxTarget({
     id: "tgt_embed",
     name: "embed",
-    type: "sandbox",
-    access_mode: "agent",
-    visibility: "tenant",
-    project_ids: [],
-    min_sandbox_level: "standard",
-    labels: {},
-    status: "ready",
-    nodes_total: 0,
-    nodes_ready: 0,
-    pool: false,
-    created_at: "2026-10-24T00:00:00Z",
-    sandbox: {
-      driver: "e2b",
-      hosting: "self-hosted",
-      endpoint: "http://10.0.0.5:3000",
-      region: "",
-      data_processor: "",
-      max_concurrency: 5,
-      running_instances: 0,
-      key_last4: "abcd",
-      egress_policy: "sandbox",
-      platform_entry: "direct",
-      relay_available: false,
-      instances_on_other_entry: 0,
-      platform_entry_migration: "keep_until_rebuild",
-      settings: { strict_account_checks: false, custom_images: true },
-      driver_offered: true,
-      platform_entry_editable: true,
-      relay_selectable: false,
-      options: {},
-      egress_mode: "tunnel",
-      egress_modes: ["tunnel"],
-      egress_pending: 0,
-      capabilities: {
-        persistence: "pause",
-        hibernate: "pause",
-        egress: "tunnel",
-        hosting: "self-hosted",
-        user_isolation: true,
-        custom_image: true,
-        max_run_seconds: 0,
-      },
-      limits: { max_cpu_millis: 0, max_memory_bytes: 0, max_disk_bytes: 0 },
-    },
-  } as Target;
+  });
   const { unmount } = wrap(<SandboxTargetCard tenant="acme" target={target} />);
   expect(screen.getByText(i18n.t("machines:sandbox.maxRun"))).toBeVisible();
   expect(screen.getByText(i18n.t("machines:sandbox.maxRunNone"))).toBeVisible();
@@ -362,54 +325,16 @@ it("explains Daytona check failures and warnings by their codes (M7-3)", () => {
 });
 
 it("allows editing sandbox platform endpoint, sandbox URL, session cap and concurrency", async () => {
-  const target = {
+  const target = makeSandboxTarget({
     id: "tgt_e2b_edit",
     name: "e2b",
-    type: "sandbox",
-    access_mode: "agent",
-    visibility: "tenant",
-    project_ids: [],
-    min_sandbox_level: "standard",
-    labels: {},
     status: "not_ready",
-    nodes_total: 0,
-    nodes_ready: 0,
-    pool: false,
     created_at: "2026-12-04T00:00:00Z",
     sandbox: {
-      driver: "e2b",
-      hosting: "self-hosted",
       endpoint: "https://app.daytona.io/api",
-      region: "",
-      data_processor: "",
-      max_concurrency: 5,
-      running_instances: 0,
       key_last4: "347b",
-      egress_policy: "sandbox",
-      platform_entry: "direct",
-      relay_available: false,
-      instances_on_other_entry: 0,
-      platform_entry_migration: "keep_until_rebuild",
-      settings: { strict_account_checks: false, custom_images: true },
-      driver_offered: true,
-      platform_entry_editable: true,
-      relay_selectable: false,
-      options: {},
-      egress_mode: "tunnel",
-      egress_modes: ["tunnel"],
-      egress_pending: 0,
-      capabilities: {
-        persistence: "pause",
-        hibernate: "pause",
-        egress: "tunnel",
-        hosting: "self-hosted",
-        user_isolation: true,
-        custom_image: true,
-        max_run_seconds: 0,
-      },
-      limits: { max_cpu_millis: 0, max_memory_bytes: 0, max_disk_bytes: 0 },
     },
-  } as Target;
+  });
   vi.spyOn(api.targets, "listSandboxDrivers").mockResolvedValue({
     items: [
       {
@@ -458,55 +383,20 @@ it("allows editing sandbox platform endpoint, sandbox URL, session cap and concu
 });
 
 it("displays dedicated CubeSandbox and SPACE custom image explanations and hides empty settings for SPACE", () => {
-  const baseTarget = {
+  const baseTarget = makeSandboxTarget({
     id: "tgt_space",
     name: "space-local",
-    type: "sandbox",
-    access_mode: "agent",
-    visibility: "tenant",
-    project_ids: [],
-    min_sandbox_level: "standard",
-    labels: {},
-    status: "ready",
-    nodes_total: 0,
-    nodes_ready: 0,
-    pool: false,
     created_at: "2026-12-07T00:00:00Z",
     sandbox: {
       driver: "space",
-      hosting: "self-hosted",
       endpoint: "http://10.0.0.5:8080",
       sandbox_url: "http://10.0.0.5:8090",
-      region: "",
-      data_processor: "",
       max_concurrency: 4,
-      running_instances: 0,
-      key_last4: "abcd",
-      egress_policy: "sandbox",
-      platform_entry: "direct",
-      relay_available: false,
-      instances_on_other_entry: 0,
-      platform_entry_migration: "keep_until_rebuild",
-      settings: { strict_account_checks: false, custom_images: true },
-      driver_offered: true,
-      platform_entry_editable: true,
-      relay_selectable: false,
-      options: {},
-      egress_mode: "tunnel",
-      egress_modes: ["tunnel"],
-      egress_pending: 0,
       capabilities: {
-        persistence: "pause",
-        hibernate: "pause",
-        egress: "tunnel",
-        hosting: "self-hosted",
-        user_isolation: true,
         custom_image: false,
-        max_run_seconds: 0,
       },
-      limits: { max_cpu_millis: 0, max_memory_bytes: 0, max_disk_bytes: 0 },
     },
-  } as Target;
+  });
   const { unmount } = wrap(<SandboxTargetCard tenant="acme" target={baseTarget} />);
   expect(screen.getByText(i18n.t("machines:sandbox.drivers.space"))).toBeVisible();
   expect(screen.getByText(i18n.t("machines:sandbox.customImageHelp.space"))).toBeVisible();
@@ -531,55 +421,14 @@ it("displays dedicated CubeSandbox and SPACE custom image explanations and hides
 });
 
 it("filters out unavailable drivers with empty hostings and prefills SaaS defaults when switching hosting", async () => {
-  const target = {
+  const target = makeSandboxTarget({
     id: "tgt_e2b_host_switch",
     name: "e2b-local",
-    type: "sandbox",
-    access_mode: "agent",
-    visibility: "tenant",
-    project_ids: [],
-    min_sandbox_level: "standard",
-    labels: {},
-    status: "ready",
-    nodes_total: 0,
-    nodes_ready: 0,
-    pool: false,
     created_at: "2026-12-08T00:00:00Z",
     sandbox: {
-      driver: "e2b",
-      hosting: "self-hosted",
-      endpoint: "http://10.0.0.5:3000",
       sandbox_url: "http://10.0.0.5:3002",
-      region: "",
-      data_processor: "",
-      max_concurrency: 5,
-      running_instances: 0,
-      key_last4: "abcd",
-      egress_policy: "sandbox",
-      platform_entry: "direct",
-      relay_available: false,
-      instances_on_other_entry: 0,
-      platform_entry_migration: "keep_until_rebuild",
-      settings: { strict_account_checks: false, custom_images: true },
-      driver_offered: true,
-      platform_entry_editable: true,
-      relay_selectable: false,
-      options: {},
-      egress_mode: "tunnel",
-      egress_modes: ["tunnel"],
-      egress_pending: 0,
-      capabilities: {
-        persistence: "pause",
-        hibernate: "pause",
-        egress: "tunnel",
-        hosting: "self-hosted",
-        user_isolation: true,
-        custom_image: true,
-        max_run_seconds: 0,
-      },
-      limits: { max_cpu_millis: 0, max_memory_bytes: 0, max_disk_bytes: 0 },
     },
-  } as Target;
+  });
   vi.spyOn(api.targets, "listSandboxDrivers").mockResolvedValue({
     items: [
       {
@@ -630,54 +479,20 @@ it("filters out unavailable drivers with empty hostings and prefills SaaS defaul
 });
 
 it("requires re-acknowledgement when editing SaaS region or data processor on an existing SaaS target", async () => {
-  const target = {
+  const target = makeSandboxTarget({
     id: "tgt_e2b_saas_edit",
     name: "e2b-cloud",
-    type: "sandbox",
-    access_mode: "agent",
-    visibility: "tenant",
-    project_ids: [],
-    min_sandbox_level: "standard",
-    labels: {},
-    status: "ready",
-    nodes_total: 0,
-    nodes_ready: 0,
-    pool: false,
     created_at: "2026-12-08T00:00:00Z",
     sandbox: {
-      driver: "e2b",
       hosting: "saas",
       endpoint: "https://api.e2b.app",
       region: "us-east",
       data_processor: "E2B",
-      max_concurrency: 5,
-      running_instances: 0,
-      key_last4: "abcd",
-      egress_policy: "sandbox",
-      platform_entry: "direct",
-      relay_available: false,
-      instances_on_other_entry: 0,
-      platform_entry_migration: "keep_until_rebuild",
-      settings: { strict_account_checks: false, custom_images: true },
-      driver_offered: true,
-      platform_entry_editable: true,
-      relay_selectable: false,
-      options: {},
-      egress_mode: "tunnel",
-      egress_modes: ["tunnel"],
-      egress_pending: 0,
       capabilities: {
-        persistence: "pause",
-        hibernate: "pause",
-        egress: "tunnel",
-        hosting: "saas",
-        user_isolation: true,
-        custom_image: true,
         max_run_seconds: 86400,
       },
-      limits: { max_cpu_millis: 0, max_memory_bytes: 0, max_disk_bytes: 0 },
     },
-  } as Target;
+  });
   vi.spyOn(api.targets, "listSandboxDrivers").mockResolvedValue({
     items: [
       {

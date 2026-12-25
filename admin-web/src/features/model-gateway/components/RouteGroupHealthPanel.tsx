@@ -82,6 +82,33 @@ function accountHasResettableState(ac: RouteAccountHealth): boolean {
   return Boolean(ac.cooldown || ac.sunk || ac.slow_starts > 0);
 }
 
+function HealthErrorAlert({
+  error,
+  isFetching,
+  onRetry,
+}: {
+  error: unknown;
+  isFetching: boolean;
+  onRetry: () => void;
+}) {
+  const { t } = useTranslation("common");
+  return (
+    <div className="flex flex-col gap-2">
+      <ErrorAlert error={error} message={gatewayErrorMessage(error, "routeHealth")} />
+      <div>
+        <Button type="button" variant="outline" size="sm" disabled={isFetching} onClick={onRetry}>
+          {isFetching ? (
+            <Spinner data-icon="inline-start" />
+          ) : (
+            <RefreshCwIcon data-icon="inline-start" />
+          )}
+          {t("actions.retry")}
+        </Button>
+      </div>
+    </div>
+  );
+}
+
 export function RouteGroupHealthPanel({ tenant, group }: RouteGroupHealthPanelProps) {
   const { t } = useTranslation(["modelGateway", "common"]);
   const { formatDateTime } = useTimeZoneFormats();
@@ -141,25 +168,11 @@ export function RouteGroupHealthPanel({ tenant, group }: RouteGroupHealthPanelPr
 
   if (query.isError && !query.data) {
     return (
-      <div className="flex flex-col gap-3">
-        <ErrorAlert error={query.error} message={gatewayErrorMessage(query.error, "routeHealth")} />
-        <div>
-          <Button
-            type="button"
-            variant="outline"
-            size="sm"
-            disabled={query.isFetching}
-            onClick={() => void query.refetch()}
-          >
-            {query.isFetching ? (
-              <Spinner data-icon="inline-start" />
-            ) : (
-              <RefreshCwIcon data-icon="inline-start" />
-            )}
-            {t("common:actions.retry")}
-          </Button>
-        </div>
-      </div>
+      <HealthErrorAlert
+        error={query.error}
+        isFetching={query.isFetching}
+        onRetry={() => void query.refetch()}
+      />
     );
   }
 
@@ -168,28 +181,11 @@ export function RouteGroupHealthPanel({ tenant, group }: RouteGroupHealthPanelPr
     return (
       <div className="flex flex-col gap-3">
         {query.isError ? (
-          <div className="flex flex-col gap-2">
-            <ErrorAlert
-              error={query.error}
-              message={gatewayErrorMessage(query.error, "routeHealth")}
-            />
-            <div>
-              <Button
-                type="button"
-                variant="outline"
-                size="sm"
-                disabled={query.isFetching}
-                onClick={() => void query.refetch()}
-              >
-                {query.isFetching ? (
-                  <Spinner data-icon="inline-start" />
-                ) : (
-                  <RefreshCwIcon data-icon="inline-start" />
-                )}
-                {t("common:actions.retry")}
-              </Button>
-            </div>
-          </div>
+          <HealthErrorAlert
+            error={query.error}
+            isFetching={query.isFetching}
+            onRetry={() => void query.refetch()}
+          />
         ) : null}
         <Empty className="border">
           <EmptyHeader>
@@ -351,28 +347,11 @@ export function RouteGroupHealthPanel({ tenant, group }: RouteGroupHealthPanelPr
       ) : null}
 
       {query.isError ? (
-        <div className="flex flex-col gap-2">
-          <ErrorAlert
-            error={query.error}
-            message={gatewayErrorMessage(query.error, "routeHealth")}
-          />
-          <div>
-            <Button
-              type="button"
-              variant="outline"
-              size="sm"
-              disabled={query.isFetching}
-              onClick={() => void query.refetch()}
-            >
-              {query.isFetching ? (
-                <Spinner data-icon="inline-start" />
-              ) : (
-                <RefreshCwIcon data-icon="inline-start" />
-              )}
-              {t("common:actions.retry")}
-            </Button>
-          </div>
-        </div>
+        <HealthErrorAlert
+          error={query.error}
+          isFetching={query.isFetching}
+          onRetry={() => void query.refetch()}
+        />
       ) : null}
 
       {resetError ? (

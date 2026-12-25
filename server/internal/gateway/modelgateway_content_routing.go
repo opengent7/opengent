@@ -230,7 +230,6 @@ var errDecisionReplyTooLarge = errors.New("decision model reply exceeded limit")
 
 type bufferResponseWriter struct {
 	hdr      http.Header
-	status   int
 	body     bytes.Buffer
 	limit    int
 	cancel   context.CancelFunc
@@ -238,11 +237,11 @@ type bufferResponseWriter struct {
 }
 
 func newBufferResponseWriter(limit int, cancel context.CancelFunc) *bufferResponseWriter {
-	return &bufferResponseWriter{hdr: make(http.Header), status: http.StatusOK, limit: limit, cancel: cancel}
+	return &bufferResponseWriter{hdr: make(http.Header), limit: limit, cancel: cancel}
 }
 
-func (b *bufferResponseWriter) Header() http.Header  { return b.hdr }
-func (b *bufferResponseWriter) WriteHeader(code int) { b.status = code }
+func (b *bufferResponseWriter) Header() http.Header { return b.hdr }
+func (b *bufferResponseWriter) WriteHeader(int)     {}
 func (b *bufferResponseWriter) Write(p []byte) (int, error) {
 	if b.overflow {
 		return 0, errDecisionReplyTooLarge

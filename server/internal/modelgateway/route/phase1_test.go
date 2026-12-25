@@ -23,7 +23,7 @@ func TestPhase1ModelScopedCooldownAndIsolation(t *testing.T) {
 	errModel := modelgateway.NewError(modelgateway.ErrorRateLimited, 429, nil)
 	errModel.ModelScoped = true
 
-	out := sA.Dispatch(context.Background(), []Candidate{cModelA, cBackup}, 2, func(_ context.Context, c Candidate) (bool, error) {
+	out := sA.DispatchWithOptions(context.Background(), []Candidate{cModelA, cBackup}, DispatchOptions{Budget: 2}, func(_ context.Context, c Candidate, _ time.Duration) (bool, error) {
 		if c.AccountID == "mga_1" {
 			return false, errModel
 		}

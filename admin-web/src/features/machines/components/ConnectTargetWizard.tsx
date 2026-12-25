@@ -549,6 +549,21 @@ export function ConnectTargetWizard({
     drivers.data?.relay_available === true &&
     drivers.data?.relay_selectable === true;
 
+  const directCanTest = isDirectSandbox ? sandboxCanTest : k8sCanTest;
+  const directTestPending = isDirectSandbox ? testSandbox.isPending : testK8s.isPending;
+  const directCanSave = isDirectSandbox ? sandboxCanSave : k8sCanSave;
+  const directSavePending = isDirectSandbox ? saveSandbox.isPending : saveK8s.isPending;
+  const onDirectTest = () => {
+    setError(null);
+    if (isDirectSandbox) testSandbox.mutate(++probeSeqRef.current);
+    else testK8s.mutate(++probeSeqRef.current);
+  };
+  const onDirectSave = () => {
+    setError(null);
+    if (isDirectSandbox) saveSandbox.mutate(sessionSeqRef.current);
+    else saveK8s.mutate(sessionSeqRef.current);
+  };
+
   const stepIndex = AGENT_STEPS.indexOf(view);
 
   return (
@@ -944,53 +959,14 @@ export function ConnectTargetWizard({
         ) : null}
 
         <DialogFooter>
-          {view === "configure" && isDirectSandbox ? (
+          {view === "configure" && isDirectSingleScreen ? (
             <>
-              <Button
-                variant="outline"
-                disabled={!sandboxCanTest}
-                onClick={() => {
-                  setError(null);
-                  testSandbox.mutate(++probeSeqRef.current);
-                }}
-              >
-                {testSandbox.isPending ? <Spinner data-icon="inline-start" /> : null}
+              <Button variant="outline" disabled={!directCanTest} onClick={onDirectTest}>
+                {directTestPending ? <Spinner data-icon="inline-start" /> : null}
                 {t("machines:wizard.testOnly")}
               </Button>
-              <Button
-                disabled={!sandboxCanSave}
-                onClick={() => {
-                  setError(null);
-                  saveSandbox.mutate(sessionSeqRef.current);
-                }}
-              >
-                {saveSandbox.isPending ? <Spinner data-icon="inline-start" /> : null}
-                {t("machines:wizard.testAndSave")}
-              </Button>
-            </>
-          ) : null}
-
-          {view === "configure" && isDirectK8s ? (
-            <>
-              <Button
-                variant="outline"
-                disabled={!k8sCanTest}
-                onClick={() => {
-                  setError(null);
-                  testK8s.mutate(++probeSeqRef.current);
-                }}
-              >
-                {testK8s.isPending ? <Spinner data-icon="inline-start" /> : null}
-                {t("machines:wizard.testOnly")}
-              </Button>
-              <Button
-                disabled={!k8sCanSave}
-                onClick={() => {
-                  setError(null);
-                  saveK8s.mutate(sessionSeqRef.current);
-                }}
-              >
-                {saveK8s.isPending ? <Spinner data-icon="inline-start" /> : null}
+              <Button disabled={!directCanSave} onClick={onDirectSave}>
+                {directSavePending ? <Spinner data-icon="inline-start" /> : null}
                 {t("machines:wizard.testAndSave")}
               </Button>
             </>

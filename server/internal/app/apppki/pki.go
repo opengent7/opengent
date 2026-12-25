@@ -42,27 +42,15 @@ func LoadCAFiles(t config.Tunnel, allowGenerate bool, logger *slog.Logger) (*pki
 			return nil, err
 		}
 		defer func() { _ = os.Remove(keyTmp) }()
-		certInstalled := false
-		keyInstalled := false
-		defer func() {
-			if !certInstalled {
-				return
-			}
-			if !keyInstalled {
-				_ = os.Remove(t.CACertFile)
-			}
-		}()
 		if err := os.Rename(certTmp, t.CACertFile); err != nil {
 			return nil, fmt.Errorf("install %s: %w", t.CACertFile, err)
 		}
-		certInstalled = true
 		if err := os.Rename(keyTmp, t.CAKeyFile); err != nil {
 			_ = os.Remove(t.CACertFile)
 			return nil, fmt.Errorf("install %s: %w", t.CAKeyFile, err)
 		}
-		keyInstalled = true
 		logger.Warn("generated a new platform CA", "cert", t.CACertFile,
-			"fingerprint", TunnelFingerprint(ca))
+			"fingerprint", tunnel.CertificateFingerprint(ca.Certificate()))
 		return ca, nil
 	default:
 		return nil, fmt.Errorf("load platform CA (%s, %s): %w", t.CACertFile, t.CAKeyFile, errors.Join(certErr, keyErr))
@@ -97,5 +85,3 @@ func writeTempFile(path string, content []byte, mode fs.FileMode) (string, error
 	}
 	return tmp, nil
 }
-
-func TunnelFingerprint(ca *pki.CA) string { return tunnel.CertificateFingerprint(ca.Certificate()) }

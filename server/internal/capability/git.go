@@ -13,7 +13,6 @@ import (
 	"os"
 	"path"
 	"path/filepath"
-	"slices"
 	"strings"
 	"sync"
 	"syscall"
@@ -192,23 +191,34 @@ func (f *Fetcher) Fetch(ctx context.Context, src GitSource, agent string) (Files
 	return f.fetch(ctx, src, agent, 0)
 }
 
-func (f *Fetcher) Probe(ctx context.Context, src GitSource) ([]SkillCandidate, string, bool, error) {
+func (f *Fetcher) prepareClone(ctx context.Context, src GitSource) (context.Context, *object.Tree, string, func(), error) {
 	if !f.allowLocal {
 		if _, err := ValidateGitURL(src.URL); err != nil {
-			return nil, "", false, err
+			return ctx, nil, "", nil, err
 		}
 		installHTTPS()
 	}
 	if src.Commit != "" && !isHexSHA(src.Commit) {
-		return nil, "", false, invalid("commit must be a 40-character hexadecimal SHA")
+		return ctx, nil, "", nil, invalid("commit must be a 40-character hexadecimal SHA")
 	}
 	timeout := f.Timeout
 	if timeout <= 0 {
 		timeout = 2 * time.Minute
 	}
 	ctx, cancel := context.WithTimeout(ctx, timeout)
-	defer cancel()
 	tree, commit, cleanup, err := f.clone(ctx, src)
+	if err != nil {
+		cancel()
+		return ctx, nil, "", nil, err
+	}
+	return ctx, tree, commit, func() {
+		cleanup()
+		cancel()
+	}, nil
+}
+
+func (f *Fetcher) Probe(ctx context.Context, src GitSource) ([]SkillCandidate, string, bool, error) {
+	_, tree, commit, cleanup, err := f.prepareClone(ctx, src)
 	if err != nil {
 		return nil, "", false, err
 	}
@@ -232,22 +242,7 @@ type FetchedPath struct {
 }
 
 func (f *Fetcher) FetchMulti(ctx context.Context, src GitSource, paths []string) (map[string]FetchedPath, string, error) {
-	if !f.allowLocal {
-		if _, err := ValidateGitURL(src.URL); err != nil {
-			return nil, "", err
-		}
-		installHTTPS()
-	}
-	if src.Commit != "" && !isHexSHA(src.Commit) {
-		return nil, "", invalid("commit must be a 40-character hexadecimal SHA")
-	}
-	timeout := f.Timeout
-	if timeout <= 0 {
-		timeout = 2 * time.Minute
-	}
-	ctx, cancel := context.WithTimeout(ctx, timeout)
-	defer cancel()
-	tree, commit, cleanup, err := f.clone(ctx, src)
+	_, tree, commit, cleanup, err := f.prepareClone(ctx, src)
 	if err != nil {
 		return nil, "", err
 	}
@@ -269,22 +264,7 @@ func (f *Fetcher) FetchMulti(ctx context.Context, src GitSource, paths []string)
 }
 
 func (f *Fetcher) fetch(ctx context.Context, src GitSource, agent string, hops int) (Files, string, error) {
-	if !f.allowLocal {
-		if _, err := ValidateGitURL(src.URL); err != nil {
-			return nil, "", err
-		}
-		installHTTPS()
-	}
-	if src.Commit != "" && !isHexSHA(src.Commit) {
-		return nil, "", invalid("commit must be a 40-character hexadecimal SHA")
-	}
-	timeout := f.Timeout
-	if timeout <= 0 {
-		timeout = 2 * time.Minute
-	}
-	ctx, cancel := context.WithTimeout(ctx, timeout)
-	defer cancel()
-	tree, commit, cleanup, err := f.clone(ctx, src)
+	ctx, tree, commit, cleanup, err := f.prepareClone(ctx, src)
 	if err != nil {
 		return nil, "", err
 	}
@@ -561,8 +541,7 @@ func resolveSource(raw json.RawMessage) (*GitSource, string, error) {
 
 const maxSkillDiscoveryDepth = 6
 
-func discoverSkillsInTree(tree *object.Tree, baseDir, skillID string) ([]SkillCandidate, bool, error) {
-	want := strings.TrimSpace(skillID)
+func collectSkillDirsInTree(tree *object.Tree, baseDir string) ([]string, map[string][]byte, error) {
 	rawDirs := []string{}
 	byDir := map[string][]byte{}
 	err := tree.Files().ForEach(func(f *object.File) error {
@@ -578,17 +557,8 @@ func discoverSkillsInTree(tree *object.Tree, baseDir, skillID string) ([]SkillCa
 		if dir == "." {
 			dir = ""
 		}
-		rel := dir
-		if baseDir != "" {
-			if dir == baseDir {
-				rel = ""
-			} else if cut, ok := strings.CutPrefix(dir, baseDir+"/"); ok {
-				rel = cut
-			} else {
-				return nil
-			}
-		}
-		if skipSkillRelDir(rel) {
+		rel, ok := skillRelDir(dir, baseDir)
+		if !ok || skipSkillRelDir(rel) {
 			return nil
 		}
 		r, rerr := f.Reader()
@@ -605,33 +575,17 @@ func discoverSkillsInTree(tree *object.Tree, baseDir, skillID string) ([]SkillCa
 		return nil
 	})
 	if err != nil {
+		return nil, nil, err
+	}
+	return rawDirs, byDir, nil
+}
+
+func discoverSkillsInTree(tree *object.Tree, baseDir, skillID string) ([]SkillCandidate, bool, error) {
+	rawDirs, byDir, err := collectSkillDirsInTree(tree, baseDir)
+	if err != nil {
 		return nil, false, err
 	}
-	filtered := filterSkillDirs(rawDirs)
-	if want != "" {
-		var fmMatch, dirMatch []string
-		for _, dir := range filtered {
-			fm := ParseSkillFrontmatter(byDir[dir])
-			if fm.Name != "" && strings.EqualFold(fm.Name, want) {
-				fmMatch = append(fmMatch, dir)
-			} else if dir != "" && strings.EqualFold(path.Base(dir), want) {
-				dirMatch = append(dirMatch, dir)
-			}
-		}
-		if len(fmMatch) > 0 {
-			filtered = fmMatch
-		} else {
-			filtered = dirMatch
-		}
-	}
-	truncated := len(filtered) > MaxDiscoveredSkills
-	if truncated {
-		filtered = filtered[:MaxDiscoveredSkills]
-	}
-	out := make([]SkillCandidate, 0, len(filtered))
-	for _, dir := range filtered {
-		out = append(out, buildSkillCandidate(dir, byDir[dir]))
-	}
+	out, truncated := buildSkillCandidates(rawDirs, byDir, skillID)
 	return out, truncated, nil
 }
 
@@ -640,53 +594,13 @@ func findSkillDir(tree *object.Tree, skillID string) (string, error) {
 	if want == "" {
 		return "", invalid("skill identifier is required")
 	}
-	var frontmatterMatches []string
-	var dirMatches []string
-	err := tree.Files().ForEach(func(f *object.File) error {
-		if path.Base(f.Name) != "SKILL.md" {
-			return nil
-		}
-		depth := strings.Count(f.Name, "/")
-		if depth > maxSkillDiscoveryDepth {
-			return nil
-		}
-		for _, seg := range strings.Split(f.Name, "/") {
-			if seg == ".git" || seg == "node_modules" {
-				return nil
-			}
-		}
-		dir := path.Dir(f.Name)
-		if dir == "." {
-			dir = ""
-		}
-		r, rerr := f.Reader()
-		if rerr != nil {
-			return nil
-		}
-		data, rerr := io.ReadAll(io.LimitReader(r, maxFrontmatterReadBytes))
-		_ = r.Close()
-		if rerr != nil {
-			return nil
-		}
-		if fmName := ParseSkillFrontmatter(data).Name; fmName != "" && strings.EqualFold(fmName, want) {
-			frontmatterMatches = append(frontmatterMatches, dir)
-			return nil
-		}
-		if dir != "" && strings.EqualFold(path.Base(dir), want) {
-			dirMatches = append(dirMatches, dir)
-		}
-		return nil
-	})
+	rawDirs, byDir, err := collectSkillDirsInTree(tree, "")
 	if err != nil {
 		return "", err
 	}
-	if len(frontmatterMatches) > 0 {
-		slices.Sort(frontmatterMatches)
-		return frontmatterMatches[0], nil
+	matches := matchSkillDirs(filterSkillDirs(rawDirs), byDir, want)
+	if len(matches) == 0 {
+		return "", invalid("skill %q was not found in the repository", want)
 	}
-	if len(dirMatches) > 0 {
-		slices.Sort(dirMatches)
-		return dirMatches[0], nil
-	}
-	return "", invalid("skill %q was not found in the repository", want)
+	return matches[0], nil
 }

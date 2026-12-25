@@ -107,9 +107,6 @@ func issueToken(ctx context.Context, c *connector.ManagementClient, t modelgatew
 		if err := connector.WriteAllowed(version, []string{BackendVersion}); err != nil {
 			return ref, modelgateway.Credential{}, err
 		}
-		if etag == "" {
-			return ref, modelgateway.Credential{}, modelgateway.NewError(modelgateway.ErrorBadRequest, 0, modelgateway.ErrBackendTokenNotFound)
-		}
 		err = putAPIKeys(ctx, c, t, append(keys, key), etag)
 		switch {
 		case err == nil:

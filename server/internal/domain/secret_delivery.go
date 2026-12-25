@@ -22,7 +22,3 @@ func (r SecretDeliveryReadiness) CanDeliverT3SecretStoreKey() bool {
 func (r SecretDeliveryReadiness) CanDeliverDirectMCPSecrets() bool {
 	return r.UserIsolation && r.SecretInjectionReady
 }
-
-func (r SecretDeliveryReadiness) CanDeliverGatewaySubstitution() bool {
-	return r.RuntimeIdentityReady
-}

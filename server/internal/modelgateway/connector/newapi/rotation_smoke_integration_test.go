@@ -61,19 +61,7 @@ func TestRealNewAPIRotationSmoke(t *testing.T) {
 		_ = json.Unmarshal(user.do(ctx, t, http.MethodGet, "/api/token/?p=1&page_size=100", nil), &l)
 		return l.Data.Items
 	}
-	var oldID int
-	for _, it := range list() {
-		if it.Name == tokenName {
-			oldID = it.ID
-		}
-	}
-	var k struct {
-		Data struct {
-			Key string `json:"key"`
-		} `json:"data"`
-	}
-	_ = json.Unmarshal(user.do(ctx, t, http.MethodPost, fmt.Sprintf("/api/token/%d/key", oldID), nil), &k)
-	oldKey := "sk-" + k.Data.Key
+	oldID, oldKey := revealTokenByName(ctx, t, user, tokenName)
 	base2 := []string{"profile:read", "api_key:read", "api_key:write"}
 	revealPAT := user.createPAT(ctx, t, password, "og-rot-reveal", append(slices.Clone(base2), "api_key:reveal"))
 	plainPAT := user.createPAT(ctx, t, password, "og-rot-plain", base2)

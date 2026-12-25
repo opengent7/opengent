@@ -28,7 +28,7 @@ func SupportsPrefill(proto wire.Protocol, model, host string) bool {
 		if !strings.Contains(m, "claude") {
 			return false
 		}
-		if strings.Contains(m, "4-6") || strings.Contains(m, "4.6") {
+		if adaptiveOnly(m) || strings.Contains(m, "4-6") || strings.Contains(m, "4.6") {
 			return false
 		}
 		return true

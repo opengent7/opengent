@@ -146,7 +146,8 @@ func ParsePlatformRegistryImage(ref, host, namespace string) (RegistryImage, err
 		return RegistryImage{}, ErrNotPlatformRegistryImage
 	}
 	repo, digest, ok := strings.Cut(rest, "@")
-	if !ok || !strings.HasPrefix(digest, "sha256:") || len(digest) != len("sha256:")+64 {
+	hexDigest, hasPrefix := strings.CutPrefix(digest, "sha256:")
+	if !ok || !hasPrefix || !sha256Pattern.MatchString(hexDigest) {
 		return RegistryImage{}, fmt.Errorf("platform registry image %q must be pinned by sha256 digest", ref)
 	}
 	if strings.Contains(repo, ":") || !validRegistryRepo(repo) || !strings.HasPrefix(repo, namespace+"/") {

@@ -179,7 +179,8 @@ func TestCLIObservationProjection(t *testing.T) {
 		require.ElementsMatch(t, requested, cold.PersonalLoginDrivers)
 		cold.TenantT3Policy, err = policies.EffectivePolicyJSON(ctx, f.tenantA)
 		require.NoError(t, err)
-		cold.AgentPackages, cold.AgentPackageSkips = packages.ConfigPackages(ctx, inst)
+		cold.AgentPackages, cold.AgentPackageSkips, err = packages.ConfigPackagesForImage(ctx, inst, nil)
+		require.NoError(t, err)
 		require.NoError(t, delivery.ApplyInstanceOverridesForConfig(ctx, inst, &cold))
 		require.Empty(t, cold.CLIOverrides)
 		require.Empty(t, cold.AgentPackages)
@@ -268,7 +269,8 @@ func TestCLIObservationProjection(t *testing.T) {
 			require.NoError(t, err)
 			cfg.TenantT3Policy, err = policies.EffectivePolicyJSON(ctx, f.tenantA)
 			require.NoError(t, err)
-			cfg.AgentPackages, cfg.AgentPackageSkips = packages.ConfigPackages(ctx, inst)
+			cfg.AgentPackages, cfg.AgentPackageSkips, err = packages.ConfigPackagesForImage(ctx, inst, nil)
+			require.NoError(t, err)
 			require.NoError(t, delivery.ApplyInstanceOverridesForConfig(ctx, inst, &cfg))
 			ready, failed, duplicate := status, status, status
 			if source == "package" {

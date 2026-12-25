@@ -27,12 +27,10 @@ func freePort(t *testing.T) uint16 {
 }
 
 func TestEgressEntryForwardsEverythingThroughTheTunnel(t *testing.T) {
-	modes := make(chan string, 4)
 	open := func(_ context.Context, mode string) (net.Conn, error) {
 		a, b := net.Pipe()
 		go func() {
 			defer func() { _ = b.Close() }()
-			modes <- mode
 			_, _ = io.WriteString(b, mode+"\n")
 			_, _ = io.Copy(b, b)
 		}()

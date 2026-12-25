@@ -583,81 +583,6 @@ func (q *Queries) LockEphemeralLeaseByInstance(ctx context.Context, arg LockEphe
 	return i, err
 }
 
-const lockSnapshotRestoreGrantByOperation = `-- name: LockSnapshotRestoreGrantByOperation :one
-SELECT id, tenant_id, owner_id, source_snapshot_id, source_instance_id, dest_instance_id, operation_id, scope, read_only, expires_at, consumed_at, cancelled_at, created_at, updated_at FROM snapshot_restore_grants
-WHERE tenant_id = $1 AND operation_id = $2
-FOR UPDATE
-`
-
-type LockSnapshotRestoreGrantByOperationParams struct {
-	TenantID    string
-	OperationID string
-}
-
-func (q *Queries) LockSnapshotRestoreGrantByOperation(ctx context.Context, arg LockSnapshotRestoreGrantByOperationParams) (SnapshotRestoreGrant, error) {
-	row := q.db.QueryRow(ctx, lockSnapshotRestoreGrantByOperation, arg.TenantID, arg.OperationID)
-	var i SnapshotRestoreGrant
-	err := row.Scan(
-		&i.ID,
-		&i.TenantID,
-		&i.OwnerID,
-		&i.SourceSnapshotID,
-		&i.SourceInstanceID,
-		&i.DestInstanceID,
-		&i.OperationID,
-		&i.Scope,
-		&i.ReadOnly,
-		&i.ExpiresAt,
-		&i.ConsumedAt,
-		&i.CancelledAt,
-		&i.CreatedAt,
-		&i.UpdatedAt,
-	)
-	return i, err
-}
-
-const markEphemeralLeaseCleanupRequired = `-- name: MarkEphemeralLeaseCleanupRequired :one
-UPDATE ephemeral_instance_leases
-SET state = 'cleanup_required',
-    last_error = $3,
-    updated_at = now()
-WHERE tenant_id = $1 AND instance_id = $2
-  AND state IN ('active', 'deleting')
-RETURNING id, tenant_id, instance_id, owner_kind, owner_ref_id, provider_handle, state, delete_attempts, last_error, expires_at, delete_requested_at, purge_verified_at, created_at, updated_at, target_id, data_generation, current_delete_attempt_id, verified_delete_attempt_id
-`
-
-type MarkEphemeralLeaseCleanupRequiredParams struct {
-	TenantID   string
-	InstanceID string
-	LastError  string
-}
-
-func (q *Queries) MarkEphemeralLeaseCleanupRequired(ctx context.Context, arg MarkEphemeralLeaseCleanupRequiredParams) (EphemeralInstanceLease, error) {
-	row := q.db.QueryRow(ctx, markEphemeralLeaseCleanupRequired, arg.TenantID, arg.InstanceID, arg.LastError)
-	var i EphemeralInstanceLease
-	err := row.Scan(
-		&i.ID,
-		&i.TenantID,
-		&i.InstanceID,
-		&i.OwnerKind,
-		&i.OwnerRefID,
-		&i.ProviderHandle,
-		&i.State,
-		&i.DeleteAttempts,
-		&i.LastError,
-		&i.ExpiresAt,
-		&i.DeleteRequestedAt,
-		&i.PurgeVerifiedAt,
-		&i.CreatedAt,
-		&i.UpdatedAt,
-		&i.TargetID,
-		&i.DataGeneration,
-		&i.CurrentDeleteAttemptID,
-		&i.VerifiedDeleteAttemptID,
-	)
-	return i, err
-}
-
 const markEphemeralLeaseCleanupRequiredForAttempt = `-- name: MarkEphemeralLeaseCleanupRequiredForAttempt :one
 UPDATE ephemeral_instance_leases
 SET state = 'cleanup_required',
@@ -763,49 +688,6 @@ func (q *Queries) MarkEphemeralLeaseDeleting(ctx context.Context, arg MarkEpheme
 	return i, err
 }
 
-const markEphemeralLeasePurged = `-- name: MarkEphemeralLeasePurged :one
-UPDATE ephemeral_instance_leases
-SET state = 'purged',
-    purge_verified_at = now(),
-    last_error = '',
-    updated_at = now()
-WHERE tenant_id = $1 AND instance_id = $2
-  AND state = 'deleting'
-RETURNING id, tenant_id, instance_id, owner_kind, owner_ref_id, provider_handle, state, delete_attempts, last_error, expires_at, delete_requested_at, purge_verified_at, created_at, updated_at, target_id, data_generation, current_delete_attempt_id, verified_delete_attempt_id
-`
-
-type MarkEphemeralLeasePurgedParams struct {
-	TenantID   string
-	InstanceID string
-}
-
-// 仅在巡检取得 Provider 实证缺席（Get==NotFound 且 ephemeral-v1 列表为空）后写入 purge_verified_at。
-func (q *Queries) MarkEphemeralLeasePurged(ctx context.Context, arg MarkEphemeralLeasePurgedParams) (EphemeralInstanceLease, error) {
-	row := q.db.QueryRow(ctx, markEphemeralLeasePurged, arg.TenantID, arg.InstanceID)
-	var i EphemeralInstanceLease
-	err := row.Scan(
-		&i.ID,
-		&i.TenantID,
-		&i.InstanceID,
-		&i.OwnerKind,
-		&i.OwnerRefID,
-		&i.ProviderHandle,
-		&i.State,
-		&i.DeleteAttempts,
-		&i.LastError,
-		&i.ExpiresAt,
-		&i.DeleteRequestedAt,
-		&i.PurgeVerifiedAt,
-		&i.CreatedAt,
-		&i.UpdatedAt,
-		&i.TargetID,
-		&i.DataGeneration,
-		&i.CurrentDeleteAttemptID,
-		&i.VerifiedDeleteAttemptID,
-	)
-	return i, err
-}
-
 const markEphemeralLeasePurgedVerified = `-- name: MarkEphemeralLeasePurgedVerified :one
 UPDATE ephemeral_instance_leases
 SET state = 'purged',
@@ -843,46 +725,6 @@ func (q *Queries) MarkEphemeralLeasePurgedVerified(ctx context.Context, arg Mark
 		arg.DataGeneration,
 		arg.AttemptID,
 	)
-	var i EphemeralInstanceLease
-	err := row.Scan(
-		&i.ID,
-		&i.TenantID,
-		&i.InstanceID,
-		&i.OwnerKind,
-		&i.OwnerRefID,
-		&i.ProviderHandle,
-		&i.State,
-		&i.DeleteAttempts,
-		&i.LastError,
-		&i.ExpiresAt,
-		&i.DeleteRequestedAt,
-		&i.PurgeVerifiedAt,
-		&i.CreatedAt,
-		&i.UpdatedAt,
-		&i.TargetID,
-		&i.DataGeneration,
-		&i.CurrentDeleteAttemptID,
-		&i.VerifiedDeleteAttemptID,
-	)
-	return i, err
-}
-
-const recordEphemeralLeaseProviderHandle = `-- name: RecordEphemeralLeaseProviderHandle :one
-UPDATE ephemeral_instance_leases
-SET provider_handle = $3,
-    updated_at = now()
-WHERE tenant_id = $1 AND instance_id = $2
-RETURNING id, tenant_id, instance_id, owner_kind, owner_ref_id, provider_handle, state, delete_attempts, last_error, expires_at, delete_requested_at, purge_verified_at, created_at, updated_at, target_id, data_generation, current_delete_attempt_id, verified_delete_attempt_id
-`
-
-type RecordEphemeralLeaseProviderHandleParams struct {
-	TenantID       string
-	InstanceID     string
-	ProviderHandle string
-}
-
-func (q *Queries) RecordEphemeralLeaseProviderHandle(ctx context.Context, arg RecordEphemeralLeaseProviderHandleParams) (EphemeralInstanceLease, error) {
-	row := q.db.QueryRow(ctx, recordEphemeralLeaseProviderHandle, arg.TenantID, arg.InstanceID, arg.ProviderHandle)
 	var i EphemeralInstanceLease
 	err := row.Scan(
 		&i.ID,

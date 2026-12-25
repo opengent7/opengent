@@ -195,13 +195,7 @@ type ImageBuild struct {
 }
 
 func Repositories(list string) []string {
-	var out []string
-	for _, r := range strings.Split(list, ",") {
-		if r = strings.TrimSpace(r); r != "" {
-			out = append(out, r)
-		}
-	}
-	return out
+	return splitList(list)
 }
 
 type ServerModelGateway struct {
@@ -929,10 +923,8 @@ func (c *Server) Validate() error {
 		errs = append(errs, errors.New("database.max_conns must be positive"))
 	}
 	for _, p := range c.HTTP.TrustedProxies {
-		if net.ParseIP(p) == nil {
-			if _, _, err := net.ParseCIDR(p); err != nil {
-				errs = append(errs, fmt.Errorf("http.trusted_proxies: %q is not an IP or CIDR", p))
-			}
+		if _, err := ParseIPOrCIDR(p); err != nil {
+			errs = append(errs, fmt.Errorf("http.trusted_proxies: %w", err))
 		}
 	}
 	if _, err := secret.ParseMasterKey(c.Secrets.MasterKey); err != nil {

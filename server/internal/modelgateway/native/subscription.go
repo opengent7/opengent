@@ -243,16 +243,13 @@ func (p *Plugin) listSubscriptionModels(ctx context.Context, up modelgateway.Ups
 }
 
 func (p *Plugin) probeSubscription(ctx context.Context, up modelgateway.Upstream) (int, error) {
-	models, err := p.listSubscriptionModels(ctx, up)
+	_, err := p.listSubscriptionModels(ctx, up)
 	if err != nil {
 		var ge *modelgateway.Error
 		if errors.As(err, &ge) && ge.StatusCode > 0 {
 			return ge.StatusCode, nil
 		}
 		return 0, err
-	}
-	if len(models) == 0 {
-		return http.StatusOK, nil
 	}
 	return http.StatusOK, nil
 }
@@ -324,7 +321,7 @@ func (p *Plugin) classifyBodyErrorForUpstream(up modelgateway.Upstream, status i
 		expired = chatgpt.IsTokenExpired(status, body)
 		revoked = chatgpt.IsTokenRevoked(status, body)
 	case domain.UpstreamCopilot:
-		quota402 = copilot.IsQuotaExhausted402(status)
+		quota402 = status == http.StatusPaymentRequired
 		restricted = copilot.IsToSRefused(status, body)
 	}
 	e := classifyBodyErrorWithEcho(status, body, retryHdr, p.clock, echo, up.Credential.Value)

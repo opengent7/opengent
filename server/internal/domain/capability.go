@@ -131,14 +131,6 @@ func ValidAssignment(e CapabilityEntry, projectLevel bool, mode string) error {
 	return errors.New("invalid mode for this capability")
 }
 
-func ValidCapabilityType(t string) bool {
-	switch t {
-	case CapabilitySkill, CapabilityMCP, CapabilityPlugin, CapabilityInstruction, CapabilitySubagent:
-		return true
-	}
-	return false
-}
-
 var (
 	subagentModelPattern = regexp.MustCompile(`^[A-Za-z0-9._:/@-]{1,128}$`)
 	subagentToolPattern  = regexp.MustCompile(`^[A-Za-z0-9._:/-]{1,64}$`)

@@ -119,7 +119,7 @@ func TestEvaluateRuntimeMigrationCompatibility(t *testing.T) {
 
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
-			got := evaluateRuntimeMigrationCompatibility(
+			got := domain.EvaluateT3MigrationCompatibility(
 				tc.recorded, tc.targetKnown, tc.unverifiedID, tc.unverifiedKnown, tc.unverifiedNewer, tc.targetID,
 			)
 			assert.Equal(t, tc.wantOK, got.Compatible)

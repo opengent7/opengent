@@ -156,11 +156,11 @@ type ModelGatewayPolicySpec struct {
 func (s ModelGatewayPolicySpec) NormalizeAndValidate() (ModelGatewayPolicySpec, error) {
 	out := s
 	out.Name = strings.TrimSpace(s.Name)
-	if out.Name == "" || utf8.RuneCountInString(out.Name) > MaxPolicyNameLen || hasControlChars(out.Name) {
+	if out.Name == "" || utf8.RuneCountInString(out.Name) > MaxPolicyNameLen || strings.ContainsFunc(out.Name, unicode.IsControl) {
 		return ModelGatewayPolicySpec{}, policyErr("name", fmt.Sprintf("must be 1-%d printable characters", MaxPolicyNameLen))
 	}
 	out.Description = strings.TrimSpace(s.Description)
-	if utf8.RuneCountInString(out.Description) > MaxPolicyDescriptionLen || hasControlChars(out.Description) {
+	if utf8.RuneCountInString(out.Description) > MaxPolicyDescriptionLen || strings.ContainsFunc(out.Description, unicode.IsControl) {
 		return ModelGatewayPolicySpec{}, policyErr("description", fmt.Sprintf("must be at most %d printable characters", MaxPolicyDescriptionLen))
 	}
 	if out.Priority < 0 || out.Priority > MaxModelGatewayPolicyPriority {
@@ -284,7 +284,7 @@ func normalizePolicyConditions(in ModelGatewayPolicyConditions) (ModelGatewayPol
 		out.PromptRegexes = make([]string, 0, len(in.PromptRegexes))
 		for _, raw := range in.PromptRegexes {
 			pat := strings.TrimSpace(raw)
-			if pat == "" || utf8.RuneCountInString(pat) > MaxPolicyPromptRegexLen || hasControlChars(pat) {
+			if pat == "" || utf8.RuneCountInString(pat) > MaxPolicyPromptRegexLen || strings.ContainsFunc(pat, unicode.IsControl) {
 				return ModelGatewayPolicyConditions{}, policyErr("conditions.prompt_regexes", fmt.Sprintf("must be 1-%d printable characters", MaxPolicyPromptRegexLen))
 			}
 			if _, err := regexp.Compile(pat); err != nil {
@@ -388,13 +388,4 @@ func MatchPolicyModelPattern(pattern, modelSlug string) bool {
 		return strings.HasPrefix(modelSlug, pattern[:len(pattern)-1])
 	}
 	return pattern == modelSlug
-}
-
-func hasControlChars(s string) bool {
-	for _, r := range s {
-		if unicode.IsControl(r) {
-			return true
-		}
-	}
-	return false
 }

@@ -211,10 +211,10 @@ func TestProductionServerAndGatewayD144Wiring(t *testing.T) {
 		require.NotNil(t, proxy.ModelGateway)
 		rp := proxy.ModelGateway.Plugins[replay.PluginKey]
 		require.NotNil(t, rp, "gatewayapp.NewCredentialProxy must register replay plugin")
-		if rPlug, ok := rp.(*replay.Plugin); ok {
-			_, isPG := rPlug.Sessions().(*replay.PGSessionStore)
-			require.True(t, isPG, "gateway replay plugin must use PostgreSQL session store")
-		}
+		rPlug, ok := rp.(*replay.Plugin)
+		require.True(t, ok, "gateway replay plugin must be *replay.Plugin, got %T", rp)
+		_, isPG := rPlug.Sessions().(*replay.PGSessionStore)
+		require.True(t, isPG, "gateway replay plugin must use PostgreSQL session store")
 		resolver, ok := proxy.ModelGateway.EphemeralLeases.(*service.DBEphemeralLeaseResolver)
 		require.True(t, ok, "gateway ModelGateway must wire *service.DBEphemeralLeaseResolver")
 		return rp, resolver

@@ -21,17 +21,14 @@ import (
 )
 
 type instanceAccessRow struct {
-	ID                  string
-	TenantID            string
-	ProjectID           string
-	OwnerID             string
-	State               string
-	NodeID              string
-	EnvironmentIDStatus string
-	TenantStatus        string
-	ProjectStatus       string
-	MembershipStatus    string
-	OwnerInProject      bool
+	ID               string
+	TenantID         string
+	ProjectID        string
+	OwnerID          string
+	TenantStatus     string
+	ProjectStatus    string
+	MembershipStatus string
+	OwnerInProject   bool
 }
 
 type instanceAccessKind string
@@ -211,7 +208,7 @@ func loadAccessDecision(ctx context.Context, q *sqlc.Queries, tenantID, instance
 		return row, instanceAccessDecision{}, notFoundOr(err, "instance")
 	}
 	dec, err := evaluateInstanceAccess(ctx, q, instanceAccessRow{
-		ID: row.ID, TenantID: row.TenantID, ProjectID: row.ProjectID, OwnerID: row.OwnerID, State: row.State, NodeID: row.NodeID.String,
+		ID: row.ID, TenantID: row.TenantID, ProjectID: row.ProjectID, OwnerID: row.OwnerID,
 		TenantStatus: row.TenantStatus, ProjectStatus: row.ProjectStatus, MembershipStatus: row.MembershipStatus, OwnerInProject: row.OwnerInProject,
 	}, userID, now, allowBreakGlass)
 	return row, dec, err
@@ -438,7 +435,7 @@ func validateSessionUser(user sqlc.User, err error, sessionID string) error {
 
 func resolveRoute(ctx context.Context, q *sqlc.Queries, r sqlc.GetInstanceRouteRow, identity InstanceRoute, now time.Time) (InstanceRoute, error) {
 	dec, err := evaluateInstanceAccess(ctx, q, instanceAccessRow{
-		ID: r.ID, TenantID: r.TenantID, ProjectID: r.ProjectID, OwnerID: r.OwnerID, State: r.State, NodeID: r.NodeID.String,
+		ID: r.ID, TenantID: r.TenantID, ProjectID: r.ProjectID, OwnerID: r.OwnerID,
 		TenantStatus: r.TenantStatus, ProjectStatus: r.ProjectStatus, MembershipStatus: r.MembershipStatus, OwnerInProject: r.OwnerInProject,
 	}, identity.UserID, now, true)
 	if err != nil {
@@ -520,37 +517,6 @@ func recheckAccessWake(ctx context.Context, q *sqlc.Queries, inst sqlc.AgentInst
 	}
 	_, err = resolveRoute(ctx, q, row, identity, now)
 	return err
-}
-
-func (s *InstanceAccessService) activeBreakGlass(ctx context.Context, tenantID, instanceID, ownerID, userID string) (bool, string, error) {
-	var (
-		ok   bool
-		kind string
-	)
-	err := s.store.WithScope(ctx, store.Scope{TenantID: tenantID, ReadOnly: true}, func(q *sqlc.Queries) error {
-		g, err := q.GetActiveBreakGlassGrant(ctx, sqlc.GetActiveBreakGlassGrantParams{
-			TenantID: tenantID, InstanceID: instanceID, RequesterID: userID, Now: ts(s.clock.Now()),
-		})
-		if err != nil {
-			return err
-		}
-		if g.OwnerID != ownerID {
-			return nil
-		}
-		kind = g.Kind
-		ok, err = validateGrantGrantee(ctx, q, tenantID, g.ProjectID, g, userID, true)
-		return err
-	})
-	if errors.Is(err, pgx.ErrNoRows) {
-		return false, "", nil
-	}
-	if err != nil {
-		return false, "", err
-	}
-	if !ok {
-		return false, "", nil
-	}
-	return true, kind, nil
 }
 
 func InstanceReachable(instanceID string, state domain.InstanceState) error {

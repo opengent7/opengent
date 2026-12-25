@@ -458,14 +458,13 @@ var privatePrefixes = []netip.Prefix{
 }
 
 var (
-	privateAndMetadataPrefixes   []netip.Prefix
 	privateAndMetadataPrefixesV4 []netip.Prefix
 	privateAndMetadataPrefixesV6 []netip.Prefix
 	metadataPrefixesV6           []netip.Prefix
 )
 
 func init() {
-	privateAndMetadataPrefixes = append(slices.Clone(privatePrefixes), metadataPrefixes...)
+	privateAndMetadataPrefixes := append(slices.Clone(privatePrefixes), metadataPrefixes...)
 	for _, p := range privateAndMetadataPrefixes {
 		if p.Addr().Is4() {
 			privateAndMetadataPrefixesV4 = append(privateAndMetadataPrefixesV4, p)
@@ -762,7 +761,7 @@ func ParsePrivateAllowlist(entries []string) ([]netip.Prefix, []string, error) {
 			continue
 		}
 		host := NormalizeHost(entry)
-		if host == "" || strings.ContainsAny(host, "/*:?@# \t\r\n") {
+		if host == "" {
 			return nil, nil, fmt.Errorf("invalid private allowlist host %q", raw)
 		}
 		if ForbiddenHost(host) || IsLoopbackHost(host) {

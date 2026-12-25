@@ -127,13 +127,13 @@ func (c *CodeServer) port() int {
 }
 
 func (c *CodeServer) Status() IDEStatus {
-	c.mu.Lock()
-	active := c.active
-	c.mu.Unlock()
-	running := active
+	var running bool
 	if c.Proc != nil {
-		procRunning, _ := c.Proc.State()
-		running = procRunning
+		running, _ = c.Proc.State()
+	} else {
+		c.mu.Lock()
+		running = c.active
+		c.mu.Unlock()
 	}
 	return IDEStatus{Running: running, Port: c.port()}
 }

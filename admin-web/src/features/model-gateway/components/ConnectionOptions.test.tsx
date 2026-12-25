@@ -1,27 +1,24 @@
-import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
-import { render, screen, waitFor, within } from "@testing-library/react";
+import { screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { afterEach, expect, it, vi } from "vite-plus/test";
 
 import { api } from "~/api/client";
-import type { GatewayProvider } from "~/features/model-gateway/api";
 import {
   ReconcileOptions,
   RotationOriginalKeyOption,
 } from "~/features/model-gateway/components/ConnectionOptions";
+import { makeGatewayProvider } from "~/features/model-gateway/components/providerTestFixtures";
+import { renderWithQueryClient } from "~/test/render";
 
 afterEach(() => vi.restoreAllMocks());
 
-const PROVIDER: GatewayProvider = {
+const PROVIDER = makeGatewayProvider({
   id: "mgw_napi",
   plugin_key: "new-api",
-  conversion: "opengent",
   provider_kind: "external_connector",
   plugin_version: "1.4.0",
   name: "napi-self",
   upstream_provider: "",
-  upstream_base_url: "",
-  backend_version: "",
   inference_base_url: "https://napi.example.com",
   inference_key_last4: "abcd",
   management_base_url: "https://napi.example.com",
@@ -30,36 +27,19 @@ const PROVIDER: GatewayProvider = {
   management_scope: "self",
   management_identity: "42",
   management_result: "ok",
-  status: "active",
-  allowed_project_ids: [],
-  model_sync: "off",
-  fetch_models: true,
-  auto_disable_missing: false,
-  disable_on_empty_list: false,
-  notify_email: false,
   reconcile_quota_per_unit: false,
   reconcile_scope: "backend_user",
   rotation_delete_original_key: true,
   created_at: "2026-10-25T08:00:00Z",
   updated_at: "2026-10-25T08:00:00Z",
-};
-
-function wrap(ui: React.ReactNode) {
-  render(
-    <QueryClientProvider
-      client={new QueryClient({ defaultOptions: { queries: { retry: false } } })}
-    >
-      {ui}
-    </QueryClientProvider>,
-  );
-}
+});
 
 it("shows the reconciliation options with their defaults and saves a change", async () => {
   const user = userEvent.setup();
   const update = vi
     .spyOn(api.modelGateway, "updateProvider")
     .mockResolvedValue({ ...PROVIDER, reconcile_quota_per_unit: true } as never);
-  wrap(<ReconcileOptions tenant="acme" provider={PROVIDER} />);
+  renderWithQueryClient(<ReconcileOptions tenant="acme" provider={PROVIDER} />);
   const quota = screen.getByRole("switch", { name: "按 QuotaPerUnit 换算后比较费用" });
   expect(quota).not.toBeChecked();
   const scopeField = screen.getByRole("combobox").closest('[data-slot="field"]') as HTMLElement;
@@ -79,7 +59,7 @@ it("shows the reconciliation options with their defaults and saves a change", as
 
 it("explains the current-token scope", async () => {
   const user = userEvent.setup();
-  wrap(
+  renderWithQueryClient(
     <ReconcileOptions tenant="acme" provider={{ ...PROVIDER, reconcile_scope: "current_token" }} />,
   );
   const scopeField = screen.getByRole("combobox").closest('[data-slot="field"]') as HTMLElement;
@@ -90,7 +70,9 @@ it("explains the current-token scope", async () => {
 });
 
 it("hides the reconciliation options for other backends", () => {
-  wrap(<ReconcileOptions tenant="acme" provider={{ ...PROVIDER, plugin_key: "sub2api" }} />);
+  renderWithQueryClient(
+    <ReconcileOptions tenant="acme" provider={{ ...PROVIDER, plugin_key: "sub2api" }} />,
+  );
   expect(screen.queryByTestId("reconcile-options")).not.toBeInTheDocument();
 });
 
@@ -99,7 +81,7 @@ it("turns off deleting the original key on the first rotation", async () => {
   const update = vi
     .spyOn(api.modelGateway, "updateProvider")
     .mockResolvedValue({ ...PROVIDER, rotation_delete_original_key: false } as never);
-  wrap(<RotationOriginalKeyOption tenant="acme" provider={PROVIDER} />);
+  renderWithQueryClient(<RotationOriginalKeyOption tenant="acme" provider={PROVIDER} />);
   const sw = screen.getByRole("switch", { name: "第一次轮换后删除原有的推理 Key" });
   expect(sw).toBeChecked();
   await user.click(screen.getByRole("button", { name: "查看说明" }));

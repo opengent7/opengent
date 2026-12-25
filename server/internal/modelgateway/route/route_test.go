@@ -244,7 +244,12 @@ func TestStickyTTLAndCap(t *testing.T) {
 	if SessionKey("ins_2|mrr_1", h, "") == hk || SessionKey("x", http.Header{}, "") != "" {
 		t.Fatal("session keys are scoped; no session, no key")
 	}
-	s.Stick(key, cs[2])
+	stickyCount := func() int {
+		s.sticky.mu.Lock()
+		defer s.sticky.mu.Unlock()
+		return len(s.sticky.m)
+	}
+	s.StickWithUsage(key, cs[2], 0)
 	if got := whos(s.Order(StrategyOrder, "mrr_1", cs, key)); got != "b1,a1,a2" {
 		t.Fatalf("sticky order %s", got)
 	}
@@ -254,15 +259,15 @@ func TestStickyTTLAndCap(t *testing.T) {
 	}
 	s.Served(cs[2])
 	clk.advance(10 * time.Minute)
-	if got := whos(s.Order(StrategyOrder, "mrr_1", cs, key)); got != "a1,a2,b1" || s.Sticky() != 0 {
-		t.Fatalf("expired sticky %s (%d kept)", got, s.Sticky())
+	if got := whos(s.Order(StrategyOrder, "mrr_1", cs, key)); got != "a1,a2,b1" || stickyCount() != 0 {
+		t.Fatalf("expired sticky %s (%d kept)", got, stickyCount())
 	}
 	for i, k := range []string{"k1", "k2", "k3", "k4"} {
-		s.Stick(k, cs[i%3])
+		s.StickWithUsage(k, cs[i%3], 0)
 		clk.advance(time.Second)
 	}
-	if s.Sticky() != 3 {
-		t.Fatalf("kept %d sticks, want 3", s.Sticky())
+	if n := stickyCount(); n != 3 {
+		t.Fatalf("kept %d sticks, want 3", n)
 	}
 	if _, ok := s.stuck("k1"); ok {
 		t.Fatal("the oldest stick must be evicted")
@@ -278,7 +283,7 @@ func TestTenantIsolation(t *testing.T) {
 	cs := Candidates(testMembers(), nil)
 	a.Failed(cs[0], modelgateway.ErrorRateLimited, time.Minute)
 	key := SessionKey("ins_1|mrr_1", http.Header{}, "h")
-	a.Stick(key, cs[2])
+	a.StickWithUsage(key, cs[2], 0)
 	for range 3 {
 		a.Order(StrategyWeighted, "mrr_1", cs, "")
 	}
@@ -418,7 +423,7 @@ func TestDispatchFailover(t *testing.T) {
 			s := reg.Tenant("tnt_a")
 			cs := Candidates(testMembers(), nil)
 			var tried []string
-			out := s.Dispatch(context.Background(), cs, tc.budget, func(_ context.Context, c Candidate) (bool, error) {
+			out := s.DispatchWithOptions(context.Background(), cs, DispatchOptions{Budget: tc.budget}, func(_ context.Context, c Candidate, _ time.Duration) (bool, error) {
 				tried = append(tried, c.AccountID)
 				st := tc.steps[c.AccountID]
 				return st.wrote, st.err
@@ -454,7 +459,7 @@ func TestDispatchGivesWayAndTurnsAwayBusy(t *testing.T) {
 		t.Fatal(err)
 	}
 	var tried []string
-	out := s.Dispatch(context.Background(), cs, 3, func(_ context.Context, c Candidate) (bool, error) {
+	out := s.DispatchWithOptions(context.Background(), cs, DispatchOptions{Budget: 3}, func(_ context.Context, c Candidate, _ time.Duration) (bool, error) {
 		tried = append(tried, c.AccountID)
 		return false, nil
 	})
@@ -462,7 +467,7 @@ func TestDispatchGivesWayAndTurnsAwayBusy(t *testing.T) {
 		t.Fatalf("lane mate: %v %v", tried, out.Err)
 	}
 	one := cs[:1]
-	out = s.Dispatch(context.Background(), one, 3, func(context.Context, Candidate) (bool, error) {
+	out = s.DispatchWithOptions(context.Background(), one, DispatchOptions{Budget: 3}, func(context.Context, Candidate, time.Duration) (bool, error) {
 		t.Fatal("nothing must be sent")
 		return false, nil
 	})
@@ -486,7 +491,7 @@ func TestProtocolScopedRefusal(t *testing.T) {
 	unauthorized := modelgateway.NewError(modelgateway.ErrorAuth, http.StatusUnauthorized, nil)
 	refuse := func(s *State, c Candidate, err error) {
 		t.Helper()
-		out := s.Dispatch(context.Background(), []Candidate{c}, 1, func(context.Context, Candidate) (bool, error) { return false, err })
+		out := s.DispatchWithOptions(context.Background(), []Candidate{c}, DispatchOptions{Budget: 1}, func(context.Context, Candidate, time.Duration) (bool, error) { return false, err })
 		if modelgateway.Classify(out.Err) != modelgateway.ErrorAuth || out.Tried != 1 {
 			t.Fatalf("dispatch %+v", out)
 		}
@@ -566,7 +571,7 @@ func TestExternalRestsPerTenant(t *testing.T) {
 	msgs, chat := external(wire.Anthropic), external(wire.Chat)
 	refuse := func(s *State, c Candidate, status int) {
 		t.Helper()
-		s.Dispatch(context.Background(), []Candidate{c}, 1, func(context.Context, Candidate) (bool, error) {
+		s.DispatchWithOptions(context.Background(), []Candidate{c}, DispatchOptions{Budget: 1}, func(context.Context, Candidate, time.Duration) (bool, error) {
 			return false, modelgateway.NewError(modelgateway.ErrorAuth, status, nil)
 		})
 	}

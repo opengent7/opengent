@@ -101,27 +101,35 @@ func providerPluginAPIKeySecrets(req ProviderPluginAPIKeyRequest) []string {
 	return native.CredentialSecrets(vals...)
 }
 
-func (p *CredentialProxy) serveProviderPluginOp(w http.ResponseWriter, r *http.Request, leaf *x509.Certificate,
-	run func(ctx context.Context, mgr *magpieplugin.Manager) (any, int),
-) {
+func (p *CredentialProxy) requireProviderPluginRuntime(w http.ResponseWriter, r *http.Request, leaf *x509.Certificate) (*ModelGateway, bool) {
 	g := p.ModelGateway
 	if g == nil {
 		http.NotFound(w, r)
-		return
+		return nil, false
 	}
 	if !isControlPlane(leaf) {
 		http.Error(w, "control plane certificate required", http.StatusForbidden)
-		return
+		return nil, false
 	}
 	if r.Method != http.MethodPost {
 		w.Header().Set("Allow", http.MethodPost)
 		http.Error(w, "method not allowed", http.StatusMethodNotAllowed)
-		return
+		return nil, false
 	}
 	if g.MagpiePlugins == nil {
 		w.Header().Set("Content-Type", "application/json")
 		w.WriteHeader(http.StatusOK)
 		_ = json.NewEncoder(w).Encode(map[string]any{"ok": false, "error": "magpie provider plugin runtime is not configured on gateway"})
+		return nil, false
+	}
+	return g, true
+}
+
+func (p *CredentialProxy) serveProviderPluginOp(w http.ResponseWriter, r *http.Request, leaf *x509.Certificate,
+	run func(ctx context.Context, mgr *magpieplugin.Manager) (any, int),
+) {
+	g, ok := p.requireProviderPluginRuntime(w, r, leaf)
+	if !ok {
 		return
 	}
 	res, status := run(r.Context(), g.MagpiePlugins)
@@ -208,24 +216,8 @@ func (p *CredentialProxy) serveProviderPluginOAuthStart(w http.ResponseWriter, r
 }
 
 func (p *CredentialProxy) serveProviderPluginOAuthFinish(w http.ResponseWriter, r *http.Request, leaf *x509.Certificate) {
-	g := p.ModelGateway
-	if g == nil {
-		http.NotFound(w, r)
-		return
-	}
-	if !isControlPlane(leaf) {
-		http.Error(w, "control plane certificate required", http.StatusForbidden)
-		return
-	}
-	if r.Method != http.MethodPost {
-		w.Header().Set("Allow", http.MethodPost)
-		http.Error(w, "method not allowed", http.StatusMethodNotAllowed)
-		return
-	}
-	if g.MagpiePlugins == nil {
-		w.Header().Set("Content-Type", "application/json")
-		w.WriteHeader(http.StatusOK)
-		_ = json.NewEncoder(w).Encode(map[string]any{"ok": false, "error": "magpie provider plugin runtime is not configured on gateway"})
+	g, ok := p.requireProviderPluginRuntime(w, r, leaf)
+	if !ok {
 		return
 	}
 	var req ProviderPluginOAuthFinishRequest

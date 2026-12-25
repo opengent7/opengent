@@ -117,31 +117,17 @@ func capabilityPlanAgainstBaseline(
 	mcpProxied bool,
 	warn func(format string, args ...any),
 ) (capsync.Plan, map[string]string, map[string]struct{}) {
-	plan := capsync.Plan{
-		Revision: c.Revision, ManagedOnly: c.ManagedOnly, Skills: c.Skills,
-		Instructions: c.Instructions, Subagents: c.Subagents,
-	}
 	need := map[string]string{}
 	managed := map[string]struct{}{}
 	set := func(name, value, owner string) bool {
-		if mcpProxied && name == MCPGatewayAuthEnv {
-			if cur, ok := need[name]; ok {
-				if cur != value {
+		if !mcpProxied || name != MCPGatewayAuthEnv {
+			if baseHash, inBase := b.BaseEnvHash[name]; inBase {
+				if hashBaselineValue(b.Nonce, name, value) != baseHash {
 					warn("%s: environment variable %s is already set to a different value; skipped", owner, name)
 					return false
 				}
 				return true
 			}
-			need[name] = value
-			managed[name] = struct{}{}
-			return true
-		}
-		if baseHash, inBase := b.BaseEnvHash[name]; inBase {
-			if hashBaselineValue(b.Nonce, name, value) != baseHash {
-				warn("%s: environment variable %s is already set to a different value; skipped", owner, name)
-				return false
-			}
-			return true
 		}
 		if cur, ok := need[name]; ok {
 			if cur != value {
@@ -154,46 +140,7 @@ func capabilityPlanAgainstBaseline(
 		managed[name] = struct{}{}
 		return true
 	}
-	for _, m := range c.MCP {
-		s := capsync.MCP{
-			ID: m.ID, TenantID: m.TenantID, ProjectID: m.ProjectID,
-			Name: m.Name, Agents: m.Agents, Kind: m.Kind, Command: m.Command, Args: m.Args,
-			URL: m.URL, Transport: m.Transport, DisabledTools: m.DisabledTools, Version: m.Version,
-		}
-		if len(m.Env) > 0 {
-			s.Env = map[string]capsync.Value{}
-			for _, v := range m.Env {
-				if !v.Secret {
-					s.Env[v.Name] = capsync.Value{Literal: v.Value}
-				} else if set(v.Name, v.Value, "mcp "+m.Name) {
-					s.Env[v.Name] = capsync.Value{Var: v.Name}
-				}
-			}
-		}
-		if len(m.Headers) > 0 {
-			s.Headers = map[string]capsync.Value{}
-			for _, h := range m.Headers {
-				if !h.Secret {
-					s.Headers[h.Name] = capsync.Value{Literal: h.Value}
-					continue
-				}
-				name := headerVar(m.Name, h.Name)
-				if m.GatewayProxy && strings.EqualFold(h.Name, "Authorization") {
-					name = MCPGatewayAuthEnv
-				}
-				if set(name, h.Value, "mcp "+m.Name) {
-					s.Headers[h.Name] = capsync.Value{Var: name}
-				}
-			}
-		}
-		plan.MCP = append(plan.MCP, s)
-	}
-	for _, p := range c.Plugins {
-		for name, value := range p.Env {
-			set(name, value, "plugin "+p.Name)
-		}
-		plan.Plugins = append(plan.Plugins, p.Plugin)
-	}
+	plan := buildCapabilityPlan(c, set)
 	if b.CodexProvider != nil {
 		cp := *b.CodexProvider
 		plan.CodexProvider = &cp

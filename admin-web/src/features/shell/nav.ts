@@ -101,7 +101,6 @@ export type CommandAlias<To extends string = TenantRoute | PlatformRoute> = {
 };
 export type NavGroup<To extends string = TenantRoute | PlatformRoute> = {
   key: string;
-  hideLabel?: boolean;
   items: NavItem<To>[];
 };
 export type VisibleNavOptions = {
@@ -564,22 +563,14 @@ export function visibleNav<To extends string>(
     .filter((g) => g.items.length > 0);
 }
 
-export function isNavTabActive(
-  item: NavItem,
-  params: { tenantSlug?: string },
-  pathname: string,
-): boolean {
-  return isNavActive(item.to, params, pathname);
-}
-
 export function isNavItemActive(
   item: NavItem,
   params: { tenantSlug?: string },
   pathname: string,
 ): boolean {
   return item.children
-    ? item.children.some((c) => isNavTabActive(c, params, pathname))
-    : isNavTabActive(item, params, pathname);
+    ? item.children.some((c) => isNavActive(c.to, params, pathname))
+    : isNavActive(item.to, params, pathname);
 }
 
 export function sectionTabs<To extends string>(
@@ -599,7 +590,6 @@ export function sectionTabs<To extends string>(
 export const PLATFORM_NAV: NavGroup<PlatformRoute>[] = [
   {
     key: "platform",
-    hideLabel: true,
     items: [{ key: "overview", to: "/platform", icon: GaugeIcon }],
   },
   {

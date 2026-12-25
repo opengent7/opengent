@@ -179,7 +179,7 @@ func TestSandboxTemplateAccountRotation(t *testing.T) {
 			require.NoError(t, driver.Prepare(ctx, dest, sweepImage, provider.Resources{}))
 			prepared.Store(true)
 			for _, key := range tc.rotation {
-				view, err := svc.SetSandboxCredential(ctx, targetID, key)
+				view, err := svc.SetSandboxCredentialWithRevision(ctx, targetID, key, nil, nil)
 				require.NoError(t, err)
 				require.True(t, view.Check.OK())
 			}

@@ -6,69 +6,34 @@ import (
 	"context"
 	"testing"
 
-	"github.com/jackc/pgx/v5"
-	"github.com/jackc/pgx/v5/stdlib"
-	"github.com/pressly/goose/v3"
-
 	"github.com/opengent7/opengent/server/internal/pkg/ids"
 )
 
 func TestLLMUsageCostMigration(t *testing.T) {
 	const previousVersion, version = int64(20261021220000), int64(20261022090000)
 	ctx := context.Background()
-	url := startEmptyPostgres(t)
-	cfg, err := pgx.ParseConfig(url)
-	if err != nil {
-		t.Fatal(err)
-	}
-	db := stdlib.OpenDB(*cfg)
-	defer func() { _ = db.Close() }()
-	migrator, err := goose.NewProvider(goose.DialectPostgres, db, mustSub(migrations, "migrations"))
-	if err != nil {
-		t.Fatal(err)
-	}
-	if _, err := migrator.UpTo(ctx, previousVersion); err != nil {
-		t.Fatal(err)
-	}
-	s, err := Open(ctx, url, 2, "opengent_app")
-	if err != nil {
-		t.Fatal(err)
-	}
-	defer s.Close()
+	s, db, migrator := startMigratedPostgresAt(t, previousVersion)
 	tenant, _, _ := seed(t, s)
 	exec := func(query string, args ...any) error {
-		tx, err := db.BeginTx(ctx, nil)
-		if err != nil {
-			return err
-		}
-		defer func() { _ = tx.Rollback() }()
-		if _, err := tx.ExecContext(ctx, `SELECT set_config('app.platform_scope', 'on', true)`); err != nil {
-			return err
-		}
-		if _, err := tx.ExecContext(ctx, query, args...); err != nil {
-			return err
-		}
-		return tx.Commit()
-	}
-	must := func(err error) {
-		t.Helper()
-		if err != nil {
-			t.Fatal(err)
-		}
+		return execPlatformScopedArgs(ctx, db, query, args...)
 	}
 	const hourly = `INSERT INTO llm_usage_hourly (id, tenant_id, user_id, project_id, instance_id, provider_id, model, target_scope,
 		period_start, request_count, failed_count, denied_count, aborted_count, latency_ms, bytes_in, bytes_out, input_tokens)
 		VALUES ($1, $2, 'usr_x', 'prj_x', 'ins_x', 'mgw_x', 'm', 'tenant', '2026-10-18T09:00:00Z', $3, 0, 0, 0, 10, 0, 0, $4)`
-	must(exec(hourly, ids.New(ids.LLMUsageHourly), tenant, 2, 100))
+	if err := exec(hourly, ids.New(ids.LLMUsageHourly), tenant, 2, 100); err != nil {
+		t.Fatal(err)
+	}
 
 	if _, err := migrator.UpTo(ctx, version); err != nil {
 		t.Fatal(err)
 	}
-	must(exec(`INSERT INTO llm_usage_hourly (id, tenant_id, user_id, project_id, instance_id, provider_id, model, route_group_id,
+	if err := exec(`INSERT INTO llm_usage_hourly (id, tenant_id, user_id, project_id, instance_id, provider_id, model, route_group_id,
 		cost_currency, cost_source, cost_status, target_scope, period_start, request_count, failed_count, denied_count, aborted_count,
 		latency_ms, bytes_in, bytes_out, input_tokens, cost_amount)
 		VALUES ($1, $2, 'usr_x', 'prj_x', 'ins_x', 'mgw_x', 'm', 'mrg_x', 'USD', 'catalog_estimate', 'estimated', 'tenant',
-		'2026-10-18T09:00:00Z', 3, 1, 0, 0, 30, 0, 0, 300, 0.5)`, ids.New(ids.LLMUsageHourly), tenant))
+		'2026-10-18T09:00:00Z', 3, 1, 0, 0, 30, 0, 0, 300, 0.5)`, ids.New(ids.LLMUsageHourly), tenant); err != nil {
+		t.Fatal(err)
+	}
 	if exec(hourly, ids.New(ids.LLMUsageHourly), tenant, 1, 1) == nil {
 		t.Fatal("a duplicate of the same dimensions must be rejected")
 	}
@@ -84,11 +49,17 @@ func TestLLMUsageCostMigration(t *testing.T) {
 	}
 	var rows, requests, failed, tokens int
 	tx, err := db.BeginTx(ctx, nil)
-	must(err)
-	_, err = tx.ExecContext(ctx, `SELECT set_config('app.platform_scope', 'on', true)`)
-	must(err)
-	must(tx.QueryRowContext(ctx, `SELECT count(*), sum(request_count), sum(failed_count), sum(input_tokens) FROM llm_usage_hourly
-		WHERE tenant_id = $1`, tenant).Scan(&rows, &requests, &failed, &tokens))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = tx.Rollback() }()
+	if _, err := tx.ExecContext(ctx, `SELECT set_config('app.platform_scope', 'on', true)`); err != nil {
+		t.Fatal(err)
+	}
+	if err := tx.QueryRowContext(ctx, `SELECT count(*), sum(request_count), sum(failed_count), sum(input_tokens) FROM llm_usage_hourly
+		WHERE tenant_id = $1`, tenant).Scan(&rows, &requests, &failed, &tokens); err != nil {
+		t.Fatal(err)
+	}
 	_ = tx.Rollback()
 	if rows != 1 || requests != 5 || failed != 1 || tokens != 400 {
 		t.Fatalf("down must merge the rows: %d rows, %d requests, %d failed, %d tokens", rows, requests, failed, tokens)

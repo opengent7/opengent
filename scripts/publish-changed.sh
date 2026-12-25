@@ -341,11 +341,7 @@ fi
 if [ "${#build_targets[@]}" -gt 0 ]; then
   archs_csv=${PLATFORMS//linux\//}
   read -r -a arch_list <<< "${archs_csv//,/ }"
-  if [ "${#build_targets[@]}" -gt 0 ]; then
-    targets_joined="${build_targets[*]}"
-  else
-    targets_joined=""
-  fi
+  targets_joined="${build_targets[*]}"
   bake_cmd=(docker buildx bake -f deploy/docker/docker-bake.hcl)
   [ -z "$BUILDER" ] || bake_cmd+=(--builder "$BUILDER")
   if [ -n "${PLATFORM_BAKE_ARGS:-}" ]; then

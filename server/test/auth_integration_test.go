@@ -265,8 +265,17 @@ func createUser(t *testing.T, email, password string) string {
 	return id
 }
 
-func auditCount(t *testing.T, action, resourceID, result string) int {
+func auditCountByColumn(t *testing.T, column, action, value, result string) int {
 	t.Helper()
+	var query string
+	switch column {
+	case "resource_id":
+		query = `SELECT count(*) FROM audit_logs WHERE action = $1 AND resource_id = $2 AND result = $3`
+	case "actor_id":
+		query = `SELECT count(*) FROM audit_logs WHERE action = $1 AND actor_id = $2 AND result = $3`
+	default:
+		t.Fatalf("unsupported audit_logs column %q", column)
+	}
 	ctx := context.Background()
 	tx, err := db.DB().BeginTx(ctx, nil)
 	if err != nil {
@@ -277,32 +286,20 @@ func auditCount(t *testing.T, action, resourceID, result string) int {
 		t.Fatal(err)
 	}
 	var n int
-	if err := tx.QueryRowContext(ctx,
-		`SELECT count(*) FROM audit_logs WHERE action = $1 AND resource_id = $2 AND result = $3`,
-		action, resourceID, result).Scan(&n); err != nil {
+	if err := tx.QueryRowContext(ctx, query, action, value, result).Scan(&n); err != nil {
 		t.Fatal(err)
 	}
 	return n
 }
 
+func auditCount(t *testing.T, action, resourceID, result string) int {
+	t.Helper()
+	return auditCountByColumn(t, "resource_id", action, resourceID, result)
+}
+
 func auditCountByActor(t *testing.T, action, actorID, result string) int {
 	t.Helper()
-	ctx := context.Background()
-	tx, err := db.DB().BeginTx(ctx, nil)
-	if err != nil {
-		t.Fatal(err)
-	}
-	defer func() { _ = tx.Rollback() }()
-	if _, err := tx.ExecContext(ctx, `SELECT set_config('app.platform_scope', 'on', true)`); err != nil {
-		t.Fatal(err)
-	}
-	var n int
-	if err := tx.QueryRowContext(ctx,
-		`SELECT count(*) FROM audit_logs WHERE action = $1 AND actor_id = $2 AND result = $3`,
-		action, actorID, result).Scan(&n); err != nil {
-		t.Fatal(err)
-	}
-	return n
+	return auditCountByColumn(t, "actor_id", action, actorID, result)
 }
 
 type auditRecord struct {
@@ -423,7 +420,7 @@ func TestRefreshRotationAndReuseDetection(t *testing.T) {
 	}
 	a := latestAudit(t, "refreshToken", familyID, "success")
 	if a.actorID != uid || a.resourceType != "session" || strings.Contains(a.params, first) ||
-		strings.Contains(a.params, second) || strings.Contains(a.params, auth.HashRefreshToken(first)) {
+		strings.Contains(a.params, second) || strings.Contains(a.params, auth.HashToken(first)) {
 		t.Fatalf("refresh audit leaked token or has wrong attribution: %+v", a)
 	}
 
@@ -460,7 +457,7 @@ func TestRejectedRefreshesAreAuditedWithoutTokens(t *testing.T) {
 	}
 	a := latestAudit(t, "refreshToken", "", "failure")
 	if a.actorID != "anonymous" || a.resourceType != "session" || strings.Contains(a.params, unknown) ||
-		strings.Contains(a.params, auth.HashRefreshToken(unknown)) {
+		strings.Contains(a.params, auth.HashToken(unknown)) {
 		t.Fatalf("anonymous refresh audit leaked token or has wrong attribution: %+v", a)
 	}
 
@@ -829,5 +826,6 @@ func TestMeListsActiveTenantMemberships(t *testing.T) {
 func mustUserID(t *testing.T, c *client, access string) string {
 	t.Helper()
 	me := c.do(http.MethodGet, "/me", nil, bearer(access))
+	expect(t, me, http.StatusOK, "")
 	return me.body["user"].(map[string]any)["id"].(string)
 }

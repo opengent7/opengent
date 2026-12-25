@@ -1,7 +1,7 @@
 import type { components } from "@opengent/sdk";
 import { Link } from "@tanstack/react-router";
 import type { ColumnDef } from "@tanstack/react-table";
-import { CpuIcon, MoreHorizontalIcon, RotateCcwIcon, SearchIcon, XIcon } from "~/components/icons";
+import { CpuIcon, MoreHorizontalIcon, RotateCcwIcon } from "~/components/icons";
 import { useState } from "react";
 import { useTranslation } from "react-i18next";
 
@@ -9,15 +9,10 @@ import { api } from "~/api/client";
 import { ConfirmDialog } from "~/components/ConfirmDialog";
 import { DataTable } from "~/components/DataTable";
 import { FilterSelect } from "~/components/FilterSelect";
+import { SearchInput } from "~/components/SearchInput";
 import { StatusBadge } from "~/components/StatusBadge";
 import { Badge } from "~/components/ui/badge";
 import { Button } from "~/components/ui/button";
-import {
-  InputGroup,
-  InputGroupAddon,
-  InputGroupButton,
-  InputGroupInput,
-} from "~/components/ui/input-group";
 import {
   DropdownMenu,
   DropdownMenuContent,
@@ -311,27 +306,11 @@ export function NodesTable({
         defaultHidden={["agent", "sandbox"]}
         toolbar={
           <div className="flex flex-wrap items-center gap-2">
-            <InputGroup className="w-60">
-              <InputGroupInput
-                aria-label={t("machines:searchNodesPlaceholder")}
-                placeholder={t("machines:searchNodesPlaceholder")}
-                value={searchText}
-                onChange={(e) => setSearchText(e.target.value)}
-              />
-              <InputGroupAddon>
-                <SearchIcon />
-              </InputGroupAddon>
-              {searchText ? (
-                <InputGroupAddon align="inline-end">
-                  <InputGroupButton
-                    aria-label={t("common:actions.clear")}
-                    onClick={() => setSearchText("")}
-                  >
-                    <XIcon />
-                  </InputGroupButton>
-                </InputGroupAddon>
-              ) : null}
-            </InputGroup>
+            <SearchInput
+              value={searchText}
+              onChange={setSearchText}
+              placeholder={t("machines:searchNodesPlaceholder")}
+            />
             <FilterSelect
               label={t("machines:fields.status")}
               allLabel={t("machines:allStatuses")}
@@ -360,20 +339,9 @@ export function NodesTable({
             {toolbar}
           </div>
         }
-        empty={
-          hasFilters
-            ? {
-                icon: SearchIcon,
-                title: t("common:table.noMatch"),
-                description: t("common:table.noMatchDescription"),
-                action: (
-                  <Button variant="outline" size="sm" onClick={resetFilters}>
-                    {t("common:actions.resetFilters")}
-                  </Button>
-                ),
-              }
-            : { icon: CpuIcon, ...empty }
-        }
+        hasFilters={hasFilters}
+        onResetFilters={resetFilters}
+        empty={{ icon: CpuIcon, ...empty }}
       />
       <ConfirmDialog
         open={confirming !== null}

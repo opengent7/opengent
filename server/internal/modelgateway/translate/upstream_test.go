@@ -15,10 +15,10 @@ import (
 	"github.com/opengent7/opengent/server/internal/modelgateway/wire"
 )
 
-func chatToResponses(t *testing.T, chunks ...string) []map[string]any {
+func chatToSSE(t *testing.T, client wire.Protocol, chunks ...string) []map[string]any {
 	t.Helper()
 	rec := httptest.NewRecorder()
-	enc := &responsesEncoder{w: wire.NewSSEWriter(rec, nil), model: "m"}
+	enc := encoderFor(client, wire.NewSSEWriter(rec, nil), &Request{Model: "m"}, nil)
 	var d chatDecoder
 	for _, c := range chunks {
 		if err := d.decode(c, enc.event); err != nil {
@@ -103,6 +103,198 @@ func TestResponsesBatchedToolCallsKeepTheirArguments(t *testing.T) {
 	}
 }
 
+func TestResponsesInterleavedToolCallsKeepTheirArguments(t *testing.T) {
+	t.Run("first call finishes first", func(t *testing.T) {
+		var d responsesDecoder
+		var got []Event
+		feed := func(s string) {
+			t.Helper()
+			if err := d.decode(s, func(ev Event) { got = append(got, ev) }); err != nil {
+				t.Fatal(err)
+			}
+		}
+		feed(`{"type":"response.output_item.added","output_index":0,"item":{"type":"function_call","id":"fc_1","call_id":"call_1","name":"read"}}`)
+		feed(`{"type":"response.function_call_arguments.delta","item_id":"fc_1","output_index":0,"delta":"{\"a\":"}`)
+		feed(`{"type":"response.output_item.added","output_index":1,"item":{"type":"function_call","id":"fc_2","call_id":"call_2","name":"write"}}`)
+		feed(`{"type":"response.function_call_arguments.delta","item_id":"fc_2","output_index":1,"delta":"{\"b\":1}"}`)
+		feed(`{"type":"response.function_call_arguments.delta","item_id":"fc_1","output_index":0,"delta":"1}"}`)
+		feed(`{"type":"response.output_item.done","output_index":0,"item":{"type":"function_call","id":"fc_1","call_id":"call_1","name":"read","arguments":"{\"a\":1}"}}`)
+		feed(`{"type":"response.output_item.done","output_index":1,"item":{"type":"function_call","id":"fc_2","call_id":"call_2","name":"write","arguments":"{\"b\":1}"}}`)
+		feed(`{"type":"response.completed","response":{"status":"completed","output":[]}}`)
+
+		var calls []string
+		for _, ev := range got {
+			switch ev.Kind {
+			case KToolStart:
+				calls = append(calls, ev.ID+":"+ev.Name)
+			case KToolArgs:
+				calls[len(calls)-1] += ":" + ev.Text
+			}
+		}
+		if want := []string{"call_1:read:{\"a\":1}", "call_2:write:{\"b\":1}"}; !reflect.DeepEqual(calls, want) {
+			t.Fatalf("calls=%v, want %v", calls, want)
+		}
+	})
+
+	t.Run("second call finishes while first call is still streaming", func(t *testing.T) {
+		var d responsesDecoder
+		var got []Event
+		feed := func(s string) {
+			t.Helper()
+			if err := d.decode(s, func(ev Event) { got = append(got, ev) }); err != nil {
+				t.Fatal(err)
+			}
+		}
+		feed(`{"type":"response.output_item.added","output_index":0,"item":{"type":"function_call","id":"fc_1","call_id":"call_1","name":"read"}}`)
+		feed(`{"type":"response.function_call_arguments.delta","item_id":"fc_1","output_index":0,"delta":"{\"a\":"}`)
+		feed(`{"type":"response.output_item.added","output_index":1,"item":{"type":"function_call","id":"fc_2","call_id":"call_2","name":"write"}}`)
+		feed(`{"type":"response.function_call_arguments.delta","item_id":"fc_2","output_index":1,"delta":"{\"b\":1}"}`)
+		feed(`{"type":"response.output_item.done","output_index":1,"item":{"type":"function_call","id":"fc_2","call_id":"call_2","name":"write","arguments":"{\"b\":1}"}}`)
+		feed(`{"type":"response.function_call_arguments.delta","item_id":"fc_1","output_index":0,"delta":"2}"}`)
+		feed(`{"type":"response.output_item.done","output_index":0,"item":{"type":"function_call","id":"fc_1","call_id":"call_1","name":"read","arguments":"{\"a\":2}"}}`)
+		feed(`{"type":"response.completed","response":{"status":"completed","output":[]}}`)
+
+		var calls []string
+		for _, ev := range got {
+			switch ev.Kind {
+			case KToolStart:
+				calls = append(calls, ev.ID+":"+ev.Name)
+			case KToolArgs:
+				calls[len(calls)-1] += ":" + ev.Text
+			}
+		}
+		if want := []string{"call_1:read:{\"a\":2}", "call_2:write:{\"b\":1}"}; !reflect.DeepEqual(calls, want) {
+			t.Fatalf("calls=%v, want %v", calls, want)
+		}
+	})
+}
+
+func TestResponsesSequentialUnidentifiableToolCallsKeepOrderAndArgs(t *testing.T) {
+	t.Run("omitted item_id output_index and intermediate done", func(t *testing.T) {
+		var d responsesDecoder
+		var got []Event
+		feed := func(s string) {
+			t.Helper()
+			if err := d.decode(s, func(ev Event) { got = append(got, ev) }); err != nil {
+				t.Fatal(err)
+			}
+		}
+		feed(`{"type":"response.output_item.added","item":{"type":"function_call","call_id":"call_a","name":"read"}}`)
+		feed(`{"type":"response.function_call_arguments.delta","delta":"{\"path\":"}`)
+		feed(`{"type":"response.function_call_arguments.delta","delta":"\"a.txt\"}"}`)
+		feed(`{"type":"response.output_item.added","item":{"type":"function_call","call_id":"call_b","name":"write"}}`)
+		feed(`{"type":"response.function_call_arguments.delta","delta":"{\"path\":\"b.txt\"}"}`)
+		feed(`{"type":"response.completed","response":{"status":"completed","output":[]}}`)
+
+		var calls []string
+		for _, ev := range got {
+			switch ev.Kind {
+			case KToolStart:
+				calls = append(calls, ev.ID+":"+ev.Name)
+			case KToolArgs:
+				calls[len(calls)-1] += ":" + ev.Text
+			}
+		}
+		want := []string{
+			`call_a:read:{"path":"a.txt"}`,
+			`call_b:write:{"path":"b.txt"}`,
+		}
+		if !reflect.DeepEqual(calls, want) {
+			t.Fatalf("calls=%v, want %v", calls, want)
+		}
+	})
+
+	t.Run("unidentifiable first call with arguments.done before second call", func(t *testing.T) {
+		var d responsesDecoder
+		var got []Event
+		feed := func(s string) {
+			t.Helper()
+			if err := d.decode(s, func(ev Event) { got = append(got, ev) }); err != nil {
+				t.Fatal(err)
+			}
+		}
+		feed(`{"type":"response.output_item.added","item":{"type":"function_call","call_id":"call_a","name":"read"}}`)
+		feed(`{"type":"response.function_call_arguments.delta","delta":"{\"path\":\"a\"}"}`)
+		feed(`{"type":"response.function_call_arguments.done","arguments":"{\"path\":\"a.full\"}"}`)
+		feed(`{"type":"response.output_item.added","item":{"type":"function_call","call_id":"call_b","name":"bash"}}`)
+		feed(`{"type":"response.function_call_arguments.delta","delta":"{\"cmd\":\"ls\"}"}`)
+		feed(`{"type":"response.completed","response":{"status":"completed","output":[]}}`)
+
+		var calls []string
+		for _, ev := range got {
+			switch ev.Kind {
+			case KToolStart:
+				calls = append(calls, ev.ID+":"+ev.Name)
+			case KToolArgs:
+				calls[len(calls)-1] += ":" + ev.Text
+			}
+		}
+		want := []string{
+			`call_a:read:{"path":"a.full"}`,
+			`call_b:bash:{"cmd":"ls"}`,
+		}
+		if !reflect.DeepEqual(calls, want) {
+			t.Fatalf("calls=%v, want %v", calls, want)
+		}
+	})
+}
+
+func TestChatStreamFullCacheReplacesInput(t *testing.T) {
+	cases := []struct {
+		name      string
+		stream    string
+		wantInput int
+		wantRead  int
+		wantOut   int
+	}{
+		{
+			name: "repeated prompt_tokens with full cache",
+			stream: "data: {\"id\":\"c1\",\"model\":\"m\",\"choices\":[{\"index\":0,\"delta\":{\"content\":\"hi\"}}],\"usage\":{\"prompt_tokens\":1000,\"completion_tokens\":1}}\n\n" +
+				"data: {\"id\":\"c1\",\"model\":\"m\",\"choices\":[{\"index\":0,\"delta\":{},\"finish_reason\":\"stop\"}],\"usage\":{\"prompt_tokens\":1000,\"completion_tokens\":5,\"prompt_tokens_details\":{\"cached_tokens\":1000}}}\n\n" +
+				"data: [DONE]\n\n",
+			wantInput: 0, wantRead: 1000, wantOut: 5,
+		},
+		{
+			name: "zero prompt_tokens with full cache",
+			stream: "data: {\"id\":\"c1\",\"model\":\"m\",\"choices\":[{\"index\":0,\"delta\":{\"content\":\"hi\"}}],\"usage\":{\"prompt_tokens\":1000,\"completion_tokens\":1}}\n\n" +
+				"data: {\"id\":\"c1\",\"model\":\"m\",\"choices\":[{\"index\":0,\"delta\":{},\"finish_reason\":\"stop\"}],\"usage\":{\"prompt_tokens\":0,\"completion_tokens\":5,\"prompt_tokens_details\":{\"cached_tokens\":1000}}}\n\n" +
+				"data: [DONE]\n\n",
+			wantInput: 0, wantRead: 1000, wantOut: 5,
+		},
+		{
+			name: "non-whole anthropic-style usage preserves input when prompt omitted",
+			stream: "data: {\"id\":\"c1\",\"model\":\"m\",\"choices\":[{\"index\":0,\"delta\":{\"content\":\"hi\"}}],\"usage\":{\"prompt_tokens\":100,\"completion_tokens\":1,\"cache_read_input_tokens\":500}}\n\n" +
+				"data: {\"id\":\"c1\",\"model\":\"m\",\"choices\":[{\"index\":0,\"delta\":{},\"finish_reason\":\"stop\"}],\"usage\":{\"prompt_tokens\":0,\"completion_tokens\":5}}\n\n" +
+				"data: [DONE]\n\n",
+			wantInput: 100, wantRead: 500, wantOut: 5,
+		},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			res := reread(t, wire.Chat, tc.stream)
+			if res.Usage.Input != tc.wantInput || res.Usage.CacheRead != tc.wantRead || res.Usage.Output != tc.wantOut {
+				t.Fatalf("got Input=%d CacheRead=%d Output=%d, want %d/%d/%d",
+					res.Usage.Input, res.Usage.CacheRead, res.Usage.Output, tc.wantInput, tc.wantRead, tc.wantOut)
+			}
+		})
+	}
+
+	t.Run("translated anthropic SSE reports zero input_tokens on full cache", func(t *testing.T) {
+		stream := "data: {\"id\":\"c1\",\"model\":\"m\",\"choices\":[{\"index\":0,\"delta\":{\"content\":\"hi\"}}],\"usage\":{\"prompt_tokens\":1000,\"completion_tokens\":1}}\n\n" +
+			"data: {\"id\":\"c1\",\"model\":\"m\",\"choices\":[{\"index\":0,\"delta\":{},\"finish_reason\":\"stop\"}],\"usage\":{\"prompt_tokens\":1000,\"completion_tokens\":5,\"prompt_tokens_details\":{\"cached_tokens\":1000}}}\n\n" +
+			"data: [DONE]\n\n"
+		rec := httptest.NewRecorder()
+		out, err := Stream(wire.Anthropic, wire.Chat, &Request{Model: "m", Stream: true}, strings.NewReader(stream), rec, Options{})
+		if err != nil || !out.Ended || out.Failed {
+			t.Fatalf("stream outcome = %+v err = %v", out, err)
+		}
+		body := rec.Body.String()
+		if !strings.Contains(body, `"input_tokens":0`) || !strings.Contains(body, `"cache_read_input_tokens":1000`) {
+			t.Fatalf("expected input_tokens:0 and cache_read_input_tokens:1000, got:\n%s", body)
+		}
+	})
+}
+
 func TestResponsesEncoderKeepsToolCallAfterHiddenThinking(t *testing.T) {
 	rec := httptest.NewRecorder()
 	e := &responsesEncoder{w: wire.NewSSEWriter(rec, nil), model: "m"}
@@ -121,7 +313,7 @@ func TestResponsesEncoderKeepsToolCallAfterHiddenThinking(t *testing.T) {
 }
 
 func TestChatTranslationKeepsOnlyChoiceIndexedOne(t *testing.T) {
-	out := chatToResponses(t,
+	out := chatToSSE(t, wire.Responses,
 		`{"id":"x","choices":[{"index":1,"delta":{"content":"Hel"}}]}`,
 		`{"id":"x","choices":[{"index":0,"delta":{"content":"not mine"}},{"index":1,"delta":{"content":"lo"},"finish_reason":"stop"}]}`,
 	)
@@ -137,7 +329,7 @@ func TestChatTranslationKeepsOnlyChoiceIndexedOne(t *testing.T) {
 }
 
 func TestChatTranslationAcceptsStringChoiceIndex(t *testing.T) {
-	out := chatToResponses(t,
+	out := chatToSSE(t, wire.Responses,
 		`{"id":"x","choices":[{"index":"0","delta":{"content":"Hel"}}]}`,
 		`{"id":"x","choices":[{"index":"1","delta":{"content":"not mine"}},{"index":0,"delta":{"content":"lo"},"finish_reason":"stop"}]}`,
 	)
@@ -153,7 +345,7 @@ func TestChatTranslationAcceptsStringChoiceIndex(t *testing.T) {
 }
 
 func TestChatTranslationUsageBeforeUnindexedChoice(t *testing.T) {
-	out := chatToResponses(t,
+	out := chatToSSE(t, wire.Responses,
 		`{"id":"x","choices":[],"usage":{"prompt_tokens":7,"completion_tokens":2}}`,
 		`{"id":"x","choices":[{"index":null,"delta":{"content":"Hel"}}]}`,
 		`{"id":"x","choices":[{"delta":{"content":"lo"},"finish_reason":"stop"}]}`,
@@ -170,7 +362,7 @@ func TestChatTranslationUsageBeforeUnindexedChoice(t *testing.T) {
 }
 
 func TestChatTranslationUnindexedRoleBeforeIndexedChoice(t *testing.T) {
-	out := chatToResponses(t,
+	out := chatToSSE(t, wire.Responses,
 		`{"id":"x","choices":[{"delta":{"role":"assistant"}}]}`,
 		`{"id":"x","choices":[{"index":1,"delta":{"content":"Hel"}}]}`,
 		`{"id":"x","choices":[{"index":1,"delta":{"content":"lo"},"finish_reason":"stop"}]}`,
@@ -187,7 +379,7 @@ func TestChatTranslationUnindexedRoleBeforeIndexedChoice(t *testing.T) {
 }
 
 func TestChatTranslationUnindexedChunksContinueIndexedChoice(t *testing.T) {
-	out := chatToResponses(t,
+	out := chatToSSE(t, wire.Responses,
 		`{"id":"x","choices":[{"index":1,"delta":{"content":"H"}}]}`,
 		`{"id":"x","choices":[{"delta":{"content":"e"}}]}`,
 		`{"id":"x","choices":[{"index":null,"delta":{"content":"l"}}]}`,
@@ -206,7 +398,7 @@ func TestChatTranslationUnindexedChunksContinueIndexedChoice(t *testing.T) {
 }
 
 func TestChatTranslationEquivalentNumericIndexes(t *testing.T) {
-	out := chatToResponses(t,
+	out := chatToSSE(t, wire.Responses,
 		`{"id":"x","choices":[{"index":1.0,"delta":{"content":"Hel"}}]}`,
 		`{"id":"x","choices":[{"index":1,"delta":{"content":"lo"},"finish_reason":"stop"}]}`,
 	)
@@ -229,7 +421,7 @@ func TestParallelToolCallIDs(t *testing.T) {
 	}
 	chunks = append(chunks, `{"id":"x","choices":[{"delta":{},"finish_reason":"tool_calls"}]}`)
 	var got []string
-	for _, ev := range chatToResponses(t, chunks...) {
+	for _, ev := range chatToSSE(t, wire.Responses, chunks...) {
 		if ev["type"] != "response.output_item.done" {
 			continue
 		}
@@ -251,7 +443,7 @@ func TestParallelToolCallIDs(t *testing.T) {
 
 func TestReasoningSentUnderBothNames(t *testing.T) {
 	var think strings.Builder
-	for _, ev := range chatToResponses(t,
+	for _, ev := range chatToSSE(t, wire.Responses,
 		`{"id":"x","choices":[{"delta":{"reasoning_content":"The ","reasoning":"The "}}]}`,
 		`{"id":"x","choices":[{"delta":{"reasoning_content":"user","reasoning":"user"}}]}`,
 		`{"id":"x","choices":[{"delta":{"reasoning":" wants"}}]}`,
@@ -324,32 +516,8 @@ func TestChatTranslationToolCallIDRepeated(t *testing.T) {
 	}
 }
 
-func chatToAnthropic(t *testing.T, chunks ...string) []map[string]any {
-	t.Helper()
-	rec := httptest.NewRecorder()
-	enc := &anthropicEncoder{w: wire.NewSSEWriter(rec, nil), model: "m"}
-	var d chatDecoder
-	for _, c := range chunks {
-		if err := d.decode(c, enc.event); err != nil {
-			t.Fatal(err)
-		}
-	}
-	enc.finish()
-	var out []map[string]any
-	sc := bufio.NewScanner(strings.NewReader(rec.Body.String()))
-	for sc.Scan() {
-		if data, ok := strings.CutPrefix(sc.Text(), "data: "); ok {
-			var m map[string]any
-			if json.Unmarshal([]byte(data), &m) == nil {
-				out = append(out, m)
-			}
-		}
-	}
-	return out
-}
-
 func TestRepeatedToolCallIDOpensOneBlock(t *testing.T) {
-	out := chatToAnthropic(t,
+	out := chatToSSE(t, wire.Anthropic,
 		`{"id":"x","choices":[{"index":0,"delta":{"tool_calls":[{"index":0,"id":"call_1","type":"function","function":{"name":"get_weather","arguments":""}}]}}]}`,
 		`{"id":"x","choices":[{"index":0,"delta":{"tool_calls":[{"index":0,"id":"call_1","function":{"arguments":"{\"city\":"}}]}}]}`,
 		`{"id":"x","choices":[{"index":0,"delta":{"tool_calls":[{"index":0,"id":"call_1","function":{"arguments":"\"SF\"}"}}]}}]}`,
@@ -385,7 +553,7 @@ func TestRepeatedToolCallIDOpensOneBlock(t *testing.T) {
 }
 
 func TestRepeatedToolCallIDKeepsParallelCalls(t *testing.T) {
-	out := chatToResponses(t,
+	out := chatToSSE(t, wire.Responses,
 		`{"id":"x","choices":[{"index":0,"delta":{"tool_calls":[{"index":0,"id":"call_a","type":"function","function":{"name":"one","arguments":""}}]}}]}`,
 		`{"id":"x","choices":[{"index":0,"delta":{"tool_calls":[{"index":0,"id":"call_a","function":{"arguments":"{\"n\":1}"}}]}}]}`,
 		`{"id":"x","choices":[{"index":0,"delta":{"tool_calls":[{"index":1,"id":"call_b","type":"function","function":{"name":"two","arguments":"{\"n\":2}"}}]}}]}`,
@@ -776,7 +944,7 @@ func TestResponsesSplitParallelCallsKeepTheirResults(t *testing.T) {
 	var q struct {
 		Input []map[string]any `json:"input"`
 	}
-	if err := json.Unmarshal(buildResponses(parseSplit(t, splitCalls), "gpt-5.4", "api.openai.com", false), &q); err != nil {
+	if err := json.Unmarshal(buildResponses(parseSplit(t, splitCalls), "gpt-5.4"), &q); err != nil {
 		t.Fatal(err)
 	}
 	var got []string
@@ -916,7 +1084,7 @@ func TestResponsesToolStrict(t *testing.T) {
 		var out struct {
 			Tools []map[string]any `json:"tools"`
 		}
-		if err := json.Unmarshal(buildResponses(r, "gpt-6.1-sol", "chatgpt.com", false), &out); err != nil {
+		if err := json.Unmarshal(buildResponses(r, "gpt-6.1-sol"), &out); err != nil {
 			t.Fatal(err)
 		}
 		got := map[string]any{}
@@ -1022,14 +1190,13 @@ func TestParseResponsesAllowedTools(t *testing.T) {
 		choice any
 		want   []string
 		mode   string
-		web    bool
 	}{
-		{"required subset", map[string]any{"type": "allowed_tools", "mode": "required", "tools": []any{map[string]any{"type": "function", "name": "safeA"}, map[string]any{"type": "function", "name": "safeB"}}}, []string{"safeA", "safeB"}, "required", false},
-		{"auto one", map[string]any{"type": "allowed_tools", "mode": "auto", "tools": []any{map[string]any{"type": "function", "name": "safeB"}}}, []string{"safeB"}, "auto", false},
-		{"required empty", map[string]any{"type": "allowed_tools", "mode": "required", "tools": []any{}}, nil, "required", false},
-		{"allowed web search", map[string]any{"type": "allowed_tools", "mode": "auto", "tools": []any{map[string]any{"type": "web_search_preview"}}}, nil, "auto", true},
-		{"string control", "required", []string{"safeA", "forbidden", "safeB"}, "required", true},
-		{"named control", map[string]any{"type": "function", "name": "safeA"}, []string{"safeA", "forbidden", "safeB"}, "name:safeA", true},
+		{"required subset", map[string]any{"type": "allowed_tools", "mode": "required", "tools": []any{map[string]any{"type": "function", "name": "safeA"}, map[string]any{"type": "function", "name": "safeB"}}}, []string{"safeA", "safeB"}, "required"},
+		{"auto one", map[string]any{"type": "allowed_tools", "mode": "auto", "tools": []any{map[string]any{"type": "function", "name": "safeB"}}}, []string{"safeB"}, "auto"},
+		{"required empty", map[string]any{"type": "allowed_tools", "mode": "required", "tools": []any{}}, nil, "required"},
+		{"allowed web search", map[string]any{"type": "allowed_tools", "mode": "auto", "tools": []any{map[string]any{"type": "web_search_preview"}}}, nil, "auto"},
+		{"string control", "required", []string{"safeA", "forbidden", "safeB"}, "required"},
+		{"named control", map[string]any{"type": "function", "name": "safeA"}, []string{"safeA", "forbidden", "safeB"}, "name:safeA"},
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
@@ -1062,7 +1229,7 @@ func TestParseResponsesAllowedTools(t *testing.T) {
 				body []byte
 			}{
 				{"chat", buildChat(r, "upstream", "example.com", false)},
-				{"responses", buildResponses(r, "upstream", "example.com", false)},
+				{"responses", buildResponses(r, "upstream")},
 				{"anthropic", buildAnthropic(r, "upstream")},
 			} {
 				t.Run(path.name, func(t *testing.T) {
@@ -1070,33 +1237,60 @@ func TestParseResponsesAllowedTools(t *testing.T) {
 					if err := json.Unmarshal(path.body, &raw); err != nil {
 						t.Fatal(err)
 					}
-					if nested, ok := raw["request"].(map[string]any); ok {
-						raw = nested
-					}
 					var forwarded []string
 					if tools, ok := raw["tools"].([]any); ok {
 						for _, item := range tools {
 							tool := item.(map[string]any)
-							if decls, ok := tool["functionDeclarations"].([]any); ok {
-								for _, d := range decls {
-									forwarded = append(forwarded, d.(map[string]any)["name"].(string))
-								}
-							} else if f, ok := tool["function"].(map[string]any); ok {
+							if f, ok := tool["function"].(map[string]any); ok {
 								forwarded = append(forwarded, f["name"].(string))
 							} else if tool["input_schema"] != nil || tool["type"] == "function" {
 								forwarded = append(forwarded, tool["name"].(string))
 							}
 						}
 					}
-					want := tc.want
-					if path.name == "codeassist" && tc.mode == "none" {
-						want = nil
-					}
-					if !reflect.DeepEqual(forwarded, want) {
-						t.Fatalf("forwarded = %v, want %v in %s", forwarded, want, path.body)
+					if !reflect.DeepEqual(forwarded, tc.want) {
+						t.Fatalf("forwarded = %v, want %v in %s", forwarded, tc.want, path.body)
 					}
 				})
 			}
 		})
+	}
+}
+
+func TestResponsesMixedIdentifiableThenUnidentifiableToolCallsKeepOrder(t *testing.T) {
+	var d responsesDecoder
+	var events []Event
+	emit := func(ev Event) { events = append(events, ev) }
+	for _, chunk := range []string{
+		`{"type":"response.created","response":{"id":"r1","model":"m"}}`,
+		`{"type":"response.output_item.added","output_index":0,"item":{"id":"fc_a","type":"function_call","call_id":"call_a","name":"tool_a"}}`,
+		`{"type":"response.function_call_arguments.done","item_id":"fc_a","output_index":0,"arguments":"{\"a\":1}"}`,
+		`{"type":"response.output_item.added","item":{"type":"function_call","call_id":"call_b","name":"tool_b"}}`,
+		`{"type":"response.function_call_arguments.delta","delta":"{\"b\":2}"}`,
+		`{"type":"response.completed","response":{"id":"r1","status":"completed","output":[]}}`,
+	} {
+		if err := d.decode(chunk, emit); err != nil {
+			t.Fatal(err)
+		}
+	}
+	type call struct{ id, name, args string }
+	var got []call
+	for _, ev := range events {
+		switch ev.Kind {
+		case KToolStart:
+			got = append(got, call{id: ev.ID, name: ev.Name})
+		case KToolArgs:
+			if len(got) == 0 {
+				t.Fatalf("unexpected KToolArgs %q before KToolStart", ev.Text)
+			}
+			got[len(got)-1].args += ev.Text
+		}
+	}
+	want := []call{
+		{id: "call_a", name: "tool_a", args: `{"a":1}`},
+		{id: "call_b", name: "tool_b", args: `{"b":2}`},
+	}
+	if !reflect.DeepEqual(got, want) {
+		t.Fatalf("calls = %+v, want %+v", got, want)
 	}
 }

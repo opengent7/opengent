@@ -447,9 +447,9 @@ func Decimal(s string) string {
 	return s
 }
 
-func CleanVersion(v string) string {
+func cleanPrintableASCII(v string, limit int) string {
 	v = strings.TrimSpace(v)
-	if v == "" || len(v) > 64 {
+	if v == "" || len(v) > limit {
 		return ""
 	}
 	for _, r := range v {
@@ -458,6 +458,10 @@ func CleanVersion(v string) string {
 		}
 	}
 	return v
+}
+
+func CleanVersion(v string) string {
+	return cleanPrintableASCII(v, 64)
 }
 
 func CleanLabel(s string, limit int) string {
@@ -476,16 +480,7 @@ func CleanLabel(s string, limit int) string {
 const MaxTraceIDLength = 128
 
 func CleanTraceID(v string) string {
-	v = strings.TrimSpace(v)
-	if v == "" || len(v) > MaxTraceIDLength {
-		return ""
-	}
-	for _, r := range v {
-		if r < 0x21 || r > 0x7e {
-			return ""
-		}
-	}
-	return v
+	return cleanPrintableASCII(v, MaxTraceIDLength)
 }
 
 var ErrBackendTokenNotFound = errors.New("the connection's inference key is not found on the backend")

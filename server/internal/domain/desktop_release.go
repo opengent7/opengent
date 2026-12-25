@@ -96,7 +96,3 @@ func (p DesktopChannelPolicy) Validate() error {
 	}
 	return nil
 }
-
-func ClientVersionMeetsMinimum(clientVersion, minClientVersion string) (bool, error) {
-	return ParseClientVersionEvidence(clientVersion).MeetsMinimum(minClientVersion)
-}

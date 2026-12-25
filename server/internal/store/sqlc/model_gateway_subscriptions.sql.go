@@ -940,32 +940,6 @@ func (q *Queries) ListTenantSubscriptionOAuthAccountSecrets(ctx context.Context,
 	return items, nil
 }
 
-const listTenantSubscriptionProviderIDs = `-- name: ListTenantSubscriptionProviderIDs :many
-SELECT id FROM model_gateway_providers
-WHERE tenant_id = $1 AND upstream_provider IN ('chatgpt', 'copilot')
-ORDER BY id
-`
-
-func (q *Queries) ListTenantSubscriptionProviderIDs(ctx context.Context, tenantID string) ([]string, error) {
-	rows, err := q.db.Query(ctx, listTenantSubscriptionProviderIDs, tenantID)
-	if err != nil {
-		return nil, err
-	}
-	defer rows.Close()
-	items := []string{}
-	for rows.Next() {
-		var id string
-		if err := rows.Scan(&id); err != nil {
-			return nil, err
-		}
-		items = append(items, id)
-	}
-	if err := rows.Err(); err != nil {
-		return nil, err
-	}
-	return items, nil
-}
-
 const listWaitingSubscriptionSignins = `-- name: ListWaitingSubscriptionSignins :many
 SELECT tenant_id, id, upstream_provider, poll_interval_sec, updated_at, expires_at
 FROM model_gateway_subscription_signins

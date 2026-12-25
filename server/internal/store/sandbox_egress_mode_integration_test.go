@@ -10,8 +10,6 @@ import (
 
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgtype"
-	"github.com/jackc/pgx/v5/stdlib"
-	"github.com/pressly/goose/v3"
 
 	"github.com/opengent7/opengent/server/internal/pkg/ids"
 	"github.com/opengent7/opengent/server/internal/store/sqlc"
@@ -170,20 +168,7 @@ func TestInstancePlatformEgressRLS(t *testing.T) {
 func TestSandboxEgressModeMigrationDownUp(t *testing.T) {
 	const version = int64(20261024040000)
 	ctx := context.Background()
-	url := startEmptyPostgres(t)
-	cfg, err := pgx.ParseConfig(url)
-	if err != nil {
-		t.Fatal(err)
-	}
-	db := stdlib.OpenDB(*cfg)
-	defer func() { _ = db.Close() }()
-	migrator, err := goose.NewProvider(goose.DialectPostgres, db, mustSub(migrations, "migrations"))
-	if err != nil {
-		t.Fatal(err)
-	}
-	if _, err := migrator.UpTo(ctx, version); err != nil {
-		t.Fatal(err)
-	}
+	_, db, migrator := startMigratedPostgresAt(t, version)
 	if _, err := migrator.DownTo(ctx, version-1); err != nil {
 		t.Fatal(err)
 	}

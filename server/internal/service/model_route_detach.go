@@ -1,11 +1,9 @@
 package service
 
 import (
-	"cmp"
 	"context"
 	"encoding/json"
 	"errors"
-	"slices"
 
 	"github.com/jackc/pgx/v5"
 
@@ -217,174 +215,21 @@ func detachFromRouteGroupsTx(
 	matchMember func(domain.RouteMember) bool,
 	matchDecision func(*domain.DecisionModelConfig) bool,
 ) ([]DetachedRouteGroup, error) {
-	if err := q.LockTenantModelRouteAutoGroups(ctx, tenantID); err != nil {
-		return nil, err
-	}
-	groups, err := q.ListAllModelRouteGroups(ctx, tenantID)
-	if err != nil {
-		return nil, err
-	}
-	if len(groups) == 0 {
-		return nil, nil
-	}
-
-	var candidateIDs []string
-	anyAuto := false
-	for _, g := range groups {
-		affected, err := routeGroupAffected(ctx, q, tenantID, g, matchMember, matchDecision)
-		if err != nil {
-			return nil, err
-		}
-		if affected {
-			candidateIDs = append(candidateIDs, g.ID)
-			if g.ManagedMode == domain.RouteGroupManagedAuto {
-				anyAuto = true
+	return rewriteRouteGroupsTx(
+		ctx, q, clk, rec, tenantID, userID, reason, matchMember, matchDecision,
+		func(strategy, manualRef string, members []domain.RouteMember, cr *domain.ContentRoutingPolicy) routeGroupRewrite {
+			pruned := pruneRouteGroupDraft(strategy, manualRef, cr, members, matchMember, matchDecision)
+			return routeGroupRewrite{
+				Members:            pruned.Members,
+				MembersChanged:     pruned.MembersChanged,
+				ManualMemberRef:    pruned.ManualMemberRef,
+				ManualRefChanged:   pruned.ManualRefChanged,
+				ContentRouting:     pruned.ContentRouting,
+				ContentChanged:     pruned.ContentChanged,
+				ManualPickDisabled: pruned.ManualPickRemoved,
 			}
-		}
-	}
-	if len(candidateIDs) == 0 {
-		return nil, nil
-	}
-	slices.SortFunc(candidateIDs, cmp.Compare)
-
-	minAutoProviders := domain.DefaultAutoGroupMinProviders
-	if anyAuto {
-		policy, err := loadSecurityPolicy(ctx, q, tenantID)
-		if err != nil {
-			return nil, err
-		}
-		if policy.ModelGatewayAutoGroupMinProviders >= 1 {
-			minAutoProviders = policy.ModelGatewayAutoGroupMinProviders
-		}
-	}
-
-	detached := make([]DetachedRouteGroup, 0, len(candidateIDs))
-	for _, gid := range candidateIDs {
-		cur, err := lockRouteGroupForUpdate(ctx, q, tenantID, gid, resetCooldownPrepareTimeout)
-		if errors.Is(err, pgx.ErrNoRows) || (err != nil && errs.From(err).Code == errs.CodeNotFound) {
-			continue
-		}
-		if err != nil {
-			return nil, err
-		}
-
-		rows, err := q.ListModelRouteMembers(ctx, sqlc.ListModelRouteMembersParams{TenantID: tenantID, RouteGroupID: cur.ID})
-		if err != nil {
-			return nil, err
-		}
-		draftMembers := rowsToRouteMembers(rows)
-		draftCR, err := domain.ParseContentRouting(cur.ContentRouting)
-		if err != nil {
-			return nil, err
-		}
-		pruned := pruneRouteGroupDraft(cur.Strategy, cur.ManualMemberRef, draftCR, draftMembers, matchMember, matchDecision)
-
-		publishedAffected := false
-		if cur.Status == domain.RouteGroupPublished && cur.PublishedRevisionID.Valid {
-			prevRev, rerr := q.GetModelRouteRevision(ctx, sqlc.GetModelRouteRevisionParams{
-				TenantID: tenantID, RouteGroupID: cur.ID, ID: cur.PublishedRevisionID.String,
-			})
-			if rerr != nil && !errors.Is(rerr, pgx.ErrNoRows) {
-				return nil, rerr
-			}
-			if rerr == nil {
-				publishedAffected = publishedRevisionMatches(prevRev.StrategySnapshot, prevRev.MembersSnapshot, matchMember, matchDecision)
-			}
-		}
-		if !pruned.Changed && !publishedAffected {
-			continue
-		}
-
-		if pruned.MembersChanged {
-			if err := q.DeleteModelRouteMembers(ctx, sqlc.DeleteModelRouteMembersParams{TenantID: tenantID, RouteGroupID: cur.ID}); err != nil {
-				return nil, err
-			}
-			for _, m := range pruned.Members {
-				if err := q.CreateModelRouteMember(ctx, sqlc.CreateModelRouteMemberParams{
-					ID: m.ID, TenantID: tenantID, RouteGroupID: cur.ID, ProviderID: m.ProviderID,
-					BackendModel: m.BackendModel, BackendRouteRef: m.BackendRouteRef, Protocol: m.Protocol,
-					Priority: m.Priority, Weight: m.Weight, Enabled: m.IsEnabled(), ReasoningEffort: m.ReasoningEffort,
-				}); err != nil {
-					return nil, err
-				}
-			}
-		}
-
-		updated := cur
-		if pruned.Changed {
-			arg := sqlc.UpdateModelRouteGroupDraftParams{
-				TenantID:           tenantID,
-				ID:                 cur.ID,
-				KeepPublishedClean: false,
-			}
-			if pruned.ManualRefChanged {
-				arg.ManualMemberRef = text(pruned.ManualMemberRef)
-			}
-			if pruned.ContentChanged {
-				arg.ContentRouting = domain.MarshalContentRouting(pruned.ContentRouting)
-			}
-			updated, err = q.UpdateModelRouteGroupDraft(ctx, arg)
-			if err != nil {
-				return nil, err
-			}
-		}
-
-		action := routeDetachActionDraftUpdated
-		if cur.Status == domain.RouteGroupPublished {
-			enabledCount, distinctProviders := countEnabledMembersAndProviders(pruned.Members)
-			canRepublish := !pruned.ManualPickRemoved && enabledCount > 0 &&
-				(cur.ManagedMode != domain.RouteGroupManagedAuto || distinctProviders >= minAutoProviders)
-
-			republished := false
-			if canRepublish {
-				if _, _, perr := publishRouteGroupTx(ctx, q, clk, rec, tenantID, userID, updated, updated.DraftVersion); perr == nil {
-					republished = true
-					action = routeDetachActionRepublished
-				} else if !isPublishFallbackErr(perr) {
-					return nil, perr
-				}
-			}
-			if !republished {
-				if _, uerr := q.UpdateModelRouteGroupDraft(ctx, sqlc.UpdateModelRouteGroupDraftParams{
-					TenantID:           tenantID,
-					ID:                 cur.ID,
-					Status:             text(domain.RouteGroupDisabled),
-					KeepPublishedClean: false,
-				}); uerr != nil {
-					return nil, uerr
-				}
-				action = routeDetachActionDisabled
-			}
-		}
-
-		if rec != nil {
-			params := map[string]any{
-				"reason":  reason,
-				"action":  action,
-				"members": membersParam(pruned.Members),
-			}
-			if action == routeDetachActionDisabled {
-				params["status"] = domain.RouteGroupDisabled
-			}
-			if err := rec.Record(ctx, q, audit.Entry{
-				TenantID:     tenantID,
-				Action:       "updateModelRouteGroup",
-				ResourceType: "model_route_group",
-				ResourceID:   cur.ID,
-				Params:       params,
-			}); err != nil {
-				return nil, err
-			}
-		}
-
-		detached = append(detached, DetachedRouteGroup{
-			ID:        cur.ID,
-			Name:      cur.Name,
-			ModelSlug: cur.ModelSlug,
-			Action:    action,
-		})
-	}
-	return detached, nil
+		},
+	)
 }
 
 func routeGroupAffected(

@@ -153,11 +153,6 @@ func parseMountInfo(raw, targetDir string) mountInfoEntry {
 	return best
 }
 
-func parseMountInfoFlags(raw, targetDir string) (flags uint64, found bool) {
-	entry := parseMountInfo(raw, targetDir)
-	return entry.flags, entry.found
-}
-
 func unescapeMountInfoField(s string) string {
 	if !strings.Contains(s, `\`) {
 		return s

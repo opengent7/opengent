@@ -7,8 +7,8 @@ import { useTranslation } from "react-i18next";
 import { api } from "~/api/client";
 import { AdvancedSection } from "~/components/AdvancedSection";
 import { ErrorAlert } from "~/components/ErrorAlert";
+import { LocaleTimeZoneFields } from "~/components/LocaleTimeZoneFields";
 import { PageHeader } from "~/components/PageHeader";
-import { SearchPicker } from "~/components/SearchPicker";
 import { Alert, AlertDescription, AlertTitle } from "~/components/ui/alert";
 import { Card, CardContent, CardHeader, CardTitle } from "~/components/ui/card";
 import { Field, FieldGroup, FieldLabel } from "~/components/ui/field";
@@ -16,7 +16,6 @@ import { Input } from "~/components/ui/input";
 import { Skeleton } from "~/components/ui/skeleton";
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "~/components/ui/tabs";
 import { publicBrandingQuery } from "~/features/auth/api";
-import { OptionSelect } from "~/features/config/components/OptionSelect";
 import { DesktopReleasesSection } from "~/features/desktop-releases/components/DesktopReleasesSection";
 import { platformKeys, systemSettingsQuery } from "~/features/platform/api";
 import { InstanceLogSettingsCard } from "~/features/platform/components/InstanceLogSettingsCard";
@@ -38,8 +37,6 @@ import { envDomainIsLocalOnPublicSite, sharesSite } from "~/features/platform/sa
 import { SYSTEM_SETTINGS_TABS, type SystemSettingsTab } from "~/features/platform/search";
 import { BrandingFields, brandingValid } from "~/features/settings/components/BrandingFields";
 import { useApiMutation } from "~/hooks/useApiMutation";
-import { useTimeZoneOptions } from "~/hooks/useTimeZoneLabel";
-import { LOCALES } from "~/i18n";
 import { TIME_ZONES } from "~/lib/timezones";
 
 type Settings = components["schemas"]["SystemSettings"];
@@ -158,21 +155,10 @@ function SettingsForm({ settings }: SettingsFormProps) {
   const [branding, setBranding] = useState(settings.branding);
   const [locale, setLocale] = useState<string>(settings.default_locale);
   const [zone, setZone] = useState(settings.default_timezone);
-  const [zoneSearch, setZoneSearch] = useState("");
   const zoneList =
     settings.default_timezone && !TIME_ZONES.includes(settings.default_timezone)
       ? [settings.default_timezone, ...TIME_ZONES]
       : TIME_ZONES;
-  const timeZoneOptions = useTimeZoneOptions(zoneList);
-  const zoneNeedle = zoneSearch.trim().toLowerCase();
-  const filteredZoneOptions = zoneNeedle
-    ? timeZoneOptions.filter(
-        (o) =>
-          o.label.toLowerCase().includes(zoneNeedle) || o.value.toLowerCase().includes(zoneNeedle),
-      )
-    : timeZoneOptions;
-  const selectedZoneOption =
-    timeZoneOptions.find((o) => o.value === zone) ?? (zone ? { value: zone, label: zone } : null);
   const dirty =
     JSON.stringify(branding) !== JSON.stringify(settings.branding) ||
     locale !== settings.default_locale ||
@@ -233,34 +219,13 @@ function SettingsForm({ settings }: SettingsFormProps) {
             fallbackName="OpenGent"
             upload={(body) => api.platform.createBrandAsset({ body })}
           />
-          <div className="grid gap-3 sm:grid-cols-2">
-            <Field>
-              <FieldLabel>{t("settings:general.locale")}</FieldLabel>
-              <OptionSelect
-                label={t("settings:general.locale")}
-                value={locale}
-                options={LOCALES.map((l) => ({ value: l, label: t(`common:locales.${l}`) }))}
-                onChange={setLocale}
-              />
-            </Field>
-            <Field>
-              <FieldLabel>{t("settings:general.timezone")}</FieldLabel>
-              <SearchPicker
-                label={t("settings:general.timezone")}
-                placeholder={t("settings:general.timezone")}
-                searchPlaceholder={t("common:search.placeholderTimeZone")}
-                value={selectedZoneOption}
-                options={filteredZoneOptions}
-                search={zoneSearch}
-                onSearchChange={setZoneSearch}
-                onChange={(o) => {
-                  setZoneSearch("");
-                  setZone(o.value);
-                }}
-                emptyText={t("common:search.noTimeZones")}
-              />
-            </Field>
-          </div>
+          <LocaleTimeZoneFields
+            locale={locale}
+            onLocaleChange={setLocale}
+            timeZone={zone}
+            onTimeZoneChange={setZone}
+            timeZones={zoneList}
+          />
         </FieldGroup>
       </SettingsCardForm>
     </div>

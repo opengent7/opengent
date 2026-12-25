@@ -3,39 +3,28 @@ import { render, screen, within } from "@testing-library/react";
 import { afterEach, expect, it, vi } from "vite-plus/test";
 
 import { api } from "~/api/client";
-import type { GatewayProvider, ProviderCapabilities } from "~/features/model-gateway/api";
+import type { ProviderCapabilities } from "~/features/model-gateway/api";
 import { ExternalAccountsCard } from "~/features/model-gateway/components/ExternalAccountsCard";
+import { makeGatewayProvider } from "~/features/model-gateway/components/providerTestFixtures";
 
 afterEach(() => vi.restoreAllMocks());
 
-const PROVIDER: GatewayProvider = {
+const PROVIDER = makeGatewayProvider({
   id: "mgw_cpa",
   plugin_key: "cliproxyapi",
-  conversion: "opengent",
   provider_kind: "external_connector",
   plugin_version: "1.2.0",
   name: "cpa-dedicated",
   upstream_provider: "",
-  upstream_base_url: "",
-  backend_version: "",
   inference_base_url: "https://cpa.example.com",
   inference_key_last4: "abcd",
   management_base_url: "https://cpa.example.com",
   management_key_last4: "mgmt",
-  external_scope_ref: "",
   management_scope: "dedicated",
-  management_identity: "",
   management_result: "ok",
-  status: "active",
-  allowed_project_ids: [],
-  model_sync: "off",
-  fetch_models: true,
-  auto_disable_missing: false,
-  disable_on_empty_list: false,
-  notify_email: false,
   created_at: "2026-10-25T08:00:00Z",
   updated_at: "2026-10-25T08:00:00Z",
-};
+});
 
 function caps(supported: boolean): ProviderCapabilities {
   return {

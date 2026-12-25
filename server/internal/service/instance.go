@@ -1245,6 +1245,13 @@ func (s *InstanceService) wakeEstimates(ctx context.Context, q *sqlc.Queries, te
 	return nil
 }
 
+func systemCreateActorID(in CreateInstanceInput) string {
+	if in.ephemeralLease != nil && in.ephemeralLease.ownerKind == domain.EphemeralOwnerAgentEval {
+		return "agent-eval"
+	}
+	return "runtime-verification"
+}
+
 func (s *InstanceService) createInTx(ctx context.Context, q *sqlc.Queries, tx pgx.Tx, sc store.Scope, p authz.Principal,
 	in CreateInstanceInput, ownerID, runtimeID string, actor lifecycle.Actor, name string, fingerprint string, out **InstanceOp,
 ) error {
@@ -1421,7 +1428,7 @@ func (s *InstanceService) createInTx(ctx context.Context, q *sqlc.Queries, tx pg
 		}
 		actorType, actorID := audit.ActorUser, ownerID
 		if actor.System {
-			actorType, actorID = audit.ActorSystem, "agent-eval"
+			actorType, actorID = audit.ActorSystem, systemCreateActorID(in)
 		}
 		if _, err := issueRestoreGrantInTx(ctx, q, s.clock, s.audit, CrossInstanceRestoreGrantInput{
 			TenantID:         sc.TenantID,
@@ -1466,7 +1473,7 @@ func (s *InstanceService) createInTx(ctx context.Context, q *sqlc.Queries, tx pg
 		}
 	}
 	if actor.System {
-		entry.ActorType, entry.ActorID = audit.ActorSystem, "runtime-verification"
+		entry.ActorType, entry.ActorID = audit.ActorSystem, systemCreateActorID(in)
 	}
 	return s.audit.Record(ctx, q, entry)
 }

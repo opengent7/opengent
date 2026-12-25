@@ -16,6 +16,7 @@ import { Switch } from "~/components/ui/switch";
 import { Textarea } from "~/components/ui/textarea";
 import { type CustomImage, customImageKeys } from "~/features/custom-images/api";
 import { imageErrorMessage } from "~/features/custom-images/errors";
+import { imageMetadataShape } from "~/features/custom-images/schema";
 import { ProjectScopePicker } from "~/features/projects/components/ProjectScopePicker";
 import { useApiMutation } from "~/hooks/useApiMutation";
 
@@ -25,16 +26,7 @@ export function ImageSettingsCard({ tenant, image, readOnly = false }: ImageSett
   const { t } = useTranslation(["customImages", "common"]);
   const [scopeValid, setScopeValid] = useState(true);
   const [error, setError] = useState<unknown>(null);
-  const schema = z.object({
-    name: z
-      .string()
-      .trim()
-      .min(1, t("customImages:validation.name"))
-      .max(100, t("customImages:validation.name")),
-    description: z.string().trim().max(500, t("customImages:validation.description")),
-    auto_rebuild: z.boolean(),
-    allowed_project_ids: z.array(z.string()),
-  });
+  const schema = z.object(imageMetadataShape());
   type Values = z.infer<typeof schema>;
   const form = useForm<Values>({
     resolver: zodResolver(schema),

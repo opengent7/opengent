@@ -133,10 +133,10 @@ func TestValidateTenantProviderUpdateWithPolicyAllowsPersonalLoginHybrid(t *test
 	if !ok {
 		t.Fatal("antigravity missing from catalog")
 	}
-	if err := ValidateTenantProviderUpdateWithPolicy(def, "", true, "", "", false); !errors.Is(err, ErrProviderGatewayNotSupported) {
+	if err := ValidateTenantProviderChange(def, "", false, true, "", "", false); !errors.Is(err, ErrProviderGatewayNotSupported) {
 		t.Fatalf("without personal login, expected ErrProviderGatewayNotSupported, got %v", err)
 	}
-	if err := ValidateTenantProviderUpdateWithPolicy(def, "", true, "", "", true); err != nil {
+	if err := ValidateTenantProviderChange(def, "", false, true, "", "", true); err != nil {
 		t.Fatalf("with personal login allowed, enabling antigravity should pass: %v", err)
 	}
 }

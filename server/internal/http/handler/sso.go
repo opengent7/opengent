@@ -14,6 +14,18 @@ import (
 	"github.com/opengent7/opengent/server/internal/service"
 )
 
+func (a *API) ssoTokenResponse(result *service.OIDCVerificationResult) ssoTokenJSONResponse {
+	tokenBody, cookie := a.tokenResponse(result.Tokens, true)
+	return ssoTokenJSONResponse{
+		body: gen.OIDCVerificationResponse{
+			AccessToken: tokenBody.AccessToken, ExpiresIn: tokenBody.ExpiresIn,
+			MustChangePassword: tokenBody.MustChangePassword, RefreshToken: tokenBody.RefreshToken,
+			TokenType: gen.OIDCVerificationResponseTokenType(tokenBody.TokenType), ReturnTo: result.ReturnTo,
+		},
+		refreshCookie: cookie,
+	}
+}
+
 type ssoTokenJSONResponse struct {
 	body          gen.OIDCVerificationResponse
 	refreshCookie *string
@@ -133,15 +145,7 @@ func (a *API) CompleteOIDCLogin(ctx context.Context, req gen.CompleteOIDCLoginRe
 	if err != nil {
 		return nil, err
 	}
-	tokenBody, cookie := a.tokenResponse(result.Tokens, true)
-	return ssoTokenJSONResponse{
-		body: gen.OIDCVerificationResponse{
-			AccessToken: tokenBody.AccessToken, ExpiresIn: tokenBody.ExpiresIn,
-			MustChangePassword: tokenBody.MustChangePassword, RefreshToken: tokenBody.RefreshToken,
-			TokenType: gen.OIDCVerificationResponseTokenType(tokenBody.TokenType), ReturnTo: result.ReturnTo,
-		},
-		refreshCookie: cookie,
-	}, nil
+	return a.ssoTokenResponse(result), nil
 }
 
 func (a *API) ssoErrorURL(err error) string {
@@ -184,13 +188,5 @@ func (a *API) VerifyOIDCEmail(ctx context.Context, req gen.VerifyOIDCEmailReques
 	if err != nil {
 		return nil, err
 	}
-	tokenBody, cookie := a.tokenResponse(result.Tokens, true)
-	return ssoTokenJSONResponse{
-		body: gen.OIDCVerificationResponse{
-			AccessToken: tokenBody.AccessToken, ExpiresIn: tokenBody.ExpiresIn,
-			MustChangePassword: tokenBody.MustChangePassword, RefreshToken: tokenBody.RefreshToken,
-			TokenType: gen.OIDCVerificationResponseTokenType(tokenBody.TokenType), ReturnTo: result.ReturnTo,
-		},
-		refreshCookie: cookie,
-	}, nil
+	return a.ssoTokenResponse(result), nil
 }

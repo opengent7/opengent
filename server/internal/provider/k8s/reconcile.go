@@ -168,11 +168,7 @@ func (r *Reconciler) reconcileEphemeral(ctx context.Context, ai *v1alpha1.AgentI
 		return reconcile.Result{}, nil
 	}
 
-	gvk := v1alpha1.GroupVersion.WithKind("AgentInstance")
-	owner := metav1.OwnerReference{
-		APIVersion: gvk.GroupVersion().String(), Kind: gvk.Kind, Name: ai.Name, UID: ai.UID,
-		Controller: ptr(true), BlockOwnerDeletion: ptr(true),
-	}
+	owner := *metav1.NewControllerRef(ai, v1alpha1.GroupVersion.WithKind("AgentInstance"))
 	if err := r.bootstrapSecret(ctx, ai, res.BootstrapSecret, owner); err != nil {
 		if errors.Is(err, ErrAttemptSuperseded) {
 			return reconcile.Result{}, nil
@@ -343,11 +339,7 @@ func (r *Reconciler) applyResources(ctx context.Context, ai *v1alpha1.AgentInsta
 	if err != nil {
 		return nil, err
 	}
-	gvk := v1alpha1.GroupVersion.WithKind("AgentInstance")
-	owner := metav1.OwnerReference{
-		APIVersion: gvk.GroupVersion().String(), Kind: gvk.Kind, Name: ai.Name, UID: ai.UID,
-		Controller: ptr(true), BlockOwnerDeletion: ptr(true),
-	}
+	owner := *metav1.NewControllerRef(ai, v1alpha1.GroupVersion.WithKind("AgentInstance"))
 	res.PVC.OwnerReferences = []metav1.OwnerReference{owner}
 	if err := r.ensureHome(ctx, ai, res.PVC); err != nil {
 		return nil, err

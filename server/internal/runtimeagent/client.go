@@ -211,11 +211,6 @@ func (c *Client) do(ctx context.Context, method, path string, body, out any, wan
 	return nil
 }
 
-func (c *Client) PutConfig(ctx context.Context, cfg ConfigRequest) error {
-	_, err := c.PutConfigWithResult(ctx, cfg)
-	return err
-}
-
 func (c *Client) PutConfigWithResult(ctx context.Context, cfg ConfigRequest) (SyncResult, error) {
 	if cfg.Env == nil {
 		cfg.Env = map[string]string{}

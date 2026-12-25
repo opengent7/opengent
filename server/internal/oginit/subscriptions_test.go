@@ -92,7 +92,7 @@ func TestScrubSubscriptions(t *testing.T) {
 			for rel, content := range tt.files {
 				write(t, home, rel, content)
 			}
-			removed, err := ScrubSubscriptions(home)
+			removed, _, err := scrubSubscriptionsDetailed(home, false, nil)
 			if err != nil {
 				t.Fatal(err)
 			}
@@ -154,7 +154,7 @@ func TestScrubCodexManagedState(t *testing.T) {
 		".codex/auth.json", defaultCred, personalCred,
 		".t3/userdata/providers/codex/codex_personal/shadow/auth.json",
 	}
-	found, err := FindSubscriptions(home)
+	found, _, err := scrubSubscriptionsDetailed(home, true, nil)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -166,7 +166,7 @@ func TestScrubCodexManagedState(t *testing.T) {
 			t.Fatalf("dry run removed %s", rel)
 		}
 	}
-	removed, err := ScrubSubscriptions(home)
+	removed, _, err := scrubSubscriptionsDetailed(home, false, nil)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -181,7 +181,7 @@ func TestScrubCodexManagedState(t *testing.T) {
 		}
 	}
 	for range 2 {
-		if again, err := ScrubSubscriptions(home); err != nil || len(again) != 0 {
+		if again, _, err := scrubSubscriptionsDetailed(home, false, nil); err != nil || len(again) != 0 {
 			t.Fatalf("repeated scrub: %v %v", again, err)
 		}
 	}
@@ -211,7 +211,7 @@ func TestScrubSubscriptionsWithAllowlistD129(t *testing.T) {
 	write(".kiro/auth.json", `{"token":"k"}`)
 	write(".local/share/kiro-cli/data.sqlite3", "sqlite-kiro")
 
-	removed, err := ScrubSubscriptionsWithAllowlist(home, []string{domain.ProviderDriverAntigravity, domain.ProviderDriverACPRegistry})
+	removed, _, err := scrubSubscriptionsDetailed(home, false, []string{domain.ProviderDriverAntigravity, domain.ProviderDriverACPRegistry})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -238,7 +238,7 @@ func TestScrubSubscriptionsWithAllowlistD129(t *testing.T) {
 	write(".config/cursor/auth.json", `{"token":"c"}`)
 	write(cursorCred, "cursor-secret")
 	write(".kiro/auth.json", `{"token":"k"}`)
-	removed2, err := ScrubSubscriptionsWithAllowlist(home, []string{domain.ProviderDriverCursor})
+	removed2, _, err := scrubSubscriptionsDetailed(home, false, []string{domain.ProviderDriverCursor})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -275,7 +275,7 @@ func TestScrubSubscriptionsPartialFailureAndSanitization(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	removed, err := ScrubSubscriptions(home)
+	removed, _, err := scrubSubscriptionsDetailed(home, false, nil)
 	if err == nil {
 		t.Fatal("expected error when removing non-empty directory at .claude/.credentials.json")
 	}

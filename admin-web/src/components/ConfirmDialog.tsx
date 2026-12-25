@@ -1,7 +1,8 @@
-import { CheckIcon, CopyIcon } from "~/components/icons";
 import { type ReactNode, useEffect, useId, useRef, useState } from "react";
 import { createPortal } from "react-dom";
 import { useTranslation } from "react-i18next";
+
+import { CopyButton } from "~/components/CopyButton";
 
 import {
   AlertDialog,
@@ -64,9 +65,7 @@ export function ConfirmDialog({
   const registerOverlay = surface?.registerOverlay;
   const [typed, setTyped] = useState("");
   const [busy, setBusy] = useState(false);
-  const [copied, setCopied] = useState(false);
   const [prevOpen, setPrevOpen] = useState(open);
-  const copiedTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
   const busyRef = useRef(busy);
   const onOpenChangeRef = useRef(onOpenChange);
   const expected = typeToConfirm !== undefined ? normalizeConfirmText(typeToConfirm) : undefined;
@@ -78,7 +77,6 @@ export function ConfirmDialog({
     setPrevOpen(open);
     if (!open) {
       setTyped("");
-      setCopied(false);
     }
   }
 
@@ -88,17 +86,10 @@ export function ConfirmDialog({
   }, [busy, onOpenChange]);
 
   useEffect(() => {
-    return () => {
-      if (copiedTimer.current) clearTimeout(copiedTimer.current);
-    };
-  }, []);
-
-  useEffect(() => {
     if (!useInline || !open || !inlineHost || !registerOverlay) return;
     return registerOverlay(() => {
       if (busyRef.current) return;
       setTyped("");
-      setCopied(false);
       onOpenChangeRef.current(false);
     });
   }, [useInline, open, inlineHost, registerOverlay]);
@@ -107,7 +98,6 @@ export function ConfirmDialog({
     if (!next && busy) return;
     if (!next) {
       setTyped("");
-      setCopied(false);
     }
     onOpenChange(next);
   };
@@ -117,21 +107,11 @@ export function ConfirmDialog({
     try {
       await onConfirm();
       setTyped("");
-      setCopied(false);
       onOpenChange(false);
     } catch {
     } finally {
       setBusy(false);
     }
-  };
-  const copyTarget = async () => {
-    if (!typeToConfirm) return;
-    try {
-      await navigator.clipboard.writeText(typeToConfirm);
-      setCopied(true);
-      if (copiedTimer.current) clearTimeout(copiedTimer.current);
-      copiedTimer.current = setTimeout(() => setCopied(false), 1500);
-    } catch {}
   };
 
   const typeConfirmField =
@@ -141,16 +121,7 @@ export function ConfirmDialog({
           <FieldLabel htmlFor={inputId}>
             {t("confirm.typeToConfirm", { name: typeToConfirm })}
           </FieldLabel>
-          <Button
-            type="button"
-            variant="ghost"
-            size="xs"
-            className="shrink-0 text-muted-foreground"
-            onClick={() => void copyTarget()}
-          >
-            {copied ? <CheckIcon className="size-3" /> : <CopyIcon className="size-3" />}
-            {copied ? t("actions.copied") : t("actions.copy")}
-          </Button>
+          <CopyButton value={typeToConfirm} showLabel />
         </div>
         <Input
           id={inputId}

@@ -372,42 +372,41 @@ func (d *drainer) drain(ctx context.Context, holder, expectedRunOpID string) (Dr
 		}
 	}
 
-	url := "http://" + d.runtimeAddr + "/api/opengent/drain?timeoutMs=" + strconv.FormatInt(d.timeout.Milliseconds(), 10)
+	st, err := d.callT3Drain(ctx)
+	if err != nil {
+		rollbackHolder()
+		return DrainResult{}, err
+	}
+	return DrainResult{Settled: st.Settled, RuntimeRunning: true, RunningEffects: st.RunningEffects, EffectsDue: st.EffectsDue}, nil
+}
+
+func (d *drainer) callT3Undrain(ctx context.Context, label string) error {
+	url := "http://" + d.runtimeAddr + "/api/opengent/drain"
 	for attempt := 0; attempt < 2; attempt++ {
 		token, err := d.sessionToken(ctx, attempt > 0)
 		if err != nil {
-			rollbackHolder()
-			return DrainResult{}, err
+			return err
 		}
-		req, err := http.NewRequestWithContext(ctx, http.MethodPost, url, nil)
+		req, err := http.NewRequestWithContext(ctx, http.MethodDelete, url, nil)
 		if err != nil {
-			rollbackHolder()
-			return DrainResult{}, err
+			return err
 		}
 		req.Header.Set("Authorization", "Bearer "+token)
 		resp, err := d.client.Do(req)
 		if err != nil {
-			rollbackHolder()
-			return DrainResult{}, fmt.Errorf("drain runtime: %w", err)
+			return fmt.Errorf("%s: %w", label, err)
 		}
-		body, err := io.ReadAll(io.LimitReader(resp.Body, 64<<10))
+		_, _ = io.Copy(io.Discard, io.LimitReader(resp.Body, 64<<10))
 		_ = resp.Body.Close()
 		if resp.StatusCode == http.StatusUnauthorized && attempt == 0 {
 			continue
 		}
-		if err != nil || resp.StatusCode != http.StatusOK {
-			rollbackHolder()
-			return DrainResult{}, fmt.Errorf("drain runtime: HTTP %d", resp.StatusCode)
+		if resp.StatusCode != http.StatusOK && resp.StatusCode != http.StatusNoContent {
+			return fmt.Errorf("%s: HTTP %d", label, resp.StatusCode)
 		}
-		var st t3DrainStatus
-		if err := json.Unmarshal(body, &st); err != nil {
-			rollbackHolder()
-			return DrainResult{}, fmt.Errorf("decode drain status: %w", err)
-		}
-		return DrainResult{Settled: st.Settled, RuntimeRunning: true, RunningEffects: st.RunningEffects, EffectsDue: st.EffectsDue}, nil
+		return nil
 	}
-	rollbackHolder()
-	return DrainResult{}, errors.New("drain runtime: unauthorized")
+	return fmt.Errorf("%s: unauthorized", label)
 }
 
 func (d *drainer) undrain(ctx context.Context, holder, expectedRunOpID string) (released bool, err error) {
@@ -434,73 +433,29 @@ func (d *drainer) undrain(ctx context.Context, holder, expectedRunOpID string) (
 	if stateResp.Drain.StillHeld {
 		return false, nil
 	}
-	url := "http://" + d.runtimeAddr + "/api/opengent/drain"
-	for attempt := 0; attempt < 2; attempt++ {
-		token, err := d.sessionToken(ctx, attempt > 0)
-		if err != nil {
-			return false, err
-		}
-		req, err := http.NewRequestWithContext(ctx, http.MethodDelete, url, nil)
-		if err != nil {
-			return false, err
-		}
-		req.Header.Set("Authorization", "Bearer "+token)
-		resp, err := d.client.Do(req)
-		if err != nil {
-			return false, fmt.Errorf("undrain runtime: %w", err)
-		}
-		_, _ = io.Copy(io.Discard, io.LimitReader(resp.Body, 64<<10))
-		_ = resp.Body.Close()
-		if resp.StatusCode == http.StatusUnauthorized && attempt == 0 {
-			continue
-		}
-		if resp.StatusCode != http.StatusOK && resp.StatusCode != http.StatusNoContent {
-			return false, fmt.Errorf("undrain runtime: HTTP %d", resp.StatusCode)
-		}
-		cctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 5*time.Second)
-		_, cerr := d.drainState(cctx, oginit.DrainCommand{
-			Action:  oginit.DrainCommitRelease,
-			Holder:  holder,
-			RunOpID: expectedRunOpID,
-		})
-		cancel()
-		if cerr != nil {
-			return false, cerr
-		}
-		d.setDraining(false)
-		return true, nil
+	if err := d.callT3Undrain(ctx, "undrain runtime"); err != nil {
+		return false, err
 	}
-	return false, errors.New("undrain runtime: unauthorized")
+	cctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 5*time.Second)
+	_, cerr := d.drainState(cctx, oginit.DrainCommand{
+		Action:  oginit.DrainCommitRelease,
+		Holder:  holder,
+		RunOpID: expectedRunOpID,
+	})
+	cancel()
+	if cerr != nil {
+		return false, cerr
+	}
+	d.setDraining(false)
+	return true, nil
 }
 
 func (d *drainer) undrainLocked(ctx context.Context) error {
-	url := "http://" + d.runtimeAddr + "/api/opengent/drain"
-	for attempt := 0; attempt < 2; attempt++ {
-		token, err := d.sessionToken(ctx, attempt > 0)
-		if err != nil {
-			return err
-		}
-		req, err := http.NewRequestWithContext(ctx, http.MethodDelete, url, nil)
-		if err != nil {
-			return err
-		}
-		req.Header.Set("Authorization", "Bearer "+token)
-		resp, err := d.client.Do(req)
-		if err != nil {
-			return fmt.Errorf("undrain warm runtime: %w", err)
-		}
-		_, _ = io.Copy(io.Discard, io.LimitReader(resp.Body, 64<<10))
-		_ = resp.Body.Close()
-		if resp.StatusCode == http.StatusUnauthorized && attempt == 0 {
-			continue
-		}
-		if resp.StatusCode != http.StatusOK && resp.StatusCode != http.StatusNoContent {
-			return fmt.Errorf("undrain warm runtime: HTTP %d", resp.StatusCode)
-		}
-		d.setDraining(false)
-		return nil
+	if err := d.callT3Undrain(ctx, "undrain warm runtime"); err != nil {
+		return err
 	}
-	return errors.New("undrain warm runtime: unauthorized")
+	d.setDraining(false)
+	return nil
 }
 
 func (d *drainer) sessionToken(ctx context.Context, renew bool) (string, error) {

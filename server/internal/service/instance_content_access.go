@@ -55,10 +55,7 @@ func parseExpectedContentAccess(ctx context.Context) (string, error) {
 			return "", invalid
 		}
 	}
-	values, present := query["expected_access"]
-	if !present {
-		return "", nil
-	}
+	values := query["expected_access"]
 	if len(values) != 1 {
 		return "", invalid
 	}

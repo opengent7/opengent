@@ -296,3 +296,25 @@ func TestLegacyUnregisteredSnapshotRestart(t *testing.T) {
 		})
 	}
 }
+
+func TestStartChecksSourceIdentityOnRefreshedSandbox(t *testing.T) {
+	f := daytonatest.New()
+	defer f.Close()
+	target, _ := registryFixture(f.Endpoint())
+	target.APIKey = daytonatest.Key
+	instID := "ins_refresh_source"
+	name, _, _, _ := SnapshotName("example:v1", "", provider.Resources{})
+	source := &sandbox.Template{Name: name, ResourceID: "snap-orig", ResourceAccount: snapshotAccountDigest(f.OrgID)}
+	stale := &sandboxInfo{
+		ID: "sb-1", Name: SandboxName(instID), State: stateStopped, Snapshot: name,
+		Labels: map[string]string{LabelInstance: instID, LabelTenant: target.TenantID},
+	}
+	f.Sandboxes[stale.ID] = &daytonatest.Sandbox{
+		ID: stale.ID, Name: stale.Name, State: "archived", Snapshot: "tampered-snapshot",
+		NetworkBlockAll: true, Labels: map[string]string{LabelInstance: instID, LabelTenant: target.TenantID},
+	}
+	d := Driver{HTTP: f.Client(), PollInterval: time.Millisecond}
+	_, err := d.start(t.Context(), target, stale, source)
+	require.ErrorIs(t, err, sandbox.ErrTemplateIdentity)
+	require.Contains(t, err.Error(), provider.CodeImagePrepareFailed)
+}

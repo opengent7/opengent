@@ -196,9 +196,8 @@ func tokenizeTS(raw string) ([]tsToken, error) {
 }
 
 type parsedHTTPCorsModule struct {
-	imports     map[string]string
-	stringConst map[string]string
-	arrayConst  map[string][]tsToken
+	imports    map[string]string
+	arrayConst map[string][]tsToken
 }
 
 func consumeStatementEnd(tokens []tsToken, pos int, context string) (int, error) {
@@ -220,9 +219,8 @@ func parseHTTPCorsModule(raw string) (*parsedHTTPCorsModule, error) {
 		return nil, err
 	}
 	mod := &parsedHTTPCorsModule{
-		imports:     map[string]string{},
-		stringConst: map[string]string{},
-		arrayConst:  map[string][]tsToken{},
+		imports:    map[string]string{},
+		arrayConst: map[string][]tsToken{},
 	}
 	declared := map[string]bool{}
 
@@ -296,7 +294,6 @@ func parseHTTPCorsModule(raw string) (*parsedHTTPCorsModule, error) {
 				return nil, fmt.Errorf("missing initializer for %s", name)
 			}
 			if tokens[pos].kind == tsTokenString {
-				mod.stringConst[name] = tokens[pos].val
 				pos++
 				pos, err = consumeStatementEnd(tokens, pos, name)
 				if err != nil {

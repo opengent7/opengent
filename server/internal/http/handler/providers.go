@@ -91,15 +91,10 @@ func providerEnableRequestDTO(v service.ProviderEnableRequestView) gen.ProviderE
 func providerRewriteSpecDTO(s domain.ProviderRewriteSpec) gen.ProviderRewriteSpec {
 	models := make([]gen.ProviderRewriteModel, len(s.Models))
 	for i, m := range s.Models {
-		var defPtr *bool
-		if m.Default {
-			b := true
-			defPtr = &b
-		}
 		models[i] = gen.ProviderRewriteModel{
 			Slug:        m.Slug,
 			Name:        optStr(m.Name),
-			Default:     defPtr,
+			Default:     optBool(m.Default),
 			DisplaySlug: optStr(m.DisplaySlug),
 		}
 	}
@@ -113,15 +108,10 @@ func providerRewriteSpecDTO(s domain.ProviderRewriteSpec) gen.ProviderRewriteSpe
 	}
 	files := make([]gen.ProviderRewriteFile, len(s.Rewrite.Files))
 	for i, f := range s.Rewrite.Files {
-		var mergePtr *bool
-		if f.MergeJSON {
-			b := true
-			mergePtr = &b
-		}
 		files[i] = gen.ProviderRewriteFile{
 			Path:      f.Path,
 			Template:  f.Template,
-			MergeJson: mergePtr,
+			MergeJson: optBool(f.MergeJSON),
 		}
 	}
 	cfg := map[string]any{}
@@ -184,15 +174,10 @@ func (a *API) ListTenantProviders(ctx context.Context, _ gen.ListTenantProviders
 
 func (a *API) UpdateTenantProvider(ctx context.Context, req gen.UpdateTenantProviderRequestObject) (gen.UpdateTenantProviderResponseObject, error) {
 	v, err := requireBody(req.Body, func(b *gen.UpdateTenantProviderRequest) (service.TenantProviderView, error) {
-		var protoOverride *string
-		if b.RouteProtocolOverride != nil {
-			s := string(*b.RouteProtocolOverride)
-			protoOverride = &s
-		}
 		return a.ProviderPolicies.UpdateTenantProvider(ctx, string(req.Driver), service.UpdateTenantProviderInput{
 			ACPKey:                deref(b.AcpKey),
 			Enabled:               b.Enabled,
-			RouteProtocolOverride: protoOverride,
+			RouteProtocolOverride: strPtr(b.RouteProtocolOverride),
 			DefaultModel:          b.DefaultModel,
 		})
 	})

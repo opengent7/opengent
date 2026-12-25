@@ -54,7 +54,7 @@ func TestPhase1JoinResponsesToolRuns(t *testing.T) {
 			{Role: "user", Parts: []Part{{Kind: ToolResult, CallID: "call_a", Text: "done"}}},
 		},
 	}
-	built := buildResponses(r, "gpt-5", "api.openai.com", false)
+	built := buildResponses(r, "gpt-5")
 	var out struct {
 		Input []struct {
 			Type   string `json:"type"`

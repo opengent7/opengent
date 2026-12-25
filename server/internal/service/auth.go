@@ -376,7 +376,7 @@ func (s *AuthService) Refresh(ctx context.Context, refreshToken, expectedSID str
 		result error
 	)
 	err := s.store.WithTx(ctx, func(q *sqlc.Queries) error {
-		hash := auth.HashRefreshToken(refreshToken)
+		hash := auth.HashToken(refreshToken)
 		familyID, err := q.GetAuthSessionFamilyByTokenHash(ctx, hash)
 		if errors.Is(err, pgx.ErrNoRows) {
 			if result = s.allowAnonymousRefreshFailure(ctx); result != nil {
@@ -562,7 +562,7 @@ func (s *AuthService) Logout(ctx context.Context, refreshToken, expectedSID stri
 		notFound       bool
 	)
 	err := s.store.WithTx(ctx, func(q *sqlc.Queries) error {
-		hash := auth.HashRefreshToken(refreshToken)
+		hash := auth.HashToken(refreshToken)
 		familyID, err := q.GetAuthSessionFamilyByTokenHash(ctx, hash)
 		if errors.Is(err, pgx.ErrNoRows) {
 			notFound = true

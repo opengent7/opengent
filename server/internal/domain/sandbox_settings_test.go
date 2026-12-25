@@ -105,21 +105,27 @@ func TestSandboxTargetValidateSettings(t *testing.T) {
 	if err := tgt.Validate(); err != nil {
 		t.Fatal(err)
 	}
-	if s := tgt.ResolvedSettings(); !s.StrictAccountChecks || !s.CustomImages || s.SnapshotRetention != 1 {
+	desc, ok := LookupSandboxDriverDescriptor(tgt.Driver)
+	if !ok {
+		t.Fatalf("descriptor missing for %q", tgt.Driver)
+	}
+	if s := tgt.ResolvedSettingsWithDescriptor(desc); !s.StrictAccountChecks || !s.CustomImages || s.SnapshotRetention != 1 {
 		t.Fatalf("resolved: %+v", s)
 	}
 }
 
 func TestSandboxDriverSettings(t *testing.T) {
-	if s := ParseSandboxDriverSettings([]byte(`{}`)); len(s.Hidden) != 0 || !s.Offered(SandboxDriverVercel) {
+	if s := StoredSandboxDriverSettings([]byte(`{}`)); s.Invalid || len(s.Hidden) != 0 || !s.Offered(SandboxDriverVercel) {
 		t.Fatalf("default offers every driver: %+v", s)
 	}
-	s := ParseSandboxDriverSettings([]byte(`{"hidden_drivers":["vercel","nope",3,"daytona","vercel"],"x":1}`))
-	if strings.Join(s.Hidden, ",") != "daytona,vercel" || s.Offered(SandboxDriverDaytona) || !s.Offered(SandboxDriverE2B) {
-		t.Fatalf("lenient parse: %+v", s)
+	s := StoredSandboxDriverSettings([]byte(`{"hidden_drivers":["vercel","daytona"]}`))
+	if s.Invalid || strings.Join(s.Hidden, ",") != "daytona,vercel" || s.Offered(SandboxDriverDaytona) || !s.Offered(SandboxDriverE2B) {
+		t.Fatalf("stored parse: %+v", s)
 	}
-	if ParseSandboxDriverSettings([]byte(`bad`)).Hidden == nil {
-		t.Fatal("hidden must not be nil")
+	for _, raw := range []string{`bad`, `{"hidden_drivers":["vercel","vercel"]}`, `{"hidden_drivers":["Bad"]}`, `{"hidden_drivers":[3]}`} {
+		if got := StoredSandboxDriverSettings([]byte(raw)); !got.Invalid || got.Hidden == nil || got.Offered(SandboxDriverE2B) {
+			t.Errorf("StoredSandboxDriverSettings(%s) = %+v, want invalid", raw, got)
+		}
 	}
 	for _, tc := range []struct {
 		hidden []string

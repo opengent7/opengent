@@ -435,19 +435,11 @@ func (s *CapabilityService) CreateMcpServer(ctx context.Context, in McpInput) (M
 }
 
 func (s *CapabilityService) createDirectMcpServer(ctx context.Context, in McpInput, auditAction string, extraAudit map[string]any) (McpView, error) {
-	if in.Remote != nil && in.Remote.DeliveryMode == domain.MCPDeliveryGateway {
-		return McpView{}, invalidArgument("delivery_mode", errors.New("use /api/v1/mcp-proxy/servers to create a gateway-proxied MCP server"))
+	if err := validateDirectOnlyDeliveryMode(in, "use /api/v1/mcp-proxy/servers to create a gateway-proxied MCP server"); err != nil {
+		return McpView{}, err
 	}
-	if in.DeliveryMode != nil {
-		if *in.DeliveryMode == domain.MCPDeliveryGateway {
-			return McpView{}, invalidArgument("delivery_mode", errors.New("use /api/v1/mcp-proxy/servers to create a gateway-proxied MCP server"))
-		}
-		if *in.DeliveryMode != domain.MCPDeliveryDirect {
-			return McpView{}, invalidArgument("delivery_mode", errors.New("must be direct"))
-		}
-		if in.Kind != "remote" {
-			return McpView{}, invalidArgument("delivery_mode", errors.New("delivery_mode is only supported for remote MCP servers"))
-		}
+	if in.DeliveryMode != nil && in.Kind != "remote" {
+		return McpView{}, invalidArgument("delivery_mode", errors.New("delivery_mode is only supported for remote MCP servers"))
 	}
 	return s.createMcpServer(ctx, in, auditAction, extraAudit)
 }
@@ -672,24 +664,24 @@ func (s *CapabilityService) GetMcpServer(ctx context.Context, id string) (McpVie
 	return out, nil
 }
 
-func validateDirectOnlyDeliveryMode(in McpInput) error {
+func validateDirectOnlyDeliveryMode(in McpInput, gatewayHint string) error {
 	if in.DeliveryMode != nil {
 		switch *in.DeliveryMode {
 		case domain.MCPDeliveryDirect:
 		case domain.MCPDeliveryGateway:
-			return invalidArgument("delivery_mode", errors.New("use /api/v1/mcp-proxy/servers/{mcp_server} to switch to or update a gateway-proxied MCP server"))
+			return invalidArgument("delivery_mode", errors.New(gatewayHint))
 		default:
 			return invalidArgument("delivery_mode", errors.New("must be direct"))
 		}
 	}
 	if in.Remote != nil && in.Remote.DeliveryMode == domain.MCPDeliveryGateway {
-		return invalidArgument("delivery_mode", errors.New("use /api/v1/mcp-proxy/servers/{mcp_server} to switch to or update a gateway-proxied MCP server"))
+		return invalidArgument("delivery_mode", errors.New(gatewayHint))
 	}
 	return nil
 }
 
 func (s *CapabilityService) UpdateMcpServer(ctx context.Context, id string, in McpInput) (McpView, error) {
-	if err := validateDirectOnlyDeliveryMode(in); err != nil {
+	if err := validateDirectOnlyDeliveryMode(in, "use /api/v1/mcp-proxy/servers/{mcp_server} to switch to or update a gateway-proxied MCP server"); err != nil {
 		return McpView{}, err
 	}
 	return s.updateMcpServer(ctx, id, in, false, "updateMcpServer")
@@ -699,7 +691,7 @@ func (s *CapabilityService) UpdateMcpServerConfig(ctx context.Context, id string
 	if in.ExpectedConfigVersion == nil || *in.ExpectedConfigVersion < 1 {
 		return McpView{}, invalidArgument("expected_config_version", errors.New("is required and must be at least 1"))
 	}
-	if err := validateDirectOnlyDeliveryMode(in); err != nil {
+	if err := validateDirectOnlyDeliveryMode(in, "use /api/v1/mcp-proxy/servers/{mcp_server} to switch to or update a gateway-proxied MCP server"); err != nil {
 		return McpView{}, err
 	}
 	return s.updateMcpServer(ctx, id, in, false, "updateMcpServerConfig")

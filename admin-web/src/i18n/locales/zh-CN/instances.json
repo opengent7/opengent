@@ -59,6 +59,7 @@
     "connection": "连接",
     "connectionUnknown": "暂无连接证据",
     "application": "策略应用",
+    "mcpUnsupported": "不支持的 MCP 服务",
     "mcpUnsupportedCount": "已跳过 {count} 个代理型远程 MCP 服务",
     "wakeEstimateValue": "约 {seconds} 秒"
   },

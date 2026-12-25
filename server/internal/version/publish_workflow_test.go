@@ -6,6 +6,7 @@ import (
 	"os/exec"
 	"path/filepath"
 	"slices"
+	"strconv"
 	"strings"
 	"testing"
 
@@ -398,7 +399,7 @@ func TestPublishChangedIncrementalExecution(t *testing.T) {
 		}
 
 		stubScript := func(name string) {
-			body := "#!/usr/bin/env bash\nprintf '%s %s\\n' " + strconvQuote(name) + " \"$*\" >> " + strconvQuote(logFile) + "\nexit 0\n"
+			body := "#!/usr/bin/env bash\nprintf '%s %s\\n' " + strconv.Quote(name) + " \"$*\" >> " + strconv.Quote(logFile) + "\nexit 0\n"
 			p := filepath.Join(scriptsDir, name)
 			if err := os.WriteFile(p, []byte(body), 0o600); err != nil {
 				t.Fatal(err)
@@ -426,7 +427,7 @@ func TestPublishChangedIncrementalExecution(t *testing.T) {
 		mockDocker := filepath.Join(binDir, "docker")
 		mockDockerSrc := `#!/usr/bin/env python3
 import os, sys
-log_path = ` + strconvQuote(logFile) + `
+log_path = ` + strconv.Quote(logFile) + `
 args = sys.argv[1:]
 if len(args) >= 3 and args[0] == "buildx" and args[1] == "imagetools" and args[2] == "inspect":
     img = args[-1] if len(args) > 3 else ""
@@ -763,7 +764,7 @@ func TestBuildImageBinariesSelectiveTargets(t *testing.T) {
 		mockGo := filepath.Join(binDir, "go")
 		mockGoSrc := `#!/usr/bin/env python3
 import os, sys
-log_path = ` + strconvQuote(goLog) + `
+log_path = ` + strconv.Quote(goLog) + `
 args = sys.argv[1:]
 arch = os.environ.get("GOARCH", "")
 out_dir = ""

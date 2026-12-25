@@ -39,7 +39,7 @@ func BenchmarkMaskRequestBody(b *testing.B) {
 		b.ResetTimer()
 		for range b.N {
 			sess := reg.NewSession("tnt_bench_clean")
-			_, chg := MaskRequestBody(wire.Anthropic, clean512, sess)
+			_, chg := MaskRequestBodyWithConfig(wire.Anthropic, clean512, sess, DefaultConfig())
 			sess.Clear()
 			if chg {
 				b.Fatal("expected clean payload unchanged")
@@ -53,7 +53,7 @@ func BenchmarkMaskRequestBody(b *testing.B) {
 		b.ResetTimer()
 		for range b.N {
 			sess := reg.NewSession("tnt_bench_dirty")
-			out, chg := MaskRequestBody(wire.Anthropic, dirty512, sess)
+			out, chg := MaskRequestBodyWithConfig(wire.Anthropic, dirty512, sess, DefaultConfig())
 			sess.Clear()
 			if !chg || len(out) == 0 {
 				b.Fatal("expected dirty payload masked")

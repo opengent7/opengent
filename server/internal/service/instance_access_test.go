@@ -210,13 +210,16 @@ func TestActiveBreakGlassRoleAndOwnerRevalidation(t *testing.T) {
 					return nil
 				}
 			}})
-			svc := &InstanceAccessService{store: instanceErrorStore{q: q}, clock: fixedClock(now)}
-			got, _, err := svc.activeBreakGlass(context.Background(), "tnt_1", "ins_1", tc.currentOwner, "usr_req")
+			dec, err := evaluateInstanceAccess(context.Background(), q, instanceAccessRow{
+				ID: "ins_1", TenantID: "tnt_1", ProjectID: "prj_1", OwnerID: tc.currentOwner,
+				TenantStatus: "active", ProjectStatus: "active", MembershipStatus: "active", OwnerInProject: true,
+			}, "usr_req", now, true)
 			if err != nil {
-				t.Fatalf("activeBreakGlass err = %v", err)
+				t.Fatalf("evaluateInstanceAccess err = %v", err)
 			}
+			got := dec.Kind != instanceAccessNone && dec.Reason == accessReasonAllowed
 			if got != tc.wantAllowed {
-				t.Fatalf("activeBreakGlass = %v, want %v", got, tc.wantAllowed)
+				t.Fatalf("evaluateInstanceAccess allowed = %v (dec=%+v), want %v", got, dec, tc.wantAllowed)
 			}
 		})
 	}

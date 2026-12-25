@@ -233,7 +233,7 @@ func TestInvariantThreeProtocolFieldCoverage(t *testing.T) {
 				]}
 			]
 		}`
-		masked, changed := MaskRequestBody(wire.Anthropic, []byte(req), sess)
+		masked, changed := MaskRequestBodyWithConfig(wire.Anthropic, []byte(req), sess, DefaultConfig())
 		if !changed {
 			t.Fatal("expected Anthropic request to be masked")
 		}
@@ -266,7 +266,7 @@ func TestInvariantThreeProtocolFieldCoverage(t *testing.T) {
 				{"role":"assistant","tool_calls":[{"id":"c1","type":"function","function":{"name":"send","arguments":"{\"to\":\"arg@corp.example\",\"card\":\"4111-1111-1111-1111 is valid\"}"}}]}
 			]
 		}`
-		masked, changed := MaskRequestBody(wire.Chat, []byte(req), sess)
+		masked, changed := MaskRequestBodyWithConfig(wire.Chat, []byte(req), sess, DefaultConfig())
 		if !changed {
 			t.Fatal("expected Chat request to be masked")
 		}
@@ -299,7 +299,7 @@ func TestInvariantThreeProtocolFieldCoverage(t *testing.T) {
 				{"type":"custom_tool_call_output","call_id":"ct1","output":"Out out@corp.example"}
 			]
 		}`
-		masked, changed := MaskRequestBody(wire.Responses, []byte(req), sess)
+		masked, changed := MaskRequestBodyWithConfig(wire.Responses, []byte(req), sess, DefaultConfig())
 		if !changed {
 			t.Fatal("expected Responses request to be masked")
 		}

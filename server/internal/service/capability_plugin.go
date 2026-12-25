@@ -75,17 +75,8 @@ func (s *CapabilityService) CreateAgentPlugin(ctx context.Context, in PluginInpu
 	}
 	var out PluginView
 	err = s.withAccess(ctx, func(q *sqlc.Queries, a capAccess) error {
-		if err := newEntryChecks(ctx, q, a, "tenant", "", in.Name, deref(in.Description)); err != nil {
-			return err
-		}
-		r, err := q.CreateAgentPlugin(ctx, sqlc.CreateAgentPluginParams{
-			ID: ids.New(ids.AgentPlugin), TenantID: a.tenantID, Name: in.Name, Description: deref(in.Description), Agent: in.Agent,
-			CreatedBy: text(a.p.UserID),
-		})
+		r, err := createAgentPluginRow(ctx, q, a, in, mode)
 		if err != nil {
-			return conflictOr(err, "a plugin with this name already exists", "name")
-		}
-		if err := setOwnMode(ctx, q, a.tenantID, domain.CapabilityPlugin, r.ID, "", mode); err != nil {
 			return err
 		}
 		views, err := pluginViews(ctx, q, a.tenantID, "", []sqlc.AgentPlugin{r})
@@ -102,6 +93,68 @@ func (s *CapabilityService) CreateAgentPlugin(ctx context.Context, in PluginInpu
 		return PluginView{}, fmt.Errorf("create agent plugin: %w", err)
 	}
 	return out, nil
+}
+
+type preparedPluginPackage struct {
+	src          packageSource
+	commit       string
+	manifest     capability.Manifest
+	content      []byte
+	sum          string
+	srcJSON      []byte
+	manifestJSON []byte
+}
+
+func (s *CapabilityService) prepareAgentPluginPackage(ctx context.Context, in PackageInput, token, agent string) (preparedPluginPackage, error) {
+	dir, _ := capability.ManifestDir(agent)
+	files, src, commit, err := s.loadPackage(ctx, in, token, agent, dir+"/plugin.json")
+	if err != nil {
+		return preparedPluginPackage{}, err
+	}
+	manifest, err := capability.ParsePlugin(files, agent)
+	if err != nil {
+		return preparedPluginPackage{}, packageErr(err)
+	}
+	content, sum, err := files.Zip()
+	if err != nil {
+		return preparedPluginPackage{}, packageErr(err)
+	}
+	srcJSON, _ := json.Marshal(src)
+	manifestJSON, err := json.Marshal(manifest)
+	if err != nil {
+		return preparedPluginPackage{}, err
+	}
+	return preparedPluginPackage{
+		src: src, commit: commit, manifest: manifest,
+		content: content, sum: sum, srcJSON: srcJSON, manifestJSON: manifestJSON,
+	}, nil
+}
+
+func (s *CapabilityService) buildPluginVersionView(ctx context.Context, row sqlc.CreateAgentPluginVersionRow, manifest capability.Manifest) (PluginVersionView, error) {
+	out, err := newPluginVersionView(sqlc.ListAgentPluginVersionsRow(row))
+	if err != nil {
+		return PluginVersionView{}, err
+	}
+	out.Manifest = manifest
+	out.UncoveredDomains = s.uncovered(ctx, "", manifestTargets(out.Manifest))
+	return out, nil
+}
+
+func createAgentPluginRow(ctx context.Context, q *sqlc.Queries, a capAccess, in PluginInput, mode string) (sqlc.AgentPlugin, error) {
+	if err := newEntryChecks(ctx, q, a, "tenant", "", in.Name, deref(in.Description)); err != nil {
+		return sqlc.AgentPlugin{}, err
+	}
+	r, err := q.CreateAgentPlugin(ctx, sqlc.CreateAgentPluginParams{
+		ID: ids.New(ids.AgentPlugin), TenantID: a.tenantID, Name: in.Name, Description: deref(in.Description), Agent: in.Agent,
+		CreatedBy: text(a.p.UserID),
+	})
+	if err != nil {
+		return sqlc.AgentPlugin{}, conflictOr(err, "a plugin with this name already exists", "name")
+	}
+	if err := setOwnMode(ctx, q, a.tenantID, domain.CapabilityPlugin, r.ID, "", mode); err != nil {
+		return sqlc.AgentPlugin{}, err
+	}
+	return r, nil
 }
 
 func (s *CapabilityService) createAgentPluginWithPackage(
@@ -138,21 +191,7 @@ func (s *CapabilityService) createAgentPluginWithPackage(
 			return PluginView{}, PluginVersionView{}, err
 		}
 	}
-	dir, _ := capability.ManifestDir(in.Agent)
-	files, src, commit, err := s.loadPackage(ctx, pkg, token, in.Agent, dir+"/plugin.json")
-	if err != nil {
-		return PluginView{}, PluginVersionView{}, err
-	}
-	manifest, err := capability.ParsePlugin(files, in.Agent)
-	if err != nil {
-		return PluginView{}, PluginVersionView{}, packageErr(err)
-	}
-	content, sum, err := files.Zip()
-	if err != nil {
-		return PluginView{}, PluginVersionView{}, packageErr(err)
-	}
-	srcJSON, _ := json.Marshal(src)
-	manifestJSON, err := json.Marshal(manifest)
+	prep, err := s.prepareAgentPluginPackage(ctx, pkg, token, in.Agent)
 	if err != nil {
 		return PluginView{}, PluginVersionView{}, err
 	}
@@ -163,22 +202,13 @@ func (s *CapabilityService) createAgentPluginWithPackage(
 	var pluginOut PluginView
 	var verRow sqlc.CreateAgentPluginVersionRow
 	err = s.withAccess(ctx, func(q *sqlc.Queries, a capAccess) error {
-		if err := newEntryChecks(ctx, q, a, "tenant", "", in.Name, deref(in.Description)); err != nil {
-			return err
-		}
-		r, err := q.CreateAgentPlugin(ctx, sqlc.CreateAgentPluginParams{
-			ID: ids.New(ids.AgentPlugin), TenantID: a.tenantID, Name: in.Name, Description: deref(in.Description), Agent: in.Agent,
-			CreatedBy: text(a.p.UserID),
-		})
+		r, err := createAgentPluginRow(ctx, q, a, in, mode)
 		if err != nil {
-			return conflictOr(err, "a plugin with this name already exists", "name")
-		}
-		if err := setOwnMode(ctx, q, a.tenantID, domain.CapabilityPlugin, r.ID, "", mode); err != nil {
 			return err
 		}
 		verRow, err = q.CreateAgentPluginVersion(ctx, sqlc.CreateAgentPluginVersionParams{
-			ID: ids.New(ids.AgentPluginVersion), TenantID: a.tenantID, PluginID: r.ID, Version: 1, Sha256: sum,
-			SizeBytes: int64(len(content)), Source: srcJSON, GitCommit: commit, Manifest: manifestJSON, Content: content,
+			ID: ids.New(ids.AgentPluginVersion), TenantID: a.tenantID, PluginID: r.ID, Version: 1, Sha256: prep.sum,
+			SizeBytes: int64(len(prep.content)), Source: prep.srcJSON, GitCommit: prep.commit, Manifest: prep.manifestJSON, Content: prep.content,
 			CreatedBy: text(a.p.UserID),
 		})
 		if err != nil {
@@ -191,8 +221,8 @@ func (s *CapabilityService) createAgentPluginWithPackage(
 		pluginOut = views[0]
 		params := map[string]any{
 			"name": r.Name, "agent": r.Agent, "mode": pluginOut.Mode,
-			"version": int32(1), "version_id": verRow.ID, "sha256": sum, "source": src, "git_commit": commit,
-			"hooks": len(manifest.Hooks), "mcp_servers": len(manifest.MCPServers), "env": manifest.Env, "domains": manifest.Domains,
+			"version": int32(1), "version_id": verRow.ID, "sha256": prep.sum, "source": prep.src, "git_commit": prep.commit,
+			"hooks": len(prep.manifest.Hooks), "mcp_servers": len(prep.manifest.MCPServers), "env": prep.manifest.Env, "domains": prep.manifest.Domains,
 		}
 		for k, v := range extraAudit {
 			params[k] = v
@@ -207,12 +237,10 @@ func (s *CapabilityService) createAgentPluginWithPackage(
 	if err != nil {
 		return PluginView{}, PluginVersionView{}, err
 	}
-	verOut, err := newPluginVersionView(sqlc.ListAgentPluginVersionsRow(verRow))
+	verOut, err := s.buildPluginVersionView(ctx, verRow, prep.manifest)
 	if err != nil {
 		return PluginView{}, PluginVersionView{}, err
 	}
-	verOut.Manifest = manifest
-	verOut.UncoveredDomains = s.uncovered(ctx, "", manifestTargets(verOut.Manifest))
 	return pluginOut, verOut, nil
 }
 
@@ -433,21 +461,7 @@ func (s *CapabilityService) CreateAgentPluginVersion(ctx context.Context, id str
 			return PluginVersionView{}, err
 		}
 	}
-	dir, _ := capability.ManifestDir(agent)
-	files, src, commit, err := s.loadPackage(ctx, in, token, agent, dir+"/plugin.json")
-	if err != nil {
-		return PluginVersionView{}, err
-	}
-	manifest, err := capability.ParsePlugin(files, agent)
-	if err != nil {
-		return PluginVersionView{}, packageErr(err)
-	}
-	content, sum, err := files.Zip()
-	if err != nil {
-		return PluginVersionView{}, packageErr(err)
-	}
-	srcJSON, _ := json.Marshal(src)
-	manifestJSON, err := json.Marshal(manifest)
+	prep, err := s.prepareAgentPluginPackage(ctx, in, token, agent)
 	if err != nil {
 		return PluginVersionView{}, err
 	}
@@ -461,16 +475,16 @@ func (s *CapabilityService) CreateAgentPluginVersion(ctx context.Context, id str
 			return err
 		}
 		row, err = q.CreateAgentPluginVersion(ctx, sqlc.CreateAgentPluginVersionParams{
-			ID: ids.New(ids.AgentPluginVersion), TenantID: a.tenantID, PluginID: id, Version: next, Sha256: sum,
-			SizeBytes: int64(len(content)), Source: srcJSON, GitCommit: commit, Manifest: manifestJSON, Content: content,
+			ID: ids.New(ids.AgentPluginVersion), TenantID: a.tenantID, PluginID: id, Version: next, Sha256: prep.sum,
+			SizeBytes: int64(len(prep.content)), Source: prep.srcJSON, GitCommit: prep.commit, Manifest: prep.manifestJSON, Content: prep.content,
 			CreatedBy: text(a.p.UserID),
 		})
 		if err != nil {
 			return err
 		}
 		params := map[string]any{
-			"version": next, "sha256": sum, "source": src, "git_commit": commit,
-			"hooks": len(manifest.Hooks), "mcp_servers": len(manifest.MCPServers), "env": manifest.Env, "domains": manifest.Domains,
+			"version": next, "sha256": prep.sum, "source": prep.src, "git_commit": prep.commit,
+			"hooks": len(prep.manifest.Hooks), "mcp_servers": len(prep.manifest.MCPServers), "env": prep.manifest.Env, "domains": prep.manifest.Domains,
 		}
 		if in.Git != nil && in.Git.SecretID != "" {
 			params["secret_id"] = in.Git.SecretID
@@ -480,13 +494,7 @@ func (s *CapabilityService) CreateAgentPluginVersion(ctx context.Context, id str
 	if err != nil {
 		return PluginVersionView{}, fmt.Errorf("create agent plugin version: %w", err)
 	}
-	out, err := newPluginVersionView(sqlc.ListAgentPluginVersionsRow(row))
-	if err != nil {
-		return PluginVersionView{}, err
-	}
-	out.Manifest = manifest
-	out.UncoveredDomains = s.uncovered(ctx, "", manifestTargets(out.Manifest))
-	return out, nil
+	return s.buildPluginVersionView(ctx, row, prep.manifest)
 }
 
 func (s *CapabilityService) ApproveAgentPluginVersion(ctx context.Context, pluginID, versionID string, allowDomains []string) (PluginView, error) {

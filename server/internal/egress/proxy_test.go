@@ -646,8 +646,6 @@ func TestProxyBlockPrivateRejectsTenantPrivateCIDRButAllowsPlatform(t *testing.T
 }
 
 func TestProxyConnectPublicOnlyEnforcesStrictPrivateAndPlatformRejection(t *testing.T) {
-	var dialedMu sync.Mutex
-	var dialed []string
 	rep := &recordingReporter{}
 	p := &Proxy{
 		Tables: testTables(t, loopback),
@@ -663,10 +661,7 @@ func TestProxyConnectPublicOnlyEnforcesStrictPrivateAndPlatformRejection(t *test
 				return nil, errors.New("nxdomain")
 			}
 		},
-		Dial: func(_ context.Context, _, address string) (net.Conn, error) {
-			dialedMu.Lock()
-			dialed = append(dialed, address)
-			dialedMu.Unlock()
+		Dial: func(_ context.Context, _, _ string) (net.Conn, error) {
 			c1, c2 := net.Pipe()
 			go func() {
 				defer func() { _ = c2.Close() }()

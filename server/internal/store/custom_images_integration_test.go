@@ -10,8 +10,6 @@ import (
 
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgtype"
-	"github.com/jackc/pgx/v5/stdlib"
-	"github.com/pressly/goose/v3"
 
 	"github.com/opengent7/opengent/server/internal/pkg/ids"
 	"github.com/opengent7/opengent/server/internal/store/sqlc"
@@ -152,26 +150,13 @@ func TestRLSCustomImages(t *testing.T) {
 func TestCustomImagesMigrationDownUp(t *testing.T) {
 	const previousVersion, version = int64(20261023140000), int64(20261023150000)
 	ctx := context.Background()
-	url := startEmptyPostgres(t)
-	cfg, err := pgx.ParseConfig(url)
-	if err != nil {
-		t.Fatal(err)
-	}
-	db := stdlib.OpenDB(*cfg)
-	defer func() { _ = db.Close() }()
-	migrator, err := goose.NewProvider(goose.DialectPostgres, db, mustSub(migrations, "migrations"))
-	if err != nil {
-		t.Fatal(err)
-	}
+	_, db, migrator := startMigratedPostgresAt(t, version)
 	quotas := func() string {
 		var raw string
 		if err := db.QueryRowContext(ctx, `SELECT default_quotas::text FROM plans WHERE id = 'pln_default'`).Scan(&raw); err != nil {
 			t.Fatal(err)
 		}
 		return raw
-	}
-	if _, err := migrator.UpTo(ctx, version); err != nil {
-		t.Fatal(err)
 	}
 	if q := quotas(); !strings.Contains(q, `"custom_images": 10`) || !strings.Contains(q, `"member_instances": 3`) {
 		t.Fatalf("default plan quotas after up: %s", q)

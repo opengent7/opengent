@@ -18,10 +18,9 @@ import (
 )
 
 type ModelGatewayPluginService struct {
-	store  Store
-	audit  *audit.Recorder
-	byKey  map[string]catalog.Entry
-	failed []string
+	store Store
+	audit *audit.Recorder
+	byKey map[string]catalog.Entry
 }
 
 func NewModelGatewayPluginService(s Store, rec *audit.Recorder, entries []catalog.Entry) *ModelGatewayPluginService {
@@ -29,7 +28,7 @@ func NewModelGatewayPluginService(s Store, rec *audit.Recorder, entries []catalo
 	for _, e := range entries {
 		byKey[e.Manifest.PluginKey] = e
 	}
-	return &ModelGatewayPluginService{store: s, audit: rec, byKey: byKey, failed: catalog.IntegrityFailures(entries)}
+	return &ModelGatewayPluginService{store: s, audit: rec, byKey: byKey}
 }
 
 type TenantGatewayPlugin struct {

@@ -264,10 +264,15 @@ func TestMemberWeightedCheapestTieBreakStrictModelRoomyAndPatienceBudget(t *test
 
 	mProHigh := Candidate{Member: 0, ProviderID: "pShared", AccountID: "acc1", BackendModel: "pro", ReasoningEffort: "high"}
 	mProLow := Candidate{Member: 1, ProviderID: "pShared", AccountID: "acc1", BackendModel: "pro", ReasoningEffort: "low"}
+	mProOther := Candidate{Member: 2, ProviderID: "pOther", AccountID: "acc2", BackendModel: "pro", ReasoningEffort: "medium"}
 	st.StickWithUsage("sess_effort", mProHigh, 0)
-	oStrictEffort := st.OrderWithPolicy("rev_se", []Candidate{mProLow}, "sess_effort", Policy{Strategy: StrategyOrder, AffinityMode: AffinityStrict})
-	if len(oStrictEffort) != 1 || oStrictEffort[0].ReasoningEffort != "low" {
-		t.Fatalf("unexpected order when pinned effort absent: %+v", oStrictEffort)
+	oStrictEffort := st.OrderWithPolicy("rev_se", []Candidate{mProLow, mProOther}, "sess_effort", Policy{Strategy: StrategyOrder, AffinityMode: AffinityStrict})
+	if len(oStrictEffort) != 2 || oStrictEffort[0].ReasoningEffort != "low" || oStrictEffort[1].ProviderID != "pOther" {
+		t.Fatalf("strict affinity must miss when pinned reasoning effort absent, got %+v", oStrictEffort)
+	}
+	oStrictEffortHit := st.OrderWithPolicy("rev_se", []Candidate{mProLow, mProHigh}, "sess_effort", Policy{Strategy: StrategyOrder, AffinityMode: AffinityStrict})
+	if len(oStrictEffortHit) != 1 || oStrictEffortHit[0].ReasoningEffort != "high" {
+		t.Fatalf("strict affinity must pin matching reasoning effort, got %+v", oStrictEffortHit)
 	}
 	rA := makeCand("rA", 0, 1, false, 0)
 	rB := makeCand("rB", 1, 1, false, 0)

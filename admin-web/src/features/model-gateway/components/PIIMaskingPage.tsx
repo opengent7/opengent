@@ -79,6 +79,80 @@ function sameForm(a: NormalizedPiiForm, b: NormalizedPiiForm): boolean {
   );
 }
 
+function TermListField({
+  id,
+  label,
+  hint,
+  placeholder,
+  addLabel,
+  emptyText,
+  removeLabel,
+  badgeVariant,
+  terms,
+  draft,
+  onDraftChange,
+  onAdd,
+  onRemove,
+}: {
+  id: string;
+  label: string;
+  hint: string;
+  placeholder: string;
+  addLabel: string;
+  emptyText: string;
+  removeLabel: string;
+  badgeVariant: "secondary" | "outline";
+  terms: readonly string[];
+  draft: string;
+  onDraftChange: (value: string) => void;
+  onAdd: () => void;
+  onRemove: (term: string) => void;
+}) {
+  return (
+    <Field>
+      <FieldLabel htmlFor={id}>{label}</FieldLabel>
+      <FieldDescription>{hint}</FieldDescription>
+      <div className="flex gap-2">
+        <Input
+          id={id}
+          value={draft}
+          placeholder={placeholder}
+          onChange={(e) => onDraftChange(e.target.value)}
+          onKeyDown={(e) => {
+            if (e.key === "Enter") {
+              e.preventDefault();
+              onAdd();
+            }
+          }}
+        />
+        <Button type="button" variant="outline" disabled={!draft.trim()} onClick={onAdd}>
+          <PlusIcon data-icon="inline-start" />
+          {addLabel}
+        </Button>
+      </div>
+      {terms.length === 0 ? (
+        <p className="text-xs text-muted-foreground">{emptyText}</p>
+      ) : (
+        <div className="flex flex-wrap gap-1.5 pt-1">
+          {terms.map((term) => (
+            <Badge key={term} variant={badgeVariant} className="gap-1 font-mono text-xs">
+              <span>{term}</span>
+              <button
+                type="button"
+                aria-label={removeLabel}
+                className="rounded-xs hover:text-destructive"
+                onClick={() => onRemove(term)}
+              >
+                <XIcon className="size-3" />
+              </button>
+            </Badge>
+          ))}
+        </div>
+      )}
+    </Field>
+  );
+}
+
 export function PIIMaskingSection({ tenant }: { tenant: string }) {
   const detail = useQuery(tenantQuery(tenant));
   if (detail.isError)
@@ -211,107 +285,37 @@ function PIIMaskingEditor({ tenant, policy }: { tenant: string; policy: Policy }
             </div>
           </div>
 
-          <Field>
-            <FieldLabel htmlFor={`${id}-custom`}>
-              {t("modelGateway:piiPage.customTerms.label")}
-            </FieldLabel>
-            <FieldDescription>{t("modelGateway:piiPage.customTerms.hint")}</FieldDescription>
-            <div className="flex gap-2">
-              <Input
-                id={`${id}-custom`}
-                value={customDraft}
-                placeholder={t("modelGateway:piiPage.customTerms.placeholder")}
-                onChange={(e) => setCustomDraft(e.target.value)}
-                onKeyDown={(e) => {
-                  if (e.key === "Enter") {
-                    e.preventDefault();
-                    addTerm("custom_terms", customDraft, () => setCustomDraft(""));
-                  }
-                }}
-              />
-              <Button
-                type="button"
-                variant="outline"
-                disabled={!customDraft.trim()}
-                onClick={() => addTerm("custom_terms", customDraft, () => setCustomDraft(""))}
-              >
-                <PlusIcon data-icon="inline-start" />
-                {t("modelGateway:piiPage.customTerms.add")}
-              </Button>
-            </div>
-            {cfg.custom_terms.length === 0 ? (
-              <p className="text-xs text-muted-foreground">
-                {t("modelGateway:piiPage.customTerms.empty")}
-              </p>
-            ) : (
-              <div className="flex flex-wrap gap-1.5 pt-1">
-                {cfg.custom_terms.map((term) => (
-                  <Badge key={term} variant="secondary" className="gap-1 font-mono text-xs">
-                    <span>{term}</span>
-                    <button
-                      type="button"
-                      aria-label={t("common:actions.delete")}
-                      className="rounded-xs hover:text-destructive"
-                      onClick={() => removeTerm("custom_terms", term)}
-                    >
-                      <XIcon className="size-3" />
-                    </button>
-                  </Badge>
-                ))}
-              </div>
-            )}
-          </Field>
+          <TermListField
+            id={`${id}-custom`}
+            label={t("modelGateway:piiPage.customTerms.label")}
+            hint={t("modelGateway:piiPage.customTerms.hint")}
+            placeholder={t("modelGateway:piiPage.customTerms.placeholder")}
+            addLabel={t("modelGateway:piiPage.customTerms.add")}
+            emptyText={t("modelGateway:piiPage.customTerms.empty")}
+            removeLabel={t("common:actions.delete")}
+            badgeVariant="secondary"
+            terms={cfg.custom_terms}
+            draft={customDraft}
+            onDraftChange={setCustomDraft}
+            onAdd={() => addTerm("custom_terms", customDraft, () => setCustomDraft(""))}
+            onRemove={(term) => removeTerm("custom_terms", term)}
+          />
 
-          <Field>
-            <FieldLabel htmlFor={`${id}-allow`}>
-              {t("modelGateway:piiPage.allowlistTerms.label")}
-            </FieldLabel>
-            <FieldDescription>{t("modelGateway:piiPage.allowlistTerms.hint")}</FieldDescription>
-            <div className="flex gap-2">
-              <Input
-                id={`${id}-allow`}
-                value={allowDraft}
-                placeholder={t("modelGateway:piiPage.allowlistTerms.placeholder")}
-                onChange={(e) => setAllowDraft(e.target.value)}
-                onKeyDown={(e) => {
-                  if (e.key === "Enter") {
-                    e.preventDefault();
-                    addTerm("allowlist_terms", allowDraft, () => setAllowDraft(""));
-                  }
-                }}
-              />
-              <Button
-                type="button"
-                variant="outline"
-                disabled={!allowDraft.trim()}
-                onClick={() => addTerm("allowlist_terms", allowDraft, () => setAllowDraft(""))}
-              >
-                <PlusIcon data-icon="inline-start" />
-                {t("modelGateway:piiPage.allowlistTerms.add")}
-              </Button>
-            </div>
-            {cfg.allowlist_terms.length === 0 ? (
-              <p className="text-xs text-muted-foreground">
-                {t("modelGateway:piiPage.allowlistTerms.empty")}
-              </p>
-            ) : (
-              <div className="flex flex-wrap gap-1.5 pt-1">
-                {cfg.allowlist_terms.map((term) => (
-                  <Badge key={term} variant="outline" className="gap-1 font-mono text-xs">
-                    <span>{term}</span>
-                    <button
-                      type="button"
-                      aria-label={t("common:actions.delete")}
-                      className="rounded-xs hover:text-destructive"
-                      onClick={() => removeTerm("allowlist_terms", term)}
-                    >
-                      <XIcon className="size-3" />
-                    </button>
-                  </Badge>
-                ))}
-              </div>
-            )}
-          </Field>
+          <TermListField
+            id={`${id}-allow`}
+            label={t("modelGateway:piiPage.allowlistTerms.label")}
+            hint={t("modelGateway:piiPage.allowlistTerms.hint")}
+            placeholder={t("modelGateway:piiPage.allowlistTerms.placeholder")}
+            addLabel={t("modelGateway:piiPage.allowlistTerms.add")}
+            emptyText={t("modelGateway:piiPage.allowlistTerms.empty")}
+            removeLabel={t("common:actions.delete")}
+            badgeVariant="outline"
+            terms={cfg.allowlist_terms}
+            draft={allowDraft}
+            onDraftChange={setAllowDraft}
+            onAdd={() => addTerm("allowlist_terms", allowDraft, () => setAllowDraft(""))}
+            onRemove={(term) => removeTerm("allowlist_terms", term)}
+          />
           {save.error ? <ErrorAlert error={save.error} /> : null}
         </CardContent>
         <CardFooter className="justify-end border-t pt-4">

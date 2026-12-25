@@ -23,7 +23,7 @@ type Postgres struct {
 	mu        sync.Mutex
 	listening map[string]bool
 	ready     map[string]chan struct{}
-	subs      map[string]map[chan []byte]struct{}
+	subs      map[string]map[chan []byte]func()
 	wg        sync.WaitGroup
 }
 
@@ -31,7 +31,7 @@ func NewPostgres(pool *pgxpool.Pool, logger *slog.Logger) *Postgres {
 	ctx, cancel := context.WithCancel(context.Background())
 	return &Postgres{
 		pool: pool, logger: logger, ctx: ctx, cancel: cancel,
-		listening: map[string]bool{}, ready: map[string]chan struct{}{}, subs: map[string]map[chan []byte]struct{}{},
+		listening: map[string]bool{}, ready: map[string]chan struct{}{}, subs: map[string]map[chan []byte]func(){},
 	}
 }
 
@@ -53,9 +53,14 @@ func (p *Postgres) Subscribe(ctx context.Context, channel string) (<-chan []byte
 		return nil, errors.New("bus is closed")
 	}
 	if p.subs[channel] == nil {
-		p.subs[channel] = map[chan []byte]struct{}{}
+		p.subs[channel] = map[chan []byte]func(){}
 	}
-	p.subs[channel][ch] = struct{}{}
+	stopCtx := context.AfterFunc(ctx, func() { p.drop(channel, ch) })
+	stopBus := context.AfterFunc(p.ctx, func() { p.drop(channel, ch) })
+	p.subs[channel][ch] = func() {
+		stopCtx()
+		stopBus()
+	}
 	if p.ready[channel] == nil {
 		p.ready[channel] = make(chan struct{})
 	}
@@ -66,13 +71,6 @@ func (p *Postgres) Subscribe(ctx context.Context, channel string) (<-chan []byte
 		go p.listen(channel)
 	}
 	p.mu.Unlock()
-	go func() {
-		select {
-		case <-ctx.Done():
-		case <-p.ctx.Done():
-		}
-		p.drop(channel, ch)
-	}()
 	select {
 	case <-ready:
 		return ch, nil
@@ -83,33 +81,42 @@ func (p *Postgres) Subscribe(ctx context.Context, channel string) (<-chan []byte
 	}
 }
 
+func (p *Postgres) closeSubLocked(channel string, ch chan []byte, stop func()) {
+	delete(p.subs[channel], ch)
+	if stop != nil {
+		stop()
+	}
+	close(ch)
+}
+
 func (p *Postgres) drop(channel string, ch chan []byte) {
 	p.mu.Lock()
 	defer p.mu.Unlock()
-	if _, ok := p.subs[channel][ch]; ok {
-		delete(p.subs[channel], ch)
-		close(ch)
+	if stop, ok := p.subs[channel][ch]; ok {
+		p.closeSubLocked(channel, ch, stop)
+	}
+}
+
+func (p *Postgres) dropAllLocked(channel string) {
+	for ch, stop := range p.subs[channel] {
+		p.closeSubLocked(channel, ch, stop)
 	}
 }
 
 func (p *Postgres) dropAll(channel string) {
 	p.mu.Lock()
 	defer p.mu.Unlock()
-	for ch := range p.subs[channel] {
-		delete(p.subs[channel], ch)
-		close(ch)
-	}
+	p.dropAllLocked(channel)
 }
 
 func (p *Postgres) dispatch(channel string, payload []byte) {
 	p.mu.Lock()
 	defer p.mu.Unlock()
-	for ch := range p.subs[channel] {
+	for ch, stop := range p.subs[channel] {
 		select {
 		case ch <- payload:
 		default:
-			delete(p.subs[channel], ch)
-			close(ch)
+			p.closeSubLocked(channel, ch, stop)
 		}
 	}
 }
@@ -145,10 +152,7 @@ func (p *Postgres) listenerDown(channel string) {
 		return
 	}
 	p.ready[channel] = make(chan struct{})
-	for ch := range p.subs[channel] {
-		delete(p.subs[channel], ch)
-		close(ch)
-	}
+	p.dropAllLocked(channel)
 }
 
 func (p *Postgres) listenOnce(channel string) (bool, error) {

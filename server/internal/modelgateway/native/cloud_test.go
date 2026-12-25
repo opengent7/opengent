@@ -10,11 +10,14 @@ import (
 	"encoding/binary"
 	"encoding/json"
 	"encoding/pem"
+	"errors"
 	"hash/crc32"
 	"net/http"
 	"net/http/httptest"
 	"net/url"
 	"strings"
+	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -353,7 +356,6 @@ func TestScrubErrorDetailRedactsSecretsAndRespectsFlag(t *testing.T) {
 			t.Errorf("ScrubPreview leaked %q in output: %q", leak, scrubbed)
 		}
 	}
-	_ = time.Second
 }
 
 func TestBedrockConverseNonStreamAndStream(t *testing.T) {
@@ -767,3 +769,65 @@ func TestNativeGeminiListModelsAndCrossProtocol(t *testing.T) {
 type roundTripFunc func(*http.Request) (*http.Response, error)
 
 func (f roundTripFunc) RoundTrip(r *http.Request) (*http.Response, error) { return f(r) }
+
+func TestVertexAccessTokenCancelDoesNotPoisonCoalescedCaller(t *testing.T) {
+	priv, err := rsa.GenerateKey(rand.Reader, 2048)
+	if err != nil {
+		t.Fatal(err)
+	}
+	pkcs8, err := x509.MarshalPKCS8PrivateKey(priv)
+	if err != nil {
+		t.Fatal(err)
+	}
+	pemStr := string(pem.EncodeToMemory(&pem.Block{Type: "PRIVATE KEY", Bytes: pkcs8}))
+	saJSON, _ := json.Marshal(gcpServiceAccount{ //nolint:gosec // synthetic test fixture key
+		ClientEmail: "gw@demo-proj.iam.gserviceaccount.com",
+		PrivateKey:  pemStr,
+		TokenURI:    vertexDefaultTokenURI,
+	})
+
+	entered := make(chan struct{})
+	release := make(chan struct{})
+	var calls atomic.Int32
+	client := &http.Client{
+		Transport: roundTripFunc(func(_ *http.Request) (*http.Response, error) {
+			if calls.Add(1) == 1 {
+				close(entered)
+			}
+			<-release
+			return nil, errors.New("dial reset")
+		}),
+	}
+	p := New(Options{Client: client, Clock: clock.Real{}})
+
+	ctxA, cancelA := context.WithCancel(context.Background())
+	defer cancelA()
+
+	var wg sync.WaitGroup
+	var errA, errB error
+	wg.Add(1)
+	go func() {
+		defer wg.Done()
+		_, errA = p.vertexAccessToken(ctxA, "ten_sf", string(saJSON))
+	}()
+	<-entered
+	wg.Add(1)
+	go func() {
+		defer wg.Done()
+		_, errB = p.vertexAccessToken(context.Background(), "ten_sf", string(saJSON))
+	}()
+	time.Sleep(30 * time.Millisecond)
+	cancelA()
+	close(release)
+	wg.Wait()
+
+	if calls.Load() != 1 {
+		t.Fatalf("expected singleflight to coalesce both callers, got %d HTTP calls", calls.Load())
+	}
+	if modelgateway.Classify(errA) != modelgateway.ErrorClientAborted {
+		t.Fatalf("expected canceled caller A to get client_aborted, got %v", errA)
+	}
+	if modelgateway.Classify(errB) != modelgateway.ErrorUpstreamUnreachable {
+		t.Fatalf("expected non-canceled caller B to get upstream_unreachable, got %v", errB)
+	}
+}

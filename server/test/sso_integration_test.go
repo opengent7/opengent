@@ -692,25 +692,6 @@ func TestSSORoleSyncDoesNotResurrectDisabledMembership(t *testing.T) {
 		WHERE pid = pg_backend_pid() AND locktype = 'advisory' AND granted`).Scan(&lockClassID, &lockObjectID); err != nil {
 		t.Fatal(err)
 	}
-	waitForLockWaiters := func(want int) {
-		t.Helper()
-		deadline := time.Now().Add(30 * time.Second)
-		for {
-			var waiting int
-			if err := db.DB().QueryRowContext(ctx, `
-				SELECT count(*) FROM pg_locks
-				WHERE locktype = 'advisory' AND NOT granted AND classid = $1 AND objid = $2`, lockClassID, lockObjectID).Scan(&waiting); err != nil {
-				t.Fatal(err)
-			}
-			if waiting >= want {
-				return
-			}
-			if time.Now().After(deadline) {
-				t.Fatalf("expected %d waiters on tenant admin lock, got %d", want, waiting)
-			}
-			time.Sleep(10 * time.Millisecond)
-		}
-	}
 
 	disableDone := make(chan error, 1)
 	go func() {
@@ -734,11 +715,11 @@ func TestSSORoleSyncDoesNotResurrectDisabledMembership(t *testing.T) {
 		}
 		disableDone <- tx.Commit()
 	}()
-	waitForLockWaiters(1)
+	waitForAdvisoryWaiters(ctx, t, lockClassID, lockObjectID, 1)
 
 	loginDone := make(chan *httptest.ResponseRecorder, 1)
 	go func() { loginDone <- b.login(w.slugA, "/admin") }()
-	waitForLockWaiters(2)
+	waitForAdvisoryWaiters(ctx, t, lockClassID, lockObjectID, 2)
 	if err := lockTx.Commit(); err != nil {
 		t.Fatal(err)
 	}

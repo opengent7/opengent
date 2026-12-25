@@ -64,7 +64,7 @@ func TestBusy(t *testing.T) {
 		{"scheduled task stale overdue ignored", runtimeagent.Activity{Known: true, NextScheduledRunAt: &overdueStale}, nil, noHold, ""},
 		{"scheduled task later", runtimeagent.Activity{Known: true, NextScheduledRunAt: &later}, nil, noHold, ""},
 	} {
-		if got, reason := busy(tc.a, tc.err, tc.policy, now); got != (tc.want != "") || reason != tc.want {
+		if got, reason := lifecycle.IdleHibernateBusy(tc.a, tc.err, tc.policy, now); got != (tc.want != "") || reason != tc.want {
 			t.Errorf("%s: busy=%v reason=%q, want %q", tc.name, got, reason, tc.want)
 		}
 	}

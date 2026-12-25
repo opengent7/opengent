@@ -27,18 +27,10 @@ describe("PlansPage", () => {
           self_service: false,
           allow_saas_sandbox: false,
           allow_relay: false,
-          default_quotas: {
-            max_instances: 0,
-            max_running_instances: 0,
-            max_cpu_millis: 0,
-            max_memory_bytes: 0,
-            max_storage_bytes: 0,
-            member_max_instances: 0,
-            member_max_running_instances: 0,
-          },
+          default_quotas: {},
         },
       ],
-    } as never);
+    });
     const updatePlan = vi.spyOn(api.tenants, "updatePlan").mockResolvedValue({} as never);
 
     const qc = new QueryClient({ defaultOptions: { queries: { retry: false } } });

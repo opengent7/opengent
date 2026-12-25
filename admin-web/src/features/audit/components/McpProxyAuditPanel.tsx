@@ -13,7 +13,6 @@ import { useTranslation } from "react-i18next";
 import { ErrorAlert } from "~/components/ErrorAlert";
 import { FilterSelect } from "~/components/FilterSelect";
 import { SearchPicker, type SearchPickerOption } from "~/components/SearchPicker";
-import { StatusBadge } from "~/components/StatusBadge";
 import { Button } from "~/components/ui/button";
 import {
   InputGroup,
@@ -23,30 +22,18 @@ import {
 } from "~/components/ui/input-group";
 import { Skeleton } from "~/components/ui/skeleton";
 import { Spinner } from "~/components/ui/spinner";
-import {
-  Table,
-  TableBody,
-  TableCell,
-  TableHead,
-  TableHeader,
-  TableRow,
-} from "~/components/ui/table";
 import { useCan } from "~/features/access/useCan";
 import { type AuditSearch, mcpProxyAuditQuery } from "~/features/audit/api";
+import { ALL_FILTER_VALUE, buildFilterOptions } from "~/features/audit/filterOptions";
 import { mcpQuery, type McpProxyStatusFilter } from "~/features/capabilities/api";
+import {
+  MCP_PROXY_STATUSES,
+  McpProxyRequestsTable,
+} from "~/features/capabilities/components/McpProxyRequestsTable";
 import { useCursorPage } from "~/hooks/useCursorPage";
 import { useSyncedDebouncedFilter } from "~/hooks/useSyncedDebouncedFilter";
-import { useTimeZoneFormats } from "~/hooks/useTimeZoneFormats";
-import { formatBytes } from "~/lib/format";
 
-const ALL_STATUS = "__all__";
-const MCP_PROXY_STATUSES: readonly McpProxyStatusFilter[] = [
-  "ok",
-  "denied",
-  "upstream_error",
-  "failed",
-  "aborted",
-];
+const ALL_STATUS = ALL_FILTER_VALUE;
 
 type McpProxyAuditPanelProps = {
   tenant: string;
@@ -56,7 +43,6 @@ type McpProxyAuditPanelProps = {
 
 export function McpProxyAuditPanel({ tenant, search, onSearch }: McpProxyAuditPanelProps) {
   const { t } = useTranslation(["audit", "capabilities", "common"]);
-  const { formatDateTime } = useTimeZoneFormats();
   const canViewInstances = useCan("instances.view");
   const canViewCapabilities = useCan("capabilities.view");
   const status = search.mcp_status;
@@ -73,21 +59,11 @@ export function McpProxyAuditPanel({ tenant, search, onSearch }: McpProxyAuditPa
   });
   const serverItems = mcpServers.data?.items ?? [];
   const serverById = new Map(serverItems.map((s) => [s.id, s]));
-  const needle = serverSearch.trim().toLowerCase();
-  const serverOptions: SearchPickerOption[] = [
-    ...(!needle ? [{ value: ALL_STATUS, label: t("audit:mcpProxy.allServers") }] : []),
-    ...serverItems
-      .map((s) => ({ value: s.id, label: `${s.name} (${s.id})` }))
-      .filter(
-        (o) =>
-          !needle ||
-          o.label.toLowerCase().includes(needle) ||
-          o.value.toLowerCase().includes(needle),
-      ),
-  ];
-  if (needle && !serverOptions.some((o) => o.value.toLowerCase() === needle)) {
-    serverOptions.push({ value: serverSearch.trim(), label: serverSearch.trim() });
-  }
+  const serverOptions = buildFilterOptions(
+    serverItems.map((s) => ({ value: s.id, label: `${s.name} (${s.id})` })),
+    serverSearch,
+    t("audit:mcpProxy.allServers"),
+  );
   const selectedServerOption: SearchPickerOption | null = trimmedServerId
     ? {
         value: trimmedServerId,
@@ -212,124 +188,32 @@ export function McpProxyAuditPanel({ tenant, search, onSearch }: McpProxyAuditPa
       ) : query.isError ? (
         <ErrorAlert error={query.error} onRetry={() => void query.refetch()} />
       ) : (
-        <>
-          {items.length === 0 ? (
-            <p className="py-8 text-center text-xs text-muted-foreground">
-              {t("capabilities:proxyAudit.empty")}
-            </p>
-          ) : (
-            <div className="rounded-md border">
-              <Table>
-                <TableHeader>
-                  <TableRow>
-                    <TableHead>{t("capabilities:proxyAudit.columns.time")}</TableHead>
-                    <TableHead>{t("audit:mcpProxy.serverColumn")}</TableHead>
-                    <TableHead>{t("capabilities:proxyAudit.columns.instance")}</TableHead>
-                    <TableHead>{t("capabilities:proxyAudit.columns.method")}</TableHead>
-                    <TableHead>{t("capabilities:proxyAudit.columns.status")}</TableHead>
-                    <TableHead className="text-right">
-                      {t("capabilities:proxyAudit.columns.latency")}
-                    </TableHead>
-                    <TableHead className="text-right">
-                      {t("capabilities:proxyAudit.columns.traffic")}
-                    </TableHead>
-                  </TableRow>
-                </TableHeader>
-                <TableBody>
-                  {items.map((row) => (
-                    <TableRow key={row.id}>
-                      <TableCell className="whitespace-nowrap text-xs tabular-nums">
-                        {formatDateTime(row.occurred_at)}
-                      </TableCell>
-                      <TableCell className="text-xs">
-                        <div className="flex flex-col">
-                          <span className="font-mono font-medium">
-                            {row.mcp_server_name || row.mcp_server_id}
-                          </span>
-                          {row.mcp_server_name ? (
-                            <span className="font-mono text-muted-foreground">
-                              {row.mcp_server_id}
-                            </span>
-                          ) : null}
-                        </div>
-                      </TableCell>
-                      <TableCell className="font-mono text-xs">
-                        {row.instance_id ? (
-                          canViewInstances ? (
-                            <Link
-                              to="/t/$tenantSlug/instances/$instanceId"
-                              params={{ tenantSlug: tenant, instanceId: row.instance_id }}
-                              className="text-primary underline-offset-4 hover:underline"
-                            >
-                              {row.instance_id}
-                            </Link>
-                          ) : (
-                            row.instance_id
-                          )
-                        ) : (
-                          "—"
-                        )}
-                      </TableCell>
-                      <TableCell className="whitespace-nowrap text-xs">
-                        <span className="font-mono font-medium">{row.method}</span>
-                        <span className="ml-1.5 text-muted-foreground">
-                          {row.transport === "sse"
-                            ? "SSE"
-                            : row.transport === "streamable_http"
-                              ? "HTTP"
-                              : "—"}
-                        </span>
-                      </TableCell>
-                      <TableCell className="whitespace-nowrap text-xs">
-                        <div className="flex items-center gap-1.5">
-                          <StatusBadge kind="mcpProxyCall" status={row.status} />
-                          {row.status_code > 0 ? (
-                            <span className="font-mono text-muted-foreground tabular-nums">
-                              {row.status_code}
-                            </span>
-                          ) : null}
-                          {row.error_class ? (
-                            <span className="text-muted-foreground">
-                              {t(`capabilities:mcp.errorClasses.${row.error_class}`, {
-                                defaultValue: row.error_class,
-                              })}
-                            </span>
-                          ) : null}
-                        </div>
-                      </TableCell>
-                      <TableCell className="text-right font-mono text-xs tabular-nums">
-                        {row.latency_ms} ms
-                      </TableCell>
-                      <TableCell className="whitespace-nowrap text-right font-mono text-xs text-muted-foreground tabular-nums">
-                        {formatBytes(row.bytes_in)} / {formatBytes(row.bytes_out)}
-                      </TableCell>
-                    </TableRow>
-                  ))}
-                </TableBody>
-              </Table>
-            </div>
-          )}
-          {pagination.hasPrev || pagination.hasNext ? (
-            <div className="flex items-center justify-end gap-2">
-              <Button
-                size="sm"
-                variant="outline"
-                disabled={!pagination.hasPrev || query.isFetching}
-                onClick={() => pagination.onPrev()}
-              >
-                {t("capabilities:proxyAudit.prevPage")}
-              </Button>
-              <Button
-                size="sm"
-                variant="outline"
-                disabled={!pagination.hasNext || query.isFetching}
-                onClick={() => pagination.onNext()}
-              >
-                {t("capabilities:proxyAudit.nextPage")}
-              </Button>
-            </div>
-          ) : null}
-        </>
+        <McpProxyRequestsTable
+          items={items}
+          isFetching={query.isFetching}
+          hasPrev={pagination.hasPrev}
+          hasNext={pagination.hasNext}
+          onPrev={() => pagination.onPrev()}
+          onNext={() => pagination.onNext()}
+          showServerColumn
+          renderInstanceId={(instanceId) =>
+            instanceId ? (
+              canViewInstances ? (
+                <Link
+                  to="/t/$tenantSlug/instances/$instanceId"
+                  params={{ tenantSlug: tenant, instanceId }}
+                  className="text-primary underline-offset-4 hover:underline"
+                >
+                  {instanceId}
+                </Link>
+              ) : (
+                instanceId
+              )
+            ) : (
+              "—"
+            )
+          }
+        />
       )}
     </div>
   );

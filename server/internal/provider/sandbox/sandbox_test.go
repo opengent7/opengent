@@ -489,9 +489,13 @@ var _ EgressApplier = (*egressDriver)(nil)
 type sessionDriver struct {
 	plainDriver
 	deadline time.Time
+	errKey   bool
 }
 
-func (d *sessionDriver) SessionDeadline(_ context.Context, _ Target, inst provider.Instance) (time.Time, bool, error) {
+func (d *sessionDriver) SessionDeadline(_ context.Context, t Target, inst provider.Instance) (time.Time, bool, error) {
+	if d.errKey {
+		return time.Time{}, false, errors.New("session error with secret=" + t.APIKey)
+	}
 	if inst.ID == "ins_paused" {
 		return time.Time{}, false, nil
 	}
@@ -501,12 +505,12 @@ func (d *sessionDriver) SessionDeadline(_ context.Context, _ Target, inst provid
 func TestRouterSessionDeadline(t *testing.T) {
 	deadline := time.Date(2026, 10, 25, 8, 0, 0, 0, time.UTC)
 	r := &Router{
-		Drivers: map[string]Driver{"plain": &plainDriver{}, "vercel": &sessionDriver{deadline: deadline}, "e2b": &sessionDriver{deadline: deadline}},
+		Drivers: map[string]Driver{"plain": &plainDriver{}, "vercel": &sessionDriver{deadline: deadline}, "e2b": &sessionDriver{deadline: deadline}, "err": &sessionDriver{errKey: true}},
 		Lookup: func(_ context.Context, _, targetID string) (Target, error) {
-			return Target{ID: targetID, Driver: targetID}, nil
+			return Target{ID: targetID, Driver: targetID, APIKey: "sk-session-secret-9999"}, nil
 		},
 	}
-	if got := r.SessionDrivers(); !slices.Equal(got, []string{"e2b", "vercel"}) {
+	if got := r.SessionDrivers(); !slices.Equal(got, []string{"e2b", "err", "vercel"}) {
 		t.Fatalf("session drivers: %v", got)
 	}
 	ctx := context.Background()
@@ -521,6 +525,68 @@ func TestRouterSessionDeadline(t *testing.T) {
 	}
 	if _, _, err := r.SessionDeadline(ctx, provider.Instance{ID: "ins_1"}); err == nil {
 		t.Fatal("an instance without a target must fail")
+	}
+	if _, _, err := r.SessionDeadline(ctx, provider.Instance{ID: "ins_1", TargetID: "err"}); err == nil ||
+		strings.Contains(err.Error(), "sk-session-secret-9999") || !strings.Contains(err.Error(), "[redacted]") {
+		t.Fatalf("SessionDeadline error must redact API key, got %v", err)
+	}
+}
+
+type egressErrDriver struct{ plainDriver }
+
+func (egressErrDriver) EgressSpec() provider.EgressSpec { return provider.EgressSpec{} }
+func (egressErrDriver) ApplyEgress(context.Context, Target, provider.Instance, provider.NativeEgress) error {
+	return nil
+}
+
+func TestRouterNilLoggerDoesNotPanic(t *testing.T) {
+	reported := make(chan error, 2)
+	r := &Router{
+		Drivers: map[string]Driver{"plain": &egressErrDriver{}},
+		Lookup: func(_ context.Context, _, targetID string) (Target, error) {
+			if targetID == "tgt_err" {
+				return Target{}, errors.New("lookup failed")
+			}
+			return Target{ID: targetID, Driver: "plain"}, nil
+		},
+		Egress: func(context.Context, provider.Instance, Target, provider.EgressSpec, []string) (*provider.NativeEgress, error) {
+			return &provider.NativeEgress{}, nil
+		},
+		EgressApplied: func(context.Context, provider.Instance, Target, provider.NativeEgress) error {
+			return errors.New("egress record failed")
+		},
+		Report: func(_ context.Context, _ string, err error) error {
+			reported <- err
+			return errors.New("report failed")
+		},
+	}
+	ctx := context.Background()
+	if r.KeepsData(ctx, provider.Instance{ID: "ins_1", TargetID: "tgt_err"}) {
+		t.Fatal("KeepsData lookup error must return false")
+	}
+	if err := r.Ensure(ctx, provider.EnsureRequest{Instance: provider.Instance{ID: "ins_1", TargetID: "tgt_ok"}, AttemptID: "op_1.1"}); err != nil {
+		t.Fatalf("Ensure dispatch failed: %v", err)
+	}
+	select {
+	case err := <-reported:
+		if err != nil {
+			t.Fatalf("expected nil driver error, got %v", err)
+		}
+	case <-time.After(3 * time.Second):
+		t.Fatal("timed out waiting for Report")
+	}
+	if err := r.dispatchWithTimeout(ctx, provider.Instance{ID: "ins_1", TargetID: "tgt_ok"}, "op_2.1", "ensure", 0, func(context.Context, Driver, Target) error {
+		return errors.New("driver failed")
+	}); err != nil {
+		t.Fatalf("dispatchWithTimeout failed: %v", err)
+	}
+	select {
+	case err := <-reported:
+		if err == nil || err.Error() != "driver failed" {
+			t.Fatalf("expected driver failed, got %v", err)
+		}
+	case <-time.After(3 * time.Second):
+		t.Fatal("timed out waiting for second Report")
 	}
 }
 

@@ -114,14 +114,6 @@ export function resolveNotificationLink(
       : null;
   }
 
-  if (n.type === "custom_image.build_failed" && buildId) {
-    return canViewImages
-      ? {
-          to: "/t/$tenantSlug/config/custom-images/builds/$buildId",
-          params: { tenantSlug, buildId },
-        }
-      : null;
-  }
   if (n.type === "custom_image.unavailable") {
     if (instanceId && canViewInstances) {
       return { to: "/t/$tenantSlug/instances/$instanceId", params: { tenantSlug, instanceId } };

@@ -91,26 +91,35 @@ function renderPage() {
   return qc;
 }
 
+const BASE_INSTANCE = {
+  id: "ins_1",
+  name: "dev-box",
+  project_id: "prj_1",
+  owner_id: "usr_1",
+  state: "running",
+  desired_state: "running",
+  instance_class: "standard-2c4g",
+  resources: { cpu_millis: 2000, memory_bytes: 4 * 1024 ** 3, disk_bytes: 20 * 1024 ** 3 },
+  runtime_version_id: "rt_1",
+  pinned: false,
+  created_at: "2026-10-10T08:00:00Z",
+};
+
+function mockInstanceDependencies(overrides: Record<string, unknown> = {}) {
+  const getSpy = vi
+    .spyOn(api.instances, "get")
+    .mockResolvedValue({ ...BASE_INSTANCE, ...overrides } as never);
+  vi.spyOn(api.projects, "list").mockResolvedValue({ items: [] } as never);
+  vi.spyOn(api.members, "listTenant").mockResolvedValue({ items: [] } as never);
+  const targetsSpy = vi.spyOn(api.targets, "list").mockResolvedValue({ items: [] } as never);
+  vi.spyOn(api.runtimes, "list").mockResolvedValue({ items: [] } as never);
+  return { getSpy, targetsSpy };
+}
+
 describe("InstanceDetailPage revokeSessions", () => {
   it("confirms and revokes all active sessions from the overflow menu", async () => {
     const user = userEvent.setup();
-    vi.spyOn(api.instances, "get").mockResolvedValue({
-      id: "ins_1",
-      name: "dev-box",
-      project_id: "prj_1",
-      owner_id: "usr_1",
-      state: "running",
-      desired_state: "running",
-      instance_class: "standard-2c4g",
-      resources: { cpu_millis: 2000, memory_bytes: 4 * 1024 ** 3, disk_bytes: 20 * 1024 ** 3 },
-      runtime_version_id: "rt_1",
-      pinned: false,
-      created_at: "2026-10-10T08:00:00Z",
-    } as never);
-    vi.spyOn(api.projects, "list").mockResolvedValue({ items: [] } as never);
-    vi.spyOn(api.members, "listTenant").mockResolvedValue({ items: [] } as never);
-    vi.spyOn(api.targets, "list").mockResolvedValue({ items: [] } as never);
-    vi.spyOn(api.runtimes, "list").mockResolvedValue({ items: [] } as never);
+    mockInstanceDependencies();
     const revokeSpy = vi
       .spyOn(api.instances, "revokeSessions")
       .mockResolvedValue({ status: "revoked", revoked_count: 2 } as never);
@@ -135,23 +144,7 @@ describe("InstanceDetailPage revokeSessions", () => {
 
   it("renames an instance from the overflow menu", async () => {
     const user = userEvent.setup();
-    vi.spyOn(api.instances, "get").mockResolvedValue({
-      id: "ins_1",
-      name: "dev-box",
-      project_id: "prj_1",
-      owner_id: "usr_1",
-      state: "running",
-      desired_state: "running",
-      instance_class: "standard-2c4g",
-      resources: { cpu_millis: 2000, memory_bytes: 4 * 1024 ** 3, disk_bytes: 20 * 1024 ** 3 },
-      runtime_version_id: "rt_1",
-      pinned: false,
-      created_at: "2026-10-10T08:00:00Z",
-    } as never);
-    vi.spyOn(api.projects, "list").mockResolvedValue({ items: [] } as never);
-    vi.spyOn(api.members, "listTenant").mockResolvedValue({ items: [] } as never);
-    vi.spyOn(api.targets, "list").mockResolvedValue({ items: [] } as never);
-    vi.spyOn(api.runtimes, "list").mockResolvedValue({ items: [] } as never);
+    mockInstanceDependencies();
     const updateSpy = vi
       .spyOn(api.instances, "update")
       .mockResolvedValue({ id: "ins_1", name: "payments-api" } as never);
@@ -179,24 +172,7 @@ describe("InstanceDetailPage revokeSessions", () => {
 
   it("closes an open rename dialog when the instance refreshes into reclaiming or archived state", async () => {
     const user = userEvent.setup();
-    const runningInst = {
-      id: "ins_1",
-      name: "dev-box",
-      project_id: "prj_1",
-      owner_id: "usr_1",
-      state: "running",
-      desired_state: "running",
-      instance_class: "standard-2c4g",
-      resources: { cpu_millis: 2000, memory_bytes: 4 * 1024 ** 3, disk_bytes: 20 * 1024 ** 3 },
-      runtime_version_id: "rt_1",
-      pinned: false,
-      created_at: "2026-10-10T08:00:00Z",
-    };
-    const getSpy = vi.spyOn(api.instances, "get").mockResolvedValue(runningInst as never);
-    vi.spyOn(api.projects, "list").mockResolvedValue({ items: [] } as never);
-    vi.spyOn(api.members, "listTenant").mockResolvedValue({ items: [] } as never);
-    vi.spyOn(api.targets, "list").mockResolvedValue({ items: [] } as never);
-    vi.spyOn(api.runtimes, "list").mockResolvedValue({ items: [] } as never);
+    const { getSpy } = mockInstanceDependencies();
 
     const qc = renderPage();
     expect(await screen.findByText("dev-box")).toBeVisible();
@@ -205,11 +181,11 @@ describe("InstanceDetailPage revokeSessions", () => {
     await user.click(await screen.findByRole("menuitem", { name: "重命名" }));
     expect(await screen.findByRole("dialog")).toBeVisible();
 
-    getSpy.mockResolvedValue({ ...runningInst, state: "reclaiming" } as never);
+    getSpy.mockResolvedValue({ ...BASE_INSTANCE, state: "reclaiming" } as never);
     await qc.invalidateQueries();
     await waitFor(() => expect(screen.queryByRole("dialog")).not.toBeInTheDocument());
 
-    getSpy.mockResolvedValue(runningInst as never);
+    getSpy.mockResolvedValue(BASE_INSTANCE as never);
     await qc.invalidateQueries();
     await waitFor(() => expect(getSpy).toHaveBeenCalledTimes(3));
     expect(screen.queryByRole("dialog")).not.toBeInTheDocument();
@@ -217,24 +193,7 @@ describe("InstanceDetailPage revokeSessions", () => {
 
   it("hides redundant forceDelete when effective deletion grace period is 0 and shows it when > 0", async () => {
     const user = userEvent.setup();
-    const baseInst = {
-      id: "ins_1",
-      name: "dev-box",
-      project_id: "prj_1",
-      owner_id: "usr_1",
-      state: "running",
-      desired_state: "running",
-      instance_class: "standard-2c4g",
-      resources: { cpu_millis: 2000, memory_bytes: 4 * 1024 ** 3, disk_bytes: 20 * 1024 ** 3 },
-      runtime_version_id: "rt_1",
-      pinned: false,
-      created_at: "2026-10-10T08:00:00Z",
-    };
-    vi.spyOn(api.instances, "get").mockResolvedValue(baseInst as never);
-    vi.spyOn(api.projects, "list").mockResolvedValue({ items: [] } as never);
-    vi.spyOn(api.members, "listTenant").mockResolvedValue({ items: [] } as never);
-    vi.spyOn(api.targets, "list").mockResolvedValue({ items: [] } as never);
-    vi.spyOn(api.runtimes, "list").mockResolvedValue({ items: [] } as never);
+    mockInstanceDependencies();
     const effSpy = vi
       .spyOn(api.lifecyclePolicies, "getEffective")
       .mockResolvedValue({ values: { deletion_grace_hours: 0 } } as never);
@@ -259,18 +218,10 @@ describe("InstanceDetailPage revokeSessions", () => {
 
   it("displays full T3 identity, all three restart alerts, policy digests, lifecycle timestamps, rebuild warning, and capability gating", async () => {
     const listCapsSpy = vi.spyOn(api.capabilities, "listInstance");
-    vi.spyOn(api.instances, "get").mockResolvedValue({
-      id: "ins_1",
+    const { targetsSpy } = mockInstanceDependencies({
       name: "t3-prod-box",
-      project_id: "prj_1",
       owner_id: "usr_member",
       target_id: "tgt_sb",
-      state: "running",
-      desired_state: "running",
-      instance_class: "standard-2c4g",
-      resources: { cpu_millis: 2000, memory_bytes: 4 * 1024 ** 3, disk_bytes: 20 * 1024 ** 3 },
-      runtime_version_id: "rt_1",
-      pinned: false,
       environment_id: "550e8400-e29b-41d4-a716-446655440000",
       environment_url: "https://ins_1.env.acme.test",
       environment_id_status: "confirming",
@@ -295,12 +246,9 @@ describe("InstanceDetailPage revokeSessions", () => {
         occurred_at: "2026-12-20T08:30:00Z",
       },
       sandbox: { wake: "cold", upgrade_apply: "on_rebuild" },
-      created_at: "2026-10-10T08:00:00Z",
       updated_at: "2026-12-20T09:10:00Z",
-    } as never);
-    vi.spyOn(api.projects, "list").mockResolvedValue({ items: [] } as never);
-    vi.spyOn(api.members, "listTenant").mockResolvedValue({ items: [] } as never);
-    vi.spyOn(api.targets, "list").mockResolvedValue({
+    });
+    targetsSpy.mockResolvedValue({
       items: [
         {
           id: "tgt_sb",
@@ -324,7 +272,6 @@ describe("InstanceDetailPage revokeSessions", () => {
         },
       ],
     } as never);
-    vi.spyOn(api.runtimes, "list").mockResolvedValue({ items: [] } as never);
     vi.spyOn(api.lifecyclePolicies, "getEffective").mockResolvedValue({
       values: { deletion_grace_hours: 0 },
     } as never);
@@ -353,5 +300,25 @@ describe("InstanceDetailPage revokeSessions", () => {
       screen.getByRole("button", { name: i18n.t("instances:actions.snapshot.label") }),
     ).toBeDisabled();
     expect(listCapsSpy).not.toHaveBeenCalled();
+  });
+
+  it("labels skipped gateway-proxied MCP servers with MCP instead of capability sync revision", async () => {
+    mockInstanceDependencies({
+      mcp_gateway_unsupported_servers: ["linear", "github"],
+    });
+    vi.spyOn(api.lifecyclePolicies, "getEffective").mockResolvedValue({
+      values: { deletion_grace_hours: 0 },
+    } as never);
+
+    renderPage();
+    const skippedValue = await screen.findByText(
+      i18n.t("instances:t3.mcpUnsupportedCount", { count: 2 }),
+    );
+    expect(skippedValue.previousElementSibling).toHaveTextContent(
+      i18n.t("instances:t3.mcpUnsupported"),
+    );
+    expect(skippedValue.previousElementSibling).not.toHaveTextContent(
+      i18n.t("instances:fields.capabilitySyncRevision"),
+    );
   });
 });

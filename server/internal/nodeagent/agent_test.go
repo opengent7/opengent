@@ -480,7 +480,7 @@ func TestEnsureGuardBlocksProviderStart(t *testing.T) {
 	a := New(f, "test", quiet)
 	s := sink{ch: make(chan *tunnelv1.AgentMessage, 4)}
 	a.SetSender(s)
-	a.SetEnsureGuard(func(context.Context) error { return errors.New("nft unavailable") })
+	a.SetEnsureGate(NewEnsureGate(func(context.Context) error { return errors.New("nft unavailable") }))
 
 	a.HandleControl(context.Background(), ensureMsg("op_guard", "ins_guard"))
 	if r := next(t, s.ch).GetResult(); r.GetOk() || r.GetErrorCode() != "HOST_FIREWALL_UNHEALTHY" ||

@@ -96,7 +96,7 @@ func TestModelEndpointSubstitutesCredentials(t *testing.T) {
 		t.Fatalf("og-init would reject the environment: %v", err)
 	}
 	ph, _ := id.Placeholder()
-	local := a.modelBaseURL()
+	local := a.ModelBaseURL()
 	if !strings.HasPrefix(ph, PlaceholderPrefix) || env["ANTHROPIC_BASE_URL"] != local+"/p/mdp_anthropic" ||
 		env["ANTHROPIC_AUTH_TOKEN"] != ph || env["OPENAI_API_KEY"] != ph || !strings.Contains(env["NO_PROXY"], "127.0.0.1") {
 		t.Fatalf("agent environment: %v", env)

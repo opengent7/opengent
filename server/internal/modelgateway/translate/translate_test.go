@@ -304,7 +304,7 @@ func TestStreamAcrossProtocols(t *testing.T) {
 }
 
 func TestStreamUpstreamErrorEvent(t *testing.T) {
-	errors := map[wire.Protocol]string{
+	errBodies := map[wire.Protocol]string{
 		wire.Anthropic: "event: message_start\ndata: {\"type\":\"message_start\",\"message\":{\"id\":\"m\",\"model\":\"x\"}}\n\n" +
 			"event: error\ndata: {\"type\":\"error\",\"error\":{\"type\":\"SECRET_TYPE\",\"message\":\"SECRET_ERROR_TEXT\"}}\n\n",
 		wire.Chat: "data: {\"id\":\"c\",\"choices\":[{\"index\":0,\"delta\":{\"content\":\"hi\"}}]}\n\n" +
@@ -320,14 +320,14 @@ func TestStreamUpstreamErrorEvent(t *testing.T) {
 			}
 			r, _ := ParseRequest(client, []byte(clientRequests[client]))
 			rec := httptest.NewRecorder()
-			out, err := Stream(client, up, r, strings.NewReader(errors[up]), rec, Options{})
-			if !errorsIs(err, ErrUpstreamFailed) || !out.Failed {
+			out, err := Stream(client, up, r, strings.NewReader(errBodies[up]), rec, Options{})
+			if !errors.Is(err, ErrUpstreamFailed) || !out.Failed {
 				t.Fatalf("%s<-%s: %+v, %v", client, up, out, err)
 			}
 			if strings.Contains(rec.Body.String(), secretMarker) || !strings.Contains(rec.Body.String(), failedText) {
 				t.Fatalf("%s<-%s: client got %s", client, up, rec.Body.String())
 			}
-			if body, _, err := Collect(client, up, r, strings.NewReader(errors[up]), Options{}); up != wire.Chat && (err == nil || body != nil) {
+			if body, _, err := Collect(client, up, r, strings.NewReader(errBodies[up]), Options{}); up != wire.Chat && (err == nil || body != nil) {
 				t.Fatalf("%s<-%s: collected a failed reply: %s %v", client, up, body, err)
 			}
 			assertNoLeak(t, out, err)
@@ -341,13 +341,13 @@ func TestStreamEndedShort(t *testing.T) {
 	r, _ := ParseRequest(wire.Chat, []byte(clientRequests[wire.Chat]))
 	rec := httptest.NewRecorder()
 	out, err := Stream(wire.Chat, wire.Anthropic, r, strings.NewReader(cut), rec, Options{})
-	if !errorsIs(err, ErrEndedShort) || out.Ended {
+	if !errors.Is(err, ErrEndedShort) || out.Ended {
 		t.Fatalf("%+v, %v", out, err)
 	}
 	if !strings.Contains(rec.Body.String(), failedText) || strings.Contains(rec.Body.String(), "[DONE]") {
 		t.Fatalf("client got %s", rec.Body.String())
 	}
-	if _, _, err := Collect(wire.Chat, wire.Anthropic, r, strings.NewReader(cut), Options{}); !errorsIs(err, ErrEndedShort) {
+	if _, _, err := Collect(wire.Chat, wire.Anthropic, r, strings.NewReader(cut), Options{}); !errors.Is(err, ErrEndedShort) {
 		t.Fatalf("collect: %v", err)
 	}
 }
@@ -385,14 +385,14 @@ func TestStreamTerminalByUpstreamProtocol(t *testing.T) {
 				r, _ := ParseRequest(client, []byte(clientRequests[client]))
 				rec := httptest.NewRecorder()
 				out, err := Stream(client, tc.up, r, strings.NewReader(tc.reply), rec, Options{})
-				if tc.short != errorsIs(err, ErrEndedShort) || !tc.short && err != nil || out.Ended == tc.short {
+				if tc.short != errors.Is(err, ErrEndedShort) || !tc.short && err != nil || out.Ended == tc.short {
 					t.Fatalf("stream: %+v, %v", out, err)
 				}
 				if tc.short != strings.Contains(rec.Body.String(), failedText) {
 					t.Fatalf("client got %s", rec.Body.String())
 				}
 				body, out, err := Collect(client, tc.up, r, strings.NewReader(tc.reply), Options{})
-				if tc.short != errorsIs(err, ErrEndedShort) || !tc.short && err != nil || tc.short && body != nil {
+				if tc.short != errors.Is(err, ErrEndedShort) || !tc.short && err != nil || tc.short && body != nil {
 					t.Fatalf("collect: %+v, %v", out, err)
 				}
 				assertNoLeak(t, out, err)
@@ -421,12 +421,12 @@ func TestParseErrorsCarryNoContent(t *testing.T) {
 			if err == nil {
 				continue
 			}
-			if !errorsIs(err, ErrInvalidRequest) || strings.Contains(err.Error(), secretMarker) {
+			if !errors.Is(err, ErrInvalidRequest) || strings.Contains(err.Error(), secretMarker) {
 				t.Fatalf("%s: %v", p, err)
 			}
 		}
 	}
-	if _, err := ParseRequest("cohere", []byte(`{}`)); !errorsIs(err, ErrUnsupported) {
+	if _, err := ParseRequest("cohere", []byte(`{}`)); !errors.Is(err, ErrUnsupported) {
 		t.Fatalf("cohere: %v", err)
 	}
 }
@@ -492,7 +492,53 @@ func TestCollectorLinearAndContinuationBufferCap(t *testing.T) {
 	}
 }
 
-func errorsIs(err, target error) bool { return errors.Is(err, target) }
+func TestSupportsPrefillRejectsClaude46AndNewer(t *testing.T) {
+	cases := []struct {
+		model string
+		want  bool
+	}{
+		{"claude-opus-4-5", true},
+		{"claude-3-7-sonnet-20250219", true},
+		{"claude-opus-4-6", false},
+		{"claude-sonnet-4.6", false},
+		{"claude-opus-4-7", false},
+		{"claude-sonnet-5", false},
+		{"claude-haiku-5-1", false},
+		{"claude-4-6", false},
+		{"claude-4.6", false},
+		{"anthropic/claude-opus-4-7", false},
+		{"gpt-5", false},
+	}
+	for _, tc := range cases {
+		if got := SupportsPrefill(wire.Anthropic, tc.model, "api.anthropic.com"); got != tc.want {
+			t.Errorf("SupportsPrefill(anthropic, %q) = %v, want %v", tc.model, got, tc.want)
+		}
+	}
+}
+
+func TestBuildChatThinkOffOverridesEffort(t *testing.T) {
+	r, err := ParseRequest(wire.Gemini, []byte(`{
+		"contents":[{"role":"user","parts":[{"text":"hi"}]}],
+		"generationConfig":{"thinkingConfig":{"thinkingLevel":"high","thinkingBudget":0}}
+	}`))
+	if err != nil {
+		t.Fatalf("ParseRequest(gemini): %v", err)
+	}
+	if !r.ThinkOff || r.Effort != "high" {
+		t.Fatalf("unexpected parsed request flags: thinkOff=%v effort=%q", r.ThinkOff, r.Effort)
+	}
+	body, err := BuildRequest(wire.Chat, r, "gpt-5.2", "api.openai.com")
+	if err != nil {
+		t.Fatalf("BuildRequest(chat): %v", err)
+	}
+	var out map[string]any
+	if err := json.Unmarshal(body, &out); err != nil {
+		t.Fatalf("unmarshal: %v", err)
+	}
+	if got := out["reasoning_effort"]; got != "none" {
+		t.Fatalf("reasoning_effort = %v, want none in %s", got, body)
+	}
+}
 
 func assertNoLeak(t *testing.T, values ...any) {
 	t.Helper()

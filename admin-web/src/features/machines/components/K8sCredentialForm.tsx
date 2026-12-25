@@ -214,7 +214,7 @@ export function K8sCredentialForm({ tenant, targetId, onSaved, onCancel }: K8sCr
   const [value, setValue] = useState<K8sCredentialInputState>(emptyK8sCredential);
   const [error, setError] = useState<unknown>(null);
   const [result, setResult] = useState<Credential | null>(null);
-  const rejected = rejectedCheck(error);
+  const rejected = extractK8sCheckError(error);
   const valid = k8sCredentialValid(value);
   const save = useApiMutation({
     mutationFn: () =>
@@ -271,12 +271,6 @@ export function K8sCredentialForm({ tenant, targetId, onSaved, onCancel }: K8sCr
       {result ? <K8sCheckResult check={result.check} /> : null}
     </FieldGroup>
   );
-}
-
-function rejectedCheck(err: unknown): Check | null {
-  if (!isApiError(err, "INVALID_ARGUMENT")) return null;
-  const details = err.details as { field?: string; check?: Check } | undefined;
-  return details?.field === "credential" && details.check ? details.check : null;
 }
 
 type K8sCheckResultProps = { check: Check };

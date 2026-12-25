@@ -1,6 +1,6 @@
 import { Link, useNavigate } from "@tanstack/react-router";
 import { useQueryClient } from "@tanstack/react-query";
-import { useLayoutEffect, useState } from "react";
+import { useState } from "react";
 import { useTranslation } from "react-i18next";
 
 import { ErrorAlert } from "~/components/ErrorAlert";
@@ -11,6 +11,7 @@ import { Spinner } from "~/components/ui/spinner";
 import { AuthLayout } from "~/features/auth/components/AuthLayout";
 import { tokenFromHash } from "~/features/auth/components/SSOVerifyPage";
 import { verifySignup } from "~/features/auth/session";
+import { useStripLocationHash } from "~/features/auth/ssoRedirect";
 import { meKeys } from "~/features/auth/api";
 
 export function SignupVerifyPage() {
@@ -21,14 +22,7 @@ export function SignupVerifyPage() {
   const [pending, setPending] = useState(false);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<unknown>(null);
-  useLayoutEffect(() => {
-    if (window.location.hash)
-      window.history.replaceState(
-        window.history.state,
-        "",
-        `${window.location.pathname}${window.location.search}`,
-      );
-  }, []);
+  useStripLocationHash();
   async function confirm() {
     if (!token || busy || pending) return;
     setBusy(true);

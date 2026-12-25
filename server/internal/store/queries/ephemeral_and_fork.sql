@@ -21,13 +21,6 @@ SELECT * FROM ephemeral_instance_leases
 WHERE tenant_id = $1 AND instance_id = $2
 FOR UPDATE;
 
--- name: RecordEphemeralLeaseProviderHandle :one
-UPDATE ephemeral_instance_leases
-SET provider_handle = $3,
-    updated_at = now()
-WHERE tenant_id = $1 AND instance_id = $2
-RETURNING *;
-
 -- name: MarkEphemeralLeaseDeleting :one
 -- 崩溃安全协议（D-144）：必须在调用 Provider Delete 之前先提交 deleting 意图与 provider_handle。
 UPDATE ephemeral_instance_leases
@@ -38,26 +31,6 @@ SET state = 'deleting',
     last_error = sqlc.arg('last_error'),
     updated_at = now()
 WHERE tenant_id = sqlc.arg('tenant_id') AND instance_id = sqlc.arg('instance_id')
-  AND state IN ('active', 'deleting')
-RETURNING *;
-
--- name: MarkEphemeralLeasePurged :one
--- 仅在巡检取得 Provider 实证缺席（Get==NotFound 且 ephemeral-v1 列表为空）后写入 purge_verified_at。
-UPDATE ephemeral_instance_leases
-SET state = 'purged',
-    purge_verified_at = now(),
-    last_error = '',
-    updated_at = now()
-WHERE tenant_id = $1 AND instance_id = $2
-  AND state = 'deleting'
-RETURNING *;
-
--- name: MarkEphemeralLeaseCleanupRequired :one
-UPDATE ephemeral_instance_leases
-SET state = 'cleanup_required',
-    last_error = $3,
-    updated_at = now()
-WHERE tenant_id = $1 AND instance_id = $2
   AND state IN ('active', 'deleting')
 RETURNING *;
 
@@ -137,11 +110,6 @@ RETURNING *;
 -- name: GetSnapshotRestoreGrantByOperation :one
 SELECT * FROM snapshot_restore_grants
 WHERE tenant_id = $1 AND operation_id = $2;
-
--- name: LockSnapshotRestoreGrantByOperation :one
-SELECT * FROM snapshot_restore_grants
-WHERE tenant_id = $1 AND operation_id = $2
-FOR UPDATE;
 
 -- name: ConsumeSnapshotRestoreGrant :one
 UPDATE snapshot_restore_grants

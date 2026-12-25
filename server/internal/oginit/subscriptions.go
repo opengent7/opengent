@@ -260,22 +260,6 @@ func subscriptionCandidates(home string) []subscriptionFile {
 	return out
 }
 
-func ScrubSubscriptions(home string) ([]string, error) {
-	return scrubSubscriptions(home, false, nil)
-}
-
-func FindSubscriptions(home string) ([]string, error) {
-	return scrubSubscriptions(home, true, nil)
-}
-
-func ScrubSubscriptionsWithAllowlist(home string, allowDrivers []string) ([]string, error) {
-	return scrubSubscriptions(home, false, allowDrivers)
-}
-
-func FindSubscriptionsWithAllowlist(home string, allowDrivers []string) ([]string, error) {
-	return scrubSubscriptions(home, true, allowDrivers)
-}
-
 func allowedSubscriptionDriverSet(allowDrivers []string) map[string]bool {
 	if len(allowDrivers) == 0 {
 		return nil
@@ -288,11 +272,6 @@ func allowedSubscriptionDriverSet(allowDrivers []string) map[string]bool {
 		}
 	}
 	return allowed
-}
-
-func scrubSubscriptions(home string, dryRun bool, allowDrivers []string) ([]string, error) {
-	raw, _, err := scrubSubscriptionsDetailed(home, dryRun, allowDrivers)
-	return raw, err
 }
 
 func scrubSubscriptionsDetailed(home string, dryRun bool, allowDrivers []string) (rawFound, auditFound []string, err error) {

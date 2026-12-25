@@ -61,7 +61,7 @@ func TestClusterMembersFree(t *testing.T) {
 		},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			if got := clusterMembersFree([]byte(tc.cluster)); !reflect.DeepEqual(got, tc.want) {
+			if got, _ := clusterScheduleFilter("", []byte(tc.cluster), ""); !reflect.DeepEqual(got, tc.want) {
 				t.Fatalf("got %+v, want %+v", got, tc.want)
 			}
 		})
@@ -84,16 +84,16 @@ func TestClusterScheduleFilterMixedArch(t *testing.T) {
 		t.Fatal("arm64-only cluster must reject amd64 image")
 	}
 
-	if got := NodeArches("arm64", mixedCluster); !reflect.DeepEqual(got, []string{"arm64", "amd64"}) {
-		t.Fatalf("NodeArches = %v, want [arm64 amd64]", got)
+	if got, complete := NodeArchesKnown("arm64", mixedCluster); !complete || !reflect.DeepEqual(got, []string{"arm64", "amd64"}) {
+		t.Fatalf("NodeArchesKnown = (%v, %v), want ([arm64 amd64], true)", got, complete)
 	}
 
 	allCordoned := []byte(`{"nodes_truncated":false,"nodes":[
 		{"name":"n1","arch":"amd64","ready":false,"allocatable":{"cpu_millis":8000,"memory_bytes":16000}},
 		{"name":"n2","arch":"arm64","ready":false,"allocatable":{"cpu_millis":8000,"memory_bytes":16000}}
 	]}`)
-	if got := NodeArches("amd64", allCordoned); len(got) != 0 {
-		t.Fatalf("NodeArches on all-cordoned cluster = %v, want empty", got)
+	if got, complete := NodeArchesKnown("amd64", allCordoned); !complete || len(got) != 0 {
+		t.Fatalf("NodeArchesKnown on all-cordoned cluster = (%v, %v), want (empty, true)", got, complete)
 	}
 
 	unpopulatedCluster := []byte(`{"version":"v1.36.2+k3s1","runtime_classes":[{"name":"gvisor","handler":"runsc"}]}`)

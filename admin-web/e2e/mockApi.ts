@@ -77,6 +77,36 @@ const GiB = 1024 ** 3;
 const NOW = "2026-10-10T08:00:00Z";
 const STAMPS = { created_at: NOW, updated_at: NOW } as const;
 const META = { created_by: "usr_1", ...STAMPS } as const;
+const TEMPLATE_DRIVERS = new Set<unknown>(["e2b", "cubesandbox", "space"]);
+const sandboxTemplatesFor = (driver: unknown) =>
+  TEMPLATE_DRIVERS.has(driver)
+    ? [
+        {
+          name: "opengent-0a1b2c3d4e5f-c2-m4096",
+          image: "registry.example.com/opengent/runtime:1.0.0",
+          cpu_count: 2,
+          memory_mb: 4096,
+          status: "ready",
+          error: "",
+          updated_at: NOW,
+        },
+      ]
+    : undefined;
+const K8S_PULL_SECRET_WARNING = {
+  code: "custom_image_pull_secret",
+  message: "集群内的隧道组件没有写入镜像拉取 Secret og-registry 的权限……",
+  detail: "the in-cluster tunnel component may not create the og-registry image pull secret",
+};
+const k8sCheck = (ok: boolean) => ({
+  ok,
+  reachable: true,
+  version: "v1.31.2",
+  missing: ok ? [] : ["create daemonsets.apps in opengent-system"],
+  storage_classes: ["local-path"],
+  runtime_classes: [],
+  warnings: ok ? [{ ...K8S_PULL_SECRET_WARNING }] : [],
+  checked_at: NOW,
+});
 export const PASSWORD = "correct-horse-battery";
 const res = (cpu_millis: number, memGiB: number, diskGiB: number) => ({
   cpu_millis,
@@ -2031,25 +2061,7 @@ export async function mockApi(page: Page, opts: MockOptions): Promise<MockState>
     "POST /k8s-credential:check": (c) => {
       const b = c.rawBody<{ token?: string }>();
       const ok = !String(b.token ?? "").startsWith("missing-");
-      return c.ok({
-        ok,
-        reachable: true,
-        version: "v1.31.2",
-        missing: ok ? [] : ["create daemonsets.apps in opengent-system"],
-        storage_classes: ["local-path"],
-        runtime_classes: [],
-        warnings: ok
-          ? [
-              {
-                code: "custom_image_pull_secret",
-                message: "集群内的隧道组件没有写入镜像拉取 Secret og-registry 的权限……",
-                detail:
-                  "the in-cluster tunnel component may not create the og-registry image pull secret",
-              },
-            ]
-          : [],
-        checked_at: NOW,
-      });
+      return c.ok(k8sCheck(ok));
     },
     "(GET|PUT|POST) /targets/{id}/sandbox-credential(:verify)?": (c) => {
       const [, id, verify] = c.params;
@@ -2073,19 +2085,8 @@ export async function mockApi(page: Page, opts: MockOptions): Promise<MockState>
         return c.err(400, "INVALID_ARGUMENT", { field: "api_key", check }, "rejected");
       Object.assign(sb, { key_last4: last4(api_key), check });
       x.status = ok ? "ready" : "not_ready";
-      if (ok && (sb.driver === "e2b" || sb.driver === "cubesandbox" || sb.driver === "space")) {
-        sb.templates = [
-          {
-            name: "opengent-0a1b2c3d4e5f-c2-m4096",
-            image: "registry.example.com/opengent/runtime:1.0.0",
-            cpu_count: 2,
-            memory_mb: 4096,
-            status: "ready",
-            error: "",
-            updated_at: NOW,
-          },
-        ];
-      }
+      const templates = ok ? sandboxTemplatesFor(sb.driver) : undefined;
+      if (templates) sb.templates = templates;
       return c.ok(view());
     },
     "(GET|PUT|POST) /targets/{id}/k8s-(credential|rbac)(:verify)?": (c) => {
@@ -2100,14 +2101,7 @@ export async function mockApi(page: Page, opts: MockOptions): Promise<MockState>
           ...stored.check,
           ok: true,
           missing: [],
-          warnings: [
-            {
-              code: "custom_image_pull_secret",
-              message: "集群内的隧道组件没有写入镜像拉取 Secret og-registry 的权限……",
-              detail:
-                "the in-cluster tunnel component may not create the og-registry image pull secret",
-            },
-          ],
+          warnings: [{ ...K8S_PULL_SECRET_WARNING }],
         };
         return c.ok(stored);
       }
@@ -2117,15 +2111,7 @@ export async function mockApi(page: Page, opts: MockOptions): Promise<MockState>
         api_server: b.api_server ?? "https://kubeconfig.example:6443",
         token_last4: String(b.token ?? "abcd").slice(-4),
         insecure_skip_tls_verify: false,
-        check: {
-          ok: false,
-          reachable: true,
-          version: "v1.31.2",
-          missing: ["create daemonsets.apps in opengent-system"],
-          storage_classes: ["local-path"],
-          ...emptyArrays("runtime_classes warnings"),
-          checked_at: NOW,
-        },
+        check: k8sCheck(false),
         updated_at: NOW,
       };
       if (stored?.check.ok === true)
@@ -2174,16 +2160,7 @@ export async function mockApi(page: Page, opts: MockOptions): Promise<MockState>
             "INVALID_ARGUMENT",
             {
               field: "k8s_credential",
-              check: {
-                ok: false,
-                reachable: true,
-                version: "v1.31.2",
-                missing: ["create daemonsets.apps in opengent-system"],
-                storage_classes: ["local-path"],
-                runtime_classes: [],
-                warnings: [],
-                checked_at: NOW,
-              },
+              check: k8sCheck(false),
             },
             "kubernetes credential check failed",
           );
@@ -2205,20 +2182,7 @@ export async function mockApi(page: Page, opts: MockOptions): Promise<MockState>
         c.record(recorded);
       }
       const id = `tgt_${b.name}`;
-      const sbTemplates =
-        sbCred && (sb?.driver === "e2b" || sb?.driver === "cubesandbox" || sb?.driver === "space")
-          ? [
-              {
-                name: "opengent-0a1b2c3d4e5f-c2-m4096",
-                image: "registry.example.com/opengent/runtime:1.0.0",
-                cpu_count: 2,
-                memory_mb: 4096,
-                status: "ready",
-                error: "",
-                updated_at: NOW,
-              },
-            ]
-          : undefined;
+      const sbTemplates = sbCred ? sandboxTemplatesFor(sb?.driver) : undefined;
       const x = mkTarget({
         id,
         name: String(b.name),
@@ -2266,23 +2230,7 @@ export async function mockApi(page: Page, opts: MockOptions): Promise<MockState>
           api_server: k8sCred.api_server ?? "https://kubeconfig.example:6443",
           token_last4: String(k8sCred.token ?? "abcd").slice(-4),
           insecure_skip_tls_verify: false,
-          check: {
-            ok: true,
-            reachable: true,
-            version: "v1.31.2",
-            missing: [],
-            storage_classes: ["local-path"],
-            runtime_classes: [],
-            warnings: [
-              {
-                code: "custom_image_pull_secret",
-                message: "集群内的隧道组件没有写入镜像拉取 Secret og-registry 的权限……",
-                detail:
-                  "the in-cluster tunnel component may not create the og-registry image pull secret",
-              },
-            ],
-            checked_at: NOW,
-          },
+          check: k8sCheck(true),
           updated_at: NOW,
         };
       }
@@ -2911,25 +2859,6 @@ export async function mockApi(page: Page, opts: MockOptions): Promise<MockState>
       ),
     ),
     "DELETE /platform/cli-overrides/{id}": removeById(state, "cliOverrides", true, true),
-    "GET /platform/runtime-cli-overrides": (c) => c.list(state.cliOverrides),
-    "POST /platform/runtime-cli-overrides": createIn(state.cliOverrides, (b) => ({
-      ...(b as unknown as S["RuntimeCliOverride"]),
-      id: `clo_${state.cliOverrides.length + 1}`,
-      key: String(b.driver ?? "opencode"),
-      bin: String(b.driver ?? "opencode"),
-      status: "published" as const,
-      ...STAMPS,
-    })),
-    "POST /platform/runtime-cli-overrides/{id}:block": itemOf(() => state.cliOverrides)((r, c) =>
-      c.ok(
-        Object.assign(r, {
-          status: "blocked",
-          blocked_reason: String(c.body<{ reason?: string }>().reason ?? ""),
-          updated_at: NOW,
-        }),
-      ),
-    ),
-    "DELETE /platform/runtime-cli-overrides/{id}": removeById(state, "cliOverrides", true, true),
     "PATCH /instances/{id}": onInst((i, c) => {
       const b = c.body<{ name: string }>();
       return c.ok(Object.assign(i, { name: b.name }));

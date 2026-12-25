@@ -366,6 +366,26 @@ func (s *ModelGatewayService) GetProvider(ctx context.Context, id string) (*Gate
 	return out, err
 }
 
+func resolveMagpieProviderPlugin(ctx context.Context, q *sqlc.Queries, tenantID string, spec *domain.GatewayProviderSpec) error {
+	pp, err := q.GetTenantProviderPlugin(ctx, sqlc.GetTenantProviderPluginParams{TenantID: tenantID, ID: spec.UpstreamConfig.PluginID})
+	if err != nil {
+		return notFoundOr(err, "model gateway provider plugin")
+	}
+	if _, err := requireMagpieProviderPluginsD129(ctx, q, tenantID, pp.Spec, pp.PackageDigest); err != nil {
+		return err
+	}
+	if spec.UpstreamConfig.PluginSpec == "" {
+		spec.UpstreamConfig.PluginSpec = pp.Spec
+	}
+	if spec.UpstreamConfig.PluginProviderID == "" {
+		spec.UpstreamConfig.PluginProviderID = pp.ProviderID
+	}
+	if spec.UpstreamConfig.PluginNPM == "" {
+		spec.UpstreamConfig.PluginNPM = pp.DefaultNpm
+	}
+	return nil
+}
+
 func (s *ModelGatewayService) CreateProvider(ctx context.Context, in GatewayProviderInput) (*GatewayProvider, error) {
 	if err := validKeys(in); err != nil {
 		return nil, err
@@ -531,21 +551,8 @@ func (s *ModelGatewayService) CreateProvider(ctx context.Context, in GatewayProv
 			}
 		}
 		if domain.IsMagpiePluginProvider(spec.UpstreamProvider) {
-			pp, err := q.GetTenantProviderPlugin(ctx, sqlc.GetTenantProviderPluginParams{TenantID: tenantID, ID: spec.UpstreamConfig.PluginID})
-			if err != nil {
-				return notFoundOr(err, "model gateway provider plugin")
-			}
-			if _, err := requireMagpieProviderPluginsD129(ctx, q, tenantID, pp.Spec, pp.PackageDigest); err != nil {
+			if err := resolveMagpieProviderPlugin(ctx, q, tenantID, &spec); err != nil {
 				return err
-			}
-			if spec.UpstreamConfig.PluginSpec == "" {
-				spec.UpstreamConfig.PluginSpec = pp.Spec
-			}
-			if spec.UpstreamConfig.PluginProviderID == "" {
-				spec.UpstreamConfig.PluginProviderID = pp.ProviderID
-			}
-			if spec.UpstreamConfig.PluginNPM == "" {
-				spec.UpstreamConfig.PluginNPM = pp.DefaultNpm
 			}
 		}
 		if dedicated {
@@ -756,21 +763,8 @@ func (s *ModelGatewayService) UpdateProvider(ctx context.Context, id string, in 
 		}
 		pluginChanged := cur.UpstreamProvider != spec.UpstreamProvider || spec.UpstreamConfig.PluginID != curCloudCfg.PluginID
 		if domain.IsMagpiePluginProvider(spec.UpstreamProvider) && (pluginChanged || nextStatus != domain.GatewayStatusDisabled) {
-			pp, perr := q.GetTenantProviderPlugin(ctx, sqlc.GetTenantProviderPluginParams{TenantID: tenantID, ID: spec.UpstreamConfig.PluginID})
-			if perr != nil {
-				return notFoundOr(perr, "model gateway provider plugin")
-			}
-			if _, err := requireMagpieProviderPluginsD129(ctx, q, tenantID, pp.Spec, pp.PackageDigest); err != nil {
+			if err := resolveMagpieProviderPlugin(ctx, q, tenantID, &spec); err != nil {
 				return err
-			}
-			if spec.UpstreamConfig.PluginSpec == "" {
-				spec.UpstreamConfig.PluginSpec = pp.Spec
-			}
-			if spec.UpstreamConfig.PluginProviderID == "" {
-				spec.UpstreamConfig.PluginProviderID = pp.ProviderID
-			}
-			if spec.UpstreamConfig.PluginNPM == "" {
-				spec.UpstreamConfig.PluginNPM = pp.DefaultNpm
 			}
 		}
 		fetchModels := cur.FetchModels
@@ -785,7 +779,7 @@ func (s *ModelGatewayService) UpdateProvider(ctx context.Context, id string, in 
 			}
 		}
 		options := in.managementOptions(baseOptions)
-		if options != curOptions {
+		if pluginKeyChanged || options != curOptions {
 			if err := domain.ValidateConnectionManagementOptions(cur.ProviderKind, spec.PluginKey, options); err != nil {
 				return gatewayFieldErr(err)
 			}

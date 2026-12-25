@@ -5,16 +5,13 @@ package test
 import (
 	"bufio"
 	"context"
-	"encoding/json"
 	"errors"
 	"fmt"
 	"io"
 	"log/slog"
-	"net"
 	"net/http"
 	"net/http/httptest"
 	"os"
-	"path/filepath"
 	"strings"
 	"sync/atomic"
 	"testing"
@@ -22,18 +19,12 @@ import (
 
 	"github.com/jackc/pgx/v5"
 
-	"github.com/opengent7/opengent/server/internal/app"
 	"github.com/opengent7/opengent/server/internal/config"
 	"github.com/opengent7/opengent/server/internal/domain"
 	"github.com/opengent7/opengent/server/internal/modelgateway/connector/realupstreamtest"
 	"github.com/opengent7/opengent/server/internal/modelgateway/wire"
-	"github.com/opengent7/opengent/server/internal/pkg/clock"
-	"github.com/opengent7/opengent/server/internal/pkg/ids"
-	"github.com/opengent7/opengent/server/internal/runtimeagent"
-	"github.com/opengent7/opengent/server/internal/service"
 	"github.com/opengent7/opengent/server/internal/store"
 	"github.com/opengent7/opengent/server/internal/store/sqlc"
-	"github.com/opengent7/opengent/server/internal/tunnel"
 )
 
 const realContWord2 = "OGREALANSWERWALRUS"
@@ -111,86 +102,23 @@ func TestModelGatewayRealContinuation(t *testing.T) {
 	expect(t, r, http.StatusOK, "")
 	revA := r.body["revision"].(map[string]any)["id"].(string)
 
-	rv := useDefaultRuntime(t, c, w.super, fakeDigestImage())
-	inst := ids.New(ids.Instance)
-	memberID := mustUserID(t, c, w.memberA)
-	if err := db.WithScopeTx(ctx, store.Scope{Platform: true}, func(q *sqlc.Queries, tx pgx.Tx) error {
-		if _, err := q.CreateInstance(ctx, sqlc.CreateInstanceParams{
-			ID: inst, TenantID: w.tenantA, ProjectID: w.p1, OwnerID: memberID, Name: "mg-real-cont", InstanceClass: "standard-2c4g",
-			CpuMillis: 1000, MemoryBytes: 2 << 30, DiskBytes: 10 << 30, RuntimeVersionID: rv, Image: fakeDigestImage(), SandboxLevel: "standard",
-		}); err != nil {
-			return err
-		}
-		_, err := tx.Exec(ctx, `UPDATE agent_instances SET state = 'running', desired_state = 'running' WHERE id = $1`, inst)
-		return err
-	}); err != nil {
-		t.Fatal(err)
-	}
-	install := service.InstallInfo{EnrollAddr: lp.enrollAddr, ServerName: "localhost", CAFingerprint: tunnel.CertificateFingerprint(lp.built.CA.Certificate())}
-	env, err := service.NewInstanceTunnelService(db, clock.Real{}, install, discard).BootstrapEnv(ctx, sqlc.AgentInstance{ID: inst, TenantID: w.tenantA}, false)
-	if err != nil {
-		t.Fatal(err)
-	}
-	identity, err := runtimeagent.LoadOrEnrollIdentity(ctx, runtimeagent.IdentityConfig{
-		InstanceID: inst, EnrollAddr: lp.enrollAddr, ServerName: "localhost", CAFingerprint: install.CAFingerprint,
-		Token: env[service.EnvTunnelToken], Dir: filepath.Join(t.TempDir(), "identity"), Version: "test", Logger: discard,
-	})
-	if err != nil {
-		t.Fatal(err)
-	}
-	lis, err := net.Listen("tcp", "127.0.0.1:0")
-	if err != nil {
-		t.Fatal(err)
-	}
-	addr := lis.Addr().String()
-	_ = lis.Close()
+	inst := seedRunningTestInstance(t, lp, w.tenantA, w.p1, w.memberA, "mg-real-cont")
+	addr := freeLocalAddr(t)
 	logs := &syncBuffer{}
-	stop, _, err := app.ServeCredentials(&config.Gateway{
-		Tunnel:  config.Tunnel{CredentialListenAddr: addr, ServerName: "localhost", NodeCertTTL: time.Hour},
-		Secrets: config.Secrets{MasterKey: "MDEyMzQ1Njc4OWFiY2RlZjAxMjM0NTY3ODlhYmNkZWY="},
-		ModelGateway: config.ModelGateway{
-			Enabled: true, MaxRequestBytes: 1 << 20, RequestReadTimeout: time.Minute, MaxAttempts: 3, AffinityTTL: time.Hour,
-			ContinuationTTL: time.Hour,
-		},
-	}, db, lp.built.CA, clock.Real{}, slog.New(slog.NewJSONHandler(logs, &slog.HandlerOptions{Level: slog.LevelDebug})))
-	if err != nil {
-		t.Fatal(err)
-	}
-	t.Cleanup(stop)
-	eventually(t, "credential proxy listening", func() bool {
-		conn, err := net.Dial("tcp", addr)
-		if err == nil {
-			_ = conn.Close()
-		}
-		return err == nil
-	})
-	client, err := identity.CredentialClient("localhost", "")
-	if err != nil {
-		t.Fatal(err)
-	}
-	client.Timeout = 3 * time.Minute
+	startTestCredentialProxy(t, addr, lp.built.CA, config.ModelGateway{
+		Enabled: true, MaxRequestBytes: 1 << 20, RequestReadTimeout: time.Minute, MaxAttempts: 3, AffinityTTL: time.Hour,
+		ContinuationTTL: time.Hour,
+	}, slog.New(slog.NewJSONHandler(logs, &slog.HandlerOptions{Level: slog.LevelDebug})))
+	client := enrollTestInstanceClient(t, lp, w.tenantA, inst, 3*time.Minute)
 
 	type opts struct {
 		input, previous string
 		stream          bool
 		hangUp          bool
 	}
-	body := func(o opts) string {
-		v := map[string]any{"model": slug, "store": true, "max_output_tokens": 1024, "input": o.input}
-		if o.previous == "" {
-			v["instructions"] = "You are a test. " + realupstreamtest.MarkerSystem
-		} else {
-			v["previous_response_id"] = o.previous
-		}
-		if o.stream {
-			v["stream"] = true
-		}
-		b, _ := json.Marshal(v)
-		return string(b)
-	}
 	call := func(o opts) (int, string) {
 		t.Helper()
-		req, _ := http.NewRequest(http.MethodPost, "https://"+addr+"/m/responses/v1/responses", strings.NewReader(body(o)))
+		req, _ := http.NewRequest(http.MethodPost, "https://"+addr+"/m/responses/v1/responses", strings.NewReader(string(realContBody(slug, o.input, o.previous, o.stream))))
 		req.Header.Set("Authorization", "Bearer og-ph-placeholder")
 		resp, err := client.Do(req)
 		if err != nil {
@@ -212,33 +140,6 @@ func TestModelGatewayRealContinuation(t *testing.T) {
 			}
 		}
 		return resp.StatusCode, sb.String()
-	}
-	responseID := func(stream bool, raw string) string {
-		if !stream {
-			var v struct {
-				ID string `json:"id"`
-			}
-			_ = json.Unmarshal([]byte(raw), &v)
-			return v.ID
-		}
-		id := ""
-		for _, line := range strings.Split(raw, "\n") {
-			data, ok := strings.CutPrefix(line, "data:")
-			if !ok {
-				continue
-			}
-			var ev struct {
-				Type     string `json:"type"`
-				Response struct {
-					ID string `json:"id"`
-				} `json:"response"`
-			}
-			if json.Unmarshal([]byte(strings.TrimSpace(data)), &ev) == nil && ev.Response.ID != "" &&
-				(ev.Type == "response.completed" || id == "") {
-				id = ev.Response.ID
-			}
-		}
-		return id
 	}
 	var respIDs []string
 	seenReq := []string{}
@@ -286,7 +187,7 @@ func TestModelGatewayRealContinuation(t *testing.T) {
 		t.Helper()
 		status, raw := call(o)
 		answer, perr := realupstreamtest.Answer(wire.Responses, o.stream, raw)
-		id := responseID(o.stream, raw)
+		id := realContResponseID(o.stream, raw)
 		l := next()
 		verdict := "PASS"
 		check := func(cond bool, format string, args ...any) {
@@ -394,31 +295,8 @@ func TestModelGatewayRealContinuation(t *testing.T) {
 	expect(t, c.do(http.MethodPatch, "/model-gateway/providers/"+provA, map[string]any{"status": "active"}, bearer(w.adminA), h), http.StatusOK, "")
 	ok("4-revoke-a/restored", opts{input: recall, previous: r4}, revA, realupstreamtest.MarkerAnswer)
 
-	var dump strings.Builder
-	var tables []string
-	if err := db.WithScopeTx(ctx, store.Scope{Platform: true}, func(_ *sqlc.Queries, tx pgx.Tx) error {
-		rows, err := tx.Query(ctx, `SELECT table_name FROM information_schema.tables WHERE table_schema = 'public' AND table_type = 'BASE TABLE'`)
-		if err != nil {
-			return err
-		}
-		tables, err = pgx.CollectRows(rows, pgx.RowTo[string])
-		return err
-	}); err != nil {
-		t.Fatal(err)
-	}
-	read := 0
-	for _, tbl := range tables {
-		_ = db.WithScopeTx(ctx, store.Scope{Platform: true}, func(_ *sqlc.Queries, tx pgx.Tx) error {
-			var s string
-			if err := tx.QueryRow(ctx, `SELECT coalesce(string_agg(t::text, E'\n'), '') FROM `+pgx.Identifier{tbl}.Sanitize()+` t`).Scan(&s); err != nil {
-				return err
-			}
-			read++
-			dump.WriteString(s)
-			return nil
-		})
-	}
-	all := logs.String() + dump.String()
+	dump, read, tableCount := dumpPublicTables(ctx, t)
+	all := logs.String() + dump
 	leaks := 0
 	for _, m := range append(realupstreamtest.Markers, realContWord2, "og-ph-placeholder", "Remember this codeword", "What codeword") {
 		if strings.Contains(all, m) {
@@ -437,7 +315,51 @@ func TestModelGatewayRealContinuation(t *testing.T) {
 		t.Error("a key reached the gateway logs or the database")
 	}
 	t.Logf("RESULT %s no-plaintext: checked %d gateway log bytes and %d of %d tables (%d bytes) for content markers, %d response ids, the placeholder and the key",
-		map[bool]string{true: "PASS", false: "FAIL"}[leaks == 0], len(logs.String()), read, len(tables), dump.Len(), len(respIDs))
+		map[bool]string{true: "PASS", false: "FAIL"}[leaks == 0], len(logs.String()), read, tableCount, len(dump), len(respIDs))
+}
+
+func dumpPublicTables(ctx context.Context, t *testing.T) (string, int, int) {
+	t.Helper()
+	var tables []string
+	if err := db.WithScopeTx(ctx, store.Scope{Platform: true}, func(_ *sqlc.Queries, tx pgx.Tx) error {
+		rows, err := tx.Query(ctx, `SELECT table_name FROM information_schema.tables WHERE table_schema = 'public' AND table_type = 'BASE TABLE'`)
+		if err != nil {
+			return err
+		}
+		tables, err = pgx.CollectRows(rows, pgx.RowTo[string])
+		return err
+	}); err != nil {
+		t.Fatal(err)
+	}
+	if len(tables) == 0 {
+		t.Fatal("expected public base tables to scan for plaintext leaks")
+	}
+	var dump strings.Builder
+	seen := make(map[string]bool, len(tables))
+	read := 0
+	for _, tbl := range tables {
+		if err := db.WithScopeTx(ctx, store.Scope{Platform: true}, func(_ *sqlc.Queries, tx pgx.Tx) error {
+			var s string
+			if err := tx.QueryRow(ctx, `SELECT coalesce(string_agg(t::text, E'\n'), '') FROM `+pgx.Identifier{tbl}.Sanitize()+` t`).Scan(&s); err != nil {
+				return err
+			}
+			dump.WriteString(s)
+			return nil
+		}); err != nil {
+			t.Fatalf("dump table %s: %v", tbl, err)
+		}
+		seen[tbl] = true
+		read++
+	}
+	if read != len(tables) {
+		t.Fatalf("scanned %d of %d tables", read, len(tables))
+	}
+	for _, required := range []string{"audit_logs", "llm_usage_events"} {
+		if !seen[required] {
+			t.Fatalf("required table %s was not scanned", required)
+		}
+	}
+	return dump.String(), read, len(tables)
 }
 
 func tailOf(s string, n int) string {
@@ -446,4 +368,24 @@ func tailOf(s string, n int) string {
 		return s
 	}
 	return s[len(s)-n:]
+}
+
+func TestTailOfAfterRedaction(t *testing.T) {
+	const fakeKey = "sk-TAILOF-SYNTHETIC-SECRET-0123456789ABCDEF"
+	realupstreamtest.AddSecret(fakeKey)
+	raw := strings.Repeat(fakeKey+" ", 20) + "tail-marker"
+	if len(raw)-400 <= len(realupstreamtest.Redact(raw)) {
+		t.Fatalf("expected redaction to shrink raw by >400 bytes (raw=%d redacted=%d)", len(raw), len(realupstreamtest.Redact(raw)))
+	}
+	got := tailOf(raw, 400)
+	if len(got) > 400 || strings.Contains(got, fakeKey) || !strings.HasSuffix(got, "tail-marker") {
+		t.Fatalf("unexpected tailOf output: len=%d val=%q", len(got), got)
+	}
+}
+
+func TestDumpPublicTablesScansAllTables(t *testing.T) {
+	_, read, total := dumpPublicTables(context.Background(), t)
+	if total == 0 || read != total {
+		t.Fatalf("expected all public tables scanned, got %d of %d", read, total)
+	}
 }

@@ -488,14 +488,10 @@ func (a *Agent) verifyInstallsReadOnly(ctx context.Context, agents []adapter.ACP
 	}
 	acpStatuses := make([]ACPAgentStatus, 0, len(agents))
 	for _, ag := range agents {
-		if r, ok := acpByKey[ag.Key]; ok {
-			if !r.OK || r.Version != ag.Version {
-				return nil, nil, false
-			}
-			acpStatuses = append(acpStatuses, ACPAgentStatus{Key: ag.Key, Version: ag.Version, State: ACPReady, Cached: true})
-		} else {
-			acpStatuses = append(acpStatuses, ACPAgentStatus{Key: ag.Key, Version: ag.Version, State: ACPReady, Cached: true})
+		if r, ok := acpByKey[ag.Key]; ok && (!r.OK || r.Version != ag.Version) {
+			return nil, nil, false
 		}
+		acpStatuses = append(acpStatuses, ACPAgentStatus{Key: ag.Key, Version: ag.Version, State: ACPReady, Cached: true})
 	}
 	cliByKey := cliInstallResults(resp.CLI)
 	cliStatuses := make([]ACPAgentStatus, 0, len(overrides))
@@ -552,30 +548,86 @@ func (a *Agent) storeAppliedState(req *ConfigRequest, origACPAgents []adapter.AC
 	a.failedProjection = nil
 }
 
+func (a *Agent) acquireDrainLock(w http.ResponseWriter, r *http.Request) (func(), bool) {
+	if a.drain == nil {
+		return func() {}, true
+	}
+	unlock, err := a.drain.acquireOp(r.Context())
+	if err != nil {
+		writeJSON(w, http.StatusRequestTimeout, map[string]string{"error": "cancelled waiting for drain lock"})
+		return nil, false
+	}
+	return unlock, true
+}
+
+func (a *Agent) checkAndWarnAgentPackages(packages []AgentPackage) (map[string]string, []AgentPackageStatus) {
+	root := a.cfg.AgentPackagesRoot
+	if root == "" {
+		root = DefaultAgentPackagesRoot
+	}
+	pkgEnv, pkgStatuses := checkAgentPackages(root, binaryPlatform(), packages)
+	for _, st := range pkgStatuses {
+		if st.State != AgentPackageReady {
+			a.cfg.Logger.Warn("agent package not available", "agent", st.Key, "version", st.Version, "error", st.Error)
+		}
+	}
+	return pkgEnv, pkgStatuses
+}
+
+func (a *Agent) buildSyncResult(
+	ex Expanded,
+	resp *oginit.Response,
+	acpStatuses, cliStatuses []ACPAgentStatus,
+	pkgStatuses []AgentPackageStatus,
+	warmRemoved, warmScrubbed []string,
+	totalStart time.Time,
+	timings *oginit.ConfigureTimings,
+) SyncResult {
+	res := SyncResult{
+		Warnings:              slices.Clone(ex.Warnings),
+		ACPAgents:             acpStatuses,
+		CLIOverrides:          cliStatuses,
+		AgentPackages:         pkgStatuses,
+		Removed:               warmRemoved,
+		ScrubbedSubscriptions: warmScrubbed,
+	}
+	if resp != nil {
+		res.Warnings = append(res.Warnings, resp.Warnings...)
+		if len(warmRemoved) > 0 {
+			res.Removed = mergeUniqueStrings(warmRemoved, resp.Removed)
+		} else {
+			res.Removed = slices.Clone(resp.Removed)
+		}
+		if len(warmScrubbed) > 0 {
+			res.ScrubbedSubscriptions = mergeUniqueStrings(warmScrubbed, resp.ScrubbedSubscriptions)
+		} else {
+			res.ScrubbedSubscriptions = slices.Clone(resp.ScrubbedSubscriptions)
+		}
+		if resp.Timings != nil {
+			timings.ScrubMS = resp.Timings.ScrubMS
+			timings.FilesSecretsMS = resp.Timings.FilesSecretsMS
+			timings.CapSyncMS = resp.Timings.CapSyncMS
+			timings.StartRuntimeMS = resp.Timings.StartRuntimeMS
+		}
+	}
+	a.populateSyncHandshake(&res, resp, ex.ManagedPolicyDigest(), ex.ManagedProjection)
+	timings.TotalMS = oginit.MSPtr(time.Since(totalStart))
+	res.Timings = timings
+	return res
+}
+
 func (a *Agent) putConfigInPlaceIdentityRepair(w http.ResponseWriter, r *http.Request, req ConfigRequest, requireCLIInstalls bool, totalStart time.Time, timings *oginit.ConfigureTimings) {
 	baselineNonce, err := newBaselineNonce()
 	if err != nil {
 		writeJSON(w, http.StatusInternalServerError, map[string]string{"error": "build capability baseline"})
 		return
 	}
-	if a.drain != nil {
-		unlockDrain, derr := a.drain.acquireOp(r.Context())
-		if derr != nil {
-			writeJSON(w, http.StatusRequestTimeout, map[string]string{"error": "cancelled waiting for drain lock"})
-			return
-		}
-		defer unlockDrain()
+	unlockDrain, ok := a.acquireDrainLock(w, r)
+	if !ok {
+		return
 	}
-	root := a.cfg.AgentPackagesRoot
-	if root == "" {
-		root = DefaultAgentPackagesRoot
-	}
-	pkgEnv, pkgStatuses := checkAgentPackages(root, binaryPlatform(), req.AgentPackages)
-	for _, st := range pkgStatuses {
-		if st.State != AgentPackageReady {
-			a.cfg.Logger.Warn("agent package not available", "agent", st.Key, "version", st.Version, "error", st.Error)
-		}
-	}
+	defer unlockDrain()
+	pkgEnv, pkgStatuses := a.checkAndWarnAgentPackages(req.AgentPackages)
 
 	origProviders := req.ModelProviders
 	origCaps := req.Capabilities
@@ -686,31 +738,9 @@ func (a *Agent) putConfigInPlaceIdentityRepair(w http.ResponseWriter, r *http.Re
 			return
 		}
 		drainHeld := resp.Drain != nil && resp.Drain.StillHeld
-		if a.drain != nil {
-			if drainHeld {
-				a.drain.setDraining(true)
-			} else {
-				a.drain.setDraining(false)
-			}
-		}
-		res := SyncResult{
-			Warnings:              append(slices.Clone(phaseAEx.Warnings), resp.Warnings...),
-			Removed:               slices.Clone(resp.Removed),
-			ScrubbedSubscriptions: slices.Clone(resp.ScrubbedSubscriptions),
-			ACPAgents:             acpStatuses,
-			CLIOverrides:          cliStatuses,
-			AgentPackages:         pkgStatuses,
-		}
-		a.populateSyncHandshake(&res, resp, phaseAEx.ManagedPolicyDigest(), phaseAEx.ManagedProjection)
+		a.drain.setDraining(drainHeld)
+		res := a.buildSyncResult(phaseAEx, resp, acpStatuses, cliStatuses, pkgStatuses, nil, nil, totalStart, timings)
 		res.PolicyReceipt = resp.PolicyReceipt
-		if resp.Timings != nil {
-			timings.ScrubMS = resp.Timings.ScrubMS
-			timings.FilesSecretsMS = resp.Timings.FilesSecretsMS
-			timings.CapSyncMS = resp.Timings.CapSyncMS
-			timings.StartRuntimeMS = resp.Timings.StartRuntimeMS
-		}
-		timings.TotalMS = oginit.MSPtr(time.Since(totalStart))
-		res.Timings = timings
 		a.storeAppliedState(&phaseAReq, origACPAgents, phaseAEx, phaseABas, pkgEnv, substituted, acpStatuses, cliStatuses, pkgStatuses)
 		a.logWarnings(res.Warnings)
 		a.cfg.Logger.Info("in-place identity repair warm-adopted", "effective_run_op_id", res.EffectiveRunOpID, "drain_held", res.DrainHeld)
@@ -771,21 +801,7 @@ func (a *Agent) putConfigInPlaceIdentityRepair(w http.ResponseWriter, r *http.Re
 	acpStatuses = markACPConfigured(acpStatuses, exB.ACPAgents)
 
 	resp, err = a.cfg.Init.Do(r.Context(), phaseBReq)
-	res := SyncResult{Warnings: exB.Warnings, ACPAgents: acpStatuses, CLIOverrides: cliStatuses, AgentPackages: pkgStatuses}
-	if resp != nil {
-		res.Warnings = append(res.Warnings, resp.Warnings...)
-		res.Removed = slices.Clone(resp.Removed)
-		res.ScrubbedSubscriptions = slices.Clone(resp.ScrubbedSubscriptions)
-		if resp.Timings != nil {
-			timings.ScrubMS = resp.Timings.ScrubMS
-			timings.FilesSecretsMS = resp.Timings.FilesSecretsMS
-			timings.CapSyncMS = resp.Timings.CapSyncMS
-			timings.StartRuntimeMS = resp.Timings.StartRuntimeMS
-		}
-	}
-	a.populateSyncHandshake(&res, resp, exB.ManagedPolicyDigest(), exB.ManagedProjection)
-	timings.TotalMS = oginit.MSPtr(time.Since(totalStart))
-	res.Timings = timings
+	res := a.buildSyncResult(exB, resp, acpStatuses, cliStatuses, pkgStatuses, nil, nil, totalStart, timings)
 	if err != nil {
 		a.cfg.Logger.Warn("in-place identity repair phase B failed", "error", err)
 		writeSyncError(w, err, res)
@@ -845,7 +861,7 @@ func (a *Agent) putConfig(w http.ResponseWriter, r *http.Request) {
 	}
 	requireCLIInstalls := req.ManagedPolicy || managedPolicy || req.DriverPolicyEnforced || a.failedCLIInstall != nil
 	req.ManagedPolicy = managedPolicy
-	req.ModelBaseURL = a.modelBaseURL()
+	req.ModelBaseURL = a.ModelBaseURL()
 	if req.InPlaceIdentityRepair {
 		a.putConfigInPlaceIdentityRepair(w, r, req, requireCLIInstalls, totalStart, timings)
 		return
@@ -886,24 +902,12 @@ func (a *Agent) putConfig(w http.ResponseWriter, r *http.Request) {
 		writeJSON(w, http.StatusBadRequest, map[string]string{"error": err.Error()})
 		return
 	}
-	root := a.cfg.AgentPackagesRoot
-	if root == "" {
-		root = DefaultAgentPackagesRoot
+	pkgEnv, pkgStatuses := a.checkAndWarnAgentPackages(req.AgentPackages)
+	unlockDrain, ok := a.acquireDrainLock(w, r)
+	if !ok {
+		return
 	}
-	pkgEnv, pkgStatuses := checkAgentPackages(root, binaryPlatform(), req.AgentPackages)
-	for _, st := range pkgStatuses {
-		if st.State != AgentPackageReady {
-			a.cfg.Logger.Warn("agent package not available", "agent", st.Key, "version", st.Version, "error", st.Error)
-		}
-	}
-	if a.drain != nil {
-		unlockDrain, err := a.drain.acquireOp(r.Context())
-		if err != nil {
-			writeJSON(w, http.StatusRequestTimeout, map[string]string{"error": "cancelled waiting for drain lock"})
-			return
-		}
-		defer unlockDrain()
-	}
+	defer unlockDrain()
 	var (
 		cliStatuses []ACPAgentStatus
 		cliElapsed  time.Duration
@@ -954,24 +958,7 @@ func (a *Agent) putConfig(w http.ResponseWriter, r *http.Request) {
 	if cliSynced {
 		timings.CLIOverrideMS = oginit.MSPtr(cliElapsed)
 	}
-	res := SyncResult{Warnings: ex.Warnings, ACPAgents: acpStatuses, CLIOverrides: cliStatuses, AgentPackages: pkgStatuses}
-	if resp != nil {
-		res.Warnings = append(res.Warnings, resp.Warnings...)
-		res.Removed = mergeUniqueStrings(warmRemoved, resp.Removed)
-		res.ScrubbedSubscriptions = mergeUniqueStrings(warmScrubbed, resp.ScrubbedSubscriptions)
-		if resp.Timings != nil {
-			timings.ScrubMS = resp.Timings.ScrubMS
-			timings.FilesSecretsMS = resp.Timings.FilesSecretsMS
-			timings.CapSyncMS = resp.Timings.CapSyncMS
-			timings.StartRuntimeMS = resp.Timings.StartRuntimeMS
-		}
-	} else {
-		res.Removed = warmRemoved
-		res.ScrubbedSubscriptions = warmScrubbed
-	}
-	a.populateSyncHandshake(&res, resp, ex.ManagedPolicyDigest(), ex.ManagedProjection)
-	timings.TotalMS = oginit.MSPtr(time.Since(totalStart))
-	res.Timings = timings
+	res := a.buildSyncResult(ex, resp, acpStatuses, cliStatuses, pkgStatuses, warmRemoved, warmScrubbed, totalStart, timings)
 	if err != nil {
 		a.cfg.Logger.Warn("apply config", "error", err)
 		writeSyncError(w, err, res)
@@ -995,13 +982,7 @@ func (a *Agent) putConfig(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	res.PolicyReceipt = resp.PolicyReceipt
-	if a.drain != nil {
-		if res.DrainHeld {
-			a.drain.setDraining(true)
-		} else {
-			a.drain.setDraining(false)
-		}
-	}
+	a.drain.setDraining(res.DrainHeld)
 	a.storeAppliedState(&req, origACPAgents, ex, baseline, pkgEnv, substituted, acpStatuses, cliStatuses, pkgStatuses)
 	a.logWarnings(res.Warnings)
 	a.cfg.Logger.Info("config applied", "env_keys", len(ex.Env), "files", len(ex.Files), "model_providers", len(req.ModelProviders),

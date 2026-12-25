@@ -50,7 +50,6 @@ type paramSpec struct {
 
 type opSpec struct {
 	ID                  string
-	SpecOperationID     string
 	Plane               opsPlane
 	Domain              string
 	Method              string
@@ -542,14 +541,13 @@ func classifyOp(opID, tag string, bind tenantBinding) []opPlacement {
 
 func extractOpSpec(spec *openapi3.T, opID, method, extPath string, item *openapi3.PathItem, op *openapi3.Operation) opSpec {
 	out := opSpec{
-		ID:              opID,
-		SpecOperationID: opID,
-		Method:          method,
-		Path:            extPath,
-		Summary:         strings.TrimSpace(op.Summary),
-		Description:     strings.TrimSpace(op.Description),
-		SessionOnly:     sessionOnlyOps[opID],
-		Public:          op.Security != nil && len(*op.Security) == 0,
+		ID:          opID,
+		Method:      method,
+		Path:        extPath,
+		Summary:     strings.TrimSpace(op.Summary),
+		Description: strings.TrimSpace(op.Description),
+		SessionOnly: sessionOnlyOps[opID],
+		Public:      op.Security != nil && len(*op.Security) == 0,
 	}
 
 	seenParam := map[string]bool{}

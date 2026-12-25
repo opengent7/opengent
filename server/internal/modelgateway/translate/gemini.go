@@ -12,6 +12,7 @@ import (
 	"strconv"
 	"strings"
 
+	"github.com/opengent7/opengent/server/internal/modelgateway/meter"
 	"github.com/opengent7/opengent/server/internal/modelgateway/wire"
 )
 
@@ -886,7 +887,7 @@ type geminiDecoder struct {
 	tools   bool
 	stopped bool
 	usage   *Usage
-	prompt  promptCount
+	prompt  meter.PromptCount
 }
 
 func (d *geminiDecoder) decode(data string, emit func(Event)) error {
@@ -908,7 +909,7 @@ func (d *geminiDecoder) decode(data string, emit func(Event)) error {
 	}
 	if c.UsageMetadata != nil {
 		u := c.UsageMetadata
-		fit := d.prompt.fit(Usage{CacheRead: u.Cached, Output: u.Candidates + u.Thoughts, Reasoning: u.Thoughts}, u.Prompt)
+		fit := fromMeterUsage(d.prompt.Fit(meter.Usage{CacheRead: u.Cached, Output: u.Candidates + u.Thoughts, Reasoning: u.Thoughts}, u.Prompt))
 		d.usage = &fit
 	}
 	if !d.started {

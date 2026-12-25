@@ -4,6 +4,7 @@ import (
 	"fmt"
 	"path"
 	"regexp"
+	"slices"
 	"strings"
 )
 
@@ -606,8 +607,12 @@ func isInterpreterEval(base string, args []string) bool {
 func checkPackageRunner(base string, args []string, add func(Finding)) {
 	kind, subArgs := normalizePackageRunner(base, args)
 	switch kind {
-	case "npm_exec":
-		specs, firstPos := extractNPXPackageSpecs(subArgs)
+	case "npm_exec", "py_exec":
+		spec := npmRunnerFlags
+		if kind == "py_exec" {
+			spec = pyRunnerFlags
+		}
+		specs, firstPos := extractRunnerPackageSpecs(subArgs, spec)
 		for _, s := range specs {
 			if isRemotePackageSpec(s.val) {
 				add(Finding{
@@ -620,30 +625,7 @@ func checkPackageRunner(base string, args []string, add func(Finding)) {
 				return
 			}
 		}
-		if firstPos.val != "" && !hasNPMVersionPin(firstPos.val) {
-			add(Finding{
-				RuleID:   "mcp_stdio_unpinned_runner",
-				Severity: SeverityLow,
-				Category: CategoryExecution,
-				Path:     firstPos.path,
-				Message:  "Package runner invokes a package without an explicit version pin",
-			})
-		}
-	case "py_exec":
-		specs, firstPos := extractUVXPackageSpecs(subArgs)
-		for _, s := range specs {
-			if isRemotePackageSpec(s.val) {
-				add(Finding{
-					RuleID:   "mcp_stdio_remote_package",
-					Severity: SeverityHigh,
-					Category: CategoryExecution,
-					Path:     s.path,
-					Message:  "Package runner fetches an unverified remote URL, git repository, or archive",
-				})
-				return
-			}
-		}
-		if firstPos.val != "" && !hasPyVersionPin(firstPos.val) {
+		if firstPos.val != "" && !spec.hasPin(firstPos.val) {
 			add(Finding{
 				RuleID:   "mcp_stdio_unpinned_runner",
 				Severity: SeverityLow,
@@ -724,47 +706,26 @@ type argRef struct {
 	path string
 }
 
-func extractNPXPackageSpecs(args []string) (all []argRef, firstPos argRef) {
-	for i := 0; i < len(args); i++ {
-		a := strings.TrimSpace(args[i])
-		if a == "" {
-			continue
-		}
-		if a == "--" {
-			if i+1 < len(args) {
-				ref := argRef{val: strings.TrimSpace(args[i+1]), path: fmt.Sprintf("stdio.args[%d]", i+1)}
-				all = append(all, ref)
-				firstPos = ref
-			}
-			break
-		}
-		if a == "-p" || a == "--package" {
-			if i+1 < len(args) {
-				all = append(all, argRef{val: strings.TrimSpace(args[i+1]), path: fmt.Sprintf("stdio.args[%d]", i+1)})
-				i++
-			}
-			continue
-		}
-		if strings.HasPrefix(a, "--package=") {
-			all = append(all, argRef{val: strings.TrimPrefix(a, "--package="), path: fmt.Sprintf("stdio.args[%d]", i)})
-			continue
-		}
-		if strings.HasPrefix(a, "-p=") {
-			all = append(all, argRef{val: strings.TrimPrefix(a, "-p="), path: fmt.Sprintf("stdio.args[%d]", i)})
-			continue
-		}
-		if strings.HasPrefix(a, "-") {
-			continue
-		}
-		ref := argRef{val: a, path: fmt.Sprintf("stdio.args[%d]", i)}
-		all = append(all, ref)
-		firstPos = ref
-		break
-	}
-	return all, firstPos
+type runnerFlagSpec struct {
+	valueFlags []string
+	eqPrefixes []string
+	hasPin     func(string) bool
 }
 
-func extractUVXPackageSpecs(args []string) (all []argRef, firstPos argRef) {
+var (
+	npmRunnerFlags = runnerFlagSpec{
+		valueFlags: []string{"-p", "--package"},
+		eqPrefixes: []string{"--package=", "-p="},
+		hasPin:     hasNPMVersionPin,
+	}
+	pyRunnerFlags = runnerFlagSpec{
+		valueFlags: []string{"--from", "--with", "--with-requirements"},
+		eqPrefixes: []string{"--from=", "--with="},
+		hasPin:     hasPyVersionPin,
+	}
+)
+
+func extractRunnerPackageSpecs(args []string, spec runnerFlagSpec) (all []argRef, firstPos argRef) {
 	for i := 0; i < len(args); i++ {
 		a := strings.TrimSpace(args[i])
 		if a == "" {
@@ -778,16 +739,22 @@ func extractUVXPackageSpecs(args []string) (all []argRef, firstPos argRef) {
 			}
 			break
 		}
-		if a == "--from" || a == "--with" || a == "--with-requirements" {
+		if slices.Contains(spec.valueFlags, a) {
 			if i+1 < len(args) {
 				all = append(all, argRef{val: strings.TrimSpace(args[i+1]), path: fmt.Sprintf("stdio.args[%d]", i+1)})
 				i++
 			}
 			continue
 		}
-		if strings.HasPrefix(a, "--from=") || strings.HasPrefix(a, "--with=") {
-			_, val, _ := strings.Cut(a, "=")
-			all = append(all, argRef{val: val, path: fmt.Sprintf("stdio.args[%d]", i)})
+		matchedEq := false
+		for _, pfx := range spec.eqPrefixes {
+			if val, ok := strings.CutPrefix(a, pfx); ok {
+				all = append(all, argRef{val: val, path: fmt.Sprintf("stdio.args[%d]", i)})
+				matchedEq = true
+				break
+			}
+		}
+		if matchedEq {
 			continue
 		}
 		if strings.HasPrefix(a, "-") {

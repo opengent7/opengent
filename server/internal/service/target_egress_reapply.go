@@ -213,7 +213,7 @@ func (s *TargetService) dispatchReplay(ctx context.Context, ra sandbox.TunnelEgr
 	if err := check(ctx); err != nil {
 		return false, err
 	}
-	t, err := s.decryptedTarget(r.cfg)
+	t, err := s.decryptSandboxTarget(r.cfg)
 	if err != nil {
 		return false, err
 	}
@@ -368,17 +368,6 @@ func (s *TargetService) forceReplaySync(ctx context.Context, r egressReplay) str
 		}
 	}
 	return "pending"
-}
-
-func (s *TargetService) decryptedTarget(cfg sqlc.TargetSandboxConfig) (sandbox.Target, error) {
-	if cfg.CredentialEnc == nil || s.box == nil {
-		return sandbox.Target{}, errors.New("the sandbox target has no API key")
-	}
-	key, err := s.box.Open(cfg.CredentialEnc, sandboxCredentialPurpose(cfg.TenantID, cfg.TargetID))
-	if err != nil {
-		return sandbox.Target{}, fmt.Errorf("decrypt sandbox credential of %s: %w", cfg.TargetID, err)
-	}
-	return sandboxConfigTarget(cfg, string(key)), nil
 }
 
 func (s *TargetService) ReapplyEgressOnStartup(ctx context.Context) error {

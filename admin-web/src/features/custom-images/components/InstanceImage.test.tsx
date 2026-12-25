@@ -1,10 +1,9 @@
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { render, screen } from "@testing-library/react";
 import type { ReactNode } from "react";
-import { afterEach, beforeEach, describe, expect, it, vi } from "vite-plus/test";
+import { afterEach, describe, expect, it, vi } from "vite-plus/test";
 
 import { api } from "~/api/client";
-import type { TenantAccess } from "~/features/access/permissions";
 import {
   imageInstancesQuery,
   type Instance,
@@ -17,22 +16,11 @@ import {
   involvesCustomImage,
 } from "~/features/custom-images/components/InstanceImage";
 
-const mocks = vi.hoisted(() => ({ access: vi.fn() }));
-
 vi.mock("@tanstack/react-router", () => ({
   Link: ({ children, params }: { children?: ReactNode; params?: Record<string, string> }) => (
     <a href={`/${Object.values(params ?? {}).join("/")}`}>{children}</a>
   ),
 }));
-vi.mock("~/features/shell/context", () => ({ useCurrentAccess: mocks.access }));
-
-const ACCESS: TenantAccess = {
-  tenant: { id: "tnt_acme", slug: "acme", name: "Acme", status: "active" },
-  isSuperAdmin: false,
-  tenantRole: "tenant_admin",
-  viaPlatform: false,
-  managedProjectIds: [],
-};
 
 const NOW = "2026-10-23T08:00:00Z";
 
@@ -61,7 +49,6 @@ function wrap(node: ReactNode) {
 
 const names = (id: string) => ({ cim_java: "Java 21", cim_go: "Go" })[id] ?? id;
 
-beforeEach(() => mocks.access.mockReturnValue(ACCESS));
 afterEach(() => vi.restoreAllMocks());
 
 describe("pending image helpers", () => {
@@ -175,11 +162,6 @@ describe("InstanceImageAlert", () => {
   });
 
   it("explains an applied fallback with the image name", () => {
-    mocks.access.mockReturnValue({
-      ...ACCESS,
-      tenantRole: "member",
-      managedProjectIds: ["prj_web"],
-    });
     wrap(
       <InstanceImageAlert
         instance={inst({ image_warning: { ...warning, reason: "build_timeout" } })}

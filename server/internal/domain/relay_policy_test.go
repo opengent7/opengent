@@ -80,7 +80,7 @@ func TestCheckPlatformEntryChoice(t *testing.T) {
 			t.Fatalf("%+v: %v", tc, err)
 		}
 		if tc.from == d && tc.to == r || tc.from == "" && tc.to == "" {
-			if got := s.PlatformEntryEditable(tc.super); got != (tc.chooser != PlatformEntryChooserSuperAdminOnly || tc.super) {
+			if got := s.PlatformEntryEditable(tc.super); got != tc.editable {
 				t.Fatalf("%+v editable: %v", tc, got)
 			}
 			if got := s.RelaySelectable(tc.super, tc.plan); got != tc.relayOK {

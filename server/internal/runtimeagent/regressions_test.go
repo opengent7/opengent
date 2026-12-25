@@ -7,6 +7,7 @@ import (
 	"net/http/httptest"
 	"os"
 	"path/filepath"
+	"strconv"
 	"strings"
 	"sync"
 	"testing"
@@ -222,11 +223,11 @@ func TestActivityDetectsDetachedJobUnderOpenShellAndNilInitGuard(t *testing.T) {
 
 	root := t.TempDir()
 	writeProc := func(pid int, comm string, state byte, ppid, ttyNr int) {
-		dir := filepath.Join(root, jsonInt(pid))
+		dir := filepath.Join(root, strconv.Itoa(pid))
 		if err := os.MkdirAll(dir, 0o750); err != nil {
 			t.Fatal(err)
 		}
-		stat := jsonInt(pid) + " (" + comm + ") " + string(state) + " " + jsonInt(ppid) + " " + jsonInt(pid) + " " + jsonInt(pid) + " " + jsonInt(ttyNr) + " 0 0 0 0 0 0 10 10 0 0 20 0 1 0 0 0 0"
+		stat := strconv.Itoa(pid) + " (" + comm + ") " + string(state) + " " + strconv.Itoa(ppid) + " " + strconv.Itoa(pid) + " " + strconv.Itoa(pid) + " " + strconv.Itoa(ttyNr) + " 0 0 0 0 0 0 10 10 0 0 20 0 1 0 0 0 0"
 		if err := os.WriteFile(filepath.Join(dir, "stat"), []byte(stat+"\n"), 0o600); err != nil {
 			t.Fatal(err)
 		}
@@ -243,11 +244,6 @@ func TestActivityDetectsDetachedJobUnderOpenShellAndNilInitGuard(t *testing.T) {
 	if n != 1 {
 		t.Fatalf("expected CPU-active detached job under open shell to be counted (got %d, want 1)", n)
 	}
-}
-
-func jsonInt(n int) string {
-	b, _ := json.Marshal(n)
-	return string(b)
 }
 
 type stubInitFunc func(ctx context.Context, req oginit.Request) (*oginit.Response, error)

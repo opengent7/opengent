@@ -363,30 +363,11 @@ func (s *CapabilityService) AuthorizeMCPOAuth(ctx context.Context, mcpID, callba
 		return MCPOAuthAuthorizeResult{}, err
 	}
 	err := s.withAccess(ctx, func(q *sqlc.Queries, a capAccess) error {
-		r, err := loadMcp(ctx, q, a, mcpID, false)
+		r, cfg, tokenScope, tokenUserID, err := loadMCPOAuthAccess(ctx, q, a, mcpID, true, true)
 		if err != nil {
 			return err
 		}
-		var cfg domain.MCPConfig
-		if err := json.Unmarshal(r.Config, &cfg); err != nil {
-			return fmt.Errorf("decode mcp %s: %w", r.ID, err)
-		}
-		if r.Kind != "remote" || cfg.Remote == nil || !cfg.Remote.IsGatewayProxied() || cfg.Remote.OAuth == nil {
-			return invalidArgument("remote.oauth", errors.New("OAuth is not configured on this gateway-proxied MCP server"))
-		}
 		oa := cfg.Remote.OAuth
-		tokenScope := oa.EffectiveTokenScope()
-		tokenUserID := ""
-		if tokenScope == domain.MCPOAuthTokenScopeShared {
-			if err := a.canManage(r.Scope, r.ProjectID); err != nil {
-				return err
-			}
-		} else {
-			if strings.TrimSpace(a.p.UserID) == "" {
-				return errs.New(errs.CodeUnauthenticated, "per_user OAuth requires an authenticated user identity")
-			}
-			tokenUserID = a.p.UserID
-		}
 
 		state, err := randomURLSafe(32)
 		if err != nil {
@@ -776,27 +757,51 @@ func verifyPerUserProjectMCPAccess(ctx context.Context, q *sqlc.Queries, tenantI
 	return nil
 }
 
+func loadMCPOAuthAccess(
+	ctx context.Context,
+	q *sqlc.Queries,
+	a capAccess,
+	mcpID string,
+	requireGatewayProxied, requireManageForShared bool,
+) (sqlc.McpServer, domain.MCPConfig, string, string, error) {
+	r, err := loadMcp(ctx, q, a, mcpID, false)
+	if err != nil {
+		return r, domain.MCPConfig{}, "", "", err
+	}
+	var cfg domain.MCPConfig
+	if err := json.Unmarshal(r.Config, &cfg); err != nil {
+		return r, cfg, "", "", fmt.Errorf("decode mcp %s: %w", r.ID, err)
+	}
+	if r.Kind != "remote" || cfg.Remote == nil || cfg.Remote.OAuth == nil || (requireGatewayProxied && !cfg.Remote.IsGatewayProxied()) {
+		msg := "OAuth is not configured on this MCP server"
+		if requireGatewayProxied {
+			msg = "OAuth is not configured on this gateway-proxied MCP server"
+		}
+		return r, cfg, "", "", invalidArgument("remote.oauth", errors.New(msg))
+	}
+	tokenScope := cfg.Remote.OAuth.EffectiveTokenScope()
+	tokenUserID := ""
+	if tokenScope == domain.MCPOAuthTokenScopeShared {
+		if requireManageForShared {
+			if err := a.canManage(r.Scope, r.ProjectID); err != nil {
+				return r, cfg, "", "", err
+			}
+		}
+	} else {
+		if strings.TrimSpace(a.p.UserID) == "" {
+			return r, cfg, "", "", errs.New(errs.CodeUnauthenticated, "per_user OAuth requires an authenticated user identity")
+		}
+		tokenUserID = a.p.UserID
+	}
+	return r, cfg, tokenScope, tokenUserID, nil
+}
+
 func (s *CapabilityService) GetMCPOAuthStatus(ctx context.Context, mcpID string) (MCPOAuthTokenStatusView, error) {
 	var out MCPOAuthTokenStatusView
 	err := s.withAccess(ctx, func(q *sqlc.Queries, a capAccess) error {
-		r, err := loadMcp(ctx, q, a, mcpID, false)
+		r, _, tokenScope, tokenUserID, err := loadMCPOAuthAccess(ctx, q, a, mcpID, false, false)
 		if err != nil {
 			return err
-		}
-		var cfg domain.MCPConfig
-		if err := json.Unmarshal(r.Config, &cfg); err != nil {
-			return fmt.Errorf("decode mcp %s: %w", r.ID, err)
-		}
-		if r.Kind != "remote" || cfg.Remote == nil || cfg.Remote.OAuth == nil {
-			return invalidArgument("remote.oauth", errors.New("OAuth is not configured on this MCP server"))
-		}
-		tokenScope := cfg.Remote.OAuth.EffectiveTokenScope()
-		tokenUserID := ""
-		if tokenScope == domain.MCPOAuthTokenScopePerUser {
-			if strings.TrimSpace(a.p.UserID) == "" {
-				return errs.New(errs.CodeUnauthenticated, "per_user OAuth requires an authenticated user identity")
-			}
-			tokenUserID = a.p.UserID
 		}
 		out.TokenScope = tokenScope
 		tok, err := q.GetMCPOAuthToken(ctx, sqlc.GetMCPOAuthTokenParams{
@@ -825,28 +830,9 @@ func (s *CapabilityService) GetMCPOAuthStatus(ctx context.Context, mcpID string)
 
 func (s *CapabilityService) RevokeMCPOAuthToken(ctx context.Context, mcpID string) error {
 	err := s.withAccess(ctx, func(q *sqlc.Queries, a capAccess) error {
-		r, err := loadMcp(ctx, q, a, mcpID, false)
+		r, _, tokenScope, tokenUserID, err := loadMCPOAuthAccess(ctx, q, a, mcpID, false, true)
 		if err != nil {
 			return err
-		}
-		var cfg domain.MCPConfig
-		if err := json.Unmarshal(r.Config, &cfg); err != nil {
-			return fmt.Errorf("decode mcp %s: %w", r.ID, err)
-		}
-		if r.Kind != "remote" || cfg.Remote == nil || cfg.Remote.OAuth == nil {
-			return invalidArgument("remote.oauth", errors.New("OAuth is not configured on this MCP server"))
-		}
-		tokenScope := cfg.Remote.OAuth.EffectiveTokenScope()
-		tokenUserID := ""
-		if tokenScope == domain.MCPOAuthTokenScopeShared {
-			if err := a.canManage(r.Scope, r.ProjectID); err != nil {
-				return err
-			}
-		} else {
-			if strings.TrimSpace(a.p.UserID) == "" {
-				return errs.New(errs.CodeUnauthenticated, "per_user OAuth requires an authenticated user identity")
-			}
-			tokenUserID = a.p.UserID
 		}
 		if _, err := q.DeleteMCPOAuthToken(ctx, sqlc.DeleteMCPOAuthTokenParams{
 			TenantID:    a.tenantID,

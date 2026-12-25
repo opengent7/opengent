@@ -59,16 +59,17 @@ func TestRelayValidate(t *testing.T) {
 		t.Fatal(err)
 	}
 	cases := map[string]func(*Relay){
-		"server_name":     func(c *Relay) { c.ServerName = "" },
-		"fingerprint":     func(c *Relay) { c.PlatformCAFingerprint = "abc" },
-		"ca_file":         func(c *Relay) { c.PlatformCAFile = "" },
-		"duplicate_port":  func(c *Relay) { c.Listen.Hub = ":8443" },
-		"bad_listen":      func(c *Relay) { c.Listen.Connector = "7443" },
-		"cidr":            func(c *Relay) { c.AllowCIDRs = []string{"10.0.0.0"} },
-		"hello_bytes":     func(c *Relay) { c.Limits.MaxHelloBytes = 10 },
-		"open_timeout":    func(c *Relay) { c.Limits.OpenTimeout = 0 },
-		"negative_idle":   func(c *Relay) { c.Limits.IdleTimeout = -time.Second },
-		"zero_concurrent": func(c *Relay) { c.Limits.MaxConcurrent = 0 },
+		"server_name":         func(c *Relay) { c.ServerName = "" },
+		"fingerprint":         func(c *Relay) { c.PlatformCAFingerprint = "abc" },
+		"non_hex_fingerprint": func(c *Relay) { c.PlatformCAFingerprint = strings.Repeat("z", 64) },
+		"ca_file":             func(c *Relay) { c.PlatformCAFile = "" },
+		"duplicate_port":      func(c *Relay) { c.Listen.Hub = ":8443" },
+		"bad_listen":          func(c *Relay) { c.Listen.Connector = "7443" },
+		"cidr":                func(c *Relay) { c.AllowCIDRs = []string{"10.0.0.0"} },
+		"hello_bytes":         func(c *Relay) { c.Limits.MaxHelloBytes = 10 },
+		"open_timeout":        func(c *Relay) { c.Limits.OpenTimeout = 0 },
+		"negative_idle":       func(c *Relay) { c.Limits.IdleTimeout = -time.Second },
+		"zero_concurrent":     func(c *Relay) { c.Limits.MaxConcurrent = 0 },
 	}
 	for name, mutate := range cases {
 		c := base()

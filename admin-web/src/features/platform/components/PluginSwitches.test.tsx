@@ -24,10 +24,6 @@ const PLUGIN = {
   updated_at: "2026-10-24T08:00:00Z",
 } as unknown as PlatformPlugin;
 
-function wrap(node: React.ReactElement) {
-  return renderWithQueryClient(node);
-}
-
 it("falls back to the built-in default for servers that don't report it", () => {
   expect(builtInTenantDefault(PLUGIN)).toBe("disabled");
   expect(
@@ -43,7 +39,7 @@ it("changes the tenant default after confirmation", async () => {
   const set = vi
     .spyOn(api.modelGatewayPlugins, "setTenantDefault")
     .mockResolvedValue({ ...PLUGIN, tenant_default_status: "enabled" });
-  wrap(<PluginTenantDefaultField plugin={PLUGIN} name="CLIProxyAPI" />);
+  renderWithQueryClient(<PluginTenantDefaultField plugin={PLUGIN} name="CLIProxyAPI" />);
   const select = screen.getByRole("combobox", { name: "租户默认" });
   expect(select).toHaveTextContent("默认停用");
   await user.click(screen.getByRole("button", { name: "查看说明" }));
@@ -125,7 +121,7 @@ it("turns dedicated management on directly and asks before turning it off", asyn
 });
 
 it("does not offer dedicated management for a plugin without the dedicated level", () => {
-  wrap(
+  renderWithQueryClient(
     <PluginDedicatedManagementField
       plugin={{ ...PLUGIN, manifest: { plugin_kind: "native" } } as unknown as PlatformPlugin}
       name="OpenGent"

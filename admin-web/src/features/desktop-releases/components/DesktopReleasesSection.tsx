@@ -2,13 +2,7 @@ import { zodResolver } from "@hookform/resolvers/zod";
 import type { components } from "@opengent/sdk";
 import { useQuery } from "@tanstack/react-query";
 import type { ColumnDef } from "@tanstack/react-table";
-import {
-  MonitorDownIcon,
-  PlusIcon,
-  RotateCcwIcon,
-  SearchIcon,
-  TriangleAlertIcon,
-} from "~/components/icons";
+import { MonitorDownIcon, PlusIcon, RotateCcwIcon, TriangleAlertIcon } from "~/components/icons";
 import { useState } from "react";
 import { useForm } from "react-hook-form";
 import { useTranslation } from "react-i18next";
@@ -171,30 +165,19 @@ export function DesktopReleasesSection() {
                 ) : null}
               </div>
             }
-            empty={
-              hasFilters
-                ? {
-                    icon: SearchIcon,
-                    title: t("common:table.noMatch"),
-                    description: t("common:table.noMatchDescription"),
-                    action: (
-                      <Button variant="outline" size="sm" onClick={resetFilters}>
-                        {t("common:actions.resetFilters")}
-                      </Button>
-                    ),
-                  }
-                : {
-                    icon: MonitorDownIcon,
-                    title: t("platform:desktop.empty"),
-                    description: t("platform:desktop.emptyDescription"),
-                    action: (
-                      <Button size="sm" onClick={() => setCreating(true)}>
-                        <PlusIcon data-icon="inline-start" />
-                        {t("platform:desktop.emptyAction")}
-                      </Button>
-                    ),
-                  }
-            }
+            hasFilters={hasFilters}
+            onResetFilters={resetFilters}
+            empty={{
+              icon: MonitorDownIcon,
+              title: t("platform:desktop.empty"),
+              description: t("platform:desktop.emptyDescription"),
+              action: (
+                <Button size="sm" onClick={() => setCreating(true)}>
+                  <PlusIcon data-icon="inline-start" />
+                  {t("platform:desktop.emptyAction")}
+                </Button>
+              ),
+            }}
           />
         </CardContent>
       </Card>

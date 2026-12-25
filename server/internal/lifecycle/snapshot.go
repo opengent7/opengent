@@ -219,44 +219,8 @@ func (c *Controller) startSnapshotUpload(ctx context.Context, op sqlc.Operation,
 		}
 	}
 	if format == snapshot.FormatV2 {
-		started := true
-		aborted := false
-		if err := c.tx(ctx, op.TenantID, func(q *sqlc.Queries, _ pgx.Tx) error {
-			started = true
-			aborted = false
-			if idleSnapshotTracked {
-				if _, lerr := q.LockInstance(ctx, sqlc.LockInstanceParams{TenantID: op.TenantID, ID: inst.ID}); lerr != nil {
-					if errors.Is(lerr, pgx.ErrNoRows) {
-						aborted = true
-						return nil
-					}
-					return lerr
-				}
-				curOp, lerr := q.LockOperation(ctx, sqlc.LockOperationParams{TenantID: op.TenantID, ID: op.ID})
-				if errors.Is(lerr, pgx.ErrNoRows) || (lerr == nil && (curOp.Status == OpStatusSucceeded || curOp.Status == OpStatusFailed)) {
-					aborted = true
-					return nil
-				}
-				if lerr != nil {
-					return lerr
-				}
-				if _, herr := q.GetCapabilityDrainHolderByRestartOp(ctx, sqlc.GetCapabilityDrainHolderByRestartOpParams{
-					TenantID: op.TenantID, RestartOpID: op.ID,
-				}); errors.Is(herr, pgx.ErrNoRows) {
-					aborted = true
-					return nil
-				} else if herr != nil {
-					return herr
-				}
-			}
-			row, err := q.StartSnapshotUpload(ctx, sqlc.StartSnapshotUploadParams{TenantID: snap.TenantID, ID: snap.ID})
-			if errors.Is(err, pgx.ErrNoRows) {
-				started = false
-				return nil
-			}
-			snap = row
-			return err
-		}); err != nil {
+		updated, started, aborted, err := c.beginSnapshotUploadTx(ctx, op, inst, snap, nil, idleSnapshotTracked)
+		if err != nil {
 			return next{}, fmt.Errorf("start snapshot upload %s: %w", snap.ID, err)
 		}
 		if aborted {
@@ -265,7 +229,7 @@ func (c *Controller) startSnapshotUpload(ctx context.Context, op sqlc.Operation,
 		if !started {
 			return c.snapshotFailed(ctx, op, inst, "the snapshot is no longer pending")
 		}
-		return c.startSnapshotUploadV2(ctx, op, inst, snap, idleSnapshotTracked)
+		return c.startSnapshotUploadV2(ctx, op, inst, updated, idleSnapshotTracked)
 	}
 	wrapped := snap.WrappedKey
 	if wrapped == nil {
@@ -277,9 +241,38 @@ func (c *Controller) startSnapshotUpload(ctx context.Context, op sqlc.Operation,
 			return c.snapshotFailed(ctx, op, inst, "the snapshot key could not be sealed")
 		}
 	}
-	started := true
-	aborted := false
-	if err := c.tx(ctx, op.TenantID, func(q *sqlc.Queries, _ pgx.Tx) error {
+	updated, started, aborted, err := c.beginSnapshotUploadTx(ctx, op, inst, snap, wrapped, idleSnapshotTracked)
+	if err != nil {
+		return next{}, fmt.Errorf("start snapshot upload %s: %w", snap.ID, err)
+	}
+	if aborted {
+		return finished, nil
+	}
+	if !started {
+		return c.snapshotFailed(ctx, op, inst, "the snapshot is no longer pending")
+	}
+	snap = updated
+	key, err := c.o.Snapshots.UnwrapKey(snap.TenantID, snap.ID, snap.WrappedKey)
+	if err != nil {
+		return c.snapshotFailed(ctx, op, inst, "the snapshot key could not be opened")
+	}
+	segSize, count := SegmentPlan(inst.DiskBytes)
+	urls, err := c.o.Snapshots.UploadURLs(ctx, snap.TenantID, snap.ObjectKey, count, presignTTL)
+	if err != nil {
+		c.o.Logger.WarnContext(ctx, "presign snapshot upload", "instance_id", inst.ID, "snapshot_id", snap.ID, "error", err)
+		return c.retryAgentCall(ctx, op, inst, "object storage could not sign the upload")
+	}
+	return c.dispatchSnapshotUpload(ctx, op, inst, snap.ID, runtimeagent.SnapshotRequest{
+		SnapshotID: snap.ID, Key: key, SegmentSize: segSize, URLs: urls,
+	}, idleSnapshotTracked)
+}
+
+func (c *Controller) beginSnapshotUploadTx(ctx context.Context, op sqlc.Operation, inst sqlc.AgentInstance,
+	snap sqlc.Snapshot, wrapped []byte, idleSnapshotTracked bool,
+) (updated sqlc.Snapshot, started, aborted bool, err error) {
+	updated = snap
+	started = true
+	err = c.tx(ctx, op.TenantID, func(q *sqlc.Queries, _ pgx.Tx) error {
 		started = true
 		aborted = false
 		if idleSnapshotTracked {
@@ -307,35 +300,23 @@ func (c *Controller) startSnapshotUpload(ctx context.Context, op sqlc.Operation,
 				return herr
 			}
 		}
-		row, err := q.StartSnapshotUpload(ctx, sqlc.StartSnapshotUploadParams{TenantID: snap.TenantID, ID: snap.ID, WrappedKey: wrapped})
-		if errors.Is(err, pgx.ErrNoRows) {
+		row, serr := q.StartSnapshotUpload(ctx, sqlc.StartSnapshotUploadParams{TenantID: snap.TenantID, ID: snap.ID, WrappedKey: wrapped})
+		if errors.Is(serr, pgx.ErrNoRows) {
 			started = false
 			return nil
 		}
-		snap = row
-		return err
-	}); err != nil {
-		return next{}, fmt.Errorf("start snapshot upload %s: %w", snap.ID, err)
-	}
-	if aborted {
-		return finished, nil
-	}
-	if !started {
-		return c.snapshotFailed(ctx, op, inst, "the snapshot is no longer pending")
-	}
-	key, err := c.o.Snapshots.UnwrapKey(snap.TenantID, snap.ID, snap.WrappedKey)
-	if err != nil {
-		return c.snapshotFailed(ctx, op, inst, "the snapshot key could not be opened")
-	}
-	segSize, count := SegmentPlan(inst.DiskBytes)
-	urls, err := c.o.Snapshots.UploadURLs(ctx, snap.TenantID, snap.ObjectKey, count, presignTTL)
-	if err != nil {
-		c.o.Logger.WarnContext(ctx, "presign snapshot upload", "instance_id", inst.ID, "snapshot_id", snap.ID, "error", err)
-		return c.retryAgentCall(ctx, op, inst, "object storage could not sign the upload")
-	}
+		updated = row
+		return serr
+	})
+	return updated, started, aborted, err
+}
+
+func (c *Controller) dispatchSnapshotUpload(ctx context.Context, op sqlc.Operation, inst sqlc.AgentInstance,
+	snapID string, req runtimeagent.SnapshotRequest, idleSnapshotTracked bool,
+) (next, error) {
 	c.syncInstanceEgressNow(ctx, inst)
 	if idleSnapshotTracked {
-		aborted, cerr := c.commitIdleSnapshotDispatch(ctx, op, inst, snap.ID)
+		aborted, cerr := c.commitIdleSnapshotDispatch(ctx, op, inst, snapID)
 		if cerr != nil {
 			return next{}, cerr
 		}
@@ -344,9 +325,7 @@ func (c *Controller) startSnapshotUpload(ctx context.Context, op sqlc.Operation,
 		}
 	}
 	actx, cancel := context.WithTimeout(ctx, snapshotAgentCallTimeout)
-	err = c.agent(inst).StartSnapshot(actx, runtimeagent.SnapshotRequest{
-		SnapshotID: snap.ID, Key: key, SegmentSize: segSize, URLs: urls,
-	})
+	err := c.agent(inst).StartSnapshot(actx, req)
 	cancel()
 	if err != nil {
 		if permanentAgentError(err) {
@@ -788,14 +767,18 @@ func (c *Controller) startRestore(ctx context.Context, op sqlc.Operation, inst s
 		c.o.Logger.WarnContext(ctx, "presign snapshot download", "instance_id", inst.ID, "snapshot_id", snap.ID, "error", err)
 		return c.retryAgentCall(ctx, op, inst, "object storage could not sign the download")
 	}
-	c.syncInstanceEgressNow(ctx, inst)
-	actx, cancel := context.WithTimeout(ctx, snapshotAgentCallTimeout)
-	err = c.agent(inst).StartRestore(actx, runtimeagent.RestoreRequest{
+	return c.dispatchRestore(ctx, op, inst, runtimeagent.RestoreRequest{
 		SnapshotID:    snap.ID,
 		Key:           key,
 		URLs:          urls,
 		CrossInstance: crossInstance,
 	})
+}
+
+func (c *Controller) dispatchRestore(ctx context.Context, op sqlc.Operation, inst sqlc.AgentInstance, req runtimeagent.RestoreRequest) (next, error) {
+	c.syncInstanceEgressNow(ctx, inst)
+	actx, cancel := context.WithTimeout(ctx, snapshotAgentCallTimeout)
+	err := c.agent(inst).StartRestore(actx, req)
 	cancel()
 	if err != nil {
 		if permanentAgentError(err) {
@@ -971,30 +954,7 @@ func (c *Controller) startSnapshotUploadV2(ctx context.Context, op sqlc.Operatio
 		}
 		req.Previous = &runtimeagent.PreviousIndex{SnapshotID: prev.ID, URL: get[0]}
 	}
-	c.syncInstanceEgressNow(ctx, inst)
-	if idleSnapshotTracked {
-		aborted, cerr := c.commitIdleSnapshotDispatch(ctx, op, inst, snap.ID)
-		if cerr != nil {
-			return next{}, cerr
-		}
-		if aborted {
-			return finished, nil
-		}
-	}
-	actx, cancel := context.WithTimeout(ctx, snapshotAgentCallTimeout)
-	err = c.agent(inst).StartSnapshot(actx, req)
-	cancel()
-	if err != nil {
-		if permanentAgentError(err) {
-			return c.snapshotFailed(ctx, op, inst, "the runtime agent rejected the snapshot: "+err.Error())
-		}
-		c.o.Logger.DebugContext(ctx, "runtime agent did not accept the snapshot yet", "instance_id", inst.ID, "error", err)
-		return c.retryAgentCall(ctx, op, inst, "the runtime agent did not accept the snapshot in time")
-	}
-	if idleSnapshotTracked {
-		return proceed, nil
-	}
-	return c.setPhase(ctx, op, phaseAwaitSnapshot, op.PhaseAttempts)
+	return c.dispatchSnapshotUpload(ctx, op, inst, snap.ID, req, idleSnapshotTracked)
 }
 
 func completeSnapshotV2(ctx context.Context, q *sqlc.Queries, inst sqlc.AgentInstance, snap sqlc.Snapshot, st runtimeagent.JobStatus) error {
@@ -1198,16 +1158,5 @@ func (c *Controller) startRestoreV2(ctx context.Context, op sqlc.Operation, inst
 	for i, p := range packs {
 		req.PackURLs[p.ID] = urls[i+1]
 	}
-	c.syncInstanceEgressNow(ctx, inst)
-	actx, cancel := context.WithTimeout(ctx, snapshotAgentCallTimeout)
-	err = c.agent(inst).StartRestore(actx, req)
-	cancel()
-	if err != nil {
-		if permanentAgentError(err) {
-			return c.fail(ctx, op, inst, ReasonRestoreFailed, "the runtime agent rejected the restore: "+err.Error())
-		}
-		c.o.Logger.DebugContext(ctx, "runtime agent did not accept the restore yet", "instance_id", inst.ID, "error", err)
-		return c.retryAgentCall(ctx, op, inst, "the runtime agent did not accept the restore in time")
-	}
-	return c.setPhase(ctx, op, phaseAwaitRestore, op.PhaseAttempts)
+	return c.dispatchRestore(ctx, op, inst, req)
 }

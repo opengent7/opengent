@@ -85,17 +85,15 @@ function AssignDialog({ tenant, project, open, onOpenChange }: AssignDialogProps
   const queryClient = useQueryClient();
   const all = useQuery({ ...targetsQuery(tenant), enabled: open });
   const assignable = (all.data?.items ?? []).filter((x) => x.visibility === "projects");
-  const [checked, setChecked] = useState<Record<string, boolean> | null>(null);
-  const state =
-    checked ??
-    Object.fromEntries(assignable.map((x) => [x.id, x.project_ids.includes(project.id)]));
-  const changed = assignable.filter((x) => state[x.id] !== x.project_ids.includes(project.id));
+  const [overrides, setOverrides] = useState<Record<string, boolean>>({});
+  const isChecked = (x: Target) => overrides[x.id] ?? x.project_ids.includes(project.id);
+  const changed = assignable.filter((x) => isChecked(x) !== x.project_ids.includes(project.id));
   const save = useApiMutation({
     mutationFn: async () => {
       try {
         const results = await Promise.allSettled(
           changed.map((x) => {
-            const ids = state[x.id]
+            const ids = isChecked(x)
               ? [...x.project_ids, project.id]
               : x.project_ids.filter((id) => id !== project.id);
             return api.targets.setVisibility({
@@ -118,7 +116,7 @@ function AssignDialog({ tenant, project, open, onOpenChange }: AssignDialogProps
   });
   function close(next: boolean) {
     if (!next) {
-      setChecked(null);
+      setOverrides({});
       save.reset();
     }
     onOpenChange(next);
@@ -149,9 +147,9 @@ function AssignDialog({ tenant, project, open, onOpenChange }: AssignDialogProps
               <Field key={x.id} orientation="horizontal">
                 <Checkbox
                   id={`assign-${x.id}`}
-                  checked={state[x.id] ?? false}
+                  checked={isChecked(x)}
                   disabled={onlyProject(x) || save.isPending}
-                  onCheckedChange={(v) => setChecked({ ...state, [x.id]: Boolean(v) })}
+                  onCheckedChange={(v) => setOverrides((prev) => ({ ...prev, [x.id]: Boolean(v) }))}
                 />
                 <FieldLabel htmlFor={`assign-${x.id}`} className="font-normal">
                   {x.name}

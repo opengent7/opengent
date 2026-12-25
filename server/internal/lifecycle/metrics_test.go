@@ -92,7 +92,7 @@ func TestStartupMetricsLabelNormalizationAndObservations(t *testing.T) {
 	m.ObservePhase("", "", "", "", 500*time.Millisecond)
 
 	m.ObserveConfigureStep("put_config", 400*time.Millisecond)
-	m.ObserveConfigureStep("install_acp", 2500*time.Millisecond)
+	m.ObserveConfigureStep("acp_install", 2500*time.Millisecond)
 	m.ObserveConfigureStep("ins_01secret_step", -time.Second)
 	m.ObserveConfigureStep("", 100*time.Millisecond)
 

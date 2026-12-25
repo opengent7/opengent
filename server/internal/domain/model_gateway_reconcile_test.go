@@ -146,6 +146,19 @@ func TestReconcileWindow(t *testing.T) {
 	if rep.Counts != want {
 		t.Fatalf("counts %+v", rep.Counts)
 	}
+	settledAt := now.Add(-ReconcileSettleDelay)
+	rep = Reconcile(ReconcileInput{
+		Since: since, Until: until, Now: now,
+		Backend: []ReconcileBackendRecord{
+			{RequestID: "b-just-before", CreatedAt: settledAt.Add(-time.Nanosecond)},
+			{RequestID: "b-at-cutoff", CreatedAt: settledAt},
+			{RequestID: "b-unsettled", CreatedAt: now.Add(-time.Minute)},
+		},
+	})
+	wantUnsettled := ReconcileCounts{BackendRecords: 3, MissingInOpenGent: 1, NotCompared: 2}
+	if rep.Counts != wantUnsettled || len(rep.Differences) != 1 || rep.Differences[0].BackendRequestID != "b-just-before" {
+		t.Fatalf("unsettled backend: counts=%+v diffs=%+v", rep.Counts, rep.Differences)
+	}
 	rep = Reconcile(ReconcileInput{
 		Since: since, Until: until, Now: until.Add(time.Hour),
 		Ledger:          []ReconcileLedgerAttempt{att("x", 600)},

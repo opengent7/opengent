@@ -193,7 +193,7 @@ func (s *RuntimeRolloutService) notifyRolloutPaused(ctx context.Context, q *sqlc
 	if s.notifier == nil {
 		return nil
 	}
-	admins, err := q.ListRuntimeRolloutSuperAdmins(ctx)
+	admins, err := q.ListSuperAdmins(ctx)
 	if err != nil {
 		return err
 	}

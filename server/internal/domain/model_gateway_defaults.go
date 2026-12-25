@@ -17,7 +17,6 @@ const (
 )
 
 var (
-	ErrInvalidDefaultModels     = errors.New("invalid model_gateway_default_models")
 	ErrInvalidAutoGroupMinProvs = errors.New("model_gateway_auto_group_min_providers must be between 1 and 20")
 	ErrInvalidAutoGroupStrategy = errors.New("model_gateway_auto_group_strategy must be a non-manual route strategy")
 	ErrInvalidRouteManagedMode  = errors.New("managed_mode must be manual or auto")

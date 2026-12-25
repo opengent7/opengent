@@ -102,11 +102,7 @@ type ReclaimSweepArgs struct{}
 
 func (ReclaimSweepArgs) Kind() string { return "instance_reclaim_sweep" }
 
-func (ReclaimSweepArgs) InsertOpts() river.InsertOpts {
-	return river.InsertOpts{MaxAttempts: 1, UniqueOpts: river.UniqueOpts{ByArgs: true, ByState: []rivertype.JobState{
-		rivertype.JobStateAvailable, rivertype.JobStatePending, rivertype.JobStateRunning, rivertype.JobStateScheduled,
-	}}}
-}
+func (ReclaimSweepArgs) InsertOpts() river.InsertOpts { return IdleSweepArgs{}.InsertOpts() }
 
 const SnapshotScheduleInterval = 10 * time.Minute
 
@@ -114,11 +110,7 @@ type SnapshotScheduleArgs struct{}
 
 func (SnapshotScheduleArgs) Kind() string { return "snapshot_schedule_sweep" }
 
-func (SnapshotScheduleArgs) InsertOpts() river.InsertOpts {
-	return river.InsertOpts{MaxAttempts: 1, UniqueOpts: river.UniqueOpts{ByArgs: true, ByState: []rivertype.JobState{
-		rivertype.JobStateAvailable, rivertype.JobStatePending, rivertype.JobStateRunning, rivertype.JobStateScheduled,
-	}}}
-}
+func (SnapshotScheduleArgs) InsertOpts() river.InsertOpts { return IdleSweepArgs{}.InsertOpts() }
 
 const TenantPurgeInterval = 10 * time.Minute
 
@@ -126,11 +118,7 @@ type TenantPurgeArgs struct{}
 
 func (TenantPurgeArgs) Kind() string { return "tenant_purge_sweep" }
 
-func (TenantPurgeArgs) InsertOpts() river.InsertOpts {
-	return river.InsertOpts{MaxAttempts: 1, UniqueOpts: river.UniqueOpts{ByArgs: true, ByState: []rivertype.JobState{
-		rivertype.JobStateAvailable, rivertype.JobStatePending, rivertype.JobStateRunning, rivertype.JobStateScheduled,
-	}}}
-}
+func (TenantPurgeArgs) InsertOpts() river.InsertOpts { return IdleSweepArgs{}.InsertOpts() }
 
 const BreakGlassCheckInterval = time.Minute
 
@@ -138,11 +126,7 @@ type BreakGlassSweepArgs struct{}
 
 func (BreakGlassSweepArgs) Kind() string { return "break_glass_sweep" }
 
-func (BreakGlassSweepArgs) InsertOpts() river.InsertOpts {
-	return river.InsertOpts{MaxAttempts: 1, UniqueOpts: river.UniqueOpts{ByArgs: true, ByState: []rivertype.JobState{
-		rivertype.JobStateAvailable, rivertype.JobStatePending, rivertype.JobStateRunning, rivertype.JobStateScheduled,
-	}}}
-}
+func (BreakGlassSweepArgs) InsertOpts() river.InsertOpts { return IdleSweepArgs{}.InsertOpts() }
 
 const EphemeralLeaseSweepInterval = time.Minute
 
@@ -184,23 +168,11 @@ func (EvalTrialDriveSweepArgs) InsertOpts() river.InsertOpts {
 }
 
 func (q *Queue) EnqueueEvalTrialDriveTx(ctx context.Context, tx pgx.Tx, tenantID, trialID string) error {
-	if q == nil || q.client == nil {
-		return ErrQueueNotStarted
-	}
-	if _, err := q.client.InsertTx(ctx, tx, EvalTrialDriveArgs{TenantID: tenantID, TrialID: trialID}, nil); err != nil {
-		return fmt.Errorf("enqueue eval trial drive %s: %w", trialID, err)
-	}
-	return nil
+	return q.insertTx(ctx, tx, EvalTrialDriveArgs{TenantID: tenantID, TrialID: trialID}, nil, "enqueue eval trial drive "+trialID)
 }
 
 func (q *Queue) EnqueueEvalTrialDrive(ctx context.Context, tenantID, trialID string) error {
-	if q == nil || q.client == nil {
-		return ErrQueueNotStarted
-	}
-	if _, err := q.client.Insert(ctx, EvalTrialDriveArgs{TenantID: tenantID, TrialID: trialID}, nil); err != nil {
-		return fmt.Errorf("enqueue eval trial drive %s: %w", trialID, err)
-	}
-	return nil
+	return q.insert(ctx, EvalTrialDriveArgs{TenantID: tenantID, TrialID: trialID}, nil, "enqueue eval trial drive "+trialID)
 }
 
 const UsageRollupInterval = 10 * time.Minute
@@ -209,11 +181,7 @@ type UsageRollupArgs struct{}
 
 func (UsageRollupArgs) Kind() string { return "usage_rollup" }
 
-func (UsageRollupArgs) InsertOpts() river.InsertOpts {
-	return river.InsertOpts{MaxAttempts: 1, UniqueOpts: river.UniqueOpts{ByArgs: true, ByState: []rivertype.JobState{
-		rivertype.JobStateAvailable, rivertype.JobStatePending, rivertype.JobStateRunning, rivertype.JobStateScheduled,
-	}}}
-}
+func (UsageRollupArgs) InsertOpts() river.InsertOpts { return IdleSweepArgs{}.InsertOpts() }
 
 const ModelSyncSweepInterval = 10 * time.Minute
 
@@ -223,21 +191,13 @@ type ModelProviderTestSweepArgs struct{}
 
 func (ModelProviderTestSweepArgs) Kind() string { return "model_provider_test_sweep" }
 
-func (ModelProviderTestSweepArgs) InsertOpts() river.InsertOpts {
-	return river.InsertOpts{MaxAttempts: 1, UniqueOpts: river.UniqueOpts{ByArgs: true, ByState: []rivertype.JobState{
-		rivertype.JobStateAvailable, rivertype.JobStatePending, rivertype.JobStateRunning, rivertype.JobStateScheduled,
-	}}}
-}
+func (ModelProviderTestSweepArgs) InsertOpts() river.InsertOpts { return IdleSweepArgs{}.InsertOpts() }
 
 type ModelSyncSweepArgs struct{}
 
 func (ModelSyncSweepArgs) Kind() string { return "model_sync_sweep" }
 
-func (ModelSyncSweepArgs) InsertOpts() river.InsertOpts {
-	return river.InsertOpts{MaxAttempts: 1, UniqueOpts: river.UniqueOpts{ByArgs: true, ByState: []rivertype.JobState{
-		rivertype.JobStateAvailable, rivertype.JobStatePending, rivertype.JobStateRunning, rivertype.JobStateScheduled,
-	}}}
-}
+func (ModelSyncSweepArgs) InsertOpts() river.InsertOpts { return IdleSweepArgs{}.InsertOpts() }
 
 const (
 	SubscriptionSigninSweepInterval       = 5 * time.Second
@@ -250,9 +210,9 @@ type SubscriptionSigninSweepArgs struct{}
 func (SubscriptionSigninSweepArgs) Kind() string { return "subscription_signin_sweep" }
 
 func (SubscriptionSigninSweepArgs) InsertOpts() river.InsertOpts {
-	return river.InsertOpts{Queue: QueuePeriodicFast, MaxAttempts: 1, UniqueOpts: river.UniqueOpts{ByArgs: true, ByState: []rivertype.JobState{
-		rivertype.JobStateAvailable, rivertype.JobStatePending, rivertype.JobStateRunning, rivertype.JobStateScheduled,
-	}}}
+	opts := IdleSweepArgs{}.InsertOpts()
+	opts.Queue = QueuePeriodicFast
+	return opts
 }
 
 type SubscriptionTokenRefreshSweepArgs struct{}
@@ -260,20 +220,14 @@ type SubscriptionTokenRefreshSweepArgs struct{}
 func (SubscriptionTokenRefreshSweepArgs) Kind() string { return "subscription_token_refresh_sweep" }
 
 func (SubscriptionTokenRefreshSweepArgs) InsertOpts() river.InsertOpts {
-	return river.InsertOpts{MaxAttempts: 1, UniqueOpts: river.UniqueOpts{ByArgs: true, ByState: []rivertype.JobState{
-		rivertype.JobStateAvailable, rivertype.JobStatePending, rivertype.JobStateRunning, rivertype.JobStateScheduled,
-	}}}
+	return IdleSweepArgs{}.InsertOpts()
 }
 
 type SubscriptionQuotaSweepArgs struct{}
 
 func (SubscriptionQuotaSweepArgs) Kind() string { return "subscription_quota_sweep" }
 
-func (SubscriptionQuotaSweepArgs) InsertOpts() river.InsertOpts {
-	return river.InsertOpts{MaxAttempts: 1, UniqueOpts: river.UniqueOpts{ByArgs: true, ByState: []rivertype.JobState{
-		rivertype.JobStateAvailable, rivertype.JobStatePending, rivertype.JobStateRunning, rivertype.JobStateScheduled,
-	}}}
-}
+func (SubscriptionQuotaSweepArgs) InsertOpts() river.InsertOpts { return IdleSweepArgs{}.InsertOpts() }
 
 const ImageGCInterval = time.Hour
 
@@ -281,11 +235,7 @@ type ImageGCArgs struct{}
 
 func (ImageGCArgs) Kind() string { return "image_gc" }
 
-func (ImageGCArgs) InsertOpts() river.InsertOpts {
-	return river.InsertOpts{MaxAttempts: 1, UniqueOpts: river.UniqueOpts{ByArgs: true, ByState: []rivertype.JobState{
-		rivertype.JobStateAvailable, rivertype.JobStatePending, rivertype.JobStateRunning, rivertype.JobStateScheduled,
-	}}}
-}
+func (ImageGCArgs) InsertOpts() river.InsertOpts { return IdleSweepArgs{}.InsertOpts() }
 
 const ImageBuildSweepInterval = 15 * time.Second
 
@@ -294,26 +244,13 @@ type ImageBuildSweepArgs struct{}
 func (ImageBuildSweepArgs) Kind() string { return "image_build_sweep" }
 
 func (ImageBuildSweepArgs) InsertOpts() river.InsertOpts {
-	return river.InsertOpts{
-		Queue:       QueueImageBuild,
-		MaxAttempts: 1,
-		UniqueOpts: river.UniqueOpts{
-			ByArgs: true,
-			ByState: []rivertype.JobState{
-				rivertype.JobStateAvailable, rivertype.JobStatePending, rivertype.JobStateRunning, rivertype.JobStateScheduled,
-			},
-		},
-	}
+	opts := IdleSweepArgs{}.InsertOpts()
+	opts.Queue = QueueImageBuild
+	return opts
 }
 
 func (q *Queue) EnqueueImageBuildSweepNow(ctx context.Context) error {
-	if q == nil || q.client == nil {
-		return ErrQueueNotStarted
-	}
-	if _, err := q.client.Insert(ctx, ImageBuildSweepArgs{}, nil); err != nil {
-		return fmt.Errorf("enqueue image build sweep: %w", err)
-	}
-	return nil
+	return q.insert(ctx, ImageBuildSweepArgs{}, nil, "enqueue image build sweep")
 }
 
 const AgentArtifactSweepInterval = time.Minute
@@ -325,13 +262,7 @@ func (AgentArtifactSweepArgs) Kind() string { return "agent_artifact_sweep" }
 func (AgentArtifactSweepArgs) InsertOpts() river.InsertOpts { return ImageGCArgs{}.InsertOpts() }
 
 func (q *Queue) EnqueueAgentArtifactSweepNow(ctx context.Context) error {
-	if q == nil || q.client == nil {
-		return ErrQueueNotStarted
-	}
-	if _, err := q.client.Insert(ctx, AgentArtifactSweepArgs{}, nil); err != nil {
-		return fmt.Errorf("enqueue agent artifact sweep: %w", err)
-	}
-	return nil
+	return q.insert(ctx, AgentArtifactSweepArgs{}, nil, "enqueue agent artifact sweep")
 }
 
 const AgentArtifactGCInterval = 6 * time.Hour
@@ -362,20 +293,11 @@ func (CapabilitySyncArgs) Kind() string { return "capability_sync" }
 func (CapabilitySyncArgs) InsertOpts() river.InsertOpts { return river.InsertOpts{MaxAttempts: 3} }
 
 func periodicCapabilitySyncJob() (river.JobArgs, *river.InsertOpts) {
-	return CapabilitySyncArgs{}, &river.InsertOpts{UniqueOpts: river.UniqueOpts{ByArgs: true, ByQueue: true, ByState: []rivertype.JobState{
-		rivertype.JobStateAvailable, rivertype.JobStatePending, rivertype.JobStateRetryable,
-		rivertype.JobStateRunning, rivertype.JobStateScheduled,
-	}}}
+	return CapabilitySyncArgs{}, &river.InsertOpts{UniqueOpts: river.UniqueOpts{ByArgs: true, ByQueue: true, ByState: liveOperationJobStates}}
 }
 
 func (q *Queue) EnqueueCapabilitySync(ctx context.Context, tx pgx.Tx, tenantID, instanceID string) error {
-	if q == nil || q.client == nil {
-		return ErrQueueNotStarted
-	}
-	if _, err := q.client.InsertTx(ctx, tx, CapabilitySyncArgs{TenantID: tenantID, InstanceID: instanceID}, nil); err != nil {
-		return fmt.Errorf("enqueue capability sync: %w", err)
-	}
-	return nil
+	return q.insertTx(ctx, tx, CapabilitySyncArgs{TenantID: tenantID, InstanceID: instanceID}, nil, "enqueue capability sync")
 }
 
 type CapabilityDrainReleaseArgs struct {
@@ -395,32 +317,17 @@ func (CapabilityDrainReleaseArgs) InsertOpts() river.InsertOpts {
 		UniqueOpts: river.UniqueOpts{
 			ByArgs:  true,
 			ByQueue: true,
-			ByState: []rivertype.JobState{
-				rivertype.JobStateAvailable, rivertype.JobStatePending,
-				rivertype.JobStateRetryable, rivertype.JobStateRunning, rivertype.JobStateScheduled,
-			},
+			ByState: liveOperationJobStates,
 		},
 	}
 }
 
 func (q *Queue) EnqueueCapabilityDrainRelease(ctx context.Context, args CapabilityDrainReleaseArgs) error {
-	if q == nil || q.client == nil {
-		return ErrQueueNotStarted
-	}
-	if _, err := q.client.Insert(ctx, args, nil); err != nil {
-		return fmt.Errorf("enqueue capability drain release: %w", err)
-	}
-	return nil
+	return q.insert(ctx, args, nil, "enqueue capability drain release")
 }
 
 func (q *Queue) EnqueueCapabilityDrainReleaseTx(ctx context.Context, tx pgx.Tx, args CapabilityDrainReleaseArgs) error {
-	if q == nil || q.client == nil {
-		return ErrQueueNotStarted
-	}
-	if _, err := q.client.InsertTx(ctx, tx, args, nil); err != nil {
-		return fmt.Errorf("enqueue capability drain release: %w", err)
-	}
-	return nil
+	return q.insertTx(ctx, tx, args, nil, "enqueue capability drain release")
 }
 
 type EgressSyncArgs struct{}
@@ -453,35 +360,17 @@ func (PlatformInstanceEgressSyncArgs) InsertOpts() river.InsertOpts {
 }
 
 func (q *Queue) EnqueuePlatformEgressSyncNow(ctx context.Context) error {
-	if q == nil || q.client == nil {
-		return ErrQueueNotStarted
-	}
-	if _, err := q.client.Insert(ctx, PlatformEgressSyncArgs{}, nil); err != nil {
-		return fmt.Errorf("enqueue platform egress sync: %w", err)
-	}
-	return nil
+	return q.insert(ctx, PlatformEgressSyncArgs{}, nil, "enqueue platform egress sync")
 }
 
 const EgressSyncInterval = 30 * time.Second
 
 func (q *Queue) EnqueueEgressSync(ctx context.Context, tx pgx.Tx) error {
-	if q == nil || q.client == nil {
-		return ErrQueueNotStarted
-	}
-	if _, err := q.client.InsertTx(ctx, tx, EgressSyncArgs{}, nil); err != nil {
-		return fmt.Errorf("enqueue egress sync: %w", err)
-	}
-	return nil
+	return q.insertTx(ctx, tx, EgressSyncArgs{}, nil, "enqueue egress sync")
 }
 
 func (q *Queue) EnqueueEgressSyncNow(ctx context.Context) error {
-	if q == nil || q.client == nil {
-		return ErrQueueNotStarted
-	}
-	if _, err := q.client.Insert(ctx, EgressSyncArgs{}, nil); err != nil {
-		return fmt.Errorf("enqueue egress sync: %w", err)
-	}
-	return nil
+	return q.insert(ctx, EgressSyncArgs{}, nil, "enqueue egress sync")
 }
 
 type EgressExpiryArgs struct {
@@ -508,10 +397,7 @@ func (q *Queue) ScheduleEgressExpiryNotice(ctx context.Context, tx pgx.Tx, tenan
 		at = now
 	}
 	args := EgressExpiryArgs{TenantID: tenantID, RuleID: ruleID, ExpiresAt: expiresAt.UTC()}
-	if _, err := q.client.InsertTx(ctx, tx, args, &river.InsertOpts{ScheduledAt: at}); err != nil {
-		return fmt.Errorf("schedule expiry notice of %s: %w", ruleID, err)
-	}
-	return nil
+	return q.insertTx(ctx, tx, args, &river.InsertOpts{ScheduledAt: at}, "schedule expiry notice of "+ruleID)
 }
 
 type ModelGatewayOperationArgs struct {
@@ -526,13 +412,7 @@ func (ModelGatewayOperationArgs) InsertOpts() river.InsertOpts {
 }
 
 func (q *Queue) EnqueueModelGatewayOperation(ctx context.Context, tx pgx.Tx, tenantID, operationID string) error {
-	if q == nil || q.client == nil {
-		return ErrQueueNotStarted
-	}
-	if _, err := q.client.InsertTx(ctx, tx, ModelGatewayOperationArgs{TenantID: tenantID, OperationID: operationID}, nil); err != nil {
-		return fmt.Errorf("enqueue model gateway operation %s: %w", operationID, err)
-	}
-	return nil
+	return q.insertTx(ctx, tx, ModelGatewayOperationArgs{TenantID: tenantID, OperationID: operationID}, nil, "enqueue model gateway operation "+operationID)
 }
 
 const (
@@ -575,14 +455,28 @@ FROM (SELECT DISTINCT queue FROM woken) q`
 
 var ErrQueueNotStarted = errors.New("lifecycle queue is not started")
 
-func (q *Queue) EnqueueOperation(ctx context.Context, tx pgx.Tx, tenantID, operationID string) error {
+func (q *Queue) insert(ctx context.Context, args river.JobArgs, opts *river.InsertOpts, label string) error {
 	if q == nil || q.client == nil {
 		return ErrQueueNotStarted
 	}
-	if _, err := q.client.InsertTx(ctx, tx, OperationArgs{TenantID: tenantID, OperationID: operationID}, nil); err != nil {
-		return fmt.Errorf("enqueue operation %s: %w", operationID, err)
+	if _, err := q.client.Insert(ctx, args, opts); err != nil {
+		return fmt.Errorf("%s: %w", label, err)
 	}
 	return nil
+}
+
+func (q *Queue) insertTx(ctx context.Context, tx pgx.Tx, args river.JobArgs, opts *river.InsertOpts, label string) error {
+	if q == nil || q.client == nil {
+		return ErrQueueNotStarted
+	}
+	if _, err := q.client.InsertTx(ctx, tx, args, opts); err != nil {
+		return fmt.Errorf("%s: %w", label, err)
+	}
+	return nil
+}
+
+func (q *Queue) EnqueueOperation(ctx context.Context, tx pgx.Tx, tenantID, operationID string) error {
+	return q.insertTx(ctx, tx, OperationArgs{TenantID: tenantID, OperationID: operationID}, nil, "enqueue operation "+operationID)
 }
 
 type OperationJobState struct {
@@ -647,24 +541,12 @@ WHERE kind = $1
 }
 
 func (q *Queue) EnqueueCapabilityAutoRestartOperation(ctx context.Context, tx pgx.Tx, tenantID, operationID string) error {
-	if q == nil || q.client == nil {
-		return ErrQueueNotStarted
-	}
-	if _, err := q.client.InsertTx(ctx, tx, CapabilityAutoRestartOpArgs{TenantID: tenantID, OperationID: operationID}, nil); err != nil {
-		return fmt.Errorf("enqueue capability auto-restart operation %s: %w", operationID, err)
-	}
-	return nil
+	return q.insertTx(ctx, tx, CapabilityAutoRestartOpArgs{TenantID: tenantID, OperationID: operationID}, nil, "enqueue capability auto-restart operation "+operationID)
 }
 
 func (q *Queue) SchedulePurge(ctx context.Context, tx pgx.Tx, tenantID, instanceID string, at time.Time) error {
-	if q == nil || q.client == nil {
-		return ErrQueueNotStarted
-	}
 	args := PurgeArgs{TenantID: tenantID, InstanceID: instanceID, DeleteAfter: at.UTC()}
-	if _, err := q.client.InsertTx(ctx, tx, args, &river.InsertOpts{ScheduledAt: at}); err != nil {
-		return fmt.Errorf("schedule purge of %s: %w", instanceID, err)
-	}
-	return nil
+	return q.insertTx(ctx, tx, args, &river.InsertOpts{ScheduledAt: at}, "schedule purge of "+instanceID)
 }
 
 // external: River producer refreshes river_queue.updated_at every 10m by default, so allow 2.5x before reporting degraded.
@@ -1399,12 +1281,12 @@ func (w *egressSyncWorker) Work(ctx context.Context, job *river.Job[EgressSyncAr
 			return fmt.Errorf("coalesce queued egress syncs: %w", err)
 		}
 	}
-	return w.sync(ctx, conn, unlock)
+	return w.sync(ctx, unlock)
 }
 
 const egressSyncCoalesceLimit = 1000
 
-func (w *egressSyncWorker) sync(ctx context.Context, _ *pgxpool.Conn, releaseFastLock func()) error {
+func (w *egressSyncWorker) sync(ctx context.Context, releaseFastLock func()) error {
 	if w.c.nodeSettings != nil {
 		if err := w.c.nodeSettings.SyncNodeSettings(ctx, timeNow()); err != nil && ctx.Err() == nil {
 			w.c.o.Logger.WarnContext(ctx, "sync node settings", "error", err)
@@ -1640,10 +1522,7 @@ func (AlertDeliverArgs) InsertOpts() river.InsertOpts {
 }
 
 func (q *Queue) EnqueueAlertDelivery(ctx context.Context, tenantID, channelID, deliveryID, eventType, severity, title, summary, metadataJSON string, occurredAt time.Time) error {
-	if q == nil || q.client == nil {
-		return ErrQueueNotStarted
-	}
-	_, err := q.client.Insert(ctx, AlertDeliverArgs{
+	return q.insert(ctx, AlertDeliverArgs{
 		TenantID:     tenantID,
 		ChannelID:    channelID,
 		DeliveryID:   deliveryID,
@@ -1653,11 +1532,7 @@ func (q *Queue) EnqueueAlertDelivery(ctx context.Context, tenantID, channelID, d
 		Summary:      summary,
 		MetadataJSON: metadataJSON,
 		OccurredAt:   occurredAt.UTC(),
-	}, nil)
-	if err != nil {
-		return fmt.Errorf("enqueue alert delivery %s: %w", deliveryID, err)
-	}
-	return nil
+	}, nil, "enqueue alert delivery "+deliveryID)
 }
 
 type alertDeliverWorker struct {

@@ -83,15 +83,7 @@ func EvaluateT3MigrationCompatibility(
 ) T3MigrationCompatResult {
 	if len(recorded) > 0 {
 		if len(targetKnown) == 0 {
-			ids := make([]int, 0, len(recorded))
-			seen := map[int]struct{}{}
-			for _, rec := range recorded {
-				if _, dup := seen[rec.ID]; !dup {
-					seen[rec.ID] = struct{}{}
-					ids = append(ids, rec.ID)
-				}
-			}
-			slices.Sort(ids)
+			_, ids := CheckT3MigrationHistoryCompatible(recorded, nil)
 			return T3MigrationCompatResult{
 				Compatible: false,
 				Unknown:    ids,

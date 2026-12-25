@@ -179,6 +179,33 @@ func builderSlotsForPlatform(n BuilderNode, platform string, cpuMillis, memoryBy
 	return max(slots, 1)
 }
 
+func eligibleBuilderRuntime(n BuilderNode, req BuilderRequirements, matchTenant bool) (string, bool) {
+	requireSandbox := req.RequireSandbox
+	switch {
+	case n.Role == "builder" && n.TenantID == req.PoolTenantID:
+		requireSandbox = true
+	case n.BuildEnabled && req.AllowTenantBuilders && (!matchTenant || n.TenantID == req.TenantID):
+	default:
+		return "", false
+	}
+	if a := archOf(req.Platform); a != "" && !slices.Contains(SplitArches(n.Arch), a) {
+		return "", false
+	}
+	rt, ok := BuilderSandboxRuntime(n.TargetType, n.SandboxRuntimes, requireSandbox)
+	if !ok {
+		return "", false
+	}
+	totalSlots := BuilderSlots(n, req.CPUMillis, req.MemoryBytes)
+	platformSlots := builderSlotsForPlatform(n, req.Platform, req.CPUMillis, req.MemoryBytes)
+	if platformSlots <= 0 || n.ActiveBuilds >= totalSlots {
+		return "", false
+	}
+	if n.ActiveByPlatform != nil && req.Platform != "" && n.ActiveByPlatform[req.Platform] >= platformSlots {
+		return "", false
+	}
+	return rt, true
+}
+
 func SelectBuilder(nodes []BuilderNode, req BuilderRequirements) (BuilderNode, string, bool) {
 	var (
 		best    BuilderNode
@@ -186,27 +213,8 @@ func SelectBuilder(nodes []BuilderNode, req BuilderRequirements) (BuilderNode, s
 		found   bool
 	)
 	for _, n := range nodes {
-		requireSandbox := req.RequireSandbox
-		switch {
-		case n.Role == "builder" && n.TenantID == req.PoolTenantID:
-			requireSandbox = true
-		case n.BuildEnabled && req.AllowTenantBuilders && n.TenantID == req.TenantID:
-		default:
-			continue
-		}
-		if a := archOf(req.Platform); a != "" && !slices.Contains(SplitArches(n.Arch), a) {
-			continue
-		}
-		rt, ok := BuilderSandboxRuntime(n.TargetType, n.SandboxRuntimes, requireSandbox)
+		rt, ok := eligibleBuilderRuntime(n, req, true)
 		if !ok {
-			continue
-		}
-		totalSlots := BuilderSlots(n, req.CPUMillis, req.MemoryBytes)
-		platformSlots := builderSlotsForPlatform(n, req.Platform, req.CPUMillis, req.MemoryBytes)
-		if platformSlots <= 0 || n.ActiveBuilds >= totalSlots {
-			continue
-		}
-		if n.ActiveByPlatform != nil && req.Platform != "" && n.ActiveByPlatform[req.Platform] >= platformSlots {
 			continue
 		}
 		if !found || n.ActiveBuilds < best.ActiveBuilds {
@@ -219,31 +227,18 @@ func SelectBuilder(nodes []BuilderNode, req BuilderRequirements) (BuilderNode, s
 func BuilderPlatformHasSlot(
 	nodes []BuilderNode, platform, poolTenantID string, cpuMillis, memoryBytes int64, requireSandbox, allowTenantBuilders bool,
 ) bool {
-	wantArch := archOf(platform)
+	req := BuilderRequirements{
+		PoolTenantID:        poolTenantID,
+		Platform:            platform,
+		CPUMillis:           cpuMillis,
+		MemoryBytes:         memoryBytes,
+		RequireSandbox:      requireSandbox,
+		AllowTenantBuilders: allowTenantBuilders,
+	}
 	for _, n := range nodes {
-		needSandbox := requireSandbox
-		switch {
-		case n.Role == "builder" && n.TenantID == poolTenantID:
-			needSandbox = true
-		case n.BuildEnabled && allowTenantBuilders:
-		default:
-			continue
+		if _, ok := eligibleBuilderRuntime(n, req, false); ok {
+			return true
 		}
-		if wantArch != "" && !slices.Contains(SplitArches(n.Arch), wantArch) {
-			continue
-		}
-		if _, ok := BuilderSandboxRuntime(n.TargetType, n.SandboxRuntimes, needSandbox); !ok {
-			continue
-		}
-		totalSlots := BuilderSlots(n, cpuMillis, memoryBytes)
-		platformSlots := builderSlotsForPlatform(n, platform, cpuMillis, memoryBytes)
-		if platformSlots <= 0 || n.ActiveBuilds >= totalSlots {
-			continue
-		}
-		if n.ActiveByPlatform != nil && platform != "" && n.ActiveByPlatform[platform] >= platformSlots {
-			continue
-		}
-		return true
 	}
 	return false
 }

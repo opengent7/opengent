@@ -43,7 +43,7 @@ func TestCapabilityDeliveryConcurrentManagedRevision(t *testing.T) {
 	svc := NewCapabilityService(db, audit.NewRecorder(clock.Real{}), newTestSecretBox(t), nil, logger)
 	foreign := inst
 	foreign.TenantID = otherTenant
-	_, err := svc.InstancePayload(ctx, foreign)
+	_, err := svc.InstancePayloadWithReadiness(ctx, foreign, true, domain.SecretDeliveryReadiness{})
 	require.ErrorIs(t, err, pgx.ErrNoRows)
 
 	for i, allow := range []bool{true, false, true} {
@@ -57,7 +57,7 @@ func TestCapabilityDeliveryConcurrentManagedRevision(t *testing.T) {
 		var results [8]*runtimeagent.Capabilities
 		for j := range results {
 			batch.Go(func() error {
-				caps, err := svc.InstancePayload(ctx, before)
+				caps, err := svc.InstancePayloadWithReadiness(ctx, before, true, domain.SecretDeliveryReadiness{})
 				results[j] = caps
 				return err
 			})

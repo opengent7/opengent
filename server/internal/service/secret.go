@@ -239,24 +239,40 @@ func availableInProject(s sqlc.Secret, projectID string) bool {
 	return true
 }
 
+func loadVisibleSecret(ctx context.Context, q *sqlc.Queries, a secretAccess, id string, forUpdate bool) (sqlc.Secret, error) {
+	var (
+		r   sqlc.Secret
+		err error
+	)
+	if forUpdate {
+		r, err = q.GetSecretForUpdate(ctx, sqlc.GetSecretForUpdateParams{TenantID: a.tenantID, ID: id})
+	} else {
+		r, err = q.GetSecret(ctx, sqlc.GetSecretParams{TenantID: a.tenantID, ID: id})
+	}
+	if errors.Is(err, pgx.ErrNoRows) || (err == nil && !a.visible(r)) {
+		return sqlc.Secret{}, errs.NotFound("secret")
+	}
+	if err != nil {
+		return sqlc.Secret{}, err
+	}
+	if !a.tenantAdmin {
+		gwSecrets, err := gatewayMcpSecretSet(ctx, q, a.tenantID)
+		if err != nil {
+			return sqlc.Secret{}, err
+		}
+		if !a.visibleWithGateway(r, gwSecrets) {
+			return sqlc.Secret{}, errs.NotFound("secret")
+		}
+	}
+	return r, nil
+}
+
 func (s *SecretService) Get(ctx context.Context, id string) (SecretView, error) {
 	var out SecretView
 	err := s.withAccess(ctx, func(q *sqlc.Queries, a secretAccess) error {
-		r, err := q.GetSecret(ctx, sqlc.GetSecretParams{TenantID: a.tenantID, ID: id})
-		if errors.Is(err, pgx.ErrNoRows) || (err == nil && !a.visible(r)) {
-			return errs.NotFound("secret")
-		}
+		r, err := loadVisibleSecret(ctx, q, a, id, false)
 		if err != nil {
 			return err
-		}
-		if !a.tenantAdmin {
-			gwSecrets, err := gatewayMcpSecretSet(ctx, q, a.tenantID)
-			if err != nil {
-				return err
-			}
-			if !a.visibleWithGateway(r, gwSecrets) {
-				return errs.NotFound("secret")
-			}
 		}
 		out = newSecretView(r)
 		return nil
@@ -450,21 +466,9 @@ func (s *SecretService) Update(ctx context.Context, id string, in SecretInput) (
 	}
 	var out SecretView
 	err = s.withAccessTx(ctx, func(q *sqlc.Queries, tx pgx.Tx, a secretAccess) error {
-		cur, err := q.GetSecretForUpdate(ctx, sqlc.GetSecretForUpdateParams{TenantID: a.tenantID, ID: id})
-		if errors.Is(err, pgx.ErrNoRows) || (err == nil && !a.visible(cur)) {
-			return errs.NotFound("secret")
-		}
+		cur, err := loadVisibleSecret(ctx, q, a, id, true)
 		if err != nil {
 			return err
-		}
-		if !a.tenantAdmin {
-			gwSecrets, err := gatewayMcpSecretSet(ctx, q, a.tenantID)
-			if err != nil {
-				return err
-			}
-			if !a.visibleWithGateway(cur, gwSecrets) {
-				return errs.NotFound("secret")
-			}
 		}
 		if err := a.canWrite(cur.Scope, cur.ProjectID, cur.OwnerID); err != nil {
 			return err
@@ -600,21 +604,9 @@ func syncCapabilitySecret(ctx context.Context, q *sqlc.Queries, before, after sq
 
 func (s *SecretService) Delete(ctx context.Context, id string) error {
 	err := s.withAccess(ctx, func(q *sqlc.Queries, a secretAccess) error {
-		cur, err := q.GetSecretForUpdate(ctx, sqlc.GetSecretForUpdateParams{TenantID: a.tenantID, ID: id})
-		if errors.Is(err, pgx.ErrNoRows) || (err == nil && !a.visible(cur)) {
-			return errs.NotFound("secret")
-		}
+		cur, err := loadVisibleSecret(ctx, q, a, id, true)
 		if err != nil {
 			return err
-		}
-		if !a.tenantAdmin {
-			gwSecrets, err := gatewayMcpSecretSet(ctx, q, a.tenantID)
-			if err != nil {
-				return err
-			}
-			if !a.visibleWithGateway(cur, gwSecrets) {
-				return errs.NotFound("secret")
-			}
 		}
 		if err := a.canWrite(cur.Scope, cur.ProjectID, cur.OwnerID); err != nil {
 			return err

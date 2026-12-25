@@ -1,8 +1,6 @@
 package service
 
 import (
-	"crypto/sha256"
-	"encoding/base64"
 	"encoding/json"
 	"net/http"
 	"net/http/httptest"
@@ -16,10 +14,9 @@ import (
 
 func TestPKCES256Challenge(t *testing.T) {
 	t.Parallel()
+	// external: RFC 7636 Appendix B test vector
 	verifier := "dBjftJeZ4CVP-mB92K27uhbUJU1p1r_wW1gFWFOEjXk"
-	sum := sha256.Sum256([]byte(verifier))
-	want := base64.RawURLEncoding.EncodeToString(sum[:])
-	require.Equal(t, want, pkceS256Challenge(verifier))
+	require.Equal(t, "E9Melhoa2OwvFrEMTJguCHaoeK1t8URWbuGJSstw-cM", pkceS256Challenge(verifier))
 }
 
 func TestExchangeOAuthToken(t *testing.T) {

@@ -67,7 +67,7 @@ func TestMaskRequestBodySkipsHistoricalThinkingBlocks(t *testing.T) {
 			{"role":"user","content":"Reply to alice@corp.example"}
 		]
 	}`
-	masked, changed := MaskRequestBody(wire.Anthropic, []byte(req), sess)
+	masked, changed := MaskRequestBodyWithConfig(wire.Anthropic, []byte(req), sess, DefaultConfig())
 	if !changed {
 		t.Fatalf("expected request body to be masked")
 	}
@@ -285,7 +285,7 @@ func TestMaskRequestBodyFoldedKeys(t *testing.T) {
 	defer sess.Clear()
 
 	body := `{"model":"claude-5","MESSAGES":[{"role":"user","CONTENT":"Contact alice@fold.example now"}]}`
-	masked, changed := MaskRequestBody(wire.Anthropic, []byte(body), sess)
+	masked, changed := MaskRequestBodyWithConfig(wire.Anthropic, []byte(body), sess, DefaultConfig())
 	if !changed || strings.Contains(string(masked), "alice@fold.example") || !strings.Contains(string(masked), "__OG_PII_EMAIL_") {
 		t.Fatalf("folded keys bypassed PII masking: changed=%v out=%s", changed, masked)
 	}
@@ -322,7 +322,7 @@ func TestMaskRequestBodyUnicodeEscapedPIINoFalseNegative(t *testing.T) {
 		t.Run(tc.name, func(t *testing.T) {
 			sess := reg.NewSession("tnt_esc")
 			defer sess.Clear()
-			masked, changed := MaskRequestBody(wire.Anthropic, []byte(tc.body), sess)
+			masked, changed := MaskRequestBodyWithConfig(wire.Anthropic, []byte(tc.body), sess, DefaultConfig())
 			if !changed || strings.Contains(string(masked), tc.secret) || !strings.Contains(string(masked), tc.prefix) {
 				t.Fatalf("escaped PII bypassed prefilter: changed=%v out=%s", changed, masked)
 			}
@@ -339,12 +339,12 @@ func TestMaskRequestBodyConflictingTypeAliasesDeterministic(t *testing.T) {
 	responsesPayload := `{"model":"gpt-5","input":[{"type":"function_call","TYPE":"reasoning","Type":"message","arguments":"{\"email\":\"alice@corp.example\"}"},{"type":"function_call_output","call_id":"c1","output":[{"type":"input_text","text":"reply to alice@corp.example"}]}]}`
 	for i := range 100 {
 		sess := reg.NewSession("tnt_det")
-		maskedA, chgA := MaskRequestBody(wire.Anthropic, []byte(anthropicPayload), sess)
+		maskedA, chgA := MaskRequestBodyWithConfig(wire.Anthropic, []byte(anthropicPayload), sess, DefaultConfig())
 		if !chgA || strings.Contains(string(maskedA), "alice@corp.example") || strings.Contains(string(maskedA), "sk-1234567890abcdefghij1234") {
 			sess.Clear()
 			t.Fatalf("iteration %d: conflicting Anthropic type aliases bypassed PII masking: %s", i, maskedA)
 		}
-		maskedR, chgR := MaskRequestBody(wire.Responses, []byte(responsesPayload), sess)
+		maskedR, chgR := MaskRequestBodyWithConfig(wire.Responses, []byte(responsesPayload), sess, DefaultConfig())
 		if !chgR || strings.Contains(string(maskedR), "alice@corp.example") {
 			sess.Clear()
 			t.Fatalf("iteration %d: conflicting Responses type aliases or array output bypassed PII masking: %s", i, maskedR)

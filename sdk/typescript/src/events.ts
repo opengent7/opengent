@@ -39,15 +39,14 @@ export async function* streamEvents(
     signal?.addEventListener("abort", forwardAbort, { once: true });
     let shouldRetry = false;
     try {
-      let res: Response;
+      let res: Response | undefined;
       try {
         res = await client.session.send(new Request(url, { headers, signal: attemptAbort.signal }));
       } catch {
         if (signal?.aborted) return;
         shouldRetry = true;
-        res = undefined as never;
       }
-      if (!shouldRetry) {
+      if (!shouldRetry && res) {
         if (!res.ok || !res.body) {
           const err = await OpenGentApiError.fromResponse(res);
           if (res.status >= 400 && res.status < 500 && res.status !== 429) throw err;

@@ -112,14 +112,11 @@ type tryAdvisoryLockStore interface {
 
 func (s *ImageBuildService) SweepImageBuilds(ctx context.Context, now time.Time) error {
 	if ls, ok := s.store.(tryAdvisoryLockStore); ok {
-		acquired, err := ls.TryWithAdvisoryLock(ctx, imageBuildSweepAdvisoryKey, func() error {
+		_, err := ls.TryWithAdvisoryLock(ctx, imageBuildSweepAdvisoryKey, func() error {
 			return s.sweepImageBuildsLocked(ctx, now)
 		})
 		if err != nil {
 			return err
-		}
-		if !acquired {
-			return nil
 		}
 		return nil
 	}
@@ -263,6 +260,21 @@ func (s *ImageBuildService) reconcileImageTags(ctx context.Context) {
 		nextPreferTail = true
 	}
 
+	finishSpan := func(idx int) bool {
+		spans = slices.Delete(spans, idx, idx+1)
+		pickTail = !pickTail
+		if len(spans) == 0 {
+			if startedFromTop {
+				resetState()
+				return true
+			}
+			spans = []tagSpan{{}}
+			cycleTop = tagCursor{}
+			startedFromTop = true
+		}
+		return false
+	}
+
 	taggedSlots := make(map[imageTagSlot]imageTagWinner)
 	for range 4 {
 		if len(spans) == 0 {
@@ -301,16 +313,8 @@ func (s *ImageBuildService) reconcileImageTags(ctx context.Context) {
 		reachedEnd := limit < len(rows) || len(rows) < batchSize
 		window := rows[:limit]
 		if len(window) == 0 {
-			spans = slices.Delete(spans, idx, idx+1)
-			pickTail = !pickTail
-			if len(spans) == 0 {
-				if startedFromTop {
-					resetState()
-					return
-				}
-				spans = []tagSpan{{}}
-				cycleTop = tagCursor{}
-				startedFromTop = true
+			if finishSpan(idx) {
+				return
 			}
 			continue
 		}
@@ -331,16 +335,8 @@ func (s *ImageBuildService) reconcileImageTags(ctx context.Context) {
 			return
 		}
 		if reachedEnd {
-			spans = slices.Delete(spans, idx, idx+1)
-			pickTail = !pickTail
-			if len(spans) == 0 {
-				if startedFromTop {
-					resetState()
-					return
-				}
-				spans = []tagSpan{{}}
-				cycleTop = tagCursor{}
-				startedFromTop = true
+			if finishSpan(idx) {
+				return
 			}
 		}
 	}
@@ -1336,7 +1332,10 @@ func (r *BuildLogReader) Read(ctx context.Context, afterSeq int32, limit int) (B
 		}
 		img, err := service.loadImage(ctx, q, access, b.CustomImageID, false)
 		if err != nil {
-			return notFoundOr(err, "custom image build")
+			if errs.From(err).Code == errs.CodeNotFound {
+				return errs.NotFound("custom image build")
+			}
+			return err
 		}
 		filter, err := loadEventFilter(ctx, q, r.tenantID, r.identity.UserID, "tenant")
 		if err != nil {

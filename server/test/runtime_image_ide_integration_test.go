@@ -26,17 +26,27 @@ import (
 	"github.com/opengent7/opengent/server/internal/runtimeagent"
 )
 
-func TestRealRuntimeIDE(t *testing.T) {
+type realRuntimeFixture struct {
+	ctx      context.Context
+	prov     *docker.Provider
+	cli      *dockerclient.Client
+	spec     docker.Spec
+	name     string
+	platform tls.Certificate
+}
+
+func startRealRuntimeContainer(t *testing.T, skipMsg string) *realRuntimeFixture {
+	t.Helper()
 	image := os.Getenv("OPENGENT_TEST_RUNTIME_IMAGE")
 	if image == "" {
-		t.Skip("set OPENGENT_TEST_RUNTIME_IMAGE to run the real Runtime IDE test")
+		t.Skip(skipMsg)
 	}
 	ctx := context.Background()
 	prov, err := docker.New(docker.Options{ReadOnlyRootfs: true, StopGrace: 20 * time.Second, SubnetPool: testSubnetPool})
 	if err != nil {
 		t.Fatal(err)
 	}
-	defer func() { _ = prov.Close() }()
+	t.Cleanup(func() { _ = prov.Close() })
 	ca, _, _, err := pki.GenerateCA("Test Platform CA", clock.Real{})
 	if err != nil {
 		t.Fatal(err)
@@ -50,7 +60,7 @@ func TestRealRuntimeIDE(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	defer func() { _ = cli.Close() }()
+	t.Cleanup(func() { _ = cli.Close() })
 	name := "og-" + spec.InstanceID
 	t.Cleanup(func() {
 		_ = prov.Delete(ctx, spec.InstanceID, false)
@@ -63,23 +73,37 @@ func TestRealRuntimeIDE(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	dial := func(ctx context.Context, port uint32, cfg *tls.Config) (*tls.Conn, error) {
-		dctx, cancel := context.WithTimeout(ctx, 2*time.Second)
-		defer cancel()
-		raw, err := prov.Dial(dctx, spec.InstanceID, port)
-		if err != nil {
-			return nil, err
-		}
-		cfg.MinVersion, cfg.InsecureSkipVerify, cfg.Certificates = tls.VersionTLS13, true, []tls.Certificate{platform} //nolint:gosec // D-020
-		c := tls.Client(raw, cfg)
-		return c, c.HandshakeContext(ctx)
+	f := &realRuntimeFixture{ctx: ctx, prov: prov, cli: cli, spec: spec, name: name, platform: platform}
+	eventually(t, "runtime agent answering", func() bool { return statusOK(f.client(7444, 30*time.Second)) })
+	return f
+}
+
+func (f *realRuntimeFixture) dial(ctx context.Context, port uint32, cfg *tls.Config) (*tls.Conn, error) {
+	dctx, cancel := context.WithTimeout(ctx, 2*time.Second)
+	defer cancel()
+	raw, err := f.prov.Dial(dctx, f.spec.InstanceID, port)
+	if err != nil {
+		return nil, err
 	}
-	api := &http.Client{Timeout: 70 * time.Second, Transport: &http.Transport{
+	cfg.MinVersion, cfg.InsecureSkipVerify, cfg.Certificates = tls.VersionTLS13, true, []tls.Certificate{f.platform} //nolint:gosec // D-020
+	c := tls.Client(raw, cfg)
+	return c, c.HandshakeContext(ctx)
+}
+
+func (f *realRuntimeFixture) dialTLS(ctx context.Context, port uint32) (*tls.Conn, error) {
+	return f.dial(ctx, port, &tls.Config{}) //nolint:gosec // 见 dial
+}
+
+func (f *realRuntimeFixture) client(port uint32, timeout time.Duration) *http.Client {
+	return &http.Client{Timeout: timeout, Transport: &http.Transport{
 		DisableKeepAlives: true,
-		DialTLSContext:    func(ctx context.Context, _, _ string) (net.Conn, error) { return dial(ctx, 7444, &tls.Config{}) }, //nolint:gosec // 见 dial
+		DialTLSContext:    func(ctx context.Context, _, _ string) (net.Conn, error) { return f.dialTLS(ctx, port) },
 	}}
-	eventually(t, "runtime agent answering", func() bool { return statusOK(api) })
-	req, _ := http.NewRequest(http.MethodPut, "https://instance/v1/config", bytes.NewReader([]byte(`{"env":{},"files":[]}`)))
+}
+
+func (f *realRuntimeFixture) putConfig(t *testing.T, api *http.Client, body []byte) {
+	t.Helper()
+	req, _ := http.NewRequest(http.MethodPut, "https://instance/v1/config", bytes.NewReader(body))
 	resp, err := api.Do(req)
 	if err != nil {
 		t.Fatal(err)
@@ -88,6 +112,13 @@ func TestRealRuntimeIDE(t *testing.T) {
 	if resp.StatusCode != http.StatusOK && resp.StatusCode != http.StatusNoContent {
 		t.Fatalf("put config: %d", resp.StatusCode)
 	}
+}
+
+func TestRealRuntimeIDE(t *testing.T) {
+	f := startRealRuntimeContainer(t, "set OPENGENT_TEST_RUNTIME_IMAGE to run the real Runtime IDE test")
+	ctx, prov, spec, name, dial := f.ctx, f.prov, f.spec, f.name, f.dial
+	api := f.client(7444, 70*time.Second)
+	f.putConfig(t, api, []byte(`{"env":{},"files":[]}`))
 
 	startIDE := func() runtimeagent.IDEStatus {
 		t.Helper()

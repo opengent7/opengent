@@ -22,9 +22,18 @@ import (
 	"github.com/opengent7/opengent/server/internal/store/sqlc"
 )
 
-func TestTargetK8sCredential(t *testing.T) {
-	const token = "eyJhbGciOiJSUzI1NiJ9.secret-service-account-token-Wq7Z"
-	var allowAll atomic.Bool
+type fakeK8sAPIOpts struct {
+	allowSelf          func(authorizationv1.SelfSubjectAccessReview) bool
+	allowSubject       func(authorizationv1.SubjectAccessReview) bool
+	storageClassesJSON string
+}
+
+func newFakeK8sAPIServer(t *testing.T, token string, opts fakeK8sAPIOpts) (*httptest.Server, string) {
+	t.Helper()
+	storageClasses := opts.storageClassesJSON
+	if storageClasses == "" {
+		storageClasses = `{"kind":"StorageClassList","apiVersion":"storage.k8s.io/v1","items":[]}`
+	}
 	api := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if r.Header.Get("Authorization") != "Bearer "+token {
 			http.Error(w, "unauthorized", http.StatusUnauthorized)
@@ -37,20 +46,38 @@ func TestTargetK8sCredential(t *testing.T) {
 		case strings.HasSuffix(r.URL.Path, "/selfsubjectaccessreviews"):
 			var review authorizationv1.SelfSubjectAccessReview
 			_ = json.NewDecoder(r.Body).Decode(&review)
-			a := review.Spec.ResourceAttributes
-			review.Status.Allowed = allowAll.Load() || a.Resource != "daemonsets" || a.Verb != "create"
+			review.Status.Allowed = opts.allowSelf == nil || opts.allowSelf(review)
 			review.APIVersion, review.Kind = "authorization.k8s.io/v1", "SelfSubjectAccessReview"
 			_ = json.NewEncoder(w).Encode(review)
+		case opts.allowSubject != nil && strings.HasSuffix(r.URL.Path, "/subjectaccessreviews"):
+			var review authorizationv1.SubjectAccessReview
+			_ = json.NewDecoder(r.Body).Decode(&review)
+			review.Status.Allowed = opts.allowSubject(review)
+			review.APIVersion, review.Kind = "authorization.k8s.io/v1", "SubjectAccessReview"
+			_ = json.NewEncoder(w).Encode(review)
 		case strings.HasSuffix(r.URL.Path, "/storageclasses"):
-			_, _ = io.WriteString(w, `{"kind":"StorageClassList","apiVersion":"storage.k8s.io/v1","items":[{"metadata":{"name":"local-path"},"provisioner":"x"}]}`)
+			_, _ = io.WriteString(w, storageClasses)
 		case strings.HasSuffix(r.URL.Path, "/runtimeclasses"):
 			_, _ = io.WriteString(w, `{"kind":"RuntimeClassList","apiVersion":"node.k8s.io/v1","items":[]}`)
 		default:
 			http.NotFound(w, r)
 		}
 	}))
-	defer api.Close()
+	t.Cleanup(api.Close)
 	caPEM := string(pem.EncodeToMemory(&pem.Block{Type: "CERTIFICATE", Bytes: api.Certificate().Raw}))
+	return api, caPEM
+}
+
+func TestTargetK8sCredential(t *testing.T) {
+	const token = "eyJhbGciOiJSUzI1NiJ9.secret-service-account-token-Wq7Z"
+	var allowAll atomic.Bool
+	api, caPEM := newFakeK8sAPIServer(t, token, fakeK8sAPIOpts{
+		allowSelf: func(review authorizationv1.SelfSubjectAccessReview) bool {
+			a := review.Spec.ResourceAttributes
+			return allowAll.Load() || a.Resource != "daemonsets" || a.Verb != "create"
+		},
+		storageClassesJSON: `{"kind":"StorageClassList","apiVersion":"storage.k8s.io/v1","items":[{"metadata":{"name":"local-path"},"provisioner":"x"}]}`,
+	})
 
 	c, built := newNodeClientWith(t, func(cfg *config.Server) {
 		cfg.Mode = config.ModeProduction
@@ -142,37 +169,9 @@ func TestTargetK8sCredentialWarnings(t *testing.T) {
 	const token = "eyJhbGciOiJSUzI1NiJ9.warning-test-service-account-token"
 	var tunnelSecret atomic.Bool
 	tunnelSecret.Store(true)
-	api := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		if r.Header.Get("Authorization") != "Bearer "+token {
-			http.Error(w, "unauthorized", http.StatusUnauthorized)
-			return
-		}
-		w.Header().Set("Content-Type", "application/json")
-		switch {
-		case r.URL.Path == "/version":
-			_, _ = io.WriteString(w, `{"major":"1","minor":"31","gitVersion":"v1.31.2"}`)
-		case strings.HasSuffix(r.URL.Path, "/selfsubjectaccessreviews"):
-			var review authorizationv1.SelfSubjectAccessReview
-			_ = json.NewDecoder(r.Body).Decode(&review)
-			review.Status.Allowed = true
-			review.APIVersion, review.Kind = "authorization.k8s.io/v1", "SelfSubjectAccessReview"
-			_ = json.NewEncoder(w).Encode(review)
-		case strings.HasSuffix(r.URL.Path, "/subjectaccessreviews"):
-			var review authorizationv1.SubjectAccessReview
-			_ = json.NewDecoder(r.Body).Decode(&review)
-			review.Status.Allowed = tunnelSecret.Load()
-			review.APIVersion, review.Kind = "authorization.k8s.io/v1", "SubjectAccessReview"
-			_ = json.NewEncoder(w).Encode(review)
-		case strings.HasSuffix(r.URL.Path, "/storageclasses"):
-			_, _ = io.WriteString(w, `{"kind":"StorageClassList","apiVersion":"storage.k8s.io/v1","items":[]}`)
-		case strings.HasSuffix(r.URL.Path, "/runtimeclasses"):
-			_, _ = io.WriteString(w, `{"kind":"RuntimeClassList","apiVersion":"node.k8s.io/v1","items":[]}`)
-		default:
-			http.NotFound(w, r)
-		}
-	}))
-	defer api.Close()
-	caPEM := string(pem.EncodeToMemory(&pem.Block{Type: "CERTIFICATE", Bytes: api.Certificate().Raw}))
+	api, caPEM := newFakeK8sAPIServer(t, token, fakeK8sAPIOpts{
+		allowSubject: func(authorizationv1.SubjectAccessReview) bool { return tunnelSecret.Load() },
+	})
 
 	c, built := newNodeClientWith(t, func(cfg *config.Server) {
 		cfg.Secrets.MasterKey = "MDEyMzQ1Njc4OWFiY2RlZjAxMjM0NTY3ODlhYmNkZWY="

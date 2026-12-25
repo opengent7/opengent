@@ -59,6 +59,18 @@ export function parseDays(text: string): number[] | null {
     : null;
 }
 
+export function formatLifecycleValue(
+  key: LifecycleField,
+  value: unknown,
+  label: (key: "yes" | "no" | "never" | "off") => string,
+): string {
+  if (typeof value === "boolean") return label(value ? "yes" : "no");
+  if (Array.isArray(value)) return value.join(", ");
+  if (key === "idle_timeout_minutes" && value === 0) return label("never");
+  if (key === "snapshot_interval_hours" && value === 0) return label("off");
+  return String(value);
+}
+
 export function fieldError(
   field: (typeof LIFECYCLE_FIELDS)[number],
   value: unknown,

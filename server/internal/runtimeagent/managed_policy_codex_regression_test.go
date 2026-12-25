@@ -80,16 +80,6 @@ func TestManagedPolicyPreservesDisabledMCPsAndAvoidsDuplicateBearerPrefix(t *tes
 		t.Fatalf("gateway MCP header must reference ${%s}: %s", domain.MCPGatewayAuthEnv, string(rawTransport))
 	}
 
-	placeholder := "ogp_test_placeholder_0123456789"
-	envVal := "Bearer " + placeholder
-	expandedAuth := strings.ReplaceAll("${"+domain.MCPGatewayAuthEnv+"}", "${"+domain.MCPGatewayAuthEnv+"}", envVal)
-	if expandedAuth != "Bearer "+placeholder {
-		t.Fatalf("expanded Authorization = %q, want %q", expandedAuth, "Bearer "+placeholder)
-	}
-	if strings.HasPrefix(strings.TrimPrefix(expandedAuth, "Bearer "), "Bearer ") {
-		t.Fatalf("expanded Authorization still has duplicate Bearer prefix: %q", expandedAuth)
-	}
-
 	customPortReq := req
 	customPortReq.ModelBaseURL = "http://127.0.0.1:17447"
 	stdioWithCustomPortArg := domain.ManagedPolicyMCP{

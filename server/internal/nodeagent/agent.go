@@ -151,10 +151,6 @@ func NewEnsureGate(check func(context.Context) error) *EnsureGate { return &Ensu
 
 func (a *Agent) SetEgress(w *EgressWriter) { a.egress = w }
 
-func (a *Agent) SetEnsureGuard(guard func(context.Context) error) {
-	a.ensureGate = NewEnsureGate(guard)
-}
-
 func (a *Agent) SetEnsureGate(gate *EnsureGate) { a.ensureGate = gate }
 
 func (g *EnsureGate) Exclusive(run func() error) error {
@@ -511,20 +507,11 @@ func (a *Agent) HandleControl(sessionCtx context.Context, msg *tunnelv1.ControlM
 					}
 				}
 				if reconciled {
-					if replacedByToken {
-						if prev2, stale2, _, reason2 := a.ops.checkStop(instanceID, opID, expectedRunOpID, fenceSeq); prev2 != nil {
-							a.logger.Info("skipping duplicate stop operation on node", "operation_id", opID, "instance_id", instanceID)
-							a.reportOperation(ctx, instanceID, prev2)
-							return
-						} else if stale2 {
-							a.logger.Warn("rejecting stale stop operation after container replacement", "operation_id", opID, "instance_id", instanceID, "reason", reason2)
-							a.reportPreDispatchStopRejection(ctx, instanceID, opID, fenceSeq, provider.CodeStaleStop, reason2, requireDurableStopAck)
-							return
-						}
+					if replacedByToken && a.rejectDuplicateOrStaleStop(ctx, instanceID, opID, expectedRunOpID, fenceSeq, requireDurableStopAck, "rejecting stale stop operation after container replacement") {
+						return
 					}
 				} else {
-					a.logger.Warn("rejecting stale stop operation on node", "operation_id", opID, "instance_id", instanceID, "reason", reason)
-					a.reportPreDispatchStopRejection(ctx, instanceID, opID, fenceSeq, provider.CodeStaleStop, reason, requireDurableStopAck)
+					a.rejectStaleStop(ctx, instanceID, opID, fenceSeq, requireDurableStopAck, "rejecting stale stop operation on node", reason)
 					return
 				}
 			}
@@ -544,16 +531,9 @@ func (a *Agent) HandleControl(sessionCtx context.Context, msg *tunnelv1.ControlM
 				} else if st.RuntimeToken != "" {
 					preflightHasToken = true
 					if a.ops.hasRuntimeToken(instanceID) {
-						if a.ops.reconcileRuntimeToken(instanceID, st.RuntimeToken) {
-							if prev, stale, _, reason := a.ops.checkStop(instanceID, opID, expectedRunOpID, fenceSeq); prev != nil {
-								a.logger.Info("skipping duplicate stop operation on node", "operation_id", opID, "instance_id", instanceID)
-								a.reportOperation(ctx, instanceID, prev)
-								return
-							} else if stale {
-								a.logger.Warn("rejecting stale stop operation after container replacement", "operation_id", opID, "instance_id", instanceID, "reason", reason)
-								a.reportPreDispatchStopRejection(ctx, instanceID, opID, fenceSeq, provider.CodeStaleStop, reason, requireDurableStopAck)
-								return
-							}
+						if a.ops.reconcileRuntimeToken(instanceID, st.RuntimeToken) &&
+							a.rejectDuplicateOrStaleStop(ctx, instanceID, opID, expectedRunOpID, fenceSeq, requireDurableStopAck, "rejecting stale stop operation after container replacement") {
+							return
 						}
 					} else if requireDurableStopAck {
 						a.logger.Warn("protected stop cannot verify container identity: WAL has no recorded container ID for current ensure",
@@ -695,6 +675,25 @@ func (a *Agent) HandleControl(sessionCtx context.Context, msg *tunnelv1.ControlM
 		}
 		a.reportOperation(ctx, instanceID, res)
 	}()
+}
+
+func (a *Agent) rejectDuplicateOrStaleStop(ctx context.Context, instanceID, opID, expectedRunOpID string, fenceSeq uint64, requireDurableStopAck bool, staleMsg string) bool {
+	prev, stale, _, reason := a.ops.checkStop(instanceID, opID, expectedRunOpID, fenceSeq)
+	if prev != nil {
+		a.logger.Info("skipping duplicate stop operation on node", "operation_id", opID, "instance_id", instanceID)
+		a.reportOperation(ctx, instanceID, prev)
+		return true
+	}
+	if stale {
+		a.rejectStaleStop(ctx, instanceID, opID, fenceSeq, requireDurableStopAck, staleMsg, reason)
+		return true
+	}
+	return false
+}
+
+func (a *Agent) rejectStaleStop(ctx context.Context, instanceID, opID string, fenceSeq uint64, requireDurableStopAck bool, msg, reason string) {
+	a.logger.Warn(msg, "operation_id", opID, "instance_id", instanceID, "reason", reason)
+	a.reportPreDispatchStopRejection(ctx, instanceID, opID, fenceSeq, provider.CodeStaleStop, reason, requireDurableStopAck)
 }
 
 func (a *Agent) reportPreDispatchStopRejection(ctx context.Context, instanceID, opID string, fenceSeq uint64, code, msg string, requireDurableCache bool) {

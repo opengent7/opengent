@@ -18,10 +18,6 @@ const withdrawSuffix = k8s.WithdrawSuffix
 
 const statusTimeout = 10 * time.Second
 
-func (a *Agent) reportOperation(ctx context.Context, instanceID string, fenceSeq uint64, res *tunnelv1.OperationResult, requireDurableStopAck, crBackedStopped, wasPreempted, ambiguousStopErr bool) {
-	a.reportOperationWithRun(ctx, instanceID, "", fenceSeq, res, requireDurableStopAck, crBackedStopped, wasPreempted, ambiguousStopErr)
-}
-
 func (a *Agent) reportOperationWithRun(ctx context.Context, instanceID, expectedRunOpID string, fenceSeq uint64, res *tunnelv1.OperationResult, requireDurableStopAck, crBackedStopped, wasPreempted, ambiguousStopErr bool) {
 	a.reportOperationFull(ctx, instanceID, expectedRunOpID, fenceSeq, res, requireDurableStopAck, crBackedStopped, wasPreempted, ambiguousStopErr, false)
 }
@@ -337,10 +333,6 @@ func (a *Agent) maxTrackedResults() int {
 	return maxTrackedOperatorResults
 }
 
-func (a *Agent) promoteResultOrderLocked(instanceID string) {
-	_ = a.promoteResultOrderForLocked(instanceID, false)
-}
-
 func (a *Agent) promoteResultOrderForLocked(instanceID string, incomingDurable bool) bool {
 	capLimit := a.maxTrackedResults()
 	for i, id := range a.resultOrder {
@@ -410,10 +402,6 @@ func (a *Agent) putResultLocked(instanceID string, entry *trackedOperatorResult,
 	if setPending {
 		a.pendingResults[instanceID] = entry
 	}
-}
-
-func (a *Agent) recordResultForReplay(ctx context.Context, instanceID string, fenceSeq uint64, res *tunnelv1.OperationResult, persistBeforeSend, wasPreempted bool) (recorded, persisted bool, err error) {
-	return a.recordResultForReplayOpts(ctx, instanceID, fenceSeq, res, persistBeforeSend, wasPreempted, false, false)
 }
 
 func (a *Agent) recordResultForReplayOpts(ctx context.Context, instanceID string, fenceSeq uint64, res *tunnelv1.OperationResult, persistBeforeSend, wasPreempted, ambiguousStopErr, requireDurableStopAck bool) (recorded, persisted bool, err error) {

@@ -3,11 +3,12 @@ import userEvent from "@testing-library/user-event";
 import { afterEach, describe, expect, it, vi } from "vite-plus/test";
 
 import { api } from "~/api/client";
-import type { CatalogEntry, GatewayPreset, GatewayProvider } from "~/features/model-gateway/api";
+import type { CatalogEntry, GatewayPreset } from "~/features/model-gateway/api";
 import {
   type ProviderEditorDuplicate,
   ProviderEditorSheet,
 } from "~/features/model-gateway/components/ProviderEditorSheet";
+import { makeGatewayProvider } from "~/features/model-gateway/components/providerTestFixtures";
 import { renderWithQueryClient } from "~/test/render";
 
 afterEach(() => vi.restoreAllMocks());
@@ -75,38 +76,18 @@ const SAMPLE_PRESETS: GatewayPreset[] = [
   },
 ];
 
-const CREATED_PROVIDER: GatewayProvider = {
+const CREATED_PROVIDER = makeGatewayProvider({
   id: "mgw_preset",
-  plugin_key: "opengent",
-  conversion: "opengent",
-  provider_kind: "native",
-  plugin_version: "",
   name: "Volcengine Ark",
   upstream_provider: "openai_compatible",
-  upstream_base_url: "",
   base_api: "chat",
   chat_base_url: "https://ark.cn-beijing.volces.com/api/coding/v3",
   responses_base_url: "https://ark.cn-beijing.volces.com/api/coding/v3",
   anthropic_base_url: "https://ark.cn-beijing.volces.com/api/coding",
-  backend_version: "",
-  inference_base_url: "",
-  inference_key_last4: "",
-  management_base_url: "",
-  management_key_last4: "",
-  external_scope_ref: "",
-  management_scope: "none",
-  management_identity: "",
-  management_result: "",
-  status: "active",
-  allowed_project_ids: [],
-  model_sync: "off",
   fetch_models: false,
-  auto_disable_missing: false,
-  disable_on_empty_list: false,
-  notify_email: false,
   created_at: "2026-12-05T10:00:00Z",
   updated_at: "2026-12-05T10:00:00Z",
-};
+});
 
 function makeDuplicate(
   over: Partial<ProviderEditorDuplicate> & Pick<ProviderEditorDuplicate, "name">,

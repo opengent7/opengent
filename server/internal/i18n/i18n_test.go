@@ -1,7 +1,6 @@
 package i18n
 
 import (
-	"maps"
 	"slices"
 	"testing"
 
@@ -55,7 +54,6 @@ func TestEveryErrorCodeIsTranslated(t *testing.T) {
 			t.Errorf("missing translation for error code %s", c)
 		}
 	}
-	_ = maps.Keys(have)
 }
 
 func TestTranslate(t *testing.T) {

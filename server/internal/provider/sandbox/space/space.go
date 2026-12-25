@@ -4,7 +4,6 @@ import (
 	"context"
 	"errors"
 	"fmt"
-	"maps"
 	"net/http"
 	"net/netip"
 	"time"
@@ -92,12 +91,7 @@ func (d *Driver) Capabilities() provider.Capabilities {
 }
 
 func (d *Driver) MaxRunFor(t sandbox.Target) time.Duration {
-	if v := t.Options[OptionSessionCap]; v != "" {
-		if c, err := domain.ParseSandboxSessionCap(v); err == nil {
-			return c
-		}
-	}
-	return 0
+	return e2bwire.SessionCap(t)
 }
 
 func (d *Driver) Check(ctx context.Context, t sandbox.Target) provider.SandboxCheck {
@@ -109,49 +103,20 @@ func (d *Driver) Ensure(ctx context.Context, t sandbox.Target, r provider.Ensure
 }
 
 func (d *Driver) EnsureWithToken(ctx context.Context, t sandbox.Target, r provider.EnsureRequest, token string) error {
-	w := d.wire()
-	s, err := w.FindInstance(ctx, t, r.Instance)
-	if err != nil {
-		return err
-	}
-	addrs := sandbox.PlatformAddrs(r.Env, d.Allow)
-	var sess e2bwire.Session
-	var eg e2bwire.PlatformEgress
-	env := r.Env
-	if s != nil {
-		sess, err = w.ResumeSession(ctx, t, s, r, TemplateName)
-		if err != nil {
-			return err
-		}
-		var egErr error
-		eg, egErr = w.PlatformEgress(ctx, addrs)
-		if egErr != nil {
-			env = maps.Clone(r.Env)
-			if env == nil {
-				env = map[string]string{}
+	return d.wire().EnsureWithToken(ctx, t, r, token, e2bwire.EnsureSpec{
+		Allow:        d.Allow,
+		StartScript:  startScript,
+		TemplateName: TemplateName,
+		BeforeCreate: func(r provider.EnsureRequest) error {
+			if r.RegistryAuth.Robot() {
+				return sandbox.ImagePrepareError(errors.New("space: private registry credentials are not supported; use a public Docker Hub image or pre-registered AWS ECR repository"))
 			}
-			env[e2bwire.KeepPinsEnv] = "1"
-		}
-	} else {
-		if !r.AllowCreateData {
-			return fmt.Errorf("space: %w (%s)", ErrSandboxMissing, r.Instance.ID)
-		}
-		if r.RegistryAuth.Robot() {
-			return sandbox.ImagePrepareError(errors.New("space: private registry credentials are not supported; use a public Docker Hub image or pre-registered AWS ECR repository"))
-		}
-		if eg, err = w.PlatformEgress(ctx, addrs); err != nil {
-			return err
-		}
-		tpl, err := d.template(ctx, t, r.Image, r.Resources)
-		if err != nil {
-			return sandbox.ImagePrepareError(err)
-		}
-		sess, err = w.Create(ctx, t, w.CreateBody(tpl, r, eg.Allow, nil))
-		if err != nil {
-			return err
-		}
-	}
-	return w.StartRuntime(ctx, t, r.Instance, sess, startScript, env, eg.Pins, token)
+			return nil
+		},
+		PrepareTemplate: func(ctx context.Context, t sandbox.Target, r provider.EnsureRequest) (string, error) {
+			return d.template(ctx, t, r.Image, r.Resources)
+		},
+	})
 }
 
 func (d *Driver) DeliverToken(ctx context.Context, t sandbox.Target, inst provider.Instance, token string) error {

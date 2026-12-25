@@ -5,17 +5,10 @@ import { useTranslation } from "react-i18next";
 import { api } from "~/api/client";
 import { ConfirmDialog } from "~/components/ConfirmDialog";
 import { ErrorAlert } from "~/components/ErrorAlert";
-import { Button } from "~/components/ui/button";
-import {
-  Dialog,
-  DialogContent,
-  DialogFooter,
-  DialogHeader,
-  DialogTitle,
-} from "~/components/ui/dialog";
+import { FormDialogFooter } from "~/components/FormDialogFooter";
+import { Dialog, DialogContent, DialogHeader, DialogTitle } from "~/components/ui/dialog";
 import { Field, FieldDescription, FieldGroup, FieldLabel } from "~/components/ui/field";
 import { Input } from "~/components/ui/input";
-import { Spinner } from "~/components/ui/spinner";
 import { ToggleGroup, ToggleGroupItem } from "~/components/ui/toggle-group";
 import { capKeys } from "~/features/capabilities/api";
 import { CAPABILITY_DESCRIPTION_MAX, CAPABILITY_NAME_RE } from "~/features/capabilities/limits";
@@ -135,21 +128,17 @@ export function PluginDialog({ tenant, initial, onClose, onCreated }: PluginDial
             </>
           )}
         </FieldGroup>
-        <DialogFooter>
-          <Button variant="outline" disabled={save.isPending} onClick={guard.requestClose}>
-            {t("common:actions.cancel")}
-          </Button>
-          <Button
-            disabled={!valid || save.isPending}
-            onClick={() => {
-              setError(null);
-              save.mutate(undefined, { onError: setError });
-            }}
-          >
-            {save.isPending ? <Spinner data-icon="inline-start" /> : null}
-            {initial ? t("common:actions.save") : t("common:actions.create")}
-          </Button>
-        </DialogFooter>
+        <FormDialogFooter
+          cancelLabel={t("common:actions.cancel")}
+          submitLabel={initial ? t("common:actions.save") : t("common:actions.create")}
+          onCancel={guard.requestClose}
+          onSubmit={() => {
+            setError(null);
+            save.mutate(undefined, { onError: setError });
+          }}
+          disabled={!valid}
+          saving={save.isPending}
+        />
       </DialogContent>
       <ConfirmDialog {...guard.confirmProps} />
     </Dialog>

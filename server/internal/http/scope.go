@@ -4,7 +4,6 @@ import (
 	"context"
 	"errors"
 	"log/slog"
-	"strings"
 	"time"
 
 	"github.com/gin-gonic/gin"
@@ -106,16 +105,16 @@ func auditWrites(rec FailureRecorder, logger *slog.Logger, ops map[string]operat
 					return resp, err
 				}
 				params := map[string]any{"code": e.Code}
-				resourceID := c.Param(op.resourceParam)
-				if resourceID == "" && op.resourceType == "user" && strings.HasPrefix(c.FullPath(), BaseURL+"/me") {
-					if id, ok := auth.FromContext(ctx); ok {
-						resourceID = id.UserID
-					}
+				userID := ""
+				if id, ok := auth.FromContext(ctx); ok {
+					userID = id.UserID
 				}
 				sc, resolved := tenant.FromContext(ctx)
-				if resolved && op.resourceParam == "tenant" {
-					resourceID = sc.TenantID
+				tenantID := ""
+				if resolved {
+					tenantID = sc.TenantID
 				}
+				resourceID := auditResourceID(c, op, userID, tenantID)
 				if !resolved && op.tenant != tenantNone {
 					params["requested_tenant"] = requestedTenant(c, op)
 				}

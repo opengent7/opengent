@@ -1033,3 +1033,47 @@ func TestVercelEphemeralDescriptorAndFailClosedTmpfs(t *testing.T) {
 	require.NoError(t, err)
 	assert.True(t, absent)
 }
+
+type captureCmdTransport struct {
+	base   http.RoundTripper
+	mu     sync.Mutex
+	bodies []string
+}
+
+func (c *captureCmdTransport) RoundTrip(r *http.Request) (*http.Response, error) {
+	if r.Method == http.MethodPost && strings.HasSuffix(r.URL.Path, "/cmd") && r.Body != nil {
+		raw, err := io.ReadAll(r.Body)
+		if err != nil {
+			return nil, err
+		}
+		r.Body = io.NopCloser(bytes.NewReader(raw))
+		c.mu.Lock()
+		c.bodies = append(c.bodies, string(raw))
+		c.mu.Unlock()
+	}
+	return c.base.RoundTrip(r)
+}
+
+func TestEnsureWithNilEnvOmitsEnvField(t *testing.T) {
+	x := setup(t)
+	capRT := &captureCmdTransport{base: http.DefaultTransport}
+	x.d.HTTP = &http.Client{Transport: capRT}
+
+	req := x.req("ins_nilenv", "ogi_nilenv")
+	req.Env = nil
+	require.NoError(t, x.d.Ensure(context.Background(), x.target, req))
+
+	var initBodies []string
+	capRT.mu.Lock()
+	for _, b := range capRT.bodies {
+		if strings.Contains(b, "vercel-init") {
+			initBodies = append(initBodies, b)
+		}
+	}
+	capRT.mu.Unlock()
+	require.Len(t, initBodies, 1)
+	var decoded map[string]any
+	require.NoError(t, json.Unmarshal([]byte(initBodies[0]), &decoded))
+	_, hasEnv := decoded["env"]
+	assert.False(t, hasEnv, "startInit must omit env when nil instead of sending \"env\":null: %s", initBodies[0])
+}

@@ -6,8 +6,6 @@ import (
 	"context"
 	"encoding/json"
 	"io"
-	"log/slog"
-	"net"
 	"net/http"
 	"net/http/httptest"
 	"os"
@@ -21,18 +19,14 @@ import (
 	"github.com/jackc/pgx/v5/pgtype"
 	"github.com/stretchr/testify/require"
 
-	"github.com/opengent7/opengent/server/internal/app"
 	"github.com/opengent7/opengent/server/internal/config"
 	"github.com/opengent7/opengent/server/internal/domain"
 	"github.com/opengent7/opengent/server/internal/eval"
 	"github.com/opengent7/opengent/server/internal/oginit"
-	"github.com/opengent7/opengent/server/internal/pkg/clock"
 	"github.com/opengent7/opengent/server/internal/pkg/ids"
 	"github.com/opengent7/opengent/server/internal/runtimeagent"
-	"github.com/opengent7/opengent/server/internal/service"
 	"github.com/opengent7/opengent/server/internal/store"
 	"github.com/opengent7/opengent/server/internal/store/sqlc"
-	"github.com/opengent7/opengent/server/internal/tunnel"
 )
 
 func TestEvalItems1_4_3_2EndToEnd(t *testing.T) {
@@ -135,25 +129,10 @@ func TestEvalItems1_4_3_2EndToEnd(t *testing.T) {
 	syncGatewayProviderSecretBindingsForTest(t, w.tenantA, gwProvID)
 
 	credAddr := freeLocalAddr(t)
-	gcfg := &config.Gateway{
-		Tunnel:  config.Tunnel{CredentialListenAddr: credAddr, ServerName: "localhost", NodeCertTTL: time.Hour},
-		Secrets: config.Secrets{MasterKey: masterKey},
-		ModelGateway: config.ModelGateway{
-			Enabled: true, MaxRequestBytes: 1 << 20, RequestReadTimeout: time.Minute,
-			MaxAttempts: 1, AffinityTTL: time.Hour, PublicURL: vkPublicURL,
-		},
-	}
-	discard := slog.New(slog.DiscardHandler)
-	stopCred, _, err := app.ServeCredentials(gcfg, db, lp.built.CA, clock.Real{}, discard)
-	require.NoError(t, err)
-	t.Cleanup(stopCred)
-	eventually(t, "arm credential proxy listening", func() bool {
-		conn, derr := net.Dial("tcp", credAddr)
-		if derr == nil {
-			_ = conn.Close()
-		}
-		return derr == nil
-	})
+	startTestCredentialProxy(t, credAddr, lp.built.CA, config.ModelGateway{
+		Enabled: true, MaxRequestBytes: 1 << 20, RequestReadTimeout: time.Minute,
+		MaxAttempts: 1, AffinityTTL: time.Hour, PublicURL: vkPublicURL,
+	}, discard)
 
 	seedRepo := t.TempDir()
 	runGit := func(args ...string) string {
@@ -261,25 +240,10 @@ func TestEvalItems1_4_3_2EndToEnd(t *testing.T) {
 		}
 	}
 	require.NotEmpty(t, pushedSlugs, "Arm A trial sandbox must receive ModelProviders in PUT /v1/config")
-	require.True(t, containsStr(pushedSlugs, "arm-model-a"), "Arm A sandbox must receive arm-model-a; got %v", pushedSlugs)
-	require.False(t, containsStr(pushedSlugs, "arm-model-b"), "Arm A sandbox must NOT receive Arm B model arm-model-b; got %v", pushedSlugs)
+	require.Contains(t, pushedSlugs, "arm-model-a", "Arm A sandbox must receive arm-model-a; got %v", pushedSlugs)
+	require.NotContains(t, pushedSlugs, "arm-model-b", "Arm A sandbox must NOT receive Arm B model arm-model-b; got %v", pushedSlugs)
 
-	install := service.InstallInfo{
-		EnrollAddr:    lp.enrollAddr,
-		ServerName:    "localhost",
-		CAFingerprint: tunnel.CertificateFingerprint(lp.built.CA.Certificate()),
-	}
-	env, err := service.NewInstanceTunnelService(db, clock.Real{}, install, discard).
-		BootstrapEnv(ctx, sqlc.AgentInstance{ID: evalInstID, TenantID: w.tenantA}, false)
-	require.NoError(t, err)
-	identity, err := runtimeagent.LoadOrEnrollIdentity(ctx, runtimeagent.IdentityConfig{
-		InstanceID: evalInstID, EnrollAddr: lp.enrollAddr, ServerName: "localhost",
-		CAFingerprint: install.CAFingerprint, Token: env[service.EnvTunnelToken],
-		Dir: filepath.Join(t.TempDir(), "arm-id"), Version: "test", Logger: discard,
-	})
-	require.NoError(t, err)
-	credClient, err := identity.CredentialClient("localhost", "")
-	require.NoError(t, err)
+	credClient := enrollTestInstanceClient(t, lp, w.tenantA, evalInstID, 0)
 
 	badReq, _ := http.NewRequest(http.MethodPost, "https://"+credAddr+"/m/chat/v1/chat/completions",
 		strings.NewReader(`{"model":"arm-model-b","stream":false,"messages":[{"role":"user","content":"cross-arm"}]}`))
@@ -500,13 +464,4 @@ func TestEvalItems1_4_3_2EndToEnd(t *testing.T) {
 	require.Equal(t, "restore", grant.Scope)
 	require.True(t, grant.ReadOnly)
 	require.Equal(t, "restore", opType)
-}
-
-func containsStr(ss []string, want string) bool {
-	for _, s := range ss {
-		if s == want {
-			return true
-		}
-	}
-	return false
 }

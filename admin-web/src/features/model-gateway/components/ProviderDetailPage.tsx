@@ -203,6 +203,20 @@ function ProviderInfo({ tenant, provider: p }: ProviderInfoProps) {
       : p.allowed_project_ids
           .map((id) => projects.data?.find((x) => x.id === id)?.name ?? id)
           .join(t("modelGateway:listSeparator"));
+  const protoUrlRows: readonly [string, string, string | undefined][] = [
+    ["chat", t("modelGateway:providerEditor.chatUrlLabel"), p.chat_base_url],
+    ["responses", t("modelGateway:providerEditor.responsesUrlLabel"), p.responses_base_url],
+    ["anthropic", t("modelGateway:providerEditor.anthropicUrlLabel"), p.anthropic_base_url],
+    ["gemini", t("modelGateway:providerEditor.geminiUrlLabel"), p.gemini_base_url],
+  ];
+  const configuredProtoUrlRows: [string, ReactNode][] = protoUrlRows
+    .filter((entry): entry is [string, string, string] => Boolean(entry[2]))
+    .map(([key, label, url]) => [
+      label,
+      <span key={key} className="font-mono break-all">
+        {url}
+      </span>,
+    ]);
   const rows: [string, ReactNode][] =
     p.provider_kind === "native"
       ? [
@@ -210,50 +224,8 @@ function ProviderInfo({ tenant, provider: p }: ProviderInfoProps) {
             t("modelGateway:providers.fields.upstream"),
             p.upstream_provider ? t(`modelGateway:upstreams.${p.upstream_provider}`) : "—",
           ],
-          ...(p.chat_base_url
-            ? ([
-                [
-                  t("modelGateway:providerEditor.chatUrlLabel"),
-                  <span key="chat" className="font-mono break-all">
-                    {p.chat_base_url}
-                  </span>,
-                ],
-              ] satisfies [string, ReactNode][])
-            : []),
-          ...(p.responses_base_url
-            ? ([
-                [
-                  t("modelGateway:providerEditor.responsesUrlLabel"),
-                  <span key="resp" className="font-mono break-all">
-                    {p.responses_base_url}
-                  </span>,
-                ],
-              ] satisfies [string, ReactNode][])
-            : []),
-          ...(p.anthropic_base_url
-            ? ([
-                [
-                  t("modelGateway:providerEditor.anthropicUrlLabel"),
-                  <span key="anth" className="font-mono break-all">
-                    {p.anthropic_base_url}
-                  </span>,
-                ],
-              ] satisfies [string, ReactNode][])
-            : []),
-          ...(p.gemini_base_url
-            ? ([
-                [
-                  t("modelGateway:providerEditor.geminiUrlLabel"),
-                  <span key="gemini" className="font-mono break-all">
-                    {p.gemini_base_url}
-                  </span>,
-                ],
-              ] satisfies [string, ReactNode][])
-            : []),
-          ...(!p.chat_base_url &&
-          !p.responses_base_url &&
-          !p.anthropic_base_url &&
-          !p.gemini_base_url
+          ...configuredProtoUrlRows,
+          ...(configuredProtoUrlRows.length === 0
             ? ([
                 [
                   t("modelGateway:providers.fields.upstreamUrl"),

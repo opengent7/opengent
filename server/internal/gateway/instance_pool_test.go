@@ -157,8 +157,6 @@ func TestInstanceProxyTLS13ResumptionAndGenerationIsolation(t *testing.T) {
 	}
 	hsMu.Unlock()
 
-	proxy.InvalidateInstance(route.InstanceID)
-
 	t.Run("mid_handshake_client_cert_rotation_aborts_stale_dial", func(t *testing.T) {
 		blockedStreams := &genTestStreams{
 			addr:    ln.Addr().String(),
@@ -196,31 +194,6 @@ func TestInstanceProxyTLS13ResumptionAndGenerationIsolation(t *testing.T) {
 			t.Fatalf("expected errTransportGenerationInvalidated on mid-flight cert rotation, got %v", dialErr)
 		}
 	})
-	doReq()
-	hsMu.Lock()
-	if len(resumed) != 6 || resumed[5] {
-		hsMu.Unlock()
-		t.Fatalf("expected DidResume=false after InvalidateInstance, got %v", resumed)
-	}
-	hsMu.Unlock()
-
-	streams.blockCh = make(chan struct{})
-	streams.enterCh = make(chan struct{})
-	streams.blockRun.Store(true)
-	errCh := make(chan error, 1)
-	go func() {
-		req := httptest.NewRequest(http.MethodGet, "https://ins_01m905xemfyzgvfw5b4q8gkjhz/slow", nil)
-		req = req.WithContext(context.WithValue(req.Context(), routeKey{}, route))
-		_, rerr := proxy.roundTrip(req)
-		errCh <- rerr
-	}()
-	<-streams.enterCh
-	proxy.InvalidateInstance(route.InstanceID)
-	close(streams.blockCh)
-	if rerr := <-errCh; !errors.Is(rerr, errTransportGenerationInvalidated) {
-		t.Fatalf("expected errTransportGenerationInvalidated for invalidated in-flight dial, got %v", rerr)
-	}
-
 	streams.gen.Store("gen-3")
 	streams.blockCh = make(chan struct{})
 	streams.enterCh = make(chan struct{})
@@ -330,9 +303,5 @@ func TestInstanceTransportPoolsBoundToRun(t *testing.T) {
 	}
 	if proxy.poolFor(route) != old || proxy.poolFor(current) != fresh || fresh.invalidated.Load() {
 		t.Fatal("a late request with the prior generation evicted the current connection pool")
-	}
-	proxy.InvalidateInstance(route.InstanceID)
-	if !old.invalidated.Load() || !fresh.invalidated.Load() {
-		t.Fatal("instance invalidation missed one of the runtime generations")
 	}
 }

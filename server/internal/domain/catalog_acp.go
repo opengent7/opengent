@@ -285,30 +285,6 @@ type AgentVersionRef struct {
 	Channel string
 }
 
-func EffectiveAgentVersion(versions []AgentVersionRef, pinnedID string) string {
-	if pinnedID != "" {
-		for _, v := range versions {
-			if v.ID == pinnedID {
-				if v.Status == AgentVersionPublished {
-					return v.Version
-				}
-				return ""
-			}
-		}
-		return ""
-	}
-	var best string
-	for _, v := range versions {
-		if v.Status != AgentVersionPublished || v.Channel != "stable" {
-			continue
-		}
-		if best == "" || CompareAgentVersionStringsDesc(v.Version, best) < 0 {
-			best = v.Version
-		}
-	}
-	return best
-}
-
 func TenantAgentEnabled(kind string, configured, enabled bool) bool {
 	if kind != AgentKindACP {
 		return true

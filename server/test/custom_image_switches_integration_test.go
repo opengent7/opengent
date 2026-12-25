@@ -128,8 +128,8 @@ func TestImageSwitchesPolicyAndSettings(t *testing.T) {
 	require.Equal(t, "never", r.str("verification_mode"), "the saved tenant value is kept")
 	require.Equal(t, map[string]any{"verification_mode": "first_build_per_revision", "blocked_runtime_action": "fallback", "blocked_runtime_grace_hours": float64(24)}, r.body["effective_switches"])
 
-	f2exec(t, `UPDATE tenants SET image_policy = image_policy || '{"verification_mode":"sampled","future_switch":{"x":1},"revision_rollout":"canary"}'::jsonb WHERE id = $1`, w.tenantA)
-	f2exec(t, `UPDATE platform_settings SET image_build = image_build || '{"super_admin_tenant_image_access":"deny_all","future":1,"node_image_gc":{"max_cache_gib":30}}'::jsonb WHERE id = 'default'`)
+	execSQL(t, store.Scope{Platform: true}, `UPDATE tenants SET image_policy = image_policy || '{"verification_mode":"sampled","future_switch":{"x":1},"revision_rollout":"canary"}'::jsonb WHERE id = $1`, w.tenantA)
+	execSQL(t, store.Scope{Platform: true}, `UPDATE platform_settings SET image_build = image_build || '{"super_admin_tenant_image_access":"deny_all","future":1,"node_image_gc":{"max_cache_gib":30}}'::jsonb WHERE id = 'default'`)
 	r = c.do(http.MethodGet, policyPath, nil, bearer(w.adminA))
 	expect(t, r, http.StatusOK, "")
 	require.Equal(t, "first_build_per_revision", r.str("verification_mode"))
@@ -190,14 +190,6 @@ func TestImageSwitchesPolicyAndSettings(t *testing.T) {
 	expect(t, c.do(http.MethodPatch, "/custom-images/"+image, map[string]any{"name": "by super"}, bearer(w.super), hA), http.StatusOK, "")
 }
 
-func f2exec(t *testing.T, sql string, args ...any) {
-	t.Helper()
-	require.NoError(t, db.WithScopeTx(context.Background(), store.Scope{Platform: true}, func(_ *sqlc.Queries, tx pgx.Tx) error {
-		_, err := tx.Exec(context.Background(), sql, args...)
-		return err
-	}))
-}
-
 func f2count(t *testing.T, sql string, args ...any) int {
 	t.Helper()
 	var n int
@@ -215,7 +207,7 @@ func TestImageSwitchesSpecAndApproval(t *testing.T) {
 	useDefaultRuntime(t, c, w.super, fakeDigestImage())
 	policyPath := "/tenants/" + w.slugA + "/image-policy"
 	t.Cleanup(func() {
-		f2exec(t, `UPDATE custom_image_builds SET status = 'cancelled', finished_at = now() WHERE tenant_id = $1 AND status = 'queued'`, w.tenantA)
+		execSQL(t, store.Scope{Platform: true}, `UPDATE custom_image_builds SET status = 'cancelled', finished_at = now() WHERE tenant_id = $1 AND status = 'queued'`, w.tenantA)
 	})
 
 	secretSpec := map[string]any{
@@ -333,8 +325,8 @@ func TestImageSwitchesVerification(t *testing.T) {
 	require.Equal(t, domain.BuildVerifying, r.str("status"), "first build of the revision under the tightened floor: %v", r.body)
 	require.Equal(t, domain.VerificationRunning, r.str("verification_status"))
 
-	f2exec(t, `UPDATE runtime_verifications SET status = 'passed', finished_at = now() WHERE id = $1`, r.str("verification_id"))
-	f2exec(t, `UPDATE custom_image_builds SET status = 'succeeded', verification_status = 'passed' WHERE id = $1`, r.str("id"))
+	execSQL(t, store.Scope{Platform: true}, `UPDATE runtime_verifications SET status = 'passed', finished_at = now() WHERE id = $1`, r.str("verification_id"))
+	execSQL(t, store.Scope{Platform: true}, `UPDATE custom_image_builds SET status = 'succeeded', verification_status = 'passed' WHERE id = $1`, r.str("id"))
 	expect(t, c.do(http.MethodPut, policyPath, imagePolicyBody(map[string]any{"verification_mode": "first_build_per_revision"}), bearer(w.adminA)), http.StatusOK, "")
 	r = build(w.memberA, proj)
 	require.Equal(t, domain.BuildSucceeded, r.str("status"))

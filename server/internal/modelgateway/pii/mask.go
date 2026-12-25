@@ -247,93 +247,6 @@ func scanRawBodyPIICandidates(b []byte) bool {
 	return false
 }
 
-func replaceAllMatches(s string, re *regexp.Regexp, kind string, sess *Session, valid func(string) bool) (string, bool) {
-	locs := re.FindAllStringIndex(s, -1)
-	if len(locs) == 0 {
-		return s, false
-	}
-	var b strings.Builder
-	last := 0
-	changed := false
-	for _, loc := range locs {
-		m := s[loc[0]:loc[1]]
-		if containsIssuedPlaceholder(m, sess) {
-			continue
-		}
-		if valid != nil && !valid(m) {
-			continue
-		}
-		tok := sess.placeholder(kind, m)
-		if tok == m {
-			continue
-		}
-		if !changed {
-			b.Grow(len(s) + 32)
-			changed = true
-		}
-		b.WriteString(s[last:loc[0]])
-		b.WriteString(tok)
-		last = loc[1]
-	}
-	if !changed {
-		return s, false
-	}
-	b.WriteString(s[last:])
-	return b.String(), true
-}
-
-func replaceCardMatches(s string, sess *Session) (string, bool) {
-	locs := reCard.FindAllStringIndex(s, -1)
-	if len(locs) == 0 {
-		return s, false
-	}
-	var b strings.Builder
-	last := 0
-	changed := false
-	for _, loc := range locs {
-		m := s[loc[0]:loc[1]]
-		if containsIssuedPlaceholder(m, sess) {
-			continue
-		}
-		var rep string
-		matched := false
-		if validCard(m) {
-			if tok := sess.placeholder("CARD", m); tok != m {
-				rep = tok
-				matched = true
-			}
-		} else {
-			for i := len(m) - 1; i > 0; i-- {
-				if m[i] != ' ' && m[i] != '-' {
-					continue
-				}
-				if validCard(m[:i]) {
-					if tok := sess.placeholder("CARD", m[:i]); tok != m[:i] {
-						rep = tok + m[i:]
-						matched = true
-					}
-					break
-				}
-			}
-		}
-		if !matched {
-			continue
-		}
-		if !changed {
-			b.Grow(len(s) + 32)
-			changed = true
-		}
-		b.WriteString(s[last:loc[0]])
-		b.WriteString(rep)
-		last = loc[1]
-	}
-	if !changed {
-		return s, false
-	}
-	b.WriteString(s[last:])
-	return b.String(), true
-}
-
 func MaskText(s string, sess *Session) (string, bool) {
 	if sess == nil || s == "" {
 		return s, false
@@ -347,37 +260,37 @@ func MaskText(s string, sess *Session) (string, bool) {
 	}
 	changed := false
 	if hints&hintEmail != 0 {
-		if ns, c := replaceAllMatches(s, reEmail, "EMAIL", sess, nil); c {
+		if ns, n := replaceAllMatchesFiltered(s, reEmail, "EMAIL", sess, Config{}, nil); n > 0 {
 			s = ns
 			changed = true
 		}
 	}
 	if hints&hintSecret != 0 {
-		if ns, c := replaceAllMatches(s, reSecret, "SECRET", sess, nil); c {
+		if ns, n := replaceAllMatchesFiltered(s, reSecret, "SECRET", sess, Config{}, nil); n > 0 {
 			s = ns
 			changed = true
 		}
 	}
 	if hints&hintCNID != 0 {
-		if ns, c := replaceAllMatches(s, reCNID, "CN_ID", sess, validCNID); c {
+		if ns, n := replaceAllMatchesFiltered(s, reCNID, "CN_ID", sess, Config{}, validCNID); n > 0 {
 			s = ns
 			changed = true
 		}
 	}
 	if hints&hintSSN != 0 {
-		if ns, c := replaceAllMatches(s, reSSN, "SSN", sess, validSSN); c {
+		if ns, n := replaceAllMatchesFiltered(s, reSSN, "SSN", sess, Config{}, validSSN); n > 0 {
 			s = ns
 			changed = true
 		}
 	}
 	if hints&hintCard != 0 {
-		if ns, c := replaceCardMatches(s, sess); c {
+		if ns, n := replaceCardMatchesFiltered(s, sess, Config{}); n > 0 {
 			s = ns
 			changed = true
 		}
 	}
 	if hints&hintPhone != 0 {
-		if ns, c := replaceAllMatches(s, reCNPhone, "CN_PHONE", sess, nil); c {
+		if ns, n := replaceAllMatchesFiltered(s, reCNPhone, "CN_PHONE", sess, Config{}, nil); n > 0 {
 			s = ns
 			changed = true
 		}
@@ -538,10 +451,6 @@ func applyPIIByteEdits(body []byte, edits []piiByteEdit) []byte {
 	}
 	out = append(out, body[pos:]...)
 	return out
-}
-
-func MaskRequestBody(proto wire.Protocol, body []byte, sess *Session) ([]byte, bool) {
-	return maskRequestBody(proto, body, sess, true)
 }
 
 func maskRequestBody(proto wire.Protocol, body []byte, sess *Session, usePrefilter bool) ([]byte, bool) {

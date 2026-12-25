@@ -421,16 +421,15 @@ func TestOperatorAgentBoundedStoreInvariantsModelCheck(t *testing.T) {
 		path []stepAction
 	}
 
-	replayPath := func(path []stepAction) (*Agent, *uidAssigningClient, map[string]string, error) {
+	replayPath := func(path []stepAction) (*Agent, *uidAssigningClient, error) {
 		k8sCli := newUIDAssigningClient(t)
 		cmStore := NewConfigMapResultStore(k8sCli, k8sCli, "opengent-system", DefaultResultStoreConfigMap).WithLeaderContext(ctx)
 		a := New(newFake(), func(context.Context) *tunnelv1.NodeInfo { return &tunnelv1.NodeInfo{} }, slog.New(slog.NewTextHandler(io.Discard, nil)))
 		a.maxTracked = capLimit
 		if err := a.SetResultStore(ctx, cmStore); err != nil {
-			return nil, nil, nil, err
+			return nil, nil, err
 		}
 		fence := uint64(1)
-		activeOp := map[string]string{}
 		for stepNum, act := range path {
 			fence++
 			opID := fmt.Sprintf("%s.%d", ids.New(ids.Operation), stepNum+1)
@@ -451,12 +450,8 @@ func TestOperatorAgentBoundedStoreInvariantsModelCheck(t *testing.T) {
 				a.mu.Unlock()
 
 				res := &tunnelv1.OperationResult{OperationId: opID, Ok: true}
-				recorded, _, err := a.recordResultForReplayOpts(ctx, act.inst, fence, res, false, false, false, false)
-				if err != nil {
+				if _, _, err := a.recordResultForReplayOpts(ctx, act.inst, fence, res, false, false, false, false); err != nil {
 					t.Fatalf("path %v step %d non-durable Ensure unexpected err: %v", path, stepNum, err)
-				}
-				if recorded {
-					activeOp[act.inst] = opID
 				}
 
 				a.mu.Lock()
@@ -496,8 +491,6 @@ func TestOperatorAgentBoundedStoreInvariantsModelCheck(t *testing.T) {
 					quotaRejections++
 				} else if err != nil {
 					t.Fatalf("path %v step %d durable Stop unexpected err: %v", path, stepNum, err)
-				} else {
-					activeOp[act.inst] = opID
 				}
 
 				a.mu.Lock()
@@ -580,7 +573,7 @@ func TestOperatorAgentBoundedStoreInvariantsModelCheck(t *testing.T) {
 			transitionsVerified++
 			assertAgentStoreInvariants(ctx, t, a, k8sCli, capLimit, fmt.Sprintf("path=%v step=%d", path, stepNum))
 		}
-		return a, k8sCli, activeOp, nil
+		return a, k8sCli, nil
 	}
 
 	visited := map[string]bool{"": true}
@@ -594,7 +587,7 @@ func TestOperatorAgentBoundedStoreInvariantsModelCheck(t *testing.T) {
 			continue
 		}
 
-		curAgent, _, _, err := replayPath(cur.path)
+		curAgent, _, err := replayPath(cur.path)
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -641,7 +634,7 @@ func TestOperatorAgentBoundedStoreInvariantsModelCheck(t *testing.T) {
 
 		for _, act := range candidates {
 			nextPath := append(append([]stepAction(nil), cur.path...), act)
-			nxtAgent, _, _, err := replayPath(nextPath)
+			nxtAgent, _, err := replayPath(nextPath)
 			if err != nil {
 				t.Fatal(err)
 			}

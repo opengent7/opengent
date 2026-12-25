@@ -164,7 +164,7 @@ func TestProtectedEnsureGateAndCancellation(t *testing.T) {
 	if p.protectedCalls != 0 {
 		t.Fatal("cancelled request reached provider")
 	}
-	h.a.SetEnsureGuard(func(context.Context) error { return errors.New("unhealthy") })
+	h.a.SetEnsureGate(NewEnsureGate(func(context.Context) error { return errors.New("unhealthy") }))
 	res := h.run(msg)
 	assertResErr(t, res, "HOST_FIREWALL_UNHEALTHY", "preflight rejection")
 	if res.GetDataOwnerOpId() != owner || res.GetDataVerified() || p.protectedCalls != 0 {
@@ -177,7 +177,7 @@ func TestProtectedEnsureGateAndCancellation(t *testing.T) {
 	if !p.lastAllow {
 		t.Fatal("preflight consumed creation grant")
 	}
-	h.a.SetEnsureGuard(func(context.Context) error { return errors.New("unhealthy again") })
+	h.a.SetEnsureGate(NewEnsureGate(func(context.Context) error { return errors.New("unhealthy again") }))
 	if duplicate := h.run(msg); duplicate.GetDataOwnerOpId() != "" || duplicate.GetDataVerified() {
 		t.Fatalf("duplicate rejection returned a consumed grant: %v", duplicate)
 	}
@@ -333,4 +333,58 @@ func TestProtectedEnsureWirePresence(t *testing.T) {
 			}
 		})
 	}
+}
+
+func TestStopNotDispatchedPreservesDeletedOnDataProtectedRecords(t *testing.T) {
+	verifyMsg := func(inst, opID, owner string, gen int32, fence uint64) *tunnelv1.EnsureInstance {
+		allow := false
+		return &tunnelv1.EnsureInstance{
+			OperationId: opID, InstanceId: inst, TenantId: "tnt_1",
+			AllowCreateData: &allow, DataGeneration: gen, DataOwnerOpId: owner, FenceSeq: fence,
+		}
+	}
+
+	t.Run("in_memory_deleted_record", func(t *testing.T) {
+		tr := newOpTracker()
+		owner, delOp, stopOp, reenterOp := ids.New(ids.Operation), ids.New(ids.Operation)+".1", ids.New(ids.Operation)+".1", ids.New(ids.Operation)+".1"
+		var grant bool
+		if err := tr.beginInternal("ins_dp", "ensure", owner+".1", "", 1, "", false, verifyMsg("ins_dp", owner+".1", owner, 1, 1), &grant); err != nil {
+			t.Fatal(err)
+		}
+		if err := tr.record("ins_dp", "delete", delOp, 2, &tunnelv1.OperationResult{OperationId: delOp, Ok: true}); err != nil {
+			t.Fatal(err)
+		}
+		if err := tr.recordPreDispatchStopRejection("ins_dp", stopOp, 3, &tunnelv1.OperationResult{
+			OperationId: stopOp, Ok: false, ErrorCode: provider.CodeStopNotDispatched, Message: "missing expected_run_op_id",
+		}); err != nil {
+			t.Fatal(err)
+		}
+		if rec := tr.instances["ins_dp"]; rec == nil || !rec.Deleted {
+			t.Fatalf("STOP_NOT_DISPATCHED cleared Deleted on data-protected record: %+v", rec)
+		}
+		if err := tr.beginInternal("ins_dp", "ensure", reenterOp, "", 4, "", false, verifyMsg("ins_dp", reenterOp, owner, 1, 4), &grant); !errors.Is(err, provider.ErrDataAuthorization) {
+			t.Fatalf("same-generation re-entry after STOP_NOT_DISPATCHED returned %v, want ErrDataAuthorization", err)
+		}
+	})
+
+	t.Run("restored_from_tombstone", func(t *testing.T) {
+		tr := newOpTracker()
+		owner, stopOp, reenterOp := ids.New(ids.Operation), ids.New(ids.Operation)+".1", ids.New(ids.Operation)+".1"
+		tr.deletedTombstones["ins_dp_tomb"] = deletedTombstone{
+			MaxFenceSeq: 5, DataGeneration: 2, DataOwnerOpID: owner, DataTenantID: "tnt_1",
+		}
+		tr.tombstoneOrder = []string{"ins_dp_tomb"}
+		if err := tr.recordPreDispatchStopRejection("ins_dp_tomb", stopOp, 6, &tunnelv1.OperationResult{
+			OperationId: stopOp, Ok: false, ErrorCode: provider.CodeStopNotDispatched, Message: "missing runtime token",
+		}); err != nil {
+			t.Fatal(err)
+		}
+		if rec := tr.instances["ins_dp_tomb"]; rec == nil || !rec.Deleted || !rec.DataDispatched {
+			t.Fatalf("STOP_NOT_DISPATCHED cleared Deleted on tombstoned data-protected record: %+v", rec)
+		}
+		var grant bool
+		if err := tr.beginInternal("ins_dp_tomb", "ensure", reenterOp, "", 7, "", false, verifyMsg("ins_dp_tomb", reenterOp, owner, 2, 7), &grant); !errors.Is(err, provider.ErrDataAuthorization) {
+			t.Fatalf("same-generation re-entry after tombstoned STOP_NOT_DISPATCHED returned %v, want ErrDataAuthorization", err)
+		}
+	})
 }

@@ -66,7 +66,7 @@ func TestEnvironmentIDRolloutAndWriteback(t *testing.T) {
 	c := newClient(t, func(cfg *config.Server) { cfg.Secrets.MasterKey = testMasterKey })
 	w := setupWorld(t, c)
 	rv := useDefaultRuntime(t, c, w.super, fakeDigestImage())
-	owner := userIDOf(t, c, w.memberA)
+	owner := mustUserID(t, c, w.memberA)
 	instID := ids.New(ids.Instance)
 	const runID = "op_envtest"
 	if err := db.WithScopeTx(ctx, store.Scope{TenantID: w.tenantA}, func(q *sqlc.Queries, tx pgx.Tx) error {
@@ -261,7 +261,7 @@ func TestEnvironmentIDEventsAndEpochResync(t *testing.T) {
 	lp := startLifecyclePlatform(t)
 	c, w := lp.c, lp.w
 	rv := useDefaultRuntime(t, c, w.super, fakeDigestImage())
-	owner := userIDOf(t, c, w.memberA)
+	owner := mustUserID(t, c, w.memberA)
 	instID := ids.New(ids.Instance)
 	if err := db.WithScopeTx(ctx, store.Scope{TenantID: w.tenantA}, func(q *sqlc.Queries, tx pgx.Tx) error {
 		if _, err := q.CreateInstance(ctx, sqlc.CreateInstanceParams{
@@ -387,7 +387,7 @@ func TestEnvironmentIDEventsAndEpochResync(t *testing.T) {
 		}
 	}
 
-	adminID := userIDOf(t, c, w.adminA)
+	adminID := mustUserID(t, c, w.adminA)
 	expect(t, c.do(http.MethodPost, "/projects/"+w.p1+"/members", map[string]any{"user_id": adminID, "role": "project_member"}, bearer(w.adminA), tenantHeader(w.slugA)), http.StatusCreated, "")
 	expect(t, c.do(http.MethodPost, "/instances/"+instID+":stop", nil, bearer(w.memberA), tenantHeader(w.slugA)), http.StatusAccepted, "")
 	lp.waitState(t, instID, "stopped")
@@ -404,7 +404,7 @@ func TestEnvironmentIDEventsAndEpochResync(t *testing.T) {
 	if newCode != http.StatusOK {
 		t.Fatalf("new owner stream status = %d", newCode)
 	}
-	memberAID := userIDOf(t, c, w.memberA)
+	memberAID := mustUserID(t, c, w.memberA)
 	expect(t, c.do(http.MethodPost, "/instances/"+instID+":transfer", map[string]any{"owner_id": adminID}, bearer(w.adminA), tenantHeader(w.slugA)), http.StatusForbidden, "PERMISSION_DENIED")
 	expect(t, c.do(http.MethodPost, "/instances/"+instID+":transfer", map[string]any{"owner_id": adminID}, bearer(w.super), tenantHeader(w.slugA)), http.StatusForbidden, "PERMISSION_DENIED")
 	expect(t, c.do(http.MethodDelete, "/projects/"+w.p1+"/members/"+memberAID, nil, bearer(w.adminA), tenantHeader(w.slugA)), http.StatusNoContent, "")
@@ -479,8 +479,8 @@ func TestEnvironmentIDGateRecheckAcrossABARollout(t *testing.T) {
 	c := newClient(t, nil)
 	w := setupWorld(t, c)
 	rv := useDefaultRuntime(t, c, w.super, fakeDigestImage())
-	owner := userIDOf(t, c, w.memberA)
-	adminID := userIDOf(t, c, w.adminA)
+	owner := mustUserID(t, c, w.memberA)
+	adminID := mustUserID(t, c, w.adminA)
 	instID := ids.New(ids.Instance)
 	if err := db.WithScopeTx(ctx, store.Scope{TenantID: w.tenantA}, func(q *sqlc.Queries, tx pgx.Tx) error {
 		if _, err := q.CreateInstance(ctx, sqlc.CreateInstanceParams{
@@ -649,7 +649,7 @@ func TestInstanceHistorySanitizesAcrossRolloutSwitch(t *testing.T) {
 	c := newClient(t, nil)
 	w := setupWorld(t, c)
 	rv := useDefaultRuntime(t, c, w.super, fakeDigestImage())
-	owner := userIDOf(t, c, w.memberA)
+	owner := mustUserID(t, c, w.memberA)
 	instID := ids.New(ids.Instance)
 	if err := db.WithScopeTx(ctx, store.Scope{TenantID: w.tenantA}, func(q *sqlc.Queries, tx pgx.Tx) error {
 		if _, err := q.CreateInstance(ctx, sqlc.CreateInstanceParams{
@@ -750,8 +750,8 @@ func TestSSEResyncPreservesSameProjectWarningsAndPostRolloutWarnings(t *testing.
 	lp := startLifecyclePlatform(t)
 	c, w := lp.c, lp.w
 	rv := useDefaultRuntime(t, c, w.super, fakeDigestImage())
-	owner := userIDOf(t, c, w.memberA)
-	adminID := userIDOf(t, c, w.adminA)
+	owner := mustUserID(t, c, w.memberA)
+	adminID := mustUserID(t, c, w.adminA)
 	expect(t, c.do(http.MethodPost, "/projects/"+w.p1+"/members", map[string]any{"user_id": adminID, "role": "project_member"}, bearer(w.adminA), tenantHeader(w.slugA)), http.StatusCreated, "")
 
 	transferP2Resp := c.do(http.MethodPost, "/projects", map[string]any{"name": "transfer-p2", "slug": uniqueSlug("transfer-p2")}, bearer(w.adminA), tenantHeader(w.slugA))
@@ -875,19 +875,24 @@ func TestSSEResyncPreservesSameProjectWarningsAndPostRolloutWarnings(t *testing.
 		t.Fatalf("second event after flood reconnect = %+v, want visible warning seq=%d", f2, warnAfterFlood)
 	}
 
-	beforeRestartSeq := warnAfterFlood
-	_ = emitWarning(instB, "model_restart_required")
-	if err := db.WithScopeTx(ctx, store.Scope{Platform: true}, func(_ *sqlc.Queries, tx pgx.Tx) error {
-		if _, err := tx.Exec(ctx, `SELECT og_emit_instance_event($1::text, $2::text, $3::text, $4::text, NULL, 'instance.updated', jsonb_build_object('id', $3::text, 'state', 'restarting'))`,
-			w.tenantA, w.p1, instB, owner); err != nil {
+	emitRestartCycle := func() {
+		t.Helper()
+		_ = emitWarning(instB, "model_restart_required")
+		if err := db.WithScopeTx(ctx, store.Scope{Platform: true}, func(_ *sqlc.Queries, tx pgx.Tx) error {
+			if _, err := tx.Exec(ctx, `SELECT og_emit_instance_event($1::text, $2::text, $3::text, $4::text, NULL, 'instance.updated', jsonb_build_object('id', $3::text, 'state', 'restarting'))`,
+				w.tenantA, w.p1, instB, owner); err != nil {
+				return err
+			}
+			_, err := tx.Exec(ctx, `SELECT og_emit_instance_event($1::text, $2::text, $3::text, $4::text, NULL, 'instance.updated', jsonb_build_object('id', $3::text, 'state', 'running'))`,
+				w.tenantA, w.p1, instB, owner)
 			return err
+		}); err != nil {
+			t.Fatal(err)
 		}
-		_, err := tx.Exec(ctx, `SELECT og_emit_instance_event($1::text, $2::text, $3::text, $4::text, NULL, 'instance.updated', jsonb_build_object('id', $3::text, 'state', 'running'))`,
-			w.tenantA, w.p1, instB, owner)
-		return err
-	}); err != nil {
-		t.Fatal(err)
 	}
+
+	beforeRestartSeq := warnAfterFlood
+	emitRestartCycle()
 	rollout(domain.EnvironmentIDRolloutComplete)
 	reconnRestart, code := openStream(t, srv, w.memberA, w.slugA, "?scope=mine", strconv.FormatInt(beforeRestartSeq, 10))
 	if code != http.StatusOK {
@@ -904,18 +909,7 @@ func TestSSEResyncPreservesSameProjectWarningsAndPostRolloutWarnings(t *testing.
 	}
 
 	beforeMidOpenSeq := warnPostRestart
-	_ = emitWarning(instB, "model_restart_required")
-	if err := db.WithScopeTx(ctx, store.Scope{Platform: true}, func(_ *sqlc.Queries, tx pgx.Tx) error {
-		if _, err := tx.Exec(ctx, `SELECT og_emit_instance_event($1::text, $2::text, $3::text, $4::text, NULL, 'instance.updated', jsonb_build_object('id', $3::text, 'state', 'restarting'))`,
-			w.tenantA, w.p1, instB, owner); err != nil {
-			return err
-		}
-		_, err := tx.Exec(ctx, `SELECT og_emit_instance_event($1::text, $2::text, $3::text, $4::text, NULL, 'instance.updated', jsonb_build_object('id', $3::text, 'state', 'running'))`,
-			w.tenantA, w.p1, instB, owner)
-		return err
-	}); err != nil {
-		t.Fatal(err)
-	}
+	emitRestartCycle()
 	openCtx := auth.WithIdentity(tenant.With(ctx, tenant.Scope{
 		TenantID: w.tenantA, Slug: w.slugA, Status: "active", Role: "member",
 	}), auth.Identity{UserID: owner, SessionID: sessionIDOf(t, w.memberA, owner)})
@@ -1103,11 +1097,11 @@ func TestSSEResyncPreservesSameProjectWarningsAndPostRolloutWarnings(t *testing.
 		}
 	}
 
-	runCommitAfterRolloutCase := func(name string, targetRollout string, wantType string, prepare func(ctx context.Context, q *sqlc.Queries, tx pgx.Tx) (int64, error)) {
+	runCommitAfterRolloutCase := func(name, afterSeq, targetRollout, wantType string, prepare func(ctx context.Context, q *sqlc.Queries, tx pgx.Tx) (int64, error)) {
 		t.Helper()
 		liveCtx, cancelLive := context.WithCancel(openCtx)
 		defer cancelLive()
-		liveStream, err := service.NewEventService(db, pgBus, slog.New(slog.DiscardHandler)).Open(liveCtx, "mine", "")
+		liveStream, err := service.NewEventService(db, pgBus, slog.New(slog.DiscardHandler)).Open(liveCtx, "mine", afterSeq)
 		if err != nil {
 			t.Fatalf("%s: open live stream: %v", name, err)
 		}
@@ -1184,7 +1178,7 @@ func TestSSEResyncPreservesSameProjectWarningsAndPostRolloutWarnings(t *testing.
 		}
 	}
 
-	runCommitAfterRolloutCase("create-instance-after-rollout", domain.EnvironmentIDRolloutComplete, "instance.updated", func(ctx context.Context, q *sqlc.Queries, tx pgx.Tx) (int64, error) {
+	runCommitAfterRolloutCase("create-instance-after-rollout", "", domain.EnvironmentIDRolloutComplete, "instance.updated", func(ctx context.Context, q *sqlc.Queries, tx pgx.Tx) (int64, error) {
 		newID := ids.New(ids.Instance)
 		if _, err := q.CreateInstance(ctx, sqlc.CreateInstanceParams{
 			ID: newID, TenantID: w.tenantA, ProjectID: w.p1, OwnerID: owner, Name: newID, InstanceClass: "standard-2c4g",
@@ -1211,88 +1205,13 @@ func TestSSEResyncPreservesSameProjectWarningsAndPostRolloutWarnings(t *testing.
 	}); err != nil {
 		t.Fatal(err)
 	}
-	{
-		liveCtx, cancelLive := context.WithCancel(openCtx)
-		defer cancelLive()
-		liveStream, err := service.NewEventService(db, pgBus, slog.New(slog.DiscardHandler)).Open(liveCtx, "mine", strconv.FormatInt(opCreateSeq, 10))
-		if err != nil {
-			t.Fatalf("operation-phase-after-rollout: open live stream: %v", err)
+	runCommitAfterRolloutCase("operation-phase-after-rollout", strconv.FormatInt(opCreateSeq, 10), domain.EnvironmentIDRolloutPending, "operation.updated", func(ctx context.Context, _ *sqlc.Queries, tx pgx.Tx) (int64, error) {
+		if _, err := tx.Exec(ctx, `UPDATE operations SET phase = 'ensure' WHERE tenant_id = $1 AND id = $2`, w.tenantA, opID); err != nil {
+			return 0, err
 		}
-
-		ready := make(chan int64, 1)
-		release := make(chan struct{})
-		errCh := make(chan error, 1)
-		var releaseOnce bool
-		releaseTx := func() {
-			if !releaseOnce {
-				releaseOnce = true
-				close(release)
-			}
-		}
-		defer releaseTx()
-
-		go func() {
-			errCh <- db.WithScopeTx(ctx, store.Scope{TenantID: w.tenantA}, func(_ *sqlc.Queries, tx pgx.Tx) error {
-				if _, err := tx.Exec(ctx, `UPDATE operations SET phase = 'ensure' WHERE tenant_id = $1 AND id = $2`, w.tenantA, opID); err != nil {
-					return err
-				}
-				var seq int64
-				if err := tx.QueryRow(ctx, `SELECT max(seq) FROM instance_events WHERE tenant_id = $1`, w.tenantA).Scan(&seq); err != nil {
-					return err
-				}
-				ready <- seq
-				select {
-				case <-release:
-					return nil
-				case <-time.After(10 * time.Second):
-					return errors.New("timed out waiting to commit prepared transaction")
-				}
-			})
-		}()
-
-		var reservedSeq int64
-		select {
-		case reservedSeq = <-ready:
-		case err := <-errCh:
-			t.Fatalf("operation-phase-after-rollout: prepare tx failed early: %v", err)
-		case <-time.After(5 * time.Second):
-			t.Fatalf("operation-phase-after-rollout: timed out waiting for prepared tx")
-		}
-
-		rollout(domain.EnvironmentIDRolloutPending)
-		var watermark int64
-		if err := platformRow(`SELECT environment_id_resync_seq FROM platform_settings WHERE id = 'default'`).Scan(&watermark); err != nil {
-			t.Fatal(err)
-		}
-		if reservedSeq >= watermark {
-			t.Fatalf("operation-phase-after-rollout: reservedSeq=%d must be < watermark=%d", reservedSeq, watermark)
-		}
-
-		resyncReadCtx, cancelResyncRead := context.WithTimeout(liveCtx, 3*time.Second)
-		evResync, ok := liveStream.Next(resyncReadCtx, nil, nil)
-		cancelResyncRead()
-		if !ok || evResync.Type != service.EventResync {
-			t.Fatalf("operation-phase-after-rollout: expected resync after rollout, got ok=%v ev=%+v", ok, evResync)
-		}
-
-		releaseTx()
-		select {
-		case err := <-errCh:
-			if err != nil {
-				t.Fatalf("operation-phase-after-rollout: prepared tx commit failed: %v", err)
-			}
-		case <-time.After(5 * time.Second):
-			t.Fatalf("operation-phase-after-rollout: timed out waiting for prepared tx commit")
-		}
-
-		evReadCtx, cancelEvRead := context.WithTimeout(liveCtx, 3*time.Second)
-		evGot, ok := liveStream.Next(evReadCtx, nil, nil)
-		cancelEvRead()
-		if !ok || evGot.Type != "operation.updated" || evGot.Seq != reservedSeq {
-			t.Fatalf("operation-phase-after-rollout: post-rollout commit event = ok:%v ev:%+v, want type=operation.updated seq=%d (watermark=%d)",
-				ok, evGot, reservedSeq, watermark)
-		}
-	}
+		var seq int64
+		return seq, tx.QueryRow(ctx, `SELECT max(seq) FROM instance_events WHERE tenant_id = $1`, w.tenantA).Scan(&seq)
+	})
 
 	runConcurrentNoDeadlock := func(name string, first func(ctx context.Context, q *sqlc.Queries, tx pgx.Tx, ready func()) error, second func(ctx context.Context, q *sqlc.Queries, tx pgx.Tx) error) {
 		t.Helper()

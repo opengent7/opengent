@@ -53,7 +53,7 @@ func TestRefreshAndLogoutExpectedSIDMismatch(t *testing.T) {
 					return funcRow{scan: func(dest ...any) error {
 						*dest[0].(*string) = "ses_1"
 						*dest[1].(*string) = "usr_B"
-						*dest[2].(*string) = auth.HashRefreshToken(rt)
+						*dest[2].(*string) = auth.HashToken(rt)
 						*dest[7].(*pgtype.Timestamptz) = pgtype.Timestamptz{Time: now.Add(time.Hour), Valid: true}
 						*dest[11].(*string) = "ses_family_B"
 						return nil
@@ -124,7 +124,7 @@ func TestRefreshAndLogoutExpectedSIDMismatch(t *testing.T) {
 					return funcRow{scan: func(dest ...any) error {
 						*dest[0].(*string) = "ses_old"
 						*dest[1].(*string) = "usr_B"
-						*dest[2].(*string) = auth.HashRefreshToken(rt)
+						*dest[2].(*string) = auth.HashToken(rt)
 						*dest[7].(*pgtype.Timestamptz) = pgtype.Timestamptz{Time: now.Add(time.Hour), Valid: true}
 						*dest[8].(*pgtype.Timestamptz) = pgtype.Timestamptz{Time: now.Add(-2 * time.Minute), Valid: true}
 						*dest[11].(*string) = "ses_family_B"
@@ -217,7 +217,7 @@ func TestRefreshRejectsLockedAccount(t *testing.T) {
 				return funcRow{scan: func(dest ...any) error {
 					*dest[0].(*string) = "ses_1"
 					*dest[1].(*string) = "usr_locked"
-					*dest[2].(*string) = auth.HashRefreshToken(rt)
+					*dest[2].(*string) = auth.HashToken(rt)
 					*dest[7].(*pgtype.Timestamptz) = pgtype.Timestamptz{Time: now.Add(time.Hour), Valid: true}
 					*dest[11].(*string) = "ses_family_1"
 					return nil

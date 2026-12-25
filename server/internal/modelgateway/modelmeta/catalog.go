@@ -281,9 +281,6 @@ func betterGlobalMeta(cand, prev Meta) bool {
 	if !prev.HasPrice && cand.HasPrice && cp >= pp {
 		return true
 	}
-	if !prev.HasPrice && cand.HasPrice && pp == 0 {
-		return true
-	}
 	if prev.ContextTokens == 0 && cand.ContextTokens > 0 && cp >= pp {
 		return true
 	}

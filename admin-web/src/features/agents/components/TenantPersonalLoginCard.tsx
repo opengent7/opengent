@@ -24,6 +24,7 @@ import { Switch } from "~/components/ui/switch";
 import { tenantProviderKeys, tenantProvidersQuery } from "~/features/agents/api";
 import { tenantKeys, tenantQuery } from "~/features/tenants/api";
 import { useApiMutation } from "~/hooks/useApiMutation";
+import { sameSet } from "~/lib/utils";
 
 type Tenant = components["schemas"]["Tenant"];
 type TenantSecurityPolicy = components["schemas"]["TenantSecurityPolicy"];
@@ -33,15 +34,6 @@ type ProviderDriverKind = components["schemas"]["ProviderDriverKind"];
 type TenantPersonalLoginCardProps = {
   tenant: string;
 };
-
-function sameDriverSet(
-  a: readonly ProviderDriverKind[],
-  b: readonly ProviderDriverKind[],
-): boolean {
-  const sa = [...new Set(a)].sort();
-  const sb = [...new Set(b)].sort();
-  return sa.length === sb.length && sa.every((v, i) => v === sb[i]);
-}
 
 export function TenantPersonalLoginCard({ tenant }: TenantPersonalLoginCardProps) {
   const { t } = useTranslation("agents");
@@ -126,7 +118,7 @@ export function TenantPersonalLoginForm({
 
   const dirty =
     allowPersonalLogin !== initialAllowPersonalLogin ||
-    !sameDriverSet(selectedDrivers, initialSelectedDrivers) ||
+    !sameSet(selectedDrivers, initialSelectedDrivers) ||
     allowMemberRequests !== initialAllowMemberRequests;
 
   const invalidateKeys = [

@@ -5,6 +5,7 @@ package loopguard
 
 import (
 	"bytes"
+	"cmp"
 	"encoding/json"
 	"hash/fnv"
 	"strings"
@@ -230,7 +231,7 @@ func sseLineDeltas(line []byte) (think, text, args string, rawArgs bool) {
 	}
 	var th, tx, ag strings.Builder
 	for _, c := range v.Choices {
-		th.WriteString(firstNonEmpty(
+		th.WriteString(cmp.Or(
 			jsonString(c.Delta.ReasoningContent),
 			jsonString(c.Delta.Reasoning),
 			jsonString(c.Delta.ReasoningText),
@@ -247,15 +248,6 @@ func jsonString(raw json.RawMessage) string {
 	var s string
 	if len(raw) > 0 && raw[0] == '"' && json.Unmarshal(raw, &s) == nil {
 		return s
-	}
-	return ""
-}
-
-func firstNonEmpty(vals ...string) string {
-	for _, v := range vals {
-		if v != "" {
-			return v
-		}
 	}
 	return ""
 }

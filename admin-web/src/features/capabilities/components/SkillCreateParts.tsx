@@ -131,7 +131,9 @@ export function SkillCandidateList({
     );
   }
 
-  const nonConflict = candidates.filter((c) => !c.conflict);
+  const nonConflict = candidates.filter(
+    (c) => !c.conflict && results[c.path]?.status !== "created",
+  );
   const allFreshSelected =
     nonConflict.length > 0 && nonConflict.every((c) => selectedPaths.has(c.path));
 

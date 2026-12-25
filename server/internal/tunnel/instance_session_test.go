@@ -276,3 +276,114 @@ func TestInstanceSessionClosesOnIdentityLookupFailure(t *testing.T) {
 		t.Fatalf("unverified control session was retained: %v", err)
 	}
 }
+
+type blockingSessionValidator struct {
+	*failingSessionValidator
+	checking chan struct{}
+	release  chan struct{}
+	block    atomic.Bool
+}
+
+func (v *blockingSessionValidator) ValidateInstanceTunnel(ctx context.Context, id, serial string) error {
+	if v.block.Load() {
+		select {
+		case v.checking <- struct{}{}:
+		default:
+		}
+		select {
+		case <-v.release:
+		case <-ctx.Done():
+			return ctx.Err()
+		}
+	}
+	return v.failingSessionValidator.ValidateInstanceTunnel(ctx, id, serial)
+}
+
+type blockingOwners struct {
+	*cache.Memory
+	checking chan struct{}
+	release  chan struct{}
+	block    atomic.Bool
+}
+
+func (o *blockingOwners) Get(ctx context.Context, key string) (string, bool, error) {
+	if o.block.Load() {
+		select {
+		case o.checking <- struct{}{}:
+		default:
+		}
+		select {
+		case <-o.release:
+		case <-ctx.Done():
+			return "", false, ctx.Err()
+		}
+	}
+	return o.Memory.Get(ctx, key)
+}
+
+func TestCheckInstanceSessionReturnsCallerContextError(t *testing.T) {
+	msg := &tunnelv1.ControlMessage{Payload: &tunnelv1.ControlMessage_EgressPolicy{
+		EgressPolicy: &tunnelv1.EgressPolicy{Version: "ok"},
+	}}
+
+	t.Run("validator", func(t *testing.T) {
+		p := startPlatform(t)
+		r := p.startReplica(cache.NewMemory())
+		validator := &blockingSessionValidator{
+			failingSessionValidator: &failingSessionValidator{instanceRecorder: p.instances},
+			checking:                make(chan struct{}, 1),
+			release:                 make(chan struct{}),
+		}
+		defer close(validator.release)
+		r.hub.cfg.Instances = validator
+		id := ids.New(ids.Instance)
+		e := p.enrollInstance(t, id)
+		ctx, cancel := context.WithTimeout(t.Context(), 5*time.Second)
+		defer cancel()
+		_, _ = connectTunnel(ctx, t, r.hubAddr, e)
+
+		validator.block.Store(true)
+		reqCtx, reqCancel := context.WithCancel(ctx)
+		errCh := make(chan error, 1)
+		go func() { errCh <- r.hub.Send(reqCtx, id, msg) }()
+		waitFor(t, validator.checking, "validator check during Send")
+		reqCancel()
+		err := <-errCh
+		if !errors.Is(err, context.Canceled) || errors.Is(err, ErrNodeOffline) {
+			t.Fatalf("Send with canceled ctx returned %v, want context.Canceled without ErrNodeOffline", err)
+		}
+		if !r.hub.Connected(id) {
+			t.Fatal("session was canceled after caller ctx cancellation")
+		}
+	})
+
+	t.Run("owner_check", func(t *testing.T) {
+		p := startPlatform(t)
+		owners := &blockingOwners{
+			Memory:   cache.NewMemory(),
+			checking: make(chan struct{}, 1),
+			release:  make(chan struct{}),
+		}
+		defer close(owners.release)
+		r := p.startReplica(owners)
+		id := ids.New(ids.Instance)
+		e := p.enrollInstance(t, id)
+		ctx, cancel := context.WithTimeout(t.Context(), 5*time.Second)
+		defer cancel()
+		_, _ = connectTunnel(ctx, t, r.hubAddr, e)
+
+		owners.block.Store(true)
+		reqCtx, reqCancel := context.WithCancel(ctx)
+		errCh := make(chan error, 1)
+		go func() { errCh <- r.hub.Send(reqCtx, id, msg) }()
+		waitFor(t, owners.checking, "owner check during Send")
+		reqCancel()
+		err := <-errCh
+		if !errors.Is(err, context.Canceled) || errors.Is(err, ErrNodeOffline) {
+			t.Fatalf("Send with canceled ctx during owner check returned %v, want context.Canceled without ErrNodeOffline", err)
+		}
+		if !r.hub.Connected(id) {
+			t.Fatal("session was canceled after caller ctx cancellation during owner check")
+		}
+	})
+}

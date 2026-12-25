@@ -83,29 +83,6 @@ func TestAgentVersionCompatible(t *testing.T) {
 	}
 }
 
-func TestPlanAgentPackage(t *testing.T) {
-	v := AgentVersionRef{ID: "v1", Version: "2.1.300", Status: AgentVersionPublished, Channel: "stable"}
-	cases := []struct {
-		name   string
-		in     AgentPackagePlanInput
-		ok     bool
-		reason string
-	}{
-		{"ready", AgentPackagePlanInput{Version: v, RuntimeVersion: "rt-1.0.0", ReadyPlatforms: []string{"linux-x64"}}, true, ""},
-		{"no version", AgentPackagePlanInput{RuntimeVersion: "rt-1.0.0"}, false, AgentPackageNoVersion},
-		{"incompatible", AgentPackagePlanInput{Version: v, CompatibleRuntime: ">=rt-2.0.0", RuntimeVersion: "rt-1.0.0", ReadyPlatforms: []string{"linux-x64"}}, false, AgentPackageIncompatible},
-		{"not fetched", AgentPackagePlanInput{Version: v, RuntimeVersion: "rt-1.0.0"}, false, AgentPackageNotFetched},
-	}
-	for _, c := range cases {
-		t.Run(c.name, func(t *testing.T) {
-			ok, reason := PlanAgentPackage(c.in)
-			if ok != c.ok || reason != c.reason {
-				t.Fatalf("got %v %q, want %v %q", ok, reason, c.ok, c.reason)
-			}
-		})
-	}
-}
-
 func TestValidateTenantAgentUpdate(t *testing.T) {
 	cases := []struct {
 		name    string

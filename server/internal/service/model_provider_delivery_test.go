@@ -141,11 +141,10 @@ func TestModelProviderDirectKeysAndT3SecretStoreKeyFailClosedOnReadiness(t *test
 	policyJSON := []byte(`{"instance_model_gateway":false,"allow_direct_model_keys":true}`)
 
 	cases := []struct {
-		name             string
-		opts             lifecycle.ConfigOptions
-		wantDirectKey    bool
-		wantT3StoreKey   bool
-		corruptCipherErr bool
+		name           string
+		opts           lifecycle.ConfigOptions
+		wantDirectKey  bool
+		wantT3StoreKey bool
 	}{
 		{
 			name: "all_readiness_false_blocks_both",
@@ -187,10 +186,6 @@ func TestModelProviderDirectKeysAndT3SecretStoreKeyFailClosedOnReadiness(t *test
 			svc := NewModelProviderService(&fakeProviderDeliveryStore{db: db}, audit.NewRecorder(clk), box)
 
 			cfg, err := svc.InstanceConfig(context.Background(), inst, tc.opts)
-			if tc.corruptCipherErr {
-				require.Error(t, err)
-				return
-			}
 			require.NoError(t, err)
 			if tc.wantDirectKey {
 				require.Len(t, cfg.ModelProviders, 1)

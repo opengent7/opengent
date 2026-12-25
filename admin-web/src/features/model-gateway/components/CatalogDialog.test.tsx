@@ -1,42 +1,16 @@
-import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
-import { render, screen, waitFor, within } from "@testing-library/react";
+import { screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { afterEach, expect, it, vi } from "vite-plus/test";
 
 import { api } from "~/api/client";
 import type { CatalogEntry, GatewayProvider, UpstreamModel } from "~/features/model-gateway/api";
 import { CatalogDialog } from "~/features/model-gateway/components/CatalogDialog";
+import { makeGatewayProvider } from "~/features/model-gateway/components/providerTestFixtures";
+import { renderWithQueryClient } from "~/test/render";
 
 afterEach(() => vi.restoreAllMocks());
 
-const PROVIDER: GatewayProvider = {
-  id: "mgw_native",
-  plugin_key: "opengent",
-  conversion: "opengent",
-  provider_kind: "native",
-  plugin_version: "",
-  name: "Anthropic 自有",
-  upstream_provider: "anthropic",
-  upstream_base_url: "",
-  backend_version: "",
-  inference_base_url: "",
-  inference_key_last4: "",
-  management_base_url: "",
-  management_key_last4: "",
-  external_scope_ref: "",
-  management_scope: "none",
-  management_identity: "",
-  management_result: "",
-  status: "active",
-  allowed_project_ids: [],
-  model_sync: "off",
-  fetch_models: true,
-  auto_disable_missing: false,
-  disable_on_empty_list: false,
-  notify_email: false,
-  created_at: "2026-10-21T08:00:00Z",
-  updated_at: "2026-10-21T08:00:00Z",
-};
+const PROVIDER = makeGatewayProvider({ name: "Anthropic 自有" });
 
 const ENTRY: CatalogEntry = {
   id: "mce_1",
@@ -61,19 +35,14 @@ function setup(initial: CatalogEntry | null = null, prefill?: UpstreamModel) {
     .spyOn(api.modelGateway, "updateModelCatalogEntry")
     .mockResolvedValue(ENTRY as never);
   const onClose = vi.fn();
-  const client = new QueryClient({
-    defaultOptions: { queries: { retry: false }, mutations: { retry: false } },
-  });
-  render(
-    <QueryClientProvider client={client}>
-      <CatalogDialog
-        tenant="acme"
-        provider={PROVIDER}
-        initial={initial}
-        prefill={prefill}
-        onClose={onClose}
-      />
-    </QueryClientProvider>,
+  renderWithQueryClient(
+    <CatalogDialog
+      tenant="acme"
+      provider={PROVIDER}
+      initial={initial}
+      prefill={prefill}
+      onClose={onClose}
+    />,
   );
   return { create, update, onClose };
 }
@@ -193,13 +162,8 @@ it("allows editing backend_model, backend_route_ref and picking upstream models 
   const update = vi
     .spyOn(api.modelGateway, "updateModelCatalogEntry")
     .mockResolvedValue(extEntry as never);
-  const client = new QueryClient({
-    defaultOptions: { queries: { retry: false }, mutations: { retry: false } },
-  });
-  render(
-    <QueryClientProvider client={client}>
-      <CatalogDialog tenant="acme" provider={extProvider} initial={extEntry} onClose={vi.fn()} />
-    </QueryClientProvider>,
+  renderWithQueryClient(
+    <CatalogDialog tenant="acme" provider={extProvider} initial={extEntry} onClose={vi.fn()} />,
   );
   const dialog = within(await screen.findByRole("dialog"));
   expect(dialog.getByRole("button", { name: "从上游获取" })).toBeVisible();
@@ -248,18 +212,13 @@ it("preselects chat when a legacy anthropic provider explicitly sets base_api=ch
   const create = vi
     .spyOn(api.modelGateway, "createModelCatalogEntry")
     .mockResolvedValue(ENTRY as never);
-  const client = new QueryClient({
-    defaultOptions: { queries: { retry: false }, mutations: { retry: false } },
-  });
-  render(
-    <QueryClientProvider client={client}>
-      <CatalogDialog
-        tenant="acme"
-        provider={{ ...PROVIDER, base_api: "chat" }}
-        initial={null}
-        onClose={vi.fn()}
-      />
-    </QueryClientProvider>,
+  renderWithQueryClient(
+    <CatalogDialog
+      tenant="acme"
+      provider={{ ...PROVIDER, base_api: "chat" }}
+      initial={null}
+      onClose={vi.fn()}
+    />,
   );
   const dialog = within(await screen.findByRole("dialog"));
   await user.type(dialog.getByLabelText("后端模型"), "claude-sonnet-4-5");

@@ -203,7 +203,7 @@ func Reconcile(in ReconcileInput) ReconcileReport {
 			continue
 		}
 		consumed[b.RequestID] = true
-		if in.KnownTraceIDs[b.RequestID] || b.CreatedAt.Before(rep.ComparedSince) {
+		if in.KnownTraceIDs[b.RequestID] || !compared(b.CreatedAt) {
 			rep.Counts.NotCompared++
 			continue
 		}

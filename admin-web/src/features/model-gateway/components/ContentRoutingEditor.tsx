@@ -72,6 +72,68 @@ function nextRuleKey(): string {
   return `cr_${ruleKeySeq}`;
 }
 
+function BooleanConditionChip({
+  label,
+  removeLabel,
+  onToggle,
+  onRemove,
+}: {
+  label: string;
+  removeLabel: string;
+  onToggle: () => void;
+  onRemove: () => void;
+}) {
+  return (
+    <span className="inline-flex items-center gap-1 rounded-full border border-primary/50 bg-primary/10 px-2 py-0.5 text-xs">
+      <button type="button" onClick={onToggle} className="font-medium text-foreground">
+        {label}
+      </button>
+      <button
+        type="button"
+        aria-label={removeLabel}
+        onClick={onRemove}
+        className="text-muted-foreground hover:text-foreground"
+      >
+        <XIcon className="size-3" />
+      </button>
+    </span>
+  );
+}
+
+function CharBoundInput({
+  label,
+  value,
+  onChange,
+}: {
+  label: string;
+  value: number | undefined;
+  onChange: (next: number | undefined) => void;
+}) {
+  return (
+    <>
+      <span className="text-muted-foreground">{label}</span>
+      <input
+        type="number"
+        min={0}
+        aria-label={label}
+        className="w-14 rounded-xs bg-transparent text-xs outline-none tabular-nums focus-visible:ring-2 focus-visible:ring-ring"
+        placeholder="—"
+        value={value ?? ""}
+        onChange={(e) => {
+          if (e.target.value === "") {
+            onChange(undefined);
+            return;
+          }
+          const parsed = Number.parseInt(e.target.value, 10);
+          if (!Number.isNaN(parsed) && parsed >= 0) {
+            onChange(parsed);
+          }
+        }}
+      />
+    </>
+  );
+}
+
 export function ContentRoutingEditor({
   tenant,
   members,
@@ -290,93 +352,43 @@ export function ContentRoutingEditor({
                     ) : null}
 
                     {hasToolsCond ? (
-                      <span className="inline-flex items-center gap-1 rounded-full border border-primary/50 bg-primary/10 px-2 py-0.5 text-xs">
-                        <button
-                          type="button"
-                          onClick={() => updateRule(idx, { has_tools: !rule.has_tools })}
-                          className="font-medium text-foreground"
-                        >
-                          {rule.has_tools
+                      <BooleanConditionChip
+                        label={
+                          rule.has_tools
                             ? t("modelGateway:routeEditor.ruleHasTools")
-                            : t("modelGateway:routeEditor.ruleNoTools")}
-                        </button>
-                        <button
-                          type="button"
-                          aria-label={t("modelGateway:routeEditor.ruleRemoveCondition")}
-                          onClick={() => updateRule(idx, { has_tools: undefined })}
-                          className="text-muted-foreground hover:text-foreground"
-                        >
-                          <XIcon className="size-3" />
-                        </button>
-                      </span>
+                            : t("modelGateway:routeEditor.ruleNoTools")
+                        }
+                        removeLabel={t("modelGateway:routeEditor.ruleRemoveCondition")}
+                        onToggle={() => updateRule(idx, { has_tools: !rule.has_tools })}
+                        onRemove={() => updateRule(idx, { has_tools: undefined })}
+                      />
                     ) : null}
 
                     {hasImagesCond ? (
-                      <span className="inline-flex items-center gap-1 rounded-full border border-primary/50 bg-primary/10 px-2 py-0.5 text-xs">
-                        <button
-                          type="button"
-                          onClick={() => updateRule(idx, { has_images: !rule.has_images })}
-                          className="font-medium text-foreground"
-                        >
-                          {rule.has_images
+                      <BooleanConditionChip
+                        label={
+                          rule.has_images
                             ? t("modelGateway:routeEditor.ruleHasImages")
-                            : t("modelGateway:routeEditor.ruleNoImages")}
-                        </button>
-                        <button
-                          type="button"
-                          aria-label={t("modelGateway:routeEditor.ruleRemoveCondition")}
-                          onClick={() => updateRule(idx, { has_images: undefined })}
-                          className="text-muted-foreground hover:text-foreground"
-                        >
-                          <XIcon className="size-3" />
-                        </button>
-                      </span>
+                            : t("modelGateway:routeEditor.ruleNoImages")
+                        }
+                        removeLabel={t("modelGateway:routeEditor.ruleRemoveCondition")}
+                        onToggle={() => updateRule(idx, { has_images: !rule.has_images })}
+                        onRemove={() => updateRule(idx, { has_images: undefined })}
+                      />
                     ) : null}
 
                     {hasCharsCond ? (
                       <span className="inline-flex items-center gap-1 rounded-full border border-primary/50 bg-primary/10 px-2 py-0.5 text-xs">
-                        <span className="text-muted-foreground">
-                          {t("modelGateway:routeEditor.ruleMinChars")}
-                        </span>
-                        <input
-                          type="number"
-                          min={0}
-                          aria-label={t("modelGateway:routeEditor.ruleMinChars")}
-                          className="w-14 rounded-xs bg-transparent text-xs outline-none tabular-nums focus-visible:ring-2 focus-visible:ring-ring"
-                          placeholder="—"
-                          value={rule.min_message_chars ?? ""}
-                          onChange={(e) => {
-                            if (e.target.value === "") {
-                              updateRule(idx, { min_message_chars: undefined });
-                              return;
-                            }
-                            const parsed = Number.parseInt(e.target.value, 10);
-                            if (!Number.isNaN(parsed) && parsed >= 0) {
-                              updateRule(idx, { min_message_chars: parsed });
-                            }
-                          }}
+                        <CharBoundInput
+                          label={t("modelGateway:routeEditor.ruleMinChars")}
+                          value={rule.min_message_chars}
+                          onChange={(next) => updateRule(idx, { min_message_chars: next })}
                         />
                         <span className="text-muted-foreground">–</span>
-                        <span className="text-muted-foreground">
-                          {t("modelGateway:routeEditor.ruleMaxChars")}
-                        </span>
-                        <input
-                          type="number"
-                          min={0}
-                          aria-label={t("modelGateway:routeEditor.ruleMaxChars")}
-                          className="w-14 rounded-xs bg-transparent text-xs outline-none tabular-nums focus-visible:ring-2 focus-visible:ring-ring"
-                          placeholder="—"
-                          value={rule.max_message_chars ?? ""}
-                          onChange={(e) => {
-                            if (e.target.value === "") {
-                              updateRule(idx, { max_message_chars: undefined });
-                              return;
-                            }
-                            const parsed = Number.parseInt(e.target.value, 10);
-                            if (!Number.isNaN(parsed) && parsed >= 0) {
-                              updateRule(idx, { max_message_chars: parsed });
-                            }
-                          }}
+                        <CharBoundInput
+                          label={t("modelGateway:routeEditor.ruleMaxChars")}
+                          value={rule.max_message_chars}
+                          onChange={(next) => updateRule(idx, { max_message_chars: next })}
                         />
                         <button
                           type="button"

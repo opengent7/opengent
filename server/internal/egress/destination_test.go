@@ -142,7 +142,7 @@ func TestGuardTransport(t *testing.T) {
 	if hits != 3 {
 		t.Errorf("upstream hits = %d, want 3 (one allowed request and two redirects)", hits)
 	}
-	resp, err := (&http.Client{Transport: tr, CheckRedirect: NewGuardedClient(nil).CheckRedirect}).Get(srv.URL + "/redirect")
+	resp, err := (&http.Client{Transport: tr, CheckRedirect: NewGuardedClientWithOptions(nil, nil, GuardOptions{}).CheckRedirect}).Get(srv.URL + "/redirect")
 	if err != nil {
 		t.Fatal(err)
 	}

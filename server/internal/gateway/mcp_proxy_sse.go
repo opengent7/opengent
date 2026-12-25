@@ -457,14 +457,8 @@ func (s *sseEndpointRewriter) emitEndpointBlock(blank []byte) error {
 		eol = "\n"
 	}
 	if len(dataParts) == 0 {
-		for i, sp := range otherSpans {
-			ln := s.pendingBuf[sp.start:sp.end]
-			if i == len(otherSpans)-1 && bytes.HasPrefix(blank, sseLFBytes) && bytes.HasSuffix(ln, sseCRBytes) && !bytes.HasSuffix(ln, sseCRLFBytes) {
-				s.out.Write(ln[:len(ln)-1])
-				s.out.WriteByte('\n')
-				continue
-			}
-			s.out.Write(ln)
+		for _, sp := range otherSpans {
+			s.out.Write(s.pendingBuf[sp.start:sp.end])
 		}
 		s.out.Write(blank)
 		s.resetPending()

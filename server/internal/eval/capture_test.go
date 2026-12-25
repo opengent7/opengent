@@ -11,7 +11,7 @@ import (
 )
 
 func TestEvalCaptureGateErrorReason(t *testing.T) {
-	platErr := evalCaptureGateError(false, true)
+	platErr := evalCaptureGateError(false)
 	var appErr *errs.Error
 	if !errors.As(platErr, &appErr) || appErr.Code != errs.CodeInvalidState {
 		t.Fatalf("expected CodeInvalidState, got %v", platErr)
@@ -20,7 +20,7 @@ func TestEvalCaptureGateErrorReason(t *testing.T) {
 		t.Fatalf("unexpected details for platform disabled: %+v", appErr.Details)
 	}
 
-	tenantErr := evalCaptureGateError(true, false)
+	tenantErr := evalCaptureGateError(true)
 	appErr = nil
 	if !errors.As(tenantErr, &appErr) || appErr.Code != errs.CodeInvalidState {
 		t.Fatalf("expected CodeInvalidState, got %v", tenantErr)

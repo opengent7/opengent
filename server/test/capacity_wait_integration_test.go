@@ -211,7 +211,6 @@ func TestCapacityWaitTwoPlacedWakersAndDesiredStopped(t *testing.T) {
 		}
 		return false
 	})
-	_ = winner
 
 	if err := db.WithScopeTx(ctx, store.Scope{TenantID: w.tenantA}, func(_ *sqlc.Queries, tx pgx.Tx) error {
 		_, err := tx.Exec(ctx, `UPDATE agent_instances SET desired_state = 'stopped' WHERE id = $1`, loser)
@@ -516,7 +515,7 @@ func TestCapacityWaitRollingUpgradeRestartAndAuditRegressions(t *testing.T) {
 
 	snapID := ids.New(ids.Snapshot)
 	snapOpID := ids.New(ids.Operation)
-	ownerID := userIDOf(t, c, w.adminA)
+	ownerID := mustUserID(t, c, w.adminA)
 	if err := db.WithScopeTx(ctx, store.Scope{TenantID: w.tenantA}, func(_ *sqlc.Queries, tx pgx.Tx) error {
 		if _, err := tx.Exec(ctx, `UPDATE agent_instances SET state = 'snapshotting', desired_state = 'stopped' WHERE id = $1`, instTenant); err != nil {
 			return err

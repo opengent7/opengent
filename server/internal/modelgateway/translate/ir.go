@@ -5,6 +5,8 @@ package translate
 import (
 	"encoding/json"
 	"strings"
+
+	"github.com/opengent7/opengent/server/internal/modelgateway/meter"
 )
 
 type Kind string
@@ -123,14 +125,15 @@ const (
 )
 
 type Event struct {
-	Kind  EventKind
-	Text  string
-	ID    string
-	Name  string
-	MsgID string
-	Model string
-	Stop  string
-	Usage Usage
+	Kind     EventKind
+	Text     string
+	ID       string
+	Name     string
+	MsgID    string
+	Model    string
+	Stop     string
+	Usage    Usage
+	hasInput bool
 }
 
 type Usage struct {
@@ -146,21 +149,15 @@ func (u Usage) prompt() int {
 	return u.Input + u.CacheRead + u.CacheWrite
 }
 
-type promptCount struct{ prompt, read, write int }
-
-func (p *promptCount) fit(u Usage, prompt int) Usage {
-	if prompt > 0 {
-		p.prompt = prompt
+func fromMeterUsage(u meter.Usage) Usage {
+	return Usage{
+		Input:        u.Input,
+		Output:       u.Output,
+		CacheRead:    u.CacheRead,
+		CacheWrite:   u.CacheWrite,
+		CacheWrite1h: u.CacheWrite1h,
+		Reasoning:    u.Reasoning,
 	}
-	if u.CacheRead > 0 {
-		p.read = u.CacheRead
-	}
-	if u.CacheWrite > 0 {
-		p.write = u.CacheWrite
-	}
-	u.Input = max(p.prompt-p.read-p.write, 0)
-	u.CacheRead, u.CacheWrite = p.read, p.write
-	return u
 }
 
 func (u *Usage) add(v Usage) {
@@ -184,6 +181,13 @@ func (u *Usage) add(v Usage) {
 	}
 }
 
+func (u *Usage) addStreamed(v Usage, hasInput bool) {
+	u.add(v)
+	if hasInput {
+		u.Input = v.Input
+	}
+}
+
 type Result struct {
 	ID    string
 	Model string
@@ -199,7 +203,6 @@ type collector struct {
 	sigBuf   strings.Builder
 	openKind Kind
 	fresh    bool
-	failed   bool
 }
 
 func (c *collector) flushOpen() {
@@ -281,9 +284,7 @@ func (c *collector) add(ev Event) {
 		c.closeTool()
 		c.res.Stop = ev.Stop
 	case KUsage:
-		c.res.Usage.add(ev.Usage)
-	case KError:
-		c.failed = true
+		c.res.Usage.addStreamed(ev.Usage, ev.hasInput)
 	}
 	switch ev.Kind {
 	case KStart, KUsage, KError:

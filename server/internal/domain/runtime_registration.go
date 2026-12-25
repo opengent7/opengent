@@ -119,9 +119,6 @@ func ParseRuntimeRegistrationSettings(raw []byte) (RuntimeRegistrationSettings, 
 	if err := json.Unmarshal(raw, &s); err != nil {
 		return s, fmt.Errorf("parse runtime registration settings: %w", err)
 	}
-	if s.AutoPromote == "" {
-		s.AutoPromote = RuntimeAutoPromoteManual
-	}
 	if s.AutoPromote != RuntimeAutoPromoteManual && s.AutoPromote != RuntimeAutoPromoteOnVerified {
 		s.AutoPromote = RuntimeAutoPromoteManual
 	}

@@ -396,7 +396,7 @@ func TestDrainStateSurvivesRuntimeAgentRestart(t *testing.T) {
 		},
 	}
 	cl1, stop1 := startAgent()
-	if err := cl1.PutConfig(context.Background(), ConfigRequest{
+	if _, err := cl1.PutConfigWithResult(context.Background(), ConfigRequest{
 		RunOpID:          "op_run_1",
 		ModelGatewayOnly: true,
 		ModelProviders: []adapter.ModelProvider{{
@@ -543,7 +543,7 @@ func TestOldControlPlaneBootGeneratesVerifiableBootDrainRunID(t *testing.T) {
 		},
 	}
 
-	if err := cl.PutConfig(context.Background(), ConfigRequest{}); err != nil {
+	if _, err := cl.PutConfigWithResult(context.Background(), ConfigRequest{}); err != nil {
 		t.Fatalf("legacy PutConfig without RunOpID: %v", err)
 	}
 	st1, err := cl.Status(context.Background())
@@ -560,7 +560,7 @@ func TestOldControlPlaneBootGeneratesVerifiableBootDrainRunID(t *testing.T) {
 		t.Fatalf("UndrainFor with boot:* DrainRunID failed: err=%v draining=%v deletes=%d", err, t3Draining.Load(), t3Deletes.Load())
 	}
 
-	if err := cl.PutConfig(context.Background(), ConfigRequest{}); err != nil {
+	if _, err := cl.PutConfigWithResult(context.Background(), ConfigRequest{}); err != nil {
 		t.Fatalf("second legacy PutConfig: %v", err)
 	}
 	st2, err := cl.Status(context.Background())
@@ -643,7 +643,7 @@ func TestPutConfigRotatesRunOpIDAndClientMapsStaleDrain(t *testing.T) {
 			return d.DialContext(ctx, "tcp", ctlAddr)
 		},
 	}
-	if err := client.PutConfig(context.Background(), ConfigRequest{RunOpID: "op_boot_2"}); err != nil {
+	if _, err := client.PutConfigWithResult(context.Background(), ConfigRequest{RunOpID: "op_boot_2"}); err != nil {
 		t.Fatalf("put config with run_op_id: %v", err)
 	}
 	if _, err := client.DrainFor(context.Background(), "cap:op_boot_1:old", "op_boot_1"); !errors.Is(err, ErrStaleRunOp) {
@@ -718,7 +718,7 @@ func TestDrainReverifyFailurePreservesExistingHolder(t *testing.T) {
 		},
 	}
 
-	if err := cl.PutConfig(context.Background(), ConfigRequest{RunOpID: "op_hold_1"}); err != nil {
+	if _, err := cl.PutConfigWithResult(context.Background(), ConfigRequest{RunOpID: "op_hold_1"}); err != nil {
 		t.Fatalf("PutConfig: %v", err)
 	}
 	if _, err := cl.DrainFor(context.Background(), "holder-a", "op_hold_1"); err != nil {

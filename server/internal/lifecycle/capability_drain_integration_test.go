@@ -344,7 +344,7 @@ func TestCheckRestartOperationPersistedRequiresInstanceRowLock(t *testing.T) {
 			return d.DialContext(ctx, "tcp", raCtl)
 		},
 	}
-	if err := raClient.PutConfig(ctx, runtimeagent.ConfigRequest{}); err != nil {
+	if _, err := raClient.PutConfigWithResult(ctx, runtimeagent.ConfigRequest{}); err != nil {
 		t.Fatalf("legacy PutConfig on real runtimeagent: %v", err)
 	}
 	ctrlRealRT := NewController(Options{
@@ -373,9 +373,9 @@ func TestCheckRestartOperationPersistedRequiresInstanceRowLock(t *testing.T) {
 		t.Fatal(err)
 	}
 	oldCPInst.NodeID = pgtype.Text{String: ids.New(ids.Node), Valid: true}
-	opts, ready, err := ctrlRealRT.configOptions(ctx, oldCPInst)
+	opts, _, ready, err := ctrlRealRT.configOptionsWithStatus(ctx, oldCPInst)
 	if err != nil || !ready || !opts.Undrain || !strings.HasPrefix(opts.DrainRunID, oginit.BootRunPrefix) {
-		t.Fatalf("configOptions on old-CP-booted runtime = (%+v, ready=%v, err=%v), want boot:* DrainRunID", opts, ready, err)
+		t.Fatalf("configOptionsWithStatus on old-CP-booted runtime = (%+v, ready=%v, err=%v), want boot:* DrainRunID", opts, ready, err)
 	}
 	bootDrainID := effectiveDrainRunID(oldCPInst, opts)
 	bootHolder := "cap:" + bootDrainID + ":cleanup"
@@ -859,25 +859,58 @@ func TestCapabilityDrainHolderCompetitionAndPreStopDefer(t *testing.T) {
 		}
 	}
 
+	submitAutoRestart := func(rev int64, label string) string {
+		t.Helper()
+		restarted, applied, err := ctrl.applyCapabilitySyncResult(ctx, loadInst(), rev, []string{}, []string{}, ConfigOptions{MCPGateway: true, Undrain: true}, true)
+		if err != nil || !restarted || !applied {
+			t.Fatalf("%s failed: restarted=%v applied=%v err=%v", label, restarted, applied, err)
+		}
+		var opID string
+		if err := db.WithScopeTx(ctx, store.Scope{TenantID: tntID}, func(_ *sqlc.Queries, tx pgx.Tx) error {
+			return tx.QueryRow(ctx, `SELECT id FROM operations WHERE tenant_id = $1 AND instance_id = $2 AND type = 'restart' ORDER BY created_at DESC LIMIT 1`, tntID, instID).Scan(&opID)
+		}); err != nil {
+			t.Fatalf("expected restart operation for %s: %v", label, err)
+		}
+		return opID
+	}
+	submitAutoRestartWithHolder := func(rev int64, label string) (string, string) {
+		t.Helper()
+		opID := submitAutoRestart(rev, label)
+		var holder string
+		if err := db.WithScopeTx(ctx, store.Scope{TenantID: tntID}, func(_ *sqlc.Queries, tx pgx.Tx) error {
+			return tx.QueryRow(ctx, `SELECT holder FROM capability_drain_holders WHERE tenant_id = $1 AND restart_op_id = $2 AND release_requested_at IS NULL`, tntID, opID).Scan(&holder)
+		}); err != nil {
+			t.Fatalf("expected active restart to own holder row for %s: %v", label, err)
+		}
+		return opID, holder
+	}
+	finishOpAndResetRunning := func(prevOpID, deleteHolder string) {
+		t.Helper()
+		if err := db.WithScopeTx(ctx, store.Scope{TenantID: tntID}, func(_ *sqlc.Queries, tx pgx.Tx) error {
+			if deleteHolder != "" {
+				if _, err := tx.Exec(ctx, `DELETE FROM capability_drain_holders WHERE tenant_id = $1 AND holder = $2`, tntID, deleteHolder); err != nil {
+					return err
+				}
+			}
+			if prevOpID != "" {
+				if _, err := tx.Exec(ctx, `UPDATE operations SET status = 'succeeded', finished_at = now() WHERE tenant_id = $1 AND id = $2`, tntID, prevOpID); err != nil {
+					return err
+				}
+			}
+			_, err := tx.Exec(ctx, `UPDATE agent_instances SET state = 'running', capability_platform_restarted_at = NULL WHERE tenant_id = $1 AND id = $2`, tntID, instID)
+			return err
+		}); err != nil {
+			t.Fatal(err)
+		}
+	}
+
 	mu.Lock()
 	activeRuns = 0
 	t3Draining = false
 	drainCalls = nil
 	undrainCalls = nil
 	mu.Unlock()
-	restarted3, applied3, err3 := ctrl.applyCapabilitySyncResult(ctx, loadInst(), 120, []string{}, []string{}, ConfigOptions{MCPGateway: true, Undrain: true}, true)
-	if err3 != nil || !restarted3 || !applied3 {
-		t.Fatalf("idle auto-restart submission failed: restarted=%v applied=%v err=%v", restarted3, applied3, err3)
-	}
-	var autoOpID, ownedHolder string
-	if err := db.WithScopeTx(ctx, store.Scope{TenantID: tntID}, func(_ *sqlc.Queries, tx pgx.Tx) error {
-		if err := tx.QueryRow(ctx, `SELECT id FROM operations WHERE tenant_id = $1 AND instance_id = $2 AND type = 'restart' ORDER BY created_at DESC LIMIT 1`, tntID, instID).Scan(&autoOpID); err != nil {
-			return err
-		}
-		return tx.QueryRow(ctx, `SELECT holder FROM capability_drain_holders WHERE tenant_id = $1 AND restart_op_id = $2 AND release_requested_at IS NULL`, tntID, autoOpID).Scan(&ownedHolder)
-	}); err != nil {
-		t.Fatalf("expected active restart to own holder row: %v", err)
-	}
+	autoOpID, ownedHolder := submitAutoRestartWithHolder(120, "idle auto-restart submission")
 	var capQueueJobs, v2QueueJobs int
 	if err := db.Pool().QueryRow(ctx, `SELECT count(*) FROM river_job WHERE queue = $1 AND kind = $2 AND args->>'operation_id' = $3`,
 		QueueCapabilityAutoRestart, CapabilityAutoRestartOpArgs{}.Kind(), autoOpID).Scan(&capQueueJobs); err != nil {
@@ -960,19 +993,7 @@ func TestCapabilityDrainHolderCompetitionAndPreStopDefer(t *testing.T) {
 	drainCalls = nil
 	undrainCalls = nil
 	mu.Unlock()
-	restartedCrash, appliedCrash, errCrash := ctrl.applyCapabilitySyncResult(ctx, loadInst(), 121, []string{}, []string{}, ConfigOptions{MCPGateway: true, Undrain: true}, true)
-	if errCrash != nil || !restartedCrash || !appliedCrash {
-		t.Fatalf("phaseStop crash recovery auto-restart submission failed: restarted=%v applied=%v err=%v", restartedCrash, appliedCrash, errCrash)
-	}
-	var crashOpID, crashHolder string
-	if err := db.WithScopeTx(ctx, store.Scope{TenantID: tntID}, func(_ *sqlc.Queries, tx pgx.Tx) error {
-		if err := tx.QueryRow(ctx, `SELECT id FROM operations WHERE tenant_id = $1 AND instance_id = $2 AND type = 'restart' ORDER BY created_at DESC LIMIT 1`, tntID, instID).Scan(&crashOpID); err != nil {
-			return err
-		}
-		return tx.QueryRow(ctx, `SELECT holder FROM capability_drain_holders WHERE tenant_id = $1 AND restart_op_id = $2`, tntID, crashOpID).Scan(&crashHolder)
-	}); err != nil {
-		t.Fatal(err)
-	}
+	crashOpID, crashHolder := submitAutoRestartWithHolder(121, "phaseStop crash recovery auto-restart submission")
 	for i := range 2 {
 		if _, err := ctrl.step(ctx, tntID, crashOpID); err != nil {
 			t.Fatalf("step %d before crash: %v", i, err)
@@ -1033,16 +1054,7 @@ func TestCapabilityDrainHolderCompetitionAndPreStopDefer(t *testing.T) {
 	drainCalls = nil
 	undrainCalls = nil
 	mu.Unlock()
-	restartedRoll, appliedRoll, errRoll := ctrl.applyCapabilitySyncResult(ctx, loadInst(), 122, []string{}, []string{}, ConfigOptions{MCPGateway: true, Undrain: true}, true)
-	if errRoll != nil || !restartedRoll || !appliedRoll {
-		t.Fatalf("rolling-upgrade auto-restart submission failed: restarted=%v applied=%v err=%v", restartedRoll, appliedRoll, errRoll)
-	}
-	var rollOpID string
-	if err := db.WithScopeTx(ctx, store.Scope{TenantID: tntID}, func(_ *sqlc.Queries, tx pgx.Tx) error {
-		return tx.QueryRow(ctx, `SELECT id FROM operations WHERE tenant_id = $1 AND instance_id = $2 AND type = 'restart' ORDER BY created_at DESC LIMIT 1`, tntID, instID).Scan(&rollOpID)
-	}); err != nil {
-		t.Fatal(err)
-	}
+	rollOpID := submitAutoRestart(122, "rolling-upgrade auto-restart submission")
 	mu.Lock()
 	t3Draining = false
 	activeRuns = 1
@@ -1108,19 +1120,7 @@ func TestCapabilityDrainHolderCompetitionAndPreStopDefer(t *testing.T) {
 	drainCalls = nil
 	undrainCalls = nil
 	mu.Unlock()
-	restarted4, applied4, err4 := ctrl.applyCapabilitySyncResult(ctx, loadInst(), 130, []string{}, []string{}, ConfigOptions{MCPGateway: true, Undrain: true}, true)
-	if err4 != nil || !restarted4 || !applied4 {
-		t.Fatalf("retry idle auto-restart after defer failed: restarted=%v applied=%v err=%v", restarted4, applied4, err4)
-	}
-	var autoOpID2, ownedHolder2 string
-	if err := db.WithScopeTx(ctx, store.Scope{TenantID: tntID}, func(_ *sqlc.Queries, tx pgx.Tx) error {
-		if err := tx.QueryRow(ctx, `SELECT id FROM operations WHERE tenant_id = $1 AND instance_id = $2 AND type = 'restart' ORDER BY created_at DESC LIMIT 1`, tntID, instID).Scan(&autoOpID2); err != nil {
-			return err
-		}
-		return tx.QueryRow(ctx, `SELECT holder FROM capability_drain_holders WHERE tenant_id = $1 AND restart_op_id = $2`, tntID, autoOpID2).Scan(&ownedHolder2)
-	}); err != nil {
-		t.Fatal(err)
-	}
+	autoOpID2, ownedHolder2 := submitAutoRestartWithHolder(130, "retry idle auto-restart after defer")
 	mu.Lock()
 	t3Draining = false
 	drainCalls = nil
@@ -1185,16 +1185,7 @@ func TestCapabilityDrainHolderCompetitionAndPreStopDefer(t *testing.T) {
 	drainCalls = nil
 	undrainCalls = nil
 	mu.Unlock()
-	restartedStaleAct, appliedStaleAct, errStaleAct := ctrl.applyCapabilitySyncResult(ctx, loadInst(), 140, []string{}, []string{}, ConfigOptions{MCPGateway: true, Undrain: true}, true)
-	if errStaleAct != nil || !restartedStaleAct || !appliedStaleAct {
-		t.Fatalf("stale actual_state auto-restart submit failed: restarted=%v applied=%v err=%v", restartedStaleAct, appliedStaleAct, errStaleAct)
-	}
-	var staleActOpID string
-	if err := db.WithScopeTx(ctx, store.Scope{TenantID: tntID}, func(_ *sqlc.Queries, tx pgx.Tx) error {
-		return tx.QueryRow(ctx, `SELECT id FROM operations WHERE tenant_id = $1 AND instance_id = $2 AND type = 'restart' ORDER BY created_at DESC LIMIT 1`, tntID, instID).Scan(&staleActOpID)
-	}); err != nil {
-		t.Fatal(err)
-	}
+	staleActOpID := submitAutoRestart(140, "stale actual_state auto-restart submit")
 	stopsBeforeStaleAct := stopCalls.Load()
 	mu.Lock()
 	t3Draining = false
@@ -1226,19 +1217,7 @@ func TestCapabilityDrainHolderCompetitionAndPreStopDefer(t *testing.T) {
 	activeRuns = 0
 	t3Draining = false
 	mu.Unlock()
-	restartedLostAck, appliedLostAck, errLostAck := ctrl.applyCapabilitySyncResult(ctx, loadInst(), 141, []string{}, []string{}, ConfigOptions{MCPGateway: true, Undrain: true}, true)
-	if errLostAck != nil || !restartedLostAck || !appliedLostAck {
-		t.Fatalf("lost-ack auto-restart submit failed: restarted=%v applied=%v err=%v", restartedLostAck, appliedLostAck, errLostAck)
-	}
-	var lostAckOpID, lostAckHolder string
-	if err := db.WithScopeTx(ctx, store.Scope{TenantID: tntID}, func(_ *sqlc.Queries, tx pgx.Tx) error {
-		if err := tx.QueryRow(ctx, `SELECT id FROM operations WHERE tenant_id = $1 AND instance_id = $2 AND type = 'restart' ORDER BY created_at DESC LIMIT 1`, tntID, instID).Scan(&lostAckOpID); err != nil {
-			return err
-		}
-		return tx.QueryRow(ctx, `SELECT holder FROM capability_drain_holders WHERE tenant_id = $1 AND restart_op_id = $2`, tntID, lostAckOpID).Scan(&lostAckHolder)
-	}); err != nil {
-		t.Fatal(err)
-	}
+	lostAckOpID, lostAckHolder := submitAutoRestartWithHolder(141, "lost-ack auto-restart submit")
 	stopsBeforeLostAck := stopCalls.Load()
 	if err := ctrl.Advance(ctx, tntID, lostAckOpID); err != nil && !errors.As(err, &snoozeErr) {
 		t.Fatalf("first Advance to Stop: %v", err)
@@ -1285,15 +1264,7 @@ func TestCapabilityDrainHolderCompetitionAndPreStopDefer(t *testing.T) {
 	runtimePaused.Store(false)
 	inspectKnown.Store(false)
 	inspectStopped.Store(false)
-	if err := db.WithScopeTx(ctx, store.Scope{TenantID: tntID}, func(_ *sqlc.Queries, tx pgx.Tx) error {
-		if _, err := tx.Exec(ctx, `UPDATE operations SET status = 'succeeded', finished_at = now() WHERE tenant_id = $1 AND id = $2`, tntID, lostAckOpID); err != nil {
-			return err
-		}
-		_, err := tx.Exec(ctx, `UPDATE agent_instances SET state = 'running', capability_platform_restarted_at = NULL WHERE tenant_id = $1 AND id = $2`, tntID, instID)
-		return err
-	}); err != nil {
-		t.Fatal(err)
-	}
+	finishOpAndResetRunning(lostAckOpID, "")
 
 	abaHolder := "cap:" + runOpID + ":aba_late_204"
 	if err := ctrl.persistCapabilityDrainHolder(ctx, loadInst(), runOpID, abaHolder); err != nil {
@@ -1410,16 +1381,7 @@ func TestCapabilityDrainHolderCompetitionAndPreStopDefer(t *testing.T) {
 	undrainFail503 = false
 	stopErr = fmt.Errorf("%w: node offline before stop", provider.ErrStopNotDispatched)
 	mu.Unlock()
-	restarted502, applied502, err502 := ctrl.applyCapabilitySyncResult(ctx, loadInst(), 150, []string{}, []string{}, ConfigOptions{MCPGateway: true, Undrain: true}, true)
-	if err502 != nil || !restarted502 || !applied502 {
-		t.Fatalf("502-retry auto-restart submit failed: restarted=%v applied=%v err=%v", restarted502, applied502, err502)
-	}
-	var op502ID string
-	if err := db.WithScopeTx(ctx, store.Scope{TenantID: tntID}, func(_ *sqlc.Queries, tx pgx.Tx) error {
-		return tx.QueryRow(ctx, `SELECT id FROM operations WHERE tenant_id = $1 AND instance_id = $2 AND type = 'restart' ORDER BY created_at DESC LIMIT 1`, tntID, instID).Scan(&op502ID)
-	}); err != nil {
-		t.Fatal(err)
-	}
+	op502ID := submitAutoRestart(150, "502-retry auto-restart submit")
 	stopsBefore502 := stopCalls.Load()
 	if err := ctrl.Advance(ctx, tntID, op502ID); err != nil && !errors.As(err, &snoozeErr) {
 		t.Fatalf("first failed Stop attempt: %v", err)
@@ -1446,27 +1408,13 @@ func TestCapabilityDrainHolderCompetitionAndPreStopDefer(t *testing.T) {
 		t.Fatalf("HTTP 502 drain retry must defer cleanly to running and release gate: state=%s draining=%v", st, stillDraining502)
 	}
 
-	if err := db.WithScopeTx(ctx, store.Scope{TenantID: tntID}, func(_ *sqlc.Queries, tx pgx.Tx) error {
-		_, err := tx.Exec(ctx, `UPDATE agent_instances SET state = 'running', capability_platform_restarted_at = NULL WHERE tenant_id = $1 AND id = $2`, tntID, instID)
-		return err
-	}); err != nil {
-		t.Fatal(err)
-	}
+	finishOpAndResetRunning("", "")
 	mu.Lock()
 	activeRuns = 0
 	t3Draining = false
 	stopErr = fmt.Errorf("%w: node offline before stop", provider.ErrStopNotDispatched)
 	mu.Unlock()
-	restartedUnk, appliedUnk, errUnk := ctrl.applyCapabilitySyncResult(ctx, loadInst(), 151, []string{}, []string{}, ConfigOptions{MCPGateway: true, Undrain: true}, true)
-	if errUnk != nil || !restartedUnk || !appliedUnk {
-		t.Fatalf("unknown-state auto-restart submit failed: restarted=%v applied=%v err=%v", restartedUnk, appliedUnk, errUnk)
-	}
-	var opUnkID string
-	if err := db.WithScopeTx(ctx, store.Scope{TenantID: tntID}, func(_ *sqlc.Queries, tx pgx.Tx) error {
-		return tx.QueryRow(ctx, `SELECT id FROM operations WHERE tenant_id = $1 AND instance_id = $2 AND type = 'restart' ORDER BY created_at DESC LIMIT 1`, tntID, instID).Scan(&opUnkID)
-	}); err != nil {
-		t.Fatal(err)
-	}
+	opUnkID := submitAutoRestart(151, "unknown-state auto-restart submit")
 	stopsBeforeUnk := stopCalls.Load()
 	if err := ctrl.Advance(ctx, tntID, opUnkID); err != nil && !errors.As(err, &snoozeErr) {
 		t.Fatalf("first Stop attempt for unknown-state test: %v", err)
@@ -1501,31 +1449,14 @@ func TestCapabilityDrainHolderCompetitionAndPreStopDefer(t *testing.T) {
 		t.Fatalf("after tunnel recovery must defer without Stop: stops=%d state=%s", stopCalls.Load()-stopsBeforeUnk, loadInst().State)
 	}
 
-	if err := db.WithScopeTx(ctx, store.Scope{TenantID: tntID}, func(_ *sqlc.Queries, tx pgx.Tx) error {
-		_, err := tx.Exec(ctx, `UPDATE agent_instances SET state = 'running', capability_platform_restarted_at = NULL WHERE tenant_id = $1 AND id = $2`, tntID, instID)
-		return err
-	}); err != nil {
-		t.Fatal(err)
-	}
+	finishOpAndResetRunning("", "")
 	mu.Lock()
 	activeRuns = 0
 	t3Draining = false
 	undrainFail503 = true
 	stopErr = fmt.Errorf("%w: persistent pre-dispatch stop failure", provider.ErrStopNotDispatched)
 	mu.Unlock()
-	restartedFail, appliedFail, errFail := ctrl.applyCapabilitySyncResult(ctx, loadInst(), 152, []string{}, []string{}, ConfigOptions{MCPGateway: true, Undrain: true}, true)
-	if errFail != nil || !restartedFail || !appliedFail {
-		t.Fatalf("exhaust-stop auto-restart submit failed: restarted=%v applied=%v err=%v", restartedFail, appliedFail, errFail)
-	}
-	var opFailID, failHolder string
-	if err := db.WithScopeTx(ctx, store.Scope{TenantID: tntID}, func(_ *sqlc.Queries, tx pgx.Tx) error {
-		if err := tx.QueryRow(ctx, `SELECT id FROM operations WHERE tenant_id = $1 AND instance_id = $2 AND type = 'restart' ORDER BY created_at DESC LIMIT 1`, tntID, instID).Scan(&opFailID); err != nil {
-			return err
-		}
-		return tx.QueryRow(ctx, `SELECT holder FROM capability_drain_holders WHERE tenant_id = $1 AND restart_op_id = $2`, tntID, opFailID).Scan(&failHolder)
-	}); err != nil {
-		t.Fatal(err)
-	}
+	opFailID, failHolder := submitAutoRestartWithHolder(152, "exhaust-stop auto-restart submit")
 	for attempt := 0; attempt < 5; attempt++ {
 		err := ctrl.Advance(ctx, tntID, opFailID)
 		if err == nil {
@@ -1679,19 +1610,7 @@ func TestCapabilityDrainHolderCompetitionAndPreStopDefer(t *testing.T) {
 	mu.Unlock()
 	inspectKnown.Store(false)
 	inspectStopped.Store(false)
-	restartedLate, appliedLate, errLate := ctrl.applyCapabilitySyncResult(ctx, loadInst(), 160, []string{}, []string{}, ConfigOptions{MCPGateway: true, Undrain: true}, true)
-	if errLate != nil || !restartedLate || !appliedLate {
-		t.Fatalf("late-stop auto-restart submit failed: restarted=%v applied=%v err=%v", restartedLate, appliedLate, errLate)
-	}
-	var opLateID, lateHolder string
-	if err := db.WithScopeTx(ctx, store.Scope{TenantID: tntID}, func(_ *sqlc.Queries, tx pgx.Tx) error {
-		if err := tx.QueryRow(ctx, `SELECT id FROM operations WHERE tenant_id = $1 AND instance_id = $2 AND type = 'restart' ORDER BY created_at DESC LIMIT 1`, tntID, instID).Scan(&opLateID); err != nil {
-			return err
-		}
-		return tx.QueryRow(ctx, `SELECT holder FROM capability_drain_holders WHERE tenant_id = $1 AND restart_op_id = $2`, tntID, opLateID).Scan(&lateHolder)
-	}); err != nil {
-		t.Fatal(err)
-	}
+	opLateID, lateHolder := submitAutoRestartWithHolder(160, "late-stop auto-restart submit")
 	stopsBeforeLate := stopCalls.Load()
 	if err := ctrl.Advance(ctx, tntID, opLateID); err != nil && !errors.As(err, &snoozeErr) {
 		t.Fatalf("dispatch async Stop for late-ack test: %v", err)
@@ -1760,31 +1679,14 @@ func TestCapabilityDrainHolderCompetitionAndPreStopDefer(t *testing.T) {
 		t.Fatalf("late Stop ok must transition cleanly to %s and delete holder: phase=%q holderLeft=%d", phaseEnsure, latePhaseAfter, lateHolderLeft)
 	}
 
-	if err := db.WithScopeTx(ctx, store.Scope{TenantID: tntID}, func(_ *sqlc.Queries, tx pgx.Tx) error {
-		if _, err := tx.Exec(ctx, `UPDATE operations SET status = 'succeeded', finished_at = now() WHERE tenant_id = $1 AND id = $2`, tntID, opLateID); err != nil {
-			return err
-		}
-		_, err := tx.Exec(ctx, `UPDATE agent_instances SET state = 'running', capability_platform_restarted_at = NULL WHERE tenant_id = $1 AND id = $2`, tntID, instID)
-		return err
-	}); err != nil {
-		t.Fatal(err)
-	}
+	finishOpAndResetRunning(opLateID, "")
 	mu.Lock()
 	activeRuns = 0
 	t3Draining = false
 	drainFail502 = false
 	lastStopAttemptID = ""
 	mu.Unlock()
-	restartedLateErr, appliedLateErr, errLateErr := ctrl.applyCapabilitySyncResult(ctx, loadInst(), 161, []string{}, []string{}, ConfigOptions{MCPGateway: true, Undrain: true}, true)
-	if errLateErr != nil || !restartedLateErr || !appliedLateErr {
-		t.Fatalf("late-stop-error auto-restart submit failed: restarted=%v applied=%v err=%v", restartedLateErr, appliedLateErr, errLateErr)
-	}
-	var opLateErrID string
-	if err := db.WithScopeTx(ctx, store.Scope{TenantID: tntID}, func(_ *sqlc.Queries, tx pgx.Tx) error {
-		return tx.QueryRow(ctx, `SELECT id FROM operations WHERE tenant_id = $1 AND instance_id = $2 AND type = 'restart' ORDER BY created_at DESC LIMIT 1`, tntID, instID).Scan(&opLateErrID)
-	}); err != nil {
-		t.Fatal(err)
-	}
+	opLateErrID := submitAutoRestart(161, "late-stop-error auto-restart submit")
 	stopsBeforeLateErr := stopCalls.Load()
 	if err := ctrl.Advance(ctx, tntID, opLateErrID); err != nil && !errors.As(err, &snoozeErr) {
 		t.Fatalf("dispatch async Stop for late-error test: %v", err)
@@ -1814,12 +1716,7 @@ func TestCapabilityDrainHolderCompetitionAndPreStopDefer(t *testing.T) {
 			stopCalls.Load()-stopsBeforeLateErr, loadInst().State, drainingAfterLateErr)
 	}
 
-	if err := db.WithScopeTx(ctx, store.Scope{TenantID: tntID}, func(_ *sqlc.Queries, tx pgx.Tx) error {
-		_, err := tx.Exec(ctx, `UPDATE agent_instances SET state = 'running', capability_platform_restarted_at = NULL WHERE tenant_id = $1 AND id = $2`, tntID, instID)
-		return err
-	}); err != nil {
-		t.Fatal(err)
-	}
+	finishOpAndResetRunning("", "")
 	mu.Lock()
 	activeRuns = 0
 	t3Draining = false
@@ -1829,16 +1726,7 @@ func TestCapabilityDrainHolderCompetitionAndPreStopDefer(t *testing.T) {
 	mu.Unlock()
 	inspectKnown.Store(false)
 	inspectStopped.Store(false)
-	restartedAmbSync, appliedAmbSync, errAmbSync := ctrl.applyCapabilitySyncResult(ctx, loadInst(), 162, []string{}, []string{}, ConfigOptions{MCPGateway: true, Undrain: true}, true)
-	if errAmbSync != nil || !restartedAmbSync || !appliedAmbSync {
-		t.Fatalf("ambiguous-sync auto-restart submit failed: restarted=%v applied=%v err=%v", restartedAmbSync, appliedAmbSync, errAmbSync)
-	}
-	var opAmbSyncID string
-	if err := db.WithScopeTx(ctx, store.Scope{TenantID: tntID}, func(_ *sqlc.Queries, tx pgx.Tx) error {
-		return tx.QueryRow(ctx, `SELECT id FROM operations WHERE tenant_id = $1 AND instance_id = $2 AND type = 'restart' ORDER BY created_at DESC LIMIT 1`, tntID, instID).Scan(&opAmbSyncID)
-	}); err != nil {
-		t.Fatal(err)
-	}
+	opAmbSyncID := submitAutoRestart(162, "ambiguous-sync auto-restart submit")
 	if err := ctrl.Advance(ctx, tntID, opAmbSyncID); err != nil && !errors.As(err, &snoozeErr) {
 		t.Fatalf("ambiguous sync timeout Stop: %v", err)
 	}
@@ -1880,31 +1768,14 @@ func TestCapabilityDrainHolderCompetitionAndPreStopDefer(t *testing.T) {
 		t.Fatalf("step stopped() after late ok on ambiguous sync timeout: %v", err)
 	}
 
-	if err := db.WithScopeTx(ctx, store.Scope{TenantID: tntID}, func(_ *sqlc.Queries, tx pgx.Tx) error {
-		if _, err := tx.Exec(ctx, `UPDATE operations SET status = 'succeeded', finished_at = now() WHERE tenant_id = $1 AND id = $2`, tntID, opAmbSyncID); err != nil {
-			return err
-		}
-		_, err := tx.Exec(ctx, `UPDATE agent_instances SET state = 'running', capability_platform_restarted_at = NULL WHERE tenant_id = $1 AND id = $2`, tntID, instID)
-		return err
-	}); err != nil {
-		t.Fatal(err)
-	}
+	finishOpAndResetRunning(opAmbSyncID, "")
 	mu.Lock()
 	activeRuns = 0
 	t3Draining = false
 	drainFail502 = false
 	lastStopAttemptID = ""
 	mu.Unlock()
-	restartedAmbAsync, appliedAmbAsync, errAmbAsync := ctrl.applyCapabilitySyncResult(ctx, loadInst(), 163, []string{}, []string{}, ConfigOptions{MCPGateway: true, Undrain: true}, true)
-	if errAmbAsync != nil || !restartedAmbAsync || !appliedAmbAsync {
-		t.Fatalf("ambiguous-async auto-restart submit failed: restarted=%v applied=%v err=%v", restartedAmbAsync, appliedAmbAsync, errAmbAsync)
-	}
-	var opAmbAsyncID string
-	if err := db.WithScopeTx(ctx, store.Scope{TenantID: tntID}, func(_ *sqlc.Queries, tx pgx.Tx) error {
-		return tx.QueryRow(ctx, `SELECT id FROM operations WHERE tenant_id = $1 AND instance_id = $2 AND type = 'restart' ORDER BY created_at DESC LIMIT 1`, tntID, instID).Scan(&opAmbAsyncID)
-	}); err != nil {
-		t.Fatal(err)
-	}
+	opAmbAsyncID := submitAutoRestart(163, "ambiguous-async auto-restart submit")
 	if err := ctrl.Advance(ctx, tntID, opAmbAsyncID); err != nil && !errors.As(err, &snoozeErr) {
 		t.Fatalf("dispatch Stop for ambiguous async error test: %v", err)
 	}
@@ -1948,30 +1819,15 @@ func TestCapabilityDrainHolderCompetitionAndPreStopDefer(t *testing.T) {
 		t.Fatalf("step stopped() after ambiguous async error recovery: %v", err)
 	}
 
-	if err := db.WithScopeTx(ctx, store.Scope{TenantID: tntID}, func(_ *sqlc.Queries, tx pgx.Tx) error {
-		if _, err := tx.Exec(ctx, `UPDATE operations SET status = 'succeeded', finished_at = now() WHERE tenant_id = $1 AND id = $2`, tntID, opAmbAsyncID); err != nil {
-			return err
-		}
-		_, err := tx.Exec(ctx, `UPDATE agent_instances SET state = 'running', capability_platform_restarted_at = NULL WHERE tenant_id = $1 AND id = $2`, tntID, instID)
-		return err
-	}); err != nil {
-		t.Fatal(err)
-	}
+	finishOpAndResetRunning(opAmbAsyncID, "")
 	mu.Lock()
 	activeRuns = 0
 	t3Draining = false
 	drainFail502 = false
 	lastStopAttemptID = ""
 	mu.Unlock()
-	restartedPersistCrash, appliedPersistCrash, errPersistCrash := ctrl.applyCapabilitySyncResult(ctx, loadInst(), 164, []string{}, []string{}, ConfigOptions{MCPGateway: true, Undrain: true}, true)
-	if errPersistCrash != nil || !restartedPersistCrash || !appliedPersistCrash {
-		t.Fatalf("crash-before-dispatch auto-restart submit failed: restarted=%v applied=%v err=%v", restartedPersistCrash, appliedPersistCrash, errPersistCrash)
-	}
-	var opCrashID string
+	opCrashID := submitAutoRestart(164, "crash-before-dispatch auto-restart submit")
 	if err := db.WithScopeTx(ctx, store.Scope{TenantID: tntID}, func(_ *sqlc.Queries, tx pgx.Tx) error {
-		if err := tx.QueryRow(ctx, `SELECT id FROM operations WHERE tenant_id = $1 AND instance_id = $2 AND type = 'restart' ORDER BY created_at DESC LIMIT 1`, tntID, instID).Scan(&opCrashID); err != nil {
-			return err
-		}
 		if _, err := tx.Exec(ctx, `
 			UPDATE operations
 			SET phase = $3, status = 'running', attempts = 1, max_dispatched_attempt = 1, phase_attempts = 1,
@@ -2016,15 +1872,7 @@ func TestCapabilityDrainHolderCompetitionAndPreStopDefer(t *testing.T) {
 		t.Fatalf("crash-before-dispatch recovery must converge to %s, got %q", phaseEnsure, crashPhaseAfter)
 	}
 
-	if err := db.WithScopeTx(ctx, store.Scope{TenantID: tntID}, func(_ *sqlc.Queries, tx pgx.Tx) error {
-		if _, err := tx.Exec(ctx, `UPDATE operations SET status = 'succeeded', finished_at = now() WHERE tenant_id = $1 AND id = $2`, tntID, opCrashID); err != nil {
-			return err
-		}
-		_, err := tx.Exec(ctx, `UPDATE agent_instances SET state = 'running', capability_platform_restarted_at = NULL WHERE tenant_id = $1 AND id = $2`, tntID, instID)
-		return err
-	}); err != nil {
-		t.Fatal(err)
-	}
+	finishOpAndResetRunning(opCrashID, "")
 	mu.Lock()
 	activeRuns = 0
 	t3Draining = false
@@ -2034,19 +1882,7 @@ func TestCapabilityDrainHolderCompetitionAndPreStopDefer(t *testing.T) {
 	mu.Unlock()
 	inspectKnown.Store(false)
 	inspectStopped.Store(false)
-	restartedExhaustAmb, appliedExhaustAmb, errExhaustAmb := ctrl.applyCapabilitySyncResult(ctx, loadInst(), 165, []string{}, []string{}, ConfigOptions{MCPGateway: true, Undrain: true}, true)
-	if errExhaustAmb != nil || !restartedExhaustAmb || !appliedExhaustAmb {
-		t.Fatalf("exhaust-ambiguous auto-restart submit failed: restarted=%v applied=%v err=%v", restartedExhaustAmb, appliedExhaustAmb, errExhaustAmb)
-	}
-	var opExhaustAmbID, exhaustAmbHolder string
-	if err := db.WithScopeTx(ctx, store.Scope{TenantID: tntID}, func(_ *sqlc.Queries, tx pgx.Tx) error {
-		if err := tx.QueryRow(ctx, `SELECT id FROM operations WHERE tenant_id = $1 AND instance_id = $2 AND type = 'restart' ORDER BY created_at DESC LIMIT 1`, tntID, instID).Scan(&opExhaustAmbID); err != nil {
-			return err
-		}
-		return tx.QueryRow(ctx, `SELECT holder FROM capability_drain_holders WHERE tenant_id = $1 AND restart_op_id = $2`, tntID, opExhaustAmbID).Scan(&exhaustAmbHolder)
-	}); err != nil {
-		t.Fatal(err)
-	}
+	opExhaustAmbID, exhaustAmbHolder := submitAutoRestartWithHolder(165, "exhaust-ambiguous auto-restart submit")
 	if err := ctrl.Advance(ctx, tntID, opExhaustAmbID); err != nil && !errors.As(err, &snoozeErr) {
 		t.Fatalf("dispatch Stop for exhaust-ambiguous test: %v", err)
 	}
@@ -2113,18 +1949,7 @@ func TestCapabilityDrainHolderCompetitionAndPreStopDefer(t *testing.T) {
 			loadInst().State, drainingAfterRejectedRetry)
 	}
 
-	if err := db.WithScopeTx(ctx, store.Scope{TenantID: tntID}, func(_ *sqlc.Queries, tx pgx.Tx) error {
-		if _, err := tx.Exec(ctx, `DELETE FROM capability_drain_holders WHERE tenant_id = $1 AND holder = $2`, tntID, exhaustAmbHolder); err != nil {
-			return err
-		}
-		if _, err := tx.Exec(ctx, `UPDATE operations SET status = 'succeeded', finished_at = now() WHERE tenant_id = $1 AND id = $2`, tntID, opExhaustAmbID); err != nil {
-			return err
-		}
-		_, err := tx.Exec(ctx, `UPDATE agent_instances SET state = 'running', capability_platform_restarted_at = NULL WHERE tenant_id = $1 AND id = $2`, tntID, instID)
-		return err
-	}); err != nil {
-		t.Fatal(err)
-	}
+	finishOpAndResetRunning(opExhaustAmbID, exhaustAmbHolder)
 	mu.Lock()
 	activeRuns = 0
 	t3Draining = false
@@ -2132,16 +1957,7 @@ func TestCapabilityDrainHolderCompetitionAndPreStopDefer(t *testing.T) {
 	stopErr = nil
 	lastStopAttemptID = ""
 	mu.Unlock()
-	restartedRaceAck, appliedRaceAck, errRaceAck := ctrl.applyCapabilitySyncResult(ctx, loadInst(), 166, []string{}, []string{}, ConfigOptions{MCPGateway: true, Undrain: true}, true)
-	if errRaceAck != nil || !restartedRaceAck || !appliedRaceAck {
-		t.Fatalf("race-ack auto-restart submit failed: restarted=%v applied=%v err=%v", restartedRaceAck, appliedRaceAck, errRaceAck)
-	}
-	var opRaceAckID string
-	if err := db.WithScopeTx(ctx, store.Scope{TenantID: tntID}, func(_ *sqlc.Queries, tx pgx.Tx) error {
-		return tx.QueryRow(ctx, `SELECT id FROM operations WHERE tenant_id = $1 AND instance_id = $2 AND type = 'restart' ORDER BY created_at DESC LIMIT 1`, tntID, instID).Scan(&opRaceAckID)
-	}); err != nil {
-		t.Fatal(err)
-	}
+	opRaceAckID := submitAutoRestart(166, "race-ack auto-restart submit")
 	if err := ctrl.Advance(ctx, tntID, opRaceAckID); err != nil && !errors.As(err, &snoozeErr) {
 		t.Fatalf("dispatch Stop for race-ack test: %v", err)
 	}
@@ -2190,15 +2006,7 @@ func TestCapabilityDrainHolderCompetitionAndPreStopDefer(t *testing.T) {
 		t.Fatalf("after concurrent ok ack must transition to %s, got %q", phaseEnsure, raceAckPhase)
 	}
 
-	if err := db.WithScopeTx(ctx, store.Scope{TenantID: tntID}, func(_ *sqlc.Queries, tx pgx.Tx) error {
-		if _, err := tx.Exec(ctx, `UPDATE operations SET status = 'succeeded', finished_at = now() WHERE tenant_id = $1 AND id = $2`, tntID, opRaceAckID); err != nil {
-			return err
-		}
-		_, err := tx.Exec(ctx, `UPDATE agent_instances SET state = 'running', capability_platform_restarted_at = NULL WHERE tenant_id = $1 AND id = $2`, tntID, instID)
-		return err
-	}); err != nil {
-		t.Fatal(err)
-	}
+	finishOpAndResetRunning(opRaceAckID, "")
 	mu.Lock()
 	activeRuns = 0
 	t3Draining = false
@@ -2208,19 +2016,7 @@ func TestCapabilityDrainHolderCompetitionAndPreStopDefer(t *testing.T) {
 	mu.Unlock()
 	inspectKnown.Store(false)
 	inspectStopped.Store(false)
-	restartedRedispatchReject, appliedRedispatchReject, errRedispatchReject := ctrl.applyCapabilitySyncResult(ctx, loadInst(), 167, []string{}, []string{}, ConfigOptions{MCPGateway: true, Undrain: true}, true)
-	if errRedispatchReject != nil || !restartedRedispatchReject || !appliedRedispatchReject {
-		t.Fatalf("redispatch-reject auto-restart submit failed: restarted=%v applied=%v err=%v", restartedRedispatchReject, appliedRedispatchReject, errRedispatchReject)
-	}
-	var opRedispatchID, redispatchHolder string
-	if err := db.WithScopeTx(ctx, store.Scope{TenantID: tntID}, func(_ *sqlc.Queries, tx pgx.Tx) error {
-		if err := tx.QueryRow(ctx, `SELECT id FROM operations WHERE tenant_id = $1 AND instance_id = $2 AND type = 'restart' ORDER BY created_at DESC LIMIT 1`, tntID, instID).Scan(&opRedispatchID); err != nil {
-			return err
-		}
-		return tx.QueryRow(ctx, `SELECT holder FROM capability_drain_holders WHERE tenant_id = $1 AND restart_op_id = $2`, tntID, opRedispatchID).Scan(&redispatchHolder)
-	}); err != nil {
-		t.Fatal(err)
-	}
+	opRedispatchID, redispatchHolder := submitAutoRestartWithHolder(167, "redispatch-reject auto-restart submit")
 	if err := ctrl.Advance(ctx, tntID, opRedispatchID); err != nil && !errors.As(err, &snoozeErr) {
 		t.Fatalf("dispatch initial Stop op.1: %v", err)
 	}
@@ -2297,16 +2093,7 @@ func TestCapabilityDrainHolderCompetitionAndPreStopDefer(t *testing.T) {
 	mu.Unlock()
 	inspectKnown.Store(false)
 	inspectStopped.Store(false)
-	restartedNodeTag, appliedNodeTag, errNodeTag := ctrl.applyCapabilitySyncResult(ctx, loadInst(), 168, []string{}, []string{}, ConfigOptions{MCPGateway: true, Undrain: true}, true)
-	if errNodeTag != nil || !restartedNodeTag || !appliedNodeTag {
-		t.Fatalf("node-tag auto-restart submit failed: restarted=%v applied=%v err=%v", restartedNodeTag, appliedNodeTag, errNodeTag)
-	}
-	var opNodeTagID string
-	if err := db.WithScopeTx(ctx, store.Scope{TenantID: tntID}, func(_ *sqlc.Queries, tx pgx.Tx) error {
-		return tx.QueryRow(ctx, `SELECT id FROM operations WHERE tenant_id = $1 AND instance_id = $2 AND type = 'restart' ORDER BY created_at DESC LIMIT 1`, tntID, instID).Scan(&opNodeTagID)
-	}); err != nil {
-		t.Fatal(err)
-	}
+	opNodeTagID := submitAutoRestart(168, "node-tag auto-restart submit")
 	if err := ctrl.Advance(ctx, tntID, opNodeTagID); err != nil && !errors.As(err, &snoozeErr) {
 		t.Fatalf("dispatch Stop for node-tag test: %v", err)
 	}
@@ -2413,19 +2200,7 @@ func TestCapabilityDrainHolderCompetitionAndPreStopDefer(t *testing.T) {
 	mu.Unlock()
 	inspectKnown.Store(false)
 	inspectStopped.Store(false)
-	restartedStaleStop, appliedStaleStop, errStaleStop := ctrl.applyCapabilitySyncResult(ctx, loadInst(), 169, []string{}, []string{}, ConfigOptions{MCPGateway: true, Undrain: true}, true)
-	if errStaleStop != nil || !restartedStaleStop || !appliedStaleStop {
-		t.Fatalf("stale-stop auto-restart submit failed: restarted=%v applied=%v err=%v", restartedStaleStop, appliedStaleStop, errStaleStop)
-	}
-	var opStaleStopID, staleStopHolder string
-	if err := db.WithScopeTx(ctx, store.Scope{TenantID: tntID}, func(_ *sqlc.Queries, tx pgx.Tx) error {
-		if err := tx.QueryRow(ctx, `SELECT id FROM operations WHERE tenant_id = $1 AND instance_id = $2 AND type = 'restart' ORDER BY created_at DESC LIMIT 1`, tntID, instID).Scan(&opStaleStopID); err != nil {
-			return err
-		}
-		return tx.QueryRow(ctx, `SELECT holder FROM capability_drain_holders WHERE tenant_id = $1 AND restart_op_id = $2`, tntID, opStaleStopID).Scan(&staleStopHolder)
-	}); err != nil {
-		t.Fatal(err)
-	}
+	opStaleStopID, staleStopHolder := submitAutoRestartWithHolder(169, "stale-stop auto-restart submit")
 	if err := ctrl.Advance(ctx, tntID, opStaleStopID); err != nil && !errors.As(err, &snoozeErr) {
 		t.Fatalf("dispatch Stop for STALE_STOP test: %v", err)
 	}
@@ -2661,19 +2436,7 @@ func TestCapabilityDrainHolderCompetitionAndPreStopDefer(t *testing.T) {
 		t.Fatal("non-generation-fenced sandbox must NOT drain T3")
 	}
 	prov.stopGenerationFenced.Store(true)
-	restartedFenced, appliedFenced, errFenced := ctrl.applyCapabilitySyncResult(ctx, loadInst(), 202, []string{}, []string{}, ConfigOptions{MCPGateway: true, Undrain: true}, true)
-	if errFenced != nil || !restartedFenced || !appliedFenced {
-		t.Fatalf("generation-fenced sandbox auto-restart submit failed: restarted=%v applied=%v err=%v", restartedFenced, appliedFenced, errFenced)
-	}
-	var opUnfencedID, unfencedHolder string
-	if err := db.WithScopeTx(ctx, store.Scope{TenantID: tntID}, func(_ *sqlc.Queries, tx pgx.Tx) error {
-		if err := tx.QueryRow(ctx, `SELECT id FROM operations WHERE tenant_id = $1 AND instance_id = $2 AND type = 'restart' ORDER BY created_at DESC LIMIT 1`, tntID, instID).Scan(&opUnfencedID); err != nil {
-			return err
-		}
-		return tx.QueryRow(ctx, `SELECT holder FROM capability_drain_holders WHERE tenant_id = $1 AND restart_op_id = $2`, tntID, opUnfencedID).Scan(&unfencedHolder)
-	}); err != nil {
-		t.Fatal(err)
-	}
+	opUnfencedID, unfencedHolder := submitAutoRestartWithHolder(202, "generation-fenced sandbox auto-restart submit")
 	stopsBeforeUnfenced := stopCalls.Load()
 	if err := ctrl.Advance(ctx, tntID, opUnfencedID); err != nil && !errors.As(err, &snoozeErr) {
 		t.Fatalf("dispatch Stop #1 on fenced sandbox: %v", err)
@@ -2870,15 +2633,8 @@ func TestCapabilityDrainHolderCompetitionAndPreStopDefer(t *testing.T) {
 	}); err != nil {
 		t.Fatal(err)
 	}
-	restartedDowngrade, appliedDowngrade, errDowngrade := ctrl.applyCapabilitySyncResult(ctx, loadInst(), 204, []string{}, []string{}, ConfigOptions{MCPGateway: true, Undrain: true}, true)
-	if errDowngrade != nil || !restartedDowngrade || !appliedDowngrade {
-		t.Fatalf("schedule auto-restart before node downgrade failed: restarted=%v applied=%v err=%v", restartedDowngrade, appliedDowngrade, errDowngrade)
-	}
-	var opDowngradeID string
+	opDowngradeID := submitAutoRestart(204, "schedule auto-restart before node downgrade")
 	if err := db.WithScopeTx(ctx, store.Scope{TenantID: tntID}, func(_ *sqlc.Queries, tx pgx.Tx) error {
-		if err := tx.QueryRow(ctx, `SELECT id FROM operations WHERE tenant_id = $1 AND instance_id = $2 AND type = 'restart' ORDER BY created_at DESC LIMIT 1`, tntID, instID).Scan(&opDowngradeID); err != nil {
-			return err
-		}
 		_, err := tx.Exec(ctx, `UPDATE target_nodes SET durable_stop_ack = false WHERE id = $1`, nodID)
 		return err
 	}); err != nil {
@@ -2910,16 +2666,7 @@ func TestCapabilityDrainHolderCompetitionAndPreStopDefer(t *testing.T) {
 	}); err != nil {
 		t.Fatal(err)
 	}
-	restartedSessionRej, appliedSessionRej, errSessionRej := ctrl.applyCapabilitySyncResult(ctx, loadInst(), 205, []string{}, []string{}, ConfigOptions{MCPGateway: true, Undrain: true}, true)
-	if errSessionRej != nil || !restartedSessionRej || !appliedSessionRej {
-		t.Fatalf("schedule auto-restart for live session rejection test failed: restarted=%v applied=%v err=%v", restartedSessionRej, appliedSessionRej, errSessionRej)
-	}
-	var opSessionRejID string
-	if err := db.WithScopeTx(ctx, store.Scope{TenantID: tntID}, func(_ *sqlc.Queries, tx pgx.Tx) error {
-		return tx.QueryRow(ctx, `SELECT id FROM operations WHERE tenant_id = $1 AND instance_id = $2 AND type = 'restart' ORDER BY created_at DESC LIMIT 1`, tntID, instID).Scan(&opSessionRejID)
-	}); err != nil {
-		t.Fatal(err)
-	}
+	opSessionRejID := submitAutoRestart(205, "schedule auto-restart for live session rejection test")
 	mu.Lock()
 	stopErr = fmt.Errorf("%w: %w: %w", provider.ErrStopNotDispatched, tunnel.ErrExplicitRejection, tunnel.ErrDurableStopAckRequired)
 	mu.Unlock()

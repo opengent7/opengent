@@ -306,9 +306,6 @@ func TestSandboxDriverDescriptorConsistencyAndPoolRedLine(t *testing.T) {
 		if len(gotHostings) != len(desc.Hostings) {
 			t.Errorf("SandboxHostings(%q) = %v, want %v", desc.Driver, gotHostings, desc.Hostings)
 		}
-		if SandboxUsesTrafficURL(desc.Driver) != desc.UsesTrafficURL {
-			t.Errorf("SandboxUsesTrafficURL(%q) = %v, want %v", desc.Driver, SandboxUsesTrafficURL(desc.Driver), desc.UsesTrafficURL)
-		}
 		if desc.SupportsSessionCap {
 			if err := ValidateSandboxOptions(desc.Driver, map[string]string{SandboxOptionSessionCap: "2h"}); err != nil {
 				t.Errorf("driver %q SupportsSessionCap=true rejected session_cap: %v", desc.Driver, err)

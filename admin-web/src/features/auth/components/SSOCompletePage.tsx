@@ -1,5 +1,5 @@
 import { Link, useNavigate } from "@tanstack/react-router";
-import { useEffect, useLayoutEffect, useState } from "react";
+import { useEffect, useState } from "react";
 import { useTranslation } from "react-i18next";
 
 import { ErrorAlert } from "~/components/ErrorAlert";
@@ -7,15 +7,10 @@ import { Alert, AlertDescription } from "~/components/ui/alert";
 import { Button } from "~/components/ui/button";
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "~/components/ui/card";
 import { Spinner } from "~/components/ui/spinner";
-import { toast } from "~/components/ui/toast";
 import { AuthLayout } from "~/features/auth/components/AuthLayout";
-import { safeOIDCReturnTo } from "~/features/auth/components/SSOVerifyPage";
-import {
-  consumeUnconfirmedPreviousLogoutNotice,
-  readSSOInitiatorNonce,
-  stripSSOReturnNonce,
-} from "~/features/auth/crossTab";
+import { readSSOInitiatorNonce } from "~/features/auth/crossTab";
 import { completeOIDCLogin } from "~/features/auth/session";
+import { completeSSORedirect, useStripLocationHash } from "~/features/auth/ssoRedirect";
 
 type CompletionResult = { mustChangePassword: boolean; returnTo: string };
 
@@ -59,15 +54,7 @@ export function SSOCompletePage() {
   });
   const [error, setError] = useState<unknown>(null);
 
-  useLayoutEffect(() => {
-    if (window.location.hash) {
-      window.history.replaceState(
-        window.history.state,
-        "",
-        `${window.location.pathname}${window.location.search}`,
-      );
-    }
-  }, []);
+  useStripLocationHash();
 
   useEffect(() => {
     if (!initial.code || initial.mismatch) return;
@@ -76,29 +63,12 @@ export function SSOCompletePage() {
     void runCompletionOnce(initial.code)
       .then(async ({ mustChangePassword, returnTo }) => {
         if (!active) return;
-        if (consumeUnconfirmedPreviousLogoutNotice()) {
-          toast.add({
-            type: "warning",
-            title: t("login.previous_session_unconfirmed"),
-          });
-        }
-        const destination = stripSSOReturnNonce(safeOIDCReturnTo(returnTo));
-        const adminRoutePath =
-          destination === "/admin" || destination.startsWith("/admin/")
-            ? destination.slice("/admin".length) || "/"
-            : undefined;
-        if (mustChangePassword) {
-          await navigate({
-            to: "/change-password",
-            search: adminRoutePath && adminRoutePath !== "/" ? { redirect: adminRoutePath } : {},
-          });
-          return;
-        }
-        if (adminRoutePath !== undefined) {
-          await navigate({ to: adminRoutePath as "/" });
-          return;
-        }
-        window.location.assign(destination);
+        await completeSSORedirect({
+          mustChangePassword,
+          returnTo,
+          navigate,
+          unconfirmedLogoutTitle: t("login.previous_session_unconfirmed"),
+        });
       })
       .catch((err: unknown) => {
         if (!active) return;

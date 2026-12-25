@@ -7,19 +7,17 @@ import { afterEach, expect, it, vi } from "vite-plus/test";
 import { api } from "~/api/client";
 import type { GatewayProvider } from "~/features/model-gateway/api";
 import { ManagementScopeStatus } from "~/features/model-gateway/components/ManagementScopeStatus";
+import { makeGatewayProvider } from "~/features/model-gateway/components/providerTestFixtures";
 
 afterEach(() => vi.restoreAllMocks());
 
-const BASE: GatewayProvider = {
+const BASE = makeGatewayProvider({
   id: "mgw_napi",
   plugin_key: "new-api",
-  conversion: "opengent",
   provider_kind: "external_connector",
   plugin_version: "1.2.0",
   name: "New API 研发",
   upstream_provider: "",
-  upstream_base_url: "",
-  backend_version: "",
   inference_base_url: "https://napi.example.com",
   inference_key_last4: "napi",
   management_base_url: "https://napi.example.com",
@@ -29,16 +27,9 @@ const BASE: GatewayProvider = {
   management_identity: "42",
   management_result: "ok",
   management_checked_at: "2026-10-25T08:00:00Z",
-  status: "active",
-  allowed_project_ids: [],
-  model_sync: "off",
-  fetch_models: true,
-  auto_disable_missing: false,
-  disable_on_empty_list: false,
-  notify_email: false,
   created_at: "2026-10-25T07:00:00Z",
   updated_at: "2026-10-25T07:00:00Z",
-};
+});
 
 function renderStatus(p: GatewayProvider) {
   const client = new QueryClient({

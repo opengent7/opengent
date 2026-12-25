@@ -285,6 +285,234 @@ func (c *Controller) idleRestartActivityClear(ctx context.Context, inst sqlc.Age
 	return act, true
 }
 
+type trackedStopVerifySpec struct {
+	label                 string
+	readyOutcome          autoRestartVerifyOutcome
+	requireFenceFirstStop bool
+	unfencedDeferMsg      string
+	unreachableMsg        string
+	checkIdle             func(ctx context.Context, op sqlc.Operation, inst sqlc.AgentInstance, holderRow sqlc.CapabilityDrainHolder, fromUnacked bool) bool
+	logDefer              func(ctx context.Context, op sqlc.Operation, inst sqlc.AgentInstance, derr error, res runtimeagent.DrainResult)
+	deferFn               func(ctx context.Context, op sqlc.Operation, inst sqlc.AgentInstance, holderRow sqlc.CapabilityDrainHolder, staleRunOp bool, errMsg string) (autoRestartVerifyOutcome, next, error)
+}
+
+func (c *Controller) verifyTrackedStop(ctx context.Context, op sqlc.Operation, inst sqlc.AgentInstance,
+	holderRow sqlc.CapabilityDrainHolder, retryPhase string, spec trackedStopVerifySpec,
+) (autoRestartVerifyOutcome, next, error) {
+	if inst.DesiredState != "running" {
+		return autoRestartVerifyNone, next{}, nil
+	}
+	if holderRow.UnackedStopAttempt > 0 {
+		if inst.ActualState == "stopped" || inst.ActualState == "missing" {
+			if attemptID, ok := provider.StopAttemptConfirmed(inst.ActualDetail); ok && stopAttemptMatchesOp(attemptID, op) {
+				c.o.Logger.InfoContext(ctx, spec.label+" stop confirmed via node reconcile tag",
+					"instance_id", inst.ID, "operation_id", op.ID, "attempt_id", attemptID)
+				n, serr := c.stopped(ctx, op, inst)
+				return autoRestartVerifyRetry, n, serr
+			}
+		}
+		stopped, known, inspErr := c.providerConfirmStopped(ctx, inst)
+		if inspErr == nil && known && stopped {
+			c.o.Logger.WarnContext(ctx, "unacknowledged "+spec.label+" stop reconciled via provider inspection",
+				"instance_id", inst.ID, "operation_id", op.ID, "unacked_attempt", holderRow.UnackedStopAttempt)
+			n, serr := c.stopped(ctx, op, inst)
+			return autoRestartVerifyRetry, n, serr
+		}
+		if !c.providerStopGenerationFenced(ctx, inst) {
+			c.o.Logger.WarnContext(ctx, "keeping "+spec.label+" pending on non-generation-fenced provider: refusing stacked second stop",
+				"instance_id", inst.ID, "operation_id", op.ID, "unacked_attempt", holderRow.UnackedStopAttempt,
+				"provider_stopped", stopped, "provider_known", known, "inspect_error", inspErr)
+			return autoRestartVerifyRetry, waitFor(c.o.PollInterval), nil
+		}
+		dctx, dcancel := context.WithTimeout(ctx, drainCallTimeout)
+		dres, derr := c.agent(inst).DrainFor(dctx, holderRow.Holder, holderRow.RunOpID)
+		dcancel()
+		if derr == nil && dres.RuntimeRunning && dres.Settled && spec.checkIdle(ctx, op, inst, holderRow, true) {
+			c.o.Logger.InfoContext(ctx, spec.label+" runtime drained on retry after ambiguous stop error",
+				"instance_id", inst.ID, "operation_id", op.ID, "unacked_attempt", holderRow.UnackedStopAttempt)
+			return spec.readyOutcome, next{}, nil
+		}
+		c.o.Logger.WarnContext(ctx, "keeping "+spec.label+" pending: unacknowledged stop attempt has not reconciled",
+			"instance_id", inst.ID, "operation_id", op.ID, "unacked_attempt", holderRow.UnackedStopAttempt,
+			"provider_stopped", stopped, "provider_known", known, "inspect_error", inspErr, "drain_error", derr)
+		return autoRestartVerifyRetry, waitFor(c.o.PollInterval), nil
+	}
+
+	if spec.requireFenceFirstStop && !c.providerStopGenerationFenced(ctx, inst) {
+		c.o.Logger.InfoContext(ctx, "defer "+spec.label+" before first stop: target does not advertise generation-fenced stop",
+			"instance_id", inst.ID, "operation_id", op.ID, "node_id", inst.NodeID.String)
+		return spec.deferFn(ctx, op, inst, holderRow, false, spec.unfencedDeferMsg)
+	}
+
+	dctx, cancel := context.WithTimeout(ctx, drainCallTimeout)
+	res, derr := c.agent(inst).DrainFor(dctx, holderRow.Holder, holderRow.RunOpID)
+	cancel()
+	staleRunOp := errors.Is(derr, runtimeagent.ErrStaleRunOp)
+	var statusErr *runtimeagent.StatusError
+	drainHTTPStatus := errors.As(derr, &statusErr)
+	if derr == nil && res.RuntimeRunning && res.Settled {
+		if spec.checkIdle(ctx, op, inst, holderRow, false) {
+			c.o.Logger.InfoContext(ctx, spec.label+" verified drained and idle",
+				"instance_id", inst.ID, "operation_id", op.ID, "runtime_running", res.RuntimeRunning)
+			return spec.readyOutcome, next{}, nil
+		}
+	} else if !staleRunOp && op.Attempts > 0 && derr != nil && !drainHTTPStatus {
+		_, actErr := c.Activity(ctx, inst)
+		var actStatusErr *runtimeagent.StatusError
+		runtimeReachable := actErr == nil || errors.As(actErr, &actStatusErr)
+		if !runtimeReachable {
+			stopped, known, inspErr := c.providerConfirmStopped(ctx, inst)
+			if inspErr == nil && known && stopped {
+				c.o.Logger.WarnContext(ctx, "proceeding with idempotent "+spec.label+" stop retry: provider confirmed stopped",
+					"instance_id", inst.ID, "operation_id", op.ID, "attempts", op.Attempts, "drain_error", derr)
+				return spec.readyOutcome, next{}, nil
+			}
+			c.o.Logger.WarnContext(ctx, "retrying pre-stop probe: runtime unreachable and provider stop state unconfirmed after prior stop attempt",
+				"instance_id", inst.ID, "operation_id", op.ID, "attempts", op.Attempts, "phase_attempts", op.PhaseAttempts,
+				"drain_error", derr, "provider_stopped", stopped, "provider_known", known, "inspect_error", inspErr)
+			op.PhaseAttempts++
+			n, rerr := c.retryOrFail(ctx, op, inst, retryPhase, ReasonNodeUnavailable, spec.unreachableMsg)
+			return autoRestartVerifyRetry, n, rerr
+		}
+	}
+	spec.logDefer(ctx, op, inst, derr, res)
+	return spec.deferFn(ctx, op, inst, holderRow, staleRunOp, "")
+}
+
+type trackedOpDeferSpec struct {
+	expectedPhase  string
+	staleRunOp     bool
+	errorCode      string
+	errorMessage   string
+	wrapLabel      string
+	onlyRestarting bool
+	beforeFinish   func(ctx context.Context, q *sqlc.Queries, cur sqlc.AgentInstance, curOp sqlc.Operation) error
+	afterFinish    func(ctx context.Context, q *sqlc.Queries, cur sqlc.AgentInstance) error
+}
+
+func (c *Controller) deferTrackedOp(ctx context.Context, op sqlc.Operation, inst sqlc.AgentInstance,
+	holderRow sqlc.CapabilityDrainHolder, spec trackedOpDeferSpec,
+) (autoRestartVerifyOutcome, next, error) {
+	wantDefault := false
+	alreadyFinished := false
+	hasUnackedStop := false
+	phaseAdvanced := false
+	if err := c.tx(ctx, op.TenantID, func(q *sqlc.Queries, tx pgx.Tx) error {
+		wantDefault = false
+		alreadyFinished = false
+		hasUnackedStop = false
+		phaseAdvanced = false
+		cur, err := q.LockInstance(ctx, sqlc.LockInstanceParams{TenantID: op.TenantID, ID: inst.ID})
+		if errors.Is(err, pgx.ErrNoRows) {
+			if err := q.DeleteCapabilityDrainHolder(ctx, sqlc.DeleteCapabilityDrainHolderParams{
+				TenantID: op.TenantID, Holder: holderRow.Holder,
+			}); err != nil {
+				return err
+			}
+			_, err = q.FinishOperation(ctx, sqlc.FinishOperationParams{
+				TenantID: op.TenantID, ID: op.ID, Status: OpStatusFailed, ErrorCode: ReasonInstanceNotFound, ErrorMessage: "the instance no longer exists",
+			})
+			alreadyFinished = true
+			return err
+		}
+		if err != nil {
+			return err
+		}
+		curOp, err := q.LockOperation(ctx, sqlc.LockOperationParams{TenantID: op.TenantID, ID: op.ID})
+		if errors.Is(err, pgx.ErrNoRows) || (err == nil && (curOp.Status == OpStatusSucceeded || curOp.Status == OpStatusFailed)) {
+			alreadyFinished = true
+			return nil
+		}
+		if err != nil {
+			return err
+		}
+		phase := op.Phase
+		if phase == "" {
+			phase = spec.expectedPhase
+		}
+		if curOp.Attempts != op.Attempts || (phase != "" && curOp.Phase != phase) {
+			phaseAdvanced = true
+			return nil
+		}
+		if curHolder, herr := q.GetCapabilityDrainHolderByRestartOp(ctx, sqlc.GetCapabilityDrainHolderByRestartOpParams{
+			TenantID: op.TenantID, RestartOpID: op.ID,
+		}); errors.Is(herr, pgx.ErrNoRows) {
+			phaseAdvanced = true
+			return nil
+		} else if herr == nil && curHolder.UnackedStopAttempt > 0 {
+			hasUnackedStop = true
+			return nil
+		} else if herr != nil {
+			return herr
+		}
+		if cur.DesiredState != "running" {
+			wantDefault = true
+			return nil
+		}
+		if spec.beforeFinish != nil {
+			if err := spec.beforeFinish(ctx, q, cur, curOp); err != nil {
+				return err
+			}
+		}
+		shouldRevert := domain.CanTransitionOnAbort(domain.InstanceState(cur.State), domain.StateRunning)
+		if spec.onlyRestarting {
+			shouldRevert = cur.State == string(domain.StateRestarting)
+		}
+		if shouldRevert {
+			if cur, err = q.UpdateInstanceState(ctx, sqlc.UpdateInstanceStateParams{
+				TenantID: cur.TenantID, ID: cur.ID, State: string(domain.StateRunning),
+			}); err != nil {
+				return err
+			}
+		}
+		if _, err := q.FinishOperation(ctx, sqlc.FinishOperationParams{
+			TenantID: op.TenantID, ID: op.ID, Status: OpStatusFailed,
+			ErrorCode:    spec.errorCode,
+			ErrorMessage: spec.errorMessage,
+		}); err != nil {
+			return err
+		}
+		if spec.afterFinish != nil {
+			if err := spec.afterFinish(ctx, q, cur); err != nil {
+				return err
+			}
+		}
+		if spec.staleRunOp {
+			return q.DeleteCapabilityDrainHolder(ctx, sqlc.DeleteCapabilityDrainHolderParams{
+				TenantID: cur.TenantID, Holder: holderRow.Holder,
+			})
+		}
+		if err := q.DeferCapabilityRestartDrainHolder(ctx, sqlc.DeferCapabilityRestartDrainHolderParams{
+			TenantID: cur.TenantID, Holder: holderRow.Holder,
+		}); err != nil {
+			return err
+		}
+		if c.queue != nil {
+			return c.queue.EnqueueCapabilityDrainReleaseTx(ctx, tx, CapabilityDrainReleaseArgs{
+				TenantID:   cur.TenantID,
+				InstanceID: cur.ID,
+				RunOpID:    holderRow.RunOpID,
+				Holder:     holderRow.Holder,
+			})
+		}
+		return nil
+	}); err != nil {
+		return autoRestartVerifyDeferred, next{}, fmt.Errorf("%s %s: %w", spec.wrapLabel, op.ID, err)
+	}
+	if hasUnackedStop || phaseAdvanced {
+		return autoRestartVerifyRetry, waitFor(c.o.PollInterval), nil
+	}
+	if wantDefault {
+		return autoRestartVerifyNone, next{}, nil
+	}
+	c.clearConfig(op.ID)
+	c.forgetStartupPause(op.ID)
+	if !alreadyFinished && !spec.staleRunOp {
+		_ = c.releaseOrScheduleDrainHolder(context.WithoutCancel(ctx), inst, holderRow.RunOpID, holderRow.Holder, "")
+	}
+	return autoRestartVerifyDeferred, finished, nil
+}
+
 func (c *Controller) verifyIdleHibernateBeforeStop(ctx context.Context, op sqlc.Operation, inst sqlc.AgentInstance, retryPhase string) (autoRestartVerifyOutcome, next, error) {
 	holderRow, hasHolder, err := c.loadDrainHolderForOp(ctx, op)
 	if err != nil {
@@ -293,383 +521,107 @@ func (c *Controller) verifyIdleHibernateBeforeStop(ctx context.Context, op sqlc.
 	if !hasHolder {
 		return autoRestartVerifyNone, next{}, nil
 	}
-	if inst.DesiredState != "running" {
-		return autoRestartVerifyNone, next{}, nil
-	}
-	if holderRow.UnackedStopAttempt > 0 {
-		if inst.ActualState == "stopped" || inst.ActualState == "missing" {
-			if attemptID, ok := provider.StopAttemptConfirmed(inst.ActualDetail); ok && stopAttemptMatchesOp(attemptID, op) {
-				c.o.Logger.InfoContext(ctx, "idle hibernate stop confirmed via node reconcile tag",
-					"instance_id", inst.ID, "operation_id", op.ID, "attempt_id", attemptID)
-				n, serr := c.stopped(ctx, op, inst)
-				return autoRestartVerifyRetry, n, serr
-			}
-		}
-		stopped, known, inspErr := c.providerConfirmStopped(ctx, inst)
-		if inspErr == nil && known && stopped {
-			c.o.Logger.WarnContext(ctx, "unacknowledged idle hibernate stop reconciled via provider inspection",
-				"instance_id", inst.ID, "operation_id", op.ID, "unacked_attempt", holderRow.UnackedStopAttempt)
-			n, serr := c.stopped(ctx, op, inst)
-			return autoRestartVerifyRetry, n, serr
-		}
-		if !c.providerStopGenerationFenced(ctx, inst) {
-			c.o.Logger.WarnContext(ctx, "keeping idle hibernate pending on non-generation-fenced provider: refusing stacked second stop",
-				"instance_id", inst.ID, "operation_id", op.ID, "unacked_attempt", holderRow.UnackedStopAttempt)
-			return autoRestartVerifyRetry, waitFor(c.o.PollInterval), nil
-		}
-		dctx, dcancel := context.WithTimeout(ctx, drainCallTimeout)
-		dres, derr := c.agent(inst).DrainFor(dctx, holderRow.Holder, holderRow.RunOpID)
-		dcancel()
-		if derr == nil && dres.RuntimeRunning && dres.Settled {
-			act, idleOK, _, _ := c.idleHibernateActivityClear(ctx, inst, timeNow())
-			if idleOK {
-				c.persistNextScheduledRunBestEffort(ctx, op, inst, act.NextScheduledRunAt)
-				return autoRestartVerifyReadyIdle, next{}, nil
-			}
-		}
-		c.o.Logger.WarnContext(ctx, "keeping idle hibernate pending: unacknowledged stop attempt has not reconciled",
-			"instance_id", inst.ID, "operation_id", op.ID, "unacked_attempt", holderRow.UnackedStopAttempt,
-			"provider_stopped", stopped, "provider_known", known, "inspect_error", inspErr, "drain_error", derr)
-		return autoRestartVerifyRetry, waitFor(c.o.PollInterval), nil
-	}
-
-	dctx, cancel := context.WithTimeout(ctx, drainCallTimeout)
-	res, derr := c.agent(inst).DrainFor(dctx, holderRow.Holder, holderRow.RunOpID)
-	cancel()
-	staleRunOp := errors.Is(derr, runtimeagent.ErrStaleRunOp)
-	var statusErr *runtimeagent.StatusError
-	drainHTTPStatus := errors.As(derr, &statusErr)
 	var (
 		act       runtimeagent.Activity
 		touchAt   time.Time
 		busyWhy   string
 		checkDone bool
 	)
-	if derr == nil && res.RuntimeRunning && res.Settled {
-		var idleOK bool
-		act, idleOK, touchAt, busyWhy = c.idleHibernateActivityClear(ctx, inst, timeNow())
-		checkDone = true
-		if idleOK {
-			c.persistNextScheduledRunBestEffort(ctx, op, inst, act.NextScheduledRunAt)
-			c.o.Logger.InfoContext(ctx, "idle hibernate verified drained and idle",
-				"instance_id", inst.ID, "operation_id", op.ID, "runtime_running", res.RuntimeRunning)
-			return autoRestartVerifyReadyIdle, next{}, nil
-		}
-	} else if !staleRunOp && op.Attempts > 0 && derr != nil && !drainHTTPStatus {
-		_, actErr := c.Activity(ctx, inst)
-		var actStatusErr *runtimeagent.StatusError
-		runtimeReachable := actErr == nil || errors.As(actErr, &actStatusErr)
-		if !runtimeReachable {
-			stopped, known, inspErr := c.providerConfirmStopped(ctx, inst)
-			if inspErr == nil && known && stopped {
-				c.o.Logger.WarnContext(ctx, "proceeding with idempotent idle hibernate stop retry: provider confirmed stopped",
-					"instance_id", inst.ID, "operation_id", op.ID, "attempts", op.Attempts, "drain_error", derr)
-				return autoRestartVerifyReadyIdle, next{}, nil
+	return c.verifyTrackedStop(ctx, op, inst, holderRow, retryPhase, trackedStopVerifySpec{
+		label:          "idle hibernate",
+		readyOutcome:   autoRestartVerifyReadyIdle,
+		unreachableMsg: "could not confirm whether the instance stopped before retrying idle hibernation",
+		checkIdle: func(ctx context.Context, op sqlc.Operation, inst sqlc.AgentInstance, _ sqlc.CapabilityDrainHolder, fromUnacked bool) bool {
+			var idleOK bool
+			act, idleOK, touchAt, busyWhy = c.idleHibernateActivityClear(ctx, inst, timeNow())
+			if !fromUnacked {
+				checkDone = true
 			}
-			op.PhaseAttempts++
-			n, rerr := c.retryOrFail(ctx, op, inst, retryPhase, ReasonNodeUnavailable,
-				"could not confirm whether the instance stopped before retrying idle hibernation")
-			return autoRestartVerifyRetry, n, rerr
-		}
-	}
-
-	if !checkDone {
-		c.o.Logger.WarnContext(ctx, "defer idle hibernation before stop: runtime drain check failed",
-			"instance_id", inst.ID, "operation_id", op.ID, "error", derr,
-			"runtime_running", res.RuntimeRunning, "settled", res.Settled,
-			"running_effects", res.RunningEffects, "effects_due", res.EffectsDue)
-	} else {
-		c.o.Logger.InfoContext(ctx, "defer idle hibernation before stop: runtime became active before stop",
-			"instance_id", inst.ID, "operation_id", op.ID, "reason", busyWhy,
-			"active_runs", act.ActiveRuns, "queued_runs", act.QueuedRuns, "background_tasks", act.BackgroundTasks,
-			"terminal_processes", act.TerminalProcesses)
-	}
-
-	return c.deferIdleHibernate(ctx, op, inst, holderRow, staleRunOp, retryPhase, touchAt,
-		"deferred idle hibernation because the runtime became active or could not be confirmed drained before stop")
+			if idleOK {
+				c.persistNextScheduledRunBestEffort(ctx, op, inst, act.NextScheduledRunAt)
+			}
+			return idleOK
+		},
+		logDefer: func(ctx context.Context, op sqlc.Operation, inst sqlc.AgentInstance, derr error, res runtimeagent.DrainResult) {
+			if !checkDone {
+				c.o.Logger.WarnContext(ctx, "defer idle hibernation before stop: runtime drain check failed",
+					"instance_id", inst.ID, "operation_id", op.ID, "error", derr,
+					"runtime_running", res.RuntimeRunning, "settled", res.Settled,
+					"running_effects", res.RunningEffects, "effects_due", res.EffectsDue)
+				return
+			}
+			c.o.Logger.InfoContext(ctx, "defer idle hibernation before stop: runtime became active before stop",
+				"instance_id", inst.ID, "operation_id", op.ID, "reason", busyWhy,
+				"active_runs", act.ActiveRuns, "queued_runs", act.QueuedRuns, "background_tasks", act.BackgroundTasks,
+				"terminal_processes", act.TerminalProcesses)
+		},
+		deferFn: func(ctx context.Context, op sqlc.Operation, inst sqlc.AgentInstance, holderRow sqlc.CapabilityDrainHolder, staleRunOp bool, _ string) (autoRestartVerifyOutcome, next, error) {
+			return c.deferIdleHibernate(ctx, op, inst, holderRow, staleRunOp, retryPhase, touchAt,
+				"deferred idle hibernation because the runtime became active or could not be confirmed drained before stop")
+		},
+	})
 }
 
 func (c *Controller) verifyIdleRestartBeforeStop(ctx context.Context, op sqlc.Operation, inst sqlc.AgentInstance,
 	holderRow sqlc.CapabilityDrainHolder, retryPhase string,
 ) (autoRestartVerifyOutcome, next, error) {
-	if inst.DesiredState != "running" {
-		return autoRestartVerifyNone, next{}, nil
-	}
-	if holderRow.UnackedStopAttempt > 0 {
-		if inst.ActualState == "stopped" || inst.ActualState == "missing" {
-			if attemptID, ok := provider.StopAttemptConfirmed(inst.ActualDetail); ok && stopAttemptMatchesOp(attemptID, op) {
-				n, serr := c.stopped(ctx, op, inst)
-				return autoRestartVerifyRetry, n, serr
-			}
-		}
-		stopped, known, inspErr := c.providerConfirmStopped(ctx, inst)
-		if inspErr == nil && known && stopped {
-			n, serr := c.stopped(ctx, op, inst)
-			return autoRestartVerifyRetry, n, serr
-		}
-		if !c.providerStopGenerationFenced(ctx, inst) {
-			return autoRestartVerifyRetry, waitFor(c.o.PollInterval), nil
-		}
-		dctx, dcancel := context.WithTimeout(ctx, drainCallTimeout)
-		dres, derr := c.agent(inst).DrainFor(dctx, holderRow.Holder, holderRow.RunOpID)
-		dcancel()
-		if derr == nil && dres.RuntimeRunning && dres.Settled {
-			if _, idleOK := c.idleRestartActivityClear(ctx, inst, holderRow.Holder, timeNow()); idleOK {
-				return autoRestartVerifyReadyIdle, next{}, nil
-			}
-		}
-		return autoRestartVerifyRetry, waitFor(c.o.PollInterval), nil
-	}
-
-	dctx, cancel := context.WithTimeout(ctx, drainCallTimeout)
-	res, derr := c.agent(inst).DrainFor(dctx, holderRow.Holder, holderRow.RunOpID)
-	cancel()
-	staleRunOp := errors.Is(derr, runtimeagent.ErrStaleRunOp)
-	var statusErr *runtimeagent.StatusError
-	drainHTTPStatus := errors.As(derr, &statusErr)
-	if derr == nil && res.RuntimeRunning && res.Settled {
-		if _, idleOK := c.idleRestartActivityClear(ctx, inst, holderRow.Holder, timeNow()); idleOK {
-			c.o.Logger.InfoContext(ctx, "idle restart verified drained and idle",
-				"instance_id", inst.ID, "operation_id", op.ID, "runtime_running", res.RuntimeRunning)
-			return autoRestartVerifyReadyIdle, next{}, nil
-		}
-	} else if !staleRunOp && op.Attempts > 0 && derr != nil && !drainHTTPStatus {
-		_, actErr := c.Activity(ctx, inst)
-		var actStatusErr *runtimeagent.StatusError
-		runtimeReachable := actErr == nil || errors.As(actErr, &actStatusErr)
-		if !runtimeReachable {
-			stopped, known, inspErr := c.providerConfirmStopped(ctx, inst)
-			if inspErr == nil && known && stopped {
-				return autoRestartVerifyReadyIdle, next{}, nil
-			}
-			op.PhaseAttempts++
-			n, rerr := c.retryOrFail(ctx, op, inst, retryPhase, ReasonNodeUnavailable,
-				"could not confirm whether the instance stopped before retrying idle restart")
-			return autoRestartVerifyRetry, n, rerr
-		}
-	}
-	c.o.Logger.InfoContext(ctx, "defer idle restart before stop: runtime became active or drain failed",
-		"instance_id", inst.ID, "operation_id", op.ID, "error", derr, "settled", res.Settled)
-	return c.deferIdleRestart(ctx, op, inst, holderRow, staleRunOp, retryPhase,
-		"deferred idle restart because the runtime became active or could not be confirmed drained before stop")
+	return c.verifyTrackedStop(ctx, op, inst, holderRow, retryPhase, trackedStopVerifySpec{
+		label:          "idle restart",
+		readyOutcome:   autoRestartVerifyReadyIdle,
+		unreachableMsg: "could not confirm whether the instance stopped before retrying idle restart",
+		checkIdle: func(ctx context.Context, _ sqlc.Operation, inst sqlc.AgentInstance, holderRow sqlc.CapabilityDrainHolder, _ bool) bool {
+			_, idleOK := c.idleRestartActivityClear(ctx, inst, holderRow.Holder, timeNow())
+			return idleOK
+		},
+		logDefer: func(ctx context.Context, op sqlc.Operation, inst sqlc.AgentInstance, derr error, res runtimeagent.DrainResult) {
+			c.o.Logger.InfoContext(ctx, "defer idle restart before stop: runtime became active or drain failed",
+				"instance_id", inst.ID, "operation_id", op.ID, "error", derr, "settled", res.Settled)
+		},
+		deferFn: func(ctx context.Context, op sqlc.Operation, inst sqlc.AgentInstance, holderRow sqlc.CapabilityDrainHolder, staleRunOp bool, _ string) (autoRestartVerifyOutcome, next, error) {
+			return c.deferIdleRestart(ctx, op, inst, holderRow, staleRunOp, retryPhase,
+				"deferred idle restart because the runtime became active or could not be confirmed drained before stop")
+		},
+	})
 }
 
 func (c *Controller) deferIdleHibernate(ctx context.Context, op sqlc.Operation, inst sqlc.AgentInstance,
 	holderRow sqlc.CapabilityDrainHolder, staleRunOp bool, expectedPhase string, touchAt time.Time, errMsg string,
 ) (autoRestartVerifyOutcome, next, error) {
-	wantStop := false
-	alreadyFinished := false
-	hasUnackedStop := false
-	phaseAdvanced := false
-	if err := c.tx(ctx, op.TenantID, func(q *sqlc.Queries, tx pgx.Tx) error {
-		wantStop = false
-		alreadyFinished = false
-		hasUnackedStop = false
-		phaseAdvanced = false
-		cur, err := q.LockInstance(ctx, sqlc.LockInstanceParams{TenantID: op.TenantID, ID: inst.ID})
-		if errors.Is(err, pgx.ErrNoRows) {
-			if err := q.DeleteCapabilityDrainHolder(ctx, sqlc.DeleteCapabilityDrainHolderParams{
-				TenantID: op.TenantID, Holder: holderRow.Holder,
-			}); err != nil {
-				return err
+	return c.deferTrackedOp(ctx, op, inst, holderRow, trackedOpDeferSpec{
+		expectedPhase: expectedPhase,
+		staleRunOp:    staleRunOp,
+		errorCode:     ReasonIdleHibernateDeferred,
+		errorMessage:  errMsg,
+		wrapLabel:     "defer idle hibernate",
+		afterFinish: func(ctx context.Context, q *sqlc.Queries, cur sqlc.AgentInstance) error {
+			if touchAt.IsZero() {
+				return nil
 			}
-			_, err = q.FinishOperation(ctx, sqlc.FinishOperationParams{
-				TenantID: op.TenantID, ID: op.ID, Status: OpStatusFailed, ErrorCode: ReasonInstanceNotFound, ErrorMessage: "the instance no longer exists",
-			})
-			alreadyFinished = true
-			return err
-		}
-		if err != nil {
-			return err
-		}
-		curOp, err := q.LockOperation(ctx, sqlc.LockOperationParams{TenantID: op.TenantID, ID: op.ID})
-		if errors.Is(err, pgx.ErrNoRows) || (err == nil && (curOp.Status == OpStatusSucceeded || curOp.Status == OpStatusFailed)) {
-			alreadyFinished = true
-			return nil
-		}
-		if err != nil {
-			return err
-		}
-		if expectedPhase != "" && curOp.Phase != "" && curOp.Phase != expectedPhase {
-			phaseAdvanced = true
-			return nil
-		}
-		if curHolder, herr := q.GetCapabilityDrainHolderByRestartOp(ctx, sqlc.GetCapabilityDrainHolderByRestartOpParams{
-			TenantID: op.TenantID, RestartOpID: op.ID,
-		}); herr == nil && curHolder.UnackedStopAttempt > 0 {
-			hasUnackedStop = true
-			return nil
-		} else if herr != nil && !errors.Is(herr, pgx.ErrNoRows) {
-			return herr
-		}
-		if cur.DesiredState != "running" {
-			wantStop = true
-			return nil
-		}
-		if domain.CanTransitionOnAbort(domain.InstanceState(cur.State), domain.StateRunning) {
-			if cur, err = q.UpdateInstanceState(ctx, sqlc.UpdateInstanceStateParams{
-				TenantID: cur.TenantID, ID: cur.ID, State: string(domain.StateRunning),
-			}); err != nil {
-				return err
-			}
-		}
-		if !touchAt.IsZero() {
-			if err := q.TouchInstanceActivity(ctx, sqlc.TouchInstanceActivityParams{
+			return q.TouchInstanceActivity(ctx, sqlc.TouchInstanceActivityParams{
 				TenantID: cur.TenantID, ID: cur.ID, At: pgtype.Timestamptz{Time: touchAt.UTC(), Valid: true},
-			}); err != nil {
-				return err
-			}
-		}
-		if _, err := q.FinishOperation(ctx, sqlc.FinishOperationParams{
-			TenantID: op.TenantID, ID: op.ID, Status: OpStatusFailed,
-			ErrorCode:    ReasonIdleHibernateDeferred,
-			ErrorMessage: errMsg,
-		}); err != nil {
-			return err
-		}
-		if staleRunOp {
-			return q.DeleteCapabilityDrainHolder(ctx, sqlc.DeleteCapabilityDrainHolderParams{
-				TenantID: cur.TenantID, Holder: holderRow.Holder,
 			})
-		}
-		if err := q.DeferCapabilityRestartDrainHolder(ctx, sqlc.DeferCapabilityRestartDrainHolderParams{
-			TenantID: cur.TenantID, Holder: holderRow.Holder,
-		}); err != nil {
-			return err
-		}
-		if c.queue != nil {
-			return c.queue.EnqueueCapabilityDrainReleaseTx(ctx, tx, CapabilityDrainReleaseArgs{
-				TenantID:   cur.TenantID,
-				InstanceID: cur.ID,
-				RunOpID:    holderRow.RunOpID,
-				Holder:     holderRow.Holder,
-			})
-		}
-		return nil
-	}); err != nil {
-		return autoRestartVerifyDeferred, next{}, fmt.Errorf("defer idle hibernate %s: %w", op.ID, err)
-	}
-	if hasUnackedStop || phaseAdvanced {
-		return autoRestartVerifyRetry, waitFor(c.o.PollInterval), nil
-	}
-	if wantStop {
-		return autoRestartVerifyNone, next{}, nil
-	}
-	c.clearConfig(op.ID)
-	c.forgetStartupPause(op.ID)
-	if !alreadyFinished && !staleRunOp {
-		_ = c.releaseOrScheduleDrainHolder(context.WithoutCancel(ctx), inst, holderRow.RunOpID, holderRow.Holder, "")
-	}
-	return autoRestartVerifyDeferred, finished, nil
+		},
+	})
 }
 
 func (c *Controller) deferIdleRestart(ctx context.Context, op sqlc.Operation, inst sqlc.AgentInstance,
 	holderRow sqlc.CapabilityDrainHolder, staleRunOp bool, expectedPhase string, errMsg string,
 ) (autoRestartVerifyOutcome, next, error) {
-	wantStop := false
-	alreadyFinished := false
-	hasUnackedStop := false
-	phaseAdvanced := false
-	if err := c.tx(ctx, op.TenantID, func(q *sqlc.Queries, tx pgx.Tx) error {
-		wantStop = false
-		alreadyFinished = false
-		hasUnackedStop = false
-		phaseAdvanced = false
-		cur, err := q.LockInstance(ctx, sqlc.LockInstanceParams{TenantID: op.TenantID, ID: inst.ID})
-		if errors.Is(err, pgx.ErrNoRows) {
-			if err := q.DeleteCapabilityDrainHolder(ctx, sqlc.DeleteCapabilityDrainHolderParams{
-				TenantID: op.TenantID, Holder: holderRow.Holder,
-			}); err != nil {
-				return err
+	return c.deferTrackedOp(ctx, op, inst, holderRow, trackedOpDeferSpec{
+		expectedPhase: expectedPhase,
+		staleRunOp:    staleRunOp,
+		errorCode:     ReasonIdleRestartDeferred,
+		errorMessage:  errMsg,
+		wrapLabel:     "defer idle restart",
+		afterFinish: func(ctx context.Context, q *sqlc.Queries, cur sqlc.AgentInstance) error {
+			if !strings.HasPrefix(holderRow.Holder, idleRestartModelPrefix) {
+				return nil
 			}
-			_, err = q.FinishOperation(ctx, sqlc.FinishOperationParams{
-				TenantID: op.TenantID, ID: op.ID, Status: OpStatusFailed, ErrorCode: ReasonInstanceNotFound, ErrorMessage: "the instance no longer exists",
-			})
-			alreadyFinished = true
-			return err
-		}
-		if err != nil {
-			return err
-		}
-		curOp, err := q.LockOperation(ctx, sqlc.LockOperationParams{TenantID: op.TenantID, ID: op.ID})
-		if errors.Is(err, pgx.ErrNoRows) || (err == nil && (curOp.Status == OpStatusSucceeded || curOp.Status == OpStatusFailed)) {
-			alreadyFinished = true
-			return nil
-		}
-		if err != nil {
-			return err
-		}
-		if expectedPhase != "" && curOp.Phase != "" && curOp.Phase != expectedPhase {
-			phaseAdvanced = true
-			return nil
-		}
-		if curHolder, herr := q.GetCapabilityDrainHolderByRestartOp(ctx, sqlc.GetCapabilityDrainHolderByRestartOpParams{
-			TenantID: op.TenantID, RestartOpID: op.ID,
-		}); herr == nil && curHolder.UnackedStopAttempt > 0 {
-			hasUnackedStop = true
-			return nil
-		} else if herr != nil && !errors.Is(herr, pgx.ErrNoRows) {
-			return herr
-		}
-		if cur.DesiredState != "running" {
-			wantStop = true
-			return nil
-		}
-		if domain.CanTransitionOnAbort(domain.InstanceState(cur.State), domain.StateRunning) {
-			if cur, err = q.UpdateInstanceState(ctx, sqlc.UpdateInstanceStateParams{
-				TenantID: cur.TenantID, ID: cur.ID, State: string(domain.StateRunning),
-			}); err != nil {
-				return err
-			}
-		}
-		if strings.HasPrefix(holderRow.Holder, idleRestartModelPrefix) {
-			if err := q.ClearInstanceModelPlatformRestarted(ctx, sqlc.ClearInstanceModelPlatformRestartedParams{
+			return q.ClearInstanceModelPlatformRestarted(ctx, sqlc.ClearInstanceModelPlatformRestartedParams{
 				TenantID: cur.TenantID, ID: cur.ID,
-			}); err != nil {
-				return err
-			}
-		}
-		if _, err := q.FinishOperation(ctx, sqlc.FinishOperationParams{
-			TenantID: op.TenantID, ID: op.ID, Status: OpStatusFailed,
-			ErrorCode:    ReasonIdleRestartDeferred,
-			ErrorMessage: errMsg,
-		}); err != nil {
-			return err
-		}
-		if staleRunOp {
-			return q.DeleteCapabilityDrainHolder(ctx, sqlc.DeleteCapabilityDrainHolderParams{
-				TenantID: cur.TenantID, Holder: holderRow.Holder,
 			})
-		}
-		if err := q.DeferCapabilityRestartDrainHolder(ctx, sqlc.DeferCapabilityRestartDrainHolderParams{
-			TenantID: cur.TenantID, Holder: holderRow.Holder,
-		}); err != nil {
-			return err
-		}
-		if c.queue != nil {
-			return c.queue.EnqueueCapabilityDrainReleaseTx(ctx, tx, CapabilityDrainReleaseArgs{
-				TenantID:   cur.TenantID,
-				InstanceID: cur.ID,
-				RunOpID:    holderRow.RunOpID,
-				Holder:     holderRow.Holder,
-			})
-		}
-		return nil
-	}); err != nil {
-		return autoRestartVerifyDeferred, next{}, fmt.Errorf("defer idle restart %s: %w", op.ID, err)
-	}
-	if hasUnackedStop || phaseAdvanced {
-		return autoRestartVerifyRetry, waitFor(c.o.PollInterval), nil
-	}
-	if wantStop {
-		return autoRestartVerifyNone, next{}, nil
-	}
-	c.clearConfig(op.ID)
-	c.forgetStartupPause(op.ID)
-	if !alreadyFinished && !staleRunOp {
-		_ = c.releaseOrScheduleDrainHolder(context.WithoutCancel(ctx), inst, holderRow.RunOpID, holderRow.Holder, "")
-	}
-	return autoRestartVerifyDeferred, finished, nil
+		},
+	})
 }
 
 func (c *Controller) recordNextScheduledRunBeforeHibernate(ctx context.Context, op sqlc.Operation, inst sqlc.AgentInstance) {
@@ -733,100 +685,21 @@ func (c *Controller) verifyIdleSnapshotBeforeCapture(ctx context.Context, op sql
 func (c *Controller) deferIdleSnapshot(ctx context.Context, op sqlc.Operation, inst sqlc.AgentInstance,
 	holderRow sqlc.CapabilityDrainHolder, staleRunOp bool, expectedPhase string, errMsg string,
 ) (autoRestartVerifyOutcome, next, error) {
-	wantSnapshot := false
-	alreadyFinished := false
-	phaseAdvanced := false
-	if err := c.tx(ctx, op.TenantID, func(q *sqlc.Queries, tx pgx.Tx) error {
-		wantSnapshot = false
-		alreadyFinished = false
-		phaseAdvanced = false
-		cur, err := q.LockInstance(ctx, sqlc.LockInstanceParams{TenantID: op.TenantID, ID: inst.ID})
-		if errors.Is(err, pgx.ErrNoRows) {
-			if err := q.DeleteCapabilityDrainHolder(ctx, sqlc.DeleteCapabilityDrainHolderParams{
-				TenantID: op.TenantID, Holder: holderRow.Holder,
-			}); err != nil {
-				return err
+	return c.deferTrackedOp(ctx, op, inst, holderRow, trackedOpDeferSpec{
+		expectedPhase: expectedPhase,
+		staleRunOp:    staleRunOp,
+		errorCode:     ReasonIdleSnapshotDeferred,
+		errorMessage:  errMsg,
+		wrapLabel:     "defer idle snapshot",
+		beforeFinish: func(ctx context.Context, q *sqlc.Queries, _ sqlc.AgentInstance, curOp sqlc.Operation) error {
+			if !curOp.SnapshotID.Valid {
+				return nil
 			}
-			_, err = q.FinishOperation(ctx, sqlc.FinishOperationParams{
-				TenantID: op.TenantID, ID: op.ID, Status: OpStatusFailed, ErrorCode: ReasonInstanceNotFound, ErrorMessage: "the instance no longer exists",
-			})
-			alreadyFinished = true
-			return err
-		}
-		if err != nil {
-			return err
-		}
-		curOp, err := q.LockOperation(ctx, sqlc.LockOperationParams{TenantID: op.TenantID, ID: op.ID})
-		if errors.Is(err, pgx.ErrNoRows) || (err == nil && (curOp.Status == OpStatusSucceeded || curOp.Status == OpStatusFailed)) {
-			alreadyFinished = true
-			return nil
-		}
-		if err != nil {
-			return err
-		}
-		if expectedPhase != "" && curOp.Phase != "" && curOp.Phase != expectedPhase {
-			phaseAdvanced = true
-			return nil
-		}
-		if cur.DesiredState != "running" {
-			wantSnapshot = true
-			return nil
-		}
-		if curOp.SnapshotID.Valid {
-			if err := q.DeleteSnapshot(ctx, sqlc.DeleteSnapshotParams{
+			return q.DeleteSnapshot(ctx, sqlc.DeleteSnapshotParams{
 				TenantID: op.TenantID, ID: curOp.SnapshotID.String,
-			}); err != nil {
-				return err
-			}
-		}
-		if domain.CanTransitionOnAbort(domain.InstanceState(cur.State), domain.StateRunning) {
-			if cur, err = q.UpdateInstanceState(ctx, sqlc.UpdateInstanceStateParams{
-				TenantID: cur.TenantID, ID: cur.ID, State: string(domain.StateRunning),
-			}); err != nil {
-				return err
-			}
-		}
-		if _, err := q.FinishOperation(ctx, sqlc.FinishOperationParams{
-			TenantID: op.TenantID, ID: op.ID, Status: OpStatusFailed,
-			ErrorCode:    ReasonIdleSnapshotDeferred,
-			ErrorMessage: errMsg,
-		}); err != nil {
-			return err
-		}
-		if staleRunOp {
-			return q.DeleteCapabilityDrainHolder(ctx, sqlc.DeleteCapabilityDrainHolderParams{
-				TenantID: cur.TenantID, Holder: holderRow.Holder,
 			})
-		}
-		if err := q.DeferCapabilityRestartDrainHolder(ctx, sqlc.DeferCapabilityRestartDrainHolderParams{
-			TenantID: cur.TenantID, Holder: holderRow.Holder,
-		}); err != nil {
-			return err
-		}
-		if c.queue != nil {
-			return c.queue.EnqueueCapabilityDrainReleaseTx(ctx, tx, CapabilityDrainReleaseArgs{
-				TenantID:   cur.TenantID,
-				InstanceID: cur.ID,
-				RunOpID:    holderRow.RunOpID,
-				Holder:     holderRow.Holder,
-			})
-		}
-		return nil
-	}); err != nil {
-		return autoRestartVerifyDeferred, next{}, fmt.Errorf("defer idle snapshot %s: %w", op.ID, err)
-	}
-	if phaseAdvanced {
-		return autoRestartVerifyRetry, waitFor(c.o.PollInterval), nil
-	}
-	if wantSnapshot {
-		return autoRestartVerifyNone, next{}, nil
-	}
-	c.clearConfig(op.ID)
-	c.forgetStartupPause(op.ID)
-	if !alreadyFinished && !staleRunOp {
-		_ = c.releaseOrScheduleDrainHolder(context.WithoutCancel(ctx), inst, holderRow.RunOpID, holderRow.Holder, "")
-	}
-	return autoRestartVerifyDeferred, finished, nil
+		},
+	})
 }
 
 func (c *Controller) enqueuePendingDrainHolders(ctx context.Context) error {

@@ -1,0 +1,123 @@
+import type { components } from "@opengent/sdk";
+import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
+import { cleanup, render, screen, waitFor } from "@testing-library/react";
+import userEvent from "@testing-library/user-event";
+import type { ReactNode } from "react";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vite-plus/test";
+
+import { api } from "~/api/client";
+import type { TenantAccess } from "~/features/access/permissions";
+import { ProjectMachinesTab } from "~/features/projects/components/ProjectMachinesTab";
+import { i18n } from "~/i18n";
+
+const mocks = vi.hoisted(() => ({ access: vi.fn() }));
+vi.mock("@tanstack/react-router", () => ({
+  Link: ({ children }: { children?: ReactNode }) => <a href="/">{children}</a>,
+}));
+vi.mock("~/features/shell/context", () => ({ useCurrentAccess: mocks.access }));
+
+type Project = components["schemas"]["Project"];
+type Target = components["schemas"]["Target"];
+
+const ACCESS: TenantAccess = {
+  tenant: { id: "tnt_acme", slug: "acme", name: "Acme", status: "active" },
+  isSuperAdmin: false,
+  tenantRole: "tenant_admin",
+  viaPlatform: false,
+  managedProjectIds: [],
+};
+
+const PROJECT: Project = {
+  id: "prj_1",
+  slug: "core",
+  name: "Core",
+  description: "",
+  status: "active",
+  member_count: 1,
+  instance_count: 0,
+  model_key_issuers: "inherit",
+  created_at: "2026-10-01T00:00:00Z",
+};
+
+const makeTarget = (over: Partial<Target>): Target => ({
+  id: "tgt_a",
+  name: "Target A",
+  type: "docker",
+  access_mode: "agent",
+  visibility: "projects",
+  project_ids: [],
+  min_sandbox_level: "standard",
+  labels: {},
+  status: "ready",
+  nodes_total: 1,
+  nodes_ready: 1,
+  pool: false,
+  created_at: "2026-10-01T00:00:00Z",
+  ...over,
+});
+
+beforeEach(() => {
+  mocks.access.mockReturnValue(ACCESS);
+});
+
+afterEach(() => {
+  cleanup();
+  vi.restoreAllMocks();
+});
+
+describe("ProjectMachinesTab AssignDialog", () => {
+  it("preserves server project membership for targets that appear on refetch after toggling another target", async () => {
+    const targetA = makeTarget({ id: "tgt_a", name: "Target A", project_ids: [] });
+    const targetB = makeTarget({ id: "tgt_b", name: "Target B", project_ids: ["prj_1"] });
+    const targetC = makeTarget({ id: "tgt_c", name: "Target C", project_ids: ["prj_1", "prj_2"] });
+
+    let currentTargets: Target[] = [targetA];
+    vi.spyOn(api.targets, "list").mockImplementation(async (args) => {
+      const projectId = args?.query?.project_id;
+      if (projectId) {
+        return {
+          items: currentTargets.filter((x) => x.project_ids.includes(projectId)),
+        } as never;
+      }
+      return { items: currentTargets } as never;
+    });
+    const setVisibility = vi
+      .spyOn(api.targets, "setVisibility")
+      .mockRejectedValueOnce(new Error("partial failure"))
+      .mockResolvedValue({} as never);
+
+    const qc = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+    const user = userEvent.setup();
+    render(
+      <QueryClientProvider client={qc}>
+        <ProjectMachinesTab tenant="acme" project={PROJECT} />
+      </QueryClientProvider>,
+    );
+
+    await user.click(
+      await screen.findByRole("button", { name: i18n.t("projects:machines.assign") }),
+    );
+    const checkboxA = await screen.findByRole("checkbox", { name: "Target A" });
+    await user.click(checkboxA);
+    expect(checkboxA).toBeChecked();
+
+    currentTargets = [targetA, targetB, targetC];
+    await user.click(screen.getByRole("button", { name: i18n.t("common:actions.save") }));
+
+    const checkboxB = await screen.findByRole("checkbox", { name: "Target B" });
+    const checkboxC = await screen.findByRole("checkbox", { name: "Target C" });
+    expect(checkboxB).toBeChecked();
+    expect(checkboxB).toHaveAttribute("aria-disabled", "true");
+    expect(checkboxC).toBeChecked();
+
+    setVisibility.mockClear();
+    await user.click(screen.getByRole("button", { name: i18n.t("common:actions.save") }));
+
+    await waitFor(() => expect(setVisibility).toHaveBeenCalledTimes(1));
+    expect(setVisibility).toHaveBeenCalledWith({
+      headers: { "X-OpenGent-Tenant": "acme" },
+      path: { target: "tgt_a" },
+      body: { mode: "projects", project_ids: ["prj_1"] },
+    });
+  });
+});

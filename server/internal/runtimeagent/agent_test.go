@@ -788,7 +788,12 @@ func TestManagedOnlyCapabilityResultsReachControlPlane(t *testing.T) {
 			if (err != nil) != (operation == "partial failure") {
 				t.Fatalf("unexpected sync error: %v", err)
 			}
-			if !capAgent.plan.ManagedOnly || !slices.Equal(result.Removed, removed) {
+			wantRemoved := removed
+			if operation == "start" {
+				wantRemoved = slices.Clone(removed)
+				slices.Sort(wantRemoved)
+			}
+			if !capAgent.plan.ManagedOnly || !slices.Equal(result.Removed, wantRemoved) {
 				t.Fatalf("managed policy or removals lost: plan=%+v result=%+v", capAgent.plan, result)
 			}
 		})
@@ -836,16 +841,6 @@ func (*warmCapAgent) IssueSession(context.Context, []string, string, string) (st
 	return "drain-tok", nil
 }
 
-type countingDirectRuntime struct {
-	directRuntime
-	starts int
-}
-
-func (r *countingDirectRuntime) Start(env map[string]string, pre []oginit.File) error {
-	r.starts++
-	return r.directRuntime.Start(env, pre)
-}
-
 func TestPutConfigWarmResumeUndrainsAndFallsBackOnFailure(t *testing.T) {
 	var failUndrain bool
 	var undrainCalls int
@@ -867,7 +862,7 @@ func TestPutConfigWarmResumeUndrainsAndFallsBackOnFailure(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	rt := &countingDirectRuntime{}
+	rt := &directRuntime{}
 	ogSrv := &oginit.Server{Runtime: rt, Agent: &warmCapAgent{}, Logger: quiet}
 	agent, err := New(Config{
 		RuntimeAddr: strings.TrimPrefix(t3.URL, "http://"),

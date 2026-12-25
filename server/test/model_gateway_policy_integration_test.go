@@ -239,11 +239,10 @@ func TestModelGatewayPhase4LiteLLMPluginAndPolicies(t *testing.T) {
 	expect(t, c.do(http.MethodDelete, "/model-gateway/policies/"+pol2ID, nil, bearer(w.adminA), hA), http.StatusNoContent, "")
 	expect(t, c.do(http.MethodGet, "/model-gateway/policies/"+pol2ID, nil, bearer(w.adminA), hA), http.StatusNotFound, "NOT_FOUND")
 
-	var evalAuditCount int
-	if err := db.DB().QueryRowContext(ctx, `SELECT count(*) FROM audit_logs WHERE action = 'evaluateModelGatewayPolicies'`).Scan(&evalAuditCount); err != nil {
-		t.Fatal(err)
+	if createAuditCount := auditCountAction(t, "createModelGatewayPolicy"); createAuditCount == 0 {
+		t.Fatal("expected createModelGatewayPolicy audit_logs rows to be visible under platform scope")
 	}
-	if evalAuditCount != 0 {
+	if evalAuditCount := auditCountAction(t, "evaluateModelGatewayPolicies"); evalAuditCount != 0 {
 		t.Fatalf("evaluateModelGatewayPolicies should not write audit_logs, found %d", evalAuditCount)
 	}
 }

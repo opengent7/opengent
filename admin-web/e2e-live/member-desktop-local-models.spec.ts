@@ -1,22 +1,19 @@
 import { execFile } from "node:child_process";
-import { createReadStream, existsSync, mkdirSync, mkdtempSync, rmSync, statSync } from "node:fs";
-import { createServer, type Server } from "node:http";
-import { createRequire } from "node:module";
-import type { AddressInfo } from "node:net";
+import { mkdirSync, mkdtempSync, rmSync } from "node:fs";
+import type { Server } from "node:http";
 import { tmpdir } from "node:os";
-import { extname, join, resolve, sep } from "node:path";
+import { join } from "node:path";
 import { promisify } from "node:util";
 
+import { chromium, expect, test, type Browser, type Locator, type Page } from "@playwright/test";
+
 import {
-  _electron,
-  chromium,
-  expect,
-  test,
-  type Browser,
-  type ElectronApplication,
-  type Locator,
-  type Page,
-} from "@playwright/test";
+  closeDesktop,
+  completeBrowserSignIn,
+  launchDevDesktop,
+  serveClient,
+  type Desktop,
+} from "./desktopSupport";
 
 import {
   RecoveryAPI,
@@ -59,69 +56,7 @@ const clientProtocol: Record<PlatformAgent, "anthropic" | "responses"> = {
   codex: "responses",
 };
 
-const MIME: Record<string, string> = {
-  ".html": "text/html; charset=utf-8",
-  ".js": "text/javascript",
-  ".mjs": "text/javascript",
-  ".css": "text/css",
-  ".json": "application/json",
-  ".svg": "image/svg+xml",
-  ".png": "image/png",
-  ".ico": "image/x-icon",
-  ".wasm": "application/wasm",
-  ".woff2": "font/woff2",
-  ".map": "application/json",
-};
-
-type Desktop = { app: ElectronApplication; window: Page };
 type ModelKey = { id: string; name: string; status: string; project_id: string };
-
-async function serveClient(root: string): Promise<Server> {
-  const base = resolve(root);
-  const server = createServer((req, res) => {
-    const pathname = decodeURIComponent(new URL(req.url ?? "/", "http://localhost").pathname);
-    let file = resolve(base, `.${pathname}`);
-    if (file !== base && !file.startsWith(base + sep)) {
-      res.writeHead(400).end();
-      return;
-    }
-    if (!existsSync(file) || statSync(file).isDirectory()) file = join(base, "index.html");
-    res.writeHead(200, { "Content-Type": MIME[extname(file)] ?? "application/octet-stream" });
-    createReadStream(file).pipe(res);
-  });
-  await new Promise<void>((done) => server.listen(0, "127.0.0.1", done));
-  return server;
-}
-
-async function freePort(): Promise<number> {
-  const server = createServer();
-  await new Promise<void>((done) => server.listen(0, "127.0.0.1", done));
-  const { port } = server.address() as AddressInfo;
-  await new Promise<void>((done) => server.close(() => done()));
-  return port;
-}
-
-async function closeDesktop(desktop: Desktop | undefined) {
-  if (!desktop) return;
-  const child = desktop.app.process();
-  if (child.exitCode !== null || child.signalCode !== null) return;
-  const closed = await Promise.race([
-    desktop.app.close().then(
-      () => true,
-      () => false,
-    ),
-    new Promise<boolean>((done) => setTimeout(() => done(false), 15_000)),
-  ]);
-  if (closed && child.exitCode === null && child.signalCode === null)
-    await new Promise<void>((done) => {
-      const timer = setTimeout(done, 5_000);
-      child.once("exit", () => {
-        clearTimeout(timer);
-        done();
-      });
-    });
-  if (child.exitCode === null && child.signalCode === null) child.kill("SIGKILL");
-}
 
 const modeSwitch = (page: Page, mode: "platform" | "local") =>
   page.getByRole("button", { name: mode === "platform" ? "切换到平台模式" : "切换到本地模式" });
@@ -302,103 +237,6 @@ test.describe("member desktop local mode on the platform's models (D-098)", () =
     );
   };
 
-  async function completeBrowserSignIn(app: ElectronApplication) {
-    let opened: string | undefined;
-    await expect
-      .poll(
-        async () => {
-          opened = await app.evaluate(() =>
-            (globalThis as { opengentOpenedUrls?: string[] }).opengentOpenedUrls?.findLast((url) =>
-              url.includes("/native-login"),
-            ),
-          );
-          return Boolean(opened);
-        },
-        { timeout: 30_000, message: "The app must open the platform's native sign-in page" },
-      )
-      .toBe(true);
-    const page = await browser.newPage({ locale: "zh-CN" });
-    let callback: string | undefined;
-    const capture = (url: string) => {
-      if (url.startsWith("opengent://")) callback = url;
-    };
-    page.on("request", (request) => capture(request.url()));
-    page.on("framenavigated", (frame) => capture(frame.url()));
-    try {
-      await page.goto(opened!);
-      await page.getByLabel(/邮箱|Email/).fill(state.member_email);
-      await page.locator("input[type=password]").fill(state.member_password);
-      await page.locator("button[type=submit]").first().click();
-      const confirm = page.getByRole("button", { name: /Continue as|以.*继续|继续/ });
-      await expect
-        .poll(
-          async () => {
-            if (!callback && (await confirm.isVisible())) await confirm.click();
-            return Boolean(callback);
-          },
-          { timeout: 30_000, message: "Native sign-in must redirect to opengent://" },
-        )
-        .toBe(true);
-    } finally {
-      await page.close();
-    }
-    await app.evaluate(
-      ({ app: electronApp }, url) => electronApp.emit("open-url", { preventDefault() {} }, url),
-      callback!,
-    );
-  }
-
-  async function launch(): Promise<Desktop> {
-    const appDir = join(desktopRoot!, "apps/desktop");
-    const electron = createRequire(join(appDir, "package.json"))("electron") as string;
-    const env: Record<string, string> = {};
-    for (const [key, value] of Object.entries(process.env))
-      if (value !== undefined) env[key] = value;
-    for (const key of [
-      "ELECTRON_RUN_AS_NODE",
-      "VITE_HTTP_URL",
-      "VITE_WS_URL",
-      "T3CODE_DESKTOP_WS_URL",
-      "T3_SERVICE_LAUNCHER_CONTEXT",
-      "T3_BOOT_SERVICE_UNIT",
-    ])
-      delete env[key];
-    Object.assign(env, {
-      T3CODE_HOME: t3Home,
-      OPENGENT_REMOTE: "1",
-      VITE_DEV_SERVER_URL: `http://127.0.0.1:${(renderer.address() as AddressInfo).port}`,
-      T3CODE_PORT: String(await freePort()),
-      CLAUDE_CONFIG_DIR: join(profile, "claude"),
-      CODEX_HOME: join(profile, "codex"),
-      NO_PROXY: "localhost,127.0.0.1,::1",
-      no_proxy: "localhost,127.0.0.1,::1",
-    });
-    const app = await _electron.launch({
-      executablePath: electron,
-      args: [join(appDir, "dist-electron/main.cjs"), "--lang=zh-CN"],
-      cwd: appDir,
-      env,
-      timeout: 90_000,
-    });
-    await app.evaluate(({ shell }) => {
-      const opened: string[] = [];
-      (globalThis as { opengentOpenedUrls?: string[] }).opengentOpenedUrls = opened;
-      shell.openExternal = async (url: string) => {
-        opened.push(url);
-      };
-    });
-    const isAppWindow = (page: Page) => page.url().startsWith("t3code-dev://");
-    const window =
-      app.windows().find(isAppWindow) ??
-      (await app.waitForEvent("window", { predicate: isAppWindow, timeout: 90_000 }));
-    window.setDefaultTimeout(30_000);
-    await app.evaluate(({ BrowserWindow }) => {
-      for (const browserWindow of BrowserWindow.getAllWindows())
-        browserWindow.webContents.closeDevTools();
-    });
-    return { app, window };
-  }
-
   test.beforeAll(async () => {
     state = readPrivateJSON(statePath!) as RecoveryState;
     platformURL = (process.env.E2E_BASE_URL ?? "http://localhost:8080").replace(/\/$/, "");
@@ -471,7 +309,17 @@ test.describe("member desktop local mode on the platform's models (D-098)", () =
 
     renderer = await serveClient(join(desktopRoot!, "apps/server/dist/client"));
     browser = await chromium.launch();
-    desktop = await launch();
+    desktop = await launchDevDesktop({
+      desktopRoot: desktopRoot!,
+      t3Home,
+      renderer,
+      extraEnv: {
+        CLAUDE_CONFIG_DIR: join(profile, "claude"),
+        CODEX_HOME: join(profile, "codex"),
+        NO_PROXY: "localhost,127.0.0.1,::1",
+        no_proxy: "localhost,127.0.0.1,::1",
+      },
+    });
     const window = desktop.window;
     const modeChoice = window.getByText("选择使用方式", { exact: true });
     const sidebarSettings = window.getByRole("button", { name: "Settings", exact: true }).first();
@@ -480,7 +328,7 @@ test.describe("member desktop local mode on the platform's models (D-098)", () =
       await window.getByRole("button", { name: /OpenGent 平台/ }).click();
       await window.getByLabel("平台地址").fill(platformURL);
       await window.getByRole("button", { name: "在浏览器中登录", exact: true }).click();
-      await completeBrowserSignIn(desktop.app);
+      await completeBrowserSignIn(desktop.app, browser, state);
     }
     const toLocal = modeSwitch(window, "local");
     await expect(toLocal.or(modeSwitch(window, "platform")).first()).toBeVisible({

@@ -7,18 +7,11 @@ import { useTranslation } from "react-i18next";
 import { api } from "~/api/client";
 import { ConfirmDialog } from "~/components/ConfirmDialog";
 import { ErrorAlert } from "~/components/ErrorAlert";
+import { FormDialogFooter } from "~/components/FormDialogFooter";
 import { Alert, AlertDescription, AlertTitle } from "~/components/ui/alert";
-import { Button } from "~/components/ui/button";
-import {
-  Dialog,
-  DialogContent,
-  DialogFooter,
-  DialogHeader,
-  DialogTitle,
-} from "~/components/ui/dialog";
+import { Dialog, DialogContent, DialogHeader, DialogTitle } from "~/components/ui/dialog";
 import { Field, FieldDescription, FieldError, FieldGroup, FieldLabel } from "~/components/ui/field";
 import { Input } from "~/components/ui/input";
-import { Spinner } from "~/components/ui/spinner";
 import { Textarea } from "~/components/ui/textarea";
 import { ToggleGroup, ToggleGroupItem } from "~/components/ui/toggle-group";
 import { configKeys } from "~/features/config/api";
@@ -240,21 +233,17 @@ export function SecretDialog({ tenant, scope, projectId, initial, onClose }: Sec
             ) : null}
           </FieldGroup>
         </div>
-        <DialogFooter>
-          <Button variant="outline" disabled={save.isPending} onClick={guard.requestClose}>
-            {t("common:actions.cancel")}
-          </Button>
-          <Button
-            disabled={!valid || save.isPending}
-            onClick={() => {
-              setError(null);
-              save.mutate(undefined, { onError: setError });
-            }}
-          >
-            {save.isPending ? <Spinner data-icon="inline-start" /> : null}
-            {t("common:actions.save")}
-          </Button>
-        </DialogFooter>
+        <FormDialogFooter
+          cancelLabel={t("common:actions.cancel")}
+          submitLabel={t("common:actions.save")}
+          onCancel={guard.requestClose}
+          onSubmit={() => {
+            setError(null);
+            save.mutate(undefined, { onError: setError });
+          }}
+          disabled={!valid}
+          saving={save.isPending}
+        />
       </DialogContent>
       <ConfirmDialog {...guard.confirmProps} />
     </Dialog>

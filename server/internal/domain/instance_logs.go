@@ -37,31 +37,26 @@ func tok(pattern string) *regexp.Regexp { return regexp.MustCompile(tokenPrefix 
 
 const secretAssignmentNames = `[A-Za-z0-9_.\-]*(?:password|passwd|passphrase|secret|secret[_\-]?access[_\-]?key|api[_\-]?key|access[_\-]?token|auth[_\-]?token|refresh[_\-]?token|private[_\-]?key)` //nolint:gosec // G101: key names of a regular expression, not a credential
 
-var logSecretPatterns = []secretPattern{
-	{re: tok(`sk-[A-Za-z0-9][A-Za-z0-9_\-]{19,}`)},
-	{re: tok(`gh[pousr]_[A-Za-z0-9]{30,}|github_pat_[A-Za-z0-9_]{30,}`)},
-	{re: tok(`glpat-[A-Za-z0-9_\-]{20,}`)},
-	{re: regexp.MustCompile(tokenPrefix + `((?:AKIA|ASIA)[0-9A-Z]{16})\b`)},
-	{re: tok(`AIza[0-9A-Za-z_\-]{35}`)},
-	{re: tok(`xox[abposr]-[A-Za-z0-9\-]{10,}`)},
-	{re: tok(`hf_[A-Za-z0-9]{30,}`)},
-	{re: tok(`eyJ[A-Za-z0-9_\-]{8,}\.eyJ[A-Za-z0-9_\-]{8,}\.[A-Za-z0-9_\-]{8,}`)},
-	{re: tok(`ogvk\.[A-Za-z0-9_]+\.[A-Za-z0-9_\-]{20,}`)},
-	{re: tok(`og(?:t|r|i|n|s|sa|v)_[A-Za-z0-9_\-]{20,}`)},
-	{re: regexp.MustCompile(tokenPrefix + `(npm_[A-Za-z0-9]{36})\b`)},
-	{re: regexp.MustCompile(`(_authToken\s*=\s*)([^\s"']+)`)},
-	{re: regexp.MustCompile(`(?i)(\b(?:bearer|basic)\s+)([A-Za-z0-9._~+/\-]{16,}=*)`), fold: true},
-	{re: regexp.MustCompile(`(?i)(\bauthorization["']?\s*[:=]\s*["']?(?:[A-Za-z][A-Za-z0-9\-]*\s+)?)([A-Za-z0-9._~+/\-]{16,}=*)`), fold: true},
-	{re: regexp.MustCompile(`(?i)((?:aws_?)?secret_?access_?key["']?\s*[:=]\s*["']?)([A-Za-z0-9/+=]{40})`), fold: true},
-	{re: regexp.MustCompile(`(?i)(\b` + secretAssignmentNames + `\s*=\s*["']?)([^\s"'&,;\[][^\s"'&,;]*)`), fold: true},
-	{re: regexp.MustCompile(`(?i)("` + secretAssignmentNames + `"\s*:\s*")((?:[^"\\\[]|\\.)(?:[^"\\]|\\.)*)`), fold: true},
-	{re: regexp.MustCompile(`(\b[A-Za-z][A-Za-z0-9+.\-]*://[^/\s:@]+:)([^/\s@]+)(@)`)},
-	{re: pemPrivateKey},
-}
-
-type secretPattern struct {
-	re   *regexp.Regexp
-	fold bool
+var logSecretPatterns = []*regexp.Regexp{
+	tok(`sk-[A-Za-z0-9][A-Za-z0-9_\-]{19,}`),
+	tok(`gh[pousr]_[A-Za-z0-9]{30,}|github_pat_[A-Za-z0-9_]{30,}`),
+	tok(`glpat-[A-Za-z0-9_\-]{20,}`),
+	regexp.MustCompile(tokenPrefix + `((?:AKIA|ASIA)[0-9A-Z]{16})\b`),
+	tok(`AIza[0-9A-Za-z_\-]{35}`),
+	tok(`xox[abposr]-[A-Za-z0-9\-]{10,}`),
+	tok(`hf_[A-Za-z0-9]{30,}`),
+	tok(`eyJ[A-Za-z0-9_\-]{8,}\.eyJ[A-Za-z0-9_\-]{8,}\.[A-Za-z0-9_\-]{8,}`),
+	tok(`ogvk\.[A-Za-z0-9_]+\.[A-Za-z0-9_\-]{20,}`),
+	tok(`og(?:t|r|i|n|s|sa|v)_[A-Za-z0-9_\-]{20,}`),
+	regexp.MustCompile(tokenPrefix + `(npm_[A-Za-z0-9]{36})\b`),
+	regexp.MustCompile(`(_authToken\s*=\s*)([^\s"']+)`),
+	regexp.MustCompile(`(?i)(\b(?:bearer|basic)\s+)([A-Za-z0-9._~+/\-]{16,}=*)`),
+	regexp.MustCompile(`(?i)(\bauthorization["']?\s*[:=]\s*["']?(?:[A-Za-z][A-Za-z0-9\-]*\s+)?)([A-Za-z0-9._~+/\-]{16,}=*)`),
+	regexp.MustCompile(`(?i)((?:aws_?)?secret_?access_?key["']?\s*[:=]\s*["']?)([A-Za-z0-9/+=]{40})`),
+	regexp.MustCompile(`(?i)(\b` + secretAssignmentNames + `\s*=\s*["']?)([^\s"'&,;\[][^\s"'&,;]*)`),
+	regexp.MustCompile(`(?i)("` + secretAssignmentNames + `"\s*:\s*")((?:[^"\\\[]|\\.)(?:[^"\\]|\\.)*)`),
+	regexp.MustCompile(`(\b[A-Za-z][A-Za-z0-9+.\-]*://[^/\s:@]+:)([^/\s@]+)(@)`),
+	pemPrivateKey,
 }
 
 var pemPrivateKey = regexp.MustCompile(`(?s)-----BEGIN [A-Z0-9 ]*PRIVATE KEY-----.*?(?:-----END [A-Z0-9 ]*PRIVATE KEY-----|$)`)
@@ -396,7 +391,7 @@ func checkTriggerAt(line string, i int, t uint8, mask uint32, foldRune bool) (ui
 				mask |= 1 << 12
 			}
 		}
-	case trigEqual:
+	case trigEqual, trigColon:
 		if i+1 >= n {
 			break
 		}
@@ -408,93 +403,47 @@ func checkTriggerAt(line string, i int, t uint8, mask uint32, foldRune bool) (ui
 			break
 		}
 		last := line[j-1]
-		if last == '"' || last == '\'' {
-			if j >= 2 {
-				l := line[j-2] | 0x20
-				if mask&(1<<13) == 0 && l == 'n' && j-1 >= 13 && i+16 < n && equalFoldASCII(line[j-14:j-1], "authorization") {
-					mask |= 1 << 13
-				}
-				if mask&(1<<14) == 0 && l == 'y' && j-1 >= 15 && i+40 < n && matchAWSSecretKey(line, 0, j-1) {
-					mask |= 1 << 14
+		quoted := last == '"' || last == '\''
+		end := j
+		if quoted {
+			end = j - 1
+		}
+		if end == 0 {
+			break
+		}
+		l := line[end-1] | 0x20
+		if mask&(1<<13) == 0 && l == 'n' && end >= 13 && i+16 < n && equalFoldASCII(line[end-13:end], "authorization") {
+			mask |= 1 << 13
+		}
+		if mask&(1<<14) == 0 && l == 'y' && end >= 15 && i+40 < n && matchAWSSecretKey(line, 0, end) {
+			mask |= 1 << 14
+		}
+		if t == trigColon {
+			if last == '"' && mask&(1<<16) == 0 && (l == 'd' || l == 'e' || l == 't' || l == 'y' || l == 'n') {
+				if _, ok := matchSecretKeySuffix(line, 0, end); ok {
+					mask |= 1 << 16
 				}
 			}
 			break
 		}
-		l := last | 0x20
+		if quoted {
+			break
+		}
 		switch l {
 		case 'n':
-			if mask&(1<<11) == 0 && j >= 10 && line[j-10:j] == "_authToken" {
+			if mask&(1<<11) == 0 && end >= 10 && line[end-10:end] == "_authToken" {
 				mask |= 1 << 11
 			}
-			if mask&(1<<13) == 0 && j >= 13 && i+16 < n && equalFoldASCII(line[j-13:j], "authorization") {
-				mask |= 1 << 13
-			}
 			if mask&(1<<15) == 0 {
-				if _, ok := matchSecretKeySuffix(line, 0, j); ok {
+				if _, ok := matchSecretKeySuffix(line, 0, end); ok {
 					mask |= 1 << 15
 				}
 			}
-		case 'y':
-			if mask&(1<<14) == 0 && j >= 15 && i+40 < n && matchAWSSecretKey(line, 0, j) {
-				mask |= 1 << 14
-			}
+		case 'y', 'd', 'e', 't':
 			if mask&(1<<15) == 0 {
-				if _, ok := matchSecretKeySuffix(line, 0, j); ok {
+				if _, ok := matchSecretKeySuffix(line, 0, end); ok {
 					mask |= 1 << 15
 				}
-			}
-		case 'd', 'e', 't':
-			if mask&(1<<15) == 0 {
-				if _, ok := matchSecretKeySuffix(line, 0, j); ok {
-					mask |= 1 << 15
-				}
-			}
-		}
-	case trigColon:
-		if i+1 >= n {
-			break
-		}
-		j := i
-		for j > 0 && isSpaceByte(line[j-1]) {
-			j--
-		}
-		if j == 0 {
-			break
-		}
-		last := line[j-1]
-		switch last {
-		case '"':
-			if j >= 2 {
-				l := line[j-2] | 0x20
-				if mask&(1<<13) == 0 && l == 'n' && j-1 >= 13 && i+16 < n && equalFoldASCII(line[j-14:j-1], "authorization") {
-					mask |= 1 << 13
-				}
-				if mask&(1<<14) == 0 && l == 'y' && j-1 >= 15 && i+40 < n && matchAWSSecretKey(line, 0, j-1) {
-					mask |= 1 << 14
-				}
-				if mask&(1<<16) == 0 && (l == 'd' || l == 'e' || l == 't' || l == 'y' || l == 'n') {
-					if _, ok := matchSecretKeySuffix(line, 0, j-1); ok {
-						mask |= 1 << 16
-					}
-				}
-			}
-		case '\'':
-			if j >= 2 {
-				l := line[j-2] | 0x20
-				if mask&(1<<13) == 0 && l == 'n' && j-1 >= 13 && i+16 < n && equalFoldASCII(line[j-14:j-1], "authorization") {
-					mask |= 1 << 13
-				}
-				if mask&(1<<14) == 0 && l == 'y' && j-1 >= 15 && i+40 < n && matchAWSSecretKey(line, 0, j-1) {
-					mask |= 1 << 14
-				}
-			}
-		default:
-			l := last | 0x20
-			if mask&(1<<13) == 0 && l == 'n' && j >= 13 && i+16 < n && equalFoldASCII(line[j-13:j], "authorization") {
-				mask |= 1 << 13
-			}
-			if mask&(1<<14) == 0 && l == 'y' && j >= 15 && i+40 < n && matchAWSSecretKey(line, 0, j) {
-				mask |= 1 << 14
 			}
 		}
 	case trigAt:
@@ -959,14 +908,7 @@ func redactPat12(line string, count *int) string {
 		for v < n && isSpaceByte(line[v]) {
 			v++
 		}
-		end := v
-		for end < n && isBearerValByte(line[end]) {
-			end++
-		}
-		if end-v >= 16 {
-			for end < n && line[end] == '=' {
-				end++
-			}
+		if end, ok := scanBearerVal(line, v); ok {
 			if !strings.HasPrefix(line[v:end], placeholderPrefix) {
 				appendRedaction(&b, line, last, v, end)
 				last = end
@@ -1422,31 +1364,31 @@ func redactSecretsCore(line string, checkPEMOpen bool) (out string, n int, openP
 			line = redactPat11(line, &n)
 		case 12:
 			if foldRune {
-				line = redactWithRegex(line, logSecretPatterns[12].re, &n)
+				line = redactWithRegex(line, logSecretPatterns[12], &n)
 			} else {
 				line = redactPat12(line, &n)
 			}
 		case 13:
 			if foldRune {
-				line = redactWithRegex(line, logSecretPatterns[13].re, &n)
+				line = redactWithRegex(line, logSecretPatterns[13], &n)
 			} else {
 				line = redactPat13(line, &n)
 			}
 		case 14:
 			if foldRune {
-				line = redactWithRegex(line, logSecretPatterns[14].re, &n)
+				line = redactWithRegex(line, logSecretPatterns[14], &n)
 			} else {
 				line = redactPat14(line, &n)
 			}
 		case 15:
 			if foldRune {
-				line = redactWithRegex(line, logSecretPatterns[15].re, &n)
+				line = redactWithRegex(line, logSecretPatterns[15], &n)
 			} else {
 				line = redactPat15(line, &n)
 			}
 		case 16:
 			if foldRune {
-				line = redactWithRegex(line, logSecretPatterns[16].re, &n)
+				line = redactWithRegex(line, logSecretPatterns[16], &n)
 			} else {
 				line = redactPat16(line, &n)
 			}

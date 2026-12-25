@@ -296,11 +296,6 @@ func (d *AgentPackageDelivery) presign(ctx context.Context, key string) (*url.UR
 
 func (d *AgentPackageDelivery) SetPresignTTL(ttl time.Duration) { d.presignTTL = ttl }
 
-func (d *AgentPackageDelivery) ConfigPackages(ctx context.Context, inst sqlc.AgentInstance) ([]runtimeagent.AgentPackage, []runtimeagent.AgentPackageSkip) {
-	packages, skips, _ := d.ConfigPackagesForImage(ctx, inst, nil)
-	return packages, skips
-}
-
 func (d *AgentPackageDelivery) ConfigPackagesForImage(ctx context.Context, inst sqlc.AgentInstance, image map[string]string) ([]runtimeagent.AgentPackage, []runtimeagent.AgentPackageSkip, error) {
 	pkgs, skips, _, err := d.resolve(ctx, inst, agentRuntimeRunning, image)
 	if errors.Is(err, runtimeagent.ErrStaleCapabilities) {

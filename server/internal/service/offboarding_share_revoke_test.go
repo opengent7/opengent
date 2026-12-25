@@ -219,10 +219,6 @@ func TestRemoveMemberRevokesOutgoingSharesAndPreservesAdminBreakGlass(t *testing
 						return instanceErrorRow{err: pgx.ErrNoRows}
 					case strings.Contains(query, "-- name: GetMember "):
 						return memberRow("usr_depart", tc.tenantRole, "active")
-					case strings.Contains(query, "-- name: RevokeBreakGlassGrant "):
-						id := args[3].(string)
-						revokedIDs = append(revokedIDs, id)
-						return grantRow(id, "tnt_1", "prj_1", "ins_1", "usr_depart", "usr_peer", domain.BreakGlassRevoked, domain.GrantKindShare, now)
 					default:
 						t.Fatalf("unexpected QueryRow: %s", query)
 						return nil
@@ -298,10 +294,6 @@ func TestDisableMemberRevokesOutgoingSharesAndPreservesAdminBreakGlass(t *testin
 				return memberRow("usr_disabled", authz.Member, "active")
 			case strings.Contains(query, "-- name: CountActiveTenantAdmins "):
 				return funcRow{scan: func(dest ...any) error { *dest[0].(*int64) = 2; return nil }}
-			case strings.Contains(query, "-- name: RevokeBreakGlassGrant "):
-				id := args[3].(string)
-				revokedIDs = append(revokedIDs, id)
-				return grantRow(id, "tnt_1", "prj_1", "ins_1", "usr_disabled", "usr_peer", domain.BreakGlassRevoked, domain.GrantKindShare, now)
 			default:
 				t.Fatalf("unexpected QueryRow: %s", query)
 				return nil
@@ -377,10 +369,6 @@ func TestRoleDowngradeDoesNotRevokeOutgoingShares(t *testing.T) {
 					return instanceErrorRow{err: pgx.ErrNoRows}
 				case strings.Contains(query, "-- name: GetMember "):
 					return memberRow("usr_demoted", authz.Member, "active")
-				case strings.Contains(query, "-- name: RevokeBreakGlassGrant "):
-					id := args[3].(string)
-					revokedIDs = append(revokedIDs, id)
-					return grantRow(id, "tnt_1", "prj_1", "ins_2", "usr_peer", "usr_demoted", domain.BreakGlassRevoked, domain.GrantKindBreakGlass, now)
 				default:
 					t.Fatalf("unexpected QueryRow: %s", query)
 					return nil
@@ -435,10 +423,6 @@ func TestRoleDowngradeDoesNotRevokeOutgoingShares(t *testing.T) {
 					return memberRow("usr_demoted", authz.TenantAdmin, "active")
 				case strings.Contains(query, "-- name: CountActiveTenantAdmins "):
 					return funcRow{scan: func(dest ...any) error { *dest[0].(*int64) = 2; return nil }}
-				case strings.Contains(query, "-- name: RevokeBreakGlassGrant "):
-					id := args[3].(string)
-					revokedIDs = append(revokedIDs, id)
-					return grantRow(id, "tnt_1", "prj_1", "ins_2", "usr_peer", "usr_demoted", domain.BreakGlassRevoked, domain.GrantKindBreakGlass, now)
 				default:
 					t.Fatalf("unexpected QueryRow: %s", query)
 					return nil

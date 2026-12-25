@@ -1,7 +1,6 @@
 package nodeagent
 
 import (
-	"archive/tar"
 	"context"
 	"encoding/json"
 	"fmt"
@@ -67,5 +66,3 @@ func (r *buildRunner) checkImage(ctx context.Context, base baseImage, built v1.I
 	}
 	return checkResult{img: res.Image, stripped: res.Stripped}, nil
 }
-
-func hasCapability(h *tar.Header) bool { return imagebuild.HasCapability(h) }

@@ -274,32 +274,59 @@ func ParseEffectiveT3Policy(raw []byte) (EffectiveT3Policy, error) {
 	return eff.NormalizeAndValidate()
 }
 
-func (p PlatformT3Policy) NormalizeAndValidate() (PlatformT3Policy, error) {
-	out := p
-	out.Organization = strings.TrimSpace(out.Organization)
-	if out.Organization == "" || utf8.RuneCountInString(out.Organization) > 128 || controlCharPattern.MatchString(out.Organization) {
-		return PlatformT3Policy{}, ErrInvalidT3PolicyOrganization
+type t3PolicyCore struct {
+	organization   string
+	supportURL     string
+	maxRuntimeMode string
+	clients        []string
+	settings       map[string]T3ManagedSettingRule
+}
+
+func normalizeT3PolicyCore(c t3PolicyCore) (t3PolicyCore, error) {
+	c.organization = strings.TrimSpace(c.organization)
+	if c.organization == "" || utf8.RuneCountInString(c.organization) > 128 || controlCharPattern.MatchString(c.organization) {
+		return t3PolicyCore{}, ErrInvalidT3PolicyOrganization
 	}
-	out.SupportURL = trimSupportURL(out.SupportURL)
-	if out.SupportURL != "" {
-		if err := validateHTTPSPolicyURL(out.SupportURL); err != nil {
-			return PlatformT3Policy{}, fmt.Errorf("%w: %v", ErrInvalidT3PolicySupportURL, err)
+	c.supportURL = trimSupportURL(c.supportURL)
+	if c.supportURL != "" {
+		if err := validateHTTPSPolicyURL(c.supportURL); err != nil {
+			return t3PolicyCore{}, fmt.Errorf("%w: %v", ErrInvalidT3PolicySupportURL, err)
 		}
 	}
-	out.MaxRuntimeModeCeiling = strings.TrimSpace(out.MaxRuntimeModeCeiling)
-	if _, ok := t3RuntimeModeRanks[out.MaxRuntimeModeCeiling]; !ok {
-		return PlatformT3Policy{}, fmt.Errorf("%w: %q", ErrInvalidT3RuntimeMode, out.MaxRuntimeModeCeiling)
+	c.maxRuntimeMode = strings.TrimSpace(c.maxRuntimeMode)
+	if _, ok := t3RuntimeModeRanks[c.maxRuntimeMode]; !ok {
+		return t3PolicyCore{}, fmt.Errorf("%w: %q", ErrInvalidT3RuntimeMode, c.maxRuntimeMode)
 	}
-	clients, err := normalizeT3Clients(out.AllowedClients, false)
+	clients, err := normalizeT3Clients(c.clients, false)
+	if err != nil {
+		return t3PolicyCore{}, err
+	}
+	c.clients = clients
+	settings, err := normalizeT3ManagedSettings(c.settings, c.maxRuntimeMode)
+	if err != nil {
+		return t3PolicyCore{}, err
+	}
+	c.settings = settings
+	return c, nil
+}
+
+func (p PlatformT3Policy) NormalizeAndValidate() (PlatformT3Policy, error) {
+	c, err := normalizeT3PolicyCore(t3PolicyCore{
+		organization:   p.Organization,
+		supportURL:     p.SupportURL,
+		maxRuntimeMode: p.MaxRuntimeModeCeiling,
+		clients:        p.AllowedClients,
+		settings:       p.ManagedSettings,
+	})
 	if err != nil {
 		return PlatformT3Policy{}, err
 	}
-	out.AllowedClients = clients
-	settings, err := normalizeT3ManagedSettings(out.ManagedSettings, out.MaxRuntimeModeCeiling)
-	if err != nil {
-		return PlatformT3Policy{}, err
-	}
-	out.ManagedSettings = settings
+	out := p
+	out.Organization = c.organization
+	out.SupportURL = c.supportURL
+	out.MaxRuntimeModeCeiling = c.maxRuntimeMode
+	out.AllowedClients = c.clients
+	out.ManagedSettings = c.settings
 	return out, nil
 }
 
@@ -388,7 +415,7 @@ func (t TenantT3Policy) NormalizeAndValidate(platform PlatformT3Policy) (TenantT
 	}
 	for k, tRule := range settings {
 		if pRule, ok := plat.ManagedSettings[k]; ok && pRule.Locked {
-			if !tRule.Locked || !t3SettingValueEqual(tRule.Value, pRule.Value) {
+			if !tRule.Locked || !reflect.DeepEqual(tRule.Value, pRule.Value) {
 				return TenantT3Policy{}, fmt.Errorf("%w: %q", ErrT3PolicyCannotUnlockPlatformSetting, k)
 			}
 		}
@@ -492,7 +519,7 @@ func ResolveEffectiveT3Policy(platform PlatformT3Policy, tenant TenantT3Policy) 
 		}
 	}
 	for key, pRule := range plat.ManagedSettings {
-		if tRule, ok := tenant.ManagedSettings[key]; ok && pRule.Locked && (!tRule.Locked || !t3SettingValueEqual(tRule.Value, pRule.Value)) {
+		if tRule, ok := tenant.ManagedSettings[key]; ok && pRule.Locked && (!tRule.Locked || !reflect.DeepEqual(tRule.Value, pRule.Value)) {
 			conflicts = append(conflicts, T3PolicyConflict{Field: "managed_settings", Reason: "platform_locked", Key: key})
 		}
 	}
@@ -549,31 +576,22 @@ func ResolveEffectiveT3Policy(platform PlatformT3Policy, tenant TenantT3Policy) 
 }
 
 func (e EffectiveT3Policy) NormalizeAndValidate() (EffectiveT3Policy, error) {
+	c, err := normalizeT3PolicyCore(t3PolicyCore{
+		organization:   e.Organization,
+		supportURL:     e.SupportURL,
+		maxRuntimeMode: e.MaxRuntimeMode,
+		clients:        e.Clients,
+		settings:       e.ManagedSettings,
+	})
+	if err != nil {
+		return EffectiveT3Policy{}, err
+	}
 	out := e
-	out.Organization = strings.TrimSpace(out.Organization)
-	if out.Organization == "" || utf8.RuneCountInString(out.Organization) > 128 || controlCharPattern.MatchString(out.Organization) {
-		return EffectiveT3Policy{}, ErrInvalidT3PolicyOrganization
-	}
-	out.SupportURL = trimSupportURL(out.SupportURL)
-	if out.SupportURL != "" {
-		if err := validateHTTPSPolicyURL(out.SupportURL); err != nil {
-			return EffectiveT3Policy{}, fmt.Errorf("%w: %v", ErrInvalidT3PolicySupportURL, err)
-		}
-	}
-	out.MaxRuntimeMode = strings.TrimSpace(out.MaxRuntimeMode)
-	if _, ok := t3RuntimeModeRanks[out.MaxRuntimeMode]; !ok {
-		return EffectiveT3Policy{}, fmt.Errorf("%w: %q", ErrInvalidT3RuntimeMode, out.MaxRuntimeMode)
-	}
-	clients, err := normalizeT3Clients(out.Clients, false)
-	if err != nil {
-		return EffectiveT3Policy{}, err
-	}
-	out.Clients = clients
-	settings, err := normalizeT3ManagedSettings(out.ManagedSettings, out.MaxRuntimeMode)
-	if err != nil {
-		return EffectiveT3Policy{}, err
-	}
-	out.ManagedSettings = settings
+	out.Organization = c.organization
+	out.SupportURL = c.supportURL
+	out.MaxRuntimeMode = c.maxRuntimeMode
+	out.Clients = c.clients
+	out.ManagedSettings = c.settings
 	return out, nil
 }
 
@@ -693,7 +711,7 @@ func applyMCPLocksToSettings(settings map[string]ManagedPolicySetting, managedMC
 		if !ValidT3MCPServerName(name) || seen[name] {
 			continue
 		}
-		if _, ok := buildT3MCPTransport(m); !ok {
+		if _, ok := BuildT3MCPTransport(m); !ok {
 			continue
 		}
 		m.Name = name
@@ -705,7 +723,7 @@ func applyMCPLocksToSettings(settings map[string]ManagedPolicySetting, managedMC
 	if managedOnly {
 		servers := make(map[string]any, len(sorted))
 		for _, m := range sorted {
-			transport, ok := buildT3MCPTransport(m)
+			transport, ok := BuildT3MCPTransport(m)
 			if !ok {
 				continue
 			}
@@ -719,7 +737,7 @@ func applyMCPLocksToSettings(settings map[string]ManagedPolicySetting, managedMC
 	}
 
 	for _, m := range sorted {
-		transport, ok := buildT3MCPTransport(m)
+		transport, ok := BuildT3MCPTransport(m)
 		if !ok {
 			continue
 		}
@@ -775,10 +793,6 @@ func BuildT3MCPTransport(m ManagedPolicyMCP) (map[string]any, bool) {
 	default:
 		return nil, false
 	}
-}
-
-func buildT3MCPTransport(m ManagedPolicyMCP) (map[string]any, bool) {
-	return BuildT3MCPTransport(m)
 }
 
 func buildT3MCPVariables(vars []ManagedPolicyMCPVar) []map[string]any {
@@ -960,17 +974,13 @@ func normalizeT3SettingValue(key string, val any) (any, bool) {
 	}
 }
 
-func t3SettingValueEqual(a, b any) bool {
-	return reflect.DeepEqual(a, b)
-}
-
 func equalT3ManagedSettings(a, b map[string]T3ManagedSettingRule) bool {
 	if len(a) != len(b) {
 		return false
 	}
 	for k, va := range a {
 		vb, ok := b[k]
-		if !ok || va.Locked != vb.Locked || !t3SettingValueEqual(va.Value, vb.Value) {
+		if !ok || va.Locked != vb.Locked || !reflect.DeepEqual(va.Value, vb.Value) {
 			return false
 		}
 	}

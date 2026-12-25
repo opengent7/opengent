@@ -163,12 +163,12 @@ func writeProcFull(t *testing.T, root string, pid, comm string, state byte, ppid
 	if err := os.MkdirAll(dir, 0o750); err != nil {
 		t.Fatal(err)
 	}
-	stat := pid + " (" + comm + ") " + string(state) + " " + itoa(ppid) + " " + itoa(pgrp) + " " + itoa(sid) + " " +
-		itoa(tty) + " " + itoa(tpgid) + " 4194304 0 0 0 0 " + strconv.FormatUint(cpuTicks, 10) + " 0"
+	stat := pid + " (" + comm + ") " + string(state) + " " + strconv.Itoa(ppid) + " " + strconv.Itoa(pgrp) + " " + strconv.Itoa(sid) + " " +
+		strconv.Itoa(tty) + " " + strconv.Itoa(tpgid) + " 4194304 0 0 0 0 " + strconv.FormatUint(cpuTicks, 10) + " 0"
 	if err := os.WriteFile(filepath.Join(dir, "stat"), []byte(stat), 0o600); err != nil {
 		t.Fatal(err)
 	}
-	status := "Name:\t" + comm + "\nUid:\t" + itoa(uid) + "\t" + itoa(uid) + "\t" + itoa(uid) + "\t" + itoa(uid) + "\n"
+	status := "Name:\t" + comm + "\nUid:\t" + strconv.Itoa(uid) + "\t" + strconv.Itoa(uid) + "\t" + strconv.Itoa(uid) + "\t" + strconv.Itoa(uid) + "\n"
 	if err := os.WriteFile(filepath.Join(dir, "status"), []byte(status), 0o600); err != nil {
 		t.Fatal(err)
 	}
@@ -178,8 +178,6 @@ func writeProcFull(t *testing.T, root string, pid, comm string, state byte, ppid
 		}
 	}
 }
-
-func itoa(i int) string { b, _ := json.Marshal(i); return string(b) }
 
 func TestTerminalForegroundProcesses(t *testing.T) {
 	root := t.TempDir()

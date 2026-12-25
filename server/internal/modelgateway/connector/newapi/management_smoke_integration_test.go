@@ -43,32 +43,8 @@ func TestRealNewAPIManagementSmoke(t *testing.T) {
 	admin.do(ctx, t, http.MethodPost, "/api/token/", map[string]any{"name": limited, "remain_quota": 5000, "expired_time": expires})
 	unlimited := "og-mgmt-unlimited-" + suffix
 	admin.do(ctx, t, http.MethodPost, "/api/token/", map[string]any{"name": unlimited, "unlimited_quota": true, "expired_time": -1})
-	var list struct {
-		Data struct {
-			Items []struct {
-				ID   int    `json:"id"`
-				Name string `json:"name"`
-			} `json:"items"`
-		} `json:"data"`
-	}
-	_ = json.Unmarshal(admin.do(ctx, t, http.MethodGet, "/api/token/?p=1&page_size=100", nil), &list)
-	reveal := func(name string) (int, string) {
-		for _, it := range list.Data.Items {
-			if it.Name == name {
-				var k struct {
-					Data struct {
-						Key string `json:"key"`
-					} `json:"data"`
-				}
-				_ = json.Unmarshal(admin.do(ctx, t, http.MethodPost, fmt.Sprintf("/api/token/%d/key", it.ID), nil), &k)
-				return it.ID, "sk-" + k.Data.Key
-			}
-		}
-		t.Fatalf("token %q not found", name)
-		return 0, ""
-	}
-	limitedID, limitedKey := reveal(limited)
-	_, unlimitedKey := reveal(unlimited)
+	limitedID, limitedKey := revealTokenByName(ctx, t, admin, limited)
+	_, unlimitedKey := revealTokenByName(ctx, t, admin, unlimited)
 
 	conn := newapi.New(connector.Options{})
 	target := func(key string) modelgateway.ManagementTarget {
@@ -119,29 +95,9 @@ func newAPISelfTierSmoke(ctx context.Context, t *testing.T, raw string, base *ur
 
 	tokenName := "og-self-" + suffix[len(suffix)-6:]
 	user.do(ctx, t, http.MethodPost, "/api/token/", map[string]any{"name": tokenName, "unlimited_quota": true, "expired_time": -1})
-	var list struct {
-		Data struct {
-			Items []struct {
-				ID   int    `json:"id"`
-				Name string `json:"name"`
-			} `json:"items"`
-		} `json:"data"`
-	}
-	_ = json.Unmarshal(user.do(ctx, t, http.MethodGet, "/api/token/?p=1&page_size=100", nil), &list)
-	var inference string
-	for _, it := range list.Data.Items {
-		if it.Name == tokenName {
-			var k struct {
-				Data struct {
-					Key string `json:"key"`
-				} `json:"data"`
-			}
-			_ = json.Unmarshal(user.do(ctx, t, http.MethodPost, fmt.Sprintf("/api/token/%d/key", it.ID), nil), &k)
-			inference = "sk-" + k.Data.Key
-		}
-	}
-	if inference == "sk-" || inference == "" {
-		t.Fatal("the user's inference token was not found")
+	_, inference := revealTokenByName(ctx, t, user, tokenName)
+	if inference == "sk-" {
+		t.Fatal("the user's inference token was empty")
 	}
 	conn := newapi.New(connector.Options{})
 	b := conntest.RequestBody(wire.Chat, false)
@@ -323,4 +279,30 @@ func newAPIDedicatedTierSmoke(ctx context.Context, t *testing.T, base *url.URL, 
 			t.Fatalf("%q reached the results: %s", leak, out)
 		}
 	}
+}
+
+func revealTokenByName(ctx context.Context, t *testing.T, c *newAPIConsole, name string) (int, string) {
+	t.Helper()
+	var list struct {
+		Data struct {
+			Items []struct {
+				ID   int    `json:"id"`
+				Name string `json:"name"`
+			} `json:"items"`
+		} `json:"data"`
+	}
+	_ = json.Unmarshal(c.do(ctx, t, http.MethodGet, "/api/token/?p=1&page_size=100", nil), &list)
+	for _, it := range list.Data.Items {
+		if it.Name == name {
+			var k struct {
+				Data struct {
+					Key string `json:"key"`
+				} `json:"data"`
+			}
+			_ = json.Unmarshal(c.do(ctx, t, http.MethodPost, fmt.Sprintf("/api/token/%d/key", it.ID), nil), &k)
+			return it.ID, "sk-" + k.Data.Key
+		}
+	}
+	t.Fatalf("token %q not found", name)
+	return 0, ""
 }

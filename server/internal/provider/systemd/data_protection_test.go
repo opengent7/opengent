@@ -8,6 +8,7 @@ import (
 	"net/netip"
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 	"time"
 
@@ -295,13 +296,16 @@ func TestInPlaceIdentityRepairKeepsUnitRunningAndDoesNotReplaceToken(t *testing.
 		if len(args) > 1 && args[1] == "--property=ActiveState,MainPID,InvocationID" {
 			calls++
 			if calls > 1 {
-				return []byte("ActiveState=active\\nMainPID=1234\\nInvocationID=replaced\\n"), nil
+				return []byte("ActiveState=active\nMainPID=1234\nInvocationID=replaced\n"), nil
 			}
 		}
 		return stable(ctx, name, args...)
 	}
-	if err := protectedEnsure(p, spec, 0, owner, false); err == nil || calls < 2 {
-		t.Fatal("repair did not reject the changed invocation")
+	if err := protectedEnsure(p, spec, 0, owner, false); err == nil || !strings.Contains(err.Error(), "SSH unit changed during identity delivery") || calls < 2 {
+		t.Fatalf("repair did not reject the changed invocation: err=%v calls=%d", err, calls)
+	}
+	if inv, err := p.runningInvocation(t.Context(), spec.InstanceID); err != nil || inv != (invocation{pid: "1234", id: "replaced"}) {
+		t.Fatalf("replaced invocation mock did not parse cleanly: inv=%+v err=%v", inv, err)
 	}
 	if _, err := os.Lstat(filepath.Join(identityDir, "bootstrap-token")); !errors.Is(err, os.ErrNotExist) {
 		t.Fatal("repair published a token to a replaced invocation")

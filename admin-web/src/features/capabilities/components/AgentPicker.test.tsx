@@ -178,7 +178,7 @@ describe("AgentPicker aligned with tenant provider policy", () => {
     expect(screen.queryByText("暂未同步")).not.toBeInTheDocument();
   });
 
-  it("badges unsupported agents (Codex, Pi) and displays subagent sync note in subagent mode", async () => {
+  it("badges unsupported agent (Pi) and displays subagent sync note in subagent mode", async () => {
     vi.spyOn(api.providers, "listTenant").mockResolvedValue({ items: TENANT_PROVIDERS });
 
     renderWithQueryClient(

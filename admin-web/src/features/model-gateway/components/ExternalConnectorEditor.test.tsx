@@ -7,37 +7,19 @@ import { afterEach, expect, it, vi } from "vite-plus/test";
 import { api } from "~/api/client";
 import type { GatewayProvider } from "~/features/model-gateway/api";
 import { ExternalConnectorEditor } from "~/features/model-gateway/components/ExternalConnectorEditor";
+import { makeGatewayProvider } from "~/features/model-gateway/components/providerTestFixtures";
 
 afterEach(() => vi.restoreAllMocks());
 
-const EXTERNAL: GatewayProvider = {
+const EXTERNAL = makeGatewayProvider({
   id: "mgw_ext",
   plugin_key: "cliproxyapi",
-  conversion: "opengent",
   provider_kind: "external_connector",
-  plugin_version: "",
   name: "CLIProxy 研发",
   upstream_provider: "",
-  upstream_base_url: "",
-  backend_version: "",
   inference_base_url: "https://cpa.example.com",
   inference_key_last4: "e-key",
-  management_base_url: "",
-  management_key_last4: "",
-  external_scope_ref: "",
-  management_scope: "none",
-  management_identity: "",
-  management_result: "",
-  status: "active",
-  allowed_project_ids: [],
-  model_sync: "off",
-  fetch_models: true,
-  auto_disable_missing: false,
-  disable_on_empty_list: false,
-  notify_email: false,
-  created_at: "2026-10-21T08:00:00Z",
-  updated_at: "2026-10-21T08:00:00Z",
-};
+});
 
 function setup(initial: GatewayProvider | null = null, allowDedicated: string[] = []) {
   vi.spyOn(api.projects, "list").mockResolvedValue({ items: [] });

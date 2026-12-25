@@ -101,10 +101,6 @@ func optInt4Positive(v *int32) pgtype.Int4 {
 	return pgtype.Int4{Int32: *v, Valid: true}
 }
 
-func validateBudgetUSD(field string, v *float64) error {
-	return validateBudgetUSDBounded(field, v, maxBudgetUSDDaily)
-}
-
 func validateBudgetUSDBounded(field string, v *float64, maxVal float64) error {
 	if v == nil || *v == 0 {
 		return nil

@@ -4,6 +4,7 @@ package store
 
 import (
 	"context"
+	"database/sql"
 	"errors"
 	"io"
 	"log/slog"
@@ -15,6 +16,8 @@ import (
 
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgtype"
+	"github.com/jackc/pgx/v5/stdlib"
+	"github.com/pressly/goose/v3"
 	"github.com/testcontainers/testcontainers-go"
 	"github.com/testcontainers/testcontainers-go/modules/postgres"
 	"github.com/testcontainers/testcontainers-go/wait"
@@ -35,18 +38,7 @@ func testPostgresImage() string {
 func startPostgres(t *testing.T) (*Store, string) {
 	t.Helper()
 	ctx := context.Background()
-	ctr, err := postgres.Run(ctx, testPostgresImage(),
-		postgres.WithDatabase("opengent"), postgres.WithUsername("opengent"), postgres.WithPassword("opengent"),
-		testcontainers.WithWaitStrategy(wait.ForLog("database system is ready to accept connections").
-			WithOccurrence(2).WithStartupTimeout(60*time.Second)))
-	if err != nil {
-		t.Fatalf("start postgres: %v", err)
-	}
-	t.Cleanup(func() { _ = testcontainers.TerminateContainer(ctr) })
-	url, err := ctr.ConnectionString(ctx, "sslmode=disable")
-	if err != nil {
-		t.Fatal(err)
-	}
+	url := startEmptyPostgres(t)
 	if err := Migrate(ctx, url, discard); err != nil {
 		t.Fatalf("migrate: %v", err)
 	}
@@ -323,15 +315,25 @@ func TestAuditLogsAreAppendOnly(t *testing.T) {
 	ctx := context.Background()
 	tenantA, _, _ := seed(t, s)
 	id := ids.New(ids.AuditLog)
-	if err := s.WithTx(ctx, func(*sqlc.Queries) error {
-		_, err := s.pool.Exec(ctx, `INSERT INTO audit_logs (id, tenant_id, actor_type, actor_id, action, resource_type, result)
+	if err := s.WithScopeTx(ctx, Scope{}, func(_ *sqlc.Queries, tx pgx.Tx) error {
+		_, err := tx.Exec(ctx, `INSERT INTO audit_logs (id, tenant_id, actor_type, actor_id, action, resource_type, result)
 			VALUES ($1, $2, 'system', 'system', 'test', 'tenant', 'success')`, id, tenantA)
 		return err
 	}); err != nil {
 		t.Fatalf("insert audit log without scope must succeed: %v", err)
 	}
 	for _, stmt := range []string{"UPDATE audit_logs SET action = 'x'", "DELETE FROM audit_logs"} {
-		err := s.WithPlatformScope(ctx, func(*sqlc.Queries) error { _, err := s.pool.Exec(ctx, stmt); return err })
+		err := s.WithScopeTx(ctx, Scope{Platform: true}, func(_ *sqlc.Queries, tx pgx.Tx) error {
+			var scope string
+			if err := tx.QueryRow(ctx, `SELECT current_setting('app.platform_scope', true)`).Scan(&scope); err != nil {
+				return err
+			}
+			if scope != "on" {
+				t.Fatalf("expected app.platform_scope=on inside platform tx, got %q", scope)
+			}
+			_, err := tx.Exec(ctx, stmt)
+			return err
+		})
 		if err == nil || !strings.Contains(err.Error(), "permission denied") {
 			t.Fatalf("%q must be denied, got %v", stmt, err)
 		}
@@ -443,6 +445,46 @@ func startEmptyPostgres(t *testing.T) string {
 		t.Fatal(err)
 	}
 	return url
+}
+
+func startMigratedPostgresAt(t *testing.T, version int64) (*Store, *sql.DB, *goose.Provider) {
+	t.Helper()
+	ctx := context.Background()
+	url := startEmptyPostgres(t)
+	cfg, err := pgx.ParseConfig(url)
+	if err != nil {
+		t.Fatal(err)
+	}
+	db := stdlib.OpenDB(*cfg)
+	t.Cleanup(func() { _ = db.Close() })
+	migrator, err := goose.NewProvider(goose.DialectPostgres, db, mustSub(migrations, "migrations"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := migrator.UpTo(ctx, version); err != nil {
+		t.Fatalf("up to %d: %v", version, err)
+	}
+	s, err := Open(ctx, url, 2, "opengent_app")
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(s.Close)
+	return s, db, migrator
+}
+
+func execPlatformScopedArgs(ctx context.Context, db *sql.DB, query string, args ...any) error {
+	tx, err := db.BeginTx(ctx, nil)
+	if err != nil {
+		return err
+	}
+	defer func() { _ = tx.Rollback() }()
+	if _, err := tx.ExecContext(ctx, `SELECT set_config('app.platform_scope', 'on', true)`); err != nil {
+		return err
+	}
+	if _, err := tx.ExecContext(ctx, query, args...); err != nil {
+		return err
+	}
+	return tx.Commit()
 }
 
 func TestConcurrentMigrationsFromSeveralReplicas(t *testing.T) {

@@ -1425,9 +1425,10 @@ func (p *Provider) ExternalUsage(ctx context.Context) (cpuMillis, memoryBytes in
 		if err != nil {
 			return 0, 0, fmt.Errorf("inspect container %s: %w", c.ID, err)
 		}
-		hc := insp.Container.HostConfig
-		cpuMillis += containerCPUMillis(hc)
-		memoryBytes += hc.Memory
+		if hc := insp.Container.HostConfig; hc != nil {
+			cpuMillis += containerCPUMillis(hc)
+			memoryBytes += hc.Memory
+		}
 	}
 	return cpuMillis, memoryBytes, nil
 }
@@ -1472,8 +1473,10 @@ func (p *Provider) RunningUsage(ctx context.Context) (cpuMillis, memoryBytes int
 		if err != nil {
 			return 0, 0, 0, fmt.Errorf("inspect container %s: %w", c.ID, err)
 		}
-		cpuMillis += insp.Container.HostConfig.NanoCPUs / 1_000_000
-		memoryBytes += insp.Container.HostConfig.Memory
+		if hc := insp.Container.HostConfig; hc != nil {
+			cpuMillis += hc.NanoCPUs / 1_000_000
+			memoryBytes += hc.Memory
+		}
 		running++
 	}
 	return cpuMillis, memoryBytes, running, nil

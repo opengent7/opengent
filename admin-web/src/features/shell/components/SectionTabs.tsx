@@ -7,7 +7,7 @@ import { useTranslation } from "react-i18next";
 import { can } from "~/features/access/permissions";
 import { useCurrentAccess, useCurrentTenant, useIsPlatformArea } from "~/features/shell/context";
 import {
-  isNavTabActive,
+  isNavActive,
   PLATFORM_NAV,
   sectionTabs,
   TENANT_NAV,
@@ -42,7 +42,7 @@ export function SectionTabs() {
   const platformTabs = platform ? sectionTabs(PLATFORM_NAV, {}, pathname) : [];
   const tabs = platform ? platformTabs : tenantTabs;
   const params = platform ? {} : { tenantSlug: access?.tenant.slug };
-  const activeKey = tabs.find((tab) => isNavTabActive(tab, params, pathname))?.key;
+  const activeKey = tabs.find((tab) => isNavActive(tab.to, params, pathname))?.key;
 
   const tenantPending = useTenantPendingCounts(
     !platform && tabs.some((tab) => tab.key === "customImages") ? access : null,
@@ -101,7 +101,7 @@ export function SectionTabs() {
         className="no-scrollbar flex w-full gap-1 overflow-x-auto border-b data-[fade=both]:mask-[linear-gradient(to_right,transparent,black_3rem,black_calc(100%-3rem),transparent)] data-[fade=end]:mask-[linear-gradient(to_right,black_calc(100%-3rem),transparent)] data-[fade=start]:mask-[linear-gradient(to_right,transparent,black_3rem)]"
       >
         {tabs.map((tab) => {
-          const active = isNavTabActive(tab, params, pathname);
+          const active = isNavActive(tab.to, params, pathname);
           const badgeCount = tabBadges[tab.key] ?? 0;
           const label = t(`nav:items.${tab.key}` as never);
           const linkClass = cn(

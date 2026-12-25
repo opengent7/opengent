@@ -77,10 +77,6 @@ type ScheduledWaker interface {
 
 func (s *IdleService) SetScheduledWaker(w ScheduledWaker) { s.waker = w }
 
-func busy(a runtimeagent.Activity, err error, policy domain.Lifecycle, now time.Time) (bool, string) {
-	return lifecycle.IdleHibernateBusy(a, err, policy, now)
-}
-
 func (s *IdleService) SweepIdle(ctx context.Context, now time.Time) error {
 	wakeErr := s.wakeScheduled(ctx, now)
 	arg := sqlc.ListIdleCandidatesParams{
@@ -160,7 +156,7 @@ func (s *IdleService) check(ctx context.Context, inst sqlc.AgentInstance, now ti
 		return nil
 	}
 	a, aerr := s.activity.Activity(ctx, inst)
-	if isBusy, reason := busy(a, aerr, policy, now); isBusy {
+	if isBusy, reason := lifecycle.IdleHibernateBusy(a, aerr, policy, now); isBusy {
 		s.logger.DebugContext(ctx, "instance idle by access but still active", "instance_id", inst.ID, "reason", reason)
 		return s.touchActivity(ctx, scope, inst.TenantID, inst.ID, now)
 	}
@@ -188,7 +184,7 @@ func (s *IdleService) check(ctx context.Context, inst sqlc.AgentInstance, now ti
 			s.logger.DebugContext(ctx, "idle hibernation deferred during conditional drain",
 				"instance_id", inst.ID, "reason", drainRes.Reason)
 			if drainRes.Activity.Known {
-				if isBusy, _ := busy(drainRes.Activity, nil, policy, now); isBusy {
+				if isBusy, _ := lifecycle.IdleHibernateBusy(drainRes.Activity, nil, policy, now); isBusy {
 					return s.touchActivity(ctx, scope, inst.TenantID, inst.ID, now)
 				}
 				if _, _, err := s.advanceIdleFromLastWork(ctx, scope, inst, drainRes.Activity.LastWorkEndedAt, expectedIdleSince, idleTimeout, now); err != nil {
@@ -200,7 +196,7 @@ func (s *IdleService) check(ctx context.Context, inst sqlc.AgentInstance, now ti
 		holder = drainRes.Holder
 		runOpID = drainRes.RunOpID
 		postAct = drainRes.Activity
-		if isBusy, reason := busy(postAct, nil, policy, now); isBusy {
+		if isBusy, reason := lifecycle.IdleHibernateBusy(postAct, nil, policy, now); isBusy {
 			s.logger.DebugContext(ctx, "instance became active after idle drain gate closed", "instance_id", inst.ID, "reason", reason)
 			_ = s.drainer.ReleaseIdleDrain(ctx, inst, holder, runOpID, "", nil)
 			return s.touchActivity(ctx, scope, inst.TenantID, inst.ID, now)

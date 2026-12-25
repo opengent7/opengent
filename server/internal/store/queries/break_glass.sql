@@ -72,14 +72,6 @@ WHERE (
 ORDER BY coalesce(g.revoke_next_attempt_at, g.updated_at) ASC, g.updated_at ASC
 LIMIT 100;
 
--- name: MarkBreakGlassSessionsRevoked :exec
-UPDATE break_glass_grants
-SET sessions_revoked = true,
-    revoke_next_attempt_at = NULL,
-    revoke_attempts = 0,
-    updated_at = now()
-WHERE tenant_id = $1 AND id = $2;
-
 -- name: MarkBreakGlassSessionsRevokedWithLegacyResweep :exec
 UPDATE break_glass_grants
 SET sessions_revoked = true,
@@ -112,9 +104,3 @@ WHERE m.tenant_id = $1 AND m.status = 'active' AND u.status = 'active' AND u.kin
 SELECT tenant_id, id FROM break_glass_grants
 WHERE status = 'active' AND id > sqlc.arg('after_id')
 ORDER BY id LIMIT sqlc.arg('max_rows');
-
--- name: ListUserActiveBreakGlassGrants :many
--- scope: platform 账户资格变更事务内复查该用户的授权。
-SELECT * FROM break_glass_grants
-WHERE requester_id = sqlc.arg('requester_id') AND status = 'active'
-ORDER BY tenant_id, id FOR UPDATE;

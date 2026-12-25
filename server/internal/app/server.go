@@ -22,7 +22,6 @@ import (
 	"github.com/jackc/pgx/v5"
 	"github.com/prometheus/client_golang/prometheus"
 	"github.com/prometheus/client_golang/prometheus/collectors"
-	"github.com/prometheus/client_golang/prometheus/promhttp"
 	"google.golang.org/grpc"
 	"google.golang.org/grpc/credentials"
 	"sigs.k8s.io/controller-runtime/pkg/client"
@@ -106,8 +105,7 @@ func RunServer(ctx context.Context, cfg *config.Server, logger *slog.Logger) err
 			"public_url", cfg.HTTP.PublicURL, "env_domain", cfg.HTTP.EnvDomain)
 	}
 	if cfg.Mode == config.ModeProduction && !cfg.Targets.BlockPrivateTargets {
-		logger.WarnContext(ctx, "targets.block_private_targets is false in production mode; self-hosted private-network compatibility only — enable targets.block_private_targets=true (and targets.allowed_private_targets if needed) for multi-tenant SaaS (SSRF-04/05)",
-			"require_distinct_env_domain", cfg.HTTP.RequireDistinctEnvDomain)
+		logger.WarnContext(ctx, "targets.block_private_targets is false in production mode; self-hosted private-network compatibility only — enable targets.block_private_targets=true (and targets.allowed_private_targets if needed) for multi-tenant SaaS (SSRF-04/05)")
 	}
 	defer built.Bus.Close()
 	defer func() { _ = built.Close() }()
@@ -243,52 +241,32 @@ func pruneEvents(ctx context.Context, db *store.Store, logger *slog.Logger) {
 	llmUsage := service.NewLLMUsageService(db, logger)
 	ticker := time.NewTicker(eventPruneInterval)
 	defer ticker.Stop()
+	tasks := []struct {
+		name string
+		run  func() (int64, error)
+	}{
+		{"request state", func() (int64, error) { return 0, service.PruneRequestState(ctx, db, clock.Real{}.Now()) }},
+		{"instance events", func() (int64, error) { return service.PruneEvents(ctx, db, clock.Real{}.Now()) }},
+		{"usage", func() (int64, error) { return service.PruneUsage(ctx, db, clock.Real{}.Now()) }},
+		{"model usage", func() (int64, error) { return llmUsage.PruneUsage(ctx, clock.Real{}.Now()) }},
+		{"expired eval trial payloads", func() (int64, error) { return eval.PruneExpiredPayloads(ctx, db, clock.Real{}.Now()) }},
+		{"egress blocks", func() (int64, error) { return service.PruneEgressBlocks(ctx, db, clock.Real{}.Now()) }},
+		{"mcp proxy requests", func() (int64, error) { return service.PruneMCPProxyRequests(ctx, db, clock.Real{}.Now()) }},
+		{"expired mcp oauth states", func() (int64, error) { return 0, service.PruneExpiredMCPOAuthStates(ctx, db) }},
+		{"alert deliveries", func() (int64, error) { return service.PruneAlertDeliveries(ctx, db, clock.Real{}.Now()) }},
+	}
 	for {
 		select {
 		case <-ctx.Done():
 			return
 		case <-ticker.C:
 			_, lockErr := db.TryWithAdvisoryLock(ctx, "opengent.bg.prune_events", func() error {
-				if err := service.PruneRequestState(ctx, db, clock.Real{}.Now()); err != nil {
-					logger.WarnContext(ctx, "prune request state", "error", err)
-				}
-				if n, err := service.PruneEvents(ctx, db, clock.Real{}.Now()); err != nil {
-					logger.WarnContext(ctx, "prune instance events", "error", err)
-				} else if n > 0 {
-					logger.DebugContext(ctx, "pruned instance events", "count", n)
-				}
-				if n, err := service.PruneUsage(ctx, db, clock.Real{}.Now()); err != nil {
-					logger.WarnContext(ctx, "prune usage", "error", err)
-				} else if n > 0 {
-					logger.DebugContext(ctx, "pruned usage", "count", n)
-				}
-				if n, err := llmUsage.PruneUsage(ctx, clock.Real{}.Now()); err != nil {
-					logger.WarnContext(ctx, "prune model usage", "error", err)
-				} else if n > 0 {
-					logger.DebugContext(ctx, "pruned model usage", "count", n)
-				}
-				if n, err := eval.PruneExpiredPayloads(ctx, db, clock.Real{}.Now()); err != nil {
-					logger.WarnContext(ctx, "prune expired eval trial payloads", "error", err)
-				} else if n > 0 {
-					logger.DebugContext(ctx, "pruned expired eval trial payloads", "count", n)
-				}
-				if n, err := service.PruneEgressBlocks(ctx, db, clock.Real{}.Now()); err != nil {
-					logger.WarnContext(ctx, "prune egress blocks", "error", err)
-				} else if n > 0 {
-					logger.DebugContext(ctx, "pruned egress blocks", "count", n)
-				}
-				if n, err := service.PruneMCPProxyRequests(ctx, db, clock.Real{}.Now()); err != nil {
-					logger.WarnContext(ctx, "prune mcp proxy requests", "error", err)
-				} else if n > 0 {
-					logger.DebugContext(ctx, "pruned mcp proxy requests", "count", n)
-				}
-				if err := service.PruneExpiredMCPOAuthStates(ctx, db); err != nil {
-					logger.WarnContext(ctx, "prune expired mcp oauth states", "error", err)
-				}
-				if n, err := service.PruneAlertDeliveries(ctx, db, clock.Real{}.Now()); err != nil {
-					logger.WarnContext(ctx, "prune alert deliveries", "error", err)
-				} else if n > 0 {
-					logger.DebugContext(ctx, "pruned alert deliveries", "count", n)
+				for _, task := range tasks {
+					if n, err := task.run(); err != nil {
+						logger.WarnContext(ctx, "prune "+task.name, "error", err)
+					} else if n > 0 {
+						logger.DebugContext(ctx, "pruned "+task.name, "count", n)
+					}
 				}
 				return nil
 			})
@@ -1518,24 +1496,5 @@ func serveLifecycleMetrics(m *lifecycle.StartupMetrics, addr string, logger *slo
 		return nil, fmt.Errorf("register lifecycle startup metrics: %w", err)
 	}
 	reg.MustRegister(collectors.NewGoCollector(), collectors.NewProcessCollector(collectors.ProcessCollectorOpts{}))
-	lis, err := net.Listen("tcp", addr)
-	if err != nil {
-		return nil, fmt.Errorf("listen %s: %w", addr, err)
-	}
-	mux := http.NewServeMux()
-	mux.Handle("GET /metrics", promhttp.HandlerFor(reg, promhttp.HandlerOpts{}))
-	srv := &http.Server{Handler: mux, ReadHeaderTimeout: 10 * time.Second, IdleTimeout: 60 * time.Second}
-	go func() {
-		logger.Info("lifecycle metrics listening", "addr", lis.Addr().String())
-		if err := srv.Serve(lis); err != nil && !errors.Is(err, http.ErrServerClosed) {
-			logger.Warn("lifecycle metrics listener stopped", "error", err)
-		}
-	}()
-	return func() {
-		ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
-		defer cancel()
-		if err := appshutdown.ShutdownHTTP(ctx, srv); err != nil {
-			logger.Warn("lifecycle metrics http shutdown incomplete", "error", err)
-		}
-	}, nil
+	return appshutdown.ServeMetrics(reg, addr, "lifecycle metrics", logger)
 }

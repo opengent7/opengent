@@ -53,25 +53,13 @@ const PUBLIC_OPERATIONS = compileOperationMatchers(publicOperations);
 const IDEMPOTENT_WRITES = compileOperationMatchers(idempotentWrites);
 const REFRESH_COOKIE_OPERATIONS = compileOperationMatchers(refreshCookieOperations);
 
-function isPublicOperation(req: Request): boolean {
-  const path = apiPathOf(req.url);
-  if (!path) return false;
-  const method = req.method.toUpperCase();
-  return PUBLIC_OPERATIONS.some((o) => o.method === method && o.pattern.test(path));
-}
+type OperationMatcher = { method: string; pattern: RegExp };
 
-function supportsIdempotency(req: Request): boolean {
+function matchesOperation(req: Request, matchers: readonly OperationMatcher[]): boolean {
   const path = apiPathOf(req.url);
   if (!path) return false;
   const method = req.method.toUpperCase();
-  return IDEMPOTENT_WRITES.some((w) => w.method === method && w.pattern.test(path));
-}
-
-function isRefreshCookieOperation(req: Request): boolean {
-  const path = apiPathOf(req.url);
-  if (!path) return false;
-  const method = req.method.toUpperCase();
-  return REFRESH_COOKIE_OPERATIONS.some((o) => o.method === method && o.pattern.test(path));
+  return matchers.some((o) => o.method === method && o.pattern.test(path));
 }
 
 function env(name: string): string | undefined {
@@ -79,7 +67,7 @@ function env(name: string): string | undefined {
   return p?.env?.[name] || undefined;
 }
 
-const sleep = (ms: number, signal?: AbortSignal | null) =>
+export const sleep = (ms: number, signal?: AbortSignal | null) =>
   new Promise<void>((resolve, reject) => {
     if (signal?.aborted) return reject(signal.reason);
     const onAbort = () => {
@@ -111,6 +99,17 @@ export function jwtIdentity(token: string | undefined): JwtIdentity {
   } catch {
     return {};
   }
+}
+
+function jwtIdentityMatches(
+  expectedSub: string | undefined,
+  expectedSid: string | undefined,
+  candidate: string | JwtIdentity | undefined,
+): boolean {
+  const next = typeof candidate === "object" ? candidate : jwtIdentity(candidate);
+  if (expectedSub !== undefined && next.sub !== expectedSub) return false;
+  if (expectedSid !== undefined && next.sid !== expectedSid) return false;
+  return true;
 }
 
 export class Session {
@@ -289,7 +288,7 @@ export class Session {
     const isRefreshOp = method === "POST" && apiPath === operations.auth.refreshToken.path;
     const isLogoutOp = method === "POST" && apiPath === operations.auth.logout.path;
     const isVerifySignupOp = method === "POST" && apiPath === operations.auth.verifySignup.path;
-    if (isRefreshCookieOperation(request) && !holdsCookieLock) {
+    if (matchesOperation(request, REFRESH_COOKIE_OPERATIONS) && !holdsCookieLock) {
       let outbound = request;
       if (isLogoutOp) {
         const logoutAccessToken = this._accessToken;
@@ -332,10 +331,10 @@ export class Session {
 
   private async sendDirect(request: Request): Promise<Response> {
     const pinnedTenant: string | null = request.headers.get(TENANT_HEADER) ?? this.tenant() ?? null;
-    const idempotentSupported = supportsIdempotency(request);
+    const idempotentSupported = matchesOperation(request, IDEMPOTENT_WRITES);
     const method = request.method.toUpperCase();
     const apiPath = apiPathOf(request.url);
-    const isRefreshCookieOp = isRefreshCookieOperation(request);
+    const isRefreshCookieOp = matchesOperation(request, REFRESH_COOKIE_OPERATIONS);
     const isRefreshOp = method === "POST" && apiPath === operations.auth.refreshToken.path;
     const isVerifySignupOp = method === "POST" && apiPath === operations.auth.verifySignup.path;
     const hasAuth = Boolean(
@@ -346,7 +345,8 @@ export class Session {
     const original = hasAuth ? this.withIdempotencyKey(request, idempotentSupported) : request;
     const hasExplicitAuth = request.headers.has("Authorization");
     const used = this.accessToken;
-    const canRetryAuth = !isPublicOperation(original) && !hasExplicitAuth && this.canRefresh(used);
+    const canRetryAuth =
+      !matchesOperation(original, PUBLIC_OPERATIONS) && !hasExplicitAuth && this.canRefresh(used);
     const spare = canRetryAuth ? original.clone() : undefined;
     const sendEpoch = this.tokenEpoch;
     const res = await this.withRetry(
@@ -456,12 +456,7 @@ export class Session {
     nextToken: string | undefined,
   ): boolean {
     const prev = jwtIdentity(previousToken);
-    const expectedSub = prev.sub ?? this._subject;
-    const expectedSid = prev.sid ?? this._sid;
-    const next = jwtIdentity(nextToken);
-    if (expectedSub !== undefined && next.sub !== expectedSub) return false;
-    if (expectedSid !== undefined && next.sid !== expectedSid) return false;
-    return true;
+    return jwtIdentityMatches(prev.sub ?? this._subject, prev.sid ?? this._sid, nextToken);
   }
 
   private clearAndNotifySessionChanged(): void {
@@ -482,14 +477,8 @@ export class Session {
     const usedId = jwtIdentity(used);
     const expectedSub = usedId.sub ?? this._subject;
     const expectedSid = usedId.sid ?? this._sid;
-    const matchesExpected = (candidate: string | undefined): boolean => {
-      const next = jwtIdentity(candidate);
-      if (expectedSub !== undefined && next.sub !== expectedSub) return false;
-      if (expectedSid !== undefined && next.sid !== expectedSid) return false;
-      return true;
-    };
     if (this._accessToken && this._accessToken !== used) {
-      if (!matchesExpected(this._accessToken)) {
+      if (!jwtIdentityMatches(expectedSub, expectedSid, this._accessToken)) {
         this.clearAndNotifySessionChanged();
         return Promise.resolve(false);
       }
@@ -501,7 +490,7 @@ export class Session {
         runWithLock(async () => {
           if (this.tokenEpoch !== reqEpoch) return false;
           if (this._accessToken && this._accessToken !== used) {
-            if (!matchesExpected(this._accessToken)) {
+            if (!jwtIdentityMatches(expectedSub, expectedSid, this._accessToken)) {
               this.clearAndNotifySessionChanged();
               return false;
             }
@@ -554,10 +543,7 @@ export class Session {
             const t = (await res.json()) as { access_token: string; refresh_token?: string };
             if (this.tokenEpoch !== reqEpoch) return false;
             const nextId = jwtIdentity(t.access_token);
-            if (
-              (expectedSub !== undefined && nextId.sub !== expectedSub) ||
-              (expectedSid !== undefined && nextId.sid !== expectedSid)
-            ) {
+            if (!jwtIdentityMatches(expectedSub, expectedSid, nextId)) {
               this.clearAndNotifySessionChanged();
               return false;
             }

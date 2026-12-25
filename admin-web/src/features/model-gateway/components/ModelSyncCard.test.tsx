@@ -5,42 +5,20 @@ import { afterEach, expect, it, vi } from "vite-plus/test";
 
 import { api } from "~/api/client";
 import { toast } from "~/components/ui/toast";
-import type { CatalogEntry, GatewayProvider, ModelSync } from "~/features/model-gateway/api";
+import type { CatalogEntry, ModelSync } from "~/features/model-gateway/api";
 import { CatalogTable } from "~/features/model-gateway/components/CatalogTable";
 import { ModelSyncCard } from "~/features/model-gateway/components/ModelSyncCard";
+import { makeGatewayProvider } from "~/features/model-gateway/components/providerTestFixtures";
 
 afterEach(() => vi.restoreAllMocks());
 
-const PROVIDER: GatewayProvider = {
-  id: "mgw_native",
-  plugin_key: "opengent",
-  conversion: "opengent",
-  provider_kind: "native",
-  plugin_version: "",
+const PROVIDER = makeGatewayProvider({
   name: "Anthropic 自有",
-  upstream_provider: "anthropic",
-  upstream_base_url: "",
-  backend_version: "",
-  inference_base_url: "",
-  inference_key_last4: "",
-  management_base_url: "",
-  management_key_last4: "",
-  external_scope_ref: "",
-  management_scope: "none",
-  management_identity: "",
-  management_result: "",
-  status: "active",
-  allowed_project_ids: [],
   model_sync: "on",
-  fetch_models: true,
   auto_disable_missing: true,
-  disable_on_empty_list: false,
-  notify_email: false,
   last_synced_at: "2026-10-23T08:00:00Z",
   last_sync_result: "ok",
-  created_at: "2026-10-21T08:00:00Z",
-  updated_at: "2026-10-21T08:00:00Z",
-};
+});
 
 const STATE: ModelSync = {
   model_sync: "on",

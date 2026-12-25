@@ -103,17 +103,12 @@ describe("capabilities limits property tests (F10)", () => {
 
   it("rejects every case-insensitive duplicate name in both env and header rows", () => {
     forAll(
-      arb.tuple(
-        arb.constantFrom("env" as const, "header" as const),
-        arb.integer(1, 10),
-        arb.integer(0, 0x7fffffff),
-      ),
-      ([kind, _unused, mask]) => {
+      arb.tuple(arb.constantFrom("env" as const, "header" as const), arb.integer(0, 0x7fffffff)),
+      ([kind, mask]) => {
         const baseArb = uniqueRowsArb(kind, 1, kind === "env" ? 20 : 12);
         forAll(
           arb.tuple(baseArb, arb.integer(0, 19)),
           ([rows, pickIdx]) => {
-            if (rows.length === 0) return;
             const target = rows[pickIdx % rows.length]!;
             const dupName = kind === "header" ? flipCase(target.name, mask) : target.name;
             const dupRow: ValueRef = { name: dupName, value: "dup" };

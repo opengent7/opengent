@@ -54,11 +54,12 @@ type AgentCardProps = {
   error: unknown;
   closeGuardRef: RefObject<SheetCloseGuard | null>;
 };
-type TenantAgentControlsProps = {
+type AgentVersionControlsProps = {
   tenant: string;
   agent: Agent;
   setting: TenantAgent;
   versions?: Version[];
+  showChannel?: boolean;
 };
 
 const FOLLOW_STABLE = " stable";
@@ -255,21 +256,13 @@ function AgentCard({
         {settingPending ? (
           <Skeleton className="h-8 w-64" />
         ) : setting ? (
-          acp ? (
-            <TenantAgentControls
-              tenant={tenant}
-              agent={agent}
-              setting={setting}
-              versions={versions}
-            />
-          ) : (
-            <BuiltinAgentControls
-              tenant={tenant}
-              agent={agent}
-              setting={setting}
-              versions={versions}
-            />
-          )
+          <AgentVersionControls
+            tenant={tenant}
+            agent={agent}
+            setting={setting}
+            versions={versions}
+            showChannel={!acp}
+          />
         ) : null}
       </div>
       {setting ? (
@@ -521,7 +514,13 @@ function TenantVersionPolicyPanel({
   );
 }
 
-function TenantAgentControls({ tenant, agent, setting, versions }: TenantAgentControlsProps) {
+function AgentVersionControls({
+  tenant,
+  agent,
+  setting,
+  versions,
+  showChannel = false,
+}: AgentVersionControlsProps) {
   const { t } = useTranslation(["agents", "common"]);
   const update = useApiMutation({
     mutationFn: (body: components["schemas"]["UpdateTenantAgentRequest"]) =>
@@ -538,7 +537,10 @@ function TenantAgentControls({ tenant, agent, setting, versions }: TenantAgentCo
     success: t("tenant.saved"),
   });
   const options = [
-    { value: FOLLOW_STABLE, label: t("tenant.followStable") },
+    {
+      value: FOLLOW_STABLE,
+      label: showChannel ? t("tenant.followChannel") : t("tenant.followStable"),
+    },
     ...pinnableVersions(versions).map((v) => ({
       value: v.version,
       label: v.channel ? `${v.version} (${t(`channels.${v.channel}`)})` : v.version,
@@ -547,7 +549,7 @@ function TenantAgentControls({ tenant, agent, setting, versions }: TenantAgentCo
   if (setting.pinned_version && !options.some((o) => o.value === setting.pinned_version)) {
     options.push({ value: setting.pinned_version, label: setting.pinned_version });
   }
-  return (
+  const versionSelect = (
     <OptionSelect
       label={t("tenant.version")}
       className="w-48"
@@ -561,41 +563,13 @@ function TenantAgentControls({ tenant, agent, setting, versions }: TenantAgentCo
       }
     />
   );
-}
-
-function BuiltinAgentControls({ tenant, agent, setting, versions }: TenantAgentControlsProps) {
-  const { t } = useTranslation(["agents", "common"]);
-  const update = useApiMutation({
-    mutationFn: (body: components["schemas"]["UpdateTenantAgentRequest"]) =>
-      api.agents.updateTenant({
-        headers: { "X-OpenGent-Tenant": tenant },
-        path: { agent: agent.key },
-        body,
-      }),
-    invalidate: [
-      tenantAgentKeys.all(tenant),
-      tenantProviderKeys.all(tenant),
-      instanceKeys.all(tenant),
-    ],
-    success: t("tenant.saved"),
-  });
-  const channel = setting.channel ?? "stable";
-  const options = [
-    { value: FOLLOW_STABLE, label: t("tenant.followChannel") },
-    ...pinnableVersions(versions).map((v) => ({
-      value: v.version,
-      label: v.channel ? `${v.version} (${t(`channels.${v.channel}`)})` : v.version,
-    })),
-  ];
-  if (setting.pinned_version && !options.some((o) => o.value === setting.pinned_version)) {
-    options.push({ value: setting.pinned_version, label: setting.pinned_version });
-  }
+  if (!showChannel) return versionSelect;
   return (
     <div className="flex items-center gap-2">
       <OptionSelect
         label={t("tenant.channel")}
         className="w-36"
-        value={channel}
+        value={setting.channel ?? "stable"}
         options={[
           { value: "stable", label: t("channels.stable") },
           { value: "beta", label: t("channels.beta") },
@@ -603,18 +577,7 @@ function BuiltinAgentControls({ tenant, agent, setting, versions }: TenantAgentC
         disabled={update.isPending}
         onChange={(v) => update.mutate({ channel: v === "beta" ? "beta" : "stable" })}
       />
-      <OptionSelect
-        label={t("tenant.version")}
-        className="w-48"
-        value={setting.pinned_version ?? FOLLOW_STABLE}
-        options={options}
-        disabled={update.isPending}
-        onChange={(v) =>
-          update.mutate(
-            v === FOLLOW_STABLE ? { pinned_version: "" } : { pinned_version: v, version_range: "" },
-          )
-        }
-      />
+      {versionSelect}
     </div>
   );
 }

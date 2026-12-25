@@ -1,9 +1,7 @@
 package e2b
 
 import (
-	"bytes"
 	"context"
-	"encoding/binary"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -22,297 +20,8 @@ import (
 	"github.com/opengent7/opengent/server/internal/provider"
 	"github.com/opengent7/opengent/server/internal/provider/sandbox"
 	"github.com/opengent7/opengent/server/internal/provider/sandbox/e2bwire"
+	"github.com/opengent7/opengent/server/internal/provider/sandbox/e2bwire/e2bwiretest"
 )
-
-type fakeE2B struct {
-	mu           sync.Mutex
-	templates    map[string]*fakeTemplate
-	sandboxes    map[string]*fakeSandbox
-	created      []map[string]any
-	starts       []fakeStart
-	renewed      []string
-	seq          int
-	buildPolls   int
-	buildFails   bool
-	exitCode     int
-	networks     []fakeNetwork
-	networkFails bool
-	events       []string
-	now          func() time.Time
-	buildStarts  []map[string]any
-	deleted      []string
-	lists        int
-	hiddenLists  int
-}
-
-func (f *fakeE2B) clock() time.Time {
-	if f.now != nil {
-		return f.now()
-	}
-	return time.Now().UTC()
-}
-
-type fakeNetwork struct {
-	sandbox string
-	body    map[string]any
-}
-
-type fakeTemplate struct {
-	id, build, status string
-	polls             int
-	created           time.Time
-}
-
-type fakeSandbox struct {
-	metadata                      map[string]any
-	id, instance, state, template string
-	started                       time.Time
-}
-
-type fakeStart struct {
-	sandbox, token, auth string
-	script               string
-	args                 []string
-	env                  map[string]string
-}
-
-func newFake() *fakeE2B {
-	return &fakeE2B{templates: map[string]*fakeTemplate{}, sandboxes: map[string]*fakeSandbox{}, buildPolls: 2}
-}
-
-func (f *fakeE2B) ServeHTTP(w http.ResponseWriter, r *http.Request) {
-	f.mu.Lock()
-	defer f.mu.Unlock()
-	if r.URL.Path == "/process.Process/Start" {
-		f.serveStart(w, r)
-		return
-	}
-	if r.Header.Get(e2bwire.APIKeyHeader) != "key" {
-		w.WriteHeader(http.StatusUnauthorized)
-		_, _ = w.Write([]byte(`{"code":401,"message":"Invalid API key"}`))
-		return
-	}
-	var body map[string]any
-	if r.Body != nil {
-		_ = json.NewDecoder(r.Body).Decode(&body)
-	}
-	p := r.URL.Path
-	parts := strings.Split(strings.Trim(p, "/"), "/")
-	writeJSON := func(code int, v any) {
-		w.Header().Set("Content-Type", "application/json")
-		w.WriteHeader(code)
-		_ = json.NewEncoder(w).Encode(v)
-	}
-	notFound := func() { writeJSON(http.StatusNotFound, map[string]any{"code": 404, "message": "not found"}) }
-	session := func(s *fakeSandbox) map[string]any {
-		return map[string]any{"sandboxID": s.id, "templateID": s.template, "clientID": "c", "envdVersion": "0.5.0", "envdAccessToken": "tok-" + s.id}
-	}
-	switch {
-	case p == "/v2/sandboxes" && r.Method == http.MethodGet:
-		f.lists++
-		want := strings.TrimPrefix(r.URL.Query().Get("metadata"), e2bwire.MetaInstance+"=")
-		var states []string
-		for _, v := range r.URL.Query()["state"] {
-			states = append(states, strings.Split(v, ",")...)
-		}
-		if len(r.URL.Query()["state"]) > 1 {
-			writeJSON(http.StatusBadRequest, map[string]any{"code": 400, "message": "parameter 'state' is not exploded, but is specified multiple times"})
-			return
-		}
-		items := []any{}
-		for _, s := range f.sandboxes {
-			if f.hiddenLists > 0 && want != "" && s.instance == want {
-				f.hiddenLists--
-				continue
-			}
-			if (want == "" || s.instance == want) && (len(states) == 0 || contains(states, s.state)) {
-				items = append(items, map[string]any{"metadata": s.metadata, "sandboxID": s.id, "state": s.state, "startedAt": s.started.Format(time.RFC3339Nano), "templateID": s.template})
-			}
-		}
-		writeJSON(http.StatusOK, items)
-	case p == "/sandboxes" && r.Method == http.MethodPost:
-		tpl := body["templateID"].(string)
-		if t := f.byID(tpl); t == nil || t.status != "ready" {
-			writeJSON(http.StatusBadRequest, map[string]any{"code": 400, "message": "template not ready"})
-			return
-		}
-		f.created = append(f.created, body)
-		f.seq++
-		s := &fakeSandbox{metadata: body["metadata"].(map[string]any), id: fmt.Sprintf("sb%d", f.seq), instance: body["metadata"].(map[string]any)[e2bwire.MetaInstance].(string), state: "running", started: f.clock(), template: tpl}
-		f.sandboxes[s.id] = s
-		writeJSON(http.StatusCreated, session(s))
-	case len(parts) == 3 && parts[0] == "sandboxes" && r.Method == http.MethodPost:
-		s, ok := f.sandboxes[parts[1]]
-		if !ok {
-			notFound()
-			return
-		}
-		switch parts[2] {
-		case "connect":
-			code := http.StatusOK
-			if s.state == "paused" {
-				s.state, code, s.started = "running", http.StatusCreated, f.clock()
-			}
-			writeJSON(code, session(s))
-		case "pause":
-			if s.state == "paused" {
-				writeJSON(http.StatusConflict, map[string]any{"code": 409, "message": "already paused"})
-				return
-			}
-			s.state = "paused"
-			w.WriteHeader(http.StatusNoContent)
-		case "timeout":
-			f.renewed = append(f.renewed, s.id)
-			w.WriteHeader(http.StatusNoContent)
-		default:
-			notFound()
-		}
-	case len(parts) == 3 && parts[0] == "sandboxes" && parts[2] == "network" && r.Method == http.MethodPut:
-		if _, ok := f.sandboxes[parts[1]]; !ok {
-			notFound()
-			return
-		}
-		if f.networkFails {
-			writeJSON(http.StatusInternalServerError, map[string]any{"code": 500, "message": "network update failed"})
-			return
-		}
-		f.networks = append(f.networks, fakeNetwork{sandbox: parts[1], body: body})
-		f.events = append(f.events, "network:"+parts[1])
-		w.WriteHeader(http.StatusNoContent)
-	case len(parts) == 2 && parts[0] == "sandboxes" && r.Method == http.MethodGet:
-		s, ok := f.sandboxes[parts[1]]
-		if !ok {
-			notFound()
-			return
-		}
-		writeJSON(http.StatusOK, map[string]any{"sandboxID": s.id, "state": s.state, "metadata": s.metadata})
-	case len(parts) == 2 && parts[0] == "sandboxes" && r.Method == http.MethodDelete:
-		if _, ok := f.sandboxes[parts[1]]; !ok {
-			notFound()
-			return
-		}
-		delete(f.sandboxes, parts[1])
-		w.WriteHeader(http.StatusNoContent)
-	case len(parts) == 3 && parts[0] == "templates" && parts[1] == "aliases":
-		t, ok := f.templates[parts[2]]
-		if !ok {
-			notFound()
-			return
-		}
-		writeJSON(http.StatusOK, map[string]any{"templateID": t.id, "public": false})
-	case p == "/v3/templates" && r.Method == http.MethodPost:
-		name := body["name"].(string)
-		f.seq++
-		t := &fakeTemplate{id: fmt.Sprintf("tpl%d", f.seq), build: fmt.Sprintf("b%d", f.seq), status: "waiting", created: time.Now()}
-		f.templates[name] = t
-		writeJSON(http.StatusAccepted, map[string]any{"templateID": t.id, "buildID": t.build, "public": false, "names": []string{name}, "tags": []string{}, "aliases": []string{}})
-	case len(parts) == 5 && parts[0] == "v2" && parts[1] == "templates" && parts[3] == "builds" && r.Method == http.MethodPost:
-		t := f.byID(parts[2])
-		if t == nil || t.build != parts[4] || body["fromImage"] == "" {
-			notFound()
-			return
-		}
-		f.buildStarts = append(f.buildStarts, body)
-		t.status = "building"
-		w.WriteHeader(http.StatusAccepted)
-	case len(parts) == 5 && parts[0] == "templates" && parts[2] == "builds" && parts[4] == "status":
-		t := f.byID(parts[1])
-		if t == nil {
-			notFound()
-			return
-		}
-		t.polls++
-		if t.status == "building" && t.polls >= f.buildPolls {
-			t.status = "ready"
-			if f.buildFails {
-				t.status = "error"
-			}
-		}
-		res := map[string]any{"templateID": t.id, "buildID": t.build, "status": t.status, "logs": []string{}, "logEntries": []any{}}
-		if t.status == "error" {
-			res["reason"] = map[string]any{"message": "image pull failed"}
-		}
-		writeJSON(http.StatusOK, res)
-	case len(parts) == 2 && parts[0] == "templates" && r.Method == http.MethodDelete:
-		for name, t := range f.templates {
-			if t.id == parts[1] {
-				delete(f.templates, name)
-				f.deleted = append(f.deleted, t.id)
-				w.WriteHeader(http.StatusNoContent)
-				return
-			}
-		}
-		notFound()
-	case len(parts) == 2 && parts[0] == "templates" && r.Method == http.MethodGet:
-		t := f.byID(parts[1])
-		if t == nil {
-			notFound()
-			return
-		}
-		writeJSON(http.StatusOK, map[string]any{"templateID": t.id, "builds": []any{
-			map[string]any{"buildID": t.build, "status": t.status, "createdAt": t.created.Format(time.RFC3339Nano)},
-		}})
-	default:
-		notFound()
-	}
-}
-
-func (f *fakeE2B) byID(id string) *fakeTemplate {
-	for _, t := range f.templates {
-		if t.id == id {
-			return t
-		}
-	}
-	return nil
-}
-
-func (f *fakeE2B) serveStart(w http.ResponseWriter, r *http.Request) {
-	raw, _ := io.ReadAll(r.Body)
-	if len(raw) < 5 || r.Header.Get("Content-Type") != "application/connect+json" {
-		w.WriteHeader(http.StatusBadRequest)
-		return
-	}
-	var req struct {
-		Process struct {
-			Cmd  string            `json:"cmd"`
-			Args []string          `json:"args"`
-			Envs map[string]string `json:"envs"`
-		} `json:"process"`
-	}
-	_ = json.Unmarshal(raw[5:], &req)
-	id := r.Header.Get("E2b-Sandbox-Id")
-	if s, ok := f.sandboxes[id]; !ok || s.state != "running" || r.Header.Get("X-Access-Token") != "tok-"+id {
-		w.WriteHeader(http.StatusUnauthorized)
-		return
-	}
-	f.events = append(f.events, "start:"+id)
-	f.starts = append(f.starts, fakeStart{
-		sandbox: id, token: r.Header.Get("X-Access-Token"), auth: r.Header.Get("Authorization"),
-		script: strings.Join(req.Process.Args, " "), args: req.Process.Args, env: req.Process.Envs,
-	})
-	w.Header().Set("Content-Type", "application/connect+json")
-	w.WriteHeader(http.StatusOK)
-	frame := func(flags byte, v any) {
-		b, _ := json.Marshal(v)
-		var buf bytes.Buffer
-		buf.WriteByte(flags)
-		_ = binary.Write(&buf, binary.BigEndian, uint32(len(b))) //nolint:gosec // 测试消息很小
-		buf.Write(b)
-		_, _ = w.Write(buf.Bytes())
-	}
-	frame(0, map[string]any{"event": map[string]any{"start": map[string]any{"pid": 7}}})
-	frame(0, map[string]any{"event": map[string]any{"end": map[string]any{"exitCode": f.exitCode, "exited": true, "status": fmt.Sprintf("exit status %d", f.exitCode)}}})
-	frame(2, map[string]any{})
-}
-
-func contains(list []string, v string) bool {
-	for _, s := range list {
-		if s == v {
-			return true
-		}
-	}
-	return false
-}
 
 type recorder struct {
 	mu   sync.Mutex
@@ -326,9 +35,9 @@ func (r *recorder) RecordSandboxTemplate(_ context.Context, _ sandbox.Target, tp
 	return nil
 }
 
-func setup(t *testing.T) (*fakeE2B, *Driver, sandbox.Target, *recorder) {
+func setup(t *testing.T) (*e2bwiretest.Server, *Driver, sandbox.Target, *recorder) {
 	t.Helper()
-	f := newFake()
+	f := e2bwiretest.New(e2bwiretest.DialectE2B)
 	srv := httptest.NewServer(f)
 	t.Cleanup(srv.Close)
 	rec := &recorder{}
@@ -355,10 +64,10 @@ func TestEnsureBuildsTemplateCreatesSandboxAndStartsInit(t *testing.T) {
 	name, cpus, mem := TemplateName("registry.example.com/opengent/runtime:1.2.3", provider.Resources{CPUMillis: 1500, MemoryBytes: 2 << 30})
 	assert.Equal(t, int64(2), cpus)
 	assert.Equal(t, int64(2048), mem)
-	require.Contains(t, f.templates, name)
-	require.Len(t, f.created, 1)
-	c := f.created[0]
-	assert.Equal(t, f.templates[name].id, c["templateID"])
+	require.Contains(t, f.Templates, name)
+	require.Len(t, f.Created, 1)
+	c := f.Created[0]
+	assert.Equal(t, f.Templates[name].ID, c["templateID"])
 	assert.Equal(t, true, c["autoPause"])
 	assert.EqualValues(t, 1800, c["timeout"])
 	assert.Equal(t, map[string]any{"denyOut": []any{"0.0.0.0/0"}, "allowOut": []any{"127.0.0.1", "10.0.0.5"}}, c["network"],
@@ -366,24 +75,24 @@ func TestEnsureBuildsTemplateCreatesSandboxAndStartsInit(t *testing.T) {
 	assert.Equal(t, "ins_a", c["metadata"].(map[string]any)[e2bwire.MetaInstance])
 	assert.NotContains(t, c, "envVars", "bootstrap variables go to og-init only")
 
-	require.Len(t, f.starts, 1)
-	s := f.starts[0]
-	assert.Equal(t, "Basic cm9vdDo=", s.auth, "og-init starts as root")
-	assert.Equal(t, "tok-sb2", s.token)
-	assert.Empty(t, s.env[sandbox.TokenEnv], "bootstrap token must stay out of the long-running envd process")
-	assert.Equal(t, "file", s.env["OPENGENT_TUNNEL_TOKEN_DELIVERY"])
-	assert.Contains(t, s.script, "og-init")
-	assert.Equal(t, []string{"-c", e2bwire.BaseStartScript, "og-start", "127.0.0.1 localhost"}, s.args, "the platform host name is pinned in /etc/hosts")
-	assert.Equal(t, "b", s.env["OPENGENT_BOOTSTRAP"])
+	require.Len(t, f.Starts, 1)
+	s := f.Starts[0]
+	assert.Equal(t, "Basic cm9vdDo=", s.Auth, "og-init starts as root")
+	assert.Equal(t, "tok-sb2", s.Token)
+	assert.Empty(t, s.Env[sandbox.TokenEnv], "bootstrap token must stay out of the long-running envd process")
+	assert.Equal(t, "file", s.Env["OPENGENT_TUNNEL_TOKEN_DELIVERY"])
+	assert.Contains(t, s.Script, "og-init")
+	assert.Equal(t, []string{"-c", e2bwire.BaseStartScript, "og-start", "127.0.0.1 localhost"}, s.Args, "the platform host name is pinned in /etc/hosts")
+	assert.Equal(t, "b", s.Env["OPENGENT_BOOTSTRAP"])
 
 	require.NotEmpty(t, rec.recs)
 	assert.Equal(t, "building", rec.recs[0].Status)
 	assert.Equal(t, "ready", rec.recs[len(rec.recs)-1].Status)
 
-	builds := len(f.templates)
+	builds := len(f.Templates)
 	require.NoError(t, d.Ensure(ctx, tgt, ensureReq("ins_b")))
-	assert.Len(t, f.templates, builds)
-	assert.Len(t, f.created, 2)
+	assert.Len(t, f.Templates, builds)
+	assert.Len(t, f.Created, 2)
 }
 
 func TestEnsureIsIdempotentAndResumesPaused(t *testing.T) {
@@ -391,18 +100,18 @@ func TestEnsureIsIdempotentAndResumesPaused(t *testing.T) {
 	ctx := context.Background()
 	require.NoError(t, d.Ensure(ctx, tgt, ensureReq("ins_a")))
 	require.NoError(t, d.Ensure(ctx, tgt, ensureReq("ins_a")))
-	assert.Len(t, f.created, 1, "a running sandbox is kept")
-	assert.Len(t, f.starts, 2, "og-init is ensured again (the script skips a running one)")
+	assert.Len(t, f.Created, 1, "a running sandbox is kept")
+	assert.Len(t, f.Starts, 2, "og-init is ensured again (the script skips a running one)")
 
 	require.NoError(t, d.Stop(ctx, tgt, provider.StopRequest{Instance: provider.Instance{ID: "ins_a"}}))
 	require.NoError(t, d.Stop(ctx, tgt, provider.StopRequest{Instance: provider.Instance{ID: "ins_a"}}), "stopping a paused sandbox is a no-op")
-	for _, s := range f.sandboxes {
-		assert.Equal(t, "paused", s.state)
+	for _, s := range f.Sandboxes {
+		assert.Equal(t, "paused", s.State)
 	}
 	require.NoError(t, d.Ensure(ctx, tgt, ensureReq("ins_a")))
-	assert.Len(t, f.created, 1)
-	for _, s := range f.sandboxes {
-		assert.Equal(t, "running", s.state)
+	assert.Len(t, f.Created, 1)
+	for _, s := range f.Sandboxes {
+		assert.Equal(t, "running", s.State)
 	}
 }
 
@@ -413,17 +122,17 @@ func TestRenewOnlyRunning(t *testing.T) {
 	require.NoError(t, d.Renew(ctx, tgt, inst), "no sandbox: nothing to renew")
 	require.NoError(t, d.Ensure(ctx, tgt, ensureReq("ins_a")))
 	require.NoError(t, d.Renew(ctx, tgt, inst))
-	assert.Len(t, f.renewed, 1)
+	assert.Len(t, f.Renewed, 1)
 	require.NoError(t, d.Stop(ctx, tgt, provider.StopRequest{Instance: inst}))
 	require.ErrorIs(t, d.Renew(ctx, tgt, inst), sandbox.ErrSandboxPaused)
-	assert.Len(t, f.renewed, 1, "a paused sandbox is not renewed")
+	assert.Len(t, f.Renewed, 1, "a paused sandbox is not renewed")
 }
 
 func TestSessionDeadline(t *testing.T) {
 	f, d, tgt, _ := setup(t)
 	ctx := context.Background()
 	now := time.Date(2026, 10, 24, 8, 0, 0, 0, time.UTC)
-	f.now = func() time.Time { return now }
+	f.Now = func() time.Time { return now }
 	inst := provider.Instance{ID: "ins_a"}
 	tgt.Hosting = provider.HostingSaaS
 	_, ok, err := d.SessionDeadline(ctx, tgt, inst)
@@ -452,7 +161,7 @@ func TestSessionDeadline(t *testing.T) {
 	require.NoError(t, err)
 	require.True(t, ok)
 	assert.Equal(t, now.Add(24*time.Hour), deadline, "resuming starts a new session")
-	assert.Len(t, f.created, 1, "reading the deadline never creates or resumes a sandbox")
+	assert.Len(t, f.Created, 1, "reading the deadline never creates or resumes a sandbox")
 
 	tgt.Options = map[string]string{OptionSessionCap: "1h"}
 	deadline, ok, err = d.SessionDeadline(ctx, tgt, inst)
@@ -461,15 +170,15 @@ func TestSessionDeadline(t *testing.T) {
 	assert.Equal(t, now.Add(time.Hour), deadline, "the target's session_cap overrides the deployment default")
 	tgt.Options = nil
 	tgt.Hosting = provider.HostingSelfHosted
-	f.mu.Lock()
-	lists := f.lists
-	f.mu.Unlock()
+	f.Mu.Lock()
+	lists := f.Lists
+	f.Mu.Unlock()
 	_, ok, err = d.SessionDeadline(ctx, tgt, inst)
 	require.NoError(t, err)
 	assert.False(t, ok, "self-hosted E2B has no session cap by default")
-	f.mu.Lock()
-	assert.Equal(t, lists, f.lists, "an uncapped target is not read from the platform")
-	f.mu.Unlock()
+	f.Mu.Lock()
+	assert.Equal(t, lists, f.Lists, "an uncapped target is not read from the platform")
+	f.Mu.Unlock()
 	tgt.Options = map[string]string{OptionSessionCap: "6h"}
 	deadline, ok, err = d.SessionDeadline(ctx, tgt, inst)
 	require.NoError(t, err)
@@ -507,26 +216,26 @@ func TestDelete(t *testing.T) {
 	ctx := context.Background()
 	require.NoError(t, d.Ensure(ctx, tgt, ensureReq("ins_a")))
 	require.NoError(t, d.Delete(ctx, tgt, provider.DeleteRequest{Instance: provider.Instance{ID: "ins_a"}}))
-	assert.Empty(t, f.sandboxes)
+	assert.Empty(t, f.Sandboxes)
 	require.NoError(t, d.Delete(ctx, tgt, provider.DeleteRequest{Instance: provider.Instance{ID: "ins_a"}}))
 }
 
 func TestTemplateBuildFailure(t *testing.T) {
 	f, d, tgt, rec := setup(t)
-	f.buildFails = true
+	f.BuildFails = true
 	err := d.Ensure(context.Background(), tgt, ensureReq("ins_a"))
 	require.ErrorContains(t, err, "image pull failed")
-	assert.Empty(t, f.created)
+	assert.Empty(t, f.Created)
 	assert.Equal(t, "failed", rec.recs[len(rec.recs)-1].Status)
 
-	f.buildFails = false
+	f.BuildFails = false
 	require.NoError(t, d.Ensure(context.Background(), tgt, ensureReq("ins_a")))
-	assert.Len(t, f.created, 1)
+	assert.Len(t, f.Created, 1)
 }
 
 func TestStartInitFailure(t *testing.T) {
 	f, d, tgt, _ := setup(t)
-	f.exitCode = 1
+	f.ExitCode = 1
 	require.ErrorContains(t, d.Ensure(context.Background(), tgt, ensureReq("ins_a")), "exit status 1")
 }
 
@@ -596,11 +305,11 @@ func TestEnsureAllowsInjectedPlatformAddrs(t *testing.T) {
 	req := ensureReq("ins_relay")
 	req.Env[sandbox.EnrollEnv], req.Env[sandbox.HubEnv], req.Env[sandbox.CredentialEnv] = "203.0.113.7:8443", "203.0.113.7:8444", "203.0.113.7:8446"
 	require.NoError(t, d.Ensure(ctx, tgt, req))
-	require.Len(t, f.created, 1)
-	assert.Equal(t, map[string]any{"denyOut": []any{"0.0.0.0/0"}, "allowOut": []any{"203.0.113.7"}}, f.created[0]["network"],
+	require.Len(t, f.Created, 1)
+	assert.Equal(t, map[string]any{"denyOut": []any{"0.0.0.0/0"}, "allowOut": []any{"203.0.113.7"}}, f.Created[0]["network"],
 		"only the relay addresses are allowed")
 	require.NoError(t, d.Ensure(ctx, tgt, req))
-	assert.Len(t, f.created, 1, "resuming keeps the sandbox and its egress rules")
+	assert.Len(t, f.Created, 1, "resuming keeps the sandbox and its egress rules")
 }
 
 func fakeResolve(_ context.Context, host string) ([]netip.Addr, error) {
@@ -664,7 +373,7 @@ func TestEnsureFailsWithoutPlatformAddress(t *testing.T) {
 	req := ensureReq("ins_nodns")
 	req.Env[sandbox.EnrollEnv], req.Env[sandbox.HubEnv] = "missing.example.com:8443", "missing.example.com:8444"
 	require.ErrorContains(t, d.Ensure(context.Background(), tgt, req), "has no IPv4 address")
-	assert.Empty(t, f.created)
+	assert.Empty(t, f.Created)
 }
 
 func TestResumeKeepsPinsBestEffort(t *testing.T) {
@@ -673,8 +382,8 @@ func TestResumeKeepsPinsBestEffort(t *testing.T) {
 	require.NoError(t, d.Ensure(ctx, tgt, ensureReq("ins_a")))
 	d.Resolve = func(context.Context, string) ([]netip.Addr, error) { return nil, fmt.Errorf("resolver down") }
 	require.NoError(t, d.Ensure(ctx, tgt, ensureReq("ins_a")))
-	require.Len(t, f.starts, 2)
-	assert.Equal(t, []string{"-c", e2bwire.BaseStartScript, "og-start"}, f.starts[1].args)
+	require.Len(t, f.Starts, 2)
+	assert.Equal(t, []string{"-c", e2bwire.BaseStartScript, "og-start"}, f.Starts[1].Args)
 }
 
 func TestEgressSpecGuaranteesRedLine(t *testing.T) {
@@ -696,13 +405,13 @@ func TestEnsureCreatesWithPlatformPolicy(t *testing.T) {
 	req := ensureReq("ins_p")
 	req.Egress = platformPolicy()
 	require.NoError(t, d.Ensure(context.Background(), tgt, req))
-	require.Len(t, f.created, 1)
-	net := f.created[0]["network"].(map[string]any)
+	require.Len(t, f.Created, 1)
+	net := f.Created[0]["network"].(map[string]any)
 	assert.Equal(t, []any{"0.0.0.0/0"}, net["denyOut"])
 	assert.Equal(t, []any{"203.0.113.7", "203.0.113.8", "198.51.100.4", "*.github.com", "registry.npmjs.org"}, net["allowOut"])
-	assert.Empty(t, f.networks, "a new sandbox gets the policy at creation")
-	require.Len(t, f.starts, 1)
-	assert.Equal(t, []string{"-c", e2bwire.BaseStartScript, "og-start", "203.0.113.7 relay.example.com"}, f.starts[0].args)
+	assert.Empty(t, f.Networks, "a new sandbox gets the policy at creation")
+	require.Len(t, f.Starts, 1)
+	assert.Equal(t, []string{"-c", e2bwire.BaseStartScript, "og-start", "203.0.113.7 relay.example.com"}, f.Starts[0].Args)
 }
 
 func TestResumeAppliesPolicyBeforeInit(t *testing.T) {
@@ -710,26 +419,26 @@ func TestResumeAppliesPolicyBeforeInit(t *testing.T) {
 	ctx := context.Background()
 	require.NoError(t, d.Ensure(ctx, tgt, ensureReq("ins_r")))
 	require.NoError(t, d.Stop(ctx, tgt, provider.StopRequest{Instance: provider.Instance{ID: "ins_r"}}))
-	f.events = nil
+	f.Events = nil
 	req := ensureReq("ins_r")
 	req.Egress = platformPolicy()
 	require.NoError(t, d.Ensure(ctx, tgt, req))
-	require.Len(t, f.networks, 1)
-	sid := f.starts[0].sandbox
-	assert.Equal(t, []string{"network:" + sid, "start:" + sid}, f.events)
-	assert.Equal(t, []any{"203.0.113.7", "203.0.113.8", "198.51.100.4", "*.github.com", "registry.npmjs.org"}, f.networks[0].body["allowOut"])
-	assert.NotContains(t, f.networks[0].body, "dnsServers")
+	require.Len(t, f.Networks, 1)
+	sid := f.Starts[0].Sandbox
+	assert.Equal(t, []string{"network:" + sid, "start:" + sid}, f.Events)
+	assert.Equal(t, []any{"203.0.113.7", "203.0.113.8", "198.51.100.4", "*.github.com", "registry.npmjs.org"}, f.Networks[0].Body["allowOut"])
+	assert.NotContains(t, f.Networks[0].Body, "dnsServers")
 
 	require.NoError(t, d.Stop(ctx, tgt, provider.StopRequest{Instance: provider.Instance{ID: "ins_r"}}))
-	f.networkFails = true
-	starts := len(f.starts)
+	f.NetworkFails = true
+	starts := len(f.Starts)
 	require.ErrorContains(t, d.Ensure(ctx, tgt, req), "update the network")
-	assert.Len(t, f.starts, starts, "og-init must not start with a stale policy")
+	assert.Len(t, f.Starts, starts, "og-init must not start with a stale policy")
 
-	f.networkFails = false
-	f.networks = nil
+	f.NetworkFails = false
+	f.Networks = nil
 	require.NoError(t, d.Ensure(ctx, tgt, ensureReq("ins_r")))
-	assert.Empty(t, f.networks)
+	assert.Empty(t, f.Networks)
 }
 
 func TestApplyEgress(t *testing.T) {
@@ -739,19 +448,19 @@ func TestApplyEgress(t *testing.T) {
 	require.ErrorIs(t, d.ApplyEgress(ctx, tgt, inst, *platformPolicy()), sandbox.ErrNoRunningSandbox)
 	require.NoError(t, d.Ensure(ctx, tgt, ensureReq("ins_s")))
 	require.NoError(t, d.ApplyEgress(ctx, tgt, inst, *platformPolicy()))
-	require.Len(t, f.networks, 1)
-	assert.Equal(t, f.starts[0].sandbox, f.networks[0].sandbox)
-	assert.Equal(t, []any{"0.0.0.0/0"}, f.networks[0].body["denyOut"])
+	require.Len(t, f.Networks, 1)
+	assert.Equal(t, f.Starts[0].Sandbox, f.Networks[0].Sandbox)
+	assert.Equal(t, []any{"0.0.0.0/0"}, f.Networks[0].Body["denyOut"])
 
 	minimal := provider.NativeEgress{Platform: []string{"198.51.100.4:8446"}, Minimal: true}
 	require.NoError(t, d.ApplyEgress(ctx, tgt, inst, minimal))
-	assert.Equal(t, []any{"198.51.100.4"}, f.networks[1].body["allowOut"])
+	assert.Equal(t, []any{"198.51.100.4"}, f.Networks[1].Body["allowOut"])
 
 	bad := provider.NativeEgress{Platform: []string{"missing.example.com:8443"}}
 	require.ErrorContains(t, d.ApplyEgress(ctx, tgt, inst, bad), "has no IPv4 address")
-	assert.Len(t, f.networks, 2)
+	assert.Len(t, f.Networks, 2)
 
-	f.networkFails = true
+	f.NetworkFails = true
 	require.Error(t, d.ApplyEgress(ctx, tgt, inst, *platformPolicy()))
 
 	require.NoError(t, d.Stop(ctx, tgt, provider.StopRequest{Instance: inst}))
@@ -760,7 +469,7 @@ func TestApplyEgress(t *testing.T) {
 
 func TestIsStoppedTransientEmptyListingIsUnknown(t *testing.T) {
 	ctx := context.Background()
-	f := newFake()
+	f := e2bwiretest.New(e2bwiretest.DialectE2B)
 	srv := httptest.NewServer(f)
 	defer srv.Close()
 
@@ -769,16 +478,16 @@ func TestIsStoppedTransientEmptyListingIsUnknown(t *testing.T) {
 	inst := provider.Instance{ID: "ins_transient", TenantID: "tnt_1", TargetID: "tgt_1"}
 
 	require.NoError(t, d.Ensure(ctx, tgt, ensureReq(inst.ID)))
-	require.Len(t, f.sandboxes, 1)
+	require.Len(t, f.Sandboxes, 1)
 
 	stopped, known, err := d.IsStopped(ctx, tgt, inst)
 	require.NoError(t, err)
 	assert.False(t, stopped)
 	assert.True(t, known)
 
-	f.mu.Lock()
-	f.hiddenLists = 3
-	f.mu.Unlock()
+	f.Mu.Lock()
+	f.HiddenLists = 3
+	f.Mu.Unlock()
 	for i := range 3 {
 		stopped, known, err = d.IsStopped(ctx, tgt, inst)
 		require.NoError(t, err)
@@ -791,97 +500,97 @@ func TestIsStoppedTransientEmptyListingIsUnknown(t *testing.T) {
 	require.NoError(t, err)
 	assert.True(t, stopped)
 	assert.True(t, known)
-	assert.Len(t, f.sandboxes, 1, "must not duplicate sandbox")
+	assert.Len(t, f.Sandboxes, 1, "must not duplicate sandbox")
 
 	resumeReq := ensureReq(inst.ID)
 	resumeReq.AllowCreateData = false
 	require.NoError(t, d.Ensure(ctx, tgt, resumeReq))
-	require.Len(t, f.sandboxes, 1)
+	require.Len(t, f.Sandboxes, 1)
 
-	f.mu.Lock()
-	f.hiddenLists = 2
-	f.mu.Unlock()
+	f.Mu.Lock()
+	f.HiddenLists = 2
+	f.Mu.Unlock()
 	require.NoError(t, d.Stop(ctx, tgt, provider.StopRequest{Instance: inst}))
-	for _, s := range f.sandboxes {
-		assert.Equal(t, "paused", s.state, "Stop must wait out transient empty listings and actually pause the sandbox")
+	for _, s := range f.Sandboxes {
+		assert.Equal(t, "paused", s.State, "Stop must wait out transient empty listings and actually pause the sandbox")
 	}
 
-	f.mu.Lock()
-	f.hiddenLists = 1
-	f.mu.Unlock()
+	f.Mu.Lock()
+	f.HiddenLists = 1
+	f.Mu.Unlock()
 	err = d.Ensure(ctx, tgt, resumeReq)
 	require.ErrorIs(t, err, ErrSandboxMissing)
-	assert.Len(t, f.sandboxes, 1, "Ensure with AllowCreateData=false must never create a duplicate sandbox")
+	assert.Len(t, f.Sandboxes, 1, "Ensure with AllowCreateData=false must never create a duplicate sandbox")
 
 	require.NoError(t, d.Ensure(ctx, tgt, resumeReq))
-	assert.Len(t, f.sandboxes, 1)
+	assert.Len(t, f.Sandboxes, 1)
 
 	require.NoError(t, d.Stop(ctx, tgt, provider.StopRequest{AttemptID: "op_dedup.1", Instance: inst}))
-	for _, s := range f.sandboxes {
-		assert.Equal(t, "paused", s.state)
+	for _, s := range f.Sandboxes {
+		assert.Equal(t, "paused", s.State)
 	}
 	require.NoError(t, d.Ensure(ctx, tgt, resumeReq))
-	for _, s := range f.sandboxes {
-		assert.Equal(t, "running", s.state)
+	for _, s := range f.Sandboxes {
+		assert.Equal(t, "running", s.State)
 	}
 	require.NoError(t, d.Stop(ctx, tgt, provider.StopRequest{AttemptID: "op_dedup.1", Instance: inst}))
-	for _, s := range f.sandboxes {
-		assert.Equal(t, "running", s.state, "delayed duplicate Stop with same AttemptID must NOT pause resumed sandbox")
+	for _, s := range f.Sandboxes {
+		assert.Equal(t, "running", s.State, "delayed duplicate Stop with same AttemptID must NOT pause resumed sandbox")
 	}
 
-	f.mu.Lock()
-	f.hiddenLists = 4
-	f.mu.Unlock()
+	f.Mu.Lock()
+	f.HiddenLists = 4
+	f.Mu.Unlock()
 	require.NoError(t, d.Stop(ctx, tgt, provider.StopRequest{AttemptID: "op_hidden4.1", Instance: inst}))
-	for _, s := range f.sandboxes {
-		assert.Equal(t, "paused", s.state, "Stop must wait out 4 empty listings and actually pause the running sandbox")
+	for _, s := range f.Sandboxes {
+		assert.Equal(t, "paused", s.State, "Stop must wait out 4 empty listings and actually pause the running sandbox")
 	}
 	require.NoError(t, d.Ensure(ctx, tgt, resumeReq))
-	f.mu.Lock()
-	f.hiddenLists = e2bwire.MissingPolls + 5
-	f.mu.Unlock()
+	f.Mu.Lock()
+	f.HiddenLists = e2bwire.MissingPolls + 5
+	f.Mu.Unlock()
 	err = d.Stop(ctx, tgt, provider.StopRequest{AttemptID: "op_hidden_many.1", Instance: inst})
 	require.ErrorIs(t, err, ErrSandboxMissing, "persistent empty listing with AllowAbsent=false must NOT return false nil success")
 	require.ErrorIs(t, err, provider.ErrStopNotDispatched, "pre-pause missing sandbox error must carry ErrStopNotDispatched (v29 P2)")
-	f.mu.Lock()
-	f.hiddenLists = 0
-	f.mu.Unlock()
-	for _, s := range f.sandboxes {
-		assert.Equal(t, "running", s.state)
+	f.Mu.Lock()
+	f.HiddenLists = 0
+	f.Mu.Unlock()
+	for _, s := range f.Sandboxes {
+		assert.Equal(t, "running", s.State)
 	}
 
-	f.mu.Lock()
-	f.hiddenLists = e2bwire.MissingPolls + 5
-	f.mu.Unlock()
+	f.Mu.Lock()
+	f.HiddenLists = e2bwire.MissingPolls + 5
+	f.Mu.Unlock()
 	cctx, ccancel := context.WithTimeout(ctx, 2*d.wire().Interval())
 	err = d.Stop(cctx, tgt, provider.StopRequest{AttemptID: "op_hidden_cancel.1", Instance: inst})
 	ccancel()
 	require.ErrorIs(t, err, provider.ErrStopNotDispatched, "ctx cancellation during pre-pause re-poll must carry ErrStopNotDispatched")
 	require.ErrorIs(t, err, context.DeadlineExceeded)
-	f.mu.Lock()
-	f.hiddenLists = 0
-	f.mu.Unlock()
+	f.Mu.Lock()
+	f.HiddenLists = 0
+	f.Mu.Unlock()
 
-	f.mu.Lock()
+	f.Mu.Lock()
 	now := time.Date(2026, 12, 6, 12, 0, 0, 0, time.UTC)
-	f.now = func() time.Time { return now }
-	for _, s := range f.sandboxes {
-		s.started = now
+	f.Now = func() time.Time { return now }
+	for _, s := range f.Sandboxes {
+		s.Started = now
 	}
-	f.mu.Unlock()
+	f.Mu.Unlock()
 	runBeforeStop, ok, err := d.CurrentRunID(ctx, tgt, inst)
 	require.NoError(t, err)
 	require.True(t, ok)
 	require.NoError(t, d.Stop(ctx, tgt, provider.StopRequest{AttemptID: "op_cross.1", Instance: inst, ExpectedRunID: runBeforeStop}))
-	f.mu.Lock()
+	f.Mu.Lock()
 	now = now.Add(5 * time.Second)
-	f.mu.Unlock()
+	f.Mu.Unlock()
 	require.NoError(t, d.Ensure(ctx, tgt, resumeReq))
 	drvB := &Driver{HTTP: d.HTTP, PollInterval: d.PollInterval, Resolve: d.Resolve}
 	err = drvB.Stop(ctx, tgt, provider.StopRequest{AttemptID: "op_cross.1", Instance: inst, ExpectedRunID: runBeforeStop})
 	require.ErrorIs(t, err, provider.ErrStaleStop, "second driver carrying prior ExpectedRunID must reject late Stop")
-	for _, s := range f.sandboxes {
-		assert.Equal(t, "running", s.state, "resumed sandbox must remain running after stale second-driver Stop")
+	for _, s := range f.Sandboxes {
+		assert.Equal(t, "running", s.State, "resumed sandbox must remain running after stale second-driver Stop")
 	}
 	err = drvB.Stop(ctx, tgt, provider.StopRequest{
 		AttemptID: "op_cross_fence.1",
@@ -889,39 +598,39 @@ func TestIsStoppedTransientEmptyListingIsUnknown(t *testing.T) {
 		AllowStop: func(context.Context) (bool, error) { return false, nil },
 	})
 	require.ErrorIs(t, err, provider.ErrStaleStop)
-	for _, s := range f.sandboxes {
-		assert.Equal(t, "running", s.state, "AllowStop=false must prevent pausing resumed sandbox")
+	for _, s := range f.Sandboxes {
+		assert.Equal(t, "running", s.State, "AllowStop=false must prevent pausing resumed sandbox")
 	}
 
-	f.mu.Lock()
+	f.Mu.Lock()
 	tOld := now.Add(10 * time.Second)
-	for _, s := range f.sandboxes {
-		s.started = tOld
-		s.state = "paused"
+	for _, s := range f.Sandboxes {
+		s.Started = tOld
+		s.State = "paused"
 	}
-	f.mu.Unlock()
+	f.Mu.Unlock()
 	err = d.wire().WaitStateSince(ctx, tgt, inst.ID, "paused", 0, now)
 	require.ErrorIs(t, err, ErrPauseSupersededRun, "pausing a newer run generation must return ErrPauseSupersededRun")
 	require.False(t, errors.Is(err, provider.ErrStaleStop), "post-pause supersession must NOT return pre-mutation ErrStaleStop")
 	require.False(t, errors.Is(err, provider.ErrStopNotDispatched), "post-pause supersession must NOT return ErrStopNotDispatched")
 
-	f.mu.Lock()
-	for _, s := range f.sandboxes {
-		s.started = tOld
-		s.state = "running"
+	f.Mu.Lock()
+	for _, s := range f.Sandboxes {
+		s.Started = tOld
+		s.State = "running"
 	}
-	f.mu.Unlock()
+	f.Mu.Unlock()
 	err = d.wire().WaitStateSince(ctx, tgt, inst.ID, "paused", 0, now)
 	require.ErrorIs(t, err, ErrPauseSupersededRun, "running newer generation must NOT be reported as nil Stop success")
 	require.False(t, errors.Is(err, provider.ErrStaleStop))
 	require.False(t, errors.Is(err, provider.ErrStopNotDispatched))
 
-	f.mu.Lock()
-	for _, s := range f.sandboxes {
-		s.started = time.Time{}
-		s.state = "running"
+	f.Mu.Lock()
+	for _, s := range f.Sandboxes {
+		s.Started = time.Time{}
+		s.State = "running"
 	}
-	f.mu.Unlock()
+	f.Mu.Unlock()
 	drvMissing := &Driver{HTTP: d.HTTP, PollInterval: d.PollInterval, Resolve: d.Resolve}
 	err = drvMissing.Stop(ctx, tgt, provider.StopRequest{
 		AttemptID:     "op_missing_started.1",
@@ -929,11 +638,11 @@ func TestIsStoppedTransientEmptyListingIsUnknown(t *testing.T) {
 		ExpectedRunID: runBeforeStop,
 	})
 	require.ErrorIs(t, err, provider.ErrStopNotDispatched, "missing startedAt must refuse pause with ErrStopNotDispatched")
-	f.mu.Lock()
-	for _, s := range f.sandboxes {
-		assert.Equal(t, "running", s.state, "missing startedAt must not pause sandbox")
+	f.Mu.Lock()
+	for _, s := range f.Sandboxes {
+		assert.Equal(t, "running", s.State, "missing startedAt must not pause sandbox")
 	}
-	f.mu.Unlock()
+	f.Mu.Unlock()
 }
 
 func TestE2BEphemeralDescriptorAndUnfencedStop(t *testing.T) {
@@ -947,19 +656,19 @@ func TestE2BEphemeralDescriptorAndUnfencedStop(t *testing.T) {
 	req.Instance.DataClass = "ephemeral"
 	req.Env[sandbox.TokenEnv] = "ogi_e2b_tok"
 	require.NoError(t, d.Ensure(ctx, tgt, req))
-	require.Len(t, f.created, 1)
-	assert.Equal(t, false, f.created[0]["autoPause"])
-	rawCreate, _ := json.Marshal(f.created[0])
+	require.Len(t, f.Created, 1)
+	assert.Equal(t, false, f.Created[0]["autoPause"])
+	rawCreate, _ := json.Marshal(f.Created[0])
 	assert.NotContains(t, string(rawCreate), "ogi_e2b_tok")
-	assert.Empty(t, f.starts[0].env[sandbox.TokenEnv])
+	assert.Empty(t, f.Starts[0].Env[sandbox.TokenEnv])
 	require.NoError(t, d.DeliverToken(ctx, tgt, req.Instance, "ogi_e2b_tok"))
 
-	absent, err := d.VerifyEphemeralAbsent(ctx, tgt, req.Instance, f.starts[0].sandbox)
+	absent, err := d.VerifyEphemeralAbsent(ctx, tgt, req.Instance, f.Starts[0].Sandbox)
 	require.NoError(t, err)
 	assert.False(t, absent)
 
 	require.NoError(t, d.Delete(ctx, tgt, provider.DeleteRequest{Instance: req.Instance}))
-	absent, err = d.VerifyEphemeralAbsent(ctx, tgt, req.Instance, f.starts[0].sandbox)
+	absent, err = d.VerifyEphemeralAbsent(ctx, tgt, req.Instance, f.Starts[0].Sandbox)
 	require.NoError(t, err)
 	assert.True(t, absent)
 }

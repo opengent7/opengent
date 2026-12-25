@@ -1,14 +1,7 @@
 import type { components } from "@opengent/sdk";
 import { useQuery } from "@tanstack/react-query";
 import type { ColumnDef } from "@tanstack/react-table";
-import {
-  NetworkIcon,
-  PlusIcon,
-  RotateCcwIcon,
-  SearchIcon,
-  TriangleAlertIcon,
-  XIcon,
-} from "~/components/icons";
+import { NetworkIcon, PlusIcon, RotateCcwIcon, TriangleAlertIcon } from "~/components/icons";
 import { useState } from "react";
 import { useTranslation } from "react-i18next";
 
@@ -16,14 +9,9 @@ import { api } from "~/api/client";
 import { ConfirmDialog } from "~/components/ConfirmDialog";
 import { DataTable } from "~/components/DataTable";
 import { FilterSelect } from "~/components/FilterSelect";
+import { SearchInput } from "~/components/SearchInput";
 import { Badge } from "~/components/ui/badge";
 import { Button } from "~/components/ui/button";
-import {
-  InputGroup,
-  InputGroupAddon,
-  InputGroupButton,
-  InputGroupInput,
-} from "~/components/ui/input-group";
 import { configKeys, egressRulesQuery } from "~/features/config/api";
 import { EgressRuleDialog } from "~/features/config/components/EgressRuleDialog";
 import { tenantProjectsQuery } from "~/features/tenants/api";
@@ -182,27 +170,12 @@ export function EgressRulesTable({ tenant, projectId }: EgressRulesTableProps) {
               <PlusIcon data-icon="inline-start" />
               {t("config:egress.addRule")}
             </Button>
-            <InputGroup className="w-56">
-              <InputGroupInput
-                aria-label={t("config:egress.searchRules")}
-                placeholder={t("config:egress.searchRules")}
-                value={searchText}
-                onChange={(e) => setSearchText(e.target.value)}
-              />
-              <InputGroupAddon>
-                <SearchIcon />
-              </InputGroupAddon>
-              {searchText ? (
-                <InputGroupAddon align="inline-end">
-                  <InputGroupButton
-                    aria-label={t("common:actions.clear")}
-                    onClick={() => setSearchText("")}
-                  >
-                    <XIcon />
-                  </InputGroupButton>
-                </InputGroupAddon>
-              ) : null}
-            </InputGroup>
+            <SearchInput
+              className="w-56"
+              value={searchText}
+              onChange={setSearchText}
+              placeholder={t("config:egress.searchRules")}
+            />
             <FilterSelect
               label={t("config:egress.fields.action")}
               allLabel={t("config:egress.allActions")}
@@ -243,24 +216,13 @@ export function EgressRulesTable({ tenant, projectId }: EgressRulesTableProps) {
             ) : null}
           </div>
         }
-        empty={
-          hasFilters
-            ? {
-                icon: SearchIcon,
-                title: t("common:table.noMatch"),
-                description: t("common:table.noMatchDescription"),
-                action: (
-                  <Button variant="outline" size="sm" onClick={resetFilters}>
-                    {t("common:actions.resetFilters")}
-                  </Button>
-                ),
-              }
-            : {
-                icon: NetworkIcon,
-                title: t("config:egress.noRules"),
-                description: t("config:egress.noRulesDescription"),
-              }
-        }
+        hasFilters={hasFilters}
+        onResetFilters={resetFilters}
+        empty={{
+          icon: NetworkIcon,
+          title: t("config:egress.noRules"),
+          description: t("config:egress.noRulesDescription"),
+        }}
       />
       {adding ? (
         <EgressRuleDialog tenant={tenant} projectId={projectId} onClose={() => setAdding(false)} />

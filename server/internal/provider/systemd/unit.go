@@ -136,13 +136,6 @@ func RenderEnv(env map[string]string, id Identity) (string, error) {
 	return formatEnvLines(all)
 }
 
-func RenderBootstrapEnv(token string) (string, error) {
-	if token == "" {
-		return "", nil
-	}
-	return formatEnvLines(map[string]string{envTunnelToken: token})
-}
-
 func formatEnvLines(all map[string]string) (string, error) {
 	keys := make([]string, 0, len(all))
 	for k := range all {

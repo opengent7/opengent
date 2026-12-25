@@ -1,9 +1,10 @@
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { Link } from "@tanstack/react-router";
-import { ChevronLeftIcon, RocketIcon } from "~/components/icons";
+import { RocketIcon } from "~/components/icons";
 import { type ReactNode, useState } from "react";
 import { useTranslation } from "react-i18next";
 
+import { BackLink } from "~/components/BackLink";
 import { CopyButton } from "~/components/CopyButton";
 import { ErrorAlert } from "~/components/ErrorAlert";
 import { StatusBadge } from "~/components/StatusBadge";
@@ -55,25 +56,21 @@ export function BuildDetailPage({ tenant, buildId, search, onSearchChange }: Bui
   });
   return (
     <div className="flex flex-col gap-6">
-      <Button
-        variant="link"
-        className="h-7 w-fit px-0 text-muted-foreground hover:text-foreground hover:no-underline"
-        nativeButton={false}
-        render={
-          query.data ? (
-            <Link
-              to="/t/$tenantSlug/config/custom-images/$imageId"
-              params={{ tenantSlug: tenant, imageId: query.data.custom_image_id }}
-              search={{ tab: "builds" }}
-            />
-          ) : (
-            <Link to="/t/$tenantSlug/config/custom-images" params={{ tenantSlug: tenant }} />
-          )
+      <BackLink
+        to={
+          query.data
+            ? "/t/$tenantSlug/config/custom-images/$imageId"
+            : "/t/$tenantSlug/config/custom-images"
         }
+        params={
+          query.data
+            ? { tenantSlug: tenant, imageId: query.data.custom_image_id }
+            : { tenantSlug: tenant }
+        }
+        search={query.data ? { tab: "builds" } : undefined}
       >
-        <ChevronLeftIcon data-icon="inline-start" />
         {image.data?.name ?? t("nav:items.customImages")}
-      </Button>
+      </BackLink>
       {query.isPending ? (
         <div className="flex flex-col gap-3" aria-busy="true">
           <Skeleton className="h-7 w-64" />

@@ -227,8 +227,10 @@ func (p *previewProxy) monitorWebSocket(ctx context.Context, cancel context.Canc
 				if ctx.Err() != nil {
 					return
 				}
-				p.o.Logger.WarnContext(ctx, "closing unauthorized preview stream", "instance_id", route.InstanceID,
-					"user_id", route.UserID, "code", errs.From(err).Code)
+				if p.o.Logger != nil {
+					p.o.Logger.WarnContext(ctx, "closing unauthorized preview stream", "instance_id", route.InstanceID,
+						"user_id", route.UserID, "code", errs.From(err).Code)
+				}
 				cancel()
 				return
 			}

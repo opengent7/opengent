@@ -7,7 +7,6 @@ import (
 
 func TestBackoffGrowsAndCaps(t *testing.T) {
 	b := DefaultBackoff()
-	var total time.Duration
 	prevMax := time.Duration(0)
 	for i := range 20 {
 		d := b.Next()
@@ -19,7 +18,6 @@ func TestBackoffGrowsAndCaps(t *testing.T) {
 			t.Fatalf("upper bound must not shrink")
 		}
 		prevMax = want
-		total += d
 	}
 	if b.Next() > 30*time.Second {
 		t.Fatal("backoff must be capped at 30s")

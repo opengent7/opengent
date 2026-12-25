@@ -87,18 +87,8 @@ func (s *CatalogService) FetchAgentArtifacts(ctx context.Context, ref, version s
 		if err != nil {
 			return err
 		}
-		v, err := q.GetAgentVersion(ctx, sqlc.GetAgentVersionParams{AgentID: a.ID, Version: version})
+		v, err := s.lockArtifactVersion(ctx, q, a, version, true)
 		if err != nil {
-			return notFoundOr(err, "agent version")
-		}
-		src, err := domain.ParseAgentSource(a.Source)
-		if err != nil {
-			return err
-		}
-		if err := domain.CheckArtifactTarget(a.Kind, v.Status, src, true); err != nil {
-			return artifactRuleError(err)
-		}
-		if err := checkArtifactVerified(ctx, q, v.Status); err != nil {
 			return err
 		}
 		requestedBy := optText(actorUserID(ctx))
@@ -178,7 +168,7 @@ func (s *CatalogService) UploadAgentArtifact(ctx context.Context, ref, version, 
 		return nil, invalidArgument("package", err)
 	}
 	digest := hex.EncodeToString(sum.Sum(nil))
-	if err := s.storeArtifactObject(ctx, f, digest, n); err != nil {
+	if err := putArtifactObject(ctx, s.store, s.clock.Now(), s.artifactObjects, f, digest, n); err != nil {
 		return nil, err
 	}
 	var out sqlc.AgentArtifact
@@ -242,10 +232,6 @@ func checkArtifactVerified(ctx context.Context, q *sqlc.Queries, status string) 
 			WithDetails(map[string]any{"reason": "version_not_verified", "status": status})
 	}
 	return nil
-}
-
-func (s *CatalogService) storeArtifactObject(ctx context.Context, f *os.File, digest string, size int64) error {
-	return putArtifactObject(ctx, s.store, s.clock.Now(), s.artifactObjects, f, digest, size)
 }
 
 const artifactHoldTTL = 2 * time.Hour

@@ -2,7 +2,6 @@ package oginit
 
 import (
 	"bytes"
-	"encoding/json"
 	"errors"
 	"fmt"
 	"os"
@@ -16,10 +15,6 @@ const (
 	DefaultManagedPolicyPath     = domain.ManagedPolicyRuntimePath
 	DefaultManagedPolicyLinkPath = domain.ManagedPolicySystemPath
 )
-
-func ValidateManagedPolicy(raw json.RawMessage) error {
-	return domain.ValidateManagedPolicyJSON(raw)
-}
 
 func managedPolicyReady(targetPath, linkPath string) bool {
 	if targetPath == "" {

@@ -3,22 +3,16 @@
 package test
 
 import (
-	"bytes"
 	"context"
 	"crypto/tls"
-	"encoding/base64"
-	"encoding/binary"
 	"encoding/json"
 	"errors"
-	"fmt"
-	"io"
 	"net/http"
 	"net/http/httptest"
 	"net/netip"
 	"os"
 	"os/exec"
 	"path/filepath"
-	"regexp"
 	"slices"
 	"strings"
 	"sync"
@@ -34,307 +28,20 @@ import (
 	"github.com/opengent7/opengent/server/internal/provider/sandbox/cubesandbox"
 	"github.com/opengent7/opengent/server/internal/provider/sandbox/e2b"
 	"github.com/opengent7/opengent/server/internal/provider/sandbox/e2bwire"
+	"github.com/opengent7/opengent/server/internal/provider/sandbox/e2bwire/e2bwiretest"
 	"github.com/opengent7/opengent/server/internal/provider/sandbox/space"
 	"github.com/opengent7/opengent/server/internal/runtimeagent"
 	"github.com/opengent7/opengent/server/internal/service"
 	"github.com/opengent7/opengent/server/internal/tunnel"
 )
 
-type fakeE2BWireServer struct {
-	mu              sync.Mutex
-	dialect         string
-	sandboxes       map[string]*fakeE2BWireSandbox
-	templates       map[string]*fakeE2BWireTemplate
-	created         []map[string]any
-	starts          []fakeE2BWireStart
-	deletedTpls     []string
-	lingerAfterDel  bool
-	seq             int
-	onInit          func(sb *fakeE2BWireSandbox, env map[string]string)
-	onToken         func(sb *fakeE2BWireSandbox, token string)
-	onStop          func(sb *fakeE2BWireSandbox)
-	writeFileRegexp *regexp.Regexp
-	readFileRegexp  *regexp.Regexp
-}
-
-type fakeE2BWireTemplate struct {
-	id, build, status string
-}
-
-type fakeE2BWireSandbox struct {
-	metadata                      map[string]any
-	id, instance, state, template string
-	started                       time.Time
-	files                         map[string]string
-}
-
-type fakeE2BWireStart struct {
-	sandbox string
-	args    []string
-	env     map[string]string
-}
-
-func newFakeE2BWireServer(dialect string) *fakeE2BWireServer {
-	return &fakeE2BWireServer{
-		dialect:         dialect,
-		sandboxes:       map[string]*fakeE2BWireSandbox{},
-		templates:       map[string]*fakeE2BWireTemplate{},
-		writeFileRegexp: regexp.MustCompile(`printf %s "([^"]*)" > "([^"]+)"`),
-		readFileRegexp:  regexp.MustCompile(`^cat (.+)$`),
-	}
-}
-
-func (f *fakeE2BWireServer) byTemplateID(id string) *fakeE2BWireTemplate {
-	for _, tpl := range f.templates {
-		if tpl.id == id {
-			return tpl
-		}
-	}
-	return nil
-}
-
-func (f *fakeE2BWireServer) ServeHTTP(w http.ResponseWriter, r *http.Request) {
-	f.mu.Lock()
-	defer f.mu.Unlock()
-	if r.URL.Path == "/process.Process/Start" {
-		f.serveStart(w, r)
-		return
-	}
-	if r.Header.Get(e2bwire.APIKeyHeader) != "e2bwire-test-key" {
-		w.WriteHeader(http.StatusUnauthorized)
-		_, _ = w.Write([]byte(`{"code":401,"message":"Invalid API key"}`))
-		return
-	}
-	var body map[string]any
-	if r.Body != nil {
-		_ = json.NewDecoder(r.Body).Decode(&body)
-	}
-	p := r.URL.Path
-	parts := strings.Split(strings.Trim(p, "/"), "/")
-	writeJSON := func(code int, v any) {
-		w.Header().Set("Content-Type", "application/json")
-		w.WriteHeader(code)
-		_ = json.NewEncoder(w).Encode(v)
-	}
-	notFound := func() { writeJSON(http.StatusNotFound, map[string]any{"code": 404, "message": "not found"}) }
-	session := func(s *fakeE2BWireSandbox) map[string]any {
-		return map[string]any{"sandboxID": s.id, "templateID": s.template, "envdAccessToken": "tok-" + s.id, "domain": "fake.e2b.test"}
-	}
-	switch {
-	case p == "/v2/sandboxes" && r.Method == http.MethodGet:
-		want := strings.TrimPrefix(r.URL.Query().Get("metadata"), e2bwire.MetaInstance+"=")
-		var states []string
-		for _, v := range r.URL.Query()["state"] {
-			states = append(states, strings.Split(v, ",")...)
-		}
-		items := []any{}
-		for _, s := range f.sandboxes {
-			if (want == "" || s.instance == want) && (len(states) == 0 || slices.Contains(states, s.state)) {
-				items = append(items, map[string]any{"sandboxID": s.id, "state": s.state, "startedAt": s.started.Format(time.RFC3339Nano), "templateID": s.template, "metadata": s.metadata})
-			}
-		}
-		writeJSON(http.StatusOK, items)
-	case p == "/sandboxes" && r.Method == http.MethodPost:
-		templateID, _ := body["templateID"].(string)
-		tpl := f.byTemplateID(templateID)
-		if tpl == nil || tpl.status != "ready" {
-			writeJSON(http.StatusBadRequest, map[string]any{"code": 400, "message": "template not ready"})
-			return
-		}
-		f.created = append(f.created, body)
-		f.seq++
-		meta, _ := body["metadata"].(map[string]any)
-		instID, _ := meta[e2bwire.MetaInstance].(string)
-		s := &fakeE2BWireSandbox{
-			metadata: meta,
-			id:       fmt.Sprintf("sb%d", f.seq), instance: instID, state: "running",
-			template: tpl.id, started: time.Now().UTC(), files: map[string]string{},
-		}
-		f.sandboxes[s.id] = s
-		writeJSON(http.StatusCreated, session(s))
-	case len(parts) == 3 && parts[0] == "sandboxes" && r.Method == http.MethodPost:
-		s, ok := f.sandboxes[parts[1]]
-		if !ok {
-			notFound()
-			return
-		}
-		switch parts[2] {
-		case "connect":
-			if s.state == "paused" {
-				s.state = "running"
-				s.started = time.Now().UTC()
-			}
-			writeJSON(http.StatusOK, session(s))
-		case "pause":
-			s.state = "paused"
-			if f.onStop != nil {
-				f.onStop(s)
-			}
-			w.WriteHeader(http.StatusNoContent)
-		case "timeout":
-			w.WriteHeader(http.StatusNoContent)
-		default:
-			notFound()
-		}
-	case len(parts) == 3 && parts[0] == "sandboxes" && parts[2] == "network" && r.Method == http.MethodPut:
-		if _, ok := f.sandboxes[parts[1]]; !ok {
-			notFound()
-			return
-		}
-		w.WriteHeader(http.StatusNoContent)
-	case len(parts) == 2 && parts[0] == "sandboxes" && r.Method == http.MethodGet:
-		s, ok := f.sandboxes[parts[1]]
-		if !ok {
-			notFound()
-			return
-		}
-		writeJSON(http.StatusOK, map[string]any{
-			"sandboxID": s.id, "state": s.state, "startedAt": s.started.Format(time.RFC3339Nano),
-			"templateID": s.template, "metadata": s.metadata,
-		})
-	case len(parts) == 2 && parts[0] == "sandboxes" && r.Method == http.MethodDelete:
-		if s, ok := f.sandboxes[parts[1]]; ok {
-			if f.onStop != nil {
-				f.onStop(s)
-			}
-			if !f.lingerAfterDel {
-				delete(f.sandboxes, parts[1])
-			}
-		}
-		w.WriteHeader(http.StatusNoContent)
-	case len(parts) == 3 && parts[0] == "templates" && parts[1] == "aliases" && r.Method == http.MethodGet:
-		tpl, ok := f.templates[parts[2]]
-		if !ok || (f.dialect == "space" && tpl.status != "ready") {
-			notFound()
-			return
-		}
-		writeJSON(http.StatusOK, map[string]any{"templateID": tpl.id})
-	case p == "/v3/templates" && r.Method == http.MethodPost && f.dialect != "cubesandbox":
-		name, _ := body["name"].(string)
-		f.seq++
-		tpl := &fakeE2BWireTemplate{id: fmt.Sprintf("tpl%d", f.seq), build: fmt.Sprintf("b%d", f.seq), status: "waiting"}
-		f.templates[name] = tpl
-		writeJSON(http.StatusAccepted, map[string]any{"templateID": tpl.id, "buildID": tpl.build})
-	case p == "/templates" && r.Method == http.MethodPost && f.dialect == "cubesandbox":
-		name, _ := body["name"].(string)
-		f.seq++
-		tpl := &fakeE2BWireTemplate{id: fmt.Sprintf("tpl%d", f.seq), build: fmt.Sprintf("job%d", f.seq), status: "ready"}
-		f.templates[name] = tpl
-		writeJSON(http.StatusAccepted, map[string]any{"templateID": tpl.id, "jobID": tpl.build})
-	case len(parts) == 5 && parts[0] == "v2" && parts[1] == "templates" && parts[3] == "builds" && r.Method == http.MethodPost:
-		tpl := f.byTemplateID(parts[2])
-		if tpl == nil || tpl.build != parts[4] {
-			notFound()
-			return
-		}
-		tpl.status = "ready"
-		w.WriteHeader(http.StatusAccepted)
-	case len(parts) == 5 && parts[0] == "templates" && parts[2] == "builds" && parts[4] == "status" && r.Method == http.MethodGet:
-		tpl := f.byTemplateID(parts[1])
-		if tpl == nil {
-			notFound()
-			return
-		}
-		writeJSON(http.StatusOK, map[string]any{"templateID": tpl.id, "buildID": tpl.build, "status": tpl.status})
-	case len(parts) == 2 && parts[0] == "templates" && r.Method == http.MethodGet:
-		if f.dialect == "space" {
-			writeJSON(http.StatusNotImplemented, map[string]any{"code": 501, "message": "not supported"})
-			return
-		}
-		tpl := f.byTemplateID(parts[1])
-		if tpl == nil {
-			notFound()
-			return
-		}
-		if f.dialect == "cubesandbox" {
-			writeJSON(http.StatusOK, map[string]any{"templateID": tpl.id, "status": strings.ToUpper(tpl.status)})
-			return
-		}
-		writeJSON(http.StatusOK, map[string]any{"templateID": tpl.id, "builds": []any{
-			map[string]any{"buildID": tpl.build, "status": tpl.status, "createdAt": time.Now().UTC().Format(time.RFC3339Nano)},
-		}})
-	case len(parts) == 2 && parts[0] == "templates" && r.Method == http.MethodDelete:
-		for name, tpl := range f.templates {
-			if tpl.id == parts[1] {
-				delete(f.templates, name)
-				f.deletedTpls = append(f.deletedTpls, tpl.id)
-				w.WriteHeader(http.StatusNoContent)
-				return
-			}
-		}
-		notFound()
-	default:
-		notFound()
-	}
-}
-
-func (f *fakeE2BWireServer) serveStart(w http.ResponseWriter, r *http.Request) {
-	raw, _ := io.ReadAll(r.Body)
-	if len(raw) < 5 {
-		w.WriteHeader(http.StatusBadRequest)
-		return
-	}
-	sid := r.Header.Get("E2b-Sandbox-Id")
-	if f.dialect != "e2b" && r.Host != "49983-"+sid+".fake.e2b.test" {
-		w.WriteHeader(http.StatusNotFound)
-		return
-	}
-	sb, ok := f.sandboxes[sid]
-	if !ok || sb.state != "running" || r.Header.Get("X-Access-Token") != "tok-"+sid {
-		w.WriteHeader(http.StatusUnauthorized)
-		return
-	}
-	var req struct {
-		Process struct {
-			Args []string          `json:"args"`
-			Envs map[string]string `json:"envs"`
-		} `json:"process"`
-	}
-	_ = json.Unmarshal(raw[5:], &req)
-	f.starts = append(f.starts, fakeE2BWireStart{sandbox: sid, args: slices.Clone(req.Process.Args), env: req.Process.Envs})
-
-	stdout := ""
-	exitCode := 0
-	script := ""
-	if len(req.Process.Args) >= 2 && req.Process.Args[0] == "-c" {
-		script = req.Process.Args[1]
-	}
-	switch {
-	case strings.Contains(script, "bootstrap-token"):
-		if f.onToken != nil {
-			f.onToken(sb, req.Process.Envs[e2bwire.TokenDeliveryEnv])
-		}
-	case strings.Contains(script, "/opt/opengent/runtime/og-init"):
-		if f.onInit != nil {
-			f.onInit(sb, req.Process.Envs)
-		}
-	case f.writeFileRegexp.MatchString(script):
-		m := f.writeFileRegexp.FindStringSubmatch(script)
-		sb.files[m[2]] = m[1]
-	case f.readFileRegexp.MatchString(script):
-		m := f.readFileRegexp.FindStringSubmatch(script)
-		if val, exists := sb.files[m[1]]; exists {
-			stdout = val
-		} else {
-			exitCode = 1
-		}
-	}
-
-	w.Header().Set("Content-Type", "application/connect+json")
-	w.WriteHeader(http.StatusOK)
-	frame := func(flags byte, v any) {
-		b, _ := json.Marshal(v)
-		var buf bytes.Buffer
-		buf.WriteByte(flags)
-		_ = binary.Write(&buf, binary.BigEndian, uint32(len(b))) //nolint:gosec // small test frame
-		buf.Write(b)
-		_, _ = w.Write(buf.Bytes())
-	}
-	if stdout != "" {
-		frame(0, map[string]any{"event": map[string]any{"data": map[string]any{"stdout": base64.StdEncoding.EncodeToString([]byte(stdout))}}})
-	}
-	frame(0, map[string]any{"event": map[string]any{"end": map[string]any{"exitCode": exitCode, "status": fmt.Sprintf("exit status %d", exitCode)}}})
-	frame(2, map[string]any{})
+func newFakeE2BWireServer(dialect string) *e2bwiretest.Server {
+	f := e2bwiretest.New(dialect)
+	f.APIKey = "e2bwire-test-key"
+	f.Domain = "fake.e2b.test"
+	f.ImmediateTemplateReady = true
+	f.EnableFileOps = true
+	return f
 }
 
 type fakeE2BWireRuntime struct {
@@ -347,11 +54,11 @@ type fakeE2BWireRuntime struct {
 	cancels map[string]context.CancelFunc
 }
 
-func startFakeE2BWireRuntime(t *testing.T, lp *lifecyclePlatform, f *fakeE2BWireServer) *fakeE2BWireRuntime {
+func startFakeE2BWireRuntime(t *testing.T, lp *lifecyclePlatform, f *e2bwiretest.Server) *fakeE2BWireRuntime {
 	t.Helper()
 	mux := http.NewServeMux()
 	mux.HandleFunc("GET /v1/status", func(w http.ResponseWriter, _ *http.Request) {
-		_ = json.NewEncoder(w).Encode(runtimeagent.StatusResponse{Ready: true, RuntimeRunning: true, Version: f.dialect + "-fake", Identity: true})
+		_ = json.NewEncoder(w).Encode(runtimeagent.StatusResponse{Ready: true, RuntimeRunning: true, Version: f.Dialect + "-fake", Identity: true})
 	})
 	srv := httptest.NewUnstartedServer(mux)
 	srv.TLS = &tls.Config{MinVersion: tls.VersionTLS13, ClientAuth: tls.RequireAndVerifyClientCert, ClientCAs: lp.built.CA.Pool()}
@@ -362,14 +69,14 @@ func startFakeE2BWireRuntime(t *testing.T, lp *lifecyclePlatform, f *fakeE2BWire
 		t: t, enroll: lp.enrollAddr, hub: lp.hubAddr, runtime: srv.Listener.Addr().String(),
 		dirs: map[string]string{}, cancels: map[string]context.CancelFunc{},
 	}
-	f.onInit = func(sb *fakeE2BWireSandbox, env map[string]string) {
-		rt.start(sb.instance, env)
+	f.OnInit = func(sb *e2bwiretest.Sandbox, env map[string]string) {
+		rt.start(sb.Instance, env)
 	}
-	f.onToken = func(sb *fakeE2BWireSandbox, token string) {
-		rt.deliver(sb.instance, token)
+	f.OnToken = func(sb *e2bwiretest.Sandbox, token string) {
+		rt.deliver(sb.Instance, token)
 	}
-	f.onStop = func(sb *fakeE2BWireSandbox) {
-		rt.stop(sb.instance)
+	f.OnStop = func(sb *e2bwiretest.Sandbox) {
+		rt.stop(sb.Instance)
 	}
 	t.Cleanup(func() {
 		rt.mu.Lock()
@@ -567,46 +274,46 @@ func TestProviderConformanceE2BWire(t *testing.T) {
 			}
 			providertest.Run(t, h)
 
-			f.mu.Lock()
-			if len(f.created) != 1 || len(f.starts) == 0 {
-				f.mu.Unlock()
+			f.Mu.Lock()
+			if len(f.Created) != 1 || len(f.Starts) == 0 {
+				f.Mu.Unlock()
 				t.Fatalf("%s: expected creates and starts", dc.name)
 			}
-			rawCreate, _ := json.Marshal(f.created[0])
+			rawCreate, _ := json.Marshal(f.Created[0])
 			if strings.Contains(string(rawCreate), sandbox.TokenEnv) {
-				f.mu.Unlock()
+				f.Mu.Unlock()
 				t.Fatalf("%s: CreateBody leaked %s: %s", dc.name, sandbox.TokenEnv, rawCreate)
 			}
 			var deliveries int
-			for _, start := range f.starts {
-				if start.sandbox != f.starts[0].sandbox || start.env[sandbox.TokenEnv] != "" {
-					f.mu.Unlock()
+			for _, start := range f.Starts {
+				if start.Sandbox != f.Starts[0].Sandbox || start.Env[sandbox.TokenEnv] != "" {
+					f.Mu.Unlock()
 					t.Fatal("unexpected sandbox or inline bootstrap credential")
 				}
-				if start.env[e2bwire.TokenDeliveryEnv] != "" {
-					if len(start.args) < 2 || start.args[1] != e2bwire.DeliverBootstrapTokenScript {
-						f.mu.Unlock()
+				if start.Env[e2bwire.TokenDeliveryEnv] != "" {
+					if len(start.Args) < 2 || start.Args[1] != e2bwire.DeliverBootstrapTokenScript {
+						f.Mu.Unlock()
 						t.Fatal("bootstrap credential sent outside the delivery script")
 					}
 					deliveries++
 				}
 			}
 			if deliveries != 3 {
-				f.mu.Unlock()
+				f.Mu.Unlock()
 				t.Fatalf("bootstrap deliveries for initial ensure, retry and resume = %d, want 3", deliveries)
 			}
-			startScript := f.starts[0].args[1]
+			startScript := f.Starts[0].Args[1]
 			for _, dir := range []string{"/var/lib/opengent-runtime", "/run/opengent/secrets", "/run/opengent/t3-ephemeral"} {
 				if !strings.Contains(startScript, dir) {
-					f.mu.Unlock()
+					f.Mu.Unlock()
 					t.Fatalf("%s: start script missing tmpfs dir %s", dc.name, dir)
 				}
 			}
 			if dc.name == "space" && !strings.Contains(startScript, "kill -HUP") {
-				f.mu.Unlock()
+				f.Mu.Unlock()
 				t.Fatal("space start script missing SIGHUP resume kick")
 			}
-			f.mu.Unlock()
+			f.Mu.Unlock()
 
 			ephReq := h.NewInstance(t)
 			ephReq.Instance.DataClass = "ephemeral"
@@ -614,16 +321,16 @@ func TestProviderConformanceE2BWire(t *testing.T) {
 			if err := drv.Ensure(context.Background(), tgt, ephReq); err != nil {
 				t.Fatalf("%s ephemeral ensure: %v", dc.name, err)
 			}
-			f.mu.Lock()
-			lastCreate := f.created[len(f.created)-1]
-			f.mu.Unlock()
+			f.Mu.Lock()
+			lastCreate := f.Created[len(f.Created)-1]
+			f.Mu.Unlock()
 			if autoPause, _ := lastCreate["autoPause"].(bool); autoPause {
 				t.Fatalf("%s ephemeral CreateBody set autoPause=true", dc.name)
 			}
 
-			f.mu.Lock()
-			f.lingerAfterDel = true
-			f.mu.Unlock()
+			f.Mu.Lock()
+			f.LingerAfterDel = true
+			f.Mu.Unlock()
 			for len(errCh) > 0 {
 				<-errCh
 			}
@@ -634,9 +341,9 @@ func TestProviderConformanceE2BWire(t *testing.T) {
 				t.Fatalf("%s lingering ephemeral delete must fail closed, got %v", dc.name, delErr)
 			}
 
-			f.mu.Lock()
-			f.lingerAfterDel = false
-			f.mu.Unlock()
+			f.Mu.Lock()
+			f.LingerAfterDel = false
+			f.Mu.Unlock()
 			if err := router.Delete(context.Background(), provider.DeleteRequest{AttemptID: "op_eph_del.2", Instance: ephReq.Instance}); err != nil {
 				t.Fatalf("%s router.Delete clean dispatch: %v", dc.name, err)
 			}
@@ -650,13 +357,13 @@ func TestProviderConformanceE2BWire(t *testing.T) {
 					t.Fatal("space must implement sandbox.TemplateRemover")
 				}
 				tplName, cpus, memMB := space.TemplateName(image, ephReq.Resources)
-				f.mu.Lock()
-				created := f.templates[tplName]
-				f.mu.Unlock()
-				if created == nil || created.id == "" {
+				f.Mu.Lock()
+				created := f.Templates[tplName]
+				f.Mu.Unlock()
+				if created == nil || created.ID == "" {
 					t.Fatal("missing SPACE template identity after Ensure")
 				}
-				tpl := sandbox.Template{Name: tplName, ResourceID: created.id, Image: image, CPUCount: cpus, MemoryMB: memMB}
+				tpl := sandbox.Template{Name: tplName, ResourceID: created.ID, Image: image, CPUCount: cpus, MemoryMB: memMB}
 				busyReq := h.NewInstance(t)
 				if err := drv.Ensure(context.Background(), tgt, busyReq); err != nil {
 					t.Fatalf("space busy ensure: %v", err)
@@ -670,9 +377,9 @@ func TestProviderConformanceE2BWire(t *testing.T) {
 				if err := remover.RemoveTemplate(context.Background(), tgt, tpl); err != nil {
 					t.Fatalf("space RemoveTemplate after delete: %v", err)
 				}
-				f.mu.Lock()
-				deletedCount := len(f.deletedTpls)
-				f.mu.Unlock()
+				f.Mu.Lock()
+				deletedCount := len(f.Deleted)
+				f.Mu.Unlock()
 				if deletedCount != 1 {
 					t.Fatalf("space deleted templates = %d, want 1", deletedCount)
 				}
@@ -692,11 +399,11 @@ func TestProviderConformanceE2BWire(t *testing.T) {
 				if err := e2bDrv.ReapplyTunnelEgress(context.Background(), saasTgt, reapplyReq.Instance, []string{"198.51.100.4:8446"}); err != nil {
 					t.Fatalf("e2b ReapplyTunnelEgress empty pins: %v", err)
 				}
-				f.mu.Lock()
-				lastStart := f.starts[len(f.starts)-1]
-				f.mu.Unlock()
-				if !slices.Equal(lastStart.args, []string{"-c", e2bwire.PinScript, "og-start"}) {
-					t.Fatalf("e2b ReapplyTunnelEgress empty pins args = %v, want PinScript with no pin args", lastStart.args)
+				f.Mu.Lock()
+				lastStart := f.Starts[len(f.Starts)-1]
+				f.Mu.Unlock()
+				if !slices.Equal(lastStart.Args, []string{"-c", e2bwire.PinScript, "og-start"}) {
+					t.Fatalf("e2b ReapplyTunnelEgress empty pins args = %v, want PinScript with no pin args", lastStart.Args)
 				}
 			}
 		})

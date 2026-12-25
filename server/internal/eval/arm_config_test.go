@@ -35,7 +35,12 @@ func TestParseArmAgentVersionsAndSeedBuilders(t *testing.T) {
 		t.Fatalf("unexpected git seed verify request: %+v err=%v", req, err)
 	}
 
-	preq, err := BuildPromptTaskVerifyRequest("eval-model", "fix the bug")
+	preq, err := BuildTaskRunVerifyRequest(TaskRunVerifyOptions{
+		Model:    "eval-model",
+		Driver:   AgentDriverGatewayPrompt,
+		MaxTurns: 1,
+		Prompt:   "fix the bug",
+	})
 	if err != nil || preq.RecipeID != EvalTaskPromptRecipeID || preq.Command[0] != EvalTaskRunBinary || preq.TimeoutSeconds != 180 {
 		t.Fatalf("unexpected prompt task verify request: %+v err=%v", preq, err)
 	}

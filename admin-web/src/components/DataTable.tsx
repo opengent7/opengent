@@ -6,7 +6,13 @@ import {
   useReactTable,
   type VisibilityState,
 } from "@tanstack/react-table";
-import { ChevronLeftIcon, ChevronRightIcon, Columns3Icon, type AppIcon } from "~/components/icons";
+import {
+  ChevronLeftIcon,
+  ChevronRightIcon,
+  Columns3Icon,
+  SearchIcon,
+  type AppIcon,
+} from "~/components/icons";
 import { type ReactNode, useEffect, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
 
@@ -84,6 +90,8 @@ type DataTableProps<T> = {
   onRetry?: () => void;
   getRowId?: (row: T) => string;
   empty: { icon: AppIcon; title: string; description?: string; action?: ReactNode };
+  hasFilters?: boolean;
+  onResetFilters?: () => void;
   toolbar?: ReactNode;
   pagination?: CursorPagination;
   defaultHidden?: string[];
@@ -100,6 +108,8 @@ export function DataTable<T>({
   onRetry,
   getRowId,
   empty,
+  hasFilters = false,
+  onResetFilters,
   toolbar,
   pagination,
   defaultHidden = NONE,
@@ -202,16 +212,31 @@ export function DataTable<T>({
       </div>
     );
   } else if (!hasRows) {
+    const resolvedEmpty =
+      hasFilters && onResetFilters
+        ? {
+            icon: SearchIcon,
+            title: t("table.noMatch"),
+            description: t("table.noMatchDescription"),
+            action: (
+              <Button variant="outline" size="sm" onClick={onResetFilters}>
+                {t("actions.resetFilters")}
+              </Button>
+            ),
+          }
+        : empty;
     body = (
       <Empty>
         <EmptyHeader>
           <EmptyMedia variant="icon">
-            <empty.icon />
+            <resolvedEmpty.icon />
           </EmptyMedia>
-          <EmptyTitle>{empty.title}</EmptyTitle>
-          {empty.description ? <EmptyDescription>{empty.description}</EmptyDescription> : null}
+          <EmptyTitle>{resolvedEmpty.title}</EmptyTitle>
+          {resolvedEmpty.description ? (
+            <EmptyDescription>{resolvedEmpty.description}</EmptyDescription>
+          ) : null}
         </EmptyHeader>
-        {empty.action ? <EmptyContent>{empty.action}</EmptyContent> : null}
+        {resolvedEmpty.action ? <EmptyContent>{resolvedEmpty.action}</EmptyContent> : null}
       </Empty>
     );
   } else {

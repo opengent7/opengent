@@ -185,9 +185,6 @@ func TestDisablePluginOnMismatch(t *testing.T) {
 	if _, err := verify(contradicting, builtDigests, MismatchDisablePlugin); !errors.Is(err, ErrInvalidCatalog) {
 		t.Fatalf("contradicting record: %v", err)
 	}
-	if !ValidMismatchPolicy(MismatchFail) || !ValidMismatchPolicy(MismatchDisablePlugin) || ValidMismatchPolicy("skip") {
-		t.Fatal("ValidMismatchPolicy")
-	}
 }
 
 func TestDigestCanonical(t *testing.T) {

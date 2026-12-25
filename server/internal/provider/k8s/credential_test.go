@@ -195,41 +195,91 @@ func TestRBACManifestGrantsEveryRequiredPermission(t *testing.T) {
 	}
 }
 
-func TestCheckListsMissingPermissions(t *testing.T) {
-	var clusterRevoked atomic.Bool
+type checkServerOpts struct {
+	version     string
+	headers     http.Header
+	ssarAllowed func(*authorizationv1.ResourceAttributes) bool
+	onSSAR      func(http.ResponseWriter, *http.Request) bool
+	onSAR       func(http.ResponseWriter, *authorizationv1.SubjectAccessReview) bool
+	storageJSON string
+	runtimeJSON string
+	defaultList bool
+}
+
+func newCheckTestServer(t *testing.T, opts checkServerOpts) (*rest.Config, string) {
+	t.Helper()
+	version := opts.version
+	if version == "" {
+		version = `{"major":"1","minor":"31","gitVersion":"v1.31.2"}`
+	}
 	srv := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("Content-Type", "application/json")
+		for k, vals := range opts.headers {
+			for _, v := range vals {
+				w.Header().Add(k, v)
+			}
+		}
 		switch {
 		case r.URL.Path == "/version":
-			_, _ = io.WriteString(w, `{"major":"1","minor":"31","gitVersion":"v1.31.2"}`)
+			_, _ = io.WriteString(w, version)
 		case strings.HasSuffix(r.URL.Path, "/selfsubjectaccessreviews"):
+			if opts.onSSAR != nil && opts.onSSAR(w, r) {
+				return
+			}
 			var review authorizationv1.SelfSubjectAccessReview
 			if err := json.NewDecoder(r.Body).Decode(&review); err != nil {
 				t.Errorf("decode review (%s): %v", r.Header.Get("Content-Type"), err)
 			}
-			a := review.Spec.ResourceAttributes
-			missing := (a.Resource == "daemonsets" && a.Verb == "create") || (a.Resource == "statefulsets" && a.Verb == "delete")
-			review.Status.Allowed = !missing
-			if clusterRevoked.Load() {
-				review.Status.Allowed = a.Namespace == SystemNamespace
+			if opts.ssarAllowed != nil {
+				review.Status.Allowed = opts.ssarAllowed(review.Spec.ResourceAttributes)
+			} else {
+				review.Status.Allowed = true
 			}
 			review.APIVersion, review.Kind = "authorization.k8s.io/v1", "SelfSubjectAccessReview"
 			_ = json.NewEncoder(w).Encode(review)
-		case strings.HasSuffix(r.URL.Path, "/storageclasses"):
-			_, _ = io.WriteString(w, `{"kind":"StorageClassList","apiVersion":"storage.k8s.io/v1","items":[{"metadata":{"name":"local-path"},"provisioner":"x"}]}`)
-		case strings.HasSuffix(r.URL.Path, "/runtimeclasses"):
-			_, _ = io.WriteString(w, `{"kind":"RuntimeClassList","apiVersion":"node.k8s.io/v1","items":[{"metadata":{"name":"gvisor"},"handler":"runsc"}]}`)
+		case strings.HasSuffix(r.URL.Path, "/subjectaccessreviews") && opts.onSAR != nil:
+			var review authorizationv1.SubjectAccessReview
+			if err := json.NewDecoder(r.Body).Decode(&review); err != nil {
+				t.Errorf("decode review: %v", err)
+			}
+			if opts.onSAR(w, &review) {
+				return
+			}
+			review.APIVersion, review.Kind = "authorization.k8s.io/v1", "SubjectAccessReview"
+			_ = json.NewEncoder(w).Encode(review)
+		case opts.storageJSON != "" && strings.HasSuffix(r.URL.Path, "/storageclasses"):
+			_, _ = io.WriteString(w, opts.storageJSON)
+		case opts.runtimeJSON != "" && strings.HasSuffix(r.URL.Path, "/runtimeclasses"):
+			_, _ = io.WriteString(w, opts.runtimeJSON)
+		case opts.defaultList:
+			_, _ = io.WriteString(w, `{"kind":"List","apiVersion":"v1","items":[]}`)
 		default:
 			http.NotFound(w, r)
 		}
 	}))
-	defer srv.Close()
-	caPEM := pem.EncodeToMemory(&pem.Block{Type: "CERTIFICATE", Bytes: srv.Certificate().Raw})
-	p, err := Parse(Credential{Kind: CredentialToken, APIServer: srv.URL, Token: "t0ken", CAPEM: string(caPEM)}, false)
+	t.Cleanup(srv.Close)
+	caPEM := string(pem.EncodeToMemory(&pem.Block{Type: "CERTIFICATE", Bytes: srv.Certificate().Raw}))
+	p, err := Parse(Credential{Kind: CredentialToken, APIServer: srv.URL, Token: "t0ken", CAPEM: caPEM}, false)
 	if err != nil {
 		t.Fatal(err)
 	}
-	res := Check(context.Background(), p.Config, time.Now())
+	return p.Config, caPEM
+}
+
+func TestCheckListsMissingPermissions(t *testing.T) {
+	var clusterRevoked atomic.Bool
+	cfg, caPEM := newCheckTestServer(t, checkServerOpts{
+		ssarAllowed: func(a *authorizationv1.ResourceAttributes) bool {
+			if clusterRevoked.Load() {
+				return a.Namespace == SystemNamespace
+			}
+			missing := (a.Resource == "daemonsets" && a.Verb == "create") || (a.Resource == "statefulsets" && a.Verb == "delete")
+			return !missing
+		},
+		storageJSON: `{"kind":"StorageClassList","apiVersion":"storage.k8s.io/v1","items":[{"metadata":{"name":"local-path"},"provisioner":"x"}]}`,
+		runtimeJSON: `{"kind":"RuntimeClassList","apiVersion":"node.k8s.io/v1","items":[{"metadata":{"name":"gvisor"},"handler":"runsc"}]}`,
+	})
+	res := Check(context.Background(), cfg, time.Now())
 	if !res.Reachable || res.Version != "v1.31.2" || res.OK() {
 		t.Fatalf("result: %+v", res)
 	}
@@ -241,12 +291,12 @@ func TestCheckListsMissingPermissions(t *testing.T) {
 		t.Fatalf("classes: %+v", res)
 	}
 	clusterRevoked.Store(true)
-	revoked := Check(t.Context(), p.Config, time.Now())
+	revoked := Check(t.Context(), cfg, time.Now())
 	if revoked.OK() || !slices.Contains(revoked.Missing, "create events") || !slices.Contains(revoked.Missing, "patch events") ||
 		!slices.Contains(revoked.Missing, "delete statefulsets.apps") || slices.Contains(revoked.Missing, "create daemonsets.apps in "+SystemNamespace) {
 		t.Fatalf("system Role must not mask a revoked ClusterRoleBinding: %+v", revoked)
 	}
-	bad, _ := Parse(Credential{Kind: CredentialToken, APIServer: "https://127.0.0.1:1", Token: "t", CAPEM: string(caPEM)}, false)
+	bad, _ := Parse(Credential{Kind: CredentialToken, APIServer: "https://127.0.0.1:1", Token: "t", CAPEM: caPEM}, false)
 	bad.Config.Timeout = 2 * time.Second
 	if res := Check(context.Background(), bad.Config, time.Now()); res.Reachable || res.Error == "" {
 		t.Fatalf("unreachable: %+v", res)
@@ -254,32 +304,16 @@ func TestCheckListsMissingPermissions(t *testing.T) {
 }
 
 func TestRBACManifestLetsTheTunnelStopInstances(t *testing.T) {
-	for _, doc := range strings.Split(RBACManifest(), "\n---\n") {
-		var obj struct {
-			Kind     string `json:"kind"`
-			Metadata struct {
-				Name string `json:"name"`
-			} `json:"metadata"`
-			Rules []struct {
-				APIGroups []string `json:"apiGroups"`
-				Resources []string `json:"resources"`
-				Verbs     []string `json:"verbs"`
-			} `json:"rules"`
-		}
-		if err := yaml.Unmarshal([]byte(doc), &obj); err != nil {
-			t.Fatal(err)
-		}
-		if obj.Kind != "ClusterRole" || obj.Metadata.Name != TunnelServiceAccount {
-			continue
-		}
-		for _, r := range obj.Rules {
-			if slices.Contains(r.APIGroups, "") && slices.Contains(r.Resources, "pods") && slices.Contains(r.Verbs, "delete") {
-				return
-			}
-		}
-		t.Fatal("the tunnel ClusterRole cannot delete pods")
+	rules := manifestRules(t, "ClusterRole", TunnelServiceAccount)
+	if len(rules) == 0 {
+		t.Fatal("no tunnel ClusterRole in the manifest")
 	}
-	t.Fatal("no tunnel ClusterRole in the manifest")
+	for _, r := range rules {
+		if slices.Contains(r.APIGroups, "") && slices.Contains(r.Resources, "pods") && slices.Contains(r.Verbs, "delete") {
+			return
+		}
+	}
+	t.Fatal("the tunnel ClusterRole cannot delete pods")
 }
 
 func TestRBACManifestGrantsBuildPermissions(t *testing.T) {
@@ -526,48 +560,25 @@ func TestCheckWarnsWhenTheTunnelCannotWriteTheRegistrySecret(t *testing.T) {
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			var reviews []authorizationv1.SubjectAccessReviewSpec
-			srv := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-				w.Header().Set("Content-Type", "application/json")
-				switch {
-				case r.URL.Path == "/version":
-					_, _ = io.WriteString(w, `{"major":"1","minor":"31","gitVersion":"v1.31.2"}`)
-				case strings.HasSuffix(r.URL.Path, "/selfsubjectaccessreviews"):
-					var review authorizationv1.SelfSubjectAccessReview
-					_ = json.NewDecoder(r.Body).Decode(&review)
-					review.Status.Allowed = true
-					review.APIVersion, review.Kind = "authorization.k8s.io/v1", "SelfSubjectAccessReview"
-					_ = json.NewEncoder(w).Encode(review)
-				case strings.HasSuffix(r.URL.Path, "/subjectaccessreviews"):
+			cfg, _ := newCheckTestServer(t, checkServerOpts{
+				onSAR: func(w http.ResponseWriter, review *authorizationv1.SubjectAccessReview) bool {
 					if tc.status == http.StatusForbidden {
 						w.WriteHeader(http.StatusForbidden)
 						_, _ = io.WriteString(w, `{"kind":"Status","apiVersion":"v1","status":"Failure","reason":"Forbidden","code":403,`+
 							`"message":"subjectaccessreviews.authorization.k8s.io is forbidden"}`)
-						return
-					}
-					var review authorizationv1.SubjectAccessReview
-					if err := json.NewDecoder(r.Body).Decode(&review); err != nil {
-						t.Errorf("decode review: %v", err)
+						return true
 					}
 					reviews = append(reviews, review.Spec)
 					review.Status.Allowed = tc.allowed(review.Spec.ResourceAttributes.Verb)
 					review.APIVersion, review.Kind = "authorization.k8s.io/v1", "SubjectAccessReview"
 					w.WriteHeader(tc.status)
 					_ = json.NewEncoder(w).Encode(review)
-				case strings.HasSuffix(r.URL.Path, "/storageclasses"):
-					_, _ = io.WriteString(w, `{"kind":"StorageClassList","apiVersion":"storage.k8s.io/v1","items":[]}`)
-				case strings.HasSuffix(r.URL.Path, "/runtimeclasses"):
-					_, _ = io.WriteString(w, `{"kind":"RuntimeClassList","apiVersion":"node.k8s.io/v1","items":[]}`)
-				default:
-					http.NotFound(w, r)
-				}
-			}))
-			defer srv.Close()
-			caPEM := pem.EncodeToMemory(&pem.Block{Type: "CERTIFICATE", Bytes: srv.Certificate().Raw})
-			p, err := Parse(Credential{Kind: CredentialToken, APIServer: srv.URL, Token: "t0ken", CAPEM: string(caPEM)}, false)
-			if err != nil {
-				t.Fatal(err)
-			}
-			res := Check(context.Background(), p.Config, time.Now())
+					return true
+				},
+				storageJSON: `{"kind":"StorageClassList","apiVersion":"storage.k8s.io/v1","items":[]}`,
+				runtimeJSON: `{"kind":"RuntimeClassList","apiVersion":"node.k8s.io/v1","items":[]}`,
+			})
+			res := Check(context.Background(), cfg, time.Now())
 			if !res.OK() {
 				t.Fatalf("warnings must not make the credential unhealthy: %+v", res)
 			}
@@ -712,44 +723,27 @@ func TestCheckSanitizesPermissionAndWarningErrors(t *testing.T) {
 		{"optional warning error sanitized", false, true},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			srv := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-				w.Header().Set("Content-Type", "application/json")
-				switch {
-				case r.URL.Path == "/version":
-					_, _ = io.WriteString(w, `{"major":"1","minor":"31","gitVersion":"v1.31.2"}`)
-				case strings.HasSuffix(r.URL.Path, "/selfsubjectaccessreviews"):
-					if tc.failSSAR {
-						w.WriteHeader(http.StatusInternalServerError)
-						_, _ = io.WriteString(w, `{"kind":"Status","apiVersion":"v1","status":"Failure","code":500,"message":"echo `+secret+`"}`)
-						return
+			cfg, _ := newCheckTestServer(t, checkServerOpts{
+				onSSAR: func(w http.ResponseWriter, _ *http.Request) bool {
+					if !tc.failSSAR {
+						return false
 					}
-					var review authorizationv1.SelfSubjectAccessReview
-					_ = json.NewDecoder(r.Body).Decode(&review)
-					review.Status.Allowed = true
-					review.APIVersion, review.Kind = "authorization.k8s.io/v1", "SelfSubjectAccessReview"
-					_ = json.NewEncoder(w).Encode(review)
-				case strings.HasSuffix(r.URL.Path, "/subjectaccessreviews"):
+					w.WriteHeader(http.StatusInternalServerError)
+					_, _ = io.WriteString(w, `{"kind":"Status","apiVersion":"v1","status":"Failure","code":500,"message":"echo `+secret+`"}`)
+					return true
+				},
+				onSAR: func(w http.ResponseWriter, review *authorizationv1.SubjectAccessReview) bool {
 					if tc.failSAR {
 						w.WriteHeader(http.StatusServiceUnavailable)
 						_, _ = io.WriteString(w, `{"kind":"Status","apiVersion":"v1","status":"Failure","code":503,"message":"proxy echo `+secret+`"}`)
-						return
+						return true
 					}
-					var review authorizationv1.SubjectAccessReview
-					_ = json.NewDecoder(r.Body).Decode(&review)
 					review.Status.Allowed = true
-					review.APIVersion, review.Kind = "authorization.k8s.io/v1", "SubjectAccessReview"
-					_ = json.NewEncoder(w).Encode(review)
-				default:
-					_, _ = io.WriteString(w, `{"kind":"List","apiVersion":"v1","items":[]}`)
-				}
-			}))
-			defer srv.Close()
-			caPEM := pem.EncodeToMemory(&pem.Block{Type: "CERTIFICATE", Bytes: srv.Certificate().Raw})
-			p, err := Parse(Credential{Kind: CredentialToken, APIServer: srv.URL, Token: "t0ken", CAPEM: string(caPEM)}, false)
-			if err != nil {
-				t.Fatal(err)
-			}
-			res := Check(context.Background(), p.Config, time.Now())
+					return false
+				},
+				defaultList: true,
+			})
+			res := Check(context.Background(), cfg, time.Now())
 			if tc.failSSAR {
 				if res.OK() || !strings.Contains(res.Error, "HTTP 500") || strings.Contains(res.Error, secret) {
 					t.Fatalf("expected sanitized HTTP 500 permission error without secret, got %+v", res)
@@ -777,35 +771,15 @@ func TestCheckSuppressesUpstreamHTTPWarningHeaders(t *testing.T) {
 	rest.SetDefaultWarningHandler(spy)
 	t.Cleanup(func() { rest.SetDefaultWarningHandler(rest.WarningLogger{}) })
 
-	srv := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		w.Header().Set("Content-Type", "application/json")
-		w.Header().Set("Warning", `299 - "upstream-warning-leaked-secret-token"`)
-		switch {
-		case r.URL.Path == "/version":
-			_, _ = io.WriteString(w, `{"major":"1","minor":"31","gitVersion":"v1.31.2"}`)
-		case strings.HasSuffix(r.URL.Path, "/selfsubjectaccessreviews"):
-			var review authorizationv1.SelfSubjectAccessReview
-			_ = json.NewDecoder(r.Body).Decode(&review)
-			review.Status.Allowed = true
-			review.APIVersion, review.Kind = "authorization.k8s.io/v1", "SelfSubjectAccessReview"
-			_ = json.NewEncoder(w).Encode(review)
-		case strings.HasSuffix(r.URL.Path, "/subjectaccessreviews"):
-			var review authorizationv1.SubjectAccessReview
-			_ = json.NewDecoder(r.Body).Decode(&review)
+	cfg, _ := newCheckTestServer(t, checkServerOpts{
+		headers: http.Header{"Warning": {`299 - "upstream-warning-leaked-secret-token"`}},
+		onSAR: func(_ http.ResponseWriter, review *authorizationv1.SubjectAccessReview) bool {
 			review.Status.Allowed = false
-			review.APIVersion, review.Kind = "authorization.k8s.io/v1", "SubjectAccessReview"
-			_ = json.NewEncoder(w).Encode(review)
-		default:
-			_, _ = io.WriteString(w, `{"kind":"List","apiVersion":"v1","items":[]}`)
-		}
-	}))
-	defer srv.Close()
-	caPEM := pem.EncodeToMemory(&pem.Block{Type: "CERTIFICATE", Bytes: srv.Certificate().Raw})
-	p, err := Parse(Credential{Kind: CredentialToken, APIServer: srv.URL, Token: "t0ken", CAPEM: string(caPEM)}, false)
-	if err != nil {
-		t.Fatal(err)
-	}
-	res := Check(context.Background(), p.Config, time.Now())
+			return false
+		},
+		defaultList: true,
+	})
+	res := Check(context.Background(), cfg, time.Now())
 	if len(spy.messages) != 0 {
 		t.Fatalf("HTTP Warning headers must never be forwarded to default logger, got %v", spy.messages)
 	}
@@ -826,36 +800,18 @@ func TestParseBlocksLoopbackWhenEnabled(t *testing.T) {
 }
 
 func TestCheckWarnsWhenPlatformCannotCreateEphemeralPods(t *testing.T) {
-	srv := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		w.Header().Set("Content-Type", "application/json")
-		switch {
-		case r.URL.Path == "/version":
-			_, _ = io.WriteString(w, `{"gitVersion":"v1.36.0"}`)
-		case strings.HasSuffix(r.URL.Path, "/selfsubjectaccessreviews"):
-			var review authorizationv1.SelfSubjectAccessReview
-			_ = json.NewDecoder(r.Body).Decode(&review)
-			ra := review.Spec.ResourceAttributes
-			isEphemeralPodsCreate := ra != nil && ra.Group == "" && ra.Resource == "pods" && ra.Verb == "create" && ra.Namespace == ""
-			review.Status.Allowed = !isEphemeralPodsCreate
-			review.APIVersion, review.Kind = "authorization.k8s.io/v1", "SelfSubjectAccessReview"
-			_ = json.NewEncoder(w).Encode(review)
-		case strings.HasSuffix(r.URL.Path, "/subjectaccessreviews"):
-			var review authorizationv1.SubjectAccessReview
-			_ = json.NewDecoder(r.Body).Decode(&review)
+	cfg, _ := newCheckTestServer(t, checkServerOpts{
+		version: `{"gitVersion":"v1.36.0"}`,
+		ssarAllowed: func(ra *authorizationv1.ResourceAttributes) bool {
+			return ra == nil || ra.Group != "" || ra.Resource != "pods" || ra.Verb != "create" || ra.Namespace != ""
+		},
+		onSAR: func(_ http.ResponseWriter, review *authorizationv1.SubjectAccessReview) bool {
 			review.Status.Allowed = true
-			review.APIVersion, review.Kind = "authorization.k8s.io/v1", "SubjectAccessReview"
-			_ = json.NewEncoder(w).Encode(review)
-		default:
-			_, _ = io.WriteString(w, `{"kind":"List","apiVersion":"v1","items":[]}`)
-		}
-	}))
-	defer srv.Close()
-	caPEM := pem.EncodeToMemory(&pem.Block{Type: "CERTIFICATE", Bytes: srv.Certificate().Raw})
-	p, err := Parse(Credential{Kind: CredentialToken, APIServer: srv.URL, Token: "t0ken", CAPEM: string(caPEM)}, false)
-	if err != nil {
-		t.Fatal(err)
-	}
-	res := Check(context.Background(), p.Config, time.Now())
+			return false
+		},
+		defaultList: true,
+	})
+	res := Check(context.Background(), cfg, time.Now())
 	if !res.OK() {
 		t.Fatalf("missing ephemeral pods create must not fail Check.OK(), got %+v", res)
 	}

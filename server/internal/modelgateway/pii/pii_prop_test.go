@@ -287,7 +287,7 @@ func TestPropMaskRequestBodyThreeProtocolsZeroLeakAndDeterminism(t *testing.T) {
 		var firstOut []byte
 		for run := range 5 {
 			sess := reg.NewSession("tnt_prop_zero_leak")
-			masked, changed := MaskRequestBody(proto, reqBytes, sess)
+			masked, changed := MaskRequestBodyWithConfig(proto, reqBytes, sess, DefaultConfig())
 			if !changed {
 				sess.Clear()
 				t.Fatalf("proto=%s run=%d: expected MaskRequestBody changed=true\nin=%s", proto, run, reqBytes)

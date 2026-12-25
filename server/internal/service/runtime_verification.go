@@ -387,20 +387,21 @@ func (s *RuntimeVerificationService) advance(ctx context.Context, id string, now
 					ownerRefID:  v.ID,
 					maxLifetime: 30 * time.Minute,
 				}
-				if err == nil && v.CustomImageBuildID.Valid {
+				if err == nil {
 					in := CreateInstanceInput{Name: "verify-" + v.ID, ProjectID: cfg.ProjectID, InstanceClass: cfg.InstanceClass, skipQuota: true, ephemeralLease: lease}
-					var b sqlc.CustomImageBuild
-					b, err = nq.GetCustomImageBuild(ctx, sqlc.GetCustomImageBuildParams{TenantID: v.TenantID, ID: v.CustomImageBuildID.String})
-					if err == nil && (b.Status != domain.BuildVerifying || b.ImageRef == "") {
-						err = errBuildNotVerifying
+					if v.CustomImageBuildID.Valid {
+						var b sqlc.CustomImageBuild
+						b, err = nq.GetCustomImageBuild(ctx, sqlc.GetCustomImageBuildParams{TenantID: v.TenantID, ID: v.CustomImageBuildID.String})
+						if err == nil && (b.Status != domain.BuildVerifying || b.ImageRef == "") {
+							err = errBuildNotVerifying
+						}
+						if err == nil {
+							in.customImage = &instanceCustomImage{ImageRef: b.ImageRef, CustomImageID: b.CustomImageID, BuildID: b.ID}
+						}
 					}
 					if err == nil {
-						in.customImage = &instanceCustomImage{ImageRef: b.ImageRef, CustomImageID: b.CustomImageID, BuildID: b.ID}
 						err = s.instances.createInTx(ctx, nq, nested, store.Scope{TenantID: cfg.TenantID}, authz.Principal{UserID: cfg.OwnerID, TenantRole: m.Role}, in, cfg.OwnerID, v.RuntimeVersionID, lifecycle.Actor{System: true}, in.Name, "", &op)
 					}
-				} else if err == nil {
-					in := CreateInstanceInput{Name: "verify-" + v.ID, ProjectID: cfg.ProjectID, InstanceClass: cfg.InstanceClass, skipQuota: true, ephemeralLease: lease}
-					err = s.instances.createInTx(ctx, nq, nested, store.Scope{TenantID: cfg.TenantID}, authz.Principal{UserID: cfg.OwnerID, TenantRole: m.Role}, in, cfg.OwnerID, v.RuntimeVersionID, lifecycle.Actor{System: true}, in.Name, "", &op)
 				}
 			}
 			if err != nil {

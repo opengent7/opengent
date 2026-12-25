@@ -32,6 +32,7 @@ type K8sAPIRunner struct {
 
 	mu      sync.Mutex
 	running map[string]*apiCluster
+	wg      sync.WaitGroup
 }
 
 type K8sComponentImages struct {
@@ -127,32 +128,48 @@ func (r *K8sAPIRunner) Sync(ctx context.Context) error {
 			r.logger.WarnContext(ctx, "deploy in-cluster components", "target_id", row.ID, "error", err)
 		}
 	}
+	var stopped []*apiCluster
 	r.mu.Lock()
 	for id, c := range r.running {
 		if !desired[id] {
 			c.cancel()
 			delete(r.running, id)
+			stopped = append(stopped, c)
 		}
 	}
 	r.mu.Unlock()
+	for _, c := range stopped {
+		<-c.done
+	}
 	return nil
 }
 
 func (r *K8sAPIRunner) ensureReconciling(targetID, fingerprint string, p *k8s.Parsed) {
 	r.mu.Lock()
-	defer r.mu.Unlock()
+	var prev *apiCluster
 	if c, ok := r.running[targetID]; ok {
 		if c.fingerprint == fingerprint {
+			r.mu.Unlock()
 			return
 		}
-		c.cancel()
+		prev = c
+		prev.cancel()
 	}
 	ctx, cancel := context.WithCancel(context.Background())
 	c := &apiCluster{fingerprint: fingerprint, cancel: cancel, done: make(chan struct{})}
 	r.running[targetID] = c
+	r.wg.Add(1)
+	r.mu.Unlock()
 	logger := r.logger.With("target_id", targetID)
 	go func() {
+		defer r.wg.Done()
 		defer close(c.done)
+		if prev != nil {
+			<-prev.done
+		}
+		if ctx.Err() != nil {
+			return
+		}
 		for {
 			err := r.reconcile(ctx, p, logger)
 			if ctx.Err() != nil {
@@ -175,8 +192,8 @@ func (r *K8sAPIRunner) stopAll() {
 	r.mu.Unlock()
 	for _, c := range running {
 		c.cancel()
-		<-c.done
 	}
+	r.wg.Wait()
 }
 
 func (r *K8sAPIRunner) deploy(ctx context.Context, row sqlc.ListK8sAPITargetsRow, p *k8s.Parsed) error {

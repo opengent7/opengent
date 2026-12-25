@@ -12,10 +12,8 @@ import (
 	"net"
 	"net/http"
 	"net/netip"
-	"slices"
 	"strconv"
 	"strings"
-	"sync"
 	"time"
 
 	"github.com/google/go-containerregistry/pkg/name"
@@ -61,16 +59,9 @@ type BuildOptions struct {
 	Lookup                          func(ctx context.Context, host string) ([]netip.Addr, error)
 }
 
-var (
-	errBuildCancelled = errors.New("build cancelled")
-	errBuildTimeout   = errors.New("build timed out")
-)
-
 type buildRunner struct {
-	opts BuildOptions
-
-	mu      sync.Mutex
-	running map[string]context.CancelCauseFunc
+	opts    BuildOptions
+	tracker *imagebuild.BuildTracker
 }
 
 func (a *Agent) SetBuilds(opts BuildOptions) {
@@ -86,7 +77,7 @@ func (a *Agent) SetBuilds(opts BuildOptions) {
 	if opts.StartTimeout <= 0 {
 		opts.StartTimeout = 5 * time.Minute
 	}
-	a.builds = &buildRunner{opts: opts, running: map[string]context.CancelCauseFunc{}}
+	a.builds = &buildRunner{opts: opts, tracker: imagebuild.NewBuildTracker()}
 }
 
 func (a *Agent) CleanupOrphanBuilds(ctx context.Context) {
@@ -109,31 +100,14 @@ func (a *Agent) activeBuilds() []string {
 	if a.builds == nil {
 		return nil
 	}
-	a.builds.mu.Lock()
-	defer a.builds.mu.Unlock()
-	out := make([]string, 0, len(a.builds.running))
-	for id := range a.builds.running {
-		out = append(out, id)
-	}
-	slices.Sort(out)
-	return out
+	return a.builds.tracker.Active()
 }
 
 func (a *Agent) cancelBuild(buildID, reason string) {
 	if a.builds == nil {
 		return
 	}
-	a.builds.mu.Lock()
-	cancel := a.builds.running[buildID]
-	a.builds.mu.Unlock()
-	if cancel == nil {
-		return
-	}
-	if reason == "timeout" {
-		cancel(errBuildTimeout)
-	} else {
-		cancel(errBuildCancelled)
-	}
+	a.builds.tracker.Cancel(buildID, reason)
 }
 
 func (a *Agent) startBuild(_ context.Context, m *tunnelv1.RunImageBuild) {
@@ -149,20 +123,14 @@ func (a *Agent) startBuild(_ context.Context, m *tunnelv1.RunImageBuild) {
 		return
 	}
 	ctx, cancel := context.WithCancelCause(leaderCtx)
-	a.builds.mu.Lock()
-	if _, ok := a.builds.running[m.GetBuildId()]; ok {
-		a.builds.mu.Unlock()
+	if !a.builds.tracker.TryAdd(m.GetBuildId(), cancel) {
 		cancel(nil)
 		return
 	}
-	a.builds.running[m.GetBuildId()] = cancel
-	a.builds.mu.Unlock()
 	a.wgMu.Lock()
 	if leaderCtx.Err() != nil {
 		a.wgMu.Unlock()
-		a.builds.mu.Lock()
-		delete(a.builds.running, m.GetBuildId())
-		a.builds.mu.Unlock()
+		a.builds.tracker.Remove(m.GetBuildId())
 		cancel(nil)
 		return
 	}
@@ -171,9 +139,7 @@ func (a *Agent) startBuild(_ context.Context, m *tunnelv1.RunImageBuild) {
 	go func() {
 		defer a.wg.Done()
 		defer func() {
-			a.builds.mu.Lock()
-			delete(a.builds.running, m.GetBuildId())
-			a.builds.mu.Unlock()
+			a.builds.tracker.Remove(m.GetBuildId())
 			cancel(nil)
 		}()
 		a.runBuild(ctx, m)
@@ -182,7 +148,7 @@ func (a *Agent) startBuild(_ context.Context, m *tunnelv1.RunImageBuild) {
 
 func (a *Agent) runBuild(ctx context.Context, m *tunnelv1.RunImageBuild) {
 	r := a.builds
-	secrets := []string{m.GetPushToken(), m.GetBaseAuth().GetToken(), m.GetRescanAuth().GetToken(), m.GetScan().GetDbAuth().GetToken()}
+	secrets := imagebuild.BuildSecrets(m)
 	log := imagebuild.NewLogChunker(m.GetBuildId(), m.GetTenantId(), m.GetLogLimitBytes(),
 		secrets,
 		func(l *tunnelv1.ImageBuildLog) {
@@ -205,21 +171,7 @@ func (a *Agent) runBuild(ctx context.Context, m *tunnelv1.RunImageBuild) {
 		return
 	}
 	if err != nil {
-		var f *imagebuild.Failure
-		switch cause := context.Cause(ctx); {
-		case errors.Is(cause, errBuildCancelled):
-			st = &tunnelv1.ImageBuildStatus{Phase: domain.BuildCancelled}
-			_, _ = fmt.Fprintf(log, "\n[opengent] build cancelled\n")
-		case errors.Is(cause, errBuildTimeout):
-			st = &tunnelv1.ImageBuildStatus{Phase: domain.BuildFailed, ErrorCode: domain.BuildErrTimeout, Message: "the build exceeded its time limit"}
-			_, _ = fmt.Fprintf(log, "\n[opengent] build timed out\n")
-		case errors.As(err, &f):
-			st = &tunnelv1.ImageBuildStatus{Phase: f.Phase, ErrorCode: f.Code, Message: f.Message}
-			_, _ = fmt.Fprintf(log, "\n[opengent] %s: %s\n", f.Code, f.Message)
-		default:
-			st = &tunnelv1.ImageBuildStatus{Phase: domain.BuildFailed, ErrorCode: domain.BuildErrFailed, Message: "internal error on the build machine"}
-			a.logger.Warn("image build failed", "build_id", m.GetBuildId(), "error", imagebuild.Redact(err.Error(), secrets...))
-		}
+		st = imagebuild.StatusFromError(ctx, err, log, a.logger, m.GetBuildId(), secrets)
 	}
 	log.Close()
 	st.Message = imagebuild.Redact(st.Message, secrets...)
@@ -317,7 +269,7 @@ func (a *Agent) executeBuild(ctx context.Context, m *tunnelv1.RunImageBuild, log
 		}
 		return nil, imagebuild.Fail(domain.BuildFailed, domain.BuildErrPrepareFailed, "create the build: %s", imagebuild.Redact(err.Error(), m.GetPushToken(), m.GetBaseAuth().GetToken()))
 	}
-	wctx, cancel := context.WithTimeoutCause(ctx, timeout+35*time.Minute, errBuildTimeout)
+	wctx, cancel := context.WithTimeoutCause(ctx, timeout+35*time.Minute, imagebuild.ErrBuildTimeout)
 	defer cancel()
 	sctx, stopLogs := context.WithCancel(wctx)
 	rescan := m.GetRescanImage() != ""
@@ -761,35 +713,14 @@ func (a *Agent) sendBuildStatus(st *tunnelv1.ImageBuildStatus) {
 }
 
 func (a *Agent) sendReliable(msg *tunnelv1.AgentMessage) {
-	lctx := a.leaderContext()
-	for attempt := range 10 {
-		if lctx.Err() != nil {
-			return
-		}
+	imagebuild.SendReliable(a.leaderContext(), func() imagebuild.MessageSender {
 		a.mu.Lock()
-		s := a.sender
-		a.mu.Unlock()
-		if s == nil {
-			return
+		defer a.mu.Unlock()
+		if a.sender == nil {
+			return nil
 		}
-		ctx, cancel := context.WithTimeout(lctx, 10*time.Second)
-		err := s.Send(ctx, msg)
-		cancel()
-		if err == nil {
-			return
-		}
-		if attempt == 9 {
-			a.logger.Warn("build message not delivered", "error", err)
-			return
-		}
-		timer := time.NewTimer(a.retryDelay())
-		select {
-		case <-lctx.Done():
-			timer.Stop()
-			return
-		case <-timer.C:
-		}
-	}
+		return a.sender
+	}, a.retryDelay(), a.logger, msg)
 }
 
 func (a *Agent) retryDelay() time.Duration {

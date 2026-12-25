@@ -36,25 +36,7 @@ func TestSandboxUpgradeApply(t *testing.T) {
 		fakeSandboxPlatform: &fakeSandboxPlatform{t: t, runtime: runtimeAddr, enroll: lp.enrollAddr, hub: lp.hubAddr, dirs: map[string]string{}, running: map[string]context.CancelFunc{}, calls: map[string]int{}},
 		ensures:             map[string][]provider.EnsureRequest{},
 	}
-	lp.built.Lifecycle.Sandboxes.ReplaceFixtureDriver("opensandbox", platform)
-	lp.built.Targets.SetSandboxDrivers(map[string]service.SandboxDriver{"opensandbox": platform})
-	t.Cleanup(func() {
-		platform.fakeSandboxPlatform.mu.Lock()
-		defer platform.fakeSandboxPlatform.mu.Unlock()
-		for _, cancel := range platform.running {
-			cancel()
-		}
-	})
-	r := c.do(http.MethodPost, "/targets", map[string]any{"name": "osb", "type": "sandbox", "sandbox": map[string]any{
-		"driver": "opensandbox", "hosting": "self-hosted", "endpoint": "http://opensandbox.test:8090", "max_concurrency": 4,
-	}}, bearer(w.adminA), h)
-	expect(t, r, http.StatusCreated, "")
-	target := r.str("id")
-	expect(t, c.do(http.MethodPut, "/targets/"+target+"/sandbox-credential", map[string]any{"api_key": "good-key"}, bearer(w.adminA), h), http.StatusOK, "")
-	expect(t, c.do(http.MethodGet, "/instance-classes", nil, bearer(w.adminA), h), http.StatusOK, "")
-	if _, err := platformExec(`UPDATE instance_classes SET allowed_target_types = ARRAY['sandbox'] WHERE tenant_id = $1`, w.tenantA); err != nil {
-		t.Fatal(err)
-	}
+	setupFakeSandboxTarget(t, lp, platform.fakeSandboxPlatform, platform, 4)
 	lastImage := func(id string) string {
 		platform.mu.Lock()
 		defer platform.mu.Unlock()
@@ -99,7 +81,7 @@ func TestSandboxUpgradeApply(t *testing.T) {
 
 	newImage := fakeDigestImage()
 	newRuntime := useDefaultRuntime(t, c, w.super, newImage)
-	r = c.do(http.MethodPost, "/instances/"+id+":upgrade", nil, bearer(w.memberA), h)
+	r := c.do(http.MethodPost, "/instances/"+id+":upgrade", nil, bearer(w.memberA), h)
 	expect(t, r, http.StatusAccepted, "")
 	op := r.body["operation"].(map[string]any)
 	if op["type"] != "restart" {
@@ -331,25 +313,7 @@ func TestSandboxEgressReapply(t *testing.T) {
 	runtimeAddr, _ := startFakeRuntimeAgent(t, lp.nodePlatform)
 	base := &fakeSandboxPlatform{t: t, runtime: runtimeAddr, enroll: lp.enrollAddr, hub: lp.hubAddr, dirs: map[string]string{}, running: map[string]context.CancelFunc{}, calls: map[string]int{}}
 	d := &reapplyDriver{fakeSandboxPlatform: base, applied: map[string][]string{}}
-	lp.built.Lifecycle.Sandboxes.ReplaceFixtureDriver("opensandbox", d)
-	lp.built.Targets.SetSandboxDrivers(map[string]service.SandboxDriver{"opensandbox": d})
-	t.Cleanup(func() {
-		base.mu.Lock()
-		defer base.mu.Unlock()
-		for _, cancel := range base.running {
-			cancel()
-		}
-	})
-	r := c.do(http.MethodPost, "/targets", map[string]any{"name": "osb", "type": "sandbox", "sandbox": map[string]any{
-		"driver": "opensandbox", "hosting": "self-hosted", "endpoint": "http://opensandbox.test:8090", "max_concurrency": 4,
-	}}, bearer(w.adminA), h)
-	expect(t, r, http.StatusCreated, "")
-	target := r.str("id")
-	expect(t, c.do(http.MethodPut, "/targets/"+target+"/sandbox-credential", map[string]any{"api_key": "good-key"}, bearer(w.adminA), h), http.StatusOK, "")
-	expect(t, c.do(http.MethodGet, "/instance-classes", nil, bearer(w.adminA), h), http.StatusOK, "")
-	if _, err := platformExec(`UPDATE instance_classes SET allowed_target_types = ARRAY['sandbox'] WHERE tenant_id = $1`, w.tenantA); err != nil {
-		t.Fatal(err)
-	}
+	target := setupFakeSandboxTarget(t, lp, base, d, 4)
 	running := sessionInstance(t, lp, "running")
 	sleeping := sessionInstance(t, lp, "sleeping")
 	expect(t, c.do(http.MethodPost, "/instances/"+sleeping+":hibernate", nil, bearer(w.memberA), h), http.StatusAccepted, "")
@@ -360,7 +324,7 @@ func TestSandboxEgressReapply(t *testing.T) {
 	}
 	expect(t, reapply(w.memberA, h), http.StatusForbidden, "PERMISSION_DENIED")
 	expect(t, reapply(w.super, tenantHeader(w.slugB)), http.StatusNotFound, "NOT_FOUND")
-	r = reapply(w.adminA, h)
+	r := reapply(w.adminA, h)
 	expect(t, r, http.StatusOK, "")
 	statuses := map[string]string{}
 	for _, it := range r.body["items"].([]any) {

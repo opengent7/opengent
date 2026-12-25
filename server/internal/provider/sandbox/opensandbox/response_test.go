@@ -2,56 +2,18 @@ package opensandbox
 
 import (
 	"context"
-	"errors"
-	"io"
 	"net/http"
-	"strings"
 	"testing"
 
 	"github.com/opengent7/opengent/server/internal/provider/sandbox"
+	"github.com/opengent7/opengent/server/internal/provider/sandbox/sandboxtest"
 )
 
+type responseTransport = sandboxtest.RoundTripFunc
+
 func TestResponseReadFailure(t *testing.T) {
-	for _, decode := range []bool{false, true} {
-		t.Run(map[bool]string{false: "discard response", true: "decode response"}[decode], func(t *testing.T) {
-			body := &interruptedResponseBody{Reader: strings.NewReader(`{}`)}
-			d := &Driver{HTTP: &http.Client{Transport: responseTransport(func(*http.Request) (*http.Response, error) {
-				return &http.Response{StatusCode: http.StatusOK, Body: body, Header: http.Header{}}, nil
-			})}}
-			target := sandbox.Target{Endpoint: "https://sandbox.example"}
-			var out any
-			if decode {
-				out = &map[string]any{}
-			}
-			err := d.do(context.Background(), target, http.MethodPost, "/sandboxes", nil, out)
-			if !errors.Is(err, io.ErrUnexpectedEOF) {
-				t.Fatalf("expected response read error, got %v", err)
-			}
-			if !body.closed {
-				t.Fatal("response body was not closed")
-			}
-		})
-	}
-}
-
-type responseTransport func(*http.Request) (*http.Response, error)
-
-func (f responseTransport) RoundTrip(r *http.Request) (*http.Response, error) { return f(r) }
-
-type interruptedResponseBody struct {
-	*strings.Reader
-	closed bool
-}
-
-func (b *interruptedResponseBody) Read(p []byte) (int, error) {
-	n, err := b.Reader.Read(p)
-	if errors.Is(err, io.EOF) {
-		return n, io.ErrUnexpectedEOF
-	}
-	return n, err
-}
-
-func (b *interruptedResponseBody) Close() error {
-	b.closed = true
-	return nil
+	sandboxtest.AssertResponseReadFailure(t, func(client *http.Client, target sandbox.Target, out any) error {
+		d := &Driver{HTTP: client}
+		return d.do(context.Background(), target, http.MethodPost, "/sandboxes", nil, out)
+	})
 }

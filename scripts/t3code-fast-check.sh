@@ -340,46 +340,34 @@ is_i18n_relpath() {
   return 1
 }
 
-add_raw_unique() {
-  local p=$1 existing
-  p=${p#./}
-  if [ -z "$p" ] || is_ignored_t3_relpath "$p"; then
-    return 0
-  fi
-  for existing in ${CHANGED_RAW[@]+"${CHANGED_RAW[@]}"}; do
-    if [ "$existing" = "$p" ]; then
+array_contains() {
+  local needle=$1 item
+  shift
+  for item in "$@"; do
+    if [[ "$item" == "$needle" ]]; then
       return 0
     fi
   done
-  CHANGED_RAW+=("$p")
+  return 1
 }
 
-add_worktree_unique() {
-  local p=$1 existing
+add_bucket_unique() {
+  local bucket=$1 p=$2
   p=${p#./}
   if [ -z "$p" ] || is_ignored_t3_relpath "$p"; then
     return 0
   fi
-  for existing in ${WORKTREE_RAW[@]+"${WORKTREE_RAW[@]}"}; do
-    if [ "$existing" = "$p" ]; then
-      return 0
-    fi
-  done
-  WORKTREE_RAW+=("$p")
-}
-
-add_post_merge_unique() {
-  local p=$1 existing
-  p=${p#./}
-  if [ -z "$p" ] || is_ignored_t3_relpath "$p"; then
-    return 0
-  fi
-  for existing in ${POST_MERGE_RAW[@]+"${POST_MERGE_RAW[@]}"}; do
-    if [ "$existing" = "$p" ]; then
-      return 0
-    fi
-  done
-  POST_MERGE_RAW+=("$p")
+  case "$bucket" in
+    raw)
+      array_contains "$p" ${CHANGED_RAW[@]+"${CHANGED_RAW[@]}"} || CHANGED_RAW+=("$p")
+      ;;
+    worktree)
+      array_contains "$p" ${WORKTREE_RAW[@]+"${WORKTREE_RAW[@]}"} || WORKTREE_RAW+=("$p")
+      ;;
+    post_merge)
+      array_contains "$p" ${POST_MERGE_RAW[@]+"${POST_MERGE_RAW[@]}"} || POST_MERGE_RAW+=("$p")
+      ;;
+  esac
 }
 
 collect_git_z_into() {
@@ -392,11 +380,7 @@ collect_git_z_into() {
   fi
   while IFS= read -r -d '' entry; do
     if [ -n "$entry" ]; then
-      case "$bucket" in
-        raw) add_raw_unique "$entry" ;;
-        worktree) add_worktree_unique "$entry" ;;
-        post_merge) add_post_merge_unique "$entry" ;;
-      esac
+      add_bucket_unique "$bucket" "$entry"
     fi
   done <"$tmp_z"
   rm -f "$tmp_z"
@@ -520,7 +504,7 @@ resolve_latest_branch_merge() {
   fi
   collect_git_z_into post_merge diff -z --no-renames --name-only --diff-filter=ACMRTD "${LATEST_MERGE}...HEAD" --
   for wt_item in ${WORKTREE_RAW[@]+"${WORKTREE_RAW[@]}"}; do
-    add_post_merge_unique "$wt_item"
+    add_bucket_unique post_merge "$wt_item"
   done
 }
 
@@ -545,7 +529,7 @@ if [ "${#EXPLICIT_FILES[@]}" -gt 0 ]; then
         exit "$EXIT_BLOCKED"
         ;;
     esac
-    add_raw_unique "$f"
+    add_bucket_unique raw "$f"
   done
 else
   probe_git_head_state "$T3_DIR" "repository"
@@ -617,7 +601,7 @@ else
         collect_git_z_into raw diff -z --no-renames --name-only --diff-filter=ACMRTD "${VERIFIED_BASE}...HEAD" --
       fi
       for wt_item in ${WORKTREE_RAW[@]+"${WORKTREE_RAW[@]}"}; do
-        add_raw_unique "$wt_item"
+        add_bucket_unique raw "$wt_item"
       done
       if [ "$SCOPE_MODE" = "auto" ] && [ "${#CHANGED_RAW[@]}" -gt "$MAX_FILES" ]; then
         FULL_DELTA_COUNT="${#CHANGED_RAW[@]}"
@@ -860,11 +844,6 @@ discover_colocated_tests_for() {
 NEEDS_I18N_CHECK=0
 
 for rel in "${CHANGED_RAW[@]}"; do
-  case "$rel" in
-    node_modules/*|*/node_modules/*|dist/*|*/dist/*|dist-electron/*|*/dist-electron/*|.repos/*|.vite-plus/*|*/.vite-plus/*|packages/opengent-sdk/lib/*|*/routeTree.gen.ts|routeTree.gen.ts)
-      continue
-      ;;
-  esac
   verify_physical_containment_in_t3 "$rel"
   if [ "$RUN_I18N_CHECK" -eq 1 ] && is_i18n_relpath "$rel"; then
     NEEDS_I18N_CHECK=1

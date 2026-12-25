@@ -12,8 +12,6 @@ import (
 
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgtype"
-	"github.com/jackc/pgx/v5/stdlib"
-	"github.com/pressly/goose/v3"
 
 	"github.com/opengent7/opengent/server/internal/pkg/ids"
 	"github.com/opengent7/opengent/server/internal/store/sqlc"
@@ -22,25 +20,7 @@ import (
 func TestRecoveryMigrationPreservesHistoricalSources(t *testing.T) {
 	const previousVersion, recoveryVersion = int64(20261020010000), int64(20261020020000)
 	ctx := context.Background()
-	url := startEmptyPostgres(t)
-	cfg, err := pgx.ParseConfig(url)
-	if err != nil {
-		t.Fatal(err)
-	}
-	migrationDB := stdlib.OpenDB(*cfg)
-	defer func() { _ = migrationDB.Close() }()
-	migrator, err := goose.NewProvider(goose.DialectPostgres, migrationDB, mustSub(migrations, "migrations"))
-	if err != nil {
-		t.Fatal(err)
-	}
-	if _, err := migrator.UpTo(ctx, previousVersion); err != nil {
-		t.Fatal(err)
-	}
-	app, err := Open(ctx, url, 2, "opengent_app")
-	if err != nil {
-		t.Fatal(err)
-	}
-	defer app.Close()
+	app, _, migrator := startMigratedPostgresAt(t, previousVersion)
 	tenant, owner := ids.New(ids.Tenant), ids.New(ids.User)
 	project, runtime := ids.New(ids.Project), ids.New(ids.RuntimeVersion)
 	image := "registry.test/runtime@sha256:" + strings.Repeat("a", 64)

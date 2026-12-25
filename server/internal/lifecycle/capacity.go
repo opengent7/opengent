@@ -88,11 +88,6 @@ func NodeArchesKnown(nodeArch string, cluster []byte) (arches []string, complete
 	return out, false
 }
 
-func NodeArches(nodeArch string, cluster []byte) []string {
-	arches, _ := NodeArchesKnown(nodeArch, cluster)
-	return arches
-}
-
 func CandidateArches(nodeArch string, cluster []byte) []string {
 	arches, complete := NodeArchesKnown(nodeArch, cluster)
 	if !complete {
@@ -154,9 +149,4 @@ func ClusterBuilderMembers(cluster []byte) []domain.BuilderMember {
 		})
 	}
 	return out
-}
-
-func clusterMembersFree(cluster []byte) []domain.Resources {
-	members, _ := clusterScheduleFilter("", cluster, "")
-	return members
 }

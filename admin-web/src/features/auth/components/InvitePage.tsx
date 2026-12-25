@@ -1,6 +1,6 @@
 import { zodResolver } from "@hookform/resolvers/zod";
 import { Link } from "@tanstack/react-router";
-import { useEffect, useLayoutEffect, useRef, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { useForm } from "react-hook-form";
 import { useTranslation } from "react-i18next";
 import { z } from "zod";
@@ -16,6 +16,7 @@ import { Input } from "~/components/ui/input";
 import { Spinner } from "~/components/ui/spinner";
 import { AuthLayout } from "~/features/auth/components/AuthLayout";
 import { tokenFromHash } from "~/features/auth/components/SSOVerifyPage";
+import { useStripLocationHash } from "~/features/auth/ssoRedirect";
 import { formatDateTime } from "~/lib/format";
 
 type InvitationPreview = components["schemas"]["InvitationPreview"];
@@ -27,37 +28,36 @@ export function InvitePage() {
   const [acceptedTenant, setAcceptedTenant] = useState<string>();
   const [previewAttempt, setPreviewAttempt] = useState(0);
   const startedAttempt = useRef<number | undefined>(undefined);
+  const mountedRef = useRef(false);
   const [loading, setLoading] = useState(Boolean(token));
   const [previewError, setPreviewError] = useState<unknown>(null);
   const [error, setError] = useState<unknown>(null);
 
-  useLayoutEffect(() => {
-    if (window.location.hash) {
-      window.history.replaceState(
-        window.history.state,
-        "",
-        `${window.location.pathname}${window.location.search}`,
-      );
-    }
-  }, []);
+  useStripLocationHash();
 
   useEffect(() => {
-    if (!token || previewAttempt < 0 || startedAttempt.current === previewAttempt) return;
-    startedAttempt.current = previewAttempt;
-    let active = true;
+    if (!token) return;
+    mountedRef.current = true;
+    const attempt = previewAttempt;
+    if (startedAttempt.current === attempt) {
+      return () => {
+        mountedRef.current = false;
+      };
+    }
+    startedAttempt.current = attempt;
     void api.invitations
       .preview({ body: { token } })
       .then((value) => {
-        if (active) setPreview(value);
+        if (mountedRef.current && startedAttempt.current === attempt) setPreview(value);
       })
       .catch((err: unknown) => {
-        if (active) setPreviewError(err);
+        if (mountedRef.current && startedAttempt.current === attempt) setPreviewError(err);
       })
       .finally(() => {
-        if (active) setLoading(false);
+        if (mountedRef.current && startedAttempt.current === attempt) setLoading(false);
       });
     return () => {
-      active = false;
+      mountedRef.current = false;
     };
   }, [token, previewAttempt]);
 

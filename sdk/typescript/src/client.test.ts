@@ -30,6 +30,14 @@ function mockFetch(handler: Handler) {
   return { fetch: fetch as unknown as typeof globalThis.fetch, calls };
 }
 
+function fakeJwt(sub: string, sid = `ses_${sub}`): string {
+  const payload = btoa(JSON.stringify({ sub, sid }))
+    .replace(/\+/g, "-")
+    .replace(/\//g, "_")
+    .replace(/=+$/, "");
+  return `eyJhbGciOiJFZERTQSJ9.${payload}.sig`;
+}
+
 const instance = {
   id: "ins_1",
   project_id: "prj_1",
@@ -905,20 +913,12 @@ describe("events", () => {
   });
 
   it("rejects cross-tab refresh cookie subject switch and clears stale body refreshToken on setTokens", async () => {
-    const fakeJwt = (sub: string) => {
-      const payload = btoa(JSON.stringify({ sub, sid: "ses_1" }))
-        .replace(/\+/g, "-")
-        .replace(/\//g, "_")
-        .replace(/=+$/, "");
-      return `eyJhbGciOiJFZERTQSJ9.${payload}.sig`;
-    };
-
     const expired = vi.fn();
     const patchAuths: (string | null)[] = [];
     const { fetch } = mockFetch(async (req) => {
       const url = new URL(req.url);
       if (url.pathname.endsWith("/auth/refresh")) {
-        return json(200, { access_token: fakeJwt("usr_b") });
+        return json(200, { access_token: fakeJwt("usr_b", "ses_1") });
       }
       patchAuths.push(req.headers.get("Authorization"));
       return new Response("expired", { status: 401 });
@@ -926,7 +926,7 @@ describe("events", () => {
 
     const client = createClient({
       baseUrl: "https://og.test",
-      accessToken: fakeJwt("usr_a"),
+      accessToken: fakeJwt("usr_a", "ses_1"),
       credentials: "include",
       onSessionExpired: expired,
       fetch,
@@ -935,17 +935,17 @@ describe("events", () => {
     await expect(client.me.update({ body: { name: "Admin A" } })).rejects.toBeInstanceOf(
       OpenGentApiError,
     );
-    expect(patchAuths).toEqual([`Bearer ${fakeJwt("usr_a")}`]);
+    expect(patchAuths).toEqual([`Bearer ${fakeJwt("usr_a", "ses_1")}`]);
     expect(client.session.accessToken).toBeUndefined();
     expect(expired).toHaveBeenCalledTimes(1);
 
     const c2 = createClient({
       baseUrl: "https://og.test",
-      accessToken: fakeJwt("usr_a"),
+      accessToken: fakeJwt("usr_a", "ses_1"),
       refreshToken: "ogrt_old_a",
       fetch,
     });
-    c2.setTokens({ accessToken: fakeJwt("usr_b") });
+    c2.setTokens({ accessToken: fakeJwt("usr_b", "ses_1") });
     expect(c2.session.refreshToken).toBeUndefined();
 
     let explicitRefreshCalls = 0;
@@ -954,7 +954,7 @@ describe("events", () => {
       const url = new URL(req.url);
       if (url.pathname.endsWith("/auth/refresh")) {
         explicitRefreshCalls += 1;
-        return json(200, { access_token: fakeJwt("usr_b") });
+        return json(200, { access_token: fakeJwt("usr_b", "ses_1") });
       }
       explicitPatchAuths.push(req.headers.get("Authorization"));
       return new Response("expired", { status: 401 });
@@ -966,12 +966,12 @@ describe("events", () => {
     });
     await expect(
       c3.me.update({
-        headers: { Authorization: `Bearer ${fakeJwt("usr_a")}` },
+        headers: { Authorization: `Bearer ${fakeJwt("usr_a", "ses_1")}` },
         body: { name: "Admin A" },
       }),
     ).rejects.toBeInstanceOf(OpenGentApiError);
     expect(explicitRefreshCalls).toBe(0);
-    expect(explicitPatchAuths).toEqual([`Bearer ${fakeJwt("usr_a")}`]);
+    expect(explicitPatchAuths).toEqual([`Bearer ${fakeJwt("usr_a", "ses_1")}`]);
 
     const loginExpired = vi.fn();
     let loginRefreshCalls = 0;
@@ -1032,18 +1032,18 @@ describe("events", () => {
           resolveAutoRefresh = r;
         });
         wireOrder.push("end:auto-refresh");
-        return json(200, { access_token: fakeJwt("usr_a") });
+        return json(200, { access_token: fakeJwt("usr_a", "ses_1") });
       }
       if (url.pathname.endsWith("/auth/login")) {
         wireOrder.push("start:login-b");
         wireOrder.push("end:login-b");
-        return json(200, { access_token: fakeJwt("usr_b"), must_change_password: false });
+        return json(200, { access_token: fakeJwt("usr_b", "ses_1"), must_change_password: false });
       }
       return new Response("expired", { status: 401 });
     });
     const c5 = createClient({
       baseUrl: "https://og.test",
-      accessToken: fakeJwt("usr_a"),
+      accessToken: fakeJwt("usr_a", "ses_1"),
       credentials: "include",
       fetch: serialFetch,
     });
@@ -1064,7 +1064,7 @@ describe("events", () => {
       "start:login-b",
       "end:login-b",
     ]);
-    expect(c5.session.accessToken).toBe(fakeJwt("usr_b"));
+    expect(c5.session.accessToken).toBe(fakeJwt("usr_b", "ses_1"));
 
     const wireOrder2: string[] = [];
     let refreshSignal2: AbortSignal | undefined;
@@ -1084,18 +1084,18 @@ describe("events", () => {
           resolveAutoRefresh2 = r;
         });
         wireOrder2.push("end:auto-refresh");
-        return json(200, { access_token: fakeJwt("usr_a") });
+        return json(200, { access_token: fakeJwt("usr_a", "ses_1") });
       }
       if (url.pathname.endsWith("/auth/login")) {
         wireOrder2.push("start:auth-login-b");
         wireOrder2.push("end:auth-login-b");
-        return json(200, { access_token: fakeJwt("usr_b"), must_change_password: false });
+        return json(200, { access_token: fakeJwt("usr_b", "ses_1"), must_change_password: false });
       }
       return new Response("expired", { status: 401 });
     });
     const c6 = createClient({
       baseUrl: "https://og.test",
-      accessToken: fakeJwt("usr_a"),
+      accessToken: fakeJwt("usr_a", "ses_1"),
       credentials: "include",
       fetch: serialFetch2,
     });
@@ -1122,13 +1122,6 @@ describe("events", () => {
   });
 
   it("keeps memory aligned with latest committed login cookie when a queued login fails with 401", async () => {
-    const fakeJwt = (sub: string) => {
-      const payload = btoa(JSON.stringify({ sub, sid: `ses_${sub}` }))
-        .replace(/\+/g, "-")
-        .replace(/\//g, "_")
-        .replace(/=+$/, "");
-      return `eyJhbGciOiJFZERTQSJ9.${payload}.sig`;
-    };
     const tokA = fakeJwt("usr_a");
     const tokB = fakeJwt("usr_b");
 
@@ -1188,14 +1181,6 @@ describe("events", () => {
   });
 
   it("serializes raw GET OIDC callback behind in-flight auto-refresh, aborts refresh, and clears stale token", async () => {
-    const fakeJwt = (sub: string) => {
-      const payload = btoa(JSON.stringify({ sub, sid: `ses_${sub}` }))
-        .replace(/\+/g, "-")
-        .replace(/\//g, "_")
-        .replace(/=+$/, "");
-      return `eyJhbGciOiJFZERTQSJ9.${payload}.sig`;
-    };
-
     const wireOrder: string[] = [];
     let refreshSignal: AbortSignal | undefined;
     let resolveAutoRefresh!: () => void;
@@ -1306,13 +1291,6 @@ describe("events", () => {
   });
 
   it("clears stale tokens on login body-read error, blocks tokenless cookie auto-refresh, and never retries OIDC callback", async () => {
-    const fakeJwt = (sub: string) => {
-      const payload = btoa(JSON.stringify({ sub, sid: `ses_${sub}` }))
-        .replace(/\+/g, "-")
-        .replace(/\//g, "_")
-        .replace(/=+$/, "");
-      return `eyJhbGciOiJFZERTQSJ9.${payload}.sig`;
-    };
     const tokA = fakeJwt("usr_a");
     const tokB = fakeJwt("usr_b");
 
@@ -1541,10 +1519,8 @@ describe("events", () => {
   });
 
   it("sends expected_sid on auto-refresh and aborts replay on 409 SESSION_CHANGED or sid drift", async () => {
-    const makeJwt = (sub: string, sid: string) =>
-      `eyJhbGciOiJIUzI1NiJ9.${btoa(JSON.stringify({ sub, sid })).replace(/=/g, "")}.sig`;
-    const tokA1 = makeJwt("usr_1", "ses_A");
-    const tokA2SameUserNewSid = makeJwt("usr_1", "ses_B");
+    const tokA1 = fakeJwt("usr_1", "ses_A");
+    const tokA2SameUserNewSid = fakeJwt("usr_1", "ses_B");
 
     const refreshBodies: unknown[] = [];
     let writeCount = 0;

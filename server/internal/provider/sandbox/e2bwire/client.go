@@ -9,6 +9,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"maps"
 	"net/http"
 	"net/netip"
 	"net/url"
@@ -942,6 +943,70 @@ func (c *Client) deliverVerified(ctx context.Context, t sandbox.Target, inst pro
 		return err
 	}
 	return c.sendToken(ctx, t, sess, token)
+}
+
+func SessionCap(t sandbox.Target) time.Duration {
+	if v := t.Options[domain.SandboxOptionSessionCap]; v != "" {
+		if c, err := domain.ParseSandboxSessionCap(v); err == nil {
+			return c
+		}
+	}
+	return 0
+}
+
+type EnsureSpec struct {
+	Allow           []string
+	StartScript     string
+	TemplateName    func(string, provider.Resources) (string, int64, int64)
+	BeforeCreate    func(provider.EnsureRequest) error
+	PrepareTemplate func(context.Context, sandbox.Target, provider.EnsureRequest) (string, error)
+}
+
+func (c *Client) EnsureWithToken(ctx context.Context, t sandbox.Target, r provider.EnsureRequest, token string, spec EnsureSpec) error {
+	s, err := c.FindInstance(ctx, t, r.Instance)
+	if err != nil {
+		return err
+	}
+	addrs := sandbox.PlatformAddrs(r.Env, spec.Allow)
+	var sess Session
+	var eg PlatformEgress
+	env := r.Env
+	if s != nil {
+		sess, err = c.ResumeSession(ctx, t, s, r, spec.TemplateName)
+		if err != nil {
+			return err
+		}
+		var egErr error
+		eg, egErr = c.PlatformEgress(ctx, addrs)
+		if egErr != nil {
+			env = maps.Clone(r.Env)
+			if env == nil {
+				env = map[string]string{}
+			}
+			env[KeepPinsEnv] = "1"
+		}
+	} else {
+		if !r.AllowCreateData {
+			return fmt.Errorf("%s: %w (%s)", c.prefix(), ErrSandboxMissing, r.Instance.ID)
+		}
+		if spec.BeforeCreate != nil {
+			if err := spec.BeforeCreate(r); err != nil {
+				return err
+			}
+		}
+		if eg, err = c.PlatformEgress(ctx, addrs); err != nil {
+			return err
+		}
+		tpl, err := spec.PrepareTemplate(ctx, t, r)
+		if err != nil {
+			return sandbox.ImagePrepareError(err)
+		}
+		sess, err = c.Create(ctx, t, c.CreateBody(tpl, r, eg.Allow, nil))
+		if err != nil {
+			return err
+		}
+	}
+	return c.StartRuntime(ctx, t, r.Instance, sess, spec.StartScript, env, eg.Pins, token)
 }
 
 func (c *Client) DeliverToken(ctx context.Context, t sandbox.Target, instance provider.Instance, token string) error {

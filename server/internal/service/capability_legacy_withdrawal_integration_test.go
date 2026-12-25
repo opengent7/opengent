@@ -95,7 +95,7 @@ func TestLegacyMCPFirstDeliveryAfterRestriction(t *testing.T) {
 		_, err := svc.UpdateMcpServer(ctx, server.ID, McpInput{DisabledTools: &[]string{"write"}})
 		return err
 	}
-	payload, err := svc.InstancePayload(ctx, inst)
+	payload, err := svc.InstancePayloadWithReadiness(ctx, inst, true, domain.SecretDeliveryReadiness{})
 	require.NoError(t, err)
 	require.Nil(t, snapshot.restrict)
 	require.Empty(t, payload.MCP)
@@ -135,14 +135,14 @@ func TestLegacyMCPUnconfirmedGrantLifetime(t *testing.T) {
 			}
 			initial := read()
 			bad := clientinfo.With(ctx, clientinfo.Info{UserAgent: "invalid\x00audit"})
-			_, err = svc.InstancePayload(bad, initial)
+			_, err = svc.InstancePayloadWithReadiness(bad, initial, true, domain.SecretDeliveryReadiness{})
 			require.Error(t, err)
 			require.Empty(t, read().CapabilityDesiredGrants)
 			foreign := initial
 			foreign.TenantID = f.tenantB
-			_, err = svc.InstancePayload(ctx, foreign)
+			_, err = svc.InstancePayloadWithReadiness(ctx, foreign, true, domain.SecretDeliveryReadiness{})
 			require.ErrorIs(t, err, pgx.ErrNoRows)
-			payload, err := svc.InstancePayload(ctx, initial)
+			payload, err := svc.InstancePayloadWithReadiness(ctx, initial, true, domain.SecretDeliveryReadiness{})
 			require.NoError(t, err)
 			require.Len(t, payload.MCP, 1)
 			require.Equal(t, []string{"mcp:" + server.ID}, read().CapabilityDesiredGrants)
@@ -152,7 +152,7 @@ func TestLegacyMCPUnconfirmedGrantLifetime(t *testing.T) {
 					TenantID: f.tenantA, ProjectID: f.projectA, CapabilityType: domain.CapabilityMCP, CapabilityID: server.ID, Mode: domain.ModeDisabled,
 				})
 			}))
-			empty, err := svc.InstancePayload(ctx, read())
+			empty, err := svc.InstancePayloadWithReadiness(ctx, read(), true, domain.SecretDeliveryReadiness{})
 			require.NoError(t, err)
 			require.Empty(t, empty.MCP)
 			require.Greater(t, empty.Revision, payload.Revision)
@@ -180,7 +180,7 @@ func TestLegacyMCPUnconfirmedGrantLifetime(t *testing.T) {
 			require.Equal(t, tc.wantFenced, after.CapabilityRevocationPending)
 			if tc.wantFenced {
 				require.Equal(t, int64(1), after.PolicyGeneration)
-				_, err := svc.InstancePayload(ctx, initial)
+				_, err := svc.InstancePayloadWithReadiness(ctx, initial, true, domain.SecretDeliveryReadiness{})
 				require.ErrorIs(t, err, runtimeagent.ErrStaleCapabilities)
 			} else {
 				require.Zero(t, after.PolicyGeneration)
@@ -256,7 +256,7 @@ func TestLegacyMCPOrdinaryWithdrawal(t *testing.T) {
 				require.NoError(t, err)
 			}
 			initial := read()
-			payload, err := svc.InstancePayload(ctx, initial)
+			payload, err := svc.InstancePayloadWithReadiness(ctx, initial, true, domain.SecretDeliveryReadiness{})
 			require.NoError(t, err)
 			require.Len(t, payload.MCP, 1)
 			require.Equal(t, []string{"mcp:" + server.ID}, read().CapabilityDesiredGrants)
@@ -290,7 +290,7 @@ func TestLegacyMCPOrdinaryWithdrawal(t *testing.T) {
 			require.Equal(t, !tc.retain, got.PolicyRemotePending)
 			require.Equal(t, !tc.retain, got.CapabilityRevocationPending)
 			require.Zero(t, got.CapabilitySyncRevision)
-			_, err = svc.InstancePayload(ctx, initial)
+			_, err = svc.InstancePayloadWithReadiness(ctx, initial, true, domain.SecretDeliveryReadiness{})
 			if tc.retain {
 				require.Zero(t, got.PolicyGeneration)
 				require.NoError(t, err)
@@ -333,7 +333,7 @@ func TestLegacyMCPProjectOverrideDuringFirstDelivery(t *testing.T) {
 		}, 5*time.Second, 20*time.Millisecond)
 		before, err := q.GetInstance(ctx, get)
 		require.NoError(t, err)
-		payload, err := svc.InstancePayload(ctx, before)
+		payload, err := svc.InstancePayloadWithReadiness(ctx, before, true, domain.SecretDeliveryReadiness{})
 		require.NoError(t, err)
 		require.Equal(t, []string{"mcp:" + tenant.ID}, payload.MCPGrants())
 		return nil

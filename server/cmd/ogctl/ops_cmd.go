@@ -450,7 +450,7 @@ func runDescribe(cat *opsCatalog, plane opsPlane, args []string, stdout io.Write
 	}
 	fs := flag.NewFlagSet("describe", flag.ContinueOnError)
 	fs.SetOutput(io.Discard)
-	asJSON := fs.Bool("json", false, "JSON output")
+	_ = fs.Bool("json", false, "JSON output")
 	if err := fs.Parse(flagArgs); err != nil {
 		return err
 	}
@@ -500,9 +500,6 @@ func runDescribe(cat *opsCatalog, plane opsPlane, args []string, stdout io.Write
 	}
 	if op.RequestExample != nil {
 		doc["request_example"] = op.RequestExample
-	}
-	if *asJSON {
-		return writeJSON(stdout, doc, false)
 	}
 	return writeJSON(stdout, doc, false)
 }

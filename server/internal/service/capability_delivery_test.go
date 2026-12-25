@@ -135,9 +135,9 @@ func newCapabilityRevisionTest(t *testing.T) (*CapabilityService, *capabilityRev
 func TestCapabilityDeliveryManagedRevisionStableOnRead(t *testing.T) {
 	svc, db := newCapabilityRevisionTest(t)
 	inst := db.inst
-	first, err := svc.InstancePayload(t.Context(), inst)
+	first, err := svc.InstancePayloadWithReadiness(t.Context(), inst, true, domain.SecretDeliveryReadiness{})
 	require.NoError(t, err)
-	retry, err := svc.InstancePayload(t.Context(), inst)
+	retry, err := svc.InstancePayloadWithReadiness(t.Context(), inst, true, domain.SecretDeliveryReadiness{})
 	require.NoError(t, err)
 	require.Positive(t, first.Revision)
 	require.Equal(t, first.Revision, retry.Revision)
@@ -145,7 +145,7 @@ func TestCapabilityDeliveryManagedRevisionStableOnRead(t *testing.T) {
 	db.inst.CapabilitySyncRevision = first.Revision
 	db.inst.PolicyGeneration++
 	db.inst.T3MigrationConfigSeq++
-	retry, err = svc.InstancePayload(t.Context(), db.inst)
+	retry, err = svc.InstancePayloadWithReadiness(t.Context(), db.inst, true, domain.SecretDeliveryReadiness{})
 	require.NoError(t, err)
 	require.Equal(t, first.Revision, retry.Revision)
 	require.Equal(t, 1, db.writes)
@@ -157,7 +157,7 @@ func TestCapabilityDeliveryLegacyKeepsAllocating(t *testing.T) {
 	db.inst.PolicyGeneration = 0
 	svc.box = nil
 	for i := int64(1); i <= 2; i++ {
-		caps, err := svc.InstancePayload(t.Context(), db.inst)
+		caps, err := svc.InstancePayloadWithReadiness(t.Context(), db.inst, true, domain.SecretDeliveryReadiness{})
 		require.NoError(t, err)
 		require.Equal(t, i, caps.Revision)
 	}
@@ -264,7 +264,7 @@ func TestCapabilityDeliveryGatewayRevision(t *testing.T) {
 		{true, 1, 1}, {true, 1, 1}, {true, 2, 2}, {false, 2, 3}, {false, 2, 3}, {true, 2, 4},
 	} {
 		db.mcps[0].ConfigVersion = tc.version
-		caps, err := svc.InstancePayloadWithOptions(t.Context(), db.inst, tc.supported)
+		caps, err := svc.InstancePayloadWithReadiness(t.Context(), db.inst, tc.supported, domain.SecretDeliveryReadiness{})
 		require.NoError(t, err)
 		require.Equal(t, tc.revision, caps.Revision)
 		require.Equal(t, tc.supported, len(caps.MCP) > 0)
@@ -282,7 +282,7 @@ func TestCapabilityDeliveryRevisionTransaction(t *testing.T) {
 				Name: "example", Kind: "stdio", Config: []byte(`{"stdio":{"command":"example"}}`), ScanStatus: "low",
 			}}
 			db.auditErr = &pgconn.PgError{Code: code}
-			caps, err := svc.InstancePayload(t.Context(), db.inst)
+			caps, err := svc.InstancePayloadWithReadiness(t.Context(), db.inst, true, domain.SecretDeliveryReadiness{})
 			if code == "23505" {
 				require.Error(t, err)
 				require.Nil(t, caps)
@@ -314,13 +314,13 @@ func TestCapabilityDeliveryRevisionStaleRequests(t *testing.T) {
 	} {
 		stale := db.inst
 		change(&stale)
-		caps, err := svc.InstancePayload(t.Context(), stale)
+		caps, err := svc.InstancePayloadWithReadiness(t.Context(), stale, true, domain.SecretDeliveryReadiness{})
 		require.Error(t, err)
 		require.Nil(t, caps)
 	}
 	require.Zero(t, db.sequence)
 	db.rejectWrite = true
-	caps, err := svc.InstancePayload(t.Context(), db.inst)
+	caps, err := svc.InstancePayloadWithReadiness(t.Context(), db.inst, true, domain.SecretDeliveryReadiness{})
 	require.ErrorIs(t, err, runtimeagent.ErrStaleCapabilities)
 	require.Nil(t, caps)
 	require.Zero(t, db.writes)

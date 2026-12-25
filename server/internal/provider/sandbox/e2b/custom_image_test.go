@@ -26,30 +26,30 @@ func TestCustomImageTemplateCarriesRegistryCredentials(t *testing.T) {
 	req := ensureReq("ins_cus")
 	req.Image, req.RegistryAuth = customImage, robot()
 	require.NoError(t, d.Ensure(ctx, tgt, req))
-	require.Len(t, f.buildStarts, 1)
-	assert.Equal(t, customImage, f.buildStarts[0]["fromImage"])
-	assert.Equal(t, map[string]any{"type": "registry", "username": "tnt_1.rrc_a", "password": "ogr_a"}, f.buildStarts[0]["fromImageRegistry"])
+	require.Len(t, f.BuildStarts, 1)
+	assert.Equal(t, customImage, f.BuildStarts[0]["fromImage"])
+	assert.Equal(t, map[string]any{"type": "registry", "username": "tnt_1.rrc_a", "password": "ogr_a"}, f.BuildStarts[0]["fromImageRegistry"])
 	name, _, _ := TemplateName(customImage, req.Resources)
 	tpl := rec.recs[len(rec.recs)-1]
 	assert.Equal(t, name, tpl.Name)
 	assert.Equal(t, customImage, tpl.Image)
-	for _, c := range f.created {
+	for _, c := range f.Created {
 		assert.NotContains(t, c, "fromImageRegistry", "credentials only go to the template build")
 	}
 
 	require.NoError(t, d.Prepare(ctx, tgt, "registry.example.com/opengent/runtime:1.2.3", req.Resources))
-	assert.NotContains(t, f.buildStarts[len(f.buildStarts)-1], "fromImageRegistry")
+	assert.NotContains(t, f.BuildStarts[len(f.BuildStarts)-1], "fromImageRegistry")
 
 	require.ErrorIs(t, d.RemoveTemplate(ctx, tgt, tpl), sandbox.ErrTemplateInUse)
 	require.NoError(t, d.Delete(ctx, tgt, provider.DeleteRequest{Instance: req.Instance}))
 	require.NoError(t, d.RemoveTemplate(ctx, tgt, tpl))
-	assert.Len(t, f.deleted, 1)
+	assert.Len(t, f.Deleted, 1)
 	require.NoError(t, d.RemoveTemplate(ctx, tgt, tpl), "an already removed template is fine")
 }
 
 func TestCustomImageTemplateFailureIsAnImagePrepareError(t *testing.T) {
 	f, d, tgt, _ := setup(t)
-	f.buildFails = true
+	f.BuildFails = true
 	req := ensureReq("ins_bad")
 	req.Image, req.RegistryAuth = customImage, robot()
 	err := d.Ensure(context.Background(), tgt, req)

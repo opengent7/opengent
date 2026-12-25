@@ -17,7 +17,6 @@ import (
 	"github.com/opengent7/opengent/server/internal/pkg/ids"
 	"github.com/opengent7/opengent/server/internal/provider"
 	"github.com/opengent7/opengent/server/internal/runtimeagent"
-	"github.com/opengent7/opengent/server/internal/store"
 	"github.com/opengent7/opengent/server/internal/store/sqlc"
 	"github.com/opengent7/opengent/server/internal/tunnel"
 )
@@ -184,24 +183,7 @@ func (c *Controller) sendCommand(ctx context.Context, op sqlc.Operation, inst sq
 					return next{}, cerr
 				}
 				if op.Type == OpRestart && errors.Is(err, tunnel.ErrDurableStopAckRequired) {
-					var (
-						holderRow sqlc.CapabilityDrainHolder
-						hasHolder bool
-					)
-					if herr := c.o.Store.WithScope(ctx, store.Scope{TenantID: op.TenantID}, func(q *sqlc.Queries) error {
-						row, qerr := q.GetCapabilityDrainHolderByRestartOp(ctx, sqlc.GetCapabilityDrainHolderByRestartOpParams{
-							TenantID: op.TenantID, RestartOpID: op.ID,
-						})
-						if errors.Is(qerr, pgx.ErrNoRows) {
-							return nil
-						}
-						if qerr != nil {
-							return qerr
-						}
-						holderRow = row
-						hasHolder = true
-						return nil
-					}); herr == nil && hasHolder && holderRow.UnackedStopAttempt == 0 {
+					if holderRow, hasHolder, herr := c.loadDrainHolderForOp(ctx, op); herr == nil && hasHolder && holderRow.UnackedStopAttempt == 0 {
 						outcome, n, derr := c.deferAutoCapabilityRestart(ctx, updated, inst, holderRow, false, sendPhase,
 							"deferred automatic capability restart because the live node session does not advertise durable_stop_ack")
 						if derr != nil || outcome == autoRestartVerifyDeferred {
@@ -736,25 +718,8 @@ func (c *Controller) awaitNode(ctx context.Context, op sqlc.Operation, inst sqlc
 		}
 		if (op.Type == OpRestart || op.Type == OpHibernate) && op.ActorType == "system" &&
 			(retryPhase == phaseStop || retryPhase == phaseStopWithPendingRevoke) && inst.DesiredState == "running" {
-			var (
-				holderRow sqlc.CapabilityDrainHolder
-				hasHolder bool
-			)
-			if err := c.o.Store.WithScope(ctx, store.Scope{TenantID: op.TenantID}, func(q *sqlc.Queries) error {
-				row, qerr := q.GetCapabilityDrainHolderByRestartOp(ctx, sqlc.GetCapabilityDrainHolderByRestartOpParams{
-					TenantID:    op.TenantID,
-					RestartOpID: op.ID,
-				})
-				if errors.Is(qerr, pgx.ErrNoRows) {
-					return nil
-				}
-				if qerr != nil {
-					return qerr
-				}
-				holderRow = row
-				hasHolder = true
-				return nil
-			}); err != nil {
+			holderRow, hasHolder, err := c.loadDrainHolderForOp(ctx, op)
+			if err != nil {
 				return next{}, fmt.Errorf("load capability drain holder on stop timeout %s: %w", op.ID, err)
 			}
 			if hasHolder && holderRow.UnackedStopAttempt > 0 {
@@ -932,24 +897,8 @@ func (c *Controller) handleUnavailableRunIDBeforeStop(ctx context.Context, op sq
 		}
 		op.PhaseAttempts++
 		if int(op.PhaseAttempts) >= c.o.MaxAttempts {
-			var (
-				holderRow sqlc.CapabilityDrainHolder
-				hasHolder bool
-			)
-			if err := c.o.Store.WithScope(ctx, store.Scope{TenantID: op.TenantID}, func(q *sqlc.Queries) error {
-				row, qerr := q.GetCapabilityDrainHolderByRestartOp(ctx, sqlc.GetCapabilityDrainHolderByRestartOpParams{
-					TenantID: op.TenantID, RestartOpID: op.ID,
-				})
-				if errors.Is(qerr, pgx.ErrNoRows) {
-					return nil
-				}
-				if qerr != nil {
-					return qerr
-				}
-				holderRow = row
-				hasHolder = true
-				return nil
-			}); err != nil {
+			holderRow, hasHolder, err := c.loadDrainHolderForOp(ctx, op)
+			if err != nil {
 				return next{}, fmt.Errorf("load capability drain holder before deferring %s: %w", op.ID, err)
 			}
 			if hasHolder && holderRow.UnackedStopAttempt == 0 {
@@ -1011,25 +960,11 @@ func (c *Controller) hasUnackedAutoStop(ctx context.Context, op sqlc.Operation, 
 	if (op.Type != OpRestart && op.Type != OpHibernate) || op.ActorType != "system" || inst.DesiredState != "running" || c.o.Store == nil {
 		return false, nil
 	}
-	var unacked bool
-	err := c.o.Store.WithScope(ctx, store.Scope{TenantID: op.TenantID}, func(q *sqlc.Queries) error {
-		row, qerr := q.GetCapabilityDrainHolderByRestartOp(ctx, sqlc.GetCapabilityDrainHolderByRestartOpParams{
-			TenantID:    op.TenantID,
-			RestartOpID: op.ID,
-		})
-		if errors.Is(qerr, pgx.ErrNoRows) {
-			return nil
-		}
-		if qerr != nil {
-			return qerr
-		}
-		unacked = row.UnackedStopAttempt > 0
-		return nil
-	})
+	row, hasHolder, err := c.loadDrainHolderForOp(ctx, op)
 	if err != nil {
 		return false, fmt.Errorf("check unacked auto stop for %s: %w", op.ID, err)
 	}
-	return unacked, nil
+	return hasHolder && row.UnackedStopAttempt > 0, nil
 }
 
 func (c *Controller) ensured(ctx context.Context, op sqlc.Operation, inst sqlc.AgentInstance) (next, error) {

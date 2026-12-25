@@ -7,26 +7,25 @@ import {
   CircleAlertIcon,
   CircleCheckIcon,
   GaugeIcon,
-  type AppIcon,
   PackageIcon,
   UsersIcon,
 } from "~/components/icons";
-import { type ReactNode, useState } from "react";
+import { useState } from "react";
 import { useTranslation } from "react-i18next";
-import { Bar, BarChart, CartesianGrid, XAxis, YAxis } from "recharts";
 
 import { ErrorAlert } from "~/components/ErrorAlert";
+import {
+  buildInstanceStateItems,
+  OverviewMetric,
+  type OverviewMetricProps,
+  RunningHoursTrendCard,
+  summarizeWakeStats,
+  SystemStatusList,
+} from "~/components/OverviewPrimitives";
 import { PageHeader } from "~/components/PageHeader";
 import { StatusBadge } from "~/components/StatusBadge";
 import { Card, CardAction, CardContent, CardHeader, CardTitle } from "~/components/ui/card";
-import {
-  type ChartConfig,
-  ChartContainer,
-  ChartTooltip,
-  ChartTooltipContent,
-} from "~/components/ui/chart";
 import { Skeleton } from "~/components/ui/skeleton";
-import { ToggleGroup, ToggleGroupItem } from "~/components/ui/toggle-group";
 import {
   agentsQuery,
   platformOverviewQuery,
@@ -39,25 +38,14 @@ import { PlatformOverviewFeeds } from "~/features/platform/components/PlatformOv
 import { PlatformSetupChecklist } from "~/features/platform/components/PlatformSetupChecklist";
 import { useTimeZoneFormats } from "~/hooks/useTimeZoneFormats";
 import { formatBytes, formatNumber } from "~/lib/format";
-import { cn } from "~/lib/utils";
 
 type Runtime = components["schemas"]["RuntimeVersion"];
 type Agent = components["schemas"]["AgentDefinition"];
 type PlatformMetricRoute = "/platform/tenants" | "/platform/projects" | "/platform/runtimes";
 
-type MetricProps = {
-  icon: AppIcon;
-  label: string;
-  value: string;
-  hint: ReactNode;
-  footer?: ReactNode;
-  loading: boolean;
-  bad?: boolean;
+type MetricProps = Omit<OverviewMetricProps, "renderLink" | "stackedOnNarrow"> & {
   to?: PlatformMetricRoute;
-  className?: string;
 };
-
-const TREND_DAYS: readonly PlatformTrendDays[] = [7, 30];
 
 type PlatformOverviewPageProps = {
   days?: PlatformTrendDays;
@@ -96,25 +84,9 @@ export function PlatformOverviewPage({
   const blockedRuntimes = rts.filter((r) => r.status === "blocked").length;
 
   const byState = instStats?.by_state ?? {};
-  const stateCount = (state: string) => byState[state] ?? 0;
-  const runningCount = stateCount("running");
-  const hibernatedCount = stateCount("hibernated");
-  const stoppedCount = stateCount("stopped");
-  const failedCount = stateCount("failed") + stateCount("unavailable");
+  const failedCount = (byState.failed ?? 0) + (byState.unavailable ?? 0);
   const instancesTotal = instStats?.total ?? 0;
-  const otherCount = Math.max(
-    0,
-    instancesTotal - runningCount - hibernatedCount - stoppedCount - failedCount,
-  );
-  const instanceStateItems = (
-    [
-      { key: "running", count: runningCount },
-      { key: "hibernated", count: hibernatedCount },
-      { key: "stopped", count: stoppedCount },
-      { key: "failed", count: failedCount },
-      { key: "other", count: otherCount },
-    ] as const
-  ).filter((s) => s.count > 0);
+  const instanceStateItems = buildInstanceStateItems(byState, instancesTotal);
 
   const totalTargets =
     (targetStats?.tenant_targets_total ?? 0) + (targetStats?.pool_targets_total ?? 0);
@@ -124,34 +96,7 @@ export function PlatformOverviewPage({
 
   const dailyItems = overview.data?.daily ?? [];
   const today = dailyItems.at(-1);
-  const wakeStats = dailyItems.reduce(
-    (sum, day) => ({
-      totalMs: sum.totalMs + day.wake_duration_ms,
-      succeeded: sum.succeeded + day.wake_duration_count,
-      failed: sum.failed + (day.wake_failed_count ?? 0),
-    }),
-    { totalMs: 0, succeeded: 0, failed: 0 },
-  );
-  const totalWakeAttempts = wakeStats.succeeded + wakeStats.failed;
-  const wakeRate =
-    totalWakeAttempts > 0
-      ? `${formatNumber(Math.round((wakeStats.succeeded / totalWakeAttempts) * 1000) / 10)}%`
-      : "—";
-  const avgWakeSeconds =
-    wakeStats.succeeded > 0
-      ? formatNumber(Math.round(wakeStats.totalMs / wakeStats.succeeded / 100) / 10)
-      : "—";
-
-  const trend = dailyItems.map((d) => ({
-    day: new Intl.DateTimeFormat(i18n.language, { month: "numeric", day: "numeric" }).format(
-      new Date(`${d.date}T00:00:00`),
-    ),
-    hours: Math.round((d.instance_running_seconds / 3600) * 10) / 10,
-  }));
-
-  const trendConfig = {
-    hours: { label: t("platform:overview.trend.hours"), color: "var(--chart-1)" },
-  } satisfies ChartConfig;
+  const { wakeRate, avgWakeSeconds } = summarizeWakeStats(dailyItems);
 
   const suspendedList = suspendedTenants.data?.items ?? [];
   const suspendedTotal = counts?.tenants_suspended ?? suspendedTenants.data?.total ?? 0;
@@ -339,72 +284,29 @@ export function PlatformOverviewPage({
       </div>
 
       <div className="grid gap-5 lg:grid-cols-3">
-        <Card className="lg:col-span-2">
-          <CardHeader className="border-b">
-            <CardTitle>{t("platform:overview.trend.title", { days })}</CardTitle>
-            <CardAction>
-              <ToggleGroup
-                variant="outline"
-                size="sm"
-                aria-label={t("platform:overview.trend.rangeLabel")}
-                value={[String(days)]}
-                onValueChange={(v) => {
-                  const next = Number(v[0]);
-                  if (next === 7 || next === 30) setDays(next);
-                }}
-              >
-                {TREND_DAYS.map((d) => (
-                  <ToggleGroupItem key={d} value={String(d)}>
-                    {t(`platform:overview.trend.ranges.${d}`)}
-                  </ToggleGroupItem>
-                ))}
-              </ToggleGroup>
-            </CardAction>
-          </CardHeader>
-          <CardContent className="flex flex-col gap-3">
-            <div className="flex min-h-5 items-center text-xs text-muted-foreground tabular-nums">
-              {overview.isPending ? (
-                <Skeleton className="h-4 w-64" />
-              ) : today ? (
-                <span>
-                  {t("platform:overview.trend.today", {
-                    wakes: formatNumber(today.wake_count),
-                    days,
-                    average: avgWakeSeconds,
-                    rate: wakeRate,
-                  })}
-                </span>
-              ) : null}
-            </div>
-            {overview.isPending ? (
-              <Skeleton className="h-56 w-full" />
-            ) : overview.isError ? (
-              <div className="flex min-h-56 items-center">
-                <ErrorAlert error={overview.error} onRetry={() => void overview.refetch()} />
-              </div>
-            ) : (
-              <ChartContainer
-                config={trendConfig}
-                className="h-56 w-full"
-                role="img"
-                aria-label={t("platform:overview.trend.title", { days })}
-              >
-                <BarChart data={trend}>
-                  <CartesianGrid vertical={false} />
-                  <XAxis dataKey="day" tickLine={false} axisLine={false} />
-                  <YAxis tickLine={false} axisLine={false} width={32} />
-                  <ChartTooltip content={<ChartTooltipContent />} />
-                  <Bar
-                    dataKey="hours"
-                    fill="var(--color-hours)"
-                    radius={0}
-                    maxBarSize={days === 7 ? 40 : 18}
-                  />
-                </BarChart>
-              </ChartContainer>
-            )}
-          </CardContent>
-        </Card>
+        <RunningHoursTrendCard
+          title={t("platform:overview.trend.title", { days })}
+          rangeLabel={t("platform:overview.trend.rangeLabel")}
+          rangeItemLabel={(d) => t(`platform:overview.trend.ranges.${d}`)}
+          days={days}
+          onDaysChange={setDays}
+          todaySummary={
+            today
+              ? t("platform:overview.trend.today", {
+                  wakes: formatNumber(today.wake_count),
+                  days,
+                  average: avgWakeSeconds,
+                  rate: wakeRate,
+                })
+              : undefined
+          }
+          hoursLabel={t("platform:overview.trend.hours")}
+          daily={dailyItems}
+          language={i18n.language}
+          isPending={overview.isPending}
+          error={overview.error}
+          onRetry={() => void overview.refetch()}
+        />
 
         <Card>
           <CardHeader className="border-b">
@@ -520,42 +422,19 @@ export function PlatformOverviewPage({
             ) : null}
           </CardHeader>
           <CardContent>
-            {overview.isPending ? (
-              <div className="flex flex-col gap-3">
-                {Array.from({ length: 5 }, (_, i) => (
-                  <Skeleton key={i} className="h-7" />
-                ))}
-              </div>
-            ) : overview.isError ? (
-              <ErrorAlert error={overview.error} onRetry={() => void overview.refetch()} />
-            ) : (
-              <ul
-                className="flex flex-col divide-y text-sm"
-                aria-label={t("platform:overview.systemStatus.title")}
-              >
-                {(systemStatus?.items ?? []).map((item) => (
-                  <li
-                    key={item.key}
-                    className="flex items-center justify-between gap-3 py-2 first:pt-0 last:pb-0"
-                  >
-                    <div className="flex min-w-0 flex-col">
-                      <span className="truncate font-medium">
-                        {t(`platform:overview.systemStatus.items.${item.key}`)}
-                      </span>
-                      {item.ready_count !== undefined && item.total_count !== undefined ? (
-                        <span className="text-xs text-muted-foreground tabular-nums">
-                          {t("platform:overview.systemStatus.readyCount", {
-                            ready: item.ready_count,
-                            total: item.total_count,
-                          })}
-                        </span>
-                      ) : null}
-                    </div>
-                    <StatusBadge kind="systemComponent" status={item.status} />
-                  </li>
-                ))}
-              </ul>
-            )}
+            <SystemStatusList
+              ariaLabel={t("platform:overview.systemStatus.title")}
+              items={systemStatus?.items ?? []}
+              isPending={overview.isPending}
+              error={overview.error}
+              onRetry={() => void overview.refetch()}
+              skeletonCount={5}
+              rowPaddingClassName="py-2"
+              getLabel={(key) => t(`platform:overview.systemStatus.items.${key}` as never)}
+              getReadyCountLabel={(ready, total) =>
+                t("platform:overview.systemStatus.readyCount", { ready, total })
+              }
+            />
           </CardContent>
         </Card>
       </div>
@@ -574,72 +453,19 @@ export function PlatformOverviewPage({
   );
 }
 
-function Metric({
-  icon: Icon,
-  label,
-  value,
-  hint,
-  footer,
-  loading,
-  bad,
-  to,
-  className,
-}: MetricProps) {
-  const body = (
-    <div
-      className={cn(
-        "flex h-full flex-col justify-between gap-4 bg-card p-4 @5xl:p-5",
-        footer && "pb-2 @5xl:pb-2.5",
-        to &&
-          "transition-colors hover:bg-muted/40 group-focus-visible/metric:ring-2 group-focus-visible/metric:ring-ring group-focus-visible/metric:ring-inset group-active/metric:bg-muted/70",
-      )}
-    >
-      <div className="flex items-center gap-2 text-muted-foreground">
-        <Icon className="size-4 shrink-0" />
-        <span className="truncate text-sm font-medium text-foreground">{label}</span>
-      </div>
-      {loading ? (
-        <div className="flex items-end justify-between gap-3">
-          <Skeleton className="h-7 w-20" />
-          <Skeleton className="h-5 w-24" />
-        </div>
-      ) : (
-        <div className="flex items-end justify-between gap-3">
-          <span className="truncate text-xl font-medium tracking-tight tabular-nums">{value}</span>
-          {hint ? (
-            <span
-              title={typeof hint === "string" ? hint : undefined}
-              className={cn(
-                "min-h-5 truncate text-right text-xs text-muted-foreground",
-                bad && "text-warning-foreground",
-              )}
-            >
-              {hint}
-            </span>
-          ) : null}
-        </div>
-      )}
-    </div>
-  );
-  if (footer) {
-    return (
-      <div className={cn("flex h-full flex-col bg-card", className)}>
-        {to ? (
-          <Link to={to} className="group/metric relative flex-1 bg-card outline-none">
-            {body}
-          </Link>
-        ) : (
-          <div className="flex-1 bg-card">{body}</div>
-        )}
-        <div className="px-4 pb-4 @5xl:px-5 @5xl:pb-5">{footer}</div>
-      </div>
-    );
-  }
-  return to ? (
-    <Link to={to} className={cn("group/metric relative h-full bg-card outline-none", className)}>
-      {body}
-    </Link>
-  ) : (
-    <div className={cn("h-full bg-card", className)}>{body}</div>
+function Metric({ to, ...props }: MetricProps) {
+  return (
+    <OverviewMetric
+      {...props}
+      renderLink={
+        to
+          ? (body, cls) => (
+              <Link to={to} className={cls}>
+                {body}
+              </Link>
+            )
+          : undefined
+      }
+    />
   );
 }

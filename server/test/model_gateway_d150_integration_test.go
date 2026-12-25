@@ -163,18 +163,6 @@ func TestModelGatewayD150RealPGHardening(t *testing.T) {
 	})
 
 	t.Run("legacy_aad_write keeps v0 AAD for rolling upgrades while persisting bound_destination", func(t *testing.T) {
-		masterKey, err := secret.ParseMasterKey(gatewayMasterKey)
-		if err != nil {
-			t.Fatal(err)
-		}
-		box, err := secret.New(masterKey)
-		if err != nil {
-			t.Fatal(err)
-		}
-		box.SetLegacyAADWrite(true)
-		if !box.LegacyAADWrite() {
-			t.Fatal("expected LegacyAADWrite=true")
-		}
 		cfg := testConfig()
 		cfg.Secrets.MasterKey = gatewayMasterKey
 		cfg.Secrets.LegacyAADWrite = true

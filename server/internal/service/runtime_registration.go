@@ -589,34 +589,26 @@ func applyRuntimeManifestEvidence(
 		changed = true
 		newEvidence["t3_version"] = struct{}{}
 	}
-	if norm.RuntimeAgentVersionKnown || norm.RuntimeAgentVersion != "" {
-		if rv.RuntimeAgentVersion != "" && rv.RuntimeAgentVersion != norm.RuntimeAgentVersion {
-			return rv, false, conflict("runtime_agent_version")
+	for _, f := range []struct {
+		name  string
+		known bool
+		val   string
+		dst   *string
+	}{
+		{"runtime_agent_version", norm.RuntimeAgentVersionKnown, norm.RuntimeAgentVersion, &final.RuntimeAgentVersion},
+		{"min_client_version", norm.MinClientVersionKnown, norm.MinClientVersion, &final.MinClientVersion},
+		{"settings_defaults_digest", norm.SettingsDefaultsDigestKnown, norm.SettingsDefaultsDigest, &final.SettingsDefaultsDigest},
+	} {
+		if !f.known && f.val == "" {
+			continue
 		}
-		if rv.RuntimeAgentVersion == "" && norm.RuntimeAgentVersion != "" {
-			final.RuntimeAgentVersion = norm.RuntimeAgentVersion
+		if *f.dst != "" && *f.dst != f.val {
+			return rv, false, conflict(f.name)
+		}
+		if *f.dst == "" && f.val != "" {
+			*f.dst = f.val
 			changed = true
-			newEvidence["runtime_agent_version"] = struct{}{}
-		}
-	}
-	if norm.MinClientVersionKnown || norm.MinClientVersion != "" {
-		if rv.MinClientVersion != "" && rv.MinClientVersion != norm.MinClientVersion {
-			return rv, false, conflict("min_client_version")
-		}
-		if rv.MinClientVersion == "" && norm.MinClientVersion != "" {
-			final.MinClientVersion = norm.MinClientVersion
-			changed = true
-			newEvidence["min_client_version"] = struct{}{}
-		}
-	}
-	if norm.SettingsDefaultsDigestKnown || norm.SettingsDefaultsDigest != "" {
-		if rv.SettingsDefaultsDigest != "" && rv.SettingsDefaultsDigest != norm.SettingsDefaultsDigest {
-			return rv, false, conflict("settings_defaults_digest")
-		}
-		if rv.SettingsDefaultsDigest == "" && norm.SettingsDefaultsDigest != "" {
-			final.SettingsDefaultsDigest = norm.SettingsDefaultsDigest
-			changed = true
-			newEvidence["settings_defaults_digest"] = struct{}{}
+			newEvidence[f.name] = struct{}{}
 		}
 	}
 	if norm.FeaturesKnown {

@@ -1,7 +1,12 @@
 import { collect } from "@opengent/sdk";
 
 import { api } from "~/api/client";
-import type { GatewayProvider, Protocol, RouteMemberInput } from "~/features/model-gateway/api";
+import {
+  type GatewayProvider,
+  type Protocol,
+  type RouteMemberInput,
+  toMemberInput,
+} from "~/features/model-gateway/api";
 
 export type AutoPublishModelTarget = {
   backendModel: string;
@@ -105,16 +110,7 @@ export async function autoPublishRouteGroupsForProvider(
           continue;
         }
         const nextMembers: RouteMemberInput[] = [
-          ...existing.members.map((m) => ({
-            id: m.id,
-            provider_id: m.provider_id,
-            backend_model: m.backend_model,
-            ...(m.backend_route_ref ? { backend_route_ref: m.backend_route_ref } : {}),
-            protocol: m.protocol,
-            weight: m.weight,
-            enabled: m.enabled,
-            ...(m.reasoning_effort ? { reasoning_effort: m.reasoning_effort } : {}),
-          })),
+          ...existing.members.map(toMemberInput),
           {
             provider_id: provider.id,
             backend_model: target.backendModel,

@@ -1,15 +1,13 @@
 import type { components } from "@opengent/sdk";
-import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
+import { useQuery, useQueryClient } from "@tanstack/react-query";
 import {
   BellIcon,
   PencilIcon,
   PlusIcon,
   RotateCcwIcon,
-  SearchIcon,
   SendIcon,
   ShieldCheckIcon,
   Trash2Icon,
-  XIcon,
 } from "~/components/icons";
 import { useState } from "react";
 import { useTranslation } from "react-i18next";
@@ -17,30 +15,19 @@ import { useTranslation } from "react-i18next";
 import { z } from "zod";
 
 import { api } from "~/api/client";
-import { errorMessage } from "~/api/errors";
 import { ConfirmDialog } from "~/components/ConfirmDialog";
 import { ErrorAlert } from "~/components/ErrorAlert";
 import { FilterSelect } from "~/components/FilterSelect";
+import { FormDialogFooter } from "~/components/FormDialogFooter";
+import { SearchInput } from "~/components/SearchInput";
 import { Alert, AlertDescription } from "~/components/ui/alert";
 import { Badge } from "~/components/ui/badge";
 import { Button } from "~/components/ui/button";
 import { Card, CardAction, CardContent, CardHeader, CardTitle } from "~/components/ui/card";
 import { Checkbox } from "~/components/ui/checkbox";
-import {
-  Dialog,
-  DialogContent,
-  DialogFooter,
-  DialogHeader,
-  DialogTitle,
-} from "~/components/ui/dialog";
+import { Dialog, DialogContent, DialogHeader, DialogTitle } from "~/components/ui/dialog";
 import { Field, FieldDescription, FieldError, FieldGroup, FieldLabel } from "~/components/ui/field";
 import { Input } from "~/components/ui/input";
-import {
-  InputGroup,
-  InputGroupAddon,
-  InputGroupButton,
-  InputGroupInput,
-} from "~/components/ui/input-group";
 import { Skeleton } from "~/components/ui/skeleton";
 import { Spinner } from "~/components/ui/spinner";
 import { Switch } from "~/components/ui/switch";
@@ -53,10 +40,13 @@ import {
   TableRow,
 } from "~/components/ui/table";
 import { Textarea } from "~/components/ui/textarea";
-import { toast } from "~/components/ui/toast";
-import { isForbiddenMcpHeader } from "~/features/capabilities/secretFilter";
 import { OptionSelect } from "~/features/config/components/OptionSelect";
 import { alertChannelsQuery, alertDeliveriesQuery, settingsKeys } from "~/features/settings/api";
+import {
+  HeadersEditorField,
+  parseCustomHeadersInput,
+} from "~/features/settings/components/HeadersEditorField";
+import { useEndpointProbe } from "~/features/settings/components/useEndpointProbe";
 import { useApiMutation } from "~/hooks/useApiMutation";
 import { useDirtyGuard } from "~/hooks/useDirtyGuard";
 import { useTimeZoneFormats } from "~/hooks/useTimeZoneFormats";
@@ -75,9 +65,6 @@ const ALERT_EVENTS: AlertEventType[] = [
   "key_rotation_failed",
 ];
 
-const HEADER_NAME_RE = /^[A-Za-z0-9-]{1,128}$/;
-// oxlint-disable-next-line no-control-regex -- 与后端 controlCharPattern 一致，拒绝控制字符。
-const CONTROL_RE = /[\x00-\x1f\x7f]/;
 const EMAIL_SCHEMA = z.email();
 
 function parseRecipients(raw: string): string[] {
@@ -101,45 +88,6 @@ function isValidAlertUrl(raw: string): boolean {
   }
 }
 
-function parseWebhookHeadersInput(raw: string): {
-  headers: Record<string, string> | undefined;
-  invalidLines: number[];
-  tooMany: boolean;
-} {
-  const lines = raw.split("\n");
-  const out: Record<string, string> = {};
-  const invalidLines: number[] = [];
-  for (let i = 0; i < lines.length; i++) {
-    const trimmed = lines[i]?.trim() ?? "";
-    if (!trimmed) continue;
-    const idx = trimmed.indexOf(":");
-    if (idx <= 0) {
-      invalidLines.push(i + 1);
-      continue;
-    }
-    const k = trimmed.slice(0, idx).trim();
-    const v = trimmed.slice(idx + 1).trim();
-    if (
-      !HEADER_NAME_RE.test(k) ||
-      isForbiddenMcpHeader(k) ||
-      k.toLowerCase().startsWith("x-opengent-") ||
-      !v ||
-      v.length > 1024 ||
-      CONTROL_RE.test(v)
-    ) {
-      invalidLines.push(i + 1);
-      continue;
-    }
-    out[k] = v;
-  }
-  const count = Object.keys(out).length;
-  return {
-    headers: count > 0 ? out : undefined,
-    invalidLines,
-    tooMany: count > 10,
-  };
-}
-
 export function AlertChannelsCard({ tenant }: { tenant: string }) {
   const { t } = useTranslation(["settings", "common"]);
   const qc = useQueryClient();
@@ -147,7 +95,6 @@ export function AlertChannelsCard({ tenant }: { tenant: string }) {
   const channels = useQuery(alertChannelsQuery(tenant));
   const [editing, setEditing] = useState<AlertChannel | "new" | null>(null);
   const [deleting, setDeleting] = useState<AlertChannel | null>(null);
-  const [testingIds, setTestingIds] = useState<Set<string>>(() => new Set());
   const [searchText, setSearchText] = useState("");
   const [typeFilter, setTypeFilter] = useState<AlertChannelType | undefined>();
   const [deliveryChannelFilter, setDeliveryChannelFilter] = useState<string>("__all__");
@@ -199,44 +146,18 @@ export function AlertChannelsCard({ tenant }: { tenant: string }) {
     },
   });
 
-  const testChannel = useMutation({
-    mutationFn: (ch: AlertChannel) =>
+  const { testingIds, probe: testChannel } = useEndpointProbe<AlertChannel>({
+    mutationFn: (ch) =>
       api.tenants.testAlertChannel({ path: { channel: ch.id }, headers: tenantHeaders }),
-    onMutate: (ch) =>
-      setTestingIds((prev) => {
-        const next = new Set(prev);
-        next.add(ch.id);
-        return next;
-      }),
-    onSuccess: (res, ch) => {
+    okTitle: (ch, ms) => t("settings:alerts.testOk", { name: ch.name, ms }),
+    failedTitle: (ch, reason) => t("settings:alerts.testFailed", { name: ch.name, reason }),
+    onSuccess: () => {
       void qc.invalidateQueries({ queryKey: settingsKeys.alertDeliveriesAll(tenant) });
-      if (res.ok) {
-        toast.add({
-          type: "success",
-          title: t("settings:alerts.testOk", { name: ch.name, ms: res.latency_ms }),
-        });
-      } else {
-        toast.add({
-          type: "error",
-          title: t("settings:alerts.testFailed", {
-            name: ch.name,
-            reason: res.error_class
-              ? `${res.error_class}${res.status_code ? ` (HTTP ${res.status_code})` : ""}`
-              : `HTTP ${res.status_code ?? 0}`,
-          }),
-        });
-      }
     },
-    onError: (err) => toast.add({ type: "error", title: errorMessage(err) }),
-    onSettled: (_data, _err, ch) =>
-      setTestingIds((prev) => {
-        const next = new Set(prev);
-        next.delete(ch.id);
-        return next;
-      }),
   });
 
   const deliveryRows = deliveries.data?.items ?? [];
+  const channelNames = new Map(items.map((ch) => [ch.id, ch.name]));
 
   return (
     <>
@@ -268,27 +189,11 @@ export function AlertChannelsCard({ tenant }: { tenant: string }) {
           ) : (
             <div className="flex flex-col gap-3">
               <div className="flex flex-wrap items-center gap-2">
-                <InputGroup className="w-60">
-                  <InputGroupInput
-                    aria-label={t("settings:alerts.searchPlaceholder")}
-                    placeholder={t("settings:alerts.searchPlaceholder")}
-                    value={searchText}
-                    onChange={(e) => setSearchText(e.target.value)}
-                  />
-                  <InputGroupAddon>
-                    <SearchIcon />
-                  </InputGroupAddon>
-                  {searchText ? (
-                    <InputGroupAddon align="inline-end">
-                      <InputGroupButton
-                        aria-label={t("common:actions.clear")}
-                        onClick={() => setSearchText("")}
-                      >
-                        <XIcon />
-                      </InputGroupButton>
-                    </InputGroupAddon>
-                  ) : null}
-                </InputGroup>
+                <SearchInput
+                  value={searchText}
+                  onChange={setSearchText}
+                  placeholder={t("settings:alerts.searchPlaceholder")}
+                />
                 <FilterSelect
                   label={t("settings:alerts.type")}
                   allLabel={t("settings:alerts.allTypes")}
@@ -430,119 +335,105 @@ export function AlertChannelsCard({ tenant }: { tenant: string }) {
           {deliveries.isPending ||
           deliveries.isError ||
           deliveryRows.length > 0 ||
-          activeDeliveryChannelFilter !== "__all__"
-            ? (() => {
-                const channelNames = new Map(items.map((ch) => [ch.id, ch.name]));
-                const visibleDeliveries = deliveryRows;
-                return (
-                  <div className="flex flex-col gap-2">
-                    <div className="flex flex-wrap items-center justify-between gap-2">
-                      <h4 className="text-xs font-medium text-muted-foreground">
-                        {t("settings:alerts.deliveriesTitle")}
-                      </h4>
-                      {items.length > 1 ? (
-                        <OptionSelect
-                          className="w-44"
-                          label={t("settings:alerts.columns.channel")}
-                          value={activeDeliveryChannelFilter}
-                          options={[
-                            { value: "__all__", label: t("settings:alerts.allChannels") },
-                            ...items.map((ch) => ({ value: ch.id, label: ch.name })),
-                          ]}
-                          onChange={setDeliveryChannelFilter}
-                        />
+          activeDeliveryChannelFilter !== "__all__" ? (
+            <div className="flex flex-col gap-2">
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <h4 className="text-xs font-medium text-muted-foreground">
+                  {t("settings:alerts.deliveriesTitle")}
+                </h4>
+                {items.length > 1 ? (
+                  <OptionSelect
+                    className="w-44"
+                    label={t("settings:alerts.columns.channel")}
+                    value={activeDeliveryChannelFilter}
+                    options={[
+                      { value: "__all__", label: t("settings:alerts.allChannels") },
+                      ...items.map((ch) => ({ value: ch.id, label: ch.name })),
+                    ]}
+                    onChange={setDeliveryChannelFilter}
+                  />
+                ) : null}
+              </div>
+              {deliveries.isError ? (
+                <ErrorAlert error={deliveries.error} onRetry={() => void deliveries.refetch()} />
+              ) : deliveries.isPending ? (
+                <Skeleton className="h-24" />
+              ) : (
+                <div className="overflow-x-auto rounded-md border">
+                  <Table>
+                    <TableHeader>
+                      <TableRow>
+                        <TableHead>{t("settings:alerts.columns.time")}</TableHead>
+                        <TableHead>{t("settings:alerts.columns.channel")}</TableHead>
+                        <TableHead>{t("settings:alerts.columns.event")}</TableHead>
+                        <TableHead>{t("settings:alerts.columns.status")}</TableHead>
+                        <TableHead>{t("settings:alerts.columns.code")}</TableHead>
+                      </TableRow>
+                    </TableHeader>
+                    <TableBody>
+                      {deliveryRows.length === 0 ? (
+                        <TableRow>
+                          <TableCell
+                            colSpan={5}
+                            className="py-4 text-center text-xs text-muted-foreground"
+                          >
+                            {t("settings:alerts.deliveriesEmpty")}
+                          </TableCell>
+                        </TableRow>
                       ) : null}
-                    </div>
-                    {deliveries.isError ? (
-                      <ErrorAlert
-                        error={deliveries.error}
-                        onRetry={() => void deliveries.refetch()}
-                      />
-                    ) : deliveries.isPending ? (
-                      <Skeleton className="h-24" />
-                    ) : (
-                      <div className="overflow-x-auto rounded-md border">
-                        <Table>
-                          <TableHeader>
-                            <TableRow>
-                              <TableHead>{t("settings:alerts.columns.time")}</TableHead>
-                              <TableHead>{t("settings:alerts.columns.channel")}</TableHead>
-                              <TableHead>{t("settings:alerts.columns.event")}</TableHead>
-                              <TableHead>{t("settings:alerts.columns.status")}</TableHead>
-                              <TableHead>{t("settings:alerts.columns.code")}</TableHead>
-                            </TableRow>
-                          </TableHeader>
-                          <TableBody>
-                            {visibleDeliveries.length === 0 ? (
-                              <TableRow>
-                                <TableCell
-                                  colSpan={5}
-                                  className="py-4 text-center text-xs text-muted-foreground"
-                                >
-                                  {t("settings:alerts.deliveriesEmpty")}
-                                </TableCell>
-                              </TableRow>
-                            ) : null}
-                            {(showAllDeliveries
-                              ? visibleDeliveries
-                              : visibleDeliveries.slice(0, 10)
-                            ).map((d) => (
-                              <TableRow key={d.id}>
-                                <TableCell className="font-mono text-xs text-muted-foreground">
-                                  {formatDateTime(d.created_at)}
-                                </TableCell>
-                                <TableCell className="text-xs font-medium">
-                                  {channelNames.get(d.channel_id) ?? d.channel_id}
-                                </TableCell>
-                                <TableCell className="text-xs">
-                                  {t(`settings:alerts.eventNames.${d.event_type as never}`, {
-                                    defaultValue: d.event_type,
-                                  })}
-                                </TableCell>
-                                <TableCell>
-                                  <Badge
-                                    variant={
-                                      d.status === "delivered"
-                                        ? "secondary"
-                                        : d.status === "failed"
-                                          ? "destructive"
-                                          : "outline"
-                                    }
-                                  >
-                                    {t(`settings:alerts.deliveryStatuses.${d.status}`)}
-                                  </Badge>
-                                </TableCell>
-                                <TableCell className="font-mono text-xs text-muted-foreground">
-                                  {d.status_code || "—"} / #{d.attempt_count}
-                                  {d.error_class ? ` (${d.error_class})` : ""}
-                                </TableCell>
-                              </TableRow>
-                            ))}
-                          </TableBody>
-                        </Table>
-                      </div>
-                    )}
-                    {!deliveries.isPending &&
-                    !deliveries.isError &&
-                    visibleDeliveries.length > 10 ? (
-                      <Button
-                        type="button"
-                        variant="ghost"
-                        size="sm"
-                        className="self-start text-xs"
-                        onClick={() => setShowAllDeliveries((prev) => !prev)}
-                      >
-                        {showAllDeliveries
-                          ? t("settings:alerts.showFewerDeliveries")
-                          : t("settings:alerts.showAllDeliveries", {
-                              count: visibleDeliveries.length,
+                      {(showAllDeliveries ? deliveryRows : deliveryRows.slice(0, 10)).map((d) => (
+                        <TableRow key={d.id}>
+                          <TableCell className="font-mono text-xs text-muted-foreground">
+                            {formatDateTime(d.created_at)}
+                          </TableCell>
+                          <TableCell className="text-xs font-medium">
+                            {channelNames.get(d.channel_id) ?? d.channel_id}
+                          </TableCell>
+                          <TableCell className="text-xs">
+                            {t(`settings:alerts.eventNames.${d.event_type as never}`, {
+                              defaultValue: d.event_type,
                             })}
-                      </Button>
-                    ) : null}
-                  </div>
-                );
-              })()
-            : null}
+                          </TableCell>
+                          <TableCell>
+                            <Badge
+                              variant={
+                                d.status === "delivered"
+                                  ? "secondary"
+                                  : d.status === "failed"
+                                    ? "destructive"
+                                    : "outline"
+                              }
+                            >
+                              {t(`settings:alerts.deliveryStatuses.${d.status}`)}
+                            </Badge>
+                          </TableCell>
+                          <TableCell className="font-mono text-xs text-muted-foreground">
+                            {d.status_code || "—"} / #{d.attempt_count}
+                            {d.error_class ? ` (${d.error_class})` : ""}
+                          </TableCell>
+                        </TableRow>
+                      ))}
+                    </TableBody>
+                  </Table>
+                </div>
+              )}
+              {!deliveries.isPending && !deliveries.isError && deliveryRows.length > 10 ? (
+                <Button
+                  type="button"
+                  variant="ghost"
+                  size="sm"
+                  className="self-start text-xs"
+                  onClick={() => setShowAllDeliveries((prev) => !prev)}
+                >
+                  {showAllDeliveries
+                    ? t("settings:alerts.showFewerDeliveries")
+                    : t("settings:alerts.showAllDeliveries", {
+                        count: deliveryRows.length,
+                      })}
+                </Button>
+              ) : null}
+            </div>
+          ) : null}
         </CardContent>
       </Card>
 
@@ -601,7 +492,7 @@ function AlertChannelDialog({
   const parsedHeaders =
     !isWebhook || clearHeaders
       ? { headers: undefined, invalidLines: [] as number[], tooMany: false }
-      : parseWebhookHeadersInput(headersText);
+      : parseCustomHeadersInput(headersText, { forbidOpenGentPrefix: true });
   const nameTrimmed = name.trim();
   const nameValid =
     nameTrimmed.length > 0 && Array.from(nameTrimmed).length <= 80 && !/[\r\n\0]/.test(nameTrimmed);
@@ -858,57 +749,21 @@ function AlertChannelDialog({
                   </Field>
                 ) : null}
                 {isWebhook ? (
-                  <Field data-invalid={headersInvalid}>
-                    <FieldLabel htmlFor="alert-headers">{t("settings:alerts.headers")}</FieldLabel>
-                    {initial && initial.header_names.length > 0 ? (
-                      <div className="flex flex-wrap items-center gap-1.5 text-xs text-muted-foreground">
-                        <span>{t("settings:otlp.existingHeaders")}</span>
-                        {initial.header_names.map((h) => (
-                          <Badge key={h} variant="secondary" className="font-mono text-xs">
-                            {h}
-                          </Badge>
-                        ))}
-                      </div>
-                    ) : null}
-                    <Textarea
-                      id="alert-headers"
-                      rows={3}
-                      className="font-mono text-xs"
-                      aria-invalid={headersInvalid}
-                      placeholder="Authorization: Bearer ..."
-                      disabled={clearHeaders}
-                      value={headersText}
-                      onChange={(e) => setHeadersText(e.target.value)}
-                    />
-                    {headersInvalid ? (
-                      <FieldError>
-                        {parsedHeaders.tooMany
-                          ? t("settings:alerts.headersTooMany")
-                          : t("settings:alerts.headersInvalid", {
-                              lines: parsedHeaders.invalidLines.join(", "),
-                            })}
-                      </FieldError>
-                    ) : (
-                      <FieldDescription>
-                        {initial && initial.header_names.length > 0
-                          ? t("settings:otlp.headersReplaceWarning")
-                          : t("settings:alerts.headersHelp")}
-                      </FieldDescription>
-                    )}
-                    {initial && initial.header_names.length > 0 ? (
-                      <label className="mt-1 flex items-center gap-2 text-xs">
-                        <Checkbox
-                          checked={clearHeaders}
-                          onCheckedChange={(c) => {
-                            const next = Boolean(c);
-                            setClearHeaders(next);
-                            if (next) setHeadersText("");
-                          }}
-                        />
-                        <span>{t("settings:otlp.clearHeaders")}</span>
-                      </label>
-                    ) : null}
-                  </Field>
+                  <HeadersEditorField
+                    id="alert-headers"
+                    label={t("settings:alerts.headers")}
+                    existingNames={initial?.header_names ?? []}
+                    value={headersText}
+                    onChange={setHeadersText}
+                    clearHeaders={clearHeaders}
+                    onClearHeadersChange={setClearHeaders}
+                    parsed={parsedHeaders}
+                    invalidMessage={t("settings:alerts.headersInvalid", {
+                      lines: parsedHeaders.invalidLines.join(", "),
+                    })}
+                    helpMessage={t("settings:alerts.headersHelp")}
+                    tooManyMessage={t("settings:alerts.headersTooMany")}
+                  />
                 ) : null}
               </>
             )}
@@ -935,21 +790,17 @@ function AlertChannelDialog({
             </Field>
           </FieldGroup>
         </div>
-        <DialogFooter>
-          <Button variant="outline" disabled={save.isPending} onClick={guard.requestClose}>
-            {t("common:actions.cancel")}
-          </Button>
-          <Button
-            disabled={!valid || save.isPending}
-            onClick={() => {
-              setError(null);
-              save.mutate(undefined, { onError: setError });
-            }}
-          >
-            {save.isPending ? <Spinner data-icon="inline-start" /> : null}
-            {t("common:actions.save")}
-          </Button>
-        </DialogFooter>
+        <FormDialogFooter
+          cancelLabel={t("common:actions.cancel")}
+          submitLabel={t("common:actions.save")}
+          onCancel={guard.requestClose}
+          onSubmit={() => {
+            setError(null);
+            save.mutate(undefined, { onError: setError });
+          }}
+          disabled={!valid}
+          saving={save.isPending}
+        />
       </DialogContent>
       <ConfirmDialog {...guard.confirmProps} />
     </Dialog>

@@ -59,7 +59,7 @@ func TestSubagentDeliveryMemberSelectionAndCleanup(t *testing.T) {
 			inst, err = q.GetInstance(owner, sqlc.GetInstanceParams{TenantID: f.tenantA, ID: instance})
 			return err
 		}))
-		payload, err := svc.InstancePayload(owner, inst)
+		payload, err := svc.InstancePayloadWithReadiness(owner, inst, true, domain.SecretDeliveryReadiness{})
 		require.NoError(t, err)
 		raw, err := json.Marshal(payload)
 		require.NoError(t, err)

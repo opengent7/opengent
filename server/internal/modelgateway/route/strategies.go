@@ -327,7 +327,7 @@ func (s *State) OrderWithPolicy(group string, cs []Candidate, sticky string, pol
 		}
 		out, strictPinned = s.affineWithPolicy(strategy, group, sticky, out, policy)
 		if fastestProbed && len(out) > 0 && out[0].key() != prevFirst {
-			s.rollbackFastestProbe(group, true)
+			s.rollbackFastestProbe(group)
 		}
 	}
 	if len(tooSmall) > 0 && !strictPinned {
@@ -372,6 +372,16 @@ func spentRank(c Candidate) int {
 	return 2
 }
 
+func sortSpent(spent []Candidate) {
+	sort.SliceStable(spent, func(i, j int) bool {
+		ri, rj := spentRank(spent[i]), spentRank(spent[j])
+		if ri != rj {
+			return ri < rj
+		}
+		return spent[i].Quota.UsedPercent < spent[j].Quota.UsedPercent
+	})
+}
+
 func smartOrder(cs []Candidate) []Candidate {
 	if len(cs) < 2 {
 		return cs
@@ -392,13 +402,7 @@ func smartOrder(cs []Candidate) []Candidate {
 	sort.SliceStable(tight, func(i, j int) bool {
 		return tight[i].Quota.UsedPercent < tight[j].Quota.UsedPercent
 	})
-	sort.SliceStable(spent, func(i, j int) bool {
-		ri, rj := spentRank(spent[i]), spentRank(spent[j])
-		if ri != rj {
-			return ri < rj
-		}
-		return spent[i].Quota.UsedPercent < spent[j].Quota.UsedPercent
-	})
+	sortSpent(spent)
 	out := make([]Candidate, 0, len(cs))
 	out = append(out, leads...)
 	out = append(out, healthy...)
@@ -439,13 +443,7 @@ func paceOrder(cs []Candidate, now time.Time) []Candidate {
 		pj, _ := paceScore(paced[j], now)
 		return pi > pj
 	})
-	sort.SliceStable(spent, func(i, j int) bool {
-		ri, rj := spentRank(spent[i]), spentRank(spent[j])
-		if ri != rj {
-			return ri < rj
-		}
-		return spent[i].Quota.UsedPercent < spent[j].Quota.UsedPercent
-	})
+	sortSpent(spent)
 	out := make([]Candidate, 0, len(cs))
 	out = append(out, paced...)
 	out = append(out, unknown...)
@@ -531,22 +529,17 @@ func (s *State) leastUsedOrder(cs []Candidate) []Candidate {
 	return out
 }
 
-func (s *State) rollbackFastestProbe(group string, probed bool) {
+func (s *State) rollbackFastestProbe(group string) {
 	s.speeds.mu.Lock()
 	defer s.speeds.mu.Unlock()
 	p, ok := s.speeds.probes[group]
 	if !ok {
 		return
 	}
-	switch {
-	case probed:
-		if p.turns > 0 {
-			p.turns--
-		}
-		p.n = max(p.n, speedProbeEvery-1)
-	case p.n > 0:
-		p.n--
+	if p.turns > 0 {
+		p.turns--
 	}
+	p.n = max(p.n, speedProbeEvery-1)
 	s.speeds.probes[group] = p
 }
 

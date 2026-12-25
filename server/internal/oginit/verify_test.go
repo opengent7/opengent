@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"os"
 	"path/filepath"
+	"runtime"
 	"strings"
 	"testing"
 )
@@ -71,13 +72,44 @@ func TestRunVerifyTimeoutAndValidation(t *testing.T) {
 	if !res.TimedOut || res.ExitCode == 0 {
 		t.Fatalf("expected timeout result, got %+v", res)
 	}
+}
 
-	if env := RenderPrePRGateEnv(PrePRGateConfig{}); env != nil {
-		t.Fatalf("disabled PrePRGateConfig must yield nil env, got %v", env)
+func TestRunVerifyMemoryLimit(t *testing.T) {
+	home := t.TempDir()
+	ae := &AgentExec{Home: home}
+	req := VerifyRequest{
+		RecipeID:    "mem-limit",
+		Command:     []string{"/bin/sh", "-c", "echo ok"},
+		MaxMemoryMB: 128,
 	}
-	env := RenderPrePRGateEnv(PrePRGateConfig{Enabled: true, VerifyCommand: "make harness-fast", HermeticEgress: true})
-	if env["OPENGENT_PRE_PR_GATE"] != "1" || env["OPENGENT_PRE_PR_HERMETIC"] != "1" || env["OPENGENT_PRE_PR_VERIFY_CMD"] != "make harness-fast" {
-		t.Fatalf("unexpected enabled PrePRGate env: %v", env)
+	if runtime.GOOS != "linux" {
+		if _, err := ae.RunVerify(context.Background(), req); err == nil {
+			t.Fatal("expected fail-closed error when max_memory_mb enforcement is unavailable on non-Linux")
+		}
+		return
+	}
+	res, err := ae.RunVerify(context.Background(), req)
+	if err != nil {
+		t.Fatalf("RunVerify with max_memory_mb err = %v", err)
+	}
+	if res.ExitCode != 0 {
+		t.Fatalf("expected exit 0 within memory limit, got %+v", res)
+	}
+	capReq := VerifyRequest{
+		RecipeID:    "mem-exceed",
+		Command:     []string{"/bin/sh", "-c", `ulimit -v`},
+		MaxMemoryMB: 128,
+	}
+	capRes, err := ae.RunVerify(context.Background(), capReq)
+	if err != nil {
+		t.Fatalf("RunVerify ulimit -v check err = %v", err)
+	}
+	logBytes, err := os.ReadFile(capRes.LogPath)
+	if err != nil {
+		t.Fatalf("read log: %v", err)
+	}
+	if strings.TrimSpace(string(logBytes)) != "131072" {
+		t.Fatalf("expected child ulimit -v = 131072 KiB, got %q", string(logBytes))
 	}
 }
 

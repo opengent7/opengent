@@ -154,10 +154,6 @@ func isValidUsageAccess(value any) (string, bool) {
 	return "", false
 }
 
-func preserveProviderUsageAccess(existing, content []byte) ([]byte, error) {
-	return preserveProviderUserSettings(existing, content)
-}
-
 func preserveProviderUserSettings(existing, content []byte) ([]byte, error) {
 	if len(existing) == 0 {
 		return content, nil

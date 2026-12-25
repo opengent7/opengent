@@ -2,7 +2,6 @@ package snapshot
 
 import (
 	"bytes"
-	"crypto/rand"
 	"errors"
 	"fmt"
 	"io"
@@ -198,5 +197,4 @@ func TestRestoreDetectsTampering(t *testing.T) {
 	if id := keys.ChunkID([]byte("x")); bytes.Equal(id[:], make([]byte, 32)) {
 		t.Fatal("chunk id")
 	}
-	_, _ = rand.Read(make([]byte, 1))
 }

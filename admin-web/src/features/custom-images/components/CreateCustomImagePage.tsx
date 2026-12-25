@@ -1,13 +1,13 @@
 import { zodResolver } from "@hookform/resolvers/zod";
 import { useQuery } from "@tanstack/react-query";
 import { Link, useBlocker, useNavigate } from "@tanstack/react-router";
-import { ChevronLeftIcon } from "~/components/icons";
 import { useState } from "react";
 import { Controller, FormProvider, useForm, useFormState, useWatch } from "react-hook-form";
 import { useTranslation } from "react-i18next";
 import { z } from "zod";
 
 import { api } from "~/api/client";
+import { BackLink } from "~/components/BackLink";
 import { ConfirmDialog } from "~/components/ConfirmDialog";
 import { PageHeader } from "~/components/PageHeader";
 import { Button } from "~/components/ui/button";
@@ -33,6 +33,7 @@ import { SpecFields } from "~/features/custom-images/components/SpecFields";
 import { SpecPreview } from "~/features/custom-images/components/SpecPreview";
 import {
   EMPTY_SPEC_FORM,
+  imageMetadataShape,
   KEY_RE,
   type SpecFormValues,
   specFormSchema,
@@ -64,14 +65,7 @@ export function CreateCustomImagePage({ tenant, project }: CreateCustomImagePage
       scope: z.enum(["tenant", "project"]),
       project_id: z.string(),
       key: z.string().trim().regex(KEY_RE, t("customImages:validation.key")),
-      name: z
-        .string()
-        .trim()
-        .min(1, t("customImages:validation.name"))
-        .max(100, t("customImages:validation.name")),
-      description: z.string().trim().max(500, t("customImages:validation.description")),
-      allowed_project_ids: z.array(z.string()),
-      auto_rebuild: z.boolean(),
+      ...imageMetadataShape(),
       spec: specFormSchema(),
     })
     .superRefine((v, ctx) => {
@@ -136,15 +130,9 @@ export function CreateCustomImagePage({ tenant, project }: CreateCustomImagePage
   return (
     <div className="flex flex-col gap-6">
       <div className="flex flex-col gap-2">
-        <Button
-          variant="link"
-          className="h-7 w-fit px-0 text-muted-foreground hover:text-foreground hover:no-underline"
-          nativeButton={false}
-          render={<Link to="/t/$tenantSlug/config/custom-images" params={{ tenantSlug: tenant }} />}
-        >
-          <ChevronLeftIcon data-icon="inline-start" />
+        <BackLink to="/t/$tenantSlug/config/custom-images" params={{ tenantSlug: tenant }}>
           {t("nav:items.customImages")}
-        </Button>
+        </BackLink>
         <PageHeader title={t("customImages:create")} />
       </div>
       <FormProvider {...form}>
