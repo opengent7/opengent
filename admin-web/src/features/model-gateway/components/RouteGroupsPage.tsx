@@ -209,6 +209,7 @@ function RouteGroupsBoard({ tenant, cursor, q, onQueryChange }: RouteGroupsPageP
           ref={searchInput}
           value={committedQ}
           onCommit={onQueryChange ?? setLocalQ}
+          aria-label={t("modelGateway:routeEditor.filterPlaceholder")}
           placeholder={t("modelGateway:routeEditor.filterPlaceholder")}
         />
         <div className="flex items-center gap-2">

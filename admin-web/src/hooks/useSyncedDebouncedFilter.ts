@@ -11,6 +11,7 @@ export function useSyncedDebouncedFilter(
   const [pendingCommit, setPendingCommit] = useState<string | null>(null);
   const [lastCommitted, setLastCommitted] = useState<string | null>(null);
   const onCommitRef = useRef(onCommit);
+  const effectiveValue = lastCommitted ?? normalizedUrl;
 
   if (normalizedUrl !== prevUrl) {
     setPrevUrl(normalizedUrl);
@@ -43,7 +44,7 @@ export function useSyncedDebouncedFilter(
   const onChange = (next: string) => {
     setText(next);
     const committed = next.trim();
-    setPendingCommit(committed === normalizedUrl ? null : committed);
+    setPendingCommit(committed === effectiveValue ? null : committed);
   };
 
   const resetDraft = () => {
@@ -53,7 +54,7 @@ export function useSyncedDebouncedFilter(
 
   const clear = () => {
     resetDraft();
-    if (normalizedUrl !== "") {
+    if (effectiveValue !== "") {
       setLastCommitted("");
       onCommitRef.current(undefined);
     }
