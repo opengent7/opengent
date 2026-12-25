@@ -117,6 +117,23 @@ func (b *fakeEventBus) stats() (subscribeCalls, activeUpstreams int) {
 	return b.subscribeCalls, b.activeUpstreams
 }
 
+type eventNextResult struct {
+	ev Event
+	ok bool
+}
+
+func recvWithTimeout[T any](t *testing.T, ch <-chan T, desc string) T {
+	t.Helper()
+	select {
+	case v := <-ch:
+		return v
+	case <-time.After(5 * time.Second):
+		t.Fatalf("timed out waiting for %s", desc)
+		var zero T
+		return zero
+	}
+}
+
 func waitForGoroutinesToSettle(t *testing.T, baseline int) {
 	t.Helper()
 	deadline := time.Now().Add(2 * time.Second)
@@ -679,11 +696,11 @@ func TestEventHubSubscribeCancellationDuringBlockedUpstream(t *testing.T) {
 	}, time.Second, 5*time.Millisecond)
 
 	cancelA()
-	require.ErrorIs(t, <-errA, context.Canceled)
+	require.ErrorIs(t, recvWithTimeout(t, errA, "cancelled subscribe error"), context.Canceled)
 
 	close(bus.subscribeGate)
-	require.NoError(t, <-errB)
-	chB := <-chBResult
+	require.NoError(t, recvWithTimeout(t, errB, "surviving subscribe error"))
+	chB := recvWithTimeout(t, chBResult, "surviving subscribe channel")
 
 	require.True(t, bus.emit([]byte(`{"seq":5,"tenant_id":"tnt_b","type":"instance.updated","data":{}}`)))
 	select {
@@ -814,38 +831,45 @@ func TestEventStreamWithHubVisibilityAndSanitizationRaceFree(t *testing.T) {
 	require.True(t, bus.emit([]byte(`{"seq":10,"tenant_id":"tnt_1","project_id":"prj_1","instance_id":"ins_1","owner_id":"usr_1","type":"instance.updated","data":{"id":"ins_1","environment_id_status":"applied","environment_id_pending":false}}`)))
 
 	var wg sync.WaitGroup
-	var resyncPending, resyncComplete, resyncOther Event
-	var evPending, evComplete Event
+	var resyncPending, resyncComplete, resyncOther eventNextResult
+	var evPending, evComplete eventNextResult
 	wg.Go(func() {
 		ev, ok := streamPending.Next(ctx, nil, nil)
-		require.True(t, ok)
-		resyncPending = ev
+		resyncPending = eventNextResult{ev: ev, ok: ok}
+		if !ok {
+			return
+		}
 		ev, ok = streamPending.Next(ctx, nil, nil)
-		require.True(t, ok)
-		evPending = ev
+		evPending = eventNextResult{ev: ev, ok: ok}
 	})
 	wg.Go(func() {
 		ev, ok := streamComplete.Next(ctx, nil, nil)
-		require.True(t, ok)
-		resyncComplete = ev
+		resyncComplete = eventNextResult{ev: ev, ok: ok}
+		if !ok {
+			return
+		}
 		ev, ok = streamComplete.Next(ctx, nil, nil)
-		require.True(t, ok)
-		evComplete = ev
+		evComplete = eventNextResult{ev: ev, ok: ok}
 	})
 	wg.Go(func() {
 		ev, ok := streamOther.Next(ctx, nil, nil)
-		require.True(t, ok)
-		resyncOther = ev
+		resyncOther = eventNextResult{ev: ev, ok: ok}
 	})
 	wg.Wait()
 
-	require.Equal(t, EventResync, resyncPending.Type)
-	require.Equal(t, EventResync, resyncComplete.Type)
-	require.Equal(t, EventResync, resyncOther.Type)
+	require.True(t, resyncPending.ok)
+	require.True(t, evPending.ok)
+	require.True(t, resyncComplete.ok)
+	require.True(t, evComplete.ok)
+	require.True(t, resyncOther.ok)
+
+	require.Equal(t, EventResync, resyncPending.ev.Type)
+	require.Equal(t, EventResync, resyncComplete.ev.Type)
+	require.Equal(t, EventResync, resyncOther.ev.Type)
 
 	var docPending, docComplete map[string]any
-	require.NoError(t, json.Unmarshal(evPending.Data, &docPending))
-	require.NoError(t, json.Unmarshal(evComplete.Data, &docComplete))
+	require.NoError(t, json.Unmarshal(evPending.ev.Data, &docPending))
+	require.NoError(t, json.Unmarshal(evComplete.ev.Data, &docComplete))
 	require.Equal(t, "confirming", docPending["environment_id_status"])
 	require.Equal(t, true, docPending["environment_id_pending"])
 	require.Equal(t, "applied", docComplete["environment_id_status"])
@@ -1048,6 +1072,9 @@ func TestEventHubBufferedSecurityNotificationPrecedence(t *testing.T) {
 
 		dispatchedFirst := make(chan struct{})
 		releasePump := make(chan struct{})
+		var releaseOnce sync.Once
+		release := func() { releaseOnce.Do(func() { close(releasePump) }) }
+		defer release()
 		var paused atomic.Bool
 		svc.hub.testAfterDispatch = func(ev routedEvent) {
 			if ev.wire.Seq == 10 && paused.CompareAndSwap(false, true) {
@@ -1068,16 +1095,12 @@ func TestEventHubBufferedSecurityNotificationPrecedence(t *testing.T) {
 		require.True(t, bus.emit([]byte(`{"seq":10,"tenant_id":"tnt_1","project_id":"prj_1","instance_id":"ins_1","owner_id":"usr_1","type":"instance.updated","data":{"id":"ins_1","state":"running"}}`)))
 		require.True(t, bus.emit([]byte(`{"type":"access.changed","tenant_id":"tnt_1","user_id":"usr_1"}`)))
 
-		<-dispatchedFirst
+		recvWithTimeout(t, dispatchedFirst, "first dispatch")
 
-		type nextResult struct {
-			ev Event
-			ok bool
-		}
-		resCh := make(chan nextResult, 1)
+		resCh := make(chan eventNextResult, 1)
 		go func() {
 			ev, ok := st.Next(ctx, nil, nil)
-			resCh <- nextResult{ev: ev, ok: ok}
+			resCh <- eventNextResult{ev: ev, ok: ok}
 		}()
 
 		select {
@@ -1086,8 +1109,8 @@ func TestEventHubBufferedSecurityNotificationPrecedence(t *testing.T) {
 		case <-time.After(30 * time.Millisecond):
 		}
 
-		close(releasePump)
-		res := <-resCh
+		release()
+		res := recvWithTimeout(t, resCh, "Next() result after revocation barrier")
 		require.False(t, res.ok, "revoked stream must close instead of emitting buffered instance.updated")
 		require.Equal(t, Event{}, res.ev)
 		require.GreaterOrEqual(t, authStore.calls(), 2, "access.changed must trigger authorization recheck")
@@ -1100,6 +1123,9 @@ func TestEventHubBufferedSecurityNotificationPrecedence(t *testing.T) {
 
 		dispatchedFirst := make(chan struct{})
 		releasePump := make(chan struct{})
+		var releaseOnce sync.Once
+		release := func() { releaseOnce.Do(func() { close(releasePump) }) }
+		defer release()
 		var paused atomic.Bool
 		svc.hub.testAfterDispatch = func(ev routedEvent) {
 			if ev.wire.Seq == 10 && paused.CompareAndSwap(false, true) {
@@ -1119,24 +1145,24 @@ func TestEventHubBufferedSecurityNotificationPrecedence(t *testing.T) {
 
 		require.True(t, bus.emit([]byte(`{"seq":10,"tenant_id":"tnt_1","project_id":"prj_1","instance_id":"ins_1","owner_id":"usr_1","type":"instance.updated","data":{"id":"ins_1","state":"running"}}`)))
 		require.True(t, bus.emit([]byte(`{"type":"access.changed","tenant_id":"tnt_1","user_id":"usr_1"}`)))
-		<-dispatchedFirst
+		recvWithTimeout(t, dispatchedFirst, "first dispatch")
 
-		resCh := make(chan Event, 1)
+		resCh := make(chan eventNextResult, 1)
 		go func() {
 			ev, ok := st.Next(ctx, nil, nil)
-			require.True(t, ok)
-			resCh <- ev
+			resCh <- eventNextResult{ev: ev, ok: ok}
 		}()
 
 		select {
-		case ev := <-resCh:
-			t.Fatalf("Next() emitted stale event before barrier: %+v", ev)
+		case res := <-resCh:
+			t.Fatalf("Next() emitted stale event before barrier: %+v", res)
 		case <-time.After(30 * time.Millisecond):
 		}
 
-		close(releasePump)
-		ev := <-resCh
-		require.Equal(t, EventResync, ev.Type)
+		release()
+		res := recvWithTimeout(t, resCh, "Next() result after project role removal barrier")
+		require.True(t, res.ok)
+		require.Equal(t, EventResync, res.ev.Type)
 		require.Empty(t, st.pendingLive, "narrowed project visibility must prune stale instance.updated")
 	})
 
@@ -1149,6 +1175,9 @@ func TestEventHubBufferedSecurityNotificationPrecedence(t *testing.T) {
 
 		dispatchedFirst := make(chan struct{})
 		releasePump := make(chan struct{})
+		var releaseOnce sync.Once
+		release := func() { releaseOnce.Do(func() { close(releasePump) }) }
+		defer release()
 		var paused atomic.Bool
 		svc.hub.testAfterDispatch = func(ev routedEvent) {
 			if ev.wire.Seq == 10 && paused.CompareAndSwap(false, true) {
@@ -1169,24 +1198,24 @@ func TestEventHubBufferedSecurityNotificationPrecedence(t *testing.T) {
 
 		require.True(t, bus.emit([]byte(`{"seq":10,"tenant_id":"tnt_1","project_id":"prj_1","instance_id":"ins_1","owner_id":"usr_1","type":"instance.updated","data":{"id":"ins_1","environment_id_status":"applied","environment_id_pending":false}}`)))
 		require.True(t, bus.emit([]byte(`{"type":"environment.resync","seq":10}`)))
-		<-dispatchedFirst
+		recvWithTimeout(t, dispatchedFirst, "first dispatch")
 
-		resCh := make(chan Event, 1)
+		resCh := make(chan eventNextResult, 1)
 		go func() {
 			ev, ok := st.Next(ctx, nil, nil)
-			require.True(t, ok)
-			resCh <- ev
+			resCh <- eventNextResult{ev: ev, ok: ok}
 		}()
 
 		select {
-		case ev := <-resCh:
-			t.Fatalf("Next() emitted stale applied instance.updated before environment.resync drained: %+v", ev)
+		case res := <-resCh:
+			t.Fatalf("Next() emitted stale applied instance.updated before environment.resync drained: %+v", res)
 		case <-time.After(30 * time.Millisecond):
 		}
 
-		close(releasePump)
-		ev := <-resCh
-		require.Equal(t, EventResync, ev.Type)
+		release()
+		res := recvWithTimeout(t, resCh, "Next() result after environment.resync barrier")
+		require.True(t, res.ok)
+		require.Equal(t, EventResync, res.ev.Type)
 		require.Empty(t, st.pendingLive, "environment.resync watermark must prune invalidated applied event")
 	})
 
@@ -1197,6 +1226,9 @@ func TestEventHubBufferedSecurityNotificationPrecedence(t *testing.T) {
 
 		dispatchedFirst := make(chan struct{})
 		releasePump := make(chan struct{})
+		var releaseOnce sync.Once
+		release := func() { releaseOnce.Do(func() { close(releasePump) }) }
+		defer release()
 		var paused atomic.Bool
 		svc.hub.testAfterDispatch = func(ev routedEvent) {
 			if ev.wire.Seq == 10 && paused.CompareAndSwap(false, true) {
@@ -1213,24 +1245,24 @@ func TestEventHubBufferedSecurityNotificationPrecedence(t *testing.T) {
 		require.True(t, bus.emit([]byte(`{"seq":10,"tenant_id":"tnt_1","project_id":"prj_1","instance_id":"ins_transferred","owner_id":"usr_1","type":"instance.updated","data":{"id":"ins_transferred"}}`)))
 		require.True(t, bus.emit([]byte(`{"seq":11,"tenant_id":"tnt_1","project_id":"prj_1","instance_id":"ins_sibling","owner_id":"usr_1","type":"instance.updated","data":{"id":"ins_sibling"}}`)))
 		require.True(t, bus.emit([]byte(`{"type":"directory.resync","tenant_id":"tnt_1","project_id":"prj_1","instance_id":"ins_transferred","owner_id":"usr_new","user_id":"usr_1"}`)))
-		<-dispatchedFirst
+		recvWithTimeout(t, dispatchedFirst, "first dispatch")
 
-		resCh := make(chan Event, 1)
+		resCh := make(chan eventNextResult, 1)
 		go func() {
 			ev, ok := st.Next(ctx, nil, nil)
-			require.True(t, ok)
-			resCh <- ev
+			resCh <- eventNextResult{ev: ev, ok: ok}
 		}()
 
 		select {
-		case ev := <-resCh:
-			t.Fatalf("Next() emitted transferred instance event before directory.resync drained: %+v", ev)
+		case res := <-resCh:
+			t.Fatalf("Next() emitted transferred instance event before directory.resync drained: %+v", res)
 		case <-time.After(30 * time.Millisecond):
 		}
 
-		close(releasePump)
-		first := <-resCh
-		require.Equal(t, EventResync, first.Type)
+		release()
+		first := recvWithTimeout(t, resCh, "Next() result after directory.resync barrier")
+		require.True(t, first.ok)
+		require.Equal(t, EventResync, first.ev.Type)
 
 		second, ok := st.Next(ctx, nil, nil)
 		require.True(t, ok)
@@ -1251,6 +1283,9 @@ func TestEventHubFlushBarrierDeadlockFreedom(t *testing.T) {
 
 		dispatchedFirst := make(chan struct{})
 		releasePump := make(chan struct{})
+		var releaseOnce sync.Once
+		release := func() { releaseOnce.Do(func() { close(releasePump) }) }
+		defer release()
 		var paused atomic.Bool
 		svc.hub.testAfterDispatch = func(ev routedEvent) {
 			if ev.wire.Seq == 10 && paused.CompareAndSwap(false, true) {
@@ -1264,16 +1299,12 @@ func TestEventHubFlushBarrierDeadlockFreedom(t *testing.T) {
 		st := openHubTestStream(ctx, t, svc, "tnt_1", "usr_1", "ses_1", "mine")
 
 		require.True(t, bus.emit([]byte(`{"seq":10,"tenant_id":"tnt_1","project_id":"prj_1","instance_id":"ins_1","owner_id":"usr_1","type":"instance.updated","data":{"id":"ins_1"}}`)))
-		<-dispatchedFirst
+		recvWithTimeout(t, dispatchedFirst, "first dispatch")
 
-		type nextResult struct {
-			ev Event
-			ok bool
-		}
-		resCh := make(chan nextResult, 1)
+		resCh := make(chan eventNextResult, 1)
 		go func() {
 			ev, ok := st.Next(ctx, nil, nil)
-			resCh <- nextResult{ev: ev, ok: ok}
+			resCh <- eventNextResult{ev: ev, ok: ok}
 		}()
 
 		select {
@@ -1283,14 +1314,10 @@ func TestEventHubFlushBarrierDeadlockFreedom(t *testing.T) {
 		}
 
 		bus.disconnect()
-		close(releasePump)
+		release()
 
-		select {
-		case res := <-resCh:
-			require.False(t, res.ok, "upstream disconnect mid-barrier must close stream rather than emit stale event")
-		case <-time.After(2 * time.Second):
-			t.Fatal("Next() deadlocked on upstream disconnect during barrier")
-		}
+		res := recvWithTimeout(t, resCh, "Next() result after upstream disconnect during barrier")
+		require.False(t, res.ok, "upstream disconnect mid-barrier must close stream rather than emit stale event")
 
 		cancel()
 		waitForGoroutinesToSettle(t, baseline)
@@ -1303,6 +1330,9 @@ func TestEventHubFlushBarrierDeadlockFreedom(t *testing.T) {
 
 		dispatchedFirst := make(chan struct{})
 		releasePump := make(chan struct{})
+		var releaseOnce sync.Once
+		release := func() { releaseOnce.Do(func() { close(releasePump) }) }
+		defer release()
 		var paused atomic.Bool
 		svc.hub.testAfterDispatch = func(ev routedEvent) {
 			if ev.wire.Seq == 10 && paused.CompareAndSwap(false, true) {
@@ -1318,7 +1348,7 @@ func TestEventHubFlushBarrierDeadlockFreedom(t *testing.T) {
 
 		require.True(t, bus.emit([]byte(`{"seq":10,"tenant_id":"tnt_1","project_id":"prj_1","instance_id":"ins_1","owner_id":"usr_1","type":"instance.updated","data":{"id":"ins_1"}}`)))
 		require.True(t, bus.emit([]byte(`{"type":"environment.resync","seq":10}`)))
-		<-dispatchedFirst
+		recvWithTimeout(t, dispatchedFirst, "first dispatch")
 
 		callCtx, callCancel := context.WithTimeout(rootCtx, 30*time.Millisecond)
 		defer callCancel()
@@ -1326,10 +1356,175 @@ func TestEventHubFlushBarrierDeadlockFreedom(t *testing.T) {
 		require.False(t, ok, "cancelled barrier must not emit unverified ordinary event")
 		require.Equal(t, Event{}, ev)
 
-		close(releasePump)
+		release()
 		ev, ok = st.Next(rootCtx, nil, nil)
 		require.True(t, ok)
 		require.Equal(t, EventResync, ev.Type, "subsequent Next() must observe buffered environment.resync")
+	})
+
+	t.Run("context cancel during barrier after malformed JSON preserves pending resync and defers emittedResyncSeq", func(t *testing.T) {
+		bus := newFakeEventBus(64)
+		authStore := newFakeEventAuthStore()
+		authStore.resyncSeq = 7
+		svc := NewEventService(authStore, bus, slog.New(slog.NewTextHandler(io.Discard, nil)))
+
+		dispatchedMalformed := make(chan struct{})
+		releasePump := make(chan struct{})
+		var releaseOnce sync.Once
+		release := func() { releaseOnce.Do(func() { close(releasePump) }) }
+		defer release()
+		var paused atomic.Bool
+		svc.hub.testAfterDispatch = func(ev routedEvent) {
+			if ev.parseErr != nil && paused.CompareAndSwap(false, true) {
+				close(dispatchedMalformed)
+				<-releasePump
+			}
+		}
+
+		rootCtx, rootCancel := context.WithCancel(t.Context())
+		defer rootCancel()
+		st := openHubTestStream(rootCtx, t, svc, "tnt_1", "usr_1", "ses_1", "mine")
+		defer st.closeSubscription()
+		require.Equal(t, int64(0), st.emittedResyncSeq)
+
+		require.True(t, bus.emit([]byte(`{malformed-json`)))
+		require.True(t, bus.emit([]byte(`{"seq":11,"tenant_id":"tnt_1","project_id":"prj_1","instance_id":"ins_1","owner_id":"usr_1","type":"instance.updated","data":{"id":"ins_1","state":"running"}}`)))
+		recvWithTimeout(t, dispatchedMalformed, "malformed dispatch")
+
+		callCtx, callCancel := context.WithTimeout(rootCtx, 30*time.Millisecond)
+		defer callCancel()
+		ev, ok := st.Next(callCtx, nil, nil)
+		require.False(t, ok, "cancelled barrier after malformed JSON must not emit EventResync")
+		require.Equal(t, Event{}, ev)
+		require.True(t, st.pendingResync, "pendingResync must persist across cancelled flushRouted")
+		require.Equal(t, int64(0), st.emittedResyncSeq, "emittedResyncSeq must not advance before EventResync is returned")
+
+		release()
+		first, ok := st.Next(rootCtx, nil, nil)
+		require.True(t, ok)
+		require.Equal(t, EventResync, first.Type, "retry Next() must emit EventResync before ordinary event")
+		require.False(t, st.pendingResync)
+		require.Equal(t, int64(7), st.emittedResyncSeq, "emittedResyncSeq must advance when EventResync is emitted")
+
+		second, ok := st.Next(rootCtx, nil, nil)
+		require.True(t, ok)
+		require.Equal(t, int64(11), second.Seq)
+		require.Equal(t, "instance.updated", second.Type)
+	})
+
+	t.Run("context cancel during barrier after environment.resync preserves pending resync and defers emittedResyncSeq", func(t *testing.T) {
+		bus := newFakeEventBus(64)
+		authStore := newFakeEventAuthStore()
+		authStore.rollout = domain.EnvironmentIDRolloutComplete
+		authStore.resyncSeq = 5
+		svc := NewEventService(authStore, bus, slog.New(slog.NewTextHandler(io.Discard, nil)))
+
+		dispatchedResync := make(chan struct{})
+		releasePump := make(chan struct{})
+		var releaseOnce sync.Once
+		release := func() { releaseOnce.Do(func() { close(releasePump) }) }
+		defer release()
+		var paused atomic.Bool
+		svc.hub.testAfterDispatch = func(ev routedEvent) {
+			if ev.wire.Type == EventEnvironmentResync && paused.CompareAndSwap(false, true) {
+				close(dispatchedResync)
+				<-releasePump
+			}
+		}
+
+		rootCtx, rootCancel := context.WithCancel(t.Context())
+		defer rootCancel()
+		st := openHubTestStream(rootCtx, t, svc, "tnt_1", "usr_1", "ses_1", "mine")
+		defer st.closeSubscription()
+		require.Equal(t, int64(0), st.emittedResyncSeq)
+
+		authStore.mu.Lock()
+		authStore.rollout = domain.EnvironmentIDRolloutPending
+		authStore.resyncSeq = 10
+		authStore.mu.Unlock()
+
+		require.True(t, bus.emit([]byte(`{"type":"environment.resync","seq":10}`)))
+		require.True(t, bus.emit([]byte(`{"seq":11,"tenant_id":"tnt_1","project_id":"prj_1","instance_id":"ins_1","owner_id":"usr_1","type":"instance.updated","data":{"id":"ins_1","environment_id_status":"applied","environment_id_pending":false}}`)))
+		recvWithTimeout(t, dispatchedResync, "environment.resync dispatch")
+
+		callCtx, callCancel := context.WithTimeout(rootCtx, 30*time.Millisecond)
+		defer callCancel()
+		ev, ok := st.Next(callCtx, nil, nil)
+		require.False(t, ok, "cancelled barrier after environment.resync must not emit EventResync")
+		require.Equal(t, Event{}, ev)
+		require.True(t, st.pendingResync, "pendingResync must persist across cancelled flushRouted")
+		require.Equal(t, int64(0), st.emittedResyncSeq, "emittedResyncSeq must not advance before EventResync is returned")
+
+		release()
+		first, ok := st.Next(rootCtx, nil, nil)
+		require.True(t, ok)
+		require.Equal(t, EventResync, first.Type, "retry Next() must emit EventResync before ordinary event")
+		require.False(t, st.pendingResync)
+		require.Equal(t, int64(10), st.emittedResyncSeq, "emittedResyncSeq must advance when EventResync is emitted")
+
+		second, ok := st.Next(rootCtx, nil, nil)
+		require.True(t, ok)
+		require.Equal(t, int64(11), second.Seq)
+		require.Equal(t, "instance.updated", second.Type)
+
+		require.True(t, bus.emit([]byte(`{"type":"environment.resync","seq":10}`)))
+		require.True(t, bus.emit([]byte(`{"seq":12,"tenant_id":"tnt_1","project_id":"prj_1","instance_id":"ins_1","owner_id":"usr_1","type":"instance.updated","data":{"id":"ins_1","state":"running"}}`)))
+		third, ok := st.Next(rootCtx, nil, nil)
+		require.True(t, ok)
+		require.Equal(t, int64(12), third.Seq, "duplicate environment.resync seq<=emittedResyncSeq must still be deduplicated after emission")
+	})
+
+	t.Run("context cancel during barrier after access.changed filter change preserves pending resync", func(t *testing.T) {
+		bus := newFakeEventBus(64)
+		authStore := newFakeEventAuthStore()
+		svc := NewEventService(authStore, bus, slog.New(slog.NewTextHandler(io.Discard, nil)))
+
+		dispatchedAccess := make(chan struct{})
+		releasePump := make(chan struct{})
+		var releaseOnce sync.Once
+		release := func() { releaseOnce.Do(func() { close(releasePump) }) }
+		defer release()
+		var paused atomic.Bool
+		svc.hub.testAfterDispatch = func(ev routedEvent) {
+			if ev.wire.Type == EventAccessChanged && paused.CompareAndSwap(false, true) {
+				close(dispatchedAccess)
+				<-releasePump
+			}
+		}
+
+		rootCtx, rootCancel := context.WithCancel(t.Context())
+		defer rootCancel()
+		st := openHubTestStream(rootCtx, t, svc, "tnt_1", "usr_1", "ses_1", "mine")
+		defer st.closeSubscription()
+
+		authStore.mu.Lock()
+		authStore.projectRoles["tnt_1:usr_1"] = []sqlc.ListProjectRolesOfUserRow{
+			{ProjectID: "prj_1", Role: "member"},
+			{ProjectID: "prj_2", Role: "member"},
+		}
+		authStore.mu.Unlock()
+
+		require.True(t, bus.emit([]byte(`{"type":"access.changed","tenant_id":"tnt_1","user_id":"usr_1"}`)))
+		require.True(t, bus.emit([]byte(`{"seq":11,"tenant_id":"tnt_1","project_id":"prj_2","instance_id":"ins_2","owner_id":"usr_1","type":"instance.updated","data":{"id":"ins_2"}}`)))
+		recvWithTimeout(t, dispatchedAccess, "access.changed dispatch")
+
+		callCtx, callCancel := context.WithTimeout(rootCtx, 30*time.Millisecond)
+		defer callCancel()
+		ev, ok := st.Next(callCtx, nil, nil)
+		require.False(t, ok)
+		require.Equal(t, Event{}, ev)
+		require.True(t, st.pendingResync)
+
+		release()
+		first, ok := st.Next(rootCtx, nil, nil)
+		require.True(t, ok)
+		require.Equal(t, EventResync, first.Type, "retry Next() must emit EventResync before newly visible ordinary event")
+		require.False(t, st.pendingResync)
+
+		second, ok := st.Next(rootCtx, nil, nil)
+		require.True(t, ok)
+		require.Equal(t, int64(11), second.Seq)
+		require.Equal(t, "instance.updated", second.Type)
 	})
 }
 
@@ -1341,6 +1536,9 @@ func TestEventHubMalformedJSONFailSafe(t *testing.T) {
 
 		dispatchedFirst := make(chan struct{})
 		releasePump := make(chan struct{})
+		var releaseOnce sync.Once
+		release := func() { releaseOnce.Do(func() { close(releasePump) }) }
+		defer release()
 		var paused atomic.Bool
 		svc.hub.testAfterDispatch = func(ev routedEvent) {
 			if ev.wire.Seq == 10 && paused.CompareAndSwap(false, true) {
@@ -1360,20 +1558,16 @@ func TestEventHubMalformedJSONFailSafe(t *testing.T) {
 
 		require.True(t, bus.emit([]byte(`{"seq":10,"tenant_id":"tnt_1","project_id":"prj_1","instance_id":"ins_1","owner_id":"usr_1","type":"instance.updated","data":{"id":"ins_1"}}`)))
 		require.True(t, bus.emit([]byte(`{"type":"access.changed", corrupted`)))
-		<-dispatchedFirst
+		recvWithTimeout(t, dispatchedFirst, "first dispatch")
 
-		type nextResult struct {
-			ev Event
-			ok bool
-		}
-		resCh := make(chan nextResult, 1)
+		resCh := make(chan eventNextResult, 1)
 		go func() {
 			ev, ok := st.Next(ctx, nil, nil)
-			resCh <- nextResult{ev: ev, ok: ok}
+			resCh <- eventNextResult{ev: ev, ok: ok}
 		}()
 
-		close(releasePump)
-		res := <-resCh
+		release()
+		res := recvWithTimeout(t, resCh, "Next() result after malformed JSON on revoked stream")
 		require.False(t, res.ok, "malformed JSON must trigger auth revalidation and close revoked stream")
 		require.Equal(t, Event{}, res.ev)
 		require.GreaterOrEqual(t, authStore.calls(), 2)
@@ -1386,6 +1580,9 @@ func TestEventHubMalformedJSONFailSafe(t *testing.T) {
 
 		dispatchedFirst := make(chan struct{})
 		releasePump := make(chan struct{})
+		var releaseOnce sync.Once
+		release := func() { releaseOnce.Do(func() { close(releasePump) }) }
+		defer release()
 		var paused atomic.Bool
 		svc.hub.testAfterDispatch = func(ev routedEvent) {
 			if ev.wire.Seq == 10 && paused.CompareAndSwap(false, true) {
@@ -1402,18 +1599,18 @@ func TestEventHubMalformedJSONFailSafe(t *testing.T) {
 		require.True(t, bus.emit([]byte(`{"seq":10,"tenant_id":"tnt_1","project_id":"prj_1","instance_id":"ins_1","owner_id":"usr_1","type":"instance.updated","data":{"id":"ins_1"}}`)))
 		require.True(t, bus.emit([]byte(`{malformed-json`)))
 		require.True(t, bus.emit([]byte(`{"seq":11,"tenant_id":"tnt_1","project_id":"prj_1","instance_id":"ins_1","owner_id":"usr_1","type":"instance.updated","data":{"id":"ins_1","state":"running"}}`)))
-		<-dispatchedFirst
+		recvWithTimeout(t, dispatchedFirst, "first dispatch")
 
-		resCh := make(chan Event, 1)
+		resCh := make(chan eventNextResult, 1)
 		go func() {
 			ev, ok := st.Next(ctx, nil, nil)
-			require.True(t, ok)
-			resCh <- ev
+			resCh <- eventNextResult{ev: ev, ok: ok}
 		}()
 
-		close(releasePump)
-		first := <-resCh
-		require.Equal(t, EventResync, first.Type, "malformed JSON must force client resync and drop stale seq=10")
+		release()
+		first := recvWithTimeout(t, resCh, "Next() result after malformed JSON on active stream")
+		require.True(t, first.ok)
+		require.Equal(t, EventResync, first.ev.Type, "malformed JSON must force client resync and drop stale seq=10")
 		require.GreaterOrEqual(t, authStore.calls(), 2, "malformed JSON must revalidate authorization against store")
 
 		second, ok := st.Next(ctx, nil, nil)

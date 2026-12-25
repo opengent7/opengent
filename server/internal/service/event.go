@@ -111,23 +111,26 @@ func mapKeys(m map[string]bool) []string {
 }
 
 type EventStream struct {
-	backlog          []wireEvent
-	pendingLive      []wireEvent
-	routed           <-chan routedEvent
-	flushRouted      func(context.Context)
-	live             <-chan []byte
-	unsubscribe      func()
-	filter           eventFilter
-	rollout          string
-	resyncSeq        int64
-	emittedResyncSeq int64
-	last             int64
-	logger           *slog.Logger
-	store            Store
-	scope            string
-	identity         auth.Identity
-	hasIdentity      bool
-	lastAuthCheck    time.Time
+	backlog                []wireEvent
+	pendingLive            []wireEvent
+	pendingResync          bool
+	pendingResyncSeq       int64
+	pendingResyncSeqUpdate bool
+	routed                 <-chan routedEvent
+	flushRouted            func(context.Context)
+	live                   <-chan []byte
+	unsubscribe            func()
+	filter                 eventFilter
+	rollout                string
+	resyncSeq              int64
+	emittedResyncSeq       int64
+	last                   int64
+	logger                 *slog.Logger
+	store                  Store
+	scope                  string
+	identity               auth.Identity
+	hasIdentity            bool
+	lastAuthCheck          time.Time
 }
 
 func (s *EventService) Open(ctx context.Context, scope, lastEventID string) (*EventStream, error) {
@@ -298,6 +301,14 @@ func (st *EventStream) Next(ctx context.Context, heartbeat <-chan time.Time, bea
 		}
 		return e, ok
 	}
+	if st.pendingResync {
+		if e, ok, interrupted := st.drainLive(ctx, nil, nil, false, true); interrupted {
+			if !ok && ctx.Err() == nil {
+				st.closeSubscription()
+			}
+			return e, ok
+		}
+	}
 	if len(st.backlog) > 0 {
 		if st.backlog[0].Seq > 0 {
 			if e, ok, interrupted := st.drainLive(ctx, nil, nil, false, true); interrupted {
@@ -390,14 +401,38 @@ func (st *EventStream) popPendingLive() Event {
 	}
 }
 
+func (st *EventStream) markPendingResync(updateEmittedSeq bool) {
+	st.pendingResync = true
+	if updateEmittedSeq && st.store != nil {
+		st.pendingResyncSeqUpdate = true
+		st.pendingResyncSeq = st.resyncSeq
+	}
+}
+
+func (st *EventStream) clearPendingResync() {
+	st.pendingResync = false
+	st.pendingResyncSeq = 0
+	st.pendingResyncSeqUpdate = false
+}
+
+func (st *EventStream) emitResync() Event {
+	if st.pendingResyncSeqUpdate {
+		st.emittedResyncSeq = st.pendingResyncSeq
+	}
+	st.clearPendingResync()
+	return Event{Type: EventResync, Data: json.RawMessage(`{}`)}
+}
+
 func (st *EventStream) drainLive(ctx context.Context, firstRouted *routedEvent, firstRaw []byte, hasFirst, checkStore bool) (Event, bool, bool) {
-	resyncNeeded := false
 	ingestWire := func(w wireEvent) (Event, bool, bool) {
 		switch w.Type {
 		case EventEnvironmentResync:
 			prevResyncSeq := st.resyncSeq
-			e, ok, done := st.recheck(ctx)
+			e, ok, done := st.recheckInternal(ctx, false)
 			if done && !ok {
+				if ctx.Err() != nil {
+					st.markPendingResync(false)
+				}
 				return e, false, true
 			}
 			if st.store != nil {
@@ -405,36 +440,41 @@ func (st *EventStream) drainLive(ctx context.Context, firstRouted *routedEvent, 
 				if !done && w.Seq > 0 && st.resyncSeq == prevResyncSeq && st.emittedResyncSeq >= w.Seq {
 					return Event{}, false, false
 				}
-				st.emittedResyncSeq = st.resyncSeq
 			} else {
 				st.backlog, st.pendingLive = nil, nil
 			}
-			resyncNeeded = true
+			st.markPendingResync(true)
 			return Event{}, false, false
 		case EventAccessChanged:
 			if (w.TenantID == "" || w.TenantID == st.filter.tenantID) &&
 				(w.UserID == "" || w.UserID == st.filter.userID) {
-				if e, ok, done := st.recheck(ctx); done {
+				if e, ok, done := st.recheckInternal(ctx, false); done {
 					if !ok {
+						if ctx.Err() != nil {
+							st.markPendingResync(false)
+						}
 						return e, false, true
 					}
-					resyncNeeded = true
+					st.markPendingResync(false)
 				}
 			}
 			return Event{}, false, false
 		case EventDirectoryResync:
 			if w.TenantID == st.filter.tenantID && w.UserID == st.filter.userID {
-				if e, ok, done := st.recheck(ctx); done {
+				if e, ok, done := st.recheckInternal(ctx, false); done {
 					if !ok {
+						if ctx.Err() != nil {
+							st.markPendingResync(false)
+						}
 						return e, false, true
 					}
 					if !st.filter.visible(w.TenantID, w.ProjectID, w.OwnerID) {
 						st.pruneForVisibility(w.InstanceID, w.ProjectID)
 					}
-					resyncNeeded = true
+					st.markPendingResync(false)
 				} else if !st.filter.visible(w.TenantID, w.ProjectID, w.OwnerID) {
 					st.pruneForVisibility(w.InstanceID, w.ProjectID)
-					resyncNeeded = true
+					st.markPendingResync(false)
 				}
 			}
 			return Event{}, false, false
@@ -452,7 +492,7 @@ func (st *EventStream) drainLive(ctx context.Context, firstRouted *routedEvent, 
 		if len(st.backlog)+len(st.pendingLive) >= maxBacklog {
 			st.backlog, st.pendingLive = nil, nil
 			st.last = w.Seq
-			resyncNeeded = true
+			st.markPendingResync(false)
 			return Event{}, false, false
 		}
 		st.pendingLive = append(st.pendingLive, w)
@@ -462,14 +502,14 @@ func (st *EventStream) drainLive(ctx context.Context, firstRouted *routedEvent, 
 		if st.logger != nil {
 			st.logger.WarnContext(ctx, "malformed event notification", "error", err)
 		}
-		if e, ok, done := st.recheck(ctx); done && !ok {
+		if e, ok, done := st.recheckInternal(ctx, false); done && !ok {
+			if ctx.Err() != nil {
+				st.markPendingResync(false)
+			}
 			return e, false, true
 		}
 		st.backlog, st.pendingLive = nil, nil
-		if st.store != nil {
-			st.emittedResyncSeq = st.resyncSeq
-		}
-		resyncNeeded = true
+		st.markPendingResync(true)
 		return Event{}, false, false
 	}
 	ingestRouted := func(ev routedEvent) (Event, bool, bool) {
@@ -491,6 +531,7 @@ func (st *EventStream) drainLive(ctx context.Context, firstRouted *routedEvent, 
 			case ev, ok := <-st.routed:
 				if !ok {
 					st.backlog, st.pendingLive = nil, nil
+					st.clearPendingResync()
 					return Event{}, false, true
 				}
 				if e, ok, stop := ingestRouted(ev); stop {
@@ -516,7 +557,7 @@ func (st *EventStream) drainLive(ctx context.Context, firstRouted *routedEvent, 
 		if e, ok, stop := drainRouted(); stop {
 			return e, ok, true
 		}
-		if st.flushRouted != nil && (len(st.backlog) > 0 || len(st.pendingLive) > 0 || resyncNeeded) {
+		if st.flushRouted != nil && (len(st.backlog) > 0 || len(st.pendingLive) > 0 || st.pendingResync) {
 			st.flushRouted(ctx)
 			if ctx.Err() != nil {
 				return Event{}, false, true
@@ -531,6 +572,7 @@ func (st *EventStream) drainLive(ctx context.Context, firstRouted *routedEvent, 
 		case raw, ok := <-st.live:
 			if !ok {
 				st.backlog, st.pendingLive = nil, nil
+				st.clearPendingResync()
 				return Event{}, false, true
 			}
 			if e, ok, stop := ingestRaw(raw); stop {
@@ -541,13 +583,13 @@ func (st *EventStream) drainLive(ctx context.Context, firstRouted *routedEvent, 
 		}
 	}
 drained:
-	if resyncNeeded {
-		return Event{Type: EventResync, Data: json.RawMessage(`{}`)}, true, true
-	}
 	if checkStore && st.store != nil {
 		if e, ok, done := st.recheck(ctx); done {
 			return e, ok, true
 		}
+	}
+	if st.pendingResync {
+		return st.emitResync(), true, true
 	}
 	return Event{}, false, false
 }
@@ -604,6 +646,10 @@ func filterWireEvents(in []wireEvent, keep func(wireEvent) bool) []wireEvent {
 }
 
 func (st *EventStream) recheck(ctx context.Context) (e Event, ok, done bool) {
+	return st.recheckInternal(ctx, true)
+}
+
+func (st *EventStream) recheckInternal(ctx context.Context, emitNow bool) (e Event, ok, done bool) {
 	if st.store == nil {
 		return Event{}, false, false
 	}
@@ -611,20 +657,31 @@ func (st *EventStream) recheck(ctx context.Context) (e Event, ok, done bool) {
 	switch {
 	case err != nil:
 		st.backlog, st.pendingLive = nil, nil
+		if ctx.Err() == nil {
+			st.clearPendingResync()
+		}
 		if st.logger != nil {
 			st.logger.WarnContext(ctx, "event stream authorization refresh failed", "error", err)
 		}
 		return Event{}, false, true
 	case !st.filter.active:
 		st.backlog, st.pendingLive = nil, nil
+		st.clearPendingResync()
 		return Event{}, false, true
 	case rolloutChanged:
 		st.pruneBeforeResyncWatermark()
-		st.emittedResyncSeq = st.resyncSeq
-		return Event{Type: EventResync, Data: json.RawMessage(`{}`)}, true, true
+		st.markPendingResync(true)
+		if emitNow {
+			return st.emitResync(), true, true
+		}
+		return Event{}, true, true
 	case filterChanged:
 		st.pruneForVisibility("", "")
-		return Event{Type: EventResync, Data: json.RawMessage(`{}`)}, true, true
+		st.markPendingResync(false)
+		if emitNow {
+			return st.emitResync(), true, true
+		}
+		return Event{}, true, true
 	}
 	return Event{}, false, false
 }
