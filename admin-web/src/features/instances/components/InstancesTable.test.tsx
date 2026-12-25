@@ -9,22 +9,30 @@ import {
   Outlet,
   RouterProvider,
 } from "@tanstack/react-router";
-import { render, screen, waitFor, within } from "@testing-library/react";
+import { act, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { afterEach, describe, expect, it, vi } from "vite-plus/test";
 
 import { api } from "~/api/client";
 import { InstancesTable } from "~/features/instances/components/InstancesTable";
 import { i18n } from "~/i18n";
+import { Profile, trackSearchRenders } from "~/test/searchRenders";
 
-afterEach(() => vi.restoreAllMocks());
+afterEach(() => {
+  vi.useRealTimers();
+  vi.restoreAllMocks();
+});
 
-function renderTable() {
+function renderTable(onFiltersChange = vi.fn()) {
   const rootRoute = createRootRoute({ component: Outlet });
   const listRoute = createRoute({
     getParentRoute: () => rootRoute,
     path: "/t/$tenantSlug/instances",
-    component: () => <InstancesTable tenant="acme" filters={{}} onFiltersChange={vi.fn()} />,
+    component: () => (
+      <Profile>
+        <InstancesTable tenant="acme" filters={{}} onFiltersChange={onFiltersChange} />
+      </Profile>
+    ),
   });
   const detailRoute = createRoute({
     getParentRoute: () => rootRoute,
@@ -110,4 +118,35 @@ describe("InstancesTable bulk actions", () => {
     await user.click(within(dialog).getByRole("button", { name: "删除（2 台）" }));
     await waitFor(() => expect(deleteSpy).toHaveBeenCalledTimes(2));
   });
+});
+
+it("isolates six keystrokes from table rows", async () => {
+  const checkSearchRenders = trackSearchRenders();
+  vi.spyOn(api.instances, "list").mockResolvedValue({
+    items: Array.from({ length: 20 }, (_, i) => ({
+      id: "ins_" + i,
+      name: "box-" + i,
+      project_id: "p",
+      owner_id: "u",
+      state: "running",
+      instance_class: "standard",
+      resources: { cpu_millis: 2000, memory_bytes: 1024, disk_bytes: 1024 },
+      runtime_version_id: "rt",
+      pinned: false,
+    })),
+  } as never);
+  vi.spyOn(api.projects, "list").mockResolvedValue({ items: [] } as never);
+  vi.spyOn(api.members, "listTenant").mockResolvedValue({ items: [] } as never);
+  vi.spyOn(api.targets, "list").mockResolvedValue({ items: [] } as never);
+  const onFiltersChange = vi.fn();
+  renderTable(onFiltersChange);
+  await screen.findByText("box-0");
+  vi.useFakeTimers();
+  checkSearchRenders();
+  fireEvent.click(screen.getByRole("checkbox", { name: i18n.t("instances:selectAll") }));
+  expect(screen.getByRole("button", { name: i18n.t("common:actions.cancel") })).toBeVisible();
+  expect(onFiltersChange).not.toHaveBeenCalled();
+  act(() => vi.advanceTimersByTime(300));
+  expect(onFiltersChange).toHaveBeenCalledExactlyOnceWith({ q: "abcdef", cursor: undefined });
+  expect(screen.getByRole("textbox")).toHaveValue("abcdef");
 });

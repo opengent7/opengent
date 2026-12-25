@@ -28,7 +28,7 @@ export function SectionTabs() {
     initialData: currentTenant ?? undefined,
   });
   const gatewayEnabled = tenantDetail.data?.security_policy.instance_model_gateway ?? true;
-  const { pathname } = useLocation();
+  const pathname = useLocation({ select: (location) => location.pathname });
   const navRef = useRef<HTMLElement>(null);
   const [fade, setFade] = useState({ start: false, end: false });
   const tenantTabs =

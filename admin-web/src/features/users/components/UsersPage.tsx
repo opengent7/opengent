@@ -11,12 +11,13 @@ import {
   UsersIcon,
   XIcon,
 } from "~/components/icons";
-import { useState } from "react";
+import { useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
 
 import { api } from "~/api/client";
 import { ConfirmDialog } from "~/components/ConfirmDialog";
 import { DataTable } from "~/components/DataTable";
+import { DebouncedSearchInput, type SearchInputHandle } from "~/components/DebouncedSearchInput";
 import { PageHeader } from "~/components/PageHeader";
 import { StatusBadge } from "~/components/StatusBadge";
 import { Badge } from "~/components/ui/badge";
@@ -46,7 +47,6 @@ import { InviteMemberDialog } from "~/features/users/components/InviteMemberDial
 import { invitationsQuery, membersPageQuery, userKeys } from "~/features/users/api";
 import { useApiMutation } from "~/hooks/useApiMutation";
 import { useCursorPage } from "~/hooks/useCursorPage";
-import { useSyncedDebouncedFilter } from "~/hooks/useSyncedDebouncedFilter";
 import { useTimeZoneFormats } from "~/hooks/useTimeZoneFormats";
 import { formatRelative } from "~/lib/format";
 
@@ -120,9 +120,8 @@ function MembersTable({ tenant, q, cursor, onSearchChange, onInvite }: MembersTa
   const queryClient = useQueryClient();
   const router = useRouter({ warn: false });
   const me = useMe();
-  const searchFilter = useSyncedDebouncedFilter(q, (next) =>
-    onSearchChange({ q: next, cursor: undefined }),
-  );
+  const searchInput = useRef<SearchInputHandle>(null);
+  const [hasSearchText, setHasSearchText] = useState(false);
   const query = useQuery(membersPageQuery(tenant, cursor, q));
   const pagination = useCursorPage(
     cursor,
@@ -257,7 +256,7 @@ function MembersTable({ tenant, q, cursor, onSearchChange, onInvite }: MembersTa
     },
   ];
 
-  const filtered = Boolean(searchFilter.text.trim() || q);
+  const filtered = Boolean(hasSearchText || q);
   return (
     <>
       <DataTable
@@ -270,28 +269,16 @@ function MembersTable({ tenant, q, cursor, onSearchChange, onInvite }: MembersTa
         getRowId={(m) => m.user_id}
         pagination={pagination}
         toolbar={
-          <InputGroup className="w-64">
-            <InputGroupInput
-              placeholder={t("users:search")}
-              aria-label={t("users:search")}
-              value={searchFilter.text}
-              onChange={(e) => searchFilter.onChange(e.target.value)}
-            />
-            <InputGroupAddon>
-              <SearchIcon />
-            </InputGroupAddon>
-            {searchFilter.text ? (
-              <InputGroupAddon align="inline-end">
-                <InputGroupButton
-                  size="icon-xs"
-                  aria-label={t("common:actions.clear")}
-                  onClick={searchFilter.clear}
-                >
-                  <XIcon />
-                </InputGroupButton>
-              </InputGroupAddon>
-            ) : null}
-          </InputGroup>
+          <DebouncedSearchInput
+            className="w-64"
+            ref={searchInput}
+            value={q}
+            onCommit={(next) => onSearchChange({ q: next, cursor: undefined })}
+            clearSize="icon-xs"
+            onHasTextChange={setHasSearchText}
+            placeholder={t("users:search")}
+            aria-label={t("users:search")}
+          />
         }
         empty={
           filtered
@@ -299,7 +286,7 @@ function MembersTable({ tenant, q, cursor, onSearchChange, onInvite }: MembersTa
                 icon: SearchIcon,
                 title: t("common:table.noMatch"),
                 action: (
-                  <Button variant="outline" size="sm" onClick={searchFilter.clear}>
+                  <Button variant="outline" size="sm" onClick={() => searchInput.current?.clear()}>
                     {t("common:actions.resetFilters")}
                   </Button>
                 ),

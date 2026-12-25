@@ -40,7 +40,7 @@ export function TenantSwitcherMenu({
   const tenant = useCurrentTenant();
   const platform = useIsPlatformArea();
   const navigate = useNavigate();
-  const { pathname } = useLocation();
+  const pathname = useLocation({ select: (location) => location.pathname });
   const debounced = useDebouncedValue(search.trim());
   const superAdmin = me.user.is_super_admin;
   const others = useQuery({

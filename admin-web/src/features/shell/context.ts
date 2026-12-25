@@ -9,15 +9,27 @@ export function useMe() {
 }
 
 export function useCurrentAccess(): TenantAccess | null {
-  const match = useMatch({ from: "/_app/t/$tenantSlug", shouldThrow: false });
-  return match?.context.access ?? null;
+  return (
+    useMatch({
+      from: "/_app/t/$tenantSlug",
+      shouldThrow: false,
+      select: (match) => match.context.access,
+      structuralSharing: true,
+    }) ?? null
+  );
 }
 
 export function useCurrentTenant() {
-  const match = useMatch({ from: "/_app/t/$tenantSlug", shouldThrow: false });
-  return match?.context.tenant ?? null;
+  return (
+    useMatch({
+      from: "/_app/t/$tenantSlug",
+      shouldThrow: false,
+      select: (match) => match.context.tenant,
+      structuralSharing: true,
+    }) ?? null
+  );
 }
 
 export function useIsPlatformArea(): boolean {
-  return useMatch({ from: "/_app/platform", shouldThrow: false }) !== undefined;
+  return useMatch({ from: "/_app/platform", shouldThrow: false, select: () => true }) === true;
 }

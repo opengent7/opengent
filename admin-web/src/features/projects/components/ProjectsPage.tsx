@@ -8,12 +8,12 @@ import {
   PlusIcon,
   RotateCcwIcon,
   SearchIcon,
-  XIcon,
 } from "~/components/icons";
-import { useState } from "react";
+import { useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
 
 import { DataTable } from "~/components/DataTable";
+import { DebouncedSearchInput, type SearchInputHandle } from "~/components/DebouncedSearchInput";
 import { PageHeader } from "~/components/PageHeader";
 import { StatusBadge } from "~/components/StatusBadge";
 import { Button } from "~/components/ui/button";
@@ -24,19 +24,12 @@ import {
   DropdownMenuItem,
   DropdownMenuTrigger,
 } from "~/components/ui/dropdown-menu";
-import {
-  InputGroup,
-  InputGroupAddon,
-  InputGroupButton,
-  InputGroupInput,
-} from "~/components/ui/input-group";
 import { ToggleGroup, ToggleGroupItem } from "~/components/ui/toggle-group";
 import { can, isTenantAdmin } from "~/features/access/permissions";
 import { CreateProjectDialog } from "~/features/projects/components/CreateProjectDialog";
 import { useProjectActions } from "~/features/projects/useProjectActions";
 import { useCurrentAccess } from "~/features/shell/context";
 import { tenantProjectsQuery } from "~/features/tenants/api";
-import { useSyncedDebouncedFilter } from "~/hooks/useSyncedDebouncedFilter";
 import { useTimeZoneFormats } from "~/hooks/useTimeZoneFormats";
 import { formatNumber } from "~/lib/format";
 
@@ -57,7 +50,8 @@ export function ProjectsPage({ q, status }: ProjectsPageProps) {
   const actions = useProjectActions(tenant);
   const setSearch = (s: Partial<ProjectsPageProps>) =>
     void navigate({ search: (prev) => ({ ...prev, ...s }), replace: true });
-  const qFilter = useSyncedDebouncedFilter(q || undefined, (next) => setSearch({ q: next ?? "" }));
+  const searchInput = useRef<SearchInputHandle>(null);
+  const [hasSearchText, setHasSearchText] = useState(false);
 
   const needle = q.trim().toLowerCase();
   const managedProjectIds = admin ? null : new Set(access.managedProjectIds);
@@ -179,9 +173,9 @@ export function ProjectsPage({ q, status }: ProjectsPageProps) {
     });
   }
 
-  const filtered = qFilter.text.trim() !== "" || needle !== "" || status !== "all";
+  const filtered = hasSearchText || needle !== "" || status !== "all";
   const resetFilters = () => {
-    qFilter.clear();
+    searchInput.current?.resetDraft();
     setSearch({ q: "", status: "all" });
   };
   return (
@@ -212,28 +206,16 @@ export function ProjectsPage({ q, status }: ProjectsPageProps) {
         }
         toolbar={
           <>
-            <InputGroup className="w-64">
-              <InputGroupInput
-                placeholder={t("projects:search")}
-                aria-label={t("projects:search")}
-                value={qFilter.text}
-                onChange={(e) => qFilter.onChange(e.target.value)}
-              />
-              <InputGroupAddon>
-                <SearchIcon />
-              </InputGroupAddon>
-              {qFilter.text ? (
-                <InputGroupAddon align="inline-end">
-                  <InputGroupButton
-                    size="icon-xs"
-                    aria-label={t("common:actions.clear")}
-                    onClick={qFilter.clear}
-                  >
-                    <XIcon />
-                  </InputGroupButton>
-                </InputGroupAddon>
-              ) : null}
-            </InputGroup>
+            <DebouncedSearchInput
+              className="w-64"
+              ref={searchInput}
+              value={q}
+              onCommit={(next) => setSearch({ q: next ?? "" })}
+              clearSize="icon-xs"
+              onHasTextChange={setHasSearchText}
+              placeholder={t("projects:search")}
+              aria-label={t("projects:search")}
+            />
             <ToggleGroup
               variant="outline"
               size="sm"

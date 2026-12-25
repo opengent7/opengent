@@ -5,6 +5,7 @@ import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vite
 import { api } from "~/api/client";
 import type { TenantAccess } from "~/features/access/permissions";
 import { ProjectsPage } from "~/features/projects/components/ProjectsPage";
+import { Profile, trackSearchRenders } from "~/test/searchRenders";
 
 const mocks = vi.hoisted(() => ({
   navigate: vi.fn(),
@@ -69,7 +70,9 @@ function renderProjects(q = "") {
   const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
   return render(
     <QueryClientProvider client={client}>
-      <ProjectsPage q={q} status="all" />
+      <Profile>
+        <ProjectsPage q={q} status="all" />
+      </Profile>
     </QueryClientProvider>,
   );
 }
@@ -113,5 +116,27 @@ describe("ProjectsPage debounced search", () => {
       search: (prev: { q: string; status: string }) => { q: string; status: string };
     };
     expect(call.search({ q: "alp", status: "all" })).toEqual({ q: "", status: "all" });
+  });
+});
+
+it("isolates six keystrokes from table rows", async () => {
+  const checkSearchRenders = trackSearchRenders();
+  renderProjects();
+  await screen.findByText("Alpha");
+  checkSearchRenders();
+});
+
+it.each(["", "alpha"])("resets the draft and URL together from %j without a late commit", (q) => {
+  vi.useFakeTimers();
+  renderProjects(q);
+  const input = screen.getByRole("textbox");
+  fireEvent.change(input, { target: { value: "pending" } });
+  fireEvent.click(screen.getAllByRole("button", { name: "重置筛选" })[0]!);
+  expect(input).toHaveValue("");
+  act(() => vi.advanceTimersByTime(500));
+  expect(mocks.navigate).toHaveBeenCalledTimes(1);
+  expect(mocks.navigate.mock.calls[0]![0].search({ q, status: "archived" })).toEqual({
+    q: "",
+    status: "all",
   });
 });

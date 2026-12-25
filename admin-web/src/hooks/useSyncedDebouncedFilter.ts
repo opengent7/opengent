@@ -46,14 +46,18 @@ export function useSyncedDebouncedFilter(
     setPendingCommit(committed === normalizedUrl ? null : committed);
   };
 
-  const clear = () => {
+  const resetDraft = () => {
     setPendingCommit(null);
     setText("");
+  };
+
+  const clear = () => {
+    resetDraft();
     if (normalizedUrl !== "") {
       setLastCommitted("");
       onCommitRef.current(undefined);
     }
   };
 
-  return { text, onChange, clear };
+  return { text, onChange, clear, resetDraft };
 }

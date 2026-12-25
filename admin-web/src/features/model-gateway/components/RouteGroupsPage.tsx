@@ -9,13 +9,13 @@ import {
   RouteIcon,
   SearchIcon,
   SlidersHorizontalIcon,
-  XIcon,
 } from "~/components/icons";
-import { useDeferredValue, useState } from "react";
+import { useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
 
 import { api } from "~/api/client";
 import { CopyButton } from "~/components/CopyButton";
+import { DebouncedSearchInput, type SearchInputHandle } from "~/components/DebouncedSearchInput";
 import { ErrorAlert } from "~/components/ErrorAlert";
 import { PageHeader } from "~/components/PageHeader";
 import { StatusBadge } from "~/components/StatusBadge";
@@ -29,12 +29,6 @@ import {
   EmptyMedia,
   EmptyTitle,
 } from "~/components/ui/empty";
-import {
-  InputGroup,
-  InputGroupAddon,
-  InputGroupButton,
-  InputGroupInput,
-} from "~/components/ui/input-group";
 import { Popover, PopoverContent, PopoverTrigger } from "~/components/ui/popover";
 import { Skeleton } from "~/components/ui/skeleton";
 import { Switch } from "~/components/ui/switch";
@@ -68,7 +62,6 @@ import { ROUTE_GROUPS_VIEWS, type RouteGroupsView } from "~/features/model-gatew
 import { tenantProjectsQuery } from "~/features/tenants/api";
 import { useApiMutation } from "~/hooks/useApiMutation";
 import { useCursorPage } from "~/hooks/useCursorPage";
-import { useSyncedDebouncedFilter } from "~/hooks/useSyncedDebouncedFilter";
 import { useTimeZoneFormats } from "~/hooks/useTimeZoneFormats";
 import { cn } from "~/lib/utils";
 
@@ -175,15 +168,11 @@ function RouteGroupsBoard({ tenant, cursor, q, onQueryChange }: RouteGroupsPageP
 
   const [localQ, setLocalQ] = useState<string | undefined>(undefined);
   const committedQ = onQueryChange ? q : localQ;
-  const searchFilter = useSyncedDebouncedFilter(committedQ, (next) => {
-    if (onQueryChange) onQueryChange(next);
-    else setLocalQ(next);
-  });
+  const searchInput = useRef<SearchInputHandle>(null);
   const [editorTarget, setEditorTarget] = useState<"create" | RouteGroup | null>(null);
   const [simOpen, setSimOpen] = useState(false);
 
-  const deferredSearchText = useDeferredValue(searchFilter.text);
-  const filterQuery = deferredSearchText.trim().toLowerCase();
+  const filterQuery = (committedQ ?? "").trim().toLowerCase();
   const [visibleLimit, setVisibleLimit] = useState(ROUTE_GROUP_CARD_PAGE_SIZE);
   const listKey = `${filterQuery}\u0000${cursor ?? ""}`;
   const [prevListKey, setPrevListKey] = useState(listKey);
@@ -215,23 +204,13 @@ function RouteGroupsBoard({ tenant, cursor, q, onQueryChange }: RouteGroupsPageP
     <div className="flex flex-col gap-4">
       <AutoGroupsAndDefaultsCard tenant={tenant} />
       <div className="flex flex-wrap items-center justify-between gap-3">
-        <InputGroup className="min-w-56 flex-1 sm:max-w-sm">
-          <InputGroupInput
-            value={searchFilter.text}
-            onChange={(e) => searchFilter.onChange(e.target.value)}
-            placeholder={t("modelGateway:routeEditor.filterPlaceholder")}
-          />
-          <InputGroupAddon>
-            <SearchIcon />
-          </InputGroupAddon>
-          {searchFilter.text ? (
-            <InputGroupAddon align="inline-end">
-              <InputGroupButton aria-label={t("common:actions.clear")} onClick={searchFilter.clear}>
-                <XIcon />
-              </InputGroupButton>
-            </InputGroupAddon>
-          ) : null}
-        </InputGroup>
+        <DebouncedSearchInput
+          className="min-w-56 flex-1 sm:max-w-sm"
+          ref={searchInput}
+          value={committedQ}
+          onCommit={onQueryChange ?? setLocalQ}
+          placeholder={t("modelGateway:routeEditor.filterPlaceholder")}
+        />
         <div className="flex items-center gap-2">
           <Button variant="outline" size="sm" onClick={() => setSimOpen(true)}>
             <FlaskConicalIcon data-icon="inline-start" />
@@ -280,7 +259,7 @@ function RouteGroupsBoard({ tenant, cursor, q, onQueryChange }: RouteGroupsPageP
             <EmptyDescription>{t("common:table.noMatchDescription")}</EmptyDescription>
           </EmptyHeader>
           <EmptyContent>
-            <Button variant="outline" size="sm" onClick={searchFilter.clear}>
+            <Button variant="outline" size="sm" onClick={() => searchInput.current?.clear()}>
               {t("common:actions.resetFilters")}
             </Button>
           </EmptyContent>
