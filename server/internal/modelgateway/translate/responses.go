@@ -622,6 +622,26 @@ func (c *rCall) argsReady() bool {
 	return c.done || (c.anonArgs && json.Valid([]byte(strings.TrimSpace(c.argBuf.String()))))
 }
 
+func (c *rCall) mergeIdentity(itemID string, index *int) {
+	if c.itemID == "" && itemID != "" {
+		c.itemID = itemID
+	}
+	if !c.hasIndex && index != nil {
+		c.index = *index
+		c.hasIndex = true
+	}
+}
+
+func (c *rCall) matchesExplicit(itemID string, index *int) bool {
+	if itemID != "" && c.itemID != "" && c.itemID != itemID {
+		return false
+	}
+	if index != nil && c.hasIndex && c.index != *index {
+		return false
+	}
+	return (itemID != "" && c.itemID == itemID) || (index != nil && c.hasIndex && c.index == *index)
+}
+
 func (d *responsesDecoder) isReleased(itemID string, index *int) bool {
 	if itemID != "" {
 		_, ok := d.releasedIDs[itemID]
@@ -644,7 +664,7 @@ func (d *responsesDecoder) waitingCall(itemID string, index *int) *rCall {
 	}
 	if index != nil {
 		for _, c := range d.waiting {
-			if c.index == *index {
+			if c.hasIndex && c.index == *index && (itemID == "" || c.itemID == "" || c.itemID == itemID) {
 				return c
 			}
 		}
@@ -803,6 +823,7 @@ func (d *responsesDecoder) decode(data string, emit func(Event)) error {
 	case "response.function_call_arguments.delta":
 		if d.giving == nil {
 			if c := d.waitingCall(ev.ItemID, ev.OutputIndex); c != nil {
+				c.mergeIdentity(ev.ItemID, ev.OutputIndex)
 				c.lines = append(c.lines, data)
 				c.argBuf.WriteString(ev.Delta)
 				if ev.ItemID == "" && ev.OutputIndex == nil {
@@ -816,6 +837,9 @@ func (d *responsesDecoder) decode(data string, emit func(Event)) error {
 			if d.isReleased(ev.ItemID, ev.OutputIndex) {
 				return nil
 			}
+			if d.calling && d.active != nil && d.active.matchesExplicit(ev.ItemID, ev.OutputIndex) {
+				d.active.mergeIdentity(ev.ItemID, ev.OutputIndex)
+			}
 		}
 		if d.calling {
 			d.args.WriteString(ev.Delta)
@@ -825,6 +849,7 @@ func (d *responsesDecoder) decode(data string, emit func(Event)) error {
 	case "response.function_call_arguments.done":
 		if d.giving == nil {
 			if c := d.waitingCall(ev.ItemID, ev.OutputIndex); c != nil {
+				c.mergeIdentity(ev.ItemID, ev.OutputIndex)
 				c.lines = append(c.lines, data)
 				c.done = true
 				if ev.ItemID == "" && ev.OutputIndex == nil {
@@ -835,6 +860,9 @@ func (d *responsesDecoder) decode(data string, emit func(Event)) error {
 			if d.isReleased(ev.ItemID, ev.OutputIndex) {
 				return nil
 			}
+			if d.calling && d.active != nil && d.active.matchesExplicit(ev.ItemID, ev.OutputIndex) {
+				d.active.mergeIdentity(ev.ItemID, ev.OutputIndex)
+			}
 		}
 		if d.calling && ev.Arguments != "" {
 			d.full = ev.Arguments
@@ -843,6 +871,7 @@ func (d *responsesDecoder) decode(data string, emit func(Event)) error {
 		if ev.Item.Type == "function_call" {
 			if d.giving == nil {
 				if c := d.waitingCall(ev.Item.ID, ev.OutputIndex); c != nil {
+					c.mergeIdentity(ev.Item.ID, ev.OutputIndex)
 					c.lines = append(c.lines, data)
 					c.ended = true
 					if d.lastAdded == c {
@@ -855,6 +884,9 @@ func (d *responsesDecoder) decode(data string, emit func(Event)) error {
 				}
 				if d.isReleased(ev.Item.ID, ev.OutputIndex) {
 					return nil
+				}
+				if d.calling && d.active != nil && d.active.matchesExplicit(ev.Item.ID, ev.OutputIndex) {
+					d.active.mergeIdentity(ev.Item.ID, ev.OutputIndex)
 				}
 			}
 			if ev.Item.Arguments != "" {
