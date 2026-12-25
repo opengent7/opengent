@@ -2,7 +2,9 @@ package native
 
 import (
 	"bytes"
+	"context"
 	"fmt"
+	"net/http/httptest"
 	"strings"
 	"testing"
 
@@ -81,5 +83,44 @@ func BenchmarkCompatBody(b *testing.B) {
 				}
 			}
 		})
+
+		b.Run("Anthropic_SameModelNoOp_"+sz.name, func(b *testing.B) {
+			b.SetBytes(int64(len(antPayload)))
+			b.ReportAllocs()
+			b.ResetTimer()
+			for range b.N {
+				out := compatBody(wire.Anthropic, antPayload, "claude-sonnet-4-5", true)
+				if len(out) == 0 {
+					b.Fatal("empty output")
+				}
+			}
+		})
+
+		b.Run("Chat_SameModelAndStreamOptsNoOp_"+sz.name, func(b *testing.B) {
+			b.SetBytes(int64(len(chatWithOpts)))
+			b.ReportAllocs()
+			b.ResetTimer()
+			for range b.N {
+				out := compatBody(wire.Chat, chatWithOpts, "claude-sonnet-4-5", true)
+				if len(out) == 0 {
+					b.Fatal("empty output")
+				}
+			}
+		})
+	}
+}
+
+func BenchmarkCopyFlush(b *testing.B) {
+	payload := []byte(strings.Repeat("data: {\"choices\":[{\"delta\":{\"content\":\"hello \"}}]}\n\n", 100))
+	ctx := context.Background()
+	b.SetBytes(int64(len(payload)))
+	b.ReportAllocs()
+	b.ResetTimer()
+	for range b.N {
+		rec := httptest.NewRecorder()
+		_, looped, err := copyFlush(ctx, rec, bytes.NewReader(payload), nil, nil)
+		if err != nil || looped {
+			b.Fatalf("copyFlush failed: looped=%v err=%v", looped, err)
+		}
 	}
 }

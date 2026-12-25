@@ -2,7 +2,9 @@ package policy
 
 import (
 	"encoding/json"
+	"fmt"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 
@@ -553,4 +555,390 @@ func TestEvaluateDecouplesPromptRegexFromStructuredContent(t *testing.T) {
 	if resOff.Denied || resOff.SkippedContentPolicies != 1 {
 		t.Fatalf("expected regex rule skipped when AllowRegex=false, got denied=%v skipped=%d", resOff.Denied, resOff.SkippedContentPolicies)
 	}
+}
+
+func TestExtractFeaturesEdgeCasesAndFromFieldsParity(t *testing.T) {
+	cases := []struct {
+		name      string
+		proto     wire.Protocol
+		body      string
+		wantOK    bool
+		wantTools bool
+		wantImg   bool
+		wantChars int
+	}{
+		{
+			name:      "anthropic unicode escapes and surrogate pair",
+			proto:     wire.Anthropic,
+			body:      `{"model":"claude","system":"hi\n\u0041\uD83D\uDE00","messages":[{"content":[{"text":"a\"b\\c","type":"text"}],"role":"user"}]}`,
+			wantOK:    true,
+			wantChars: len("hi\nA😀") + len(`a"b\c`),
+		},
+		{
+			name:      "chat arbitrary key order and functions",
+			proto:     wire.Chat,
+			body:      `{"messages":[{"content":"hello","role":"user"}],"functions":[{"name":"fn1"}],"model":"gpt-5"}`,
+			wantOK:    true,
+			wantTools: true,
+			wantChars: len("hello"),
+		},
+		{
+			name:      "anthropic source data before type base64 skipped",
+			proto:     wire.Anthropic,
+			body:      `{"model":"claude","messages":[{"role":"user","content":[{"type":"document","source":{"data":"QUJDRA==","type":"base64"}}]}]}`,
+			wantOK:    true,
+			wantImg:   true,
+			wantChars: 0,
+		},
+		{
+			name:      "responses tools before type in tool_search_output",
+			proto:     wire.Responses,
+			body:      `{"model":"gpt-5","input":[{"tools":[{"type":"function","name":"run"}],"type":"tool_search_output"}]}`,
+			wantOK:    true,
+			wantTools: true,
+		},
+		{
+			name:      "gemini snake_case and camelCase",
+			proto:     wire.Gemini,
+			body:      `{"system_instruction":{"parts":[{"text":"sys"}]},"contents":[{"role":"user","parts":[{"text":"hello"},{"inline_data":{"mime_type":"image/png","data":"abc"}}]}]}`,
+			wantOK:    true,
+			wantImg:   true,
+			wantChars: len("sys") + len("hello"),
+		},
+		{
+			name:   "malformed truncated json fails closed",
+			proto:  wire.Anthropic,
+			body:   `{"model":"claude","messages":[{"role":"user","content":"unterminated`,
+			wantOK: false,
+		},
+		{
+			name:   "trailing garbage fails closed",
+			proto:  wire.Chat,
+			body:   `{"model":"gpt-5","messages":[]} extra`,
+			wantOK: false,
+		},
+	}
+
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			f, ok := ExtractFeatures(tc.proto, []byte(tc.body))
+			if ok != tc.wantOK {
+				t.Fatalf("ExtractFeatures ok=%v want %v (f=%+v)", ok, tc.wantOK, f)
+			}
+			if !tc.wantOK {
+				return
+			}
+			if f.HasTools != tc.wantTools || f.HasImages != tc.wantImg || f.MessageChars != tc.wantChars {
+				t.Fatalf("ExtractFeatures=%+v want tools=%v img=%v chars=%d", f, tc.wantTools, tc.wantImg, tc.wantChars)
+			}
+			obj, okTop := wire.ParseTopLevelObject([]byte(tc.body))
+			if !okTop {
+				t.Fatalf("ParseTopLevelObject failed on valid fixture")
+			}
+			f2, ok2 := ExtractFeaturesFromFields(tc.proto, obj.Src, obj.Fields)
+			if !ok2 || f2 != f {
+				t.Fatalf("ExtractFeaturesFromFields=%+v ok=%v != ExtractFeatures=%+v", f2, ok2, f)
+			}
+		})
+	}
+}
+
+func TestExtractPromptTextAndApplySystemPromptAcrossProtocols(t *testing.T) {
+	t.Run("ExtractPromptText respects maxBytes and escapes across protocols", func(t *testing.T) {
+		ant := []byte(`{"model":"claude","system":"sys\nline","messages":[{"role":"user","content":[{"type":"text","text":"hello \"world\" \u0041"},{"type":"text","text":"` + strings.Repeat("Z", 1000) + `"}]}]}`)
+		got := ExtractPromptText(wire.Anthropic, ant, 32)
+		wantFull := "sys\nline\nhello \"world\" A\n" + strings.Repeat("Z", 1000)
+		if got != wantFull[:32] {
+			t.Fatalf("ExtractPromptText(Anthropic, 32) = %q, want %q", got, wantFull[:32])
+		}
+		obj, ok := wire.ParseTopLevelObject(ant)
+		if !ok {
+			t.Fatal("parse failed")
+		}
+		if got2 := ExtractPromptTextFromFields(wire.Anthropic, obj.Src, obj.Fields, 32); got2 != got {
+			t.Fatalf("FromFields mismatch: %q vs %q", got2, got)
+		}
+
+		if bad := ExtractPromptText(wire.Chat, []byte(`{"messages":[`), 64); bad != "" {
+			t.Fatalf("malformed json must return empty, got %q", bad)
+		}
+
+		gem := []byte(`{"systemInstruction":{"parts":[{"text":"g-sys"}]},"contents":[{"role":"user","parts":[{"text":"g-user"}]}]}`)
+		if gGot := ExtractPromptText(wire.Gemini, gem, 64); gGot != "g-sys\ng-user" {
+			t.Fatalf("Gemini prompt text = %q, want %q", gGot, "g-sys\ng-user")
+		}
+	})
+
+	t.Run("ApplySystemPrompt all protocols and modes without HTML escaping", func(t *testing.T) {
+		add := &domain.PolicySystemPromptAction{Mode: domain.PolicySystemPromptPrepend, Content: "Rule <1> & \"A\""}
+		app := &domain.PolicySystemPromptAction{Mode: domain.PolicySystemPromptAppend, Content: "Tail rule"}
+		rep := &domain.PolicySystemPromptAction{Mode: domain.PolicySystemPromptReplace, Content: "Only rule"}
+
+		out, chg := ApplySystemPrompt(wire.Anthropic, []byte(`{"model":"c","system":"orig","messages":[]}`), add)
+		if !chg || strings.Contains(string(out), `\u003c`) {
+			t.Fatalf("Anthropic string prepend failed: chg=%v out=%s", chg, out)
+		}
+		var m map[string]any
+		if err := json.Unmarshal(out, &m); err != nil || m["system"] != "Rule <1> & \"A\"\n\norig" {
+			t.Fatalf("unexpected Anthropic string system: %v (%s)", err, out)
+		}
+
+		outArr, chgArr := ApplySystemPrompt(wire.Anthropic, []byte(`{"model":"c","system":[{"type":"text","text":"orig"}],"messages":[]}`), app)
+		if !chgArr || !json.Valid(outArr) {
+			t.Fatalf("Anthropic array append failed: %s", outArr)
+		}
+		var ma struct {
+			System []struct {
+				Type string `json:"type"`
+				Text string `json:"text"`
+			} `json:"system"`
+		}
+		if err := json.Unmarshal(outArr, &ma); err != nil || len(ma.System) != 2 || ma.System[1].Text != "Tail rule" {
+			t.Fatalf("unexpected Anthropic array system: %+v (%s)", ma, outArr)
+		}
+
+		outChat, chgChat := ApplySystemPrompt(wire.Chat, []byte(`{"model":"gpt-5","messages":[{"role":"system","content":"orig"},{"role":"user","content":"hi"}]}`), add)
+		if !chgChat || !json.Valid(outChat) {
+			t.Fatalf("Chat prepend failed: %s", outChat)
+		}
+		var mc struct {
+			Messages []struct {
+				Role    string `json:"role"`
+				Content string `json:"content"`
+			} `json:"messages"`
+		}
+		if err := json.Unmarshal(outChat, &mc); err != nil || len(mc.Messages) != 2 || mc.Messages[0].Content != "Rule <1> & \"A\"\n\norig" {
+			t.Fatalf("unexpected Chat prepend: %+v (%s)", mc, outChat)
+		}
+
+		outChatRep, chgRep := ApplySystemPrompt(wire.Chat, []byte(`{"model":"gpt-5","messages":[{"role":"system","content":"s1"},{"role":"developer","content":"d1"},{"role":"user","content":"hi"}]}`), rep)
+		if !chgRep || json.Unmarshal(outChatRep, &mc) != nil || len(mc.Messages) != 2 || mc.Messages[0].Role != "system" || mc.Messages[0].Content != "Only rule" || mc.Messages[1].Role != "user" {
+			t.Fatalf("unexpected Chat replace: %+v (%s)", mc, outChatRep)
+		}
+
+		outChatNoSys, chgNoSys := ApplySystemPrompt(wire.Chat, []byte(`{"model":"gpt-5","messages":[{"role":"user","content":"hi"}]}`), add)
+		if !chgNoSys || json.Unmarshal(outChatNoSys, &mc) != nil || len(mc.Messages) != 2 || mc.Messages[0].Role != "system" || mc.Messages[0].Content != "Rule <1> & \"A\"" {
+			t.Fatalf("unexpected Chat prepend without system: %+v (%s)", mc, outChatNoSys)
+		}
+
+		outResp, chgResp := ApplySystemPrompt(wire.Responses, []byte(`{"model":"gpt-5","instructions":"base","input":"hi"}`), app)
+		if !chgResp || !json.Valid(outResp) || !strings.Contains(string(outResp), `"instructions":"base\n\nTail rule"`) {
+			t.Fatalf("unexpected Responses append: %s", outResp)
+		}
+
+		outGem, chgGem := ApplySystemPrompt(wire.Gemini, []byte(`{"system_instruction":{"parts":[{"text":"orig"}]},"contents":[]}`), add)
+		if !chgGem || !json.Valid(outGem) || strings.Contains(string(outGem), "system_instruction") || !strings.Contains(string(outGem), "systemInstruction") {
+			t.Fatalf("unexpected Gemini migration: %s", outGem)
+		}
+	})
+}
+
+func TestPromptRegexCacheConcurrencyInvalidAndBounded(t *testing.T) {
+	policies := []domain.ModelGatewayPolicy{
+		{
+			ID: "mgp_re_inv", Name: "invalid-and-valid", Enabled: true, Priority: 1, Mode: domain.PolicyModeEnforce,
+			Conditions: domain.ModelGatewayPolicyConditions{
+				PromptRegexes: []string{"[unclosed-invalid", `(?i)secret-[0-9]{4}`},
+			},
+			Actions: domain.ModelGatewayPolicyActions{Deny: true},
+		},
+	}
+
+	var wg sync.WaitGroup
+	for g := range 8 {
+		wg.Add(1)
+		go func(id int) {
+			defer wg.Done()
+			for i := range 200 {
+				res := Evaluate(policies, Input{
+					AllowRegex: true,
+					PromptText: fmt.Sprintf("worker %d iter %d SECRET-%04d", id, i, i%10000),
+				})
+				if !res.Denied {
+					t.Errorf("worker %d iter %d expected deny", id, i)
+					return
+				}
+			}
+		}(g)
+	}
+	wg.Wait()
+
+	for i := range maxCachedPromptRegexes + 128 {
+		re, ok := compilePromptRegex(fmt.Sprintf(`^unique_pattern_%d$`, i))
+		if !ok || re == nil {
+			t.Fatalf("failed to compile valid pattern %d", i)
+		}
+	}
+	promptRegexCacheMu.RLock()
+	size := len(promptRegexCache)
+	promptRegexCacheMu.RUnlock()
+	if size > maxCachedPromptRegexes {
+		t.Fatalf("promptRegexCache exceeded bound: %d > %d", size, maxCachedPromptRegexes)
+	}
+}
+
+func TestExtractFeaturesTruncatedAndMalformedNoPanic(t *testing.T) {
+	protos := []wire.Protocol{wire.Anthropic, wire.Chat, wire.Responses, wire.Gemini}
+
+	malformed := []string{
+		``,
+		`{`,
+		`{"`,
+		`{"a"`,
+		`{"a":`,
+		`{"a":"`,
+		`{"a":"\`,
+		`{"a":"\u`,
+		`{"a":"\u00`,
+		`{"a":1,`,
+		`{"a":1, `,
+		`{"a":1,}`,
+		`{"messages":[`,
+		`{"messages":[{`,
+		`{"messages":[{},`,
+		`{"messages":[{}, `,
+		`{"messages":[{},]`,
+		`{"messages":[{"role":"user",`,
+		`{"messages":[{"role":"user","content":`,
+		`{"messages":[{"role":"user","content":[`,
+		`{"messages":[{"role":"user","content":[{},`,
+		`{"messages":[{"role":"user","content":[{}, `,
+		`{"messages":[{"role":"user","content":[{"type":"document","source":{`,
+		`{"messages":[{"role":"user","content":[{"type":"document","source":{"type":"text",`,
+		`{"messages":[{"role":"user","content":[{"type":"document","source":{"type":"text","data":"\`,
+		`{"system":[{},`,
+		`{"system":[{}, `,
+		`{"input":[`,
+		`{"input":[{},`,
+		`{"input":[{}, `,
+		`{"input":[{"type":"message","role":"user","content":[{},`,
+		`{"input":[{"type":"tool_search_output","tools":[{},`,
+		`{"instructions":"unterminated\`,
+		`{"contents":[`,
+		`{"contents":[{`,
+		`{"contents":[{},`,
+		`{"contents":[{}, `,
+		`{"contents":[{"role":"user","parts":[`,
+		`{"contents":[{"role":"user","parts":[{},`,
+		`{"contents":[{"role":"user","parts":[{}, `,
+		`{"contents":[{"role":"user","parts":[{"functionResponse":{`,
+		`{"contents":[{"role":"user","parts":[{"functionResponse":{"name":"f",`,
+		`{"contents":[{"role":"user","parts":[{"functionResponse":{"response":`,
+		`{"contents":[{"role":"user","parts":[{"functionResponse":{"response":{"output":`,
+		`{"contents":[{"role":"user","parts":[{"functionResponse":{"parts":[{},`,
+		`{"systemInstruction":{"parts":[{},`,
+		`{"system_instruction":{"parts":[{}, `,
+	}
+
+	for _, raw := range malformed {
+		b := []byte(raw)
+		for _, proto := range protos {
+			if _, ok := ExtractFeatures(proto, b); ok {
+				t.Fatalf("ExtractFeatures(%s, %q) unexpectedly succeeded", proto, raw)
+			}
+			if _, _, ok := ExtractFeaturesWithLastUser(proto, b); ok {
+				t.Fatalf("ExtractFeaturesWithLastUser(%s, %q) unexpectedly succeeded", proto, raw)
+			}
+		}
+	}
+
+	samples := []struct {
+		proto wire.Protocol
+		body  string
+	}{
+		{
+			proto: wire.Anthropic,
+			body:  `{"model":"claude","system":[{"type":"text","text":"sys\n1"}],"tools":[{"name":"t"}],"messages":[{"role":"user","content":[{"type":"text","text":"hi \"there\" \u0041"},{"type":"document","source":{"type":"text","data":"doc"}}]},{"role":"assistant","content":"ok"}]}`,
+		},
+		{
+			proto: wire.Chat,
+			body:  `{"model":"gpt-5","functions":[{"name":"f"}],"messages":[{"role":"system","content":"s1"},{"role":"developer","content":"s2"},{"role":"user","content":[{"type":"text","text":"u1"},{"type":"image_url","image_url":{"url":"https://x"}}]},{"role":"tool","content":"out"}]}`,
+		},
+		{
+			proto: wire.Responses,
+			body:  `{"model":"gpt-5","instructions":"inst","input":[{"type":"message","role":"system","content":"s1"},{"type":"message","role":"user","content":[{"type":"input_text","text":"hi"}]},{"type":"function_call_output","output":"res"},{"type":"tool_search_output","tools":[{"type":"function","name":"a"}]}]}`,
+		},
+		{
+			proto: wire.Gemini,
+			body:  `{"system_instruction":{"parts":[{"text":"gsys1"},{"text":"gsys2"}]},"contents":[{"role":"user","parts":[{"text":"q1"},{"function_response":{"name":"fn","response":{"output":"ans\u0021"},"parts":[{"text":"p1"},{"inline_data":{"mime_type":"image/png","data":"AA=="}}]}}]},{"role":"model","parts":[{"thought":true,"text":"t"},{"text":"a1"}]}]}`,
+		},
+	}
+
+	for _, s := range samples {
+		full := []byte(s.body)
+		if _, ok := ExtractFeatures(s.proto, full); !ok {
+			t.Fatalf("full %s sample should be valid", s.proto)
+		}
+		if _, _, ok := ExtractFeaturesWithLastUser(s.proto, full); !ok {
+			t.Fatalf("full %s sample (WithLastUser) should be valid", s.proto)
+		}
+		for cut := 0; cut < len(full); cut++ {
+			prefix := full[:cut]
+			for _, proto := range protos {
+				if _, ok := ExtractFeatures(proto, prefix); ok {
+					t.Fatalf("ExtractFeatures(%s) accepted truncated prefix at cut=%d: %q", proto, cut, prefix)
+				}
+				if _, _, ok := ExtractFeaturesWithLastUser(proto, prefix); ok {
+					t.Fatalf("ExtractFeaturesWithLastUser(%s) accepted truncated prefix at cut=%d: %q", proto, cut, prefix)
+				}
+			}
+		}
+	}
+}
+
+func TestExtractFeaturesResponsesKeyOrderInvariance(t *testing.T) {
+	before := []byte(`{"instructions":"base","input":[{"role":"system","content":"abc"}]}`)
+	after := []byte(`{"input":[{"role":"system","content":"abc"}],"instructions":"base"}`)
+
+	pf1, cr1, ok1 := ExtractFeaturesWithLastUser(wire.Responses, before)
+	pf2, cr2, ok2 := ExtractFeaturesWithLastUser(wire.Responses, after)
+	if !ok1 || !ok2 {
+		t.Fatalf("ExtractFeaturesWithLastUser failed: ok1=%v ok2=%v", ok1, ok2)
+	}
+	if pf1 != pf2 || cr1 != cr2 || cr1.MessageChars != len("base\n\nabc") {
+		t.Fatalf("order mismatch: before=(%+v,%+v) after=(%+v,%+v)", pf1, cr1, pf2, cr2)
+	}
+
+	obj1, okO1 := wire.ParseTopLevelObject(before)
+	obj2, okO2 := wire.ParseTopLevelObject(after)
+	if !okO1 || !okO2 {
+		t.Fatalf("ParseTopLevelObject failed: %v %v", okO1, okO2)
+	}
+	fpf1, fcr1, fok1 := ExtractFeaturesFromFieldsWithLastUser(wire.Responses, obj1.Src, obj1.Fields)
+	fpf2, fcr2, fok2 := ExtractFeaturesFromFieldsWithLastUser(wire.Responses, obj2.Src, obj2.Fields)
+	if !fok1 || !fok2 || fpf1 != pf1 || fpf2 != pf1 || fcr1 != cr1 || fcr2 != cr1 {
+		t.Fatalf("FromFields mismatch: before=(%+v,%+v,%v) after=(%+v,%+v,%v) want=(%+v,%+v)",
+			fpf1, fcr1, fok1, fpf2, fcr2, fok2, pf1, cr1)
+	}
+}
+
+func FuzzExtractFeatures(f *testing.F) {
+	seeds := []string{
+		`{"messages":[{},`,
+		`{"contents":[{},`,
+		`{"input":[{},`,
+		`{"messages":[{"role":"user","content":[{"type":"text","text":"hi"},`,
+		`{"contents":[{"role":"user","parts":[{"functionResponse":{"response":{"output":"x"},`,
+		`{"model":"gpt-5","messages":[{"role":"system","content":"a"},{"role":"system","content":"b"}]}`,
+		`{"input":[{"role":"system","content":"abc"}],"instructions":"base"}`,
+		`{"contents":[{"role":"model","parts":[{"executable_code":{"language":"PYTHON","code":"print(1)\n"}},{"code_execution_result":{"outcome":"OUTCOME_FAILED","output":"err\n"}}]}]}`,
+		`{"contents":[{"role":"user","parts":[{"function_response":{"name":"fn","response":{"value":"\u0041","nested_key":{"inner_val":1}}}}]}]}`,
+	}
+	for _, s := range seeds {
+		f.Add([]byte(s))
+	}
+	protos := []wire.Protocol{wire.Anthropic, wire.Chat, wire.Responses, wire.Gemini}
+	f.Fuzz(func(t *testing.T, data []byte) {
+		for _, proto := range protos {
+			f1, ok1 := ExtractFeatures(proto, data)
+			f2, cr, ok2 := ExtractFeaturesWithLastUser(proto, data)
+			if ok1 != ok2 || (ok1 && f1 != f2) {
+				t.Fatalf("proto=%s mismatch: (%+v,%v) vs (%+v,%+v,%v)", proto, f1, ok1, f2, cr, ok2)
+			}
+			if ok2 && cr.MessageChars < f2.MessageChars {
+				t.Fatalf("proto=%s contentRoute chars %d < policy chars %d", proto, cr.MessageChars, f2.MessageChars)
+			}
+			_ = ExtractPromptText(proto, data, 128)
+		}
+	})
 }

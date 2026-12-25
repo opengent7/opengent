@@ -2,8 +2,12 @@ package wire
 
 import (
 	"bytes"
+	"encoding/binary"
 	"encoding/json"
+	"math/bits"
 	"strings"
+	"unicode/utf16"
+	"unicode/utf8"
 )
 
 const maxJSONDepth = 10000
@@ -151,6 +155,9 @@ func ScanTopLevelFields(src []byte, dst []TopLevelField) (count int, overflow bo
 		}
 		if src[pos] == ',' {
 			pos = skipJSONSpace(src, pos+1)
+			if pos >= n {
+				return 0, false, false
+			}
 			continue
 		}
 		if src[pos] == '}' {
@@ -159,6 +166,90 @@ func ScanTopLevelFields(src []byte, dst []TopLevelField) (count int, overflow bo
 		}
 		return 0, false, false
 	}
+}
+
+func VisitObjectFields(src []byte, fn func(f TopLevelField) bool) bool {
+	n := len(src)
+	pos := skipJSONSpace(src, 0)
+	if pos >= n || src[pos] != '{' {
+		return false
+	}
+	pos = skipJSONSpace(src, pos+1)
+	if pos >= n {
+		return false
+	}
+	if src[pos] == '}' {
+		pos = skipJSONSpace(src, pos+1)
+		return pos == n
+	}
+	for {
+		keyStart := pos
+		keyEnd, hasEsc, hasNonASCII, valid := scanJSONStringMeta(src, pos)
+		if !valid {
+			return false
+		}
+		pos = skipJSONSpace(src, keyEnd)
+		if pos >= n || src[pos] != ':' {
+			return false
+		}
+		valStart := skipJSONSpace(src, pos+1)
+		valEnd, valid := skipJSONValue(src, valStart)
+		if !valid {
+			return false
+		}
+		if !fn(TopLevelField{
+			KeyStart:    keyStart,
+			KeyEnd:      keyEnd,
+			ValStart:    valStart,
+			ValEnd:      valEnd,
+			HasEscape:   hasEsc,
+			HasNonASCII: hasNonASCII,
+		}) {
+			return true
+		}
+		pos = skipJSONSpace(src, valEnd)
+		if pos >= n {
+			return false
+		}
+		if src[pos] == ',' {
+			pos = skipJSONSpace(src, pos+1)
+			if pos >= n {
+				return false
+			}
+			continue
+		}
+		if src[pos] == '}' {
+			pos = skipJSONSpace(src, pos+1)
+			return pos == n
+		}
+		return false
+	}
+}
+
+func HasNonEmptyArray(raw []byte) bool {
+	n := len(raw)
+	pos := skipJSONSpace(raw, 0)
+	if pos >= n || raw[pos] != '[' {
+		return false
+	}
+	pos = skipJSONSpace(raw, pos+1)
+	return pos < n && raw[pos] != ']'
+}
+
+func SkipJSONSpace(b []byte, pos int) int {
+	return skipJSONSpace(b, pos)
+}
+
+func SkipJSONValue(b []byte, pos int) (int, bool) {
+	return skipJSONValue(b, pos)
+}
+
+func ScanJSONStringMeta(b []byte, pos int) (end int, hasEscape bool, hasNonASCII bool, ok bool) {
+	return scanJSONStringMeta(b, pos)
+}
+
+func EqualFoldASCIIBytes(b []byte, asciiLowerTarget string) bool {
+	return equalFoldASCIIBytes(b, asciiLowerTarget)
 }
 
 func VisitArraySpans(src []byte, fn func(start, end int) bool) bool {
@@ -190,6 +281,9 @@ func VisitArraySpans(src []byte, fn func(start, end int) bool) bool {
 		}
 		if src[pos] == ',' {
 			pos = skipJSONSpace(src, pos+1)
+			if pos >= n {
+				return false
+			}
 			continue
 		}
 		if src[pos] == ']' {
@@ -232,6 +326,9 @@ func ScanArraySpans(src []byte, dst []Span) (count int, overflow bool, ok bool) 
 		}
 		if src[pos] == ',' {
 			pos = skipJSONSpace(src, pos+1)
+			if pos >= n {
+				return 0, false, false
+			}
 			continue
 		}
 		if src[pos] == ']' {
@@ -291,6 +388,9 @@ func ParseTopLevelObjectBuf(src []byte, backing []TopLevelField) (TopLevelObject
 		}
 		if src[pos] == ',' {
 			pos = skipJSONSpace(src, pos+1)
+			if pos >= n {
+				return TopLevelObject{}, false
+			}
 			continue
 		}
 		if src[pos] == '}' {
@@ -426,6 +526,9 @@ func ScanArraySpansBuf(src []byte, backing []Span) ([]Span, bool) {
 		}
 		if src[pos] == ',' {
 			pos = skipJSONSpace(src, pos+1)
+			if pos >= n {
+				return nil, false
+			}
 			continue
 		}
 		if src[pos] == ']' {
@@ -464,6 +567,9 @@ func ForEachArrayElement(src []byte, fn func(elem []byte) bool) bool {
 		}
 		if src[pos] == ',' {
 			pos = skipJSONSpace(src, pos+1)
+			if pos >= n {
+				return false
+			}
 			continue
 		}
 		if src[pos] == ']' {
@@ -496,6 +602,544 @@ func JSONStringEquals(raw []byte, want string) bool {
 		return false
 	}
 	return s == want
+}
+
+func JSONStringEqualFold(raw []byte, asciiLowerTarget string) bool {
+	if len(raw) < 2 || raw[0] != '"' || raw[len(raw)-1] != '"' {
+		return false
+	}
+	inner := raw[1 : len(raw)-1]
+	if bytes.IndexByte(inner, '\\') < 0 {
+		nonASCII := false
+		for i := range len(inner) {
+			if inner[i] >= 0x80 {
+				nonASCII = true
+				break
+			}
+		}
+		if !nonASCII {
+			return equalFoldASCIIBytes(inner, asciiLowerTarget)
+		}
+		return strings.EqualFold(string(inner), asciiLowerTarget)
+	}
+	var s string
+	if json.Unmarshal(raw, &s) != nil {
+		return false
+	}
+	return strings.EqualFold(s, asciiLowerTarget)
+}
+
+func parseHex4(b []byte) (rune, bool) {
+	if len(b) < 4 {
+		return 0, false
+	}
+	var r rune
+	for i := range 4 {
+		c := b[i]
+		var v rune
+		switch {
+		case c >= '0' && c <= '9':
+			v = rune(c - '0')
+		case c >= 'a' && c <= 'f':
+			v = rune(c-'a') + 10
+		case c >= 'A' && c <= 'F':
+			v = rune(c-'A') + 10
+		default:
+			return 0, false
+		}
+		r = (r << 4) | v
+	}
+	return r, true
+}
+
+func ScanJSONStringDecodedLen(b []byte, pos int) (end int, decodedLen int, ok bool) {
+	n := len(b)
+	if pos >= n || b[pos] != '"' {
+		return 0, 0, false
+	}
+	i := pos + 1
+	escapeDelta := 0
+	hasNonASCII := false
+	for i+8 <= n {
+		w := binary.LittleEndian.Uint64(b[i:])
+		if w&0x8080808080808080 != 0 {
+			hasNonASCII = true
+		}
+		q := w ^ 0x2222222222222222
+		s := w ^ 0x5c5c5c5c5c5c5c5c
+		mask := (((w - 0x2020202020202020) & ^w) |
+			((q - 0x0101010101010101) & ^q) |
+			((s - 0x0101010101010101) & ^s)) & 0x8080808080808080
+		if mask == 0 {
+			i += 8
+			continue
+		}
+		i += bits.TrailingZeros64(mask) >> 3
+		c := b[i]
+		if c == '"' {
+			if !hasNonASCII || utf8.Valid(b[pos+1:i]) {
+				return i + 1, i - (pos + 1) - escapeDelta, true
+			}
+			dlen, dok := JSONStringDecodedLen(b[pos : i+1])
+			return i + 1, dlen, dok
+		}
+		if c == '\\' {
+			if i+1 >= n {
+				return 0, 0, false
+			}
+			switch b[i+1] {
+			case '"', '\\', '/', 'b', 'f', 'n', 'r', 't':
+				escapeDelta++
+				i += 2
+			case 'u':
+				if i+6 > n {
+					return 0, 0, false
+				}
+				r1, hexOK := parseHex4(b[i+2 : i+6])
+				if !hexOK {
+					return 0, 0, false
+				}
+				i += 6
+				if utf16.IsSurrogate(r1) {
+					if i+6 <= n && b[i] == '\\' && b[i+1] == 'u' {
+						if r2, hexOK2 := parseHex4(b[i+2 : i+6]); hexOK2 {
+							if dec := utf16.DecodeRune(r1, r2); dec != utf8.RuneError {
+								escapeDelta += 12 - utf8.RuneLen(dec)
+								i += 6
+								continue
+							}
+						}
+					}
+					escapeDelta += 6 - utf8.RuneLen(utf8.RuneError)
+					continue
+				}
+				escapeDelta += 6 - utf8.RuneLen(r1)
+			default:
+				return 0, 0, false
+			}
+			continue
+		}
+		return 0, 0, false
+	}
+	for i < n {
+		c := b[i]
+		if c >= 0x80 {
+			hasNonASCII = true
+			i++
+			continue
+		}
+		if jsonStrStop[c] == 0 {
+			i++
+			continue
+		}
+		if c == '"' {
+			if !hasNonASCII || utf8.Valid(b[pos+1:i]) {
+				return i + 1, i - (pos + 1) - escapeDelta, true
+			}
+			dlen, dok := JSONStringDecodedLen(b[pos : i+1])
+			return i + 1, dlen, dok
+		}
+		if c == '\\' {
+			if i+1 >= n {
+				return 0, 0, false
+			}
+			switch b[i+1] {
+			case '"', '\\', '/', 'b', 'f', 'n', 'r', 't':
+				escapeDelta++
+				i += 2
+			case 'u':
+				if i+6 > n {
+					return 0, 0, false
+				}
+				r1, hexOK := parseHex4(b[i+2 : i+6])
+				if !hexOK {
+					return 0, 0, false
+				}
+				i += 6
+				if utf16.IsSurrogate(r1) {
+					if i+6 <= n && b[i] == '\\' && b[i+1] == 'u' {
+						if r2, hexOK2 := parseHex4(b[i+2 : i+6]); hexOK2 {
+							if dec := utf16.DecodeRune(r1, r2); dec != utf8.RuneError {
+								escapeDelta += 12 - utf8.RuneLen(dec)
+								i += 6
+								continue
+							}
+						}
+					}
+					escapeDelta += 6 - utf8.RuneLen(utf8.RuneError)
+					continue
+				}
+				escapeDelta += 6 - utf8.RuneLen(r1)
+			default:
+				return 0, 0, false
+			}
+			continue
+		}
+		return 0, 0, false
+	}
+	return 0, 0, false
+}
+
+func WriteUnescapedJSONString(dst *strings.Builder, raw []byte, maxLen int) bool {
+	if len(raw) < 2 || raw[0] != '"' || raw[len(raw)-1] != '"' {
+		return false
+	}
+	if maxLen > 0 && dst.Len() >= maxLen {
+		return true
+	}
+	inner := raw[1 : len(raw)-1]
+	if bytes.IndexByte(inner, '\\') < 0 {
+		if utf8.Valid(inner) {
+			if maxLen > 0 {
+				rem := maxLen - dst.Len()
+				if len(inner) > rem {
+					inner = inner[:rem]
+				}
+			}
+			dst.Write(inner)
+			return true
+		}
+		var s string
+		if json.Unmarshal(raw, &s) != nil {
+			return false
+		}
+		if maxLen > 0 {
+			rem := maxLen - dst.Len()
+			if len(s) > rem {
+				s = s[:rem]
+			}
+		}
+		dst.WriteString(s)
+		return true
+	}
+	n := len(inner)
+	var runeBuf [utf8.UTFMax]byte
+	for i := 0; i < n; {
+		if maxLen > 0 && dst.Len() >= maxLen {
+			return true
+		}
+		bs := bytes.IndexByte(inner[i:], '\\')
+		var plainEnd int
+		if bs < 0 {
+			plainEnd = n
+		} else {
+			plainEnd = i + bs
+		}
+		if plainEnd > i {
+			chunk := inner[i:plainEnd]
+			if utf8.Valid(chunk) {
+				if maxLen > 0 {
+					rem := maxLen - dst.Len()
+					if len(chunk) > rem {
+						chunk = chunk[:rem]
+					}
+				}
+				dst.Write(chunk)
+			} else {
+				for j := 0; j < len(chunk); {
+					if maxLen > 0 && dst.Len() >= maxLen {
+						return true
+					}
+					r, sz := utf8.DecodeRune(chunk[j:])
+					if r == utf8.RuneError && sz == 1 {
+						rn := utf8.EncodeRune(runeBuf[:], utf8.RuneError)
+						if maxLen > 0 {
+							rem := maxLen - dst.Len()
+							if rn > rem {
+								rn = rem
+							}
+						}
+						dst.Write(runeBuf[:rn])
+						j++
+						continue
+					}
+					part := chunk[j : j+sz]
+					if maxLen > 0 {
+						rem := maxLen - dst.Len()
+						if len(part) > rem {
+							part = part[:rem]
+						}
+					}
+					dst.Write(part)
+					j += sz
+				}
+			}
+			i = plainEnd
+			if i >= n || (maxLen > 0 && dst.Len() >= maxLen) {
+				return true
+			}
+		}
+		if i+1 >= n {
+			return false
+		}
+		switch inner[i+1] {
+		case '"', '\\', '/':
+			dst.WriteByte(inner[i+1])
+			i += 2
+		case 'b':
+			dst.WriteByte('\b')
+			i += 2
+		case 'f':
+			dst.WriteByte('\f')
+			i += 2
+		case 'n':
+			dst.WriteByte('\n')
+			i += 2
+		case 'r':
+			dst.WriteByte('\r')
+			i += 2
+		case 't':
+			dst.WriteByte('\t')
+			i += 2
+		case 'u':
+			if i+6 > n {
+				return false
+			}
+			r1, ok := parseHex4(inner[i+2 : i+6])
+			if !ok {
+				return false
+			}
+			i += 6
+			r := r1
+			if utf16.IsSurrogate(r1) {
+				r = utf8.RuneError
+				if i+6 <= n && inner[i] == '\\' && inner[i+1] == 'u' {
+					if r2, ok2 := parseHex4(inner[i+2 : i+6]); ok2 {
+						if dec := utf16.DecodeRune(r1, r2); dec != utf8.RuneError {
+							r = dec
+							i += 6
+						}
+					}
+				}
+			}
+			rn := utf8.EncodeRune(runeBuf[:], r)
+			if maxLen > 0 {
+				rem := maxLen - dst.Len()
+				if rn > rem {
+					rn = rem
+				}
+			}
+			dst.Write(runeBuf[:rn])
+		default:
+			return false
+		}
+	}
+	return true
+}
+
+func JSONStringDecodedLen(raw []byte) (int, bool) {
+	if len(raw) < 2 || raw[0] != '"' || raw[len(raw)-1] != '"' {
+		return 0, false
+	}
+	inner := raw[1 : len(raw)-1]
+	if bytes.IndexByte(inner, '\\') < 0 {
+		if utf8.Valid(inner) {
+			return len(inner), true
+		}
+		var s string
+		if json.Unmarshal(raw, &s) != nil {
+			return 0, false
+		}
+		return len(s), true
+	}
+	n := len(inner)
+	outLen := 0
+	for i := 0; i < n; {
+		c := inner[i]
+		if c < 0x20 {
+			return 0, false
+		}
+		if c == '\\' {
+			if i+1 >= n {
+				return 0, false
+			}
+			switch inner[i+1] {
+			case '"', '\\', '/', 'b', 'f', 'n', 'r', 't':
+				outLen++
+				i += 2
+			case 'u':
+				if i+6 > n {
+					return 0, false
+				}
+				r1, ok := parseHex4(inner[i+2 : i+6])
+				if !ok {
+					return 0, false
+				}
+				i += 6
+				if utf16.IsSurrogate(r1) {
+					if i+6 <= n && inner[i] == '\\' && inner[i+1] == 'u' {
+						if r2, ok2 := parseHex4(inner[i+2 : i+6]); ok2 {
+							dec := utf16.DecodeRune(r1, r2)
+							if dec != utf8.RuneError {
+								outLen += utf8.RuneLen(dec)
+								i += 6
+								continue
+							}
+						}
+					}
+					outLen += utf8.RuneLen(utf8.RuneError)
+					continue
+				}
+				outLen += utf8.RuneLen(r1)
+			default:
+				return 0, false
+			}
+			continue
+		}
+		if c < 0x80 {
+			outLen++
+			i++
+			continue
+		}
+		r, sz := utf8.DecodeRune(inner[i:])
+		if r == utf8.RuneError && sz == 1 {
+			outLen += utf8.RuneLen(utf8.RuneError)
+			i++
+			continue
+		}
+		outLen += sz
+		i += sz
+	}
+	return outLen, true
+}
+
+func AppendUnescapedJSONString(dst []byte, raw []byte, maxLen int) ([]byte, bool) {
+	if len(raw) < 2 || raw[0] != '"' || raw[len(raw)-1] != '"' {
+		return dst, false
+	}
+	inner := raw[1 : len(raw)-1]
+	if maxLen > 0 && len(dst) >= maxLen {
+		return dst, true
+	}
+	if bytes.IndexByte(inner, '\\') < 0 {
+		if utf8.Valid(inner) {
+			if maxLen > 0 {
+				rem := maxLen - len(dst)
+				if len(inner) > rem {
+					inner = inner[:rem]
+				}
+			}
+			return append(dst, inner...), true
+		}
+		var s string
+		if json.Unmarshal(raw, &s) != nil {
+			return dst, false
+		}
+		if maxLen > 0 {
+			rem := maxLen - len(dst)
+			if len(s) > rem {
+				s = s[:rem]
+			}
+		}
+		return append(dst, s...), true
+	}
+	n := len(inner)
+	var runeBuf [utf8.UTFMax]byte
+	for i := 0; i < n; {
+		if maxLen > 0 && len(dst) >= maxLen {
+			return dst, true
+		}
+		c := inner[i]
+		if c < 0x20 {
+			return dst, false
+		}
+		if c == '\\' {
+			if i+1 >= n {
+				return dst, false
+			}
+			switch inner[i+1] {
+			case '"', '\\', '/':
+				dst = append(dst, inner[i+1])
+				i += 2
+			case 'b':
+				dst = append(dst, '\b')
+				i += 2
+			case 'f':
+				dst = append(dst, '\f')
+				i += 2
+			case 'n':
+				dst = append(dst, '\n')
+				i += 2
+			case 'r':
+				dst = append(dst, '\r')
+				i += 2
+			case 't':
+				dst = append(dst, '\t')
+				i += 2
+			case 'u':
+				if i+6 > n {
+					return dst, false
+				}
+				r1, ok := parseHex4(inner[i+2 : i+6])
+				if !ok {
+					return dst, false
+				}
+				i += 6
+				r := r1
+				if utf16.IsSurrogate(r1) {
+					r = utf8.RuneError
+					if i+6 <= n && inner[i] == '\\' && inner[i+1] == 'u' {
+						if r2, ok2 := parseHex4(inner[i+2 : i+6]); ok2 {
+							if dec := utf16.DecodeRune(r1, r2); dec != utf8.RuneError {
+								r = dec
+								i += 6
+							}
+						}
+					}
+				}
+				rn := utf8.EncodeRune(runeBuf[:], r)
+				if maxLen > 0 {
+					rem := maxLen - len(dst)
+					if rn > rem {
+						rn = rem
+					}
+				}
+				dst = append(dst, runeBuf[:rn]...)
+			default:
+				return dst, false
+			}
+			continue
+		}
+		if c < 0x80 {
+			start := i
+			i++
+			for i < n && inner[i] >= 0x20 && inner[i] < 0x80 && inner[i] != '\\' {
+				i++
+			}
+			chunk := inner[start:i]
+			if maxLen > 0 {
+				rem := maxLen - len(dst)
+				if len(chunk) > rem {
+					chunk = chunk[:rem]
+				}
+			}
+			dst = append(dst, chunk...)
+			continue
+		}
+		r, sz := utf8.DecodeRune(inner[i:])
+		if r == utf8.RuneError && sz == 1 {
+			rn := utf8.EncodeRune(runeBuf[:], utf8.RuneError)
+			if maxLen > 0 {
+				rem := maxLen - len(dst)
+				if rn > rem {
+					rn = rem
+				}
+			}
+			dst = append(dst, runeBuf[:rn]...)
+			i++
+			continue
+		}
+		chunk := inner[i : i+sz]
+		if maxLen > 0 {
+			rem := maxLen - len(dst)
+			if len(chunk) > rem {
+				chunk = chunk[:rem]
+			}
+		}
+		dst = append(dst, chunk...)
+		i += sz
+	}
+	return dst, true
 }
 
 func AppendJSONString(dst []byte, s string) []byte {
@@ -597,13 +1241,42 @@ func skipJSONString(b []byte, pos int) (int, bool) {
 		return 0, false
 	}
 	i := pos + 1
+	for i+8 <= n {
+		w := binary.LittleEndian.Uint64(b[i:])
+		q := w ^ 0x2222222222222222
+		s := w ^ 0x5c5c5c5c5c5c5c5c
+		mask := (((w - 0x2020202020202020) & ^w) |
+			((q - 0x0101010101010101) & ^q) |
+			((s - 0x0101010101010101) & ^s)) & 0x8080808080808080
+		if mask == 0 {
+			i += 8
+			continue
+		}
+		i += bits.TrailingZeros64(mask) >> 3
+		c := b[i]
+		if c == '"' {
+			return i + 1, true
+		}
+		if c == '\\' {
+			if i+1 >= n {
+				return 0, false
+			}
+			switch b[i+1] {
+			case '"', '\\', '/', 'b', 'f', 'n', 'r', 't':
+				i += 2
+			case 'u':
+				if i+6 > n || !jsonHexDigit[b[i+2]] || !jsonHexDigit[b[i+3]] || !jsonHexDigit[b[i+4]] || !jsonHexDigit[b[i+5]] {
+					return 0, false
+				}
+				i += 6
+			default:
+				return 0, false
+			}
+			continue
+		}
+		return 0, false
+	}
 	for i < n {
-		for i+4 <= n && jsonStrStop[b[i]]|jsonStrStop[b[i+1]]|jsonStrStop[b[i+2]]|jsonStrStop[b[i+3]] == 0 {
-			i += 4
-		}
-		if i >= n {
-			return 0, false
-		}
 		c := b[i]
 		if jsonStrStop[c] == 0 {
 			i++

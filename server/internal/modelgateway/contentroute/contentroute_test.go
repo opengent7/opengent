@@ -6,7 +6,9 @@ import (
 	"testing"
 
 	"github.com/opengent7/opengent/server/internal/domain"
+	mgpolicy "github.com/opengent7/opengent/server/internal/modelgateway/policy"
 	"github.com/opengent7/opengent/server/internal/modelgateway/route"
+	"github.com/opengent7/opengent/server/internal/modelgateway/translate"
 	"github.com/opengent7/opengent/server/internal/modelgateway/wire"
 )
 
@@ -219,4 +221,494 @@ func FuzzParseDecisionReply(f *testing.F) {
 			}
 		}
 	})
+}
+
+func TestExtractFeaturesMultiProtocolLastUserAndEdgeCases(t *testing.T) {
+	cases := []struct {
+		name         string
+		proto        wire.Protocol
+		body         string
+		wantTools    bool
+		wantImages   bool
+		wantLastUser string
+		minChars     int
+	}{
+		{
+			name:  "anthropic tool_result after user keeps last real user text",
+			proto: wire.Anthropic,
+			body: `{
+				"model":"claude-sonnet-4-5",
+				"tools":[{"name":"bash","input_schema":{"type":"object"}}],
+				"messages":[
+					{"role":"user","content":"first turn"},
+					{"role":"assistant","content":[{"type":"tool_use","id":"t1","name":"bash","input":{}}]},
+					{"content":[{"type":"text","text":"second \"escaped\" \u0041"},{"type":"text","text":"part two"}],"role":"user"},
+					{"role":"user","content":[{"type":"tool_result","tool_use_id":"t1","content":"ok"}]}
+				]
+			}`,
+			wantTools:    true,
+			wantLastUser: "second \"escaped\" A\npart two",
+			minChars:     30,
+		},
+		{
+			name:  "chat tool message does not overwrite last user text",
+			proto: wire.Chat,
+			body: `{
+				"model":"gpt-5",
+				"messages":[
+					{"role":"system","content":"sys"},
+					{"role":"user","content":"refactor module X"},
+					{"role":"assistant","content":"calling tool"},
+					{"role":"tool","tool_call_id":"c1","content":"tool output"}
+				]
+			}`,
+			wantLastUser: "refactor module X",
+			minChars:     30,
+		},
+		{
+			name:  "responses merges consecutive user turns and handles string input",
+			proto: wire.Responses,
+			body: `{
+				"model":"gpt-5",
+				"input":[
+					{"type":"message","role":"user","content":"old"},
+					{"type":"message","role":"assistant","content":"reply"},
+					{"type":"message","role":"user","content":[{"type":"input_text","text":"alpha"}]},
+					{"type":"message","role":"user","content":[{"type":"input_text","text":"beta"}]}
+				]
+			}`,
+			wantLastUser: "alpha\nbeta",
+			minChars:     15,
+		},
+		{
+			name:         "responses string input",
+			proto:        wire.Responses,
+			body:         `{"model":"gpt-5","instructions":"be brief","input":"hello\nresponses"}`,
+			wantLastUser: "hello\nresponses",
+			minChars:     len("be brief") + len("hello\nresponses"),
+		},
+		{
+			name:  "gemini skips thought parts and model turns",
+			proto: wire.Gemini,
+			body: `{
+				"contents":[
+					{"role":"user","parts":[{"thought":true,"text":"hidden"},{"text":"visible question"}]},
+					{"role":"model","parts":[{"text":"model answer"}]}
+				]
+			}`,
+			wantLastUser: "visible question",
+			minChars:     20,
+		},
+	}
+
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			f := ExtractFeatures(tc.proto, []byte(tc.body))
+			if f.HasTools != tc.wantTools || f.HasImages != tc.wantImages || f.LastUserText != tc.wantLastUser || f.MessageChars < tc.minChars {
+				t.Fatalf("ExtractFeatures=%+v, want tools=%v img=%v lastUser=%q minChars=%d",
+					f, tc.wantTools, tc.wantImages, tc.wantLastUser, tc.minChars)
+			}
+			obj, ok := wire.ParseTopLevelObject([]byte(tc.body))
+			if !ok {
+				t.Fatalf("ParseTopLevelObject failed")
+			}
+			f2 := ExtractFeaturesFromFields(tc.proto, obj.Src, obj.Fields)
+			if f2 != f {
+				t.Fatalf("ExtractFeaturesFromFields=%+v != ExtractFeatures=%+v", f2, f)
+			}
+		})
+	}
+}
+
+func baselineExtractFeatures(proto wire.Protocol, body []byte) Features {
+	var f Features
+	if pf, ok := mgpolicy.ExtractFeatures(proto, body); ok {
+		f.HasTools = pf.HasTools
+		f.HasImages = pf.HasImages
+		f.MessageChars = pf.MessageChars
+	}
+	ir, err := translate.ParseRequest(proto, body)
+	if err != nil || ir == nil {
+		return f
+	}
+	if len(ir.Tools) > 0 {
+		f.HasTools = true
+	}
+	irChars := len(ir.System)
+	for _, m := range ir.Messages {
+		var userBuf strings.Builder
+		for _, p := range m.Parts {
+			switch p.Kind {
+			case translate.Text:
+				irChars += len(p.Text)
+				if m.Role == "user" {
+					if userBuf.Len() > 0 {
+						userBuf.WriteByte('\n')
+					}
+					userBuf.WriteString(p.Text)
+				}
+			case translate.Image, translate.File:
+				f.HasImages = true
+			case translate.ToolResult:
+				irChars += len(p.Text)
+			}
+		}
+		if m.Role == "user" && userBuf.Len() > 0 {
+			f.LastUserText = userBuf.String()
+		}
+	}
+	if irChars > f.MessageChars {
+		f.MessageChars = irChars
+	}
+	return f
+}
+
+func TestExtractFeaturesExactParityAgainstIRBaseline(t *testing.T) {
+	cases := []struct {
+		name      string
+		proto     wire.Protocol
+		body      string
+		wantChars int
+	}{
+		{
+			name:  "gemini functionResponse output string",
+			proto: wire.Gemini,
+			body: `{
+				"contents":[
+					{"role":"user","parts":[{"functionResponse":{"name":"read_file","response":{"output":"file body line 1\nline 2"}}}]}
+				]
+			}`,
+			wantChars: len("file body line 1\nline 2"),
+		},
+		{
+			name:  "gemini functionResponse error string",
+			proto: wire.Gemini,
+			body: `{
+				"contents":[
+					{"role":"user","parts":[{"functionResponse":{"name":"bash","response":{"error":"permission denied\u0021"}}}]}
+				]
+			}`,
+			wantChars: len("permission denied!"),
+		},
+		{
+			name:      "gemini functionResponse multi-key object camelCase preserves raw bytes",
+			proto:     wire.Gemini,
+			body:      `{"contents":[{"role":"user","parts":[{"functionResponse":{"name":"stat","response":{"status": "ok", "count": 42}}}]}]}`,
+			wantChars: len(`{"status": "ok", "count": 42}`),
+		},
+		{
+			name:      "gemini snake_case function_response multi-key object matches GeminiCamel",
+			proto:     wire.Gemini,
+			body:      `{"contents":[{"role":"user","parts":[{"function_response":{"name":"stat","response":{"status": "ok", "count": 42}}}]}]}`,
+			wantChars: len(`{"status":"ok","count":42}`),
+		},
+		{
+			name:  "gemini functionResponse plain string and nested parts with separator and thought",
+			proto: wire.Gemini,
+			body: `{
+				"systemInstruction":{"parts":[{"text":"sys1"},{"text":"sys2"}]},
+				"contents":[
+					{"role":"user","parts":[
+						{"text":"check"},
+						{"functionResponse":{
+							"name":"tool_a",
+							"parts":[{"text":"part1"},{"thought":true,"text":"skip-thought"},{"text":"part2"}],
+							"response":{"output":"resp-out"}
+						}}
+					]}
+				]
+			}`,
+			wantChars: len("sys1\n\nsys2") + len("check") + len("resp-out\n\npart1\n\npart2"),
+		},
+		{
+			name:      "gemini functionResponse null and output null yield zero",
+			proto:     wire.Gemini,
+			body:      `{"contents":[{"role":"user","parts":[{"functionResponse":{"name":"noop","response":null}},{"functionResponse":{"name":"noop2","response":{"output":null}}}]}]}`,
+			wantChars: 0,
+		},
+		{
+			name:      "gemini thought text longer than functionResponse keeps policy max",
+			proto:     wire.Gemini,
+			body:      `{"contents":[{"role":"model","parts":[{"thought":true,"text":"0123456789abcdef"}]},{"role":"user","parts":[{"functionResponse":{"name":"f","response":{"output":"hi"}}}]}]}`,
+			wantChars: len("0123456789abcdef"),
+		},
+		{
+			name:  "chat two pre-reply system messages include double-newline separator",
+			proto: wire.Chat,
+			body: `{
+				"model":"gpt-5",
+				"messages":[
+					{"role":"system","content":"sys one"},
+					{"role":"system","content":"sys two"},
+					{"role":"user","content":"hello"}
+				]
+			}`,
+			wantChars: len("sys one\n\nsys two") + len("hello"),
+		},
+		{
+			name:  "chat three system and developer messages including empty content",
+			proto: wire.Chat,
+			body: `{
+				"model":"gpt-5",
+				"messages":[
+					{"role":"system","content":"alpha"},
+					{"role":"developer","content":""},
+					{"role":"system","content":[{"type":"text","text":"be"},{"type":"text","text":"ta"}]},
+					{"role":"user","content":"go"}
+				]
+			}`,
+			wantChars: len("alpha\n\n\n\nbeta") + len("go"),
+		},
+		{
+			name:  "chat system message after assistant reply does not add system join separator",
+			proto: wire.Chat,
+			body: `{
+				"model":"gpt-5",
+				"messages":[
+					{"role":"system","content":"s1"},
+					{"role":"assistant","content":"ack"},
+					{"role":"system","content":"s2"},
+					{"role":"user","content":"next"}
+				]
+			}`,
+			wantChars: len("s1") + len("ack") + len("s2") + len("next"),
+		},
+		{
+			name:  "responses instructions plus pre-reply system and post-reply reminder",
+			proto: wire.Responses,
+			body: `{
+				"model":"gpt-5",
+				"instructions":"base",
+				"input":[
+					{"type":"message","role":"system","content":"extra"},
+					{"type":"message","role":"assistant","content":"ok"},
+					{"type":"message","role":"system","content":"remind"},
+					{"type":"message","role":"user","content":"hi"}
+				]
+			}`,
+			wantChars: len("base\n\nextra") + len("ok") + len("<system-reminder>\nremind\n</system-reminder>") + len("hi"),
+		},
+		{
+			name:      "responses instructions before input with pre-reply system",
+			proto:     wire.Responses,
+			body:      `{"instructions":"base","input":[{"role":"system","content":"abc"}]}`,
+			wantChars: len("base\n\nabc"),
+		},
+		{
+			name:      "responses instructions after input with pre-reply system",
+			proto:     wire.Responses,
+			body:      `{"input":[{"role":"system","content":"abc"}],"instructions":"base"}`,
+			wantChars: len("base\n\nabc"),
+		},
+		{
+			name:  "responses instructions after input with multiple pre-reply system and post-reply reminder",
+			proto: wire.Responses,
+			body: `{
+				"input":[
+					{"type":"message","role":"system","content":"s1"},
+					{"type":"message","role":"developer","content":""},
+					{"type":"message","role":"developer","content":[{"type":"input_text","text":"s2"}]},
+					{"type":"message","role":"assistant","content":"ok"},
+					{"type":"message","role":"system","content":"rem"},
+					{"type":"message","role":"user","content":"hi"}
+				],
+				"instructions":"base"
+			}`,
+			wantChars: len("base\n\ns1\n\ns2") + len("ok") + len("<system-reminder>\nrem\n</system-reminder>") + len("hi"),
+		},
+		{
+			name:      "responses empty instructions after input with two pre-reply system messages",
+			proto:     wire.Responses,
+			body:      `{"input":[{"role":"system","content":"a"},{"role":"developer","content":"b"}],"instructions":""}`,
+			wantChars: len("a\n\nb"),
+		},
+		{
+			name:      "responses instructions after string input",
+			proto:     wire.Responses,
+			body:      `{"input":"hello","instructions":"base"}`,
+			wantChars: len("base") + len("hello"),
+		},
+		{
+			name:      "gemini executableCode camelCase",
+			proto:     wire.Gemini,
+			body:      `{"contents":[{"role":"model","parts":[{"executableCode":{"language":"PYTHON","code":"print(1)\n\n"}}]}]}`,
+			wantChars: len("\n```python\nprint(1)\n```\n"),
+		},
+		{
+			name:      "gemini executable_code snake_case with escaped trailing newlines and backslashes",
+			proto:     wire.Gemini,
+			body:      `{"contents":[{"role":"model","parts":[{"executable_code":{"language":"PY\u0054HON","code":"a\\n\u000a\n"}},{"executable_code":{"language":"go","code":"x\\\n"}},{"executable_code":{"language":"sh","code":"lit\\n"}}]}]}`,
+			wantChars: len("\n```python\na\\n\n```\n") + len("\n```go\nx\\\n```\n") + len("\n```sh\nlit\\n\n```\n"),
+		},
+		{
+			name:      "gemini executableCode empty object",
+			proto:     wire.Gemini,
+			body:      `{"contents":[{"role":"model","parts":[{"executableCode":{}}]}]}`,
+			wantChars: len("\n```\n\n```\n"),
+		},
+		{
+			name:      "gemini codeExecutionResult camelCase OUTCOME_OK",
+			proto:     wire.Gemini,
+			body:      `{"contents":[{"role":"model","parts":[{"codeExecutionResult":{"outcome":"OUTCOME_OK","output":"42\n"}}]}]}`,
+			wantChars: len("\n```\n42\n```\n"),
+		},
+		{
+			name:      "gemini code_execution_result snake_case OUTCOME_FAILED",
+			proto:     wire.Gemini,
+			body:      `{"contents":[{"role":"model","parts":[{"code_execution_result":{"outcome":"OUTCOME_FAILED","output":"err\n\n"}}]}]}`,
+			wantChars: len("\nOUTCOME_FAILED:\n```\nerr\n```\n"),
+		},
+		{
+			name:      "gemini code_execution_result non-OK outcome with empty output",
+			proto:     wire.Gemini,
+			body:      `{"contents":[{"role":"model","parts":[{"code_execution_result":{"outcome":"OUTCOME_DEADLINE_EXCEEDED","output":""}}]}]}`,
+			wantChars: len("\nOUTCOME_DEADLINE_EXCEEDED:"),
+		},
+		{
+			name:      "gemini executableCode takes precedence over codeExecutionResult and camel over snake",
+			proto:     wire.Gemini,
+			body:      `{"contents":[{"role":"model","parts":[{"executable_code":{"language":"sh","code":"ignored"},"executableCode":{"language":"PYTHON","code":"x=1\n"},"codeExecutionResult":{"outcome":"OUTCOME_FAILED","output":"nope"}}]}]}`,
+			wantChars: len("\n```python\nx=1\n```\n"),
+		},
+		{
+			name:      "gemini executable_code and code_execution_result in user turn parity for MessageChars and LastUserText",
+			proto:     wire.Gemini,
+			body:      `{"contents":[{"role":"user","parts":[{"executable_code":{"language":"PYTHON","code":"1+1\n"}},{"code_execution_result":{"outcome":"OUTCOME_OK","output":"2\n"}}]}]}`,
+			wantChars: len("\n```python\n1+1\n```\n") + len("\n```\n2\n```\n"),
+		},
+		{
+			name:      "gemini function_response raw json with unicode escape matches GeminiCamel marshal",
+			proto:     wire.Gemini,
+			body:      `{"contents":[{"role":"user","parts":[{"function_response":{"name":"stat","response":{"value":"\u0041","n":1}}}]}]}`,
+			wantChars: len(`{"n":1,"value":"A"}`),
+		},
+		{
+			name:      "gemini functionResponse camelCase raw json with unicode escape preserves raw bytes",
+			proto:     wire.Gemini,
+			body:      `{"contents":[{"role":"user","parts":[{"functionResponse":{"name":"stat","response":{"value":"\u0041","n":1}}}]}]}`,
+			wantChars: len(`{"value":"\u0041","n":1}`),
+		},
+		{
+			name:      "gemini function_response with nested snake_case keys preserves inner snake_case and normalizes escapes",
+			proto:     wire.Gemini,
+			body:      `{"contents":[{"role":"user","parts":[{"function_response":{"name":"stat","response":{"nested_obj": {"inner_key": "\u0041"}, "top_key": 1}}}]}]}`,
+			wantChars: len(`{"nested_obj":{"inner_key":"A"},"top_key":1}`),
+		},
+		{
+			name:      "gemini functionResponse camelCase with nested snake_case keys inside response preserves raw bytes",
+			proto:     wire.Gemini,
+			body:      `{"contents":[{"role":"user","parts":[{"functionResponse":{"name":"stat","response":{"nested_obj": {"inner_key": "\u0041"}, "top_key": 1}}}]}]}`,
+			wantChars: len(`{"nested_obj": {"inner_key": "\u0041"}, "top_key": 1}`),
+		},
+		{
+			name:      "gemini functionResponse camelCase with outer snake_case in generationConfig normalizes response",
+			proto:     wire.Gemini,
+			body:      `{"generationConfig":{"max_output_tokens":100},"contents":[{"role":"user","parts":[{"functionResponse":{"name":"stat","response":{"value":"\u0041","n":1}}}]}]}`,
+			wantChars: len(`{"n":1,"value":"A"}`),
+		},
+		{
+			name:      "gemini function_response sole output object with nested snake_case and escape",
+			proto:     wire.Gemini,
+			body:      `{"contents":[{"role":"user","parts":[{"function_response":{"name":"stat","response":{"output": {"nested_key": "\u0041", "n": 1}}}}]}]}`,
+			wantChars: len(`{"n":1,"nested_key":"A"}`),
+		},
+		{
+			name:      "gemini function_response html characters are not escaped by marshal",
+			proto:     wire.Gemini,
+			body:      `{"contents":[{"role":"user","parts":[{"function_response":{"name":"stat","response":{"expr": "a < b & c > d", "esc": "\u003c"}}}]}]}`,
+			wantChars: len(`{"esc":"<","expr":"a < b & c > d"}`),
+		},
+		{
+			name:      "gemini functionResponse folded capital Response camelCases nested snake_case keys",
+			proto:     wire.Gemini,
+			body:      `{"contents":[{"role":"user","parts":[{"functionResponse":{"name":"stat","Response":{"nested_obj": {"inner_key": "\u0041"}, "n": 1}}}]}]}`,
+			wantChars: len(`{"n":1,"nestedObj":{"innerKey":"A"}}`),
+		},
+		{
+			name:      "gemini function_response raw U+2028 expands under marshal",
+			proto:     wire.Gemini,
+			body:      "{\"contents\":[{\"role\":\"user\",\"parts\":[{\"function_response\":{\"name\":\"stat\",\"response\":{\"a\":\"\u2028\",\"b\":1}}}]}]}",
+			wantChars: len(`{"a":"\u2028","b":1}`),
+		},
+		{
+			name:      "gemini function_response array response with escape and nested snake_case",
+			proto:     wire.Gemini,
+			body:      `{"contents":[{"role":"user","parts":[{"function_response":{"name":"stat","response":[1, "\u0041", {"k_1": 2}]}}]}]}`,
+			wantChars: len(`[1,"A",{"k_1":2}]`),
+		},
+	}
+
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			raw := []byte(tc.body)
+			want := baselineExtractFeatures(tc.proto, raw)
+			if want.MessageChars != tc.wantChars {
+				t.Fatalf("sanity check: baseline MessageChars=%d, expected fixture wantChars=%d (baseline=%+v)", want.MessageChars, tc.wantChars, want)
+			}
+
+			got := ExtractFeatures(tc.proto, raw)
+			if got != want {
+				t.Fatalf("ExtractFeatures=%+v != baseline=%+v", got, want)
+			}
+
+			obj, ok := wire.ParseTopLevelObject(raw)
+			if !ok {
+				t.Fatalf("ParseTopLevelObject failed")
+			}
+			gotFields := ExtractFeaturesFromFields(tc.proto, obj.Src, obj.Fields)
+			if gotFields != want {
+				t.Fatalf("ExtractFeaturesFromFields=%+v != baseline=%+v", gotFields, want)
+			}
+		})
+	}
+}
+
+func TestExtractFeaturesResponsesFieldOrderInvariance(t *testing.T) {
+	pairs := []struct {
+		name  string
+		first string
+		after string
+	}{
+		{
+			name:  "single system message",
+			first: `{"instructions":"base","input":[{"role":"system","content":"abc"}]}`,
+			after: `{"input":[{"role":"system","content":"abc"}],"instructions":"base"}`,
+		},
+		{
+			name:  "multiple pre-reply system messages plus assistant and reminder",
+			first: `{"model":"gpt-5","instructions":"base","input":[{"role":"system","content":"s1"},{"role":"developer","content":"s2"},{"role":"assistant","content":"ok"},{"role":"system","content":"rem"},{"role":"user","content":"u"}]}`,
+			after: `{"model":"gpt-5","input":[{"role":"system","content":"s1"},{"role":"developer","content":"s2"},{"role":"assistant","content":"ok"},{"role":"system","content":"rem"},{"role":"user","content":"u"}],"instructions":"base"}`,
+		},
+		{
+			name:  "empty instructions with pre-reply system messages",
+			first: `{"instructions":"","input":[{"role":"system","content":"a"},{"role":"system","content":"b"}]}`,
+			after: `{"input":[{"role":"system","content":"a"},{"role":"system","content":"b"}],"instructions":""}`,
+		},
+	}
+
+	for _, p := range pairs {
+		t.Run(p.name, func(t *testing.T) {
+			b1, b2 := []byte(p.first), []byte(p.after)
+			want1 := baselineExtractFeatures(wire.Responses, b1)
+			want2 := baselineExtractFeatures(wire.Responses, b2)
+			if want1 != want2 {
+				t.Fatalf("baseline itself differed: %+v vs %+v", want1, want2)
+			}
+			got1 := ExtractFeatures(wire.Responses, b1)
+			got2 := ExtractFeatures(wire.Responses, b2)
+			if got1 != want1 || got2 != want2 || got1 != got2 {
+				t.Fatalf("ExtractFeatures order mismatch: got1=%+v got2=%+v want=%+v", got1, got2, want1)
+			}
+			obj1, ok1 := wire.ParseTopLevelObject(b1)
+			obj2, ok2 := wire.ParseTopLevelObject(b2)
+			if !ok1 || !ok2 {
+				t.Fatalf("ParseTopLevelObject failed: ok1=%v ok2=%v", ok1, ok2)
+			}
+			f1 := ExtractFeaturesFromFields(wire.Responses, obj1.Src, obj1.Fields)
+			f2 := ExtractFeaturesFromFields(wire.Responses, obj2.Src, obj2.Fields)
+			if f1 != want1 || f2 != want2 || f1 != f2 {
+				t.Fatalf("ExtractFeaturesFromFields order mismatch: f1=%+v f2=%+v want=%+v", f1, f2, want1)
+			}
+		})
+	}
 }

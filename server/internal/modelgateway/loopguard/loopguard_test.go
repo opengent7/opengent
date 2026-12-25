@@ -1,7 +1,9 @@
 package loopguard
 
 import (
+	"bytes"
 	"fmt"
+	"math"
 	"strings"
 	"testing"
 )
@@ -9,6 +11,17 @@ import (
 func TestLoopGuardDetectsLoops(t *testing.T) {
 	t.Run("low-diversity reasoning loop", func(t *testing.T) {
 		g := New()
+		secret := []byte("SECRET_")
+		if g.FeedThink("Let me write SECRET_LOOP_PARTIAL") {
+			t.Fatal("partial think must not trip")
+		}
+		thinkBacking := g.think.cur.buf[:cap(g.think.cur.buf)]
+		if !bytes.Contains(thinkBacking, secret) {
+			t.Fatal("expected think.cur.buf backing array to contain secret prior to trip")
+		}
+		if g.FeedThink(".\n") {
+			t.Fatal("single line must not trip")
+		}
 		lines := []string{
 			"Now.\n", "Writing.\n", "Go.\n", "Let me write SECRET_LOOP_TEXT.\n",
 			"OK.\n", "Producing.\n", "Here.\n", "Final.\n",
@@ -25,8 +38,11 @@ func TestLoopGuardDetectsLoops(t *testing.T) {
 		if !tripped || !g.Tripped() {
 			t.Fatalf("expected low-diversity reasoning loop to trip")
 		}
-		if dump := fmt.Sprintf("%+v", g); strings.Contains(dump, "SECRET_") {
-			t.Fatalf("guard retained secret text: %s", dump)
+		if g.think.cur.buf != nil {
+			t.Fatal("expected think.cur.buf to be nil after trip")
+		}
+		if bytes.Contains(thinkBacking, secret) || bytes.Contains(g.unescBuf[:], secret) {
+			t.Fatal("guard backing buffers retained secret text after trip")
 		}
 	})
 
@@ -310,5 +326,215 @@ func TestLoopGuardBlankToolArguments(t *testing.T) {
 		if !gc.Tripped() {
 			t.Fatal("expected Chat tool_calls arguments blank runaway to trip")
 		}
+	})
+}
+
+func TestLoopGuardSSEEdgeCasesUnicodeKeyOrderAndDroppedStream(t *testing.T) {
+	t.Run("unicode escapes and arbitrary key order trip without retaining secrets", func(t *testing.T) {
+		g := New()
+		secret := []byte("SECRET_TOKEN")
+
+		if g.FeedThink("partial SECRET_TOKEN_THINK") {
+			t.Fatal("partial think seed must not trip")
+		}
+		if cap(g.think.cur.buf) == 0 {
+			t.Fatal("expected think.cur.buf to be allocated")
+		}
+		thinkBacking := g.think.cur.buf[:cap(g.think.cur.buf)]
+		if !bytes.Contains(thinkBacking, secret) {
+			t.Fatal("expected think.cur.buf backing array to contain secret before trip")
+		}
+
+		pair := "data: {\"delta\":{\"text\":\"SECRET_TOKEN_\\u0041 \",\"type\":\"text_delta\"},\"type\":\"content_block_delta\"}\n\n" +
+			"data: {\"delta\":{\"text\":\"repeat.\\n\",\"type\":\"text_delta\"},\"type\":\"content_block_delta\"}\n\n"
+		raw := []byte(strings.Repeat(pair, 300))
+
+		var (
+			pendingBacking []byte
+			textBacking    []byte
+			sawPending     bool
+			sawText        bool
+			tripped        bool
+		)
+		for i := 0; i < len(raw) && !tripped; i++ {
+			if g.FeedSSE(raw[i : i+1]) {
+				tripped = true
+				break
+			}
+			if cap(g.pending) > 0 {
+				pendingBacking = g.pending[:cap(g.pending)]
+				if bytes.Contains(pendingBacking, secret) {
+					sawPending = true
+				}
+			}
+			if cap(g.text.cur.buf) > 0 {
+				textBacking = g.text.cur.buf[:cap(g.text.cur.buf)]
+				if bytes.Contains(textBacking, secret) {
+					sawText = true
+				}
+			}
+			if bytes.Contains(g.unescBuf[:], secret) {
+				t.Fatal("unescBuf retained secret bytes between SSE chunks")
+			}
+		}
+		if !tripped || !g.Tripped() {
+			t.Fatal("expected 1-byte fragmented unicode-escaped SSE loop to trip")
+		}
+		if !sawPending || !sawText {
+			t.Fatalf("expected backing arrays to observe secret prior to trip (sawPending=%v sawText=%v)", sawPending, sawText)
+		}
+		if g.pending != nil || g.text.cur.buf != nil || g.think.cur.buf != nil {
+			t.Fatalf("expected guard buffers to be nil after trip: pending=%v text=%v think=%v",
+				g.pending != nil, g.text.cur.buf != nil, g.think.cur.buf != nil)
+		}
+		if bytes.Contains(g.unescBuf[:], secret) {
+			t.Fatalf("unescBuf backing array retained secret after trip")
+		}
+		if bytes.Contains(pendingBacking, secret) {
+			t.Fatalf("pending backing array retained secret after trip")
+		}
+		if bytes.Contains(textBacking, secret) {
+			t.Fatalf("text.cur backing array retained secret after trip")
+		}
+		if bytes.Contains(thinkBacking, secret) {
+			t.Fatalf("think.cur backing array retained secret after trip")
+		}
+	})
+
+	t.Run("dropped mid-stream partial SSE frame does not panic or false-trip", func(t *testing.T) {
+		g := New()
+		g.FeedSSE([]byte("data: {\"choices\":[{\"delta\":{\"content\":\"normal sentence one.\\n\"}}]}\n"))
+		g.FeedSSE([]byte("data: {\"choices\":[{\"delta\":{\"content\":\"truncated mid-frame"))
+		if g.Tripped() {
+			t.Fatal("dropped mid-stream frame must not false-trip")
+		}
+		if len(g.pending) == 0 || len(g.pending) > pendingMost {
+			t.Fatalf("unexpected pending length: %d", len(g.pending))
+		}
+	})
+}
+
+func TestLoopGuardPendingAndCurBufBoundedGrowthPrivacy(t *testing.T) {
+	t.Run("pending reallocation zeroes abandoned backing array and caps at pendingMost", func(t *testing.T) {
+		g := New()
+		secret := []byte("SECRET_PENDING_REALLOC")
+		first := append([]byte("data: "), secret...)
+		g.FeedSSE(first)
+		if len(g.pending) != len(first) || cap(g.pending) != 256 {
+			t.Fatalf("unexpected initial pending len=%d cap=%d", len(g.pending), cap(g.pending))
+		}
+		oldBacking := g.pending[:cap(g.pending)]
+		if !bytes.Contains(oldBacking, secret) {
+			t.Fatal("expected initial pending backing array to contain secret")
+		}
+
+		// Trigger reallocation beyond 256 bytes without newline.
+		g.FeedSSE(bytes.Repeat([]byte("a"), 300))
+		if bytes.Contains(oldBacking, secret) {
+			t.Fatal("abandoned pending backing array retained secret after reallocation")
+		}
+		if cap(g.pending) > pendingMost {
+			t.Fatalf("pending cap=%d exceeded pendingMost=%d", cap(g.pending), pendingMost)
+		}
+
+		// Exceed pendingMost without newline: drops and zeroes current backing array.
+		secondBacking := g.pending[:cap(g.pending)]
+		if !bytes.Contains(secondBacking, secret) {
+			t.Fatal("expected second pending backing array to contain secret before overflow drop")
+		}
+		g.FeedSSE(bytes.Repeat([]byte("b"), pendingMost))
+		if g.pending != nil {
+			t.Fatalf("expected pending to be nil after exceeding pendingMost, got len=%d", len(g.pending))
+		}
+		if bytes.Contains(secondBacking, secret) {
+			t.Fatal("pending backing array retained secret after oversized drop")
+		}
+	})
+
+	t.Run("oversized split line with newline zeroes pending and still scans trailing lines", func(t *testing.T) {
+		g := New()
+		secret := []byte("SECRET_OVERSIZED_SPLIT")
+		g.FeedSSE(append([]byte("data: "), secret...))
+		oldBacking := g.pending[:cap(g.pending)]
+
+		var tail strings.Builder
+		tail.WriteString(strings.Repeat("x", pendingMost))
+		tail.WriteByte('\n')
+		for range 300 {
+			tail.WriteString("data: {\"type\":\"response.output_text.delta\",\"delta\":\"Repeating tail line.\\n\"}\n\n")
+		}
+		if !g.FeedSSE([]byte(tail.String())) {
+			t.Fatal("expected loop in trailing SSE lines after oversized split line to trip")
+		}
+		if bytes.Contains(oldBacking, secret) {
+			t.Fatal("pending backing array retained secret after oversized split line")
+		}
+	})
+
+	t.Run("exact pendingMost split line and split CRLF are processed cleanly", func(t *testing.T) {
+		g := New()
+		// Split \r and \n across chunks.
+		pair := "data: {\"type\":\"response.output_text.delta\",\"delta\":\"Split crlf line.\\n\"}\r\n\r\n"
+		for range 300 {
+			if g.FeedSSE([]byte(pair[:len(pair)-3])) {
+				break
+			}
+			if g.FeedSSE([]byte(pair[len(pair)-3:])) {
+				break
+			}
+		}
+		if !g.Tripped() {
+			t.Fatal("expected split CRLF SSE loop to trip")
+		}
+
+		// Exact pendingMost bytes across two chunks terminated by \n.
+		g2 := New()
+		half := pendingMost / 2
+		g2.FeedSSE(bytes.Repeat([]byte("x"), half))
+		if len(g2.pending) != half || cap(g2.pending) > pendingMost {
+			t.Fatalf("unexpected half pending len=%d cap=%d", len(g2.pending), cap(g2.pending))
+		}
+		g2.FeedSSE(append(bytes.Repeat([]byte("y"), pendingMost-half), '\n'))
+		if g2.pending != nil {
+			t.Fatalf("expected large cap pending to be released after newline, got cap=%d", cap(g2.pending))
+		}
+	})
+
+	t.Run("curBuf grow zeroes abandoned backing array and guards overflow", func(t *testing.T) {
+		var cb curBuf
+		secret := []byte("SECRET_CURBUF_TOKEN")
+		for _, c := range secret {
+			cb.appendByte(c)
+		}
+		if cap(cb.buf) != 64 {
+			t.Fatalf("expected initial curBuf cap 64, got %d", cap(cb.buf))
+		}
+		oldBacking := cb.buf[:cap(cb.buf)]
+		if !bytes.Contains(oldBacking, secret) {
+			t.Fatal("expected curBuf backing array to contain secret")
+		}
+		// Force reallocation past 64 bytes.
+		for range 80 {
+			cb.appendByte('z')
+		}
+		if bytes.Contains(oldBacking, secret) {
+			t.Fatal("abandoned curBuf backing array retained secret after grow")
+		}
+		if cap(cb.buf) > curBufMax {
+			t.Fatalf("curBuf cap=%d exceeded curBufMax=%d", cap(cb.buf), curBufMax)
+		}
+
+		// Overflow / limit guard must panic cleanly instead of wrapping capacity.
+		for _, badExtra := range []int{math.MaxInt, curBufMax + 1} {
+			func(extra int) {
+				defer func() {
+					if recover() == nil {
+						t.Fatalf("expected curBuf.grow(%d) to panic on capacity limit breach", extra)
+					}
+				}()
+				cb.grow(extra)
+			}(badExtra)
+		}
+		cb.Clear()
 	})
 }

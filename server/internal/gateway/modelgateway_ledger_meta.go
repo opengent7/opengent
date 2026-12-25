@@ -66,7 +66,7 @@ func measureContextSegments(proto wire.Protocol, body []byte) (systemBytes, tool
 }
 
 func measureContextSegmentsFromFields(proto wire.Protocol, src []byte, fields []wire.TopLevelField) (systemBytes, toolsBytes, messagesBytes *int64) {
-	var sysN, toolsN, msgN int64
+	var counts [3]int64
 	for i := range fields {
 		f := &fields[i]
 		raw := bytes.TrimSpace(f.ValRaw(src))
@@ -78,57 +78,57 @@ func measureContextSegmentsFromFields(proto wire.Protocol, src []byte, fields []
 		case wire.Anthropic:
 			switch {
 			case f.KeyEqualFold(src, "system"):
-				sysN += rawLen
+				counts[0] += rawLen
 			case f.KeyEqualFold(src, "tools"):
-				toolsN += rawLen
+				counts[1] += rawLen
 			case f.KeyEqualFold(src, "messages"):
-				msgN += rawLen
+				counts[2] += rawLen
 			}
 		case wire.Chat:
 			switch {
 			case f.KeyEqualFold(src, "tools") || f.KeyEqualFold(src, "functions"):
-				toolsN += rawLen
+				counts[1] += rawLen
 			case f.KeyEqualFold(src, "messages"):
 				sPart, mPart := splitChatMessageBytes(raw)
-				sysN += sPart
-				msgN += mPart
+				counts[0] += sPart
+				counts[2] += mPart
 			}
 		case wire.Responses:
 			switch {
 			case f.KeyEqualFold(src, "instructions"):
-				sysN += rawLen
+				counts[0] += rawLen
 			case f.KeyEqualFold(src, "tools"):
-				toolsN += rawLen
+				counts[1] += rawLen
 			case f.KeyEqualFold(src, "input"):
-				msgN += rawLen
+				counts[2] += rawLen
 			}
 		case wire.Gemini:
 			switch {
 			case f.KeyEqualFold(src, "systeminstruction") || f.KeyEqualFold(src, "system_instruction"):
-				sysN += rawLen
+				counts[0] += rawLen
 			case f.KeyEqualFold(src, "tools"):
-				toolsN += rawLen
+				counts[1] += rawLen
 			case f.KeyEqualFold(src, "contents"):
-				msgN += rawLen
+				counts[2] += rawLen
 			}
 		}
 	}
-	return &sysN, &toolsN, &msgN
+	return &counts[0], &counts[1], &counts[2]
 }
 
 func splitChatMessageBytes(raw []byte) (sysBytes, msgBytes int64) {
-	var itemBacking [8]wire.TopLevelField
-	ok := scanJSONArrayElements(raw, func(elem []byte) {
-		trimmed := bytes.TrimSpace(elem)
-		n := int64(len(trimmed))
+	ok := wire.VisitArraySpans(raw, func(start, end int) bool {
+		elem := raw[start:end]
+		n := int64(len(elem))
 		if n == 0 {
-			return
+			return true
 		}
-		if isChatSystemRole(trimmed, itemBacking[:]) {
+		if isChatSystemRole(elem) {
 			sysBytes += n
 		} else {
 			msgBytes += n
 		}
+		return true
 	})
 	if !ok {
 		return 0, int64(len(raw))
@@ -136,115 +136,33 @@ func splitChatMessageBytes(raw []byte) (sysBytes, msgBytes int64) {
 	return sysBytes, msgBytes
 }
 
-func scanJSONArrayElements(raw []byte, fn func(elem []byte)) bool {
-	s := bytes.TrimSpace(raw)
-	if len(s) < 2 || s[0] != '[' || s[len(s)-1] != ']' {
+func isChatSystemRole(item []byte) bool {
+	if len(item) < 2 || item[0] != '{' {
 		return false
 	}
-	i := 1
-	n := len(s) - 1
-	for i < n && isJSONWS(s[i]) {
-		i++
-	}
-	if i == n {
-		return true
-	}
-	for i < n {
-		start := i
-		depth := 0
-		inStr := false
-		escaped := false
-		for i < n {
-			c := s[i]
-			if inStr {
-				if escaped {
-					escaped = false
-				} else if c == '\\' {
-					escaped = true
-				} else if c == '"' {
-					inStr = false
-				}
-				i++
-				continue
-			}
-			switch c {
-			case '"':
-				inStr = true
-			case '{', '[':
-				depth++
-			case '}', ']':
-				depth--
-				if depth < 0 {
-					return false
-				}
-			case ',':
-				if depth == 0 {
-					goto elemEnd
-				}
-			}
-			i++
+	isSys := false
+	wire.VisitObjectFields(item, func(f wire.TopLevelField) bool {
+		if !f.KeyEqualFold(item, "role") {
+			return true
 		}
-	elemEnd:
-		if inStr || depth != 0 {
-			return false
-		}
-		if len(bytes.TrimSpace(s[start:i])) == 0 {
-			return false
-		}
-		fn(s[start:i])
-		if i < n && s[i] == ',' {
-			i++
-			for i < n && isJSONWS(s[i]) {
-				i++
-			}
-			if i == n {
-				return false
-			}
-		}
-	}
-	return true
-}
-
-func isJSONWS(b byte) bool {
-	return b == ' ' || b == '\t' || b == '\n' || b == '\r'
-}
-
-func isChatSystemRole(item []byte, backing []wire.TopLevelField) bool {
-	n, overflow, ok := wire.ScanTopLevelFields(item, backing)
-	if !ok {
-		return false
-	}
-	var fields []wire.TopLevelField
-	src := item
-	if !overflow {
-		fields = backing[:n]
-	} else {
-		obj, ok := wire.ParseTopLevelObject(item)
-		if !ok {
-			return false
-		}
-		src, fields = obj.Src, obj.Fields
-	}
-	for i := range fields {
-		if !fields[i].KeyEqualFold(src, "role") {
-			continue
-		}
-		val := bytes.TrimSpace(fields[i].ValRaw(src))
+		val := bytes.TrimSpace(f.ValRaw(item))
 		if len(val) < 2 || val[0] != '"' || val[len(val)-1] != '"' {
 			return false
 		}
 		inner := val[1 : len(val)-1]
 		if bytes.IndexByte(inner, '\\') < 0 {
 			trimmed := bytes.TrimSpace(inner)
-			return bytes.EqualFold(trimmed, []byte("system")) || bytes.EqualFold(trimmed, []byte("developer"))
+			isSys = bytes.EqualFold(trimmed, []byte("system")) || bytes.EqualFold(trimmed, []byte("developer"))
+			return false
 		}
 		if len(val) <= 64 {
 			var role string
 			if json.Unmarshal(val, &role) == nil {
 				r := strings.ToLower(strings.TrimSpace(role))
-				return r == "system" || r == "developer"
+				isSys = r == "system" || r == "developer"
 			}
 		}
-	}
-	return false
+		return false
+	})
+	return isSys
 }

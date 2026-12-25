@@ -121,4 +121,12 @@ func TestMeasureContextSegmentsAcrossProtocols(t *testing.T) {
 	if s, m := splitChatMessageBytes([]byte(`[{"role":"system"}, ,{"role":"user"}]`)); s != 0 || m != int64(len(`[{"role":"system"}, ,{"role":"user"}]`)) {
 		t.Fatalf("malformed array split = (%d,%d), want fallback to raw length", s, m)
 	}
+
+	advChat := `{"model":"gpt-5","messages":[{"content":"big \"escaped\" [payload]","role":"sy\u0073tem"},{"content":"mid dev","role":"dev\u0065loper"},{"content":"user msg","role":"user"}]}`
+	asys, _, amsg := measureContextSegments(wire.Chat, []byte(advChat))
+	wantAdvSys := int64(len(`{"content":"big \"escaped\" [payload]","role":"sy\u0073tem"}`) + len(`{"content":"mid dev","role":"dev\u0065loper"}`))
+	wantAdvMsg := int64(len(`{"content":"user msg","role":"user"}`))
+	if asys == nil || *asys != wantAdvSys || amsg == nil || *amsg != wantAdvMsg {
+		t.Fatalf("adversarial chat split = (%v,%v), want (%d,%d)", asys, amsg, wantAdvSys, wantAdvMsg)
+	}
 }
