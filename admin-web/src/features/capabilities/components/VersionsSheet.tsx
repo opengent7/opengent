@@ -65,12 +65,17 @@ export function VersionsSheet({
   const { t } = useTranslation("capabilities");
   const query = useQuery({
     queryKey: capKeys.versions(tenant, kind, id),
-    queryFn: () =>
+    queryFn: ({ signal }) =>
       kind === "skill"
-        ? api.skills.listVersions({ headers: { "X-OpenGent-Tenant": tenant }, path: { skill: id } })
+        ? api.skills.listVersions({
+            headers: { "X-OpenGent-Tenant": tenant },
+            path: { skill: id },
+            signal,
+          })
         : api.agentPlugins.listVersions({
             headers: { "X-OpenGent-Tenant": tenant },
             path: { plugin: id },
+            signal,
           }),
   });
   return (

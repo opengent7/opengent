@@ -218,8 +218,9 @@ describe("AppSidebar pending badges", () => {
   it("keeps platform Tenant Management linking to /platform/tenants even when signup requests are pending", async () => {
     accessRef.current = null;
     accessRef.platform = true;
-    vi.spyOn(api.platform, "getOverview").mockResolvedValue({
-      counts: { signup_requests_pending: 4 },
+    const overview = vi.spyOn(api.platform, "getOverview");
+    vi.spyOn(api.platform, "listSignupRequests").mockResolvedValue({
+      items: Array.from({ length: 4 }, (_, i) => ({ id: `sgr_${i}`, status: "pending_approval" })),
     } as never);
     const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
     const root = createRootRoute();
@@ -246,5 +247,6 @@ describe("AppSidebar pending badges", () => {
     expect(tenantMgmtLink).toHaveAttribute("href", "/platform/tenants");
     const item = tenantMgmtLink.closest("[data-sidebar=menu-item]") as HTMLElement;
     expect(await within(item).findByText("4")).toBeVisible();
+    expect(overview).not.toHaveBeenCalled();
   });
 });

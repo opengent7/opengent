@@ -134,6 +134,7 @@ it("lists builds of all tenants with metadata only", async () => {
       page_size: 50,
       page_token: undefined,
     },
+    signal: expect.any(AbortSignal),
   });
 });
 

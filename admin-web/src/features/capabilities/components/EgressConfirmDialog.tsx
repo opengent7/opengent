@@ -33,15 +33,17 @@ export function EgressConfirmDialog({ tenant, kind, id, name, onClose }: EgressC
   const { t } = useTranslation(["capabilities", "common"]);
   const query = useQuery({
     queryKey: capKeys.egress(tenant, kind, id),
-    queryFn: () =>
+    queryFn: ({ signal }) =>
       kind === "mcp"
         ? api.mcpServers.getEgress({
             headers: { "X-OpenGent-Tenant": tenant },
             path: { mcp_server: id },
+            signal,
           })
         : api.agentPlugins.getEgress({
             headers: { "X-OpenGent-Tenant": tenant },
             path: { plugin: id },
+            signal,
           }),
   });
   const missing = (query.data?.items ?? [])

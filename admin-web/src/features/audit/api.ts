@@ -62,7 +62,7 @@ export const mcpProxyAuditQuery = (
 ) =>
   queryOptions({
     queryKey: auditKeys.mcpProxy(tenant, opts),
-    queryFn: () =>
+    queryFn: ({ signal }) =>
       api.mcpServers.listMcpProxyRequests({
         headers: { "X-OpenGent-Tenant": tenant },
         query: {
@@ -71,6 +71,7 @@ export const mcpProxyAuditQuery = (
           page_token: opts?.pageToken,
           page_size: opts?.pageSize ?? 50,
         },
+        signal,
       }),
     gcTime: LIST_QUERY_GC_TIME_MS,
   });
@@ -78,7 +79,7 @@ export const mcpProxyAuditQuery = (
 export const auditQuery = (tenant: string | undefined, search: AuditSearch) =>
   queryOptions({
     queryKey: auditKeys.list(tenant, search),
-    queryFn: () => {
+    queryFn: ({ signal }) => {
       const filter = {
         page_size: 50,
         page_token: search.cursor,
@@ -89,8 +90,8 @@ export const auditQuery = (tenant: string | undefined, search: AuditSearch) =>
         result: search.result,
       };
       return tenant
-        ? api.auditLogs.list({ query: filter, headers: { "X-OpenGent-Tenant": tenant } })
-        : api.auditLogs.listPlatform({ query: { ...filter, tenant_id: search.tenant } });
+        ? api.auditLogs.list({ query: filter, headers: { "X-OpenGent-Tenant": tenant }, signal })
+        : api.auditLogs.listPlatform({ query: { ...filter, tenant_id: search.tenant }, signal });
     },
     gcTime: LIST_QUERY_GC_TIME_MS,
     placeholderData: keepPreviousData,

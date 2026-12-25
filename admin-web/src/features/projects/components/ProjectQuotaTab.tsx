@@ -66,7 +66,7 @@ export function ProjectQuotaTab({ tenant, project }: ProjectQuotaTabProps) {
               body: v,
             })
           }
-          invalidate={configKeys.quotas(tenant)}
+          invalidate={configKeys.projectQuota(tenant, project.id)}
           onClose={() => setEditing(false)}
           keys={PROJECT_QUOTA_KEYS}
         />

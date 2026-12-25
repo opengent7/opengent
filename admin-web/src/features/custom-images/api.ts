@@ -89,41 +89,45 @@ export const customImageKeys = {
 export const customImagesQuery = (tenant: string, project?: string) =>
   queryOptions({
     queryKey: customImageKeys.list(tenant, project),
-    queryFn: () =>
+    queryFn: ({ signal }) =>
       api.customImages.list({
         headers: { "X-OpenGent-Tenant": tenant },
         query: project ? { project_id: project } : {},
+        signal,
       }),
   });
 
 export const customImageQuery = (tenant: string, id: string) =>
   queryOptions({
     queryKey: customImageKeys.detail(tenant, id),
-    queryFn: () =>
+    queryFn: ({ signal }) =>
       api.customImages.get({
         headers: { "X-OpenGent-Tenant": tenant },
         path: { custom_image: id },
+        signal,
       }),
   });
 
 export const revisionsQuery = (tenant: string, id: string) =>
   queryOptions({
     queryKey: customImageKeys.revisions(tenant, id),
-    queryFn: () =>
+    queryFn: ({ signal }) =>
       api.customImages.listRevisions({
         headers: { "X-OpenGent-Tenant": tenant },
         path: { custom_image: id },
+        signal,
       }),
   });
 
 export const buildsQuery = (tenant: string, id: string, cursor?: string) =>
   queryOptions({
     queryKey: [...customImageKeys.builds(tenant, id), cursor ?? ""],
-    queryFn: () =>
+    queryFn: ({ signal }) =>
       api.customImages.listBuilds({
         headers: { "X-OpenGent-Tenant": tenant },
         path: { custom_image: id },
         query: { page_size: BUILD_PAGE_SIZE, page_token: cursor },
+        signal,
       }),
     gcTime: LIST_QUERY_GC_TIME_MS,
     refetchInterval: (q) =>
@@ -135,10 +139,11 @@ export const buildsQuery = (tenant: string, id: string, cursor?: string) =>
 export const buildQuery = (tenant: string, buildId: string) =>
   queryOptions({
     queryKey: customImageKeys.build(tenant, buildId),
-    queryFn: () =>
+    queryFn: ({ signal }) =>
       api.customImages.getBuild({
         headers: { "X-OpenGent-Tenant": tenant },
         path: { build: buildId },
+        signal,
       }),
     refetchInterval: (q) =>
       q.state.data && buildInProgress(q.state.data.status) ? POLL_MS : false,
@@ -148,8 +153,12 @@ export const renderQuery = (tenant: string, spec: CustomImageSpec) => {
   const specJSON = JSON.stringify(spec);
   return queryOptions({
     queryKey: customImageKeys.render(tenant, specJSON),
-    queryFn: () =>
-      api.customImages.renderSpec({ headers: { "X-OpenGent-Tenant": tenant }, body: { spec } }),
+    queryFn: ({ signal }) =>
+      api.customImages.renderSpec({
+        headers: { "X-OpenGent-Tenant": tenant },
+        body: { spec },
+        signal,
+      }),
     staleTime: Infinity,
   });
 };
@@ -157,24 +166,26 @@ export const renderQuery = (tenant: string, spec: CustomImageSpec) => {
 export const buildRuntimesQuery = (tenant: string) =>
   queryOptions({
     queryKey: customImageKeys.runtimes(tenant),
-    queryFn: async () => (await api.runtimes.list()).items.filter((r) => r.status === "published"),
+    queryFn: async ({ signal }) =>
+      (await api.runtimes.list({ signal })).items.filter((r) => r.status === "published"),
     staleTime: 60_000,
   });
 
 export const allRuntimesQuery = (tenant: string) =>
   queryOptions({
     queryKey: customImageKeys.allRuntimes(tenant),
-    queryFn: async () => (await api.runtimes.list()).items,
+    queryFn: async ({ signal }) => (await api.runtimes.list({ signal })).items,
     staleTime: 60_000,
   });
 
 export const scanQuery = (tenant: string, buildId: string, version: string) =>
   queryOptions({
     queryKey: [...customImageKeys.scan(tenant, buildId), version],
-    queryFn: () =>
+    queryFn: ({ signal }) =>
       api.customImages.getBuildScan({
         headers: { "X-OpenGent-Tenant": tenant },
         path: { build: buildId },
+        signal,
       }),
     staleTime: Infinity,
   });
@@ -184,11 +195,12 @@ const RECENT_BUILDS = 200;
 export const recentBuildsPageQuery = (tenant: string, id: string) =>
   queryOptions({
     queryKey: customImageKeys.recentBuilds(tenant, id),
-    queryFn: () =>
+    queryFn: ({ signal }) =>
       api.customImages.listBuilds({
         headers: { "X-OpenGent-Tenant": tenant },
         path: { custom_image: id },
         query: { page_size: RECENT_BUILDS },
+        signal,
       }),
     refetchInterval: (q) =>
       q.state.data?.items.some((b) => buildInProgress(b.status)) ? POLL_MS : false,
@@ -203,14 +215,18 @@ export const recentBuildsQuery = (tenant: string, id: string) =>
 export const imagePolicyQuery = (tenant: string) =>
   queryOptions({
     queryKey: customImageKeys.policy(tenant),
-    queryFn: () => api.tenants.getImagePolicy({ path: { tenant } }),
+    queryFn: ({ signal }) => api.tenants.getImagePolicy({ path: { tenant }, signal }),
   });
 
 export const projectImagesQuery = (tenant: string, project: string) =>
   queryOptions({
     queryKey: customImageKeys.projectImages(tenant, project),
-    queryFn: () =>
-      api.projects.listImages({ headers: { "X-OpenGent-Tenant": tenant }, path: { project } }),
+    queryFn: ({ signal }) =>
+      api.projects.listImages({
+        headers: { "X-OpenGent-Tenant": tenant },
+        path: { project },
+        signal,
+      }),
   });
 
 export const IMAGE_INSTANCES_PAGE = 50;
@@ -218,7 +234,7 @@ export const IMAGE_INSTANCES_PAGE = 50;
 export const imageInstancesQuery = (tenant: string, id: string, cursor?: string) =>
   queryOptions({
     queryKey: [...customImageKeys.instances(tenant, id), cursor ?? ""],
-    queryFn: () =>
+    queryFn: ({ signal }) =>
       api.instances.list({
         headers: { "X-OpenGent-Tenant": tenant },
         query: {
@@ -227,6 +243,7 @@ export const imageInstancesQuery = (tenant: string, id: string, cursor?: string)
           page_size: IMAGE_INSTANCES_PAGE,
           page_token: cursor,
         },
+        signal,
       }),
     gcTime: LIST_QUERY_GC_TIME_MS,
     placeholderData: keepPreviousData,

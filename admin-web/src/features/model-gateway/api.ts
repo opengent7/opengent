@@ -255,7 +255,8 @@ export const modelGatewayKeys = {
 export const gatewayPresetsQuery = (tenant: string) =>
   queryOptions({
     queryKey: modelGatewayKeys.presets(tenant),
-    queryFn: () => api.modelGateway.listPresets({ headers: { "X-OpenGent-Tenant": tenant } }),
+    queryFn: ({ signal }) =>
+      api.modelGateway.listPresets({ headers: { "X-OpenGent-Tenant": tenant }, signal }),
     staleTime: Infinity,
     retry: false,
   });
@@ -263,25 +264,28 @@ export const gatewayPresetsQuery = (tenant: string) =>
 export const gatewayPluginsQuery = (tenant: string) =>
   queryOptions({
     queryKey: modelGatewayKeys.plugins(tenant),
-    queryFn: () => api.modelGatewayPlugins.list({ headers: { "X-OpenGent-Tenant": tenant } }),
+    queryFn: ({ signal }) =>
+      api.modelGatewayPlugins.list({ headers: { "X-OpenGent-Tenant": tenant }, signal }),
   });
 
 export const providerPluginsQuery = (tenant: string) =>
   queryOptions({
     queryKey: modelGatewayKeys.providerPlugins(tenant),
-    queryFn: () =>
+    queryFn: ({ signal }) =>
       api.modelGatewayPlugins.listModelGatewayProviderPlugins({
         headers: { "X-OpenGent-Tenant": tenant },
+        signal,
       }),
   });
 
 export const providerPluginCatalogQuery = (tenant: string, q?: string) =>
   queryOptions({
     queryKey: modelGatewayKeys.providerPluginCatalog(tenant, q),
-    queryFn: () =>
+    queryFn: ({ signal }) =>
       api.modelGatewayPlugins.listModelGatewayProviderPluginCatalog({
         headers: { "X-OpenGent-Tenant": tenant },
         query: q?.trim() ? { q: q.trim() } : undefined,
+        signal,
       }),
     staleTime: 60_000,
     gcTime: LIST_QUERY_GC_TIME_MS,
@@ -290,10 +294,11 @@ export const providerPluginCatalogQuery = (tenant: string, q?: string) =>
 export const gatewayProvidersPageQuery = (tenant: string, cursor?: string) =>
   queryOptions({
     queryKey: [...modelGatewayKeys.providers(tenant), "page", cursor ?? ""],
-    queryFn: () =>
+    queryFn: ({ signal }) =>
       api.modelGateway.listProviders({
         headers: { "X-OpenGent-Tenant": tenant },
         query: { page_size: PAGE_SIZE, page_token: cursor },
+        signal,
       }),
     gcTime: LIST_QUERY_GC_TIME_MS,
   });
@@ -301,11 +306,12 @@ export const gatewayProvidersPageQuery = (tenant: string, cursor?: string) =>
 export const allGatewayProvidersQuery = (tenant: string) =>
   queryOptions({
     queryKey: [...modelGatewayKeys.providers(tenant), "all"],
-    queryFn: () =>
+    queryFn: ({ signal }) =>
       collect((page_token) =>
         api.modelGateway.listProviders({
           headers: { "X-OpenGent-Tenant": tenant },
           query: { page_size: 200, page_token },
+          signal,
         }),
       ),
   });
@@ -313,20 +319,22 @@ export const allGatewayProvidersQuery = (tenant: string) =>
 export const gatewayProviderQuery = (tenant: string, id: string) =>
   queryOptions({
     queryKey: modelGatewayKeys.provider(tenant, id),
-    queryFn: () =>
+    queryFn: ({ signal }) =>
       api.modelGateway.getProvider({
         headers: { "X-OpenGent-Tenant": tenant },
         path: { provider: id },
+        signal,
       }),
   });
 
 export const providerCapabilitiesQuery = (tenant: string, id: string) =>
   queryOptions({
     queryKey: modelGatewayKeys.capabilities(tenant, id),
-    queryFn: () =>
+    queryFn: ({ signal }) =>
       api.modelGateway.getProviderCapabilities({
         headers: { "X-OpenGent-Tenant": tenant },
         path: { provider: id },
+        signal,
       }),
   });
 
@@ -339,21 +347,23 @@ const OPERATION_POLL_MS = 2_000;
 export const providerOperationsQuery = (tenant: string, id: string) =>
   queryOptions({
     queryKey: modelGatewayKeys.operations(tenant, id),
-    queryFn: () =>
+    queryFn: ({ signal }) =>
       api.modelGateway.listProviderOperations({
         headers: { "X-OpenGent-Tenant": tenant },
         path: { provider: id },
         query: { page_size: 5 },
+        signal,
       }),
   });
 
 export const gatewayOperationQuery = (tenant: string, id: string) =>
   queryOptions({
     queryKey: modelGatewayKeys.operation(tenant, id),
-    queryFn: () =>
+    queryFn: ({ signal }) =>
       api.modelGateway.getOperation({
         headers: { "X-OpenGent-Tenant": tenant },
         path: { operation: id },
+        signal,
       }),
     refetchInterval: (q) =>
       backoffPollInterval(
@@ -371,10 +381,11 @@ const externalReadOptions = {
 export const externalQuotaQuery = (tenant: string, id: string) =>
   queryOptions({
     queryKey: modelGatewayKeys.external(tenant, id, "quota"),
-    queryFn: () =>
+    queryFn: ({ signal }) =>
       api.modelGateway.getProviderExternalQuota({
         headers: { "X-OpenGent-Tenant": tenant },
         path: { provider: id },
+        signal,
       }),
     ...externalReadOptions,
   });
@@ -382,11 +393,12 @@ export const externalQuotaQuery = (tenant: string, id: string) =>
 export const externalUsageQuery = (tenant: string, id: string, requestId = "") =>
   queryOptions({
     queryKey: [...modelGatewayKeys.external(tenant, id, "usage"), requestId],
-    queryFn: () =>
+    queryFn: ({ signal }) =>
       api.modelGateway.getProviderExternalUsage({
         headers: { "X-OpenGent-Tenant": tenant },
         path: { provider: id },
         query: requestId ? { request_id: requestId } : {},
+        signal,
       }),
     ...externalReadOptions,
   });
@@ -394,10 +406,11 @@ export const externalUsageQuery = (tenant: string, id: string, requestId = "") =
 export const externalRoutesQuery = (tenant: string, id: string) =>
   queryOptions({
     queryKey: modelGatewayKeys.external(tenant, id, "routes"),
-    queryFn: () =>
+    queryFn: ({ signal }) =>
       api.modelGateway.getProviderExternalRoutes({
         headers: { "X-OpenGent-Tenant": tenant },
         path: { provider: id },
+        signal,
       }),
     ...externalReadOptions,
   });
@@ -405,10 +418,11 @@ export const externalRoutesQuery = (tenant: string, id: string) =>
 export const externalAccountsQuery = (tenant: string, id: string) =>
   queryOptions({
     queryKey: modelGatewayKeys.external(tenant, id, "accounts"),
-    queryFn: () =>
+    queryFn: ({ signal }) =>
       api.modelGateway.getProviderExternalAccounts({
         headers: { "X-OpenGent-Tenant": tenant },
         path: { provider: id },
+        signal,
       }),
     ...externalReadOptions,
   });
@@ -416,11 +430,12 @@ export const externalAccountsQuery = (tenant: string, id: string) =>
 export const reconciliationQuery = (tenant: string, id: string, from: string, to: string) =>
   queryOptions({
     queryKey: [...modelGatewayKeys.external(tenant, id, "reconciliation"), from, to],
-    queryFn: () =>
+    queryFn: ({ signal }) =>
       api.modelGateway.getProviderReconciliation({
         headers: { "X-OpenGent-Tenant": tenant },
         path: { provider: id },
         query: { from, to },
+        signal,
       }),
     ...externalReadOptions,
     gcTime: 0,
@@ -429,10 +444,11 @@ export const reconciliationQuery = (tenant: string, id: string, from: string, to
 export const externalPricingQuery = (tenant: string, id: string) =>
   queryOptions({
     queryKey: modelGatewayKeys.external(tenant, id, "pricing"),
-    queryFn: () =>
+    queryFn: ({ signal }) =>
       api.modelGateway.getProviderExternalPricing({
         headers: { "X-OpenGent-Tenant": tenant },
         path: { provider: id },
+        signal,
       }),
     ...externalReadOptions,
   });
@@ -440,11 +456,12 @@ export const externalPricingQuery = (tenant: string, id: string) =>
 export const gatewayAccountsQuery = (tenant: string, provider: string, cursor?: string) =>
   queryOptions({
     queryKey: [...modelGatewayKeys.accounts(tenant, provider), cursor ?? ""],
-    queryFn: () =>
+    queryFn: ({ signal }) =>
       api.modelGateway.listAccounts({
         headers: { "X-OpenGent-Tenant": tenant },
         path: { provider },
         query: { page_size: PAGE_SIZE, page_token: cursor },
+        signal,
       }),
     gcTime: LIST_QUERY_GC_TIME_MS,
   });
@@ -452,12 +469,13 @@ export const gatewayAccountsQuery = (tenant: string, provider: string, cursor?: 
 export const allGatewayAccountsQuery = (tenant: string, provider: string) =>
   queryOptions({
     queryKey: [...modelGatewayKeys.accounts(tenant, provider), "all"],
-    queryFn: () =>
+    queryFn: ({ signal }) =>
       collect((page_token) =>
         api.modelGateway.listAccounts({
           headers: { "X-OpenGent-Tenant": tenant },
           path: { provider },
           query: { page_size: 200, page_token },
+          signal,
         }),
       ),
   });
@@ -465,11 +483,12 @@ export const allGatewayAccountsQuery = (tenant: string, provider: string) =>
 export const catalogEntriesQuery = (tenant: string, provider: string, cursor?: string) =>
   queryOptions({
     queryKey: [...modelGatewayKeys.models(tenant, provider), "page", cursor ?? ""],
-    queryFn: () =>
+    queryFn: ({ signal }) =>
       api.modelGateway.listModelCatalogEntries({
         headers: { "X-OpenGent-Tenant": tenant },
         path: { provider },
         query: { page_size: PAGE_SIZE, page_token: cursor },
+        signal,
       }),
     gcTime: LIST_QUERY_GC_TIME_MS,
   });
@@ -477,12 +496,13 @@ export const catalogEntriesQuery = (tenant: string, provider: string, cursor?: s
 export const allCatalogEntriesQuery = (tenant: string, provider: string) =>
   queryOptions({
     queryKey: [...modelGatewayKeys.models(tenant, provider), "all"],
-    queryFn: () =>
+    queryFn: ({ signal }) =>
       collect((page_token) =>
         api.modelGateway.listModelCatalogEntries({
           headers: { "X-OpenGent-Tenant": tenant },
           path: { provider },
           query: { page_size: 200, page_token },
+          signal,
         }),
       ),
   });
@@ -490,20 +510,33 @@ export const allCatalogEntriesQuery = (tenant: string, provider: string) =>
 export const modelSyncQuery = (tenant: string, provider: string) =>
   queryOptions({
     queryKey: modelGatewayKeys.modelSync(tenant, provider),
-    queryFn: () =>
+    queryFn: ({ signal }) =>
       api.modelGateway.getProviderModelSync({
         headers: { "X-OpenGent-Tenant": tenant },
         path: { provider },
+        signal,
       }),
   });
 
 export const routeGroupsPageQuery = (tenant: string, cursor?: string) =>
   queryOptions({
     queryKey: [...modelGatewayKeys.routeGroups(tenant), cursor ?? ""],
-    queryFn: () =>
+    queryFn: ({ signal }) =>
       api.modelRouteGroups.list({
         headers: { "X-OpenGent-Tenant": tenant },
         query: { page_size: PAGE_SIZE, page_token: cursor },
+        signal,
+      }),
+  });
+
+export const routeGroupsProbeQuery = (tenant: string) =>
+  queryOptions({
+    queryKey: [...modelGatewayKeys.routeGroups(tenant), "probe"],
+    queryFn: ({ signal }) =>
+      api.modelRouteGroups.list({
+        headers: { "X-OpenGent-Tenant": tenant },
+        query: { page_size: 20 },
+        signal,
       }),
     gcTime: LIST_QUERY_GC_TIME_MS,
   });
@@ -511,11 +544,12 @@ export const routeGroupsPageQuery = (tenant: string, cursor?: string) =>
 export const allRouteGroupsQuery = (tenant: string) =>
   queryOptions({
     queryKey: [...modelGatewayKeys.routeGroups(tenant), "all"],
-    queryFn: () =>
+    queryFn: ({ signal }) =>
       collect((page_token) =>
         api.modelRouteGroups.list({
           headers: { "X-OpenGent-Tenant": tenant },
           query: { page_size: 200, page_token },
+          signal,
         }),
       ),
   });
@@ -523,10 +557,11 @@ export const allRouteGroupsQuery = (tenant: string) =>
 export const routeGroupQuery = (tenant: string, id: string) =>
   queryOptions({
     queryKey: modelGatewayKeys.routeGroup(tenant, id),
-    queryFn: () =>
+    queryFn: ({ signal }) =>
       api.modelRouteGroups.get({
         headers: { "X-OpenGent-Tenant": tenant },
         path: { route_group: id },
+        signal,
       }),
   });
 
@@ -555,21 +590,23 @@ export const globalRouteHealthQuery = (tenant: string) =>
 export const routeRevisionsQuery = (tenant: string, id: string, cursor?: string) =>
   queryOptions({
     queryKey: [...modelGatewayKeys.revisions(tenant, id), "page", cursor ?? ""],
-    queryFn: () =>
+    queryFn: ({ signal }) =>
       api.modelRouteGroups.listRevisions({
         headers: { "X-OpenGent-Tenant": tenant },
         path: { route_group: id },
         query: { page_size: PAGE_SIZE, page_token: cursor },
+        signal,
       }),
   });
 
 export const routeRevisionQuery = (tenant: string, id: string, revision: string) =>
   queryOptions({
     queryKey: [...modelGatewayKeys.revisions(tenant, id), "detail", revision],
-    queryFn: () =>
+    queryFn: ({ signal }) =>
       api.modelRouteGroups.getRevision({
         headers: { "X-OpenGent-Tenant": tenant },
         path: { route_group: id, revision },
+        signal,
       }),
     staleTime: Infinity,
   });
@@ -577,10 +614,11 @@ export const routeRevisionQuery = (tenant: string, id: string, revision: string)
 export const gatewayPoliciesQuery = (tenant: string, cursor?: string) =>
   queryOptions({
     queryKey: [...modelGatewayKeys.policies(tenant), "page", cursor ?? ""],
-    queryFn: () =>
+    queryFn: ({ signal }) =>
       api.modelGatewayPolicies.list({
         headers: { "X-OpenGent-Tenant": tenant },
         query: { page_size: PAGE_SIZE, page_token: cursor },
+        signal,
       }),
   });
 

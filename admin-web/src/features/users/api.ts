@@ -6,19 +6,31 @@ import { tenantKeys } from "~/features/tenants/api";
 
 export const userKeys = {
   members: (tenant: string) => [...tenantKeys.all(tenant), "members"] as const,
-  memberPage: (tenant: string, cursor: string | undefined, q?: string) =>
-    [...userKeys.members(tenant), "page", cursor ?? "", q ?? ""] as const,
+  memberPage: (tenant: string, cursor: string | undefined, q?: string, pageSize = 50) =>
+    [
+      ...userKeys.members(tenant),
+      "page",
+      cursor ?? "",
+      q ?? "",
+      ...(pageSize !== 50 ? [pageSize] : []),
+    ] as const,
   allMembers: (tenant: string) => [...userKeys.members(tenant), "all"] as const,
   invitations: (tenant: string) => [...tenantKeys.all(tenant), "invitations"] as const,
 };
 
-export const membersPageQuery = (tenant: string, cursor: string | undefined, q?: string) =>
+export const membersPageQuery = (
+  tenant: string,
+  cursor: string | undefined,
+  q?: string,
+  pageSize = 50,
+) =>
   queryOptions({
-    queryKey: userKeys.memberPage(tenant, cursor, q),
-    queryFn: () =>
+    queryKey: userKeys.memberPage(tenant, cursor, q, pageSize),
+    queryFn: ({ signal }) =>
       api.members.listTenant({
         path: { tenant },
-        query: { page_size: 50, page_token: cursor, ...(q ? { q } : {}) },
+        query: { page_size: pageSize, page_token: cursor, ...(q ? { q } : {}) },
+        signal,
       }),
     gcTime: LIST_QUERY_GC_TIME_MS,
     placeholderData: keepPreviousData,
@@ -27,5 +39,5 @@ export const membersPageQuery = (tenant: string, cursor: string | undefined, q?:
 export const invitationsQuery = (tenant: string) =>
   queryOptions({
     queryKey: userKeys.invitations(tenant),
-    queryFn: () => api.members.listInvitations({ path: { tenant } }),
+    queryFn: ({ signal }) => api.members.listInvitations({ path: { tenant }, signal }),
   });

@@ -51,6 +51,8 @@ import { useApiMutation } from "~/hooks/useApiMutation";
 import { useCursorPage } from "~/hooks/useCursorPage";
 import { useDebouncedValue } from "~/hooks/useDebouncedValue";
 
+const QUOTA_PAGE_SIZE = 10;
+
 type Usage = components["schemas"]["QuotaUsage"];
 type TenantScopedProps = { tenant: string };
 
@@ -87,7 +89,7 @@ function TenantCard({
   const save = useApiMutation({
     mutationFn: (v: QuotaLimits) =>
       api.quotas.setMemberDefaults({ body: v, headers: { "X-OpenGent-Tenant": tenant } }),
-    invalidate: [configKeys.quotas(tenant)],
+    invalidate: [configKeys.tenantQuota(tenant), configKeys.memberQuotas(tenant)],
     success: t("config:quotas.saved"),
     onSuccess: () => setDraft(null),
   });
@@ -171,6 +173,7 @@ function usageColumns(
 function ProjectQuotas({ tenant }: TenantScopedProps) {
   const { t } = useTranslation(["config", "common"]);
   const [qText, setQText] = useState("");
+  const [page, setPage] = useState(0);
   const needle = qText.trim().toLowerCase();
   const projects = useQuery(tenantProjectsQuery(tenant));
   const active = (projects.data ?? []).filter((p) => p.status === "active");
@@ -179,14 +182,30 @@ function ProjectQuotas({ tenant }: TenantScopedProps) {
         (p) => p.name.toLowerCase().includes(needle) || p.slug.toLowerCase().includes(needle),
       )
     : active;
-  const quotas = useQueries({ queries: visible.map((p) => projectQuotaQuery(tenant, p.id)) });
+  const maxPage = Math.max(0, Math.ceil(visible.length / QUOTA_PAGE_SIZE) - 1);
+  const safePage = Math.min(page, maxPage);
+  const pageItems = visible.slice(safePage * QUOTA_PAGE_SIZE, (safePage + 1) * QUOTA_PAGE_SIZE);
+  const quotas = useQueries({ queries: pageItems.map((p) => projectQuotaQuery(tenant, p.id)) });
   const [editing, setEditing] = useState<Row | null>(null);
-  const rows: Row[] = visible.map((p, i) => ({
+  const rows: Row[] = pageItems.map((p, i) => ({
     id: p.id,
     name: p.name,
     limits: quotas[i]?.data?.limits,
     usage: quotas[i]?.data?.usage,
   }));
+  const pagination =
+    visible.length > QUOTA_PAGE_SIZE
+      ? {
+          hasPrev: safePage > 0,
+          hasNext: (safePage + 1) * QUOTA_PAGE_SIZE < visible.length,
+          onPrev: () => setPage(Math.max(0, safePage - 1)),
+          onNext: () => setPage(Math.min(maxPage, safePage + 1)),
+        }
+      : undefined;
+  const reset = () => {
+    setQText("");
+    setPage(0);
+  };
   const columns: ColumnDef<Row>[] = [
     {
       id: "name",
@@ -211,6 +230,7 @@ function ProjectQuotas({ tenant }: TenantScopedProps) {
           isPending={projects.isPending}
           error={projects.error ?? quotas.find((q) => q.error)?.error}
           getRowId={(r) => r.id}
+          pagination={pagination}
           toolbar={
             <>
               <InputGroup className="w-64">
@@ -218,7 +238,10 @@ function ProjectQuotas({ tenant }: TenantScopedProps) {
                   placeholder={t("config:quotas.searchProjects")}
                   aria-label={t("config:quotas.searchProjects")}
                   value={qText}
-                  onChange={(e) => setQText(e.target.value)}
+                  onChange={(e) => {
+                    setQText(e.target.value);
+                    setPage(0);
+                  }}
                 />
                 <InputGroupAddon>
                   <SearchIcon />
@@ -228,7 +251,7 @@ function ProjectQuotas({ tenant }: TenantScopedProps) {
                     <InputGroupButton
                       size="icon-xs"
                       aria-label={t("common:actions.clear")}
-                      onClick={() => setQText("")}
+                      onClick={reset}
                     >
                       <XIcon />
                     </InputGroupButton>
@@ -236,7 +259,7 @@ function ProjectQuotas({ tenant }: TenantScopedProps) {
                 ) : null}
               </InputGroup>
               {needle ? (
-                <Button variant="ghost" size="sm" onClick={() => setQText("")}>
+                <Button variant="ghost" size="sm" onClick={reset}>
                   <RotateCcwIcon data-icon="inline-start" />
                   {t("common:actions.resetFilters")}
                 </Button>
@@ -249,7 +272,7 @@ function ProjectQuotas({ tenant }: TenantScopedProps) {
                   icon: SearchIcon,
                   title: t("common:table.noMatch"),
                   action: (
-                    <Button variant="outline" size="sm" onClick={() => setQText("")}>
+                    <Button variant="outline" size="sm" onClick={reset}>
                       {t("common:actions.resetFilters")}
                     </Button>
                   ),
@@ -270,7 +293,7 @@ function ProjectQuotas({ tenant }: TenantScopedProps) {
               headers: { "X-OpenGent-Tenant": tenant },
             })
           }
-          invalidate={configKeys.quotas(tenant)}
+          invalidate={configKeys.projectQuota(tenant, editing.id)}
           onClose={() => setEditing(null)}
           keys={PROJECT_QUOTA_KEYS}
         />
@@ -282,21 +305,31 @@ function ProjectQuotas({ tenant }: TenantScopedProps) {
 function MemberQuotas({ tenant }: TenantScopedProps) {
   const { t } = useTranslation(["config", "common"]);
   const [cursor, setCursor] = useState<string | undefined>();
+  const [subPage, setSubPage] = useState(0);
   const [qText, setQText] = useState("");
   const q = useDebouncedValue(qText.trim(), 250) || undefined;
   const tenantQuota = useQuery(tenantQuotaQuery(tenant));
-  const members = useQuery(membersPageQuery(tenant, cursor, q));
-  const pagination = useCursorPage(
+  const members = useQuery(membersPageQuery(tenant, cursor, q, QUOTA_PAGE_SIZE));
+  const serverPagination = useCursorPage(
     cursor,
-    setCursor,
+    (next) => {
+      setCursor(next);
+      setSubPage(0);
+    },
     members.data?.next_page_token,
     members.isPlaceholderData,
     { list: "member_quotas", tenant, q: q ?? "" },
   );
   const active = (members.data?.items ?? []).filter((m) => m.status === "active");
-  const quotas = useQueries({ queries: active.map((m) => memberQuotaQuery(tenant, m.user_id)) });
+  const maxSubPage = Math.max(0, Math.ceil(active.length / QUOTA_PAGE_SIZE) - 1);
+  const safeSubPage = Math.min(subPage, maxSubPage);
+  const pageItems = active.slice(
+    safeSubPage * QUOTA_PAGE_SIZE,
+    (safeSubPage + 1) * QUOTA_PAGE_SIZE,
+  );
+  const quotas = useQueries({ queries: pageItems.map((m) => memberQuotaQuery(tenant, m.user_id)) });
   const [editing, setEditing] = useState<(Row & { override?: QuotaLimits }) | null>(null);
-  const rows = active.map((m, i) => ({
+  const rows = pageItems.map((m, i) => ({
     id: m.user_id,
     name: m.name || m.email,
     email: m.email,
@@ -304,6 +337,20 @@ function MemberQuotas({ tenant }: TenantScopedProps) {
     usage: quotas[i]?.data?.usage,
     override: quotas[i]?.data?.override,
   }));
+  const hasLocalPrev = safeSubPage > 0;
+  const hasLocalNext = (safeSubPage + 1) * QUOTA_PAGE_SIZE < active.length;
+  const pagination = {
+    hasPrev: hasLocalPrev || serverPagination.hasPrev,
+    hasNext: hasLocalNext || serverPagination.hasNext,
+    onPrev: () => {
+      if (hasLocalPrev) setSubPage(safeSubPage - 1);
+      else serverPagination.onPrev();
+    },
+    onNext: () => {
+      if (hasLocalNext) setSubPage(safeSubPage + 1);
+      else serverPagination.onNext();
+    },
+  };
   const columns: ColumnDef<Row>[] = [
     {
       id: "name",
@@ -324,6 +371,7 @@ function MemberQuotas({ tenant }: TenantScopedProps) {
   const reset = () => {
     setQText("");
     setCursor(undefined);
+    setSubPage(0);
   };
   return (
     <Card>
@@ -349,6 +397,7 @@ function MemberQuotas({ tenant }: TenantScopedProps) {
                   onChange={(e) => {
                     setQText(e.target.value);
                     setCursor(undefined);
+                    setSubPage(0);
                   }}
                 />
                 <InputGroupAddon>
@@ -402,7 +451,7 @@ function MemberQuotas({ tenant }: TenantScopedProps) {
               headers: { "X-OpenGent-Tenant": tenant },
             })
           }
-          invalidate={configKeys.quotas(tenant)}
+          invalidate={configKeys.memberQuota(tenant, editing.id)}
           onClose={() => setEditing(null)}
         />
       ) : null}

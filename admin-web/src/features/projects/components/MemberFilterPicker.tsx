@@ -37,16 +37,17 @@ export function MemberFilterPicker({
   className,
 }: MemberFilterPickerProps) {
   const { t } = useTranslation("common");
+  const [open, setOpen] = useState(false);
   const [search, setSearch] = useState("");
   const q = useDebouncedValue(search.trim());
   const tenantResults = useQuery({
     ...tenantMemberSearchQuery(tenant, q),
-    enabled: Boolean(tenant) && !projectId,
+    enabled: open && Boolean(tenant) && !projectId,
     placeholderData: keepPreviousData,
   });
   const projectResults = useQuery({
     ...projectMemberSearchQuery(tenant, projectId ?? "", q),
-    enabled: Boolean(tenant) && Boolean(projectId),
+    enabled: open && Boolean(tenant) && Boolean(projectId),
     placeholderData: keepPreviousData,
   });
   const results = projectId ? projectResults : tenantResults;
@@ -78,6 +79,7 @@ export function MemberFilterPicker({
         truncated={Boolean(results.data?.next_page_token)}
         emptyText={t("search.noMembers")}
         disabled={disabled}
+        onOpenChange={setOpen}
       />
     </div>
   );

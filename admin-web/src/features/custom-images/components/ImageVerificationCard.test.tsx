@@ -72,6 +72,7 @@ describe("ImageVerificationCard", () => {
     expect(listClasses).toHaveBeenCalledWith({
       query: { project_id: "prj_1" },
       headers: { "X-OpenGent-Tenant": "acme" },
+      signal: expect.any(AbortSignal),
     });
 
     await user.click(classSelect);

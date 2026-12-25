@@ -1,4 +1,4 @@
-import { useQuery } from "@tanstack/react-query";
+import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { Link, useNavigate } from "@tanstack/react-router";
 import type { ColumnDef } from "@tanstack/react-table";
 import {
@@ -147,6 +147,7 @@ function ProvidersTable({
   onClearExternalRequest: () => void;
 }) {
   const { t } = useTranslation(["modelGateway", "common", "config"]);
+  const queryClient = useQueryClient();
   const navigate = useNavigate();
   const setCursor = (c: string | undefined) =>
     void navigate({ to: ".", search: (prev) => ({ ...prev, cursor: c }), replace: true });
@@ -180,7 +181,13 @@ function ProvidersTable({
         path: { provider: provider.id },
         body: { status: active ? "active" : "disabled" },
       }),
-    invalidate: [modelGatewayKeys.providers(tenant), modelGatewayKeys.all(tenant)],
+    invalidate: [modelGatewayKeys.providers(tenant)],
+    onSuccess: (_, { provider }) => {
+      void queryClient.invalidateQueries({
+        queryKey: modelGatewayKeys.provider(tenant, provider.id),
+        exact: true,
+      });
+    },
     success: t("modelGateway:providers.updated"),
     error: (err) => gatewayErrorMessage(err, "providerSave"),
   });

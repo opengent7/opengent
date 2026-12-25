@@ -7,7 +7,7 @@ import { useTranslation } from "react-i18next";
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "~/components/ui/card";
 import { useCan } from "~/features/access/useCan";
 import { instanceClassesQuery, providersQuery } from "~/features/config/api";
-import { allRouteGroupsQuery, gatewayProvidersPageQuery } from "~/features/model-gateway/api";
+import { gatewayProvidersPageQuery, routeGroupsProbeQuery } from "~/features/model-gateway/api";
 import { tenantProjectsQuery, tenantQuery } from "~/features/tenants/api";
 
 type Target = components["schemas"]["Target"];
@@ -16,6 +16,7 @@ type TenantSetupChecklistProps = {
   tenant: string;
   targets: readonly Target[] | undefined;
   instanceCount?: number;
+  instanceCountPending?: boolean;
 };
 
 type SetupRoute =
@@ -41,37 +42,45 @@ export function TenantSetupChecklist({
   tenant,
   targets,
   instanceCount,
+  instanceCountPending = false,
 }: TenantSetupChecklistProps) {
   const { t } = useTranslation("dashboard");
   const canConfig = useCan("config.view");
   const canGateway = useCan("model_gateway.manage");
   const canUsers = useCan("users.view");
-  const tenantDetail = useQuery({ ...tenantQuery(tenant), enabled: canConfig });
-  const classes = useQuery({ ...instanceClassesQuery(tenant), enabled: canConfig });
-  const projects = useQuery({ ...tenantProjectsQuery(tenant), enabled: canConfig });
-  const providers = useQuery({ ...providersQuery(tenant), enabled: canConfig });
-  const gatewayProviders = useQuery({
-    ...gatewayProvidersPageQuery(tenant),
-    enabled: canConfig && canGateway,
-  });
-  const routeGroups = useQuery({
-    ...allRouteGroupsQuery(tenant),
-    enabled: canConfig && canGateway,
-  });
-
+  const shouldCheck =
+    canConfig &&
+    Boolean(targets) &&
+    !instanceCountPending &&
+    !(instanceCount !== undefined && instanceCount > 0);
+  const tenantDetail = useQuery({ ...tenantQuery(tenant), enabled: shouldCheck });
   const useGateway = tenantDetail.data?.security_policy.instance_model_gateway ?? true;
   const preferGateway = useGateway && canGateway;
+  const classes = useQuery({ ...instanceClassesQuery(tenant), enabled: shouldCheck });
+  const projects = useQuery({ ...tenantProjectsQuery(tenant), enabled: shouldCheck });
+  const providers = useQuery({
+    ...providersQuery(tenant),
+    enabled: shouldCheck && tenantDetail.data !== undefined && !preferGateway,
+  });
+  const gatewayProviders = useQuery({
+    ...gatewayProvidersPageQuery(tenant),
+    enabled: shouldCheck && canGateway,
+  });
+  const routeGroups = useQuery({
+    ...routeGroupsProbeQuery(tenant),
+    enabled: shouldCheck && canGateway,
+  });
 
   if (
-    !canConfig ||
+    !shouldCheck ||
     !targets ||
+    !tenantDetail.data ||
     !classes.data ||
     !projects.data ||
-    !providers.data ||
     tenantDetail.isError ||
     classes.isError ||
     projects.isError ||
-    providers.isError ||
+    (!preferGateway && (!providers.data || providers.isError)) ||
     (preferGateway &&
       (routeGroups.isPending ||
         gatewayProviders.isPending ||
@@ -95,10 +104,12 @@ export function TenantSetupChecklist({
     (p) => p.status === "active" && p.member_count > 0,
   );
   const hasGatewayProvider = (gatewayProviders.data?.items ?? []).length > 0;
-  const hasPublishedRouteGroup = (routeGroups.data ?? []).some((g) => g.status === "published");
+  const hasPublishedRouteGroup = (routeGroups.data?.items ?? []).some(
+    (g) => g.status === "published",
+  );
   const hasModel = preferGateway
     ? hasPublishedRouteGroup
-    : providers.data.items.length > 0 || hasPublishedRouteGroup;
+    : (providers.data?.items.length ?? 0) > 0 || hasPublishedRouteGroup;
   const needsRouteGroupOnly = preferGateway && hasGatewayProvider && !hasPublishedRouteGroup;
 
   const items: CheckItem[] = [

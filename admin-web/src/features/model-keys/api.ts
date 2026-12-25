@@ -30,10 +30,11 @@ export const modelKeyKeys = {
 export const myModelKeysQuery = (user: string, tenant: string, cursor?: string) =>
   queryOptions({
     queryKey: modelKeyKeys.mine(user, tenant, cursor),
-    queryFn: () =>
+    queryFn: ({ signal }) =>
       api.modelVirtualKeys.listMyModelKeys({
         query: { page_size: PAGE_SIZE, page_token: cursor },
         headers: { "X-OpenGent-Tenant": tenant },
+        signal,
       }),
     gcTime: LIST_QUERY_GC_TIME_MS,
     placeholderData: keepPreviousData,
@@ -42,10 +43,11 @@ export const myModelKeysQuery = (user: string, tenant: string, cursor?: string) 
 export const myModelKeyModelsQuery = (tenant: string, projectId: string, user = "") =>
   queryOptions({
     queryKey: modelKeyKeys.mineModels(user, tenant, projectId),
-    queryFn: () =>
+    queryFn: ({ signal }) =>
       api.modelVirtualKeys.listMyModelKeyModels({
         query: { project_id: projectId },
         headers: { "X-OpenGent-Tenant": tenant },
+        signal,
       }),
     staleTime: 30_000,
   });
@@ -53,11 +55,12 @@ export const myModelKeyModelsQuery = (tenant: string, projectId: string, user = 
 export const myProjectInstancesQuery = (tenant: string, projectId: string, user = "") =>
   queryOptions({
     queryKey: modelKeyKeys.mineInstances(user, tenant, projectId),
-    queryFn: async () => ({
+    queryFn: async ({ signal }) => ({
       items: await collect((page_token) =>
         api.instances.list({
           query: { scope: "mine", project_id: projectId, page_size: 200, page_token },
           headers: { "X-OpenGent-Tenant": tenant },
+          signal,
         }),
       ),
     }),
@@ -72,7 +75,7 @@ export const tenantModelKeysQuery = (
 ) =>
   queryOptions({
     queryKey: modelKeyKeys.tenant(tenant, projectId, cursor, userId),
-    queryFn: () =>
+    queryFn: ({ signal }) =>
       api.modelVirtualKeys.list({
         query: {
           page_size: PAGE_SIZE,
@@ -81,6 +84,7 @@ export const tenantModelKeysQuery = (
           user_id: userId,
         },
         headers: { "X-OpenGent-Tenant": tenant },
+        signal,
       }),
     gcTime: LIST_QUERY_GC_TIME_MS,
     placeholderData: keepPreviousData,

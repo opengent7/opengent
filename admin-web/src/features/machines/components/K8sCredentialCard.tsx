@@ -26,10 +26,11 @@ export function K8sCredentialCard({ tenant, targetId }: K8sCredentialCardProps) 
   const key = [...machineKeys.target(tenant, targetId), "k8s-credential"] as const;
   const query = useQuery({
     queryKey: key,
-    queryFn: () =>
+    queryFn: ({ signal }) =>
       api.targets.getK8sCredential({
         path: { target: targetId },
         headers: tenantHeaders(tenant),
+        signal,
       }),
     retry: (n, err) => !isApiError(err, "NOT_FOUND") && n < 2,
   });

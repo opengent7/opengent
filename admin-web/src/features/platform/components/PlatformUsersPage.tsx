@@ -48,7 +48,7 @@ export function PlatformUsersPage({ search }: PlatformUsersPageProps) {
     search.role === "super_admin" ? true : search.role === "user" ? false : undefined;
   const query = useQuery({
     queryKey: platformKeys.users(search),
-    queryFn: () =>
+    queryFn: ({ signal }) =>
       api.platform.listUsers({
         query: {
           q: search.q,
@@ -57,6 +57,7 @@ export function PlatformUsersPage({ search }: PlatformUsersPageProps) {
           page_size: 50,
           page_token: search.cursor,
         },
+        signal,
       }),
     gcTime: LIST_QUERY_GC_TIME_MS,
     placeholderData: keepPreviousData,

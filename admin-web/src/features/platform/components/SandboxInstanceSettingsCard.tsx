@@ -25,7 +25,7 @@ const sandboxInstanceSettingsKey = () =>
 const sandboxInstanceSettingsQuery = () =>
   queryOptions({
     queryKey: sandboxInstanceSettingsKey(),
-    queryFn: () => api.platform.getSandboxInstanceSettings(),
+    queryFn: ({ signal }) => api.platform.getSandboxInstanceSettings({ signal }),
   });
 
 export function warningMinutesValid(v: string): boolean {

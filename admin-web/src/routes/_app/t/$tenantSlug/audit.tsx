@@ -2,8 +2,11 @@ import { createFileRoute, stripSearchParams, useNavigate } from "@tanstack/react
 import { z } from "zod";
 
 import { requireCan } from "~/features/access/guard";
+import { can } from "~/features/access/permissions";
+import { auditQuery, mcpProxyAuditQuery } from "~/features/audit/api";
 import { AuditPage } from "~/features/audit/components/AuditPage";
 import { RANGES } from "~/features/audit/range";
+import { serviceAccountsQuery } from "~/features/service-accounts/api";
 
 export const Route = createFileRoute("/_app/t/$tenantSlug/audit")({
   validateSearch: z.object({
@@ -23,6 +26,26 @@ export const Route = createFileRoute("/_app/t/$tenantSlug/audit")({
   }),
   search: { middlewares: [stripSearchParams({ range: "7d" as const })] },
   beforeLoad: requireCan("audit.view"),
+  loaderDeps: ({ search }) => ({ search }),
+  loader: ({ context, params, deps }) => {
+    const { queryClient, access } = context;
+    const { tenantSlug } = params;
+    const { search } = deps;
+    if (search.tab === "mcp_proxy") {
+      void queryClient.prefetchQuery(
+        mcpProxyAuditQuery(tenantSlug, {
+          status: search.mcp_status,
+          mcpServerId: search.mcp_server_id,
+          pageToken: search.mcp_cursor,
+        }),
+      );
+    } else {
+      void queryClient.prefetchQuery(auditQuery(tenantSlug, search));
+      if (can(access, "service_accounts.view")) {
+        void queryClient.prefetchQuery(serviceAccountsQuery(tenantSlug));
+      }
+    }
+  },
   component: AuditRoute,
 });
 

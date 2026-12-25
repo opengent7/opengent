@@ -3,6 +3,8 @@ import { z } from "zod";
 
 import { can } from "~/features/access/permissions";
 import { instanceSearch } from "~/features/instances/search";
+import { allRouteGroupsQuery } from "~/features/model-gateway/api";
+import { projectMembersQuery, projectQuery } from "~/features/projects/api";
 import { ProjectDetailPage } from "~/features/projects/components/ProjectDetailPage";
 import { normalizeProjectTab, PROJECT_TABS } from "~/features/projects/search";
 import { useShellStore } from "~/features/shell/store";
@@ -20,6 +22,15 @@ export const Route = createFileRoute("/_app/t/$tenantSlug/projects/$projectId")(
         ? "/t/$tenantSlug/projects"
         : "/t/$tenantSlug";
       throw redirect({ to: target, params: { tenantSlug: params.tenantSlug } });
+    }
+  },
+  loader: ({ context, params }) => {
+    const { queryClient, access } = context;
+    const { tenantSlug, projectId } = params;
+    void queryClient.prefetchQuery(projectQuery(tenantSlug, projectId));
+    void queryClient.prefetchQuery(projectMembersQuery(tenantSlug, projectId));
+    if (can(access, "model_gateway.manage")) {
+      void queryClient.prefetchQuery(allRouteGroupsQuery(tenantSlug));
     }
   },
   component: ProjectRoute,

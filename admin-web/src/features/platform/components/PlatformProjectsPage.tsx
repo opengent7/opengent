@@ -45,7 +45,7 @@ export function PlatformProjectsPage({ search }: PlatformProjectsPageProps) {
   const qFilter = useSyncedDebouncedFilter(search.q, (q) => setSearch({ q }));
   const query = useQuery({
     queryKey: platformKeys.projects(search),
-    queryFn: () =>
+    queryFn: ({ signal }) =>
       api.platform.listProjects({
         query: {
           q: search.q,
@@ -54,6 +54,7 @@ export function PlatformProjectsPage({ search }: PlatformProjectsPageProps) {
           page_size: 50,
           page_token: search.cursor,
         },
+        signal,
       }),
     gcTime: LIST_QUERY_GC_TIME_MS,
     placeholderData: keepPreviousData,

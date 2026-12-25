@@ -12,25 +12,25 @@ export const meKeys = {
 export const meQuery = () =>
   queryOptions({
     queryKey: meKeys.me(),
-    queryFn: () => api.me.get(),
+    queryFn: ({ signal }) => api.me.get({ signal }),
     staleTime: 60_000,
   });
 
 export const mySessionsQuery = () =>
   queryOptions({
     queryKey: meKeys.sessions(),
-    queryFn: () => api.me.listMySessions(),
+    queryFn: ({ signal }) => api.me.listMySessions({ signal }),
   });
 
 export const publicBrandingQuery = () =>
   queryOptions({
     queryKey: ["public", "branding"] as const,
-    queryFn: () => api.branding.getPublic(),
+    queryFn: ({ signal }) => api.branding.getPublic({ signal }),
     staleTime: 5 * 60_000,
   });
 
 export const signupOptionsQuery = () =>
   queryOptions({
     queryKey: ["public", "signup-options"] as const,
-    queryFn: () => api.auth.getSignupOptions(),
+    queryFn: ({ signal }) => api.auth.getSignupOptions({ signal }),
   });
