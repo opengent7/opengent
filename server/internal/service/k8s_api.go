@@ -27,11 +27,16 @@ type K8sAPIRunner struct {
 	scheduleTimeout time.Duration
 	interval        time.Duration
 	recheck         time.Duration
+	driftReconcile  time.Duration
+	deployTimeout   time.Duration
 	logger          *slog.Logger
+	now             func() time.Time
 	reconcile       func(ctx context.Context, p *k8s.Parsed, logger *slog.Logger) error
+	deployFn        func(ctx context.Context, row sqlc.ListK8sAPITargetsRow, p *k8s.Parsed) (bool, error)
 
-	mu      sync.Mutex
-	running map[string]*apiCluster
+	mu       sync.Mutex
+	running  map[string]*apiCluster
+	deployed map[string]k8sDeployedState
 }
 
 type K8sComponentImages struct {
@@ -45,21 +50,89 @@ type apiCluster struct {
 	done        chan struct{}
 }
 
-const registrationRetry = 30 * time.Minute
+type k8sDeployedState struct {
+	credentialFingerprint string
+	specHash              string
+	tunnelRegistered      bool
+	deployedAt            time.Time
+}
+
+const (
+	registrationRetry         = 30 * time.Minute
+	k8sDeployConcurrency      = 8
+	k8sDeployTimeout          = 15 * time.Second
+	k8sDriftReconcileInterval = 10 * time.Minute
+)
 
 func NewK8sAPIRunner(targets *TargetService, images K8sComponentImages, scheduleTimeout time.Duration, logger *slog.Logger) *K8sAPIRunner {
-	return &K8sAPIRunner{
+	r := &K8sAPIRunner{
 		targets:         targets,
 		images:          images,
 		scheduleTimeout: scheduleTimeout,
 		interval:        30 * time.Second,
 		recheck:         2 * time.Minute,
+		driftReconcile:  k8sDriftReconcileInterval,
+		deployTimeout:   k8sDeployTimeout,
 		logger:          logger,
+		now:             time.Now,
 		running:         map[string]*apiCluster{},
+		deployed:        map[string]k8sDeployedState{},
 		reconcile: func(ctx context.Context, p *k8s.Parsed, logger *slog.Logger) error {
 			return k8s.RunPlatformReconciler(ctx, p.Config, "", scheduleTimeout, logger)
 		},
 	}
+	r.deployFn = r.deployCluster
+	return r
+}
+
+func (r *K8sAPIRunner) currentTime() time.Time {
+	if r.now != nil {
+		return r.now()
+	}
+	return time.Now()
+}
+
+func (r *K8sAPIRunner) effectiveDeployTimeout() time.Duration {
+	if r.deployTimeout > 0 {
+		return r.deployTimeout
+	}
+	return k8sDeployTimeout
+}
+
+func (r *K8sAPIRunner) effectiveDriftReconcile() time.Duration {
+	if r.driftReconcile > 0 {
+		return r.driftReconcile
+	}
+	return k8sDriftReconcileInterval
+}
+
+func (r *K8sAPIRunner) componentSpecHash(clusterName string) string {
+	i := r.targets.install
+	h := sha256.New()
+	for _, field := range []string{
+		r.images.Operator,
+		r.images.Egress,
+		i.EnrollAddr,
+		i.HubAddr,
+		i.ServerName,
+		i.CAFingerprint,
+		clusterName,
+		r.scheduleTimeout.String(),
+	} {
+		_, _ = fmt.Fprintf(h, "%d:%s|", len(field), field)
+	}
+	return hex.EncodeToString(h.Sum(nil))
+}
+
+func (r *K8sAPIRunner) needsDeployLocked(targetID, credFP, specHash string, now time.Time) bool {
+	prev, ok := r.deployed[targetID]
+	if !ok {
+		return true
+	}
+	if !prev.tunnelRegistered || prev.credentialFingerprint != credFP || prev.specHash != specHash {
+		return true
+	}
+	return now.Sub(prev.deployedAt) >= r.effectiveDriftReconcile()
 }
 
 func (r *K8sAPIRunner) SetIntervals(sync, recheck time.Duration) {
@@ -95,14 +168,18 @@ func (r *K8sAPIRunner) Sync(ctx context.Context) error {
 	healthy := make([]bool, len(rows))
 	g, gctx := errgroup.WithContext(ctx)
 	g.SetLimit(8)
+	now := r.currentTime()
 	for i, row := range rows {
+		if ctx.Err() != nil {
+			break
+		}
 		p, err := r.targets.openK8sCredential(sqlc.TargetK8sCredential{TargetID: row.ID, TenantID: row.TenantID, CredentialEnc: row.CredentialEnc})
 		if err != nil {
 			r.logger.WarnContext(ctx, "open kubernetes credential", "target_id", row.ID, "error", err)
 			continue
 		}
 		parsed[i], healthy[i] = p, row.Healthy
-		if row.CheckedAt.Valid && time.Since(row.CheckedAt.Time) < r.recheck {
+		if row.CheckedAt.Valid && now.Sub(row.CheckedAt.Time) < r.recheck {
 			continue
 		}
 		g.Go(func() error {
@@ -115,16 +192,36 @@ func (r *K8sAPIRunner) Sync(ctx context.Context) error {
 		})
 	}
 	_ = g.Wait()
-	desired := map[string]bool{}
+
+	type deployTask struct {
+		row      sqlc.ListK8sAPITargetsRow
+		parsed   *k8s.Parsed
+		credFP   string
+		specHash string
+	}
+	desired := make(map[string]bool, len(rows))
+	var toDeploy []deployTask
+	deployNow := r.currentTime()
 	for i, row := range rows {
 		if parsed[i] == nil || !healthy[i] {
 			continue
 		}
 		desired[row.ID] = true
 		sum := sha256.Sum256(row.CredentialEnc)
-		r.ensureReconciling(row.ID, hex.EncodeToString(sum[:8]), parsed[i])
-		if err := r.deploy(ctx, row, parsed[i]); err != nil {
-			r.logger.WarnContext(ctx, "deploy in-cluster components", "target_id", row.ID, "error", err)
+		reconcileFP := hex.EncodeToString(sum[:8])
+		credFP := hex.EncodeToString(sum[:])
+		specHash := r.componentSpecHash(row.Name)
+		r.ensureReconciling(row.ID, reconcileFP, parsed[i])
+		r.mu.Lock()
+		need := r.needsDeployLocked(row.ID, credFP, specHash, deployNow)
+		r.mu.Unlock()
+		if need {
+			toDeploy = append(toDeploy, deployTask{
+				row:      row,
+				parsed:   parsed[i],
+				credFP:   credFP,
+				specHash: specHash,
+			})
 		}
 	}
 	r.mu.Lock()
@@ -134,7 +231,48 @@ func (r *K8sAPIRunner) Sync(ctx context.Context) error {
 			delete(r.running, id)
 		}
 	}
+	for id := range r.deployed {
+		if !desired[id] {
+			delete(r.deployed, id)
+		}
+	}
 	r.mu.Unlock()
+
+	if len(toDeploy) > 0 {
+		deployFn := r.deployFn
+		if deployFn == nil {
+			deployFn = r.deployCluster
+		}
+		var dg errgroup.Group
+		dg.SetLimit(k8sDeployConcurrency)
+		for _, task := range toDeploy {
+			if ctx.Err() != nil {
+				break
+			}
+			dg.Go(func() error {
+				dctx, cancel := context.WithTimeout(ctx, r.effectiveDeployTimeout())
+				defer cancel()
+				registered, err := deployFn(dctx, task.row, task.parsed)
+				if err != nil {
+					r.logger.WarnContext(ctx, "deploy in-cluster components", "target_id", task.row.ID, "error", err)
+					return nil
+				}
+				r.mu.Lock()
+				if r.deployed == nil {
+					r.deployed = map[string]k8sDeployedState{}
+				}
+				r.deployed[task.row.ID] = k8sDeployedState{
+					credentialFingerprint: task.credFP,
+					specHash:              task.specHash,
+					tunnelRegistered:      registered,
+					deployedAt:            r.currentTime(),
+				}
+				r.mu.Unlock()
+				return nil
+			})
+		}
+		_ = dg.Wait()
+	}
 	return nil
 }
 
@@ -172,6 +310,7 @@ func (r *K8sAPIRunner) stopAll() {
 	r.mu.Lock()
 	running := r.running
 	r.running = map[string]*apiCluster{}
+	r.deployed = map[string]k8sDeployedState{}
 	r.mu.Unlock()
 	for _, c := range running {
 		c.cancel()
@@ -179,14 +318,14 @@ func (r *K8sAPIRunner) stopAll() {
 	}
 }
 
-func (r *K8sAPIRunner) deploy(ctx context.Context, row sqlc.ListK8sAPITargetsRow, p *k8s.Parsed) error {
+func (r *K8sAPIRunner) deployCluster(ctx context.Context, row sqlc.ListK8sAPITargetsRow, p *k8s.Parsed) (bool, error) {
 	scheme, err := k8s.ClientScheme()
 	if err != nil {
-		return fmt.Errorf("register kubernetes api types: %w", err)
+		return false, fmt.Errorf("register kubernetes api types: %w", err)
 	}
 	c, err := client.New(p.Config, client.Options{Scheme: scheme})
 	if err != nil {
-		return fmt.Errorf("create kubernetes client: %w", err)
+		return false, fmt.Errorf("create kubernetes client: %w", err)
 	}
 	i := r.targets.install
 	spec := k8s.ComponentSpec{
@@ -195,21 +334,24 @@ func (r *K8sAPIRunner) deploy(ctx context.Context, row sqlc.ListK8sAPITargetsRow
 	}
 	registered, err := k8s.TunnelRegistered(ctx, c)
 	if err != nil {
-		return err
+		return false, err
 	}
 	if !registered {
 		since, pending, err := k8s.RegistrationIssuedAt(ctx, c)
 		if err != nil {
-			return err
+			return false, err
 		}
-		if !pending || time.Since(since) > registrationRetry {
+		if !pending || r.currentTime().Sub(since) > registrationRetry {
 			if spec.RegistrationToken, err = r.targets.issueSystemRegistrationToken(ctx, row.TenantID, row.ID); err != nil {
-				return err
+				return false, err
 			}
-			spec.IssuedAt = time.Now()
+			spec.IssuedAt = r.currentTime()
 		}
 	}
-	return k8s.DeployComponents(ctx, c, spec)
+	if err := k8s.DeployComponents(ctx, c, spec); err != nil {
+		return false, err
+	}
+	return registered, nil
 }
 
 func (s *TargetService) issueSystemRegistrationToken(ctx context.Context, tenantID, targetID string) (string, error) {

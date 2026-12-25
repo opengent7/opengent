@@ -163,8 +163,10 @@ func loadRouteProvidersAndAccounts(
 	ctx context.Context, q *sqlc.Queries, tenantID string, members []domain.RouteMember,
 ) ([]string, map[string]sqlc.ListModelRouteProvidersRow, map[string][]sqlc.ListModelRouteAccountsForHealthRow, error) {
 	var pids []string
+	seen := make(map[string]struct{}, len(members))
 	for _, m := range members {
-		if !slices.Contains(pids, m.ProviderID) {
+		if _, ok := seen[m.ProviderID]; !ok {
+			seen[m.ProviderID] = struct{}{}
 			pids = append(pids, m.ProviderID)
 		}
 	}
@@ -278,7 +280,8 @@ func (s *ModelRouteGroupService) GetHealth(ctx context.Context, id string) (*Rou
 		}, nil
 	}
 
-	return s.buildPublishedGroupHealthView(ctx, sc.TenantID, group, rev, strategy, members, providerByID, acctsByProvider, entries, plugins, now), nil
+	catalog := newCatalogIndex(entries)
+	return s.buildPublishedGroupHealthView(ctx, sc.TenantID, group, rev, strategy, members, providerByID, acctsByProvider, catalog, plugins, now), nil
 }
 
 func (s *ModelRouteGroupService) ListGlobalHealth(ctx context.Context) (*GlobalRouteHealthView, error) {
@@ -367,6 +370,7 @@ func (s *ModelRouteGroupService) ListGlobalHealth(ctx context.Context) (*GlobalR
 		return out, nil
 	}
 
+	catalog := newCatalogIndex(entries)
 	sem := make(chan struct{}, globalHealthConcurrencyLimit)
 	var wg sync.WaitGroup
 	for idx, gd := range items {
@@ -375,7 +379,7 @@ func (s *ModelRouteGroupService) ListGlobalHealth(ctx context.Context) (*GlobalR
 		go func(i int, d groupData) {
 			defer wg.Done()
 			defer func() { <-sem }()
-			hv := s.buildPublishedGroupHealthView(ctx, sc.TenantID, d.group, d.rev, d.strategy, d.members, providerByID, acctsByProvider, entries, plugins, now)
+			hv := s.buildPublishedGroupHealthView(ctx, sc.TenantID, d.group, d.rev, d.strategy, d.members, providerByID, acctsByProvider, catalog, plugins, now)
 			out.Items[i] = GlobalRouteHealthItem{
 				RouteGroupID: d.group.ID,
 				Name:         d.group.Name,
@@ -412,7 +416,7 @@ func (s *ModelRouteGroupService) buildPublishedGroupHealthView(
 	members []domain.RouteMember,
 	providerByID map[string]sqlc.ListModelRouteProvidersRow,
 	acctsByProvider map[string][]sqlc.ListModelRouteAccountsForHealthRow,
-	entries []sqlc.ListModelRouteCatalogEntriesRow,
+	catalog catalogIndex,
 	plugins map[string]string,
 	now time.Time,
 ) *RouteGroupHealthView {
@@ -461,7 +465,7 @@ func (s *ModelRouteGroupService) buildPublishedGroupHealthView(
 		case gatewayPluginReason(plugins, pr.PluginKey) != "":
 			mv.DisabledReason = "plugin_disabled"
 		default:
-			if _, served := catalogServes(entries, m); !served {
+			if _, served := catalog.serves(m); !served {
 				mv.DisabledReason = "catalog_disabled"
 			}
 		}

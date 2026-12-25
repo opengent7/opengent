@@ -9,6 +9,7 @@ import (
 
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgtype"
+	"golang.org/x/sync/errgroup"
 
 	"github.com/opengent7/opengent/server/internal/audit"
 	"github.com/opengent7/opengent/server/internal/domain"
@@ -19,16 +20,27 @@ import (
 
 const SnapshotScheduled = "scheduled"
 
-const scheduledSnapshotBatch = 200
+const (
+	scheduledSnapshotBatch = 200
+	snapshotCheckTimeout   = 30 * time.Second
+)
 
 type SnapshotScheduleService struct {
-	store     Store
-	queue     *lifecycle.Queue
-	snapshots *SnapshotService
-	activity  ActivityReader
-	drainer   IdleDrainer
-	audit     *audit.Recorder
-	logger    *slog.Logger
+	store        Store
+	queue        *lifecycle.Queue
+	snapshots    *SnapshotService
+	activity     ActivityReader
+	drainer      IdleDrainer
+	audit        *audit.Recorder
+	logger       *slog.Logger
+	checkTimeout time.Duration
+}
+
+func (s *SnapshotScheduleService) effectiveCheckTimeout() time.Duration {
+	if s.checkTimeout > 0 {
+		return s.checkTimeout
+	}
+	return snapshotCheckTimeout
 }
 
 func NewSnapshotScheduleService(s Store, q *lifecycle.Queue, snapshots *SnapshotService, rec *audit.Recorder, logger *slog.Logger) *SnapshotScheduleService {
@@ -43,6 +55,7 @@ func (s *SnapshotScheduleService) SweepSnapshots(ctx context.Context, now time.T
 	if s.snapshots == nil {
 		return nil
 	}
+	cache := newSweepLifecycleCache(s.store)
 	arg := sqlc.ListScheduledSnapshotCandidatesParams{
 		CreatedBefore: ts(now.Add(-domain.MinSnapshotIntervalHours * time.Hour)), MaxRows: scheduledSnapshotBatch,
 	}
@@ -56,13 +69,27 @@ func (s *SnapshotScheduleService) SweepSnapshots(ctx context.Context, now time.T
 		if err != nil {
 			return fmt.Errorf("list scheduled snapshot candidates: %w", err)
 		}
+		var g errgroup.Group
+		g.SetLimit(sweeperConcurrency)
 		for _, inst := range candidates {
-			if err := ctx.Err(); err != nil {
-				return err
+			if ctx.Err() != nil {
+				break
 			}
-			if err := s.check(ctx, inst, now); err != nil {
-				s.logger.WarnContext(ctx, "scheduled snapshot check failed", "instance_id", inst.ID, "tenant_id", inst.TenantID, "error", err)
+			if domain.IsEphemeral(inst.DataClass) {
+				continue
 			}
+			g.Go(func() error {
+				ictx, cancel := context.WithTimeout(ctx, s.effectiveCheckTimeout())
+				defer cancel()
+				if err := s.checkWithCache(ictx, inst, now, cache); err != nil {
+					s.logger.WarnContext(ctx, "scheduled snapshot check failed", "instance_id", inst.ID, "tenant_id", inst.TenantID, "error", err)
+				}
+				return nil
+			})
+		}
+		_ = g.Wait()
+		if err := ctx.Err(); err != nil {
+			return err
 		}
 		if len(candidates) < scheduledSnapshotBatch {
 			return nil
@@ -72,6 +99,22 @@ func (s *SnapshotScheduleService) SweepSnapshots(ctx context.Context, now time.T
 }
 
 func (s *SnapshotScheduleService) check(ctx context.Context, inst sqlc.AgentInstance, now time.Time) error {
+	return s.checkWithCache(ctx, inst, now, nil)
+}
+
+func (s *SnapshotScheduleService) checkWithCache(ctx context.Context, inst sqlc.AgentInstance, now time.Time, cache *sweepLifecycleCache) error {
+	if cache != nil {
+		if domain.IsEphemeral(inst.DataClass) {
+			return nil
+		}
+		cachedPolicy, err := cache.forInstance(ctx, inst)
+		if err != nil {
+			return err
+		}
+		if cachedPolicy.SnapshotIntervalHours <= 0 {
+			return nil
+		}
+	}
 	scope := store.Scope{TenantID: inst.TenantID}
 	var (
 		excess    []sqlc.Snapshot
@@ -89,7 +132,12 @@ func (s *SnapshotScheduleService) check(ctx context.Context, inst sqlc.AgentInst
 		if err != nil {
 			return err
 		}
-		policy, err := instanceLifecycle(ctx, q, cur)
+		var policy domain.Lifecycle
+		if cache != nil {
+			policy, err = cache.forInstance(ctx, cur)
+		} else {
+			policy, err = instanceLifecycle(ctx, q, cur)
+		}
 		if err != nil {
 			return err
 		}

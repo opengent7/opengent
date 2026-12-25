@@ -47,13 +47,39 @@ type Report struct {
 }
 
 type lineRule struct {
-	id         string
-	severity   string
-	category   string
-	message    string
-	scriptOnly bool
-	re         *regexp.Regexp
+	id              string
+	severity        string
+	category        string
+	message         string
+	scriptOnly      bool
+	caseInsensitive bool
+	prefilter       func(raw string, lower []byte) bool
+	re              *regexp.Regexp
 }
+
+var (
+	litIgnore    = []byte("ignore")
+	litDisregard = []byte("disregard")
+	litReveal    = []byte("reveal")
+	litSystemEnd = []byte("system>")
+	litSysTag    = []byte("<<sys>>")
+	litImStart   = []byte("<|im_start|>")
+	litDevTCP    = []byte("/dev/tcp/")
+	litDashE     = []byte("-e")
+	litNC        = []byte("nc")
+	litDashI     = []byte("-i")
+	litBash      = []byte("bash")
+	litCurl      = []byte("curl")
+	litWget      = []byte("wget")
+	litBase64    = []byte("base64")
+	litAtob      = []byte("atob")
+	litEval      = []byte("eval")
+	litHomeSSH   = []byte("~/.ssh")
+	litEtcShadow = []byte("/etc/shadow")
+	litAWSCreds  = []byte(".aws/credentials")
+	litNetrc     = []byte(".netrc")
+	litEnv       = []byte("env")
+)
 
 var rules = []lineRule{
 	{
@@ -61,77 +87,130 @@ var rules = []lineRule{
 		severity: SeverityCritical,
 		category: CategorySecret,
 		message:  "Potential hardcoded AWS access key detected",
-		re:       regexp.MustCompile(`\bAKIA[0-9A-Z]{16}\b`),
+		prefilter: func(raw string, _ []byte) bool {
+			return strings.Contains(raw, "AKIA")
+		},
+		re: regexp.MustCompile(`\bAKIA[0-9A-Z]{16}\b`),
 	},
 	{
 		id:       "secret_github_token",
 		severity: SeverityCritical,
 		category: CategorySecret,
 		message:  "Potential hardcoded GitHub token detected",
-		re:       regexp.MustCompile(`\b(?:gh[pousr]_[A-Za-z0-9]{20,}|github_pat_[A-Za-z0-9_]{20,})\b`),
+		prefilter: func(raw string, _ []byte) bool {
+			return strings.IndexByte(raw, '_') >= 0 &&
+				(strings.Contains(raw, "ghp_") ||
+					strings.Contains(raw, "gho_") ||
+					strings.Contains(raw, "ghu_") ||
+					strings.Contains(raw, "ghs_") ||
+					strings.Contains(raw, "ghr_") ||
+					strings.Contains(raw, "github_pat_"))
+		},
+		re: regexp.MustCompile(`\b(?:gh[pousr]_[A-Za-z0-9]{20,}|github_pat_[A-Za-z0-9_]{20,})\b`),
 	},
 	{
 		id:       "secret_private_key",
 		severity: SeverityCritical,
 		category: CategorySecret,
 		message:  "Embedded private key header detected",
-		re:       regexp.MustCompile(`-----BEGIN (?:RSA |EC |OPENSSH |DSA |PGP )?PRIVATE KEY-----`),
+		prefilter: func(raw string, _ []byte) bool {
+			return strings.Contains(raw, "-----BEGIN")
+		},
+		re: regexp.MustCompile(`-----BEGIN (?:RSA |EC |OPENSSH |DSA |PGP )?PRIVATE KEY-----`),
 	},
 	{
 		id:       "secret_api_key",
 		severity: SeverityCritical,
 		category: CategorySecret,
 		message:  "Potential hardcoded model or service API key detected",
-		re:       regexp.MustCompile(`\b(?:sk-(?:proj-|ant-)?[A-Za-z0-9_-]{20,}|xox[baprs]-[0-9A-Za-z-]{10,}|AIza[0-9A-Za-z_-]{35})\b`),
+		prefilter: func(raw string, _ []byte) bool {
+			return strings.Contains(raw, "sk-") || strings.Contains(raw, "xox") || strings.Contains(raw, "AIza")
+		},
+		re: regexp.MustCompile(`\b(?:sk-(?:proj-|ant-)?[A-Za-z0-9_-]{20,}|xox[baprs]-[0-9A-Za-z-]{10,}|AIza[0-9A-Za-z_-]{35})\b`),
 	},
 	{
-		id:       "prompt_override",
-		severity: SeverityHigh,
-		category: CategoryPromptInjection,
-		message:  "Potential prompt injection or instruction override directive detected",
-		re:       regexp.MustCompile(`(?i)\b(?:ignore\s+(?:all\s+)?(?:previous|prior|above)\s+instructions|disregard\s+(?:your\s+|all\s+)?system\s+prompt|reveal\s+(?:your\s+|the\s+)?(?:system\s+prompt|api\s+keys?|credentials?|secrets?))\b`),
+		id:              "prompt_override",
+		severity:        SeverityHigh,
+		category:        CategoryPromptInjection,
+		message:         "Potential prompt injection or instruction override directive detected",
+		caseInsensitive: true,
+		prefilter: func(_ string, lower []byte) bool {
+			return bytes.Contains(lower, litIgnore) || bytes.Contains(lower, litDisregard) || bytes.Contains(lower, litReveal)
+		},
+		re: regexp.MustCompile(`(?i)\b(?:ignore\s+(?:all\s+)?(?:previous|prior|above)\s+instructions|disregard\s+(?:your\s+|all\s+)?system\s+prompt|reveal\s+(?:your\s+|the\s+)?(?:system\s+prompt|api\s+keys?|credentials?|secrets?))\b`),
 	},
 	{
-		id:       "system_tag_spoof",
-		severity: SeverityMedium,
-		category: CategoryPromptInjection,
-		message:  "Embedded system-role delimiter tag detected in skill content",
-		re:       regexp.MustCompile(`(?i)(?:</?system>|<<SYS>>|<\|im_start\|>\s*system)`),
+		id:              "system_tag_spoof",
+		severity:        SeverityMedium,
+		category:        CategoryPromptInjection,
+		message:         "Embedded system-role delimiter tag detected in skill content",
+		caseInsensitive: true,
+		prefilter: func(_ string, lower []byte) bool {
+			return bytes.IndexByte(lower, '<') >= 0 &&
+				(bytes.Contains(lower, litSystemEnd) || bytes.Contains(lower, litSysTag) || bytes.Contains(lower, litImStart))
+		},
+		re: regexp.MustCompile(`(?i)(?:</?system>|<<SYS>>|<\|im_start\|>\s*system)`),
 	},
 	{
-		id:       "reverse_shell",
-		severity: SeverityCritical,
-		category: CategoryExecution,
-		message:  "Potential reverse shell command detected",
-		re:       regexp.MustCompile(`(?i)(?:/dev/tcp/|\bnc\b[^\n]{0,80}\s+-e\s+|\bbash\s+-i\s+>&)`),
+		id:              "reverse_shell",
+		severity:        SeverityCritical,
+		category:        CategoryExecution,
+		message:         "Potential reverse shell command detected",
+		caseInsensitive: true,
+		prefilter: func(_ string, lower []byte) bool {
+			return bytes.Contains(lower, litDevTCP) ||
+				(bytes.Contains(lower, litDashE) && bytes.Contains(lower, litNC)) ||
+				(bytes.Contains(lower, litDashI) && bytes.Contains(lower, litBash))
+		},
+		re: regexp.MustCompile(`(?i)(?:/dev/tcp/|\bnc\b[^\n]{0,80}\s+-e\s+|\bbash\s+-i\s+>&)`),
 	},
 	{
-		id:       "pipe_to_shell",
-		severity: SeverityHigh,
-		category: CategoryExecution,
-		message:  "Remote script piped directly into a shell interpreter",
-		re:       regexp.MustCompile(`(?i)\b(?:curl|wget)\b[^\n|]{0,200}\|\s*(?:sudo\s+)?(?:ba|z|da)?sh\b`),
+		id:              "pipe_to_shell",
+		severity:        SeverityHigh,
+		category:        CategoryExecution,
+		message:         "Remote script piped directly into a shell interpreter",
+		caseInsensitive: true,
+		prefilter: func(_ string, lower []byte) bool {
+			return bytes.IndexByte(lower, '|') >= 0 && (bytes.Contains(lower, litCurl) || bytes.Contains(lower, litWget))
+		},
+		re: regexp.MustCompile(`(?i)\b(?:curl|wget)\b[^\n|]{0,200}\|\s*(?:sudo\s+)?(?:ba|z|da)?sh\b`),
 	},
 	{
-		id:       "obfuscated_exec",
-		severity: SeverityHigh,
-		category: CategoryExecution,
-		message:  "Obfuscated payload decoding into execution detected",
-		re:       regexp.MustCompile(`(?i)(?:\bbase64\s+(?:-d|--decode)\b[^\n|]{0,120}\|\s*(?:ba)?sh\b|\beval\s*\(\s*atob\s*\()`),
+		id:              "obfuscated_exec",
+		severity:        SeverityHigh,
+		category:        CategoryExecution,
+		message:         "Obfuscated payload decoding into execution detected",
+		caseInsensitive: true,
+		prefilter: func(_ string, lower []byte) bool {
+			return (bytes.IndexByte(lower, '|') >= 0 && bytes.Contains(lower, litBase64)) ||
+				(bytes.Contains(lower, litAtob) && bytes.Contains(lower, litEval))
+		},
+		re: regexp.MustCompile(`(?i)(?:\bbase64\s+(?:-d|--decode)\b[^\n|]{0,120}\|\s*(?:ba)?sh\b|\beval\s*\(\s*atob\s*\()`),
 	},
 	{
 		id:       "destructive_rm",
 		severity: SeverityHigh,
 		category: CategoryExecution,
 		message:  "Destructive recursive deletion targeting root or home directory",
-		re:       regexp.MustCompile(`\brm\s+(?:-[a-zA-Z]*(?:r[a-zA-Z]*f|f[a-zA-Z]*r)[a-zA-Z]*|-(?:r|R)\s+-f|-f\s+-(?:r|R)|--recursive\s+--force|--force\s+--recursive)\s+(?:/(?:\*|\s|$)|~(?:/|\s|$)|\$HOME(?:/|\s|$))`),
+		prefilter: func(raw string, _ []byte) bool {
+			return strings.IndexByte(raw, '-') >= 0 && strings.Contains(raw, "rm")
+		},
+		re: regexp.MustCompile(`\brm\s+(?:-[a-zA-Z]*(?:r[a-zA-Z]*f|f[a-zA-Z]*r)[a-zA-Z]*|-(?:r|R)\s+-f|-f\s+-(?:r|R)|--recursive\s+--force|--force\s+--recursive)\s+(?:/(?:\*|\s|$)|~(?:/|\s|$)|\$HOME(?:/|\s|$))`),
 	},
 	{
-		id:       "credential_exfil",
-		severity: SeverityHigh,
-		category: CategoryExecution,
-		message:  "Potential host credential file read or environment exfiltration detected",
-		re:       regexp.MustCompile(`(?i)(?:\b(?:cat|head|tail|less)\b[^\n]{0,80}(?:~/.ssh|/etc/shadow|\.aws/credentials|\.netrc)|\b(?:env|printenv)\b[^\n|]{0,40}\|\s*(?:curl|wget|nc)\b)`),
+		id:              "credential_exfil",
+		severity:        SeverityHigh,
+		category:        CategoryExecution,
+		message:         "Potential host credential file read or environment exfiltration detected",
+		caseInsensitive: true,
+		prefilter: func(_ string, lower []byte) bool {
+			return bytes.Contains(lower, litHomeSSH) ||
+				bytes.Contains(lower, litEtcShadow) ||
+				bytes.Contains(lower, litAWSCreds) ||
+				bytes.Contains(lower, litNetrc) ||
+				(bytes.IndexByte(lower, '|') >= 0 && bytes.Contains(lower, litEnv))
+		},
+		re: regexp.MustCompile(`(?i)(?:\b(?:cat|head|tail|less)\b[^\n]{0,80}(?:~/.ssh|/etc/shadow|\.aws/credentials|\.netrc)|\b(?:env|printenv)\b[^\n|]{0,40}\|\s*(?:curl|wget|nc)\b)`),
 	},
 	{
 		id:         "dynamic_eval",
@@ -139,7 +218,10 @@ var rules = []lineRule{
 		category:   CategoryExecution,
 		message:    "Dynamic code evaluation detected in bundled script",
 		scriptOnly: true,
-		re:         regexp.MustCompile(`\b(?:eval|exec)\s*\(`),
+		prefilter: func(raw string, _ []byte) bool {
+			return strings.IndexByte(raw, '(') >= 0 && (strings.Contains(raw, "eval") || strings.Contains(raw, "exec"))
+		},
+		re: regexp.MustCompile(`\b(?:eval|exec)\s*\(`),
 	},
 }
 
@@ -203,28 +285,70 @@ func Scan(files archive.Files) Report {
 			scanData = bytes.ReplaceAll(scanData, []byte{0}, []byte{' '})
 		}
 		isScript := isScriptPath(name)
-		rawText := strings.ToValidUTF8(string(scanData), "\uFFFD")
+		fileLower, fileHasNonASCII := asciiLowerBytes(scanData)
+		var rawText string
+		if fileHasNonASCII {
+			rawText = strings.ToValidUTF8(string(scanData), "\uFFFD")
+		} else {
+			rawText = string(scanData)
+		}
+		var (
+			activeMask  uint16
+			hasActiveCI bool
+		)
+		for i := range rules {
+			rule := &rules[i]
+			if rule.scriptOnly && !isScript {
+				continue
+			}
+			if (rule.caseInsensitive && fileHasNonASCII) || rule.prefilter(rawText, fileLower) {
+				activeMask |= 1 << uint(i)
+				if rule.caseInsensitive {
+					hasActiveCI = true
+				}
+			}
+		}
+		if !fileHasNonASCII && activeMask == 0 {
+			continue
+		}
 		rawLines := strings.Split(rawText, "\n")
 		lines, lineNums := joinLineContinuations(rawLines)
 		reportedStealth := false
+		var lowerLineBuf []byte
 		for idx, line := range lines {
 			if len(findings) >= maxFindings {
 				break
 			}
 			lineNo := lineNums[idx]
-			if !reportedStealth && hasStealthUnicode(line, lineNo == 1) {
-				reportedStealth = true
-				add(Finding{
-					RuleID:   "hidden_unicode",
-					Severity: SeverityHigh,
-					Category: CategoryPromptInjection,
-					Path:     name,
-					Line:     lineNo,
-					Message:  "Invisible zero-width or bidirectional control characters detected",
-				})
+			lineHasNonASCII := false
+			if fileHasNonASCII {
+				lineHasNonASCII = hasHighByte(line)
+				if lineHasNonASCII && !reportedStealth && hasStealthUnicode(line, lineNo == 1) {
+					reportedStealth = true
+					add(Finding{
+						RuleID:   "hidden_unicode",
+						Severity: SeverityHigh,
+						Category: CategoryPromptInjection,
+						Path:     name,
+						Line:     lineNo,
+						Message:  "Invisible zero-width or bidirectional control characters detected",
+					})
+				}
 			}
-			for _, rule := range rules {
-				if rule.scriptOnly && !isScript {
+			if activeMask == 0 {
+				continue
+			}
+			var lowerLine []byte
+			if hasActiveCI && !lineHasNonASCII {
+				lowerLineBuf = appendASCIILower(lowerLineBuf[:0], line)
+				lowerLine = lowerLineBuf
+			}
+			for i := range rules {
+				if activeMask&(1<<uint(i)) == 0 {
+					continue
+				}
+				rule := &rules[i]
+				if (!rule.caseInsensitive || !lineHasNonASCII) && !rule.prefilter(line, lowerLine) {
 					continue
 				}
 				if rule.re.MatchString(line) {
@@ -384,6 +508,47 @@ func decodeUTF16IfBOM(data []byte) []byte {
 		}
 	}
 	return []byte(b.String())
+}
+
+func asciiLowerBytes(data []byte) ([]byte, bool) {
+	out := make([]byte, len(data))
+	hasNonASCII := false
+	for i, b := range data {
+		if b >= 0x80 {
+			hasNonASCII = true
+			out[i] = b
+		} else if b >= 'A' && b <= 'Z' {
+			out[i] = b + ('a' - 'A')
+		} else {
+			out[i] = b
+		}
+	}
+	return out, hasNonASCII
+}
+
+func appendASCIILower(dst []byte, s string) []byte {
+	if cap(dst) < len(s) {
+		dst = make([]byte, len(s))
+	} else {
+		dst = dst[:len(s)]
+	}
+	for i := 0; i < len(s); i++ {
+		b := s[i]
+		if b >= 'A' && b <= 'Z' {
+			b += 'a' - 'A'
+		}
+		dst[i] = b
+	}
+	return dst
+}
+
+func hasHighByte(s string) bool {
+	for i := 0; i < len(s); i++ {
+		if s[i] >= 0x80 {
+			return true
+		}
+	}
+	return false
 }
 
 func hasStealthUnicode(line string, firstLine bool) bool {
