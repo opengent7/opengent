@@ -1258,39 +1258,116 @@ func TestParseResponsesAllowedTools(t *testing.T) {
 }
 
 func TestResponsesMixedIdentifiableThenUnidentifiableToolCallsKeepOrder(t *testing.T) {
-	var d responsesDecoder
-	var events []Event
-	emit := func(ev Event) { events = append(events, ev) }
-	for _, chunk := range []string{
-		`{"type":"response.created","response":{"id":"r1","model":"m"}}`,
-		`{"type":"response.output_item.added","output_index":0,"item":{"id":"fc_a","type":"function_call","call_id":"call_a","name":"tool_a"}}`,
-		`{"type":"response.function_call_arguments.done","item_id":"fc_a","output_index":0,"arguments":"{\"a\":1}"}`,
-		`{"type":"response.output_item.added","item":{"type":"function_call","call_id":"call_b","name":"tool_b"}}`,
-		`{"type":"response.function_call_arguments.delta","delta":"{\"b\":2}"}`,
-		`{"type":"response.completed","response":{"id":"r1","status":"completed","output":[]}}`,
-	} {
-		if err := d.decode(chunk, emit); err != nil {
-			t.Fatal(err)
-		}
-	}
 	type call struct{ id, name, args string }
-	var got []call
-	for _, ev := range events {
-		switch ev.Kind {
-		case KToolStart:
-			got = append(got, call{id: ev.ID, name: ev.Name})
-		case KToolArgs:
-			if len(got) == 0 {
-				t.Fatalf("unexpected KToolArgs %q before KToolStart", ev.Text)
+	tests := []struct {
+		name   string
+		chunks []string
+		want   []call
+	}{
+		{
+			name: "identifiable done only then anonymous call",
+			chunks: []string{
+				`{"type":"response.created","response":{"id":"r1","model":"m"}}`,
+				`{"type":"response.output_item.added","output_index":0,"item":{"id":"fc_a","type":"function_call","call_id":"call_a","name":"tool_a"}}`,
+				`{"type":"response.function_call_arguments.done","item_id":"fc_a","output_index":0,"arguments":"{\"a\":1}"}`,
+				`{"type":"response.output_item.added","item":{"type":"function_call","call_id":"call_b","name":"tool_b"}}`,
+				`{"type":"response.function_call_arguments.delta","delta":"{\"b\":2}"}`,
+				`{"type":"response.completed","response":{"id":"r1","status":"completed","output":[]}}`,
+			},
+			want: []call{
+				{id: "call_a", name: "tool_a", args: `{"a":1}`},
+				{id: "call_b", name: "tool_b", args: `{"b":2}`},
+			},
+		},
+		{
+			name: "two identifiable calls where second delta omits id and index",
+			chunks: []string{
+				`{"type":"response.output_item.added","output_index":0,"item":{"id":"fc_a","type":"function_call","call_id":"call_a","name":"tool_a"}}`,
+				`{"type":"response.function_call_arguments.delta","item_id":"fc_a","output_index":0,"delta":"{\"a\":1}"}`,
+				`{"type":"response.output_item.added","output_index":1,"item":{"id":"fc_b","type":"function_call","call_id":"call_b","name":"tool_b"}}`,
+				`{"type":"response.function_call_arguments.delta","delta":"{\"b\":2}"}`,
+				`{"type":"response.completed","response":{"id":"r1","status":"completed","output":[]}}`,
+			},
+			want: []call{
+				{id: "call_a", name: "tool_a", args: `{"a":1}`},
+				{id: "call_b", name: "tool_b", args: `{"b":2}`},
+			},
+		},
+		{
+			name: "three sequential identifiable calls with anonymous deltas and no intermediate done",
+			chunks: []string{
+				`{"type":"response.output_item.added","output_index":0,"item":{"id":"fc_a","type":"function_call","call_id":"call_a","name":"tool_a"}}`,
+				`{"type":"response.function_call_arguments.delta","delta":"{\"a\":1}"}`,
+				`{"type":"response.output_item.added","output_index":1,"item":{"id":"fc_b","type":"function_call","call_id":"call_b","name":"tool_b"}}`,
+				`{"type":"response.function_call_arguments.delta","delta":"{\"b\":"}`,
+				`{"type":"response.function_call_arguments.delta","delta":"2}"}`,
+				`{"type":"response.output_item.added","output_index":2,"item":{"id":"fc_c","type":"function_call","call_id":"call_c","name":"tool_c"}}`,
+				`{"type":"response.function_call_arguments.delta","delta":"{\"c\":3}"}`,
+				`{"type":"response.completed","response":{"id":"r1","status":"completed","output":[]}}`,
+			},
+			want: []call{
+				{id: "call_a", name: "tool_a", args: `{"a":1}`},
+				{id: "call_b", name: "tool_b", args: `{"b":2}`},
+				{id: "call_c", name: "tool_c", args: `{"c":3}`},
+			},
+		},
+		{
+			name: "identifiable active call then identifiable waiting with anonymous delta then anonymous call",
+			chunks: []string{
+				`{"type":"response.output_item.added","output_index":0,"item":{"id":"fc_a","type":"function_call","call_id":"call_a","name":"tool_a"}}`,
+				`{"type":"response.function_call_arguments.delta","item_id":"fc_a","output_index":0,"delta":"{\"a\":1}"}`,
+				`{"type":"response.output_item.added","output_index":1,"item":{"id":"fc_b","type":"function_call","call_id":"call_b","name":"tool_b"}}`,
+				`{"type":"response.function_call_arguments.delta","delta":"{\"b\":2}"}`,
+				`{"type":"response.output_item.added","item":{"type":"function_call","call_id":"call_c","name":"tool_c"}}`,
+				`{"type":"response.function_call_arguments.delta","delta":"{\"c\":3}"}`,
+				`{"type":"response.completed","response":{"id":"r1","status":"completed","output":[]}}`,
+			},
+			want: []call{
+				{id: "call_a", name: "tool_a", args: `{"a":1}`},
+				{id: "call_b", name: "tool_b", args: `{"b":2}`},
+				{id: "call_c", name: "tool_c", args: `{"c":3}`},
+			},
+		},
+		{
+			name: "identifiable active call then identifiable waiting with anonymous done",
+			chunks: []string{
+				`{"type":"response.output_item.added","output_index":0,"item":{"id":"fc_a","type":"function_call","call_id":"call_a","name":"tool_a"}}`,
+				`{"type":"response.function_call_arguments.delta","item_id":"fc_a","output_index":0,"delta":"{\"a\":1}"}`,
+				`{"type":"response.output_item.added","output_index":1,"item":{"id":"fc_b","type":"function_call","call_id":"call_b","name":"tool_b"}}`,
+				`{"type":"response.function_call_arguments.done","arguments":"{\"b\":2}"}`,
+				`{"type":"response.completed","response":{"id":"r1","status":"completed","output":[]}}`,
+			},
+			want: []call{
+				{id: "call_a", name: "tool_a", args: `{"a":1}`},
+				{id: "call_b", name: "tool_b", args: `{"b":2}`},
+			},
+		},
+	}
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			var d responsesDecoder
+			var events []Event
+			emit := func(ev Event) { events = append(events, ev) }
+			for _, chunk := range tc.chunks {
+				if err := d.decode(chunk, emit); err != nil {
+					t.Fatal(err)
+				}
 			}
-			got[len(got)-1].args += ev.Text
-		}
-	}
-	want := []call{
-		{id: "call_a", name: "tool_a", args: `{"a":1}`},
-		{id: "call_b", name: "tool_b", args: `{"b":2}`},
-	}
-	if !reflect.DeepEqual(got, want) {
-		t.Fatalf("calls = %+v, want %+v", got, want)
+			var got []call
+			for _, ev := range events {
+				switch ev.Kind {
+				case KToolStart:
+					got = append(got, call{id: ev.ID, name: ev.Name})
+				case KToolArgs:
+					if len(got) == 0 {
+						t.Fatalf("unexpected KToolArgs %q before KToolStart", ev.Text)
+					}
+					got[len(got)-1].args += ev.Text
+				}
+			}
+			if !reflect.DeepEqual(got, tc.want) {
+				t.Fatalf("calls = %+v, want %+v", got, tc.want)
+			}
+		})
 	}
 }

@@ -594,20 +594,20 @@ func (u Usage) responses() map[string]any {
 }
 
 type responsesDecoder struct {
-	started bool
-	called  bool
-	calling bool
-	args    strings.Builder
-	full    string
-	waiting []*rCall
-	giving  *rCall
+	started   bool
+	called    bool
+	calling   bool
+	args      strings.Builder
+	full      string
+	waiting   []*rCall
+	lastAdded *rCall
+	giving    *rCall
 }
 
 type rCall struct {
 	itemID string
 	index  int
 	lines  []string
-	done   bool
 	ended  bool
 }
 
@@ -626,14 +626,22 @@ func (d *responsesDecoder) waitingCall(itemID string, index *int) *rCall {
 			}
 		}
 	}
-	if itemID == "" && index == nil && !d.calling && len(d.waiting) > 0 {
-		return d.waiting[0]
+	if itemID == "" && index == nil {
+		if d.lastAdded != nil && slices.Contains(d.waiting, d.lastAdded) {
+			return d.lastAdded
+		}
+		if !d.calling && len(d.waiting) > 0 {
+			return d.waiting[0]
+		}
 	}
 	return nil
 }
 
 func (d *responsesDecoder) give(c *rCall, emit func(Event)) error {
 	d.waiting = slices.DeleteFunc(d.waiting, func(w *rCall) bool { return w == c })
+	if d.lastAdded == c {
+		d.lastAdded = nil
+	}
 	d.giving = c
 	defer func() { d.giving = nil }()
 	for _, line := range c.lines {
@@ -645,14 +653,10 @@ func (d *responsesDecoder) give(c *rCall, emit func(Event)) error {
 }
 
 func (d *responsesDecoder) giveWaiting(all bool, emit func(Event)) error {
-	return d.giveWaitingWhere(all, false, emit)
-}
-
-func (d *responsesDecoder) giveWaitingWhere(all, includeDone bool, emit func(Event)) error {
 	calls := slices.Clone(d.waiting)
 	slices.SortStableFunc(calls, func(a, b *rCall) int { return a.index - b.index })
 	for _, c := range calls {
-		if all || c.ended || (includeDone && c.done) {
+		if all || c.ended {
 			if err := d.give(c, emit); err != nil {
 				return err
 			}
@@ -726,9 +730,10 @@ func (d *responsesDecoder) decode(data string, emit func(Event)) error {
 					c.index = *ev.OutputIndex
 				}
 				d.waiting = append(d.waiting, c)
+				d.lastAdded = c
 				return nil
 			}
-			if err := d.giveWaitingWhere(false, true, emit); err != nil {
+			if err := d.giveWaiting(true, emit); err != nil {
 				return err
 			}
 		}
@@ -765,7 +770,6 @@ func (d *responsesDecoder) decode(data string, emit func(Event)) error {
 		if d.giving == nil {
 			if c := d.waitingCall(ev.ItemID, ev.OutputIndex); c != nil {
 				c.lines = append(c.lines, data)
-				c.done = true
 				return nil
 			}
 		}

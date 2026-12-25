@@ -383,11 +383,22 @@ func TestResolveRuntimeSkipsBrokenBunShim(t *testing.T) {
 }
 
 type syncBuffer struct {
-	b bytes.Buffer
+	mu sync.Mutex
+	b  bytes.Buffer
 }
 
-func (s *syncBuffer) Write(p []byte) (int, error) { return s.b.Write(p) }
-func (s *syncBuffer) Close() error                { return nil }
+func (s *syncBuffer) Write(p []byte) (int, error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return s.b.Write(p)
+}
+
+func (s *syncBuffer) String() string {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return s.b.String()
+}
+func (s *syncBuffer) Close() error { return nil }
 
 func TestReadLoopOversizedFrameTerminatesWedgedChild(t *testing.T) {
 	rpcR, rpcW, err := os.Pipe()
@@ -537,9 +548,19 @@ func TestDispatchChunkErrorsBeforeHeadUnblockFetch(t *testing.T) {
 			if _, err := pr.Read(buf[:]); err == nil || !strings.Contains(err.Error(), tc.wantErr) {
 				t.Fatalf("pipe read error = %v, want substring %q", err, tc.wantErr)
 			}
-			gotAbort := strings.Contains(stdinBuf.b.String(), `"method":"abort"`)
+			waitDeadline := time.Now().Add(time.Second)
+			for time.Now().Before(waitDeadline) {
+				p.mu.Lock()
+				running := p.abortRunning
+				p.mu.Unlock()
+				if !running && (!tc.wantAbort || strings.Contains(stdinBuf.String(), `"method":"abort"`)) {
+					break
+				}
+				time.Sleep(time.Millisecond)
+			}
+			gotAbort := strings.Contains(stdinBuf.String(), `"method":"abort"`)
 			if gotAbort != tc.wantAbort {
-				t.Fatalf("abort frame sent = %v, want %v (buf=%q)", gotAbort, tc.wantAbort, stdinBuf.b.String())
+				t.Fatalf("abort frame sent = %v, want %v (buf=%q)", gotAbort, tc.wantAbort, stdinBuf.String())
 			}
 		})
 	}
@@ -747,6 +768,8 @@ type blockingStdinWriter struct {
 	started chan struct{}
 	release chan struct{}
 	once    sync.Once
+	mu      sync.Mutex
+	writes  int
 	buf     syncBuffer
 }
 
@@ -755,7 +778,17 @@ func (w *blockingStdinWriter) Write(p []byte) (int, error) {
 		w.once.Do(func() { close(w.started) })
 		<-w.release
 	}
-	return w.buf.Write(p)
+	w.mu.Lock()
+	w.writes++
+	n, err := w.buf.Write(p)
+	w.mu.Unlock()
+	return n, err
+}
+
+func (w *blockingStdinWriter) writeCount() int {
+	w.mu.Lock()
+	defer w.mu.Unlock()
+	return w.writes
 }
 
 func (w *blockingStdinWriter) Close() error { return nil }
@@ -812,7 +845,6 @@ func TestFetchCancelAfterHeadFinishesBeforeAbortWrite(t *testing.T) {
 	if got.err != nil {
 		t.Fatalf("fetch err = %v", got.err)
 	}
-	defer func() { _ = got.resp.Body.Close() }()
 	releaseOnce := sync.Once{}
 	release := func() { releaseOnce.Do(func() { close(stdin.release) }) }
 	defer release()
@@ -834,4 +866,81 @@ func TestFetchCancelAfterHeadFinishesBeforeAbortWrite(t *testing.T) {
 	case <-time.After(2 * time.Second):
 		t.Fatal("body read blocked on stdin abort write")
 	}
+
+	// Body.Close must return promptly BEFORE stdin stops blocking, reclaim the pending fetch,
+	// and deduplicate abort frames so only a single abort is ever written.
+	closeDone := make(chan error, 1)
+	go func() {
+		closeDone <- got.resp.Body.Close()
+	}()
+	select {
+	case err := <-closeDone:
+		if err != nil {
+			t.Fatalf("Body.Close err = %v", err)
+		}
+	case <-time.After(2 * time.Second):
+		t.Fatal("Body.Close blocked on wedged stdin abort write")
+	}
+
+	p.mu.Lock()
+	remaining := len(p.fetches)
+	p.mu.Unlock()
+	if remaining != 0 {
+		t.Fatalf("remaining pending fetches = %d, want 0", remaining)
+	}
+
+	release()
+	waitDeadline := time.Now().Add(2 * time.Second)
+	for time.Now().Before(waitDeadline) {
+		p.mu.Lock()
+		running := p.abortRunning
+		p.mu.Unlock()
+		if !running {
+			break
+		}
+		time.Sleep(time.Millisecond)
+	}
+	if got := stdin.writeCount(); got != 2 {
+		t.Fatalf("stdin write count = %d (fetch + 1 abort), want 2", got)
+	}
+}
+
+func TestFetchAbortWriteTimeoutTerminatesWedgedHost(t *testing.T) {
+	stdin := &blockingStdinWriter{
+		started: make(chan struct{}),
+		release: make(chan struct{}),
+	}
+	defer close(stdin.release)
+	p := &pluginProc{
+		stdin:             stdin,
+		abortWriteTimeout: 30 * time.Millisecond,
+		calls:             make(map[string]*pendingCall),
+		fetches:           make(map[string]*pendingFetch),
+		done:              make(chan struct{}),
+	}
+	pf := &pendingFetch{
+		headCh:   make(chan rpcFrame, 1),
+		headSent: true,
+		chunks:   make(chan []byte, 1),
+		abortCh:  make(chan struct{}),
+		pw:       func() *io.PipeWriter { _, pw := io.Pipe(); return pw }(),
+	}
+	p.mu.Lock()
+	p.fetches["f_stuck"] = pf
+	p.mu.Unlock()
+	p.enqueueAbort("f_stuck", pf)
+	<-stdin.started
+
+	waitDeadline := time.Now().Add(2 * time.Second)
+	for time.Now().Before(waitDeadline) {
+		p.mu.Lock()
+		dead := p.dead
+		remaining := len(p.fetches)
+		p.mu.Unlock()
+		if dead && remaining == 0 {
+			return
+		}
+		time.Sleep(5 * time.Millisecond)
+	}
+	t.Fatal("wedged abort write did not terminate host and reclaim fetches")
 }
