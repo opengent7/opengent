@@ -302,6 +302,7 @@
     "routingMode": "Routing mode",
     "membersTitle": "Members",
     "addMemberPlaceholder": "Search and add provider model…",
+    "catalogLoadFailed": "Some provider catalogs failed to load.",
     "noCatalogModels": "No enabled catalog models found. Add and enable models on a provider first.",
     "weightShare": "~{pct}%",
     "manualActive": "Selected",

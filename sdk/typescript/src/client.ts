@@ -20,7 +20,7 @@ export type ClientOptions = {
   onTokens?: (tokens: Tokens) => void;
   onSessionExpired?: () => void;
   onSessionChanged?: () => void;
-  withRefreshLock?: <T>(fn: () => Promise<T>) => Promise<T>;
+  withRefreshLock?: <T>(fn: (signal?: AbortSignal) => Promise<T>) => Promise<T>;
   fetch?: typeof fetch;
   timeoutMs?: number;
   refreshTimeoutMs?: number;
@@ -73,27 +73,76 @@ function replayable(req: Request): boolean {
   return type === "application/json" || !!type?.endsWith("+json");
 }
 
-function deadline(signal: AbortSignal, ms: number): AbortSignal {
-  if (ms <= 0 || signal.aborted) return signal;
+function deadline(
+  signal: AbortSignal,
+  ms: number,
+  lock?: AbortSignal,
+): { signal: AbortSignal; cleanup?: () => void } {
+  if (signal.aborted || (ms <= 0 && !lock)) return { signal };
   if (typeof AbortSignal.timeout === "function" && typeof AbortSignal.any === "function") {
-    return AbortSignal.any([signal, AbortSignal.timeout(ms)]);
+    const signals = [signal];
+    if (lock) signals.push(lock);
+    if (ms > 0) signals.push(AbortSignal.timeout(ms));
+    return { signal: AbortSignal.any(signals) };
   }
   const controller = new AbortController();
   const forward = () => controller.abort(signal.reason);
-  const timer = setTimeout(
-    () => controller.abort(new DOMException("Request timed out", "TimeoutError")),
-    ms,
-  );
+  const cancelLock = () => controller.abort(lock?.reason);
+  const timer =
+    ms > 0
+      ? setTimeout(
+          () => controller.abort(new DOMException("Request timed out", "TimeoutError")),
+          ms,
+        )
+      : undefined;
+  const cleanup = () => {
+    clearTimeout(timer);
+    signal.removeEventListener("abort", forward);
+    lock?.removeEventListener("abort", cancelLock);
+    controller.signal.removeEventListener("abort", cleanup);
+  };
   signal.addEventListener("abort", forward, { once: true });
-  controller.signal.addEventListener(
-    "abort",
-    () => {
-      clearTimeout(timer);
-      signal.removeEventListener("abort", forward);
+  lock?.addEventListener("abort", cancelLock, { once: true });
+  controller.signal.addEventListener("abort", cleanup, { once: true });
+  if (lock?.aborted) cancelLock();
+  return { signal: controller.signal, cleanup };
+}
+
+function finishAfterBody(response: Response, cleanup: () => void): Response {
+  if (!response.body) {
+    cleanup();
+    return response;
+  }
+  const reader = response.body.getReader();
+  void reader.closed.then(cleanup, cleanup);
+  const body = new ReadableStream<Uint8Array>({
+    async pull(controller) {
+      const chunk = await reader.read();
+      if (chunk.done) controller.close();
+      else controller.enqueue(chunk.value);
     },
-    { once: true },
-  );
-  return controller.signal;
+    cancel: (reason) => reader.cancel(reason),
+  });
+  const wrapped = new Response(body, response);
+  for (const key of ["url", "redirected", "type"] as const) {
+    Object.defineProperty(wrapped, key, { value: response[key] });
+  }
+  return wrapped;
+}
+
+async function waitWithSignal<T>(signal: AbortSignal, run: () => Promise<T>): Promise<T> {
+  signal.throwIfAborted();
+  let rejectAbort!: (reason: unknown) => void;
+  const aborted = new Promise<never>((_, reject) => {
+    rejectAbort = reject;
+  });
+  const onAbort = () => rejectAbort(signal.reason);
+  signal.addEventListener("abort", onAbort, { once: true });
+  try {
+    return await Promise.race([run(), aborted]);
+  } finally {
+    signal.removeEventListener("abort", onAbort);
+  }
 }
 
 function env(name: string): string | undefined {
@@ -190,12 +239,16 @@ export class Session {
   }
 
   set accessToken(value: string | undefined) {
+    this.replaceAccessToken(value);
+    this.invalidateSession();
+  }
+
+  private replaceAccessToken(value: string | undefined) {
     this._accessToken = value;
     const id = jwtIdentity(value);
     this._subject = id.sub;
     this._sid = id.sid;
     if (value === undefined) this.refreshToken = undefined;
-    this.invalidateSession();
   }
 
   get currentEpoch(): number {
@@ -355,36 +408,50 @@ export class Session {
         this.accessToken = undefined;
       }
       const clearOnAcquire = !isRefreshOp && !isVerifySignupOp && (isLogoutOp || method === "GET");
-      const runWithLock = this.options.withRefreshLock ?? (<T>(fn: () => Promise<T>) => fn());
+      const runWithLock =
+        this.options.withRefreshLock ?? (<T>(fn: (signal?: AbortSignal) => Promise<T>) => fn());
       return this.enqueueCookieAuth(
-        () => runWithLock(() => this.sendDirect(outbound)),
+        () => runWithLock((signal) => this.sendDirect(outbound, signal)),
         clearOnAcquire,
       );
     }
     return this.sendDirect(request);
   }
 
-  private async fetchRequest(request: Request): Promise<Response> {
-    const signal = request.signal;
-    signal.throwIfAborted();
-    let rejectAbort!: (reason: unknown) => void;
-    const aborted = new Promise<never>((_, reject) => {
-      rejectAbort = reject;
-    });
-    const onAbort = () => rejectAbort(signal.reason);
-    signal.addEventListener("abort", onAbort, { once: true });
-    try {
-      return await Promise.race([this.fetch(request), aborted]);
-    } finally {
-      signal.removeEventListener("abort", onAbort);
-    }
+  private fetchRequest(request: Request) {
+    return waitWithSignal(request.signal, () => this.fetch(request));
   }
 
   private get refreshTimeoutMs() {
     return this.options.refreshTimeoutMs ?? Math.min(this.options.timeoutMs ?? 30_000, 15_000);
   }
 
-  private async sendDirect(request: Request): Promise<Response> {
+  private async sendDirect(request: Request, lock?: AbortSignal): Promise<Response> {
+    const path = apiPathOf(request.url);
+    const refresh = path === operations.auth.refreshToken.path;
+    const transfer =
+      (request.method === "GET" && path?.endsWith("/export")) ||
+      !replayable(request) ||
+      path === "/events/stream" ||
+      request.headers.get("Accept")?.includes("text/event-stream");
+    const timeout = refresh
+      ? this.refreshTimeoutMs
+      : transfer
+        ? 0
+        : (this.options.timeoutMs ?? 30_000);
+    const { signal, cleanup } = deadline(request.signal, timeout, lock);
+    try {
+      const response = await this.sendWithAuth(
+        signal === request.signal ? request : new Request(request, { signal }),
+      );
+      return cleanup ? finishAfterBody(response, cleanup) : response;
+    } catch (error) {
+      cleanup?.();
+      throw error;
+    }
+  }
+
+  private async sendWithAuth(request: Request): Promise<Response> {
     const pinnedTenant: string | null = request.headers.get(TENANT_HEADER) ?? this.tenant() ?? null;
     const idempotentSupported = matchesOperation(request, IDEMPOTENT_WRITES);
     const method = request.method.toUpperCase();
@@ -392,12 +459,6 @@ export class Session {
     const isRefreshCookieOp = matchesOperation(request, REFRESH_COOKIE_OPERATIONS);
     const isRefreshOp = method === "POST" && apiPath === operations.auth.refreshToken.path;
     const isVerifySignupOp = method === "POST" && apiPath === operations.auth.verifySignup.path;
-    const streaming =
-      apiPath === "/events/stream" || request.headers.get("Accept")?.includes("text/event-stream");
-    const timeout = isRefreshOp ? this.refreshTimeoutMs : (this.options.timeoutMs ?? 30_000);
-    if (!streaming && timeout > 0) {
-      request = new Request(request, { signal: deadline(request.signal, timeout) });
-    }
     const hasAuth = Boolean(
       this.accessToken ||
       this.options.credentials === "include" ||
@@ -426,7 +487,7 @@ export class Session {
       let shouldClear = true;
       if (isVerifySignupOp && res.status >= 200 && res.status < 300) {
         try {
-          const parsed = (await res.clone().json()) as {
+          const parsed = (await waitWithSignal(original.signal, () => res.clone().json())) as {
             status?: unknown;
           };
           shouldClear = parsed?.status !== "pending_approval";
@@ -434,12 +495,18 @@ export class Session {
           shouldClear = true;
         }
       }
+      original.signal.throwIfAborted();
+      if (this.tokenEpoch !== sendEpoch) return res;
       if (shouldClear) {
-        this.accessToken = undefined;
+        if (request.headers.get(Session.COOKIE_LOCK_HEADER) === this.activeCookieLock)
+          this.replaceAccessToken(undefined);
+        else this.accessToken = undefined;
       }
     }
     if (res.status !== 401 || !spare || this.tokenEpoch !== sendEpoch) return res;
-    if (!(await this.refresh(used, sendEpoch))) return res;
+    const refreshed = await waitWithSignal(original.signal, () => this.refresh(used, sendEpoch));
+    original.signal.throwIfAborted();
+    if (!refreshed) return res;
     if (this.tokenEpoch !== sendEpoch) return res;
     const refreshedToken = this._accessToken;
     if (!this.identityMatches(used, refreshedToken)) return res;
@@ -547,9 +614,11 @@ export class Session {
       return Promise.resolve(true);
     }
     if (!this.refreshing) {
-      const runWithLock = this.options.withRefreshLock ?? (<T>(fn: () => Promise<T>) => fn());
+      const runWithLock =
+        this.options.withRefreshLock ?? (<T>(fn: (signal?: AbortSignal) => Promise<T>) => fn());
       const p = this.runCookieAuth(() =>
-        runWithLock(async () => {
+        runWithLock(async (lockSignal) => {
+          lockSignal?.throwIfAborted();
           if (this.tokenEpoch !== reqEpoch) return false;
           if (this._accessToken && this._accessToken !== used) {
             if (!jwtIdentityMatches(expectedSub, expectedSid, this._accessToken)) {
@@ -560,6 +629,7 @@ export class Session {
           }
           const ac = new AbortController();
           this.refreshAbort = ac;
+          const { signal, cleanup } = deadline(ac.signal, this.refreshTimeoutMs, lockSignal);
           try {
             const payload: Record<string, string> = {};
             if (this.refreshToken) payload.refresh_token = this.refreshToken;
@@ -571,22 +641,27 @@ export class Session {
                 headers: { "Content-Type": "application/json" },
                 body,
                 credentials: this.options.credentials,
-                signal: deadline(ac.signal, this.refreshTimeoutMs),
+                signal,
               }),
             );
             if (this.tokenEpoch !== reqEpoch) {
               void res.body?.cancel().catch(() => undefined);
               return false;
             }
+            signal.throwIfAborted();
             if (!res.ok) {
               let errorCode: string | undefined;
               if (res.status === 409) {
                 try {
-                  const errBody = (await res.clone().json()) as { error?: { code?: unknown } };
+                  const errBody = (await waitWithSignal(signal, () => res.clone().json())) as {
+                    error?: { code?: unknown };
+                  };
                   if (typeof errBody?.error?.code === "string") errorCode = errBody.error.code;
                 } catch {}
               }
               void res.body?.cancel().catch(() => undefined);
+              signal.throwIfAborted();
+              if (this.tokenEpoch !== reqEpoch) return false;
               if (res.status === 409 && errorCode === "SESSION_CHANGED") {
                 this.clearAndNotifySessionChanged();
                 return false;
@@ -601,8 +676,12 @@ export class Session {
               }
               return false;
             }
-            const t = (await res.json()) as { access_token: string; refresh_token?: string };
+            const t = (await waitWithSignal(signal, () => res.json())) as {
+              access_token: string;
+              refresh_token?: string;
+            };
             if (this.tokenEpoch !== reqEpoch) return false;
+            signal.throwIfAborted();
             const nextId = jwtIdentity(t.access_token);
             if (!jwtIdentityMatches(expectedSub, expectedSid, nextId)) {
               this.clearAndNotifySessionChanged();
@@ -621,6 +700,7 @@ export class Session {
             if (ac.signal.aborted || this.tokenEpoch !== reqEpoch) return false;
             throw err;
           } finally {
+            cleanup?.();
             if (this.refreshAbort === ac) this.refreshAbort = undefined;
           }
         }),
@@ -687,11 +767,15 @@ export function createClient(options: ClientOptions = {}): OpenGentClient {
     session,
     setTokens: (t: Tokens) => session.setTokens(t),
     async login(email: string, password: string, device?: string): Promise<Tokens> {
-      session.accessToken = undefined;
-      const runWithLock = options.withRefreshLock ?? (<T>(fn: () => Promise<T>) => fn());
+      if (session.accessToken || session.refreshToken) session.accessToken = undefined;
+      const runWithLock =
+        options.withRefreshLock ?? (<T>(fn: (signal?: AbortSignal) => Promise<T>) => fn());
       return session.runCookieAuth((cookieHeaders) =>
-        runWithLock(async () => {
+        runWithLock(async (lockSignal) => {
+          lockSignal?.throwIfAborted();
+          const epoch = session.currentEpoch;
           const res = (await call("post", operations.auth.login.path, {
+            signal: lockSignal,
             headers: cookieHeaders,
             body: {
               email,
@@ -700,8 +784,9 @@ export function createClient(options: ClientOptions = {}): OpenGentClient {
               refresh_token_delivery: options.credentials === "include" ? "cookie" : "body",
             },
           })) as { access_token: string; refresh_token?: string };
+          lockSignal?.throwIfAborted();
           const tokens = { accessToken: res.access_token, refreshToken: res.refresh_token };
-          session.setTokens(tokens);
+          if (session.currentEpoch === epoch) session.setTokens(tokens);
           return tokens;
         }),
       );

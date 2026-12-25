@@ -96,7 +96,7 @@ export function CapabilityMenu({ tenant, kind, item, actions, canBlock }: Capabi
         path: { plugin: item.id },
       });
     },
-    invalidate,
+    invalidate: [...invalidate, capKeys.marketplace(tenant)],
     invalidateFilters: () => [instanceCapabilityFilter(tenant)],
     success: t("capabilities:deleted"),
   });

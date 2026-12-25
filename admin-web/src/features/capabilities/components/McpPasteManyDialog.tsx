@@ -272,6 +272,7 @@ export function McpPasteManyDialog({
       if (created > 0) {
         void qc.invalidateQueries({ queryKey: capKeys.kind(tenant, "mcp") });
         void qc.invalidateQueries({ queryKey: capKeys.assignmentLists(tenant) });
+        void qc.invalidateQueries({ queryKey: capKeys.marketplace(tenant) });
         toast.add({
           type: failed > 0 ? "info" : "success",
           title: t("capabilities:mcp.pasteMany.doneSummary", {

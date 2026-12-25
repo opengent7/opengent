@@ -49,14 +49,42 @@ it("releases the Web Lock to tab two after a stalled refresh aborts", async () =
   expect(locks.request).toHaveBeenCalledTimes(2);
 });
 
-it("bounds an unresponsive fallback lock holder even without a cooperative fetch", async () => {
-  vi.useFakeTimers();
-  vi.stubGlobal("navigator", {});
-  const first = expect(withPlatformRefreshLock(() => new Promise(() => {}))).rejects.toMatchObject({
-    name: "TimeoutError",
-  });
-  const second = withPlatformRefreshLock(async () => 2);
-  await vi.advanceTimersByTimeAsync(75_000);
-  await first;
-  await expect(second).resolves.toBe(2);
-});
+it.each(["web", "fallback"])(
+  "keeps the %s mutex until an aborted callback settles",
+  async (mode) => {
+    vi.useFakeTimers();
+    let tail = Promise.resolve();
+    const locks = {
+      request(_name: string, _options: LockOptions, fn: () => Promise<void>) {
+        const next = tail.then(fn);
+        tail = next.catch(() => {});
+        return next;
+      },
+    };
+    vi.stubGlobal("navigator", mode === "web" ? { locks } : {});
+    let release!: () => void;
+    const delayed = new Promise<void>((resolve) => {
+      release = resolve;
+    });
+    let held!: AbortSignal;
+    const commits: string[] = [];
+    const first = expect(
+      withPlatformRefreshLock(async (signal) => {
+        held = signal;
+        await delayed;
+        signal.throwIfAborted();
+        commits.push("first");
+      }),
+    ).rejects.toMatchObject({ name: "TimeoutError" });
+    const second = withPlatformRefreshLock(async () => {
+      commits.push("second");
+    });
+    await vi.advanceTimersByTimeAsync(75000);
+    expect(held.aborted).toBe(true);
+    expect(commits).toEqual([]);
+    release();
+    await first;
+    await second;
+    expect(commits).toEqual(["second"]);
+  },
+);

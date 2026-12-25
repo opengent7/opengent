@@ -23,7 +23,9 @@ export const capKeys = {
   mcpOAuth: (tenant: string, id: string) => [...capKeys.all(tenant), "mcp", "oauth", id] as const,
   assignments: (tenant: string, project?: string) =>
     [...capKeys.assignmentLists(tenant), project ?? ""] as const,
-  marketplace: (
+  marketplace: (tenant: string, kind?: MarketplaceCapabilityKind) =>
+    [...capKeys.all(tenant), "marketplace", ...(kind ? [kind] : [])] as const,
+  marketplacePage: (
     tenant: string,
     params: {
       kind?: MarketplaceCapabilityKind;
@@ -35,8 +37,7 @@ export const capKeys = {
     },
   ) =>
     [
-      ...capKeys.all(tenant),
-      "marketplace",
+      ...capKeys.marketplace(tenant),
       params.kind ?? "",
       params.category ?? "",
       params.q ?? "",
@@ -65,7 +66,7 @@ export const marketplaceQuery = (
   },
 ) =>
   queryOptions({
-    queryKey: capKeys.marketplace(tenant, params),
+    queryKey: capKeys.marketplacePage(tenant, params),
     placeholderData: keepPreviousPage(tenantKeys.all(tenant)),
     queryFn: ({ signal }) =>
       api.capabilities.listMarketplace({

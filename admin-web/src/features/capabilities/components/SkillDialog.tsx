@@ -250,6 +250,7 @@ function SkillCreateDialog({
     if (created > 0) {
       void qc.invalidateQueries({ queryKey: capKeys.kind(tenant, "skill") });
       void qc.invalidateQueries({ queryKey: capKeys.assignmentLists(tenant) });
+      void qc.invalidateQueries({ queryKey: capKeys.marketplace(tenant) });
       toast.add({
         type: failed > 0 ? "info" : "success",
         title: t("capabilities:skill.import.doneSummary", {
@@ -343,7 +344,11 @@ function SkillCreateDialog({
         },
         headers: { "X-OpenGent-Tenant": tenant },
       }),
-    invalidate: [capKeys.kind(tenant, "skill"), capKeys.assignmentLists(tenant)],
+    invalidate: [
+      capKeys.kind(tenant, "skill"),
+      capKeys.assignmentLists(tenant),
+      capKeys.marketplace(tenant),
+    ],
     success: (s) =>
       s.current_version > 0
         ? t("capabilities:skill.createdReady")

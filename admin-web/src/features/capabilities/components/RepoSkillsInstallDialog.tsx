@@ -200,6 +200,7 @@ export function RepoSkillsInstallDialog({
     onSuccess: (items) => {
       void qc.invalidateQueries({ queryKey: capKeys.kind(tenant, "skill") });
       void qc.invalidateQueries({ queryKey: capKeys.assignmentLists(tenant) });
+      void qc.invalidateQueries({ queryKey: capKeys.marketplace(tenant) });
       const batchResults: Record<string, ImportItemResult> = {};
       for (const it of items) {
         batchResults[it.path] = it;

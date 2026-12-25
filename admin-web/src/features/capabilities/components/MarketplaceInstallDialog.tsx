@@ -137,7 +137,7 @@ export function MarketplaceInstallDialog({
     invalidate: [
       capKeys.kind(tenant, item.kind),
       capKeys.assignmentLists(tenant),
-      [...capKeys.all(tenant), "marketplace"],
+      capKeys.marketplace(tenant),
     ],
     success: (res) =>
       res.status === "pending_review"

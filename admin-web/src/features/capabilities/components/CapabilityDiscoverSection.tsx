@@ -145,6 +145,8 @@ export function CapabilityDiscoverSection({
     }),
   );
 
+  const next =
+    query.isPlaceholderData || effectiveQ !== trimmedQ ? undefined : query.data?.next_page_token;
   const items = query.data?.items ?? [];
   const categories = query.data?.categories ?? [];
   const entries: DiscoverEntry[] =
@@ -412,10 +414,9 @@ export function CapabilityDiscoverSection({
               type="button"
               variant="outline"
               size="sm"
-              disabled={!query.data?.next_page_token}
+              disabled={!next || next === pageToken}
               onClick={() => {
-                const next = query.data?.next_page_token;
-                if (next) setCursorStack((prev) => [...prev, next]);
+                if (next) setCursorStack((prev) => (prev.at(-1) === next ? prev : [...prev, next]));
               }}
             >
               {t("capabilities:marketplace.nextPage")}

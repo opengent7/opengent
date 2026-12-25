@@ -41,3 +41,30 @@ it("shows a fast model while slow catalogs are pending and limits concurrent loa
     unmount();
   }
 });
+
+it("keeps loaded models selectable and retries only failed providers", async () => {
+  const providers = ["fast", "slow"].map((id) => makeGatewayProvider({ id }));
+  vi.spyOn(api.modelGateway, "listProviders").mockResolvedValue({ items: providers } as never);
+  let failed = false;
+  const fetch = vi
+    .spyOn(api.modelGateway, "listModelCatalogEntries")
+    .mockImplementation(async ({ path }) => {
+      if (path.provider === "slow" && !failed) {
+        failed = true;
+        throw new Error("offline");
+      }
+      return {
+        items: [{ backend_model: "model-" + path.provider, enabled: true, protocols: ["chat"] }],
+      } as never;
+    });
+  const add = vi.fn();
+  const user = userEvent.setup();
+  renderWithQueryClient(<MemberModelPicker tenant="acme" existing={[]} onAdd={add} />);
+  await user.click(screen.getByRole("button"));
+  await user.click(await screen.findByText("model-fast"));
+  expect(add).toHaveBeenCalledOnce();
+  await user.click(await screen.findByRole("button", { name: /重试|Retry/ }));
+  await screen.findByText("model-slow");
+  expect(fetch.mock.calls.map(([arg]) => arg.path.provider)).toEqual(["fast", "slow", "slow"]);
+  expect(screen.queryByRole("button", { name: /重试|Retry/ })).toBeNull();
+});

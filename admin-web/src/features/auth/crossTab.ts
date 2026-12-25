@@ -249,22 +249,24 @@ let fallbackLockTail: Promise<void> = Promise.resolve();
 
 const LOCK_TIMEOUT_MS = 75_000;
 
-async function runBounded<T>(fn: () => Promise<T>): Promise<T> {
-  let timer: ReturnType<typeof setTimeout> | undefined;
-  const timeout = new Promise<never>((_, reject) => {
-    timer = setTimeout(
-      () => reject(new DOMException("Authentication lock timed out", "TimeoutError")),
-      LOCK_TIMEOUT_MS,
-    );
-  });
+async function runBounded<T>(fn: (signal: AbortSignal) => Promise<T>): Promise<T> {
+  const controller = new AbortController();
+  const timer = setTimeout(
+    () => controller.abort(new DOMException("Authentication lock timed out", "TimeoutError")),
+    LOCK_TIMEOUT_MS,
+  );
   try {
-    return await Promise.race([fn(), timeout]);
+    const result = await fn(controller.signal);
+    controller.signal.throwIfAborted();
+    return result;
   } finally {
     clearTimeout(timer);
   }
 }
 
-export async function withPlatformRefreshLock<T>(fn: () => Promise<T>): Promise<T> {
+export async function withPlatformRefreshLock<T>(
+  fn: (signal: AbortSignal) => Promise<T>,
+): Promise<T> {
   const locks = typeof navigator !== "undefined" ? navigator.locks : undefined;
   if (locks && typeof locks.request === "function") {
     const controller = new AbortController();
