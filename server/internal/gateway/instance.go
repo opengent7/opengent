@@ -398,11 +398,26 @@ func (r Route) validGrantLabel() bool {
 	return false
 }
 
+const routeRecheckTimeout = 5 * time.Second
+
 func recheckRoute(ctx context.Context, a Authorizer, streams StreamOpener, route Route) error {
-	checkCtx, cancel := context.WithTimeout(WithBinding(ctx, route), 5*time.Second)
+	return recheckRouteWithDeadline(ctx, a, streams, route, time.Now().Add(routeRecheckTimeout))
+}
+
+func recheckRouteWithDeadline(ctx context.Context, a Authorizer, streams StreamOpener, route Route, deadline time.Time) error {
+	if err := ctx.Err(); err != nil {
+		return err
+	}
+	if !time.Now().Before(deadline) {
+		return context.DeadlineExceeded
+	}
+	checkCtx, cancel := context.WithDeadline(WithBinding(ctx, route), deadline)
 	defer cancel()
 	next, err := a.ReauthorizeSession(checkCtx, route.UserID, route.SessionID, route.InstanceID)
 	if err != nil {
+		return err
+	}
+	if err := checkCtx.Err(); err != nil {
 		return err
 	}
 	if !route.validGrantLabel() || !route.SameAccess(next) || route.NodeID != next.NodeID || route.Run != next.Run ||
@@ -412,26 +427,6 @@ func recheckRoute(ctx context.Context, a Authorizer, streams StreamOpener, route
 		return errs.New(errs.CodeUnauthenticated, "instance authorization changed")
 	}
 	return nil
-}
-
-func (p *instanceProxy) monitorWebSocket(ctx context.Context, cancel context.CancelFunc, route Route) {
-	ticker := time.NewTicker(p.o.WebSocketReauthorizeInterval)
-	defer ticker.Stop()
-	for {
-		select {
-		case <-ctx.Done():
-			return
-		case <-ticker.C:
-			if err := recheckRoute(ctx, p.o.Authorizer, p.o.Streams, route); err != nil {
-				cancel()
-				if p.o.Logger != nil {
-					p.o.Logger.Warn("closing unauthorized instance stream", "instance_id", route.InstanceID, "code", errs.From(err).Code)
-				}
-				return
-			}
-			p.touch(route, true)
-		}
-	}
 }
 
 func (p *instanceProxy) authorize(w http.ResponseWriter, r *http.Request, id string, c Credentials) (Route, error) {

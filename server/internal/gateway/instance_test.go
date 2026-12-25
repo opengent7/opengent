@@ -2,6 +2,7 @@ package gateway
 
 import (
 	"context"
+	"errors"
 	"io"
 	"log/slog"
 	"net/http"
@@ -9,6 +10,7 @@ import (
 	"net/http/httputil"
 	"sync/atomic"
 	"testing"
+	"testing/synctest"
 	"time"
 
 	"github.com/opengent7/opengent/server/internal/pkg/errs"
@@ -17,7 +19,7 @@ import (
 
 type reauthOnlyAuthorizer struct {
 	authorizeCalls atomic.Int32
-	reauthorized   chan struct{}
+	reauthCalls    atomic.Int32
 }
 
 func (*reauthOnlyAuthorizer) AuthorizeToken(context.Context, string, string, bool) (Route, error) {
@@ -37,40 +39,63 @@ func (a *reauthOnlyAuthorizer) AuthorizeSession(context.Context, string, string,
 	return Route{}, nil
 }
 
-func (a *reauthOnlyAuthorizer) ReauthorizeSession(context.Context, string, string, string) (Route, error) {
-	select {
-	case a.reauthorized <- struct{}{}:
-	default:
-	}
-	return Route{}, nil
+func (a *reauthOnlyAuthorizer) ReauthorizeSession(_ context.Context, userID, sessionID, instanceID string) (Route, error) {
+	a.reauthCalls.Add(1)
+	return Route{InstanceID: instanceID, UserID: userID, SessionID: sessionID}, nil
 }
 
 func TestWebSocketRevalidationHasNoInitialAccessSideEffects(t *testing.T) {
-	authorizer := &reauthOnlyAuthorizer{reauthorized: make(chan struct{}, 1)}
-	p := &instanceProxy{o: InstanceOptions{
-		Authorizer: authorizer, Logger: slog.New(slog.NewTextHandler(io.Discard, nil)),
-		WebSocketReauthorizeInterval: time.Millisecond,
-	}}
-	ctx, cancel := context.WithCancel(context.Background())
-	defer cancel()
-	go p.monitorWebSocket(ctx, cancel, Route{InstanceID: "ins_test", UserID: "usr_test", SessionID: "ses_test"})
-	select {
-	case <-authorizer.reauthorized:
-	case <-time.After(time.Second):
-		t.Fatal("websocket was not revalidated")
-	}
-	if calls := authorizer.authorizeCalls.Load(); calls != 0 {
-		t.Fatalf("revalidation used initial authorization and may enqueue a wake, calls=%d", calls)
-	}
+	synctest.Test(t, func(t *testing.T) {
+		authorizer := &reauthOnlyAuthorizer{}
+		interval := 10 * time.Millisecond
+		p := NewInstanceProxy(InstanceOptions{
+			Authorizer:                   authorizer,
+			Logger:                       slog.New(slog.NewTextHandler(io.Discard, nil)),
+			WebSocketReauthorizeInterval: interval,
+		}).(*instanceProxy)
+		ctx, cancel := context.WithCancelCause(t.Context())
+		defer cancel(nil)
+		unregister := p.monitor.register(ctx, cancel, Route{InstanceID: "ins_test", UserID: "usr_test", SessionID: "ses_test"})
+		synctest.Wait()
+
+		time.Sleep(interval)
+		synctest.Wait()
+		if calls := authorizer.reauthCalls.Load(); calls != 1 {
+			t.Fatalf("reauth calls = %d, want 1", calls)
+		}
+		if calls := authorizer.authorizeCalls.Load(); calls != 0 {
+			t.Fatalf("revalidation used initial authorization and may enqueue a wake, calls=%d", calls)
+		}
+		if ctx.Err() != nil {
+			t.Fatalf("healthy stream canceled unexpectedly: %v", context.Cause(ctx))
+		}
+
+		unregister()
+		synctest.Wait()
+		callsAfterUnregister := authorizer.reauthCalls.Load()
+		time.Sleep(5 * interval)
+		synctest.Wait()
+		if got := authorizer.reauthCalls.Load(); got != callsAfterUnregister {
+			t.Fatalf("rechecks continued after unregister: got %d calls, want %d", got, callsAfterUnregister)
+		}
+	})
 }
 
 type deniedStream struct {
 	*routeReturningAuthorizer
-	code errs.Code
+	deniedInstanceID string
+	code             errs.Code
+	deniedCalls      atomic.Int32
+	allowedCalls     atomic.Int32
 }
 
-func (d deniedStream) ReauthorizeSession(context.Context, string, string, string) (Route, error) {
-	return Route{}, errs.New(d.code, "denied")
+func (d *deniedStream) ReauthorizeSession(_ context.Context, _, _, instanceID string) (Route, error) {
+	if d.deniedInstanceID == "" || instanceID == d.deniedInstanceID {
+		d.deniedCalls.Add(1)
+		return Route{}, errs.New(d.code, "denied")
+	}
+	d.allowedCalls.Add(1)
+	return Route{InstanceID: instanceID}, nil
 }
 
 func TestStreamFailureOnlyCancelsCurrentRequest(t *testing.T) {
@@ -78,20 +103,62 @@ func TestStreamFailureOnlyCancelsCurrentRequest(t *testing.T) {
 		errs.CodeUnauthenticated, errs.CodePermissionDenied, errs.CodeNotFound, errs.CodeAccountDisabled,
 		errs.CodePasswordChangeRequired, errs.CodeTenantSuspended, errs.CodeInternal, errs.CodeUnavailable, errs.CodeInstanceStopped, errs.CodeClientUpgradeRequired,
 	} {
-		p := instanceProxy{o: InstanceOptions{WebSocketReauthorizeInterval: time.Millisecond, Authorizer: deniedStream{&routeReturningAuthorizer{}, code}}}
-		root, stop := context.WithCancel(context.Background())
-		ctx, cancel := context.WithCancel(root)
-		go p.monitorWebSocket(ctx, cancel, Route{InstanceID: "ins_1"})
-		select {
-		case <-ctx.Done():
-			if root.Err() != nil {
-				t.Fatal("other sessions canceled")
-			}
-		case <-time.After(time.Second):
-			t.Fatalf("did not terminate for %s", code)
-		}
-		cancel()
-		stop()
+		t.Run(string(code), func(t *testing.T) {
+			synctest.Test(t, func(t *testing.T) {
+				interval := 10 * time.Millisecond
+				authz := &deniedStream{
+					routeReturningAuthorizer: &routeReturningAuthorizer{},
+					deniedInstanceID:         "ins_1",
+					code:                     code,
+				}
+				p := NewInstanceProxy(InstanceOptions{
+					WebSocketReauthorizeInterval: interval,
+					Authorizer:                   authz,
+				}).(*instanceProxy)
+				root, stop := context.WithCancel(t.Context())
+				defer stop()
+				deniedCtx, cancelDenied := context.WithCancelCause(root)
+				defer cancelDenied(nil)
+				otherCtx, cancelOther := context.WithCancelCause(root)
+				defer cancelOther(nil)
+
+				unregDenied := p.monitor.register(deniedCtx, cancelDenied, Route{InstanceID: "ins_1"})
+				defer unregDenied()
+				unregOther := p.monitor.register(otherCtx, cancelOther, Route{InstanceID: "ins_2"})
+				synctest.Wait()
+
+				time.Sleep(interval)
+				synctest.Wait()
+				if deniedCtx.Err() == nil {
+					t.Fatalf("did not terminate for %s", code)
+				}
+				var revoked *streamRevokedError
+				if !errors.As(context.Cause(deniedCtx), &revoked) || errs.From(revoked.err).Code != code {
+					t.Fatalf("cause = %v, want streamRevokedError(%s)", context.Cause(deniedCtx), code)
+				}
+				if root.Err() != nil {
+					t.Fatal("other sessions canceled via root context")
+				}
+				if otherCtx.Err() != nil {
+					t.Fatalf("sibling stream canceled unexpectedly: %v", context.Cause(otherCtx))
+				}
+				if got := authz.deniedCalls.Load(); got != 1 {
+					t.Fatalf("denied calls = %d, want 1", got)
+				}
+
+				unregOther()
+				synctest.Wait()
+				allowedAfterUnregister := authz.allowedCalls.Load()
+				time.Sleep(3 * interval)
+				synctest.Wait()
+				if got := authz.deniedCalls.Load(); got != 1 {
+					t.Fatalf("revoked stream continued rechecking: calls=%d, want 1", got)
+				}
+				if got := authz.allowedCalls.Load(); got != allowedAfterUnregister {
+					t.Fatalf("unregistered sibling stream continued rechecking: calls=%d, want %d", got, allowedAfterUnregister)
+				}
+			})
+		})
 	}
 }
 
@@ -301,7 +368,8 @@ func TestRewriteStripsAllOpenGentHeadersAndInjectsExpectedGrant(t *testing.T) {
 }
 
 type routeReturningAuthorizer struct {
-	route Route
+	route       Route
+	reauthCalls atomic.Int32
 }
 
 func (a *routeReturningAuthorizer) AuthorizeToken(context.Context, string, string, bool) (Route, error) {
@@ -321,6 +389,7 @@ func (a *routeReturningAuthorizer) AuthorizeSession(context.Context, string, str
 }
 
 func (a *routeReturningAuthorizer) ReauthorizeSession(context.Context, string, string, string) (Route, error) {
+	a.reauthCalls.Add(1)
 	return a.route, nil
 }
 
@@ -363,7 +432,7 @@ func TestCookieGrantIDBindingRejectsMismatch(t *testing.T) {
 	}
 }
 
-func TestMonitorWebSocketCancelsOnGrantOrScopeChange(t *testing.T) {
+func TestStreamMonitorCancelsOnGrantOrScopeChange(t *testing.T) {
 	initial := testBoundRoute("ins_1", "usr_1", "ses_1", "bkg_1")
 	initial.SessionLabel = "opengent-share-" + initial.GrantID
 	changedID := initial
@@ -382,19 +451,38 @@ func TestMonitorWebSocketCancelsOnGrantOrScopeChange(t *testing.T) {
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
-			p := &instanceProxy{o: InstanceOptions{
-				Authorizer:                   &routeReturningAuthorizer{route: tc.next},
-				Logger:                       slog.New(slog.NewTextHandler(io.Discard, nil)),
-				WebSocketReauthorizeInterval: time.Millisecond,
-			}}
-			ctx, cancel := context.WithCancel(context.Background())
-			defer cancel()
-			go p.monitorWebSocket(ctx, cancel, initial)
-			select {
-			case <-ctx.Done():
-			case <-time.After(time.Second):
-				t.Fatal("websocket context was not canceled after grant/scope change")
-			}
+			synctest.Test(t, func(t *testing.T) {
+				interval := 10 * time.Millisecond
+				authz := &routeReturningAuthorizer{route: tc.next}
+				p := NewInstanceProxy(InstanceOptions{
+					Authorizer:                   authz,
+					Logger:                       slog.New(slog.NewTextHandler(io.Discard, nil)),
+					WebSocketReauthorizeInterval: interval,
+				}).(*instanceProxy)
+				ctx, cancel := context.WithCancelCause(t.Context())
+				defer cancel(nil)
+				unregister := p.monitor.register(ctx, cancel, initial)
+				defer unregister()
+				synctest.Wait()
+
+				time.Sleep(interval)
+				synctest.Wait()
+				if ctx.Err() == nil {
+					t.Fatal("stream context was not canceled after grant/scope change")
+				}
+				var revoked *streamRevokedError
+				if !errors.As(context.Cause(ctx), &revoked) || errs.From(revoked.err).Code != errs.CodeUnauthenticated {
+					t.Fatalf("cause = %v, want streamRevokedError(CodeUnauthenticated)", context.Cause(ctx))
+				}
+				unregister()
+				synctest.Wait()
+				callsAfter := authz.reauthCalls.Load()
+				time.Sleep(3 * interval)
+				synctest.Wait()
+				if got := authz.reauthCalls.Load(); got != callsAfter {
+					t.Fatalf("rechecks continued after cancellation/unregister: got %d, want %d", got, callsAfter)
+				}
+			})
 		})
 	}
 }
