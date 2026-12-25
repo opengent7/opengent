@@ -3,6 +3,7 @@ import { queryOptions } from "@tanstack/react-query";
 
 import { api } from "~/api/client";
 import { backoffPollInterval } from "~/api/polling";
+import { LIST_QUERY_GC_TIME_MS } from "~/api/queryClient";
 import { tenantKeys } from "~/features/tenants/api";
 
 export type GatewayProvider = components["schemas"]["ModelGatewayProvider"];
@@ -283,6 +284,7 @@ export const providerPluginCatalogQuery = (tenant: string, q?: string) =>
         query: q?.trim() ? { q: q.trim() } : undefined,
       }),
     staleTime: 60_000,
+    gcTime: LIST_QUERY_GC_TIME_MS,
   });
 
 export const gatewayProvidersPageQuery = (tenant: string, cursor?: string) =>
@@ -293,6 +295,7 @@ export const gatewayProvidersPageQuery = (tenant: string, cursor?: string) =>
         headers: { "X-OpenGent-Tenant": tenant },
         query: { page_size: PAGE_SIZE, page_token: cursor },
       }),
+    gcTime: LIST_QUERY_GC_TIME_MS,
   });
 
 export const allGatewayProvidersQuery = (tenant: string) =>
@@ -443,6 +446,7 @@ export const gatewayAccountsQuery = (tenant: string, provider: string, cursor?: 
         path: { provider },
         query: { page_size: PAGE_SIZE, page_token: cursor },
       }),
+    gcTime: LIST_QUERY_GC_TIME_MS,
   });
 
 export const allGatewayAccountsQuery = (tenant: string, provider: string) =>
@@ -467,6 +471,7 @@ export const catalogEntriesQuery = (tenant: string, provider: string, cursor?: s
         path: { provider },
         query: { page_size: PAGE_SIZE, page_token: cursor },
       }),
+    gcTime: LIST_QUERY_GC_TIME_MS,
   });
 
 export const allCatalogEntriesQuery = (tenant: string, provider: string) =>
@@ -500,6 +505,7 @@ export const routeGroupsPageQuery = (tenant: string, cursor?: string) =>
         headers: { "X-OpenGent-Tenant": tenant },
         query: { page_size: PAGE_SIZE, page_token: cursor },
       }),
+    gcTime: LIST_QUERY_GC_TIME_MS,
   });
 
 export const allRouteGroupsQuery = (tenant: string) =>

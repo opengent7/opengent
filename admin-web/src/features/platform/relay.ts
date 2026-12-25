@@ -2,6 +2,7 @@ import type { components } from "@opengent/sdk";
 import { keepPreviousData, queryOptions } from "@tanstack/react-query";
 
 import { api } from "~/api/client";
+import { LIST_QUERY_GC_TIME_MS } from "~/api/queryClient";
 
 export type RelaySettings = components["schemas"]["RelaySettings"];
 export type RelayCertRenewal = components["schemas"]["RelayCertRenewal"];
@@ -40,6 +41,7 @@ export const relayRenewalsQuery = (openOnly?: boolean, cursor?: string) =>
           ...(cursor ? { page_token: cursor } : {}),
         },
       }),
+    gcTime: LIST_QUERY_GC_TIME_MS,
     placeholderData: keepPreviousData,
   });
 

@@ -3,6 +3,42 @@ import { create } from "zustand";
 
 const LAST_CONSOLE_KEY = "opengent.lastConsolePath";
 const LAST_PLATFORM_KEY = "opengent.lastPlatformPath";
+export const MAX_LIST_SEARCH_ENTRIES = 50;
+const TENANT_PATH_RE = /^\/t\/([^/]+)(?:\/|$)/;
+
+function tenantSlugFromPath(pathname: string): string | null {
+  const match = TENANT_PATH_RE.exec(pathname);
+  return match ? (match[1] ?? null) : null;
+}
+
+function pruneOtherTenants(
+  entries: Record<string, string>,
+  keepTenantSlug: string,
+): Record<string, string> {
+  let changed = false;
+  const next: Record<string, string> = {};
+  for (const [key, value] of Object.entries(entries)) {
+    const slug = tenantSlugFromPath(key);
+    if (slug && slug !== keepTenantSlug) {
+      changed = true;
+      continue;
+    }
+    next[key] = value;
+  }
+  return changed ? next : entries;
+}
+
+function trimListSearchEntries(entries: Record<string, string>): Record<string, string> {
+  const keys = Object.keys(entries);
+  if (keys.length <= MAX_LIST_SEARCH_ENTRIES) return entries;
+  const excess = keys.length - MAX_LIST_SEARCH_ENTRIES;
+  const next: Record<string, string> = {};
+  for (let i = excess; i < keys.length; i += 1) {
+    const k = keys[i]!;
+    next[k] = entries[k]!;
+  }
+  return next;
+}
 const SENSITIVE_QUERY_KEYS = new Set([
   "token",
   "code",
@@ -140,6 +176,7 @@ type ShellState = {
   setLastConsolePath: (path: string) => void;
   setLastPlatformPath: (path: string) => void;
   recordListSearch: (pathname: string, searchStr: string) => void;
+  pruneTenantListSearches: (keepTenantSlug: string) => void;
   clearNavigationHistory: () => void;
   notifyPermissionDenied: () => void;
   clearPermissionDenied: () => void;
@@ -194,11 +231,18 @@ export const useShellStore = create<ShellState>((set, get) => ({
   recordListSearch: (pathname, searchStr) =>
     set((s) => {
       const key = pathname.length > 1 ? pathname.replace(/\/$/, "") : pathname;
-      const next = { ...s.listSearchByPath };
+      const slug = tenantSlugFromPath(key);
+      const base = slug ? pruneOtherTenants(s.listSearchByPath, slug) : s.listSearchByPath;
+      const next = { ...base };
+      delete next[key];
       const clean = sanitizeSearchStr(searchStr, key);
       if (clean) next[key] = clean;
-      else delete next[key];
-      return { listSearchByPath: next };
+      return { listSearchByPath: trimListSearchEntries(next) };
+    }),
+  pruneTenantListSearches: (keepTenantSlug) =>
+    set((s) => {
+      const pruned = pruneOtherTenants(s.listSearchByPath, keepTenantSlug);
+      return pruned === s.listSearchByPath ? s : { listSearchByPath: pruned };
     }),
   clearNavigationHistory: () => {
     const userId = get().activeUserId;

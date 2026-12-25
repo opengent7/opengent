@@ -2,6 +2,7 @@ import { collect } from "@opengent/sdk";
 import { queryOptions } from "@tanstack/react-query";
 
 import { api } from "~/api/client";
+import { LIST_QUERY_GC_TIME_MS } from "~/api/queryClient";
 
 export const tenantKeys = {
   root: ["tenant"] as const,
@@ -35,4 +36,5 @@ export const platformTenantSearchQuery = (q: string) =>
     queryKey: ["platform", "tenants", "switcher", q] as const,
     queryFn: () => api.tenants.list({ query: { page_size: 20, ...(q ? { q } : {}) } }),
     staleTime: 60_000,
+    gcTime: LIST_QUERY_GC_TIME_MS,
   });

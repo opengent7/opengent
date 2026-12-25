@@ -1,6 +1,7 @@
 import { queryOptions } from "@tanstack/react-query";
 
 import { api, ApiError } from "~/api/client";
+import { LIST_QUERY_GC_TIME_MS } from "~/api/queryClient";
 import { meKeys } from "~/features/auth/api";
 import { tenantKeys } from "~/features/tenants/api";
 import { downloadFilename, saveDownload } from "~/features/usage/download";
@@ -28,6 +29,7 @@ export const usageReportQuery = (tenantId: string, filters: UsageFilters, cursor
         headers: { "X-OpenGent-Tenant": tenantId },
         signal,
       }),
+    gcTime: LIST_QUERY_GC_TIME_MS,
   });
 
 export const llmUsageKeys = {
@@ -65,6 +67,7 @@ export const llmBackendCostsQuery = (
         headers: { "X-OpenGent-Tenant": tenantId },
         signal,
       }),
+    gcTime: LIST_QUERY_GC_TIME_MS,
   });
 
 export const llmUsageOverviewQuery = (tenantId: string, filters: LlmUsageFilters) =>
@@ -98,6 +101,7 @@ export const llmUsageReportQuery = (
         headers: { "X-OpenGent-Tenant": tenantId },
         signal,
       }),
+    gcTime: LIST_QUERY_GC_TIME_MS,
   });
 };
 
@@ -126,6 +130,7 @@ export const myLlmUsageRequestsQuery = (
         headers: { "X-OpenGent-Tenant": tenant },
         signal,
       }),
+    gcTime: LIST_QUERY_GC_TIME_MS,
   });
 
 export const llmUsageRequestsQuery = (
@@ -141,6 +146,7 @@ export const llmUsageRequestsQuery = (
         headers: { "X-OpenGent-Tenant": tenantId },
         signal,
       }),
+    gcTime: LIST_QUERY_GC_TIME_MS,
   });
 
 export const llmRequestAttemptsQuery = (tenantId: string, requestId: string) =>
@@ -152,6 +158,7 @@ export const llmRequestAttemptsQuery = (tenantId: string, requestId: string) =>
         headers: { "X-OpenGent-Tenant": tenantId },
         signal,
       }),
+    gcTime: LIST_QUERY_GC_TIME_MS,
     refetchOnWindowFocus: false,
     retry: false,
   });
@@ -165,6 +172,7 @@ export const llmRequestPayloadQuery = (tenantId: string, requestId: string) =>
         headers: { "X-OpenGent-Tenant": tenantId },
         signal,
       }),
+    gcTime: 0,
     refetchOnWindowFocus: false,
     retry: false,
   });

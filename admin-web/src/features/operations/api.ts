@@ -2,6 +2,7 @@ import { keepPreviousData, queryOptions } from "@tanstack/react-query";
 
 import { api } from "~/api/client";
 import { backoffPollInterval } from "~/api/polling";
+import { LIST_QUERY_GC_TIME_MS } from "~/api/queryClient";
 import type { OperationActorTypeFilter, OperationStatusFilter } from "~/features/operations/search";
 import { tenantKeys } from "~/features/tenants/api";
 
@@ -38,6 +39,7 @@ export const operationsListQuery = (
         },
         signal,
       }),
+    gcTime: LIST_QUERY_GC_TIME_MS,
     placeholderData: keepPreviousData,
     refetchInterval: (query) =>
       backoffPollInterval(
