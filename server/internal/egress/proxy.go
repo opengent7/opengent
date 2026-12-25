@@ -136,7 +136,7 @@ func (p *Proxy) storeCachedProxyAddrs(key proxyDNSKey, addrs []netip.Addr, now t
 
 func (p *Proxy) resolveHost(ctx context.Context, name string, publicOnly bool) ([]netip.Addr, error) {
 	resolveFn := p.Resolve
-	if publicOnly && p.ResolveAll != nil {
+	if publicOnly {
 		resolveFn = p.ResolveAll
 	}
 	if resolveFn == nil {
@@ -485,6 +485,7 @@ func (p *Proxy) connectTarget(ctx context.Context, pol *flowPolicy, host string,
 		dctx, cancel := context.WithTimeout(flowCtx, p.DialTimeout)
 		conn, err := p.Dial(dctx, "tcp", netip.AddrPortFrom(a, port).String())
 		cancel()
+		p.sweeper.unregisterDial(flow)
 		if err == nil && flow.setUpstreamAndCheck(conn) {
 			return flow, conn, true
 		}

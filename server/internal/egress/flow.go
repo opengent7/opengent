@@ -70,15 +70,71 @@ func (s *policySnapshot) nextExpiry() time.Time {
 }
 
 type revokedFlow struct {
+	proxy    *Proxy
 	cancel   context.CancelFunc
 	upstream net.Conn
 	client   net.Conn
+}
+
+type connCloseQueue struct {
+	mu      sync.Mutex
+	queue   []net.Conn
+	head    int
+	workers int
+}
+
+var fallbackClientCloser connCloseQueue
+
+func (q *connCloseQueue) enqueue(conns ...net.Conn) {
+	if len(conns) == 0 {
+		return
+	}
+	q.mu.Lock()
+	q.queue = append(q.queue, conns...)
+	pending := len(q.queue) - q.head
+	need := min(pending, maxRevokeCloseWorkers) - q.workers
+	if need > 0 {
+		q.workers += need
+	}
+	q.mu.Unlock()
+	for range need {
+		go q.drain()
+	}
+}
+
+func (q *connCloseQueue) drain() {
+	for {
+		q.mu.Lock()
+		if q.head >= len(q.queue) {
+			q.queue = nil
+			q.head = 0
+			q.workers--
+			q.mu.Unlock()
+			return
+		}
+		c := q.queue[q.head]
+		q.queue[q.head] = nil
+		q.head++
+		if q.head >= len(q.queue) {
+			q.queue = q.queue[:0]
+			q.head = 0
+		} else if q.head >= 64 && q.head*2 >= len(q.queue) {
+			n := copy(q.queue, q.queue[q.head:])
+			clear(q.queue[n:])
+			q.queue = q.queue[:n]
+			q.head = 0
+		}
+		q.mu.Unlock()
+		_ = c.Close()
+	}
 }
 
 func closeRevokedFlows(revoked []revokedFlow) {
 	if len(revoked) == 0 {
 		return
 	}
+	var firstProxy *Proxy
+	sameProxy := true
 	var clients []net.Conn
 	for _, r := range revoked {
 		if r.cancel != nil {
@@ -88,30 +144,34 @@ func closeRevokedFlows(revoked []revokedFlow) {
 			_ = r.upstream.Close()
 		}
 		if r.client != nil {
+			if len(clients) == 0 {
+				firstProxy = r.proxy
+			} else if r.proxy != firstProxy {
+				sameProxy = false
+			}
 			clients = append(clients, r.client)
 		}
 	}
 	if len(clients) == 0 {
 		return
 	}
-	if len(clients) == 1 {
-		go func(c net.Conn) {
-			_ = c.Close()
-		}(clients[0])
+	if sameProxy {
+		if firstProxy != nil {
+			firstProxy.sweeper.clientCloser.enqueue(clients...)
+		} else {
+			fallbackClientCloser.enqueue(clients...)
+		}
 		return
 	}
-	workers := min(len(clients), maxRevokeCloseWorkers)
-	var next atomic.Int64
-	for range workers {
-		go func() {
-			for {
-				i := int(next.Add(1) - 1)
-				if i >= len(clients) {
-					return
-				}
-				_ = clients[i].Close()
-			}
-		}()
+	for _, r := range revoked {
+		if r.client == nil {
+			continue
+		}
+		if r.proxy != nil {
+			r.proxy.sweeper.clientCloser.enqueue(r.client)
+		} else {
+			fallbackClientCloser.enqueue(r.client)
+		}
 	}
 }
 
@@ -247,7 +307,7 @@ func (f *activeFlow) allowed(m policyMatcher, now time.Time) bool {
 
 func (f *activeFlow) markRevokedLocked() revokedFlow {
 	f.revoked = true
-	r := revokedFlow{cancel: f.cancel}
+	r := revokedFlow{proxy: f.proxy, cancel: f.cancel}
 	if f.upstream != nil && !f.upstreamClosed {
 		f.upstreamClosed = true
 		r.upstream = f.upstream
@@ -265,18 +325,29 @@ func (f *activeFlow) register(ctx context.Context) (context.Context, bool) {
 	}
 	p := f.policy
 	p.mu.Lock()
-	defer p.mu.Unlock()
 	now := f.proxy.now()
 	if f.proxy.isClosed() || ctx.Err() != nil || !f.allowed(p.current(now), now) {
+		p.mu.Unlock()
 		return nil, false
 	}
-	ctx, f.cancel = context.WithCancel(ctx)
-	f.done = ctx.Done()
+	flowCtx, cancel := context.WithCancel(ctx)
+	f.cancel = cancel
+	f.done = flowCtx.Done()
 	if p.active == nil {
 		p.active = make(map[*activeFlow]struct{})
 	}
 	p.active[f] = struct{}{}
-	return ctx, true
+	p.mu.Unlock()
+
+	if !f.proxy.sweeper.registerDial(f, cancel) {
+		p.mu.Lock()
+		delete(p.active, f)
+		f.revoked = true
+		p.mu.Unlock()
+		cancel()
+		return nil, false
+	}
+	return flowCtx, true
 }
 
 func (f *activeFlow) setUpstreamAndCheck(conn net.Conn) bool {
@@ -369,18 +440,40 @@ func (f *activeFlow) close() {
 }
 
 type flowSweeper struct {
-	closedFlag atomic.Bool
-	mu         sync.Mutex
-	policies   map[*flowPolicy]int
-	total      int
-	running    bool
-	closed     bool
-	stopCh     chan struct{}
-	wg         sync.WaitGroup
+	closedFlag   atomic.Bool
+	clientCloser connCloseQueue
+	mu           sync.Mutex
+	policies     map[*flowPolicy]int
+	dialing      map[*activeFlow]context.CancelFunc
+	total        int
+	running      bool
+	closed       bool
+	stopCh       chan struct{}
+	wg           sync.WaitGroup
 }
 
 func (s *flowSweeper) isClosed() bool {
 	return s.closedFlag.Load()
+}
+
+func (s *flowSweeper) registerDial(f *activeFlow, cancel context.CancelFunc) bool {
+	s.mu.Lock()
+	if s.closed {
+		s.mu.Unlock()
+		return false
+	}
+	if s.dialing == nil {
+		s.dialing = make(map[*activeFlow]context.CancelFunc)
+	}
+	s.dialing[f] = cancel
+	s.mu.Unlock()
+	return true
+}
+
+func (s *flowSweeper) unregisterDial(f *activeFlow) {
+	s.mu.Lock()
+	delete(s.dialing, f)
+	s.mu.Unlock()
 }
 
 func (s *flowSweeper) track(proxy *Proxy, p *flowPolicy) bool {
@@ -431,6 +524,14 @@ func (s *flowSweeper) close(proxy *Proxy) {
 	for p := range s.policies {
 		policies = append(policies, p)
 	}
+	var dialCancels []context.CancelFunc
+	if len(s.dialing) > 0 {
+		dialCancels = make([]context.CancelFunc, 0, len(s.dialing))
+		for _, cancel := range s.dialing {
+			dialCancels = append(dialCancels, cancel)
+		}
+		clear(s.dialing)
+	}
 	if s.running {
 		close(s.stopCh)
 		s.running = false
@@ -438,6 +539,9 @@ func (s *flowSweeper) close(proxy *Proxy) {
 	}
 	s.mu.Unlock()
 
+	for _, cancel := range dialCancels {
+		cancel()
+	}
 	var revoked []revokedFlow
 	for _, p := range policies {
 		revoked = p.revokeAllForProxyCollect(proxy, revoked)

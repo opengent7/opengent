@@ -647,20 +647,22 @@ func TestProxyBlockPrivateRejectsTenantPrivateCIDRButAllowsPlatform(t *testing.T
 
 func TestProxyConnectPublicOnlyEnforcesStrictPrivateAndPlatformRejection(t *testing.T) {
 	rep := &recordingReporter{}
+	resolve := func(_ context.Context, host string) ([]netip.Addr, error) {
+		switch host {
+		case "github.com":
+			return []netip.Addr{netip.MustParseAddr("140.82.121.4")}, nil
+		case "enroll.corp.test":
+			return []netip.Addr{netip.MustParseAddr("10.43.0.10")}, nil
+		case "mixed.github.com":
+			return []netip.Addr{netip.MustParseAddr("10.0.0.5"), netip.MustParseAddr("140.82.121.4")}, nil
+		default:
+			return nil, errors.New("nxdomain")
+		}
+	}
 	p := &Proxy{
-		Tables: testTables(t, loopback),
-		Resolve: func(_ context.Context, host string) ([]netip.Addr, error) {
-			switch host {
-			case "github.com":
-				return []netip.Addr{netip.MustParseAddr("140.82.121.4")}, nil
-			case "enroll.corp.test":
-				return []netip.Addr{netip.MustParseAddr("10.43.0.10")}, nil
-			case "mixed.github.com":
-				return []netip.Addr{netip.MustParseAddr("10.0.0.5"), netip.MustParseAddr("140.82.121.4")}, nil
-			default:
-				return nil, errors.New("nxdomain")
-			}
-		},
+		Tables:     testTables(t, loopback),
+		Resolve:    resolve,
+		ResolveAll: resolve,
 		Dial: func(_ context.Context, _, _ string) (net.Conn, error) {
 			c1, c2 := net.Pipe()
 			go func() {

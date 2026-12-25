@@ -1282,37 +1282,74 @@ func TestNewTunnelEgressPublicOnlyDualStackAAAARejection(t *testing.T) {
 		})
 	}
 
-	var calls atomic.Int32
-	noAllProxy := &Proxy{
-		BlockPrivate: false,
-		Resolve: func(context.Context, string) ([]netip.Addr, error) {
-			if calls.Add(1) == 1 {
-				return []netip.Addr{netip.MustParseAddr("140.82.112.3")}, nil
-			}
-			return []netip.Addr{netip.MustParseAddr("10.0.0.5")}, nil
-		},
-		Dial: func(context.Context, string, string) (net.Conn, error) {
-			return scriptConn{r: bytes.NewReader(nil)}, nil
-		},
-		Report:       discardReporter{},
-		Now:          func() time.Time { return now },
-		Logger:       slog.New(slog.DiscardHandler),
-		DialTimeout:  time.Second,
-		SniffTimeout: time.Second,
-	}
-	defer noAllProxy.Close()
-	fp := newFlowPolicy(Client{InstanceID: "ins_1"}, Policy{Rules: []Rule{{Domain: "sep.example.com", Ports: []uint16{443}, Action: ActionAllow}}}.Compile(), time.Time{})
-	if f, _, ok := noAllProxy.connectTarget(context.Background(), fp, "sep.example.com", 443, false); !ok {
-		t.Fatal("first non-publicOnly lookup failed")
-	} else {
-		f.close()
-	}
-	if f, _, ok := noAllProxy.connectTarget(context.Background(), fp, "sep.example.com", 443, true); ok {
-		f.close()
-		t.Fatal("publicOnly lookup must not reuse all:false cache entry even when ResolveAll is nil")
-	}
-	if calls.Load() != 2 {
-		t.Fatalf("expected separate lookup for publicOnly=true, got %d total calls", calls.Load())
+	for _, disableCache := range []bool{false, true} {
+		for _, warmIPv4 := range []bool{false, true} {
+			name := fmt.Sprintf("ResolveAll_nil/disableCache=%v/warmIPv4=%v", disableCache, warmIPv4)
+			t.Run(name, func(t *testing.T) {
+				var calls atomic.Int32
+				noAllProxy := &Proxy{
+					BlockPrivate:    true,
+					DisableDNSCache: disableCache,
+					Resolve: func(context.Context, string) ([]netip.Addr, error) {
+						calls.Add(1)
+						return []netip.Addr{netip.MustParseAddr("140.82.112.3")}, nil
+					},
+					Dial: func(context.Context, string, string) (net.Conn, error) {
+						c1, c2 := net.Pipe()
+						go func() {
+							defer func() { _ = c2.Close() }()
+							_, _ = io.Copy(io.Discard, c2)
+						}()
+						return c1, nil
+					},
+					Report:       discardReporter{},
+					Now:          func() time.Time { return now },
+					Logger:       slog.New(slog.DiscardHandler),
+					DialTimeout:  time.Second,
+					SniffTimeout: time.Second,
+				}
+				defer noAllProxy.Close()
+
+				pol := Policy{Rules: []Rule{{Domain: "sep.example.com", Ports: []uint16{443}, Action: ActionAllow}}}
+				fp := newFlowPolicy(Client{InstanceID: "ins_1"}, pol.Compile(), time.Time{})
+				if warmIPv4 {
+					f, _, ok := noAllProxy.connectTarget(context.Background(), fp, "sep.example.com", 443, false)
+					if !ok {
+						t.Fatal("warm ip4 connectTarget failed")
+					}
+					f.close()
+				}
+				callsBefore := calls.Load()
+
+				client, server := net.Pipe()
+				defer func() { _ = client.Close() }()
+				go func() {
+					defer func() { _ = server.Close() }()
+					noAllProxy.connectWithMatcher(context.Background(), server, fp)
+				}()
+				go func() {
+					_, _ = fmt.Fprintf(client, "CONNECT sep.example.com:443 HTTP/1.1\r\nHost: sep.example.com:443\r\n%s: 1\r\n\r\n", HeaderPublicOnly)
+				}()
+				_ = client.SetReadDeadline(time.Now().Add(2 * time.Second))
+				resp, err := http.ReadResponse(bufio.NewReader(client), &http.Request{Method: http.MethodConnect})
+				if err != nil {
+					t.Fatalf("read response: %v", err)
+				}
+				_ = resp.Body.Close()
+				if resp.StatusCode != http.StatusForbidden {
+					t.Fatalf("publicOnly with ResolveAll==nil status = %d, want 403", resp.StatusCode)
+				}
+				if got := resp.Header.Get(HeaderPublicOnly); got != "" {
+					t.Fatalf("publicOnly with ResolveAll==nil must not emit %s header, got %q", HeaderPublicOnly, got)
+				}
+				if calls.Load() != callsBefore {
+					t.Fatalf("publicOnly with ResolveAll==nil must not fall back to Resolve (calls %d -> %d)", callsBefore, calls.Load())
+				}
+				if _, cached := noAllProxy.cachedProxyAddrs(proxyDNSKey{host: "sep.example.com", all: true}, now); cached {
+					t.Fatal("publicOnly with ResolveAll==nil must not populate all:true cache")
+				}
+			})
+		}
 	}
 }
 
@@ -1610,5 +1647,204 @@ func TestExtendUntilSamplesNowAfterLockAndRevokesExpired(t *testing.T) {
 				t.Fatal("expired flow survived SetPolicy after clock crossed expiry while waiting on fp.mu")
 			}
 		})
+	}
+}
+
+func TestCloseRevokedFlowsGlobalConcurrencyCapAndDrain(t *testing.T) {
+	runtime.GC()
+	time.Sleep(20 * time.Millisecond)
+	baseG := runtime.NumGoroutine()
+
+	p := &Proxy{Logger: slog.New(slog.DiscardHandler)}
+	defer p.Close()
+
+	release := make(chan struct{})
+	defer func() {
+		select {
+		case <-release:
+		default:
+			close(release)
+		}
+	}()
+
+	const (
+		singleRevocations = 100
+		batchCount        = 4
+		batchSize         = 25
+		totalFlows        = singleRevocations + batchCount*batchSize
+	)
+
+	upstreams := make([]*trackedCloseConn, 0, totalFlows)
+	clients := make([]*blockingCloseConn, 0, totalFlows)
+	makePair := func() revokedFlow {
+		u1, u2 := net.Pipe()
+		t.Cleanup(func() { _ = u2.Close() })
+		up := newTrackedCloseConn(u1)
+		c1, c2 := net.Pipe()
+		t.Cleanup(func() { _ = c2.Close() })
+		cli := &blockingCloseConn{Conn: c1, started: make(chan struct{}), release: release}
+		upstreams = append(upstreams, up)
+		clients = append(clients, cli)
+		return revokedFlow{proxy: p, upstream: up, client: cli}
+	}
+
+	singles := make([]revokedFlow, singleRevocations)
+	for i := range singles {
+		singles[i] = makePair()
+	}
+	batches := make([][]revokedFlow, batchCount)
+	for b := range batches {
+		batch := make([]revokedFlow, batchSize)
+		for i := range batch {
+			batch[i] = makePair()
+		}
+		batches[b] = batch
+	}
+
+	var wg sync.WaitGroup
+	start := time.Now()
+	for i := range singles {
+		wg.Add(1)
+		go func(r revokedFlow) {
+			defer wg.Done()
+			closeRevokedFlows([]revokedFlow{r})
+		}(singles[i])
+	}
+	for b := range batches {
+		wg.Add(1)
+		go func(batch []revokedFlow) {
+			defer wg.Done()
+			closeRevokedFlows(batch)
+		}(batches[b])
+	}
+	wg.Wait()
+	if elapsed := time.Since(start); elapsed > 200*time.Millisecond {
+		t.Fatalf("concurrent closeRevokedFlows took %v, expected non-blocking", elapsed)
+	}
+
+	for i, up := range upstreams {
+		select {
+		case <-up.closed:
+		default:
+			t.Fatalf("upstream %d was not closed synchronously", i)
+		}
+	}
+
+	time.Sleep(30 * time.Millisecond)
+	p.sweeper.clientCloser.mu.Lock()
+	activeWorkers := p.sweeper.clientCloser.workers
+	p.sweeper.clientCloser.mu.Unlock()
+	if activeWorkers > maxRevokeCloseWorkers {
+		t.Fatalf("active close workers = %d, exceeded cap %d", activeWorkers, maxRevokeCloseWorkers)
+	}
+	if peakG := runtime.NumGoroutine(); peakG > baseG+maxRevokeCloseWorkers+16 {
+		t.Fatalf("goroutine growth unbounded: peak=%d base=%d cap=%d", peakG, baseG, maxRevokeCloseWorkers)
+	}
+
+	close(release)
+
+	deadline := time.Now().Add(3 * time.Second)
+	for time.Now().Before(deadline) {
+		p.sweeper.clientCloser.mu.Lock()
+		w := p.sweeper.clientCloser.workers
+		q := len(p.sweeper.clientCloser.queue)
+		p.sweeper.clientCloser.mu.Unlock()
+		if w == 0 && q == 0 {
+			break
+		}
+		time.Sleep(10 * time.Millisecond)
+	}
+	p.sweeper.clientCloser.mu.Lock()
+	remW := p.sweeper.clientCloser.workers
+	remQ := len(p.sweeper.clientCloser.queue)
+	p.sweeper.clientCloser.mu.Unlock()
+	if remW != 0 || remQ != 0 {
+		t.Fatalf("clientCloser did not drain cleanly: workers=%d queue=%d", remW, remQ)
+	}
+	for i, cli := range clients {
+		if !cli.closed.Load() {
+			t.Fatalf("client %d was never closed", i)
+		}
+	}
+}
+
+func TestProxyCloseCancelsInFlightDialBeforeAttach(t *testing.T) {
+	dialStarted := make(chan struct{})
+	dialErr := make(chan error, 1)
+
+	p := &Proxy{
+		BlockPrivate: true,
+		Resolve: func(context.Context, string) ([]netip.Addr, error) {
+			return []netip.Addr{netip.MustParseAddr("140.82.112.3")}, nil
+		},
+		Dial: func(ctx context.Context, _, _ string) (net.Conn, error) {
+			close(dialStarted)
+			<-ctx.Done()
+			err := ctx.Err()
+			dialErr <- err
+			return nil, err
+		},
+		Report:       discardReporter{},
+		Now:          time.Now,
+		Logger:       slog.New(slog.DiscardHandler),
+		DialTimeout:  10 * time.Second,
+		SniffTimeout: time.Second,
+	}
+	fp := newFlowPolicy(
+		Client{InstanceID: "ins_1"},
+		Policy{Rules: []Rule{{Domain: "api.github.com", Ports: []uint16{443}, Action: ActionAllow}}}.Compile(),
+		time.Time{},
+	)
+
+	connectDone := make(chan bool, 1)
+	go func() {
+		f, _, ok := p.connectTarget(context.Background(), fp, "api.github.com", 443, false)
+		if ok {
+			f.close()
+		}
+		connectDone <- ok
+	}()
+
+	select {
+	case <-dialStarted:
+	case <-time.After(time.Second):
+		t.Fatal("Dial did not start")
+	}
+
+	closeStart := time.Now()
+	p.Close()
+
+	select {
+	case err := <-dialErr:
+		if !errors.Is(err, context.Canceled) {
+			t.Fatalf("Dial err = %v, want context.Canceled", err)
+		}
+	case <-time.After(200 * time.Millisecond):
+		t.Fatal("Proxy.Close() did not cancel in-flight Dial promptly")
+	}
+	if elapsed := time.Since(closeStart); elapsed > 200*time.Millisecond {
+		t.Fatalf("in-flight Dial cancellation took %v, expected <200ms", elapsed)
+	}
+
+	select {
+	case ok := <-connectDone:
+		if ok {
+			t.Fatal("connectTarget unexpectedly succeeded after Proxy.Close()")
+		}
+	case <-time.After(time.Second):
+		t.Fatal("connectTarget did not return after Dial cancellation")
+	}
+
+	fp.mu.Lock()
+	active := len(fp.active)
+	fp.mu.Unlock()
+	p.sweeper.mu.Lock()
+	dialing := len(p.sweeper.dialing)
+	total := p.sweeper.total
+	running := p.sweeper.running
+	p.sweeper.mu.Unlock()
+	if active != 0 || dialing != 0 || total != 0 || running {
+		t.Fatalf("residual state after mid-dial Proxy.Close(): active=%d dialing=%d total=%d running=%v",
+			active, dialing, total, running)
 	}
 }
