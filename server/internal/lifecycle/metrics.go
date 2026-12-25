@@ -83,38 +83,14 @@ var allowedTargetTypes = map[string]struct{}{
 }
 
 var allowedConfigureSteps = map[string]struct{}{
-	"config_options":         {},
-	"egress_sync":            {},
-	"build_config":           {},
-	"put_config":             {},
-	"record_state":           {},
-	"substitute":             {},
-	"substitute_providers":   {},
-	"substitute_mcp":         {},
-	"managed_policy":         {},
-	"install_acp":            {},
-	"acp_install":            {},
-	"expand":                 {},
-	"agent_packages":         {},
-	"drain_lock":             {},
-	"cli_override":           {},
-	"cli_overrides":          {},
-	"sync_cli_overrides":     {},
-	"resolve_installed_clis": {},
-	"resolve_clis":           {},
-	"scrub":                  {},
-	"files_secrets":          {},
-	"cap_sync":               {},
-	"start_runtime":          {},
-	"og_init":                {},
-	"og_init_start":          {},
-	"init_start":             {},
-	"warm_undrain":           {},
-	"warm_verify":            {},
-	"capabilities":           {},
-	"files":                  {},
-	"secrets":                {},
-	"total":                  {},
+	"put_config":    {},
+	"acp_install":   {},
+	"cli_override":  {},
+	"scrub":         {},
+	"files_secrets": {},
+	"cap_sync":      {},
+	"start_runtime": {},
+	"total":         {},
 }
 
 var allowedStartupOutcomes = map[string]struct{}{
@@ -170,9 +146,9 @@ func (m *StartupMetrics) ObservePhase(phase, opType, targetType, wakeKind string
 		d = 0
 	}
 	m.phaseDuration.WithLabelValues(
-		normalizePhase(phase),
-		normalizeOpType(opType),
-		normalizeTargetType(targetType),
+		normalizeLabel(phase, allowedPhases),
+		normalizeLabel(opType, allowedOpTypes),
+		normalizeLabel(targetType, allowedTargetTypes),
 		normalizeWakeKind(wakeKind),
 	).Observe(d.Seconds())
 }
@@ -184,7 +160,7 @@ func (m *StartupMetrics) ObserveConfigureStep(step string, d time.Duration) {
 	if d < 0 {
 		d = 0
 	}
-	m.configureStepDuration.WithLabelValues(normalizeConfigureStep(step)).Observe(d.Seconds())
+	m.configureStepDuration.WithLabelValues(normalizeLabel(step, allowedConfigureSteps)).Observe(d.Seconds())
 }
 
 func (m *StartupMetrics) ObserveStartup(opType, targetType, wakeKind, outcome string, d time.Duration) {
@@ -195,30 +171,16 @@ func (m *StartupMetrics) ObserveStartup(opType, targetType, wakeKind, outcome st
 		d = 0
 	}
 	m.startupDuration.WithLabelValues(
-		normalizeOpType(opType),
-		normalizeTargetType(targetType),
+		normalizeLabel(opType, allowedOpTypes),
+		normalizeLabel(targetType, allowedTargetTypes),
 		normalizeWakeKind(wakeKind),
-		normalizeStartupOutcome(outcome),
+		normalizeLabel(outcome, allowedStartupOutcomes),
 	).Observe(d.Seconds())
 }
 
-func normalizePhase(phase string) string {
-	if _, ok := allowedPhases[phase]; ok {
-		return phase
-	}
-	return labelUnknown
-}
-
-func normalizeOpType(opType string) string {
-	if _, ok := allowedOpTypes[opType]; ok {
-		return opType
-	}
-	return labelUnknown
-}
-
-func normalizeTargetType(targetType string) string {
-	if _, ok := allowedTargetTypes[targetType]; ok {
-		return targetType
+func normalizeLabel(value string, allowed map[string]struct{}) string {
+	if _, ok := allowed[value]; ok {
+		return value
 	}
 	return labelUnknown
 }
@@ -232,20 +194,6 @@ func normalizeWakeKind(wakeKind string) string {
 	default:
 		return labelUnknown
 	}
-}
-
-func normalizeConfigureStep(step string) string {
-	if _, ok := allowedConfigureSteps[step]; ok {
-		return step
-	}
-	return labelUnknown
-}
-
-func normalizeStartupOutcome(outcome string) string {
-	if _, ok := allowedStartupOutcomes[outcome]; ok {
-		return outcome
-	}
-	return labelUnknown
 }
 
 func isStartupOp(opType string) bool {

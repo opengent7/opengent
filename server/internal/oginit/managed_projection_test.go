@@ -3,6 +3,7 @@ package oginit
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"net"
 	"net/http"
 	"net/http/httptest"
@@ -342,5 +343,123 @@ func TestManagedProjectionLimitationLifecycle(t *testing.T) {
 	changed.MCPLimitations[0].Reason = "agent_unavailable"
 	if !ManagedProjectionRequiresRestart(changed, p) {
 		t.Fatal("limitation change skipped restart")
+	}
+}
+
+func TestMergeSortedUniqueSortsAndDeduplicates(t *testing.T) {
+	if got := mergeSortedUnique(nil, nil); got != nil {
+		t.Fatalf("empty merge = %v, want nil", got)
+	}
+	got := mergeSortedUnique(
+		[]string{".codex/auth.json", "z", "b"},
+		[]string{".claude/.credentials.json", "b", "a"},
+	)
+	want := []string{".claude/.credentials.json", ".codex/auth.json", "a", "b", "z"}
+	if !slices.Equal(got, want) {
+		t.Fatalf("mergeSortedUnique = %v, want %v", got, want)
+	}
+}
+
+type failingProjectionAgent struct {
+	*fakeAgent
+	scrubErr   error
+	filesErr   error
+	secretsErr error
+	syncErr    error
+}
+
+func (a *failingProjectionAgent) ScrubSubscriptions(ctx context.Context, dryRun bool, allowDrivers []string) ([]string, error) {
+	if a.scrubErr != nil {
+		return nil, a.scrubErr
+	}
+	return a.fakeAgent.ScrubSubscriptions(ctx, dryRun, allowDrivers)
+}
+
+func (a *failingProjectionAgent) WriteFiles(ctx context.Context, files []File) error {
+	if a.filesErr != nil {
+		return a.filesErr
+	}
+	return a.fakeAgent.WriteFiles(ctx, files)
+}
+
+func (a *failingProjectionAgent) WriteSecrets(ctx context.Context, files []SecretFile) error {
+	if a.secretsErr != nil {
+		return a.secretsErr
+	}
+	return a.fakeAgent.WriteSecrets(ctx, files)
+}
+
+func (a *failingProjectionAgent) SyncCapabilities(ctx context.Context, plan json.RawMessage) (CapabilityReport, error) {
+	if a.syncErr != nil {
+		return CapabilityReport{}, a.syncErr
+	}
+	return a.fakeAgent.SyncCapabilities(ctx, plan)
+}
+
+func TestOpStartRuntimeEarlyFailuresReturnPendingPolicyReceipt(t *testing.T) {
+	sentinel := errors.New("boom")
+	cases := []struct {
+		name  string
+		setup func(*Server, *Request, *failingProjectionAgent)
+	}{
+		{
+			name:  "migrateSubscriptionState",
+			setup: func(_ *Server, _ *Request, a *failingProjectionAgent) { a.scrubErr = sentinel },
+		},
+		{
+			name:  "WriteFiles",
+			setup: func(_ *Server, _ *Request, a *failingProjectionAgent) { a.filesErr = sentinel },
+		},
+		{
+			name: "verifyDir secrets",
+			setup: func(s *Server, req *Request, _ *failingProjectionAgent) {
+				s.SecretsDir = t.TempDir()
+				s.VerifyDir = func(string, uint32, uint32) error { return sentinel }
+				req.Secrets = []SecretFile{{Name: "token", Content: "secret"}}
+			},
+		},
+		{
+			name:  "WriteSecrets",
+			setup: func(_ *Server, _ *Request, a *failingProjectionAgent) { a.secretsErr = sentinel },
+		},
+		{
+			name: "stageManagedPolicy",
+			setup: func(s *Server, _ *Request, _ *failingProjectionAgent) {
+				s.ManagedPolicyPath = t.TempDir()
+			},
+		},
+		{
+			name: "syncCapabilities non-apply error",
+			setup: func(_ *Server, req *Request, a *failingProjectionAgent) {
+				req.ManagedProjection = nil
+				req.Capabilities = json.RawMessage(`{"revision":1}`)
+				a.syncErr = sentinel
+			},
+		},
+	}
+
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			s, req := projectionServer(t)
+			agent := &failingProjectionAgent{fakeAgent: &fakeAgent{}}
+			s.Agent = agent
+			tc.setup(s, &req, agent)
+			res := s.Handle(context.Background(), req)
+			if res.OK {
+				t.Fatalf("expected failure for %s", tc.name)
+			}
+			if res.Timings == nil || res.Timings.TotalMS == nil {
+				t.Fatalf("expected timings on failure response: %+v", res)
+			}
+			if tc.name == "syncCapabilities non-apply error" {
+				if res.Error != "sync capabilities: "+sentinel.Error() {
+					t.Fatalf("expected error %q, got %q", "sync capabilities: "+sentinel.Error(), res.Error)
+				}
+				return
+			}
+			if res.PolicyReceipt == nil || res.PolicyReceipt.Loaded || !res.PolicyReceipt.Retryable || !slices.Contains(res.PolicyReceipt.Failures, "start_failed") {
+				t.Fatalf("expected pending start_failed PolicyReceipt, got %+v", res.PolicyReceipt)
+			}
+		})
 	}
 }

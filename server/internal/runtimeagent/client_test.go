@@ -109,7 +109,7 @@ func TestClientPinsRuntimeKeyAcrossControlRequests(t *testing.T) {
 		wantOK bool
 	}{{first, true}, {first, true}, {rotated, true}, {second, false}, {first, true}} {
 		addr = tc.addr
-		if err := client.PutConfig(t.Context(), ConfigRequest{}); (err == nil) != tc.wantOK {
+		if _, err := client.PutConfigWithResult(t.Context(), ConfigRequest{}); (err == nil) != tc.wantOK {
 			t.Fatalf("unexpected result for control connection, want success=%v, err=%v", tc.wantOK, err)
 		}
 	}
@@ -172,7 +172,7 @@ func TestPutConfigMapsStaleConflict(t *testing.T) {
 		},
 		Cert: server.TLS.Certificates[0],
 	}
-	err := client.PutConfig(context.Background(), ConfigRequest{})
+	_, err := client.PutConfigWithResult(context.Background(), ConfigRequest{})
 	if !errors.Is(err, ErrStaleConfiguration) {
 		t.Fatalf("stale config conflict must be recognizable, got %v", err)
 	}

@@ -38,7 +38,7 @@ type Sniffer struct {
 	end            jsonEnd
 	over           bool
 	u              Usage
-	prompt         promptCount
+	prompt         PromptCount
 	served         string
 	ended          bool
 	failed         bool
@@ -372,6 +372,9 @@ func hasASCIIUpper(b []byte) bool {
 
 func (s *Sniffer) parseJSON(b []byte) bool {
 	if s.proto == wire.Gemini {
+		if !json.Valid(b) {
+			return false
+		}
 		s.parseSlowJSON(b)
 		return true
 	}
@@ -641,9 +644,9 @@ func (s *Sniffer) parseJSON(b []byte) bool {
 		if !idOK || !modelOK {
 			return true
 		}
-		var cu *cUsage
+		var cu *ChatUsage
 		if len(rawUsage) > 0 && !bytes.Equal(rawUsage, nullLiteral) {
-			var parsed cUsage
+			var parsed ChatUsage
 			if json.Unmarshal(rawUsage, &parsed) != nil {
 				return true
 			}
@@ -658,7 +661,8 @@ func (s *Sniffer) parseJSON(b []byte) bool {
 		}
 		if cu != nil {
 			if s.sse {
-				s.u.add(cu.streamed(&s.prompt))
+				v, hasInput := cu.Streamed(&s.prompt)
+				s.u.addStreamed(v, hasInput)
 			} else {
 				s.u.add(cu.usage())
 			}
@@ -829,7 +833,7 @@ func (s *Sniffer) parseSlowJSON(b []byte) {
 			ID      string          `json:"id"`
 			Error   json.RawMessage `json:"error"`
 			Model   string          `json:"model"`
-			Usage   *cUsage         `json:"usage"`
+			Usage   *ChatUsage      `json:"usage"`
 			Choices []struct {
 				Delta struct {
 					Content          string            `json:"content"`
@@ -854,7 +858,8 @@ func (s *Sniffer) parseSlowJSON(b []byte) {
 			}
 			if v.Usage != nil {
 				if s.sse {
-					s.u.add(v.Usage.streamed(&s.prompt))
+					u, hasInput := v.Usage.Streamed(&s.prompt)
+					s.u.addStreamed(u, hasInput)
 				} else {
 					s.u.add(v.Usage.usage())
 				}
@@ -955,7 +960,8 @@ func (s *Sniffer) parseSlowJSON(b []byte) {
 			}
 			if c.UsageMetadata != nil {
 				if s.sse {
-					s.u.add(c.UsageMetadata.streamed(&s.prompt))
+					u, hasInput := c.UsageMetadata.streamed(&s.prompt)
+					s.u.addStreamed(u, hasInput)
 				} else {
 					s.u.add(c.UsageMetadata.usage())
 				}

@@ -191,13 +191,13 @@ func TestManagedPolicyLinkedEnvironmentsAndDocumentDigest(t *testing.T) {
 	doc.SupportURL = "https://help.acme.example/t3"
 	doc.Limits.LinkedEnvironments = &linked
 
-	d1, err := ManagedPolicyDocumentDigest(doc)
-	if err != nil || len(d1) != 64 {
-		t.Fatalf("ManagedPolicyDocumentDigest = (%q, %v), want 64-char sha256", d1, err)
-	}
 	raw, err := MarshalManagedPolicy(doc)
 	if err != nil {
 		t.Fatalf("MarshalManagedPolicy: %v", err)
+	}
+	d1 := ManagedPolicyDigest(raw)
+	if len(d1) != 64 {
+		t.Fatalf("ManagedPolicyDigest = %q, want 64-char sha256", d1)
 	}
 	if err := ValidateManagedPolicyJSON(raw); err != nil {
 		t.Fatalf("ValidateManagedPolicyJSON: %v", err)
@@ -216,13 +216,13 @@ func TestManagedPolicyLinkedEnvironmentsAndDocumentDigest(t *testing.T) {
 
 	badSupport := doc
 	badSupport.SupportURL = "http://insecure.example/support"
-	if _, err := ManagedPolicyDocumentDigest(badSupport); err == nil {
+	if _, err := MarshalManagedPolicy(badSupport); err == nil {
 		t.Fatal("expected http supportUrl to be rejected")
 	}
 
 	dupClients := doc
 	dupClients.Limits.Clients = []string{"remote", "remote"}
-	if _, err := ManagedPolicyDocumentDigest(dupClients); err == nil {
+	if _, err := MarshalManagedPolicy(dupClients); err == nil {
 		t.Fatal("expected duplicate clients to be rejected")
 	}
 }

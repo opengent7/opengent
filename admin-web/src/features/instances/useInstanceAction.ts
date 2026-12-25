@@ -320,10 +320,7 @@ async function callInstanceAction(
   }
 }
 
-export function useInstanceAction(tenant: string) {
-  const { t, i18n } = useTranslation("instances");
-  const queryClient = useQueryClient();
-  const router = useRouter();
+function useTenantPollers(tenant: string) {
   const controllersByTenantRef = useRef<Map<string, Set<AbortController>>>(new Map());
   useEffect(() => {
     const byTenant = controllersByTenantRef.current;
@@ -334,6 +331,14 @@ export function useInstanceAction(tenant: string) {
       byTenant.delete(tenant);
     };
   }, [tenant]);
+  return controllersByTenantRef;
+}
+
+export function useInstanceAction(tenant: string) {
+  const { t, i18n } = useTranslation("instances");
+  const queryClient = useQueryClient();
+  const router = useRouter();
+  const controllersByTenantRef = useTenantPollers(tenant);
   const refresh = () => invalidateInstanceViews(queryClient, tenant);
 
   return async function run(
@@ -474,16 +479,7 @@ type PendingBulkOp = {
 export function useBulkInstanceAction(tenant: string) {
   const { t, i18n } = useTranslation("instances");
   const queryClient = useQueryClient();
-  const controllersByTenantRef = useRef<Map<string, Set<AbortController>>>(new Map());
-  useEffect(() => {
-    const byTenant = controllersByTenantRef.current;
-    return () => {
-      const set = byTenant.get(tenant);
-      if (!set) return;
-      for (const ac of set) ac.abort();
-      byTenant.delete(tenant);
-    };
-  }, [tenant]);
+  const controllersByTenantRef = useTenantPollers(tenant);
   const listSep = i18n.language.startsWith("zh") ? "；" : "; ";
 
   return async function runBulk(action: InstanceAction, targets: Target[]): Promise<void> {

@@ -56,17 +56,16 @@ type SessionState struct {
 }
 
 type Step struct {
-	Seq                    int         `json:"seq"`
-	Method                 string      `json:"method,omitempty"`
-	Path                   string      `json:"path"`
-	ExpectedRequestDigest  string      `json:"expected_request_digest,omitempty"`
-	ExpectedToolArgsDigest string      `json:"expected_tool_args_digest,omitempty"`
-	StatusCode             int         `json:"status_code,omitempty"`
-	ContentType            string      `json:"content_type,omitempty"`
-	ResponseBody           string      `json:"response_body,omitempty"`
-	SSEChunks              []string    `json:"sse_chunks,omitempty"`
-	Usage                  meter.Usage `json:"usage"`
-	RestartT3After         bool        `json:"restart_t3_after,omitempty"`
+	Seq                   int         `json:"seq"`
+	Method                string      `json:"method,omitempty"`
+	Path                  string      `json:"path"`
+	ExpectedRequestDigest string      `json:"expected_request_digest,omitempty"`
+	StatusCode            int         `json:"status_code,omitempty"`
+	ContentType           string      `json:"content_type,omitempty"`
+	ResponseBody          string      `json:"response_body,omitempty"`
+	SSEChunks             []string    `json:"sse_chunks,omitempty"`
+	Usage                 meter.Usage `json:"usage"`
+	RestartT3After        bool        `json:"restart_t3_after,omitempty"`
 }
 
 type Fixture struct {

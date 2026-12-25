@@ -22,16 +22,12 @@ const PLUGIN = {
   updated_at: "2026-10-24T08:00:00Z",
 } as unknown as PlatformPlugin;
 
-function wrap(node: React.ReactElement) {
-  return renderWithQueryClient(node);
-}
-
 it("changes the tenant default after confirmation", async () => {
   const user = userEvent.setup();
   const set = vi
     .spyOn(api.modelGatewayPlugins, "setTenantDefault")
     .mockResolvedValue({ ...PLUGIN, tenant_default_status: "enabled" });
-  wrap(<PluginTenantDefaultField plugin={PLUGIN} name="CLIProxyAPI" />);
+  renderWithQueryClient(<PluginTenantDefaultField plugin={PLUGIN} name="CLIProxyAPI" />);
   const select = screen.getByRole("combobox", { name: "租户默认" });
   expect(select).toHaveTextContent("默认停用");
   await user.click(screen.getByRole("button", { name: "查看说明" }));

@@ -14,6 +14,7 @@ import (
 
 	"github.com/opengent7/opengent/server/internal/provider/sandbox"
 	"github.com/opengent7/opengent/server/internal/provider/sandbox/e2bwire"
+	"github.com/opengent7/opengent/server/internal/provider/sandbox/e2bwire/e2bwiretest"
 )
 
 type cubeTransport struct{ http.Handler }
@@ -27,8 +28,8 @@ func (c cubeTransport) RoundTrip(req *http.Request) (*http.Response, error) {
 	return response.Result(), nil
 }
 
-func templateDriver() (*fakeCube, *Driver, sandbox.Target) {
-	f := newFakeCube()
+func templateDriver() (*e2bwiretest.Server, *Driver, sandbox.Target) {
+	f := e2bwiretest.New(e2bwiretest.DialectCubeSandbox)
 	d := &Driver{
 		HTTP:  &http.Client{Transport: cubeTransport{f}},
 		Allow: []string{"10.0.0.5:8443"}, PollInterval: time.Millisecond,
@@ -86,11 +87,11 @@ func TestCubeTemplateRecovery(t *testing.T) {
 			require.ErrorIs(t, d.Prepare(first, target, req.Image, req.Resources), context.Canceled)
 			prior := reg.prior
 			require.Equal(t, "building", prior.Status)
-			remote := f.byID(prior.ResourceID)
+			remote := f.ByID(prior.ResourceID)
 			require.NotNil(t, remote)
-			remote.status = tc.status
-			f.buildFails = tc.failBuild
-			f.buildBody = nil
+			remote.Status = tc.status
+			f.BuildFails = tc.failBuild
+			f.BuildBody = nil
 			if tc.failRecord {
 				reg.recordErr = sandbox.ErrTemplateIdentity
 			}
@@ -109,7 +110,7 @@ func TestCubeTemplateRecovery(t *testing.T) {
 			} else {
 				require.NoError(t, err)
 			}
-			require.Nil(t, f.buildBody)
+			require.Nil(t, f.BuildBody)
 			require.Len(t, reg.terminal, 1)
 			got := reg.terminal[0]
 			require.Equal(t, &prior, got.Prior)
@@ -122,9 +123,9 @@ func TestCubeTemplateRecovery(t *testing.T) {
 				require.Equal(t, "ready", got.Status)
 			}
 			if tc.ensure && err == nil {
-				require.Len(t, f.created, 1)
+				require.Len(t, f.Created, 1)
 			} else {
-				require.Empty(t, f.created)
+				require.Empty(t, f.Created)
 			}
 		})
 	}
@@ -146,7 +147,7 @@ func TestCubeTemplateOwnership(t *testing.T) {
 			f, d, target := templateDriver()
 			req := ensureReq("ins_owner")
 			name, _, _ := TemplateName(req.Image, req.Resources)
-			f.templates[name] = &fakeTemplate{id: "tpl", job: "job", status: "ready"}
+			f.Templates[name] = &e2bwiretest.Template{ID: "tpl", Build: "job", Status: "ready"}
 			reg := &cubeRegistry{prior: sandbox.TemplateRegistration{Bound: tc.bound, ResourceID: tc.id, BuildID: tc.job}}
 			if tc.name == "changed_config" {
 				reg.prior.Status = "ready"
@@ -161,10 +162,10 @@ func TestCubeTemplateOwnership(t *testing.T) {
 				require.NoError(t, err)
 			}
 			require.Empty(t, reg.terminal)
-			require.Nil(t, f.buildBody)
+			require.Nil(t, f.BuildBody)
 			if tc.name == "replacement" {
 				require.ErrorIs(t, d.RemoveTemplate(t.Context(), target, sandbox.Template{Name: name, ResourceID: tc.id}), sandbox.ErrTemplateIdentity)
-				require.Empty(t, f.deleted)
+				require.Empty(t, f.Deleted)
 			}
 		})
 	}
@@ -176,7 +177,7 @@ func TestCubeTemplateDetailMismatch(t *testing.T) {
 			f, d, target := templateDriver()
 			req := ensureReq("ins_detail")
 			name, _, _ := TemplateName(req.Image, req.Resources)
-			f.templates[name] = &fakeTemplate{id: "tpl", job: "job", status: "ready"}
+			f.Templates[name] = &e2bwiretest.Template{ID: "tpl", Build: "job", Status: "ready"}
 			reg := &cubeRegistry{prior: sandbox.TemplateRegistration{
 				Bound: true, ResourceID: "tpl", BuildID: "job", Status: "building",
 			}}
@@ -190,7 +191,7 @@ func TestCubeTemplateDetailMismatch(t *testing.T) {
 			})}
 			require.ErrorIs(t, d.Prepare(t.Context(), target, req.Image, req.Resources), sandbox.ErrTemplateIdentity)
 			require.Empty(t, reg.terminal)
-			require.Nil(t, f.buildBody)
+			require.Nil(t, f.BuildBody)
 		})
 	}
 }
@@ -209,21 +210,21 @@ func TestCubeTemplateDisk(t *testing.T) {
 			} else {
 				require.NoError(t, d.Ensure(t.Context(), target, req))
 			}
-			require.Equal(t, fmt.Sprintf("%dG", tc.first), f.buildBody["writableLayerSize"])
-			first := f.buildBody["name"]
-			f.buildBody = nil
+			require.Equal(t, fmt.Sprintf("%dG", tc.first), f.BuildBody["writableLayerSize"])
+			first := f.BuildBody["name"]
+			f.BuildBody = nil
 			req = ensureReq("ins_second")
 			req.Resources.DiskBytes = tc.second << 30
 			require.NoError(t, d.Ensure(t.Context(), target, req))
-			require.Equal(t, fmt.Sprintf("%dG", tc.second), f.buildBody["writableLayerSize"])
-			second := f.buildBody["name"]
+			require.Equal(t, fmt.Sprintf("%dG", tc.second), f.BuildBody["writableLayerSize"])
+			second := f.BuildBody["name"]
 			require.NotEqual(t, first, second)
-			require.Equal(t, f.templates[second.(string)].id, f.created[len(f.created)-1]["templateID"])
-			f.buildBody = nil
+			require.Equal(t, f.Templates[second.(string)].ID, f.Created[len(f.Created)-1]["templateID"])
+			f.BuildBody = nil
 			req.Resources.DiskBytes--
 			require.NoError(t, d.Prepare(t.Context(), target, req.Image, req.Resources))
-			require.Nil(t, f.buildBody)
-			require.Len(t, f.templates, 2)
+			require.Nil(t, f.BuildBody)
+			require.Len(t, f.Templates, 2)
 		})
 	}
 }
@@ -232,7 +233,7 @@ func TestCubeTemplateDiskBoundariesAndLegacyCleanup(t *testing.T) {
 	f, d, target := templateDriver()
 	req := ensureReq("ins_disk")
 	legacy, _, _ := e2bwire.TemplateName(req.Image, req.Resources)
-	f.templates[legacy] = &fakeTemplate{id: "legacy", status: "ready"}
+	f.Templates[legacy] = &e2bwiretest.Template{ID: "legacy", Status: "ready"}
 	for _, tc := range []struct {
 		bytes int64
 		size  string
@@ -241,16 +242,16 @@ func TestCubeTemplateDiskBoundariesAndLegacyCleanup(t *testing.T) {
 	} {
 		req.Resources.DiskBytes = tc.bytes
 		require.NoError(t, d.Prepare(t.Context(), target, req.Image, req.Resources))
-		require.Equal(t, tc.size, f.buildBody["writableLayerSize"])
+		require.Equal(t, tc.size, f.BuildBody["writableLayerSize"])
 	}
-	require.Len(t, f.templates, 4)
+	require.Len(t, f.Templates, 4)
 	tpl := sandbox.Template{Name: legacy, ResourceID: "legacy"}
-	f.sandboxes["busy"] = &fakeSandbox{id: "busy", template: "legacy", state: "running"}
+	f.Sandboxes["busy"] = &e2bwiretest.Sandbox{ID: "busy", Template: "legacy", State: "running"}
 	require.ErrorIs(t, d.RemoveTemplate(t.Context(), target, tpl), sandbox.ErrTemplateInUse)
-	delete(f.sandboxes, "busy")
+	delete(f.Sandboxes, "busy")
 	require.NoError(t, d.RemoveTemplate(t.Context(), target, tpl))
-	require.Equal(t, []string{"legacy"}, f.deleted)
-	require.Len(t, f.templates, 3)
+	require.Equal(t, []string{"legacy"}, f.Deleted)
+	require.Len(t, f.Templates, 3)
 }
 
 func TestCubeBuildStatusCase(t *testing.T) {
@@ -261,7 +262,7 @@ func TestCubeBuildStatusCase(t *testing.T) {
 			f, d, target := templateDriver()
 			req := ensureReq("ins_case")
 			name, _, _ := TemplateName(req.Image, req.Resources)
-			f.templates[name] = &fakeTemplate{id: "tpl", job: "job", status: "building"}
+			f.Templates[name] = &e2bwiretest.Template{ID: "tpl", Build: "job", Status: "building"}
 			reg := &cubeRegistry{prior: sandbox.TemplateRegistration{
 				Bound: true, ResourceID: "tpl", BuildID: "job", Status: "building",
 			}}
@@ -293,7 +294,7 @@ func TestCubeTemplatePollIdentity(t *testing.T) {
 			f, d, target := templateDriver()
 			req := ensureReq("ins_poll")
 			name, _, _ := TemplateName(req.Image, req.Resources)
-			f.templates[name] = &fakeTemplate{id: "tpl", job: "job", status: "ready"}
+			f.Templates[name] = &e2bwiretest.Template{ID: "tpl", Build: "job", Status: "ready"}
 			reg := &cubeRegistry{prior: sandbox.TemplateRegistration{Bound: true, ResourceID: "tpl", BuildID: "job", Status: "ready"}}
 			d.Templates = reg
 			var reads int
@@ -311,9 +312,9 @@ func TestCubeTemplatePollIdentity(t *testing.T) {
 			})}
 			err := d.Ensure(t.Context(), target, req)
 			require.ErrorIs(t, err, sandbox.ErrTemplateIdentity)
-			require.Empty(t, f.created)
+			require.Empty(t, f.Created)
 			require.Empty(t, reg.terminal)
-			require.Nil(t, f.buildBody)
+			require.Nil(t, f.BuildBody)
 		})
 	}
 }

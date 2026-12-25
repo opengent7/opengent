@@ -91,7 +91,6 @@ export function useProviderAdvancedSettings({
     showAdvanced,
     onToggleAdvanced: () => setShowAdvanced((v) => !v),
     authHeader,
-    setAuthHeader,
     onAuthHeaderChange: setAuthHeader,
     allowedProjectIds,
     onAllowedProjectIdsChange: setAllowedProjectIds,

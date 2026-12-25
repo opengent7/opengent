@@ -7,25 +7,27 @@ import { useTranslation } from "react-i18next";
 
 import { DataTable } from "~/components/DataTable";
 import { ErrorAlert } from "~/components/ErrorAlert";
-import { HelpTip } from "~/components/HelpTip";
 import { PageHeader } from "~/components/PageHeader";
 import { Button } from "~/components/ui/button";
-import { Card, CardContent, CardDescription, CardHeader } from "~/components/ui/card";
 import { Field, FieldError, FieldGroup, FieldLabel, FieldTitle } from "~/components/ui/field";
 import { Input } from "~/components/ui/input";
-import { Skeleton } from "~/components/ui/skeleton";
-import { ToggleGroup, ToggleGroupItem } from "~/components/ui/toggle-group";
 import { isTenantAdmin, type TenantAccess } from "~/features/access/permissions";
 import { OptionSelect } from "~/features/config/components/OptionSelect";
 import { tenantProjectsQuery } from "~/features/tenants/api";
-import { LlmBackendCostsView } from "~/features/usage/components/LlmBackendCostsView";
-import { LlmRequestsTable } from "~/features/usage/components/LlmRequestsTable";
-import { LlmTrendChartsGrid } from "~/features/usage/components/LlmTrendChartsGrid";
 import {
   exportLlmUsageReport,
   llmUsageOverviewQuery,
   llmUsageReportQuery,
 } from "~/features/usage/api";
+import { LlmBackendCostsView } from "~/features/usage/components/LlmBackendCostsView";
+import {
+  estimatedUSD,
+  HOURLY_MAX_DAYS,
+  LlmOverviewSection,
+  tokenTotal,
+  UsageRangeToolbar,
+} from "~/features/usage/components/LlmOverviewSection";
+import { LlmRequestsTable } from "~/features/usage/components/LlmRequestsTable";
 import {
   cacheHitRate,
   formatCurrency,
@@ -36,8 +38,6 @@ import {
   defaultUsageRange,
   LLM_GROUP_BY,
   type LlmUsageFilters,
-  type UsageDatePreset,
-  usagePresetRange,
   usageRangeDays,
   type UsageSearch,
   validUsageRange,
@@ -48,11 +48,8 @@ import { formatNumber } from "~/lib/format";
 
 type LlmMetrics = components["schemas"]["LlmUsageMetrics"];
 type LlmRow = components["schemas"]["LlmUsageReportRow"];
-type LlmCost = components["schemas"]["LlmUsageCost"];
 
 const ALL = "__all__";
-const DATE_PRESETS: readonly UsageDatePreset[] = ["today", "7d", "30d", "this_month", "last_month"];
-const HOURLY_MAX_DAYS = 14;
 
 type LlmUsagePageProps = {
   access: TenantAccess;
@@ -60,14 +57,6 @@ type LlmUsagePageProps = {
   onSearch: (search: UsageSearch) => void;
   tabs?: ReactNode;
 };
-
-function tokenTotal(m: LlmMetrics): number {
-  return m.input_tokens + m.output_tokens + m.cache_read_tokens + m.cache_write_tokens;
-}
-
-function estimatedUSD(cost: LlmCost | undefined) {
-  return cost?.estimated.find((item) => item.currency === "USD");
-}
 
 export function LlmUsagePage({ access, search, onSearch, tabs }: LlmUsagePageProps) {
   const { t, i18n } = useTranslation("llmUsage");
@@ -155,8 +144,6 @@ export function LlmUsagePage({ access, search, onSearch, tabs }: LlmUsagePagePro
     mutationFn: () => exportLlmUsageReport(access.tenant.id, filters, groupBy),
   });
 
-  const costVisible = overview.data?.cost_visible === true;
-  const totalCost = costVisible ? overview.data?.total_cost : undefined;
   const reportCostVisible = report.data?.cost_visible === true;
   const showReasoningCol = (report.data?.items ?? []).some(
     (r) => (r.metrics.reasoning_tokens ?? 0) > 0,
@@ -282,100 +269,6 @@ export function LlmUsagePage({ access, search, onSearch, tabs }: LlmUsagePagePro
       : []),
   ];
 
-  const metrics = overview.data?.totals;
-  const totalCacheHit = metrics
-    ? cacheHitRate(metrics.input_tokens, metrics.cache_read_tokens, metrics.cache_write_tokens)
-    : null;
-  const totalFailRate =
-    metrics && metrics.request_count > 0 ? metrics.failed_count / metrics.request_count : null;
-  const cards: { key: string; label: string; value: string; hint?: string; estimate?: boolean }[] =
-    metrics
-      ? [
-          {
-            key: "requests",
-            label: t("metrics.requests"),
-            value: formatNumber(metrics.request_count, locale),
-            hint:
-              metrics.denied_count > 0 || metrics.aborted_count > 0
-                ? t("metrics.deniedAborted", {
-                    denied: formatNumber(metrics.denied_count, locale),
-                    aborted: formatNumber(metrics.aborted_count, locale),
-                  })
-                : undefined,
-          },
-          {
-            key: "failed",
-            label: t("metrics.failed"),
-            value: formatNumber(metrics.failed_count, locale),
-            hint:
-              totalFailRate !== null && metrics.failed_count > 0
-                ? t("metrics.failureRate", { rate: formatPercent(totalFailRate, locale) })
-                : undefined,
-          },
-          {
-            key: "tokens",
-            label: t("metrics.tokens"),
-            value: formatNumber(tokenTotal(metrics), locale),
-            hint:
-              (metrics.reasoning_tokens ?? 0) > 0
-                ? t("metrics.reasoningSub", {
-                    tokens: formatNumber(metrics.reasoning_tokens ?? 0, locale),
-                  })
-                : undefined,
-          },
-          {
-            key: "cache_hit_rate",
-            label: t("metrics.cacheHitRate"),
-            value: totalCacheHit !== null ? formatPercent(totalCacheHit, locale) : "—",
-            hint:
-              metrics.cache_write_tokens > 0
-                ? t("metrics.cacheWriteSub", {
-                    tokens: formatNumber(metrics.cache_write_tokens, locale),
-                  })
-                : undefined,
-          },
-          {
-            key: "avg_latency",
-            label: t("metrics.avgLatency"),
-            value: metrics.request_count > 0 ? formatDuration(metrics.avg_latency_ms, locale) : "—",
-            hint:
-              (metrics.web_search_requests ?? 0) > 0
-                ? t("metrics.webSearchSub", {
-                    count: formatNumber(metrics.web_search_requests ?? 0, locale),
-                  })
-                : undefined,
-          },
-          ...(estimatedUSD(totalCost)
-            ? [
-                {
-                  key: "cost_usd",
-                  label: t("cost.estimated"),
-                  value: formatCurrency(estimatedUSD(totalCost)!.amount, locale),
-                  estimate: true,
-                },
-              ]
-            : []),
-          ...(totalCost && (totalCost.subscription_request_count ?? 0) > 0
-            ? [
-                {
-                  key: "subscription",
-                  label: t("cost.subscription"),
-                  value: formatNumber(totalCost.subscription_request_count ?? 0, locale),
-                },
-              ]
-            : []),
-          ...(totalCost
-            ? [
-                {
-                  key: "unpriced",
-                  label: t("cost.unpriced"),
-                  value: formatNumber(totalCost.unpriced_request_count, locale),
-                },
-              ]
-            : []),
-        ]
-      : [];
-
   return (
     <div className="flex flex-col gap-6">
       <PageHeader
@@ -390,53 +283,18 @@ export function LlmUsagePage({ access, search, onSearch, tabs }: LlmUsagePagePro
         }
       />
       {tabs}
-      <div className="flex flex-wrap items-center justify-between gap-2">
-        <div
-          className="flex flex-wrap items-center gap-1.5"
-          role="group"
-          aria-label={t("filters.presets.label")}
-        >
-          {DATE_PRESETS.map((preset) => {
-            const range = usagePresetRange(preset, presetTz);
-            const active = from === range.from && to === range.to;
-            return (
-              <Button
-                key={preset}
-                type="button"
-                variant={active ? "secondary" : "outline"}
-                size="xs"
-                onClick={() => set({ from: range.from, to: range.to })}
-              >
-                {t(`filters.presets.${preset}`)}
-              </Button>
-            );
-          })}
-        </div>
-        {llmView === "report" ? (
-          <div className="flex items-center gap-2">
-            <ToggleGroup
-              variant="outline"
-              size="sm"
-              aria-label={t("filters.granularity")}
-              value={[effectiveGranularity]}
-              onValueChange={(v) => {
-                const next = v[0];
-                if (next === "day") set({ llm_granularity: undefined });
-                else if (next === "hour" && hourlyAllowed) set({ llm_granularity: "hour" });
-              }}
-            >
-              <ToggleGroupItem value="day">{t("filters.granularityDay")}</ToggleGroupItem>
-              <ToggleGroupItem
-                value="hour"
-                disabled={!hourlyAllowed}
-                title={!hourlyAllowed ? t("filters.hourlyLimitHint") : undefined}
-              >
-                {t("filters.granularityHour")}
-              </ToggleGroupItem>
-            </ToggleGroup>
-          </div>
-        ) : null}
-      </div>
+      <UsageRangeToolbar
+        from={from}
+        to={to}
+        presetTz={presetTz}
+        onRangeChange={set}
+        showGranularity={llmView === "report"}
+        effectiveGranularity={effectiveGranularity}
+        hourlyAllowed={hourlyAllowed}
+        onGranularityChange={(next) =>
+          set({ llm_granularity: next === "day" ? undefined : "hour" })
+        }
+      />
       <FieldGroup
         className={
           llmView === "report"
@@ -518,56 +376,17 @@ export function LlmUsagePage({ access, search, onSearch, tabs }: LlmUsagePagePro
       ) : null}
       {valid && llmView === "report" ? (
         <>
-          {overview.error ? (
-            <ErrorAlert error={overview.error} onRetry={() => void overview.refetch()} />
-          ) : (
-            <section aria-label={t("totals")} className="flex flex-col gap-2">
-              <div className="grid grid-cols-[repeat(auto-fit,minmax(11rem,1fr))] gap-3">
-                {overview.isPending
-                  ? Array.from({ length: 3 }, (_, i) => (
-                      <Card key={i} size="sm">
-                        <CardHeader>
-                          <Skeleton className="h-4 w-24" />
-                        </CardHeader>
-                        <CardContent>
-                          <Skeleton className="h-7 w-28" />
-                        </CardContent>
-                      </Card>
-                    ))
-                  : cards.map((card) => (
-                      <Card key={card.key} size="sm">
-                        <CardHeader>
-                          <CardDescription className="flex items-center gap-1.5">
-                            <span>{card.label}</span>
-                            {card.estimate && totalCost ? (
-                              <HelpTip content={t("cost.note")} />
-                            ) : null}
-                          </CardDescription>
-                        </CardHeader>
-                        <CardContent className="flex flex-col gap-0.5">
-                          <span className="text-xl font-medium tabular-nums">{card.value}</span>
-                          {card.hint ? (
-                            <span className="text-xs text-muted-foreground tabular-nums">
-                              {card.hint}
-                            </span>
-                          ) : null}
-                        </CardContent>
-                      </Card>
-                    ))}
-              </div>
-            </section>
-          )}
-          {overview.error ? null : (
-            <LlmTrendChartsGrid
-              daily={overview.data?.daily}
-              hourly={overview.data?.hourly}
-              effectiveGranularity={effectiveGranularity}
-              costVisible={costVisible}
-              isPending={overview.isPending}
-              locale={locale}
-              tz={tz}
-            />
-          )}
+          <LlmOverviewSection
+            overview={overview.data}
+            isPending={overview.isPending}
+            error={overview.error}
+            onRetry={() => void overview.refetch()}
+            effectiveGranularity={effectiveGranularity}
+            tz={tz}
+            locale={locale}
+            skeletonCount={3}
+            showTenantBreakdown
+          />
           <DataTable
             columns={columns}
             data={report.data?.items}

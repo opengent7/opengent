@@ -15,7 +15,6 @@ import {
   SheetHeader,
   SheetTitle,
 } from "~/components/ui/sheet";
-import { Skeleton } from "~/components/ui/skeleton";
 import {
   type RouteGroup,
   type RouteRevision,
@@ -166,9 +165,7 @@ function RevisionSheet({ tenant, group, revision, onClose }: RevisionSheetProps)
           </SheetDescription>
         </SheetHeader>
         <div className="flex flex-col gap-3 overflow-y-auto px-4 pb-4">
-          {query.isPending ? (
-            <Skeleton className="h-32" />
-          ) : query.isError ? (
+          {query.isError ? (
             <ErrorAlert error={query.error} />
           ) : (
             <>

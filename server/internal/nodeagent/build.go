@@ -51,16 +51,11 @@ type BuildOptions struct {
 
 const DefaultBuildKitImage = imagebuild.DefaultBuildKitImage
 
-var (
-	errBuildCancelled = errors.New("build cancelled")
-	errBuildTimeout   = errors.New("build timed out")
-)
-
 type buildRunner struct {
 	opts BuildOptions
 
+	tracker *imagebuild.BuildTracker
 	mu      sync.Mutex
-	running map[string]context.CancelCauseFunc
 	bases   map[string]*sync.Mutex
 	dbs     scanDBs
 	logger  *slog.Logger
@@ -82,7 +77,7 @@ func (a *Agent) SetBuilder(opts BuildOptions) {
 	if opts.TrivyImage == "" {
 		opts.TrivyImage = DefaultTrivyImage
 	}
-	a.builds = &buildRunner{opts: opts, running: map[string]context.CancelCauseFunc{}, bases: map[string]*sync.Mutex{}, logger: a.logger}
+	a.builds = &buildRunner{opts: opts, tracker: imagebuild.NewBuildTracker(), bases: map[string]*sync.Mutex{}, logger: a.logger}
 }
 
 func (a *Agent) CleanupOrphanBuilds(ctx context.Context) {
@@ -105,31 +100,14 @@ func (a *Agent) activeBuilds() []string {
 	if a.builds == nil {
 		return nil
 	}
-	a.builds.mu.Lock()
-	defer a.builds.mu.Unlock()
-	out := make([]string, 0, len(a.builds.running))
-	for id := range a.builds.running {
-		out = append(out, id)
-	}
-	slices.Sort(out)
-	return out
+	return a.builds.tracker.Active()
 }
 
 func (a *Agent) cancelBuild(buildID, reason string) {
 	if a.builds == nil {
 		return
 	}
-	a.builds.mu.Lock()
-	cancel := a.builds.running[buildID]
-	a.builds.mu.Unlock()
-	if cancel == nil {
-		return
-	}
-	if reason == "timeout" {
-		cancel(errBuildTimeout)
-	} else {
-		cancel(errBuildCancelled)
-	}
+	a.builds.tracker.Cancel(buildID, reason)
 }
 
 func (a *Agent) startBuild(sessionCtx context.Context, m *tunnelv1.RunImageBuild) {
@@ -141,46 +119,26 @@ func (a *Agent) startBuild(sessionCtx context.Context, m *tunnelv1.RunImageBuild
 		return
 	}
 	ctx, cancel := context.WithCancelCause(context.WithoutCancel(sessionCtx))
-	a.builds.mu.Lock()
-	if _, ok := a.builds.running[m.GetBuildId()]; ok {
-		a.builds.mu.Unlock()
+	if !a.builds.tracker.TryAdd(m.GetBuildId(), cancel) {
 		cancel(nil)
 		return
 	}
-	a.builds.running[m.GetBuildId()] = cancel
-	a.builds.mu.Unlock()
 	a.wgMu.Lock()
 	a.wg.Add(1)
 	a.wgMu.Unlock()
 	go func() {
 		defer a.wg.Done()
 		defer func() {
-			a.builds.mu.Lock()
-			delete(a.builds.running, m.GetBuildId())
-			a.builds.mu.Unlock()
+			a.builds.tracker.Remove(m.GetBuildId())
 			cancel(nil)
 		}()
 		a.runBuild(ctx, m)
 	}()
 }
 
-type buildFailure struct {
-	phase, code, message string
-}
-
-func (f *buildFailure) Error() string { return f.code + ": " + f.message }
-
-func fail(phase, code, format string, args ...any) error {
-	return &buildFailure{phase: phase, code: code, message: fmt.Sprintf(format, args...)}
-}
-
-func buildSecrets(m *tunnelv1.RunImageBuild) []string {
-	return []string{m.GetPushToken(), m.GetBaseAuth().GetToken(), m.GetRescanAuth().GetToken(), m.GetScan().GetDbAuth().GetToken()}
-}
-
 func (a *Agent) runBuild(ctx context.Context, m *tunnelv1.RunImageBuild) {
 	r := a.builds
-	secrets := buildSecrets(m)
+	secrets := imagebuild.BuildSecrets(m)
 	log := newBuildLog(a, m.GetBuildId(), m.GetTenantId(), m.GetLogLimitBytes(), secrets)
 	dir := filepath.Join(r.opts.WorkDir, "builds", m.GetBuildId())
 	defer func() {
@@ -194,24 +152,10 @@ func (a *Agent) runBuild(ctx context.Context, m *tunnelv1.RunImageBuild) {
 	}()
 	st, err := a.executeBuild(ctx, m, dir, log)
 	if err != nil {
-		var f *buildFailure
-		switch cause := context.Cause(ctx); {
-		case errors.Is(cause, errBuildCancelled):
-			st = &tunnelv1.ImageBuildStatus{Phase: domain.BuildCancelled}
-			_, _ = fmt.Fprintf(log, "\n[opengent] build cancelled\n")
-		case errors.Is(cause, errBuildTimeout):
-			st = &tunnelv1.ImageBuildStatus{Phase: domain.BuildFailed, ErrorCode: domain.BuildErrTimeout, Message: "the build exceeded its time limit"}
-			_, _ = fmt.Fprintf(log, "\n[opengent] build timed out\n")
-		case errors.As(err, &f):
-			st = &tunnelv1.ImageBuildStatus{Phase: f.phase, ErrorCode: f.code, Message: f.message}
-			_, _ = fmt.Fprintf(log, "\n[opengent] %s: %s\n", f.code, f.message)
-		default:
-			st = &tunnelv1.ImageBuildStatus{Phase: domain.BuildFailed, ErrorCode: domain.BuildErrFailed, Message: "internal error on the build machine"}
-			a.logger.Warn("image build failed", "build_id", m.GetBuildId(), "error", redact(err.Error(), secrets...))
-		}
+		st = imagebuild.StatusFromError(ctx, err, log, a.logger, m.GetBuildId(), secrets)
 	}
 	log.Close()
-	st.Message = redact(st.Message, secrets...)
+	st.Message = imagebuild.Redact(st.Message, secrets...)
 	st.BuildId, st.TenantId = m.GetBuildId(), m.GetTenantId()
 	a.sendBuildStatus(st)
 }
@@ -235,7 +179,7 @@ func (a *Agent) executeBuild(ctx context.Context, m *tunnelv1.RunImageBuild, dir
 		if ctx.Err() != nil {
 			return nil, ctx.Err()
 		}
-		return nil, fail(domain.BuildFailed, domain.BuildErrPrepareFailed, "pull base image: %v", err)
+		return nil, imagebuild.Fail(domain.BuildFailed, domain.BuildErrPrepareFailed, "pull base image: %v", err)
 	}
 	a.sendBuildStatus(&tunnelv1.ImageBuildStatus{BuildId: m.GetBuildId(), TenantId: m.GetTenantId(), Phase: domain.BuildBuilding})
 	_, _ = fmt.Fprintf(log, "[build] starting the builder (runtime %s)\n", runtimeName(m.GetSandboxRuntime()))
@@ -243,7 +187,7 @@ func (a *Agent) executeBuild(ctx context.Context, m *tunnelv1.RunImageBuild, dir
 	if timeout <= 0 {
 		timeout = 30 * time.Minute
 	}
-	bctx, cancel := context.WithTimeoutCause(ctx, timeout, errBuildTimeout)
+	bctx, cancel := context.WithTimeoutCause(ctx, timeout, imagebuild.ErrBuildTimeout)
 	defer cancel()
 	err = r.opts.Builder.RunBuild(bctx, docker.BuildSpec{
 		BuildID: m.GetBuildId(), TenantID: m.GetTenantId(), Image: r.opts.BuildKitImage, SandboxRuntime: m.GetSandboxRuntime(),
@@ -256,19 +200,19 @@ func (a *Agent) executeBuild(ctx context.Context, m *tunnelv1.RunImageBuild, dir
 	}, log)
 	switch {
 	case err == nil:
-	case errors.Is(context.Cause(bctx), errBuildTimeout) && ctx.Err() == nil:
-		return nil, fail(domain.BuildFailed, domain.BuildErrTimeout, "the build step exceeded %s", timeout)
+	case errors.Is(context.Cause(bctx), imagebuild.ErrBuildTimeout) && ctx.Err() == nil:
+		return nil, imagebuild.Fail(domain.BuildFailed, domain.BuildErrTimeout, "the build step exceeded %s", timeout)
 	case ctx.Err() != nil:
 		return nil, ctx.Err()
 	case errors.Is(err, docker.ErrBuildFailed):
 		if log.networkErr.Load() {
-			return nil, fail(domain.BuildFailed, domain.BuildErrFailed, "a build command failed; the build log shows name resolution or connection errors, check the tenant's egress rules and presets for the sources the build needs (system packages, npm, pip)")
+			return nil, imagebuild.Fail(domain.BuildFailed, domain.BuildErrFailed, "a build command failed; the build log shows name resolution or connection errors, check the tenant's egress rules and presets for the sources the build needs (system packages, npm, pip)")
 		}
-		return nil, fail(domain.BuildFailed, domain.BuildErrFailed, "a build command failed; see the build log")
+		return nil, imagebuild.Fail(domain.BuildFailed, domain.BuildErrFailed, "a build command failed; see the build log")
 	case errors.Is(err, docker.ErrBuildOutputTooLarge):
-		return nil, fail(domain.BuildRejected, domain.BuildErrImageTooLarge, "the image is larger than the build disk limit")
+		return nil, imagebuild.Fail(domain.BuildRejected, domain.BuildErrImageTooLarge, "the image is larger than the build disk limit")
 	default:
-		return nil, fail(domain.BuildFailed, domain.BuildErrPrepareFailed, "the build machine could not run the build: %v", redact(err.Error(), buildSecrets(m)...))
+		return nil, imagebuild.Fail(domain.BuildFailed, domain.BuildErrPrepareFailed, "the build machine could not run the build: %v", imagebuild.Redact(err.Error(), imagebuild.BuildSecrets(m)...))
 	}
 	phase := func(p string) {
 		a.sendBuildStatus(&tunnelv1.ImageBuildStatus{BuildId: m.GetBuildId(), TenantId: m.GetTenantId(), Phase: p})
@@ -288,18 +232,18 @@ func (a *Agent) executeRescan(ctx context.Context, m *tunnelv1.RunImageBuild, di
 		if ctx.Err() != nil {
 			return nil, ctx.Err()
 		}
-		return nil, fail(domain.BuildFailed, domain.BuildErrPrepareFailed, "pull base image: %v", err)
+		return nil, imagebuild.Fail(domain.BuildFailed, domain.BuildErrPrepareFailed, "pull base image: %v", err)
 	}
 	ref, err := name.NewDigest(m.GetRescanImage())
 	if err != nil {
-		return nil, fail(domain.BuildFailed, domain.BuildErrPrepareFailed, "the image must be pinned by digest")
+		return nil, imagebuild.Fail(domain.BuildFailed, domain.BuildErrPrepareFailed, "the image must be pinned by digest")
 	}
 	img, err := remote.Image(ref, r.remoteOptions(ctx, m.GetRescanAuth().GetToken())...)
 	if err != nil {
 		if ctx.Err() != nil {
 			return nil, ctx.Err()
 		}
-		return nil, fail(domain.BuildFailed, domain.BuildErrPrepareFailed, "pull the image: %v", redact(err.Error(), m.GetRescanAuth().GetToken()))
+		return nil, imagebuild.Fail(domain.BuildFailed, domain.BuildErrPrepareFailed, "pull the image: %v", imagebuild.Redact(err.Error(), m.GetRescanAuth().GetToken()))
 	}
 	a.sendBuildStatus(&tunnelv1.ImageBuildStatus{BuildId: m.GetBuildId(), TenantId: m.GetTenantId(), Phase: domain.BuildScanning})
 	st, first, err := builtStatus(img, base)
@@ -307,16 +251,16 @@ func (a *Agent) executeRescan(ctx context.Context, m *tunnelv1.RunImageBuild, di
 		return nil, err
 	}
 	if d, err := img.Digest(); err != nil || d.String() != ref.DigestStr() {
-		return nil, fail(domain.BuildFailed, domain.BuildErrPrepareFailed, "the pulled image does not match its digest")
+		return nil, imagebuild.Fail(domain.BuildFailed, domain.BuildErrPrepareFailed, "the pulled image does not match its digest")
 	}
 	tarPath := filepath.Join(dir, "image.tar")
 	if err := tarball.WriteToFile(tarPath, smokeTag(m.GetBuildId()), img); err != nil {
 		if ctx.Err() != nil {
 			return nil, ctx.Err()
 		}
-		return nil, fail(domain.BuildFailed, domain.BuildErrPrepareFailed, "write the image archive: %v", redact(err.Error(), m.GetRescanAuth().GetToken()))
+		return nil, imagebuild.Fail(domain.BuildFailed, domain.BuildErrPrepareFailed, "write the image archive: %v", imagebuild.Redact(err.Error(), m.GetRescanAuth().GetToken()))
 	}
-	diffs, err := diffIDs(img)
+	diffs, err := imagebuild.DiffIDs(img)
 	if err != nil {
 		return nil, err
 	}
@@ -335,7 +279,7 @@ func smokeTag(buildID string) name.Tag {
 func builtStatus(img v1.Image, base baseImage) (*tunnelv1.ImageBuildStatus, int, error) {
 	mf, err := img.Manifest()
 	if err != nil {
-		return nil, 0, fail(domain.BuildFailed, domain.BuildErrPublishFailed, "read the image manifest: %v", err)
+		return nil, 0, imagebuild.Fail(domain.BuildFailed, domain.BuildErrPublishFailed, "read the image manifest: %v", err)
 	}
 	built := make([]string, 0, len(mf.Layers))
 	for _, l := range mf.Layers {
@@ -343,7 +287,7 @@ func builtStatus(img v1.Image, base baseImage) (*tunnelv1.ImageBuildStatus, int,
 	}
 	first, err := domain.CheckBaseLayers(base.layers, built)
 	if err != nil {
-		return nil, 0, fail(domain.BuildRejected, domain.BuildErrBaseModified, "the image does not start with the base image layers")
+		return nil, 0, imagebuild.Fail(domain.BuildRejected, domain.BuildErrBaseModified, "the image does not start with the base image layers")
 	}
 	st := &tunnelv1.ImageBuildStatus{Phase: domain.BuildBuilt}
 	for i, l := range mf.Layers {
@@ -366,15 +310,15 @@ func runtimeName(rt string) string {
 func renderBuildContext(m *tunnelv1.RunImageBuild, dir string) error {
 	spec, err := domain.ParseCustomImageSpec(m.GetSpec())
 	if err != nil {
-		return fail(domain.BuildFailed, domain.BuildErrPrepareFailed, "invalid spec: %v", err)
+		return imagebuild.Fail(domain.BuildFailed, domain.BuildErrPrepareFailed, "invalid spec: %v", err)
 	}
 	rendered, _, err := domain.RenderCustomImageWith(spec, domain.SecretScanFilesOnly)
 	if err != nil {
-		return fail(domain.BuildFailed, domain.BuildErrPrepareFailed, "render spec: %v", err)
+		return imagebuild.Fail(domain.BuildFailed, domain.BuildErrPrepareFailed, "render spec: %v", err)
 	}
 	sum := sha256.Sum256([]byte(rendered.Dockerfile))
 	if hex.EncodeToString(sum[:]) != m.GetDockerfileSha256() {
-		return fail(domain.BuildFailed, domain.BuildErrPrepareFailed, "the rendered Dockerfile does not match the revision (node and control plane versions differ)")
+		return imagebuild.Fail(domain.BuildFailed, domain.BuildErrPrepareFailed, "the rendered Dockerfile does not match the revision (node and control plane versions differ)")
 	}
 	files := append([]domain.ContextFile{{Path: "Dockerfile", Mode: "0644", Content: rendered.Dockerfile}}, rendered.Files...)
 	for _, f := range files {
@@ -384,7 +328,7 @@ func renderBuildContext(m *tunnelv1.RunImageBuild, dir string) error {
 		}
 		var mode uint32
 		if _, err := fmt.Sscanf(f.Mode, "%o", &mode); err != nil {
-			return fail(domain.BuildFailed, domain.BuildErrPrepareFailed, "invalid mode of %s", f.Path)
+			return imagebuild.Fail(domain.BuildFailed, domain.BuildErrPrepareFailed, "invalid mode of %s", f.Path)
 		}
 		if err := os.WriteFile(p, []byte(f.Content), os.FileMode(mode&0o777)); err != nil {
 			return err
@@ -476,15 +420,15 @@ func (r *buildRunner) publish(ctx context.Context, m *tunnelv1.RunImageBuild, ba
 ) (*tunnelv1.ImageBuildStatus, error) {
 	idx, err := layout.ImageIndexFromPath(outDir)
 	if err != nil {
-		return nil, fail(domain.BuildFailed, domain.BuildErrPublishFailed, "read the build output: %v", err)
+		return nil, imagebuild.Fail(domain.BuildFailed, domain.BuildErrPublishFailed, "read the build output: %v", err)
 	}
 	im, err := idx.IndexManifest()
 	if err != nil || len(im.Manifests) != 1 {
-		return nil, fail(domain.BuildFailed, domain.BuildErrPublishFailed, "the build output must contain exactly one image")
+		return nil, imagebuild.Fail(domain.BuildFailed, domain.BuildErrPublishFailed, "the build output must contain exactly one image")
 	}
 	img, err := idx.Image(im.Manifests[0].Digest)
 	if err != nil {
-		return nil, fail(domain.BuildFailed, domain.BuildErrPublishFailed, "read the built image: %v", err)
+		return nil, imagebuild.Fail(domain.BuildFailed, domain.BuildErrPublishFailed, "read the built image: %v", err)
 	}
 	_, first, err := builtStatus(img, base)
 	if err != nil {
@@ -495,12 +439,12 @@ func (r *buildRunner) publish(ctx context.Context, m *tunnelv1.RunImageBuild, ba
 	var rej *imageRejected
 	switch {
 	case errors.As(err, &rej):
-		return nil, fail(domain.BuildRejected, rej.V.Code, "%s", strings.TrimSpace(rej.V.Path+" "+rej.V.Message))
+		return nil, imagebuild.Fail(domain.BuildRejected, rej.V.Code, "%s", strings.TrimSpace(rej.V.Path+" "+rej.V.Message))
 	case err != nil:
 		if ctx.Err() != nil {
 			return nil, ctx.Err()
 		}
-		return nil, fail(domain.BuildFailed, domain.BuildErrPublishFailed, "check the image: %v", err)
+		return nil, imagebuild.Fail(domain.BuildFailed, domain.BuildErrPublishFailed, "check the image: %v", err)
 	}
 	img = cr.img
 	st, _, err := builtStatus(img, base)
@@ -509,17 +453,17 @@ func (r *buildRunner) publish(ctx context.Context, m *tunnelv1.RunImageBuild, ba
 	}
 	st.StrippedFiles = cr.stripped
 	if limit := m.GetMaxAddedBytes(); limit > 0 && st.AddedBytes > limit {
-		return nil, fail(domain.BuildRejected, domain.BuildErrImageTooLarge, "the added layers (%d bytes) exceed the limit of %d bytes", st.AddedBytes, limit)
+		return nil, imagebuild.Fail(domain.BuildRejected, domain.BuildErrImageTooLarge, "the added layers (%d bytes) exceed the limit of %d bytes", st.AddedBytes, limit)
 	}
 	if r.opts.Scanner == nil {
-		return nil, fail(domain.BuildFailed, domain.BuildErrPublishFailed, "this build machine has no scanner configured")
+		return nil, imagebuild.Fail(domain.BuildFailed, domain.BuildErrPublishFailed, "this build machine has no scanner configured")
 	}
 	tarPath := filepath.Join(workDir, "image.tar")
 	if err := tarball.WriteToFile(tarPath, smokeTag(m.GetBuildId()), img); err != nil {
 		if ctx.Err() != nil {
 			return nil, ctx.Err()
 		}
-		return nil, fail(domain.BuildFailed, domain.BuildErrPublishFailed, "write the image archive: %v", err)
+		return nil, imagebuild.Fail(domain.BuildFailed, domain.BuildErrPublishFailed, "write the image archive: %v", err)
 	}
 	spec, _ := domain.ParseCustomImageSpec(m.GetSpec())
 	envNames := make([]string, 0, len(spec.Env))
@@ -529,19 +473,19 @@ func (r *buildRunner) publish(ctx context.Context, m *tunnelv1.RunImageBuild, ba
 	_, _ = fmt.Fprintf(log, "[smoke] running the smoke checks without network\n")
 	err = r.opts.Scanner.RunSmoke(ctx, docker.SmokeSpec{
 		BuildID: m.GetBuildId(), TenantID: m.GetTenantId(), ImageTar: tarPath, SandboxRuntime: m.GetSandboxRuntime(),
-		CPUMillis: 1000, MemoryBytes: 1 << 30, Script: smokeScript(envNames), Timeout: smokeTimeout,
+		CPUMillis: 1000, MemoryBytes: 1 << 30, Script: imagebuild.SmokeScript(envNames), Timeout: smokeTimeout,
 	}, log)
 	switch {
 	case err == nil:
 	case ctx.Err() != nil:
 		return nil, ctx.Err()
 	case errors.Is(err, docker.ErrSmokeFailed):
-		return nil, fail(domain.BuildRejected, domain.BuildErrSmokeFailed, "the smoke checks failed; see the build log")
+		return nil, imagebuild.Fail(domain.BuildRejected, domain.BuildErrSmokeFailed, "the smoke checks failed; see the build log")
 	default:
 		r.logWarn("run smoke checks", m.GetBuildId(), err)
-		return nil, fail(domain.BuildFailed, domain.BuildErrSmokeFailed, "the smoke checks could not run")
+		return nil, imagebuild.Fail(domain.BuildFailed, domain.BuildErrSmokeFailed, "the smoke checks could not run")
 	}
-	diffs, err := diffIDs(img)
+	diffs, err := imagebuild.DiffIDs(img)
 	if err != nil {
 		return nil, err
 	}
@@ -556,20 +500,20 @@ func (r *buildRunner) publish(ctx context.Context, m *tunnelv1.RunImageBuild, ba
 		}
 		newBytes := imagebuild.StorageNewBytes(layers, m.GetStoredLayers())
 		if newBytes > m.GetStorageRemainingBytes() {
-			return nil, fail(domain.BuildRejected, domain.BuildErrQuotaExceeded,
+			return nil, imagebuild.Fail(domain.BuildRejected, domain.BuildErrQuotaExceeded,
 				"pushing %d new bytes would exceed the image storage quota (%d bytes left)", newBytes, max(m.GetStorageRemainingBytes(), 0))
 		}
 	}
 	tag, err := name.NewTag(m.GetPushRepository() + ":" + m.GetPushTag())
 	if err != nil {
-		return nil, fail(domain.BuildFailed, domain.BuildErrPublishFailed, "invalid push target")
+		return nil, imagebuild.Fail(domain.BuildFailed, domain.BuildErrPublishFailed, "invalid push target")
 	}
 	_, _ = fmt.Fprintf(log, "[publish] pushing %s (%d new layers, %d bytes)\n", tag.String(), len(st.Layers)-first, st.AddedBytes)
 	if err := remote.Write(tag, img, r.remoteOptions(ctx, m.GetPushToken())...); err != nil {
 		if ctx.Err() != nil {
 			return nil, ctx.Err()
 		}
-		return nil, fail(domain.BuildFailed, domain.BuildErrPublishFailed, "push the image: %v", redact(err.Error(), m.GetPushToken()))
+		return nil, imagebuild.Fail(domain.BuildFailed, domain.BuildErrPublishFailed, "push the image: %v", imagebuild.Redact(err.Error(), m.GetPushToken()))
 	}
 	d, err := img.Digest()
 	if err != nil {
@@ -578,15 +522,6 @@ func (r *buildRunner) publish(ctx context.Context, m *tunnelv1.RunImageBuild, ba
 	st.ImageDigest = d.String()
 	_, _ = fmt.Fprintf(log, "[publish] pushed %s@%s\n", m.GetPushRepository(), st.ImageDigest)
 	return st, nil
-}
-
-func redact(s string, secrets ...string) string {
-	for _, sec := range secrets {
-		if len(sec) >= 8 {
-			s = strings.ReplaceAll(s, sec, "[redacted]")
-		}
-	}
-	return s
 }
 
 func (a *Agent) setBuildEgress(ctx context.Context, buildID, tenantID string, rules *tunnelv1.EgressRules, addr netip.Addr) error {
@@ -603,7 +538,7 @@ func (a *Agent) setBuildEgress(ctx context.Context, buildID, tenantID string, ru
 	a.buildEgress[buildID] = buildEgressEntry{tenantID: tenantID, rules: rules, addr: addr}
 	a.egressMu.Unlock()
 	if err := a.renderEgress(ctx, nil, false); err != nil {
-		return fail(domain.BuildFailed, domain.BuildErrPrepareFailed, "write the egress policy: %v", err)
+		return imagebuild.Fail(domain.BuildFailed, domain.BuildErrPrepareFailed, "write the egress policy: %v", err)
 	}
 	select {
 	case <-ctx.Done():
@@ -695,23 +630,12 @@ func (a *Agent) sendBuildStatus(st *tunnelv1.ImageBuildStatus) {
 }
 
 func (a *Agent) sendReliable(msg *tunnelv1.AgentMessage) {
-	a.mu.Lock()
-	s := a.sender
-	a.mu.Unlock()
-	if s == nil {
-		return
-	}
-	for attempt := range 10 {
-		ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
-		err := s.Send(ctx, msg)
-		cancel()
-		if err == nil {
-			return
+	imagebuild.SendReliable(context.Background(), func() imagebuild.MessageSender {
+		a.mu.Lock()
+		defer a.mu.Unlock()
+		if a.sender == nil {
+			return nil
 		}
-		if attempt == 9 {
-			a.logger.Warn("build message not delivered", "error", err)
-			return
-		}
-		time.Sleep(3 * time.Second)
-	}
+		return a.sender
+	}, 0, a.logger, msg)
 }

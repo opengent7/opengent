@@ -179,10 +179,15 @@ func TestPaginate(t *testing.T) {
 		t.Fatalf("collect: %v %v", got, err)
 	}
 	boom := errors.New("boom")
+	sawErr := false
 	for _, err := range Paginate(context.Background(), func(context.Context, *string) ([]string, *string, error) { return nil, nil, boom }) {
 		if !errors.Is(err, boom) {
 			t.Fatalf("paginate error: %v", err)
 		}
+		sawErr = true
+	}
+	if !sawErr {
+		t.Fatal("expected Paginate to yield boom error")
 	}
 }
 
@@ -273,10 +278,15 @@ func TestStreamEventsStopsOnAuthError(t *testing.T) {
 	c := newTestClient(t, func(w http.ResponseWriter, _ *http.Request) {
 		writeJSON(w, 403, map[string]any{"error": map[string]any{"code": "PERMISSION_DENIED", "message": "x"}})
 	})
+	sawErr := false
 	for _, err := range c.StreamEvents(context.Background(), StreamOptions{}) {
 		var apiErr *APIError
 		if !errors.As(err, &apiErr) || apiErr.Code != CodePermissionDenied {
 			t.Fatalf("stream error: %v", err)
 		}
+		sawErr = true
+	}
+	if !sawErr {
+		t.Fatal("expected StreamEvents to yield permission denied APIError")
 	}
 }

@@ -257,9 +257,9 @@ func TestStartRuntimeEphemeralTmpfsReadyAndDegraded(t *testing.T) {
 		}
 		mountInfo := "577 565 0:80 / /run rw,nosuid,nodev - tmpfs tmpfs rw,size=65536k\n" +
 			"578 565 0:81 / /run/opengent/t3-ephemeral rw,nosuid,nodev,noexec,relatime - tmpfs tmpfs rw,size=16384k\n"
-		flags, ok := parseMountInfoFlags(mountInfo, dir)
-		if !ok || flags != (stNoExec|stNoSuid|stNoDev) {
-			t.Fatalf("parseMountInfoFlags = (%#x, %v), want all 3 flags", flags, ok)
+		entry := parseMountInfo(mountInfo, dir)
+		if !entry.found || entry.flags != (stNoExec|stNoSuid|stNoDev) {
+			t.Fatalf("parseMountInfo = %+v, want all 3 flags", entry)
 		}
 	})
 }

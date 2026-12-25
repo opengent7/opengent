@@ -127,23 +127,12 @@ function ProjectLlmBudgetForm({
   }, [dirty, onDirtyChange]);
 
   const save = useApiMutation({
-    mutationFn: () => {
-      const d = parseBoundedUsd(usdDaily, MAX_BUDGET_USD_DAILY);
-      const m = parseBoundedUsd(usdMonthly, MAX_BUDGET_USD_MONTHLY);
-      const tok = parseBoundedTokens(tokensDaily);
-      if (d === null || m === null || tok === null) {
-        throw new Error(t("projects:llmBudget.invalidBounds"));
-      }
-      return api.projects.updateLlmBudget({
+    mutationFn: (body: components["schemas"]["UpdateProjectLlmBudgetRequest"]) =>
+      api.projects.updateLlmBudget({
         headers: { "X-OpenGent-Tenant": tenant },
         path: { project: projectId },
-        body: {
-          budget_usd_daily: d,
-          budget_usd_monthly: m,
-          budget_tokens_daily: tok,
-        },
-      });
-    },
+        body,
+      }),
     invalidate: [projectKeys.llmBudget(tenant, projectId)],
     success: t("projects:llmBudget.saved"),
     onSuccess: (updated) => {
@@ -301,7 +290,11 @@ function ProjectLlmBudgetForm({
                 setValidationError(t("projects:llmBudget.invalidBounds"));
                 return;
               }
-              save.mutate();
+              save.mutate({
+                budget_usd_daily: d,
+                budget_usd_monthly: m,
+                budget_tokens_daily: tok,
+              });
             }}
           >
             {save.isPending ? <Spinner data-icon="inline-start" /> : null}

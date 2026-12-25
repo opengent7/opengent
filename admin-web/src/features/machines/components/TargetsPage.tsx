@@ -9,7 +9,6 @@ import {
   ServerIcon,
   Trash2Icon,
   TriangleAlertIcon,
-  XIcon,
 } from "~/components/icons";
 import { useDeferredValue, useState } from "react";
 import { useTranslation } from "react-i18next";
@@ -18,16 +17,11 @@ import { api } from "~/api/client";
 import { ConfirmDialog } from "~/components/ConfirmDialog";
 import { DataTable } from "~/components/DataTable";
 import { PageHeader } from "~/components/PageHeader";
+import { SearchInput } from "~/components/SearchInput";
 import { StatusBadge } from "~/components/StatusBadge";
 import { Alert, AlertDescription, AlertTitle } from "~/components/ui/alert";
 import { Badge } from "~/components/ui/badge";
 import { Button } from "~/components/ui/button";
-import {
-  InputGroup,
-  InputGroupAddon,
-  InputGroupButton,
-  InputGroupInput,
-} from "~/components/ui/input-group";
 import { useCan } from "~/features/access/useCan";
 import { instanceClassesQuery } from "~/features/config/api";
 import { OptionSelect } from "~/features/config/components/OptionSelect";
@@ -260,27 +254,11 @@ export function TargetsPage({ tenant, search, onSearchChange }: TargetsPageProps
         defaultHidden={["sandbox", "labels", "created"]}
         toolbar={
           <div className="flex flex-wrap items-center gap-2">
-            <InputGroup className="w-60">
-              <InputGroupInput
-                aria-label={t("machines:searchTargetsPlaceholder")}
-                placeholder={t("machines:searchTargetsPlaceholder")}
-                value={searchText}
-                onChange={(e) => setSearchText(e.target.value)}
-              />
-              <InputGroupAddon>
-                <SearchIcon />
-              </InputGroupAddon>
-              {searchText ? (
-                <InputGroupAddon align="inline-end">
-                  <InputGroupButton
-                    aria-label={t("common:actions.clear")}
-                    onClick={() => setSearchText("")}
-                  >
-                    <XIcon />
-                  </InputGroupButton>
-                </InputGroupAddon>
-              ) : null}
-            </InputGroup>
+            <SearchInput
+              value={searchText}
+              onChange={setSearchText}
+              placeholder={t("machines:searchTargetsPlaceholder")}
+            />
             <OptionSelect
               label={t("machines:fields.type")}
               value={typeFilter}

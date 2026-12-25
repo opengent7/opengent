@@ -14,30 +14,26 @@ import {
   DialogHeader,
   DialogTitle,
 } from "~/components/ui/dialog";
-import { Field, FieldDescription, FieldError, FieldGroup, FieldLabel } from "~/components/ui/field";
-import { Input } from "~/components/ui/input";
+import { Field, FieldError, FieldGroup, FieldLabel } from "~/components/ui/field";
 import { Spinner } from "~/components/ui/spinner";
 import { Switch } from "~/components/ui/switch";
-import { Textarea } from "~/components/ui/textarea";
+import { type ClaimEvalTrialRequest, type EvalArmSpec, evalKeys } from "~/features/agent-eval/api";
 import {
-  type ClaimEvalTrialRequest,
-  EVAL_AGENT_DRIVERS,
-  type EvalAgentDriver,
-  type EvalArmSpec,
-  evalKeys,
-  parseCommandArgs,
-} from "~/features/agent-eval/api";
+  EvalApprovalField,
+  useActiveEvalApprovals,
+} from "~/features/agent-eval/components/EvalApprovalField";
+import {
+  DEFAULT_TRIAL_TASK_DRAFT,
+  isTrialTaskDirty,
+  type TrialTaskDraft,
+  TrialTaskFields,
+  validateAndBuildTrialTask,
+} from "~/features/agent-eval/components/TrialTaskFields";
 import { instanceClassesQuery } from "~/features/config/api";
 import { OptionSelect } from "~/features/config/components/OptionSelect";
 import { targetsQuery } from "~/features/machines/api";
-import { providerPluginsQuery } from "~/features/model-gateway/api";
 import { useApiMutation } from "~/hooks/useApiMutation";
 import { useDirtyGuard } from "~/hooks/useDirtyGuard";
-
-const APPROVAL_INHERIT = "__inherit__";
-const APPROVAL_MANUAL = "__manual__";
-
-type TaskMode = "none" | "prompt" | "recipe";
 
 type ClaimTrialDialogProps = {
   tenant: string;
@@ -71,24 +67,9 @@ export function ClaimTrialDialog({
   const [instanceClass, setInstanceClass] = useState(DEFAULT_CLASS_SENTINEL);
   const [evalApprovalId, setEvalApprovalId] = useState("");
   const [manualApproval, setManualApproval] = useState(false);
-  const providerPlugins = useQuery({ ...providerPluginsQuery(tenant), retry: false });
-  const activeApprovals = (providerPlugins.data?.items ?? []).flatMap((p) =>
-    p.active_eval_approval
-      ? [
-          {
-            id: p.active_eval_approval.id,
-            label: `${p.display_name || p.provider_id || p.spec} (${p.active_eval_approval.id})`,
-          },
-        ]
-      : [],
-  );
+  const activeApprovals = useActiveEvalApprovals(tenant);
   const [autoDrive, setAutoDrive] = useState(true);
-  const [taskMode, setTaskMode] = useState<TaskMode>("prompt");
-  const [agentDriver, setAgentDriver] = useState<EvalAgentDriver>("coding_agent_loop");
-  const [maxTurns, setMaxTurns] = useState("8");
-  const [taskPrompt, setTaskPrompt] = useState("");
-  const [taskRecipeCmd, setTaskRecipeCmd] = useState("");
-  const [autoComplete, setAutoComplete] = useState(true);
+  const [taskDraft, setTaskDraft] = useState<TrialTaskDraft>(DEFAULT_TRIAL_TASK_DRAFT);
 
   const [fieldErrors, setFieldErrors] = useState<Record<string, string>>({});
 
@@ -116,12 +97,7 @@ export function ClaimTrialDialog({
     instanceClass !== DEFAULT_CLASS_SENTINEL ||
     evalApprovalId !== "" ||
     !autoDrive ||
-    taskMode !== "prompt" ||
-    agentDriver !== "coding_agent_loop" ||
-    maxTurns !== "8" ||
-    taskPrompt !== "" ||
-    taskRecipeCmd !== "" ||
-    !autoComplete;
+    isTrialTaskDirty(taskDraft);
   const guard = useDirtyGuard({ dirty, blocked: claim.isPending, onClose });
 
   const handleSubmit = (e: React.FormEvent) => {
@@ -130,24 +106,9 @@ export function ClaimTrialDialog({
     if (!selectedArm) errs.armKey = t("agentEval:validation.armRequired");
     if (!targetId) errs.targetId = t("agentEval:validation.targetRequired");
 
-    let parsedTurns: number | undefined;
-    let cmdTokens: string[] = [];
-    if (autoDrive) {
-      if (taskMode === "prompt") {
-        if (!taskPrompt.trim()) errs.taskPrompt = t("agentEval:validation.promptRequired");
-        const n = Number.parseInt(maxTurns.trim(), 10);
-        if (!Number.isFinite(n) || n < 1 || n > 25) {
-          errs.maxTurns = t("agentEval:validation.maxTurnsRange");
-        } else {
-          parsedTurns = n;
-        }
-      } else if (taskMode === "recipe") {
-        cmdTokens = parseCommandArgs(taskRecipeCmd);
-        if (cmdTokens.length === 0) {
-          errs.taskRecipeCmd = t("agentEval:validation.recipeCmdRequired");
-        }
-      }
-    }
+    const taskResult = autoDrive ? validateAndBuildTrialTask(taskDraft, t) : null;
+    if (taskResult) Object.assign(errs, taskResult.errors);
+
     setFieldErrors(errs);
     if (Object.keys(errs).length > 0 || !selectedArm) return;
 
@@ -156,25 +117,10 @@ export function ClaimTrialDialog({
       instance_class: instanceClass === DEFAULT_CLASS_SENTINEL ? undefined : instanceClass,
       eval_approval_id: evalApprovalId.trim() || selectedArm.eval_approval_id || undefined,
       arm: selectedArm,
-      ...(autoDrive
+      ...(autoDrive && taskResult
         ? {
             auto_drive: true,
-            auto_complete: autoComplete,
-            ...(taskMode === "prompt"
-              ? {
-                  agent_driver: agentDriver,
-                  max_turns: parsedTurns,
-                  task_prompt: taskPrompt.trim(),
-                }
-              : {}),
-            ...(taskMode === "recipe"
-              ? {
-                  task_recipe: {
-                    recipe_id: "eval-task-recipe",
-                    command: cmdTokens,
-                  },
-                }
-              : {}),
+            ...taskResult.payload,
           }
         : {}),
     };
@@ -242,59 +188,26 @@ export function ClaimTrialDialog({
                   onChange={setInstanceClass}
                 />
               </Field>
-              <Field>
-                <FieldLabel htmlFor={`${id}-approval`}>
-                  {t("agentEval:claimTrial.evalApprovalId")}
-                </FieldLabel>
-                <OptionSelect
-                  label={t("agentEval:claimTrial.evalApprovalId")}
-                  value={
-                    manualApproval
-                      ? APPROVAL_MANUAL
-                      : evalApprovalId
-                        ? activeApprovals.some((a) => a.id === evalApprovalId)
-                          ? evalApprovalId
-                          : APPROVAL_MANUAL
-                        : APPROVAL_INHERIT
-                  }
-                  options={[
-                    {
-                      value: APPROVAL_INHERIT,
-                      label: selectedArm?.eval_approval_id
-                        ? t("agentEval:claimTrial.evalApprovalInheritValue", {
-                            id: selectedArm.eval_approval_id,
-                          })
-                        : t("agentEval:claimTrial.evalApprovalInherit"),
-                    },
-                    ...activeApprovals.map((a) => ({ value: a.id, label: a.label })),
-                    {
-                      value: APPROVAL_MANUAL,
-                      label: t("agentEval:claimTrial.evalApprovalManual"),
-                    },
-                  ]}
-                  onChange={(v) => {
-                    if (v === APPROVAL_INHERIT) {
-                      setEvalApprovalId("");
-                      setManualApproval(false);
-                    } else if (v === APPROVAL_MANUAL) {
-                      setManualApproval(true);
-                    } else {
-                      setEvalApprovalId(v);
-                      setManualApproval(false);
-                    }
-                  }}
-                />
-                {manualApproval ||
-                (evalApprovalId !== "" && !activeApprovals.some((a) => a.id === evalApprovalId)) ? (
-                  <Input
-                    id={`${id}-approval`}
-                    className="mt-1.5 font-mono text-xs"
-                    value={evalApprovalId}
-                    onChange={(e) => setEvalApprovalId(e.target.value)}
-                    placeholder={selectedArm?.eval_approval_id || "pea_..."}
-                  />
-                ) : null}
-              </Field>
+              <EvalApprovalField
+                label={t("agentEval:claimTrial.evalApprovalId")}
+                inputId={`${id}-approval`}
+                value={evalApprovalId}
+                manual={manualApproval}
+                approvals={activeApprovals}
+                defaultOptionLabel={
+                  selectedArm?.eval_approval_id
+                    ? t("agentEval:claimTrial.evalApprovalInheritValue", {
+                        id: selectedArm.eval_approval_id,
+                      })
+                    : t("agentEval:claimTrial.evalApprovalInherit")
+                }
+                manualOptionLabel={t("agentEval:claimTrial.evalApprovalManual")}
+                inputPlaceholder={selectedArm?.eval_approval_id || "pea_..."}
+                onChange={(nextValue, nextManual) => {
+                  setEvalApprovalId(nextValue);
+                  setManualApproval(nextManual);
+                }}
+              />
             </div>
           </FieldGroup>
 
@@ -315,103 +228,12 @@ export function ClaimTrialDialog({
 
             {autoDrive ? (
               <div className="flex flex-col gap-3 border-t border-border pt-3">
-                <Field>
-                  <FieldLabel>{t("agentEval:claimTrial.taskMode")}</FieldLabel>
-                  <OptionSelect
-                    label={t("agentEval:claimTrial.taskMode")}
-                    value={taskMode}
-                    options={[
-                      { value: "prompt", label: t("agentEval:claimTrial.taskModes.prompt") },
-                      { value: "recipe", label: t("agentEval:claimTrial.taskModes.recipe") },
-                      { value: "none", label: t("agentEval:claimTrial.taskModes.none") },
-                    ]}
-                    onChange={(v) => setTaskMode(v as TaskMode)}
-                  />
-                </Field>
-
-                {taskMode === "prompt" ? (
-                  <>
-                    <div className="grid grid-cols-1 gap-3 sm:grid-cols-3">
-                      <div className="sm:col-span-2">
-                        <Field>
-                          <FieldLabel>{t("agentEval:claimTrial.agentDriver")}</FieldLabel>
-                          <OptionSelect
-                            label={t("agentEval:claimTrial.agentDriver")}
-                            value={agentDriver}
-                            options={EVAL_AGENT_DRIVERS.map((d) => ({
-                              value: d,
-                              label: t(`agentEval:drivers.${d}`),
-                            }))}
-                            onChange={(v) => {
-                              const next = v as EvalAgentDriver;
-                              setAgentDriver(next);
-                              if (next === "gateway_prompt") setMaxTurns("1");
-                              else if (maxTurns === "1") setMaxTurns("8");
-                            }}
-                          />
-                        </Field>
-                      </div>
-                      <Field>
-                        <FieldLabel htmlFor={`${id}-turns`}>
-                          {t("agentEval:claimTrial.maxTurns")}
-                        </FieldLabel>
-                        <Input
-                          id={`${id}-turns`}
-                          type="number"
-                          min={1}
-                          max={25}
-                          value={maxTurns}
-                          onChange={(e) => setMaxTurns(e.target.value)}
-                        />
-                        {fieldErrors.maxTurns ? (
-                          <FieldError>{fieldErrors.maxTurns}</FieldError>
-                        ) : null}
-                      </Field>
-                    </div>
-                    <Field>
-                      <FieldLabel htmlFor={`${id}-prompt`}>
-                        {t("agentEval:claimTrial.taskPrompt")}
-                      </FieldLabel>
-                      <Textarea
-                        id={`${id}-prompt`}
-                        rows={3}
-                        value={taskPrompt}
-                        onChange={(e) => setTaskPrompt(e.target.value)}
-                        placeholder={t("agentEval:claimTrial.taskPromptPlaceholder")}
-                      />
-                      {fieldErrors.taskPrompt ? (
-                        <FieldError>{fieldErrors.taskPrompt}</FieldError>
-                      ) : null}
-                    </Field>
-                  </>
-                ) : null}
-
-                {taskMode === "recipe" ? (
-                  <Field>
-                    <FieldLabel htmlFor={`${id}-recipe-cmd`}>
-                      {t("agentEval:claimTrial.taskRecipeCmd")}
-                    </FieldLabel>
-                    <Textarea
-                      id={`${id}-recipe-cmd`}
-                      rows={2}
-                      value={taskRecipeCmd}
-                      onChange={(e) => setTaskRecipeCmd(e.target.value)}
-                      placeholder={t("agentEval:claimTrial.taskRecipeCmdPlaceholder")}
-                    />
-                    {fieldErrors.taskRecipeCmd ? (
-                      <FieldError>{fieldErrors.taskRecipeCmd}</FieldError>
-                    ) : null}
-                  </Field>
-                ) : null}
-
-                <div className="flex items-center justify-between gap-2 pt-1">
-                  <FieldDescription>{t("agentEval:claimTrial.autoComplete")}</FieldDescription>
-                  <Switch
-                    aria-label={t("agentEval:claimTrial.autoComplete")}
-                    checked={autoComplete}
-                    onCheckedChange={setAutoComplete}
-                  />
-                </div>
+                <TrialTaskFields
+                  idPrefix={id}
+                  draft={taskDraft}
+                  fieldErrors={fieldErrors}
+                  onChange={(patch) => setTaskDraft((prev) => ({ ...prev, ...patch }))}
+                />
               </div>
             ) : null}
           </div>

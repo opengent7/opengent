@@ -1,6 +1,5 @@
 import { createFileRoute, useNavigate } from "@tanstack/react-router";
 import { PlusIcon } from "~/components/icons";
-import { useState } from "react";
 import { useTranslation } from "react-i18next";
 
 import { PageHeader } from "~/components/PageHeader";
@@ -39,14 +38,16 @@ function InstancesRoute() {
   const search = Route.useSearch();
   const navigate = useNavigate({ from: Route.fullPath });
   const currentTenant = useCurrentTenant();
-  const [creating, setCreating] = useState(Boolean(search.create));
+  const creating = Boolean(search.create);
 
   const handleCreateOpenChange = (open: boolean) => {
-    setCreating(open);
-    if (!open && search.create) {
-      const { create: _create, ...rest } = search;
-      void navigate({ search: rest, replace: true });
+    if (open === creating) return;
+    if (open) {
+      void navigate({ search: { ...search, create: true }, replace: true });
+      return;
     }
+    const { create: _create, ...rest } = search;
+    void navigate({ search: rest, replace: true });
   };
 
   const filters = {
@@ -60,7 +61,7 @@ function InstancesRoute() {
       <PageHeader
         title={t("nav:items.instances")}
         actions={
-          <Button onClick={() => setCreating(true)}>
+          <Button onClick={() => handleCreateOpenChange(true)}>
             <PlusIcon data-icon="inline-start" />
             {t("instances:create.button")}
           </Button>
@@ -72,7 +73,7 @@ function InstancesRoute() {
         onFiltersChange={(f) =>
           void navigate({ search: { ...f, target_id: undefined }, replace: true })
         }
-        onCreateInstance={() => setCreating(true)}
+        onCreateInstance={() => handleCreateOpenChange(true)}
       />
       <CreateInstanceDialog
         tenant={tenantSlug}

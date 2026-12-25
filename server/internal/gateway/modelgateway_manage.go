@@ -374,24 +374,13 @@ func (g *ModelGateway) resolveTarget(ctx context.Context, p *CredentialProxy, re
 	if cr, ok := g.Management.(ModelCleanupResolver); ok && req.Op == domain.GatewayManageTokensCleanup {
 		load = cr.ModelCleanupCredential
 	}
-	mc, err := load(ctx, req.TenantID, req.ProviderID)
-	switch {
-	case errors.Is(err, ErrManagementNotConfigured):
-		return target, domain.GatewayManagementNotConfigured
-	case err != nil:
-		p.Logger.ErrorContext(ctx, "load model gateway management credential", "tenant_id", req.TenantID,
-			"provider_id", req.ProviderID, "error", err)
-		return target, domain.GatewayTestInternal
-	}
-	if mc.BaseURL == nil || !domain.BoundDestinationAllowsURL(mc.Credential.BoundDestination, mc.BaseURL.String(), false) {
-		return target, domain.GatewayTestNoCredential
-	}
-	target.BaseURL, target.Credential, target.ScopeRef = mc.BaseURL, mc.Credential, mc.ScopeRef
-	return target, ""
+	return g.loadManagementTarget(ctx, p, req, target.Tier, load, "load model gateway management credential")
 }
 
-func (g *ModelGateway) loadManagementTarget(ctx context.Context, p *CredentialProxy, req ManagementRequest, tier modelgateway.ManagementTier, logMsg string) (modelgateway.ManagementTarget, string) {
-	mc, err := g.Management.ModelManagementCredential(ctx, req.TenantID, req.ProviderID)
+func (g *ModelGateway) loadManagementTarget(ctx context.Context, p *CredentialProxy, req ManagementRequest, tier modelgateway.ManagementTier,
+	load func(context.Context, string, string) (ManagementCredential, error), logMsg string,
+) (modelgateway.ManagementTarget, string) {
+	mc, err := load(ctx, req.TenantID, req.ProviderID)
 	switch {
 	case errors.Is(err, ErrManagementNotConfigured):
 		return modelgateway.ManagementTarget{}, domain.GatewayManagementNotConfigured
@@ -417,7 +406,7 @@ func (g *ModelGateway) requests(ctx context.Context, p *CredentialProxy, req Man
 	if tier != modelgateway.TierDedicated || probe.ManagementScope != string(modelgateway.TierDedicated) || !req.Dedicated {
 		return
 	}
-	target, errClass := g.loadManagementTarget(ctx, p, req, tier, "load model gateway management credential for the request details")
+	target, errClass := g.loadManagementTarget(ctx, p, req, tier, g.Management.ModelManagementCredential, "load model gateway management credential for the request details")
 	if errClass != "" {
 		res.RequestsErrorClass = errClass
 		return
@@ -446,7 +435,7 @@ func (g *ModelGateway) userQuota(ctx context.Context, p *CredentialProxy, req Ma
 	if !ok || g.Management == nil || probe.ManagementScope != string(modelgateway.TierSelf) {
 		return
 	}
-	target, errClass := g.loadManagementTarget(ctx, p, req, modelgateway.TierSelf, "load model gateway management credential for the user quota")
+	target, errClass := g.loadManagementTarget(ctx, p, req, modelgateway.TierSelf, g.Management.ModelManagementCredential, "load model gateway management credential for the user quota")
 	if errClass != "" {
 		res.UserQuotaErrorClass = errClass
 		return
@@ -484,7 +473,7 @@ func (g *ModelGateway) probeScope(ctx context.Context, p *CredentialProxy, req M
 	}
 	ctx, cancel := context.WithTimeout(ctx, g.managementTimeout())
 	defer cancel()
-	target, errClass := g.loadManagementTarget(ctx, p, req, tier, "load model gateway management credential for a scope probe")
+	target, errClass := g.loadManagementTarget(ctx, p, req, tier, g.Management.ModelManagementCredential, "load model gateway management credential for a scope probe")
 	if errClass != "" {
 		return done(errClass), tier
 	}

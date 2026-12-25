@@ -107,10 +107,6 @@ SELECT t3_policy FROM platform_settings WHERE id = 'default' FOR UPDATE;
 -- scope: platform 更新平台级 T3 策略基线配置。
 UPDATE platform_settings SET t3_policy = $1, updated_at = now() WHERE id = 'default' RETURNING t3_policy;
 
--- name: GetDefaultRuntimeRevision :one
--- scope: platform 读取默认 Runtime 版本切换代次（由 runtime_versions 双触发器单调递增）。
-SELECT default_runtime_revision FROM platform_settings WHERE id = 'default';
-
 -- name: LockPlatformDefaultRuntimeRevision :one
 -- scope: platform 串行化默认 Runtime 晋升与灰度回滚互斥检查。
 SELECT default_runtime_revision FROM platform_settings WHERE id = 'default' FOR UPDATE;

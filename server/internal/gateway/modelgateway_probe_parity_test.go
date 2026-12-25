@@ -55,8 +55,8 @@ func TestIsProbeLoopbackCoversEmbeddedIPv4(t *testing.T) {
 	}
 	for _, tc := range cases {
 		a := netip.MustParseAddr(tc.addr)
-		if got := isProbeLoopback(a); got != tc.want {
-			t.Errorf("isProbeLoopback(%s) = %v, want %v", tc.addr, got, tc.want)
+		if got := egress.IsLoopbackAddr(a); got != tc.want {
+			t.Errorf("egress.IsLoopbackAddr(%s) = %v, want %v", tc.addr, got, tc.want)
 		}
 	}
 }

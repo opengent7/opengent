@@ -494,8 +494,6 @@ func inspectInstalledDir(spec, targetDir string) (InstalledPackage, error) {
 	var pkg struct {
 		Name    string `json:"name"`
 		Version string `json:"version"`
-		Main    string `json:"main"`
-		Module  string `json:"module"`
 	}
 	if err := json.Unmarshal(raw, &pkg); err != nil {
 		return InstalledPackage{}, fmt.Errorf("%w: parse package.json: %w", ErrInstallFailed, err)

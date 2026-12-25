@@ -1,5 +1,11 @@
 import type { Protocol, RouteStrategy } from "~/features/model-gateway/api";
 
+function stripVersionSuffix(pathname: string): string {
+  if (pathname.endsWith("/v1")) return pathname.slice(0, -3);
+  if (pathname.endsWith("/v1beta")) return pathname.slice(0, -7);
+  return pathname;
+}
+
 export function respellBaseUrl(raw: string, fromApi: Protocol, toApi: Protocol): string {
   const trimmed = raw.trim().replace(/\/+$/, "");
   if (!trimmed || fromApi === toApi) return raw;
@@ -7,19 +13,10 @@ export function respellBaseUrl(raw: string, fromApi: Protocol, toApi: Protocol):
     const u = new URL(trimmed);
     const p = u.pathname.replace(/\/+$/, "");
     if (toApi === "anthropic" || toApi === "gemini") {
-      if (p === "/v1" || p === "/v1beta") {
-        u.pathname = "";
-        return u.toString().replace(/\/+$/, "");
-      }
-      if (p.endsWith("/v1")) {
-        u.pathname = p.slice(0, -3);
-        return u.toString().replace(/\/+$/, "");
-      }
-      if (p.endsWith("/v1beta")) {
-        u.pathname = p.slice(0, -7);
-        return u.toString().replace(/\/+$/, "");
-      }
-      return trimmed;
+      const stripped = stripVersionSuffix(p);
+      if (stripped === p) return trimmed;
+      u.pathname = stripped;
+      return u.toString().replace(/\/+$/, "");
     }
     if ((fromApi === "anthropic" || fromApi === "gemini") && p === "") {
       u.pathname = "/v1";
@@ -38,15 +35,7 @@ export function legacyBaseToVersionedUrl(raw: string, proto: Protocol): string {
     const u = new URL(trimmed);
     const p = u.pathname.replace(/\/+$/, "");
     if (proto === "anthropic" || proto === "gemini") {
-      if (p === "/v1" || p === "/v1beta") {
-        u.pathname = "";
-      } else if (p.endsWith("/v1")) {
-        u.pathname = p.slice(0, -3);
-      } else if (p.endsWith("/v1beta")) {
-        u.pathname = p.slice(0, -7);
-      } else {
-        u.pathname = p;
-      }
+      u.pathname = stripVersionSuffix(p);
       return u.toString().replace(/\/+$/, "");
     }
     u.pathname = p.endsWith("/v1") ? p : `${p}/v1`;

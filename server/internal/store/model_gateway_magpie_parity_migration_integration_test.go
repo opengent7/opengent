@@ -22,41 +22,12 @@ import (
 func TestModelGatewayMagpieParityMigration(t *testing.T) {
 	const previousVersion, version = int64(20261204180000), int64(20261205120000)
 	ctx := context.Background()
-	url := startEmptyPostgres(t)
-	cfg, err := pgx.ParseConfig(url)
-	if err != nil {
-		t.Fatal(err)
-	}
-	db := stdlib.OpenDB(*cfg)
-	defer func() { _ = db.Close() }()
-	migrator, err := goose.NewProvider(goose.DialectPostgres, db, mustSub(migrations, "migrations"))
-	if err != nil {
-		t.Fatal(err)
-	}
-	if _, err := migrator.UpTo(ctx, previousVersion); err != nil {
-		t.Fatal(err)
-	}
-	s, err := Open(ctx, url, 2, "opengent_app")
-	if err != nil {
-		t.Fatal(err)
-	}
-	defer s.Close()
+	s, db, _ := startMigratedPostgresAt(t, previousVersion)
 	tenantA, _, _ := seed(t, s)
 	tenantB := ids.New(ids.Tenant)
 
 	exec := func(query string, args ...any) error {
-		tx, err := db.BeginTx(ctx, nil)
-		if err != nil {
-			return err
-		}
-		defer func() { _ = tx.Rollback() }()
-		if _, err := tx.ExecContext(ctx, `SELECT set_config('app.platform_scope', 'on', true)`); err != nil {
-			return err
-		}
-		if _, err := tx.ExecContext(ctx, query, args...); err != nil {
-			return err
-		}
-		return tx.Commit()
+		return execPlatformScopedArgs(ctx, db, query, args...)
 	}
 	must := func(err error) {
 		t.Helper()
@@ -115,7 +86,7 @@ func TestModelGatewayMagpieParityMigration(t *testing.T) {
 		must(exec(`ALTER TABLE ` + tbl + ` OWNER TO opengent_migrator`))
 	}
 	must(exec(`GRANT USAGE, SELECT, UPDATE ON ALL SEQUENCES IN SCHEMA public TO opengent_migrator`))
-	migCfg := cfg.Copy()
+	migCfg := s.Pool().Config().ConnConfig.Copy()
 	migCfg.User = "opengent_migrator"
 	migCfg.Password = "migpass"
 	migDB := stdlib.OpenDB(*migCfg)

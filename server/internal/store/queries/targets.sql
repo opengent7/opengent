@@ -178,11 +178,6 @@ RETURNING *;
 -- name: GetTargetK8sCredential :one
 SELECT * FROM target_k8s_credentials WHERE tenant_id = $1 AND target_id = $2;
 
--- name: SetTargetK8sCredentialCheck :one
-UPDATE target_k8s_credentials SET check_result = $3, checked_at = $4, healthy = $5, updated_at = now()
-WHERE tenant_id = $1 AND target_id = $2
-RETURNING *;
-
 -- name: SetTargetK8sCredentialCheckIfMatches :one
 -- 手动重新校验在行锁内按凭据密文条件写回，并返回写入前的 check_result，防止并发验证重复发送同一告警。
 UPDATE target_k8s_credentials c

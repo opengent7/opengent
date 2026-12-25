@@ -11,7 +11,6 @@ import (
 
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgtype"
-	"github.com/jackc/pgx/v5/stdlib"
 	"github.com/pressly/goose/v3"
 
 	"github.com/opengent7/opengent/server/internal/pkg/ids"
@@ -21,25 +20,10 @@ import (
 func TestModelVirtualKeysMigration(t *testing.T) {
 	const previousVersion = int64(20261024070000)
 	ctx := context.Background()
-	url := startEmptyPostgres(t)
-	cfg, err := pgx.ParseConfig(url)
-	if err != nil {
-		t.Fatal(err)
-	}
-	db := stdlib.OpenDB(*cfg)
-	defer func() { _ = db.Close() }()
-	migrator, err := goose.NewProvider(goose.DialectPostgres, db, mustSub(migrations, "migrations"))
-	if err != nil {
-		t.Fatal(err)
-	}
+	s, db, migrator := startMigratedPostgresAt(t, previousVersion)
 	if _, err := migrator.Up(ctx); err != nil {
 		t.Fatal(err)
 	}
-	s, err := Open(ctx, url, 2, "opengent_app")
-	if err != nil {
-		t.Fatal(err)
-	}
-	defer s.Close()
 	tenantA, tenantB, user := seed(t, s)
 	for _, table := range []string{"model_virtual_keys", "model_virtual_key_events"} {
 		var enabled, forced bool

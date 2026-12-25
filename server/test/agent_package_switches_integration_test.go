@@ -107,7 +107,10 @@ func TestAgentPackageSwitchesSettingsAndResolution(t *testing.T) {
 	inst := sqlc.AgentInstance{ID: "ins_" + strings.Repeat("1", 26), TenantID: w.tenantA, RuntimeVersionID: rt.str("id")}
 	d := service.NewAgentPackageDelivery(db, objects, func(context.Context, sqlc.AgentInstance) string { return "docker" }, slog.New(slog.DiscardHandler))
 	claudeOf := func() (string, string) {
-		want, skips := d.ConfigPackages(ctx, inst)
+		want, skips, err := d.ConfigPackagesForImage(ctx, inst, nil)
+		if err != nil {
+			t.Fatal(err)
+		}
 		for _, p := range want {
 			if p.Key == "claude-code" {
 				return p.Version, ""
@@ -624,7 +627,10 @@ func TestAgentPackageSwitchesArchitectureAndInvalidation(t *testing.T) {
 	assertDelivery := func(version string) {
 		t.Helper()
 		pkgs, _ := d.EnsurePackages(ctx, inst)
-		want, skips := d.ConfigPackages(ctx, inst)
+		want, skips, err := d.ConfigPackagesForImage(ctx, inst, nil)
+		if err != nil {
+			t.Fatal(err)
+		}
 		if version == "" {
 			if len(pkgs)+len(want) != 0 || len(skips) == 0 {
 				t.Errorf("expected an unavailable package, got ensure=%d config=%v skips=%v", len(pkgs), want, skips)
@@ -661,7 +667,9 @@ func TestAgentPackageSwitchesArchitectureAndInvalidation(t *testing.T) {
 			if i%2 == 0 {
 				d.EnsurePackages(ctx, inst)
 			} else {
-				d.ConfigPackages(ctx, inst)
+				if _, _, err := d.ConfigPackagesForImage(ctx, inst, nil); err != nil {
+					t.Errorf("config packages: %v", err)
+				}
 			}
 		})
 	}
@@ -748,8 +756,8 @@ func TestAgentPackageSwitchesArchitectureAndInvalidation(t *testing.T) {
 		t.Errorf("empty candidate warning: %v", got)
 	}
 	expect(t, c.putGzip("/agents/"+agent+"/versions/"+wrong+"/artifacts/linux-arm64", artifactTarball(t, agent, wrong, "linux-arm64"), bearer(w.super)), http.StatusOK, "")
-	if want, _ := d.ConfigPackages(ctx, inst); len(want) != 1 || want[0].Version != wrong {
-		t.Fatalf("missing delivery after retry: %v", want)
+	if want, _, err := d.ConfigPackagesForImage(ctx, inst, nil); err != nil || len(want) != 1 || want[0].Version != wrong {
+		t.Fatalf("missing delivery after retry: %v err=%v", want, err)
 	}
 	if pkgs, _ := d.EnsurePackages(ctx, inst); len(pkgs) != 1 || pkgs[0].Version != wrong || len(pkgs[0].Files) != 2 {
 		t.Fatal("missing dual-architecture package on retry")

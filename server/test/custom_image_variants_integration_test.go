@@ -14,7 +14,6 @@ import (
 	"testing"
 	"time"
 
-	"github.com/jackc/pgx/v5"
 	"github.com/stretchr/testify/require"
 
 	"github.com/opengent7/opengent/server/internal/audit"
@@ -25,7 +24,6 @@ import (
 	"github.com/opengent7/opengent/server/internal/registry"
 	"github.com/opengent7/opengent/server/internal/service"
 	"github.com/opengent7/opengent/server/internal/store"
-	"github.com/opengent7/opengent/server/internal/store/sqlc"
 	tunnelv1 "github.com/opengent7/opengent/server/proto/gen/tunnel/v1"
 )
 
@@ -57,13 +55,6 @@ func TestCustomImageModularRuntimeVariants(t *testing.T) {
 	w := setupWorld(t, c)
 	hA, ph := tenantHeader(w.slugA), tenantHeader("platform-pool")
 	ctx := context.Background()
-	exec := func(sql string, args ...any) {
-		t.Helper()
-		require.NoError(t, db.WithScopeTx(ctx, store.Scope{Platform: true}, func(_ *sqlc.Queries, tx pgx.Tx) error {
-			_, err := tx.Exec(ctx, sql, args...)
-			return err
-		}))
-	}
 
 	legacyVer := "legacy-" + ids.New(ids.RuntimeVersion)[4:]
 	r := c.do(http.MethodPost, "/runtimes", map[string]any{"version": legacyVer, "image": fakeDigestImage(), "t3_version": "0.1.15"}, bearer(w.super))
@@ -76,7 +67,7 @@ func TestCustomImageModularRuntimeVariants(t *testing.T) {
 	r = c.do(http.MethodPost, "/runtimes", map[string]any{"version": modVer, "image": modImageRef, "t3_version": "0.1.15"}, bearer(w.super))
 	expect(t, r, http.StatusCreated, "")
 	modID := r.str("id")
-	exec(`UPDATE runtime_versions SET cli_order = $2, installed_clis = '{"codex":"0.162.1","claude-code":"2.1.300"}'::jsonb WHERE id = $1`,
+	execSQL(t, store.Scope{Platform: true}, `UPDATE runtime_versions SET cli_order = $2, installed_clis = '{"codex":"0.162.1","claude-code":"2.1.300"}'::jsonb WHERE id = $1`,
 		modID, []string{"claude-code", "codex", "opencode", "pi", "antigravity"})
 	expect(t, c.do(http.MethodPost, "/runtimes/"+modID+":publish", nil, bearer(w.super)), http.StatusOK, "")
 
@@ -117,13 +108,13 @@ func TestCustomImageModularRuntimeVariants(t *testing.T) {
 	require.NotEmpty(t, builderTargetID)
 	expect(t, c.do(http.MethodPatch, "/targets/"+builderTargetID, map[string]any{"role": "builder"}, bearer(w.super), ph), http.StatusOK, "")
 	nodeID := ids.New(ids.Node)
-	exec(`INSERT INTO target_nodes (id, tenant_id, target_id, hostname, os, arch, sandbox_runtimes, capacity, last_heartbeat_at)
+	execSQL(t, store.Scope{Platform: true}, `INSERT INTO target_nodes (id, tenant_id, target_id, hostname, os, arch, sandbox_runtimes, capacity, last_heartbeat_at)
 	      VALUES ($1, $2, $3, 'var-builder-node', 'linux', 'amd64', ARRAY['runsc'], '{"cpu_millis":8000,"memory_bytes":17179869184,"disk_bytes":107374182400}'::jsonb, now())`,
 		nodeID, ids.PoolTenant, builderTargetID)
 	t.Cleanup(func() {
-		exec(`DELETE FROM custom_image_builds WHERE tenant_id = $1`, w.tenantA)
-		exec(`DELETE FROM runtime_version_variants WHERE runtime_version_id = $1`, modID)
-		exec(`DELETE FROM target_nodes WHERE id = $1`, nodeID)
+		execSQL(t, store.Scope{Platform: true}, `DELETE FROM custom_image_builds WHERE tenant_id = $1`, w.tenantA)
+		execSQL(t, store.Scope{Platform: true}, `DELETE FROM runtime_version_variants WHERE runtime_version_id = $1`, modID)
+		execSQL(t, store.Scope{Platform: true}, `DELETE FROM target_nodes WHERE id = $1`, nodeID)
 	})
 
 	keyDir := t.TempDir()
@@ -176,10 +167,10 @@ func TestCustomImageModularRuntimeVariants(t *testing.T) {
 	require.Equal(t, wantVariantRef, r.str("base_image_ref"), "second build should hit runtime_version_variants cache synchronously")
 	require.Equal(t, int32(1), synthCalls.Load(), "synthesizer must not be called again on cache hit")
 
-	exec(`UPDATE custom_image_builds SET status = 'cancelled', finished_at = now() WHERE tenant_id = $1 AND status IN ('queued', 'preparing')`, w.tenantA)
+	execSQL(t, store.Scope{Platform: true}, `UPDATE custom_image_builds SET status = 'cancelled', finished_at = now() WHERE tenant_id = $1 AND status IN ('queued', 'preparing')`, w.tenantA)
 	fakeClk := &mutableClock{now: time.Now().UTC()}
 	refreshNodeHeartbeat := func() {
-		exec(`UPDATE target_nodes SET last_heartbeat_at = $2 WHERE id = $1`, nodeID, fakeClk.Now())
+		execSQL(t, store.Scope{Platform: true}, `UPDATE target_nodes SET last_heartbeat_at = $2 WHERE id = $1`, nodeID, fakeClk.Now())
 	}
 	retryBuildSvc := service.NewImageBuildService(db, audit.NewRecorder(fakeClk), fakeClk, service.ImageBuildConfig{RequireSandbox: true}, nodes, regSvc, nil, nil)
 	var transientCalls atomic.Int32

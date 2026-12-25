@@ -92,20 +92,7 @@ type PluginPayload struct {
 	Env map[string]string `json:"env,omitempty"`
 }
 
-func MCPHeaderEnvKey(server, header string) string {
-	return domain.MCPHeaderEnvKey(server, header)
-}
-
-func headerVar(server, header string) string {
-	return domain.MCPHeaderEnvKey(server, header)
-}
-
 func capabilityPlan(c *Capabilities, env map[string]string, warn func(format string, args ...any)) (capsync.Plan, map[string]struct{}) {
-	plan := capsync.Plan{
-		Revision: c.Revision, ManagedOnly: c.ManagedOnly, Skills: c.Skills,
-		ManagedSkillStates: c.ManagedSkillStates,
-		Instructions:       c.Instructions, Subagents: c.Subagents,
-	}
 	managed := map[string]struct{}{}
 	set := func(name, value, owner string) bool {
 		if cur, ok := env[name]; ok {
@@ -118,6 +105,15 @@ func capabilityPlan(c *Capabilities, env map[string]string, warn func(format str
 		env[name] = value
 		managed[name] = struct{}{}
 		return true
+	}
+	return buildCapabilityPlan(c, set), managed
+}
+
+func buildCapabilityPlan(c *Capabilities, set func(name, value, owner string) bool) capsync.Plan {
+	plan := capsync.Plan{
+		Revision: c.Revision, ManagedOnly: c.ManagedOnly, Skills: c.Skills,
+		ManagedSkillStates: c.ManagedSkillStates,
+		Instructions:       c.Instructions, Subagents: c.Subagents,
 	}
 	for _, m := range c.MCP {
 		s := capsync.MCP{
@@ -142,7 +138,7 @@ func capabilityPlan(c *Capabilities, env map[string]string, warn func(format str
 					s.Headers[h.Name] = capsync.Value{Literal: h.Value}
 					continue
 				}
-				name := headerVar(m.Name, h.Name)
+				name := domain.MCPHeaderEnvKey(m.Name, h.Name)
 				if m.GatewayProxy && strings.EqualFold(h.Name, "Authorization") {
 					name = MCPGatewayAuthEnv
 				}
@@ -159,5 +155,5 @@ func capabilityPlan(c *Capabilities, env map[string]string, warn func(format str
 		}
 		plan.Plugins = append(plan.Plugins, p.Plugin)
 	}
-	return plan, managed
+	return plan
 }

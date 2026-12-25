@@ -1,6 +1,5 @@
 import { OpenGentApiError } from "@opengent/sdk";
-import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
-import { render, screen, waitFor, within } from "@testing-library/react";
+import { screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { afterEach, beforeEach, expect, it, vi } from "vite-plus/test";
 
@@ -8,6 +7,8 @@ import { api } from "~/api/client";
 import { toast } from "~/components/ui/toast";
 import type { GatewayProvider, ProviderCapabilities } from "~/features/model-gateway/api";
 import { DeleteProviderDialog } from "~/features/model-gateway/components/DeleteProviderDialog";
+import { makeGatewayProvider } from "~/features/model-gateway/components/providerTestFixtures";
+import { renderWithQueryClient } from "~/test/render";
 
 beforeEach(() => {
   vi.spyOn(api.modelRouteGroups, "list").mockResolvedValue({ items: [] } as never);
@@ -20,16 +21,13 @@ beforeEach(() => {
 
 afterEach(() => vi.restoreAllMocks());
 
-const PROVIDER: GatewayProvider = {
+const PROVIDER = makeGatewayProvider({
   id: "mgw_napi",
   plugin_key: "new-api",
-  conversion: "opengent",
   provider_kind: "external_connector",
   plugin_version: "1.4.0",
   name: "napi-self",
   upstream_provider: "",
-  upstream_base_url: "",
-  backend_version: "",
   inference_base_url: "https://napi.example.com",
   inference_key_last4: "abcd",
   management_base_url: "https://napi.example.com",
@@ -38,16 +36,9 @@ const PROVIDER: GatewayProvider = {
   management_scope: "self",
   management_identity: "42",
   management_result: "ok",
-  status: "active",
-  allowed_project_ids: [],
-  model_sync: "off",
-  fetch_models: true,
-  auto_disable_missing: false,
-  disable_on_empty_list: false,
-  notify_email: false,
   created_at: "2026-10-25T08:00:00Z",
   updated_at: "2026-10-25T08:00:00Z",
-};
+});
 
 function caps(supported: boolean): ProviderCapabilities {
   return {
@@ -70,17 +61,13 @@ function caps(supported: boolean): ProviderCapabilities {
 
 function renderDialog(provider: GatewayProvider = PROVIDER) {
   const onDeleted = vi.fn();
-  render(
-    <QueryClientProvider
-      client={new QueryClient({ defaultOptions: { queries: { retry: false } } })}
-    >
-      <DeleteProviderDialog
-        tenant="acme"
-        provider={provider}
-        onClose={() => undefined}
-        onDeleted={onDeleted}
-      />
-    </QueryClientProvider>,
+  renderWithQueryClient(
+    <DeleteProviderDialog
+      tenant="acme"
+      provider={provider}
+      onClose={() => undefined}
+      onDeleted={onDeleted}
+    />,
   );
   return { onDeleted };
 }

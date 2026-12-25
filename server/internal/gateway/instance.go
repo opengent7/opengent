@@ -619,7 +619,7 @@ func (p *instanceProxy) touch(route Route, force bool) {
 	go func() {
 		ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
 		defer cancel()
-		if err := p.o.Activity.TouchActivity(ctx, route.TenantID, route.InstanceID); err != nil {
+		if err := p.o.Activity.TouchActivity(ctx, route.TenantID, route.InstanceID); err != nil && p.o.Logger != nil {
 			p.o.Logger.Warn("record instance activity", "instance_id", route.InstanceID, "error", err)
 		}
 	}()
@@ -933,9 +933,6 @@ func (p *instanceProxy) maybeSweepIdlePools(nowNano int64) {
 }
 
 func (p *instanceProxy) verifyPoolGeneration(pool *instanceTransportPool, route Route) bool {
-	if pool == nil {
-		return true
-	}
 	if pool.key.run != route.Run || pool.key.instanceID != route.InstanceID {
 		return false
 	}
@@ -1003,17 +1000,11 @@ func (p *instanceProxy) dialWithPool(ctx context.Context, pool *instanceTranspor
 	tlsCfg := &tls.Config{
 		MinVersion:         tls.VersionTLS13,
 		InsecureSkipVerify: true, //nolint:gosec // D-020：实例身份由隧道路径保证
+		ServerName:         pool.serverName,
+		ClientSessionCache: pool.sessionCache,
 	}
-	if pool != nil {
-		tlsCfg.ServerName = pool.serverName
-		tlsCfg.ClientSessionCache = pool.sessionCache
-		if pool.cert != nil {
-			tlsCfg.Certificates = []tls.Certificate{*pool.cert}
-		}
-	} else if p.o.GetClientCertificate != nil {
-		tlsCfg.GetClientCertificate = p.o.GetClientCertificate
-	} else {
-		tlsCfg.Certificates = []tls.Certificate{p.o.ClientCert}
+	if pool.cert != nil {
+		tlsCfg.Certificates = []tls.Certificate{*pool.cert}
 	}
 	tc := tls.Client(raw, tlsCfg)
 	if err := tc.HandshakeContext(octx); err != nil {
@@ -1108,7 +1099,7 @@ func (p *instanceProxy) writeError(w http.ResponseWriter, r *http.Request, err e
 		return
 	}
 	e := errs.From(err)
-	if e.Code == errs.CodeInternal {
+	if e.Code == errs.CodeInternal && p.o.Logger != nil {
 		p.o.Logger.ErrorContext(r.Context(), "instance access", "host", r.Host, "error", err)
 	}
 	msg := e.Message

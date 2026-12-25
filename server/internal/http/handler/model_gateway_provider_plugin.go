@@ -266,6 +266,16 @@ func pluginEvalApprovalDTO(appr domain.PluginEvalApproval) gen.PluginEvalApprova
 }
 
 func providerPluginDTO(p domain.MagpieProviderPlugin) gen.ModelGatewayProviderPlugin {
+	optMap := func(m map[string]string) *map[string]string {
+		if len(m) == 0 {
+			return nil
+		}
+		cp := make(map[string]string, len(m))
+		for k, v := range m {
+			cp[k] = v
+		}
+		return &cp
+	}
 	opts := make(map[string]bool, len(p.PluginOptions))
 	for k, v := range p.PluginOptions {
 		opts[k] = v
@@ -290,14 +300,6 @@ func providerPluginDTO(p domain.MagpieProviderPlugin) gen.ModelGatewayProviderPl
 		Status:          gen.ModelGatewayProviderPluginStatus(p.Status),
 		LastError:       p.LastError,
 		AuthMethods: mapSlice(p.AuthMethods, func(m domain.PluginAuthMethod) gen.ModelGatewayProviderPluginAuthMethod {
-			var labels *map[string]string
-			if len(m.Labels) > 0 {
-				cp := make(map[string]string, len(m.Labels))
-				for k, v := range m.Labels {
-					cp[k] = v
-				}
-				labels = &cp
-			}
 			var prompts *[]gen.ModelGatewayProviderPluginAuthPrompt
 			if len(m.Prompts) > 0 {
 				list := mapSlice(m.Prompts, func(pr domain.PluginAuthPrompt) gen.ModelGatewayProviderPluginAuthPrompt {
@@ -314,7 +316,7 @@ func providerPluginDTO(p domain.MagpieProviderPlugin) gen.ModelGatewayProviderPl
 			return gen.ModelGatewayProviderPluginAuthMethod{
 				Type:        gen.ModelGatewayProviderPluginAuthMethodType(m.Type),
 				Label:       m.Label,
-				Labels:      labels,
+				Labels:      optMap(m.Labels),
 				Placeholder: optStr(m.Placeholder),
 				Keyless:     optBool(m.Keyless),
 				KeyAsked:    optBool(m.KeyAsked),
@@ -322,16 +324,6 @@ func providerPluginDTO(p domain.MagpieProviderPlugin) gen.ModelGatewayProviderPl
 			}
 		}),
 		PluginOptionsSchema: mapSlice(p.PluginOptionsSchema, func(o domain.PluginOptionSchema) gen.ModelGatewayProviderPluginOptionSchema {
-			optMap := func(m map[string]string) *map[string]string {
-				if len(m) == 0 {
-					return nil
-				}
-				cp := make(map[string]string, len(m))
-				for k, v := range m {
-					cp[k] = v
-				}
-				return &cp
-			}
 			return gen.ModelGatewayProviderPluginOptionSchema{
 				Key:           o.Key,
 				Label:         o.Label,

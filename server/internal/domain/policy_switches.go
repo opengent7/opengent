@@ -146,10 +146,6 @@ func NormalizeGalleryURL(raw string) (string, error) {
 	return strings.TrimRight(u.String(), "/"), nil
 }
 
-func (r RuntimeSwitches) IDEDefaults() bool {
-	return r.IDETerminalEnv != IDETerminalInheritT3 && (r.IDEExtensionMarketplace == "" || r.IDEExtensionMarketplace == IDEMarketplaceDefault)
-}
-
 func (r RuntimeSwitches) SnapshotFallbackAllowed(confirmed bool) bool {
 	return confirmed || r.RebuildSnapshotFallback != RebuildFallbackConfirm
 }

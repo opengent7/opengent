@@ -119,7 +119,15 @@ func TestAgentPackageSettingsAndDelivery(t *testing.T) {
 	if len(pkgs) != 1 || pkgs[0].Agent != "claude-code" || pkgs[0].Version != stable || len(pkgs[0].Files) != 2 || !strings.HasPrefix(pkgs[0].Files[0].URL, "http") {
 		t.Fatalf("ensure packages: %v", pkgs)
 	}
-	want, skips := d.ConfigPackages(ctx, inst)
+	configPackages := func(target sqlc.AgentInstance) ([]runtimeagent.AgentPackage, []runtimeagent.AgentPackageSkip) {
+		t.Helper()
+		packages, skips, err := d.ConfigPackagesForImage(ctx, target, nil)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return packages, skips
+	}
+	want, skips := configPackages(inst)
 	if len(want) != 1 || want[0] != (runtimeagent.AgentPackage{Key: "claude-code", Version: stable}) {
 		t.Fatalf("config packages: %v", want)
 	}
@@ -128,16 +136,16 @@ func TestAgentPackageSettingsAndDelivery(t *testing.T) {
 	}
 
 	expect(t, patch("claude-code", map[string]any{"channel": "beta"}), http.StatusOK, "")
-	if _, skips := d.ConfigPackages(ctx, inst); len(skips) != 2 || skips[0].Reason != domain.AgentPackageIncompatible {
+	if _, skips := configPackages(inst); len(skips) != 2 || skips[0].Reason != domain.AgentPackageIncompatible {
 		t.Fatalf("beta skips: %+v", skips)
 	}
 	r = patch("claude-code", map[string]any{"pinned_version": stable})
 	expect(t, r, http.StatusOK, "")
-	if want, _ := d.ConfigPackages(ctx, inst); len(want) != 1 || want[0].Version != stable {
+	if want, _ := configPackages(inst); len(want) != 1 || want[0].Version != stable {
 		t.Fatalf("pinned: %v", want)
 	}
 	expect(t, c.do(http.MethodPost, "/agents/claude-code/versions/"+stable+":block", map[string]any{"reason": "CVE"}, bearer(w.super)), http.StatusOK, "")
-	if want, skips := d.ConfigPackages(ctx, inst); len(want) != 0 || len(skips) != 2 || skips[0].Version != beta {
+	if want, skips := configPackages(inst); len(want) != 0 || len(skips) != 2 || skips[0].Version != beta {
 		t.Fatalf("blocked pin: %v %+v", want, skips)
 	}
 	if n := auditCount(t, "publishAgentVersion", stableID, "success"); n != 1 {
@@ -154,12 +162,12 @@ func TestAgentPackageSettingsAndDelivery(t *testing.T) {
 		"version": uniqueSlug("rt"), "image": "ghcr.io/opengent7/runtime@sha256:" + strings.Repeat("ef", 32), "t3_version": "0.0.46",
 	}, bearer(w.super))
 	expect(t, plain, http.StatusCreated, "")
-	if want, skips := d.ConfigPackages(ctx, sqlc.AgentInstance{ID: inst.ID, TenantID: w.tenantA, RuntimeVersionID: plain.str("id")}); len(want)+len(skips) != 0 {
+	if want, skips := configPackages(sqlc.AgentInstance{ID: inst.ID, TenantID: w.tenantA, RuntimeVersionID: plain.str("id")}); len(want)+len(skips) != 0 {
 		t.Fatalf("runtime without the feature: %v %v", want, skips)
 	}
 
 	codexSkip := func() string {
-		_, skips := d.ConfigPackages(ctx, inst)
+		_, skips := configPackages(inst)
 		for _, s := range skips {
 			if s.Key == "codex" {
 				return s.Reason
@@ -177,7 +185,7 @@ func TestAgentPackageSettingsAndDelivery(t *testing.T) {
 	restore()
 
 	expect(t, put(map[string]any{"cli_source": "image", "auto_fetch_on_publish": false}), http.StatusOK, "")
-	if want, skips := d.ConfigPackages(ctx, inst); len(want)+len(skips) != 0 {
+	if want, skips := configPackages(inst); len(want)+len(skips) != 0 {
 		t.Fatalf("image mode: %v %v", want, skips)
 	}
 }

@@ -6,11 +6,8 @@ import (
 	"context"
 	"encoding/json"
 	"io"
-	"log/slog"
-	"net"
 	"net/http"
 	"net/http/httptest"
-	"path/filepath"
 	"strings"
 	"testing"
 	"time"
@@ -26,11 +23,9 @@ import (
 	"github.com/opengent7/opengent/server/internal/pkg/clock"
 	"github.com/opengent7/opengent/server/internal/pkg/errs"
 	"github.com/opengent7/opengent/server/internal/pkg/ids"
-	"github.com/opengent7/opengent/server/internal/runtimeagent"
 	"github.com/opengent7/opengent/server/internal/service"
 	"github.com/opengent7/opengent/server/internal/store"
 	"github.com/opengent7/opengent/server/internal/store/sqlc"
-	"github.com/opengent7/opengent/server/internal/tunnel"
 )
 
 func TestEvalProductionWiringEndToEnd(t *testing.T) {
@@ -205,40 +200,14 @@ func TestEvalProductionWiringEndToEnd(t *testing.T) {
 	credAddr := freeLocalAddr(t)
 	gcfg := &config.Gateway{
 		Tunnel:  config.Tunnel{CredentialListenAddr: credAddr, ServerName: "localhost", NodeCertTTL: time.Hour},
-		Secrets: config.Secrets{MasterKey: evalMasterKey},
+		Secrets: config.Secrets{MasterKey: gatewayMasterKey},
 		ModelGateway: config.ModelGateway{
 			Enabled: true, MaxRequestBytes: 1 << 20, RequestReadTimeout: time.Minute,
 			MaxAttempts: 1, AffinityTTL: time.Hour, PublicURL: vkPublicURL,
 		},
 	}
-	discard := slog.New(slog.DiscardHandler)
-	stopCred, _, err := app.ServeCredentials(gcfg, db, lp.built.CA, clock.Real{}, discard)
-	require.NoError(t, err)
-	t.Cleanup(stopCred)
-	eventually(t, "eval credential proxy listening", func() bool {
-		conn, derr := net.Dial("tcp", credAddr)
-		if derr == nil {
-			_ = conn.Close()
-		}
-		return derr == nil
-	})
-
-	install := service.InstallInfo{
-		EnrollAddr:    lp.enrollAddr,
-		ServerName:    "localhost",
-		CAFingerprint: tunnel.CertificateFingerprint(lp.built.CA.Certificate()),
-	}
-	env, err := service.NewInstanceTunnelService(db, clock.Real{}, install, discard).
-		BootstrapEnv(ctx, sqlc.AgentInstance{ID: evalInstID, TenantID: w.tenantA}, false)
-	require.NoError(t, err)
-	identity, err := runtimeagent.LoadOrEnrollIdentity(ctx, runtimeagent.IdentityConfig{
-		InstanceID: evalInstID, EnrollAddr: lp.enrollAddr, ServerName: "localhost",
-		CAFingerprint: install.CAFingerprint, Token: env[service.EnvTunnelToken],
-		Dir: filepath.Join(t.TempDir(), "eval-identity"), Version: "test", Logger: discard,
-	})
-	require.NoError(t, err)
-	credClient, err := identity.CredentialClient("localhost", "")
-	require.NoError(t, err)
+	startTestCredentialProxy(t, credAddr, lp.built.CA, gcfg.ModelGateway, discard)
+	credClient := enrollTestInstanceClient(t, lp, w.tenantA, evalInstID, 0)
 
 	evalReqBody := `{"model":"eval-slug","stream":false,"messages":[{"role":"user","content":"solve with ` + leakedPromptSecret + `"}]}`
 	req, err := http.NewRequest(http.MethodPost, "https://"+credAddr+"/m/chat/v1/chat/completions", strings.NewReader(evalReqBody))

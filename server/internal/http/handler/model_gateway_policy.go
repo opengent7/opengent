@@ -116,26 +116,7 @@ func (a *API) SimulateModelGatewayRouting(ctx context.Context, req gen.SimulateM
 	if err != nil {
 		return nil, err
 	}
-	matched := make([]gen.ModelGatewayPolicyMatch, len(res.PolicyStage.Result.Matched))
-	for i, m := range res.PolicyStage.Result.Matched {
-		matched[i] = gen.ModelGatewayPolicyMatch{
-			PolicyId: m.PolicyID, Name: m.Name, Priority: m.Priority,
-			Mode: gen.ModelGatewayPolicyMode(m.Mode), Actions: policyActionsDTO(m.Actions),
-		}
-	}
-	policyStage := gen.EvaluateModelGatewayPoliciesResponse{
-		ContentInspectionEnabled: res.PolicyStage.ContentInspectionEnabled,
-		SkippedContentPolicies:   res.PolicyStage.Result.SkippedContentPolicies,
-		Denied:                   res.PolicyStage.Result.Denied,
-		CapMaxTokens:             res.PolicyStage.Result.CapMaxTokens,
-		RequirePiiRedaction:      res.PolicyStage.Result.RequirePIIRedaction,
-		DeniedByPolicyId:         optStr(res.PolicyStage.Result.DeniedByPolicyID),
-		DeniedByPolicyName:       optStr(res.PolicyStage.Result.DeniedByPolicyName),
-		SetReasoningEffort:       optEnum[gen.ModelGatewayPolicyEffort](res.PolicyStage.Result.SetReasoningEffort),
-		PreferProviderIds:        optSliceClone(res.PolicyStage.Result.PreferProviderIDs),
-		InjectSystemPrompt:       policySystemPromptDTO(res.PolicyStage.Result.InjectSystemPrompt),
-		Matched:                  matched,
-	}
+	policyStage := evaluateModelGatewayPoliciesDTO(res.PolicyStage)
 	candidates := mapSlice(res.CandidateOrder, func(c service.SimulatedRouteCandidateView) gen.SimulatedRouteCandidate {
 		return gen.SimulatedRouteCandidate{
 			MemberIndex:     c.MemberIndex,
@@ -203,6 +184,10 @@ func (a *API) EvaluateModelGatewayPolicies(ctx context.Context, req gen.Evaluate
 	if err != nil {
 		return nil, err
 	}
+	return gen.EvaluateModelGatewayPolicies200JSONResponse(evaluateModelGatewayPoliciesDTO(res)), nil
+}
+
+func evaluateModelGatewayPoliciesDTO(res service.EvaluatePolicyResult) gen.EvaluateModelGatewayPoliciesResponse {
 	matched := make([]gen.ModelGatewayPolicyMatch, len(res.Result.Matched))
 	for i, m := range res.Result.Matched {
 		matched[i] = gen.ModelGatewayPolicyMatch{
@@ -210,7 +195,7 @@ func (a *API) EvaluateModelGatewayPolicies(ctx context.Context, req gen.Evaluate
 			Mode: gen.ModelGatewayPolicyMode(m.Mode), Actions: policyActionsDTO(m.Actions),
 		}
 	}
-	return gen.EvaluateModelGatewayPolicies200JSONResponse{
+	return gen.EvaluateModelGatewayPoliciesResponse{
 		ContentInspectionEnabled: res.ContentInspectionEnabled, SkippedContentPolicies: res.Result.SkippedContentPolicies,
 		Denied: res.Result.Denied, CapMaxTokens: res.Result.CapMaxTokens, RequirePiiRedaction: res.Result.RequirePIIRedaction,
 		DeniedByPolicyId: optStr(res.Result.DeniedByPolicyID), DeniedByPolicyName: optStr(res.Result.DeniedByPolicyName),
@@ -218,7 +203,7 @@ func (a *API) EvaluateModelGatewayPolicies(ctx context.Context, req gen.Evaluate
 		PreferProviderIds:  optSliceClone(res.Result.PreferProviderIDs),
 		InjectSystemPrompt: policySystemPromptDTO(res.Result.InjectSystemPrompt),
 		Matched:            matched,
-	}, nil
+	}
 }
 
 func policyConditionsIn(in gen.ModelGatewayPolicyConditions) domain.ModelGatewayPolicyConditions {

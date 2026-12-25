@@ -14,7 +14,6 @@ import (
 
 	"github.com/prometheus/client_golang/prometheus"
 	"github.com/prometheus/client_golang/prometheus/collectors"
-	"github.com/prometheus/client_golang/prometheus/promhttp"
 	"google.golang.org/grpc"
 
 	"github.com/opengent7/opengent/server/internal/app/apphttp"
@@ -111,17 +110,9 @@ func RunGateway(ctx context.Context, cfg *config.Gateway, logger *slog.Logger) e
 	var credErr <-chan error
 	var modelProxy *gateway.CredentialProxy
 	if cfg.Tunnel.CredentialListenAddr != "" {
-		masterKey, err := secret.ParseMasterKey(cfg.Secrets.MasterKey)
+		box, err := newConfiguredSecretBox(cfg)
 		if err != nil {
 			return err
-		}
-		box, err := secret.New(masterKey)
-		if err != nil {
-			return err
-		}
-		box.SetLegacyAADWrite(cfg.Secrets.LegacyAADWrite)
-		if !box.Configured() {
-			return errors.New("the credential proxy requires secrets.master_key")
 		}
 		bus := pubsub.NewPostgres(db.Pool(), logger.With("component", "pubsub"))
 		defer bus.Close()
@@ -310,8 +301,7 @@ func GatewayHandler(cfg *config.Gateway, deps GatewayDeps, logger *slog.Logger) 
 		opts.PreviewDomain = cfg.HTTP.PreviewDomain
 	}
 	if cfg.Mode == config.ModeProduction && cfg.ModelGateway.Enabled && !cfg.ModelGateway.BlockPrivateUpstreams {
-		logger.Warn("model_gateway.block_private_upstreams is false in production mode; self-hosted private-network compatibility only — enable model_gateway.block_private_upstreams=true (and model_gateway.allowed_private_upstreams if needed) for multi-tenant SaaS",
-			"require_distinct_env_domain", cfg.HTTP.RequireDistinctEnvDomain)
+		logger.Warn("model_gateway.block_private_upstreams is false in production mode; self-hosted private-network compatibility only — enable model_gateway.block_private_upstreams=true (and model_gateway.allowed_private_upstreams if needed) for multi-tenant SaaS")
 	}
 	return gateway.NewHandler(opts)
 }
@@ -379,10 +369,7 @@ type accessAuthorizer struct {
 }
 
 func toRoute(r service.InstanceRoute, err error) (gateway.Route, error) {
-	if err != nil {
-		return r, err
-	}
-	return r, nil
+	return r, err
 }
 
 func (a accessAuthorizer) AuthorizeToken(ctx context.Context, token, instanceID string, wake bool) (gateway.Route, error) {
@@ -524,14 +511,7 @@ func newModelKeyEntryWithLimiters(mg config.ModelGateway, proxy *gateway.Credent
 	return entry, nil
 }
 
-func NewCredentialProxy(cfg *config.Gateway, db *store.Store, ca *pki.CA, clk clock.Clock, logger *slog.Logger) (*gateway.CredentialProxy, error) {
-	return NewCredentialProxyWithPubSub(cfg, db, ca, clk, nil, logger)
-}
-
-func NewCredentialProxyWithPubSub(cfg *config.Gateway, db *store.Store, ca *pki.CA, clk clock.Clock, bus pubsub.Bus, logger *slog.Logger) (*gateway.CredentialProxy, error) {
-	if ca == nil {
-		return nil, errors.New("the credential proxy requires the platform CA (tunnel.ca_cert_file / tunnel.ca_key_file)")
-	}
+func newConfiguredSecretBox(cfg *config.Gateway) (*secret.Box, error) {
 	masterKey, err := secret.ParseMasterKey(cfg.Secrets.MasterKey)
 	if err != nil {
 		return nil, err
@@ -543,6 +523,21 @@ func NewCredentialProxyWithPubSub(cfg *config.Gateway, db *store.Store, ca *pki.
 	box.SetLegacyAADWrite(cfg.Secrets.LegacyAADWrite)
 	if !box.Configured() {
 		return nil, errors.New("the credential proxy requires secrets.master_key")
+	}
+	return box, nil
+}
+
+func NewCredentialProxy(cfg *config.Gateway, db *store.Store, ca *pki.CA, clk clock.Clock, logger *slog.Logger) (*gateway.CredentialProxy, error) {
+	return NewCredentialProxyWithPubSub(cfg, db, ca, clk, nil, logger)
+}
+
+func NewCredentialProxyWithPubSub(cfg *config.Gateway, db *store.Store, ca *pki.CA, clk clock.Clock, bus pubsub.Bus, logger *slog.Logger) (*gateway.CredentialProxy, error) {
+	if ca == nil {
+		return nil, errors.New("the credential proxy requires the platform CA (tunnel.ca_cert_file / tunnel.ca_key_file)")
+	}
+	box, err := newConfiguredSecretBox(cfg)
+	if err != nil {
+		return nil, err
 	}
 	renewer := service.NewInstanceTunnelService(db, clk, service.InstallInfo{}, logger).WithAudit(audit.NewRecorder(clk))
 	return newCredentialProxyWithDeps(cfg, db, ca, box, renewer, clk, nil, bus, logger)
@@ -718,8 +713,6 @@ func (s gatewayEvalPayloadSink) RecordEvalTrialPayload(ctx context.Context, ev g
 			PlatformBodyCaptureEpoch:   ev.PlatformBodyCaptureEpoch,
 			TenantEvalBodyCaptureEpoch: ev.TenantEvalBodyCaptureEpoch,
 			SuiteCaptureEpoch:          ev.SuiteCaptureEpoch,
-			MaxBytes:                   ev.MaxBytes,
-			RetentionDays:              ev.RetentionDays,
 		},
 		RequestBody:  ev.RequestBody,
 		ResponseBody: ev.ResponseBody,
@@ -754,7 +747,6 @@ func attachGatewayTelemetryAndAlerts(
 			ExportTraces:  cfg.Telemetry.OTLP.ExportTraces,
 			ExportMetrics: cfg.Telemetry.OTLP.ExportMetrics,
 			IncludeBodies: false,
-			PublicOnly:    false,
 		}
 	}
 	otlpLoader := service.NewOTLPExporterService(db, nil, box, logger.With("component", "otlp"))
@@ -790,26 +782,7 @@ func serveModelGatewayMetrics(m *gateway.ModelGatewayMetrics, addr string, logge
 		return nil, fmt.Errorf("register model gateway metrics: %w", err)
 	}
 	reg.MustRegister(collectors.NewGoCollector(), collectors.NewProcessCollector(collectors.ProcessCollectorOpts{}))
-	lis, err := net.Listen("tcp", addr)
-	if err != nil {
-		return nil, fmt.Errorf("listen %s: %w", addr, err)
-	}
-	mux := http.NewServeMux()
-	mux.Handle("GET /metrics", promhttp.HandlerFor(reg, promhttp.HandlerOpts{}))
-	srv := &http.Server{Handler: mux, ReadHeaderTimeout: 10 * time.Second, IdleTimeout: 60 * time.Second}
-	go func() {
-		logger.Info("model gateway metrics listening", "addr", lis.Addr().String())
-		if err := srv.Serve(lis); err != nil && !errors.Is(err, http.ErrServerClosed) {
-			logger.Warn("model gateway metrics listener stopped", "error", err)
-		}
-	}()
-	return func() {
-		ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
-		defer cancel()
-		if err := apphttp.ShutdownHTTP(ctx, srv); err != nil {
-			logger.Warn("http shutdown incomplete", "error", err)
-		}
-	}, nil
+	return apphttp.ServeMetrics(reg, addr, "model gateway metrics", logger)
 }
 
 func serveCredentialProxy(proxy *gateway.CredentialProxy, cfg *config.Gateway, ca *pki.CA, logger *slog.Logger, extra ...net.Listener) (func(), <-chan error, error) {

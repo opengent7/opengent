@@ -7,15 +7,12 @@ import (
 	"errors"
 	"log/slog"
 	"slices"
-	"strconv"
 	"strings"
 	"testing"
 	"time"
 
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgconn"
-	"github.com/jackc/pgx/v5/stdlib"
-	"github.com/pressly/goose/v3"
 
 	"github.com/opengent7/opengent/server/internal/pkg/ids"
 	"github.com/opengent7/opengent/server/internal/store/sqlc"
@@ -24,25 +21,7 @@ import (
 func TestProjectDeleteCascadesMigrationAndInvariants(t *testing.T) {
 	const previousVersion, cascadeVersion = int64(20261211120000), int64(20261212120000)
 	ctx := context.Background()
-	url := startEmptyPostgres(t)
-	cfg, err := pgx.ParseConfig(url)
-	if err != nil {
-		t.Fatal(err)
-	}
-	migrationDB := stdlib.OpenDB(*cfg)
-	defer func() { _ = migrationDB.Close() }()
-	migrator, err := goose.NewProvider(goose.DialectPostgres, migrationDB, mustSub(migrations, "migrations"))
-	if err != nil {
-		t.Fatal(err)
-	}
-	if _, err := migrator.UpTo(ctx, previousVersion); err != nil {
-		t.Fatalf("up to previous version: %v", err)
-	}
-	app, err := Open(ctx, url, 2, "opengent_app")
-	if err != nil {
-		t.Fatal(err)
-	}
-	defer app.Close()
+	app, _, migrator := startMigratedPostgresAt(t, previousVersion)
 
 	tenantA, tenantB := ids.New(ids.Tenant), ids.New(ids.Tenant)
 	projectA, projectB := ids.New(ids.Project), ids.New(ids.Project)
@@ -215,7 +194,7 @@ func TestProjectDeleteCascadesMigrationAndInvariants(t *testing.T) {
 		}
 	}
 
-	err = app.WithScopeTx(ctx, Scope{TenantID: tenantA}, func(_ *sqlc.Queries, tx pgx.Tx) error {
+	err := app.WithScopeTx(ctx, Scope{TenantID: tenantA}, func(_ *sqlc.Queries, tx pgx.Tx) error {
 		_, err := tx.Exec(ctx, `DELETE FROM snapshots WHERE tenant_id = $1 AND id = $2`, tenantA, snapID)
 		return err
 	})
@@ -299,46 +278,7 @@ func TestProjectDeleteCascadesMigrationAndInvariants(t *testing.T) {
 func TestProjectDeleteCascadesMigrateUnderNoBypassRLSOwner(t *testing.T) {
 	const previousVersion = int64(20261211120000)
 	ctx := context.Background()
-	adminURL := startEmptyPostgres(t)
-
-	adminCfg, err := pgx.ParseConfig(adminURL)
-	if err != nil {
-		t.Fatal(err)
-	}
-	adminDB := stdlib.OpenDB(*adminCfg)
-	defer func() { _ = adminDB.Close() }()
-	migrator, err := goose.NewProvider(goose.DialectPostgres, adminDB, mustSub(migrations, "migrations"))
-	if err != nil {
-		t.Fatal(err)
-	}
-	if _, err := migrator.UpTo(ctx, previousVersion); err != nil {
-		t.Fatalf("up to previous version: %v", err)
-	}
-
-	adminConn, err := pgx.Connect(ctx, adminURL)
-	if err != nil {
-		t.Fatal(err)
-	}
-	defer func() { _ = adminConn.Close(ctx) }()
-	for _, stmt := range []string{
-		`CREATE ROLE og_nobypass LOGIN PASSWORD 'secret' NOSUPERUSER NOBYPASSRLS`,
-		`GRANT CREATE, USAGE ON SCHEMA public TO og_nobypass`,
-		`DO $$ DECLARE r record; BEGIN
-			FOR r IN SELECT tablename FROM pg_tables WHERE schemaname = 'public' LOOP
-				EXECUTE format('ALTER TABLE public.%I OWNER TO og_nobypass', r.tablename);
-			END LOOP;
-			FOR r IN SELECT sequencename FROM pg_sequences WHERE schemaname = 'public' LOOP
-				EXECUTE format('ALTER SEQUENCE public.%I OWNER TO og_nobypass', r.sequencename);
-			END LOOP;
-			FOR r IN SELECT p.oid::regprocedure AS sig FROM pg_proc p JOIN pg_namespace n ON n.oid = p.pronamespace WHERE n.nspname = 'public' LOOP
-				EXECUTE format('ALTER FUNCTION %s OWNER TO og_nobypass', r.sig);
-			END LOOP;
-		END $$`,
-	} {
-		if _, err := adminConn.Exec(ctx, stmt); err != nil {
-			t.Fatalf("%s: %v", stmt, err)
-		}
-	}
+	adminDB, ownerURL := migrateAsAdminThenHandOverToNoBypassOwner(t, previousVersion)
 
 	tx, err := adminDB.BeginTx(ctx, nil)
 	if err != nil {
@@ -368,7 +308,6 @@ func TestProjectDeleteCascadesMigrateUnderNoBypassRLSOwner(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	ownerURL := "postgres://og_nobypass:secret@" + adminCfg.Host + ":" + strconv.Itoa(int(adminCfg.Port)) + "/" + adminCfg.Database + "?sslmode=disable"
 	if err := Migrate(ctx, ownerURL, slog.New(slog.DiscardHandler)); err != nil {
 		t.Fatalf("Migrate under NOBYPASSRLS owner failed: %v", err)
 	}

@@ -951,7 +951,9 @@ func (rw *ResponseWriter) rewriteSSEData(payload []byte) ([]byte, bool, flushSco
 			if !ok {
 				continue
 			}
+			candTerminal := false
 			if fr, _ := cand["finishReason"].(string); fr != "" {
+				candTerminal = true
 				scope.all = true
 			}
 			content, ok := cand["content"].(map[string]any)
@@ -964,6 +966,9 @@ func (rw *ResponseWriter) rewriteSSEData(payload []byte) ([]byte, bool, flushSco
 			}
 			candIdx := jsonInt(cand["index"], i)
 			kept := parts[:0]
+			var lastHS *heldStream
+			var lastTextPart map[string]any
+			var lastTextKept bool
 			for _, rawPart := range parts {
 				part, ok := rawPart.(map[string]any)
 				if !ok {
@@ -974,20 +979,32 @@ func (rw *ResponseWriter) rewriteSSEData(payload []byte) ([]byte, bool, flushSco
 					kept = append(kept, part)
 					continue
 				}
+				partKept := true
 				if txt, ok := part["text"].(string); ok && txt != "" {
-					out, chg, err := rw.pushStreamDelta(streamKey{kind: streamText, idx: candIdx}, payload, txt)
+					key := streamKey{kind: streamText, idx: candIdx}
+					out, chg, err := rw.pushStreamDelta(key, payload, txt)
 					if err != nil {
 						return nil, false, flushScope{}, err
 					}
 					if chg {
 						changed = true
 					}
+					if hs := rw.streams[key]; hs != nil {
+						lastHS = hs
+						lastTextPart = part
+					}
 					if out == "" {
 						if _, hasSig := part["thoughtSignature"]; !hasSig {
-							continue
+							partKept = false
 						}
 					}
-					part["text"] = out
+					if partKept {
+						part["text"] = out
+					}
+					lastTextKept = partKept
+				}
+				if !partKept {
+					continue
 				}
 				if fc, ok := part["functionCall"].(map[string]any); ok {
 					if args, hasArgs := fc["args"]; hasArgs {
@@ -998,6 +1015,18 @@ func (rw *ResponseWriter) rewriteSSEData(payload []byte) ([]byte, bool, flushSco
 					}
 				}
 				kept = append(kept, part)
+			}
+			if candTerminal && lastHS != nil {
+				if tail := lastHS.rep.flush(); tail != "" {
+					changed = true
+					if lastTextKept {
+						prev, _ := lastTextPart["text"].(string)
+						lastTextPart["text"] = prev + tail
+					} else {
+						lastTextPart["text"] = tail
+						kept = append(kept, lastTextPart)
+					}
+				}
 			}
 			content["parts"] = kept
 		}

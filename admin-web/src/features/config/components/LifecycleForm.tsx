@@ -8,6 +8,7 @@ import { Input } from "~/components/ui/input";
 import { Switch } from "~/components/ui/switch";
 import {
   fieldError,
+  formatLifecycleValue,
   LIFECYCLE_FIELDS,
   type LifecycleField,
   type LifecycleSettings,
@@ -54,14 +55,9 @@ export function LifecycleForm({
   const inheritedText = (key: LifecycleField) => {
     const v = inherited?.[key];
     if (v === undefined) return t("lifecycle.inherit");
-    return t("lifecycle.inheritValue", { value: display(key, v) });
-  };
-  const display = (key: LifecycleField, v: unknown) => {
-    if (typeof v === "boolean") return v ? t("lifecycle.yes") : t("lifecycle.no");
-    if (Array.isArray(v)) return v.join(", ");
-    if (key === "idle_timeout_minutes" && v === 0) return t("lifecycle.never");
-    if (key === "snapshot_interval_hours" && v === 0) return t("lifecycle.off");
-    return String(v);
+    return t("lifecycle.inheritValue", {
+      value: formatLifecycleValue(key, v, (labelKey) => t(`lifecycle.${labelKey}`)),
+    });
   };
 
   return (

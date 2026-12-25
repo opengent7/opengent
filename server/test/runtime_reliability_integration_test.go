@@ -182,11 +182,11 @@ func TestCapabilityChangeAndQueueAreAtomic(t *testing.T) {
 	}); err != nil {
 		t.Fatal(err)
 	}
-	first, err := s.InstancePayload(ctx, inst)
+	first, err := s.InstancePayloadWithReadiness(ctx, inst, true, domain.SecretDeliveryReadiness{})
 	if err != nil {
 		t.Fatal(err)
 	}
-	second, err := s.InstancePayload(ctx, inst)
+	second, err := s.InstancePayloadWithReadiness(ctx, inst, true, domain.SecretDeliveryReadiness{})
 	if err != nil {
 		t.Fatal(err)
 	}

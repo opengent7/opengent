@@ -203,28 +203,28 @@ func (d *fakeProbeBucketDB) QueryRow(_ context.Context, sql string, args ...any)
 	}}
 }
 
-type fakeProbeBucketStore struct {
-	db *fakeProbeBucketDB
+type fakeDBStore struct {
+	db sqlc.DBTX
 }
 
-func (s *fakeProbeBucketStore) Queries() *sqlc.Queries { return sqlc.New(s.db) }
+func (s *fakeDBStore) Queries() *sqlc.Queries { return sqlc.New(s.db) }
 
-func (s *fakeProbeBucketStore) WithTx(_ context.Context, fn func(*sqlc.Queries) error) error {
+func (s *fakeDBStore) WithTx(_ context.Context, fn func(*sqlc.Queries) error) error {
 	return fn(sqlc.New(s.db))
 }
 
-func (s *fakeProbeBucketStore) WithScope(_ context.Context, _ store.Scope, fn func(*sqlc.Queries) error) error {
+func (s *fakeDBStore) WithScope(_ context.Context, _ store.Scope, fn func(*sqlc.Queries) error) error {
 	return fn(sqlc.New(s.db))
 }
 
-func (s *fakeProbeBucketStore) WithScopeTx(_ context.Context, _ store.Scope, fn func(*sqlc.Queries, pgx.Tx) error) error {
+func (s *fakeDBStore) WithScopeTx(_ context.Context, _ store.Scope, fn func(*sqlc.Queries, pgx.Tx) error) error {
 	return fn(sqlc.New(s.db), nil)
 }
 
 func TestPGCapabilityProbeLimiterBucketIsolation(t *testing.T) {
 	t.Parallel()
 	clk := clocktest.New(time.Date(2026, 12, 9, 12, 0, 0, 0, time.UTC))
-	st := &fakeProbeBucketStore{db: &fakeProbeBucketDB{
+	st := &fakeDBStore{db: &fakeProbeBucketDB{
 		capBuckets: map[string]fakeBucketRow{},
 		mgBuckets:  map[string]fakeBucketRow{},
 	}}
@@ -298,21 +298,6 @@ func (d *fakeProbeAuditDB) QueryRow(context.Context, string, ...any) pgx.Row {
 	return fakeSingleRow{scanFn: func(...any) error { return pgx.ErrNoRows }}
 }
 
-type fakeProbeAuditStore struct{ db *fakeProbeAuditDB }
-
-func (s *fakeProbeAuditStore) Queries() *sqlc.Queries { return sqlc.New(s.db) }
-func (s *fakeProbeAuditStore) WithTx(_ context.Context, fn func(*sqlc.Queries) error) error {
-	return fn(sqlc.New(s.db))
-}
-
-func (s *fakeProbeAuditStore) WithScope(_ context.Context, _ store.Scope, fn func(*sqlc.Queries) error) error {
-	return fn(sqlc.New(s.db))
-}
-
-func (s *fakeProbeAuditStore) WithScopeTx(_ context.Context, _ store.Scope, fn func(*sqlc.Queries, pgx.Tx) error) error {
-	return fn(sqlc.New(s.db), nil)
-}
-
 type fakeSkillGitFetcher struct {
 	candidates []capability.SkillCandidate
 	commit     string
@@ -352,7 +337,7 @@ func TestProbeSkillSourceAlwaysRecordsAudit(t *testing.T) {
 	clk := clocktest.New(time.Date(2026, 12, 9, 12, 0, 0, 0, time.UTC))
 	db := &fakeProbeAuditDB{}
 	svc := NewCapabilityService(
-		&fakeProbeAuditStore{db: db},
+		&fakeDBStore{db: db},
 		audit.NewRecorder(clk),
 		nil,
 		fakeSkillGitFetcher{

@@ -54,13 +54,6 @@ func TestRenderEnv(t *testing.T) {
 			t.Errorf("env lacks %s:\n%s", want, env)
 		}
 	}
-	bs, err := RenderBootstrapEnv(`a"b$c\d`)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if bs != "OPENGENT_TUNNEL_TOKEN=\"a\\\"b\\$c\\\\d\"\n" {
-		t.Fatalf("bootstrap env = %q", bs)
-	}
 	pem, err := RenderEnv(map[string]string{"OPENGENT_PLATFORM_CA": "-----BEGIN-----\nabc\n-----END-----\n"}, id)
 	if err != nil || !strings.Contains(pem, "OPENGENT_PLATFORM_CA=\"-----BEGIN-----\nabc\n-----END-----\n\"") {
 		t.Fatalf("multi-line value: %v\n%s", err, pem)

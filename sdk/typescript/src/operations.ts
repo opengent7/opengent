@@ -1,4 +1,4 @@
-import type { OpenGentClient } from "./client";
+import { sleep, type OpenGentClient } from "./client";
 import { OpenGentOperationError } from "./errors";
 import type { ResultOf } from "./types";
 
@@ -48,17 +48,6 @@ export async function waitForOperation(
     }
     if (Date.now() + intervalMs > deadline)
       throw new Error(`timed out waiting for operation ${operationId}`);
-    await new Promise<void>((resolve, reject) => {
-      if (signal?.aborted) return reject(signal.reason);
-      const onAbort = () => {
-        clearTimeout(t);
-        reject(signal?.reason);
-      };
-      const t = setTimeout(() => {
-        signal?.removeEventListener("abort", onAbort);
-        resolve();
-      }, intervalMs);
-      signal?.addEventListener("abort", onAbort, { once: true });
-    });
+    await sleep(intervalMs, signal);
   }
 }

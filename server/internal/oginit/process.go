@@ -194,11 +194,6 @@ func (p *Proc) loop(gen int, stopCh <-chan struct{}, loopDone chan struct{}, spe
 	}
 }
 
-func (p *Proc) runOnce(gen int, spec ProcSpec) error {
-	_, err := p.runOnceExit(gen, spec)
-	return err
-}
-
 func (p *Proc) cleanupAttemptIfCurrent(gen int, spec ProcSpec) {
 	if spec.AfterAttempt == nil {
 		return

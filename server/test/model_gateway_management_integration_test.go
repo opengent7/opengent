@@ -5,7 +5,6 @@ package test
 import (
 	"context"
 	"log/slog"
-	"net"
 	"net/http"
 	"strings"
 	"testing"
@@ -13,12 +12,10 @@ import (
 
 	"github.com/jackc/pgx/v5"
 
-	"github.com/opengent7/opengent/server/internal/app"
 	"github.com/opengent7/opengent/server/internal/config"
 	"github.com/opengent7/opengent/server/internal/gateway"
 	"github.com/opengent7/opengent/server/internal/modelgateway/connector/newapi/newapitest"
 	"github.com/opengent7/opengent/server/internal/modelgateway/connector/sub2api/sub2apitest"
-	"github.com/opengent7/opengent/server/internal/pkg/clock"
 	"github.com/opengent7/opengent/server/internal/secret"
 	"github.com/opengent7/opengent/server/internal/service"
 	"github.com/opengent7/opengent/server/internal/store"
@@ -32,21 +29,15 @@ func TestModelGatewayManagementReads(t *testing.T) {
 		auditBaseline[s] = auditParamsContaining(t, s)
 	}
 	const (
-		masterKey = "MDEyMzQ1Njc4OWFiY2RlZjAxMjM0NTY3ODlhYmNkZWY="
-		napiKey   = "sk-napiMGMTSECRETINFERENCE"
-		napiMgmt  = "nap_MGMT-SECRET-MANAGEMENT"
-		s2aKey    = "sk-s2a-MGMT-SECRET-INFERENCE"
-		s2aAdmin  = "admin-MGMT-SECRET-ADMIN"
-		cpaKey    = "sk-cpa-MGMT-SECRET-INFERENCE"
+		napiKey  = "sk-napiMGMTSECRETINFERENCE"
+		napiMgmt = "nap_MGMT-SECRET-MANAGEMENT"
+		s2aKey   = "sk-s2a-MGMT-SECRET-INFERENCE"
+		s2aAdmin = "admin-MGMT-SECRET-ADMIN"
+		cpaKey   = "sk-cpa-MGMT-SECRET-INFERENCE"
 	)
-	lis, err := net.Listen("tcp", "127.0.0.1:0")
-	if err != nil {
-		t.Fatal(err)
-	}
-	credAddr := lis.Addr().String()
-	_ = lis.Close()
+	credAddr := freeLocalAddr(t)
 	c, built := newNodeClientWith(t, func(cfg *config.Server) {
-		cfg.Secrets.MasterKey = masterKey
+		cfg.Secrets.MasterKey = gatewayMasterKey
 		cfg.ModelGateway.Enabled = true
 		cfg.Tunnel.CredentialAddr = credAddr
 	})
@@ -132,24 +123,9 @@ func TestModelGatewayManagementReads(t *testing.T) {
 	}
 
 	logs := &syncBuffer{}
-	stop, _, err := app.ServeCredentials(&config.Gateway{
-		Tunnel:  config.Tunnel{CredentialListenAddr: credAddr, ServerName: "localhost", NodeCertTTL: time.Hour},
-		Secrets: config.Secrets{MasterKey: masterKey},
-		ModelGateway: config.ModelGateway{
-			Enabled: true, MaxRequestBytes: 1 << 20, RequestReadTimeout: time.Minute, MaxAttempts: 3, AffinityTTL: time.Hour,
-		},
-	}, db, built.CA, clock.Real{}, slog.New(slog.NewJSONHandler(logs, &slog.HandlerOptions{Level: slog.LevelDebug})))
-	if err != nil {
-		t.Fatal(err)
-	}
-	defer stop()
-	eventually(t, "credential proxy listening", func() bool {
-		conn, err := net.Dial("tcp", credAddr)
-		if err == nil {
-			_ = conn.Close()
-		}
-		return err == nil
-	})
+	startTestCredentialProxy(t, credAddr, built.CA, config.ModelGateway{
+		Enabled: true, MaxRequestBytes: 1 << 20, RequestReadTimeout: time.Minute, MaxAttempts: 3, AffinityTTL: time.Hour,
+	}, slog.New(slog.NewJSONHandler(logs, &slog.HandlerOptions{Level: slog.LevelDebug})))
 	ledgerBefore := llmLedgerRows(t, w.tenantA)
 
 	var bodies []string
@@ -248,7 +224,7 @@ func TestModelGatewayManagementReads(t *testing.T) {
 		t.Fatalf("a backend marker reached %d database rows", n)
 	}
 
-	key, _ := secret.ParseMasterKey(masterKey)
+	key, _ := secret.ParseMasterKey(gatewayMasterKey)
 	box, err := secret.New(key)
 	if err != nil {
 		t.Fatal(err)

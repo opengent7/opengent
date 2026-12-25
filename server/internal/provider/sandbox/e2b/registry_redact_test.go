@@ -12,6 +12,7 @@ import (
 	"github.com/stretchr/testify/require"
 
 	"github.com/opengent7/opengent/server/internal/provider/sandbox"
+	"github.com/opengent7/opengent/server/internal/provider/sandbox/sandboxtest"
 )
 
 func TestTemplateRedactsRegistryPasswordBeforeRecording(t *testing.T) {
@@ -20,7 +21,7 @@ func TestTemplateRedactsRegistryPasswordBeforeRecording(t *testing.T) {
 		t.Run(name, func(t *testing.T) {
 			auth := robot()
 			auth.Password = "robot-private-password-0001"
-			rec := &failureRecorder{}
+			rec := &sandboxtest.FailureRecorder{}
 			var echoed string
 			d := &Driver{Templates: rec, HTTP: &http.Client{Transport: responseTransport(func(r *http.Request) (*http.Response, error) {
 				status, body := http.StatusOK, any(map[string]any{})
@@ -56,9 +57,9 @@ func TestTemplateRedactsRegistryPasswordBeforeRecording(t *testing.T) {
 			require.Error(t, err)
 			assert.NotContains(t, err.Error(), auth.Password)
 			assert.Contains(t, err.Error(), "[redacted]")
-			assert.Equal(t, "failed", rec.got.Status)
-			assert.NotContains(t, rec.got.Error, auth.Password)
-			assert.Contains(t, rec.got.Error, "[redacted]")
+			assert.Equal(t, "failed", rec.Got.Status)
+			assert.NotContains(t, rec.Got.Error, auth.Password)
+			assert.Contains(t, rec.Got.Error, "[redacted]")
 		})
 	}
 }

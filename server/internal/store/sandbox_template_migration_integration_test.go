@@ -30,7 +30,8 @@ func sandboxTemplateMigrationDB(t *testing.T) (*Store, string, *sql.DB, *goose.P
 func TestSandboxTemplateProofDowngrade(t *testing.T) {
 	const version = 20261224012000
 	ctx := t.Context()
-	s, tenant, _, migrator := sandboxTemplateMigrationDB(t)
+	s, _, migrator := startMigratedPostgresAt(t, version)
+	tenant, _, _ := seed(t, s)
 	require.NoError(t, s.WithScopeTx(ctx, Scope{TenantID: tenant}, func(_ *sqlc.Queries, tx pgx.Tx) error {
 		if _, err := tx.Exec(ctx, `INSERT INTO execution_targets (id,tenant_id,name,type) VALUES ('target',$1,'name','sandbox')`, tenant); err != nil {
 			return err
@@ -63,11 +64,10 @@ func TestSandboxTemplateProofDowngrade(t *testing.T) {
 func TestSandboxTemplateAccountsMigration(t *testing.T) {
 	const version = 20261224045000
 	ctx := t.Context()
-	_, tenant, db, migrator := sandboxTemplateMigrationDB(t)
-	_, err := migrator.DownTo(ctx, version-1)
-	require.NoError(t, err)
+	s, db, migrator := startMigratedPostgresAt(t, version-1)
+	tenant, _, _ := seed(t, s)
 
-	_, err = db.ExecContext(ctx, `INSERT INTO execution_targets (id, tenant_id, name, type)
+	_, err := db.ExecContext(ctx, `INSERT INTO execution_targets (id, tenant_id, name, type)
 		VALUES ('v', $1, 'vercel', 'sandbox'), ('d', $1, 'daytona', 'sandbox')`, tenant)
 	require.NoError(t, err)
 	_, err = db.ExecContext(ctx, `INSERT INTO target_sandbox_configs

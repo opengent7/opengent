@@ -73,7 +73,6 @@ type Target struct {
 	ExportTraces  bool
 	ExportMetrics bool
 	IncludeBodies bool
-	PublicOnly    bool
 }
 
 type TenantTargetLoader interface {
@@ -143,14 +142,6 @@ var (
 	})
 )
 
-func defaultPlatformHTTPClient() *http.Client {
-	return sharedPlatformHTTPClient()
-}
-
-func defaultTenantHTTPClient() *http.Client {
-	return sharedTenantHTTPClient()
-}
-
 func NewExporter(opts ExporterOptions) *Exporter {
 	bs := opts.BatchSize
 	if bs < 1 {
@@ -162,11 +153,11 @@ func NewExporter(opts ExporterOptions) *Exporter {
 	}
 	pc := opts.PlatformClient
 	if pc == nil {
-		pc = defaultPlatformHTTPClient()
+		pc = sharedPlatformHTTPClient()
 	}
 	tc := opts.TenantClient
 	if tc == nil {
-		tc = defaultTenantHTTPClient()
+		tc = sharedTenantHTTPClient()
 	}
 	e := &Exporter{
 		platformTarget: opts.PlatformTarget,
@@ -428,7 +419,7 @@ func (e *Exporter) sendToTarget(ctx context.Context, client *http.Client, tgt Ta
 
 func ProbeOTLP(ctx context.Context, client *http.Client, endpoint string, headers map[string]string) (statusCode int, errClass string, err error) {
 	if client == nil {
-		client = defaultTenantHTTPClient()
+		client = sharedTenantHTTPClient()
 	}
 	base := strings.TrimRight(strings.TrimSpace(endpoint), "/")
 	if base == "" {

@@ -54,14 +54,8 @@ func testVercelSandboxTarget(t *testing.T, readFailures int) {
 	lp.built.Lifecycle.Sandboxes.ReplaceFixtureDriver("vercel", driver)
 	lp.built.Targets.SetSandboxDrivers(map[string]service.SandboxDriver{"vercel": driver})
 
-	checkResponse := func(r response, wantStatus int, wantCode string) {
-		t.Helper()
-		if r.status != wantStatus || r.code() != wantCode {
-			t.Fatalf("got HTTP %d, expected HTTP %d with code %q", r.status, wantStatus, wantCode)
-		}
-	}
 	r := c.do(http.MethodGet, "/sandbox-drivers", nil, bearer(w.adminA), h)
-	checkResponse(r, http.StatusOK, "")
+	expect(t, r, http.StatusOK, "")
 	items := r.body["items"].([]any)
 	if len(items) != 1 {
 		t.Fatalf("expected one sandbox driver, got %d", len(items))
@@ -78,7 +72,7 @@ func testVercelSandboxTarget(t *testing.T, readFailures int) {
 	}); err != nil {
 		t.Fatal(err)
 	}
-	checkResponse(c.do(http.MethodPatch, "/plans/"+planID, map[string]any{"allow_saas_sandbox": true}, bearer(w.super)), http.StatusOK, "")
+	expect(t, c.do(http.MethodPatch, "/plans/"+planID, map[string]any{"allow_saas_sandbox": true}, bearer(w.super)), http.StatusOK, "")
 	t.Cleanup(func() {
 		c.do(http.MethodPatch, "/plans/"+planID, map[string]any{"allow_saas_sandbox": false}, bearer(w.super))
 	})
@@ -89,9 +83,9 @@ func testVercelSandboxTarget(t *testing.T, readFailures int) {
 			"data_processor": "Vercel Inc.", "acknowledge_data_processing": true, "options": opts,
 		}}
 	}
-	checkResponse(c.do(http.MethodPost, "/targets", body(map[string]any{"team_id": f.TeamID}), bearer(w.adminA), h), http.StatusBadRequest, "INVALID_ARGUMENT")
+	expect(t, c.do(http.MethodPost, "/targets", body(map[string]any{"team_id": f.TeamID}), bearer(w.adminA), h), http.StatusBadRequest, "INVALID_ARGUMENT")
 	r = c.do(http.MethodPost, "/targets", body(map[string]any{"team_id": f.TeamID, "project_id": f.ProjectID, "region": "fra1"}), bearer(w.adminA), h)
-	checkResponse(r, http.StatusCreated, "")
+	expect(t, r, http.StatusCreated, "")
 	target := r.str("id")
 	if err := db.WithScopeTx(ctx, store.Scope{TenantID: w.tenantA}, func(_ *sqlc.Queries, tx pgx.Tx) error {
 		_, err := tx.Exec(ctx, `UPDATE target_sandbox_configs SET endpoint = $1 WHERE target_id = $2`, f.API.URL, target)
@@ -102,13 +96,13 @@ func testVercelSandboxTarget(t *testing.T, readFailures int) {
 
 	f.Plan = "hobby"
 	r = c.do(http.MethodPut, "/targets/"+target+"/sandbox-credential", map[string]any{"api_key": f.Token}, bearer(w.adminA), h)
-	checkResponse(r, http.StatusOK, "")
+	expect(t, r, http.StatusOK, "")
 	if chk := r.body["check"].(map[string]any); chk["ok"] != false || !strings.HasPrefix(chk["error"].(string), vercel.CheckPlanHobby) {
 		t.Fatal("expected a Hobby plan rejection")
 	}
 	f.Plan = "pro"
 	r = c.do(http.MethodPost, "/targets/"+target+"/sandbox-credential:verify", nil, bearer(w.adminA), h)
-	checkResponse(r, http.StatusOK, "")
+	expect(t, r, http.StatusOK, "")
 	if chk := r.body["check"].(map[string]any); chk["ok"] != true || !strings.Contains(strings.Join(anyStrings(chk["warnings"]), ","), vercel.WarningTokenNoExpiry) {
 		t.Fatal("expected a Pro plan and no-expiry warning")
 	}
@@ -117,13 +111,13 @@ func testVercelSandboxTarget(t *testing.T, readFailures int) {
 		return len(tpls) == 1 && tpls[0].(map[string]any)["status"] == "ready" && strings.HasPrefix(tpls[0].(map[string]any)["name"].(string), vercel.RuntimeRepository+":rt-")
 	})
 	tv := c.do(http.MethodGet, "/targets/"+target, nil, bearer(w.adminA), h)
-	checkResponse(tv, http.StatusOK, "")
+	expect(t, tv, http.StatusOK, "")
 	sbv := tv.body["sandbox"].(map[string]any)
 	if tv.str("status") != "ready" || sbv["limits"].(map[string]any)["max_cpu_millis"] != float64(8000) || sbv["options"].(map[string]any)["region"] != "fra1" {
 		t.Fatal("expected a ready Vercel target with the configured region and plan limits")
 	}
 
-	checkResponse(c.do(http.MethodGet, "/instance-classes", nil, bearer(w.adminA), h), http.StatusOK, "")
+	expect(t, c.do(http.MethodGet, "/instance-classes", nil, bearer(w.adminA), h), http.StatusOK, "")
 	if err := db.WithScopeTx(ctx, store.Scope{TenantID: w.tenantA}, func(_ *sqlc.Queries, tx pgx.Tx) error {
 		_, err := tx.Exec(ctx, `UPDATE instance_classes SET allowed_target_types = ARRAY['sandbox'] WHERE tenant_id = $1`, w.tenantA)
 		return err
@@ -131,7 +125,7 @@ func testVercelSandboxTarget(t *testing.T, readFailures int) {
 		t.Fatal(err)
 	}
 	r = c.do(http.MethodPost, "/instances", map[string]any{"name": "vcl", "project_id": w.p1}, bearer(w.memberA), h)
-	checkResponse(r, http.StatusAccepted, "")
+	expect(t, r, http.StatusAccepted, "")
 	id := instOf(r)["id"].(string)
 	name := vercel.SandboxName(id)
 	waitState := func(state string) {
@@ -152,7 +146,7 @@ func testVercelSandboxTarget(t *testing.T, readFailures int) {
 	first := checkVercelBoot(t, lp, f, rt, id, 1)
 	checkVercelRedemptions(t, lp, id, first.session.Tokens[0])
 
-	checkResponse(c.do(http.MethodPost, "/instances/"+id+":hibernate", nil, bearer(w.memberA), h), http.StatusAccepted, "")
+	expect(t, c.do(http.MethodPost, "/instances/"+id+":hibernate", nil, bearer(w.memberA), h), http.StatusAccepted, "")
 	waitState("hibernated")
 	eventually(t, "tunnel closed after stop", func() bool { return !lp.hub.Connected(id) })
 	sb, snapshots := f.Get(name), f.Snapshots(name)
@@ -164,7 +158,7 @@ func testVercelSandboxTarget(t *testing.T, readFailures int) {
 		t.Fatal("the first session retained its runtime identity after stop")
 	}
 
-	checkResponse(c.do(http.MethodPost, "/instances/"+id+":wake", nil, bearer(w.memberA), h), http.StatusAccepted, "")
+	expect(t, c.do(http.MethodPost, "/instances/"+id+":wake", nil, bearer(w.memberA), h), http.StatusAccepted, "")
 	waitState("running")
 	second := checkVercelBoot(t, lp, f, rt, id, 2)
 	if second.session.ID == first.session.ID || second.session.StateDir == first.session.StateDir || second.session.Tokens[0] == first.session.Tokens[0] {
@@ -181,7 +175,7 @@ func testVercelSandboxTarget(t *testing.T, readFailures int) {
 		t.Fatalf("got %d HTTP 503 responses on reads after resume, want %d", failures, readFailures)
 	}
 
-	checkResponse(c.do(http.MethodDelete, "/instances/"+id+"?force=true", nil, bearer(w.adminA), h), http.StatusAccepted, "")
+	expect(t, c.do(http.MethodDelete, "/instances/"+id+"?force=true", nil, bearer(w.adminA), h), http.StatusAccepted, "")
 	eventually(t, "instance purged", func() bool { return lp.instance(w.adminA, id).status == http.StatusNotFound })
 	eventually(t, "tunnel closed after purge", func() bool { return !lp.hub.Connected(id) })
 	if f.Get(name) != nil || len(f.Snapshots(name)) != 0 {

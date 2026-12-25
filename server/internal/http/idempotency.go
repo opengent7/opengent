@@ -134,15 +134,8 @@ func idempotencyWrites(store IdempotencyStore, fingerprintKey []byte, logger *sl
 		if sc, ok := tenant.FromContext(c.Request.Context()); ok {
 			tenantID = sc.TenantID
 		}
-		body, err := io.ReadAll(c.Request.Body)
-		if err != nil {
-			var tooLarge *http.MaxBytesError
-			if errors.As(err, &tooLarge) {
-				writeError(c, logger, payloadTooLarge(tooLarge.Limit))
-			} else {
-				writeError(c, logger, errs.Wrap(errs.CodeInvalidArgument, "invalid request body", err))
-			}
-			c.Abort()
+		body, ok := readRequestBody(c, logger, writeError)
+		if !ok {
 			return
 		}
 		c.Request.Body = io.NopCloser(bytes.NewReader(body))
@@ -154,13 +147,7 @@ func idempotencyWrites(store IdempotencyStore, fingerprintKey []byte, logger *sl
 			return
 		}
 		if cached != nil {
-			resourceID := c.Param(meta.op.resourceParam)
-			if resourceID == "" && meta.op.resourceType == "user" && strings.HasPrefix(c.FullPath(), BaseURL+"/me") {
-				resourceID = id.UserID
-			}
-			if meta.op.resourceParam == "tenant" && tenantID != "" {
-				resourceID = tenantID
-			}
+			resourceID := auditResourceID(c, meta.op, id.UserID, tenantID)
 			result := audit.ResultSuccess
 			if cached.Status >= http.StatusBadRequest {
 				result = audit.ResultFailure

@@ -170,6 +170,13 @@ func testACPAgentInstanceConfig(t *testing.T, policy string) {
 	require.Equal(t, "integrity mismatch", ws[0]["message"])
 
 	svc := service.NewACPDelivery(db, "", discard)
+	instanceAgents := func(target sqlc.AgentInstance, providerTypes []string) ([]adapter.ACPAgent, error) {
+		providers := make([]adapter.ModelProvider, 0, len(providerTypes))
+		for _, typ := range providerTypes {
+			providers = append(providers, adapter.ModelProvider{Type: typ})
+		}
+		return svc.InstanceAgentsForConfig(ctx, target, runtimeagent.ConfigRequest{ModelProviders: providers})
+	}
 	old := inst
 	old.RuntimeVersionID = rvOld
 	setRunning := func(runtimeID string) {
@@ -187,7 +194,7 @@ func testACPAgentInstanceConfig(t *testing.T, policy string) {
 		}))
 		setRunning(blocked)
 		defer setRunning(rvACP)
-		agents, err := svc.InstanceAgents(ctx, inst, []string{"openai"})
+		agents, err := instanceAgents(inst, []string{"openai"})
 		require.NoError(t, err)
 		require.Empty(t, agents)
 	})
@@ -210,7 +217,7 @@ func testACPAgentInstanceConfig(t *testing.T, policy string) {
 				defer setRunning(rvACP)
 			}
 			before := len(warnings())
-			got, err := svc.InstanceAgents(ctx, tc.inst, tc.providers)
+			got, err := instanceAgents(tc.inst, tc.providers)
 			require.NoError(t, err)
 			require.Len(t, got, tc.want)
 			ws := warnings()
@@ -324,13 +331,13 @@ func testACPAgentInstanceConfig(t *testing.T, policy string) {
 
 	other := inst
 	other.TenantID, other.ProjectID, other.ID = w.tenantB, "prj_other", ids.New(ids.Instance)
-	got, err := svc.InstanceAgents(ctx, other, []string{"openai"})
+	got, err := instanceAgents(other, []string{"openai"})
 	require.NoError(t, err)
 	require.Empty(t, got)
 
 	expect(t, c.do(http.MethodPatch, "/tenant-agents/qwen-code", map[string]any{"enabled": false}, bearer(w.adminA), h), http.StatusOK, "")
 	before := len(warnings())
-	got, err = svc.InstanceAgents(ctx, inst, []string{"openai"})
+	got, err = instanceAgents(inst, []string{"openai"})
 	require.NoError(t, err)
 	require.Empty(t, got)
 	require.Len(t, warnings(), before)
@@ -362,7 +369,7 @@ func testACPAgentInstanceConfig(t *testing.T, policy string) {
 		checkRecord(want, 0)
 	}
 	checkMissingChat("")
-	restored, err := svc.InstanceAgents(ctx, inst, []string{"openai"})
+	restored, err := instanceAgents(inst, []string{"openai"})
 	require.NoError(t, err)
 	require.Len(t, restored, 1)
 	require.Equal(t, ver, restored[0].Version)
@@ -394,7 +401,7 @@ func testACPAgentInstanceConfig(t *testing.T, policy string) {
 			require.Equal(t, []string{"registry.npmjs.org"}, presetDomains())
 		}
 		for range 2 {
-			agents, err := svc.InstanceAgents(ctx, inst, []string{"openai"})
+			agents, err := instanceAgents(inst, []string{"openai"})
 			require.NoError(t, err)
 			if want == "" {
 				require.Empty(t, agents)

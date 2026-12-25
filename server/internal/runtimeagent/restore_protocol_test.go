@@ -99,6 +99,72 @@ func TestRestoreProtocolRequiresMatchingOGInit(t *testing.T) {
 	}
 }
 
+func newEncryptedSnapshotServer(t *testing.T, format int, id string, key, contents []byte) *httptest.Server {
+	t.Helper()
+	objects := map[string][]byte{}
+	if format == snapshot.FormatV1 {
+		var buf bytes.Buffer
+		enc, err := snapshot.NewEncrypter(&buf, key, id)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if _, err := enc.Write(contents); err != nil {
+			t.Fatal(err)
+		}
+		if err := enc.Close(); err != nil {
+			t.Fatal(err)
+		}
+		objects["/segment"] = buf.Bytes()
+	} else {
+		keys, err := snapshot.DeriveKeys(key)
+		if err != nil {
+			t.Fatal(err)
+		}
+		result, err := snapshot.Backup(bytes.NewReader(contents), snapshot.BackupOptions{
+			Keys:       keys,
+			SnapshotID: id,
+			Packs:      []string{"pack"},
+			PutPack: func(_ int, data []byte) error {
+				objects["/pack"] = bytes.Clone(data)
+				return nil
+			},
+		})
+		if err != nil {
+			t.Fatal(err)
+		}
+		index, err := keys.SealIndex(result.Index, id)
+		if err != nil {
+			t.Fatal(err)
+		}
+		objects["/index"] = index
+	}
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		data, ok := objects[r.URL.Path]
+		if !ok {
+			http.NotFound(w, r)
+			return
+		}
+		http.ServeContent(w, r, "object", time.Time{}, bytes.NewReader(data))
+	}))
+	t.Cleanup(srv.Close)
+	return srv
+}
+
+func waitRestoreJob(t *testing.T, agent *Agent) JobStatus {
+	t.Helper()
+	deadline := time.Now().Add(5 * time.Second)
+	for {
+		job, _ := agent.jobs.status("restore")
+		if job.State != JobRunning {
+			return job
+		}
+		if time.Now().After(deadline) {
+			t.Fatal("restore did not finish")
+		}
+		time.Sleep(5 * time.Millisecond)
+	}
+}
+
 func TestSuccessfulRestoreReportsVerifiedProtocol(t *testing.T) {
 	for _, format := range []int{snapshot.FormatV1, snapshot.FormatV2} {
 		for _, failUnpack := range []bool{false, true} {
@@ -106,44 +172,7 @@ func TestSuccessfulRestoreReportsVerifiedProtocol(t *testing.T) {
 				const id = "snp_protocol_test"
 				key := bytes.Repeat([]byte{7}, 32)
 				contents := bytes.Repeat([]byte("restorable workspace contents\n"), 100)
-				objects := map[string][]byte{}
-				if format == snapshot.FormatV1 {
-					var encrypted bytes.Buffer
-					enc, err := snapshot.NewEncrypter(&encrypted, key, id)
-					if err != nil {
-						t.Fatal(err)
-					}
-					if _, err := enc.Write(contents); err != nil {
-						t.Fatal(err)
-					}
-					if err := enc.Close(); err != nil {
-						t.Fatal(err)
-					}
-					objects["/segment"] = encrypted.Bytes()
-				} else {
-					keys, err := snapshot.DeriveKeys(key)
-					if err != nil {
-						t.Fatal(err)
-					}
-					result, err := snapshot.Backup(bytes.NewReader(contents), snapshot.BackupOptions{Keys: keys, SnapshotID: id, Packs: []string{"pack"}, PutPack: func(_ int, data []byte) error { objects["/pack"] = bytes.Clone(data); return nil }})
-					if err != nil {
-						t.Fatal(err)
-					}
-					index, err := keys.SealIndex(result.Index, id)
-					if err != nil {
-						t.Fatal(err)
-					}
-					objects["/index"] = index
-				}
-				objectServer := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-					data, ok := objects[r.URL.Path]
-					if !ok {
-						http.NotFound(w, r)
-						return
-					}
-					http.ServeContent(w, r, "object", time.Time{}, bytes.NewReader(data))
-				}))
-				defer objectServer.Close()
+				objectServer := newEncryptedSnapshotServer(t, format, id, key, contents)
 				init := &restoreProtocolInit{protocol: RestoreProtocolStagedV1}
 				if failUnpack {
 					init.unpackErr = errors.New("staging verification failed")
@@ -165,28 +194,18 @@ func TestSuccessfulRestoreReportsVerifiedProtocol(t *testing.T) {
 				if response.Code != http.StatusAccepted {
 					t.Fatalf("restore rejected: %s", response.Body.String())
 				}
-				deadline := time.Now().Add(5 * time.Second)
-				for {
-					job, _ := agent.jobs.status("restore")
-					if job.State != JobRunning {
-						if failUnpack {
-							if job.State != JobFailed || job.RestoreProtocol != "" {
-								t.Fatalf("failed unpack claimed safe completion: %+v", job)
-							}
-						} else {
-							if job.State != JobSucceeded || job.RestoreProtocol != RestoreProtocolStagedV1 {
-								t.Fatalf("missing verified completion: %+v", job)
-							}
-							if !bytes.Equal(contents, init.data) {
-								t.Fatal("decrypted restore contents changed")
-							}
-						}
-						break
+				job := waitRestoreJob(t, agent)
+				if failUnpack {
+					if job.State != JobFailed || job.RestoreProtocol != "" {
+						t.Fatalf("failed unpack claimed safe completion: %+v", job)
 					}
-					if time.Now().After(deadline) {
-						t.Fatal("restore did not finish")
+				} else {
+					if job.State != JobSucceeded || job.RestoreProtocol != RestoreProtocolStagedV1 {
+						t.Fatalf("missing verified completion: %+v", job)
 					}
-					time.Sleep(5 * time.Millisecond)
+					if !bytes.Equal(contents, init.data) {
+						t.Fatal("decrypted restore contents changed")
+					}
 				}
 			})
 		}
@@ -217,52 +236,7 @@ func TestRestoreCrossInstanceSanitization(t *testing.T) {
 				}
 				id := "snp_cross_" + strconv.Itoa(format) + "_" + tc.name
 				contents := []byte("restored-cross-instance")
-				objects := map[string][]byte{}
-				if format == snapshot.FormatV1 {
-					var buf bytes.Buffer
-					enc, err := snapshot.NewEncrypter(&buf, key, id)
-					if err != nil {
-						t.Fatal(err)
-					}
-					if _, err := enc.Write(contents); err != nil {
-						t.Fatal(err)
-					}
-					if err := enc.Close(); err != nil {
-						t.Fatal(err)
-					}
-					objects["/segment"] = buf.Bytes()
-				} else {
-					keys, err := snapshot.DeriveKeys(key)
-					if err != nil {
-						t.Fatal(err)
-					}
-					result, err := snapshot.Backup(bytes.NewReader(contents), snapshot.BackupOptions{
-						Keys:       keys,
-						SnapshotID: id,
-						Packs:      []string{"pack"},
-						PutPack: func(_ int, data []byte) error {
-							objects["/pack"] = bytes.Clone(data)
-							return nil
-						},
-					})
-					if err != nil {
-						t.Fatal(err)
-					}
-					index, err := keys.SealIndex(result.Index, id)
-					if err != nil {
-						t.Fatal(err)
-					}
-					objects["/index"] = index
-				}
-				objectServer := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-					data, ok := objects[r.URL.Path]
-					if !ok {
-						http.NotFound(w, r)
-						return
-					}
-					http.ServeContent(w, r, "object", time.Time{}, bytes.NewReader(data))
-				}))
-				defer objectServer.Close()
+				objectServer := newEncryptedSnapshotServer(t, format, id, key, contents)
 
 				init := &restoreProtocolInit{
 					protocol:      RestoreProtocolStagedV1,
@@ -301,25 +275,15 @@ func TestRestoreCrossInstanceSanitization(t *testing.T) {
 					}
 					return
 				}
-				deadline := time.Now().Add(5 * time.Second)
-				for {
-					job, _ := agent.jobs.status("restore")
-					if job.State != JobRunning {
-						if job.State != tc.wantState {
-							t.Fatalf("got state=%s want=%s job=%+v", job.State, tc.wantState, job)
-						}
-						if got := init.sanitizeCalls.Load(); got != tc.wantSanitize {
-							t.Fatalf("got sanitizeCalls=%d want=%d", got, tc.wantSanitize)
-						}
-						if job.CrossInstanceSanitized != tc.wantSanitizedOk {
-							t.Fatalf("got CrossInstanceSanitized=%v want=%v", job.CrossInstanceSanitized, tc.wantSanitizedOk)
-						}
-						break
-					}
-					if time.Now().After(deadline) {
-						t.Fatal("restore did not finish")
-					}
-					time.Sleep(5 * time.Millisecond)
+				job := waitRestoreJob(t, agent)
+				if job.State != tc.wantState {
+					t.Fatalf("got state=%s want=%s job=%+v", job.State, tc.wantState, job)
+				}
+				if got := init.sanitizeCalls.Load(); got != tc.wantSanitize {
+					t.Fatalf("got sanitizeCalls=%d want=%d", got, tc.wantSanitize)
+				}
+				if job.CrossInstanceSanitized != tc.wantSanitizedOk {
+					t.Fatalf("got CrossInstanceSanitized=%v want=%v", job.CrossInstanceSanitized, tc.wantSanitizedOk)
 				}
 			})
 		}

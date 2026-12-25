@@ -45,12 +45,11 @@ func rolloutSandboxFixture(t *testing.T) (*rolloutFixture, *entryRecordingPlatfo
 		cfg.ObjectStore = config.ObjectStore{Endpoint: "objects.example.test", Secure: true, Bucket: "snapshots", AccessKey: fakeDigestImage()[0:8], SecretKey: fakeDigestImage()[0:16], Region: "us-east-1", AddressingStyle: config.AddressingVirtual, PresignTTL: time.Hour}
 	})
 	c, w := lp.c, lp.w
-	h := tenantHeader(w.slugA)
 	oldImage := fakeDigestImage()
 	oldRuntime := useDefaultRuntime(t, c, w.super, oldImage)
 	runtimeAddr, _ := startFakeRuntimeAgent(t, lp.nodePlatform)
 	platform := &entryRecordingPlatform{
-		fakeSandboxPlatform: &fakeSandboxPlatform{t: t, runtime: runtimeAddr, enroll: lp.enrollAddr, hub: lp.hubAddr, dirs: map[string]string{}, running: map[string]context.CancelFunc{}, calls: map[string]int{}},
+		fakeSandboxPlatform: newFakeSandboxPlatform(t, lp, runtimeAddr),
 		ensures:             map[string][]provider.EnsureRequest{},
 	}
 	driver := rolloutSandboxDriver{platform}
@@ -58,23 +57,9 @@ func rolloutSandboxFixture(t *testing.T) (*rolloutFixture, *entryRecordingPlatfo
 	require.NoError(t, err)
 	require.NoError(t, lp.built.Lifecycle.Sandboxes.SetRegistry(registry))
 	require.NoError(t, lp.built.Targets.SetSandboxRegistry(registry))
-	t.Cleanup(func() {
-		platform.fakeSandboxPlatform.mu.Lock()
-		defer platform.fakeSandboxPlatform.mu.Unlock()
-		for _, cancel := range platform.running {
-			cancel()
-		}
-	})
-	r := c.do(http.MethodPost, "/targets", map[string]any{"name": "osb", "type": "sandbox", "sandbox": map[string]any{
+	target := registerSandboxTarget(t, lp, map[string]any{"name": "osb", "type": "sandbox", "sandbox": map[string]any{
 		"driver": "opensandbox", "hosting": "self-hosted", "endpoint": "http://opensandbox.test:8090", "max_concurrency": 10,
-	}}, bearer(w.adminA), h)
-	expect(t, r, http.StatusCreated, "")
-	target := r.str("id")
-	expect(t, c.do(http.MethodPut, "/targets/"+target+"/sandbox-credential", map[string]any{"api_key": "good-key"}, bearer(w.adminA), h), http.StatusOK, "")
-	expect(t, c.do(http.MethodGet, "/instance-classes", nil, bearer(w.adminA), h), http.StatusOK, "")
-	if _, err := platformExec(`UPDATE instance_classes SET allowed_target_types = ARRAY['sandbox'] WHERE tenant_id = $1`, w.tenantA); err != nil {
-		t.Fatal(err)
-	}
+	}})
 
 	expect(t, c.do(http.MethodPut, "/tenants/"+w.slugA+"/plan", map[string]any{"plan_id": "pln_default", "quota_overrides": map[string]any{"member_instances": 100, "member_running_instances": 100, "storage_gib": 10000}}, bearer(w.super)), 200, "")
 	return &rolloutFixture{t: t, lp: lp, target: target, old: oldRuntime, now: time.Now().UTC()}, platform

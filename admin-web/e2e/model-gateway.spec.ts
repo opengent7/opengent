@@ -30,6 +30,33 @@ const PLUGIN_KEYS: Record<string, string> = {
   Sub2API: "sub2api",
 };
 
+function seedNewApiProviders(gw: Pick<Awaited<ReturnType<typeof mockModelGateway>>, "providers">) {
+  const napi = (id: string, name: string, self: boolean) =>
+    nativeProvider({
+      id,
+      plugin_key: "new-api",
+      name,
+      provider_kind: "external_connector",
+      upstream_provider: "",
+      inference_base_url: `https://${id}.example.com`,
+      inference_key_last4: "k7q2",
+      ...(self
+        ? {
+            management_base_url: `https://${id}.example.com`,
+            management_key_last4: "mgmt",
+            management_scope: "self" as const,
+            management_result: "ok" as const,
+            management_identity: "42",
+            external_scope_ref: "42",
+          }
+        : {}),
+    });
+  gw.providers.push(
+    napi("mgw_napi", "New API 研发", true),
+    napi("mgw_napi_inf", "New API 推理", false),
+  );
+}
+
 test.describe("model gateway administration", () => {
   test("creates a native provider, an API-key account that is never shown again, and a priced catalog entry", async ({
     page,
@@ -304,30 +331,7 @@ test.describe("model gateway administration", () => {
   test("generates a reconciliation report on demand for a New API connection", async ({ page }) => {
     await mockApi(page, { persona: "tenantAdmin" });
     const gw = await mockModelGateway(page, { persona: "tenantAdmin" });
-    const napi = (id: string, name: string, self: boolean) =>
-      nativeProvider({
-        id,
-        plugin_key: "new-api",
-        name,
-        provider_kind: "external_connector",
-        upstream_provider: "",
-        inference_base_url: `https://${id}.example.com`,
-        inference_key_last4: "k7q2",
-        ...(self
-          ? {
-              management_base_url: `https://${id}.example.com`,
-              management_key_last4: "mgmt",
-              management_scope: "self" as const,
-              management_result: "ok" as const,
-              management_identity: "42",
-              external_scope_ref: "42",
-            }
-          : {}),
-      });
-    gw.providers.push(
-      napi("mgw_napi", "New API 研发", true),
-      napi("mgw_napi_inf", "New API 推理", false),
-    );
+    seedNewApiProviders(gw);
 
     await page.goto("./t/acme/config/model-gateway/mgw_napi");
     await page.getByRole("tab", { name: "对账" }).click();
@@ -376,30 +380,7 @@ test.describe("model gateway administration", () => {
   test("rotates the managed inference key of a New API connection", async ({ page }) => {
     await mockApi(page, { persona: "tenantAdmin" });
     const gw = await mockModelGateway(page, { persona: "tenantAdmin" });
-    const napi = (id: string, name: string, self: boolean) =>
-      nativeProvider({
-        id,
-        plugin_key: "new-api",
-        name,
-        provider_kind: "external_connector",
-        upstream_provider: "",
-        inference_base_url: `https://${id}.example.com`,
-        inference_key_last4: "k7q2",
-        ...(self
-          ? {
-              management_base_url: `https://${id}.example.com`,
-              management_key_last4: "mgmt",
-              management_scope: "self" as const,
-              management_result: "ok" as const,
-              management_identity: "42",
-              external_scope_ref: "42",
-            }
-          : {}),
-      });
-    gw.providers.push(
-      napi("mgw_napi", "New API 研发", true),
-      napi("mgw_napi_inf", "New API 推理", false),
-    );
+    seedNewApiProviders(gw);
 
     await page.goto("./t/acme/config/model-gateway/mgw_napi");
     await page.getByRole("tab", { name: "外部账号" }).click();

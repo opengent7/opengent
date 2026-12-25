@@ -77,27 +77,11 @@ func (s *CredentialService) resolveMCP(ctx context.Context, instanceID, certSeri
 		if !cfg.Remote.IsGatewayProxied() || r.Status != domain.CapabilityActive {
 			return gateway.ErrCredentialDenied
 		}
-		modes, err := loadModes(ctx, q, inst.TenantID, inst.ProjectID)
+		allowed, err := mcpInstanceAuthorized(ctx, q, inst, r)
 		if err != nil {
 			return err
 		}
-		overrides, err := q.ListInstanceCapabilityOverrides(ctx, sqlc.ListInstanceCapabilityOverridesParams{
-			TenantID: inst.TenantID, InstanceID: inst.ID,
-		})
-		if err != nil {
-			return err
-		}
-		var memberSetting *bool
-		for _, o := range overrides {
-			if o.CapabilityType == domain.CapabilityMCP && o.CapabilityID == r.ID {
-				v := o.Enabled
-				memberSetting = &v
-				break
-			}
-		}
-		entry := mcpEntry(r)
-		m := modes[capKey(domain.CapabilityMCP, r.ID)]
-		if !domain.InstanceVisible(entry, inst.ProjectID, m) || !domain.InstanceEnabled(entry, inst.ProjectID, m, memberSetting) {
+		if !allowed {
 			return gateway.ErrCredentialDenied
 		}
 		if checkMethod {
@@ -200,27 +184,11 @@ func (s *CredentialService) ResolveMCPAttribution(ctx context.Context, instanceI
 		if cfg.Remote != nil {
 			up.Transport = cfg.Remote.Transport
 			if r.Kind == "remote" && cfg.Remote.IsGatewayProxied() && r.Status == domain.CapabilityActive {
-				modes, merr := loadModes(ctx, q, inst.TenantID, inst.ProjectID)
-				if merr != nil {
-					return merr
+				allowed, aerr := mcpInstanceAuthorized(ctx, q, inst, r)
+				if aerr != nil {
+					return aerr
 				}
-				overrides, oerr := q.ListInstanceCapabilityOverrides(ctx, sqlc.ListInstanceCapabilityOverridesParams{
-					TenantID: inst.TenantID, InstanceID: inst.ID,
-				})
-				if oerr != nil {
-					return oerr
-				}
-				var memberSetting *bool
-				for _, o := range overrides {
-					if o.CapabilityType == domain.CapabilityMCP && o.CapabilityID == r.ID {
-						v := o.Enabled
-						memberSetting = &v
-						break
-					}
-				}
-				entry := mcpEntry(r)
-				m := modes[capKey(domain.CapabilityMCP, r.ID)]
-				up.Authorized = domain.InstanceVisible(entry, inst.ProjectID, m) && domain.InstanceEnabled(entry, inst.ProjectID, m, memberSetting)
+				up.Authorized = allowed
 			}
 		}
 		return nil
@@ -374,7 +342,34 @@ func loadSecretsByIDs(ctx context.Context, q *sqlc.Queries, tenantID string, val
 	return out, nil
 }
 
-func (s *CredentialService) resolveMCPHeadersForProject(ctx context.Context, q *sqlc.Queries, tenantID, projectID string, vals []domain.MCPValue) ([]gateway.MCPHeader, error) {
+func mcpInstanceAuthorized(ctx context.Context, q *sqlc.Queries, inst sqlc.GetInstanceCredentialIdentityRow, r sqlc.McpServer) (bool, error) {
+	modes, err := loadModes(ctx, q, inst.TenantID, inst.ProjectID)
+	if err != nil {
+		return false, err
+	}
+	overrides, err := q.ListInstanceCapabilityOverrides(ctx, sqlc.ListInstanceCapabilityOverridesParams{
+		TenantID: inst.TenantID, InstanceID: inst.ID,
+	})
+	if err != nil {
+		return false, err
+	}
+	var memberSetting *bool
+	for _, o := range overrides {
+		if o.CapabilityType == domain.CapabilityMCP && o.CapabilityID == r.ID {
+			v := o.Enabled
+			memberSetting = &v
+			break
+		}
+	}
+	entry := mcpEntry(r)
+	m := modes[capKey(domain.CapabilityMCP, r.ID)]
+	return domain.InstanceVisible(entry, inst.ProjectID, m) && domain.InstanceEnabled(entry, inst.ProjectID, m, memberSetting), nil
+}
+
+func (s *CredentialService) resolveMCPHeaders(
+	ctx context.Context, q *sqlc.Queries, tenantID string, vals []domain.MCPValue,
+	allowed func(sqlc.Secret) bool, deniedErr error,
+) ([]gateway.MCPHeader, error) {
 	secretsByID, err := loadSecretsByIDs(ctx, q, tenantID, vals)
 	if err != nil {
 		return nil, fmt.Errorf("load mcp secrets: %w", err)
@@ -386,14 +381,8 @@ func (s *CredentialService) resolveMCPHeadersForProject(ctx context.Context, q *
 			continue
 		}
 		sec, ok := secretsByID[v.SecretID]
-		if !ok {
-			return nil, gateway.ErrCredentialDenied
-		}
-		usable := sec.Type != domain.SecretTypeAPIKey &&
-			(sec.Scope == domain.SecretScopeTenant && domain.ProjectAllowed(sec.AllowedProjectIds, projectID) ||
-				sec.Scope == domain.SecretScopeProject && sec.ProjectID == projectID)
-		if !usable {
-			return nil, gateway.ErrCredentialDenied
+		if !ok || !allowed(sec) {
+			return nil, deniedErr
 		}
 		plain, err := openSecretValue(s.box, sec.TenantID, sec.ID, sec.ValueEnc, sec.BoundDestination, sec.AadVersion)
 		if err != nil {
@@ -406,30 +395,18 @@ func (s *CredentialService) resolveMCPHeadersForProject(ctx context.Context, q *
 	return out, nil
 }
 
+func (s *CredentialService) resolveMCPHeadersForProject(ctx context.Context, q *sqlc.Queries, tenantID, projectID string, vals []domain.MCPValue) ([]gateway.MCPHeader, error) {
+	return s.resolveMCPHeaders(ctx, q, tenantID, vals, func(sec sqlc.Secret) bool {
+		return sec.Type != domain.SecretTypeAPIKey &&
+			(sec.Scope == domain.SecretScopeTenant && domain.ProjectAllowed(sec.AllowedProjectIds, projectID) ||
+				sec.Scope == domain.SecretScopeProject && sec.ProjectID == projectID)
+	}, gateway.ErrCredentialDenied)
+}
+
 func (s *CredentialService) resolveMCPHeadersForScope(ctx context.Context, q *sqlc.Queries, tenantID, scope, projectID string, vals []domain.MCPValue) ([]gateway.MCPHeader, error) {
-	secretsByID, err := loadSecretsByIDs(ctx, q, tenantID, vals)
-	if err != nil {
-		return nil, fmt.Errorf("load mcp secrets: %w", err)
-	}
-	out := make([]gateway.MCPHeader, 0, len(vals))
-	for _, v := range vals {
-		if v.SecretID == "" {
-			out = append(out, gateway.MCPHeader{Name: v.Name, Value: v.Value})
-			continue
-		}
-		sec, ok := secretsByID[v.SecretID]
-		if !ok || !referencedSecretAllowed(sec, scope, projectID) {
-			return nil, gateway.ErrMCPMissingSecret
-		}
-		plain, err := openSecretValue(s.box, sec.TenantID, sec.ID, sec.ValueEnc, sec.BoundDestination, sec.AadVersion)
-		if err != nil {
-			return nil, fmt.Errorf("decrypt mcp secret %s: %w", sec.ID, err)
-		}
-		val := v.Prefix + string(plain)
-		clear(plain)
-		out = append(out, gateway.MCPHeader{Name: v.Name, Value: val})
-	}
-	return out, nil
+	return s.resolveMCPHeaders(ctx, q, tenantID, vals, func(sec sqlc.Secret) bool {
+		return referencedSecretAllowed(sec, scope, projectID)
+	}, gateway.ErrMCPMissingSecret)
 }
 
 func referencedSecretAllowed(sec sqlc.Secret, scope, projectID string) bool {
@@ -512,16 +489,17 @@ func (s *CredentialService) loadMCPOAuthHeader(
 	ctx context.Context, q *sqlc.Queries, tenantID, mcpID, scope, serverProjectID, callerProjectID, tokenUserID, remoteURL string,
 	oa *domain.MCPRemoteOAuth, forProbe bool,
 ) (string, *mcpOAuthRefreshPlan, error) {
+	missingErr := gateway.ErrCredentialDenied
+	if forProbe {
+		missingErr = gateway.ErrMCPMissingSecret
+	}
 	tok, err := q.GetMCPOAuthToken(ctx, sqlc.GetMCPOAuthTokenParams{
 		TenantID:    tenantID,
 		McpServerID: mcpID,
 		UserID:      tokenUserID,
 	})
 	if errors.Is(err, pgx.ErrNoRows) {
-		if forProbe {
-			return "", nil, gateway.ErrMCPMissingSecret
-		}
-		return "", nil, gateway.ErrCredentialDenied
+		return "", nil, missingErr
 	}
 	if err != nil {
 		return "", nil, fmt.Errorf("load mcp oauth token %s: %w", mcpID, err)
@@ -529,10 +507,7 @@ func (s *CredentialService) loadMCPOAuthHeader(
 	expectedFP := domain.MCPOAuthConfigFingerprint(remoteURL, oa)
 	accessPlain, err := openMCPOAuthAccessToken(s.box, tenantID, mcpID, tokenUserID, tok.AccessTokenEnc, expectedFP)
 	if err != nil {
-		if forProbe {
-			return "", nil, gateway.ErrMCPMissingSecret
-		}
-		return "", nil, gateway.ErrCredentialDenied
+		return "", nil, missingErr
 	}
 	tokenType := strings.TrimSpace(tok.TokenType)
 	if tokenType == "" {
@@ -548,20 +523,14 @@ func (s *CredentialService) loadMCPOAuthHeader(
 	if needsRefresh {
 		if len(tok.RefreshTokenEnc) == 0 {
 			if expired {
-				if forProbe {
-					return "", nil, gateway.ErrMCPMissingSecret
-				}
-				return "", nil, gateway.ErrCredentialDenied
+				return "", nil, missingErr
 			}
 			return header, nil, nil
 		}
 		refreshPlain, rerr := s.box.Open(tok.RefreshTokenEnc, mcpOAuthTokenPurpose(tenantID, mcpID, tokenUserID, "refresh"))
 		if rerr != nil || len(refreshPlain) == 0 {
 			if expired {
-				if forProbe {
-					return "", nil, gateway.ErrMCPMissingSecret
-				}
-				return "", nil, gateway.ErrCredentialDenied
+				return "", nil, missingErr
 			}
 			return header, nil, nil
 		}

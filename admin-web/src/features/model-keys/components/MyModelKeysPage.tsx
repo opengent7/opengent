@@ -1,14 +1,12 @@
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { useNavigate } from "@tanstack/react-router";
-import { InfoIcon, PlusIcon } from "~/components/icons";
+import { PlusIcon } from "~/components/icons";
 import { useState } from "react";
 import { useTranslation } from "react-i18next";
 
 import { api } from "~/api/client";
 import { ConfirmDialog } from "~/components/ConfirmDialog";
 import { PageHeader } from "~/components/PageHeader";
-import { Alert, AlertDescription, AlertTitle } from "~/components/ui/alert";
-import { Badge } from "~/components/ui/badge";
 import { Button } from "~/components/ui/button";
 import { Field, FieldLabel } from "~/components/ui/field";
 import { OptionSelect } from "~/features/config/components/OptionSelect";
@@ -26,8 +24,8 @@ import {
   buildUpdateModelKeyBody,
   EditModelKeyDialog,
 } from "~/features/model-keys/components/EditModelKeyDialog";
-import { GatewayConnectPanel } from "~/features/model-keys/components/GatewayConnectPanel";
 import { ModelKeyOnceDialog } from "~/features/model-keys/components/ModelKeyOnceDialog";
+import { ModelKeyPolicyBanner } from "~/features/model-keys/components/ModelKeyPolicyBanner";
 import { ModelKeysTable } from "~/features/model-keys/components/ModelKeysTable";
 import { useMe } from "~/features/shell/context";
 import { useApiMutation } from "~/hooks/useApiMutation";
@@ -104,40 +102,7 @@ export function MyModelKeysPage({ tenant: tenantParam, cursor }: MyModelKeysPage
           />
         </Field>
       ) : null}
-      {policy && !policy.gateway_available ? (
-        <Alert>
-          <InfoIcon />
-          <AlertTitle>{t("modelKeys:unavailable.title")}</AlertTitle>
-          <AlertDescription>{t("modelKeys:unavailable.gateway")}</AlertDescription>
-        </Alert>
-      ) : policy && !policy.enabled ? (
-        <Alert>
-          <InfoIcon />
-          <AlertTitle>{t("modelKeys:unavailable.title")}</AlertTitle>
-          <AlertDescription>{t("modelKeys:unavailable.policy")}</AlertDescription>
-        </Alert>
-      ) : null}
-      <GatewayConnectPanel endpoints={policy?.endpoints} defaultOpen={false} />
-      {policy && policy.enabled && policy.gateway_available ? (
-        <div className="flex flex-wrap items-center gap-2 text-xs text-muted-foreground">
-          {policy.issuers ? (
-            <Badge variant="outline">
-              {t(`modelKeys:policySummary.issuers.${policy.issuers}`)}
-            </Badge>
-          ) : null}
-          {policy.member_limit !== undefined ? (
-            <Badge variant="outline">
-              {t("modelKeys:policySummary.memberLimit", { limit: policy.member_limit })}
-            </Badge>
-          ) : null}
-          <Badge variant="outline">
-            {t("modelKeys:policySummary.defaultTtl", {
-              days: policy.default_ttl_days,
-              max: policy.max_ttl_days,
-            })}
-          </Badge>
-        </div>
-      ) : null}
+      <ModelKeyPolicyBanner policy={policy} policyOffMessage={t("modelKeys:unavailable.policy")} />
       <ModelKeysTable
         accountTenant={tenant}
         data={tenant ? query.data?.items : []}

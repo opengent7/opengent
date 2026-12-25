@@ -16,6 +16,7 @@ import { Badge } from "~/components/ui/badge";
 import { Button } from "~/components/ui/button";
 import { useCan } from "~/features/access/useCan";
 import { configKeys, providerSettingsQuery, providersQuery } from "~/features/config/api";
+import { AllowedProjectsCell } from "~/features/config/components/AllowedProjectsCell";
 import {
   ProviderAutoTestCard,
   ProviderStatus,
@@ -81,8 +82,6 @@ function ProvidersTable({ tenant }: ProvidersTableProps) {
     success: t("config:providers.deleted"),
   });
   const used = (query.data?.items ?? []).map((p) => p.type);
-  const projectNameById = new Map((projects.data ?? []).map((p) => [p.id, p.name]));
-  const projectName = (id: string) => projectNameById.get(id) ?? id;
   const columns: ColumnDef<Provider>[] = [
     {
       id: "name",
@@ -126,18 +125,12 @@ function ProvidersTable({ tenant }: ProvidersTableProps) {
       id: "projects",
       header: t("config:providers.fields.projects"),
       meta: { label: t("config:providers.fields.projects") },
-      cell: ({ row }) =>
-        row.original.allowed_project_ids.length === 0 ? (
-          <span className="text-muted-foreground">{t("config:allProjects")}</span>
-        ) : (
-          <div className="flex flex-wrap gap-1">
-            {row.original.allowed_project_ids.map((id) => (
-              <Badge key={id} variant="outline">
-                {projectName(id)}
-              </Badge>
-            ))}
-          </div>
-        ),
+      cell: ({ row }) => (
+        <AllowedProjectsCell
+          projectIds={row.original.allowed_project_ids}
+          projects={projects.data}
+        />
+      ),
     },
     {
       id: "credentialMode",

@@ -44,7 +44,6 @@ export function PoolGrantDialog({ targets, defaultTargetId, onClose }: PoolGrant
   const [kind, setKind] = useState<GrantKind>("tenant");
   const [tenantId, setTenantId] = useState<string>();
   const [planId, setPlanId] = useState<string>();
-  const [error, setError] = useState<unknown>(null);
   const plans = useQuery(plansQuery());
   const planOptions = (plans.data?.items ?? []).map((x) => ({ value: x.id, label: x.name }));
   const assignee = kind === "tenant" ? tenantId : planId;
@@ -74,7 +73,7 @@ export function PoolGrantDialog({ targets, defaultTargetId, onClose }: PoolGrant
           <DialogTitle>{t("platform:pool.grants.addTitle")}</DialogTitle>
           <DialogDescription>{t("platform:pool.grants.addDescription")}</DialogDescription>
         </DialogHeader>
-        {error ? <ErrorAlert error={error} /> : null}
+        {create.error ? <ErrorAlert error={create.error} /> : null}
         {loadError ? <ErrorAlert error={loadError} onRetry={() => void plans.refetch()} /> : null}
         <FieldGroup>
           <Field data-invalid={targetRemoved}>
@@ -142,10 +141,7 @@ export function PoolGrantDialog({ targets, defaultTargetId, onClose }: PoolGrant
           </Button>
           <Button
             disabled={!targetAvailable || !assignee || create.isPending}
-            onClick={() => {
-              setError(null);
-              create.mutate(undefined, { onError: setError });
-            }}
+            onClick={() => create.mutate()}
           >
             {create.isPending ? <Spinner data-icon="inline-start" /> : null}
             {t("platform:pool.grants.add")}

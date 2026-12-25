@@ -11,6 +11,63 @@ import (
 	"time"
 )
 
+func TestPropRetryBackoffRecurrenceNeverOverflows(t *testing.T) {
+	rng := rand.New(rand.NewPCG(0x5eed1234, 0x9e3779b9)) //nolint:gosec // deterministic PRNG for property testing
+
+	edgeDurations := []time.Duration{
+		0,
+		-1,
+		-time.Hour,
+		time.Duration(math.MinInt64),
+		1,
+		time.Nanosecond,
+		time.Millisecond,
+		200 * time.Millisecond,
+		5 * time.Second,
+		time.Duration(math.MaxInt64 / 4),
+		time.Duration(math.MaxInt64 / 2),
+		time.Duration(math.MaxInt64/2 + 1),
+		time.Duration(math.MaxInt64 - 1),
+		time.Duration(math.MaxInt64),
+	}
+
+	pickDuration := func() time.Duration {
+		if rng.IntN(2) == 0 {
+			return edgeDurations[rng.IntN(len(edgeDurations))]
+		}
+		return time.Duration(int64(rng.Uint64())) //nolint:gosec // full int64 space
+	}
+
+	for iter := range 300 {
+		attempts := rng.IntN(1001)
+		base := pickDuration()
+		maxDelay := pickDuration()
+
+		effAttempts := attempts
+		if effAttempts <= 0 {
+			effAttempts = 3
+		}
+		if base <= 0 {
+			base = 200 * time.Millisecond
+		}
+		if maxDelay <= 0 {
+			maxDelay = 5 * time.Second
+		}
+		delay := min(maxDelay, base)
+
+		for attempt := 1; attempt <= effAttempts; attempt++ {
+			if delay <= 0 || delay > maxDelay {
+				t.Fatalf("iter %d attempt %d: invalid delay %v (base=%v max=%v)", iter, attempt, delay, base, maxDelay)
+			}
+			next := doubleDurationCapped(delay, maxDelay)
+			if next < delay || next <= 0 || next > maxDelay {
+				t.Fatalf("iter %d attempt %d: backoff overflow/non-monotonic: prev=%v next=%v max=%v", iter, attempt, delay, next, maxDelay)
+			}
+			delay = next
+		}
+	}
+}
+
 func TestPropWithRetryLiveAttemptsAndAdversarialRetryAfter(t *testing.T) {
 	rng := rand.New(rand.NewPCG(0xdeadbeef, 0xcafebabe)) //nolint:gosec // deterministic PRNG for property testing
 

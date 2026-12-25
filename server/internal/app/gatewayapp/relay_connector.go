@@ -8,13 +8,11 @@ import (
 	"fmt"
 	"log/slog"
 	"net"
-	"net/http"
 	"os"
 	"time"
 
 	"github.com/jackc/pgx/v5/pgtype"
 	"github.com/prometheus/client_golang/prometheus"
-	"github.com/prometheus/client_golang/prometheus/promhttp"
 
 	"github.com/opengent7/opengent/server/internal/app/apphttp"
 	"github.com/opengent7/opengent/server/internal/app/apppki"
@@ -71,7 +69,7 @@ func startRelayConnector(ctx context.Context, cfg *config.Gateway, ca *pki.CA, d
 	log := logger.With("component", "relay-connector")
 	var authorize func(context.Context, relay.RenewalRequest) error
 	if db != nil {
-		authorize = service.NewRelayRenewalGate(db, clk, replica, log).Authorize
+		authorize = service.NewRelayRenewalGate(db, clk, replica).Authorize
 	}
 	conn, err := relay.NewConnector(relay.ConnectorConfig{
 		Peers: peers, ConnectionsPerPeer: rc.ConnectionsPerPeer, MaxStreams: rc.MaxStreams, Replica: replica,
@@ -85,20 +83,12 @@ func startRelayConnector(ctx context.Context, cfg *config.Gateway, ca *pki.CA, d
 	if err != nil {
 		return nil, err
 	}
-	var metricsSrv *http.Server
+	stopMetrics := func() {}
 	if rc.MetricsListenAddr != "" {
-		lis, err := net.Listen("tcp", rc.MetricsListenAddr)
+		stopMetrics, err = apphttp.ServeMetrics(reg, rc.MetricsListenAddr, "relay connector metrics", log)
 		if err != nil {
-			return nil, fmt.Errorf("listen %s: %w", rc.MetricsListenAddr, err)
+			return nil, err
 		}
-		mux := http.NewServeMux()
-		mux.Handle("GET /metrics", promhttp.HandlerFor(reg, promhttp.HandlerOpts{}))
-		metricsSrv = &http.Server{Handler: mux, ReadHeaderTimeout: 10 * time.Second, IdleTimeout: 60 * time.Second}
-		go func() {
-			if err := metricsSrv.Serve(lis); err != nil && !errors.Is(err, http.ErrServerClosed) {
-				log.Warn("relay connector metrics listener stopped", "error", err)
-			}
-		}()
 	}
 	cctx, cancel := context.WithCancel(ctx)
 	done := make(chan struct{})
@@ -109,13 +99,7 @@ func startRelayConnector(ctx context.Context, cfg *config.Gateway, ca *pki.CA, d
 	return func() {
 		cancel()
 		<-done
-		if metricsSrv != nil {
-			sctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
-			defer cancel()
-			if err := apphttp.ShutdownHTTP(sctx, metricsSrv); err != nil {
-				log.Warn("relay metrics shutdown incomplete", "error", err)
-			}
-		}
+		stopMetrics()
 	}, nil
 }
 

@@ -492,8 +492,7 @@ export function McpDialog({
       setJsonManyHint(null);
       const effectiveRemoteUrl =
         kind === "remote" && deliveryMode === "gateway" && remoteMode === "web_search"
-          ? url.trim() ||
-            webSearchCanonicalUrl(wsProvider, wsProvider === "searxng" ? wsBaseUrl : "")
+          ? webSearchCanonicalUrl(wsProvider, wsProvider === "searxng" ? wsBaseUrl.trim() : "")
           : url;
       const formatted = formatMcpJson({
         name,
@@ -557,6 +556,40 @@ export function McpDialog({
   const save = useApiMutation({
     mutationFn: (override?: ResolvedDraft) => {
       const d = override ?? currentDraft;
+      const buildGatewayRemote = (): components["schemas"]["McpRemote"] => {
+        if (d.remoteMode === "web_search") {
+          const baseUrl = d.wsProvider === "searxng" ? d.wsBaseUrl.trim() : "";
+          return {
+            url: webSearchCanonicalUrl(d.wsProvider, baseUrl),
+            transport: "streamable_http",
+            headers: [],
+            builtin_web_search: {
+              provider: d.wsProvider,
+              ...(d.wsSecretId ? { secret_id: d.wsSecretId } : {}),
+              ...(baseUrl ? { base_url: baseUrl } : {}),
+              max_results: d.wsMaxResults,
+            },
+          };
+        }
+        if (d.remoteMode === "oauth") {
+          const scopes = parseScopes(d.oauthScopesText);
+          return {
+            url: d.url,
+            transport: d.transport,
+            headers: d.headers,
+            oauth: {
+              ...(d.oauthIssuerUrl.trim() ? { issuer_url: d.oauthIssuerUrl.trim() } : {}),
+              authorization_url: d.oauthAuthUrl.trim(),
+              token_url: d.oauthTokenUrl.trim(),
+              client_id: d.oauthClientId.trim(),
+              ...(d.oauthClientSecretId ? { client_secret_id: d.oauthClientSecretId } : {}),
+              ...(scopes.length > 0 ? { scopes } : {}),
+              token_scope: d.oauthTokenScope,
+            },
+          };
+        }
+        return { url: d.url, transport: d.transport, headers: d.headers };
+      };
       if (initial) {
         const descriptionChanged = d.description !== (initial.description ?? "");
         const initialAgents = (initial.applicable_agents as AgentKind[] | undefined) ?? [];
@@ -582,41 +615,6 @@ export function McpDialog({
               install: d.install ?? undefined,
             }
           : undefined;
-
-        const buildGatewayRemote = (): components["schemas"]["McpRemote"] => {
-          if (d.remoteMode === "web_search") {
-            const baseUrl = d.wsProvider === "searxng" ? d.wsBaseUrl.trim() : "";
-            return {
-              url: webSearchCanonicalUrl(d.wsProvider, baseUrl),
-              transport: "streamable_http",
-              headers: [],
-              builtin_web_search: {
-                provider: d.wsProvider,
-                ...(d.wsSecretId ? { secret_id: d.wsSecretId } : {}),
-                ...(baseUrl ? { base_url: baseUrl } : {}),
-                max_results: d.wsMaxResults,
-              },
-            };
-          }
-          if (d.remoteMode === "oauth") {
-            const scopes = parseScopes(d.oauthScopesText);
-            return {
-              url: d.url,
-              transport: d.transport,
-              headers: d.headers,
-              oauth: {
-                ...(d.oauthIssuerUrl.trim() ? { issuer_url: d.oauthIssuerUrl.trim() } : {}),
-                authorization_url: d.oauthAuthUrl.trim(),
-                token_url: d.oauthTokenUrl.trim(),
-                client_id: d.oauthClientId.trim(),
-                ...(d.oauthClientSecretId ? { client_secret_id: d.oauthClientSecretId } : {}),
-                ...(scopes.length > 0 ? { scopes } : {}),
-                token_scope: d.oauthTokenScope,
-              },
-            };
-          }
-          return { url: d.url, transport: d.transport, headers: d.headers };
-        };
 
         const initialDeliveryMode = initial.delivery_mode ?? "direct";
         const modeChanged = d.kind === "remote" && d.deliveryMode !== initialDeliveryMode;
@@ -714,39 +712,7 @@ export function McpDialog({
             }
           : undefined;
       if (d.kind === "remote" && d.deliveryMode === "gateway") {
-        let gatewayRemote: components["schemas"]["McpRemote"];
-        if (d.remoteMode === "web_search") {
-          const baseUrl = d.wsProvider === "searxng" ? d.wsBaseUrl.trim() : "";
-          gatewayRemote = {
-            url: webSearchCanonicalUrl(d.wsProvider, baseUrl),
-            transport: "streamable_http",
-            headers: [],
-            builtin_web_search: {
-              provider: d.wsProvider,
-              ...(d.wsSecretId ? { secret_id: d.wsSecretId } : {}),
-              ...(baseUrl ? { base_url: baseUrl } : {}),
-              max_results: d.wsMaxResults,
-            },
-          };
-        } else if (d.remoteMode === "oauth") {
-          const scopes = parseScopes(d.oauthScopesText);
-          gatewayRemote = {
-            url: d.url,
-            transport: d.transport,
-            headers: d.headers,
-            oauth: {
-              ...(d.oauthIssuerUrl.trim() ? { issuer_url: d.oauthIssuerUrl.trim() } : {}),
-              authorization_url: d.oauthAuthUrl.trim(),
-              token_url: d.oauthTokenUrl.trim(),
-              client_id: d.oauthClientId.trim(),
-              ...(d.oauthClientSecretId ? { client_secret_id: d.oauthClientSecretId } : {}),
-              ...(scopes.length > 0 ? { scopes } : {}),
-              token_scope: d.oauthTokenScope,
-            },
-          };
-        } else {
-          gatewayRemote = { url: d.url, transport: d.transport, headers: d.headers };
-        }
+        const gatewayRemote = buildGatewayRemote();
         return api.mcpServers.createGateway({
           headers: { "X-OpenGent-Tenant": tenant },
           body: {

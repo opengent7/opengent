@@ -1325,6 +1325,90 @@ func summarizeScalarForContainers(raw string) containerSecretSummary {
 	}
 }
 
+func (s *containerSecretSummary) mergeFlags(child containerSecretSummary) {
+	if child.hasSensitiveName {
+		s.hasSensitiveName = true
+	}
+	if child.hasNonRedactedVal {
+		s.hasNonRedactedVal = true
+	}
+}
+
+type argvSeqScanner struct {
+	seqContext           string
+	prevWasSensitiveFlag bool
+	prevWasUserPassFlag  bool
+	sawCurlCmd           bool
+	summary              containerSecretSummary
+}
+
+func (s *argvSeqScanner) step(childSum containerSecretSummary) error {
+	if childSum.isScalarCurlCmd {
+		s.sawCurlCmd = true
+	}
+	if s.sawCurlCmd && childSum.isScalarCurlInlineSecret {
+		return fmt.Errorf("payload rejected: matched plaintext CLI user:password credential option in %s", s.seqContext)
+	}
+	if s.prevWasSensitiveFlag && childSum.isScalarNonRedactedArg && !childSum.isScalarSafeCLIFlag {
+		return fmt.Errorf("payload rejected: matched plaintext CLI credential option in %s", s.seqContext)
+	}
+	if s.prevWasUserPassFlag && (childSum.isScalarNonRedactedUserPass || (s.sawCurlCmd && childSum.isScalarNumericUserPass)) {
+		return fmt.Errorf("payload rejected: matched plaintext CLI user:password credential option in %s", s.seqContext)
+	}
+	s.prevWasSensitiveFlag = childSum.isScalarSensitiveFlag
+	s.prevWasUserPassFlag = childSum.isScalarUserPassFlag || (s.sawCurlCmd && childSum.isScalarBundledCurlUserFlag)
+	s.summary.mergeFlags(childSum)
+	return nil
+}
+
+type mappingPairTracker struct {
+	errMsg                  string
+	hasSensitivePairName    bool
+	hasNonRedactedPairValue bool
+	summary                 containerSecretSummary
+}
+
+func (m *mappingPairTracker) record(key string, childSum containerSecretSummary) {
+	if strings.EqualFold(key, "name") || strings.EqualFold(key, "key") {
+		if childSum.hasSensitiveName {
+			m.hasSensitivePairName = true
+		}
+	}
+	if strings.EqualFold(key, "value") || strings.EqualFold(key, "raw") {
+		if childSum.hasNonRedactedVal {
+			m.hasNonRedactedPairValue = true
+		}
+	}
+	m.summary.mergeFlags(childSum)
+}
+
+func (m *mappingPairTracker) finalize() (containerSecretSummary, error) {
+	if m.hasSensitivePairName && m.hasNonRedactedPairValue {
+		return containerSecretSummary{}, errors.New(m.errMsg)
+	}
+	return m.summary, nil
+}
+
+func inspectStringScalar(raw string, underSensitiveKey bool, sensitiveErr string, depth int, budget *int) (containerSecretSummary, error) {
+	trimmed := strings.TrimSpace(raw)
+	nonRedacted := trimmed != "" && !safeRedactionValue.MatchString(trimmed)
+	if underSensitiveKey && nonRedacted {
+		return containerSecretSummary{}, errors.New(sensitiveErr)
+	}
+	if raw != "" {
+		if err := checkInlineCLIFlagSecret(raw); err != nil {
+			return containerSecretSummary{}, err
+		}
+		if err := checkStandaloneEnvSecret(raw); err != nil {
+			return containerSecretSummary{}, err
+		}
+		if err := checkNoSecretsDepthBudget(raw, depth+1, budget); err != nil {
+			return containerSecretSummary{}, err
+		}
+	}
+	return summarizeScalarForContainers(raw), nil
+}
+
 func scanJSONValue(dec *json.Decoder, underSensitiveKey, rejectDuplicateKeys bool, depth int, budget *int) (containerSecretSummary, error) {
 	if depth > maxSecretScanDepth {
 		return containerSecretSummary{}, errors.New("payload rejected: JSON nesting depth exceeds secret inspection limit")
@@ -1341,9 +1425,7 @@ func scanJSONValue(dec *json.Decoder, underSensitiveKey, rejectDuplicateKeys boo
 		switch v {
 		case '{':
 			seenFold := map[string]bool{}
-			hasSensitivePairName := false
-			hasNonRedactedPairValue := false
-			var summary containerSecretSummary
+			pairs := mappingPairTracker{errMsg: "payload rejected: sensitive credential pair holds non-redacted value"}
 			for dec.More() {
 				keyTok, kerr := dec.Token()
 				if kerr != nil {
@@ -1367,84 +1449,32 @@ func scanJSONValue(dec *json.Decoder, underSensitiveKey, rejectDuplicateKeys boo
 				if verr != nil {
 					return containerSecretSummary{}, verr
 				}
-				if strings.EqualFold(trimKey, "name") || strings.EqualFold(trimKey, "key") {
-					if childSum.hasSensitiveName {
-						hasSensitivePairName = true
-					}
-				}
-				if strings.EqualFold(trimKey, "value") || strings.EqualFold(trimKey, "raw") {
-					if childSum.hasNonRedactedVal {
-						hasNonRedactedPairValue = true
-					}
-				}
-				if childSum.hasSensitiveName {
-					summary.hasSensitiveName = true
-				}
-				if childSum.hasNonRedactedVal {
-					summary.hasNonRedactedVal = true
-				}
+				pairs.record(trimKey, childSum)
 			}
 			if _, err := dec.Token(); err != nil {
 				return containerSecretSummary{}, err
 			}
-			if hasSensitivePairName && hasNonRedactedPairValue {
-				return containerSecretSummary{}, errors.New("payload rejected: sensitive credential pair holds non-redacted value")
-			}
-			return summary, nil
+			return pairs.finalize()
 		case '[':
-			var summary containerSecretSummary
-			prevWasSensitiveFlag := false
-			prevWasUserPassFlag := false
-			sawCurlCmd := false
+			seq := argvSeqScanner{seqContext: "argv sequence"}
 			for dec.More() {
 				childSum, verr := scanJSONValue(dec, underSensitiveKey, rejectDuplicateKeys, depth+1, budget)
 				if verr != nil {
 					return containerSecretSummary{}, verr
 				}
-				if childSum.isScalarCurlCmd {
-					sawCurlCmd = true
-				}
-				if sawCurlCmd && childSum.isScalarCurlInlineSecret {
-					return containerSecretSummary{}, errors.New("payload rejected: matched plaintext CLI user:password credential option in argv sequence")
-				}
-				if prevWasSensitiveFlag && childSum.isScalarNonRedactedArg && !childSum.isScalarSafeCLIFlag {
-					return containerSecretSummary{}, errors.New("payload rejected: matched plaintext CLI credential option in argv sequence")
-				}
-				if prevWasUserPassFlag && (childSum.isScalarNonRedactedUserPass || (sawCurlCmd && childSum.isScalarNumericUserPass)) {
-					return containerSecretSummary{}, errors.New("payload rejected: matched plaintext CLI user:password credential option in argv sequence")
-				}
-				prevWasSensitiveFlag = childSum.isScalarSensitiveFlag
-				prevWasUserPassFlag = childSum.isScalarUserPassFlag || (sawCurlCmd && childSum.isScalarBundledCurlUserFlag)
-				if childSum.hasSensitiveName {
-					summary.hasSensitiveName = true
-				}
-				if childSum.hasNonRedactedVal {
-					summary.hasNonRedactedVal = true
+				if err := seq.step(childSum); err != nil {
+					return containerSecretSummary{}, err
 				}
 			}
 			if _, err := dec.Token(); err != nil {
 				return containerSecretSummary{}, err
 			}
-			return summary, nil
+			return seq.summary, nil
 		default:
 			return containerSecretSummary{}, errors.New("unexpected JSON delimiter")
 		}
 	case string:
-		trimmed := strings.TrimSpace(v)
-		nonRedacted := trimmed != "" && !safeRedactionValue.MatchString(trimmed)
-		if underSensitiveKey && nonRedacted {
-			return containerSecretSummary{}, errors.New("payload rejected: sensitive credential key holds non-redacted value")
-		}
-		if err := checkInlineCLIFlagSecret(v); err != nil {
-			return containerSecretSummary{}, err
-		}
-		if err := checkStandaloneEnvSecret(v); err != nil {
-			return containerSecretSummary{}, err
-		}
-		if serr := checkNoSecretsDepthBudget(v, depth+1, budget); serr != nil {
-			return containerSecretSummary{}, serr
-		}
-		return summarizeScalarForContainers(v), nil
+		return inspectStringScalar(v, underSensitiveKey, "payload rejected: sensitive credential key holds non-redacted value", depth, budget)
 	case json.Number:
 		trimmed := strings.TrimSpace(v.String())
 		nonRedacted := trimmed != ""
@@ -2437,45 +2467,23 @@ func scanYAMLNodeNoSecrets(node *yaml.Node, underSensitiveKey bool, depth int, b
 		}
 		return summary, nil
 	case yaml.SequenceNode:
-		var summary containerSecretSummary
-		prevWasSensitiveFlag := false
-		prevWasUserPassFlag := false
-		sawCurlCmd := false
+		seq := argvSeqScanner{seqContext: "YAML sequence"}
 		for _, ch := range node.Content {
 			childSum, err := scanYAMLNodeNoSecrets(ch, underSensitiveKey, depth+1, budget)
 			if err != nil {
 				return containerSecretSummary{}, err
 			}
-			if childSum.isScalarCurlCmd {
-				sawCurlCmd = true
-			}
-			if sawCurlCmd && childSum.isScalarCurlInlineSecret {
-				return containerSecretSummary{}, errors.New("payload rejected: matched plaintext CLI user:password credential option in YAML sequence")
-			}
-			if prevWasSensitiveFlag && childSum.isScalarNonRedactedArg && !childSum.isScalarSafeCLIFlag {
-				return containerSecretSummary{}, errors.New("payload rejected: matched plaintext CLI credential option in YAML sequence")
-			}
-			if prevWasUserPassFlag && (childSum.isScalarNonRedactedUserPass || (sawCurlCmd && childSum.isScalarNumericUserPass)) {
-				return containerSecretSummary{}, errors.New("payload rejected: matched plaintext CLI user:password credential option in YAML sequence")
-			}
-			prevWasSensitiveFlag = childSum.isScalarSensitiveFlag
-			prevWasUserPassFlag = childSum.isScalarUserPassFlag || (sawCurlCmd && childSum.isScalarBundledCurlUserFlag)
-			if childSum.hasSensitiveName {
-				summary.hasSensitiveName = true
-			}
-			if childSum.hasNonRedactedVal {
-				summary.hasNonRedactedVal = true
+			if err := seq.step(childSum); err != nil {
+				return containerSecretSummary{}, err
 			}
 		}
-		return summary, nil
+		return seq.summary, nil
 	case yaml.MappingNode:
 		pairs, ferr := flattenYAMLMapping(node, depth+1, budget)
 		if ferr != nil {
 			return containerSecretSummary{}, ferr
 		}
-		hasSensitivePairName := false
-		hasNonRedactedPairValue := false
-		var summary containerSecretSummary
+		tracker := mappingPairTracker{errMsg: "payload rejected: YAML credential pair holds non-redacted value"}
 		for _, kv := range pairs {
 			kStr := ""
 			if kv.k != nil && kv.k.Kind == yaml.ScalarNode {
@@ -2495,67 +2503,16 @@ func scanYAMLNodeNoSecrets(node *yaml.Node, underSensitiveKey bool, depth int, b
 			if err != nil {
 				return containerSecretSummary{}, err
 			}
-			if strings.EqualFold(kStr, "name") || strings.EqualFold(kStr, "key") {
-				if childSum.hasSensitiveName {
-					hasSensitivePairName = true
-				}
-			}
-			if strings.EqualFold(kStr, "value") || strings.EqualFold(kStr, "raw") {
-				if childSum.hasNonRedactedVal {
-					hasNonRedactedPairValue = true
-				}
-			}
-			if childSum.hasSensitiveName {
-				summary.hasSensitiveName = true
-			}
-			if childSum.hasNonRedactedVal {
-				summary.hasNonRedactedVal = true
-			}
+			tracker.record(kStr, childSum)
 		}
-		if hasSensitivePairName && hasNonRedactedPairValue {
-			return containerSecretSummary{}, errors.New("payload rejected: YAML credential pair holds non-redacted value")
-		}
-		return summary, nil
+		return tracker.finalize()
 	case yaml.ScalarNode:
 		if node.Tag == "!!null" {
 			return containerSecretSummary{}, nil
 		}
-		tv := strings.TrimSpace(node.Value)
-		nonRedacted := tv != "" && !safeRedactionValue.MatchString(tv)
-		if underSensitiveKey && nonRedacted {
-			return containerSecretSummary{}, errors.New("payload rejected: YAML sensitive key holds non-redacted value")
-		}
-		if node.Value != "" {
-			if err := checkInlineCLIFlagSecret(node.Value); err != nil {
-				return containerSecretSummary{}, err
-			}
-			if err := checkStandaloneEnvSecret(node.Value); err != nil {
-				return containerSecretSummary{}, err
-			}
-			if serr := checkNoSecretsDepthBudget(node.Value, depth+1, budget); serr != nil {
-				return containerSecretSummary{}, serr
-			}
-		}
-		return summarizeScalarForContainers(node.Value), nil
+		return inspectStringScalar(node.Value, underSensitiveKey, "payload rejected: YAML sensitive key holds non-redacted value", depth, budget)
 	}
 	return containerSecretSummary{}, nil
-}
-
-func stripMarkdownQuotePrefix(line string) (string, bool) {
-	cur := line
-	hadQuote := false
-	for {
-		trimmed := strings.TrimLeft(cur, " \t")
-		if !strings.HasPrefix(trimmed, ">") {
-			break
-		}
-		hadQuote = true
-		cur = trimmed[1:]
-		if strings.HasPrefix(cur, " ") || strings.HasPrefix(cur, "\t") {
-			cur = cur[1:]
-		}
-	}
-	return cur, hadQuote
 }
 
 func scanYAMLStreamNoSecrets(raw string, depth int, budget *int) (bool, error, error) {
@@ -2777,6 +2734,19 @@ func extractFencedBlocksFromLines(lines []string) []string {
 	return blocks
 }
 
+func stripAnyMarkdownQuoteLines(rawLines []string) ([]string, bool) {
+	stripped := make([]string, len(rawLines))
+	anyQuoted := false
+	for i, ln := range rawLines {
+		st, layers := stripMarkdownQuoteLayers(ln, -1)
+		stripped[i] = st
+		if layers > 0 {
+			anyQuoted = true
+		}
+	}
+	return stripped, anyQuoted
+}
+
 func extractMarkdownFencedBlocks(s string) []string {
 	if !strings.Contains(s, "```") && !strings.Contains(s, "~~~") {
 		return nil
@@ -2784,16 +2754,7 @@ func extractMarkdownFencedBlocks(s string) []string {
 	rawLines := strings.Split(s, "\n")
 	blocks := extractFencedBlocksFromLines(rawLines)
 	if strings.Contains(s, ">") {
-		stripped := make([]string, len(rawLines))
-		anyQuoted := false
-		for i, ln := range rawLines {
-			st, had := stripMarkdownQuotePrefix(ln)
-			stripped[i] = st
-			if had {
-				anyQuoted = true
-			}
-		}
-		if anyQuoted {
+		if stripped, anyQuoted := stripAnyMarkdownQuoteLines(rawLines); anyQuoted {
 			blocks = append(blocks, extractFencedBlocksFromLines(stripped)...)
 		}
 	}
@@ -2954,16 +2915,7 @@ func extractContiguousYAMLSpans(s string) []string {
 	rawLines := strings.Split(s, "\n")
 	spans := extractContiguousYAMLSpansFromLines(rawLines)
 	if strings.Contains(s, ">") {
-		stripped := make([]string, len(rawLines))
-		anyQuoted := false
-		for i, ln := range rawLines {
-			st, had := stripMarkdownQuotePrefix(ln)
-			stripped[i] = st
-			if had {
-				anyQuoted = true
-			}
-		}
-		if anyQuoted {
+		if stripped, anyQuoted := stripAnyMarkdownQuoteLines(rawLines); anyQuoted {
 			spans = append(spans, extractContiguousYAMLSpansFromLines(stripped)...)
 		}
 	}
@@ -3241,21 +3193,7 @@ func checkDecodedValueNoSecretsFlag(v any, underSensitiveKey bool, depth int, bu
 	}
 	switch val := v.(type) {
 	case string:
-		trimmed := strings.TrimSpace(val)
-		nonRedacted := trimmed != "" && !safeRedactionValue.MatchString(trimmed)
-		if underSensitiveKey && nonRedacted {
-			return containerSecretSummary{}, errors.New("payload rejected: sensitive credential key holds non-redacted value")
-		}
-		if err := checkInlineCLIFlagSecret(val); err != nil {
-			return containerSecretSummary{}, err
-		}
-		if err := checkStandaloneEnvSecret(val); err != nil {
-			return containerSecretSummary{}, err
-		}
-		if err := checkNoSecretsDepthBudget(val, depth, budget); err != nil {
-			return containerSecretSummary{}, err
-		}
-		return summarizeScalarForContainers(val), nil
+		return inspectStringScalar(val, underSensitiveKey, "payload rejected: sensitive credential key holds non-redacted value", depth, budget)
 	case json.Number:
 		trimmed := strings.TrimSpace(val.String())
 		nonRedacted := trimmed != ""
@@ -3269,41 +3207,19 @@ func checkDecodedValueNoSecretsFlag(v any, underSensitiveKey bool, depth int, bu
 		}
 		return containerSecretSummary{hasNonRedactedVal: true, isScalarNonRedactedArg: true}, nil
 	case []any:
-		var summary containerSecretSummary
-		prevWasSensitiveFlag := false
-		prevWasUserPassFlag := false
-		sawCurlCmd := false
+		seq := argvSeqScanner{seqContext: "argv sequence"}
 		for _, item := range val {
 			childSum, err := checkDecodedValueNoSecretsFlag(item, underSensitiveKey, depth+1, budget)
 			if err != nil {
 				return containerSecretSummary{}, err
 			}
-			if childSum.isScalarCurlCmd {
-				sawCurlCmd = true
-			}
-			if sawCurlCmd && childSum.isScalarCurlInlineSecret {
-				return containerSecretSummary{}, errors.New("payload rejected: matched plaintext CLI user:password credential option in argv sequence")
-			}
-			if prevWasSensitiveFlag && childSum.isScalarNonRedactedArg && !childSum.isScalarSafeCLIFlag {
-				return containerSecretSummary{}, errors.New("payload rejected: matched plaintext CLI credential option in argv sequence")
-			}
-			if prevWasUserPassFlag && (childSum.isScalarNonRedactedUserPass || (sawCurlCmd && childSum.isScalarNumericUserPass)) {
-				return containerSecretSummary{}, errors.New("payload rejected: matched plaintext CLI user:password credential option in argv sequence")
-			}
-			prevWasSensitiveFlag = childSum.isScalarSensitiveFlag
-			prevWasUserPassFlag = childSum.isScalarUserPassFlag || (sawCurlCmd && childSum.isScalarBundledCurlUserFlag)
-			if childSum.hasSensitiveName {
-				summary.hasSensitiveName = true
-			}
-			if childSum.hasNonRedactedVal {
-				summary.hasNonRedactedVal = true
+			if err := seq.step(childSum); err != nil {
+				return containerSecretSummary{}, err
 			}
 		}
-		return summary, nil
+		return seq.summary, nil
 	case map[string]any:
-		hasSensitivePairName := false
-		hasNonRedactedPairValue := false
-		var summary containerSecretSummary
+		pairs := mappingPairTracker{errMsg: "payload rejected: sensitive credential pair holds non-redacted value"}
 		for k, item := range val {
 			if err := checkNoSecretsDepthBudget(k, depth+1, budget); err != nil {
 				return containerSecretSummary{}, err
@@ -3314,27 +3230,9 @@ func checkDecodedValueNoSecretsFlag(v any, underSensitiveKey bool, depth int, bu
 			if err != nil {
 				return containerSecretSummary{}, err
 			}
-			if strings.EqualFold(tk, "name") || strings.EqualFold(tk, "key") {
-				if childSum.hasSensitiveName {
-					hasSensitivePairName = true
-				}
-			}
-			if strings.EqualFold(tk, "value") || strings.EqualFold(tk, "raw") {
-				if childSum.hasNonRedactedVal {
-					hasNonRedactedPairValue = true
-				}
-			}
-			if childSum.hasSensitiveName {
-				summary.hasSensitiveName = true
-			}
-			if childSum.hasNonRedactedVal {
-				summary.hasNonRedactedVal = true
-			}
+			pairs.record(tk, childSum)
 		}
-		if hasSensitivePairName && hasNonRedactedPairValue {
-			return containerSecretSummary{}, errors.New("payload rejected: sensitive credential pair holds non-redacted value")
-		}
-		return summary, nil
+		return pairs.finalize()
 	}
 	return containerSecretSummary{}, nil
 }
@@ -3703,88 +3601,53 @@ func validateRawLedgerEventLine(loaded *LoadedFactory, rawLine []byte) (LedgerEv
 				}
 			}
 		}
-	case "evidence_pending":
+	case "evidence_pending", "evidence_dismissed":
 		if isV1Source {
-			return LedgerEvent{}, errors.New("v1_migration must not emit evidence_pending")
+			return LedgerEvent{}, fmt.Errorf("v1_migration must not emit %s", ev.Event)
 		}
 		if ev.SupersedesEventID != "" {
-			return LedgerEvent{}, errors.New("evidence_pending must not set supersedesEventId")
+			return LedgerEvent{}, fmt.Errorf("%s must not set supersedesEventId", ev.Event)
 		}
 		if ev.Finding != nil || len(ev.Scores) > 0 {
-			return LedgerEvent{}, errors.New("evidence_pending must not include finding or scores")
+			return LedgerEvent{}, fmt.Errorf("%s must not include finding or scores", ev.Event)
 		}
 		if ev.EvidenceComplete != nil && *ev.EvidenceComplete {
-			return LedgerEvent{}, errors.New("evidence_pending must not set evidenceComplete=true")
+			return LedgerEvent{}, fmt.Errorf("%s must not set evidenceComplete=true", ev.Event)
 		}
 		if ev.Task == nil || strings.TrimSpace(ev.Task.RootThreadID) == "" || strings.TrimSpace(ev.Task.RunID) == "" {
-			return LedgerEvent{}, errors.New("evidence_pending requires task.rootThreadId and task.runId")
+			return LedgerEvent{}, fmt.Errorf("%s requires task.rootThreadId and task.runId", ev.Event)
 		}
 		if embProj := embeddedThreadProject(ev.Task.RootThreadID); embProj != "" && embProj != strings.TrimSpace(ev.ProjectID) {
-			return LedgerEvent{}, errors.New("evidence_pending task.rootThreadId project prefix does not match event projectId")
+			return LedgerEvent{}, fmt.Errorf("%s task.rootThreadId project prefix does not match event projectId", ev.Event)
 		}
 		if strings.EqualFold(strings.TrimSpace(ev.Task.RunID), "legacy") {
-			return LedgerEvent{}, errors.New(`non-migration evidence_pending must not use reserved runId "legacy"`)
+			return LedgerEvent{}, fmt.Errorf(`non-migration %s must not use reserved runId "legacy"`, ev.Event)
 		}
 		if strings.EqualFold(strings.TrimSpace(ev.Task.RunID), "latest") {
-			return LedgerEvent{}, errors.New(`evidence_pending must not use synthetic runId "latest"`)
+			return LedgerEvent{}, fmt.Errorf(`%s must not use synthetic runId "latest"`, ev.Event)
 		}
 		if st := strings.TrimSpace(ev.Task.Status); st != "" {
 			if strings.EqualFold(st, "legacy") {
-				return LedgerEvent{}, errors.New(`non-migration evidence_pending must not use reserved status "legacy"`)
+				return LedgerEvent{}, fmt.Errorf(`non-migration %s must not use reserved status "legacy"`, ev.Event)
 			}
 			if !schemaValidLiveTaskStatuses[st] {
-				return LedgerEvent{}, fmt.Errorf("evidence_pending status %q is not a valid live task status", safeDiagValue(st))
+				return LedgerEvent{}, fmt.Errorf("%s status %q is not a valid live task status", ev.Event, safeDiagValue(st))
 			}
 			claimsCur := loaded != nil && ev.Factory != nil && strings.TrimSpace(ev.Factory.Digest) == loaded.Digest
 			if claimsCur && !allowedLiveTaskStatuses(loaded)[st] {
-				return LedgerEvent{}, fmt.Errorf("evidence_pending status %q is not in configured selfImprovement.statuses", safeDiagValue(st))
+				return LedgerEvent{}, fmt.Errorf("%s status %q is not in configured selfImprovement.statuses", ev.Event, safeDiagValue(st))
 			}
 		}
-	case "evidence_dismissed":
-		if isV1Source {
-			return LedgerEvent{}, errors.New("v1_migration must not emit evidence_dismissed")
-		}
-		if ev.SupersedesEventID != "" {
-			return LedgerEvent{}, errors.New("evidence_dismissed must not set supersedesEventId")
-		}
-		if ev.Finding != nil || len(ev.Scores) > 0 {
-			return LedgerEvent{}, errors.New("evidence_dismissed must not include finding or scores")
-		}
-		if ev.EvidenceComplete != nil && *ev.EvidenceComplete {
-			return LedgerEvent{}, errors.New("evidence_dismissed must not set evidenceComplete=true")
-		}
-		if ev.Task == nil || strings.TrimSpace(ev.Task.RootThreadID) == "" || strings.TrimSpace(ev.Task.RunID) == "" {
-			return LedgerEvent{}, errors.New("evidence_dismissed requires task.rootThreadId and task.runId")
-		}
-		if embProj := embeddedThreadProject(ev.Task.RootThreadID); embProj != "" && embProj != strings.TrimSpace(ev.ProjectID) {
-			return LedgerEvent{}, errors.New("evidence_dismissed task.rootThreadId project prefix does not match event projectId")
-		}
-		if strings.EqualFold(strings.TrimSpace(ev.Task.RunID), "legacy") {
-			return LedgerEvent{}, errors.New(`non-migration evidence_dismissed must not use reserved runId "legacy"`)
-		}
-		if strings.EqualFold(strings.TrimSpace(ev.Task.RunID), "latest") {
-			return LedgerEvent{}, errors.New(`evidence_dismissed must not use synthetic runId "latest"`)
-		}
-		if st := strings.TrimSpace(ev.Task.Status); st != "" {
-			if strings.EqualFold(st, "legacy") {
-				return LedgerEvent{}, errors.New(`non-migration evidence_dismissed must not use reserved status "legacy"`)
+		if ev.Event == "evidence_dismissed" {
+			switch ev.DismissReason {
+			case "covered_by_v1_legacy_cutoff":
+				if !hasFinTime {
+					return LedgerEvent{}, errors.New("evidence_dismissed with covered_by_v1_legacy_cutoff requires task.finishedAt")
+				}
+			case "excluded_self_improvement", "not_applicable":
+			default:
+				return LedgerEvent{}, errors.New("evidence_dismissed requires valid dismissReason")
 			}
-			if !schemaValidLiveTaskStatuses[st] {
-				return LedgerEvent{}, fmt.Errorf("evidence_dismissed status %q is not a valid live task status", safeDiagValue(st))
-			}
-			claimsCur := loaded != nil && ev.Factory != nil && strings.TrimSpace(ev.Factory.Digest) == loaded.Digest
-			if claimsCur && !allowedLiveTaskStatuses(loaded)[st] {
-				return LedgerEvent{}, fmt.Errorf("evidence_dismissed status %q is not in configured selfImprovement.statuses", safeDiagValue(st))
-			}
-		}
-		switch ev.DismissReason {
-		case "covered_by_v1_legacy_cutoff":
-			if !hasFinTime {
-				return LedgerEvent{}, errors.New("evidence_dismissed with covered_by_v1_legacy_cutoff requires task.finishedAt")
-			}
-		case "excluded_self_improvement", "not_applicable":
-		default:
-			return LedgerEvent{}, errors.New("evidence_dismissed requires valid dismissReason")
 		}
 	case "finding_observed", "proposal_created", "pr_opened", "pr_merged", "pr_closed", "verification_completed", "finding_reopened":
 		if ev.SupersedesEventID != "" {
@@ -3956,6 +3819,7 @@ type replayRefRec struct {
 }
 
 type replayCauseState struct {
+	status       string
 	refs         map[string]*replayRefRec
 	refOrder     []string
 	activeRefKey string
@@ -4102,15 +3966,18 @@ func reconcileReplayActiveRef(cs *replayCauseState, fallbackReopened bool) {
 	}
 	if nextOpen != "" {
 		cs.activeRefKey = nextOpen
+		cs.status = "pr_open"
 		return
 	}
 	if !fallbackReopened {
 		if lm, ok := selectLatestMergedReplayRef(cs); ok {
 			cs.activeRefKey = lm.refKey
+			cs.status = "monitoring"
 			return
 		}
 	}
 	cs.activeRefKey = ""
+	cs.status = "reopened"
 }
 
 func (rs *replayIntegrityState) applyAndValidate(ev LedgerEvent) error {
@@ -4462,6 +4329,9 @@ func (rs *replayIntegrityState) applyAndValidate(ev LedgerEvent) error {
 						return fmt.Errorf("pr_closed refUrl is not an active open PR for category %q", safeDiagValue(cat))
 					}
 				case "verification_completed":
+					if cs == nil || cs.status != "monitoring" {
+						return fmt.Errorf("verification_completed requires category %q to be in monitoring status", safeDiagValue(cat))
+					}
 					if hasOpenReplayRef(cs) {
 						return fmt.Errorf("verification_completed cannot run while category %q has an active open PR", safeDiagValue(cat))
 					}
@@ -4479,7 +4349,7 @@ func (rs *replayIntegrityState) applyAndValidate(ev LedgerEvent) error {
 						}
 					}
 				case "finding_reopened":
-					if !hasActiveOpenOrMergedReplayRef(cs) {
+					if cs == nil || (cs.status != "pr_open" && cs.status != "monitoring") || !hasActiveOpenOrMergedReplayRef(cs) || (canonRef == "" && cs.activeRefKey == "") {
 						return fmt.Errorf("finding_reopened requires an active open or merged ref for category %q", safeDiagValue(cat))
 					}
 					if canonRef != "" {
@@ -4497,6 +4367,14 @@ func (rs *replayIntegrityState) applyAndValidate(ev LedgerEvent) error {
 					rs.knownRefsByCause[ck] = append(rs.knownRefsByCause[ck], canonRef)
 				}
 				switch ev.Event {
+				case "finding_observed":
+					if cs := rs.causes[ck]; cs == nil || cs.status == "" {
+						ensureReplayCause(rs, ck).status = "observed"
+					}
+				case "proposal_created":
+					if cs := rs.causes[ck]; cs == nil || cs.status == "" || cs.status == "observed" || cs.status == "reopened" {
+						ensureReplayCause(rs, ck).status = "proposed"
+					}
 				case "pr_opened":
 					cs := ensureReplayCause(rs, ck)
 					rr, ok := cs.refs[canonRef]
@@ -4517,6 +4395,7 @@ func (rs *replayIntegrityState) applyAndValidate(ev LedgerEvent) error {
 						cs.activeRefKey = canonRef
 					}
 					rr.status = "pr_open"
+					cs.status = "pr_open"
 				case "pr_merged":
 					cs := ensureReplayCause(rs, ck)
 					refKey := canonRef
@@ -4650,12 +4529,6 @@ func readBoundedLine(r *bufio.Reader, limit int) ([]byte, error) {
 		}
 		return buf, err
 	}
-}
-
-func readAllFile(f *os.File) ([]byte, error) {
-	var buf bytes.Buffer
-	_, err := buf.ReadFrom(f)
-	return buf.Bytes(), err
 }
 
 func eventsSemanticallyEqual(a, b LedgerEvent) bool {
@@ -5241,7 +5114,7 @@ func verifyExistingV1Backup(root *os.Root, backupName string, wantSum [32]byte, 
 		return true, fmt.Errorf("existing v1 backup %s shares inode with source %s (must be an independent copy)", backupName, v1ScoresName)
 	}
 
-	existingRaw, rerr := readAllFile(ef)
+	existingRaw, rerr := io.ReadAll(ef)
 	if rerr != nil {
 		return true, fmt.Errorf("read existing v1 backup: %w", rerr)
 	}
@@ -5303,7 +5176,7 @@ func MigrateV1Ledger(loaded *LoadedFactory, ledgerDir, projectID string, dryRun 
 				v1SrcStat = sys
 			}
 		}
-		rawV1, ferr = readAllFile(f)
+		rawV1, ferr = io.ReadAll(f)
 		_ = f.Close()
 		if ferr != nil {
 			return ferr
@@ -5315,7 +5188,7 @@ func MigrateV1Ledger(loaded *LoadedFactory, ledgerDir, projectID string, dryRun 
 		}
 		sf, serr := root.Open(v1StateName)
 		if serr == nil {
-			v1StateRaw, serr = readAllFile(sf)
+			v1StateRaw, serr = io.ReadAll(sf)
 			_ = sf.Close()
 			if serr != nil {
 				return fmt.Errorf("read v1 state.json: %w", serr)
@@ -5919,7 +5792,6 @@ func RecordJudgeScores(loaded *LoadedFactory, ledgerDir string, in JudgeInput, f
 		changedByPred := map[string][]string{}
 		identicalByPred := map[string][]string{}
 		var brandNewSlugs []string
-		var matchedReplayEvent *LedgerEvent
 		for _, slug := range sortedKeys(scores) {
 			incoming := scores[slug]
 			prev, hasPrev := latestByScorer[slug]
@@ -5938,8 +5810,6 @@ func RecordJudgeScores(loaded *LoadedFactory, ledgerDir string, in JudgeInput, f
 					changedByPred[prevEv.EventID] = append(changedByPred[prevEv.EventID], slug)
 				} else {
 					identicalByPred[prevEv.EventID] = append(identicalByPred[prevEv.EventID], slug)
-					evCopy := prevEv
-					matchedReplayEvent = &evCopy
 				}
 			} else {
 				allIdentical = false
@@ -5966,9 +5836,9 @@ func RecordJudgeScores(loaded *LoadedFactory, ledgerDir string, in JudgeInput, f
 					hasLatest = true
 				}
 			}
-			if len(distinctEvents) == 1 && hasLatest {
+			if len(distinctEvents) == 1 {
 				storedEvent = latestContrib
-			} else if hasLatest {
+			} else {
 				effectiveScores := make(map[string]LedgerScore, len(scores))
 				for _, slug := range sortedKeys(scores) {
 					effectiveScores[slug] = latestByScorer[slug]
@@ -5976,10 +5846,6 @@ func RecordJudgeScores(loaded *LoadedFactory, ledgerDir string, in JudgeInput, f
 				combined := latestContrib
 				combined.Scores = effectiveScores
 				storedEvent = combined
-			} else if matchedReplayEvent != nil {
-				storedEvent = *matchedReplayEvent
-			} else if latestTaskEvent != nil {
-				storedEvent = *latestTaskEvent
 			}
 			zero := 0
 			state = ComputeLedgerState(loaded, existing, corrupt, in.ProjectID, &zero)
@@ -6053,10 +5919,8 @@ func RecordJudgeScores(loaded *LoadedFactory, ledgerDir string, in JudgeInput, f
 			}
 			baseEventID := deterministicEventID("live", "task_scored", in.ProjectID, canonThread, in.RunID, strings.Join(grpDigestParts, ","))
 			eventID := baseEventID
-			if in.Supersede || grp.predID != "" || existingIDs[baseEventID] {
-				if in.Supersede || existingIDs[baseEventID] {
-					eventID = deterministicEventID("live", "task_scored_rev", in.ProjectID, canonThread, in.RunID, strings.Join(grpDigestParts, ","), fmt.Sprintf("rev-%d", priorEventCount+1+gi))
-				}
+			if in.Supersede || existingIDs[baseEventID] {
+				eventID = deterministicEventID("live", "task_scored_rev", in.ProjectID, canonThread, in.RunID, strings.Join(grpDigestParts, ","), fmt.Sprintf("rev-%d", priorEventCount+1+gi))
 			}
 			existingIDs[eventID] = true
 			toAppend = append(toAppend, LedgerEvent{
@@ -6193,11 +6057,6 @@ func validateRefURLForFinding(source, event, refType, refURL string) error {
 			return validateHTTPS(pullPathRe, "PR")
 		case "commit":
 			return validateHTTPS(commitPathRe, "commit")
-		case "legacy":
-			if u != "" {
-				return errors.New(`v1_migration legacy pr_merged must not carry a refUrl`)
-			}
-			return nil
 		default:
 			return errors.New("pr_merged requires refType in pr|commit")
 		}
@@ -6753,33 +6612,40 @@ func ComputeLedgerState(loaded *LoadedFactory, events []LedgerEvent, corruptLine
 		}
 	}
 
+	activeCoveredTasks := func(ct *causeTracker) map[string]bool {
+		covered := map[string]bool{}
+		for _, rk := range ct.refOrder {
+			refRec := ct.refs[rk]
+			if refRec.status == "pr_open" || refRec.status == "merged" {
+				for tk := range refRec.covered {
+					if refRec.status == "merged" {
+						if fe, ok := ct.activeFailed[tk]; ok && fe.time.After(refRec.mergedAt) {
+							continue
+						}
+					}
+					covered[tk] = true
+				}
+			}
+		}
+		return covered
+	}
+
+	hasPostMergeRecurrenceAfter := func(ct *causeTracker, covered map[string]bool, mergedAt time.Time) bool {
+		for tk, fe := range ct.activeFailed {
+			if !covered[tk] && fe.confirmed && fe.autoEnabled && fe.time.After(mergedAt) {
+				return true
+			}
+		}
+		return false
+	}
+
 	invalidateVerifiedCauses := func(projID string) {
 		for _, ct := range causes {
 			if ct.projectID != projID || ct.status != "verified" || !ct.hasVerifiedAt {
 				continue
 			}
-			curCovered := map[string]bool{}
-			for _, rk := range ct.refOrder {
-				refRec := ct.refs[rk]
-				if refRec.status == "pr_open" || refRec.status == "merged" {
-					for tk := range refRec.covered {
-						if refRec.status == "merged" {
-							if fe, ok := ct.activeFailed[tk]; ok && fe.time.After(refRec.mergedAt) {
-								continue
-							}
-						}
-						curCovered[tk] = true
-					}
-				}
-			}
-			recurred := false
-			for tk, fe := range ct.activeFailed {
-				if !curCovered[tk] && fe.confirmed && fe.autoEnabled && fe.time.After(ct.verifiedMergedAt) {
-					recurred = true
-					break
-				}
-			}
-			if recurred {
+			curCovered := activeCoveredTasks(ct)
+			if hasPostMergeRecurrenceAfter(ct, curCovered, ct.verifiedMergedAt) {
 				ct.status = "monitoring"
 				ct.hasVerifiedAt = false
 				ct.verifiedTaskKeys = nil
@@ -7158,7 +7024,7 @@ func ComputeLedgerState(loaded *LoadedFactory, events []LedgerEvent, corruptLine
 			case "finding_reopened":
 				for _, cat := range cats {
 					ctCheck := causes[causeKey{projectID: ev.ProjectID, category: cat}]
-					if !causeHasOpenOrMergedRef(ctCheck) {
+					if ctCheck == nil || (ctCheck.status != "pr_open" && ctCheck.status != "monitoring" && ctCheck.status != "verified") || !causeHasOpenOrMergedRef(ctCheck) || (canonRefURL == "" && ctCheck.activeRefKey == "") {
 						preflightOK = false
 						break
 					}
@@ -7197,29 +7063,9 @@ func ComputeLedgerState(loaded *LoadedFactory, events []LedgerEvent, corruptLine
 							break
 						}
 					}
-					curCovered := map[string]bool{}
-					for _, rk := range ctCheck.refOrder {
-						refRec := ctCheck.refs[rk]
-						if refRec.status == "pr_open" || refRec.status == "merged" {
-							for tk := range refRec.covered {
-								if refRec.status == "merged" {
-									if fe, ok := ctCheck.activeFailed[tk]; ok && fe.time.After(refRec.mergedAt) {
-										continue
-									}
-								}
-								curCovered[tk] = true
-							}
-						}
-					}
+					curCovered := activeCoveredTasks(ctCheck)
 					curLatestMerged := latestMergedRef.mergedAt
-					hasCurRecurrence := false
-					for tk, fe := range ctCheck.activeFailed {
-						if !curCovered[tk] && fe.confirmed && fe.autoEnabled && fe.time.After(curLatestMerged) {
-							hasCurRecurrence = true
-							break
-						}
-					}
-					if hasCurRecurrence {
+					if hasPostMergeRecurrenceAfter(ctCheck, curCovered, curLatestMerged) {
 						preflightOK = false
 						break
 					}
@@ -7309,33 +7155,9 @@ func ComputeLedgerState(loaded *LoadedFactory, events []LedgerEvent, corruptLine
 				case "proposal_created":
 					hasRecurrence := false
 					if ct.status == "monitoring" || ct.status == "verified" {
-						curCovered := map[string]bool{}
-						var latestMerged time.Time
-						hasMerged := false
-						for _, rk := range ct.refOrder {
-							refRec := ct.refs[rk]
-							if refRec.status == "pr_open" || refRec.status == "merged" {
-								for tk := range refRec.covered {
-									if refRec.status == "merged" {
-										if fe, ok := ct.activeFailed[tk]; ok && fe.time.After(refRec.mergedAt) {
-											continue
-										}
-									}
-									curCovered[tk] = true
-								}
-							}
-							if refRec.status == "merged" && (!hasMerged || refRec.mergedAt.After(latestMerged)) {
-								latestMerged = refRec.mergedAt
-								hasMerged = true
-							}
-						}
-						if hasMerged {
-							for tk, fe := range ct.activeFailed {
-								if !curCovered[tk] && fe.confirmed && fe.autoEnabled && fe.time.After(latestMerged) {
-									hasRecurrence = true
-									break
-								}
-							}
+						curCovered := activeCoveredTasks(ct)
+						if latestMergedRef, hasMerged := selectLatestMergedRef(ct); hasMerged {
+							hasRecurrence = hasPostMergeRecurrenceAfter(ct, curCovered, latestMergedRef.mergedAt)
 						}
 					}
 					if ct.status == "observed" || ct.status == "reopened" || hasRecurrence {
@@ -7625,7 +7447,7 @@ func ComputeLedgerState(loaded *LoadedFactory, events []LedgerEvent, corruptLine
 
 	for _, item := range causeList {
 		ct := item.ct
-		coveredUnion := map[string]bool{}
+		coveredUnion := activeCoveredTasks(ct)
 		var openRefs []string
 		var mergedRefs []string
 		var everMergedRefs []string
@@ -7637,16 +7459,6 @@ func ComputeLedgerState(loaded *LoadedFactory, events []LedgerEvent, corruptLine
 
 		for _, rk := range ct.refOrder {
 			rr := ct.refs[rk]
-			if rr.status == "pr_open" || rr.status == "merged" {
-				for tk := range rr.covered {
-					if rr.status == "merged" {
-						if fe, ok := ct.activeFailed[tk]; ok && fe.time.After(rr.mergedAt) {
-							continue
-						}
-					}
-					coveredUnion[tk] = true
-				}
-			}
 			if rr.status == "pr_open" && rr.refURL != "" {
 				openRefs = append(openRefs, rr.refURL)
 			}
@@ -7728,10 +7540,6 @@ func ComputeLedgerState(loaded *LoadedFactory, events []LedgerEvent, corruptLine
 		}
 		findings[item.displayKey] = fs
 
-		if ct.status == "pr_open" && len(unresolvedForCause) == 0 {
-			coveredActive = append(coveredActive, item.displayKey)
-			continue
-		}
 		if ct.status == "pr_open" {
 			coveredActive = append(coveredActive, item.displayKey)
 		}
@@ -7951,14 +7759,18 @@ type T3ThreadSummary struct {
 	FirstMessageID     string `json:"firstMessageId,omitempty"`
 }
 
-func computeTaskEffectiveTimes(events []LedgerEvent, projectID string) map[string]time.Time {
+type taskTimeTrack struct {
+	hasFin    bool
+	isLive    bool
+	confirmed bool
+	eff       time.Time
+}
+
+func buildTaskTimeTracks(events []LedgerEvent, projectID string, skipDismissed bool) map[string]*taskTimeTrack {
 	projectID = strings.TrimSpace(projectID)
-	type track struct {
-		hasFin bool
-		eff    time.Time
-	}
-	tracks := map[string]*track{}
+	tracks := map[string]*taskTimeTrack{}
 	pendingFin := map[string]time.Time{}
+	dismissed := map[string]bool{}
 	for _, ev := range events {
 		if ev.Task == nil {
 			continue
@@ -7969,22 +7781,31 @@ func computeTaskEffectiveTimes(events []LedgerEvent, projectID string) map[strin
 		}
 		canonThread := canonicalThreadID(ev.Task.RootThreadID)
 		tKey := taskKeyFor(evProj, canonThread, ev.Task.RunID)
+		if skipDismissed && ev.Event == "evidence_dismissed" {
+			dismissed[tKey] = true
+			delete(tracks, tKey)
+			continue
+		}
 		if ev.Event == "evidence_pending" {
-			if ev.Task.FinishedAt != "" {
+			if (!skipDismissed || !dismissed[tKey]) && ev.Task.FinishedAt != "" {
 				if ft, err := parseTimestamp(ev.Task.FinishedAt); err == nil {
 					pendingFin[tKey] = ft
 					if tr, exists := tracks[tKey]; exists && !tr.hasFin {
 						tr.hasFin = true
 						tr.eff = ft
+						if tr.isLive {
+							tr.confirmed = true
+						}
 					}
 				}
 			}
 			continue
 		}
-		if ev.Event != "task_scored" {
+		if ev.Event != "task_scored" || (skipDismissed && dismissed[tKey]) {
 			continue
 		}
 		evTime, _ := parseTimestamp(ev.RecordedAt)
+		isLive := ev.Source != "v1_migration"
 		tr, exists := tracks[tKey]
 		if !exists {
 			eff := evTime
@@ -7998,8 +7819,11 @@ func computeTaskEffectiveTimes(events []LedgerEvent, projectID string) map[strin
 				eff = pft
 				hasFin = true
 			}
-			tracks[tKey] = &track{hasFin: hasFin, eff: eff}
+			tracks[tKey] = &taskTimeTrack{hasFin: hasFin, isLive: isLive, confirmed: isLive && hasFin, eff: eff}
 		} else {
+			if isLive {
+				tr.isLive = true
+			}
 			if ev.Task.FinishedAt != "" {
 				if ft, err := parseTimestamp(ev.Task.FinishedAt); err == nil {
 					tr.hasFin = true
@@ -8013,8 +7837,16 @@ func computeTaskEffectiveTimes(events []LedgerEvent, projectID string) map[strin
 					tr.eff = evTime
 				}
 			}
+			if tr.isLive && tr.hasFin {
+				tr.confirmed = true
+			}
 		}
 	}
+	return tracks
+}
+
+func computeTaskEffectiveTimes(events []LedgerEvent, projectID string) map[string]time.Time {
+	tracks := buildTaskTimeTracks(events, projectID, false)
 	out := make(map[string]time.Time, len(tracks))
 	for k, tr := range tracks {
 		out[k] = tr.eff
@@ -8044,87 +7876,7 @@ func taskFullyScoredInState(loaded *LoadedFactory, state LedgerStateV2, tKey str
 }
 
 func countConfirmedTasksInWindow(events []LedgerEvent, projectID string, afterTime, byTime time.Time) int {
-	projectID = strings.TrimSpace(projectID)
-	type track struct {
-		hasFin    bool
-		isLive    bool
-		confirmed bool
-		eff       time.Time
-	}
-	tracks := map[string]*track{}
-	pendingFin := map[string]time.Time{}
-	dismissed := map[string]bool{}
-	for _, ev := range events {
-		if ev.Task == nil {
-			continue
-		}
-		evProj := strings.TrimSpace(ev.ProjectID)
-		if projectID != "" && evProj != projectID {
-			continue
-		}
-		canonThread := canonicalThreadID(ev.Task.RootThreadID)
-		tKey := taskKeyFor(evProj, canonThread, ev.Task.RunID)
-		if ev.Event == "evidence_dismissed" {
-			dismissed[tKey] = true
-			delete(tracks, tKey)
-			continue
-		}
-		if ev.Event == "evidence_pending" {
-			if !dismissed[tKey] && ev.Task.FinishedAt != "" {
-				if ft, err := parseTimestamp(ev.Task.FinishedAt); err == nil {
-					pendingFin[tKey] = ft
-					if tr, exists := tracks[tKey]; exists && !tr.hasFin {
-						tr.hasFin = true
-						tr.eff = ft
-						if tr.isLive {
-							tr.confirmed = true
-						}
-					}
-				}
-			}
-			continue
-		}
-		if ev.Event != "task_scored" || dismissed[tKey] {
-			continue
-		}
-		evTime, _ := parseTimestamp(ev.RecordedAt)
-		isLive := ev.Source != "v1_migration"
-		tr, exists := tracks[tKey]
-		if !exists {
-			eff := evTime
-			hasFin := false
-			if ev.Task.FinishedAt != "" {
-				if ft, err := parseTimestamp(ev.Task.FinishedAt); err == nil {
-					eff = ft
-					hasFin = true
-				}
-			} else if pft, ok := pendingFin[tKey]; ok {
-				eff = pft
-				hasFin = true
-			}
-			tracks[tKey] = &track{hasFin: hasFin, isLive: isLive, confirmed: isLive && hasFin, eff: eff}
-		} else {
-			if isLive {
-				tr.isLive = true
-			}
-			if ev.Task.FinishedAt != "" {
-				if ft, err := parseTimestamp(ev.Task.FinishedAt); err == nil {
-					tr.hasFin = true
-					tr.eff = ft
-				}
-			} else if !tr.hasFin {
-				if pft, ok := pendingFin[tKey]; ok {
-					tr.hasFin = true
-					tr.eff = pft
-				} else {
-					tr.eff = evTime
-				}
-			}
-			if tr.isLive && tr.hasFin {
-				tr.confirmed = true
-			}
-		}
-	}
+	tracks := buildTaskTimeTracks(events, projectID, true)
 	count := 0
 	for _, tr := range tracks {
 		if tr.confirmed && tr.eff.After(afterTime) && !tr.eff.After(byTime) {
@@ -8413,7 +8165,6 @@ func SelectCandidates(loaded *LoadedFactory, state LedgerStateV2, list T3ThreadL
 		}
 	}
 	scopedCycleChecks := len(cycleBudgetKeys)
-	attemptedDropped := 0
 
 	var boundSelfExclusions []scopedThreadExclusion
 	boundSelfTaskProjects := map[string]bool{}
@@ -8484,13 +8235,12 @@ func SelectCandidates(loaded *LoadedFactory, state LedgerStateV2, list T3ThreadL
 		scopedScoredEvents = state.ScoredEventsByProject[effectiveFilter]
 	}
 	res := CandidateSelectionResult{
-		ProjectID:            effectiveFilter,
-		BatchSize:            batchSize,
-		LedgerEventsTotal:    state.LedgerEventsTotal,
-		LedgerScoredEvents:   scopedScoredEvents,
-		TotalInput:           len(threads),
-		AttemptedRunsDropped: attemptedDropped,
-		RequiredScorers:      requiredScorers,
+		ProjectID:          effectiveFilter,
+		BatchSize:          batchSize,
+		LedgerEventsTotal:  state.LedgerEventsTotal,
+		LedgerScoredEvents: scopedScoredEvents,
+		TotalInput:         len(threads),
+		RequiredScorers:    requiredScorers,
 	}
 	type pendingTaskEntry struct {
 		tKey    string
@@ -9001,7 +8751,6 @@ func SelectCandidates(loaded *LoadedFactory, state LedgerStateV2, list T3ThreadL
 	type pendingSlot struct {
 		cand              CandidateDecision
 		attempted         bool
-		attemptedEver     bool
 		uncertainV1Reason string
 	}
 	var freshConfirmed []CandidateDecision
@@ -9061,11 +8810,7 @@ func SelectCandidates(loaded *LoadedFactory, state LedgerStateV2, list T3ThreadL
 		}
 
 		skip := func(reason string) {
-			isUncertainV1Cutoff := reason == "needs_v1_cutoff_timestamp_check" ||
-				strings.HasPrefix(reason, "covered_by_v1_legacy_cutoff_unconfirmed:")
-			if !isUncertainV1Cutoff {
-				base.NeedsRunTimestampCheck = false
-			}
+			base.NeedsRunTimestampCheck = false
 			base.NeedsScheduleOriginCheck = false
 			if reason != "missing_run_id" && reason != "invalid_placeholder_run_id" {
 				base.NeedsRunIDCheck = false
@@ -9298,7 +9043,7 @@ func SelectCandidates(loaded *LoadedFactory, state LedgerStateV2, list T3ThreadL
 				confirmedV1PostCutoff[tKey] = true
 				isConfirmedPostCutoffV1 = true
 			} else if attemptedThisCycle || checkedThisCycle {
-				slot := pendingSlot{cand: base, attempted: true, attemptedEver: true}
+				slot := pendingSlot{cand: base, attempted: true}
 				if pendingSet[tKey] {
 					uncertainPending = append(uncertainPending, slot)
 				} else {
@@ -9332,21 +9077,19 @@ func SelectCandidates(loaded *LoadedFactory, state LedgerStateV2, list T3ThreadL
 
 		needsEnrich := base.NeedsRunTimestampCheck || base.NeedsScheduleOriginCheck
 		if pendingSet[tKey] {
-			if isUncertainV1Selected {
-				uncertainPending = append(uncertainPending, pendingSlot{cand: base, attempted: attemptedThisCycle || checkedThisCycle, attemptedEver: attemptedThisCycle || checkedThisCycle})
-			} else if needsEnrich {
-				uncertainPending = append(uncertainPending, pendingSlot{cand: base, attempted: attemptedThisCycle || checkedThisCycle, attemptedEver: attemptedThisCycle || checkedThisCycle})
+			if isUncertainV1Selected || needsEnrich {
+				uncertainPending = append(uncertainPending, pendingSlot{cand: base, attempted: attemptedThisCycle || checkedThisCycle})
 			} else if !attemptedThisCycle && (checkedThisCycle || isConfirmedPostCutoffV1) {
 				pendingConfirmedPaid = append(pendingConfirmedPaid, base)
 			} else {
-				readyPendingPool = append(readyPendingPool, pendingSlot{cand: base, attempted: attemptedThisCycle, attemptedEver: attemptedThisCycle})
+				readyPendingPool = append(readyPendingPool, pendingSlot{cand: base, attempted: attemptedThisCycle})
 			}
 		} else if isUncertainV1Selected {
-			freshUncertainV1 = append(freshUncertainV1, pendingSlot{cand: base, attempted: attemptedThisCycle || checkedThisCycle, attemptedEver: attemptedThisCycle || checkedThisCycle})
+			freshUncertainV1 = append(freshUncertainV1, pendingSlot{cand: base, attempted: attemptedThisCycle || checkedThisCycle})
 		} else if attemptedThisCycle {
 			skip("attempted_in_cycle")
 		} else if needsEnrich {
-			freshUnconfirmedPool = append(freshUnconfirmedPool, pendingSlot{cand: base, attempted: checkedThisCycle, attemptedEver: checkedThisCycle})
+			freshUnconfirmedPool = append(freshUnconfirmedPool, pendingSlot{cand: base, attempted: checkedThisCycle})
 		} else {
 			freshConfirmed = append(freshConfirmed, base)
 		}
@@ -9442,7 +9185,7 @@ func SelectCandidates(loaded *LoadedFactory, state LedgerStateV2, list T3ThreadL
 		attemptedPoolCount := 0
 		for _, grp := range [][]pendingSlot{readyPendingPool, freshUnconfirmedPool, uncertainPool} {
 			for _, slot := range grp {
-				if slot.attemptedEver {
+				if slot.attempted {
 					attemptedPoolCount++
 				}
 			}
@@ -9467,7 +9210,7 @@ func SelectCandidates(loaded *LoadedFactory, state LedgerStateV2, list T3ThreadL
 				start := list.PendingOffset % len(grp)
 				for step := range len(grp) {
 					slot := grp[(start+step)%len(grp)]
-					if slot.attemptedEver {
+					if slot.attempted {
 						res.Skipped = append(res.Skipped, clearSkippedEnrichment(slot.cand, "attempted_in_cycle"))
 					} else {
 						res.DeferredCount++
@@ -9491,7 +9234,7 @@ func SelectCandidates(loaded *LoadedFactory, state LedgerStateV2, list T3ThreadL
 				lastStep := -1
 				for step := range pLen {
 					slot := pool[(start+step)%pLen]
-					if slot.attempted || slot.attemptedEver {
+					if slot.attempted {
 						res.Skipped = append(res.Skipped, clearSkippedEnrichment(slot.cand, "attempted_in_cycle"))
 						continue
 					}

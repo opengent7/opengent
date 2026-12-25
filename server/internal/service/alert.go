@@ -701,16 +701,7 @@ func (s *AlertService) emitAlertSync(ctx context.Context, tenantID string, paylo
 				if s.logger != nil {
 					s.logger.WarnContext(ctx, "enqueue alert delivery failed", "tenant_id", tenantID, "channel_id", ch.ID, "error", err)
 				}
-				_ = s.store.WithScope(ctx, store.Scope{TenantID: tenantID}, func(q *sqlc.Queries) error {
-					return q.UpdateAlertDeliveryResult(ctx, sqlc.UpdateAlertDeliveryResultParams{
-						TenantID:     tenantID,
-						ID:           deliveryID,
-						Status:       "failed",
-						StatusCode:   0,
-						ErrorClass:   "enqueue_failed",
-						AttemptCount: 0,
-					})
-				})
+				s.recordAlertDeliveryResult(ctx, tenantID, deliveryID, "failed", 0, "enqueue_failed", 0, pgtype.Timestamptz{})
 			}
 		} else {
 			go func(cid, did string) {
@@ -756,16 +747,7 @@ func (s *AlertService) DeliverAlertJob(
 	}
 	if err != nil {
 		if decryptErr {
-			_ = s.store.WithScope(ctx, store.Scope{TenantID: tenantID}, func(q *sqlc.Queries) error {
-				return q.UpdateAlertDeliveryResult(ctx, sqlc.UpdateAlertDeliveryResultParams{
-					TenantID:     tenantID,
-					ID:           deliveryID,
-					Status:       "failed",
-					StatusCode:   0,
-					ErrorClass:   "decrypt_failed",
-					AttemptCount: int32(max(1, attempt)), //nolint:gosec // River attempt count
-				})
-			})
+			s.recordAlertDeliveryResult(ctx, tenantID, deliveryID, "failed", 0, "decrypt_failed", max(1, attempt), pgtype.Timestamptz{})
 			return fmt.Errorf("%w: decrypt_failed", notify.ErrAlertPermanent)
 		}
 		return err
@@ -775,16 +757,7 @@ func (s *AlertService) DeliverAlertJob(
 		if ch.Enabled {
 			errClass = "event_unsubscribed"
 		}
-		_ = s.store.WithScope(ctx, store.Scope{TenantID: tenantID}, func(q *sqlc.Queries) error {
-			return q.UpdateAlertDeliveryResult(ctx, sqlc.UpdateAlertDeliveryResultParams{
-				TenantID:     tenantID,
-				ID:           deliveryID,
-				Status:       "failed",
-				StatusCode:   0,
-				ErrorClass:   errClass,
-				AttemptCount: int32(max(1, attempt)), //nolint:gosec // River attempt count
-			})
-		})
+		s.recordAlertDeliveryResult(ctx, tenantID, deliveryID, "failed", 0, errClass, max(1, attempt), pgtype.Timestamptz{})
 		return nil
 	}
 	var meta map[string]any
@@ -814,16 +787,27 @@ func (s *AlertService) DeliverAlertJob(
 	} else {
 		deliveredAt = ts(time.Now().UTC())
 	}
+	s.recordAlertDeliveryResult(ctx, tenantID, deliveryID, status, code, errClass, max(1, attempt), deliveredAt)
+	return sendErr
+}
+
+func (s *AlertService) recordAlertDeliveryResult(
+	ctx context.Context,
+	tenantID, deliveryID, status string,
+	statusCode int,
+	errClass string,
+	attemptCount int,
+	deliveredAt pgtype.Timestamptz,
+) {
 	_ = s.store.WithScope(ctx, store.Scope{TenantID: tenantID}, func(q *sqlc.Queries) error {
 		return q.UpdateAlertDeliveryResult(ctx, sqlc.UpdateAlertDeliveryResultParams{
 			TenantID:     tenantID,
 			ID:           deliveryID,
 			Status:       status,
-			StatusCode:   int32(code), //nolint:gosec // HTTP status code
+			StatusCode:   int32(statusCode), //nolint:gosec // HTTP status code
 			ErrorClass:   errClass,
-			AttemptCount: int32(max(1, attempt)), //nolint:gosec // River attempt count
+			AttemptCount: int32(attemptCount), //nolint:gosec // River attempt count
 			DeliveredAt:  deliveredAt,
 		})
 	})
-	return sendErr
 }

@@ -134,17 +134,6 @@ export function AgentPicker({
         });
       }
     }
-    for (const kind of value) {
-      if (!seen.has(kind)) {
-        seen.add(kind);
-        allOptions.push({
-          kind,
-          label: t(`agents.${kind}`),
-          enabled: false,
-          synced: isSynced(kind),
-        });
-      }
-    }
     primaryOptions = allOptions.filter((o) => o.enabled || value.includes(o.kind));
     disabledOptions = allOptions.filter((o) => !o.enabled && !value.includes(o.kind));
   } else {

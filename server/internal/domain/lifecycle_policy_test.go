@@ -64,10 +64,20 @@ func TestMergeLifecycleRules(t *testing.T) {
 			"project admin layer is capped by the tenant; tenant-admin project layer is not",
 			[]PolicyLayer{{Level: PolicyTenant, Settings: LifecycleSettings{IdleTimeoutMinutes: i64(60), KeepAwakeMaxHours: i64(8)}}, {Level: PolicyProject, Bounded: true, Settings: LifecycleSettings{IdleTimeoutMinutes: i64(600), KeepAwakeMaxHours: i64(24)}}},
 			func(l Lifecycle) error {
-				if l.KeepAwakeMaxHours != 8 {
-					return fmt.Errorf("keep awake %d", l.KeepAwakeMaxHours)
+				if l.KeepAwakeMaxHours != 8 || l.Sources["keep_awake_max_hours"] != PolicyTenant {
+					return fmt.Errorf("keep awake %d from %s, want 8 from %s", l.KeepAwakeMaxHours, l.Sources["keep_awake_max_hours"], PolicyTenant)
 				}
 				return expectIdle(l, 60, PolicyTenant)
+			},
+		},
+		{
+			"bounded layer that lowers keep_awake_max_hours claims attribution",
+			[]PolicyLayer{{Level: PolicyTenant, Settings: LifecycleSettings{KeepAwakeMaxHours: i64(8)}}, {Level: PolicyProject, Bounded: true, Settings: LifecycleSettings{KeepAwakeMaxHours: i64(4)}}},
+			func(l Lifecycle) error {
+				if l.KeepAwakeMaxHours != 4 || l.Sources["keep_awake_max_hours"] != PolicyProject {
+					return fmt.Errorf("keep awake %d from %s, want 4 from %s", l.KeepAwakeMaxHours, l.Sources["keep_awake_max_hours"], PolicyProject)
+				}
+				return nil
 			},
 		},
 		{

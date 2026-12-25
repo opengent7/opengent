@@ -8,10 +8,6 @@ import (
 	"encoding/json"
 	"testing"
 
-	"github.com/jackc/pgx/v5"
-	"github.com/jackc/pgx/v5/stdlib"
-	"github.com/pressly/goose/v3"
-
 	"github.com/opengent7/opengent/server/internal/domain"
 )
 
@@ -28,20 +24,7 @@ type preImageQuotas struct {
 func TestPlanImageQuotasMigrationDownUp(t *testing.T) {
 	const previousVersion, version = int64(20261024010000), int64(20261024020000)
 	ctx := context.Background()
-	url := startEmptyPostgres(t)
-	cfg, err := pgx.ParseConfig(url)
-	if err != nil {
-		t.Fatal(err)
-	}
-	db := stdlib.OpenDB(*cfg)
-	defer func() { _ = db.Close() }()
-	migrator, err := goose.NewProvider(goose.DialectPostgres, db, mustSub(migrations, "migrations"))
-	if err != nil {
-		t.Fatal(err)
-	}
-	if _, err := migrator.UpTo(ctx, previousVersion); err != nil {
-		t.Fatal(err)
-	}
+	_, db, migrator := startMigratedPostgresAt(t, previousVersion)
 	exec := func(q string, args ...any) {
 		t.Helper()
 		if _, err := db.ExecContext(ctx, q, args...); err != nil {

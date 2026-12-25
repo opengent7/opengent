@@ -87,13 +87,6 @@ RETURNING id, tenant_id, spec, package_name, resolved_version, package_digest,
 DELETE FROM model_gateway_provider_plugins
 WHERE tenant_id = $1 AND id = $2;
 
--- name: CountProvidersUsingMagpiePlugin :one
-SELECT count(*)::bigint
-FROM model_gateway_providers
-WHERE tenant_id = sqlc.arg('tenant_id')
-  AND upstream_provider = 'magpie_plugin'
-  AND upstream_config->>'plugin_id' = sqlc.arg('plugin_id')::text;
-
 -- name: ListProvidersUsingMagpiePlugin :many
 SELECT *
 FROM model_gateway_providers

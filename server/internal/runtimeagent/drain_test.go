@@ -396,7 +396,7 @@ func TestDrainStateSurvivesRuntimeAgentRestart(t *testing.T) {
 		},
 	}
 	cl1, stop1 := startAgent()
-	if err := cl1.PutConfig(context.Background(), ConfigRequest{
+	if _, err := cl1.PutConfigWithResult(context.Background(), ConfigRequest{
 		RunOpID:          "op_run_1",
 		ModelGatewayOnly: true,
 		ModelProviders: []adapter.ModelProvider{{
@@ -543,7 +543,7 @@ func TestOldControlPlaneBootGeneratesVerifiableBootDrainRunID(t *testing.T) {
 		},
 	}
 
-	if err := cl.PutConfig(context.Background(), ConfigRequest{}); err != nil {
+	if _, err := cl.PutConfigWithResult(context.Background(), ConfigRequest{}); err != nil {
 		t.Fatalf("legacy PutConfig without RunOpID: %v", err)
 	}
 	st1, err := cl.Status(context.Background())
@@ -560,7 +560,7 @@ func TestOldControlPlaneBootGeneratesVerifiableBootDrainRunID(t *testing.T) {
 		t.Fatalf("UndrainFor with boot:* DrainRunID failed: err=%v draining=%v deletes=%d", err, t3Draining.Load(), t3Deletes.Load())
 	}
 
-	if err := cl.PutConfig(context.Background(), ConfigRequest{}); err != nil {
+	if _, err := cl.PutConfigWithResult(context.Background(), ConfigRequest{}); err != nil {
 		t.Fatalf("second legacy PutConfig: %v", err)
 	}
 	st2, err := cl.Status(context.Background())
@@ -589,6 +589,77 @@ func TestOldControlPlaneBootGeneratesVerifiableBootDrainRunID(t *testing.T) {
 type errRandReader struct{ err error }
 
 func (e errRandReader) Read([]byte) (int, error) { return 0, e.err }
+
+func TestPutConfigRotatesRunOpIDAndClientMapsStaleDrain(t *testing.T) {
+	var posts, deletes atomic.Int32
+	t3 := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		switch r.Method {
+		case http.MethodPost:
+			posts.Add(1)
+			_, _ = io.WriteString(w, `{"draining":true,"settled":true}`)
+		case http.MethodDelete:
+			deletes.Add(1)
+			_, _ = io.WriteString(w, `{"draining":false}`)
+		}
+	}))
+	defer t3.Close()
+	ca, _, _, err := pki.GenerateCA("test", clock.Real{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	a, err := New(Config{
+		ForwardAddr: "127.0.0.1:0",
+		ControlAddr: "127.0.0.1:0",
+		RuntimeAddr: strings.TrimPrefix(t3.URL, "http://"),
+		CA:          ca.Certificate(),
+		Init:        &drainInit{},
+		Logger:      quiet,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := a.Listen(); err != nil {
+		t.Fatal(err)
+	}
+	ctx, cancel := context.WithCancel(context.Background())
+	done := make(chan struct{})
+	go func() {
+		defer close(done)
+		_ = a.Serve(ctx)
+	}()
+	t.Cleanup(func() {
+		cancel()
+		<-done
+	})
+	_, ctlAddr := a.Addrs()
+	pc, err := ca.IssuePlatformClient("control-plane", time.Hour)
+	if err != nil {
+		t.Fatal(err)
+	}
+	client := &Client{
+		Cert: pc,
+		Dial: func(ctx context.Context) (net.Conn, error) {
+			var d net.Dialer
+			return d.DialContext(ctx, "tcp", ctlAddr)
+		},
+	}
+	if _, err := client.PutConfigWithResult(context.Background(), ConfigRequest{RunOpID: "op_boot_2"}); err != nil {
+		t.Fatalf("put config with run_op_id: %v", err)
+	}
+	if _, err := client.DrainFor(context.Background(), "cap:op_boot_1:old", "op_boot_1"); !errors.Is(err, ErrStaleRunOp) {
+		t.Fatalf("stale DrainFor err = %v, want ErrStaleRunOp", err)
+	}
+	if posts.Load() != 0 {
+		t.Fatalf("stale DrainFor must not contact T3: posts=%d", posts.Load())
+	}
+	res, err := client.DrainFor(context.Background(), "cap:op_boot_2:cur", "op_boot_2")
+	if err != nil || !res.Settled || posts.Load() != 1 {
+		t.Fatalf("matching DrainFor = (%+v, %v) posts=%d, want settled=true posts=1", res, err, posts.Load())
+	}
+	if err := client.UndrainFor(context.Background(), "cap:op_boot_2:cur", "op_boot_2"); err != nil || deletes.Load() != 1 {
+		t.Fatalf("matching UndrainFor: err=%v deletes=%d", err, deletes.Load())
+	}
+}
 
 func TestDrainReverifyFailurePreservesExistingHolder(t *testing.T) {
 	var failPost atomic.Bool
@@ -647,7 +718,7 @@ func TestDrainReverifyFailurePreservesExistingHolder(t *testing.T) {
 		},
 	}
 
-	if err := cl.PutConfig(context.Background(), ConfigRequest{RunOpID: "op_hold_1"}); err != nil {
+	if _, err := cl.PutConfigWithResult(context.Background(), ConfigRequest{RunOpID: "op_hold_1"}); err != nil {
 		t.Fatalf("PutConfig: %v", err)
 	}
 	if _, err := cl.DrainFor(context.Background(), "holder-a", "op_hold_1"); err != nil {

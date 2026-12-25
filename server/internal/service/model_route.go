@@ -1167,7 +1167,7 @@ func (s *CredentialService) RefreshChatGPTAccountToken(
 			return uerr
 		}
 		if s.audit != nil {
-			_ = s.audit.Record(rctx, q, audit.Entry{
+			if aerr := s.audit.Record(rctx, q, audit.Entry{
 				TenantID:     tenantID,
 				ActorType:    audit.ActorSystem,
 				ActorID:      "model-gateway",
@@ -1175,7 +1175,9 @@ func (s *CredentialService) RefreshChatGPTAccountToken(
 				ResourceType: "model_gateway_account",
 				ResourceID:   accountID,
 				Params:       map[string]any{"provider_id": providerID, "last4": l4, "reason": reason},
-			})
+			}); aerr != nil {
+				return aerr
+			}
 		}
 		if err := notifyModelGatewayConfigChangedTx(rctx, tx, tenantID); err != nil {
 			return err

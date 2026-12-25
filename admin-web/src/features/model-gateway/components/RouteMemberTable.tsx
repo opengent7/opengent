@@ -1,9 +1,7 @@
 import { useQuery } from "@tanstack/react-query";
-import type { ReactNode } from "react";
 import { useTranslation } from "react-i18next";
 
 import { Badge } from "~/components/ui/badge";
-import { Input } from "~/components/ui/input";
 import {
   Table,
   TableBody,
@@ -14,30 +12,20 @@ import {
 } from "~/components/ui/table";
 import {
   allGatewayProvidersQuery,
-  MAX_ROUTE_WEIGHT,
   type RouteMember,
   type RouteMemberInput,
   type RouteStrategy,
-  validWeight,
 } from "~/features/model-gateway/api";
 import { ProviderKindBadge } from "~/features/model-gateway/components/ProviderKindBadge";
 
 type RouteMemberTableProps = {
   tenant: string;
   members: readonly (RouteMember | RouteMemberInput)[];
-  actions?: (index: number) => ReactNode;
   strategy?: RouteStrategy;
-  onWeightChange?: (index: number, weight: number) => void;
 };
 
-export function RouteMemberTable({
-  tenant,
-  members,
-  actions,
-  strategy,
-  onWeightChange,
-}: RouteMemberTableProps) {
-  const { t } = useTranslation(["modelGateway", "common"]);
+export function RouteMemberTable({ tenant, members, strategy }: RouteMemberTableProps) {
+  const { t } = useTranslation("modelGateway");
   const providers = useQuery(allGatewayProvidersQuery(tenant));
   const providersById = new Map(providers.data?.map((p) => [p.id, p]));
   const weighted = strategy === "weighted";
@@ -46,18 +34,11 @@ export function RouteMemberTable({
       <Table>
         <TableHeader>
           <TableRow>
-            <TableHead className="w-16">{t("modelGateway:members.fields.priority")}</TableHead>
-            <TableHead>{t("modelGateway:members.fields.provider")}</TableHead>
-            <TableHead>{t("modelGateway:members.fields.backendModel")}</TableHead>
-            <TableHead>{t("modelGateway:members.fields.protocol")}</TableHead>
-            {weighted ? (
-              <TableHead className="w-28">{t("modelGateway:members.fields.weight")}</TableHead>
-            ) : null}
-            {actions ? (
-              <TableHead className="w-40 text-right">
-                <span className="sr-only">{t("common:table.actions")}</span>
-              </TableHead>
-            ) : null}
+            <TableHead className="w-16">{t("members.fields.priority")}</TableHead>
+            <TableHead>{t("members.fields.provider")}</TableHead>
+            <TableHead>{t("members.fields.backendModel")}</TableHead>
+            <TableHead>{t("members.fields.protocol")}</TableHead>
+            {weighted ? <TableHead className="w-28">{t("members.fields.weight")}</TableHead> : null}
           </TableRow>
         </TableHeader>
         <TableBody>
@@ -85,57 +66,25 @@ export function RouteMemberTable({
                 </TableCell>
                 <TableCell>
                   <div className="flex flex-wrap items-center gap-1.5">
-                    <Badge variant="secondary">{t(`modelGateway:protocols.${m.protocol}`)}</Badge>
+                    <Badge variant="secondary">{t(`protocols.${m.protocol}`)}</Badge>
                     {m.enabled === false ? (
                       <Badge variant="outline" className="text-xs text-muted-foreground">
-                        {t("modelGateway:routeEditor.memberDisabledTag")}
+                        {t("routeEditor.memberDisabledTag")}
                       </Badge>
                     ) : null}
                     {m.reasoning_effort ? (
                       <Badge variant="outline" className="text-xs">
-                        {t(`modelGateway:effort.${m.reasoning_effort}` as never)}
+                        {t(`effort.${m.reasoning_effort}` as never)}
                       </Badge>
                     ) : null}
                   </div>
                 </TableCell>
-                {weighted ? (
-                  <TableCell className="tabular-nums">
-                    {onWeightChange ? (
-                      <WeightInput
-                        label={t("modelGateway:members.weightLabel", { n: i + 1 })}
-                        value={m.weight ?? 1}
-                        onChange={(w) => onWeightChange(i, w)}
-                      />
-                    ) : (
-                      (m.weight ?? 1)
-                    )}
-                  </TableCell>
-                ) : null}
-                {actions ? <TableCell className="text-right">{actions(i)}</TableCell> : null}
+                {weighted ? <TableCell className="tabular-nums">{m.weight ?? 1}</TableCell> : null}
               </TableRow>
             );
           })}
         </TableBody>
       </Table>
     </div>
-  );
-}
-
-type WeightInputProps = { label: string; value: number; onChange: (weight: number) => void };
-
-function WeightInput({ label, value, onChange }: WeightInputProps) {
-  return (
-    <Input
-      type="number"
-      inputMode="numeric"
-      min={1}
-      max={MAX_ROUTE_WEIGHT}
-      step={1}
-      className="h-8 w-20 tabular-nums"
-      aria-label={label}
-      aria-invalid={!validWeight(value)}
-      value={Number.isNaN(value) ? "" : String(value)}
-      onChange={(e) => onChange(e.target.value === "" ? Number.NaN : Number(e.target.value))}
-    />
   );
 }

@@ -9,14 +9,11 @@ import (
 	"sync"
 	"testing"
 
-	"github.com/jackc/pgx/v5"
-
 	"github.com/opengent7/opengent/server/internal/provider"
 	"github.com/opengent7/opengent/server/internal/provider/sandbox"
 	"github.com/opengent7/opengent/server/internal/runtimeagent"
 	"github.com/opengent7/opengent/server/internal/service"
 	"github.com/opengent7/opengent/server/internal/store"
-	"github.com/opengent7/opengent/server/internal/store/sqlc"
 )
 
 type fakeSandboxPlatform struct {
@@ -108,6 +105,40 @@ func (f *fakeSandboxPlatform) Delete(_ context.Context, _ sandbox.Target, r prov
 	return nil
 }
 
+func newFakeSandboxPlatform(t *testing.T, lp *lifecyclePlatform, runtimeAddr string) *fakeSandboxPlatform {
+	t.Helper()
+	p := &fakeSandboxPlatform{
+		t:       t,
+		runtime: runtimeAddr,
+		enroll:  lp.enrollAddr,
+		hub:     lp.hubAddr,
+		dirs:    map[string]string{},
+		running: map[string]context.CancelFunc{},
+		calls:   map[string]int{},
+	}
+	t.Cleanup(func() {
+		p.mu.Lock()
+		defer p.mu.Unlock()
+		for _, cancel := range p.running {
+			cancel()
+		}
+	})
+	return p
+}
+
+func registerSandboxTarget(t *testing.T, lp *lifecyclePlatform, body map[string]any) string {
+	t.Helper()
+	c, w := lp.c, lp.w
+	h := tenantHeader(w.slugA)
+	r := c.do(http.MethodPost, "/targets", body, bearer(w.adminA), h)
+	expect(t, r, http.StatusCreated, "")
+	target := r.str("id")
+	expect(t, c.do(http.MethodPut, "/targets/"+target+"/sandbox-credential", map[string]any{"api_key": "good-key"}, bearer(w.adminA), h), http.StatusOK, "")
+	expect(t, c.do(http.MethodGet, "/instance-classes", nil, bearer(w.adminA), h), http.StatusOK, "")
+	execSQL(t, store.Scope{TenantID: w.tenantA}, `UPDATE instance_classes SET allowed_target_types = ARRAY['sandbox'] WHERE tenant_id = $1`, w.tenantA)
+	return target
+}
+
 func TestSandboxInstanceLifecycle(t *testing.T) {
 	lp := startLifecyclePlatform(t)
 	c, w := lp.c, lp.w
@@ -115,33 +146,10 @@ func TestSandboxInstanceLifecycle(t *testing.T) {
 	ctx := context.Background()
 	useDefaultRuntime(t, c, w.super, fakeDigestImage())
 	runtimeAddr, _ := startFakeRuntimeAgent(t, lp.nodePlatform)
-	platform := &fakeSandboxPlatform{t: t, runtime: runtimeAddr, enroll: lp.enrollAddr, hub: lp.hubAddr, dirs: map[string]string{}, running: map[string]context.CancelFunc{}, calls: map[string]int{}}
-	lp.built.Lifecycle.Sandboxes.ReplaceFixtureDriver("opensandbox", platform)
-	lp.built.Targets.SetSandboxDrivers(map[string]service.SandboxDriver{"opensandbox": platform})
-	t.Cleanup(func() {
-		platform.mu.Lock()
-		defer platform.mu.Unlock()
-		for _, cancel := range platform.running {
-			cancel()
-		}
-	})
+	platform := newFakeSandboxPlatform(t, lp, runtimeAddr)
+	target := setupFakeSandboxTarget(t, lp, platform, platform, 1)
 
-	r := c.do(http.MethodPost, "/targets", map[string]any{"name": "osb", "type": "sandbox", "sandbox": map[string]any{
-		"driver": "opensandbox", "hosting": "self-hosted", "endpoint": "http://opensandbox.test:8090", "max_concurrency": 1,
-	}}, bearer(w.adminA), h)
-	expect(t, r, http.StatusCreated, "")
-	target := r.str("id")
-	expect(t, c.do(http.MethodPut, "/targets/"+target+"/sandbox-credential", map[string]any{"api_key": "good-key"}, bearer(w.adminA), h), http.StatusOK, "")
-
-	expect(t, c.do(http.MethodGet, "/instance-classes", nil, bearer(w.adminA), h), http.StatusOK, "")
-	if err := db.WithScopeTx(ctx, store.Scope{TenantID: w.tenantA}, func(_ *sqlc.Queries, tx pgx.Tx) error {
-		_, err := tx.Exec(ctx, `UPDATE instance_classes SET allowed_target_types = ARRAY['sandbox'] WHERE tenant_id = $1`, w.tenantA)
-		return err
-	}); err != nil {
-		t.Fatal(err)
-	}
-
-	r = c.do(http.MethodPost, "/instances", map[string]any{"name": "sb", "project_id": w.p1}, bearer(w.memberA), h)
+	r := c.do(http.MethodPost, "/instances", map[string]any{"name": "sb", "project_id": w.p1}, bearer(w.memberA), h)
 	expect(t, r, http.StatusAccepted, "")
 	id := instOf(r)["id"].(string)
 	running := lp.waitState(t, id, "running")

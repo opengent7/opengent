@@ -111,6 +111,8 @@ func (h *Hub) checkInstanceSession(ctx context.Context, s *session, keepAlive bo
 	if err != nil || (!s.certExpiresAt.IsZero() && !time.Now().Before(s.certExpiresAt)) {
 		if ctx.Err() == nil {
 			s.cancel()
+		} else if err != nil {
+			return ctx.Err()
 		}
 		return errInstanceSessionStale
 	}

@@ -2,10 +2,6 @@
 -- scope: platform runtime_cli_overrides is a platform-wide CLI override catalog
 SELECT * FROM runtime_cli_overrides ORDER BY driver ASC, created_at DESC, id DESC;
 
--- name: ListPublishedRuntimeCLIOverrides :many
--- scope: platform runtime_cli_overrides is a platform-wide CLI override catalog
-SELECT * FROM runtime_cli_overrides WHERE status = 'published' ORDER BY driver ASC, created_at DESC, id DESC;
-
 -- name: GetRuntimeCLIOverride :one
 -- scope: platform runtime_cli_overrides is a platform-wide CLI override catalog
 SELECT * FROM runtime_cli_overrides WHERE id = $1 FOR UPDATE;

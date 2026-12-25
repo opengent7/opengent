@@ -353,3 +353,48 @@ func TestCountEstablished(t *testing.T) {
 		t.Fatalf("count: %d %v", n, err)
 	}
 }
+
+func TestCodeServerStatusDoesNotBlockDuringStart(t *testing.T) {
+	f := newIDEFixture(t)
+	entered := make(chan struct{})
+	release := make(chan struct{})
+	var once sync.Once
+	f.ide.Ready = func(context.Context, string) bool {
+		once.Do(func() {
+			close(entered)
+			<-release
+		})
+		return false
+	}
+
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	done := make(chan error, 1)
+	go func() {
+		_, err := f.ide.Start(ctx, nil, IDEOptions{})
+		done <- err
+	}()
+	<-entered
+
+	statusDone := make(chan IDEStatus, 1)
+	go func() {
+		statusDone <- f.ide.Status()
+	}()
+	select {
+	case st := <-statusDone:
+		if st.Running || st.Port != IDEPort {
+			t.Fatalf("unexpected status during blocked Start: %+v", st)
+		}
+	case <-time.After(500 * time.Millisecond):
+		t.Fatal("CodeServer.Status blocked on Start mutex")
+	}
+
+	cancel()
+	close(release)
+	<-done
+
+	nilProc := &CodeServer{active: true, Port: IDEPort}
+	if st := nilProc.Status(); !st.Running || st.Port != IDEPort {
+		t.Fatalf("nil Proc fallback status = %+v, want running on %d", st, IDEPort)
+	}
+}

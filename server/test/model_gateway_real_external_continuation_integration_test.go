@@ -397,31 +397,8 @@ func TestModelGatewayRealExternalContinuation(t *testing.T) {
 		}
 	}
 
-	var dump strings.Builder
-	var tables []string
-	if err := db.WithScopeTx(ctx, store.Scope{Platform: true}, func(_ *sqlc.Queries, tx pgx.Tx) error {
-		rows, err := tx.Query(ctx, `SELECT table_name FROM information_schema.tables WHERE table_schema = 'public' AND table_type = 'BASE TABLE'`)
-		if err != nil {
-			return err
-		}
-		tables, err = pgx.CollectRows(rows, pgx.RowTo[string])
-		return err
-	}); err != nil {
-		t.Fatal(err)
-	}
-	read := 0
-	for _, tbl := range tables {
-		_ = db.WithScopeTx(ctx, store.Scope{Platform: true}, func(_ *sqlc.Queries, tx pgx.Tx) error {
-			var s string
-			if err := tx.QueryRow(ctx, `SELECT coalesce(string_agg(t::text, E'\n'), '') FROM `+pgx.Identifier{tbl}.Sanitize()+` t`).Scan(&s); err != nil {
-				return err
-			}
-			read++
-			dump.WriteString(s)
-			return nil
-		})
-	}
-	all := logs.String() + dump.String()
+	dump, read, tableCount := dumpPublicTables(ctx, t)
+	all := logs.String() + dump
 	leaks := 0
 	for _, m := range append(realupstreamtest.Markers, realExtContWord1, realExtContWord2, "og-ph-placeholder", "Remember this codeword", "What codeword") {
 		if strings.Contains(all, m) {
@@ -440,5 +417,5 @@ func TestModelGatewayRealExternalContinuation(t *testing.T) {
 		t.Error("a key reached the gateway logs or the database")
 	}
 	t.Logf("RESULT %s no-plaintext: checked %d gateway log bytes and %d of %d tables (%d bytes) for content markers, %d response ids, the placeholder and the keys",
-		verdict(leaks == 0), len(logs.String()), read, len(tables), dump.Len(), len(respIDs))
+		verdict(leaks == 0), len(logs.String()), read, tableCount, len(dump), len(respIDs))
 }

@@ -164,25 +164,10 @@ func (s *CapabilityService) createSkillWithPackage(
 		return SkillView{}, SkillVersionView{}, err
 	}
 	files = files.StripWrapper("SKILL.md")
-	if !files.Has("SKILL.md") {
-		return SkillView{}, SkillVersionView{}, invalidArgument("package", errors.New("SKILL.md must be at the root of the package"))
-	}
-	if src.NameOverride != "" {
-		rewritten, rerr := capability.RewriteSkillFrontmatterName(files["SKILL.md"].Data, src.NameOverride)
-		if rerr != nil {
-			return SkillView{}, SkillVersionView{}, packageErr(rerr)
-		}
-		f := files["SKILL.md"]
-		f.Data = rewritten
-		files["SKILL.md"] = f
-	}
-	scanRep := skillscan.Scan(files)
-	scanJSON, _ := json.Marshal(scanRep)
-	content, sum, err := files.Zip()
+	scanRep, scanJSON, content, sum, srcJSON, err := prepareSkillPackage(files, src)
 	if err != nil {
-		return SkillView{}, SkillVersionView{}, packageErr(err)
+		return SkillView{}, SkillVersionView{}, err
 	}
-	srcJSON, _ := json.Marshal(src)
 	if auditAction == "" {
 		auditAction = "createSkill"
 	}
@@ -385,6 +370,29 @@ func normalizeGitURLForCompare(raw string) (string, bool) {
 	return scheme + "://" + host + p, true
 }
 
+func prepareSkillPackage(files capability.Files, src packageSource) (skillscan.Report, []byte, []byte, string, []byte, error) {
+	if !files.Has("SKILL.md") {
+		return skillscan.Report{}, nil, nil, "", nil, invalidArgument("package", errors.New("SKILL.md must be at the root of the package"))
+	}
+	if src.NameOverride != "" {
+		rewritten, rerr := capability.RewriteSkillFrontmatterName(files["SKILL.md"].Data, src.NameOverride)
+		if rerr != nil {
+			return skillscan.Report{}, nil, nil, "", nil, packageErr(rerr)
+		}
+		f := files["SKILL.md"]
+		f.Data = rewritten
+		files["SKILL.md"] = f
+	}
+	scanRep := skillscan.Scan(files)
+	scanJSON, _ := json.Marshal(scanRep)
+	content, sum, err := files.Zip()
+	if err != nil {
+		return skillscan.Report{}, nil, nil, "", nil, packageErr(err)
+	}
+	srcJSON, _ := json.Marshal(src)
+	return scanRep, scanJSON, content, sum, srcJSON, nil
+}
+
 func (s *CapabilityService) CreateSkillVersion(ctx context.Context, id string, in PackageInput) (SkillVersionView, error) {
 	var (
 		tenantID        string
@@ -440,25 +448,10 @@ func (s *CapabilityService) CreateSkillVersion(ctx context.Context, id string, i
 	if src.Type == "upload" && src.NameOverride == "" && carriedOverride != "" {
 		src.NameOverride = carriedOverride
 	}
-	if !files.Has("SKILL.md") {
-		return SkillVersionView{}, invalidArgument("package", errors.New("SKILL.md must be at the root of the package"))
-	}
-	if src.NameOverride != "" {
-		rewritten, rerr := capability.RewriteSkillFrontmatterName(files["SKILL.md"].Data, src.NameOverride)
-		if rerr != nil {
-			return SkillVersionView{}, packageErr(rerr)
-		}
-		f := files["SKILL.md"]
-		f.Data = rewritten
-		files["SKILL.md"] = f
-	}
-	scanRep := skillscan.Scan(files)
-	scanJSON, _ := json.Marshal(scanRep)
-	content, sum, err := files.Zip()
+	scanRep, scanJSON, content, sum, srcJSON, err := prepareSkillPackage(files, src)
 	if err != nil {
-		return SkillVersionView{}, packageErr(err)
+		return SkillVersionView{}, err
 	}
-	srcJSON, _ := json.Marshal(src)
 	var out sqlc.CreateSkillVersionRow
 	err = s.withChange(ctx, "", func(q *sqlc.Queries, a capAccess) error {
 		if _, err := loadSkill(ctx, q, a, id, true); err != nil {

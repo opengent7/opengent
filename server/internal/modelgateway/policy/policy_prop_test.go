@@ -16,10 +16,6 @@ import (
 	"github.com/opengent7/opengent/server/internal/pkg/proptest"
 )
 
-func propBoolPtr(b bool) *bool    { return &b }
-func propIntPtr(v int) *int       { return &v }
-func propInt64Ptr(v int64) *int64 { return &v }
-
 func genPolicyInput(g *proptest.Gen) Input {
 	callerKinds := []string{domain.LLMCallerInstance, domain.LLMCallerVirtualKey}
 	projects := []string{"prj_alpha", "prj_beta", "prj_gamma"}
@@ -42,6 +38,8 @@ func genPolicyInput(g *proptest.Gen) Input {
 		HasTools:         g.Bool(),
 		HasImages:        g.Bool(),
 		MessageChars:     g.Int(0, 20_000),
+		AllowRegex:       g.Bool(),
+		PromptText:       proptest.OneOf(g, "", "hello world", "contains secret-token here"),
 	}
 }
 
@@ -75,10 +73,10 @@ func genRandomPolicy(g *proptest.Gen, idx int, forceMode string) domain.ModelGat
 		cond.Protocols = proptest.Shuffle(g, protocols)[:n]
 	}
 	if g.Int(0, 4) == 0 {
-		cond.Stream = propBoolPtr(g.Bool())
+		cond.Stream = boolPtr(g.Bool())
 	}
 	if g.Int(0, 4) == 0 {
-		cond.RequestBytesGT = propInt64Ptr(int64(g.Int(0, 80_000)))
+		cond.RequestBytesGT = int64Ptr(int64(g.Int(0, 80_000)))
 	}
 	if g.Int(0, 4) == 0 {
 		start := g.Int(0, 23)
@@ -86,19 +84,22 @@ func genRandomPolicy(g *proptest.Gen, idx int, forceMode string) domain.ModelGat
 		cond.TimeWindowUTC = &domain.PolicyTimeWindowUTC{StartHour: start, EndHour: end}
 	}
 	if g.Int(0, 3) == 0 {
-		cond.HasTools = propBoolPtr(g.Bool())
+		cond.HasTools = boolPtr(g.Bool())
 	}
 	if g.Int(0, 3) == 0 {
-		cond.HasImages = propBoolPtr(g.Bool())
+		cond.HasImages = boolPtr(g.Bool())
 	}
 	if g.Int(0, 4) == 0 {
 		minC := g.Int(0, 10_000)
-		cond.MinMessageChars = propIntPtr(minC)
+		cond.MinMessageChars = intPtr(minC)
 		if g.Bool() {
-			cond.MaxMessageChars = propIntPtr(minC + g.Int(0, 10_000))
+			cond.MaxMessageChars = intPtr(minC + g.Int(0, 10_000))
 		}
 	} else if g.Int(0, 4) == 0 {
-		cond.MaxMessageChars = propIntPtr(g.Int(100, 15_000))
+		cond.MaxMessageChars = intPtr(g.Int(100, 15_000))
+	}
+	if g.Int(0, 4) == 0 {
+		cond.PromptRegexes = []string{proptest.OneOf(g, "secret-token", "never-match-xyz")}
 	}
 
 	var acts domain.ModelGatewayPolicyActions
@@ -106,7 +107,7 @@ func genRandomPolicy(g *proptest.Gen, idx int, forceMode string) domain.ModelGat
 		acts.Deny = true
 	} else {
 		if g.Bool() {
-			acts.CapMaxTokens = propIntPtr(g.Int(64, 16384))
+			acts.CapMaxTokens = intPtr(g.Int(64, 16384))
 		}
 		acts.SetReasoningEffort = proptest.OneOf(g, efforts...)
 		acts.PreferProviderIDs = proptest.OneOf(g, provLists...)
@@ -134,34 +135,6 @@ func genRandomPolicy(g *proptest.Gen, idx int, forceMode string) domain.ModelGat
 		Conditions: cond,
 		Actions:    acts,
 	}
-}
-
-func oracleStaticScopeMatch(c domain.ModelGatewayPolicyConditions, in Input) bool {
-	if len(c.CallerKinds) > 0 && !slices.Contains(c.CallerKinds, in.CallerKind) {
-		return false
-	}
-	if len(c.ProjectIDs) > 0 && !slices.Contains(c.ProjectIDs, in.ProjectID) {
-		return false
-	}
-	if len(c.RouteGroupIDs) > 0 && !slices.Contains(c.RouteGroupIDs, in.RouteGroupID) {
-		return false
-	}
-	if len(c.ModelSlugs) > 0 {
-		matched := false
-		for _, pat := range c.ModelSlugs {
-			if domain.MatchPolicyModelPattern(pat, in.ModelSlug) {
-				matched = true
-				break
-			}
-		}
-		if !matched {
-			return false
-		}
-	}
-	if len(c.Protocols) > 0 && !slices.Contains(c.Protocols, in.Protocol) {
-		return false
-	}
-	return true
 }
 
 func TestPropPolicyEvaluateAlgebra(t *testing.T) {
@@ -251,32 +224,81 @@ func TestPropPolicyEvaluateAlgebra(t *testing.T) {
 			}
 		}
 
-		wantEnfContent := false
-		wantAnyContent := false
+		gotAnyStruct := AnyNeedsStructuredContentFor(policies, in.CallerKind, in.ProjectID, in.RouteGroupID, in.ModelSlug, in.Protocol)
+		gotEnfStruct := AnyEnforcedNeedsStructuredContentFor(policies, in.CallerKind, in.ProjectID, in.RouteGroupID, in.ModelSlug, in.Protocol)
+		gotAnyRegex := AnyNeedsRegexFor(policies, in.CallerKind, in.ProjectID, in.RouteGroupID, in.ModelSlug, in.Protocol)
+		gotEnfRegex := AnyEnforcedNeedsRegexFor(policies, in.CallerKind, in.ProjectID, in.RouteGroupID, in.ModelSlug, in.Protocol)
+
+		if gotEnfStruct && !gotAnyStruct {
+			t.Fatal("AnyEnforcedNeedsStructuredContentFor=true implies AnyNeedsStructuredContentFor=true")
+		}
+		if gotEnfRegex && !gotAnyRegex {
+			t.Fatal("AnyEnforcedNeedsRegexFor=true implies AnyNeedsRegexFor=true")
+		}
+
+		if !gotAnyStruct {
+			inAlt := in
+			inAlt.ContentAvailable = !in.ContentAvailable
+			inAlt.HasTools = !in.HasTools
+			inAlt.HasImages = !in.HasImages
+			inAlt.MessageChars += 1234
+			resAlt := Evaluate(policies, inAlt)
+			if !reflect.DeepEqual(resAlt.Matched, res.Matched) {
+				t.Fatalf("AnyNeedsStructuredContentFor=false yet structured fields changed Matched:\n  base: %+v\n  alt:  %+v", res.Matched, resAlt.Matched)
+			}
+			assertSameEnforcement(t, "AnyNeedsStructuredContentFor=false structured toggle", res, resAlt)
+		} else if !gotEnfStruct {
+			inAlt := in
+			inAlt.ContentAvailable = !in.ContentAvailable
+			inAlt.HasTools = !in.HasTools
+			inAlt.HasImages = !in.HasImages
+			inAlt.MessageChars += 1234
+			assertSameEnforcement(t, "AnyEnforcedNeedsStructuredContentFor=false structured toggle", res, Evaluate(policies, inAlt))
+		}
+
+		if !gotAnyRegex {
+			inAlt := in
+			inAlt.AllowRegex = !in.AllowRegex
+			inAlt.PromptText = "contains secret-token here"
+			resAlt := Evaluate(policies, inAlt)
+			if !reflect.DeepEqual(resAlt.Matched, res.Matched) {
+				t.Fatalf("AnyNeedsRegexFor=false yet regex fields changed Matched:\n  base: %+v\n  alt:  %+v", res.Matched, resAlt.Matched)
+			}
+			assertSameEnforcement(t, "AnyNeedsRegexFor=false regex toggle", res, resAlt)
+		} else if !gotEnfRegex {
+			inAlt := in
+			inAlt.AllowRegex = !in.AllowRegex
+			inAlt.PromptText = "contains secret-token here"
+			assertSameEnforcement(t, "AnyEnforcedNeedsRegexFor=false regex toggle", res, Evaluate(policies, inAlt))
+		}
+
+		inAll := in
+		inAll.ContentAvailable = true
+		inAll.AllowRegex = true
+		matchedSet := make(map[string]struct{}, len(res.Matched))
+		for _, mp := range Evaluate(policies, inAll).Matched {
+			matchedSet[mp.PolicyID] = struct{}{}
+		}
 		for _, p := range policies {
-			if !p.Enabled || !p.Conditions.RequiresContentInspection() {
+			if _, ok := matchedSet[p.ID]; !ok {
 				continue
 			}
-			if oracleStaticScopeMatch(p.Conditions, in) {
-				wantAnyContent = true
-				if p.Mode == domain.PolicyModeEnforce {
-					wantEnfContent = true
+			if p.Conditions.RequiresStructuredContentInspection() {
+				if !gotAnyStruct {
+					t.Fatalf("matched structured policy %q yet AnyNeedsStructuredContentFor=false", p.ID)
+				}
+				if p.Mode == domain.PolicyModeEnforce && !gotEnfStruct {
+					t.Fatalf("matched enforced structured policy %q yet AnyEnforcedNeedsStructuredContentFor=false", p.ID)
 				}
 			}
-		}
-		gotEnfContent := AnyEnforcedNeedsContentFor(policies, in.CallerKind, in.ProjectID, in.RouteGroupID, in.ModelSlug, in.Protocol)
-		if gotEnfContent != wantEnfContent {
-			t.Fatalf("AnyEnforcedNeedsContentFor=%v want %v", gotEnfContent, wantEnfContent)
-		}
-		gotAnyContent := AnyNeedsContentFor(policies, in.CallerKind, in.ProjectID, in.RouteGroupID, in.ModelSlug, in.Protocol)
-		if gotAnyContent != wantAnyContent {
-			t.Fatalf("AnyNeedsContentFor=%v want %v", gotAnyContent, wantAnyContent)
-		}
-		if gotEnfContent && !AnyEnforcedNeedsContent(policies) {
-			t.Fatal("AnyEnforcedNeedsContentFor=true implies AnyEnforcedNeedsContent=true")
-		}
-		if gotAnyContent && !AnyNeedsContent(policies) {
-			t.Fatal("AnyNeedsContentFor=true implies AnyNeedsContent=true")
+			if p.Conditions.RequiresPromptRegexInspection() {
+				if !gotAnyRegex {
+					t.Fatalf("matched regex policy %q yet AnyNeedsRegexFor=false", p.ID)
+				}
+				if p.Mode == domain.PolicyModeEnforce && !gotEnfRegex {
+					t.Fatalf("matched enforced regex policy %q yet AnyEnforcedNeedsRegexFor=false", p.ID)
+				}
+			}
 		}
 	})
 }
@@ -297,7 +319,6 @@ func assertSameEnforcement(t *testing.T, label string, a, b Result) {
 
 type tokenCase struct {
 	raw           string
-	isSingleBad   bool
 	withinCap     bool
 	effectiveHint int
 }
@@ -346,7 +367,7 @@ func genAdversarialTokenValue(g *proptest.Gen, capTokens int) tokenCase {
 	case 11:
 		return tokenCase{raw: strconv.Itoa(capTokens+100) + "." + strings.Repeat("0", g.Int(200, 2000))}
 	default:
-		return tokenCase{raw: `"not_a_number"`, isSingleBad: true}
+		return tokenCase{raw: `"not_a_number"`}
 	}
 }
 
@@ -355,17 +376,21 @@ func foldTokenKey(g *proptest.Gen, key string) string {
 	case 0:
 		return `"` + strings.ToUpper(key) + `"`
 	case 1:
-		idx := strings.IndexByte(key, 'k')
-		if g.Bool() {
-			return `"` + key[:idx] + `\u212a` + key[idx+1:] + `"`
+		if idx := strings.IndexByte(key, 'k'); idx >= 0 {
+			if g.Bool() {
+				return `"` + key[:idx] + `\u212a` + key[idx+1:] + `"`
+			}
+			return `"` + key[:idx] + "\u212a" + key[idx+1:] + `"`
 		}
-		return `"` + key[:idx] + "\u212a" + key[idx+1:] + `"`
+		return `"` + strings.ToUpper(key) + `"`
 	default:
-		idx := strings.LastIndexByte(key, 's')
-		if g.Bool() {
-			return `"` + key[:idx] + `\u017f` + key[idx+1:] + `"`
+		if idx := strings.LastIndexByte(key, 's'); idx >= 0 {
+			if g.Bool() {
+				return `"` + key[:idx] + `\u017f` + key[idx+1:] + `"`
+			}
+			return `"` + key[:idx] + "\u017f" + key[idx+1:] + `"`
 		}
-		return `"` + key[:idx] + "\u017f" + key[idx+1:] + `"`
+		return `"` + strings.ToUpper(key) + `"`
 	}
 }
 
@@ -382,11 +407,14 @@ func TestPropCapMaxTokensSaturationAndThinkingBudget(t *testing.T) {
 		switch proto {
 		case wire.Responses:
 			fields = append(fields, `"input":`+string(wire.AppendJSONString(nil, htmlPayload)))
+		case wire.Gemini:
+			fields = append(fields, `"contents":[{"role":"user","parts":[{"text":`+string(wire.AppendJSONString(nil, htmlPayload))+`}]}]`)
 		default:
 			fields = append(fields, `"messages":[{"role":"user","content":`+string(wire.AppendJSONString(nil, htmlPayload))+`}]`)
 		}
 
 		var origExactWithin int
+		var anthropicThinkingRewritten bool
 
 		switch proto {
 		case wire.Responses:
@@ -464,7 +492,21 @@ func TestPropCapMaxTokensSaturationAndThinkingBudget(t *testing.T) {
 					if g.Int(0, 3) == 0 {
 						bKey = foldTokenKey(g, "budget_tokens")
 					}
+					if capTokens > anthropicMinThinkingBudget && classifyTokenField([]byte(budgetRaw), capTokens-1) == fieldExceedsCap {
+						anthropicThinkingRewritten = true
+					}
 					fields = append(fields, tKey+`:{"type":"enabled",`+bKey+`:`+budgetRaw+`}`)
+					if g.Int(0, 3) == 0 {
+						dupKey := `"THINKING"`
+						if tKey == `"THINKING"` {
+							dupKey = `"thinking"`
+						}
+						dupBudget := strconv.Itoa(anthropicMinThinkingBudget)
+						if origExactWithin > anthropicMinThinkingBudget {
+							dupBudget = strconv.Itoa(g.Int(anthropicMinThinkingBudget, origExactWithin-1))
+						}
+						fields = append(fields, dupKey+`:{"type":"enabled","budget_tokens":`+dupBudget+`}`)
+					}
 				}
 			}
 
@@ -494,6 +536,55 @@ func TestPropCapMaxTokensSaturationAndThinkingBudget(t *testing.T) {
 				tc1 := genAdversarialTokenValue(g, capTokens)
 				tc2 := genAdversarialTokenValue(g, capTokens)
 				fields = append(fields, `"max_tokens":`+tc1.raw, `"max_tokens":`+tc2.raw)
+			}
+
+		case wire.Gemini:
+			genGCObj := func() string {
+				if g.Int(0, 4) == 0 {
+					return proptest.OneOf(g, "null", `"bad"`, "[]", "123")
+				}
+				var gcFields []string
+				if g.Bool() {
+					gcFields = append(gcFields, `"temperature":0.5`)
+				}
+				switch g.Int(0, 3) {
+				case 0:
+				case 1:
+					tc := genAdversarialTokenValue(g, capTokens)
+					k := proptest.OneOf(g, `"maxOutputTokens"`, `"max_output_tokens"`, foldTokenKey(g, "maxOutputTokens"))
+					gcFields = append(gcFields, k+`:`+tc.raw)
+				case 2:
+					tc1 := genAdversarialTokenValue(g, capTokens)
+					tc2 := genAdversarialTokenValue(g, capTokens)
+					gcFields = append(gcFields,
+						`"maxOutputTokens":`+tc1.raw,
+						`"max_output_tokens":`+tc2.raw,
+					)
+				case 3:
+					tc1 := genAdversarialTokenValue(g, capTokens)
+					tc2 := genAdversarialTokenValue(g, capTokens)
+					gcFields = append(gcFields,
+						`"maxOutputTokens":`+tc1.raw,
+						foldTokenKey(g, "max_output_tokens")+`:`+tc2.raw,
+					)
+				}
+				return "{" + strings.Join(proptest.Shuffle(g, gcFields), ",") + "}"
+			}
+			switch g.Int(0, 3) {
+			case 0:
+			case 1:
+				k := proptest.OneOf(g, `"generationConfig"`, `"generation_config"`, foldTokenKey(g, "generationConfig"))
+				fields = append(fields, k+`:`+genGCObj())
+			case 2:
+				fields = append(fields,
+					`"generationConfig":`+genGCObj(),
+					`"generation_config":`+genGCObj(),
+				)
+			case 3:
+				fields = append(fields,
+					`"generationConfig":`+genGCObj(),
+					foldTokenKey(g, "generation_config")+`:`+genGCObj(),
+				)
 			}
 		}
 
@@ -608,8 +699,45 @@ func TestPropCapMaxTokensSaturationAndThinkingBudget(t *testing.T) {
 					}
 				}
 			}
-			if thinkingCount > 1 {
-				t.Fatalf("duplicate thinking objects remained in output: %s", out)
+			if changed && anthropicThinkingRewritten && thinkingCount > 1 {
+				t.Fatalf("duplicate thinking objects remained in output after rewrite: %s", out)
+			}
+
+		case wire.Gemini:
+			gcCount := 0
+			var gcRaw []byte
+			for _, f := range outObj.Fields {
+				if f.KeyEqualFold(out, "generationconfig") || f.KeyEqualFold(out, "generation_config") {
+					gcCount++
+					if !f.KeyEquals(out, "generationConfig") {
+						t.Fatalf("Gemini non-canonical generationConfig key leaked into output: %s", out)
+					}
+					gcRaw = f.ValRaw(out)
+				}
+			}
+			if gcCount != 1 {
+				t.Fatalf("Gemini expected exactly 1 generationConfig key, got %d: %s", gcCount, out)
+			}
+			gcObj, ok := wire.ParseTopLevelObject(gcRaw)
+			if !ok {
+				t.Fatalf("Gemini generationConfig is not a valid object: %s", out)
+			}
+			tokCount := 0
+			var tokRaw []byte
+			for _, tf := range gcObj.Fields {
+				if tf.KeyEqualFold(gcObj.Src, "maxoutputtokens") || tf.KeyEqualFold(gcObj.Src, "max_output_tokens") {
+					tokCount++
+					if !tf.KeyEquals(gcObj.Src, "maxOutputTokens") {
+						t.Fatalf("Gemini non-canonical maxOutputTokens key leaked into output: %s", out)
+					}
+					tokRaw = tf.ValRaw(gcObj.Src)
+				}
+			}
+			if tokCount != 1 {
+				t.Fatalf("Gemini expected exactly 1 maxOutputTokens key, got %d: %s", tokCount, out)
+			}
+			if st := classifyTokenField(tokRaw, capTokens); st != fieldWithinCap {
+				t.Fatalf("Gemini maxOutputTokens=%s not within cap %d (state=%v)\nout=%s", tokRaw, capTokens, st, out)
 			}
 		}
 	})

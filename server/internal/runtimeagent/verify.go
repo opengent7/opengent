@@ -30,7 +30,7 @@ func (a *Agent) runVerify(w http.ResponseWriter, r *http.Request) {
 		if a.cfg.RuntimeAddr != "" {
 			extraEnv["OPENGENT_T3_ADDR"] = a.cfg.RuntimeAddr
 		}
-		if base := a.modelBaseURL(); base != "" {
+		if base := a.ModelBaseURL(); base != "" {
 			if id := a.identity.Load(); id != nil {
 				if ph, perr := id.Placeholder(); perr == nil && ph != "" {
 					extraEnv["OPENGENT_MODEL_GATEWAY_URL"] = base

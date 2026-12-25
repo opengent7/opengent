@@ -234,145 +234,131 @@ func (r *activityReader) noteLocalWorkEnded(at time.Time) {
 	}
 }
 
-func (r *activityReader) t3Activity(ctx context.Context) (Activity, error) {
+func (r *activityReader) fetchReaderEndpoint(ctx context.Context, path string, maxBytes int64, label string, headers map[string]string) (int, string, []byte, error, error) {
 	for attempt := 0; attempt < 2; attempt++ {
 		token, err := r.readerToken(ctx, attempt > 0)
 		if err != nil {
-			return Activity{}, err
+			return 0, "", nil, nil, err
 		}
-		req, err := http.NewRequestWithContext(ctx, http.MethodGet, "http://"+r.runtimeAddr+runtimeActivityPath, nil)
+		req, err := http.NewRequestWithContext(ctx, http.MethodGet, "http://"+r.runtimeAddr+path, nil)
 		if err != nil {
-			return Activity{}, err
+			return 0, "", nil, nil, err
 		}
 		req.Header.Set("Authorization", "Bearer "+token)
+		for k, v := range headers {
+			req.Header.Set(k, v)
+		}
 		resp, err := r.client.Do(req)
 		if err != nil {
-			return Activity{}, fmt.Errorf("read runtime activity: %w", err)
+			return 0, "", nil, nil, fmt.Errorf("%s: %w", label, err)
 		}
-		body, readErr := io.ReadAll(io.LimitReader(resp.Body, 4<<20))
+		body, readErr := io.ReadAll(io.LimitReader(resp.Body, maxBytes))
 		_ = resp.Body.Close()
 		if resp.StatusCode == http.StatusUnauthorized && attempt == 0 {
 			continue
 		}
-		ct := strings.ToLower(strings.TrimSpace(resp.Header.Get("Content-Type")))
-		isJSON := strings.HasPrefix(ct, "application/json")
-		if resp.StatusCode == http.StatusNotFound ||
-			resp.StatusCode == http.StatusMethodNotAllowed ||
-			resp.StatusCode == http.StatusNotImplemented ||
-			(resp.StatusCode == http.StatusOK && strings.HasPrefix(ct, "text/html")) ||
-			(resp.StatusCode == http.StatusServiceUnavailable && !isJSON) {
-			return Activity{}, errActivityEndpointUnsupported
-		}
-		if readErr != nil || resp.StatusCode != http.StatusOK {
-			return Activity{}, fmt.Errorf("read runtime activity: HTTP %d", resp.StatusCode)
-		}
-		var payload t3ActivityPayload
-		if err := json.Unmarshal(body, &payload); err != nil {
-			if !isJSON {
-				return Activity{}, errActivityEndpointUnsupported
-			}
-			return Activity{}, fmt.Errorf("decode runtime activity: %w", err)
-		}
-		if payload.Version < 1 {
-			return Activity{}, errActivityEndpointUnsupported
-		}
-		return payload.toActivity(), nil
+		return resp.StatusCode, resp.Header.Get("Content-Type"), body, readErr, nil
 	}
-	return Activity{}, errors.New("read runtime activity: unauthorized")
+	return 0, "", nil, nil, fmt.Errorf("%s: unauthorized", label)
+}
+
+func isActiveRunStatus(status string, pendingApproval bool) bool {
+	switch status {
+	case "preparing", "starting", "running":
+		return true
+	case "waiting":
+		return !pendingApproval
+	default:
+		return false
+	}
+}
+
+func (r *activityReader) t3Activity(ctx context.Context) (Activity, error) {
+	status, rawCT, body, readErr, err := r.fetchReaderEndpoint(ctx, runtimeActivityPath, 4<<20, "read runtime activity", nil)
+	if err != nil {
+		return Activity{}, err
+	}
+	ct := strings.ToLower(strings.TrimSpace(rawCT))
+	isJSON := strings.HasPrefix(ct, "application/json")
+	if status == http.StatusNotFound ||
+		status == http.StatusMethodNotAllowed ||
+		status == http.StatusNotImplemented ||
+		(status == http.StatusOK && strings.HasPrefix(ct, "text/html")) ||
+		(status == http.StatusServiceUnavailable && !isJSON) {
+		return Activity{}, errActivityEndpointUnsupported
+	}
+	if readErr != nil || status != http.StatusOK {
+		return Activity{}, fmt.Errorf("read runtime activity: HTTP %d", status)
+	}
+	var payload t3ActivityPayload
+	if err := json.Unmarshal(body, &payload); err != nil {
+		if !isJSON {
+			return Activity{}, errActivityEndpointUnsupported
+		}
+		return Activity{}, fmt.Errorf("decode runtime activity: %w", err)
+	}
+	if payload.Version < 1 {
+		return Activity{}, errActivityEndpointUnsupported
+	}
+	return payload.toActivity(), nil
 }
 
 func (r *activityReader) orchestrationShell(ctx context.Context) (Activity, error) {
-	for attempt := 0; attempt < 2; attempt++ {
-		token, err := r.readerToken(ctx, attempt > 0)
-		if err != nil {
-			return Activity{}, err
-		}
-		req, err := http.NewRequestWithContext(ctx, http.MethodGet, "http://"+r.runtimeAddr+"/api/orchestration/shell", nil)
-		if err != nil {
-			return Activity{}, err
-		}
-		req.Header.Set("Authorization", "Bearer "+token)
-		req.Header.Set(orchestrationProtocolHeader, orchestrationProtocolVersion)
-		resp, err := r.client.Do(req)
-		if err != nil {
-			return Activity{}, fmt.Errorf("read orchestration state: %w", err)
-		}
-		body, err := io.ReadAll(io.LimitReader(resp.Body, 32<<20))
-		_ = resp.Body.Close()
-		if resp.StatusCode == http.StatusUnauthorized && attempt == 0 {
-			continue
-		}
-		if err != nil || resp.StatusCode != http.StatusOK {
-			return Activity{}, fmt.Errorf("read orchestration state: HTTP %d", resp.StatusCode)
-		}
-		var snap shellSnapshot
-		if err := json.Unmarshal(body, &snap); err != nil {
-			return Activity{}, fmt.Errorf("decode orchestration state: %w", err)
-		}
-		var out Activity
-		for _, t := range snap.Threads {
-			activeRun := t.ActiveRunID != nil && *t.ActiveRunID != ""
-			if !activeRun {
-				switch t.Status {
-				case "preparing", "starting", "running":
-					activeRun = true
-				case "waiting":
-					if t.PendingRuntimeRequest == nil {
-						activeRun = true
-					}
-				}
-			}
-			if !activeRun && t.ActivityRunStatus != nil {
-				switch *t.ActivityRunStatus {
-				case "preparing", "starting", "running":
-					activeRun = true
-				case "waiting":
-					if t.PendingRuntimeRequest == nil {
-						activeRun = true
-					}
-				}
-			}
-			if !activeRun && t.BlockedOnThreadWait {
-				activeRun = true
-			}
-			if activeRun {
-				out.ActiveRuns++
-			}
-			if t.Status == "queued" {
-				out.QueuedRuns++
-			}
-			bgCount := 0
-			for _, task := range t.PendingBackgroundTasks {
-				if !task.NeedsUserAction {
-					bgCount++
-				}
-			}
-			if t.RunningSubagentCount > bgCount {
-				bgCount = t.RunningSubagentCount
-			}
-			out.BackgroundTasks += bgCount
-			if p := t.PendingRuntimeRequest; p != nil {
-				at := p.CreatedAt.UTC()
-				if out.PendingApprovalSince == nil || at.Before(*out.PendingApprovalSince) {
-					c := at
-					out.PendingApprovalSince = &c
-				}
-				if out.LatestPendingApprovalAt == nil || at.After(*out.LatestPendingApprovalAt) {
-					c := at
-					out.LatestPendingApprovalAt = &c
-				}
-			}
-			if t.LatestRunCompletedAt != nil {
-				at := t.LatestRunCompletedAt.UTC()
-				if out.LastWorkEndedAt == nil || at.After(*out.LastWorkEndedAt) {
-					c := at
-					out.LastWorkEndedAt = &c
-				}
-			}
-		}
-		return out, nil
+	headers := map[string]string{orchestrationProtocolHeader: orchestrationProtocolVersion}
+	status, _, body, readErr, err := r.fetchReaderEndpoint(ctx, "/api/orchestration/shell", 32<<20, "read orchestration state", headers)
+	if err != nil {
+		return Activity{}, err
 	}
-	return Activity{}, errors.New("read orchestration state: unauthorized")
+	if readErr != nil || status != http.StatusOK {
+		return Activity{}, fmt.Errorf("read orchestration state: HTTP %d", status)
+	}
+	var snap shellSnapshot
+	if err := json.Unmarshal(body, &snap); err != nil {
+		return Activity{}, fmt.Errorf("decode orchestration state: %w", err)
+	}
+	var out Activity
+	for _, t := range snap.Threads {
+		pendingApproval := t.PendingRuntimeRequest != nil
+		activeRun := (t.ActiveRunID != nil && *t.ActiveRunID != "") ||
+			isActiveRunStatus(t.Status, pendingApproval) ||
+			(t.ActivityRunStatus != nil && isActiveRunStatus(*t.ActivityRunStatus, pendingApproval)) ||
+			t.BlockedOnThreadWait
+		if activeRun {
+			out.ActiveRuns++
+		}
+		if t.Status == "queued" {
+			out.QueuedRuns++
+		}
+		bgCount := 0
+		for _, task := range t.PendingBackgroundTasks {
+			if !task.NeedsUserAction {
+				bgCount++
+			}
+		}
+		if t.RunningSubagentCount > bgCount {
+			bgCount = t.RunningSubagentCount
+		}
+		out.BackgroundTasks += bgCount
+		if p := t.PendingRuntimeRequest; p != nil {
+			at := p.CreatedAt.UTC()
+			if out.PendingApprovalSince == nil || at.Before(*out.PendingApprovalSince) {
+				c := at
+				out.PendingApprovalSince = &c
+			}
+			if out.LatestPendingApprovalAt == nil || at.After(*out.LatestPendingApprovalAt) {
+				c := at
+				out.LatestPendingApprovalAt = &c
+			}
+		}
+		if t.LatestRunCompletedAt != nil {
+			at := t.LatestRunCompletedAt.UTC()
+			if out.LastWorkEndedAt == nil || at.After(*out.LastWorkEndedAt) {
+				c := at
+				out.LastWorkEndedAt = &c
+			}
+		}
+	}
+	return out, nil
 }
 
 func (r *activityReader) readerToken(ctx context.Context, renew bool) (string, error) {
@@ -402,7 +388,6 @@ type procInfo struct {
 	state    byte
 	ppid     int
 	pgrp     int
-	session  int
 	ttyNr    int
 	tpgid    int
 	cpuTicks uint64
@@ -630,7 +615,6 @@ func procStat(dir string, pid int) (procInfo, bool) {
 	}
 	ppid, _ := strconv.Atoi(f[1])
 	pgrp, _ := strconv.Atoi(f[2])
-	session, _ := strconv.Atoi(f[3])
 	ttyNr, _ := strconv.Atoi(f[4])
 	tpgid, _ := strconv.Atoi(f[5])
 	var cpuTicks uint64
@@ -646,7 +630,6 @@ func procStat(dir string, pid int) (procInfo, bool) {
 		state:    state,
 		ppid:     ppid,
 		pgrp:     pgrp,
-		session:  session,
 		ttyNr:    ttyNr,
 		tpgid:    tpgid,
 		cpuTicks: cpuTicks,

@@ -31,7 +31,7 @@ export function SubscriptionQuotaSummary({
   const plan = account.plan_type || snap?.plan_type || "";
 
   return (
-    <div className={cn("flex flex-col gap-1.5", compact ? "text-xs" : "text-xs")}>
+    <div className="flex flex-col gap-1.5 text-xs">
       <div className="flex flex-wrap items-center gap-1.5">
         {plan ? (
           <Badge variant="secondary" className="px-1.5 py-0 text-xs">

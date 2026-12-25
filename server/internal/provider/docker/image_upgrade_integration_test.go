@@ -3,10 +3,7 @@
 package docker
 
 import (
-	"archive/tar"
-	"bytes"
 	"context"
-	"io"
 	"slices"
 	"strconv"
 	"strings"
@@ -37,7 +34,7 @@ func TestCustomImageUpgradeKeepsVolumes(t *testing.T) {
 		}
 	})
 	for i, ref := range []string{v1, v2} {
-		buildVersionImage(t, p, ref, "v"+strconv.Itoa(i+1))
+		buildFixtureImage(t, p, ref, "FROM busybox:1.36\nLABEL opengent.test=ci5-upgrade\nRUN echo v"+strconv.Itoa(i+1)+" > /image-version\n")
 	}
 	if !IsTenantImageRef(v1) {
 		t.Fatalf("%s must look like a tenant image", v1)
@@ -91,33 +88,5 @@ func TestCustomImageUpgradeKeepsVolumes(t *testing.T) {
 	}
 	if _, err := p.cli.ImageInspect(ctx, v2); err != nil {
 		t.Fatalf("image in use must be kept: %v", err)
-	}
-}
-
-func buildVersionImage(t *testing.T, p *Provider, tag, version string) {
-	t.Helper()
-	var buf bytes.Buffer
-	tw := tar.NewWriter(&buf)
-	dockerfile := []byte("FROM busybox:1.36\nLABEL opengent.test=ci5-upgrade\nRUN echo " + version + " > /image-version\n")
-	if err := tw.WriteHeader(&tar.Header{Name: "Dockerfile", Mode: 0o644, Size: int64(len(dockerfile))}); err != nil {
-		t.Fatal(err)
-	}
-	if _, err := tw.Write(dockerfile); err != nil {
-		t.Fatal(err)
-	}
-	if err := tw.Close(); err != nil {
-		t.Fatal(err)
-	}
-	resp, err := p.cli.ImageBuild(context.Background(), &buf, client.ImageBuildOptions{Tags: []string{tag}, Remove: true})
-	if err != nil {
-		t.Fatalf("build %s: %v", tag, err)
-	}
-	out, readErr := io.ReadAll(resp.Body)
-	_ = resp.Body.Close()
-	if readErr != nil {
-		t.Fatal(readErr)
-	}
-	if bytes.Contains(out, []byte(`"error"`)) {
-		t.Fatalf("build %s: %s", tag, out)
 	}
 }

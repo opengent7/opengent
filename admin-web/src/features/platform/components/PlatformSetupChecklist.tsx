@@ -1,9 +1,8 @@
 import type { components } from "@opengent/sdk";
 import { Link } from "@tanstack/react-router";
-import { CheckCircle2Icon, CircleAlertIcon } from "~/components/icons";
 import { useTranslation } from "react-i18next";
 
-import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "~/components/ui/card";
+import { SetupChecklistCard } from "~/components/SetupChecklistCard";
 import { envDomainIsLocalOnPublicSite } from "~/features/platform/sameSite";
 
 type Runtime = components["schemas"]["RuntimeVersion"];
@@ -70,50 +69,24 @@ export function PlatformSetupChecklist({ runtimes, settings }: PlatformSetupChec
   if (completed === items.length) return null;
 
   return (
-    <Card>
-      <CardHeader>
-        <CardTitle>{t("overview.setup.title")}</CardTitle>
-        <CardDescription>
-          {t("overview.setup.description", { done: completed, total: items.length })}
-        </CardDescription>
-      </CardHeader>
-      <CardContent>
-        <ul className="divide-y divide-border text-xs">
-          {items.map((item) => (
-            <li
-              key={item.key}
-              className="flex items-center justify-between gap-4 py-2.5 first:pt-0 last:pb-0"
-            >
-              <div className="flex min-w-0 items-start gap-2.5">
-                {item.done ? (
-                  <CheckCircle2Icon className="mt-0.5 size-4 shrink-0 text-success-foreground" />
-                ) : (
-                  <CircleAlertIcon className="mt-0.5 size-4 shrink-0 text-warning-foreground" />
-                )}
-                <div className="min-w-0">
-                  <p
-                    className={
-                      item.done ? "font-medium text-muted-foreground line-through" : "font-medium"
-                    }
-                  >
-                    {item.title}
-                  </p>
-                  <p className="text-muted-foreground">{item.description}</p>
-                </div>
-              </div>
-              {item.done ? null : (
-                <Link
-                  to={item.link.to}
-                  search={item.link.search}
-                  className="inline-flex shrink-0 items-center gap-1 font-medium text-primary hover:underline"
-                >
-                  {item.actionLabel}
-                </Link>
-              )}
-            </li>
-          ))}
-        </ul>
-      </CardContent>
-    </Card>
+    <SetupChecklistCard
+      title={t("overview.setup.title")}
+      description={t("overview.setup.description", { done: completed, total: items.length })}
+      items={items.map((item) => ({
+        key: item.key,
+        done: item.done,
+        title: item.title,
+        description: item.description,
+        action: (
+          <Link
+            to={item.link.to}
+            search={item.link.search}
+            className="inline-flex shrink-0 items-center gap-1 font-medium text-primary hover:underline"
+          >
+            {item.actionLabel}
+          </Link>
+        ),
+      }))}
+    />
   );
 }

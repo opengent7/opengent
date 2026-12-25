@@ -586,20 +586,12 @@ export function transitionSelectPreset(
     models: region ? (region.models_url ?? "") : (preset.models_url ?? ""),
   };
   const nextPresetPlan = presetPlanKey(preset.id, nextRegionId);
-  const destinationChanged =
-    switchingPreset ||
-    state.selectedRegionId !== nextRegionId ||
-    nextUrls.chat !== state.urls.chat ||
-    nextUrls.responses !== state.urls.responses ||
-    nextUrls.anthropic !== state.urls.anthropic ||
-    nextUrls.gemini !== state.urls.gemini ||
-    nextUrls.models !== state.urls.models;
 
   const { binding, shouldClearKeys } = state.editing
     ? { binding: state.keyBinding, shouldClearKeys: false }
     : reconcileDraftKeyBinding(state.keyBinding, state.hasDraftKey, nextUrls, {
         nextPresetPlan,
-        presetOrPlanSwitched: destinationChanged,
+        presetOrPlanSwitched: true,
         upstreamProvider: preset.upstream_provider,
       });
 
@@ -856,77 +848,56 @@ function destinationKeysForNativeSpec(spec: {
   modelsUrl?: string;
 }): Set<string> | null {
   const up = spec.upstreamProvider ?? "";
-  if (up === "magpie_plugin") {
-    const pid = spec.upstreamConfig?.plugin_id?.trim();
-    const pspec = spec.upstreamConfig?.plugin_spec?.trim();
-    const out = new Set<string>();
-    if (pid) out.add(`magpie-plugin:${pid}`);
-    else if (pspec) out.add(`magpie-plugin-spec:${pspec}`);
-    else return null;
-    const sentinel = "https://magpie-plugin.invalid";
-    const rawProtoUrls = [
-      spec.chatBaseUrl?.trim() ?? "",
-      spec.responsesBaseUrl?.trim() ?? "",
-      spec.anthropicBaseUrl?.trim() ?? "",
-      spec.geminiBaseUrl?.trim() ?? "",
-    ].filter(Boolean);
-    const candidates = (
-      rawProtoUrls.length > 0
-        ? rawProtoUrls
-        : spec.upstreamBaseUrl?.trim()
-          ? [spec.upstreamBaseUrl.trim()]
-          : []
-    ).filter((u) => u !== sentinel);
-    for (const raw of candidates) {
-      const k = strictDestinationKey(raw, false);
-      if (!k) return null;
-      out.add(k);
-    }
-    const modelsRaw = spec.modelsUrl?.trim() ?? "";
-    if (modelsRaw && modelsRaw !== sentinel) {
-      const mk = strictDestinationKey(modelsRaw, true);
-      if (!mk) return null;
-      out.add(mk);
-    }
-    return out;
-  }
   if (up === "chatgpt" || up === "copilot") {
     return new Set([`subscription:${up}`]);
   }
+  const isMagpie = up === "magpie_plugin";
+  const out = new Set<string>();
+  if (isMagpie) {
+    const pid = spec.upstreamConfig?.plugin_id?.trim();
+    const pspec = spec.upstreamConfig?.plugin_spec?.trim();
+    if (pid) out.add(`magpie-plugin:${pid}`);
+    else if (pspec) out.add(`magpie-plugin-spec:${pspec}`);
+    else return null;
+  }
+  const sentinel = isMagpie ? "https://magpie-plugin.invalid" : "";
   const suffix =
-    up === "vertex" && spec.upstreamConfig?.gcp_project_id?.trim()
+    !isMagpie && up === "vertex" && spec.upstreamConfig?.gcp_project_id?.trim()
       ? `/projects/${spec.upstreamConfig.gcp_project_id.trim()}`
       : "";
-  const out = new Set<string>();
   const protoUrls = [
     spec.chatBaseUrl?.trim() ?? "",
     spec.responsesBaseUrl?.trim() ?? "",
     spec.anthropicBaseUrl?.trim() ?? "",
     spec.geminiBaseUrl?.trim() ?? "",
   ].filter(Boolean);
-  const candidates =
-    protoUrls.length > 0
-      ? protoUrls
-      : spec.upstreamBaseUrl?.trim()
-        ? [spec.upstreamBaseUrl.trim()]
-        : (() => {
-            const cloud = cloudOfficialUrls(up, spec.upstreamConfig);
-            return cloud.length > 0
-              ? cloud
-              : officialDestinationUrls(up as GatewayPreset["upstream_provider"]);
-          })();
+  let candidates: string[];
+  if (protoUrls.length > 0) {
+    candidates = protoUrls;
+  } else if (spec.upstreamBaseUrl?.trim()) {
+    candidates = [spec.upstreamBaseUrl.trim()];
+  } else if (isMagpie) {
+    candidates = [];
+  } else {
+    const cloud = cloudOfficialUrls(up, spec.upstreamConfig);
+    candidates =
+      cloud.length > 0 ? cloud : officialDestinationUrls(up as GatewayPreset["upstream_provider"]);
+  }
+  if (sentinel) {
+    candidates = candidates.filter((u) => u !== sentinel);
+  }
   for (const raw of candidates) {
     const k = strictDestinationKey(raw, false);
     if (!k) return null;
     out.add(`${k}${suffix}`);
   }
   const modelsRaw = spec.modelsUrl?.trim() ?? "";
-  if (modelsRaw) {
+  if (modelsRaw && modelsRaw !== sentinel) {
     const mk = strictDestinationKey(modelsRaw, true);
     if (!mk) return null;
     out.add(`${mk}${suffix}`);
   }
-  return out.size > 0 ? out : null;
+  return isMagpie || out.size > 0 ? out : null;
 }
 
 export function nativeProviderDestinationChanged(

@@ -25,20 +25,8 @@ import (
 	"github.com/opengent7/opengent/server/internal/tunnel"
 )
 
-func TestInstanceSnapshotAndRebuildOnDocker(t *testing.T) {
-	ctx := context.Background()
-	cli, err := dockerclient.New(dockerclient.FromEnv)
-	if err != nil {
-		t.Fatal(err)
-	}
-	t.Cleanup(func() { _ = cli.Close() })
-	buildRuntimeTestImage(t, cli, goarchOfDocker(t, cli))
-	image := pushToLocalRegistry(t, runtimeTestImage)
-	t.Cleanup(func() {
-		repo, _, _ := strings.Cut(image, "@")
-		_, _ = cli.ImageRemove(ctx, repo+":e2e", dockerclient.ImageRemoveOptions{})
-	})
-
+func startSnapshotS3Container(ctx context.Context, t *testing.T, host string) (config.ObjectStore, *objectstore.Store) {
+	t.Helper()
 	const bucket = "opengent-snapshots"
 	s3, err := testcontainers.GenericContainer(ctx, testcontainers.GenericContainerRequest{
 		ContainerRequest: testcontainers.ContainerRequest{
@@ -57,7 +45,7 @@ func TestInstanceSnapshotAndRebuildOnDocker(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	endpoint := net.JoinHostPort(dockerBridgeGateway(t), mapped.Port())
+	endpoint := net.JoinHostPort(host, mapped.Port())
 	objects, err := objectstore.New(objectstore.Config{
 		Endpoint: endpoint, Bucket: bucket, AccessKey: "opengent", SecretKey: "opengent-secret",
 		Region: "us-east-1", AddressingStyle: objectstore.AddressingPath, PresignTTL: 10 * time.Minute,
@@ -68,12 +56,30 @@ func TestInstanceSnapshotAndRebuildOnDocker(t *testing.T) {
 	if err := objects.EnsureBucket(ctx); err != nil {
 		t.Fatal(err)
 	}
+	return config.ObjectStore{
+		Endpoint: endpoint, Bucket: bucket, AccessKey: "opengent", SecretKey: "opengent-secret", Region: "us-east-1",
+		AddressingStyle: config.AddressingPath, PresignTTL: 10 * time.Minute,
+	}, objects
+}
+
+func TestInstanceSnapshotAndRebuildOnDocker(t *testing.T) {
+	ctx := context.Background()
+	cli, err := dockerclient.New(dockerclient.FromEnv)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = cli.Close() })
+	buildRuntimeTestImage(t, cli, goarchOfDocker(t, cli))
+	image := pushToLocalRegistry(t, runtimeTestImage)
+	t.Cleanup(func() {
+		repo, _, _ := strings.Cut(image, "@")
+		_, _ = cli.ImageRemove(ctx, repo+":e2e", dockerclient.ImageRemoveOptions{})
+	})
+
+	objCfg, objects := startSnapshotS3Container(ctx, t, dockerBridgeGateway(t))
 
 	lp := startLifecyclePlatform(t, func(cfg *config.Server) {
-		cfg.ObjectStore = config.ObjectStore{
-			Endpoint: endpoint, Bucket: bucket, AccessKey: "opengent", SecretKey: "opengent-secret", Region: "us-east-1",
-			AddressingStyle: config.AddressingPath, PresignTTL: 10 * time.Minute,
-		}
+		cfg.ObjectStore = objCfg
 	})
 	c, w := lp.c, lp.w
 	h := tenantHeader(w.slugA)

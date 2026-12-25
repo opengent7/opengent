@@ -407,10 +407,8 @@ func TestSnapshotServiceCollectInstancePacks(t *testing.T) {
 	tenantID := ids.New(ids.Tenant)
 	packKey := "tenants/" + tenantID + "/instances/ins_1/packs/pck_1"
 
-	t.Run("deletes residual deleting=true pack from object storage and database", func(t *testing.T) {
-		objs := &fakeSnapshotObjects{}
-		var deletedPackIDs []string
-		q := sqlc.New(mockExecQueryDB{
+	newMockDB := func(execFn func(string, ...any) (pgconn.CommandTag, error)) *sqlc.Queries {
+		return sqlc.New(mockExecQueryDB{
 			queryRow: func(query string, _ ...any) pgx.Row {
 				switch {
 				case strings.Contains(query, "-- name: LockSnapshotInstance "):
@@ -443,14 +441,20 @@ func TestSnapshotServiceCollectInstancePacks(t *testing.T) {
 					return emptyRows{}, nil
 				}
 			},
-			exec: func(query string, args ...any) (pgconn.CommandTag, error) {
-				if strings.Contains(query, "-- name: DeleteSnapshotPack ") {
-					deletedPackIDs = append(deletedPackIDs, args[1].(string))
-					return pgconn.NewCommandTag("DELETE 1"), nil
-				}
-				t.Fatalf("unexpected Exec: %s", query)
-				return pgconn.CommandTag{}, nil
-			},
+			exec: execFn,
+		})
+	}
+
+	t.Run("deletes residual deleting=true pack from object storage and database", func(t *testing.T) {
+		objs := &fakeSnapshotObjects{}
+		var deletedPackIDs []string
+		q := newMockDB(func(query string, args ...any) (pgconn.CommandTag, error) {
+			if strings.Contains(query, "-- name: DeleteSnapshotPack ") {
+				deletedPackIDs = append(deletedPackIDs, args[1].(string))
+				return pgconn.NewCommandTag("DELETE 1"), nil
+			}
+			t.Fatalf("unexpected Exec: %s", query)
+			return pgconn.CommandTag{}, nil
 		})
 		svc := NewSnapshotService(bothScopeMockStore{q: q}, nil, objs)
 		if err := svc.CollectInstancePacks(context.Background(), tenantID, "ins_1"); err != nil {
@@ -467,45 +471,11 @@ func TestSnapshotServiceCollectInstancePacks(t *testing.T) {
 	t.Run("wraps object storage delete failure as UNAVAILABLE without deleting DB row", func(t *testing.T) {
 		objs := &fakeSnapshotObjects{delErr: errors.New("s3 503")}
 		dbDeleted := false
-		q := sqlc.New(mockExecQueryDB{
-			queryRow: func(query string, _ ...any) pgx.Row {
-				switch {
-				case strings.Contains(query, "-- name: LockSnapshotInstance "):
-					return funcRow{scan: func(dest ...any) error {
-						*dest[0].(*string) = "ins_1"
-						*dest[1].(*string) = tenantID
-						*dest[5].(*string) = string(domain.StatePurged)
-						return nil
-					}}
-				case strings.Contains(query, "-- name: SnapshotOperationInProgress "),
-					strings.Contains(query, "-- name: InstanceSnapshotRestoreGrantReferenced "):
-					return funcRow{scan: func(dest ...any) error { *dest[0].(*bool) = false; return nil }}
-				case strings.Contains(query, "-- name: GetInstanceRecovery "):
-					return instanceErrorRow{err: pgx.ErrNoRows}
-				default:
-					t.Fatalf("unexpected QueryRow: %s", query)
-					return nil
-				}
-			},
-			query: func(query string, _ ...any) (pgx.Rows, error) {
-				switch {
-				case strings.Contains(query, "-- name: LockSnapshotPacksForGC "):
-					return &stringSliceRows{items: []string{"pck_1"}}, nil
-				case strings.Contains(query, "-- name: ClaimOrphanSnapshotPacks "):
-					return &snapshotPackSliceRows{items: []sqlc.SnapshotPack{
-						{ID: "pck_1", TenantID: tenantID, ProjectID: "prj_1", InstanceID: "ins_1", ObjectKey: packKey, Deleting: true},
-					}}, nil
-				default:
-					t.Fatalf("unexpected Query: %s", query)
-					return emptyRows{}, nil
-				}
-			},
-			exec: func(query string, _ ...any) (pgconn.CommandTag, error) {
-				if strings.Contains(query, "-- name: DeleteSnapshotPack ") {
-					dbDeleted = true
-				}
-				return pgconn.CommandTag{}, nil
-			},
+		q := newMockDB(func(query string, _ ...any) (pgconn.CommandTag, error) {
+			if strings.Contains(query, "-- name: DeleteSnapshotPack ") {
+				dbDeleted = true
+			}
+			return pgconn.CommandTag{}, nil
 		})
 		svc := NewSnapshotService(bothScopeMockStore{q: q}, nil, objs)
 		err := svc.CollectInstancePacks(context.Background(), tenantID, "ins_1")

@@ -1114,12 +1114,8 @@ func (s *TargetService) SetVisibility(ctx context.Context, targetID, mode string
 			return notFoundOr(err, "target")
 		}
 		if mode == "projects" {
-			n, err := q.CountProjectsByIDs(ctx, sqlc.CountProjectsByIDsParams{TenantID: sc.tenantID, Ids: projectIDs})
-			if err != nil {
+			if err := verifyProjectsBelongToTenant(ctx, q, sc.tenantID, projectIDs); err != nil {
 				return err
-			}
-			if n != int64(len(projectIDs)) {
-				return errs.NotFound("project")
 			}
 		}
 		if err := q.SetTargetVisibility(ctx, sqlc.SetTargetVisibilityParams{TenantID: sc.tenantID, ID: t.ID, Visibility: mode}); err != nil {

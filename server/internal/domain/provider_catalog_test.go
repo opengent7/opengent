@@ -74,37 +74,37 @@ func TestProviderCatalogMatchesT3CodeKnownDrivers(t *testing.T) {
 
 func TestValidateTenantProviderUpdate(t *testing.T) {
 	openCode, _ := LookupProviderDefinition(ProviderDriverOpenCode)
-	if err := ValidateTenantProviderUpdate(openCode, "", true, GatewayProtocolChat, "gpt-5"); err != nil {
+	if err := ValidateTenantProviderChange(openCode, "", false, true, GatewayProtocolChat, "gpt-5", false); err != nil {
 		t.Fatalf("valid opencode update failed: %v", err)
 	}
-	if err := ValidateTenantProviderUpdate(openCode, "", true, GatewayProtocolResponses, ""); err == nil {
+	if err := ValidateTenantProviderChange(openCode, "", false, true, GatewayProtocolResponses, "", false); err == nil {
 		t.Fatal("expected error for unsupported responses protocol on opencode")
 	}
-	if err := ValidateTenantProviderUpdate(openCode, "qwen-code", true, "", ""); err == nil {
+	if err := ValidateTenantProviderChange(openCode, "qwen-code", false, true, "", "", false); err == nil {
 		t.Fatal("expected error for acp_key on non-acpRegistry driver")
 	}
 
 	acp, _ := LookupProviderDefinition(ProviderDriverACPRegistry)
-	if err := ValidateTenantProviderUpdate(acp, "", true, "", ""); err == nil {
+	if err := ValidateTenantProviderChange(acp, "", false, true, "", "", false); err == nil {
 		t.Fatal("expected error when acp_key is empty for acpRegistry")
 	}
-	if err := ValidateTenantProviderUpdate(acp, "qwen-code", true, GatewayProtocolChat, ""); err != nil {
+	if err := ValidateTenantProviderChange(acp, "qwen-code", false, true, GatewayProtocolChat, "", false); err != nil {
 		t.Fatalf("valid qwen-code acp update failed: %v", err)
 	}
-	if err := ValidateTenantProviderUpdate(acp, "qwen-code", true, GatewayProtocolAnthropic, ""); err == nil {
+	if err := ValidateTenantProviderChange(acp, "qwen-code", false, true, GatewayProtocolAnthropic, "", false); err == nil {
 		t.Fatal("expected error for anthropic protocol override on qwen-code")
 	}
 
 	cursor, _ := LookupProviderDefinition(ProviderDriverCursor)
-	if err := ValidateTenantProviderUpdate(cursor, "", true, "", ""); err == nil {
+	if err := ValidateTenantProviderChange(cursor, "", false, true, "", "", false); err == nil {
 		t.Fatal("expected error enabling account_only driver in gateway mode")
 	}
-	if err := ValidateTenantProviderUpdate(cursor, "", false, "", ""); err != nil {
+	if err := ValidateTenantProviderChange(cursor, "", false, false, "", "", false); err != nil {
 		t.Fatalf("disabling account_only driver should succeed: %v", err)
 	}
 
 	antigravity, _ := LookupProviderDefinition(ProviderDriverAntigravity)
-	if err := ValidateTenantProviderUpdate(antigravity, "", true, "", ""); err == nil {
+	if err := ValidateTenantProviderChange(antigravity, "", false, true, "", "", false); err == nil {
 		t.Fatal("expected error enabling antigravity before gemini gateway/D-129 support")
 	}
 }

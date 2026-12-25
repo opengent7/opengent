@@ -433,7 +433,7 @@ func responsesParts(raw json.RawMessage) []Part {
 	return out
 }
 
-func buildResponses(r *Request, model, _ string, rejectTemp bool) []byte {
+func buildResponses(r *Request, model string) []byte {
 	var input []any
 	for _, m := range r.Messages {
 		var content []map[string]any
@@ -517,13 +517,11 @@ func buildResponses(r *Request, model, _ string, rejectTemp bool) []byte {
 	if r.MaxTokens > 0 {
 		out["max_output_tokens"] = r.MaxTokens
 	}
-	if !rejectTemp {
-		if r.Temp != nil {
-			out["temperature"] = *r.Temp
-		}
-		if r.TopP != nil {
-			out["top_p"] = *r.TopP
-		}
+	if r.Temp != nil {
+		out["temperature"] = *r.Temp
+	}
+	if r.TopP != nil {
+		out["top_p"] = *r.TopP
 	}
 	if r.Effort != "" && !r.ThinkOff {
 		out["reasoning"] = map[string]any{"effort": openAIEffortFamily(model).fit(r.Effort, r.EffortRoundDown), "summary": "auto"}
@@ -596,20 +594,75 @@ func (u Usage) responses() map[string]any {
 }
 
 type responsesDecoder struct {
-	started bool
-	called  bool
-	calling bool
-	args    strings.Builder
-	full    string
-	waiting []*rCall
-	giving  *rCall
+	started     bool
+	called      bool
+	calling     bool
+	args        strings.Builder
+	full        string
+	waiting     []*rCall
+	lastAdded   *rCall
+	giving      *rCall
+	active      *rCall
+	releasedIDs map[string]struct{}
+	releasedIdx map[int]struct{}
 }
 
 type rCall struct {
-	itemID string
-	index  int
-	lines  []string
-	ended  bool
+	itemID   string
+	index    int
+	hasIndex bool
+	lines    []string
+	argBuf   strings.Builder
+	done     bool
+	anonArgs bool
+	ended    bool
+}
+
+func (c *rCall) argsReady() bool {
+	return c.done || (c.anonArgs && json.Valid([]byte(strings.TrimSpace(c.argBuf.String()))))
+}
+
+func (c *rCall) mergeIdentity(itemID string, index *int) {
+	if c.itemID == "" && itemID != "" {
+		c.itemID = itemID
+	}
+	if !c.hasIndex && index != nil {
+		c.index = *index
+		c.hasIndex = true
+	}
+}
+
+func (c *rCall) matchesExplicit(itemID string, index *int) bool {
+	if itemID != "" && c.itemID != "" && c.itemID != itemID {
+		return false
+	}
+	if index != nil && c.hasIndex && c.index != *index {
+		return false
+	}
+	return (itemID != "" && c.itemID == itemID) || (index != nil && c.hasIndex && c.index == *index)
+}
+
+func (d *responsesDecoder) isReleased(itemID string, index *int) bool {
+	if itemID != "" {
+		_, ok := d.releasedIDs[itemID]
+		return ok
+	}
+	if index != nil {
+		_, ok := d.releasedIdx[*index]
+		return ok
+	}
+	return false
+}
+
+func (d *responsesDecoder) skipEvent(itemID string, index *int) bool {
+	if d.calling && d.active != nil && d.active.matchesExplicit(itemID, index) {
+		d.active.mergeIdentity(itemID, index)
+		return false
+	}
+	if d.isReleased(itemID, index) {
+		return true
+	}
+	return d.calling && d.active != nil && (itemID != "" || index != nil)
 }
 
 func (d *responsesDecoder) waitingCall(itemID string, index *int) *rCall {
@@ -622,19 +675,31 @@ func (d *responsesDecoder) waitingCall(itemID string, index *int) *rCall {
 	}
 	if index != nil {
 		for _, c := range d.waiting {
-			if c.index == *index {
+			if c.hasIndex && c.index == *index && (itemID == "" || c.itemID == "" || c.itemID == itemID) {
 				return c
 			}
 		}
 	}
-	if itemID == "" && index == nil && !d.calling && len(d.waiting) > 0 {
-		return d.waiting[0]
+	if itemID == "" && index == nil {
+		if d.lastAdded != nil && !d.lastAdded.ended && slices.Contains(d.waiting, d.lastAdded) {
+			return d.lastAdded
+		}
+		if !d.calling {
+			for _, c := range d.waiting {
+				if !c.ended {
+					return c
+				}
+			}
+		}
 	}
 	return nil
 }
 
 func (d *responsesDecoder) give(c *rCall, emit func(Event)) error {
 	d.waiting = slices.DeleteFunc(d.waiting, func(w *rCall) bool { return w == c })
+	if d.lastAdded == c {
+		d.lastAdded = nil
+	}
 	d.giving = c
 	defer func() { d.giving = nil }()
 	for _, line := range c.lines {
@@ -646,10 +711,14 @@ func (d *responsesDecoder) give(c *rCall, emit func(Event)) error {
 }
 
 func (d *responsesDecoder) giveWaiting(all bool, emit func(Event)) error {
+	return d.giveWaitingWhere(all, false, emit)
+}
+
+func (d *responsesDecoder) giveWaitingWhere(all, includeReady bool, emit func(Event)) error {
 	calls := slices.Clone(d.waiting)
 	slices.SortStableFunc(calls, func(a, b *rCall) int { return a.index - b.index })
 	for _, c := range calls {
-		if all || c.ended {
+		if all || c.ended || (includeReady && c.argsReady()) {
 			if err := d.give(c, emit); err != nil {
 				return err
 			}
@@ -666,6 +735,21 @@ func (d *responsesDecoder) endCall(emit func(Event)) {
 		return
 	}
 	d.calling = false
+	if d.active != nil {
+		if d.active.itemID != "" {
+			if d.releasedIDs == nil {
+				d.releasedIDs = make(map[string]struct{})
+			}
+			d.releasedIDs[d.active.itemID] = struct{}{}
+		}
+		if d.active.hasIndex {
+			if d.releasedIdx == nil {
+				d.releasedIdx = make(map[int]struct{})
+			}
+			d.releasedIdx[d.active.index] = struct{}{}
+		}
+		d.active = nil
+	}
 	args := pickArgs(d.args.String(), d.full)
 	d.args.Reset()
 	d.full = ""
@@ -716,17 +800,26 @@ func (d *responsesDecoder) decode(data string, emit func(Event)) error {
 			emit(Event{Kind: KStart, MsgID: ev.Response.ID, Model: ev.Response.Model})
 		}
 	case "response.output_item.added":
-		d.endCall(emit)
-		if ev.Item.Type == "function_call" {
-			if d.giving == nil {
+		if ev.Item.Type == "function_call" && d.giving == nil {
+			if ev.Item.ID != "" || ev.OutputIndex != nil {
 				c := &rCall{itemID: ev.Item.ID, lines: []string{data}}
 				if ev.OutputIndex != nil {
 					c.index = *ev.OutputIndex
+					c.hasIndex = true
 				}
 				d.waiting = append(d.waiting, c)
+				d.lastAdded = c
 				return nil
 			}
+			if err := d.giveWaitingWhere(false, true, emit); err != nil {
+				return err
+			}
+			d.lastAdded = nil
+		}
+		d.endCall(emit)
+		if ev.Item.Type == "function_call" {
 			d.called, d.calling = true, true
+			d.active = d.giving
 			emit(Event{Kind: KToolStart, ID: ev.Item.CallID, Name: ev.Item.Name})
 		}
 		if ev.Item.Type == "reasoning" {
@@ -741,11 +834,19 @@ func (d *responsesDecoder) decode(data string, emit func(Event)) error {
 	case "response.function_call_arguments.delta":
 		if d.giving == nil {
 			if c := d.waitingCall(ev.ItemID, ev.OutputIndex); c != nil {
+				c.mergeIdentity(ev.ItemID, ev.OutputIndex)
 				c.lines = append(c.lines, data)
+				c.argBuf.WriteString(ev.Delta)
+				if ev.ItemID == "" && ev.OutputIndex == nil {
+					c.anonArgs = true
+				}
 				if d.calling {
 					return nil
 				}
 				return d.give(c, emit)
+			}
+			if d.skipEvent(ev.ItemID, ev.OutputIndex) {
+				return nil
 			}
 		}
 		if d.calling {
@@ -756,7 +857,15 @@ func (d *responsesDecoder) decode(data string, emit func(Event)) error {
 	case "response.function_call_arguments.done":
 		if d.giving == nil {
 			if c := d.waitingCall(ev.ItemID, ev.OutputIndex); c != nil {
+				c.mergeIdentity(ev.ItemID, ev.OutputIndex)
 				c.lines = append(c.lines, data)
+				c.done = true
+				if ev.ItemID == "" && ev.OutputIndex == nil {
+					c.anonArgs = true
+				}
+				return nil
+			}
+			if d.skipEvent(ev.ItemID, ev.OutputIndex) {
 				return nil
 			}
 		}
@@ -767,12 +876,19 @@ func (d *responsesDecoder) decode(data string, emit func(Event)) error {
 		if ev.Item.Type == "function_call" {
 			if d.giving == nil {
 				if c := d.waitingCall(ev.Item.ID, ev.OutputIndex); c != nil {
+					c.mergeIdentity(ev.Item.ID, ev.OutputIndex)
 					c.lines = append(c.lines, data)
 					c.ended = true
+					if d.lastAdded == c {
+						d.lastAdded = nil
+					}
 					if d.calling {
 						return nil
 					}
 					return d.give(c, emit)
+				}
+				if d.skipEvent(ev.Item.ID, ev.OutputIndex) {
+					return nil
 				}
 			}
 			if ev.Item.Arguments != "" {

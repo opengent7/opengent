@@ -47,6 +47,7 @@ import {
 import { GatewayDisabledNotice } from "~/features/model-gateway/components/GatewayDisabledNotice";
 import { GatewaySettingsButton } from "~/features/model-gateway/components/GatewaySettingsDrawer";
 import { PIIMaskingSection } from "~/features/model-gateway/components/PIIMaskingPage";
+import { PolicyActionBadges } from "~/features/model-gateway/components/PolicyActionBadges";
 import { PolicyDialog } from "~/features/model-gateway/components/PolicyDialog";
 import { PolicySimulatorSheet } from "~/features/model-gateway/components/PolicySimulatorSheet";
 import { POLICIES_TABS, type PoliciesTab } from "~/features/model-gateway/search";
@@ -449,44 +450,17 @@ function ConditionPills({
 }
 
 function ActionPills({ policy }: { policy: GatewayPolicy }) {
-  const { t } = useTranslation("modelGateway");
   const a = policy.actions;
   return (
-    <div className="flex flex-wrap gap-1">
-      {a.deny ? (
-        <Badge variant="destructive" className="text-xs font-normal">
-          {t("policies.summary.deny")}
-        </Badge>
-      ) : null}
-      {a.cap_max_tokens !== undefined ? (
-        <Badge variant="secondary" className="text-xs font-normal">
-          {t("policies.summary.capTokens", { tokens: a.cap_max_tokens })}
-        </Badge>
-      ) : null}
-      {a.set_reasoning_effort ? (
-        <Badge variant="secondary" className="text-xs font-normal">
-          {t("policies.summary.effort", {
-            effort: t(`policies.efforts.${a.set_reasoning_effort}`),
-          })}
-        </Badge>
-      ) : null}
-      {a.prefer_provider_ids?.length ? (
-        <Badge variant="secondary" className="text-xs font-normal">
-          {t("policies.summary.preferProviders", { count: a.prefer_provider_ids.length })}
-        </Badge>
-      ) : null}
-      {a.require_pii_redaction ? (
-        <Badge variant="secondary" className="text-xs font-normal">
-          {t("policies.summary.requirePii")}
-        </Badge>
-      ) : null}
-      {a.inject_system_prompt ? (
-        <Badge variant="secondary" className="text-xs font-normal">
-          {t("policies.summary.injectSystemPrompt", {
-            mode: t(`policies.summary.injectModes.${a.inject_system_prompt.mode}`),
-          })}
-        </Badge>
-      ) : null}
-    </div>
+    <PolicyActionBadges
+      deny={a.deny}
+      capMaxTokens={a.cap_max_tokens}
+      reasoningEffort={a.set_reasoning_effort}
+      preferProviderCount={a.prefer_provider_ids?.length}
+      requirePiiRedaction={a.require_pii_redaction}
+      injectSystemPrompt={a.inject_system_prompt}
+      className="gap-1"
+      badgeClassName="text-xs font-normal"
+    />
   );
 }

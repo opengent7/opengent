@@ -2,6 +2,7 @@ package daytona
 
 import (
 	"bytes"
+	"cmp"
 	"context"
 	"crypto/sha256"
 	"encoding/hex"
@@ -611,7 +612,7 @@ func (d *Driver) start(ctx context.Context, t sandbox.Target, s *sandboxInfo, so
 		if err != nil {
 			return nil, err
 		}
-		if current == nil || !matchesSource(source, s) {
+		if current == nil || !matchesSource(source, current) {
 			return nil, sandbox.ImagePrepareError(sandbox.ErrTemplateIdentity)
 		}
 		if current.State != s.State && current.State != stateStarted {
@@ -683,7 +684,7 @@ func (d *Driver) reconcile(ctx context.Context, t sandbox.Target, s *sandboxInfo
 		if updated == nil || updated.State != stateStarted || updated.AutoDestroyAt != "" || !networkMatches(updated, eg) {
 			return nil, ErrNetworkNotApplied
 		}
-		updated.ToolboxProxyURL = cmpOr(updated.ToolboxProxyURL, s.ToolboxProxyURL)
+		updated.ToolboxProxyURL = cmp.Or(updated.ToolboxProxyURL, s.ToolboxProxyURL)
 		s = updated
 	}
 	if s.AutoStopInterval != 0 {
@@ -693,13 +694,6 @@ func (d *Driver) reconcile(ctx context.Context, t sandbox.Target, s *sandboxInfo
 		return d.runningSandbox(ctx, t, s.Labels[LabelInstance], s.ID, &eg)
 	}
 	return s, nil
-}
-
-func cmpOr(a, b string) string {
-	if a != "" {
-		return a
-	}
-	return b
 }
 
 func (d *Driver) Stop(ctx context.Context, t sandbox.Target, r provider.StopRequest) error {
@@ -1148,7 +1142,7 @@ func (d *Driver) ToolboxBaseURL(ctx context.Context, t sandbox.Target, sandboxID
 		if err := d.do(ctx, t, http.MethodGet, "/sandbox/"+sandboxID+"/toolbox-proxy-url", nil, &u); err != nil && !statusIs(err, http.StatusNotFound) {
 			return "", err
 		}
-		proxyURL = cmpOr(u.URL, defaultToolbox)
+		proxyURL = cmp.Or(u.URL, defaultToolbox)
 	}
 	u, ok := parseBaseURL(proxyURL)
 	if !ok {
@@ -1603,7 +1597,7 @@ func (d *Driver) waitSnapshot(ctx context.Context, t sandbox.Target, rec *sandbo
 			if rec.ResourceID == "" {
 				return sandbox.ErrTemplateIdentity
 			}
-			cause := fmt.Errorf("daytona: snapshot %s is %s: %s", rec.Name, s.State, cmpOr(s.ErrorReason, "no reason given"))
+			cause := fmt.Errorf("daytona: snapshot %s is %s: %s", rec.Name, s.State, cmp.Or(s.ErrorReason, "no reason given"))
 			return d.recordFailure(ctx, t, *rec, cause, secrets...)
 		case "inactive":
 			if rec.ResourceID == "" && rec.Prior != nil && (!rec.Prior.Bound || rec.Prior.ResourceID != s.ID) {

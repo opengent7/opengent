@@ -59,6 +59,7 @@
     "connection": "Connection",
     "connectionUnknown": "Connection evidence unavailable",
     "application": "Policy application",
+    "mcpUnsupported": "Unsupported MCP servers",
     "mcpUnsupportedCount": "{count, plural, one {# remote MCP server skipped} other {# remote MCP servers skipped}}",
     "wakeEstimateValue": "Approx. {seconds}s"
   },

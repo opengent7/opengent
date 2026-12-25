@@ -9,8 +9,10 @@ import (
 	"encoding/hex"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"io"
 	stdlog "log"
+	"math"
 	"net"
 	"net/http"
 	"net/http/httptest"
@@ -128,6 +130,104 @@ func TestExtractOCILayoutRejectsUnexpectedEntries(t *testing.T) {
 	}
 }
 
+func buildPAXOversizedTar(t *testing.T, firstName, firstBody, secondName string) []byte {
+	t.Helper()
+	var buf bytes.Buffer
+	tw := tar.NewWriter(&buf)
+	if err := tw.WriteHeader(&tar.Header{
+		Name:     firstName,
+		Typeflag: tar.TypeReg,
+		Mode:     0o600,
+		Size:     int64(len(firstBody)),
+	}); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := tw.Write([]byte(firstBody)); err != nil {
+		t.Fatal(err)
+	}
+	paxEntry := "size=9223372036854775807\n"
+	paxLen := len(paxEntry) + 1
+	var paxRec string
+	for {
+		paxRec = fmt.Sprintf("%d %s", paxLen, paxEntry)
+		if len(paxRec) == paxLen {
+			break
+		}
+		paxLen = len(paxRec)
+	}
+	writeRawHeader := func(name string, typeflag byte, size int64) {
+		var hdr [512]byte
+		copy(hdr[0:100], name)
+		copy(hdr[100:108], "0000600\x00")
+		copy(hdr[108:116], "0000000\x00")
+		copy(hdr[116:124], "0000000\x00")
+		copy(hdr[124:136], fmt.Sprintf("%011o\x00", size))
+		copy(hdr[136:148], "00000000000\x00")
+		copy(hdr[148:156], "        ")
+		hdr[156] = typeflag
+		copy(hdr[257:263], "ustar\x00")
+		copy(hdr[263:265], "00")
+		var sum int64
+		for _, b := range hdr {
+			sum += int64(b)
+		}
+		copy(hdr[148:156], fmt.Sprintf("%06o\x00 ", sum))
+		buf.Write(hdr[:])
+	}
+	if err := tw.Flush(); err != nil {
+		t.Fatal(err)
+	}
+	writeRawHeader("PaxHeaders.0/"+secondName, tar.TypeXHeader, int64(len(paxRec)))
+	buf.WriteString(paxRec)
+	if pad := (512 - len(paxRec)%512) % 512; pad > 0 {
+		buf.Write(make([]byte, pad))
+	}
+	writeRawHeader(secondName, tar.TypeReg, 0)
+	buf.Write(make([]byte, 1024))
+	tr := tar.NewReader(bytes.NewReader(buf.Bytes()))
+	if _, err := tr.Next(); err != nil {
+		t.Fatal(err)
+	}
+	h, err := tr.Next()
+	if err != nil || h.Size != math.MaxInt64 {
+		t.Fatalf("crafted PAX size = %d (err=%v), want %d", h.Size, err, int64(math.MaxInt64))
+	}
+	return buf.Bytes()
+}
+
+func TestExtractOCILayoutAndScanDBRejectPAXSizeOverflow(t *testing.T) {
+	blobRel := "blobs/sha256/" + strings.Repeat("a", 64)
+	ociTar := buildPAXOversizedTar(t, "oci-layout", "0123456789", blobRel)
+	ociDir := t.TempDir()
+	if err := ExtractOCILayout(bytes.NewReader(ociTar), ociDir, 1024); !errors.Is(err, ErrOutputTooLarge) {
+		t.Fatalf("ExtractOCILayout err = %v, want %v", err, ErrOutputTooLarge)
+	}
+	if _, err := os.Stat(filepath.Join(ociDir, filepath.FromSlash(blobRel))); !errors.Is(err, os.ErrNotExist) {
+		t.Fatalf("oversized blob must not be created, stat err = %v", err)
+	}
+
+	var exact bytes.Buffer
+	tw := tar.NewWriter(&exact)
+	_ = tw.WriteHeader(&tar.Header{Name: "oci-layout", Typeflag: tar.TypeReg, Mode: 0o600, Size: 10})
+	_, _ = tw.Write([]byte("0123456789"))
+	_ = tw.Close()
+	if err := ExtractOCILayout(bytes.NewReader(exact.Bytes()), t.TempDir(), 10); err != nil {
+		t.Fatalf("exact limit should succeed: %v", err)
+	}
+	if err := ExtractOCILayout(bytes.NewReader(exact.Bytes()), t.TempDir(), 9); !errors.Is(err, ErrOutputTooLarge) {
+		t.Fatalf("limit=9 err = %v, want %v", err, ErrOutputTooLarge)
+	}
+
+	scanTar := buildPAXOversizedTar(t, "metadata.json", "0123456789", VulnDB.File)
+	scanDir := t.TempDir()
+	if err := ExtractScanDB(bytes.NewReader(scanTar), scanDir, VulnDB.File); err == nil || !strings.Contains(err.Error(), "too large") {
+		t.Fatalf("ExtractScanDB err = %v, want too large error", err)
+	}
+	if _, err := os.Stat(filepath.Join(scanDir, VulnDB.File)); !errors.Is(err, os.ErrNotExist) {
+		t.Fatalf("oversized scan db must not be created, stat err = %v", err)
+	}
+}
+
 func connectProxy(t *testing.T, deny string) (string, *atomic.Int32) {
 	t.Helper()
 	l, err := net.Listen("tcp", "127.0.0.1:0")
@@ -176,12 +276,12 @@ func TestRegistryThroughConnectProxy(t *testing.T) {
 	reg := newTestRegistry(t)
 	base, _ := reg.pushBase(t)
 	proxy, n := connectProxy(t, "")
-	b, err := BaseLayers(context.Background(), base, "linux/amd64", Registry{Token: pullToken, Proxy: proxy})
+	_, b, err := baseImage(context.Background(), base, "linux/amd64", Registry{Token: pullToken, Proxy: proxy})
 	if err != nil || len(b.Layers) != 2 || n.Load() == 0 {
 		t.Fatalf("base via proxy: %+v %v (connects %d)", b, err, n.Load())
 	}
 	denied, _ := connectProxy(t, reg.host)
-	if _, err := BaseLayers(context.Background(), base, "linux/amd64", Registry{Proxy: denied}); err == nil || !strings.Contains(err.Error(), "refused") {
+	if _, _, err := baseImage(context.Background(), base, "linux/amd64", Registry{Proxy: denied}); err == nil || !strings.Contains(err.Error(), "refused") {
 		t.Fatalf("a refused CONNECT must fail: %v", err)
 	}
 }

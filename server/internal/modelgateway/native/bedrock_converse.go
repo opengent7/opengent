@@ -4,11 +4,9 @@ import (
 	"bufio"
 	"bytes"
 	"context"
-	"encoding/binary"
 	"encoding/json"
 	"errors"
 	"fmt"
-	"hash/crc32"
 	"io"
 	"net/http"
 	"net/url"
@@ -708,7 +706,6 @@ func newBedrockConverseSSEReader(src io.ReadCloser, modelID string) io.ReadClose
 	go func() {
 		defer func() { _ = src.Close() }()
 		br := bufio.NewReader(src)
-		var prelude [12]byte
 		finishReason := "stop"
 		nextToolIdx := 0
 		blockToToolIdx := map[int]int{}
@@ -737,7 +734,7 @@ func newBedrockConverseSSEReader(src io.ReadCloser, modelID string) io.ReadClose
 		}
 
 		for {
-			_, err := io.ReadFull(br, prelude[:])
+			headers, payloadBytes, err := readEventStreamFrame(br, "bedrock converse eventstream")
 			if errors.Is(err, io.EOF) {
 				if !sentFinal {
 					fr := finishReason
@@ -751,33 +748,6 @@ func newBedrockConverseSSEReader(src io.ReadCloser, modelID string) io.ReadClose
 				_ = pw.CloseWithError(err)
 				return
 			}
-			totalLen := binary.BigEndian.Uint32(prelude[0:4])
-			headersLen := binary.BigEndian.Uint32(prelude[4:8])
-			preludeCRC := binary.BigEndian.Uint32(prelude[8:12])
-			if totalLen < 16 || totalLen > 16<<20 || headersLen > totalLen-16 {
-				_ = pw.CloseWithError(errors.New("invalid bedrock converse eventstream frame length"))
-				return
-			}
-			if crc32.ChecksumIEEE(prelude[0:8]) != preludeCRC {
-				_ = pw.CloseWithError(errors.New("bedrock converse eventstream prelude crc mismatch"))
-				return
-			}
-			restLen := int(totalLen) - 12
-			frame := make([]byte, restLen)
-			if _, err := io.ReadFull(br, frame); err != nil {
-				_ = pw.CloseWithError(err)
-				return
-			}
-			msgCRCHash := crc32.NewIEEE()
-			_, _ = msgCRCHash.Write(prelude[:])
-			_, _ = msgCRCHash.Write(frame[:restLen-4])
-			if msgCRCHash.Sum32() != binary.BigEndian.Uint32(frame[restLen-4:]) {
-				_ = pw.CloseWithError(errors.New("bedrock converse eventstream message crc mismatch"))
-				return
-			}
-			hdrBytes := frame[:headersLen]
-			payloadBytes := frame[headersLen : restLen-4]
-			headers := parseEventStreamHeaders(hdrBytes)
 			msgType := headers[":message-type"]
 			if msgType == "exception" {
 				_, _ = io.WriteString(pw, "data: {\"error\":{\"type\":\"api_error\",\"message\":\"upstream stream error\"}}\n\n")

@@ -11,18 +11,6 @@ import (
 	"github.com/jackc/pgx/v5/pgtype"
 )
 
-const getDefaultRuntimeRevision = `-- name: GetDefaultRuntimeRevision :one
-SELECT default_runtime_revision FROM platform_settings WHERE id = 'default'
-`
-
-// scope: platform 读取默认 Runtime 版本切换代次（由 runtime_versions 双触发器单调递增）。
-func (q *Queries) GetDefaultRuntimeRevision(ctx context.Context) (int64, error) {
-	row := q.db.QueryRow(ctx, getDefaultRuntimeRevision)
-	var default_runtime_revision int64
-	err := row.Scan(&default_runtime_revision)
-	return default_runtime_revision, err
-}
-
 const getPlatformProviderPolicy = `-- name: GetPlatformProviderPolicy :one
 SELECT provider_policy FROM platform_settings WHERE id = 'default'
 `

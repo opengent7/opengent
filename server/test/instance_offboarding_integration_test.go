@@ -124,7 +124,7 @@ func TestInstanceArchiveAndTransfer(t *testing.T) {
 
 	expect(t, post(w.memberA, "transfer", map[string]any{"owner_id": heir}, h), http.StatusForbidden, "PERMISSION_DENIED")
 
-	adminID := userIDOf(t, c, w.adminA)
+	adminID := mustUserID(t, c, w.adminA)
 	selfResp := post(w.adminA, "transfer", map[string]any{"owner_id": adminID}, h)
 	expect(t, selfResp, http.StatusForbidden, "PERMISSION_DENIED")
 	if got := errorDetailString(selfResp, "reason"); got != "self_transfer_forbidden" {

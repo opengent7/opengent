@@ -194,11 +194,6 @@ WHERE a.status = 'active'
 ORDER BY a.observed_at ASC NULLS FIRST, a.id ASC
 LIMIT sqlc.arg('page_limit');
 
--- name: ListTenantSubscriptionProviderIDs :many
-SELECT id FROM model_gateway_providers
-WHERE tenant_id = sqlc.arg('tenant_id') AND upstream_provider IN ('chatgpt', 'copilot')
-ORDER BY id;
-
 -- name: ListTenantSubscriptionOAuthAccountSecrets :many
 SELECT a.id AS account_id, a.provider_id, a.secret_id::text AS secret_id
 FROM model_gateway_accounts a

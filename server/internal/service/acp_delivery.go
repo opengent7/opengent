@@ -54,10 +54,6 @@ func (d *ACPDelivery) SetAudit(a *audit.Recorder) {
 
 func (d *ACPDelivery) Registry() string { return d.registry }
 
-func (d *ACPDelivery) InstanceAgents(ctx context.Context, inst sqlc.AgentInstance, providerTypes []string) ([]adapter.ACPAgent, error) {
-	return d.instanceAgents(ctx, inst, providerTypes, nil)
-}
-
 func (d *ACPDelivery) InstanceAgentsForConfig(ctx context.Context, inst sqlc.AgentInstance, cfg runtimeagent.ConfigRequest) ([]adapter.ACPAgent, error) {
 	if !cfg.ModelGatewayOnly {
 		return d.instanceAgents(ctx, inst, TypesOf(cfg.ModelProviders), nil)

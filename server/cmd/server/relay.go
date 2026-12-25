@@ -8,7 +8,7 @@ import (
 	"os"
 	"time"
 
-	"github.com/opengent7/opengent/server/internal/app"
+	"github.com/opengent7/opengent/server/internal/app/gatewayapp"
 	"github.com/opengent7/opengent/server/internal/config"
 )
 
@@ -55,7 +55,7 @@ func relaySign(name, csrFile, out, caOut string, ttl time.Duration, configFile s
 	}
 	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
 	defer cancel()
-	signed, err := app.SignRelay(ctx, cfg, name, csr, ttl)
+	signed, err := gatewayapp.SignRelay(ctx, cfg, name, csr, ttl)
 	if err != nil {
 		return err
 	}

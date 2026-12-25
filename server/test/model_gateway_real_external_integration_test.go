@@ -7,27 +7,19 @@ import (
 	"encoding/json"
 	"io"
 	"log/slog"
-	"net"
 	"net/http"
 	"os"
-	"path/filepath"
 	"strings"
 	"testing"
 	"time"
 
 	"github.com/jackc/pgx/v5"
 
-	"github.com/opengent7/opengent/server/internal/app"
 	"github.com/opengent7/opengent/server/internal/config"
 	"github.com/opengent7/opengent/server/internal/modelgateway/connector/realupstreamtest"
 	"github.com/opengent7/opengent/server/internal/modelgateway/wire"
-	"github.com/opengent7/opengent/server/internal/pkg/clock"
-	"github.com/opengent7/opengent/server/internal/pkg/ids"
-	"github.com/opengent7/opengent/server/internal/runtimeagent"
-	"github.com/opengent7/opengent/server/internal/service"
 	"github.com/opengent7/opengent/server/internal/store"
 	"github.com/opengent7/opengent/server/internal/store/sqlc"
-	"github.com/opengent7/opengent/server/internal/tunnel"
 )
 
 type realBackend struct {
@@ -99,63 +91,13 @@ func TestModelGatewayRealExternalUpstream(t *testing.T) {
 		setURL(id, b.url)
 	}
 
-	rv := useDefaultRuntime(t, c, w.super, fakeDigestImage())
-	inst := ids.New(ids.Instance)
-	memberID := mustUserID(t, c, w.memberA)
-	if err := db.WithScopeTx(ctx, store.Scope{Platform: true}, func(q *sqlc.Queries, tx pgx.Tx) error {
-		if _, err := q.CreateInstance(ctx, sqlc.CreateInstanceParams{
-			ID: inst, TenantID: w.tenantA, ProjectID: w.p1, OwnerID: memberID, Name: "mg-real", InstanceClass: "standard-2c4g",
-			CpuMillis: 1000, MemoryBytes: 2 << 30, DiskBytes: 10 << 30, RuntimeVersionID: rv, Image: fakeDigestImage(), SandboxLevel: "standard",
-		}); err != nil {
-			return err
-		}
-		_, err := tx.Exec(ctx, `UPDATE agent_instances SET state = 'running', desired_state = 'running' WHERE id = $1`, inst)
-		return err
-	}); err != nil {
-		t.Fatal(err)
-	}
-	install := service.InstallInfo{EnrollAddr: lp.enrollAddr, ServerName: "localhost", CAFingerprint: tunnel.CertificateFingerprint(lp.built.CA.Certificate())}
-	env, err := service.NewInstanceTunnelService(db, clock.Real{}, install, discard).BootstrapEnv(ctx, sqlc.AgentInstance{ID: inst, TenantID: w.tenantA}, false)
-	if err != nil {
-		t.Fatal(err)
-	}
-	identity, err := runtimeagent.LoadOrEnrollIdentity(ctx, runtimeagent.IdentityConfig{
-		InstanceID: inst, EnrollAddr: lp.enrollAddr, ServerName: "localhost", CAFingerprint: install.CAFingerprint,
-		Token: env[service.EnvTunnelToken], Dir: filepath.Join(t.TempDir(), "identity"), Version: "test", Logger: discard,
-	})
-	if err != nil {
-		t.Fatal(err)
-	}
-	lis, err := net.Listen("tcp", "127.0.0.1:0")
-	if err != nil {
-		t.Fatal(err)
-	}
-	addr := lis.Addr().String()
-	_ = lis.Close()
+	inst := seedRunningTestInstance(t, lp, w.tenantA, w.p1, w.memberA, "mg-real")
+	addr := freeLocalAddr(t)
 	logs := &syncBuffer{}
-	stop, _, err := app.ServeCredentials(&config.Gateway{
-		Tunnel:  config.Tunnel{CredentialListenAddr: addr, ServerName: "localhost", NodeCertTTL: time.Hour},
-		Secrets: config.Secrets{MasterKey: "MDEyMzQ1Njc4OWFiY2RlZjAxMjM0NTY3ODlhYmNkZWY="},
-		ModelGateway: config.ModelGateway{
-			Enabled: true, MaxRequestBytes: 1 << 20, RequestReadTimeout: time.Minute, MaxAttempts: 3, AffinityTTL: time.Hour,
-		},
-	}, db, lp.built.CA, clock.Real{}, slog.New(slog.NewJSONHandler(logs, &slog.HandlerOptions{Level: slog.LevelDebug})))
-	if err != nil {
-		t.Fatal(err)
-	}
-	t.Cleanup(stop)
-	eventually(t, "credential proxy listening", func() bool {
-		conn, err := net.Dial("tcp", addr)
-		if err == nil {
-			_ = conn.Close()
-		}
-		return err == nil
-	})
-	client, err := identity.CredentialClient("localhost", "")
-	if err != nil {
-		t.Fatal(err)
-	}
-	client.Timeout = 3 * time.Minute
+	startTestCredentialProxy(t, addr, lp.built.CA, config.ModelGateway{
+		Enabled: true, MaxRequestBytes: 1 << 20, RequestReadTimeout: time.Minute, MaxAttempts: 3, AffinityTTL: time.Hour,
+	}, slog.New(slog.NewJSONHandler(logs, &slog.HandlerOptions{Level: slog.LevelDebug})))
+	client := enrollTestInstanceClient(t, lp, w.tenantA, inst, 3*time.Minute)
 
 	calls := 0
 	for _, b := range backends {
@@ -187,7 +129,7 @@ func TestModelGatewayRealExternalUpstream(t *testing.T) {
 					if resp.StatusCode != http.StatusOK || perr != nil || !strings.Contains(answer, realupstreamtest.MarkerAnswer) {
 						verdict = "FAIL"
 						t.Errorf("%s conversion=%s %s stream=%v: %d %v\n%s", b.plugin, conv, proto, stream, resp.StatusCode, perr,
-							realupstreamtest.Redact(string(raw))[max(0, len(raw)-400):])
+							tailOf(string(raw), 400))
 					}
 					t.Logf("RESULT %s host /m/ %s conversion=%s client=%s stream=%v status=%d", verdict, b.plugin, conv, proto, stream, resp.StatusCode)
 				}
@@ -217,31 +159,8 @@ func TestModelGatewayRealExternalUpstream(t *testing.T) {
 		}
 	}
 
-	var dump strings.Builder
-	var tables []string
-	if err := db.WithScopeTx(ctx, store.Scope{Platform: true}, func(_ *sqlc.Queries, tx pgx.Tx) error {
-		rows, err := tx.Query(ctx, `SELECT table_name FROM information_schema.tables WHERE table_schema = 'public' AND table_type = 'BASE TABLE'`)
-		if err != nil {
-			return err
-		}
-		tables, err = pgx.CollectRows(rows, pgx.RowTo[string])
-		return err
-	}); err != nil {
-		t.Fatal(err)
-	}
-	read := 0
-	for _, tbl := range tables {
-		_ = db.WithScopeTx(ctx, store.Scope{Platform: true}, func(_ *sqlc.Queries, tx pgx.Tx) error {
-			var s string
-			if err := tx.QueryRow(ctx, `SELECT coalesce(string_agg(t::text, E'\n'), '') FROM `+pgx.Identifier{tbl}.Sanitize()+` t`).Scan(&s); err != nil {
-				return err
-			}
-			read++
-			dump.WriteString(s)
-			return nil
-		})
-	}
-	all := logs.String() + dump.String()
+	dump, read, tableCount := dumpPublicTables(ctx, t)
+	all := logs.String() + dump
 	for _, m := range append(realupstreamtest.Markers, "og-ph-placeholder") {
 		if strings.Contains(all, m) {
 			t.Errorf("%q reached the gateway logs or the database", m)
@@ -250,5 +169,5 @@ func TestModelGatewayRealExternalUpstream(t *testing.T) {
 	if realupstreamtest.LeaksSecret(all) {
 		t.Error("a key reached the gateway logs or the database")
 	}
-	t.Logf("checked %d gateway log bytes and %d of %d tables (%d bytes): no content marker, no key", len(logs.String()), read, len(tables), dump.Len())
+	t.Logf("checked %d gateway log bytes and %d of %d tables (%d bytes): no content marker, no key", len(logs.String()), read, tableCount, len(dump))
 }

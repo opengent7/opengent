@@ -156,14 +156,6 @@ describe("PoolPage", () => {
     const machines = await screen.findByRole("region", {
       name: i18n.t("platform:pool.machines.title"),
     });
-    expect(screen.getByText(i18n.t("platform:pool.gvisorCompatTitle"))).toBeVisible();
-    expect(screen.getByText(i18n.t("platform:pool.gvisorCompatDescription"))).toBeVisible();
-    expect(screen.getByText(i18n.t("platform:pool.gvisorCompatDescription"))).toHaveTextContent(
-      /Docker.*K8s|Kubernetes.*模式 A|Mode A/i,
-    );
-    expect(screen.getByText(i18n.t("platform:pool.gvisorCompatDescription"))).toHaveTextContent(
-      /模式 B|Mode B/i,
-    );
     const row = await within(machines).findByRole("row", { name: /pool-gvisor-1/ });
     await user.click(within(row).getByRole("button", { name: i18n.t("platform:pool.grants.add") }));
 

@@ -483,14 +483,16 @@ func (s *OTLPExporterService) Test(ctx context.Context, id string) (TenantOTLPEx
 	latencyMS := time.Since(start).Milliseconds()
 
 	if s.audit != nil {
-		_ = s.store.WithScopeTx(ctx, sc, func(q *sqlc.Queries, _ pgx.Tx) error {
+		if err := s.store.WithScopeTx(ctx, sc, func(q *sqlc.Queries, _ pgx.Tx) error {
 			return s.audit.Record(ctx, q, audit.Entry{
 				Action:       "testTenantOtlpExporter",
 				ResourceType: "otlp_exporter",
 				ResourceID:   row.ID,
 				Params:       map[string]any{"ok": probeErr == nil, "status_code": code, "error_class": errClass, "latency_ms": latencyMS},
 			})
-		})
+		}); err != nil {
+			return TenantOTLPExporterTestResult{}, fmt.Errorf("audit test tenant otlp exporter: %w", err)
+		}
 	}
 	return TenantOTLPExporterTestResult{
 		OK:         probeErr == nil,
@@ -536,7 +538,6 @@ func (s *OTLPExporterService) LoadTenantOTLPTargets(ctx context.Context, tenantI
 				ExportTraces:  r.ExportTraces,
 				ExportMetrics: r.ExportMetrics,
 				IncludeBodies: r.IncludeBodies && allowBodies,
-				PublicOnly:    true,
 			})
 		}
 		return nil

@@ -13,11 +13,6 @@ import (
 
 const OTLPProtocolHTTPJSON = "http/json"
 
-type OTLPHeader struct {
-	Name  string `json:"name"`
-	Value string `json:"value"`
-}
-
 func ValidateOTLPExporterName(name string) (string, error) {
 	n := strings.TrimSpace(name)
 	if n == "" || utf8.RuneCountInString(n) > 80 || strings.ContainsAny(n, "\r\n\x00") {
@@ -47,12 +42,18 @@ func ValidateOTLPHeaders(headers map[string]string) (map[string]string, []string
 	}
 	clean := make(map[string]string, len(headers))
 	names := make([]string, 0, len(headers))
+	seen := make(map[string]bool, len(headers))
 	for k, v := range headers {
 		name := strings.TrimSpace(k)
 		val := strings.TrimSpace(v)
 		if !headerNamePattern.MatchString(name) || IsForbiddenMCPHeader(name) {
 			return nil, nil, fmt.Errorf("invalid header name %q", k)
 		}
+		lower := strings.ToLower(name)
+		if seen[lower] {
+			return nil, nil, fmt.Errorf("duplicate header name %q", name)
+		}
+		seen[lower] = true
 		if val == "" || len(val) > 1024 || controlCharPattern.MatchString(val) {
 			return nil, nil, fmt.Errorf("invalid header value for %q", name)
 		}

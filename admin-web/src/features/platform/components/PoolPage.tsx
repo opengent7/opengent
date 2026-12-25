@@ -10,7 +10,6 @@ import {
   ServerIcon,
   ShareIcon,
   Trash2Icon,
-  XIcon,
 } from "~/components/icons";
 import { useDeferredValue, useState } from "react";
 import { useTranslation } from "react-i18next";
@@ -20,16 +19,11 @@ import { ConfirmDialog } from "~/components/ConfirmDialog";
 import { DataTable } from "~/components/DataTable";
 import { FilterSelect } from "~/components/FilterSelect";
 import { PageHeader } from "~/components/PageHeader";
+import { SearchInput } from "~/components/SearchInput";
 import { StatusBadge } from "~/components/StatusBadge";
 import { Alert, AlertDescription, AlertTitle } from "~/components/ui/alert";
 import { Badge } from "~/components/ui/badge";
 import { Button } from "~/components/ui/button";
-import {
-  InputGroup,
-  InputGroupAddon,
-  InputGroupButton,
-  InputGroupInput,
-} from "~/components/ui/input-group";
 import { machineKeys, POOL_TENANT, targetsQuery, tenantHeaders } from "~/features/machines/api";
 import { ConnectTargetWizard } from "~/features/machines/components/ConnectTargetWizard";
 import { platformKeys, poolGrantsQuery } from "~/features/platform/api";
@@ -347,27 +341,11 @@ export function PoolPage({ search, onSearchChange }: PoolPageProps = {}) {
           }
           toolbar={
             <div className="flex flex-wrap items-center gap-2">
-              <InputGroup className="w-60">
-                <InputGroupInput
-                  aria-label={t("machines:searchTargetsPlaceholder")}
-                  placeholder={t("machines:searchTargetsPlaceholder")}
-                  value={searchText}
-                  onChange={(e) => setSearchText(e.target.value)}
-                />
-                <InputGroupAddon>
-                  <SearchIcon />
-                </InputGroupAddon>
-                {searchText ? (
-                  <InputGroupAddon align="inline-end">
-                    <InputGroupButton
-                      aria-label={t("common:actions.clear")}
-                      onClick={() => setSearchText("")}
-                    >
-                      <XIcon />
-                    </InputGroupButton>
-                  </InputGroupAddon>
-                ) : null}
-              </InputGroup>
+              <SearchInput
+                value={searchText}
+                onChange={setSearchText}
+                placeholder={t("machines:searchTargetsPlaceholder")}
+              />
               <FilterSelect
                 label={t("machines:fields.type")}
                 allLabel={t("machines:allTypes")}

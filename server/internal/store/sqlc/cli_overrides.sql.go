@@ -114,41 +114,6 @@ func (q *Queries) GetRuntimeCLIOverride(ctx context.Context, id string) (Runtime
 	return i, err
 }
 
-const listPublishedRuntimeCLIOverrides = `-- name: ListPublishedRuntimeCLIOverrides :many
-SELECT id, driver, version, packages, status, blocked_reason, created_by, created_at, updated_at FROM runtime_cli_overrides WHERE status = 'published' ORDER BY driver ASC, created_at DESC, id DESC
-`
-
-// scope: platform runtime_cli_overrides is a platform-wide CLI override catalog
-func (q *Queries) ListPublishedRuntimeCLIOverrides(ctx context.Context) ([]RuntimeCliOverride, error) {
-	rows, err := q.db.Query(ctx, listPublishedRuntimeCLIOverrides)
-	if err != nil {
-		return nil, err
-	}
-	defer rows.Close()
-	items := []RuntimeCliOverride{}
-	for rows.Next() {
-		var i RuntimeCliOverride
-		if err := rows.Scan(
-			&i.ID,
-			&i.Driver,
-			&i.Version,
-			&i.Packages,
-			&i.Status,
-			&i.BlockedReason,
-			&i.CreatedBy,
-			&i.CreatedAt,
-			&i.UpdatedAt,
-		); err != nil {
-			return nil, err
-		}
-		items = append(items, i)
-	}
-	if err := rows.Err(); err != nil {
-		return nil, err
-	}
-	return items, nil
-}
-
 const listRuntimeCLIOverrides = `-- name: ListRuntimeCLIOverrides :many
 SELECT id, driver, version, packages, status, blocked_reason, created_by, created_at, updated_at FROM runtime_cli_overrides ORDER BY driver ASC, created_at DESC, id DESC
 `

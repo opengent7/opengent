@@ -101,10 +101,6 @@ func (r instanceGatewayRoutes) availableProtocols() []string {
 	return out
 }
 
-func (r instanceGatewayRoutes) applyEnv(env map[string]string) {
-	r.applyEnvForProtocols(env, nil)
-}
-
 func (r instanceGatewayRoutes) applyEnvForProtocols(env map[string]string, allowed map[string]bool) {
 	if len(r.entriesForProtocols(allowed)) > 0 {
 		env[EnvModelGateway] = "1"
@@ -451,22 +447,29 @@ func tenantAvailableGatewayProtocols(ctx context.Context, q *sqlc.Queries, tenan
 	return tenantGatewayProtocols(ctx, q, tenantID)
 }
 
-func tenantGatewayProtocols(ctx context.Context, q *sqlc.Queries, tenantID string) ([]string, error) {
+type tenantGatewayRouteIndex struct {
+	parsed       []parsedInstanceRouteGroup
+	providerByID map[string]sqlc.ListModelRouteProvidersRow
+	catalog      catalogIndex
+}
+
+type parsedInstanceRouteGroup struct {
+	row     sqlc.ListInstanceModelRoutesRow
+	members []domain.RouteMember
+}
+
+func loadTenantGatewayRouteIndex(ctx context.Context, q *sqlc.Queries, tenantID string) (tenantGatewayRouteIndex, error) {
 	groups, err := q.ListInstanceModelRoutes(ctx, tenantID)
 	if err != nil {
-		return nil, err
+		return tenantGatewayRouteIndex{}, err
 	}
-	type group struct {
-		row     sqlc.ListInstanceModelRoutesRow
-		members []domain.RouteMember
-	}
-	var parsed []group
+	var parsed []parsedInstanceRouteGroup
 	var providerIDs []string
 	seenProviders := map[string]struct{}{}
 	for _, g := range groups {
 		var members []domain.RouteMember
 		if err := json.Unmarshal(g.MembersSnapshot, &members); err != nil {
-			return nil, fmt.Errorf("decode members of route group %s: %w", g.RouteGroupID, err)
+			return tenantGatewayRouteIndex{}, fmt.Errorf("decode members of route group %s: %w", g.RouteGroupID, err)
 		}
 		for _, m := range members {
 			if _, seen := seenProviders[m.ProviderID]; !seen {
@@ -474,23 +477,23 @@ func tenantGatewayProtocols(ctx context.Context, q *sqlc.Queries, tenantID strin
 				providerIDs = append(providerIDs, m.ProviderID)
 			}
 		}
-		parsed = append(parsed, group{row: g, members: members})
+		parsed = append(parsed, parsedInstanceRouteGroup{row: g, members: members})
 	}
 	if len(providerIDs) == 0 {
-		return nil, nil
+		return tenantGatewayRouteIndex{}, nil
 	}
 	providers, err := q.ListModelRouteProviders(ctx, sqlc.ListModelRouteProvidersParams{TenantID: tenantID, ProviderIds: providerIDs})
 	if err != nil {
-		return nil, err
+		return tenantGatewayRouteIndex{}, err
 	}
 	entries, err := q.ListModelRouteCatalogEntries(ctx, sqlc.ListModelRouteCatalogEntriesParams{TenantID: tenantID, ProviderIds: providerIDs})
 	if err != nil {
-		return nil, err
+		return tenantGatewayRouteIndex{}, err
 	}
 	catalog := newCatalogIndex(entries)
 	accounts, err := q.ListModelRouteAccounts(ctx, sqlc.ListModelRouteAccountsParams{TenantID: tenantID, ProviderIds: providerIDs})
 	if err != nil {
-		return nil, err
+		return tenantGatewayRouteIndex{}, err
 	}
 	withAccount := map[string]bool{}
 	for _, a := range accounts {
@@ -502,22 +505,34 @@ func tenantGatewayProtocols(ctx context.Context, q *sqlc.Queries, tenantID strin
 			providerByID[p.ID] = p
 		}
 	}
+	return tenantGatewayRouteIndex{parsed: parsed, providerByID: providerByID, catalog: catalog}, nil
+}
+
+func (idx tenantGatewayRouteIndex) servesProtocol(g parsedInstanceRouteGroup, client wire.Protocol) bool {
+	return slices.ContainsFunc(g.members, func(m domain.RouteMember) bool {
+		p, ok := idx.providerByID[m.ProviderID]
+		if !ok || !projectScopesOverlap(g.row.AllowedProjectIds, p.AllowedProjectIds) {
+			return false
+		}
+		if _, hasURL := gatewayProtocolURL(p, m.Protocol); !hasURL {
+			return false
+		}
+		up := wire.Protocol(m.Protocol)
+		_, servedByCatalog := idx.catalog.serves(m)
+		return servedByCatalog && (up == client || translate.Supported(client, up))
+	})
+}
+
+func tenantGatewayProtocols(ctx context.Context, q *sqlc.Queries, tenantID string) ([]string, error) {
+	idx, err := loadTenantGatewayRouteIndex(ctx, q, tenantID)
+	if err != nil || len(idx.parsed) == 0 {
+		return nil, err
+	}
 	var out []string
 	for _, proto := range instanceGatewayProtocols {
 		client := wire.Protocol(proto)
-		for _, g := range parsed {
-			if slices.ContainsFunc(g.members, func(m domain.RouteMember) bool {
-				p, ok := providerByID[m.ProviderID]
-				if !ok || !projectScopesOverlap(g.row.AllowedProjectIds, p.AllowedProjectIds) {
-					return false
-				}
-				if _, hasURL := gatewayProtocolURL(p, m.Protocol); !hasURL {
-					return false
-				}
-				up := wire.Protocol(m.Protocol)
-				_, servedByCatalog := catalog.serves(m)
-				return servedByCatalog && (up == client || translate.Supported(client, up))
-			}) {
+		for _, g := range idx.parsed {
+			if idx.servesProtocol(g, client) {
 				out = append(out, proto)
 				break
 			}
@@ -527,62 +542,11 @@ func tenantGatewayProtocols(ctx context.Context, q *sqlc.Queries, tenantID strin
 }
 
 func tenantGatewayProviderTypes(ctx context.Context, q *sqlc.Queries, tenantID string) ([]string, error) {
-	groups, err := q.ListInstanceModelRoutes(ctx, tenantID)
-	if err != nil {
+	idx, err := loadTenantGatewayRouteIndex(ctx, q, tenantID)
+	if err != nil || len(idx.parsed) == 0 {
 		return nil, err
-	}
-	type group struct {
-		row     sqlc.ListInstanceModelRoutesRow
-		members []domain.RouteMember
-	}
-	var parsed []group
-	var providerIDs []string
-	seenProviders := map[string]struct{}{}
-	for _, g := range groups {
-		var members []domain.RouteMember
-		if err := json.Unmarshal(g.MembersSnapshot, &members); err != nil {
-			return nil, fmt.Errorf("decode members of route group %s: %w", g.RouteGroupID, err)
-		}
-		for _, m := range members {
-			if _, seen := seenProviders[m.ProviderID]; !seen {
-				seenProviders[m.ProviderID] = struct{}{}
-				providerIDs = append(providerIDs, m.ProviderID)
-			}
-		}
-		parsed = append(parsed, group{row: g, members: members})
-	}
-	if len(providerIDs) == 0 {
-		return nil, nil
-	}
-	providers, err := q.ListModelRouteProviders(ctx, sqlc.ListModelRouteProvidersParams{TenantID: tenantID, ProviderIds: providerIDs})
-	if err != nil {
-		return nil, err
-	}
-	entries, err := q.ListModelRouteCatalogEntries(ctx, sqlc.ListModelRouteCatalogEntriesParams{TenantID: tenantID, ProviderIds: providerIDs})
-	if err != nil {
-		return nil, err
-	}
-	catalog := newCatalogIndex(entries)
-	accounts, err := q.ListModelRouteAccounts(ctx, sqlc.ListModelRouteAccountsParams{TenantID: tenantID, ProviderIds: providerIDs})
-	if err != nil {
-		return nil, err
-	}
-	withAccount := map[string]bool{}
-	for _, a := range accounts {
-		withAccount[a.ProviderID] = true
-	}
-	providerByID := map[string]sqlc.ListModelRouteProvidersRow{}
-	for _, p := range providers {
-		if p.Status == domain.GatewayStatusActive && (p.ProviderKind == domain.GatewayKindExternal || withAccount[p.ID]) {
-			providerByID[p.ID] = p
-		}
 	}
 	var out []string
-	add := func(t string) {
-		if !slices.Contains(out, t) {
-			out = append(out, t)
-		}
-	}
 	acpProtocols := []struct {
 		client       wire.Protocol
 		providerType string
@@ -590,24 +554,13 @@ func tenantGatewayProviderTypes(ctx context.Context, q *sqlc.Queries, tenantID s
 		{wire.Protocol(adapter.GatewayAnthropic), "anthropic"},
 		{wire.Protocol(adapter.GatewayChat), "openai"},
 	}
-	for _, g := range parsed {
+	for _, g := range idx.parsed {
 		for _, ap := range acpProtocols {
 			if slices.Contains(out, ap.providerType) {
 				continue
 			}
-			if slices.ContainsFunc(g.members, func(m domain.RouteMember) bool {
-				p, ok := providerByID[m.ProviderID]
-				if !ok || !projectScopesOverlap(g.row.AllowedProjectIds, p.AllowedProjectIds) {
-					return false
-				}
-				if _, hasURL := gatewayProtocolURL(p, m.Protocol); !hasURL {
-					return false
-				}
-				up := wire.Protocol(m.Protocol)
-				_, servedByCatalog := catalog.serves(m)
-				return servedByCatalog && (up == ap.client || translate.Supported(ap.client, up))
-			}) {
-				add(ap.providerType)
+			if idx.servesProtocol(g, ap.client) {
+				out = append(out, ap.providerType)
 			}
 		}
 	}

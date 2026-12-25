@@ -686,8 +686,6 @@ var errFailed = errors.New("instance failed")
 
 var errUnschedulable = errors.New("instance pod was not scheduled in time")
 
-var errUnschedulableWithdrawFailed = errors.New("instance pod was not scheduled in time and withdrawal could not be confirmed")
-
 func (a *Agent) wait(ctx context.Context, instanceID, attemptID string, progress func(*v1alpha1.AgentInstance)) error {
 	r, err := a.inst.WaitResult(ctx, instanceID, attemptID, progress)
 	if err != nil {

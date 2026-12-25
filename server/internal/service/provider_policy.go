@@ -875,9 +875,9 @@ func poolGVisorIncompatibleWarning(drivers []string) map[string]any {
 	}
 }
 
-func syncTenantProviderForACP(ctx context.Context, q *sqlc.Queries, tenantID, acpKey string, enabled bool, userID string) error {
+func syncTenantProviderPreservingOverrides(ctx context.Context, q *sqlc.Queries, tenantID, driver, acpKey string, enabled bool, userID string) error {
 	cur, err := q.GetTenantProvider(ctx, sqlc.GetTenantProviderParams{
-		TenantID: tenantID, Driver: domain.ProviderDriverACPRegistry, AcpKey: acpKey,
+		TenantID: tenantID, Driver: driver, AcpKey: acpKey,
 	})
 	protoOverride := ""
 	defaultModel := ""
@@ -893,7 +893,7 @@ func syncTenantProviderForACP(ctx context.Context, q *sqlc.Queries, tenantID, ac
 	}
 	_, err = q.UpsertTenantProvider(ctx, sqlc.UpsertTenantProviderParams{
 		TenantID:              tenantID,
-		Driver:                domain.ProviderDriverACPRegistry,
+		Driver:                driver,
 		AcpKey:                acpKey,
 		Enabled:               enabled,
 		RouteProtocolOverride: protoOverride,
@@ -902,4 +902,8 @@ func syncTenantProviderForACP(ctx context.Context, q *sqlc.Queries, tenantID, ac
 		UpdatedBy:             text(userID),
 	})
 	return err
+}
+
+func syncTenantProviderForACP(ctx context.Context, q *sqlc.Queries, tenantID, acpKey string, enabled bool, userID string) error {
+	return syncTenantProviderPreservingOverrides(ctx, q, tenantID, domain.ProviderDriverACPRegistry, acpKey, enabled, userID)
 }

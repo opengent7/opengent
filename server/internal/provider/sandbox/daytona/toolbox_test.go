@@ -1,6 +1,7 @@
 package daytona
 
 import (
+	"cmp"
 	"encoding/json"
 	"io"
 	"net/http"
@@ -116,7 +117,7 @@ func TestToolboxDiscoveryCredentialBoundary(t *testing.T) {
 					}
 					return &http.Response{StatusCode: status, Body: io.NopCloser(strings.NewReader(`{"url":"` + tc.result + `"}`))}, nil
 				}
-				require.Equal(t, cmpOr(tc.result, defaultToolbox)+"/box-1/process/execute", r.URL.String())
+				require.Equal(t, cmp.Or(tc.result, defaultToolbox)+"/box-1/process/execute", r.URL.String())
 				return &http.Response{StatusCode: http.StatusOK, Body: io.NopCloser(strings.NewReader(`{"exitCode":0}`))}, nil
 			})}}
 			err := d.exec(t.Context(), sandbox.Target{Endpoint: tc.endpoint, APIKey: "fake-key"}, &sandboxInfo{ID: "box-1"}, "init", nil, nil, nil)

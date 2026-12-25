@@ -5,83 +5,22 @@ package test
 import (
 	"bufio"
 	"bytes"
-	"context"
-	"crypto/tls"
 	"encoding/json"
-	"encoding/pem"
 	"io"
-	"net"
 	"net/http"
-	"os"
 	"strings"
 	"testing"
 	"time"
 
-	dockerclient "github.com/moby/moby/client"
-
 	"github.com/opengent7/opengent/server/internal/auth"
 	"github.com/opengent7/opengent/server/internal/pkg/clock"
-	"github.com/opengent7/opengent/server/internal/pkg/ids"
-	"github.com/opengent7/opengent/server/internal/pki"
-	"github.com/opengent7/opengent/server/internal/provider/docker"
 	"github.com/opengent7/opengent/server/internal/runtimeagent"
 )
 
 func TestRealRuntimeMCPEndpoint(t *testing.T) {
-	image := os.Getenv("OPENGENT_TEST_RUNTIME_IMAGE")
-	if image == "" {
-		t.Skip("set OPENGENT_TEST_RUNTIME_IMAGE to run the real Runtime MCP endpoint test")
-	}
-	ctx := context.Background()
-	prov, err := docker.New(docker.Options{ReadOnlyRootfs: true, StopGrace: 20 * time.Second, SubnetPool: testSubnetPool})
-	if err != nil {
-		t.Fatal(err)
-	}
-	defer func() { _ = prov.Close() }()
-	ca, _, _, err := pki.GenerateCA("Test Platform CA", clock.Real{})
-	if err != nil {
-		t.Fatal(err)
-	}
-	caPEM := pem.EncodeToMemory(&pem.Block{Type: "CERTIFICATE", Bytes: ca.Certificate().Raw})
-	spec := docker.Spec{
-		InstanceID: ids.New(ids.Instance), TenantID: ids.New(ids.Tenant), Image: image,
-		CPUMillis: 2000, MemoryBytes: 2 << 30, Env: map[string]string{"OPENGENT_PLATFORM_CA": string(caPEM)},
-	}
-	cli, err := dockerclient.New(dockerclient.FromEnv)
-	if err != nil {
-		t.Fatal(err)
-	}
-	defer func() { _ = cli.Close() }()
-	name := "og-" + spec.InstanceID
-	t.Cleanup(func() {
-		_ = prov.Delete(ctx, spec.InstanceID, false)
-		_, _ = cli.NetworkRemove(ctx, "og-"+spec.TenantID, dockerclient.NetworkRemoveOptions{})
-	})
-	if err := prov.Ensure(ctx, spec); err != nil {
-		t.Fatal(err)
-	}
-	platform, err := ca.IssuePlatformClient("control-plane", time.Hour)
-	if err != nil {
-		t.Fatal(err)
-	}
-	dialTLS := func(ctx context.Context, port uint32) (*tls.Conn, error) {
-		dctx, cancel := context.WithTimeout(ctx, 2*time.Second)
-		defer cancel()
-		raw, err := prov.Dial(dctx, spec.InstanceID, port)
-		if err != nil {
-			return nil, err
-		}
-		c := tls.Client(raw, &tls.Config{MinVersion: tls.VersionTLS13, InsecureSkipVerify: true, Certificates: []tls.Certificate{platform}}) //nolint:gosec // D-020
-		return c, c.HandshakeContext(ctx)
-	}
-	client := func(port uint32) *http.Client {
-		return &http.Client{Timeout: 30 * time.Second, Transport: &http.Transport{
-			DisableKeepAlives: true,
-			DialTLSContext:    func(ctx context.Context, _, _ string) (net.Conn, error) { return dialTLS(ctx, port) },
-		}}
-	}
-	api, t3 := client(7444), client(7443)
-	eventually(t, "runtime agent answering", func() bool { return statusOK(api) })
+	f := startRealRuntimeContainer(t, "set OPENGENT_TEST_RUNTIME_IMAGE to run the real Runtime MCP endpoint test")
+	spec, name := f.spec, f.name
+	api, t3 := f.client(7444, 30*time.Second), f.client(7443, 30*time.Second)
 
 	signer, err := auth.NewAssertionSigner(bytes.Repeat([]byte{7}, 32), "https://opengent.test", clock.Real{})
 	if err != nil {
@@ -91,15 +30,7 @@ func TestRealRuntimeMCPEndpoint(t *testing.T) {
 		"T3CODE_OPENGENT_TRUSTED_ISSUER": signer.Issuer(), "T3CODE_OPENGENT_TRUSTED_AUDIENCE": spec.InstanceID,
 		"T3CODE_OPENGENT_TRUSTED_PUBLIC_KEY": signer.PublicKeyPEM(), "T3CODE_MCP_ENDPOINT": "1",
 	}, "files": []any{}})
-	req, _ := http.NewRequest(http.MethodPut, "https://instance/v1/config", bytes.NewReader(env))
-	resp, err := api.Do(req)
-	if err != nil {
-		t.Fatal(err)
-	}
-	_ = resp.Body.Close()
-	if resp.StatusCode != http.StatusOK && resp.StatusCode != http.StatusNoContent {
-		t.Fatalf("put config: %d", resp.StatusCode)
-	}
+	f.putConfig(t, api, env)
 	eventually(t, "real T3 runtime ready", func() bool {
 		var st runtimeagent.StatusResponse
 		r, err := api.Get("https://instance/v1/status")

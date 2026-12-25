@@ -134,6 +134,62 @@ export function useProviderModels({
     duplicateModels: duplicateModels ?? [],
   }));
 
+  const pruneAndClampForProtocols = (
+    staleIds: Set<string>,
+    configuredProtos: Protocol[],
+    catalogIds: Set<string>,
+  ) => {
+    if (staleIds.size > 0) {
+      setSelectedOverrides((prev) => {
+        const next = { ...prev };
+        for (const id of staleIds) {
+          delete next[id];
+        }
+        return next;
+      });
+    }
+    if (staleIds.size > 0 || configuredProtos.length > 0) {
+      setProtocolOverrides((prev) => {
+        let changed = false;
+        const next: Record<string, Protocol[]> = {};
+        for (const [id, protos] of Object.entries(prev)) {
+          if (staleIds.has(id)) {
+            changed = true;
+            continue;
+          }
+          if (configuredProtos.length > 0 && !catalogIds.has(id)) {
+            const filtered = protos.filter((p) => configuredProtos.includes(p));
+            if (filtered.length !== protos.length) {
+              changed = true;
+              if (filtered.length > 0) next[id] = filtered;
+              continue;
+            }
+          }
+          next[id] = protos;
+        }
+        return changed ? next : prev;
+      });
+    }
+    if (configuredProtos.length > 0 && manualModels.length > 0) {
+      setManualModels((prev) => {
+        let changed = false;
+        const next = prev.map((m) => {
+          const filtered = m.protocols.filter((p) => configuredProtos.includes(p));
+          const updated = filtered.length > 0 ? filtered : [configuredProtos[0]!];
+          if (
+            updated.length !== m.protocols.length ||
+            updated.some((p, i) => p !== m.protocols[i])
+          ) {
+            changed = true;
+            return { ...m, protocols: updated };
+          }
+          return m;
+        });
+        return changed ? next : prev;
+      });
+    }
+  };
+
   const reconcileForUrls = (nextUrls: DraftUrls, opts?: { clearPresets?: boolean }) => {
     const configured = configuredProtocolsForUrls(nextUrls);
     const catalogIds = new Set((catalogQuery.data ?? []).map((e) => e.backend_model));
@@ -188,55 +244,7 @@ export function useProviderModels({
         staleIds.add(id);
       }
     }
-    if (staleIds.size > 0) {
-      setSelectedOverrides((prev) => {
-        const next = { ...prev };
-        for (const id of staleIds) {
-          delete next[id];
-        }
-        return next;
-      });
-    }
-    if (staleIds.size > 0 || configured.length > 0) {
-      setProtocolOverrides((prev) => {
-        let changed = false;
-        const next: Record<string, Protocol[]> = {};
-        for (const [id, protos] of Object.entries(prev)) {
-          if (staleIds.has(id)) {
-            changed = true;
-            continue;
-          }
-          if (configured.length > 0 && !catalogIds.has(id)) {
-            const filtered = protos.filter((p) => configured.includes(p));
-            if (filtered.length !== protos.length) {
-              changed = true;
-              if (filtered.length > 0) next[id] = filtered;
-              continue;
-            }
-          }
-          next[id] = protos;
-        }
-        return changed ? next : prev;
-      });
-    }
-    if (configured.length > 0 && manualModels.length > 0) {
-      setManualModels((prev) => {
-        let changed = false;
-        const next = prev.map((m) => {
-          const filtered = m.protocols.filter((p) => configured.includes(p));
-          const updated = filtered.length > 0 ? filtered : [configured[0]!];
-          if (
-            updated.length !== m.protocols.length ||
-            updated.some((p, i) => p !== m.protocols[i])
-          ) {
-            changed = true;
-            return { ...m, protocols: updated };
-          }
-          return m;
-        });
-        return changed ? next : prev;
-      });
-    }
+    pruneAndClampForProtocols(staleIds, configured, catalogIds);
   };
 
   const applyPresetSelection = (
@@ -245,61 +253,15 @@ export function useProviderModels({
     configuredProtos: Protocol[],
     canFetch: boolean,
   ) => {
-    const prevTransientIds = new Set([
-      ...presetModels.map((m) => m.id),
-      ...discoveredModels.map((m) => m.id),
-    ]);
     const manualIds = new Set(manualModels.map((m) => m.id));
     const catalogIds = new Set((catalogQuery.data ?? []).map((e) => e.backend_model));
-    if (prevTransientIds.size > 0) {
-      setSelectedOverrides((prev) => {
-        const next = { ...prev };
-        for (const id of prevTransientIds) {
-          if (!manualIds.has(id) && !catalogIds.has(id)) delete next[id];
-        }
-        return next;
-      });
+    const staleIds = new Set<string>();
+    for (const id of [...presetModels.map((m) => m.id), ...discoveredModels.map((m) => m.id)]) {
+      if (!manualIds.has(id) && !catalogIds.has(id)) {
+        staleIds.add(id);
+      }
     }
-    if (prevTransientIds.size > 0 || configuredProtos.length > 0) {
-      setProtocolOverrides((prev) => {
-        let changed = false;
-        const next: Record<string, Protocol[]> = {};
-        for (const [id, protos] of Object.entries(prev)) {
-          if (prevTransientIds.has(id) && !manualIds.has(id) && !catalogIds.has(id)) {
-            changed = true;
-            continue;
-          }
-          if (configuredProtos.length > 0 && !catalogIds.has(id)) {
-            const filtered = protos.filter((p) => configuredProtos.includes(p));
-            if (filtered.length !== protos.length) {
-              changed = true;
-              if (filtered.length > 0) next[id] = filtered;
-              continue;
-            }
-          }
-          next[id] = protos;
-        }
-        return changed ? next : prev;
-      });
-    }
-    if (configuredProtos.length > 0 && manualModels.length > 0) {
-      setManualModels((prev) => {
-        let changed = false;
-        const next = prev.map((m) => {
-          const filtered = m.protocols.filter((p) => configuredProtos.includes(p));
-          const updated = filtered.length > 0 ? filtered : [configuredProtos[0]!];
-          if (
-            updated.length !== m.protocols.length ||
-            updated.some((p, i) => p !== m.protocols[i])
-          ) {
-            changed = true;
-            return { ...m, protocols: updated };
-          }
-          return m;
-        });
-        return changed ? next : prev;
-      });
-    }
+    pruneAndClampForProtocols(staleIds, configuredProtos, catalogIds);
     setFetchModels(canFetch);
     setFetchError(null);
     setDiscoveredModels([]);

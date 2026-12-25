@@ -227,10 +227,6 @@ ORDER BY created_at, id LIMIT sqlc.arg('page_limit');
 -- name: GetModelCatalogEntry :one
 SELECT * FROM model_catalog_entries WHERE tenant_id = $1 AND provider_id = $2 AND id = $3;
 
--- name: FindModelCatalogEntry :one
-SELECT * FROM model_catalog_entries
-WHERE tenant_id = $1 AND provider_id = $2 AND backend_model = $3 AND backend_route_ref = $4;
-
 -- name: FindModelCatalogEntryForShare :one
 SELECT * FROM model_catalog_entries
 WHERE tenant_id = $1 AND provider_id = $2 AND backend_model = $3 AND backend_route_ref = $4
@@ -262,21 +258,6 @@ RETURNING *;
 -- name: DeleteModelCatalogEntry :execrows
 DELETE FROM model_catalog_entries WHERE tenant_id = $1 AND provider_id = $2 AND id = $3;
 
--- name: ModelCatalogEntryInUse :one
-SELECT EXISTS (
-    SELECT 1 FROM model_route_members m
-    WHERE m.tenant_id = sqlc.arg('tenant_id') AND m.provider_id = sqlc.arg('provider_id')
-      AND m.backend_model = sqlc.arg('backend_model') AND m.backend_route_ref = sqlc.arg('backend_route_ref')
-    UNION ALL
-    SELECT 1 FROM model_route_groups g
-    JOIN model_route_revisions r ON r.tenant_id = g.tenant_id AND r.id = g.published_revision_id
-    WHERE g.tenant_id = sqlc.arg('tenant_id')
-      AND g.status = 'published'
-      AND r.members_snapshot @> jsonb_build_array(jsonb_build_object(
-          'provider_id', sqlc.arg('provider_id')::text, 'backend_model', sqlc.arg('backend_model')::text,
-          'backend_route_ref', sqlc.arg('backend_route_ref')::text))
-);
-
 -- name: ListDueModelSyncProviders :many
 -- scope: platform 周期任务扫描到期的模型目录同步连接。
 SELECT tenant_id, id FROM model_gateway_providers
@@ -307,9 +288,6 @@ FOR UPDATE;
 SELECT id, backend_model, model_slug, enabled, disabled_reason FROM model_catalog_entries
 WHERE tenant_id = $1 AND provider_id = $2
 ORDER BY created_at, id;
-
--- name: ListModelCatalogBackendModels :many
-SELECT DISTINCT backend_model FROM model_catalog_entries WHERE tenant_id = $1 AND provider_id = $2;
 
 -- name: AutoDisableModelCatalogEntry :one
 UPDATE model_catalog_entries

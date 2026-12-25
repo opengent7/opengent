@@ -24,8 +24,6 @@ type CaptureEpochSnapshot struct {
 	PlatformBodyCaptureEpoch   int64
 	TenantEvalBodyCaptureEpoch int64
 	SuiteCaptureEpoch          int64
-	MaxBytes                   int
-	RetentionDays              int
 }
 
 type RecordEvalPayloadInput struct {
@@ -117,7 +115,7 @@ func loadGateSettings(ctx context.Context, q *sqlc.Queries, tenantID string) (do
 	return plat, sec, nil
 }
 
-func evalCaptureGateError(platformAllowBodyCapture, _ bool) error {
+func evalCaptureGateError(platformAllowBodyCapture bool) error {
 	reason := "eval_capture_tenant_disabled"
 	if !platformAllowBodyCapture {
 		reason = "eval_capture_platform_disabled"
@@ -157,7 +155,7 @@ func (s *Service) SetSuiteCaptureEnabled(ctx context.Context, tenantID, suiteID,
 			return err
 		}
 		if enabled && (!plat.AllowBodyCapture || !sec.EvalBodyCapture) {
-			return evalCaptureGateError(plat.AllowBodyCapture, sec.EvalBodyCapture)
+			return evalCaptureGateError(plat.AllowBodyCapture)
 		}
 		updated, err := q.SetEvalSuiteCaptureEnabled(ctx, sqlc.SetEvalSuiteCaptureEnabledParams{
 			TenantID:       tenantID,
@@ -208,8 +206,6 @@ func (s *Service) SnapshotCaptureEpochs(ctx context.Context, tenantID, suiteID s
 			PlatformBodyCaptureEpoch:   plat.BodyCaptureEpoch,
 			TenantEvalBodyCaptureEpoch: sec.EvalBodyCaptureEpoch,
 			SuiteCaptureEpoch:          suite.CaptureEpoch,
-			MaxBytes:                   plat.EffectiveBodyCaptureMaxBytes(),
-			RetentionDays:              plat.EffectiveBodyCaptureRetentionDays(),
 		}
 		return nil
 	})

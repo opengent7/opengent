@@ -1,13 +1,19 @@
 package oginit
 
 import (
+	"bufio"
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"slices"
 	"strings"
+	"sync"
+	"sync/atomic"
+	"syscall"
 	"testing"
 	"time"
 
@@ -19,7 +25,7 @@ func TestWriteSecretsDoesNotFollowTemporarySymlink(t *testing.T) {
 	outside := filepath.Join(t.TempDir(), "persistent-file")
 	require.NoError(t, os.WriteFile(outside, []byte("unchanged"), 0o600))
 	require.NoError(t, os.Symlink(outside, filepath.Join(dir, ".og-tmp-token")))
-	require.NoError(t, writeSecrets(strings.NewReader(`[{"name":"token","content":"secret"}]`), dir))
+	require.NoError(t, writeSecretsVerified(strings.NewReader(`[{"name":"token","content":"secret"}]`), dir, nil))
 	data, err := os.ReadFile(outside) //nolint:gosec // Isolated test fixture.
 	require.NoError(t, err)
 	require.Equal(t, "unchanged", string(data))
@@ -33,7 +39,7 @@ func TestWriteSecretsDoesNotReuseTemporaryPermissions(t *testing.T) {
 	dir := t.TempDir()
 	stale := filepath.Join(dir, ".og-tmp-token")
 	require.NoError(t, os.WriteFile(stale, []byte("stale"), 0o600))
-	require.NoError(t, writeSecrets(strings.NewReader(`[{"name":"token","content":"secret"}]`), dir))
+	require.NoError(t, writeSecretsVerified(strings.NewReader(`[{"name":"token","content":"secret"}]`), dir, nil))
 	info, err := os.Stat(filepath.Join(dir, "token"))
 	require.NoError(t, err)
 	require.Equal(t, os.FileMode(0o400), info.Mode().Perm())
@@ -51,7 +57,7 @@ func TestWriteAtomicFileCleansUpAfterRenameFailure(t *testing.T) {
 }
 
 func TestDecodeCapabilityReportReturnsFailures(t *testing.T) {
-	report, err := decodeCapabilityReport([]byte("diagnostic\n" + `{"warnings":["member conflict"],"removed":["codex mcp personal"],"failures":["plugin install failed"]}`))
+	report, err := decodeCapabilityReport([]byte("[warn] diagnostic {note}\n" + `{"warnings":["member conflict"],"removed":["codex mcp personal"],"failures":["plugin install failed"]}`))
 	if len(report.Warnings) != 1 || report.Warnings[0] != "member conflict" || !slices.Equal(report.Removed, []string{"codex mcp personal"}) {
 		t.Fatalf("report: %+v", report)
 	}
@@ -62,6 +68,44 @@ func TestDecodeCapabilityReportReturnsFailures(t *testing.T) {
 	if !errors.As(err, &applyErr) || len(applyErr.Failures) != 1 {
 		t.Fatalf("adapter failures must remain distinguishable: %#v", err)
 	}
+}
+
+func TestLastJSON(t *testing.T) {
+	cases := []struct {
+		name string
+		in   string
+		want string
+	}{
+		{name: "empty", in: "", want: ""},
+		{name: "plain text", in: "no json here", want: "no json here"},
+		{name: "leading bracket diagnostic before object", in: "[warn] something\n{\"warnings\":[]}\n", want: `{"warnings":[]}`},
+		{name: "leading brace diagnostic before array", in: "note {x}\n[\"a\",\"b\"]\n", want: `["a","b"]`},
+		{name: "multiple json values returns trailing object", in: "[1,2]\n{\"a\":1} {\"b\":2}\n", want: `{"b":2}`},
+		{name: "pretty printed object with brackets and escaped quotes", in: "[warn] \"unclosed\n{\n  \"warnings\": [\"[tag] \\\" } \\\\\"]\n}\n", want: "{\n  \"warnings\": [\"[tag] \\\" } \\\\\"]\n}"},
+		{name: "nested object stays intact", in: "prefix {\"outer\":{\"inner\":1}}", want: `{"outer":{"inner":1}}`},
+		{name: "trailing garbage is not skipped", in: "{\"ok\":true}\n[debug] done", want: "{\"ok\":true}\n[debug] done"},
+		{name: "invalid trailing object falls back to trimmed", in: "[warn] msg\n{bad}", want: "[warn] msg\n{bad}"},
+		{name: "utf8 string values", in: "[info] 中文\n{\"msg\":\"你好 } ]\"}", want: `{"msg":"你好 } ]"}`},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			require.Equal(t, tc.want, string(lastJSON([]byte(tc.in))))
+		})
+	}
+}
+
+func writeFilesFromStdinForTest(t *testing.T, home string, files []File) error {
+	t.Helper()
+	oldStdin := os.Stdin
+	defer func() { os.Stdin = oldStdin }()
+	input, err := os.CreateTemp(t.TempDir(), "files-*.json")
+	require.NoError(t, err)
+	defer func() { _ = input.Close() }()
+	require.NoError(t, json.NewEncoder(input).Encode(files))
+	_, err = input.Seek(0, 0)
+	require.NoError(t, err)
+	os.Stdin = input
+	return WriteFilesFromStdin(home, filepath.Join(home, ".t3"))
 }
 
 func TestWriteFilesFromStdinMergesSettingsAndDeletesFiles(t *testing.T) {
@@ -81,25 +125,11 @@ func TestWriteFilesFromStdinMergesSettingsAndDeletesFiles(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	oldStdin := os.Stdin
-	defer func() { os.Stdin = oldStdin }()
-	input, err := os.CreateTemp(t.TempDir(), "files-*.json")
-	if err != nil {
-		t.Fatal(err)
-	}
-	defer func() { _ = input.Close() }()
 	files := []File{
 		{Path: ".t3/userdata/settings.json", Content: `{"providerInstances":{}}`, Mode: 0o600, MergeJSON: true, ModelLists: map[string][]string{"codex": {"route-a"}}},
 		{Path: ".codex/config.toml", Delete: true},
 	}
-	if err := json.NewEncoder(input).Encode(files); err != nil {
-		t.Fatal(err)
-	}
-	if _, err := input.Seek(0, 0); err != nil {
-		t.Fatal(err)
-	}
-	os.Stdin = input
-	if err := WriteFilesFromStdin(home, filepath.Join(home, ".t3")); err != nil {
+	if err := writeFilesFromStdinForTest(t, home, files); err != nil {
 		t.Fatal(err)
 	}
 
@@ -136,18 +166,9 @@ func TestWriteFilesFromStdinPreservesExplicitProviderUpdateChecks(t *testing.T) 
 	require.NoError(t, os.MkdirAll(filepath.Dir(settingsPath), 0o700))
 	require.NoError(t, os.WriteFile(settingsPath, []byte(`{"enableProviderUpdateChecks":true}`), 0o600))
 
-	oldStdin := os.Stdin
-	defer func() { os.Stdin = oldStdin }()
-	input, err := os.CreateTemp(t.TempDir(), "files-*.json")
-	require.NoError(t, err)
-	defer func() { _ = input.Close() }()
-	require.NoError(t, json.NewEncoder(input).Encode([]File{
+	require.NoError(t, writeFilesFromStdinForTest(t, home, []File{
 		{Path: ".t3/userdata/settings.json", Content: `{"providerInstances":{}}`, Mode: 0o600, MergeJSON: true},
 	}))
-	_, err = input.Seek(0, 0)
-	require.NoError(t, err)
-	os.Stdin = input
-	require.NoError(t, WriteFilesFromStdin(home, filepath.Join(home, ".t3")))
 
 	b, err := os.ReadFile(settingsPath) //nolint:gosec // 测试临时目录中的文件
 	require.NoError(t, err)
@@ -162,12 +183,7 @@ func TestWriteFilesFromStdinPreservesProviderUsageAccessOnMerge(t *testing.T) {
 	require.NoError(t, os.MkdirAll(filepath.Dir(settingsPath), 0o700))
 	require.NoError(t, os.WriteFile(settingsPath, []byte(`{"providerInstances":{"codex":{"driver":"codex","usageAccess":"denied","config":{"customModels":["old"]}}}}`), 0o600))
 
-	oldStdin := os.Stdin
-	defer func() { os.Stdin = oldStdin }()
-	input, err := os.CreateTemp(t.TempDir(), "files-*.json")
-	require.NoError(t, err)
-	defer func() { _ = input.Close() }()
-	require.NoError(t, json.NewEncoder(input).Encode([]File{
+	require.NoError(t, writeFilesFromStdinForTest(t, home, []File{
 		{
 			Path:      ".t3/userdata/settings.json",
 			Content:   `{"providerInstances":{"codex":{"driver":"codex","usageAccess":"allowed","config":{"customModels":["new"]}},"claudeAgent":{"driver":"claudeAgent","config":{"customModels":["c1"]}}}}`,
@@ -175,10 +191,6 @@ func TestWriteFilesFromStdinPreservesProviderUsageAccessOnMerge(t *testing.T) {
 			MergeJSON: true,
 		},
 	}))
-	_, err = input.Seek(0, 0)
-	require.NoError(t, err)
-	os.Stdin = input
-	require.NoError(t, WriteFilesFromStdin(home, filepath.Join(home, ".t3")))
 
 	b, err := os.ReadFile(settingsPath) //nolint:gosec // 测试临时目录中的文件
 	require.NoError(t, err)
@@ -234,6 +246,154 @@ func TestMergeAndWriteJSONFileSerializesWithCrossProcessSettingsLock(t *testing.
 	require.NoError(t, json.Unmarshal(b, &got))
 	require.Equal(t, "denied", got.ProviderInstances["codex"].UsageAccess)
 	require.Equal(t, []string{"new"}, got.ProviderInstances["codex"].Config.CustomModels)
+	_, err = os.Stat(settingsPath + settingsFileLockSuffix)
+	require.NoError(t, err)
+	_, err = os.Stat(settingsPath + settingsFileLockSuffix + ".reap")
+	require.ErrorIs(t, err, os.ErrNotExist)
+}
+
+func TestSettingsLockHolderHelper(_ *testing.T) {
+	settingsPath := os.Getenv("OG_TEST_HOLD_SETTINGS_LOCK")
+	if settingsPath == "" {
+		return
+	}
+	unlock, err := acquireSettingsFileLock(settingsPath, time.Second)
+	if err != nil {
+		fmt.Fprintf(os.Stderr, "helper acquire failed: %v\n", err)
+		os.Exit(2)
+	}
+	defer unlock()
+	_, _ = os.Stdout.WriteString("LOCKED\n")
+	time.Sleep(30 * time.Second)
+}
+
+func TestAcquireSettingsFileLockRecoversImmediatelyAfterSIGKILL(t *testing.T) {
+	home := t.TempDir()
+	settingsPath := filepath.Join(home, ".t3", "userdata", "settings.json")
+	lockPath := settingsPath + settingsFileLockSuffix
+	require.NoError(t, os.MkdirAll(filepath.Dir(settingsPath), 0o700))
+
+	cmd := exec.Command(os.Args[0], "-test.run=^TestSettingsLockHolderHelper$") //nolint:gosec // Re-executes current test binary.
+	cmd.Env = append(os.Environ(), "OG_TEST_HOLD_SETTINGS_LOCK="+settingsPath)
+	stdout, err := cmd.StdoutPipe()
+	require.NoError(t, err)
+	require.NoError(t, cmd.Start())
+	defer func() {
+		if cmd.Process != nil {
+			_ = cmd.Process.Signal(syscall.SIGKILL)
+		}
+		_ = cmd.Wait()
+	}()
+
+	readyCh := make(chan string, 1)
+	go func() {
+		line, _ := bufio.NewReader(stdout).ReadString('\n')
+		readyCh <- strings.TrimSpace(line)
+	}()
+	select {
+	case line := <-readyCh:
+		require.Equal(t, "LOCKED", line)
+	case <-time.After(3 * time.Second):
+		t.Fatal("helper subprocess did not acquire settings lock")
+	}
+
+	_, err = acquireSettingsFileLock(settingsPath, 80*time.Millisecond)
+	require.ErrorContains(t, err, "timed out waiting for lock")
+
+	require.NoError(t, cmd.Process.Signal(syscall.SIGKILL))
+	_ = cmd.Wait()
+
+	start := time.Now()
+	unlock, err := acquireSettingsFileLock(settingsPath, 2*time.Second)
+	require.NoError(t, err)
+	require.Less(t, time.Since(start), time.Second)
+	unlock()
+
+	_, err = os.Stat(lockPath)
+	require.NoError(t, err)
+	_, err = os.Stat(lockPath + ".reap")
+	require.ErrorIs(t, err, os.ErrNotExist)
+}
+
+func TestAcquireSettingsFileLockSerializesConcurrentWaiters(t *testing.T) {
+	home := t.TempDir()
+	settingsPath := filepath.Join(home, ".t3", "userdata", "settings.json")
+	lockPath := settingsPath + settingsFileLockSuffix
+	require.NoError(t, os.MkdirAll(filepath.Dir(settingsPath), 0o700))
+	require.NoError(t, os.WriteFile(settingsPath, []byte(`{"count":0}`), 0o600))
+
+	const waiters = 6
+	startCh := make(chan struct{})
+	var inFlight atomic.Int32
+	var maxInFlight atomic.Int32
+	errCh := make(chan error, waiters)
+	var wg sync.WaitGroup
+	for range waiters {
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			<-startCh
+			unlock, err := acquireSettingsFileLock(settingsPath, 5*time.Second)
+			if err != nil {
+				errCh <- err
+				return
+			}
+			defer unlock()
+			cur := inFlight.Add(1)
+			for {
+				prev := maxInFlight.Load()
+				if cur <= prev || maxInFlight.CompareAndSwap(prev, cur) {
+					break
+				}
+			}
+			raw, readErr := os.ReadFile(settingsPath) //nolint:gosec // 测试临时目录中的文件
+			if readErr != nil {
+				inFlight.Add(-1)
+				errCh <- readErr
+				return
+			}
+			var state struct {
+				Count int `json:"count"`
+			}
+			if unmarshalErr := json.Unmarshal(raw, &state); unmarshalErr != nil {
+				inFlight.Add(-1)
+				errCh <- unmarshalErr
+				return
+			}
+			time.Sleep(25 * time.Millisecond)
+			state.Count++
+			updated, marshalErr := json.Marshal(state)
+			if marshalErr != nil {
+				inFlight.Add(-1)
+				errCh <- marshalErr
+				return
+			}
+			if writeErr := writeAtomicFile(settingsPath, updated, 0o600); writeErr != nil {
+				inFlight.Add(-1)
+				errCh <- writeErr
+				return
+			}
+			inFlight.Add(-1)
+		}()
+	}
+	close(startCh)
+	wg.Wait()
+	close(errCh)
+	for err := range errCh {
+		require.NoError(t, err)
+	}
+	require.Equal(t, int32(1), maxInFlight.Load())
+	raw, err := os.ReadFile(settingsPath) //nolint:gosec // 测试临时目录中的文件
+	require.NoError(t, err)
+	var state struct {
+		Count int `json:"count"`
+	}
+	require.NoError(t, json.Unmarshal(raw, &state))
+	require.Equal(t, waiters, state.Count)
+	_, err = os.Stat(lockPath)
+	require.NoError(t, err)
+	_, err = os.Stat(lockPath + ".reap")
+	require.ErrorIs(t, err, os.ErrNotExist)
 }
 
 func TestSeedT3CompileCacheCopiesMissingEntriesWithoutOverwriting(t *testing.T) {
@@ -352,21 +512,7 @@ func TestWriteFilesFromStdinRejectsInvalidMergedJSON(t *testing.T) {
 	if err := os.WriteFile(path, []byte("not json"), 0o600); err != nil {
 		t.Fatal(err)
 	}
-	oldStdin := os.Stdin
-	defer func() { os.Stdin = oldStdin }()
-	input, err := os.CreateTemp(t.TempDir(), "files-*.json")
-	if err != nil {
-		t.Fatal(err)
-	}
-	defer func() { _ = input.Close() }()
-	if err := json.NewEncoder(input).Encode([]File{{Path: ".t3/userdata/settings.json", Content: `{}`, MergeJSON: true}}); err != nil {
-		t.Fatal(err)
-	}
-	if _, err := input.Seek(0, 0); err != nil {
-		t.Fatal(err)
-	}
-	os.Stdin = input
-	if err := WriteFilesFromStdin(home, filepath.Join(home, ".t3")); err == nil {
+	if err := writeFilesFromStdinForTest(t, home, []File{{Path: ".t3/userdata/settings.json", Content: `{}`, MergeJSON: true}}); err == nil {
 		t.Fatal("invalid existing JSON must fail")
 	}
 }
@@ -380,21 +526,7 @@ func TestWriteFilesFromStdinRejectsJSONNull(t *testing.T) {
 	if err := os.WriteFile(path, []byte("null"), 0o600); err != nil {
 		t.Fatal(err)
 	}
-	oldStdin := os.Stdin
-	defer func() { os.Stdin = oldStdin }()
-	input, err := os.CreateTemp(t.TempDir(), "files-*.json")
-	if err != nil {
-		t.Fatal(err)
-	}
-	defer func() { _ = input.Close() }()
-	if err := json.NewEncoder(input).Encode([]File{{Path: ".t3/userdata/settings.json", Content: `null`, MergeJSON: true}}); err != nil {
-		t.Fatal(err)
-	}
-	if _, err := input.Seek(0, 0); err != nil {
-		t.Fatal(err)
-	}
-	os.Stdin = input
-	if err := WriteFilesFromStdin(home, filepath.Join(home, ".t3")); err == nil {
+	if err := writeFilesFromStdinForTest(t, home, []File{{Path: ".t3/userdata/settings.json", Content: `null`, MergeJSON: true}}); err == nil {
 		t.Fatal("JSON null must not be treated as an object")
 	}
 }

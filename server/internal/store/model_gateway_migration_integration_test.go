@@ -7,8 +7,6 @@ import (
 	"testing"
 
 	"github.com/jackc/pgx/v5"
-	"github.com/jackc/pgx/v5/stdlib"
-	"github.com/pressly/goose/v3"
 
 	"github.com/opengent7/opengent/server/internal/pkg/ids"
 	"github.com/opengent7/opengent/server/internal/store/sqlc"
@@ -17,20 +15,7 @@ import (
 func TestModelGatewayMigration(t *testing.T) {
 	const previousVersion, gatewayVersion = int64(20261021150000), int64(20261021180000)
 	ctx := context.Background()
-	url := startEmptyPostgres(t)
-	cfg, err := pgx.ParseConfig(url)
-	if err != nil {
-		t.Fatal(err)
-	}
-	migrationDB := stdlib.OpenDB(*cfg)
-	defer func() { _ = migrationDB.Close() }()
-	migrator, err := goose.NewProvider(goose.DialectPostgres, migrationDB, mustSub(migrations, "migrations"))
-	if err != nil {
-		t.Fatal(err)
-	}
-	if _, err := migrator.UpTo(ctx, gatewayVersion); err != nil {
-		t.Fatal(err)
-	}
+	s, migrationDB, migrator := startMigratedPostgresAt(t, gatewayVersion)
 	tables := []string{"model_gateway_providers", "model_gateway_accounts", "model_catalog_entries", "model_route_groups", "model_route_members", "model_route_revisions"}
 	for _, table := range tables {
 		var enabled, forced bool
@@ -43,11 +28,6 @@ func TestModelGatewayMigration(t *testing.T) {
 		}
 	}
 
-	s, err := Open(ctx, url, 2, "opengent_app")
-	if err != nil {
-		t.Fatal(err)
-	}
-	defer s.Close()
 	tenant, _, _ := seed(t, s)
 	secretID := ids.New(ids.Secret)
 	if err := s.WithScopeTx(ctx, Scope{TenantID: tenant}, func(_ *sqlc.Queries, tx pgx.Tx) error {
@@ -58,7 +38,7 @@ func TestModelGatewayMigration(t *testing.T) {
 	}); err != nil {
 		t.Fatal(err)
 	}
-	err = s.WithScopeTx(ctx, Scope{TenantID: tenant}, func(_ *sqlc.Queries, tx pgx.Tx) error {
+	err := s.WithScopeTx(ctx, Scope{TenantID: tenant}, func(_ *sqlc.Queries, tx pgx.Tx) error {
 		_, err := tx.Exec(ctx, `INSERT INTO secrets (id, tenant_id, scope, name, type, env_name, value_enc, last4, purpose)
 			VALUES ($1, $2, 'tenant', 'bad', 'env', 'BAD', '\x01', 'abcd', 'backend_inference')`, ids.New(ids.Secret), tenant)
 		return err

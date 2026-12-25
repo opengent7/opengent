@@ -28,27 +28,27 @@ func TestReapplyTunnelEgress(t *testing.T) {
 	require.ErrorIs(t, d.ReapplyTunnelEgress(ctx, tgt, inst, platform), sandbox.ErrNoRunningSandbox)
 
 	require.NoError(t, d.Ensure(ctx, tgt, ensureReq("ins_old")))
-	f.events = nil
+	f.Events = nil
 	require.NoError(t, d.ReapplyTunnelEgress(ctx, tgt, inst, platform))
-	require.Len(t, f.networks, 1)
-	sid := f.networks[0].sandbox
-	assert.Equal(t, []string{"start:" + sid, "network:" + sid}, f.events, "pin the platform host names before closing DNS")
-	last := f.starts[len(f.starts)-1]
-	assert.Equal(t, []string{"-c", e2bwire.PinScript, "og-start", "203.0.113.7 relay.example.com"}, last.args)
-	assert.Equal(t, map[string]any{"denyOut": []any{"0.0.0.0/0"}, "allowOut": []any{"203.0.113.7", "203.0.113.8", "198.51.100.4"}}, f.networks[0].body)
+	require.Len(t, f.Networks, 1)
+	sid := f.Networks[0].Sandbox
+	assert.Equal(t, []string{"start:" + sid, "network:" + sid}, f.Events, "pin the platform host names before closing DNS")
+	last := f.Starts[len(f.Starts)-1]
+	assert.Equal(t, []string{"-c", e2bwire.PinScript, "og-start", "203.0.113.7 relay.example.com"}, last.Args)
+	assert.Equal(t, map[string]any{"denyOut": []any{"0.0.0.0/0"}, "allowOut": []any{"203.0.113.7", "203.0.113.8", "198.51.100.4"}}, f.Networks[0].Body)
 
-	f.events = nil
+	f.Events = nil
 	require.NoError(t, d.ReapplyTunnelEgress(ctx, tgt, inst, []string{"198.51.100.4:8446"}))
-	assert.Equal(t, []string{"start:" + sid, "network:" + sid}, f.events)
-	last = f.starts[len(f.starts)-1]
-	assert.Equal(t, []string{"-c", e2bwire.PinScript, "og-start"}, last.args)
+	assert.Equal(t, []string{"start:" + sid, "network:" + sid}, f.Events)
+	last = f.Starts[len(f.Starts)-1]
+	assert.Equal(t, []string{"-c", e2bwire.PinScript, "og-start"}, last.Args)
 
-	starts := len(f.starts)
+	starts := len(f.Starts)
 	require.ErrorContains(t, d.ReapplyTunnelEgress(ctx, tgt, inst, []string{"missing.example.com:8443"}), "has no IPv4 address")
-	assert.Len(t, f.networks, 2)
-	assert.Len(t, f.starts, starts)
+	assert.Len(t, f.Networks, 2)
+	assert.Len(t, f.Starts, starts)
 
-	f.networkFails = true
+	f.NetworkFails = true
 	require.ErrorContains(t, d.ReapplyTunnelEgress(ctx, tgt, inst, platform), "update the network")
 
 	require.NoError(t, d.Stop(ctx, tgt, provider.StopRequest{Instance: inst}))
@@ -60,18 +60,18 @@ func TestReapplyTunnelEgressRejectsReplacedRun(t *testing.T) {
 	tgt.Hosting = provider.HostingSaaS
 	inst := provider.Instance{ID: "ins_old", TenantID: "tnt_1"}
 	require.NoError(t, d.Ensure(t.Context(), tgt, ensureReq(inst.ID)))
-	f.events = nil
+	f.Events = nil
 	d.Resolve = func(ctx context.Context, host string) ([]netip.Addr, error) {
-		f.mu.Lock()
-		for _, sb := range f.sandboxes {
-			sb.started = sb.started.Add(time.Hour)
+		f.Mu.Lock()
+		for _, sb := range f.Sandboxes {
+			sb.Started = sb.Started.Add(time.Hour)
 		}
-		f.mu.Unlock()
+		f.Mu.Unlock()
 		return fakeResolve(ctx, host)
 	}
 	err := d.ReapplyTunnelEgress(t.Context(), tgt, inst, []string{"relay.example.com:8443"})
 	require.Error(t, err)
-	require.Empty(t, f.events)
+	require.Empty(t, f.Events)
 }
 
 func TestReapplyTunnelEgressFencesPinAndNetwork(t *testing.T) {
@@ -84,22 +84,22 @@ func TestReapplyTunnelEgressFencesPinAndNetwork(t *testing.T) {
 			target.Hosting = provider.HostingSaaS
 			inst := provider.Instance{ID: "ins_old", TenantID: "tnt_1"}
 			require.NoError(t, d.Ensure(t.Context(), target, ensureReq(inst.ID)))
-			f.events = nil
+			f.Events = nil
 			guard := func(_ context.Context) error {
-				f.mu.Lock()
-				defer f.mu.Unlock()
-				if !tc.afterPin || len(f.events) > 0 {
+				f.Mu.Lock()
+				defer f.Mu.Unlock()
+				if !tc.afterPin || len(f.Events) > 0 {
 					return context.Canceled
 				}
 				return nil
 			}
 			err := d.ReapplyTunnelEgressChecked(t.Context(), target, inst, []string{"relay.example.com:8443"}, guard)
 			require.ErrorIs(t, err, context.Canceled)
-			require.Empty(t, f.networks)
+			require.Empty(t, f.Networks)
 			if tc.afterPin {
-				require.Len(t, f.events, 1)
+				require.Len(t, f.Events, 1)
 			} else {
-				require.Empty(t, f.events)
+				require.Empty(t, f.Events)
 			}
 		})
 	}
@@ -111,11 +111,11 @@ func TestReapplyPlatformPinsPreservesNativeNetwork(t *testing.T) {
 	inst := provider.Instance{ID: "ins_old", TenantID: "tnt_1"}
 	require.NoError(t, d.Ensure(t.Context(), target, ensureReq(inst.ID)))
 	target.EgressMode = provider.EgressPlatform
-	f.events = nil
+	f.Events = nil
 	addrs := []string{"relay.example.com:8443"}
 	require.ErrorIs(t, d.ReapplyTunnelEgress(t.Context(), target, inst, addrs), sandbox.ErrEgressReapplyUnsupported)
 	require.NoError(t, d.RefreshPlatformPins(t.Context(), target, inst, addrs, context.Context.Err))
-	require.Len(t, f.events, 1)
-	require.Empty(t, f.networks)
-	require.Contains(t, f.starts[len(f.starts)-1].args, "203.0.113.7 relay.example.com")
+	require.Len(t, f.Events, 1)
+	require.Empty(t, f.Networks)
+	require.Contains(t, f.Starts[len(f.Starts)-1].Args, "203.0.113.7 relay.example.com")
 }

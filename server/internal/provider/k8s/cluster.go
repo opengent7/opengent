@@ -265,18 +265,8 @@ func (k *Cluster) Ensure(ctx context.Context, s EnsureSpec) (*v1alpha1.AgentInst
 		return nil, fmt.Errorf("get agent instance %s: %w", name, preErr)
 	}
 	if preErr == nil {
-		k.rememberObject(preExisting, true)
-		if IsSupersededAttempt(s.AttemptID, s.FenceSeq, preExisting.Spec.AttemptID, fenceSeqForAttempt(preExisting.Annotations, preExisting.Spec.AttemptID)) {
-			return preExisting, fmt.Errorf("%w: %s superseded by %s", ErrAttemptSuperseded, s.AttemptID, preExisting.Spec.AttemptID)
-		}
-		if _, _, immErr := checkEphemeralImmutability(preExisting, s.Ephemeral); immErr != nil {
-			return preExisting, immErr
-		}
-		if err := validateDataTransition(preExisting, s); err != nil {
-			return nil, err
-		}
-		if isAlreadyWithdrawnOrLatchedSameAttempt(preExisting, s.AttemptID) {
-			return preExisting, nil
+		if ai, done, err := k.checkEnsureTarget(preExisting, s); done {
+			return ai, err
 		}
 	}
 
@@ -348,18 +338,8 @@ func (k *Cluster) Ensure(ctx context.Context, s EnsureSpec) (*v1alpha1.AgentInst
 			if preErr == nil && existing.UID != preExisting.UID {
 				return nil, ErrAttemptSuperseded
 			}
-			k.rememberObject(existing, true)
-			if IsSupersededAttempt(s.AttemptID, s.FenceSeq, existing.Spec.AttemptID, fenceSeqForAttempt(existing.Annotations, existing.Spec.AttemptID)) {
-				return existing, fmt.Errorf("%w: %s superseded by %s", ErrAttemptSuperseded, s.AttemptID, existing.Spec.AttemptID)
-			}
-			if _, _, immErr := checkEphemeralImmutability(existing, s.Ephemeral); immErr != nil {
-				return existing, immErr
-			}
-			if err := validateDataTransition(existing, s); err != nil {
-				return nil, err
-			}
-			if isAlreadyWithdrawnOrLatchedSameAttempt(existing, s.AttemptID) {
-				return existing, nil
+			if ai, done, err := k.checkEnsureTarget(existing, s); done {
+				return ai, err
 			}
 		}
 
@@ -695,18 +675,29 @@ func IsOlderSameOperation(incomingAttempt, existingAttempt string) bool {
 	return inOK && curOK && inOp == curOp && inSeq < curSeq
 }
 
+func (k *Cluster) checkEnsureTarget(existing *v1alpha1.AgentInstance, s EnsureSpec) (*v1alpha1.AgentInstance, bool, error) {
+	k.rememberObject(existing, true)
+	if IsSupersededAttempt(s.AttemptID, s.FenceSeq, existing.Spec.AttemptID, fenceSeqForAttempt(existing.Annotations, existing.Spec.AttemptID)) {
+		return existing, true, fmt.Errorf("%w: %s superseded by %s", ErrAttemptSuperseded, s.AttemptID, existing.Spec.AttemptID)
+	}
+	if _, _, immErr := checkEphemeralImmutability(existing, s.Ephemeral); immErr != nil {
+		return existing, true, immErr
+	}
+	if err := validateDataTransition(existing, s); err != nil {
+		return nil, true, err
+	}
+	if isAlreadyWithdrawnOrLatchedSameAttempt(existing, s.AttemptID) {
+		return existing, true, nil
+	}
+	return nil, false, nil
+}
+
 func IsSupersededAttempt(incomingAttempt string, incomingFenceSeq uint64, existingAttempt string, existingFenceSeq uint64) bool {
 	if IsOlderSameOperation(incomingAttempt, existingAttempt) {
 		return true
 	}
 	if incomingFenceSeq > 0 && existingFenceSeq > 0 {
-		if incomingFenceSeq < existingFenceSeq {
-			return true
-		}
-		if incomingFenceSeq > existingFenceSeq {
-			return false
-		}
-		return false
+		return incomingFenceSeq < existingFenceSeq
 	}
 	return IsSupersededSameOperation(incomingAttempt, existingAttempt)
 }
@@ -1086,7 +1077,11 @@ func (k *Cluster) WaitStopped(ctx context.Context, instanceID, attemptID string)
 		if err != nil {
 			return Result{}, err
 		}
-		if (attemptID == "" || ai.Spec.AttemptID == attemptID) && ai.Status.ObservedAttemptID == attemptID && settled(ai.Spec, ai.Status.Phase) {
+		matchesAttempt := ai.Spec.AttemptID == attemptID && ai.Status.ObservedAttemptID == attemptID
+		if attemptID == "" {
+			matchesAttempt = ai.Status.ObservedAttemptID == ai.Spec.AttemptID
+		}
+		if matchesAttempt && settled(ai.Spec, ai.Status.Phase) {
 			return Result{Phase: ai.Status.Phase, Message: ai.Status.Message}, nil
 		}
 		select {

@@ -154,7 +154,6 @@ const terminalFocused = (page: Page) =>
   );
 
 async function focusSurface(page: Page, surface: Locator) {
-  await surface.evaluate((element) => element.setAttribute("data-e2e-terminal-surface", ""));
   for (let attempt = 0; attempt < 5; attempt++) {
     await surface.click();
     await page.waitForTimeout(750);

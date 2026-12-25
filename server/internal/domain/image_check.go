@@ -68,11 +68,7 @@ type ImageViolation struct {
 }
 
 func CleanImagePath(name string) string {
-	p := path.Clean("/" + strings.TrimPrefix(name, "./"))
-	if strings.Contains(p, "/../") || strings.HasSuffix(p, "/..") {
-		return ""
-	}
-	return p
+	return path.Clean("/" + strings.TrimPrefix(name, "./"))
 }
 
 // external: BuildKit emits ancestor directory entries when adding child files in a layer.

@@ -87,27 +87,18 @@ type Result struct {
 	InjectSystemPrompt     *domain.PolicySystemPromptAction
 }
 
-func AnyNeedsContent(policies []domain.ModelGatewayPolicy) bool {
-	for _, p := range policies {
-		if p.Enabled && p.Conditions.RequiresContentInspection() {
-			return true
+func anyPolicyMatchesFor(
+	policies []domain.ModelGatewayPolicy,
+	enforcedOnly bool,
+	needs func(domain.ModelGatewayPolicyConditions) bool,
+	callerKind, projectID, routeGroupID, modelSlug, protocol string,
+) bool {
+	for i := range policies {
+		p := &policies[i]
+		if !p.Enabled || (enforcedOnly && p.Mode != domain.PolicyModeEnforce) {
+			continue
 		}
-	}
-	return false
-}
-
-func AnyNeedsContentFor(policies []domain.ModelGatewayPolicy, callerKind, projectID, routeGroupID, modelSlug, protocol string) bool {
-	for _, p := range policies {
-		if p.Enabled && p.Conditions.RequiresContentInspection() && matchesStaticScope(p.Conditions, callerKind, projectID, routeGroupID, modelSlug, protocol) {
-			return true
-		}
-	}
-	return false
-}
-
-func AnyEnforcedNeedsContent(policies []domain.ModelGatewayPolicy) bool {
-	for _, p := range policies {
-		if p.Enabled && p.Mode == domain.PolicyModeEnforce && p.Conditions.RequiresContentInspection() {
+		if needs(p.Conditions) && matchesStaticScope(p.Conditions, callerKind, projectID, routeGroupID, modelSlug, protocol) {
 			return true
 		}
 	}
@@ -115,51 +106,19 @@ func AnyEnforcedNeedsContent(policies []domain.ModelGatewayPolicy) bool {
 }
 
 func AnyNeedsStructuredContentFor(policies []domain.ModelGatewayPolicy, callerKind, projectID, routeGroupID, modelSlug, protocol string) bool {
-	for _, p := range policies {
-		if p.Enabled && p.Conditions.RequiresStructuredContentInspection() && matchesStaticScope(p.Conditions, callerKind, projectID, routeGroupID, modelSlug, protocol) {
-			return true
-		}
-	}
-	return false
+	return anyPolicyMatchesFor(policies, false, domain.ModelGatewayPolicyConditions.RequiresStructuredContentInspection, callerKind, projectID, routeGroupID, modelSlug, protocol)
 }
 
 func AnyEnforcedNeedsStructuredContentFor(policies []domain.ModelGatewayPolicy, callerKind, projectID, routeGroupID, modelSlug, protocol string) bool {
-	for _, p := range policies {
-		if p.Enabled && p.Mode == domain.PolicyModeEnforce && p.Conditions.RequiresStructuredContentInspection() &&
-			matchesStaticScope(p.Conditions, callerKind, projectID, routeGroupID, modelSlug, protocol) {
-			return true
-		}
-	}
-	return false
+	return anyPolicyMatchesFor(policies, true, domain.ModelGatewayPolicyConditions.RequiresStructuredContentInspection, callerKind, projectID, routeGroupID, modelSlug, protocol)
 }
 
 func AnyNeedsRegexFor(policies []domain.ModelGatewayPolicy, callerKind, projectID, routeGroupID, modelSlug, protocol string) bool {
-	for _, p := range policies {
-		if p.Enabled && p.Conditions.RequiresPromptRegexInspection() && matchesStaticScope(p.Conditions, callerKind, projectID, routeGroupID, modelSlug, protocol) {
-			return true
-		}
-	}
-	return false
+	return anyPolicyMatchesFor(policies, false, domain.ModelGatewayPolicyConditions.RequiresPromptRegexInspection, callerKind, projectID, routeGroupID, modelSlug, protocol)
 }
 
 func AnyEnforcedNeedsRegexFor(policies []domain.ModelGatewayPolicy, callerKind, projectID, routeGroupID, modelSlug, protocol string) bool {
-	for _, p := range policies {
-		if p.Enabled && p.Mode == domain.PolicyModeEnforce && p.Conditions.RequiresPromptRegexInspection() &&
-			matchesStaticScope(p.Conditions, callerKind, projectID, routeGroupID, modelSlug, protocol) {
-			return true
-		}
-	}
-	return false
-}
-
-func AnyEnforcedNeedsContentFor(policies []domain.ModelGatewayPolicy, callerKind, projectID, routeGroupID, modelSlug, protocol string) bool {
-	for _, p := range policies {
-		if p.Enabled && p.Mode == domain.PolicyModeEnforce && p.Conditions.RequiresContentInspection() &&
-			matchesStaticScope(p.Conditions, callerKind, projectID, routeGroupID, modelSlug, protocol) {
-			return true
-		}
-	}
-	return false
+	return anyPolicyMatchesFor(policies, true, domain.ModelGatewayPolicyConditions.RequiresPromptRegexInspection, callerKind, projectID, routeGroupID, modelSlug, protocol)
 }
 
 func matchesStaticScope(c domain.ModelGatewayPolicyConditions, callerKind, projectID, routeGroupID, modelSlug, protocol string) bool {
@@ -312,28 +271,7 @@ func Evaluate(policies []domain.ModelGatewayPolicy, in Input) Result {
 }
 
 func matches(c domain.ModelGatewayPolicyConditions, in Input, now time.Time) bool {
-	if len(c.CallerKinds) > 0 && !slices.Contains(c.CallerKinds, in.CallerKind) {
-		return false
-	}
-	if len(c.ProjectIDs) > 0 && !slices.Contains(c.ProjectIDs, in.ProjectID) {
-		return false
-	}
-	if len(c.RouteGroupIDs) > 0 && !slices.Contains(c.RouteGroupIDs, in.RouteGroupID) {
-		return false
-	}
-	if len(c.ModelSlugs) > 0 {
-		ok := false
-		for _, pat := range c.ModelSlugs {
-			if domain.MatchPolicyModelPattern(pat, in.ModelSlug) {
-				ok = true
-				break
-			}
-		}
-		if !ok {
-			return false
-		}
-	}
-	if len(c.Protocols) > 0 && !slices.Contains(c.Protocols, in.Protocol) {
+	if !matchesStaticScope(c, in.CallerKind, in.ProjectID, in.RouteGroupID, in.ModelSlug, in.Protocol) {
 		return false
 	}
 	if c.Stream != nil && *c.Stream != in.Stream {
@@ -674,7 +612,7 @@ func CapMaxTokens(proto wire.Protocol, body []byte, capTokens int) ([]byte, bool
 
 	switch proto {
 	case wire.Gemini:
-		return capGeminiMaxOutputTokens(body, capTokens)
+		return capGeminiMaxOutputTokens(obj, capTokens, capRaw)
 	case wire.Responses:
 		info := analyzeFoldedField(obj, "max_output_tokens", capTokens)
 		switch {
@@ -816,7 +754,7 @@ func appendAnthropicThinkingOps(obj wire.TopLevelObject, capTokens int, ops []wi
 	if rewrittenOpIdx >= 0 && rewrittenRaw != nil {
 		targetIdx := ops[rewrittenOpIdx].Index
 		for idx := range obj.Fields {
-			if idx != targetIdx && obj.Fields[idx].KeyEquals(obj.Src, "thinking") {
+			if idx != targetIdx && obj.Fields[idx].KeyEqualFold(obj.Src, "thinking") {
 				ops = append(ops, wire.SpliceOp{Kind: wire.SpliceDeleteIndex, Index: idx})
 			}
 		}
@@ -891,51 +829,140 @@ func reorderByProviders(cands []route.Candidate, preferredProviderIDs []string) 
 	return out
 }
 
-func capGeminiMaxOutputTokens(body []byte, capTokens int) ([]byte, bool) {
-	dec := json.NewDecoder(bytes.NewReader(body))
-	dec.UseNumber()
-	var root map[string]any
-	if err := dec.Decode(&root); err != nil || root == nil {
-		return body, false
-	}
-	var gc map[string]any
-	gcKey := "generationConfig"
-	for k, v := range root {
-		if strings.EqualFold(k, "generationConfig") || strings.EqualFold(k, "generation_config") {
-			if m, ok := v.(map[string]any); ok {
-				gc = m
-				gcKey = k
-			}
-			if k != gcKey {
-				delete(root, k)
-			}
-		}
-	}
-	if gc == nil {
-		gc = map[string]any{}
-		root[gcKey] = gc
-	}
-	needCap := true
-	for k, v := range gc {
-		if !strings.EqualFold(k, "maxOutputTokens") && !strings.EqualFold(k, "max_output_tokens") {
+func isGeminiGenerationConfigKey(f *wire.TopLevelField, src []byte) bool {
+	return f.KeyEqualFold(src, "generationconfig") || f.KeyEqualFold(src, "generation_config")
+}
+
+func isGeminiMaxOutputTokensKey(f *wire.TopLevelField, src []byte) bool {
+	return f.KeyEqualFold(src, "maxoutputtokens") || f.KeyEqualFold(src, "max_output_tokens")
+}
+
+func capGeminiMaxOutputTokens(obj wire.TopLevelObject, capTokens int, capRaw []byte) ([]byte, bool) {
+	var gcIndicesBuf [4]int
+	gcIndices := gcIndicesBuf[:0]
+	keepIdx := -1
+	keepExact := false
+	anyBadGC := false
+	anyUnsafeToken := false
+	totalTokenCount := 0
+
+	var gcBuf [16]wire.TopLevelField
+	for idx := range obj.Fields {
+		f := &obj.Fields[idx]
+		if !isGeminiGenerationConfigKey(f, obj.Src) {
 			continue
 		}
-		if num, ok := v.(json.Number); ok {
-			if n, err := num.Int64(); err == nil && n > 0 && n <= int64(capTokens) {
-				needCap = false
+		gcIndices = append(gcIndices, idx)
+		gcObj, ok := scanTopObject(f.ValRaw(obj.Src), gcBuf[:])
+		if !ok {
+			anyBadGC = true
+			continue
+		}
+		keepIdx = idx
+		keepExact = f.KeyEquals(obj.Src, "generationConfig")
+		for ti := range gcObj.Fields {
+			tf := &gcObj.Fields[ti]
+			if !isGeminiMaxOutputTokensKey(tf, gcObj.Src) {
+				continue
+			}
+			totalTokenCount++
+			if classifyTokenField(tf.ValRaw(gcObj.Src), capTokens) != fieldWithinCap {
+				anyUnsafeToken = true
 			}
 		}
-		delete(gc, k)
 	}
-	if !needCap {
-		return body, false
+
+	if len(gcIndices) == 0 {
+		var valBuf [48]byte
+		val := append(valBuf[:0], `{"maxOutputTokens":`...)
+		val = append(val, capRaw...)
+		val = append(val, '}')
+		return obj.Splice(wire.SpliceOp{Kind: wire.SpliceSetExact, Key: "generationConfig", RawValue: val}), true
 	}
-	gc["maxOutputTokens"] = capTokens
-	var out bytes.Buffer
-	enc := json.NewEncoder(&out)
-	enc.SetEscapeHTML(false)
-	if enc.Encode(root) != nil {
-		return body, false
+
+	if keepIdx < 0 {
+		var valBuf [48]byte
+		val := append(valBuf[:0], `{"maxOutputTokens":`...)
+		val = append(val, capRaw...)
+		val = append(val, '}')
+		ops := make([]wire.SpliceOp, 0, len(gcIndices))
+		last := gcIndices[len(gcIndices)-1]
+		for _, ri := range gcIndices {
+			if ri == last {
+				ops = append(ops, wire.SpliceOp{Kind: wire.SpliceReplaceIndex, Index: ri, Key: "generationConfig", RawValue: val})
+			} else {
+				ops = append(ops, wire.SpliceOp{Kind: wire.SpliceDeleteIndex, Index: ri})
+			}
+		}
+		return obj.Splice(ops...), true
 	}
-	return bytes.TrimSuffix(out.Bytes(), []byte("\n")), true
+
+	keepObj, _ := scanTopObject(obj.Fields[keepIdx].ValRaw(obj.Src), gcBuf[:])
+	keepTokenCount := 0
+	keepHasExact := false
+	keepExactWithin := false
+	var keepExactRaw []byte
+	var keepAliasWithinRaw []byte
+	for ti := range keepObj.Fields {
+		tf := &keepObj.Fields[ti]
+		if !isGeminiMaxOutputTokensKey(tf, keepObj.Src) {
+			continue
+		}
+		keepTokenCount++
+		raw := tf.ValRaw(keepObj.Src)
+		within := classifyTokenField(raw, capTokens) == fieldWithinCap
+		if tf.KeyEquals(keepObj.Src, "maxOutputTokens") {
+			keepHasExact = true
+			keepExactWithin = within
+			keepExactRaw = raw
+		} else if within {
+			keepAliasWithinRaw = raw
+		}
+	}
+
+	if len(gcIndices) == 1 && keepExact && totalTokenCount == 1 && keepHasExact && keepExactWithin {
+		return obj.Src, false
+	}
+
+	targetVal := capRaw
+	if !anyBadGC && !anyUnsafeToken {
+		if keepHasExact && keepExactWithin {
+			targetVal = keepExactRaw
+		} else if len(keepAliasWithinRaw) > 0 {
+			targetVal = keepAliasWithinRaw
+		}
+	}
+
+	newGCRaw := keepObj.Src
+	if keepTokenCount != 1 || !keepHasExact || !bytes.Equal(keepExactRaw, targetVal) {
+		var gcOpsBuf [4]wire.SpliceOp
+		gcOps := gcOpsBuf[:0]
+		placed := false
+		for ti := range keepObj.Fields {
+			if !isGeminiMaxOutputTokensKey(&keepObj.Fields[ti], keepObj.Src) {
+				continue
+			}
+			if !placed {
+				gcOps = append(gcOps, wire.SpliceOp{Kind: wire.SpliceReplaceIndex, Index: ti, Key: "maxOutputTokens", RawValue: targetVal})
+				placed = true
+			} else {
+				gcOps = append(gcOps, wire.SpliceOp{Kind: wire.SpliceDeleteIndex, Index: ti})
+			}
+		}
+		if !placed {
+			gcOps = append(gcOps, wire.SpliceOp{Kind: wire.SpliceSetExact, Key: "maxOutputTokens", RawValue: targetVal})
+		}
+		newGCRaw = keepObj.Splice(gcOps...)
+	}
+
+	var opsBuf [4]wire.SpliceOp
+	ops := opsBuf[:0]
+	for _, ri := range gcIndices {
+		if ri == keepIdx {
+			ops = append(ops, wire.SpliceOp{Kind: wire.SpliceReplaceIndex, Index: ri, Key: "generationConfig", RawValue: newGCRaw})
+		} else {
+			ops = append(ops, wire.SpliceOp{Kind: wire.SpliceDeleteIndex, Index: ri})
+		}
+	}
+	return obj.Splice(ops...), true
 }

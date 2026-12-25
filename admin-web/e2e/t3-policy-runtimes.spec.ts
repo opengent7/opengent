@@ -196,36 +196,4 @@ test.describe("platform runtimes, T3 policy baseline & rollout rollback", () => 
     await page.getByRole("button", { name: "Sign out" }).click();
     await expect(page).toHaveURL(/login/);
   });
-
-  test("supports tenant T3 policy mock endpoints on tenant agents route", async ({ page }) => {
-    const state = await mockApi(page, { persona: "tenantAdmin" });
-    await page.goto("./t/acme/agents");
-
-    const updated = await page.evaluate(async () => {
-      const getRes = await fetch("/api/v1/t3-policy", {
-        headers: { "X-OpenGent-Tenant": "acme" },
-      });
-      const initial = await getRes.json();
-      const patchRes = await fetch("/api/v1/t3-policy", {
-        method: "PATCH",
-        headers: { "Content-Type": "application/json", "X-OpenGent-Tenant": "acme" },
-        body: JSON.stringify({ organization: "Acme T3", max_runtime_mode: "auto" }),
-      });
-      const patched = await patchRes.json();
-      const previewRes = await fetch("/api/v1/t3-policy:preview", {
-        method: "POST",
-        headers: { "Content-Type": "application/json", "X-OpenGent-Tenant": "acme" },
-        body: JSON.stringify({ draft_policy: { max_runtime_mode: "auto-accept-edits" } }),
-      });
-      const preview = await previewRes.json();
-      return { initial, patched, preview };
-    });
-
-    expect(updated.initial.effective_organization).toBe("OpenGent");
-    expect(updated.patched.effective_organization).toBe("Acme T3");
-    expect(updated.patched.effective_max_runtime_mode).toBe("auto");
-    expect(updated.preview.policy_json.limits.maxRuntimeMode).toBe("auto-accept-edits");
-    expect(state.writes.some((w) => w.key === "PATCH /t3-policy")).toBe(true);
-    expect(state.writes.some((w) => w.key === "POST /t3-policy:preview")).toBe(true);
-  });
 });

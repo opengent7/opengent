@@ -837,9 +837,9 @@ func TestConfigOptionsPropagateReadinessAndClearsConfigCacheOnFailure(t *testing
 	}
 	inst := sqlc.AgentInstance{ID: "ins_readiness", TenantID: "tnt_1", NodeID: pgtype.Text{String: "nod_1", Valid: true}}
 
-	opts, ready, err := c.configOptions(context.Background(), inst)
+	opts, _, ready, err := c.configOptionsWithStatus(context.Background(), inst)
 	if err != nil || !ready {
-		t.Fatalf("configOptions = (%+v, %v, %v), want ready", opts, ready, err)
+		t.Fatalf("configOptionsWithStatus = (%+v, %v, %v), want ready", opts, ready, err)
 	}
 	if !opts.UserIsolation || !opts.RuntimeIdentityReady || !opts.SecretInjectionReady || !opts.T3EphemeralReady || !opts.ConfigApplied || !opts.Substitute {
 		t.Fatalf("readiness bits not propagated: %+v", opts)

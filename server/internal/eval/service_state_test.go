@@ -11,6 +11,7 @@ import (
 	"github.com/jackc/pgx/v5/pgconn"
 	"github.com/jackc/pgx/v5/pgtype"
 
+	"github.com/opengent7/opengent/server/internal/domain"
 	"github.com/opengent7/opengent/server/internal/pkg/errs"
 	"github.com/opengent7/opengent/server/internal/store"
 	"github.com/opengent7/opengent/server/internal/store/sqlc"
@@ -44,14 +45,52 @@ func (r stateFakeRow) Scan(dest ...any) error { return r.scan(dest...) }
 
 type stateFakeDB struct {
 	sqlc.DBTX
-	runRow     *sqlc.EvalRun
-	trialRow   *sqlc.EvalTrial
-	apprRow    *sqlc.PluginEvalApproval
-	activeCnt  int64
-	finishZero bool
+	runRow         *sqlc.EvalRun
+	trialRow       *sqlc.EvalTrial
+	trialRows      []sqlc.EvalTrial
+	apprRow        *sqlc.PluginEvalApproval
+	leaseRow       *sqlc.EphemeralInstanceLease
+	activeCnt      int64
+	finishZero     bool
+	gotSuiteID     string
+	createdSuiteID string
+	ledgerErr      error
+	attemptErr     error
 }
 
-func (db *stateFakeDB) QueryRow(_ context.Context, query string, _ ...any) pgx.Row {
+func scanEvalTrialDest(tr sqlc.EvalTrial, dest []any) error {
+	*dest[0].(*string) = tr.ID
+	*dest[1].(*string) = tr.TenantID
+	*dest[2].(*string) = tr.RunID
+	*dest[3].(*string) = tr.SuiteID
+	*dest[4].(*string) = tr.RunKind
+	*dest[5].(*string) = tr.ArmKey
+	*dest[6].(*string) = tr.TargetID
+	*dest[7].(*string) = tr.RouteGroupID
+	*dest[8].(*string) = tr.AgentVersion
+	*dest[9].(*pgtype.Text) = tr.InstanceID
+	*dest[10].(*pgtype.Text) = tr.EvalApprovalID
+	*dest[11].(*string) = tr.EvalApprovalDigest
+	*dest[12].(*int32) = tr.MaxConcurrency
+	*dest[13].(*string) = tr.Status
+	*dest[14].(*string) = tr.BlockReason
+	*dest[15].(*[]byte) = tr.GraderResults
+	*dest[16].(*[]byte) = tr.LedgerSummary
+	*dest[17].(*pgtype.Timestamptz) = tr.StartedAt
+	*dest[18].(*pgtype.Timestamptz) = tr.FinishedAt
+	*dest[19].(*pgtype.Timestamptz) = tr.CreatedAt
+	*dest[20].(*pgtype.Timestamptz) = tr.UpdatedAt
+	*dest[21].(*string) = tr.RequestedModel
+	*dest[22].(*string) = tr.SeedStatus
+	*dest[23].(*string) = tr.SeedDigestObserved
+	*dest[24].(*[]byte) = tr.TaskSpec
+	*dest[25].(*string) = tr.DriveState
+	*dest[26].(*int32) = tr.DriveAttempts
+	*dest[27].(*string) = tr.DriveLastError
+	return nil
+}
+
+func (db *stateFakeDB) QueryRow(_ context.Context, query string, args ...any) pgx.Row {
 	switch {
 	case strings.Contains(query, "-- name: GetEvalRun "):
 		if db.runRow == nil {
@@ -95,12 +134,69 @@ func (db *stateFakeDB) QueryRow(_ context.Context, query string, _ ...any) pgx.R
 			return nil
 		}}
 	case strings.Contains(query, "-- name: GetEvalSuite "):
+		if len(args) > 1 {
+			db.gotSuiteID, _ = args[1].(string)
+		}
 		return stateFakeRow{scan: func(dest ...any) error {
 			*dest[0].(*string) = "evs_1"
 			*dest[1].(*string) = "tnt_1"
 			*dest[2].(*string) = "prj_1"
 			*dest[3].(*string) = "Suite"
 			*dest[8].(*[]byte) = []byte(`{}`)
+			return nil
+		}}
+	case strings.Contains(query, "-- name: CreateEvalTrial "):
+		suiteID, _ := args[3].(string)
+		db.createdSuiteID = suiteID
+		tr := sqlc.EvalTrial{
+			ID:             args[0].(string),
+			TenantID:       args[1].(string),
+			RunID:          args[2].(string),
+			SuiteID:        suiteID,
+			RunKind:        args[4].(string),
+			ArmKey:         args[5].(string),
+			TargetID:       args[6].(string),
+			RouteGroupID:   args[7].(string),
+			RequestedModel: args[8].(string),
+			AgentVersion:   args[9].(string),
+			MaxConcurrency: args[13].(int32),
+			Status:         args[14].(string),
+			SeedStatus:     args[15].(string),
+			DriveState:     args[17].(string),
+			TaskSpec:       args[18].([]byte),
+		}
+		return stateFakeRow{scan: func(dest ...any) error { return scanEvalTrialDest(tr, dest) }}
+	case strings.Contains(query, "-- name: GetEphemeralLeaseByInstance "):
+		if db.leaseRow == nil {
+			return stateFakeRow{scan: func(...any) error { return pgx.ErrNoRows }}
+		}
+		l := *db.leaseRow
+		return stateFakeRow{scan: func(dest ...any) error {
+			*dest[0].(*string) = l.ID
+			*dest[1].(*string) = l.TenantID
+			*dest[2].(*string) = l.InstanceID
+			*dest[3].(*string) = l.OwnerKind
+			*dest[4].(*string) = l.OwnerRefID
+			return nil
+		}}
+	case strings.Contains(query, "-- name: SummarizeInstanceLLMLedgerForEval "):
+		if db.ledgerErr != nil {
+			err := db.ledgerErr
+			return stateFakeRow{scan: func(...any) error { return err }}
+		}
+		return stateFakeRow{scan: func(dest ...any) error {
+			*dest[0].(*int64) = 1
+			*dest[7].(*string) = "0.01"
+			return nil
+		}}
+	case strings.Contains(query, "-- name: SummarizeInstanceLLMAttemptsForEval "):
+		if db.attemptErr != nil {
+			err := db.attemptErr
+			return stateFakeRow{scan: func(...any) error { return err }}
+		}
+		return stateFakeRow{scan: func(dest ...any) error {
+			*dest[0].(*int64) = 2
+			*dest[1].(*int64) = 1
 			return nil
 		}}
 	case strings.Contains(query, "-- name: GetEvalTrial "), strings.Contains(query, "-- name: LockEvalTrial "):
@@ -138,10 +234,28 @@ func (db *stateFakeDB) Exec(_ context.Context, query string, _ ...any) (pgconn.C
 
 func (db *stateFakeDB) Query(_ context.Context, query string, _ ...any) (pgx.Rows, error) {
 	if strings.Contains(query, "-- name: ListEvalTrialsByRun ") {
+		if len(db.trialRows) > 0 {
+			return &sliceEvalTrialRows{rows: db.trialRows, idx: -1}, nil
+		}
 		return &emptyEvalRows{}, nil
 	}
 	return nil, errors.New("unexpected query: " + query)
 }
+
+type sliceEvalTrialRows struct {
+	pgx.Rows
+	rows []sqlc.EvalTrial
+	idx  int
+}
+
+func (r *sliceEvalTrialRows) Next() bool {
+	r.idx++
+	return r.idx < len(r.rows)
+}
+
+func (r *sliceEvalTrialRows) Scan(dest ...any) error { return scanEvalTrialDest(r.rows[r.idx], dest) }
+func (r *sliceEvalTrialRows) Close()                 {}
+func (r *sliceEvalTrialRows) Err() error             { return nil }
 
 type emptyEvalRows struct{ pgx.Rows }
 
@@ -229,6 +343,22 @@ func TestClaimTrialStateAndContractGuards(t *testing.T) {
 		})
 		if errs.From(err).Code != errs.CodeInvalidState {
 			t.Fatalf("code = %s, want INVALID_STATE (err=%v)", errs.From(err).Code, err)
+		}
+	})
+
+	t.Run("resolves suite_id from run when omitted", func(t *testing.T) {
+		db := &stateFakeDB{runRow: baseRun}
+		st := &stateFakeStore{db: db}
+		svc := NewService(Options{Store: st, Targets: stubTargets{}, Quotas: stubQuotas{}})
+		tr, err := svc.ClaimTrial(context.Background(), ClaimTrialInput{
+			TenantID: "tnt_1", ProjectID: "prj_1", RunID: "evr_1", TargetID: "tgt_1", ActorID: "usr_1",
+			Arm: ArmSpec{ArmKey: "baseline", RouteGroupID: "mrg_1"},
+		})
+		if err != nil {
+			t.Fatalf("ClaimTrial with empty SuiteID failed: %v", err)
+		}
+		if db.gotSuiteID != "evs_1" || db.createdSuiteID != "evs_1" || tr.SuiteID != "evs_1" {
+			t.Fatalf("suite_id propagation gotSuite=%q createdSuite=%q trial=%q, want evs_1", db.gotSuiteID, db.createdSuiteID, tr.SuiteID)
 		}
 	})
 
@@ -351,6 +481,61 @@ func TestCompleteTrialAndFinishRunRejectAlreadyTerminalState(t *testing.T) {
 		_, err := svc.FinishRun(context.Background(), "tnt_1", "evr_1", "usr_1")
 		if errs.From(err).Code != errs.CodeInvalidState {
 			t.Fatalf("code = %s, want INVALID_STATE (err=%v)", errs.From(err).Code, err)
+		}
+	})
+
+	t.Run("FinishRun propagates ledger and attempt query errors", func(t *testing.T) {
+		ledgerBoom := errors.New("ledger boom")
+		attemptBoom := errors.New("attempt boom")
+		runningTrial := sqlc.EvalTrial{
+			ID:         "evt_1",
+			TenantID:   "tnt_1",
+			RunID:      "evr_1",
+			SuiteID:    "evs_1",
+			RunKind:    RunKindAgentEval,
+			Status:     TrialStatusRunning,
+			InstanceID: pgtype.Text{String: "ins_1", Valid: true},
+		}
+		boundLease := &sqlc.EphemeralInstanceLease{
+			ID:         "eil_1",
+			TenantID:   "tnt_1",
+			InstanceID: "ins_1",
+			OwnerKind:  domain.EphemeralOwnerAgentEval,
+			OwnerRefID: "evt_1",
+		}
+		runningRun := &sqlc.EvalRun{
+			ID:          "evr_1",
+			TenantID:    "tnt_1",
+			SuiteID:     "evs_1",
+			RunKind:     RunKindAgentEval,
+			VerdictMode: VerdictModeAdvisory,
+			Status:      RunStatusRunning,
+			Arms:        []byte(`[]`),
+			Summary:     []byte(`{}`),
+		}
+		for _, tc := range []struct {
+			name       string
+			ledgerErr  error
+			attemptErr error
+			wantErr    error
+		}{
+			{name: "ledger error", ledgerErr: ledgerBoom, wantErr: ledgerBoom},
+			{name: "attempt error", attemptErr: attemptBoom, wantErr: attemptBoom},
+		} {
+			t.Run(tc.name, func(t *testing.T) {
+				st := &stateFakeStore{db: &stateFakeDB{
+					runRow:     runningRun,
+					trialRows:  []sqlc.EvalTrial{runningTrial},
+					leaseRow:   boundLease,
+					ledgerErr:  tc.ledgerErr,
+					attemptErr: tc.attemptErr,
+				}}
+				svc := NewService(Options{Store: st})
+				_, err := svc.FinishRun(context.Background(), "tnt_1", "evr_1", "usr_1")
+				if !errors.Is(err, tc.wantErr) {
+					t.Fatalf("FinishRun err = %v, want %v", err, tc.wantErr)
+				}
+			})
 		}
 	})
 }

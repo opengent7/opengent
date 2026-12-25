@@ -57,38 +57,26 @@ func InstanceImagePlatforms(ctx context.Context, q *sqlc.Queries, inst sqlc.Agen
 		}
 		currentArch = domain.PlatformArch(p)
 	}
+	var (
+		arches     []string
+		incomplete bool
+	)
 	if inst.NodeID.Valid {
 		row, err := q.GetNodeArchAndCluster(ctx, sqlc.GetNodeArchAndClusterParams{TenantID: inst.TenantID, ID: inst.NodeID.String})
 		if err != nil && !errors.Is(err, pgx.ErrNoRows) {
 			return nil, err
 		}
-		arches, complete := NodeArchesKnown(row.Arch, row.Cluster)
+		var complete bool
+		arches, complete = NodeArchesKnown(row.Arch, row.Cluster)
 		if !complete {
+			incomplete = true
 			arches = CandidateArches(row.Arch, row.Cluster)
-		}
-		if len(arches) > 0 {
-			if currentArch != "" && slices.Contains(arches, currentArch) {
-				out := domain.InstancePlatforms(configured, []string{currentArch})
-				if !complete {
-					for _, p := range domain.InstancePlatforms(configured, arches) {
-						if !slices.Contains(out, p) {
-							out = append(out, p)
-						}
-					}
-				}
-				return out, nil
-			}
-			return domain.InstancePlatforms(configured, arches), nil
 		}
 	} else if inst.TargetID.Valid {
 		targetType, err := q.GetTargetType(ctx, sqlc.GetTargetTypeParams{TenantID: inst.TenantID, ID: inst.TargetID.String})
 		if err != nil && !errors.Is(err, pgx.ErrNoRows) {
 			return nil, err
 		}
-		var (
-			arches        []string
-			anyIncomplete bool
-		)
 		if err == nil {
 			if targetType == "sandbox" {
 				arches = []string{domain.SandboxImageArch}
@@ -100,7 +88,7 @@ func InstanceImagePlatforms(ctx context.Context, q *sqlc.Queries, inst sqlc.Agen
 				for _, r := range rows {
 					nodeArches, complete := NodeArchesKnown(r.Arch, r.Cluster)
 					if !complete {
-						anyIncomplete = true
+						incomplete = true
 						nodeArches = CandidateArches(r.Arch, r.Cluster)
 					}
 					for _, a := range nodeArches {
@@ -111,20 +99,20 @@ func InstanceImagePlatforms(ctx context.Context, q *sqlc.Queries, inst sqlc.Agen
 				}
 			}
 		}
-		if len(arches) > 0 {
-			if currentArch != "" && slices.Contains(arches, currentArch) {
-				out := domain.InstancePlatforms(configured, []string{currentArch})
-				if anyIncomplete {
-					for _, p := range domain.InstancePlatforms(configured, arches) {
-						if !slices.Contains(out, p) {
-							out = append(out, p)
-						}
+	}
+	if len(arches) > 0 {
+		if currentArch != "" && slices.Contains(arches, currentArch) {
+			out := domain.InstancePlatforms(configured, []string{currentArch})
+			if incomplete {
+				for _, p := range domain.InstancePlatforms(configured, arches) {
+					if !slices.Contains(out, p) {
+						out = append(out, p)
 					}
 				}
-				return out, nil
 			}
-			return domain.InstancePlatforms(configured, arches), nil
+			return out, nil
 		}
+		return domain.InstancePlatforms(configured, arches), nil
 	}
 	if currentArch != "" {
 		out := domain.InstancePlatforms(configured, []string{currentArch})

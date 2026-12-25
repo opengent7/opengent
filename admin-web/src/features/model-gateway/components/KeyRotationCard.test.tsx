@@ -10,6 +10,7 @@ import type {
   ProviderCapabilities,
 } from "~/features/model-gateway/api";
 import { KeyRotationCard } from "~/features/model-gateway/components/KeyRotationCard";
+import { makeGatewayProvider } from "~/features/model-gateway/components/providerTestFixtures";
 import { renderWithQueryClient } from "~/test/render";
 
 afterEach(() => {
@@ -17,16 +18,13 @@ afterEach(() => {
   vi.restoreAllMocks();
 });
 
-const PROVIDER: GatewayProvider = {
+const PROVIDER = makeGatewayProvider({
   id: "mgw_napi",
   plugin_key: "new-api",
-  conversion: "opengent",
   provider_kind: "external_connector",
   plugin_version: "1.2.0",
   name: "napi-self",
   upstream_provider: "",
-  upstream_base_url: "",
-  backend_version: "",
   inference_base_url: "https://napi.example.com",
   inference_key_last4: "abcd",
   management_base_url: "https://napi.example.com",
@@ -35,16 +33,9 @@ const PROVIDER: GatewayProvider = {
   management_scope: "self",
   management_identity: "42",
   management_result: "ok",
-  status: "active",
-  allowed_project_ids: [],
-  model_sync: "off",
-  fetch_models: true,
-  auto_disable_missing: false,
-  disable_on_empty_list: false,
-  notify_email: false,
   created_at: "2026-10-25T08:00:00Z",
   updated_at: "2026-10-25T08:00:00Z",
-};
+});
 
 function caps(reason?: "credential_scope_missing"): ProviderCapabilities {
   return {

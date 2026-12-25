@@ -125,10 +125,10 @@ func ExtractScanDB(r io.Reader, dir, file string) error {
 		if h.Typeflag != tar.TypeReg || (base != file && base != "metadata.json") {
 			continue
 		}
-		total += h.Size
-		if total > maxScanDBBytes {
+		if h.Size < 0 || h.Size > maxScanDBBytes-total {
 			return errors.New("the vulnerability database is too large")
 		}
+		total += h.Size
 		f, err := os.OpenFile(filepath.Join(dir, base), os.O_CREATE|os.O_TRUNC|os.O_WRONLY, 0o644) //nolint:gosec // 名称固定；扫描容器读取
 		if err != nil {
 			return err

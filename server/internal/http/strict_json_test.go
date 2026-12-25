@@ -16,7 +16,7 @@ import (
 )
 
 func TestValidateStrictJSONObject_ResetCooldown(t *testing.T) {
-	allowed := allowedJSONFields[gen.ResetModelRouteGroupCooldownRequest]()
+	reqType := reflect.TypeFor[gen.ResetModelRouteGroupCooldownRequest]()
 
 	validCases := []struct {
 		name string
@@ -28,7 +28,7 @@ func TestValidateStrictJSONObject_ResetCooldown(t *testing.T) {
 	}
 	for _, tc := range validCases {
 		t.Run("valid/"+tc.name, func(t *testing.T) {
-			if err := validateStrictJSONObject[gen.ResetModelRouteGroupCooldownRequest]([]byte(tc.body), allowed); err != nil {
+			if err := validateStrictNestedJSON[gen.ResetModelRouteGroupCooldownRequest]([]byte(tc.body), reqType, nil); err != nil {
 				t.Fatalf("unexpected error for %s: %v", tc.body, err)
 			}
 		})
@@ -55,7 +55,7 @@ func TestValidateStrictJSONObject_ResetCooldown(t *testing.T) {
 	}
 	for _, tc := range invalidCases {
 		t.Run("invalid/"+tc.name, func(t *testing.T) {
-			err := validateStrictJSONObject[gen.ResetModelRouteGroupCooldownRequest]([]byte(tc.body), allowed)
+			err := validateStrictNestedJSON[gen.ResetModelRouteGroupCooldownRequest]([]byte(tc.body), reqType, nil)
 			if err == nil {
 				t.Fatalf("expected error for %s, got nil", tc.body)
 			}
@@ -73,7 +73,7 @@ func TestStrictJSONObjectMiddleware_WhitespaceAndEmptyBody(t *testing.T) {
 	}
 	var gotErr *errs.Error
 	r := gin.New()
-	r.Use(strictJSONObject[gen.ResetModelRouteGroupCooldownRequest](ops, "ResetModelRouteGroupCooldown", slog.New(slog.NewTextHandler(io.Discard, nil)), func(c *gin.Context, _ *slog.Logger, e *errs.Error) {
+	r.Use(strictNestedJSONObject[gen.ResetModelRouteGroupCooldownRequest](ops, "ResetModelRouteGroupCooldown", true, nil, slog.New(slog.NewTextHandler(io.Discard, nil)), func(c *gin.Context, _ *slog.Logger, e *errs.Error) {
 		gotErr = e
 		c.AbortWithStatus(e.Status())
 	}))

@@ -51,6 +51,7 @@ import {
   formatAuditCsv,
   formatAuditJson,
 } from "~/features/audit/exportAudit";
+import { ALL_FILTER_VALUE, buildFilterOptions } from "~/features/audit/filterOptions";
 import { RANGES, type AuditRange } from "~/features/audit/range";
 import { OptionSelect } from "~/features/config/components/OptionSelect";
 import { useTenantNames } from "~/features/platform/api";
@@ -67,7 +68,7 @@ import { useTimeZoneFormats } from "~/hooks/useTimeZoneFormats";
 
 type Entry = components["schemas"]["AuditLog"];
 export type { AuditSearch } from "~/features/audit/api";
-const ALL = "__all__";
+const ALL = ALL_FILTER_VALUE;
 
 type AuditPageProps = {
   tenant?: string;
@@ -440,46 +441,20 @@ const AuditPageContent = memo(function AuditPageContent({
     | { actions?: Record<string, string>; resourceTypes?: Record<string, string> }
     | undefined;
   const knownActions = Object.keys(bundle?.actions ?? {});
-  const actionQuery = actionSearch.trim().toLowerCase();
-  const filteredActionOptions: SearchPickerOption[] = [
-    ...(!actionQuery ? [{ value: ALL, label: t("audit:allActions") }] : []),
-    ...knownActions
-      .map((key) => ({ value: key, label: actionLabel(key) }))
-      .filter(
-        (o) =>
-          !actionQuery ||
-          o.label.toLowerCase().includes(actionQuery) ||
-          o.value.toLowerCase().includes(actionQuery),
-      ),
-  ];
-  if (actionQuery && !filteredActionOptions.some((o) => o.value.toLowerCase() === actionQuery)) {
-    filteredActionOptions.push({ value: actionSearch.trim(), label: actionSearch.trim() });
-  }
+  const filteredActionOptions = buildFilterOptions(
+    knownActions.map((key) => ({ value: key, label: actionLabel(key) })),
+    actionSearch,
+    t("audit:allActions"),
+  );
   const selectedActionOption: SearchPickerOption | null = search.action
     ? { value: search.action, label: actionLabel(search.action) }
     : null;
   const knownResourceTypes = Object.keys(bundle?.resourceTypes ?? {});
-  const resourceQuery = resourceSearch.trim().toLowerCase();
-  const filteredResourceTypeOptions: SearchPickerOption[] = [
-    ...(!resourceQuery ? [{ value: ALL, label: t("audit:allResourceTypes") }] : []),
-    ...knownResourceTypes
-      .map((key) => ({ value: key, label: resourceTypeLabel(key) }))
-      .filter(
-        (o) =>
-          !resourceQuery ||
-          o.label.toLowerCase().includes(resourceQuery) ||
-          o.value.toLowerCase().includes(resourceQuery),
-      ),
-  ];
-  if (
-    resourceQuery &&
-    !filteredResourceTypeOptions.some((o) => o.value.toLowerCase() === resourceQuery)
-  ) {
-    filteredResourceTypeOptions.push({
-      value: resourceSearch.trim(),
-      label: resourceSearch.trim(),
-    });
-  }
+  const filteredResourceTypeOptions = buildFilterOptions(
+    knownResourceTypes.map((key) => ({ value: key, label: resourceTypeLabel(key) })),
+    resourceSearch,
+    t("audit:allResourceTypes"),
+  );
   const selectedResourceTypeOption: SearchPickerOption | null = search.resource_type
     ? { value: search.resource_type, label: resourceTypeLabel(search.resource_type) }
     : null;

@@ -208,8 +208,10 @@ func MergeLifecycle(layers []PolicyLayer) Lifecycle {
 			if bounded {
 				v = min(v, l.KeepAwakeMaxHours)
 			}
-			l.KeepAwakeMaxHours = v
-			set("keep_awake_max_hours", lv)
+			if v != l.KeepAwakeMaxHours || !bounded {
+				l.KeepAwakeMaxHours = v
+				set("keep_awake_max_hours", lv)
+			}
 		}
 		if layer.Bounded {
 			continue

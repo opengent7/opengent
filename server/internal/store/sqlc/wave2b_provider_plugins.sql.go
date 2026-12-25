@@ -11,26 +11,6 @@ import (
 	"github.com/jackc/pgx/v5/pgtype"
 )
 
-const countProvidersUsingMagpiePlugin = `-- name: CountProvidersUsingMagpiePlugin :one
-SELECT count(*)::bigint
-FROM model_gateway_providers
-WHERE tenant_id = $1
-  AND upstream_provider = 'magpie_plugin'
-  AND upstream_config->>'plugin_id' = $2::text
-`
-
-type CountProvidersUsingMagpiePluginParams struct {
-	TenantID string
-	PluginID string
-}
-
-func (q *Queries) CountProvidersUsingMagpiePlugin(ctx context.Context, arg CountProvidersUsingMagpiePluginParams) (int64, error) {
-	row := q.db.QueryRow(ctx, countProvidersUsingMagpiePlugin, arg.TenantID, arg.PluginID)
-	var column_1 int64
-	err := row.Scan(&column_1)
-	return column_1, err
-}
-
 const createTenantProviderPlugin = `-- name: CreateTenantProviderPlugin :one
 INSERT INTO model_gateway_provider_plugins (
     id, tenant_id, spec, package_name, resolved_version, package_digest,

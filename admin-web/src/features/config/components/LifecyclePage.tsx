@@ -40,6 +40,7 @@ import {
 import { LifecycleForm } from "~/features/config/components/LifecycleForm";
 import { OptionSelect } from "~/features/config/components/OptionSelect";
 import {
+  formatLifecycleValue,
   LIFECYCLE_FIELDS,
   type LifecycleSettings,
   PLATFORM_LIFECYCLE_DEFAULTS,
@@ -445,17 +446,9 @@ function EffectiveCard({ tenant }: TenantScopedProps) {
                     <TableRow key={f.key}>
                       <TableCell>{t(`config:lifecycle.fields.${f.key}`)}</TableCell>
                       <TableCell className="tabular-nums">
-                        {typeof v === "boolean"
-                          ? v
-                            ? t("config:lifecycle.yes")
-                            : t("config:lifecycle.no")
-                          : Array.isArray(v)
-                            ? v.join(", ")
-                            : f.key === "idle_timeout_minutes" && v === 0
-                              ? t("config:lifecycle.never")
-                              : f.key === "snapshot_interval_hours" && v === 0
-                                ? t("config:lifecycle.off")
-                                : String(v)}
+                        {formatLifecycleValue(f.key, v, (labelKey) =>
+                          t(`config:lifecycle.${labelKey}`),
+                        )}
                       </TableCell>
                       <TableCell>
                         <Badge variant="outline">

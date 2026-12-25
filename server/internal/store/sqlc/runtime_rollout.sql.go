@@ -117,124 +117,6 @@ func (q *Queries) ClearFailedRolloutChanges(ctx context.Context, arg ClearFailed
 	return items, nil
 }
 
-const clearRolloutPendingForWaitingImage = `-- name: ClearRolloutPendingForWaitingImage :one
-UPDATE agent_instances
-SET pending_runtime_version_id = NULL,
-    last_runtime_rollout_id = $1,
-    runtime_version_mutation_seq = runtime_version_mutation_seq + 1,
-    updated_at = now()
-WHERE tenant_id = $2 AND id = $3
-RETURNING id, tenant_id, project_id, owner_id, name, state, desired_state, target_id, node_id, instance_class, cpu_millis, memory_bytes, disk_bytes, runtime_version_id, image, sandbox_runtime, actual_state, actual_detail, status_reason, status_message, delete_after, pinned, last_active_at, state_changed_at, created_at, updated_at, sandbox_level, keep_awake_until, session_revoke_version, actual_state_changed_at, node_recovery_attempts, node_recovery_not_before, tunnel_cert_serial, snapshot_key, reclaim_notice_ref, reclaim_notice_day, reclaim_notice_at, archive_snapshot_id, archive_expires_at, pending_runtime_version_id, next_scheduled_run_at, data_generation, custom_image_id, custom_image_build_id, pending_image, platform_entry, image_warning, session_deadline, session_checked_at, sandbox_image, sandbox_runtime_version_id, egress_warning, session_warned_at, rebuild_warning, model_restart_required_at, agent_versions, model_platform_restarted_at, environment_id_status, environment_id_run_op_id, revision, capability_restart_required_at, capability_platform_restarted_at, delivered_direct_mcp_run_op_id, delivered_direct_mcp_env_keys, mcp_gateway_unsupported_servers, capability_sync_revision, runtime_run_op_id, last_ensure_op_id, data_class, resolved_agent_versions, desired_managed_policy_digest, applied_managed_policy_digest, policy_restart_required_at, policy_platform_restarted_at, last_runtime_rollout_id, runtime_version_mutation_seq, t3_migration_config_seq, t3_migration_observed_run_op_id, t3_migration_boot_epoch, t3_migration_max_seen_boot_id, t3_recorded_migrations, t3_migration_unverified_runtime_id, policy_generation, policy_remote_pending, policy_receipt, policy_receipt_seq, capability_desired_revision, capability_desired_digest, capability_desired_grants, capability_applied_grants, capability_revocation_pending, data_owner_op_id, data_dispatched, data_verified
-`
-
-type ClearRolloutPendingForWaitingImageParams struct {
-	RolloutID string
-	TenantID  string
-	ID        string
-}
-
-func (q *Queries) ClearRolloutPendingForWaitingImage(ctx context.Context, arg ClearRolloutPendingForWaitingImageParams) (AgentInstance, error) {
-	row := q.db.QueryRow(ctx, clearRolloutPendingForWaitingImage, arg.RolloutID, arg.TenantID, arg.ID)
-	var i AgentInstance
-	err := row.Scan(
-		&i.ID,
-		&i.TenantID,
-		&i.ProjectID,
-		&i.OwnerID,
-		&i.Name,
-		&i.State,
-		&i.DesiredState,
-		&i.TargetID,
-		&i.NodeID,
-		&i.InstanceClass,
-		&i.CpuMillis,
-		&i.MemoryBytes,
-		&i.DiskBytes,
-		&i.RuntimeVersionID,
-		&i.Image,
-		&i.SandboxRuntime,
-		&i.ActualState,
-		&i.ActualDetail,
-		&i.StatusReason,
-		&i.StatusMessage,
-		&i.DeleteAfter,
-		&i.Pinned,
-		&i.LastActiveAt,
-		&i.StateChangedAt,
-		&i.CreatedAt,
-		&i.UpdatedAt,
-		&i.SandboxLevel,
-		&i.KeepAwakeUntil,
-		&i.SessionRevokeVersion,
-		&i.ActualStateChangedAt,
-		&i.NodeRecoveryAttempts,
-		&i.NodeRecoveryNotBefore,
-		&i.TunnelCertSerial,
-		&i.SnapshotKey,
-		&i.ReclaimNoticeRef,
-		&i.ReclaimNoticeDay,
-		&i.ReclaimNoticeAt,
-		&i.ArchiveSnapshotID,
-		&i.ArchiveExpiresAt,
-		&i.PendingRuntimeVersionID,
-		&i.NextScheduledRunAt,
-		&i.DataGeneration,
-		&i.CustomImageID,
-		&i.CustomImageBuildID,
-		&i.PendingImage,
-		&i.PlatformEntry,
-		&i.ImageWarning,
-		&i.SessionDeadline,
-		&i.SessionCheckedAt,
-		&i.SandboxImage,
-		&i.SandboxRuntimeVersionID,
-		&i.EgressWarning,
-		&i.SessionWarnedAt,
-		&i.RebuildWarning,
-		&i.ModelRestartRequiredAt,
-		&i.AgentVersions,
-		&i.ModelPlatformRestartedAt,
-		&i.EnvironmentIDStatus,
-		&i.EnvironmentIDRunOpID,
-		&i.Revision,
-		&i.CapabilityRestartRequiredAt,
-		&i.CapabilityPlatformRestartedAt,
-		&i.DeliveredDirectMcpRunOpID,
-		&i.DeliveredDirectMcpEnvKeys,
-		&i.McpGatewayUnsupportedServers,
-		&i.CapabilitySyncRevision,
-		&i.RuntimeRunOpID,
-		&i.LastEnsureOpID,
-		&i.DataClass,
-		&i.ResolvedAgentVersions,
-		&i.DesiredManagedPolicyDigest,
-		&i.AppliedManagedPolicyDigest,
-		&i.PolicyRestartRequiredAt,
-		&i.PolicyPlatformRestartedAt,
-		&i.LastRuntimeRolloutID,
-		&i.RuntimeVersionMutationSeq,
-		&i.T3MigrationConfigSeq,
-		&i.T3MigrationObservedRunOpID,
-		&i.T3MigrationBootEpoch,
-		&i.T3MigrationMaxSeenBootID,
-		&i.T3RecordedMigrations,
-		&i.T3MigrationUnverifiedRuntimeID,
-		&i.PolicyGeneration,
-		&i.PolicyRemotePending,
-		&i.PolicyReceipt,
-		&i.PolicyReceiptSeq,
-		&i.CapabilityDesiredRevision,
-		&i.CapabilityDesiredDigest,
-		&i.CapabilityDesiredGrants,
-		&i.CapabilityAppliedGrants,
-		&i.CapabilityRevocationPending,
-		&i.DataOwnerOpID,
-		&i.DataDispatched,
-		&i.DataVerified,
-	)
-	return i, err
-}
-
 const createRuntimeRollout = `-- name: CreateRuntimeRollout :one
 INSERT INTO runtime_rollouts (id, runtime_version_id, strategy, canary_percent, failure_threshold_percent, created_by, metadata_revision)
 VALUES ($1, $2, $3, $4, $5, $6, $7) RETURNING id, runtime_version_id, strategy, canary_percent, failure_threshold_percent, status, pause_reason, created_by, created_at, updated_at, rollback_status, rolled_back_at, rolled_back_by, rollback_summary, metadata_revision
@@ -992,67 +874,6 @@ func (q *Queries) ListRuntimeRolloutInstancesForRollout(ctx context.Context, arg
 	return items, nil
 }
 
-const listRuntimeRolloutSuperAdmins = `-- name: ListRuntimeRolloutSuperAdmins :many
-SELECT id, email, locale FROM users WHERE is_super_admin AND status = 'active'
-`
-
-type ListRuntimeRolloutSuperAdminsRow struct {
-	ID     string
-	Email  string
-	Locale pgtype.Text
-}
-
-func (q *Queries) ListRuntimeRolloutSuperAdmins(ctx context.Context) ([]ListRuntimeRolloutSuperAdminsRow, error) {
-	rows, err := q.db.Query(ctx, listRuntimeRolloutSuperAdmins)
-	if err != nil {
-		return nil, err
-	}
-	defer rows.Close()
-	items := []ListRuntimeRolloutSuperAdminsRow{}
-	for rows.Next() {
-		var i ListRuntimeRolloutSuperAdminsRow
-		if err := rows.Scan(&i.ID, &i.Email, &i.Locale); err != nil {
-			return nil, err
-		}
-		items = append(items, i)
-	}
-	if err := rows.Err(); err != nil {
-		return nil, err
-	}
-	return items, nil
-}
-
-const listRuntimeRolloutTenants = `-- name: ListRuntimeRolloutTenants :many
-SELECT DISTINCT tenant_id FROM runtime_rollout_instances
-WHERE (tenant_id = $1 OR app_platform_scope()) AND rollout_id = $2
-`
-
-type ListRuntimeRolloutTenantsParams struct {
-	TenantID  string
-	RolloutID string
-}
-
-// scope: platform Runtime 灰度发布任务跨租户发现受影响的租户集合。
-func (q *Queries) ListRuntimeRolloutTenants(ctx context.Context, arg ListRuntimeRolloutTenantsParams) ([]string, error) {
-	rows, err := q.db.Query(ctx, listRuntimeRolloutTenants, arg.TenantID, arg.RolloutID)
-	if err != nil {
-		return nil, err
-	}
-	defer rows.Close()
-	items := []string{}
-	for rows.Next() {
-		var tenant_id string
-		if err := rows.Scan(&tenant_id); err != nil {
-			return nil, err
-		}
-		items = append(items, tenant_id)
-	}
-	if err := rows.Err(); err != nil {
-		return nil, err
-	}
-	return items, nil
-}
-
 const listRuntimeRollouts = `-- name: ListRuntimeRollouts :many
 SELECT id, runtime_version_id, strategy, canary_percent, failure_threshold_percent, status, pause_reason, created_by, created_at, updated_at, rollback_status, rolled_back_at, rolled_back_by, rollback_summary, metadata_revision FROM runtime_rollouts WHERE id > $1 ORDER BY id LIMIT $2
 `
@@ -1204,25 +1025,6 @@ type RecordBlockedRuntimeNoticeParams struct {
 
 func (q *Queries) RecordBlockedRuntimeNotice(ctx context.Context, arg RecordBlockedRuntimeNoticeParams) (int64, error) {
 	result, err := q.db.Exec(ctx, recordBlockedRuntimeNotice, arg.TenantID, arg.InstanceID, arg.RuntimeVersionID)
-	if err != nil {
-		return 0, err
-	}
-	return result.RowsAffected(), nil
-}
-
-const resumeWaitingRuntimeRolloutInstance = `-- name: ResumeWaitingRuntimeRolloutInstance :execrows
-UPDATE runtime_rollout_instances SET status = 'pending', updated_at = statement_timestamp()
-WHERE tenant_id = $1 AND rollout_id = $2 AND instance_id = $3 AND status = 'waiting_image'
-`
-
-type ResumeWaitingRuntimeRolloutInstanceParams struct {
-	TenantID   string
-	RolloutID  string
-	InstanceID string
-}
-
-func (q *Queries) ResumeWaitingRuntimeRolloutInstance(ctx context.Context, arg ResumeWaitingRuntimeRolloutInstanceParams) (int64, error) {
-	result, err := q.db.Exec(ctx, resumeWaitingRuntimeRolloutInstance, arg.TenantID, arg.RolloutID, arg.InstanceID)
 	if err != nil {
 		return 0, err
 	}
@@ -1612,22 +1414,6 @@ func (q *Queries) TrackRuntimeRolloutInstanceWithSnapshot(ctx context.Context, a
 		arg.PreviousCustomImageBuildID,
 		arg.AppliedMutationSeq,
 	)
-	return err
-}
-
-const trackWaitingRuntimeRolloutInstance = `-- name: TrackWaitingRuntimeRolloutInstance :exec
-INSERT INTO runtime_rollout_instances (tenant_id, rollout_id, instance_id, status) VALUES ($1, $2, $3, 'waiting_image')
-ON CONFLICT (rollout_id, instance_id) DO NOTHING
-`
-
-type TrackWaitingRuntimeRolloutInstanceParams struct {
-	TenantID   string
-	RolloutID  string
-	InstanceID string
-}
-
-func (q *Queries) TrackWaitingRuntimeRolloutInstance(ctx context.Context, arg TrackWaitingRuntimeRolloutInstanceParams) error {
-	_, err := q.db.Exec(ctx, trackWaitingRuntimeRolloutInstance, arg.TenantID, arg.RolloutID, arg.InstanceID)
 	return err
 }
 

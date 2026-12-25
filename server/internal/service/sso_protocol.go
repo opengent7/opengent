@@ -54,9 +54,6 @@ func normalizeSSOProtocol(in *SSOConfigInput, development bool) error {
 		return invalidArgument("default_role", errors.New("default_role is required: this identity provider has no group claim"))
 	}
 	in.Issuer = in.Protocol + ":" + in.ClientID
-	if in.GroupsClaim == "" {
-		in.GroupsClaim = "groups"
-	}
 	return nil
 }
 

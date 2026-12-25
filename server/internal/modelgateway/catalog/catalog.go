@@ -88,8 +88,6 @@ func IntegrityFailures(es []Entry) []string {
 	return out
 }
 
-func ValidMismatchPolicy(v string) bool { return v == MismatchFail || v == MismatchDisablePlugin }
-
 func (e Entry) Declared() []string {
 	out := slices.Clone(e.Manifest.Capabilities)
 	for _, c := range e.Manifest.OptionalCapabilities {

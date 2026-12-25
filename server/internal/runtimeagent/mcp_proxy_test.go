@@ -19,7 +19,6 @@ import (
 	"github.com/opengent7/opengent/server/internal/pkg/ids"
 	"github.com/opengent7/opengent/server/internal/pki"
 	"github.com/opengent7/opengent/server/internal/runtimeagent/capapply"
-	"github.com/opengent7/opengent/server/internal/runtimeagent/capsync"
 )
 
 func TestMCPGatewayProxyCoexistsWithStdioAndForwardsOverMTLS(t *testing.T) {
@@ -123,7 +122,7 @@ func TestMCPGatewayProxyCoexistsWithStdioAndForwardsOverMTLS(t *testing.T) {
 	}
 	servers := claudeDoc["mcpServers"].(map[string]any)
 	linear := servers["linear"].(map[string]any)
-	if linear["url"] != agent.modelBaseURL()+"/mcp/mcp_gw1" {
+	if linear["url"] != agent.ModelBaseURL()+"/mcp/mcp_gw1" {
 		t.Fatalf("claude linear url = %v", linear["url"])
 	}
 	if linear["headers"].(map[string]any)["Authorization"] != "${"+MCPGatewayAuthEnv+"}" {
@@ -136,13 +135,13 @@ func TestMCPGatewayProxyCoexistsWithStdioAndForwardsOverMTLS(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if !strings.Contains(string(codexRaw), agent.modelBaseURL()+"/mcp/mcp_gw1") ||
+	if !strings.Contains(string(codexRaw), agent.ModelBaseURL()+"/mcp/mcp_gw1") ||
 		!strings.Contains(string(codexRaw), MCPGatewayAuthEnv) ||
 		!strings.Contains(string(codexRaw), `command = 'npx'`) && !strings.Contains(string(codexRaw), `command = "npx"`) {
 		t.Fatalf("codex config missing gateway mcp or stdio mcp:\n%s", string(codexRaw))
 	}
 
-	badReq, _ := http.NewRequestWithContext(ctx, http.MethodPost, agent.modelBaseURL()+"/mcp/mcp_gw1", strings.NewReader(`{}`))
+	badReq, _ := http.NewRequestWithContext(ctx, http.MethodPost, agent.ModelBaseURL()+"/mcp/mcp_gw1", strings.NewReader(`{}`))
 	badReq.Header.Set("Authorization", "Bearer wrong")
 	badResp, err := http.DefaultClient.Do(badReq)
 	if err != nil {
@@ -153,7 +152,7 @@ func TestMCPGatewayProxyCoexistsWithStdioAndForwardsOverMTLS(t *testing.T) {
 		t.Fatalf("bad placeholder status = %d, want 401", badResp.StatusCode)
 	}
 
-	goodReq, _ := http.NewRequestWithContext(ctx, http.MethodPost, agent.modelBaseURL()+"/mcp/mcp_gw1/__ep/sig/messages", strings.NewReader(`{}`))
+	goodReq, _ := http.NewRequestWithContext(ctx, http.MethodPost, agent.ModelBaseURL()+"/mcp/mcp_gw1/__ep/sig/messages", strings.NewReader(`{}`))
 	goodReq.Header.Set("Authorization", "Bearer "+ph)
 	goodResp, err := http.DefaultClient.Do(goodReq)
 	if err != nil {
@@ -277,9 +276,6 @@ func TestMCPGatewayProxyCoexistsWithStdioAndForwardsOverMTLS(t *testing.T) {
 	if wStale.Code != http.StatusConflict || !strings.Contains(wStale.Body.String(), "stale") {
 		t.Fatalf("stale capability sync: status=%d body=%s, want 409 stale", wStale.Code, wStale.Body.String())
 	}
-
-	_ = oginit.OpSyncCapabilities
-	_ = capsync.Plan{}
 }
 
 func TestPutCapabilitiesPreservesStartupEnvPrecedence(t *testing.T) {

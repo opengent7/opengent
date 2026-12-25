@@ -93,8 +93,6 @@ func (a *Agent) ModelBaseURL() string {
 	return "http://" + a.mdl.Addr().String()
 }
 
-func (a *Agent) modelBaseURL() string { return a.ModelBaseURL() }
-
 // external: Claude SDK appends /v1/messages while Codex/OpenAI SDKs append /responses or /chat/completions.
 func gatewayPath(protocol string) (string, bool) {
 	switch protocol {
@@ -144,14 +142,14 @@ func (a *Agent) substituteProvidersWithMode(providers []adapter.ModelProvider, r
 				if !ok || p.Substitute || p.Type != adapter.GatewayType(p.Gateway) {
 					return nil, false, fmt.Errorf("invalid model gateway entry %q", p.Gateway)
 				}
-				p.BaseURL, p.APIKey, used = a.modelBaseURL()+pPath, ph, true
+				p.BaseURL, p.APIKey, used = a.ModelBaseURL()+pPath, ph, true
 				out[i] = p
 				continue
 			}
 			if p.ID == "" || strings.ContainsAny(p.ID, "/?#") {
 				return nil, false, fmt.Errorf("invalid model provider id %q", p.ID)
 			}
-			p.BaseURL, p.APIKey, used = a.modelBaseURL()+"/p/"+p.ID, ph, true
+			p.BaseURL, p.APIKey, used = a.ModelBaseURL()+"/p/"+p.ID, ph, true
 		}
 		out[i] = p
 	}
@@ -199,7 +197,7 @@ func (a *Agent) substituteMCPCapabilitiesWithMode(caps *Capabilities, readOnly b
 		if m.ID == "" || strings.ContainsAny(m.ID, "/?#") {
 			return nil, false, fmt.Errorf("invalid mcp server id %q", m.ID)
 		}
-		m.URL = a.modelBaseURL() + "/mcp/" + m.ID
+		m.URL = a.ModelBaseURL() + "/mcp/" + m.ID
 		m.Headers = []MCPValue{{Name: "Authorization", Value: "Bearer " + ph, Secret: true}}
 		used = true
 	}

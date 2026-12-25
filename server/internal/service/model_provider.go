@@ -261,7 +261,7 @@ func markRunningInstancesModelRestartRequired(ctx context.Context, q *sqlc.Queri
 	return nil
 }
 
-func markLegacyProviderModelRestartRequired(ctx context.Context, q *sqlc.Queries, tenantID string, projectIDs []string) error {
+func markProviderModelRestartRequired(ctx context.Context, q *sqlc.Queries, tenantID string, projectIDs []string, requireDirectKeys bool) error {
 	rawPolicy, err := q.GetTenantSecurityPolicy(ctx, tenantID)
 	if err != nil {
 		return err
@@ -270,25 +270,18 @@ func markLegacyProviderModelRestartRequired(ctx context.Context, q *sqlc.Queries
 	if err != nil {
 		return err
 	}
-	if domain.InstanceModelSourceFor(policy, true, true) != domain.ModelSourceProviders {
+	if domain.InstanceModelSourceFor(policy, true, true) != domain.ModelSourceProviders || (requireDirectKeys && !policy.AllowDirectModelKeys) {
 		return nil
 	}
 	return markRunningInstancesModelRestartRequired(ctx, q, tenantID, projectIDs, policy.RestartChanges())
 }
 
+func markLegacyProviderModelRestartRequired(ctx context.Context, q *sqlc.Queries, tenantID string, projectIDs []string) error {
+	return markProviderModelRestartRequired(ctx, q, tenantID, projectIDs, false)
+}
+
 func markDirectFallbackModelRestartRequired(ctx context.Context, q *sqlc.Queries, tenantID string, projectIDs []string) error {
-	rawPolicy, err := q.GetTenantSecurityPolicy(ctx, tenantID)
-	if err != nil {
-		return err
-	}
-	policy, err := domain.ParseSecurityPolicy(rawPolicy)
-	if err != nil {
-		return err
-	}
-	if domain.InstanceModelSourceFor(policy, true, true) != domain.ModelSourceProviders || !policy.AllowDirectModelKeys {
-		return nil
-	}
-	return markRunningInstancesModelRestartRequired(ctx, q, tenantID, projectIDs, policy.RestartChanges())
+	return markProviderModelRestartRequired(ctx, q, tenantID, projectIDs, true)
 }
 
 func (s *ModelProviderService) manage(ctx context.Context, fn func(q *sqlc.Queries, tenantID, userID string) error) error {
@@ -515,24 +508,32 @@ func (s *ModelProviderService) newProviderKey(ctx context.Context, q *sqlc.Queri
 			chosenName = chosenName[:64]
 		}
 	}
-	spec := domain.SecretSpec{Scope: domain.SecretScopeTenant, Type: domain.SecretTypeAPIKey, Name: chosenName}
-	sec, err := createSecretRow(ctx, q, s.box, tenantID, spec, "", "", "", value, []string{}, userID)
+	sec, err := createBoundProviderSecret(ctx, q, s.box, tenantID, chosenName, value, boundDest, userID)
 	if err != nil {
 		return "", err
 	}
+	return sec.ID, s.audit.Record(ctx, q, audit.Entry{Action: "createSecret", ResourceType: "secret", ResourceID: sec.ID, Params: secretParams(sec)})
+}
+
+func createBoundProviderSecret(ctx context.Context, q *sqlc.Queries, box *secret.Box, tenantID, name, value, boundDest, createdBy string) (sqlc.Secret, error) {
+	spec := domain.SecretSpec{Scope: domain.SecretScopeTenant, Type: domain.SecretTypeAPIKey, Name: name}
+	sec, err := createSecretRow(ctx, q, box, tenantID, spec, "", "", "", value, []string{}, createdBy)
+	if err != nil {
+		return sqlc.Secret{}, err
+	}
 	if boundDest != "" {
-		enc, aadVer, err := sealSecretForDestination(s.box, tenantID, sec.ID, value, boundDest)
+		enc, aadVer, err := sealSecretForDestination(box, tenantID, sec.ID, value, boundDest)
 		if err != nil {
-			return "", err
+			return sqlc.Secret{}, err
 		}
 		if _, err := q.UpdateSecret(ctx, sqlc.UpdateSecretParams{
 			TenantID: tenantID, ID: sec.ID, ValueEnc: enc, Last4: text(secret.Last4(value)),
 			BoundDestination: text(boundDest), AadVersion: pgtype.Int2{Int16: aadVer, Valid: true},
 		}); err != nil {
-			return "", err
+			return sqlc.Secret{}, err
 		}
 	}
-	return sec.ID, s.audit.Record(ctx, q, audit.Entry{Action: "createSecret", ResourceType: "secret", ResourceID: sec.ID, Params: secretParams(sec)})
+	return sec, nil
 }
 
 func (s *ModelProviderService) rotateKey(ctx context.Context, q *sqlc.Queries, tenantID, secretID, value, boundDest string) error {
@@ -763,12 +764,16 @@ func (s *ModelProviderService) Update(ctx context.Context, id string, in ModelPr
 			}
 			arg.ApiKeyLast4 = text(sec.Last4)
 			arg.SecretID, changed["secret_id"] = text(*in.SecretID), *in.SecretID
-		case in.APIKey != nil && cur.SecretID.Valid:
-			sharedCount, err := q.CountProvidersUsingSecret(ctx, sqlc.CountProvidersUsingSecretParams{TenantID: tenantID, SecretID: cur.SecretID})
-			if err != nil {
-				return err
+		case in.APIKey != nil:
+			createNewSecret := !cur.SecretID.Valid
+			if cur.SecretID.Valid {
+				sharedCount, err := q.CountProvidersUsingSecret(ctx, sqlc.CountProvidersUsingSecretParams{TenantID: tenantID, SecretID: cur.SecretID})
+				if err != nil {
+					return err
+				}
+				createNewSecret = destChanged && sharedCount > 1
 			}
-			if destChanged && sharedCount > 1 {
+			if createNewSecret {
 				secretID, err := s.newProviderKey(ctx, q, tenantID, userID, nextType, *in.APIKey, targetDest)
 				if err != nil {
 					return err
@@ -785,17 +790,6 @@ func (s *ModelProviderService) Update(ctx context.Context, id string, in ModelPr
 				}
 				changed["api_key_changed"] = true
 			}
-		case in.APIKey != nil:
-			secretID, err := s.newProviderKey(ctx, q, tenantID, userID, nextType, *in.APIKey, targetDest)
-			if err != nil {
-				return err
-			}
-			arg.ApiKeyEnc, err = sealLegacyKey(s.box, tenantID, id, []byte(*in.APIKey))
-			if err != nil {
-				return err
-			}
-			arg.ApiKeyLast4 = text(secret.Last4(*in.APIKey))
-			arg.SecretID, changed["api_key_changed"] = text(secretID), true
 		}
 		p, err := q.UpdateModelProvider(ctx, arg)
 		if err != nil {
@@ -872,22 +866,9 @@ func (s *ModelProviderService) MigrateLegacyKeys(ctx context.Context) (int, erro
 			boundDest, _ := domain.CredentialDestinationKey(domain.LegacyModelProviderEffectiveURL(p.Type, p.BaseUrl))
 			keyVal := string(key)
 			clear(key)
-			spec := domain.SecretSpec{Scope: domain.SecretScopeTenant, Type: domain.SecretTypeAPIKey, Name: providerKeyName(p.Type)}
-			sec, err := createSecretRow(ctx, q, s.box, p.TenantID, spec, "", "", "", keyVal, []string{}, p.CreatedBy.String)
+			sec, err := createBoundProviderSecret(ctx, q, s.box, p.TenantID, providerKeyName(p.Type), keyVal, boundDest, p.CreatedBy.String)
 			if err != nil {
 				return fmt.Errorf("migrate api key of %s: %w", p.ID, err)
-			}
-			if boundDest != "" {
-				enc, aadVer, err := sealSecretForDestination(s.box, p.TenantID, sec.ID, keyVal, boundDest)
-				if err != nil {
-					return fmt.Errorf("seal migrated api key of %s: %w", p.ID, err)
-				}
-				if _, err := q.UpdateSecret(ctx, sqlc.UpdateSecretParams{
-					TenantID: p.TenantID, ID: sec.ID, ValueEnc: enc, Last4: text(secret.Last4(keyVal)),
-					BoundDestination: text(boundDest), AadVersion: pgtype.Int2{Int16: aadVer, Valid: true},
-				}); err != nil {
-					return fmt.Errorf("bind migrated api key of %s: %w", p.ID, err)
-				}
 			}
 			if err := q.SetModelProviderSecret(ctx, sqlc.SetModelProviderSecretParams{TenantID: p.TenantID, ID: p.ID, SecretID: text(sec.ID)}); err != nil {
 				return err

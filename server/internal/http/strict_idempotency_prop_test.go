@@ -37,7 +37,7 @@ func flipKeyCase(g *proptest.Gen, key string) string {
 }
 
 func TestPropValidateStrictJSONObjectMutations(t *testing.T) {
-	allowed := allowedJSONFields[gen.ResetModelRouteGroupCooldownRequest]()
+	reqType := reflect.TypeFor[gen.ResetModelRouteGroupCooldownRequest]()
 
 	type fieldEntry struct {
 		key string
@@ -73,19 +73,19 @@ func TestPropValidateStrictJSONObjectMutations(t *testing.T) {
 		}
 
 		valid := buildObj(chosen)
-		if err := validateStrictJSONObject[gen.ResetModelRouteGroupCooldownRequest](valid, allowed); err != nil {
+		if err := validateStrictNestedJSON[gen.ResetModelRouteGroupCooldownRequest](valid, reqType, nil); err != nil {
 			t.Fatalf("valid JSON rejected: %s -> %v", valid, err)
 		}
 
 		unknownKey := "unk_" + strings.ToLower(g.AlphaNum(3, 8))
 		withUnknown := buildObj(append(append([]fieldEntry(nil), chosen...), fieldEntry{unknownKey, `"x"`}))
-		if err := validateStrictJSONObject[gen.ResetModelRouteGroupCooldownRequest](withUnknown, allowed); err == nil || err.Code != errs.CodeInvalidArgument {
+		if err := validateStrictNestedJSON[gen.ResetModelRouteGroupCooldownRequest](withUnknown, reqType, nil); err == nil || err.Code != errs.CodeInvalidArgument {
 			t.Fatalf("unknown field accepted: %s -> %v", withUnknown, err)
 		}
 
 		dupTarget := chosen[g.Int(0, len(chosen)-1)]
 		withDup := buildObj(append(append([]fieldEntry(nil), chosen...), dupTarget))
-		if err := validateStrictJSONObject[gen.ResetModelRouteGroupCooldownRequest](withDup, allowed); err == nil || err.Code != errs.CodeInvalidArgument {
+		if err := validateStrictNestedJSON[gen.ResetModelRouteGroupCooldownRequest](withDup, reqType, nil); err == nil || err.Code != errs.CodeInvalidArgument {
 			t.Fatalf("duplicate key accepted: %s -> %v", withDup, err)
 		}
 
@@ -93,20 +93,20 @@ func TestPropValidateStrictJSONObjectMutations(t *testing.T) {
 		idx := g.Int(0, len(folded)-1)
 		folded[idx].key = flipKeyCase(g, folded[idx].key)
 		withFolded := buildObj(folded)
-		if err := validateStrictJSONObject[gen.ResetModelRouteGroupCooldownRequest](withFolded, allowed); err == nil || err.Code != errs.CodeInvalidArgument {
+		if err := validateStrictNestedJSON[gen.ResetModelRouteGroupCooldownRequest](withFolded, reqType, nil); err == nil || err.Code != errs.CodeInvalidArgument {
 			t.Fatalf("folded-case key accepted: %s -> %v", withFolded, err)
 		}
 
 		nulled := append([]fieldEntry(nil), chosen...)
 		nulled[g.Int(0, len(nulled)-1)].val = "null"
 		withNull := buildObj(nulled)
-		if err := validateStrictJSONObject[gen.ResetModelRouteGroupCooldownRequest](withNull, allowed); err == nil || err.Code != errs.CodeInvalidArgument {
+		if err := validateStrictNestedJSON[gen.ResetModelRouteGroupCooldownRequest](withNull, reqType, nil); err == nil || err.Code != errs.CodeInvalidArgument {
 			t.Fatalf("explicit null accepted: %s -> %v", withNull, err)
 		}
 
 		trailer := proptest.OneOf(g, "{}", " []", " true", " 123", ` "extra"`, " null")
 		withTrailing := append(append([]byte(nil), valid...), []byte(trailer)...)
-		if err := validateStrictJSONObject[gen.ResetModelRouteGroupCooldownRequest](withTrailing, allowed); err == nil || err.Code != errs.CodeInvalidArgument {
+		if err := validateStrictNestedJSON[gen.ResetModelRouteGroupCooldownRequest](withTrailing, reqType, nil); err == nil || err.Code != errs.CodeInvalidArgument {
 			t.Fatalf("trailing tokens accepted: %s -> %v", withTrailing, err)
 		}
 	})

@@ -116,8 +116,3 @@ func IsTokenRevoked(err error) bool {
 	var e *Error
 	return errors.As(err, &e) && e.TokenRevoked
 }
-
-func IsRestricted(err error) bool {
-	var e *Error
-	return errors.As(err, &e) && e.Restricted
-}

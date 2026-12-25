@@ -39,7 +39,7 @@ func TestInstanceGatewayRoutesEntries(t *testing.T) {
 				}
 			}
 			env := map[string]string{EnvModelGateway: "stale", "OTHER": "1"}
-			r.applyEnv(env)
+			r.applyEnvForProtocols(env, nil)
 			want := EnvModelGatewayPending
 			if len(tc.protocols) > 0 {
 				want = "1"

@@ -509,14 +509,41 @@ func hmacSHA256(key []byte, data string) []byte {
 	return m.Sum(nil)
 }
 
+func readEventStreamFrame(br *bufio.Reader, errPrefix string) (map[string]string, []byte, error) {
+	var prelude [12]byte
+	if _, err := io.ReadFull(br, prelude[:]); err != nil {
+		return nil, nil, err
+	}
+	totalLen := binary.BigEndian.Uint32(prelude[0:4])
+	headersLen := binary.BigEndian.Uint32(prelude[4:8])
+	preludeCRC := binary.BigEndian.Uint32(prelude[8:12])
+	if totalLen < 16 || totalLen > 16<<20 || headersLen > totalLen-16 {
+		return nil, nil, errors.New("invalid " + errPrefix + " frame length")
+	}
+	if crc32.ChecksumIEEE(prelude[0:8]) != preludeCRC {
+		return nil, nil, errors.New(errPrefix + " prelude crc mismatch")
+	}
+	restLen := int(totalLen) - 12
+	frame := make([]byte, restLen)
+	if _, err := io.ReadFull(br, frame); err != nil {
+		return nil, nil, err
+	}
+	msgCRCHash := crc32.NewIEEE()
+	_, _ = msgCRCHash.Write(prelude[:])
+	_, _ = msgCRCHash.Write(frame[:restLen-4])
+	if msgCRCHash.Sum32() != binary.BigEndian.Uint32(frame[restLen-4:]) {
+		return nil, nil, errors.New(errPrefix + " message crc mismatch")
+	}
+	return parseEventStreamHeaders(frame[:headersLen]), frame[headersLen : restLen-4], nil
+}
+
 func newBedrockEventStreamSSEReader(src io.ReadCloser) io.ReadCloser {
 	pr, pw := io.Pipe()
 	go func() {
 		defer func() { _ = src.Close() }()
 		br := bufio.NewReader(src)
-		var prelude [12]byte
 		for {
-			_, err := io.ReadFull(br, prelude[:])
+			headers, payloadBytes, err := readEventStreamFrame(br, "bedrock eventstream")
 			if errors.Is(err, io.EOF) {
 				_ = pw.Close()
 				return
@@ -525,33 +552,6 @@ func newBedrockEventStreamSSEReader(src io.ReadCloser) io.ReadCloser {
 				_ = pw.CloseWithError(err)
 				return
 			}
-			totalLen := binary.BigEndian.Uint32(prelude[0:4])
-			headersLen := binary.BigEndian.Uint32(prelude[4:8])
-			preludeCRC := binary.BigEndian.Uint32(prelude[8:12])
-			if totalLen < 16 || totalLen > 16<<20 || headersLen > totalLen-16 {
-				_ = pw.CloseWithError(errors.New("invalid bedrock eventstream frame length"))
-				return
-			}
-			if crc32.ChecksumIEEE(prelude[0:8]) != preludeCRC {
-				_ = pw.CloseWithError(errors.New("bedrock eventstream prelude crc mismatch"))
-				return
-			}
-			restLen := int(totalLen) - 12
-			frame := make([]byte, restLen)
-			if _, err := io.ReadFull(br, frame); err != nil {
-				_ = pw.CloseWithError(err)
-				return
-			}
-			msgCRCHash := crc32.NewIEEE()
-			_, _ = msgCRCHash.Write(prelude[:])
-			_, _ = msgCRCHash.Write(frame[:restLen-4])
-			if msgCRCHash.Sum32() != binary.BigEndian.Uint32(frame[restLen-4:]) {
-				_ = pw.CloseWithError(errors.New("bedrock eventstream message crc mismatch"))
-				return
-			}
-			hdrBytes := frame[:headersLen]
-			payloadBytes := frame[headersLen : restLen-4]
-			headers := parseEventStreamHeaders(hdrBytes)
 			msgType := headers[":message-type"]
 			if msgType == "exception" {
 				_, _ = io.WriteString(pw, "event: error\ndata: {\"type\":\"error\",\"error\":{\"type\":\"api_error\",\"message\":\"upstream stream error\"}}\n\n")
@@ -920,9 +920,6 @@ func (p *Plugin) vertexAccessToken(ctx context.Context, tenantID, rawCred string
 		req.Header.Set("User-Agent", p.agent)
 		res, err := p.client.Do(req)
 		if err != nil {
-			if errors.Is(ctx.Err(), context.Canceled) {
-				return "", modelgateway.NewError(modelgateway.ErrorClientAborted, 0, context.Canceled)
-			}
 			return "", modelgateway.NewError(modelgateway.ErrorUpstreamUnreachable, 0, unreachable(err))
 		}
 		defer func() { _ = res.Body.Close() }()
@@ -946,6 +943,9 @@ func (p *Plugin) vertexAccessToken(ctx context.Context, tenantID, rawCred string
 		return tokResp.AccessToken, nil
 	})
 	if err != nil {
+		if errors.Is(ctx.Err(), context.Canceled) && modelgateway.Classify(err) == modelgateway.ErrorUpstreamUnreachable {
+			return "", modelgateway.NewError(modelgateway.ErrorClientAborted, 0, context.Canceled)
+		}
 		return "", err
 	}
 	tok, _ := v.(string)

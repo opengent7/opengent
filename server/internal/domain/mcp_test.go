@@ -166,7 +166,6 @@ func TestMCPConfigGatewayWireFormatFailsClosedOnLegacyDecoder(t *testing.T) {
 	if err != nil {
 		t.Fatalf("marshal direct MCPConfig: %v", err)
 	}
-	var legacyDirect legacyMCPRemote
 	var legacyWrap struct {
 		Stdio  *MCPStdio        `json:"stdio,omitempty"`
 		Remote *legacyMCPRemote `json:"remote,omitempty"`
@@ -174,7 +173,6 @@ func TestMCPConfigGatewayWireFormatFailsClosedOnLegacyDecoder(t *testing.T) {
 	if err := json.Unmarshal(rawDirect, &legacyWrap); err != nil || legacyWrap.Remote == nil || legacyWrap.Remote.URL != directCfg.Remote.URL {
 		t.Fatalf("direct MCPConfig must stay legacy-compatible: err=%v got=%+v", err, legacyWrap)
 	}
-	_ = legacyDirect
 }
 
 func TestMCPProxyMethodAllowedAndOutcome(t *testing.T) {

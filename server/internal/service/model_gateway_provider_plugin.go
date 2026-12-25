@@ -956,18 +956,12 @@ type FinishProviderPluginOAuthInput struct {
 	AccountLabel string
 }
 
-func (s *ModelGatewayProviderPluginService) FinishOAuth(ctx context.Context, id string, in FinishProviderPluginOAuthInput) (*GatewayAccount, error) {
-	if strings.TrimSpace(in.ProviderID) == "" {
-		return nil, invalidArgument("provider_id", errors.New("provider_id is required"))
-	}
-	if strings.TrimSpace(in.SessionID) == "" {
-		return nil, invalidArgument("session_id", errors.New("session_id is required"))
-	}
+func (s *ModelGatewayProviderPluginService) loadBoundMagpiePluginProvider(ctx context.Context, pluginID, providerID string) (string, domain.MagpieProviderPlugin, error) {
 	var cur domain.MagpieProviderPlugin
 	var tenantID string
 	err := withGatewayAction(ctx, s.store, authz.ModelGatewayManage, func(q *sqlc.Queries, tid, _ string) error {
 		tenantID = tid
-		row, err := q.GetTenantProviderPlugin(ctx, sqlc.GetTenantProviderPluginParams{TenantID: tid, ID: id})
+		row, err := q.GetTenantProviderPlugin(ctx, sqlc.GetTenantProviderPluginParams{TenantID: tid, ID: pluginID})
 		if err != nil {
 			return notFoundOr(err, "model gateway provider plugin")
 		}
@@ -975,16 +969,27 @@ func (s *ModelGatewayProviderPluginService) FinishOAuth(ctx context.Context, id 
 			return err
 		}
 		cur = mapProviderPluginRow(row)
-		prov, err := loadGatewayProvider(ctx, q, tid, in.ProviderID, false)
+		prov, err := loadGatewayProvider(ctx, q, tid, providerID, false)
 		if err != nil {
 			return err
 		}
 		provCfg, _ := domain.ParseUpstreamCloudConfig(prov.UpstreamConfig)
-		if !domain.IsMagpiePluginProvider(prov.UpstreamProvider) || provCfg.PluginID != id {
+		if !domain.IsMagpiePluginProvider(prov.UpstreamProvider) || provCfg.PluginID != pluginID {
 			return invalidArgument("provider_id", errors.New("provider must be a magpie_plugin provider bound to this plugin"))
 		}
 		return nil
 	})
+	return tenantID, cur, err
+}
+
+func (s *ModelGatewayProviderPluginService) FinishOAuth(ctx context.Context, id string, in FinishProviderPluginOAuthInput) (*GatewayAccount, error) {
+	if strings.TrimSpace(in.ProviderID) == "" {
+		return nil, invalidArgument("provider_id", errors.New("provider_id is required"))
+	}
+	if strings.TrimSpace(in.SessionID) == "" {
+		return nil, invalidArgument("session_id", errors.New("session_id is required"))
+	}
+	tenantID, cur, err := s.loadBoundMagpiePluginProvider(ctx, id, in.ProviderID)
 	if err != nil {
 		return nil, fmt.Errorf("finish provider plugin oauth: %w", err)
 	}
@@ -1036,28 +1041,7 @@ func (s *ModelGatewayProviderPluginService) AddAPIKeyAccount(ctx context.Context
 	if strings.TrimSpace(in.ProviderID) == "" {
 		return nil, invalidArgument("provider_id", errors.New("provider_id is required"))
 	}
-	var cur domain.MagpieProviderPlugin
-	var tenantID string
-	err := withGatewayAction(ctx, s.store, authz.ModelGatewayManage, func(q *sqlc.Queries, tid, _ string) error {
-		tenantID = tid
-		row, err := q.GetTenantProviderPlugin(ctx, sqlc.GetTenantProviderPluginParams{TenantID: tid, ID: id})
-		if err != nil {
-			return notFoundOr(err, "model gateway provider plugin")
-		}
-		if _, err := requireMagpieProviderPluginsD129(ctx, q, tid, row.Spec, row.PackageDigest); err != nil {
-			return err
-		}
-		cur = mapProviderPluginRow(row)
-		prov, err := loadGatewayProvider(ctx, q, tid, in.ProviderID, false)
-		if err != nil {
-			return err
-		}
-		provCfg, _ := domain.ParseUpstreamCloudConfig(prov.UpstreamConfig)
-		if !domain.IsMagpiePluginProvider(prov.UpstreamProvider) || provCfg.PluginID != id {
-			return invalidArgument("provider_id", errors.New("provider must be a magpie_plugin provider bound to this plugin"))
-		}
-		return nil
-	})
+	tenantID, cur, err := s.loadBoundMagpiePluginProvider(ctx, id, in.ProviderID)
 	if err != nil {
 		return nil, fmt.Errorf("add provider plugin api key: %w", err)
 	}

@@ -242,16 +242,9 @@ func TestFetchRuntimeManifestIndexMetadataMatrix(t *testing.T) {
 		domain.RuntimeLabelCLIPrefix + "claude-code": "2.0.0",
 	}
 
-	clone := func(in map[string]string) map[string]string {
-		out := make(map[string]string, len(in))
-		for k, v := range in {
-			out[k] = v
-		}
-		return out
-	}
 	writeIndex := func(t *testing.T, imageName string, armLabels map[string]string) string {
 		t.Helper()
-		amd := buildLabeledImage(t, clone(base))
+		amd := buildLabeledImage(t, maps.Clone(base))
 		arm := buildLabeledImage(t, armLabels)
 		for _, item := range []struct {
 			img  v1.Image
@@ -298,7 +291,7 @@ func TestFetchRuntimeManifestIndexMetadataMatrix(t *testing.T) {
 	}
 	for _, tc := range tests {
 		t.Run(tc.name, func(t *testing.T) {
-			arm := clone(base)
+			arm := maps.Clone(base)
 			if tc.mutateArm != nil {
 				tc.mutateArm(arm)
 			}

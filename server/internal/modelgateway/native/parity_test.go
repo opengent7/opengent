@@ -228,7 +228,7 @@ func TestProbeProtocolSiblingSuggestionAndHTMLRejection(t *testing.T) {
 		BaseURL: u, PathStyle: domain.GatewayPathStyleVersioned, Protocol: wire.Responses,
 		Credential: modelgateway.Credential{Value: "sk-1"},
 	}, "gpt-4o-mini")
-	if respRes.OK || respRes.StatusCode != http.StatusMethodNotAllowed || respRes.LatencyMS != 0 || errors.Is(nil, nil) && strings.Contains(respRes.ErrorClass, "SECRET") {
+	if respRes.OK || respRes.StatusCode != http.StatusMethodNotAllowed || respRes.LatencyMS != 0 || strings.Contains(respRes.ErrorClass, "SECRET") {
 		t.Fatalf("expected sanitized 405 failure, got %+v", respRes)
 	}
 }

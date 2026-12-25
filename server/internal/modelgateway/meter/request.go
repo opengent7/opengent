@@ -78,10 +78,6 @@ func (s ResponsesState) Stored() bool {
 	return s.Store == nil || *s.Store
 }
 
-func (s ResponsesState) Stateful() bool {
-	return s.PreviousResponseID != "" || s.Conversation
-}
-
 func ReadResponsesState(body []byte) (ResponsesState, error) {
 	var backing [32]wire.TopLevelField
 	fields, ok := scanTopFields(body, backing[:])

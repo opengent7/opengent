@@ -257,20 +257,19 @@ func TestReadResponsesState(t *testing.T) {
 	for _, tc := range []struct {
 		body       string
 		want       ResponsesState
-		stateful   bool
 		willBeKept bool
 	}{
-		{`{"model":"m","input":"SECRET_PROMPT"}`, ResponsesState{}, false, true},
-		{`{"model":"m","previous_response_id":"resp_1","input":"SECRET_PROMPT"}`, ResponsesState{PreviousResponseID: "resp_1"}, true, true},
-		{`{"model":"m","previous_response_id":null,"store":true}`, ResponsesState{Store: &stored}, false, true},
-		{`{"model":"m","store":false,"input":[{"role":"user","content":"SECRET_PROMPT"}]}`, ResponsesState{Store: &off}, false, false},
-		{`{"model":"m","conversation":{"id":"SECRET_CONV"}}`, ResponsesState{Conversation: true}, true, true},
-		{`{"model":"m","conversation":"SECRET_CONV"}`, ResponsesState{Conversation: true}, true, true},
-		{`{"model":"m","conversation":null}`, ResponsesState{}, false, true},
+		{`{"model":"m","input":"SECRET_PROMPT"}`, ResponsesState{}, true},
+		{`{"model":"m","previous_response_id":"resp_1","input":"SECRET_PROMPT"}`, ResponsesState{PreviousResponseID: "resp_1"}, true},
+		{`{"model":"m","previous_response_id":null,"store":true}`, ResponsesState{Store: &stored}, true},
+		{`{"model":"m","store":false,"input":[{"role":"user","content":"SECRET_PROMPT"}]}`, ResponsesState{Store: &off}, false},
+		{`{"model":"m","conversation":{"id":"SECRET_CONV"}}`, ResponsesState{Conversation: true}, true},
+		{`{"model":"m","conversation":"SECRET_CONV"}`, ResponsesState{Conversation: true}, true},
+		{`{"model":"m","conversation":null}`, ResponsesState{}, true},
 	} {
 		got, err := ReadResponsesState([]byte(tc.body))
-		if err != nil || !reflect.DeepEqual(got, tc.want) || got.Stateful() != tc.stateful || got.Stored() != tc.willBeKept {
-			t.Fatalf("%s: %+v (stateful %v, stored %v), %v", tc.body, got, got.Stateful(), got.Stored(), err)
+		if err != nil || !reflect.DeepEqual(got, tc.want) || got.Stored() != tc.willBeKept {
+			t.Fatalf("%s: %+v (stored %v), %v", tc.body, got, got.Stored(), err)
 		}
 		assertNoLeak(t, got)
 	}
@@ -367,5 +366,75 @@ func TestSniffLargeResponsesEventOver1MiB(t *testing.T) {
 	}
 	if !s.Whole() || !s.Settled() {
 		t.Fatalf("expected whole=true settled=true, got whole=%v settled=%v", s.Whole(), s.Settled())
+	}
+}
+
+func TestSniffGeminiMultiLineSSE(t *testing.T) {
+	stream := "data: {\"meta\": {}\ndata: ,\"usageMetadata\":{\"promptTokenCount\":10,\"candidatesTokenCount\":5}}\n\n"
+	for _, chunk := range []int{1, 13, len(stream)} {
+		s := NewSniffer(wire.Gemini, "text/event-stream")
+		feed(s, []byte(stream), chunk)
+		u := s.Usage()
+		if u.Input != 10 || u.Output != 5 {
+			t.Fatalf("chunk %d: expected Input=10 Output=5, got %+v", chunk, u)
+		}
+	}
+}
+
+func TestSniffStreamedPromptCachedReplacesInput(t *testing.T) {
+	cases := []struct {
+		name      string
+		proto     wire.Protocol
+		stream    string
+		wantInput int
+		wantRead  int
+		wantOut   int
+	}{
+		{
+			name:  "chat repeated prompt_tokens with full cache",
+			proto: wire.Chat,
+			stream: "data: {\"choices\":[{\"delta\":{\"content\":\"hi\"}}],\"usage\":{\"prompt_tokens\":1000,\"completion_tokens\":1}}\n\n" +
+				"data: {\"choices\":[{\"delta\":{},\"finish_reason\":\"stop\"}],\"usage\":{\"prompt_tokens\":1000,\"completion_tokens\":5,\"prompt_tokens_details\":{\"cached_tokens\":1000}}}\n\n",
+			wantInput: 0, wantRead: 1000, wantOut: 5,
+		},
+		{
+			name:  "chat zero prompt_tokens with full cache",
+			proto: wire.Chat,
+			stream: "data: {\"choices\":[{\"delta\":{\"content\":\"hi\"}}],\"usage\":{\"prompt_tokens\":1000,\"completion_tokens\":1}}\n\n" +
+				"data: {\"choices\":[{\"delta\":{},\"finish_reason\":\"stop\"}],\"usage\":{\"prompt_tokens\":0,\"completion_tokens\":5,\"prompt_tokens_details\":{\"cached_tokens\":1000}}}\n\n",
+			wantInput: 0, wantRead: 1000, wantOut: 5,
+		},
+		{
+			name:  "gemini repeated promptTokenCount with full cache",
+			proto: wire.Gemini,
+			stream: "data: {\"candidates\":[{\"content\":{\"parts\":[{\"text\":\"hi\"}]}}],\"usageMetadata\":{\"promptTokenCount\":1000,\"candidatesTokenCount\":1}}\n\n" +
+				"data: {\"candidates\":[{\"finishReason\":\"STOP\"}],\"usageMetadata\":{\"promptTokenCount\":1000,\"candidatesTokenCount\":5,\"cachedContentTokenCount\":1000}}\n\n",
+			wantInput: 0, wantRead: 1000, wantOut: 5,
+		},
+		{
+			name:  "gemini zero promptTokenCount with full cache",
+			proto: wire.Gemini,
+			stream: "data: {\"candidates\":[{\"content\":{\"parts\":[{\"text\":\"hi\"}]}}],\"usageMetadata\":{\"promptTokenCount\":1000,\"candidatesTokenCount\":1}}\n\n" +
+				"data: {\"candidates\":[{\"finishReason\":\"STOP\"}],\"usageMetadata\":{\"promptTokenCount\":0,\"candidatesTokenCount\":5,\"cachedContentTokenCount\":1000}}\n\n",
+			wantInput: 0, wantRead: 1000, wantOut: 5,
+		},
+		{
+			name:  "chat anthropic-style non-whole preserves input when prompt omitted later",
+			proto: wire.Chat,
+			stream: "data: {\"choices\":[{\"delta\":{\"content\":\"hi\"}}],\"usage\":{\"prompt_tokens\":100,\"completion_tokens\":1,\"cache_read_input_tokens\":500}}\n\n" +
+				"data: {\"choices\":[{\"delta\":{},\"finish_reason\":\"stop\"}],\"usage\":{\"prompt_tokens\":0,\"completion_tokens\":5}}\n\n",
+			wantInput: 100, wantRead: 500, wantOut: 5,
+		},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			s := NewSniffer(tc.proto, "text/event-stream")
+			feed(s, []byte(tc.stream), len(tc.stream))
+			u := s.Usage()
+			if u.Input != tc.wantInput || u.CacheRead != tc.wantRead || u.Output != tc.wantOut {
+				t.Fatalf("got Input=%d CacheRead=%d Output=%d, want %d/%d/%d",
+					u.Input, u.CacheRead, u.Output, tc.wantInput, tc.wantRead, tc.wantOut)
+			}
+		})
 	}
 }

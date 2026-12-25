@@ -1,6 +1,7 @@
 package oginit
 
 import (
+	"errors"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -353,19 +354,14 @@ func TestRuntimeWrappersMissingBinaryExits127WithNotice(t *testing.T) {
 			if !strings.Contains(string(out), "OpenGent:") {
 				t.Fatalf("%s --version missing OpenGent prefix: %s", tc.wrapper, out)
 			}
-			if ok := execErrorExitCode(err, &exitErr); !ok || exitErr.ExitCode() != 127 {
-				t.Fatalf("%s --version exit code = %v, want 127", err, 127)
+			if !errors.As(err, &exitErr) {
+				t.Fatalf("%s --version err = %v (%T), want *exec.ExitError with code 127", tc.wrapper, err, err)
+			}
+			if got := exitErr.ExitCode(); got != 127 {
+				t.Fatalf("%s --version exit code = %d, want 127", tc.wrapper, got)
 			}
 		})
 	}
-}
-
-func execErrorExitCode(err error, target **exec.ExitError) bool {
-	if ee, ok := err.(*exec.ExitError); ok {
-		*target = ee
-		return true
-	}
-	return false
 }
 
 func TestRuntimeDockerfileModularCLIContract(t *testing.T) {

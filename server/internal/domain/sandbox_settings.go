@@ -199,22 +199,3 @@ func StoredSandboxDriverSettings(raw []byte) SandboxDriverSettings {
 	}
 	return out
 }
-
-func ParseSandboxDriverSettings(raw []byte) SandboxDriverSettings {
-	if stored := StoredSandboxDriverSettings(raw); !stored.Invalid {
-		return stored
-	}
-	out := SandboxDriverSettings{Hidden: []string{}}
-	var v map[string]any
-	if json.Unmarshal(raw, &v) != nil {
-		return out
-	}
-	list, _ := v["hidden_drivers"].([]any)
-	for _, it := range list {
-		if d, ok := it.(string); ok && SandboxHostings(d) != nil && !slices.Contains(out.Hidden, d) {
-			out.Hidden = append(out.Hidden, d)
-		}
-	}
-	slices.Sort(out.Hidden)
-	return out
-}

@@ -454,27 +454,11 @@ func readRoutes(ctx context.Context, c *connector.ManagementClient, t modelgatew
 		}
 		out.Groups = append(out.Groups, g)
 	}
-	dec, _, err = selfGet(ctx, c, t, UserModelsPath, nil)
+	models, truncated, err := readModelList(ctx, c, t, UserModelsPath)
 	if err != nil {
 		return modelgateway.BackendRoutes{}, err
 	}
-	var models []string
-	if err := bad(dec.Decode(&models)); err != nil {
-		return modelgateway.BackendRoutes{}, err
-	}
-	seen := map[string]bool{}
-	for _, m := range models {
-		name := modelgateway.CleanLabel(m, 256)
-		if name == "" || seen[name] {
-			continue
-		}
-		if len(out.Models) == modelgateway.MaxRouteModels {
-			out.ModelsTruncated = true
-			break
-		}
-		seen[name] = true
-		out.Models = append(out.Models, name)
-	}
+	out.Models, out.ModelsTruncated = models, truncated
 	return out, nil
 }
 
@@ -569,28 +553,37 @@ func readAllRoutes(ctx context.Context, c *connector.ManagementClient, t modelga
 			out.Groups = append(out.Groups, modelgateway.RouteGroup{Name: name})
 		}
 	}
-	dec, _, err = selfGet(ctx, c, t, EnabledModelsPath, nil)
+	models, truncated, err := readModelList(ctx, c, t, EnabledModelsPath)
 	if err != nil {
 		return modelgateway.BackendRoutes{}, err
 	}
-	var models []string
-	if err := bad(dec.Decode(&models)); err != nil {
-		return modelgateway.BackendRoutes{}, err
+	out.Models, out.ModelsTruncated = models, truncated
+	return out, nil
+}
+
+func readModelList(ctx context.Context, c *connector.ManagementClient, t modelgateway.ManagementTarget, path string) ([]string, bool, error) {
+	dec, _, err := selfGet(ctx, c, t, path, nil)
+	if err != nil {
+		return nil, false, err
 	}
+	var raw []string
+	if err := bad(dec.Decode(&raw)); err != nil {
+		return nil, false, err
+	}
+	out := []string{}
 	seen := map[string]bool{}
-	for _, m := range models {
+	for _, m := range raw {
 		name := modelgateway.CleanLabel(m, 256)
 		if name == "" || seen[name] {
 			continue
 		}
-		if len(out.Models) == modelgateway.MaxRouteModels {
-			out.ModelsTruncated = true
-			break
+		if len(out) == modelgateway.MaxRouteModels {
+			return out, true, nil
 		}
 		seen[name] = true
-		out.Models = append(out.Models, name)
+		out = append(out, name)
 	}
-	return out, nil
+	return out, false, nil
 }
 
 var channelTypes = map[int]string{

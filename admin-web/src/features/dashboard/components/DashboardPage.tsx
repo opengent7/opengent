@@ -10,21 +10,26 @@ import {
   ContainerIcon,
   CpuIcon,
   GaugeIcon,
-  type AppIcon,
   NetworkIcon,
   ServerIcon,
 } from "~/components/icons";
-import { lazy, type ReactNode, Suspense, useEffect, useState } from "react";
+import { lazy, Suspense, useEffect, useState } from "react";
 import { useTranslation } from "react-i18next";
 
 import { ErrorAlert } from "~/components/ErrorAlert";
+import {
+  buildInstanceStateItems,
+  OverviewMetric,
+  type OverviewMetricProps,
+  RunningHoursTrendCard,
+  summarizeWakeStats,
+  SystemStatusList,
+} from "~/components/OverviewPrimitives";
 import { PageHeader } from "~/components/PageHeader";
-import { StatusBadge } from "~/components/StatusBadge";
 import { Badge } from "~/components/ui/badge";
 import { Card, CardAction, CardContent, CardHeader, CardTitle } from "~/components/ui/card";
 import type { ChartConfig } from "~/components/ui/chart";
 import { Skeleton } from "~/components/ui/skeleton";
-import { ToggleGroup, ToggleGroupItem } from "~/components/ui/toggle-group";
 import { useCan } from "~/features/access/useCan";
 import {
   instructionsQuery,
@@ -56,7 +61,7 @@ import {
 } from "~/features/usage/format";
 import { usagePresetRange } from "~/features/usage/search";
 import { useTimeZoneFormats } from "~/hooks/useTimeZoneFormats";
-import { formatBytes, formatMonthDay, formatNumber } from "~/lib/format";
+import { formatBytes, formatNumber } from "~/lib/format";
 import { cn } from "~/lib/utils";
 
 type DashboardPageProps = {
@@ -70,29 +75,15 @@ type MetricRoute =
   | "/t/$tenantSlug/instances"
   | "/t/$tenantSlug/config/quotas"
   | "/t/$tenantSlug/capabilities";
-type MetricProps = {
-  icon: AppIcon;
-  label: string;
-  value: string;
-  hint: ReactNode;
-  footer?: ReactNode;
-  loading: boolean;
-  bad?: boolean;
+type MetricProps = Omit<OverviewMetricProps, "renderLink" | "stackedOnNarrow"> & {
   to?: MetricRoute;
   tenant?: string;
-  className?: string;
 };
 
-const TREND_DAYS: readonly TrendDays[] = [7, 30];
-
 const loadDashboardCharts = () => import("~/features/dashboard/components/DashboardCharts");
-const LazyDashboardTrendChart = lazy(() =>
-  loadDashboardCharts().then((m) => ({ default: m.DashboardTrendChart })),
-);
 const LazyDashboardCapacityChart = lazy(() =>
   loadDashboardCharts().then((m) => ({ default: m.DashboardCapacityChart })),
 );
-
 export function DashboardPage({ tenant, days: controlledDays, onDaysChange }: DashboardPageProps) {
   const { t, i18n } = useTranslation(["dashboard", "nav"]);
   const [localDays, setLocalDays] = useState<TrendDays>(7);
@@ -137,7 +128,6 @@ export function DashboardPage({ tenant, days: controlledDays, onDaysChange }: Da
   const subagents = useQuery({ ...subagentsQuery(tenant), enabled: canCaps });
 
   const byState = instances.data?.by_state ?? {};
-  const count = (state: string) => byState[state] ?? 0;
   const items = targets.data?.items ?? [];
   const ready = items.filter((x) => x.status === "ready").length;
   const nodesReady = nodes.nodes.filter((n) => n.status === "ready").length;
@@ -159,65 +149,47 @@ export function DashboardPage({ tenant, days: controlledDays, onDaysChange }: Da
   const capsError =
     skills.error ?? mcp.error ?? plugins.error ?? instructions.error ?? subagents.error ?? null;
 
-  const today = usage.data?.items.at(-1);
-  const wakeStats = (usage.data?.items ?? []).reduce(
-    (sum, day) => ({
-      totalMs: sum.totalMs + day.wake_duration_ms,
-      succeeded: sum.succeeded + day.wake_duration_count,
-      failed: sum.failed + (day.wake_failed_count ?? 0),
-    }),
-    { totalMs: 0, succeeded: 0, failed: 0 },
-  );
-  const totalWakeAttempts = wakeStats.succeeded + wakeStats.failed;
-  const wakeRate =
-    totalWakeAttempts > 0
-      ? `${formatNumber(Math.round((wakeStats.succeeded / totalWakeAttempts) * 1000) / 10)}%`
-      : "—";
-  const avgWakeSeconds =
-    wakeStats.succeeded > 0
-      ? formatNumber(Math.round(wakeStats.totalMs / wakeStats.succeeded / 100) / 10)
-      : "—";
+  const dailyItems = usage.data?.items ?? [];
+  const today = dailyItems.at(-1);
+  const { wakeRate, avgWakeSeconds } = summarizeWakeStats(dailyItems);
 
   const alerts = targets.data && instances.data ? dashboardAlerts(nodes.nodes, byState) : null;
   const alertsError = targets.error ?? instances.error ?? null;
-  const pendingEgressCount = pending.egress;
-  const pendingProviderCount = pending.providerRequests;
-  const pendingImageCount = pending.customImages;
+  const pendingActionItems = [
+    {
+      key: "egress",
+      count: pending.egress,
+      icon: NetworkIcon,
+      to: "/t/$tenantSlug/config/egress",
+      search: { tab: "requests", status: "pending" },
+    },
+    {
+      key: "providerRequests",
+      count: pending.providerRequests,
+      icon: BotIcon,
+      to: "/t/$tenantSlug/agents",
+      search: { tab: "requests" },
+    },
+    {
+      key: "customImages",
+      count: pending.customImages,
+      icon: ContainerIcon,
+      to: "/t/$tenantSlug/config/custom-images",
+      search: { approval: "pending" },
+    },
+  ] as const;
   const totalPending = pending.total;
   const pendingLoading = pending.isPending;
   const pendingError = pending.error;
-  const trend = (usage.data?.items ?? []).map((d) => ({
-    day: formatMonthDay(`${d.date}T00:00:00`, i18n.language),
-    hours: Math.round((d.instance_running_seconds / 3600) * 10) / 10,
-  }));
   const capacity = targetUtilization(nodes.nodes).map((u) => ({
     name: u.target.name,
     cpu: Math.round(u.cpu * 100),
     memory: Math.round(u.memory * 100),
   }));
 
-  const runningCount = count("running");
-  const hibernatedCount = count("hibernated");
-  const stoppedCount = count("stopped");
-  const failedCount = count("failed") + count("unavailable");
-  const instancesTotal = instances.data?.total ?? 0;
-  const otherCount = Math.max(
-    0,
-    instancesTotal - runningCount - hibernatedCount - stoppedCount - failedCount,
-  );
-  const instanceStateItems = (
-    [
-      { key: "running", count: runningCount },
-      { key: "hibernated", count: hibernatedCount },
-      { key: "stopped", count: stoppedCount },
-      { key: "failed", count: failedCount },
-      { key: "other", count: otherCount },
-    ] as const
-  ).filter((s) => s.count > 0);
+  const failedCount = (byState.failed ?? 0) + (byState.unavailable ?? 0);
+  const instanceStateItems = buildInstanceStateItems(byState, instances.data?.total ?? 0);
 
-  const trendConfig = {
-    hours: { label: t("dashboard:trend.hours"), color: "var(--chart-1)" },
-  } satisfies ChartConfig;
   const capacityConfig = {
     cpu: { label: t("dashboard:capacity.cpu"), color: "var(--chart-1)" },
     memory: { label: t("dashboard:capacity.memory"), color: "var(--chart-2)" },
@@ -366,61 +338,29 @@ export function DashboardPage({ tenant, days: controlledDays, onDaysChange }: Da
       </div>
 
       <div className="grid gap-5 lg:grid-cols-3">
-        <Card className="lg:col-span-2">
-          <CardHeader className="border-b">
-            <CardTitle>{t("dashboard:trend.title", { days })}</CardTitle>
-            <CardAction>
-              <ToggleGroup
-                variant="outline"
-                size="sm"
-                aria-label={t("dashboard:trend.rangeLabel")}
-                value={[String(days)]}
-                onValueChange={(v) => {
-                  const next = Number(v[0]);
-                  if (next === 7 || next === 30) setDays(next);
-                }}
-              >
-                {TREND_DAYS.map((d) => (
-                  <ToggleGroupItem key={d} value={String(d)}>
-                    {t(`dashboard:trend.ranges.${d}`)}
-                  </ToggleGroupItem>
-                ))}
-              </ToggleGroup>
-            </CardAction>
-          </CardHeader>
-          <CardContent className="flex flex-col gap-3">
-            <div className="flex min-h-5 items-center text-xs text-muted-foreground tabular-nums">
-              {usage.isPending ? (
-                <Skeleton className="h-4 w-64" />
-              ) : today ? (
-                <span>
-                  {t("dashboard:trend.today", {
-                    wakes: formatNumber(today.wake_count),
-                    days,
-                    average: avgWakeSeconds,
-                    rate: wakeRate,
-                  })}
-                </span>
-              ) : null}
-            </div>
-            {usage.isPending ? (
-              <Skeleton className="h-56 w-full" />
-            ) : usage.isError ? (
-              <div className="flex min-h-56 items-center">
-                <ErrorAlert error={usage.error} onRetry={() => void usage.refetch()} />
-              </div>
-            ) : (
-              <Suspense fallback={<Skeleton className="h-56 w-full" />}>
-                <LazyDashboardTrendChart
-                  data={trend}
-                  config={trendConfig}
-                  ariaLabel={t("dashboard:trend.title", { days })}
-                  maxBarSize={days === 7 ? 40 : 18}
-                />
-              </Suspense>
-            )}
-          </CardContent>
-        </Card>
+        <RunningHoursTrendCard
+          title={t("dashboard:trend.title", { days })}
+          rangeLabel={t("dashboard:trend.rangeLabel")}
+          rangeItemLabel={(d) => t(`dashboard:trend.ranges.${d}`)}
+          days={days}
+          onDaysChange={setDays}
+          todaySummary={
+            today
+              ? t("dashboard:trend.today", {
+                  wakes: formatNumber(today.wake_count),
+                  days,
+                  average: avgWakeSeconds,
+                  rate: wakeRate,
+                })
+              : undefined
+          }
+          hoursLabel={t("dashboard:trend.hours")}
+          daily={dailyItems}
+          language={i18n.language}
+          isPending={usage.isPending}
+          error={usage.error}
+          onRetry={() => void usage.refetch()}
+        />
         <div className="flex flex-col gap-5">
           {hasPendingScope ? (
             <Card>
@@ -455,81 +395,33 @@ export function DashboardPage({ tenant, days: controlledDays, onDaysChange }: Da
                       className="flex flex-col divide-y"
                       aria-label={t("dashboard:pendingActions.title")}
                     >
-                      {pendingEgressCount > 0 ? (
-                        <li className="py-2 first:pt-0 last:pb-0">
-                          <Link
-                            to="/t/$tenantSlug/config/egress"
-                            params={{ tenantSlug: tenant }}
-                            search={{ tab: "requests", status: "pending" }}
-                            className="flex items-center justify-between gap-2 rounded-md text-xs transition-colors hover:text-foreground"
-                          >
-                            <span className="flex min-w-0 items-center gap-2 font-medium">
-                              <NetworkIcon className="size-4 shrink-0 text-warning-foreground" />
-                              <span className="truncate">
-                                {t("dashboard:pendingActions.egress")}
+                      {pendingActionItems
+                        .filter((item) => item.count > 0)
+                        .map(({ key, count, icon: Icon, to, search }) => (
+                          <li key={key} className="py-2 first:pt-0 last:pb-0">
+                            <Link
+                              to={to as never}
+                              params={{ tenantSlug: tenant } as never}
+                              search={search as never}
+                              className="flex items-center justify-between gap-2 rounded-md text-xs transition-colors hover:text-foreground"
+                            >
+                              <span className="flex min-w-0 items-center gap-2 font-medium">
+                                <Icon className="size-4 shrink-0 text-warning-foreground" />
+                                <span className="truncate">
+                                  {t(`dashboard:pendingActions.${key}`)}
+                                </span>
                               </span>
-                            </span>
-                            <span className="flex shrink-0 items-center gap-1 text-muted-foreground tabular-nums">
-                              <Badge variant="outline">
-                                {t("dashboard:pendingActions.count", {
-                                  count: formatNumber(pendingEgressCount),
-                                })}
-                              </Badge>
-                              <ChevronRightIcon className="size-3.5" />
-                            </span>
-                          </Link>
-                        </li>
-                      ) : null}
-                      {pendingProviderCount > 0 ? (
-                        <li className="py-2 first:pt-0 last:pb-0">
-                          <Link
-                            to="/t/$tenantSlug/agents"
-                            params={{ tenantSlug: tenant }}
-                            search={{ tab: "requests" }}
-                            className="flex items-center justify-between gap-2 rounded-md text-xs transition-colors hover:text-foreground"
-                          >
-                            <span className="flex min-w-0 items-center gap-2 font-medium">
-                              <BotIcon className="size-4 shrink-0 text-warning-foreground" />
-                              <span className="truncate">
-                                {t("dashboard:pendingActions.providerRequests")}
+                              <span className="flex shrink-0 items-center gap-1 text-muted-foreground tabular-nums">
+                                <Badge variant="outline">
+                                  {t("dashboard:pendingActions.count", {
+                                    count: formatNumber(count),
+                                  })}
+                                </Badge>
+                                <ChevronRightIcon className="size-3.5" />
                               </span>
-                            </span>
-                            <span className="flex shrink-0 items-center gap-1 text-muted-foreground tabular-nums">
-                              <Badge variant="outline">
-                                {t("dashboard:pendingActions.count", {
-                                  count: formatNumber(pendingProviderCount),
-                                })}
-                              </Badge>
-                              <ChevronRightIcon className="size-3.5" />
-                            </span>
-                          </Link>
-                        </li>
-                      ) : null}
-                      {pendingImageCount > 0 ? (
-                        <li className="py-2 first:pt-0 last:pb-0">
-                          <Link
-                            to="/t/$tenantSlug/config/custom-images"
-                            params={{ tenantSlug: tenant }}
-                            search={{ approval: "pending" }}
-                            className="flex items-center justify-between gap-2 rounded-md text-xs transition-colors hover:text-foreground"
-                          >
-                            <span className="flex min-w-0 items-center gap-2 font-medium">
-                              <ContainerIcon className="size-4 shrink-0 text-warning-foreground" />
-                              <span className="truncate">
-                                {t("dashboard:pendingActions.customImages")}
-                              </span>
-                            </span>
-                            <span className="flex shrink-0 items-center gap-1 text-muted-foreground tabular-nums">
-                              <Badge variant="outline">
-                                {t("dashboard:pendingActions.count", {
-                                  count: formatNumber(pendingImageCount),
-                                })}
-                              </Badge>
-                              <ChevronRightIcon className="size-3.5" />
-                            </span>
-                          </Link>
-                        </li>
-                      ) : null}
+                            </Link>
+                          </li>
+                        ))}
                     </ul>
                     {pendingError ? <ErrorAlert error={pendingError} /> : null}
                   </div>
@@ -745,42 +637,19 @@ export function DashboardPage({ tenant, days: controlledDays, onDaysChange }: Da
             <CardTitle>{t("dashboard:systemStatus.title")}</CardTitle>
           </CardHeader>
           <CardContent className="min-h-48">
-            {systemStatus.isPending ? (
-              <div className="flex flex-col gap-3">
-                {Array.from({ length: 4 }, (_, i) => (
-                  <Skeleton key={i} className="h-7" />
-                ))}
-              </div>
-            ) : systemStatus.isError ? (
-              <ErrorAlert error={systemStatus.error} onRetry={() => void systemStatus.refetch()} />
-            ) : (
-              <ul
-                className="flex flex-col divide-y text-sm"
-                aria-label={t("dashboard:systemStatus.title")}
-              >
-                {(systemStatus.data?.items ?? []).map((item) => (
-                  <li
-                    key={item.key}
-                    className="flex items-center justify-between gap-3 py-2.5 first:pt-0 last:pb-0"
-                  >
-                    <div className="flex min-w-0 flex-col">
-                      <span className="truncate font-medium">
-                        {t(`dashboard:systemStatus.items.${item.key}`)}
-                      </span>
-                      {item.ready_count !== undefined && item.total_count !== undefined ? (
-                        <span className="text-xs text-muted-foreground tabular-nums">
-                          {t("dashboard:systemStatus.readyCount", {
-                            ready: item.ready_count,
-                            total: item.total_count,
-                          })}
-                        </span>
-                      ) : null}
-                    </div>
-                    <StatusBadge kind="systemComponent" status={item.status} />
-                  </li>
-                ))}
-              </ul>
-            )}
+            <SystemStatusList
+              ariaLabel={t("dashboard:systemStatus.title")}
+              items={systemStatus.data?.items ?? []}
+              isPending={systemStatus.isPending}
+              error={systemStatus.error}
+              onRetry={() => void systemStatus.refetch()}
+              skeletonCount={4}
+              rowPaddingClassName="py-2.5"
+              getLabel={(key) => t(`dashboard:systemStatus.items.${key}` as never)}
+              getReadyCountLabel={(ready, total) =>
+                t("dashboard:systemStatus.readyCount", { ready, total })
+              }
+            />
           </CardContent>
         </Card>
       </div>
@@ -790,81 +659,20 @@ export function DashboardPage({ tenant, days: controlledDays, onDaysChange }: Da
   );
 }
 
-function Metric({
-  icon: Icon,
-  label,
-  value,
-  hint,
-  footer,
-  loading,
-  bad,
-  to,
-  tenant,
-  className,
-}: MetricProps) {
-  const body = (
-    <div
-      className={cn(
-        "flex h-full flex-col justify-between gap-3 bg-card p-4 @5xl:gap-5 @5xl:p-5",
-        footer && "pb-2 @5xl:pb-2.5",
-        to &&
-          "transition-colors hover:bg-muted/40 group-focus-visible/metric:ring-2 group-focus-visible/metric:ring-ring group-focus-visible/metric:ring-inset group-active/metric:bg-muted/70",
-      )}
-    >
-      <div className="flex items-center gap-2 text-muted-foreground">
-        <Icon className="size-4 shrink-0" />
-        <span className="truncate text-sm font-medium text-foreground">{label}</span>
-      </div>
-      {loading ? (
-        <div className="flex flex-col gap-1 @6xl:flex-row @6xl:items-end @6xl:justify-between @6xl:gap-3">
-          <Skeleton className="h-7 w-20" />
-          <Skeleton className="h-5 w-24" />
-        </div>
-      ) : (
-        <div className="flex flex-col gap-1 @6xl:flex-row @6xl:items-end @6xl:justify-between @6xl:gap-3">
-          <span className="truncate text-xl font-medium tracking-tight tabular-nums">{value}</span>
-          {hint ? (
-            <span
-              title={typeof hint === "string" ? hint : undefined}
-              className={cn(
-                "min-h-5 truncate text-xs text-muted-foreground @6xl:text-right",
-                bad && "text-warning-foreground",
-              )}
-            >
-              {hint}
-            </span>
-          ) : null}
-        </div>
-      )}
-    </div>
-  );
-  if (footer) {
-    return (
-      <div className={cn("flex h-full flex-col bg-card", className)}>
-        {to && tenant ? (
-          <Link
-            to={to}
-            params={{ tenantSlug: tenant }}
-            className="group/metric relative flex-1 bg-card outline-none"
-          >
-            {body}
-          </Link>
-        ) : (
-          <div className="flex-1 bg-card">{body}</div>
-        )}
-        <div className="px-4 pb-4 @5xl:px-5 @5xl:pb-5">{footer}</div>
-      </div>
-    );
-  }
-  return to && tenant ? (
-    <Link
-      to={to}
-      params={{ tenantSlug: tenant }}
-      className={cn("group/metric relative h-full bg-card outline-none", className)}
-    >
-      {body}
-    </Link>
-  ) : (
-    <div className={cn("h-full bg-card", className)}>{body}</div>
+function Metric({ to, tenant, ...props }: MetricProps) {
+  return (
+    <OverviewMetric
+      {...props}
+      stackedOnNarrow
+      renderLink={
+        to && tenant
+          ? (body, cls) => (
+              <Link to={to} params={{ tenantSlug: tenant }} className={cls}>
+                {body}
+              </Link>
+            )
+          : undefined
+      }
+    />
   );
 }

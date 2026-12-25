@@ -12,8 +12,6 @@ import (
 	"github.com/opengent7/opengent/server/internal/modelgateway"
 )
 
-type TryFunc func(ctx context.Context, c Candidate) (wrote bool, err error)
-
 type TryWithTimeoutFunc func(ctx context.Context, c Candidate, firstTokenTimeout time.Duration) (wrote bool, err error)
 
 type DispatchOptions struct {
@@ -31,12 +29,6 @@ type Outcome struct {
 	Tried int
 	Wrote bool
 	Err   error
-}
-
-func (s *State) Dispatch(ctx context.Context, cs []Candidate, budget int, try TryFunc) Outcome {
-	return s.DispatchWithOptions(ctx, cs, DispatchOptions{Budget: budget}, func(ctx context.Context, c Candidate, _ time.Duration) (bool, error) {
-		return try(ctx, c)
-	})
 }
 
 const maxPatienceRounds = 12

@@ -5,40 +5,20 @@ import { afterEach, describe, expect, it, vi } from "vite-plus/test";
 
 import { api } from "~/api/client";
 import type { GatewayDeviceSignin, GatewayProvider } from "~/features/model-gateway/api";
+import { makeGatewayProvider } from "~/features/model-gateway/components/providerTestFixtures";
 import { SubscriptionSignInDialog } from "~/features/model-gateway/components/SubscriptionSignInDialog";
 import { i18n } from "~/i18n";
 import { renderWithQueryClient } from "~/test/render";
 
 afterEach(() => vi.restoreAllMocks());
 
-const CHATGPT_PROVIDER: GatewayProvider = {
+const CHATGPT_PROVIDER = makeGatewayProvider({
   id: "mgw_chatgpt",
-  plugin_key: "opengent",
-  conversion: "opengent",
-  provider_kind: "native",
-  plugin_version: "",
   name: "ChatGPT 订阅",
   upstream_provider: "chatgpt",
-  upstream_base_url: "",
-  backend_version: "",
-  inference_base_url: "",
-  inference_key_last4: "",
-  management_base_url: "",
-  management_key_last4: "",
-  external_scope_ref: "",
-  management_scope: "none",
-  management_identity: "",
-  management_result: "",
-  status: "active",
-  allowed_project_ids: [],
-  model_sync: "off",
-  fetch_models: true,
-  auto_disable_missing: false,
-  disable_on_empty_list: false,
-  notify_email: false,
   created_at: "2026-12-13T08:00:00Z",
   updated_at: "2026-12-13T08:00:00Z",
-};
+});
 
 const COPILOT_PROVIDER: GatewayProvider = {
   ...CHATGPT_PROVIDER,

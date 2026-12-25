@@ -408,3 +408,60 @@ func TestPeerClientsCloseGuardsDoubleCloseAndPostCloseLease(t *testing.T) {
 		t.Fatalf("PeerClients recreated %d clients after Close", nClients)
 	}
 }
+
+func TestRouterForwardsWhenLocalSessionOfflineBeforeSend(t *testing.T) {
+	p := startPlatform(t)
+	owners := cache.NewMemory()
+	a, b := p.startReplica(owners), p.startReplica(owners)
+	e, err := p.enroll("good-token")
+	if err != nil {
+		t.Fatal(err)
+	}
+	echo := echoListener(t)
+	dial := func(ctx context.Context, _ string, _ uint32) (net.Conn, error) {
+		var d net.Dialer
+		return d.DialContext(ctx, "tcp", echo)
+	}
+	ctl, stopAgent := p.runAgent(e, a.hubAddr, dial)
+	defer stopAgent()
+	waitFor(t, p.rec.connected, "connect to replica A")
+	waitOwner(t, owners, e.NodeID, a.ctlAddr)
+
+	closedDone := make(chan struct{})
+	close(closedDone)
+	b.hub.mu.Lock()
+	b.hub.sessions[e.NodeID] = &session{
+		nodeID: e.NodeID,
+		done:   closedDone,
+		cancel: func() {},
+	}
+	b.hub.mu.Unlock()
+
+	ctx, cancel := context.WithTimeout(t.Context(), 10*time.Second)
+	defer cancel()
+	stop := &tunnelv1.ControlMessage{Payload: &tunnelv1.ControlMessage_Stop{Stop: &tunnelv1.StopInstance{OperationId: "op_fwd", InstanceId: "ins_1"}}}
+	if err := b.router.Send(ctx, e.NodeID, stop); err != nil {
+		t.Fatalf("Send failed to forward past closing local session: %v", err)
+	}
+	if got := waitFor(t, ctl, "forwarded control"); got.GetStop().GetOperationId() != "op_fwd" {
+		t.Fatalf("got %v, want op_fwd", got)
+	}
+	conn, err := b.router.OpenStream(ctx, e.NodeID, "ins_1", 7443)
+	if err != nil {
+		t.Fatalf("OpenStream failed to forward past closing local session: %v", err)
+	}
+	defer func() { _ = conn.Close() }()
+	if _, err := conn.Write([]byte("ping")); err != nil {
+		t.Fatal(err)
+	}
+	buf := make([]byte, 4)
+	if _, err := io.ReadFull(conn, buf); err != nil || string(buf) != "ping" {
+		t.Fatalf("echo through owner replica: %q %v", buf, err)
+	}
+	if err := b.router.Send(localOnly(ctx), e.NodeID, stop); !IsOfflineBeforeSend(err) {
+		t.Fatalf("localOnly Send = %v, want IsOfflineBeforeSend", err)
+	}
+	if _, err := b.router.OpenStream(localOnly(ctx), e.NodeID, "ins_1", 7443); !IsOfflineBeforeSend(err) {
+		t.Fatalf("localOnly OpenStream = %v, want IsOfflineBeforeSend", err)
+	}
+}

@@ -435,6 +435,12 @@ func (r *Router) Capabilities() provider.Capabilities {
 	}
 }
 
+func (r *Router) warn(ctx context.Context, msg string, args ...any) {
+	if r.Logger != nil {
+		r.Logger.WarnContext(ctx, msg, args...)
+	}
+}
+
 func (r *Router) VerifyEphemeralAbsent(ctx context.Context, inst provider.Instance, providerHandle string) (bool, error) {
 	if inst.TargetID == "" {
 		return false, fmt.Errorf("instance %s is not placed on a sandbox target", inst.ID)
@@ -451,7 +457,8 @@ func (r *Router) VerifyEphemeralAbsent(ctx context.Context, inst provider.Instan
 	if !ok {
 		return false, fmt.Errorf("sandbox driver %s does not implement positive ephemeral absence verification", t.Driver)
 	}
-	return v.VerifyEphemeralAbsent(ctx, t, inst, providerHandle)
+	absent, err := v.VerifyEphemeralAbsent(ctx, t, inst, providerHandle)
+	return absent, RedactError(err, t.APIKey)
 }
 
 func (r *Router) SupportsEphemeralAbsenceVerification(ctx context.Context, inst provider.Instance) bool {
@@ -566,7 +573,7 @@ func (r *Router) Ensure(ctx context.Context, req provider.EnsureRequest) error {
 		}
 		if pol != nil && r.EgressApplied != nil {
 			if err := r.EgressApplied(ctx, req.Instance, t, *pol); err != nil {
-				r.Logger.WarnContext(ctx, "record the applied egress policy", "instance_id", req.Instance.ID, "error", err)
+				r.warn(ctx, "record the applied egress policy", "instance_id", req.Instance.ID, "error", err)
 			}
 		}
 		return nil
@@ -729,7 +736,8 @@ func (r *Router) SessionDeadline(ctx context.Context, inst provider.Instance) (t
 	if !ok {
 		return time.Time{}, false, nil
 	}
-	return sl.SessionDeadline(ctx, t, inst)
+	deadline, ok, err := sl.SessionDeadline(ctx, t, inst)
+	return deadline, ok, RedactError(err, t.APIKey)
 }
 
 func (r *Router) KeepsData(ctx context.Context, inst provider.Instance) bool {
@@ -738,7 +746,7 @@ func (r *Router) KeepsData(ctx context.Context, inst provider.Instance) bool {
 	}
 	t, err := r.Lookup(ctx, inst.TenantID, inst.TargetID)
 	if err != nil {
-		r.Logger.WarnContext(ctx, "load sandbox target", "target_id", inst.TargetID, "error", err)
+		r.warn(ctx, "load sandbox target", "target_id", inst.TargetID, "error", err)
 		return false
 	}
 	d, _ := r.driver(t.Driver)
@@ -891,12 +899,12 @@ func (r *Router) dispatchWithTimeout(ctx context.Context, inst provider.Instance
 			return RedactError(call(cctx, d, t), append(secrets, t.APIKey)...)
 		})
 		if err != nil {
-			r.Logger.WarnContext(cctx, "sandbox platform call failed", "action", action, "instance_id", inst.ID, "target_id", t.ID, "driver", t.Driver, "error", err)
+			r.warn(cctx, "sandbox platform call failed", "action", action, "instance_id", inst.ID, "target_id", t.ID, "driver", t.Driver, "error", err)
 		}
 		rctx, rcancel := context.WithTimeout(context.WithoutCancel(ctx), 10*time.Second)
 		defer rcancel()
 		if rerr := r.Report(rctx, attemptID, err); rerr != nil {
-			r.Logger.WarnContext(rctx, "record sandbox result", "attempt_id", attemptID, "error", rerr)
+			r.warn(rctx, "record sandbox result", "attempt_id", attemptID, "error", rerr)
 		}
 	}()
 	return nil

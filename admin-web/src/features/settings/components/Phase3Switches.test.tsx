@@ -1,45 +1,17 @@
-import type { components } from "@opengent/sdk";
-import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
-import { render, screen, waitFor } from "@testing-library/react";
+import { screen, waitFor } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { afterEach, expect, it, vi } from "vite-plus/test";
 
-import { api } from "~/api/client";
-import { Sheet, SheetContent } from "~/components/ui/sheet";
-import { GatewaySettingsForm } from "~/features/model-gateway/components/GatewaySettingsDrawer";
-
-const TENANT = {
-  id: "tnt_acme",
-  slug: "acme",
-  name: "Acme",
-  status: "active",
-  plan_id: "pln_default",
-  default_locale: "zh-CN",
-  default_timezone: "UTC",
-  quota_overrides: {},
-  quotas: {},
-  branding: {},
-  security_policy: { min_sandbox_level: "standard", allow_member_capabilities: true },
-  created_at: "2026-12-04T08:00:00Z",
-} as components["schemas"]["Tenant"];
+import {
+  GATEWAY_TEST_TENANT,
+  renderGatewaySettingsDrawer,
+} from "~/features/settings/components/gatewaySettings.fixtures";
 
 afterEach(() => vi.restoreAllMocks());
 
 it("keeps Phase 3 model gateway opt-in switches off by default and saves them (D-122)", async () => {
   const user = userEvent.setup();
-  const save = vi.spyOn(api.tenants, "setSecurityPolicy").mockResolvedValue(TENANT);
-  const client = new QueryClient({
-    defaultOptions: { queries: { retry: false }, mutations: { retry: false } },
-  });
-  render(
-    <QueryClientProvider client={client}>
-      <Sheet open>
-        <SheetContent>
-          <GatewaySettingsForm tenant="acme" policy={TENANT.security_policy} onClose={() => {}} />
-        </SheetContent>
-      </Sheet>
-    </QueryClientProvider>,
-  );
+  const save = renderGatewaySettingsDrawer();
 
   const cont = screen.getByRole("switch", { name: "输出中途断流时自动续写（最多 2 次）" });
   const routing = screen.getByRole("switch", { name: "按内容自动路由（规则与决策模型）" });
@@ -68,24 +40,13 @@ it("keeps Phase 3 model gateway opt-in switches off by default and saves them (D
 it("preserves model_gateway_pii_masking on save and guards unsaved changes before navigating to PII rules", async () => {
   const user = userEvent.setup();
   const onOpenPii = vi.fn();
-  const save = vi.spyOn(api.tenants, "setSecurityPolicy").mockResolvedValue(TENANT);
-  const client = new QueryClient({
-    defaultOptions: { queries: { retry: false }, mutations: { retry: false } },
-  });
-  const policyWithPii = { ...TENANT.security_policy, model_gateway_pii_masking: true };
-  render(
-    <QueryClientProvider client={client}>
-      <Sheet open>
-        <SheetContent>
-          <GatewaySettingsForm
-            tenant="acme"
-            policy={policyWithPii}
-            onClose={() => {}}
-            onOpenPii={onOpenPii}
-          />
-        </SheetContent>
-      </Sheet>
-    </QueryClientProvider>,
+  const policyWithPii = {
+    ...GATEWAY_TEST_TENANT.security_policy,
+    model_gateway_pii_masking: true,
+  };
+  const save = renderGatewaySettingsDrawer(
+    { ...GATEWAY_TEST_TENANT, security_policy: policyWithPii },
+    { onOpenPii },
   );
 
   const manageBtn = screen.getByRole("button", { name: "配置脱敏规则" });

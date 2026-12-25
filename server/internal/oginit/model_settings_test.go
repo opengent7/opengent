@@ -138,9 +138,9 @@ func TestPreserveProviderUsageAccessAndDefaults(t *testing.T) {
 
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			preserved, err := preserveProviderUsageAccess([]byte(tt.existing), []byte(tt.merged))
+			preserved, err := preserveProviderUserSettings([]byte(tt.existing), []byte(tt.merged))
 			if err != nil {
-				t.Fatalf("preserveProviderUsageAccess: %v", err)
+				t.Fatalf("preserveProviderUserSettings: %v", err)
 			}
 			gotBytes, err := applyPlatformSettingsDefaults(preserved)
 			if err != nil {

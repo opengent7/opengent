@@ -9,7 +9,9 @@ import (
 	"log/slog"
 	"os"
 	"os/exec"
+	"path/filepath"
 	"runtime"
+	"strconv"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -53,13 +55,16 @@ func TestRunOnceCallsBeforeStartEveryAttempt(t *testing.T) {
 	p := NewProc("t3", io.Discard, quiet)
 	calls := 0
 	spec := ProcSpec{Path: "/nonexistent/og-test-binary", BeforeStart: func(context.Context) ([]byte, error) { calls++; return nil, nil }}
-	require.Error(t, p.runOnce(0, spec))
-	require.Error(t, p.runOnce(0, spec))
+	_, err := p.runOnceExit(0, spec)
+	require.Error(t, err)
+	_, err = p.runOnceExit(0, spec)
+	require.Error(t, err)
 	require.Equal(t, 2, calls)
 
 	prepErr := errors.New("write failed")
 	spec.BeforeStart = func(context.Context) ([]byte, error) { return nil, prepErr }
-	require.ErrorIs(t, p.runOnce(0, spec), prepErr)
+	_, err = p.runOnceExit(0, spec)
+	require.ErrorIs(t, err, prepErr)
 }
 
 func TestStopDoesNotWaitForLaunchPreparation(t *testing.T) {
@@ -71,7 +76,10 @@ func TestStopDoesNotWaitForLaunchPreparation(t *testing.T) {
 		return nil, nil
 	}}
 	done := make(chan error, 1)
-	go func() { done <- p.runOnce(0, spec) }()
+	go func() {
+		_, err := p.runOnceExit(0, spec)
+		done <- err
+	}()
 	<-entered
 	stopped := make(chan struct{})
 	go func() { p.Stop(time.Second); close(stopped) }()
@@ -138,7 +146,7 @@ func TestRunOnceReturnsPromptlyWhenDescendantHoldsStdout(t *testing.T) {
 	p.outputDrainGrace = 80 * time.Millisecond
 
 	started := time.Now()
-	err := p.runOnce(0, ProcSpec{
+	_, err := p.runOnceExit(0, ProcSpec{
 		Path: "/bin/sh",
 		Args: []string{"-c", "echo ready; (sleep 3) & exit 0"},
 	})
@@ -152,22 +160,21 @@ func TestRunOnceReturnsPromptlyWhenDescendantHoldsStdout(t *testing.T) {
 
 func TestRunOnceAndStopCleanUpLingeringProcessGroupDescendants(t *testing.T) {
 	t.Run("runOnce kills lingering background descendant before returning", func(t *testing.T) {
-		pidFile := t.TempDir() + "/bg.pid"
+		pidFile := filepath.Join(t.TempDir(), "bg.pid")
 		p := NewProc("t3", io.Discard, quiet)
 		p.skipCredentials = true
 		p.outputDrainGrace = 50 * time.Millisecond
 		p.groupCleanupGrace = 50 * time.Millisecond
 
-		err := p.runOnce(0, ProcSpec{
+		_, err := p.runOnceExit(0, ProcSpec{
 			Path: "/bin/sh",
-			Args: []string{"-c", "sleep 30 >/dev/null 2>&1 & echo $! > " + pidFile + "; exit 0"},
+			Args: []string{"-c", `sleep 30 >/dev/null 2>&1 & echo $! > "$1"; exit 0`, "sh", pidFile},
 		})
 		require.NoError(t, err)
 
 		rawPID, err := os.ReadFile(pidFile)
 		require.NoError(t, err)
-		var bgPID int
-		_, err = fmtSscanf(strings.TrimSpace(string(rawPID)), &bgPID)
+		bgPID, err := strconv.Atoi(strings.TrimSpace(string(rawPID)))
 		require.NoError(t, err)
 		require.Greater(t, bgPID, 1)
 		require.ErrorIs(t, syscall.Kill(bgPID, 0), syscall.ESRCH, "lingering descendant must be terminated before runOnce finishes")
@@ -177,8 +184,7 @@ func TestRunOnceAndStopCleanUpLingeringProcessGroupDescendants(t *testing.T) {
 	})
 
 	t.Run("Stop terminates SIGTERM-ignoring descendant after direct child exits", func(t *testing.T) {
-		pidFile := t.TempDir() + "/ stubborn.pid"
-		pidFile = strings.ReplaceAll(pidFile, " ", "")
+		pidFile := filepath.Join(t.TempDir(), "stubborn.pid")
 		p := NewProc("t3", io.Discard, quiet)
 		p.skipCredentials = true
 		p.outputDrainGrace = 50 * time.Millisecond
@@ -186,14 +192,15 @@ func TestRunOnceAndStopCleanUpLingeringProcessGroupDescendants(t *testing.T) {
 
 		p.Run(ProcSpec{
 			Path: "/bin/sh",
-			Args: []string{"-c", "(trap '' TERM; exec sleep 30) >/dev/null 2>&1 & echo $! > " + pidFile + "; exec sleep 30"},
+			Args: []string{"-c", `(trap '' TERM; exec sleep 30) >/dev/null 2>&1 & echo $! > "$1"; exec sleep 30`, "sh", pidFile},
 		}, 60*time.Millisecond)
 
 		var bgPID int
 		deadline := time.Now().Add(3 * time.Second)
 		for time.Now().Before(deadline) {
 			if raw, err := os.ReadFile(pidFile); err == nil && strings.TrimSpace(string(raw)) != "" {
-				if _, err := fmtSscanf(strings.TrimSpace(string(raw)), &bgPID); err == nil && bgPID > 1 {
+				if parsed, err := strconv.Atoi(strings.TrimSpace(string(raw))); err == nil && parsed > 1 {
+					bgPID = parsed
 					break
 				}
 			}
@@ -206,7 +213,7 @@ func TestRunOnceAndStopCleanUpLingeringProcessGroupDescendants(t *testing.T) {
 	})
 
 	t.Run("blocked log writer does not stall descendant cleanup or runOnce return", func(t *testing.T) {
-		pidFile := t.TempDir() + "/blocked_out.pid"
+		pidFile := filepath.Join(t.TempDir(), "blocked_out.pid")
 		unblockOut := make(chan struct{})
 		defer close(unblockOut)
 
@@ -218,10 +225,11 @@ func TestRunOnceAndStopCleanUpLingeringProcessGroupDescendants(t *testing.T) {
 		started := time.Now()
 		done := make(chan error, 1)
 		go func() {
-			done <- p.runOnce(0, ProcSpec{
+			_, err := p.runOnceExit(0, ProcSpec{
 				Path: "/bin/sh",
-				Args: []string{"-c", "echo line-that-blocks-writer; sleep 30 >/dev/null 2>&1 & echo $! > " + pidFile + "; exit 0"},
+				Args: []string{"-c", `echo line-that-blocks-writer; sleep 30 >/dev/null 2>&1 & echo $! > "$1"; exit 0`, "sh", pidFile},
 			})
+			done <- err
 		}()
 
 		select {
@@ -234,8 +242,7 @@ func TestRunOnceAndStopCleanUpLingeringProcessGroupDescendants(t *testing.T) {
 
 		rawPID, err := os.ReadFile(pidFile)
 		require.NoError(t, err)
-		var bgPID int
-		_, err = fmtSscanf(strings.TrimSpace(string(rawPID)), &bgPID)
+		bgPID, err := strconv.Atoi(strings.TrimSpace(string(rawPID)))
 		require.NoError(t, err)
 		require.Greater(t, bgPID, 1)
 		require.ErrorIs(t, syscall.Kill(bgPID, 0), syscall.ESRCH, "background descendant must be dead even while out.Write is blocked")
@@ -254,7 +261,8 @@ func TestRunOnceAndStopCleanUpLingeringProcessGroupDescendants(t *testing.T) {
 
 		done := make(chan error, 1)
 		go func() {
-			done <- p.runOnce(0, ProcSpec{Path: "/usr/bin/true"})
+			_, err := p.runOnceExit(0, ProcSpec{Path: "/usr/bin/true"})
+			done <- err
 		}()
 
 		select {
@@ -299,7 +307,7 @@ func TestRunOnceAndStopCleanUpLingeringProcessGroupDescendants(t *testing.T) {
 
 		beforeGoroutines := runtime.NumGoroutine()
 		for i := range 8 {
-			err := p.runOnce(0, ProcSpec{
+			_, err := p.runOnceExit(0, ProcSpec{
 				Path:     "/bin/sh",
 				Args:     []string{"-c", "echo token=secret; echo visible-line"},
 				DropLine: dropSecretLine,
@@ -499,27 +507,4 @@ type blockingOutputWriter struct{ release <-chan struct{} }
 func (w blockingOutputWriter) Write(b []byte) (int, error) {
 	<-w.release
 	return len(b), nil
-}
-
-func fmtSscanf(s string, dst *int) (int, error) {
-	v, err := strconvAtoi(s)
-	if err != nil {
-		return 0, err
-	}
-	*dst = v
-	return 1, nil
-}
-
-func strconvAtoi(s string) (int, error) {
-	var n int
-	if s == "" {
-		return 0, errors.New("empty pid")
-	}
-	for _, r := range s {
-		if r < '0' || r > '9' {
-			return 0, errors.New("invalid pid")
-		}
-		n = n*10 + int(r-'0')
-	}
-	return n, nil
 }

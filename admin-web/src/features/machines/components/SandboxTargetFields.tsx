@@ -451,15 +451,17 @@ export function sandboxTransportValid(v: SandboxInput) {
   return sandboxTransportError(v) === null;
 }
 
+export function maxConcurrencyValid(raw: string): boolean {
+  const n = Number(raw);
+  return raw.trim() !== "" && Number.isInteger(n) && n >= 1 && n <= 10000;
+}
+
 export function sandboxInputValid(v: SandboxInput, driver?: Driver): boolean {
-  const n = Number(v.maxConcurrency);
   if (
     v.driver === "" ||
     !sandboxUrlSyntaxValid(v.endpoint) ||
     (v.sandboxUrl !== "" && !sandboxUrlSyntaxValid(v.sandboxUrl)) ||
-    !Number.isInteger(n) ||
-    n < 1 ||
-    n > 10000
+    !maxConcurrencyValid(v.maxConcurrency)
   ) {
     return false;
   }
@@ -488,8 +490,7 @@ export function sandboxInputValid(v: SandboxInput, driver?: Driver): boolean {
 
 export function sandboxAdvancedHasErrors(v: SandboxInput): boolean {
   if (v.driver === "") return false;
-  const n = Number(v.maxConcurrency);
-  if (!Number.isInteger(n) || n < 1 || n > 10000) return true;
+  if (!maxConcurrencyValid(v.maxConcurrency)) return true;
   if (
     (v.schema?.supports_session_cap ?? supportsSessionCap(v.driver)) &&
     !sessionCapValid(v.sessionCap)
@@ -1012,6 +1013,7 @@ export function SandboxAdvancedFields({
   if (!value.driver) return null;
   const set = (patch: Partial<SandboxInput>) => onChange({ ...value, ...patch });
   const transportError = value.endpoint && sandboxTransportError(value);
+  const concurrencyInvalid = !maxConcurrencyValid(value.maxConcurrency);
   return (
     <FieldGroup>
       {value.hosting === "saas" ? (
@@ -1129,34 +1131,24 @@ export function SandboxAdvancedFields({
           onChange={(platformEntry) => set({ platformEntry })}
         />
       ) : null}
-      {(() => {
-        const concurrencyNum = Number(value.maxConcurrency);
-        const concurrencyInvalid =
-          value.maxConcurrency.trim() === "" ||
-          !Number.isInteger(concurrencyNum) ||
-          concurrencyNum < 1 ||
-          concurrencyNum > 10000;
-        return (
-          <Field data-invalid={concurrencyInvalid}>
-            <div className="flex items-center gap-1.5">
-              <FieldLabel htmlFor="sandbox-concurrency">{t("sandbox.concurrency")}</FieldLabel>
-              <HelpTip content={t("sandbox.concurrencyHelp")} />
-            </div>
-            <Input
-              id="sandbox-concurrency"
-              type="number"
-              min={1}
-              max={10000}
-              disabled={disabled}
-              aria-invalid={concurrencyInvalid}
-              className="w-32 tabular-nums"
-              value={value.maxConcurrency}
-              onChange={(e) => set({ maxConcurrency: e.target.value })}
-            />
-            {concurrencyInvalid ? <FieldError>{t("sandbox.concurrencyInvalid")}</FieldError> : null}
-          </Field>
-        );
-      })()}
+      <Field data-invalid={concurrencyInvalid}>
+        <div className="flex items-center gap-1.5">
+          <FieldLabel htmlFor="sandbox-concurrency">{t("sandbox.concurrency")}</FieldLabel>
+          <HelpTip content={t("sandbox.concurrencyHelp")} />
+        </div>
+        <Input
+          id="sandbox-concurrency"
+          type="number"
+          min={1}
+          max={10000}
+          disabled={disabled}
+          aria-invalid={concurrencyInvalid}
+          className="w-32 tabular-nums"
+          value={value.maxConcurrency}
+          onChange={(e) => set({ maxConcurrency: e.target.value })}
+        />
+        {concurrencyInvalid ? <FieldError>{t("sandbox.concurrencyInvalid")}</FieldError> : null}
+      </Field>
     </FieldGroup>
   );
 }

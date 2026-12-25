@@ -6,37 +6,11 @@ import { afterEach, expect, it, vi } from "vite-plus/test";
 import { api } from "~/api/client";
 import type { GatewayAccount, GatewayProvider } from "~/features/model-gateway/api";
 import { AccountsTable } from "~/features/model-gateway/components/AccountsTable";
+import { makeGatewayProvider } from "~/features/model-gateway/components/providerTestFixtures";
 
 afterEach(() => vi.restoreAllMocks());
 
-const NATIVE: GatewayProvider = {
-  id: "mgw_native",
-  plugin_key: "opengent",
-  conversion: "opengent",
-  provider_kind: "native",
-  plugin_version: "",
-  name: "Anthropic 企业账号",
-  upstream_provider: "anthropic",
-  upstream_base_url: "",
-  backend_version: "",
-  inference_base_url: "",
-  inference_key_last4: "",
-  management_base_url: "",
-  management_key_last4: "",
-  external_scope_ref: "",
-  management_scope: "none",
-  management_identity: "",
-  management_result: "",
-  status: "active",
-  allowed_project_ids: [],
-  model_sync: "off",
-  fetch_models: true,
-  auto_disable_missing: false,
-  disable_on_empty_list: false,
-  notify_email: false,
-  created_at: "2026-10-21T08:00:00Z",
-  updated_at: "2026-10-21T08:00:00Z",
-};
+const NATIVE = makeGatewayProvider({ name: "Anthropic 企业账号" });
 
 const ACCOUNT: GatewayAccount = {
   id: "mga_1",

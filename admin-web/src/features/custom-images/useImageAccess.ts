@@ -34,10 +34,6 @@ export function useCanApproveImages(): boolean {
   return access !== null && !readOnly && can(access, "custom_image.approve");
 }
 
-export function useCanWaiveScan(): boolean {
-  return useCanApproveImages();
-}
-
 export function useCanCreateImage(): boolean {
   const access = useCurrentAccess();
   const readOnly = useImageReadOnly();

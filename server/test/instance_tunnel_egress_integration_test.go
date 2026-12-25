@@ -175,16 +175,6 @@ func TestInstanceTunnelEgress(t *testing.T) {
 		t.Fatal("a blocked connection reached the target")
 	}
 
-	eventually2 := func(what string, cond func() bool) {
-		t.Helper()
-		deadline := time.Now().Add(30 * time.Second)
-		for !cond() {
-			if time.Now().After(deadline) {
-				t.Fatalf("timed out waiting for %s", what)
-			}
-			time.Sleep(200 * time.Millisecond)
-		}
-	}
 	reasons := func() map[string]bool {
 		r := c.do(http.MethodGet, "/egress-blocks", nil, bearer(w.adminA), h)
 		out := map[string]bool{}
@@ -207,14 +197,14 @@ func TestInstanceTunnelEgress(t *testing.T) {
 			t.Logf("recorded blocks: %v", last)
 		}
 	}()
-	eventually2("blocks recorded", func() bool {
+	eventually(t, "blocks recorded", func() bool {
 		got := reasons()
 		last = got
 		return got["domain_not_allowed blocked.example.com"] && got["address_not_allowed "+public.String()] && got["address_not_allowed 169.254.169.254"]
 	})
 
 	expect(t, c.do(http.MethodDelete, "/egress-rules/"+ruleID, nil, bearer(w.adminA), h), http.StatusNoContent, "")
-	eventually2("the removed rule stops applying", func() bool { return viaSNI("allowed.example.com") != nil })
+	eventually(t, "the removed rule stops applying", func() bool { return viaSNI("allowed.example.com") != nil })
 }
 
 func freeTCPPort(t *testing.T) int {

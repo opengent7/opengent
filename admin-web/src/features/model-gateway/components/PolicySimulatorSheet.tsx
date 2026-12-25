@@ -28,6 +28,7 @@ import {
   type Protocol,
   type RouteGroup,
 } from "~/features/model-gateway/api";
+import { PolicyActionBadges } from "~/features/model-gateway/components/PolicyActionBadges";
 import { useApiMutation } from "~/hooks/useApiMutation";
 
 type Project = components["schemas"]["Project"];
@@ -517,36 +518,22 @@ export function PolicySimulatorSheet({
                       })}
                     </div>
                   ) : null}
-                  <div className="flex flex-wrap gap-1.5">
-                    {unified.effective_outcome.effective_reasoning_effort ? (
-                      <Badge variant="secondary">
-                        {t("policies.simulator.effectiveEffort", {
-                          effort: t(
-                            `policies.efforts.${unified.effective_outcome.effective_reasoning_effort}` as never,
-                          ),
-                        })}
-                      </Badge>
-                    ) : null}
-                    {unified.effective_outcome.cap_max_tokens !== undefined ? (
-                      <Badge variant="secondary">
-                        {t("policies.summary.capTokens", {
-                          tokens: unified.effective_outcome.cap_max_tokens,
-                        })}
-                      </Badge>
-                    ) : null}
-                    {unified.effective_outcome.pii_masking_effective ? (
-                      <Badge variant="secondary">{t("policies.simulator.piiEffectiveOn")}</Badge>
-                    ) : null}
-                    {unified.effective_outcome.inject_system_prompt ? (
-                      <Badge variant="secondary">
-                        {t("policies.summary.injectSystemPrompt", {
-                          mode: t(
-                            `policies.summary.injectModes.${unified.effective_outcome.inject_system_prompt.mode}`,
-                          ),
-                        })}
-                      </Badge>
-                    ) : null}
-                  </div>
+                  <PolicyActionBadges
+                    reasoningEffort={unified.effective_outcome.effective_reasoning_effort}
+                    effortLabel={
+                      unified.effective_outcome.effective_reasoning_effort
+                        ? t("policies.simulator.effectiveEffort", {
+                            effort: t(
+                              `policies.efforts.${unified.effective_outcome.effective_reasoning_effort}` as never,
+                            ),
+                          })
+                        : undefined
+                    }
+                    capMaxTokens={unified.effective_outcome.cap_max_tokens}
+                    requirePiiRedaction={unified.effective_outcome.pii_masking_effective}
+                    piiLabel={t("policies.simulator.piiEffectiveOn")}
+                    injectSystemPrompt={unified.effective_outcome.inject_system_prompt}
+                  />
                 </div>
               ) : null}
 
@@ -633,39 +620,13 @@ export function PolicySimulatorSheet({
                       {t("policies.simulator.noEffectiveActions")}
                     </span>
                   ) : (
-                    <div className="flex flex-wrap gap-1.5">
-                      {policyResult.cap_max_tokens !== undefined ? (
-                        <Badge variant="secondary">
-                          {t("policies.summary.capTokens", { tokens: policyResult.cap_max_tokens })}
-                        </Badge>
-                      ) : null}
-                      {policyResult.set_reasoning_effort ? (
-                        <Badge variant="secondary">
-                          {t("policies.summary.effort", {
-                            effort: t(`policies.efforts.${policyResult.set_reasoning_effort}`),
-                          })}
-                        </Badge>
-                      ) : null}
-                      {policyResult.prefer_provider_ids?.length ? (
-                        <Badge variant="secondary">
-                          {t("policies.summary.preferProviders", {
-                            count: policyResult.prefer_provider_ids.length,
-                          })}
-                        </Badge>
-                      ) : null}
-                      {policyResult.require_pii_redaction ? (
-                        <Badge variant="secondary">{t("policies.summary.requirePii")}</Badge>
-                      ) : null}
-                      {policyResult.inject_system_prompt ? (
-                        <Badge variant="secondary">
-                          {t("policies.summary.injectSystemPrompt", {
-                            mode: t(
-                              `policies.summary.injectModes.${policyResult.inject_system_prompt.mode}`,
-                            ),
-                          })}
-                        </Badge>
-                      ) : null}
-                    </div>
+                    <PolicyActionBadges
+                      capMaxTokens={policyResult.cap_max_tokens}
+                      reasoningEffort={policyResult.set_reasoning_effort}
+                      preferProviderCount={policyResult.prefer_provider_ids?.length}
+                      requirePiiRedaction={policyResult.require_pii_redaction}
+                      injectSystemPrompt={policyResult.inject_system_prompt}
+                    />
                   )}
                 </div>
               ) : null}

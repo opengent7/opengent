@@ -258,8 +258,10 @@ func TestCLIOverrideDeliveryFiltersByEffectiveRuntimeConstraints(t *testing.T) {
 		RuntimeVersionID:        "rtv_new",
 		SandboxRuntimeVersionID: pgtype.Text{String: "rtv_old", Valid: true},
 	}
-	got, err := delivery.InstanceOverridesForConfig(context.Background(), staleSandbox, runtimeagent.ConfigRequest{})
+	cfg := runtimeagent.ConfigRequest{}
+	err := delivery.ApplyInstanceOverridesForConfig(context.Background(), staleSandbox, &cfg)
 	require.NoError(t, err)
+	got := cfg.CLIOverrides
 	require.Len(t, got, 1)
 	assert.Equal(t, domain.ProviderDriverClaudeAgent, got[0].Driver)
 	assert.Equal(t, "2.1.5", got[0].Version)
@@ -270,7 +272,10 @@ func TestCLIOverrideDeliveryFiltersByEffectiveRuntimeConstraints(t *testing.T) {
 		ID:               "ins_modern",
 		RuntimeVersionID: "rtv_new",
 	}
-	got, err = delivery.InstanceOverridesForConfig(context.Background(), modern, runtimeagent.ConfigRequest{})
+	cfg = runtimeagent.ConfigRequest{}
+	err = delivery.ApplyInstanceOverridesForConfig(context.Background(), modern, &cfg)
+	require.NoError(t, err)
+	got = cfg.CLIOverrides
 	require.NoError(t, err)
 	require.Len(t, got, 1)
 	assert.Equal(t, domain.ProviderDriverClaudeAgent, got[0].Driver)

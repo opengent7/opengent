@@ -376,25 +376,45 @@ func TestCapMaxTokensLinearDecimalAndFoldedKeyDefenses(t *testing.T) {
 	}
 }
 
-func TestAnyEnforcedNeedsContentForRespectsStaticScope(t *testing.T) {
+func TestAnyNeedsStructuredAndRegexForRespectStaticScope(t *testing.T) {
 	hasTools := true
-	policies := []domain.ModelGatewayPolicy{{
-		ID: "mgpol_ant", Name: "ant-tools", Enabled: true, Priority: 10, Mode: domain.PolicyModeEnforce,
-		Conditions: domain.ModelGatewayPolicyConditions{
-			Protocols:  []string{domain.GatewayProtocolAnthropic},
-			ProjectIDs: []string{"prj_a"},
-			HasTools:   &hasTools,
+	policies := []domain.ModelGatewayPolicy{
+		{
+			ID: "mgpol_ant", Name: "ant-tools", Enabled: true, Priority: 10, Mode: domain.PolicyModeEnforce,
+			Conditions: domain.ModelGatewayPolicyConditions{
+				Protocols:  []string{domain.GatewayProtocolAnthropic},
+				ProjectIDs: []string{"prj_a"},
+				HasTools:   &hasTools,
+			},
+			Actions: domain.ModelGatewayPolicyActions{Deny: true},
 		},
-		Actions: domain.ModelGatewayPolicyActions{Deny: true},
-	}}
-	if AnyEnforcedNeedsContentFor(policies, domain.LLMCallerInstance, "prj_a", "mrg_1", "gpt-5", domain.GatewayProtocolResponses) {
+		{
+			ID: "mgpol_audit_rx", Name: "audit-regex", Enabled: true, Priority: 20, Mode: domain.PolicyModeAuditOnly,
+			Conditions: domain.ModelGatewayPolicyConditions{
+				Protocols:     []string{domain.GatewayProtocolResponses},
+				ProjectIDs:    []string{"prj_r"},
+				PromptRegexes: []string{"secret"},
+			},
+			Actions: domain.ModelGatewayPolicyActions{Deny: true},
+		},
+	}
+	if AnyEnforcedNeedsStructuredContentFor(policies, domain.LLMCallerInstance, "prj_a", "mrg_1", "gpt-5", domain.GatewayProtocolResponses) {
 		t.Fatal("Anthropic-only content policy must not mark Responses requests as enforced-content-active")
 	}
-	if AnyEnforcedNeedsContentFor(policies, domain.LLMCallerInstance, "prj_b", "mrg_1", "claude-5", domain.GatewayProtocolAnthropic) {
+	if AnyNeedsStructuredContentFor(policies, domain.LLMCallerInstance, "prj_b", "mrg_1", "claude-5", domain.GatewayProtocolAnthropic) {
 		t.Fatal("prj_a-only content policy must not affect prj_b")
 	}
-	if !AnyEnforcedNeedsContentFor(policies, domain.LLMCallerInstance, "prj_a", "mrg_1", "claude-5", domain.GatewayProtocolAnthropic) {
+	if !AnyEnforcedNeedsStructuredContentFor(policies, domain.LLMCallerInstance, "prj_a", "mrg_1", "claude-5", domain.GatewayProtocolAnthropic) {
 		t.Fatal("matching Anthropic + prj_a request must be marked enforced-content-active")
+	}
+	if !AnyNeedsRegexFor(policies, domain.LLMCallerInstance, "prj_r", "mrg_1", "gpt-5", domain.GatewayProtocolResponses) {
+		t.Fatal("matching audit_only regex policy must mark AnyNeedsRegexFor=true")
+	}
+	if AnyEnforcedNeedsRegexFor(policies, domain.LLMCallerInstance, "prj_r", "mrg_1", "gpt-5", domain.GatewayProtocolResponses) {
+		t.Fatal("audit_only regex policy must not mark AnyEnforcedNeedsRegexFor=true")
+	}
+	if AnyNeedsRegexFor(policies, domain.LLMCallerInstance, "prj_other", "mrg_1", "gpt-5", domain.GatewayProtocolResponses) {
+		t.Fatal("prj_r-only regex policy must not affect prj_other")
 	}
 }
 
@@ -557,6 +577,127 @@ func TestEvaluateDecouplesPromptRegexFromStructuredContent(t *testing.T) {
 	}
 }
 
+func TestCapMaxTokensGeminiB0051(t *testing.T) {
+	for _, tc := range []struct {
+		name    string
+		in      string
+		cap     int
+		wantChg bool
+		wantRaw string
+	}{
+		{
+			name:    "dual_camel_within_snake_exceeds",
+			in:      `{"generationConfig":{"maxOutputTokens":100,"max_output_tokens":99999}}`,
+			cap:     512,
+			wantChg: true,
+			wantRaw: `{"generationConfig":{"maxOutputTokens":512}}`,
+		},
+		{
+			name:    "dual_snake_exceeds_camel_within",
+			in:      `{"generationConfig":{"max_output_tokens":99999,"maxOutputTokens":100}}`,
+			cap:     512,
+			wantChg: true,
+			wantRaw: `{"generationConfig":{"maxOutputTokens":512}}`,
+		},
+		{
+			name:    "float_within_cap_not_raised",
+			in:      `{"generationConfig":{"maxOutputTokens":100.0}}`,
+			cap:     512,
+			wantChg: false,
+			wantRaw: `{"generationConfig":{"maxOutputTokens":100.0}}`,
+		},
+		{
+			name:    "exponent_within_cap_not_raised",
+			in:      `{"generationConfig":{"maxOutputTokens":1e2}}`,
+			cap:     512,
+			wantChg: false,
+			wantRaw: `{"generationConfig":{"maxOutputTokens":1e2}}`,
+		},
+		{
+			name:    "snake_float_canonicalized_not_raised",
+			in:      `{"generationConfig":{"max_output_tokens":100.0}}`,
+			cap:     512,
+			wantChg: true,
+			wantRaw: `{"generationConfig":{"maxOutputTokens":100.0}}`,
+		},
+		{
+			name:    "dual_root_gc_first_exceeds",
+			in:      `{"generationConfig":{"maxOutputTokens":99999},"generation_config":{"maxOutputTokens":100}}`,
+			cap:     512,
+			wantChg: true,
+			wantRaw: `{"generationConfig":{"maxOutputTokens":512}}`,
+		},
+		{
+			name:    "dual_root_gc_second_exceeds",
+			in:      `{"generationConfig":{"maxOutputTokens":100},"generation_config":{"maxOutputTokens":99999}}`,
+			cap:     512,
+			wantChg: true,
+			wantRaw: `{"generationConfig":{"maxOutputTokens":512}}`,
+		},
+		{
+			name:    "dual_root_gc_with_null_sibling",
+			in:      `{"generationConfig":{"maxOutputTokens":100},"generation_config":null}`,
+			cap:     512,
+			wantChg: true,
+			wantRaw: `{"generationConfig":{"maxOutputTokens":512}}`,
+		},
+		{
+			name:    "duplicate_exact_maxOutputTokens_inside_gc",
+			in:      `{"generationConfig":{"maxOutputTokens":100,"maxOutputTokens":99999}}`,
+			cap:     512,
+			wantChg: true,
+			wantRaw: `{"generationConfig":{"maxOutputTokens":512}}`,
+		},
+		{
+			name:    "huge_exponent_capped",
+			in:      `{"generationConfig":{"maxOutputTokens":1e999999}}`,
+			cap:     512,
+			wantChg: true,
+			wantRaw: `{"generationConfig":{"maxOutputTokens":512}}`,
+		},
+		{
+			name:    "dual_within_and_zero",
+			in:      `{"generationConfig":{"maxOutputTokens":100,"max_output_tokens":0}}`,
+			cap:     512,
+			wantChg: true,
+			wantRaw: `{"generationConfig":{"maxOutputTokens":512}}`,
+		},
+		{
+			name:    "dual_within_and_non_number",
+			in:      `{"generationConfig":{"maxOutputTokens":100,"max_output_tokens":"bad"}}`,
+			cap:     512,
+			wantChg: true,
+			wantRaw: `{"generationConfig":{"maxOutputTokens":512}}`,
+		},
+		{
+			name:    "dual_within_and_null",
+			in:      `{"generationConfig":{"maxOutputTokens":100,"max_output_tokens":null}}`,
+			cap:     512,
+			wantChg: true,
+			wantRaw: `{"generationConfig":{"maxOutputTokens":512}}`,
+		},
+		{
+			name:    "missing_generationConfig_injected",
+			in:      `{"contents":[{"parts":[{"text":"a < b && c > d"}]}]}`,
+			cap:     512,
+			wantChg: true,
+			wantRaw: `{"contents":[{"parts":[{"text":"a < b && c > d"}]}],"generationConfig":{"maxOutputTokens":512}}`,
+		},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			for range 20 {
+				out, chg := CapMaxTokens(wire.Gemini, []byte(tc.in), tc.cap)
+				if chg != tc.wantChg || string(out) != tc.wantRaw {
+					t.Fatalf("got chg=%v out=%s, want chg=%v out=%s", chg, out, tc.wantChg, tc.wantRaw)
+				}
+				if out2, chg2 := CapMaxTokens(wire.Gemini, out, tc.cap); chg2 || string(out2) != string(out) {
+					t.Fatalf("not idempotent: first=%s second=%s chg2=%v", out, out2, chg2)
+				}
+			}
+		})
+	}
+}
+
 func TestExtractFeaturesEdgeCasesAndFromFieldsParity(t *testing.T) {
 	cases := []struct {
 		name      string
@@ -638,6 +779,62 @@ func TestExtractFeaturesEdgeCasesAndFromFieldsParity(t *testing.T) {
 			f2, ok2 := ExtractFeaturesFromFields(tc.proto, obj.Src, obj.Fields)
 			if !ok2 || f2 != f {
 				t.Fatalf("ExtractFeaturesFromFields=%+v ok=%v != ExtractFeatures=%+v", f2, ok2, f)
+			}
+		})
+	}
+}
+
+func TestCapMaxTokensAnthropicDuplicateFoldedThinkingB0052(t *testing.T) {
+	for _, tc := range []struct {
+		name string
+		in   string
+	}{
+		{
+			name: "lower_exceeds_upper_within",
+			in:   `{"model":"claude","max_tokens":10000,"thinking":{"type":"enabled","budget_tokens":8000},"THINKING":{"type":"enabled","budget_tokens":2000}}`,
+		},
+		{
+			name: "upper_exceeds_lower_within",
+			in:   `{"model":"claude","max_tokens":10000,"THINKING":{"type":"enabled","budget_tokens":8000},"thinking":{"type":"enabled","budget_tokens":2000}}`,
+		},
+		{
+			name: "both_exceed",
+			in:   `{"model":"claude","max_tokens":10000,"thinking":{"type":"enabled","budget_tokens":8000},"THINKING":{"type":"enabled","budget_tokens":9000}}`,
+		},
+		{
+			name: "null_lower_and_exceeding_upper",
+			in:   `{"model":"claude","max_tokens":10000,"thinking":null,"THINKING":{"type":"enabled","budget_tokens":8000}}`,
+		},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			out, chg := CapMaxTokens(wire.Anthropic, []byte(tc.in), 4096)
+			if !chg {
+				t.Fatalf("expected change, got unchanged: %s", out)
+			}
+			obj, ok := wire.ParseTopLevelObject(out)
+			if !ok {
+				t.Fatalf("invalid output JSON: %s", out)
+			}
+			thinkingCount := 0
+			var thinkingRaw []byte
+			for _, f := range obj.Fields {
+				if f.KeyEqualFold(out, "thinking") {
+					thinkingCount++
+					if !f.KeyEquals(out, "thinking") {
+						t.Fatalf("non-canonical thinking key remained: %s", out)
+					}
+					thinkingRaw = f.ValRaw(out)
+				}
+			}
+			if thinkingCount != 1 {
+				t.Fatalf("expected exactly 1 thinking field, got %d: %s", thinkingCount, out)
+			}
+			var parsed map[string]any
+			if err := json.Unmarshal(thinkingRaw, &parsed); err != nil {
+				t.Fatal(err)
+			}
+			if int(parsed["budget_tokens"].(float64)) != 4095 {
+				t.Fatalf("expected budget_tokens=4095, got %s", thinkingRaw)
 			}
 		})
 	}

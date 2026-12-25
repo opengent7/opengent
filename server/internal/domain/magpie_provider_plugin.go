@@ -4,7 +4,9 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"maps"
 	"regexp"
+	"slices"
 	"strings"
 	"time"
 )
@@ -203,14 +205,7 @@ func EvaluateProviderPluginAdmission(spec, integrity string, platform ModelGatew
 }
 
 func CommunitySubscriptionPluginBases() []string {
-	return []string{
-		"@magpie-community/opencode-copilot-auth",
-		"@magpie-community/opencode-cursor-auth",
-		"@magpie-community/opencode-factory-auth",
-		"@magpie-community/opencode-kiro-auth",
-		"@magpie-community/opencode-qoder-auth",
-		"@magpie-community/opencode-trae-auth",
-	}
+	return slices.Sorted(maps.Keys(unapprovedSubscriptionPluginBases))
 }
 
 var unapprovedSubscriptionPluginBases = map[string]struct{}{

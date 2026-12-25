@@ -349,9 +349,9 @@ export function parseGitDiffNameStatusZ(raw) {
   return out;
 }
 
-export function checkGitMigrationImmutability(repoRoot, baseRef) {
+export function checkGitMigrationImmutability(repoRoot, baseRef, { env = process.env } = {}) {
   const started = Date.now();
-  const verify = runCmd("git", ["rev-parse", "--verify", "--quiet", `${baseRef}^{commit}`], { cwd: repoRoot });
+  const verify = runCmd("git", ["rev-parse", "--verify", "--quiet", `${baseRef}^{commit}`], { cwd: repoRoot, env });
   if (!verify.ok) {
     return {
       id: "git-migrations-immutable",
@@ -368,7 +368,7 @@ export function checkGitMigrationImmutability(repoRoot, baseRef) {
   const diff = runCmd(
     "git",
     ["diff", "--no-renames", "--name-status", "-z", baseRef, "--", "server/internal/store/migrations"],
-    { cwd: repoRoot },
+    { cwd: repoRoot, env },
   );
   if (!diff.ok) {
     return {
@@ -403,7 +403,6 @@ export function checkGitMigrationImmutability(repoRoot, baseRef) {
 
 export function parseGoTestJson(raw) {
   const testStates = new Map();
-  const packageEvents = [];
   for (const line of String(raw || "").split("\n")) {
     const trimmed = line.trim();
     if (!trimmed.startsWith("{")) continue;
@@ -421,11 +420,9 @@ export function parseGoTestJson(raw) {
         if (typeof ev.Elapsed === "number") prev.elapsed = ev.Elapsed;
       }
       testStates.set(ev.Test, prev);
-    } else if (ev.Action === "pass" || ev.Action === "fail" || ev.Action === "skip") {
-      packageEvents.push(ev);
     }
   }
-  return { testStates, packageEvents };
+  return { testStates };
 }
 
 export function verifyAllowlistedTests(allowlist, rawJson) {
@@ -882,10 +879,6 @@ function hasPathUnder(filePath, prefix) {
   return filePath === prefix || filePath.startsWith(`${prefix}/`);
 }
 
-function hasAnyPath(changedFiles, predicate) {
-  return changedFiles.some(predicate);
-}
-
 function existingRepoPaths(repoRoot, paths) {
   return [...new Set(paths)].filter((filePath) => existsSync(join(repoRoot, filePath)));
 }
@@ -927,19 +920,19 @@ function collectChangedGoPackages(repoRoot, changedFiles) {
       packages.add(".");
     }
   }
-  if (hasAnyPath(changedFiles, (filePath) => hasPathUnder(filePath, "server/internal/i18n"))) {
+  if (changedFiles.some((filePath) => hasPathUnder(filePath, "server/internal/i18n"))) {
     if (existingGoPackageDir(repoRoot, "server/internal/i18n")) {
       packages.add("./internal/i18n");
     }
   }
   if (
     changedFiles.includes("server/api/openapi.yaml") ||
-    hasAnyPath(changedFiles, (filePath) => hasPathUnder(filePath, "server/internal/i18n"))
+    changedFiles.some((filePath) => hasPathUnder(filePath, "server/internal/i18n"))
   ) {
     packages.add("./internal/pkg/errs");
   }
   if (
-    hasAnyPath(changedFiles, (filePath) => hasPathUnder(filePath, ".agents/skills/opengent-harness")) &&
+    changedFiles.some((filePath) => hasPathUnder(filePath, ".agents/skills/opengent-harness")) &&
     existingGoPackageDir(repoRoot, "server/internal/capability/skillscan")
   ) {
     packages.add("./internal/capability/skillscan");
@@ -966,6 +959,8 @@ export const CMD_WIRING_EXEMPT_PACKAGES = Object.freeze(
     "internal/provider/providertest",
     "internal/provider/providertest/egressprobe",
     "internal/provider/sandbox/daytona/daytonatest",
+    "internal/provider/sandbox/e2bwire/e2bwiretest",
+    "internal/provider/sandbox/sandboxtest",
     "internal/provider/sandbox/vercel/verceltest",
   ]),
 );
@@ -1625,7 +1620,7 @@ function buildGoChangedPackagesCheck(repoRoot, changedFiles) {
   const unitPackages = collectChangedGoPackages(repoRoot, changedFiles).filter((pkg) => pkg !== "./test");
   const deletedUnitPackage = hasDeletedGoSourcePackage(repoRoot, changedFiles);
   const integrationChanged =
-    hasAnyPath(changedFiles, (filePath) => hasPathUnder(filePath, "server/test")) &&
+    changedFiles.some((filePath) => hasPathUnder(filePath, "server/test")) &&
     existingGoPackageDir(repoRoot, "server/test");
   const commands = [];
   const subcommandsDisplay = [];
@@ -1989,14 +1984,71 @@ function resolveOuterIndexT3Gitlink(repoRoot, { env = process.env } = {}) {
   return { ok: true, sha: stageZeroSha };
 }
 
+function openT3SubmoduleWorktree(repoRoot, { env = process.env, missingReason = "t3code directory missing" } = {}) {
+  const t3Dir = join(repoRoot, "t3code");
+  if (!existsSync(t3Dir)) {
+    return { ok: false, reason: missingReason };
+  }
+  let canonT3Dir;
+  try {
+    canonT3Dir = realpathSync(t3Dir);
+  } catch (err) {
+    return {
+      ok: false,
+      reason: `failed to canonicalize t3code directory: ${String(err?.message || err)}`,
+    };
+  }
+  const gitEnv = sanitizedGitEnv(env);
+  const topRes = runCmd("git", ["-C", canonT3Dir, "rev-parse", "--show-toplevel"], {
+    cwd: canonT3Dir,
+    env: gitEnv,
+  });
+  if (!topRes.ok || !topRes.stdout.trim()) {
+    return { ok: false, reason: "t3code submodule is not a valid git working tree" };
+  }
+  let canonTop = "";
+  try {
+    canonTop = realpathSync(topRes.stdout.trim());
+  } catch {
+    canonTop = "";
+  }
+  if (canonTop !== canonT3Dir) {
+    return { ok: false, reason: "t3code submodule is not initialized" };
+  }
+  const headState = probeGitHeadState(canonT3Dir, { env: gitEnv });
+  if (!headState.ok) {
+    return { ok: false, reason: `t3code HEAD verification failed: ${headState.reason}` };
+  }
+  return { ok: true, canonT3Dir, headState };
+}
+
+function resolveOuterBaselineT3Gitlink(repoRoot, baseRef, { env = process.env } = {}) {
+  const gitEnv = sanitizedGitEnv(env);
+  const outerHeadState = probeGitHeadState(repoRoot, { env: gitEnv });
+  if (!outerHeadState.ok) {
+    return {
+      ok: false,
+      sha: null,
+      reason: `git HEAD discovery failed while resolving t3code gitlink: ${outerHeadState.reason}`,
+    };
+  }
+  const outerHead = outerHeadState.hasHead
+    ? resolveOuterT3Gitlink(repoRoot, "HEAD", { env: gitEnv })
+    : { ok: true, sha: null };
+  if (!outerHead.ok) {
+    return outerHead;
+  }
+  return resolveOuterCommitBaselineT3Gitlink(repoRoot, baseRef, outerHeadState, outerHead, { env: gitEnv });
+}
+
 function buildT3codePreflightCheck(repoRoot, changedFiles, { baseRef = null, env = process.env } = {}) {
   const explicitT3Files = changedFiles
     .filter((filePath) => filePath.startsWith("t3code/"))
     .map((filePath) => filePath.slice("t3code/".length));
   const planGitlink =
-    explicitT3Files.length === 0 ? resolveOuterT3Gitlink(repoRoot, baseRef || "HEAD", { env }) : { ok: true, sha: null };
+    explicitT3Files.length === 0 ? resolveOuterBaselineT3Gitlink(repoRoot, baseRef, { env }) : { ok: true, sha: null };
   const planArgs = [];
-  if (planGitlink.sha) {
+  if (planGitlink.ok && planGitlink.sha) {
     planArgs.push("--base", planGitlink.sha);
   }
   if (explicitT3Files.length > 0) {
@@ -2021,7 +2073,7 @@ function buildT3codePreflightCheck(repoRoot, changedFiles, { baseRef = null, env
     (root, { env = process.env } = {}) => {
       const runtimeArgs = [];
       if (explicitT3Files.length === 0) {
-        const liveGitlink = resolveOuterT3Gitlink(root, baseRef || "HEAD", { env });
+        const liveGitlink = resolveOuterBaselineT3Gitlink(root, baseRef, { env });
         if (!liveGitlink.ok) {
           return {
             status: "BLOCKED",
@@ -2080,7 +2132,7 @@ export function resolveT3CloseoutBaseline(repoRoot, { baseRef = null, env = proc
       reason: "repository root not provided; supply explicit <base-t3code-sha>",
     };
   }
-  const outer = resolveOuterT3Gitlink(repoRoot, effectiveOuterRef, { env });
+  const outer = resolveOuterBaselineT3Gitlink(repoRoot, baseRef, { env });
   if (!outer.ok) {
     return {
       status: "unavailable",
@@ -2098,55 +2150,17 @@ export function resolveT3CloseoutBaseline(repoRoot, { baseRef = null, env = proc
     };
   }
 
-  const t3Dir = join(repoRoot, "t3code");
-  if (!existsSync(t3Dir)) {
-    return {
-      status: "unavailable",
-      sha: outer.sha,
-      outerRef: effectiveOuterRef,
-      reason: "t3code directory missing",
-    };
-  }
-
-  let canonT3Dir;
-  try {
-    canonT3Dir = realpathSync(t3Dir);
-  } catch (err) {
-    return {
-      status: "unavailable",
-      sha: outer.sha,
-      outerRef: effectiveOuterRef,
-      reason: `failed to canonicalize t3code directory: ${String(err?.message || err)}`,
-    };
-  }
-
   const gitEnv = sanitizedGitEnv(env);
-  const topRes = runCmd("git", ["-C", canonT3Dir, "rev-parse", "--show-toplevel"], {
-    cwd: canonT3Dir,
-    env: gitEnv,
-  });
-  if (!topRes.ok || !topRes.stdout.trim()) {
+  const t3 = openT3SubmoduleWorktree(repoRoot, { env: gitEnv });
+  if (!t3.ok) {
     return {
       status: "unavailable",
       sha: outer.sha,
       outerRef: effectiveOuterRef,
-      reason: "t3code submodule is not a valid git working tree",
+      reason: t3.reason,
     };
   }
-  let canonTop;
-  try {
-    canonTop = realpathSync(topRes.stdout.trim());
-  } catch {
-    canonTop = "";
-  }
-  if (canonTop !== canonT3Dir) {
-    return {
-      status: "unavailable",
-      sha: outer.sha,
-      outerRef: effectiveOuterRef,
-      reason: "t3code submodule is not initialized",
-    };
-  }
+  const { canonT3Dir, headState } = t3;
 
   const verifyCommit = runCmd(
     "git",
@@ -2159,16 +2173,6 @@ export function resolveT3CloseoutBaseline(repoRoot, { baseRef = null, env = proc
       sha: outer.sha,
       outerRef: effectiveOuterRef,
       reason: `baseline commit ${outer.sha.slice(0, 10)} is not present in t3code submodule (shallow clone or unfetched history)`,
-    };
-  }
-
-  const headState = probeGitHeadState(canonT3Dir, { env: gitEnv });
-  if (!headState.ok) {
-    return {
-      status: "unavailable",
-      sha: outer.sha,
-      outerRef: effectiveOuterRef,
-      reason: `t3code HEAD verification failed: ${headState.reason}`,
     };
   }
   if (headState.hasHead) {
@@ -2303,62 +2307,21 @@ export function collectT3SubmoduleChangedFiles(repoRoot, { baseRef = null, env =
     };
   }
 
-  const t3Dir = join(repoRoot, "t3code");
-  if (!existsSync(t3Dir)) {
-    return {
-      status: "unavailable",
-      baselineRef: commitBase.sha,
-      reason: commitBase.sha ? "t3code directory missing" : `no t3code gitlink entry found at outer ref '${effectiveOuterRef}'`,
-      files: [],
-    };
-  }
-  let canonT3Dir;
-  try {
-    canonT3Dir = realpathSync(t3Dir);
-  } catch (err) {
-    return {
-      status: "unavailable",
-      baselineRef: commitBase.sha,
-      reason: `failed to canonicalize t3code directory: ${String(err?.message || err)}`,
-      files: [],
-    };
-  }
-  const topRes = runCmd("git", ["-C", canonT3Dir, "rev-parse", "--show-toplevel"], {
-    cwd: canonT3Dir,
+  const t3 = openT3SubmoduleWorktree(repoRoot, {
     env: gitEnv,
+    missingReason: commitBase.sha
+      ? "t3code directory missing"
+      : `no t3code gitlink entry found at outer ref '${effectiveOuterRef}'`,
   });
-  if (!topRes.ok || !topRes.stdout.trim()) {
+  if (!t3.ok) {
     return {
       status: "unavailable",
       baselineRef: commitBase.sha,
-      reason: "t3code submodule is not a valid git working tree",
+      reason: t3.reason,
       files: [],
     };
   }
-  let canonTop = "";
-  try {
-    canonTop = realpathSync(topRes.stdout.trim());
-  } catch {
-    canonTop = "";
-  }
-  if (canonTop !== canonT3Dir) {
-    return {
-      status: "unavailable",
-      baselineRef: commitBase.sha,
-      reason: "t3code submodule is not initialized",
-      files: [],
-    };
-  }
-
-  const headState = probeGitHeadState(canonT3Dir, { env: gitEnv });
-  if (!headState.ok) {
-    return {
-      status: "unavailable",
-      baselineRef: commitBase.sha,
-      reason: `t3code HEAD verification failed: ${headState.reason}`,
-      files: [],
-    };
-  }
+  const { canonT3Dir, headState } = t3;
 
   const innerFiles = new Set();
   const addInnerList = (stdout) => {
@@ -2855,7 +2818,7 @@ export function buildPreflightPlan(repoRoot, changedFiles, { baseRef = null, env
           command: `git diff --no-renames --name-status -z ${baseRef} -- server/internal/store/migrations`,
           reason: `verify merged migration immutability against ${baseRef}`,
         },
-        (root) => checkGitMigrationImmutability(root, baseRef),
+        (root, { env = process.env } = {}) => checkGitMigrationImmutability(root, baseRef, { env }),
       ),
     );
   }
@@ -2897,8 +2860,8 @@ export function buildPreflightPlan(repoRoot, changedFiles, { baseRef = null, env
           command: "node scripts/check-doc-links.mjs",
           reason: "documentation, skill, README, AGENTS.md, or doccontract files changed",
         },
-        (root) => {
-          const result = runCmd(process.execPath, ["scripts/check-doc-links.mjs"], { cwd: root });
+        (root, { env = process.env } = {}) => {
+          const result = runCmd(process.execPath, ["scripts/check-doc-links.mjs"], { cwd: root, env });
           return {
             status: result.ok ? "PASS" : result.notFound ? "BLOCKED" : "FAIL",
             durationMs: result.durationMs,
@@ -2963,7 +2926,7 @@ export function buildPreflightPlan(repoRoot, changedFiles, { baseRef = null, env
   }
 
   if (mainChangedFiles.some(isOpenApiSdkPath)) {
-    const tags = runCmd("git", ["tag", "--list", "v*", "--sort=-v:refname"], { cwd: repoRoot });
+    const tags = runCmd("git", ["tag", "--list", "v*", "--sort=-v:refname"], { cwd: repoRoot, env });
     const latestTag = tags.ok ? tags.stdout.split("\n").map((value) => value.trim()).filter(Boolean)[0] || null : null;
     const compatCommand = latestTag
       ? `make api-compat API_BASE=${latestTag} && (cd sdk/go && go test -short ./...)`

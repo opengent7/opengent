@@ -587,59 +587,6 @@ func (q *Queries) GetEvalTrial(ctx context.Context, arg GetEvalTrialParams) (Eva
 	return i, err
 }
 
-const getEvalTrialByInstance = `-- name: GetEvalTrialByInstance :one
-SELECT id, tenant_id, run_id, suite_id, run_kind, arm_key, target_id, route_group_id, agent_version,
-       instance_id, eval_approval_id, eval_approval_digest, max_concurrency, status, block_reason,
-       grader_results, ledger_summary, started_at, finished_at, created_at, updated_at,
-       requested_model, seed_status, seed_digest_observed,
-       task_spec, drive_state, drive_attempts, drive_last_error
-FROM eval_trials
-WHERE tenant_id = $1 AND instance_id = $2
-ORDER BY created_at DESC
-LIMIT 1
-`
-
-type GetEvalTrialByInstanceParams struct {
-	TenantID   string
-	InstanceID pgtype.Text
-}
-
-func (q *Queries) GetEvalTrialByInstance(ctx context.Context, arg GetEvalTrialByInstanceParams) (EvalTrial, error) {
-	row := q.db.QueryRow(ctx, getEvalTrialByInstance, arg.TenantID, arg.InstanceID)
-	var i EvalTrial
-	err := row.Scan(
-		&i.ID,
-		&i.TenantID,
-		&i.RunID,
-		&i.SuiteID,
-		&i.RunKind,
-		&i.ArmKey,
-		&i.TargetID,
-		&i.RouteGroupID,
-		&i.AgentVersion,
-		&i.InstanceID,
-		&i.EvalApprovalID,
-		&i.EvalApprovalDigest,
-		&i.MaxConcurrency,
-		&i.Status,
-		&i.BlockReason,
-		&i.GraderResults,
-		&i.LedgerSummary,
-		&i.StartedAt,
-		&i.FinishedAt,
-		&i.CreatedAt,
-		&i.UpdatedAt,
-		&i.RequestedModel,
-		&i.SeedStatus,
-		&i.SeedDigestObserved,
-		&i.TaskSpec,
-		&i.DriveState,
-		&i.DriveAttempts,
-		&i.DriveLastError,
-	)
-	return i, err
-}
-
 const getPluginEvalApprovalByID = `-- name: GetPluginEvalApprovalByID :one
 SELECT id, tenant_id, plugin_id, spec, version, integrity_digest, tos_ack_actor, approved_by, approved_at, revoked_at, revoked_by, revoke_reason
 FROM plugin_eval_approvals
@@ -901,51 +848,6 @@ func (q *Queries) ListPendingAsyncEvalTrials(ctx context.Context, updatedAt pgty
 	for rows.Next() {
 		var i ListPendingAsyncEvalTrialsRow
 		if err := rows.Scan(&i.TenantID, &i.ID); err != nil {
-			return nil, err
-		}
-		items = append(items, i)
-	}
-	if err := rows.Err(); err != nil {
-		return nil, err
-	}
-	return items, nil
-}
-
-const listPluginEvalApprovalsByPlugin = `-- name: ListPluginEvalApprovalsByPlugin :many
-SELECT id, tenant_id, plugin_id, spec, version, integrity_digest, tos_ack_actor, approved_by, approved_at, revoked_at, revoked_by, revoke_reason
-FROM plugin_eval_approvals
-WHERE tenant_id = $1 AND plugin_id = $2
-ORDER BY approved_at DESC, id DESC
-`
-
-type ListPluginEvalApprovalsByPluginParams struct {
-	TenantID string
-	PluginID string
-}
-
-func (q *Queries) ListPluginEvalApprovalsByPlugin(ctx context.Context, arg ListPluginEvalApprovalsByPluginParams) ([]PluginEvalApproval, error) {
-	rows, err := q.db.Query(ctx, listPluginEvalApprovalsByPlugin, arg.TenantID, arg.PluginID)
-	if err != nil {
-		return nil, err
-	}
-	defer rows.Close()
-	items := []PluginEvalApproval{}
-	for rows.Next() {
-		var i PluginEvalApproval
-		if err := rows.Scan(
-			&i.ID,
-			&i.TenantID,
-			&i.PluginID,
-			&i.Spec,
-			&i.Version,
-			&i.IntegrityDigest,
-			&i.TosAckActor,
-			&i.ApprovedBy,
-			&i.ApprovedAt,
-			&i.RevokedAt,
-			&i.RevokedBy,
-			&i.RevokeReason,
-		); err != nil {
 			return nil, err
 		}
 		items = append(items, i)

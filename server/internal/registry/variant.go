@@ -74,44 +74,13 @@ func SynthesizeRuntimeVariant(ctx context.Context, fullImageRef, platformStr str
 	ctx, cancel := context.WithTimeout(ctx, timeout)
 	defer cancel()
 
-	srcEffectiveRef, srcInsecure, srcAllowPrivate, srcUsePlatformAuth, err := resolveInspectTarget(fullImageRef, opts.InspectOptions)
+	var srcLimitedTr *variantMetaLimitedTransport
+	srcRef, srcRemoteOpts, srcUsePlatformAuth, err := prepareRemoteInspect(ctx, fullImageRef, opts.InspectOptions, func(tr http.RoundTripper) http.RoundTripper {
+		srcLimitedTr = newVariantMetaLimitedTransport(tr, maxInspectResponseBytes)
+		return srcLimitedTr
+	}, "runtime-variant-synthesizer", timeout)
 	if err != nil {
-		return SynthesizedVariant{}, fmt.Errorf("%w: %w", ErrRegistryInspect, err)
-	}
-	var srcNameOpts []name.Option
-	if srcInsecure {
-		srcNameOpts = append(srcNameOpts, name.Insecure)
-	}
-	srcRef, err := name.NewDigest(srcEffectiveRef, srcNameOpts...)
-	if err != nil {
-		return SynthesizedVariant{}, fmt.Errorf("%w: parse source image digest: %w", ErrRegistryInspect, err)
-	}
-	srcTr := opts.Transport
-	if srcTr == nil {
-		if srcAllowPrivate {
-			srcTr = sharedPrivateInspectTransport()
-		} else {
-			srcTr = sharedPublicInspectTransport()
-		}
-	}
-	srcLimitedTr := newVariantMetaLimitedTransport(srcTr, maxInspectResponseBytes)
-	srcRemoteOpts := []remote.Option{
-		remote.WithContext(ctx),
-		remote.WithTransport(srcLimitedTr),
-	}
-	switch {
-	case opts.Auth != nil:
-		srcRemoteOpts = append(srcRemoteOpts, remote.WithAuth(opts.Auth))
-	case srcUsePlatformAuth:
-		tok, _, err := opts.PlatformSigner.Issue("runtime-variant-synthesizer", []domain.RegistryAccess{
-			{Type: "repository", Name: srcRef.Context().RepositoryStr(), Actions: []string{"pull"}},
-		}, timeout)
-		if err != nil {
-			return SynthesizedVariant{}, fmt.Errorf("%w: issue source pull token: %w", ErrRegistryInspect, err)
-		}
-		srcRemoteOpts = append(srcRemoteOpts, remote.WithAuth(&authn.Bearer{Token: tok}))
-	default:
-		srcRemoteOpts = append(srcRemoteOpts, remote.WithAuthFromKeychain(authn.DefaultKeychain))
+		return SynthesizedVariant{}, err
 	}
 
 	desc, err := remote.Get(srcRef, srcRemoteOpts...)
@@ -357,12 +326,7 @@ func (t *variantMetaLimitedTransport) RoundTrip(req *http.Request) (*http.Respon
 	if limit <= 0 {
 		return resp, nil
 	}
-	if resp.ContentLength > limit {
-		_ = resp.Body.Close()
-		return nil, fmt.Errorf("registry response size %d exceeds %d bytes", resp.ContentLength, limit)
-	}
-	resp.Body = &strictLimitReadCloser{rc: resp.Body, remain: limit}
-	return resp, nil
+	return limitResponseBody(resp, limit)
 }
 
 func isOCIManifestPath(p string) bool {

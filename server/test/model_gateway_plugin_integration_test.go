@@ -24,12 +24,79 @@ import (
 	"github.com/opengent7/opengent/server/internal/modelgateway/connector/cliproxyapi/cliproxyapitest"
 	"github.com/opengent7/opengent/server/internal/pkg/clock"
 	"github.com/opengent7/opengent/server/internal/pkg/ids"
+	"github.com/opengent7/opengent/server/internal/pki"
 	"github.com/opengent7/opengent/server/internal/runtimeagent"
 	"github.com/opengent7/opengent/server/internal/service"
 	"github.com/opengent7/opengent/server/internal/store"
 	"github.com/opengent7/opengent/server/internal/store/sqlc"
 	"github.com/opengent7/opengent/server/internal/tunnel"
 )
+
+func seedRunningTestInstance(t *testing.T, lp *lifecyclePlatform, tenantID, projectID, ownerToken, name string) string {
+	t.Helper()
+	ctx := context.Background()
+	rv := useDefaultRuntime(t, lp.c, lp.w.super, fakeDigestImage())
+	inst := ids.New(ids.Instance)
+	ownerID := mustUserID(t, lp.c, ownerToken)
+	if err := db.WithScopeTx(ctx, store.Scope{Platform: true}, func(q *sqlc.Queries, tx pgx.Tx) error {
+		if _, err := q.CreateInstance(ctx, sqlc.CreateInstanceParams{
+			ID: inst, TenantID: tenantID, ProjectID: projectID, OwnerID: ownerID, Name: name, InstanceClass: "standard-2c4g",
+			CpuMillis: 1000, MemoryBytes: 2 << 30, DiskBytes: 10 << 30, RuntimeVersionID: rv, Image: fakeDigestImage(), SandboxLevel: "standard",
+		}); err != nil {
+			return err
+		}
+		_, err := tx.Exec(ctx, `UPDATE agent_instances SET state = 'running', desired_state = 'running' WHERE id = $1`, inst)
+		return err
+	}); err != nil {
+		t.Fatal(err)
+	}
+	return inst
+}
+
+func enrollTestInstanceClient(t *testing.T, lp *lifecyclePlatform, tenantID, instID string, timeout time.Duration) *http.Client {
+	t.Helper()
+	ctx := context.Background()
+	install := service.InstallInfo{EnrollAddr: lp.enrollAddr, ServerName: "localhost", CAFingerprint: tunnel.CertificateFingerprint(lp.built.CA.Certificate())}
+	env, err := service.NewInstanceTunnelService(db, clock.Real{}, install, discard).BootstrapEnv(ctx, sqlc.AgentInstance{ID: instID, TenantID: tenantID}, false)
+	if err != nil {
+		t.Fatal(err)
+	}
+	identity, err := runtimeagent.LoadOrEnrollIdentity(ctx, runtimeagent.IdentityConfig{
+		InstanceID: instID, EnrollAddr: lp.enrollAddr, ServerName: "localhost", CAFingerprint: install.CAFingerprint,
+		Token: env[service.EnvTunnelToken], Dir: filepath.Join(t.TempDir(), "identity"), Version: "test", Logger: discard,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	client, err := identity.CredentialClient("localhost", "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if timeout > 0 {
+		client.Timeout = timeout
+	}
+	return client
+}
+
+func startTestCredentialProxy(t *testing.T, addr string, ca *pki.CA, mg config.ModelGateway, logger *slog.Logger) {
+	t.Helper()
+	stop, _, err := app.ServeCredentials(&config.Gateway{
+		Tunnel:       config.Tunnel{CredentialListenAddr: addr, ServerName: "localhost", NodeCertTTL: time.Hour},
+		Secrets:      config.Secrets{MasterKey: gatewayMasterKey},
+		ModelGateway: mg,
+	}, db, ca, clock.Real{}, logger)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(stop)
+	eventually(t, "credential proxy listening", func() bool {
+		conn, derr := net.Dial("tcp", addr)
+		if derr == nil {
+			_ = conn.Close()
+		}
+		return derr == nil
+	})
+}
 
 func enableGatewayPlugin(t *testing.T, c *client, token string, h opt, pluginKey string) {
 	t.Helper()
@@ -214,62 +281,13 @@ func TestModelGatewayPluginCatalog(t *testing.T) {
 	syncGatewayProviderSecretBindingsForTest(t, w.tenantA, nativeID)
 	syncGatewayProviderSecretBindingsForTest(t, w.tenantA, cpaID)
 
-	rv := useDefaultRuntime(t, c, w.super, fakeDigestImage())
-	inst := ids.New(ids.Instance)
-	memberID := mustUserID(t, c, w.memberA)
-	if err := db.WithScopeTx(ctx, store.Scope{Platform: true}, func(q *sqlc.Queries, tx pgx.Tx) error {
-		if _, err := q.CreateInstance(ctx, sqlc.CreateInstanceParams{
-			ID: inst, TenantID: w.tenantA, ProjectID: w.p1, OwnerID: memberID, Name: "mg-plugin", InstanceClass: "standard-2c4g",
-			CpuMillis: 1000, MemoryBytes: 2 << 30, DiskBytes: 10 << 30, RuntimeVersionID: rv, Image: fakeDigestImage(), SandboxLevel: "standard",
-		}); err != nil {
-			return err
-		}
-		_, err := tx.Exec(ctx, `UPDATE agent_instances SET state = 'running', desired_state = 'running' WHERE id = $1`, inst)
-		return err
-	}); err != nil {
-		t.Fatal(err)
-	}
-	install := service.InstallInfo{EnrollAddr: lp.enrollAddr, ServerName: "localhost", CAFingerprint: tunnel.CertificateFingerprint(lp.built.CA.Certificate())}
-	env, err := service.NewInstanceTunnelService(db, clock.Real{}, install, discard).BootstrapEnv(ctx, sqlc.AgentInstance{ID: inst, TenantID: w.tenantA}, false)
-	if err != nil {
-		t.Fatal(err)
-	}
-	identity, err := runtimeagent.LoadOrEnrollIdentity(ctx, runtimeagent.IdentityConfig{
-		InstanceID: inst, EnrollAddr: lp.enrollAddr, ServerName: "localhost", CAFingerprint: install.CAFingerprint,
-		Token: env[service.EnvTunnelToken], Dir: filepath.Join(t.TempDir(), "identity"), Version: "test", Logger: discard,
-	})
-	if err != nil {
-		t.Fatal(err)
-	}
-	lis, err := net.Listen("tcp", "127.0.0.1:0")
-	if err != nil {
-		t.Fatal(err)
-	}
-	addr := lis.Addr().String()
-	_ = lis.Close()
+	inst := seedRunningTestInstance(t, lp, w.tenantA, w.p1, w.memberA, "mg-plugin")
+	addr := freeLocalAddr(t)
 	logs := &syncBuffer{}
-	stop, _, err := app.ServeCredentials(&config.Gateway{
-		Tunnel:  config.Tunnel{CredentialListenAddr: addr, ServerName: "localhost", NodeCertTTL: time.Hour},
-		Secrets: config.Secrets{MasterKey: "MDEyMzQ1Njc4OWFiY2RlZjAxMjM0NTY3ODlhYmNkZWY="},
-		ModelGateway: config.ModelGateway{
-			Enabled: true, MaxRequestBytes: 1 << 20, RequestReadTimeout: time.Minute, MaxAttempts: 3, AffinityTTL: time.Hour,
-		},
-	}, db, lp.built.CA, clock.Real{}, slog.New(slog.NewJSONHandler(logs, &slog.HandlerOptions{Level: slog.LevelDebug})))
-	if err != nil {
-		t.Fatal(err)
-	}
-	t.Cleanup(stop)
-	eventually(t, "credential proxy listening", func() bool {
-		conn, err := net.Dial("tcp", addr)
-		if err == nil {
-			_ = conn.Close()
-		}
-		return err == nil
-	})
-	client, err := identity.CredentialClient("localhost", "")
-	if err != nil {
-		t.Fatal(err)
-	}
+	startTestCredentialProxy(t, addr, lp.built.CA, config.ModelGateway{
+		Enabled: true, MaxRequestBytes: 1 << 20, RequestReadTimeout: time.Minute, MaxAttempts: 3, AffinityTTL: time.Hour,
+	}, slog.New(slog.NewJSONHandler(logs, &slog.HandlerOptions{Level: slog.LevelDebug})))
+	client := enrollTestInstanceClient(t, lp, w.tenantA, inst, 0)
 	call := func(model string) (int, string) {
 		t.Helper()
 		body := `{"model":"` + model + `","stream":true,"max_tokens":64,"messages":[{"role":"user","content":"SECRET_PROMPT"}]}`

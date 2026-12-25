@@ -86,6 +86,18 @@ function stripComments(source: string): string {
   return out;
 }
 
+function unwrapExpr(expr: ts.Expression): ts.Expression {
+  let cur = expr;
+  while (
+    ts.isAsExpression(cur) ||
+    ts.isSatisfiesExpression(cur) ||
+    ts.isParenthesizedExpression(cur)
+  ) {
+    cur = cur.expression;
+  }
+  return cur;
+}
+
 describe("admin-web conventions", () => {
   it("does not install forbidden UI, CSS-in-JS, state, or HTTP libraries", () => {
     const deps = new Set([
@@ -161,18 +173,6 @@ describe("admin-web conventions", () => {
     const missingToastSuppression: string[] = [];
     const orphanedToastSuppression: string[] = [];
     const confirmWithoutErrorProp: string[] = [];
-
-    const unwrapExpr = (expr: ts.Expression): ts.Expression => {
-      let cur = expr;
-      while (
-        ts.isAsExpression(cur) ||
-        ts.isSatisfiesExpression(cur) ||
-        ts.isParenthesizedExpression(cur)
-      ) {
-        cur = cur.expression;
-      }
-      return cur;
-    };
 
     const isTryCaught = (call: ts.CallExpression, stopAt: ts.Node): boolean => {
       let awaited: ts.Node = call;
@@ -444,17 +444,6 @@ describe("admin-web conventions", () => {
     const opsSf = ts.createSourceFile("operations.ts", opsSrc, ts.ScriptTarget.Latest, true);
     const tenantMethods = new Set<string>();
     const tenantRawEndpoints = new Set<string>();
-    const unwrap = (expr: ts.Expression): ts.Expression => {
-      let cur = expr;
-      while (
-        ts.isAsExpression(cur) ||
-        ts.isSatisfiesExpression(cur) ||
-        ts.isParenthesizedExpression(cur)
-      ) {
-        cur = cur.expression;
-      }
-      return cur;
-    };
     const findMethods = (node: ts.Node) => {
       if (
         ts.isVariableDeclaration(node) &&
@@ -462,7 +451,7 @@ describe("admin-web conventions", () => {
         node.name.text === "operations" &&
         node.initializer
       ) {
-        const obj = unwrap(node.initializer);
+        const obj = unwrapExpr(node.initializer);
         if (ts.isObjectLiteralExpression(obj)) {
           for (const grp of obj.properties) {
             if (ts.isPropertyAssignment(grp) && ts.isObjectLiteralExpression(grp.initializer)) {
@@ -597,7 +586,7 @@ describe("admin-web conventions", () => {
       depth = 0,
     ): boolean => {
       if (depth > 4) return false;
-      const expr = unwrap(rawExpr);
+      const expr = unwrapExpr(rawExpr);
       if (ts.isObjectLiteralExpression(expr)) {
         for (const prop of expr.properties) {
           if (ts.isPropertyAssignment(prop) && propKeyName(prop.name, sf) === "X-OpenGent-Tenant") {
@@ -613,7 +602,7 @@ describe("admin-web conventions", () => {
         return false;
       }
       if (ts.isCallExpression(expr)) {
-        const callee = unwrap(expr.expression);
+        const callee = unwrapExpr(expr.expression);
         if (ts.isIdentifier(callee) && callee.text === "tenantHeaders") {
           const local = resolveBindingNode("tenantHeaders", expr, sf);
           if (local) {
@@ -652,7 +641,7 @@ describe("admin-web conventions", () => {
     ): string | null => {
       const arg = call.arguments[argIndex];
       if (!arg) return "missing options/headers";
-      const unwrapped = unwrap(arg);
+      const unwrapped = unwrapExpr(arg);
       if (!ts.isObjectLiteralExpression(unwrapped)) return "non-object options";
       const hp = unwrapped.properties.find(
         (p): p is ts.PropertyAssignment | ts.ShorthandPropertyAssignment =>
@@ -669,7 +658,7 @@ describe("admin-web conventions", () => {
           (p): p is ts.PropertyAssignment =>
             ts.isPropertyAssignment(p) && ts.isIdentifier(p.name) && p.name.text === "params",
         );
-        const paramsObj = paramsProp ? unwrap(paramsProp.initializer) : null;
+        const paramsObj = paramsProp ? unwrapExpr(paramsProp.initializer) : null;
         if (paramsObj && ts.isObjectLiteralExpression(paramsObj)) {
           const headerProp = paramsObj.properties.find(
             (p): p is ts.PropertyAssignment | ts.ShorthandPropertyAssignment =>
@@ -695,7 +684,7 @@ describe("admin-web conventions", () => {
       depth = 0,
     ): string[] | null => {
       if (depth > 3) return null;
-      const expr = unwrap(rawExpr);
+      const expr = unwrapExpr(rawExpr);
       if (ts.isStringLiteral(expr) || ts.isNoSubstitutionTemplateLiteral(expr)) {
         return [expr.text];
       }
@@ -705,7 +694,7 @@ describe("admin-web conventions", () => {
       }
       if (ts.isElementAccessExpression(expr) && ts.isIdentifier(expr.expression)) {
         const init = resolveBindingInit(expr.expression.text, fromNode, sf);
-        const unwrapped = init ? unwrap(init) : null;
+        const unwrapped = init ? unwrapExpr(init) : null;
         if (unwrapped && ts.isObjectLiteralExpression(unwrapped)) {
           const vals: string[] = [];
           for (const prop of unwrapped.properties) {
@@ -777,7 +766,7 @@ describe("admin-web conventions", () => {
                 let matchedCalls = 0;
                 const findDynamicCalls = (n: ts.Node) => {
                   if (ts.isCallExpression(n)) {
-                    const callee = unwrap(n.expression);
+                    const callee = unwrapExpr(n.expression);
                     const isMapCall =
                       mapName !== null &&
                       ts.isElementAccessExpression(callee) &&
@@ -807,7 +796,7 @@ describe("admin-web conventions", () => {
         }
 
         if (ts.isCallExpression(node)) {
-          const callee = unwrap(node.expression);
+          const callee = unwrapExpr(node.expression);
           if (
             ts.isPropertyAccessExpression(callee) &&
             ts.isPropertyAccessExpression(callee.expression) &&

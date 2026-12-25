@@ -2156,8 +2156,8 @@ func TestPollSingleDeviceSigninExplicitlyInvalidatesTenantCache(t *testing.T) {
 			PlanType:          "pro",
 		},
 	}
-	svc := NewModelGatewayService(signinStore, audit.NewRecorder(clk), box).
-		WithSubscriptionTransport(tr)
+	svc := NewModelGatewayService(signinStore, audit.NewRecorder(clk), box)
+	svc.subscriptions = tr
 
 	svc.pollSingleDeviceSignin(context.Background(), tr, "tnt_1", "mgs_1", now)
 
@@ -2248,8 +2248,8 @@ func TestPollSingleDeviceSigninCommitFailureSkipsInvalidationAndReconcile(t *tes
 			},
 		}
 		reconciler := &spyAutoGroupReconciler{}
-		svc := NewModelGatewayService(signinStore, audit.NewRecorder(clk), box).
-			WithSubscriptionTransport(tr)
+		svc := NewModelGatewayService(signinStore, audit.NewRecorder(clk), box)
+		svc.subscriptions = tr
 		svc.SetAutoGroupReconciler(reconciler)
 		return svc, creds, reconciler, tr
 	}

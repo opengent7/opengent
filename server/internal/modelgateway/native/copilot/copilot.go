@@ -85,10 +85,6 @@ func lastRole(body []byte) string {
 	return items[len(items)-1].Role
 }
 
-func IsQuotaExhausted402(status int) bool {
-	return status == http.StatusPaymentRequired
-}
-
 func FetchModels(ctx context.Context, client *http.Client, apiBase, sessionToken, planType, accessSKU string) ([]modelgateway.UpstreamModel, error) {
 	base := strings.TrimRight(strings.TrimSpace(apiBase), "/")
 	if base == "" {
@@ -256,11 +252,17 @@ type chatObjectBackfillReader struct {
 	r   io.Reader
 	in  []byte
 	out []byte
+	err error
 	eof bool
 }
 
 func (b *chatObjectBackfillReader) Read(p []byte) (int, error) {
 	for len(b.out) == 0 {
+		if b.err != nil {
+			err := b.err
+			b.err = nil
+			return 0, err
+		}
 		if b.eof {
 			return 0, io.EOF
 		}
@@ -277,6 +279,10 @@ func (b *chatObjectBackfillReader) Read(p []byte) (int, error) {
 				if len(b.out) == 0 {
 					return 0, io.EOF
 				}
+				break
+			}
+			if len(b.out) > 0 {
+				b.err = err
 				break
 			}
 			return 0, err

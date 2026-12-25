@@ -8,6 +8,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"slices"
 	"sort"
 	"strconv"
 	"time"
@@ -110,7 +111,7 @@ func (s *UsageService) Report(ctx context.Context, in UsageReportInput, now time
 			if err := projectVisible(ctx, q, sc.TenantID, in.ProjectID, p); err != nil {
 				return err
 			}
-			if projects != nil && !containsString(projects, in.ProjectID) {
+			if projects != nil && !slices.Contains(projects, in.ProjectID) {
 				return authz.CanTenant(p, authz.UsageRead)
 			}
 		}
@@ -317,15 +318,6 @@ func csvSafe(s string) string {
 		return "'" + s
 	}
 	return s
-}
-
-func containsString(list []string, v string) bool {
-	for _, s := range list {
-		if s == v {
-			return true
-		}
-	}
-	return false
 }
 
 func managedProjects(ctx context.Context, q *sqlc.Queries, tenantID string, p authz.Principal) ([]string, error) {

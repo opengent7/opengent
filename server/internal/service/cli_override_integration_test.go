@@ -866,10 +866,12 @@ func TestRuntimeCLIOverridesIntegration(t *testing.T) {
 	assert.Equal(t, "agy", agy.Bin)
 
 	inst := sqlc.AgentInstance{ID: "ins_cli_override_test"}
-	ovs, err := delivery.InstanceOverridesForConfig(ctx, inst, runtimeagent.ConfigRequest{
+	req := runtimeagent.ConfigRequest{
 		DriverPolicyEnforced: true,
 		DriverPolicies:       []adapter.DriverPolicy{{Driver: domain.ProviderDriverOpenCode}},
-	})
+	}
+	err = delivery.ApplyInstanceOverridesForConfig(ctx, inst, &req)
+	ovs := req.CLIOverrides
 	require.NoError(t, err)
 	require.Len(t, ovs, 1)
 	assert.Equal(t, "opencode", ovs[0].Key)
@@ -881,31 +883,39 @@ func TestRuntimeCLIOverridesIntegration(t *testing.T) {
 	assert.Equal(t, domain.CLIOverrideStatusBlocked, blocked.Status)
 	assert.Equal(t, "regression in 2.4.8", blocked.BlockedReason)
 
-	ovs, err = delivery.InstanceOverridesForConfig(ctx, inst, runtimeagent.ConfigRequest{
+	req = runtimeagent.ConfigRequest{
 		DriverPolicyEnforced: true,
 		DriverPolicies:       []adapter.DriverPolicy{{Driver: domain.ProviderDriverOpenCode}},
-	})
+	}
+	err = delivery.ApplyInstanceOverridesForConfig(ctx, inst, &req)
+	ovs = req.CLIOverrides
 	require.NoError(t, err)
 	assert.Empty(t, ovs)
 
 	require.NoError(t, cat.DeleteRuntimeCLIOverride(adminCtx, oc2.ID))
-	ovs, err = delivery.InstanceOverridesForConfig(ctx, inst, runtimeagent.ConfigRequest{
+	req = runtimeagent.ConfigRequest{
 		DriverPolicyEnforced: true,
 		DriverPolicies:       []adapter.DriverPolicy{{Driver: domain.ProviderDriverOpenCode}},
-	})
+	}
+	err = delivery.ApplyInstanceOverridesForConfig(ctx, inst, &req)
+	ovs = req.CLIOverrides
 	require.NoError(t, err)
 	require.Len(t, ovs, 1)
 	assert.Equal(t, "2.4.7", ovs[0].Version)
 
 	require.NoError(t, cat.DeleteRuntimeCLIOverride(adminCtx, oc1.ID))
-	ovs, err = delivery.InstanceOverridesForConfig(ctx, inst, runtimeagent.ConfigRequest{
+	req = runtimeagent.ConfigRequest{
 		DriverPolicyEnforced: true,
 		DriverPolicies:       []adapter.DriverPolicy{{Driver: domain.ProviderDriverOpenCode}},
-	})
+	}
+	err = delivery.ApplyInstanceOverridesForConfig(ctx, inst, &req)
+	ovs = req.CLIOverrides
 	require.NoError(t, err)
 	assert.Empty(t, ovs)
 
-	ovs, err = delivery.InstanceOverridesForConfig(ctx, inst, runtimeagent.ConfigRequest{})
+	req = runtimeagent.ConfigRequest{}
+	err = delivery.ApplyInstanceOverridesForConfig(ctx, inst, &req)
+	ovs = req.CLIOverrides
 	require.NoError(t, err)
 	require.Len(t, ovs, 1)
 	assert.Equal(t, "antigravity", ovs[0].Key)
@@ -1012,7 +1022,8 @@ func checkBlockedAliasDelivery(t *testing.T, inventory string) {
 			return
 		}
 		ensure, _ := packages.EnsurePackages(ctx, inst)
-		config, skips := packages.ConfigPackages(ctx, inst)
+		config, skips, err := packages.ConfigPackagesForImage(ctx, inst, nil)
+		require.NoError(t, err)
 		cfg := runtimeagent.ConfigRequest{
 			AgentPackages: config, DriverPolicyEnforced: true,
 			DriverPolicies:       []adapter.DriverPolicy{{Driver: domain.ProviderDriverCodex}},

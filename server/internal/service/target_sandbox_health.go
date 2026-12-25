@@ -118,56 +118,75 @@ func (s *SandboxTargetHealthSweeper) SweepOnce(ctx context.Context) error {
 	return nil
 }
 
+func discoverActiveTenantSandboxTargets(
+	ctx context.Context,
+	q *sqlc.Queries,
+	purpose string,
+	keep func(sqlc.ListPlatformTargetHealthRowsRow) bool,
+) ([]string, map[string][]string, error) {
+	rows, err := q.ListPlatformTargetHealthRows(ctx)
+	if err != nil {
+		return nil, nil, fmt.Errorf("list platform target health rows: %w", err)
+	}
+	byTenant := make(map[string][]string)
+	for _, row := range rows {
+		if row.Type != "sandbox" || !row.HasSandboxCfg || row.TenantID == "" || row.TenantID == ids.PoolTenant {
+			continue
+		}
+		if !keep(row) {
+			continue
+		}
+		byTenant[row.TenantID] = append(byTenant[row.TenantID], row.ID)
+	}
+	if len(byTenant) == 0 {
+		return nil, byTenant, nil
+	}
+	tenantIDs := make([]string, 0, len(byTenant))
+	for tenantID := range byTenant {
+		tenantIDs = append(tenantIDs, tenantID)
+	}
+	slices.Sort(tenantIDs)
+	activeSet := make(map[string]struct{}, len(tenantIDs))
+	for start := 0; start < len(tenantIDs); start += sandboxPublishTenantBatch {
+		end := min(start+sandboxPublishTenantBatch, len(tenantIDs))
+		tenants, err := q.ListTenants(ctx, sqlc.ListTenantsParams{
+			Status:    text(domain.TenantActive),
+			Ids:       tenantIDs[start:end],
+			PageLimit: sandboxPublishTenantBatch,
+		})
+		if err != nil {
+			return nil, nil, fmt.Errorf("list active tenants for %s: %w", purpose, err)
+		}
+		for _, tn := range tenants {
+			if tn.Status == domain.TenantActive {
+				activeSet[tn.ID] = struct{}{}
+			}
+		}
+	}
+	activeTenants := make([]string, 0, len(activeSet))
+	for _, tenantID := range tenantIDs {
+		if _, ok := activeSet[tenantID]; !ok {
+			continue
+		}
+		targetIDs := byTenant[tenantID]
+		slices.Sort(targetIDs)
+		byTenant[tenantID] = slices.Compact(targetIDs)
+		activeTenants = append(activeTenants, tenantID)
+	}
+	return activeTenants, byTenant, nil
+}
+
 func (s *SandboxTargetHealthSweeper) discoverTargets(ctx context.Context) ([]sandboxHealthTarget, error) {
 	var out []sandboxHealthTarget
 	err := s.store.WithScope(ctx, store.Scope{Platform: true, ReadOnly: true}, func(q *sqlc.Queries) error {
-		rows, err := q.ListPlatformTargetHealthRows(ctx)
+		activeTenants, byTenant, err := discoverActiveTenantSandboxTargets(ctx, q, "sandbox health sweep", func(row sqlc.ListPlatformTargetHealthRowsRow) bool {
+			return row.SandboxKeyLast4 != ""
+		})
 		if err != nil {
-			return fmt.Errorf("list platform target health rows: %w", err)
+			return err
 		}
-		byTenant := map[string][]string{}
-		for _, row := range rows {
-			if row.Type != "sandbox" || !row.HasSandboxCfg || row.TenantID == "" || row.TenantID == ids.PoolTenant {
-				continue
-			}
-			if row.SandboxKeyLast4 == "" {
-				continue
-			}
-			byTenant[row.TenantID] = append(byTenant[row.TenantID], row.ID)
-		}
-		if len(byTenant) == 0 {
-			return nil
-		}
-		tenantIDs := make([]string, 0, len(byTenant))
-		for tenantID := range byTenant {
-			tenantIDs = append(tenantIDs, tenantID)
-		}
-		slices.Sort(tenantIDs)
-		active := make(map[string]struct{}, len(tenantIDs))
-		for start := 0; start < len(tenantIDs); start += sandboxPublishTenantBatch {
-			end := min(start+sandboxPublishTenantBatch, len(tenantIDs))
-			tenants, err := q.ListTenants(ctx, sqlc.ListTenantsParams{
-				Status:    text(domain.TenantActive),
-				Ids:       tenantIDs[start:end],
-				PageLimit: sandboxPublishTenantBatch,
-			})
-			if err != nil {
-				return fmt.Errorf("list active tenants for sandbox health sweep: %w", err)
-			}
-			for _, tn := range tenants {
-				if tn.Status == domain.TenantActive {
-					active[tn.ID] = struct{}{}
-				}
-			}
-		}
-		for _, tenantID := range tenantIDs {
-			if _, ok := active[tenantID]; !ok {
-				continue
-			}
-			targetIDs := byTenant[tenantID]
-			slices.Sort(targetIDs)
-			targetIDs = slices.Compact(targetIDs)
-			for _, targetID := range targetIDs {
+		for _, tenantID := range activeTenants {
+			for _, targetID := range byTenant[tenantID] {
 				out = append(out, sandboxHealthTarget{tenantID: tenantID, targetID: targetID})
 			}
 		}

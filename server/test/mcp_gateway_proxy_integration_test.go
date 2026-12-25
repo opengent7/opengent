@@ -3,7 +3,6 @@
 package test
 
 import (
-	"bytes"
 	"context"
 	"crypto/ecdsa"
 	"crypto/elliptic"
@@ -35,7 +34,6 @@ import (
 	"github.com/opengent7/opengent/server/internal/audit"
 	"github.com/opengent7/opengent/server/internal/config"
 	"github.com/opengent7/opengent/server/internal/domain"
-	"github.com/opengent7/opengent/server/internal/gateway"
 	"github.com/opengent7/opengent/server/internal/lifecycle"
 	"github.com/opengent7/opengent/server/internal/nodeagent"
 	"github.com/opengent7/opengent/server/internal/pkg/clock"
@@ -725,8 +723,6 @@ func TestMCPGatewayProxyEndToEnd(t *testing.T) {
 			t.Fatalf("sensitive value %q leaked into responses or logs", secret)
 		}
 	}
-	_ = bytes.NewReader
-	_ = gateway.MCPProxyTestPath
 }
 
 func TestMCPCapabilityRestartRequiredLifecycle(t *testing.T) {

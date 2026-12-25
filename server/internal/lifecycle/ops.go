@@ -54,7 +54,7 @@ func (a Actor) params() (string, pgtype.Text) {
 func Begin(ctx context.Context, q *sqlc.Queries, tx pgx.Tx, queue *Queue, inst sqlc.AgentInstance, opType string,
 	to domain.InstanceState, actor Actor, idempotencyKey string,
 ) (sqlc.Operation, sqlc.AgentInstance, error) {
-	return beginWithEnqueue(ctx, q, tx, inst, opType, to, actor, idempotencyKey, func(tenantID, opID string) error {
+	return beginWithEnqueue(ctx, q, inst, opType, to, actor, idempotencyKey, func(tenantID, opID string) error {
 		return queue.EnqueueOperation(ctx, tx, tenantID, opID)
 	})
 }
@@ -62,7 +62,7 @@ func Begin(ctx context.Context, q *sqlc.Queries, tx pgx.Tx, queue *Queue, inst s
 func BeginCapabilityAutoRestart(ctx context.Context, q *sqlc.Queries, tx pgx.Tx, queue *Queue, inst sqlc.AgentInstance,
 	actor Actor,
 ) (sqlc.Operation, sqlc.AgentInstance, error) {
-	return beginWithEnqueue(ctx, q, tx, inst, OpRestart, domain.StateRestarting, actor, "", func(tenantID, opID string) error {
+	return beginWithEnqueue(ctx, q, inst, OpRestart, domain.StateRestarting, actor, "", func(tenantID, opID string) error {
 		return queue.EnqueueCapabilityAutoRestartOperation(ctx, tx, tenantID, opID)
 	})
 }
@@ -83,7 +83,7 @@ func IsSystemInPlaceIdentityRepair(op sqlc.Operation) bool {
 		op.IdempotencyKey.Valid && strings.HasPrefix(op.IdempotencyKey.String, IdentityRepairIdempotencyPrefix)
 }
 
-func beginWithEnqueue(ctx context.Context, q *sqlc.Queries, _ pgx.Tx, inst sqlc.AgentInstance, opType string,
+func beginWithEnqueue(ctx context.Context, q *sqlc.Queries, inst sqlc.AgentInstance, opType string,
 	to domain.InstanceState, actor Actor, idempotencyKey string, enqueue func(tenantID, opID string) error,
 ) (sqlc.Operation, sqlc.AgentInstance, error) {
 	if opType != OpRebuild && opType != OpRestore && opType != OpStop && opType != OpDelete && opType != OpUndelete {

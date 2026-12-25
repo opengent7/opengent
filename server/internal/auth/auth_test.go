@@ -158,7 +158,7 @@ func TestRefreshToken(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if !LooksLikeRefreshToken(tok) || HashRefreshToken(tok) != hash || strings.Contains(hash, tok) {
+	if !LooksLikeRefreshToken(tok) || HashToken(tok) != hash || strings.Contains(hash, tok) {
 		t.Fatalf("token %q hash %q", tok, hash)
 	}
 	tok2, _, _ := NewRefreshToken()

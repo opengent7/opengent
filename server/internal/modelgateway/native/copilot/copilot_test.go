@@ -236,3 +236,40 @@ func TestChatObjectBackfillAndHeaders(t *testing.T) {
 		t.Fatalf("expected agent initiator for tool_result, got %q", hAgent.Get("X-Initiator"))
 	}
 }
+
+type dataAndErrReader struct {
+	data []byte
+	err  error
+	done bool
+}
+
+func (r *dataAndErrReader) Read(p []byte) (int, error) {
+	if r.done {
+		return 0, r.err
+	}
+	r.done = true
+	n := copy(p, r.data)
+	return n, r.err
+}
+
+func TestChatObjectBackfillReaderReturnsCompleteLinesBeforeError(t *testing.T) {
+	boom := errors.New("stream reset")
+	src := &dataAndErrReader{
+		data: []byte("data: {\"id\":\"chatcmpl-1\",\"choices\":[{\"index\":0,\"delta\":{\"content\":\"hi\"}}]}\n\ndata: {\"partial\":"),
+		err:  boom,
+	}
+	rd := copilot.NewChatObjectBackfillReader(src)
+	buf := make([]byte, 256)
+	n, err := rd.Read(buf)
+	if err != nil {
+		t.Fatalf("expected buffered complete lines before error, got err=%v", err)
+	}
+	got := string(buf[:n])
+	if !strings.Contains(got, `"object":"chat.completion.chunk"`) || strings.Contains(got, "partial") {
+		t.Fatalf("unexpected buffered output: %q", got)
+	}
+	n2, err2 := rd.Read(buf)
+	if n2 != 0 || !errors.Is(err2, boom) {
+		t.Fatalf("expected deferred error %v after draining lines, got n=%d err=%v", boom, n2, err2)
+	}
+}

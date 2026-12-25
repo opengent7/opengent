@@ -21,7 +21,6 @@ import (
 
 	"github.com/opengent7/opengent/server/internal/config"
 	"github.com/opengent7/opengent/server/internal/egress"
-	"github.com/opengent7/opengent/server/internal/objectstore"
 	"github.com/opengent7/opengent/server/internal/provider"
 	"github.com/opengent7/opengent/server/internal/provider/sandbox"
 	"github.com/opengent7/opengent/server/internal/provider/sandbox/opensandbox"
@@ -67,35 +66,7 @@ func TestInstanceSnapshotAndRebuildOnOpenSandbox(t *testing.T) {
 	buildRuntimeTestImage(t, cli, goarchOfDocker(t, cli))
 	image := pushToLocalRegistry(t, runtimeTestImage)
 
-	const bucket = "opengent-snapshots"
-	s3, err := testcontainers.GenericContainer(ctx, testcontainers.GenericContainerRequest{
-		ContainerRequest: testcontainers.ContainerRequest{
-			Image: snapshotS3Image, Cmd: []string{"server", "/data"},
-			Env:          map[string]string{"MINIO_ROOT_USER": "opengent", "MINIO_ROOT_PASSWORD": "opengent-secret"},
-			ExposedPorts: []string{"9000/tcp"},
-			WaitingFor:   wait.ForHTTP("/minio/health/live").WithPort("9000/tcp").WithStartupTimeout(2 * time.Minute),
-		},
-		Started: true,
-	})
-	if err != nil {
-		t.Fatal(err)
-	}
-	t.Cleanup(func() { _ = s3.Terminate(context.Background()) })
-	mapped, err := s3.MappedPort(ctx, "9000/tcp")
-	if err != nil {
-		t.Fatal(err)
-	}
-	s3Endpoint := net.JoinHostPort(bridgeIP, mapped.Port())
-	objects, err := objectstore.New(objectstore.Config{
-		Endpoint: s3Endpoint, Bucket: bucket, AccessKey: "opengent", SecretKey: "opengent-secret",
-		Region: "us-east-1", AddressingStyle: objectstore.AddressingPath, PresignTTL: 10 * time.Minute,
-	})
-	if err != nil {
-		t.Fatal(err)
-	}
-	if err := objects.EnsureBucket(ctx); err != nil {
-		t.Fatal(err)
-	}
+	objCfg, _ := startSnapshotS3Container(ctx, t, bridgeIP)
 
 	enrollListen, enrollPublic := openSandboxPlatformAddress(t)
 	hubListen, hubPublic := openSandboxPlatformAddress(t)
@@ -103,10 +74,7 @@ func TestInstanceSnapshotAndRebuildOnOpenSandbox(t *testing.T) {
 		cfg.Tunnel.EnrollListenAddr, cfg.Tunnel.EnrollPublicAddr, cfg.Tunnel.HubPublicAddr = enrollListen, enrollPublic, hubPublic
 		cfg.Lifecycle.EnsureTimeout = 5 * time.Minute
 		cfg.Lifecycle.ReadyTimeout = 2 * time.Minute
-		cfg.ObjectStore = config.ObjectStore{
-			Endpoint: s3Endpoint, Bucket: bucket, AccessKey: "opengent", SecretKey: "opengent-secret", Region: "us-east-1",
-			AddressingStyle: config.AddressingPath, PresignTTL: 10 * time.Minute,
-		}
+		cfg.ObjectStore = objCfg
 	})
 	serveHubOn(t, lp, hubListen)
 	tunnelEgress := egress.NewTunnelEgress(egress.TunnelEgressConfig{SendBlocks: lp.built.InstanceTunnels.RecordEgressBlocks, Logger: discard})

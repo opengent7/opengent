@@ -29,32 +29,29 @@ type TestPIIMaskingResult struct {
 }
 
 func (s *ModelRouteGroupService) TestPIIMasking(ctx context.Context, textSample string, cfgOverride *domain.PIIMaskingConfig) (TestPIIMaskingResult, error) {
-	if textSample == "" {
-		return TestPIIMaskingResult{}, invalidArgument("text", errors.New("text is required"))
-	}
-	if len(textSample) > domain.MaxPIITestTextBytes {
-		return TestPIIMaskingResult{}, invalidArgument("text", fmt.Errorf("text must be at most %d bytes", domain.MaxPIITestTextBytes))
-	}
-	var normOverride *domain.PIIMaskingConfig
-	if cfgOverride != nil {
-		var err error
-		normOverride, err = cfgOverride.NormalizeAndValidate()
-		if err != nil {
-			return TestPIIMaskingResult{}, invalidArgument("config", err)
-		}
-	}
-	if s.piiClient == nil {
-		return TestPIIMaskingResult{}, errs.New(errs.CodeUnavailable, "model gateway is unavailable for PII masking test")
-	}
-
 	var (
 		effectiveCfg *domain.PIIMaskingConfig
 		tenantID     string
 	)
 	if err := withGatewayAction(ctx, s.store, authz.RouteGroupManage, func(q *sqlc.Queries, tid, _ string) error {
 		tenantID = tid
-		if normOverride != nil {
+		if textSample == "" {
+			return invalidArgument("text", errors.New("text is required"))
+		}
+		if len(textSample) > domain.MaxPIITestTextBytes {
+			return invalidArgument("text", fmt.Errorf("text must be at most %d bytes", domain.MaxPIITestTextBytes))
+		}
+		if cfgOverride != nil {
+			normOverride, err := cfgOverride.NormalizeAndValidate()
+			if err != nil {
+				return invalidArgument("config", err)
+			}
 			effectiveCfg = normOverride
+		}
+		if s.piiClient == nil {
+			return errs.New(errs.CodeUnavailable, "model gateway is unavailable for PII masking test")
+		}
+		if effectiveCfg != nil {
 			return nil
 		}
 		sec, err := loadSecurityPolicy(ctx, q, tid)
@@ -87,7 +84,7 @@ func (s *ModelRouteGroupService) TestPIIMasking(ctx context.Context, textSample 
 				"text_bytes":        len(textSample),
 				"replacement_count": resp.ReplacementCount,
 				"categories_hit":    resp.CategoriesHit,
-				"custom_config":     normOverride != nil,
+				"custom_config":     cfgOverride != nil,
 			},
 		})
 	}); err != nil {

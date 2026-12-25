@@ -102,7 +102,7 @@ func TestClientVersionMeetsMinimum(t *testing.T) {
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
-			ok, err := ClientVersionMeetsMinimum(tc.client, tc.minimum)
+			ok, err := ParseClientVersionEvidence(tc.client).MeetsMinimum(tc.minimum)
 			if (err != nil) != tc.wantErr {
 				t.Fatalf("err = %v, wantErr %v", err, tc.wantErr)
 			}

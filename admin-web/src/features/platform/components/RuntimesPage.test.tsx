@@ -51,6 +51,8 @@ function setup(
       update_url: "/downloads/desktop/beta/",
     },
   ],
+  pageProps?: React.ComponentProps<typeof RuntimesPage>,
+  getSystemSettings?: () => Promise<components["schemas"]["SystemSettings"]>,
 ) {
   vi.spyOn(api.runtimes, "list").mockResolvedValue({ items });
   vi.spyOn(api.desktopReleases, "getPolicy").mockResolvedValue({ items: desktopPolicies });
@@ -70,21 +72,30 @@ function setup(
     auto_verify_on_register: true,
     auto_promote: "manual",
   });
-  vi.spyOn(api.platform, "getSystemSettings").mockResolvedValue({
-    public_url: "https://opengent.example.com",
-    env_domain: "env.opengent.example.com",
-    branding: {},
-    default_locale: "zh-CN",
-    default_timezone: "Asia/Shanghai",
-  } as components["schemas"]["SystemSettings"]);
+  const systemSettingsSpy = vi.spyOn(api.platform, "getSystemSettings");
+  if (getSystemSettings) {
+    systemSettingsSpy.mockImplementation(getSystemSettings);
+  } else {
+    systemSettingsSpy.mockResolvedValue({
+      public_url: "https://opengent.example.com",
+      env_domain: "env.opengent.example.com",
+      branding: {},
+      default_locale: "zh-CN",
+      default_timezone: "Asia/Shanghai",
+    } as components["schemas"]["SystemSettings"]);
+  }
   const client = new QueryClient({
     defaultOptions: { queries: { retry: false }, mutations: { retry: false } },
   });
-  return render(
-    <QueryClientProvider client={client}>
-      <RuntimesPage />
-    </QueryClientProvider>,
-  );
+  return {
+    client,
+    systemSettingsSpy,
+    ...render(
+      <QueryClientProvider client={client}>
+        <RuntimesPage {...pageProps} />
+      </QueryClientProvider>,
+    ),
+  };
 }
 
 async function openAddDialog() {
@@ -439,42 +450,9 @@ describe("RuntimesPage auto-register & legacy fallback", () => {
   });
 
   it("switches between versions, rollouts, and policy tabs and renders the active section", async () => {
-    vi.spyOn(api.runtimes, "list").mockResolvedValue({ items: [RUNTIME] });
-    vi.spyOn(api.desktopReleases, "getPolicy").mockResolvedValue({ items: [] });
-    vi.spyOn(api.platform, "getT3Policy").mockResolvedValue({
-      organization: "OpenGent",
-      support_url: "",
-      max_runtime_mode_ceiling: "full-access",
-      allowed_clients: ["desktop", "local-browser", "remote"],
-      allow_webhook_tasks: false,
-      allow_preview_tunnel: true,
-      allow_worktree_layout_commands: true,
-      allow_linked_environments: false,
-      managed_settings: {},
-      allowed_setting_keys: ["defaultRuntimeMode"],
-    });
-    vi.spyOn(api.platform, "getRuntimeRegistrationSettings").mockResolvedValue({
-      auto_verify_on_register: true,
-      auto_promote: "manual",
-    });
-    vi.spyOn(api.platform, "getSystemSettings").mockResolvedValue({
-      public_url: "https://opengent.example.com",
-      env_domain: "env.opengent.example.com",
-      branding: {},
-      default_locale: "zh-CN",
-      default_timezone: "Asia/Shanghai",
-    } as components["schemas"]["SystemSettings"]);
-
     const onTabChange = vi.fn();
     const user = userEvent.setup();
-    const client = new QueryClient({
-      defaultOptions: { queries: { retry: false }, mutations: { retry: false } },
-    });
-    const { rerender } = render(
-      <QueryClientProvider client={client}>
-        <RuntimesPage tab="versions" onTabChange={onTabChange} />
-      </QueryClientProvider>,
-    );
+    const { client, rerender } = setup([RUNTIME], [], { tab: "versions", onTabChange });
 
     expect(await screen.findByText("0.4.0")).toBeVisible();
     expect(screen.queryByTestId("mock-runtime-rollouts")).toBeNull();
@@ -498,6 +476,80 @@ describe("RuntimesPage auto-register & legacy fallback", () => {
       </QueryClientProvider>,
     );
     expect(await screen.findByTestId("platform-t3-policy-card")).toBeVisible();
+    await waitFor(() =>
+      expect(screen.queryByTestId("runtime-verification-settings-card")).toBeNull(),
+    );
     expect(await screen.findByText(i18n.t("platform:verification.settingsTitle"))).toBeVisible();
+    expect(screen.getByText(i18n.t("platform:verification.tenant"))).toBeVisible();
+  });
+
+  it("disables all auto-register fields while registerFromImage is pending", async () => {
+    setup([]);
+    let resolveRegister!: (value: {
+      created: boolean;
+      runtime: components["schemas"]["RuntimeVersion"];
+    }) => void;
+    const register = vi.spyOn(api.runtimes, "registerFromImage").mockImplementation(
+      () =>
+        new Promise((resolve) => {
+          resolveRegister = resolve;
+        }),
+    );
+    const digest = `registry.example.com/opengent/runtime@sha256:${"f".repeat(64)}`;
+    const user = userEvent.setup();
+    const dialog = within(await openAddDialog());
+
+    const imageInput = dialog.getByLabelText(i18n.t("platform:runtimes.image"));
+    await user.type(imageInput, digest);
+    const offlineToggle = dialog.getByRole("button", {
+      name: i18n.t("platform:runtimes.offlineOptionsToggle"),
+    });
+    await user.click(offlineToggle);
+    const versionInput = dialog.getByLabelText(i18n.t("platform:runtimes.versionOverride"));
+    const manifestInput = dialog.getByLabelText(i18n.t("platform:runtimes.manifestJson"));
+    const skipVerifyCheckbox = dialog.getByRole("checkbox", {
+      name: i18n.t("platform:runtimes.skipAutoVerify"),
+    });
+    await user.type(versionInput, "0.6.0");
+    await user.click(
+      dialog.getByRole("button", { name: i18n.t("platform:runtimes.registerFromImage") }),
+    );
+
+    await waitFor(() => expect(register).toHaveBeenCalledTimes(1));
+    expect(imageInput).toBeDisabled();
+    expect(offlineToggle).toBeDisabled();
+    expect(versionInput).toBeDisabled();
+    expect(manifestInput).toBeDisabled();
+    expect(skipVerifyCheckbox).toHaveAttribute("aria-disabled", "true");
+    expect(skipVerifyCheckbox).toHaveAttribute("data-disabled");
+
+    resolveRegister({ created: true, runtime: { ...RUNTIME, version: "0.6.0", image: digest } });
+    await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
+  });
+
+  it("shows an error alert with retry in the policy tab when systemSettingsQuery fails", async () => {
+    let calls = 0;
+    const { client, systemSettingsSpy } = setup([RUNTIME], [], { tab: "policy" }, () => {
+      calls += 1;
+      if (calls === 1) return Promise.reject(new Error("settings unavailable"));
+      return Promise.resolve({
+        public_url: "https://opengent.example.com",
+        env_domain: "env.opengent.example.com",
+        branding: {},
+        default_locale: "zh-CN",
+        default_timezone: "Asia/Shanghai",
+      } as components["schemas"]["SystemSettings"]);
+    });
+
+    const card = within(await screen.findByTestId("runtime-verification-settings-card"));
+    expect(await card.findByRole("alert")).toBeVisible();
+
+    await userEvent.click(card.getByRole("button", { name: i18n.t("common:actions.retry") }));
+    await waitFor(() => expect(systemSettingsSpy).toHaveBeenCalledTimes(2));
+    await waitFor(() =>
+      expect(screen.queryByTestId("runtime-verification-settings-card")).toBeNull(),
+    );
+    expect(await screen.findByText(i18n.t("platform:verification.settingsTitle"))).toBeVisible();
+    client.clear();
   });
 });

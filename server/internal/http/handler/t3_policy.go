@@ -163,15 +163,8 @@ func managedSettingsDTO(in map[string]service.T3ManagedSettingRuleView) map[stri
 	return out
 }
 
-func nonNilStrings(in []string) []string {
-	if in == nil {
-		return []string{}
-	}
-	return in
-}
-
 func platformT3PolicyDTO(v service.PlatformT3PolicyView) gen.PlatformT3Policy {
-	keys := nonNilStrings(v.AllowedSettingKeys)
+	keys := nonNil(v.AllowedSettingKeys)
 	runnable := v.Runnable
 	conflicts := policyConflictsDTO(v.Conflicts)
 	return gen.PlatformT3Policy{
@@ -191,7 +184,7 @@ func platformT3PolicyDTO(v service.PlatformT3PolicyView) gen.PlatformT3Policy {
 }
 
 func tenantT3PolicyDTO(v service.TenantT3PolicyView) gen.TenantT3Policy {
-	keys := nonNilStrings(v.AllowedSettingKeys)
+	keys := nonNil(v.AllowedSettingKeys)
 	effectiveClients := mapSlice(v.EffectiveClients, func(c string) gen.T3PolicyClient { return gen.T3PolicyClient(c) })
 	platformClients := mapSlice(v.PlatformAllowedClients, func(c string) gen.T3PolicyClient { return gen.T3PolicyClient(c) })
 	runnable := v.Runnable
@@ -247,7 +240,7 @@ func tenantT3PolicyPreviewDTO(v service.TenantT3PolicyPreviewView) gen.TenantT3P
 		DesiredDigest:         optStr(v.DesiredDigest),
 		AppliedDigest:         optStr(v.AppliedDigest),
 		RestartRequired:       v.RestartRequired,
-		LockedSettings:        nonNilStrings(v.LockedSettings),
+		LockedSettings:        nonNil(v.LockedSettings),
 	}
 }
 
@@ -275,7 +268,7 @@ func policyApplicationDTO(v *service.PolicyApplicationView) *gen.T3PolicyApplica
 		out.CapabilityRevision = ptr(v.CapabilityRevision)
 		out.NormalizedDigest = optStr(v.NormalizedDigest)
 		out.Retryable = ptr(v.Retryable)
-		out.Failures = ptr(nonNilStrings(v.Failures))
+		out.Failures = ptr(nonNil(v.Failures))
 	}
 	return out
 }

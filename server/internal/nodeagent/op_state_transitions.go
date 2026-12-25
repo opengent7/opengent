@@ -281,7 +281,9 @@ func (t *opTracker) recordPreDispatchStopRejection(instanceID, opID string, fenc
 		return err
 	}
 	if res.GetErrorCode() == provider.CodeStopNotDispatched {
-		rec.Deleted = false
+		if !rec.DataDispatched {
+			rec.Deleted = false
+		}
 	} else if mut.created {
 		rec.Deleted = true
 	}
@@ -610,10 +612,6 @@ func (t *opTracker) checkDelete(instanceID, opID string, fenceSeq uint64) (stale
 
 func (t *opTracker) begin(instanceID, kind, opID string, fenceSeq uint64) error {
 	return t.beginInternal(instanceID, kind, opID, "", fenceSeq, "", false, nil, nil)
-}
-
-func (t *opTracker) beginForExecution(instanceID, kind, opID, expectedRunOpID string, fenceSeq uint64, targetToken string) error {
-	return t.beginInternal(instanceID, kind, opID, expectedRunOpID, fenceSeq, targetToken, kind == "stop" && opID != "", nil, nil)
 }
 
 func (t *opTracker) unusedDataGrant(e *tunnelv1.EnsureInstance) bool {

@@ -9,13 +9,9 @@ import (
 	"sync"
 	"testing"
 
-	"github.com/jackc/pgx/v5"
-
 	"github.com/opengent7/opengent/server/internal/provider"
 	"github.com/opengent7/opengent/server/internal/provider/sandbox"
 	"github.com/opengent7/opengent/server/internal/service"
-	"github.com/opengent7/opengent/server/internal/store"
-	"github.com/opengent7/opengent/server/internal/store/sqlc"
 )
 
 type limitedSandboxPlatform struct {
@@ -58,36 +54,11 @@ func TestSandboxSchedulingLimits(t *testing.T) {
 	lp := startLifecyclePlatform(t)
 	c, w := lp.c, lp.w
 	h := tenantHeader(w.slugA)
-	ctx := context.Background()
 	useDefaultRuntime(t, c, w.super, fakeDigestImage())
 	runtimeAddr, _ := startFakeRuntimeAgent(t, lp.nodePlatform)
-	platform := &limitedSandboxPlatform{fakeSandboxPlatform: &fakeSandboxPlatform{
-		t: t, runtime: runtimeAddr, enroll: lp.enrollAddr, hub: lp.hubAddr, dirs: map[string]string{}, running: map[string]context.CancelFunc{}, calls: map[string]int{},
-	}}
+	platform := &limitedSandboxPlatform{fakeSandboxPlatform: newFakeSandboxPlatform(t, lp, runtimeAddr)}
 	platform.set(provider.ResourceLimits{MaxCPUMillis: 1000}, nil)
-	lp.built.Lifecycle.Sandboxes.ReplaceFixtureDriver("opensandbox", platform)
-	lp.built.Targets.SetSandboxDrivers(map[string]service.SandboxDriver{"opensandbox": platform})
-	t.Cleanup(func() {
-		platform.mu.Lock()
-		defer platform.mu.Unlock()
-		for _, cancel := range platform.running {
-			cancel()
-		}
-	})
-
-	r := c.do(http.MethodPost, "/targets", map[string]any{"name": "osb", "type": "sandbox", "sandbox": map[string]any{
-		"driver": "opensandbox", "hosting": "self-hosted", "endpoint": "http://opensandbox.test:8090", "max_concurrency": 5,
-	}}, bearer(w.adminA), h)
-	expect(t, r, http.StatusCreated, "")
-	target := r.str("id")
-	expect(t, c.do(http.MethodPut, "/targets/"+target+"/sandbox-credential", map[string]any{"api_key": "good-key"}, bearer(w.adminA), h), http.StatusOK, "")
-	expect(t, c.do(http.MethodGet, "/instance-classes", nil, bearer(w.adminA), h), http.StatusOK, "")
-	if err := db.WithScopeTx(ctx, store.Scope{TenantID: w.tenantA}, func(_ *sqlc.Queries, tx pgx.Tx) error {
-		_, err := tx.Exec(ctx, `UPDATE instance_classes SET allowed_target_types = ARRAY['sandbox'] WHERE tenant_id = $1`, w.tenantA)
-		return err
-	}); err != nil {
-		t.Fatal(err)
-	}
+	target := setupFakeSandboxTarget(t, lp, platform.fakeSandboxPlatform, platform, 5)
 	sbView := func() map[string]any {
 		return c.do(http.MethodGet, "/targets/"+target, nil, bearer(w.adminA), h).body["sandbox"].(map[string]any)
 	}
@@ -115,7 +86,7 @@ func TestSandboxSchedulingLimits(t *testing.T) {
 	}
 
 	platform.set(provider.ResourceLimits{}, &provider.ResourceLimits{MaxMemoryBytes: 1 << 30})
-	r = c.do(http.MethodPost, "/targets/"+target+"/sandbox-credential:verify", nil, bearer(w.adminA), h)
+	r := c.do(http.MethodPost, "/targets/"+target+"/sandbox-credential:verify", nil, bearer(w.adminA), h)
 	expect(t, r, http.StatusOK, "")
 	if r.body["check"].(map[string]any)["limits"].(map[string]any)["max_memory_bytes"] != float64(1<<30) {
 		t.Fatalf("check limits: %v", r.body)

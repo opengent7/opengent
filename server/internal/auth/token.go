@@ -114,8 +114,6 @@ func HashToken(token string) string {
 
 func NewRefreshToken() (token, hash string, err error) { return NewOpaqueToken(refreshTokenPrefix) }
 
-func HashRefreshToken(token string) string { return HashToken(token) }
-
 func LooksLikeRefreshToken(token string) bool {
 	return strings.HasPrefix(token, refreshTokenPrefix) && len(token) <= 256
 }

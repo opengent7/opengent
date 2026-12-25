@@ -70,9 +70,17 @@ func (p *Postgres) Subscribe(ctx context.Context, channel string) (<-chan []byte
 	if p.subs[channel] == nil {
 		p.subs[channel] = map[chan []byte]func() bool{}
 	}
-	p.subs[channel][ch] = context.AfterFunc(ctx, func() {
+	stopCtx := context.AfterFunc(ctx, func() {
 		p.drop(channel, ch)
 	})
+	stopBus := context.AfterFunc(p.ctx, func() {
+		p.drop(channel, ch)
+	})
+	p.subs[channel][ch] = func() bool {
+		stoppedCtx := stopCtx()
+		stoppedBus := stopBus()
+		return stoppedCtx && stoppedBus
+	}
 	if p.ready[channel] == nil {
 		p.ready[channel] = make(chan struct{})
 	}

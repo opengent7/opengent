@@ -56,40 +56,75 @@ func (r *msgRecorder) snapshot() []*tunnelv1.AgentMessage {
 	return append([]*tunnelv1.AgentMessage(nil), r.msgs...)
 }
 
+func loadBuildKitBaseImage(ctx context.Context, t *testing.T) (*dockerclient.Client, v1.Image) {
+	t.Helper()
+	cli, err := dockerclient.New(dockerclient.FromEnv)
+	if err != nil {
+		t.Fatal(err)
+	}
+	pull, err := cli.ImagePull(ctx, buildkitBase, dockerclient.ImagePullOptions{})
+	if err != nil {
+		_ = cli.Close()
+		t.Fatal(err)
+	}
+	if err := pull.Wait(ctx); err != nil {
+		_ = cli.Close()
+		t.Fatal(err)
+	}
+	saved, err := cli.ImageSave(ctx, []string{buildkitBase})
+	if err != nil {
+		_ = cli.Close()
+		t.Fatal(err)
+	}
+	baseTar := filepath.Join(t.TempDir(), "base.tar")
+	f, err := os.Create(baseTar)
+	if err != nil {
+		_ = saved.Close()
+		_ = cli.Close()
+		t.Fatal(err)
+	}
+	_, err = io.Copy(f, saved)
+	_ = saved.Close()
+	_ = f.Close()
+	if err != nil {
+		_ = cli.Close()
+		t.Fatal(err)
+	}
+	img, err := tarball.ImageFromPath(baseTar, nil)
+	if err != nil {
+		_ = cli.Close()
+		t.Fatal(err)
+	}
+	return cli, img
+}
+
+func waitBuildResult(agent *nodeagent.Agent, rec *msgRecorder, timeout time.Duration) (*tunnelv1.ImageBuildStatus, string) {
+	var final *tunnelv1.ImageBuildStatus
+	deadline := time.Now().Add(timeout)
+	for final == nil && time.Now().Before(deadline) {
+		for _, m := range rec.snapshot() {
+			if s := m.GetImageBuildStatus(); s != nil && domain.BuildFinished(s.GetPhase()) {
+				final = s
+			}
+		}
+		time.Sleep(time.Second)
+	}
+	agent.Wait()
+	var logs strings.Builder
+	for _, m := range rec.snapshot() {
+		logs.Write(m.GetImageBuildLog().GetData())
+	}
+	return final, logs.String()
+}
+
 func TestCustomImageBuildRealBuildKit(t *testing.T) {
 	if os.Getenv("OPENGENT_TEST_BUILDKIT") != "1" {
 		t.Skip("set OPENGENT_TEST_BUILDKIT=1 to run a real rootless BuildKit build")
 	}
 	ctx, cancel := context.WithTimeout(context.Background(), 15*time.Minute)
 	defer cancel()
-	cli, err := dockerclient.New(dockerclient.FromEnv)
-	if err != nil {
-		t.Fatal(err)
-	}
+	cli, debian := loadBuildKitBaseImage(ctx, t)
 	defer func() { _ = cli.Close() }()
-	pull, err := cli.ImagePull(ctx, buildkitBase, dockerclient.ImagePullOptions{})
-	if err != nil {
-		t.Fatal(err)
-	}
-	if err := pull.Wait(ctx); err != nil {
-		t.Fatal(err)
-	}
-	saved, err := cli.ImageSave(ctx, []string{buildkitBase})
-	if err != nil {
-		t.Fatal(err)
-	}
-	baseTar := filepath.Join(t.TempDir(), "base.tar")
-	f, _ := os.Create(baseTar)
-	_, err = io.Copy(f, saved)
-	_ = saved.Close()
-	_ = f.Close()
-	if err != nil {
-		t.Fatal(err)
-	}
-	debian, err := tarball.ImageFromPath(baseTar, nil)
-	if err != nil {
-		t.Fatal(err)
-	}
 	baseImg, err := withRuntimeStubs(debian)
 	if err != nil {
 		t.Fatal(err)
@@ -147,25 +182,11 @@ func TestCustomImageBuildRealBuildKit(t *testing.T) {
 		PushRepository: repo, PushTag: "staging-cib_buildkittest", PushToken: "unused-token-for-in-memory-registry", MaxAddedBytes: 1 << 30,
 		SandboxRuntime: sandboxRuntime,
 	}}})
-	var final *tunnelv1.ImageBuildStatus
-	deadline := time.Now().Add(12 * time.Minute)
-	for final == nil && time.Now().Before(deadline) {
-		for _, m := range rec.snapshot() {
-			if s := m.GetImageBuildStatus(); s != nil && domain.BuildFinished(s.GetPhase()) {
-				final = s
-			}
-		}
-		time.Sleep(time.Second)
-	}
-	agent.Wait()
-	var logs strings.Builder
-	for _, m := range rec.snapshot() {
-		logs.Write(m.GetImageBuildLog().GetData())
-	}
+	final, logs := waitBuildResult(agent, rec, 12*time.Minute)
 	if final == nil || final.GetPhase() != domain.BuildBuilt {
-		t.Fatalf("build result %+v\n%s", final, logs.String())
+		t.Fatalf("build result %+v\n%s", final, logs)
 	}
-	t.Logf("build log:\n%s", logs.String())
+	t.Logf("build log:\n%s", logs)
 	if final.GetScan().GetOk() != (trivyCache != "") {
 		t.Fatalf("scan result %+v (trivy cache %q)", final.GetScan(), trivyCache)
 	}
@@ -173,7 +194,7 @@ func TestCustomImageBuildRealBuildKit(t *testing.T) {
 		"load build definition from Dockerfile", "exporting to oci image format", "[smoke] ok   og-init-selfcheck",
 		"[smoke] ok   env.JAVA_OPTS", "[smoke] ok   login-shell-path", "[publish] pushed",
 	} {
-		if !strings.Contains(logs.String(), want) {
+		if !strings.Contains(logs, want) {
 			t.Errorf("log lacks %q", want)
 		}
 	}
@@ -225,7 +246,7 @@ func TestCustomImageBuildRealBuildKit(t *testing.T) {
 	if ids, _ := prov.ListBuilds(ctx); len(ids) != 0 {
 		t.Fatalf("build containers left behind: %v", ids)
 	}
-	if sandboxRuntime != "" && !strings.Contains(logs.String(), "(runtime "+sandboxRuntime+")") {
+	if sandboxRuntime != "" && !strings.Contains(logs, "(runtime "+sandboxRuntime+")") {
 		t.Errorf("the builder did not run with runtime %s", sandboxRuntime)
 	}
 	for v := range danglingVolumes(ctx, t, cli) {
@@ -330,34 +351,8 @@ func TestCustomImageScanRealTrivy(t *testing.T) {
 	}
 	ctx, cancel := context.WithTimeout(context.Background(), 20*time.Minute)
 	defer cancel()
-	cli, err := dockerclient.New(dockerclient.FromEnv)
-	if err != nil {
-		t.Fatal(err)
-	}
+	cli, base := loadBuildKitBaseImage(ctx, t)
 	defer func() { _ = cli.Close() }()
-	pull, err := cli.ImagePull(ctx, buildkitBase, dockerclient.ImagePullOptions{})
-	if err != nil {
-		t.Fatal(err)
-	}
-	if err := pull.Wait(ctx); err != nil {
-		t.Fatal(err)
-	}
-	saved, err := cli.ImageSave(ctx, []string{buildkitBase})
-	if err != nil {
-		t.Fatal(err)
-	}
-	baseTar := filepath.Join(t.TempDir(), "base.tar")
-	f, _ := os.Create(baseTar)
-	_, err = io.Copy(f, saved)
-	_ = saved.Close()
-	_ = f.Close()
-	if err != nil {
-		t.Fatal(err)
-	}
-	base, err := tarball.ImageFromPath(baseTar, nil)
-	if err != nil {
-		t.Fatal(err)
-	}
 	var buf bytes.Buffer
 	tw := tar.NewWriter(&buf)
 	pkg := `{"name":"lodash","version":"4.17.11"}`
@@ -405,25 +400,11 @@ func TestCustomImageScanRealTrivy(t *testing.T) {
 		BuildId: "cib_trivytest", TenantId: "tnt_trivytest", Spec: spec, BaseImage: host + "/opengent/platform/runtime@" + baseDigest.String(),
 		Platform: "linux/" + runtime.GOARCH, LogLimitBytes: 10 << 20, RescanImage: host + "/opengent/t-trivytest/vuln@" + imgDigest.String(),
 	}}})
-	var final *tunnelv1.ImageBuildStatus
-	deadline := time.Now().Add(15 * time.Minute)
-	for final == nil && time.Now().Before(deadline) {
-		for _, m := range rec.snapshot() {
-			if s := m.GetImageBuildStatus(); s != nil && domain.BuildFinished(s.GetPhase()) {
-				final = s
-			}
-		}
-		time.Sleep(time.Second)
-	}
-	agent.Wait()
-	var logs strings.Builder
-	for _, m := range rec.snapshot() {
-		logs.Write(m.GetImageBuildLog().GetData())
-	}
+	final, logs := waitBuildResult(agent, rec, 15*time.Minute)
 	if final == nil || final.GetPhase() != domain.BuildBuilt || !final.GetScan().GetOk() {
-		t.Fatalf("rescan result %+v\n%s", final, logs.String())
+		t.Fatalf("rescan result %+v\n%s", final, logs)
 	}
-	t.Logf("scan log:\n%s", logs.String())
+	t.Logf("scan log:\n%s", logs)
 	var lodash *tunnelv1.ImageVulnerability
 	baseVulns := 0
 	for _, v := range final.GetScan().GetVulnerabilities() {

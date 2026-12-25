@@ -1,5 +1,3 @@
-import { randomUUID } from "node:crypto";
-
 import { expect, type Page } from "@playwright/test";
 
 import { recoveryStatePath, test } from "./memberRecoveryFixtures";
@@ -40,11 +38,11 @@ test.setTimeout(420_000);
 
 async function seedThread(page: Page, providers: ModelProvider[]) {
   if (providers[0]) {
-    const marker = `SEED${randomUUID().replaceAll("-", "")}`;
+    const seed = marker("SEED");
     await pickModel(page, providers[0]);
-    await send(page, replyPrompt(marker));
+    await send(page, replyPrompt(seed));
     await expect(page).toHaveURL(threadURL, { timeout: 60_000 });
-    await waitReply(page, marker);
+    await waitReply(page, seed);
   } else {
     test.info().annotations.push({
       type: "coverage",
@@ -261,7 +259,7 @@ test.describe("member recovery on a real Runtime (§11.4.4)", () => {
     await reopened.goto(url);
     await expect(approve(reopened)).toBeVisible({ timeout: 60_000 });
     await runTerminalCommand(reopened, `test ! -e ${file}`, marker("PENDING"));
-    await reopened.getByRole("button", { name: "Toggle terminal drawer" }).click();
+    await reopened.getByRole("button", { name: /^(Toggle terminal drawer|切换终端抽屉)$/ }).click();
     await approve(reopened).click();
     await expect(approve(reopened)).not.toBeVisible({ timeout: 30_000 });
     await runTerminalCommand(

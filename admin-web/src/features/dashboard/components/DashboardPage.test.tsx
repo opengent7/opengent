@@ -80,21 +80,24 @@ function setupMocks() {
       usage: { cpu_millis: 2000, memory_bytes: 4 * 1024 ** 3, storage_bytes: 0 },
     },
   } as never);
+  vi.spyOn(api.egress, "listRuleRequests").mockResolvedValue({ items: [], total: 0 } as never);
+  vi.spyOn(api.providers, "listRequests").mockResolvedValue({ items: [], total: 0 } as never);
+  vi.spyOn(api.customImages, "list").mockResolvedValue({ items: [] } as never);
   vi.spyOn(api.llmUsage, "getOverview").mockResolvedValue({
     cost_visible: false,
     totals: {
       request_count: 0,
       failed_count: 0,
+      denied_count: 0,
+      aborted_count: 0,
       input_tokens: 0,
       output_tokens: 0,
       cache_read_tokens: 0,
       cache_write_tokens: 0,
+      avg_latency_ms: 0,
     },
     daily: [],
   } as never);
-  vi.spyOn(api.egress, "listRuleRequests").mockResolvedValue({ items: [], total: 0 } as never);
-  vi.spyOn(api.providers, "listRequests").mockResolvedValue({ items: [], total: 0 } as never);
-  vi.spyOn(api.customImages, "list").mockResolvedValue({ items: [] } as never);
   vi.spyOn(api.skills, "list").mockResolvedValue({
     items: [
       {

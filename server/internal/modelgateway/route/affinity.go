@@ -58,10 +58,6 @@ type stickies struct {
 	m  map[string]stick
 }
 
-func (s *State) Stick(key string, c Candidate) {
-	s.StickWithUsage(key, c, 0)
-}
-
 func (s *State) StickWithUsage(key string, c Candidate, cacheTokens int64) {
 	if key == "" {
 		return
@@ -123,39 +119,41 @@ func (s *State) stuck(key string) (string, bool) {
 	return st.who, ok
 }
 
-func (s *State) Sticky() int {
-	s.sticky.mu.Lock()
-	defer s.sticky.mu.Unlock()
-	return len(s.sticky.m)
-}
-
-func (s *State) willKeepSticky(key string, policy Policy, cs []Candidate) bool {
+func (s *State) resolveSticky(key string, cs []Candidate, policy Policy) (int, string, bool) {
 	if key == "" {
-		return false
+		return -1, "", false
 	}
 	mode := policy.AffinityMode
 	if mode == "" {
 		mode = AffinitySession
 	}
 	if mode == AffinityOff {
-		return false
+		return -1, mode, false
 	}
 	st, ok := s.stuckEntry(key)
 	if !ok {
-		return false
+		return -1, mode, false
 	}
 	switch mode {
 	case AffinityTurn:
 		if policy.IsNewUserTurn {
-			return false
+			return -1, mode, false
 		}
 	case AffinityAuto:
 		if policy.IsNewUserTurn && (st.cachedTokens < autoCacheMinTokens || st.cachedAt.IsZero() || s.now().Sub(st.cachedAt) >= autoCacheFreshWindow) {
-			return false
+			return -1, mode, false
 		}
 	}
 	at := matchStuckCandidate(cs, st, mode == AffinityStrict)
 	if at < 0 {
+		return -1, mode, false
+	}
+	return at, mode, true
+}
+
+func (s *State) willKeepSticky(key string, policy Policy, cs []Candidate) bool {
+	at, mode, ok := s.resolveSticky(key, cs, policy)
+	if !ok {
 		return false
 	}
 	if mode == AffinityStrict {
@@ -191,31 +189,8 @@ func matchStuckCandidate(cs []Candidate, st stick, strict bool) int {
 }
 
 func (s *State) affineWithPolicy(strategy, group, key string, cs []Candidate, policy Policy) ([]Candidate, bool) {
-	mode := policy.AffinityMode
-	if mode == "" {
-		mode = AffinitySession
-	}
-	if mode == AffinityOff {
-		return cs, false
-	}
-	st, ok := s.stuckEntry(key)
+	at, mode, ok := s.resolveSticky(key, cs, policy)
 	if !ok {
-		return cs, false
-	}
-	switch mode {
-	case AffinityTurn:
-		if policy.IsNewUserTurn {
-			return cs, false
-		}
-	case AffinityAuto:
-		if policy.IsNewUserTurn {
-			if st.cachedTokens < autoCacheMinTokens || st.cachedAt.IsZero() || s.now().Sub(st.cachedAt) >= autoCacheFreshWindow {
-				return cs, false
-			}
-		}
-	}
-	at := matchStuckCandidate(cs, st, mode == AffinityStrict)
-	if at < 0 {
 		return cs, false
 	}
 	if mode == AffinityStrict {

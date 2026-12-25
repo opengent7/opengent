@@ -69,7 +69,6 @@ type Identity struct {
 	enrollCfg  IdentityConfig
 	hasEnroll  bool
 	agent      *Agent
-	onClear    func()
 	onReenroll func(context.Context, IdentityConfig) (*Identity, error)
 	nowFunc    func() time.Time
 	retryDelay time.Duration
@@ -557,7 +556,6 @@ func (r *rotatingTransport) current() (*http.Transport, error) {
 func (i *Identity) handleExpiredIdentity(ctx context.Context, logger *slog.Logger) bool {
 	i.mu.Lock()
 	agent := i.agent
-	onClear := i.onClear
 	dir := i.dir
 	hasEnroll := i.hasEnroll
 	enrollCfg := i.enrollCfg
@@ -567,9 +565,6 @@ func (i *Identity) handleExpiredIdentity(ctx context.Context, logger *slog.Logge
 
 	if agent != nil {
 		agent.ClearIdentity()
-	}
-	if onClear != nil {
-		onClear()
 	}
 	if dir != "" {
 		clearStaleIdentityFiles(dir)

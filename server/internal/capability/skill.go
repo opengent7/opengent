@@ -101,27 +101,13 @@ func ParseSkillInput(raw string) (ParsedSkillInput, error) {
 		out.URL = "https://github.com/" + owner + "/" + repo + ".git"
 		if len(segs) >= 4 && (segs[2] == "tree" || segs[2] == "blob") {
 			out.Ref = segs[3]
-			if len(segs) > 4 {
-				sub := strings.Join(segs[4:], "/")
-				if segs[2] == "blob" {
-					sub = path.Dir(sub)
-					if sub == "." {
-						sub = ""
-					}
-				}
-				if sub != "" {
-					cleaned, cerr := cleanPath(sub)
-					if cerr != nil {
-						return ParsedSkillInput{}, cerr
-					}
-					out.Path = cleaned
-				}
+			cleaned, cerr := parseSkillSubpath(segs[2], segs[4:], out.SkillID)
+			if cerr != nil {
+				return ParsedSkillInput{}, cerr
 			}
+			out.Path = cleaned
 		} else if len(segs) > 2 {
 			return ParsedSkillInput{}, invalid("unsupported GitHub URL path; use repository root, /tree/<ref>/<path>, or /blob/<ref>/<path>/SKILL.md")
-		}
-		if out.Path != "" && out.SkillID != "" {
-			return ParsedSkillInput{}, invalid("path and --skill cannot both be specified")
 		}
 		return out, nil
 	}
@@ -131,30 +117,40 @@ func ParseSkillInput(raw string) (ParsedSkillInput, error) {
 		baseU := &url.URL{Scheme: "https", Host: u.Host, Path: "/" + strings.TrimSuffix(repoPath, ".git") + ".git"}
 		out.URL = baseU.String()
 		out.Ref = segs[dashIdx+2]
-		if dashIdx+3 < len(segs) {
-			sub := strings.Join(segs[dashIdx+3:], "/")
-			if segs[dashIdx+1] == "blob" {
-				sub = path.Dir(sub)
-				if sub == "." {
-					sub = ""
-				}
-			}
-			if sub != "" {
-				cleaned, cerr := cleanPath(sub)
-				if cerr != nil {
-					return ParsedSkillInput{}, cerr
-				}
-				out.Path = cleaned
-			}
+		cleaned, cerr := parseSkillSubpath(segs[dashIdx+1], segs[dashIdx+3:], out.SkillID)
+		if cerr != nil {
+			return ParsedSkillInput{}, cerr
 		}
-		if out.Path != "" && out.SkillID != "" {
-			return ParsedSkillInput{}, invalid("path and --skill cannot both be specified")
-		}
+		out.Path = cleaned
 		return out, nil
 	}
 
 	out.URL = u.String()
 	return out, nil
+}
+
+func parseSkillSubpath(kind string, segs []string, skillID string) (string, error) {
+	var cleaned string
+	if len(segs) > 0 {
+		sub := strings.Join(segs, "/")
+		if kind == "blob" {
+			sub = path.Dir(sub)
+			if sub == "." {
+				sub = ""
+			}
+		}
+		if sub != "" {
+			var err error
+			cleaned, err = cleanPath(sub)
+			if err != nil {
+				return "", err
+			}
+		}
+	}
+	if cleaned != "" && skillID != "" {
+		return "", invalid("path and --skill cannot both be specified")
+	}
+	return cleaned, nil
 }
 
 func extractSkillsCLICommand(input string) (source string, skillID string) {
@@ -450,23 +446,32 @@ func DiscoverSkillsInFiles(fs Files, baseDir string) ([]SkillCandidate, bool, er
 		if dir == "." {
 			dir = ""
 		}
-		rel := dir
-		if baseDir != "" {
-			if dir == baseDir {
-				rel = ""
-			} else if cut, ok := strings.CutPrefix(dir, baseDir+"/"); ok {
-				rel = cut
-			} else {
-				continue
-			}
-		}
-		if skipSkillRelDir(rel) {
+		rel, ok := skillRelDir(dir, baseDir)
+		if !ok || skipSkillRelDir(rel) {
 			continue
 		}
 		rawDirs = append(rawDirs, dir)
 		byDir[dir] = f.Data
 	}
+	out, truncated := buildSkillCandidates(rawDirs, byDir, "")
+	return out, truncated, nil
+}
+
+func skillRelDir(dir, baseDir string) (string, bool) {
+	if baseDir == "" {
+		return dir, true
+	}
+	if dir == baseDir {
+		return "", true
+	}
+	return strings.CutPrefix(dir, baseDir+"/")
+}
+
+func buildSkillCandidates(rawDirs []string, byDir map[string][]byte, skillID string) ([]SkillCandidate, bool) {
 	filtered := filterSkillDirs(rawDirs)
+	if want := strings.TrimSpace(skillID); want != "" {
+		filtered = matchSkillDirs(filtered, byDir, want)
+	}
 	truncated := len(filtered) > MaxDiscoveredSkills
 	if truncated {
 		filtered = filtered[:MaxDiscoveredSkills]
@@ -475,7 +480,23 @@ func DiscoverSkillsInFiles(fs Files, baseDir string) ([]SkillCandidate, bool, er
 	for _, dir := range filtered {
 		out = append(out, buildSkillCandidate(dir, byDir[dir]))
 	}
-	return out, truncated, nil
+	return out, truncated
+}
+
+func matchSkillDirs(dirs []string, byDir map[string][]byte, want string) []string {
+	var fmMatch, dirMatch []string
+	for _, dir := range dirs {
+		fm := ParseSkillFrontmatter(byDir[dir])
+		if fm.Name != "" && strings.EqualFold(fm.Name, want) {
+			fmMatch = append(fmMatch, dir)
+		} else if dir != "" && strings.EqualFold(path.Base(dir), want) {
+			dirMatch = append(dirMatch, dir)
+		}
+	}
+	if len(fmMatch) > 0 {
+		return fmMatch
+	}
+	return dirMatch
 }
 
 func skipSkillRelDir(rel string) bool {

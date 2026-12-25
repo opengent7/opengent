@@ -8,23 +8,23 @@ import (
 
 func TestBudgetValidationAndNumericHelpers(t *testing.T) {
 	negF := -0.01
-	if err := validateBudgetUSD("budget_usd_daily", &negF); err == nil {
+	if err := validateBudgetUSDBounded("budget_usd_daily", &negF, maxBudgetUSDDaily); err == nil {
 		t.Fatal("expected negative USD budget rejected")
 	}
 	nanF := math.NaN()
-	if err := validateBudgetUSD("budget_usd_daily", &nanF); err == nil {
+	if err := validateBudgetUSDBounded("budget_usd_daily", &nanF, maxBudgetUSDDaily); err == nil {
 		t.Fatal("expected NaN USD budget rejected")
 	}
 	bigF := maxBudgetUSDDaily + 1
-	if err := validateBudgetUSD("budget_usd_daily", &bigF); err == nil {
+	if err := validateBudgetUSDBounded("budget_usd_daily", &bigF, maxBudgetUSDDaily); err == nil {
 		t.Fatal("expected oversized daily USD budget rejected")
 	}
 	tinyF := 0.00001
-	if err := validateBudgetUSD("budget_usd_daily", &tinyF); err == nil {
+	if err := validateBudgetUSDBounded("budget_usd_daily", &tinyF, maxBudgetUSDDaily); err == nil {
 		t.Fatal("expected sub-0.0001 USD budget rejected instead of rounding to 0")
 	}
 	minOK := minBudgetUSD
-	if err := validateBudgetUSD("budget_usd_daily", &minOK); err != nil {
+	if err := validateBudgetUSDBounded("budget_usd_daily", &minOK, maxBudgetUSDDaily); err != nil {
 		t.Fatalf("minBudgetUSD rejected: %v", err)
 	}
 	monthlyOK := maxBudgetUSDMonthly
@@ -36,7 +36,7 @@ func TestBudgetValidationAndNumericHelpers(t *testing.T) {
 		t.Fatal("expected oversized monthly USD budget rejected")
 	}
 	okF := 12.5
-	if err := validateBudgetUSD("budget_usd_daily", &okF); err != nil {
+	if err := validateBudgetUSDBounded("budget_usd_daily", &okF, maxBudgetUSDDaily); err != nil {
 		t.Fatalf("valid USD budget rejected: %v", err)
 	}
 

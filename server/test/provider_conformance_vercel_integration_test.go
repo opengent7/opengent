@@ -10,7 +10,6 @@ import (
 	"crypto/tls"
 	"encoding/json"
 	"fmt"
-	"net"
 	"net/http"
 	"net/http/httptest"
 	"net/url"
@@ -446,18 +445,9 @@ func TestVercelConformance(t *testing.T) {
 		t.Skip("set OPENGENT_TEST_VERCEL_{TOKEN,TEAM_ID,PROJECT_ID,IMAGE,PLATFORM_HOST} (and optionally _REGION) to run against Vercel Sandbox")
 	}
 	ctx := context.Background()
-	listenOn := func() (listen, public string) {
-		l, err := net.Listen("tcp", "0.0.0.0:0")
-		if err != nil {
-			t.Fatal(err)
-		}
-		port := l.Addr().(*net.TCPAddr).Port
-		_ = l.Close()
-		return fmt.Sprintf("0.0.0.0:%d", port), net.JoinHostPort(platformHost, fmt.Sprint(port))
-	}
-	enrollListen, enrollPublic := listenOn()
+	enrollListen, enrollPublic := listenOnHost(t, platformHost)
 	lp := startLifecyclePlatform(t, func(cfg *config.Server) { cfg.Tunnel.EnrollListenAddr = enrollListen })
-	hubListen, hubPublic := listenOn()
+	hubListen, hubPublic := listenOnHost(t, platformHost)
 	serveHubOn(t, lp, hubListen)
 	serverName := cmp.Or(os.Getenv("OPENGENT_TEST_TUNNEL_SERVER_NAME"), "localhost")
 	install := service.InstallInfo{

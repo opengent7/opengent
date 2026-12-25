@@ -28,19 +28,11 @@ import {
 } from "~/features/platform/api";
 import { tenantKeys } from "~/features/tenants/api";
 import { useApiMutation } from "~/hooks/useApiMutation";
+import { sameSet } from "~/lib/utils";
 
 type PlatformProviderPolicy = components["schemas"]["PlatformProviderPolicy"];
 type ProviderDefinition = components["schemas"]["ProviderDefinition"];
 type ProviderDriverKind = components["schemas"]["ProviderDriverKind"];
-
-function sameDriverSet(
-  a: readonly ProviderDriverKind[],
-  b: readonly ProviderDriverKind[],
-): boolean {
-  const sa = [...new Set(a)].sort();
-  const sb = [...new Set(b)].sort();
-  return sa.length === sb.length && sa.every((v, i) => v === sb[i]);
-}
 
 export function PlatformProviderPolicyCard() {
   const { t } = useTranslation("platform");
@@ -96,11 +88,10 @@ export function PlatformProviderPolicyForm({
     policy.allow_personal_provider_login,
   );
   const [selectedDrivers, setSelectedDrivers] = useState<ProviderDriverKind[]>(initialDrivers);
-  const [mutationError, setMutationError] = useState<unknown>(null);
 
   const dirty =
     allowPersonalLogin !== policy.allow_personal_provider_login ||
-    !sameDriverSet(selectedDrivers, initialDrivers);
+    !sameSet(selectedDrivers, initialDrivers);
 
   const save = useApiMutation({
     mutationFn: () =>
@@ -129,7 +120,7 @@ export function PlatformProviderPolicyForm({
     <>
       <CardContent>
         <FieldGroup>
-          {mutationError ? <ErrorAlert error={mutationError} /> : null}
+          {save.error ? <ErrorAlert error={save.error} /> : null}
 
           <Alert data-testid="platform-provider-policy-warning">
             <TriangleAlertIcon className="text-warning-foreground" />
@@ -211,13 +202,7 @@ export function PlatformProviderPolicyForm({
         </FieldGroup>
       </CardContent>
       <CardFooter className="justify-end">
-        <Button
-          disabled={!dirty || save.isPending}
-          onClick={() => {
-            setMutationError(null);
-            save.mutate(undefined, { onError: setMutationError });
-          }}
-        >
+        <Button disabled={!dirty || save.isPending} onClick={() => save.mutate()}>
           {save.isPending ? <Spinner data-icon="inline-start" /> : null}
           {t("common:actions.save")}
         </Button>

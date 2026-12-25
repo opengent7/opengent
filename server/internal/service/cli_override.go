@@ -272,13 +272,6 @@ func adapterACPPackageFromDomain(pkgs domain.AgentPackages, registry string) ada
 	return out
 }
 
-func (d *CLIOverrideDelivery) InstanceOverridesForConfig(ctx context.Context, inst sqlc.AgentInstance, cfg runtimeagent.ConfigRequest) ([]adapter.CLIOverride, error) {
-	if err := d.ApplyInstanceOverridesForConfig(ctx, inst, &cfg); err != nil {
-		return nil, err
-	}
-	return cfg.CLIOverrides, nil
-}
-
 func (d *CLIOverrideDelivery) ApplyInstanceOverridesForConfig(ctx context.Context, inst sqlc.AgentInstance, cfg *runtimeagent.ConfigRequest) error {
 	var result cliDeliveryResult
 	if inst.TenantID == "" {

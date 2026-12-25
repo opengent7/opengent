@@ -30,14 +30,12 @@ import {
   AFFINITY_MODES,
   allGatewayProvidersQuery,
   CORE_ROUTE_STRATEGIES,
-  FIRST_TOKEN_PRESETS,
   MAX_FIRST_TOKEN_SEC,
   MAX_PATIENCE_SEC,
   MAX_ROUTE_WEIGHT,
   MODEL_SLUG_RE,
   modelGatewayKeys,
   nextDraftMemberId,
-  PATIENCE_PRESETS,
   REASONING_EFFORTS,
   type RouteAffinityMode,
   type RouteContentRouting,
@@ -106,6 +104,77 @@ function routeGroupDraftSignature(d: RouteGroupDraft): string {
     allowedProjectIds: [...d.allowedProjectIds].sort(),
     piiMaskingOverride: d.piiMaskingOverride,
   });
+}
+
+function TimeoutPresetField({
+  label,
+  hint,
+  presets,
+  max,
+  value,
+  draft,
+  placeholder,
+  onValueChange,
+  onDraftChange,
+}: {
+  label: string;
+  hint: string;
+  presets: readonly { value: number; label: string }[];
+  max: number;
+  value: number;
+  draft: string | null;
+  placeholder: string;
+  onValueChange: (next: number) => void;
+  onDraftChange: (next: string | null) => void;
+}) {
+  return (
+    <div className="flex flex-col gap-1.5">
+      <Label className="text-xs">{label}</Label>
+      <div className="flex flex-wrap items-center gap-2">
+        <ToggleGroup
+          value={presets.some((p) => p.value === value) ? [String(value)] : []}
+          onValueChange={(vals) => {
+            if (vals[0] !== undefined) {
+              onValueChange(Number.parseInt(vals[0], 10));
+              onDraftChange(null);
+            }
+          }}
+          variant="outline"
+          size="sm"
+          spacing={1}
+        >
+          {presets.map((p) => (
+            <ToggleGroupItem key={p.value} value={String(p.value)}>
+              {p.label}
+            </ToggleGroupItem>
+          ))}
+        </ToggleGroup>
+        <Input
+          type="number"
+          min={0}
+          max={max}
+          className="h-8 w-28 text-xs tabular-nums"
+          placeholder={placeholder}
+          value={draft ?? String(value)}
+          onChange={(e) => {
+            const raw = e.target.value;
+            onDraftChange(raw);
+            const parsed = Number.parseInt(raw, 10);
+            if (!Number.isNaN(parsed)) {
+              onValueChange(Math.min(max, Math.max(0, parsed)));
+            }
+          }}
+          onBlur={() => {
+            if (draft === null) return;
+            const parsed = Number.parseInt(draft, 10);
+            onValueChange(Number.isNaN(parsed) ? 0 : Math.min(max, Math.max(0, parsed)));
+            onDraftChange(null);
+          }}
+        />
+      </div>
+      <p className="text-xs text-muted-foreground">{hint}</p>
+    </div>
+  );
 }
 
 type RouteGroupEditorSheetProps = {
@@ -827,130 +896,39 @@ export function RouteGroupEditorSheet({
                     </div>
                   ) : null}
 
-                  <div className="flex flex-col gap-1.5">
-                    <Label className="text-xs">{t("modelGateway:firstToken.label")}</Label>
-                    <div className="flex flex-wrap items-center gap-2">
-                      <ToggleGroup
-                        value={
-                          FIRST_TOKEN_PRESETS.includes(firstTokenSec as 0 | 30 | 60 | 120)
-                            ? [String(firstTokenSec)]
-                            : []
-                        }
-                        onValueChange={(vals) => {
-                          if (vals[0] !== undefined) setFirstTokenSec(Number.parseInt(vals[0], 10));
-                        }}
-                        variant="outline"
-                        size="sm"
-                        spacing={1}
-                      >
-                        <ToggleGroupItem value="0">
-                          {t("modelGateway:firstToken.wait")}
-                        </ToggleGroupItem>
-                        <ToggleGroupItem value="30">
-                          {t("modelGateway:firstToken.s30")}
-                        </ToggleGroupItem>
-                        <ToggleGroupItem value="60">
-                          {t("modelGateway:firstToken.m1")}
-                        </ToggleGroupItem>
-                        <ToggleGroupItem value="120">
-                          {t("modelGateway:firstToken.m2")}
-                        </ToggleGroupItem>
-                      </ToggleGroup>
-                      <Input
-                        type="number"
-                        min={0}
-                        max={MAX_FIRST_TOKEN_SEC}
-                        className="h-8 w-28 text-xs tabular-nums"
-                        placeholder={t("modelGateway:firstToken.custom")}
-                        value={firstTokenDraft ?? String(firstTokenSec)}
-                        onChange={(e) => {
-                          const raw = e.target.value;
-                          setFirstTokenDraft(raw);
-                          const parsed = Number.parseInt(raw, 10);
-                          if (!Number.isNaN(parsed)) {
-                            setFirstTokenSec(Math.min(MAX_FIRST_TOKEN_SEC, Math.max(0, parsed)));
-                          }
-                        }}
-                        onBlur={() => {
-                          if (firstTokenDraft === null) return;
-                          const parsed = Number.parseInt(firstTokenDraft, 10);
-                          setFirstTokenSec(
-                            Number.isNaN(parsed)
-                              ? 0
-                              : Math.min(MAX_FIRST_TOKEN_SEC, Math.max(0, parsed)),
-                          );
-                          setFirstTokenDraft(null);
-                        }}
-                      />
-                    </div>
-                    <p className="text-xs text-muted-foreground">
-                      {t("modelGateway:firstToken.hint")}
-                    </p>
-                  </div>
+                  <TimeoutPresetField
+                    label={t("modelGateway:firstToken.label")}
+                    hint={t("modelGateway:firstToken.hint")}
+                    presets={[
+                      { value: 0, label: t("modelGateway:firstToken.wait") },
+                      { value: 30, label: t("modelGateway:firstToken.s30") },
+                      { value: 60, label: t("modelGateway:firstToken.m1") },
+                      { value: 120, label: t("modelGateway:firstToken.m2") },
+                    ]}
+                    max={MAX_FIRST_TOKEN_SEC}
+                    value={firstTokenSec}
+                    draft={firstTokenDraft}
+                    placeholder={t("modelGateway:firstToken.custom")}
+                    onValueChange={setFirstTokenSec}
+                    onDraftChange={setFirstTokenDraft}
+                  />
 
-                  <div className="flex flex-col gap-1.5">
-                    <Label className="text-xs">{t("modelGateway:patience.label")}</Label>
-                    <div className="flex flex-wrap items-center gap-2">
-                      <ToggleGroup
-                        value={
-                          PATIENCE_PRESETS.includes(patienceSec as 0 | 60 | 120 | 240)
-                            ? [String(patienceSec)]
-                            : []
-                        }
-                        onValueChange={(vals) => {
-                          if (vals[0] !== undefined) {
-                            setPatienceSec(Number.parseInt(vals[0], 10));
-                            setPatienceDraft(null);
-                          }
-                        }}
-                        variant="outline"
-                        size="sm"
-                        spacing={1}
-                      >
-                        <ToggleGroupItem value="0">
-                          {t("modelGateway:patience.off")}
-                        </ToggleGroupItem>
-                        <ToggleGroupItem value="60">
-                          {t("modelGateway:patience.m1")}
-                        </ToggleGroupItem>
-                        <ToggleGroupItem value="120">
-                          {t("modelGateway:patience.m2")}
-                        </ToggleGroupItem>
-                        <ToggleGroupItem value="240">
-                          {t("modelGateway:patience.m4")}
-                        </ToggleGroupItem>
-                      </ToggleGroup>
-                      <Input
-                        type="number"
-                        min={0}
-                        max={MAX_PATIENCE_SEC}
-                        className="h-8 w-28 text-xs tabular-nums"
-                        placeholder={t("modelGateway:patience.custom")}
-                        value={patienceDraft ?? String(patienceSec)}
-                        onChange={(e) => {
-                          const raw = e.target.value;
-                          setPatienceDraft(raw);
-                          const parsed = Number.parseInt(raw, 10);
-                          if (!Number.isNaN(parsed)) {
-                            setPatienceSec(Math.min(MAX_PATIENCE_SEC, Math.max(0, parsed)));
-                          }
-                        }}
-                        onBlur={() => {
-                          if (patienceDraft === null) return;
-                          const parsed = Number.parseInt(patienceDraft, 10);
-                          setPatienceSec(
-                            Number.isNaN(parsed)
-                              ? 0
-                              : Math.min(MAX_PATIENCE_SEC, Math.max(0, parsed)),
-                          );
-                          setPatienceDraft(null);
-                        }}
-                      />
-                    </div>
-                    <p className="text-xs text-muted-foreground">
-                      {t("modelGateway:patience.hint")}
-                    </p>
-                  </div>
+                  <TimeoutPresetField
+                    label={t("modelGateway:patience.label")}
+                    hint={t("modelGateway:patience.hint")}
+                    presets={[
+                      { value: 0, label: t("modelGateway:patience.off") },
+                      { value: 60, label: t("modelGateway:patience.m1") },
+                      { value: 120, label: t("modelGateway:patience.m2") },
+                      { value: 240, label: t("modelGateway:patience.m4") },
+                    ]}
+                    max={MAX_PATIENCE_SEC}
+                    value={patienceSec}
+                    draft={patienceDraft}
+                    placeholder={t("modelGateway:patience.custom")}
+                    onValueChange={setPatienceSec}
+                    onDraftChange={setPatienceDraft}
+                  />
 
                   <div className="flex flex-col gap-1.5 border-t pt-3">
                     <Label className="text-xs">{t("modelGateway:piiOverride.label")}</Label>

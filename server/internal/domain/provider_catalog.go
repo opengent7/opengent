@@ -273,21 +273,6 @@ func LookupProviderDefinition(driver string) (ProviderDefinition, bool) {
 	return ProviderDefinition{}, false
 }
 
-func ProviderSupportsGVisor(driver string) bool {
-	def, ok := LookupProviderDefinition(driver)
-	return ok && def.GVisorSupported
-}
-
-func GVisorUnsupportedDrivers() []string {
-	var out []string
-	for _, d := range providerCatalog {
-		if !d.GVisorSupported {
-			out = append(out, d.Driver)
-		}
-	}
-	return out
-}
-
 func ProviderDriverForAgentKey(agentKey string) (driver, acpKey string, ok bool) {
 	key := strings.TrimSpace(agentKey)
 	for _, d := range providerCatalog {
@@ -373,14 +358,6 @@ func ValidateTenantProviderKey(driver, acpKey string) (ProviderDefinition, error
 		return ProviderDefinition{}, ErrProviderACPKeyNotAllowed
 	}
 	return def, nil
-}
-
-func ValidateTenantProviderUpdate(def ProviderDefinition, acpKey string, enabled bool, routeProtocolOverride, defaultModel string) error {
-	return ValidateTenantProviderUpdateWithPolicy(def, acpKey, enabled, routeProtocolOverride, defaultModel, false)
-}
-
-func ValidateTenantProviderUpdateWithPolicy(def ProviderDefinition, acpKey string, enabled bool, routeProtocolOverride, defaultModel string, personalLoginAllowed bool) error {
-	return ValidateTenantProviderChange(def, acpKey, false, enabled, routeProtocolOverride, defaultModel, personalLoginAllowed)
 }
 
 func ValidateTenantProviderChange(def ProviderDefinition, acpKey string, wasEnabled, enabled bool, routeProtocolOverride, defaultModel string, personalLoginAllowed bool) error {

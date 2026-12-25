@@ -36,20 +36,18 @@ func insertInstanceInState(t *testing.T, tenantID, projectID, ownerID, runtimeVe
 
 func userIDOf(t *testing.T, c *client, token string) string {
 	t.Helper()
-	r := c.do(http.MethodGet, "/me", nil, bearer(token))
-	expect(t, r, http.StatusOK, "")
-	return r.body["user"].(map[string]any)["id"].(string)
+	return mustUserID(t, c, token)
 }
 
 func TestInstanceStats(t *testing.T) {
 	c := newClient(t, nil)
 	w := setupWorld(t, c)
 	rv := useDefaultRuntime(t, c, w.super, fakeDigestImage())
-	owner := userIDOf(t, c, w.memberA)
+	owner := mustUserID(t, c, w.memberA)
 	for _, state := range []string{"running", "running", "stopped", "failed", "purged"} {
 		insertInstanceInState(t, w.tenantA, w.p1, owner, rv, state)
 	}
-	insertInstanceInState(t, w.tenantB, w.pB, userIDOf(t, c, w.memberB), rv, "running")
+	insertInstanceInState(t, w.tenantB, w.pB, mustUserID(t, c, w.memberB), rv, "running")
 
 	stats := func(token, tenant string) response {
 		return c.do(http.MethodGet, "/instance-stats", nil, bearer(token), tenantHeader(tenant))
@@ -294,8 +292,8 @@ func TestTenantOperationsSystemStatusAndDailyWakeFailures(t *testing.T) {
 	expect(t, plainLogin, http.StatusOK, "")
 	plainToken := plainLogin.str("access_token")
 
-	memberAID := userIDOf(t, c, w.memberA)
-	memberBID := userIDOf(t, c, w.memberB)
+	memberAID := mustUserID(t, c, w.memberA)
+	memberBID := mustUserID(t, c, w.memberB)
 
 	insertInstAndOp := func(tenantID, projectID, ownerID, name, opType, status, actorType, errCode string) string {
 		t.Helper()

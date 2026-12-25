@@ -68,65 +68,58 @@ export function parseCommandArgs(raw: string): string[] {
   return tokens;
 }
 
+type ArmAccumulator = {
+  arm_key: string;
+  route_group_id: string;
+  agent_version?: string;
+  total: number;
+  passed: number;
+  failed: number;
+  blocked: number;
+  infra: number;
+  tokens: number;
+  failovers: number;
+  latencyMs: number;
+  requests: number;
+  cost: number;
+};
+
+function emptyArmAccumulator(
+  arm_key: string,
+  route_group_id: string,
+  agent_version?: string,
+): ArmAccumulator {
+  return {
+    arm_key,
+    route_group_id,
+    agent_version,
+    total: 0,
+    passed: 0,
+    failed: 0,
+    blocked: 0,
+    infra: 0,
+    tokens: 0,
+    failovers: 0,
+    latencyMs: 0,
+    requests: 0,
+    cost: 0,
+  };
+}
+
 export function computeLiveArmComparisons(
   arms: readonly EvalArmSpec[],
   trials: readonly EvalTrial[],
 ): EvalArmComparison[] {
-  const map = new Map<
-    string,
-    {
-      arm_key: string;
-      route_group_id: string;
-      agent_version?: string;
-      total: number;
-      passed: number;
-      failed: number;
-      blocked: number;
-      infra: number;
-      tokens: number;
-      failovers: number;
-      latencyMs: number;
-      requests: number;
-      cost: number;
-    }
-  >();
+  const map = new Map<string, ArmAccumulator>();
 
   for (const arm of arms) {
-    map.set(arm.arm_key, {
-      arm_key: arm.arm_key,
-      route_group_id: arm.route_group_id,
-      agent_version: arm.agent_version,
-      total: 0,
-      passed: 0,
-      failed: 0,
-      blocked: 0,
-      infra: 0,
-      tokens: 0,
-      failovers: 0,
-      latencyMs: 0,
-      requests: 0,
-      cost: 0,
-    });
+    map.set(arm.arm_key, emptyArmAccumulator(arm.arm_key, arm.route_group_id, arm.agent_version));
   }
 
   for (const tr of trials) {
     let entry = map.get(tr.arm_key);
     if (!entry) {
-      entry = {
-        arm_key: tr.arm_key,
-        route_group_id: tr.route_group_id,
-        agent_version: tr.agent_version,
-        total: 0,
-        passed: 0,
-        failed: 0,
-        blocked: 0,
-        infra: 0,
-        tokens: 0,
-        failovers: 0,
-        latencyMs: 0,
-        requests: 0,
-        cost: 0,
-      };
+      entry = emptyArmAccumulator(tr.arm_key, tr.route_group_id, tr.agent_version);
       map.set(tr.arm_key, entry);
     }
     entry.total += 1;

@@ -13,7 +13,6 @@ import {
   ServerCogIcon,
   ShieldCheckIcon,
   TriangleAlertIcon,
-  XIcon,
 } from "~/components/icons";
 import { useDeferredValue, useState } from "react";
 import { useTranslation } from "react-i18next";
@@ -21,6 +20,7 @@ import { useTranslation } from "react-i18next";
 import { api } from "~/api/client";
 import { errorMessage, errorRequestId } from "~/api/errors";
 import { DataTable } from "~/components/DataTable";
+import { SearchInput } from "~/components/SearchInput";
 import { StatusBadge } from "~/components/StatusBadge";
 import { VendorLogo } from "~/components/VendorLogo";
 import { Badge } from "~/components/ui/badge";
@@ -32,12 +32,6 @@ import {
   DialogHeader,
   DialogTitle,
 } from "~/components/ui/dialog";
-import {
-  InputGroup,
-  InputGroupAddon,
-  InputGroupButton,
-  InputGroupInput,
-} from "~/components/ui/input-group";
 import { toast } from "~/components/ui/toast";
 import { useCan } from "~/features/access/useCan";
 import {
@@ -77,21 +71,23 @@ type McpTableProps = CapabilityTableProps & {
 type PluginsTableProps = { tenant: string };
 
 function agentsColumn<T extends { applicable_agents: string[] }>(
-  t: (k: string, defaultValue?: string) => string,
+  t: (k: never, opts?: { defaultValue: string }) => string,
 ): ColumnDef<T> {
+  const tr = (k: string, defaultValue?: string) =>
+    defaultValue !== undefined ? t(k as never, { defaultValue }) : t(k as never);
   return {
     id: "agents",
-    header: t("capabilities:fields.agents"),
-    meta: { label: t("capabilities:fields.agents") },
+    header: tr("capabilities:fields.agents"),
+    meta: { label: tr("capabilities:fields.agents") },
     cell: ({ row }) =>
       row.original.applicable_agents.length === 0 ? (
-        <span className="text-muted-foreground">{t("capabilities:allAgents")}</span>
+        <span className="text-muted-foreground">{tr("capabilities:allAgents")}</span>
       ) : (
         <div className="flex flex-wrap items-center gap-x-2.5 gap-y-1 text-xs text-muted-foreground">
           {row.original.applicable_agents.map((a) => (
             <span key={a} className="inline-flex items-center gap-1 text-foreground">
               <VendorLogo vendor={a} className="text-muted-foreground" />
-              <span>{t(`capabilities:agents.${a}`, a)}</span>
+              <span>{tr(`capabilities:agents.${a}`, a)}</span>
             </span>
           ))}
         </div>
@@ -117,26 +113,14 @@ function CapabilitySearchInput({
   onChange: (next: string) => void;
   onClear: () => void;
 }) {
-  const { t } = useTranslation(["capabilities", "common"]);
+  const { t } = useTranslation("capabilities");
   return (
-    <InputGroup className="w-60">
-      <InputGroupInput
-        aria-label={t("capabilities:searchPlaceholder")}
-        placeholder={t("capabilities:searchPlaceholder")}
-        value={value}
-        onChange={(e) => onChange(e.target.value)}
-      />
-      <InputGroupAddon>
-        <SearchIcon />
-      </InputGroupAddon>
-      {value ? (
-        <InputGroupAddon align="inline-end">
-          <InputGroupButton aria-label={t("common:actions.clear")} onClick={onClear}>
-            <XIcon />
-          </InputGroupButton>
-        </InputGroupAddon>
-      ) : null}
-    </InputGroup>
+    <SearchInput
+      value={value}
+      onChange={onChange}
+      onClear={onClear}
+      placeholder={t("searchPlaceholder")}
+    />
   );
 }
 
@@ -165,9 +149,7 @@ export function SkillsTable({ tenant, projectId }: CapabilityTableProps) {
       header: t("capabilities:fields.name"),
       cell: ({ row }) => nameCell(row.original.name, row.original.description),
     },
-    agentsColumn<Skill>((k, defaultValue) =>
-      defaultValue !== undefined ? t(k as never, { defaultValue }) : t(k as never),
-    ),
+    agentsColumn<Skill>(t),
     {
       id: "version",
       header: t("capabilities:fields.version"),
@@ -500,9 +482,7 @@ export function McpTable({ tenant, projectId, prefill, onClearPrefill }: McpTabl
         );
       },
     },
-    agentsColumn<Mcp>((k, defaultValue) =>
-      defaultValue !== undefined ? t(k as never, { defaultValue }) : t(k as never),
-    ),
+    agentsColumn<Mcp>(t),
     {
       id: "mode",
       header: t("capabilities:fields.mode"),
@@ -962,9 +942,7 @@ export function InstructionsTable({ tenant, projectId }: CapabilityTableProps) {
       header: t("capabilities:fields.name"),
       cell: ({ row }) => nameCell(row.original.name, row.original.description),
     },
-    agentsColumn<Instruction>((k, defaultValue) =>
-      defaultValue !== undefined ? t(k as never, { defaultValue }) : t(k as never),
-    ),
+    agentsColumn<Instruction>(t),
     {
       id: "version",
       header: t("capabilities:fields.version"),
@@ -1100,9 +1078,7 @@ export function SubagentsTable({ tenant, projectId }: CapabilityTableProps) {
         </div>
       ),
     },
-    agentsColumn<Subagent>((k, defaultValue) =>
-      defaultValue !== undefined ? t(k as never, { defaultValue }) : t(k as never),
-    ),
+    agentsColumn<Subagent>(t),
     {
       id: "version",
       header: t("capabilities:fields.version"),

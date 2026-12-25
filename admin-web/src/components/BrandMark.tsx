@@ -17,11 +17,12 @@ export function BrandMark({
   size = "sm",
   tone = "sidebar",
 }: BrandMarkProps) {
-  const [lightBroken, setLightBroken] = useState(false);
-  const [darkBroken, setDarkBroken] = useState(false);
+  const [brokenIds, setBrokenIds] = useState<readonly string[]>([]);
+  const markBroken = (id: string) =>
+    setBrokenIds((prev) => (prev.includes(id) ? prev : [...prev, id]));
 
-  const lightId = lightBroken ? undefined : lightAssetId;
-  const darkId = darkBroken ? undefined : darkAssetId;
+  const lightId = lightAssetId && !brokenIds.includes(lightAssetId) ? lightAssetId : undefined;
+  const darkId = darkAssetId && !brokenIds.includes(darkAssetId) ? darkAssetId : undefined;
   const resolvedLight = lightId ?? darkId;
   const resolvedDark = darkId ?? lightId;
 
@@ -44,10 +45,7 @@ export function BrandMark({
               "size-full object-contain",
               resolvedDark && resolvedDark !== resolvedLight ? "dark:hidden" : undefined,
             )}
-            onError={() => {
-              if (resolvedLight === lightAssetId) setLightBroken(true);
-              else setDarkBroken(true);
-            }}
+            onError={() => markBroken(resolvedLight)}
           />
         ) : null}
         {resolvedDark && resolvedDark !== resolvedLight ? (
@@ -55,7 +53,7 @@ export function BrandMark({
             src={`/api/v1/brand-assets/${resolvedDark}`}
             alt={label}
             className="hidden size-full object-contain dark:block"
-            onError={() => setDarkBroken(true)}
+            onError={() => markBroken(resolvedDark)}
           />
         ) : null}
       </span>

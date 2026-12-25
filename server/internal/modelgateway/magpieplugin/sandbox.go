@@ -84,27 +84,39 @@ func defaultProbeBwrap(bwrapPath string) error {
 	return err
 }
 
-func buildBwrapArgs(rtExec, scriptPath, pkgDir, modulesRoot, workHome, proxySockPath string, env []string, pathExists func(string) bool) []string {
+type bwrapSpec struct {
+	shareNet   bool
+	execPath   string
+	execArgs   []string
+	extraRO    []string
+	rwBinds    []string
+	chdir      string
+	env        []string
+	pathExists func(string) bool
+}
+
+func buildCommonBwrapArgs(spec bwrapSpec) []string {
+	pathExists := spec.pathExists
 	if pathExists == nil {
 		pathExists = defaultPathExists
 	}
-	args := []string{
-		"--unshare-all",
+	args := []string{"--unshare-all"}
+	if spec.shareNet {
+		args = append(args, "--share-net")
+	}
+	args = append(args,
 		"--die-with-parent",
 		"--new-session",
 		"--clearenv",
 		"--proc", "/proc",
 		"--dev", "/dev",
 		"--tmpfs", "/tmp",
-	}
+	)
 
 	seenRO := map[string]bool{}
 	addRO := func(p string) {
 		p = filepath.Clean(p)
-		if p == "" || p == "/" || p == "." || seenRO[p] {
-			return
-		}
-		if !pathExists(p) {
+		if p == "" || p == "/" || p == "." || seenRO[p] || !pathExists(p) {
 			return
 		}
 		seenRO[p] = true
@@ -114,47 +126,90 @@ func buildBwrapArgs(rtExec, scriptPath, pkgDir, modulesRoot, workHome, proxySock
 	for _, root := range bwrapReadOnlyRoots {
 		addRO(root)
 	}
-
-	if resolvedExec, err := filepath.EvalSymlinks(rtExec); err == nil && resolvedExec != "" {
-		addRO(filepath.Dir(resolvedExec))
+	if resolved, err := filepath.EvalSymlinks(spec.execPath); err == nil && resolved != "" {
+		addRO(filepath.Dir(resolved))
 	}
-	if rtDir := filepath.Dir(rtExec); rtDir != "" {
-		addRO(rtDir)
+	if dir := filepath.Dir(spec.execPath); dir != "" {
+		addRO(dir)
 	}
-	if scriptDir := filepath.Dir(scriptPath); scriptDir != "" {
-		addRO(scriptDir)
+	for _, p := range spec.extraRO {
+		addRO(p)
 	}
-	if modulesRoot != "" {
-		addRO(modulesRoot)
-	}
-	if pkgDir != "" && !isWithinDir(pkgDir, modulesRoot) {
-		addRO(pkgDir)
-	}
-
-	if workHome != "" {
-		cleanHome := filepath.Clean(workHome)
-		args = append(args, "--bind", cleanHome, cleanHome)
-	}
-
-	if proxySockPath != "" {
-		cleanSock := filepath.Clean(proxySockPath)
-		args = append(args, "--bind", cleanSock, cleanSock)
-	}
-
-	if pkgDir != "" {
-		args = append(args, "--chdir", filepath.Clean(pkgDir))
-	}
-
-	for _, kv := range env {
-		k, v, ok := strings.Cut(kv, "=")
-		if !ok || k == "" {
+	for _, p := range spec.rwBinds {
+		if p == "" {
 			continue
 		}
-		args = append(args, "--setenv", k, v)
+		clean := filepath.Clean(p)
+		args = append(args, "--bind", clean, clean)
 	}
+	if spec.chdir != "" {
+		args = append(args, "--chdir", filepath.Clean(spec.chdir))
+	}
+	for _, kv := range spec.env {
+		if k, v, ok := strings.Cut(kv, "="); ok && k != "" {
+			args = append(args, "--setenv", k, v)
+		}
+	}
+	args = append(args, "--", spec.execPath)
+	return append(args, spec.execArgs...)
+}
 
-	args = append(args, "--", rtExec, scriptPath)
-	return args
+func resolveBwrap(
+	mode string,
+	production bool,
+	goos string,
+	lookPath func(string) (string, error),
+	probeFn func(string) error,
+	errHint, warnMsg string,
+	logger *slog.Logger,
+) (string, error) {
+	normMode := normalizeSandboxMode(mode)
+	if normMode == SandboxModeOff {
+		return "", nil
+	}
+	var unavailReason string
+	if goos != "linux" {
+		unavailReason = "non-linux os=" + goos
+	} else if p, err := lookPath("bwrap"); err != nil || p == "" {
+		unavailReason = "bwrap binary not found in PATH"
+	} else if probeFn != nil {
+		if perr := probeFn(p); perr != nil {
+			unavailReason = fmt.Sprintf("bwrap namespace probe failed: %v", perr)
+		} else {
+			return p, nil
+		}
+	} else {
+		return p, nil
+	}
+	if normMode == SandboxModeBwrap || (normMode == SandboxModeAuto && production) {
+		return "", fmt.Errorf("%w: %s (mode=%s, production=%v%s)", ErrSandboxUnavailable, unavailReason, normMode, production, errHint)
+	}
+	if logger != nil {
+		logger.Warn(warnMsg, "reason", unavailReason)
+	}
+	return "", nil
+}
+
+func buildBwrapArgs(rtExec, scriptPath, pkgDir, modulesRoot, workHome, proxySockPath string, env []string, pathExists func(string) bool) []string {
+	extraRO := make([]string, 0, 3)
+	if scriptDir := filepath.Dir(scriptPath); scriptDir != "" {
+		extraRO = append(extraRO, scriptDir)
+	}
+	if modulesRoot != "" {
+		extraRO = append(extraRO, modulesRoot)
+	}
+	if pkgDir != "" && !isWithinDir(pkgDir, modulesRoot) {
+		extraRO = append(extraRO, pkgDir)
+	}
+	return buildCommonBwrapArgs(bwrapSpec{
+		execPath:   rtExec,
+		execArgs:   []string{scriptPath},
+		extraRO:    extraRO,
+		rwBinds:    []string{workHome, proxySockPath},
+		chdir:      pkgDir,
+		env:        env,
+		pathExists: pathExists,
+	})
 }
 
 func buildPluginCommand(
@@ -180,39 +235,20 @@ func buildPluginCommandWithLookup(
 	probeFn func(string) error,
 	logger *slog.Logger,
 ) (*exec.Cmd, error) {
-	normMode := normalizeSandboxMode(mode)
-	useBwrap := false
-	var bwrapPath string
-	var unavailReason string
-
-	if normMode != SandboxModeOff {
-		if goos != "linux" {
-			unavailReason = "non-linux os=" + goos
-		} else if p, err := lookPath("bwrap"); err != nil || p == "" {
-			unavailReason = "bwrap binary not found in PATH"
-		} else if probeFn != nil {
-			if perr := probeFn(p); perr != nil {
-				unavailReason = fmt.Sprintf("bwrap namespace probe failed: %v", perr)
-			} else {
-				bwrapPath = p
-				useBwrap = true
-			}
-		} else {
-			bwrapPath = p
-			useBwrap = true
-		}
-
-		if !useBwrap {
-			if normMode == SandboxModeBwrap || (normMode == SandboxModeAuto && production) {
-				return nil, fmt.Errorf("%w: %s (mode=%s, production=%v; install working bwrap on Linux or explicitly set model_gateway.plugin_sandbox_mode=off)", ErrSandboxUnavailable, unavailReason, normMode, production)
-			}
-			if logger != nil {
-				logger.Warn("magpie plugin OS sandbox (bwrap) unavailable in non-production mode; falling back to unsandboxed per-tenant subprocess", "reason", unavailReason)
-			}
-		}
+	bwrapPath, err := resolveBwrap(
+		mode,
+		production,
+		goos,
+		lookPath,
+		probeFn,
+		"; install working bwrap on Linux or explicitly set model_gateway.plugin_sandbox_mode=off",
+		"magpie plugin OS sandbox (bwrap) unavailable in non-production mode; falling back to unsandboxed per-tenant subprocess",
+		logger,
+	)
+	if err != nil {
+		return nil, err
 	}
-
-	if useBwrap {
+	if bwrapPath != "" {
 		bwrapArgs := buildBwrapArgs(rt.Exec, scriptPath, pkgDir, modulesRoot, workHome, proxySockPath, env, pathExists)
 		//nolint:gosec // G204: bwrapPath is resolved from PATH and arguments strictly isolate the plugin host subprocess
 		cmd := exec.Command(bwrapPath, bwrapArgs...)
@@ -239,73 +275,47 @@ func buildInstallCommand(
 	production bool,
 	logger *slog.Logger,
 ) (*exec.Cmd, error) {
-	normMode := normalizeSandboxMode(mode)
-	useBwrap := false
-	var bwrapPath string
-	var unavailReason string
-	if normMode != SandboxModeOff {
-		if runtime.GOOS != "linux" {
-			unavailReason = "non-linux os=" + runtime.GOOS
-		} else if p, err := exec.LookPath("bwrap"); err != nil || p == "" {
-			unavailReason = "bwrap binary not found in PATH"
-		} else if perr := defaultProbeBwrap(p); perr != nil {
-			unavailReason = fmt.Sprintf("bwrap namespace probe failed: %v", perr)
-		} else {
-			bwrapPath = p
-			useBwrap = true
-		}
-		if !useBwrap {
-			if normMode == SandboxModeBwrap || (normMode == SandboxModeAuto && production) {
-				return nil, fmt.Errorf("%w: %s (mode=%s, production=%v)", ErrSandboxUnavailable, unavailReason, normMode, production)
-			}
-			if logger != nil {
-				logger.Warn("magpie plugin install bwrap unavailable in non-production mode; continuing with HTTP egress proxy only", "reason", unavailReason)
-			}
-		}
+	return buildInstallCommandWithLookup(ctx, execPath, execArgs, pkgDir, workHome, env, mode, production, runtime.GOOS, exec.LookPath, defaultPathExists, defaultProbeBwrap, logger)
+}
+
+func buildInstallCommandWithLookup(
+	ctx context.Context,
+	execPath string,
+	execArgs []string,
+	pkgDir, workHome string,
+	env []string,
+	mode string,
+	production bool,
+	goos string,
+	lookPath func(string) (string, error),
+	pathExists func(string) bool,
+	probeFn func(string) error,
+	logger *slog.Logger,
+) (*exec.Cmd, error) {
+	bwrapPath, err := resolveBwrap(
+		mode,
+		production,
+		goos,
+		lookPath,
+		probeFn,
+		"",
+		"magpie plugin install bwrap unavailable in non-production mode; continuing with HTTP egress proxy only",
+		logger,
+	)
+	if err != nil {
+		return nil, err
 	}
-	if useBwrap {
-		args := []string{
-			"--unshare-all",
-			"--share-net",
-			"--die-with-parent",
-			"--new-session",
-			"--clearenv",
-			"--proc", "/proc",
-			"--dev", "/dev",
-			"--tmpfs", "/tmp",
-		}
-		seenRO := map[string]bool{}
-		addRO := func(p string) {
-			p = filepath.Clean(p)
-			if p == "" || p == "/" || p == "." || seenRO[p] || !defaultPathExists(p) {
-				return
-			}
-			seenRO[p] = true
-			args = append(args, "--ro-bind", p, p)
-		}
-		for _, root := range bwrapReadOnlyRoots {
-			addRO(root)
-		}
-		addRO("/etc/resolv.conf")
-		addRO("/etc/hosts")
-		if resolved, err := filepath.EvalSymlinks(execPath); err == nil && resolved != "" {
-			addRO(filepath.Dir(resolved))
-		}
-		if dir := filepath.Dir(execPath); dir != "" {
-			addRO(dir)
-		}
-		args = append(args,
-			"--bind", filepath.Clean(pkgDir), filepath.Clean(pkgDir),
-			"--bind", filepath.Clean(workHome), filepath.Clean(workHome),
-			"--chdir", filepath.Clean(pkgDir),
-		)
-		for _, kv := range env {
-			if k, v, ok := strings.Cut(kv, "="); ok && k != "" {
-				args = append(args, "--setenv", k, v)
-			}
-		}
-		args = append(args, "--", execPath)
-		args = append(args, execArgs...)
+	if bwrapPath != "" {
+		args := buildCommonBwrapArgs(bwrapSpec{
+			shareNet:   true,
+			execPath:   execPath,
+			execArgs:   execArgs,
+			extraRO:    []string{"/etc/resolv.conf", "/etc/hosts"},
+			rwBinds:    []string{pkgDir, workHome},
+			chdir:      pkgDir,
+			env:        env,
+			pathExists: pathExists,
+		})
 		//nolint:gosec // G204: bwrapPath is resolved from PATH and isolates plugin package installation
 		cmd := exec.CommandContext(ctx, bwrapPath, args...)
 		cmd.Dir = pkgDir

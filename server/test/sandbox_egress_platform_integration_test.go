@@ -249,28 +249,14 @@ func TestSandboxPlatformEgressSync(t *testing.T) {
 	lp.built.Lifecycle.Controller.SetEgressSyncer(noopEgressSyncer{})
 	useDefaultRuntime(t, c, w.super, fakeDigestImage())
 	runtimeAddr, _ := startFakeRuntimeAgent(t, lp.nodePlatform)
-	base := &fakeSandboxPlatform{t: t, runtime: runtimeAddr, enroll: lp.enrollAddr, hub: lp.hubAddr, dirs: map[string]string{}, running: map[string]context.CancelFunc{}, calls: map[string]int{}}
+	base := newFakeSandboxPlatform(t, lp, runtimeAddr)
 	d := newPlatformEgressDriver(t, base)
 	lp.built.Lifecycle.Sandboxes.ReplaceFixtureDriver("e2b", d)
 	lp.built.Targets.SetSandboxDrivers(map[string]service.SandboxDriver{"e2b": d})
-	t.Cleanup(func() {
-		base.mu.Lock()
-		defer base.mu.Unlock()
-		for _, cancel := range base.running {
-			cancel()
-		}
-	})
-	r := c.do(http.MethodPost, "/targets", map[string]any{"name": "e2b", "type": "sandbox", "sandbox": map[string]any{
+	target := registerSandboxTarget(t, lp, map[string]any{"name": "e2b", "type": "sandbox", "sandbox": map[string]any{
 		"driver": "e2b", "hosting": "self-hosted", "endpoint": "http://10.0.0.5:3000", "max_concurrency": 5,
-	}}, bearer(w.adminA), h)
-	expect(t, r, http.StatusCreated, "")
-	target := r.str("id")
-	expect(t, c.do(http.MethodPut, "/targets/"+target+"/sandbox-credential", map[string]any{"api_key": "good-key"}, bearer(w.adminA), h), http.StatusOK, "")
-	expect(t, c.do(http.MethodGet, "/instance-classes", nil, bearer(w.adminA), h), http.StatusOK, "")
-	if _, err := platformExec(`UPDATE instance_classes SET allowed_target_types = ARRAY['sandbox'] WHERE tenant_id = $1`, w.tenantA); err != nil {
-		t.Fatal(err)
-	}
-	r = c.do(http.MethodPost, "/instances", map[string]any{"name": "egress", "project_id": w.p1}, bearer(w.memberA), h)
+	}})
+	r := c.do(http.MethodPost, "/instances", map[string]any{"name": "egress", "project_id": w.p1}, bearer(w.memberA), h)
 	expect(t, r, http.StatusAccepted, "")
 	id := instOf(r)["id"].(string)
 	lp.waitState(t, id, "running")

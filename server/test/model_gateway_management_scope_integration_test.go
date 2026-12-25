@@ -5,7 +5,6 @@ package test
 import (
 	"context"
 	"log/slog"
-	"net"
 	"net/http"
 	"slices"
 	"strings"
@@ -14,12 +13,10 @@ import (
 
 	"github.com/jackc/pgx/v5"
 
-	"github.com/opengent7/opengent/server/internal/app"
 	"github.com/opengent7/opengent/server/internal/config"
 	"github.com/opengent7/opengent/server/internal/modelgateway/connector"
 	"github.com/opengent7/opengent/server/internal/modelgateway/connector/newapi"
 	"github.com/opengent7/opengent/server/internal/modelgateway/connector/newapi/newapitest"
-	"github.com/opengent7/opengent/server/internal/pkg/clock"
 	"github.com/opengent7/opengent/server/internal/store"
 	"github.com/opengent7/opengent/server/internal/store/sqlc"
 )
@@ -33,12 +30,7 @@ func TestModelGatewayManagementScope(t *testing.T) {
 		rootPAT   = "nap_SCOPE-SECRET-ROOT1"
 		rotated   = "nap_SCOPE-SECRET-ROTATED"
 	)
-	lis, err := net.Listen("tcp", "127.0.0.1:0")
-	if err != nil {
-		t.Fatal(err)
-	}
-	credAddr := lis.Addr().String()
-	_ = lis.Close()
+	credAddr := freeLocalAddr(t)
 	c, built := newNodeClientWith(t, func(cfg *config.Server) {
 		cfg.Secrets.MasterKey = masterKey
 		cfg.ModelGateway.Enabled = true
@@ -72,24 +64,9 @@ func TestModelGatewayManagementScope(t *testing.T) {
 		enableGatewayPlugin(t, c, w.adminA, hA, k)
 	}
 	logs := &syncBuffer{}
-	stop, _, err := app.ServeCredentials(&config.Gateway{
-		Tunnel:  config.Tunnel{CredentialListenAddr: credAddr, ServerName: "localhost", NodeCertTTL: time.Hour},
-		Secrets: config.Secrets{MasterKey: masterKey},
-		ModelGateway: config.ModelGateway{
-			Enabled: true, MaxRequestBytes: 1 << 20, RequestReadTimeout: time.Minute, MaxAttempts: 3, AffinityTTL: time.Hour,
-		},
-	}, db, built.CA, clock.Real{}, slog.New(slog.NewJSONHandler(logs, &slog.HandlerOptions{Level: slog.LevelDebug})))
-	if err != nil {
-		t.Fatal(err)
-	}
-	defer stop()
-	eventually(t, "credential proxy listening", func() bool {
-		conn, err := net.Dial("tcp", credAddr)
-		if err == nil {
-			_ = conn.Close()
-		}
-		return err == nil
-	})
+	startTestCredentialProxy(t, credAddr, built.CA, config.ModelGateway{
+		Enabled: true, MaxRequestBytes: 1 << 20, RequestReadTimeout: time.Minute, MaxAttempts: 3, AffinityTTL: time.Hour,
+	}, slog.New(slog.NewJSONHandler(logs, &slog.HandlerOptions{Level: slog.LevelDebug})))
 
 	const unreachable = "https://napi-mgmt.invalid"
 	newapiConn := func(name, pat, ref string) map[string]any {

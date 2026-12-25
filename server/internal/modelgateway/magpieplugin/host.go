@@ -678,16 +678,17 @@ type pendingCall struct {
 }
 
 type pendingFetch struct {
-	headCh      chan rpcFrame
-	headSent    bool
-	chunks      chan []byte
-	abortOnce   sync.Once
-	abortCh     chan struct{}
-	pw          *io.PipeWriter
-	bytesRead   int64
-	onAuthSaved func(json.RawMessage)
-	authPrev    chan struct{}
-	closed      bool
+	headCh        chan rpcFrame
+	headSent      bool
+	chunks        chan []byte
+	abortOnce     sync.Once
+	sendAbortOnce sync.Once
+	abortCh       chan struct{}
+	pw            *io.PipeWriter
+	bytesRead     int64
+	onAuthSaved   func(json.RawMessage)
+	authPrev      chan struct{}
+	closed        bool
 }
 
 func (f *pendingFetch) triggerAuthSavedLocked(raw json.RawMessage) {
@@ -737,20 +738,29 @@ func (f *pendingFetch) runWriter() {
 	}
 }
 
-type pluginProc struct {
-	cmd         *exec.Cmd
-	stdin       io.WriteCloser
-	writeMu     sync.Mutex
-	pkg         InstalledPackage
-	lastInspect InspectResult
-	logger      *slog.Logger
+const (
+	maxQueuedAborts          = 256
+	defaultAbortWriteTimeout = 5 * time.Second
+)
 
-	mu       sync.Mutex
-	calls    map[string]*pendingCall
-	fetches  map[string]*pendingFetch
-	dead     bool
-	done     chan struct{}
-	lastUsed int64
+type pluginProc struct {
+	cmd               *exec.Cmd
+	stdin             io.WriteCloser
+	writeMu           sync.Mutex
+	abortWriteTimeout time.Duration
+	pkg               InstalledPackage
+	lastInspect       InspectResult
+	logger            *slog.Logger
+
+	mu           sync.Mutex
+	calls        map[string]*pendingCall
+	fetches      map[string]*pendingFetch
+	abortQueue   []string
+	abortRunning bool
+	dead         bool
+	stopOnce     sync.Once
+	done         chan struct{}
+	lastUsed     int64
 }
 
 func (p *pluginProc) touch() {
@@ -870,18 +880,23 @@ func (p *pluginProc) alive() bool {
 	return !p.dead
 }
 
-func (p *pluginProc) stop() {
-	p.mu.Lock()
-	alreadyDead := p.dead
-	p.dead = true
-	p.mu.Unlock()
-	if !alreadyDead {
-		_ = p.stdin.Close()
-		if p.cmd.Process != nil {
+func (p *pluginProc) terminate() {
+	p.stopOnce.Do(func() {
+		if p.stdin != nil {
+			_ = p.stdin.Close()
+		}
+		if p.cmd != nil && p.cmd.Process != nil {
 			_ = syscall.Kill(-p.cmd.Process.Pid, syscall.SIGKILL)
 			_ = p.cmd.Process.Kill()
 		}
-	}
+	})
+}
+
+func (p *pluginProc) stop() {
+	p.mu.Lock()
+	p.dead = true
+	p.mu.Unlock()
+	p.terminate()
 	select {
 	case <-p.done:
 	case <-time.After(5 * time.Second):
@@ -902,28 +917,105 @@ func readBoundedLine(br *bufio.Reader, maxLen int) ([]byte, error) {
 	}
 }
 
+func (p *pluginProc) failDeadAndTerminate() {
+	p.mu.Lock()
+	p.dead = true
+	p.abortQueue = nil
+	for id, c := range p.calls {
+		close(c.ch)
+		delete(p.calls, id)
+	}
+	for id, f := range p.fetches {
+		if !f.headSent {
+			f.headSent = true
+			close(f.headCh)
+		}
+		f.finish(errors.New("plugin host process exited"))
+		if !f.closed {
+			f.closed = true
+			close(f.chunks)
+		}
+		delete(p.fetches, id)
+	}
+	p.mu.Unlock()
+	// external: host.mjs swallows EPIPE on fd 3 and waits for stdin EOF before exiting
+	p.terminate()
+}
+
+func (p *pluginProc) enqueueAbort(id string, f *pendingFetch) {
+	f.sendAbortOnce.Do(func() {
+		p.mu.Lock()
+		if p.dead {
+			p.mu.Unlock()
+			return
+		}
+		if len(p.abortQueue) >= maxQueuedAborts {
+			p.mu.Unlock()
+			p.failDeadAndTerminate()
+			return
+		}
+		p.abortQueue = append(p.abortQueue, id)
+		if !p.abortRunning {
+			p.abortRunning = true
+			go p.abortLoop()
+		}
+		p.mu.Unlock()
+	})
+}
+
+func (p *pluginProc) abortLoop() {
+	timeout := p.abortWriteTimeout
+	if timeout <= 0 {
+		timeout = defaultAbortWriteTimeout
+	}
+	for {
+		p.mu.Lock()
+		if p.dead || len(p.abortQueue) == 0 {
+			p.abortQueue = nil
+			p.abortRunning = false
+			p.mu.Unlock()
+			return
+		}
+		id := p.abortQueue[0]
+		p.abortQueue[0] = ""
+		p.abortQueue = p.abortQueue[1:]
+		if len(p.abortQueue) == 0 {
+			p.abortQueue = nil
+		}
+		p.mu.Unlock()
+
+		timer := time.AfterFunc(timeout, p.failDeadAndTerminate)
+		err := p.writeJSON(map[string]any{"method": "abort", "params": map[string]any{"id": id}})
+		timer.Stop()
+		if err != nil {
+			p.failDeadAndTerminate()
+			p.mu.Lock()
+			p.abortRunning = false
+			p.mu.Unlock()
+			return
+		}
+	}
+}
+
+func (p *pluginProc) cancelFetch(id string, f *pendingFetch, err error) {
+	p.mu.Lock()
+	delete(p.fetches, id)
+	f.finish(err)
+	if !f.closed {
+		f.closed = true
+		close(f.chunks)
+	}
+	p.mu.Unlock()
+	p.enqueueAbort(id, f)
+}
+
 func (p *pluginProc) readLoop(r io.ReadCloser) {
 	defer func() {
 		_ = r.Close()
-		_ = p.cmd.Wait()
-		p.mu.Lock()
-		p.dead = true
-		for id, c := range p.calls {
-			close(c.ch)
-			delete(p.calls, id)
+		p.failDeadAndTerminate()
+		if p.cmd != nil {
+			_ = p.cmd.Wait()
 		}
-		for id, f := range p.fetches {
-			if !f.headSent {
-				close(f.headCh)
-			}
-			if !f.closed {
-				f.closed = true
-				close(f.chunks)
-			}
-			f.finish(errors.New("plugin host process exited"))
-			delete(p.fetches, id)
-		}
-		p.mu.Unlock()
 		close(p.done)
 	}()
 
@@ -939,6 +1031,29 @@ func (p *pluginProc) readLoop(r io.ReadCloser) {
 		if err != nil {
 			return
 		}
+	}
+}
+
+func (p *pluginProc) failFetchLocked(id string, f *pendingFetch, err error, abort bool) {
+	delete(p.fetches, id)
+	sendHeadErr := !f.headSent
+	if sendHeadErr {
+		f.headSent = true
+	}
+	f.finish(err)
+	if !f.closed {
+		f.closed = true
+		close(f.chunks)
+	}
+	p.mu.Unlock()
+
+	if sendHeadErr {
+		f.headCh <- rpcFrame{ID: id, Error: &struct {
+			Message string `json:"message"`
+		}{Message: err.Error()}}
+	}
+	if abort {
+		p.enqueueAbort(id, f)
 	}
 }
 
@@ -973,40 +1088,34 @@ func (p *pluginProc) dispatch(frame rpcFrame) {
 		}
 		decoded, err := base64.StdEncoding.DecodeString(frame.Data)
 		if err != nil {
-			delete(p.fetches, frame.ID)
-			f.closed = true
-			close(f.chunks)
-			p.mu.Unlock()
-			f.finish(err)
+			p.failFetchLocked(frame.ID, f, err, false)
 			return
 		}
 		f.bytesRead += int64(len(decoded))
 		if f.bytesRead > maxFetchResponseBytes {
-			delete(p.fetches, frame.ID)
-			f.closed = true
-			close(f.chunks)
-			p.mu.Unlock()
-			f.finish(errors.New("plugin response body exceeded size limit"))
-			_ = p.writeJSON(map[string]any{"method": "abort", "params": map[string]any{"id": frame.ID}})
+			p.failFetchLocked(frame.ID, f, errors.New("plugin response body exceeded size limit"), true)
 			return
 		}
 		select {
 		case f.chunks <- decoded:
 			p.mu.Unlock()
 		default:
-			delete(p.fetches, frame.ID)
-			f.closed = true
-			close(f.chunks)
-			p.mu.Unlock()
-			f.finish(errors.New("plugin response stream consumer too slow"))
-			_ = p.writeJSON(map[string]any{"method": "abort", "params": map[string]any{"id": frame.ID}})
+			p.failFetchLocked(frame.ID, f, errors.New("plugin response stream consumer too slow"), true)
 		}
 		return
 	}
 	delete(p.fetches, frame.ID)
 	headAlreadySent := f.headSent
+	if !headAlreadySent {
+		f.headSent = true
+	}
 	alreadyClosed := f.closed
 	f.triggerAuthSavedLocked(frame.AuthUpdated)
+	if frame.Error != nil {
+		f.finish(errors.New(frame.Error.Message))
+	} else if !headAlreadySent && !alreadyClosed {
+		f.finish(errors.New("plugin returned no HTTP response head"))
+	}
 	if !f.closed {
 		f.closed = true
 		close(f.chunks)
@@ -1014,20 +1123,15 @@ func (p *pluginProc) dispatch(frame rpcFrame) {
 	p.mu.Unlock()
 
 	if frame.Error != nil {
-		err := errors.New(frame.Error.Message)
 		if !headAlreadySent {
 			f.headCh <- frame
 		}
-		f.finish(err)
 		return
 	}
 	if !headAlreadySent {
 		f.headCh <- rpcFrame{ID: frame.ID, Error: &struct {
 			Message string `json:"message"`
 		}{Message: "plugin returned no HTTP response head"}}
-		if !alreadyClosed {
-			f.finish(errors.New("plugin returned no HTTP response head"))
-		}
 	}
 }
 
@@ -1123,31 +1227,23 @@ func (p *pluginProc) fetch(ctx context.Context, req FetchRequest) (*http.Respons
 	if err := p.writeJSON(map[string]any{"id": id, "method": "fetch", "params": payload}); err != nil {
 		p.mu.Lock()
 		delete(p.fetches, id)
+		pf.finish(err)
 		if !pf.closed {
 			pf.closed = true
 			close(pf.chunks)
 		}
 		p.mu.Unlock()
-		pf.finish(err)
 		return nil, err
 	}
 
 	stopCancel := context.AfterFunc(ctx, func() {
-		_ = p.writeJSON(map[string]any{"method": "abort", "params": map[string]any{"id": id}})
-		pf.finish(ctx.Err())
+		p.cancelFetch(id, pf, ctx.Err())
 	})
 
 	select {
 	case <-ctx.Done():
 		stopCancel()
-		p.mu.Lock()
-		delete(p.fetches, id)
-		if !pf.closed {
-			pf.closed = true
-			close(pf.chunks)
-		}
-		p.mu.Unlock()
-		pf.finish(ctx.Err())
+		p.cancelFetch(id, pf, ctx.Err())
 		_ = pr.Close()
 		return nil, ctx.Err()
 	case head, ok := <-pf.headCh:
@@ -1171,8 +1267,7 @@ func (p *pluginProc) fetch(ctx context.Context, req FetchRequest) (*http.Respons
 		}
 		body := &cancelBody{ReadCloser: pr, onClose: func() {
 			stopCancel()
-			pf.finish(errors.New("response body closed"))
-			_ = p.writeJSON(map[string]any{"method": "abort", "params": map[string]any{"id": id}})
+			p.cancelFetch(id, pf, errors.New("response body closed"))
 		}}
 		return &http.Response{
 			StatusCode: head.Status,

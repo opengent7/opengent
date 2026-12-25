@@ -34,10 +34,6 @@ func ClientScheme() (*runtime.Scheme, error) {
 	return scheme, nil
 }
 
-func WriteBootstrapSecretForAttempt(ctx context.Context, c client.Client, tenantID, projectID, instanceID, attemptID string, env map[string]string) error {
-	return WriteBootstrapSecretForAttemptWithFence(ctx, c, tenantID, projectID, instanceID, attemptID, 0, env)
-}
-
 func WriteBootstrapSecretForAttemptWithFence(ctx context.Context, c client.Client, tenantID, projectID, instanceID, attemptID string, fenceSeq uint64, env map[string]string) error {
 	return writeBootstrapSecretForAttemptWithFence(ctx, c, tenantID, projectID, instanceID, attemptID, fenceSeq, env, nil)
 }

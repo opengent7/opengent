@@ -55,6 +55,13 @@ func (u *Usage) add(v Usage) {
 	}
 }
 
+func (u *Usage) addStreamed(v Usage, hasInput bool) {
+	u.add(v)
+	if hasInput {
+		u.Input = v.Input
+	}
+}
+
 func (u *Usage) Accumulate(v Usage) {
 	u.Input += v.Input
 	u.Output += v.Output
@@ -104,7 +111,7 @@ func (u aUsage) usage() Usage {
 	return out
 }
 
-type cUsage struct {
+type ChatUsage struct {
 	PromptTokens        int `json:"prompt_tokens"`
 	CompletionTokens    int `json:"completion_tokens"`
 	TotalTokens         int `json:"total_tokens"`
@@ -125,9 +132,9 @@ type cUsage struct {
 	ServerToolUse            *serverToolUse `json:"server_tool_use,omitempty"`
 }
 
-type promptCount struct{ prompt, read, write int }
+type PromptCount struct{ prompt, read, write int }
 
-func (p *promptCount) fit(u Usage, prompt int) Usage {
+func (p *PromptCount) Fit(u Usage, prompt int) Usage {
 	if prompt > 0 {
 		p.prompt = prompt
 	}
@@ -142,12 +149,12 @@ func (p *promptCount) fit(u Usage, prompt int) Usage {
 	return u
 }
 
-func (u cUsage) usage() Usage {
-	out, _ := u.counted()
+func (u ChatUsage) usage() Usage {
+	out, _ := u.Counted()
 	return out
 }
 
-func (u cUsage) counted() (Usage, bool) {
+func (u ChatUsage) Counted() (Usage, bool) {
 	out := Usage{Output: u.CompletionTokens}
 	if d := u.PromptTokensDetails; d != nil {
 		out.CacheRead, out.CacheWrite = d.CachedTokens, d.CacheWriteTokens
@@ -179,12 +186,12 @@ func (u cUsage) counted() (Usage, bool) {
 	return out, whole
 }
 
-func (u cUsage) streamed(p *promptCount) Usage {
-	out, whole := u.counted()
+func (u ChatUsage) Streamed(p *PromptCount) (Usage, bool) {
+	out, whole := u.Counted()
 	if !whole {
-		return out
+		return out, false
 	}
-	return p.fit(out, u.PromptTokens)
+	return p.Fit(out, u.PromptTokens), p.prompt > 0
 }
 
 type rUsage struct {
@@ -230,12 +237,12 @@ func (u gUsage) usage() Usage {
 	}
 }
 
-func (u gUsage) streamed(p *promptCount) Usage {
-	return p.fit(Usage{
+func (u gUsage) streamed(p *PromptCount) (Usage, bool) {
+	return p.Fit(Usage{
 		Output:    u.CandidatesTokenCount + u.ThoughtsTokenCount,
 		CacheRead: u.CachedContentTokenCount,
 		Reasoning: u.ThoughtsTokenCount,
-	}, u.PromptTokenCount)
+	}, u.PromptTokenCount), p.prompt > 0
 }
 
 type responsesOutputType struct {

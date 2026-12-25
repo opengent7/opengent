@@ -394,6 +394,24 @@ function safeField(details: unknown): string {
   return KNOWN_INDEXED_FIELD_PATTERNS.some((re) => re.test(field)) ? field : "";
 }
 
+const REASON_DETAIL_NAMESPACES: Readonly<Record<string, string>> = {
+  PROVIDER_PLUGIN_NOT_ALLOWED: "providerPlugin",
+  PERMISSION_DENIED: "permissionDenied",
+  CONFLICT: "conflict",
+  INVALID_ARGUMENT: "invalidArgument",
+  INVALID_STATE: "invalidState",
+  UNAVAILABLE: "unavailable",
+  IMAGE_APPROVAL_REQUIRED: "imageApprovalRequired",
+};
+
+function reasonDetailMessage(code: string, reason: string): string | undefined {
+  if (!reason) return undefined;
+  const ns = REASON_DETAIL_NAMESPACES[code];
+  if (!ns) return undefined;
+  const detailKey = `common:errors.details.${ns}.${reason}`;
+  return i18n.exists(detailKey) ? String(i18n.t(detailKey as never)) : undefined;
+}
+
 export function errorMessage(err: unknown): string {
   if (err instanceof OpenGentApiError) {
     const reason = detailString(err.details, "reason");
@@ -413,10 +431,6 @@ export function errorMessage(err: unknown): string {
       if (score !== undefined && count !== undefined) {
         return i18n.t("common:errors.details.mcpScanBlocked", { score, count });
       }
-    }
-    if (err.code === "PROVIDER_PLUGIN_NOT_ALLOWED" && reason) {
-      const detailKey = `common:errors.details.providerPlugin.${reason}`;
-      if (i18n.exists(detailKey)) return String(i18n.t(detailKey as never));
     }
     if (err.code === "RATE_LIMITED" && retryAfter !== undefined && retryAfter > 0) {
       return i18n.t("common:errors.details.rateLimitedRetryAfter", {
@@ -447,15 +461,16 @@ export function errorMessage(err: unknown): string {
         return i18n.t("common:errors.details.quotaExceededLimit", { limit });
       }
     }
-    if (err.code === "PERMISSION_DENIED" && reason) {
-      const detailKey = `common:errors.details.permissionDenied.${reason}`;
-      if (i18n.exists(detailKey)) return String(i18n.t(detailKey as never));
+    if (err.code === "INVALID_ARGUMENT" && reason === "metadata") {
+      return i18n.t("common:errors.codes.ADDRESS_NOT_ALLOWED");
     }
+    if (err.code === "INVALID_STATE" && reason === "plugin_in_use") {
+      const count = detailNumber(err.details, "providers") ?? 1;
+      return i18n.t("common:errors.details.pluginInUse", { count });
+    }
+    const reasonMsg = reasonDetailMessage(err.code, reason);
+    if (reasonMsg) return reasonMsg;
     if (err.code === "CONFLICT") {
-      if (reason) {
-        const detailKey = `common:errors.details.conflict.${reason}`;
-        if (i18n.exists(detailKey)) return String(i18n.t(detailKey as never));
-      }
       if (field === "config.headers" || field === "headers") {
         return i18n.t("common:errors.details.originChangeHeaders");
       }
@@ -467,13 +482,6 @@ export function errorMessage(err: unknown): string {
       }
     }
     if (err.code === "INVALID_ARGUMENT") {
-      if (reason === "metadata") {
-        return i18n.t("common:errors.codes.ADDRESS_NOT_ALLOWED");
-      }
-      if (reason) {
-        const detailKey = `common:errors.details.invalidArgument.${reason}`;
-        if (i18n.exists(detailKey)) return String(i18n.t(detailKey as never));
-      }
       const envName = detailString(err.details, "env_name");
       if (reason === "managed_model_env") {
         return KNOWN_MANAGED_MODEL_ENV_NAMES.has(envName)
@@ -488,22 +496,6 @@ export function errorMessage(err: unknown): string {
       if (field) {
         return i18n.t("common:errors.details.invalidArgumentField", { field });
       }
-    }
-    if (err.code === "INVALID_STATE" && reason) {
-      if (reason === "plugin_in_use") {
-        const count = detailNumber(err.details, "providers") ?? 1;
-        return i18n.t("common:errors.details.pluginInUse", { count });
-      }
-      const detailKey = `common:errors.details.invalidState.${reason}`;
-      if (i18n.exists(detailKey)) return String(i18n.t(detailKey as never));
-    }
-    if (err.code === "UNAVAILABLE" && reason) {
-      const detailKey = `common:errors.details.unavailable.${reason}`;
-      if (i18n.exists(detailKey)) return String(i18n.t(detailKey as never));
-    }
-    if (err.code === "IMAGE_APPROVAL_REQUIRED" && reason) {
-      const detailKey = `common:errors.details.imageApprovalRequired.${reason}`;
-      if (i18n.exists(detailKey)) return String(i18n.t(detailKey as never));
     }
 
     const key = `common:errors.codes.${err.code}`;

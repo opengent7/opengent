@@ -895,12 +895,6 @@ func TestMCPProxySSECompressionAndOpenCRHandshakeAndMalformedHeaderLogs(t *testi
 	t.Run("mixed CR and LF line endings preserve event-terminating blank line", func(t *testing.T) {
 		base, _ := url.Parse("https://mcp.example.com/v1/sse")
 		sign := func(_, _, _, _ string) string { return "SIG" }
-		for _, raw := range []string{
-			"event: endpoint\rdata: /messages?sid=mix1\n\n",
-			"data: /messages?sid=mix2\nevent: endpoint\r\n",
-		} {
-			_ = raw
-		}
 		for name, raw := range map[string]string{
 			"event_CR_data_LF_blank_LF": "event: endpoint\rdata: /messages?sid=mix1\n\n",
 			"data_LF_event_CR_blank_LF": "data: /messages?sid=mix2\nevent: endpoint\r\n\n",

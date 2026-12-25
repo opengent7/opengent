@@ -45,18 +45,18 @@ type ConnectionTestClient struct {
 const connectionTestClientTimeout = DefaultConnectionTestTimeout + 5*time.Second
 
 func NewConnectionTestClient(addr, serverName string, cert tls.Certificate, ca *pki.CA) *ConnectionTestClient {
-	return newConnectionTestClient(addr, serverName, ca, &tls.Config{
+	return newConnectionTestClient(addr, serverName, &tls.Config{
 		MinVersion: tls.VersionTLS13, Certificates: []tls.Certificate{cert}, RootCAs: ca.Pool(),
 	})
 }
 
 func NewDynamicConnectionTestClient(addr, serverName string, cert *pki.DynamicCertificate, ca *pki.CA) *ConnectionTestClient {
-	return newConnectionTestClient(addr, serverName, ca, &tls.Config{
+	return newConnectionTestClient(addr, serverName, &tls.Config{
 		MinVersion: tls.VersionTLS13, GetClientCertificate: cert.GetClientCertificate, RootCAs: ca.Pool(),
 	})
 }
 
-func newConnectionTestClient(addr, serverName string, _ *pki.CA, tlsCfg *tls.Config) *ConnectionTestClient {
+func newConnectionTestClient(addr, serverName string, tlsCfg *tls.Config) *ConnectionTestClient {
 	host, port, err := net.SplitHostPort(addr)
 	if err != nil {
 		host = addr
@@ -91,7 +91,7 @@ func newConnectionTestClient(addr, serverName string, _ *pki.CA, tlsCfg *tls.Con
 
 func (c *ConnectionTestClient) TestModelConnection(ctx context.Context, tenantID, providerID string) (ConnectionTestResult, error) {
 	var out ConnectionTestResult
-	if err := c.post(ctx, ConnectionTestPath, connReq(tenantID, providerID), 4<<10, connectionTestClientTimeout, &out); err != nil {
+	if err := c.postJSON(ctx, ConnectionTestPath, connReq(tenantID, providerID), 4<<10, connectionTestClientTimeout, &out); err != nil {
 		return ConnectionTestResult{}, err
 	}
 	return out, nil
@@ -99,7 +99,7 @@ func (c *ConnectionTestClient) TestModelConnection(ctx context.Context, tenantID
 
 func (c *ConnectionTestClient) ListUpstreamModels(ctx context.Context, tenantID, providerID string) (ModelDiscoveryResult, error) {
 	var out ModelDiscoveryResult
-	if err := c.post(ctx, ModelDiscoveryPath, connReq(tenantID, providerID), 1<<20, connectionTestClientTimeout, &out); err != nil {
+	if err := c.postJSON(ctx, ModelDiscoveryPath, connReq(tenantID, providerID), 1<<20, connectionTestClientTimeout, &out); err != nil {
 		return ModelDiscoveryResult{}, err
 	}
 	return out, nil
@@ -161,7 +161,7 @@ func (c *ConnectionTestClient) ManageModelConnection(ctx context.Context, req Ma
 	case domain.GatewayManageTokensRotate:
 		timeout = RotationTimeout + 15*time.Second
 	}
-	if err := c.post(ctx, ManagementPath, req, 4<<20, timeout, &out); err != nil {
+	if err := c.postJSON(ctx, ManagementPath, req, 4<<20, timeout, &out); err != nil {
 		return ManagementResult{}, err
 	}
 	return out, nil
@@ -169,7 +169,7 @@ func (c *ConnectionTestClient) ManageModelConnection(ctx context.Context, req Ma
 
 func (c *ConnectionTestClient) TestModelProvider(ctx context.Context, tenantID, providerID string) (ConnectionTestResult, error) {
 	var out ConnectionTestResult
-	err := c.post(ctx, ModelProviderTestPath, connReq(tenantID, providerID), 4<<10, connectionTestClientTimeout, &out)
+	err := c.postJSON(ctx, ModelProviderTestPath, connReq(tenantID, providerID), 4<<10, connectionTestClientTimeout, &out)
 	if errors.Is(err, ErrModelConnectionNotFound) {
 		return ConnectionTestResult{}, ErrModelProviderNotFound
 	}
@@ -207,22 +207,26 @@ func (c *ConnectionTestClient) InspectProviderPlugin(ctx context.Context, req Pr
 	return out, nil
 }
 
-func (c *ConnectionTestClient) EvictProviderPlugin(ctx context.Context, req ProviderPluginEvictRequest) error {
+func (c *ConnectionTestClient) fanoutPeers(ctx context.Context, path string, req any) error {
 	ctx, cancel := context.WithTimeout(ctx, 10*time.Second)
 	defer cancel()
 	peers := c.resolvePeerAddrs(ctx)
 	if len(peers) == 0 {
 		var out map[string]any
-		return c.postJSON(ctx, ProviderPluginEvictPath, req, 16<<10, 10*time.Second, &out)
+		return c.postJSON(ctx, path, req, 16<<10, 10*time.Second, &out)
 	}
 	var lastErr error
 	for _, peerAddr := range peers {
 		var out map[string]any
-		if _, err := c.postJSONTarget(ctx, c.http, "https://"+peerAddr, c.addr, ProviderPluginEvictPath, req, 16<<10, &out); err != nil {
+		if _, err := c.postJSONTarget(ctx, c.http, "https://"+peerAddr, c.addr, path, req, 16<<10, &out); err != nil {
 			lastErr = err
 		}
 	}
 	return lastErr
+}
+
+func (c *ConnectionTestClient) EvictProviderPlugin(ctx context.Context, req ProviderPluginEvictRequest) error {
+	return c.fanoutPeers(ctx, ProviderPluginEvictPath, req)
 }
 
 func (c *ConnectionTestClient) StartSubscriptionDevice(ctx context.Context, req SubscriptionStartDeviceRequest) (SubscriptionStartDeviceResponse, error) {
@@ -274,21 +278,7 @@ func (c *ConnectionTestClient) RevokeSubscriptionToken(ctx context.Context, req 
 }
 
 func (c *ConnectionTestClient) EvictSubscriptionSession(ctx context.Context, req SubscriptionEvictSessionRequest) error {
-	ctx, cancel := context.WithTimeout(ctx, 10*time.Second)
-	defer cancel()
-	peers := c.resolvePeerAddrs(ctx)
-	if len(peers) == 0 {
-		var out map[string]any
-		return c.postJSON(ctx, SubscriptionEvictSessionPath, req, 16<<10, 10*time.Second, &out)
-	}
-	var lastErr error
-	for _, peerAddr := range peers {
-		var out map[string]any
-		if _, err := c.postJSONTarget(ctx, c.http, "https://"+peerAddr, c.addr, SubscriptionEvictSessionPath, req, 16<<10, &out); err != nil {
-			lastErr = err
-		}
-	}
-	return lastErr
+	return c.fanoutPeers(ctx, SubscriptionEvictSessionPath, req)
 }
 
 func (c *ConnectionTestClient) StartProviderPluginOAuth(ctx context.Context, req ProviderPluginOAuthStartRequest) (magpieplugin.OAuthStartResult, error) {
@@ -436,10 +426,6 @@ func (c *ConnectionTestClient) ProviderPluginAPIKey(ctx context.Context, req Pro
 
 func connReq(tenantID, providerID string) ManagementRequest {
 	return ManagementRequest{ConnectionTestRequest: ConnectionTestRequest{TenantID: tenantID, ProviderID: providerID}}
-}
-
-func (c *ConnectionTestClient) post(ctx context.Context, path string, in ManagementRequest, limit int64, timeout time.Duration, out any) error {
-	return c.postJSON(ctx, path, in, limit, timeout, out)
 }
 
 func (c *ConnectionTestClient) postJSON(ctx context.Context, path string, in any, limit int64, timeout time.Duration, out any) error {

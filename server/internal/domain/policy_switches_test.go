@@ -11,7 +11,7 @@ func TestRuntimeSwitchesDefaultsAndLenientRead(t *testing.T) {
 	if err != nil || p.RuntimeSwitches != DefaultRuntimeSwitches() {
 		t.Fatalf("defaults: %+v %v", p.RuntimeSwitches, err)
 	}
-	if !p.IDEDefaults() || !p.SnapshotFallbackAllowed(false) || p.AllModelEnvManaged() {
+	if p.IDETerminalEnv != IDETerminalProxyOnly || p.IDEExtensionMarketplace != IDEMarketplaceDefault || !p.SnapshotFallbackAllowed(false) || p.AllModelEnvManaged() {
 		t.Fatalf("default behaviour changed: %+v", p.RuntimeSwitches)
 	}
 	if got := DefaultSecurityPolicy().RuntimeSwitches; got != DefaultRuntimeSwitches() {
@@ -87,21 +87,21 @@ func TestRuntimeSwitchesValidate(t *testing.T) {
 
 func TestRuntimeSwitchesDecisions(t *testing.T) {
 	for _, tc := range []struct {
-		r                    RuntimeSwitches
-		confirmed, allowed   bool
-		ideDefaults, blocked bool
-		gateway              bool
+		r                  RuntimeSwitches
+		confirmed, allowed bool
+		blocked            bool
+		gateway            bool
 	}{
-		{DefaultRuntimeSwitches(), false, true, true, false, true},
-		{RuntimeSwitches{RebuildSnapshotFallback: RebuildFallbackConfirm}, false, false, true, false, true},
-		{RuntimeSwitches{RebuildSnapshotFallback: RebuildFallbackConfirm}, true, true, true, false, true},
-		{RuntimeSwitches{IDETerminalEnv: IDETerminalInheritT3}, false, true, false, false, true},
-		{RuntimeSwitches{IDEExtensionMarketplace: IDEMarketplaceDisabled}, false, true, false, false, true},
-		{RuntimeSwitches{ModelGatewayUnroutedKeys: UnroutedBlockAll}, false, true, true, true, true},
-		{RuntimeSwitches{ModelGatewayUnroutedKeys: UnroutedBlockAll}, false, true, true, false, false},
+		{DefaultRuntimeSwitches(), false, true, false, true},
+		{RuntimeSwitches{RebuildSnapshotFallback: RebuildFallbackConfirm}, false, false, false, true},
+		{RuntimeSwitches{RebuildSnapshotFallback: RebuildFallbackConfirm}, true, true, false, true},
+		{RuntimeSwitches{IDETerminalEnv: IDETerminalInheritT3}, false, true, false, true},
+		{RuntimeSwitches{IDEExtensionMarketplace: IDEMarketplaceDisabled}, false, true, false, true},
+		{RuntimeSwitches{ModelGatewayUnroutedKeys: UnroutedBlockAll}, false, true, true, true},
+		{RuntimeSwitches{ModelGatewayUnroutedKeys: UnroutedBlockAll}, false, true, false, false},
 	} {
 		p := SecurityPolicy{InstanceModelGateway: tc.gateway, RuntimeSwitches: tc.r}
-		if p.SnapshotFallbackAllowed(tc.confirmed) != tc.allowed || p.IDEDefaults() != tc.ideDefaults || p.AllModelEnvManaged() != tc.blocked {
+		if p.SnapshotFallbackAllowed(tc.confirmed) != tc.allowed || p.AllModelEnvManaged() != tc.blocked {
 			t.Errorf("%+v confirmed=%v gateway=%v", tc.r, tc.confirmed, tc.gateway)
 		}
 	}

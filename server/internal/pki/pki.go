@@ -138,10 +138,7 @@ func (ca *CA) Pool() *x509.CertPool {
 	return p
 }
 
-func (ca *CA) SignNode(csrDER []byte, nodeID string, ttl time.Duration) (*x509.Certificate, error) {
-	if !ids.Valid(ids.Node, nodeID) {
-		return nil, fmt.Errorf("invalid node id %q", nodeID)
-	}
+func (ca *CA) signCSR(csrDER []byte, subject pkix.Name, uri *url.URL, ttl time.Duration, extKeyUsage x509.ExtKeyUsage) (*x509.Certificate, error) {
 	csr, err := x509.ParseCertificateRequest(csrDER)
 	if err != nil {
 		return nil, fmt.Errorf("parse CSR: %w", err)
@@ -152,14 +149,21 @@ func (ca *CA) SignNode(csrDER []byte, nodeID string, ttl time.Duration) (*x509.C
 	now := ca.clock.Now()
 	tmpl := &x509.Certificate{
 		SerialNumber: randomSerial(),
-		Subject:      pkix.Name{CommonName: nodeID, Organization: []string{"OpenGent Node"}},
-		URIs:         []*url.URL{NodeURI(nodeID)},
+		Subject:      subject,
+		URIs:         []*url.URL{uri},
 		NotBefore:    now.Add(-clockSkew),
 		NotAfter:     now.Add(ttl),
 		KeyUsage:     x509.KeyUsageDigitalSignature,
-		ExtKeyUsage:  []x509.ExtKeyUsage{x509.ExtKeyUsageClientAuth},
+		ExtKeyUsage:  []x509.ExtKeyUsage{extKeyUsage},
 	}
 	return ca.sign(tmpl, csr.PublicKey)
+}
+
+func (ca *CA) SignNode(csrDER []byte, nodeID string, ttl time.Duration) (*x509.Certificate, error) {
+	if !ids.Valid(ids.Node, nodeID) {
+		return nil, fmt.Errorf("invalid node id %q", nodeID)
+	}
+	return ca.signCSR(csrDER, pkix.Name{CommonName: nodeID, Organization: []string{"OpenGent Node"}}, NodeURI(nodeID), ttl, x509.ExtKeyUsageClientAuth)
 }
 
 func (ca *CA) IssueServer(dnsNames []string, ttl time.Duration) (tls.Certificate, error) {
@@ -254,24 +258,7 @@ func (ca *CA) SignInstance(csrDER []byte, instanceID string, ttl time.Duration) 
 	if !ids.Valid(ids.Instance, instanceID) {
 		return nil, fmt.Errorf("invalid instance id %q", instanceID)
 	}
-	csr, err := x509.ParseCertificateRequest(csrDER)
-	if err != nil {
-		return nil, fmt.Errorf("parse CSR: %w", err)
-	}
-	if err := csr.CheckSignature(); err != nil {
-		return nil, fmt.Errorf("CSR signature: %w", err)
-	}
-	now := ca.clock.Now()
-	tmpl := &x509.Certificate{
-		SerialNumber: randomSerial(),
-		Subject:      pkix.Name{CommonName: instanceID, Organization: []string{"OpenGent Instance"}},
-		URIs:         []*url.URL{InstanceURI(instanceID)},
-		NotBefore:    now.Add(-clockSkew),
-		NotAfter:     now.Add(ttl),
-		KeyUsage:     x509.KeyUsageDigitalSignature,
-		ExtKeyUsage:  []x509.ExtKeyUsage{x509.ExtKeyUsageClientAuth},
-	}
-	return ca.sign(tmpl, csr.PublicKey)
+	return ca.signCSR(csrDER, pkix.Name{CommonName: instanceID, Organization: []string{"OpenGent Instance"}}, InstanceURI(instanceID), ttl, x509.ExtKeyUsageClientAuth)
 }
 
 func InstanceURI(instanceID string) *url.URL {
@@ -348,24 +335,7 @@ func (ca *CA) SignRelay(csrDER []byte, name string, ttl time.Duration) (*x509.Ce
 	if !ValidRelayName(name) {
 		return nil, fmt.Errorf("invalid relay name %q", name)
 	}
-	csr, err := x509.ParseCertificateRequest(csrDER)
-	if err != nil {
-		return nil, fmt.Errorf("parse CSR: %w", err)
-	}
-	if err := csr.CheckSignature(); err != nil {
-		return nil, fmt.Errorf("CSR signature: %w", err)
-	}
-	now := ca.clock.Now()
-	tmpl := &x509.Certificate{
-		SerialNumber: randomSerial(),
-		Subject:      pkix.Name{CommonName: "opengent relay " + name, Organization: []string{"OpenGent Relay"}},
-		URIs:         []*url.URL{RelayURI(name)},
-		NotBefore:    now.Add(-clockSkew),
-		NotAfter:     now.Add(ttl),
-		KeyUsage:     x509.KeyUsageDigitalSignature,
-		ExtKeyUsage:  []x509.ExtKeyUsage{x509.ExtKeyUsageServerAuth},
-	}
-	return ca.sign(tmpl, csr.PublicKey)
+	return ca.signCSR(csrDER, pkix.Name{CommonName: "opengent relay " + name, Organization: []string{"OpenGent Relay"}}, RelayURI(name), ttl, x509.ExtKeyUsageServerAuth)
 }
 
 func RelayNameFromCertificate(cert *x509.Certificate) (string, error) {

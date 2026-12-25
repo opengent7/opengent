@@ -1,12 +1,10 @@
-import AxeBuilder from "@axe-core/playwright";
 import { expect, test } from "@playwright/test";
 
+import { wcagViolations } from "./axe";
 import { mockApi } from "./mockApi";
 
-const WCAG_AA = ["wcag2a", "wcag2aa", "wcag21a", "wcag21aa"];
 const COLOR_THEMES = ["zinc", "slate", "blue", "violet", "green", "orange"] as const;
 const ALLOWED_FONT_SIZES = new Set(["13px", "14px", "20px"]);
-const INITIALS_AVATAR = "[data-slot=avatar-fallback]";
 
 test.describe("design system invariants", () => {
   test("enforces single sans font, three font sizes, no bold, and no dots/arrows in rendered DOM", async ({
@@ -190,21 +188,7 @@ test.describe("design system invariants", () => {
         await expect(page.getByRole("heading", { level: 1 })).toBeVisible();
         await expect(page.locator("[data-slot=skeleton]")).toHaveCount(0);
 
-        const result = await new AxeBuilder({ page }).withTags(WCAG_AA).analyze();
-        const violations: string[] = [];
-        for (const v of result.violations) {
-          for (const n of v.nodes) {
-            const target = n.target.join(" ");
-            if (
-              v.id === "label-content-name-mismatch" &&
-              (await page.locator(target).locator(INITIALS_AVATAR).count()) > 0
-            ) {
-              continue;
-            }
-            violations.push(`${v.id}: ${target}`);
-          }
-        }
-        expect(violations).toEqual([]);
+        expect(await wcagViolations(page)).toEqual([]);
       });
     }
   }

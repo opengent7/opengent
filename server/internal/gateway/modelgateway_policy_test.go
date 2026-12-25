@@ -14,7 +14,6 @@ import (
 	"time"
 
 	"github.com/prometheus/client_golang/prometheus"
-	dto "github.com/prometheus/client_model/go"
 
 	"github.com/opengent7/opengent/server/internal/domain"
 	"github.com/opengent7/opengent/server/internal/modelgateway"
@@ -52,8 +51,6 @@ func metricCounterVal(t *testing.T, reg *prometheus.Registry, name, mode, action
 	}
 	return 0
 }
-
-var _ = (*dto.Metric)(nil)
 
 func TestModelGatewayPolicyEnforceDenyAndAuditOnly(t *testing.T) {
 	var upstreamCalls atomic.Int32

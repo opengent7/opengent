@@ -528,49 +528,6 @@ func (q *Queries) EnsureModelGatewayProbeBucket(ctx context.Context, arg EnsureM
 	return err
 }
 
-const findModelCatalogEntry = `-- name: FindModelCatalogEntry :one
-SELECT id, tenant_id, provider_id, backend_model, backend_route_ref, model_slug, display_name, protocols, context_tokens, price_snapshot, source, enabled, created_by, created_at, updated_at, disabled_reason, disabled_at, price_source FROM model_catalog_entries
-WHERE tenant_id = $1 AND provider_id = $2 AND backend_model = $3 AND backend_route_ref = $4
-`
-
-type FindModelCatalogEntryParams struct {
-	TenantID        string
-	ProviderID      string
-	BackendModel    string
-	BackendRouteRef string
-}
-
-func (q *Queries) FindModelCatalogEntry(ctx context.Context, arg FindModelCatalogEntryParams) (ModelCatalogEntry, error) {
-	row := q.db.QueryRow(ctx, findModelCatalogEntry,
-		arg.TenantID,
-		arg.ProviderID,
-		arg.BackendModel,
-		arg.BackendRouteRef,
-	)
-	var i ModelCatalogEntry
-	err := row.Scan(
-		&i.ID,
-		&i.TenantID,
-		&i.ProviderID,
-		&i.BackendModel,
-		&i.BackendRouteRef,
-		&i.ModelSlug,
-		&i.DisplayName,
-		&i.Protocols,
-		&i.ContextTokens,
-		&i.PriceSnapshot,
-		&i.Source,
-		&i.Enabled,
-		&i.CreatedBy,
-		&i.CreatedAt,
-		&i.UpdatedAt,
-		&i.DisabledReason,
-		&i.DisabledAt,
-		&i.PriceSource,
-	)
-	return i, err
-}
-
 const findModelCatalogEntryForShare = `-- name: FindModelCatalogEntryForShare :one
 SELECT id, tenant_id, provider_id, backend_model, backend_route_ref, model_slug, display_name, protocols, context_tokens, price_snapshot, source, enabled, created_by, created_at, updated_at, disabled_reason, disabled_at, price_source FROM model_catalog_entries
 WHERE tenant_id = $1 AND provider_id = $2 AND backend_model = $3 AND backend_route_ref = $4
@@ -1047,35 +1004,6 @@ func (q *Queries) ListDueModelSyncProviders(ctx context.Context, arg ListDueMode
 	return items, nil
 }
 
-const listModelCatalogBackendModels = `-- name: ListModelCatalogBackendModels :many
-SELECT DISTINCT backend_model FROM model_catalog_entries WHERE tenant_id = $1 AND provider_id = $2
-`
-
-type ListModelCatalogBackendModelsParams struct {
-	TenantID   string
-	ProviderID string
-}
-
-func (q *Queries) ListModelCatalogBackendModels(ctx context.Context, arg ListModelCatalogBackendModelsParams) ([]string, error) {
-	rows, err := q.db.Query(ctx, listModelCatalogBackendModels, arg.TenantID, arg.ProviderID)
-	if err != nil {
-		return nil, err
-	}
-	defer rows.Close()
-	items := []string{}
-	for rows.Next() {
-		var backend_model string
-		if err := rows.Scan(&backend_model); err != nil {
-			return nil, err
-		}
-		items = append(items, backend_model)
-	}
-	if err := rows.Err(); err != nil {
-		return nil, err
-	}
-	return items, nil
-}
-
 const listModelCatalogEntries = `-- name: ListModelCatalogEntries :many
 SELECT id, tenant_id, provider_id, backend_model, backend_route_ref, model_slug, display_name, protocols, context_tokens, price_snapshot, source, enabled, created_by, created_at, updated_at, disabled_reason, disabled_at, price_source FROM model_catalog_entries
 WHERE tenant_id = $1 AND provider_id = $2
@@ -1478,41 +1406,6 @@ func (q *Queries) ListModelGatewayProviders(ctx context.Context, arg ListModelGa
 		return nil, err
 	}
 	return items, nil
-}
-
-const modelCatalogEntryInUse = `-- name: ModelCatalogEntryInUse :one
-SELECT EXISTS (
-    SELECT 1 FROM model_route_members m
-    WHERE m.tenant_id = $1 AND m.provider_id = $2
-      AND m.backend_model = $3 AND m.backend_route_ref = $4
-    UNION ALL
-    SELECT 1 FROM model_route_groups g
-    JOIN model_route_revisions r ON r.tenant_id = g.tenant_id AND r.id = g.published_revision_id
-    WHERE g.tenant_id = $1
-      AND g.status = 'published'
-      AND r.members_snapshot @> jsonb_build_array(jsonb_build_object(
-          'provider_id', $2::text, 'backend_model', $3::text,
-          'backend_route_ref', $4::text))
-)
-`
-
-type ModelCatalogEntryInUseParams struct {
-	TenantID        string
-	ProviderID      string
-	BackendModel    string
-	BackendRouteRef string
-}
-
-func (q *Queries) ModelCatalogEntryInUse(ctx context.Context, arg ModelCatalogEntryInUseParams) (bool, error) {
-	row := q.db.QueryRow(ctx, modelCatalogEntryInUse,
-		arg.TenantID,
-		arg.ProviderID,
-		arg.BackendModel,
-		arg.BackendRouteRef,
-	)
-	var exists bool
-	err := row.Scan(&exists)
-	return exists, err
 }
 
 const modelGatewayBackendSharedAcrossTenants = `-- name: ModelGatewayBackendSharedAcrossTenants :one

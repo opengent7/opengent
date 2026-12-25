@@ -217,10 +217,6 @@ func WriteSecretsFromStdin(dir string) error {
 	})
 }
 
-func writeSecrets(r io.Reader, dir string) error {
-	return writeSecretsVerified(r, dir, nil)
-}
-
 func writeSecretsVerified(r io.Reader, dir string, verifyMount func(string) error) error {
 	var files []SecretFile
 	if err := json.NewDecoder(r).Decode(&files); err != nil {
@@ -619,10 +615,49 @@ func (a *AgentExec) AbortPairing(ctx context.Context, pairingID string) error {
 }
 
 func lastJSON(out []byte) []byte {
-	if i := bytes.IndexAny(out, "{["); i >= 0 {
-		return out[i:]
+	trimmed := bytes.TrimSpace(out)
+	if len(trimmed) == 0 {
+		return out
 	}
-	return out
+	if last := trimmed[len(trimmed)-1]; last == '}' || last == ']' {
+		var stack []byte
+		inString := false
+		for i := len(trimmed) - 1; i >= 0; i-- {
+			b := trimmed[i]
+			if inString {
+				if b == '"' {
+					backslashes := 0
+					for j := i - 1; j >= 0 && trimmed[j] == '\\'; j-- {
+						backslashes++
+					}
+					if backslashes%2 == 0 {
+						inString = false
+					}
+				}
+				continue
+			}
+			switch b {
+			case '"':
+				inString = true
+			case '}':
+				stack = append(stack, '{')
+			case ']':
+				stack = append(stack, '[')
+			case '{', '[':
+				if len(stack) == 0 || stack[len(stack)-1] != b {
+					return trimmed
+				}
+				stack = stack[:len(stack)-1]
+				if len(stack) == 0 {
+					if json.Valid(trimmed[i:]) {
+						return trimmed[i:]
+					}
+					return trimmed
+				}
+			}
+		}
+	}
+	return trimmed
 }
 
 func WriteFilesFromStdin(home, t3Home string) error {
@@ -842,10 +877,9 @@ func commandError(path string, args []string, err error) error {
 }
 
 const (
-	settingsFileLockSuffix   = ".lock"
-	settingsFileLockWait     = 5 * time.Second
-	settingsFileLockRetry    = 15 * time.Millisecond
-	settingsFileLockStaleAge = 30 * time.Second
+	settingsFileLockSuffix = ".lock"
+	settingsFileLockWait   = 5 * time.Second
+	settingsFileLockRetry  = 15 * time.Millisecond
 )
 
 func readOptionalFile(path string) ([]byte, bool, error) {
@@ -861,31 +895,36 @@ func readOptionalFile(path string) ([]byte, bool, error) {
 
 func acquireSettingsFileLock(dst string, timeout time.Duration) (func(), error) {
 	lockPath := dst + settingsFileLockSuffix
-	ownerToken := fmt.Sprintf("%d-%d\n", os.Getpid(), time.Now().UnixNano())
+	f, err := os.OpenFile(lockPath, os.O_CREATE|os.O_RDWR, 0o600) //nolint:gosec // 固定锁文件路径位于已校验的 agent 家目录内
+	if err != nil {
+		return nil, fmt.Errorf("acquire lock %q: %w", lockPath, err)
+	}
 	deadline := time.Now().Add(timeout)
 	for {
-		f, err := os.OpenFile(lockPath, os.O_CREATE|os.O_EXCL|os.O_WRONLY, 0o600) //nolint:gosec // 固定锁文件路径位于已校验的 agent 家目录内
-		if err == nil {
-			_, _ = f.WriteString(ownerToken)
-			_ = f.Close()
+		flockErr := syscall.Flock(int(f.Fd()), syscall.LOCK_EX|syscall.LOCK_NB)
+		if flockErr == nil {
+			var once sync.Once
 			return func() {
-				if raw, readErr := os.ReadFile(lockPath); readErr == nil && string(raw) == ownerToken { //nolint:gosec // 仅在锁内容仍属于当前持有者时释放
-					_ = os.Remove(lockPath)
-				}
+				once.Do(func() {
+					_ = syscall.Flock(int(f.Fd()), syscall.LOCK_UN)
+					_ = f.Close()
+				})
 			}, nil
 		}
-		if !errors.Is(err, os.ErrExist) {
-			return nil, fmt.Errorf("acquire lock %q: %w", lockPath, err)
-		}
-		if time.Now().After(deadline) {
-			return nil, fmt.Errorf("timed out waiting for lock %q", lockPath)
-		}
-		if info, statErr := os.Stat(lockPath); statErr == nil && time.Since(info.ModTime()) > settingsFileLockStaleAge {
-			if rmErr := os.Remove(lockPath); rmErr != nil && !errors.Is(rmErr, os.ErrNotExist) {
-				time.Sleep(settingsFileLockRetry)
-				continue
+		if errors.Is(flockErr, syscall.EINTR) {
+			if !time.Now().Before(deadline) {
+				_ = f.Close()
+				return nil, fmt.Errorf("timed out waiting for lock %q", lockPath)
 			}
 			continue
+		}
+		if !errors.Is(flockErr, syscall.EWOULDBLOCK) && !errors.Is(flockErr, syscall.EAGAIN) {
+			_ = f.Close()
+			return nil, fmt.Errorf("acquire lock %q: %w", lockPath, flockErr)
+		}
+		if !time.Now().Before(deadline) {
+			_ = f.Close()
+			return nil, fmt.Errorf("timed out waiting for lock %q", lockPath)
 		}
 		time.Sleep(settingsFileLockRetry)
 	}
@@ -909,7 +948,7 @@ func mergeAndWriteJSONFile(dst, cleanPath string, f File, mode os.FileMode) erro
 		return fmt.Errorf("merge %q: %w", f.Path, err)
 	}
 	if cleanPath == T3SettingsFile {
-		content, err = preserveProviderUsageAccess(existing, content)
+		content, err = preserveProviderUserSettings(existing, content)
 		if err != nil {
 			return fmt.Errorf("preserve provider usage access in %q: %w", f.Path, err)
 		}

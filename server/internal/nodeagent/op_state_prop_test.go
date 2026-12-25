@@ -140,8 +140,8 @@ func (m *opPropMachine) Step(g *proptest.Gen) proptest.Action {
 				if stale {
 					return
 				}
-				if err := m.tracker.beginForExecution(inst, "ensure", opID, "", fence, ""); err != nil {
-					t.Fatalf("beginForExecution(ensure) failed: %v", err)
+				if err := m.tracker.beginInternal(inst, "ensure", opID, "", fence, "", false, nil, nil); err != nil {
+					t.Fatalf("beginInternal(ensure) failed: %v", err)
 				}
 				m.observeMaxFence(inst, fence)
 				m.recordKnownAttempt(inst, opBase, attempt)
@@ -288,8 +288,8 @@ func (m *opPropMachine) Step(g *proptest.Gen) proptest.Action {
 				}
 
 				targetTok := m.tracker.runtimeTokenFor(inst, expectedRun)
-				if err := m.tracker.beginForExecution(inst, "stop", opID, expectedRun, fence, targetTok); err != nil {
-					t.Fatalf("beginForExecution(stop) failed: %v", err)
+				if err := m.tracker.beginInternal(inst, "stop", opID, expectedRun, fence, targetTok, opID != "", nil, nil); err != nil {
+					t.Fatalf("beginInternal(stop) failed: %v", err)
 				}
 				m.observeMaxFence(inst, fence)
 				m.recordKnownAttempt(inst, opBase, attempt)
@@ -430,8 +430,8 @@ func (m *opPropMachine) Step(g *proptest.Gen) proptest.Action {
 				if stale, _ := m.tracker.checkDelete(inst, opID, fence); stale {
 					return
 				}
-				if err := m.tracker.beginForExecution(inst, "delete", opID, "", fence, ""); err != nil {
-					t.Fatalf("beginForExecution(delete) failed: %v", err)
+				if err := m.tracker.beginInternal(inst, "delete", opID, "", fence, "", false, nil, nil); err != nil {
+					t.Fatalf("beginInternal(delete) failed: %v", err)
 				}
 				m.observeMaxFence(inst, fence)
 				m.recordKnownAttempt(inst, opBase, 1)
@@ -493,7 +493,7 @@ func (m *opPropMachine) Step(g *proptest.Gen) proptest.Action {
 					t.Fatal(err)
 				}
 				probeFence := m.nextFence + 1
-				if err := shadowTr.beginForExecution(inst, "ensure", opID, "", probeFence, ""); err != nil {
+				if err := shadowTr.beginInternal(inst, "ensure", opID, "", probeFence, "", false, nil, nil); err != nil {
 					t.Fatalf("shadow begin failed: %v", err)
 				}
 				sAfter := clonePersistedState(trackerSnapshot(shadowTr))
@@ -510,7 +510,7 @@ func (m *opPropMachine) Step(g *proptest.Gen) proptest.Action {
 					}
 					return nil
 				}
-				_ = simTr.beginForExecution(inst, "ensure", opID, "", probeFence, "")
+				_ = simTr.beginInternal(inst, "ensure", opID, "", probeFence, "", false, nil, nil)
 				if captured == nil {
 					captured = simFS.clone()
 				}
@@ -668,7 +668,7 @@ func TestOpTrackerStopOrderAndAttemptCapsProp(t *testing.T) {
 		for i := range totalStops {
 			fence++
 			ensureOp := makeOp(i*2) + ".1"
-			if err := tr.beginForExecution("ins_cap", "ensure", ensureOp, "", fence, ""); err != nil {
+			if err := tr.beginInternal("ins_cap", "ensure", ensureOp, "", fence, "", false, nil, nil); err != nil {
 				t.Fatal(err)
 			}
 			if err := tr.record("ins_cap", "ensure", ensureOp, fence, &tunnelv1.OperationResult{OperationId: ensureOp, Ok: true}); err != nil {
@@ -684,7 +684,7 @@ func TestOpTrackerStopOrderAndAttemptCapsProp(t *testing.T) {
 					t.Fatal(err)
 				}
 			} else {
-				if err := tr.beginForExecution("ins_cap", "stop", stopOp, opBaseOf(ensureOp), fence, ""); err != nil {
+				if err := tr.beginInternal("ins_cap", "stop", stopOp, opBaseOf(ensureOp), fence, "", stopOp != "", nil, nil); err != nil {
 					t.Fatal(err)
 				}
 				if err := tr.record("ins_cap", "stop", stopOp, fence, &tunnelv1.OperationResult{OperationId: stopOp, Ok: true}); err != nil {
@@ -832,7 +832,7 @@ func TestOpTrackerCapacityEvictionAndNonWedgingProp(t *testing.T) {
 				newID := fmt.Sprintf("ins_new_live_%d", seq)
 				opID := makeOp(seq) + ".1"
 				f := uint64(1000 + seq) //nolint:gosec // positive
-				if err := tr.beginForExecution(newID, "ensure", opID, "", f, ""); err != nil {
+				if err := tr.beginInternal(newID, "ensure", opID, "", f, "", false, nil, nil); err != nil {
 					t.Fatalf("step %d: admitting live instance %s wedged at cap: %v", step, newID, err)
 				}
 				admittedLive[newID] = f
@@ -844,7 +844,7 @@ func TestOpTrackerCapacityEvictionAndNonWedgingProp(t *testing.T) {
 						t.Fatalf("step %d: tombstoned %s accepted stale ensure fence=%d <= %d", step, delID, wantMin, wantMin)
 					}
 					newFence := wantMin + 500 + uint64(seq) //nolint:gosec // positive
-					if err := tr.beginForExecution(delID, "ensure", makeOp(seq)+".1", "", newFence, ""); err != nil {
+					if err := tr.beginInternal(delID, "ensure", makeOp(seq)+".1", "", newFence, "", false, nil, nil); err != nil {
 						t.Fatalf("step %d: re-admitting tombstoned %s failed: %v", step, delID, err)
 					}
 					deletedFences[delID] = newFence

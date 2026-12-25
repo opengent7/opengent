@@ -126,40 +126,6 @@ func TestMemberAgentVersions(t *testing.T) {
 	if m := ParseMemberAgentVersions([]byte(`not json`)); len(m) != 0 {
 		t.Fatalf("parse invalid: %v", m)
 	}
-
-	versions := []AgentVersionRef{
-		{ID: "v4", Version: "4.0.0", Status: AgentVersionBlocked, Channel: "stable"},
-		{ID: "v3", Version: "3.0.0", Status: AgentVersionPublished, Channel: "beta"},
-		{ID: "v2", Version: "2.0.0", Status: AgentVersionPublished, Channel: "stable"},
-		{ID: "v1", Version: "1.0.0", Status: AgentVersionDeprecated, Channel: "stable"},
-		{ID: "v0", Version: "0.9.0", Status: AgentVersionPublished, Channel: "stable"},
-	}
-	for _, tc := range []struct {
-		name, member, pinned, channel, want string
-	}{
-		{"no choice follows channel", "", "", "stable", "v2"},
-		{"member choice wins over pin", "0.9.0", "v2", "stable", "v0"},
-		{"deprecated choice falls back to channel", "1.0.0", "", "stable", "v2"},
-		{"blocked choice falls back to pin", "4.0.0", "v0", "stable", "v0"},
-		{"unknown choice falls back to channel", "9.9.9", "", "beta", "v3"},
-	} {
-		if got := ResolveBuiltinAgentVersion(versions, tc.member, tc.pinned, tc.channel); got.ID != tc.want {
-			t.Errorf("%s: %s, want %s", tc.name, got.ID, tc.want)
-		}
-	}
-
-	below := func(limit string) func(AgentVersionRef) bool {
-		return func(v AgentVersionRef) bool { return v.Version < limit }
-	}
-	if got := CompatibleChannelVersion(versions, "stable", below("2.0.0")); got.ID != "v0" {
-		t.Fatalf("stable fallback: %+v", got)
-	}
-	if got := CompatibleChannelVersion(versions, "beta", below("3.0.0")); got.ID != "v2" {
-		t.Fatalf("beta fallback to stable: %+v", got)
-	}
-	if got := CompatibleChannelVersion(versions, "stable", below("0.0.1")); got.ID != "" {
-		t.Fatalf("none compatible: %+v", got)
-	}
 }
 
 func TestCheckArtifactVerified(t *testing.T) {
@@ -198,27 +164,5 @@ func TestMemberVersionNotApplied(t *testing.T) {
 		if got := MemberVersionNotApplied(tc.source, tc.objects, tc.features, tc.target); got != tc.want {
 			t.Errorf("%s: got %q, want %q", tc.name, got, tc.want)
 		}
-	}
-}
-
-func TestMemberAgentVersionOptions(t *testing.T) {
-	versions := []AgentVersionRef{
-		{ID: "a", Version: "2.1.300", Status: AgentVersionPublished, Channel: "beta"},
-		{ID: "b", Version: "2.1.290", Status: AgentVersionDeprecated, Channel: "stable"},
-		{ID: "c", Version: "2.1.288", Status: AgentVersionPublished, Channel: "stable"},
-		{ID: "d", Version: "2.1.287", Status: AgentVersionBlocked, Channel: "stable"},
-		{ID: "e", Version: "2.1.286", Status: AgentVersionPublished, Channel: "stable"},
-		{ID: "f", Version: "2.1.285", Status: AgentVersionVerified, Channel: "stable"},
-	}
-	got := MemberAgentVersionOptions(versions, func(v AgentVersionRef) bool { return v.ID != "c" })
-	ids := ""
-	for _, v := range got {
-		ids += v.ID
-	}
-	if ids != "ae" {
-		t.Fatalf("options: got %q, want published and compatible in order (ae)", ids)
-	}
-	if got := MemberAgentVersionOptions(nil, func(AgentVersionRef) bool { return true }); got == nil || len(got) != 0 {
-		t.Fatalf("empty: %#v", got)
 	}
 }

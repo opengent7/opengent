@@ -171,7 +171,7 @@ export function InstanceT3SyncCard({ instance }: InstanceT3SyncCardProps) {
           </dd>
           {(instance.mcp_gateway_unsupported_servers?.length ?? 0) > 0 ? (
             <>
-              <dt className="text-muted-foreground">{t("fields.capabilitySyncRevision")}</dt>
+              <dt className="text-muted-foreground">{t("t3.mcpUnsupported")}</dt>
               <dd className="text-muted-foreground">
                 {t("t3.mcpUnsupportedCount", {
                   count: instance.mcp_gateway_unsupported_servers!.length,

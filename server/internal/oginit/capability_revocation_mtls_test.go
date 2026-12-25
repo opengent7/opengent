@@ -81,7 +81,8 @@ func TestCapabilityRevocationMTLSRecovery(t *testing.T) {
 	fresh := serveRevocationAgent(t, init)
 	require.NoError(t, fresh.RevokeCapabilities(ctx, rev))
 	cfg.AllowWarm = true
-	require.Error(t, fresh.PutConfig(ctx, cfg))
+	_, err = fresh.PutConfigWithResult(ctx, cfg)
+	require.Error(t, err)
 	cfg.AllowWarm = false
 	cfg.RunOpID = "run-2"
 	cfg.ConfigSeq++

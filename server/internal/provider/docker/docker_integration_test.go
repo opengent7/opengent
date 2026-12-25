@@ -527,23 +527,23 @@ func TestEgressImageUpgradeReconnectsAllInstanceNetworks(t *testing.T) {
 	}
 }
 
-func buildEgressFixtureImage(t *testing.T, p *Provider, beforeImage, afterImage string) {
+func buildFixtureImage(t *testing.T, p *Provider, tag, dockerfile string) {
 	t.Helper()
 	var buf bytes.Buffer
 	tw := tar.NewWriter(&buf)
-	dockerfile := []byte("FROM busybox:1.36\nENTRYPOINT [\"sh\",\"-c\",\"while true; do nc -l -p 3128 -e cat; done\",\"--\"]\n")
-	if err := tw.WriteHeader(&tar.Header{Name: "Dockerfile", Mode: 0o644, Size: int64(len(dockerfile))}); err != nil {
+	content := []byte(dockerfile)
+	if err := tw.WriteHeader(&tar.Header{Name: "Dockerfile", Mode: 0o644, Size: int64(len(content))}); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := tw.Write(dockerfile); err != nil {
+	if _, err := tw.Write(content); err != nil {
 		t.Fatal(err)
 	}
 	if err := tw.Close(); err != nil {
 		t.Fatal(err)
 	}
-	resp, err := p.cli.ImageBuild(context.Background(), &buf, client.ImageBuildOptions{Tags: []string{beforeImage}, Remove: true})
+	resp, err := p.cli.ImageBuild(context.Background(), &buf, client.ImageBuildOptions{Tags: []string{tag}, Remove: true})
 	if err != nil {
-		t.Fatalf("build egress fixture: %v", err)
+		t.Fatalf("build %s: %v", tag, err)
 	}
 	out, readErr := io.ReadAll(resp.Body)
 	_ = resp.Body.Close()
@@ -551,8 +551,13 @@ func buildEgressFixtureImage(t *testing.T, p *Provider, beforeImage, afterImage 
 		t.Fatal(readErr)
 	}
 	if bytes.Contains(out, []byte(`"error"`)) {
-		t.Fatalf("build egress fixture: %s", out)
+		t.Fatalf("build %s: %s", tag, out)
 	}
+}
+
+func buildEgressFixtureImage(t *testing.T, p *Provider, beforeImage, afterImage string) {
+	t.Helper()
+	buildFixtureImage(t, p, beforeImage, "FROM busybox:1.36\nENTRYPOINT [\"sh\",\"-c\",\"while true; do nc -l -p 3128 -e cat; done\",\"--\"]\n")
 	if _, err := p.cli.ImageTag(context.Background(), client.ImageTagOptions{Source: beforeImage, Target: afterImage}); err != nil {
 		t.Fatalf("tag upgraded egress fixture: %v", err)
 	}

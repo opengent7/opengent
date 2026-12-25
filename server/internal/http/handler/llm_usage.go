@@ -67,7 +67,7 @@ func llmOverviewDTO(r *service.LLMUsageReport) gen.LlmUsageOverview {
 
 func (a *API) GetLlmUsageOverview(ctx context.Context, req gen.GetLlmUsageOverviewRequestObject) (gen.GetLlmUsageOverviewResponseObject, error) {
 	p := req.Params
-	r, err := a.LLMUsage.Report(ctx, llmUsageInput(service.LLMGroupDay, enumStr(p.Granularity), p.From, p.To, p.Tz, p.ProjectId, nil, nil), a.Clock.Now())
+	r, err := a.LLMUsage.Report(ctx, llmUsageInput(service.LLMGroupDay, enumStr(p.Granularity), p.From, p.To, p.Tz, p.ProjectId, nil, nil), a.now())
 	if err != nil {
 		return nil, err
 	}
@@ -76,7 +76,7 @@ func (a *API) GetLlmUsageOverview(ctx context.Context, req gen.GetLlmUsageOvervi
 
 func (a *API) GetMyLlmUsage(ctx context.Context, req gen.GetMyLlmUsageRequestObject) (gen.GetMyLlmUsageResponseObject, error) {
 	p := req.Params
-	r, err := a.LLMUsage.MyUsage(ctx, llmUsageInput(service.LLMGroupDay, enumStr(p.Granularity), p.From, p.To, p.Tz, p.ProjectId, nil, nil), a.Clock.Now())
+	r, err := a.LLMUsage.MyUsage(ctx, llmUsageInput(service.LLMGroupDay, enumStr(p.Granularity), p.From, p.To, p.Tz, p.ProjectId, nil, nil), a.now())
 	if err != nil {
 		return nil, err
 	}
@@ -89,7 +89,7 @@ func (a *API) GetLlmUsageReport(ctx context.Context, req gen.GetLlmUsageReportRe
 	if pageSize == 0 {
 		pageSize = pagination.DefaultPageSize
 	}
-	r, err := a.LLMUsage.Report(ctx, llmUsageInput(string(p.GroupBy), "", p.From, p.To, p.Tz, p.ProjectId, &pageSize, optStr(token)), a.Clock.Now())
+	r, err := a.LLMUsage.Report(ctx, llmUsageInput(string(p.GroupBy), "", p.From, p.To, p.Tz, p.ProjectId, &pageSize, optStr(token)), a.now())
 	if err != nil {
 		return nil, err
 	}
@@ -107,7 +107,7 @@ func (a *API) GetLlmUsageReport(ctx context.Context, req gen.GetLlmUsageReportRe
 
 func (a *API) ExportLlmUsageReport(ctx context.Context, req gen.ExportLlmUsageReportRequestObject) (gen.ExportLlmUsageReportResponseObject, error) {
 	p := req.Params
-	body, r, err := a.LLMUsage.ExportCSV(ctx, llmUsageInput(string(p.GroupBy), "", p.From, p.To, p.Tz, p.ProjectId, nil, nil), a.Clock.Now())
+	body, r, err := a.LLMUsage.ExportCSV(ctx, llmUsageInput(string(p.GroupBy), "", p.From, p.To, p.Tz, p.ProjectId, nil, nil), a.now())
 	if err != nil {
 		return nil, err
 	}
@@ -251,7 +251,7 @@ func (a *API) ListLlmUsageRequests(ctx context.Context, req gen.ListLlmUsageRequ
 		p.From, p.To, p.Tz, p.ProjectId, p.UserId, p.Model, enumStr(p.Status),
 		p.ProviderId, p.RouteGroupId, p.VirtualKeyId, enumStr(p.ErrorClass), p.StatusCode, p.RetriedOnly,
 		p.PageSize, p.PageToken,
-	), a.Clock.Now())
+	), a.now())
 	if err != nil {
 		return nil, err
 	}
@@ -264,7 +264,7 @@ func (a *API) ListMyLlmUsageRequests(ctx context.Context, req gen.ListMyLlmUsage
 		p.From, p.To, p.Tz, p.ProjectId, nil, p.Model, enumStr(p.Status),
 		p.ProviderId, p.RouteGroupId, p.VirtualKeyId, enumStr(p.ErrorClass), p.StatusCode, p.RetriedOnly,
 		p.PageSize, p.PageToken,
-	), a.Clock.Now())
+	), a.now())
 	if err != nil {
 		return nil, err
 	}

@@ -1,6 +1,7 @@
 package magpieplugin
 
 import (
+	"context"
 	"errors"
 	"slices"
 	"testing"
@@ -127,6 +128,74 @@ func TestBuildPluginCommandSandboxModes(t *testing.T) {
 	}
 	if cmdOff.Path != "/usr/bin/node" {
 		t.Fatalf("expected /usr/bin/node in off mode, got %q", cmdOff.Path)
+	}
+}
+
+func TestBuildInstallCommandWithLookupSandboxModes(t *testing.T) {
+	t.Parallel()
+	ctx := context.Background()
+	env := []string{"HOME=/tmp/h", "HTTPS_PROXY=http://127.0.0.1:8080"}
+	noBwrap := func(string) (string, error) { return "", errors.New("not found") }
+	hasBwrap := func(name string) (string, error) {
+		if name == "bwrap" {
+			return "/usr/bin/bwrap", nil
+		}
+		return "", errors.New("not found")
+	}
+	exists := func(p string) bool {
+		return p == "/usr" || p == "/etc/resolv.conf" || p == "/etc/hosts" || p == "/usr/bin"
+	}
+	probeOK := func(string) error { return nil }
+	probeFail := func(string) error { return errors.New("blocked") }
+
+	if _, err := buildInstallCommandWithLookup(ctx, "/usr/bin/npm", []string{"install", "foo"}, "/tmp/pkg", "/tmp/h", env, SandboxModeBwrap, false, "linux", noBwrap, exists, probeOK, nil); !errors.Is(err, ErrSandboxUnavailable) {
+		t.Fatalf("expected ErrSandboxUnavailable in strict install bwrap mode, got %v", err)
+	}
+	if _, err := buildInstallCommandWithLookup(ctx, "/usr/bin/npm", []string{"install", "foo"}, "/tmp/pkg", "/tmp/h", env, SandboxModeAuto, true, "linux", hasBwrap, exists, probeFail, nil); !errors.Is(err, ErrSandboxUnavailable) {
+		t.Fatalf("expected ErrSandboxUnavailable in prod auto install mode when probe fails, got %v", err)
+	}
+
+	cmd, err := buildInstallCommandWithLookup(ctx, "/usr/bin/npm", []string{"install", "--ignore-scripts", "foo"}, "/tmp/pkg", "/tmp/h", env, SandboxModeAuto, true, "linux", hasBwrap, exists, probeOK, nil)
+	if err != nil {
+		t.Fatalf("install bwrap command failed: %v", err)
+	}
+	if cmd.Path != "/usr/bin/bwrap" || len(cmd.Env) != 0 {
+		t.Fatalf("expected bwrap with empty parent env, got path=%q env=%v", cmd.Path, cmd.Env)
+	}
+	for _, flag := range []string{"--unshare-all", "--share-net", "--die-with-parent", "--new-session", "--clearenv"} {
+		if !slices.Contains(cmd.Args, flag) {
+			t.Fatalf("expected install bwrap flag %q in %v", flag, cmd.Args)
+		}
+	}
+	hasPair := func(flag, val string) bool {
+		for i := 0; i+2 < len(cmd.Args); i++ {
+			if cmd.Args[i] == flag && cmd.Args[i+1] == val && cmd.Args[i+2] == val {
+				return true
+			}
+		}
+		return false
+	}
+	if !hasPair("--ro-bind", "/etc/resolv.conf") || !hasPair("--ro-bind", "/etc/hosts") {
+		t.Fatalf("expected ro-bind for /etc/resolv.conf and /etc/hosts in %v", cmd.Args)
+	}
+	if !hasPair("--bind", "/tmp/pkg") || !hasPair("--bind", "/tmp/h") {
+		t.Fatalf("expected writable --bind for pkgDir and workHome in %v", cmd.Args)
+	}
+
+	cmdFallback, err := buildInstallCommandWithLookup(ctx, "/usr/bin/npm", []string{"install", "foo"}, "/tmp/pkg", "/tmp/h", env, SandboxModeAuto, false, "linux", noBwrap, exists, probeOK, nil)
+	if err != nil {
+		t.Fatalf("dev install fallback failed: %v", err)
+	}
+	if cmdFallback.Path != "/usr/bin/npm" || len(cmdFallback.Env) != len(env) {
+		t.Fatalf("expected unsandboxed npm fallback with env, got path=%q env=%v", cmdFallback.Path, cmdFallback.Env)
+	}
+
+	cmdOff, err := buildInstallCommandWithLookup(ctx, "/usr/bin/npm", []string{"install", "foo"}, "/tmp/pkg", "/tmp/h", env, SandboxModeOff, true, "linux", hasBwrap, exists, probeOK, nil)
+	if err != nil {
+		t.Fatalf("off install mode failed: %v", err)
+	}
+	if cmdOff.Path != "/usr/bin/npm" {
+		t.Fatalf("expected /usr/bin/npm in off mode, got %q", cmdOff.Path)
 	}
 }
 

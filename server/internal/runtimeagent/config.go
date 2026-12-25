@@ -91,10 +91,6 @@ func resolveModelSources(providers []adapter.ModelProvider, gatewayOnly bool) (m
 	return legacy, nil
 }
 
-func acpProtocol(providerType string) string {
-	return domain.ACPGatewayProtocol(providerType)
-}
-
 func resolveMultiProtocolSource(sources modelSources, preferred string, fallbacks ...string) (string, adapter.ModelProvider, bool) {
 	if preferred != "" {
 		if p, ok := sources[preferred]; ok {
@@ -220,7 +216,7 @@ func configureACPFromDefinition(def domain.ACPDefinition, a adapter.ACPAgent, p 
 
 func expandACPAgents(req ConfigRequest, sources modelSources, instances map[string]any, modelLists map[string][]string, protected map[string]bool, out *Expanded) {
 	for _, a := range req.ACPAgents {
-		p, ok := sources[acpProtocol(a.ModelProviderType)]
+		p, ok := sources[domain.ACPGatewayProtocol(a.ModelProviderType)]
 		if !ok {
 			out.Warnings = append(out.Warnings, fmt.Sprintf("acp agent %s skipped: no %s model provider", a.Key, a.ModelProviderType))
 			continue

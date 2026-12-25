@@ -352,14 +352,6 @@ func ManagedPolicyDigest(raw []byte) string {
 	return hex.EncodeToString(sum[:])
 }
 
-func ManagedPolicyDocumentDigest(doc ManagedPolicyDocument) (string, error) {
-	raw, err := MarshalManagedPolicy(doc)
-	if err != nil {
-		return "", err
-	}
-	return ManagedPolicyDigest(raw), nil
-}
-
 func ManagedPolicyLockedSettings(doc ManagedPolicyDocument) []string {
 	out := make([]string, 0, len(doc.Settings))
 	for k, v := range doc.Settings {

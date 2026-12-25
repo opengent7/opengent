@@ -142,16 +142,6 @@ func counterPairs(pairs []Pair) map[string]Pair {
 	return out
 }
 
-// external: Priority filter - 10 runs before Docker rules; with br_netfilter enabled, same-bridge traffic also traverses forward.
-// forward 仅放行实例与代理互通，input 仅接受地址池对宿主机已建连接的回包。
-func RenderNftables(pool netip.Prefix, pairs []Pair) string {
-	return renderNftables(pool, pairs, "opengent")
-}
-
-func renderNftables(pool netip.Prefix, pairs []Pair, table string) string {
-	return renderNftablesPools([]netip.Prefix{pool.Masked()}, pairs, table)
-}
-
 func firewallPools(primary netip.Prefix, existing []netip.Prefix) ([]netip.Prefix, error) {
 	pools := make([]netip.Prefix, 0, len(existing)+1)
 	if primary.IsValid() {
@@ -183,6 +173,8 @@ func firewallPools(primary netip.Prefix, existing []netip.Prefix) ([]netip.Prefi
 	return collapsed, nil
 }
 
+// external: Priority filter - 10 runs before Docker rules; with br_netfilter enabled, same-bridge traffic also traverses forward.
+// forward 仅放行实例与代理互通，input 仅接受地址池对宿主机已建连接的回包。
 func renderNftablesPools(pools []netip.Prefix, pairs []Pair, table string) string {
 	elems := make([]string, 0, len(pairs))
 	for _, p := range pairs {

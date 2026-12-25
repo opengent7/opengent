@@ -11,38 +11,22 @@ import type {
   ProviderCapabilities,
 } from "~/features/model-gateway/api";
 import { ExternalUsageCard } from "~/features/model-gateway/components/ExternalUsageCard";
+import { makeGatewayProvider } from "~/features/model-gateway/components/providerTestFixtures";
 import { renderWithQueryClient } from "~/test/render";
 
 afterEach(() => vi.restoreAllMocks());
 
-const PROVIDER: GatewayProvider = {
+const PROVIDER = makeGatewayProvider({
   id: "mgw_s2a",
   plugin_key: "sub2api",
-  conversion: "opengent",
   provider_kind: "external_connector",
   plugin_version: "1.1.0",
   name: "Sub2API",
   upstream_provider: "",
-  upstream_base_url: "",
   backend_version: "0.2.16",
   inference_base_url: "https://s2a.example.com",
   inference_key_last4: "abcd",
-  management_base_url: "",
-  management_key_last4: "",
-  external_scope_ref: "",
-  management_scope: "none",
-  management_identity: "",
-  management_result: "",
-  status: "active",
-  allowed_project_ids: [],
-  model_sync: "off",
-  fetch_models: true,
-  auto_disable_missing: false,
-  disable_on_empty_list: false,
-  notify_email: false,
-  created_at: "2026-10-21T08:00:00Z",
-  updated_at: "2026-10-21T08:00:00Z",
-};
+});
 
 const NOW = "2026-10-25T08:00:00Z";
 const META = { source: "backend_reported" as const, observed_at: NOW, backend_version: "0.2.16" };

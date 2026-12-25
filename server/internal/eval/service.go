@@ -303,6 +303,7 @@ func (s *Service) ClaimTrial(ctx context.Context, in ClaimTrialInput) (Trial, er
 			return errs.New(errs.CodeInvalidArgument, "eval run does not belong to the specified suite").
 				WithDetails(map[string]any{"field": "suite_id"})
 		}
+		suiteID := runRow.SuiteID
 		if runModel := mapRunRow(runRow); len(runModel.Arms) > 0 {
 			idx := slices.IndexFunc(runModel.Arms, func(d ArmSpec) bool { return d.ArmKey == arm.ArmKey })
 			if idx < 0 {
@@ -376,7 +377,7 @@ func (s *Service) ClaimTrial(ctx context.Context, in ClaimTrialInput) (Trial, er
 		}
 		var instArg pgtype.Text
 		trialID := ids.New(ids.EvalTrial)
-		suite, err := q.GetEvalSuite(ctx, sqlc.GetEvalSuiteParams{TenantID: in.TenantID, ID: in.SuiteID})
+		suite, err := q.GetEvalSuite(ctx, sqlc.GetEvalSuiteParams{TenantID: in.TenantID, ID: suiteID})
 		if err != nil {
 			if errors.Is(err, pgx.ErrNoRows) {
 				return errs.NotFound("eval suite")
@@ -418,7 +419,7 @@ func (s *Service) ClaimTrial(ctx context.Context, in ClaimTrialInput) (Trial, er
 			ID:                 trialID,
 			TenantID:           in.TenantID,
 			RunID:              in.RunID,
-			SuiteID:            in.SuiteID,
+			SuiteID:            suiteID,
 			RunKind:            RunKindAgentEval,
 			ArmKey:             arm.ArmKey,
 			TargetID:           in.TargetID,
@@ -591,32 +592,9 @@ func (s *Service) CompleteTrial(ctx context.Context, in CompleteTrialInput) (Tri
 
 		var ledger LedgerSummary
 		if instanceBound && curRow.InstanceID.Valid && curRow.InstanceID.String != "" {
-			ev, err := q.SummarizeInstanceLLMLedgerForEval(ctx, sqlc.SummarizeInstanceLLMLedgerForEvalParams{
-				TenantID:   in.TenantID,
-				InstanceID: curRow.InstanceID.String,
-			})
+			ledger, err = summarizeInstanceLLMLedger(ctx, q, in.TenantID, curRow.InstanceID.String)
 			if err != nil {
 				return err
-			}
-			att, err := q.SummarizeInstanceLLMAttemptsForEval(ctx, sqlc.SummarizeInstanceLLMAttemptsForEvalParams{
-				TenantID:   in.TenantID,
-				InstanceID: curRow.InstanceID.String,
-			})
-			if err != nil {
-				return err
-			}
-			ledger = LedgerSummary{
-				RequestCount:    ev.RequestCount,
-				AttemptCount:    att.AttemptCount,
-				FailoverCount:   att.FailoverCount,
-				ErrorCount:      ev.ErrorCount,
-				InputTokens:     ev.InputTokens,
-				OutputTokens:    ev.OutputTokens,
-				CacheReadTokens: ev.CacheReadTokens,
-				CacheWriteToken: ev.CacheWriteTokens,
-				ReasoningTokens: ev.ReasoningTokens,
-				TotalLatencyMS:  ev.TotalLatencyMs,
-				TotalCostAmount: ev.TotalCostAmount,
 			}
 		}
 
@@ -706,25 +684,9 @@ func (s *Service) FinishRun(ctx context.Context, tenantID, runID, actorID string
 						return err
 					}
 					if leaseBound {
-						if ev, lerr := q.SummarizeInstanceLLMLedgerForEval(ctx, sqlc.SummarizeInstanceLLMLedgerForEvalParams{
-							TenantID: tenantID, InstanceID: tr.InstanceID,
-						}); lerr == nil {
-							att, _ := q.SummarizeInstanceLLMAttemptsForEval(ctx, sqlc.SummarizeInstanceLLMAttemptsForEvalParams{
-								TenantID: tenantID, InstanceID: tr.InstanceID,
-							})
-							ledger = LedgerSummary{
-								RequestCount:    ev.RequestCount,
-								AttemptCount:    att.AttemptCount,
-								FailoverCount:   att.FailoverCount,
-								ErrorCount:      ev.ErrorCount,
-								InputTokens:     ev.InputTokens,
-								OutputTokens:    ev.OutputTokens,
-								CacheReadTokens: ev.CacheReadTokens,
-								CacheWriteToken: ev.CacheWriteTokens,
-								ReasoningTokens: ev.ReasoningTokens,
-								TotalLatencyMS:  ev.TotalLatencyMs,
-								TotalCostAmount: ev.TotalCostAmount,
-							}
+						ledger, err = summarizeInstanceLLMLedger(ctx, q, tenantID, tr.InstanceID)
+						if err != nil {
+							return err
 						}
 					}
 				}
@@ -803,6 +765,36 @@ func (s *Service) FinishRun(ctx context.Context, tenantID, runID, actorID string
 		return Run{}, fmt.Errorf("finish eval run %s: %w", runID, err)
 	}
 	return out, nil
+}
+
+func summarizeInstanceLLMLedger(ctx context.Context, q *sqlc.Queries, tenantID, instanceID string) (LedgerSummary, error) {
+	ev, err := q.SummarizeInstanceLLMLedgerForEval(ctx, sqlc.SummarizeInstanceLLMLedgerForEvalParams{
+		TenantID:   tenantID,
+		InstanceID: instanceID,
+	})
+	if err != nil {
+		return LedgerSummary{}, err
+	}
+	att, err := q.SummarizeInstanceLLMAttemptsForEval(ctx, sqlc.SummarizeInstanceLLMAttemptsForEvalParams{
+		TenantID:   tenantID,
+		InstanceID: instanceID,
+	})
+	if err != nil {
+		return LedgerSummary{}, err
+	}
+	return LedgerSummary{
+		RequestCount:    ev.RequestCount,
+		AttemptCount:    att.AttemptCount,
+		FailoverCount:   att.FailoverCount,
+		ErrorCount:      ev.ErrorCount,
+		InputTokens:     ev.InputTokens,
+		OutputTokens:    ev.OutputTokens,
+		CacheReadTokens: ev.CacheReadTokens,
+		CacheWriteToken: ev.CacheWriteTokens,
+		ReasoningTokens: ev.ReasoningTokens,
+		TotalLatencyMS:  ev.TotalLatencyMs,
+		TotalCostAmount: ev.TotalCostAmount,
+	}, nil
 }
 
 func (s *Service) recordAudit(ctx context.Context, q *sqlc.Queries, tenantID, actorID, action, resType, resID string, params map[string]any) error {

@@ -207,7 +207,7 @@ func TestMigrationsStaticGuardResistsCommentStringSmuggling(t *testing.T) {
 
 func parseMigrationsSum(raw string) (map[string]string, error) {
 	sums := make(map[string]string)
-	for lineNo, line := range strings.Split(raw, "\n") {
+	for _, line := range strings.Split(raw, "\n") {
 		trimmed := strings.TrimSpace(line)
 		if trimmed == "" || strings.HasPrefix(trimmed, "#") {
 			continue
@@ -225,9 +225,6 @@ func parseMigrationsSum(raw string) (map[string]string, error) {
 		}
 		if _, dup := sums[name]; dup {
 			return nil, fs.ErrExist
-		}
-		if lineNo < 0 {
-			return nil, fs.ErrInvalid
 		}
 		sums[name] = digest
 	}

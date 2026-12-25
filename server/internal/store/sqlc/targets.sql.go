@@ -2559,47 +2559,6 @@ func (q *Queries) SetTargetBuildRole(ctx context.Context, arg SetTargetBuildRole
 	return i, err
 }
 
-const setTargetK8sCredentialCheck = `-- name: SetTargetK8sCredentialCheck :one
-UPDATE target_k8s_credentials SET check_result = $3, checked_at = $4, healthy = $5, updated_at = now()
-WHERE tenant_id = $1 AND target_id = $2
-RETURNING target_id, tenant_id, kind, api_server, token_last4, insecure, credential_enc, check_result, checked_at, created_by, created_at, updated_at, healthy
-`
-
-type SetTargetK8sCredentialCheckParams struct {
-	TenantID    string
-	TargetID    string
-	CheckResult []byte
-	CheckedAt   pgtype.Timestamptz
-	Healthy     bool
-}
-
-func (q *Queries) SetTargetK8sCredentialCheck(ctx context.Context, arg SetTargetK8sCredentialCheckParams) (TargetK8sCredential, error) {
-	row := q.db.QueryRow(ctx, setTargetK8sCredentialCheck,
-		arg.TenantID,
-		arg.TargetID,
-		arg.CheckResult,
-		arg.CheckedAt,
-		arg.Healthy,
-	)
-	var i TargetK8sCredential
-	err := row.Scan(
-		&i.TargetID,
-		&i.TenantID,
-		&i.Kind,
-		&i.ApiServer,
-		&i.TokenLast4,
-		&i.Insecure,
-		&i.CredentialEnc,
-		&i.CheckResult,
-		&i.CheckedAt,
-		&i.CreatedBy,
-		&i.CreatedAt,
-		&i.UpdatedAt,
-		&i.Healthy,
-	)
-	return i, err
-}
-
 const setTargetK8sCredentialCheckIfMatches = `-- name: SetTargetK8sCredentialCheckIfMatches :one
 UPDATE target_k8s_credentials c
 SET check_result = $1, checked_at = $2, healthy = $3, updated_at = now()

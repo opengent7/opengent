@@ -95,6 +95,69 @@ function hasControlChars(s: string): boolean {
   return false;
 }
 
+function RefToggleField({
+  label,
+  items,
+  selectedIds,
+  staleIds,
+  refsReady,
+  unavailableLabel,
+  onToggle,
+  ranked = false,
+}: {
+  label: string;
+  items: readonly { id: string; name: string }[];
+  selectedIds: readonly string[];
+  staleIds: readonly string[];
+  refsReady: boolean;
+  unavailableLabel: (id: string) => string;
+  onToggle: (id: string) => void;
+  ranked?: boolean;
+}) {
+  if (items.length === 0 && staleIds.length === 0) return null;
+  const renderRank = (id: string, variant: "secondary" | "outline") => {
+    if (!ranked) return null;
+    const rank = selectedIds.indexOf(id);
+    if (rank < 0) return null;
+    return (
+      <Badge variant={variant} className="mr-1.5 px-1 font-mono text-xs">
+        #{rank + 1}
+      </Badge>
+    );
+  };
+  return (
+    <div className="flex flex-col gap-1.5">
+      <Label>{label}</Label>
+      <div className="flex flex-wrap gap-1.5">
+        {items.map((item) => (
+          <Button
+            key={item.id}
+            type="button"
+            size="sm"
+            variant={selectedIds.includes(item.id) ? "default" : "outline"}
+            onClick={() => onToggle(item.id)}
+          >
+            {renderRank(item.id, "secondary")}
+            {item.name}
+          </Button>
+        ))}
+        {staleIds.map((id) => (
+          <Button
+            key={id}
+            type="button"
+            size="sm"
+            variant={refsReady ? "destructive" : "secondary"}
+            onClick={() => onToggle(id)}
+          >
+            {renderRank(id, "outline")}
+            {refsReady ? unavailableLabel(id) : id}
+          </Button>
+        ))}
+      </div>
+    </div>
+  );
+}
+
 export function PolicyDialog({
   tenant,
   policy,
@@ -597,69 +660,25 @@ export function PolicyDialog({
               ) : null}
             </div>
 
-            {projects.length > 0 || staleProjectIds.length > 0 ? (
-              <div className="flex flex-col gap-1.5">
-                <Label>{t("modelGateway:policies.dialog.projects")}</Label>
-                <div className="flex flex-wrap gap-1.5">
-                  {projects.map((p) => (
-                    <Button
-                      key={p.id}
-                      type="button"
-                      size="sm"
-                      variant={projectIds.includes(p.id) ? "default" : "outline"}
-                      onClick={() => toggleIn(projectIds, p.id, setProjectIds)}
-                    >
-                      {p.name}
-                    </Button>
-                  ))}
-                  {staleProjectIds.map((id) => (
-                    <Button
-                      key={id}
-                      type="button"
-                      size="sm"
-                      variant={refsReady.projects ? "destructive" : "secondary"}
-                      onClick={() => toggleIn(projectIds, id, setProjectIds)}
-                    >
-                      {refsReady.projects
-                        ? t("modelGateway:policies.dialog.unavailableRef", { id })
-                        : id}
-                    </Button>
-                  ))}
-                </div>
-              </div>
-            ) : null}
+            <RefToggleField
+              label={t("modelGateway:policies.dialog.projects")}
+              items={projects}
+              selectedIds={projectIds}
+              staleIds={staleProjectIds}
+              refsReady={refsReady.projects}
+              unavailableLabel={(id) => t("modelGateway:policies.dialog.unavailableRef", { id })}
+              onToggle={(id) => toggleIn(projectIds, id, setProjectIds)}
+            />
 
-            {routeGroups.length > 0 || staleRouteGroupIds.length > 0 ? (
-              <div className="flex flex-col gap-1.5">
-                <Label>{t("modelGateway:policies.dialog.routeGroups")}</Label>
-                <div className="flex flex-wrap gap-1.5">
-                  {routeGroups.map((rg) => (
-                    <Button
-                      key={rg.id}
-                      type="button"
-                      size="sm"
-                      variant={routeGroupIds.includes(rg.id) ? "default" : "outline"}
-                      onClick={() => toggleIn(routeGroupIds, rg.id, setRouteGroupIds)}
-                    >
-                      {rg.name}
-                    </Button>
-                  ))}
-                  {staleRouteGroupIds.map((id) => (
-                    <Button
-                      key={id}
-                      type="button"
-                      size="sm"
-                      variant={refsReady.routeGroups ? "destructive" : "secondary"}
-                      onClick={() => toggleIn(routeGroupIds, id, setRouteGroupIds)}
-                    >
-                      {refsReady.routeGroups
-                        ? t("modelGateway:policies.dialog.unavailableRef", { id })
-                        : id}
-                    </Button>
-                  ))}
-                </div>
-              </div>
-            ) : null}
+            <RefToggleField
+              label={t("modelGateway:policies.dialog.routeGroups")}
+              items={routeGroups}
+              selectedIds={routeGroupIds}
+              staleIds={staleRouteGroupIds}
+              refsReady={refsReady.routeGroups}
+              unavailableLabel={(id) => t("modelGateway:policies.dialog.unavailableRef", { id })}
+              onToggle={(id) => toggleIn(routeGroupIds, id, setRouteGroupIds)}
+            />
 
             <div className="grid gap-3 sm:grid-cols-2">
               <div className="flex flex-col gap-1.5">
@@ -853,53 +872,18 @@ export function PolicyDialog({
                   </div>
                 </div>
 
-                {providers.length > 0 || staleProviderIds.length > 0 ? (
-                  <div className="flex flex-col gap-1.5">
-                    <Label>{t("modelGateway:policies.dialog.preferProviders")}</Label>
-                    <div className="flex flex-wrap gap-1.5">
-                      {providers.map((p) => {
-                        const rank = preferProviderIds.indexOf(p.id);
-                        return (
-                          <Button
-                            key={p.id}
-                            type="button"
-                            size="sm"
-                            variant={rank >= 0 ? "default" : "outline"}
-                            onClick={() => toggleIn(preferProviderIds, p.id, setPreferProviderIds)}
-                          >
-                            {rank >= 0 ? (
-                              <Badge variant="secondary" className="mr-1.5 px-1 font-mono text-xs">
-                                #{rank + 1}
-                              </Badge>
-                            ) : null}
-                            {p.name}
-                          </Button>
-                        );
-                      })}
-                      {staleProviderIds.map((id) => {
-                        const rank = preferProviderIds.indexOf(id);
-                        return (
-                          <Button
-                            key={id}
-                            type="button"
-                            size="sm"
-                            variant={refsReady.providers ? "destructive" : "secondary"}
-                            onClick={() => toggleIn(preferProviderIds, id, setPreferProviderIds)}
-                          >
-                            {rank >= 0 ? (
-                              <Badge variant="outline" className="mr-1.5 px-1 font-mono text-xs">
-                                #{rank + 1}
-                              </Badge>
-                            ) : null}
-                            {refsReady.providers
-                              ? t("modelGateway:policies.dialog.unavailableRef", { id })
-                              : id}
-                          </Button>
-                        );
-                      })}
-                    </div>
-                  </div>
-                ) : null}
+                <RefToggleField
+                  label={t("modelGateway:policies.dialog.preferProviders")}
+                  items={providers}
+                  selectedIds={preferProviderIds}
+                  staleIds={staleProviderIds}
+                  refsReady={refsReady.providers}
+                  unavailableLabel={(id) =>
+                    t("modelGateway:policies.dialog.unavailableRef", { id })
+                  }
+                  onToggle={(id) => toggleIn(preferProviderIds, id, setPreferProviderIds)}
+                  ranked
+                />
 
                 <div className="flex items-center gap-2">
                   <Switch

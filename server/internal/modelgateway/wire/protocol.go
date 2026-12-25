@@ -34,8 +34,6 @@ var inferenceEndpoints = map[Protocol][]string{
 	Responses: {"v1/responses", "v1/responses/compact"},
 }
 
-func InferenceEndpoints(p Protocol) []string { return append([]string(nil), inferenceEndpoints[p]...) }
-
 func ParseGeminiAction(path string) (model, action string, ok bool) {
 	p := strings.Trim(path, "/")
 	var rest string

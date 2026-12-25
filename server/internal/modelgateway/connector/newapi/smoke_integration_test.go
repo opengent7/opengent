@@ -54,31 +54,11 @@ func TestRealNewAPISmoke(t *testing.T) {
 	}})
 	tokenName := "og-smoke-" + suffix
 	admin.do(ctx, t, http.MethodPost, "/api/token/", map[string]any{"name": tokenName, "unlimited_quota": true, "expired_time": -1})
-	var list struct {
-		Data struct {
-			Items []struct {
-				ID   int    `json:"id"`
-				Name string `json:"name"`
-			} `json:"items"`
-		} `json:"data"`
-	}
-	_ = json.Unmarshal(admin.do(ctx, t, http.MethodGet, "/api/token/?p=1&page_size=100", nil), &list)
-	id := 0
-	for _, it := range list.Data.Items {
-		if it.Name == tokenName {
-			id = it.ID
-		}
-	}
-	var revealed struct {
-		Data struct {
-			Key string `json:"key"`
-		} `json:"data"`
-	}
-	_ = json.Unmarshal(admin.do(ctx, t, http.MethodPost, fmt.Sprintf("/api/token/%d/key", id), nil), &revealed)
-	if revealed.Data.Key == "" {
+	_, smokeKey := revealTokenByName(ctx, t, admin, tokenName)
+	revealedKey := strings.TrimPrefix(smokeKey, "sk-")
+	if revealedKey == "" {
 		t.Fatalf("token %q not found", tokenName)
 	}
-	smokeKey := "sk-" + revealed.Data.Key
 
 	conn := newapi.New(connector.Options{})
 	if err := conn.ValidateConnection(ctx, modelgateway.Upstream{BaseURL: base, Credential: modelgateway.Credential{Value: smokeKey}}); err != nil {
@@ -117,7 +97,7 @@ func TestRealNewAPISmoke(t *testing.T) {
 					t.Fatal("New API did not call its channel upstream")
 				}
 				for _, r := range reqs {
-					if strings.Contains(r.Authorization+r.XAPIKey, revealed.Data.Key) || !strings.Contains(r.Authorization+r.XAPIKey, upstreamKey) ||
+					if strings.Contains(r.Authorization+r.XAPIKey, revealedKey) || !strings.Contains(r.Authorization+r.XAPIKey, upstreamKey) ||
 						r.RequestID != "" || r.AttemptID != "" {
 						t.Fatalf("upstream saw %+v", r)
 					}
@@ -167,7 +147,7 @@ func TestRealNewAPISmoke(t *testing.T) {
 				t.Logf("  %s", tail(line, 300))
 			}
 		}
-		if strings.Contains(string(out), revealed.Data.Key) || strings.Contains(string(out), upstreamKey) {
+		if strings.Contains(string(out), revealedKey) || strings.Contains(string(out), upstreamKey) {
 			t.Error("a key reached the New API logs")
 		}
 		files, _ := exec.CommandContext(ctx, "docker", "exec", name, "sh", "-c", "ls -la /data /data/logs 2>&1").CombinedOutput()

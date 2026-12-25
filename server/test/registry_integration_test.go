@@ -180,7 +180,7 @@ func TestRegistryTokenEndpoint(t *testing.T) {
 	}
 	r = c.do(http.MethodGet, tokenPath("", "repository:opengent/platform/runtime:pull,push"), nil, basicAuth(userB, passB))
 	expect(t, r, http.StatusOK, "")
-	if a := access(r); len(a) != 1 || a[0].Actions[0] != "pull" || len(a[0].Actions) != 1 {
+	if a := access(r); len(a) != 1 || len(a[0].Actions) != 1 || a[0].Actions[0] != "pull" {
 		t.Fatalf("platform access: %+v", a)
 	}
 	expect(t, c.do(http.MethodGet, tokenPath("", "repository:"+repoA+":pull"), nil), http.StatusUnauthorized, "UNAUTHENTICATED")

@@ -5,43 +5,19 @@ import { useState } from "react";
 import { afterEach, describe, expect, it, vi } from "vite-plus/test";
 
 import { api } from "~/api/client";
-import type {
-  GatewayProvider,
-  RouteContentRouting,
-  RouteMemberInput,
-} from "~/features/model-gateway/api";
+import type { RouteContentRouting, RouteMemberInput } from "~/features/model-gateway/api";
 import { ContentRoutingEditor } from "~/features/model-gateway/components/ContentRoutingEditor";
+import { makeGatewayProvider } from "~/features/model-gateway/components/providerTestFixtures";
 
 afterEach(() => vi.restoreAllMocks());
 
-const NATIVE_PROVIDER: GatewayProvider = {
-  id: "mgw_native",
-  plugin_key: "opengent",
-  conversion: "opengent",
-  provider_kind: "native",
-  plugin_version: "",
+const NATIVE_PROVIDER = makeGatewayProvider({
   name: "Native OpenAI",
   upstream_provider: "openai",
   upstream_base_url: "https://api.openai.com/v1",
-  backend_version: "",
-  inference_base_url: "",
-  inference_key_last4: "",
-  management_base_url: "",
-  management_key_last4: "",
-  external_scope_ref: "",
-  management_scope: "none",
-  management_identity: "",
-  management_result: "",
-  status: "active",
-  allowed_project_ids: [],
-  model_sync: "off",
-  fetch_models: true,
-  auto_disable_missing: false,
-  disable_on_empty_list: false,
-  notify_email: false,
   created_at: "2026-12-05T08:00:00Z",
   updated_at: "2026-12-05T08:00:00Z",
-};
+});
 
 const MEMBERS: RouteMemberInput[] = [
   {

@@ -90,6 +90,15 @@ def parse_migrations_csv(raw: str) -> list[int]:
     return normalize_migrations(items)
 
 
+def take_option_value(rest: list[str], index: int, flag: str, missing_msg: str) -> tuple[str, int]:
+    arg = rest[index]
+    if arg == flag:
+        if index + 1 >= len(rest):
+            fail(missing_msg)
+        return rest[index + 1], index + 2
+    return arg[len(flag) + 1:], index + 1
+
+
 def parse_args(
     argv: list[str],
 ) -> tuple[str, str, str, str, dict[str, str], str, list[str], str, str, list[int], bool | None]:
@@ -102,107 +111,55 @@ def parse_args(
         )
     rv, t3, min_client, features_csv = [a.strip() for a in argv[1:5]]
     clis: dict[str, str] = {}
-    variant = ""
-    cli_order: list[str] = []
-    runtime_agent_version = ""
-    settings_defaults_digest = ""
-    migrations_file = None
-    t3_v2_migrations_csv = None
     controlled_access_v2 = None
+    value_flags = {
+        "--cli": "--cli requires a key=version value",
+        "--variant": "--variant requires a value",
+        "--cli-order": "--cli-order requires a comma-separated list",
+        "--runtime-agent-version": "--runtime-agent-version requires a value",
+        "--settings-defaults-digest": "--settings-defaults-digest requires a value",
+        "--migrations-file": "--migrations-file requires a path",
+        "--t3-v2-migrations": "--t3-v2-migrations requires a value",
+    }
+    values: dict[str, str] = {}
     rest = argv[5:]
     i = 0
     while i < len(rest):
-        if rest[i] == "--cli":
-            if i + 1 >= len(rest):
-                fail("--cli requires a key=version value")
-            pair = rest[i + 1]
-            i += 2
-        elif rest[i].startswith("--cli="):
-            pair = rest[i][len("--cli="):]
-            i += 1
-        elif rest[i] == "--variant":
-            if i + 1 >= len(rest):
-                fail("--variant requires a value")
-            variant = rest[i + 1].strip()
-            i += 2
+        arg = rest[i]
+        flag = arg.split("=", 1)[0]
+        if flag in value_flags:
+            val, i = take_option_value(rest, i, flag, value_flags[flag])
+            if flag == "--cli":
+                if "=" not in val:
+                    fail(f"invalid --cli entry {val!r}: expected key=version")
+                raw_key, raw_ver = val.split("=", 1)
+                key, ver = raw_key.strip(), raw_ver.strip()
+                if not CLI_KEY_RE.fullmatch(key):
+                    fail(f"invalid CLI key: {raw_key!r}")
+                if key in clis:
+                    fail(f"duplicate CLI key: {key!r}")
+                if not VERSION_RE.fullmatch(ver):
+                    fail(f"invalid {key} version: {raw_ver!r}")
+                clis[key] = ver
+            else:
+                values[flag] = val.strip()
             continue
-        elif rest[i].startswith("--variant="):
-            variant = rest[i][len("--variant="):].strip()
-            i += 1
-            continue
-        elif rest[i] == "--cli-order":
-            if i + 1 >= len(rest):
-                fail("--cli-order requires a comma-separated list")
-            raw_order = rest[i + 1].strip()
-            cli_order = [k.strip() for k in raw_order.split(",") if k.strip()]
-            i += 2
-            continue
-        elif rest[i].startswith("--cli-order="):
-            raw_order = rest[i][len("--cli-order="):].strip()
-            cli_order = [k.strip() for k in raw_order.split(",") if k.strip()]
-            i += 1
-            continue
-        elif rest[i] == "--runtime-agent-version":
-            if i + 1 >= len(rest):
-                fail("--runtime-agent-version requires a value")
-            runtime_agent_version = rest[i + 1].strip()
-            i += 2
-            continue
-        elif rest[i].startswith("--runtime-agent-version="):
-            runtime_agent_version = rest[i][len("--runtime-agent-version="):].strip()
-            i += 1
-            continue
-        elif rest[i] == "--settings-defaults-digest":
-            if i + 1 >= len(rest):
-                fail("--settings-defaults-digest requires a value")
-            settings_defaults_digest = rest[i + 1].strip()
-            i += 2
-            continue
-        elif rest[i].startswith("--settings-defaults-digest="):
-            settings_defaults_digest = rest[i][len("--settings-defaults-digest="):].strip()
-            i += 1
-            continue
-        elif rest[i] == "--migrations-file":
-            if i + 1 >= len(rest):
-                fail("--migrations-file requires a path")
-            migrations_file = rest[i + 1].strip()
-            i += 2
-            continue
-        elif rest[i].startswith("--migrations-file="):
-            migrations_file = rest[i][len("--migrations-file="):].strip()
-            i += 1
-            continue
-        elif rest[i] == "--t3-v2-migrations":
-            if i + 1 >= len(rest):
-                fail("--t3-v2-migrations requires a value")
-            t3_v2_migrations_csv = rest[i + 1].strip()
-            i += 2
-            continue
-        elif rest[i].startswith("--t3-v2-migrations="):
-            t3_v2_migrations_csv = rest[i][len("--t3-v2-migrations="):].strip()
-            i += 1
-            continue
-        elif rest[i] == "--controlled-access-v2":
+        if arg == "--controlled-access-v2":
             controlled_access_v2 = True
             i += 1
             continue
-        elif rest[i].startswith("--controlled-access-v2="):
-            controlled_access_v2 = parse_bool_flag(rest[i][len("--controlled-access-v2="):])
+        if arg.startswith("--controlled-access-v2="):
+            controlled_access_v2 = parse_bool_flag(arg[len("--controlled-access-v2="):])
             i += 1
             continue
-        else:
-            fail(f"unexpected argument: {rest[i]!r}")
-        if "=" not in pair:
-            fail(f"invalid --cli entry {pair!r}: expected key=version")
-        raw_key, raw_ver = pair.split("=", 1)
-        key, ver = raw_key.strip(), raw_ver.strip()
-        if not CLI_KEY_RE.fullmatch(key):
-            fail(f"invalid CLI key: {raw_key!r}")
-        if key in clis:
-            fail(f"duplicate CLI key: {key!r}")
-        if not VERSION_RE.fullmatch(ver):
-            fail(f"invalid {key} version: {raw_ver!r}")
-        clis[key] = ver
+        fail(f"unexpected argument: {arg!r}")
+    variant = values.get("--variant", "")
+    raw_order = values.get("--cli-order")
+    cli_order = [k.strip() for k in raw_order.split(",") if k.strip()] if raw_order is not None else []
+    runtime_agent_version = values.get("--runtime-agent-version", "")
+    settings_defaults_digest = values.get("--settings-defaults-digest", "")
+    migrations_file = values.get("--migrations-file")
+    t3_v2_migrations_csv = values.get("--t3-v2-migrations")
     for k in cli_order:
         if not CLI_KEY_RE.fullmatch(k):
             fail(f"invalid cli_order key: {k!r}")

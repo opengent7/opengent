@@ -514,6 +514,7 @@ func mergeSortedUnique(a, b []string) []string {
 			out = append(out, v)
 		}
 	}
+	slices.Sort(out)
 	return out
 }
 
@@ -830,7 +831,7 @@ func (s *Server) Handle(ctx context.Context, req Request) Response {
 		}
 		personalLoginDrivers := domain.CanonicalPersonalLoginDriversLenient(req.PersonalLoginDrivers)
 		if len(req.ManagedPolicy) > 0 {
-			if err := ValidateManagedPolicy(req.ManagedPolicy); err != nil {
+			if err := domain.ValidateManagedPolicyJSON(req.ManagedPolicy); err != nil {
 				return fail(err)
 			}
 			if !s.managedPolicyAvailable() {
@@ -1000,94 +1001,73 @@ func (s *Server) Handle(ctx context.Context, req Request) Response {
 			s.clearWarmState()
 		}
 		timings := &ConfigureTimings{}
+		var report CapabilityReport
+		removed := carryRemoved
+		var scrubbed []string
+		startFail := func(err error) Response {
+			timings.TotalMS = MSPtr(time.Since(opStart))
+			response := fail(err)
+			response.PolicyReceipt = s.managedProjectionReceipt()
+			response.Warnings = report.Warnings
+			response.Removed = removed
+			response.ScrubbedSubscriptions = scrubbed
+			response.Timings = timings
+			return response
+		}
 		scrubStart := time.Now()
 		scrubbedNow, err := s.migrateSubscriptionState(ctx, personalLoginDrivers)
 		timings.ScrubMS = MSPtr(time.Since(scrubStart))
-		scrubbed := mergeSortedUnique(carryScrubbed, scrubbedNow)
+		scrubbed = mergeSortedUnique(carryScrubbed, scrubbedNow)
 		if req.RunOpID != "" {
 			s.setRunReceipts(req.RunOpID, carryRemoved, scrubbed)
 		}
 		if err != nil {
-			timings.TotalMS = MSPtr(time.Since(opStart))
-			response := fail(err)
-			response.Removed = carryRemoved
-			response.ScrubbedSubscriptions = scrubbed
-			response.Timings = timings
-			return response
+			return startFail(err)
 		}
 		s.setPersonalLoginDrivers(personalLoginDrivers)
 		filesSecretsStart := time.Now()
 		if err := s.Agent.WriteFiles(ctx, req.Files); err != nil {
 			timings.FilesSecretsMS = MSPtr(time.Since(filesSecretsStart))
-			timings.TotalMS = MSPtr(time.Since(opStart))
-			response := fail(err)
-			response.Removed = carryRemoved
-			response.ScrubbedSubscriptions = scrubbed
-			response.Timings = timings
-			return response
+			return startFail(err)
 		}
 		if len(req.Secrets) > 0 && s.SecretsDir != "" {
 			if verr := s.verifyDir(s.SecretsDir, s.SecretsUID, s.SecretsGID, nil); verr != nil {
 				timings.FilesSecretsMS = MSPtr(time.Since(filesSecretsStart))
-				timings.TotalMS = MSPtr(time.Since(opStart))
-				response := fail(verr)
-				response.Removed = carryRemoved
-				response.ScrubbedSubscriptions = scrubbed
-				response.Timings = timings
-				return response
+				return startFail(verr)
 			}
 		}
 		if len(req.Secrets) > 0 || !s.canSkipEmptySecretsWrite() {
 			if err := s.Agent.WriteSecrets(ctx, req.Secrets); err != nil {
 				timings.FilesSecretsMS = MSPtr(time.Since(filesSecretsStart))
-				timings.TotalMS = MSPtr(time.Since(opStart))
-				response := fail(err)
-				response.Removed = carryRemoved
-				response.ScrubbedSubscriptions = scrubbed
-				response.Timings = timings
-				return response
+				return startFail(err)
 			}
 		}
 		timings.FilesSecretsMS = MSPtr(time.Since(filesSecretsStart))
 		capSyncStart := time.Now()
-		var report CapabilityReport
 		var syncErr error
 		if projection == nil {
 			report, syncErr = s.syncCapabilities(ctx, req.Capabilities)
 		}
 		timings.CapSyncMS = MSPtr(time.Since(capSyncStart))
-		removed := mergeSortedUnique(carryRemoved, report.Removed)
+		removed = mergeSortedUnique(carryRemoved, report.Removed)
 		if req.RunOpID != "" {
 			s.setRunReceipts(req.RunOpID, removed, scrubbed)
 		}
 		var applyErr *CapabilityApplyError
 		if syncErr != nil && !errors.As(syncErr, &applyErr) {
-			timings.TotalMS = MSPtr(time.Since(opStart))
-			response := fail(syncErr)
-			response.Warnings, response.Removed, response.ScrubbedSubscriptions = report.Warnings, removed, scrubbed
-			response.Timings = timings
-			return response
+			return startFail(syncErr)
 		}
 		policyRollback := func() {}
 		if len(req.ManagedPolicy) > 0 {
 			policyRollback, err = stageManagedPolicy(s.ManagedPolicyPath, req.ManagedPolicy)
 			if err != nil {
-				timings.TotalMS = MSPtr(time.Since(opStart))
-				response := fail(err)
-				response.Warnings, response.Removed, response.ScrubbedSubscriptions = report.Warnings, removed, scrubbed
-				response.Timings = timings
-				return response
+				return startFail(err)
 			}
 		}
 		projectionRollback, err := s.stageManagedProjection(projection)
 		if err != nil {
 			policyRollback()
-			timings.TotalMS = MSPtr(time.Since(opStart))
-			response := fail(err)
-			response.Warnings, response.Removed, response.ScrubbedSubscriptions = report.Warnings, removed, scrubbed
-			response.PolicyReceipt = s.managedProjectionReceipt()
-			response.Timings = timings
-			return response
+			return startFail(err)
 		}
 		s.drain.ResetForRun("")
 		s.setCapabilityBaseline(nil)
@@ -1164,13 +1144,8 @@ func (s *Server) Handle(ctx context.Context, req Request) Response {
 			projectionRollback()
 			policyRollback()
 			timings.StartRuntimeMS = MSPtr(time.Since(startRuntimeStart))
-			timings.TotalMS = MSPtr(time.Since(opStart))
 			s.appliedPlan = ""
-			response := fail(startErr)
-			response.PolicyReceipt = s.managedProjectionReceipt()
-			response.Warnings, response.Removed, response.ScrubbedSubscriptions = report.Warnings, removed, scrubbed
-			response.Timings = timings
-			return response
+			return startFail(startErr)
 		}
 		timings.StartRuntimeMS = MSPtr(time.Since(startRuntimeStart))
 		s.drain.ResetForRun(runOpID)
@@ -1431,69 +1406,19 @@ func (s *Server) Handle(ctx context.Context, req Request) Response {
 		s.Logger.Info("admin session issued")
 		return Response{OK: true, Token: token}
 	case OpInstallACP:
-		if err := ValidateACPInstalls(req.ACP); err != nil {
+		res, err := s.runInstallOp(ctx, req, req.ACP, "acp agent", "agent", func(ctx context.Context) []ACPInstallResult {
+			return s.Agent.InstallACP(ctx, req.ACP, req.Env)
+		})
+		if err != nil {
 			return fail(err)
-		}
-		if err := ValidateEnv(req.Env); err != nil {
-			return fail(err)
-		}
-		if req.ColdStartReservationID != "" {
-			resCtx, exitRes, rerr := s.enterColdStartReservation(ctx, req.ColdStartReservationID)
-			if rerr != nil {
-				return fail(rerr)
-			}
-			defer exitRes()
-			ctx = resCtx
-		} else {
-			finishUnreserved, uerr := s.beginUnreservedMutation()
-			if uerr != nil {
-				return fail(uerr)
-			}
-			defer finishUnreserved()
-		}
-		res := s.Agent.InstallACP(ctx, req.ACP, req.Env)
-		for _, r := range res {
-			if !r.OK || !r.Cached {
-				s.clearWarmDigest()
-			}
-			if r.OK {
-				s.Logger.Info("acp agent installed", "agent", r.Key, "version", r.Version, "cached", r.Cached)
-			} else {
-				s.Logger.Warn("acp agent install failed", "agent", r.Key, "version", r.Version, "error", r.Error)
-			}
 		}
 		return Response{OK: true, ACP: res}
 	case OpInstallCLI:
-		if err := ValidateACPInstalls(req.CLI); err != nil {
+		res, err := s.runInstallOp(ctx, req, req.CLI, "cli override", "cli", func(ctx context.Context) []ACPInstallResult {
+			return s.Agent.InstallCLI(ctx, req.CLI, req.SyncCLI, req.Env)
+		})
+		if err != nil {
 			return fail(err)
-		}
-		if err := ValidateEnv(req.Env); err != nil {
-			return fail(err)
-		}
-		if req.ColdStartReservationID != "" {
-			resCtx, exitRes, rerr := s.enterColdStartReservation(ctx, req.ColdStartReservationID)
-			if rerr != nil {
-				return fail(rerr)
-			}
-			defer exitRes()
-			ctx = resCtx
-		} else {
-			finishUnreserved, uerr := s.beginUnreservedMutation()
-			if uerr != nil {
-				return fail(uerr)
-			}
-			defer finishUnreserved()
-		}
-		res := s.Agent.InstallCLI(ctx, req.CLI, req.SyncCLI, req.Env)
-		for _, r := range res {
-			if !r.OK || !r.Cached {
-				s.clearWarmDigest()
-			}
-			if r.OK {
-				s.Logger.Info("cli override installed", "cli", r.Key, "version", r.Version, "cached", r.Cached)
-			} else {
-				s.Logger.Warn("cli override install failed", "cli", r.Key, "version", r.Version, "error", r.Error)
-			}
 		}
 		return Response{OK: true, CLI: res}
 	case OpListCLIOverrides:
@@ -1556,6 +1481,47 @@ func (s *Server) Handle(ctx context.Context, req Request) Response {
 		return Response{OK: true, Status: &st, IDE: ide}
 	}
 	return fail(errors.New("unknown operation"))
+}
+
+func (s *Server) runInstallOp(
+	ctx context.Context,
+	req Request,
+	items []ACPInstall,
+	label, itemKey string,
+	run func(context.Context) []ACPInstallResult,
+) ([]ACPInstallResult, error) {
+	if err := ValidateACPInstalls(items); err != nil {
+		return nil, err
+	}
+	if err := ValidateEnv(req.Env); err != nil {
+		return nil, err
+	}
+	if req.ColdStartReservationID != "" {
+		resCtx, exitRes, rerr := s.enterColdStartReservation(ctx, req.ColdStartReservationID)
+		if rerr != nil {
+			return nil, rerr
+		}
+		defer exitRes()
+		ctx = resCtx
+	} else {
+		finishUnreserved, uerr := s.beginUnreservedMutation()
+		if uerr != nil {
+			return nil, uerr
+		}
+		defer finishUnreserved()
+	}
+	res := run(ctx)
+	for _, r := range res {
+		if !r.OK || !r.Cached {
+			s.clearWarmDigest()
+		}
+		if r.OK {
+			s.Logger.Info(label+" installed", itemKey, r.Key, "version", r.Version, "cached", r.Cached)
+		} else {
+			s.Logger.Warn(label+" install failed", itemKey, r.Key, "version", r.Version, "error", r.Error)
+		}
+	}
+	return res, nil
 }
 
 func (s *Server) canSkipEmptySecretsWrite() bool {

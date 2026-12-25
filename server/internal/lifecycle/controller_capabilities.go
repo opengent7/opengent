@@ -335,44 +335,29 @@ func (c *Controller) applyCapabilitySyncResult(
 			return err
 		}
 		if c.queue != nil && allowAutoRestart && !inUse && !cur.Pinned && domain.ModelPlatformRestartAllowed(timePtr(cur.CapabilityPlatformRestartedAt), timeNow()) {
-			canClaimHolder := holder == ""
-			if holder != "" {
-				var checkErr error
-				canClaimHolder, checkErr = q.HasUnclaimedCapabilityDrainHolder(ctx, sqlc.HasUnclaimedCapabilityDrainHolderParams{
-					TenantID: cur.TenantID,
-					Holder:   holder,
-				})
-				if checkErr != nil {
-					return checkErr
-				}
-				if !canClaimHolder {
-					c.o.Logger.InfoContext(ctx, "defer capability auto-restart: drain holder was already claimed for release",
-						"instance_id", cur.ID, "tenant_id", cur.TenantID)
-				}
+			canClaimHolder, checkErr := q.HasUnclaimedCapabilityDrainHolder(ctx, sqlc.HasUnclaimedCapabilityDrainHolderParams{
+				TenantID: cur.TenantID,
+				Holder:   holder,
+			})
+			if checkErr != nil {
+				return checkErr
 			}
-			if canClaimHolder {
-				var (
-					op    sqlc.Operation
-					opErr error
-				)
-				if holder != "" {
-					op, _, opErr = BeginCapabilityAutoRestart(ctx, q, tx, c.queue, cur, Actor{System: true})
-				} else {
-					op, _, opErr = Begin(ctx, q, tx, c.queue, cur, OpRestart, domain.StateRestarting, Actor{System: true}, "")
-				}
+			if !canClaimHolder {
+				c.o.Logger.InfoContext(ctx, "defer capability auto-restart: drain holder was already claimed for release",
+					"instance_id", cur.ID, "tenant_id", cur.TenantID)
+			} else {
+				op, _, opErr := BeginCapabilityAutoRestart(ctx, q, tx, c.queue, cur, Actor{System: true})
 				if opErr == nil {
-					if holder != "" {
-						claimed, err := q.ClaimCapabilityDrainHolderForRestart(ctx, sqlc.ClaimCapabilityDrainHolderForRestartParams{
-							TenantID:    cur.TenantID,
-							Holder:      holder,
-							RestartOpID: op.ID,
-						})
-						if err != nil {
-							return err
-						}
-						if claimed != 1 {
-							return fmt.Errorf("claim capability drain holder %s for restart %s: lost ownership", holder, op.ID)
-						}
+					claimed, err := q.ClaimCapabilityDrainHolderForRestart(ctx, sqlc.ClaimCapabilityDrainHolderForRestartParams{
+						TenantID:    cur.TenantID,
+						Holder:      holder,
+						RestartOpID: op.ID,
+					})
+					if err != nil {
+						return err
+					}
+					if claimed != 1 {
+						return fmt.Errorf("claim capability drain holder %s for restart %s: lost ownership", holder, op.ID)
 					}
 					if err := q.RecordInstanceCapabilityPlatformRestart(ctx, sqlc.RecordInstanceCapabilityPlatformRestartParams{TenantID: cur.TenantID, ID: cur.ID}); err != nil {
 						return err
@@ -813,7 +798,7 @@ func directSecretMCPEnvKeys(caps *runtimeagent.Capabilities) []string {
 			if !h.Secret {
 				continue
 			}
-			key := m.ID + ":" + runtimeagent.MCPHeaderEnvKey(m.Name, h.Name)
+			key := m.ID + ":" + domain.MCPHeaderEnvKey(m.Name, h.Name)
 			if h.SecretRef != "" {
 				key += ":" + h.SecretRef
 			}

@@ -343,13 +343,24 @@ func RenderBuildPod(ib *v1alpha1.ImageBuild) (*corev1.Pod, error) {
 			mount("publish-input", imagebuild.InputDir, true),
 		},
 	}
-	inits := []corev1.Container{prepare, build, checkC, smoke, scan}
-	volumes := []corev1.Volume{
-		emptyDir("work"), emptyDir("base"), emptyDir("buildkit-state"), emptyDir("checked"), emptyDir("scratch"),
-		emptyDir("smoke-state"), emptyDir("trivy-db"), emptyDir("trivy-cache"), emptyDir("scan-tmp"), emptyDir("scan"),
-		secretItems("prepare-input", imagebuild.InputSpec, imagebuild.InputPullToken, imagebuild.InputDBToken, imagebuild.InputRescanToken, imagebuild.InputRequest),
-		secretItems("check-input", imagebuild.InputSpec, imagebuild.InputRequest),
-		secretItems("publish-input", imagebuild.InputPushToken, imagebuild.InputNonce, imagebuild.InputRequest),
+	var inits []corev1.Container
+	var volumes []corev1.Volume
+	if rescan {
+		inits = []corev1.Container{prepare, scan}
+		volumes = []corev1.Volume{
+			emptyDir("work"), emptyDir("base"), emptyDir("checked"), emptyDir("trivy-db"), emptyDir("trivy-cache"), emptyDir("scan-tmp"), emptyDir("scan"),
+			secretItems("prepare-input", imagebuild.InputSpec, imagebuild.InputPullToken, imagebuild.InputDBToken, imagebuild.InputRescanToken, imagebuild.InputRequest),
+			secretItems("publish-input", imagebuild.InputPushToken, imagebuild.InputNonce, imagebuild.InputRequest),
+		}
+	} else {
+		inits = []corev1.Container{prepare, build, checkC, smoke, scan}
+		volumes = []corev1.Volume{
+			emptyDir("work"), emptyDir("base"), emptyDir("buildkit-state"), emptyDir("checked"), emptyDir("scratch"),
+			emptyDir("smoke-state"), emptyDir("trivy-db"), emptyDir("trivy-cache"), emptyDir("scan-tmp"), emptyDir("scan"),
+			secretItems("prepare-input", imagebuild.InputSpec, imagebuild.InputPullToken, imagebuild.InputDBToken, imagebuild.InputRescanToken, imagebuild.InputRequest),
+			secretItems("check-input", imagebuild.InputSpec, imagebuild.InputRequest),
+			secretItems("publish-input", imagebuild.InputPushToken, imagebuild.InputNonce, imagebuild.InputRequest),
+		}
 	}
 	if s.BaseCacheClaim != "" {
 		volumes = append(volumes, corev1.Volume{Name: "base-cache", VolumeSource: corev1.VolumeSource{PersistentVolumeClaim: &corev1.PersistentVolumeClaimVolumeSource{ClaimName: s.BaseCacheClaim}}})
@@ -359,25 +370,6 @@ func RenderBuildPod(ib *v1alpha1.ImageBuild) (*corev1.Pod, error) {
 			if volumes[i].Name == "trivy-db" {
 				volumes[i].VolumeSource = corev1.VolumeSource{PersistentVolumeClaim: &corev1.PersistentVolumeClaimVolumeSource{ClaimName: s.TrivyCacheClaim}}
 				break
-			}
-		}
-	}
-	if rescan {
-		inits = []corev1.Container{prepare, scan}
-		volumes = []corev1.Volume{
-			emptyDir("work"), emptyDir("base"), emptyDir("checked"), emptyDir("trivy-db"), emptyDir("trivy-cache"), emptyDir("scan-tmp"), emptyDir("scan"),
-			secretItems("prepare-input", imagebuild.InputSpec, imagebuild.InputPullToken, imagebuild.InputDBToken, imagebuild.InputRescanToken, imagebuild.InputRequest),
-			secretItems("publish-input", imagebuild.InputPushToken, imagebuild.InputNonce, imagebuild.InputRequest),
-		}
-		if s.BaseCacheClaim != "" {
-			volumes = append(volumes, corev1.Volume{Name: "base-cache", VolumeSource: corev1.VolumeSource{PersistentVolumeClaim: &corev1.PersistentVolumeClaimVolumeSource{ClaimName: s.BaseCacheClaim}}})
-		}
-		if s.TrivyCacheClaim != "" {
-			for i := range volumes {
-				if volumes[i].Name == "trivy-db" {
-					volumes[i].VolumeSource = corev1.VolumeSource{PersistentVolumeClaim: &corev1.PersistentVolumeClaimVolumeSource{ClaimName: s.TrivyCacheClaim}}
-					break
-				}
 			}
 		}
 	}

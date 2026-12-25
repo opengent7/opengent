@@ -152,13 +152,6 @@ func BuildDecisionRequest(proto wire.Protocol, model string, f Features, memberC
 	text := prompt.String()
 	var payload any
 	switch proto {
-	case wire.Anthropic:
-		payload = map[string]any{
-			"model":      model,
-			"max_tokens": decisionMaxTokens,
-			"stream":     false,
-			"messages":   []map[string]any{{"role": "user", "content": text}},
-		}
 	case wire.Responses:
 		payload = map[string]any{
 			"model":             model,
@@ -358,6 +351,20 @@ func ApplyReasoningEffort(proto wire.Protocol, body []byte, effort string) []byt
 	var effortBuf [32]byte
 	effortRaw := wire.AppendJSONString(effortBuf[:0], effort)
 
+	setNestedEffort := func(key string) []byte {
+		subObj, hasSub, _ := findFoldedObject(key)
+		var raw []byte
+		if hasSub {
+			raw = subObj.Splice(wire.SpliceOp{Kind: wire.SpliceSetFolded, Key: "effort", RawValue: effortRaw})
+		} else {
+			var b [48]byte
+			raw = append(b[:0], `{"effort":`...)
+			raw = append(raw, effortRaw...)
+			raw = append(raw, '}')
+		}
+		return obj.Splice(wire.SpliceOp{Kind: wire.SpliceSetFolded, Key: key, RawValue: raw})
+	}
+
 	switch proto {
 	case wire.Anthropic:
 		if effort == "none" {
@@ -392,17 +399,7 @@ func ApplyReasoningEffort(proto wire.Protocol, body []byte, effort string) []byt
 			}
 			return obj.Splice(ops[:nOps]...)
 		}
-		subObj, hasSub, _ := findFoldedObject("output_config")
-		var ocRaw []byte
-		if hasSub {
-			ocRaw = subObj.Splice(wire.SpliceOp{Kind: wire.SpliceSetFolded, Key: "effort", RawValue: effortRaw})
-		} else {
-			var b [48]byte
-			ocRaw = append(b[:0], `{"effort":`...)
-			ocRaw = append(ocRaw, effortRaw...)
-			ocRaw = append(ocRaw, '}')
-		}
-		return obj.Splice(wire.SpliceOp{Kind: wire.SpliceSetFolded, Key: "output_config", RawValue: ocRaw})
+		return setNestedEffort("output_config")
 	case wire.Responses:
 		if effort == "none" {
 			hasReasoning := false
@@ -417,17 +414,7 @@ func ApplyReasoningEffort(proto wire.Protocol, body []byte, effort string) []byt
 			}
 			return obj.Splice(wire.SpliceOp{Kind: wire.SpliceDeleteFolded, Key: "reasoning"})
 		}
-		subObj, hasSub, _ := findFoldedObject("reasoning")
-		var rRaw []byte
-		if hasSub {
-			rRaw = subObj.Splice(wire.SpliceOp{Kind: wire.SpliceSetFolded, Key: "effort", RawValue: effortRaw})
-		} else {
-			var b [48]byte
-			rRaw = append(b[:0], `{"effort":`...)
-			rRaw = append(rRaw, effortRaw...)
-			rRaw = append(rRaw, '}')
-		}
-		return obj.Splice(wire.SpliceOp{Kind: wire.SpliceSetFolded, Key: "reasoning", RawValue: rRaw})
+		return setNestedEffort("reasoning")
 	case wire.Gemini:
 		return applyGeminiReasoningEffort(body, effort)
 	default:

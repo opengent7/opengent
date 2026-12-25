@@ -231,7 +231,7 @@ func PickNewInstanceBuild(cands []ImageBuildCandidate, defaultRuntimeID string, 
 		if c := runtimes[b].Compare(runtimes[a]); c != 0 {
 			return c
 		}
-		return compareStrings(b, a)
+		return strings.Compare(b, a)
 	})
 	for _, id := range order {
 		if b, ok := PickImageBuild(published, id, platforms); ok {
@@ -239,16 +239,6 @@ func PickNewInstanceBuild(cands []ImageBuildCandidate, defaultRuntimeID string, 
 		}
 	}
 	return ImageBuildCandidate{}, false
-}
-
-func compareStrings(a, b string) int {
-	switch {
-	case a < b:
-		return -1
-	case a > b:
-		return 1
-	}
-	return 0
 }
 
 type PendingImage struct {

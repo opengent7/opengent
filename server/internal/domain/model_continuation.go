@@ -16,10 +16,6 @@ const (
 	ContinuationRefPrefix  = "sha256:"
 )
 
-func ValidContinuationTTL(ttl time.Duration) bool {
-	return ttl >= MinContinuationTTL && ttl <= MaxContinuationTTL
-}
-
 func ValidResponseID(id string) bool {
 	if id == "" || len(id) > MaxResponseIDLen {
 		return false

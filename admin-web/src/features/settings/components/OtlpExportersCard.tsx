@@ -1,25 +1,18 @@
 import type { components } from "@opengent/sdk";
-import { useMutation, useQuery } from "@tanstack/react-query";
+import { useQuery } from "@tanstack/react-query";
 import { ActivityIcon, PencilIcon, PlusIcon, SendIcon, Trash2Icon } from "~/components/icons";
 import { useState } from "react";
 import { useTranslation } from "react-i18next";
 
 import { api } from "~/api/client";
-import { errorMessage } from "~/api/errors";
 import { ConfirmDialog } from "~/components/ConfirmDialog";
 import { ErrorAlert } from "~/components/ErrorAlert";
+import { FormDialogFooter } from "~/components/FormDialogFooter";
 import { Alert, AlertDescription } from "~/components/ui/alert";
 import { Badge } from "~/components/ui/badge";
 import { Button } from "~/components/ui/button";
 import { Card, CardAction, CardContent, CardHeader, CardTitle } from "~/components/ui/card";
-import { Checkbox } from "~/components/ui/checkbox";
-import {
-  Dialog,
-  DialogContent,
-  DialogFooter,
-  DialogHeader,
-  DialogTitle,
-} from "~/components/ui/dialog";
+import { Dialog, DialogContent, DialogHeader, DialogTitle } from "~/components/ui/dialog";
 import { Field, FieldDescription, FieldError, FieldGroup, FieldLabel } from "~/components/ui/field";
 import { Input } from "~/components/ui/input";
 import { Spinner } from "~/components/ui/spinner";
@@ -32,20 +25,18 @@ import {
   TableHeader,
   TableRow,
 } from "~/components/ui/table";
-import { Textarea } from "~/components/ui/textarea";
-import { toast } from "~/components/ui/toast";
 import { sameOriginUrl } from "~/features/capabilities/components/mcpDialogTypes";
-import { isForbiddenMcpHeader } from "~/features/capabilities/secretFilter";
 import { otlpExportersQuery, settingsKeys } from "~/features/settings/api";
+import {
+  HeadersEditorField,
+  parseCustomHeadersInput,
+} from "~/features/settings/components/HeadersEditorField";
+import { useEndpointProbe } from "~/features/settings/components/useEndpointProbe";
 import { tenantQuery } from "~/features/tenants/api";
 import { useApiMutation } from "~/hooks/useApiMutation";
 import { useDirtyGuard } from "~/hooks/useDirtyGuard";
 
 type OtlpExporter = components["schemas"]["TenantOtlpExporter"];
-
-const HEADER_NAME_RE = /^[A-Za-z0-9-]{1,128}$/;
-// oxlint-disable-next-line no-control-regex -- 与后端 controlCharPattern 一致，拒绝控制字符。
-const CONTROL_RE = /[\x00-\x1f\x7f]/;
 
 function isValidOtlpEndpoint(raw: string): boolean {
   const s = raw.replace(/\/+$/, "");
@@ -65,50 +56,11 @@ function isValidOtlpEndpoint(raw: string): boolean {
   }
 }
 
-function parseHeadersInput(raw: string): {
-  headers: Record<string, string> | undefined;
-  invalidLines: number[];
-  tooMany: boolean;
-} {
-  const lines = raw.split("\n");
-  const out: Record<string, string> = {};
-  const invalidLines: number[] = [];
-  for (let i = 0; i < lines.length; i++) {
-    const trimmed = lines[i]?.trim() ?? "";
-    if (!trimmed) continue;
-    const idx = trimmed.indexOf(":");
-    if (idx <= 0) {
-      invalidLines.push(i + 1);
-      continue;
-    }
-    const k = trimmed.slice(0, idx).trim();
-    const v = trimmed.slice(idx + 1).trim();
-    if (
-      !HEADER_NAME_RE.test(k) ||
-      isForbiddenMcpHeader(k) ||
-      !v ||
-      v.length > 1024 ||
-      CONTROL_RE.test(v)
-    ) {
-      invalidLines.push(i + 1);
-      continue;
-    }
-    out[k] = v;
-  }
-  const count = Object.keys(out).length;
-  return {
-    headers: count > 0 ? out : undefined,
-    invalidLines,
-    tooMany: count > 10,
-  };
-}
-
 export function OtlpExportersCard({ tenant }: { tenant: string }) {
   const { t } = useTranslation(["settings", "common"]);
   const query = useQuery(otlpExportersQuery(tenant));
   const [editing, setEditing] = useState<OtlpExporter | "new" | null>(null);
   const [deleting, setDeleting] = useState<OtlpExporter | null>(null);
-  const [testingIds, setTestingIds] = useState<Set<string>>(() => new Set());
 
   const tenantHeaders = { "X-OpenGent-Tenant": tenant };
 
@@ -120,40 +72,11 @@ export function OtlpExportersCard({ tenant }: { tenant: string }) {
     onSuccess: () => setDeleting(null),
   });
 
-  const probe = useMutation({
-    mutationFn: (exp: OtlpExporter) =>
+  const { testingIds, probe } = useEndpointProbe<OtlpExporter>({
+    mutationFn: (exp) =>
       api.tenants.testOtlpExporter({ path: { exporter: exp.id }, headers: tenantHeaders }),
-    onMutate: (exp) =>
-      setTestingIds((prev) => {
-        const next = new Set(prev);
-        next.add(exp.id);
-        return next;
-      }),
-    onSuccess: (res, exp) => {
-      if (res.ok) {
-        toast.add({
-          type: "success",
-          title: t("settings:otlp.testOk", { name: exp.name, ms: res.latency_ms }),
-        });
-      } else {
-        toast.add({
-          type: "error",
-          title: t("settings:otlp.testFailed", {
-            name: exp.name,
-            reason: res.error_class
-              ? `${res.error_class}${res.status_code ? ` (HTTP ${res.status_code})` : ""}`
-              : `HTTP ${res.status_code ?? 0}`,
-          }),
-        });
-      }
-    },
-    onError: (err) => toast.add({ type: "error", title: errorMessage(err) }),
-    onSettled: (_data, _err, exp) =>
-      setTestingIds((prev) => {
-        const next = new Set(prev);
-        next.delete(exp.id);
-        return next;
-      }),
+    okTitle: (exp, ms) => t("settings:otlp.testOk", { name: exp.name, ms }),
+    failedTitle: (exp, reason) => t("settings:otlp.testFailed", { name: exp.name, reason }),
   });
 
   const items = query.data?.items ?? [];
@@ -335,7 +258,7 @@ function OtlpExporterDialog({
 
   const parsedHeaders = clearHeaders
     ? { headers: {}, invalidLines: [] as number[], tooMany: false }
-    : parseHeadersInput(headersText);
+    : parseCustomHeadersInput(headersText);
   const hasInvalidHeaderLines = parsedHeaders.invalidLines.length > 0 || parsedHeaders.tooMany;
   const nameTrimmed = name.trim();
   const nameValid =
@@ -444,56 +367,21 @@ function OtlpExporterDialog({
                 <AlertDescription>{t("settings:otlp.originChangeNotice")}</AlertDescription>
               </Alert>
             ) : null}
-            <Field>
-              <FieldLabel htmlFor="otlp-headers">{t("settings:otlp.headers")}</FieldLabel>
-              {initial && initial.header_names.length > 0 ? (
-                <div className="flex flex-wrap items-center gap-1.5 text-xs text-muted-foreground">
-                  <span>{t("settings:otlp.existingHeaders")}</span>
-                  {initial.header_names.map((h) => (
-                    <Badge key={h} variant="secondary" className="font-mono text-xs">
-                      {h}
-                    </Badge>
-                  ))}
-                </div>
-              ) : null}
-              <Textarea
-                id="otlp-headers"
-                rows={3}
-                className="font-mono text-xs"
-                placeholder="Authorization: Bearer ..."
-                disabled={clearHeaders}
-                value={headersText}
-                onChange={(e) => setHeadersText(e.target.value)}
-              />
-              {hasInvalidHeaderLines ? (
-                <FieldError>
-                  {parsedHeaders.tooMany
-                    ? t("settings:alerts.headersTooMany")
-                    : t("settings:otlp.headersInvalid", {
-                        lines: parsedHeaders.invalidLines.join(", "),
-                      })}
-                </FieldError>
-              ) : (
-                <FieldDescription>
-                  {initial && initial.header_names.length > 0
-                    ? t("settings:otlp.headersReplaceWarning")
-                    : t("settings:otlp.headersHelp")}
-                </FieldDescription>
-              )}
-              {initial && initial.header_names.length > 0 ? (
-                <label className="mt-1 flex items-center gap-2 text-xs">
-                  <Checkbox
-                    checked={clearHeaders}
-                    onCheckedChange={(c) => {
-                      const next = Boolean(c);
-                      setClearHeaders(next);
-                      if (next) setHeadersText("");
-                    }}
-                  />
-                  <span>{t("settings:otlp.clearHeaders")}</span>
-                </label>
-              ) : null}
-            </Field>
+            <HeadersEditorField
+              id="otlp-headers"
+              label={t("settings:otlp.headers")}
+              existingNames={initial?.header_names ?? []}
+              value={headersText}
+              onChange={setHeadersText}
+              clearHeaders={clearHeaders}
+              onClearHeadersChange={setClearHeaders}
+              parsed={parsedHeaders}
+              invalidMessage={t("settings:otlp.headersInvalid", {
+                lines: parsedHeaders.invalidLines.join(", "),
+              })}
+              helpMessage={t("settings:otlp.headersHelp")}
+              tooManyMessage={t("settings:alerts.headersTooMany")}
+            />
             <Field
               orientation="horizontal"
               className="items-center justify-between rounded-md border p-3"
@@ -539,21 +427,17 @@ function OtlpExporterDialog({
             </Field>
           </FieldGroup>
         </div>
-        <DialogFooter>
-          <Button variant="outline" disabled={save.isPending} onClick={guard.requestClose}>
-            {t("common:actions.cancel")}
-          </Button>
-          <Button
-            disabled={!valid || save.isPending}
-            onClick={() => {
-              setError(null);
-              save.mutate(undefined, { onError: setError });
-            }}
-          >
-            {save.isPending ? <Spinner data-icon="inline-start" /> : null}
-            {t("common:actions.save")}
-          </Button>
-        </DialogFooter>
+        <FormDialogFooter
+          cancelLabel={t("common:actions.cancel")}
+          submitLabel={t("common:actions.save")}
+          onCancel={guard.requestClose}
+          onSubmit={() => {
+            setError(null);
+            save.mutate(undefined, { onError: setError });
+          }}
+          disabled={!valid}
+          saving={save.isPending}
+        />
       </DialogContent>
       <ConfirmDialog {...guard.confirmProps} />
     </Dialog>

@@ -4,6 +4,7 @@ import (
 	"context"
 	"net/http"
 	"net/http/httptest"
+	"slices"
 	"strings"
 	"testing"
 
@@ -262,13 +263,7 @@ func TestDefaultGateBFixturesCoversAllD143Variants(t *testing.T) {
 			clis = []string{"t3"}
 		}
 		sorted := append([]string(nil), clis...)
-		for i := range sorted {
-			for j := i + 1; j < len(sorted); j++ {
-				if sorted[j] < sorted[i] {
-					sorted[i], sorted[j] = sorted[j], sorted[i]
-				}
-			}
-		}
+		slices.Sort(sorted)
 		for _, cli := range sorted {
 			w := httptest.NewRecorder()
 			res, err := p.Call(ctx, modelgateway.CallRequest{

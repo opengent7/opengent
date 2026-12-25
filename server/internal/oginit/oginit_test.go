@@ -589,7 +589,7 @@ func TestWriteSecrets(t *testing.T) {
 	if err := os.WriteFile(filepath.Join(dir, "stale"), []byte("old"), 0o600); err != nil {
 		t.Fatal(err)
 	}
-	write := func(files string) error { return writeSecrets(strings.NewReader(files), dir) }
+	write := func(files string) error { return writeSecretsVerified(strings.NewReader(files), dir, nil) }
 	if err := write(`[{"name":"gh-token","content":"ghp_x"},{"name":"id_ed25519","content":"KEY"}]`); err != nil {
 		t.Fatal(err)
 	}
@@ -611,10 +611,10 @@ func TestWriteSecrets(t *testing.T) {
 		t.Fatalf("rotated content: %q", b)
 	}
 	missing := filepath.Join(dir, "missing")
-	if err := writeSecrets(strings.NewReader(`[]`), missing); err != nil {
+	if err := writeSecretsVerified(strings.NewReader(`[]`), missing, nil); err != nil {
 		t.Fatal(err)
 	}
-	if err := writeSecrets(strings.NewReader(`[{"name":"a","content":"x"}]`), missing); err == nil {
+	if err := writeSecretsVerified(strings.NewReader(`[{"name":"a","content":"x"}]`), missing, nil); err == nil {
 		t.Fatal("writing secrets without the tmpfs must fail")
 	}
 }

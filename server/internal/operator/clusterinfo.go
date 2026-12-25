@@ -148,7 +148,6 @@ func (c *ClusterInfo) podRequests(ctx context.Context) (requested, external map[
 	for {
 		requested, external = map[string]*tunnelv1.Resources{}, map[string]*tunnelv1.Resources{}
 		cont := ""
-		retry := false
 		for {
 			opts := []client.ListOption{client.Limit(pageSize)}
 			if cont != "" {
@@ -161,12 +160,10 @@ func (c *ClusterInfo) podRequests(ctx context.Context) (requested, external map[
 			if err := c.Reader.List(ctx, pods, opts...); err != nil {
 				if useFieldSelector && cont == "" && isUnsupportedFieldSelectorError(err) {
 					useFieldSelector = false
-					retry = true
 					break
 				}
 				if cont != "" && (apierrors.IsResourceExpired(err) || apierrors.IsGone(err)) && !retriedExpired {
 					retriedExpired = true
-					retry = true
 					break
 				}
 				c.Logger.WarnContext(ctx, "list pods", "error", err)
@@ -178,9 +175,6 @@ func (c *ClusterInfo) podRequests(ctx context.Context) (requested, external map[
 				return requested, external, true
 			}
 			cont = pods.Continue
-		}
-		if !retry {
-			return c.lastPodRequestsSnapshot()
 		}
 	}
 }

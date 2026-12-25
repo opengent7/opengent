@@ -110,12 +110,6 @@ func (w *Wrapper) AddRule(r Rule) {
 	w.mu.Unlock()
 }
 
-func (w *Wrapper) ClearRules() {
-	w.mu.Lock()
-	w.rules = nil
-	w.mu.Unlock()
-}
-
 func (w *Wrapper) Trace() []Event {
 	w.mu.Lock()
 	defer w.mu.Unlock()

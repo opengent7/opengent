@@ -158,6 +158,43 @@ func TestWaitStoppedConfirmsDisappearingResourceWhileWaitResultKeepsWaiting(t *t
 		t.Fatalf("WaitStopped on absent CR = (%+v, %v), want PhaseStopped", res, err)
 	}
 
+	t.Run("empty attempt waits for observed current spec attempt", func(t *testing.T) {
+		spec := ensureSpec("", false)
+		spec.AttemptID = "op_stop.1"
+		ai, err := cl.Ensure(context.Background(), spec)
+		if err != nil {
+			t.Fatal(err)
+		}
+		ai.Spec.Running = false
+		ai.Status.Phase = v1alpha1.PhaseStopped
+		ai.Status.ObservedAttemptID = ""
+		if err := fc.Update(context.Background(), ai); err != nil {
+			t.Fatal(err)
+		}
+		shortCtx, shortCancel := context.WithTimeout(context.Background(), 80*time.Millisecond)
+		defer shortCancel()
+		if got, err := cl.WaitStopped(shortCtx, instance, ""); !errors.Is(err, context.DeadlineExceeded) {
+			t.Fatalf("WaitStopped with empty attempt and unobserved CR = (%+v, %v), want DeadlineExceeded", got, err)
+		}
+		ai.Status.ObservedAttemptID = "op_old.1"
+		if err := fc.Update(context.Background(), ai); err != nil {
+			t.Fatal(err)
+		}
+		staleCtx, staleCancel := context.WithTimeout(context.Background(), 80*time.Millisecond)
+		defer staleCancel()
+		if got, err := cl.WaitStopped(staleCtx, instance, ""); !errors.Is(err, context.DeadlineExceeded) {
+			t.Fatalf("WaitStopped with empty attempt and stale observed attempt = (%+v, %v), want DeadlineExceeded", got, err)
+		}
+		ai.Status.ObservedAttemptID = ai.Spec.AttemptID
+		if err := fc.Update(context.Background(), ai); err != nil {
+			t.Fatal(err)
+		}
+		res, err := cl.WaitStopped(context.Background(), instance, "")
+		if err != nil || res.Phase != v1alpha1.PhaseStopped {
+			t.Fatalf("WaitStopped with empty attempt and observed current spec attempt = (%+v, %v), want PhaseStopped", res, err)
+		}
+	})
+
 	ensureCtx, ensureCancel := context.WithCancel(context.Background())
 	ensureCancel()
 	if _, err := cl.WaitResult(ensureCtx, instance, "op_ensure.1", nil); !errors.Is(err, context.Canceled) {

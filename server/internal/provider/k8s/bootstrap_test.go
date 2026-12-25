@@ -269,7 +269,7 @@ func TestBootstrapSecretRequiresInstanceController(t *testing.T) {
 			if err := attachBootstrapSecretOwner(t.Context(), c, c, ai, *owner, true); err == nil {
 				t.Error("accepted a conflicting bootstrap controller")
 			}
-			if err := WriteBootstrapSecretForAttempt(t.Context(), c, tenant, project, instance, ai.Spec.AttemptID, nil); err == nil {
+			if err := WriteBootstrapSecretForAttemptWithFence(t.Context(), c, tenant, project, instance, ai.Spec.AttemptID, 0, nil); err == nil {
 				t.Error("rotated credentials belonging to a different controller")
 			}
 			got, err := getBootstrapSecret(t, c)

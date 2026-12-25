@@ -6,39 +6,22 @@ import { afterEach, expect, it, vi } from "vite-plus/test";
 
 import { api } from "~/api/client";
 import { toast } from "~/components/ui/toast";
-import type { GatewayProvider, UpstreamModel } from "~/features/model-gateway/api";
+import type { UpstreamModel } from "~/features/model-gateway/api";
+import { makeGatewayProvider } from "~/features/model-gateway/components/providerTestFixtures";
 import { UpstreamModelPicker } from "~/features/model-gateway/components/UpstreamModelPicker";
 
 afterEach(() => vi.restoreAllMocks());
 
-const CPA: GatewayProvider = {
+const CPA = makeGatewayProvider({
   id: "mgw_cpa",
   plugin_key: "cliproxyapi",
-  conversion: "opengent",
   provider_kind: "external_connector",
-  plugin_version: "",
   name: "CLIProxy 研发",
   upstream_provider: "",
-  upstream_base_url: "",
   backend_version: "v8.0.36",
   inference_base_url: "https://cpa.example.com",
   inference_key_last4: "-key",
-  management_base_url: "",
-  management_key_last4: "",
-  external_scope_ref: "",
-  management_scope: "none",
-  management_identity: "",
-  management_result: "",
-  status: "active",
-  allowed_project_ids: [],
-  model_sync: "off",
-  fetch_models: true,
-  auto_disable_missing: false,
-  disable_on_empty_list: false,
-  notify_email: false,
-  created_at: "2026-10-21T08:00:00Z",
-  updated_at: "2026-10-21T08:00:00Z",
-};
+});
 
 function setup(result: () => Promise<unknown>) {
   const list = vi

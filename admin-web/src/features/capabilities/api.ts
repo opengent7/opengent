@@ -201,6 +201,23 @@ type RawPostFn = (
   init: Record<string, unknown>,
 ) => Promise<{ data?: unknown; error?: unknown; response: Response }>;
 
+async function rawPost<T>(
+  tenant: string,
+  path: string,
+  init: Omit<Record<string, unknown>, "headers">,
+  extraHeaders?: Record<string, string>,
+): Promise<T> {
+  const { data, error, response } = await (api.raw.POST as unknown as RawPostFn)(path, {
+    ...init,
+    headers: { ...tenantHeaders(tenant), ...extraHeaders },
+    bodySerializer: (b: unknown) => b,
+  });
+  if (error !== undefined || !response.ok) {
+    throw await OpenGentApiError.fromResponse(response, error);
+  }
+  return data as T;
+}
+
 export async function probeSkillSource(
   input:
     | {
@@ -231,21 +248,20 @@ export async function probeSkillSource(
       headers,
     });
   }
-  const { data, error, response } = await (api.raw.POST as unknown as RawPostFn)("/skills:probe", {
-    params: {
-      query: {
-        scope: input.scope,
-        project_id: input.projectId || undefined,
+  return rawPost<ProbeSkillResponse>(
+    input.tenant,
+    "/skills:probe",
+    {
+      params: {
+        query: {
+          scope: input.scope,
+          project_id: input.projectId || undefined,
+        },
       },
+      body: input.file,
     },
-    body: input.file,
-    bodySerializer: (b: unknown) => b,
-    headers: { ...headers, "Content-Type": "application/zip" },
-  });
-  if (error !== undefined || !response.ok) {
-    throw await OpenGentApiError.fromResponse(response, error);
-  }
-  return data as ProbeSkillResponse;
+    { "Content-Type": "application/zip" },
+  );
 }
 
 export async function batchImportSkills(
@@ -269,15 +285,9 @@ export async function batchImportSkills(
   const form = new FormData();
   form.append("file", input.file);
   form.append("meta", JSON.stringify(input.meta));
-  const { data, error, response } = await (api.raw.POST as unknown as RawPostFn)("/skills:import", {
+  return rawPost<ImportSkillsResponse>(input.tenant, "/skills:import", {
     body: form,
-    bodySerializer: (b: unknown) => b,
-    headers,
   });
-  if (error !== undefined || !response.ok) {
-    throw await OpenGentApiError.fromResponse(response, error);
-  }
-  return data as ImportSkillsResponse;
 }
 
 const VERSION_PATHS = {
@@ -299,18 +309,13 @@ export async function createVersion(
   }
   const path = VERSION_PATHS[kind];
   const params = kind === "skill" ? { path: { skill: id } } : { path: { plugin: id } };
-  const { data, error, response } = await (
-    api.raw.POST as unknown as (
-      p: string,
-      init: Record<string, unknown>,
-    ) => Promise<{ data?: unknown; error?: unknown; response: Response }>
-  )(path, {
-    params,
-    body: input.file,
-    bodySerializer: (b: unknown) => b,
-    headers: { ...headers, "Content-Type": "application/zip" },
-  });
-  if (error !== undefined || !response.ok)
-    throw await OpenGentApiError.fromResponse(response, error);
-  return data;
+  return rawPost<unknown>(
+    tenant,
+    path,
+    {
+      params,
+      body: input.file,
+    },
+    { "Content-Type": "application/zip" },
+  );
 }

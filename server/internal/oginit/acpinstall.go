@@ -881,10 +881,7 @@ var acpEnvAllowed = map[string]bool{
 	"HTTPS_PROXY": true, "HTTP_PROXY": true, "NO_PROXY": true, "https_proxy": true, "http_proxy": true, "no_proxy": true,
 }
 
-func (a *AgentExec) InstallACP(ctx context.Context, in []ACPInstall, env map[string]string) []ACPInstallResult {
-	if len(in) == 0 {
-		return nil
-	}
+func (a *AgentExec) runInstallCommand(ctx context.Context, subcommand string, in []ACPInstall, payload any, env map[string]string) []ACPInstallResult {
 	extra := acpProxyEnv(env)
 	fail := func(err error) []ACPInstallResult {
 		out := make([]ACPInstallResult, 0, len(in))
@@ -893,46 +890,33 @@ func (a *AgentExec) InstallACP(ctx context.Context, in []ACPInstall, env map[str
 		}
 		return out
 	}
-	b, err := json.Marshal(in)
+	b, err := json.Marshal(payload)
 	if err != nil {
 		return fail(err)
 	}
-	out, err := a.runEnv(ctx, ACPInstallTimeout, extra, b, a.Self, "install-acp")
+	out, err := a.runEnv(ctx, ACPInstallTimeout, extra, b, a.Self, subcommand)
 	if err != nil {
 		return fail(err)
 	}
 	var res []ACPInstallResult
 	if err := json.Unmarshal(lastJSON(out), &res); err != nil {
-		return fail(fmt.Errorf("install-acp output: %w", err))
+		return fail(fmt.Errorf("%s output: %w", subcommand, err))
 	}
 	return res
+}
+
+func (a *AgentExec) InstallACP(ctx context.Context, in []ACPInstall, env map[string]string) []ACPInstallResult {
+	if len(in) == 0 {
+		return nil
+	}
+	return a.runInstallCommand(ctx, "install-acp", in, in, env)
 }
 
 func (a *AgentExec) InstallCLI(ctx context.Context, in []ACPInstall, sync bool, env map[string]string) []ACPInstallResult {
 	if len(in) == 0 && !sync {
 		return nil
 	}
-	extra := acpProxyEnv(env)
-	fail := func(err error) []ACPInstallResult {
-		out := make([]ACPInstallResult, 0, len(in))
-		for _, x := range in {
-			out = append(out, ACPInstallResult{Key: x.Key, Version: x.Version, Error: shortError(err)})
-		}
-		return out
-	}
-	b, err := json.Marshal(cliInstallPayload{Installs: in, Sync: sync})
-	if err != nil {
-		return fail(err)
-	}
-	out, err := a.runEnv(ctx, ACPInstallTimeout, extra, b, a.Self, "install-cli")
-	if err != nil {
-		return fail(err)
-	}
-	var res []ACPInstallResult
-	if err := json.Unmarshal(lastJSON(out), &res); err != nil {
-		return fail(fmt.Errorf("install-cli output: %w", err))
-	}
-	return res
+	return a.runInstallCommand(ctx, "install-cli", in, cliInstallPayload{Installs: in, Sync: sync}, env)
 }
 
 func ListInstalledCLIOverrides(home string) []string {

@@ -294,25 +294,6 @@ func TestLiveK8sVAPRealPodsAndCRDCEL(t *testing.T) {
 
 	repoRoot := filepath.Join("..", "..", "..")
 
-	staticRaw, err := os.ReadFile(filepath.Join(repoRoot, "deploy", "k8s", "admission-policies.static.yaml"))
-	if err != nil {
-		t.Fatal(err)
-	}
-	var staticVAP admissionregistrationv1.ValidatingAdmissionPolicy
-	for _, doc := range strings.Split(string(staticRaw), "\n---") {
-		if strings.Contains(doc, "kind: ValidatingAdmissionPolicy\n") {
-			if err := yaml.Unmarshal([]byte(doc), &staticVAP); err != nil {
-				t.Fatal(err)
-			}
-			break
-		}
-	}
-	if _, err := kube.AdmissionregistrationV1().ValidatingAdmissionPolicies().Create(ctx, &staticVAP, metav1.CreateOptions{DryRun: []string{metav1.DryRunAll}}); err == nil {
-		t.Log("NOTE: K3s v1.37.3 API server accepted .static.k8s.io on dry-run (ManifestBasedAdmissionControlConfig gate may be off or allow dry-run)")
-	} else {
-		t.Logf("PASS KEP-5793 static suffix check: regular API rejected %s as expected: %v", staticVAP.Name, err)
-	}
-
 	apiRaw, err := os.ReadFile(filepath.Join(repoRoot, "deploy", "k8s", "admission-policies.yaml"))
 	if err != nil {
 		t.Fatal(err)

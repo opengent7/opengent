@@ -94,10 +94,7 @@ type Parsed struct {
 	Insecure   bool
 }
 
-func validateAPIServerURL(raw, field string, checkMaxChars, blockLoopback bool) error {
-	if checkMaxChars && utf8.RuneCountInString(raw) > MaxAPIServerChars {
-		return fieldErr(field, fmt.Errorf("%w: api_server exceeds maximum length", ErrInvalidCredential))
-	}
+func validateAPIServerURL(raw, field string, blockLoopback bool) error {
 	u, err := url.Parse(raw)
 	if err != nil || u.Scheme != "https" || u.Host == "" {
 		return fieldErr(field, fmt.Errorf("%w: the API server must be an https:// address", ErrInvalidCredential))
@@ -166,7 +163,7 @@ func ParseWithOptions(c Credential, opts ParseOptions) (*Parsed, error) {
 			return nil, fieldErr(serverField, fmt.Errorf("%w: api_server exceeds maximum length", ErrInvalidCredential))
 		}
 		cluster.Server = strings.TrimSpace(cluster.Server)
-		if err := validateAPIServerURL(cluster.Server, serverField, true, opts.BlockLoopback); err != nil {
+		if err := validateAPIServerURL(cluster.Server, serverField, opts.BlockLoopback); err != nil {
 			return nil, err
 		}
 		cfg, err = clientcmd.NewNonInteractiveClientConfig(*raw, ctxName, &clientcmd.ConfigOverrides{}, nil).ClientConfig()
@@ -202,7 +199,7 @@ func ParseWithOptions(c Credential, opts ParseOptions) (*Parsed, error) {
 	default:
 		return nil, fieldErr("kind", fmt.Errorf("%w: kind must be kubeconfig or token", ErrInvalidCredential))
 	}
-	if err := validateAPIServerURL(cfg.Host, serverField, false, opts.BlockLoopback); err != nil {
+	if err := validateAPIServerURL(cfg.Host, serverField, opts.BlockLoopback); err != nil {
 		return nil, err
 	}
 	if cfg.Insecure && !opts.AllowInsecure {

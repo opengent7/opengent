@@ -68,45 +68,11 @@ func FetchRuntimeManifest(ctx context.Context, imageRef string, opts InspectOpti
 	ctx, cancel := context.WithTimeout(ctx, timeout)
 	defer cancel()
 
-	effectiveRef, insecure, allowPrivate, usePlatformAuth, err := resolveInspectTarget(imageRef, opts)
+	ref, remoteOpts, _, err := prepareRemoteInspect(ctx, imageRef, opts, func(tr http.RoundTripper) http.RoundTripper {
+		return &limitedBodyTransport{base: tr, limit: maxInspectResponseBytes}
+	}, "runtime-inspector", 2*time.Minute)
 	if err != nil {
-		return domain.RuntimeManifest{}, fmt.Errorf("%w: %w", ErrRegistryInspect, err)
-	}
-	var nameOpts []name.Option
-	if insecure {
-		nameOpts = append(nameOpts, name.Insecure)
-	}
-	ref, err := name.NewDigest(effectiveRef, nameOpts...)
-	if err != nil {
-		return domain.RuntimeManifest{}, fmt.Errorf("%w: parse image digest: %w", ErrRegistryInspect, err)
-	}
-
-	tr := opts.Transport
-	if tr == nil {
-		if allowPrivate {
-			tr = sharedPrivateInspectTransport()
-		} else {
-			tr = sharedPublicInspectTransport()
-		}
-	}
-	tr = &limitedBodyTransport{base: tr, limit: maxInspectResponseBytes}
-	remoteOpts := []remote.Option{
-		remote.WithContext(ctx),
-		remote.WithTransport(tr),
-	}
-	switch {
-	case opts.Auth != nil:
-		remoteOpts = append(remoteOpts, remote.WithAuth(opts.Auth))
-	case usePlatformAuth && opts.PlatformSigner != nil:
-		tok, _, err := opts.PlatformSigner.Issue("runtime-inspector", []domain.RegistryAccess{
-			{Type: "repository", Name: ref.Context().RepositoryStr(), Actions: []string{"pull"}},
-		}, 2*time.Minute)
-		if err != nil {
-			return domain.RuntimeManifest{}, fmt.Errorf("%w: issue platform registry token: %w", ErrRegistryInspect, err)
-		}
-		remoteOpts = append(remoteOpts, remote.WithAuth(&authn.Bearer{Token: tok}))
-	default:
-		remoteOpts = append(remoteOpts, remote.WithAuthFromKeychain(authn.DefaultKeychain))
+		return domain.RuntimeManifest{}, err
 	}
 
 	desc, err := remote.Get(ref, remoteOpts...)
@@ -119,6 +85,58 @@ func FetchRuntimeManifest(ctx context.Context, imageRef string, opts InspectOpti
 		return domain.RuntimeManifest{}, fmt.Errorf("%w: %w", ErrRegistryInspect, err)
 	}
 	return inspected.evidence.manifest, nil
+}
+
+func prepareRemoteInspect(
+	ctx context.Context,
+	imageRef string,
+	opts InspectOptions,
+	wrapTransport func(http.RoundTripper) http.RoundTripper,
+	tokenSubject string,
+	tokenTTL time.Duration,
+) (name.Digest, []remote.Option, bool, error) {
+	effectiveRef, insecure, allowPrivate, usePlatformAuth, err := resolveInspectTarget(imageRef, opts)
+	if err != nil {
+		return name.Digest{}, nil, false, fmt.Errorf("%w: %w", ErrRegistryInspect, err)
+	}
+	var nameOpts []name.Option
+	if insecure {
+		nameOpts = append(nameOpts, name.Insecure)
+	}
+	ref, err := name.NewDigest(effectiveRef, nameOpts...)
+	if err != nil {
+		return name.Digest{}, nil, false, fmt.Errorf("%w: parse image digest: %w", ErrRegistryInspect, err)
+	}
+	tr := opts.Transport
+	if tr == nil {
+		if allowPrivate {
+			tr = sharedPrivateInspectTransport()
+		} else {
+			tr = sharedPublicInspectTransport()
+		}
+	}
+	if wrapTransport != nil {
+		tr = wrapTransport(tr)
+	}
+	remoteOpts := []remote.Option{
+		remote.WithContext(ctx),
+		remote.WithTransport(tr),
+	}
+	switch {
+	case opts.Auth != nil:
+		remoteOpts = append(remoteOpts, remote.WithAuth(opts.Auth))
+	case usePlatformAuth && opts.PlatformSigner != nil:
+		tok, _, err := opts.PlatformSigner.Issue(tokenSubject, []domain.RegistryAccess{
+			{Type: "repository", Name: ref.Context().RepositoryStr(), Actions: []string{"pull"}},
+		}, tokenTTL)
+		if err != nil {
+			return name.Digest{}, nil, false, fmt.Errorf("%w: issue platform registry token: %w", ErrRegistryInspect, err)
+		}
+		remoteOpts = append(remoteOpts, remote.WithAuth(&authn.Bearer{Token: tok}))
+	default:
+		remoteOpts = append(remoteOpts, remote.WithAuthFromKeychain(authn.DefaultKeychain))
+	}
+	return ref, remoteOpts, usePlatformAuth, nil
 }
 
 type runtimeManifestEvidence struct {
@@ -450,17 +468,21 @@ type limitedBodyTransport struct {
 	limit int64
 }
 
+func limitResponseBody(resp *http.Response, limit int64) (*http.Response, error) {
+	if resp.ContentLength > limit {
+		_ = resp.Body.Close()
+		return nil, fmt.Errorf("registry response size %d exceeds %d bytes", resp.ContentLength, limit)
+	}
+	resp.Body = &strictLimitReadCloser{rc: resp.Body, remain: limit}
+	return resp, nil
+}
+
 func (t *limitedBodyTransport) RoundTrip(req *http.Request) (*http.Response, error) {
 	resp, err := t.base.RoundTrip(req)
 	if err != nil || resp == nil || resp.Body == nil {
 		return resp, err
 	}
-	if resp.ContentLength > t.limit {
-		_ = resp.Body.Close()
-		return nil, fmt.Errorf("registry response size %d exceeds %d bytes", resp.ContentLength, t.limit)
-	}
-	resp.Body = &strictLimitReadCloser{rc: resp.Body, remain: t.limit}
-	return resp, nil
+	return limitResponseBody(resp, t.limit)
 }
 
 type strictLimitReadCloser struct {

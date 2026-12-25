@@ -7,7 +7,6 @@ import (
 	"errors"
 	"net/http"
 	"net/http/httptrace"
-	"net/netip"
 	"net/url"
 	"slices"
 	"strings"
@@ -18,7 +17,6 @@ import (
 
 	"github.com/opengent7/opengent/server/internal/domain"
 	"github.com/opengent7/opengent/server/internal/egress"
-	"github.com/opengent7/opengent/server/internal/egress/policy"
 	"github.com/opengent7/opengent/server/internal/modelgateway"
 	"github.com/opengent7/opengent/server/internal/modelgateway/native"
 	"github.com/opengent7/opengent/server/internal/modelgateway/wire"
@@ -243,43 +241,46 @@ func (p *CredentialProxy) serveInternal(w http.ResponseWriter, r *http.Request, 
 	_ = json.NewEncoder(w).Encode(res)
 }
 
-func (g *ModelGateway) discoverModels(ctx context.Context, p *CredentialProxy, req ConnectionTestRequest, probe ModelConnectionProbe) ModelDiscoveryResult {
-	done := func(class string) ModelDiscoveryResult {
-		return ModelDiscoveryResult{Models: []modelgateway.UpstreamModel{}, ErrorClass: class, CheckedAt: p.now().UTC()}
-	}
+func (g *ModelGateway) prepareSavedProbe(
+	ctx context.Context, p *CredentialProxy, req ConnectionTestRequest, probe ModelConnectionProbe, requireModels bool, credLogMsg string,
+) (context.Context, context.CancelFunc, modelgateway.Plugin, modelgateway.Upstream, string) {
 	plugin, ok := g.Plugins[probe.PluginKey]
 	switch {
 	case !probe.Active:
-		return done(domain.GatewayTestDisabled)
+		return ctx, nil, nil, modelgateway.Upstream{}, domain.GatewayTestDisabled
 	case !probe.External && probe.FetchModelsDisabled && !domain.IsCloudUpstreamProvider(probe.UpstreamProvider):
-		return done(domain.GatewayTestUnsupported)
+		return ctx, nil, nil, modelgateway.Upstream{}, domain.GatewayTestUnsupported
 	case !ok:
-		return done(domain.GatewayTestPluginUnavailable)
+		return ctx, nil, nil, modelgateway.Upstream{}, domain.GatewayTestPluginUnavailable
 	}
-	lister, ok := plugin.(modelgateway.ModelsPlugin)
+	if requireModels {
+		if _, ok := plugin.(modelgateway.ModelsPlugin); !ok || plugin.Manifest().CapabilityStatus(modelgateway.CapabilityModels) != modelgateway.CapabilitySupported {
+			return ctx, nil, nil, modelgateway.Upstream{}, domain.GatewayTestUnsupported
+		}
+	}
 	switch {
-	case !ok || plugin.Manifest().CapabilityStatus(modelgateway.CapabilityModels) != modelgateway.CapabilitySupported:
-		return done(domain.GatewayTestUnsupported)
 	case probe.BaseURL == nil:
-		return done(domain.GatewayTestNoAddress)
+		return ctx, nil, nil, modelgateway.Upstream{}, domain.GatewayTestNoAddress
 	case !probe.External && probe.AccountID == "":
-		return done(domain.GatewayTestNoCredential)
+		return ctx, nil, nil, modelgateway.Upstream{}, domain.GatewayTestNoCredential
 	}
 	ctx, cancel := context.WithTimeout(ctx, g.testTimeout())
-	defer cancel()
 	cred, err := g.loadProbeCredential(ctx, req.TenantID, req.ProviderID, probe.AccountID, probe.ProviderUpdatedAt)
 	switch {
 	case errors.Is(err, ErrCredentialDenied):
-		return done(domain.GatewayTestNoCredential)
+		cancel()
+		return ctx, nil, nil, modelgateway.Upstream{}, domain.GatewayTestNoCredential
 	case err != nil:
-		p.Logger.ErrorContext(ctx, "load model gateway credential for model discovery", "tenant_id", req.TenantID,
+		p.Logger.ErrorContext(ctx, credLogMsg, "tenant_id", req.TenantID,
 			"provider_id", req.ProviderID, "account_id", probe.AccountID, "error", err)
-		return done(domain.GatewayTestInternal)
+		cancel()
+		return ctx, nil, nil, modelgateway.Upstream{}, domain.GatewayTestInternal
 	}
 	if !credentialAllowedForUpstream(cred, ResolvedUpstreamURL{
 		URL: probe.BaseURL, UpstreamProvider: probe.UpstreamProvider, CloudConfig: probe.CloudConfig, PluginDefaultURL: probe.PluginDefaultURL,
 	}) || !credentialAllowedForCatalog(cred, probe.ModelsURL, probe.UpstreamProvider, probe.CloudConfig) {
-		return done(domain.GatewayTestNoCredential)
+		cancel()
+		return ctx, nil, nil, modelgateway.Upstream{}, domain.GatewayTestNoCredential
 	}
 	if !probe.External && probe.AuthHeader != "" {
 		cred.Header = probe.AuthHeader
@@ -289,17 +290,30 @@ func (g *ModelGateway) discoverModels(ctx context.Context, p *CredentialProxy, r
 		modelsURL, _ = url.Parse(probe.ModelsURL)
 	}
 	if !probe.External && probe.PluginKey == native.PluginKey {
-		lister = native.New(native.Options{
+		plugin = native.New(native.Options{
 			Client: g.savedNativeProbeClient(), Clock: p.Clock, MagpieHost: g.MagpiePlugins,
 			ChatGPTEndpoints: g.ChatGPTEndpoints, CopilotEndpoints: g.CopilotEndpoints,
 		})
 	}
-	models, err := lister.ListModels(ctx, modelgateway.Upstream{
+	up := modelgateway.Upstream{
 		TenantID: req.TenantID, AccountID: probe.AccountID,
 		BaseURL: probe.BaseURL, PathStyle: probe.PathStyle, ModelsURL: modelsURL, Protocol: probe.Protocol, Credential: cred,
 		UpstreamProvider: probe.UpstreamProvider, CloudConfig: probe.CloudConfig,
 		ExternalAccountRef: probe.ExternalAccountRef, TokenVersion: probe.TokenVersion, PlanType: probe.PlanType,
-	})
+	}
+	return ctx, cancel, plugin, up, ""
+}
+
+func (g *ModelGateway) discoverModels(ctx context.Context, p *CredentialProxy, req ConnectionTestRequest, probe ModelConnectionProbe) ModelDiscoveryResult {
+	done := func(class string) ModelDiscoveryResult {
+		return ModelDiscoveryResult{Models: []modelgateway.UpstreamModel{}, ErrorClass: class, CheckedAt: p.now().UTC()}
+	}
+	ctx, cancel, plugin, up, errClass := g.prepareSavedProbe(ctx, p, req, probe, true, "load model gateway credential for model discovery")
+	if errClass != "" {
+		return done(errClass)
+	}
+	defer cancel()
+	models, err := plugin.(modelgateway.ModelsPlugin).ListModels(ctx, up)
 	if err != nil {
 		return done(testErrorClass(ctx, err))
 	}
@@ -328,56 +342,19 @@ func (g *ModelGateway) testConnection(ctx context.Context, p *CredentialProxy, r
 			OK: class == "", ErrorClass: class, LatencyMS: max(end.Sub(start).Milliseconds(), 0), CheckedAt: end.UTC(),
 		}
 	}
-	plugin, ok := g.Plugins[probe.PluginKey]
-	switch {
-	case !probe.Active:
-		return done(domain.GatewayTestDisabled)
-	case !probe.External && probe.FetchModelsDisabled && !domain.IsCloudUpstreamProvider(probe.UpstreamProvider):
-		return done(domain.GatewayTestUnsupported)
-	case !ok:
-		return done(domain.GatewayTestPluginUnavailable)
-	case probe.BaseURL == nil:
-		return done(domain.GatewayTestNoAddress)
-	case !probe.External && probe.AccountID == "":
-		return done(domain.GatewayTestNoCredential)
+	ctx, cancel, probePlugin, up, errClass := g.prepareSavedProbe(ctx, p, req, probe, false, "load model gateway credential for test")
+	if errClass != "" {
+		return done(errClass)
 	}
-	ctx, cancel := context.WithTimeout(ctx, g.testTimeout())
 	defer cancel()
-	cred, err := g.loadProbeCredential(ctx, req.TenantID, req.ProviderID, probe.AccountID, probe.ProviderUpdatedAt)
-	switch {
-	case errors.Is(err, ErrCredentialDenied):
-		return done(domain.GatewayTestNoCredential)
-	case err != nil:
-		p.Logger.ErrorContext(ctx, "load model gateway credential for test", "tenant_id", req.TenantID,
-			"provider_id", req.ProviderID, "account_id", probe.AccountID, "error", err)
-		return done(domain.GatewayTestInternal)
-	}
-	if !credentialAllowedForUpstream(cred, ResolvedUpstreamURL{
-		URL: probe.BaseURL, UpstreamProvider: probe.UpstreamProvider, CloudConfig: probe.CloudConfig, PluginDefaultURL: probe.PluginDefaultURL,
-	}) || !credentialAllowedForCatalog(cred, probe.ModelsURL, probe.UpstreamProvider, probe.CloudConfig) {
-		return done(domain.GatewayTestNoCredential)
-	}
-	if !probe.External && probe.AuthHeader != "" {
-		cred.Header = probe.AuthHeader
-	}
-	var modelsURL *url.URL
-	if probe.ModelsURL != "" {
-		modelsURL, _ = url.Parse(probe.ModelsURL)
-	}
 	var refreshedCredBuf []byte
 	defer func() { clear(refreshedCredBuf) }()
-	up := modelgateway.Upstream{
-		TenantID: req.TenantID, AccountID: probe.AccountID,
-		BaseURL: probe.BaseURL, PathStyle: probe.PathStyle, ModelsURL: modelsURL, Protocol: probe.Protocol, Credential: cred,
-		UpstreamProvider: probe.UpstreamProvider, CloudConfig: probe.CloudConfig,
-		ExternalAccountRef: probe.ExternalAccountRef, TokenVersion: probe.TokenVersion, PlanType: probe.PlanType,
-	}
 	if !probe.External && domain.IsMagpiePluginProvider(probe.UpstreamProvider) {
 		tid, pid, aid := req.TenantID, req.ProviderID, probe.AccountID
 		cas := AccountCredentialCAS{
-			SecretID:         cred.SecretID,
-			BoundDestination: cred.BoundDestination,
-			SecretUpdatedAt:  cred.SecretUpdatedAt,
+			SecretID:         up.Credential.SecretID,
+			BoundDestination: up.Credential.BoundDestination,
+			SecretUpdatedAt:  up.Credential.SecretUpdatedAt,
 		}
 		updater := g.CredentialUpdater
 		up.OnCredentialRefresh = func(rctx context.Context, updated []byte) {
@@ -392,13 +369,6 @@ func (g *ModelGateway) testConnection(ctx context.Context, p *CredentialProxy, r
 				}
 			}
 		}
-	}
-	probePlugin := plugin
-	if !probe.External && probe.PluginKey == native.PluginKey {
-		probePlugin = native.New(native.Options{
-			Client: g.savedNativeProbeClient(), Clock: p.Clock, MagpieHost: g.MagpiePlugins,
-			ChatGPTEndpoints: g.ChatGPTEndpoints, CopilotEndpoints: g.CopilotEndpoints,
-		})
 	}
 	if err := probePlugin.ValidateConnection(ctx, up); err != nil {
 		return done(testErrorClass(ctx, err))
@@ -436,20 +406,12 @@ func testErrorClass(ctx context.Context, err error) string {
 	return domain.GatewayTestInternal
 }
 
-func isProbeLoopback(a netip.Addr) bool {
-	return policy.IsLoopbackAddr(a)
-}
-
-func newProbeHTTPClient(lookup egress.Lookup) *http.Client {
-	return egress.NewDirectNoLoopbackClient(lookup)
-}
-
 func (g *ModelGateway) probeHTTPClient() *http.Client {
 	if g.ProbeClient != nil {
 		return g.ProbeClient
 	}
 	g.probeClientOnce.Do(func() {
-		g.defaultProbeClient = newProbeHTTPClient(nil)
+		g.defaultProbeClient = egress.NewDirectNoLoopbackClient(nil)
 	})
 	return g.defaultProbeClient
 }
@@ -539,7 +501,11 @@ func (g *ModelGateway) probeTimeout() time.Duration {
 	return DefaultProtocolDetectTimeout
 }
 
-func (p *CredentialProxy) serveDetectProtocols(w http.ResponseWriter, r *http.Request, leaf *x509.Certificate) {
+func (p *CredentialProxy) serveTransientProbe(
+	w http.ResponseWriter, r *http.Request, leaf *x509.Certificate, logMsg string,
+	decode func(w http.ResponseWriter, r *http.Request) (tenantID, providerID string, transientKey []byte, ok bool),
+	run func(ctx context.Context, g *ModelGateway, transientKey []byte, saved *ModelConnectionProbe) any,
+) {
 	g := p.ModelGateway
 	if g == nil || g.Routes == nil {
 		http.NotFound(w, r)
@@ -554,22 +520,19 @@ func (p *CredentialProxy) serveDetectProtocols(w http.ResponseWriter, r *http.Re
 		http.Error(w, "method not allowed", http.StatusMethodNotAllowed)
 		return
 	}
-	var req ProtocolDetectRequest
-	if err := json.NewDecoder(http.MaxBytesReader(w, r.Body, 32<<10)).Decode(&req); err != nil || req.TenantID == "" {
-		http.Error(w, "tenant_id is required", http.StatusBadRequest)
+	tenantID, providerID, transientKey, ok := decode(w, r)
+	if !ok {
 		return
 	}
-	transientKey := []byte(req.APIKey)
-	req.APIKey = ""
 	defer clear(transientKey)
 
 	var saved *ModelConnectionProbe
-	if req.ProviderID != "" {
+	if providerID != "" {
 		if g.Connections == nil {
 			http.NotFound(w, r)
 			return
 		}
-		probe, err := g.Connections.ModelConnectionProbe(r.Context(), req.TenantID, req.ProviderID)
+		probe, err := g.Connections.ModelConnectionProbe(r.Context(), tenantID, providerID)
 		switch {
 		case errors.Is(err, ErrModelConnectionNotFound):
 			w.Header().Set("Content-Type", "application/json")
@@ -577,78 +540,66 @@ func (p *CredentialProxy) serveDetectProtocols(w http.ResponseWriter, r *http.Re
 			_, _ = w.Write([]byte(connectionNotFoundBody))
 			return
 		case err != nil:
-			p.Logger.ErrorContext(r.Context(), "load model gateway connection for protocol detect", "tenant_id", req.TenantID, "provider_id", req.ProviderID, "error", err)
+			p.Logger.ErrorContext(r.Context(), logMsg, "tenant_id", tenantID, "provider_id", providerID, "error", err)
 			http.Error(w, "model gateway unavailable", http.StatusServiceUnavailable)
 			return
 		}
 		saved = &probe
 	}
 
-	res := g.detectProtocols(r.Context(), p, req, transientKey, saved)
-	okCount := 0
-	for _, it := range res.Results {
-		if it.OK {
-			okCount++
-		}
-	}
-	p.Logger.InfoContext(r.Context(), "model gateway protocol detect",
-		"tenant_id", req.TenantID, "provider_id", req.ProviderID,
-		"protocols_ok", okCount, "per_model", req.PerModel, "matrix_rows", len(res.ModelMatrix))
+	res := run(r.Context(), g, transientKey, saved)
 	w.Header().Set("Content-Type", "application/json")
 	_ = json.NewEncoder(w).Encode(res)
 }
 
+func (p *CredentialProxy) serveDetectProtocols(w http.ResponseWriter, r *http.Request, leaf *x509.Certificate) {
+	var req ProtocolDetectRequest
+	p.serveTransientProbe(w, r, leaf, "load model gateway connection for protocol detect",
+		func(w http.ResponseWriter, r *http.Request) (string, string, []byte, bool) {
+			if err := json.NewDecoder(http.MaxBytesReader(w, r.Body, 32<<10)).Decode(&req); err != nil || req.TenantID == "" {
+				http.Error(w, "tenant_id is required", http.StatusBadRequest)
+				return "", "", nil, false
+			}
+			key := []byte(req.APIKey)
+			req.APIKey = ""
+			return req.TenantID, req.ProviderID, key, true
+		},
+		func(ctx context.Context, g *ModelGateway, transientKey []byte, saved *ModelConnectionProbe) any {
+			res := g.detectProtocols(ctx, p, req, transientKey, saved)
+			okCount := 0
+			for _, it := range res.Results {
+				if it.OK {
+					okCount++
+				}
+			}
+			p.Logger.InfoContext(ctx, "model gateway protocol detect",
+				"tenant_id", req.TenantID, "provider_id", req.ProviderID,
+				"protocols_ok", okCount, "per_model", req.PerModel, "matrix_rows", len(res.ModelMatrix))
+			return res
+		},
+	)
+}
+
 func (p *CredentialProxy) serveFetchModels(w http.ResponseWriter, r *http.Request, leaf *x509.Certificate) {
-	g := p.ModelGateway
-	if g == nil || g.Routes == nil {
-		http.NotFound(w, r)
-		return
-	}
-	if !isControlPlane(leaf) {
-		http.Error(w, "control plane certificate required", http.StatusForbidden)
-		return
-	}
-	if r.Method != http.MethodPost {
-		w.Header().Set("Allow", http.MethodPost)
-		http.Error(w, "method not allowed", http.StatusMethodNotAllowed)
-		return
-	}
 	var req FetchModelsRequest
-	if err := json.NewDecoder(http.MaxBytesReader(w, r.Body, 16<<10)).Decode(&req); err != nil || req.TenantID == "" {
-		http.Error(w, "tenant_id is required", http.StatusBadRequest)
-		return
-	}
-	transientKey := []byte(req.APIKey)
-	req.APIKey = ""
-	defer clear(transientKey)
-
-	var saved *ModelConnectionProbe
-	if req.ProviderID != "" {
-		if g.Connections == nil {
-			http.NotFound(w, r)
-			return
-		}
-		probe, err := g.Connections.ModelConnectionProbe(r.Context(), req.TenantID, req.ProviderID)
-		switch {
-		case errors.Is(err, ErrModelConnectionNotFound):
-			w.Header().Set("Content-Type", "application/json")
-			w.WriteHeader(http.StatusNotFound)
-			_, _ = w.Write([]byte(connectionNotFoundBody))
-			return
-		case err != nil:
-			p.Logger.ErrorContext(r.Context(), "load model gateway connection for fetch models", "tenant_id", req.TenantID, "provider_id", req.ProviderID, "error", err)
-			http.Error(w, "model gateway unavailable", http.StatusServiceUnavailable)
-			return
-		}
-		saved = &probe
-	}
-
-	res := g.fetchTransientModels(r.Context(), p, req, transientKey, saved)
-	p.Logger.InfoContext(r.Context(), "model gateway transient fetch models",
-		"tenant_id", req.TenantID, "provider_id", req.ProviderID,
-		"models", len(res.Models), "truncated", res.Truncated, "error_class", res.ErrorClass)
-	w.Header().Set("Content-Type", "application/json")
-	_ = json.NewEncoder(w).Encode(res)
+	p.serveTransientProbe(w, r, leaf, "load model gateway connection for fetch models",
+		func(w http.ResponseWriter, r *http.Request) (string, string, []byte, bool) {
+			if err := json.NewDecoder(http.MaxBytesReader(w, r.Body, 16<<10)).Decode(&req); err != nil || req.TenantID == "" {
+				http.Error(w, "tenant_id is required", http.StatusBadRequest)
+				return "", "", nil, false
+			}
+			key := []byte(req.APIKey)
+			req.APIKey = ""
+			return req.TenantID, req.ProviderID, key, true
+		},
+		func(ctx context.Context, g *ModelGateway, transientKey []byte, saved *ModelConnectionProbe) any {
+			res := g.fetchTransientModels(ctx, p, req, transientKey, saved)
+			p.Logger.InfoContext(ctx, "model gateway transient fetch models",
+				"tenant_id", req.TenantID, "provider_id", req.ProviderID,
+				"models", len(res.Models), "truncated", res.Truncated, "error_class", res.ErrorClass)
+			return res
+		},
+	)
 }
 
 func (g *ModelGateway) loadProbeCredential(ctx context.Context, tenantID, providerID, accountID string, expectedUpdatedAt time.Time) (modelgateway.Credential, error) {
@@ -959,6 +910,19 @@ func resolveProbeCloudConfig(saved *ModelConnectionProbe, reqProvider string, re
 	return up, cfg, true
 }
 
+func preferredProtocolOrder(preferred wire.Protocol) []wire.Protocol {
+	switch preferred {
+	case wire.Anthropic:
+		return []wire.Protocol{wire.Anthropic, wire.Chat, wire.Responses, wire.Gemini}
+	case wire.Responses:
+		return []wire.Protocol{wire.Responses, wire.Chat, wire.Anthropic, wire.Gemini}
+	case wire.Gemini:
+		return []wire.Protocol{wire.Gemini, wire.Chat, wire.Responses, wire.Anthropic}
+	default:
+		return []wire.Protocol{wire.Chat, wire.Responses, wire.Anthropic, wire.Gemini}
+	}
+}
+
 func (g *ModelGateway) fetchTransientModels(ctx context.Context, p *CredentialProxy, req FetchModelsRequest, transientKey []byte, saved *ModelConnectionProbe) ModelDiscoveryResult {
 	done := func(class string) ModelDiscoveryResult {
 		return ModelDiscoveryResult{Models: []modelgateway.UpstreamModel{}, ErrorClass: class, CheckedAt: p.now().UTC()}
@@ -1002,17 +966,7 @@ func (g *ModelGateway) fetchTransientModels(ctx context.Context, p *CredentialPr
 	if preferred == "" && saved != nil && saved.BaseAPI != "" {
 		preferred = wire.Protocol(saved.BaseAPI)
 	}
-	var protoOrder []wire.Protocol
-	switch preferred {
-	case wire.Anthropic:
-		protoOrder = []wire.Protocol{wire.Anthropic, wire.Chat, wire.Responses, wire.Gemini}
-	case wire.Responses:
-		protoOrder = []wire.Protocol{wire.Responses, wire.Chat, wire.Anthropic, wire.Gemini}
-	case wire.Gemini:
-		protoOrder = []wire.Protocol{wire.Gemini, wire.Chat, wire.Responses, wire.Anthropic}
-	default:
-		protoOrder = []wire.Protocol{wire.Chat, wire.Responses, wire.Anthropic, wire.Gemini}
-	}
+	protoOrder := preferredProtocolOrder(preferred)
 	var chosenProto wire.Protocol
 	var chosenURL *url.URL
 	for _, proto := range protoOrder {
@@ -1216,17 +1170,7 @@ func (g *ModelGateway) detectProtocols(ctx context.Context, p *CredentialProxy, 
 			if preferred == "" && saved != nil && saved.BaseAPI != "" {
 				preferred = wire.Protocol(saved.BaseAPI)
 			}
-			var listOrder []wire.Protocol
-			switch preferred {
-			case wire.Anthropic:
-				listOrder = []wire.Protocol{wire.Anthropic, wire.Chat, wire.Responses, wire.Gemini}
-			case wire.Responses:
-				listOrder = []wire.Protocol{wire.Responses, wire.Chat, wire.Anthropic, wire.Gemini}
-			case wire.Gemini:
-				listOrder = []wire.Protocol{wire.Gemini, wire.Chat, wire.Responses, wire.Anthropic}
-			default:
-				listOrder = []wire.Protocol{wire.Chat, wire.Responses, wire.Anthropic, wire.Gemini}
-			}
+			listOrder := preferredProtocolOrder(preferred)
 			var listProto wire.Protocol
 			var listRaw string
 			for _, cand := range listOrder {

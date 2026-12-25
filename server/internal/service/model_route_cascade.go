@@ -102,11 +102,12 @@ func cascadeCatalogEntryUpdateTx(
 
 	return rewriteRouteGroupsTx(ctx, q, clk, rec, tenantID, userID, "catalog_entry_updated",
 		matchMember, matchDecision,
-		func(strategy, manualRef string, draftMembers []domain.RouteMember, draftCR *domain.ContentRoutingPolicy) (
-			nextMembers []domain.RouteMember, membersChanged bool, nextCR *domain.ContentRoutingPolicy, crChanged bool, manualPickDisabled bool,
-		) {
-			nextMembers = make([]domain.RouteMember, len(draftMembers))
-			copy(nextMembers, draftMembers)
+		func(strategy, manualRef string, draftMembers []domain.RouteMember, draftCR *domain.ContentRoutingPolicy) routeGroupRewrite {
+			rw := routeGroupRewrite{
+				Members:        make([]domain.RouteMember, len(draftMembers)),
+				ContentRouting: draftCR,
+			}
+			copy(rw.Members, draftMembers)
 			for i, m := range draftMembers {
 				if !matchMember(m) {
 					continue
@@ -122,34 +123,33 @@ func cascadeCatalogEntryUpdateTx(
 						en := false
 						cp.Enabled = &en
 						if isActiveManualPick(strategy, manualRef, draftMembers, i) {
-							manualPickDisabled = true
+							rw.ManualPickDisabled = true
 						}
 					}
 				} else if !slices.Contains(newEntry.Protocols, cp.Protocol) {
-					if alt := pickUniqueSupportedProtocol(provider, newEntry.Protocols, nextMembers, i, cp); alt != "" {
+					if alt := pickUniqueSupportedProtocol(provider, newEntry.Protocols, rw.Members, i, cp); alt != "" {
 						cp.Protocol = alt
 					} else if wasEnabled {
 						en := false
 						cp.Enabled = &en
 						if isActiveManualPick(strategy, manualRef, draftMembers, i) {
-							manualPickDisabled = true
+							rw.ManualPickDisabled = true
 						}
 					}
 				}
 				if cp.BackendModel != m.BackendModel || cp.BackendRouteRef != m.BackendRouteRef ||
 					cp.Protocol != m.Protocol || cp.IsEnabled() != m.IsEnabled() {
-					membersChanged = true
-					nextMembers[i] = cp
+					rw.MembersChanged = true
+					rw.Members[i] = cp
 				}
 			}
 
-			nextCR = draftCR
 			if draftCR != nil && draftCR.DecisionModel != nil && matchDecision(draftCR.DecisionModel) {
 				cloned := *draftCR
 				dm := *draftCR.DecisionModel
 				if !newEntry.Enabled || newEntry.BackendRouteRef != "" {
 					cloned.DecisionModel = nil
-					crChanged = true
+					rw.ContentChanged = true
 				} else {
 					dm.BackendModel = newEntry.BackendModel
 					if !slices.Contains(newEntry.Protocols, dm.Protocol) {
@@ -157,25 +157,25 @@ func cascadeCatalogEntryUpdateTx(
 							dm.Protocol = alt
 						} else {
 							cloned.DecisionModel = nil
-							crChanged = true
+							rw.ContentChanged = true
 						}
 					}
 					if cloned.DecisionModel != nil {
 						if dm.BackendModel != draftCR.DecisionModel.BackendModel || dm.Protocol != draftCR.DecisionModel.Protocol {
 							cloned.DecisionModel = &dm
-							crChanged = true
+							rw.ContentChanged = true
 						}
 					}
 				}
-				if crChanged {
+				if rw.ContentChanged {
 					if !cloned.Active() {
-						nextCR = nil
+						rw.ContentRouting = nil
 					} else {
-						nextCR = &cloned
+						rw.ContentRouting = &cloned
 					}
 				}
 			}
-			return nextMembers, membersChanged, nextCR, crChanged, manualPickDisabled
+			return rw
 		},
 	)
 }
@@ -232,33 +232,33 @@ func cascadeProviderUpdateTx(
 
 	return rewriteRouteGroupsTx(ctx, q, clk, rec, tenantID, userID, "provider_updated",
 		matchMember, matchDecision,
-		func(strategy, manualRef string, draftMembers []domain.RouteMember, draftCR *domain.ContentRoutingPolicy) (
-			nextMembers []domain.RouteMember, membersChanged bool, nextCR *domain.ContentRoutingPolicy, crChanged bool, manualPickDisabled bool,
-		) {
-			nextMembers = make([]domain.RouteMember, len(draftMembers))
-			copy(nextMembers, draftMembers)
+		func(strategy, manualRef string, draftMembers []domain.RouteMember, draftCR *domain.ContentRoutingPolicy) routeGroupRewrite {
+			rw := routeGroupRewrite{
+				Members:        make([]domain.RouteMember, len(draftMembers)),
+				ContentRouting: draftCR,
+			}
+			copy(rw.Members, draftMembers)
 			for i, m := range draftMembers {
 				if m.ProviderID != newProv.ID || providerHasProtocolURL(newProv, m.Protocol) {
 					continue
 				}
 				cp := m
 				entryProtos := catalogByModel[m.BackendModel+"\x00"+m.BackendRouteRef]
-				if alt := pickUniqueSupportedProtocol(newProv, entryProtos, nextMembers, i, cp); alt != "" {
+				if alt := pickUniqueSupportedProtocol(newProv, entryProtos, rw.Members, i, cp); alt != "" {
 					cp.Protocol = alt
 				} else if cp.IsEnabled() {
 					en := false
 					cp.Enabled = &en
 					if isActiveManualPick(strategy, manualRef, draftMembers, i) {
-						manualPickDisabled = true
+						rw.ManualPickDisabled = true
 					}
 				}
 				if cp.Protocol != m.Protocol || cp.IsEnabled() != m.IsEnabled() {
-					membersChanged = true
-					nextMembers[i] = cp
+					rw.MembersChanged = true
+					rw.Members[i] = cp
 				}
 			}
 
-			nextCR = draftCR
 			if draftCR != nil && draftCR.DecisionModel != nil && draftCR.DecisionModel.ProviderID == newProv.ID &&
 				!providerHasProtocolURL(newProv, draftCR.DecisionModel.Protocol) {
 				cloned := *draftCR
@@ -270,16 +270,30 @@ func cascadeProviderUpdateTx(
 				} else {
 					cloned.DecisionModel = nil
 				}
-				crChanged = true
+				rw.ContentChanged = true
 				if !cloned.Active() {
-					nextCR = nil
+					rw.ContentRouting = nil
 				} else {
-					nextCR = &cloned
+					rw.ContentRouting = &cloned
 				}
 			}
-			return nextMembers, membersChanged, nextCR, crChanged, manualPickDisabled
+			return rw
 		},
 	)
+}
+
+type routeGroupRewrite struct {
+	Members            []domain.RouteMember
+	MembersChanged     bool
+	ManualMemberRef    string
+	ManualRefChanged   bool
+	ContentRouting     *domain.ContentRoutingPolicy
+	ContentChanged     bool
+	ManualPickDisabled bool
+}
+
+func (r routeGroupRewrite) changed() bool {
+	return r.MembersChanged || r.ManualRefChanged || r.ContentChanged
 }
 
 func rewriteRouteGroupsTx(
@@ -290,9 +304,7 @@ func rewriteRouteGroupsTx(
 	tenantID, userID, reason string,
 	matchMember func(domain.RouteMember) bool,
 	matchDecision func(*domain.DecisionModelConfig) bool,
-	transform func(strategy, manualRef string, members []domain.RouteMember, cr *domain.ContentRoutingPolicy) (
-		nextMembers []domain.RouteMember, membersChanged bool, nextCR *domain.ContentRoutingPolicy, crChanged bool, manualPickDisabled bool,
-	),
+	transform func(strategy, manualRef string, members []domain.RouteMember, cr *domain.ContentRoutingPolicy) routeGroupRewrite,
 ) ([]DetachedRouteGroup, error) {
 	if err := q.LockTenantModelRouteAutoGroups(ctx, tenantID); err != nil {
 		return nil, err
@@ -355,7 +367,7 @@ func rewriteRouteGroupsTx(
 			return nil, err
 		}
 
-		nextMembers, membersChanged, nextCR, crChanged, manualPickDisabled := transform(cur.Strategy, cur.ManualMemberRef, draftMembers, draftCR)
+		rw := transform(cur.Strategy, cur.ManualMemberRef, draftMembers, draftCR)
 
 		publishedAffected := false
 		if cur.Status == domain.RouteGroupPublished && cur.PublishedRevisionID.Valid {
@@ -369,15 +381,15 @@ func rewriteRouteGroupsTx(
 				publishedAffected = publishedRevisionMatches(prevRev.StrategySnapshot, prevRev.MembersSnapshot, matchMember, matchDecision)
 			}
 		}
-		if !membersChanged && !crChanged && !publishedAffected {
+		if !rw.changed() && !publishedAffected {
 			continue
 		}
 
-		if membersChanged {
+		if rw.MembersChanged {
 			if err := q.DeleteModelRouteMembers(ctx, sqlc.DeleteModelRouteMembersParams{TenantID: tenantID, RouteGroupID: cur.ID}); err != nil {
 				return nil, err
 			}
-			for _, m := range nextMembers {
+			for _, m := range rw.Members {
 				if err := q.CreateModelRouteMember(ctx, sqlc.CreateModelRouteMemberParams{
 					ID: m.ID, TenantID: tenantID, RouteGroupID: cur.ID, ProviderID: m.ProviderID,
 					BackendModel: m.BackendModel, BackendRouteRef: m.BackendRouteRef, Protocol: m.Protocol,
@@ -389,14 +401,17 @@ func rewriteRouteGroupsTx(
 		}
 
 		updated := cur
-		if membersChanged || crChanged {
+		if rw.changed() {
 			arg := sqlc.UpdateModelRouteGroupDraftParams{
 				TenantID:           tenantID,
 				ID:                 cur.ID,
 				KeepPublishedClean: false,
 			}
-			if crChanged {
-				arg.ContentRouting = domain.MarshalContentRouting(nextCR)
+			if rw.ManualRefChanged {
+				arg.ManualMemberRef = text(rw.ManualMemberRef)
+			}
+			if rw.ContentChanged {
+				arg.ContentRouting = domain.MarshalContentRouting(rw.ContentRouting)
 			}
 			updated, err = q.UpdateModelRouteGroupDraft(ctx, arg)
 			if err != nil {
@@ -405,9 +420,9 @@ func rewriteRouteGroupsTx(
 		}
 
 		action := routeDetachActionDraftUpdated
-		if cur.Status == domain.RouteGroupPublished && (membersChanged || crChanged || publishedAffected) {
-			enabledCount, distinctProviders := countEnabledMembersAndProviders(nextMembers)
-			canRepublish := !manualPickDisabled && enabledCount > 0 &&
+		if cur.Status == domain.RouteGroupPublished {
+			enabledCount, distinctProviders := countEnabledMembersAndProviders(rw.Members)
+			canRepublish := !rw.ManualPickDisabled && enabledCount > 0 &&
 				(cur.ManagedMode != domain.RouteGroupManagedAuto || distinctProviders >= minAutoProviders)
 
 			republished := false
@@ -436,7 +451,7 @@ func rewriteRouteGroupsTx(
 			params := map[string]any{
 				"reason":  reason,
 				"action":  action,
-				"members": membersParam(nextMembers),
+				"members": membersParam(rw.Members),
 			}
 			if action == routeDetachActionDisabled {
 				params["status"] = domain.RouteGroupDisabled
@@ -462,11 +477,12 @@ func rewriteRouteGroupsTx(
 	return updatedGroups, nil
 }
 
-func cleanupPoliciesForDeletedProviderTx(
+func updateGatewayPoliciesForUpdateTx(
 	ctx context.Context,
 	q *sqlc.Queries,
 	rec *audit.Recorder,
-	tenantID, providerID string,
+	tenantID string,
+	rewrite func(row sqlc.ModelGatewayPolicy) (enabled bool, conditions, actions []byte, params map[string]any, changed bool, err error),
 ) (int, error) {
 	rows, err := q.ListAllModelGatewayPoliciesForUpdate(ctx, tenantID)
 	if err != nil {
@@ -474,31 +490,12 @@ func cleanupPoliciesForDeletedProviderTx(
 	}
 	updatedCount := 0
 	for _, row := range rows {
-		var acts domain.ModelGatewayPolicyActions
-		if len(row.Actions) > 0 {
-			if err := json.Unmarshal(row.Actions, &acts); err != nil {
-				continue
-			}
-		}
-		if !slices.Contains(acts.PreferProviderIDs, providerID) {
-			continue
-		}
-		filtered := make([]string, 0, len(acts.PreferProviderIDs))
-		for _, id := range acts.PreferProviderIDs {
-			if id != providerID {
-				filtered = append(filtered, id)
-			}
-		}
-		acts.PreferProviderIDs = filtered
-		hasAction := acts.Deny || acts.CapMaxTokens != nil || acts.SetReasoningEffort != "" ||
-			len(acts.PreferProviderIDs) > 0 || acts.RequirePIIRedaction || acts.InjectSystemPrompt != nil
-		enabled := row.Enabled
-		if !hasAction {
-			enabled = false
-		}
-		actsJSON, err := json.Marshal(acts)
+		enabled, conditions, actions, params, changed, err := rewrite(row)
 		if err != nil {
 			return updatedCount, err
+		}
+		if !changed {
+			continue
 		}
 		if _, err := q.UpdateModelGatewayPolicy(ctx, sqlc.UpdateModelGatewayPolicyParams{
 			TenantID:    tenantID,
@@ -508,20 +505,13 @@ func cleanupPoliciesForDeletedProviderTx(
 			Enabled:     enabled,
 			Priority:    row.Priority,
 			Mode:        row.Mode,
-			Conditions:  row.Conditions,
-			Actions:     actsJSON,
+			Conditions:  conditions,
+			Actions:     actions,
 		}); err != nil {
 			return updatedCount, err
 		}
 		updatedCount++
 		if rec != nil {
-			params := map[string]any{
-				"reason":              "provider_deleted",
-				"removed_provider_id": providerID,
-			}
-			if enabled != row.Enabled {
-				params["enabled"] = enabled
-			}
 			if err := rec.Record(ctx, q, audit.Entry{
 				TenantID:     tenantID,
 				Action:       "updateModelGatewayPolicy",
@@ -536,31 +526,115 @@ func cleanupPoliciesForDeletedProviderTx(
 	return updatedCount, nil
 }
 
+func updateVirtualKeyBindingsForUpdateTx(
+	ctx context.Context,
+	q *sqlc.Queries,
+	rec *audit.Recorder,
+	tenantID string,
+	rewrite func(k sqlc.ModelVirtualKey) (routeGroupIDs, modelPatterns []string, params map[string]any, changed bool),
+) (int, error) {
+	rows, err := q.ListActiveModelVirtualKeysWithBindingsForUpdate(ctx, tenantID)
+	if err != nil {
+		return 0, err
+	}
+	updatedCount := 0
+	for _, k := range rows {
+		routeGroupIDs, modelPatterns, params, changed := rewrite(k)
+		if !changed {
+			continue
+		}
+		if err := q.UpdateModelVirtualKeyBindings(ctx, sqlc.UpdateModelVirtualKeyBindingsParams{
+			TenantID:      tenantID,
+			ID:            k.ID,
+			RouteGroupIds: routeGroupIDs,
+			ModelPatterns: modelPatterns,
+		}); err != nil {
+			return updatedCount, err
+		}
+		updatedCount++
+		if rec != nil {
+			if err := rec.Record(ctx, q, audit.Entry{
+				TenantID:     tenantID,
+				Action:       "updateModelVirtualKey",
+				ResourceType: "model_virtual_key",
+				ResourceID:   k.ID,
+				Params:       params,
+			}); err != nil {
+				return updatedCount, err
+			}
+		}
+	}
+	return updatedCount, nil
+}
+
+func removeExactString(list []string, target string) ([]string, bool) {
+	if !slices.Contains(list, target) {
+		return list, false
+	}
+	out := make([]string, 0, len(list))
+	for _, id := range list {
+		if id != target {
+			out = append(out, id)
+		}
+	}
+	return out, true
+}
+
+func cleanupPoliciesForDeletedProviderTx(
+	ctx context.Context,
+	q *sqlc.Queries,
+	rec *audit.Recorder,
+	tenantID, providerID string,
+) (int, error) {
+	return updateGatewayPoliciesForUpdateTx(ctx, q, rec, tenantID, func(row sqlc.ModelGatewayPolicy) (bool, []byte, []byte, map[string]any, bool, error) {
+		var acts domain.ModelGatewayPolicyActions
+		if len(row.Actions) > 0 {
+			if err := json.Unmarshal(row.Actions, &acts); err != nil {
+				return false, nil, nil, nil, false, nil
+			}
+		}
+		filtered, changed := removeExactString(acts.PreferProviderIDs, providerID)
+		if !changed {
+			return false, nil, nil, nil, false, nil
+		}
+		acts.PreferProviderIDs = filtered
+		hasAction := acts.Deny || acts.CapMaxTokens != nil || acts.SetReasoningEffort != "" ||
+			len(acts.PreferProviderIDs) > 0 || acts.RequirePIIRedaction || acts.InjectSystemPrompt != nil
+		enabled := row.Enabled
+		if !hasAction {
+			enabled = false
+		}
+		actsJSON, err := json.Marshal(acts)
+		if err != nil {
+			return false, nil, nil, nil, false, err
+		}
+		params := map[string]any{
+			"reason":              "provider_deleted",
+			"removed_provider_id": providerID,
+		}
+		if enabled != row.Enabled {
+			params["enabled"] = enabled
+		}
+		return enabled, row.Conditions, actsJSON, params, true, nil
+	})
+}
+
 func cleanupReferencesForDeletedRouteGroupTx(
 	ctx context.Context,
 	q *sqlc.Queries,
 	rec *audit.Recorder,
 	tenantID, groupID string,
 ) (policiesUpdated, keysUpdated int, err error) {
-	pRows, err := q.ListAllModelGatewayPoliciesForUpdate(ctx, tenantID)
-	if err != nil {
-		return 0, 0, err
-	}
-	for _, row := range pRows {
+	policiesUpdated, err = updateGatewayPoliciesForUpdateTx(ctx, q, rec, tenantID, func(row sqlc.ModelGatewayPolicy) (bool, []byte, []byte, map[string]any, bool, error) {
 		var cond domain.ModelGatewayPolicyConditions
 		if len(row.Conditions) > 0 {
-			if err := json.Unmarshal(row.Conditions, &cond); err != nil {
-				continue
+			if uerr := json.Unmarshal(row.Conditions, &cond); uerr != nil {
+				return false, nil, nil, nil, false, nil
 			}
 		}
-		if !slices.Contains(cond.RouteGroupIDs, groupID) {
-			continue
-		}
-		filtered := make([]string, 0, len(cond.RouteGroupIDs))
-		for _, id := range cond.RouteGroupIDs {
-			if id != groupID {
-				filtered = append(filtered, id)
-			}
+		filtered, changed := removeExactString(cond.RouteGroupIDs, groupID)
+		if !changed {
+			return false, nil, nil, nil, false, nil
 		}
 		cond.RouteGroupIDs = filtered
 		enabled := row.Enabled
@@ -569,84 +643,32 @@ func cleanupReferencesForDeletedRouteGroupTx(
 		}
 		condJSON, merr := json.Marshal(cond)
 		if merr != nil {
-			return policiesUpdated, keysUpdated, merr
+			return false, nil, nil, nil, false, merr
 		}
-		if _, uerr := q.UpdateModelGatewayPolicy(ctx, sqlc.UpdateModelGatewayPolicyParams{
-			TenantID:    tenantID,
-			ID:          row.ID,
-			Name:        row.Name,
-			Description: row.Description,
-			Enabled:     enabled,
-			Priority:    row.Priority,
-			Mode:        row.Mode,
-			Conditions:  condJSON,
-			Actions:     row.Actions,
-		}); uerr != nil {
-			return policiesUpdated, keysUpdated, uerr
+		params := map[string]any{
+			"reason":                 "route_group_deleted",
+			"removed_route_group_id": groupID,
 		}
-		policiesUpdated++
-		if rec != nil {
-			params := map[string]any{
-				"reason":                 "route_group_deleted",
-				"removed_route_group_id": groupID,
-			}
-			if enabled != row.Enabled {
-				params["enabled"] = enabled
-			}
-			if aerr := rec.Record(ctx, q, audit.Entry{
-				TenantID:     tenantID,
-				Action:       "updateModelGatewayPolicy",
-				ResourceType: "model_gateway_policy",
-				ResourceID:   row.ID,
-				Params:       params,
-			}); aerr != nil {
-				return policiesUpdated, keysUpdated, aerr
-			}
+		if enabled != row.Enabled {
+			params["enabled"] = enabled
 		}
+		return enabled, condJSON, row.Actions, params, true, nil
+	})
+	if err != nil {
+		return policiesUpdated, 0, err
 	}
 
-	kRows, err := q.ListActiveModelVirtualKeysWithBindingsForUpdate(ctx, tenantID)
-	if err != nil {
-		return policiesUpdated, keysUpdated, err
-	}
-	for _, k := range kRows {
-		if !slices.Contains(k.RouteGroupIds, groupID) {
-			continue
+	keysUpdated, err = updateVirtualKeyBindingsForUpdateTx(ctx, q, rec, tenantID, func(k sqlc.ModelVirtualKey) ([]string, []string, map[string]any, bool) {
+		remaining, changed := removeExactString(k.RouteGroupIds, groupID)
+		if !changed || len(remaining) == 0 {
+			return nil, nil, nil, false
 		}
-		remaining := make([]string, 0, len(k.RouteGroupIds))
-		for _, id := range k.RouteGroupIds {
-			if id != groupID {
-				remaining = append(remaining, id)
-			}
-		}
-		if len(remaining) == 0 {
-			continue
-		}
-		if uerr := q.UpdateModelVirtualKeyBindings(ctx, sqlc.UpdateModelVirtualKeyBindingsParams{
-			TenantID:      tenantID,
-			ID:            k.ID,
-			RouteGroupIds: remaining,
-			ModelPatterns: k.ModelPatterns,
-		}); uerr != nil {
-			return policiesUpdated, keysUpdated, uerr
-		}
-		keysUpdated++
-		if rec != nil {
-			if aerr := rec.Record(ctx, q, audit.Entry{
-				TenantID:     tenantID,
-				Action:       "updateModelVirtualKey",
-				ResourceType: "model_virtual_key",
-				ResourceID:   k.ID,
-				Params: map[string]any{
-					"reason":                 "route_group_deleted",
-					"removed_route_group_id": groupID,
-				},
-			}); aerr != nil {
-				return policiesUpdated, keysUpdated, aerr
-			}
-		}
-	}
-	return policiesUpdated, keysUpdated, nil
+		return remaining, k.ModelPatterns, map[string]any{
+			"reason":                 "route_group_deleted",
+			"removed_route_group_id": groupID,
+		}, true
+	})
+	return policiesUpdated, keysUpdated, err
 }
 
 func replaceExactString(list []string, oldVal, newVal string) ([]string, bool) {
@@ -675,90 +697,42 @@ func renameRouteGroupSlugReferencesTx(
 	if oldSlug == "" || newSlug == "" || oldSlug == newSlug {
 		return 0, 0, nil
 	}
-	pRows, err := q.ListAllModelGatewayPoliciesForUpdate(ctx, tenantID)
-	if err != nil {
-		return 0, 0, err
-	}
-	for _, row := range pRows {
+	policiesUpdated, err = updateGatewayPoliciesForUpdateTx(ctx, q, rec, tenantID, func(row sqlc.ModelGatewayPolicy) (bool, []byte, []byte, map[string]any, bool, error) {
 		var cond domain.ModelGatewayPolicyConditions
 		if len(row.Conditions) > 0 {
-			if err := json.Unmarshal(row.Conditions, &cond); err != nil {
-				continue
+			if uerr := json.Unmarshal(row.Conditions, &cond); uerr != nil {
+				return false, nil, nil, nil, false, nil
 			}
 		}
 		nextSlugs, changed := replaceExactString(cond.ModelSlugs, oldSlug, newSlug)
 		if !changed {
-			continue
+			return false, nil, nil, nil, false, nil
 		}
 		cond.ModelSlugs = nextSlugs
 		condJSON, merr := json.Marshal(cond)
 		if merr != nil {
-			return policiesUpdated, keysUpdated, merr
+			return false, nil, nil, nil, false, merr
 		}
-		if _, uerr := q.UpdateModelGatewayPolicy(ctx, sqlc.UpdateModelGatewayPolicyParams{
-			TenantID:    tenantID,
-			ID:          row.ID,
-			Name:        row.Name,
-			Description: row.Description,
-			Enabled:     row.Enabled,
-			Priority:    row.Priority,
-			Mode:        row.Mode,
-			Conditions:  condJSON,
-			Actions:     row.Actions,
-		}); uerr != nil {
-			return policiesUpdated, keysUpdated, uerr
-		}
-		policiesUpdated++
-		if rec != nil {
-			if aerr := rec.Record(ctx, q, audit.Entry{
-				TenantID:     tenantID,
-				Action:       "updateModelGatewayPolicy",
-				ResourceType: "model_gateway_policy",
-				ResourceID:   row.ID,
-				Params: map[string]any{
-					"reason":         "route_group_renamed",
-					"old_model_slug": oldSlug,
-					"new_model_slug": newSlug,
-				},
-			}); aerr != nil {
-				return policiesUpdated, keysUpdated, aerr
-			}
-		}
+		return row.Enabled, condJSON, row.Actions, map[string]any{
+			"reason":         "route_group_renamed",
+			"old_model_slug": oldSlug,
+			"new_model_slug": newSlug,
+		}, true, nil
+	})
+	if err != nil {
+		return policiesUpdated, 0, err
 	}
 
-	kRows, err := q.ListActiveModelVirtualKeysWithBindingsForUpdate(ctx, tenantID)
-	if err != nil {
-		return policiesUpdated, keysUpdated, err
-	}
-	for _, k := range kRows {
+	keysUpdated, err = updateVirtualKeyBindingsForUpdateTx(ctx, q, rec, tenantID, func(k sqlc.ModelVirtualKey) ([]string, []string, map[string]any, bool) {
 		nextPatterns, changed := replaceExactString(k.ModelPatterns, oldSlug, newSlug)
 		if !changed {
-			continue
+			return nil, nil, nil, false
 		}
-		if uerr := q.UpdateModelVirtualKeyBindings(ctx, sqlc.UpdateModelVirtualKeyBindingsParams{
-			TenantID:      tenantID,
-			ID:            k.ID,
-			RouteGroupIds: k.RouteGroupIds,
-			ModelPatterns: nextPatterns,
-		}); uerr != nil {
-			return policiesUpdated, keysUpdated, uerr
-		}
-		keysUpdated++
-		if rec != nil {
-			if aerr := rec.Record(ctx, q, audit.Entry{
-				TenantID:     tenantID,
-				Action:       "updateModelVirtualKey",
-				ResourceType: "model_virtual_key",
-				ResourceID:   k.ID,
-				Params: map[string]any{
-					"reason":         "route_group_renamed",
-					"old_model_slug": oldSlug,
-					"new_model_slug": newSlug,
-				},
-			}); aerr != nil {
-				return policiesUpdated, keysUpdated, aerr
-			}
-		}
-	}
-	return policiesUpdated, keysUpdated, nil
+		return k.RouteGroupIds, nextPatterns, map[string]any{
+			"reason":         "route_group_renamed",
+			"old_model_slug": oldSlug,
+			"new_model_slug": newSlug,
+		}, true
+	})
+	return policiesUpdated, keysUpdated, err
 }

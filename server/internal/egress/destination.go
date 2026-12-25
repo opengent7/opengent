@@ -501,43 +501,14 @@ func (t *guardedTransport) check(req *http.Request) (bool, error) {
 
 func (t *guardedTransport) CloseIdleConnections() { t.base.CloseIdleConnections() }
 
-func NewGuardedClient(lookup Lookup) *http.Client {
-	return &http.Client{
-		Transport:     GuardTransport(nil, lookup),
-		CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse },
-	}
-}
-
 func NewDNSNoLoopbackGuardedClient(lookup Lookup) *http.Client {
-	return &http.Client{
-		Transport:     guardTransport(nil, lookup, false, true, false),
-		CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse },
-	}
+	return NewGuardedClientWithOptions(nil, lookup, GuardOptions{BlockDNSLoopback: true})
 }
 
 func NewDirectDNSNoLoopbackClient(lookup Lookup) *http.Client {
-	base, _ := http.DefaultTransport.(*http.Transport)
-	direct := base.Clone()
-	direct.Proxy = nil
-	return &http.Client{
-		Transport:     guardTransport(direct, lookup, false, true, false),
-		CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse },
-	}
-}
-
-func NewNoLoopbackGuardedClient(lookup Lookup) *http.Client {
-	return &http.Client{
-		Transport:     guardTransport(nil, lookup, true, true, false),
-		CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse },
-	}
+	return NewGuardedClientWithOptions(nil, lookup, GuardOptions{Direct: true, BlockDNSLoopback: true})
 }
 
 func NewDirectNoLoopbackClient(lookup Lookup) *http.Client {
-	base, _ := http.DefaultTransport.(*http.Transport)
-	direct := base.Clone()
-	direct.Proxy = nil
-	return &http.Client{
-		Transport:     guardTransport(direct, lookup, true, true, false),
-		CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse },
-	}
+	return NewGuardedClientWithOptions(nil, lookup, GuardOptions{Direct: true, BlockLoopback: true, BlockDNSLoopback: true})
 }

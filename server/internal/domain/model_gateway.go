@@ -281,7 +281,7 @@ func (c UpstreamCloudConfig) Normalize(upstreamProvider string) (UpstreamCloudCo
 	c.PluginProviderID = strings.TrimSpace(c.PluginProviderID)
 	c.PluginNPM = strings.TrimSpace(c.PluginNPM)
 
-	hasPluginFields := c.PluginID != "" || c.PluginSpec != "" || c.PluginProviderID != "" || c.PluginNPM != "" || len(c.PluginOptions) > 0
+	hasPluginFields := c.PluginID != "" || c.PluginSpec != "" || c.PluginProviderID != "" || c.PluginNPM != "" || len(c.PluginOptions) > 0 || c.PluginVersion != "" || c.PluginDigest != ""
 
 	switch upstreamProvider {
 	case UpstreamBedrock:
@@ -589,14 +589,6 @@ func OfficialCloudProviderURL(upstreamProvider string, cfg UpstreamCloudConfig) 
 	return ResolvedProviderURL{}, false
 }
 
-func ResolveNativeProviderURL(upstreamProvider, legacyBase, chatBase, responsesBase, anthropicBase, protocol string) (ResolvedProviderURL, bool) {
-	return ResolveNativeProviderURLWithGemini(upstreamProvider, UpstreamCloudConfig{}, legacyBase, chatBase, responsesBase, anthropicBase, "", protocol)
-}
-
-func ResolveNativeProviderURLWithConfig(upstreamProvider string, cfg UpstreamCloudConfig, legacyBase, chatBase, responsesBase, anthropicBase, protocol string) (ResolvedProviderURL, bool) {
-	return ResolveNativeProviderURLWithGemini(upstreamProvider, cfg, legacyBase, chatBase, responsesBase, anthropicBase, "", protocol)
-}
-
 func ResolveNativeProviderURLWithGemini(upstreamProvider string, cfg UpstreamCloudConfig, legacyBase, chatBase, responsesBase, anthropicBase, geminiBase, protocol string) (ResolvedProviderURL, bool) {
 	if chatBase != "" || responsesBase != "" || anthropicBase != "" || geminiBase != "" {
 		switch protocol {
@@ -665,7 +657,7 @@ func canonicalDestinationHost(u *url.URL) (string, bool) {
 	return host, true
 }
 
-func CredentialDestinationKey(raw string) (string, bool) {
+func destinationKey(raw string, stripModels bool) (string, bool) {
 	u, err := url.Parse(strings.TrimSpace(raw))
 	if err != nil || u.Host == "" || u.User != nil || (!strings.EqualFold(u.Scheme, "https") && !strings.EqualFold(u.Scheme, "http")) {
 		return "", false
@@ -678,31 +670,23 @@ func CredentialDestinationKey(raw string) (string, bool) {
 	host, ok := canonicalDestinationHost(u)
 	if !ok {
 		return "", false
+	}
+	if stripModels {
+		p = strings.TrimRight(p, "/")
+		if strings.HasSuffix(p, "/models") {
+			p = strings.TrimRight(strings.TrimSuffix(p, "/models"), "/")
+		}
 	}
 	p = stripTrailingAPIVersion(p)
 	return scheme + "://" + host + p, true
 }
 
+func CredentialDestinationKey(raw string) (string, bool) {
+	return destinationKey(raw, false)
+}
+
 func CatalogDestinationKey(raw string) (string, bool) {
-	u, err := url.Parse(strings.TrimSpace(raw))
-	if err != nil || u.Host == "" || u.User != nil || (!strings.EqualFold(u.Scheme, "https") && !strings.EqualFold(u.Scheme, "http")) {
-		return "", false
-	}
-	p, ok := canonicalWirePath(u)
-	if !ok {
-		return "", false
-	}
-	scheme := strings.ToLower(u.Scheme)
-	host, ok := canonicalDestinationHost(u)
-	if !ok {
-		return "", false
-	}
-	p = strings.TrimRight(p, "/")
-	if strings.HasSuffix(p, "/models") {
-		p = strings.TrimRight(strings.TrimSuffix(p, "/models"), "/")
-	}
-	p = stripTrailingAPIVersion(p)
-	return scheme + "://" + host + p, true
+	return destinationKey(raw, true)
 }
 
 func stripTrailingAPIVersion(p string) string {
@@ -930,10 +914,6 @@ func (s SavedProviderURLSet) PrimaryConfiguredURL() (string, bool) {
 	return first, first != ""
 }
 
-func DefaultCatalogProtocol(baseAPI, upstreamProvider, chatBase, responsesBase, anthropicBase string) string {
-	return DefaultCatalogProtocolWithGemini(baseAPI, upstreamProvider, chatBase, responsesBase, anthropicBase, "")
-}
-
 func DefaultCatalogProtocolWithGemini(baseAPI, upstreamProvider, chatBase, responsesBase, anthropicBase, geminiBase string) string {
 	switch {
 	case baseAPI == GatewayProtocolAnthropic:
@@ -961,6 +941,23 @@ func DefaultCatalogProtocolWithGemini(baseAPI, upstreamProvider, chatBase, respo
 	}
 }
 
+func parseWireURLBase(raw string) (scheme, hostKey, prefix string, ok bool) {
+	u, err := url.Parse(strings.TrimSpace(raw))
+	if err != nil || u.Host == "" || (u.Scheme != "http" && u.Scheme != "https") ||
+		u.RawQuery != "" || u.Fragment != "" || u.User != nil {
+		return "", "", "", false
+	}
+	wirePath, pok := canonicalWirePath(u)
+	if !pok {
+		return "", "", "", false
+	}
+	hk := BackendHostKey(raw)
+	if hk == "" {
+		return "", "", "", false
+	}
+	return strings.ToLower(u.Scheme), hk, strings.TrimRight(wirePath, "/"), true
+}
+
 func EffectiveWireEndpointURL(baseRaw, proto, pathStyle string) (scheme, hostKey, endpointPath string, ok bool) {
 	var rest string
 	switch proto {
@@ -975,20 +972,10 @@ func EffectiveWireEndpointURL(baseRaw, proto, pathStyle string) (scheme, hostKey
 	default:
 		return "", "", "", false
 	}
-	u, err := url.Parse(strings.TrimSpace(baseRaw))
-	if err != nil || u.Host == "" || (u.Scheme != "http" && u.Scheme != "https") ||
-		u.RawQuery != "" || u.Fragment != "" || u.User != nil {
+	scheme, hk, prefix, ok := parseWireURLBase(baseRaw)
+	if !ok {
 		return "", "", "", false
 	}
-	wirePath, pok := canonicalWirePath(u)
-	if !pok {
-		return "", "", "", false
-	}
-	hk := BackendHostKey(baseRaw)
-	if hk == "" {
-		return "", "", "", false
-	}
-	prefix := strings.TrimRight(wirePath, "/")
 	switch {
 	case proto == GatewayProtocolGemini:
 		prefix = strings.TrimSuffix(prefix, "/v1beta")
@@ -999,24 +986,14 @@ func EffectiveWireEndpointURL(baseRaw, proto, pathStyle string) (scheme, hostKey
 	case strings.HasSuffix(prefix, "/v1"):
 		prefix = strings.TrimSuffix(prefix, "/v1")
 	}
-	return strings.ToLower(u.Scheme), hk, prefix + "/" + rest, true
+	return scheme, hk, prefix + "/" + rest, true
 }
 
 func EffectiveCatalogURL(baseRaw, proto, pathStyle string) (scheme, hostKey, catalogPath string, ok bool) {
-	u, err := url.Parse(strings.TrimSpace(baseRaw))
-	if err != nil || u.Host == "" || (u.Scheme != "http" && u.Scheme != "https") ||
-		u.RawQuery != "" || u.Fragment != "" || u.User != nil {
+	scheme, hk, prefix, ok := parseWireURLBase(baseRaw)
+	if !ok {
 		return "", "", "", false
 	}
-	wirePath, pok := canonicalWirePath(u)
-	if !pok {
-		return "", "", "", false
-	}
-	hk := BackendHostKey(baseRaw)
-	if hk == "" {
-		return "", "", "", false
-	}
-	prefix := strings.TrimRight(wirePath, "/")
 	switch {
 	case proto == GatewayProtocolGemini:
 		if strings.HasSuffix(prefix, "/v1beta") {
@@ -1037,26 +1014,16 @@ func EffectiveCatalogURL(baseRaw, proto, pathStyle string) (scheme, hostKey, cat
 			catalogPath = prefix + "/v1/models"
 		}
 	}
-	return strings.ToLower(u.Scheme), hk, catalogPath, true
+	return scheme, hk, catalogPath, true
 }
 
 func EffectiveProviderCatalogURL(s SavedProviderURLSet, baseAPI string) (scheme, hostKey, catalogPath string, ok bool) {
 	if raw := strings.TrimSpace(s.ModelsURL); raw != "" {
-		mu, err := url.Parse(raw)
-		if err != nil || mu.Host == "" || (mu.Scheme != "http" && mu.Scheme != "https") ||
-			mu.RawQuery != "" || mu.Fragment != "" || mu.User != nil {
+		scheme, hk, mp, pok := parseWireURLBase(raw)
+		if !pok || mp == "" {
 			return "", "", "", false
 		}
-		mp, pok := canonicalWirePath(mu)
-		if !pok {
-			return "", "", "", false
-		}
-		hk := BackendHostKey(raw)
-		mp = strings.TrimRight(mp, "/")
-		if hk == "" || mp == "" {
-			return "", "", "", false
-		}
-		return strings.ToLower(mu.Scheme), hk, mp, true
+		return scheme, hk, mp, true
 	}
 	proto := DefaultCatalogProtocolWithGemini(baseAPI, s.UpstreamProvider, s.ChatBaseURL, s.ResponsesBaseURL, s.AnthropicBaseURL, s.GeminiBaseURL)
 	eff, ok := ResolveNativeProviderURLWithGemini(s.UpstreamProvider, UpstreamCloudConfig{}, s.UpstreamBaseURL, s.ChatBaseURL, s.ResponsesBaseURL, s.AnthropicBaseURL, s.GeminiBaseURL, proto)
@@ -1630,10 +1597,6 @@ func (p PublishProblem) Error() string {
 }
 
 func (p PublishProblem) Unwrap() error { return ErrRouteGroupNotPublishable }
-
-func ValidatePublish(status, strategy string, groupAllowed []string, cands []PublishCandidate) error {
-	return ValidatePublishWithManual(status, strategy, "", groupAllowed, cands)
-}
 
 func ValidatePublishWithManual(status, strategy, manualMemberRef string, groupAllowed []string, cands []PublishCandidate) error {
 	if status == RouteGroupDisabled {

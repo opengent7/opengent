@@ -63,10 +63,6 @@ type InstanceService interface {
 	PreviewDelete(ctx context.Context, instanceIDs []string, force bool) (*service.InstanceDeletePreview, error)
 }
 
-func (a *API) instanceGate(ctx context.Context) (service.EnvironmentGate, error) {
-	return a.Instances.EnvironmentGate(ctx)
-}
-
 func (a *API) confirmInstanceGate(ctx context.Context, before service.EnvironmentGate) service.EnvironmentGate {
 	if !before.Complete() {
 		return before
@@ -83,7 +79,7 @@ func (a *API) confirmInstanceGate(ctx context.Context, before service.Environmen
 }
 
 func (a *API) gatedOp(ctx context.Context, fn func() (*service.InstanceOp, error)) (gen.InstanceOperation, error) {
-	gate, err := a.instanceGate(ctx)
+	gate, err := a.Instances.EnvironmentGate(ctx)
 	if err != nil {
 		return gen.InstanceOperation{}, err
 	}
@@ -100,7 +96,7 @@ func (a *API) actInstance(ctx context.Context, id string, action domain.Instance
 }
 
 func (a *API) gatedInstance(ctx context.Context, fn func() (service.InstanceView, error)) (gen.Instance, error) {
-	gate, err := a.instanceGate(ctx)
+	gate, err := a.Instances.EnvironmentGate(ctx)
 	if err != nil {
 		return gen.Instance{}, err
 	}
@@ -148,7 +144,7 @@ func (a *API) GetInstanceContentAccess(ctx context.Context, req gen.GetInstanceC
 		raw = url.Values{"expected_access": {*req.Params.ExpectedAccess}}.Encode()
 	}
 	ctx = service.WithExpectedContentAccessRaw(attachClientVersion(ctx), raw)
-	before, err := a.instanceGate(ctx)
+	before, err := a.Instances.EnvironmentGate(ctx)
 	if err != nil {
 		return nil, err
 	}
@@ -217,7 +213,7 @@ func (a *API) OpenInstanceIde(ctx context.Context, req gen.OpenInstanceIdeReques
 }
 
 func (a *API) ListInstances(ctx context.Context, req gen.ListInstancesRequestObject) (gen.ListInstancesResponseObject, error) {
-	gate, err := a.instanceGate(ctx)
+	gate, err := a.Instances.EnvironmentGate(ctx)
 	if err != nil {
 		return nil, err
 	}
@@ -272,7 +268,7 @@ func (a *API) CreateInstance(ctx context.Context, req gen.CreateInstanceRequestO
 }
 
 func (a *API) GetInstance(ctx context.Context, req gen.GetInstanceRequestObject) (gen.GetInstanceResponseObject, error) {
-	gate, err := a.instanceGate(ctx)
+	gate, err := a.Instances.EnvironmentGate(ctx)
 	if err != nil {
 		return nil, err
 	}
@@ -641,7 +637,7 @@ func operationDTO(o service.OperationView) gen.Operation {
 }
 
 func (a *API) UpgradeInstance(ctx context.Context, req gen.UpgradeInstanceRequestObject) (gen.UpgradeInstanceResponseObject, error) {
-	gate, err := a.instanceGate(ctx)
+	gate, err := a.Instances.EnvironmentGate(ctx)
 	if err != nil {
 		return nil, err
 	}

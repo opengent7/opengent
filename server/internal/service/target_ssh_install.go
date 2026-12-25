@@ -48,10 +48,6 @@ type sshDialOptions struct {
 	allowedPrivateHosts []string
 }
 
-func dialSSH(ctx context.Context, addr string, cfg *ssh.ClientConfig) (*ssh.Client, error) {
-	return dialSSHWithOptions(ctx, addr, cfg, sshDialOptions{})
-}
-
 func dialSSHWithOptions(ctx context.Context, addr string, cfg *ssh.ClientConfig, opts sshDialOptions) (*ssh.Client, error) {
 	if cfg.Timeout > 0 {
 		var cancel context.CancelFunc

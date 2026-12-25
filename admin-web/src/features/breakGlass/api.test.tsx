@@ -16,7 +16,7 @@ afterEach(() => {
   vi.restoreAllMocks();
 });
 
-const GRANT = {
+const GRANT: BreakGlassGrant = {
   id: "bg_1",
   kind: "break_glass",
   instance_id: "ins_1",
@@ -24,9 +24,12 @@ const GRANT = {
   owner_id: "usr_owner",
   requester_id: "usr_a",
   reason: "incident",
+  duration_minutes: 60,
+  include_filesystem: false,
+  approval_mode: "notify",
   status: "pending",
   created_at: "2026-12-12T00:00:00Z",
-} as unknown as BreakGlassGrant;
+};
 
 describe("breakGlass mutation cross-account isolation", () => {
   it("does not backfill shared QueryClient cache when createGrant or grant action settles after session epoch change", async () => {
@@ -69,7 +72,7 @@ describe("breakGlass mutation cross-account isolation", () => {
       pCreate = createHook.result.current.mutateAsync({
         reason: "incident",
         duration_minutes: 30,
-      } as never);
+      });
       pAction = actionHook.result.current.mutateAsync({ grant: GRANT, action: "approve" });
     });
     await Promise.all([createReady, approveReady]);

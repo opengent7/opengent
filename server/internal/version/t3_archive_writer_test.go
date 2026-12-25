@@ -9,6 +9,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"strconv"
 	"strings"
 	"syscall"
 	"testing"
@@ -87,9 +88,9 @@ func (f *archiveFixture) seedPublishArchive(t *testing.T, shortRev, pubVer strin
 	}
 	x64Path = filepath.Join(f.archiveDir, "t3-"+pubVer+"-linux-x64.tar.gz")
 	webPath = filepath.Join(f.archiveDir, "t3-web-opengent-"+pubVer+".tar.gz")
-	writeValidTarGz(t, x64Path)
-	writeValidTarGz(t, filepath.Join(f.archiveDir, "t3-"+pubVer+"-linux-arm64.tar.gz"))
-	writeValidWebTarGz(t, webPath)
+	writeTarGz(t, x64Path, validCliTarEntries(0o755)...)
+	writeTarGz(t, filepath.Join(f.archiveDir, "t3-"+pubVer+"-linux-arm64.tar.gz"), validCliTarEntries(0o755)...)
+	writeTarGz(t, webPath, tarEntry{name: "index.html", mode: 0o644, body: []byte("<html>ok</html>")})
 	return x64Path, webPath
 }
 
@@ -213,7 +214,7 @@ if os.environ.get("_T3_ARCHIVE_LOCKED") != "ex":
 		mockDocker := filepath.Join(binDir, "docker")
 		mockDockerSrc := `#!/usr/bin/env python3
 import hashlib, io, json, os, subprocess, sys, tarfile
-with open(` + strconvQuote(invokedMarker) + `, "a", encoding="utf-8") as fp:
+with open(` + strconv.Quote(invokedMarker) + `, "a", encoding="utf-8") as fp:
     fp.write("1\n")
 cmd = sys.argv[1] if len(sys.argv) > 1 else ""
 if cmd == "buildx" and len(sys.argv) > 2 and sys.argv[2] == "imagetools" and len(sys.argv) > 3 and sys.argv[3] == "inspect":
@@ -576,7 +577,7 @@ sys.exit(1)
 				t.Fatal(err)
 			}
 			for _, key := range []string{"x64", "arm64"} {
-				writeValidTarGz(t, filepath.Join(fx.archiveDir, "t3-"+bogusVer+"-linux-"+key+".tar.gz"))
+				writeTarGz(t, filepath.Join(fx.archiveDir, "t3-"+bogusVer+"-linux-"+key+".tar.gz"), validCliTarEntries(0o755)...)
 			}
 			bogusMulti := exec.Command("bash", "scripts/build-runtime-multiarch.sh", "--image", "registry.example.com/opengent/runtime:test", "--dry-run")
 			bogusMulti.Dir = fx.dir
@@ -754,7 +755,7 @@ sys.exit(1)
 		}
 		ogctlLog := filepath.Join(fx.dir, "ogctl-args.txt")
 		mockOgctl := filepath.Join(fx.dir, "bin", "ogctl")
-		ogctlScript := "#!/usr/bin/env python3\nimport sys\nwith open(" + strconvQuote(ogctlLog) + ", 'w', encoding='utf-8') as f:\n    f.write(' '.join(sys.argv[1:]))\nprint('{\"created\":true}')\n"
+		ogctlScript := "#!/usr/bin/env python3\nimport sys\nwith open(" + strconv.Quote(ogctlLog) + ", 'w', encoding='utf-8') as f:\n    f.write(' '.join(sys.argv[1:]))\nprint('{\"created\":true}')\n"
 		if err := os.WriteFile(mockOgctl, []byte(ogctlScript), 0o600); err != nil {
 			t.Fatal(err)
 		}
@@ -859,12 +860,12 @@ sys.exit(1)
 	})
 
 	for _, badMode := range []int64{0o600, 0o700} {
-		t.Run("publish-rejects-cli-mode-"+strings.TrimPrefix(strconvMode(badMode), "0"), func(t *testing.T) {
+		t.Run("publish-rejects-cli-mode-"+strconv.FormatInt(badMode, 8), func(t *testing.T) {
 			t.Parallel()
 			fx := newFixture(t)
 			fx.linkT3Repo(t, sharedT3Repo)
 			x64Path, _ := fx.seedPublishArchive(t, shortRev, pubVer)
-			writeTarGzWithMode(t, x64Path, badMode, []byte("ok"))
+			writeTarGz(t, x64Path, validCliTarEntries(badMode)...)
 			badModePublish := exec.Command("bash", "scripts/publish-t3-runtime.sh")
 			badModePublish.Dir = fx.dir
 			badModePublish.Env = append([]string{}, fx.baseEnv...)
@@ -882,7 +883,10 @@ sys.exit(1)
 		fx := newFixture(t)
 		fx.linkT3Repo(t, sharedT3Repo)
 		_, webPath := fx.seedPublishArchive(t, shortRev, pubVer)
-		writeDupEmptyWebTarGz(t, webPath)
+		writeTarGz(t, webPath,
+			tarEntry{name: "index.html", mode: 0o644, body: []byte("ok!!")},
+			tarEntry{name: "./index.html", mode: 0o644},
+		)
 		dupWebPublish := exec.Command("bash", "scripts/publish-t3-runtime.sh")
 		dupWebPublish.Dir = fx.dir
 		dupWebPublish.Env = append([]string{}, fx.baseEnv...)
@@ -939,15 +943,34 @@ sys.exit(1)
 		})
 	}
 
+	okBody := []byte("ok")
 	for _, tc := range []struct {
-		name  string
-		write func(*testing.T, string)
+		name    string
+		entries []tarEntry
 	}{
-		{"symlink-member", writeSymlinkTarGz},
-		{"dot-slash-cli", writeDotSlashCliTarGz},
-		{"non-dir-parent", writeNonDirParentTarGz},
-		{"untraversable-parent", writeUntraversableParentTarGz},
-		{"mismatched-top-dir", writeMismatchedTopDirTarGz},
+		{"symlink-member", []tarEntry{
+			{name: "pkg/t3", mode: 0o755, body: okBody},
+			{name: "pkg/client/index.html", mode: 0o644, body: okBody},
+			{name: "pkg/link", typeflag: tar.TypeSymlink, linkname: "/etc/passwd", mode: 0o777},
+		}},
+		{"dot-slash-cli", []tarEntry{
+			{name: "./pkg/t3", mode: 0o755, body: okBody},
+			{name: "./pkg/client/index.html", mode: 0o644, body: okBody},
+		}},
+		{"non-dir-parent", []tarEntry{
+			{name: "pkg/t3", mode: 0o755, body: okBody},
+			{name: "pkg/client", mode: 0o644, body: okBody},
+			{name: "pkg/client/index.html", mode: 0o644, body: okBody},
+		}},
+		{"untraversable-parent", []tarEntry{
+			{name: "pkg/client/", typeflag: tar.TypeDir, mode: 0o700},
+			{name: "pkg/t3", mode: 0o755, body: okBody},
+			{name: "pkg/client/index.html", mode: 0o644, body: okBody},
+		}},
+		{"mismatched-top-dir", []tarEntry{
+			{name: "pkg-a/t3", mode: 0o755, body: okBody},
+			{name: "pkg-b/client/index.html", mode: 0o644, body: okBody},
+		}},
 	} {
 		t.Run("bad-tar-shape/"+tc.name, func(t *testing.T) {
 			t.Parallel()
@@ -955,7 +978,7 @@ sys.exit(1)
 			fx.addRuntimeBuildStubs(t)
 			fx.linkT3Repo(t, sharedT3Repo)
 			x64Path, _ := fx.seedPublishArchive(t, shortRev, pubVer)
-			tc.write(t, x64Path)
+			writeTarGz(t, x64Path, tc.entries...)
 			badPublish := exec.Command("bash", "scripts/publish-t3-runtime.sh")
 			badPublish.Dir = fx.dir
 			badPublish.Env = append([]string{}, fx.baseEnv...)
@@ -1183,120 +1206,23 @@ sys.exit(1)
 	})
 }
 
-func strconvMode(m int64) string {
-	switch m {
-	case 0o600:
-		return "0600"
-	case 0o700:
-		return "0700"
-	default:
-		return "other"
-	}
+type tarEntry struct {
+	name     string
+	typeflag byte
+	linkname string
+	mode     int64
+	body     []byte
 }
 
-func writeValidWebTarGz(t *testing.T, dst string) {
-	t.Helper()
-	f, err := os.OpenFile(dst, os.O_CREATE|os.O_TRUNC|os.O_WRONLY, 0o600) //nolint:gosec // 测试临时目录下的固定测试归档路径
-	if err != nil {
-		t.Fatal(err)
-	}
-	gw := gzip.NewWriter(f)
-	tw := tar.NewWriter(gw)
-	body := []byte("<html>ok</html>")
-	if err := tw.WriteHeader(&tar.Header{Name: "index.html", Mode: 0o644, Size: int64(len(body))}); err != nil {
-		t.Fatal(err)
-	}
-	if _, err := tw.Write(body); err != nil {
-		t.Fatal(err)
-	}
-	if err := tw.Close(); err != nil {
-		t.Fatal(err)
-	}
-	if err := gw.Close(); err != nil {
-		t.Fatal(err)
-	}
-	if err := f.Close(); err != nil {
-		t.Fatal(err)
-	}
-}
-
-func writeDupEmptyWebTarGz(t *testing.T, dst string) {
-	t.Helper()
-	f, err := os.OpenFile(dst, os.O_CREATE|os.O_TRUNC|os.O_WRONLY, 0o600) //nolint:gosec // 测试临时目录下的固定测试归档路径
-	if err != nil {
-		t.Fatal(err)
-	}
-	gw := gzip.NewWriter(f)
-	tw := tar.NewWriter(gw)
-	first := []byte("ok!!")
-	if err := tw.WriteHeader(&tar.Header{Name: "index.html", Mode: 0o644, Size: int64(len(first))}); err != nil {
-		t.Fatal(err)
-	}
-	if _, err := tw.Write(first); err != nil {
-		t.Fatal(err)
-	}
-	if err := tw.WriteHeader(&tar.Header{Name: "./index.html", Mode: 0o644, Size: 0}); err != nil {
-		t.Fatal(err)
-	}
-	if err := tw.Close(); err != nil {
-		t.Fatal(err)
-	}
-	if err := gw.Close(); err != nil {
-		t.Fatal(err)
-	}
-	if err := f.Close(); err != nil {
-		t.Fatal(err)
-	}
-}
-
-func writeValidTarGz(t *testing.T, dst string) {
-	t.Helper()
-	writeTarGzWithMode(t, dst, 0o755, []byte("ok"))
-}
-
-func writeSymlinkTarGz(t *testing.T, dst string) {
-	t.Helper()
-	f, err := os.OpenFile(dst, os.O_CREATE|os.O_TRUNC|os.O_WRONLY, 0o600) //nolint:gosec // 测试临时目录下的固定测试归档路径
-	if err != nil {
-		t.Fatal(err)
-	}
-	gw := gzip.NewWriter(f)
-	tw := tar.NewWriter(gw)
+func validCliTarEntries(cliMode int64) []tarEntry {
 	body := []byte("ok")
-	for _, item := range []struct {
-		name string
-		mode int64
-	}{
-		{"pkg/t3", 0o755},
-		{"pkg/client/index.html", 0o644},
-	} {
-		if err := tw.WriteHeader(&tar.Header{Name: item.name, Mode: item.mode, Size: int64(len(body))}); err != nil {
-			t.Fatal(err)
-		}
-		if _, err := tw.Write(body); err != nil {
-			t.Fatal(err)
-		}
-	}
-	if err := tw.WriteHeader(&tar.Header{
-		Name:     "pkg/link",
-		Typeflag: tar.TypeSymlink,
-		Linkname: "/etc/passwd",
-		Mode:     0o777,
-	}); err != nil {
-		t.Fatal(err)
-	}
-	if err := tw.Close(); err != nil {
-		t.Fatal(err)
-	}
-	if err := gw.Close(); err != nil {
-		t.Fatal(err)
-	}
-	if err := f.Close(); err != nil {
-		t.Fatal(err)
+	return []tarEntry{
+		{name: "pkg/t3", mode: cliMode, body: body},
+		{name: "pkg/client/index.html", mode: 0o644, body: body},
 	}
 }
 
-func writeDotSlashCliTarGz(t *testing.T, dst string) {
+func writeTarGz(t *testing.T, dst string, entries ...tarEntry) {
 	t.Helper()
 	f, err := os.OpenFile(dst, os.O_CREATE|os.O_TRUNC|os.O_WRONLY, 0o600) //nolint:gosec // 测试临时目录下的固定测试归档路径
 	if err != nil {
@@ -1304,158 +1230,18 @@ func writeDotSlashCliTarGz(t *testing.T, dst string) {
 	}
 	gw := gzip.NewWriter(f)
 	tw := tar.NewWriter(gw)
-	body := []byte("ok")
-	for _, item := range []struct {
-		name string
-		mode int64
-	}{
-		{"./pkg/t3", 0o755},
-		{"./pkg/client/index.html", 0o644},
-	} {
-		if err := tw.WriteHeader(&tar.Header{Name: item.name, Mode: item.mode, Size: int64(len(body))}); err != nil {
+	for _, e := range entries {
+		hdr := &tar.Header{Name: e.name, Typeflag: e.typeflag, Linkname: e.linkname, Mode: e.mode}
+		if e.typeflag == 0 {
+			hdr.Size = int64(len(e.body))
+		}
+		if err := tw.WriteHeader(hdr); err != nil {
 			t.Fatal(err)
 		}
-		if _, err := tw.Write(body); err != nil {
-			t.Fatal(err)
-		}
-	}
-	if err := tw.Close(); err != nil {
-		t.Fatal(err)
-	}
-	if err := gw.Close(); err != nil {
-		t.Fatal(err)
-	}
-	if err := f.Close(); err != nil {
-		t.Fatal(err)
-	}
-}
-
-func writeNonDirParentTarGz(t *testing.T, dst string) {
-	t.Helper()
-	f, err := os.OpenFile(dst, os.O_CREATE|os.O_TRUNC|os.O_WRONLY, 0o600) //nolint:gosec // 测试临时目录下的固定测试归档路径
-	if err != nil {
-		t.Fatal(err)
-	}
-	gw := gzip.NewWriter(f)
-	tw := tar.NewWriter(gw)
-	body := []byte("ok")
-	for _, item := range []struct {
-		name string
-		mode int64
-	}{
-		{"pkg/t3", 0o755},
-		{"pkg/client", 0o644},
-		{"pkg/client/index.html", 0o644},
-	} {
-		if err := tw.WriteHeader(&tar.Header{Name: item.name, Mode: item.mode, Size: int64(len(body))}); err != nil {
-			t.Fatal(err)
-		}
-		if _, err := tw.Write(body); err != nil {
-			t.Fatal(err)
-		}
-	}
-	if err := tw.Close(); err != nil {
-		t.Fatal(err)
-	}
-	if err := gw.Close(); err != nil {
-		t.Fatal(err)
-	}
-	if err := f.Close(); err != nil {
-		t.Fatal(err)
-	}
-}
-
-func writeUntraversableParentTarGz(t *testing.T, dst string) {
-	t.Helper()
-	f, err := os.OpenFile(dst, os.O_CREATE|os.O_TRUNC|os.O_WRONLY, 0o600) //nolint:gosec // 测试临时目录下的固定测试归档路径
-	if err != nil {
-		t.Fatal(err)
-	}
-	gw := gzip.NewWriter(f)
-	tw := tar.NewWriter(gw)
-	if err := tw.WriteHeader(&tar.Header{Name: "pkg/client/", Typeflag: tar.TypeDir, Mode: 0o700}); err != nil {
-		t.Fatal(err)
-	}
-	body := []byte("ok")
-	for _, item := range []struct {
-		name string
-		mode int64
-	}{
-		{"pkg/t3", 0o755},
-		{"pkg/client/index.html", 0o644},
-	} {
-		if err := tw.WriteHeader(&tar.Header{Name: item.name, Mode: item.mode, Size: int64(len(body))}); err != nil {
-			t.Fatal(err)
-		}
-		if _, err := tw.Write(body); err != nil {
-			t.Fatal(err)
-		}
-	}
-	if err := tw.Close(); err != nil {
-		t.Fatal(err)
-	}
-	if err := gw.Close(); err != nil {
-		t.Fatal(err)
-	}
-	if err := f.Close(); err != nil {
-		t.Fatal(err)
-	}
-}
-
-func writeMismatchedTopDirTarGz(t *testing.T, dst string) {
-	t.Helper()
-	f, err := os.OpenFile(dst, os.O_CREATE|os.O_TRUNC|os.O_WRONLY, 0o600) //nolint:gosec // 测试临时目录下的固定测试归档路径
-	if err != nil {
-		t.Fatal(err)
-	}
-	gw := gzip.NewWriter(f)
-	tw := tar.NewWriter(gw)
-	body := []byte("ok")
-	for _, item := range []struct {
-		name string
-		mode int64
-	}{
-		{"pkg-a/t3", 0o755},
-		{"pkg-b/client/index.html", 0o644},
-	} {
-		if err := tw.WriteHeader(&tar.Header{Name: item.name, Mode: item.mode, Size: int64(len(body))}); err != nil {
-			t.Fatal(err)
-		}
-		if _, err := tw.Write(body); err != nil {
-			t.Fatal(err)
-		}
-	}
-	if err := tw.Close(); err != nil {
-		t.Fatal(err)
-	}
-	if err := gw.Close(); err != nil {
-		t.Fatal(err)
-	}
-	if err := f.Close(); err != nil {
-		t.Fatal(err)
-	}
-}
-
-func writeTarGzWithMode(t *testing.T, dst string, cliMode int64, body []byte) {
-	t.Helper()
-	f, err := os.OpenFile(dst, os.O_CREATE|os.O_TRUNC|os.O_WRONLY, 0o600) //nolint:gosec // 测试临时目录下的固定测试归档路径
-	if err != nil {
-		t.Fatal(err)
-	}
-	gw := gzip.NewWriter(f)
-	tw := tar.NewWriter(gw)
-	for _, item := range []struct {
-		name string
-		mode int64
-	}{
-		{"pkg/t3", cliMode},
-		{"pkg/client/index.html", 0o644},
-	} {
-		if err := tw.WriteHeader(&tar.Header{Name: item.name, Mode: item.mode, Size: int64(len(body))}); err != nil {
-			t.Fatal(err)
-		}
-		if _, err := tw.Write(body); err != nil {
-			t.Fatal(err)
+		if e.typeflag == 0 && len(e.body) > 0 {
+			if _, err := tw.Write(e.body); err != nil {
+				t.Fatal(err)
+			}
 		}
 	}
 	if err := tw.Close(); err != nil {
@@ -1478,8 +1264,4 @@ func exitCodeOf(err error) int {
 		return ee.ExitCode()
 	}
 	return -1
-}
-
-func strconvQuote(s string) string {
-	return `"` + strings.ReplaceAll(strings.ReplaceAll(s, `\`, `\\`), `"`, `\"`) + `"`
 }

@@ -452,7 +452,7 @@ func TestManagedProjectionMCPGlobalSettingsAndSecrets(t *testing.T) {
 		t.Fatal(err)
 	}
 	if strings.Contains(string(raw), "fixture-") || strings.Contains(string(ex.ManagedPolicy), "fixture-") || !strings.Contains(string(raw), "${PRIVATE_TOKEN}") ||
-		ex.Env["PRIVATE_TOKEN"] != "fixture-private" || ex.Env["BLOCKED_TOKEN"] != "" || ex.Env["OLD_TOKEN"] != "" || ex.Env[headerVar("sse", "Authorization")] != "" || len(ex.Plan.MCP) != 0 {
+		ex.Env["PRIVATE_TOKEN"] != "fixture-private" || ex.Env["BLOCKED_TOKEN"] != "" || ex.Env["OLD_TOKEN"] != "" || ex.Env[domain.MCPHeaderEnvKey("sse", "Authorization")] != "" || len(ex.Plan.MCP) != 0 {
 		t.Fatal("capability secrets crossed projection boundaries")
 	}
 	var policy domain.ManagedPolicyDocument

@@ -223,11 +223,9 @@ func RunNode(ctx context.Context, opts NodeOptions, logger *slog.Logger) error {
 				return containRoutedInstances(ctx, prov, logger)
 			},
 		}
-		if firewall != nil {
-			agent.SetFirewallHealth(collector.FirewallHealth)
-		} else {
-			agent.SetFirewallHealth(hostFirewallNotRequiredHealth)
-		}
+	}
+	if collector != nil && firewall != nil {
+		agent.SetFirewallHealth(collector.FirewallHealth)
 	} else if firewall == nil {
 		agent.SetFirewallHealth(hostFirewallNotRequiredHealth)
 	}
@@ -237,30 +235,10 @@ func RunNode(ctx context.Context, opts NodeOptions, logger *slog.Logger) error {
 	})
 	agent.CleanupOrphanBuilds(ctx)
 	agent.SetStateDir(opts.StateDir)
-	tun := tunnel.NewAgent(tunnel.AgentConfig{
-		Address: st.HubAddr, ServerName: st.ServerName, CA: ca, Certs: certs,
-		Node: agent.NodeInfo, NodeRefresh: tunnel.DefaultNodeRefresh, Reconcile: agent.Reconcile, ReconcileGuard: agent.ReconcileGuard(), Heartbeat: agent.Heartbeat,
-		Handler: agent, Dial: agent.Dial, OnConnected: agent.OnConnected, Logger: logger,
-	})
-	agent.SetSender(tun)
-	if collector != nil {
-		collector.Send = tun.Send
-		go collector.Run(ctx)
-	}
-	usage := &nodeagent.UsageReporter{Source: prov, Send: tun.Send, Logger: logger.With("component", "volume-usage")}
-	go usage.Run(ctx)
 	agent.SetImageGC(func(p nodeagent.ImageGCPolicy) {
 		prov.SetImageCachePolicy(docker.ImageCachePolicy{MaxBytes: p.MaxCacheBytes, MinIdle: p.MinIdle, MaxIdle: p.MaxIdle})
 	})
-	images := &nodeagent.ImageReclaimer{Source: prov, Logger: logger.With("component", "image-gc")}
-	go images.Run(ctx)
-	packages := newPackageCache(pkgDir, opts, logger)
-	agent.SetPackageCache(packages)
-	go runPackageCacheSweep(ctx, packages, prov, logger)
-	logger.Info("node agent started", "node_id", st.NodeID, "target_id", st.TargetID, "hub", st.HubAddr)
-	err = tun.Run(ctx)
-	agent.Wait()
-	return err
+	return runAgentTunnel(ctx, opts, st, ca, certs, agent, prov, collector, pkgDir, "", logger)
 }
 
 func hostFirewallNotRequiredHealth() nodeagent.FirewallHealth {
@@ -313,24 +291,52 @@ func runSSHNode(ctx context.Context, opts NodeOptions, st nodeagent.State, ca *x
 	agent.SetStateDir(opts.StateDir)
 	agent.SetEgress(writer)
 	agent.SetFirewallHealth(hostFirewallNotRequiredHealth)
+	agent.SetImageGC(func(p nodeagent.ImageGCPolicy) { prov.SetRootfsUnreferencedTTL(p.RootfsTTL) })
+	collector := &nodeagent.BlockCollector{Source: hostEgress, Logger: logger.With("component", "egress-blocks")}
+	return runAgentTunnel(ctx, opts, st, ca, certs, agent, prov, collector, pkgDir, ModeSSH, logger)
+}
+
+type nodeRuntimeSource interface {
+	nodeagent.VolumeUsageSource
+	nodeagent.ImagePruner
+	packagesInUse
+}
+
+func runAgentTunnel(
+	ctx context.Context,
+	opts NodeOptions,
+	st nodeagent.State,
+	ca *x509.Certificate,
+	certs tunnel.CertStore,
+	agent *nodeagent.Agent,
+	prov nodeRuntimeSource,
+	collector *nodeagent.BlockCollector,
+	pkgDir, mode string,
+	logger *slog.Logger,
+) error {
 	tun := tunnel.NewAgent(tunnel.AgentConfig{
 		Address: st.HubAddr, ServerName: st.ServerName, CA: ca, Certs: certs,
 		Node: agent.NodeInfo, NodeRefresh: tunnel.DefaultNodeRefresh, Reconcile: agent.Reconcile, ReconcileGuard: agent.ReconcileGuard(), Heartbeat: agent.Heartbeat,
 		Handler: agent, Dial: agent.Dial, OnConnected: agent.OnConnected, Logger: logger,
 	})
 	agent.SetSender(tun)
-	collector := &nodeagent.BlockCollector{Source: hostEgress, Send: tun.Send, Logger: logger.With("component", "egress-blocks")}
-	go collector.Run(ctx)
+	if collector != nil {
+		collector.Send = tun.Send
+		go collector.Run(ctx)
+	}
 	usage := &nodeagent.UsageReporter{Source: prov, Send: tun.Send, Logger: logger.With("component", "volume-usage")}
 	go usage.Run(ctx)
-	agent.SetImageGC(func(p nodeagent.ImageGCPolicy) { prov.SetRootfsUnreferencedTTL(p.RootfsTTL) })
 	images := &nodeagent.ImageReclaimer{Source: prov, Logger: logger.With("component", "image-gc")}
 	go images.Run(ctx)
 	packages := newPackageCache(pkgDir, opts, logger)
 	agent.SetPackageCache(packages)
 	go runPackageCacheSweep(ctx, packages, prov, logger)
-	logger.Info("node agent started", "mode", ModeSSH, "node_id", st.NodeID, "target_id", st.TargetID, "hub", st.HubAddr)
-	err = tun.Run(ctx)
+	logArgs := []any{"node_id", st.NodeID, "target_id", st.TargetID, "hub", st.HubAddr}
+	if mode != "" {
+		logArgs = append([]any{"mode", mode}, logArgs...)
+	}
+	logger.Info("node agent started", logArgs...)
+	err := tun.Run(ctx)
 	agent.Wait()
 	return err
 }

@@ -131,22 +131,15 @@ func shouldSkipDir(path, name string) bool {
 	}
 	slash := filepath.ToSlash(path)
 	for _, excluded := range []string{
-		"/internal/http/gen",
-		"/internal/store/sqlc",
-		"/proto/gen",
-		"/sdk/go/gen",
-	} {
-		if strings.HasSuffix(slash, excluded) || strings.Contains(slash, excluded+"/") {
-			return true
-		}
-	}
-	for _, relExcluded := range []string{
 		"internal/http/gen",
 		"internal/store/sqlc",
 		"proto/gen",
 		"sdk/go/gen",
 	} {
-		if slash == relExcluded || strings.HasPrefix(slash, relExcluded+"/") {
+		if slash == excluded ||
+			strings.HasPrefix(slash, excluded+"/") ||
+			strings.HasSuffix(slash, "/"+excluded) ||
+			strings.Contains(slash, "/"+excluded+"/") {
 			return true
 		}
 	}

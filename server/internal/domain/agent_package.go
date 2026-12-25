@@ -225,26 +225,6 @@ func AgentVersionCompatible(agentVersion, compatibleRuntime, runtimeVersion, age
 	return check(compatibleRuntime, runtimeVersion) && check(agentConstraint, agentVersion)
 }
 
-type AgentPackagePlanInput struct {
-	Version           AgentVersionRef
-	CompatibleRuntime string
-	RuntimeVersion    string
-	AgentConstraint   string
-	ReadyPlatforms    []string
-}
-
-func PlanAgentPackage(in AgentPackagePlanInput) (bool, string) {
-	switch {
-	case in.Version.ID == "":
-		return false, AgentPackageNoVersion
-	case !AgentVersionCompatible(in.Version.Version, in.CompatibleRuntime, in.RuntimeVersion, in.AgentConstraint):
-		return false, AgentPackageIncompatible
-	case len(in.ReadyPlatforms) == 0:
-		return false, AgentPackageNotFetched
-	}
-	return true, ""
-}
-
 var ErrTenantAgentBuiltinEnable = errors.New("builtin agents are always enabled; they can only be pinned to a version or follow a channel")
 
 func ValidateTenantAgentUpdate(kind string, enabledChanged bool, pinnedStatus, channel string) error {

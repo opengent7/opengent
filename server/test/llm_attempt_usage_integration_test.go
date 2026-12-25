@@ -311,7 +311,7 @@ func TestLLMUsageCrossHourCorrection(t *testing.T) {
 	now := time.Now().UTC()
 	old := now.Truncate(time.Hour).Add(-5 * time.Hour)
 	recent := now.Truncate(time.Hour).Add(-time.Hour)
-	record := func(_ string, e gateway.ModelRequestEvent) {
+	record := func(e gateway.ModelRequestEvent) {
 		t.Helper()
 		if err := svc.RecordModelRequest(ctx, e); err != nil {
 			t.Fatal(err)
@@ -323,8 +323,8 @@ func TestLLMUsageCrossHourCorrection(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
-	record(a, llmEvent(a, "mdp_a", "succeeded", "none", old.Add(10*time.Minute)))
-	record(a, llmEvent(a, "mdp_a", "succeeded", "none", recent.Add(10*time.Minute)))
+	record(llmEvent(a, "mdp_a", "succeeded", "none", old.Add(10*time.Minute)))
+	record(llmEvent(a, "mdp_a", "succeeded", "none", recent.Add(10*time.Minute)))
 	rollup()
 	rows := func() map[time.Time]int64 {
 		out := map[time.Time]int64{}
@@ -337,7 +337,7 @@ func TestLLMUsageCrossHourCorrection(t *testing.T) {
 		t.Fatalf("initial rollup %v", got)
 	}
 	late := llmEvent(a, "mdp_a", "failed", "upstream_http", old.Add(40*time.Minute))
-	record(a, late)
+	record(late)
 	f := llmFailover{svc: svc, tenantID: a, projectID: "prj_llm", userID: "usr_llm"}
 	f.record(t, old.Add(50*time.Minute), &gateway.ModelAttemptUsage{UsageStatus: domain.LLMUsageComplete, InputTokens: 70, OutputTokens: 7},
 		gateway.ModelRequestEvent{Status: "succeeded", ErrorClass: "none", StatusCode: 200, UsageStatus: domain.LLMUsageComplete, InputTokens: 30, OutputTokens: 3})
@@ -360,7 +360,7 @@ func TestLLMUsageCrossHourCorrection(t *testing.T) {
 	if marks := llmMarks(t, a); len(marks) != 0 {
 		t.Fatalf("marks must be cleared by the rollup: %v", marks)
 	}
-	record(a, late)
+	record(late)
 	if marks := llmMarks(t, a); len(marks) != 0 {
 		t.Fatalf("a duplicate must not mark: %v", marks)
 	}
@@ -380,8 +380,8 @@ func TestLLMUsageCrossHourCorrection(t *testing.T) {
 	}); err != nil {
 		t.Fatal(err)
 	}
-	record(a, llmEvent(a, "mdp_a", "succeeded", "none", inside.Add(time.Minute)))
-	record(a, llmEvent(a, "mdp_a", "succeeded", "none", outside.Add(time.Minute)))
+	record(llmEvent(a, "mdp_a", "succeeded", "none", inside.Add(time.Minute)))
+	record(llmEvent(a, "mdp_a", "succeeded", "none", outside.Add(time.Minute)))
 	if marks := llmMarks(t, a); len(marks) != 2 {
 		t.Fatalf("boundary marks %v", marks)
 	}

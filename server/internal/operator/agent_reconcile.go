@@ -427,8 +427,6 @@ func errorCode(err error) string {
 		return provider.CodeDataAuthorization
 	case errors.Is(err, provider.ErrDataProtectionUnsupported):
 		return provider.CodeDataProtectionUnsupported
-	case errors.Is(err, errUnschedulableWithdrawFailed):
-		return provider.CodeUnschedulableWithdrawFailed
 	case errors.Is(err, errUnschedulable):
 		return provider.CodeUnschedulable
 	case errors.Is(err, provider.ErrStaleStop):

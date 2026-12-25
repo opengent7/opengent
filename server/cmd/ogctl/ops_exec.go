@@ -319,9 +319,7 @@ func prepareCall(op opSpec, ac authContext, opts callOptions, stdin io.Reader) (
 	}
 
 	q := url.Values{}
-	knownQuery := map[string]paramSpec{}
 	for _, qp := range op.QueryParams {
-		knownQuery[qp.Name] = qp
 		vals := params[qp.Name]
 		if qp.Required && len(vals) == 0 {
 			return preparedRequest{}, fmt.Errorf("missing required query parameter %q (pass -p %s=...)", qp.Name, qp.Name)

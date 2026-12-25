@@ -107,3 +107,27 @@ func TestDiscoverVersionsFiltersAndPinsPlatformDeps(t *testing.T) {
 		t.Fatalf("unexpected linux-arm64 platform packages: %+v", v.PlatformPackages)
 	}
 }
+
+func TestExtractSHA512TokenSkipsInvalidPrefixTokens(t *testing.T) {
+	valid := testSHA512("valid-token")
+	cases := []struct {
+		name   string
+		in     string
+		want   string
+		wantOK bool
+	}{
+		{name: "leading invalid sha512 skipped", in: "sha512-invalid " + valid, want: valid, wantOK: true},
+		{name: "strips query suffix", in: "sha512-invalid " + valid + "?algo=sri", want: valid, wantOK: true},
+		{name: "skips sha256", in: "sha256-deadbeef " + valid, want: valid, wantOK: true},
+		{name: "rejects only invalid", in: "sha512-invalid sha512-alsobad", want: "", wantOK: false},
+		{name: "rejects empty", in: "", want: "", wantOK: false},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			got, ok := extractSHA512Token(tc.in)
+			if ok != tc.wantOK || got != tc.want {
+				t.Fatalf("extractSHA512Token(%q) = (%q, %v), want (%q, %v)", tc.in, got, ok, tc.want, tc.wantOK)
+			}
+		})
+	}
+}

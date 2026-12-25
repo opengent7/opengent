@@ -140,11 +140,19 @@ func TestParsePlatformRegistryImage(t *testing.T) {
 	for _, ref := range []string{
 		"registry.example.com/opengent/t-x/java:latest",
 		"registry.example.com/opengent/t-x/java@sha256:abc",
+		"registry.example.com/opengent/t-01jabcdefghjkmnpqrstvwxyz0/java@sha256:" + strings.Repeat("Z", 64),
+		"registry.example.com/opengent/t-01jabcdefghjkmnpqrstvwxyz0/java@sha256:" + strings.Repeat("A", 64),
+		"registry.example.com/opengent/t-01jabcdefghjkmnpqrstvwxyz0/java@sha256:" + strings.Repeat("a", 63) + " ",
+		"registry.example.com/opengent/t-01jabcdefghjkmnpqrstvwxyz0/java@sha256:" + strings.Repeat("a", 63) + "-",
 		"registry.example.com/other/java@" + digest,
 	} {
 		if _, err := ParsePlatformRegistryImage(ref, "registry.example.com", regNS); err == nil || errors.Is(err, ErrNotPlatformRegistryImage) {
 			t.Errorf("%q: err = %v", ref, err)
 		}
+	}
+	hexDigest := "sha256:" + strings.Repeat("0123456789abcdef", 4)
+	if img, err := ParsePlatformRegistryImage("registry.example.com/opengent/t-01jabcdefghjkmnpqrstvwxyz0/java@"+hexDigest, "registry.example.com", regNS); err != nil || img.Digest != hexDigest {
+		t.Fatalf("valid hex digest rejected: img=%+v err=%v", img, err)
 	}
 }
 

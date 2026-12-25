@@ -48,36 +48,17 @@ func (v InstanceView) WithManagedPolicyState(desired, applied string, restartAt 
 	return v
 }
 
-func parseT3RecordedMigrations(raw []byte) ([]domain.T3RecordedMigration, error) {
-	return domain.ParseT3RecordedMigrations(raw)
-}
-
-func parseRuntimeT3V2Migrations(raw []byte) ([]int, error) {
-	return domain.ParseRuntimeT3V2Migrations(raw)
-}
-
 type runtimeMigrationCompatResult = domain.T3MigrationCompatResult
-
-func evaluateRuntimeMigrationCompatibility(
-	recorded []domain.T3RecordedMigration,
-	targetKnownIDs []int,
-	unverifiedRuntimeID string,
-	unverifiedKnownIDs []int,
-	unverifiedNewerThanTarget bool,
-	targetRuntimeID string,
-) runtimeMigrationCompatResult {
-	return domain.EvaluateT3MigrationCompatibility(recorded, targetKnownIDs, unverifiedRuntimeID, unverifiedKnownIDs, unverifiedNewerThanTarget, targetRuntimeID)
-}
 
 func checkInstanceRuntimeMigrationCompatibility(ctx context.Context, q *sqlc.Queries, inst sqlc.AgentInstance, targetRV sqlc.RuntimeVersion) (runtimeMigrationCompatResult, error) {
 	if effectiveInstanceRuntimeVersionID(inst) == targetRV.ID {
 		return runtimeMigrationCompatResult{Compatible: true}, nil
 	}
-	recorded, err := parseT3RecordedMigrations(inst.T3RecordedMigrations)
+	recorded, err := domain.ParseT3RecordedMigrations(inst.T3RecordedMigrations)
 	if err != nil {
 		return runtimeMigrationCompatResult{}, err
 	}
-	targetKnown, err := parseRuntimeT3V2Migrations(targetRV.T3V2Migrations)
+	targetKnown, err := domain.ParseRuntimeT3V2Migrations(targetRV.T3V2Migrations)
 	if err != nil {
 		return runtimeMigrationCompatResult{}, err
 	}
@@ -87,7 +68,7 @@ func checkInstanceRuntimeMigrationCompatibility(ctx context.Context, q *sqlc.Que
 	)
 	if inst.T3MigrationUnverifiedRuntimeID != "" && inst.T3MigrationUnverifiedRuntimeID != targetRV.ID {
 		if unverifiedRV, uerr := q.GetRuntimeVersionByID(ctx, inst.T3MigrationUnverifiedRuntimeID); uerr == nil {
-			unverifiedKnown, err = parseRuntimeT3V2Migrations(unverifiedRV.T3V2Migrations)
+			unverifiedKnown, err = domain.ParseRuntimeT3V2Migrations(unverifiedRV.T3V2Migrations)
 			if err != nil {
 				return runtimeMigrationCompatResult{}, err
 			}

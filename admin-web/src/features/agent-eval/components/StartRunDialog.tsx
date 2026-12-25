@@ -26,14 +26,15 @@ import {
   type EvalRunVerdictMode,
   evalKeys,
 } from "~/features/agent-eval/api";
+import {
+  EvalApprovalField,
+  useActiveEvalApprovals,
+} from "~/features/agent-eval/components/EvalApprovalField";
 import { tenantAgentsQuery } from "~/features/agents/api";
 import { OptionSelect } from "~/features/config/components/OptionSelect";
-import { allRouteGroupsQuery, providerPluginsQuery } from "~/features/model-gateway/api";
+import { allRouteGroupsQuery } from "~/features/model-gateway/api";
 import { useApiMutation } from "~/hooks/useApiMutation";
 import { useDirtyGuard } from "~/hooks/useDirtyGuard";
-
-const APPROVAL_NONE = "__none__";
-const APPROVAL_MANUAL = "__manual__";
 
 type ArmDraft = {
   id: number;
@@ -89,7 +90,7 @@ export function StartRunDialog({ tenant, suiteId, onCreated, onClose }: StartRun
   const listId = useId();
   const routeGroupsQuery = useQuery(allRouteGroupsQuery(tenant));
   const tenantAgents = useQuery({ ...tenantAgentsQuery(tenant), retry: false });
-  const providerPlugins = useQuery({ ...providerPluginsQuery(tenant), retry: false });
+  const activeApprovals = useActiveEvalApprovals(tenant);
   const routeGroups = routeGroupsQuery.data ?? [];
   const sortedRouteGroups = [
     ...routeGroups.filter((rg) => rg.status === "published"),
@@ -112,16 +113,6 @@ export function StartRunDialog({ tenant, suiteId, onCreated, onClose }: StartRun
         }),
     ),
   ];
-  const activeApprovals = (providerPlugins.data?.items ?? []).flatMap((p) =>
-    p.active_eval_approval
-      ? [
-          {
-            id: p.active_eval_approval.id,
-            label: `${p.display_name || p.provider_id || p.spec} (${p.active_eval_approval.id})`,
-          },
-        ]
-      : [],
-  );
 
   const [verdictMode, setVerdictMode] = useState<EvalRunVerdictMode>("advisory");
   const [nextId, setNextId] = useState(3);
@@ -318,47 +309,19 @@ export function StartRunDialog({ tenant, suiteId, onCreated, onClose }: StartRun
                         onChange={(e) => updateArm(arm.id, { max_concurrency: e.target.value })}
                       />
                     </Field>
-                    <Field>
-                      <FieldLabel>{t("agentEval:startRun.evalApprovalId")}</FieldLabel>
-                      <OptionSelect
-                        label={`${t("agentEval:startRun.evalApprovalId")} #${idx + 1}`}
-                        value={
-                          arm.manual_approval
-                            ? APPROVAL_MANUAL
-                            : arm.eval_approval_id
-                              ? activeApprovals.some((a) => a.id === arm.eval_approval_id)
-                                ? arm.eval_approval_id
-                                : APPROVAL_MANUAL
-                              : APPROVAL_NONE
-                        }
-                        options={[
-                          { value: APPROVAL_NONE, label: t("agentEval:startRun.evalApprovalNone") },
-                          ...activeApprovals.map((a) => ({ value: a.id, label: a.label })),
-                          {
-                            value: APPROVAL_MANUAL,
-                            label: t("agentEval:startRun.evalApprovalManual"),
-                          },
-                        ]}
-                        onChange={(v) => {
-                          if (v === APPROVAL_NONE) {
-                            updateArm(arm.id, { eval_approval_id: "", manual_approval: false });
-                          } else if (v === APPROVAL_MANUAL) {
-                            updateArm(arm.id, { manual_approval: true });
-                          } else {
-                            updateArm(arm.id, { eval_approval_id: v, manual_approval: false });
-                          }
-                        }}
-                      />
-                      {arm.manual_approval ||
-                      (arm.eval_approval_id !== "" &&
-                        !activeApprovals.some((a) => a.id === arm.eval_approval_id)) ? (
-                        <Input
-                          className="mt-1.5 font-mono text-xs"
-                          value={arm.eval_approval_id}
-                          onChange={(e) => updateArm(arm.id, { eval_approval_id: e.target.value })}
-                          placeholder={t("agentEval:startRun.evalApprovalPlaceholder")}
-                        />
-                      ) : activeApprovals.length === 0 ? (
+                    <EvalApprovalField
+                      label={t("agentEval:startRun.evalApprovalId")}
+                      selectLabel={`${t("agentEval:startRun.evalApprovalId")} #${idx + 1}`}
+                      value={arm.eval_approval_id}
+                      manual={arm.manual_approval}
+                      approvals={activeApprovals}
+                      defaultOptionLabel={t("agentEval:startRun.evalApprovalNone")}
+                      manualOptionLabel={t("agentEval:startRun.evalApprovalManual")}
+                      inputPlaceholder={t("agentEval:startRun.evalApprovalPlaceholder")}
+                      onChange={(eval_approval_id, manual_approval) =>
+                        updateArm(arm.id, { eval_approval_id, manual_approval })
+                      }
+                      emptyHint={
                         <FieldDescription className="text-xs">
                           {t("agentEval:startRun.evalApprovalEmptyHint")}{" "}
                           <Link
@@ -371,8 +334,8 @@ export function StartRunDialog({ tenant, suiteId, onCreated, onClose }: StartRun
                             {t("agentEval:startRun.evalApprovalManageLink")}
                           </Link>
                         </FieldDescription>
-                      ) : null}
-                    </Field>
+                      }
+                    />
                   </div>
                 </FieldGroup>
               </div>

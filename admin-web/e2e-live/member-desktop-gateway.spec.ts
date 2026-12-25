@@ -1,7 +1,5 @@
 import { execFile } from "node:child_process";
 import { existsSync, mkdtempSync, readFileSync, rmSync } from "node:fs";
-import { createServer } from "node:http";
-import type { AddressInfo } from "node:net";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { promisify } from "node:util";
@@ -15,6 +13,16 @@ import {
   type ElectronApplication,
   type Page,
 } from "@playwright/test";
+
+import {
+  captureNativeSignInCallback,
+  closeDesktop,
+  freePort,
+  openPlatformSignInMenu,
+  stubOpenExternal,
+  waitForAppWindow,
+  type Desktop,
+} from "./desktopSupport";
 
 import {
   RecoveryAPI,
@@ -65,32 +73,12 @@ const routeProtocol: Record<AgentInstance, "anthropic" | "responses"> = {
   codex: "responses",
 };
 
-type Desktop = { app: ElectronApplication; window: Page };
 type Descriptor = {
   capabilities?: {
     opengentPlatform?: boolean;
     opengent?: { modelGateway?: boolean; modelsManaged?: boolean; modelGatewayStatus?: string };
   };
 };
-
-async function freePort(): Promise<number> {
-  const server = createServer();
-  await new Promise<void>((done) => server.listen(0, "127.0.0.1", done));
-  const { port } = server.address() as AddressInfo;
-  await new Promise<void>((done) => server.close(() => done()));
-  return port;
-}
-
-async function closeDesktop(desktop: Desktop | undefined) {
-  if (!desktop) return;
-  const child = desktop.app.process();
-  if (child.exitCode !== null || child.signalCode !== null) return;
-  await Promise.race([
-    desktop.app.close().catch(() => undefined),
-    new Promise<void>((done) => setTimeout(done, 15_000)),
-  ]);
-  if (child.exitCode === null && child.signalCode === null) child.kill("SIGKILL");
-}
 
 async function pickerLists(page: Page, instance: AgentInstance, slug: string): Promise<boolean> {
   const trigger = page.locator('[data-chat-provider-model-picker="true"]').first();
@@ -138,18 +126,8 @@ test.describe("packaged desktop in platform mode with the model gateway", () => 
       env,
       timeout: 120_000,
     });
-    await app.evaluate(({ shell }) => {
-      const opened: string[] = [];
-      (globalThis as { opengentOpenedUrls?: string[] }).opengentOpenedUrls = opened;
-      shell.openExternal = async (url: string) => {
-        opened.push(url);
-      };
-    });
-    const isAppWindow = (page: Page) => page.url().startsWith("t3code://app");
-    const window =
-      app.windows().find(isAppWindow) ??
-      (await app.waitForEvent("window", { predicate: isAppWindow, timeout: 120_000 }));
-    window.setDefaultTimeout(30_000);
+    await stubOpenExternal(app);
+    const window = await waitForAppWindow(app, "t3code://app", 120_000);
     return { app, window };
   }
 
@@ -274,65 +252,16 @@ test.describe("packaged desktop in platform mode with the model gateway", () => 
   test("first run: platform mode, system-browser sign-in, callback through the OS", async () => {
     const { app, window } = desktop;
     await expect(window.getByText("选择使用方式", { exact: true })).toHaveCount(0);
-    const signInTrigger = window.getByRole("button", { name: "登录 OpenGent", exact: true });
-    const welcomeStart = window.getByRole("button", { name: /^(开始|Start|跳过|Skip)$/ }).first();
-    await expect(signInTrigger.or(welcomeStart).first()).toBeVisible({ timeout: 120_000 });
-    if (
-      !(await signInTrigger.isVisible().catch(() => false)) &&
-      (await welcomeStart.isVisible().catch(() => false))
-    ) {
-      await welcomeStart.click();
-    }
-    await expect(signInTrigger).toBeVisible({ timeout: 90_000 });
-    await signInTrigger.click();
-    await window.getByRole("menuitem", { name: "登录 OpenGent", exact: true }).click();
+    await openPlatformSignInMenu(window, 120_000);
     await window
       .getByLabel("平台地址")
       .fill((process.env.E2E_BASE_URL ?? "http://localhost:8080").replace(/\/$/, ""));
     await window.getByRole("button", { name: "在浏览器中登录", exact: true }).click();
-    let opened: string | undefined;
-    await expect
-      .poll(
-        async () => {
-          opened = await app.evaluate(() =>
-            (globalThis as { opengentOpenedUrls?: string[] }).opengentOpenedUrls?.findLast((url) =>
-              url.includes("/native-login"),
-            ),
-          );
-          return Boolean(opened);
-        },
-        { timeout: 30_000, message: "The app must open the platform's native sign-in page" },
-      )
-      .toBe(true);
-    const page = await browser.newPage({ locale: "zh-CN" });
-    let callback: string | undefined;
-    const capture = (url: string) => {
-      if (url.startsWith("opengent://")) callback = url;
-    };
-    page.on("request", (request) => capture(request.url()));
-    page.on("framenavigated", (frame) => capture(frame.url()));
-    try {
-      await page.goto(opened!);
-      await page.getByLabel(/邮箱|Email/).fill(state.member_email);
-      await page.locator("input[type=password]").fill(state.member_password);
-      await page.locator("button[type=submit]").first().click();
-      const confirm = page.getByRole("button", { name: /Continue as|以.*继续|继续/ });
-      await expect
-        .poll(
-          async () => {
-            if (!callback && (await confirm.isVisible())) await confirm.click();
-            return Boolean(callback);
-          },
-          { timeout: 30_000, message: "Native sign-in must redirect to opengent://" },
-        )
-        .toBe(true);
-    } finally {
-      await page.close();
-    }
+    const callback = await captureNativeSignInCallback(app, browser, state);
     expect(callback).toMatch(/^opengent:\/\/auth\/callback\?/);
     expect(callback).not.toMatch(/token/i);
     const pid = app.process().pid;
-    const via = await deliver(app, callback!);
+    const via = await deliver(app, callback);
     test.info().annotations.push({ type: "callback delivery", description: via });
     await expect(accountButton(window, state.member_email)).toBeVisible({ timeout: 60_000 });
     const popover = await openCloudPopover(window, state.member_email);

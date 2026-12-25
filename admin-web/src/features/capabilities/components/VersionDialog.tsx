@@ -1,19 +1,15 @@
 import { type QueryKey, useMutation, useQuery } from "@tanstack/react-query";
-import { FileArchiveIcon, SearchIcon } from "~/components/icons";
-import { useRef, useState } from "react";
+import { SearchIcon } from "~/components/icons";
+import { useState } from "react";
 import { useTranslation } from "react-i18next";
 
+import { ArchiveDropzone } from "~/components/ArchiveDropzone";
 import { ConfirmDialog } from "~/components/ConfirmDialog";
 import { ErrorAlert } from "~/components/ErrorAlert";
+import { FormDialogFooter } from "~/components/FormDialogFooter";
 import { Button } from "~/components/ui/button";
-import {
-  Dialog,
-  DialogContent,
-  DialogFooter,
-  DialogHeader,
-  DialogTitle,
-} from "~/components/ui/dialog";
-import { Field, FieldDescription, FieldError, FieldGroup, FieldLabel } from "~/components/ui/field";
+import { Dialog, DialogContent, DialogHeader, DialogTitle } from "~/components/ui/dialog";
+import { Field, FieldDescription, FieldGroup, FieldLabel } from "~/components/ui/field";
 import { Input } from "~/components/ui/input";
 import { Spinner } from "~/components/ui/spinner";
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "~/components/ui/tabs";
@@ -29,8 +25,6 @@ import { secretsQuery } from "~/features/config/api";
 import { OptionSelect } from "~/features/config/components/OptionSelect";
 import { useApiMutation } from "~/hooks/useApiMutation";
 import { useDirtyGuard } from "~/hooks/useDirtyGuard";
-import { formatBytes } from "~/lib/format";
-import { cn } from "~/lib/utils";
 
 const MAX_ZIP = 10 * 1024 * 1024;
 const NONE = "__none__";
@@ -66,8 +60,6 @@ export function VersionDialog({
   const [probedCandidates, setProbedCandidates] = useState<ProbeSkillCandidate[]>([]);
   const [pickedCandidate, setPickedCandidate] = useState<string>("");
   const [error, setError] = useState<unknown>(null);
-  const [dragging, setDragging] = useState(false);
-  const input = useRef<HTMLInputElement>(null);
 
   const secrets = useQuery({
     ...secretsQuery(tenant, {}),
@@ -116,14 +108,13 @@ export function VersionDialog({
   });
 
   const tooBig = file !== null && file.size > MAX_ZIP;
-  const gitValid =
-    /^https:\/\/\S+$/.test(git.url) &&
-    !(
-      kind === "skill" &&
-      probedCandidates.length > 1 &&
-      pickedCandidate === "" &&
-      !(git.path ?? "").trim()
-    );
+  const urlValid = /^https:\/\/\S+$/.test(git.url);
+  const candidateMissing =
+    kind === "skill" &&
+    probedCandidates.length > 1 &&
+    pickedCandidate === "" &&
+    !(git.path ?? "").trim();
+  const gitValid = urlValid && !candidateMissing;
   const valid = mode === "zip" ? file !== null && !tooBig : gitValid;
   const upload = useApiMutation({
     mutationFn: () =>
@@ -167,46 +158,15 @@ export function VersionDialog({
           </TabsList>
           <TabsContent value="zip" className="pt-4">
             <FieldGroup>
-              <Field data-invalid={tooBig}>
-                <input
-                  ref={input}
-                  type="file"
-                  accept=".zip,application/zip"
-                  className="sr-only"
-                  aria-label={t("capabilities:version.chooseZip")}
-                  onChange={(e) => setFile(e.target.files?.[0] ?? null)}
-                />
-                <button
-                  type="button"
-                  className={cn(
-                    "flex w-full cursor-pointer flex-col items-center justify-center gap-2 rounded-lg border border-dashed p-6 text-center transition-colors outline-none focus-visible:border-ring focus-visible:ring-3 focus-visible:ring-ring/50",
-                    dragging
-                      ? "border-primary bg-primary/10"
-                      : "border-border hover:border-primary/60 hover:bg-muted/40",
-                  )}
-                  onClick={() => input.current?.click()}
-                  onDragOver={(e) => {
-                    e.preventDefault();
-                    setDragging(true);
-                  }}
-                  onDragLeave={() => setDragging(false)}
-                  onDrop={(e) => {
-                    e.preventDefault();
-                    setDragging(false);
-                    setFile(e.dataTransfer.files[0] ?? null);
-                  }}
-                >
-                  <FileArchiveIcon className="size-6 text-muted-foreground" />
-                  <span className="text-sm font-medium">
-                    {file ? file.name : t("capabilities:version.chooseZip")}
-                  </span>
-                  {file ? (
-                    <span className="text-xs text-muted-foreground">{formatBytes(file.size)}</span>
-                  ) : null}
-                </button>
-                <FieldDescription>{t(`capabilities:version.zipHelp.${kind}`)}</FieldDescription>
-                {tooBig ? <FieldError>{t("capabilities:version.tooBig")}</FieldError> : null}
-              </Field>
+              <ArchiveDropzone
+                file={file}
+                onFileSelect={setFile}
+                accept=".zip,application/zip"
+                label={t("capabilities:version.chooseZip")}
+                help={t(`capabilities:version.zipHelp.${kind}`)}
+                error={tooBig ? t("capabilities:version.tooBig") : undefined}
+                invalid={tooBig}
+              />
             </FieldGroup>
           </TabsContent>
           <TabsContent value="git" className="pt-4">
@@ -252,7 +212,7 @@ export function VersionDialog({
                 ) : null}
 
                 {kind === "skill" && probedCandidates.length > 1 ? (
-                  <Field>
+                  <Field data-invalid={candidateMissing}>
                     <FieldLabel>{t("capabilities:version.pickCandidate")}</FieldLabel>
                     <OptionSelect
                       label={t("capabilities:version.pickCandidate")}
@@ -280,7 +240,7 @@ export function VersionDialog({
                   </Field>
                 ) : null}
 
-                <Field data-invalid={git.url !== "" && !gitValid}>
+                <Field data-invalid={git.url !== "" && !urlValid}>
                   <FieldLabel htmlFor="git-url">{t("capabilities:version.url")}</FieldLabel>
                   <Input
                     id="git-url"
@@ -313,7 +273,7 @@ export function VersionDialog({
                   </Field>
                 </div>
                 <div className="grid grid-cols-2 gap-3">
-                  <Field>
+                  <Field data-invalid={candidateMissing}>
                     <FieldLabel htmlFor="git-path">{t("capabilities:version.path")}</FieldLabel>
                     <Input
                       id="git-path"
@@ -353,21 +313,17 @@ export function VersionDialog({
             </div>
           </TabsContent>
         </Tabs>
-        <DialogFooter>
-          <Button variant="outline" disabled={upload.isPending} onClick={guard.requestClose}>
-            {t("common:actions.cancel")}
-          </Button>
-          <Button
-            disabled={!valid || upload.isPending}
-            onClick={() => {
-              setError(null);
-              upload.mutate(undefined, { onError: setError });
-            }}
-          >
-            {upload.isPending ? <Spinner data-icon="inline-start" /> : null}
-            {t("capabilities:version.submit")}
-          </Button>
-        </DialogFooter>
+        <FormDialogFooter
+          cancelLabel={t("common:actions.cancel")}
+          submitLabel={t("capabilities:version.submit")}
+          onCancel={guard.requestClose}
+          onSubmit={() => {
+            setError(null);
+            upload.mutate(undefined, { onError: setError });
+          }}
+          disabled={!valid}
+          saving={upload.isPending}
+        />
       </DialogContent>
       <ConfirmDialog {...guard.confirmProps} />
     </Dialog>

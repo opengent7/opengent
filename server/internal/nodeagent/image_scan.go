@@ -12,8 +12,6 @@ import (
 	"sync"
 	"time"
 
-	v1 "github.com/google/go-containerregistry/pkg/v1"
-
 	"github.com/opengent7/opengent/server/internal/imagebuild"
 	"github.com/opengent7/opengent/server/internal/provider/docker"
 	tunnelv1 "github.com/opengent7/opengent/server/proto/gen/tunnel/v1"
@@ -60,17 +58,13 @@ func (d *scanDBs) lock(kind string) *sync.Mutex {
 	return d.locks[kind]
 }
 
-func readScanDBMeta(dir, file string) (scanDBMeta, bool) {
-	return imagebuild.ReadScanDBMeta(dir, imagebuild.ScanDBKind{File: file})
-}
-
 func (r *buildRunner) ensureScanDB(ctx context.Context, buildID string, k scanDBKind, repos []string, auth *tunnelv1.RegistryAuth, log io.Writer) (string, scanDBMeta, error) {
 	root := filepath.Join(r.opts.WorkDir, "trivy")
 	dir := filepath.Join(root, k.Kind)
 	l := r.dbs.lock(k.Kind)
 	l.Lock()
 	defer l.Unlock()
-	meta, ok := readScanDBMeta(dir, k.File)
+	meta, ok := imagebuild.ReadScanDBMeta(dir, k)
 	now := time.Now()
 	if ok && now.Before(meta.NextUpdate) {
 		return dir, meta, nil
@@ -102,11 +96,11 @@ func (r *buildRunner) ensureScanDB(ctx context.Context, buildID string, k scanDB
 			_, _ = io.WriteString(log, imagebuild.ScanDBSourceFailure("scan", k, repo, next, err, auth.GetToken()))
 			if r.logger != nil {
 				r.logger.Warn("vulnerability database source unavailable", "build_id", buildID, "kind", k.Kind, "repo", repo,
-					"reason", imagebuild.ScanDBFailureReason(err), "next", next, "error", redact(err.Error(), auth.GetToken()))
+					"reason", imagebuild.ScanDBFailureReason(err), "next", next, "error", imagebuild.Redact(err.Error(), auth.GetToken()))
 			}
 			continue
 		}
-		if m, ok := readScanDBMeta(dir, k.File); ok {
+		if m, ok := imagebuild.ReadScanDBMeta(dir, k); ok {
 			return dir, m, nil
 		}
 	}
@@ -153,7 +147,7 @@ func (r *buildRunner) scanImage(ctx context.Context, m *tunnelv1.RunImageBuild, 
 		if ctx.Err() != nil {
 			return nil, ctx.Err()
 		}
-		r.logWarn("vulnerability database unavailable", m.GetBuildId(), errors.New(redact(err.Error(), cfg.GetDbAuth().GetToken())))
+		r.logWarn("vulnerability database unavailable", m.GetBuildId(), errors.New(imagebuild.Redact(err.Error(), cfg.GetDbAuth().GetToken())))
 		return failed("the vulnerability database is not available"), nil
 	}
 	dbVol, err := r.scanDBVolume(ctx, vulnDB, dbDir)
@@ -191,7 +185,7 @@ func (r *buildRunner) scanImage(ctx context.Context, m *tunnelv1.RunImageBuild, 
 		r.logWarn("trivy scan", m.GetBuildId(), err)
 		return failed("the scanner failed"), nil
 	}
-	res, err := parseTrivyReport(report, baseDiffIDs)
+	res, err := imagebuild.ParseTrivyReport(report, baseDiffIDs)
 	if err != nil {
 		return failed("the scan report could not be read"), nil
 	}
@@ -207,7 +201,7 @@ func (r *buildRunner) scanImage(ctx context.Context, m *tunnelv1.RunImageBuild, 
 }
 
 func (r *buildRunner) hasLocalDB(k scanDBKind) bool {
-	_, ok := readScanDBMeta(filepath.Join(r.opts.WorkDir, "trivy", k.Kind), k.File)
+	_, ok := imagebuild.ReadScanDBMeta(filepath.Join(r.opts.WorkDir, "trivy", k.Kind), k)
 	return ok
 }
 
@@ -216,11 +210,3 @@ func (r *buildRunner) logWarn(msg, buildID string, err error) {
 		r.logger.Warn(msg, "build_id", buildID, "error", err)
 	}
 }
-
-func parseTrivyReport(raw []byte, baseDiffIDs []string) (*tunnelv1.ImageScanResult, error) {
-	return imagebuild.ParseTrivyReport(raw, baseDiffIDs)
-}
-
-func diffIDs(img v1.Image) ([]string, error) { return imagebuild.DiffIDs(img) }
-
-func smokeScript(envNames []string) string { return imagebuild.SmokeScript(envNames) }

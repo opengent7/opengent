@@ -1,5 +1,5 @@
 import { Link, useNavigate } from "@tanstack/react-router";
-import { useEffect, useLayoutEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
 
 import { ErrorAlert } from "~/components/ErrorAlert";
@@ -7,27 +7,19 @@ import { Alert, AlertDescription } from "~/components/ui/alert";
 import { Button } from "~/components/ui/button";
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "~/components/ui/card";
 import { Spinner } from "~/components/ui/spinner";
-import { toast } from "~/components/ui/toast";
 import { AuthLayout } from "~/features/auth/components/AuthLayout";
-import {
-  consumeUnconfirmedPreviousLogoutNotice,
-  readSSOInitiatorNonce,
-  stripSSOReturnNonce,
-} from "~/features/auth/crossTab";
-import { hasUnsafeReturnCharacter } from "~/features/auth/redirect";
+import { readSSOInitiatorNonce } from "~/features/auth/crossTab";
 import { getOIDCVerificationInfo, verifyOIDCEmail } from "~/features/auth/session";
+import {
+  completeSSORedirect,
+  safeOIDCReturnTo,
+  useStripLocationHash,
+} from "~/features/auth/ssoRedirect";
+
+export { safeOIDCReturnTo };
 
 export function tokenFromHash(hash: string): string | undefined {
   return new URLSearchParams(hash.replace(/^#/, "")).get("token") || undefined;
-}
-
-export function safeOIDCReturnTo(returnTo: string): string {
-  return returnTo.length <= 1024 &&
-    returnTo.startsWith("/") &&
-    !returnTo.startsWith("//") &&
-    !hasUnsafeReturnCharacter(returnTo)
-    ? returnTo
-    : "/";
 }
 
 export function SSOVerifyPage() {
@@ -37,45 +29,29 @@ export function SSOVerifyPage() {
   const [tenantName, setTenantName] = useState<string>();
   const [initiatorNonceMismatch, setInitiatorNonceMismatch] = useState(false);
   const [loadingInfo, setLoadingInfo] = useState(Boolean(token));
+  const [infoAttempt, setInfoAttempt] = useState(0);
+  const latestAttemptRef = useRef(0);
   const [infoError, setInfoError] = useState<unknown>(null);
   const [verifying, setVerifying] = useState(false);
   const [error, setError] = useState<unknown>(null);
 
-  useLayoutEffect(() => {
-    if (window.location.hash) {
-      window.history.replaceState(
-        window.history.state,
-        "",
-        `${window.location.pathname}${window.location.search}`,
-      );
-    }
-  }, []);
+  useStripLocationHash();
 
-  async function retryInfo() {
+  function retryInfo() {
     if (!token) return;
     setLoadingInfo(true);
     setInfoError(null);
-    try {
-      const info = await getOIDCVerificationInfo(token);
-      setTenantName(info.tenantName);
-      if (info.initiatorNonce) {
-        setInitiatorNonceMismatch(readSSOInitiatorNonce() !== info.initiatorNonce);
-      } else {
-        setInitiatorNonceMismatch(false);
-      }
-    } catch (err) {
-      setInfoError(err);
-    } finally {
-      setLoadingInfo(false);
-    }
+    setInfoAttempt((attempt) => attempt + 1);
   }
 
   useEffect(() => {
     if (!token) return;
+    latestAttemptRef.current = infoAttempt;
     let active = true;
+    const isCurrent = () => active && latestAttemptRef.current === infoAttempt;
     void getOIDCVerificationInfo(token)
       .then((info) => {
-        if (!active) return;
+        if (!isCurrent()) return;
         setTenantName(info.tenantName);
         if (info.initiatorNonce) {
           setInitiatorNonceMismatch(readSSOInitiatorNonce() !== info.initiatorNonce);
@@ -84,15 +60,15 @@ export function SSOVerifyPage() {
         }
       })
       .catch((err: unknown) => {
-        if (active) setInfoError(err);
+        if (isCurrent()) setInfoError(err);
       })
       .finally(() => {
-        if (active) setLoadingInfo(false);
+        if (isCurrent()) setLoadingInfo(false);
       });
     return () => {
       active = false;
     };
-  }, [token]);
+  }, [token, infoAttempt]);
 
   async function verify() {
     if (!token) return;
@@ -100,29 +76,12 @@ export function SSOVerifyPage() {
     setError(null);
     try {
       const { mustChangePassword, returnTo } = await verifyOIDCEmail(token);
-      if (consumeUnconfirmedPreviousLogoutNotice()) {
-        toast.add({
-          type: "warning",
-          title: t("login.previous_session_unconfirmed"),
-        });
-      }
-      const destination = stripSSOReturnNonce(safeOIDCReturnTo(returnTo));
-      const adminRoutePath =
-        destination === "/admin" || destination.startsWith("/admin/")
-          ? destination.slice("/admin".length) || "/"
-          : undefined;
-      if (mustChangePassword) {
-        await navigate({
-          to: "/change-password",
-          search: adminRoutePath && adminRoutePath !== "/" ? { redirect: adminRoutePath } : {},
-        });
-        return;
-      }
-      if (adminRoutePath !== undefined) {
-        await navigate({ to: adminRoutePath as "/" });
-        return;
-      }
-      window.location.assign(destination);
+      await completeSSORedirect({
+        mustChangePassword,
+        returnTo,
+        navigate,
+        unconfirmedLogoutTitle: t("login.previous_session_unconfirmed"),
+      });
     } catch (err) {
       if (err instanceof Error && err.name === "StaleAuthAttemptError") return;
       setError(err);
@@ -164,7 +123,7 @@ export function SSOVerifyPage() {
             {infoError ? <ErrorAlert error={infoError} /> : null}
             {error ? <ErrorAlert error={error} /> : null}
             {infoError ? (
-              <Button variant="outline" disabled={loadingInfo} onClick={() => void retryInfo()}>
+              <Button variant="outline" disabled={loadingInfo} onClick={retryInfo}>
                 {loadingInfo ? <Spinner data-icon="inline-start" /> : null}
                 {t("ssoVerify.retry")}
               </Button>

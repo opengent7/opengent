@@ -1,10 +1,11 @@
 import type { components } from "@opengent/sdk";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
-import { FileArchiveIcon, FolderGit2Icon, SearchIcon, TriangleAlertIcon } from "~/components/icons";
-import { useId, useRef, useState } from "react";
+import { FolderGit2Icon, SearchIcon, TriangleAlertIcon } from "~/components/icons";
+import { useId, useState } from "react";
 import { useTranslation } from "react-i18next";
 
 import { api } from "~/api/client";
+import { ArchiveDropzone } from "~/components/ArchiveDropzone";
 import { ConfirmDialog } from "~/components/ConfirmDialog";
 import { ErrorAlert } from "~/components/ErrorAlert";
 import { Alert, AlertDescription } from "~/components/ui/alert";
@@ -26,6 +27,7 @@ import { toast } from "~/components/ui/toast";
 import {
   batchImportSkills,
   capKeys,
+  type ImportSkillsResponse,
   mcpQuery,
   type ProbeSkillResponse,
   probeSkillSource,
@@ -44,8 +46,6 @@ import { secretsQuery } from "~/features/config/api";
 import { OptionSelect } from "~/features/config/components/OptionSelect";
 import { useApiMutation } from "~/hooks/useApiMutation";
 import { useDirtyGuard } from "~/hooks/useDirtyGuard";
-import { formatBytes } from "~/lib/format";
-import { cn } from "~/lib/utils";
 
 type Skill = components["schemas"]["Skill"];
 type ImportItemResult = components["schemas"]["ImportSkillItemResult"];
@@ -132,8 +132,6 @@ function SkillCreateDialog({
   const [gitResults, setGitResults] = useState<Record<string, ImportItemResult>>({});
   const [gitError, setGitError] = useState<unknown>(null);
 
-  const zipInputRef = useRef<HTMLInputElement>(null);
-  const [zipDragging, setZipDragging] = useState(false);
   const [zipFile, setZipFile] = useState<File | null>(null);
   const [zipProbe, setZipProbe] = useState<ProbeSkillResponse | null>(null);
   const [zipSelected, setZipSelected] = useState<ReadonlySet<string>>(() => new Set());
@@ -228,12 +226,50 @@ function SkillCreateDialog({
     }
   };
 
+  const handleImportSuccess = (
+    res: ImportSkillsResponse,
+    selected: ReadonlySet<string>,
+    setSelected: (next: ReadonlySet<string>) => void,
+    setResults: React.Dispatch<React.SetStateAction<Record<string, ImportItemResult>>>,
+  ) => {
+    const map: Record<string, ImportItemResult> = {};
+    let created = 0;
+    let failed = 0;
+    const nextSelected = new Set(selected);
+    for (const item of res.items) {
+      map[item.path] = item;
+      if (item.status === "created") {
+        created++;
+        nextSelected.delete(item.path);
+      } else {
+        failed++;
+      }
+    }
+    setResults((prev) => ({ ...prev, ...map }));
+    setSelected(nextSelected);
+    if (created > 0) {
+      void qc.invalidateQueries({ queryKey: capKeys.all(tenant) });
+      toast.add({
+        type: failed > 0 ? "info" : "success",
+        title: t("capabilities:skill.import.doneSummary", {
+          created,
+          total: res.items.length,
+        }),
+      });
+    }
+    if (failed === 0 && created > 0) {
+      onClose();
+    }
+  };
+
   const importGitMut = useMutation({
     mutationFn: () => {
       if (!gitProbe?.source.url || !gitProbe.source.commit) {
         throw new Error(t("capabilities:skill.import.noCandidates"));
       }
-      const picked = gitProbe.candidates.filter((c) => gitSelected.has(c.path));
+      const picked = gitProbe.candidates.filter(
+        (c) => gitSelected.has(c.path) && gitResults[c.path]?.status !== "created",
+      );
       return batchImportSkills({
         tenant,
         kind: "git",
@@ -257,36 +293,7 @@ function SkillCreateDialog({
       });
     },
     onMutate: () => setGitError(null),
-    onSuccess: (res) => {
-      const map: Record<string, ImportItemResult> = {};
-      let created = 0;
-      let failed = 0;
-      const nextSelected = new Set(gitSelected);
-      for (const item of res.items) {
-        map[item.path] = item;
-        if (item.status === "created") {
-          created++;
-          nextSelected.delete(item.path);
-        } else {
-          failed++;
-        }
-      }
-      setGitResults(map);
-      setGitSelected(nextSelected);
-      if (created > 0) {
-        void qc.invalidateQueries({ queryKey: capKeys.all(tenant) });
-        toast.add({
-          type: failed > 0 ? "info" : "success",
-          title: t("capabilities:skill.import.doneSummary", {
-            created,
-            total: res.items.length,
-          }),
-        });
-      }
-      if (failed === 0 && created > 0) {
-        onClose();
-      }
-    },
+    onSuccess: (res) => handleImportSuccess(res, gitSelected, setGitSelected, setGitResults),
     onError: (err) => setGitError(err),
   });
 
@@ -295,7 +302,9 @@ function SkillCreateDialog({
       if (!zipFile || !zipProbe) {
         throw new Error(t("capabilities:skill.import.noCandidates"));
       }
-      const picked = zipProbe.candidates.filter((c) => zipSelected.has(c.path));
+      const picked = zipProbe.candidates.filter(
+        (c) => zipSelected.has(c.path) && zipResults[c.path]?.status !== "created",
+      );
       return batchImportSkills({
         tenant,
         kind: "zip",
@@ -315,36 +324,7 @@ function SkillCreateDialog({
       });
     },
     onMutate: () => setZipError(null),
-    onSuccess: (res) => {
-      const map: Record<string, ImportItemResult> = {};
-      let created = 0;
-      let failed = 0;
-      const nextSelected = new Set(zipSelected);
-      for (const item of res.items) {
-        map[item.path] = item;
-        if (item.status === "created") {
-          created++;
-          nextSelected.delete(item.path);
-        } else {
-          failed++;
-        }
-      }
-      setZipResults(map);
-      setZipSelected(nextSelected);
-      if (created > 0) {
-        void qc.invalidateQueries({ queryKey: capKeys.all(tenant) });
-        toast.add({
-          type: failed > 0 ? "info" : "success",
-          title: t("capabilities:skill.import.doneSummary", {
-            created,
-            total: res.items.length,
-          }),
-        });
-      }
-      if (failed === 0 && created > 0) {
-        onClose();
-      }
-    },
+    onSuccess: (res) => handleImportSuccess(res, zipSelected, setZipSelected, setZipResults),
     onError: (err) => setZipError(err),
   });
 
@@ -415,6 +395,81 @@ function SkillCreateDialog({
     setGitResults({});
     setGitError(null);
   };
+
+  const renderProbeResult = ({
+    source,
+    idPrefix,
+    selected,
+    names,
+    duplicates,
+    results,
+    disabled,
+    setSelected,
+    setNames,
+    header,
+  }: {
+    source: ProbeSkillResponse;
+    idPrefix: string;
+    selected: ReadonlySet<string>;
+    names: Record<string, string>;
+    duplicates: ReadonlySet<string>;
+    results: Record<string, ImportItemResult>;
+    disabled: boolean;
+    setSelected: React.Dispatch<React.SetStateAction<ReadonlySet<string>>>;
+    setNames: React.Dispatch<React.SetStateAction<Record<string, string>>>;
+    header?: React.ReactNode;
+  }) => (
+    <div className="flex flex-col gap-4">
+      {header}
+      {source.truncated ? (
+        <Alert>
+          <TriangleAlertIcon />
+          <AlertDescription>{t("capabilities:skill.import.truncatedNotice")}</AlertDescription>
+        </Alert>
+      ) : null}
+
+      <SkillCandidateList
+        idPrefix={idPrefix}
+        candidates={source.candidates}
+        selectedPaths={selected}
+        customNames={names}
+        duplicateNames={duplicates}
+        results={results}
+        disabled={disabled}
+        onToggle={(path, on) => {
+          if (results[path]?.status === "created") return;
+          setSelected((prev) => {
+            const next = new Set(prev);
+            if (on) next.add(path);
+            else next.delete(path);
+            return next;
+          });
+        }}
+        onSelectAll={() =>
+          setSelected(
+            new Set(
+              source.candidates
+                .filter((c) => !c.conflict && results[c.path]?.status !== "created")
+                .map((c) => c.path),
+            ),
+          )
+        }
+        onClearAll={() => setSelected(new Set())}
+        onNameChange={(path, val) => setNames((prev) => ({ ...prev, [path]: val }))}
+      />
+
+      {source.candidates.length > 0 ? (
+        <DeliveryFields
+          tenant={tenant}
+          idPrefix={`${idPrefix}-agent`}
+          agents={agents}
+          mode={mode}
+          onAgentsChange={setAgents}
+          onModeChange={setMode}
+        />
+      ) : null}
+    </div>
+  );
 
   return (
     <Dialog open onOpenChange={closeGuard.onOpenChange}>
@@ -504,173 +559,68 @@ function SkillCreateDialog({
                 </Field>
               </FieldGroup>
 
-              {gitProbe ? (
-                <div className="flex flex-col gap-4">
-                  <div className="flex flex-wrap items-center gap-2 rounded-lg border bg-muted/30 px-3 py-2 text-xs text-muted-foreground">
-                    <FolderGit2Icon className="size-3.5 shrink-0" />
-                    <span className="truncate font-mono text-foreground">
-                      {gitProbe.source.url}
-                    </span>
-                    {gitProbe.source.ref ? (
-                      <Badge variant="outline" className="font-mono text-xs">
-                        {gitProbe.source.ref}
-                      </Badge>
-                    ) : null}
-                    {gitProbe.source.commit ? (
-                      <span className="font-mono text-xs">
-                        @{gitProbe.source.commit.slice(0, 8)}
-                      </span>
-                    ) : null}
-                  </div>
-
-                  {gitProbe.truncated ? (
-                    <Alert>
-                      <TriangleAlertIcon />
-                      <AlertDescription>
-                        {t("capabilities:skill.import.truncatedNotice")}
-                      </AlertDescription>
-                    </Alert>
-                  ) : null}
-
-                  <SkillCandidateList
-                    idPrefix={`${id}-git`}
-                    candidates={gitProbe.candidates}
-                    selectedPaths={gitSelected}
-                    customNames={gitNames}
-                    duplicateNames={gitSelectionValidation.duplicates}
-                    results={gitResults}
-                    disabled={importGitMut.isPending}
-                    onToggle={(path, on) =>
-                      setGitSelected((prev) => {
-                        const next = new Set(prev);
-                        if (on) next.add(path);
-                        else next.delete(path);
-                        return next;
-                      })
-                    }
-                    onSelectAll={() =>
-                      setGitSelected(
-                        new Set(gitProbe.candidates.filter((c) => !c.conflict).map((c) => c.path)),
-                      )
-                    }
-                    onClearAll={() => setGitSelected(new Set())}
-                    onNameChange={(path, val) => setGitNames((prev) => ({ ...prev, [path]: val }))}
-                  />
-
-                  {gitProbe.candidates.length > 0 ? (
-                    <DeliveryFields
-                      tenant={tenant}
-                      idPrefix={`${id}-git-agent`}
-                      agents={agents}
-                      mode={mode}
-                      onAgentsChange={setAgents}
-                      onModeChange={setMode}
-                    />
-                  ) : null}
-                </div>
-              ) : null}
+              {gitProbe
+                ? renderProbeResult({
+                    source: gitProbe,
+                    idPrefix: `${id}-git`,
+                    selected: gitSelected,
+                    names: gitNames,
+                    duplicates: gitSelectionValidation.duplicates,
+                    results: gitResults,
+                    disabled: importGitMut.isPending,
+                    setSelected: setGitSelected,
+                    setNames: setGitNames,
+                    header: (
+                      <div className="flex flex-wrap items-center gap-2 rounded-lg border bg-muted/30 px-3 py-2 text-xs text-muted-foreground">
+                        <FolderGit2Icon className="size-3.5 shrink-0" />
+                        <span className="truncate font-mono text-foreground">
+                          {gitProbe.source.url}
+                        </span>
+                        {gitProbe.source.ref ? (
+                          <Badge variant="outline" className="font-mono text-xs">
+                            {gitProbe.source.ref}
+                          </Badge>
+                        ) : null}
+                        {gitProbe.source.commit ? (
+                          <span className="font-mono text-xs">
+                            @{gitProbe.source.commit.slice(0, 8)}
+                          </span>
+                        ) : null}
+                      </div>
+                    ),
+                  })
+                : null}
             </div>
           </TabsContent>
 
           <TabsContent value="zip" className="pt-4">
             <div className="flex max-h-[60vh] flex-col gap-4 overflow-y-auto pr-1">
               {zipError ? <ErrorAlert error={zipError} /> : null}
-              <Field data-invalid={zipTooBig}>
-                <input
-                  ref={zipInputRef}
-                  type="file"
-                  accept=".zip,application/zip"
-                  className="sr-only"
-                  aria-label={t("capabilities:version.chooseZip")}
-                  onChange={(e) => handleZipSelect(e.target.files?.[0] ?? null)}
-                />
-                <button
-                  type="button"
-                  disabled={probeZipMut.isPending || importZipMut.isPending}
-                  className={cn(
-                    "flex w-full cursor-pointer flex-col items-center justify-center gap-2 rounded-lg border border-dashed p-6 text-center transition-colors outline-none focus-visible:border-ring focus-visible:ring-3 focus-visible:ring-ring/50",
-                    zipDragging
-                      ? "border-primary bg-primary/10"
-                      : "border-border hover:border-primary/60 hover:bg-muted/40",
-                  )}
-                  onClick={() => zipInputRef.current?.click()}
-                  onDragOver={(e) => {
-                    e.preventDefault();
-                    setZipDragging(true);
-                  }}
-                  onDragLeave={() => setZipDragging(false)}
-                  onDrop={(e) => {
-                    e.preventDefault();
-                    setZipDragging(false);
-                    handleZipSelect(e.dataTransfer.files[0] ?? null);
-                  }}
-                >
-                  {probeZipMut.isPending ? (
-                    <Spinner className="size-6" />
-                  ) : (
-                    <FileArchiveIcon className="size-6 text-muted-foreground" />
-                  )}
-                  <span className="text-sm font-medium">
-                    {zipFile ? zipFile.name : t("capabilities:version.chooseZip")}
-                  </span>
-                  {zipFile ? (
-                    <span className="text-xs text-muted-foreground">
-                      {formatBytes(zipFile.size)}
-                    </span>
-                  ) : null}
-                </button>
-                <FieldDescription>{t("capabilities:skill.import.zipHelp")}</FieldDescription>
-                {zipTooBig ? <FieldError>{t("capabilities:version.tooBig")}</FieldError> : null}
-              </Field>
+              <ArchiveDropzone
+                file={zipFile}
+                onFileSelect={handleZipSelect}
+                accept=".zip,application/zip"
+                label={t("capabilities:version.chooseZip")}
+                help={t("capabilities:skill.import.zipHelp")}
+                error={zipTooBig ? t("capabilities:version.tooBig") : undefined}
+                invalid={zipTooBig}
+                disabled={probeZipMut.isPending || importZipMut.isPending}
+                loading={probeZipMut.isPending}
+              />
 
-              {zipProbe ? (
-                <div className="flex flex-col gap-4">
-                  {zipProbe.truncated ? (
-                    <Alert>
-                      <TriangleAlertIcon />
-                      <AlertDescription>
-                        {t("capabilities:skill.import.truncatedNotice")}
-                      </AlertDescription>
-                    </Alert>
-                  ) : null}
-
-                  <SkillCandidateList
-                    idPrefix={`${id}-zip`}
-                    candidates={zipProbe.candidates}
-                    selectedPaths={zipSelected}
-                    customNames={zipNames}
-                    duplicateNames={zipSelectionValidation.duplicates}
-                    results={zipResults}
-                    disabled={importZipMut.isPending}
-                    onToggle={(path, on) =>
-                      setZipSelected((prev) => {
-                        const next = new Set(prev);
-                        if (on) next.add(path);
-                        else next.delete(path);
-                        return next;
-                      })
-                    }
-                    onSelectAll={() =>
-                      setZipSelected(
-                        new Set(zipProbe.candidates.filter((c) => !c.conflict).map((c) => c.path)),
-                      )
-                    }
-                    onClearAll={() => setZipSelected(new Set())}
-                    onNameChange={(path, val) => setZipNames((prev) => ({ ...prev, [path]: val }))}
-                  />
-
-                  {zipProbe.candidates.length > 0 ? (
-                    <DeliveryFields
-                      tenant={tenant}
-                      idPrefix={`${id}-zip-agent`}
-                      agents={agents}
-                      mode={mode}
-                      onAgentsChange={setAgents}
-                      onModeChange={setMode}
-                    />
-                  ) : null}
-                </div>
-              ) : null}
+              {zipProbe
+                ? renderProbeResult({
+                    source: zipProbe,
+                    idPrefix: `${id}-zip`,
+                    selected: zipSelected,
+                    names: zipNames,
+                    duplicates: zipSelectionValidation.duplicates,
+                    results: zipResults,
+                    disabled: importZipMut.isPending,
+                    setSelected: setZipSelected,
+                    setNames: setZipNames,
+                  })
+                : null}
             </div>
           </TabsContent>
 

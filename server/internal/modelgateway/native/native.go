@@ -337,66 +337,31 @@ func (p *Plugin) passthrough(ctx context.Context, req modelgateway.CallRequest, 
 	ctx, cancel := context.WithCancel(parentCtx)
 	defer cancel()
 	var gate *firstTokenGate
-	if req.Meta.Stream && req.FirstTokenTimeout > 0 {
-		gate = startFirstTokenGate(req.FirstTokenTimeout, cancel)
-		defer gate.stop()
-	}
-	res, err := p.send(ctx, method, up, reqPath, reqQuery, req.Header, p.extra(req), body, req.Meta.Stream)
+	defer func() { gate.stop() }()
+	var (
+		res    *http.Response
+		errRes modelgateway.CallResult
+		err    error
+	)
+	res, gate, errRes, err = p.sendWithAdaptiveRetry(
+		cancel, req, up, body, req.Meta.Stream,
+		func(b []byte) (*http.Response, error) {
+			return p.send(ctx, method, up, reqPath, reqQuery, req.Header, p.extra(req), b, req.Meta.Stream)
+		},
+		func(b []byte) (*http.Response, error) {
+			return p.send(ctx, method, up, req.Path, req.Query, req.Header, p.extra(req), b, req.Meta.Stream)
+		},
+	)
 	if err != nil {
-		if gate.expired() {
-			return modelgateway.CallResult{}, slowStartError(0)
-		}
-		return modelgateway.CallResult{}, err
+		return errRes, err
 	}
-	if res.StatusCode >= http.StatusBadRequest {
-		gate.stop()
-		errBody, _ := io.ReadAll(io.LimitReader(res.Body, maxErrorBody))
-		retryHdr := res.Header.Get("Retry-After")
-		status := res.StatusCode
-		p.traceInto(&result, res.Header)
-		p.subscriptionMetaInto(&result, up, res.Header)
-		_ = res.Body.Close()
-		if up.Protocol == wire.Anthropic && isAdaptiveThinkingRefusal(status, errBody) {
-			if adapted, ok := rewriteThinkingAdaptive(body); ok {
-				clear(errBody)
-				if req.Meta.Stream && req.FirstTokenTimeout > 0 {
-					gate = startFirstTokenGate(req.FirstTokenTimeout, cancel)
-					defer gate.stop()
-				}
-				res, err = p.send(ctx, method, up, req.Path, req.Query, req.Header, p.extra(req), adapted, req.Meta.Stream)
-				if err != nil {
-					if gate.expired() {
-						return modelgateway.CallResult{}, slowStartError(0)
-					}
-					return modelgateway.CallResult{}, err
-				}
-				if res.StatusCode >= http.StatusBadRequest {
-					gate.stop()
-					defer func() { _ = res.Body.Close() }()
-					p.traceInto(&result, res.Header)
-					p.subscriptionMetaInto(&result, up, res.Header)
-					errBody2, _ := io.ReadAll(io.LimitReader(res.Body, maxErrorBody))
-					return modelgateway.CallResult{StatusCode: res.StatusCode, BackendTraceID: result.BackendTraceID, ObservedQuota: result.ObservedQuota, ObservedCreditsActive: result.ObservedCreditsActive}, p.classifyBodyErrorForUpstream(up, res.StatusCode, errBody2, res.Header.Get("Retry-After"), req.EchoUpstreamError)
-				}
-				goto handleOK
-			}
-		}
-		return modelgateway.CallResult{StatusCode: status, BackendTraceID: result.BackendTraceID, ObservedQuota: result.ObservedQuota, ObservedCreditsActive: result.ObservedCreditsActive}, p.classifyBodyErrorForUpstream(up, status, errBody, retryHdr, req.EchoUpstreamError)
-	}
-handleOK:
 	defer func() { _ = res.Body.Close() }()
 	defer p.traceInto(&result, res.Header)
 	defer p.subscriptionMetaInto(&result, up, res.Header)
 	ct := res.Header.Get("Content-Type")
 	streamBody, sse, serr := wire.SniffEventStream(ct, res.Body)
 	if serr != nil {
-		if gate.expired() {
-			return modelgateway.CallResult{StatusCode: res.StatusCode}, slowStartError(res.StatusCode)
-		}
-		if parentCtx.Err() != nil {
-			return modelgateway.CallResult{StatusCode: res.StatusCode}, modelgateway.NewError(modelgateway.ErrorClientAborted, res.StatusCode, parentCtx.Err())
-		}
-		return modelgateway.CallResult{StatusCode: res.StatusCode}, modelgateway.NewError(modelgateway.ErrorUpstreamUnreachable, res.StatusCode, unreachable(serr))
+		return streamReadError(parentCtx, gate, res.StatusCode, serr)
 	}
 	if sse && !wire.IsEventStreamContentType(ct) {
 		ct = "text/event-stream"
@@ -407,13 +372,7 @@ handleOK:
 		buffered, errPayload, empty, perr := peekSSEFirstEvent(streamBody)
 		if perr != nil {
 			clear(buffered)
-			if gate.expired() {
-				return modelgateway.CallResult{StatusCode: res.StatusCode}, slowStartError(res.StatusCode)
-			}
-			if parentCtx.Err() != nil {
-				return modelgateway.CallResult{StatusCode: res.StatusCode}, modelgateway.NewError(modelgateway.ErrorClientAborted, res.StatusCode, parentCtx.Err())
-			}
-			return modelgateway.CallResult{StatusCode: res.StatusCode}, modelgateway.NewError(modelgateway.ErrorUpstreamUnreachable, res.StatusCode, unreachable(perr))
+			return streamReadError(parentCtx, gate, res.StatusCode, perr)
 		}
 		if errPayload != nil {
 			gate.stop()
@@ -475,26 +434,7 @@ handleOK:
 		} else {
 			out.FirstContentAt = sniff.FirstContentAt()
 		}
-		if terr != nil {
-			out.StatusCode = http.StatusBadGateway
-			out.Complete = false
-			if errors.Is(terr, translate.ErrLoopDetected) {
-				cancel()
-				out.StreamFailed = true
-				return out, modelgateway.NewError(modelgateway.ErrorLoopDetected, http.StatusBadGateway, nil)
-			}
-			return out, p.streamError(ctx, terr)
-		}
-		if !trOut.Said {
-			out.StatusCode = res.StatusCode
-			out.Complete = false
-			return out, modelgateway.NewError(modelgateway.ErrorUpstreamHTTP, res.StatusCode, nil)
-		}
-		w.Header().Set("Content-Type", "application/json")
-		w.WriteHeader(http.StatusOK)
-		_, werr := w.Write(reply)
-		out.StatusCode, out.Wrote = http.StatusOK, true
-		return out, p.streamError(ctx, werr)
+		return p.finishCollected(ctx, cancel, w, res.StatusCode, out, reply, trOut.Said, terr)
 	}
 	if sse && up.UpstreamProvider == domain.UpstreamCopilot && up.Protocol == wire.Chat {
 		bodyReader = copilot.NewChatObjectBackfillReader(bodyReader)
@@ -585,67 +525,22 @@ func (p *Plugin) translated(ctx context.Context, client wire.Protocol, req model
 	parentCtx := ctx
 	ctx, cancel := context.WithCancel(parentCtx)
 	defer cancel()
-	var gate *firstTokenGate
-	if stream && req.FirstTokenTimeout > 0 {
-		gate = startFirstTokenGate(req.FirstTokenTimeout, cancel)
-		defer gate.stop()
-	}
 	upPath, upQuery := translate.UpstreamPathAndQuery(up.Protocol, model, true, req.Query)
-	res, err := p.send(ctx, http.MethodPost, up, upPath, upQuery, nil, p.extra(req), body, true)
+	sendOnce := func(b []byte) (*http.Response, error) {
+		return p.send(ctx, http.MethodPost, up, upPath, upQuery, nil, p.extra(req), b, true)
+	}
+	var gate *firstTokenGate
+	defer func() { gate.stop() }()
+	res, gate, errRes, err := p.sendWithAdaptiveRetry(cancel, req, up, body, stream, sendOnce, sendOnce)
 	if err != nil {
-		if gate.expired() {
-			return modelgateway.CallResult{}, slowStartError(0)
-		}
-		return modelgateway.CallResult{}, err
+		return errRes, err
 	}
-	if res.StatusCode >= http.StatusBadRequest {
-		gate.stop()
-		errBody, _ := io.ReadAll(io.LimitReader(res.Body, maxErrorBody))
-		retryHdr := res.Header.Get("Retry-After")
-		status := res.StatusCode
-		p.traceInto(&result, res.Header)
-		p.subscriptionMetaInto(&result, up, res.Header)
-		_ = res.Body.Close()
-		if up.Protocol == wire.Anthropic && isAdaptiveThinkingRefusal(status, errBody) {
-			if adapted, ok := rewriteThinkingAdaptive(body); ok {
-				clear(errBody)
-				if stream && req.FirstTokenTimeout > 0 {
-					gate = startFirstTokenGate(req.FirstTokenTimeout, cancel)
-					defer gate.stop()
-				}
-				res, err = p.send(ctx, http.MethodPost, up, upPath, upQuery, nil, p.extra(req), adapted, true)
-				if err != nil {
-					if gate.expired() {
-						return modelgateway.CallResult{}, slowStartError(0)
-					}
-					return modelgateway.CallResult{}, err
-				}
-				if res.StatusCode >= http.StatusBadRequest {
-					gate.stop()
-					defer func() { _ = res.Body.Close() }()
-					p.traceInto(&result, res.Header)
-					p.subscriptionMetaInto(&result, up, res.Header)
-					errBody2, _ := io.ReadAll(io.LimitReader(res.Body, maxErrorBody))
-					return modelgateway.CallResult{StatusCode: res.StatusCode, BackendTraceID: result.BackendTraceID, ObservedQuota: result.ObservedQuota, ObservedCreditsActive: result.ObservedCreditsActive}, p.classifyBodyErrorForUpstream(up, res.StatusCode, errBody2, res.Header.Get("Retry-After"), req.EchoUpstreamError)
-				}
-				goto handleTranslatedOK
-			}
-		}
-		return modelgateway.CallResult{StatusCode: status, BackendTraceID: result.BackendTraceID, ObservedQuota: result.ObservedQuota, ObservedCreditsActive: result.ObservedCreditsActive}, p.classifyBodyErrorForUpstream(up, status, errBody, retryHdr, req.EchoUpstreamError)
-	}
-handleTranslatedOK:
 	defer func() { _ = res.Body.Close() }()
 	defer p.traceInto(&result, res.Header)
 	defer p.subscriptionMetaInto(&result, up, res.Header)
 	streamBody, sse, serr := wire.SniffEventStream(res.Header.Get("Content-Type"), res.Body)
 	if serr != nil {
-		if gate.expired() {
-			return modelgateway.CallResult{StatusCode: res.StatusCode}, slowStartError(res.StatusCode)
-		}
-		if parentCtx.Err() != nil {
-			return modelgateway.CallResult{StatusCode: res.StatusCode}, modelgateway.NewError(modelgateway.ErrorClientAborted, res.StatusCode, parentCtx.Err())
-		}
-		return modelgateway.CallResult{StatusCode: res.StatusCode}, modelgateway.NewError(modelgateway.ErrorUpstreamUnreachable, res.StatusCode, unreachable(serr))
+		return streamReadError(parentCtx, gate, res.StatusCode, serr)
 	}
 	if !sse {
 		gate.stop()
@@ -660,13 +555,7 @@ handleTranslatedOK:
 	buffered, errPayload, empty, perr := peekSSEFirstEvent(streamBody)
 	if perr != nil {
 		clear(buffered)
-		if gate.expired() {
-			return modelgateway.CallResult{StatusCode: res.StatusCode}, slowStartError(res.StatusCode)
-		}
-		if parentCtx.Err() != nil {
-			return modelgateway.CallResult{StatusCode: res.StatusCode}, modelgateway.NewError(modelgateway.ErrorClientAborted, res.StatusCode, parentCtx.Err())
-		}
-		return modelgateway.CallResult{StatusCode: res.StatusCode}, modelgateway.NewError(modelgateway.ErrorUpstreamUnreachable, res.StatusCode, unreachable(perr))
+		return streamReadError(parentCtx, gate, res.StatusCode, perr)
 	}
 	if errPayload != nil {
 		gate.stop()
@@ -774,6 +663,97 @@ handleTranslatedOK:
 	}
 	reply, trOut, terr := translate.Collect(client, up.Protocol, ir, rd, opt)
 	finish()
+	return p.finishCollected(ctx, cancel, w, res.StatusCode, out, reply, trOut.Said, terr)
+}
+
+func (p *Plugin) sendWithAdaptiveRetry(
+	cancel context.CancelFunc,
+	req modelgateway.CallRequest,
+	up modelgateway.Upstream,
+	body []byte,
+	useGate bool,
+	sendFirst func([]byte) (*http.Response, error),
+	sendRetry func([]byte) (*http.Response, error),
+) (*http.Response, *firstTokenGate, modelgateway.CallResult, error) {
+	var gate *firstTokenGate
+	if useGate && req.FirstTokenTimeout > 0 {
+		gate = startFirstTokenGate(req.FirstTokenTimeout, cancel)
+	}
+	res, err := sendFirst(body)
+	if err != nil {
+		if gate.expired() {
+			return nil, gate, modelgateway.CallResult{}, slowStartError(0)
+		}
+		return nil, gate, modelgateway.CallResult{}, err
+	}
+	if res.StatusCode < http.StatusBadRequest {
+		return res, gate, modelgateway.CallResult{}, nil
+	}
+	var result modelgateway.CallResult
+	gate.stop()
+	errBody, _ := io.ReadAll(io.LimitReader(res.Body, maxErrorBody))
+	retryHdr := res.Header.Get("Retry-After")
+	status := res.StatusCode
+	p.traceInto(&result, res.Header)
+	p.subscriptionMetaInto(&result, up, res.Header)
+	_ = res.Body.Close()
+	if up.Protocol == wire.Anthropic && isAdaptiveThinkingRefusal(status, errBody) {
+		if adapted, ok := rewriteThinkingAdaptive(body); ok {
+			clear(errBody)
+			if useGate && req.FirstTokenTimeout > 0 {
+				gate = startFirstTokenGate(req.FirstTokenTimeout, cancel)
+			}
+			res, err = sendRetry(adapted)
+			if err != nil {
+				if gate.expired() {
+					return nil, gate, modelgateway.CallResult{}, slowStartError(0)
+				}
+				return nil, gate, modelgateway.CallResult{}, err
+			}
+			if res.StatusCode < http.StatusBadRequest {
+				return res, gate, modelgateway.CallResult{}, nil
+			}
+			gate.stop()
+			defer func() { _ = res.Body.Close() }()
+			p.traceInto(&result, res.Header)
+			p.subscriptionMetaInto(&result, up, res.Header)
+			errBody2, _ := io.ReadAll(io.LimitReader(res.Body, maxErrorBody))
+			return nil, gate, modelgateway.CallResult{
+				StatusCode:            res.StatusCode,
+				BackendTraceID:        result.BackendTraceID,
+				ObservedQuota:         result.ObservedQuota,
+				ObservedCreditsActive: result.ObservedCreditsActive,
+			}, p.classifyBodyErrorForUpstream(up, res.StatusCode, errBody2, res.Header.Get("Retry-After"), req.EchoUpstreamError)
+		}
+	}
+	return nil, gate, modelgateway.CallResult{
+		StatusCode:            status,
+		BackendTraceID:        result.BackendTraceID,
+		ObservedQuota:         result.ObservedQuota,
+		ObservedCreditsActive: result.ObservedCreditsActive,
+	}, p.classifyBodyErrorForUpstream(up, status, errBody, retryHdr, req.EchoUpstreamError)
+}
+
+func streamReadError(parentCtx context.Context, gate *firstTokenGate, statusCode int, err error) (modelgateway.CallResult, error) {
+	if gate.expired() {
+		return modelgateway.CallResult{StatusCode: statusCode}, slowStartError(statusCode)
+	}
+	if parentCtx.Err() != nil {
+		return modelgateway.CallResult{StatusCode: statusCode}, modelgateway.NewError(modelgateway.ErrorClientAborted, statusCode, parentCtx.Err())
+	}
+	return modelgateway.CallResult{StatusCode: statusCode}, modelgateway.NewError(modelgateway.ErrorUpstreamUnreachable, statusCode, unreachable(err))
+}
+
+func (p *Plugin) finishCollected(
+	ctx context.Context,
+	cancel context.CancelFunc,
+	w http.ResponseWriter,
+	upstreamStatus int,
+	out modelgateway.CallResult,
+	reply []byte,
+	said bool,
+	terr error,
+) (modelgateway.CallResult, error) {
 	if terr != nil {
 		out.StatusCode = http.StatusBadGateway
 		out.Complete = false
@@ -784,10 +764,10 @@ handleTranslatedOK:
 		}
 		return out, p.streamError(ctx, terr)
 	}
-	if !trOut.Said {
-		out.StatusCode = res.StatusCode
+	if !said {
+		out.StatusCode = upstreamStatus
 		out.Complete = false
-		return out, modelgateway.NewError(modelgateway.ErrorUpstreamHTTP, res.StatusCode, nil)
+		return out, modelgateway.NewError(modelgateway.ErrorUpstreamHTTP, upstreamStatus, nil)
 	}
 	w.Header().Set("Content-Type", "application/json")
 	w.WriteHeader(http.StatusOK)
@@ -911,21 +891,33 @@ func unreachable(err error) error {
 	return nil
 }
 
+func checkedEndpointURL(base *url.URL, rest string) (url.URL, string, string, bool) {
+	rest = strings.TrimPrefix(rest, "/")
+	for _, seg := range strings.Split(rest, "/") {
+		if seg == ".." || seg == "." {
+			return url.URL{}, "", "", false
+		}
+	}
+	if base.Scheme != "https" && base.Scheme != "http" || base.Host == "" {
+		return url.URL{}, "", "", false
+	}
+	return *base, strings.TrimSuffix(base.Path, "/"), rest, true
+}
+
+func finalizeEndpointURL(u url.URL, prefix, rest, query string) *url.URL {
+	u.Path = prefix + "/" + rest
+	u.RawPath, u.RawQuery, u.Fragment, u.User = "", query, "", nil
+	return &u
+}
+
 func joinEndpoint(base *url.URL, proto wire.Protocol, pathStyle, rest, query string) (*url.URL, bool) {
 	if pathStyle != "versioned" {
 		return joinUnder(base, rest, query)
 	}
-	rest = strings.TrimPrefix(rest, "/")
-	for _, seg := range strings.Split(rest, "/") {
-		if seg == ".." || seg == "." {
-			return nil, false
-		}
-	}
-	if base.Scheme != "https" && base.Scheme != "http" || base.Host == "" {
+	u, prefix, rest, ok := checkedEndpointURL(base, rest)
+	if !ok {
 		return nil, false
 	}
-	u := *base
-	prefix := strings.TrimSuffix(base.Path, "/")
 	switch proto {
 	case wire.Chat, wire.Responses:
 		if prefix != "" && strings.HasPrefix(rest, "v1/") {
@@ -940,31 +932,20 @@ func joinEndpoint(base *url.URL, proto wire.Protocol, pathStyle, rest, query str
 			prefix = strings.TrimSuffix(prefix, "/v1")
 		}
 	}
-	u.Path = prefix + "/" + rest
-	u.RawPath, u.RawQuery, u.Fragment, u.User = "", query, "", nil
-	return &u, true
+	return finalizeEndpointURL(u, prefix, rest, query), true
 }
 
 func joinUnder(base *url.URL, rest, query string) (*url.URL, bool) {
-	rest = strings.TrimPrefix(rest, "/")
-	for _, seg := range strings.Split(rest, "/") {
-		if seg == ".." || seg == "." {
-			return nil, false
-		}
-	}
-	if base.Scheme != "https" && base.Scheme != "http" || base.Host == "" {
+	u, prefix, rest, ok := checkedEndpointURL(base, rest)
+	if !ok {
 		return nil, false
 	}
-	u := *base
-	prefix := strings.TrimSuffix(base.Path, "/")
 	if strings.HasSuffix(prefix, "/v1") && (rest == "v1" || strings.HasPrefix(rest, "v1/")) {
 		prefix = strings.TrimSuffix(prefix, "/v1")
 	} else if strings.HasSuffix(prefix, "/v1beta") && (rest == "v1beta" || strings.HasPrefix(rest, "v1beta/")) {
 		prefix = strings.TrimSuffix(prefix, "/v1beta")
 	}
-	u.Path = prefix + "/" + rest
-	u.RawPath, u.RawQuery, u.Fragment, u.User = "", query, "", nil
-	return &u, true
+	return finalizeEndpointURL(u, prefix, rest, query), true
 }
 
 var copyFlushBufPool = sync.Pool{

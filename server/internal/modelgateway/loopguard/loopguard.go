@@ -544,7 +544,6 @@ func (g *Guard) feedChatChoices(rawChoices []byte) bool {
 				return false
 			}
 		}
-
 		thinkRaw := firstNonEmptyJSONString(rcRaw, rRaw, rtRaw)
 		if len(thinkRaw) > 2 {
 			if g.feedJSONStringBytes(thinkRaw, g.feedThinkBytes) {

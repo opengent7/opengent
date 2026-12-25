@@ -316,7 +316,7 @@ func TestValidatePublish(t *testing.T) {
 		if c.strategy == "" {
 			c.strategy = RouteStrategyOrder
 		}
-		err := ValidatePublish(c.status, c.strategy, c.allowed, c.cands)
+		err := ValidatePublishWithManual(c.status, c.strategy, "", c.allowed, c.cands)
 		var p PublishProblem
 		switch {
 		case c.index == -2 && err != nil:
@@ -325,6 +325,30 @@ func TestValidatePublish(t *testing.T) {
 			t.Errorf("%s: want group-level error, got %v", c.name, err)
 		case c.index >= 0 && (!errors.As(err, &p) || p.Index != c.index || !errors.Is(err, ErrRouteGroupNotPublishable)):
 			t.Errorf("%s: want member %d error, got %v", c.name, c.index, err)
+		}
+	}
+}
+
+func TestUpstreamCloudConfigRejectsPluginFieldsOnCloudProviders(t *testing.T) {
+	for _, tc := range []struct {
+		provider string
+		base     UpstreamCloudConfig
+	}{
+		{UpstreamBedrock, UpstreamCloudConfig{AWSRegion: "us-east-1"}},
+		{UpstreamVertex, UpstreamCloudConfig{GCPProjectID: "proj-1", GCPLocation: "global"}},
+		{UpstreamAzure, UpstreamCloudConfig{}},
+		{UpstreamOpenAI, UpstreamCloudConfig{}},
+	} {
+		for _, field := range []string{"version", "digest"} {
+			cfg := tc.base
+			if field == "version" {
+				cfg.PluginVersion = "1.2.3"
+			} else {
+				cfg.PluginDigest = "sha256:abc"
+			}
+			if _, err := cfg.Normalize(tc.provider); err == nil {
+				t.Errorf("%s with plugin_%s must be rejected", tc.provider, field)
+			}
 		}
 	}
 }

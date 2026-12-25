@@ -5,7 +5,6 @@ package test
 import (
 	"context"
 	"log/slog"
-	"net"
 	"net/http"
 	"slices"
 	"strings"
@@ -14,13 +13,11 @@ import (
 
 	"github.com/jackc/pgx/v5"
 
-	"github.com/opengent7/opengent/server/internal/app"
 	"github.com/opengent7/opengent/server/internal/config"
 	"github.com/opengent7/opengent/server/internal/domain"
 	"github.com/opengent7/opengent/server/internal/modelgateway/connector/cliproxyapi/cliproxyapitest"
 	"github.com/opengent7/opengent/server/internal/modelgateway/connector/newapi/newapitest"
 	"github.com/opengent7/opengent/server/internal/modelgateway/connector/sub2api/sub2apitest"
-	"github.com/opengent7/opengent/server/internal/pkg/clock"
 	"github.com/opengent7/opengent/server/internal/store"
 	"github.com/opengent7/opengent/server/internal/store/sqlc"
 )
@@ -28,7 +25,6 @@ import (
 func TestModelGatewayDedicatedManagement(t *testing.T) {
 	ctx := context.Background()
 	const (
-		masterKey = "MDEyMzQ1Njc4OWFiY2RlZjAxMjM0NTY3ODlhYmNkZWY="
 		cpaKey    = "SECRET-DED-CPA-INFERENCE"
 		cpaMgmt   = "SECRET-DED-CPA-MANAGEMENT"
 		s2aKey    = "sk-SECRET-DED-S2A-INFERENCE"
@@ -37,18 +33,13 @@ func TestModelGatewayDedicatedManagement(t *testing.T) {
 		napiAdmin = "nap_DED-SECRET-ADMIN"
 		napiUser  = "nap_DED-SECRET-COMMON"
 	)
-	lis, err := net.Listen("tcp", "127.0.0.1:0")
-	if err != nil {
-		t.Fatal(err)
-	}
-	credAddr := lis.Addr().String()
-	_ = lis.Close()
+	credAddr := freeLocalAddr(t)
 	uniq := strings.ToLower(time.Now().UTC().Format("150405.000000"))
 	uniq = strings.ReplaceAll(uniq, ".", "")
 	host := func(name string) string { return "https://" + name + "-" + uniq + ".invalid" }
 	bundled := "http://bundled-s2a-" + uniq + ".invalid:8080"
 	c, built := newNodeClientWith(t, func(cfg *config.Server) {
-		cfg.Secrets.MasterKey = masterKey
+		cfg.Secrets.MasterKey = gatewayMasterKey
 		cfg.ModelGateway.Enabled = true
 		cfg.Tunnel.CredentialAddr = credAddr
 		cfg.ModelGateway.BundledSub2APIURLs = []string{bundled}
@@ -104,24 +95,9 @@ func TestModelGatewayDedicatedManagement(t *testing.T) {
 		enableGatewayPlugin(t, c, w.super, hB, k)
 	}
 	logs := &syncBuffer{}
-	stop, _, err := app.ServeCredentials(&config.Gateway{
-		Tunnel:  config.Tunnel{CredentialListenAddr: credAddr, ServerName: "localhost", NodeCertTTL: time.Hour},
-		Secrets: config.Secrets{MasterKey: masterKey},
-		ModelGateway: config.ModelGateway{
-			Enabled: true, MaxRequestBytes: 1 << 20, RequestReadTimeout: time.Minute, MaxAttempts: 3, AffinityTTL: time.Hour,
-		},
-	}, db, built.CA, clock.Real{}, slog.New(slog.NewJSONHandler(logs, &slog.HandlerOptions{Level: slog.LevelDebug})))
-	if err != nil {
-		t.Fatal(err)
-	}
-	defer stop()
-	eventually(t, "credential proxy listening", func() bool {
-		conn, err := net.Dial("tcp", credAddr)
-		if err == nil {
-			_ = conn.Close()
-		}
-		return err == nil
-	})
+	startTestCredentialProxy(t, credAddr, built.CA, config.ModelGateway{
+		Enabled: true, MaxRequestBytes: 1 << 20, RequestReadTimeout: time.Minute, MaxAttempts: 3, AffinityTTL: time.Hour,
+	}, slog.New(slog.NewJSONHandler(logs, &slog.HandlerOptions{Level: slog.LevelDebug})))
 
 	var bodies []string
 	keep := func(r response) response { bodies = append(bodies, r.raw()); return r }

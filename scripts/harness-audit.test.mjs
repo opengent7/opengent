@@ -34,6 +34,7 @@ import {
   GIT_HOOK_ENV_VARS,
   INT_PROFILES,
   parseGitDiffNameStatusZ,
+  resolveT3CloseoutBaseline,
   runPreflight,
   sanitizedGitEnv,
   sanitizedNodeTestEnv,
@@ -3252,5 +3253,150 @@ process.exit(Number(fs.readFileSync(${JSON.stringify(i18nExitFile)}, "utf8").tri
 });
 
 function readFileSyncSafe(p) {
-  return spawnSync("cat", [p], { encoding: "utf8" }).stdout || "";
+  try {
+    return readFileSync(p, "utf8");
+  } catch {
+    return "";
+  }
 }
+
+test("buildT3codePreflightCheck and resolveT3CloseoutBaseline resolve baseRef gitlink via outer merge-base", () => {
+  const work = mkdtempSync(join(tmpdir(), "og-t3-mb-baseline-"));
+  const gitEnv = sanitizedGitEnv(process.env);
+  try {
+    const outerRepo = join(work, "outer");
+    const t3Dir = join(outerRepo, "t3code");
+    const remoteT3 = join(work, "remote-t3");
+    mkdirSync(t3Dir, { recursive: true });
+    mkdirSync(remoteT3, { recursive: true });
+
+    const initRepo = (dir) => {
+      assert.equal(spawnSync("git", ["init", "-q", "-b", "main"], { cwd: dir, env: gitEnv }).status, 0);
+      assert.equal(spawnSync("git", ["config", "user.email", "t@og.local"], { cwd: dir, env: gitEnv }).status, 0);
+      assert.equal(spawnSync("git", ["config", "user.name", "Test"], { cwd: dir, env: gitEnv }).status, 0);
+    };
+
+    initRepo(t3Dir);
+    writeFileSync(join(t3Dir, "a.ts"), "export const a = 1;\n");
+    assert.equal(spawnSync("git", ["add", "a.ts"], { cwd: t3Dir, env: gitEnv }).status, 0);
+    assert.equal(spawnSync("git", ["commit", "-q", "-m", "t3-mb"], { cwd: t3Dir, env: gitEnv }).status, 0);
+    const t3MbSha = spawnSync("git", ["rev-parse", "HEAD"], { cwd: t3Dir, env: gitEnv, encoding: "utf8" }).stdout.trim();
+
+    // Create an unfetched t3code commit strictly in remoteT3 so outer baseRef points to a gitlink missing locally.
+    initRepo(remoteT3);
+    writeFileSync(join(remoteT3, "b.ts"), "export const b = 2;\n");
+    assert.equal(spawnSync("git", ["add", "b.ts"], { cwd: remoteT3, env: gitEnv }).status, 0);
+    assert.equal(spawnSync("git", ["commit", "-q", "-m", "t3-remote-new"], { cwd: remoteT3, env: gitEnv }).status, 0);
+    const t3NewSha = spawnSync("git", ["rev-parse", "HEAD"], { cwd: remoteT3, env: gitEnv, encoding: "utf8" }).stdout.trim();
+    assert.notEqual(t3NewSha, t3MbSha);
+
+    initRepo(outerRepo);
+    mkdirSync(join(outerRepo, "scripts"), { recursive: true });
+    writeFileSync(join(outerRepo, "scripts/t3code-fast-check.sh"), readFileSync(join(repoRoot, "scripts/t3code-fast-check.sh")), { mode: 0o755 });
+    writeFileSync(join(outerRepo, "README.md"), "base\n");
+    assert.equal(spawnSync("git", ["add", "scripts/t3code-fast-check.sh", "README.md"], { cwd: outerRepo, env: gitEnv }).status, 0);
+    assert.equal(spawnSync("git", ["update-index", "--add", "--cacheinfo", `160000,${t3MbSha},t3code`], { cwd: outerRepo, env: gitEnv }).status, 0);
+    assert.equal(spawnSync("git", ["commit", "-q", "-m", "outer-mb"], { cwd: outerRepo, env: gitEnv }).status, 0);
+    const outerMbSha = spawnSync("git", ["rev-parse", "HEAD"], { cwd: outerRepo, env: gitEnv, encoding: "utf8" }).stdout.trim();
+
+    // Advance divergent base branch to point at unfetched t3NewSha.
+    assert.equal(spawnSync("git", ["checkout", "-q", "-b", "upstream-main"], { cwd: outerRepo, env: gitEnv }).status, 0);
+    assert.equal(spawnSync("git", ["update-index", "--cacheinfo", `160000,${t3NewSha},t3code`], { cwd: outerRepo, env: gitEnv }).status, 0);
+    assert.equal(spawnSync("git", ["commit", "-q", "-m", "outer-base-advanced"], { cwd: outerRepo, env: gitEnv }).status, 0);
+
+    // Move feature branch off outerMbSha with a local commit.
+    assert.equal(spawnSync("git", ["checkout", "-q", "main"], { cwd: outerRepo, env: gitEnv }).status, 0);
+    writeFileSync(join(outerRepo, "README.md"), "feature\n");
+    assert.equal(spawnSync("git", ["add", "README.md"], { cwd: outerRepo, env: gitEnv }).status, 0);
+    assert.equal(spawnSync("git", ["commit", "-q", "-m", "outer-feature"], { cwd: outerRepo, env: gitEnv }).status, 0);
+
+    const closeout = resolveT3CloseoutBaseline(outerRepo, { baseRef: "upstream-main", env: gitEnv });
+    assert.equal(closeout.status, "resolved", `expected resolved via merge-base ${outerMbSha}: ${closeout.reason}`);
+    assert.equal(closeout.sha, t3MbSha, "closeout baseline must resolve outer merge-base gitlink, not diverged baseRef");
+
+    const preflight = buildT3codePreflightCheckForTest(outerRepo, "upstream-main", gitEnv);
+    assert.match(preflight.command, new RegExp(`--base ${t3MbSha}`));
+    const preflightRes = preflight.runner(outerRepo, { env: gitEnv });
+    assert.equal(preflightRes.status, "NOT RUN", `expected clean NOT RUN (not BLOCKED on unfetched baseRef gitlink): ${preflightRes.reason}`);
+
+    // Unrelated history (no merge-base) must report unavailable with null sha rather than diverged baseRef gitlink.
+    assert.equal(spawnSync("git", ["checkout", "-q", "--orphan", "unrelated"], { cwd: outerRepo, env: gitEnv }).status, 0);
+    writeFileSync(join(outerRepo, "orphan.txt"), "x\n");
+    assert.equal(spawnSync("git", ["add", "orphan.txt"], { cwd: outerRepo, env: gitEnv }).status, 0);
+    assert.equal(spawnSync("git", ["commit", "-q", "-m", "orphan"], { cwd: outerRepo, env: gitEnv }).status, 0);
+    const unrelatedCloseout = resolveT3CloseoutBaseline(outerRepo, { baseRef: "upstream-main", env: gitEnv });
+    assert.equal(unrelatedCloseout.status, "unavailable");
+    assert.equal(unrelatedCloseout.sha, null);
+    const unrelatedPlan = buildT3codePreflightCheckForTest(outerRepo, "upstream-main", gitEnv);
+    assert.equal(Boolean(unrelatedPlan.preBlockedReason), true);
+    assert.equal(unrelatedPlan.command.includes(t3NewSha), false);
+  } finally {
+    rmSync(work, { recursive: true, force: true });
+  }
+});
+
+function buildT3codePreflightCheckForTest(outerRepo, baseRef, env) {
+  const check = buildPreflightPlan(outerRepo, ["t3code"], { baseRef, env }).find((c) => c.id === "t3code-preflight");
+  assert.ok(check);
+  return check;
+}
+
+test("buildPreflightPlan forwards caller env to git-migrations-immutable, doc-links-and-headers, and openapi-and-sdk-go-compat", () => {
+  const work = mkdtempSync(join(tmpdir(), "og-preflight-env-"));
+  try {
+    const fakeBin = join(work, "bin");
+    const repo = join(work, "repo");
+    const gitLog = join(work, "git.log");
+    const docLog = join(work, "doc.log");
+    mkdirSync(fakeBin, { recursive: true });
+    mkdirSync(join(repo, "scripts"), { recursive: true });
+    const realGit = spawnSync("which", ["git"], { encoding: "utf8" }).stdout.trim();
+    assert.ok(realGit);
+    writeFileSync(
+      join(fakeBin, "git"),
+      `#!/usr/bin/env bash
+printf '%s\\n' "\${OG_ENV_SENTINEL:-unset} $*" >> "${gitLog}"
+if [ "\${1:-}" = "tag" ]; then
+  printf 'v9.8.7\\n'
+  exit 0
+fi
+if [ "\${1:-}" = "rev-parse" ] || [ "\${1:-}" = "diff" ]; then
+  exit 0
+fi
+exec "${realGit}" "$@"
+`,
+      { mode: 0o755 },
+    );
+    writeFileSync(
+      join(repo, "scripts/check-doc-links.mjs"),
+      `import { writeFileSync } from "node:fs";
+writeFileSync(${JSON.stringify(docLog)}, process.env.OG_ENV_SENTINEL ?? "unset");
+`,
+    );
+
+    const customEnv = {
+      ...process.env,
+      PATH: `${fakeBin}:${process.env.PATH || ""}`,
+      OG_ENV_SENTINEL: "custom-caller-env",
+    };
+    const plan = buildPreflightPlan(repo, ["docs/a.md", "server/api/openapi.yaml"], {
+      baseRef: "origin/main",
+      env: customEnv,
+    });
+    const mig = plan.find((c) => c.id === "git-migrations-immutable");
+    const docs = plan.find((c) => c.id === "doc-links-and-headers");
+    const openapi = plan.find((c) => c.id === "openapi-and-sdk-go-compat");
+    assert.ok(mig && docs && openapi);
+    assert.match(openapi.command, /API_BASE=v9\.8\.7/);
+    assert.equal(mig.runner(repo, { env: customEnv }).status, "PASS");
+    assert.equal(docs.runner(repo, { env: customEnv }).status, "PASS");
+
+    const gitLogged = readFileSyncSafe(gitLog);
+    assert.match(gitLogged, /^custom-caller-env tag --list v\* --sort=-v:refname$/m);
+    assert.match(gitLogged, /^custom-caller-env rev-parse --verify --quiet origin\/main\^\{commit\}$/m);
+    assert.match(gitLogged, /^custom-caller-env diff --no-renames --name-status -z origin\/main -- server\/internal\/store\/migrations$/m);
+    assert.equal(readFileSyncSafe(docLog), "custom-caller-env");
+  } finally {
+    rmSync(work, { recursive: true, force: true });
+  }
+});

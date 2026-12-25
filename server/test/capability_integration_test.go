@@ -840,10 +840,8 @@ func TestCapabilityEgress(t *testing.T) {
 	if r = c.do(http.MethodGet, "/agent-plugins/"+plugin, nil, bearer(w.adminA), h); r.body["current_version"] != float64(1) {
 		t.Fatalf("failed egress allow must roll back plugin publication: %v", r.body)
 	}
-	for _, a := range []string{"allowMcpServerEgress"} {
-		if auditCount(t, a, jira, "success") < 1 {
-			t.Fatalf("%s must be audited", a)
-		}
+	if auditCount(t, "allowMcpServerEgress", jira, "success") < 1 {
+		t.Fatal("allowMcpServerEgress must be audited")
 	}
 	if auditCount(t, "allowAgentPluginEgress", plugin, "success") != 1 {
 		t.Fatal("allowAgentPluginEgress must be audited")

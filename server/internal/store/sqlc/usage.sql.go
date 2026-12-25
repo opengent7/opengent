@@ -487,38 +487,17 @@ SELECT tenant_id, instance_id,
        (array_agg(target_id ORDER BY started_at DESC))[1]::text,
        (array_agg(instance_class ORDER BY started_at DESC))[1]::text,
        (array_agg(sandbox_level ORDER BY started_at DESC))[1]::text,
-       'storage_gib_hours'::text,
+       (CASE kind
+           WHEN 'storage' THEN 'storage_gib_hours'
+           WHEN 'snapshot_storage' THEN 'snapshot_storage_gib_hours'
+           WHEN 'image_storage' THEN 'image_storage_gib_hours'
+       END)::text,
        (avg(value) / 1073741824.0
         * extract(epoch FROM $1::timestamptz - $2::timestamptz) / 3600.0)::float8
 FROM usage_events
-WHERE kind = 'storage' AND started_at >= $2::timestamptz AND started_at < $1::timestamptz
-GROUP BY tenant_id, instance_id
-UNION ALL
-SELECT tenant_id, instance_id,
-       (array_agg(project_id ORDER BY started_at DESC))[1]::text,
-       (array_agg(user_id ORDER BY started_at DESC))[1]::text,
-       (array_agg(target_id ORDER BY started_at DESC))[1]::text,
-       (array_agg(instance_class ORDER BY started_at DESC))[1]::text,
-       (array_agg(sandbox_level ORDER BY started_at DESC))[1]::text,
-       'snapshot_storage_gib_hours'::text,
-       (avg(value) / 1073741824.0
-        * extract(epoch FROM $1::timestamptz - $2::timestamptz) / 3600.0)::float8
-FROM usage_events
-WHERE kind = 'snapshot_storage' AND started_at >= $2::timestamptz AND started_at < $1::timestamptz
-GROUP BY tenant_id, instance_id
-UNION ALL
-SELECT tenant_id, instance_id,
-       (array_agg(project_id ORDER BY started_at DESC))[1]::text,
-       (array_agg(user_id ORDER BY started_at DESC))[1]::text,
-       (array_agg(target_id ORDER BY started_at DESC))[1]::text,
-       (array_agg(instance_class ORDER BY started_at DESC))[1]::text,
-       (array_agg(sandbox_level ORDER BY started_at DESC))[1]::text,
-       'image_storage_gib_hours'::text,
-       (avg(value) / 1073741824.0
-        * extract(epoch FROM $1::timestamptz - $2::timestamptz) / 3600.0)::float8
-FROM usage_events
-WHERE kind = 'image_storage' AND started_at >= $2::timestamptz AND started_at < $1::timestamptz
-GROUP BY tenant_id, instance_id
+WHERE kind IN ('storage', 'snapshot_storage', 'image_storage')
+  AND started_at >= $2::timestamptz AND started_at < $1::timestamptz
+GROUP BY tenant_id, instance_id, kind
 `
 
 type UsageForPeriodParams struct {

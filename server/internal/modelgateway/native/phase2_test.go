@@ -188,7 +188,7 @@ func TestEmptyReplyFailoverToSecondCandidate(t *testing.T) {
 	rec := httptest.NewRecorder()
 	reqBody := []byte(`{"model":"m","messages":[{"role":"user","content":"hi"}]}`)
 
-	out := st.Dispatch(context.Background(), cands, 2, func(ctx context.Context, c route.Candidate) (bool, error) {
+	out := st.DispatchWithOptions(context.Background(), cands, route.DispatchOptions{Budget: 2}, func(ctx context.Context, c route.Candidate, _ time.Duration) (bool, error) {
 		res, err := plugin.Call(ctx, modelgateway.CallRequest{
 			Upstream: upstream(t, servers[c.ProviderID], wire.Chat, ""),
 			Protocol: wire.Chat,

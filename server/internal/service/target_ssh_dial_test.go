@@ -53,7 +53,7 @@ func TestDialSSHInterruptsSilentHandshake(t *testing.T) {
 			}
 			result := make(chan error, 1)
 			go func() {
-				client, err := dialSSH(ctx, listener.Addr().String(), cfg)
+				client, err := dialSSHWithOptions(ctx, listener.Addr().String(), cfg, sshDialOptions{})
 				if client != nil {
 					_ = client.Close()
 				}
@@ -129,7 +129,7 @@ func TestDialSSHSuccessDetachesHandshakeCancellation(t *testing.T) {
 	}()
 	ctx, cancel := context.WithTimeout(context.Background(), 200*time.Millisecond)
 	defer cancel()
-	client, err := dialSSH(ctx, listener.Addr().String(), &ssh.ClientConfig{User: "test", HostKeyCallback: ssh.FixedHostKey(signer.PublicKey()), Timeout: 150 * time.Millisecond})
+	client, err := dialSSHWithOptions(ctx, listener.Addr().String(), &ssh.ClientConfig{User: "test", HostKeyCallback: ssh.FixedHostKey(signer.PublicKey()), Timeout: 150 * time.Millisecond}, sshDialOptions{})
 	if err != nil {
 		t.Fatal(err)
 	}

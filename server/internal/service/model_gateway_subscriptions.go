@@ -34,11 +34,6 @@ type SubscriptionTransport interface {
 	EvictSubscriptionSession(ctx context.Context, req gateway.SubscriptionEvictSessionRequest) error
 }
 
-func (s *ModelGatewayService) WithSubscriptionTransport(t SubscriptionTransport) *ModelGatewayService {
-	s.subscriptions = t
-	return s
-}
-
 func (s *ModelGatewayService) subTransport() SubscriptionTransport {
 	if s.subscriptions != nil {
 		return s.subscriptions
@@ -871,23 +866,8 @@ func (s *ModelGatewayService) refreshSubscriptionAccountTokenInternal(ctx contex
 		}
 		if !resp.OK {
 			if resp.PermanentGone {
-				if _, merr := q.MarkSubscriptionAccountError(ctx, sqlc.MarkSubscriptionAccountErrorParams{
-					TenantID:  tenantID,
-					ID:        accountID,
-					ErrorCode: string(errs.CodeUpstreamAccountRevoked),
-				}); merr != nil {
-					return merr
-				}
-				if aerr := s.audit.Record(ctx, q, audit.Entry{
-					TenantID:     tenantID,
-					ActorType:    audit.ActorSystem,
-					ActorID:      "subscription-refresher",
-					Action:       "markModelGatewayAccountError",
-					ResourceType: "model_gateway_account",
-					ResourceID:   accountID,
-					Params:       map[string]any{"provider_id": row.ProviderID, "error_code": string(errs.CodeUpstreamAccountRevoked)},
-				}); aerr != nil {
-					return aerr
+				if err := s.markSubscriptionAccountErrorTx(ctx, q, tenantID, row.ProviderID, accountID, string(errs.CodeUpstreamAccountRevoked)); err != nil {
+					return err
 				}
 				if err := notifyModelGatewayConfigChangedTx(ctx, tx, tenantID); err != nil {
 					return err
@@ -946,24 +926,28 @@ func (s *ModelGatewayService) refreshSubscriptionAccountTokenInternal(ctx contex
 	return outJSON, err
 }
 
+func (s *ModelGatewayService) markSubscriptionAccountErrorTx(ctx context.Context, q *sqlc.Queries, tenantID, providerID, accountID, errorCode string) error {
+	if _, err := q.MarkSubscriptionAccountError(ctx, sqlc.MarkSubscriptionAccountErrorParams{
+		TenantID:  tenantID,
+		ID:        accountID,
+		ErrorCode: errorCode,
+	}); err != nil {
+		return err
+	}
+	return s.audit.Record(ctx, q, audit.Entry{
+		TenantID:     tenantID,
+		ActorType:    audit.ActorSystem,
+		ActorID:      "subscription-refresher",
+		Action:       "markModelGatewayAccountError",
+		ResourceType: "model_gateway_account",
+		ResourceID:   accountID,
+		Params:       map[string]any{"provider_id": providerID, "error_code": errorCode},
+	})
+}
+
 func (s *ModelGatewayService) markSubscriptionAccountError(ctx context.Context, tenantID, providerID, accountID, errorCode string) error {
 	err := s.store.WithScopeTx(ctx, store.Scope{TenantID: tenantID}, func(q *sqlc.Queries, tx pgx.Tx) error {
-		if _, err := q.MarkSubscriptionAccountError(ctx, sqlc.MarkSubscriptionAccountErrorParams{
-			TenantID:  tenantID,
-			ID:        accountID,
-			ErrorCode: errorCode,
-		}); err != nil {
-			return err
-		}
-		if err := s.audit.Record(ctx, q, audit.Entry{
-			TenantID:     tenantID,
-			ActorType:    audit.ActorSystem,
-			ActorID:      "subscription-refresher",
-			Action:       "markModelGatewayAccountError",
-			ResourceType: "model_gateway_account",
-			ResourceID:   accountID,
-			Params:       map[string]any{"provider_id": providerID, "error_code": errorCode},
-		}); err != nil {
+		if err := s.markSubscriptionAccountErrorTx(ctx, q, tenantID, providerID, accountID, errorCode); err != nil {
 			return err
 		}
 		return notifyModelGatewayConfigChangedTx(ctx, tx, tenantID)
