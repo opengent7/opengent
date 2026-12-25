@@ -60,14 +60,14 @@ export function TenantsPage({ search }: TenantsPageProps) {
   const { t } = useTranslation(["platform", "nav", "common", "status"]);
   const navigate = useNavigate({ from: "/platform/tenants" });
   const setSearch = (patch: Partial<TenantsSearch>) =>
-    void navigate({ search: { ...search, cursor: undefined, ...patch }, replace: true });
+    void navigate({ search: (prev) => ({ ...prev, cursor: undefined, ...patch }), replace: true });
   const searchInput = useRef<SearchInputHandle>(null);
   const [hasSearchText, setHasSearchText] = useState(false);
   const query = useQuery(tenantPageQuery(search.cursor, search.q, search.status, search.plan));
   const plans = useQuery(plansQuery());
   const pagination = useCursorPage(
     search.cursor,
-    (c) => void navigate({ search: { ...search, cursor: c }, replace: true }),
+    (cursor) => setSearch({ cursor }),
     query.data?.next_page_token,
     query.isPlaceholderData,
     {

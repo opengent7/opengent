@@ -67,7 +67,7 @@ function nextBulkDeletePreviewSeq() {
 type InstancesTableProps = {
   tenant: string;
   filters: InstanceFilters;
-  onFiltersChange: (f: InstanceFilters) => void;
+  onFiltersChange: (patch: Partial<InstanceFilters>) => void;
   fixedProject?: string;
   onCreateInstance?: () => void;
 };
@@ -103,13 +103,13 @@ export function InstancesTable({
   const [selection, setSelection] = useState<RowSelectionState>({});
   const set = (patch: Partial<InstanceFilters>) => {
     setSelection({});
-    onFiltersChange({ ...filters, ...patch, cursor: undefined });
+    onFiltersChange({ ...patch, cursor: undefined });
   };
   const searchInput = useRef<SearchInputHandle>(null);
   const [hasSearchText, setHasSearchText] = useState(false);
   const pagination = useCursorPage(
     filters.cursor,
-    (cursor) => onFiltersChange({ ...filters, cursor }),
+    (cursor) => onFiltersChange({ cursor }),
     query.data?.next_page_token,
     query.isPlaceholderData,
     { list: "instances", tenant, ...f, q: f.q || undefined, cursor: undefined },
