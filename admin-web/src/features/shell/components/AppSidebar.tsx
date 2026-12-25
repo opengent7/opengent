@@ -47,7 +47,7 @@ type TenantNavProps = { access: TenantAccess };
 export function AppSidebar() {
   const access = useCurrentAccess();
   const platform = useIsPlatformArea();
-  const { pathname } = useLocation();
+  const pathname = useLocation({ select: (location) => location.pathname });
   const { isMobile, setOpenMobile } = useSidebar();
   const account = pathname.startsWith("/account/");
 
@@ -163,7 +163,7 @@ function PlatformHeader() {
 
 function TenantNav({ access }: TenantNavProps) {
   const { t } = useTranslation(["nav", "shell"]);
-  const { pathname } = useLocation();
+  const pathname = useLocation({ select: (location) => location.pathname });
   const tenantDetail = useQuery(tenantQuery(access.tenant.slug));
   const gatewayEnabled = tenantDetail.data?.security_policy.instance_model_gateway ?? true;
   const params = { tenantSlug: access.tenant.slug };
@@ -251,7 +251,7 @@ function TenantNav({ access }: TenantNavProps) {
 
 function PlatformNav() {
   const { t } = useTranslation(["nav", "shell"]);
-  const { pathname } = useLocation();
+  const pathname = useLocation({ select: (location) => location.pathname });
   const pending = usePlatformPendingCounts(true);
   const pendingCounts: Record<string, number> = {
     tenantManagement: pending.signupRequests,
@@ -298,7 +298,7 @@ function PlatformNav() {
 function AccountNav() {
   const { t } = useTranslation("shell");
   const me = useQuery({ ...meQuery(), retry: false }).data;
-  const { pathname } = useLocation();
+  const pathname = useLocation({ select: (location) => location.pathname });
   const normalized = pathname.length > 1 ? pathname.replace(/\/$/, "") : pathname;
   const lastConsolePath = useShellStore((s) => s.lastConsolePath);
   const back = parseStoredLocation(lastConsolePath, "/");

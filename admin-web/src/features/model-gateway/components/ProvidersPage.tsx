@@ -9,14 +9,14 @@ import {
   PlusIcon,
   SearchIcon,
   Trash2Icon,
-  XIcon,
 } from "~/components/icons";
-import { useState } from "react";
+import { useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
 
 import { api } from "~/api/client";
 import { maskSecretLast4 } from "~/lib/format";
 import { DataTable } from "~/components/DataTable";
+import { DebouncedSearchInput, type SearchInputHandle } from "~/components/DebouncedSearchInput";
 import { PageHeader } from "~/components/PageHeader";
 import { StatusBadge } from "~/components/StatusBadge";
 import { VendorLogo } from "~/components/VendorLogo";
@@ -30,12 +30,6 @@ import {
   DropdownMenuSeparator,
   DropdownMenuTrigger,
 } from "~/components/ui/dropdown-menu";
-import {
-  InputGroup,
-  InputGroupAddon,
-  InputGroupButton,
-  InputGroupInput,
-} from "~/components/ui/input-group";
 import { Spinner } from "~/components/ui/spinner";
 import { Switch } from "~/components/ui/switch";
 import { toast } from "~/components/ui/toast";
@@ -61,7 +55,6 @@ import { gatewayErrorMessage } from "~/features/model-gateway/errors";
 import { tenantProjectsQuery } from "~/features/tenants/api";
 import { useApiMutation } from "~/hooks/useApiMutation";
 import { useCursorPage } from "~/hooks/useCursorPage";
-import { useSyncedDebouncedFilter } from "~/hooks/useSyncedDebouncedFilter";
 
 type ProvidersPageProps = {
   tenant: string;
@@ -165,11 +158,8 @@ function ProvidersTable({
   const [deleting, setDeleting] = useState<GatewayProvider | null>(null);
   const [localQ, setLocalQ] = useState<string | undefined>(undefined);
   const committedQ = onQueryChange ? q : localQ;
-  const searchFilter = useSyncedDebouncedFilter(committedQ, (next) => {
-    if (onQueryChange) onQueryChange(next);
-    else setLocalQ(next);
-  });
-  const needle = searchFilter.text.trim().toLowerCase();
+  const searchInput = useRef<SearchInputHandle>(null);
+  const needle = (committedQ ?? "").trim().toLowerCase();
   const allProvidersQuery = useQuery({
     ...allGatewayProvidersQuery(tenant),
     enabled: Boolean(needle),
@@ -350,27 +340,14 @@ function ProvidersTable({
         pagination={needle ? undefined : pagination}
         toolbar={
           <div className="flex flex-wrap items-center gap-2">
-            <InputGroup className="w-60">
-              <InputGroupInput
-                aria-label={t("modelGateway:providers.searchPlaceholder")}
-                placeholder={t("modelGateway:providers.searchPlaceholder")}
-                value={searchFilter.text}
-                onChange={(e) => searchFilter.onChange(e.target.value)}
-              />
-              <InputGroupAddon>
-                <SearchIcon />
-              </InputGroupAddon>
-              {searchFilter.text ? (
-                <InputGroupAddon align="inline-end">
-                  <InputGroupButton
-                    aria-label={t("common:actions.clear")}
-                    onClick={searchFilter.clear}
-                  >
-                    <XIcon />
-                  </InputGroupButton>
-                </InputGroupAddon>
-              ) : null}
-            </InputGroup>
+            <DebouncedSearchInput
+              className="w-60"
+              ref={searchInput}
+              value={committedQ}
+              onCommit={onQueryChange ?? setLocalQ}
+              aria-label={t("modelGateway:providers.searchPlaceholder")}
+              placeholder={t("modelGateway:providers.searchPlaceholder")}
+            />
             <Button
               size="sm"
               onClick={() => {
@@ -391,7 +368,7 @@ function ProvidersTable({
                 title: t("common:table.noMatch"),
                 description: t("common:table.noMatchDescription"),
                 action: (
-                  <Button variant="outline" size="sm" onClick={searchFilter.clear}>
+                  <Button variant="outline" size="sm" onClick={() => searchInput.current?.clear()}>
                     {t("common:actions.resetFilters")}
                   </Button>
                 ),

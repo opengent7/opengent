@@ -139,8 +139,11 @@ export function ProjectDetailPage({
                 tenant={tenant}
                 fixedProject={query.data.id}
                 filters={instanceFilters}
-                onFiltersChange={(f) =>
-                  void navigate({ search: { tab: "compute", ...f }, replace: true })
+                onFiltersChange={(patch) =>
+                  void navigate({
+                    search: (prev) => ({ ...prev, tab: "compute", ...patch }),
+                    replace: true,
+                  })
                 }
               />
             </section>

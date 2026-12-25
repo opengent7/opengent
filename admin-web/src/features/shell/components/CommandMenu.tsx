@@ -136,7 +136,7 @@ function CommandMenuDialog({ onOpenChange }: { onOpenChange: (open: boolean) => 
   const access = useCurrentAccess();
   const currentTenant = useCurrentTenant();
   const platform = useIsPlatformArea();
-  const { pathname } = useLocation();
+  const pathname = useLocation({ select: (location) => location.pathname });
   const navigate = useNavigate();
   const queryClient = useQueryClient();
   const setMode = useThemeStore((s) => s.setMode);

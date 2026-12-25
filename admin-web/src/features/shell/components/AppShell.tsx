@@ -28,12 +28,41 @@ function readSidebarDefaultOpen(): boolean {
   return match ? match[1] === "true" : true;
 }
 
-export function AppShell() {
-  usePreferenceSync();
+function NavigationProgress() {
   const me = useMe();
   const { t } = useTranslation("common");
-  const { pathname, searchStr } = useLocation();
+  const { pathname, searchStr } = useLocation({
+    select: ({ pathname, searchStr }) => ({ pathname, searchStr }),
+    structuralSharing: true,
+  });
   const isPending = useRouterState({ select: (s) => s.status === "pending" });
+
+  useEffect(() => {
+    const store = useShellStore.getState();
+    store.setActiveUserId(me.user.id);
+    const search = searchStr ?? "";
+    store.recordListSearch(pathname, search);
+    const full = `${pathname}${search}`;
+    if (pathname.startsWith("/t/")) {
+      store.setLastConsolePath(full);
+    } else if (pathname === "/platform" || pathname.startsWith("/platform/")) {
+      store.setLastConsolePath(full);
+      store.setLastPlatformPath(full);
+    }
+  }, [me.user.id, pathname, searchStr]);
+
+  return isPending ? (
+    <div
+      role="progressbar"
+      aria-label={t("status.loading")}
+      className="pointer-events-none absolute inset-x-0 top-14 z-20 h-0.5 bg-primary/60"
+    />
+  ) : null;
+}
+
+export function AppShell() {
+  usePreferenceSync();
+  const { t } = useTranslation("common");
   const commandOpen = useShellStore((s) => s.commandOpen);
   const commandLoaded = useShellStore((s) => s.commandLoaded);
   const setCommandOpen = useShellStore((s) => s.setCommandOpen);
@@ -55,20 +84,6 @@ export function AppShell() {
   }, [setCommandOpen]);
 
   useEffect(() => {
-    const store = useShellStore.getState();
-    store.setActiveUserId(me.user.id);
-    const search = searchStr ?? "";
-    store.recordListSearch(pathname, search);
-    const full = `${pathname}${search}`;
-    if (pathname.startsWith("/t/")) {
-      store.setLastConsolePath(full);
-    } else if (pathname === "/platform" || pathname.startsWith("/platform/")) {
-      store.setLastConsolePath(full);
-      store.setLastPlatformPath(full);
-    }
-  }, [me.user.id, pathname, searchStr]);
-
-  useEffect(() => {
     if (permissionDeniedNotice > 0) {
       toast.add({ type: "warning", title: t("errors.permissionRedirect") });
       useShellStore.getState().clearPermissionDenied();
@@ -81,13 +96,7 @@ export function AppShell() {
       <SidebarInset>
         <div className="relative flex min-w-0 flex-1 flex-col">
           <TopBar />
-          {isPending ? (
-            <div
-              role="progressbar"
-              aria-label={t("status.loading")}
-              className="pointer-events-none absolute inset-x-0 top-14 z-20 h-0.5 bg-primary/60"
-            />
-          ) : null}
+          <NavigationProgress />
           <TenantViewBanner />
           <div className="@container flex w-full min-w-0 flex-1 flex-col gap-6 px-4 py-6 sm:px-6 lg:px-8">
             <SectionTabs />

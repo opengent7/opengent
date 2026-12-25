@@ -28,9 +28,9 @@ const mocks = vi.hoisted(() => ({
 vi.mock("@tanstack/react-router", async (importOriginal) => ({
   ...(await importOriginal<typeof import("@tanstack/react-router")>()),
   useNavigate: () => mocks.navigate,
-  useLocation: () => {
+  useLocation: ({ select }: { select: (location: { pathname: string }) => string }) => {
     mocks.locationCalls();
-    return { pathname: mocks.pathname };
+    return select({ pathname: mocks.pathname });
   },
 }));
 

@@ -70,8 +70,16 @@ function InstancesRoute() {
       <InstancesTable
         tenant={tenantSlug}
         filters={filters}
-        onFiltersChange={(f) =>
-          void navigate({ search: { ...f, target_id: undefined }, replace: true })
+        onFiltersChange={(patch) =>
+          void navigate({
+            search: (prev) => ({
+              ...prev,
+              target: prev.target ?? prev.target_id,
+              target_id: undefined,
+              ...patch,
+            }),
+            replace: true,
+          })
         }
         onCreateInstance={() => handleCreateOpenChange(true)}
       />

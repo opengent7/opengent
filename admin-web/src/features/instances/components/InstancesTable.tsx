@@ -10,12 +10,13 @@ import {
   TriangleAlertIcon,
   XIcon,
 } from "~/components/icons";
-import { useState } from "react";
+import { useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
 
 import { api } from "~/api/client";
 import { ConfirmDialog } from "~/components/ConfirmDialog";
 import { DataTable } from "~/components/DataTable";
+import { DebouncedSearchInput, type SearchInputHandle } from "~/components/DebouncedSearchInput";
 import { ErrorAlert } from "~/components/ErrorAlert";
 import { FilterSelect } from "~/components/FilterSelect";
 import { StatusBadge } from "~/components/StatusBadge";
@@ -32,12 +33,6 @@ import {
   DropdownMenuGroup,
   DropdownMenuTrigger,
 } from "~/components/ui/dropdown-menu";
-import {
-  InputGroup,
-  InputGroupAddon,
-  InputGroupButton,
-  InputGroupInput,
-} from "~/components/ui/input-group";
 import { useCan } from "~/features/access/useCan";
 import {
   InstanceImage,
@@ -56,7 +51,6 @@ import { useMemberNames } from "~/features/projects/api";
 import { MemberFilterPicker } from "~/features/projects/components/MemberFilterPicker";
 import { tenantProjectsQuery } from "~/features/tenants/api";
 import { useCursorPage } from "~/hooks/useCursorPage";
-import { useSyncedDebouncedFilter } from "~/hooks/useSyncedDebouncedFilter";
 import { formatRelative } from "~/lib/format";
 import { STATUS_STYLES } from "~/lib/status";
 
@@ -66,10 +60,14 @@ const STATES = Object.keys(STATUS_STYLES.instance).filter((s) => s !== "purged")
 const BULK: BulkAction[] = ["hibernate", "stop", "delete"];
 let bulkDeletePreviewSeq = 0;
 
+function nextBulkDeletePreviewSeq() {
+  return ++bulkDeletePreviewSeq;
+}
+
 type InstancesTableProps = {
   tenant: string;
   filters: InstanceFilters;
-  onFiltersChange: (f: InstanceFilters) => void;
+  onFiltersChange: (patch: Partial<InstanceFilters>) => void;
   fixedProject?: string;
   onCreateInstance?: () => void;
 };
@@ -105,12 +103,13 @@ export function InstancesTable({
   const [selection, setSelection] = useState<RowSelectionState>({});
   const set = (patch: Partial<InstanceFilters>) => {
     setSelection({});
-    onFiltersChange({ ...filters, ...patch, cursor: undefined });
+    onFiltersChange({ ...patch, cursor: undefined });
   };
-  const qFilter = useSyncedDebouncedFilter(filters.q, (q) => set({ q }));
+  const searchInput = useRef<SearchInputHandle>(null);
+  const [hasSearchText, setHasSearchText] = useState(false);
   const pagination = useCursorPage(
     filters.cursor,
-    (cursor) => onFiltersChange({ ...filters, cursor }),
+    (cursor) => onFiltersChange({ cursor }),
     query.data?.next_page_token,
     query.isPlaceholderData,
     { list: "instances", tenant, ...f, q: f.q || undefined, cursor: undefined },
@@ -410,7 +409,7 @@ export function InstancesTable({
       action,
       eligible,
       skipped: selected.length - eligible.length,
-      openSeq: ++bulkDeletePreviewSeq,
+      openSeq: nextBulkDeletePreviewSeq(),
     });
   };
   const bulkDescription = (req: { action: BulkAction; eligible: Instance[]; skipped: number }) => {
@@ -430,7 +429,7 @@ export function InstancesTable({
     return parts.join(" ");
   };
   const filtered = Boolean(
-    qFilter.text.trim() ||
+    hasSearchText ||
     filters.q ||
     filters.owner ||
     filters.target ||
@@ -467,28 +466,6 @@ export function InstancesTable({
       </div>
     ) : (
       <>
-        <InputGroup className="w-56">
-          <InputGroupInput
-            placeholder={t("instances:search")}
-            aria-label={t("instances:search")}
-            value={qFilter.text}
-            onChange={(e) => qFilter.onChange(e.target.value)}
-          />
-          <InputGroupAddon>
-            <SearchIcon />
-          </InputGroupAddon>
-          {qFilter.text ? (
-            <InputGroupAddon align="inline-end">
-              <InputGroupButton
-                size="icon-xs"
-                aria-label={t("common:actions.clear")}
-                onClick={qFilter.clear}
-              >
-                <XIcon />
-              </InputGroupButton>
-            </InputGroupAddon>
-          ) : null}
-        </InputGroup>
         {fixedProject ? null : (
           <FilterSelect
             label={t("instances:fields.project")}
@@ -551,7 +528,7 @@ export function InstancesTable({
             variant="ghost"
             size="sm"
             onClick={() => {
-              qFilter.clear();
+              searchInput.current?.resetDraft();
               set({
                 q: undefined,
                 owner: undefined,
@@ -593,7 +570,21 @@ export function InstancesTable({
           "reclaimAt",
           "archiveExpiresAt",
         ]}
-        toolbar={toolbar}
+        toolbar={
+          <>
+            <DebouncedSearchInput
+              className={selected.length ? "hidden" : "w-56"}
+              ref={searchInput}
+              value={filters.q}
+              onCommit={(q) => set({ q })}
+              clearSize="icon-xs"
+              onHasTextChange={setHasSearchText}
+              placeholder={t("instances:search")}
+              aria-label={t("instances:search")}
+            />
+            {toolbar}
+          </>
+        }
         empty={
           filtered
             ? { icon: SearchIcon, title: t("instances:empty.filtered") }

@@ -8,14 +8,14 @@ import {
   PlusIcon,
   RotateCcwIcon,
   SearchIcon,
-  XIcon,
 } from "~/components/icons";
-import { useState } from "react";
+import { useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
 
 import { api } from "~/api/client";
 import { ConfirmDialog } from "~/components/ConfirmDialog";
 import { DataTable } from "~/components/DataTable";
+import { DebouncedSearchInput, type SearchInputHandle } from "~/components/DebouncedSearchInput";
 import { FilterSelect } from "~/components/FilterSelect";
 import { PageHeader } from "~/components/PageHeader";
 import { StatusBadge } from "~/components/StatusBadge";
@@ -30,12 +30,6 @@ import {
 } from "~/components/ui/dropdown-menu";
 import { Field, FieldLabel } from "~/components/ui/field";
 import { Input } from "~/components/ui/input";
-import {
-  InputGroup,
-  InputGroupAddon,
-  InputGroupButton,
-  InputGroupInput,
-} from "~/components/ui/input-group";
 import { meKeys } from "~/features/auth/api";
 import {
   platformKeys,
@@ -48,7 +42,6 @@ import { TenantPlanDialog } from "~/features/platform/components/TenantPlanDialo
 import { tenantKeys } from "~/features/tenants/api";
 import { useApiMutation } from "~/hooks/useApiMutation";
 import { useCursorPage } from "~/hooks/useCursorPage";
-import { useSyncedDebouncedFilter } from "~/hooks/useSyncedDebouncedFilter";
 import { useTimeZoneFormats } from "~/hooks/useTimeZoneFormats";
 
 type Tenant = components["schemas"]["Tenant"];
@@ -67,13 +60,14 @@ export function TenantsPage({ search }: TenantsPageProps) {
   const { t } = useTranslation(["platform", "nav", "common", "status"]);
   const navigate = useNavigate({ from: "/platform/tenants" });
   const setSearch = (patch: Partial<TenantsSearch>) =>
-    void navigate({ search: { ...search, cursor: undefined, ...patch }, replace: true });
-  const qFilter = useSyncedDebouncedFilter(search.q, (q) => setSearch({ q }));
+    void navigate({ search: (prev) => ({ ...prev, cursor: undefined, ...patch }), replace: true });
+  const searchInput = useRef<SearchInputHandle>(null);
+  const [hasSearchText, setHasSearchText] = useState(false);
   const query = useQuery(tenantPageQuery(search.cursor, search.q, search.status, search.plan));
   const plans = useQuery(plansQuery());
   const pagination = useCursorPage(
     search.cursor,
-    (c) => void navigate({ search: { ...search, cursor: c }, replace: true }),
+    (cursor) => setSearch({ cursor }),
     query.data?.next_page_token,
     query.isPlaceholderData,
     {
@@ -225,9 +219,9 @@ export function TenantsPage({ search }: TenantsPageProps) {
       },
     },
   ];
-  const filtered = Boolean(qFilter.text.trim() || search.q || search.status || search.plan);
+  const filtered = Boolean(hasSearchText || search.q || search.status || search.plan);
   const resetFilters = () => {
-    qFilter.clear();
+    searchInput.current?.resetDraft();
     setSearch({ q: undefined, status: undefined, plan: undefined });
   };
   return (
@@ -257,28 +251,16 @@ export function TenantsPage({ search }: TenantsPageProps) {
         pagination={pagination}
         toolbar={
           <>
-            <InputGroup className="w-64">
-              <InputGroupInput
-                placeholder={t("platform:tenants.search")}
-                aria-label={t("platform:tenants.search")}
-                value={qFilter.text}
-                onChange={(e) => qFilter.onChange(e.target.value)}
-              />
-              <InputGroupAddon>
-                <SearchIcon />
-              </InputGroupAddon>
-              {qFilter.text ? (
-                <InputGroupAddon align="inline-end">
-                  <InputGroupButton
-                    size="icon-xs"
-                    aria-label={t("common:actions.clear")}
-                    onClick={qFilter.clear}
-                  >
-                    <XIcon />
-                  </InputGroupButton>
-                </InputGroupAddon>
-              ) : null}
-            </InputGroup>
+            <DebouncedSearchInput
+              className="w-64"
+              ref={searchInput}
+              value={search.q}
+              onCommit={(q) => setSearch({ q })}
+              clearSize="icon-xs"
+              onHasTextChange={setHasSearchText}
+              placeholder={t("platform:tenants.search")}
+              aria-label={t("platform:tenants.search")}
+            />
             <FilterSelect
               label={t("platform:tenants.status")}
               allLabel={t("platform:tenants.allStatuses")}

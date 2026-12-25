@@ -7,6 +7,7 @@ import { afterEach, expect, it, vi } from "vite-plus/test";
 import { api, ApiError } from "~/api/client";
 import { meKeys } from "~/features/auth/api";
 import { UsersPage } from "~/features/users/components/UsersPage";
+import { Profile, trackSearchRenders } from "~/test/searchRenders";
 
 type Member = components["schemas"]["TenantMember"];
 type Invitation = components["schemas"]["Invitation"];
@@ -96,7 +97,9 @@ function setup(opts: SetupOptions = {}) {
   client.setQueryData(meKeys.me(), { user: { id: "usr_alice" } } as Me);
   render(
     <QueryClientProvider client={client}>
-      <UsersPage tenant="acme" tab={opts.tab ?? "members"} cursor={opts.cursor} />
+      <Profile>
+        <UsersPage tenant="acme" tab={opts.tab ?? "members"} cursor={opts.cursor} />
+      </Profile>
     </QueryClientProvider>,
   );
   return { listMembers, updateMember, listInvitations, revokeInvitation };
@@ -265,4 +268,11 @@ it("reports a load failure by error code and retries", async () => {
   await user.click(screen.getByRole("button", { name: "重试" }));
   expect(await screen.findByText("alice@example.com")).toBeVisible();
   expect(listMembers).toHaveBeenCalledTimes(2);
+});
+
+it("isolates six keystrokes from table rows", async () => {
+  const checkSearchRenders = trackSearchRenders();
+  setup();
+  await rowOf("alice@example.com");
+  checkSearchRenders();
 });
