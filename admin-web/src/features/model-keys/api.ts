@@ -2,6 +2,7 @@ import { collect, type components } from "@opengent/sdk";
 import { keepPreviousData, queryOptions } from "@tanstack/react-query";
 
 import { api } from "~/api/client";
+import { LIST_QUERY_GC_TIME_MS } from "~/api/queryClient";
 import { meKeys } from "~/features/auth/api";
 import { tenantKeys } from "~/features/tenants/api";
 
@@ -34,6 +35,7 @@ export const myModelKeysQuery = (user: string, tenant: string, cursor?: string) 
         query: { page_size: PAGE_SIZE, page_token: cursor },
         headers: { "X-OpenGent-Tenant": tenant },
       }),
+    gcTime: LIST_QUERY_GC_TIME_MS,
     placeholderData: keepPreviousData,
   });
 
@@ -80,5 +82,6 @@ export const tenantModelKeysQuery = (
         },
         headers: { "X-OpenGent-Tenant": tenant },
       }),
+    gcTime: LIST_QUERY_GC_TIME_MS,
     placeholderData: keepPreviousData,
   });

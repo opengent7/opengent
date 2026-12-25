@@ -6,6 +6,7 @@ import { useTranslation } from "react-i18next";
 
 import { api } from "~/api/client";
 import { backoffPollInterval } from "~/api/polling";
+import { LIST_QUERY_GC_TIME_MS } from "~/api/queryClient";
 import { DataTable } from "~/components/DataTable";
 import { FilterSelect } from "~/components/FilterSelect";
 import { StatusBadge } from "~/components/StatusBadge";
@@ -55,6 +56,7 @@ export function ImageBuildQueue({ search, onSearchChange }: ImageBuildQueueProps
           page_token: search.cursor,
         },
       }),
+    gcTime: LIST_QUERY_GC_TIME_MS,
     placeholderData: keepPreviousData,
     refetchInterval: (q) =>
       backoffPollInterval(

@@ -3,6 +3,7 @@ import { keepPreviousData, queryOptions, useQuery, useQueryClient } from "@tanst
 
 import { api } from "~/api/client";
 import { backoffPollInterval } from "~/api/polling";
+import { LIST_QUERY_GC_TIME_MS } from "~/api/queryClient";
 import { tenantKeys } from "~/features/tenants/api";
 import { meKeys } from "~/features/auth/api";
 import { useApiMutation } from "~/hooks/useApiMutation";
@@ -68,6 +69,7 @@ export const tenantPageQuery = (
         },
         signal,
       }),
+    gcTime: LIST_QUERY_GC_TIME_MS,
     placeholderData: keepPreviousData,
   });
 
@@ -110,6 +112,7 @@ const tenantsByIdQuery = (ids: readonly (string | undefined | null)[]) => {
     },
     enabled: unique.length > 0,
     staleTime: 60_000,
+    gcTime: LIST_QUERY_GC_TIME_MS,
     placeholderData: keepPreviousData,
   });
 };
@@ -214,6 +217,7 @@ export const signupRequestsQuery = (
         query: { status, page_size: 50, page_token: cursor },
         signal,
       }),
+    gcTime: LIST_QUERY_GC_TIME_MS,
   });
 
 export const runtimeVerificationsQuery = (version: string) =>
@@ -259,6 +263,7 @@ export const verificationMembersQuery = (tenantId: string, q: string) =>
         signal,
       }),
     enabled: Boolean(tenantId),
+    gcTime: LIST_QUERY_GC_TIME_MS,
   });
 
 export const verificationOwnerQuery = (tenantId: string, userId: string) =>

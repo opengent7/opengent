@@ -1,6 +1,7 @@
 import { keepPreviousData, queryOptions, useQuery } from "@tanstack/react-query";
 
 import { api } from "~/api/client";
+import { LIST_QUERY_GC_TIME_MS } from "~/api/queryClient";
 import { tenantKeys } from "~/features/tenants/api";
 
 export const projectKeys = {
@@ -39,6 +40,7 @@ export const projectMembersQuery = (tenant: string, project: string, cursor?: st
           ...(q ? { q } : {}),
         },
       }),
+    gcTime: LIST_QUERY_GC_TIME_MS,
     placeholderData: keepPreviousData,
   });
 
@@ -53,6 +55,7 @@ export const projectMemberSearchQuery = (tenant: string, project: string, q: str
       }),
     enabled: Boolean(tenant) && Boolean(project),
     staleTime: 30_000,
+    gcTime: LIST_QUERY_GC_TIME_MS,
   });
 
 export const tenantMemberSearchQuery = (tenant: string, q: string) =>
@@ -64,6 +67,7 @@ export const tenantMemberSearchQuery = (tenant: string, q: string) =>
         query: { page_size: 20, ...(q ? { q } : {}) },
       }),
     staleTime: 30_000,
+    gcTime: LIST_QUERY_GC_TIME_MS,
   });
 
 export const projectMembersByIdsQuery = (
@@ -82,6 +86,7 @@ export const projectMembersByIdsQuery = (
       }),
     enabled: Boolean(tenant) && Boolean(project) && unique.length > 0,
     staleTime: 30_000,
+    gcTime: LIST_QUERY_GC_TIME_MS,
   });
 };
 
@@ -108,6 +113,7 @@ const membersByIdQuery = (tenant: string, ids: readonly (string | undefined | nu
     },
     enabled: Boolean(tenant) && unique.length > 0,
     staleTime: 60_000,
+    gcTime: LIST_QUERY_GC_TIME_MS,
     placeholderData: keepPreviousData,
   });
 };

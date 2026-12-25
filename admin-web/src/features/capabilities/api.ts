@@ -2,6 +2,7 @@ import { type components, OpenGentApiError } from "@opengent/sdk";
 import { queryOptions } from "@tanstack/react-query";
 
 import { api } from "~/api/client";
+import { LIST_QUERY_GC_TIME_MS } from "~/api/queryClient";
 import { tenantKeys } from "~/features/tenants/api";
 
 export type CapabilityKind = "skill" | "mcp" | "plugin" | "instruction" | "subagent";
@@ -70,6 +71,7 @@ export const marketplaceQuery = (
         },
         headers: tenantHeaders(tenant),
       }),
+    gcTime: LIST_QUERY_GC_TIME_MS,
   });
 
 export const skillsQuery = (tenant: string, project?: string) =>
@@ -105,6 +107,7 @@ export const mcpRequestsQuery = (
         },
         headers: tenantHeaders(tenant),
       }),
+    gcTime: LIST_QUERY_GC_TIME_MS,
   });
 
 export const pluginsQuery = (tenant: string, project?: string) =>

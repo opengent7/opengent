@@ -1,6 +1,10 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vite-plus/test";
 
-import { parseStoredLocation, useShellStore } from "~/features/shell/store";
+import {
+  MAX_LIST_SEARCH_ENTRIES,
+  parseStoredLocation,
+  useShellStore,
+} from "~/features/shell/store";
 
 describe("parseStoredLocation", () => {
   it("splits pathname and TanStack Router search params cleanly", () => {
@@ -114,5 +118,38 @@ describe("useShellStore navigation history", () => {
       .getState()
       .setLastConsolePath("/t/acme/settings?state=running&og_ticket=tkt_3&tab=general");
     expect(useShellStore.getState().lastConsolePath).toBe("/t/acme/settings?tab=general");
+  });
+
+  it("prunes stale tenant listSearchByPath entries on tenant switch and caps total entries with LRU eviction", () => {
+    const store = useShellStore.getState();
+    store.recordListSearch("/platform/tenants", "?status=active");
+    store.recordListSearch("/t/acme/instances", "?q=web");
+    store.recordListSearch("/t/acme/audit", "?range=7d");
+
+    store.pruneTenantListSearches("globex");
+    expect(useShellStore.getState().listSearchByPath).toEqual({
+      "/platform/tenants": "?status=active",
+    });
+
+    store.recordListSearch("/t/globex/instances", "?q=api");
+    store.recordListSearch("/t/beta/users", "?q=alice");
+    expect(useShellStore.getState().listSearchByPath).toEqual({
+      "/platform/tenants": "?status=active",
+      "/t/beta/users": "?q=alice",
+    });
+
+    store.clearNavigationHistory();
+    for (let i = 0; i < MAX_LIST_SEARCH_ENTRIES + 15; i += 1) {
+      store.recordListSearch(`/platform/list-${i}`, `?p=${i}`);
+      if (i === 5) {
+        store.recordListSearch("/platform/list-0", "?p=0-refreshed");
+      }
+    }
+    const keys = Object.keys(useShellStore.getState().listSearchByPath);
+    expect(keys).toHaveLength(MAX_LIST_SEARCH_ENTRIES);
+    expect(useShellStore.getState().listSearchByPath["/platform/list-1"]).toBeUndefined();
+    expect(
+      useShellStore.getState().listSearchByPath[`/platform/list-${MAX_LIST_SEARCH_ENTRIES + 14}`],
+    ).toBe(`?p=${MAX_LIST_SEARCH_ENTRIES + 14}`);
   });
 });

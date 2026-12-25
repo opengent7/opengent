@@ -1,6 +1,7 @@
 import { keepPreviousData, queryOptions } from "@tanstack/react-query";
 
 import { api } from "~/api/client";
+import { LIST_QUERY_GC_TIME_MS } from "~/api/queryClient";
 import { tenantKeys } from "~/features/tenants/api";
 
 export const userKeys = {
@@ -19,6 +20,7 @@ export const membersPageQuery = (tenant: string, cursor: string | undefined, q?:
         path: { tenant },
         query: { page_size: 50, page_token: cursor, ...(q ? { q } : {}) },
       }),
+    gcTime: LIST_QUERY_GC_TIME_MS,
     placeholderData: keepPreviousData,
   });
 

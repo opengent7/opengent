@@ -2,10 +2,32 @@ import type { QueryClient } from "@tanstack/react-query";
 import { createRouter } from "@tanstack/react-router";
 
 import { setCurrentTenant } from "~/api/client";
+import { useShellStore } from "~/features/shell/store";
+import { tenantKeys } from "~/features/tenants/api";
 import { setCurrentTimeZone } from "~/lib/format";
+import { setupWindowScrollRestoration } from "~/lib/scrollRestoration";
 import { routeTree } from "~/routeTree.gen";
 
 export type RouterContext = { queryClient: QueryClient };
+
+export type TenantScope = { id: string; slug: string };
+
+export function evictPreviousTenantCache(
+  queryClient: Pick<QueryClient, "removeQueries">,
+  prev: TenantScope | null,
+  next: TenantScope,
+  options?: { type?: "active" | "inactive" | "all" },
+): boolean {
+  if (!prev || (prev.slug === next.slug && prev.id === next.id)) return false;
+  const typeOpt = options?.type ? { type: options.type } : {};
+  if (prev.slug && prev.slug !== next.slug && prev.slug !== next.id) {
+    queryClient.removeQueries({ queryKey: tenantKeys.all(prev.slug), ...typeOpt });
+  }
+  if (prev.id && prev.id !== next.id && prev.id !== next.slug) {
+    queryClient.removeQueries({ queryKey: tenantKeys.all(prev.id), ...typeOpt });
+  }
+  return true;
+}
 
 export function createAppRouter(queryClient: QueryClient) {
   const router = createRouter({
@@ -14,17 +36,29 @@ export function createAppRouter(queryClient: QueryClient) {
     context: { queryClient },
     defaultPreload: "intent",
     defaultRemountDeps: ({ params }) => params,
-    scrollRestoration: true,
+    scrollRestoration: false,
   });
 
-  const syncScopeFromMatches = () => {
+  setupWindowScrollRestoration(router);
+
+  let activeTenant: TenantScope | null = null;
+  const pendingEvictions: TenantScope[] = [];
+
+  const getTenantFromMatches = () => {
     const matches = router.state.matches;
     const appMatch = matches.find((m) => m.routeId === "/_app");
     const me = (appMatch?.context as { me?: { user: { timezone?: string } } } | undefined)?.me;
     const tenantMatch = matches.find((m) => m.routeId === "/_app/t/$tenantSlug");
     const tenant = (
-      tenantMatch?.context as { tenant?: { slug: string; default_timezone?: string } } | undefined
+      tenantMatch?.context as
+        | { tenant?: { id: string; slug: string; default_timezone?: string } }
+        | undefined
     )?.tenant;
+    return { me, tenant };
+  };
+
+  const syncScopeFromMatches = () => {
+    const { me, tenant } = getTenantFromMatches();
     if (tenant) {
       setCurrentTenant(tenant.slug);
       setCurrentTimeZone(me?.user.timezone, tenant.default_timezone);
@@ -33,8 +67,34 @@ export function createAppRouter(queryClient: QueryClient) {
       if (me) setCurrentTimeZone(me.user.timezone);
     }
   };
+
+  const handleResolved = () => {
+    syncScopeFromMatches();
+    const { tenant } = getTenantFromMatches();
+    if (!tenant) return;
+    const nextScope: TenantScope = { id: tenant.id, slug: tenant.slug };
+    if (
+      activeTenant &&
+      (activeTenant.slug !== nextScope.slug || activeTenant.id !== nextScope.id)
+    ) {
+      evictPreviousTenantCache(queryClient, activeTenant, nextScope, { type: "inactive" });
+      pendingEvictions.push(activeTenant);
+      useShellStore.getState().pruneTenantListSearches(nextScope.slug);
+    }
+    activeTenant = nextScope;
+  };
+
+  const flushPendingTenantEvictions = () => {
+    if (pendingEvictions.length === 0 || !activeTenant) return;
+    while (pendingEvictions.length > 0) {
+      const prev = pendingEvictions.shift()!;
+      evictPreviousTenantCache(queryClient, prev, activeTenant);
+    }
+  };
+
   router.subscribe("onBeforeRouteMount", syncScopeFromMatches);
-  router.subscribe("onResolved", syncScopeFromMatches);
+  router.subscribe("onResolved", handleResolved);
+  router.subscribe("onRendered", flushPendingTenantEvictions);
 
   return router;
 }

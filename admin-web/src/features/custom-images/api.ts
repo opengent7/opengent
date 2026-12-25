@@ -2,6 +2,7 @@ import type { components } from "@opengent/sdk";
 import { keepPreviousData, queryOptions } from "@tanstack/react-query";
 
 import { api } from "~/api/client";
+import { LIST_QUERY_GC_TIME_MS } from "~/api/queryClient";
 import { tenantKeys } from "~/features/tenants/api";
 
 export type CustomImage = components["schemas"]["CustomImage"];
@@ -124,6 +125,7 @@ export const buildsQuery = (tenant: string, id: string, cursor?: string) =>
         path: { custom_image: id },
         query: { page_size: BUILD_PAGE_SIZE, page_token: cursor },
       }),
+    gcTime: LIST_QUERY_GC_TIME_MS,
     refetchInterval: (q) =>
       cursor === undefined && q.state.data?.items.some((b) => buildInProgress(b.status))
         ? POLL_MS
@@ -226,6 +228,7 @@ export const imageInstancesQuery = (tenant: string, id: string, cursor?: string)
           page_token: cursor,
         },
       }),
+    gcTime: LIST_QUERY_GC_TIME_MS,
     placeholderData: keepPreviousData,
   });
 

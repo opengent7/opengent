@@ -1,6 +1,7 @@
 import { keepPreviousData, queryOptions } from "@tanstack/react-query";
 
 import { api } from "~/api/client";
+import { LIST_QUERY_GC_TIME_MS } from "~/api/queryClient";
 import { type AuditRange, sinceOf } from "~/features/audit/range";
 import type { McpProxyStatusFilter } from "~/features/capabilities/api";
 import { platformKeys } from "~/features/platform/api";
@@ -23,7 +24,7 @@ export type AuditSearch = {
 };
 
 export const auditKeys = {
-  list: (tenant: string | undefined, search: AuditSearch, since: string | undefined) => [
+  list: (tenant: string | undefined, search: AuditSearch) => [
     ...(tenant ? tenantKeys.all(tenant) : platformKeys.all),
     "audit",
     {
@@ -34,7 +35,6 @@ export const auditKeys = {
       resource_type: search.resource_type || undefined,
       result: search.result,
       cursor: search.cursor,
-      since,
     },
   ],
   mcpProxy: (
@@ -72,17 +72,17 @@ export const mcpProxyAuditQuery = (
           page_size: opts?.pageSize ?? 50,
         },
       }),
+    gcTime: LIST_QUERY_GC_TIME_MS,
   });
 
-export const auditQuery = (tenant: string | undefined, search: AuditSearch) => {
-  const since = sinceOf(search.range);
-  return queryOptions({
-    queryKey: auditKeys.list(tenant, search, since?.slice(0, 16)),
+export const auditQuery = (tenant: string | undefined, search: AuditSearch) =>
+  queryOptions({
+    queryKey: auditKeys.list(tenant, search),
     queryFn: () => {
       const filter = {
         page_size: 50,
         page_token: search.cursor,
-        since,
+        since: sinceOf(search.range),
         actor_id: search.actor,
         action: search.action || undefined,
         resource_type: search.resource_type || undefined,
@@ -92,6 +92,6 @@ export const auditQuery = (tenant: string | undefined, search: AuditSearch) => {
         ? api.auditLogs.list({ query: filter, headers: { "X-OpenGent-Tenant": tenant } })
         : api.auditLogs.listPlatform({ query: { ...filter, tenant_id: search.tenant } });
     },
+    gcTime: LIST_QUERY_GC_TIME_MS,
     placeholderData: keepPreviousData,
   });
-};

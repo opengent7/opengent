@@ -16,6 +16,7 @@ import { z } from "zod";
 
 import { api } from "~/api/client";
 import type { TenantAccess } from "~/features/access/permissions";
+import { auditKeys, auditQuery } from "~/features/audit/api";
 import { AuditPage } from "~/features/audit/components/AuditPage";
 import { RANGES } from "~/features/audit/range";
 import { Route as AuditRoute } from "~/routes/_app/t/$tenantSlug/audit";
@@ -293,5 +294,29 @@ describe("Tenant AuditPage MCP proxy audit tab", () => {
 
     await user.click(screen.getByRole("tab", { name: /操作日志|Operation logs/ }));
     await waitFor(() => expect(auditListSpy).toHaveBeenCalledTimes(1));
+  });
+
+  it("keeps auditQuery queryKey stable across minute boundaries while computing fresh since in queryFn", async () => {
+    vi.useFakeTimers();
+    try {
+      vi.setSystemTime(new Date("2026-12-25T10:00:10Z"));
+      const q1 = auditQuery("acme", { range: "7d" });
+
+      vi.setSystemTime(new Date("2026-12-25T10:05:45Z"));
+      const q2 = auditQuery("acme", { range: "7d" });
+
+      expect(q1.queryKey).toEqual(q2.queryKey);
+      expect(q1.queryKey).toEqual(auditKeys.list("acme", { range: "7d" }));
+      expect(JSON.stringify(q1.queryKey)).not.toContain("2026-12-");
+
+      const listSpy = vi.spyOn(api.auditLogs, "list").mockResolvedValue({ items: [] });
+      await q2.queryFn!({} as never);
+      expect(listSpy).toHaveBeenCalledWith({
+        headers: { "X-OpenGent-Tenant": "acme" },
+        query: expect.objectContaining({ since: "2026-12-18T10:05:45.000Z" }),
+      });
+    } finally {
+      vi.useRealTimers();
+    }
   });
 });
