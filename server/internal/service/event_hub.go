@@ -29,22 +29,63 @@ func shouldBroadcastRouted(ev routedEvent) bool {
 }
 
 type eventHub struct {
-	bus    pubsub.Bus
-	logger *slog.Logger
+	bus               pubsub.Bus
+	logger            *slog.Logger
+	testAfterDispatch func(routedEvent)
 
 	mu  sync.RWMutex
 	gen *hubGeneration
 }
 
+type hubSubscription struct {
+	ch    <-chan routedEvent
+	gen   *hubGeneration
+	unsub func()
+}
+
+func (s *hubSubscription) flush(ctx context.Context) {
+	if s == nil {
+		return
+	}
+	s.gen.flush(ctx)
+}
+
+func (s *hubSubscription) close() {
+	if s != nil && s.unsub != nil {
+		s.unsub()
+	}
+}
+
 type hubGeneration struct {
-	cancel context.CancelFunc
-	ready  chan struct{}
-	err    error
+	cancel  context.CancelFunc
+	ready   chan struct{}
+	done    chan struct{}
+	barrier chan chan struct{}
+	err     error
 
 	mu      sync.RWMutex
 	closed  bool
 	total   int
 	tenants map[string]*tenantBucket
+}
+
+func (gen *hubGeneration) flush(ctx context.Context) {
+	if gen == nil {
+		return
+	}
+	ack := make(chan struct{})
+	select {
+	case gen.barrier <- ack:
+	case <-gen.done:
+		return
+	case <-ctx.Done():
+		return
+	}
+	select {
+	case <-ack:
+	case <-gen.done:
+	case <-ctx.Done():
+	}
 }
 
 type tenantBucket struct {
@@ -68,9 +109,9 @@ func newEventHub(bus pubsub.Bus, logger *slog.Logger) *eventHub {
 	return &eventHub{bus: bus, logger: logger}
 }
 
-func (h *eventHub) subscribe(ctx context.Context, tenantID string) (<-chan routedEvent, func(), error) {
+func (h *eventHub) subscribe(ctx context.Context, tenantID string) (*hubSubscription, error) {
 	if err := ctx.Err(); err != nil {
-		return nil, nil, err
+		return nil, err
 	}
 	sub := &hubSubscriber{
 		tenantID: tenantID,
@@ -98,6 +139,8 @@ func (h *eventHub) subscribe(ctx context.Context, tenantID string) (<-chan route
 			gen = &hubGeneration{
 				cancel:  cancel,
 				ready:   make(chan struct{}),
+				done:    make(chan struct{}),
+				barrier: make(chan chan struct{}),
 				tenants: make(map[string]*tenantBucket),
 			}
 			h.gen = gen
@@ -114,16 +157,20 @@ func (h *eventHub) subscribe(ctx context.Context, tenantID string) (<-chan route
 	case <-gen.ready:
 		if gen.err != nil {
 			h.unsubscribe(sub)
-			return nil, nil, gen.err
+			return nil, gen.err
 		}
 		if err := ctx.Err(); err != nil {
 			h.unsubscribe(sub)
-			return nil, nil, err
+			return nil, err
 		}
-		return sub.ch, func() { h.unsubscribe(sub) }, nil
+		return &hubSubscription{
+			ch:    sub.ch,
+			gen:   gen,
+			unsub: func() { h.unsubscribe(sub) },
+		}, nil
 	case <-ctx.Done():
 		h.unsubscribe(sub)
-		return nil, nil, ctx.Err()
+		return nil, ctx.Err()
 	}
 }
 
@@ -146,31 +193,25 @@ func (h *eventHub) addSubscriber(ctx context.Context, gen *hubGeneration, sub *h
 }
 
 func (h *eventHub) startGeneration(ctx context.Context, gen *hubGeneration) {
+	defer close(gen.done)
 	if err := ctx.Err(); err != nil {
 		gen.err = err
-		close(gen.ready)
 		h.closeGeneration(gen)
+		close(gen.ready)
 		return
 	}
 	ch, err := h.bus.Subscribe(ctx, EventChannel)
 	if err != nil {
 		gen.err = err
-		close(gen.ready)
 		h.closeGeneration(gen)
+		close(gen.ready)
 		return
 	}
 	var broadcastScratch []tenantBucketEntry
-	for range len(ch) {
-		select {
-		case raw, ok := <-ch:
-			if !ok {
-				close(gen.ready)
-				h.closeGeneration(gen)
-				return
-			}
-			h.dispatch(gen, raw, &broadcastScratch)
-		default:
-		}
+	if !h.drainUpstream(ctx, gen, ch, &broadcastScratch) {
+		h.closeGeneration(gen)
+		close(gen.ready)
+		return
 	}
 	close(gen.ready)
 	h.pump(ctx, gen, ch, broadcastScratch)
@@ -185,10 +226,37 @@ func (h *eventHub) pump(ctx context.Context, gen *hubGeneration, ch <-chan []byt
 				return
 			}
 			h.dispatch(gen, raw, &broadcastScratch)
+		case ack := <-gen.barrier:
+			if !h.drainUpstream(ctx, gen, ch, &broadcastScratch) {
+				return
+			}
+			close(ack)
 		case <-ctx.Done():
 			return
 		}
 	}
+}
+
+func (h *eventHub) drainUpstream(ctx context.Context, gen *hubGeneration, ch <-chan []byte, broadcastScratch *[]tenantBucketEntry) bool {
+	if ctx.Err() != nil {
+		return false
+	}
+	limit := max(len(ch), cap(ch), 1)
+	for range limit {
+		if ctx.Err() != nil {
+			return false
+		}
+		select {
+		case raw, ok := <-ch:
+			if !ok {
+				return false
+			}
+			h.dispatch(gen, raw, broadcastScratch)
+		default:
+			return ctx.Err() == nil
+		}
+	}
+	return ctx.Err() == nil
 }
 
 func (h *eventHub) dispatch(gen *hubGeneration, raw []byte, broadcastScratch *[]tenantBucketEntry) {
@@ -202,11 +270,17 @@ func (h *eventHub) dispatch(gen *hubGeneration, raw []byte, broadcastScratch *[]
 		bucket := gen.tenants[ev.wire.TenantID]
 		if bucket == nil {
 			gen.mu.RUnlock()
+			if h.testAfterDispatch != nil {
+				h.testAfterDispatch(ev)
+			}
 			return
 		}
 		bucket.mu.Lock()
 		gen.mu.RUnlock()
 		h.deliverLockedBucket(gen, ev.wire.TenantID, bucket, ev)
+		if h.testAfterDispatch != nil {
+			h.testAfterDispatch(ev)
+		}
 		return
 	}
 
@@ -228,6 +302,9 @@ func (h *eventHub) dispatch(gen *hubGeneration, raw []byte, broadcastScratch *[]
 	}
 	clear(entries)
 	*broadcastScratch = entries[:0]
+	if h.testAfterDispatch != nil {
+		h.testAfterDispatch(ev)
+	}
 }
 
 func (h *eventHub) deliverLockedBucket(gen *hubGeneration, tenantID string, bucket *tenantBucket, ev routedEvent) {

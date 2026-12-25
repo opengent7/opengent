@@ -8,14 +8,17 @@ import (
 	"io"
 	"log/slog"
 	"runtime"
+	"strings"
 	"sync"
 	"sync/atomic"
 	"testing"
 	"time"
 
+	"github.com/jackc/pgx/v5"
 	"github.com/stretchr/testify/require"
 
 	"github.com/opengent7/opengent/server/internal/auth"
+	"github.com/opengent7/opengent/server/internal/domain"
 	"github.com/opengent7/opengent/server/internal/pubsub"
 	"github.com/opengent7/opengent/server/internal/store"
 	"github.com/opengent7/opengent/server/internal/store/sqlc"
@@ -134,13 +137,15 @@ func TestEventHubRoutingBoundaryMatrix(t *testing.T) {
 	ctx, cancel := context.WithCancel(t.Context())
 	defer cancel()
 
-	chA, unsubA, err := hub.subscribe(ctx, "tnt_a")
+	subA, err := hub.subscribe(ctx, "tnt_a")
 	require.NoError(t, err)
-	defer unsubA()
+	defer subA.close()
+	chA := subA.ch
 
-	chB, unsubB, err := hub.subscribe(ctx, "tnt_b")
+	subB, err := hub.subscribe(ctx, "tnt_b")
 	require.NoError(t, err)
-	defer unsubB()
+	defer subB.close()
+	chB := subB.ch
 
 	cases := []struct {
 		name        string
@@ -341,10 +346,10 @@ func TestEventHubSingleUpstreamAndIdleTeardown(t *testing.T) {
 		tid := fmt.Sprintf("tnt_%03d", ti)
 		for si := range subsPerTenant {
 			ctx, cancel := context.WithCancel(t.Context())
-			ch, _, err := hub.subscribe(ctx, tid)
+			sub, err := hub.subscribe(ctx, tid)
 			require.NoError(t, err)
 			if ti == tenants-1 && si == subsPerTenant-1 {
-				lastCh, lastCancel = ch, cancel
+				lastCh, lastCancel = sub.ch, cancel
 			} else {
 				cancels = append(cancels, cancel)
 			}
@@ -381,8 +386,9 @@ func TestEventHubSingleUpstreamAndIdleTeardown(t *testing.T) {
 
 	ctx2, cancel2 := context.WithCancel(t.Context())
 	defer cancel2()
-	ch2, _, err := hub.subscribe(ctx2, "tnt_001")
+	sub2, err := hub.subscribe(ctx2, "tnt_001")
 	require.NoError(t, err)
+	ch2 := sub2.ch
 	calls, active = bus.stats()
 	require.Equal(t, 2, calls)
 	require.Equal(t, 1, active)
@@ -412,18 +418,18 @@ func TestEventHubSlowClientIsolation(t *testing.T) {
 
 		healthyA := make([]<-chan routedEvent, subsPerTenant)
 		for i := range subsPerTenant {
-			ch, _, err := hub.subscribe(ctx, "tnt_000")
+			sub, err := hub.subscribe(ctx, "tnt_000")
 			require.NoError(t, err)
-			healthyA[i] = ch
+			healthyA[i] = sub.ch
 		}
 
 		otherSubs := make([]<-chan routedEvent, 0, (numTenants-1)*subsPerTenant)
 		for ti := 1; ti < numTenants; ti++ {
 			tid := fmt.Sprintf("tnt_%03d", ti)
 			for range subsPerTenant {
-				ch, _, err := hub.subscribe(ctx, tid)
+				sub, err := hub.subscribe(ctx, tid)
 				require.NoError(t, err)
-				otherSubs = append(otherSubs, ch)
+				otherSubs = append(otherSubs, sub.ch)
 			}
 		}
 
@@ -472,21 +478,22 @@ func TestEventHubSlowClientIsolation(t *testing.T) {
 		const healthyCount = 9
 		const burst = 500
 
-		stalledA, _, err := hub.subscribe(ctx, "tnt_a")
+		stalledSubA, err := hub.subscribe(ctx, "tnt_a")
 		require.NoError(t, err)
+		stalledA := stalledSubA.ch
 
 		healthyA := make([]<-chan routedEvent, healthyCount)
 		for i := range healthyCount {
-			ch, _, subErr := hub.subscribe(ctx, "tnt_a")
+			sub, subErr := hub.subscribe(ctx, "tnt_a")
 			require.NoError(t, subErr)
-			healthyA[i] = ch
+			healthyA[i] = sub.ch
 		}
 
 		stalledOther := make([]<-chan routedEvent, 20)
 		for i := range stalledOther {
-			ch, _, subErr := hub.subscribe(ctx, fmt.Sprintf("tnt_other_%02d", i))
+			sub, subErr := hub.subscribe(ctx, fmt.Sprintf("tnt_other_%02d", i))
 			require.NoError(t, subErr)
-			stalledOther[i] = ch
+			stalledOther[i] = sub.ch
 		}
 
 		var wg sync.WaitGroup
@@ -544,10 +551,12 @@ func TestEventHubSlowClientIsolation(t *testing.T) {
 		ctx, cancel := context.WithCancel(t.Context())
 		defer cancel()
 
-		fullSub, _, err := hub.subscribe(ctx, "tnt_full")
+		fullSubHandle, err := hub.subscribe(ctx, "tnt_full")
 		require.NoError(t, err)
-		healthySub, _, err := hub.subscribe(ctx, "tnt_ok")
+		fullSub := fullSubHandle.ch
+		healthySubHandle, err := hub.subscribe(ctx, "tnt_ok")
 		require.NoError(t, err)
+		healthySub := healthySubHandle.ch
 
 		for seq := int64(1); seq <= eventSubscriberBuffer; seq++ {
 			require.True(t, bus.emit([]byte(fmt.Sprintf(`{"seq":%d,"tenant_id":"tnt_full","type":"instance.updated","data":{}}`, seq))))
@@ -586,11 +595,12 @@ func TestEventHubUpstreamDisconnectResyncAndNoLeak(t *testing.T) {
 	streams := make([]*EventStream, 0, totalSubs)
 	for i := range totalSubs {
 		tid := fmt.Sprintf("tnt_%02d", i%10)
-		routed, unsub, err := hub.subscribe(ctx, tid)
+		sub, err := hub.subscribe(ctx, tid)
 		require.NoError(t, err)
 		streams = append(streams, &EventStream{
-			routed:      routed,
-			unsubscribe: unsub,
+			routed:      sub.ch,
+			flushRouted: sub.flush,
+			unsubscribe: sub.close,
 			filter:      eventFilter{tenantID: tid, userID: "usr_1", active: true, all: true},
 			logger:      slog.New(slog.NewTextHandler(io.Discard, nil)),
 		})
@@ -612,9 +622,10 @@ func TestEventHubUpstreamDisconnectResyncAndNoLeak(t *testing.T) {
 	wg.Wait()
 	waitForGoroutinesToSettle(t, baseline)
 
-	routed2, unsub2, err := hub.subscribe(ctx, "tnt_00")
+	sub2, err := hub.subscribe(ctx, "tnt_00")
 	require.NoError(t, err)
-	defer unsub2()
+	defer sub2.close()
+	routed2 := sub2.ch
 
 	require.True(t, bus.emit([]byte(`{"seq":101,"tenant_id":"tnt_00","project_id":"prj_1","instance_id":"ins_1","owner_id":"usr_1","type":"instance.updated","data":{"id":"ins_1"}}`)))
 	select {
@@ -636,7 +647,7 @@ func TestEventHubSubscribeCancellationDuringBlockedUpstream(t *testing.T) {
 
 	ctx1, cancel1 := context.WithTimeout(t.Context(), 50*time.Millisecond)
 	defer cancel1()
-	_, _, err := hub.subscribe(ctx1, "tnt_a")
+	_, err := hub.subscribe(ctx1, "tnt_a")
 	require.ErrorIs(t, err, context.DeadlineExceeded)
 	waitForGoroutinesToSettle(t, baseline)
 
@@ -646,15 +657,19 @@ func TestEventHubSubscribeCancellationDuringBlockedUpstream(t *testing.T) {
 
 	errA := make(chan error, 1)
 	go func() {
-		_, _, subErr := hub.subscribe(ctxA, "tnt_a")
+		_, subErr := hub.subscribe(ctxA, "tnt_a")
 		errA <- subErr
 	}()
 
 	chBResult := make(chan (<-chan routedEvent), 1)
 	errB := make(chan error, 1)
 	go func() {
-		ch, _, subErr := hub.subscribe(ctxB, "tnt_b")
-		chBResult <- ch
+		sub, subErr := hub.subscribe(ctxB, "tnt_b")
+		if sub != nil {
+			chBResult <- sub.ch
+		} else {
+			chBResult <- nil
+		}
 		errB <- subErr
 	}()
 
@@ -699,12 +714,14 @@ func TestEventHubConcurrentRaceStress(t *testing.T) {
 			for round := range 25 {
 				tid := fmt.Sprintf("tnt_%02d", (worker+round)%20)
 				ctx, cancel := context.WithCancel(rootCtx)
-				ch, unsub, err := hub.subscribe(ctx, tid)
+				sub, err := hub.subscribe(ctx, tid)
 				if err != nil {
 					cancel()
 					continue
 				}
+				ch := sub.ch
 				if round%3 == 0 {
+					sub.flush(ctx)
 				drainLoop:
 					for range 4 {
 						select {
@@ -718,7 +735,7 @@ func TestEventHubConcurrentRaceStress(t *testing.T) {
 					}
 				}
 				if round%2 == 0 {
-					unsub()
+					sub.close()
 					cancel()
 				} else {
 					cancel()
@@ -759,50 +776,72 @@ func TestEventStreamWithHubVisibilityAndSanitizationRaceFree(t *testing.T) {
 	ctx, cancel := context.WithCancel(t.Context())
 	defer cancel()
 
-	routed1, unsub1, err := hub.subscribe(ctx, "tnt_1")
+	sub1, err := hub.subscribe(ctx, "tnt_1")
 	require.NoError(t, err)
-	defer unsub1()
-	routed2, unsub2, err := hub.subscribe(ctx, "tnt_1")
+	defer sub1.close()
+	sub2, err := hub.subscribe(ctx, "tnt_1")
 	require.NoError(t, err)
-	defer unsub2()
-	routedOther, unsubOther, err := hub.subscribe(ctx, "tnt_2")
+	defer sub2.close()
+	subOther, err := hub.subscribe(ctx, "tnt_2")
 	require.NoError(t, err)
-	defer unsubOther()
+	defer subOther.close()
 
 	streamPending := &EventStream{
-		routed:  routed1,
-		filter:  eventFilter{tenantID: "tnt_1", userID: "usr_1", active: true, member: map[string]bool{"prj_1": true}},
-		rollout: "pending",
-		logger:  slog.New(slog.NewTextHandler(io.Discard, nil)),
+		routed:      sub1.ch,
+		flushRouted: sub1.flush,
+		unsubscribe: sub1.close,
+		filter:      eventFilter{tenantID: "tnt_1", userID: "usr_1", active: true, member: map[string]bool{"prj_1": true}},
+		rollout:     "pending",
+		logger:      slog.New(slog.NewTextHandler(io.Discard, nil)),
 	}
 	streamComplete := &EventStream{
-		routed:  routed2,
-		filter:  eventFilter{tenantID: "tnt_1", userID: "usr_admin", active: true, all: true},
-		rollout: "complete",
-		logger:  slog.New(slog.NewTextHandler(io.Discard, nil)),
+		routed:      sub2.ch,
+		flushRouted: sub2.flush,
+		unsubscribe: sub2.close,
+		filter:      eventFilter{tenantID: "tnt_1", userID: "usr_admin", active: true, all: true},
+		rollout:     "complete",
+		logger:      slog.New(slog.NewTextHandler(io.Discard, nil)),
 	}
 	streamOther := &EventStream{
-		routed: routedOther,
-		filter: eventFilter{tenantID: "tnt_2", userID: "usr_2", active: true, all: true},
-		logger: slog.New(slog.NewTextHandler(io.Discard, nil)),
+		routed:      subOther.ch,
+		flushRouted: subOther.flush,
+		unsubscribe: subOther.close,
+		filter:      eventFilter{tenantID: "tnt_2", userID: "usr_2", active: true, all: true},
+		logger:      slog.New(slog.NewTextHandler(io.Discard, nil)),
 	}
 
 	require.True(t, bus.emit([]byte(`not-json`)))
 	require.True(t, bus.emit([]byte(`{"seq":10,"tenant_id":"tnt_1","project_id":"prj_1","instance_id":"ins_1","owner_id":"usr_1","type":"instance.updated","data":{"id":"ins_1","environment_id_status":"applied","environment_id_pending":false}}`)))
 
 	var wg sync.WaitGroup
+	var resyncPending, resyncComplete, resyncOther Event
 	var evPending, evComplete Event
 	wg.Go(func() {
 		ev, ok := streamPending.Next(ctx, nil, nil)
+		require.True(t, ok)
+		resyncPending = ev
+		ev, ok = streamPending.Next(ctx, nil, nil)
 		require.True(t, ok)
 		evPending = ev
 	})
 	wg.Go(func() {
 		ev, ok := streamComplete.Next(ctx, nil, nil)
 		require.True(t, ok)
+		resyncComplete = ev
+		ev, ok = streamComplete.Next(ctx, nil, nil)
+		require.True(t, ok)
 		evComplete = ev
 	})
+	wg.Go(func() {
+		ev, ok := streamOther.Next(ctx, nil, nil)
+		require.True(t, ok)
+		resyncOther = ev
+	})
 	wg.Wait()
+
+	require.Equal(t, EventResync, resyncPending.Type)
+	require.Equal(t, EventResync, resyncComplete.Type)
+	require.Equal(t, EventResync, resyncOther.Type)
 
 	var docPending, docComplete map[string]any
 	require.NoError(t, json.Unmarshal(evPending.Data, &docPending))
@@ -847,6 +886,574 @@ func TestEventServiceOpenErrorReleasesHubSubscription(t *testing.T) {
 		return active == 0
 	}, time.Second, 5*time.Millisecond)
 	waitForGoroutinesToSettle(t, baseline)
+}
+
+type fakeProjectRoleRows struct {
+	pgx.Rows
+	items []sqlc.ListProjectRolesOfUserRow
+	idx   int
+}
+
+func (r *fakeProjectRoleRows) Close()     {}
+func (r *fakeProjectRoleRows) Err() error { return nil }
+func (r *fakeProjectRoleRows) Next() bool { r.idx++; return r.idx <= len(r.items) }
+func (r *fakeProjectRoleRows) Scan(dest ...any) error {
+	row := r.items[r.idx-1]
+	*dest[0].(*string) = row.ProjectID
+	*dest[1].(*string) = row.Role
+	return nil
+}
+
+type fakeEventAuthStore struct {
+	Store
+	mu             sync.Mutex
+	withScopeCalls int
+	sessionActive  map[string]bool
+	userStatus     map[string]string
+	tenantStatus   map[string]string
+	memberRole     map[string]string
+	memberStatus   map[string]string
+	projectRoles   map[string][]sqlc.ListProjectRolesOfUserRow
+	rollout        string
+	resyncSeq      int64
+}
+
+func newFakeEventAuthStore() *fakeEventAuthStore {
+	return &fakeEventAuthStore{
+		sessionActive: map[string]bool{"ses_1": true},
+		userStatus:    map[string]string{"usr_1": "active"},
+		tenantStatus:  map[string]string{"tnt_1": domain.TenantActive},
+		memberRole:    map[string]string{"tnt_1:usr_1": "member"},
+		memberStatus:  map[string]string{"tnt_1:usr_1": "active"},
+		projectRoles: map[string][]sqlc.ListProjectRolesOfUserRow{
+			"tnt_1:usr_1": {{ProjectID: "prj_1", Role: "member"}},
+		},
+		rollout:   domain.EnvironmentIDRolloutComplete,
+		resyncSeq: 0,
+	}
+}
+
+func (s *fakeEventAuthStore) calls() int {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return s.withScopeCalls
+}
+
+func (s *fakeEventAuthStore) WithScope(_ context.Context, _ store.Scope, fn func(*sqlc.Queries) error) error {
+	s.mu.Lock()
+	s.withScopeCalls++
+	s.mu.Unlock()
+
+	db := mockQueryDB{
+		queryRow: func(query string, args ...any) pgx.Row {
+			s.mu.Lock()
+			defer s.mu.Unlock()
+			switch {
+			case strings.Contains(query, "-- name: GetActiveSessionUser"):
+				sessionID, _ := args[0].(string)
+				userID, _ := args[1].(string)
+				if !s.sessionActive[sessionID] {
+					return funcRow{scan: func(...any) error { return pgx.ErrNoRows }}
+				}
+				status := s.userStatus[userID]
+				if status == "" {
+					return funcRow{scan: func(...any) error { return pgx.ErrNoRows }}
+				}
+				return funcRow{scan: func(dest ...any) error {
+					*dest[0].(*string) = userID
+					*dest[4].(*string) = status
+					return nil
+				}}
+			case strings.Contains(query, "-- name: GetUser"):
+				userID, _ := args[0].(string)
+				status := s.userStatus[userID]
+				if status == "" {
+					return funcRow{scan: func(...any) error { return pgx.ErrNoRows }}
+				}
+				return funcRow{scan: func(dest ...any) error {
+					*dest[0].(*string) = userID
+					*dest[4].(*string) = status
+					return nil
+				}}
+			case strings.Contains(query, "-- name: GetTenant"):
+				tenantID, _ := args[0].(string)
+				status := s.tenantStatus[tenantID]
+				if status == "" {
+					return funcRow{scan: func(...any) error { return pgx.ErrNoRows }}
+				}
+				return funcRow{scan: func(dest ...any) error {
+					*dest[0].(*string) = tenantID
+					*dest[3].(*string) = status
+					return nil
+				}}
+			case strings.Contains(query, "-- name: GetMembership"):
+				tenantID, _ := args[0].(string)
+				userID, _ := args[1].(string)
+				key := tenantID + ":" + userID
+				status := s.memberStatus[key]
+				if status == "" {
+					return funcRow{scan: func(...any) error { return pgx.ErrNoRows }}
+				}
+				role := s.memberRole[key]
+				return funcRow{scan: func(dest ...any) error {
+					*dest[0].(*string) = tenantID
+					*dest[1].(*string) = userID
+					*dest[2].(*string) = role
+					*dest[3].(*string) = status
+					return nil
+				}}
+			case strings.Contains(query, "-- name: GetEnvironmentIDRolloutState"):
+				rollout := s.rollout
+				resyncSeq := s.resyncSeq
+				return funcRow{scan: func(dest ...any) error {
+					*dest[0].(*string) = rollout
+					*dest[1].(*int64) = resyncSeq
+					return nil
+				}}
+			default:
+				return funcRow{scan: func(...any) error { return fmt.Errorf("unexpected QueryRow: %s", query) }}
+			}
+		},
+		query: func(query string, args ...any) (pgx.Rows, error) {
+			s.mu.Lock()
+			defer s.mu.Unlock()
+			if strings.Contains(query, "-- name: ListProjectRolesOfUser") {
+				tenantID, _ := args[0].(string)
+				userID, _ := args[1].(string)
+				roles := append([]sqlc.ListProjectRolesOfUserRow(nil), s.projectRoles[tenantID+":"+userID]...)
+				return &fakeProjectRoleRows{items: roles}, nil
+			}
+			return nil, fmt.Errorf("unexpected Query: %s", query)
+		},
+	}
+	return fn(sqlc.New(db))
+}
+
+func openHubTestStream(ctx context.Context, t *testing.T, svc *EventService, tenantID, userID, sessionID, scope string) *EventStream {
+	t.Helper()
+	openCtx := tenant.With(ctx, tenant.Scope{
+		TenantID: tenantID, Slug: tenantID, Status: domain.TenantActive, Role: "member",
+	})
+	openCtx = auth.WithIdentity(openCtx, auth.Identity{UserID: userID, SessionID: sessionID})
+	st, err := svc.Open(openCtx, scope, "")
+	require.NoError(t, err)
+	return st
+}
+
+func TestEventHubBufferedSecurityNotificationPrecedence(t *testing.T) {
+	t.Run("buffered access.changed revocation preempts already-forwarded instance.updated", func(t *testing.T) {
+		bus := newFakeEventBus(64)
+		authStore := newFakeEventAuthStore()
+		svc := NewEventService(authStore, bus, slog.New(slog.NewTextHandler(io.Discard, nil)))
+
+		dispatchedFirst := make(chan struct{})
+		releasePump := make(chan struct{})
+		var paused atomic.Bool
+		svc.hub.testAfterDispatch = func(ev routedEvent) {
+			if ev.wire.Seq == 10 && paused.CompareAndSwap(false, true) {
+				close(dispatchedFirst)
+				<-releasePump
+			}
+		}
+
+		ctx, cancel := context.WithCancel(t.Context())
+		defer cancel()
+		st := openHubTestStream(ctx, t, svc, "tnt_1", "usr_1", "ses_1", "mine")
+		defer st.closeSubscription()
+
+		authStore.mu.Lock()
+		authStore.memberStatus["tnt_1:usr_1"] = "suspended"
+		authStore.mu.Unlock()
+
+		require.True(t, bus.emit([]byte(`{"seq":10,"tenant_id":"tnt_1","project_id":"prj_1","instance_id":"ins_1","owner_id":"usr_1","type":"instance.updated","data":{"id":"ins_1","state":"running"}}`)))
+		require.True(t, bus.emit([]byte(`{"type":"access.changed","tenant_id":"tnt_1","user_id":"usr_1"}`)))
+
+		<-dispatchedFirst
+
+		type nextResult struct {
+			ev Event
+			ok bool
+		}
+		resCh := make(chan nextResult, 1)
+		go func() {
+			ev, ok := st.Next(ctx, nil, nil)
+			resCh <- nextResult{ev: ev, ok: ok}
+		}()
+
+		select {
+		case res := <-resCh:
+			t.Fatalf("Next() returned prematurely before upstream drain barrier completed: %+v", res)
+		case <-time.After(30 * time.Millisecond):
+		}
+
+		close(releasePump)
+		res := <-resCh
+		require.False(t, res.ok, "revoked stream must close instead of emitting buffered instance.updated")
+		require.Equal(t, Event{}, res.ev)
+		require.GreaterOrEqual(t, authStore.calls(), 2, "access.changed must trigger authorization recheck")
+	})
+
+	t.Run("buffered access.changed project role removal prunes instance.updated and emits resync", func(t *testing.T) {
+		bus := newFakeEventBus(64)
+		authStore := newFakeEventAuthStore()
+		svc := NewEventService(authStore, bus, slog.New(slog.NewTextHandler(io.Discard, nil)))
+
+		dispatchedFirst := make(chan struct{})
+		releasePump := make(chan struct{})
+		var paused atomic.Bool
+		svc.hub.testAfterDispatch = func(ev routedEvent) {
+			if ev.wire.Seq == 10 && paused.CompareAndSwap(false, true) {
+				close(dispatchedFirst)
+				<-releasePump
+			}
+		}
+
+		ctx, cancel := context.WithCancel(t.Context())
+		defer cancel()
+		st := openHubTestStream(ctx, t, svc, "tnt_1", "usr_1", "ses_1", "mine")
+		defer st.closeSubscription()
+
+		authStore.mu.Lock()
+		authStore.projectRoles["tnt_1:usr_1"] = nil
+		authStore.mu.Unlock()
+
+		require.True(t, bus.emit([]byte(`{"seq":10,"tenant_id":"tnt_1","project_id":"prj_1","instance_id":"ins_1","owner_id":"usr_1","type":"instance.updated","data":{"id":"ins_1","state":"running"}}`)))
+		require.True(t, bus.emit([]byte(`{"type":"access.changed","tenant_id":"tnt_1","user_id":"usr_1"}`)))
+		<-dispatchedFirst
+
+		resCh := make(chan Event, 1)
+		go func() {
+			ev, ok := st.Next(ctx, nil, nil)
+			require.True(t, ok)
+			resCh <- ev
+		}()
+
+		select {
+		case ev := <-resCh:
+			t.Fatalf("Next() emitted stale event before barrier: %+v", ev)
+		case <-time.After(30 * time.Millisecond):
+		}
+
+		close(releasePump)
+		ev := <-resCh
+		require.Equal(t, EventResync, ev.Type)
+		require.Empty(t, st.pendingLive, "narrowed project visibility must prune stale instance.updated")
+	})
+
+	t.Run("buffered environment.resync preempts already-forwarded applied instance.updated", func(t *testing.T) {
+		bus := newFakeEventBus(64)
+		authStore := newFakeEventAuthStore()
+		authStore.rollout = domain.EnvironmentIDRolloutComplete
+		authStore.resyncSeq = 5
+		svc := NewEventService(authStore, bus, slog.New(slog.NewTextHandler(io.Discard, nil)))
+
+		dispatchedFirst := make(chan struct{})
+		releasePump := make(chan struct{})
+		var paused atomic.Bool
+		svc.hub.testAfterDispatch = func(ev routedEvent) {
+			if ev.wire.Seq == 10 && paused.CompareAndSwap(false, true) {
+				close(dispatchedFirst)
+				<-releasePump
+			}
+		}
+
+		ctx, cancel := context.WithCancel(t.Context())
+		defer cancel()
+		st := openHubTestStream(ctx, t, svc, "tnt_1", "usr_1", "ses_1", "mine")
+		defer st.closeSubscription()
+
+		authStore.mu.Lock()
+		authStore.rollout = domain.EnvironmentIDRolloutPending
+		authStore.resyncSeq = 10
+		authStore.mu.Unlock()
+
+		require.True(t, bus.emit([]byte(`{"seq":10,"tenant_id":"tnt_1","project_id":"prj_1","instance_id":"ins_1","owner_id":"usr_1","type":"instance.updated","data":{"id":"ins_1","environment_id_status":"applied","environment_id_pending":false}}`)))
+		require.True(t, bus.emit([]byte(`{"type":"environment.resync","seq":10}`)))
+		<-dispatchedFirst
+
+		resCh := make(chan Event, 1)
+		go func() {
+			ev, ok := st.Next(ctx, nil, nil)
+			require.True(t, ok)
+			resCh <- ev
+		}()
+
+		select {
+		case ev := <-resCh:
+			t.Fatalf("Next() emitted stale applied instance.updated before environment.resync drained: %+v", ev)
+		case <-time.After(30 * time.Millisecond):
+		}
+
+		close(releasePump)
+		ev := <-resCh
+		require.Equal(t, EventResync, ev.Type)
+		require.Empty(t, st.pendingLive, "environment.resync watermark must prune invalidated applied event")
+	})
+
+	t.Run("buffered directory.resync instance transfer preempts transferred instance event while keeping sibling", func(t *testing.T) {
+		bus := newFakeEventBus(64)
+		authStore := newFakeEventAuthStore()
+		svc := NewEventService(authStore, bus, slog.New(slog.NewTextHandler(io.Discard, nil)))
+
+		dispatchedFirst := make(chan struct{})
+		releasePump := make(chan struct{})
+		var paused atomic.Bool
+		svc.hub.testAfterDispatch = func(ev routedEvent) {
+			if ev.wire.Seq == 10 && paused.CompareAndSwap(false, true) {
+				close(dispatchedFirst)
+				<-releasePump
+			}
+		}
+
+		ctx, cancel := context.WithCancel(t.Context())
+		defer cancel()
+		st := openHubTestStream(ctx, t, svc, "tnt_1", "usr_1", "ses_1", "mine")
+		defer st.closeSubscription()
+
+		require.True(t, bus.emit([]byte(`{"seq":10,"tenant_id":"tnt_1","project_id":"prj_1","instance_id":"ins_transferred","owner_id":"usr_1","type":"instance.updated","data":{"id":"ins_transferred"}}`)))
+		require.True(t, bus.emit([]byte(`{"seq":11,"tenant_id":"tnt_1","project_id":"prj_1","instance_id":"ins_sibling","owner_id":"usr_1","type":"instance.updated","data":{"id":"ins_sibling"}}`)))
+		require.True(t, bus.emit([]byte(`{"type":"directory.resync","tenant_id":"tnt_1","project_id":"prj_1","instance_id":"ins_transferred","owner_id":"usr_new","user_id":"usr_1"}`)))
+		<-dispatchedFirst
+
+		resCh := make(chan Event, 1)
+		go func() {
+			ev, ok := st.Next(ctx, nil, nil)
+			require.True(t, ok)
+			resCh <- ev
+		}()
+
+		select {
+		case ev := <-resCh:
+			t.Fatalf("Next() emitted transferred instance event before directory.resync drained: %+v", ev)
+		case <-time.After(30 * time.Millisecond):
+		}
+
+		close(releasePump)
+		first := <-resCh
+		require.Equal(t, EventResync, first.Type)
+
+		second, ok := st.Next(ctx, nil, nil)
+		require.True(t, ok)
+		require.Equal(t, int64(11), second.Seq)
+		require.Equal(t, "instance.updated", second.Type)
+		require.Empty(t, st.pendingLive)
+	})
+}
+
+func TestEventHubFlushBarrierDeadlockFreedom(t *testing.T) {
+	t.Run("upstream disconnect during barrier closes stream cleanly without emitting stale event", func(t *testing.T) {
+		runtime.GC()
+		baseline := runtime.NumGoroutine()
+
+		bus := newFakeEventBus(64)
+		authStore := newFakeEventAuthStore()
+		svc := NewEventService(authStore, bus, slog.New(slog.NewTextHandler(io.Discard, nil)))
+
+		dispatchedFirst := make(chan struct{})
+		releasePump := make(chan struct{})
+		var paused atomic.Bool
+		svc.hub.testAfterDispatch = func(ev routedEvent) {
+			if ev.wire.Seq == 10 && paused.CompareAndSwap(false, true) {
+				close(dispatchedFirst)
+				<-releasePump
+			}
+		}
+
+		ctx, cancel := context.WithCancel(t.Context())
+		defer cancel()
+		st := openHubTestStream(ctx, t, svc, "tnt_1", "usr_1", "ses_1", "mine")
+
+		require.True(t, bus.emit([]byte(`{"seq":10,"tenant_id":"tnt_1","project_id":"prj_1","instance_id":"ins_1","owner_id":"usr_1","type":"instance.updated","data":{"id":"ins_1"}}`)))
+		<-dispatchedFirst
+
+		type nextResult struct {
+			ev Event
+			ok bool
+		}
+		resCh := make(chan nextResult, 1)
+		go func() {
+			ev, ok := st.Next(ctx, nil, nil)
+			resCh <- nextResult{ev: ev, ok: ok}
+		}()
+
+		select {
+		case res := <-resCh:
+			t.Fatalf("Next() returned before barrier completed: %+v", res)
+		case <-time.After(20 * time.Millisecond):
+		}
+
+		bus.disconnect()
+		close(releasePump)
+
+		select {
+		case res := <-resCh:
+			require.False(t, res.ok, "upstream disconnect mid-barrier must close stream rather than emit stale event")
+		case <-time.After(2 * time.Second):
+			t.Fatal("Next() deadlocked on upstream disconnect during barrier")
+		}
+
+		cancel()
+		waitForGoroutinesToSettle(t, baseline)
+	})
+
+	t.Run("context cancel during barrier returns immediately without emitting stale event", func(t *testing.T) {
+		bus := newFakeEventBus(64)
+		authStore := newFakeEventAuthStore()
+		svc := NewEventService(authStore, bus, slog.New(slog.NewTextHandler(io.Discard, nil)))
+
+		dispatchedFirst := make(chan struct{})
+		releasePump := make(chan struct{})
+		var paused atomic.Bool
+		svc.hub.testAfterDispatch = func(ev routedEvent) {
+			if ev.wire.Seq == 10 && paused.CompareAndSwap(false, true) {
+				close(dispatchedFirst)
+				<-releasePump
+			}
+		}
+
+		rootCtx, rootCancel := context.WithCancel(t.Context())
+		defer rootCancel()
+		st := openHubTestStream(rootCtx, t, svc, "tnt_1", "usr_1", "ses_1", "mine")
+		defer st.closeSubscription()
+
+		require.True(t, bus.emit([]byte(`{"seq":10,"tenant_id":"tnt_1","project_id":"prj_1","instance_id":"ins_1","owner_id":"usr_1","type":"instance.updated","data":{"id":"ins_1"}}`)))
+		require.True(t, bus.emit([]byte(`{"type":"environment.resync","seq":10}`)))
+		<-dispatchedFirst
+
+		callCtx, callCancel := context.WithTimeout(rootCtx, 30*time.Millisecond)
+		defer callCancel()
+		ev, ok := st.Next(callCtx, nil, nil)
+		require.False(t, ok, "cancelled barrier must not emit unverified ordinary event")
+		require.Equal(t, Event{}, ev)
+
+		close(releasePump)
+		ev, ok = st.Next(rootCtx, nil, nil)
+		require.True(t, ok)
+		require.Equal(t, EventResync, ev.Type, "subsequent Next() must observe buffered environment.resync")
+	})
+}
+
+func TestEventHubMalformedJSONFailSafe(t *testing.T) {
+	t.Run("malformed JSON triggers auth revalidation and closes revoked stream without emitting buffered event", func(t *testing.T) {
+		bus := newFakeEventBus(64)
+		authStore := newFakeEventAuthStore()
+		svc := NewEventService(authStore, bus, slog.New(slog.NewTextHandler(io.Discard, nil)))
+
+		dispatchedFirst := make(chan struct{})
+		releasePump := make(chan struct{})
+		var paused atomic.Bool
+		svc.hub.testAfterDispatch = func(ev routedEvent) {
+			if ev.wire.Seq == 10 && paused.CompareAndSwap(false, true) {
+				close(dispatchedFirst)
+				<-releasePump
+			}
+		}
+
+		ctx, cancel := context.WithCancel(t.Context())
+		defer cancel()
+		st := openHubTestStream(ctx, t, svc, "tnt_1", "usr_1", "ses_1", "mine")
+		defer st.closeSubscription()
+
+		authStore.mu.Lock()
+		authStore.sessionActive["ses_1"] = false
+		authStore.mu.Unlock()
+
+		require.True(t, bus.emit([]byte(`{"seq":10,"tenant_id":"tnt_1","project_id":"prj_1","instance_id":"ins_1","owner_id":"usr_1","type":"instance.updated","data":{"id":"ins_1"}}`)))
+		require.True(t, bus.emit([]byte(`{"type":"access.changed", corrupted`)))
+		<-dispatchedFirst
+
+		type nextResult struct {
+			ev Event
+			ok bool
+		}
+		resCh := make(chan nextResult, 1)
+		go func() {
+			ev, ok := st.Next(ctx, nil, nil)
+			resCh <- nextResult{ev: ev, ok: ok}
+		}()
+
+		close(releasePump)
+		res := <-resCh
+		require.False(t, res.ok, "malformed JSON must trigger auth revalidation and close revoked stream")
+		require.Equal(t, Event{}, res.ev)
+		require.GreaterOrEqual(t, authStore.calls(), 2)
+	})
+
+	t.Run("malformed JSON on active stream revalidates auth, drops stale buffered events, and emits resync", func(t *testing.T) {
+		bus := newFakeEventBus(64)
+		authStore := newFakeEventAuthStore()
+		svc := NewEventService(authStore, bus, slog.New(slog.NewTextHandler(io.Discard, nil)))
+
+		dispatchedFirst := make(chan struct{})
+		releasePump := make(chan struct{})
+		var paused atomic.Bool
+		svc.hub.testAfterDispatch = func(ev routedEvent) {
+			if ev.wire.Seq == 10 && paused.CompareAndSwap(false, true) {
+				close(dispatchedFirst)
+				<-releasePump
+			}
+		}
+
+		ctx, cancel := context.WithCancel(t.Context())
+		defer cancel()
+		st := openHubTestStream(ctx, t, svc, "tnt_1", "usr_1", "ses_1", "mine")
+		defer st.closeSubscription()
+
+		require.True(t, bus.emit([]byte(`{"seq":10,"tenant_id":"tnt_1","project_id":"prj_1","instance_id":"ins_1","owner_id":"usr_1","type":"instance.updated","data":{"id":"ins_1"}}`)))
+		require.True(t, bus.emit([]byte(`{malformed-json`)))
+		require.True(t, bus.emit([]byte(`{"seq":11,"tenant_id":"tnt_1","project_id":"prj_1","instance_id":"ins_1","owner_id":"usr_1","type":"instance.updated","data":{"id":"ins_1","state":"running"}}`)))
+		<-dispatchedFirst
+
+		resCh := make(chan Event, 1)
+		go func() {
+			ev, ok := st.Next(ctx, nil, nil)
+			require.True(t, ok)
+			resCh <- ev
+		}()
+
+		close(releasePump)
+		first := <-resCh
+		require.Equal(t, EventResync, first.Type, "malformed JSON must force client resync and drop stale seq=10")
+		require.GreaterOrEqual(t, authStore.calls(), 2, "malformed JSON must revalidate authorization against store")
+
+		second, ok := st.Next(ctx, nil, nil)
+		require.True(t, ok)
+		require.Equal(t, int64(11), second.Seq, "valid post-malformed event must still be delivered after resync")
+	})
+
+	t.Run("malformed JSON broadcasts fail-safe across tenants: active tenant resyncs and revoked tenant closes", func(t *testing.T) {
+		bus := newFakeEventBus(64)
+		authStore := newFakeEventAuthStore()
+		authStore.sessionActive["ses_2"] = true
+		authStore.userStatus["usr_2"] = "active"
+		authStore.tenantStatus["tnt_2"] = domain.TenantActive
+		authStore.memberRole["tnt_2:usr_2"] = "member"
+		authStore.memberStatus["tnt_2:usr_2"] = "active"
+		authStore.projectRoles["tnt_2:usr_2"] = []sqlc.ListProjectRolesOfUserRow{{ProjectID: "prj_2", Role: "member"}}
+
+		svc := NewEventService(authStore, bus, slog.New(slog.NewTextHandler(io.Discard, nil)))
+		ctx, cancel := context.WithCancel(t.Context())
+		defer cancel()
+
+		stActive := openHubTestStream(ctx, t, svc, "tnt_1", "usr_1", "ses_1", "mine")
+		defer stActive.closeSubscription()
+		stRevoked := openHubTestStream(ctx, t, svc, "tnt_2", "usr_2", "ses_2", "mine")
+		defer stRevoked.closeSubscription()
+
+		authStore.mu.Lock()
+		authStore.memberStatus["tnt_2:usr_2"] = "suspended"
+		authStore.mu.Unlock()
+
+		require.True(t, bus.emit([]byte(`not-json`)))
+
+		evActive, ok := stActive.Next(ctx, nil, nil)
+		require.True(t, ok)
+		require.Equal(t, EventResync, evActive.Type)
+
+		evRevoked, ok := stRevoked.Next(ctx, nil, nil)
+		require.False(t, ok)
+		require.Equal(t, Event{}, evRevoked)
+	})
 }
 
 type legacyBroadcastBus struct {
@@ -957,16 +1564,17 @@ func BenchmarkEventFanout_AfterTenantHub_100Tenants_10Subs_1000Events(b *testing
 		for ti := range numTenants {
 			tid := fmt.Sprintf("tnt_%03d", ti)
 			for range subsPerTenant {
-				ch, _, err := hub.subscribe(ctx, tid)
+				sub, err := hub.subscribe(ctx, tid)
 				if err != nil {
 					b.Fatal(err)
 				}
 				if ti == 0 {
 					targetStreams = append(targetStreams, &EventStream{
-						routed:  ch,
-						filter:  eventFilter{tenantID: tid, userID: "usr_0", active: true, all: true},
-						rollout: "complete",
-						logger:  logger,
+						routed:      sub.ch,
+						flushRouted: sub.flush,
+						filter:      eventFilter{tenantID: tid, userID: "usr_0", active: true, all: true},
+						rollout:     "complete",
+						logger:      logger,
 					})
 				}
 			}
@@ -1055,14 +1663,14 @@ func BenchmarkEventFanout_AfterBadCondition_StalledCrossTenant_100Tenants_5Subs_
 		for ti := range numTenants {
 			tid := fmt.Sprintf("tnt_%03d", ti)
 			for si := range subsPerTenant {
-				ch, _, err := hub.subscribe(ctx, tid)
+				sub, err := hub.subscribe(ctx, tid)
 				if err != nil {
 					b.Fatal(err)
 				}
 				if ti == 0 {
-					activeA[si] = ch
+					activeA[si] = sub.ch
 				} else {
-					otherSubs = append(otherSubs, ch)
+					otherSubs = append(otherSubs, sub.ch)
 				}
 			}
 		}
@@ -1121,15 +1729,15 @@ func BenchmarkEventFanout_AfterBadCondition_SameTenantStalledClient_100Tenants_1
 		for ti := range numTenants {
 			tid := fmt.Sprintf("tnt_%03d", ti)
 			for si := range subsPerTenant {
-				ch, _, err := hub.subscribe(ctx, tid)
+				sub, err := hub.subscribe(ctx, tid)
 				if err != nil {
 					b.Fatal(err)
 				}
 				switch {
 				case ti == 0 && si > 0:
-					healthyA = append(healthyA, ch)
+					healthyA = append(healthyA, sub.ch)
 				case ti > 0:
-					otherSubs = append(otherSubs, ch)
+					otherSubs = append(otherSubs, sub.ch)
 				}
 			}
 		}
