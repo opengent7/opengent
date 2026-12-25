@@ -572,14 +572,16 @@ describe("AgentCatalogPage", () => {
     const url =
       "https://storage.googleapis.com/antigravity-public/antigravity-cli/1.5.28-100/linux-x64/cli_linux_x64.tar.gz";
     await user.type(dialog.getByLabelText(i18n.t("agents:fields.version")), "1.5.28");
-    await user.type(
-      dialog.getByLabelText(i18n.t("platform:agents.packages.url", { platform: "linux-x64" })),
-      url,
+    const urlInput = dialog.getByLabelText(
+      i18n.t("platform:agents.packages.url", { platform: "linux-x64" }),
     );
-    await user.type(
-      dialog.getByLabelText(i18n.t("platform:agents.packages.checksum", { platform: "linux-x64" })),
-      sha512,
+    await user.click(urlInput);
+    await user.paste(url);
+    const checksumInput = dialog.getByLabelText(
+      i18n.t("platform:agents.packages.checksum", { platform: "linux-x64" }),
     );
+    await user.click(checksumInput);
+    await user.paste(sha512);
     await user.type(
       dialog.getByLabelText(i18n.t("platform:agents.packages.command", { platform: "linux-x64" })),
       "antigravity",
