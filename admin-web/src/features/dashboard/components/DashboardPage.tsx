@@ -62,7 +62,7 @@ import {
 } from "~/features/usage/format";
 import { usagePresetRange } from "~/features/usage/search";
 import { useTimeZoneFormats } from "~/hooks/useTimeZoneFormats";
-import { formatBytes, formatNumber } from "~/lib/format";
+import { formatBytes, formatMonthDay, formatNumber } from "~/lib/format";
 import { cn } from "~/lib/utils";
 
 type DashboardPageProps = {
@@ -181,9 +181,8 @@ export function DashboardPage({ tenant, days: controlledDays, onDaysChange }: Da
   const totalPending = pending.total;
   const pendingLoading = pending.isPending;
   const pendingError = pending.error;
-  const dayFormatter = new Intl.DateTimeFormat(i18n.language, { month: "numeric", day: "numeric" });
   const trend = (usage.data?.items ?? []).map((d) => ({
-    day: dayFormatter.format(new Date(`${d.date}T00:00:00`)),
+    day: formatMonthDay(`${d.date}T00:00:00`, i18n.language),
     hours: Math.round((d.instance_running_seconds / 3600) * 10) / 10,
   }));
   const capacity = targetUtilization(nodes.nodes).map((u) => ({

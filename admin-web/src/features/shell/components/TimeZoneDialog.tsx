@@ -24,9 +24,10 @@ import { useApiMutation } from "~/hooks/useApiMutation";
 import { useDirtyGuard } from "~/hooks/useDirtyGuard";
 import { useTimeZoneLabel, useTimeZoneOptions } from "~/hooks/useTimeZoneLabel";
 import { setCurrentTimeZone } from "~/lib/format";
-import { getBrowserTimeZone, TIME_ZONES } from "~/lib/timezones";
+import { getBrowserTimeZone, getTimeZones, isKnownTimeZone } from "~/lib/timezones";
 
 const FOLLOW_DEFAULT = "__default__";
+const EMPTY_ZONES: readonly string[] = [];
 
 type TimeZoneDialogProps = {
   open: boolean;
@@ -41,26 +42,35 @@ export function TimeZoneDialog({ open, onOpenChange }: TimeZoneDialogProps) {
   const current = me.user.timezone ?? FOLLOW_DEFAULT;
   const [zone, setZone] = useState(current);
   const [zoneSearch, setZoneSearch] = useState("");
-  const browserZone = getBrowserTimeZone();
-  const inheritedZone = tenant?.default_timezone ?? browserZone;
+  const [tzLoaded, setTzLoaded] = useState(false);
   const zoneLabel = useTimeZoneLabel();
-  const inheritLabel = tenant
-    ? t("shell:timeZone.followTenant", { timeZone: zoneLabel(inheritedZone) })
-    : t("shell:timeZone.followBrowser", { timeZone: zoneLabel(inheritedZone) });
+  const loadZones = open && tzLoaded;
+  const baseZones = loadZones ? getTimeZones() : EMPTY_ZONES;
   const zones =
-    TIME_ZONES.includes(zone) || zone === FOLLOW_DEFAULT ? TIME_ZONES : [zone, ...TIME_ZONES];
-  const zoneOptions = useTimeZoneOptions(zones);
-  const allOptions: SearchPickerOption[] = [
-    { value: FOLLOW_DEFAULT, label: inheritLabel },
-    ...zoneOptions,
-  ];
+    loadZones && zone !== FOLLOW_DEFAULT && !isKnownTimeZone(zone)
+      ? [zone, ...baseZones]
+      : baseZones;
+  const zoneOptions = useTimeZoneOptions(zones, { enabled: loadZones });
+  const inheritedZone = open ? (tenant?.default_timezone ?? getBrowserTimeZone()) : "";
+  const inheritLabel = !open
+    ? ""
+    : tenant
+      ? t("shell:timeZone.followTenant", { timeZone: zoneLabel(inheritedZone) })
+      : t("shell:timeZone.followBrowser", { timeZone: zoneLabel(inheritedZone) });
+  const allOptions: SearchPickerOption[] = loadZones
+    ? [{ value: FOLLOW_DEFAULT, label: inheritLabel }, ...zoneOptions]
+    : [];
   const needle = zoneSearch.trim().toLowerCase();
   const filteredOptions = needle
     ? allOptions.filter(
         (o) => o.label.toLowerCase().includes(needle) || o.value.toLowerCase().includes(needle),
       )
     : allOptions;
-  const selectedOption = allOptions.find((o) => o.value === zone) ?? null;
+  const selectedOption: SearchPickerOption | null = !open
+    ? null
+    : zone === FOLLOW_DEFAULT
+      ? { value: FOLLOW_DEFAULT, label: inheritLabel }
+      : { value: zone, label: zoneLabel(zone) };
   const save = useApiMutation({
     mutationFn: async () => {
       const epoch = getSessionEpoch();
@@ -113,6 +123,9 @@ export function TimeZoneDialog({ open, onOpenChange }: TimeZoneDialogProps) {
             onChange={(o) => {
               setZoneSearch("");
               setZone(o.value);
+            }}
+            onOpenChange={(next) => {
+              if (next) setTzLoaded(true);
             }}
             emptyText={t("common:search.noTimeZones")}
           />

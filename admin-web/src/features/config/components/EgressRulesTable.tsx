@@ -59,8 +59,9 @@ export function EgressRulesTable({ tenant, projectId }: EgressRulesTableProps) {
     invalidate: [configKeys.egress(tenant)],
     success: t("config:egress.ruleDeleted"),
   });
+  const projectNameById = new Map((projects.data ?? []).map((p) => [p.id, p.name]));
   const projectName = (id?: string) =>
-    id ? (projects.data?.find((p) => p.id === id)?.name ?? id) : t("config:egress.tenantScope");
+    id ? (projectNameById.get(id) ?? id) : t("config:egress.tenantScope");
   const needle = searchText.trim().toLowerCase();
   const hasFilters = Boolean(needle || actionFilter || sourceFilter || scopeFilter);
   const filteredRules = query.data?.items.filter((r) => {

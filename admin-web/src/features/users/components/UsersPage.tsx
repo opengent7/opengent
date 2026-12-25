@@ -337,7 +337,8 @@ function InvitationsTable({ tenant, onInvite }: InvitationsTableProps) {
     invalidate: [userKeys.invitations(tenant)],
     success: t("users:revoke.done"),
   });
-  const projectName = (id: string) => projects.data?.find((p) => p.id === id)?.name ?? id;
+  const projectNameById = new Map((projects.data ?? []).map((p) => [p.id, p.name]));
+  const projectName = (id: string) => projectNameById.get(id) ?? id;
   const needle = searchText.trim().toLowerCase();
   const hasFilters = Boolean(needle);
   const filteredInvitations = query.data?.items.filter((inv) => {

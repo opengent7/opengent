@@ -1,5 +1,45 @@
 import type { components } from "@opengent/sdk";
 
+const MAX_USAGE_FORMATTER_CACHE = 64;
+const usageNumberFormatCache = new Map<string, Intl.NumberFormat>();
+const usageDateTimeFormatCache = new Map<string, Intl.DateTimeFormat>();
+
+function getCached<T>(cache: Map<string, T>, key: string, create: () => T): T {
+  const existing = cache.get(key);
+  if (existing !== undefined) return existing;
+  const created = create();
+  if (cache.size >= MAX_USAGE_FORMATTER_CACHE) {
+    const oldest = cache.keys().next().value;
+    if (oldest !== undefined) cache.delete(oldest);
+  }
+  cache.set(key, created);
+  return created;
+}
+
+function getUsageNumberFormatter(
+  locale: string,
+  cacheKey: string,
+  options: Intl.NumberFormatOptions,
+): Intl.NumberFormat {
+  return getCached(
+    usageNumberFormatCache,
+    `${locale}\u0000${cacheKey}`,
+    () => new Intl.NumberFormat(locale, options),
+  );
+}
+
+function getUsageDateTimeFormatter(
+  locale: string,
+  cacheKey: string,
+  options: Intl.DateTimeFormatOptions,
+): Intl.DateTimeFormat {
+  return getCached(
+    usageDateTimeFormatCache,
+    `${locale}\u0000${cacheKey}`,
+    () => new Intl.DateTimeFormat(locale, options),
+  );
+}
+
 export function secondsToHours(seconds: number): number {
   return seconds / 3600;
 }
@@ -21,26 +61,28 @@ export function formatCurrency(amount: string, locale: string): string {
   const value = Number(amount);
   if (!Number.isFinite(value)) return `USD ${amount}`;
   try {
-    return new Intl.NumberFormat(locale, {
+    return getUsageNumberFormatter(locale, "usd", {
       style: "currency",
       currency: "USD",
       maximumFractionDigits: 6,
     }).format(value);
   } catch {
-    return `USD ${new Intl.NumberFormat(locale, { maximumFractionDigits: 6 }).format(value)}`;
+    return `USD ${getUsageNumberFormatter(locale, "dec6", {
+      maximumFractionDigits: 6,
+    }).format(value)}`;
   }
 }
 
 export function formatDuration(ms: number, locale: string): string {
   if (ms < 1000) {
-    return new Intl.NumberFormat(locale, {
+    return getUsageNumberFormatter(locale, "ms", {
       style: "unit",
       unit: "millisecond",
       unitDisplay: "short",
       maximumFractionDigits: 0,
     }).format(ms);
   }
-  return new Intl.NumberFormat(locale, {
+  return getUsageNumberFormatter(locale, "s", {
     style: "unit",
     unit: "second",
     unitDisplay: "short",
@@ -49,11 +91,11 @@ export function formatDuration(ms: number, locale: string): string {
 }
 
 export function formatSpeed(tokensPerSecond: number, locale: string): string {
-  return `${new Intl.NumberFormat(locale, { maximumFractionDigits: 1 }).format(tokensPerSecond)} tokens/s`;
+  return `${getUsageNumberFormatter(locale, "speed", { maximumFractionDigits: 1 }).format(tokensPerSecond)} tokens/s`;
 }
 
 export function formatRequestTime(iso: string, locale: string, timeZone: string): string {
-  return new Intl.DateTimeFormat(locale, {
+  return getUsageDateTimeFormatter(locale, `req\u0000${timeZone}`, {
     year: "numeric",
     month: "2-digit",
     day: "2-digit",
@@ -77,14 +119,14 @@ export function cacheHitRate(
 }
 
 export function formatPercent(ratio: number, locale: string): string {
-  return new Intl.NumberFormat(locale, {
+  return getUsageNumberFormatter(locale, "pct", {
     style: "percent",
     maximumFractionDigits: 1,
   }).format(ratio);
 }
 
 export function formatHourBucket(iso: string, locale: string, timeZone: string): string {
-  return new Intl.DateTimeFormat(locale, {
+  return getUsageDateTimeFormatter(locale, `hour\u0000${timeZone}`, {
     month: "numeric",
     day: "numeric",
     hour: "2-digit",

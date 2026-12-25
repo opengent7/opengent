@@ -371,7 +371,8 @@ export function useTargetColumns(
   const { formatDate } = useTimeZoneFormats();
   const { t, i18n } = useTranslation("machines");
   const projects = useQuery(tenantProjectsQuery(tenant));
-  const projectName = (id: string) => projects.data?.find((p) => p.id === id)?.name ?? id;
+  const projectNameById = new Map((projects.data ?? []).map((p) => [p.id, p.name]));
+  const projectName = (id: string) => projectNameById.get(id) ?? id;
   const driverName = (driver: string) =>
     sandboxDriverDisplayName(driver, sandboxDrivers, (key) =>
       i18n.exists(`machines:sandbox.drivers.${key}`)

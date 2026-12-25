@@ -15,6 +15,7 @@ type OptionSelectProps = {
   placeholder?: string;
   disabled?: boolean;
   className?: string;
+  onOpenChange?: (open: boolean) => void;
 };
 
 export function OptionSelect({
@@ -25,12 +26,14 @@ export function OptionSelect({
   placeholder,
   disabled,
   className,
+  onOpenChange,
 }: OptionSelectProps) {
   return (
     <Select<string>
       value={value ?? null}
       items={options}
       disabled={disabled}
+      onOpenChange={onOpenChange}
       onValueChange={(v) => {
         if (v !== null) onChange(v);
       }}

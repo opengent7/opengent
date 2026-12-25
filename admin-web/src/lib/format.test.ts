@@ -1,8 +1,13 @@
-import { describe, expect, it } from "vite-plus/test";
+import { describe, expect, it, vi } from "vite-plus/test";
 
 import {
   formatBytes,
+  formatCompactNumber,
+  formatDate,
   formatDateTime,
+  formatIsoDateParts,
+  formatMonthDay,
+  formatNumber,
   formatRelative,
   getCurrentTimeZone,
   initials,
@@ -10,6 +15,7 @@ import {
   rfc3339ToLocalDateTime,
   setCurrentTimeZone,
 } from "~/lib/format";
+import { getTimeZones, isKnownTimeZone, isValidTimeZone } from "~/lib/timezones";
 
 describe("formatRelative", () => {
   const now = new Date("2026-10-13T12:00:00Z");
@@ -99,5 +105,98 @@ describe("formatBytes", () => {
     [150 * 1024 ** 2, "150 MiB"],
   ])("%d", (n, want) => {
     expect(formatBytes(n, "en-US")).toBe(want);
+  });
+});
+
+describe("DST and extreme timezone conversion parity", () => {
+  it("handles half-hour DST transitions and extreme UTC offsets accurately", () => {
+    expect(localDateTimeToRFC3339("2026-10-04T02:15", "Australia/Lord_Howe")).toBeUndefined();
+    expect(localDateTimeToRFC3339("2026-04-05T01:45", "Australia/Lord_Howe")).toBe(
+      "2026-04-04T14:45:00.000Z",
+    );
+    expect(localDateTimeToRFC3339("2026-06-15T12:00", "Pacific/Kiritimati")).toBe(
+      "2026-06-14T22:00:00.000Z",
+    );
+    expect(localDateTimeToRFC3339("2026-06-15T12:00", "Pacific/Niue")).toBe(
+      "2026-06-15T23:00:00.000Z",
+    );
+    expect(localDateTimeToRFC3339("2026-10-20T09:30:12.45", "Asia/Shanghai")).toBe(
+      "2026-10-20T01:30:12.450Z",
+    );
+  });
+});
+
+describe("cached Intl formatters and lazy timezone helpers", () => {
+  it("reuses cached Intl formatters across repeated calls and respects locale/timezone changes", () => {
+    const dtfSpy = vi.spyOn(Intl, "DateTimeFormat");
+    const nfSpy = vi.spyOn(Intl, "NumberFormat");
+    const rtfSpy = vi.spyOn(Intl, "RelativeTimeFormat");
+    try {
+      const firstDate = formatDate("2026-05-01T08:00:00Z", "fr-FR", "Europe/Paris");
+      const dtfCountAfterFirst = dtfSpy.mock.calls.length;
+      expect(formatDate("2026-05-02T08:00:00Z", "fr-FR", "Europe/Paris")).not.toBe(firstDate);
+      expect(dtfSpy.mock.calls.length).toBe(dtfCountAfterFirst);
+
+      expect(formatMonthDay("2026-05-01T00:00:00Z", "en-US", "UTC")).toBe("5/1");
+      const dtfCountAfterMd = dtfSpy.mock.calls.length;
+      expect(formatMonthDay("2026-05-02T00:00:00Z", "en-US", "UTC")).toBe("5/2");
+      expect(dtfSpy.mock.calls.length).toBe(dtfCountAfterMd);
+
+      expect(formatIsoDateParts(new Date("2026-05-01T01:00:00Z"), "America/Los_Angeles")).toEqual({
+        year: 2026,
+        month: 4,
+        day: 30,
+        iso: "2026-04-30",
+      });
+      const dtfCountAfterIso = dtfSpy.mock.calls.length;
+      expect(formatIsoDateParts(new Date("2026-05-02T12:00:00Z"), "America/Los_Angeles").iso).toBe(
+        "2026-05-02",
+      );
+      expect(dtfSpy.mock.calls.length).toBe(dtfCountAfterIso);
+
+      expect(formatNumber(12345, "de-DE")).toBe("12.345");
+      expect(formatCompactNumber(1500, "en-US")).toBe("1.5K");
+      const nfCountAfterWarm = nfSpy.mock.calls.length;
+      expect(formatNumber(67890, "de-DE")).toBe("67.890");
+      expect(formatCompactNumber(2500, "en-US")).toBe("2.5K");
+      expect(nfSpy.mock.calls.length).toBe(nfCountAfterWarm);
+
+      const now = new Date("2026-10-13T12:00:00Z");
+      formatRelative("2026-10-13T11:55:00Z", now, "es-ES");
+      const rtfCountAfterWarm = rtfSpy.mock.calls.length;
+      formatRelative("2026-10-13T11:50:00Z", now, "es-ES");
+      expect(rtfSpy.mock.calls.length).toBe(rtfCountAfterWarm);
+    } finally {
+      dtfSpy.mockRestore();
+      nfSpy.mockRestore();
+      rtfSpy.mockRestore();
+    }
+  });
+
+  it("caches isValidTimeZone results and bounds formatter caches cleanly", () => {
+    const dtfSpy = vi.spyOn(Intl, "DateTimeFormat");
+    try {
+      expect(isValidTimeZone("Europe/Vienna")).toBe(true);
+      expect(isValidTimeZone("Not/A_Zone_Cache_Test")).toBe(false);
+      const countAfterFirst = dtfSpy.mock.calls.length;
+      expect(isValidTimeZone("Europe/Vienna")).toBe(true);
+      expect(isValidTimeZone("Not/A_Zone_Cache_Test")).toBe(false);
+      expect(dtfSpy.mock.calls.length).toBe(countAfterFirst);
+
+      const zones = getTimeZones();
+      expect(getTimeZones()).toBe(zones);
+      expect(zones).toContain("UTC");
+      expect(isKnownTimeZone("UTC")).toBe(true);
+      expect(isKnownTimeZone("Mars/Olympus")).toBe(false);
+
+      for (const zone of zones.slice(0, 75)) {
+        expect(formatDate("2026-06-15T12:00:00Z", "en-US", zone)).not.toBe("");
+      }
+      const afterEvictionCount = dtfSpy.mock.calls.length;
+      expect(formatDate("2026-06-15T12:00:00Z", "en-US", zones[0])).not.toBe("");
+      expect(dtfSpy.mock.calls.length).toBeGreaterThan(afterEvictionCount);
+    } finally {
+      dtfSpy.mockRestore();
+    }
   });
 });

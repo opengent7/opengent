@@ -33,6 +33,7 @@ type SearchPickerProps = {
   truncated?: boolean;
   emptyText: string;
   disabled?: boolean;
+  onOpenChange?: (open: boolean) => void;
 };
 
 export function SearchPicker({
@@ -51,6 +52,7 @@ export function SearchPicker({
   truncated = false,
   emptyText,
   disabled = false,
+  onOpenChange,
 }: SearchPickerProps) {
   const { t } = useTranslation("common");
   const [open, setOpen] = useState(false);
@@ -62,6 +64,7 @@ export function SearchPicker({
       open={open}
       onOpenChange={(next) => {
         setOpen(next);
+        onOpenChange?.(next);
         if (!next && search) onSearchChange("");
       }}
     >

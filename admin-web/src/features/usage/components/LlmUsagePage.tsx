@@ -51,7 +51,7 @@ import {
 } from "~/features/usage/search";
 import { useCursorPage } from "~/hooks/useCursorPage";
 import { useTimeZoneFormats } from "~/hooks/useTimeZoneFormats";
-import { formatNumber } from "~/lib/format";
+import { formatCompactNumber, formatMonthDay, formatNumber } from "~/lib/format";
 
 type LlmMetrics = components["schemas"]["LlmUsageMetrics"];
 type LlmRow = components["schemas"]["LlmUsageReportRow"];
@@ -165,11 +165,6 @@ export function LlmUsagePage({ access, search, onSearch, tabs }: LlmUsagePagePro
   const costVisible = overview.data?.cost_visible === true;
   const totalCost = costVisible ? overview.data?.total_cost : undefined;
   const reportCostVisible = report.data?.cost_visible === true;
-  const shortDate = new Intl.DateTimeFormat(locale, {
-    month: "numeric",
-    day: "numeric",
-    timeZone: "UTC",
-  });
   const useHourlySeries =
     effectiveGranularity === "hour" && (overview.data?.hourly?.length ?? 0) > 0;
   const trend = useHourlySeries
@@ -180,7 +175,7 @@ export function LlmUsagePage({ access, search, onSearch, tabs }: LlmUsagePagePro
         cost: Number(estimatedUSD(bucket.cost)?.amount ?? 0),
       }))
     : (overview.data?.daily ?? []).map((day) => ({
-        date: shortDate.format(new Date(`${day.date}T00:00:00Z`)),
+        date: formatMonthDay(`${day.date}T00:00:00Z`, locale, "UTC"),
         requests: day.metrics.request_count,
         tokens: tokenTotal(day.metrics),
         cost: Number(estimatedUSD(day.cost)?.amount ?? 0),
@@ -631,7 +626,7 @@ export function LlmUsagePage({ access, search, onSearch, tabs }: LlmUsagePagePro
                               tickFormatter={(v: number) =>
                                 key === "cost"
                                   ? formatCurrency(String(v), locale)
-                                  : new Intl.NumberFormat(locale, { notation: "compact" }).format(v)
+                                  : formatCompactNumber(v, locale)
                               }
                             />
                             <ChartTooltip

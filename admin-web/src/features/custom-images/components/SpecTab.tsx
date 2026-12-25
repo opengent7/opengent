@@ -110,17 +110,21 @@ type RevisionEditorProps = {
   onDone: () => void;
 };
 
+const REVISION_SCHEMA = z.object({ spec: specFormSchema() });
+type RevisionValues = z.infer<typeof REVISION_SCHEMA>;
+
 function RevisionEditor({ tenant, image, initial, onDone }: RevisionEditorProps) {
   const { t } = useTranslation(["customImages", "common"]);
   const [error, setError] = useState<unknown>(null);
   const [confirmCancel, setConfirmCancel] = useState(false);
-  const schema = z.object({ spec: specFormSchema() });
-  type Values = z.infer<typeof schema>;
-  const form = useForm<Values>({ resolver: zodResolver(schema), defaultValues: { spec: initial } });
+  const form = useForm<RevisionValues>({
+    resolver: zodResolver(REVISION_SCHEMA),
+    defaultValues: { spec: initial },
+  });
   const { isDirty } = useFormState({ control: form.control });
   const specValues = useWatch({ control: form.control, name: "spec" }) as SpecFormValues;
   const save = useApiMutation({
-    mutationFn: (v: Values) =>
+    mutationFn: (v: RevisionValues) =>
       api.customImages.createRevision({
         headers: { "X-OpenGent-Tenant": tenant },
         path: { custom_image: image.id },
