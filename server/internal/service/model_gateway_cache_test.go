@@ -2013,6 +2013,7 @@ type mockDeviceSigninStore struct {
 	providerID string
 	stateEnc   []byte
 	now        time.Time
+	tx         *fakeNotifyTx
 }
 
 func (m *mockDeviceSigninStore) Queries() *sqlc.Queries { return sqlc.New(m) }
@@ -2020,12 +2021,19 @@ func (m *mockDeviceSigninStore) WithTx(ctx context.Context, fn func(*sqlc.Querie
 	return m.WithScope(ctx, store.Scope{}, fn)
 }
 
-func (m *mockDeviceSigninStore) WithScope(ctx context.Context, sc store.Scope, fn func(*sqlc.Queries) error) error {
-	return m.WithScopeTx(ctx, sc, func(q *sqlc.Queries, _ pgx.Tx) error { return fn(q) })
+func (m *mockDeviceSigninStore) WithScope(_ context.Context, _ store.Scope, fn func(*sqlc.Queries) error) error {
+	return fn(sqlc.New(m))
 }
 
-func (m *mockDeviceSigninStore) WithScopeTx(_ context.Context, _ store.Scope, fn func(*sqlc.Queries, pgx.Tx) error) error {
-	return fn(sqlc.New(m), nil)
+func (m *mockDeviceSigninStore) WithScopeTx(ctx context.Context, _ store.Scope, fn func(*sqlc.Queries, pgx.Tx) error) error {
+	if m.tx == nil {
+		return fn(sqlc.New(m), nil)
+	}
+	if err := fn(sqlc.New(m), m.tx); err != nil {
+		_ = m.tx.Rollback(ctx)
+		return err
+	}
+	return m.tx.Commit(ctx)
 }
 
 func (m *mockDeviceSigninStore) Exec(context.Context, string, ...any) (pgconn.CommandTag, error) {
@@ -2169,13 +2177,161 @@ func TestPollSingleDeviceSigninExplicitlyInvalidatesTenantCache(t *testing.T) {
 	}
 }
 
+type spyAutoGroupReconciler struct {
+	mu          sync.Mutex
+	tenantCalls []string
+}
+
+func (s *spyAutoGroupReconciler) ReconcileAutoGroupsIfEnabled(context.Context) (*AutoGroupReconcileResult, error) {
+	return &AutoGroupReconcileResult{}, nil
+}
+
+func (s *spyAutoGroupReconciler) ReconcileAutoGroupsForTenant(_ context.Context, tenantID string) (*AutoGroupReconcileResult, error) {
+	s.mu.Lock()
+	s.tenantCalls = append(s.tenantCalls, tenantID)
+	s.mu.Unlock()
+	return &AutoGroupReconcileResult{}, nil
+}
+
+func (s *spyAutoGroupReconciler) calls() []string {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	out := make([]string, len(s.tenantCalls))
+	copy(out, s.tenantCalls)
+	return out
+}
+
+func TestPollSingleDeviceSigninCommitFailureSkipsInvalidationAndReconcile(t *testing.T) {
+	now := time.Date(2026, 12, 25, 12, 0, 0, 0, time.UTC)
+
+	setup := func(t *testing.T, tx *fakeNotifyTx) (*ModelGatewayService, *CredentialService, *spyAutoGroupReconciler, *stubReadySubscriptionTransport) {
+		t.Helper()
+		box := testSecretBox(t)
+		clk := clocktest.New(now)
+
+		credStore := newSealedCredStore(t, box)
+		creds := NewCredentialService(credStore, box)
+		creds.SetClock(clk)
+		creds.SetCacheTTL(5 * time.Second)
+		creds.EnableSingleProcessCache()
+		t.Cleanup(func() { _ = creds.Close() })
+
+		if _, err := creds.ResolveModelRoute(context.Background(), gateway.Upstream{TenantID: "tnt_1", ProjectID: "prj_1"}, "gpt-4o"); err != nil {
+			t.Fatal(err)
+		}
+		if _, err := creds.ResolveModelRoute(context.Background(), gateway.Upstream{TenantID: "tnt_2", ProjectID: "prj_2"}, "gpt-4o"); err != nil {
+			t.Fatal(err)
+		}
+
+		rawState, _ := json.Marshal(signinEncryptedState{DeviceID: "dev_1", UserCode: "ABCD-1234"})
+		stateEnc, err := box.Seal(rawState, signinStatePurpose("tnt_1", "mgs_1"))
+		if err != nil {
+			t.Fatal(err)
+		}
+		signinStore := &mockDeviceSigninStore{
+			box:        box,
+			tenantID:   "tnt_1",
+			signinID:   "mgs_1",
+			providerID: "mgw_1",
+			stateEnc:   stateEnc,
+			now:        now,
+			tx:         tx,
+		}
+		tr := &stubReadySubscriptionTransport{
+			resp: gateway.SubscriptionPollDeviceResponse{
+				OK:                true,
+				Status:            "ready",
+				CredentialJSON:    `{"access_token":"ghu_test_token_1234"}`,
+				ExternalAccountID: "ext_acct_1",
+				DisplayIdentity:   "dev@example.com",
+				PlanType:          "pro",
+			},
+		}
+		reconciler := &spyAutoGroupReconciler{}
+		svc := NewModelGatewayService(signinStore, audit.NewRecorder(clk), box).
+			WithSubscriptionTransport(tr)
+		svc.SetAutoGroupReconciler(reconciler)
+		return svc, creds, reconciler, tr
+	}
+
+	hasRoute := func(creds *CredentialService, tenantID, projectID string) bool {
+		creds.routeMu.Lock()
+		defer creds.routeMu.Unlock()
+		_, ok := creds.routeCache[modelRouteCacheKey{tenantID: tenantID, projectID: projectID, model: "gpt-4o"}]
+		return ok
+	}
+
+	t.Run("commit error after callback succeeds skips local invalidation and auto-group reconcile", func(t *testing.T) {
+		tx := &fakeNotifyTx{commitErr: errors.New("tx commit failed")}
+		svc, creds, reconciler, tr := setup(t, tx)
+
+		svc.pollSingleDeviceSignin(context.Background(), tr, "tnt_1", "mgs_1", now)
+
+		if !tx.commitCalled || tx.committed {
+			t.Fatalf("expected commit attempt to fail, commitCalled=%v committed=%v", tx.commitCalled, tx.committed)
+		}
+		if len(tx.notifies) != 1 || tx.notifies[0] != (publishedCacheEvent{ModelGatewayCacheChannel, "tnt_1"}) {
+			t.Fatalf("expected transactional pg_notify to have executed prior to commit failure, got %+v", tx.notifies)
+		}
+		if !hasRoute(creds, "tnt_1", "prj_1") {
+			t.Fatal("tnt_1 route cache must NOT be invalidated when WithScopeTx commit fails")
+		}
+		if calls := reconciler.calls(); len(calls) != 0 {
+			t.Fatalf("auto-group reconciliation must NOT fire when WithScopeTx commit fails, got %v", calls)
+		}
+	})
+
+	t.Run("pg_notify error rolls back tx and skips local invalidation and auto-group reconcile", func(t *testing.T) {
+		tx := &fakeNotifyTx{notifyErr: errors.New("pg_notify failed")}
+		svc, creds, reconciler, tr := setup(t, tx)
+
+		svc.pollSingleDeviceSignin(context.Background(), tr, "tnt_1", "mgs_1", now)
+
+		if tx.committed || !tx.rolledBack {
+			t.Fatalf("expected rollback on pg_notify error, committed=%v rolledBack=%v", tx.committed, tx.rolledBack)
+		}
+		if !hasRoute(creds, "tnt_1", "prj_1") {
+			t.Fatal("tnt_1 route cache must NOT be invalidated when pg_notify fails")
+		}
+		if calls := reconciler.calls(); len(calls) != 0 {
+			t.Fatalf("auto-group reconciliation must NOT fire when pg_notify fails, got %v", calls)
+		}
+	})
+
+	t.Run("commit success invalidates tenant cache and triggers auto-group reconcile", func(t *testing.T) {
+		tx := &fakeNotifyTx{}
+		svc, creds, reconciler, tr := setup(t, tx)
+
+		svc.pollSingleDeviceSignin(context.Background(), tr, "tnt_1", "mgs_1", now)
+
+		if !tx.committed || tx.rolledBack {
+			t.Fatalf("expected tx commit, committed=%v rolledBack=%v", tx.committed, tx.rolledBack)
+		}
+		if len(tx.notifies) != 1 || tx.notifies[0] != (publishedCacheEvent{ModelGatewayCacheChannel, "tnt_1"}) {
+			t.Fatalf("expected transactional pg_notify for tnt_1, got %+v", tx.notifies)
+		}
+		if hasRoute(creds, "tnt_1", "prj_1") {
+			t.Fatal("tnt_1 route cache should be invalidated after commit")
+		}
+		if !hasRoute(creds, "tnt_2", "prj_2") {
+			t.Fatal("tnt_2 route cache should remain intact after tnt_1 commit")
+		}
+		calls := reconciler.calls()
+		if len(calls) != 1 || calls[0] != "tnt_1" {
+			t.Fatalf("expected auto-group reconciliation for tnt_1 after commit, got %v", calls)
+		}
+	})
+}
+
 type fakeNotifyTx struct {
 	pgx.Tx
-	mu         sync.Mutex
-	notifyErr  error
-	notifies   []publishedCacheEvent
-	committed  bool
-	rolledBack bool
+	mu           sync.Mutex
+	notifyErr    error
+	commitErr    error
+	notifies     []publishedCacheEvent
+	commitCalled bool
+	committed    bool
+	rolledBack   bool
 }
 
 func (tx *fakeNotifyTx) Exec(_ context.Context, sql string, arguments ...any) (pgconn.CommandTag, error) {
@@ -2217,8 +2373,12 @@ func (tx *fakeNotifyTx) Query(_ context.Context, _ string, _ ...any) (pgx.Rows, 
 
 func (tx *fakeNotifyTx) Commit(_ context.Context) error {
 	tx.mu.Lock()
+	defer tx.mu.Unlock()
+	tx.commitCalled = true
+	if tx.commitErr != nil {
+		return tx.commitErr
+	}
 	tx.committed = true
-	tx.mu.Unlock()
 	return nil
 }
 

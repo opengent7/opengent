@@ -1127,7 +1127,7 @@ func (s *ModelGatewayService) pollSingleDeviceSignin(ctx context.Context, tr Sub
 		}
 		completed := false
 		saveFailed := false
-		if txErr := s.store.WithScopeTx(ctx, store.Scope{TenantID: tenantID}, func(q *sqlc.Queries, tx pgx.Tx) error {
+		txErr := s.store.WithScopeTx(ctx, store.Scope{TenantID: tenantID}, func(q *sqlc.Queries, tx pgx.Tx) error {
 			if err := q.LockTenantModelRouteAutoGroups(ctx, tenantID); err != nil {
 				return err
 			}
@@ -1186,7 +1186,8 @@ func (s *ModelGatewayService) pollSingleDeviceSignin(ctx context.Context, tr Sub
 			}
 			completed = true
 			return nil
-		}); txErr != nil {
+		})
+		if txErr != nil {
 			s.log().WarnContext(ctx, "complete polled subscription signin", "tenant_id", tenantID, "signin_id", signinID, "error", txErr)
 		}
 		if saveFailed {
@@ -1217,7 +1218,7 @@ func (s *ModelGatewayService) pollSingleDeviceSignin(ctx context.Context, tr Sub
 				s.log().WarnContext(ctx, "mark polled subscription signin failed", "tenant_id", tenantID, "signin_id", signinID, "error", ferr)
 			}
 		}
-		if completed {
+		if txErr == nil && completed {
 			invalidateModelGatewayCache(tenantID)
 			s.reconcileAutoGroupsForTenantBestEffort(ctx, tenantID)
 		}
