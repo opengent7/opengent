@@ -26,6 +26,20 @@ function normalizeConfirmText(value: string): string {
     .trim();
 }
 
+async function runConfirmAction(
+  onConfirm: () => Promise<unknown>,
+  onSuccess: () => void,
+  onFinally: () => void,
+): Promise<void> {
+  try {
+    await onConfirm();
+    onSuccess();
+  } catch {
+  } finally {
+    onFinally();
+  }
+}
+
 type ConfirmDialogProps = {
   open: boolean;
   onOpenChange: (open: boolean) => void;
@@ -104,14 +118,14 @@ export function ConfirmDialog({
   const confirm = async () => {
     if (blocked || busy) return;
     setBusy(true);
-    try {
-      await onConfirm();
-      setTyped("");
-      onOpenChange(false);
-    } catch {
-    } finally {
-      setBusy(false);
-    }
+    await runConfirmAction(
+      onConfirm,
+      () => {
+        setTyped("");
+        onOpenChange(false);
+      },
+      () => setBusy(false),
+    );
   };
 
   const typeConfirmField =

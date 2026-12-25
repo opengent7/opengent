@@ -11,6 +11,7 @@ import { useDebouncedValue } from "~/hooks/useDebouncedValue";
 type Tenant = components["schemas"]["Tenant"];
 
 const ALL = "__all__";
+const defaultTenantOptionLabel = (x: Tenant) => x.name;
 
 type TenantPickerProps = {
   id?: string;
@@ -32,7 +33,7 @@ export function TenantPicker({
   onChange,
   allLabel,
   filter,
-  optionLabel = (x) => x.name,
+  optionLabel = defaultTenantOptionLabel,
   disabled = false,
 }: TenantPickerProps) {
   const { t } = useTranslation("common");

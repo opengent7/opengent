@@ -111,17 +111,35 @@ async function* parseSSEStream(
 ): AsyncGenerator<PlatformEvent, void, undefined> {
   const reader = body.getReader();
   const decoder = new TextDecoder();
-  let buf = "";
+  let pendingChunks: string[] = [];
   let cur: { id?: string; type?: string; data: string[] } = { data: [] };
   try {
     for (;;) {
       const { value, done } = await reader.read();
       if (done) return;
-      buf += decoder.decode(value, { stream: true });
+      const decoded = decoder.decode(value, { stream: true });
+      if (decoded.length === 0) continue;
+      const firstNl = decoded.indexOf("\n");
+      if (firstNl < 0) {
+        pendingChunks.push(decoded);
+        continue;
+      }
+      let buf: string;
       let nl: number;
-      while ((nl = buf.indexOf("\n")) >= 0) {
-        const line = buf.slice(0, nl).replace(/\r$/, "");
-        buf = buf.slice(nl + 1);
+      if (pendingChunks.length > 0) {
+        pendingChunks.push(decoded);
+        buf = pendingChunks.join("");
+        pendingChunks = [];
+        nl = buf.length - decoded.length + firstNl;
+      } else {
+        buf = decoded;
+        nl = firstNl;
+      }
+      let lineStart = 0;
+      while (nl >= 0) {
+        const lineEnd = nl > lineStart && buf.charCodeAt(nl - 1) === 13 ? nl - 1 : nl;
+        const line = buf.slice(lineStart, lineEnd);
+        lineStart = nl + 1;
         if (line === "") {
           if (cur.type && cur.data.length > 0) {
             let data: Record<string, unknown> = {};
@@ -139,11 +157,15 @@ async function* parseSSEStream(
         } else if (!line.startsWith(":")) {
           const i = line.indexOf(":");
           const field = i < 0 ? line : line.slice(0, i);
-          const value = i < 0 ? "" : line.slice(i + 1).replace(/^ /, "");
-          if (field === "id") cur.id = value;
-          else if (field === "event") cur.type = value;
-          else if (field === "data") cur.data.push(value);
+          const fieldValue = i < 0 ? "" : line.slice(i + 1).replace(/^ /, "");
+          if (field === "id") cur.id = fieldValue;
+          else if (field === "event") cur.type = fieldValue;
+          else if (field === "data") cur.data.push(fieldValue);
         }
+        nl = buf.indexOf("\n", lineStart);
+      }
+      if (lineStart < buf.length) {
+        pendingChunks.push(buf.slice(lineStart));
       }
     }
   } finally {

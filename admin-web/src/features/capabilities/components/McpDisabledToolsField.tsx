@@ -10,6 +10,44 @@ import { Textarea } from "~/components/ui/textarea";
 import { toast } from "~/components/ui/toast";
 import { type Mcp, parseDisabledTools } from "~/features/capabilities/components/mcpDialogTypes";
 
+async function runDiscoverMcpTools(args: {
+  tenant: string;
+  mcpServerId: string;
+  t: ReturnType<typeof useTranslation<["capabilities"]>>["t"];
+  onDiscoveringToolsChange: (v: boolean) => void;
+  onDiscoveredToolsChange: (v: components["schemas"]["McpServerTool"][] | null) => void;
+  onDiscoveredTruncatedChange: (v: boolean) => void;
+  onError: (err: unknown) => void;
+}): Promise<void> {
+  args.onDiscoveringToolsChange(true);
+  try {
+    const res = await api.mcpServers.test({
+      path: { mcp_server: args.mcpServerId },
+      headers: { "X-OpenGent-Tenant": args.tenant },
+    });
+    if (!res.ok) {
+      const reason = res.error_class
+        ? args.t(`capabilities:mcp.errorClasses.${res.error_class}`, {
+            defaultValue: res.error_class,
+          })
+        : args.t("capabilities:mcp.errorClasses.internal");
+      toast.add({
+        type: "error",
+        title: args.t("capabilities:mcp.disabledTools.discoverFailed", {
+          reason: res.status_code ? `${reason} (HTTP ${res.status_code})` : reason,
+        }),
+      });
+      return;
+    }
+    args.onDiscoveredToolsChange(res.tools ?? []);
+    args.onDiscoveredTruncatedChange(Boolean(res.tools_truncated));
+  } catch (err) {
+    args.onError(err);
+  } finally {
+    args.onDiscoveringToolsChange(false);
+  }
+}
+
 export function McpDisabledToolsField({
   tenant,
   initial,
@@ -49,35 +87,17 @@ export function McpDisabledToolsField({
             variant="outline"
             size="sm"
             disabled={discoveringTools}
-            onClick={async () => {
-              onDiscoveringToolsChange(true);
-              try {
-                const res = await api.mcpServers.test({
-                  path: { mcp_server: initial.id },
-                  headers: { "X-OpenGent-Tenant": tenant },
-                });
-                if (!res.ok) {
-                  const reason = res.error_class
-                    ? t(`capabilities:mcp.errorClasses.${res.error_class}`, {
-                        defaultValue: res.error_class,
-                      })
-                    : t("capabilities:mcp.errorClasses.internal");
-                  toast.add({
-                    type: "error",
-                    title: t("capabilities:mcp.disabledTools.discoverFailed", {
-                      reason: res.status_code ? `${reason} (HTTP ${res.status_code})` : reason,
-                    }),
-                  });
-                  return;
-                }
-                onDiscoveredToolsChange(res.tools ?? []);
-                onDiscoveredTruncatedChange(Boolean(res.tools_truncated));
-              } catch (err) {
-                onError(err);
-              } finally {
-                onDiscoveringToolsChange(false);
-              }
-            }}
+            onClick={() =>
+              void runDiscoverMcpTools({
+                tenant,
+                mcpServerId: initial.id,
+                t,
+                onDiscoveringToolsChange,
+                onDiscoveredToolsChange,
+                onDiscoveredTruncatedChange,
+                onError,
+              })
+            }
           >
             {discoveringTools ? <Spinner data-icon="inline-start" /> : null}
             {t(

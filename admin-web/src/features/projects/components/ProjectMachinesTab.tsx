@@ -80,6 +80,41 @@ export function ProjectMachinesTab({ tenant, project }: ProjectMachinesTabProps)
   );
 }
 
+async function saveProjectMachineAssignments(args: {
+  tenant: string;
+  projectId: string;
+  changed: Target[];
+  isChecked: (x: Target) => boolean;
+  queryClient: ReturnType<typeof useQueryClient>;
+}): Promise<void> {
+  try {
+    const results = await Promise.allSettled(
+      args.changed.map((x) => {
+        const ids = args.isChecked(x)
+          ? [...x.project_ids, args.projectId]
+          : x.project_ids.filter((id) => id !== args.projectId);
+        return api.targets.setVisibility({
+          headers: { "X-OpenGent-Tenant": args.tenant },
+          path: { target: x.id },
+          body: { mode: "projects", project_ids: ids },
+        });
+      }),
+    );
+    const failed = results.find((r): r is PromiseRejectedResult => r.status === "rejected");
+    if (failed) throw failed.reason;
+  } finally {
+    await Promise.all([
+      args.queryClient.invalidateQueries({ queryKey: machineKeys.targetLists(args.tenant) }),
+      ...args.changed.map(({ id }) =>
+        args.queryClient.invalidateQueries({
+          queryKey: machineKeys.target(args.tenant, id),
+          exact: true,
+        }),
+      ),
+    ]);
+  }
+}
+
 function AssignDialog({ tenant, project, open, onOpenChange }: AssignDialogProps) {
   const { t } = useTranslation(["projects", "common"]);
   const queryClient = useQueryClient();
@@ -89,35 +124,14 @@ function AssignDialog({ tenant, project, open, onOpenChange }: AssignDialogProps
   const isChecked = (x: Target) => overrides[x.id] ?? x.project_ids.includes(project.id);
   const changed = assignable.filter((x) => isChecked(x) !== x.project_ids.includes(project.id));
   const save = useApiMutation({
-    mutationFn: async () => {
-      try {
-        const results = await Promise.allSettled(
-          changed.map((x) => {
-            const ids = isChecked(x)
-              ? [...x.project_ids, project.id]
-              : x.project_ids.filter((id) => id !== project.id);
-            return api.targets.setVisibility({
-              headers: { "X-OpenGent-Tenant": tenant },
-              path: { target: x.id },
-              body: { mode: "projects", project_ids: ids },
-            });
-          }),
-        );
-        const failed = results.find((r): r is PromiseRejectedResult => r.status === "rejected");
-        if (failed) throw failed.reason;
-      } finally {
-        await Promise.all([
-          queryClient.invalidateQueries({ queryKey: machineKeys.targetLists(tenant) }),
-          ...changed.map(({ id }) =>
-            queryClient.invalidateQueries({
-              queryKey: machineKeys.target(tenant, id),
-              exact: true,
-            }),
-          ),
-        ]);
-      }
-    },
-
+    mutationFn: () =>
+      saveProjectMachineAssignments({
+        tenant,
+        projectId: project.id,
+        changed,
+        isChecked,
+        queryClient,
+      }),
     success: t("projects:machines.saved"),
     onSuccess: () => close(false),
     toastError: false,

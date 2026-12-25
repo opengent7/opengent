@@ -59,17 +59,17 @@ export function RuntimeRolloutDialog({ versions, onClose, rollout }: RuntimeRoll
   const guard = useDirtyGuard({ dirty, blocked: mutation.isPending, onClose });
   const submit = async (force = false) => {
     if (force && !forceReasonSchema.safeParse(reason).success) return;
+    const createPayload = {
+      force,
+      reason: force ? reason.trim() : undefined,
+      runtime_version_id: version!,
+      strategy,
+      canary_percent: strategy === "canary" ? canary : 100,
+      failure_threshold_percent: strategy === "canary" ? threshold : 20,
+    };
     try {
       if (rollout) await mutations.promote.mutateAsync({ id: rollout.id, canary_percent: canary });
-      else
-        await mutations.create.mutateAsync({
-          force,
-          reason: force ? reason.trim() : undefined,
-          runtime_version_id: version!,
-          strategy,
-          canary_percent: strategy === "canary" ? canary : 100,
-          failure_threshold_percent: strategy === "canary" ? threshold : 20,
-        });
+      else await mutations.create.mutateAsync(createPayload);
       onClose();
     } catch (error) {
       if (!rollout && isVerificationGateError(error)) setGateVersion(version);

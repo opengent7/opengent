@@ -31,6 +31,22 @@ import { useTimeZoneFormats } from "~/hooks/useTimeZoneFormats";
 
 type AccountsTableProps = { tenant: string; provider: GatewayProvider };
 
+async function runRefreshAccountUsage(
+  tenant: string,
+  accountId: string,
+  setRefreshingAccountId: (id: string | null) => void,
+) {
+  setRefreshingAccountId(accountId);
+  try {
+    return await api.modelGateway.refreshAccountUsage({
+      path: { account: accountId },
+      headers: { "X-OpenGent-Tenant": tenant, "Idempotency-Key": crypto.randomUUID() },
+    });
+  } finally {
+    setRefreshingAccountId(null);
+  }
+}
+
 export function AccountsTable({ tenant, provider }: AccountsTableProps) {
   const { t } = useTranslation(["modelGateway", "common"]);
   const { formatDateTime } = useTimeZoneFormats();
@@ -105,17 +121,7 @@ export function AccountsTable({ tenant, provider }: AccountsTableProps) {
     success: t("modelGateway:accounts.deleted"),
   });
   const refreshUsage = useApiMutation({
-    mutationFn: async (a: GatewayAccount) => {
-      setRefreshingAccountId(a.id);
-      try {
-        return await api.modelGateway.refreshAccountUsage({
-          path: { account: a.id },
-          headers: { "X-OpenGent-Tenant": tenant, "Idempotency-Key": crypto.randomUUID() },
-        });
-      } finally {
-        setRefreshingAccountId(null);
-      }
-    },
+    mutationFn: (a: GatewayAccount) => runRefreshAccountUsage(tenant, a.id, setRefreshingAccountId),
     invalidate: [
       modelGatewayKeys.accounts(tenant, provider.id),
       modelGatewayKeys.globalHealth(tenant),

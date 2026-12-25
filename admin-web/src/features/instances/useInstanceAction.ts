@@ -340,144 +340,166 @@ function useTenantPollers(tenant: string) {
   return controllersByTenantRef;
 }
 
+async function executeInstanceAction(args: {
+  tenant: string;
+  action: InstanceAction;
+  inst: Target;
+  opts: RunOptions;
+  t: ReturnType<typeof useTranslation<"instances">>["t"];
+  i18n: ReturnType<typeof useTranslation<"instances">>["i18n"];
+  queryClient: ReturnType<typeof useQueryClient>;
+  router: ReturnType<typeof useRouter>;
+  controllersByTenant: Map<string, Set<AbortController>>;
+}): Promise<void> {
+  const { tenant, action, inst, opts, t, i18n, queryClient, router, controllersByTenant } = args;
+  const refresh = () => {
+    if (action === "pin" || action === "unpin") {
+      return Promise.all(
+        instanceSummaryFilters(tenant, inst.id).map((filter) =>
+          queryClient.invalidateQueries(filter),
+        ),
+      );
+    }
+    return invalidateInstanceViews(queryClient, tenant, [inst.id]);
+  };
+  const { ac, release } = registerPoller(tenant, controllersByTenant);
+  let result: unknown;
+  try {
+    result = await callInstanceAction(tenant, action, inst, opts);
+  } catch (err) {
+    release();
+    if (ac.signal.aborted) {
+      return;
+    }
+    void refresh();
+    const id = errorRequestId(err);
+    toast.add({
+      type: "error",
+      title: errorMessage(err),
+      description: id ? i18n.t("common:errors.requestId", { id }) : undefined,
+    });
+    throw err;
+  }
+  if (ac.signal.aborted) {
+    release();
+    return;
+  }
+  void refresh();
+  const res = result as
+    | { operation?: { id: string; status: string }; waiting_image?: boolean }
+    | undefined;
+  const op = res?.operation;
+  if (action === "upgrade" && res?.waiting_image) {
+    release();
+    toast.add({
+      type: "info",
+      title: t("upgrade.waitingImage"),
+      description: t("upgrade.waitingImageHelp"),
+    });
+    return;
+  }
+  if (!op || op.status === "succeeded") {
+    release();
+    toast.add({
+      type: "success",
+      title:
+        action === "upgrade" && !op
+          ? t("upgrade.nextStart")
+          : t(`actions.${action}.done`, { name: inst.name }),
+    });
+    return;
+  }
+  const progress = toast.add({
+    type: "loading",
+    title: t(`actions.${action}.running`, { name: inst.name }),
+    timeout: 0,
+    actionProps: {
+      children: t("operation.view"),
+      onClick: () =>
+        void router.navigate({
+          to: "/t/$tenantSlug/operations/$operationId",
+          params: { tenantSlug: tenant, operationId: op.id },
+        }),
+    },
+  });
+  void (async () => {
+    try {
+      await waitForOperationVisibilityAware(tenant, op.id, ac.signal);
+      if (ac.signal.aborted) return;
+      toast.update(progress, {
+        type: "success",
+        title: t(`actions.${action}.done`, { name: inst.name }),
+        timeout: 5000,
+      });
+    } catch (err) {
+      if (ac.signal.aborted) {
+        toast.close?.(progress);
+        return;
+      }
+      if (
+        action === "rebuild" &&
+        err instanceof OpenGentOperationError &&
+        err.code === SNAPSHOT_FALLBACK_NOT_CONFIRMED
+      ) {
+        toast.update(progress, {
+          type: "warning",
+          title: t("rebuildFallback.failed", { name: inst.name }),
+          description: t("rebuildFallback.description", { name: inst.name }),
+          timeout: 0,
+          actionProps: {
+            children: t("rebuildFallback.confirm"),
+            onClick: () =>
+              void executeInstanceAction({
+                ...args,
+                action: "rebuild",
+                opts: { ...opts, confirmSnapshotFallback: true },
+              }).catch(() => undefined),
+          },
+        });
+        return;
+      }
+      if (err instanceof OpenGentOperationError) {
+        toast.update(progress, {
+          type: "error",
+          title: t(`actions.${action}.failed`, { name: inst.name }),
+          description: err.message,
+          timeout: 0,
+        });
+        return;
+      }
+      toast.update(progress, {
+        type: "warning",
+        title: t("operation.pollFailed", { name: inst.name }),
+        description: errorMessage(err),
+        timeout: 0,
+      });
+    } finally {
+      release();
+      if (!ac.signal.aborted) {
+        void refresh();
+      }
+    }
+  })();
+}
+
 export function useInstanceAction(tenant: string) {
   const { t, i18n } = useTranslation("instances");
   const queryClient = useQueryClient();
   const router = useRouter();
   const controllersByTenantRef = useTenantPollers(tenant);
 
-  return async function run(
-    action: InstanceAction,
-    inst: Target,
-    opts: RunOptions = {},
-  ): Promise<void> {
-    const { ac, release } = registerPoller(tenant, controllersByTenantRef.current);
-    const refresh = () => {
-      if (action === "pin" || action === "unpin") {
-        return Promise.all(
-          instanceSummaryFilters(tenant, inst.id).map((filter) =>
-            queryClient.invalidateQueries(filter),
-          ),
-        );
-      }
-      return invalidateInstanceViews(queryClient, tenant, [inst.id]);
-    };
-    let result: unknown;
-    try {
-      result = await callInstanceAction(tenant, action, inst, opts);
-    } catch (err) {
-      release();
-      if (ac.signal.aborted) {
-        return;
-      }
-      void refresh();
-      const id = errorRequestId(err);
-      toast.add({
-        type: "error",
-        title: errorMessage(err),
-        description: id ? i18n.t("common:errors.requestId", { id }) : undefined,
-      });
-      throw err;
-    }
-    if (ac.signal.aborted) {
-      release();
-      return;
-    }
-    void refresh();
-    const res = result as
-      | { operation?: { id: string; status: string }; waiting_image?: boolean }
-      | undefined;
-    const op = res?.operation;
-    if (action === "upgrade" && res?.waiting_image) {
-      release();
-      toast.add({
-        type: "info",
-        title: t("upgrade.waitingImage"),
-        description: t("upgrade.waitingImageHelp"),
-      });
-      return;
-    }
-    if (!op || op.status === "succeeded") {
-      release();
-      toast.add({
-        type: "success",
-        title:
-          action === "upgrade" && !op
-            ? t("upgrade.nextStart")
-            : t(`actions.${action}.done`, { name: inst.name }),
-      });
-      return;
-    }
-    const progress = toast.add({
-      type: "loading",
-      title: t(`actions.${action}.running`, { name: inst.name }),
-      timeout: 0,
-      actionProps: {
-        children: t("operation.view"),
-        onClick: () =>
-          void router.navigate({
-            to: "/t/$tenantSlug/operations/$operationId",
-            params: { tenantSlug: tenant, operationId: op.id },
-          }),
-      },
+  return (action: InstanceAction, inst: Target, opts: RunOptions = {}): Promise<void> =>
+    executeInstanceAction({
+      tenant,
+      action,
+      inst,
+      opts,
+      t,
+      i18n,
+      queryClient,
+      router,
+      controllersByTenant: controllersByTenantRef.current,
     });
-    void (async () => {
-      try {
-        await waitForOperationVisibilityAware(tenant, op.id, ac.signal);
-        if (ac.signal.aborted) return;
-        toast.update(progress, {
-          type: "success",
-          title: t(`actions.${action}.done`, { name: inst.name }),
-          timeout: 5000,
-        });
-      } catch (err) {
-        if (ac.signal.aborted) {
-          toast.close?.(progress);
-          return;
-        }
-        if (
-          action === "rebuild" &&
-          err instanceof OpenGentOperationError &&
-          err.code === SNAPSHOT_FALLBACK_NOT_CONFIRMED
-        ) {
-          toast.update(progress, {
-            type: "warning",
-            title: t("rebuildFallback.failed", { name: inst.name }),
-            description: t("rebuildFallback.description", { name: inst.name }),
-            timeout: 0,
-            actionProps: {
-              children: t("rebuildFallback.confirm"),
-              onClick: () =>
-                void run("rebuild", inst, { ...opts, confirmSnapshotFallback: true }).catch(
-                  () => undefined,
-                ),
-            },
-          });
-          return;
-        }
-        if (err instanceof OpenGentOperationError) {
-          toast.update(progress, {
-            type: "error",
-            title: t(`actions.${action}.failed`, { name: inst.name }),
-            description: err.message,
-            timeout: 0,
-          });
-          return;
-        }
-        toast.update(progress, {
-          type: "warning",
-          title: t("operation.pollFailed", { name: inst.name }),
-          description: errorMessage(err),
-          timeout: 0,
-        });
-      } finally {
-        release();
-        if (!ac.signal.aborted) {
-          void refresh();
-        }
-      }
-    })();
-  };
 }
 
 type BulkTargetOutcome =
@@ -491,224 +513,243 @@ type PendingBulkOp = {
   opId: string;
 };
 
-export function useBulkInstanceAction(tenant: string) {
-  const { t, i18n } = useTranslation("instances");
-  const queryClient = useQueryClient();
-  const controllersByTenantRef = useTenantPollers(tenant);
+async function executeBulkInstanceAction(args: {
+  tenant: string;
+  action: InstanceAction;
+  targets: Target[];
+  t: ReturnType<typeof useTranslation<"instances">>["t"];
+  i18n: ReturnType<typeof useTranslation<"instances">>["i18n"];
+  queryClient: ReturnType<typeof useQueryClient>;
+  controllersByTenant: Map<string, Set<AbortController>>;
+}): Promise<void> {
+  const { tenant, action, targets, t, i18n, queryClient, controllersByTenant } = args;
+  if (targets.length === 0) return;
   const listSep = i18n.language.startsWith("zh") ? "；" : "; ";
-
-  return async function runBulk(action: InstanceAction, targets: Target[]): Promise<void> {
-    if (targets.length === 0) return;
-    const actionLabel = t(`actions.${action}.label` as never);
-    const progress = toast.add({
-      type: "loading",
-      title: t("bulk.running", { action: actionLabel, count: targets.length }),
-      timeout: 0,
-    });
-    const { ac, release } = registerPoller(tenant, controllersByTenantRef.current);
-    const failures: string[] = [];
-    const unknown: string[] = [];
-    let succeeded = 0;
-    try {
-      const outcomes = new Array<BulkTargetOutcome | undefined>(targets.length);
-      const pendingOps: PendingBulkOp[] = [];
-      let nextIdx = 0;
-      const workerCount = Math.min(BULK_ACTION_CONCURRENCY, targets.length);
-      await Promise.all(
-        Array.from({ length: workerCount }, async () => {
-          while (!ac.signal.aborted) {
-            const idx = nextIdx;
-            if (idx >= targets.length) return;
-            nextIdx += 1;
-            const inst = targets[idx]!;
-            try {
-              const result = (await callInstanceAction(tenant, action, inst, {})) as
-                | { operation?: { id: string; status: string } }
-                | undefined;
-              if (ac.signal.aborted) return;
-              const op = result?.operation;
-              if (op && op.status !== "succeeded") {
-                pendingOps.push({ idx, inst, opId: op.id });
-              } else {
-                outcomes[idx] = { kind: "succeeded" };
-              }
-            } catch (err) {
-              if (ac.signal.aborted) return;
-              const detail =
-                err instanceof OpenGentOperationError ? err.message : errorMessage(err);
-              outcomes[idx] = { kind: "failed", detail };
+  const actionLabel = t(`actions.${action}.label` as never);
+  const progress = toast.add({
+    type: "loading",
+    title: t("bulk.running", { action: actionLabel, count: targets.length }),
+    timeout: 0,
+  });
+  const { ac, release } = registerPoller(tenant, controllersByTenant);
+  const failures: string[] = [];
+  const unknown: string[] = [];
+  let succeeded = 0;
+  try {
+    const outcomes = new Array<BulkTargetOutcome | undefined>(targets.length);
+    const pendingOps: PendingBulkOp[] = [];
+    let nextIdx = 0;
+    const workerCount = Math.min(BULK_ACTION_CONCURRENCY, targets.length);
+    await Promise.all(
+      Array.from({ length: workerCount }, async () => {
+        while (!ac.signal.aborted) {
+          const idx = nextIdx;
+          if (idx >= targets.length) return;
+          nextIdx += 1;
+          const inst = targets[idx]!;
+          try {
+            const result = (await callInstanceAction(tenant, action, inst, {})) as
+              | { operation?: { id: string; status: string } }
+              | undefined;
+            if (ac.signal.aborted) return;
+            const op = result?.operation;
+            if (op && op.status !== "succeeded") {
+              pendingOps.push({ idx, inst, opId: op.id });
+            } else {
+              outcomes[idx] = { kind: "succeeded" };
             }
+          } catch (err) {
+            if (ac.signal.aborted) return;
+            const detail = err instanceof OpenGentOperationError ? err.message : errorMessage(err);
+            outcomes[idx] = { kind: "failed", detail };
+          }
+        }
+      }),
+    );
+
+    if (ac.signal.aborted) {
+      toast.close?.(progress);
+      return;
+    }
+
+    const deadline = Date.now() + OPERATION_POLL_TIMEOUT_MS;
+    let cursor = 0;
+    let idleStep = 0;
+    let unpolledInSweep = pendingOps.length;
+
+    while (pendingOps.length > 0 && !ac.signal.aborted) {
+      try {
+        await waitUntilActive(ac.signal);
+      } catch {
+        break;
+      }
+      if (ac.signal.aborted) break;
+
+      const batchCount = Math.min(BULK_POLL_BATCH_SIZE, pendingOps.length);
+      const batch: PendingBulkOp[] = [];
+      for (let i = 0; i < batchCount; i += 1) {
+        batch.push(pendingOps[(cursor + i) % pendingOps.length]!);
+      }
+
+      const resolvedIds = new Set<string>();
+      await Promise.all(
+        batch.map(async (item) => {
+          try {
+            const status = await pollOperationOnce(tenant, item.opId, ac.signal);
+            if (status === "succeeded") {
+              outcomes[item.idx] = { kind: "succeeded" };
+              resolvedIds.add(item.opId);
+            }
+          } catch (pollErr) {
+            if (ac.signal.aborted) return;
+            if (pollErr instanceof OpenGentOperationError) {
+              outcomes[item.idx] = { kind: "failed", detail: pollErr.message };
+            } else {
+              outcomes[item.idx] = { kind: "unknown", detail: errorMessage(pollErr) };
+            }
+            resolvedIds.add(item.opId);
           }
         }),
       );
 
-      if (ac.signal.aborted) {
-        toast.close?.(progress);
-        return;
-      }
+      if (ac.signal.aborted) break;
 
-      const deadline = Date.now() + OPERATION_POLL_TIMEOUT_MS;
-      let cursor = 0;
-      let idleStep = 0;
-      let unpolledInSweep = pendingOps.length;
+      unpolledInSweep -= batchCount;
 
-      while (pendingOps.length > 0 && !ac.signal.aborted) {
-        try {
-          await waitUntilActive(ac.signal);
-        } catch {
-          break;
-        }
-        if (ac.signal.aborted) break;
-
-        const batchCount = Math.min(BULK_POLL_BATCH_SIZE, pendingOps.length);
-        const batch: PendingBulkOp[] = [];
-        for (let i = 0; i < batchCount; i += 1) {
-          batch.push(pendingOps[(cursor + i) % pendingOps.length]!);
-        }
-
-        const resolvedIds = new Set<string>();
-        await Promise.all(
-          batch.map(async (item) => {
-            try {
-              const status = await pollOperationOnce(tenant, item.opId, ac.signal);
-              if (status === "succeeded") {
-                outcomes[item.idx] = { kind: "succeeded" };
-                resolvedIds.add(item.opId);
-              }
-            } catch (pollErr) {
-              if (ac.signal.aborted) return;
-              if (pollErr instanceof OpenGentOperationError) {
-                outcomes[item.idx] = { kind: "failed", detail: pollErr.message };
-              } else {
-                outcomes[item.idx] = { kind: "unknown", detail: errorMessage(pollErr) };
-              }
-              resolvedIds.add(item.opId);
-            }
-          }),
-        );
-
-        if (ac.signal.aborted) break;
-
-        unpolledInSweep -= batchCount;
-
-        if (resolvedIds.size > 0) {
-          let writeIdx = 0;
-          let removedBeforeCursor = 0;
-          for (let readIdx = 0; readIdx < pendingOps.length; readIdx += 1) {
-            const item = pendingOps[readIdx]!;
-            if (resolvedIds.has(item.opId)) {
-              if (readIdx < cursor) removedBeforeCursor += 1;
-            } else {
-              pendingOps[writeIdx] = item;
-              writeIdx += 1;
-            }
+      if (resolvedIds.size > 0) {
+        let writeIdx = 0;
+        let removedBeforeCursor = 0;
+        for (let readIdx = 0; readIdx < pendingOps.length; readIdx += 1) {
+          const item = pendingOps[readIdx]!;
+          if (resolvedIds.has(item.opId)) {
+            if (readIdx < cursor) removedBeforeCursor += 1;
+          } else {
+            pendingOps[writeIdx] = item;
+            writeIdx += 1;
           }
-          pendingOps.length = writeIdx;
-          cursor =
-            pendingOps.length > 0
-              ? (cursor - removedBeforeCursor + (batchCount - resolvedIds.size)) % pendingOps.length
-              : 0;
-          idleStep = 0;
-          if (pendingOps.length === 0) break;
-          if (unpolledInSweep > 0) continue;
-        } else {
-          cursor = (cursor + batchCount) % pendingOps.length;
         }
-
-        if (unpolledInSweep <= 0) {
-          unpolledInSweep = pendingOps.length;
-        }
-
-        const delay = nextPollDelayMs(idleStep);
-        if (Date.now() + delay > deadline) {
-          for (const item of pendingOps) {
-            outcomes[item.idx] = {
-              kind: "unknown",
-              detail: errorMessage(new Error(`timed out waiting for operation ${item.opId}`)),
-            };
-          }
-          pendingOps.length = 0;
-          break;
-        }
-        if (resolvedIds.size === 0) {
-          idleStep += 1;
-        }
-        try {
-          await sleepVisibilityAware(delay, ac.signal);
-        } catch {
-          break;
-        }
+        pendingOps.length = writeIdx;
+        cursor =
+          pendingOps.length > 0
+            ? (cursor - removedBeforeCursor + (batchCount - resolvedIds.size)) % pendingOps.length
+            : 0;
+        idleStep = 0;
+        if (pendingOps.length === 0) break;
+        if (unpolledInSweep > 0) continue;
+      } else {
+        cursor = (cursor + batchCount) % pendingOps.length;
       }
 
-      if (ac.signal.aborted) {
-        toast.close?.(progress);
-        return;
+      if (unpolledInSweep <= 0) {
+        unpolledInSweep = pendingOps.length;
       }
 
-      const colon = i18n.language.startsWith("zh") ? "：" : ": ";
-      outcomes.forEach((outcome, idx) => {
-        const inst = targets[idx]!;
-        if (!outcome || outcome.kind === "succeeded") {
-          succeeded += 1;
-        } else if (outcome.kind === "unknown") {
-          unknown.push(`${inst.name}${colon}${outcome.detail}`);
-        } else {
-          failures.push(`${inst.name}${colon}${outcome.detail}`);
+      const delay = nextPollDelayMs(idleStep);
+      if (Date.now() + delay > deadline) {
+        for (const item of pendingOps) {
+          outcomes[item.idx] = {
+            kind: "unknown",
+            detail: errorMessage(new Error(`timed out waiting for operation ${item.opId}`)),
+          };
         }
-      });
-    } finally {
-      release();
-      if (!ac.signal.aborted) {
-        void invalidateInstanceViews(
-          queryClient,
-          tenant,
-          targets.map((target) => target.id),
-        );
+        pendingOps.length = 0;
+        break;
+      }
+      if (resolvedIds.size === 0) {
+        idleStep += 1;
+      }
+      try {
+        await sleepVisibilityAware(delay, ac.signal);
+      } catch {
+        break;
       }
     }
-    if (failures.length === 0 && unknown.length === 0) {
-      toast.update(progress, {
-        type: "success",
-        title: t("bulk.done", { action: actionLabel, count: succeeded }),
-        timeout: 5000,
-      });
-    } else if (failures.length === 0 && succeeded === 0 && unknown.length > 0) {
-      toast.update(progress, {
-        type: "warning",
-        title: t("bulk.pollUnknown", { action: actionLabel, count: unknown.length }),
-        description: unknown.slice(0, 3).join(listSep),
-        timeout: 0,
-      });
-    } else if (succeeded === 0 && unknown.length === 0) {
-      toast.update(progress, {
-        type: "error",
-        title: t("bulk.failed", { action: actionLabel, count: failures.length }),
-        description: failures.slice(0, 3).join(listSep),
-        timeout: 0,
-      });
-    } else if (unknown.length === 0) {
-      toast.update(progress, {
-        type: "warning",
-        title: t("bulk.partial", {
-          action: actionLabel,
-          succeeded,
-          failed: failures.length,
-        }),
-        description: failures.slice(0, 3).join(listSep),
-        timeout: 0,
-      });
-    } else {
-      toast.update(progress, {
-        type: "warning",
-        title: t("bulk.partialUnknown", {
-          action: actionLabel,
-          succeeded,
-          failed: failures.length,
-          unknown: unknown.length,
-        }),
-        description: [...failures, ...unknown].slice(0, 3).join(listSep),
-        timeout: 0,
-      });
+
+    if (ac.signal.aborted) {
+      toast.close?.(progress);
+      return;
     }
-  };
+
+    const colon = i18n.language.startsWith("zh") ? "：" : ": ";
+    outcomes.forEach((outcome, idx) => {
+      const inst = targets[idx]!;
+      if (!outcome || outcome.kind === "succeeded") {
+        succeeded += 1;
+      } else if (outcome.kind === "unknown") {
+        unknown.push(`${inst.name}${colon}${outcome.detail}`);
+      } else {
+        failures.push(`${inst.name}${colon}${outcome.detail}`);
+      }
+    });
+  } finally {
+    release();
+    if (!ac.signal.aborted) {
+      void invalidateInstanceViews(
+        queryClient,
+        tenant,
+        targets.map((target) => target.id),
+      );
+    }
+  }
+  if (failures.length === 0 && unknown.length === 0) {
+    toast.update(progress, {
+      type: "success",
+      title: t("bulk.done", { action: actionLabel, count: succeeded }),
+      timeout: 5000,
+    });
+  } else if (failures.length === 0 && succeeded === 0 && unknown.length > 0) {
+    toast.update(progress, {
+      type: "warning",
+      title: t("bulk.pollUnknown", { action: actionLabel, count: unknown.length }),
+      description: unknown.slice(0, 3).join(listSep),
+      timeout: 0,
+    });
+  } else if (succeeded === 0 && unknown.length === 0) {
+    toast.update(progress, {
+      type: "error",
+      title: t("bulk.failed", { action: actionLabel, count: failures.length }),
+      description: failures.slice(0, 3).join(listSep),
+      timeout: 0,
+    });
+  } else if (unknown.length === 0) {
+    toast.update(progress, {
+      type: "warning",
+      title: t("bulk.partial", {
+        action: actionLabel,
+        succeeded,
+        failed: failures.length,
+      }),
+      description: failures.slice(0, 3).join(listSep),
+      timeout: 0,
+    });
+  } else {
+    toast.update(progress, {
+      type: "warning",
+      title: t("bulk.partialUnknown", {
+        action: actionLabel,
+        succeeded,
+        failed: failures.length,
+        unknown: unknown.length,
+      }),
+      description: [...failures, ...unknown].slice(0, 3).join(listSep),
+      timeout: 0,
+    });
+  }
+}
+
+export function useBulkInstanceAction(tenant: string) {
+  const { t, i18n } = useTranslation("instances");
+  const queryClient = useQueryClient();
+  const controllersByTenantRef = useTenantPollers(tenant);
+
+  return (action: InstanceAction, targets: Target[]): Promise<void> =>
+    executeBulkInstanceAction({
+      tenant,
+      action,
+      targets,
+      t,
+      i18n,
+      queryClient,
+      controllersByTenant: controllersByTenantRef.current,
+    });
 }

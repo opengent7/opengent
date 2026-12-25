@@ -19,6 +19,7 @@ import {
   sliceLogWindow,
 } from "~/features/custom-images/logBuffer";
 import { type LogPhase, useBuildLog } from "~/features/custom-images/useBuildLog";
+import { saveDownload } from "~/features/usage/download";
 
 type BuildLogViewerProps = {
   tenant: string;
@@ -44,7 +45,6 @@ const DEFAULT_METRICS: ViewportMetrics = {
 };
 
 const BOTTOM_STICKY_PX = 24;
-const REVOKE_DELAY_MS = 1000;
 
 const PHASE_VARIANT: Record<LogPhase, "outline" | "secondary" | "destructive"> = {
   loading: "outline",
@@ -80,7 +80,12 @@ export function BuildLogViewer({ tenant, buildId, onEnded }: BuildLogViewerProps
   const linesRef = useRef(log.lines);
   const autoScrollRef = useRef(autoScroll);
 
-  const offsets = buildLineOffsets(log.lines, metrics.lineHeight, metrics.charsPerRow);
+  const offsets = buildLineOffsets(
+    log.lines,
+    metrics.lineHeight,
+    metrics.charsPerRow,
+    log.chainKey,
+  );
   const anchorBottom =
     scrollOverride === null || (autoScroll && scrollOverride.atLines !== log.lines);
   const win = sliceLogWindow(log.lines, offsets, {
@@ -178,19 +183,7 @@ export function BuildLogViewer({ tenant, buildId, onEnded }: BuildLogViewerProps
   };
 
   const download = () => {
-    const blob = new Blob([...log.lines], { type: "text/plain;charset=utf-8" });
-    const url = URL.createObjectURL(blob);
-    const a = document.createElement("a");
-    a.href = url;
-    a.download = `${buildId}.log`;
-    document.body.append(a);
-    try {
-      a.click();
-    } finally {
-      a.remove();
-      // external: Browsers may fail to start downloading a blob if revokeObjectURL runs synchronously after anchor.click().
-      window.setTimeout(() => URL.revokeObjectURL(url), REVOKE_DELAY_MS);
-    }
+    saveDownload(new Blob([...log.lines], { type: "text/plain;charset=utf-8" }), `${buildId}.log`);
   };
 
   return (
