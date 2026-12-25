@@ -1,10 +1,12 @@
 package gateway
 
 import (
+	"bytes"
 	"context"
 	"crypto/hmac"
 	"crypto/sha256"
 	"crypto/tls"
+	"encoding/hex"
 	"errors"
 	"fmt"
 	"log/slog"
@@ -15,6 +17,7 @@ import (
 	"strconv"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	"github.com/opengent7/opengent/server/internal/i18n"
@@ -56,14 +59,39 @@ type previewRoute struct {
 	port int
 }
 
+type previewTransportGenKey struct {
+	run                RunGeneration
+	instanceID         string
+	port               int
+	tunnelKey          string
+	tunnelGen          string
+	certFP             string
+	enableSessionCache bool
+	disableKeepAlives  bool
+}
+
+type previewTransportPool struct {
+	key          previewTransportGenKey
+	transport    *http.Transport
+	sessionCache tls.ClientSessionCache
+	cert         *tls.Certificate
+	invalidated  atomic.Bool
+	lastUsedNano atomic.Int64
+}
+
 type previewProxy struct {
-	o       PreviewOptions
-	proxy   *httputil.ReverseProxy
-	cookies cookieCodec
-	errs    *instanceProxy
-	mu      sync.Mutex
-	ws      map[string]int
-	monitor streamMonitor
+	o             PreviewOptions
+	proxy         *httputil.ReverseProxy
+	cookies       cookieCodec
+	errs          *instanceProxy
+	mu            sync.Mutex
+	ws            map[string]int
+	poolMu        sync.RWMutex
+	pools         map[previewTransportGenKey]*previewTransportPool
+	poolsByInst   map[string]map[previewTransportGenKey]*previewTransportPool
+	certCache     atomic.Pointer[cachedClientCert]
+	lastSweepNano atomic.Int64
+	monitor       streamMonitor
 }
 
 func NewPreviewProxy(o PreviewOptions) http.Handler {
@@ -83,9 +111,12 @@ func NewPreviewProxy(o PreviewOptions) http.Handler {
 		o.WebSocketReauthorizeInterval = activityInterval
 	}
 	p := &previewProxy{
-		o: o, cookies: cookieCodec{key: o.CookieKey},
-		errs: &instanceProxy{o: InstanceOptions{Logger: o.Logger, Translator: o.Translator}},
-		ws:   map[string]int{},
+		o:           o,
+		cookies:     cookieCodec{key: o.CookieKey},
+		errs:        &instanceProxy{o: InstanceOptions{Logger: o.Logger, Translator: o.Translator}},
+		ws:          map[string]int{},
+		pools:       map[previewTransportGenKey]*previewTransportPool{},
+		poolsByInst: map[string]map[previewTransportGenKey]*previewTransportPool{},
 		monitor: streamMonitor{
 			interval:   o.WebSocketReauthorizeInterval,
 			authorizer: o.Authorizer,
@@ -94,12 +125,10 @@ func NewPreviewProxy(o PreviewOptions) http.Handler {
 			logMsg:     "closing unauthorized preview stream",
 		},
 	}
+	p.lastSweepNano.Store(time.Now().UnixNano())
 	p.proxy = &httputil.ReverseProxy{
-		Rewrite: p.rewrite,
-		Transport: &http.Transport{
-			DialTLSContext: p.dial, ForceAttemptHTTP2: false, MaxIdleConns: 128, MaxIdleConnsPerHost: 16,
-			DisableKeepAlives: true, IdleConnTimeout: 30 * time.Second, ResponseHeaderTimeout: 300 * time.Second,
-		},
+		Rewrite:       p.rewrite,
+		Transport:     roundTripperFunc(p.roundTrip),
 		FlushInterval: -1,
 		BufferPool:    sharedProxyBufferPool,
 		ModifyResponse: func(resp *http.Response) error {
@@ -108,6 +137,7 @@ func NewPreviewProxy(o PreviewOptions) http.Handler {
 				ctx := resp.Request.Context()
 				if route, ok := ctx.Value(previewRouteKey{}).(previewRoute); ok && route.RefreshCookie && resp.StatusCode < http.StatusBadRequest {
 					if err := recheckRoute(ctx, p.o.Authorizer, p.o.Streams, route.Route); err != nil {
+						p.InvalidateInstance(route.InstanceID)
 						return err
 					}
 					if err := p.sessionCookie(resp.Header, route.Route, route.port); err != nil {
@@ -124,6 +154,9 @@ func NewPreviewProxy(o PreviewOptions) http.Handler {
 		ErrorHandler: func(w http.ResponseWriter, r *http.Request, err error) {
 			var revoked *streamRevokedError
 			if errors.As(context.Cause(r.Context()), &revoked) {
+				if route, ok := r.Context().Value(previewRouteKey{}).(previewRoute); ok {
+					p.InvalidateInstance(route.InstanceID)
+				}
 				p.errs.writeError(w, r.WithContext(context.WithoutCancel(r.Context())), errs.From(revoked.err))
 				return
 			}
@@ -191,10 +224,12 @@ func (p *previewProxy) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	if !route.validGrantLabel() {
+		p.InvalidateInstance(id)
 		p.errs.writeError(w, r, errs.New(errs.CodeUnauthenticated, "instance authorization changed"))
 		return
 	}
 	route.TunnelGeneration = streamGeneration(p.o.Streams, route)
+	route.hasTunnelGen = true
 	ctx, cancelCause := context.WithCancelCause(r.Context())
 	defer cancelCause(nil)
 	if isWebSocketUpgrade(r) {
@@ -239,7 +274,12 @@ func owner(route Route, err error) (Route, error) {
 
 func (p *previewProxy) authorize(w http.ResponseWriter, r *http.Request, id string, port int, c Credentials) (Route, error) {
 	if c.AccessToken != "" {
-		return owner(p.o.Authorizer.AuthorizeToken(r.Context(), c.AccessToken, id, true))
+		route, err := owner(p.o.Authorizer.AuthorizeToken(r.Context(), c.AccessToken, id, true))
+		if err != nil {
+			p.InvalidateInstance(id)
+			return Route{}, err
+		}
+		return route, nil
 	}
 	if c.Session == "" || len(p.o.CookieKey) == 0 {
 		return Route{}, errs.New(errs.CodeUnauthenticated, "open the preview from OpenGent to sign in")
@@ -255,12 +295,14 @@ func (p *previewProxy) authorize(w http.ResponseWriter, r *http.Request, id stri
 	bound := claims.binding()
 	route, err := p.o.Authorizer.AuthorizeSession(WithBinding(r.Context(), bound), claims.UserID, claims.SessionID, id, true)
 	if err != nil {
+		p.InvalidateInstance(id)
 		if errs.From(err).Code == errs.CodeUnauthenticated {
 			p.clearCookie(w)
 		}
 		return Route{}, err
 	}
 	if !bound.SameAccess(route) || bound.Version != route.Version || bound.Run != route.Run || bound.TokenExpires != route.TokenExpires {
+		p.InvalidateInstance(id)
 		p.clearCookie(w)
 		return Route{}, errs.New(errs.CodeUnauthenticated, "gateway authorization changed")
 	}
@@ -383,10 +425,265 @@ func (p *previewProxy) rewrite(pr *httputil.ProxyRequest) {
 	scrubInstanceForwardRequest(pr.In, pr.Out)
 }
 
-func (p *previewProxy) dial(ctx context.Context, _, _ string) (net.Conn, error) {
+func (p *previewProxy) InvalidateInstance(instanceID string) {
+	if instanceID == "" {
+		return
+	}
+	var stale []*previewTransportPool
+	p.poolMu.Lock()
+	if instPools := p.poolsByInst[instanceID]; len(instPools) > 0 {
+		stale = make([]*previewTransportPool, 0, len(instPools))
+		for key, pool := range instPools {
+			pool.invalidated.Store(true)
+			stale = append(stale, pool)
+			delete(p.pools, key)
+		}
+		delete(p.poolsByInst, instanceID)
+	}
+	p.poolMu.Unlock()
+	for _, pool := range stale {
+		pool.transport.CloseIdleConnections()
+	}
+}
+
+func (p *previewProxy) clientCertSnapshot() (*tls.Certificate, string) {
+	var raw *tls.Certificate
+	if p.o.GetClientCertificate != nil {
+		c, err := p.o.GetClientCertificate(&emptyCertReqInfo)
+		if err != nil || c == nil {
+			return nil, ""
+		}
+		raw = c
+	} else if len(p.o.ClientCert.Certificate) > 0 {
+		raw = &p.o.ClientCert
+	} else {
+		return nil, ""
+	}
+	if len(raw.Certificate) == 0 || len(raw.Certificate[0]) == 0 {
+		cloned := *raw
+		return &cloned, ""
+	}
+	leaf := raw.Certificate[0]
+	if cached := p.certCache.Load(); cached != nil && bytes.Equal(leaf, cached.leaf) {
+		return cached.cert, cached.fp
+	}
+	cloned := *raw
+	leafCopy := bytes.Clone(leaf)
+	sum := sha256.Sum256(leafCopy)
+	entry := &cachedClientCert{
+		cert: &cloned,
+		leaf: leafCopy,
+		fp:   hex.EncodeToString(sum[:16]),
+	}
+	p.certCache.Store(entry)
+	return entry.cert, entry.fp
+}
+
+func (p *previewProxy) transportGenKeyForWithGen(route previewRoute, gen string, hasStreamGenProvider bool) (previewTransportGenKey, *tls.Certificate) {
+	tKey := route.tunnelKey()
+	enableCache := true
+	disableKeepAlives := false
+	tunnelGen := ""
+	if hasStreamGenProvider {
+		if gen != "" {
+			tunnelGen = gen
+		} else {
+			enableCache = false
+			disableKeepAlives = true
+		}
+	}
+	cert, certFP := p.clientCertSnapshot()
+	return previewTransportGenKey{
+		run:                route.Run,
+		instanceID:         route.InstanceID,
+		port:               route.port,
+		tunnelKey:          tKey,
+		tunnelGen:          tunnelGen,
+		certFP:             certFP,
+		enableSessionCache: enableCache,
+		disableKeepAlives:  disableKeepAlives,
+	}, cert
+}
+
+func (p *previewProxy) poolFor(route previewRoute) *previewTransportPool {
+	gp, ok := p.o.Streams.(StreamGenerationProvider)
+	var gen string
+	if ok {
+		gen = gp.StreamGeneration(route.tunnelKey())
+	}
+	return p.poolForWithGen(route, gen, ok)
+}
+
+func (p *previewProxy) poolForWithGen(route previewRoute, gen string, hasStreamGenProvider bool) *previewTransportPool {
+	key, cert := p.transportGenKeyForWithGen(route, gen, hasStreamGenProvider)
+	nowNano := time.Now().UnixNano()
+
+	p.poolMu.RLock()
+	if cur := p.pools[key]; cur != nil && !cur.invalidated.Load() {
+		last := cur.lastUsedNano.Load()
+		if time.Duration(nowNano-last) <= instancePoolIdleEvictAfter {
+			if nowNano-last >= int64(instancePoolTouchInterval) {
+				cur.lastUsedNano.Store(nowNano)
+			}
+			p.poolMu.RUnlock()
+			p.maybeSweepIdlePools(nowNano)
+			return cur
+		}
+	}
+	p.poolMu.RUnlock()
+
+	var stale []*previewTransportPool
+	p.poolMu.Lock()
+	if p.pools == nil {
+		p.pools = map[previewTransportGenKey]*previewTransportPool{}
+	}
+	if p.poolsByInst == nil {
+		p.poolsByInst = map[string]map[previewTransportGenKey]*previewTransportPool{}
+	}
+	if instPools := p.poolsByInst[key.instanceID]; len(instPools) > 0 {
+		for id, candidate := range instPools {
+			rotated := id.run != key.run || id.certFP != key.certFP || id.tunnelGen != key.tunnelGen || id.tunnelKey != key.tunnelKey || id.disableKeepAlives != key.disableKeepAlives
+			if rotated || candidate.invalidated.Load() || time.Duration(nowNano-candidate.lastUsedNano.Load()) > instancePoolIdleEvictAfter {
+				candidate.invalidated.Store(true)
+				stale = append(stale, candidate)
+				delete(p.pools, id)
+				delete(instPools, id)
+			}
+		}
+		if len(instPools) == 0 {
+			delete(p.poolsByInst, key.instanceID)
+		}
+	}
+	if cur := p.pools[key]; cur != nil {
+		cur.lastUsedNano.Store(nowNano)
+		p.poolMu.Unlock()
+		for _, old := range stale {
+			old.transport.CloseIdleConnections()
+		}
+		p.maybeSweepIdlePools(nowNano)
+		return cur
+	}
+	var cache tls.ClientSessionCache
+	if key.enableSessionCache {
+		cache = tls.NewLRUClientSessionCache(32)
+	}
+	pool := &previewTransportPool{
+		key:          key,
+		sessionCache: cache,
+		cert:         cert,
+	}
+	pool.lastUsedNano.Store(nowNano)
+	pool.transport = &http.Transport{
+		DialTLSContext: func(ctx context.Context, network, addr string) (net.Conn, error) {
+			return p.dialWithPool(ctx, pool, network, addr)
+		},
+		ForceAttemptHTTP2:     false,
+		DisableKeepAlives:     key.disableKeepAlives,
+		MaxIdleConns:          128,
+		MaxIdleConnsPerHost:   16,
+		IdleConnTimeout:       5 * time.Minute,
+		ResponseHeaderTimeout: 300 * time.Second,
+	}
+	p.pools[key] = pool
+	instPools := p.poolsByInst[key.instanceID]
+	if instPools == nil {
+		instPools = map[previewTransportGenKey]*previewTransportPool{}
+		p.poolsByInst[key.instanceID] = instPools
+	}
+	instPools[key] = pool
+	p.poolMu.Unlock()
+	for _, old := range stale {
+		old.transport.CloseIdleConnections()
+	}
+	p.maybeSweepIdlePools(nowNano)
+	return pool
+}
+
+func (p *previewProxy) maybeSweepIdlePools(nowNano int64) {
+	last := p.lastSweepNano.Load()
+	if last == 0 {
+		p.lastSweepNano.CompareAndSwap(0, nowNano)
+		return
+	}
+	if nowNano-last < int64(instancePoolSweepInterval) {
+		return
+	}
+	if !p.lastSweepNano.CompareAndSwap(last, nowNano) {
+		return
+	}
+	var stale []*previewTransportPool
+	p.poolMu.Lock()
+	for id, candidate := range p.pools {
+		if candidate.invalidated.Load() || time.Duration(nowNano-candidate.lastUsedNano.Load()) > instancePoolIdleEvictAfter {
+			candidate.invalidated.Store(true)
+			stale = append(stale, candidate)
+			delete(p.pools, id)
+			if instPools := p.poolsByInst[id.instanceID]; instPools != nil {
+				delete(instPools, id)
+				if len(instPools) == 0 {
+					delete(p.poolsByInst, id.instanceID)
+				}
+			}
+		}
+	}
+	p.poolMu.Unlock()
+	for _, old := range stale {
+		old.transport.CloseIdleConnections()
+	}
+}
+
+func (p *previewProxy) verifyPoolGeneration(pool *previewTransportPool, route previewRoute) bool {
+	if pool.key.run != route.Run || pool.key.instanceID != route.InstanceID || pool.key.port != route.port {
+		return false
+	}
+	if pool.invalidated.Load() {
+		return false
+	}
+	if _, curFP := p.clientCertSnapshot(); curFP != pool.key.certFP {
+		pool.invalidated.Store(true)
+		return false
+	}
+	if gp, ok := p.o.Streams.(StreamGenerationProvider); ok && !pool.key.disableKeepAlives {
+		tKey := route.tunnelKey()
+		if tKey != pool.key.tunnelKey || gp.StreamGeneration(tKey) != pool.key.tunnelGen {
+			pool.invalidated.Store(true)
+			return false
+		}
+	}
+	return true
+}
+
+func (p *previewProxy) roundTrip(req *http.Request) (*http.Response, error) {
+	route, ok := req.Context().Value(previewRouteKey{}).(previewRoute)
+	if !ok {
+		return nil, fmt.Errorf("missing preview route")
+	}
+	_, hasStreamGen := p.o.Streams.(StreamGenerationProvider)
+	gen := route.TunnelGeneration
+	if !route.hasTunnelGen {
+		gen = streamGeneration(p.o.Streams, route.Route)
+		if p.o.Authorizer != nil && gen != route.TunnelGeneration {
+			return nil, errTransportGenerationInvalidated
+		}
+	}
+	pool := p.poolForWithGen(route, gen, hasStreamGen)
+	resp, err := pool.transport.RoundTrip(req)
+	if err != nil {
+		return nil, err
+	}
+	if pool.invalidated.Load() {
+		pool.transport.CloseIdleConnections()
+	}
+	return resp, nil
+}
+
+func (p *previewProxy) dialWithPool(ctx context.Context, pool *previewTransportPool, _, _ string) (net.Conn, error) {
 	route, ok := ctx.Value(previewRouteKey{}).(previewRoute)
 	if !ok {
 		return nil, fmt.Errorf("missing preview route")
+	}
+	if pool != nil && (pool.invalidated.Load() || pool.key.run != route.Run || pool.key.instanceID != route.InstanceID || pool.key.port != route.port) {
+		return nil, errTransportGenerationInvalidated
 	}
 	octx, cancel := context.WithTimeout(ctx, 15*time.Second)
 	defer cancel()
@@ -394,13 +691,22 @@ func (p *previewProxy) dial(ctx context.Context, _, _ string) (net.Conn, error) 
 	if err != nil {
 		return nil, fmt.Errorf("open preview forwarding stream: %w", err)
 	}
+	if pool != nil && !p.verifyPoolGeneration(pool, route) {
+		_ = raw.Close()
+		return nil, errTransportGenerationInvalidated
+	}
 	tlsCfg := &tls.Config{
 		MinVersion:         tls.VersionTLS13,
 		ServerName:         runtimeagent.PreviewServerName(route.port),
 		NextProtos:         []string{runtimeagent.PreviewALPN},
 		InsecureSkipVerify: true, //nolint:gosec // D-020：实例身份由隧道路径保证
 	}
-	if p.o.GetClientCertificate != nil {
+	if pool != nil {
+		tlsCfg.ClientSessionCache = pool.sessionCache
+		if pool.cert != nil {
+			tlsCfg.Certificates = []tls.Certificate{*pool.cert}
+		}
+	} else if p.o.GetClientCertificate != nil {
 		tlsCfg.GetClientCertificate = p.o.GetClientCertificate
 	} else {
 		tlsCfg.Certificates = []tls.Certificate{p.o.ClientCert}
@@ -410,6 +716,10 @@ func (p *previewProxy) dial(ctx context.Context, _, _ string) (net.Conn, error) 
 		_ = raw.Close()
 		return nil, fmt.Errorf("handshake preview forwarding stream: %w", err)
 	}
+	if pool != nil && !p.verifyPoolGeneration(pool, route) {
+		_ = tc.Close()
+		return nil, errTransportGenerationInvalidated
+	}
 	if tc.ConnectionState().NegotiatedProtocol != runtimeagent.PreviewALPN {
 		_ = tc.Close()
 		return nil, fmt.Errorf("the instance runtime does not support port previews; upgrade the instance")
@@ -417,6 +727,7 @@ func (p *previewProxy) dial(ctx context.Context, _, _ string) (net.Conn, error) 
 	if p.o.Authorizer != nil {
 		if err := recheckRoute(octx, p.o.Authorizer, p.o.Streams, route.Route); err != nil {
 			_ = tc.Close()
+			p.InvalidateInstance(route.InstanceID)
 			return nil, err
 		}
 	}

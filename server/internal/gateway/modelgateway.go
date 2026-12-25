@@ -1017,10 +1017,19 @@ func (p *CredentialProxy) dispatchModel(w http.ResponseWriter, r *http.Request, 
 			}
 		}
 		var dst http.ResponseWriter = cw
-		var bw *continuationWriter
-		if bindable && upstreamProtocol == wire.Responses && keepsContinuations(plugin, c.SingleUpstreamAccount) {
-			bw = &continuationWriter{ResponseWriter: dst, onEnd: func(id string) { g.recordContinuation(ctx, p, bindCaller, rt, c, id) }}
-			dst = bw
+		wantsContinuation := bindable && upstreamProtocol == wire.Responses && keepsContinuations(plugin, c.SingleUpstreamAccount)
+		continuationFired := false
+		var onStreamEnded func(string)
+		if wantsContinuation {
+			onEnd := func(id string) {
+				continuationFired = true
+				g.recordContinuation(ctx, p, bindCaller, rt, c, id)
+			}
+			if plugin.Manifest().Kind == modelgateway.KindNative {
+				onStreamEnded = onEnd
+			} else {
+				dst = &continuationWriter{ResponseWriter: dst, onEnd: onEnd}
+			}
 		}
 		var piiRW *pii.ResponseWriter
 		if piiSess != nil && piiSess.HasReplacements() {
@@ -1064,6 +1073,7 @@ func (p *CredentialProxy) dispatchModel(w http.ResponseWriter, r *http.Request, 
 			RequestID: attempt.RequestID, AttemptID: attempt.AttemptID, LoopGuard: rt.LoopGuard,
 			StreamContinuation: rt.StreamContinuation, FirstTokenTimeout: firstTokenTimeout,
 			EchoUpstreamError: rt.D129.UpstreamErrorEcho,
+			OnStreamEnded:     onStreamEnded,
 		}
 		res, err := plugin.Call(ctx, callReq, dst)
 		if err != nil && !res.Wrote && resolved.UpstreamProvider == domain.UpstreamChatGPT &&
@@ -1128,7 +1138,7 @@ func (p *CredentialProxy) dispatchModel(w http.ResponseWriter, r *http.Request, 
 				err = modelgateway.NewError(modelgateway.ErrorUpstreamStream, res.StatusCode, ferr)
 			}
 		}
-		if bw != nil && !bw.fired && err == nil && res.Complete {
+		if wantsContinuation && !continuationFired && err == nil && res.Complete {
 			g.recordContinuation(ctx, p, bindCaller, rt, c, res.Usage.ResponseID)
 		}
 		last = res

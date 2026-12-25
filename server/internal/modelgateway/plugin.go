@@ -119,6 +119,7 @@ type CallRequest struct {
 	StreamContinuation bool
 	FirstTokenTimeout  time.Duration
 	EchoUpstreamError  bool
+	OnStreamEnded      func(responseID string) `json:"-"`
 }
 
 type CallResult struct {

@@ -113,7 +113,129 @@ func newerVersion(a, b string) string {
 	return av
 }
 
+type RequestHeaderMeta struct {
+	PromptCacheKey string
+	Model          string
+	ServiceTier    string
+}
+
+var codexNullLiteral = []byte("null")
+
+func decodeCodexJSONString(raw []byte) (string, bool) {
+	if len(raw) == 0 || bytes.Equal(raw, codexNullLiteral) {
+		return "", true
+	}
+	if len(raw) < 2 || raw[0] != '"' || raw[len(raw)-1] != '"' {
+		return "", false
+	}
+	inner := raw[1 : len(raw)-1]
+	if bytes.IndexByte(inner, '\\') < 0 && utf8.Valid(inner) {
+		return string(inner), true
+	}
+	var s string
+	if json.Unmarshal(raw, &s) != nil {
+		return "", false
+	}
+	return s, true
+}
+
+func extractCodexHeaderMeta(body []byte, wantSession, wantRouting bool) (meta RequestHeaderMeta, sessionOK, routingOK bool) {
+	var (
+		rawKey, rawModel, rawTier []byte
+		needSlow                  bool
+	)
+	ok := wire.VisitObjectFields(body, func(f wire.TopLevelField) bool {
+		if f.HasEscape || f.HasNonASCII {
+			needSlow = true
+			return false
+		}
+		k := body[f.KeyStart+1 : f.KeyEnd-1]
+		switch string(k) {
+		case "prompt_cache_key":
+			rawKey = body[f.ValStart:f.ValEnd]
+		case "model":
+			rawModel = body[f.ValStart:f.ValEnd]
+		case "service_tier":
+			rawTier = body[f.ValStart:f.ValEnd]
+		default:
+			switch len(k) {
+			case 5:
+				if wire.EqualFoldASCIIBytes(k, "model") {
+					needSlow = true
+					return false
+				}
+			case 12:
+				if wire.EqualFoldASCIIBytes(k, "service_tier") {
+					needSlow = true
+					return false
+				}
+			case 16:
+				if wire.EqualFoldASCIIBytes(k, "prompt_cache_key") {
+					needSlow = true
+					return false
+				}
+			}
+		}
+		return true
+	})
+	if needSlow {
+		if wantSession {
+			var v struct {
+				Key string `json:"prompt_cache_key"`
+			}
+			if json.Unmarshal(body, &v) == nil {
+				meta.PromptCacheKey = v.Key
+				sessionOK = true
+			}
+		}
+		if wantRouting {
+			var fields struct {
+				Model       string `json:"model"`
+				ServiceTier string `json:"service_tier"`
+			}
+			if json.Unmarshal(body, &fields) == nil {
+				meta.Model = fields.Model
+				meta.ServiceTier = fields.ServiceTier
+				routingOK = true
+			}
+		}
+		return meta, sessionOK, routingOK
+	}
+	if !ok {
+		return RequestHeaderMeta{}, false, false
+	}
+	if wantSession {
+		if key, kok := decodeCodexJSONString(rawKey); kok {
+			meta.PromptCacheKey = key
+			sessionOK = true
+		}
+	}
+	if wantRouting {
+		model, mok := decodeCodexJSONString(rawModel)
+		tier, tok := decodeCodexJSONString(rawTier)
+		if mok && tok {
+			meta.Model = model
+			meta.ServiceTier = tier
+			routingOK = true
+		}
+	}
+	return meta, sessionOK, routingOK
+}
+
 func ApplyRequestHeaders(h http.Header, accessToken, accountID string, body []byte, incoming http.Header, isResponses bool) {
+	var meta RequestHeaderMeta
+	var sessionOK, routingOK bool
+	if body != nil {
+		meta, sessionOK, routingOK = extractCodexHeaderMeta(body, true, isResponses)
+	}
+	applyRequestHeadersCore(h, accessToken, accountID, body != nil, meta, sessionOK, routingOK, incoming, isResponses)
+}
+
+func ApplyRequestHeadersWithMeta(h http.Header, accessToken, accountID string, hasBody bool, meta RequestHeaderMeta, incoming http.Header, isResponses bool) {
+	applyRequestHeadersCore(h, accessToken, accountID, hasBody, meta, hasBody, hasBody && isResponses, incoming, isResponses)
+}
+
+func applyRequestHeadersCore(h http.Header, accessToken, accountID string, hasBody bool, meta RequestHeaderMeta, sessionOK, routingOK bool, incoming http.Header, isResponses bool) {
 	h.Set("Authorization", "Bearer "+accessToken)
 	if strings.TrimSpace(accountID) != "" {
 		h.Set("chatgpt-account-id", strings.TrimSpace(accountID))
@@ -150,43 +272,36 @@ func ApplyRequestHeaders(h http.Header, accessToken, accountID string, body []by
 	if !kept {
 		ClientHeaders(h, ver)
 	}
-	if body == nil {
+	if !hasBody {
 		return
 	}
 	h.Set("Accept", "text/event-stream")
-	applySessionHeaders(h, body)
+	applySessionKeyHeader(h, meta.PromptCacheKey, sessionOK)
 	if isResponses {
-		ApplyRoutingHint(h, body)
+		applyRoutingHintValues(h, meta.Model, meta.ServiceTier, routingOK)
 	}
 }
 
-func applySessionHeaders(h http.Header, body []byte) {
+func applySessionKeyHeader(h http.Header, key string, ok bool) {
 	h.Del("session_id")
 	h.Del("conversation_id")
-	var v struct {
-		Key string `json:"prompt_cache_key"`
-	}
-	if json.Unmarshal(body, &v) == nil && v.Key != "" {
-		h.Set("session-id", v.Key)
-		h.Set("thread-id", v.Key)
+	if ok && key != "" {
+		h.Set("session-id", key)
+		h.Set("thread-id", key)
 	}
 }
 
-func ApplyRoutingHint(h http.Header, body []byte) {
+func applyRoutingHintValues(h http.Header, model, serviceTier string, ok bool) {
 	h.Del(RoutingHintHeader)
 	if h.Get("X-Codex-Guardian") == "reviewer" {
 		return
 	}
-	var fields struct {
-		Model       string `json:"model"`
-		ServiceTier string `json:"service_tier"`
-	}
-	if json.Unmarshal(body, &fields) != nil || fields.Model == "" {
+	if !ok || model == "" {
 		return
 	}
-	v := "model=" + fields.Model
-	if fields.ServiceTier != "" {
-		v += ";tier=" + fields.ServiceTier
+	v := "model=" + model
+	if serviceTier != "" {
+		v += ";tier=" + serviceTier
 	}
 	for i := 0; i < len(v); i++ {
 		if v[i] < 0x20 || v[i] > 0x7e {
@@ -196,15 +311,25 @@ func ApplyRoutingHint(h http.Header, body []byte) {
 	h.Set(RoutingHintHeader, v)
 }
 
+func ApplyRoutingHint(h http.Header, body []byte) {
+	meta, _, ok := extractCodexHeaderMeta(body, false, true)
+	applyRoutingHintValues(h, meta.Model, meta.ServiceTier, ok)
+}
+
 func RewriteResponsesBody(body []byte, modelOverride string) []byte {
+	out, _, _ := RewriteResponsesBodyWithMeta(body, modelOverride)
+	return out
+}
+
+func RewriteResponsesBodyWithMeta(body []byte, modelOverride string) ([]byte, RequestHeaderMeta, bool) {
 	if len(bytes.TrimSpace(body)) == 0 {
-		return body
+		return body, RequestHeaderMeta{}, false
 	}
 	dec := json.NewDecoder(bytes.NewReader(body))
 	dec.UseNumber()
 	var m map[string]any
 	if dec.Decode(&m) != nil || m == nil {
-		return body
+		return body, RequestHeaderMeta{}, false
 	}
 	if strings.TrimSpace(modelOverride) != "" {
 		m["model"] = strings.TrimSpace(modelOverride)
@@ -305,9 +430,14 @@ func RewriteResponsesBody(body []byte, modelOverride string) []byte {
 	enc := json.NewEncoder(&buf)
 	enc.SetEscapeHTML(false)
 	if enc.Encode(m) != nil {
-		return body
+		return body, RequestHeaderMeta{}, false
 	}
-	return bytes.TrimSuffix(buf.Bytes(), []byte("\n"))
+	meta := RequestHeaderMeta{
+		Model: model,
+	}
+	meta.PromptCacheKey, _ = m["prompt_cache_key"].(string)
+	meta.ServiceTier, _ = m["service_tier"].(string)
+	return bytes.TrimSuffix(buf.Bytes(), []byte("\n")), meta, true
 }
 
 func InstructionsAfterInput(model string) bool {

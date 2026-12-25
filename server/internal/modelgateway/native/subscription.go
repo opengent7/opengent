@@ -78,8 +78,12 @@ func (p *Plugin) sendChatGPT(
 		return nil, modelgateway.NewError(modelgateway.ErrorBadRequest, 0, nil)
 	}
 	isResponses := method == http.MethodPost && (cleanRest == "responses" || strings.HasSuffix(cleanRest, "/responses"))
+	var (
+		codexMeta chatgpt.RequestHeaderMeta
+		hasMeta   bool
+	)
 	if isResponses && body != nil {
-		body = chatgpt.RewriteResponsesBody(body, up.Model)
+		body, codexMeta, hasMeta = chatgpt.RewriteResponsesBodyWithMeta(body, up.Model)
 	}
 	var rd io.Reader
 	if body != nil {
@@ -95,7 +99,11 @@ func (p *Plugin) sendChatGPT(
 	for k, v := range extra {
 		r.Header[http.CanonicalHeaderKey(k)] = append([]string(nil), v...)
 	}
-	chatgpt.ApplyRequestHeaders(r.Header, creds.AccessToken, accountID, body, in, isResponses)
+	if hasMeta {
+		chatgpt.ApplyRequestHeadersWithMeta(r.Header, creds.AccessToken, accountID, true, codexMeta, in, isResponses)
+	} else {
+		chatgpt.ApplyRequestHeaders(r.Header, creds.AccessToken, accountID, body, in, isResponses)
+	}
 	if body == nil {
 		r.Header.Set("Accept", "application/json")
 	}

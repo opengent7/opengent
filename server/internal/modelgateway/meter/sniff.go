@@ -370,13 +370,875 @@ func hasASCIIUpper(b []byte) bool {
 	return false
 }
 
-func (s *Sniffer) parseJSON(b []byte) bool {
-	if s.proto == wire.Gemini {
-		if !json.Valid(b) {
+func parseJSONInt(raw []byte) (int, bool) {
+	if len(raw) == 0 || bytes.Equal(raw, nullLiteral) {
+		return 0, true
+	}
+	neg := false
+	i := 0
+	if raw[0] == '-' {
+		neg = true
+		i = 1
+		if len(raw) == 1 {
+			return 0, false
+		}
+	}
+	const maxUint = ^uint64(0) >> 1
+	var v uint64
+	for ; i < len(raw); i++ {
+		c := raw[i]
+		if c < '0' || c > '9' {
+			return 0, false
+		}
+		d := uint64(c - '0')
+		if v > (maxUint-d)/10 {
+			return 0, false
+		}
+		v = v*10 + d
+	}
+	if neg {
+		return -int(v), true
+	}
+	return int(v), true
+}
+
+func geminiKeyFoldMatch(k []byte) bool {
+	switch len(k) {
+	case 4:
+		return wire.EqualFoldASCIIBytes(k, "type")
+	case 5:
+		return wire.EqualFoldASCIIBytes(k, "error") || wire.EqualFoldASCIIBytes(k, "delta")
+	case 7:
+		return wire.EqualFoldASCIIBytes(k, "choices")
+	case 8:
+		return wire.EqualFoldASCIIBytes(k, "response")
+	case 10:
+		return wire.EqualFoldASCIIBytes(k, "responseid") || wire.EqualFoldASCIIBytes(k, "candidates")
+	case 11:
+		return wire.EqualFoldASCIIBytes(k, "stop_reason")
+	case 12:
+		return wire.EqualFoldASCIIBytes(k, "modelversion")
+	case 13:
+		return wire.EqualFoldASCIIBytes(k, "usagemetadata")
+	default:
+		return false
+	}
+}
+
+func parseGeminiUsageFast(raw []byte) (gUsage, bool) {
+	var uBuf [8]wire.TopLevelField
+	un, uOver, uok := wire.ScanTopLevelFields(raw, uBuf[:])
+	if !uok || uOver {
+		return gUsage{}, false
+	}
+	var out gUsage
+	for i := range un {
+		f := &uBuf[i]
+		if f.HasEscape || f.HasNonASCII {
+			return gUsage{}, false
+		}
+		k := raw[f.KeyStart+1 : f.KeyEnd-1]
+		v := raw[f.ValStart:f.ValEnd]
+		switch string(k) {
+		case "promptTokenCount":
+			n, ok := parseJSONInt(v)
+			if !ok {
+				return gUsage{}, false
+			}
+			out.PromptTokenCount = n
+		case "candidatesTokenCount":
+			n, ok := parseJSONInt(v)
+			if !ok {
+				return gUsage{}, false
+			}
+			out.CandidatesTokenCount = n
+		case "cachedContentTokenCount":
+			n, ok := parseJSONInt(v)
+			if !ok {
+				return gUsage{}, false
+			}
+			out.CachedContentTokenCount = n
+		case "thoughtsTokenCount":
+			n, ok := parseJSONInt(v)
+			if !ok {
+				return gUsage{}, false
+			}
+			out.ThoughtsTokenCount = n
+		case "totalTokenCount":
+			n, ok := parseJSONInt(v)
+			if !ok {
+				return gUsage{}, false
+			}
+			out.TotalTokenCount = n
+		default:
+			switch len(k) {
+			case 15:
+				if wire.EqualFoldASCIIBytes(k, "totaltokencount") {
+					return gUsage{}, false
+				}
+			case 16:
+				if wire.EqualFoldASCIIBytes(k, "prompttokencount") {
+					return gUsage{}, false
+				}
+			case 18:
+				if wire.EqualFoldASCIIBytes(k, "thoughtstokencount") {
+					return gUsage{}, false
+				}
+			case 20:
+				if wire.EqualFoldASCIIBytes(k, "candidatestokencount") {
+					return gUsage{}, false
+				}
+			case 23:
+				if wire.EqualFoldASCIIBytes(k, "cachedcontenttokencount") {
+					return gUsage{}, false
+				}
+			}
+		}
+	}
+	return out, true
+}
+
+func parseGeminiUsageSlow(raw []byte) (gUsage, bool) {
+	var gu gUsage
+	if json.Unmarshal(raw, &gu) != nil {
+		return gUsage{}, false
+	}
+	return gu, true
+}
+
+func parseResponsesUsageSlow(raw []byte) (rUsage, bool) {
+	var ru rUsage
+	if json.Unmarshal(raw, &ru) != nil {
+		return rUsage{}, false
+	}
+	return ru, true
+}
+
+func (s *Sniffer) parseGeminiJSON(b []byte) bool {
+	var fieldBuf [16]wire.TopLevelField
+	fn, overflow, ok := wire.ScanTopLevelFields(b, fieldBuf[:])
+	if !ok {
+		return false
+	}
+	fields := fieldBuf[:fn]
+	if overflow {
+		obj, ok := wire.ParseTopLevelObject(b)
+		if !ok {
 			return false
 		}
+		fields = obj.Fields
+	}
+
+	var (
+		rawType, rawError, rawResponse                      []byte
+		rawRespID, rawModelVer, rawUsageMeta, rawCandidates []byte
+		rawTopCandidates                                    []byte
+	)
+	for i := range fields {
+		f := &fields[i]
+		if f.HasEscape || f.HasNonASCII {
+			s.parseSlowJSON(b)
+			return true
+		}
+		k := b[f.KeyStart+1 : f.KeyEnd-1]
+		val := b[f.ValStart:f.ValEnd]
+		switch string(k) {
+		case "type":
+			rawType = val
+		case "error":
+			rawError = val
+		case "response":
+			rawResponse = val
+		case "responseId":
+			rawRespID = val
+		case "modelVersion":
+			rawModelVer = val
+		case "usageMetadata":
+			rawUsageMeta = val
+		case "candidates":
+			rawCandidates = val
+			rawTopCandidates = val
+		case "stop_reason", "delta", "choices":
+			if len(val) > 0 && !bytes.Equal(val, nullLiteral) {
+				s.parseSlowJSON(b)
+				return true
+			}
+		default:
+			if geminiKeyFoldMatch(k) {
+				s.parseSlowJSON(b)
+				return true
+			}
+		}
+	}
+
+	evType, typeOK := decodeRawStr(rawType)
+	if !typeOK {
 		s.parseSlowJSON(b)
 		return true
+	}
+	hasErr := len(rawError) > 0 && !bytes.Equal(rawError, nullLiteral)
+	if hasErr {
+		if s.sse {
+			applySSETypeAndError(s, evType, true)
+		}
+		s.failed = true
+		s.ended = true
+		return true
+	}
+
+	if len(rawResponse) > 0 && !bytes.Equal(rawResponse, nullLiteral) {
+		if len(rawTopCandidates) > 0 && !bytes.Equal(rawTopCandidates, nullLiteral) {
+			s.parseSlowJSON(b)
+			return true
+		}
+		if rawResponse[0] != '{' {
+			s.parseSlowJSON(b)
+			return true
+		}
+		var rBuf [16]wire.TopLevelField
+		rn, rOver, rok := wire.ScanTopLevelFields(rawResponse, rBuf[:])
+		if !rok {
+			s.parseSlowJSON(b)
+			return true
+		}
+		rFields := rBuf[:rn]
+		if rOver {
+			rObj, ok := wire.ParseTopLevelObject(rawResponse)
+			if !ok {
+				s.parseSlowJSON(b)
+				return true
+			}
+			rFields = rObj.Fields
+		}
+		rawRespID, rawModelVer, rawUsageMeta, rawCandidates = nil, nil, nil, nil
+		for i := range rFields {
+			rf := &rFields[i]
+			if rf.HasEscape || rf.HasNonASCII {
+				s.parseSlowJSON(b)
+				return true
+			}
+			rk := rawResponse[rf.KeyStart+1 : rf.KeyEnd-1]
+			rv := rawResponse[rf.ValStart:rf.ValEnd]
+			switch string(rk) {
+			case "responseId":
+				rawRespID = rv
+			case "modelVersion":
+				rawModelVer = rv
+			case "usageMetadata":
+				rawUsageMeta = rv
+			case "candidates":
+				rawCandidates = rv
+			default:
+				if geminiKeyFoldMatch(rk) {
+					s.parseSlowJSON(b)
+					return true
+				}
+			}
+		}
+	}
+
+	respID, idOK := decodeRawStr(rawRespID)
+	modelVer, modelOK := decodeRawStr(rawModelVer)
+	if !idOK || !modelOK {
+		s.parseSlowJSON(b)
+		return true
+	}
+
+	wantContent := s.sse && s.firstContent.IsZero()
+	var (
+		sawContent       bool
+		lastFinishReason rawStr
+		needSlow         bool
+	)
+	if len(rawCandidates) > 0 && !bytes.Equal(rawCandidates, nullLiteral) {
+		if rawCandidates[0] != '[' {
+			s.parseSlowJSON(b)
+			return true
+		}
+		candOK := wire.VisitArraySpans(rawCandidates, func(start, end int) bool {
+			cand := rawCandidates[start:end]
+			if len(cand) == 0 || bytes.Equal(cand, nullLiteral) {
+				return true
+			}
+			if cand[0] != '{' {
+				needSlow = true
+				return false
+			}
+			var rawFinish, rawContent []byte
+			var cBuf [12]wire.TopLevelField
+			cn, cOver, cok := wire.ScanTopLevelFields(cand, cBuf[:])
+			if !cok {
+				needSlow = true
+				return false
+			}
+			handleCandField := func(cf wire.TopLevelField) bool {
+				if cf.HasEscape || cf.HasNonASCII {
+					needSlow = true
+					return false
+				}
+				ck := cand[cf.KeyStart+1 : cf.KeyEnd-1]
+				cv := cand[cf.ValStart:cf.ValEnd]
+				switch string(ck) {
+				case "finishReason":
+					rawFinish = cv
+				case "content":
+					rawContent = cv
+				default:
+					if (len(ck) == 12 && wire.EqualFoldASCIIBytes(ck, "finishreason")) ||
+						(len(ck) == 7 && wire.EqualFoldASCIIBytes(ck, "content")) {
+						needSlow = true
+						return false
+					}
+				}
+				return true
+			}
+			if !cOver {
+				for i := range cn {
+					if !handleCandField(cBuf[i]) {
+						return false
+					}
+				}
+			} else if !wire.VisitObjectFields(cand, handleCandField) || needSlow {
+				needSlow = true
+				return false
+			}
+			if len(rawFinish) > 0 && !bytes.Equal(rawFinish, nullLiteral) {
+				fr, ok := decodeRawStr(rawFinish)
+				if !ok {
+					needSlow = true
+					return false
+				}
+				if !fr.empty() {
+					lastFinishReason = fr
+				}
+			}
+			if wantContent && !sawContent && len(rawContent) > 0 && !bytes.Equal(rawContent, nullLiteral) {
+				if rawContent[0] != '{' {
+					needSlow = true
+					return false
+				}
+				var rawParts []byte
+				if !wire.VisitObjectFields(rawContent, func(pf wire.TopLevelField) bool {
+					if pf.HasEscape || pf.HasNonASCII {
+						needSlow = true
+						return false
+					}
+					pk := rawContent[pf.KeyStart+1 : pf.KeyEnd-1]
+					if string(pk) == "parts" {
+						rawParts = rawContent[pf.ValStart:pf.ValEnd]
+					} else if len(pk) == 5 && wire.EqualFoldASCIIBytes(pk, "parts") {
+						needSlow = true
+						return false
+					}
+					return true
+				}) || needSlow {
+					needSlow = true
+					return false
+				}
+				if len(rawParts) > 0 && !bytes.Equal(rawParts, nullLiteral) {
+					if rawParts[0] != '[' {
+						needSlow = true
+						return false
+					}
+					if !wire.VisitArraySpans(rawParts, func(ps, pe int) bool {
+						pt := rawParts[ps:pe]
+						if len(pt) == 0 || bytes.Equal(pt, nullLiteral) {
+							return true
+						}
+						if pt[0] != '{' {
+							needSlow = true
+							return false
+						}
+						var rawText, rawFnCall []byte
+						if !wire.VisitObjectFields(pt, func(tf wire.TopLevelField) bool {
+							if tf.HasEscape || tf.HasNonASCII {
+								needSlow = true
+								return false
+							}
+							tk := pt[tf.KeyStart+1 : tf.KeyEnd-1]
+							tv := pt[tf.ValStart:tf.ValEnd]
+							switch string(tk) {
+							case "text":
+								rawText = tv
+							case "functionCall":
+								rawFnCall = tv
+							default:
+								if (len(tk) == 4 && wire.EqualFoldASCIIBytes(tk, "text")) ||
+									(len(tk) == 12 && wire.EqualFoldASCIIBytes(tk, "functioncall")) {
+									needSlow = true
+									return false
+								}
+							}
+							return true
+						}) || needSlow {
+							needSlow = true
+							return false
+						}
+						if len(rawText) > 0 && !bytes.Equal(rawText, nullLiteral) {
+							tv, ok := decodeRawStr(rawText)
+							if !ok {
+								needSlow = true
+								return false
+							}
+							if !tv.empty() {
+								sawContent = true
+							}
+						}
+						if len(rawFnCall) > 0 && !bytes.Equal(rawFnCall, nullLiteral) {
+							sawContent = true
+						}
+						return true
+					}) || needSlow {
+						needSlow = true
+						return false
+					}
+				}
+			}
+			return true
+		})
+		if needSlow || !candOK {
+			s.parseSlowJSON(b)
+			return true
+		}
+	}
+
+	var (
+		gu       gUsage
+		hasUsage bool
+	)
+	if len(rawUsageMeta) > 0 && !bytes.Equal(rawUsageMeta, nullLiteral) {
+		if rawUsageMeta[0] != '{' {
+			s.parseSlowJSON(b)
+			return true
+		}
+		if parsed, ok := parseGeminiUsageFast(rawUsageMeta); ok {
+			gu = parsed
+			hasUsage = true
+		} else if parsed, ok := parseGeminiUsageSlow(rawUsageMeta); ok {
+			gu = parsed
+			hasUsage = true
+		} else {
+			s.parseSlowJSON(b)
+			return true
+		}
+	}
+
+	if s.sse {
+		applySSETypeAndError(s, evType, false)
+	}
+	modelVer.assignTo(&s.served)
+	respID.assignTo(&s.u.ResponseID)
+	if wantContent && sawContent {
+		s.firstContent = time.Now()
+	}
+	if !lastFinishReason.empty() {
+		lastFinishReason.assignTo(&s.u.Stop)
+		if s.sse {
+			s.ended = true
+			s.final = true
+		}
+	}
+	if hasUsage {
+		if s.sse {
+			u, hasInput := gu.streamed(&s.prompt)
+			s.u.addStreamed(u, hasInput)
+		} else {
+			s.u.add(gu.usage())
+		}
+		s.metered = true
+	}
+	return true
+}
+
+func applySSETypeAndError(s *Sniffer, evType rawStr, hasErr bool) {
+	evLast := false
+	evFail := false
+	if !evType.empty() {
+		if evType.isEscaped {
+			evLast = lastEvent(evType.escaped)
+			evFail = evType.escaped == "error" || evType.escaped == "response.failed"
+		} else {
+			evLast = lastEventBytes(evType.plain)
+			evFail = string(evType.plain) == "error" || string(evType.plain) == "response.failed"
+		}
+	}
+	switch {
+	case evLast:
+		s.ended = true
+		s.final = s.final || !evFail
+	case evType.empty():
+		s.ended = s.ended || hasErr
+	}
+	if evFail || (evType.empty() && hasErr) {
+		s.failed = true
+	}
+}
+
+func parseResponsesUsageFast(raw []byte) (rUsage, bool) {
+	var uBuf [8]wire.TopLevelField
+	un, uOver, uok := wire.ScanTopLevelFields(raw, uBuf[:])
+	if !uok || uOver {
+		return rUsage{}, false
+	}
+	var out rUsage
+	for i := range un {
+		f := &uBuf[i]
+		if f.HasEscape || f.HasNonASCII {
+			return rUsage{}, false
+		}
+		k := raw[f.KeyStart+1 : f.KeyEnd-1]
+		v := raw[f.ValStart:f.ValEnd]
+		switch string(k) {
+		case "input_tokens":
+			n, ok := parseJSONInt(v)
+			if !ok {
+				return rUsage{}, false
+			}
+			out.InputTokens = n
+		case "output_tokens":
+			n, ok := parseJSONInt(v)
+			if !ok {
+				return rUsage{}, false
+			}
+			out.OutputTokens = n
+		case "total_tokens":
+			n, ok := parseJSONInt(v)
+			if !ok {
+				return rUsage{}, false
+			}
+			out.TotalTokens = n
+		case "input_tokens_details":
+			if bytes.Equal(v, nullLiteral) {
+				continue
+			}
+			if len(v) == 0 || v[0] != '{' {
+				return rUsage{}, false
+			}
+			var dBuf [6]wire.TopLevelField
+			dn, dOver, dok := wire.ScanTopLevelFields(v, dBuf[:])
+			if !dok || dOver {
+				return rUsage{}, false
+			}
+			for j := range dn {
+				df := &dBuf[j]
+				if df.HasEscape || df.HasNonASCII {
+					return rUsage{}, false
+				}
+				dk := v[df.KeyStart+1 : df.KeyEnd-1]
+				dv := v[df.ValStart:df.ValEnd]
+				switch string(dk) {
+				case "cached_tokens":
+					n, ok := parseJSONInt(dv)
+					if !ok {
+						return rUsage{}, false
+					}
+					out.InputTokensDetails.CachedTokens = n
+				case "cache_write_tokens":
+					n, ok := parseJSONInt(dv)
+					if !ok {
+						return rUsage{}, false
+					}
+					out.InputTokensDetails.CacheWriteTokens = n
+				default:
+					if hasASCIIUpper(dk) {
+						return rUsage{}, false
+					}
+				}
+			}
+		case "output_tokens_details":
+			if bytes.Equal(v, nullLiteral) {
+				continue
+			}
+			if len(v) == 0 || v[0] != '{' {
+				return rUsage{}, false
+			}
+			var dBuf [6]wire.TopLevelField
+			dn, dOver, dok := wire.ScanTopLevelFields(v, dBuf[:])
+			if !dok || dOver {
+				return rUsage{}, false
+			}
+			for j := range dn {
+				df := &dBuf[j]
+				if df.HasEscape || df.HasNonASCII {
+					return rUsage{}, false
+				}
+				dk := v[df.KeyStart+1 : df.KeyEnd-1]
+				dv := v[df.ValStart:df.ValEnd]
+				switch string(dk) {
+				case "reasoning_tokens":
+					n, ok := parseJSONInt(dv)
+					if !ok {
+						return rUsage{}, false
+					}
+					out.OutputTokensDetails.ReasoningTokens = n
+				default:
+					if hasASCIIUpper(dk) {
+						return rUsage{}, false
+					}
+				}
+			}
+		case "server_tool_use":
+			if bytes.Equal(v, nullLiteral) {
+				continue
+			}
+			if len(v) == 0 || v[0] != '{' {
+				return rUsage{}, false
+			}
+			var stBuf [4]wire.TopLevelField
+			stn, stOver, stok := wire.ScanTopLevelFields(v, stBuf[:])
+			if !stok || stOver {
+				return rUsage{}, false
+			}
+			var stu serverToolUse
+			for j := range stn {
+				sf := &stBuf[j]
+				if sf.HasEscape || sf.HasNonASCII {
+					return rUsage{}, false
+				}
+				sk := v[sf.KeyStart+1 : sf.KeyEnd-1]
+				sv := v[sf.ValStart:sf.ValEnd]
+				switch string(sk) {
+				case "web_search_requests":
+					n, ok := parseJSONInt(sv)
+					if !ok {
+						return rUsage{}, false
+					}
+					stu.WebSearchRequests = n
+				default:
+					if hasASCIIUpper(sk) {
+						return rUsage{}, false
+					}
+				}
+			}
+			out.ServerToolUse = &stu
+		default:
+			if hasASCIIUpper(k) {
+				return rUsage{}, false
+			}
+		}
+	}
+	return out, true
+}
+
+func parseResponsesIncompleteReasonFast(raw []byte) (reason rawStr, fallback, badType bool) {
+	if len(raw) == 0 || bytes.Equal(raw, nullLiteral) {
+		return rawStr{}, false, false
+	}
+	if raw[0] != '{' {
+		return rawStr{}, false, true
+	}
+	var rawReason []byte
+	ok := wire.VisitObjectFields(raw, func(f wire.TopLevelField) bool {
+		if f.HasEscape || f.HasNonASCII {
+			fallback = true
+			return false
+		}
+		k := raw[f.KeyStart+1 : f.KeyEnd-1]
+		if string(k) == "reason" {
+			rawReason = raw[f.ValStart:f.ValEnd]
+		} else if len(k) == 6 && wire.EqualFoldASCIIBytes(k, "reason") {
+			fallback = true
+			return false
+		}
+		return true
+	})
+	if fallback {
+		return rawStr{}, true, false
+	}
+	if !ok {
+		return rawStr{}, false, true
+	}
+	r, rok := decodeRawStr(rawReason)
+	if !rok {
+		return rawStr{}, false, true
+	}
+	return r, false, false
+}
+
+func parseResponsesOutputFast(raw []byte, wantFuncCall bool) (hasFuncCall, fallback, badType bool) {
+	if len(raw) == 0 || bytes.Equal(raw, nullLiteral) {
+		return false, false, false
+	}
+	if raw[0] != '[' {
+		return false, false, true
+	}
+	ok := wire.VisitArraySpans(raw, func(start, end int) bool {
+		elem := raw[start:end]
+		if len(elem) == 0 || bytes.Equal(elem, nullLiteral) {
+			return true
+		}
+		if elem[0] != '{' {
+			badType = true
+			return false
+		}
+		if !wantFuncCall || hasFuncCall {
+			return true
+		}
+		var rawItemType []byte
+		eok := wire.VisitObjectFields(elem, func(f wire.TopLevelField) bool {
+			if f.HasEscape || f.HasNonASCII {
+				fallback = true
+				return false
+			}
+			k := elem[f.KeyStart+1 : f.KeyEnd-1]
+			if string(k) == "type" {
+				rawItemType = elem[f.ValStart:f.ValEnd]
+			} else if len(k) == 4 && wire.EqualFoldASCIIBytes(k, "type") {
+				fallback = true
+				return false
+			}
+			return true
+		})
+		if fallback {
+			return false
+		}
+		if !eok {
+			badType = true
+			return false
+		}
+		if len(rawItemType) > 0 && !bytes.Equal(rawItemType, nullLiteral) {
+			it, itOK := decodeRawStr(rawItemType)
+			if !itOK {
+				badType = true
+				return false
+			}
+			if it.equals("function_call") {
+				hasFuncCall = true
+			}
+		}
+		return true
+	})
+	if fallback {
+		return false, true, false
+	}
+	if badType || !ok {
+		return false, false, true
+	}
+	return hasFuncCall, false, false
+}
+
+func responsesStopReasonFast(status rawStr, rawIncomplete, rawOutput []byte) (stop string, fallback, badType bool) {
+	if status.equals("completed") {
+		hasFuncCall, fb, bt := parseResponsesOutputFast(rawOutput, true)
+		if fb || bt {
+			return "", fb, bt
+		}
+		if hasFuncCall {
+			return "tool_calls", false, false
+		}
+		return "end_turn", false, false
+	}
+	if status.equals("incomplete") {
+		reason, fb, bt := parseResponsesIncompleteReasonFast(rawIncomplete)
+		if fb || bt {
+			return "", fb, bt
+		}
+		switch {
+		case reason.equals("max_output_tokens"):
+			return "max_output_tokens", false, false
+		case reason.equals("content_filter"), reason.equals("content-filter"):
+			return "content_filter", false, false
+		}
+		return "", false, false
+	}
+	if _, fb, bt := parseResponsesIncompleteReasonFast(rawIncomplete); fb || bt {
+		return "", fb, bt
+	}
+	if _, fb, bt := parseResponsesOutputFast(rawOutput, false); fb || bt {
+		return "", fb, bt
+	}
+	return "", false, false
+}
+
+func parseResponsesObjectFast(raw []byte) (id, model rawStr, stop string, usage rUsage, hasUsage, fallback, badType bool) {
+	if len(raw) == 0 || raw[0] != '{' {
+		return rawStr{}, rawStr{}, "", rUsage{}, false, false, true
+	}
+	var rawID, rawModel, rawStatus, rawIncomplete, rawOutput, rawUsage []byte
+	ok := wire.VisitObjectFields(raw, func(f wire.TopLevelField) bool {
+		if f.HasEscape || f.HasNonASCII {
+			fallback = true
+			return false
+		}
+		k := raw[f.KeyStart+1 : f.KeyEnd-1]
+		v := raw[f.ValStart:f.ValEnd]
+		switch string(k) {
+		case "id":
+			rawID = v
+		case "model":
+			rawModel = v
+		case "status":
+			rawStatus = v
+		case "incomplete_details":
+			rawIncomplete = v
+		case "output":
+			rawOutput = v
+		case "usage":
+			rawUsage = v
+		default:
+			if hasASCIIUpper(k) {
+				switch len(k) {
+				case 2:
+					if wire.EqualFoldASCIIBytes(k, "id") {
+						fallback = true
+						return false
+					}
+				case 5:
+					if wire.EqualFoldASCIIBytes(k, "model") || wire.EqualFoldASCIIBytes(k, "usage") {
+						fallback = true
+						return false
+					}
+				case 6:
+					if wire.EqualFoldASCIIBytes(k, "status") || wire.EqualFoldASCIIBytes(k, "output") {
+						fallback = true
+						return false
+					}
+				case 18:
+					if wire.EqualFoldASCIIBytes(k, "incomplete_details") {
+						fallback = true
+						return false
+					}
+				}
+			}
+		}
+		return true
+	})
+	if fallback {
+		return rawStr{}, rawStr{}, "", rUsage{}, false, true, false
+	}
+	if !ok {
+		return rawStr{}, rawStr{}, "", rUsage{}, false, false, true
+	}
+	idVal, idOK := decodeRawStr(rawID)
+	modelVal, modelOK := decodeRawStr(rawModel)
+	statusVal, statusOK := decodeRawStr(rawStatus)
+	if !idOK || !modelOK || !statusOK {
+		return rawStr{}, rawStr{}, "", rUsage{}, false, false, true
+	}
+	stopStr, fb, bt := responsesStopReasonFast(statusVal, rawIncomplete, rawOutput)
+	if fb || bt {
+		return rawStr{}, rawStr{}, "", rUsage{}, false, fb, bt
+	}
+	if len(rawUsage) > 0 && !bytes.Equal(rawUsage, nullLiteral) {
+		if rawUsage[0] != '{' {
+			return rawStr{}, rawStr{}, "", rUsage{}, false, false, true
+		}
+		if parsed, uok := parseResponsesUsageFast(rawUsage); uok {
+			usage = parsed
+			hasUsage = true
+		} else if parsed, uok := parseResponsesUsageSlow(rawUsage); uok {
+			usage = parsed
+			hasUsage = true
+		} else {
+			return rawStr{}, rawStr{}, "", rUsage{}, false, false, true
+		}
+	}
+	return idVal, modelVal, stopStr, usage, hasUsage, false, false
+}
+
+func (s *Sniffer) parseJSON(b []byte) bool {
+	if s.proto == wire.Gemini {
+		return s.parseGeminiJSON(b)
 	}
 	var fieldBuf [16]wire.TopLevelField
 	fn, overflow, ok := wire.ScanTopLevelFields(b, fieldBuf[:])
@@ -679,64 +1541,69 @@ func (s *Sniffer) parseJSON(b []byte) bool {
 		if !idOK || !modelOK {
 			return true
 		}
-		var respID, respModel, respStop string
-		var respUsage *rUsage
+		var (
+			respIDVal, respModelVal rawStr
+			respStop                string
+			respUsage               rUsage
+			hasRespUsage            bool
+		)
 		if len(rawResponse) > 0 && !bytes.Equal(rawResponse, nullLiteral) {
-			var resp struct {
-				ID                string                      `json:"id"`
-				Model             string                      `json:"model"`
-				Status            string                      `json:"status"`
-				IncompleteDetails *responsesIncompleteDetails `json:"incomplete_details"`
-				Output            []responsesOutputType       `json:"output"`
-				Usage             *rUsage                     `json:"usage"`
-			}
-			if json.Unmarshal(rawResponse, &resp) != nil {
+			var fb, bt bool
+			respIDVal, respModelVal, respStop, respUsage, hasRespUsage, fb, bt = parseResponsesObjectFast(rawResponse)
+			if fb {
+				s.parseSlowJSON(b)
 				return true
 			}
-			respID, respModel, respUsage = resp.ID, resp.Model, resp.Usage
-			respStop = responsesStopReason(resp.Status, resp.IncompleteDetails, resp.Output)
+			if bt {
+				return true
+			}
 		} else if len(rawStatus) > 0 && !bytes.Equal(rawStatus, nullLiteral) {
 			if stVal, ok := decodeRawStr(rawStatus); ok && !stVal.empty() {
-				var inc *responsesIncompleteDetails
-				if len(rawIncompleteDetails) > 0 && !bytes.Equal(rawIncompleteDetails, nullLiteral) {
-					var parsed responsesIncompleteDetails
-					if json.Unmarshal(rawIncompleteDetails, &parsed) == nil {
-						inc = &parsed
-					}
+				stStop, fb, bt := responsesStopReasonFast(stVal, rawIncompleteDetails, rawOutput)
+				if fb {
+					s.parseSlowJSON(b)
+					return true
 				}
-				var out []responsesOutputType
-				if len(rawOutput) > 0 && !bytes.Equal(rawOutput, nullLiteral) {
-					_ = json.Unmarshal(rawOutput, &out)
+				if !bt {
+					respStop = stStop
 				}
-				var stStr string
-				stVal.assignTo(&stStr)
-				respStop = responsesStopReason(stStr, inc, out)
 			}
 		}
-		var ru *rUsage
+		var (
+			ru       rUsage
+			hasUsage bool
+		)
 		if len(rawUsage) > 0 && !bytes.Equal(rawUsage, nullLiteral) {
-			var parsed rUsage
-			if json.Unmarshal(rawUsage, &parsed) != nil {
+			if rawUsage[0] == '{' {
+				if parsed, uok := parseResponsesUsageFast(rawUsage); uok {
+					ru = parsed
+					hasUsage = true
+				} else if parsed, uok := parseResponsesUsageSlow(rawUsage); uok {
+					ru = parsed
+					hasUsage = true
+				} else {
+					return true
+				}
+			} else {
 				return true
 			}
-			ru = &parsed
 		}
 		if s.sse && s.firstContent.IsZero() && isResponsesContentEventRaw(evType) {
 			s.firstContent = time.Now()
 		}
 		if !s.sse {
 			idVal.assignTo(&s.u.ResponseID)
-		} else if evType.hasPrefix("response.") && respID != "" {
-			s.u.ResponseID = respID
+		} else if evType.hasPrefix("response.") && !respIDVal.empty() {
+			respIDVal.assignTo(&s.u.ResponseID)
 		}
 		if respStop != "" {
 			s.u.Stop = respStop
 		}
-		s.saw(respModel)
+		respModelVal.assignTo(&s.served)
 		modelVal.assignTo(&s.served)
-		if respUsage != nil {
+		if hasRespUsage {
 			s.u.add(respUsage.usage())
-		} else if ru != nil {
+		} else if hasUsage {
 			s.u.add(ru.usage())
 		}
 
