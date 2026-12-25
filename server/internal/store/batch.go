@@ -13,6 +13,92 @@ import (
 
 var errBatchQueued = errors.New("store: sqlc query queued into pgx.Batch")
 
+func (s *Store) WithScopeReadBatch(ctx context.Context, scope Scope, steps ...func(q *sqlc.Queries) error) error {
+	if len(steps) == 0 {
+		return nil
+	}
+	if s == nil || s.pool == nil {
+		return errors.New("store pool is nil")
+	}
+	scope.ReadOnly = true
+
+	batch := &pgx.Batch{}
+	batch.Queue(scopeBeginSQL(scope))
+	batch.Queue(setScopeSQL, scope.TenantID, scope.UserID, scopePlatformArg(scope))
+
+	capDB := &batchCaptureDBTX{batch: batch}
+	capQ := sqlc.New(capDB)
+	stepQueued := make([]bool, len(steps))
+	queryCount := 0
+	for i, step := range steps {
+		before := batch.Len()
+		err := step(capQ)
+		if err != nil && !errors.Is(err, errBatchQueued) {
+			return err
+		}
+		after := batch.Len()
+		if after-before > 1 {
+			return fmt.Errorf("store.WithScopeReadBatch: step %d queued %d queries (max 1)", i, after-before)
+		}
+		if after > before {
+			stepQueued[i] = true
+			queryCount++
+		}
+	}
+	if queryCount == 0 {
+		return nil
+	}
+	batch.Queue("commit")
+
+	conn, err := s.pool.Acquire(ctx)
+	if err != nil {
+		return fmt.Errorf("begin tx: %w", err)
+	}
+	defer conn.Release()
+
+	pgxConn := conn.Conn()
+	br := pgxConn.SendBatch(ctx, batch)
+	brClosed := false
+	defer func() {
+		if !brClosed {
+			_ = br.Close()
+		}
+		cleanupTxConn(ctx, pgxConn)
+	}()
+
+	if _, err := br.Exec(); err != nil {
+		return fmt.Errorf("begin tx: %w", err)
+	}
+	if _, err := br.Exec(); err != nil {
+		return fmt.Errorf("set scope: %w", err)
+	}
+
+	repDB := &batchReplayDBTX{br: br, limit: queryCount}
+	repQ := sqlc.New(repDB)
+	for i, step := range steps {
+		if !stepQueued[i] {
+			continue
+		}
+		if err := step(repQ); err != nil {
+			return err
+		}
+	}
+
+	tag, commitErr := br.Exec()
+	closeErr := br.Close()
+	brClosed = true
+	if commitErr != nil {
+		return fmt.Errorf("commit tx: %w", commitErr)
+	}
+	if tag.String() == "ROLLBACK" {
+		return fmt.Errorf("commit tx: %w", pgx.ErrTxCommitRollback)
+	}
+	if closeErr != nil {
+		return fmt.Errorf("close scope read batch: %w", closeErr)
+	}
+	return nil
+}
+
 func Batch(ctx context.Context, tx pgx.Tx, q *sqlc.Queries, steps ...func(q *sqlc.Queries) error) error {
 	if len(steps) == 0 {
 		return nil

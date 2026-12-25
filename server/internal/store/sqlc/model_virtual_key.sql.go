@@ -216,6 +216,94 @@ func (q *Queries) GetModelVirtualKeyAuth(ctx context.Context, arg GetModelVirtua
 	return i, err
 }
 
+const getModelVirtualKeyAuthByID = `-- name: GetModelVirtualKeyAuthByID :one
+SELECT k.id, k.tenant_id, k.user_id, k.project_id, coalesce(k.instance_id, '')::text AS instance_id,
+       k.route_group_ids, k.model_patterns, k.secret_hash, k.expires_at, k.revoked_at, k.last_used_at,
+       k.budget_usd_daily, k.budget_usd_monthly, k.budget_tokens_daily, k.max_concurrency,
+       t.status AS tenant_status, t.security_policy,
+       p.status AS project_status,
+       coalesce(u.status, '')::text AS user_status,
+       coalesce(m.status, '')::text AS membership_status,
+       (pm.user_id IS NOT NULL)::boolean AS in_project,
+       (i.id IS NOT NULL)::boolean AS instance_found,
+       coalesce(i.state, '')::text AS instance_state,
+       coalesce(i.owner_id, '')::text AS instance_owner_id,
+       coalesce(i.project_id, '')::text AS instance_project_id,
+       coalesce((SELECT ps.model_gateway FROM platform_settings ps WHERE ps.id = 'default'), '{}'::jsonb)::jsonb AS model_gateway_settings
+FROM model_virtual_keys k
+JOIN tenants t ON t.id = k.tenant_id
+JOIN projects p ON p.tenant_id = k.tenant_id AND p.id = k.project_id
+LEFT JOIN users u ON u.id = k.user_id
+LEFT JOIN memberships m ON m.tenant_id = k.tenant_id AND m.user_id = k.user_id
+LEFT JOIN project_members pm ON pm.tenant_id = k.tenant_id AND pm.project_id = k.project_id AND pm.user_id = k.user_id
+LEFT JOIN agent_instances i ON i.tenant_id = k.tenant_id AND i.id = k.instance_id
+WHERE k.id = $1
+`
+
+type GetModelVirtualKeyAuthByIDRow struct {
+	ID                   string
+	TenantID             string
+	UserID               string
+	ProjectID            string
+	InstanceID           string
+	RouteGroupIds        []string
+	ModelPatterns        []string
+	SecretHash           string
+	ExpiresAt            pgtype.Timestamptz
+	RevokedAt            pgtype.Timestamptz
+	LastUsedAt           pgtype.Timestamptz
+	BudgetUsdDaily       pgtype.Numeric
+	BudgetUsdMonthly     pgtype.Numeric
+	BudgetTokensDaily    pgtype.Int8
+	MaxConcurrency       pgtype.Int4
+	TenantStatus         string
+	SecurityPolicy       []byte
+	ProjectStatus        string
+	UserStatus           string
+	MembershipStatus     string
+	InProject            bool
+	InstanceFound        bool
+	InstanceState        string
+	InstanceOwnerID      string
+	InstanceProjectID    string
+	ModelGatewaySettings []byte
+}
+
+// scope: credential 模型网关鉴权按虚拟 Key ID 单次读取归属租户、权限快照与平台审计开关。
+func (q *Queries) GetModelVirtualKeyAuthByID(ctx context.Context, id string) (GetModelVirtualKeyAuthByIDRow, error) {
+	row := q.db.QueryRow(ctx, getModelVirtualKeyAuthByID, id)
+	var i GetModelVirtualKeyAuthByIDRow
+	err := row.Scan(
+		&i.ID,
+		&i.TenantID,
+		&i.UserID,
+		&i.ProjectID,
+		&i.InstanceID,
+		&i.RouteGroupIds,
+		&i.ModelPatterns,
+		&i.SecretHash,
+		&i.ExpiresAt,
+		&i.RevokedAt,
+		&i.LastUsedAt,
+		&i.BudgetUsdDaily,
+		&i.BudgetUsdMonthly,
+		&i.BudgetTokensDaily,
+		&i.MaxConcurrency,
+		&i.TenantStatus,
+		&i.SecurityPolicy,
+		&i.ProjectStatus,
+		&i.UserStatus,
+		&i.MembershipStatus,
+		&i.InProject,
+		&i.InstanceFound,
+		&i.InstanceState,
+		&i.InstanceOwnerID,
+		&i.InstanceProjectID,
+		&i.ModelGatewaySettings,
+	)
+	return i, err
+}
+
 const getModelVirtualKeyForUpdate = `-- name: GetModelVirtualKeyForUpdate :one
 SELECT id, tenant_id, user_id, project_id, instance_id, name, route_group_ids, model_patterns, secret_hash, last4, expires_at, revoked_at, revoked_reason, revoked_by, rotated_at, last_used_at, created_by, created_at, updated_at, budget_usd_daily, budget_usd_monthly, budget_tokens_daily, max_concurrency FROM model_virtual_keys WHERE tenant_id = $1 AND id = $2 FOR UPDATE
 `
@@ -674,6 +762,15 @@ type LockModelVirtualKeyQuotaParams struct {
 // 同一成员跨项目共用租户内的上限；签发与过期 Key 轮换在计数前取事务锁，提交或回滚时自动释放。
 func (q *Queries) LockModelVirtualKeyQuota(ctx context.Context, arg LockModelVirtualKeyQuotaParams) error {
 	_, err := q.db.Exec(ctx, lockModelVirtualKeyQuota, arg.TenantID, arg.UserID)
+	return err
+}
+
+const notifyModelGatewayCache = `-- name: NotifyModelGatewayCache :exec
+SELECT pg_notify('og_model_gateway_cache', $1::text)
+`
+
+func (q *Queries) NotifyModelGatewayCache(ctx context.Context, payload string) error {
+	_, err := q.db.Exec(ctx, notifyModelGatewayCache, payload)
 	return err
 }
 

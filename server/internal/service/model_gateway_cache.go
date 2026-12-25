@@ -43,8 +43,9 @@ type storeNotifier interface {
 }
 
 type modelGatewayCacheBus struct {
-	regMu      sync.Mutex
-	registered []weak.Pointer[CredentialService]
+	regMu        sync.Mutex
+	registered   []weak.Pointer[CredentialService]
+	vkRegistered []weak.Pointer[ModelVirtualKeyAuthService]
 
 	pubMu     sync.RWMutex
 	publisher pubsub.Publisher
@@ -69,6 +70,25 @@ func (b *modelGatewayCacheBus) register(s *CredentialService) {
 		b.registered = live
 	}
 	b.registered = append(b.registered, weak.Make(s))
+}
+
+func (b *modelGatewayCacheBus) registerVirtualKeyAuth(s *ModelVirtualKeyAuthService) {
+	if s == nil {
+		return
+	}
+	b.regMu.Lock()
+	defer b.regMu.Unlock()
+	if len(b.vkRegistered) >= 32 {
+		live := b.vkRegistered[:0]
+		for _, wp := range b.vkRegistered {
+			if wp.Value() != nil {
+				live = append(live, wp)
+			}
+		}
+		clear(b.vkRegistered[len(live):])
+		b.vkRegistered = live
+	}
+	b.vkRegistered = append(b.vkRegistered, weak.Make(s))
 }
 
 func (b *modelGatewayCacheBus) setPublisher(pub pubsub.Publisher) {
@@ -96,9 +116,27 @@ func (b *modelGatewayCacheBus) notifyLocal(tenantID string) {
 	}
 	clear(b.registered[len(live):])
 	b.registered = live
+
+	vkLive := b.vkRegistered[:0]
+	var vkTargets []*ModelVirtualKeyAuthService
+	for _, wp := range b.vkRegistered {
+		if svc := wp.Value(); svc != nil {
+			vkLive = append(vkLive, wp)
+			vkTargets = append(vkTargets, svc)
+		}
+	}
+	clear(b.vkRegistered[len(vkLive):])
+	b.vkRegistered = vkLive
 	b.regMu.Unlock()
 
 	for _, svc := range targets {
+		if tenantID == "" {
+			svc.InvalidateAll()
+		} else {
+			svc.InvalidateTenant(tenantID)
+		}
+	}
+	for _, svc := range vkTargets {
 		if tenantID == "" {
 			svc.InvalidateAll()
 		} else {

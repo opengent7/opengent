@@ -2,6 +2,33 @@
 -- scope: credential 模型网关鉴权第一段按虚拟 Key ID 定位所属租户。
 SELECT id, tenant_id FROM model_virtual_keys WHERE id = sqlc.arg('id');
 
+-- name: GetModelVirtualKeyAuthByID :one
+-- scope: credential 模型网关鉴权按虚拟 Key ID 单次读取归属租户、权限快照与平台审计开关。
+SELECT k.id, k.tenant_id, k.user_id, k.project_id, coalesce(k.instance_id, '')::text AS instance_id,
+       k.route_group_ids, k.model_patterns, k.secret_hash, k.expires_at, k.revoked_at, k.last_used_at,
+       k.budget_usd_daily, k.budget_usd_monthly, k.budget_tokens_daily, k.max_concurrency,
+       t.status AS tenant_status, t.security_policy,
+       p.status AS project_status,
+       coalesce(u.status, '')::text AS user_status,
+       coalesce(m.status, '')::text AS membership_status,
+       (pm.user_id IS NOT NULL)::boolean AS in_project,
+       (i.id IS NOT NULL)::boolean AS instance_found,
+       coalesce(i.state, '')::text AS instance_state,
+       coalesce(i.owner_id, '')::text AS instance_owner_id,
+       coalesce(i.project_id, '')::text AS instance_project_id,
+       coalesce((SELECT ps.model_gateway FROM platform_settings ps WHERE ps.id = 'default'), '{}'::jsonb)::jsonb AS model_gateway_settings
+FROM model_virtual_keys k
+JOIN tenants t ON t.id = k.tenant_id
+JOIN projects p ON p.tenant_id = k.tenant_id AND p.id = k.project_id
+LEFT JOIN users u ON u.id = k.user_id
+LEFT JOIN memberships m ON m.tenant_id = k.tenant_id AND m.user_id = k.user_id
+LEFT JOIN project_members pm ON pm.tenant_id = k.tenant_id AND pm.project_id = k.project_id AND pm.user_id = k.user_id
+LEFT JOIN agent_instances i ON i.tenant_id = k.tenant_id AND i.id = k.instance_id
+WHERE k.id = sqlc.arg('id');
+
+-- name: NotifyModelGatewayCache :exec
+SELECT pg_notify('og_model_gateway_cache', sqlc.arg('payload')::text);
+
 -- name: GetModelVirtualKeyAuth :one
 SELECT k.id, k.tenant_id, k.user_id, k.project_id, coalesce(k.instance_id, '')::text AS instance_id,
        k.route_group_ids, k.model_patterns, k.secret_hash, k.expires_at, k.revoked_at, k.last_used_at,

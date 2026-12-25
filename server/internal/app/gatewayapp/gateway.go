@@ -109,6 +109,7 @@ func RunGateway(ctx context.Context, cfg *config.Gateway, logger *slog.Logger) e
 	}
 	var credErr <-chan error
 	var modelProxy *gateway.CredentialProxy
+	var pubBus pubsub.Bus
 	if cfg.Tunnel.CredentialListenAddr != "" {
 		box, err := newConfiguredSecretBox(cfg)
 		if err != nil {
@@ -116,6 +117,7 @@ func RunGateway(ctx context.Context, cfg *config.Gateway, logger *slog.Logger) e
 		}
 		bus := pubsub.NewPostgres(db.Pool(), logger.With("component", "pubsub"))
 		defer bus.Close()
+		pubBus = bus
 		service.SetModelGatewayCachePublisher(bus)
 		proxy, err := newCredentialProxyWithDeps(cfg, db, ca, box, instances, clk, limiters, bus, logger.With("component", "credential-proxy"))
 		if err != nil {
@@ -154,7 +156,19 @@ func RunGateway(ctx context.Context, cfg *config.Gateway, logger *slog.Logger) e
 	}
 	var httpErr <-chan error
 	if cfg.HTTP.Addr != "" {
-		h, err := GatewayHandler(cfg, GatewayDeps{DB: db, Hub: nodes, CA: ca, ModelProxy: modelProxy, Queue: queue, Translator: tr, RateLimiters: limiters}, logger)
+		var closers []func()
+		defer func() {
+			for i := len(closers) - 1; i >= 0; i-- {
+				closers[i]()
+			}
+		}()
+		h, err := GatewayHandler(cfg, GatewayDeps{
+			DB: db, Hub: nodes, CA: ca, ModelProxy: modelProxy, Queue: queue, Translator: tr, RateLimiters: limiters,
+			PubSub: pubBus,
+			OnClose: func(fn func()) {
+				closers = append(closers, fn)
+			},
+		}, logger)
 		if err != nil {
 			return err
 		}
@@ -240,6 +254,8 @@ type GatewayDeps struct {
 	Queue                        *lifecycle.Queue
 	Translator                   *i18n.Translator
 	RateLimiters                 *ratelimit.Factory
+	PubSub                       pubsub.Bus
+	OnClose                      func(func())
 }
 
 func GatewayHandler(cfg *config.Gateway, deps GatewayDeps, logger *slog.Logger) (http.Handler, error) {
@@ -276,7 +292,7 @@ func GatewayHandler(cfg *config.Gateway, deps GatewayDeps, logger *slog.Logger) 
 			return nil, fmt.Errorf("model_gateway.public_url: %w", err)
 		}
 		opts.ModelKeyHost = u.Hostname()
-		if opts.ModelKeys, err = newModelKeyEntryWithLimiters(cfg.ModelGateway, deps.ModelProxy, deps.DB, clock.Real{}, deps.RateLimiters, logger.With("component", "model-key-entry")); err != nil {
+		if opts.ModelKeys, err = newModelKeyEntryWithLimiters(cfg.ModelGateway, deps.ModelProxy, deps.DB, clock.Real{}, deps.RateLimiters, deps.PubSub, deps.OnClose, logger.With("component", "model-key-entry")); err != nil {
 			return nil, err
 		}
 	}
@@ -477,10 +493,14 @@ func ServeCredentials(cfg *config.Gateway, db *store.Store, ca *pki.CA, clk cloc
 }
 
 func NewModelKeyEntry(mg config.ModelGateway, proxy *gateway.CredentialProxy, db *store.Store, clk clock.Clock, logger *slog.Logger) (http.Handler, error) {
-	return newModelKeyEntryWithLimiters(mg, proxy, db, clk, nil, logger)
+	return newModelKeyEntryWithLimiters(mg, proxy, db, clk, nil, nil, nil, logger)
 }
 
-func newModelKeyEntryWithLimiters(mg config.ModelGateway, proxy *gateway.CredentialProxy, db *store.Store, clk clock.Clock, limiters *ratelimit.Factory, logger *slog.Logger) (http.Handler, error) {
+func NewModelKeyEntryWithPubSub(mg config.ModelGateway, proxy *gateway.CredentialProxy, db *store.Store, clk clock.Clock, bus pubsub.Bus, onClose func(func()), logger *slog.Logger) (http.Handler, error) {
+	return newModelKeyEntryWithLimiters(mg, proxy, db, clk, nil, bus, onClose, logger)
+}
+
+func newModelKeyEntryWithLimiters(mg config.ModelGateway, proxy *gateway.CredentialProxy, db *store.Store, clk clock.Clock, limiters *ratelimit.Factory, bus pubsub.Bus, onClose func(func()), logger *slog.Logger) (http.Handler, error) {
 	if proxy == nil || proxy.ModelGateway == nil {
 		return http.NotFoundHandler(), nil
 	}
@@ -494,6 +514,16 @@ func newModelKeyEntryWithLimiters(mg config.ModelGateway, proxy *gateway.Credent
 	keyProxy.Limiter = newLimiter("gw:model-key", credentialRateLimit, time.Minute)
 	keyProxy.Logger = logger
 	keys := service.NewModelVirtualKeyAuthService(db, clk, logger).WithAudit(audit.NewRecorder(clk))
+	if bus != nil {
+		cacheLogger := logger
+		if cacheLogger != nil {
+			cacheLogger = cacheLogger.With("component", "model-virtual-key-cache")
+		}
+		keys.AttachPubSub(bus, cacheLogger)
+		if onClose != nil {
+			onClose(func() { _ = keys.Close() })
+		}
+	}
 	entry := &gateway.ModelKeyEntry{Proxy: keyProxy, Keys: keys}
 	if mg.PublicIPRateLimit > 0 {
 		entry.IPLimiter = newLimiter("gw:model-key:ip", mg.PublicIPRateLimit, time.Minute)

@@ -268,16 +268,12 @@ type SessionTxRunner interface {
 	WithScope(ctx context.Context, scope Scope, fn func(q *sqlc.Queries) error) error
 }
 
-type txBeginner interface {
-	BeginTx(ctx context.Context, txOptions pgx.TxOptions) (pgx.Tx, error)
-}
-
 type sessionTxRunner struct {
 	conn *pgxpool.Conn
 }
 
 func (r *sessionTxRunner) WithScope(ctx context.Context, scope Scope, fn func(q *sqlc.Queries) error) error {
-	return runScopeTx(ctx, r.conn, scope, func(q *sqlc.Queries, _ pgx.Tx) error { return fn(q) })
+	return runScopeTxOnConn(ctx, r.conn.Conn(), nil, scope, func(q *sqlc.Queries, _ pgx.Tx) error { return fn(q) })
 }
 
 func ParsePGLockTimeoutMS(raw string) int64 {
@@ -419,22 +415,103 @@ func (s *Store) TryWithAdvisoryLock(ctx context.Context, lockKey string, fn func
 	return true, fn()
 }
 
-func (s *Store) WithScopeTx(ctx context.Context, scope Scope, fn func(q *sqlc.Queries, tx pgx.Tx) error) error {
-	return runScopeTx(ctx, s.pool, scope, fn)
+const setScopeSQL = "SELECT set_config('app.tenant_id', $1, true), set_config('app.user_id', $2, true), set_config('app.platform_scope', $3, true)"
+
+func scopeBeginSQL(scope Scope) string {
+	switch {
+	case scope.RepeatableRead && scope.ReadOnly:
+		return "begin isolation level repeatable read read only"
+	case scope.RepeatableRead:
+		return "begin isolation level repeatable read"
+	case scope.ReadOnly:
+		return "begin read only"
+	default:
+		return "begin"
+	}
 }
 
-func runScopeTx(ctx context.Context, beginner txBeginner, scope Scope, fn func(q *sqlc.Queries, tx pgx.Tx) error) (err error) {
-	opts := pgx.TxOptions{}
-	if scope.ReadOnly {
-		opts.AccessMode = pgx.ReadOnly
+func scopePlatformArg(scope Scope) string {
+	if scope.Platform {
+		return "on"
 	}
-	if scope.RepeatableRead {
-		opts.IsoLevel = pgx.RepeatableRead
+	return ""
+}
+
+func closeConnBestEffort(ctx context.Context, conn *pgx.Conn) {
+	if conn == nil || conn.IsClosed() {
+		return
 	}
-	tx, err := beginner.BeginTx(ctx, opts)
+	baseCtx := context.Background()
+	if ctx != nil {
+		baseCtx = context.WithoutCancel(ctx)
+	}
+	closeCtx, cancel := context.WithTimeout(baseCtx, 5*time.Second)
+	_ = conn.Close(closeCtx)
+	cancel()
+}
+
+func cleanupTxConn(ctx context.Context, conn *pgx.Conn) {
+	if conn == nil || conn.IsClosed() {
+		return
+	}
+	pgConn := conn.PgConn()
+	if pgConn.IsBusy() {
+		closeConnBestEffort(ctx, conn)
+		return
+	}
+	if pgConn.TxStatus() != 'I' {
+		baseCtx := context.Background()
+		if ctx != nil {
+			baseCtx = context.WithoutCancel(ctx)
+		}
+		rbCtx, cancel := context.WithTimeout(baseCtx, 5*time.Second)
+		_, rbErr := conn.Exec(rbCtx, "rollback")
+		cancel()
+		if rbErr != nil || conn.IsClosed() || conn.PgConn().IsBusy() || conn.PgConn().TxStatus() != 'I' {
+			closeConnBestEffort(ctx, conn)
+		}
+	}
+}
+
+func (s *Store) WithScopeTx(ctx context.Context, scope Scope, fn func(q *sqlc.Queries, tx pgx.Tx) error) error {
+	conn, err := s.pool.Acquire(ctx)
 	if err != nil {
 		return fmt.Errorf("begin tx: %w", err)
 	}
+	return runScopeTxOnConn(ctx, conn.Conn(), conn.Release, scope, fn)
+}
+
+func runScopeTxOnConn(ctx context.Context, conn *pgx.Conn, release func(), scope Scope, fn func(q *sqlc.Queries, tx pgx.Tx) error) (err error) {
+	batch := &pgx.Batch{}
+	batch.Queue(scopeBeginSQL(scope))
+	batch.Queue(setScopeSQL, scope.TenantID, scope.UserID, scopePlatformArg(scope))
+
+	br := conn.SendBatch(ctx, batch)
+	handOff := false
+	defer func() {
+		if handOff {
+			return
+		}
+		_ = br.Close()
+		cleanupTxConn(ctx, conn)
+		if release != nil {
+			release()
+		}
+	}()
+
+	if _, beginErr := br.Exec(); beginErr != nil {
+		return fmt.Errorf("begin tx: %w", beginErr)
+	}
+	if _, scopeErr := br.Exec(); scopeErr != nil {
+		return fmt.Errorf("set scope: %w", scopeErr)
+	}
+	if closeErr := br.Close(); closeErr != nil {
+		return fmt.Errorf("set scope: %w", closeErr)
+	}
+
+	tx := &scopedTx{conn: conn, release: release}
+	handOff = true
+
 	committed := false
 	defer func() {
 		if committed {
@@ -446,15 +523,6 @@ func runScopeTx(ctx context.Context, beginner txBeginner, scope Scope, fn func(q
 			err = errors.Join(err, fmt.Errorf("rollback: %w", rbErr))
 		}
 	}()
-	platform := ""
-	if scope.Platform {
-		platform = "on"
-	}
-	if _, err = tx.Exec(ctx,
-		"SELECT set_config('app.tenant_id', $1, true), set_config('app.user_id', $2, true), set_config('app.platform_scope', $3, true)",
-		scope.TenantID, scope.UserID, platform); err != nil {
-		return fmt.Errorf("set scope: %w", err)
-	}
 	if err = fn(sqlc.New(tx), tx); err != nil {
 		return err
 	}
@@ -464,6 +532,217 @@ func runScopeTx(ctx context.Context, beginner txBeginner, scope Scope, fn func(q
 	committed = true
 	return nil
 }
+
+type scopedTx struct {
+	conn         *pgx.Conn
+	release      func()
+	savepointNum int64
+	closed       bool
+}
+
+func (tx *scopedTx) releaseConn() {
+	if tx.release != nil {
+		rel := tx.release
+		tx.release = nil
+		rel()
+	}
+}
+
+func (tx *scopedTx) Begin(ctx context.Context) (pgx.Tx, error) {
+	if tx.closed {
+		return nil, pgx.ErrTxClosed
+	}
+	tx.savepointNum++
+	if _, err := tx.conn.Exec(ctx, "savepoint sp_"+strconv.FormatInt(tx.savepointNum, 10)); err != nil {
+		return nil, err
+	}
+	return &scopedNestedTx{tx: tx, savepointNum: tx.savepointNum}, nil
+}
+
+func (tx *scopedTx) Commit(ctx context.Context) error {
+	if tx.closed {
+		return pgx.ErrTxClosed
+	}
+	tx.closed = true
+	defer tx.releaseConn()
+
+	tag, err := tx.conn.Exec(ctx, "commit")
+	if err != nil {
+		if !tx.conn.IsClosed() && (tx.conn.PgConn().IsBusy() || tx.conn.PgConn().TxStatus() != 'I') {
+			closeConnBestEffort(ctx, tx.conn)
+		}
+		return err
+	}
+	if tag.String() == "ROLLBACK" {
+		return pgx.ErrTxCommitRollback
+	}
+	return nil
+}
+
+func (tx *scopedTx) Rollback(ctx context.Context) error {
+	if tx.closed {
+		return pgx.ErrTxClosed
+	}
+	tx.closed = true
+	defer tx.releaseConn()
+
+	_, err := tx.conn.Exec(ctx, "rollback")
+	if err != nil || (!tx.conn.IsClosed() && (tx.conn.PgConn().IsBusy() || tx.conn.PgConn().TxStatus() != 'I')) {
+		closeConnBestEffort(ctx, tx.conn)
+	}
+	return err
+}
+
+func (tx *scopedTx) CopyFrom(ctx context.Context, tableName pgx.Identifier, columnNames []string, rowSrc pgx.CopyFromSource) (int64, error) {
+	if tx.closed {
+		return 0, pgx.ErrTxClosed
+	}
+	return tx.conn.CopyFrom(ctx, tableName, columnNames, rowSrc)
+}
+
+func (tx *scopedTx) SendBatch(ctx context.Context, b *pgx.Batch) pgx.BatchResults {
+	if tx.closed {
+		return closedBatchResults{err: pgx.ErrTxClosed}
+	}
+	return tx.conn.SendBatch(ctx, b)
+}
+
+func (tx *scopedTx) LargeObjects() pgx.LargeObjects {
+	return pgx.LargeObjects{}
+}
+
+func (tx *scopedTx) Prepare(ctx context.Context, name, sql string) (*pgconn.StatementDescription, error) {
+	if tx.closed {
+		return nil, pgx.ErrTxClosed
+	}
+	return tx.conn.Prepare(ctx, name, sql)
+}
+
+func (tx *scopedTx) Exec(ctx context.Context, sql string, arguments ...any) (pgconn.CommandTag, error) {
+	if tx.closed {
+		return pgconn.CommandTag{}, pgx.ErrTxClosed
+	}
+	return tx.conn.Exec(ctx, sql, arguments...)
+}
+
+func (tx *scopedTx) Query(ctx context.Context, sql string, args ...any) (pgx.Rows, error) {
+	if tx.closed {
+		return closedRows{err: pgx.ErrTxClosed}, pgx.ErrTxClosed
+	}
+	return tx.conn.Query(ctx, sql, args...)
+}
+
+func (tx *scopedTx) QueryRow(ctx context.Context, sql string, args ...any) pgx.Row {
+	if tx.closed {
+		return batchErrorRow{err: pgx.ErrTxClosed}
+	}
+	return tx.conn.QueryRow(ctx, sql, args...)
+}
+
+func (tx *scopedTx) Conn() *pgx.Conn {
+	return tx.conn
+}
+
+type scopedNestedTx struct {
+	tx           pgx.Tx
+	savepointNum int64
+	closed       bool
+}
+
+func (sp *scopedNestedTx) Begin(ctx context.Context) (pgx.Tx, error) {
+	if sp.closed {
+		return nil, pgx.ErrTxClosed
+	}
+	return sp.tx.Begin(ctx)
+}
+
+func (sp *scopedNestedTx) Commit(ctx context.Context) error {
+	if sp.closed {
+		return pgx.ErrTxClosed
+	}
+	_, err := sp.tx.Exec(ctx, "release savepoint sp_"+strconv.FormatInt(sp.savepointNum, 10))
+	sp.closed = true
+	return err
+}
+
+func (sp *scopedNestedTx) Rollback(ctx context.Context) error {
+	if sp.closed {
+		return pgx.ErrTxClosed
+	}
+	_, err := sp.tx.Exec(ctx, "rollback to savepoint sp_"+strconv.FormatInt(sp.savepointNum, 10))
+	sp.closed = true
+	return err
+}
+
+func (sp *scopedNestedTx) CopyFrom(ctx context.Context, tableName pgx.Identifier, columnNames []string, rowSrc pgx.CopyFromSource) (int64, error) {
+	if sp.closed {
+		return 0, pgx.ErrTxClosed
+	}
+	return sp.tx.CopyFrom(ctx, tableName, columnNames, rowSrc)
+}
+
+func (sp *scopedNestedTx) SendBatch(ctx context.Context, b *pgx.Batch) pgx.BatchResults {
+	if sp.closed {
+		return closedBatchResults{err: pgx.ErrTxClosed}
+	}
+	return sp.tx.SendBatch(ctx, b)
+}
+
+func (sp *scopedNestedTx) LargeObjects() pgx.LargeObjects {
+	return sp.tx.LargeObjects()
+}
+
+func (sp *scopedNestedTx) Prepare(ctx context.Context, name, sql string) (*pgconn.StatementDescription, error) {
+	if sp.closed {
+		return nil, pgx.ErrTxClosed
+	}
+	return sp.tx.Prepare(ctx, name, sql)
+}
+
+func (sp *scopedNestedTx) Exec(ctx context.Context, sql string, arguments ...any) (pgconn.CommandTag, error) {
+	if sp.closed {
+		return pgconn.CommandTag{}, pgx.ErrTxClosed
+	}
+	return sp.tx.Exec(ctx, sql, arguments...)
+}
+
+func (sp *scopedNestedTx) Query(ctx context.Context, sql string, args ...any) (pgx.Rows, error) {
+	if sp.closed {
+		return closedRows{err: pgx.ErrTxClosed}, pgx.ErrTxClosed
+	}
+	return sp.tx.Query(ctx, sql, args...)
+}
+
+func (sp *scopedNestedTx) QueryRow(ctx context.Context, sql string, args ...any) pgx.Row {
+	if sp.closed {
+		return batchErrorRow{err: pgx.ErrTxClosed}
+	}
+	return sp.tx.QueryRow(ctx, sql, args...)
+}
+
+func (sp *scopedNestedTx) Conn() *pgx.Conn {
+	return sp.tx.Conn()
+}
+
+type closedRows struct{ err error }
+
+func (r closedRows) Close()                                       {}
+func (r closedRows) Err() error                                   { return r.err }
+func (r closedRows) CommandTag() pgconn.CommandTag                { return pgconn.CommandTag{} }
+func (r closedRows) FieldDescriptions() []pgconn.FieldDescription { return nil }
+func (r closedRows) Next() bool                                   { return false }
+func (r closedRows) Scan(_ ...any) error                          { return r.err }
+func (r closedRows) Values() ([]any, error)                       { return nil, r.err }
+func (r closedRows) RawValues() [][]byte                          { return nil }
+func (r closedRows) Conn() *pgx.Conn                              { return nil }
+func (r closedRows) TypeMap() *pgtype.Map                         { return nil }
+
+type closedBatchResults struct{ err error }
+
+func (r closedBatchResults) Exec() (pgconn.CommandTag, error) { return pgconn.CommandTag{}, r.err }
+func (r closedBatchResults) Query() (pgx.Rows, error)         { return closedRows(r), r.err }
+func (r closedBatchResults) QueryRow() pgx.Row                { return batchErrorRow(r) }
+func (r closedBatchResults) Close() error                     { return r.err }
 
 func (s *Store) Pool() *pgxpool.Pool { return s.pool }
 

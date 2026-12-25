@@ -96,7 +96,7 @@ func (s *InstanceService) Transfer(ctx context.Context, instanceID, ownerID stri
 		deniedInstID string
 		deniedFrom   string
 	)
-	err = s.store.WithScopeTx(ctx, store.Scope{TenantID: sc.TenantID, UserID: p.UserID}, func(q *sqlc.Queries, _ pgx.Tx) error {
+	err = s.store.WithScopeTx(ctx, store.Scope{TenantID: sc.TenantID, UserID: p.UserID}, func(q *sqlc.Queries, tx pgx.Tx) error {
 		inst, err := s.lockForAction(ctx, q, sc.TenantID, instanceID, domain.ActionTransfer)
 		if err != nil {
 			return err
@@ -220,9 +220,12 @@ func (s *InstanceService) Transfer(ctx context.Context, instanceID, ownerID stri
 		if revokedGrants > 0 {
 			params["grants_revoked"] = revokedGrants
 		}
-		return s.audit.Record(ctx, q, audit.Entry{
+		if err := s.audit.Record(ctx, q, audit.Entry{
 			Action: "transferInstance", ResourceType: "instance", ResourceID: inst.ID, Params: params,
-		})
+		}); err != nil {
+			return err
+		}
+		return notifyModelGatewayConfigChangedTx(ctx, tx, inst.TenantID)
 	})
 	if err != nil {
 		if deniedReason != "" && s.audit != nil {
@@ -236,5 +239,6 @@ func (s *InstanceService) Transfer(ctx context.Context, instanceID, ownerID stri
 		}
 		return InstanceView{}, fmt.Errorf("transfer instance %s: %w", instanceID, instanceErr(err))
 	}
+	invalidateModelGatewayCache(sc.TenantID)
 	return newInstanceView(out), nil
 }

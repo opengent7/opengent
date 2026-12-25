@@ -377,15 +377,22 @@ func (s *ProjectService) ChangeStatus(ctx context.Context, projectID, op string)
 				return err
 			}
 		}
-		return s.audit.Record(ctx, q, audit.Entry{
+		if err := s.audit.Record(ctx, q, audit.Entry{
 			Action: op + "Project", ResourceType: "project", ResourceID: p.ID,
 			Params: map[string]any{"from": p.Status, "to": next, "instances_stopping": stopped, "model_keys_revoked": keys},
-		})
+		}); err != nil {
+			return err
+		}
+		return notifyModelGatewayConfigChangedTx(ctx, tx, p.TenantID)
 	})
+	if err == nil {
+		invalidateModelGatewayCache(out.TenantID)
+	}
 	return newProjectView(out), err
 }
 
 func (s *ProjectService) Delete(ctx context.Context, projectID string) error {
+	var deletedTenantID string
 	if s.snapshots != nil {
 		var (
 			tenantID string
@@ -393,7 +400,7 @@ func (s *ProjectService) Delete(ctx context.Context, projectID string) error {
 			packInst []string
 			deleted  bool
 		)
-		if err := s.withProject(ctx, projectID, authz.ProjectDelete, func(q *sqlc.Queries, p sqlc.Project) error {
+		if err := s.withProjectTx(ctx, projectID, authz.ProjectDelete, func(q *sqlc.Queries, tx pgx.Tx, p sqlc.Project) error {
 			if err := q.LockProject(ctx, sqlc.LockProjectParams{TenantID: p.TenantID, ID: p.ID}); err != nil {
 				return err
 			}
@@ -414,15 +421,17 @@ func (s *ProjectService) Delete(ctx context.Context, projectID string) error {
 			if len(snapIDs) > 0 || len(packInst) > 0 {
 				return nil
 			}
-			if err := s.deleteProjectRow(ctx, q, p); err != nil {
+			if err := s.deleteProjectRow(ctx, q, tx, p); err != nil {
 				return err
 			}
+			deletedTenantID = p.TenantID
 			deleted = true
 			return nil
 		}); err != nil {
 			return err
 		}
 		if deleted {
+			invalidateModelGatewayCache(deletedTenantID)
 			return nil
 		}
 		for _, snapID := range snapIDs {
@@ -436,7 +445,7 @@ func (s *ProjectService) Delete(ctx context.Context, projectID string) error {
 			}
 		}
 	}
-	return s.withProject(ctx, projectID, authz.ProjectDelete, func(q *sqlc.Queries, p sqlc.Project) error {
+	err := s.withProjectTx(ctx, projectID, authz.ProjectDelete, func(q *sqlc.Queries, tx pgx.Tx, p sqlc.Project) error {
 		if err := q.LockProject(ctx, sqlc.LockProjectParams{TenantID: p.TenantID, ID: p.ID}); err != nil {
 			return err
 		}
@@ -447,17 +456,25 @@ func (s *ProjectService) Delete(ctx context.Context, projectID string) error {
 		if n > 0 {
 			return errs.New(errs.CodeInvalidState, "delete all instances in the project first").WithDetails(map[string]any{"instances": n})
 		}
-		return s.deleteProjectRow(ctx, q, p)
+		deletedTenantID = p.TenantID
+		return s.deleteProjectRow(ctx, q, tx, p)
 	})
+	if err == nil {
+		invalidateModelGatewayCache(deletedTenantID)
+	}
+	return err
 }
 
-func (s *ProjectService) deleteProjectRow(ctx context.Context, q *sqlc.Queries, p sqlc.Project) error {
+func (s *ProjectService) deleteProjectRow(ctx context.Context, q *sqlc.Queries, tx pgx.Tx, p sqlc.Project) error {
 	if _, err := q.DeleteProject(ctx, sqlc.DeleteProjectParams{TenantID: p.TenantID, ID: p.ID}); err != nil {
 		return err
 	}
-	return s.audit.Record(ctx, q, audit.Entry{
+	if err := s.audit.Record(ctx, q, audit.Entry{
 		Action: "deleteProject", ResourceType: "project", ResourceID: p.ID, Params: map[string]any{"slug": p.Slug},
-	})
+	}); err != nil {
+		return err
+	}
+	return notifyModelGatewayConfigChangedTx(ctx, tx, p.TenantID)
 }
 
 type ProjectMember struct {
@@ -566,7 +583,8 @@ func (s *ProjectService) UpdateMemberRole(ctx context.Context, projectID, userID
 }
 
 func (s *ProjectService) RemoveMember(ctx context.Context, projectID, userID string) error {
-	return s.withProjectTx(ctx, projectID, authz.ProjectManageMembers, func(q *sqlc.Queries, tx pgx.Tx, p sqlc.Project) error {
+	var tenantID string
+	err := s.withProjectTx(ctx, projectID, authz.ProjectManageMembers, func(q *sqlc.Queries, tx pgx.Tx, p sqlc.Project) error {
 		n, err := q.RemoveProjectMember(ctx, sqlc.RemoveProjectMemberParams{TenantID: p.TenantID, ProjectID: p.ID, UserID: userID})
 		if err != nil {
 			return err
@@ -593,11 +611,19 @@ func (s *ProjectService) RemoveMember(ctx context.Context, projectID, userID str
 		if err != nil {
 			return err
 		}
-		return s.audit.Record(ctx, q, audit.Entry{
+		if err := s.audit.Record(ctx, q, audit.Entry{
 			Action: "removeProjectMember", ResourceType: "project", ResourceID: p.ID,
 			Params: map[string]any{"user_id": userID, "instances_stopping": stopped, "model_keys_revoked": keys, "break_glass_revoked": revoked},
-		})
+		}); err != nil {
+			return err
+		}
+		tenantID = p.TenantID
+		return notifyModelGatewayConfigChangedTx(ctx, tx, p.TenantID)
 	})
+	if err == nil {
+		invalidateModelGatewayCache(tenantID)
+	}
+	return err
 }
 
 func currentUserID(ctx context.Context) string {

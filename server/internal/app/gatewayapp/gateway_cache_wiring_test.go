@@ -10,6 +10,7 @@ import (
 	"time"
 
 	"github.com/opengent7/opengent/server/internal/config"
+	"github.com/opengent7/opengent/server/internal/gateway"
 	"github.com/opengent7/opengent/server/internal/pkg/clock"
 	"github.com/opengent7/opengent/server/internal/pki"
 	"github.com/opengent7/opengent/server/internal/service"
@@ -108,5 +109,56 @@ func TestNewCredentialProxyWithPubSubLifecycle(t *testing.T) {
 	}
 	if creds.PubSubLive() {
 		t.Fatal("expected PubSubLive() == false after Close")
+	}
+}
+
+func TestNewModelKeyEntryFailClosedAndPubSubLifecycle(t *testing.T) {
+	cfg, ca := testGatewayConfigAndCA(t)
+	cfg.ModelGateway.Enabled = true
+	bus := &stubGatewayBus{}
+	proxy, err := NewCredentialProxyWithPubSub(cfg, nil, ca, clock.Real{}, bus, slog.New(slog.DiscardHandler))
+	if err != nil {
+		t.Fatalf("NewCredentialProxyWithPubSub: %v", err)
+	}
+	defer func() { _ = proxy.Close(context.Background()) }()
+
+	hNoPub, err := NewModelKeyEntry(cfg.ModelGateway, proxy, nil, clock.Real{}, slog.New(slog.DiscardHandler))
+	if err != nil {
+		t.Fatalf("NewModelKeyEntry: %v", err)
+	}
+	entryNoPub, ok := hNoPub.(*gateway.ModelKeyEntry)
+	if !ok {
+		t.Fatalf("expected *gateway.ModelKeyEntry, got %T", hNoPub)
+	}
+	vkNoPub, ok := entryNoPub.Keys.(*service.ModelVirtualKeyAuthService)
+	if !ok {
+		t.Fatalf("expected *service.ModelVirtualKeyAuthService, got %T", entryNoPub.Keys)
+	}
+	if vkNoPub.PubSubLive() {
+		t.Fatal("NewModelKeyEntry without pubsub must remain fail-closed")
+	}
+
+	var closers []func()
+	hWithPub, err := NewModelKeyEntryWithPubSub(cfg.ModelGateway, proxy, nil, clock.Real{}, bus, func(fn func()) {
+		closers = append(closers, fn)
+	}, slog.New(slog.DiscardHandler))
+	if err != nil {
+		t.Fatalf("NewModelKeyEntryWithPubSub: %v", err)
+	}
+	vkWithPub := hWithPub.(*gateway.ModelKeyEntry).Keys.(*service.ModelVirtualKeyAuthService)
+	ctx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
+	defer cancel()
+	if err := vkWithPub.WaitPubSubReady(ctx); err != nil {
+		t.Fatalf("WaitPubSubReady: %v", err)
+	}
+	if !vkWithPub.PubSubLive() {
+		t.Fatal("expected virtual key cache PubSubLive() == true")
+	}
+	if len(closers) != 1 {
+		t.Fatalf("expected 1 registered closer, got %d", len(closers))
+	}
+	closers[0]()
+	if vkWithPub.PubSubLive() {
+		t.Fatal("expected virtual key cache PubSubLive() == false after close")
 	}
 }

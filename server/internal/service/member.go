@@ -339,17 +339,24 @@ func (s *MemberService) Update(ctx context.Context, userID string, in MemberUpda
 				return err
 			}
 		}
-		return s.audit.Record(ctx, q, audit.Entry{
+		if err := s.audit.Record(ctx, q, audit.Entry{
 			Action: actionForMemberUpdate(ctx), ResourceType: "user", ResourceID: userID,
 			Params: map[string]any{
 				"from_role": m.Role, "to_role": role, "from_status": m.Status, "to_status": status, "instances_stopping": stopped,
 				"model_keys_revoked": keys,
 			},
-		})
+		}); err != nil {
+			return err
+		}
+		if status != m.Status || keys > 0 {
+			return notifyModelGatewayConfigChangedTx(ctx, tx, sc.TenantID)
+		}
+		return nil
 	})
 	if err != nil {
 		return nil, fmt.Errorf("update member %s: %w", userID, err)
 	}
+	invalidateModelGatewayCache(sc.TenantID)
 	return out, nil
 }
 

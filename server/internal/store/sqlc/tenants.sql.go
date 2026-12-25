@@ -526,6 +526,115 @@ func (q *Queries) MarkTenantDeleting(ctx context.Context, arg MarkTenantDeleting
 	return i, err
 }
 
+const resolveServiceAccountTenantByID = `-- name: ResolveServiceAccountTenantByID :one
+SELECT t.id, t.slug, t.status,
+       coalesce(m.role, '')::text AS role,
+       coalesce(m.status, '')::text AS membership_status,
+       (sa.id IS NOT NULL)::boolean AS service_account_found
+FROM tenants t
+LEFT JOIN memberships m ON m.tenant_id = t.id AND m.user_id = $1
+LEFT JOIN service_accounts sa ON sa.tenant_id = t.id AND sa.id = $1
+WHERE t.id = $2
+`
+
+type ResolveServiceAccountTenantByIDParams struct {
+	UserID string
+	ID     string
+}
+
+type ResolveServiceAccountTenantByIDRow struct {
+	ID                  string
+	Slug                string
+	Status              string
+	Role                string
+	MembershipStatus    string
+	ServiceAccountFound bool
+}
+
+func (q *Queries) ResolveServiceAccountTenantByID(ctx context.Context, arg ResolveServiceAccountTenantByIDParams) (ResolveServiceAccountTenantByIDRow, error) {
+	row := q.db.QueryRow(ctx, resolveServiceAccountTenantByID, arg.UserID, arg.ID)
+	var i ResolveServiceAccountTenantByIDRow
+	err := row.Scan(
+		&i.ID,
+		&i.Slug,
+		&i.Status,
+		&i.Role,
+		&i.MembershipStatus,
+		&i.ServiceAccountFound,
+	)
+	return i, err
+}
+
+const resolveTenantByID = `-- name: ResolveTenantByID :one
+SELECT t.id, t.slug, t.status,
+       coalesce(m.role, '')::text AS role,
+       coalesce(m.status, '')::text AS membership_status
+FROM tenants t
+LEFT JOIN memberships m ON m.tenant_id = t.id AND m.user_id = $1
+WHERE t.id = $2
+`
+
+type ResolveTenantByIDParams struct {
+	UserID string
+	ID     string
+}
+
+type ResolveTenantByIDRow struct {
+	ID               string
+	Slug             string
+	Status           string
+	Role             string
+	MembershipStatus string
+}
+
+func (q *Queries) ResolveTenantByID(ctx context.Context, arg ResolveTenantByIDParams) (ResolveTenantByIDRow, error) {
+	row := q.db.QueryRow(ctx, resolveTenantByID, arg.UserID, arg.ID)
+	var i ResolveTenantByIDRow
+	err := row.Scan(
+		&i.ID,
+		&i.Slug,
+		&i.Status,
+		&i.Role,
+		&i.MembershipStatus,
+	)
+	return i, err
+}
+
+const resolveTenantBySlug = `-- name: ResolveTenantBySlug :one
+SELECT t.id, t.slug, t.status,
+       coalesce(m.role, '')::text AS role,
+       coalesce(m.status, '')::text AS membership_status
+FROM tenants t
+LEFT JOIN memberships m ON m.tenant_id = t.id AND m.user_id = $1
+WHERE t.slug = $2
+`
+
+type ResolveTenantBySlugParams struct {
+	UserID string
+	Slug   string
+}
+
+type ResolveTenantBySlugRow struct {
+	ID               string
+	Slug             string
+	Status           string
+	Role             string
+	MembershipStatus string
+}
+
+func (q *Queries) ResolveTenantBySlug(ctx context.Context, arg ResolveTenantBySlugParams) (ResolveTenantBySlugRow, error) {
+	row := q.db.QueryRow(ctx, resolveTenantBySlug, arg.UserID, arg.Slug)
+	var i ResolveTenantBySlugRow
+	err := row.Scan(
+		&i.ID,
+		&i.Slug,
+		&i.Status,
+		&i.Role,
+		&i.MembershipStatus,
+	)
+	return i, err
+}
+
 const restoreDeletingTenant = `-- name: RestoreDeletingTenant :one
 UPDATE tenants SET status = coalesce(status_before_delete, 'suspended'), status_before_delete = NULL, delete_after = NULL, updated_at = now()
 WHERE id = $1 AND status = 'deleting' AND delete_after > $2

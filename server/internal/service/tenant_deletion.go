@@ -96,11 +96,15 @@ func (s *TenantDeletionService) RequestDeletion(ctx context.Context, confirmSlug
 			return err
 		}
 		v, err = loadView(ctx, q, t.ID)
-		return err
+		if err != nil {
+			return err
+		}
+		return notifyModelGatewayConfigChangedTx(ctx, tx, t.ID)
 	})
 	if err != nil {
 		return nil, fmt.Errorf("delete tenant %s: %w", sc.TenantID, err)
 	}
+	invalidateModelGatewayCache(sc.TenantID)
 	s.send(ctx, mails)
 	return v, nil
 }
@@ -115,7 +119,7 @@ func (s *TenantDeletionService) Restore(ctx context.Context) (*TenantView, error
 		v     *TenantView
 		mails []pendingNotice
 	)
-	err = s.store.WithScope(ctx, sc, func(q *sqlc.Queries) error {
+	err = s.store.WithScopeTx(ctx, sc, func(q *sqlc.Queries, tx pgx.Tx) error {
 		current, err := q.GetTenant(ctx, sc.TenantID)
 		if err != nil {
 			return err
@@ -136,11 +140,15 @@ func (s *TenantDeletionService) Restore(ctx context.Context) (*TenantView, error
 			return err
 		}
 		v, err = loadView(ctx, q, t.ID)
-		return err
+		if err != nil {
+			return err
+		}
+		return notifyModelGatewayConfigChangedTx(ctx, tx, sc.TenantID)
 	})
 	if err != nil {
 		return nil, fmt.Errorf("restore tenant %s: %w", sc.TenantID, err)
 	}
+	invalidateModelGatewayCache(sc.TenantID)
 	s.send(ctx, mails)
 	return v, nil
 }
@@ -210,7 +218,7 @@ func (s *TenantDeletionService) purge(ctx context.Context, t sqlc.Tenant) error 
 			}
 		}
 	}
-	return s.store.WithScopeTx(ctx, store.Scope{Platform: true}, func(q *sqlc.Queries, _ pgx.Tx) error {
+	err := s.store.WithScopeTx(ctx, store.Scope{Platform: true}, func(q *sqlc.Queries, tx pgx.Tx) error {
 		if err := s.audit.Record(ctx, q, audit.Entry{
 			TenantID: t.ID, ActorType: audit.ActorSystem, ActorID: "system",
 			Action: "purgeTenant", ResourceType: "tenant", ResourceID: t.ID,
@@ -224,9 +232,14 @@ func (s *TenantDeletionService) purge(ctx context.Context, t sqlc.Tenant) error 
 		}
 		if n == 1 {
 			s.logger.InfoContext(ctx, "tenant purged", "tenant_id", t.ID, "slug", t.Slug)
+			return notifyModelGatewayConfigChangedTx(ctx, tx, t.ID)
 		}
 		return nil
 	})
+	if err == nil {
+		invalidateModelGatewayCache(t.ID)
+	}
+	return err
 }
 
 func (s *TenantDeletionService) purgeInstances(ctx context.Context, t sqlc.Tenant) error {

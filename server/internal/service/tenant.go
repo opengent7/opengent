@@ -69,56 +69,99 @@ func loadView(ctx context.Context, q *sqlc.Queries, tenantID string) (*TenantVie
 	return newTenantView(t, plan)
 }
 
+type scopeReadBatcher interface {
+	WithScopeReadBatch(ctx context.Context, scope store.Scope, steps ...func(q *sqlc.Queries) error) error
+}
+
+func withScopeReadBatch(ctx context.Context, st Store, scope store.Scope, steps ...func(q *sqlc.Queries) error) error {
+	scope.ReadOnly = true
+	if b, ok := st.(scopeReadBatcher); ok && b != nil {
+		return b.WithScopeReadBatch(ctx, scope, steps...)
+	}
+	return st.WithScope(ctx, scope, func(q *sqlc.Queries) error {
+		for _, step := range steps {
+			if err := step(q); err != nil {
+				return err
+			}
+		}
+		return nil
+	})
+}
+
 func (s *TenantService) Resolve(ctx context.Context, id auth.Identity, ref string) (tenant.Scope, error) {
-	scope := store.Scope{UserID: id.UserID}
+	isID := ids.Valid(ids.Tenant, ref)
+	if id.IsServiceAccount() && isID {
+		var row sqlc.ResolveServiceAccountTenantByIDRow
+		err := withScopeReadBatch(ctx, s.store, store.Scope{TenantID: ref, UserID: id.UserID, ReadOnly: true}, func(q *sqlc.Queries) error {
+			var err error
+			row, err = q.ResolveServiceAccountTenantByID(ctx, sqlc.ResolveServiceAccountTenantByIDParams{ID: ref, UserID: id.UserID})
+			return err
+		})
+		if err != nil {
+			return tenant.Scope{}, notFoundOrWrap(err, "tenant", fmt.Sprintf("resolve tenant %q", ref))
+		}
+		role := ""
+		if row.MembershipStatus == "active" {
+			role = row.Role
+		}
+		if (role == "" && !id.IsSuperAdmin) || !row.ServiceAccountFound {
+			return tenant.Scope{}, errs.NotFound("tenant")
+		}
+		if !id.IsSuperAdmin && row.Status != domain.TenantActive && (row.Status != domain.TenantDeleting || role != authz.TenantAdmin) {
+			return tenant.Scope{}, errs.New(errs.CodeTenantSuspended, "tenant is suspended")
+		}
+		return tenant.Scope{TenantID: row.ID, Slug: row.Slug, Status: row.Status, Role: role, SuperAdmin: id.IsSuperAdmin}, nil
+	}
+
+	scope := store.Scope{UserID: id.UserID, ReadOnly: true}
 	if id.IsSuperAdmin {
-		scope = store.Scope{Platform: true}
+		scope = store.Scope{Platform: true, ReadOnly: true}
 	}
 	var (
-		t    sqlc.Tenant
-		role string
+		tenantID         string
+		slug             string
+		status           string
+		role             string
+		membershipStatus string
 	)
-	err := s.store.WithScope(ctx, scope, func(q *sqlc.Queries) error {
-		var err error
-		if ids.Valid(ids.Tenant, ref) {
-			t, err = q.GetTenant(ctx, ref)
-		} else {
-			t, err = q.GetTenantBySlug(ctx, ref)
-		}
-		if err != nil {
-			return err
-		}
-		m, err := q.GetMembership(ctx, sqlc.GetMembershipParams{TenantID: t.ID, UserID: id.UserID})
-		if errors.Is(err, pgx.ErrNoRows) {
+	err := withScopeReadBatch(ctx, s.store, scope, func(q *sqlc.Queries) error {
+		if isID {
+			row, err := q.ResolveTenantByID(ctx, sqlc.ResolveTenantByIDParams{ID: ref, UserID: id.UserID})
+			if err != nil {
+				return err
+			}
+			tenantID, slug, status, role, membershipStatus = row.ID, row.Slug, row.Status, row.Role, row.MembershipStatus
 			return nil
 		}
+		row, err := q.ResolveTenantBySlug(ctx, sqlc.ResolveTenantBySlugParams{Slug: ref, UserID: id.UserID})
 		if err != nil {
 			return err
 		}
-		if m.Status == "active" {
-			role = m.Role
-		}
+		tenantID, slug, status, role, membershipStatus = row.ID, row.Slug, row.Status, row.Role, row.MembershipStatus
 		return nil
 	})
 	if err != nil {
 		return tenant.Scope{}, notFoundOrWrap(err, "tenant", fmt.Sprintf("resolve tenant %q", ref))
 	}
+	if membershipStatus != "active" {
+		role = ""
+	}
 	if role == "" && !id.IsSuperAdmin {
 		return tenant.Scope{}, errs.NotFound("tenant")
 	}
 	if id.IsServiceAccount() {
-		err := s.store.WithScope(ctx, store.Scope{TenantID: t.ID, UserID: id.UserID}, func(q *sqlc.Queries) error {
-			_, err := q.GetServiceAccount(ctx, sqlc.GetServiceAccountParams{TenantID: t.ID, ID: id.UserID})
+		err := withScopeReadBatch(ctx, s.store, store.Scope{TenantID: tenantID, UserID: id.UserID, ReadOnly: true}, func(q *sqlc.Queries) error {
+			_, err := q.GetServiceAccount(ctx, sqlc.GetServiceAccountParams{TenantID: tenantID, ID: id.UserID})
 			return err
 		})
 		if err != nil {
 			return tenant.Scope{}, notFoundOrWrap(err, "tenant", fmt.Sprintf("resolve service account tenant %q", ref))
 		}
 	}
-	if !id.IsSuperAdmin && t.Status != domain.TenantActive && (t.Status != domain.TenantDeleting || role != authz.TenantAdmin) {
+	if !id.IsSuperAdmin && status != domain.TenantActive && (status != domain.TenantDeleting || role != authz.TenantAdmin) {
 		return tenant.Scope{}, errs.New(errs.CodeTenantSuspended, "tenant is suspended")
 	}
-	return tenant.Scope{TenantID: t.ID, Slug: t.Slug, Status: t.Status, Role: role, SuperAdmin: id.IsSuperAdmin}, nil
+	return tenant.Scope{TenantID: tenantID, Slug: slug, Status: status, Role: role, SuperAdmin: id.IsSuperAdmin}, nil
 }
 
 func (s *TenantService) Get(ctx context.Context) (*TenantView, error) {
@@ -259,11 +302,15 @@ func (s *TenantService) ChangeStatus(ctx context.Context, op, reason string) (*T
 			return err
 		}
 		v, err = loadView(ctx, q, t.ID)
-		return err
+		if err != nil {
+			return err
+		}
+		return notifyModelGatewayConfigChangedTx(ctx, tx, t.ID)
 	})
 	if err != nil {
 		return nil, fmt.Errorf("%s tenant %s: %w", op, sc.TenantID, err)
 	}
+	invalidateModelGatewayCache(sc.TenantID)
 	return v, nil
 }
 
