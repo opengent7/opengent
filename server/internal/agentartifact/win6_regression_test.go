@@ -422,6 +422,21 @@ func TestNPMResolveCacheExactEndpointIgnoresPrewarmedPackumentAndChecksIdentity(
 				"name": "bad-exact", "version": "9.9.9",
 				"dist": map[string]any{"tarball": srvURL + "/t/exact.tgz", "integrity": exactIntegrity},
 			})
+		case "/bad-name":
+			_ = json.NewEncoder(w).Encode(map[string]any{
+				"dist-tags": map[string]string{},
+				"versions": map[string]any{
+					"1.0.0": map[string]any{
+						"name": "bad-name", "version": "1.0.0",
+						"dist": map[string]any{"tarball": srvURL + "/t/range.tgz", "integrity": rangeIntegrity},
+					},
+				},
+			})
+		case "/bad-name/1.0.0":
+			_ = json.NewEncoder(w).Encode(map[string]any{
+				"name": "wrong-pkg", "version": "1.0.0",
+				"dist": map[string]any{"tarball": srvURL + "/t/exact.tgz", "integrity": exactIntegrity},
+			})
 		default:
 			http.NotFound(w, r)
 		}
@@ -457,6 +472,12 @@ func TestNPMResolveCacheExactEndpointIgnoresPrewarmedPackumentAndChecksIdentity(
 	}
 	if _, err := b.resolveWithCache(context.Background(), context.Background(), cache, "bad-exact", "1.0.0"); err == nil || !strings.Contains(err.Error(), "npm registry returned") {
 		t.Fatalf("mismatched exact version must be rejected even with prewarmed packument: err=%v", err)
+	}
+	if _, err := b.resolveWithCache(context.Background(), context.Background(), cache, "bad-name", "^1.0.0"); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := b.resolveWithCache(context.Background(), context.Background(), cache, "bad-name", "1.0.0"); err == nil || !strings.Contains(err.Error(), "npm registry returned") {
+		t.Fatalf("mismatched exact name must be rejected even with prewarmed packument: err=%v", err)
 	}
 }
 
