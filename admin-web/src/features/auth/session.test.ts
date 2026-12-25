@@ -44,8 +44,10 @@ import {
   getOIDCVerificationInfo,
   getSessionEpoch,
   isSigningOut,
+  primeBootSession,
   restoreSession,
   setSessionCacheClearer,
+  shouldPrimeBootSession,
   signIn,
   signOut,
   signOutAndRedirect,
@@ -716,4 +718,77 @@ it("discards a delayed login after the lock expires without advancing the epoch"
   } finally {
     vi.useRealTimers();
   }
+});
+
+describe("boot session priming", () => {
+  beforeEach(async () => {
+    vi.clearAllMocks();
+    clearLocallyLoggedOut();
+    const { api } = await import("~/api/client");
+    (api.session as { accessToken?: string }).accessToken = undefined;
+  });
+
+  it.each([
+    ["/admin/login", "", true],
+    ["/admin/login", "?redirect=%2Ft%2Facme", true],
+    ["/admin/login", "?sso_tenant=acme", false],
+    ["/admin/t/acme", "", true],
+    ["/admin/", "", true],
+    ["/admin/native-login", "?code_challenge=abc", true],
+    ["/admin/break-glass/bg_1", "?tenant=acme", true],
+    ["/admin/change-password", "", true],
+    ["/admin/no-access", "", true],
+    ["/admin/sso/complete", "?code=123", false],
+    ["/admin/sso/verify", "?token=abc", false],
+    ["/admin/signup", "", false],
+    ["/admin/signup/verify", "?token=abc", false],
+    ["/admin/invite", "?token=abc", false],
+  ])("shouldPrimeBootSession(%s, %s) -> %s", (pathname, search, expected) => {
+    expect(shouldPrimeBootSession(pathname, search)).toBe(expected);
+  });
+
+  it("dedupes an early 401 boot refresh once and allows subsequent restores", async () => {
+    mocks.refreshToken.mockRejectedValueOnce(new OpenGentApiError(401, "UNAUTHENTICATED", "no"));
+    primeBootSession();
+    await Promise.resolve();
+    await Promise.resolve();
+    await new Promise((r) => setTimeout(r, 0));
+
+    expect(mocks.refreshToken).toHaveBeenCalledTimes(1);
+    await expect(restoreSession()).resolves.toBe(false);
+    expect(mocks.refreshToken).toHaveBeenCalledTimes(1);
+
+    mocks.refreshToken.mockResolvedValueOnce({
+      access_token: "fresh_token",
+      must_change_password: false,
+    });
+    await expect(restoreSession()).resolves.toBe(true);
+    expect(mocks.refreshToken).toHaveBeenCalledTimes(2);
+  });
+
+  it("shares an in-flight boot refresh with restoreSession without setting stale false state", async () => {
+    let rejectRefresh!: (err: unknown) => void;
+    mocks.refreshToken.mockImplementationOnce(
+      () =>
+        new Promise((_resolve, reject) => {
+          rejectRefresh = reject;
+        }),
+    );
+
+    primeBootSession();
+    const p = restoreSession();
+    await new Promise((r) => setTimeout(r, 0));
+    expect(mocks.refreshToken).toHaveBeenCalledTimes(1);
+
+    rejectRefresh(new OpenGentApiError(401, "UNAUTHENTICATED", "no"));
+    await expect(p).resolves.toBe(false);
+    await Promise.resolve();
+
+    mocks.refreshToken.mockResolvedValueOnce({
+      access_token: "after_inflight",
+      must_change_password: false,
+    });
+    await expect(restoreSession()).resolves.toBe(true);
+    expect(mocks.refreshToken).toHaveBeenCalledTimes(2);
+  });
 });

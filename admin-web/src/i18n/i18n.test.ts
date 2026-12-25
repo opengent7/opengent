@@ -141,8 +141,6 @@ describe("namespace-split routing and selective locale switching", () => {
       "shell",
       "status",
       "dashboard",
-      "audit",
-      "instances",
     ]);
     expect(routeNamespacesForPath("/admin/t/acme/config/model-gateway")).toContain("modelGateway");
   });

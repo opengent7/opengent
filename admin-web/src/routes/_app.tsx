@@ -14,6 +14,17 @@ import { Skeleton } from "~/components/ui/skeleton";
 import { meQuery } from "~/features/auth/api";
 import { restoreSession } from "~/features/auth/session";
 import { AppShell } from "~/features/shell/components/AppShell";
+import { tenantQuery } from "~/features/tenants/api";
+
+export function extractTenantSlugFromPath(pathname: string): string | undefined {
+  const match = /^\/t\/([^/]+)(?:\/|$)/.exec(pathname);
+  if (!match?.[1]) return undefined;
+  try {
+    return decodeURIComponent(match[1]);
+  } catch {
+    return match[1];
+  }
+}
 
 const SIDEBAR_SKELETON_KEYS = ["s1", "s2", "s3", "s4", "s5", "s6", "s7", "s8"] as const;
 const CARD_SKELETON_KEYS = ["c1", "c2", "c3", "c4"] as const;
@@ -58,6 +69,10 @@ export const Route = createFileRoute("/_app")({
   beforeLoad: async ({ context, location }) => {
     if (!(await restoreSession())) {
       throw redirect({ to: "/login", search: { redirect: location.href } });
+    }
+    const tenantSlug = extractTenantSlugFromPath(location.pathname);
+    if (tenantSlug) {
+      void context.queryClient.prefetchQuery(tenantQuery(tenantSlug));
     }
     const me = await ensureRouteQueryData(context.queryClient, meQuery());
     if (me.user.must_change_password) throw redirect({ to: "/change-password" });

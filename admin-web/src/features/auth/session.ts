@@ -24,6 +24,8 @@ type TokenResponse = { access_token: string; must_change_password: boolean };
 let restoring: Promise<boolean> | undefined;
 let restoringSeq = 0;
 let restoringSdkEpoch: number | undefined;
+let bootRestoreActive = false;
+let bootRestoreSettledFalseSeq: number | undefined;
 let sessionEpoch = 0;
 let authTransitionSeq = 0;
 let signingOutDepth = 0;
@@ -57,6 +59,7 @@ function beginAuthTransition(): number {
   authTransitionSeq += 1;
   restoring = undefined;
   restoringSdkEpoch = undefined;
+  bootRestoreSettledFalseSeq = undefined;
   activeAuthAbort?.abort();
   activeAuthAbort = undefined;
   sessionCacheClearer?.();
@@ -165,7 +168,7 @@ async function preLogoutBeforeAuth(
 
 let pendingSSOV1ReturnVerified = false;
 
-export function restoreSession(): Promise<boolean> {
+function runRestoreSession(): Promise<boolean> {
   if (consumeSSOV1ReturnNonceFromLocation()) {
     pendingSSOV1ReturnVerified = true;
   }
@@ -266,6 +269,61 @@ export function restoreSession(): Promise<boolean> {
     restoringSdkEpoch = startSdkEpoch;
   }
   return restoring;
+}
+
+export function shouldPrimeBootSession(pathname: string, search = ""): boolean {
+  let p = pathname || "/";
+  if (p === "/admin" || p === "/admin/") p = "/";
+  else if (p.startsWith("/admin/")) p = p.slice("/admin".length);
+  if (p.length > 1 && p.endsWith("/")) p = p.slice(0, -1);
+  if (
+    p === "/sso" ||
+    p.startsWith("/sso/") ||
+    p === "/signup" ||
+    p.startsWith("/signup/") ||
+    p === "/invite"
+  ) {
+    return false;
+  }
+  if (p === "/login" && Boolean(new URLSearchParams(search).get("sso_tenant"))) {
+    return false;
+  }
+  return true;
+}
+
+export function primeBootSession(): void {
+  bootRestoreActive = true;
+  bootRestoreSettledFalseSeq = undefined;
+  void runRestoreSession()
+    .then((ok) => {
+      if (!bootRestoreActive) return;
+      bootRestoreActive = false;
+      if (!ok && !isSigningIn() && !isSigningOut() && !api.session.accessToken) {
+        bootRestoreSettledFalseSeq = authTransitionSeq;
+      }
+    })
+    .catch(() => {
+      bootRestoreActive = false;
+      bootRestoreSettledFalseSeq = undefined;
+    });
+}
+
+export function restoreSession(): Promise<boolean> {
+  bootRestoreActive = false;
+  if (bootRestoreSettledFalseSeq !== undefined) {
+    const settledSeq = bootRestoreSettledFalseSeq;
+    bootRestoreSettledFalseSeq = undefined;
+    if (
+      settledSeq === authTransitionSeq &&
+      !pendingSSOV1ReturnVerified &&
+      !api.session.accessToken &&
+      !isSigningIn() &&
+      !isSigningOut()
+    ) {
+      return Promise.resolve(false);
+    }
+  }
+  return runRestoreSession();
 }
 
 export async function signIn(

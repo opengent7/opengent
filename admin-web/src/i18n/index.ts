@@ -283,12 +283,10 @@ export async function initI18n(
     : ["common"],
 ) {
   const bootNs = Array.from(new Set<Namespace>(["common", ...namespaces]));
-  const [entries, zodCfg] = await Promise.all([
-    Promise.all(bootNs.map(async (ns) => [ns, await fetchNamespaceMessages(locale, ns)] as const)),
-    loadZodLocale(locale),
-  ]);
+  const entries = await Promise.all(
+    bootNs.map(async (ns) => [ns, await fetchNamespaceMessages(locale, ns)] as const),
+  );
   const initialResources: Record<string, Record<string, unknown>> = Object.fromEntries(entries);
-  applyZodConfig(zodCfg);
   applyLocaleSideEffects(locale);
   i18n.off("languageChanged", applyLocaleSideEffects);
   i18n.on("languageChanged", applyLocaleSideEffects);

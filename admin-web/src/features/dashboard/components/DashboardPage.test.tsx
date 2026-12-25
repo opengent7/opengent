@@ -402,3 +402,19 @@ it("surfaces partial pending-queue errors even when another queue has pending it
   expect(await screen.findByRole("link", { name: /Provider 接入申请/ })).toBeVisible();
   expect(await screen.findByRole("alert")).toBeVisible();
 });
+
+it("loads deferred audit and instances namespaces on demand inside DashboardFeeds without raw i18n keys", async () => {
+  const { i18n, loadLocale } = await import("~/i18n");
+  i18n.removeResourceBundle("zh-CN", "audit");
+  i18n.removeResourceBundle("zh-CN", "instances");
+  try {
+    setupMocks();
+    renderDashboard();
+
+    expect(await screen.findByText("创建实例")).toBeVisible();
+    expect(await screen.findByText(/唤醒 \/ backend-dev/)).toBeVisible();
+    expect(screen.queryByText(/audit:|instances:/)).toBeNull();
+  } finally {
+    await loadLocale("zh-CN");
+  }
+});

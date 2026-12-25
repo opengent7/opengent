@@ -106,7 +106,7 @@ function MoreLink({ to, tenant, children }: MoreLinkProps) {
 }
 
 function RecentTasks({ tenant }: FeedsProps) {
-  const { t, i18n } = useTranslation(["dashboard", "instances"]);
+  const { t, i18n, ready } = useTranslation(["dashboard", "instances"]);
   const [scope, setScope] = useState<"user" | "all">("user");
   const q = useQuery(dashboardOperationsQuery(tenant, scope === "user" ? "user" : undefined));
   const items = (q.data?.items ?? []).slice(0, LIMIT);
@@ -123,7 +123,7 @@ function RecentTasks({ tenant }: FeedsProps) {
   return (
     <FeedCard
       title={t("dashboard:feeds.tasks")}
-      loading={q.isPending}
+      loading={q.isPending || !ready}
       error={q.error}
       empty={items.length === 0}
       more={
@@ -266,7 +266,7 @@ function RecentCapabilities({ tenant }: FeedsProps) {
 }
 
 function RecentActivity({ tenant }: FeedsProps) {
-  const { t } = useTranslation(["dashboard", "audit"]);
+  const { t, ready } = useTranslation(["dashboard", "audit"]);
   const actionLabel = useAuditActionLabel();
   const resourceTypeLabel = useAuditResourceTypeLabel();
   const q = useQuery(auditQuery(tenant, { range: "7d" }));
@@ -278,7 +278,7 @@ function RecentActivity({ tenant }: FeedsProps) {
   return (
     <FeedCard
       title={t("dashboard:feeds.activity")}
-      loading={q.isPending}
+      loading={q.isPending || !ready}
       error={q.error}
       empty={items.length === 0}
       more={

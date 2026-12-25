@@ -50,7 +50,8 @@ describe("InstancesRoute create search param sync", () => {
       </QueryClientProvider>,
     );
 
-    expect(await screen.findByTestId("create-dialog")).toHaveTextContent("closed");
+    expect(await screen.findByTestId("instances-table")).toBeInTheDocument();
+    expect(screen.queryByTestId("create-dialog")).toBeNull();
 
     await act(async () => {
       await router.navigate({
@@ -59,7 +60,7 @@ describe("InstancesRoute create search param sync", () => {
         search: { create: true },
       });
     });
-    await waitFor(() => expect(screen.getByTestId("create-dialog")).toHaveTextContent("open"));
+    expect(await screen.findByTestId("create-dialog")).toHaveTextContent("open");
 
     await act(async () => {
       await router.navigate({
@@ -68,6 +69,6 @@ describe("InstancesRoute create search param sync", () => {
         search: {},
       });
     });
-    await waitFor(() => expect(screen.getByTestId("create-dialog")).toHaveTextContent("closed"));
+    await waitFor(() => expect(screen.queryByTestId("create-dialog")).toBeNull());
   });
 });
