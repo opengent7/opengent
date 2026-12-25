@@ -251,12 +251,12 @@ EVAL_VARIANT ?= live
 EVAL_MODEL ?= auto/claude-sonnet-5-5[1m]
 EVAL_SAMPLES ?= 2
 EVAL_CONCURRENCY ?= 6
-EVAL_OUT ?= runs/$(EVAL_VARIANT)
+EVAL_OUT ?= evals/fleet-failures/runs/$(EVAL_VARIANT)
 eval-fleet-test: ## 运行 fleet-failures 评测打分器单元测试
 	python3 evals/fleet-failures/test_grade.py
 
 eval-fleet: ## 运行基于历史失败挖掘的 Claude Code 评测套件（可选 EVAL_VARIANT=live|baseline EVAL_MODEL=... EVAL_CASE=... EVAL_BASELINE=... EVAL_DRY_RUN=1）
-	python3 evals/fleet-failures/run.py --variant "$(EVAL_VARIANT)" --model "$(EVAL_MODEL)" --samples "$(EVAL_SAMPLES)" --concurrency "$(EVAL_CONCURRENCY)" --out "$(EVAL_OUT)" $(if $(EVAL_CASE),--case "$(EVAL_CASE)") $(if $(EVAL_BASELINE),--baseline "$(EVAL_BASELINE)") $(if $(filter 1,$(EVAL_DRY_RUN)),--dry-run)
+	python3 evals/fleet-failures/run.py --variant "$(EVAL_VARIANT)" --model "$(EVAL_MODEL)" --samples "$(EVAL_SAMPLES)" --concurrency "$(EVAL_CONCURRENCY)" --out "$(EVAL_OUT)" $(if $(EVAL_CASE),--case "$(EVAL_CASE)") $(if $(EVAL_BASELINE),--baseline "$(EVAL_BASELINE)") $(if $(filter 1,$(EVAL_DRY_RUN)),--dry-run) $(if $(filter 1,$(EVAL_STRICT)),--strict)
 
 harness-inventory: ## 输出 Code Track（L1–L6）与 Product Track（Runtime/Sandbox/Eval）双轨客观事实盘点（JSON=1 输出 JSON）
 	node scripts/harness-audit.mjs --mode inventory $(if $(filter 1,$(JSON)),--json)

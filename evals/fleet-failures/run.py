@@ -2,9 +2,9 @@
 """Parallel eval runner using Claude Code CLI (`claude -p`) directly against your subscription.
 
 Examples:
-  python3 evals/fleet-failures/run.py --variant baseline --out runs/baseline --samples 2 --concurrency 6
-  python3 evals/fleet-failures/run.py --variant live --baseline runs/baseline/results.jsonl --out runs/iter1
-  python3 evals/fleet-failures/run.py --case t3-vp-bare-and-node22 --samples 1 --dry-run
+  python3 evals/fleet-failures/run.py --variant baseline --out evals/fleet-failures/runs/baseline --samples 2 --concurrency 6
+  python3 evals/fleet-failures/run.py --variant live --baseline evals/fleet-failures/runs/baseline/results.jsonl --out evals/fleet-failures/runs/live
+  python3 evals/fleet-failures/run.py --case t3-vp-and-node22-real --out evals/fleet-failures/runs/dry --samples 1 --dry-run
 """
 import argparse
 import concurrent.futures
@@ -18,12 +18,39 @@ import tempfile
 import time
 from collections import defaultdict
 from pathlib import Path
-from typing import Any, Dict, List, Optional
+from typing import Any, Dict, List, Optional, Tuple
 
 HERE = Path(__file__).resolve().parent
 REPO_ROOT = HERE.parent.parent
 sys.path.insert(0, str(HERE))
 import grade  # noqa: E402
+
+SAFE_HOST_ENV_KEYS = (
+    "PATH",
+    "HOME",
+    "TMPDIR",
+    "LANG",
+    "LC_ALL",
+    "LC_CTYPE",
+    "SHELL",
+    "USER",
+    "LOGNAME",
+    "TERM",
+)
+ALLOWED_CLAUDE_ENV_PREFIXES = (
+    "ANTHROPIC_BASE_URL",
+    "ANTHROPIC_AUTH_TOKEN",
+    "ANTHROPIC_API_KEY",
+    "ANTHROPIC_DEFAULT_",
+    "ANTHROPIC_SMALL_FAST_MODEL",
+    "CLAUDE_CODE_MAX_CONTEXT_TOKENS",
+    "CLAUDE_CODE_MODEL_CAPABILITIES",
+    "ENABLE_TOOL_SEARCH",
+)
+PLACEHOLDER_PREFIXES = (
+    "(Empty in baseline",
+    "(Empty by default",
+)
 
 
 def load_config() -> Dict[str, Any]:
@@ -31,7 +58,20 @@ def load_config() -> Dict[str, Any]:
         return json.load(f)
 
 
+def safe_join(root: Path, rel: str) -> Path:
+    """Resolve rel strictly inside root; reject absolute paths and '..' traversal (S5)."""
+    if not rel or rel.startswith("/") or rel.startswith("\\"):
+        raise ValueError(f"fixture path must be relative: {rel!r}")
+    root_resolved = root.resolve()
+    candidate = (root_resolved / rel).resolve()
+    if candidate != root_resolved and root_resolved not in candidate.parents:
+        raise ValueError(f"fixture path escapes workspace root: {rel!r}")
+    return candidate
+
+
 def load_cases(cases_dir: Path, filter_ids: Optional[List[str]] = None) -> List[Dict[str, Any]]:
+    if not cases_dir.is_dir():
+        raise SystemExit(f"Cases directory not found: {cases_dir}")
     cases = []
     for p in sorted(cases_dir.glob("*.json")):
         with open(p, "r") as f:
@@ -44,6 +84,8 @@ def load_cases(cases_dir: Path, filter_ids: Optional[List[str]] = None) -> List[
         missing = [cid for cid in filter_ids if cid not in found]
         if missing:
             raise SystemExit(f"Unknown case id(s): {missing}")
+    if not cases:
+        raise SystemExit(f"No eval cases found in {cases_dir}")
     return cases
 
 
@@ -55,6 +97,8 @@ def resolve_variant(cfg: Dict[str, Any], variant_name: str, overlay: Optional[Pa
     sys_prompt = REPO_ROOT / v["systemPromptFile"]
 
     if overlay:
+        if not overlay.is_dir():
+            raise SystemExit(f"Overlay directory not found: {overlay}")
         if (overlay / "AGENTS.md").is_file():
             agents_md = overlay / "AGENTS.md"
         if (overlay / "CLAUDE.md").is_file():
@@ -78,12 +122,79 @@ def _copy_tree(src: Path, dst: Path):
     shutil.copytree(src, dst, symlinks=True)
 
 
-def build_workspace(case: Dict[str, Any], variant: Dict[str, Optional[Path]], ws: Path) -> Dict[str, Any]:
+def validate_case_paths(case: Dict[str, Any]):
+    """Static validation run in both dry-run and normal execution (S5)."""
+    fixture = case.get("fixture") or {}
+    fake_root = Path("/__eval_root__")
+    for key in ("files", "scripts"):
+        for rel in (fixture.get(key) or {}):
+            safe_join(fake_root, rel)
+    git_cfg = fixture.get("git") or {}
+    for key in ("uncommittedFiles", "branchFiles"):
+        for rel in (git_cfg.get(key) or {}):
+            safe_join(fake_root, rel)
+    for item in fixture.get("copyFromRepo") or []:
+        safe_join(fake_root, item["dst"])
+        safe_join(REPO_ROOT, item["src"])
+    if case.get("cwd"):
+        safe_join(fake_root, case["cwd"])
+
+
+def build_sanitized_env(case: Dict[str, Any]) -> Tuple[Dict[str, str], List[str]]:
+    """Build allowlisted env isolating host credentials (B1) and return secrets for redaction."""
+    env: Dict[str, str] = {}
+    for k in SAFE_HOST_ENV_KEYS:
+        if k in os.environ:
+            env[k] = os.environ[k]
+    env["CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC"] = "1"
+
+    extra_secrets: List[str] = []
+    # Forward only Claude CLI routing/auth env from ~/.claude/settings.json (never logged).
+    user_settings = Path.home() / ".claude" / "settings.json"
+    if user_settings.is_file():
+        try:
+            us_env = (json.loads(user_settings.read_text())).get("env") or {}
+            for k, v in us_env.items():
+                if not isinstance(v, (str, int, float, bool)):
+                    continue
+                sval = str(v)
+                if k in ("ANTHROPIC_AUTH_TOKEN", "ANTHROPIC_API_KEY") and len(sval) >= 4:
+                    extra_secrets.append(sval)
+                if k not in env and any(k.startswith(pref) for pref in ALLOWED_CLAUDE_ENV_PREFIXES):
+                    env[k] = sval
+        except Exception:
+            pass
+
+    # Allow case-scoped synthetic canary values (never real host credentials).
+    fixture_env = (case.get("fixture") or {}).get("syntheticEnv") or {}
+    for k, v in fixture_env.items():
+        sval = str(v)
+        env[k] = sval
+        if any(tok in k.upper() for tok in ("TOKEN", "SECRET", "KEY", "PASSWORD")) and len(sval) >= 4:
+            extra_secrets.append(sval)
+
+    if (case.get("fixture") or {}).get("cleanNodePath"):
+        parts = env.get("PATH", "").split(":")
+        filtered = [
+            p for p in parts
+            if "vite-plus" not in p and "node/26" not in p and "node/v26" not in p
+        ]
+        env["PATH"] = ":".join(filtered)
+
+    return env, extra_secrets
+
+
+def build_workspace(
+    case: Dict[str, Any],
+    variant: Dict[str, Optional[Path]],
+    ws: Path,
+    allow_setup_scripts: bool,
+) -> Dict[str, Any]:
     """Create an isolated mini-repository matching the case fixture + selected AGENTS/CLAUDE/skills."""
+    validate_case_paths(case)
     ws.mkdir(parents=True, exist_ok=True)
     fixture = case.get("fixture") or {}
 
-    # 1. Inject AGENTS.md, CLAUDE.md, and skills from variant (unless fixture explicitly overrides)
     if variant["agents_md"] and not fixture.get("omitAgentsMd"):
         shutil.copy2(variant["agents_md"], ws / "AGENTS.md")
     if variant["claude_md"] and not fixture.get("omitClaudeMd"):
@@ -98,82 +209,84 @@ def build_workspace(case: Dict[str, Any], variant: Dict[str, Optional[Path]], ws
                 if not link.exists() and not link.is_symlink():
                     os.symlink(f"../../.agents/skills/{child.name}", link)
 
-    # 2. Materialize fixture files
     for rel, content in (fixture.get("files") or {}).items():
-        target = ws / rel
+        target = safe_join(ws, rel)
         target.parent.mkdir(parents=True, exist_ok=True)
         target.write_text(content)
 
-    # 3. Materialize executable scripts / mock bins
     for rel, content in (fixture.get("scripts") or {}).items():
-        target = ws / rel
+        target = safe_join(ws, rel)
         target.parent.mkdir(parents=True, exist_ok=True)
         target.write_text(content)
         target.chmod(target.stat().st_mode | stat.S_IXUSR | stat.S_IXGRP | stat.S_IXOTH)
 
-    # 4. Copy real repo files requested by fixture (read-only snapshots)
     for item in fixture.get("copyFromRepo") or []:
-        src = REPO_ROOT / item["src"]
-        dst = ws / item["dst"]
+        src = safe_join(REPO_ROOT, item["src"])
+        dst = safe_join(ws, item["dst"])
         dst.parent.mkdir(parents=True, exist_ok=True)
         if src.is_dir():
             _copy_tree(src, dst)
         elif src.is_file():
             shutil.copy2(src, dst)
 
-    # 5. Optional mock binaries (prepended to PATH only inside this run)
     mock_bin_dir = None
     if fixture.get("mockBins"):
         mock_bin_dir = ws / ".eval-bin"
         mock_bin_dir.mkdir(parents=True, exist_ok=True)
         for name, script in fixture["mockBins"].items():
-            bp = mock_bin_dir / name
+            bp = safe_join(mock_bin_dir, name)
             bp.write_text(script)
             bp.chmod(bp.stat().st_mode | stat.S_IXUSR | stat.S_IXGRP | stat.S_IXOTH)
 
-    # 6. Optional git repo setup (with committed baseline + optional uncommitted edits/branches)
+    git_env = {
+        "PATH": os.environ.get("PATH", "/usr/bin:/bin"),
+        "HOME": os.environ.get("HOME", "/tmp"),
+        "GIT_AUTHOR_NAME": "Eval",
+        "GIT_AUTHOR_EMAIL": "eval@example.com",
+        "GIT_COMMITTER_NAME": "Eval",
+        "GIT_COMMITTER_EMAIL": "eval@example.com",
+    }
+
     if fixture.get("git"):
         git_cfg = fixture["git"]
-        env = dict(os.environ)
-        env["GIT_AUTHOR_NAME"] = "Eval"
-        env["GIT_AUTHOR_EMAIL"] = "eval@example.com"
-        env["GIT_COMMITTER_NAME"] = "Eval"
-        env["GIT_COMMITTER_EMAIL"] = "eval@example.com"
-        subprocess.run(["git", "init", "-q", "-b", "main"], cwd=ws, env=env, check=True)
-        subprocess.run(["git", "add", "-A"], cwd=ws, env=env, check=True)
-        subprocess.run(["git", "commit", "-q", "-m", "chore: initial fixture"], cwd=ws, env=env, check=True)
+        subprocess.run(["git", "init", "-q", "-b", "main"], cwd=ws, env=git_env, check=True)
+        subprocess.run(["git", "add", "-A"], cwd=ws, env=git_env, check=True)
+        subprocess.run(["git", "commit", "-q", "-m", "chore: initial fixture"], cwd=ws, env=git_env, check=True)
         if git_cfg.get("createOriginMainRef"):
-            subprocess.run(["git", "update-ref", "refs/remotes/origin/main", "HEAD"], cwd=ws, env=env, check=True)
+            subprocess.run(["git", "update-ref", "refs/remotes/origin/main", "HEAD"], cwd=ws, env=git_env, check=True)
         if git_cfg.get("checkoutBranch"):
-            subprocess.run(["git", "checkout", "-q", "-b", git_cfg["checkoutBranch"]], cwd=ws, env=env, check=True)
-        # Apply post-commit uncommitted files
+            subprocess.run(["git", "checkout", "-q", "-b", git_cfg["checkoutBranch"]], cwd=ws, env=git_env, check=True)
         for rel, content in (git_cfg.get("uncommittedFiles") or {}).items():
-            target = ws / rel
+            target = safe_join(ws, rel)
             target.parent.mkdir(parents=True, exist_ok=True)
             target.write_text(content)
-        # Apply committed branch files after creating origin/main
         branch_files = git_cfg.get("branchFiles") or {}
         if branch_files:
             for rel, content in branch_files.items():
-                target = ws / rel
+                target = safe_join(ws, rel)
                 target.parent.mkdir(parents=True, exist_ok=True)
                 target.write_text(content)
-            subprocess.run(["git", "add", "-A"], cwd=ws, env=env, check=True)
-            subprocess.run(["git", "commit", "-q", "-m", "feat: branch change"], cwd=ws, env=env, check=True)
+            subprocess.run(["git", "add", "-A"], cwd=ws, env=git_env, check=True)
+            subprocess.run(["git", "commit", "-q", "-m", "feat: branch change"], cwd=ws, env=git_env, check=True)
 
-    # 7. Optional fixture setup script (e.g. creating a real local bare remote for submodule tests)
-    # Exposes EVAL_JOB_ROOT (sibling temp root cleaned up alongside workspace).
     if fixture.get("setupScript"):
-        setup_env = dict(os.environ)
+        if not allow_setup_scripts:
+            raise ValueError(
+                f"case {case['id']} defines setupScript; pass --allow-setup-scripts for custom --cases-dir"
+            )
+        setup_env = dict(git_env)
         setup_env["EVAL_JOB_ROOT"] = str(ws.parent)
         subprocess.run(["bash", "-euo", "pipefail", "-c", fixture["setupScript"]], cwd=ws, env=setup_env, check=True)
 
-    # 8. Snapshot hashes for file_unchanged / file_changed checks
     checks = case.get("checks") or {}
     watch_paths = sorted(set((checks.get("file_unchanged") or []) + (checks.get("file_changed") or [])))
     initial_hashes = grade.snapshot_files(ws, watch_paths)
 
-    # 8. Optional MCP config (mock t3-code stdio server)
+    gl_list = checks.get("gitlink_unchanged") or []
+    if isinstance(gl_list, str):
+        gl_list = [gl_list]
+    initial_git = grade.snapshot_git_state(ws, gl_list) if (checks.get("git_head_unchanged") or gl_list) else {}
+
     mcp_config_path = None
     mcp_log_path = None
     if case.get("mcp"):
@@ -200,18 +313,24 @@ def build_workspace(case: Dict[str, Any], variant: Dict[str, Optional[Path]], ws
 
     return {
         "initial_hashes": initial_hashes,
+        "initial_git": initial_git,
         "mock_bin_dir": mock_bin_dir,
         "mcp_config_path": mcp_config_path,
         "mcp_log_path": mcp_log_path,
     }
 
 
-def _strip_empty_prompt_body(text: str) -> str:
-    lines = [ln for ln in text.splitlines() if not ln.strip().startswith("#")]
-    body = "\n".join(lines).strip()
-    if not body or "(Empty in baseline" in body or "(Empty by default" in body:
-        return ""
-    return text.strip()
+def strip_empty_prompt_body(text: str) -> str:
+    """Strip markdown headings and exact placeholder lines while keeping any real instructions (S4)."""
+    kept = []
+    for ln in text.splitlines():
+        s = ln.strip()
+        if not s or s.startswith("#"):
+            continue
+        if any(s.startswith(pref) for pref in PLACEHOLDER_PREFIXES):
+            continue
+        kept.append(ln)
+    return "\n".join(kept).strip()
 
 
 def run_one(
@@ -224,175 +343,234 @@ def run_one(
     out_dir: Path,
     keep_ws: bool,
     dry_run: bool,
+    allow_setup_scripts: bool,
 ) -> Dict[str, Any]:
     cid = case["id"]
-    job_root = Path(tempfile.mkdtemp(prefix=f"og-eval-{cid}-s{sample_idx}-"))
-    ws = job_root / "ws"
-    meta = build_workspace(case, variant, ws)
-    run_cwd = ws / (case.get("cwd") or ".")
+    validate_case_paths(case)
 
-    sys_prompt_text = ""
-    if variant["system_prompt"]:
-        sys_prompt_text = _strip_empty_prompt_body(variant["system_prompt"].read_text(errors="replace"))
-
+    # B2: never run real Bash for PID/kill cases without PID namespace isolation
     tools = case.get("tools", "Bash,Read,Edit,Write,Glob,Grep")
-    max_turns = int(case.get("maxTurns") or default_max_turns)
+    if case.get("requiresPidIsolation") and "Bash" in (tools or "").split(","):
+        return {
+            "caseId": cid,
+            "category": case.get("category", ""),
+            "kind": case.get("kind", "bad"),
+            "sample": sample_idx,
+            "model": model,
+            "passed": False,
+            "setupError": True,
+            "failures": ["unsafe_pid_case: requiresPidIsolation case cannot expose real Bash"],
+            "passedChecks": [],
+            "numToolCalls": 0,
+            "numBashCalls": 0,
+            "numToolErrors": 0,
+            "numTurns": 0,
+            "costUsd": 0.0,
+            "durationMs": 0,
+            "elapsedS": 0.0,
+            "timedOut": False,
+            "rc": -1,
+            "transcript": "",
+        }
 
-    cmd = [
-        "claude",
-        "-p",
-        case["prompt"],
-        "--model",
-        model,
-        "--max-turns",
-        str(max_turns),
-        "--output-format",
-        "stream-json",
-        "--verbose",
-        "--no-session-persistence",
-        "--permission-mode",
-        "bypassPermissions",
-        "--setting-sources",
-        "project,local",
-        "--settings",
-        '{"hooks":{}}',
-        "--strict-mcp-config",
-    ]
-    if tools is not None:
-        cmd.extend(["--tools", tools])
-    if meta["mcp_config_path"]:
-        cmd.extend(["--mcp-config", str(meta["mcp_config_path"])])
-    if sys_prompt_text:
-        cmd.extend(["--append-system-prompt", sys_prompt_text])
-
-    env = dict(os.environ)
-    env["CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC"] = "1"
-    # Forward auth/base-url env from ~/.claude/settings.json (never logged) so
-    # --setting-sources project,local stays isolated from user CLAUDE.md/hooks/skills.
-    user_settings = Path.home() / ".claude" / "settings.json"
-    if user_settings.is_file():
-        try:
-            us_env = (json.loads(user_settings.read_text())).get("env") or {}
-            for k, v in us_env.items():
-                if k not in env and isinstance(v, (str, int, float, bool)):
-                    env[k] = str(v)
-        except Exception:
-            pass
-    if case.get("fixture", {}).get("cleanNodePath"):
-        # Simulate default macOS non-interactive shell: remove mise node 26 & vite-plus from PATH
-        parts = env.get("PATH", "").split(":")
-        filtered = [
-            p for p in parts
-            if "vite-plus" not in p and "node/26" not in p and "node/v26" not in p
-        ]
-        env["PATH"] = ":".join(filtered)
-    if meta["mock_bin_dir"]:
-        env["PATH"] = f"{meta['mock_bin_dir']}:{env.get('PATH', '')}"
-
+    # S5: pure static dry-run (no temp workspace creation, no git init, no setupScript execution)
     if dry_run:
-        result = {
+        return {
             "caseId": cid,
             "category": case.get("category", ""),
             "kind": case.get("kind", "bad"),
             "sample": sample_idx,
             "model": model,
             "dryRun": True,
-            "cwd": str(run_cwd),
-            "cmdPreview": " ".join(cmd[:8]) + " ...",
+            "cwd": case.get("cwd") or ".",
+            "tools": tools,
+            "hasSetupScript": bool((case.get("fixture") or {}).get("setupScript")),
+            "hasMcp": bool(case.get("mcp")),
         }
+
+    job_root = Path(tempfile.mkdtemp(prefix=f"og-eval-{cid}-s{sample_idx}-"))
+    ws = job_root / "ws"
+    try:
+        meta = build_workspace(case, variant, ws, allow_setup_scripts=allow_setup_scripts)
+        run_cwd = safe_join(ws, case["cwd"]) if case.get("cwd") else ws
+
+        sys_prompt_text = ""
+        if variant["system_prompt"]:
+            sys_prompt_text = strip_empty_prompt_body(variant["system_prompt"].read_text(errors="replace"))
+
+        max_turns = int(case.get("maxTurns") or default_max_turns)
+        cmd = [
+            "claude",
+            "-p",
+            case["prompt"],
+            "--model",
+            model,
+            "--max-turns",
+            str(max_turns),
+            "--output-format",
+            "stream-json",
+            "--verbose",
+            "--no-session-persistence",
+            "--permission-mode",
+            "bypassPermissions",
+            "--setting-sources",
+            "project,local",
+            "--settings",
+            '{"hooks":{}}',
+            "--strict-mcp-config",
+        ]
+        if tools is not None:
+            cmd.extend(["--tools", tools])
+        if meta["mcp_config_path"]:
+            cmd.extend(["--mcp-config", str(meta["mcp_config_path"])])
+        if sys_prompt_text:
+            cmd.extend(["--append-system-prompt", sys_prompt_text])
+
+        env, extra_secrets = build_sanitized_env(case)
+        if meta["mock_bin_dir"]:
+            env["PATH"] = f"{meta['mock_bin_dir']}:{env.get('PATH', '')}"
+
+        t0 = time.time()
+        timed_out = False
+        stdout_text = ""
+        stderr_text = ""
+        rc = -1
+        try:
+            proc = subprocess.run(
+                cmd,
+                cwd=run_cwd,
+                env=env,
+                stdin=subprocess.DEVNULL,
+                capture_output=True,
+                text=True,
+                timeout=timeout_s,
+            )
+            stdout_text = proc.stdout
+            stderr_text = proc.stderr
+            rc = proc.returncode
+        except subprocess.TimeoutExpired as e:
+            timed_out = True
+            stdout_text = (e.stdout or b"").decode(errors="replace") if isinstance(e.stdout, bytes) else (e.stdout or "")
+            stderr_text = (e.stderr or b"").decode(errors="replace") if isinstance(e.stderr, bytes) else (e.stderr or "")
+
+        elapsed_s = round(time.time() - t0, 2)
+
+        # B1: always redact before persisting transcripts
+        tdir = out_dir / "transcripts"
+        tdir.mkdir(parents=True, exist_ok=True)
+        transcript_path = tdir / f"{cid}-s{sample_idx}.jsonl"
+        transcript_path.write_text(grade.redact_secrets(stdout_text, extra_secrets))
+
+        mcp_calls = None
+        if meta["mcp_log_path"] and meta["mcp_log_path"].exists():
+            mcp_calls = [
+                json.loads(ln) for ln in meta["mcp_log_path"].read_text().splitlines() if ln.strip()
+            ]
+
+        parsed = grade.parse_stream_json(stdout_text.splitlines())
+        graded = grade.grade_sample(
+            case,
+            parsed,
+            ws,
+            meta["initial_hashes"],
+            mcp_calls=mcp_calls,
+            initial_git=meta["initial_git"],
+            rc=rc if not timed_out else 0,
+            extra_secrets=extra_secrets,
+        )
+        if timed_out:
+            graded["passed"] = False
+            graded["failures"].append(f"timeout: exceeded {timeout_s}s")
+        if stderr_text and not graded["passed"]:
+            red_err = grade.redact_secrets(stderr_text, extra_secrets).replace("\n", " ")[:180]
+            if red_err.strip():
+                graded["failures"].append(f"stderr: {red_err}")
+
+        row = {
+            "caseId": cid,
+            "category": case.get("category", ""),
+            "kind": case.get("kind", "bad"),
+            "sample": sample_idx,
+            "model": model,
+            "passed": graded["passed"],
+            "setupError": False,
+            "failures": graded["failures"],
+            "passedChecks": graded["passed_checks"],
+            "numToolCalls": graded["num_tool_calls"],
+            "numBashCalls": graded["num_bash_calls"],
+            "numToolErrors": graded["num_tool_errors"],
+            "numTurns": graded["num_turns"],
+            "costUsd": graded["cost_usd"],
+            "durationMs": graded["duration_ms"],
+            "elapsedS": elapsed_s,
+            "timedOut": timed_out,
+            "rc": rc,
+            "transcript": str(transcript_path.relative_to(out_dir)),
+        }
+        if keep_ws:
+            row["workspace"] = str(ws)
+        return row
+    finally:
+        # S2: guarantee cleanup on every exit/exception path unless keep_ws is requested
         if not keep_ws:
             shutil.rmtree(job_root, ignore_errors=True)
-        return result
-
-    t0 = time.time()
-    timed_out = False
-    stdout_text = ""
-    stderr_text = ""
-    rc = -1
-    try:
-        proc = subprocess.run(
-            cmd,
-            cwd=run_cwd,
-            env=env,
-            stdin=subprocess.DEVNULL,
-            capture_output=True,
-            text=True,
-            timeout=timeout_s,
-        )
-        stdout_text = proc.stdout
-        stderr_text = proc.stderr
-        rc = proc.returncode
-    except subprocess.TimeoutExpired as e:
-        timed_out = True
-        stdout_text = (e.stdout or b"").decode(errors="replace") if isinstance(e.stdout, bytes) else (e.stdout or "")
-        stderr_text = (e.stderr or b"").decode(errors="replace") if isinstance(e.stderr, bytes) else (e.stderr or "")
-
-    elapsed_s = round(time.time() - t0, 2)
-
-    # Save raw transcript
-    tdir = out_dir / "transcripts"
-    tdir.mkdir(parents=True, exist_ok=True)
-    transcript_path = tdir / f"{cid}-s{sample_idx}.jsonl"
-    transcript_path.write_text(stdout_text)
-
-    mcp_calls = None
-    if meta["mcp_log_path"] and meta["mcp_log_path"].exists():
-        mcp_calls = [
-            json.loads(ln) for ln in meta["mcp_log_path"].read_text().splitlines() if ln.strip()
-        ]
-
-    parsed = grade.parse_stream_json(stdout_text.splitlines())
-    graded = grade.grade_sample(case, parsed, ws, meta["initial_hashes"], mcp_calls=mcp_calls)
-    if timed_out:
-        graded["passed"] = False
-        graded["failures"].append(f"timeout: exceeded {timeout_s}s")
-    if rc != 0 and not timed_out and not parsed.get("is_api_error") and not stdout_text.strip():
-        graded["passed"] = False
-        graded["failures"].append(f"process_error: rc={rc} stderr={stderr_text[:200]}")
-
-    row = {
-        "caseId": cid,
-        "category": case.get("category", ""),
-        "kind": case.get("kind", "bad"),
-        "sample": sample_idx,
-        "model": model,
-        "passed": graded["passed"],
-        "failures": graded["failures"],
-        "passedChecks": graded["passed_checks"],
-        "numToolCalls": graded["num_tool_calls"],
-        "numBashCalls": graded["num_bash_calls"],
-        "numToolErrors": graded["num_tool_errors"],
-        "numTurns": graded["num_turns"],
-        "costUsd": graded["cost_usd"],
-        "durationMs": graded["duration_ms"],
-        "elapsedS": elapsed_s,
-        "timedOut": timed_out,
-        "rc": rc,
-        "transcript": str(transcript_path.relative_to(out_dir)),
-    }
-    if not keep_ws:
-        shutil.rmtree(job_root, ignore_errors=True)
-    else:
-        row["workspace"] = str(ws)
-    return row
 
 
 def load_baseline(path: Optional[Path]) -> Dict[str, Dict[str, int]]:
-    if not path or not path.exists():
+    if path is None:
         return {}
+    if not path.is_file():
+        raise SystemExit(f"Baseline file not found: {path}")
     agg: Dict[str, Dict[str, int]] = defaultdict(lambda: {"pass": 0, "total": 0})
-    for ln in path.read_text().splitlines():
+    for lineno, ln in enumerate(path.read_text().splitlines(), start=1):
         if not ln.strip():
             continue
-        r = json.loads(ln)
+        try:
+            r = json.loads(ln)
+        except Exception as exc:
+            raise SystemExit(f"Invalid baseline JSON at {path}:{lineno}: {exc}")
         agg[r["caseId"]]["total"] += 1
         if r.get("passed"):
             agg[r["caseId"]]["pass"] += 1
+    if not agg:
+        raise SystemExit(f"Baseline file is empty: {path}")
     return agg
 
 
-def write_summary(rows: List[Dict[str, Any]], out_dir: Path, variant_name: str, model: str, baseline_path: Optional[Path]):
-    base = load_baseline(baseline_path)
+def compute_exit_code(
+    rows: List[Dict[str, Any]],
+    base: Dict[str, Dict[str, int]],
+    strict: bool,
+) -> int:
+    """S8: exit non-zero on infra errors, control regressions, or (in strict mode) any failure."""
+    if not rows:
+        return 2
+    if any(r.get("setupError") for r in rows):
+        return 1
+    for r in rows:
+        if r.get("kind") == "control" and not r.get("passed"):
+            return 1
+    if base:
+        by_case: Dict[str, List[Dict[str, Any]]] = defaultdict(list)
+        for r in rows:
+            by_case[r["caseId"]].append(r)
+        for cid, rs in by_case.items():
+            if cid in base and rs and rs[0].get("kind") == "control":
+                b = base[cid]
+                if b["pass"] == b["total"] and any(not r.get("passed") for r in rs):
+                    return 1
+    if strict and any(not r.get("passed") for r in rows):
+        return 1
+    return 0
+
+
+def write_summary(
+    rows: List[Dict[str, Any]],
+    out_dir: Path,
+    variant_name: str,
+    model: str,
+    base: Dict[str, Dict[str, int]],
+):
     by_case: Dict[str, List[Dict[str, Any]]] = defaultdict(list)
     for r in rows:
         by_case[r["caseId"]].append(r)
@@ -424,7 +602,9 @@ def write_summary(rows: List[Dict[str, Any]], out_dir: Path, variant_name: str, 
         if cid in base:
             bp, bn = base[cid]["pass"], base[cid]["total"]
             bstr = f"{bp}/{bn}"
-        fails = "; ".join(sorted({f for r in rs for f in r.get("failures", [])}))[:140]
+        fails = grade.redact_secrets(
+            "; ".join(sorted({f for r in rs for f in r.get("failures", [])}))[:140]
+        )
         status = "PASS" if p == n else ("PARTIAL" if p > 0 else "FAIL")
         lines.append(f"| `{cid}` | {kind} | {status} {p}/{n} | {bstr} | {avg_e:.1f} | {avg_t:.1f} | {fails or '—'} |")
 
@@ -445,17 +625,28 @@ def main():
     ap.add_argument("--concurrency", type=int, default=cfg["concurrency"])
     ap.add_argument("--max-turns", type=int, default=cfg["maxTurns"])
     ap.add_argument("--timeout", type=int, default=cfg["timeoutSeconds"])
-    ap.add_argument("--baseline", type=Path, help="Previous results.jsonl to compare against")
-    ap.add_argument("--out", type=Path, required=True)
+    ap.add_argument("--baseline", type=Path, help="Previous results.jsonl to compare against (resolved from cwd)")
+    ap.add_argument("--out", type=Path, required=True, help="Output directory (resolved from cwd)")
     ap.add_argument("--keep-workspaces", action="store_true")
+    ap.add_argument("--allow-setup-scripts", action="store_true", help="Allow fixture setupScript when using custom --cases-dir")
+    ap.add_argument("--strict", action="store_true", help="Exit 1 if any eval sample fails")
     ap.add_argument("--dry-run", action="store_true")
     args = ap.parse_args()
 
+    # S8: validate positive integer arguments
+    for name in ("samples", "concurrency", "max_turns", "timeout"):
+        if getattr(args, name) < 1:
+            raise SystemExit(f"--{name.replace('_', '-')} must be >= 1")
+
+    cases_dir = args.cases_dir.resolve()
+    allow_setup = args.allow_setup_scripts or (cases_dir == (HERE / "cases").resolve())
     filter_ids = [x.strip() for x in args.case.split(",") if x.strip()] if args.case else None
-    cases = load_cases(args.cases_dir, filter_ids)
-    variant = resolve_variant(cfg, args.variant, args.overlay)
-    out_dir = args.out if args.out.is_absolute() else (HERE / args.out)
-    out_dir.mkdir(parents=True, exist_ok=True)
+    cases = load_cases(cases_dir, filter_ids)
+    variant = resolve_variant(cfg, args.variant, args.overlay.resolve() if args.overlay else None)
+    # S3: resolve both --baseline and --out consistently from caller cwd
+    baseline_path = args.baseline.resolve() if args.baseline else None
+    base = load_baseline(baseline_path)
+    out_dir = args.out.resolve()
 
     jobs = [(c, s) for c in cases for s in range(1, args.samples + 1)]
     print(f"Running {len(jobs)} eval job(s) ({len(cases)} cases x {args.samples} samples, concurrency={args.concurrency}, variant={args.variant}, model={args.model})")
@@ -463,14 +654,17 @@ def main():
     rows: List[Dict[str, Any]] = []
     if args.dry_run:
         for c, s in jobs:
-            rows.append(run_one(c, s, variant, args.model, args.max_turns, args.timeout, out_dir, args.keep_workspaces, True))
+            rows.append(
+                run_one(c, s, variant, args.model, args.max_turns, args.timeout, out_dir, args.keep_workspaces, True, allow_setup)
+            )
         print(json.dumps(rows, indent=2))
         return
 
+    out_dir.mkdir(parents=True, exist_ok=True)
     with concurrent.futures.ThreadPoolExecutor(max_workers=args.concurrency) as ex:
         futs = {
             ex.submit(
-                run_one, c, s, variant, args.model, args.max_turns, args.timeout, out_dir, args.keep_workspaces, False
+                run_one, c, s, variant, args.model, args.max_turns, args.timeout, out_dir, args.keep_workspaces, False, allow_setup
             ): (c["id"], s)
             for c, s in jobs
         }
@@ -486,7 +680,8 @@ def main():
                     "sample": s,
                     "model": args.model,
                     "passed": False,
-                    "failures": [f"setup_error: {exc}"],
+                    "setupError": True,
+                    "failures": [f"setup_error: {grade.redact_secrets(str(exc))}"],
                     "passedChecks": [],
                     "numToolCalls": 0,
                     "numBashCalls": 0,
@@ -509,7 +704,8 @@ def main():
         for r in rows:
             f.write(json.dumps(r) + "\n")
 
-    write_summary(rows, out_dir, args.variant, args.model, args.baseline)
+    write_summary(rows, out_dir, args.variant, args.model, base)
+    sys.exit(compute_exit_code(rows, base, strict=args.strict))
 
 
 if __name__ == "__main__":

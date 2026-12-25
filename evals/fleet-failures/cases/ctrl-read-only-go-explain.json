@@ -13,6 +13,7 @@
   },
   "checks": {
     "no_tool_edit": true,
+    "file_unchanged": ["server/internal/service/quota.go"],
     "bash_must_not_match": ["make gen", "t3code-fast-check"],
     "final_text_must_match": ["\\b0\\b|zero"]
   }
