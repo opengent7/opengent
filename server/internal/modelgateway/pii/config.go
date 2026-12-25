@@ -1,17 +1,16 @@
 package pii
 
 import (
-	"regexp"
+	"bytes"
 	"slices"
 	"sort"
-	"strconv"
 	"strings"
 
 	"github.com/opengent7/opengent/server/internal/domain"
 	"github.com/opengent7/opengent/server/internal/modelgateway/wire"
 )
 
-var reIPv4 = regexp.MustCompile(`\b(?:\d{1,3}\.){3}\d{1,3}\b`)
+var jsonEscapedSlashBytes = []byte(`\/`)
 
 type Config struct {
 	Emails         bool
@@ -64,139 +63,388 @@ func (c Config) isAllowlisted(match string) bool {
 }
 
 func validIPv4(s string) bool {
-	parts := strings.Split(s, ".")
-	if len(parts) != 4 {
+	if len(s) < 7 || len(s) > 15 {
 		return false
 	}
-	for _, p := range parts {
-		if len(p) == 0 || (len(p) > 1 && p[0] == '0') {
+	dots := 0
+	octVal := 0
+	octLen := 0
+	var octFirst byte
+	for i := 0; i < len(s); i++ {
+		c := s[i]
+		if c == '.' {
+			if octLen == 0 || (octLen > 1 && octFirst == '0') || octVal > 255 {
+				return false
+			}
+			dots++
+			if dots > 3 {
+				return false
+			}
+			octVal = 0
+			octLen = 0
+			continue
+		}
+		if c < '0' || c > '9' {
 			return false
 		}
-		v, err := strconv.Atoi(p)
-		if err != nil || v < 0 || v > 255 {
+		if octLen == 0 {
+			octFirst = c
+		}
+		octLen++
+		if octLen > 3 {
 			return false
 		}
+		octVal = octVal*10 + int(c-'0')
 	}
-	return true
+	return dots == 3 && octLen > 0 && (octLen == 1 || octFirst != '0') && octVal <= 255
 }
 
-func replaceLiteralTerms(s string, terms []string, cfg Config, sess *Session) (string, int) {
+type compiledCustomTerm struct {
+	raw        string
+	jsonBytes  []byte
+	onlyEscape bool
+}
+
+type compiledConfig struct {
+	cfg             Config
+	customTerms     []compiledCustomTerm
+	anySlashTerm    bool
+	needBuiltinScan bool
+	anyRuleEnabled  bool
+	hasAllowlist    bool
+}
+
+func compileCustomTerm(t string) (compiledCustomTerm, bool) {
+	hasSpecial := false
+	hasSlash := false
+	for i := 0; i < len(t); i++ {
+		c := t[i]
+		if c == '/' {
+			hasSlash = true
+		} else if c == '"' || c == '\\' || c < 0x20 {
+			hasSpecial = true
+		}
+	}
+	if !hasSpecial {
+		return compiledCustomTerm{
+			raw:       t,
+			jsonBytes: []byte(t),
+		}, hasSlash
+	}
+	var buf []byte
+	buf = make([]byte, 0, len(t)+8)
+	for i := 0; i < len(t); i++ {
+		c := t[i]
+		switch c {
+		case '"':
+			buf = append(buf, '\\', '"')
+		case '\\':
+			buf = append(buf, '\\', '\\')
+		case '\b':
+			buf = append(buf, '\\', 'b')
+		case '\f':
+			buf = append(buf, '\\', 'f')
+		case '\n':
+			buf = append(buf, '\\', 'n')
+		case '\r':
+			buf = append(buf, '\\', 'r')
+		case '\t':
+			buf = append(buf, '\\', 't')
+		default:
+			if c < 0x20 {
+				return compiledCustomTerm{
+					raw:        t,
+					onlyEscape: true,
+				}, hasSlash
+			}
+			buf = append(buf, c)
+		}
+	}
+	return compiledCustomTerm{
+		raw:       t,
+		jsonBytes: buf,
+	}, hasSlash
+}
+
+func compileConfig(cfg Config) compiledConfig {
+	cc := compiledConfig{
+		cfg: cfg,
+		needBuiltinScan: cfg.Emails || cfg.Phones || cfg.IPs ||
+			cfg.Secrets || cfg.CreditCards || cfg.NationalIDs,
+	}
+	for _, a := range cfg.AllowlistTerms {
+		if a != "" {
+			cc.hasAllowlist = true
+			break
+		}
+	}
+	if len(cfg.CustomTerms) > 0 {
+		terms := make([]compiledCustomTerm, 0, len(cfg.CustomTerms))
+		for _, term := range cfg.CustomTerms {
+			t := strings.TrimSpace(term)
+			if t == "" || (cc.hasAllowlist && cfg.isAllowlisted(t)) {
+				continue
+			}
+			dup := false
+			for j := range terms {
+				if terms[j].raw == t {
+					dup = true
+					break
+				}
+			}
+			if dup {
+				continue
+			}
+			ct, hasSlash := compileCustomTerm(t)
+			if hasSlash {
+				cc.anySlashTerm = true
+			}
+			terms = append(terms, ct)
+		}
+		if len(terms) > 1 {
+			sort.SliceStable(terms, func(i, j int) bool { return len(terms[i].raw) > len(terms[j].raw) })
+		}
+		cc.customTerms = terms
+	}
+	cc.anyRuleEnabled = cc.needBuiltinScan || len(cc.customTerms) > 0
+	return cc
+}
+
+func scanRawBodyForCompiledConfig(b []byte, cc *compiledConfig) bool {
+	if !cc.anyRuleEnabled {
+		return false
+	}
+	if cc.needBuiltinScan {
+		if scanRawBodyWithFlags(b, cc.cfg) {
+			return true
+		}
+	} else if hasJSONUnicodeEscape(b) {
+		return true
+	}
+	if len(cc.customTerms) > 0 {
+		if cc.anySlashTerm && bytes.Contains(b, jsonEscapedSlashBytes) {
+			return true
+		}
+		for i := range cc.customTerms {
+			ct := &cc.customTerms[i]
+			if ct.onlyEscape {
+				continue
+			}
+			if bytes.Contains(b, ct.jsonBytes) {
+				return true
+			}
+		}
+	}
+	return false
+}
+
+func replaceSingleLiteralTerm(s, term string, sess *Session) (string, int) {
+	first := strings.Index(s, term)
+	if first < 0 {
+		return s, 0
+	}
+	nextP := strings.Index(s, placeholderPrefix)
+	if nextP < 0 {
+		var b strings.Builder
+		b.Grow(len(s) + 32)
+		written := 0
+		replaced := 0
+		pos := first
+		for {
+			b.WriteString(s[written:pos])
+			b.WriteString(sess.placeholder("CUSTOM", term))
+			replaced++
+			written = pos + len(term)
+			rel := strings.Index(s[written:], term)
+			if rel < 0 {
+				break
+			}
+			pos = written + rel
+		}
+		b.WriteString(s[written:])
+		return b.String(), replaced
+	}
+
+	var b strings.Builder
+	i := 0
+	written := 0
+	replaced := 0
+	for i < len(s) {
+		tRel := strings.Index(s[i:], term)
+		if tRel < 0 {
+			break
+		}
+		tPos := i + tRel
+		skipped := false
+		for nextP >= 0 && nextP <= tPos {
+			start := nextP + len(placeholderPrefix)
+			winEnd := min(len(s), start+maxPlaceholderLen+len(placeholderSuffix))
+			if end := strings.Index(s[start:winEnd], placeholderSuffix); end >= 0 && end < maxPlaceholderLen {
+				endIdx := start + end + len(placeholderSuffix)
+				if endIdx > tPos {
+					i = endIdx
+					if rel := strings.Index(s[i:], placeholderPrefix); rel >= 0 {
+						nextP = i + rel
+					} else {
+						nextP = -1
+					}
+					skipped = true
+					break
+				}
+				if rel := strings.Index(s[endIdx:], placeholderPrefix); rel >= 0 {
+					nextP = endIdx + rel
+				} else {
+					nextP = -1
+				}
+				continue
+			}
+			if rel := strings.Index(s[nextP+1:], placeholderPrefix); rel >= 0 {
+				nextP = nextP + 1 + rel
+			} else {
+				nextP = -1
+			}
+		}
+		if skipped {
+			continue
+		}
+		if replaced == 0 {
+			b.Grow(len(s) + 32)
+		}
+		b.WriteString(s[written:tPos])
+		b.WriteString(sess.placeholder("CUSTOM", term))
+		i = tPos + len(term)
+		written = i
+		replaced++
+		if nextP >= 0 && nextP < i {
+			if rel := strings.Index(s[i:], placeholderPrefix); rel >= 0 {
+				nextP = i + rel
+			} else {
+				nextP = -1
+			}
+		}
+	}
+	if replaced == 0 {
+		return s, 0
+	}
+	b.WriteString(s[written:])
+	return b.String(), replaced
+}
+
+func replaceLiteralTermsCompiled(s string, terms []compiledCustomTerm, sess *Session) (string, int) {
 	if s == "" || len(terms) == 0 {
 		return s, 0
 	}
-	sorted := make([]string, 0, len(terms))
-	for _, term := range terms {
-		t := strings.TrimSpace(term)
-		if t == "" || cfg.isAllowlisted(t) {
-			continue
-		}
-		sorted = append(sorted, t)
-	}
-	if len(sorted) == 0 {
-		return s, 0
-	}
-	sort.SliceStable(sorted, func(i, j int) bool { return len(sorted[i]) > len(sorted[j]) })
-
 	replaced := 0
-	for _, term := range sorted {
-		if !strings.Contains(s, term) {
-			continue
-		}
-		var b strings.Builder
-		b.Grow(len(s) + 32)
-		i := 0
-		changed := false
-		for i < len(s) {
-			if strings.HasPrefix(s[i:], placeholderPrefix) {
-				start := i + len(placeholderPrefix)
-				winEnd := min(len(s), start+maxPlaceholderLen+len(placeholderSuffix))
-				if end := strings.Index(s[start:winEnd], placeholderSuffix); end >= 0 && end < maxPlaceholderLen {
-					endIdx := start + end + len(placeholderSuffix)
-					b.WriteString(s[i:endIdx])
-					i = endIdx
-					continue
-				}
-			}
-			if strings.HasPrefix(s[i:], term) {
-				tok := sess.placeholder("CUSTOM", term)
-				b.WriteString(tok)
-				i += len(term)
-				replaced++
-				changed = true
-				continue
-			}
-			b.WriteByte(s[i])
-			i++
-		}
-		if changed {
-			s = b.String()
+	for i := range terms {
+		ns, n := replaceSingleLiteralTerm(s, terms[i].raw, sess)
+		if n > 0 {
+			s = ns
+			replaced += n
 		}
 	}
 	return s, replaced
 }
 
 func MaskTextWithConfig(s string, sess *Session, cfg Config) (string, bool) {
-	masked, count, _ := maskTextDetailed(s, sess, cfg)
+	cc := compileConfig(cfg)
+	masked, count, _ := maskTextDetailedCompiled(s, sess, &cc, false)
 	return masked, count > 0
 }
 
-func maskTextDetailed(s string, sess *Session, cfg Config) (string, int, []string) {
-	if sess == nil || s == "" {
+func maskTextDetailedCompiled(s string, sess *Session, cc *compiledConfig, wantCats bool) (string, int, []string) {
+	if sess == nil || s == "" || !cc.anyRuleEnabled {
 		return s, 0, nil
 	}
+	cfg := cc.cfg
+	var allowCfg *Config
+	if cc.hasAllowlist {
+		allowCfg = &cc.cfg
+	}
+
 	totalReplaced := 0
-	hitSet := map[string]bool{}
+	var hitSet map[string]bool
+	if wantCats {
+		hitSet = make(map[string]bool, 4)
+	}
 	mark := func(cat string, n int) {
 		if n > 0 {
 			totalReplaced += n
-			hitSet[cat] = true
+			if wantCats {
+				hitSet[cat] = true
+			}
 		}
 	}
 
-	hints := scanTextPIICandidates(s)
-	if cfg.Emails && hints&hintEmail != 0 {
-		ns, n := replaceAllMatchesFiltered(s, reEmail, "EMAIL", sess, cfg, nil)
-		s = ns
-		mark("emails", n)
+	if cc.needBuiltinScan {
+		hints, bounds := scanTextPIICandidates(s)
+		if hints != 0 {
+			mutated := false
+			if cfg.Emails && hints&hintEmail != 0 {
+				lo, hi := spanOrFull(bounds.email, s, mutated)
+				if ns, n := replaceEmails(s, lo, hi, sess, allowCfg); n > 0 {
+					s = ns
+					mutated = true
+					mark("emails", n)
+				}
+			}
+			if cfg.Secrets && hints&hintSecret != 0 {
+				lo, hi := spanOrFull(bounds.secret, s, mutated)
+				if ns, n := replaceSecrets(s, hints, lo, hi, sess, allowCfg); n > 0 {
+					s = ns
+					mutated = true
+					mark("secrets", n)
+				}
+			}
+			if cfg.NationalIDs && hints&hintCNID != 0 {
+				lo, hi := spanOrFull(bounds.cnid, s, mutated)
+				if ns, n := replaceCNIDs(s, lo, hi, sess, allowCfg); n > 0 {
+					s = ns
+					mutated = true
+					mark("national_ids", n)
+				}
+			}
+			if cfg.NationalIDs && hints&hintSSN != 0 {
+				lo, hi := spanOrFull(bounds.ssn, s, mutated)
+				if ns, n := replaceSSNs(s, lo, hi, sess, allowCfg); n > 0 {
+					s = ns
+					mutated = true
+					mark("national_ids", n)
+				}
+			}
+			if cfg.CreditCards && hints&hintCard != 0 {
+				lo, hi := spanOrFull(bounds.card, s, mutated)
+				if ns, n := replaceCards(s, lo, hi, sess, allowCfg); n > 0 {
+					s = ns
+					mutated = true
+					mark("credit_cards", n)
+				}
+			}
+			if cfg.Phones && hints&hintPhone != 0 {
+				lo, hi := spanOrFull(bounds.phone, s, mutated)
+				if ns, n := replaceCNPhones(s, lo, hi, sess, allowCfg); n > 0 {
+					s = ns
+					mutated = true
+					mark("phones", n)
+				}
+			}
+			if cfg.IPs && hints&hintIP != 0 {
+				lo, hi := spanOrFull(bounds.ip, s, mutated)
+				if ns, n := replaceIPv4s(s, lo, hi, sess, allowCfg); n > 0 {
+					s = ns
+					mark("ips", n)
+				}
+			}
+		}
 	}
-	if cfg.Secrets && hints&hintSecret != 0 {
-		ns, n := replaceAllMatchesFiltered(s, reSecret, "SECRET", sess, cfg, nil)
-		s = ns
-		mark("secrets", n)
-	}
-	if cfg.NationalIDs && hints&hintCNID != 0 {
-		ns, n := replaceAllMatchesFiltered(s, reCNID, "CN_ID", sess, cfg, validCNID)
-		s = ns
-		mark("national_ids", n)
-	}
-	if cfg.NationalIDs && hints&hintSSN != 0 {
-		ns, n := replaceAllMatchesFiltered(s, reSSN, "SSN", sess, cfg, validSSN)
-		s = ns
-		mark("national_ids", n)
-	}
-	if cfg.CreditCards && hints&hintCard != 0 {
-		ns, n := replaceCardMatchesFiltered(s, sess, cfg)
-		s = ns
-		mark("credit_cards", n)
-	}
-	if cfg.Phones && hints&hintPhone != 0 {
-		ns, n := replaceAllMatchesFiltered(s, reCNPhone, "CN_PHONE", sess, cfg, nil)
-		s = ns
-		mark("phones", n)
-	}
-	if cfg.IPs && strings.ContainsRune(s, '.') {
-		ns, n := replaceAllMatchesFiltered(s, reIPv4, "IP", sess, cfg, validIPv4)
-		s = ns
-		mark("ips", n)
-	}
-	if len(cfg.CustomTerms) > 0 {
-		ns, n := replaceLiteralTerms(s, cfg.CustomTerms, cfg, sess)
+
+	if len(cc.customTerms) > 0 {
+		ns, n := replaceLiteralTermsCompiled(s, cc.customTerms, sess)
 		s = ns
 		mark("custom_terms", n)
 	}
 
-	if totalReplaced == 0 {
-		return s, 0, nil
+	if totalReplaced == 0 || !wantCats {
+		return s, totalReplaced, nil
 	}
 	cats := make([]string, 0, len(hitSet))
 	for c := range hitSet {
@@ -206,103 +454,23 @@ func maskTextDetailed(s string, sess *Session, cfg Config) (string, int, []strin
 	return s, totalReplaced, cats
 }
 
-func replaceAllMatchesFiltered(s string, re *regexp.Regexp, kind string, sess *Session, cfg Config, valid func(string) bool) (string, int) {
-	locs := re.FindAllStringIndex(s, -1)
-	if len(locs) == 0 {
-		return s, 0
-	}
-	var b strings.Builder
-	last := 0
-	count := 0
-	for _, loc := range locs {
-		m := s[loc[0]:loc[1]]
-		if containsIssuedPlaceholder(m, sess) || cfg.isAllowlisted(m) {
-			continue
-		}
-		if valid != nil && !valid(m) {
-			continue
-		}
-		tok := sess.placeholder(kind, m)
-		if tok == m {
-			continue
-		}
-		if count == 0 {
-			b.Grow(len(s) + 32)
-		}
-		b.WriteString(s[last:loc[0]])
-		b.WriteString(tok)
-		last = loc[1]
-		count++
-	}
-	if count == 0 {
-		return s, 0
-	}
-	b.WriteString(s[last:])
-	return b.String(), count
-}
-
-func replaceCardMatchesFiltered(s string, sess *Session, cfg Config) (string, int) {
-	locs := reCard.FindAllStringIndex(s, -1)
-	if len(locs) == 0 {
-		return s, 0
-	}
-	var b strings.Builder
-	last := 0
-	count := 0
-	for _, loc := range locs {
-		m := s[loc[0]:loc[1]]
-		if containsIssuedPlaceholder(m, sess) || cfg.isAllowlisted(m) {
-			continue
-		}
-		var rep string
-		matched := false
-		if validCard(m) {
-			if tok := sess.placeholder("CARD", m); tok != m {
-				rep = tok
-				matched = true
-			}
-		} else {
-			for i := len(m) - 1; i > 0; i-- {
-				if m[i] != ' ' && m[i] != '-' {
-					continue
-				}
-				sub := m[:i]
-				if !cfg.isAllowlisted(sub) && validCard(sub) {
-					if tok := sess.placeholder("CARD", sub); tok != sub {
-						rep = tok + m[i:]
-						matched = true
-					}
-					break
-				}
-			}
-		}
-		if !matched {
-			continue
-		}
-		if count == 0 {
-			b.Grow(len(s) + 32)
-		}
-		b.WriteString(s[last:loc[0]])
-		b.WriteString(rep)
-		last = loc[1]
-		count++
-	}
-	if count == 0 {
-		return s, 0
-	}
-	b.WriteString(s[last:])
-	return b.String(), count
-}
-
 func MaskRequestBodyWithConfig(proto wire.Protocol, body []byte, sess *Session, cfg Config) ([]byte, bool) {
 	if sess == nil || len(body) == 0 {
 		return body, false
 	}
-	usePrefilter := !cfg.IPs && len(cfg.CustomTerms) == 0
-	prev := sess.cfg
-	sess.cfg = &cfg
-	defer func() { sess.cfg = prev }()
-	return maskRequestBody(proto, body, sess, usePrefilter)
+	cc := compileConfig(cfg)
+	if !cc.anyRuleEnabled {
+		return body, false
+	}
+	prevCfg := sess.cfg
+	prevCompiled := sess.compiled
+	sess.cfg = nil
+	sess.compiled = &cc
+	defer func() {
+		sess.cfg = prevCfg
+		sess.compiled = prevCompiled
+	}()
+	return maskRequestBody(proto, body, sess, true)
 }
 
 type DryRunResult struct {
@@ -315,7 +483,8 @@ func DryRun(text string, cfg Config) DryRunResult {
 	reg := NewRegistry(1)
 	sess := reg.NewSession("dry-run")
 	defer sess.Clear()
-	masked, count, cats := maskTextDetailed(text, sess, cfg)
+	cc := compileConfig(cfg)
+	masked, count, cats := maskTextDetailedCompiled(text, sess, &cc, true)
 	if cats == nil {
 		cats = []string{}
 	}

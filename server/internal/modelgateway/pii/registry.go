@@ -66,11 +66,12 @@ type AuditRecord struct {
 }
 
 type Session struct {
-	key    [32]byte
-	orig   map[string]string
-	kinds  map[string]string
-	counts map[string]int
-	cfg    *Config
+	key      [32]byte
+	orig     map[string]string
+	kinds    map[string]string
+	counts   map[string]int
+	cfg      *Config
+	compiled *compiledConfig
 }
 
 func (s *Session) HasReplacements() bool {
