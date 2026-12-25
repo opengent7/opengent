@@ -12,7 +12,7 @@ import {
   Trash2Icon,
   XIcon,
 } from "~/components/icons";
-import { useState } from "react";
+import { useDeferredValue, useState } from "react";
 import { useTranslation } from "react-i18next";
 
 import { api } from "~/api/client";
@@ -72,6 +72,7 @@ export function PoolPage({ search, onSearchChange }: PoolPageProps = {}) {
   const [localRoleFilter, setLocalRoleFilter] = useState<"builder" | "instances" | undefined>();
   const [localGrantTargetFilter, setLocalGrantTargetFilter] = useState<string | undefined>();
   const searchText = search ? (search.q ?? "") : localSearchText;
+  const deferredSearch = useDeferredValue(searchText);
   const typeFilter = search ? search.type : localTypeFilter;
   const statusFilter = search ? search.status : localStatusFilter;
   const roleFilter = search ? search.role : localRoleFilter;
@@ -119,7 +120,7 @@ export function PoolPage({ search, onSearchChange }: PoolPageProps = {}) {
   });
   const machines = targets.data?.items;
   const canGrant = (machines?.length ?? 0) > 0;
-  const needle = searchText.trim().toLowerCase();
+  const needle = deferredSearch.trim().toLowerCase();
   const hasMachineFilters = Boolean(needle || typeFilter || statusFilter || roleFilter);
   const filteredMachines = machines?.filter((item) => {
     if (typeFilter && item.type !== typeFilter) return false;
@@ -150,6 +151,10 @@ export function PoolPage({ search, onSearchChange }: PoolPageProps = {}) {
     updateFilters({ q: undefined, type: undefined, status: undefined, role: undefined });
   };
   const allGrants = grants.data?.items;
+  const grantCountByTarget = new Map<string, number>();
+  for (const g of allGrants ?? []) {
+    grantCountByTarget.set(g.target_id, (grantCountByTarget.get(g.target_id) ?? 0) + 1);
+  }
   const grantTargetOptions = Array.from(
     new Map([
       ...(machines ?? []).map((m) => [m.id, m.name] as const),
@@ -225,7 +230,7 @@ export function PoolPage({ search, onSearchChange }: PoolPageProps = {}) {
       meta: { label: t("platform:pool.grants.count") },
       cell: ({ row }) => (
         <span className="tabular-nums">
-          {grants.data?.items.filter((g) => g.target_id === row.original.id).length ?? "—"}
+          {grants.data ? (grantCountByTarget.get(row.original.id) ?? 0) : "—"}
         </span>
       ),
     },

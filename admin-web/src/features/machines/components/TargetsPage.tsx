@@ -11,7 +11,7 @@ import {
   TriangleAlertIcon,
   XIcon,
 } from "~/components/icons";
-import { useState } from "react";
+import { useDeferredValue, useState } from "react";
 import { useTranslation } from "react-i18next";
 
 import { api } from "~/api/client";
@@ -85,6 +85,7 @@ export function TargetsPage({ tenant, search, onSearchChange }: TargetsPageProps
   const [localTypeFilter, setLocalTypeFilter] = useState<string>("all");
   const [localDriverFilter, setLocalDriverFilter] = useState<string>("all");
   const searchText = search ? (search.q ?? "") : localSearchText;
+  const deferredSearch = useDeferredValue(searchText);
   const typeFilter = search ? (search.type ?? "all") : localTypeFilter;
   const rawDriverFilter = search ? (search.driver ?? "all") : localDriverFilter;
   const driverFilter = typeFilter === "all" || typeFilter === "sandbox" ? rawDriverFilter : "all";
@@ -112,7 +113,7 @@ export function TargetsPage({ tenant, search, onSearchChange }: TargetsPageProps
         .filter((d): d is NonNullable<Target["sandbox"]>["driver"] => Boolean(d)),
     ]),
   );
-  const needle = searchText.trim().toLowerCase();
+  const needle = deferredSearch.trim().toLowerCase();
   const hasFilters = Boolean(needle) || typeFilter !== "all" || driverFilter !== "all";
   const filteredTargets = query.data?.items.filter((item) => {
     if (typeFilter !== "all" && item.type !== typeFilter) return false;

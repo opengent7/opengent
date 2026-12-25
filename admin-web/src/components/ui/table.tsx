@@ -1,13 +1,25 @@
 import * as React from "react";
 import { cn } from "~/lib/utils";
 
-function Table({ className, ...props }: React.ComponentProps<"table">) {
+function Table({
+  className,
+  containerClassName,
+  containerRef,
+  ...props
+}: React.ComponentProps<"table"> & {
+  containerClassName?: string;
+  containerRef?: React.Ref<HTMLDivElement>;
+}) {
   return (
     <div
+      ref={containerRef}
       data-slot="table-container"
       // external: WCAG 2.1.1 requires horizontally scrollable regions to be keyboard-focusable.
       tabIndex={0}
-      className="relative w-full overflow-x-auto outline-none focus-visible:ring-2 focus-visible:ring-ring/30 [:not(.border)>&]:rounded-lg [:not(.border)>&]:border in-surface:rounded-none! in-surface:border-0!"
+      className={cn(
+        "relative w-full overflow-x-auto outline-none focus-visible:ring-2 focus-visible:ring-ring/30 [:not(.border)>&]:rounded-lg [:not(.border)>&]:border in-surface:rounded-none! in-surface:border-0!",
+        containerClassName,
+      )}
     >
       <table
         data-slot="table"

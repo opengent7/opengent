@@ -7,7 +7,7 @@ import {
   RefreshCwIcon,
   ShieldCheckIcon,
 } from "~/components/icons";
-import { useState } from "react";
+import { memo, useEffect, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
 
 import { api } from "~/api/client";
@@ -52,6 +52,12 @@ import { TrialDetailSheet } from "~/features/agent-eval/components/TrialDetailSh
 import { allRouteGroupsQuery } from "~/features/model-gateway/api";
 import { useApiMutation } from "~/hooks/useApiMutation";
 import { formatNumber } from "~/lib/format";
+import {
+  computeVirtualWindow,
+  DEFAULT_ROW_HEIGHT,
+  DEFAULT_VIEWPORT_HEIGHT,
+  DEFAULT_VIRTUAL_THRESHOLD,
+} from "~/lib/virtualWindow";
 
 type EvalRunDetailPageProps = {
   tenant: string;
@@ -278,153 +284,12 @@ export function EvalRunDetailPage({ tenant, runId }: EvalRunDetailPageProps) {
               ) : null}
             </Empty>
           ) : (
-            <Table>
-              <TableHeader>
-                <TableRow>
-                  <TableHead className="px-2.5">
-                    {t("agentEval:runDetail.trialColumns.trial")}
-                  </TableHead>
-                  <TableHead className="px-2.5">
-                    {t("agentEval:runDetail.trialColumns.arm")}
-                  </TableHead>
-                  <TableHead className="px-2.5">
-                    {t("agentEval:runDetail.trialColumns.sandbox")}
-                  </TableHead>
-                  <TableHead className="px-2.5">
-                    {t("agentEval:runDetail.trialColumns.seed")}
-                  </TableHead>
-                  <TableHead className="px-2.5">
-                    {t("agentEval:runDetail.trialColumns.drive")}
-                  </TableHead>
-                  <TableHead className="px-2.5">
-                    {t("agentEval:runDetail.trialColumns.status")}
-                  </TableHead>
-                  <TableHead className="px-2.5">
-                    {t("agentEval:runDetail.trialColumns.ledger")}
-                  </TableHead>
-                  <TableHead className="px-2.5 text-right">
-                    {t("agentEval:runDetail.trialColumns.actions")}
-                  </TableHead>
-                </TableRow>
-              </TableHeader>
-              <TableBody>
-                {trials.map((tr) => {
-                  const canMutate = tr.status === "queued" || tr.status === "running";
-                  return (
-                    <TableRow key={tr.id}>
-                      <TableCell className="max-w-[132px] px-2.5">
-                        <div className="flex flex-col gap-0.5">
-                          <span className="truncate font-mono text-xs" title={tr.id}>
-                            {tr.id}
-                          </span>
-                          {tr.requested_model ? (
-                            <span
-                              className="truncate font-mono text-xs text-muted-foreground"
-                              title={tr.requested_model}
-                            >
-                              {tr.requested_model}
-                            </span>
-                          ) : null}
-                        </div>
-                      </TableCell>
-                      <TableCell className="px-2.5">
-                        <Badge variant="secondary">{tr.arm_key}</Badge>
-                      </TableCell>
-                      <TableCell className="max-w-[120px] px-2.5">
-                        <div className="flex flex-col gap-1">
-                          {tr.instance_state ? (
-                            <StatusBadge kind="instance" status={tr.instance_state} />
-                          ) : (
-                            <span className="text-xs text-muted-foreground">—</span>
-                          )}
-                          {tr.instance_id ? (
-                            <span
-                              className="truncate font-mono text-xs text-muted-foreground"
-                              title={tr.instance_id}
-                            >
-                              {tr.instance_id}
-                            </span>
-                          ) : null}
-                        </div>
-                      </TableCell>
-                      <TableCell className="px-2.5">
-                        {tr.seed_status ? (
-                          <StatusBadge kind="evalSeed" status={tr.seed_status} />
-                        ) : (
-                          <span className="text-xs text-muted-foreground">—</span>
-                        )}
-                      </TableCell>
-                      <TableCell className="max-w-[156px] px-2.5">
-                        <div className="flex flex-col gap-0.5">
-                          {tr.drive_state ? (
-                            <StatusBadge kind="evalDrive" status={tr.drive_state} />
-                          ) : (
-                            <span className="text-xs text-muted-foreground">
-                              {t("agentEval:runDetail.notStarted")}
-                            </span>
-                          )}
-                          {tr.drive_attempts ? (
-                            <span className="text-xs text-muted-foreground">
-                              {t("agentEval:runDetail.driveAttempts", { count: tr.drive_attempts })}
-                            </span>
-                          ) : null}
-                          {tr.drive_last_error ? (
-                            <span
-                              className="truncate font-mono text-xs text-destructive"
-                              title={tr.drive_last_error}
-                            >
-                              {tr.drive_last_error}
-                            </span>
-                          ) : null}
-                        </div>
-                      </TableCell>
-                      <TableCell className="px-2.5">
-                        <StatusBadge kind="evalTrial" status={tr.status} />
-                      </TableCell>
-                      <TableCell className="px-2.5 font-mono text-xs text-muted-foreground tabular-nums">
-                        {t("agentEval:runDetail.ledgerSummary", {
-                          requests: formatNumber(tr.ledger_summary.request_count),
-                          tokens: formatNumber(trialTotalTokens(tr)),
-                          cost: tr.ledger_summary.total_cost_amount,
-                        })}
-                      </TableCell>
-                      <TableCell className="px-2.5 text-right">
-                        <div className="flex justify-end gap-1">
-                          <Button
-                            size="xs"
-                            variant="outline"
-                            onClick={() => setInspectingTrial(tr)}
-                          >
-                            {t("agentEval:runDetail.actions.inspect")}
-                          </Button>
-                          {canMutate ? (
-                            <>
-                              <Button
-                                size="xs"
-                                variant="outline"
-                                disabled={tr.drive_state === "running"}
-                                onClick={() => setDrivingTrial(tr)}
-                              >
-                                <PlayIcon data-icon="inline-start" />
-                                {t("agentEval:runDetail.actions.drive")}
-                              </Button>
-                              <Button
-                                size="xs"
-                                variant="outline"
-                                onClick={() => setCompletingTrial(tr)}
-                              >
-                                <CheckSquareIcon data-icon="inline-start" />
-                                {t("agentEval:runDetail.actions.complete")}
-                              </Button>
-                            </>
-                          ) : null}
-                        </div>
-                      </TableCell>
-                    </TableRow>
-                  );
-                })}
-              </TableBody>
-            </Table>
+            <EvalTrialsTable
+              trials={trials}
+              onInspect={setInspectingTrial}
+              onDrive={setDrivingTrial}
+              onComplete={setCompletingTrial}
+            />
           )}
         </CardContent>
       </Card>
@@ -482,3 +347,216 @@ export function EvalRunDetailPage({ tenant, runId }: EvalRunDetailPageProps) {
     </div>
   );
 }
+
+type EvalTrialsTableProps = {
+  trials: readonly EvalTrial[];
+  onInspect: (trial: EvalTrial) => void;
+  onDrive: (trial: EvalTrial) => void;
+  onComplete: (trial: EvalTrial) => void;
+};
+
+const EvalTrialsTable = memo(function EvalTrialsTable({
+  trials,
+  onInspect,
+  onDrive,
+  onComplete,
+}: EvalTrialsTableProps) {
+  const { t } = useTranslation(["agentEval", "common"]);
+  const scrollerRef = useRef<HTMLDivElement>(null);
+  const lastWindowRef = useRef({ startIndex: -1, endIndex: -1 });
+  const [scrollMetrics, setScrollMetrics] = useState({
+    scrollTop: 0,
+    viewportHeight: DEFAULT_VIEWPORT_HEIGHT,
+  });
+  const totalCount = trials.length;
+  const isVirtualized = totalCount > DEFAULT_VIRTUAL_THRESHOLD;
+
+  useEffect(() => {
+    if (!isVirtualized) return;
+    const scroller = scrollerRef.current;
+    if (!scroller) return;
+    let rafId: number | null = null;
+    const sync = () => {
+      const viewportHeight = scroller.clientHeight || DEFAULT_VIEWPORT_HEIGHT;
+      const maxScrollTop = Math.max(0, totalCount * DEFAULT_ROW_HEIGHT - viewportHeight);
+      if (scroller.scrollTop > maxScrollTop) {
+        scroller.scrollTop = maxScrollTop;
+      }
+      const next = computeVirtualWindow(scroller.scrollTop, viewportHeight, totalCount);
+      const prev = lastWindowRef.current;
+      if (next.startIndex !== prev.startIndex || next.endIndex !== prev.endIndex) {
+        lastWindowRef.current = { startIndex: next.startIndex, endIndex: next.endIndex };
+        setScrollMetrics({ scrollTop: scroller.scrollTop, viewportHeight });
+      }
+    };
+    const onScroll = () => {
+      if (rafId !== null) return;
+      rafId = requestAnimationFrame(() => {
+        rafId = null;
+        sync();
+      });
+    };
+    lastWindowRef.current = { startIndex: -1, endIndex: -1 };
+    sync();
+    scroller.addEventListener("scroll", onScroll, { passive: true });
+    const observer = typeof ResizeObserver === "function" ? new ResizeObserver(sync) : null;
+    observer?.observe(scroller);
+    return () => {
+      if (rafId !== null) cancelAnimationFrame(rafId);
+      scroller.removeEventListener("scroll", onScroll);
+      observer?.disconnect();
+    };
+  }, [isVirtualized, totalCount]);
+
+  const virtualWindow = isVirtualized
+    ? computeVirtualWindow(scrollMetrics.scrollTop, scrollMetrics.viewportHeight, totalCount)
+    : null;
+  const renderedTrials = virtualWindow
+    ? trials.slice(virtualWindow.startIndex, virtualWindow.endIndex)
+    : trials;
+  const startOffset = virtualWindow?.startIndex ?? 0;
+
+  return (
+    <Table
+      containerRef={scrollerRef}
+      containerClassName={isVirtualized ? "max-h-[70vh] overflow-y-auto" : undefined}
+      aria-rowcount={isVirtualized ? totalCount + 1 : undefined}
+    >
+      <TableHeader
+        className={isVirtualized ? "sticky top-0 z-10 bg-muted in-surface:bg-card" : undefined}
+      >
+        <TableRow aria-rowindex={isVirtualized ? 1 : undefined}>
+          <TableHead className="px-2.5">{t("agentEval:runDetail.trialColumns.trial")}</TableHead>
+          <TableHead className="px-2.5">{t("agentEval:runDetail.trialColumns.arm")}</TableHead>
+          <TableHead className="px-2.5">{t("agentEval:runDetail.trialColumns.sandbox")}</TableHead>
+          <TableHead className="px-2.5">{t("agentEval:runDetail.trialColumns.seed")}</TableHead>
+          <TableHead className="px-2.5">{t("agentEval:runDetail.trialColumns.drive")}</TableHead>
+          <TableHead className="px-2.5">{t("agentEval:runDetail.trialColumns.status")}</TableHead>
+          <TableHead className="px-2.5">{t("agentEval:runDetail.trialColumns.ledger")}</TableHead>
+          <TableHead className="px-2.5 text-right">
+            {t("agentEval:runDetail.trialColumns.actions")}
+          </TableHead>
+        </TableRow>
+      </TableHeader>
+      <TableBody>
+        {virtualWindow && virtualWindow.topSpacer > 0 ? (
+          <tr aria-hidden="true" data-slot="table-spacer">
+            <td colSpan={8} style={{ height: virtualWindow.topSpacer, padding: 0, border: 0 }} />
+          </tr>
+        ) : null}
+        {renderedTrials.map((tr, i) => {
+          const canMutate = tr.status === "queued" || tr.status === "running";
+          return (
+            <TableRow key={tr.id} aria-rowindex={isVirtualized ? startOffset + i + 2 : undefined}>
+              <TableCell className="max-w-[132px] px-2.5">
+                <div className="flex flex-col gap-0.5">
+                  <span className="truncate font-mono text-xs" title={tr.id}>
+                    {tr.id}
+                  </span>
+                  {tr.requested_model ? (
+                    <span
+                      className="truncate font-mono text-xs text-muted-foreground"
+                      title={tr.requested_model}
+                    >
+                      {tr.requested_model}
+                    </span>
+                  ) : null}
+                </div>
+              </TableCell>
+              <TableCell className="px-2.5">
+                <Badge variant="secondary">{tr.arm_key}</Badge>
+              </TableCell>
+              <TableCell className="max-w-[120px] px-2.5">
+                <div className="flex flex-col gap-1">
+                  {tr.instance_state ? (
+                    <StatusBadge kind="instance" status={tr.instance_state} />
+                  ) : (
+                    <span className="text-xs text-muted-foreground">—</span>
+                  )}
+                  {tr.instance_id ? (
+                    <span
+                      className="truncate font-mono text-xs text-muted-foreground"
+                      title={tr.instance_id}
+                    >
+                      {tr.instance_id}
+                    </span>
+                  ) : null}
+                </div>
+              </TableCell>
+              <TableCell className="px-2.5">
+                {tr.seed_status ? (
+                  <StatusBadge kind="evalSeed" status={tr.seed_status} />
+                ) : (
+                  <span className="text-xs text-muted-foreground">—</span>
+                )}
+              </TableCell>
+              <TableCell className="max-w-[156px] px-2.5">
+                <div className="flex flex-col gap-0.5">
+                  {tr.drive_state ? (
+                    <StatusBadge kind="evalDrive" status={tr.drive_state} />
+                  ) : (
+                    <span className="text-xs text-muted-foreground">
+                      {t("agentEval:runDetail.notStarted")}
+                    </span>
+                  )}
+                  {tr.drive_attempts ? (
+                    <span className="text-xs text-muted-foreground">
+                      {t("agentEval:runDetail.driveAttempts", { count: tr.drive_attempts })}
+                    </span>
+                  ) : null}
+                  {tr.drive_last_error ? (
+                    <span
+                      className="truncate font-mono text-xs text-destructive"
+                      title={tr.drive_last_error}
+                    >
+                      {tr.drive_last_error}
+                    </span>
+                  ) : null}
+                </div>
+              </TableCell>
+              <TableCell className="px-2.5">
+                <StatusBadge kind="evalTrial" status={tr.status} />
+              </TableCell>
+              <TableCell className="px-2.5 font-mono text-xs text-muted-foreground tabular-nums">
+                {t("agentEval:runDetail.ledgerSummary", {
+                  requests: formatNumber(tr.ledger_summary.request_count),
+                  tokens: formatNumber(trialTotalTokens(tr)),
+                  cost: tr.ledger_summary.total_cost_amount,
+                })}
+              </TableCell>
+              <TableCell className="px-2.5 text-right">
+                <div className="flex justify-end gap-1">
+                  <Button size="xs" variant="outline" onClick={() => onInspect(tr)}>
+                    {t("agentEval:runDetail.actions.inspect")}
+                  </Button>
+                  {canMutate ? (
+                    <>
+                      <Button
+                        size="xs"
+                        variant="outline"
+                        disabled={tr.drive_state === "running"}
+                        onClick={() => onDrive(tr)}
+                      >
+                        <PlayIcon data-icon="inline-start" />
+                        {t("agentEval:runDetail.actions.drive")}
+                      </Button>
+                      <Button size="xs" variant="outline" onClick={() => onComplete(tr)}>
+                        <CheckSquareIcon data-icon="inline-start" />
+                        {t("agentEval:runDetail.actions.complete")}
+                      </Button>
+                    </>
+                  ) : null}
+                </div>
+              </TableCell>
+            </TableRow>
+          );
+        })}
+        {virtualWindow && virtualWindow.bottomSpacer > 0 ? (
+          <tr aria-hidden="true" data-slot="table-spacer">
+            <td colSpan={8} style={{ height: virtualWindow.bottomSpacer, padding: 0, border: 0 }} />
+          </tr>
+        ) : null}
+      </TableBody>
+    </Table>
+  );
+});

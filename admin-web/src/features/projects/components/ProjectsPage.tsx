@@ -36,6 +36,7 @@ import { CreateProjectDialog } from "~/features/projects/components/CreateProjec
 import { useProjectActions } from "~/features/projects/useProjectActions";
 import { useCurrentAccess } from "~/features/shell/context";
 import { tenantProjectsQuery } from "~/features/tenants/api";
+import { useSyncedDebouncedFilter } from "~/hooks/useSyncedDebouncedFilter";
 import { useTimeZoneFormats } from "~/hooks/useTimeZoneFormats";
 import { formatNumber } from "~/lib/format";
 
@@ -56,6 +57,7 @@ export function ProjectsPage({ q, status }: ProjectsPageProps) {
   const actions = useProjectActions(tenant);
   const setSearch = (s: Partial<ProjectsPageProps>) =>
     void navigate({ search: (prev) => ({ ...prev, ...s }), replace: true });
+  const qFilter = useSyncedDebouncedFilter(q || undefined, (next) => setSearch({ q: next ?? "" }));
 
   const needle = q.trim().toLowerCase();
   const managedProjectIds = admin ? null : new Set(access.managedProjectIds);
@@ -177,7 +179,11 @@ export function ProjectsPage({ q, status }: ProjectsPageProps) {
     });
   }
 
-  const filtered = needle !== "" || status !== "all";
+  const filtered = qFilter.text.trim() !== "" || needle !== "" || status !== "all";
+  const resetFilters = () => {
+    qFilter.clear();
+    setSearch({ q: "", status: "all" });
+  };
   return (
     <div className="flex flex-col gap-6">
       <PageHeader
@@ -210,18 +216,18 @@ export function ProjectsPage({ q, status }: ProjectsPageProps) {
               <InputGroupInput
                 placeholder={t("projects:search")}
                 aria-label={t("projects:search")}
-                value={q}
-                onChange={(e) => setSearch({ q: e.target.value })}
+                value={qFilter.text}
+                onChange={(e) => qFilter.onChange(e.target.value)}
               />
               <InputGroupAddon>
                 <SearchIcon />
               </InputGroupAddon>
-              {q ? (
+              {qFilter.text ? (
                 <InputGroupAddon align="inline-end">
                   <InputGroupButton
                     size="icon-xs"
                     aria-label={t("common:actions.clear")}
-                    onClick={() => setSearch({ q: "" })}
+                    onClick={qFilter.clear}
                   >
                     <XIcon />
                   </InputGroupButton>
@@ -245,7 +251,7 @@ export function ProjectsPage({ q, status }: ProjectsPageProps) {
               ))}
             </ToggleGroup>
             {filtered ? (
-              <Button variant="ghost" size="sm" onClick={() => setSearch({ q: "", status: "all" })}>
+              <Button variant="ghost" size="sm" onClick={resetFilters}>
                 <RotateCcwIcon data-icon="inline-start" />
                 {t("common:actions.resetFilters")}
               </Button>
@@ -258,11 +264,7 @@ export function ProjectsPage({ q, status }: ProjectsPageProps) {
                 icon: SearchIcon,
                 title: t("projects:empty.filtered"),
                 action: (
-                  <Button
-                    variant="outline"
-                    size="sm"
-                    onClick={() => setSearch({ q: "", status: "all" })}
-                  >
+                  <Button variant="outline" size="sm" onClick={resetFilters}>
                     {t("common:actions.resetFilters")}
                   </Button>
                 ),

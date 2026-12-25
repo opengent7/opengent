@@ -2,7 +2,7 @@ import type { components } from "@opengent/sdk";
 import { Link } from "@tanstack/react-router";
 import type { ColumnDef } from "@tanstack/react-table";
 import { CpuIcon, MoreHorizontalIcon, RotateCcwIcon, SearchIcon, XIcon } from "~/components/icons";
-import { useState } from "react";
+import { useDeferredValue, useState } from "react";
 import { useTranslation } from "react-i18next";
 
 import { api } from "~/api/client";
@@ -60,9 +60,10 @@ export function NodesTable({
 }: NodesTableProps) {
   const { t } = useTranslation(["machines", "status", "common"]);
   const [searchText, setSearchText] = useState("");
+  const deferredSearch = useDeferredValue(searchText);
   const [statusFilter, setStatusFilter] = useState<NodeStatusFilter | undefined>();
   const [targetFilter, setTargetFilter] = useState<string | undefined>();
-  const needle = searchText.trim().toLowerCase();
+  const needle = deferredSearch.trim().toLowerCase();
   const targetOptions = showTarget
     ? Array.from(
         new Map(

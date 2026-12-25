@@ -1,11 +1,10 @@
 import type { components } from "@opengent/sdk";
 import { useQuery } from "@tanstack/react-query";
 import type { ColumnDef } from "@tanstack/react-table";
-import { ListIcon, RefreshCwIcon, SearchIcon, StethoscopeIcon, XIcon } from "~/components/icons";
-import { useState } from "react";
+import { ListIcon, SearchIcon, StethoscopeIcon, XIcon } from "~/components/icons";
+import { memo, useState } from "react";
 import { useTranslation } from "react-i18next";
 
-import { backoffPollInterval } from "~/api/polling";
 import { DataTable } from "~/components/DataTable";
 import { StatusBadge } from "~/components/StatusBadge";
 import { Badge } from "~/components/ui/badge";
@@ -21,6 +20,7 @@ import { OptionSelect } from "~/features/config/components/OptionSelect";
 import { allGatewayProvidersQuery, allRouteGroupsQuery } from "~/features/model-gateway/api";
 import { MemberFilterPicker } from "~/features/projects/components/MemberFilterPicker";
 import { llmUsageRequestsQuery } from "~/features/usage/api";
+import { AutoRefreshToggle } from "~/features/usage/components/AutoRefreshToggle";
 import { RequestDiagnosticsDrawer } from "~/features/usage/components/RequestDiagnosticsDrawer";
 import {
   cacheHitRate,
@@ -65,12 +65,47 @@ type LlmRequestsTableProps = {
 };
 
 export function LlmRequestsTable({ access, filters, search, onSearch }: LlmRequestsTableProps) {
+  const canDiagnose = can(access, "model_gateway.manage");
+  const [inspecting, setInspecting] = useState<LlmRequest | null>(null);
+
+  return (
+    <div className="flex flex-col gap-2">
+      <LlmRequestsTableContent
+        access={access}
+        filters={filters}
+        search={search}
+        onSearch={onSearch}
+        canDiagnose={canDiagnose}
+        onInspect={setInspecting}
+      />
+      {canDiagnose ? (
+        <RequestDiagnosticsDrawer
+          tenantId={access.tenant.id}
+          tenantSlug={access.tenant.slug}
+          request={inspecting}
+          onClose={() => setInspecting(null)}
+        />
+      ) : null}
+    </div>
+  );
+}
+
+type LlmRequestsTableContentProps = LlmRequestsTableProps & {
+  canDiagnose: boolean;
+  onInspect: (request: LlmRequest) => void;
+};
+
+const LlmRequestsTableContent = memo(function LlmRequestsTableContent({
+  access,
+  filters,
+  search,
+  onSearch,
+  canDiagnose,
+  onInspect,
+}: LlmRequestsTableContentProps) {
   const { t, i18n } = useTranslation(["llmUsage", "status", "common"]);
   const locale = i18n.language;
-  const canDiagnose = can(access, "model_gateway.manage");
   const canInspectRequest = (r: LlmRequest) => canDiagnose && r.protocol_path === "model_gateway";
-  const [inspecting, setInspecting] = useState<LlmRequest | null>(null);
-  const [autoRefresh, setAutoRefresh] = useState(false);
   const requestFilters: LlmRequestFilters = {
     ...filters,
     ...(search.llm_user ? { user_id: search.llm_user } : {}),
@@ -102,10 +137,12 @@ export function LlmRequestsTable({ access, filters, search, onSearch }: LlmReque
     enabled: canDiagnose,
     retry: false,
   });
-  const requests = useQuery({
-    ...llmUsageRequestsQuery(access.tenant.id, requestFilters, search.req_cursor),
-    refetchInterval: (q) => backoffPollInterval(autoRefresh ? 10_000 : false, q),
-  });
+  const requestsOptions = llmUsageRequestsQuery(
+    access.tenant.id,
+    requestFilters,
+    search.req_cursor,
+  );
+  const requests = useQuery(requestsOptions);
   const pagination = useCursorPage(
     search.req_cursor,
     (cursor) =>
@@ -315,7 +352,7 @@ export function LlmRequestsTable({ access, filters, search, onSearch }: LlmReque
               variant="ghost"
               size="sm"
               className="mt-0.5 h-6 px-1.5 text-xs"
-              onClick={() => setInspecting(r)}
+              onClick={() => onInspect(r)}
             >
               <StethoscopeIcon data-icon="inline-start" />
               {t("requests.diagnostics.trigger")}
@@ -449,18 +486,10 @@ export function LlmRequestsTable({ access, filters, search, onSearch }: LlmReque
       >
         {t("requests.filters.retriedOnly")}
       </Button>
-      <Button
-        type="button"
-        variant={autoRefresh ? "secondary" : "outline"}
-        size="sm"
-        onClick={() => setAutoRefresh((v) => !v)}
-      >
-        <RefreshCwIcon
-          data-icon="inline-start"
-          className={autoRefresh && requests.isFetching ? "animate-spin" : undefined}
-        />
-        {t("requests.filters.autoRefresh")}
-      </Button>
+      <AutoRefreshToggle
+        queryKey={requestsOptions.queryKey}
+        label={t("requests.filters.autoRefresh")}
+      />
       {search.llm_virtual_key ? (
         <Badge variant="secondary" className="gap-1 font-mono text-xs">
           <span>{t("requests.diagnostics.virtualKey", { id: search.llm_virtual_key })}</span>
@@ -509,33 +538,23 @@ export function LlmRequestsTable({ access, filters, search, onSearch }: LlmReque
   );
 
   return (
-    <div className="flex flex-col gap-2">
-      <DataTable
-        columns={columns}
-        data={requests.data?.items}
-        isPending={requests.isPending}
-        isRefreshing={requests.isFetching && requests.isPlaceholderData}
-        error={requests.error}
-        onRetry={() => void requests.refetch()}
-        getRowId={(row) => row.request_id}
-        onRowClick={canDiagnose ? (row) => setInspecting(row) : undefined}
-        isRowClickable={canDiagnose ? canInspectRequest : undefined}
-        pagination={pagination}
-        toolbar={toolbar}
-        empty={{
-          icon: ListIcon,
-          title: t("requests.empty.title"),
-          description: t("requests.empty.description"),
-        }}
-      />
-      {canDiagnose ? (
-        <RequestDiagnosticsDrawer
-          tenantId={access.tenant.id}
-          tenantSlug={access.tenant.slug}
-          request={inspecting}
-          onClose={() => setInspecting(null)}
-        />
-      ) : null}
-    </div>
+    <DataTable
+      columns={columns}
+      data={requests.data?.items}
+      isPending={requests.isPending}
+      isRefreshing={requests.isFetching && requests.isPlaceholderData}
+      error={requests.error}
+      onRetry={() => void requests.refetch()}
+      getRowId={(row) => row.request_id}
+      onRowClick={canDiagnose ? onInspect : undefined}
+      isRowClickable={canDiagnose ? canInspectRequest : undefined}
+      pagination={pagination}
+      toolbar={toolbar}
+      empty={{
+        icon: ListIcon,
+        title: t("requests.empty.title"),
+        description: t("requests.empty.description"),
+      }}
+    />
   );
-}
+});
