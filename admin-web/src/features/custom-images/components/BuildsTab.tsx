@@ -5,18 +5,20 @@ import { HammerIcon, PlayIcon } from "~/components/icons";
 import { useState } from "react";
 import { useTranslation } from "react-i18next";
 
-import { DataTable } from "~/components/DataTable";
+import { DataTable, type CursorPagination } from "~/components/DataTable";
 import { StatusBadge } from "~/components/StatusBadge";
 import { Button } from "~/components/ui/button";
 import {
   allRuntimesQuery,
+  BUILD_PAGE_SIZE,
   buildsQuery,
   type CustomImage,
   type CustomImageBuild,
+  recentBuildsPageQuery,
 } from "~/features/custom-images/api";
 import { CancelBuildButton } from "~/features/custom-images/components/CancelBuildButton";
 import { formatDuration } from "~/features/custom-images/format";
-import { useCursorPage } from "~/hooks/useCursorPage";
+import { prevOf, rememberPrev, useCursorPage } from "~/hooks/useCursorPage";
 import { useTimeZoneFormats } from "~/hooks/useTimeZoneFormats";
 import { formatBytes } from "~/lib/format";
 
@@ -30,16 +32,68 @@ type BuildsTabProps = {
 export function BuildsTab({ tenant, image, canManage = true, onBuild }: BuildsTabProps) {
   const { t } = useTranslation(["customImages", "common"]);
   const { formatDateTime } = useTimeZoneFormats();
+  const [localPage, setLocalPage] = useState(0);
   const [cursor, setCursor] = useState<string | undefined>();
-  const query = useQuery(buildsQuery(tenant, image.id, cursor));
+  const recentQuery = useQuery(recentBuildsPageQuery(tenant, image.id));
+  const overflowQuery = useQuery({
+    ...buildsQuery(tenant, image.id, cursor),
+    enabled: cursor !== undefined,
+  });
   const runtimes = useQuery(allRuntimesQuery(tenant));
-  const pagination = useCursorPage(
+  const scope = { list: "custom_image_builds", tenant, imageId: image.id };
+  const overflowPagination = useCursorPage(
     cursor,
     setCursor,
-    query.data?.next_page_token,
-    query.isPlaceholderData,
-    { list: "custom_image_builds", tenant, imageId: image.id },
+    overflowQuery.data?.next_page_token,
+    overflowQuery.isPlaceholderData,
+    scope,
   );
+  const recentItems = recentQuery.data?.items ?? [];
+  const maxLocalPage = Math.max(0, Math.ceil(recentItems.length / BUILD_PAGE_SIZE) - 1);
+  const safeLocalPage = Math.min(localPage, maxLocalPage);
+  const pageStart = safeLocalPage * BUILD_PAGE_SIZE;
+  const hasMoreLocal = pageStart + BUILD_PAGE_SIZE < recentItems.length;
+  const overflowToken = recentQuery.data?.next_page_token;
+
+  const pagination: CursorPagination =
+    cursor !== undefined
+      ? {
+          ...overflowPagination,
+          hasPrev: true,
+          onPrev: () => {
+            const prev = prevOf(cursor, scope);
+            if (prev === undefined) {
+              setCursor(undefined);
+              setLocalPage(maxLocalPage);
+            } else {
+              setCursor(prev);
+            }
+          },
+        }
+      : {
+          hasPrev: safeLocalPage > 0,
+          hasNext: hasMoreLocal || Boolean(overflowToken),
+          onNext: () => {
+            if (hasMoreLocal) {
+              setLocalPage(safeLocalPage + 1);
+            } else if (overflowToken) {
+              rememberPrev(overflowToken, undefined, scope);
+              setCursor(overflowToken);
+            }
+          },
+          onPrev: () => setLocalPage(Math.max(0, safeLocalPage - 1)),
+        };
+
+  const activeData =
+    cursor !== undefined
+      ? overflowQuery.data?.items
+      : recentQuery.data
+        ? recentItems.slice(pageStart, pageStart + BUILD_PAGE_SIZE)
+        : undefined;
+  const activePending = cursor !== undefined ? overflowQuery.isPending : recentQuery.isPending;
+  const activeError = cursor !== undefined ? overflowQuery.error : recentQuery.error;
+  const retryActive = () =>
+    void (cursor !== undefined ? overflowQuery.refetch() : recentQuery.refetch());
   const runtimeName = (id: string) => runtimes.data?.find((r) => r.id === id)?.version ?? id;
 
   const columns: ColumnDef<CustomImageBuild>[] = [
@@ -152,10 +206,10 @@ export function BuildsTab({ tenant, image, canManage = true, onBuild }: BuildsTa
   return (
     <DataTable
       columns={columns}
-      data={query.data?.items}
-      isPending={query.isPending}
-      error={query.error}
-      onRetry={() => void query.refetch()}
+      data={activeData}
+      isPending={activePending}
+      error={activeError}
+      onRetry={retryActive}
       getRowId={(b) => b.id}
       pagination={pagination}
       toolbar={

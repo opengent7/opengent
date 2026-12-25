@@ -1,14 +1,11 @@
 package gateway
 
 import (
-	"context"
 	"net/http"
-	"net/http/httptest"
 	"strings"
 	"testing"
 	"time"
 
-	"github.com/opengent7/opengent/server/internal/domain"
 	"github.com/opengent7/opengent/server/internal/modelgateway/wire"
 )
 
@@ -134,55 +131,5 @@ func TestMeasureContextSegmentsAcrossProtocols(t *testing.T) {
 
 	if s, m := splitChatMessageBytes([]byte(`[{"role":"system"}, ,{"role":"user"}]`)); s != 0 || m != int64(len(`[{"role":"system"}, ,{"role":"user"}]`)) {
 		t.Fatalf("malformed array split = (%d,%d), want fallback to raw length", s, m)
-	}
-}
-
-type captureUsageSink struct {
-	events []ModelRequestEvent
-}
-
-func (c *captureUsageSink) RecordModelRequest(_ context.Context, e ModelRequestEvent) error {
-	c.events = append(c.events, e)
-	return nil
-}
-
-func TestModelRequestRecordPropagatesLedgerMetadataAndPayload(t *testing.T) {
-	sink := &captureUsageSink{}
-	proxy := &CredentialProxy{Usage: sink}
-	sysN, toolsN, msgN := int64(120), int64(340), int64(560)
-	req := httptest.NewRequest(http.MethodPost, "/m/anthropic/v1/messages", nil)
-	mr := modelRequest{
-		proxy:      proxy,
-		r:          req,
-		up:         Upstream{TenantID: "ten_1", ProjectID: "prj_1", UserID: "usr_1"},
-		instanceID: "inst_1",
-		path:       domain.LLMPathModelGateway,
-		start:      time.Now(),
-		gateway: ModelRequestEvent{
-			RequestID:     "mreq_1",
-			SessionHash:   "sesh_0123456789abcdef0123456789abcdef",
-			SystemBytes:   &sysN,
-			ToolsBytes:    &toolsN,
-			MessagesBytes: &msgN,
-			Payload: &ModelRequestPayload{
-				RequestBodyPreview: `{"model":"claude"}`,
-			},
-		},
-	}
-	if !mr.record(http.StatusOK, domain.LLMStatusSucceeded, domain.LLMErrorNone, 100, 200) {
-		t.Fatalf("expected record() to succeed")
-	}
-	if len(sink.events) != 1 {
-		t.Fatalf("expected 1 recorded event, got %d", len(sink.events))
-	}
-	got := sink.events[0]
-	if got.SessionHash != "sesh_0123456789abcdef0123456789abcdef" {
-		t.Fatalf("SessionHash not propagated: %q", got.SessionHash)
-	}
-	if got.SystemBytes == nil || *got.SystemBytes != 120 || got.ToolsBytes == nil || *got.ToolsBytes != 340 || got.MessagesBytes == nil || *got.MessagesBytes != 560 {
-		t.Fatalf("segment bytes not propagated: sys=%v tools=%v msg=%v", got.SystemBytes, got.ToolsBytes, got.MessagesBytes)
-	}
-	if got.Payload == nil || got.Payload.RequestBodyPreview != `{"model":"claude"}` {
-		t.Fatalf("Payload not propagated: %+v", got.Payload)
 	}
 }

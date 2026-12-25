@@ -11,6 +11,13 @@ import { Skeleton } from "~/components/ui/skeleton";
 import { Spinner } from "~/components/ui/spinner";
 import { Switch } from "~/components/ui/switch";
 import { imageErrorMessage } from "~/features/custom-images/errors";
+import {
+  buildLineOffsets,
+  DEFAULT_CHARS_PER_ROW,
+  DEFAULT_LINE_HEIGHT,
+  DEFAULT_VIEWPORT_HEIGHT,
+  sliceLogWindow,
+} from "~/features/custom-images/logBuffer";
 import { type LogPhase, useBuildLog } from "~/features/custom-images/useBuildLog";
 
 type BuildLogViewerProps = {
@@ -18,6 +25,26 @@ type BuildLogViewerProps = {
   buildId: string;
   onEnded?: () => void;
 };
+
+type ViewportMetrics = {
+  viewportHeight: number;
+  lineHeight: number;
+  charsPerRow: number;
+};
+
+type ScrollOverride = {
+  atLines: readonly string[];
+  scrollTop: number;
+};
+
+const DEFAULT_METRICS: ViewportMetrics = {
+  viewportHeight: DEFAULT_VIEWPORT_HEIGHT,
+  lineHeight: DEFAULT_LINE_HEIGHT,
+  charsPerRow: DEFAULT_CHARS_PER_ROW,
+};
+
+const BOTTOM_STICKY_PX = 24;
+const REVOKE_DELAY_MS = 1000;
 
 const PHASE_VARIANT: Record<LogPhase, "outline" | "secondary" | "destructive"> = {
   loading: "outline",
@@ -27,12 +54,46 @@ const PHASE_VARIANT: Record<LogPhase, "outline" | "secondary" | "destructive"> =
   error: "destructive",
 };
 
+function readViewportMetrics(el: HTMLElement): ViewportMetrics {
+  const style = window.getComputedStyle(el);
+  const fontSize = Number.parseFloat(style.fontSize) || 12;
+  const lineHeight = Number.parseFloat(style.lineHeight) || fontSize * 1.625;
+  const paddingX =
+    (Number.parseFloat(style.paddingLeft) || 0) + (Number.parseFloat(style.paddingRight) || 0);
+  const innerWidth = Math.max(0, el.clientWidth - paddingX);
+  const viewportHeight = el.clientHeight > 0 ? el.clientHeight : DEFAULT_VIEWPORT_HEIGHT;
+  const charsPerRow =
+    innerWidth > 0
+      ? Math.max(20, Math.floor(innerWidth / (fontSize * 0.62)))
+      : DEFAULT_CHARS_PER_ROW;
+  return { viewportHeight, lineHeight, charsPerRow };
+}
+
 export function BuildLogViewer({ tenant, buildId, onEnded }: BuildLogViewerProps) {
   const { t } = useTranslation("customImages");
   const log = useBuildLog(tenant, buildId);
   const [autoScroll, setAutoScroll] = useState(true);
+  const [metrics, setMetrics] = useState<ViewportMetrics>(DEFAULT_METRICS);
+  const [scrollOverride, setScrollOverride] = useState<ScrollOverride | null>(null);
   const viewport = useRef<HTMLPreElement>(null);
-  const text = log.chunks.map((c) => c.text).join("");
+  const scrollRaf = useRef<number | null>(null);
+  const linesRef = useRef(log.lines);
+  const autoScrollRef = useRef(autoScroll);
+
+  const offsets = buildLineOffsets(log.lines, metrics.lineHeight, metrics.charsPerRow);
+  const anchorBottom =
+    scrollOverride === null || (autoScroll && scrollOverride.atLines !== log.lines);
+  const win = sliceLogWindow(log.lines, offsets, {
+    scrollTop: anchorBottom ? 0 : scrollOverride.scrollTop,
+    anchorBottom,
+    viewportHeight: metrics.viewportHeight,
+    lineHeight: metrics.lineHeight,
+  });
+
+  useEffect(() => {
+    linesRef.current = log.lines;
+    autoScrollRef.current = autoScroll;
+  }, [log.lines, autoScroll]);
 
   const ended = log.phase === "ended";
   const notifyEnded = useEffectEvent(() => onEnded?.());
@@ -40,19 +101,96 @@ export function BuildLogViewer({ tenant, buildId, onEnded }: BuildLogViewerProps
     if (ended) notifyEnded();
   }, [ended]);
 
+  const showLog = !(log.phase === "loading" && log.chunks.length === 0);
+
   useEffect(() => {
+    if (!showLog || typeof ResizeObserver === "undefined") return;
     const el = viewport.current;
-    if (!autoScroll || !el || text === "") return;
-    el.scrollTop = el.scrollHeight;
-  }, [text, autoScroll]);
+    if (!el) return;
+    const update = () => {
+      const next = readViewportMetrics(el);
+      setMetrics((prev) =>
+        prev.viewportHeight === next.viewportHeight &&
+        prev.lineHeight === next.lineHeight &&
+        prev.charsPerRow === next.charsPerRow
+          ? prev
+          : next,
+      );
+    };
+    const observer = new ResizeObserver(update);
+    observer.observe(el);
+    return () => observer.disconnect();
+  }, [showLog]);
+
+  const lastSeq = log.chunks.at(-1)?.seq ?? -1;
+  useEffect(() => {
+    if (!autoScroll || !log.hasText || lastSeq < 0) return;
+    const rafId = requestAnimationFrame(() => {
+      const el = viewport.current;
+      if (!el) return;
+      el.scrollTop = el.scrollHeight;
+    });
+    return () => cancelAnimationFrame(rafId);
+  }, [lastSeq, autoScroll, log.hasText]);
+
+  useEffect(
+    () => () => {
+      if (scrollRaf.current !== null) {
+        cancelAnimationFrame(scrollRaf.current);
+        scrollRaf.current = null;
+      }
+    },
+    [],
+  );
+
+  const handleScroll = () => {
+    if (scrollRaf.current !== null) return;
+    scrollRaf.current = requestAnimationFrame(() => {
+      scrollRaf.current = null;
+      const el = viewport.current;
+      if (!el) return;
+      const distanceFromBottom = el.scrollHeight - el.clientHeight - el.scrollTop;
+      if (distanceFromBottom <= BOTTOM_STICKY_PX && autoScrollRef.current) {
+        setScrollOverride((prev) => (prev === null ? prev : null));
+        return;
+      }
+      const nextTop = el.scrollTop;
+      const curLines = linesRef.current;
+      setScrollOverride((prev) =>
+        prev !== null && prev.scrollTop === nextTop && prev.atLines === curLines
+          ? prev
+          : { atLines: curLines, scrollTop: nextTop },
+      );
+    });
+  };
+
+  const handleAutoScrollChange = (checked: boolean) => {
+    setAutoScroll(checked);
+    if (checked) {
+      setScrollOverride(null);
+      return;
+    }
+    const el = viewport.current;
+    const currentTop = anchorBottom
+      ? Math.max(0, win.totalHeight - metrics.viewportHeight)
+      : (el?.scrollTop ?? scrollOverride?.scrollTop ?? 0);
+    setScrollOverride({ atLines: log.lines, scrollTop: currentTop });
+  };
 
   const download = () => {
-    const url = URL.createObjectURL(new Blob([text], { type: "text/plain;charset=utf-8" }));
+    const blob = new Blob([...log.lines], { type: "text/plain;charset=utf-8" });
+    const url = URL.createObjectURL(blob);
     const a = document.createElement("a");
     a.href = url;
     a.download = `${buildId}.log`;
-    a.click();
-    URL.revokeObjectURL(url);
+    document.body.append(a);
+    try {
+      a.click();
+    } finally {
+      a.remove();
+      // external: Browsers may fail to start downloading a blob if revokeObjectURL runs synchronously after anchor.click().
+      window.setTimeout(() => URL.revokeObjectURL(url), REVOKE_DELAY_MS);
+    }
   };
 
   return (
@@ -72,11 +210,11 @@ export function BuildLogViewer({ tenant, buildId, onEnded }: BuildLogViewerProps
             <Switch
               id="build-log-autoscroll"
               checked={autoScroll}
-              onCheckedChange={setAutoScroll}
+              onCheckedChange={handleAutoScrollChange}
             />
             <Label htmlFor="build-log-autoscroll">{t("logs.autoScroll")}</Label>
           </div>
-          <Button variant="outline" size="sm" disabled={text === ""} onClick={download}>
+          <Button variant="outline" size="sm" disabled={!log.hasText} onClick={download}>
             <DownloadIcon data-icon="inline-start" />
             {t("logs.download")}
           </Button>
@@ -86,7 +224,7 @@ export function BuildLogViewer({ tenant, buildId, onEnded }: BuildLogViewerProps
         {log.phase === "error" ? (
           <ErrorAlert error={log.error} message={imageErrorMessage(log.error, "logs")} />
         ) : null}
-        {log.phase === "loading" && log.chunks.length === 0 ? (
+        {!showLog ? (
           <Skeleton className="h-64" />
         ) : (
           <pre
@@ -94,9 +232,20 @@ export function BuildLogViewer({ tenant, buildId, onEnded }: BuildLogViewerProps
             role="log"
             aria-label={t("logs.title")}
             tabIndex={0}
+            onScroll={handleScroll}
             className="h-[28rem] overflow-auto xl:h-auto xl:min-h-[28rem] xl:flex-1 xl:basis-0 rounded-md bg-muted p-3 font-mono text-xs/relaxed break-all whitespace-pre-wrap"
           >
-            {text || <span className="text-muted-foreground">{t("logs.empty")}</span>}
+            {!log.hasText ? (
+              <span className="text-muted-foreground">{t("logs.empty")}</span>
+            ) : win.virtualized ? (
+              <>
+                <div aria-hidden="true" style={{ height: win.topHeight }} />
+                <div>{win.visibleText}</div>
+                <div aria-hidden="true" style={{ height: win.bottomHeight }} />
+              </>
+            ) : (
+              win.visibleText
+            )}
           </pre>
         )}
         {log.truncated ? (

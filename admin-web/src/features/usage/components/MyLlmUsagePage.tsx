@@ -4,6 +4,7 @@ import { BarChart3Icon, ListIcon } from "~/components/icons";
 import { useState } from "react";
 import { useTranslation } from "react-i18next";
 
+import { backoffPollInterval } from "~/api/polling";
 import { DataTable } from "~/components/DataTable";
 import { PageHeader } from "~/components/PageHeader";
 import {
@@ -109,7 +110,7 @@ export function MyLlmUsagePage({ search }: { search: MyLlmUsageSearch }) {
   const requests = useQuery({
     ...myLlmUsageRequestsQuery(me.user.id, tenant ?? "", requestFilters, search.cursor),
     enabled: tenant !== undefined && valid,
-    refetchInterval: autoRefresh ? 10_000 : false,
+    refetchInterval: (q) => backoffPollInterval(autoRefresh ? 10_000 : false, q),
   });
   const pagination = useCursorPage(
     search.cursor,

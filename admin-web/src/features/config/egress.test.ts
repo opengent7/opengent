@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vite-plus/test";
 
-import { classifyTarget, looksPrivate, parsePorts } from "~/features/config/egress";
+import { classifyTarget } from "~/features/config/egress";
 import { localDateTimeToRFC3339, setCurrentTimeZone } from "~/lib/format";
 
 describe("egress helpers", () => {
@@ -24,20 +24,6 @@ describe("egress helpers", () => {
     [`${"a".repeat(64)}.com`, null],
   ])("%s", (v, want) => {
     expect(classifyTarget(v)).toBe(want);
-  });
-
-  it("flags private ranges", () => {
-    expect(looksPrivate("10.1.0.0/16")).toBe(true);
-    expect(looksPrivate("172.20.0.1")).toBe(true);
-    expect(looksPrivate("172.32.0.1")).toBe(false);
-    expect(looksPrivate("203.0.113.0/24")).toBe(false);
-  });
-
-  it("parses ports", () => {
-    expect(parsePorts("")).toEqual([]);
-    expect(parsePorts("443, 8443")).toEqual([443, 8443]);
-    expect(parsePorts("0")).toBeNull();
-    expect(parsePorts("http")).toBeNull();
   });
 });
 

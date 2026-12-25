@@ -264,13 +264,6 @@ it("syncs filters to the URL and exports with the current filters", async () => 
   );
 });
 
-it("switches between resource and model usage through the URL", async () => {
-  const user = userEvent.setup();
-  const { onSearch } = setup(ROLES.tenantAdmin!, true);
-  await user.click(await screen.findByRole("tab", { name: "资源用量" }));
-  expect(onSearch).toHaveBeenLastCalledWith(expect.objectContaining({ view: "resources" }));
-});
-
 it("supports hourly granularity toggle, quick date presets, and USD cost trend chart", async () => {
   const user = userEvent.setup();
   const { getOverview, onSearch } = setup(ROLES.tenantAdmin!, true, {

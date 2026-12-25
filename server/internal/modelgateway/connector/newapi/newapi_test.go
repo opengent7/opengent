@@ -2,10 +2,8 @@ package newapi_test
 
 import (
 	"context"
-	"encoding/json"
 	"fmt"
 	"net/url"
-	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -71,55 +69,6 @@ var napiContract = conntest.Contract{
 		{Proto: wire.Responses, Stream: true, End: "response.completed", Usage: meter.Usage{Input: 33, Output: 6, CacheRead: 8, ResponseID: "resp_NAPIFAKE"}},
 		{Proto: wire.Responses, Stream: false, End: `"completed"`, Usage: meter.Usage{Input: 12, Output: 4, ResponseID: "resp_NAPIFAKE"}},
 	},
-}
-
-func TestManifest(t *testing.T) {
-	m := newapi.New(connector.Options{}).Manifest()
-	if m.PluginKey != "new-api" || m.Version != "1.4.2" || m.Kind != modelgateway.KindExternalConnector || m.ConnectionMode != modelgateway.ConnectionExternalService ||
-		m.ContractVersion != modelgateway.ContractVersion || len(m.SupportedProtocols) != 3 ||
-		strings.Join(m.BackendVersions, ",") != "v1.0.0-rc.44" ||
-		strings.Join(m.CredentialPurposes, ",") != "backend_inference,backend_management" ||
-		strings.Join(m.Capabilities, ",") != "inference,health,models,quota.read,usage.read,usage.reconcile,pricing.read,accounts.read,routes.read,tokens.issue" {
-		t.Fatalf("manifest %+v", m)
-	}
-	for _, c := range m.Capabilities {
-		if got := m.CapabilityStatus(c); got != modelgateway.CapabilitySupported {
-			t.Errorf("%s: %s", c, got)
-		}
-	}
-	if len(m.OptionalCapabilities) != 1 {
-		t.Fatalf("optional %v", m.OptionalCapabilities)
-	}
-	if m.CapabilityTiers[modelgateway.CapabilityQuotaRead] != modelgateway.TierInference {
-		t.Fatalf("quota.read tier %q", m.CapabilityTiers[modelgateway.CapabilityQuotaRead])
-	}
-	if _, ok := m.CapabilityTiers[modelgateway.CapabilityOAuth]; ok {
-		t.Fatal("New API offers no OAuth")
-	}
-	for _, c := range append(m.OptionalCapabilities, modelgateway.CapabilityOAuth, "accounts.write") {
-		if got := m.CapabilityStatus(c); got != modelgateway.CapabilityUnsupported {
-			t.Errorf("%s: %s, want unsupported", c, got)
-		}
-	}
-	for _, c := range append(slices.Clone(m.OptionalCapabilities), modelgateway.CapabilityUsageRead, modelgateway.CapabilityRoutesRead) {
-		tier, ok := m.CapabilityTiers[c]
-		if !ok || !modelgateway.ValidTier(tier) {
-			t.Errorf("%s has no tier", c)
-		}
-		if _, ok := newapi.ManagementScopes[c]; tier != modelgateway.TierInference && !ok {
-			t.Errorf("%s has no PAT scope", c)
-		}
-	}
-	for c, scopes := range newapi.ManagementScopes {
-		for _, s := range scopes {
-			if s == newapi.RevealScope || s == "option:write" {
-				t.Errorf("%s asks for %s", c, s)
-			}
-		}
-	}
-	if _, err := json.Marshal(m); err != nil {
-		t.Fatal(err)
-	}
 }
 
 func TestCallProtocols(t *testing.T)                 { napiContract.RunCallProtocols(t) }

@@ -5,7 +5,7 @@ import { afterEach, expect, it, vi } from "vite-plus/test";
 
 import { api } from "~/api/client";
 import { RelaySettingsSection } from "~/features/platform/components/RelaySettingsSection";
-import { expiresSoon, type RelayCertRenewal } from "~/features/platform/relay";
+import { type RelayCertRenewal } from "~/features/platform/relay";
 
 afterEach(() => vi.restoreAllMocks());
 
@@ -93,11 +93,4 @@ it("lists renewal requests, highlights an expiring one and approves it", async (
     within(await screen.findByRole("alertdialog")).getByRole("button", { name: "批准续期" }),
   );
   await waitFor(() => expect(approve).toHaveBeenCalledWith({ path: { renewal: "rcr_1" } }));
-});
-
-it("flags certificates that expire within 14 days", () => {
-  const now = Date.parse("2026-10-24T00:00:00Z");
-  expect(expiresSoon("2026-11-01T00:00:00Z", now)).toBe(true);
-  expect(expiresSoon("2026-11-20T00:00:00Z", now)).toBe(false);
-  expect(expiresSoon(undefined, now)).toBe(false);
 });

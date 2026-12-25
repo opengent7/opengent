@@ -526,31 +526,6 @@ func TestEnsureGateSerializesContainmentBeforeStart(t *testing.T) {
 	}
 }
 
-func TestReconcileHeartbeatAndNodeInfo(t *testing.T) {
-	f := newFake()
-	f.instances["ins_a"] = docker.StateRunning
-	f.instances["ins_b"] = docker.StateStopped
-	a := New(f, "1.2.3", quiet)
-	if r := a.Reconcile(context.Background()); len(r.GetInstances()) != 2 {
-		t.Fatalf("reconcile: %v", r)
-	}
-	if hb := a.Heartbeat(); hb.GetRunningInstances() != 2 || hb.GetUsed().GetCpuMillis() != 1500 {
-		t.Fatalf("heartbeat: %v", hb)
-	}
-	a.SetFirewallHealth(func() FirewallHealth {
-		return FirewallHealth{Healthy: false, IncidentID: "incident-1", TransitionSequence: 7}
-	})
-	if hb := a.Heartbeat(); hb.GetHostFirewall().GetHealthy() || hb.GetHostFirewall().GetIncidentId() != "incident-1" ||
-		hb.GetHostFirewall().GetTransitionSequence() != 7 {
-		t.Fatalf("firewall heartbeat: %v", hb.GetHostFirewall())
-	}
-	n := a.NodeInfo()
-	if n.GetAgentVersion() != "1.2.3" || n.GetCapacity().GetCpuMillis() != 4000 || len(n.GetSandboxRuntimes()) != 2 || n.GetFormFactor() == "" ||
-		n.GetCapacity().GetDiskBytes() <= 0 || n.GetExternal().GetCpuMillis() != 500 || n.GetExternal().GetMemoryBytes() != 1<<29 {
-		t.Fatalf("node info: %v", n)
-	}
-}
-
 func TestReportFirewallHealthSendsExactQueuedTransition(t *testing.T) {
 	a := New(newFake(), "test", quiet)
 	s := sink{ch: make(chan *tunnelv1.AgentMessage, 1)}

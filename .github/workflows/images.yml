@@ -60,7 +60,7 @@ defaults:
 
 jobs:
   plan:
-    runs-on: ubuntu-latest
+    runs-on: ${{ vars.CI_RUNNER_LINUX_SMALL || 'ubuntu-latest' }}
     timeout-minutes: 10
     outputs:
       version: ${{ steps.detect.outputs.version }}
@@ -192,6 +192,7 @@ jobs:
                   rt_conc=$(jq -r --argjson a "$run_attempt" '[.jobs[] | select(.name == "runtime" and (.run_attempt // $a) == $a) | .conclusion] | first // ""' <<< "$all_jobs_json")
                   any_earlier_tag_mutated=$(jq -r --argjson a "$run_attempt" '[.jobs[] | select(.name == "publish" and (.run_attempt // $a) < $a) | .steps[]? | select(.name == "Tag latest (changed components only)") | select((.conclusion // "") != "skipped")] | length' <<< "$all_jobs_json")
                   any_pub_failed=$(jq -r '[.jobs[] | select(.name == "publish") | select((.conclusion // "") == "failure" or (.conclusion // "") == "cancelled" or (.conclusion // "") == "timed_out")] | length' <<< "$all_jobs_json")
+                  any_rt_build_failed=$(jq -r --argjson a "$run_attempt" '[.jobs[] | select((.name | startswith("runtime-build")) and (.run_attempt // $a) == $a) | select((.conclusion // "") == "failure" or (.conclusion // "") == "cancelled" or (.conclusion // "") == "timed_out")] | length' <<< "$all_jobs_json")
 
                   if [ "$pub_done" != "true" ]; then
                     if [ "$pub_conc" = "success" ]; then
@@ -208,13 +209,13 @@ jobs:
                   fi
 
                   if [ "$rt_done" != "true" ]; then
-                    if [ "$rt_conc" = "success" ]; then
+                    if [ "$rt_conc" = "success" ] && [ "${any_rt_build_failed:-0}" -eq 0 ]; then
                       last_rt_ok="$cand"
                       rt_done="true"
-                    elif [ "$rt_conc" = "skipped" ] && [ "$plan_conc" = "success" ] && [ "$rt_saw_failure" != "true" ]; then
+                    elif [ "$rt_conc" = "skipped" ] && [ "$plan_conc" = "success" ] && [ "$rt_saw_failure" != "true" ] && [ "${any_rt_build_failed:-0}" -eq 0 ]; then
                       last_rt_ok="$cand"
                       rt_done="true"
-                    elif [ "$rt_conc" = "failure" ] || [ "$rt_conc" = "cancelled" ] || [ "$rt_conc" = "timed_out" ]; then
+                    elif [ "$rt_conc" = "failure" ] || [ "$rt_conc" = "cancelled" ] || [ "$rt_conc" = "timed_out" ] || [ "${any_rt_build_failed:-0}" -gt 0 ]; then
                       rt_saw_failure="true"
                     fi
                   fi
@@ -315,7 +316,7 @@ jobs:
   publish:
     needs: plan
     if: needs.plan.outputs.run_publish == 'true'
-    runs-on: ubuntu-latest
+    runs-on: ${{ vars.CI_RUNNER_LINUX_LARGE || 'ubuntu-latest' }}
     timeout-minutes: 30
     steps:
       - uses: actions/checkout@v7
@@ -390,19 +391,21 @@ jobs:
             server/go.sum
             scripts/build-image-binaries.sh
             deploy/docker/docker-bake.hcl
-      - name: Go binaries (changed targets, amd64 & arm64)
+      - name: Go binaries (changed targets, amd64 & arm64, parallel)
         if: steps.resolve.outputs.need_go == 'true'
         env:
           VERSION: ${{ needs.plan.outputs.version }}
           COMMIT: ${{ github.sha }}
           BUILD_TARGETS: ${{ steps.resolve.outputs.build_targets }}
-        run: scripts/build-image-binaries.sh --targets "$BUILD_TARGETS" amd64 arm64
+        run: scripts/build-image-binaries.sh --parallel --targets "$BUILD_TARGETS" amd64 arm64
       # 只有 node 目标的 apk add 需要在 arm64 模拟下执行；未改动 node 时跳过 QEMU 安装。
       - uses: docker/setup-qemu-action@v4
         if: steps.resolve.outputs.need_qemu == 'true'
         with:
           platforms: arm64
       - uses: docker/setup-buildx-action@v4
+        if: steps.resolve.outputs.need_go == 'true'
+      - uses: crazy-max/ghaction-github-runtime@v4
         if: steps.resolve.outputs.need_go == 'true'
       # 一次 bake 仅构建并推送受影响组件（共享构建上下文与公共阶段），并将本次产出的不可变 digest 写入 metadata 文件供 latest 晋升复用。
       - name: Build and push changed components
@@ -452,7 +455,7 @@ jobs:
             built_refs+=("${c}=${NAMESPACE}/${c}@${digest}")
           done
           echo "built_refs=${built_refs[*]}" >> "$GITHUB_OUTPUT"
-      # 服务端零上传别称未改动组件（按 resolve 阶段锁定的不可变 digest 晋升），确保 VERSION 标签集合完整。
+      # 服务端零上传别称未改动组件（按 resolve 阶段锁定的不可变 digest 并发晋升），确保 VERSION 标签集合完整。
       - name: Fast-alias unchanged components
         if: steps.resolve.outputs.alias_refs != ''
         env:
@@ -460,12 +463,19 @@ jobs:
           ALIAS_REFS: ${{ steps.resolve.outputs.alias_refs }}
         run: |
           read -r -a entries <<< "$ALIAS_REFS"
+          pids=()
           for entry in "${entries[@]}"; do
             c="${entry%%=*}"
             src_ref="${entry#*=}"
             echo "aliasing ${NAMESPACE}/${c}:${VERSION} <- ${src_ref}"
-            docker buildx imagetools create -t "${NAMESPACE}/${c}:${VERSION}" "$src_ref"
+            docker buildx imagetools create -t "${NAMESPACE}/${c}:${VERSION}" "$src_ref" &
+            pids+=("$!")
           done
+          status=0
+          for pid in "${pids[@]}"; do
+            wait "$pid" || status=1
+          done
+          exit "$status"
       # 在串行 images-main 队列中，仅当确认不存在更新的主干 publish 作业已成功时，按本次 bake 输出的不可变 digest 晋升 latest（查询失败 fail-closed）。
       - name: Tag latest (changed components only)
         if: needs.plan.outputs.tag_latest == 'true' && steps.bake.outputs.built_refs != ''
@@ -523,18 +533,35 @@ jobs:
             done
           fi
           read -r -a entries <<< "$BUILT_REFS"
+          pids=()
           for entry in "${entries[@]}"; do
             c="${entry%%=*}"
             src_ref="${entry#*=}"
             echo "promoting ${NAMESPACE}/${c}:latest <- ${src_ref}"
-            docker buildx imagetools create -t "${NAMESPACE}/${c}:latest" "$src_ref"
+            docker buildx imagetools create -t "${NAMESPACE}/${c}:latest" "$src_ref" &
+            pids+=("$!")
           done
+          status=0
+          for pid in "${pids[@]}"; do
+            wait "$pid" || status=1
+          done
+          exit "$status"
 
-  runtime:
+  # 双架构原生并行构建（amd64 在 ubuntu-24.04，arm64 在 ubuntu-24.04-arm），彻底移除 QEMU 软件模拟；
+  # 各自构建并推送架构镜像与摘要，再由 runtime 作业校验双架构元数据一致并合并多架构 OCI index。
+  runtime-build:
     needs: plan
     if: needs.plan.outputs.need_runtime == 'true'
-    runs-on: ubuntu-latest
-    timeout-minutes: 45
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - arch: amd64
+            runner: ubuntu-24.04
+          - arch: arm64
+            runner: ubuntu-24.04-arm
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 30
     steps:
       - uses: actions/checkout@v7
       - uses: actions/setup-go@v7
@@ -543,10 +570,8 @@ jobs:
           cache-dependency-path: |
             server/go.sum
             scripts/build-runtime-multiarch.sh
-      - uses: docker/setup-qemu-action@v4
-        with:
-          platforms: arm64
       - uses: docker/setup-buildx-action@v4
+      - uses: crazy-max/ghaction-github-runtime@v4
       - uses: docker/login-action@v4
         with:
           registry: registry.cn-hangzhou.aliyuncs.com
@@ -556,20 +581,120 @@ jobs:
         env:
           T3_REQUIRE_RECIPE_MATCH: ${{ needs.plan.outputs.t3_recipe_changed == 'true' && '1' || '0' }}
         run: make t3-fetch
-      - name: Build and push multi-arch Runtime image
+      - name: Build and push native ${{ matrix.arch }} Runtime image
+        env:
+          ARCH: ${{ matrix.arch }}
+          VERSION: ${{ needs.plan.outputs.version }}
+          RUNTIME_PLATFORMS: linux/${{ matrix.arch }}
+          RUNTIME_PUBLISH_IMAGE: ${{ env.NAMESPACE }}/runtime:${{ needs.plan.outputs.version }}-${{ matrix.arch }}
+          RUNTIME_LABELS_FILE: ${{ runner.temp }}/runtime-ref/${{ matrix.arch }}.labels
+          RUNTIME_BUILD_ARGS: --cache-from=type=gha,scope=runtime-image-${{ matrix.arch }} --cache-to=type=gha,mode=max,scope=runtime-image-${{ matrix.arch }}
+        run: |
+          mkdir -p "$RUNNER_TEMP/runtime-ref"
+          ref=$(make runtime-image-multiarch VERSION="$VERSION" RUNTIME_PLATFORMS="$RUNTIME_PLATFORMS" RUNTIME_PUBLISH_IMAGE="$RUNTIME_PUBLISH_IMAGE" PUSH=1 | tail -n 1)
+          case "$ref" in
+            *@sha256:*) ;;
+            *) echo "unexpected runtime ref for $ARCH: $ref" >&2; exit 1 ;;
+          esac
+          [ -s "$RUNTIME_LABELS_FILE" ] || { echo "missing exported runtime labels file for $ARCH" >&2; exit 1; }
+          printf '%s\n' "$ref" > "$RUNNER_TEMP/runtime-ref/${ARCH}.ref"
+          echo "Published native ${ARCH} Runtime image: $ref"
+      - uses: actions/upload-artifact@v7
+        with:
+          name: runtime-ref-${{ matrix.arch }}
+          path: |
+            ${{ runner.temp }}/runtime-ref/${{ matrix.arch }}.ref
+            ${{ runner.temp }}/runtime-ref/${{ matrix.arch }}.labels
+          if-no-files-found: error
+          retention-days: 1
+
+  runtime:
+    needs: [plan, runtime-build]
+    if: always() && needs.plan.result == 'success' && needs.plan.outputs.need_runtime == 'true'
+    runs-on: ${{ vars.CI_RUNNER_LINUX_SMALL || 'ubuntu-latest' }}
+    timeout-minutes: 15
+    steps:
+      - name: Verify native runtime builds succeeded
+        if: needs.runtime-build.result != 'success'
+        run: |
+          echo "ERROR: runtime-build did not succeed (result: ${{ needs.runtime-build.result }})" >&2
+          exit 1
+      - uses: actions/checkout@v7
+      - uses: docker/setup-buildx-action@v4
+      - uses: docker/login-action@v4
+        with:
+          registry: registry.cn-hangzhou.aliyuncs.com
+          username: ${{ secrets.ALIYUN_REGISTRY_USERNAME }}
+          password: ${{ secrets.ALIYUN_REGISTRY_PASSWORD }}
+      - uses: actions/download-artifact@v8
+        with:
+          name: runtime-ref-amd64
+          path: ${{ runner.temp }}/runtime-ref
+      - uses: actions/download-artifact@v8
+        with:
+          name: runtime-ref-arm64
+          path: ${{ runner.temp }}/runtime-ref
+      - name: Verify cross-arch metadata parity and merge multi-arch Runtime index
         id: push
         env:
           VERSION: ${{ needs.plan.outputs.version }}
-          RUNTIME_PUBLISH_IMAGE: ${{ env.NAMESPACE }}/runtime:${{ needs.plan.outputs.version }}
-          RUNTIME_BUILD_ARGS: --cache-from=type=gha,scope=runtime-image --cache-to=type=gha,mode=max,scope=runtime-image
         run: |
-          ref=$(make runtime-image-multiarch VERSION="$VERSION" PUSH=1 | tail -n 1)
-          case "$ref" in
-            *@sha256:*) ;;
-            *) echo "unexpected runtime ref: $ref" >&2; exit 1 ;;
+          set -euo pipefail
+          amd64_ref=$(tr -d '\r\n' < "$RUNNER_TEMP/runtime-ref/amd64.ref")
+          arm64_ref=$(tr -d '\r\n' < "$RUNNER_TEMP/runtime-ref/arm64.ref")
+          for r in "$amd64_ref" "$arm64_ref"; do
+            case "$r" in
+              *@sha256:*) ;;
+              *) echo "ERROR: invalid arch ref '$r'" >&2; exit 1 ;;
+            esac
+          done
+          # 1. 严格比对双架构由 verify-runtime-build-inputs.py 导出的规范化清单摘要与元数据（逐字节一致，含 RUNTIME_MANIFEST_SHA256）。
+          amd64_labels="$RUNNER_TEMP/runtime-ref/amd64.labels"
+          arm64_labels="$RUNNER_TEMP/runtime-ref/arm64.labels"
+          [ -s "$amd64_labels" ] && [ -s "$arm64_labels" ] || { echo "ERROR: missing exported runtime labels" >&2; exit 1; }
+          grep -q '^RUNTIME_MANIFEST_SHA256=[0-9a-f]\{64\}$' "$amd64_labels" || { echo "ERROR: invalid RUNTIME_MANIFEST_SHA256 in amd64 labels" >&2; exit 1; }
+          if ! diff -u "$amd64_labels" "$arm64_labels"; then
+            echo "ERROR: cross-arch verified runtime metadata differs between amd64 and arm64" >&2
+            exit 1
+          fi
+          # 2. 校验两个输入镜像的架构声明与最终 OCI Labels 完全一致，再合并为多架构 index。
+          amd64_plat=$(docker buildx imagetools inspect --format '{{.Image.OS}}/{{.Image.Architecture}}' "$amd64_ref")
+          arm64_plat=$(docker buildx imagetools inspect --format '{{.Image.OS}}/{{.Image.Architecture}}' "$arm64_ref")
+          [ "$amd64_plat" = "linux/amd64" ] || { echo "ERROR: expected linux/amd64 for $amd64_ref, got '$amd64_plat'" >&2; exit 1; }
+          [ "$arm64_plat" = "linux/arm64" ] || { echo "ERROR: expected linux/arm64 for $arm64_ref, got '$arm64_plat'" >&2; exit 1; }
+          amd64_cfg=$(docker buildx imagetools inspect --format '{{json .Image.Config.Labels}}' "$amd64_ref")
+          arm64_cfg=$(docker buildx imagetools inspect --format '{{json .Image.Config.Labels}}' "$arm64_ref")
+          for label in \
+            io.opengent.runtime.version \
+            io.opengent.runtime.t3_version \
+            io.opengent.runtime.t3_v2_migrations \
+            io.opengent.runtime.controlled_access_v2 \
+            io.opengent.runtime.features \
+            io.opengent.runtime.cli_order; do
+            v_amd=$(jq -r --arg k "$label" '.[$k] // ""' <<< "$amd64_cfg")
+            v_arm=$(jq -r --arg k "$label" '.[$k] // ""' <<< "$arm64_cfg")
+            if [ -z "$v_amd" ] || [ "$v_amd" != "$v_arm" ]; then
+              echo "ERROR: cross-arch OCI label mismatch for $label: amd64='$v_amd' arm64='$v_arm'" >&2
+              exit 1
+            fi
+          done
+          # 3. 直接从 --metadata-file 读取本次推送的不可变摘要（不二次查询可变 tag，消除并发同版本号竞态），并核验合并后的双平台清单。
+          target_tag="${NAMESPACE}/runtime:${VERSION}"
+          meta_file="$RUNNER_TEMP/runtime-merge-metadata.json"
+          docker buildx imagetools create --metadata-file "$meta_file" -t "$target_tag" "$amd64_ref" "$arm64_ref"
+          digest=$(jq -r '.["containerimage.descriptor"].digest // .["containerimage.digest"] // empty' "$meta_file")
+          case "$digest" in
+            sha256:*) ;;
+            *) echo "ERROR: failed to read immutable merged digest from $meta_file (got '$digest')" >&2; exit 1 ;;
           esac
+          ref="${NAMESPACE}/runtime@${digest}"
+          merged_platforms=$(docker buildx imagetools inspect --raw "$ref" | jq -r '[.manifests[]?.platform | select(.os != null and .architecture != null) | "\(.os)/\(.architecture)"] | sort | join(",")')
+          if [ "$merged_platforms" != "linux/amd64,linux/arm64" ]; then
+            echo "ERROR: merged index $ref platforms mismatch: got '$merged_platforms'" >&2
+            exit 1
+          fi
           echo "ref=$ref" >> "$GITHUB_OUTPUT"
-          echo "Published Runtime image: $ref"
+          echo "Published merged multi-arch Runtime image: $ref"
       - name: Check auto-register credentials
         id: register-gate
         env:
@@ -581,6 +706,11 @@ jobs:
           else
             echo "enabled=false" >> "$GITHUB_OUTPUT"
           fi
+      - uses: actions/setup-go@v7
+        if: steps.register-gate.outputs.enabled == 'true'
+        with:
+          go-version-file: server/go.mod
+          cache-dependency-path: server/go.sum
       - name: Auto-register Runtime on platform (optional)
         if: steps.register-gate.outputs.enabled == 'true'
         env:

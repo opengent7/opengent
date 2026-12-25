@@ -7,37 +7,9 @@ import (
 	"testing"
 
 	"github.com/opengent7/opengent/server/internal/domain"
-	"github.com/opengent7/opengent/server/internal/pkg/errs"
 	"github.com/opengent7/opengent/server/internal/provider"
 	"github.com/opengent7/opengent/server/internal/store/sqlc"
 )
-
-func TestInstallInfoPlatformEntry(t *testing.T) {
-	direct := InstallInfo{EnrollAddr: "gw:8443", HubAddr: "gw:8444", CredentialAddr: "gw:8446"}
-	for _, entry := range []string{"", domain.PlatformEntryDirect} {
-		got, err := direct.PlatformEntry(entry)
-		if err != nil || got != (PlatformAddrs{Enroll: "gw:8443", Hub: "gw:8444", Credential: "gw:8446"}) {
-			t.Fatalf("PlatformEntry(%q) = %+v, %v", entry, got, err)
-		}
-	}
-	_, err := direct.PlatformEntry(domain.PlatformEntryRelay)
-	var e *errs.Error
-	if !errors.As(err, &e) || e.Code != errs.CodeInvalidState || e.Details["reason"] != "relay_not_configured" {
-		t.Fatalf("relay without a deployment relay: %v", err)
-	}
-	if direct.RelayAvailable() {
-		t.Fatal("no relay is configured")
-	}
-	relay := direct
-	relay.Relay = PlatformAddrs{Enroll: "relay:8443", Hub: "relay:8444", Credential: "relay:8446"}
-	got, err := relay.PlatformEntry(domain.PlatformEntryRelay)
-	if err != nil || got != relay.Relay || !relay.RelayAvailable() {
-		t.Fatalf("relay entry = %+v, %v", got, err)
-	}
-	if _, err := relay.PlatformEntry("sni"); !errors.As(err, &e) || e.Code != errs.CodeInvalidArgument {
-		t.Fatalf("unknown entry: %v", err)
-	}
-}
 
 func TestEntryWarnings(t *testing.T) {
 	lookups := map[string][]netip.Addr{

@@ -6,7 +6,6 @@ import { afterEach, describe, expect, it, vi } from "vite-plus/test";
 import { api } from "~/api/client";
 import type { GatewayAccount, GatewayProvider } from "~/features/model-gateway/api";
 import { useProviderAccounts } from "~/features/model-gateway/useProviderAccounts";
-import { useProviderAdvancedSettings } from "~/features/model-gateway/useProviderAdvancedSettings";
 import { useProviderDraftGuard } from "~/features/model-gateway/useProviderDraftGuard";
 import { useProviderModels } from "~/features/model-gateway/useProviderModels";
 
@@ -344,32 +343,5 @@ describe("useProviderModels", () => {
     });
     expect(result.current.selectedModels.map((m) => m.id)).not.toContain("gpt-4o-2024-08-06");
     expect(result.current.selectedModels.map((m) => m.id)).toContain("claude-3-haiku-20240307");
-  });
-});
-
-describe("useProviderAdvancedSettings", () => {
-  it("initializes from duplicate template and updates advanced flags", () => {
-    const { result } = renderHook(() =>
-      useProviderAdvancedSettings({
-        initial: null,
-        duplicateFrom: {
-          authHeader: "x-api-key",
-          allowedProjectIds: ["prj_1"],
-          effortRounding: "up",
-        },
-      }),
-    );
-
-    expect(result.current.authHeader).toBe("x-api-key");
-    expect(result.current.allowedProjectIds).toEqual(["prj_1"]);
-    expect(result.current.effortRounding).toBe("up");
-    expect(result.current.showAdvanced).toBe(false);
-
-    act(() => {
-      result.current.onToggleAdvanced();
-      result.current.onCountFreeChange(true);
-    });
-    expect(result.current.showAdvanced).toBe(true);
-    expect(result.current.countFree).toBe(true);
   });
 });

@@ -67,6 +67,7 @@ export function createSessionExpiredHandler(
 export function createSessionChangedHandler(
   queryClient: { clear: () => void },
   reload: () => void = () => window.location.reload(),
+  signal?: AbortSignal,
 ): () => void {
   let triggered = false;
   return () => {
@@ -78,6 +79,15 @@ export function createSessionChangedHandler(
     abortActiveOperationPollers();
     useShellStore.getState().clearNavigationHistory();
     queryClient.clear();
+    if (typeof document !== "undefined" && document.hidden) {
+      const onVisible = () => {
+        if (document.hidden) return;
+        document.removeEventListener("visibilitychange", onVisible);
+        reload();
+      };
+      document.addEventListener("visibilitychange", onVisible, signal ? { signal } : undefined);
+      return;
+    }
     reload();
   };
 }
@@ -87,7 +97,8 @@ export function App() {
   const [router] = useState(() => createAppRouter(queryClient));
 
   useEffect(() => {
-    const onSessionChanged = createSessionChangedHandler(queryClient);
+    const ac = new AbortController();
+    const onSessionChanged = createSessionChangedHandler(queryClient, undefined, ac.signal);
     setSessionCacheClearer(() => queryClient.clear());
     setSessionExpiredHandler(createSessionExpiredHandler(router, queryClient));
     setSessionChangedHandler(onSessionChanged);
@@ -95,6 +106,7 @@ export function App() {
       onSessionChanged();
     });
     return () => {
+      ac.abort();
       unsubscribe();
       setSessionChangedHandler(undefined);
       setSessionExpiredHandler(undefined);

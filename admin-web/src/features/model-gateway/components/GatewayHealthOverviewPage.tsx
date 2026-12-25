@@ -14,8 +14,9 @@ import { useState } from "react";
 import { useTranslation } from "react-i18next";
 
 import { api } from "~/api/client";
+import { backoffPollInterval } from "~/api/polling";
 import { ErrorAlert } from "~/components/ErrorAlert";
-import { useSecondTick } from "~/hooks/useSecondTick";
+import { useCountdownTick } from "~/hooks/useSecondTick";
 import { Badge } from "~/components/ui/badge";
 import { Button } from "~/components/ui/button";
 import { Card, CardContent, CardHeader, CardTitle } from "~/components/ui/card";
@@ -63,13 +64,15 @@ function CooldownCountdown({
   remainingSeconds: number;
 }) {
   const { t } = useTranslation("modelGateway");
-  const nowMs = useSecondTick();
   const checkedMs = Date.parse(checkedAt);
+  const targetMs =
+    !Number.isNaN(checkedMs) && remainingSeconds > 0 ? checkedMs + remainingSeconds * 1_000 : null;
+  const nowMs = useCountdownTick(targetMs);
   const elapsed = !Number.isNaN(checkedMs)
     ? Math.max(0, Math.floor((nowMs - checkedMs) / 1000))
     : 0;
   const remaining = Math.max(0, remainingSeconds - elapsed);
-  return <>{remaining > 0 ? formatDuration(remaining) : t("routeHealth.recovering")}</>;
+  return <span>{remaining > 0 ? formatDuration(remaining) : t("routeHealth.recovering")}</span>;
 }
 
 export function summarizeGroupHealth(health: RouteGroupHealth | undefined): {
@@ -134,7 +137,7 @@ export function GatewayHealthOverviewBody({ tenant }: { tenant: string }) {
 
   const healthQuery = useQuery({
     ...globalRouteHealthQuery(tenant),
-    refetchInterval: autoRefresh ? AUTO_REFRESH_MS : false,
+    refetchInterval: (q) => backoffPollInterval(autoRefresh ? AUTO_REFRESH_MS : false, q),
   });
 
   const resetGroupMutation = useApiMutation({

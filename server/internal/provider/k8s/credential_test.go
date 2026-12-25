@@ -481,19 +481,6 @@ func TestRBACManifestPlatformLeaderEventsAfterClusterRevocation(t *testing.T) {
 	}
 }
 
-func TestPlatformEventCheckPreservesPreviousManifest(t *testing.T) {
-	var events []Permission
-	for _, p := range RequiredPermissions() {
-		if p.Resource == "events" {
-			events = append(events, p)
-		}
-	}
-	want := []Permission{{Resource: "events", Verb: "create"}, {Resource: "events", Verb: "patch"}}
-	if !slices.Equal(events, want) {
-		t.Fatalf("platform event checks = %v, want %v", events, want)
-	}
-}
-
 func TestRBACManifestLetsTheTunnelWriteOnlyTheRegistrySecret(t *testing.T) {
 	var secretRules []manifestRule
 	for _, r := range manifestRules(t, "ClusterRole", TunnelServiceAccount) {

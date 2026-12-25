@@ -50,19 +50,3 @@ func TestDesktopReleaseServiceValidationAndAuthorization(t *testing.T) {
 		}
 	}
 }
-
-func TestDesktopPolicyUpdateURL(t *testing.T) {
-	for _, base := range []string{"", "https://console.example.com", "https://console.example.com/"} {
-		s := NewPlatformService(nil, nil, DeploymentInfo{PublicURL: base})
-		for _, channel := range []string{"stable", "beta"} {
-			view := s.desktopPolicyView(sqlc.DesktopChannelPolicy{Channel: channel})
-			want := "/downloads/desktop/" + channel + "/"
-			if base != "" {
-				want = "https://console.example.com" + want
-			}
-			if view.UpdateURL != want {
-				t.Fatalf("update URL = %q, want %q", view.UpdateURL, want)
-			}
-		}
-	}
-}

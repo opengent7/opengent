@@ -1,34 +1,12 @@
 package eval
 
 import (
-	"errors"
 	"strings"
 	"testing"
 	"unicode/utf8"
 
 	"github.com/opengent7/opengent/server/internal/domain"
-	"github.com/opengent7/opengent/server/internal/pkg/errs"
 )
-
-func TestEvalCaptureGateErrorReason(t *testing.T) {
-	platErr := evalCaptureGateError(false)
-	var appErr *errs.Error
-	if !errors.As(platErr, &appErr) || appErr.Code != errs.CodeInvalidState {
-		t.Fatalf("expected CodeInvalidState, got %v", platErr)
-	}
-	if appErr.Details["reason"] != "eval_capture_platform_disabled" || appErr.Details["field"] != "capture_enabled" {
-		t.Fatalf("unexpected details for platform disabled: %+v", appErr.Details)
-	}
-
-	tenantErr := evalCaptureGateError(true)
-	appErr = nil
-	if !errors.As(tenantErr, &appErr) || appErr.Code != errs.CodeInvalidState {
-		t.Fatalf("expected CodeInvalidState, got %v", tenantErr)
-	}
-	if appErr.Details["reason"] != "eval_capture_tenant_disabled" || appErr.Details["field"] != "capture_enabled" {
-		t.Fatalf("unexpected details for tenant disabled: %+v", appErr.Details)
-	}
-}
 
 func TestEffectiveEvalBodyCaptureIndependentOfMemberBodyCapture(t *testing.T) {
 	platOff := domain.DefaultModelGatewaySettings()

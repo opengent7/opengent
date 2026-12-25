@@ -4,6 +4,7 @@ import { ListIcon } from "~/components/icons";
 import { useState } from "react";
 import { useTranslation } from "react-i18next";
 
+import { backoffPollInterval } from "~/api/polling";
 import { DataTable } from "~/components/DataTable";
 import { can, isTenantAdmin, type TenantAccess } from "~/features/access/permissions";
 import { OptionSelect } from "~/features/config/components/OptionSelect";
@@ -71,7 +72,7 @@ export function LlmRequestsTable({ access, filters, search, onSearch }: LlmReque
   });
   const requests = useQuery({
     ...llmUsageRequestsQuery(access.tenant.id, requestFilters, search.req_cursor),
-    refetchInterval: autoRefresh ? 10_000 : false,
+    refetchInterval: (q) => backoffPollInterval(autoRefresh ? 10_000 : false, q),
   });
   const pagination = useCursorPage(
     search.req_cursor,

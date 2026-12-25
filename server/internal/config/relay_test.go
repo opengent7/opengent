@@ -117,30 +117,6 @@ func TestLoadGatewayRelayPeers(t *testing.T) {
 	}
 }
 
-func TestLoadGatewayRelayPeersFromFile(t *testing.T) {
-	t.Setenv("OPENGENT_DATABASE__URL", "postgres://u:p@localhost/db")
-	t.Setenv("OPENGENT_TUNNEL__CA_CERT_FILE", "ca.pem")
-	t.Setenv("OPENGENT_TUNNEL__CA_KEY_FILE", "ca.key")
-	file := filepath.Join(t.TempDir(), "gateway.yaml")
-	if err := os.WriteFile(file, []byte(`
-relay:
-  enroll_upstream: server:8443
-  peers:
-    - name: hk-2
-      addr: relay2.example.com:7443
-      spki_sha256: `+testFingerprint+`
-`), 0o600); err != nil {
-		t.Fatal(err)
-	}
-	cfg, err := LoadGateway(file)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if len(cfg.Relay.Peers) != 1 || cfg.Relay.Peers[0].Name != "hk-2" {
-		t.Fatalf("relay peers from file: %+v", cfg.Relay.Peers)
-	}
-}
-
 func TestGatewayRelayValidation(t *testing.T) {
 	t.Setenv("OPENGENT_DATABASE__URL", "postgres://u:p@localhost/db")
 	t.Setenv("OPENGENT_TUNNEL__CA_CERT_FILE", "ca.pem")

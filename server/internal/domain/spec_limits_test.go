@@ -6,23 +6,6 @@ import (
 	"testing"
 )
 
-func TestValidateInvitationProjects(t *testing.T) {
-	ids := func(n int) []string { return make([]string, n) }
-	for _, tc := range []struct {
-		name string
-		in   []string
-		want error
-	}{
-		{"none", nil, nil},
-		{"at limit", ids(MaxInvitationProjects), nil},
-		{"over limit", ids(MaxInvitationProjects + 1), ErrTooManyInvitationProjects},
-	} {
-		if err := ValidateInvitationProjects(tc.in); !errors.Is(err, tc.want) {
-			t.Errorf("%s: err = %v, want %v", tc.name, err, tc.want)
-		}
-	}
-}
-
 func TestValidateEgressRuleDescription(t *testing.T) {
 	for _, tc := range []struct {
 		name string

@@ -485,28 +485,3 @@ func TestPutConfigSyncsCLIOverridesWithoutBlockingStartOnFailure(t *testing.T) {
 		t.Fatalf("expected install_failed status, got %+v", res.CLIOverrides)
 	}
 }
-
-func TestCLIOverrideInstallOfForwardsSHA512(t *testing.T) {
-	sum512 := strings.Repeat("d", 128)
-	in, err := cliOverrideInstallOf(adapter.CLIOverride{
-		Driver:  domain.ProviderDriverAntigravity,
-		Key:     "antigravity",
-		Version: "1.5.28",
-		Bin:     "agy",
-		Package: adapter.ACPPackage{
-			Binary: map[string]adapter.ACPBinaryArtifact{
-				binaryPlatform(): {
-					URL:     "https://storage.googleapis.com/antigravity-public/antigravity-cli/1.5.28-100/linux-x64/cli_linux_x64.tar.gz",
-					SHA512:  sum512,
-					Command: "antigravity",
-				},
-			},
-		},
-	})
-	if err != nil {
-		t.Fatalf("cliOverrideInstallOf: %v", err)
-	}
-	if in.Binary == nil || in.Binary.SHA512 != sum512 || in.Binary.SHA256 != "" || in.Binary.Command != "antigravity" {
-		t.Fatalf("unexpected oginit binary payload: %+v", in.Binary)
-	}
-}

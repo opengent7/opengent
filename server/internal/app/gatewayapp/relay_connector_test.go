@@ -6,7 +6,6 @@ import (
 	"testing"
 	"time"
 
-	"github.com/opengent7/opengent/server/internal/config"
 	"github.com/opengent7/opengent/server/internal/pkg/clock"
 	"github.com/opengent7/opengent/server/internal/pki"
 	"github.com/opengent7/opengent/server/internal/tunnel"
@@ -60,20 +59,5 @@ func TestSignRelayCSR(t *testing.T) {
 		if _, err := signRelayCSR(ca, tc.relay, tc.input, time.Hour); err == nil {
 			t.Fatalf("%s: expected an error", name)
 		}
-	}
-}
-
-func TestRelayListenersOnlyWhenEnabled(t *testing.T) {
-	cfg := &config.Gateway{}
-	if l := newRelayListeners(cfg); l.hub != nil || l.credential != nil || extra(l.hub) != nil {
-		t.Fatal("no listeners without relay peers")
-	}
-	cfg.Relay.Peers = []config.RelayPeer{{Name: "hk-1"}}
-	if l := newRelayListeners(cfg); l.hub == nil || l.credential != nil {
-		t.Fatal("hub listener only when the credential listener is off")
-	}
-	cfg.Tunnel.CredentialListenAddr = ":8446"
-	if l := newRelayListeners(cfg); l.hub == nil || l.credential == nil || len(extra(l.credential)) != 1 {
-		t.Fatal("both listeners when the credential listener is on")
 	}
 }

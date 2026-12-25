@@ -13,9 +13,10 @@ import { useState } from "react";
 import { useTranslation } from "react-i18next";
 
 import { api } from "~/api/client";
+import { backoffPollInterval } from "~/api/polling";
 import { ErrorAlert } from "~/components/ErrorAlert";
 import { StatusBadge } from "~/components/StatusBadge";
-import { useSecondTick } from "~/hooks/useSecondTick";
+import { useCountdownTick } from "~/hooks/useSecondTick";
 import { Badge } from "~/components/ui/badge";
 import { Button } from "~/components/ui/button";
 import {
@@ -118,7 +119,7 @@ export function RouteGroupHealthPanel({ tenant, group }: RouteGroupHealthPanelPr
 
   const query = useQuery({
     ...routeGroupHealthQuery(tenant, group.id),
-    refetchInterval: autoRefresh ? AUTO_REFRESH_MS : false,
+    refetchInterval: (q) => backoffPollInterval(autoRefresh ? AUTO_REFRESH_MS : false, q),
   });
 
   const resetMutation = useApiMutation({
@@ -513,6 +514,27 @@ type AccountHealthRowProps = {
   onReset: () => void;
 };
 
+function CooldownRemainingText({
+  remainingSeconds,
+  dataUpdatedAt,
+}: {
+  remainingSeconds: number;
+  dataUpdatedAt: number;
+}) {
+  const { t } = useTranslation("modelGateway");
+  const targetMs =
+    dataUpdatedAt > 0 && remainingSeconds > 0 ? dataUpdatedAt + remainingSeconds * 1_000 : null;
+  const nowMs = useCountdownTick(targetMs);
+  const elapsedSec =
+    dataUpdatedAt > 0 ? Math.max(0, Math.floor((nowMs - dataUpdatedAt) / 1_000)) : 0;
+  const liveRemaining = Math.max(0, remainingSeconds - elapsedSec);
+  return (
+    <span>
+      {liveRemaining > 0 ? formatDurationSeconds(liveRemaining) : t("routeHealth.recovering")}
+    </span>
+  );
+}
+
 function CooldownSummary({
   cooldown,
   dataUpdatedAt,
@@ -521,10 +543,6 @@ function CooldownSummary({
   dataUpdatedAt: number;
 }) {
   const { t } = useTranslation("modelGateway");
-  const nowMs = useSecondTick();
-  const elapsedSec =
-    dataUpdatedAt > 0 ? Math.max(0, Math.floor((nowMs - dataUpdatedAt) / 1_000)) : 0;
-  const liveRemaining = Math.max(0, cooldown.remaining_seconds - elapsedSec);
   const scopeText =
     cooldown.scope === "protocol"
       ? t("routeHealth.cooldownScope.protocol", { protocol: cooldown.protocol ?? "" })
@@ -539,7 +557,10 @@ function CooldownSummary({
         className="gap-1 border-destructive/30 bg-destructive/10 text-destructive tabular-nums"
       >
         <ClockIcon className="size-3" />
-        {liveRemaining > 0 ? formatDurationSeconds(liveRemaining) : t("routeHealth.recovering")}
+        <CooldownRemainingText
+          remainingSeconds={cooldown.remaining_seconds}
+          dataUpdatedAt={dataUpdatedAt}
+        />
       </Badge>
       <span className="font-medium text-foreground">{reasonText}</span>
       <span className="text-muted-foreground">

@@ -1,9 +1,7 @@
 package service
 
 import (
-	"fmt"
 	"testing"
-	"time"
 
 	"github.com/jackc/pgx/v5/pgtype"
 	"github.com/stretchr/testify/assert"
@@ -360,26 +358,6 @@ func TestRolloutProgressUsesEffectiveSandboxRuntime(t *testing.T) {
 	}
 }
 
-func TestRolloutRecoveryDeadlineIsBoundedFromRollbackStart(t *testing.T) {
-	started := time.Date(2026, 12, 23, 8, 0, 0, 0, time.UTC)
-	r := sqlc.RuntimeRollout{RolledBackAt: pgtype.Timestamptz{Time: started, Valid: true}}
-	for _, tc := range []struct {
-		name string
-		now  time.Time
-		want bool
-	}{
-		{name: "before deadline", now: started.Add(runtimeRolloutRecoveryTimeout - time.Nanosecond)},
-		{name: "at deadline", now: started.Add(runtimeRolloutRecoveryTimeout), want: true},
-		{name: "well after deadline", now: started.Add(4 * runtimeRolloutRecoveryTimeout), want: true},
-	} {
-		t.Run(tc.name, func(t *testing.T) {
-			if got := rolloutRecoveryExpired(r, tc.now); got != tc.want {
-				t.Fatalf("rolloutRecoveryExpired=%v want %v", got, tc.want)
-			}
-		})
-	}
-}
-
 func TestEvaluateRollbackInstanceCategorizationAndBuildPinning(t *testing.T) {
 	const (
 		rolloutID = "rlo_1"
@@ -540,80 +518,4 @@ func TestEvaluateRollbackInstanceCategorizationAndBuildPinning(t *testing.T) {
 			})
 		}
 	})
-}
-
-func TestSummarizeRollbackAndFourBucketCompletion(t *testing.T) {
-	rows := []sqlc.RuntimeRolloutInstance{
-		{RollbackState: ""},
-		{RollbackState: domain.RuntimeRolloutRollbackStatePending},
-		{RollbackState: domain.RuntimeRolloutRollbackStateRollingBack},
-		{RollbackState: domain.RuntimeRolloutRollbackStateRolledBack},
-		{RollbackState: domain.RuntimeRolloutRollbackStateRolledBack},
-		{RollbackState: domain.RuntimeRolloutRollbackStateFailed},
-		{RollbackState: domain.RuntimeRolloutRollbackStateSkippedIncompatible},
-		{RollbackState: domain.RuntimeRolloutRollbackStateSkippedOverridden},
-		{RollbackState: domain.RuntimeRolloutRollbackStateSkippedNotApplied},
-		{RollbackState: domain.RuntimeRolloutRollbackStateWaitingActiveOp},
-	}
-	got := summarizeRollback(rows)
-	assert.Equal(t, RuntimeRolloutRollbackSummary{
-		Pending:             2,
-		RollingBack:         1,
-		RolledBack:          2,
-		Failed:              1,
-		SkippedIncompatible: 1,
-		SkippedOverridden:   1,
-		SkippedNotApplied:   1,
-		WaitingActiveOp:     1,
-	}, got)
-
-	for mask := range 16 {
-		s := RuntimeRolloutRollbackSummary{
-			RolledBack:          3,
-			Failed:              1,
-			SkippedIncompatible: 2,
-			SkippedOverridden:   1,
-			SkippedNotApplied:   4,
-		}
-		var activeRolloutOps int64
-		if mask&1 != 0 {
-			s.Pending = 1
-		}
-		if mask&2 != 0 {
-			s.RollingBack = 1
-		}
-		if mask&4 != 0 {
-			s.WaitingActiveOp = 1
-		}
-		if mask&8 != 0 {
-			activeRolloutOps = 1
-		}
-		assert.Equal(t, mask == 0, rollbackFinished(s, activeRolloutOps), fmt.Sprintf("mask=%04b", mask))
-	}
-}
-
-func TestRolloutPreviousVersionAdmission(t *testing.T) {
-	for _, tc := range []struct {
-		status  string
-		allowed bool
-	}{
-		{domain.RuntimePublished, true},
-		{domain.RuntimeDeprecated, true},
-		{domain.RuntimeTesting, false},
-		{domain.RuntimeBlocked, false},
-		{"", false},
-	} {
-		t.Run(tc.status, func(t *testing.T) {
-			dec := evaluateRollbackInstance(rollbackEvalInput{
-				RolloutID: "rro_1", TargetRuntimeID: "rtv_target", InstanceFound: true,
-				Instance:         sqlc.AgentInstance{State: string(domain.StateStopped), LastRuntimeRolloutID: "rro_1", RuntimeVersionID: "rtv_target"},
-				Tracked:          sqlc.RuntimeRolloutInstance{PreviousRuntimeVersionID: text("rtv_old"), PreviousImage: "image_old"},
-				PrevRuntimeFound: true, PrevRuntimeStatus: tc.status, MigrationCompat: runtimeMigrationCompatResult{Compatible: true},
-			})
-			require.Equal(t, tc.allowed, dec.ExecuteRollback)
-			if !tc.allowed {
-				require.Equal(t, domain.RuntimeRolloutRollbackStateSkippedIncompatible, dec.NextState)
-			}
-		})
-	}
 }

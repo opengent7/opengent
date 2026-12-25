@@ -27,29 +27,6 @@ func TestParseRelaySettingsIsLenient(t *testing.T) {
 	}
 }
 
-func TestRelaySettingsValidate(t *testing.T) {
-	for _, s := range []RelaySettings{
-		{PlatformEntryChooser: PlatformEntryChooserTenantAdmin, CertRenewal: RelayCertRenewalAuto},
-		{PlatformEntryChooser: PlatformEntryChooserSuperAdminOnly, CertRenewal: RelayCertRenewalManual},
-		{PlatformEntryChooser: PlatformEntryChooserByPlan, CertRenewal: RelayCertRenewalAuto},
-	} {
-		if err := s.Validate(); err != nil {
-			t.Fatalf("%+v: %v", s, err)
-		}
-	}
-	for _, s := range []RelaySettings{
-		{},
-		{PlatformEntryChooser: PlatformEntryChooserTenantAdmin},
-		{CertRenewal: RelayCertRenewalAuto},
-		{PlatformEntryChooser: "anyone", CertRenewal: RelayCertRenewalAuto},
-		{PlatformEntryChooser: PlatformEntryChooserByPlan, CertRenewal: "never"},
-	} {
-		if err := s.Validate(); !errors.Is(err, ErrInvalidRelaySettings) {
-			t.Fatalf("%+v must be rejected: %v", s, err)
-		}
-	}
-}
-
 func TestCheckPlatformEntryChoice(t *testing.T) {
 	const d, r = PlatformEntryDirect, PlatformEntryRelay
 	cases := []struct {

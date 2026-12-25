@@ -509,10 +509,12 @@ func TestCredentialProxyRecordsModelRequests(t *testing.T) {
 				t.Fatalf("status %d, want %d", resp.StatusCode, tc.want.code)
 			}
 			if tc.abort {
-				line, _ := bufio.NewReader(resp.Body).ReadString('\n')
+				br := bufio.NewReader(resp.Body)
+				line, _ := br.ReadString('\n')
 				if line != "data: first\n" {
 					t.Fatalf("first chunk %q", line)
 				}
+				_, _ = br.ReadString('\n')
 				cancel()
 			} else if b, _ := io.ReadAll(resp.Body); tc.want.code == 200 && string(b) != answer {
 				t.Fatalf("response body %q", b)

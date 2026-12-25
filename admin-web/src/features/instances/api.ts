@@ -1,6 +1,7 @@
 import { infiniteQueryOptions, queryOptions } from "@tanstack/react-query";
 
 import { api } from "~/api/client";
+import { backoffPollInterval } from "~/api/polling";
 import { isTransitional } from "~/features/instances/actions";
 import { tenantKeys } from "~/features/tenants/api";
 
@@ -43,7 +44,11 @@ export const instancesQuery = (tenant: string, f: InstanceFilters) =>
         signal,
       }),
     placeholderData: (previous, query) => (query?.queryKey[1] === tenant ? previous : undefined),
-    refetchInterval: (q) => pollWhileTransitional((q.state.data?.items ?? []).map((i) => i.state)),
+    refetchInterval: (q) =>
+      backoffPollInterval(
+        pollWhileTransitional((q.state.data?.items ?? []).map((i) => i.state)),
+        q,
+      ),
   });
 
 export const instanceSnapshotsQuery = (tenant: string, id: string) =>
@@ -64,7 +69,7 @@ export const instanceSnapshotsQuery = (tenant: string, id: string) =>
         p.items.some((s) => ["pending", "uploading", "deleting"].includes(s.status)),
       );
       if (!hasTransitional) return false;
-      return pages.length > 1 ? 15_000 : 3000;
+      return backoffPollInterval(pages.length > 1 ? 15_000 : 3000, q);
     },
   });
 
@@ -78,8 +83,11 @@ export const instanceQuery = (tenant: string, id: string) =>
         signal,
       }),
     refetchInterval: (q) =>
-      pollWhileTransitional(q.state.data ? [q.state.data.state] : []) ||
-      (q.state.data?.policy_application?.state === "pending" ? 15000 : false),
+      backoffPollInterval(
+        pollWhileTransitional(q.state.data ? [q.state.data.state] : []) ||
+          (q.state.data?.policy_application?.state === "pending" ? 15000 : false),
+        q,
+      ),
   });
 
 export const instanceRuntimesQuery = (tenantId: string) =>
@@ -101,7 +109,10 @@ export const instanceOperationsQuery = (tenant: string, id: string, transitional
     initialPageParam: undefined as string | undefined,
     getNextPageParam: (last) => last.next_page_token,
     refetchInterval: (q) =>
-      !transitional ? false : (q.state.data?.pages.length ?? 0) > 1 ? 15_000 : 3000,
+      backoffPollInterval(
+        !transitional ? false : (q.state.data?.pages.length ?? 0) > 1 ? 15_000 : 3000,
+        q,
+      ),
   });
 
 export const instanceEventsQuery = (tenant: string, id: string, transitional: boolean) =>
@@ -121,7 +132,10 @@ export const instanceEventsQuery = (tenant: string, id: string, transitional: bo
     initialPageParam: undefined as string | undefined,
     getNextPageParam: (last) => last.next_page_token,
     refetchInterval: (q) =>
-      !transitional ? false : (q.state.data?.pages.length ?? 0) > 1 ? 15_000 : 3000,
+      backoffPollInterval(
+        !transitional ? false : (q.state.data?.pages.length ?? 0) > 1 ? 15_000 : 3000,
+        q,
+      ),
   });
 
 export const instanceLogsQuery = (tenant: string, id: string, tail: number) =>

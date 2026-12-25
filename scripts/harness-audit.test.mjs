@@ -1,5 +1,5 @@
 import assert from "node:assert/strict";
-import { spawnSync } from "node:child_process";
+import { spawn, spawnSync } from "node:child_process";
 import {
   appendFileSync,
   existsSync,
@@ -1388,7 +1388,26 @@ fs.appendFileSync(${JSON.stringify(vpJsonLog)}, JSON.stringify(process.argv.slic
   }
 });
 
-test("Git fixture tests and scripts-node-tests runner preserve caller GIT_INDEX_FILE, GIT_DIR, and GIT_WORK_TREE", () => {
+function spawnAsync(cmd, args, opts) {
+  return new Promise((resolvePromise) => {
+    const child = spawn(cmd, args, { ...opts, stdio: ["ignore", "pipe", "pipe"] });
+    let stdout = "";
+    let stderr = "";
+    child.stdout.setEncoding("utf8");
+    child.stderr.setEncoding("utf8");
+    child.stdout.on("data", (chunk) => {
+      stdout += chunk;
+    });
+    child.stderr.on("data", (chunk) => {
+      stderr += chunk;
+    });
+    child.on("close", (code, signal) => {
+      resolvePromise({ status: code, signal, stdout, stderr });
+    });
+  });
+}
+
+test("Git fixture tests and scripts-node-tests runner preserve caller GIT_INDEX_FILE, GIT_DIR, and GIT_WORK_TREE", async () => {
   if (process.env.OG_CALLER_GIT_ISOLATION_PROBE === "1") {
     return;
   }
@@ -1446,29 +1465,42 @@ test("Git fixture tests and scripts-node-tests runner preserve caller GIT_INDEX_
       GIT_INDEX_FILE: callerIndex,
     };
 
-    const directTestRun = spawnSync(
-      process.execPath,
-      [
-        "--test",
-        "--test-name-pattern=^(preflight runners report BLOCKED|t3code-fast-check|runPreflight and t3code|classifyChangedFiles routes t3code)",
-        "scripts/harness-audit.test.mjs",
-      ],
-      { cwd: repoRoot, env: pollutedCallerEnv, encoding: "utf8" },
-    );
+    const [directTestRun, offlinePopulatedRun, offlineAbsentIndexRun] = await Promise.all([
+      spawnAsync(
+        process.execPath,
+        [
+          "--test",
+          "--test-name-pattern=^(preflight runners report BLOCKED|t3code-fast-check|runPreflight and t3code|classifyChangedFiles routes t3code)",
+          "scripts/harness-audit.test.mjs",
+        ],
+        { cwd: repoRoot, env: pollutedCallerEnv },
+      ),
+      spawnAsync(
+        process.execPath,
+        [
+          "--test",
+          "--test-name-pattern=^(publish-changed|t3code-preflight)",
+          "scripts/offline-and-publish.test.mjs",
+        ],
+        { cwd: repoRoot, env: pollutedCallerEnv },
+      ),
+      spawnAsync(
+        process.execPath,
+        [
+          "--test",
+          "--test-name-pattern=^publish-changed warns when explicit",
+          "scripts/offline-and-publish.test.mjs",
+        ],
+        {
+          cwd: repoRoot,
+          env: { ...pollutedCallerEnv, GIT_INDEX_FILE: absentCallerIndex },
+        },
+      ),
+    ]);
     assert.equal(directTestRun.status, 0, `fixture tests failed under caller GIT_INDEX_FILE:\n${directTestRun.stdout}\n${directTestRun.stderr}`);
     assert.equal(/Skipping running files|recursive/i.test(`${directTestRun.stdout}\n${directTestRun.stderr}`), false);
     assert.match(directTestRun.stdout, /pass 6\b/);
 
-    // Direct execution of offline-and-publish.test.mjs Git-invoking suites with BOTH populated and initially-absent external GIT_INDEX_FILE.
-    const offlinePopulatedRun = spawnSync(
-      process.execPath,
-      [
-        "--test",
-        "--test-name-pattern=^(publish-changed|t3code-preflight)",
-        "scripts/offline-and-publish.test.mjs",
-      ],
-      { cwd: repoRoot, env: pollutedCallerEnv, encoding: "utf8" },
-    );
     assert.equal(
       offlinePopulatedRun.status,
       0,
@@ -1477,19 +1509,6 @@ test("Git fixture tests and scripts-node-tests runner preserve caller GIT_INDEX_
     assert.equal(/Skipping running files|recursive/i.test(`${offlinePopulatedRun.stdout}\n${offlinePopulatedRun.stderr}`), false);
     assert.match(offlinePopulatedRun.stdout, /pass 4\b/);
 
-    const offlineAbsentIndexRun = spawnSync(
-      process.execPath,
-      [
-        "--test",
-        "--test-name-pattern=^publish-changed warns when explicit",
-        "scripts/offline-and-publish.test.mjs",
-      ],
-      {
-        cwd: repoRoot,
-        env: { ...pollutedCallerEnv, GIT_INDEX_FILE: absentCallerIndex },
-        encoding: "utf8",
-      },
-    );
     assert.equal(offlineAbsentIndexRun.status, 0, `${offlineAbsentIndexRun.stdout}\n${offlineAbsentIndexRun.stderr}`);
     assert.match(offlineAbsentIndexRun.stdout, /pass 1\b/);
     assert.equal(existsSync(absentCallerIndex), false, "fixture git add created external caller GIT_INDEX_FILE");

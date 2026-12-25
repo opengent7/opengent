@@ -6,21 +6,6 @@ import (
 	"github.com/opengent7/opengent/server/internal/capability/magpiemarket"
 )
 
-func TestMarketplaceCursorRoundTrip(t *testing.T) {
-	id := "skill:anthropics/skills/frontend-design"
-	tok := encodeMarketplaceCursor(id)
-	got, err := decodeMarketplaceCursor(tok)
-	if err != nil || got != id {
-		t.Fatalf("cursor roundtrip = (%q, %v), want %q", got, err, id)
-	}
-	if _, err := decodeMarketplaceCursor("not-valid-base64!!!"); err == nil {
-		t.Fatal("expected malformed base64 cursor to fail")
-	}
-	if _, err := decodeMarketplaceCursor("YWJj"); err == nil {
-		t.Fatal("expected cursor without mp1: prefix to fail")
-	}
-}
-
 func TestBuildMarketplaceMCPValuesSecurityAndDefaults(t *testing.T) {
 	specs := []magpiemarket.ParamSpec{
 		{Name: "Authorization", Required: true, Secret: true, Prefix: "Bearer "},

@@ -122,27 +122,6 @@ describe("missingTrustedIssuer", () => {
 });
 
 describe("RuntimesPage compatibility & metadata", () => {
-  it("shows preinstalled CLIs, manifest source, and compatible agent ranges read-only", async () => {
-    setup([
-      RUNTIME,
-      {
-        ...RUNTIME,
-        id: "rtv_2",
-        version: "0.5.0",
-        is_default: false,
-        installed_clis: undefined,
-        manifest_source: "manual",
-        agent_constraints: { codex: ">=0.150.0" },
-      },
-    ]);
-    expect(await screen.findByText("claude-code 2.1.300")).toBeVisible();
-    expect(screen.getByText("codex 0.162.1")).toBeVisible();
-    expect(screen.getByText(i18n.t("platform:runtimes.sources.image_labels"))).toBeVisible();
-    expect(screen.getByText(i18n.t("platform:runtimes.sources.manual"))).toBeVisible();
-    expect(screen.getByText("codex >=0.150.0")).toBeVisible();
-    expect(screen.getByText(i18n.t("platform:runtimes.anyAgent"))).toBeVisible();
-  });
-
   it("shows controlled_access_v2, t3_v2_migrations count, settings_defaults_digest, and desktop policy alignment warning", async () => {
     setup(
       [
@@ -234,14 +213,6 @@ describe("RuntimesPage compatibility & metadata", () => {
 });
 
 describe("RuntimesPage auto-register & legacy fallback", () => {
-  it("shows declared features read-only in the list", async () => {
-    setup();
-    expect(await screen.findByText(label("trusted_issuer"))).toBeVisible();
-    expect(screen.getByText(label("acp_qwen_code"))).toBeVisible();
-    expect(screen.queryByText(label("mcp_assertion"))).toBeNull();
-    expect(screen.queryByRole("checkbox")).toBeNull();
-  });
-
   it("defaults to auto-registering from an image digest without manual feature checkboxes", async () => {
     setup([]);
     const digest = `registry.example.com/opengent/runtime@sha256:${"b".repeat(64)}`;

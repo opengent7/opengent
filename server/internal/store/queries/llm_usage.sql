@@ -132,6 +132,45 @@ VALUES (sqlc.arg('id'), sqlc.arg('tenant_id'), sqlc.arg('user_id'), sqlc.arg('pr
     sqlc.arg('cache_write_tokens'), sqlc.arg('cache_write_1h_tokens'), sqlc.arg('reasoning_tokens'), sqlc.arg('web_search_requests'),
     coalesce(sqlc.narg('cost_amount')::numeric, 0), sqlc.arg('attempt_count'));
 
+-- name: InsertModelUsageHourlyBatch :exec
+-- 小时级模型用量汇总批量写入：可空文本列以 '+' 前缀编码非空值、空串经 array_replace 转为 NULL，再经 substr 还原精确 NULL/空串语义。
+INSERT INTO llm_usage_hourly (id, tenant_id, user_id, project_id, instance_id, provider_id, model, served_model, route_group_id,
+    cost_currency, cost_basis, cost_source, cost_status, target_scope, period_start, request_count, failed_count,
+    denied_count, aborted_count, latency_ms, bytes_in, bytes_out, usage_reported_count, input_tokens, output_tokens,
+    cache_read_tokens, cache_write_tokens, cache_write_1h_tokens, reasoning_tokens, web_search_requests, cost_amount, attempt_count)
+SELECT unnest(sqlc.arg('ids')::text[]),
+       sqlc.arg('tenant_id')::text,
+       unnest(sqlc.arg('user_ids')::text[]),
+       unnest(sqlc.arg('project_ids')::text[]),
+       unnest(sqlc.arg('instance_ids')::text[]),
+       substr(unnest(array_replace(sqlc.arg('provider_ids')::text[], '', NULL)), 2),
+       substr(unnest(array_replace(sqlc.arg('models')::text[], '', NULL)), 2),
+       substr(unnest(array_replace(sqlc.arg('served_models')::text[], '', NULL)), 2),
+       substr(unnest(array_replace(sqlc.arg('route_group_ids')::text[], '', NULL)), 2),
+       substr(unnest(array_replace(sqlc.arg('cost_currencies')::text[], '', NULL)), 2),
+       substr(unnest(array_replace(sqlc.arg('cost_bases')::text[], '', NULL)), 2),
+       substr(unnest(array_replace(sqlc.arg('cost_sources')::text[], '', NULL)), 2),
+       substr(unnest(array_replace(sqlc.arg('cost_statuses')::text[], '', NULL)), 2),
+       unnest(sqlc.arg('target_scopes')::text[]),
+       sqlc.arg('period_start')::timestamptz,
+       unnest(sqlc.arg('request_counts')::bigint[]),
+       unnest(sqlc.arg('failed_counts')::bigint[]),
+       unnest(sqlc.arg('denied_counts')::bigint[]),
+       unnest(sqlc.arg('aborted_counts')::bigint[]),
+       unnest(sqlc.arg('latency_ms_list')::bigint[]),
+       unnest(sqlc.arg('bytes_in_list')::bigint[]),
+       unnest(sqlc.arg('bytes_out_list')::bigint[]),
+       unnest(sqlc.arg('usage_reported_counts')::bigint[]),
+       unnest(sqlc.arg('input_tokens_list')::bigint[]),
+       unnest(sqlc.arg('output_tokens_list')::bigint[]),
+       unnest(sqlc.arg('cache_read_tokens_list')::bigint[]),
+       unnest(sqlc.arg('cache_write_tokens_list')::bigint[]),
+       unnest(sqlc.arg('cache_write_1h_tokens_list')::bigint[]),
+       unnest(sqlc.arg('reasoning_tokens_list')::bigint[]),
+       unnest(sqlc.arg('web_search_requests_list')::bigint[]),
+       unnest(sqlc.arg('cost_amounts')::numeric[]),
+       unnest(sqlc.arg('attempt_counts')::bigint[]);
+
 -- name: LLMUsageReport :many
 SELECT (CASE sqlc.arg('group_by')::text
             WHEN 'project' THEN project_id
@@ -163,6 +202,73 @@ WHERE tenant_id = sqlc.arg('tenant_id') AND period_start >= sqlc.arg('since') AN
 GROUP BY 1, 2, 3, 4, 5, 6;
 
 -- name: ListLLMUsageRequests :many
+-- 先在 page CTE 中按过滤条件与游标分页截断到 page_limit 行，再仅对当前页做 llm_attempts / model_providers / LATERAL 聚合。
+-- retried_only=true 走 llm_attempts(attempt_no=2) 局部索引分支，避免扫描全部未重试请求。
+WITH page_all AS (
+    SELECT e.event_id, e.request_id, e.attempt_id, e.tenant_id, e.occurred_at, e.project_id, e.user_id,
+           e.requested_model, e.served_model, e.input_tokens, e.output_tokens, e.cache_read_tokens,
+           e.cache_write_tokens, e.cache_write_1h_tokens, e.reasoning_tokens, e.stop_reason, e.stream,
+           e.provider_id, e.route_group_id, e.virtual_key_id, e.bytes_in, e.bytes_out,
+           e.session_hash, e.system_bytes, e.tools_bytes, e.messages_bytes,
+           e.web_search_requests, e.usage_status, e.status, e.error_class, e.status_code,
+           e.protocol_path, e.client_protocol, e.latency_ms, e.first_byte_ms,
+           e.cost_amount, e.cost_currency, e.cost_status
+    FROM llm_usage_events e
+    WHERE coalesce(sqlc.narg('retried_only')::boolean, false) = false
+      AND e.tenant_id = sqlc.arg('tenant_id') AND e.occurred_at >= sqlc.arg('since') AND e.occurred_at < sqlc.arg('until')
+      AND (sqlc.narg('project_id')::text IS NULL OR e.project_id = sqlc.narg('project_id'))
+      AND (sqlc.narg('project_ids')::text[] IS NULL OR e.project_id = ANY(sqlc.narg('project_ids')::text[]))
+      AND (sqlc.narg('user_id')::text IS NULL OR e.user_id = sqlc.narg('user_id'))
+      AND (sqlc.narg('model')::text IS NULL
+           OR strpos(lower(coalesce(e.requested_model, '')), lower(sqlc.narg('model'))) > 0
+           OR strpos(lower(coalesce(e.served_model, '')), lower(sqlc.narg('model'))) > 0)
+      AND (sqlc.narg('status')::text IS NULL OR e.status = sqlc.narg('status'))
+      AND (sqlc.narg('provider_id')::text IS NULL OR e.provider_id = sqlc.narg('provider_id'))
+      AND (sqlc.narg('route_group_id')::text IS NULL OR e.route_group_id = sqlc.narg('route_group_id'))
+      AND (sqlc.narg('virtual_key_id')::text IS NULL OR e.virtual_key_id = sqlc.narg('virtual_key_id'))
+      AND (sqlc.narg('error_class')::text IS NULL OR e.error_class = sqlc.narg('error_class'))
+      AND (sqlc.narg('status_code')::int IS NULL OR e.status_code = sqlc.narg('status_code'))
+      AND (sqlc.narg('before_occurred_at')::timestamptz IS NULL
+           OR (e.occurred_at, e.event_id) < (sqlc.narg('before_occurred_at')::timestamptz, sqlc.narg('before_id')::text))
+    ORDER BY e.occurred_at DESC, e.event_id DESC
+    LIMIT sqlc.arg('page_limit')
+),
+page_retried AS (
+    SELECT e.event_id, e.request_id, e.attempt_id, e.tenant_id, e.occurred_at, e.project_id, e.user_id,
+           e.requested_model, e.served_model, e.input_tokens, e.output_tokens, e.cache_read_tokens,
+           e.cache_write_tokens, e.cache_write_1h_tokens, e.reasoning_tokens, e.stop_reason, e.stream,
+           e.provider_id, e.route_group_id, e.virtual_key_id, e.bytes_in, e.bytes_out,
+           e.session_hash, e.system_bytes, e.tools_bytes, e.messages_bytes,
+           e.web_search_requests, e.usage_status, e.status, e.error_class, e.status_code,
+           e.protocol_path, e.client_protocol, e.latency_ms, e.first_byte_ms,
+           e.cost_amount, e.cost_currency, e.cost_status
+    FROM llm_attempts r
+    JOIN llm_usage_events e ON e.tenant_id = r.tenant_id AND e.request_id = r.request_id
+    WHERE coalesce(sqlc.narg('retried_only')::boolean, false) = true
+      AND r.tenant_id = sqlc.arg('tenant_id') AND r.attempt_no = 2
+      AND e.tenant_id = sqlc.arg('tenant_id') AND e.occurred_at >= sqlc.arg('since') AND e.occurred_at < sqlc.arg('until')
+      AND (sqlc.narg('project_id')::text IS NULL OR e.project_id = sqlc.narg('project_id'))
+      AND (sqlc.narg('project_ids')::text[] IS NULL OR e.project_id = ANY(sqlc.narg('project_ids')::text[]))
+      AND (sqlc.narg('user_id')::text IS NULL OR e.user_id = sqlc.narg('user_id'))
+      AND (sqlc.narg('model')::text IS NULL
+           OR strpos(lower(coalesce(e.requested_model, '')), lower(sqlc.narg('model'))) > 0
+           OR strpos(lower(coalesce(e.served_model, '')), lower(sqlc.narg('model'))) > 0)
+      AND (sqlc.narg('status')::text IS NULL OR e.status = sqlc.narg('status'))
+      AND (sqlc.narg('provider_id')::text IS NULL OR e.provider_id = sqlc.narg('provider_id'))
+      AND (sqlc.narg('route_group_id')::text IS NULL OR e.route_group_id = sqlc.narg('route_group_id'))
+      AND (sqlc.narg('virtual_key_id')::text IS NULL OR e.virtual_key_id = sqlc.narg('virtual_key_id'))
+      AND (sqlc.narg('error_class')::text IS NULL OR e.error_class = sqlc.narg('error_class'))
+      AND (sqlc.narg('status_code')::int IS NULL OR e.status_code = sqlc.narg('status_code'))
+      AND (sqlc.narg('before_occurred_at')::timestamptz IS NULL
+           OR (e.occurred_at, e.event_id) < (sqlc.narg('before_occurred_at')::timestamptz, sqlc.narg('before_id')::text))
+    ORDER BY e.occurred_at DESC, e.event_id DESC
+    LIMIT sqlc.arg('page_limit')
+),
+page AS (
+    SELECT * FROM page_all
+    UNION ALL
+    SELECT * FROM page_retried
+)
 SELECT e.event_id, e.occurred_at, e.project_id, e.user_id, e.requested_model, e.served_model,
        e.input_tokens, e.output_tokens, e.cache_read_tokens, e.cache_write_tokens, e.cache_write_1h_tokens,
        e.reasoning_tokens, e.stop_reason, e.stream,
@@ -174,7 +280,7 @@ SELECT e.event_id, e.occurred_at, e.project_id, e.user_id, e.requested_model, e.
        ac.attempt_count, fu.failover_count, fu.failover_usage_count, fu.failover_input_tokens, fu.failover_output_tokens,
        fu.failover_cache_read_tokens, fu.failover_cache_write_tokens, fu.failover_cache_write_1h_tokens, fu.failover_reasoning_tokens,
        fu.failover_web_search_requests, fu.failover_cost_count, fu.failover_cost_amount
-FROM llm_usage_events e
+FROM page e
 LEFT JOIN llm_attempts a ON a.tenant_id = e.tenant_id AND a.request_id = e.request_id AND a.attempt_id = e.attempt_id
 LEFT JOIN model_providers mp ON mp.tenant_id = e.tenant_id AND mp.id = e.provider_id AND e.route_group_id IS NULL
 CROSS JOIN LATERAL (
@@ -195,24 +301,7 @@ CROSS JOIN LATERAL (
                AS failover_cost_amount
     FROM llm_attempt_usage_events u WHERE u.tenant_id = e.tenant_id AND u.request_id = e.request_id
 ) fu
-WHERE e.tenant_id = sqlc.arg('tenant_id') AND e.occurred_at >= sqlc.arg('since') AND e.occurred_at < sqlc.arg('until')
-  AND (sqlc.narg('project_id')::text IS NULL OR e.project_id = sqlc.narg('project_id'))
-  AND (sqlc.narg('project_ids')::text[] IS NULL OR e.project_id = ANY(sqlc.narg('project_ids')::text[]))
-  AND (sqlc.narg('user_id')::text IS NULL OR e.user_id = sqlc.narg('user_id'))
-  AND (sqlc.narg('model')::text IS NULL
-       OR strpos(lower(coalesce(e.requested_model, '')), lower(sqlc.narg('model'))) > 0
-       OR strpos(lower(coalesce(e.served_model, '')), lower(sqlc.narg('model'))) > 0)
-  AND (sqlc.narg('status')::text IS NULL OR e.status = sqlc.narg('status'))
-  AND (sqlc.narg('provider_id')::text IS NULL OR e.provider_id = sqlc.narg('provider_id'))
-  AND (sqlc.narg('route_group_id')::text IS NULL OR e.route_group_id = sqlc.narg('route_group_id'))
-  AND (sqlc.narg('virtual_key_id')::text IS NULL OR e.virtual_key_id = sqlc.narg('virtual_key_id'))
-  AND (sqlc.narg('error_class')::text IS NULL OR e.error_class = sqlc.narg('error_class'))
-  AND (sqlc.narg('status_code')::int IS NULL OR e.status_code = sqlc.narg('status_code'))
-  AND (coalesce(sqlc.narg('retried_only')::boolean, false) = false OR ac.attempt_count > 1)
-  AND (sqlc.narg('before_occurred_at')::timestamptz IS NULL
-       OR (e.occurred_at, e.event_id) < (sqlc.narg('before_occurred_at')::timestamptz, sqlc.narg('before_id')::text))
-ORDER BY e.occurred_at DESC, e.event_id DESC
-LIMIT sqlc.arg('page_limit');
+ORDER BY e.occurred_at DESC, e.event_id DESC;
 
 -- name: LLMUsageProviderLabels :many
 SELECT g.id, g.name FROM model_gateway_providers g WHERE g.tenant_id = sqlc.arg('tenant_id') AND g.id = ANY(sqlc.arg('ids')::text[])

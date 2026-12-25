@@ -2,6 +2,7 @@ import { useQuery } from "@tanstack/react-query";
 import { PackageIcon } from "~/components/icons";
 import { useTranslation } from "react-i18next";
 
+import { backoffPollInterval } from "~/api/polling";
 import { DataTable } from "~/components/DataTable";
 import { StatusBadge } from "~/components/StatusBadge";
 import { Badge } from "~/components/ui/badge";
@@ -29,9 +30,12 @@ export function RuntimeVerificationsDialog({ version, onClose }: RuntimeVerifica
   const query = useQuery({
     ...runtimeVerificationsQuery(version),
     refetchInterval: (q) =>
-      q.state.data?.some((v) => v.status === "pending" || v.status === "running")
-        ? VERIFICATION_POLL_INTERVAL_MS
-        : false,
+      backoffPollInterval(
+        q.state.data?.some((v) => v.status === "pending" || v.status === "running")
+          ? VERIFICATION_POLL_INTERVAL_MS
+          : false,
+        q,
+      ),
   });
   const hasActive = Boolean(
     query.data?.some((v) => v.status === "pending" || v.status === "running"),

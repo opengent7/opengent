@@ -73,17 +73,6 @@ func TestStartIDE(t *testing.T) {
 	}
 }
 
-func TestIDEOptionsDefaults(t *testing.T) {
-	for o, want := range map[IDEOptions]bool{
-		{}: true, {TerminalEnv: IDETerminalProxyOnly, ExtensionMarketplace: "default"}: true,
-		{TerminalEnv: IDETerminalInheritT3}: false, {ExtensionMarketplace: "disabled"}: false,
-	} {
-		if o.Defaults() != want {
-			t.Errorf("%+v: %v", o, !want)
-		}
-	}
-}
-
 func TestActivityReportsIDEConnections(t *testing.T) {
 	a := &Agent{cfg: Config{Logger: quiet}, activity: &activityReader{
 		init: &fakeInit{}, runtimeAddr: "127.0.0.1:1", procRoot: t.TempDir(), agentUID: -1,

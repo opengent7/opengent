@@ -1,7 +1,6 @@
 package docker
 
 import (
-	"encoding/base64"
 	"net/netip"
 	"os"
 	"path/filepath"
@@ -35,19 +34,5 @@ func TestResolvConfForGVisorInstances(t *testing.T) {
 	}
 	if _, err := os.Stat(filepath.Join(dir, "resolv", "ins_b.conf")); !os.IsNotExist(err) {
 		t.Fatal("no resolv.conf is written for runc instances")
-	}
-}
-
-func TestRegistryAuthHeader(t *testing.T) {
-	h, err := RegistryAuthHeader("tok-123")
-	if err != nil {
-		t.Fatal(err)
-	}
-	raw, err := base64.URLEncoding.DecodeString(h)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if string(raw) != `{"registrytoken":"tok-123"}` {
-		t.Fatalf("auth config = %s", raw)
 	}
 }

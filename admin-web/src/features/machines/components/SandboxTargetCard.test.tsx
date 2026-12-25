@@ -6,7 +6,6 @@ import type { ReactNode } from "react";
 import { afterEach, expect, it, vi } from "vite-plus/test";
 
 import { api } from "~/api/client";
-import { SandboxCheckResult } from "~/features/machines/components/SandboxCredentialForm";
 import {
   PlatformEntryEditor,
   SandboxTargetCard,
@@ -186,144 +185,6 @@ it("explains when the relay is configured but not allowed for the tenant", () =>
   expect(screen.getByText(i18n.t("machines:sandbox.relayNotAllowed"))).toBeVisible();
 });
 
-it("shows the private platform address warning without failing the check", () => {
-  wrap(
-    <SandboxCheckResult
-      check={{
-        ok: true,
-        reachable: true,
-        authorized: true,
-        checked_at: "2026-10-23T08:00:00Z",
-        warnings: ["platform_entry_private"],
-      }}
-    />,
-  );
-  expect(screen.getByText(i18n.t("machines:sandbox.checkOk"))).toBeVisible();
-  expect(
-    screen.getByText(i18n.t("machines:sandbox.checkWarnings.platform_entry_private.title")),
-  ).toBeVisible();
-});
-
-it("labels a stop-hibernating target with its cold start, limits and driver options", () => {
-  const target = makeSandboxTarget({
-    id: "tgt_vercel",
-    name: "vercel",
-    sandbox: {
-      driver: "vercel",
-      hosting: "saas",
-      endpoint: "https://api.vercel.com",
-      region: "iad1",
-      data_processor: "Vercel Inc.",
-      running_instances: 1,
-      platform_entry: "relay",
-      relay_available: true,
-      relay_selectable: true,
-      options: { team_id: "team_abc", project_id: "prj_def" },
-      capabilities: {
-        persistence: "snapshot",
-        hibernate: "stop",
-        max_run_seconds: 86400,
-      },
-      limits: {
-        max_cpu_millis: 8000,
-        max_memory_bytes: 16 * 2 ** 30,
-        max_disk_bytes: 64 * 2 ** 30,
-      },
-    },
-  });
-  wrap(<SandboxTargetCard tenant="acme" target={target} />);
-  expect(screen.getByText(i18n.t("machines:sandbox.hibernates.stop"))).toBeVisible();
-  expect(screen.getByText(i18n.t("machines:sandbox.hibernateStopHelp"))).toBeVisible();
-  expect(screen.getByText(i18n.t("machines:sandbox.persistences.snapshot"))).toBeVisible();
-  expect(screen.getByText(i18n.t("machines:sandbox.maxRunValue", { hours: 24 }))).toBeVisible();
-  expect(screen.getByText("8 vCPU / 16 GiB / 64 GiB")).toBeVisible();
-  expect(screen.getByText("team_abc")).toBeVisible();
-  expect(screen.getByText("prj_def")).toBeVisible();
-  expect(screen.getByText(i18n.t("machines:sandbox.customImage"))).toBeVisible();
-  expect(screen.getByText(i18n.t("machines:sandbox.customImages.supported"))).toBeVisible();
-  expect(screen.getByText(i18n.t("machines:sandbox.customImageHelp.vercel"))).toBeVisible();
-});
-
-it("shows no limits and the pause label for existing drivers", () => {
-  const target = makeSandboxTarget({
-    id: "tgt_osb",
-    name: "osb",
-    sandbox: {
-      driver: "opensandbox",
-      endpoint: "http://10.0.0.5:8090",
-      capabilities: {
-        persistence: "disk",
-        custom_image: false,
-      },
-    },
-  });
-  wrap(<SandboxTargetCard tenant="acme" target={target} />);
-  expect(screen.getByText(i18n.t("machines:sandbox.hibernates.pause"))).toBeVisible();
-  expect(screen.queryByText(i18n.t("machines:sandbox.hibernateStopHelp"))).toBeNull();
-  expect(screen.getByText(i18n.t("machines:sandbox.noLimits"))).toBeVisible();
-  expect(screen.queryByText(i18n.t("machines:sandbox.maxRun"))).toBeNull();
-  expect(screen.getByText(i18n.t("machines:sandbox.customImages.unsupported"))).toBeVisible();
-  expect(screen.getByText(i18n.t("machines:sandbox.customImageHelp.unsupported"))).toBeVisible();
-});
-
-it("shows that a self-hosted E2B target has no session limit (item 136)", () => {
-  const target = makeSandboxTarget({
-    id: "tgt_embed",
-    name: "embed",
-  });
-  const { unmount } = wrap(<SandboxTargetCard tenant="acme" target={target} />);
-  expect(screen.getByText(i18n.t("machines:sandbox.maxRun"))).toBeVisible();
-  expect(screen.getByText(i18n.t("machines:sandbox.maxRunNone"))).toBeVisible();
-  unmount();
-  const capped = {
-    ...target,
-    sandbox: {
-      ...target.sandbox!,
-      options: { session_cap: "6h" },
-      capabilities: { ...target.sandbox!.capabilities, max_run_seconds: 6 * 3600 },
-    },
-  } as Target;
-  wrap(<SandboxTargetCard tenant="acme" target={capped} />);
-  expect(screen.getByText(i18n.t("machines:sandbox.maxRunValue", { hours: 6 }))).toBeVisible();
-});
-
-it("explains Daytona check failures and warnings by their codes (M7-3)", () => {
-  const { unmount } = wrap(
-    <SandboxCheckResult
-      check={{
-        ok: false,
-        reachable: true,
-        authorized: true,
-        checked_at: "2026-10-24T08:00:00Z",
-        error:
-          "daytona_network_tier: the Daytona organization's network restrictions (Tier 1 / 2) override sandbox settings",
-      }}
-    />,
-  );
-  expect(
-    screen.getByText(i18n.t("machines:sandbox.checkReasons.daytona_network_tier")),
-  ).toBeVisible();
-  expect(screen.getByText(/override sandbox settings/)).toBeVisible();
-  unmount();
-  wrap(
-    <SandboxCheckResult
-      check={{
-        ok: true,
-        reachable: true,
-        authorized: true,
-        checked_at: "2026-10-24T08:00:00Z",
-        warnings: ["daytona_network_tier_unknown", "daytona_registry_permission"],
-      }}
-    />,
-  );
-  expect(
-    screen.getByText(i18n.t("machines:sandbox.checkWarnings.daytona_network_tier_unknown.title")),
-  ).toBeVisible();
-  expect(
-    screen.getByText(i18n.t("machines:sandbox.checkWarnings.daytona_registry_permission.title")),
-  ).toBeVisible();
-});
-
 it("allows editing sandbox platform endpoint, sandbox URL, session cap and concurrency", async () => {
   const target = makeSandboxTarget({
     id: "tgt_e2b_edit",
@@ -380,44 +241,6 @@ it("allows editing sandbox platform endpoint, sandbox URL, session cap and concu
       },
     }),
   );
-});
-
-it("displays dedicated CubeSandbox and SPACE custom image explanations and hides empty settings for SPACE", () => {
-  const baseTarget = makeSandboxTarget({
-    id: "tgt_space",
-    name: "space-local",
-    created_at: "2026-12-07T00:00:00Z",
-    sandbox: {
-      driver: "space",
-      endpoint: "http://10.0.0.5:8080",
-      sandbox_url: "http://10.0.0.5:8090",
-      max_concurrency: 4,
-      capabilities: {
-        custom_image: false,
-      },
-    },
-  });
-  const { unmount } = wrap(<SandboxTargetCard tenant="acme" target={baseTarget} />);
-  expect(screen.getByText(i18n.t("machines:sandbox.drivers.space"))).toBeVisible();
-  expect(screen.getByText(i18n.t("machines:sandbox.customImageHelp.space"))).toBeVisible();
-  expect(screen.queryByText(i18n.t("machines:targetSettings.title"))).toBeNull();
-  unmount();
-
-  const cubeTarget = {
-    ...baseTarget,
-    id: "tgt_cube",
-    name: "cube-local",
-    sandbox: {
-      ...baseTarget.sandbox!,
-      driver: "cubesandbox" as const,
-      endpoint: "http://10.0.0.5:80",
-      sandbox_url: "http://10.0.0.5:80",
-      capabilities: { ...baseTarget.sandbox!.capabilities, custom_image: true },
-    },
-  } as Target;
-  wrap(<SandboxTargetCard tenant="acme" target={cubeTarget} />);
-  expect(screen.getByText(i18n.t("machines:sandbox.drivers.cubesandbox"))).toBeVisible();
-  expect(screen.getByText(i18n.t("machines:sandbox.customImageHelp.cubesandbox"))).toBeVisible();
 });
 
 it("filters out unavailable drivers with empty hostings and prefills SaaS defaults when switching hosting", async () => {

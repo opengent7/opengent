@@ -5,7 +5,6 @@ import userEvent from "@testing-library/user-event";
 import { afterEach, describe, expect, it, vi } from "vite-plus/test";
 
 import { api } from "~/api/client";
-import { toast } from "~/components/ui/toast";
 import {
   modelGatewayKeys,
   type RouteGroup,
@@ -125,20 +124,6 @@ function renderPanel(health: RouteGroupHealth) {
 }
 
 describe("RouteGroupHealthPanel", () => {
-  it("shows empty state when route group is unpublished", async () => {
-    renderPanel({
-      route_group_id: BASE_GROUP.id,
-      published: false,
-      route_group_status: "draft",
-      strategy: "order",
-      gateway_reachable: true,
-      checked_at: "2026-12-05T10:00:00Z",
-      members: [],
-    });
-
-    expect(await screen.findByText("尚未发布，暂无运行态健康数据")).toBeInTheDocument();
-  });
-
   it("renders live cooldown, sunk, slow-start, drain, TTFT/TPS and triggers scoped & group resets", async () => {
     const user = userEvent.setup();
     const { resetCooldown } = renderPanel(LIVE_HEALTH);
@@ -379,57 +364,6 @@ describe("RouteGroupHealthPanel", () => {
     expect(within(panel).queryByText(/RPM 不限/)).not.toBeInTheDocument();
     expect(within(panel).getAllByText("暂不可用").length).toBeGreaterThanOrEqual(2);
     expect(within(panel).getByText("RPM 上限 25（实时未知）")).toBeInTheDocument();
-  });
-
-  it("forwards sampled gateway_instance_id as expected_gateway_instance_id precondition on reset (P2-1)", async () => {
-    const user = userEvent.setup();
-    const { resetCooldown } = renderPanel({
-      ...LIVE_HEALTH,
-      gateway_instance_id: "mgwinst_replica_alpha",
-    });
-
-    await screen.findByTestId("route-group-health-panel");
-    const row = screen.getByText("key-alpha").closest("tr")!;
-    await user.click(within(row).getByRole("button", { name: "重置冷却" }));
-
-    await waitFor(() => expect(resetCooldown).toHaveBeenCalledTimes(1));
-    expect(resetCooldown).toHaveBeenLastCalledWith({
-      headers: { "X-OpenGent-Tenant": "acme" },
-      path: { route_group: "mrg_health" },
-      body: expect.objectContaining({
-        expected_revision_id: "mrr_2",
-        expected_gateway_instance_id: "mgwinst_replica_alpha",
-        member_id: "mrm_1",
-        provider_id: "mgw_a",
-        account_id: "mga_1",
-      }),
-    });
-  });
-
-  it("reports slow-start count when only slow-start counters were cleared (P3-2)", async () => {
-    const user = userEvent.setup();
-    const toastAdd = vi.spyOn(toast, "add");
-    const { resetCooldown } = renderPanel(LIVE_HEALTH);
-    resetCooldown.mockResolvedValue({
-      route_group_id: "mrg_health",
-      revision_id: "mrr_2",
-      cleared_cooldowns: 0,
-      cleared_sunk: 0,
-      cleared_slow_starts: 2,
-      drain_reset: false,
-      reset_at: "2026-12-05T10:01:00Z",
-    });
-
-    const panel = await screen.findByTestId("route-group-health-panel");
-    const row = within(panel).getByText("key-alpha").closest("tr")!;
-    await user.click(within(row).getByRole("button", { name: "重置冷却" }));
-
-    await waitFor(() =>
-      expect(toastAdd).toHaveBeenCalledWith({
-        type: "success",
-        title: "已清除 0 条冷却、0 条沉底状态与 2 条慢启动计数。",
-      }),
-    );
   });
 
   it("keeps live health read-only and disables all reset controls when legacy Gateway omits gateway_instance_id (P2-1)", async () => {

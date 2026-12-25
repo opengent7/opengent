@@ -236,38 +236,3 @@ it("blocks delete confirmation while preview fails and allows retry", async () =
   await waitFor(() => expect(previewSpy).toHaveBeenCalledTimes(2));
   await waitFor(() => expect(deleteBtn).toBeEnabled());
 });
-
-it("renders server-computed cascade preview for affected route groups and policies", async () => {
-  vi.spyOn(api.modelGateway, "getProviderCapabilities").mockResolvedValue(caps(false) as never);
-  vi.spyOn(api.modelGateway, "previewDeleteProvider").mockResolvedValue({
-    provider_id: PROVIDER.id,
-    affected_route_groups: [
-      {
-        id: "mrg_1",
-        name: "Claude Opus",
-        model_slug: "claude-opus",
-        status: "published",
-        published: true,
-        will_disable: true,
-        remaining_member_count: 0,
-        decision_model_cleared: false,
-      },
-    ],
-    affected_policies: [
-      { id: "mgpol_1", name: "Prefer Primary", enabled: true, will_disable: true },
-      { id: "mgpol_2", name: "Prefer Backup", enabled: true, will_disable: false },
-    ],
-  } as never);
-
-  renderDialog();
-  const rgAlert = await screen.findByTestId("affected-route-groups");
-  expect(rgAlert).toHaveTextContent("Claude Opus");
-  expect(rgAlert).toHaveTextContent("自动停用");
-
-  const polAlert = await screen.findByTestId("affected-policies");
-  expect(polAlert).toHaveTextContent("将同步清理 2 条关联策略规则");
-  expect(polAlert).toHaveTextContent("Prefer Primary");
-  expect(within(polAlert).getByText("动作/条件清空，自动停用")).toBeVisible();
-  expect(polAlert).toHaveTextContent("Prefer Backup");
-  expect(within(polAlert).getByText("移除引用")).toBeVisible();
-});

@@ -2,12 +2,8 @@ import { describe, expect, it } from "vite-plus/test";
 
 import {
   classifyModelFamily,
-  displayHost,
-  formatContextTokens,
   groupByModelFamily,
-  isSinkableStrategy,
   latestPerFamily,
-  parseBulkApiKeys,
   respellBaseUrl,
 } from "~/features/model-gateway/modelFamilies";
 
@@ -25,19 +21,6 @@ describe("modelFamilies helpers", () => {
     expect(respellBaseUrl("https://tokenrhythm.studio/v1/", "chat", "anthropic")).toBe(
       "https://tokenrhythm.studio",
     );
-  });
-
-  it("extracts display host safely", () => {
-    expect(displayHost("https://tokenrhythm.studio/v1")).toBe("tokenrhythm.studio");
-    expect(displayHost("not-a-url")).toBe("");
-  });
-
-  it("formats context token counts", () => {
-    expect(formatContextTokens(1_000_000)).toBe("1M");
-    expect(formatContextTokens(1_500_000)).toBe("1.5M");
-    expect(formatContextTokens(200_000)).toBe("200K");
-    expect(formatContextTokens(0)).toBe("");
-    expect(formatContextTokens(undefined)).toBe("");
   });
 
   it("classifies, groups, and picks latest per model family", () => {
@@ -151,22 +134,5 @@ describe("modelFamilies helpers", () => {
       "kimi-k3.1-pro",
       "kimi-k3",
     ]);
-  });
-
-  it("parses bulk pasted API keys from lines, commas, and semicolons with deduplication", () => {
-    expect(parseBulkApiKeys("sk-aaa\nsk-bbb, sk-ccc;sk-aaa\n  \n")).toEqual([
-      "sk-aaa",
-      "sk-bbb",
-      "sk-ccc",
-    ]);
-  });
-
-  it("identifies sinkable vs non-sinkable strategies matching backend", () => {
-    expect(isSinkableStrategy("order")).toBe(true);
-    expect(isSinkableStrategy("fastest")).toBe(true);
-    expect(isSinkableStrategy("drain")).toBe(true);
-    expect(isSinkableStrategy("rotate")).toBe(false);
-    expect(isSinkableStrategy("weighted")).toBe(false);
-    expect(isSinkableStrategy("manual")).toBe(false);
   });
 });

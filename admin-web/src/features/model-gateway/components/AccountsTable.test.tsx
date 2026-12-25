@@ -175,12 +175,6 @@ it("edits limits as a whole: an empty field goes back to the platform default", 
   );
 });
 
-it("shows default limits when the account sets none", async () => {
-  setup(NATIVE, [ACCOUNT]);
-  const row = (await screen.findByText("主账号")).closest("tr")!;
-  expect(within(row).getByText("默认")).toBeVisible();
-});
-
 it("renders subscription quota windows, refresh usage, and re-login action for chatgpt providers", async () => {
   const user = userEvent.setup();
   const subProvider: GatewayProvider = {

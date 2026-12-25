@@ -22,6 +22,7 @@ export function setSessionChangedHandler(fn: (() => void) | undefined): void {
 export const api = createClient({
   baseUrl: window.location.origin,
   credentials: "include",
+  retry: { attempts: 1 },
   tenant: () => currentTenant,
   acceptLanguage: () => i18n.resolvedLanguage || i18n.language || undefined,
   onSessionExpired: () => sessionExpiredHandler?.(),

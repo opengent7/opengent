@@ -531,6 +531,119 @@ func (q *Queries) InsertModelUsageHourly(ctx context.Context, arg InsertModelUsa
 	return err
 }
 
+const insertModelUsageHourlyBatch = `-- name: InsertModelUsageHourlyBatch :exec
+INSERT INTO llm_usage_hourly (id, tenant_id, user_id, project_id, instance_id, provider_id, model, served_model, route_group_id,
+    cost_currency, cost_basis, cost_source, cost_status, target_scope, period_start, request_count, failed_count,
+    denied_count, aborted_count, latency_ms, bytes_in, bytes_out, usage_reported_count, input_tokens, output_tokens,
+    cache_read_tokens, cache_write_tokens, cache_write_1h_tokens, reasoning_tokens, web_search_requests, cost_amount, attempt_count)
+SELECT unnest($1::text[]),
+       $2::text,
+       unnest($3::text[]),
+       unnest($4::text[]),
+       unnest($5::text[]),
+       substr(unnest(array_replace($6::text[], '', NULL)), 2),
+       substr(unnest(array_replace($7::text[], '', NULL)), 2),
+       substr(unnest(array_replace($8::text[], '', NULL)), 2),
+       substr(unnest(array_replace($9::text[], '', NULL)), 2),
+       substr(unnest(array_replace($10::text[], '', NULL)), 2),
+       substr(unnest(array_replace($11::text[], '', NULL)), 2),
+       substr(unnest(array_replace($12::text[], '', NULL)), 2),
+       substr(unnest(array_replace($13::text[], '', NULL)), 2),
+       unnest($14::text[]),
+       $15::timestamptz,
+       unnest($16::bigint[]),
+       unnest($17::bigint[]),
+       unnest($18::bigint[]),
+       unnest($19::bigint[]),
+       unnest($20::bigint[]),
+       unnest($21::bigint[]),
+       unnest($22::bigint[]),
+       unnest($23::bigint[]),
+       unnest($24::bigint[]),
+       unnest($25::bigint[]),
+       unnest($26::bigint[]),
+       unnest($27::bigint[]),
+       unnest($28::bigint[]),
+       unnest($29::bigint[]),
+       unnest($30::bigint[]),
+       unnest($31::numeric[]),
+       unnest($32::bigint[])
+`
+
+type InsertModelUsageHourlyBatchParams struct {
+	Ids                    []string
+	TenantID               string
+	UserIds                []string
+	ProjectIds             []string
+	InstanceIds            []string
+	ProviderIds            []string
+	Models                 []string
+	ServedModels           []string
+	RouteGroupIds          []string
+	CostCurrencies         []string
+	CostBases              []string
+	CostSources            []string
+	CostStatuses           []string
+	TargetScopes           []string
+	PeriodStart            pgtype.Timestamptz
+	RequestCounts          []int64
+	FailedCounts           []int64
+	DeniedCounts           []int64
+	AbortedCounts          []int64
+	LatencyMsList          []int64
+	BytesInList            []int64
+	BytesOutList           []int64
+	UsageReportedCounts    []int64
+	InputTokensList        []int64
+	OutputTokensList       []int64
+	CacheReadTokensList    []int64
+	CacheWriteTokensList   []int64
+	CacheWrite1hTokensList []int64
+	ReasoningTokensList    []int64
+	WebSearchRequestsList  []int64
+	CostAmounts            []pgtype.Numeric
+	AttemptCounts          []int64
+}
+
+// 小时级模型用量汇总批量写入：可空文本列以 '+' 前缀编码非空值、空串经 array_replace 转为 NULL，再经 substr 还原精确 NULL/空串语义。
+func (q *Queries) InsertModelUsageHourlyBatch(ctx context.Context, arg InsertModelUsageHourlyBatchParams) error {
+	_, err := q.db.Exec(ctx, insertModelUsageHourlyBatch,
+		arg.Ids,
+		arg.TenantID,
+		arg.UserIds,
+		arg.ProjectIds,
+		arg.InstanceIds,
+		arg.ProviderIds,
+		arg.Models,
+		arg.ServedModels,
+		arg.RouteGroupIds,
+		arg.CostCurrencies,
+		arg.CostBases,
+		arg.CostSources,
+		arg.CostStatuses,
+		arg.TargetScopes,
+		arg.PeriodStart,
+		arg.RequestCounts,
+		arg.FailedCounts,
+		arg.DeniedCounts,
+		arg.AbortedCounts,
+		arg.LatencyMsList,
+		arg.BytesInList,
+		arg.BytesOutList,
+		arg.UsageReportedCounts,
+		arg.InputTokensList,
+		arg.OutputTokensList,
+		arg.CacheReadTokensList,
+		arg.CacheWriteTokensList,
+		arg.CacheWrite1hTokensList,
+		arg.ReasoningTokensList,
+		arg.WebSearchRequestsList,
+		arg.CostAmounts,
+		arg.AttemptCounts,
+	)
+	return err
+}
+
 const lLMUsageProviderLabels = `-- name: LLMUsageProviderLabels :many
 SELECT g.id, g.name FROM model_gateway_providers g WHERE g.tenant_id = $1 AND g.id = ANY($2::text[])
 UNION ALL
@@ -966,6 +1079,71 @@ func (q *Queries) ListLLMAttemptsForReconciliation(ctx context.Context, arg List
 }
 
 const listLLMUsageRequests = `-- name: ListLLMUsageRequests :many
+WITH page_all AS (
+    SELECT e.event_id, e.request_id, e.attempt_id, e.tenant_id, e.occurred_at, e.project_id, e.user_id,
+           e.requested_model, e.served_model, e.input_tokens, e.output_tokens, e.cache_read_tokens,
+           e.cache_write_tokens, e.cache_write_1h_tokens, e.reasoning_tokens, e.stop_reason, e.stream,
+           e.provider_id, e.route_group_id, e.virtual_key_id, e.bytes_in, e.bytes_out,
+           e.session_hash, e.system_bytes, e.tools_bytes, e.messages_bytes,
+           e.web_search_requests, e.usage_status, e.status, e.error_class, e.status_code,
+           e.protocol_path, e.client_protocol, e.latency_ms, e.first_byte_ms,
+           e.cost_amount, e.cost_currency, e.cost_status
+    FROM llm_usage_events e
+    WHERE coalesce($1::boolean, false) = false
+      AND e.tenant_id = $2 AND e.occurred_at >= $3 AND e.occurred_at < $4
+      AND ($5::text IS NULL OR e.project_id = $5)
+      AND ($6::text[] IS NULL OR e.project_id = ANY($6::text[]))
+      AND ($7::text IS NULL OR e.user_id = $7)
+      AND ($8::text IS NULL
+           OR strpos(lower(coalesce(e.requested_model, '')), lower($8)) > 0
+           OR strpos(lower(coalesce(e.served_model, '')), lower($8)) > 0)
+      AND ($9::text IS NULL OR e.status = $9)
+      AND ($10::text IS NULL OR e.provider_id = $10)
+      AND ($11::text IS NULL OR e.route_group_id = $11)
+      AND ($12::text IS NULL OR e.virtual_key_id = $12)
+      AND ($13::text IS NULL OR e.error_class = $13)
+      AND ($14::int IS NULL OR e.status_code = $14)
+      AND ($15::timestamptz IS NULL
+           OR (e.occurred_at, e.event_id) < ($15::timestamptz, $16::text))
+    ORDER BY e.occurred_at DESC, e.event_id DESC
+    LIMIT $17
+),
+page_retried AS (
+    SELECT e.event_id, e.request_id, e.attempt_id, e.tenant_id, e.occurred_at, e.project_id, e.user_id,
+           e.requested_model, e.served_model, e.input_tokens, e.output_tokens, e.cache_read_tokens,
+           e.cache_write_tokens, e.cache_write_1h_tokens, e.reasoning_tokens, e.stop_reason, e.stream,
+           e.provider_id, e.route_group_id, e.virtual_key_id, e.bytes_in, e.bytes_out,
+           e.session_hash, e.system_bytes, e.tools_bytes, e.messages_bytes,
+           e.web_search_requests, e.usage_status, e.status, e.error_class, e.status_code,
+           e.protocol_path, e.client_protocol, e.latency_ms, e.first_byte_ms,
+           e.cost_amount, e.cost_currency, e.cost_status
+    FROM llm_attempts r
+    JOIN llm_usage_events e ON e.tenant_id = r.tenant_id AND e.request_id = r.request_id
+    WHERE coalesce($1::boolean, false) = true
+      AND r.tenant_id = $2 AND r.attempt_no = 2
+      AND e.tenant_id = $2 AND e.occurred_at >= $3 AND e.occurred_at < $4
+      AND ($5::text IS NULL OR e.project_id = $5)
+      AND ($6::text[] IS NULL OR e.project_id = ANY($6::text[]))
+      AND ($7::text IS NULL OR e.user_id = $7)
+      AND ($8::text IS NULL
+           OR strpos(lower(coalesce(e.requested_model, '')), lower($8)) > 0
+           OR strpos(lower(coalesce(e.served_model, '')), lower($8)) > 0)
+      AND ($9::text IS NULL OR e.status = $9)
+      AND ($10::text IS NULL OR e.provider_id = $10)
+      AND ($11::text IS NULL OR e.route_group_id = $11)
+      AND ($12::text IS NULL OR e.virtual_key_id = $12)
+      AND ($13::text IS NULL OR e.error_class = $13)
+      AND ($14::int IS NULL OR e.status_code = $14)
+      AND ($15::timestamptz IS NULL
+           OR (e.occurred_at, e.event_id) < ($15::timestamptz, $16::text))
+    ORDER BY e.occurred_at DESC, e.event_id DESC
+    LIMIT $17
+),
+page AS (
+    SELECT event_id, request_id, attempt_id, tenant_id, occurred_at, project_id, user_id, requested_model, served_model, input_tokens, output_tokens, cache_read_tokens, cache_write_tokens, cache_write_1h_tokens, reasoning_tokens, stop_reason, stream, provider_id, route_group_id, virtual_key_id, bytes_in, bytes_out, session_hash, system_bytes, tools_bytes, messages_bytes, web_search_requests, usage_status, status, error_class, status_code, protocol_path, client_protocol, latency_ms, first_byte_ms, cost_amount, cost_currency, cost_status FROM page_all
+    UNION ALL
+    SELECT event_id, request_id, attempt_id, tenant_id, occurred_at, project_id, user_id, requested_model, served_model, input_tokens, output_tokens, cache_read_tokens, cache_write_tokens, cache_write_1h_tokens, reasoning_tokens, stop_reason, stream, provider_id, route_group_id, virtual_key_id, bytes_in, bytes_out, session_hash, system_bytes, tools_bytes, messages_bytes, web_search_requests, usage_status, status, error_class, status_code, protocol_path, client_protocol, latency_ms, first_byte_ms, cost_amount, cost_currency, cost_status FROM page_retried
+)
 SELECT e.event_id, e.occurred_at, e.project_id, e.user_id, e.requested_model, e.served_model,
        e.input_tokens, e.output_tokens, e.cache_read_tokens, e.cache_write_tokens, e.cache_write_1h_tokens,
        e.reasoning_tokens, e.stop_reason, e.stream,
@@ -977,7 +1155,7 @@ SELECT e.event_id, e.occurred_at, e.project_id, e.user_id, e.requested_model, e.
        ac.attempt_count, fu.failover_count, fu.failover_usage_count, fu.failover_input_tokens, fu.failover_output_tokens,
        fu.failover_cache_read_tokens, fu.failover_cache_write_tokens, fu.failover_cache_write_1h_tokens, fu.failover_reasoning_tokens,
        fu.failover_web_search_requests, fu.failover_cost_count, fu.failover_cost_amount
-FROM llm_usage_events e
+FROM page e
 LEFT JOIN llm_attempts a ON a.tenant_id = e.tenant_id AND a.request_id = e.request_id AND a.attempt_id = e.attempt_id
 LEFT JOIN model_providers mp ON mp.tenant_id = e.tenant_id AND mp.id = e.provider_id AND e.route_group_id IS NULL
 CROSS JOIN LATERAL (
@@ -998,27 +1176,11 @@ CROSS JOIN LATERAL (
                AS failover_cost_amount
     FROM llm_attempt_usage_events u WHERE u.tenant_id = e.tenant_id AND u.request_id = e.request_id
 ) fu
-WHERE e.tenant_id = $1 AND e.occurred_at >= $2 AND e.occurred_at < $3
-  AND ($4::text IS NULL OR e.project_id = $4)
-  AND ($5::text[] IS NULL OR e.project_id = ANY($5::text[]))
-  AND ($6::text IS NULL OR e.user_id = $6)
-  AND ($7::text IS NULL
-       OR strpos(lower(coalesce(e.requested_model, '')), lower($7)) > 0
-       OR strpos(lower(coalesce(e.served_model, '')), lower($7)) > 0)
-  AND ($8::text IS NULL OR e.status = $8)
-  AND ($9::text IS NULL OR e.provider_id = $9)
-  AND ($10::text IS NULL OR e.route_group_id = $10)
-  AND ($11::text IS NULL OR e.virtual_key_id = $11)
-  AND ($12::text IS NULL OR e.error_class = $12)
-  AND ($13::int IS NULL OR e.status_code = $13)
-  AND (coalesce($14::boolean, false) = false OR ac.attempt_count > 1)
-  AND ($15::timestamptz IS NULL
-       OR (e.occurred_at, e.event_id) < ($15::timestamptz, $16::text))
 ORDER BY e.occurred_at DESC, e.event_id DESC
-LIMIT $17
 `
 
 type ListLLMUsageRequestsParams struct {
+	RetriedOnly      pgtype.Bool
 	TenantID         string
 	Since            pgtype.Timestamptz
 	Until            pgtype.Timestamptz
@@ -1032,7 +1194,6 @@ type ListLLMUsageRequestsParams struct {
 	VirtualKeyID     pgtype.Text
 	ErrorClass       pgtype.Text
 	StatusCode       pgtype.Int4
-	RetriedOnly      pgtype.Bool
 	BeforeOccurredAt pgtype.Timestamptz
 	BeforeID         pgtype.Text
 	PageLimit        int32
@@ -1089,8 +1250,11 @@ type ListLLMUsageRequestsRow struct {
 	FailoverCostAmount         string
 }
 
+// 先在 page CTE 中按过滤条件与游标分页截断到 page_limit 行，再仅对当前页做 llm_attempts / model_providers / LATERAL 聚合。
+// retried_only=true 走 llm_attempts(attempt_no=2) 局部索引分支，避免扫描全部未重试请求。
 func (q *Queries) ListLLMUsageRequests(ctx context.Context, arg ListLLMUsageRequestsParams) ([]ListLLMUsageRequestsRow, error) {
 	rows, err := q.db.Query(ctx, listLLMUsageRequests,
+		arg.RetriedOnly,
 		arg.TenantID,
 		arg.Since,
 		arg.Until,
@@ -1104,7 +1268,6 @@ func (q *Queries) ListLLMUsageRequests(ctx context.Context, arg ListLLMUsageRequ
 		arg.VirtualKeyID,
 		arg.ErrorClass,
 		arg.StatusCode,
-		arg.RetriedOnly,
 		arg.BeforeOccurredAt,
 		arg.BeforeID,
 		arg.PageLimit,

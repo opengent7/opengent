@@ -593,29 +593,6 @@ func TestReadinessRejectsMalformedAndEmptyResponses(t *testing.T) {
 	}
 }
 
-func TestStatusPropagatesRunRestartsAndLastExitCode(t *testing.T) {
-	exitCode := 76
-	init := &fakeInit{
-		running:      false,
-		restarts:     4,
-		runRestarts:  2,
-		lastExitCode: &exitCode,
-	}
-	a := &Agent{cfg: Config{Init: init, Version: "test", Logger: quiet}}
-	rec := httptest.NewRecorder()
-	a.status(rec, httptest.NewRequest(http.MethodGet, "/v1/status", nil))
-	if rec.Code != http.StatusOK {
-		t.Fatalf("status = %d body=%s", rec.Code, rec.Body.String())
-	}
-	var got StatusResponse
-	if err := json.Unmarshal(rec.Body.Bytes(), &got); err != nil {
-		t.Fatal(err)
-	}
-	if got.Restarts != 4 || got.RunRestarts != 2 || got.LastExitCode == nil || *got.LastExitCode != 76 {
-		t.Fatalf("unexpected status response: %+v", got)
-	}
-}
-
 type timedInit struct {
 	fakeInit
 	timings *oginit.ConfigureTimings

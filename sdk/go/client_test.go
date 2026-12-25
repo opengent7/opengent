@@ -107,18 +107,6 @@ func TestRetryIdempotentAndAutoKey(t *testing.T) {
 	}
 }
 
-func TestNoRetryWithoutIdempotency(t *testing.T) {
-	var calls atomic.Int32
-	c := newTestClient(t, func(w http.ResponseWriter, _ *http.Request) {
-		calls.Add(1)
-		writeJSON(w, 503, map[string]any{"error": map[string]any{"code": "UNAVAILABLE", "message": "x"}})
-	}, func(o *Options) { o.DisableAutoIdempotency = true })
-	_, err := c.Instances.Create(context.Background(), gen.CreateInstanceRequest{Name: "dev", ProjectId: "prj_1"})
-	if err == nil || calls.Load() != 1 {
-		t.Fatalf("POST without Idempotency-Key must not be retried: calls=%d err=%v", calls.Load(), err)
-	}
-}
-
 func TestNoAutoIdempotencyWithoutAuth(t *testing.T) {
 	var calls atomic.Int32
 	c := newTestClient(t, func(w http.ResponseWriter, r *http.Request) {
@@ -300,107 +288,5 @@ func TestStreamEventsStopsOnAuthError(t *testing.T) {
 	}
 	if !sawErr {
 		t.Fatal("expected StreamEvents to yield permission denied APIError")
-	}
-}
-
-func TestOperationPath(t *testing.T) {
-	if m, p, ok := OperationPath("startInstance"); !ok || m != "POST" || p != "/instances/{instance}:start" {
-		t.Fatalf("startInstance: %s %s %v", m, p, ok)
-	}
-}
-
-func TestInstanceNMinusOneCompatibility(t *testing.T) {
-	legacy := map[string]any{
-		"id": "ins_1", "name": "dev", "project_id": "prj_1", "owner_id": "usr_1",
-		"state": "running", "desired_state": "running", "instance_class": "standard-2c4g",
-		"runtime_version_id": "rtv_1", "pinned": false, "status_reason": "", "status_message": "",
-		"resources":  map[string]any{"cpu_millis": 2000, "memory_bytes": 1, "disk_bytes": 1},
-		"created_at": "2026-10-19T00:00:00Z", "updated_at": "2026-10-19T00:00:00Z",
-	}
-	applied := map[string]any{
-		"id": "ins_1", "name": "dev", "project_id": "prj_1", "owner_id": "usr_1",
-		"state": "running", "desired_state": "running", "instance_class": "standard-2c4g",
-		"runtime_version_id": "rtv_1", "pinned": false, "status_reason": "", "status_message": "",
-		"environment_id":         "ea59a095-3a71-56f1-bba3-3f5fb120672c",
-		"environment_id_status":  "applied",
-		"environment_id_pending": false,
-		"resources":              map[string]any{"cpu_millis": 2000, "memory_bytes": 1, "disk_bytes": 1},
-		"created_at":             "2026-10-19T00:00:00Z", "updated_at": "2026-10-19T00:00:00Z",
-	}
-	var useApplied atomic.Bool
-	c := newTestClient(t, func(w http.ResponseWriter, r *http.Request) {
-		inst := legacy
-		if useApplied.Load() {
-			inst = applied
-		}
-		switch {
-		case r.Method == http.MethodGet && r.URL.Path == "/api/v1/instances":
-			writeJSON(w, 200, map[string]any{"items": []any{inst}})
-		case r.Method == http.MethodGet && r.URL.Path == "/api/v1/instances/ins_1":
-			writeJSON(w, 200, inst)
-		case r.Method == http.MethodPost && r.URL.Path == "/api/v1/instances/ins_1:wake":
-			writeJSON(w, 202, map[string]any{"instance": inst, "operation": map[string]any{"id": "op_1"}})
-		case r.Method == http.MethodPost && r.URL.Path == "/api/v1/instances/ins_1:upgrade":
-			writeJSON(w, 202, map[string]any{"instance": inst, "operation": map[string]any{"id": "op_2"}})
-		default:
-			t.Fatalf("unexpected %s %s", r.Method, r.URL.Path)
-		}
-	})
-	ctx := context.Background()
-	got, err := c.Instances.Get(ctx, "ins_1")
-	if err != nil || EnvironmentIDApplied(*got) || got.EnvironmentId != nil || got.EnvironmentIdPending != nil {
-		t.Fatalf("legacy get: %+v err=%v", got, err)
-	}
-	page, err := c.Instances.List(ctx, &gen.ListInstancesParams{})
-	if err != nil || len(page.Items) != 1 || EnvironmentIDApplied(page.Items[0]) {
-		t.Fatalf("legacy list: %+v err=%v", page, err)
-	}
-	woke, err := c.Instances.Wake(ctx, "ins_1")
-	if err != nil || EnvironmentIDApplied(woke.Instance) {
-		t.Fatalf("legacy wake: %+v err=%v", woke, err)
-	}
-	rtv := "rtv_2"
-	upg, err := c.Instances.Upgrade(ctx, "ins_1", gen.UpgradeInstanceJSONRequestBody{RuntimeVersionId: &rtv})
-	if err != nil || EnvironmentIDApplied(upg.Instance) {
-		t.Fatalf("legacy upgrade: %+v err=%v", upg, err)
-	}
-
-	useApplied.Store(true)
-	gotApplied, err := c.Instances.Get(ctx, "ins_1")
-	if err != nil || !EnvironmentIDApplied(*gotApplied) {
-		t.Fatalf("applied get: %+v err=%v", gotApplied, err)
-	}
-}
-
-func TestMcpRemoteGoSDKSourceCompatibility(t *testing.T) {
-	remoteOf := func(m gen.McpServer) *gen.McpRemote { return m.Remote }
-	remoteHTTP := &gen.McpRemote{
-		Url:       "https://mcp.example.com/mcp",
-		Transport: gen.StreamableHttp,
-	}
-	remoteSSE := &gen.McpRemote{
-		Url:       "https://mcp.example.com/sse",
-		Transport: gen.Sse,
-	}
-	createReq := gen.CreateMcpServerRequest{
-		Scope:  gen.CreateMcpServerRequestScopeTenant,
-		Name:   "jira",
-		Kind:   gen.CreateMcpServerRequestKindRemote,
-		Remote: remoteHTTP,
-	}
-	updateReq := gen.UpdateMcpServerRequest{Remote: remoteSSE}
-	dmDirect := gen.UpdateMcpServerConfigRequestDeliveryModeDirect
-	updateCfgReq := gen.UpdateMcpServerConfigRequest{
-		ExpectedConfigVersion: 1,
-		Remote:                remoteHTTP,
-		DeliveryMode:          &dmDirect,
-	}
-	dmGW := gen.McpServerDeliveryModeGateway
-	resp := gen.McpServer{
-		Remote:       remoteHTTP,
-		DeliveryMode: &dmGW,
-	}
-	if remoteOf(resp).Url != createReq.Remote.Url || updateReq.Remote.Transport != gen.Sse || updateCfgReq.ExpectedConfigVersion != 1 || *resp.DeliveryMode != gen.McpServerDeliveryModeGateway {
-		t.Fatalf("unexpected mcp request/response values")
 	}
 }

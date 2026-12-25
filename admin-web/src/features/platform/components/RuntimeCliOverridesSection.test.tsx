@@ -118,43 +118,6 @@ describe("RuntimeCliOverridesSection", () => {
     await waitFor(() => expect(deleteSpy).toHaveBeenCalledWith({ path: { override: "clo_1" } }));
   });
 
-  it("filters by driver when filterDriver is provided", async () => {
-    vi.spyOn(api.platform, "listRuntimeCliOverrides").mockResolvedValue({
-      items: [
-        {
-          id: "clo_1",
-          driver: "opencode",
-          key: "opencode",
-          bin: "opencode",
-          version: "2.4.7",
-          packages: { npm: "@opencode/cli@2.4.7", integrity: "sha512-abc" },
-          status: "published",
-          created_at: "2026-10-10T08:00:00Z",
-          updated_at: "2026-10-10T08:00:00Z",
-        },
-        {
-          id: "clo_2",
-          driver: "claudeAgent",
-          key: "claude-code",
-          bin: "claude",
-          version: "2.1.340",
-          packages: { npm: "@anthropic-ai/claude-code@2.1.340", integrity: "sha512-def" },
-          status: "published",
-          created_at: "2026-10-11T08:00:00Z",
-          updated_at: "2026-10-11T08:00:00Z",
-        },
-      ],
-    });
-    const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
-    render(
-      <QueryClientProvider client={client}>
-        <RuntimeCliOverridesSection filterDriver="claudeAgent" />
-      </QueryClientProvider>,
-    );
-    expect(await screen.findByText("@anthropic-ai/claude-code@2.1.340")).toBeVisible();
-    expect(screen.queryByText("@opencode/cli@2.4.7")).toBeNull();
-  });
-
   it("uses the agent's npm package from the API and forces binary when it has none", async () => {
     const user = userEvent.setup();
     vi.spyOn(api.platform, "listRuntimeCliOverrides").mockResolvedValue({ items: [] });

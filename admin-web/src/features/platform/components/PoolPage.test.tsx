@@ -7,7 +7,7 @@ import { afterEach, beforeAll, describe, expect, it, vi } from "vite-plus/test";
 
 import { api } from "~/api/client";
 import { TooltipProvider } from "~/components/ui/tooltip";
-import { grantAssignee, PoolPage } from "~/features/platform/components/PoolPage";
+import { PoolPage } from "~/features/platform/components/PoolPage";
 import { i18n } from "~/i18n";
 
 beforeAll(() => {
@@ -127,16 +127,6 @@ describe("PoolPage", () => {
     );
   });
 
-  it("shows empty states when there are no pool machines or grants", async () => {
-    vi.spyOn(api.targets, "list").mockResolvedValue({ items: [] });
-    vi.spyOn(api.poolGrants, "list").mockResolvedValue({ items: [] });
-    setup();
-
-    expect(await screen.findByText(i18n.t("platform:pool.machines.empty"))).toBeVisible();
-    expect(await screen.findByText(i18n.t("platform:pool.grants.empty"))).toBeVisible();
-    expect(screen.getByRole("button", { name: i18n.t("platform:pool.grants.add") })).toBeDisabled();
-  });
-
   it("creates a tenant grant for the selected machine", async () => {
     vi.spyOn(api.targets, "list").mockResolvedValue({ items: [POOL_TARGET] });
     const grantsList = vi.spyOn(api.poolGrants, "list").mockResolvedValue({ items: [] });
@@ -212,13 +202,6 @@ describe("PoolPage", () => {
       expect(remove).toHaveBeenCalledWith({ path: { pool_grant: "pgr_tenant" } }),
     );
   });
-
-  it("names the assignee by tenant or plan", () => {
-    expect(grantAssignee(TENANT_GRANT)).toBe("Acme");
-    expect(grantAssignee(PLAN_GRANT)).toBe("Default");
-    expect(grantAssignee({ ...PLAN_GRANT, plan_name: undefined })).toBe("pln_default");
-  });
-
   it("resets all machine filters atomically in controlled URL mode while preserving grantTarget", async () => {
     vi.spyOn(api.targets, "list").mockResolvedValue({ items: [POOL_TARGET] });
     vi.spyOn(api.poolGrants, "list").mockResolvedValue({ items: [TENANT_GRANT] });

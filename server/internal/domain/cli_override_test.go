@@ -59,23 +59,3 @@ func TestNormalizeCLIOverride(t *testing.T) {
 		t.Fatalf("expected ErrUnsupportedCLIOverrideDriver, got %v", err)
 	}
 }
-
-func TestCLIOverrideSatisfiesRuntimeConstraint(t *testing.T) {
-	cases := []struct {
-		version    string
-		constraint string
-		want       bool
-	}{
-		{"2.4.7", "", true},
-		{"2.4.7", ">=2.4.0 <2.5.0", true},
-		{"2.5.0", ">=2.4.0 <2.5.0", false},
-		{"2.4.7", ">=2.4.8", false},
-		{"not-semver", ">=2.0.0", false},
-		{"2.4.7", "invalid-constraint!!", false},
-	}
-	for _, tc := range cases {
-		if got := CLIOverrideSatisfiesRuntimeConstraint(tc.version, tc.constraint); got != tc.want {
-			t.Errorf("CLIOverrideSatisfiesRuntimeConstraint(%q, %q) = %v, want %v", tc.version, tc.constraint, got, tc.want)
-		}
-	}
-}

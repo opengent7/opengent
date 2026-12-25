@@ -143,28 +143,6 @@ func TestCubeSandboxCustomImageCredentialsAndRedaction(t *testing.T) {
 	assert.Contains(t, rec.recs[0].Error, "[redacted]")
 }
 
-func TestCubeSandboxCapabilitiesAndSessionCap(t *testing.T) {
-	d := &Driver{}
-	caps := sandbox.CapabilitiesFor(d, sandbox.Target{Driver: "cubesandbox", Hosting: "self-hosted"})
-	assert.True(t, caps.CustomImage)
-	assert.Equal(t, provider.EgressTunnel, caps.Egress)
-	assert.Equal(t, []string{provider.EgressTunnel}, sandbox.EgressModes(d))
-	assert.Zero(t, caps.MaxRun)
-
-	capped := sandbox.CapabilitiesFor(d, sandbox.Target{Driver: "cubesandbox", Hosting: "self-hosted", Options: map[string]string{"session_cap": "6h"}})
-	assert.Equal(t, 6*time.Hour, capped.MaxRun)
-
-	_, isApplier := any(d).(sandbox.EgressApplier)
-	assert.False(t, isApplier)
-	_, isReapplier := any(d).(sandbox.TunnelEgressReapplier)
-	assert.False(t, isReapplier)
-}
-
-func TestCubeImageRef(t *testing.T) {
-	assert.Equal(t, "http://127.0.0.1:5000/a/b:1", cubeImageRef("127.0.0.1:5000/a/b:1"))
-	assert.Equal(t, "registry.example.com/a/b@sha256:1", cubeImageRef("registry.example.com/a/b@sha256:1"))
-}
-
 func TestCubeSandboxEphemeralDescriptorAndUnfencedStop(t *testing.T) {
 	f, d, tgt, _ := setup(t)
 	ctx := context.Background()

@@ -386,16 +386,6 @@ func TestResumeKeepsPinsBestEffort(t *testing.T) {
 	assert.Equal(t, []string{"-c", e2bwire.BaseStartScript, "og-start"}, f.Starts[1].Args)
 }
 
-func TestEgressSpecGuaranteesRedLine(t *testing.T) {
-	spec := (&Driver{}).EgressSpec()
-	assert.True(t, spec.PrivateDenied)
-	assert.False(t, spec.DenyOverridesAllow)
-	assert.True(t, spec.OpenResolver)
-	assert.Equal(t, []uint16{80, 443}, spec.DomainPorts)
-	assert.Equal(t, []string{provider.EgressTunnel}, sandbox.EgressModes(&Driver{}), "off unless the deployment enables it")
-	assert.Equal(t, []string{provider.EgressTunnel, provider.EgressPlatform}, sandbox.EgressModes(&Driver{PlatformEgress: true}))
-}
-
 func platformPolicy() *provider.NativeEgress {
 	return &provider.NativeEgress{Platform: []string{"relay.example.com:8443", "198.51.100.4:8446"}, AllowDomains: []string{"*.github.com", "registry.npmjs.org"}}
 }

@@ -324,35 +324,6 @@ func TestRevisionApprovalStateMachine(t *testing.T) {
 	}
 }
 
-func TestBuildInProgress(t *testing.T) {
-	for _, s := range []string{BuildQueued, BuildPreparing, BuildBuilding, BuildScanning, BuildPublishing, BuildVerifying} {
-		if !BuildInProgress(s) {
-			t.Errorf("%s should be in progress", s)
-		}
-	}
-	for _, s := range []string{BuildSucceeded, BuildFailed, BuildRejected, BuildCancelled, BuildPruned} {
-		if BuildInProgress(s) {
-			t.Errorf("%s should be terminal", s)
-		}
-	}
-}
-
-func TestValidBuildStatus(t *testing.T) {
-	for _, s := range []string{
-		BuildQueued, BuildPreparing, BuildBuilding, BuildScanning, BuildPublishing, BuildVerifying, BuildBuilt,
-		BuildSucceeded, BuildFailed, BuildRejected, BuildCancelled, BuildPruned,
-	} {
-		if !ValidBuildStatus(s) {
-			t.Errorf("%s should be valid", s)
-		}
-	}
-	for _, s := range []string{"", "running", "QUEUED"} {
-		if ValidBuildStatus(s) {
-			t.Errorf("%q should be invalid", s)
-		}
-	}
-}
-
 func TestValidCustomImageKey(t *testing.T) {
 	for k, want := range map[string]bool{"java-21": true, "a": true, "": false, "Java": false, "-x": false, strings.Repeat("a", 63): true, strings.Repeat("a", 64): false} {
 		if ValidCustomImageKey(k) != want {

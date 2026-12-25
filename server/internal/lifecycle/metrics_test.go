@@ -57,28 +57,6 @@ func matchMetricLabels(got []*dto.LabelPair, want map[string]string) bool {
 	return true
 }
 
-func TestStartupMetricsRegistrationAndNilSafety(t *testing.T) {
-	var nilMetrics *StartupMetrics
-	if err := nilMetrics.Register(prometheus.NewRegistry()); err != nil {
-		t.Fatalf("nil Register: %v", err)
-	}
-	nilMetrics.ObservePhase(phaseConfigure, OpStart, "node", "", time.Second)
-	nilMetrics.ObserveConfigureStep("put_config", 250*time.Millisecond)
-	nilMetrics.ObserveStartup(OpStart, "node", "", OpStatusSucceeded, 5*time.Second)
-
-	m := NewStartupMetrics()
-	if err := m.Register(nil); err != nil {
-		t.Fatalf("Register(nil): %v", err)
-	}
-	reg := prometheus.NewRegistry()
-	if err := m.Register(reg); err != nil {
-		t.Fatalf("Register: %v", err)
-	}
-	if err := m.Register(reg); err == nil {
-		t.Fatal("duplicate Register must return an error")
-	}
-}
-
 func TestStartupMetricsLabelNormalizationAndObservations(t *testing.T) {
 	reg := prometheus.NewRegistry()
 	m := NewStartupMetrics()

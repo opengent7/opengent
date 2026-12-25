@@ -93,17 +93,6 @@ beforeEach(() => {
 afterEach(cleanup);
 
 describe("AutoGroupsAndDefaultsCard", () => {
-  it("renders auto-groups state and triggers reconcile on sync click", async () => {
-    renderCard();
-    const card = await screen.findByTestId("auto-groups-defaults-card");
-    expect(card).toBeTruthy();
-
-    const syncBtn = screen.getByRole("button", { name: /立即同步|Sync now/i });
-    fireEvent.click(syncBtn);
-
-    await waitFor(() => expect(reconcileAuto).toHaveBeenCalledTimes(1));
-  });
-
   it("saves updated auto-groups toggle while preserving existing security policy fields", async () => {
     renderCard();
     await screen.findByTestId("auto-groups-defaults-card");

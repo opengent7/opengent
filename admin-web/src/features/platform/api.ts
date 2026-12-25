@@ -2,6 +2,7 @@ import { collect, type components, OpenGentApiError } from "@opengent/sdk";
 import { keepPreviousData, queryOptions, useQuery, useQueryClient } from "@tanstack/react-query";
 
 import { api } from "~/api/client";
+import { backoffPollInterval } from "~/api/polling";
 import { tenantKeys } from "~/features/tenants/api";
 import { meKeys } from "~/features/auth/api";
 import { useApiMutation } from "~/hooks/useApiMutation";
@@ -74,7 +75,7 @@ export const platformOverviewQuery = (tz: string, days: PlatformTrendDays = 7) =
   queryOptions({
     queryKey: platformKeys.overview(tz, days),
     queryFn: ({ signal }) => api.platform.getOverview({ query: { days, tz }, signal }),
-    refetchInterval: 30_000,
+    refetchInterval: (q) => backoffPollInterval(30_000, q),
     placeholderData: keepPreviousData,
   });
 
@@ -153,13 +154,16 @@ export const runtimesQuery = () =>
     queryKey: platformKeys.runtimes(),
     queryFn: ({ signal }) => api.runtimes.list({ signal }),
     refetchInterval: (q) =>
-      q.state.data?.items.some(
-        (r) =>
-          r.latest_verification?.status === "pending" ||
-          r.latest_verification?.status === "running",
-      )
-        ? 15_000
-        : false,
+      backoffPollInterval(
+        q.state.data?.items.some(
+          (r) =>
+            r.latest_verification?.status === "pending" ||
+            r.latest_verification?.status === "running",
+        )
+          ? 15_000
+          : false,
+        q,
+      ),
   });
 
 export const runtimeCliOverridesQuery = () =>
@@ -224,7 +228,12 @@ export const runtimeVerificationsQuery = (version: string) =>
         }),
       ),
     refetchInterval: (q) =>
-      q.state.data?.some((v) => v.status === "pending" || v.status === "running") ? 15_000 : false,
+      backoffPollInterval(
+        q.state.data?.some((v) => v.status === "pending" || v.status === "running")
+          ? 15_000
+          : false,
+        q,
+      ),
   });
 
 export const verificationProjectsQuery = (tenantId: string) =>
@@ -295,7 +304,10 @@ export const agentVersionsQuery = (agent: string) =>
     queryKey: catalogKeys.versions(agent),
     queryFn: ({ signal }) => api.agents.listVersions({ path: { agent }, signal }),
     refetchInterval: (query) =>
-      artifactsInProgress(query.state.data?.items as AgentVersion[] | undefined) ? 5_000 : false,
+      backoffPollInterval(
+        artifactsInProgress(query.state.data?.items as AgentVersion[] | undefined) ? 5_000 : false,
+        query,
+      ),
   });
 
 export const agentResolutionPreviewQuery = (agent: string, range?: string) =>
@@ -346,9 +358,12 @@ export const rolloutsQuery = () =>
         api.runtimes.listRollouts({ query: { page_size: 200, page_token }, signal }),
       ),
     refetchInterval: (q) =>
-      q.state.data?.some((r) => r.status === "active" || r.rollback_status === "rolling_back")
-        ? 15_000
-        : false,
+      backoffPollInterval(
+        q.state.data?.some((r) => r.status === "active" || r.rollback_status === "rolling_back")
+          ? 15_000
+          : false,
+        q,
+      ),
   });
 
 export function useRolloutMutations() {

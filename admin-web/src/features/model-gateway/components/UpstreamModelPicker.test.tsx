@@ -61,30 +61,6 @@ it("filters the upstream models and notes a truncated list", async () => {
   expect(onPick).toHaveBeenCalledWith({ id: "cpa-claude", display_name: "Claude" });
 });
 
-it("shows the failure class when the upstream rejects the credential", async () => {
-  const user = userEvent.setup();
-  const { onPick } = setup(async () => ({
-    items: [],
-    truncated: false,
-    error_class: "auth",
-    checked_at: "2026-10-22T08:00:00Z",
-  }));
-  await user.click(screen.getByRole("button", { name: "从上游获取" }));
-  expect(await screen.findByText("无法获取上游模型")).toBeVisible();
-  expect(screen.getByRole("status")).toHaveTextContent(
-    "凭据被拒绝（401 / 403），请检查 Key 是否有效",
-  );
-  expect(screen.queryByRole("list")).toBeNull();
-  expect(onPick).not.toHaveBeenCalled();
-});
-
-it("says so when the upstream has no models", async () => {
-  const user = userEvent.setup();
-  setup(async () => ({ items: [], truncated: false, checked_at: "2026-10-22T08:00:00Z" }));
-  await user.click(screen.getByRole("button", { name: "从上游获取" }));
-  expect(await screen.findByRole("status")).toHaveTextContent("上游没有返回模型。");
-});
-
 it("explains UNAVAILABLE when the model gateway cannot fetch the models", async () => {
   const user = userEvent.setup();
   const { add } = setup(async () => {

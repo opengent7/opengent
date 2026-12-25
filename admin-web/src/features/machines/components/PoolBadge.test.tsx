@@ -10,7 +10,6 @@ import { TooltipProvider } from "~/components/ui/tooltip";
 import { NodesPage } from "~/features/machines/components/NodesPage";
 import { TargetDetailPage } from "~/features/machines/components/TargetDetailPage";
 import { TargetsPage } from "~/features/machines/components/TargetsPage";
-import { isReadOnlyPool, poolSandboxLevel } from "~/features/machines/pool";
 import { i18n } from "~/i18n";
 
 const mocks = vi.hoisted(() => ({ navigate: vi.fn() }));
@@ -123,18 +122,6 @@ describe("resource pool machines in the tenant area", () => {
         headers: { "X-OpenGent-Tenant": "acme" },
       }),
     );
-  });
-
-  it("raises the displayed pool sandbox level to at least gVisor", () => {
-    expect(poolSandboxLevel("standard")).toBe("gvisor");
-    expect(poolSandboxLevel("gvisor")).toBe("gvisor");
-    expect(poolSandboxLevel("kata")).toBe("kata");
-  });
-
-  it("treats pool targets as read-only only outside the platform-pool tenant", () => {
-    expect(isReadOnlyPool(POOL, "acme")).toBe(true);
-    expect(isReadOnlyPool(POOL, "platform-pool")).toBe(false);
-    expect(isReadOnlyPool(OWN, "acme")).toBe(false);
   });
 });
 

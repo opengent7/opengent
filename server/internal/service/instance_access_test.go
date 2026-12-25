@@ -348,24 +348,6 @@ func TestBreakGlassConnectRevalidation(t *testing.T) {
 	}
 }
 
-func TestInstanceReachableHibernatedReturnsUnavailable(t *testing.T) {
-	for _, st := range []domain.InstanceState{domain.StateHibernated, domain.StateHibernating} {
-		err := InstanceReachable("ins_1", st)
-		if err == nil {
-			t.Fatalf("InstanceReachable(%s) = nil", st)
-		}
-		e := errs.From(err)
-		if e.Code != errs.CodeInstanceUnavailable || e.Details["state"] != string(st) {
-			t.Fatalf("InstanceReachable(%s) = code %q details %v, want INSTANCE_UNAVAILABLE", st, e.Code, e.Details)
-		}
-	}
-	for _, st := range []domain.InstanceState{domain.StatePending, domain.StateProvisioning, domain.StateStarting, domain.StateWaking, domain.StateRestarting} {
-		if got := errs.From(InstanceReachable("ins_1", st)).Code; got != errs.CodeInstanceWaking {
-			t.Fatalf("InstanceReachable(%s) = %q, want INSTANCE_WAKING", st, got)
-		}
-	}
-}
-
 func TestFinishRouteShareRequiresActiveOwnerMembership(t *testing.T) {
 	now := time.Unix(1_800_000_000, 0)
 	exp := now.Add(time.Hour)

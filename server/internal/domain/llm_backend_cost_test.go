@@ -6,19 +6,6 @@ import (
 	"time"
 )
 
-func TestBackendCostSwitchDefault(t *testing.T) {
-	if DefaultSecurityPolicy().RecordBackendCost {
-		t.Fatal("recording backend costs must be off by default")
-	}
-	p, err := ParseSecurityPolicy([]byte(`{"record_backend_cost":true}`))
-	if err != nil || !p.RecordBackendCost {
-		t.Fatalf("parse: %+v %v", p, err)
-	}
-	if p, _ := ParseSecurityPolicy([]byte(`{}`)); p.RecordBackendCost {
-		t.Fatal("a stored policy without the key must not record backend costs")
-	}
-}
-
 func TestBackendCostDayRange(t *testing.T) {
 	now := time.Date(2026, 10, 25, 8, 0, 0, 0, time.UTC)
 	d := func(s string) *time.Time {

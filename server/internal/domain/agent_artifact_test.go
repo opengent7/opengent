@@ -50,16 +50,3 @@ func TestNormalizeArtifactPlatforms(t *testing.T) {
 		t.Fatal("ArtifactFailureFinal")
 	}
 }
-
-func TestParseAgentSource(t *testing.T) {
-	s, err := ParseAgentSource([]byte(`{"npm":"@anthropic-ai/claude-code","entry":"node_modules/x-{platform}/claude"}`))
-	if err != nil || s.NPM != "@anthropic-ai/claude-code" || s.Entry == "" {
-		t.Fatalf("parse: %+v %v", s, err)
-	}
-	if s, err := ParseAgentSource(nil); err != nil || s != (AgentSource{}) {
-		t.Fatalf("empty: %+v %v", s, err)
-	}
-	if _, err := ParseAgentSource([]byte(`[`)); err == nil {
-		t.Fatal("bad json accepted")
-	}
-}

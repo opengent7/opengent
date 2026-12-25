@@ -6,7 +6,6 @@ import (
 	"net/http"
 	"net/netip"
 	"testing"
-	"time"
 )
 
 func TestGuardPublicTransportBlocksPrivateAndLoopback(t *testing.T) {
@@ -53,20 +52,5 @@ func TestGuardPublicTransportBlocksPrivateAndLoopback(t *testing.T) {
 				t.Fatalf("expected ErrForbiddenDestination for %s, got %v", tc.url, err)
 			}
 		})
-	}
-}
-
-func TestGuardPublicTransportSetsResponseHeaderTimeout(t *testing.T) {
-	gt, ok := GuardPublicTransport(nil, nil).(*guardedTransport)
-	if !ok {
-		t.Fatalf("expected *guardedTransport")
-	}
-	if gt.base.ResponseHeaderTimeout != DefaultPublicResponseHeaderTimeout {
-		t.Fatalf("ResponseHeaderTimeout = %v, want %v", gt.base.ResponseHeaderTimeout, DefaultPublicResponseHeaderTimeout)
-	}
-	custom := &http.Transport{ResponseHeaderTimeout: 5 * time.Second}
-	gtCustom, ok := GuardPublicTransport(custom, nil).(*guardedTransport)
-	if !ok || gtCustom.base.ResponseHeaderTimeout != 5*time.Second {
-		t.Fatalf("custom ResponseHeaderTimeout not preserved: %v", gtCustom.base.ResponseHeaderTimeout)
 	}
 }

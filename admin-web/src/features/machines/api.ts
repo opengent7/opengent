@@ -9,6 +9,7 @@ import {
 import { useEffect, useRef } from "react";
 
 import { api } from "~/api/client";
+import { backoffPollInterval } from "~/api/polling";
 import { getSessionEpoch } from "~/features/auth/session";
 import { tenantKeys } from "~/features/tenants/api";
 import type { SSHInstallRequest } from "~/features/machines/schema";
@@ -124,7 +125,10 @@ export const targetsQuery = (tenant: string, project?: string) =>
       api.targets.list({ query: { project_id: project }, headers: tenantHeaders(tenant), signal }),
     select: (data) => ({ ...data, items: data.items.map(normalizeTarget) }),
     refetchInterval: (q) =>
-      q.state.data?.items.some((t) => t.status === "pending") ? 5000 : false,
+      backoffPollInterval(
+        q.state.data?.items.some((t) => t.status === "pending") ? 5000 : false,
+        q,
+      ),
   });
 
 export const egressTranslationQuery = (tenant: string, target: string) =>
@@ -144,7 +148,8 @@ export const targetQuery = (tenant: string, id: string) =>
     queryFn: ({ signal }) =>
       api.targets.get({ path: { target: id }, headers: tenantHeaders(tenant), signal }),
     select: normalizeTarget,
-    refetchInterval: (q) => (q.state.data?.status === "pending" ? 5000 : false),
+    refetchInterval: (q) =>
+      backoffPollInterval(q.state.data?.status === "pending" ? 5000 : false, q),
   });
 
 export const nodesQuery = (tenant: string, target: string, poll = false) =>
@@ -152,7 +157,7 @@ export const nodesQuery = (tenant: string, target: string, poll = false) =>
     queryKey: machineKeys.nodes(tenant, target),
     queryFn: ({ signal }) =>
       api.targets.listNodes({ path: { target }, headers: tenantHeaders(tenant), signal }),
-    refetchInterval: poll ? 3000 : 30_000,
+    refetchInterval: (q) => backoffPollInterval(poll ? 3000 : 30_000, q),
   });
 
 const sshInstallQuery = (tenant: string, target: string, install: string | undefined) =>
