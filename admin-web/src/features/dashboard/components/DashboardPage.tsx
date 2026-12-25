@@ -14,21 +14,15 @@ import {
   NetworkIcon,
   ServerIcon,
 } from "~/components/icons";
-import { type ReactNode, useState } from "react";
+import { lazy, type ReactNode, Suspense, useEffect, useState } from "react";
 import { useTranslation } from "react-i18next";
-import { Bar, BarChart, CartesianGrid, XAxis, YAxis } from "recharts";
 
 import { ErrorAlert } from "~/components/ErrorAlert";
 import { PageHeader } from "~/components/PageHeader";
 import { StatusBadge } from "~/components/StatusBadge";
 import { Badge } from "~/components/ui/badge";
 import { Card, CardAction, CardContent, CardHeader, CardTitle } from "~/components/ui/card";
-import {
-  type ChartConfig,
-  ChartContainer,
-  ChartTooltip,
-  ChartTooltipContent,
-} from "~/components/ui/chart";
+import type { ChartConfig } from "~/components/ui/chart";
 import { Skeleton } from "~/components/ui/skeleton";
 import { ToggleGroup, ToggleGroupItem } from "~/components/ui/toggle-group";
 import { useCan } from "~/features/access/useCan";
@@ -91,6 +85,14 @@ type MetricProps = {
 
 const TREND_DAYS: readonly TrendDays[] = [7, 30];
 
+const loadDashboardCharts = () => import("~/features/dashboard/components/DashboardCharts");
+const LazyDashboardTrendChart = lazy(() =>
+  loadDashboardCharts().then((m) => ({ default: m.DashboardTrendChart })),
+);
+const LazyDashboardCapacityChart = lazy(() =>
+  loadDashboardCharts().then((m) => ({ default: m.DashboardCapacityChart })),
+);
+
 export function DashboardPage({ tenant, days: controlledDays, onDaysChange }: DashboardPageProps) {
   const { t, i18n } = useTranslation(["dashboard", "nav"]);
   const [localDays, setLocalDays] = useState<TrendDays>(7);
@@ -99,6 +101,9 @@ export function DashboardPage({ tenant, days: controlledDays, onDaysChange }: Da
     setLocalDays(next);
     onDaysChange?.(next);
   };
+  useEffect(() => {
+    void loadDashboardCharts();
+  }, []);
   const access = useCurrentAccess();
   const canCaps = useCan("capabilities.view");
   const canInstances = useCan("instances.view");
@@ -405,25 +410,14 @@ export function DashboardPage({ tenant, days: controlledDays, onDaysChange }: Da
                 <ErrorAlert error={usage.error} onRetry={() => void usage.refetch()} />
               </div>
             ) : (
-              <ChartContainer
-                config={trendConfig}
-                className="h-56 w-full"
-                role="img"
-                aria-label={t("dashboard:trend.title", { days })}
-              >
-                <BarChart data={trend}>
-                  <CartesianGrid vertical={false} />
-                  <XAxis dataKey="day" tickLine={false} axisLine={false} />
-                  <YAxis tickLine={false} axisLine={false} width={32} />
-                  <ChartTooltip content={<ChartTooltipContent />} />
-                  <Bar
-                    dataKey="hours"
-                    fill="var(--color-hours)"
-                    radius={0}
-                    maxBarSize={days === 7 ? 40 : 18}
-                  />
-                </BarChart>
-              </ChartContainer>
+              <Suspense fallback={<Skeleton className="h-56 w-full" />}>
+                <LazyDashboardTrendChart
+                  data={trend}
+                  config={trendConfig}
+                  ariaLabel={t("dashboard:trend.title", { days })}
+                  maxBarSize={days === 7 ? 40 : 18}
+                />
+              </Suspense>
             )}
           </CardContent>
         </Card>
@@ -735,33 +729,13 @@ export function DashboardPage({ tenant, days: controlledDays, onDaysChange }: Da
             ) : capacity.length === 0 ? (
               <p className="text-xs text-muted-foreground">{t("dashboard:capacity.empty")}</p>
             ) : (
-              <ChartContainer
-                config={capacityConfig}
-                className="h-48 w-full"
-                role="img"
-                aria-label={t("dashboard:capacity.title")}
-              >
-                <BarChart data={capacity} layout="vertical">
-                  <CartesianGrid horizontal={false} />
-                  <XAxis
-                    type="number"
-                    domain={[0, 100]}
-                    unit="%"
-                    tickLine={false}
-                    axisLine={false}
-                  />
-                  <YAxis
-                    type="category"
-                    dataKey="name"
-                    tickLine={false}
-                    axisLine={false}
-                    width={96}
-                  />
-                  <ChartTooltip content={<ChartTooltipContent />} />
-                  <Bar dataKey="cpu" fill="var(--color-cpu)" radius={0} maxBarSize={40} />
-                  <Bar dataKey="memory" fill="var(--color-memory)" radius={0} maxBarSize={40} />
-                </BarChart>
-              </ChartContainer>
+              <Suspense fallback={<Skeleton className="h-48 w-full" />}>
+                <LazyDashboardCapacityChart
+                  data={capacity}
+                  config={capacityConfig}
+                  ariaLabel={t("dashboard:capacity.title")}
+                />
+              </Suspense>
             )}
           </CardContent>
         </Card>

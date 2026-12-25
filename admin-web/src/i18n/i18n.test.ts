@@ -2,6 +2,8 @@ import { describe, expect, it } from "vite-plus/test";
 import { z } from "zod";
 
 import {
+  bootNamespacesForPath,
+  createFastICU,
   detectLocale,
   i18n,
   loadLocale,
@@ -9,6 +11,7 @@ import {
   LOCALES,
   matchLocale,
   NAMESPACES,
+  routeNamespacesForPath,
   setLocale,
 } from "~/i18n";
 
@@ -117,5 +120,76 @@ describe("zod messages follow the interface language", () => {
     await setLocale("en-US", false);
     expect(tooLong()).toMatch(/^Too big/);
     await setLocale("zh-CN", false);
+  });
+});
+
+describe("namespace-split routing and selective locale switching", () => {
+  it("maps auth and dashboard routes to minimal boot namespaces", () => {
+    expect(bootNamespacesForPath("/admin/login")).toEqual(["common", "auth"]);
+    expect(bootNamespacesForPath("/admin/sso/verify")).toEqual(["common", "auth"]);
+    expect(bootNamespacesForPath("/admin/t/acme")).toEqual([
+      "common",
+      "nav",
+      "shell",
+      "status",
+      "dashboard",
+    ]);
+    expect(routeNamespacesForPath("/admin/t/acme")).toEqual([
+      "common",
+      "nav",
+      "shell",
+      "status",
+      "dashboard",
+      "audit",
+      "instances",
+    ]);
+    expect(routeNamespacesForPath("/admin/t/acme/config/model-gateway")).toContain("modelGateway");
+  });
+
+  it("only fetches currently loaded namespaces when switching locales", async () => {
+    try {
+      for (const ns of NAMESPACES) {
+        if (ns !== "common" && ns !== "auth") {
+          i18n.removeResourceBundle("zh-CN", ns);
+        }
+        i18n.removeResourceBundle("en-US", ns);
+      }
+      await setLocale("en-US", false);
+      expect(i18n.hasResourceBundle("en-US", "common")).toBe(true);
+      expect(i18n.hasResourceBundle("en-US", "auth")).toBe(true);
+      expect(i18n.hasResourceBundle("en-US", "modelGateway")).toBe(false);
+    } finally {
+      await Promise.all(LOCALES.map(loadLocale));
+      await setLocale("zh-CN", false);
+    }
+  });
+});
+
+describe("FastICU plain-string fast path", () => {
+  it("returns plain strings directly and delegates ICU placeholders/quotes to IntlMessageFormat", () => {
+    const icu = createFastICU() as ReturnType<typeof createFastICU> & {
+      parse: (
+        res: string,
+        options: Record<string, unknown> | undefined,
+        lng: string,
+        ns: string,
+        key: string,
+      ) => string;
+      mem: Record<string, unknown>;
+    };
+    expect(icu.parse("OpenGent Admin", undefined, "en-US", "common", "plain")).toBe(
+      "OpenGent Admin",
+    );
+    expect(Object.keys(icu.mem)).toHaveLength(0);
+    expect(
+      icu.parse(
+        "{count, plural, one {# item} other {# items}}",
+        { count: 3 },
+        "en-US",
+        "common",
+        "n",
+      ),
+    ).toBe("3 items");
+    expect(icu.parse("It''s ready", undefined, "en-US", "common", "q")).toBe("It's ready");
   });
 });

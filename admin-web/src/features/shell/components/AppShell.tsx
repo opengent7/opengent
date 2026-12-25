@@ -1,19 +1,26 @@
 import { Outlet, useLocation, useRouterState } from "@tanstack/react-router";
-import { useEffect } from "react";
+import { lazy, Suspense, useEffect } from "react";
 import { useTranslation } from "react-i18next";
 
 import { SidebarInset, SidebarProvider } from "~/components/ui/sidebar";
 import { toast } from "~/components/ui/toast";
 import { AppSidebar } from "~/features/shell/components/AppSidebar";
-import { CommandMenu } from "~/features/shell/components/CommandMenu";
-import { ProfileDialog } from "~/features/shell/components/ProfileDialog";
 import { SectionTabs } from "~/features/shell/components/SectionTabs";
 import { TenantViewBanner } from "~/features/shell/components/TenantViewBanner";
-import { TimeZoneDialog } from "~/features/shell/components/TimeZoneDialog";
 import { TopBar } from "~/features/shell/components/TopBar";
 import { useMe } from "~/features/shell/context";
 import { useShellStore } from "~/features/shell/store";
 import { usePreferenceSync } from "~/features/shell/usePreferenceSync";
+
+const LazyCommandMenu = lazy(() =>
+  import("~/features/shell/components/CommandMenu").then((m) => ({ default: m.CommandMenu })),
+);
+const LazyProfileDialog = lazy(() =>
+  import("~/features/shell/components/ProfileDialog").then((m) => ({ default: m.ProfileDialog })),
+);
+const LazyTimeZoneDialog = lazy(() =>
+  import("~/features/shell/components/TimeZoneDialog").then((m) => ({ default: m.TimeZoneDialog })),
+);
 
 function readSidebarDefaultOpen(): boolean {
   if (typeof document === "undefined") return true;
@@ -27,11 +34,25 @@ export function AppShell() {
   const { t } = useTranslation("common");
   const { pathname, searchStr } = useLocation();
   const isPending = useRouterState({ select: (s) => s.status === "pending" });
+  const commandOpen = useShellStore((s) => s.commandOpen);
+  const commandLoaded = useShellStore((s) => s.commandLoaded);
+  const setCommandOpen = useShellStore((s) => s.setCommandOpen);
   const profileOpen = useShellStore((s) => s.profileOpen);
   const setProfileOpen = useShellStore((s) => s.setProfileOpen);
   const timeZoneOpen = useShellStore((s) => s.timeZoneOpen);
   const setTimeZoneOpen = useShellStore((s) => s.setTimeZoneOpen);
   const permissionDeniedNotice = useShellStore((s) => s.permissionDeniedNotice);
+
+  useEffect(() => {
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key.toLowerCase() === "k" && (e.metaKey || e.ctrlKey)) {
+        e.preventDefault();
+        setCommandOpen(!useShellStore.getState().commandOpen);
+      }
+    };
+    window.addEventListener("keydown", onKey);
+    return () => window.removeEventListener("keydown", onKey);
+  }, [setCommandOpen]);
 
   useEffect(() => {
     const store = useShellStore.getState();
@@ -74,9 +95,21 @@ export function AppShell() {
           </div>
         </div>
       </SidebarInset>
-      <CommandMenu />
-      {profileOpen ? <ProfileDialog open={profileOpen} onOpenChange={setProfileOpen} /> : null}
-      {timeZoneOpen ? <TimeZoneDialog open={timeZoneOpen} onOpenChange={setTimeZoneOpen} /> : null}
+      {commandOpen || commandLoaded ? (
+        <Suspense fallback={null}>
+          <LazyCommandMenu listenShortcut={false} />
+        </Suspense>
+      ) : null}
+      {profileOpen ? (
+        <Suspense fallback={null}>
+          <LazyProfileDialog open={profileOpen} onOpenChange={setProfileOpen} />
+        </Suspense>
+      ) : null}
+      {timeZoneOpen ? (
+        <Suspense fallback={null}>
+          <LazyTimeZoneDialog open={timeZoneOpen} onOpenChange={setTimeZoneOpen} />
+        </Suspense>
+      ) : null}
     </SidebarProvider>
   );
 }

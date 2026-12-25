@@ -16,7 +16,7 @@ import {
   setUnconfirmedPreviousLogoutNotice,
   withPlatformRefreshLock,
 } from "~/features/auth/crossTab";
-import { abortActiveOperationPollers } from "~/features/instances/useInstanceAction";
+import { abortActiveOperationPollers } from "~/features/instances/operationPollers";
 import { useShellStore } from "~/features/shell/store";
 
 type TokenResponse = { access_token: string; must_change_password: boolean };

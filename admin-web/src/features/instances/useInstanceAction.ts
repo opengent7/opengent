@@ -10,6 +10,7 @@ import { toast } from "~/components/ui/toast";
 import { dashboardKeys } from "~/features/dashboard/api";
 import type { InstanceAction } from "~/features/instances/actions";
 import { instanceKeys } from "~/features/instances/api";
+import { setAbortOperationPollersHandler } from "~/features/instances/operationPollers";
 import { operationKeys } from "~/features/operations/api";
 
 type Target = { id: string; name: string };
@@ -40,6 +41,8 @@ export function abortActiveOperationPollers(): void {
   }
   activeOperationPollers.clear();
 }
+
+setAbortOperationPollersHandler(abortActiveOperationPollers);
 
 function isPageHidden(): boolean {
   return typeof document !== "undefined" && document.hidden === true;

@@ -22,14 +22,7 @@ export type ProjectImageList = components["schemas"]["ProjectImageList"];
 export type ProjectImage = components["schemas"]["ProjectImage"];
 export type Instance = components["schemas"]["Instance"];
 
-export const IMAGE_SCOPES = [
-  "tenant",
-  "project",
-] as const satisfies readonly CustomImage["scope"][];
-export const IMAGE_STATUSES = [
-  "active",
-  "deprecated",
-] as const satisfies readonly CustomImage["status"][];
+export { IMAGE_SCOPES, IMAGE_STATUSES } from "~/features/custom-images/constants";
 
 const IN_PROGRESS: ReadonlySet<BuildStatus> = new Set([
   "queued",

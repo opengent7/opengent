@@ -6,14 +6,15 @@ import type {
   Vulnerability,
 } from "~/features/custom-images/api";
 
-export const SEVERITIES = [
-  "CRITICAL",
-  "HIGH",
-  "MEDIUM",
-  "LOW",
-  "UNKNOWN",
-] as const satisfies readonly Vulnerability["severity"][];
-export type Severity = (typeof SEVERITIES)[number];
+import {
+  FINDING_SORTS,
+  type FindingSort,
+  SEVERITIES,
+  type Severity,
+} from "~/features/custom-images/constants";
+
+export { FINDING_SORTS, SEVERITIES };
+export type { FindingSort, Severity };
 
 export const BLOCK_THRESHOLDS = [
   "LOW",
@@ -107,9 +108,6 @@ export type FindingFilters = {
   fixable?: boolean;
   q?: string;
 };
-
-export const FINDING_SORTS = ["severity", "package", "id"] as const;
-export type FindingSort = (typeof FINDING_SORTS)[number];
 
 export function filterFindings(
   items: readonly Vulnerability[],
