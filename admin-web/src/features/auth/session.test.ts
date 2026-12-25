@@ -738,8 +738,11 @@ describe("boot session priming", () => {
     ["/admin/login", "?sso_tenant=acme", false],
     ["/admin/LOGIN", "?sso_tenant=a", false],
     ["/admin/LOGIN/", "?sso_tenant=a", false],
+    ["/admin/%6Cogin", "?sso_tenant=x", false],
+    ["/admin//login", "?sso_tenant=x", false],
     ["/admin/t/acme", "", true],
     ["/admin/t/acme/", "", true],
+    ["/admin//t//acme/", "", true],
     ["/admin/", "", true],
     ["/admin///", "", true],
     ["/admin/native-login", "?code_challenge=abc", true],
@@ -749,16 +752,26 @@ describe("boot session priming", () => {
     ["/admin/sso/complete", "?code=123", false],
     ["/admin/SSO/complete", "?code=123", false],
     ["/admin/SSO/complete/", "?code=123", false],
+    ["/admin/%73so/complete", "?code=123", false],
+    ["/admin//sso/complete", "?code=123", false],
+    ["/admin///SSO///complete///", "?code=123", false],
+    ["/%61dmin/sso/complete", "?code=123", false],
     ["/admin/sso/verify", "?token=abc", false],
     ["/ADMIN/SSO/verify/", "?token=abc", false],
     ["/admin/signup", "", false],
     ["/admin/SIGNUP", "", false],
     ["/admin/SIGNUP/", "", false],
+    ["/admin/%73ignup", "", false],
+    ["/admin//signup//verify", "?token=abc", false],
     ["/admin/signup/verify", "?token=abc", false],
     ["/admin/SIGNUP/verify///", "?token=abc", false],
     ["/admin/invite", "?token=abc", false],
     ["/admin/INVITE", "?token=abc", false],
     ["/admin/INVITE/", "?token=abc", false],
+    ["/admin/%69nvite", "?token=abc", false],
+    ["/admin//invite/", "?token=abc", false],
+    ["/admin/%ZZ/login", "", false],
+    ["/admin/%E0%A4%A", "", false],
   ])("shouldPrimeBootSession(%s, %s) -> %s", (pathname, search, expected) => {
     expect(shouldPrimeBootSession(pathname, search)).toBe(expected);
   });
@@ -910,5 +923,113 @@ describe("boot session priming", () => {
     });
     await expect(restoreSession()).resolves.toBe(true);
     expect(mocks.refreshToken).toHaveBeenCalledTimes(2);
+  });
+
+  it("invalidates a successful boot token and re-refreshes when cross-tab loginGen bumps before restoreSession", async () => {
+    const { api } = await import("~/api/client");
+    const invalidateSpy = vi.fn();
+    (api.session as { invalidateSession?: () => void }).invalidateSession = invalidateSpy;
+    mocks.setTokens.mockImplementation(({ accessToken }: { accessToken?: string }) => {
+      (api.session as { accessToken?: string }).accessToken = accessToken;
+    });
+    try {
+      mocks.refreshToken.mockResolvedValueOnce({
+        access_token: "account_a_token",
+        must_change_password: false,
+      });
+      primeBootSession();
+      await new Promise((r) => setTimeout(r, 0));
+      expect(mocks.refreshToken).toHaveBeenCalledTimes(1);
+      expect(api.session.accessToken).toBe("account_a_token");
+
+      bumpLoginGen();
+      mocks.refreshToken.mockResolvedValueOnce({
+        access_token: "account_b_token",
+        must_change_password: false,
+      });
+      await expect(restoreSession()).resolves.toBe(true);
+      expect(mocks.refreshToken).toHaveBeenCalledTimes(2);
+      expect(invalidateSpy).toHaveBeenCalled();
+      expect(api.session.accessToken).toBe("account_b_token");
+    } finally {
+      delete (api.session as { invalidateSession?: () => void }).invalidateSession;
+      mocks.setTokens.mockReset();
+    }
+  });
+
+  it("invalidates a successful boot token if cross-tab loginGen bumps while boot refresh is in flight", async () => {
+    const { api } = await import("~/api/client");
+    let resolveRefresh!: (v: { access_token: string; must_change_password: boolean }) => void;
+    mocks.setTokens.mockImplementation(({ accessToken }: { accessToken?: string }) => {
+      (api.session as { accessToken?: string }).accessToken = accessToken;
+    });
+    try {
+      mocks.refreshToken.mockImplementationOnce(
+        () =>
+          new Promise((resolve) => {
+            resolveRefresh = resolve;
+          }),
+      );
+      primeBootSession();
+      await new Promise((r) => setTimeout(r, 0));
+
+      bumpLoginGen();
+      resolveRefresh({ access_token: "stale_inflight_a", must_change_password: false });
+      await new Promise((r) => setTimeout(r, 0));
+      expect(api.session.accessToken).toBe("stale_inflight_a");
+
+      mocks.refreshToken.mockResolvedValueOnce({
+        access_token: "fresh_account_b",
+        must_change_password: false,
+      });
+      await expect(restoreSession()).resolves.toBe(true);
+      expect(mocks.refreshToken).toHaveBeenCalledTimes(2);
+      expect(api.session.accessToken).toBe("fresh_account_b");
+    } finally {
+      mocks.setTokens.mockReset();
+    }
+  });
+
+  it("reuses a valid successful boot token without extra refresh and never clobbers a newer in-tab signIn", async () => {
+    const { api } = await import("~/api/client");
+    mocks.setTokens.mockImplementation(({ accessToken }: { accessToken?: string }) => {
+      (api.session as { accessToken?: string }).accessToken = accessToken;
+    });
+    try {
+      mocks.refreshToken.mockResolvedValueOnce({
+        access_token: "valid_boot_token",
+        must_change_password: false,
+      });
+      primeBootSession();
+      await new Promise((r) => setTimeout(r, 0));
+      expect(mocks.refreshToken).toHaveBeenCalledTimes(1);
+
+      await expect(restoreSession()).resolves.toBe(true);
+      expect(mocks.refreshToken).toHaveBeenCalledTimes(1);
+      expect(api.session.accessToken).toBe("valid_boot_token");
+
+      (api.session as { accessToken?: string }).accessToken = undefined;
+      mocks.refreshToken.mockResolvedValueOnce({
+        access_token: "boot_before_signin",
+        must_change_password: false,
+      });
+      primeBootSession();
+      await new Promise((r) => setTimeout(r, 0));
+      expect(mocks.refreshToken).toHaveBeenCalledTimes(2);
+
+      mocks.logout.mockResolvedValueOnce(undefined);
+      mocks.login.mockResolvedValueOnce({
+        access_token: "intab_signin_token",
+        must_change_password: false,
+      });
+      await signIn("new@example.com", "pw");
+      expect(api.session.accessToken).toBe("intab_signin_token");
+
+      await expect(restoreSession()).resolves.toBe(true);
+      expect(mocks.refreshToken).toHaveBeenCalledTimes(2);
+      expect(api.session.accessToken).toBe("intab_signin_token");
+    } finally {
+      mocks.setTokens.mockReset();
+    }
   });
 });

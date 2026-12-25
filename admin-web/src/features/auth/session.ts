@@ -29,7 +29,8 @@ type BootRestoreSnapshot = {
 };
 
 type BootRestoreOutcome =
-  | { kind: "ok"; value: boolean; snapshot: BootRestoreSnapshot }
+  | { kind: "ok"; value: true; token: string; snapshot: BootRestoreSnapshot }
+  | { kind: "ok"; value: false; snapshot: BootRestoreSnapshot }
   | { kind: "error"; error: unknown; snapshot: BootRestoreSnapshot };
 
 let restoring: Promise<boolean> | undefined;
@@ -38,6 +39,7 @@ let restoringSdkEpoch: number | undefined;
 let bootRestoreSeq = 0;
 let bootRestoreActiveId = 0;
 let bootRestoreOutcome: BootRestoreOutcome | undefined;
+let lastRestoreCommittedSSOV1 = false;
 let sessionEpoch = 0;
 let authTransitionSeq = 0;
 let signingOutDepth = 0;
@@ -260,6 +262,7 @@ function runRestoreSession(): Promise<boolean> {
         }
         if (allowV1) {
           pendingSSOV1ReturnVerified = false;
+          lastRestoreCommittedSSOV1 = true;
           commitNewLogin(t);
           return true;
         }
@@ -305,10 +308,16 @@ function runRestoreSession(): Promise<boolean> {
 }
 
 export function shouldPrimeBootSession(pathname: string, search = ""): boolean {
-  let p = (pathname || "/").trim().toLowerCase();
+  let decoded: string;
+  try {
+    decoded = decodeURIComponent(pathname || "/");
+  } catch {
+    return false;
+  }
+  let p = decoded.trim().toLowerCase().replace(/\/+/g, "/");
   p = p.replace(/\/+$/, "") || "/";
   if (p === "/admin") p = "/";
-  else if (p.startsWith("/admin/")) p = p.slice("/admin".length).replace(/\/+$/, "") || "/";
+  else if (p.startsWith("/admin/")) p = p.slice("/admin".length) || "/";
   if (
     p === "/sso" ||
     p.startsWith("/sso/") ||
@@ -329,11 +338,39 @@ export function primeBootSession(): void {
   const bootId = ++bootRestoreSeq;
   bootRestoreActiveId = bootId;
   bootRestoreOutcome = undefined;
+  lastRestoreCommittedSSOV1 = false;
   void runRestoreSession()
     .then((ok) => {
       if (bootRestoreActiveId !== bootId) return;
       bootRestoreActiveId = 0;
-      if (ok || isSigningIn() || isSigningOut() || api.session.accessToken) return;
+      if (ok) {
+        if (
+          isSigningIn() ||
+          isSigningOut() ||
+          authTransitionSeq !== startSnap.authTransitionSeq ||
+          !api.session.accessToken
+        ) {
+          return;
+        }
+        const effectiveLoginGen = lastRestoreCommittedSSOV1
+          ? (activeTabLoginGen ?? readLoginGen())
+          : startSnap.loginGen;
+        const expectedSessionEpoch =
+          startSnap.sessionEpoch + (sessionEpoch > startSnap.sessionEpoch ? 1 : 0);
+        bootRestoreOutcome = {
+          kind: "ok",
+          value: true,
+          token: api.session.accessToken,
+          snapshot: {
+            authTransitionSeq,
+            sessionEpoch: expectedSessionEpoch,
+            sdkEpoch: api.session.currentEpoch,
+            loginGen: effectiveLoginGen,
+          },
+        };
+        return;
+      }
+      if (isSigningIn() || isSigningOut() || api.session.accessToken) return;
       if (readLoginGen() !== startSnap.loginGen) return;
       const unchanged = matchesBootRestoreSnapshot(startSnap);
       const own401Transition =
@@ -373,7 +410,21 @@ export function restoreSession(): Promise<boolean> {
   if (bootRestoreOutcome) {
     const outcome = bootRestoreOutcome;
     bootRestoreOutcome = undefined;
-    if (
+    if (outcome.kind === "ok" && outcome.value === true) {
+      if (!isSigningIn() && !isSigningOut() && api.session.accessToken === outcome.token) {
+        if (
+          !pendingSSOV1ReturnVerified &&
+          matchesBootRestoreSnapshot(outcome.snapshot) &&
+          !isLocallyLoggedOut()
+        ) {
+          return Promise.resolve(true);
+        }
+        if (outcome.snapshot.authTransitionSeq === authTransitionSeq) {
+          api.session.accessToken = undefined;
+          api.session.invalidateSession?.();
+        }
+      }
+    } else if (
       matchesBootRestoreSnapshot(outcome.snapshot) &&
       !pendingSSOV1ReturnVerified &&
       !api.session.accessToken &&
@@ -383,7 +434,7 @@ export function restoreSession(): Promise<boolean> {
       if (outcome.kind === "error") {
         return Promise.reject(outcome.error);
       }
-      return Promise.resolve(outcome.value);
+      return Promise.resolve(false);
     }
   }
   return runRestoreSession();
