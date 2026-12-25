@@ -2,12 +2,9 @@ import type { components } from "@opengent/sdk";
 import { useQuery } from "@tanstack/react-query";
 import { useNavigate } from "@tanstack/react-router";
 import type { ColumnDef } from "@tanstack/react-table";
-import { BarChart3Icon, ListIcon, RefreshCwIcon, SearchIcon, XIcon } from "~/components/icons";
-import { useState } from "react";
+import { BarChart3Icon, ListIcon, SearchIcon, XIcon } from "~/components/icons";
 import { useTranslation } from "react-i18next";
-import { Bar, BarChart, CartesianGrid, XAxis, YAxis } from "recharts";
 
-import { backoffPollInterval } from "~/api/polling";
 import { DataTable } from "~/components/DataTable";
 import { ErrorAlert } from "~/components/ErrorAlert";
 import { HelpTip } from "~/components/HelpTip";
@@ -15,13 +12,7 @@ import { PageHeader } from "~/components/PageHeader";
 import { StatusBadge } from "~/components/StatusBadge";
 import { Badge } from "~/components/ui/badge";
 import { Button } from "~/components/ui/button";
-import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "~/components/ui/card";
-import {
-  type ChartConfig,
-  ChartContainer,
-  ChartTooltip,
-  ChartTooltipContent,
-} from "~/components/ui/chart";
+import { Card, CardContent, CardDescription, CardHeader } from "~/components/ui/card";
 import {
   Empty,
   EmptyDescription,
@@ -42,11 +33,12 @@ import { ToggleGroup, ToggleGroupItem } from "~/components/ui/toggle-group";
 import { OptionSelect } from "~/features/config/components/OptionSelect";
 import { useMe } from "~/features/shell/context";
 import { myLlmUsageOverviewQuery, myLlmUsageRequestsQuery } from "~/features/usage/api";
+import { AutoRefreshToggle } from "~/features/usage/components/AutoRefreshToggle";
+import { LlmTrendChartsGrid } from "~/features/usage/components/LlmTrendChartsGrid";
 import {
   cacheHitRate,
   formatCurrency,
   formatDuration,
-  formatHourBucket,
   formatPercent,
   formatRequestTime,
   formatSpeed,
@@ -68,7 +60,7 @@ import {
 import { useCursorPage } from "~/hooks/useCursorPage";
 import { useSyncedDebouncedFilter } from "~/hooks/useSyncedDebouncedFilter";
 import { useTimeZoneFormats } from "~/hooks/useTimeZoneFormats";
-import { formatCompactNumber, formatMonthDay, formatNumber } from "~/lib/format";
+import { formatNumber } from "~/lib/format";
 
 type LlmMetrics = components["schemas"]["LlmUsageMetrics"];
 type LlmCost = components["schemas"]["LlmUsageCost"];
@@ -105,7 +97,6 @@ export function MyLlmUsagePage({ search }: { search: MyLlmUsageSearch }) {
   const me = useMe();
   const { timeZone } = useTimeZoneFormats();
   const navigate = useNavigate();
-  const [autoRefresh, setAutoRefresh] = useState(false);
 
   const tenants = me.tenants.filter((m) => m.status === "active");
   const tenant =
@@ -150,10 +141,15 @@ export function MyLlmUsagePage({ search }: { search: MyLlmUsageSearch }) {
     ...myLlmUsageOverviewQuery(me.user.id, tenant ?? "", overviewFilters),
     enabled: tenant !== undefined && valid,
   });
+  const requestsOptions = myLlmUsageRequestsQuery(
+    me.user.id,
+    tenant ?? "",
+    requestFilters,
+    search.cursor,
+  );
   const requests = useQuery({
-    ...myLlmUsageRequestsQuery(me.user.id, tenant ?? "", requestFilters, search.cursor),
+    ...requestsOptions,
     enabled: tenant !== undefined && valid,
-    refetchInterval: (q) => backoffPollInterval(autoRefresh ? 10_000 : false, q),
   });
   const pagination = useCursorPage(
     search.cursor,
@@ -176,30 +172,6 @@ export function MyLlmUsagePage({ search }: { search: MyLlmUsageSearch }) {
     : null;
   const totalFailRate =
     metrics && metrics.request_count > 0 ? metrics.failed_count / metrics.request_count : null;
-
-  const useHourlySeries =
-    effectiveGranularity === "hour" && (overview.data?.hourly?.length ?? 0) > 0;
-  const trend = useHourlySeries
-    ? (overview.data?.hourly ?? []).map((bucket) => ({
-        date: formatHourBucket(bucket.hour, locale, timeZone),
-        requests: bucket.metrics.request_count,
-        tokens: tokenTotal(bucket.metrics),
-        cost: Number(estimatedUSD(bucket.cost)?.amount ?? 0),
-      }))
-    : (overview.data?.daily ?? []).map((day) => ({
-        date: formatMonthDay(`${day.date}T00:00:00Z`, locale, "UTC"),
-        requests: day.metrics.request_count,
-        tokens: tokenTotal(day.metrics),
-        cost: Number(estimatedUSD(day.cost)?.amount ?? 0),
-      }));
-  const chartConfig = {
-    requests: { label: t("llmUsage:metrics.requests"), color: "var(--chart-1)" },
-    tokens: { label: t("llmUsage:metrics.tokens"), color: "var(--chart-2)" },
-    cost: { label: t("llmUsage:cost.estimated"), color: "var(--chart-3)" },
-  } satisfies ChartConfig;
-  const chartKeys = costVisible
-    ? (["requests", "tokens", "cost"] as const)
-    : (["requests", "tokens"] as const);
 
   const cards: { key: string; label: string; value: string; hint?: string; estimate?: boolean }[] =
     metrics
@@ -484,18 +456,10 @@ export function MyLlmUsagePage({ search }: { search: MyLlmUsageSearch }) {
       >
         {t("llmUsage:requests.filters.retriedOnly")}
       </Button>
-      <Button
-        type="button"
-        variant={autoRefresh ? "secondary" : "outline"}
-        size="sm"
-        onClick={() => setAutoRefresh((v) => !v)}
-      >
-        <RefreshCwIcon
-          data-icon="inline-start"
-          className={autoRefresh && requests.isFetching ? "animate-spin" : undefined}
-        />
-        {t("llmUsage:requests.filters.autoRefresh")}
-      </Button>
+      <AutoRefreshToggle
+        queryKey={requestsOptions.queryKey}
+        label={t("llmUsage:requests.filters.autoRefresh")}
+      />
       {search.virtual_key ? (
         <Badge variant="secondary" className="gap-1 font-mono text-xs">
           <span>{t("llmUsage:requests.diagnostics.virtualKey", { id: search.virtual_key })}</span>
@@ -647,76 +611,15 @@ export function MyLlmUsagePage({ search }: { search: MyLlmUsageSearch }) {
             </section>
           )}
           {overview.error ? null : (
-            <div
-              className={
-                chartKeys.length === 3 ? "grid gap-4 lg:grid-cols-3" : "grid gap-4 lg:grid-cols-2"
-              }
-            >
-              {chartKeys.map((key) => {
-                const titleKey = useHourlySeries
-                  ? (`llmUsage:trend.${key}Hourly` as const)
-                  : (`llmUsage:trend.${key}` as const);
-                return (
-                  <Card key={key}>
-                    <CardHeader>
-                      <CardTitle>{t(titleKey)}</CardTitle>
-                    </CardHeader>
-                    <CardContent>
-                      {overview.isPending ? (
-                        <Skeleton className="h-56" />
-                      ) : (
-                        <ChartContainer
-                          config={chartConfig}
-                          className="aspect-auto h-56 w-full"
-                          aria-label={t(titleKey)}
-                        >
-                          <BarChart data={trend} accessibilityLayer>
-                            <CartesianGrid vertical={false} />
-                            <XAxis
-                              dataKey="date"
-                              tickLine={false}
-                              axisLine={false}
-                              minTickGap={16}
-                            />
-                            <YAxis
-                              tickLine={false}
-                              axisLine={false}
-                              width={56}
-                              tickFormatter={(v: number) =>
-                                key === "cost"
-                                  ? formatCurrency(String(v), locale)
-                                  : formatCompactNumber(v, locale)
-                              }
-                            />
-                            <ChartTooltip
-                              content={
-                                <ChartTooltipContent
-                                  formatter={
-                                    key === "cost"
-                                      ? (val) => (
-                                          <span className="font-mono font-medium tabular-nums">
-                                            {formatCurrency(String(val), locale)}
-                                          </span>
-                                        )
-                                      : undefined
-                                  }
-                                />
-                              }
-                            />
-                            <Bar
-                              dataKey={key}
-                              fill={`var(--color-${key})`}
-                              radius={0}
-                              maxBarSize={40}
-                            />
-                          </BarChart>
-                        </ChartContainer>
-                      )}
-                    </CardContent>
-                  </Card>
-                );
-              })}
-            </div>
+            <LlmTrendChartsGrid
+              daily={overview.data?.daily}
+              hourly={overview.data?.hourly}
+              effectiveGranularity={effectiveGranularity}
+              costVisible={costVisible}
+              isPending={overview.isPending}
+              locale={locale}
+              tz={timeZone}
+            />
           )}
           <DataTable
             columns={columns}

@@ -1,3 +1,4 @@
+import { useState } from "react";
 import { cleanup, render, screen } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { afterEach, beforeAll, describe, expect, it, vi } from "vite-plus/test";
@@ -73,5 +74,49 @@ describe("SearchPicker", () => {
     const listbox = await screen.findByRole("listbox");
     expect(listbox.id).toBeTruthy();
     expect(trigger).toHaveAttribute("aria-controls", listbox.id);
+  });
+
+  it("caps large option lists while keeping the selected item visible and allowing search for any option", async () => {
+    const user = userEvent.setup();
+    const onChange = vi.fn();
+    const options = Array.from({ length: 200 }, (_, i) => ({
+      value: `opt_${i}`,
+      label: `Option ${i}`,
+    }));
+
+    function ControlledPicker() {
+      const [search, setSearch] = useState("");
+      const [selected, setSelected] = useState(options[180]!);
+      return (
+        <SearchPicker
+          label="选项"
+          placeholder="选择选项"
+          value={selected}
+          options={options}
+          search={search}
+          onSearchChange={setSearch}
+          onChange={(o) => {
+            setSelected(o);
+            onChange(o);
+          }}
+          emptyText="无结果"
+        />
+      );
+    }
+
+    render(<ControlledPicker />);
+    await user.click(screen.getByRole("combobox"));
+
+    const initialOptions = await screen.findAllByRole("option");
+    expect(initialOptions).toHaveLength(60);
+    expect(screen.getByRole("option", { name: "Option 180" })).toBeVisible();
+    expect(screen.queryByRole("option", { name: "Option 185" })).toBeNull();
+    expect(screen.getByText(/60.*200/)).toBeVisible();
+
+    const searchInput = screen.getByPlaceholderText(/搜索|Search/);
+    await user.type(searchInput, "Option 185");
+    const targetOption = await screen.findByRole("option", { name: "Option 185" });
+    await user.click(targetOption);
+    expect(onChange).toHaveBeenCalledWith({ value: "opt_185", label: "Option 185" });
   });
 });

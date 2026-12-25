@@ -2,7 +2,7 @@ import type { components } from "@opengent/sdk";
 import { useQuery } from "@tanstack/react-query";
 import type { ColumnDef } from "@tanstack/react-table";
 import { KeyRoundIcon, PlusIcon, SearchIcon, XIcon } from "~/components/icons";
-import { useState } from "react";
+import { useDeferredValue, useState } from "react";
 import { useTranslation } from "react-i18next";
 
 import { api } from "~/api/client";
@@ -34,7 +34,8 @@ export function SecretsTable({ tenant, scope, projectId }: SecretsTableProps) {
   const [editing, setEditing] = useState<Secret | "new" | null>(null);
   const [deleting, setDeleting] = useState<Secret | null>(null);
   const [searchText, setSearchText] = useState("");
-  const needle = searchText.trim().toLowerCase();
+  const deferredSearch = useDeferredValue(searchText);
+  const needle = deferredSearch.trim().toLowerCase();
   const remove = useApiMutation({
     mutationFn: (s: Secret) =>
       api.secrets.delete({ headers: { "X-OpenGent-Tenant": tenant }, path: { secret: s.id } }),

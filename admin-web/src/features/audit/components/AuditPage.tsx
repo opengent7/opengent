@@ -3,7 +3,7 @@ import { useQuery } from "@tanstack/react-query";
 import { Link } from "@tanstack/react-router";
 import type { ColumnDef } from "@tanstack/react-table";
 import { DownloadIcon, ScrollTextIcon, XIcon } from "~/components/icons";
-import { useEffect, useRef, useState } from "react";
+import { memo, useEffect, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
 
 import { CopyButton } from "~/components/CopyButton";
@@ -75,7 +75,45 @@ type AuditPageProps = {
   onSearch: (search: AuditSearch) => void;
 };
 
+type InspectedAuditEntry = {
+  entry: Entry;
+  actorDisplayName: string;
+  tenantDisplayName: string;
+  tenantSlug?: string;
+  resourceLink: ReturnType<typeof auditResourceLink> | ReturnType<typeof platformAuditResourceLink>;
+};
+
 export function AuditPage({ tenant, search, onSearch }: AuditPageProps) {
+  const [inspected, setInspected] = useState<InspectedAuditEntry | null>(null);
+  const platform = tenant === undefined;
+
+  return (
+    <div className="flex flex-col gap-6">
+      <AuditPageContent
+        tenant={tenant}
+        search={search}
+        onSearch={onSearch}
+        onInspect={setInspected}
+      />
+      <AuditDetailSheet
+        platform={platform}
+        inspected={inspected}
+        onClose={() => setInspected(null)}
+      />
+    </div>
+  );
+}
+
+type AuditPageContentProps = AuditPageProps & {
+  onInspect: (item: InspectedAuditEntry) => void;
+};
+
+const AuditPageContent = memo(function AuditPageContent({
+  tenant,
+  search,
+  onSearch,
+  onInspect,
+}: AuditPageContentProps) {
   const { formatDateTime } = useTimeZoneFormats();
   const { t, i18n } = useTranslation(["audit", "nav", "common", "platform", "shell"]);
   const access = useCurrentAccess();
@@ -135,7 +173,6 @@ export function AuditPage({ tenant, search, onSearch }: AuditPageProps) {
       result: search.result,
     },
   );
-  const [open, setOpen] = useState<Entry | null>(null);
   const exportAbortRef = useRef<AbortController | null>(null);
   const mountedRef = useRef(true);
   const exportScopeKey = JSON.stringify([
@@ -325,13 +362,25 @@ export function AuditPage({ tenant, search, onSearch }: AuditPageProps) {
       id: "action",
       header: t("audit:fields.action"),
       cell: ({ row }) => {
-        const label = actionLabel(row.original.action);
+        const e = row.original;
+        const label = actionLabel(e.action);
         return (
           <button
             type="button"
             className="text-left hover:underline"
-            title={row.original.action}
-            onClick={() => setOpen(row.original)}
+            title={e.action}
+            onClick={() =>
+              onInspect({
+                entry: e,
+                actorDisplayName: actorName(e),
+                tenantDisplayName: tenantName(e.tenant_id),
+                tenantSlug:
+                  e.tenant_id && e.tenant_id !== PLATFORM_POOL_TENANT_ID
+                    ? tenants.tenant(e.tenant_id)?.slug
+                    : undefined,
+                resourceLink: resolveResourceLink(e),
+              })
+            }
           >
             {label}
           </button>
@@ -442,6 +491,17 @@ export function AuditPage({ tenant, search, onSearch }: AuditPageProps) {
     search.result ||
     search.tenant,
   );
+  const inspectEntry = (e: Entry) =>
+    onInspect({
+      entry: e,
+      actorDisplayName: actorName(e),
+      tenantDisplayName: tenantName(e.tenant_id),
+      tenantSlug:
+        e.tenant_id && e.tenant_id !== PLATFORM_POOL_TENANT_ID
+          ? tenants.tenant(e.tenant_id)?.slug
+          : undefined,
+      resourceLink: resolveResourceLink(e),
+    });
   const auditLogsTable = (
     <DataTable
       columns={columns}
@@ -451,7 +511,7 @@ export function AuditPage({ tenant, search, onSearch }: AuditPageProps) {
       error={query.error}
       onRetry={() => void query.refetch()}
       getRowId={(e) => e.id}
-      onRowClick={(row) => setOpen(row)}
+      onRowClick={inspectEntry}
       defaultHidden={["ip"]}
       pagination={pagination}
       toolbar={
@@ -586,7 +646,7 @@ export function AuditPage({ tenant, search, onSearch }: AuditPageProps) {
     />
   );
   return (
-    <div className="flex flex-col gap-6">
+    <>
       <PageHeader
         title={platform ? t("platform:audit.title") : t("nav:items.audit")}
         actions={
@@ -650,110 +710,121 @@ export function AuditPage({ tenant, search, onSearch }: AuditPageProps) {
           </TabsContent>
         </Tabs>
       )}
-      <Sheet open={open !== null} onOpenChange={(o) => !o && setOpen(null)}>
-        <SheetContent className="overflow-y-auto sm:max-w-lg">
-          {open ? (
-            <>
-              <SheetHeader>
-                <SheetTitle>{actionLabel(open.action)}</SheetTitle>
-                <SheetDescription>
-                  <span className="font-mono">{open.action}</span> /{" "}
-                  {formatDateTime(open.created_at)}
-                </SheetDescription>
-              </SheetHeader>
-              <dl className="grid grid-cols-[7rem_1fr] gap-x-4 gap-y-2 px-4 pb-6 text-xs">
-                {platform ? (
+    </>
+  );
+});
+
+type AuditDetailSheetProps = {
+  platform: boolean;
+  inspected: InspectedAuditEntry | null;
+  onClose: () => void;
+};
+
+function AuditDetailSheet({ platform, inspected, onClose }: AuditDetailSheetProps) {
+  const { formatDateTime } = useTimeZoneFormats();
+  const { t, i18n } = useTranslation(["audit", "platform", "shell"]);
+  const actionLabel = useAuditActionLabel();
+  const resourceTypeLabel = useAuditResourceTypeLabel();
+  const roleLabel = (role?: string) => {
+    if (!role) return "";
+    const key = `shell:roles.${role}`;
+    return i18n.exists(key) ? t(key as never) : role;
+  };
+  const open = inspected?.entry ?? null;
+  const formattedParams = open ? JSON.stringify(open.params, null, 2) : "";
+
+  return (
+    <Sheet open={open !== null} onOpenChange={(o) => !o && onClose()}>
+      <SheetContent className="overflow-y-auto sm:max-w-lg">
+        {open && inspected ? (
+          <>
+            <SheetHeader>
+              <SheetTitle>{actionLabel(open.action)}</SheetTitle>
+              <SheetDescription>
+                <span className="font-mono">{open.action}</span> / {formatDateTime(open.created_at)}
+              </SheetDescription>
+            </SheetHeader>
+            <dl className="grid grid-cols-[7rem_1fr] gap-x-4 gap-y-2 px-4 pb-6 text-xs">
+              {platform ? (
+                <>
+                  <dt className="text-muted-foreground">{t("platform:audit.tenant")}</dt>
+                  <dd>
+                    {inspected.tenantSlug ? (
+                      <Link
+                        to="/t/$tenantSlug"
+                        params={{ tenantSlug: inspected.tenantSlug }}
+                        onClick={onClose}
+                        className="text-primary underline-offset-4 hover:underline"
+                      >
+                        {inspected.tenantDisplayName}
+                      </Link>
+                    ) : (
+                      inspected.tenantDisplayName
+                    )}
+                  </dd>
+                </>
+              ) : null}
+              <dt className="text-muted-foreground">{t("audit:fields.actor")}</dt>
+              <dd className="flex flex-wrap items-center gap-1">
+                <span>{inspected.actorDisplayName}</span>
+                {inspected.actorDisplayName !== open.actor_id ? (
+                  <span className="font-mono text-muted-foreground">{open.actor_id}</span>
+                ) : null}
+                {open.actor_id ? (
+                  <CopyButton value={open.actor_id} label={t("audit:fields.actor")} />
+                ) : null}
+              </dd>
+              <dt className="text-muted-foreground">{t("audit:fields.role")}</dt>
+              <dd>{open.actor_role ? roleLabel(open.actor_role) : "—"}</dd>
+              <dt className="text-muted-foreground">{t("audit:fields.resource")}</dt>
+              <dd className="flex flex-wrap items-center gap-1">
+                <span>{resourceTypeLabel(open.resource_type)}</span>
+                {open.resource_id ? (
                   <>
-                    <dt className="text-muted-foreground">{t("platform:audit.tenant")}</dt>
-                    <dd>
-                      {(() => {
-                        const slug =
-                          open.tenant_id && open.tenant_id !== PLATFORM_POOL_TENANT_ID
-                            ? tenants.tenant(open.tenant_id)?.slug
-                            : undefined;
-                        return slug ? (
-                          <Link
-                            to="/t/$tenantSlug"
-                            params={{ tenantSlug: slug }}
-                            onClick={() => setOpen(null)}
-                            className="text-primary underline-offset-4 hover:underline"
-                          >
-                            {tenantName(open.tenant_id)}
-                          </Link>
-                        ) : (
-                          tenantName(open.tenant_id)
-                        );
-                      })()}
-                    </dd>
+                    {inspected.resourceLink ? (
+                      <Link
+                        to={inspected.resourceLink.to as never}
+                        params={
+                          ("params" in inspected.resourceLink
+                            ? inspected.resourceLink.params
+                            : undefined) as never
+                        }
+                        search={
+                          ("search" in inspected.resourceLink
+                            ? inspected.resourceLink.search
+                            : undefined) as never
+                        }
+                        onClick={onClose}
+                        className="font-mono text-primary underline-offset-4 hover:underline"
+                      >
+                        {open.resource_id}
+                      </Link>
+                    ) : (
+                      <span className="font-mono text-muted-foreground">{open.resource_id}</span>
+                    )}
+                    <CopyButton value={open.resource_id} label={t("audit:fields.resource")} />
                   </>
                 ) : null}
-                <dt className="text-muted-foreground">{t("audit:fields.actor")}</dt>
-                <dd className="flex flex-wrap items-center gap-1">
-                  <span>{actorName(open)}</span>
-                  {actorName(open) !== open.actor_id ? (
-                    <span className="font-mono text-muted-foreground">{open.actor_id}</span>
-                  ) : null}
-                  {open.actor_id ? (
-                    <CopyButton value={open.actor_id} label={t("audit:fields.actor")} />
-                  ) : null}
-                </dd>
-                <dt className="text-muted-foreground">{t("audit:fields.role")}</dt>
-                <dd>{open.actor_role ? roleLabel(open.actor_role) : "—"}</dd>
-                <dt className="text-muted-foreground">{t("audit:fields.resource")}</dt>
-                <dd className="flex flex-wrap items-center gap-1">
-                  <span>{resourceTypeLabel(open.resource_type)}</span>
-                  {open.resource_id
-                    ? (() => {
-                        const target = resolveResourceLink(open);
-                        return (
-                          <>
-                            {target ? (
-                              <Link
-                                to={target.to as never}
-                                params={("params" in target ? target.params : undefined) as never}
-                                search={("search" in target ? target.search : undefined) as never}
-                                onClick={() => setOpen(null)}
-                                className="font-mono text-primary underline-offset-4 hover:underline"
-                              >
-                                {open.resource_id}
-                              </Link>
-                            ) : (
-                              <span className="font-mono text-muted-foreground">
-                                {open.resource_id}
-                              </span>
-                            )}
-                            <CopyButton
-                              value={open.resource_id}
-                              label={t("audit:fields.resource")}
-                            />
-                          </>
-                        );
-                      })()
-                    : null}
-                </dd>
-                <dt className="text-muted-foreground">{t("audit:fields.result")}</dt>
-                <dd>{t(`audit:results.${open.result}`)}</dd>
-                <dt className="text-muted-foreground">{t("audit:fields.ip")}</dt>
-                <dd className="font-mono">{open.ip || "—"}</dd>
-                <dt className="text-muted-foreground">{t("audit:fields.userAgent")}</dt>
-                <dd className="break-all">{open.user_agent || "—"}</dd>
-                <dt className="text-muted-foreground">{t("audit:fields.params")}</dt>
-                <dd className="relative">
-                  <div className="absolute top-1.5 right-1.5">
-                    <CopyButton
-                      value={JSON.stringify(open.params, null, 2)}
-                      label={t("audit:fields.params")}
-                    />
-                  </div>
-                  <pre className="max-h-80 overflow-auto rounded-md bg-muted p-2 pr-9 font-mono text-xs whitespace-pre-wrap">
-                    {JSON.stringify(open.params, null, 2)}
-                  </pre>
-                </dd>
-              </dl>
-            </>
-          ) : null}
-        </SheetContent>
-      </Sheet>
-    </div>
+              </dd>
+              <dt className="text-muted-foreground">{t("audit:fields.result")}</dt>
+              <dd>{t(`audit:results.${open.result}`)}</dd>
+              <dt className="text-muted-foreground">{t("audit:fields.ip")}</dt>
+              <dd className="font-mono">{open.ip || "—"}</dd>
+              <dt className="text-muted-foreground">{t("audit:fields.userAgent")}</dt>
+              <dd className="break-all">{open.user_agent || "—"}</dd>
+              <dt className="text-muted-foreground">{t("audit:fields.params")}</dt>
+              <dd className="relative">
+                <div className="absolute top-1.5 right-1.5">
+                  <CopyButton value={formattedParams} label={t("audit:fields.params")} />
+                </div>
+                <pre className="max-h-80 overflow-auto rounded-md bg-muted p-2 pr-9 font-mono text-xs whitespace-pre-wrap">
+                  {formattedParams}
+                </pre>
+              </dd>
+            </dl>
+          </>
+        ) : null}
+      </SheetContent>
+    </Sheet>
   );
 }

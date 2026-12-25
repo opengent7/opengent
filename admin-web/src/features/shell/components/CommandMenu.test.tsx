@@ -9,30 +9,35 @@ import { useShellStore } from "~/features/shell/store";
 
 const mocks = vi.hoisted(() => ({
   navigate: vi.fn(),
+  locationCalls: vi.fn(),
   pathname: "/t/acme",
   access: null as TenantAccess | null,
   platform: false,
+  tenants: [
+    {
+      id: "tnt_acme",
+      slug: "acme",
+      name: "Acme",
+      status: "active" as const,
+      role: "tenant_admin" as const,
+      managed_project_ids: [] as string[],
+    },
+  ],
 }));
 
 vi.mock("@tanstack/react-router", async (importOriginal) => ({
   ...(await importOriginal<typeof import("@tanstack/react-router")>()),
   useNavigate: () => mocks.navigate,
-  useLocation: () => ({ pathname: mocks.pathname }),
+  useLocation: () => {
+    mocks.locationCalls();
+    return { pathname: mocks.pathname };
+  },
 }));
 
 vi.mock("~/features/shell/context", () => ({
   useMe: () => ({
     user: { id: "usr_1", email: "admin@acme.test", is_super_admin: true },
-    tenants: [
-      {
-        id: "tnt_acme",
-        slug: "acme",
-        name: "Acme",
-        status: "active",
-        role: "tenant_admin",
-        managed_project_ids: [],
-      },
-    ],
+    tenants: mocks.tenants,
   }),
   useCurrentAccess: () => mocks.access,
   useCurrentTenant: () => ({
@@ -74,9 +79,20 @@ beforeAll(() => {
 
 beforeEach(() => {
   mocks.navigate.mockReset();
+  mocks.locationCalls.mockReset();
   mocks.pathname = "/t/acme";
   mocks.access = ADMIN;
   mocks.platform = false;
+  mocks.tenants = [
+    {
+      id: "tnt_acme",
+      slug: "acme",
+      name: "Acme",
+      status: "active",
+      role: "tenant_admin",
+      managed_project_ids: [],
+    },
+  ];
   useShellStore.setState({ commandOpen: true, lastConsolePath: null });
 });
 
@@ -235,6 +251,47 @@ describe("CommandMenu merged sub-view aliases", () => {
     expect(mocks.navigate).toHaveBeenCalledWith({
       to: "/t/acme/users",
       search: { q: "alice" },
+    });
+  });
+
+  it("short-circuits closed state without calling useLocation and mounts on Cmd+K", async () => {
+    const user = userEvent.setup();
+    useShellStore.setState({ commandOpen: false });
+    const { container } = renderMenu();
+
+    expect(container.firstChild).toBeNull();
+    expect(mocks.locationCalls).not.toHaveBeenCalled();
+
+    await user.keyboard("{Meta>}k{/Meta}");
+    expect(await screen.findByRole("combobox")).toBeVisible();
+    expect(mocks.locationCalls).toHaveBeenCalled();
+  });
+
+  it("caps large tenant lists to 60 items while keeping deep matches searchable", async () => {
+    const user = userEvent.setup();
+    mocks.tenants = Array.from({ length: 150 }, (_, i) => ({
+      id: `tnt_${i}`,
+      slug: `tenant-${i}`,
+      name: `Tenant Org ${i}`,
+      status: "active",
+      role: "tenant_admin",
+      managed_project_ids: [],
+    }));
+    renderMenu();
+
+    const input = await screen.findByRole("combobox");
+    const tenantOptions = screen
+      .getAllByRole("option")
+      .filter((el) => el.textContent?.startsWith("Tenant Org "));
+    expect(tenantOptions).toHaveLength(59);
+    expect(screen.getByText(/60.*151/)).toBeVisible();
+
+    await user.type(input, "Tenant Org 142");
+    const match = await screen.findByRole("option", { name: "Tenant Org 142" });
+    await user.click(match);
+    expect(mocks.navigate).toHaveBeenCalledWith({
+      to: "/t/$tenantSlug",
+      params: { tenantSlug: "tenant-142" },
     });
   });
 });

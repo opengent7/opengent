@@ -1,7 +1,7 @@
 import { useQuery } from "@tanstack/react-query";
 import type { ColumnDef } from "@tanstack/react-table";
 import { BoxesIcon, PlusIcon, SearchIcon, XIcon } from "~/components/icons";
-import { useState } from "react";
+import { useDeferredValue, useState } from "react";
 import { useTranslation } from "react-i18next";
 
 import { api } from "~/api/client";
@@ -51,7 +51,8 @@ export function CatalogTable({ tenant, provider }: CatalogTableProps) {
   const [editing, setEditing] = useState<CatalogEntry | "new" | null>(null);
   const [deleting, setDeleting] = useState<CatalogEntry | null>(null);
   const [searchText, setSearchText] = useState("");
-  const needle = searchText.trim().toLowerCase();
+  const deferredSearch = useDeferredValue(searchText);
+  const needle = deferredSearch.trim().toLowerCase();
   const allEntriesQuery = useQuery({
     ...allCatalogEntriesQuery(tenant, provider.id),
     enabled: Boolean(needle),
