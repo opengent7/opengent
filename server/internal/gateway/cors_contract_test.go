@@ -432,7 +432,9 @@ func verifyLiveHTTPCorsContract(src string, allowedOrigins []string) []string {
 		}
 	}
 
-	exposedLiterals, err := resolveArrayStrings(mod, "browserApiCorsExposedHeaders", nil)
+	exposedLiterals, err := resolveArrayStrings(mod, "browserApiCorsExposedHeaders", map[string]knownTSImport{
+		"ORCHESTRATION_EVENT_LOG_ID_HEADER": {from: "@t3tools/contracts/environment", value: "x-t3-event-log-id"},
+	})
 	if err != nil {
 		return append(errs, err.Error())
 	}
