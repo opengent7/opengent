@@ -249,6 +249,7 @@ func listProjectGatewayRoutesForProtocols(ctx context.Context, q *sqlc.Queries, 
 	}
 	var allowed []group
 	var providerIDs []string
+	seenProviders := map[string]struct{}{}
 	for _, g := range groups {
 		if !domain.ProjectAllowed(g.AllowedProjectIds, projectID) {
 			continue
@@ -258,7 +259,8 @@ func listProjectGatewayRoutesForProtocols(ctx context.Context, q *sqlc.Queries, 
 			return out, fmt.Errorf("decode members of route group %s: %w", g.RouteGroupID, err)
 		}
 		for _, m := range members {
-			if !slices.Contains(providerIDs, m.ProviderID) {
+			if _, seen := seenProviders[m.ProviderID]; !seen {
+				seenProviders[m.ProviderID] = struct{}{}
 				providerIDs = append(providerIDs, m.ProviderID)
 			}
 		}
@@ -275,6 +277,7 @@ func listProjectGatewayRoutesForProtocols(ctx context.Context, q *sqlc.Queries, 
 	if err != nil {
 		return out, err
 	}
+	catalog := newCatalogIndex(entries)
 	accounts, err := q.ListModelRouteAccounts(ctx, sqlc.ListModelRouteAccountsParams{TenantID: tenantID, ProviderIds: providerIDs})
 	if err != nil {
 		return out, err
@@ -303,7 +306,7 @@ func listProjectGatewayRoutesForProtocols(ctx context.Context, q *sqlc.Queries, 
 					return false
 				}
 				up := wire.Protocol(m.Protocol)
-				_, servedByCatalog := catalogServes(entries, m)
+				_, servedByCatalog := catalog.serves(m)
 				return servedByCatalog && (up == client || translate.Supported(client, up))
 			}) {
 				continue
@@ -459,13 +462,15 @@ func tenantGatewayProtocols(ctx context.Context, q *sqlc.Queries, tenantID strin
 	}
 	var parsed []group
 	var providerIDs []string
+	seenProviders := map[string]struct{}{}
 	for _, g := range groups {
 		var members []domain.RouteMember
 		if err := json.Unmarshal(g.MembersSnapshot, &members); err != nil {
 			return nil, fmt.Errorf("decode members of route group %s: %w", g.RouteGroupID, err)
 		}
 		for _, m := range members {
-			if !slices.Contains(providerIDs, m.ProviderID) {
+			if _, seen := seenProviders[m.ProviderID]; !seen {
+				seenProviders[m.ProviderID] = struct{}{}
 				providerIDs = append(providerIDs, m.ProviderID)
 			}
 		}
@@ -482,6 +487,7 @@ func tenantGatewayProtocols(ctx context.Context, q *sqlc.Queries, tenantID strin
 	if err != nil {
 		return nil, err
 	}
+	catalog := newCatalogIndex(entries)
 	accounts, err := q.ListModelRouteAccounts(ctx, sqlc.ListModelRouteAccountsParams{TenantID: tenantID, ProviderIds: providerIDs})
 	if err != nil {
 		return nil, err
@@ -509,7 +515,7 @@ func tenantGatewayProtocols(ctx context.Context, q *sqlc.Queries, tenantID strin
 					return false
 				}
 				up := wire.Protocol(m.Protocol)
-				_, servedByCatalog := catalogServes(entries, m)
+				_, servedByCatalog := catalog.serves(m)
 				return servedByCatalog && (up == client || translate.Supported(client, up))
 			}) {
 				out = append(out, proto)
@@ -531,13 +537,15 @@ func tenantGatewayProviderTypes(ctx context.Context, q *sqlc.Queries, tenantID s
 	}
 	var parsed []group
 	var providerIDs []string
+	seenProviders := map[string]struct{}{}
 	for _, g := range groups {
 		var members []domain.RouteMember
 		if err := json.Unmarshal(g.MembersSnapshot, &members); err != nil {
 			return nil, fmt.Errorf("decode members of route group %s: %w", g.RouteGroupID, err)
 		}
 		for _, m := range members {
-			if !slices.Contains(providerIDs, m.ProviderID) {
+			if _, seen := seenProviders[m.ProviderID]; !seen {
+				seenProviders[m.ProviderID] = struct{}{}
 				providerIDs = append(providerIDs, m.ProviderID)
 			}
 		}
@@ -554,6 +562,7 @@ func tenantGatewayProviderTypes(ctx context.Context, q *sqlc.Queries, tenantID s
 	if err != nil {
 		return nil, err
 	}
+	catalog := newCatalogIndex(entries)
 	accounts, err := q.ListModelRouteAccounts(ctx, sqlc.ListModelRouteAccountsParams{TenantID: tenantID, ProviderIds: providerIDs})
 	if err != nil {
 		return nil, err
@@ -595,7 +604,7 @@ func tenantGatewayProviderTypes(ctx context.Context, q *sqlc.Queries, tenantID s
 					return false
 				}
 				up := wire.Protocol(m.Protocol)
-				_, servedByCatalog := catalogServes(entries, m)
+				_, servedByCatalog := catalog.serves(m)
 				return servedByCatalog && (up == ap.client || translate.Supported(ap.client, up))
 			}) {
 				add(ap.providerType)

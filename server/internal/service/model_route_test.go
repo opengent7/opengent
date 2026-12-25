@@ -84,3 +84,111 @@ func BenchmarkCatalogResolution(b *testing.B) {
 		}
 	})
 }
+
+func BenchmarkHighFanoutCatalogRoutes(b *testing.B) {
+	const (
+		numProviders = 40
+		modelsPerPro = 50
+		numGroups    = 100
+		membersPerG  = 8
+	)
+	entries := make([]sqlc.ListModelRouteCatalogEntriesRow, 0, numProviders*modelsPerPro)
+	for p := range numProviders {
+		pid := fmt.Sprintf("mgw_%03d", p)
+		for m := range modelsPerPro {
+			entries = append(entries, sqlc.ListModelRouteCatalogEntriesRow{
+				ID:           fmt.Sprintf("mce_%03d_%03d", p, m),
+				ProviderID:   pid,
+				BackendModel: fmt.Sprintf("model-%03d", m),
+				Protocols:    []string{domain.GatewayProtocolChat, domain.GatewayProtocolResponses, domain.GatewayProtocolAnthropic},
+			})
+		}
+	}
+	type groupMembers struct {
+		members []domain.RouteMember
+	}
+	groups := make([]groupMembers, numGroups)
+	for g := range numGroups {
+		ms := make([]domain.RouteMember, membersPerG)
+		for j := range membersPerG {
+			p := (g*membersPerG + j) % numProviders
+			m := (g + j*7) % modelsPerPro
+			ms[j] = domain.RouteMember{
+				ProviderID:   fmt.Sprintf("mgw_%03d", p),
+				BackendModel: fmt.Sprintf("model-%03d", m),
+				Protocol:     domain.GatewayProtocolResponses,
+			}
+		}
+		groups[g] = groupMembers{members: ms}
+	}
+	protocols := []string{
+		domain.GatewayProtocolAnthropic,
+		domain.GatewayProtocolResponses,
+		domain.GatewayProtocolChat,
+		"gemini",
+	}
+
+	b.Run("2000entries-100groups-8members-4protos/before-linear-scan", func(b *testing.B) {
+		for b.Loop() {
+			var providerIDs []string
+			for _, g := range groups {
+				for _, m := range g.members {
+					if !containsStr(providerIDs, m.ProviderID) {
+						providerIDs = append(providerIDs, m.ProviderID)
+					}
+				}
+			}
+			hits := 0
+			for _, g := range groups {
+				for range protocols {
+					for _, m := range g.members {
+						if _, ok := catalogServes(entries, m); ok {
+							hits++
+						}
+					}
+				}
+			}
+			if hits != numGroups*len(protocols)*membersPerG || len(providerIDs) != numProviders {
+				b.Fatalf("hits=%d providers=%d", hits, len(providerIDs))
+			}
+		}
+	})
+
+	b.Run("2000entries-100groups-8members-4protos/after-catalog-index", func(b *testing.B) {
+		for b.Loop() {
+			seen := make(map[string]struct{}, numProviders)
+			var providerIDs []string
+			for _, g := range groups {
+				for _, m := range g.members {
+					if _, ok := seen[m.ProviderID]; !ok {
+						seen[m.ProviderID] = struct{}{}
+						providerIDs = append(providerIDs, m.ProviderID)
+					}
+				}
+			}
+			catalog := newCatalogIndex(entries)
+			hits := 0
+			for _, g := range groups {
+				for range protocols {
+					for _, m := range g.members {
+						if _, ok := catalog.serves(m); ok {
+							hits++
+						}
+					}
+				}
+			}
+			if hits != numGroups*len(protocols)*membersPerG || len(providerIDs) != numProviders {
+				b.Fatalf("hits=%d providers=%d", hits, len(providerIDs))
+			}
+		}
+	})
+}
+
+func containsStr(ss []string, target string) bool {
+	for _, s := range ss {
+		if s == target {
+			return true
+		}
+	}
+	return false
+}
