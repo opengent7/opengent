@@ -5,6 +5,7 @@ import { HammerIcon, SearchIcon, XIcon } from "~/components/icons";
 import { useTranslation } from "react-i18next";
 
 import { api } from "~/api/client";
+import { backoffPollInterval } from "~/api/polling";
 import { DataTable } from "~/components/DataTable";
 import { FilterSelect } from "~/components/FilterSelect";
 import { StatusBadge } from "~/components/StatusBadge";
@@ -56,7 +57,10 @@ export function ImageBuildQueue({ search, onSearchChange }: ImageBuildQueueProps
       }),
     placeholderData: keepPreviousData,
     refetchInterval: (q) =>
-      q.state.data?.items.some((b) => ACTIVE.has(b.status)) ? POLL_MS : false,
+      backoffPollInterval(
+        q.state.data?.items.some((b) => ACTIVE.has(b.status)) ? POLL_MS : false,
+        q,
+      ),
   });
   const set = (patch: Partial<ImageBuildQueueSearch>) =>
     onSearchChange({ ...search, ...patch, cursor: undefined });

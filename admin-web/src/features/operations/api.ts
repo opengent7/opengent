@@ -1,6 +1,7 @@
 import { keepPreviousData, queryOptions } from "@tanstack/react-query";
 
 import { api } from "~/api/client";
+import { backoffPollInterval } from "~/api/polling";
 import type { OperationActorTypeFilter, OperationStatusFilter } from "~/features/operations/search";
 import { tenantKeys } from "~/features/tenants/api";
 
@@ -39,9 +40,12 @@ export const operationsListQuery = (
       }),
     placeholderData: keepPreviousData,
     refetchInterval: (query) =>
-      query.state.data?.items.some((op) => ["pending", "running"].includes(op.status))
-        ? 5_000
-        : false,
+      backoffPollInterval(
+        query.state.data?.items.some((op) => ["pending", "running"].includes(op.status))
+          ? 5_000
+          : false,
+        query,
+      ),
   });
 
 export const operationQuery = (tenant: string, operation: string) =>
@@ -54,5 +58,8 @@ export const operationQuery = (tenant: string, operation: string) =>
         signal,
       }),
     refetchInterval: (query) =>
-      query.state.data && ["pending", "running"].includes(query.state.data.status) ? 1500 : false,
+      backoffPollInterval(
+        query.state.data && ["pending", "running"].includes(query.state.data.status) ? 1500 : false,
+        query,
+      ),
   });

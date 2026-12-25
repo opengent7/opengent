@@ -5,6 +5,7 @@ import { ListIcon, RefreshCwIcon, SearchIcon, StethoscopeIcon, XIcon } from "~/c
 import { useState } from "react";
 import { useTranslation } from "react-i18next";
 
+import { backoffPollInterval } from "~/api/polling";
 import { DataTable } from "~/components/DataTable";
 import { StatusBadge } from "~/components/StatusBadge";
 import { Badge } from "~/components/ui/badge";
@@ -103,7 +104,7 @@ export function LlmRequestsTable({ access, filters, search, onSearch }: LlmReque
   });
   const requests = useQuery({
     ...llmUsageRequestsQuery(access.tenant.id, requestFilters, search.req_cursor),
-    refetchInterval: autoRefresh ? 10_000 : false,
+    refetchInterval: (q) => backoffPollInterval(autoRefresh ? 10_000 : false, q),
   });
   const pagination = useCursorPage(
     search.req_cursor,

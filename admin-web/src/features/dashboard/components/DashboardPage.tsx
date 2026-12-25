@@ -50,6 +50,7 @@ import {
 import { DashboardFeeds } from "~/features/dashboard/components/DashboardFeeds";
 import { TenantSetupChecklist } from "~/features/dashboard/components/TenantSetupChecklist";
 import { targetsQuery, useAllNodes } from "~/features/machines/api";
+import { isReadOnlyPool } from "~/features/machines/pool";
 import { useCurrentAccess } from "~/features/shell/context";
 import { useTenantPendingCounts } from "~/features/shell/pending";
 import { llmUsageOverviewQuery } from "~/features/usage/api";
@@ -107,7 +108,8 @@ export function DashboardPage({ tenant, days: controlledDays, onDaysChange }: Da
   const hasPendingScope = pending.hasScope;
 
   const targets = useQuery(targetsQuery(tenant));
-  const nodes = useAllNodes(tenant, targets.data?.items);
+  const ownTargets = targets.data?.items.filter((x) => !isReadOnlyPool(x, tenant));
+  const nodes = useAllNodes(tenant, ownTargets);
   const instances = useQuery(dashboardInstanceStatsQuery(tenant));
   const quota = useQuery(tenantQuotaQuery(tenant));
   const { timeZone } = useTimeZoneFormats();

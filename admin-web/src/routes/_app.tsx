@@ -1,6 +1,7 @@
 import { createFileRoute, Link, redirect } from "@tanstack/react-router";
 import { useTranslation } from "react-i18next";
 
+import { ensureRouteQueryData } from "~/api/queryClient";
 import { buttonVariants } from "~/components/ui/button";
 import {
   Empty,
@@ -58,7 +59,7 @@ export const Route = createFileRoute("/_app")({
     if (!(await restoreSession())) {
       throw redirect({ to: "/login", search: { redirect: location.href } });
     }
-    const me = await context.queryClient.ensureQueryData(meQuery());
+    const me = await ensureRouteQueryData(context.queryClient, meQuery());
     if (me.user.must_change_password) throw redirect({ to: "/change-password" });
     return { me };
   },

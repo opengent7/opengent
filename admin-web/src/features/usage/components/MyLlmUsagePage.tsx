@@ -7,6 +7,7 @@ import { useState } from "react";
 import { useTranslation } from "react-i18next";
 import { Bar, BarChart, CartesianGrid, XAxis, YAxis } from "recharts";
 
+import { backoffPollInterval } from "~/api/polling";
 import { DataTable } from "~/components/DataTable";
 import { ErrorAlert } from "~/components/ErrorAlert";
 import { HelpTip } from "~/components/HelpTip";
@@ -152,7 +153,7 @@ export function MyLlmUsagePage({ search }: { search: MyLlmUsageSearch }) {
   const requests = useQuery({
     ...myLlmUsageRequestsQuery(me.user.id, tenant ?? "", requestFilters, search.cursor),
     enabled: tenant !== undefined && valid,
-    refetchInterval: autoRefresh ? 10_000 : false,
+    refetchInterval: (q) => backoffPollInterval(autoRefresh ? 10_000 : false, q),
   });
   const pagination = useCursorPage(
     search.cursor,

@@ -2,6 +2,7 @@ import type { components } from "@opengent/sdk";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 
 import { api } from "~/api/client";
+import { backoffPollInterval } from "~/api/polling";
 import { getSessionEpoch } from "~/features/auth/session";
 import { tenantKeys } from "~/features/tenants/api";
 
@@ -38,9 +39,12 @@ export function useBreakGlassGrants(tenantId: string, instanceId: string, cursor
         query: { instance_id: instanceId, kind: "break_glass", page_size: 20, page_token: cursor },
       }),
     refetchInterval: (query) =>
-      query.state.data?.items.some((grant) => ["pending", "active"].includes(grant.status))
-        ? 15_000
-        : false,
+      backoffPollInterval(
+        query.state.data?.items.some((grant) => ["pending", "active"].includes(grant.status))
+          ? 15_000
+          : false,
+        query,
+      ),
   });
 }
 
@@ -54,7 +58,12 @@ export function useBreakGlassGrant(tenantId: string, grantId: string) {
       }),
     enabled: Boolean(tenantId && grantId),
     refetchInterval: (query) =>
-      query.state.data && ["pending", "active"].includes(query.state.data.status) ? 15_000 : false,
+      backoffPollInterval(
+        query.state.data && ["pending", "active"].includes(query.state.data.status)
+          ? 15_000
+          : false,
+        query,
+      ),
   });
 }
 

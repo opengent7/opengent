@@ -1,12 +1,14 @@
-import { renderHook, waitFor } from "@testing-library/react";
 import { QueryClient } from "@tanstack/react-query";
+import { renderHook, waitFor } from "@testing-library/react";
 import { act } from "react";
-import { beforeEach, describe, expect, it, vi } from "vite-plus/test";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vite-plus/test";
 
 const mocks = vi.hoisted(() => ({
   upgrade: vi.fn(),
   archive: vi.fn(),
   rebuild: vi.fn(),
+  stop: vi.fn(),
+  getOperation: vi.fn(),
   invalidateQueries: vi.fn(() => Promise.resolve()),
   navigate: vi.fn(),
   restore: vi.fn(),
@@ -14,7 +16,6 @@ const mocks = vi.hoisted(() => ({
   toastUpdate: vi.fn(),
   toastClose: vi.fn(),
   transfer: vi.fn(),
-  waitForOperation: vi.fn(),
 }));
 
 vi.mock("~/api/client", () => ({
@@ -24,7 +25,9 @@ vi.mock("~/api/client", () => ({
       archive: mocks.archive,
       rebuild: mocks.rebuild,
       restore: mocks.restore,
+      stop: mocks.stop,
       transfer: mocks.transfer,
+      getOperation: mocks.getOperation,
     },
   },
 }));
@@ -45,27 +48,40 @@ vi.mock("@tanstack/react-query", async (importOriginal) => {
   };
 });
 
-vi.mock("@opengent/sdk", async (importOriginal) => {
-  const actual = await importOriginal<typeof import("@opengent/sdk")>();
-  return { ...actual, waitForOperation: mocks.waitForOperation };
-});
-
 import { dashboardKeys } from "~/features/dashboard/api";
 import { instanceKeys } from "~/features/instances/api";
-import { operationKeys } from "~/features/operations/api";
 import {
   abortActiveOperationPollers,
+  BULK_ACTION_CONCURRENCY,
+  BULK_POLL_BATCH_SIZE,
   invalidateInstanceViews,
   useBulkInstanceAction,
   useInstanceAction,
 } from "~/features/instances/useInstanceAction";
+import { operationKeys } from "~/features/operations/api";
+
+function setDocumentHidden(hidden: boolean): void {
+  Object.defineProperty(document, "hidden", { value: hidden, configurable: true });
+  Object.defineProperty(document, "visibilityState", {
+    value: hidden ? "hidden" : "visible",
+    configurable: true,
+  });
+  document.dispatchEvent(new Event("visibilitychange"));
+}
 
 beforeEach(() => {
   vi.clearAllMocks();
+  setDocumentHidden(false);
   mocks.archive.mockResolvedValue({ operation: { id: "op_archive", status: "queued" } });
   mocks.restore.mockResolvedValue({ operation: { id: "op_restore", status: "queued" } });
   mocks.transfer.mockResolvedValue({ id: "ins_1", name: "Development" });
-  mocks.waitForOperation.mockResolvedValue({ id: "op_1", status: "succeeded" });
+  mocks.getOperation.mockResolvedValue({ id: "op_1", status: "succeeded" });
+});
+
+afterEach(() => {
+  abortActiveOperationPollers();
+  setDocumentHidden(false);
+  vi.useRealTimers();
 });
 
 describe("invalidateInstanceViews", () => {
@@ -110,11 +126,13 @@ describe("invalidateInstanceViews", () => {
 
 describe("useInstanceAction", () => {
   it("offers to confirm restoring an earlier snapshot when the tenant requires it", async () => {
-    const { OpenGentOperationError } = await import("@opengent/sdk");
     mocks.rebuild.mockResolvedValue({ operation: { id: "op_rebuild", status: "queued" } });
-    mocks.waitForOperation.mockRejectedValueOnce(
-      new OpenGentOperationError("op_rebuild", "SNAPSHOT_FALLBACK_NOT_CONFIRMED", "confirm"),
-    );
+    mocks.getOperation.mockResolvedValueOnce({
+      id: "op_rebuild",
+      status: "failed",
+      error_code: "SNAPSHOT_FALLBACK_NOT_CONFIRMED",
+      error_message: "confirm",
+    });
     const { result } = renderHook(() => useInstanceAction("acme"));
 
     await act(() => result.current("rebuild", { id: "ins_1", name: "Development" }));
@@ -151,11 +169,13 @@ describe("useInstanceAction", () => {
       headers: { "X-OpenGent-Tenant": "acme", "Idempotency-Key": expect.any(String) },
     });
     expect(mocks.toastAdd).toHaveBeenCalledWith(expect.objectContaining({ type: "loading" }));
-    expect(mocks.waitForOperation).toHaveBeenCalledWith(expect.any(Object), "op_restore", {
-      intervalMs: 1500,
-      headers: { "X-OpenGent-Tenant": "acme" },
-      signal: expect.any(AbortSignal),
-    });
+    await waitFor(() =>
+      expect(mocks.getOperation).toHaveBeenCalledWith({
+        path: { operation: "op_restore" },
+        headers: { "X-OpenGent-Tenant": "acme" },
+        signal: expect.any(AbortSignal),
+      }),
+    );
   });
 
   it("includes target_id for cross-target rebuild and omits it when empty", async () => {
@@ -223,11 +243,13 @@ describe("useInstanceAction", () => {
       body: { reason: "Offboarding" },
     });
     expect(mocks.toastAdd).toHaveBeenCalledWith(expect.objectContaining({ type: "loading" }));
-    expect(mocks.waitForOperation).toHaveBeenCalledWith(expect.any(Object), "op_archive", {
-      intervalMs: 1500,
-      headers: { "X-OpenGent-Tenant": "acme" },
-      signal: expect.any(AbortSignal),
-    });
+    await waitFor(() =>
+      expect(mocks.getOperation).toHaveBeenCalledWith({
+        path: { operation: "op_archive" },
+        headers: { "X-OpenGent-Tenant": "acme" },
+        signal: expect.any(AbortSignal),
+      }),
+    );
   });
 
   it("sends the new owner and invalidates the instance views", async () => {
@@ -248,7 +270,7 @@ describe("useInstanceAction", () => {
     expect(mocks.invalidateQueries).toHaveBeenCalledWith({
       queryKey: dashboardKeys.instanceStats("acme"),
     });
-    expect(mocks.waitForOperation).not.toHaveBeenCalled();
+    expect(mocks.getOperation).not.toHaveBeenCalled();
     expect(mocks.toastAdd).toHaveBeenCalledWith(expect.objectContaining({ type: "success" }));
   });
 });
@@ -273,7 +295,7 @@ describe("Runtime upgrade responses", () => {
         headers: expect.objectContaining({ "X-OpenGent-Tenant": "acme" }),
       }),
     );
-    expect(mocks.waitForOperation).not.toHaveBeenCalled();
+    expect(mocks.getOperation).not.toHaveBeenCalled();
     expect(mocks.toastAdd).toHaveBeenCalledWith(
       expect.objectContaining({ type: "success", title: "将在下次启动时生效" }),
     );
@@ -292,7 +314,7 @@ describe("Runtime upgrade responses", () => {
         { runtimeVersionId: "rtv_2" },
       ),
     );
-    expect(mocks.waitForOperation).not.toHaveBeenCalled();
+    expect(mocks.getOperation).not.toHaveBeenCalled();
     expect(mocks.toastAdd).toHaveBeenCalledWith(
       expect.objectContaining({
         type: "info",
@@ -305,7 +327,7 @@ describe("Runtime upgrade responses", () => {
   it("tracks the restart operation for asynchronous upgrades without blocking caller resolution", async () => {
     let finishOp: (() => void) | undefined;
     mocks.upgrade.mockResolvedValue({ operation: { id: "op_upgrade", status: "running" } });
-    mocks.waitForOperation.mockImplementationOnce(
+    mocks.getOperation.mockImplementationOnce(
       () =>
         new Promise((resolve) => {
           finishOp = () => resolve({ id: "op_upgrade", status: "succeeded" });
@@ -319,11 +341,13 @@ describe("Runtime upgrade responses", () => {
         { runtimeVersionId: "rtv_2" },
       ),
     );
-    expect(mocks.waitForOperation).toHaveBeenCalledWith(expect.anything(), "op_upgrade", {
-      intervalMs: 1500,
-      headers: { "X-OpenGent-Tenant": "acme" },
-      signal: expect.any(AbortSignal),
-    });
+    await waitFor(() =>
+      expect(mocks.getOperation).toHaveBeenCalledWith({
+        path: { operation: "op_upgrade" },
+        headers: { "X-OpenGent-Tenant": "acme" },
+        signal: expect.any(AbortSignal),
+      }),
+    );
     expect(mocks.toastAdd).toHaveBeenCalledWith(
       expect.objectContaining({
         type: "loading",
@@ -342,20 +366,19 @@ describe("Runtime upgrade responses", () => {
 
   it("aborts active operation polling on tenant switch and distinguishes network poll failure from operation failure", async () => {
     let capturedSignal: AbortSignal | undefined;
-    mocks.waitForOperation.mockImplementationOnce(
-      (_client: unknown, _opId: string, opts?: { signal?: AbortSignal }) => {
-        capturedSignal = opts?.signal;
-        return new Promise((_resolve, reject) => {
-          opts?.signal?.addEventListener("abort", () =>
-            reject(new DOMException("Aborted", "AbortError")),
-          );
-        });
-      },
-    );
+    mocks.getOperation.mockImplementationOnce((opts?: { signal?: AbortSignal }) => {
+      capturedSignal = opts?.signal;
+      return new Promise((_resolve, reject) => {
+        opts?.signal?.addEventListener("abort", () =>
+          reject(new DOMException("Aborted", "AbortError")),
+        );
+      });
+    });
     const { result, rerender } = renderHook(({ tenant }) => useInstanceAction(tenant), {
       initialProps: { tenant: "acme" },
     });
     await act(() => result.current("restore", { id: "ins_1", name: "Development" }));
+    await waitFor(() => expect(capturedSignal).toBeDefined());
     expect(capturedSignal?.aborted).toBe(false);
 
     rerender({ tenant: "beta" });
@@ -363,7 +386,7 @@ describe("Runtime upgrade responses", () => {
     await waitFor(() => expect(mocks.toastClose).toHaveBeenCalledWith("toast"));
     expect(mocks.toastUpdate).not.toHaveBeenCalled();
 
-    mocks.waitForOperation.mockRejectedValueOnce(new Error("network offline"));
+    mocks.getOperation.mockRejectedValueOnce(new Error("network offline"));
     await act(() => result.current("restore", { id: "ins_2", name: "Staging" }));
     await waitFor(() =>
       expect(mocks.toastUpdate).toHaveBeenCalledWith(
@@ -389,7 +412,7 @@ describe("Runtime upgrade responses", () => {
     await act(async () => {
       await pending;
     });
-    expect(mocks.waitForOperation).not.toHaveBeenCalled();
+    expect(mocks.getOperation).not.toHaveBeenCalled();
     expect(mocks.toastAdd).not.toHaveBeenCalled();
 
     mocks.restore.mockImplementationOnce(
@@ -405,24 +428,22 @@ describe("Runtime upgrade responses", () => {
     await act(async () => {
       await pending2;
     });
-    expect(mocks.waitForOperation).not.toHaveBeenCalled();
+    expect(mocks.getOperation).not.toHaveBeenCalled();
   });
 
   it("allows two components to poll the same operation without cancelling each other", async () => {
     const signals: AbortSignal[] = [];
-    mocks.waitForOperation.mockImplementation(
-      (_client: unknown, _opId: string, opts?: { signal?: AbortSignal }) => {
-        if (opts?.signal) signals.push(opts.signal);
-        return new Promise(() => undefined);
-      },
-    );
+    mocks.getOperation.mockImplementation((opts?: { signal?: AbortSignal }) => {
+      if (opts?.signal) signals.push(opts.signal);
+      return new Promise(() => undefined);
+    });
     const a = renderHook(() => useInstanceAction("acme"));
     const b = renderHook(() => useInstanceAction("acme"));
 
     await act(() => a.result.current("restore", { id: "ins_1", name: "Development" }));
     await act(() => b.result.current("restore", { id: "ins_1", name: "Development" }));
 
-    expect(signals).toHaveLength(2);
+    await waitFor(() => expect(signals).toHaveLength(2));
     expect(signals[0]?.aborted).toBe(false);
     expect(signals[1]?.aborted).toBe(false);
 
@@ -433,15 +454,17 @@ describe("Runtime upgrade responses", () => {
   });
 
   it("reports unknown bulk poll outcomes separately from confirmed failures", async () => {
-    const { OpenGentOperationError } = await import("@opengent/sdk");
     mocks.restore
       .mockResolvedValueOnce({ operation: { id: "op_ok", status: "queued" } })
       .mockResolvedValueOnce({ operation: { id: "op_fail", status: "queued" } })
       .mockResolvedValueOnce({ operation: { id: "op_unknown", status: "queued" } });
-    mocks.waitForOperation
-      .mockResolvedValueOnce({ id: "op_ok", status: "succeeded" })
-      .mockRejectedValueOnce(new OpenGentOperationError("op_fail", "FAILED", "boom"))
-      .mockRejectedValueOnce(new Error("network offline"));
+    mocks.getOperation.mockImplementation(async (args: { path: { operation: string } }) => {
+      if (args.path.operation === "op_ok") return { id: "op_ok", status: "succeeded" };
+      if (args.path.operation === "op_fail") {
+        return { id: "op_fail", status: "failed", error_code: "FAILED", error_message: "boom" };
+      }
+      throw new Error("network offline");
+    });
 
     const { result } = renderHook(() => useBulkInstanceAction("acme"));
     await act(() =>
@@ -457,6 +480,78 @@ describe("Runtime upgrade responses", () => {
         type: "warning",
         title: expect.stringMatching(/1.*1.*1/),
       }),
+    );
+  });
+
+  it("bounds bulk POST concurrency and pauses bulk polling while document is hidden", async () => {
+    vi.useFakeTimers();
+    let inFlightPosts = 0;
+    let maxInFlightPosts = 0;
+    const resolvers: Array<() => void> = [];
+
+    mocks.stop.mockImplementation(
+      (args: { path: { instance: string } }) =>
+        new Promise((resolve) => {
+          inFlightPosts += 1;
+          maxInFlightPosts = Math.max(maxInFlightPosts, inFlightPosts);
+          resolvers.push(() => {
+            inFlightPosts -= 1;
+            resolve({ operation: { id: `op_${args.path.instance}`, status: "running" } });
+          });
+        }),
+    );
+
+    let finishPolling = false;
+    mocks.getOperation.mockImplementation(async (args: { path: { operation: string } }) => ({
+      id: args.path.operation,
+      status: finishPolling ? "succeeded" : "running",
+    }));
+
+    const targets = Array.from({ length: 18 }, (_, i) => ({
+      id: `ins_${i + 1}`,
+      name: `Inst ${i + 1}`,
+    }));
+    const { result } = renderHook(() => useBulkInstanceAction("acme"));
+
+    let bulkPromise!: Promise<void>;
+    act(() => {
+      bulkPromise = result.current("stop", targets);
+    });
+
+    await Promise.resolve();
+    expect(maxInFlightPosts).toBe(BULK_ACTION_CONCURRENCY);
+
+    while (resolvers.length > 0) {
+      const batch = resolvers.splice(0, resolvers.length);
+      for (const resolve of batch) resolve();
+      await act(async () => {
+        await Promise.resolve();
+        await Promise.resolve();
+      });
+    }
+
+    expect(maxInFlightPosts).toBeLessThanOrEqual(BULK_ACTION_CONCURRENCY);
+    expect(mocks.stop).toHaveBeenCalledTimes(18);
+    expect(mocks.getOperation).toHaveBeenCalledTimes(BULK_POLL_BATCH_SIZE);
+
+    setDocumentHidden(true);
+    mocks.getOperation.mockClear();
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(20_000);
+    });
+    expect(mocks.getOperation).not.toHaveBeenCalled();
+
+    finishPolling = true;
+    setDocumentHidden(false);
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(2_500);
+      await bulkPromise;
+    });
+
+    expect(mocks.getOperation).toHaveBeenCalledTimes(18);
+    expect(mocks.toastUpdate).toHaveBeenCalledWith(
+      "toast",
+      expect.objectContaining({ type: "success" }),
     );
   });
 });

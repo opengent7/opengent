@@ -1,6 +1,7 @@
 import { queryOptions } from "@tanstack/react-query";
 
 import { api } from "~/api/client";
+import { backoffPollInterval } from "~/api/polling";
 import { tenantKeys } from "~/features/tenants/api";
 
 export type TrendDays = 7 | 30;
@@ -23,7 +24,7 @@ export const dashboardInstanceStatsQuery = (tenant: string) =>
   queryOptions({
     queryKey: dashboardKeys.instanceStats(tenant),
     queryFn: ({ signal }) => api.instances.getStats({ headers: tenantHeaders(tenant), signal }),
-    refetchInterval: 30_000,
+    refetchInterval: (q) => backoffPollInterval(30_000, q),
   });
 
 export const dashboardUsageQuery = (tenant: string, timeZone: string, days: TrendDays = 7) =>
@@ -43,14 +44,17 @@ export const dashboardOperationsQuery = (tenant: string, actorType?: "user" | "s
         signal,
       }),
     refetchInterval: (q) =>
-      q.state.data?.items.some((o) => o.status === "pending" || o.status === "running")
-        ? 5_000
-        : 30_000,
+      backoffPollInterval(
+        q.state.data?.items.some((o) => o.status === "pending" || o.status === "running")
+          ? 5_000
+          : 30_000,
+        q,
+      ),
   });
 
 export const dashboardSystemStatusQuery = (tenant: string) =>
   queryOptions({
     queryKey: dashboardKeys.systemStatus(tenant),
     queryFn: ({ signal }) => api.system.getStatus({ headers: tenantHeaders(tenant), signal }),
-    refetchInterval: 30_000,
+    refetchInterval: (q) => backoffPollInterval(30_000, q),
   });

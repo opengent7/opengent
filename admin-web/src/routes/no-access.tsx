@@ -1,6 +1,7 @@
 import { createFileRoute, redirect } from "@tanstack/react-router";
 import { z } from "zod";
 
+import { ensureRouteQueryData } from "~/api/queryClient";
 import { meQuery } from "~/features/auth/api";
 import { NoAccessPage } from "~/features/auth/components/NoAccessPage";
 import { restoreSession } from "~/features/auth/session";
@@ -11,7 +12,7 @@ export const Route = createFileRoute("/no-access")({
     if (!(await restoreSession())) {
       throw redirect({ to: "/login", search: { redirect: location.href } });
     }
-    const me = await context.queryClient.ensureQueryData(meQuery());
+    const me = await ensureRouteQueryData(context.queryClient, meQuery());
     if (me.user.must_change_password) {
       throw redirect({ to: "/change-password", search: { redirect: location.href } });
     }
