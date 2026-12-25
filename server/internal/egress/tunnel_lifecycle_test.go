@@ -38,18 +38,20 @@ func setFlowRules(t *testing.T, proxy *TunnelEgress, id string, rules ...*tunnel
 }
 
 func flowProxy() *TunnelEgress {
+	resolve := func(_ context.Context, name string) ([]netip.Addr, error) {
+		ip := flowIP
+		switch name {
+		case "private.example":
+			ip = "10.1.1.1"
+		case "metadata.example":
+			ip = "169.254.169.254"
+		}
+		return []netip.Addr{netip.MustParseAddr(ip)}, nil
+	}
 	return NewTunnelEgress(TunnelEgressConfig{
 		BlockPrivate: true, Logger: slog.Default(),
-		Resolve: func(_ context.Context, name string) ([]netip.Addr, error) {
-			ip := flowIP
-			switch name {
-			case "private.example":
-				ip = "10.1.1.1"
-			case "metadata.example":
-				ip = "169.254.169.254"
-			}
-			return []netip.Addr{netip.MustParseAddr(ip)}, nil
-		},
+		Resolve:    resolve,
+		ResolveAll: resolve,
 		Dial: func(_ context.Context, _, _ string) (net.Conn, error) {
 			conn, peer := net.Pipe()
 			go func() {

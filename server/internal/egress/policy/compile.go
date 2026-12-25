@@ -10,10 +10,18 @@ import (
 )
 
 type Matcher struct {
-	exact    map[string][]compiledDomainRule
-	wildcard map[string][]compiledDomainRule
-	v4Trie   cidr4Trie
-	v6Trie   cidr6Trie
+	exact          map[string][]compiledDomainRule
+	wildcard       map[string][]compiledDomainRule
+	v4Trie         cidr4Trie
+	v6Trie         cidr6Trie
+	earliestExpiry time.Time
+}
+
+func (m *Matcher) EarliestExpiry() time.Time {
+	if m == nil {
+		return time.Time{}
+	}
+	return m.earliestExpiry
 }
 
 type compiledPorts struct {
@@ -89,6 +97,9 @@ func (p Policy) Compile() *Matcher {
 		r := &p.Rules[i]
 		if r.Action != ActionAllow && r.Action != ActionDeny {
 			continue
+		}
+		if !r.ExpiresAt.IsZero() && (m.earliestExpiry.IsZero() || r.ExpiresAt.Before(m.earliestExpiry)) {
+			m.earliestExpiry = r.ExpiresAt
 		}
 		deny := r.Action == ActionDeny
 		ports := compilePorts(r.Ports)
@@ -450,6 +461,28 @@ func (t *cidr4Trie) match(addr netip.Addr, port uint16, now time.Time) (allowed,
 	return allowed, false
 }
 
+func (t *cidr4Trie) containsAny(addr netip.Addr) bool {
+	if len(t.nodes) == 0 {
+		return false
+	}
+	b := addr.As4()
+	ip := binary.BigEndian.Uint32(b[:])
+	for idx := 0; idx >= 0; {
+		n := &t.nodes[idx]
+		if !v4PrefixContains(n.prefix, n.bits, ip) {
+			break
+		}
+		if n.ruleLen > 0 {
+			return true
+		}
+		if n.bits == 32 {
+			break
+		}
+		idx = n.child[v4Bit(ip, n.bits)]
+	}
+	return false
+}
+
 func (t *cidr4Trie) isDenied(addr netip.Addr, port uint16, now time.Time) bool {
 	if !t.hasDeny || len(t.nodes) == 0 {
 		return false
@@ -627,6 +660,71 @@ func (t *cidr6Trie) match(addr netip.Addr, port uint16, now time.Time) (allowed,
 		idx = n.child[v6Bit(hi, lo, n.bits)]
 	}
 	return allowed, false
+}
+
+func (t *cidr6Trie) containsAny(addr netip.Addr) bool {
+	if len(t.nodes) == 0 {
+		return false
+	}
+	b := addr.As16()
+	hi := binary.BigEndian.Uint64(b[:8])
+	lo := binary.BigEndian.Uint64(b[8:])
+	for idx := 0; idx >= 0; {
+		n := &t.nodes[idx]
+		if !v6PrefixContains(n.hi, n.lo, n.bits, hi, lo) {
+			break
+		}
+		if n.ruleLen > 0 {
+			return true
+		}
+		if n.bits == 128 {
+			break
+		}
+		idx = n.child[v6Bit(hi, lo, n.bits)]
+	}
+	return false
+}
+
+type PrefixSet struct {
+	v4 cidr4Trie
+	v6 cidr6Trie
+}
+
+func CompilePrefixSet(prefixes []netip.Prefix) *PrefixSet {
+	if len(prefixes) == 0 {
+		return nil
+	}
+	var v4Root *v4BuildNode
+	var v6Root *v6BuildNode
+	marker := compiledCIDRRule{}
+	for _, raw := range prefixes {
+		if !raw.IsValid() {
+			continue
+		}
+		c := CanonicalPrefix(raw)
+		if c.Addr().Is4() {
+			b := c.Addr().As4()
+			insertV4(&v4Root, binary.BigEndian.Uint32(b[:]), c.Bits(), marker)
+		} else {
+			b := c.Addr().As16()
+			insertV6(&v6Root, binary.BigEndian.Uint64(b[:8]), binary.BigEndian.Uint64(b[8:]), c.Bits(), marker)
+		}
+	}
+	return &PrefixSet{
+		v4: flattenV4(v4Root, false),
+		v6: flattenV6(v6Root, false),
+	}
+}
+
+func (s *PrefixSet) Contains(addr netip.Addr) bool {
+	if s == nil || !addr.IsValid() {
+		return false
+	}
+	addr = addr.WithZone("").Unmap()
+	if addr.Is4() {
+		return s.v4.containsAny(addr)
+	}
+	return s.v6.containsAny(addr)
 }
 
 func (t *cidr6Trie) isDenied(addr netip.Addr, port uint16, now time.Time) bool {

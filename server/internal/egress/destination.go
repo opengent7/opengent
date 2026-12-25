@@ -76,11 +76,14 @@ type GuardedDialer struct {
 	AllowedPrivateCIDRs []netip.Prefix
 	AllowedPrivateHosts []string
 
-	now      func() time.Time
-	dnsTTL   time.Duration
-	sf       singleflight.Group
-	dnsMu    sync.RWMutex
-	dnsCache map[string]dnsCacheEntry
+	now            func() time.Time
+	dnsTTL         time.Duration
+	sf             singleflight.Group
+	dnsMu          sync.RWMutex
+	dnsCache       map[string]dnsCacheEntry
+	allowOnce      sync.Once
+	allowedCIDRs   *policy.PrefixSet
+	allowedHostSet map[string]struct{}
 }
 
 type GuardOptions struct {
@@ -96,6 +99,23 @@ func ParsePrivateAllowlist(entries []string) ([]netip.Prefix, []string, error) {
 	return policy.ParsePrivateAllowlist(entries)
 }
 
+func (d *GuardedDialer) initAllowlist() {
+	d.allowOnce.Do(func() {
+		if len(d.AllowedPrivateCIDRs) > 0 {
+			d.allowedCIDRs = policy.CompilePrefixSet(d.AllowedPrivateCIDRs)
+		}
+		if len(d.AllowedPrivateHosts) > 0 {
+			m := make(map[string]struct{}, len(d.AllowedPrivateHosts))
+			for _, h := range d.AllowedPrivateHosts {
+				if nh := policy.NormalizeHost(h); nh != "" {
+					m[nh] = struct{}{}
+				}
+			}
+			d.allowedHostSet = m
+		}
+	})
+}
+
 func (d *GuardedDialer) isAllowedPrivateHost(host string) bool {
 	if len(d.AllowedPrivateHosts) == 0 {
 		return false
@@ -104,20 +124,17 @@ func (d *GuardedDialer) isAllowedPrivateHost(host string) bool {
 	if norm == "" || ForbiddenHost(norm) || policy.IsLoopbackHost(norm) {
 		return false
 	}
-	return slices.Contains(d.AllowedPrivateHosts, norm)
+	d.initAllowlist()
+	_, ok := d.allowedHostSet[norm]
+	return ok
 }
 
 func (d *GuardedDialer) isAllowedPrivateAddr(a netip.Addr) bool {
-	if !a.IsValid() || ForbiddenAddr(a) || policy.IsLoopbackAddr(a) {
+	if len(d.AllowedPrivateCIDRs) == 0 || !a.IsValid() || ForbiddenAddr(a) || policy.IsLoopbackAddr(a) {
 		return false
 	}
-	unmapped := a.WithZone("").Unmap()
-	for _, p := range d.AllowedPrivateCIDRs {
-		if p.Contains(unmapped) {
-			return true
-		}
-	}
-	return false
+	d.initAllowlist()
+	return d.allowedCIDRs.Contains(a)
 }
 
 func (d *GuardedDialer) isAllowedPrivate(host string, a netip.Addr) bool {
@@ -410,6 +427,9 @@ func GuardTransportWithOptions(base *http.Transport, lookup Lookup, opts GuardOp
 		BlockPrivate:        opts.BlockPrivate,
 		AllowedPrivateCIDRs: slices.Clone(opts.AllowedPrivateCIDRs),
 		AllowedPrivateHosts: normHosts,
+	}
+	if len(d.AllowedPrivateCIDRs) > 0 || len(d.AllowedPrivateHosts) > 0 {
+		d.initAllowlist()
 	}
 	tr.DialContext = d.DialContext
 	return &guardedTransport{

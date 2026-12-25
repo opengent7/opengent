@@ -87,7 +87,7 @@ func (t *Table) lookupMatcher(ip netip.Addr) (Client, *Matcher, bool) {
 
 type Tables struct {
 	cur   atomic.Pointer[Table]
-	mu    sync.Mutex
+	mu    sync.RWMutex
 	flows map[netip.Addr]*flowPolicy
 }
 
@@ -100,33 +100,44 @@ func (ts *Tables) Current() *Table {
 
 func (ts *Tables) Set(t *Table) {
 	ts.mu.Lock()
-	defer ts.mu.Unlock()
+	var revoked []revokedFlow
 	for ip, policy := range ts.flows {
 		c, matcher, ok := t.lookupMatcher(ip)
 		if !ok || !policy.matches(c) {
-			policy.replace(nil, time.Time{})
+			revoked = append(revoked, policy.replaceCollect(nil, time.Time{})...)
 			delete(ts.flows, ip)
 			continue
 		}
-		policy.replace(matcher, time.Time{})
+		revoked = append(revoked, policy.replaceCollect(matcher, time.Time{})...)
 	}
 	ts.cur.Store(t)
+	ts.mu.Unlock()
+	closeRevokedFlows(revoked)
 }
 
 func (ts *Tables) flowPolicy(c Client) *flowPolicy {
+	ip := c.IP.Unmap()
+	ts.mu.RLock()
+	p := ts.flows[ip]
+	ts.mu.RUnlock()
+	if p != nil {
+		if !p.matches(c) {
+			return nil
+		}
+		return p
+	}
 	ts.mu.Lock()
 	defer ts.mu.Unlock()
-	ip := c.IP.Unmap()
 	current, matcher, ok := ts.Current().lookupMatcher(ip)
 	if !ok {
 		return nil
 	}
-	p := ts.flows[ip]
+	p = ts.flows[ip]
 	if p == nil {
 		if ts.flows == nil {
 			ts.flows = make(map[netip.Addr]*flowPolicy)
 		}
-		p = &flowPolicy{client: current, matcher: matcher}
+		p = newFlowPolicy(current, matcher, time.Time{})
 		ts.flows[ip] = p
 	}
 	if !p.matches(c) {
