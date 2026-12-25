@@ -453,6 +453,114 @@ func TestReadClientHelloDifferentialAgainstCryptoTLS(t *testing.T) {
 		buildSupportedVersionsExt(tls.VersionTLS13),
 		rawExt{typ: extPreSharedKey, data: []byte{0x00, 0x08, 0x00, 0x02, 'a', 'b', 0, 0, 0, 1, 0x00, 0x02, 0x01, 0xaa, 0xff}},
 	)
+	knownExtsValid := buildRawClientHello(tls.VersionTLS12, []uint16{0x1301}, true,
+		buildSNIExt(sniEntry(0, testServerName)),
+		buildSupportedVersionsExt(tls.VersionTLS13),
+		buildALPNExt("h2"),
+		rawExt{typ: extSupportedGroups, data: []byte{0x00, 0x04, 0x00, 0x1d, 0x00, 0x17}},
+		rawExt{typ: extSupportedPoints, data: []byte{0x01, 0x00}},
+		rawExt{typ: extSignatureAlgorithms, data: []byte{0x00, 0x04, 0x04, 0x03, 0x08, 0x04}},
+		rawExt{typ: extSignatureAlgsCert, data: []byte{0x00, 0x02, 0x04, 0x03}},
+		rawExt{typ: extStatusRequest, data: []byte{0x01, 0x00, 0x00, 0x00, 0x00}},
+		rawExt{typ: extExtendedMasterSecret, data: nil},
+		rawExt{typ: extSCT, data: nil},
+		rawExt{typ: extEarlyData, data: nil},
+		rawExt{typ: extRenegotiationInfo, data: []byte{0x00}},
+		rawExt{typ: extCookie, data: []byte{0x00, 0x02, 0xde, 0xad}},
+		rawExt{typ: extPSKModes, data: []byte{0x01, 0x01}},
+		rawExt{typ: extKeyShare, data: []byte{0x00, 0x08, 0x00, 0x1d, 0x00, 0x04, 1, 2, 3, 4}},
+	)
+	keyShareEmptyValid := buildRawClientHello(tls.VersionTLS12, []uint16{0x1301}, true,
+		buildSNIExt(sniEntry(0, testServerName)),
+		buildSupportedVersionsExt(tls.VersionTLS13),
+		buildALPNExt("h2"),
+		rawExt{typ: extKeyShare, data: []byte{0x00, 0x00}},
+	)
+	keyShareTruncated := buildRawClientHello(tls.VersionTLS12, []uint16{0x1301}, true,
+		buildSNIExt(sniEntry(0, testServerName)),
+		buildSupportedVersionsExt(tls.VersionTLS13),
+		rawExt{typ: extKeyShare, data: []byte{0x00, 0x06, 0x00, 0x1d, 0x00, 0x04, 1, 2}},
+	)
+	keyShareZeroKeyLen := buildRawClientHello(tls.VersionTLS12, []uint16{0x1301}, true,
+		buildSNIExt(sniEntry(0, testServerName)),
+		buildSupportedVersionsExt(tls.VersionTLS13),
+		rawExt{typ: extKeyShare, data: []byte{0x00, 0x04, 0x00, 0x1d, 0x00, 0x00}},
+	)
+	keyShareTrailingByte := buildRawClientHello(tls.VersionTLS12, []uint16{0x1301}, true,
+		buildSNIExt(sniEntry(0, testServerName)),
+		buildSupportedVersionsExt(tls.VersionTLS13),
+		rawExt{typ: extKeyShare, data: []byte{0x00, 0x05, 0x00, 0x1d, 0x00, 0x01, 0xaa, 0xff}},
+	)
+	supportedGroupsEmpty := buildRawClientHello(tls.VersionTLS12, []uint16{0x1301}, true,
+		buildSNIExt(sniEntry(0, testServerName)),
+		buildSupportedVersionsExt(tls.VersionTLS13),
+		rawExt{typ: extSupportedGroups, data: []byte{0x00, 0x00}},
+	)
+	supportedGroupsOdd := buildRawClientHello(tls.VersionTLS12, []uint16{0x1301}, true,
+		buildSNIExt(sniEntry(0, testServerName)),
+		buildSupportedVersionsExt(tls.VersionTLS13),
+		rawExt{typ: extSupportedGroups, data: []byte{0x00, 0x03, 0x00, 0x1d, 0x00}},
+	)
+	supportedGroupsTrailing := buildRawClientHello(tls.VersionTLS12, []uint16{0x1301}, true,
+		buildSNIExt(sniEntry(0, testServerName)),
+		buildSupportedVersionsExt(tls.VersionTLS13),
+		rawExt{typ: extSupportedGroups, data: []byte{0x00, 0x02, 0x00, 0x1d, 0xff}},
+	)
+	sigAlgsEmpty := buildRawClientHello(tls.VersionTLS12, []uint16{0x1301}, true,
+		buildSNIExt(sniEntry(0, testServerName)),
+		buildSupportedVersionsExt(tls.VersionTLS13),
+		rawExt{typ: extSignatureAlgorithms, data: []byte{0x00, 0x00}},
+	)
+	sigAlgsOdd := buildRawClientHello(tls.VersionTLS12, []uint16{0x1301}, true,
+		buildSNIExt(sniEntry(0, testServerName)),
+		buildSupportedVersionsExt(tls.VersionTLS13),
+		rawExt{typ: extSignatureAlgorithms, data: []byte{0x00, 0x03, 0x04, 0x03, 0x00}},
+	)
+	sigAlgsCertTruncated := buildRawClientHello(tls.VersionTLS12, []uint16{0x1301}, true,
+		buildSNIExt(sniEntry(0, testServerName)),
+		buildSupportedVersionsExt(tls.VersionTLS13),
+		rawExt{typ: extSignatureAlgsCert, data: []byte{0x00, 0x04, 0x04, 0x03}},
+	)
+	pskModesTruncated := buildRawClientHello(tls.VersionTLS12, []uint16{0x1301}, true,
+		buildSNIExt(sniEntry(0, testServerName)),
+		buildSupportedVersionsExt(tls.VersionTLS13),
+		rawExt{typ: extPSKModes, data: []byte{0x02, 0x01}},
+	)
+	pskModesTrailing := buildRawClientHello(tls.VersionTLS12, []uint16{0x1301}, true,
+		buildSNIExt(sniEntry(0, testServerName)),
+		buildSupportedVersionsExt(tls.VersionTLS13),
+		rawExt{typ: extPSKModes, data: []byte{0x01, 0x01, 0xff}},
+	)
+	ecPointsEmpty := buildRawClientHello(tls.VersionTLS12, []uint16{0x1301}, true,
+		buildSNIExt(sniEntry(0, testServerName)),
+		buildSupportedVersionsExt(tls.VersionTLS13),
+		rawExt{typ: extSupportedPoints, data: []byte{0x00}},
+	)
+	emsNonEmpty := buildRawClientHello(tls.VersionTLS12, []uint16{0x1301}, true,
+		buildSNIExt(sniEntry(0, testServerName)),
+		buildSupportedVersionsExt(tls.VersionTLS13),
+		rawExt{typ: extExtendedMasterSecret, data: []byte{0x00}},
+	)
+	statusReqTruncated := buildRawClientHello(tls.VersionTLS12, []uint16{0x1301}, true,
+		buildSNIExt(sniEntry(0, testServerName)),
+		buildSupportedVersionsExt(tls.VersionTLS13),
+		rawExt{typ: extStatusRequest, data: []byte{0x01, 0x00, 0x02, 0xaa}},
+	)
+	cookieEmpty := buildRawClientHello(tls.VersionTLS12, []uint16{0x1301}, true,
+		buildSNIExt(sniEntry(0, testServerName)),
+		buildSupportedVersionsExt(tls.VersionTLS13),
+		rawExt{typ: extCookie, data: []byte{0x00, 0x00}},
+	)
+	renegTrailing := buildRawClientHello(tls.VersionTLS12, []uint16{0x1301}, true,
+		buildSNIExt(sniEntry(0, testServerName)),
+		buildSupportedVersionsExt(tls.VersionTLS13),
+		rawExt{typ: extRenegotiationInfo, data: []byte{0x00, 0xff}},
+	)
+	fragHighSecondRecordVer := func() []byte {
+		b := splitIntoTLSRecords(validTLS13H2, 37)
+		b[5+37+1] = 0x30
+		return b
+	}()
 	emptyHandshakeRec := []byte{0x16, 0x03, 0x01, 0x00, 0x00}
 	wrongHandshakeType := func() []byte {
 		b := bytes.Clone(validTLS13H2)
@@ -516,6 +624,25 @@ func TestReadClientHelloDifferentialAgainstCryptoTLS(t *testing.T) {
 		{"psk_zero_len_binder", pskZeroLenBinder, 16 * 1024, 0},
 		{"psk_truncated_binder", pskTruncatedBinder, 16 * 1024, 0},
 		{"psk_trailing_garbage", pskTrailingGarbage, 16 * 1024, 0},
+		{"known_exts_valid", knownExtsValid, 16 * 1024, 0},
+		{"key_share_empty_valid", keyShareEmptyValid, 16 * 1024, 0},
+		{"key_share_truncated", keyShareTruncated, 16 * 1024, 0},
+		{"key_share_zero_key_len", keyShareZeroKeyLen, 16 * 1024, 0},
+		{"key_share_trailing_byte", keyShareTrailingByte, 16 * 1024, 0},
+		{"supported_groups_empty", supportedGroupsEmpty, 16 * 1024, 0},
+		{"supported_groups_odd", supportedGroupsOdd, 16 * 1024, 0},
+		{"supported_groups_trailing", supportedGroupsTrailing, 16 * 1024, 0},
+		{"sig_algs_empty", sigAlgsEmpty, 16 * 1024, 0},
+		{"sig_algs_odd", sigAlgsOdd, 16 * 1024, 0},
+		{"sig_algs_cert_truncated", sigAlgsCertTruncated, 16 * 1024, 0},
+		{"psk_modes_truncated", pskModesTruncated, 16 * 1024, 0},
+		{"psk_modes_trailing", pskModesTrailing, 16 * 1024, 0},
+		{"ec_points_empty", ecPointsEmpty, 16 * 1024, 0},
+		{"ems_non_empty", emsNonEmpty, 16 * 1024, 0},
+		{"status_req_truncated", statusReqTruncated, 16 * 1024, 0},
+		{"cookie_empty", cookieEmpty, 16 * 1024, 0},
+		{"reneg_trailing", renegTrailing, 16 * 1024, 0},
+		{"frag_high_second_record_ver", fragHighSecondRecordVer, 16 * 1024, 0},
 		{"empty_handshake_record", emptyHandshakeRec, 16 * 1024, 0},
 		{"wrong_handshake_type", wrongHandshakeType, 16 * 1024, 0},
 		{"trailing_body_byte", trailingBodyByte, 16 * 1024, 0},
@@ -608,6 +735,8 @@ func FuzzReadClientHello(f *testing.F) {
 			if gotInfo.hasTLS13 && !slices.Contains(refInfo.SupportedVersions, tls.VersionTLS13) {
 				t.Fatal("parser reported TLS 1.3 when crypto/tls did not")
 			}
+		} else if gotErr == nil && !bytes.Contains(gotRaw, []byte{0xfe, 0x0d}) {
+			t.Fatalf("parser accepted ClientHello rejected by crypto/tls: refErr=%v", refErr)
 		}
 	})
 }

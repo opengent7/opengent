@@ -27,10 +27,22 @@ const (
 	tlsHandshakeClient  = 0x01
 	tlsMaxPlaintext     = 16384
 
-	extServerName    uint16 = 0x0000
-	extALPN          uint16 = 0x0010
-	extPreSharedKey  uint16 = 0x0029
-	extSupportedVers uint16 = 0x002b
+	extServerName           uint16 = 0x0000
+	extStatusRequest        uint16 = 0x0005
+	extSupportedGroups      uint16 = 0x000a
+	extSupportedPoints      uint16 = 0x000b
+	extSignatureAlgorithms  uint16 = 0x000d
+	extALPN                 uint16 = 0x0010
+	extSCT                  uint16 = 0x0012
+	extExtendedMasterSecret uint16 = 0x0017
+	extPreSharedKey         uint16 = 0x0029
+	extEarlyData            uint16 = 0x002a
+	extSupportedVers        uint16 = 0x002b
+	extCookie               uint16 = 0x002c
+	extPSKModes             uint16 = 0x002d
+	extSignatureAlgsCert    uint16 = 0x0032
+	extKeyShare             uint16 = 0x0033
+	extRenegotiationInfo    uint16 = 0xff01
 )
 
 type helloInfo struct {
@@ -130,7 +142,7 @@ func readClientHelloPooled(conn net.Conn, maxBytes int) (helloInfo, *helloBuf, e
 		typ := hdr[0]
 		recVer := uint16(hdr[1])<<8 | uint16(hdr[2])
 		recLen := int(hdr[3])<<8 | int(hdr[4])
-		if typ != tlsRecordHandshake || (recordOff == 0 && recVer >= 0x1000) {
+		if typ != tlsRecordHandshake || recVer >= 0x1000 {
 			b.release()
 			return helloInfo{}, nil, errBadHello
 		}
@@ -351,6 +363,49 @@ func parseClientHelloMessage(data []byte) (helloInfo, bool) {
 				}
 			}
 
+		case extStatusRequest:
+			if !validStatusRequestExt(extData) {
+				return helloInfo{}, false
+			}
+
+		case extSupportedGroups, extSignatureAlgorithms, extSignatureAlgsCert:
+			if !validUint16ListExt(extData) {
+				return helloInfo{}, false
+			}
+
+		case extSupportedPoints:
+			if len(extData) < 1 {
+				return helloInfo{}, false
+			}
+			listLen := int(extData[0])
+			if listLen == 0 || 1+listLen != len(extData) {
+				return helloInfo{}, false
+			}
+
+		case extSCT, extExtendedMasterSecret, extEarlyData:
+			if len(extData) != 0 {
+				return helloInfo{}, false
+			}
+
+		case extCookie:
+			if len(extData) < 2 {
+				return helloInfo{}, false
+			}
+			cookieLen := int(extData[0])<<8 | int(extData[1])
+			if cookieLen == 0 || 2+cookieLen != len(extData) {
+				return helloInfo{}, false
+			}
+
+		case extPSKModes, extRenegotiationInfo:
+			if len(extData) < 1 || 1+int(extData[0]) != len(extData) {
+				return helloInfo{}, false
+			}
+
+		case extKeyShare:
+			if !validKeyShareExt(extData) {
+				return helloInfo{}, false
+			}
+
 		case extPreSharedKey:
 			if pos != len(data) || !validPreSharedKeyExt(extData) {
 				return helloInfo{}, false
@@ -359,6 +414,53 @@ func parseClientHelloMessage(data []byte) (helloInfo, bool) {
 	}
 
 	return info, true
+}
+
+func validUint16ListExt(extData []byte) bool {
+	if len(extData) < 2 {
+		return false
+	}
+	listLen := int(extData[0])<<8 | int(extData[1])
+	return listLen > 0 && listLen%2 == 0 && 2+listLen == len(extData)
+}
+
+func validStatusRequestExt(extData []byte) bool {
+	if len(extData) < 5 {
+		return false
+	}
+	ep := 1
+	respLen := int(extData[ep])<<8 | int(extData[ep+1])
+	ep += 2
+	if ep+respLen+2 > len(extData) {
+		return false
+	}
+	ep += respLen
+	reqLen := int(extData[ep])<<8 | int(extData[ep+1])
+	ep += 2
+	return ep+reqLen == len(extData)
+}
+
+func validKeyShareExt(extData []byte) bool {
+	if len(extData) < 2 {
+		return false
+	}
+	sharesLen := int(extData[0])<<8 | int(extData[1])
+	if 2+sharesLen != len(extData) {
+		return false
+	}
+	ep := 2
+	for ep < len(extData) {
+		if ep+4 > len(extData) {
+			return false
+		}
+		keyLen := int(extData[ep+2])<<8 | int(extData[ep+3])
+		ep += 4
+		if keyLen == 0 || ep+keyLen > len(extData) {
+			return false
+		}
+		ep += keyLen
+	}
+	return true
 }
 
 func validPreSharedKeyExt(extData []byte) bool {

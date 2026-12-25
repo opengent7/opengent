@@ -295,8 +295,12 @@ func TestForwardWithBufRetainedFrameNotMutatedByPoolReuse(t *testing.T) {
 
 	client, server := net.Pipe()
 	_ = client.Close()
+	origBacking := rawBufA.raw
 	srv.forwardWithBuf(context.Background(), "hub", "127.0.0.1:1234", server, openResult{conn: data, release: func() {}}, rawBufA.bytes(), rawBufA)
 
+	for i := range origBacking {
+		origBacking[i] = 0xa5
+	}
 	for range 32 {
 		var scB sliceConn
 		scB.reset(helloB, 0)
@@ -317,6 +321,11 @@ func TestForwardWithBufRetainedFrameNotMutatedByPoolReuse(t *testing.T) {
 	}
 	var got []byte
 	for _, chunk := range fs.sent {
+		for i := range origBacking {
+			if &chunk[0] == &origBacking[i] {
+				t.Fatal("retained DataFrame.Data aliases pooled helloBuf backing array")
+			}
+		}
 		got = append(got, chunk...)
 	}
 	if !bytes.Equal(got, wantA) {
