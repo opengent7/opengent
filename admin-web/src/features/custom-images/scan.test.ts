@@ -11,6 +11,7 @@ import {
   parseScanSummary,
   rescanAllowed,
   sortFindings,
+  sortedFindings,
   thresholdAllowed,
   waiveState,
 } from "~/features/custom-images/scan";
@@ -266,4 +267,15 @@ describe("revisionTargets", () => {
       ["rt-1.9.0", "linux/arm64", "b3", undefined, false],
     ]);
   });
+});
+
+it("reuses sorted report indexes across filters and sort switches", () => {
+  const items = Array.from({ length: 100000 }, (_, i) => vuln({ id: String(100000 - i) }));
+  const sorted = sortedFindings(items, "id");
+  expect(sortedFindings(items, "severity")).not.toBe(sorted);
+  expect(sortedFindings(items, "id")).toBe(sorted);
+  expect(filterFindings(sorted, { q: "99999" })).toEqual(
+    sortFindings(filterFindings(items, { q: "99999" }), "id"),
+  );
+  expect(sortedFindings(items.slice(1), "id")).not.toBe(sorted);
 });

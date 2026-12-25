@@ -1,5 +1,5 @@
 import type { components } from "@opengent/sdk";
-import { screen, waitFor } from "@testing-library/react";
+import { fireEvent, screen, waitFor } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { beforeEach, describe, expect, it, vi } from "vite-plus/test";
 
@@ -45,6 +45,19 @@ describe("InstanceSnapshotsCard pagination", () => {
     vi.restoreAllMocks();
   });
 
+  it("windows snapshots and keeps the last action menu accessible", async () => {
+    vi.spyOn(api.snapshots, "listInstance").mockResolvedValue({
+      items: Array.from({ length: 1000 }, (_, i) => makeSnap("snap_" + i, INSTANCE.created_at)),
+    });
+    renderWithQueryClient(
+      <InstanceSnapshotsCard tenant="acme" instance={INSTANCE} onRebuildFrom={vi.fn()} />,
+    );
+    const table = await screen.findByRole("table");
+    expect(screen.getAllByRole("row").length).toBeLessThan(30);
+    fireEvent.scroll(table.parentElement!, { target: { scrollTop: 64000 } });
+    await userEvent.setup().click(await screen.findByRole("button", { name: /snap_999/ }));
+    expect(await screen.findByRole("menu")).toBeVisible();
+  });
   it("loads additional snapshot pages when next_page_token is returned", async () => {
     const user = userEvent.setup();
     const listSpy = vi

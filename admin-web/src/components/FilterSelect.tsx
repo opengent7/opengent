@@ -1,3 +1,4 @@
+import { SearchableSelect } from "~/components/SearchPicker";
 import {
   Select,
   SelectContent,
@@ -19,6 +20,16 @@ type FilterSelectProps = {
 
 export function FilterSelect({ label, allLabel, value, options, onChange }: FilterSelectProps) {
   const items = [{ value: ALL, label: allLabel }, ...options];
+  if (options.length > 60)
+    return (
+      <SearchableSelect
+        label={label}
+        options={items}
+        value={value ?? ALL}
+        className="h-8 min-w-32"
+        onChange={(v) => onChange(!v || v === ALL ? undefined : v)}
+      />
+    );
   return (
     <Select<string>
       value={value ?? ALL}

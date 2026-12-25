@@ -126,6 +126,27 @@ export function filterFindings(
   );
 }
 
+const sortedReports = new WeakMap<
+  readonly Vulnerability[],
+  Map<FindingSort, readonly Vulnerability[]>
+>();
+
+export function sortedFindings(
+  items: readonly Vulnerability[],
+  by: FindingSort,
+): readonly Vulnerability[] {
+  let sorts = sortedReports.get(items);
+  if (!sorts) {
+    sorts = new Map();
+    sortedReports.set(items, sorts);
+  }
+  const cached = sorts.get(by);
+  if (cached) return cached;
+  const sorted = sortFindings(items, by);
+  sorts.set(by, sorted);
+  return sorted;
+}
+
 export function sortFindings(items: readonly Vulnerability[], by: FindingSort): Vulnerability[] {
   const bySeverity = (a: Vulnerability, b: Vulnerability) =>
     (SEVERITY_RANK[b.severity] ?? 0) - (SEVERITY_RANK[a.severity] ?? 0);

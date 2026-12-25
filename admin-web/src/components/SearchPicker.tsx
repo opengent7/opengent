@@ -15,12 +15,14 @@ import {
 import { Popover, PopoverContent, PopoverTrigger } from "~/components/ui/popover";
 import { Spinner } from "~/components/ui/spinner";
 
-export type SearchPickerOption = { value: string; label: string };
+export type SearchPickerOption = { value: string; label: string; disabled?: boolean };
 
 const DEFAULT_MAX_VISIBLE = 60;
 
 type SearchPickerProps = {
   id?: string;
+  triggerClassName?: string;
+  triggerLabel?: string;
   label: string;
   placeholder: string;
   searchPlaceholder?: string;
@@ -41,6 +43,8 @@ type SearchPickerProps = {
 
 export function SearchPicker({
   id,
+  triggerClassName,
+  triggerLabel,
   label,
   placeholder,
   searchPlaceholder,
@@ -73,36 +77,31 @@ export function SearchPicker({
     }
   };
 
-  let matchedOptions: SearchPickerOption[] = [];
-  let visibleOptions: SearchPickerOption[] = [];
-  let clientTruncated = false;
-
+  const visibleOptions: SearchPickerOption[] = [];
+  let total = 0;
   if (open) {
-    const needle = search.trim().toLowerCase();
-    matchedOptions =
-      needle && options.length > maxVisible
-        ? options.filter(
-            (o) => o.label.toLowerCase().includes(needle) || o.value.toLowerCase().includes(needle),
-          )
-        : options;
-
-    if (matchedOptions.length > maxVisible) {
-      clientTruncated = true;
-      const selectedIdx = value ? matchedOptions.findIndex((o) => o.value === value.value) : -1;
-      if (selectedIdx >= maxVisible) {
-        visibleOptions = [matchedOptions[selectedIdx]!, ...matchedOptions.slice(0, maxVisible - 1)];
-      } else {
-        visibleOptions = matchedOptions.slice(0, maxVisible);
+    const needle = options.length > maxVisible ? search.trim().toLowerCase() : "";
+    for (const option of options) {
+      if (
+        needle &&
+        !option.label.toLowerCase().includes(needle) &&
+        !option.value.toLowerCase().includes(needle)
+      )
+        continue;
+      total++;
+      if (visibleOptions.length < maxVisible) visibleOptions.push(option);
+      else if (value?.value === option.value && maxVisible > 0) {
+        visibleOptions.pop();
+        visibleOptions.unshift(option);
       }
-    } else {
-      visibleOptions = matchedOptions;
     }
   }
-
-  const effectiveValue =
-    activeValue && visibleOptions.some((o) => o.value === activeValue)
-      ? activeValue
-      : (visibleOptions[0]?.value ?? "");
+  const clientTruncated = total > maxVisible;
+  const commandValue = (option: SearchPickerOption) => `option:${option.value}`;
+  const activeOption =
+    visibleOptions.find((o) => !o.disabled && commandValue(o) === activeValue) ??
+    visibleOptions.find((o) => !o.disabled);
+  const effectiveValue = activeOption ? commandValue(activeOption) : "";
 
   return (
     <Popover open={open} onOpenChange={handleOpenChange}>
@@ -113,11 +112,11 @@ export function SearchPicker({
             type="button"
             variant="outline"
             role="combobox"
-            aria-label={value ? `${label}: ${value.label}` : label}
+            aria-label={triggerLabel ?? (value ? `${label}: ${value.label}` : label)}
             aria-expanded={open}
             aria-controls={open ? listboxId : undefined}
             disabled={disabled}
-            className="w-full justify-between font-normal"
+            className={triggerClassName ?? "w-full justify-between font-normal"}
           />
         }
       >
@@ -153,9 +152,11 @@ export function SearchPicker({
                   {visibleOptions.map((o) => (
                     <CommandItem
                       key={o.value}
-                      value={o.value}
+                      disabled={o.disabled}
+                      value={commandValue(o)}
                       data-checked={o.value === value?.value}
                       onSelect={() => {
+                        if (o.disabled) return;
                         onChange(o);
                         handleOpenChange(false);
                       }}
@@ -167,7 +168,7 @@ export function SearchPicker({
                     <p className="px-2.5 py-1.5 text-xs text-muted-foreground">
                       {t("search.refineCount", {
                         count: visibleOptions.length,
-                        total: matchedOptions.length,
+                        total,
                       })}
                     </p>
                   ) : truncated ? (
@@ -182,5 +183,44 @@ export function SearchPicker({
         ) : null}
       </PopoverContent>
     </Popover>
+  );
+}
+
+export function SearchableSelect({
+  label,
+  options,
+  value,
+  onChange,
+  placeholder,
+  disabled,
+  className,
+  onOpenChange,
+}: {
+  label: string;
+  options: SearchPickerOption[];
+  value?: string;
+  onChange: (value: string) => void;
+  placeholder?: string;
+  disabled?: boolean;
+  className: string;
+  onOpenChange?: (open: boolean) => void;
+}) {
+  const { t } = useTranslation("common");
+  const [search, setSearch] = useState("");
+  return (
+    <SearchPicker
+      label={label}
+      triggerLabel={label}
+      triggerClassName={`${className} justify-between font-normal`}
+      options={options}
+      value={options.find((o) => o.value === value) ?? null}
+      placeholder={placeholder ?? ""}
+      disabled={disabled}
+      onOpenChange={onOpenChange}
+      emptyText={t("table.noMatch")}
+      search={search}
+      onSearchChange={setSearch}
+      onChange={(option) => onChange(option.value)}
+    />
   );
 }

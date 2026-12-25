@@ -1,3 +1,4 @@
+import { useRowWindow } from "~/hooks/useRowWindow";
 import type { components } from "@opengent/sdk";
 import { useInfiniteQuery, useQueryClient } from "@tanstack/react-query";
 import { MoreHorizontalIcon } from "~/components/icons";
@@ -57,6 +58,11 @@ export function InstanceSnapshotsCard({
   const queryClient = useQueryClient();
   const query = useInfiniteQuery(instanceSnapshotsQuery(tenant, instance.id));
   const items = query.data?.pages.flatMap((page) => page.items) ?? [];
+  const {
+    range: rows,
+    ref: scroller,
+    enabled,
+  } = useRowWindow<HTMLDivElement>(query.isError ? 0 : items.length, 64);
   const [deleting, setDeleting] = useState<Snapshot | null>(null);
 
   const remove = async (snap: Snapshot) => {
@@ -94,7 +100,10 @@ export function InstanceSnapshotsCard({
     const rebuildable = canManage && canRun(instance.state, "rebuild", isAdmin);
     body = (
       <>
-        <Table>
+        <Table
+          containerRef={scroller}
+          containerClassName={enabled ? "max-h-[400px] overflow-y-auto" : undefined}
+        >
           <TableHeader>
             <TableRow>
               <TableHead>{t("instances:snapshots.columns.created")}</TableHead>
@@ -105,11 +114,16 @@ export function InstanceSnapshotsCard({
             </TableRow>
           </TableHeader>
           <TableBody>
-            {items.map((snap) => {
+            {rows.topSpacer > 0 ? (
+              <tr aria-hidden="true">
+                <td colSpan={5} style={{ height: rows.topSpacer, padding: 0 }} />
+              </tr>
+            ) : null}
+            {items.slice(rows.startIndex, rows.endIndex).map((snap) => {
               const canRebuild = rebuildable && snap.status === "available";
               const canDelete = canManage && !["pending", "uploading"].includes(snap.status);
               return (
-                <TableRow key={snap.id}>
+                <TableRow key={snap.id} style={enabled ? { height: 64 } : undefined}>
                   <TableCell className="tabular-nums">{formatDateTime(snap.created_at)}</TableCell>
                   <TableCell>{t(`instances:snapshots.types.${snap.type}`)}</TableCell>
                   <TableCell>
@@ -165,6 +179,11 @@ export function InstanceSnapshotsCard({
                 </TableRow>
               );
             })}
+            {rows.bottomSpacer > 0 ? (
+              <tr aria-hidden="true">
+                <td colSpan={5} style={{ height: rows.bottomSpacer, padding: 0 }} />
+              </tr>
+            ) : null}
           </TableBody>
         </Table>
         {query.hasNextPage ? (
