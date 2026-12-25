@@ -16,21 +16,25 @@ export const projectKeys = {
 export const projectLlmBudgetQuery = (tenant: string, project: string) =>
   queryOptions({
     queryKey: projectKeys.llmBudget(tenant, project),
-    queryFn: () =>
-      api.projects.getLlmBudget({ headers: { "X-OpenGent-Tenant": tenant }, path: { project } }),
+    queryFn: ({ signal }) =>
+      api.projects.getLlmBudget({
+        headers: { "X-OpenGent-Tenant": tenant },
+        path: { project },
+        signal,
+      }),
   });
 
 export const projectQuery = (tenant: string, project: string) =>
   queryOptions({
     queryKey: projectKeys.detail(tenant, project),
-    queryFn: () =>
-      api.projects.get({ headers: { "X-OpenGent-Tenant": tenant }, path: { project } }),
+    queryFn: ({ signal }) =>
+      api.projects.get({ headers: { "X-OpenGent-Tenant": tenant }, path: { project }, signal }),
   });
 
 export const projectMembersQuery = (tenant: string, project: string, cursor?: string, q?: string) =>
   queryOptions({
     queryKey: [...projectKeys.members(tenant, project), "page", cursor ?? "", q ?? ""] as const,
-    queryFn: () =>
+    queryFn: ({ signal }) =>
       api.projects.listMembers({
         headers: { "X-OpenGent-Tenant": tenant },
         path: { project },
@@ -39,6 +43,7 @@ export const projectMembersQuery = (tenant: string, project: string, cursor?: st
           ...(cursor ? { page_token: cursor } : {}),
           ...(q ? { q } : {}),
         },
+        signal,
       }),
     gcTime: LIST_QUERY_GC_TIME_MS,
     placeholderData: keepPreviousData,
@@ -47,11 +52,12 @@ export const projectMembersQuery = (tenant: string, project: string, cursor?: st
 export const projectMemberSearchQuery = (tenant: string, project: string, q: string) =>
   queryOptions({
     queryKey: [...projectKeys.members(tenant, project), "search", q] as const,
-    queryFn: () =>
+    queryFn: ({ signal }) =>
       api.projects.listMembers({
         headers: { "X-OpenGent-Tenant": tenant },
         path: { project },
         query: { page_size: 20, ...(q ? { q } : {}) },
+        signal,
       }),
     enabled: Boolean(tenant) && Boolean(project),
     staleTime: 30_000,
@@ -61,10 +67,11 @@ export const projectMemberSearchQuery = (tenant: string, project: string, q: str
 export const tenantMemberSearchQuery = (tenant: string, q: string) =>
   queryOptions({
     queryKey: [...tenantKeys.all(tenant), "members", "search", q] as const,
-    queryFn: () =>
+    queryFn: ({ signal }) =>
       api.members.listTenant({
         path: { tenant },
         query: { page_size: 20, ...(q ? { q } : {}) },
+        signal,
       }),
     staleTime: 30_000,
     gcTime: LIST_QUERY_GC_TIME_MS,
@@ -78,11 +85,12 @@ export const projectMembersByIdsQuery = (
   const unique = [...new Set(ids.filter(Boolean))].sort();
   return queryOptions({
     queryKey: [...projectKeys.members(tenant, project), "byId", unique] as const,
-    queryFn: () =>
+    queryFn: ({ signal }) =>
       api.projects.listMembers({
         headers: { "X-OpenGent-Tenant": tenant },
         path: { project },
         query: { user_id: unique, page_size: Math.max(unique.length, 1) },
+        signal,
       }),
     enabled: Boolean(tenant) && Boolean(project) && unique.length > 0,
     staleTime: 30_000,
@@ -96,7 +104,7 @@ const membersByIdQuery = (tenant: string, ids: readonly (string | undefined | nu
   const unique = [...new Set(ids.filter((id): id is string => Boolean(id)))].sort();
   return queryOptions({
     queryKey: [...tenantKeys.all(tenant), "members", "byId", unique] as const,
-    queryFn: async () => {
+    queryFn: async ({ signal }) => {
       const batches: string[][] = [];
       for (let i = 0; i < unique.length; i += MEMBERS_BY_ID_BATCH) {
         batches.push(unique.slice(i, i + MEMBERS_BY_ID_BATCH));
@@ -106,6 +114,7 @@ const membersByIdQuery = (tenant: string, ids: readonly (string | undefined | nu
           api.members.listTenant({
             path: { tenant },
             query: { user_id, page_size: MEMBERS_BY_ID_BATCH },
+            signal,
           }),
         ),
       );

@@ -168,6 +168,7 @@ it("lists bindable secrets excluding api_key, shows metadata and unusable badge,
   expect(listSecrets).toHaveBeenCalledWith({
     headers: { "X-OpenGent-Tenant": "acme" },
     query: { project_id: "prj_1" },
+    signal: expect.any(AbortSignal),
   });
   expect(screen.getByText("GH_TOKEN")).toBeVisible();
   expect(screen.getByText("****9f3a")).toBeVisible();

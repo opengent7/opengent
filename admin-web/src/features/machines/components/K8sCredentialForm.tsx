@@ -208,8 +208,12 @@ export function K8sCredentialForm({ tenant, targetId, onSaved, onCancel }: K8sCr
   const { t } = useTranslation(["machines", "common"]);
   const rbac = useQuery({
     queryKey: [...machineKeys.target(tenant, targetId), "k8s-rbac"],
-    queryFn: () =>
-      api.targets.getK8sRbac({ path: { target: targetId }, headers: tenantHeaders(tenant) }),
+    queryFn: ({ signal }) =>
+      api.targets.getK8sRbac({
+        path: { target: targetId },
+        headers: tenantHeaders(tenant),
+        signal,
+      }),
   });
   const [value, setValue] = useState<K8sCredentialInputState>(emptyK8sCredential);
   const [error, setError] = useState<unknown>(null);

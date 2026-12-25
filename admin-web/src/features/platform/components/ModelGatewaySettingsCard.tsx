@@ -43,7 +43,7 @@ export const modelGatewaySettingsKey = () =>
 export const modelGatewaySettingsQuery = () =>
   queryOptions({
     queryKey: modelGatewaySettingsKey(),
-    queryFn: () => api.platform.getModelGatewaySettings(),
+    queryFn: ({ signal }) => api.platform.getModelGatewaySettings({ signal }),
   });
 
 const SWITCHES = [

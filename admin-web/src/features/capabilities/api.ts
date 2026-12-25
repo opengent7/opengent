@@ -59,7 +59,7 @@ export const marketplaceQuery = (
 ) =>
   queryOptions({
     queryKey: capKeys.marketplace(tenant, params),
-    queryFn: () =>
+    queryFn: ({ signal }) =>
       api.capabilities.listMarketplace({
         query: {
           kind: params.kind,
@@ -70,6 +70,7 @@ export const marketplaceQuery = (
           page_size: params.pageSize ?? 24,
         },
         headers: tenantHeaders(tenant),
+        signal,
       }),
     gcTime: LIST_QUERY_GC_TIME_MS,
   });
@@ -77,15 +78,19 @@ export const marketplaceQuery = (
 export const skillsQuery = (tenant: string, project?: string) =>
   queryOptions({
     queryKey: capKeys.list(tenant, "skill", project),
-    queryFn: () =>
-      api.skills.list({ query: { project_id: project }, headers: tenantHeaders(tenant) }),
+    queryFn: ({ signal }) =>
+      api.skills.list({ query: { project_id: project }, headers: tenantHeaders(tenant), signal }),
   });
 
 export const mcpQuery = (tenant: string, project?: string) =>
   queryOptions({
     queryKey: capKeys.list(tenant, "mcp", project),
-    queryFn: () =>
-      api.mcpServers.list({ query: { project_id: project }, headers: tenantHeaders(tenant) }),
+    queryFn: ({ signal }) =>
+      api.mcpServers.list({
+        query: { project_id: project },
+        headers: tenantHeaders(tenant),
+        signal,
+      }),
   });
 
 export type McpProxyStatusFilter = "ok" | "denied" | "upstream_error" | "failed" | "aborted";
@@ -97,7 +102,7 @@ export const mcpRequestsQuery = (
 ) =>
   queryOptions({
     queryKey: capKeys.mcpRequests(tenant, id, opts?.status, opts?.pageToken),
-    queryFn: () =>
+    queryFn: ({ signal }) =>
       api.mcpServers.listRequests({
         path: { mcp_server: id },
         query: {
@@ -106,6 +111,7 @@ export const mcpRequestsQuery = (
           page_size: opts?.pageSize ?? 50,
         },
         headers: tenantHeaders(tenant),
+        signal,
       }),
     gcTime: LIST_QUERY_GC_TIME_MS,
   });
@@ -113,41 +119,55 @@ export const mcpRequestsQuery = (
 export const pluginsQuery = (tenant: string, project?: string) =>
   queryOptions({
     queryKey: capKeys.list(tenant, "plugin", project),
-    queryFn: () =>
-      api.agentPlugins.list({ query: { project_id: project }, headers: tenantHeaders(tenant) }),
+    queryFn: ({ signal }) =>
+      api.agentPlugins.list({
+        query: { project_id: project },
+        headers: tenantHeaders(tenant),
+        signal,
+      }),
   });
 
 export const instructionsQuery = (tenant: string, project?: string) =>
   queryOptions({
     queryKey: capKeys.list(tenant, "instruction", project),
-    queryFn: () =>
-      api.instructions.list({ query: { project_id: project }, headers: tenantHeaders(tenant) }),
+    queryFn: ({ signal }) =>
+      api.instructions.list({
+        query: { project_id: project },
+        headers: tenantHeaders(tenant),
+        signal,
+      }),
   });
 
 export const subagentsQuery = (tenant: string, project?: string) =>
   queryOptions({
     queryKey: capKeys.list(tenant, "subagent", project),
-    queryFn: () =>
-      api.subagents.list({ query: { project_id: project }, headers: tenantHeaders(tenant) }),
+    queryFn: ({ signal }) =>
+      api.subagents.list({
+        query: { project_id: project },
+        headers: tenantHeaders(tenant),
+        signal,
+      }),
   });
 
 export const mcpOAuthStatusQuery = (tenant: string, id: string) =>
   queryOptions({
     queryKey: capKeys.mcpOAuth(tenant, id),
-    queryFn: () =>
+    queryFn: ({ signal }) =>
       api.mcpServers.getOAuthStatus({
         path: { mcp_server: id },
         headers: tenantHeaders(tenant),
+        signal,
       }),
   });
 
 export const assignmentsQuery = (tenant: string, project?: string) =>
   queryOptions({
     queryKey: capKeys.assignments(tenant, project),
-    queryFn: () =>
+    queryFn: ({ signal }) =>
       api.capabilities.listAssignments({
         query: { project_id: project },
         headers: tenantHeaders(tenant),
+        signal,
       }),
   });
 

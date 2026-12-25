@@ -121,6 +121,18 @@ export function membershipHasAdminAccess(m: Membership): boolean {
   return m.role !== "member" || m.manages_projects !== false;
 }
 
+export function needsProjectsForTenantAccess(
+  me: Me,
+  membership: Membership | undefined,
+  tenantStatus?: Membership["status"],
+): boolean {
+  if (me.user.is_super_admin) return false;
+  if (!membership) return false;
+  if (membership.role === "tenant_admin") return false;
+  if ((tenantStatus ?? membership.status) === "deleting") return false;
+  return membership.manages_projects !== false;
+}
+
 export function landing(me: Me): { area: "platform" } | { area: "tenant"; slug: string } | null {
   if (me.user.is_super_admin) return { area: "platform" };
   const active = me.tenants.filter((t) => t.status === "active");

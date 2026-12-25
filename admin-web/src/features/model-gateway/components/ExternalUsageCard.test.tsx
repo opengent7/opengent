@@ -161,6 +161,7 @@ it("reads the supported backend figures and labels them as backend reported", as
   expect(spies.quota).toHaveBeenCalledWith({
     headers: { "X-OpenGent-Tenant": "acme" },
     path: { provider: "mgw_s2a" },
+    signal: expect.any(AbortSignal),
   });
   const badges = screen.getByRole("list", { name: "管理能力" });
   expect(within(badges).getAllByRole("listitem")).toHaveLength(9);
@@ -293,6 +294,7 @@ it("shows the New API single-user reads: wallet, requests with a filter, pricing
       headers: { "X-OpenGent-Tenant": "acme" },
       path: { provider: "mgw_napi" },
       query: { request_id: "20261025NONE" },
+      signal: expect.any(AbortSignal),
     }),
   );
   expect(await screen.findByText("范围内没有匹配的请求")).toBeInTheDocument();

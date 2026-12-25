@@ -487,6 +487,7 @@ describe("Phase 3 Remote MCP Gateway Proxy UI", () => {
       headers: { "X-OpenGent-Tenant": "acme" },
       path: { mcp_server: "mcp_gw1" },
       query: { status: undefined, page_token: "tok_2", page_size: 50 },
+      signal: expect.any(AbortSignal),
     });
   });
 

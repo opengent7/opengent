@@ -114,6 +114,7 @@ it("lists operations with their initiator and loads more pages", async () => {
   expect(members).toHaveBeenCalledWith({
     path: { tenant: "acme" },
     query: { user_id: ["usr_owner"], page_size: 200 },
+    signal: expect.any(AbortSignal),
   });
 });
 

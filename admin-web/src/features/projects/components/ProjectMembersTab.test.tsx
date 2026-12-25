@@ -64,6 +64,7 @@ describe("ProjectMembersTab", () => {
         headers: { "X-OpenGent-Tenant": "acme" },
         path: { project: "prj_1" },
         query: { page_size: 50, q: "nobody" },
+        signal: expect.any(AbortSignal),
       }),
     );
     expect(await screen.findByText(i18n.t("common:table.noMatch"))).toBeVisible();

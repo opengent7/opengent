@@ -248,6 +248,7 @@ export function DashboardPage({ tenant, days: controlledDays, onDaysChange }: Da
         tenant={tenant}
         targets={targets.data?.items}
         instanceCount={instances.data?.total}
+        instanceCountPending={instances.isPending}
       />
       <div
         className={cn(

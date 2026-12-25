@@ -22,7 +22,7 @@ const secretEnvSettingsKey = () => [...platformKeys.all, "secret-env-settings"] 
 export const secretEnvSettingsQuery = () =>
   queryOptions({
     queryKey: secretEnvSettingsKey(),
-    queryFn: () => api.platform.getSecretEnvSettings(),
+    queryFn: ({ signal }) => api.platform.getSecretEnvSettings({ signal }),
   });
 
 export function SecretEnvSettingsCard() {

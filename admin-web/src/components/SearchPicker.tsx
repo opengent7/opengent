@@ -64,6 +64,14 @@ export function SearchPicker({
   const [listEl, setListEl] = useState<HTMLDivElement | null>(null);
   const listboxId = open ? listEl?.id || undefined : undefined;
   const inputPlaceholder = searchPlaceholder ?? t("search.placeholder");
+  const handleOpenChange = (next: boolean) => {
+    setOpen(next);
+    onOpenChange?.(next);
+    if (!next) {
+      setActiveValue("");
+      if (search) onSearchChange("");
+    }
+  };
 
   let matchedOptions: SearchPickerOption[] = [];
   let visibleOptions: SearchPickerOption[] = [];
@@ -97,17 +105,7 @@ export function SearchPicker({
       : (visibleOptions[0]?.value ?? "");
 
   return (
-    <Popover
-      open={open}
-      onOpenChange={(next) => {
-        setOpen(next);
-        onOpenChange?.(next);
-        if (!next) {
-          setActiveValue("");
-          if (search) onSearchChange("");
-        }
-      }}
-    >
+    <Popover open={open} onOpenChange={handleOpenChange}>
       <PopoverTrigger
         render={
           <Button
@@ -159,7 +157,7 @@ export function SearchPicker({
                       data-checked={o.value === value?.value}
                       onSelect={() => {
                         onChange(o);
-                        setOpen(false);
+                        handleOpenChange(false);
                       }}
                     >
                       <span className="truncate">{o.label}</span>

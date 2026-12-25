@@ -156,10 +156,11 @@ function SubscriptionSignInBody({
 
   const pollQuery = useQuery({
     queryKey: modelGatewayKeys.deviceSignin(tenant, signin?.id ?? ""),
-    queryFn: () =>
+    queryFn: ({ signal }) =>
       api.modelGateway.getDeviceSignin({
         headers: { "X-OpenGent-Tenant": tenant },
         path: { signin: signin!.id },
+        signal,
       }),
     enabled: signin !== null && signin.status === "waiting" && signin.flow_kind === "device_code",
     refetchInterval: (q) => {

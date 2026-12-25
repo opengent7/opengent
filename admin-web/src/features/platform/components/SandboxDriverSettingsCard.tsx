@@ -25,7 +25,7 @@ const sandboxDriverSettingsKey = () => [...platformKeys.all, "sandbox-driver-set
 const sandboxDriverSettingsQuery = () =>
   queryOptions({
     queryKey: sandboxDriverSettingsKey(),
-    queryFn: () => api.platform.getSandboxDriverSettings(),
+    queryFn: ({ signal }) => api.platform.getSandboxDriverSettings({ signal }),
   });
 
 export function SandboxDriverSettingsCard() {
