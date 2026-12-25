@@ -465,7 +465,16 @@ func copyProcessOutput(stdout io.Reader, out io.Writer, dropLine func(string) bo
 			}
 		}
 
-		if len(batch) >= processOutputBatchBytes || (len(batch) > 0 && (br.Buffered() == 0 || err != nil)) {
+		shouldFlush := len(batch) >= processOutputBatchBytes || err != nil
+		if !shouldFlush && len(batch) > 0 {
+			buffered := br.Buffered()
+			if buffered == 0 {
+				shouldFlush = true
+			} else if peek, perr := br.Peek(buffered); perr != nil || bytes.IndexByte(peek, '\n') < 0 {
+				shouldFlush = true
+			}
+		}
+		if shouldFlush {
 			if ferr := flushBatch(); ferr != nil {
 				outputErr = ferr
 				break

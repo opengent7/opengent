@@ -363,3 +363,174 @@ func TestDrainIfIdleWithDetachedBurningVsSleepingProcess(t *testing.T) {
 	}
 	_ = os.RemoveAll(filepath.Join(root, "600"))
 }
+
+func TestIdentityPlaceholderExternalMutationsWithoutExplicitInvalidation(t *testing.T) {
+	dir := t.TempDir()
+	id := &Identity{dir: dir}
+	phPath := filepath.Join(dir, placeholderFile)
+
+	ph1, err := id.Placeholder()
+	if err != nil || !strings.HasPrefix(ph1, PlaceholderPrefix) {
+		t.Fatalf("initial Placeholder = (%q, %v)", ph1, err)
+	}
+	if ro, err := id.PlaceholderReadOnly(); err != nil || ro != ph1 {
+		t.Fatalf("initial PlaceholderReadOnly = (%q, %v), want %q", ro, err, ph1)
+	}
+
+	ph2 := PlaceholderPrefix + strings.Repeat("2", len(ph1)-len(PlaceholderPrefix))
+	if err := writeFileAtomic(phPath, []byte(ph2), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if got, err := id.PlaceholderReadOnly(); err != nil || got != ph2 {
+		t.Fatalf("PlaceholderReadOnly after atomic rename = (%q, %v), want %q", got, err, ph2)
+	}
+	if got, err := id.Placeholder(); err != nil || got != ph2 {
+		t.Fatalf("Placeholder after atomic rename = (%q, %v), want %q", got, err, ph2)
+	}
+
+	ph3 := PlaceholderPrefix + strings.Repeat("3", len(ph1)-len(PlaceholderPrefix)+4)
+	if err := os.WriteFile(phPath, []byte(ph3), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if got, err := id.Placeholder(); err != nil || got != ph3 {
+		t.Fatalf("Placeholder after in-place overwrite = (%q, %v), want %q", got, err, ph3)
+	}
+	if got, err := id.PlaceholderReadOnly(); err != nil || got != ph3 {
+		t.Fatalf("PlaceholderReadOnly after in-place overwrite = (%q, %v), want %q", got, err, ph3)
+	}
+
+	if err := os.WriteFile(phPath, []byte("corrupted"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if got, err := id.PlaceholderReadOnly(); !errors.Is(err, errPlaceholderUnavailable) || got != "" {
+		t.Fatalf("PlaceholderReadOnly after corruption = (%q, %v), want errPlaceholderUnavailable", got, err)
+	}
+	ph4, err := id.Placeholder()
+	if err != nil || !strings.HasPrefix(ph4, PlaceholderPrefix) || ph4 == ph3 {
+		t.Fatalf("Placeholder after corruption = (%q, %v), want fresh token", ph4, err)
+	}
+
+	if err := os.Truncate(phPath, 0); err != nil {
+		t.Fatal(err)
+	}
+	if got, err := id.PlaceholderReadOnly(); !errors.Is(err, errPlaceholderUnavailable) || got != "" {
+		t.Fatalf("PlaceholderReadOnly after truncate = (%q, %v), want errPlaceholderUnavailable", got, err)
+	}
+	ph5, err := id.Placeholder()
+	if err != nil || !strings.HasPrefix(ph5, PlaceholderPrefix) || ph5 == ph4 {
+		t.Fatalf("Placeholder after truncate = (%q, %v), want fresh token", ph5, err)
+	}
+
+	if err := os.Remove(phPath); err != nil {
+		t.Fatal(err)
+	}
+	if got, err := id.PlaceholderReadOnly(); !errors.Is(err, errPlaceholderUnavailable) || got != "" {
+		t.Fatalf("PlaceholderReadOnly after deletion = (%q, %v), want errPlaceholderUnavailable", got, err)
+	}
+	ph6, err := id.Placeholder()
+	if err != nil || !strings.HasPrefix(ph6, PlaceholderPrefix) || ph6 == ph5 {
+		t.Fatalf("Placeholder after deletion = (%q, %v), want fresh token", ph6, err)
+	}
+}
+
+func TestDrainIfIdleCatchesCachedProcBurningDuringWindowAndCommRename(t *testing.T) {
+	var undrains atomic.Int32
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		switch {
+		case r.Method == http.MethodPost && r.URL.Path == "/api/opengent/drain-if-idle":
+			w.Header().Set("Content-Type", "application/json")
+			_ = json.NewEncoder(w).Encode(t3DrainIfIdleStatus{
+				Draining: true, Drained: true, Settled: true, Busy: false,
+				Activity: t3ActivityPayload{Version: 1, Known: true},
+			})
+		case r.Method == http.MethodDelete && r.URL.Path == "/api/opengent/drain":
+			undrains.Add(1)
+			w.WriteHeader(http.StatusNoContent)
+		default:
+			http.NotFound(w, r)
+		}
+	}))
+	defer srv.Close()
+
+	root := t.TempDir()
+	writeBenchProcStat(t, root, 1, "og-init", 'S', 0, 0, 0, 10, 1)
+	writeBenchProcStat(t, root, 700, "cached-a", 'S', 1, 10001, 0, 100, 1000)
+
+	init := &fakeInitWithDrain{fakeInit: &fakeInit{running: true}}
+	_, _ = init.drain.StartRun("op_b2")
+	const sampleWindow = 100 * time.Millisecond
+	now := time.Date(2026, 12, 26, 5, 0, 0, 0, time.UTC)
+	var nowMu sync.Mutex
+	reader := &activityReader{
+		init:            init,
+		runtimeAddr:     strings.TrimPrefix(srv.URL, "http://"),
+		procRoot:        root,
+		agentUID:        10001,
+		cpuSampleWindow: sampleWindow,
+		client:          srv.Client(),
+		nowFunc: func() time.Time {
+			nowMu.Lock()
+			defer nowMu.Unlock()
+			return now
+		},
+	}
+	dr := &drainer{
+		init:        init,
+		runtimeAddr: strings.TrimPrefix(srv.URL, "http://"),
+		timeout:     time.Second,
+		client:      srv.Client(),
+	}
+
+	if n, err := reader.terminalProcesses(context.Background()); err != nil || n != 0 {
+		t.Fatalf("warmup = (%d, %v)", n, err)
+	}
+
+	writeBenchProcStat(t, root, 701, "cold-b", 'S', 1, 10001, 0, 50, 2000)
+	go func() {
+		time.Sleep(sampleWindow / 3)
+		writeBenchProcStat(t, root, 700, "cached-a", 'S', 1, 10001, 0, 120, 1000)
+	}()
+	nowMu.Lock()
+	now = now.Add(500 * time.Millisecond)
+	nowMu.Unlock()
+	res, err := dr.drainIfIdle(context.Background(), "idle:b2-window", "op_b2", reader, func() int { return 0 })
+	if err != nil || res.Drained || !res.Busy || res.Activity.TerminalProcesses != 1 {
+		t.Fatalf("cached proc burning during cold sibling window must block drain: res=%+v err=%v", res, err)
+	}
+	if undrains.Load() != 1 {
+		t.Fatalf("expected 1 undrain, got %d", undrains.Load())
+	}
+
+	nowMu.Lock()
+	now = now.Add(sampleWindow + 100*time.Millisecond)
+	nowMu.Unlock()
+	writeBenchProcStat(t, root, 700, "renamed-exec", 'S', 1, 10001, 0, 135, 1000)
+	res, err = dr.drainIfIdle(context.Background(), "idle:b2-rename", "op_b2", reader, func() int { return 0 })
+	if err != nil || res.Drained || !res.Busy || res.Activity.TerminalProcesses != 1 {
+		t.Fatalf("renamed detached proc burning CPU must block drain: res=%+v err=%v", res, err)
+	}
+	if undrains.Load() != 2 {
+		t.Fatalf("expected 2 undrains, got %d", undrains.Load())
+	}
+
+	nowMu.Lock()
+	older := now.Add(-time.Second)
+	nowMu.Unlock()
+	reader.mu.Lock()
+	reader.prevDetachedSampledAt = now.Add(time.Minute)
+	sentinel := map[int]procCPUSample{999: {startTime: 42, cpuTicks: 77}}
+	reader.prevDetachedSamples = sentinel
+	reader.mu.Unlock()
+	nowMu.Lock()
+	now = older
+	nowMu.Unlock()
+	if _, err := reader.terminalProcesses(context.Background()); err != nil {
+		t.Fatal(err)
+	}
+	reader.mu.Lock()
+	gotSample, ok := reader.prevDetachedSamples[999]
+	reader.mu.Unlock()
+	if !ok || gotSample.cpuTicks != 77 {
+		t.Fatalf("older scan must not overwrite newer chronological snapshot: %+v", gotSample)
+	}
+}

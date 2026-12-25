@@ -24,6 +24,7 @@ import (
 	"slices"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	"github.com/opengent7/opengent/server/internal/egress"
@@ -481,8 +482,9 @@ func (i *ACPInstaller) installNPM(ctx context.Context, tmp, stage string, in ACP
 		packCtx, packCancel := context.WithCancel(ctx)
 		defer packCancel()
 		var (
-			firstErrOnce sync.Once
-			firstErr     error
+			firstErrOnce     sync.Once
+			firstErr         error
+			internalCanceled atomic.Bool
 		)
 		sem := make(chan struct{}, min(len(tasks), maxConcurrentACPInstalls))
 		var wg sync.WaitGroup
@@ -503,17 +505,18 @@ func (i *ACPInstaller) installNPM(ctx context.Context, tmp, stage string, in ACP
 				if err != nil {
 					firstErrOnce.Do(func() {
 						firstErr = err
+						internalCanceled.Store(true)
 						packCancel()
 					})
 				}
 			}(idx, task)
 		}
 		wg.Wait()
+		if ctx.Err() == nil && internalCanceled.Load() && firstErr != nil {
+			return "", firstErr
+		}
 		for _, err := range errs {
 			if err != nil {
-				if ctx.Err() == nil && errors.Is(err, context.Canceled) && firstErr != nil {
-					return "", firstErr
-				}
 				return "", err
 			}
 		}

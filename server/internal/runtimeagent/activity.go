@@ -143,7 +143,6 @@ type shellSnapshot struct {
 
 type procCPUSample struct {
 	startTime  uint64
-	comm       string
 	cpuTicks   uint64
 	sampledAt  time.Time
 	lastBusyAt time.Time
@@ -158,11 +157,12 @@ type activityReader struct {
 	client          *http.Client
 	nowFunc         func() time.Time
 
-	mu                   sync.Mutex
-	token                string
-	wasLocalBusy         bool
-	lastLocalWorkEndedAt time.Time
-	prevDetachedSamples  map[int]procCPUSample
+	mu                    sync.Mutex
+	token                 string
+	wasLocalBusy          bool
+	lastLocalWorkEndedAt  time.Time
+	prevDetachedSamples   map[int]procCPUSample
+	prevDetachedSampledAt time.Time
 }
 
 func (r *activityReader) now() time.Time {
@@ -472,8 +472,17 @@ func (r *activityReader) terminalProcesses(ctx context.Context) (int, error) {
 		nextSamples = make(map[int]procCPUSample)
 	}
 
+	type detachedCandidate struct {
+		proc        procInfo
+		countedBusy bool
+		lastBusyAt  time.Time
+	}
+
 	n := 0
-	var needSample []procInfo
+	var (
+		detachedCandidates []detachedCandidate
+		needWindow         bool
+	)
 	recentBusyWindow := max(maxPriorBusyWindow, 5*r.cpuSampleWindow)
 	for _, p := range allProcs {
 		if r.agentUID > 0 && p.uid != r.agentUID {
@@ -506,18 +515,23 @@ func (r *activityReader) terminalProcesses(ctx context.Context) (int, error) {
 			if r.cpuSampleWindow > 0 {
 				nextSamples[p.pid] = procCPUSample{
 					startTime:  p.startTime,
-					comm:       p.comm,
 					cpuTicks:   p.cpuTicks,
 					sampledAt:  scanNow,
 					lastBusyAt: scanNow,
 				}
+				detachedCandidates = append(detachedCandidates, detachedCandidate{
+					proc:        p,
+					countedBusy: true,
+					lastBusyAt:  scanNow,
+				})
 			}
 			continue
 		}
 		if r.cpuSampleWindow > 0 {
 			prev, ok := prevSamples[p.pid]
-			if !ok || prev.startTime != p.startTime || prev.comm != p.comm || p.cpuTicks < prev.cpuTicks {
-				needSample = append(needSample, p)
+			if !ok || prev.startTime != p.startTime || p.cpuTicks < prev.cpuTicks {
+				needWindow = true
+				detachedCandidates = append(detachedCandidates, detachedCandidate{proc: p})
 				continue
 			}
 			if p.cpuTicks > prev.cpuTicks {
@@ -526,31 +540,43 @@ func (r *activityReader) terminalProcesses(ctx context.Context) (int, error) {
 					n++
 					nextSamples[p.pid] = procCPUSample{
 						startTime:  p.startTime,
-						comm:       p.comm,
 						cpuTicks:   p.cpuTicks,
 						sampledAt:  scanNow,
 						lastBusyAt: scanNow,
 					}
+					detachedCandidates = append(detachedCandidates, detachedCandidate{
+						proc:        p,
+						countedBusy: true,
+						lastBusyAt:  scanNow,
+					})
 					continue
 				}
-				needSample = append(needSample, p)
+				needWindow = true
+				detachedCandidates = append(detachedCandidates, detachedCandidate{proc: p})
 				continue
 			}
 			lastBusy := prev.lastBusyAt
+			countedBusy := false
 			if !lastBusy.IsZero() && scanNow.Sub(lastBusy) < r.cpuSampleWindow {
 				n++
+				countedBusy = true
 			}
 			nextSamples[p.pid] = procCPUSample{
 				startTime:  p.startTime,
-				comm:       p.comm,
 				cpuTicks:   p.cpuTicks,
 				sampledAt:  scanNow,
 				lastBusyAt: lastBusy,
 			}
+			detachedCandidates = append(detachedCandidates, detachedCandidate{
+				proc:        p,
+				countedBusy: countedBusy,
+				lastBusyAt:  lastBusy,
+			})
 		}
 	}
 
-	if len(needSample) > 0 && r.cpuSampleWindow > 0 {
+	publishAt := scanNow
+	if needWindow && len(detachedCandidates) > 0 && r.cpuSampleWindow > 0 {
 		timer := time.NewTimer(r.cpuSampleWindow)
 		select {
 		case <-ctx.Done():
@@ -558,21 +584,27 @@ func (r *activityReader) terminalProcesses(ctx context.Context) (int, error) {
 			return 0, ctx.Err()
 		case <-timer.C:
 			afterNow := r.now()
-			for _, cand := range needSample {
-				after, ok := procStat(cand.dir, cand.pid)
+			publishAt = afterNow
+			nextSamples = make(map[int]procCPUSample, len(detachedCandidates))
+			for _, cand := range detachedCandidates {
+				after, ok := procStat(cand.proc.dir, cand.proc.pid)
 				if !ok || after.state == 'Z' || after.state == 'X' || after.state == 'x' {
 					continue
 				}
-				sameProc := after.startTime == cand.startTime && after.comm == cand.comm
-				busy := after.state == 'R' || after.state == 'D' || (sameProc && after.cpuTicks > cand.cpuTicks)
-				var lastBusy time.Time
-				if busy {
-					n++
+				sameProc := after.startTime == cand.proc.startTime
+				busyNow := after.state == 'R' || after.state == 'D' || (sameProc && after.cpuTicks > cand.proc.cpuTicks)
+				lastBusy := cand.lastBusyAt
+				if !sameProc {
+					lastBusy = time.Time{}
+				}
+				if busyNow {
+					if !cand.countedBusy {
+						n++
+					}
 					lastBusy = afterNow
 				}
-				nextSamples[cand.pid] = procCPUSample{
+				nextSamples[cand.proc.pid] = procCPUSample{
 					startTime:  after.startTime,
-					comm:       after.comm,
 					cpuTicks:   after.cpuTicks,
 					sampledAt:  afterNow,
 					lastBusyAt: lastBusy,
@@ -582,7 +614,10 @@ func (r *activityReader) terminalProcesses(ctx context.Context) (int, error) {
 	}
 	if r.cpuSampleWindow > 0 {
 		r.mu.Lock()
-		r.prevDetachedSamples = nextSamples
+		if !publishAt.Before(r.prevDetachedSampledAt) {
+			r.prevDetachedSamples = nextSamples
+			r.prevDetachedSampledAt = publishAt
+		}
 		r.mu.Unlock()
 	}
 	return n, nil

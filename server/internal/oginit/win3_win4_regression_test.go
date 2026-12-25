@@ -10,6 +10,7 @@ import (
 	"fmt"
 	"io"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"runtime"
 	"strings"
@@ -270,4 +271,92 @@ func TestACPInstallConcurrentPlatformPackCancelsOnIntegrityFailure(t *testing.T)
 	require.GreaterOrEqual(t, maxInFlight.Load(), int32(2))
 	require.True(t, canceledSlow.Load(), "slow sibling npm pack must be canceled on integrity failure")
 	require.Less(t, elapsed, 500*time.Millisecond)
+}
+
+func TestCopyProcessOutputFlushesCompletedLineBeforePartialLineBlocks(t *testing.T) {
+	pr, pw := io.Pipe()
+	defer func() { _ = pw.Close() }()
+
+	gotCh := make(chan string, 4)
+	w := funcWriter(func(b []byte) (int, error) {
+		gotCh <- string(b)
+		return len(b), nil
+	})
+	done := make(chan error, 1)
+	go func() {
+		done <- copyProcessOutput(pr, w, dropSecretLine)
+	}()
+
+	_, err := io.WriteString(pw, "ready\npartial")
+	require.NoError(t, err)
+
+	select {
+	case chunk := <-gotCh:
+		require.Equal(t, "ready\n", chunk)
+	case <-time.After(100 * time.Millisecond):
+		t.Fatal("completed line stayed buffered behind partial line without newline")
+	}
+
+	_, err = io.WriteString(pw, "-rest\n")
+	require.NoError(t, err)
+	require.NoError(t, pw.Close())
+
+	select {
+	case chunk := <-gotCh:
+		require.Equal(t, "partial-rest\n", chunk)
+	case <-time.After(200 * time.Millisecond):
+		t.Fatal("second completed line was not flushed")
+	}
+	require.NoError(t, <-done)
+}
+
+type funcWriter func([]byte) (int, error)
+
+func (f funcWriter) Write(b []byte) (int, error) { return f(b) }
+
+func TestACPInstallPreservesIntegrityErrorOverSiblingExitError(t *testing.T) {
+	mainBytes := []byte("main-pkg")
+	platBytes := []byte("plat-pkg")
+	sumOf := func(b []byte) string {
+		s := sha512.Sum512(b)
+		return "sha512-" + base64.StdEncoding.EncodeToString(s[:])
+	}
+
+	var siblingSawExitErr atomic.Bool
+	run := func(ctx context.Context, _ string, name string, args ...string) error {
+		if name != "npm" || args[0] != "pack" {
+			return nil
+		}
+		spec := args[1]
+		dest := argAfter(args, "--pack-destination")
+		if strings.Contains(spec, "plat-0") {
+			time.Sleep(20 * time.Millisecond)
+			return os.WriteFile(filepath.Join(dest, "plat0.tgz"), []byte("tampered"), 0o600)
+		}
+		cmd := exec.CommandContext(ctx, "/bin/sh", "-c", "sleep 30")
+		err := cmd.Run()
+		var exitErr *exec.ExitError
+		if errors.As(err, &exitErr) {
+			siblingSawExitErr.Store(true)
+		}
+		return commandError(name, args, err)
+	}
+
+	installer := &ACPInstaller{Root: t.TempDir(), Run: run}
+	in := ACPInstall{
+		Key:       "multi-plat-exiterr",
+		Version:   "1.0.0",
+		Bin:       "cli",
+		NPM:       "@acme/cli@1.0.0",
+		Integrity: sumOf(mainBytes),
+		Registry:  "https://registry.npmjs.org/",
+		PlatformPackages: []ACPPlatformNPM{
+			{NPM: "@acme/cli-plat-0@1.0.0", Integrity: sumOf(platBytes)},
+		},
+	}
+	_, err := installer.Install(context.Background(), in)
+	require.Error(t, err)
+	require.Contains(t, err.Error(), "integrity mismatch")
+	require.NotContains(t, err.Error(), "killed")
+	require.True(t, siblingSawExitErr.Load(), "index 0 sibling must have terminated via *exec.ExitError")
 }

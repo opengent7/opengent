@@ -62,13 +62,18 @@ const (
 	identityCA   = "ca.pem"
 )
 
+type cachedPlaceholder struct {
+	value string
+	info  os.FileInfo
+}
+
 type Identity struct {
 	dir string
 	CA  *x509.Certificate
 	mu  sync.Mutex
 	crt tls.Certificate
 
-	placeholder atomic.Pointer[string]
+	placeholder atomic.Pointer[cachedPlaceholder]
 
 	enrollCfg  IdentityConfig
 	hasEnroll  bool

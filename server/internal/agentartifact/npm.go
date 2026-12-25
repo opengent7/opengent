@@ -176,21 +176,6 @@ func (c *npmResolveCache) getVersion(ctx, fetchCtx context.Context, b *NPMBuilde
 	}
 	c.versionsMu.RUnlock()
 
-	c.packumentsMu.RLock()
-	if doc, ok := c.packuments[name]; ok {
-		if v, vok := doc.Versions[spec]; vok {
-			c.packumentsMu.RUnlock()
-			if v.Name == "" {
-				v.Name = name
-			}
-			if v.Version == "" {
-				v.Version = spec
-			}
-			return v, nil
-		}
-	}
-	c.packumentsMu.RUnlock()
-
 	ch := c.versionSF.DoChan(key, func() (any, error) {
 		c.versionsMu.RLock()
 		if v, ok := c.versions[key]; ok {
@@ -390,6 +375,9 @@ func (b *NPMBuilder) resolveWithCache(ctx, fetchCtx context.Context, cache *npmR
 	if meta.Version == "" {
 		meta.Version = version
 	}
+	if meta.Name != name || meta.Version != version {
+		return meta, fmt.Errorf("npm registry returned %s@%s for %s@%s", meta.Name, meta.Version, name, version)
+	}
 	return meta, nil
 }
 
@@ -471,80 +459,87 @@ func (b *NPMBuilder) collect(ctx context.Context, cache *npmResolveCache, root n
 			break
 		}
 
-		results := make([]edgeResult, len(edges))
-		var (
-			fatalOnce sync.Once
-			fatalErr  error
-		)
-		if len(edges) == 1 {
-			dep, err := b.resolveWithCache(ctx, ctx, cache, edges[0].name, edges[0].spec)
-			results[0] = edgeResult{dep: dep, err: err}
-		} else {
-			waveCtx, waveCancel := context.WithCancel(ctx)
-			workers := min(len(edges), maxNPMBuildConcurrency)
-			jobs := make(chan int, len(edges))
-			for idx := range edges {
-				jobs <- idx
-			}
-			close(jobs)
-
-			var wg sync.WaitGroup
-			wg.Add(workers)
-			for range workers {
-				go func() {
-					defer wg.Done()
-					for idx := range jobs {
-						if waveCtx.Err() != nil {
-							results[idx] = edgeResult{err: waveCtx.Err()}
-							continue
-						}
-						edge := edges[idx]
-						dep, err := b.resolveWithCache(waveCtx, waveCtx, cache, edge.name, edge.spec)
-						results[idx] = edgeResult{dep: dep, err: err}
-						if err != nil && !edge.optional {
-							fatalOnce.Do(func() {
-								fatalErr = err
-								waveCancel()
-							})
-						}
-					}
-				}()
-			}
-			wg.Wait()
-			waveCancel()
-		}
-
 		var nextFrontier []npmVersion
-		for idx, edge := range edges {
-			res := results[idx]
-			if res.err != nil {
-				if edge.optional && ctx.Err() == nil {
+		for pos := 0; pos < len(edges); {
+			remaining := (limit + 1) - len(out)
+			chunkSize := min(max(remaining, 1), maxNPMBuildConcurrency)
+			batchEnd := min(pos+chunkSize, len(edges))
+			chunk := edges[pos:batchEnd]
+			results := make([]edgeResult, len(chunk))
+			var (
+				fatalOnce sync.Once
+				fatalErr  error
+			)
+			if len(chunk) == 1 {
+				dep, err := b.resolveWithCache(ctx, ctx, cache, chunk[0].name, chunk[0].spec)
+				results[0] = edgeResult{dep: dep, err: err}
+			} else {
+				waveCtx, waveCancel := context.WithCancel(ctx)
+				workers := min(len(chunk), maxNPMBuildConcurrency)
+				jobs := make(chan int, len(chunk))
+				for idx := range chunk {
+					jobs <- idx
+				}
+				close(jobs)
+
+				var wg sync.WaitGroup
+				wg.Add(workers)
+				for range workers {
+					go func() {
+						defer wg.Done()
+						for idx := range jobs {
+							if waveCtx.Err() != nil {
+								results[idx] = edgeResult{err: waveCtx.Err()}
+								continue
+							}
+							edge := chunk[idx]
+							dep, err := b.resolveWithCache(waveCtx, waveCtx, cache, edge.name, edge.spec)
+							results[idx] = edgeResult{dep: dep, err: err}
+							if err != nil && !edge.optional {
+								fatalOnce.Do(func() {
+									fatalErr = err
+									waveCancel()
+								})
+							}
+						}
+					}()
+				}
+				wg.Wait()
+				waveCancel()
+			}
+
+			for idx, edge := range chunk {
+				res := results[idx]
+				if res.err != nil {
+					if edge.optional && ctx.Err() == nil {
+						continue
+					}
+					if ctx.Err() == nil && errors.Is(res.err, context.Canceled) && fatalErr != nil {
+						return nil, fatalErr
+					}
+					return nil, res.err
+				}
+				dep := res.dep
+				if !matchesPlatform(dep, platform) {
+					if edge.optional {
+						continue
+					}
+					return nil, fmt.Errorf("dependency %s@%s does not support %s", edge.name, dep.Version, platform)
+				}
+				if v, ok := seen[edge.name]; ok {
+					if v != dep.Version {
+						return nil, fmt.Errorf("dependency %s is required in versions %s and %s; upload the package manually", edge.name, v, dep.Version)
+					}
 					continue
 				}
-				if ctx.Err() == nil && errors.Is(res.err, context.Canceled) && fatalErr != nil {
-					return nil, fatalErr
+				seen[edge.name] = dep.Version
+				out = append(out, resolvedPackage{dir: edge.name, meta: dep})
+				if len(out) > limit {
+					return nil, fmt.Errorf("package has more than %d dependencies", limit)
 				}
-				return nil, res.err
+				nextFrontier = append(nextFrontier, dep)
 			}
-			dep := res.dep
-			if !matchesPlatform(dep, platform) {
-				if edge.optional {
-					continue
-				}
-				return nil, fmt.Errorf("dependency %s@%s does not support %s", edge.name, dep.Version, platform)
-			}
-			if v, ok := seen[edge.name]; ok {
-				if v != dep.Version {
-					return nil, fmt.Errorf("dependency %s is required in versions %s and %s; upload the package manually", edge.name, v, dep.Version)
-				}
-				continue
-			}
-			seen[edge.name] = dep.Version
-			out = append(out, resolvedPackage{dir: edge.name, meta: dep})
-			if len(out) > limit {
-				return nil, fmt.Errorf("package has more than %d dependencies", limit)
-			}
-			nextFrontier = append(nextFrontier, dep)
+			pos = batchEnd
 		}
 		frontier = nextFrontier
 	}

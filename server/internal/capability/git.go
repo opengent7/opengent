@@ -427,6 +427,8 @@ func isHexSHA(s string) bool {
 	return true
 }
 
+const maxTreeDepth = 1024
+
 func treeFiles(tree *object.Tree, dir string) (Files, error) {
 	if dir != "" {
 		if _, err := cleanPath(dir); err != nil {
@@ -434,6 +436,7 @@ func treeFiles(tree *object.Tree, dir string) (Files, error) {
 		}
 	}
 	target := tree
+	startDepth := 0
 	if dir != "" {
 		sub, err := tree.Tree(dir)
 		if err != nil {
@@ -443,13 +446,20 @@ func treeFiles(tree *object.Tree, dir string) (Files, error) {
 			return nil, err
 		}
 		target = sub
+		startDepth = strings.Count(dir, "/") + 1
 	}
 	out := Files{}
 	var total int64
-	var walk func(cur *object.Tree, relPrefix string) error
-	walk = func(cur *object.Tree, relPrefix string) error {
+	var walk func(cur *object.Tree, relPrefix string, depth int) error
+	walk = func(cur *object.Tree, relPrefix string, depth int) error {
+		if depth > maxTreeDepth {
+			return invalid("directory nesting exceeds %d levels", maxTreeDepth)
+		}
 		for i := range cur.Entries {
 			entry := cur.Entries[i]
+			if entry.Mode == filemode.Submodule {
+				continue
+			}
 			rel := entry.Name
 			if relPrefix != "" {
 				rel = relPrefix + "/" + entry.Name
@@ -462,7 +472,7 @@ func treeFiles(tree *object.Tree, dir string) (Files, error) {
 				if err != nil {
 					return err
 				}
-				if err := walk(sub, rel); err != nil {
+				if err := walk(sub, rel, depth+1); err != nil {
 					return err
 				}
 				continue
@@ -500,7 +510,7 @@ func treeFiles(tree *object.Tree, dir string) (Files, error) {
 		}
 		return nil
 	}
-	if err := walk(target, ""); err != nil {
+	if err := walk(target, "", startDepth); err != nil {
 		return nil, err
 	}
 	if len(out) == 0 {

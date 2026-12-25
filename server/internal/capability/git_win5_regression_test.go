@@ -9,7 +9,10 @@ import (
 	"time"
 
 	git "github.com/go-git/go-git/v5"
+	"github.com/go-git/go-git/v5/plumbing"
+	"github.com/go-git/go-git/v5/plumbing/filemode"
 	"github.com/go-git/go-git/v5/plumbing/object"
+	"github.com/go-git/go-git/v5/storage/memory"
 )
 
 func TestGitMonorepo50Skills1000BlobsBadConditions(t *testing.T) {
@@ -118,4 +121,74 @@ func TestGitMonorepo50Skills1000BlobsBadConditions(t *testing.T) {
 	if _, _, _, err := f.Probe(context.Background(), GitSource{URL: repoDir, Path: "../escape"}); !errors.Is(err, ErrInvalidPackage) {
 		t.Fatalf("Probe with traversal path = %v, want ErrInvalidPackage", err)
 	}
+}
+
+func TestTreeFilesDepthLimitAndSubmoduleSkip(t *testing.T) {
+	storeBlob := func(st *memory.Storage, data []byte) plumbing.Hash {
+		obj := st.NewEncodedObject()
+		obj.SetType(plumbing.BlobObject)
+		w, err := obj.Writer()
+		if err != nil {
+			t.Fatal(err)
+		}
+		if _, err := w.Write(data); err != nil {
+			t.Fatal(err)
+		}
+		if err := w.Close(); err != nil {
+			t.Fatal(err)
+		}
+		h, err := st.SetEncodedObject(obj)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return h
+	}
+	storeTree := func(st *memory.Storage, entries []object.TreeEntry) (plumbing.Hash, *object.Tree) {
+		tr := &object.Tree{Entries: entries}
+		obj := st.NewEncodedObject()
+		if err := tr.Encode(obj); err != nil {
+			t.Fatal(err)
+		}
+		h, err := st.SetEncodedObject(obj)
+		if err != nil {
+			t.Fatal(err)
+		}
+		loaded, err := object.GetTree(st, h)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return h, loaded
+	}
+
+	t.Run("skips submodule entries like go-git TreeWalker", func(t *testing.T) {
+		st := memory.NewStorage()
+		skillBlob := storeBlob(st, []byte("# skill\n"))
+		_, root := storeTree(st, []object.TreeEntry{
+			{Name: "SKILL.md", Mode: filemode.Regular, Hash: skillBlob},
+			{Name: "vendor-sub", Mode: filemode.Submodule, Hash: plumbing.NewHash("1111111111111111111111111111111111111111")},
+		})
+		files, err := treeFiles(root, "")
+		if err != nil {
+			t.Fatalf("treeFiles with submodule failed: %v", err)
+		}
+		if !files.Has("SKILL.md") || files.Has("vendor-sub") {
+			t.Fatalf("unexpected files: %v", files)
+		}
+	})
+
+	t.Run("rejects directory nesting deeper than maxTreeDepth", func(t *testing.T) {
+		st := memory.NewStorage()
+		leafBlob := storeBlob(st, []byte("leaf"))
+		curHash, curTree := storeTree(st, []object.TreeEntry{
+			{Name: "leaf.txt", Mode: filemode.Regular, Hash: leafBlob},
+		})
+		for range maxTreeDepth + 2 {
+			curHash, curTree = storeTree(st, []object.TreeEntry{
+				{Name: "d", Mode: filemode.Dir, Hash: curHash},
+			})
+		}
+		if _, err := treeFiles(curTree, ""); !errors.Is(err, ErrInvalidPackage) {
+			t.Fatalf("deeply nested tree = %v, want ErrInvalidPackage", err)
+		}
+	})
 }
