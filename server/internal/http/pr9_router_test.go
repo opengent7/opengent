@@ -287,37 +287,56 @@ func TestExportTenantDataRouterFinalEOCDWriteFailureAbortsWithoutJSON(t *testing
 		t.Fatalf("NewHandler: %v", err)
 	}
 
-	req := httptest.NewRequestWithContext(t.Context(), http.MethodGet, BaseURL+"/tenants/acme/export", nil)
-	req.Header.Set("Authorization", "Bearer test-token")
-	rw := &routerPR9FailEOCDResponseWriter{header: make(http.Header)}
-
-	var panicked any
-	func() {
-		defer func() { panicked = recover() }()
-		h.ServeHTTP(rw, req)
-	}()
-	if panicked != http.ErrAbortHandler {
-		t.Fatalf("expected panic(http.ErrAbortHandler) on committed stream write error, got %v", panicked)
-	}
-	if rw.status != http.StatusOK {
-		t.Fatalf("status = %d, want 200", rw.status)
-	}
-	if !bytes.HasPrefix(rw.buf.Bytes(), []byte("PK\x03\x04")) {
-		t.Fatalf("expected partial ZIP bytes before EOCD failure, got %d bytes", rw.buf.Len())
-	}
-	for _, forbidden := range []string{`"error"`, `"INTERNAL"`, `"request failed"`} {
-		if bytes.Contains(rw.buf.Bytes(), []byte(forbidden)) {
-			t.Fatalf("must not append JSON (%s) after EOCD failure", forbidden)
+	for _, withServer := range []bool{true, false} {
+		name := "direct_servehttp"
+		if withServer {
+			name = "http_server_context"
 		}
-	}
-	db.mu.Lock()
-	gotAudits := slices.Clone(db.audits)
-	db.mu.Unlock()
-	wantAudits := []routerPR9AuditRec{
-		{result: audit.ResultSuccess, phase: "started"},
-		{result: audit.ResultFailure, phase: "failed"},
-	}
-	if !slices.Equal(gotAudits, wantAudits) {
-		t.Fatalf("audits = %+v, want %+v", gotAudits, wantAudits)
+		t.Run(name, func(t *testing.T) {
+			db.mu.Lock()
+			db.audits = nil
+			db.mu.Unlock()
+			ctx := t.Context()
+			if withServer {
+				ctx = context.WithValue(ctx, http.ServerContextKey, &http.Server{})
+			}
+			req := httptest.NewRequestWithContext(ctx, http.MethodGet, BaseURL+"/tenants/acme/export", nil)
+			req.Header.Set("Authorization", "Bearer test-token")
+			rw := &routerPR9FailEOCDResponseWriter{header: make(http.Header)}
+
+			var panicked any
+			func() {
+				defer func() { panicked = recover() }()
+				h.ServeHTTP(rw, req)
+			}()
+			if withServer {
+				if panicked != http.ErrAbortHandler {
+					t.Fatalf("expected panic(http.ErrAbortHandler) under net/http.Server, got %v", panicked)
+				}
+			} else if panicked != nil {
+				t.Fatalf("unexpected panic without net/http.Server context: %v", panicked)
+			}
+			if rw.status != http.StatusOK {
+				t.Fatalf("status = %d, want 200", rw.status)
+			}
+			if !bytes.HasPrefix(rw.buf.Bytes(), []byte("PK\x03\x04")) {
+				t.Fatalf("expected partial ZIP bytes before EOCD failure, got %d bytes", rw.buf.Len())
+			}
+			for _, forbidden := range []string{`"error"`, `"INTERNAL"`, `"request failed"`} {
+				if bytes.Contains(rw.buf.Bytes(), []byte(forbidden)) {
+					t.Fatalf("must not append JSON (%s) after EOCD failure", forbidden)
+				}
+			}
+			db.mu.Lock()
+			gotAudits := slices.Clone(db.audits)
+			db.mu.Unlock()
+			wantAudits := []routerPR9AuditRec{
+				{result: audit.ResultSuccess, phase: "started"},
+				{result: audit.ResultFailure, phase: "failed"},
+			}
+			if !slices.Equal(gotAudits, wantAudits) {
+				t.Fatalf("audits = %+v, want %+v", gotAudits, wantAudits)
+			}
+		})
 	}
 }

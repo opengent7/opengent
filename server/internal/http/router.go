@@ -181,7 +181,10 @@ func NewHandler(logger *slog.Logger, api gen.StrictServerInterface, opts Options
 					"cause", safeCauseDiagnostic(err),
 				)
 				c.Abort()
-				panic(http.ErrAbortHandler)
+				if c.Request.Context().Value(http.ServerContextKey) != nil {
+					panic(http.ErrAbortHandler)
+				}
+				return
 			}
 			writeError(c, logger, errs.Wrap(errs.CodeInternal, "internal error", err))
 		},
