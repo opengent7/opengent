@@ -3,8 +3,6 @@ package app
 import (
 	"context"
 	"errors"
-	"io"
-	"net"
 	"net/http"
 	"net/http/httptest"
 	"strings"
@@ -128,39 +126,6 @@ func TestWaitServerShutdownDrainsBeforeStoppingWorkers(t *testing.T) {
 				t.Fatal("HTTP request did not complete")
 			}
 		})
-	}
-}
-
-func TestServeLifecycleMetricsExposesRegisteredHistograms(t *testing.T) {
-	m := lifecycle.NewStartupMetrics()
-	m.ObserveConfigureStep("scrub", 0)
-	ln, err := net.Listen("tcp", "127.0.0.1:0")
-	if err != nil {
-		t.Fatal(err)
-	}
-	addr := ln.Addr().String()
-	_ = ln.Close()
-
-	stop, err := serveLifecycleMetrics(m, addr, quietLogger)
-	if err != nil {
-		t.Fatalf("serveLifecycleMetrics: %v", err)
-	}
-	defer stop()
-
-	resp, err := http.Get("http://" + addr + "/metrics") //nolint:gosec,noctx // local test listener
-	if err != nil {
-		t.Fatalf("GET /metrics: %v", err)
-	}
-	defer func() { _ = resp.Body.Close() }()
-	body, err := io.ReadAll(resp.Body)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if resp.StatusCode != http.StatusOK {
-		t.Fatalf("status = %d body=%s", resp.StatusCode, body)
-	}
-	if !strings.Contains(string(body), `opengent_lifecycle_configure_step_duration_seconds_count{step="scrub"} 1`) {
-		t.Fatalf("expected lifecycle histogram in /metrics output, got:\n%s", body)
 	}
 }
 

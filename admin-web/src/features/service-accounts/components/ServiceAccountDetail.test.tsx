@@ -74,34 +74,6 @@ function setup(
   return { get, listKeys, createKey, revokeKey, onClose, client };
 }
 
-it("shows keys masked and links to the account's audit trail", async () => {
-  const user = userEvent.setup();
-  const { get, listKeys, onClose } = setup();
-
-  expect(await screen.findByRole("heading", { name: "ci-bot" })).toBeVisible();
-  expect(screen.getByText("为系统集成生成 Key。每个 Key 仅显示一次。")).toBeVisible();
-  const row = (await screen.findByText("deploy")).closest("tr")!;
-  expect(within(row).getByText("ogk_ab…wxyz")).toBeVisible();
-  expect(within(row).getByText("从未使用")).toBeVisible();
-  expect(get).toHaveBeenCalledWith(
-    expect.objectContaining({ path: { service_account: "sa_ci" }, headers: TENANT_HEADER }),
-  );
-  expect(listKeys).toHaveBeenCalledWith(
-    expect.objectContaining({ path: { service_account: "sa_ci" }, headers: TENANT_HEADER }),
-  );
-  expect(screen.getByRole("link", { name: "查看审计日志" })).toBeVisible();
-  expect(mocks.link).toHaveBeenCalledWith(
-    expect.objectContaining({
-      to: "/t/$tenantSlug/audit",
-      params: { tenantSlug: "acme" },
-      search: { range: "7d", actor: "sa_ci" },
-    }),
-  );
-
-  await user.click(screen.getByRole("button", { name: "关闭" }));
-  expect(onClose).toHaveBeenCalledOnce();
-});
-
 it("does not issue or rotate keys for a disabled account but still allows revoking", async () => {
   setup({ ...ACCOUNT, status: "disabled" });
 

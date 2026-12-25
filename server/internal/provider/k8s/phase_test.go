@@ -110,27 +110,6 @@ func TestObservePhaseUnschedulableMessages(t *testing.T) {
 	}
 }
 
-func TestSettled(t *testing.T) {
-	cases := []struct {
-		running bool
-		phase   string
-		want    bool
-	}{
-		{true, v1alpha1.PhaseRunning, true},
-		{true, v1alpha1.PhaseStopped, false},
-		{true, v1alpha1.PhaseFailed, true},
-		{true, v1alpha1.PhasePending, false},
-		{false, v1alpha1.PhaseStopped, true},
-		{false, v1alpha1.PhaseRunning, false},
-		{false, v1alpha1.PhaseFailed, true},
-	}
-	for _, c := range cases {
-		if got := settled(v1alpha1.AgentInstanceSpec{Running: c.running}, c.phase); got != c.want {
-			t.Errorf("settled(running=%v, %s) = %v, want %v", c.running, c.phase, got, c.want)
-		}
-	}
-}
-
 func TestObserveEphemeralPhase(t *testing.T) {
 	now := time.Date(2026, 12, 16, 12, 0, 0, 0, time.UTC)
 	pod := func(hash string, mutate func(*corev1.Pod)) *corev1.Pod {

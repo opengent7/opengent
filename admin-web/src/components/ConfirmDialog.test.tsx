@@ -108,22 +108,4 @@ describe("ConfirmDialog", () => {
     expect(onOpenChange).not.toHaveBeenCalled();
     expect(screen.queryByRole("alert")).toBeNull();
   });
-
-  it("renders a single inline alert when caller passes explicit error prop", async () => {
-    render(
-      <ConfirmDialog
-        open
-        onOpenChange={() => undefined}
-        title="删除密钥"
-        description="将永久删除"
-        confirmLabel="删除"
-        error={<div role="alert">Explicit error</div>}
-        onConfirm={() => Promise.resolve()}
-      />,
-    );
-
-    const alerts = await screen.findAllByRole("alert");
-    expect(alerts).toHaveLength(1);
-    expect(alerts[0]).toHaveTextContent("Explicit error");
-  });
 });

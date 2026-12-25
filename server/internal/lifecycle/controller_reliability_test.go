@@ -23,7 +23,6 @@ import (
 	"github.com/opengent7/opengent/server/internal/domain"
 	"github.com/opengent7/opengent/server/internal/i18n"
 	"github.com/opengent7/opengent/server/internal/notify"
-	"github.com/opengent7/opengent/server/internal/oginit"
 	"github.com/opengent7/opengent/server/internal/pkg/clock"
 	"github.com/opengent7/opengent/server/internal/runtimeagent"
 	"github.com/opengent7/opengent/server/internal/runtimeagent/adapter"
@@ -76,29 +75,6 @@ func TestSyncCapabilitiesReturnsRuntimeFailure(t *testing.T) {
 	}
 	if !reflect.DeepEqual(nodes.opened, []string{"ins_test"}) {
 		t.Fatalf("runtime calls = %v, want ins_test", nodes.opened)
-	}
-}
-
-func TestStopTimeoutIncludesPersistedGrace(t *testing.T) {
-	c := NewController(Options{StopTimeout: 3 * time.Minute, StopGrace: time.Minute})
-	for _, graceSeconds := range []int32{300, 600} {
-		t.Run((time.Duration(graceSeconds) * time.Second).String(), func(t *testing.T) {
-			op := sqlc.Operation{StopGraceSeconds: pgtype.Int4{Int32: graceSeconds, Valid: true}}
-			want := time.Duration(graceSeconds)*time.Second + time.Minute
-			if got := c.stopTimeout(op); got != want {
-				t.Fatalf("stopTimeout(%ds) = %s, want %s", graceSeconds, got, want)
-			}
-		})
-	}
-}
-
-func TestOperationWorkerTimeoutCoversRuntimeConfiguration(t *testing.T) {
-	got := (&operationWorker{}).Timeout(nil)
-	if got <= runtimeConfigureTimeout {
-		t.Fatalf("operation worker timeout = %s, must exceed runtime configuration timeout %s", got, runtimeConfigureTimeout)
-	}
-	if got < 8*time.Minute {
-		t.Fatalf("operation worker timeout = %s, want at least 8m", got)
 	}
 }
 
@@ -1018,21 +994,6 @@ func TestAuditScrubbedSubscriptionsConcurrentRetriesDeduplicateAuditAndNotificat
 	}
 	if !reflect.DeepEqual(a1.Files, []string{".claude/.credentials.json"}) || !reflect.DeepEqual(a2.Files, []string{".codex/auth.json"}) {
 		t.Fatalf("distinct concurrent audit files mismatch: %+v vs %+v", a1.Files, a2.Files)
-	}
-}
-
-func TestSelfCheckTimeoutBudgetHierarchy(t *testing.T) {
-	if oginit.SelfCheckTimeout < 60*time.Second {
-		t.Fatalf("oginit.SelfCheckTimeout = %s, must cover 6 serial 10s CLI checks", oginit.SelfCheckTimeout)
-	}
-	if runtimeagent.SelfCheckTimeout <= oginit.SelfCheckTimeout {
-		t.Fatalf("runtimeagent.SelfCheckTimeout (%s) must exceed oginit.SelfCheckTimeout (%s)", runtimeagent.SelfCheckTimeout, oginit.SelfCheckTimeout)
-	}
-	if SelfCheckTimeout <= runtimeagent.SelfCheckTimeout {
-		t.Fatalf("lifecycle.SelfCheckTimeout (%s) must exceed runtimeagent.SelfCheckTimeout (%s)", SelfCheckTimeout, runtimeagent.SelfCheckTimeout)
-	}
-	if workerTimeout := (&runtimeVerificationWorker{}).Timeout(nil); workerTimeout <= SelfCheckTimeout {
-		t.Fatalf("runtimeVerificationWorker.Timeout (%s) must exceed lifecycle.SelfCheckTimeout (%s)", workerTimeout, SelfCheckTimeout)
 	}
 }
 

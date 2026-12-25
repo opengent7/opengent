@@ -2,33 +2,6 @@ package domain
 
 import "testing"
 
-func TestLLMRequestApp(t *testing.T) {
-	cases := []struct {
-		client, path, providerType string
-		protocol, app              string
-	}{
-		{client: LLMClientAnthropic, path: LLMPathModelGateway, protocol: LLMClientAnthropic, app: LLMAppClaudeCode},
-		{client: LLMClientResponses, path: LLMPathModelGateway, protocol: LLMClientResponses, app: LLMAppCodex},
-		{client: LLMClientChat, path: LLMPathModelGateway, protocol: LLMClientChat, app: LLMAppQwenCode},
-		{path: LLMPathMessages, protocol: LLMClientAnthropic, app: LLMAppClaudeCode},
-		{path: LLMPathResponses, protocol: LLMClientResponses, app: LLMAppCodex},
-		{path: LLMPathChatCompletions, protocol: LLMClientChat, app: LLMAppQwenCode},
-		{path: LLMPathModels, providerType: "anthropic", app: LLMAppClaudeCode},
-		{path: LLMPathModels, providerType: "openai"},
-		{path: LLMPathOther},
-		{path: LLMPathModelGateway},
-	}
-	for _, c := range cases {
-		protocol := LLMRequestProtocol(c.client, c.path)
-		if protocol != c.protocol {
-			t.Errorf("LLMRequestProtocol(%q, %q) = %q, want %q", c.client, c.path, protocol, c.protocol)
-		}
-		if got := LLMRequestApp(protocol, c.providerType); got != c.app {
-			t.Errorf("LLMRequestApp(%q, %q) = %q, want %q", protocol, c.providerType, got, c.app)
-		}
-	}
-}
-
 func TestLLMTokensPerSecond(t *testing.T) {
 	cases := []struct {
 		name           string

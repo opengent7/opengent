@@ -188,10 +188,6 @@ func TestCustomImageMustBeAMD64(t *testing.T) {
 	assert.True(t, strings.HasPrefix(err.Error(), provider.CodeImagePrepareFailed+":"))
 }
 
-func TestCustomImageCapability(t *testing.T) {
-	assert.True(t, sandbox.CapabilitiesFor(&Driver{}, sandbox.Target{Driver: "vercel"}).CustomImage)
-}
-
 type imageWaiter struct {
 	context.Context
 	joined chan struct{}

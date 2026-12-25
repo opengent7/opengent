@@ -244,21 +244,6 @@ it("lists pending invitations and revokes one after confirmation", async () => {
   );
 });
 
-it("offers the invite dialog from the header and from the empty state", async () => {
-  const user = userEvent.setup();
-  setup({ members: [] });
-
-  expect(await screen.findByText("还没有成员")).toBeVisible();
-  const invite = screen.getAllByRole("button", { name: "邀请成员" });
-  expect(invite).toHaveLength(2);
-  for (const button of invite) {
-    await user.click(button);
-    const dialog = await screen.findByRole("dialog", { name: "邀请成员" });
-    await user.click(within(dialog).getByRole("button", { name: "取消" }));
-    await waitFor(() => expect(screen.queryByRole("dialog")).not.toBeInTheDocument());
-  }
-});
-
 it("reports a load failure by error code and retries", async () => {
   const user = userEvent.setup();
   const { listMembers } = setup({

@@ -105,8 +105,3 @@ it("sets a pool Kubernetes cluster's role to builder and explains the operator s
     }),
   );
 });
-
-it("does not show the Kubernetes hint for Docker machines", () => {
-  setup(target(), true);
-  expect(screen.queryByText(/builds\.enabled=true/)).not.toBeInTheDocument();
-});

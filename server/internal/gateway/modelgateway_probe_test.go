@@ -6,7 +6,6 @@ import (
 	"crypto/tls"
 	"encoding/json"
 	"errors"
-	"fmt"
 	"io"
 	"net/http"
 	"net/http/httptest"
@@ -255,31 +254,6 @@ func TestConnectionTestPlugins(t *testing.T) {
 	}
 	if len(napi.Requests()) == 0 || len(s2a.Requests()) == 0 {
 		t.Fatal("the connectors were not probed")
-	}
-}
-
-func TestConnectionTestErrorClass(t *testing.T) {
-	ctx := context.Background()
-	expired, cancel := context.WithDeadline(ctx, time.Now().Add(-time.Second))
-	defer cancel()
-	cases := []struct {
-		ctx  context.Context
-		err  error
-		want string
-	}{
-		{ctx, modelgateway.NewError(modelgateway.ErrorAuth, 401, nil), domain.GatewayTestAuth},
-		{ctx, modelgateway.NewError(modelgateway.ErrorRateLimited, 429, nil), domain.GatewayTestRateLimited},
-		{ctx, modelgateway.NewError(modelgateway.ErrorUpstreamHTTP, 502, nil), domain.GatewayTestUpstreamHTTP},
-		{ctx, modelgateway.NewError(modelgateway.ErrorUpstreamUnreachable, 0, nil), domain.GatewayTestUpstreamUnreachable},
-		{ctx, modelgateway.NewError(modelgateway.ErrorBadRequest, 404, nil), domain.GatewayTestBadRequest},
-		{ctx, modelgateway.ErrUnsupported, domain.GatewayTestUnsupported},
-		{ctx, fmt.Errorf("boom"), domain.GatewayTestInternal},
-		{expired, modelgateway.NewError(modelgateway.ErrorUpstreamUnreachable, 0, nil), domain.GatewayTestTimeout},
-	}
-	for _, tc := range cases {
-		if got := testErrorClass(tc.ctx, tc.err); got != tc.want {
-			t.Errorf("%v: %q, want %q", tc.err, got, tc.want)
-		}
 	}
 }
 

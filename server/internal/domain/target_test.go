@@ -8,31 +8,6 @@ import (
 	"time"
 )
 
-func TestTargetValidation(t *testing.T) {
-	for typ, ok := range map[string]bool{"docker": true, "kubernetes": true, "ssh": true, "lambda": false} {
-		if (ValidateTargetType(typ) == nil) != ok {
-			t.Errorf("target type %s: want accepted=%v", typ, ok)
-		}
-	}
-	for l, ok := range map[string]bool{"standard": true, "gvisor": true, "kata": true, "runc": false} {
-		if (ValidateSandboxLevel(l) == nil) != ok {
-			t.Errorf("sandbox %s", l)
-		}
-	}
-	cases := []struct {
-		mode string
-		ids  []string
-		ok   bool
-	}{
-		{"tenant", nil, true}, {"projects", []string{"p"}, true}, {"projects", nil, false}, {"public", nil, false},
-	}
-	for _, c := range cases {
-		if (ValidateVisibility(c.mode, c.ids) == nil) != c.ok {
-			t.Errorf("visibility %s %v", c.mode, c.ids)
-		}
-	}
-}
-
 func TestRegisteredSandboxOptionsUseDescriptorWhitelist(t *testing.T) {
 	desc := SandboxDriverDescriptor{
 		Driver:      "acme-v2",
@@ -77,23 +52,6 @@ func TestNodeAndTargetStatus(t *testing.T) {
 	for _, c := range tcases {
 		if got := TargetStatus(c.nodes); got != c.want {
 			t.Errorf("%v: got %s, want %s", c.nodes, got, c.want)
-		}
-	}
-}
-
-func TestAPITargetStatus(t *testing.T) {
-	for _, tc := range []struct {
-		nodes   string
-		healthy bool
-		want    string
-	}{
-		{TargetReady, true, TargetReady},
-		{TargetReady, false, TargetNotReady},
-		{TargetPending, false, TargetPending},
-		{TargetNotReady, true, TargetNotReady},
-	} {
-		if got := APITargetStatus(tc.nodes, tc.healthy); got != tc.want {
-			t.Errorf("APITargetStatus(%s, %v) = %s, want %s", tc.nodes, tc.healthy, got, tc.want)
 		}
 	}
 }

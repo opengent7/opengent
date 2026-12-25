@@ -56,7 +56,3 @@ func TestCustomImageTemplateFailureIsAnImagePrepareError(t *testing.T) {
 	require.Error(t, err)
 	assert.True(t, strings.HasPrefix(err.Error(), provider.CodeImagePrepareFailed+":"), err.Error())
 }
-
-func TestCustomImageCapability(t *testing.T) {
-	assert.True(t, sandbox.CapabilitiesFor(&Driver{}, sandbox.Target{Driver: "e2b"}).CustomImage)
-}

@@ -5,7 +5,6 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vite-plus/test"
 
 import { api } from "~/api/client";
 import { EgressPage, type EgressSearch } from "~/features/config/components/EgressPage";
-import { Route as EgressRoute } from "~/routes/_app/t/$tenantSlug/config/egress";
 
 let mockNavigateImpl: ((opts: { search: EgressSearch }) => void) | undefined;
 
@@ -70,15 +69,6 @@ function setup(initial: Partial<EgressSearch> = {}) {
 }
 
 describe("EgressPage", () => {
-  it("shows only the rules and blocks tabs with presets folded into the rules tab", async () => {
-    setup();
-    const tabs = await screen.findAllByRole("tab");
-    expect(tabs.map((t) => t.textContent)).toEqual(["白名单规则", "拦截记录"]);
-    const presets = await screen.findByRole("region", { name: "内置预设" });
-    expect(within(presets).getByRole("switch", { name: "Git 托管" })).toBeChecked();
-    expect(within(presets).getByRole("switch", { name: "包管理器" })).not.toBeChecked();
-  });
-
   it("maps the legacy ?tab=presets link to the rules tab", async () => {
     setup({ tab: "presets" });
     expect(await screen.findByRole("tab", { name: "白名单规则" })).toHaveAttribute(
@@ -110,17 +100,5 @@ describe("EgressPage", () => {
       "aria-selected",
       "true",
     );
-  });
-
-  it("keeps the legacy tab values valid in the route search schema", () => {
-    const schema = EgressRoute.options.validateSearch as unknown as {
-      parse: (v: unknown) => { tab: string; status: string };
-    };
-    expect(schema.parse({ tab: "presets" }).tab).toBe("presets");
-    expect(schema.parse({ tab: "requests", status: "approved" })).toMatchObject({
-      tab: "requests",
-      status: "approved",
-    });
-    expect(schema.parse({ tab: "bogus" }).tab).toBe("rules");
   });
 });

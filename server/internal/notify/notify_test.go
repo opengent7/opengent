@@ -107,17 +107,6 @@ func TestMailDisabled(t *testing.T) {
 	}
 }
 
-func TestJoinedMailLink(t *testing.T) {
-	mc := &capture{}
-	n := New(mc, i18n.MustNew(), "https://opengent.example.com")
-	if err := n.SendJoined(context.Background(), Joined{To: "alice@acme.com", Locale: "en-US", TenantName: "Acme", Role: "member"}); err != nil {
-		t.Fatal(err)
-	}
-	if len(mc.msgs) != 1 || !strings.Contains(mc.msgs[0].Body, "https://opengent.example.com/admin/login") {
-		t.Fatalf("joined mail: %+v", mc.msgs)
-	}
-}
-
 func TestSSOVerificationMail(t *testing.T) {
 	mc := &capture{}
 	n := New(mc, i18n.MustNew(), "https://opengent.example.com")

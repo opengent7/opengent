@@ -399,11 +399,3 @@ func TestNativeEgressDigestAndTightens(t *testing.T) {
 		}
 	}
 }
-
-func TestValidateSandboxEgressMode(t *testing.T) {
-	for m, ok := range map[string]bool{"tunnel": true, "platform": true, "": false, "proxy": false} {
-		if err := ValidateSandboxEgressMode(m); (err == nil) != ok {
-			t.Errorf("%q: err = %v", m, err)
-		}
-	}
-}

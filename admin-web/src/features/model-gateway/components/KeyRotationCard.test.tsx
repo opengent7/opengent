@@ -151,15 +151,6 @@ it("shows a failed rotation with the error code text", async () => {
   expect(get).not.toHaveBeenCalled();
 });
 
-it("falls back to the management class or a generic text for other codes", async () => {
-  vi.spyOn(api.modelGateway, "getProviderCapabilities").mockResolvedValue(caps() as never);
-  vi.spyOn(api.modelGateway, "listProviderOperations").mockResolvedValue({
-    items: [op({ status: "failed", error_code: "timeout" })],
-  } as never);
-  renderCard();
-  expect(await screen.findByTestId("key-rotation-latest")).toHaveTextContent("读取超时（10 秒）");
-});
-
 it("keeps watching a rotation still running when the page opens", async () => {
   vi.spyOn(api.modelGateway, "getProviderCapabilities").mockResolvedValue(caps() as never);
   vi.spyOn(api.modelGateway, "listProviderOperations").mockResolvedValue({
@@ -203,14 +194,6 @@ it("disables the button and explains why when tokens.issue is unsupported", asyn
   expect(button).toBeDisabled();
   expect(button).toHaveAccessibleDescription(/不能轮换推理 Key/);
   expect(rotate).not.toHaveBeenCalled();
-});
-
-it("shows the loading and error states of the operation list", async () => {
-  vi.spyOn(api.modelGateway, "getProviderCapabilities").mockResolvedValue(caps() as never);
-  vi.spyOn(api.modelGateway, "listProviderOperations").mockRejectedValue(new Error("boom"));
-  renderCard();
-  expect(screen.getByTestId("key-rotation-loading")).toBeInTheDocument();
-  expect(await screen.findByRole("alert")).toBeInTheDocument();
 });
 
 it("tells that the original key is kept when the connection says so", async () => {

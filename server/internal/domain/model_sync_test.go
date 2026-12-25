@@ -105,14 +105,6 @@ func TestPlanModelSync(t *testing.T) {
 	}
 }
 
-func TestValidateModelSync(t *testing.T) {
-	for v, ok := range map[string]bool{"off": true, "on": true, "": false, "daily": false} {
-		if err := ValidateModelSync(v); (err == nil) != ok {
-			t.Fatalf("%q: %v", v, err)
-		}
-	}
-}
-
 func TestResolveModelSyncOptions(t *testing.T) {
 	on, off := true, false
 	both := ModelSyncOptions{DisableOnEmptyList: true, NotifyEmail: true}

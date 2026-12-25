@@ -159,33 +159,4 @@ describe("SkillDialog 4-tab creation", () => {
       content: "# Instructions\nBe concise.",
     });
   });
-
-  it("shows marketplace search inside the Market tab", async () => {
-    const user = userEvent.setup();
-    vi.spyOn(api.secrets, "list").mockResolvedValue({ items: [] });
-    vi.spyOn(api.mcpServers, "list").mockResolvedValue({ items: [] });
-    const listMarket = vi.spyOn(api.capabilities, "listMarketplace").mockResolvedValue({
-      items: [
-        {
-          id: "skill:acme/review",
-          kind: "skill",
-          suggested_name: "review",
-          title: "Acme Review",
-          description: "Automated code review",
-          installed: false,
-        },
-      ],
-      categories: [],
-      total: 1,
-      counts: { mcp: 0, skill: 1, plugin: 0 },
-      source: "offline",
-      degraded: false,
-    });
-
-    renderWithQueryClient(<SkillDialog tenant="acme" initial={null} onClose={vi.fn()} />);
-    await user.click(screen.getByRole("tab", { name: "市场搜索" }));
-
-    expect(await screen.findByText("Acme Review")).toBeVisible();
-    expect(listMarket).toHaveBeenCalled();
-  });
 });

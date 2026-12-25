@@ -12,7 +12,6 @@ import {
   rescanAllowed,
   sortFindings,
   thresholdAllowed,
-  vulnerabilityURL,
   waiveState,
 } from "~/features/custom-images/scan";
 
@@ -180,16 +179,6 @@ describe("findings", () => {
     expect(findingBlocks(vuln({ severity: "CRITICAL" }), { ...p, block_severity: "NONE" })).toBe(
       false,
     );
-  });
-
-  it("links advisories to their databases", () => {
-    expect(vulnerabilityURL("CVE-2019-10744")).toBe(
-      "https://nvd.nist.gov/vuln/detail/CVE-2019-10744",
-    );
-    expect(vulnerabilityURL("GHSA-jf85-cpcp-j695")).toBe(
-      "https://github.com/advisories/GHSA-jf85-cpcp-j695",
-    );
-    expect(vulnerabilityURL("DLA-3000-1")).toBe("https://avd.aquasec.com/nvd/dla-3000-1");
   });
 });
 

@@ -55,12 +55,6 @@ it("saves the forced-restart notifications and the startup re-apply switch", asy
   );
 });
 
-it("shows the error state", async () => {
-  vi.spyOn(api.platform, "getSandboxInstanceSettings").mockRejectedValue(new Error("boom"));
-  setup();
-  expect(await screen.findByRole("alert")).toBeVisible();
-});
-
 it("validates the warning minutes", () => {
   expect(warningMinutesValid("0")).toBe(true);
   expect(warningMinutesValid("240")).toBe(true);

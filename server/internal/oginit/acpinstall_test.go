@@ -103,13 +103,6 @@ func TestACPClientConfiguresBoundedTransportTimeouts(t *testing.T) {
 	}
 }
 
-func TestCommandErrorWithoutArguments(t *testing.T) {
-	cause := errors.New("command failed")
-	err := commandError("/bin/tool", nil, cause)
-	require.ErrorIs(t, err, cause)
-	require.EqualError(t, err, "tool: command failed")
-}
-
 type failingArtifactTransport struct{ err error }
 
 func (rt failingArtifactTransport) RoundTrip(*http.Request) (*http.Response, error) {

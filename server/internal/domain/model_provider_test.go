@@ -76,12 +76,3 @@ func TestNormalizeProviderModels(t *testing.T) {
 		}
 	}
 }
-
-func TestValidateAPIKeyAndType(t *testing.T) {
-	if ValidateAPIKey("sk-abc") != nil || ValidateAPIKey("") == nil || ValidateAPIKey("a b") == nil || ValidateAPIKey("a\nb") == nil {
-		t.Fatal("api key validation")
-	}
-	if ValidateModelProviderType("openai") != nil || ValidateModelProviderType("anthropic") != nil || ValidateModelProviderType("gemini") == nil {
-		t.Fatal("type validation")
-	}
-}

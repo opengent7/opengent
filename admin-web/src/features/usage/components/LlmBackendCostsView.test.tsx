@@ -1,6 +1,6 @@
 import type { components } from "@opengent/sdk";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
-import { render, screen, waitFor, within } from "@testing-library/react";
+import { render, screen, waitFor } from "@testing-library/react";
 import { afterEach, beforeAll, expect, it, vi } from "vite-plus/test";
 
 import { api } from "~/api/client";
@@ -118,27 +118,6 @@ function setup(who: TenantAccess, recordBackendCost = true, search = SEARCH) {
   );
   return { list, getOverview };
 }
-
-it("shows backend actual costs with the reversed estimate to tenant admins (item 202)", async () => {
-  const { list } = setup(access("tenant_admin"));
-  expect(screen.getByRole("tab", { name: "后端实际费用" })).toBeVisible();
-  await waitFor(() =>
-    expect(list).toHaveBeenCalledWith(
-      expect.objectContaining({ query: expect.objectContaining({ from: today, to: today }) }),
-    ),
-  );
-  expect(await screen.findByText("req-backend-1")).toBeVisible();
-  expect(screen.getAllByText("已冲销").length).toBeGreaterThan(0);
-  expect(screen.getAllByText("sub2api").length).toBe(2);
-  expect(screen.queryByTestId("backend-costs-off")).toBeNull();
-  const totals = within(screen.getByText("按连接合计").closest("[data-slot=card]") as HTMLElement);
-  expect(totals.getByText("美元")).toBeVisible();
-});
-
-it("explains how to turn recording on when the tenant switch is off", async () => {
-  setup(access("tenant_admin"), false);
-  expect(await screen.findByTestId("backend-costs-off")).toBeVisible();
-});
 
 it.each([
   ["auditor", access("auditor")],

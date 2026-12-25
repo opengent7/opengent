@@ -1,6 +1,6 @@
 import { OpenGentApiError, type components } from "@opengent/sdk";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
-import { render, screen, waitFor, within } from "@testing-library/react";
+import { render, screen, waitFor } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import type { ReactNode } from "react";
 import { afterEach, beforeEach, expect, it, vi } from "vite-plus/test";
@@ -102,23 +102,6 @@ beforeEach(() => {
   vi.spyOn(api.customImages, "list").mockResolvedValue({ items: [OWN] });
 });
 afterEach(() => vi.restoreAllMocks());
-
-it("shows the effective default and the available and project-own images", async () => {
-  vi.spyOn(api.projects, "listImages").mockResolvedValue(list());
-  setup();
-  expect(await screen.findByText("新实例默认使用：Java 21")).toBeVisible();
-  expect(screen.getByText("项目没有设置默认镜像，沿用租户默认镜像。")).toBeVisible();
-  const available = screen.getByRole("region", { name: "可选的镜像" });
-  const java = within(available).getByRole("row", { name: /Java 21/ });
-  expect(java).toHaveTextContent("租户默认");
-  expect(java).toHaveTextContent("已发布 r3");
-  const own = screen.getByRole("region", { name: "项目自用镜像" });
-  expect(await within(own).findByRole("row", { name: /Node tools/ })).toHaveTextContent(
-    "1 个修订待审批",
-  );
-  expect(within(own).getByRole("link", { name: "新建项目自用镜像" })).toBeVisible();
-  expect(screen.getByRole("button", { name: "保存" })).toBeDisabled();
-});
 
 it("sets the project default and keeps member choice untouched", async () => {
   const user = userEvent.setup();

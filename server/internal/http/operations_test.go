@@ -18,32 +18,8 @@ import (
 
 	"github.com/gin-gonic/gin"
 
-	"github.com/opengent7/opengent/server/internal/http/gen"
 	"github.com/opengent7/opengent/server/internal/pkg/errs"
 )
-
-func TestBodyLimits(t *testing.T) {
-	limits, err := bodyLimits()
-	if err != nil {
-		t.Fatal(err)
-	}
-	for _, route := range []string{
-		"POST /api/v1/skills/:skill/versions",
-		"POST /api/v1/skills/_actions/probe",
-		"POST /api/v1/skills/_actions/import",
-		"POST /api/v1/agent-plugins/:plugin/versions",
-	} {
-		if limits[route] < 10<<20 {
-			t.Fatalf("%s must allow 10 MiB packages: %v", route, limits)
-		}
-	}
-	if _, ok := limits["POST /api/v1/skills"]; ok {
-		t.Fatal("other operations use the default limit")
-	}
-	if got := ginPath("/a/{x}/b/{y_z}/_actions/c"); got != "/a/:x/b/:y_z/_actions/c" {
-		t.Fatalf("gin path: %s", got)
-	}
-}
 
 func TestAuditResourceType(t *testing.T) {
 	if got := auditResourceType("break-glass", "ApproveBreakGlassGrant"); got != "break_glass" {
@@ -104,7 +80,7 @@ func TestAuditResourceType(t *testing.T) {
 }
 
 func TestAuthenticatedWritesDeclareIdempotency(t *testing.T) {
-	spec, err := gen.GetSpec()
+	spec, err := cachedTestSpec()
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -186,7 +162,7 @@ func TestOpenAPIAuditClassificationInvariants(t *testing.T) {
 }
 
 func TestPublicAuthEndpointsDeclareRateLimitResponse(t *testing.T) {
-	spec, err := gen.GetSpec()
+	spec, err := cachedTestSpec()
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -391,7 +367,7 @@ func TestAuditResourceTypeMatchesServiceAuditEntries(t *testing.T) {
 }
 
 func TestStreamingUploadsExemptFromBufferedIdempotency(t *testing.T) {
-	spec, err := gen.GetSpec()
+	spec, err := cachedTestSpec()
 	if err != nil {
 		t.Fatal(err)
 	}

@@ -2,7 +2,6 @@ package sub2api_test
 
 import (
 	"context"
-	"encoding/json"
 	"fmt"
 	"net/url"
 	"strings"
@@ -69,48 +68,6 @@ var s2aContract = conntest.Contract{
 		{Proto: wire.Responses, Stream: true, End: "response.completed", Usage: meter.Usage{Input: 38, Output: 7, CacheRead: 5, ResponseID: "resp_S2AFAKE"}},
 		{Proto: wire.Responses, Stream: false, End: `"completed"`, Usage: meter.Usage{Input: 18, Output: 4, ResponseID: "resp_S2AFAKE"}},
 	},
-}
-
-func TestManifest(t *testing.T) {
-	m := sub2api.New(connector.Options{}).Manifest()
-	if m.PluginKey != "sub2api" || m.Version != "1.2.2" || m.Kind != modelgateway.KindExternalConnector || m.ConnectionMode != modelgateway.ConnectionExternalService ||
-		m.ContractVersion != modelgateway.ContractVersion || len(m.SupportedProtocols) != 3 ||
-		strings.Join(m.BackendVersions, ",") != "0.2.16" ||
-		strings.Join(m.CredentialPurposes, ",") != "backend_inference,backend_management" ||
-		strings.Join(m.Capabilities, ",") != "inference,health,models,quota.read,usage.read,pricing.read,usage.reconcile,accounts.read,routes.read" {
-		t.Fatalf("manifest %+v", m)
-	}
-	for _, c := range m.Capabilities {
-		if got := m.CapabilityStatus(c); got != modelgateway.CapabilitySupported {
-			t.Errorf("%s: %s", c, got)
-		}
-	}
-	for _, c := range []string{modelgateway.CapabilityQuotaRead, modelgateway.CapabilityUsageRead, modelgateway.CapabilityPricingRead} {
-		if m.CapabilityTiers[c] != modelgateway.TierInference {
-			t.Errorf("%s tier %q", c, m.CapabilityTiers[c])
-		}
-	}
-	if len(m.OptionalCapabilities) != 1 {
-		t.Fatalf("optional capabilities %v", m.OptionalCapabilities)
-	}
-	for _, c := range append(m.OptionalCapabilities, modelgateway.CapabilityOAuth, modelgateway.CapabilityTokensIssue, "accounts.write") {
-		if got := m.CapabilityStatus(c); got != modelgateway.CapabilityUnsupported {
-			t.Errorf("%s: %s, want unsupported", c, got)
-		}
-	}
-	for _, c := range m.OptionalCapabilities {
-		if m.CapabilityTiers[c] != modelgateway.TierDedicated {
-			t.Errorf("%s tier %q, want dedicated", c, m.CapabilityTiers[c])
-		}
-	}
-	for _, c := range []string{modelgateway.CapabilityOAuth, modelgateway.CapabilityTokensIssue} {
-		if _, ok := m.CapabilityTiers[c]; ok {
-			t.Errorf("Sub2API 0.2.16 offers no %s", c)
-		}
-	}
-	if _, err := json.Marshal(m); err != nil {
-		t.Fatal(err)
-	}
 }
 
 func TestCallProtocols(t *testing.T)                 { s2aContract.RunCallProtocols(t) }

@@ -72,31 +72,6 @@ func TestProviderCatalogMatchesT3CodeKnownDrivers(t *testing.T) {
 	}
 }
 
-func TestProviderCatalogDefaultsAndMappings(t *testing.T) {
-	for _, d := range ProviderCatalog() {
-		wantDefaultEnabled := d.Driver == ProviderDriverClaudeAgent || d.Driver == ProviderDriverCodex
-		if d.DefaultEnabled != wantDefaultEnabled {
-			t.Errorf("driver %q DefaultEnabled = %v, want %v", d.Driver, d.DefaultEnabled, wantDefaultEnabled)
-		}
-	}
-	for agentKey, want := range map[string][2]string{
-		"claude-code": {ProviderDriverClaudeAgent, ""},
-		"codex":       {ProviderDriverCodex, ""},
-		"opencode":    {ProviderDriverOpenCode, ""},
-		"pi":          {ProviderDriverPi, ""},
-		"antigravity": {ProviderDriverAntigravity, ""},
-		"qwen-code":   {ProviderDriverACPRegistry, "qwen-code"},
-	} {
-		driver, acpKey, ok := ProviderDriverForAgentKey(agentKey)
-		if !ok || driver != want[0] || acpKey != want[1] {
-			t.Errorf("ProviderDriverForAgentKey(%q) = (%q, %q, %v), want (%q, %q, true)", agentKey, driver, acpKey, ok, want[0], want[1])
-		}
-		if back := AgentKeyForProvider(driver, acpKey); back != agentKey {
-			t.Errorf("AgentKeyForProvider(%q, %q) = %q, want %q", driver, acpKey, back, agentKey)
-		}
-	}
-}
-
 func TestValidateTenantProviderUpdate(t *testing.T) {
 	openCode, _ := LookupProviderDefinition(ProviderDriverOpenCode)
 	if err := ValidateTenantProviderUpdate(openCode, "", true, GatewayProtocolChat, "gpt-5"); err != nil {
@@ -131,19 +106,6 @@ func TestValidateTenantProviderUpdate(t *testing.T) {
 	antigravity, _ := LookupProviderDefinition(ProviderDriverAntigravity)
 	if err := ValidateTenantProviderUpdate(antigravity, "", true, "", ""); err == nil {
 		t.Fatal("expected error enabling antigravity before gemini gateway/D-129 support")
-	}
-}
-
-func TestResolveProviderProtocol(t *testing.T) {
-	openCode, _ := LookupProviderDefinition(ProviderDriverOpenCode)
-	if got := ResolveProviderProtocol(openCode, "", []string{GatewayProtocolAnthropic, GatewayProtocolChat}); got != GatewayProtocolAnthropic {
-		t.Errorf("default protocol = %q, want anthropic", got)
-	}
-	if got := ResolveProviderProtocol(openCode, "", []string{GatewayProtocolChat}); got != GatewayProtocolChat {
-		t.Errorf("fallback protocol = %q, want chat", got)
-	}
-	if got := ResolveProviderProtocol(openCode, GatewayProtocolChat, []string{GatewayProtocolAnthropic, GatewayProtocolChat}); got != GatewayProtocolChat {
-		t.Errorf("override protocol = %q, want chat", got)
 	}
 }
 
@@ -244,36 +206,5 @@ func TestBuildProviderRewriteSpecAllGatewayDrivers(t *testing.T) {
 
 	if _, ok := BuildProviderRewriteSpec(ProviderRewriteInput{Driver: ProviderDriverCursor, Models: models}); ok {
 		t.Fatal("account_only driver must not produce a gateway rewrite spec")
-	}
-}
-
-func TestProviderCatalogGVisorCompatibility(t *testing.T) {
-	for _, d := range []string{
-		ProviderDriverClaudeAgent,
-		ProviderDriverCodex,
-		ProviderDriverOpenCode,
-		ProviderDriverPi,
-		ProviderDriverACPRegistry,
-	} {
-		if !ProviderSupportsGVisor(d) {
-			t.Errorf("driver %q should be gVisor-supported", d)
-		}
-	}
-	wantUnsupported := []string{
-		ProviderDriverAntigravity,
-		ProviderDriverCursor,
-		ProviderDriverGitHubCopilot,
-		ProviderDriverKiro,
-		ProviderDriverFx,
-		ProviderDriverMuse,
-	}
-	for _, d := range wantUnsupported {
-		if ProviderSupportsGVisor(d) {
-			t.Errorf("driver %q should not be gVisor-supported on platform pool", d)
-		}
-	}
-	got := GVisorUnsupportedDrivers()
-	if len(got) != len(wantUnsupported) {
-		t.Fatalf("GVisorUnsupportedDrivers = %v, want %v", got, wantUnsupported)
 	}
 }

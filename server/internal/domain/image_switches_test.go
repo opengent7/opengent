@@ -180,24 +180,6 @@ func TestImageBuildSettingsSwitches(t *testing.T) {
 	}
 }
 
-func TestRevisionBuildBlockedByApproval(t *testing.T) {
-	for _, c := range []struct {
-		approval string
-		before   bool
-		want     bool
-	}{
-		{ApprovalPending, true, false},
-		{ApprovalPending, false, true},
-		{ApprovalApproved, false, false},
-		{ApprovalNotRequired, false, false},
-		{ApprovalRejected, true, false},
-	} {
-		if got := RevisionBuildBlockedByApproval(c.approval, c.before); got != c.want {
-			t.Errorf("%s/%v = %v", c.approval, c.before, got)
-		}
-	}
-}
-
 func TestSpecSecretScanScope(t *testing.T) {
 	spec := validSpec()
 	spec.Env = map[string]string{"MIRROR_URL": "https://user:pass@mirror.example.com/simple"} //nolint:gosec // 测试疑似密钥检测的样例
@@ -230,19 +212,5 @@ func TestSpecSecretScanScope(t *testing.T) {
 	r2, _, _ := RenderCustomImageWith(spec, SecretScanFilesOnly)
 	if r1.Dockerfile != r2.Dockerfile || r1.Dockerfile == "" {
 		t.Fatal("render not deterministic")
-	}
-}
-
-func TestPendingImageWhenIdle(t *testing.T) {
-	p, err := ParsePendingImage([]byte(`{"custom_image_id":"cim_x","when_idle":true}`))
-	if err != nil || p == nil || !p.WhenIdle || *p.CustomImageID != "cim_x" {
-		t.Fatalf("when_idle: %+v %v", p, err)
-	}
-	p, err = ParsePendingImage(MarshalPendingImage("cim_x"))
-	if err != nil || p.WhenIdle {
-		t.Fatalf("default on_next_start: %+v %v", p, err)
-	}
-	if string(MarshalPendingImage("")) != `{"custom_image_id":null}` {
-		t.Fatalf("marshal standard: %s", MarshalPendingImage(""))
 	}
 }

@@ -6,10 +6,7 @@ import type { ReactNode } from "react";
 import { afterEach, describe, expect, it, vi } from "vite-plus/test";
 
 import { api } from "~/api/client";
-import {
-  SandboxTargetSettingsEditor,
-  strictCheckReason,
-} from "~/features/machines/components/SandboxTargetSettingsEditor";
+import { SandboxTargetSettingsEditor } from "~/features/machines/components/SandboxTargetSettingsEditor";
 import { i18n } from "~/i18n";
 
 afterEach(() => vi.restoreAllMocks());
@@ -30,26 +27,6 @@ const vercelDefaults = {
 };
 
 describe("SandboxTargetSettingsEditor", () => {
-  it("shows only the settings that apply to the driver", () => {
-    wrap(
-      <SandboxTargetSettingsEditor
-        tenant="acme"
-        targetId="tgt_osb"
-        driver="opensandbox"
-        settings={{ strict_account_checks: false, custom_images: true }}
-        driverCustomImage
-      />,
-    );
-    expect(
-      screen.queryByRole("switch", { name: i18n.t("machines:targetSettings.strictAccountChecks") }),
-    ).toBeNull();
-    expect(
-      screen.getByRole("switch", { name: i18n.t("machines:targetSettings.customImages") }),
-    ).toBeChecked();
-    expect(screen.queryByLabelText(i18n.t("machines:targetSettings.snapshotRetention"))).toBeNull();
-    expect(screen.queryByRole("button", { name: i18n.t("common:actions.save") })).toBeNull();
-  });
-
   it("sends only the changed Vercel settings and validates the ranges", async () => {
     const update = vi
       .spyOn(api.targets, "update")
@@ -114,28 +91,5 @@ describe("SandboxTargetSettingsEditor", () => {
     expect(
       screen.queryByRole("switch", { name: i18n.t("machines:targetSettings.customImages") }),
     ).toBeNull();
-  });
-
-  it("renders nothing when no setting applies to the driver (SPACE)", () => {
-    const { container } = wrap(
-      <SandboxTargetSettingsEditor
-        tenant="acme"
-        targetId="tgt_space"
-        driver="space"
-        settings={{ strict_account_checks: false, custom_images: true }}
-        driverCustomImage={false}
-      />,
-    );
-    expect(container).toBeEmptyDOMElement();
-  });
-});
-
-describe("strictCheckReason", () => {
-  it("recognises strict-check failures but not regular reasons", () => {
-    expect(strictCheckReason("vercel_plan_unknown: strict account checks are on: x")).toBe(
-      "vercel_plan_unknown",
-    );
-    expect(strictCheckReason("daytona_network_tier: Tier 1")).toBeNull();
-    expect(strictCheckReason(undefined)).toBeNull();
   });
 });

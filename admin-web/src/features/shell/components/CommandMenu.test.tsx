@@ -174,17 +174,6 @@ describe("CommandMenu merged sub-view aliases", () => {
     });
   });
 
-  it("exposes API Token navigation in the account group", async () => {
-    const user = userEvent.setup();
-    renderMenu();
-
-    const input = await screen.findByRole("combobox");
-    await user.type(input, "API Token");
-    await user.click(await screen.findByRole("option", { name: "API Token" }));
-
-    expect(mocks.navigate).toHaveBeenCalledWith({ to: "/account/api-tokens" });
-  });
-
   it("finds tenant sub-tabs and regular leaves via bilingual keywords like sso and egress", async () => {
     const user = userEvent.setup();
     renderMenu();

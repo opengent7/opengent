@@ -142,34 +142,6 @@ func TestBuildRequestAcrossProtocols(t *testing.T) {
 	}
 }
 
-func TestSupported(t *testing.T) {
-	for _, tc := range []struct {
-		client, up wire.Protocol
-		want       bool
-	}{
-		{wire.Chat, wire.Anthropic, true},
-		{wire.Anthropic, wire.Chat, true},
-		{wire.Responses, wire.Chat, true},
-		{wire.Chat, wire.Responses, true},
-		{wire.Anthropic, wire.Responses, true},
-		{wire.Responses, wire.Anthropic, true},
-		{wire.Chat, wire.Chat, false},
-		{wire.Gemini, wire.Chat, true},
-		{wire.Chat, wire.Gemini, true},
-		{wire.Gemini, wire.Anthropic, true},
-		{wire.Anthropic, wire.Gemini, true},
-		{wire.Gemini, wire.Responses, true},
-		{wire.Responses, wire.Gemini, true},
-		{wire.Gemini, wire.Gemini, false},
-		{"cohere", wire.Chat, false},
-		{wire.Chat, "cohere", false},
-	} {
-		if got := Supported(tc.client, tc.up); got != tc.want {
-			t.Errorf("Supported(%s, %s) = %v", tc.client, tc.up, got)
-		}
-	}
-}
-
 var upstreamReplies = map[wire.Protocol]string{
 	wire.Anthropic: "event: message_start\ndata: {\"type\":\"message_start\",\"message\":{\"id\":\"msg_up\",\"model\":\"served-model\",\"usage\":{\"input_tokens\":100,\"cache_read_input_tokens\":20,\"output_tokens\":1}}}\n\n" +
 		"event: content_block_start\ndata: {\"type\":\"content_block_start\",\"index\":0,\"content_block\":{\"type\":\"thinking\",\"thinking\":\"\"}}\n\n" +

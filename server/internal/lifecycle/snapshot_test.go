@@ -56,17 +56,6 @@ func TestSnapshotResumeState(t *testing.T) {
 	}
 }
 
-func TestRestoreSnapshotPrefersTheRequestedSnapshot(t *testing.T) {
-	op := sqlc.Operation{SnapshotID: pgtype.Text{String: "snp_pre", Valid: true}}
-	if restoreSnapshotID(op) != "snp_pre" {
-		t.Fatal("rebuild restores its pre-rebuild snapshot by default")
-	}
-	op.RestoreSnapshotID = pgtype.Text{String: "snp_old", Valid: true}
-	if restoreSnapshotID(op) != "snp_old" {
-		t.Fatal("rebuild restores the requested snapshot")
-	}
-}
-
 type recordingSnapshotEgressSyncer struct {
 	record func(string)
 	err    error

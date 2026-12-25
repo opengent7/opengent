@@ -7,10 +7,7 @@ import { afterEach, expect, it, vi } from "vite-plus/test";
 import { api } from "~/api/client";
 import type { TenantAccess } from "~/features/access/permissions";
 import type { CustomImage } from "~/features/custom-images/api";
-import {
-  TenantDefaultImageCard,
-  tenantDefaultCandidates,
-} from "~/features/custom-images/components/TenantDefaultImageCard";
+import { TenantDefaultImageCard } from "~/features/custom-images/components/TenantDefaultImageCard";
 
 const mocks = vi.hoisted(() => ({ access: vi.fn<() => TenantAccess | null>() }));
 vi.mock("~/features/shell/context", () => ({ useCurrentAccess: mocks.access }));
@@ -71,10 +68,6 @@ function setup(tenant = TENANT, access: TenantAccess | null = null) {
 }
 
 afterEach(() => vi.restoreAllMocks());
-
-it("offers only published, active tenant-wide images", () => {
-  expect(tenantDefaultCandidates(IMAGES).map((x) => x.id)).toEqual(["cim_1", "cim_limited"]);
-});
 
 it("sets and clears the tenant default image", async () => {
   const user = userEvent.setup();

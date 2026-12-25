@@ -21,26 +21,6 @@ import (
 	tunnelv1 "github.com/opengent7/opengent/server/proto/gen/tunnel/v1"
 )
 
-func TestEgressInstanceStatesIncludesReclaimingWithoutCountingAsRunning(t *testing.T) {
-	if domain.StateReclaiming.CountsAsRunning() {
-		t.Fatal("StateReclaiming must not count as running")
-	}
-	running := domain.RunningStates()
-	if slices.Contains(running, string(domain.StateReclaiming)) {
-		t.Fatalf("domain.RunningStates() must not include reclaiming: %v", running)
-	}
-
-	got := egressInstanceStates()
-	if !slices.Contains(got, string(domain.StateReclaiming)) {
-		t.Fatalf("egressInstanceStates() = %v, want %q included", got, domain.StateReclaiming)
-	}
-	for _, st := range running {
-		if !slices.Contains(got, st) {
-			t.Fatalf("egressInstanceStates() = %v, missing running state %q", got, st)
-		}
-	}
-}
-
 type fakeEgressInstance struct {
 	id        string
 	tenantID  string

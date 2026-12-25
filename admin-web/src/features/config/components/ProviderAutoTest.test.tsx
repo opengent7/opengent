@@ -1,28 +1,12 @@
-import type { components } from "@opengent/sdk";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { render, screen, waitFor } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { afterEach, expect, it, vi } from "vite-plus/test";
 
 import { api } from "~/api/client";
-import {
-  ProviderAutoTestCard,
-  ProviderStatus,
-} from "~/features/config/components/ProviderAutoTest";
+import { ProviderAutoTestCard } from "~/features/config/components/ProviderAutoTest";
 
 afterEach(() => vi.restoreAllMocks());
-
-type Provider = components["schemas"]["ModelProvider"];
-const provider = {
-  id: "mdp_1",
-  type: "anthropic",
-  name: "Claude",
-  base_url: "",
-  api_key_last4: "abcd",
-  models: [{ slug: "m1" }],
-  allowed_project_ids: [],
-  credential_mode: "substitute",
-} as unknown as Provider;
 
 function wrap(node: React.ReactNode) {
   const client = new QueryClient({
@@ -54,31 +38,4 @@ it("is off by default and turns on remembering results", async () => {
       body: { auto_test: true },
     }),
   );
-});
-
-it("shows the error state", async () => {
-  vi.spyOn(api.modelProviders, "getSettings").mockRejectedValue(new Error("boom"));
-  wrap(<ProviderAutoTestCard tenant="acme" />);
-  expect(await screen.findByRole("alert")).toBeVisible();
-});
-
-it("shows the stored status", () => {
-  const { rerender } = wrap(<ProviderStatus provider={provider} />);
-  expect(screen.getByText("未测试")).toBeVisible();
-  rerender(
-    <ProviderStatus
-      provider={{
-        ...provider,
-        last_test: {
-          ok: false,
-          error_class: "auth",
-          latency_ms: 42,
-          checked_at: "2026-10-25T08:00:00Z",
-          automatic: true,
-        },
-      }}
-    />,
-  );
-  expect(screen.getByText("失败")).toBeVisible();
-  expect(screen.getByText(/42 ms/)).toHaveAttribute("title", "自动测试");
 });

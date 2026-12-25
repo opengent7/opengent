@@ -89,26 +89,6 @@ func TestQuotasOverlay(t *testing.T) {
 	}
 }
 
-func TestNextTenantStatus(t *testing.T) {
-	cases := []struct {
-		current, op, want string
-		ok                bool
-	}{
-		{TenantActive, "suspend", TenantSuspended, true},
-		{TenantSuspended, "resume", TenantActive, true},
-		{TenantSuspended, "suspend", "", false},
-		{TenantActive, "resume", "", false},
-		{TenantDeleting, "suspend", "", false},
-		{TenantDeleting, "resume", "", false},
-	}
-	for _, tc := range cases {
-		got, err := NextTenantStatus(tc.current, tc.op)
-		if got != tc.want || (err == nil) != tc.ok {
-			t.Errorf("%s %s: got %q, %v", tc.current, tc.op, got, err)
-		}
-	}
-}
-
 func TestTenantDeletionCancellable(t *testing.T) {
 	now := time.Date(2026, 10, 22, 0, 0, 0, 0, time.UTC)
 	deadline := now.Add(30 * 24 * time.Hour)

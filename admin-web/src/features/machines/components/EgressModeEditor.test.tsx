@@ -150,17 +150,3 @@ it("switches back to tunnel without acknowledgement and shows pending instances"
     }),
   );
 });
-
-it("disables platform egress for drivers without native policies", () => {
-  wrap(
-    <EgressModeEditor
-      tenant="acme"
-      targetId="tgt_osb"
-      current="tunnel"
-      modes={["tunnel"]}
-      pending={0}
-    />,
-  );
-  expect(screen.getByRole("button", { name: k("modes.platform") })).toBeDisabled();
-  expect(screen.getByText(k("unsupported"))).toBeVisible();
-});

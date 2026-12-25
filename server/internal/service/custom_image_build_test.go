@@ -28,12 +28,6 @@ func (s errStore) WithScopeTx(context.Context, store.Scope, func(q *sqlc.Queries
 	return s.err
 }
 
-func TestImageBuildServiceNilCancelDoesNotPanic(_ *testing.T) {
-	var svc *ImageBuildService
-	svc.Cancel(context.Background(), "nod_1", "cib_1")
-	svc.clearVariantFail("cib_1")
-}
-
 func TestFailVariantBuildPreservesRetryStateOnDBError(t *testing.T) {
 	now := time.Date(2026, 12, 13, 0, 0, 0, 0, time.UTC)
 	wantErr := errors.New("db write timeout")

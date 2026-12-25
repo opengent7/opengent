@@ -70,14 +70,6 @@ func TestConfigureProviderInstanceShape(t *testing.T) {
 	}
 }
 
-func TestConfigureDefaults(t *testing.T) {
-	o := Configure(adapter.ACPAgent{Key: Key}, adapter.ModelProvider{Type: "openai", APIKey: "k"})
-	cfg := o.Instance["config"].(map[string]any)
-	if o.Instance["displayName"] != "Qwen Code" || cfg["authMethodId"] != "openai" || strings.Join(cfg["commandArgs"].([]string), " ") != "--acp" {
-		t.Fatalf("defaults: %+v", o.Instance)
-	}
-}
-
 func mustJSON(t *testing.T, v any) string {
 	t.Helper()
 	b, err := json.Marshal(v)

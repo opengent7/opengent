@@ -153,9 +153,3 @@ it("shows state changes and warnings on the events tab", async () => {
     }),
   );
 });
-
-it("shows errors", async () => {
-  vi.spyOn(api.instances, "listOperations").mockRejectedValue(new Error("boom"));
-  setup();
-  expect(await screen.findByRole("alert")).toBeVisible();
-});

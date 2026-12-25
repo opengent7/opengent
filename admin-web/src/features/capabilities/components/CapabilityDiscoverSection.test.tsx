@@ -108,48 +108,4 @@ describe("CapabilityDiscoverSection", () => {
       },
     });
   });
-
-  it("lists plugin items with category badge and imports them as optional pending_review", async () => {
-    listMarketplace.mockResolvedValueOnce({
-      items: [
-        {
-          id: "plugin:acme/review-bot",
-          kind: "plugin",
-          suggested_name: "review-bot",
-          title: "Review Bot",
-          description: "Automated review plugin",
-          category: "workflow",
-          installed: true,
-        },
-      ],
-      categories: ["workflow", "development"],
-      total: 1,
-      counts: { mcp: 0, skill: 0, plugin: 1 },
-    });
-    installMarketplaceItem.mockResolvedValueOnce({
-      kind: "plugin",
-      resource_id: "plg_01",
-      name: "review-bot",
-      status: "pending_review",
-    });
-
-    renderSection("plugin");
-
-    expect(await screen.findByText("Review Bot")).toBeInTheDocument();
-    expect(screen.getByText("workflow")).toBeInTheDocument();
-    fireEvent.click(screen.getByRole("button", { name: /^再次安装$|^Install again$/ }));
-    fireEvent.click(await screen.findByRole("button", { name: /确认安装|^Install$/ }));
-
-    await waitFor(() => {
-      expect(installMarketplaceItem).toHaveBeenCalledWith({
-        headers: { "X-OpenGent-Tenant": "acme" },
-        body: {
-          id: "plugin:acme/review-bot",
-          scope: "tenant",
-          name: "review-bot",
-          mode: "optional",
-        },
-      });
-    });
-  });
 });

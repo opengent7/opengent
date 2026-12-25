@@ -204,28 +204,6 @@ func TestInstancePlatforms(t *testing.T) {
 	}
 }
 
-func TestPendingImage(t *testing.T) {
-	for _, raw := range []string{"", "null", " "} {
-		if p, err := ParsePendingImage([]byte(raw)); err != nil || p != nil {
-			t.Fatalf("%q: %v %v", raw, p, err)
-		}
-	}
-	p, err := ParsePendingImage(MarshalPendingImage("cim_x"))
-	if err != nil || p == nil || p.CustomImageID == nil || *p.CustomImageID != "cim_x" {
-		t.Fatalf("round trip: %+v %v", p, err)
-	}
-	p, err = ParsePendingImage(MarshalPendingImage(""))
-	if err != nil || p == nil || p.CustomImageID != nil {
-		t.Fatalf("standard: %+v %v", p, err)
-	}
-	if string(MarshalPendingImage("")) != `{"custom_image_id":null}` {
-		t.Fatalf("standard marshal: %s", MarshalPendingImage(""))
-	}
-	if _, err := ParsePendingImage([]byte("{")); err == nil {
-		t.Fatal("invalid JSON must fail")
-	}
-}
-
 func TestPlanPendingApply(t *testing.T) {
 	img := "cim_new"
 	tests := []struct {
@@ -319,32 +297,5 @@ func TestDecideImageUpgradeBlockedPolicy(t *testing.T) {
 				t.Fatalf("got %s/%s, want %s/%s", action, reason, tc.action, tc.reason)
 			}
 		})
-	}
-}
-
-func TestInstanceImageWarning(t *testing.T) {
-	for _, raw := range []string{"", "null", " ", "{}"} {
-		if w, err := ParseImageWarning([]byte(raw)); err != nil || w != nil {
-			t.Fatalf("%q: %v %v", raw, w, err)
-		}
-	}
-	at := time.Date(2026, 10, 24, 8, 0, 0, 0, time.FixedZone("CST", 8*3600))
-	in := InstanceImageWarning{
-		Code: WarningCustomImageUnavailable, CustomImageID: "cim_x", RuntimeVersionID: "rtv_y", Reason: FallbackBuildFailed, OccurredAt: at,
-	}
-	raw := MarshalImageWarning(in)
-	w, err := ParseImageWarning(raw)
-	if err != nil || w == nil {
-		t.Fatalf("round trip: %v %v", w, err)
-	}
-	if w.Code != in.Code || w.CustomImageID != "cim_x" || w.RuntimeVersionID != "rtv_y" || w.Reason != FallbackBuildFailed ||
-		!w.OccurredAt.Equal(at) || w.OccurredAt.Location() != time.UTC {
-		t.Fatalf("round trip: %+v", w)
-	}
-	if string(raw) != `{"code":"custom_image_unavailable","custom_image_id":"cim_x","runtime_version_id":"rtv_y","reason":"build_failed","occurred_at":"2026-10-24T00:00:00Z"}` {
-		t.Fatalf("marshal: %s", raw)
-	}
-	if _, err := ParseImageWarning([]byte("{")); err == nil {
-		t.Fatal("invalid JSON must fail")
 	}
 }

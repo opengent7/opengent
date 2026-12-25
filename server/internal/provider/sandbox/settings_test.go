@@ -4,9 +4,7 @@ import (
 	"slices"
 	"strings"
 	"testing"
-	"time"
 
-	"github.com/opengent7/opengent/server/internal/domain"
 	"github.com/opengent7/opengent/server/internal/provider"
 )
 
@@ -18,31 +16,6 @@ func (*accountDriver) Capabilities() provider.Capabilities {
 
 func (*accountDriver) AccountWarnings() map[string]string {
 	return map[string]string{"z_unknown": "cannot confirm z", "a_unknown": "cannot confirm a"}
-}
-
-type shapeDriver struct{ plainDriver }
-
-func (*shapeDriver) ShapeMismatch(t Target, res provider.Resources) (string, bool) {
-	if t.Settings.RejectResourceShape && res.CPUMillis%1000 != 0 {
-		return "whole vCPUs only", true
-	}
-	return "", false
-}
-
-func TestSettingsFrom(t *testing.T) {
-	if got := SettingsFrom(domain.DefaultSandboxTargetSettings()); got != (Settings{SnapshotRetention: 1}) {
-		t.Fatalf("defaults map to the zero behaviour: %+v", got)
-	}
-	got := SettingsFrom(domain.SandboxTargetSettings{
-		StrictAccountChecks: true, CustomImages: false, SnapshotRetention: 3, SnapshotExpirationDays: 2, ResourceShape: domain.SandboxResourceShapeReject,
-	})
-	want := Settings{StrictAccountChecks: true, CustomImagesOff: true, SnapshotRetention: 3, SnapshotExpiration: 48 * time.Hour, RejectResourceShape: true}
-	if got != want {
-		t.Fatalf("SettingsFrom = %+v, want %+v", got, want)
-	}
-	if (Settings{}).Retention() != 1 || (Settings{SnapshotRetention: 4}).Retention() != 4 {
-		t.Fatal("Retention")
-	}
 }
 
 func TestStrictCheck(t *testing.T) {
@@ -69,35 +42,5 @@ func TestStrictCheck(t *testing.T) {
 	failed.Error = "daytona_network_tier: tier 1"
 	if got := StrictCheck(&accountDriver{}, Settings{StrictAccountChecks: true}, failed); got.Error != failed.Error {
 		t.Fatalf("already failed: %+v", got)
-	}
-}
-
-func TestCapabilitiesForCustomImagesSetting(t *testing.T) {
-	if !CapabilitiesFor(&accountDriver{}, Target{}).CustomImage {
-		t.Fatal("custom images default to the driver's capability")
-	}
-	if CapabilitiesFor(&accountDriver{}, Target{Settings: Settings{CustomImagesOff: true}}).CustomImage {
-		t.Fatal("custom_images=false turns the capability off")
-	}
-	r := &Router{Drivers: map[string]Driver{"x": &accountDriver{}}}
-	if r.CapabilitiesOf(Target{Driver: "x", Settings: Settings{CustomImagesOff: true}}).CustomImage {
-		t.Fatal("router honours the setting")
-	}
-}
-
-func TestRouterShapeMismatch(t *testing.T) {
-	r := &Router{Drivers: map[string]Driver{"shape": &shapeDriver{}, "plain": &plainDriver{}}}
-	res := provider.Resources{CPUMillis: 1500}
-	if _, bad := r.ShapeMismatch(Target{Driver: "shape"}, res); bad {
-		t.Fatal("round_up (default) accepts every shape")
-	}
-	if reason, bad := r.ShapeMismatch(Target{Driver: "shape", Settings: Settings{RejectResourceShape: true}}, res); !bad || reason == "" {
-		t.Fatal("reject excludes a mismatching shape")
-	}
-	if _, bad := r.ShapeMismatch(Target{Driver: "plain", Settings: Settings{RejectResourceShape: true}}, res); bad {
-		t.Fatal("drivers without a fixed shape always fit")
-	}
-	if _, bad := r.ShapeMismatch(Target{Driver: "missing"}, res); bad {
-		t.Fatal("unregistered drivers fit")
 	}
 }

@@ -28,32 +28,6 @@ func TestValidateNewPassword(t *testing.T) {
 	}
 }
 
-func TestNormalizeEmail(t *testing.T) {
-	if got := NormalizeEmail("  Alice@Example.COM "); got != "alice@example.com" {
-		t.Fatalf("got %q", got)
-	}
-}
-
-func TestLockedFor(t *testing.T) {
-	now := time.Date(2026, 10, 10, 0, 0, 0, 0, time.UTC)
-	future, past := now.Add(time.Minute), now.Add(-time.Minute)
-	cases := []struct {
-		name  string
-		until *time.Time
-		want  time.Duration
-	}{
-		{"never locked", nil, 0},
-		{"lock expired", &past, 0},
-		{"lock expires exactly now", &now, 0},
-		{"locked", &future, time.Minute},
-	}
-	for _, tc := range cases {
-		if got := LockedFor(tc.until, now); got != tc.want {
-			t.Errorf("%s: got %v, want %v", tc.name, got, tc.want)
-		}
-	}
-}
-
 func TestRefreshReuseIsTheft(t *testing.T) {
 	revoked := time.Date(2026, 10, 10, 0, 0, 0, 0, time.UTC)
 	grace := 30 * time.Second

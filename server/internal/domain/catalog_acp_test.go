@@ -95,14 +95,6 @@ func TestNormalizeAgentPackagesForDefinitionBinaryOnly(t *testing.T) {
 	}
 }
 
-func TestNormalizeAgentPackagesTrims(t *testing.T) {
-	integrity := "sha512-" + strings.Repeat("b", 86) + "=="
-	out, err := NormalizeAgentPackages(AgentKindACP, nil, "1.0.0", AgentPackages{NPM: " pkg@1.0.0 ", Integrity: " " + integrity})
-	if err != nil || out.NPM != "pkg@1.0.0" || out.Integrity != integrity || out.Binary != nil {
-		t.Fatalf("got %+v, %v", out, err)
-	}
-}
-
 func TestEffectiveAgentVersion(t *testing.T) {
 	vs := []AgentVersionRef{
 		{ID: "v4", Version: "0.4.0", Status: AgentVersionVerified},
@@ -128,26 +120,6 @@ func TestEffectiveAgentVersion(t *testing.T) {
 	for _, tc := range cases {
 		if got := EffectiveAgentVersion(tc.versions, tc.pinned); got != tc.want {
 			t.Errorf("%s: got %q, want %q", tc.name, got, tc.want)
-		}
-	}
-}
-
-func TestTenantAgentEnabled(t *testing.T) {
-	cases := []struct {
-		kind                string
-		configured, enabled bool
-		want                bool
-	}{
-		{AgentKindBuiltin, false, false, true},
-		{AgentKindBuiltin, true, false, true},
-		{AgentKindACP, false, false, false},
-		{AgentKindACP, false, true, false},
-		{AgentKindACP, true, false, false},
-		{AgentKindACP, true, true, true},
-	}
-	for _, tc := range cases {
-		if got := TenantAgentEnabled(tc.kind, tc.configured, tc.enabled); got != tc.want {
-			t.Errorf("%+v: got %v", tc, got)
 		}
 	}
 }

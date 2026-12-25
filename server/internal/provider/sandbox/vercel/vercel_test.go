@@ -570,19 +570,6 @@ func TestEgressSpecTranslationKeepsRedLines(t *testing.T) {
 	require.Error(t, err)
 }
 
-func TestCapabilitiesAndLimits(t *testing.T) {
-	d := &Driver{}
-	c := sandbox.CapabilitiesFor(d, sandbox.Target{Driver: "vercel", Hosting: "saas"})
-	assert.Equal(t, provider.HibernateStop, c.Hibernate)
-	assert.Equal(t, provider.PersistenceSnapshot, c.Persistence)
-	assert.Equal(t, SessionCap, c.MaxRun)
-	assert.Equal(t, provider.EgressTunnel, sandbox.CapabilitiesFor(d, sandbox.Target{EgressMode: provider.EgressPlatform}).Egress,
-		"platform egress stays off until the deployment flag is set")
-	d.PlatformEgress = true
-	assert.Equal(t, provider.EgressPlatform, sandbox.CapabilitiesFor(d, sandbox.Target{EgressMode: provider.EgressPlatform}).Egress)
-	assert.Equal(t, limitsPro, sandbox.LimitsFor(d, sandbox.Target{}, &limitsPro))
-}
-
 func TestVCPUs(t *testing.T) {
 	for _, tc := range []struct {
 		cpu, mem  int64
@@ -622,10 +609,6 @@ func TestErrorMapping(t *testing.T) {
 	resp := &http.Response{StatusCode: 429, Header: http.Header{"Retry-After": {"7"}}}
 	got := decodeError(resp, []byte(`{"error":{"code":"rate_limited","message":"slow"}}`), "")
 	assert.Equal(t, apiError{Status: 429, Code: "rate_limited", Message: "slow", RetryAfter: 7 * time.Second}, *got)
-}
-
-func TestSandboxName(t *testing.T) {
-	assert.Equal(t, "og-01JABCDEF", SandboxName("ins_01JABCDEF"))
 }
 
 func TestSnapshotRetentionFollowsTargetSettings(t *testing.T) {

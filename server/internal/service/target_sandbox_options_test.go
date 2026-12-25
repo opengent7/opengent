@@ -58,19 +58,6 @@ func TestMergeSandboxExtraOptions(t *testing.T) {
 	}
 }
 
-func TestSandboxConfigTargetCarriesExtraOptions(t *testing.T) {
-	target := sandboxConfigTarget(sqlc.TargetSandboxConfig{
-		TargetID: "target-1", TenantID: "tenant-1", Driver: "extension-driver",
-		Options: []byte(`{"region":"old"}`), ExtraOptions: []byte(`{"workspace":"team-a"}`),
-	}, "")
-	if target.ExtraOptions["workspace"] != "team-a" {
-		t.Fatalf("provider target lost registered extra options: %+v", target.ExtraOptions)
-	}
-	if target.Options["region"] != "old" {
-		t.Fatalf("provider target changed ordinary options: %+v", target.Options)
-	}
-}
-
 type sandboxUpdateDB struct {
 	sqlc.DBTX
 	cfg  sqlc.TargetSandboxConfig

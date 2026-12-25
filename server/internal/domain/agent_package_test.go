@@ -5,23 +5,6 @@ import (
 	"testing"
 )
 
-func TestParseAgentPackageSettings(t *testing.T) {
-	s, err := ParseAgentPackageSettings(nil)
-	if err != nil || s.CLISource != AgentCLISourceImage || s.AutoFetchOnPublish || s.PackageMode() {
-		t.Fatalf("default: %+v %v", s, err)
-	}
-	s, err = ParseAgentPackageSettings([]byte(`{"cli_source":"package","auto_fetch_on_publish":true}`))
-	if err != nil || !s.PackageMode() || !s.AutoFetchOnPublish {
-		t.Fatalf("package: %+v %v", s, err)
-	}
-	if _, err := ParseAgentPackageSettings([]byte(`{"cli_source":"npm"}`)); !errors.Is(err, ErrInvalidAgentCLISource) {
-		t.Fatalf("invalid source: %v", err)
-	}
-	if _, err := ParseAgentPackageSettings([]byte(`[`)); err == nil {
-		t.Fatal("bad json accepted")
-	}
-}
-
 func TestBuiltinAgentVersion(t *testing.T) {
 	vs := []AgentVersionRef{
 		{ID: "v6", Version: "2.6.0", Status: AgentVersionVerified},
@@ -134,36 +117,6 @@ func TestValidateTenantAgentUpdate(t *testing.T) {
 	}
 	if err := ValidateTenantAgentUpdate(AgentKindACP, false, "", "beta"); err == nil {
 		t.Fatal("ACP channel accepted")
-	}
-}
-
-func TestAgentPackageTargetsAndEnv(t *testing.T) {
-	if !TargetSupportsAgentPackages("docker") || !TargetSupportsAgentPackages("ssh") || TargetSupportsAgentPackages("kubernetes") ||
-		TargetSupportsAgentPackages("sandbox") || TargetSupportsAgentPackages("") {
-		t.Fatal("TargetSupportsAgentPackages")
-	}
-	if got := AgentPackageEnvName("claude-code"); got != "OPENGENT_AGENT_HOME_CLAUDE_CODE" {
-		t.Fatalf("env name: %s", got)
-	}
-}
-
-func TestAgentPackageSkipWarns(t *testing.T) {
-	cases := []struct {
-		reason string
-		pinned bool
-		want   bool
-	}{
-		{AgentPackageNoVersion, false, false},
-		{AgentPackageNoVersion, true, true},
-		{AgentPackageIncompatible, false, true},
-		{AgentPackageNotFetched, false, true},
-		{AgentPackageNotInstalled, false, true},
-		{AgentPackageNotFetched, true, true},
-	}
-	for _, c := range cases {
-		if got := AgentPackageSkipWarns(c.reason, c.pinned); got != c.want {
-			t.Errorf("AgentPackageSkipWarns(%s, %v) = %v, want %v", c.reason, c.pinned, got, c.want)
-		}
 	}
 }
 

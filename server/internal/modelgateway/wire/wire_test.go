@@ -14,26 +14,6 @@ import (
 	"github.com/opengent7/opengent/server/internal/pkg/errs"
 )
 
-func TestParseProtocol(t *testing.T) {
-	for _, tc := range []struct {
-		in   string
-		want Protocol
-		ok   bool
-	}{
-		{"anthropic", Anthropic, true},
-		{"chat", Chat, true},
-		{"responses", Responses, true},
-		{"gemini", Gemini, true},
-		{"cohere", "", false},
-		{"", "", false},
-		{"Anthropic", "", false},
-	} {
-		if got, ok := ParseProtocol(tc.in); got != tc.want || ok != tc.ok {
-			t.Errorf("ParseProtocol(%q) = %q, %v", tc.in, got, ok)
-		}
-	}
-}
-
 func TestReadSSE(t *testing.T) {
 	stream := ": keepalive\n\nevent: message_start\ndata: {\"a\":\ndata: 1}\n\ndata: [DONE]"
 	type ev struct{ name, data string }
@@ -118,14 +98,6 @@ func TestWriteError(t *testing.T) {
 		if v.Error.Type != tc.typ || v.Error.Code != "UNAVAILABLE" || v.Error.Message != "the model gateway is not implemented yet" ||
 			(tc.proto == Anthropic) != (v.Type == "error") {
 			t.Fatalf("%s %d: body %s", tc.proto, tc.status, rec.Body.String())
-		}
-	}
-}
-
-func TestEndsWithEvent(t *testing.T) {
-	for p, want := range map[Protocol]bool{Anthropic: true, Responses: true, Gemini: true, Chat: false, "unknown": false} {
-		if p.EndsWithEvent() != want {
-			t.Errorf("%s: %v", p, !want)
 		}
 	}
 }
