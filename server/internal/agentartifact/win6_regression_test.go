@@ -377,6 +377,89 @@ func TestNPMBuildMixedExactAndRangeDiamondIsOrderIndependent(t *testing.T) {
 	}
 }
 
+func TestNPMResolveCacheExactEndpointIgnoresPrewarmedPackumentAndChecksIdentity(t *testing.T) {
+	exactTarball := makeTarGz(t, []tarEntry{{name: "package/index.js", body: "exact-body"}})
+	rangeTarball := makeTarGz(t, []tarEntry{{name: "package/index.js", body: "range-body"}})
+	exactIntegrity := integrityOf(exactTarball)
+	rangeIntegrity := integrityOf(rangeTarball)
+
+	var (
+		rangeHits atomic.Int32
+		exactHits atomic.Int32
+		srvURL    string
+	)
+	srv := httptest.NewUnstartedServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		switch r.URL.EscapedPath() {
+		case "/shared":
+			rangeHits.Add(1)
+			_ = json.NewEncoder(w).Encode(map[string]any{
+				"dist-tags": map[string]string{},
+				"versions": map[string]any{
+					"1.0.0": map[string]any{
+						"name": "shared", "version": "1.0.0",
+						"dist": map[string]any{"tarball": srvURL + "/t/range.tgz", "integrity": rangeIntegrity},
+					},
+				},
+			})
+		case "/shared/1.0.0":
+			exactHits.Add(1)
+			_ = json.NewEncoder(w).Encode(map[string]any{
+				"name": "shared", "version": "1.0.0",
+				"dist": map[string]any{"tarball": srvURL + "/t/exact.tgz", "integrity": exactIntegrity},
+			})
+		case "/bad-exact":
+			_ = json.NewEncoder(w).Encode(map[string]any{
+				"dist-tags": map[string]string{},
+				"versions": map[string]any{
+					"1.0.0": map[string]any{
+						"name": "bad-exact", "version": "1.0.0",
+						"dist": map[string]any{"tarball": srvURL + "/t/range.tgz", "integrity": rangeIntegrity},
+					},
+				},
+			})
+		case "/bad-exact/1.0.0":
+			_ = json.NewEncoder(w).Encode(map[string]any{
+				"name": "bad-exact", "version": "9.9.9",
+				"dist": map[string]any{"tarball": srvURL + "/t/exact.tgz", "integrity": exactIntegrity},
+			})
+		default:
+			http.NotFound(w, r)
+		}
+	}))
+	srv.Start()
+	defer srv.Close()
+	srvURL = srv.URL
+
+	b := &NPMBuilder{Registry: srv.URL, HTTP: srv.Client()}
+	cache := newNPMResolveCache()
+
+	rangeMeta, err := b.resolveWithCache(context.Background(), context.Background(), cache, "shared", "^1.0.0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if rangeMeta.Dist.Integrity != rangeIntegrity || rangeHits.Load() != 1 || exactHits.Load() != 0 {
+		t.Fatalf("range resolve = (%+v, rangeHits=%d, exactHits=%d)", rangeMeta, rangeHits.Load(), exactHits.Load())
+	}
+
+	exactMeta, err := b.resolveWithCache(context.Background(), context.Background(), cache, "shared", "1.0.0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if exactHits.Load() != 1 {
+		t.Fatalf("exact endpoint must be hit even when packument is prewarmed: exactHits=%d", exactHits.Load())
+	}
+	if exactMeta.Dist.Integrity != exactIntegrity || exactMeta.Dist.Tarball != srvURL+"/t/exact.tgz" {
+		t.Fatalf("exact resolve returned packument metadata instead of exact endpoint: %+v", exactMeta)
+	}
+
+	if _, err := b.resolveWithCache(context.Background(), context.Background(), cache, "bad-exact", "^1.0.0"); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := b.resolveWithCache(context.Background(), context.Background(), cache, "bad-exact", "1.0.0"); err == nil || !strings.Contains(err.Error(), "npm registry returned") {
+		t.Fatalf("mismatched exact version must be rejected even with prewarmed packument: err=%v", err)
+	}
+}
+
 func TestNPMBuildBoundsBFSRequestsAgainstMaxPackages(t *testing.T) {
 	var metadataReqs atomic.Int32
 	r := &fakeRegistry{versions: map[string]map[string]map[string]any{}, tarballs: map[string][]byte{}, corrupt: map[string]bool{}}

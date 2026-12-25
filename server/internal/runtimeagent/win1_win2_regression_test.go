@@ -433,6 +433,51 @@ func TestIdentityPlaceholderExternalMutationsWithoutExplicitInvalidation(t *test
 	}
 }
 
+func TestIdentityPlaceholderGenerationRaceNeverBindsStaleValueToReplacedInode(t *testing.T) {
+	t.Run("atomic replace between write and cache bind serves replacement", func(t *testing.T) {
+		dir := t.TempDir()
+		phPath := filepath.Join(dir, placeholderFile)
+		replacedToken := PlaceholderPrefix + strings.Repeat("b", 48)
+		id := &Identity{
+			dir: dir,
+			afterPlaceholderWrite: func() {
+				if err := writeFileAtomic(phPath, []byte(replacedToken), 0o600); err != nil {
+					t.Errorf("external replace failed: %v", err)
+				}
+			},
+		}
+
+		got, err := id.Placeholder()
+		if err != nil || got != replacedToken {
+			t.Fatalf("Placeholder during external replace = (%q, %v), want %q", got, err, replacedToken)
+		}
+		if got2, err := id.Placeholder(); err != nil || got2 != replacedToken {
+			t.Fatalf("subsequent Placeholder = (%q, %v), want %q", got2, err, replacedToken)
+		}
+		if gotRO, err := id.PlaceholderReadOnly(); err != nil || gotRO != replacedToken {
+			t.Fatalf("subsequent PlaceholderReadOnly = (%q, %v), want %q", gotRO, err, replacedToken)
+		}
+	})
+
+	t.Run("external deletion between write and cache bind does not cache deleted token", func(t *testing.T) {
+		dir := t.TempDir()
+		phPath := filepath.Join(dir, placeholderFile)
+		id := &Identity{
+			dir: dir,
+			afterPlaceholderWrite: func() {
+				_ = os.Remove(phPath)
+			},
+		}
+
+		if _, err := id.Placeholder(); err != nil {
+			t.Fatalf("Placeholder failed: %v", err)
+		}
+		if gotRO, err := id.PlaceholderReadOnly(); !errors.Is(err, errPlaceholderUnavailable) || gotRO != "" {
+			t.Fatalf("PlaceholderReadOnly after delete race = (%q, %v), want errPlaceholderUnavailable", gotRO, err)
+		}
+	})
+}
+
 func TestDrainIfIdleCatchesCachedProcBurningDuringWindowAndCommRename(t *testing.T) {
 	var undrains atomic.Int32
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {

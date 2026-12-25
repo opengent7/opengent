@@ -124,11 +124,14 @@ func (i *Identity) Placeholder() (string, error) {
 		i.placeholder.Store(nil)
 		return "", err
 	}
-	if st, err := os.Stat(p); err == nil {
-		i.placeholder.Store(&cachedPlaceholder{value: v, info: st})
-	} else {
-		i.placeholder.Store(nil)
+	if i.afterPlaceholderWrite != nil {
+		i.afterPlaceholderWrite()
 	}
+	if entry, err := readValidPlaceholder(p); err == nil {
+		i.placeholder.Store(entry)
+		return entry.value, nil
+	}
+	i.placeholder.Store(nil)
 	return v, nil
 }
 

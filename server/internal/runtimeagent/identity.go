@@ -73,7 +73,8 @@ type Identity struct {
 	mu  sync.Mutex
 	crt tls.Certificate
 
-	placeholder atomic.Pointer[cachedPlaceholder]
+	placeholder           atomic.Pointer[cachedPlaceholder]
+	afterPlaceholderWrite func()
 
 	enrollCfg  IdentityConfig
 	hasEnroll  bool
