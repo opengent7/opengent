@@ -106,9 +106,6 @@ CREATE INDEX IF NOT EXISTS mcp_proxy_requests_occurred_at
 CREATE INDEX IF NOT EXISTS alert_deliveries_created_at
     ON alert_deliveries (created_at);
 
-CREATE INDEX IF NOT EXISTS http_idempotency_records_tenant_user_expires
-    ON http_idempotency_records (tenant_id, user_id, expires_at);
-
 CREATE INDEX IF NOT EXISTS eval_trials_target_tenant
     ON eval_trials (target_id, tenant_id);
 
@@ -126,7 +123,6 @@ DROP INDEX IF EXISTS capability_drain_holders_instance_id;
 DROP INDEX IF EXISTS target_project_assignments_project_id;
 DROP INDEX IF EXISTS target_pool_grants_target_id;
 DROP INDEX IF EXISTS eval_trials_target_tenant;
-DROP INDEX IF EXISTS http_idempotency_records_tenant_user_expires;
 DROP INDEX IF EXISTS alert_deliveries_created_at;
 DROP INDEX IF EXISTS mcp_proxy_requests_occurred_at;
 DROP INDEX IF EXISTS break_glass_grants_pending_deadline;

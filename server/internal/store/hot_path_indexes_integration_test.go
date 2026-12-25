@@ -44,7 +44,6 @@ func TestHotPathAdditiveIndexesExist(t *testing.T) {
 		"break_glass_grants_pending_deadline",
 		"mcp_proxy_requests_occurred_at",
 		"alert_deliveries_created_at",
-		"http_idempotency_records_tenant_user_expires",
 		"eval_trials_target_tenant",
 		"target_pool_grants_target_id",
 		"target_project_assignments_project_id",
