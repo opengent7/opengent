@@ -65,3 +65,71 @@ func TestPostgresCloseConcurrentWithFirstSubscription(t *testing.T) {
 		}
 	}
 }
+
+func TestPostgresDispatchBurstAndSlowSubscriberEviction(t *testing.T) {
+	bus := NewPostgres(nil, slog.New(slog.NewTextHandler(io.Discard, nil)))
+	defer bus.Close()
+
+	healthy := make(chan []byte, subscriberBuffer)
+	slow := make(chan []byte, 4)
+	bus.mu.Lock()
+	bus.subs["og_events"] = map[chan []byte]func() bool{
+		healthy: nil,
+		slow:    nil,
+	}
+	bus.mu.Unlock()
+
+	const burst = 1000
+	payload := []byte(`{"seq":1}`)
+	for range burst {
+		bus.dispatch("og_events", payload)
+	}
+
+	if got := len(healthy); got != burst {
+		t.Fatalf("healthy subscriber buffered %d events, want %d (subscriberBuffer=%d)", got, burst, subscriberBuffer)
+	}
+	for range 4 {
+		if _, ok := <-slow; !ok {
+			t.Fatal("slow subscriber closed before delivering buffered items")
+		}
+	}
+	if _, ok := <-slow; ok {
+		t.Fatal("expected slow subscriber channel to be closed after overflow")
+	}
+
+	bus.dispatch("og_events", payload)
+	if got := len(healthy); got != burst+1 {
+		t.Fatalf("healthy subscriber buffered %d events after eviction, want %d", got, burst+1)
+	}
+}
+
+func TestPostgresDispatchConcurrentDropRace(_ *testing.T) {
+	bus := NewPostgres(nil, slog.New(slog.NewTextHandler(io.Discard, nil)))
+	defer bus.Close()
+
+	const subsCount = 64
+	channels := make([]chan []byte, subsCount)
+	bus.mu.Lock()
+	bus.subs["og_events"] = make(map[chan []byte]func() bool, subsCount)
+	for i := range subsCount {
+		ch := make(chan []byte, 8)
+		channels[i] = ch
+		bus.subs["og_events"][ch] = nil
+	}
+	bus.mu.Unlock()
+
+	var wg sync.WaitGroup
+	wg.Go(func() {
+		payload := []byte(`{"seq":1}`)
+		for range 500 {
+			bus.dispatch("og_events", payload)
+		}
+	})
+	for i := range subsCount {
+		ch := channels[i]
+		wg.Go(func() {
+			bus.drop("og_events", ch)
+		})
+	}
+	wg.Wait()
+}
