@@ -4,6 +4,8 @@ import (
 	"archive/tar"
 	"compress/gzip"
 	"context"
+	"crypto/sha256"
+	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -23,9 +25,128 @@ import (
 	"github.com/opengent7/opengent/server/internal/domain"
 )
 
-const maxAccountFile = 1 << 20
+const (
+	maxAccountFile = 1 << 20
 
-const MaxStrippedFiles = 200
+	MaxStrippedFiles = 200
+
+	BaseIndexFile          = "base-index.json"
+	baseIndexSchemaVersion = 1
+	maxBaseIndexBytes      = 16 << 20
+)
+
+type cachedBaseIndex struct {
+	Version      int                   `json:"version"`
+	BaseDigest   string                `json:"base_digest"`
+	Platform     string                `json:"platform"`
+	PolicyDigest string                `json:"policy_digest"`
+	Index        domain.ImageBaseIndex `json:"index"`
+}
+
+func baseIndexPolicyDigest() string {
+	h := sha256.New()
+	_, _ = fmt.Fprintf(h, "v%d\nroots:\n", baseIndexSchemaVersion)
+	roots := slices.Clone(domain.ImageProtectedRoots)
+	slices.Sort(roots)
+	for _, r := range roots {
+		_, _ = io.WriteString(h, r)
+		_, _ = io.WriteString(h, "\n")
+	}
+	_, _ = io.WriteString(h, "forbidden:\n")
+	forbidden := slices.Clone(domain.ImageForbiddenPaths)
+	slices.Sort(forbidden)
+	for _, p := range forbidden {
+		_, _ = io.WriteString(h, p)
+		_, _ = io.WriteString(h, "\n")
+	}
+	return hex.EncodeToString(h.Sum(nil))
+}
+
+func LoadBaseIndex(indexPath, baseDigest, platform string) (domain.ImageBaseIndex, bool) {
+	if baseDigest == "" {
+		return domain.ImageBaseIndex{}, false
+	}
+	st, err := os.Stat(indexPath)
+	if err != nil || !st.Mode().IsRegular() || st.Size() <= 0 || st.Size() > maxBaseIndexBytes {
+		return domain.ImageBaseIndex{}, false
+	}
+	raw, err := os.ReadFile(indexPath) //nolint:gosec // trusted build/cache path
+	if err != nil {
+		return domain.ImageBaseIndex{}, false
+	}
+	var cached cachedBaseIndex
+	if err := json.Unmarshal(raw, &cached); err != nil {
+		return domain.ImageBaseIndex{}, false
+	}
+	if cached.Version != baseIndexSchemaVersion ||
+		cached.BaseDigest != baseDigest ||
+		cached.Platform != platform ||
+		cached.PolicyDigest != baseIndexPolicyDigest() ||
+		cached.Index.Files == nil {
+		return domain.ImageBaseIndex{}, false
+	}
+	return cached.Index, true
+}
+
+func SaveBaseIndex(indexPath, baseDigest, platform string, idx domain.ImageBaseIndex) error {
+	if baseDigest == "" {
+		return errors.New("base digest is required")
+	}
+	if idx.Files == nil {
+		idx.Files = map[string]domain.ImageFileInfo{}
+	}
+	raw, err := json.Marshal(cachedBaseIndex{
+		Version:      baseIndexSchemaVersion,
+		BaseDigest:   baseDigest,
+		Platform:     platform,
+		PolicyDigest: baseIndexPolicyDigest(),
+		Index:        idx,
+	})
+	if err != nil {
+		return err
+	}
+	tmp, err := os.CreateTemp(filepath.Dir(indexPath), ".base-index-*.json")
+	if err != nil {
+		return err
+	}
+	tmpName := tmp.Name()
+	cleanup := true
+	defer func() {
+		if cleanup {
+			_ = os.Remove(tmpName)
+		}
+	}()
+	if _, err := tmp.Write(raw); err != nil {
+		_ = tmp.Close()
+		return err
+	}
+	if err := tmp.Chmod(0o644); err != nil { //nolint:gosec // read by check container in same pod
+		_ = tmp.Close()
+		return err
+	}
+	if err := tmp.Close(); err != nil {
+		return err
+	}
+	if err := os.Rename(tmpName, indexPath); err != nil {
+		return err
+	}
+	cleanup = false
+	return nil
+}
+
+func loadOrBuildBaseIndex(ctx context.Context, baseDir, baseDigest, platform string, baseImg v1.Image) (domain.ImageBaseIndex, error) {
+	indexPath := filepath.Join(baseDir, BaseIndexFile)
+	if idx, ok := LoadBaseIndex(indexPath, baseDigest, platform); ok {
+		return idx, nil
+	}
+	idx, err := BaseIndex(ctx, baseImg)
+	if err != nil {
+		return domain.ImageBaseIndex{}, err
+	}
+	// external: /base is mounted read-only in K8s check containers, so cache persistence is best-effort.
+	_ = SaveBaseIndex(indexPath, baseDigest, platform, idx)
+	return idx, nil
+}
 
 type ImageRejected struct{ V domain.ImageViolation }
 

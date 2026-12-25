@@ -296,8 +296,21 @@ func periodicCapabilitySyncJob() (river.JobArgs, *river.InsertOpts) {
 	return CapabilitySyncArgs{}, &river.InsertOpts{UniqueOpts: river.UniqueOpts{ByArgs: true, ByQueue: true, ByState: liveOperationJobStates}}
 }
 
+const insertManyChunkSize = 500
+
 func (q *Queue) EnqueueCapabilitySync(ctx context.Context, tx pgx.Tx, tenantID, instanceID string) error {
 	return q.insertTx(ctx, tx, CapabilitySyncArgs{TenantID: tenantID, InstanceID: instanceID}, nil, "enqueue capability sync")
+}
+
+func (q *Queue) EnqueueCapabilitySyncManyTx(ctx context.Context, tx pgx.Tx, items []CapabilitySyncArgs) error {
+	if len(items) == 0 {
+		return nil
+	}
+	params := make([]river.InsertManyParams, len(items))
+	for i, item := range items {
+		params[i] = river.InsertManyParams{Args: item}
+	}
+	return q.insertManyTx(ctx, tx, params, "enqueue capability sync")
 }
 
 type CapabilityDrainReleaseArgs struct {
@@ -328,6 +341,17 @@ func (q *Queue) EnqueueCapabilityDrainRelease(ctx context.Context, args Capabili
 
 func (q *Queue) EnqueueCapabilityDrainReleaseTx(ctx context.Context, tx pgx.Tx, args CapabilityDrainReleaseArgs) error {
 	return q.insertTx(ctx, tx, args, nil, "enqueue capability drain release")
+}
+
+func (q *Queue) EnqueueCapabilityDrainReleaseManyTx(ctx context.Context, tx pgx.Tx, items []CapabilityDrainReleaseArgs) error {
+	if len(items) == 0 {
+		return nil
+	}
+	params := make([]river.InsertManyParams, len(items))
+	for i, item := range items {
+		params[i] = river.InsertManyParams{Args: item}
+	}
+	return q.insertManyTx(ctx, tx, params, "enqueue capability drain release")
 }
 
 type EgressSyncArgs struct{}
@@ -471,6 +495,22 @@ func (q *Queue) insertTx(ctx context.Context, tx pgx.Tx, args river.JobArgs, opt
 	}
 	if _, err := q.client.InsertTx(ctx, tx, args, opts); err != nil {
 		return fmt.Errorf("%s: %w", label, err)
+	}
+	return nil
+}
+
+func (q *Queue) insertManyTx(ctx context.Context, tx pgx.Tx, params []river.InsertManyParams, label string) error {
+	if q == nil || q.client == nil {
+		return ErrQueueNotStarted
+	}
+	if len(params) == 0 {
+		return nil
+	}
+	for start := 0; start < len(params); start += insertManyChunkSize {
+		end := min(start+insertManyChunkSize, len(params))
+		if _, err := q.client.InsertManyTx(ctx, tx, params[start:end]); err != nil {
+			return fmt.Errorf("%s: %w", label, err)
+		}
 	}
 	return nil
 }

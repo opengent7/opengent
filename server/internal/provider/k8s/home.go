@@ -238,28 +238,31 @@ func (r *Reconciler) ensureHome(ctx context.Context, ai *v1alpha1.AgentInstance,
 	if s.AllowCreateData != nil && st.HomePVCUID == "" && !st.DataCreationConsumed && ai.Annotations[legacyData] != "true" {
 		return errHomeMismatch
 	}
-	if err := r.checkCurrent(ctx, ai); err != nil {
-		return err
-	}
-	base := pvc.DeepCopy()
 	_, marked := pvc.Annotations[dataGeneration]
 	upgrade := s.AllowCreateData != nil && !marked
-	if upgrade {
-		if pvc.Annotations == nil {
-			pvc.Annotations = map[string]string{}
+	grow := s.Running && want != nil && want.Spec.Resources.Requests.Storage().Cmp(*pvc.Spec.Resources.Requests.Storage()) > 0
+	needStatusWrite := st.HomePVCUID == "" || !st.DataCreationConsumed || statusMismatch
+	if upgrade || grow || needStatusWrite {
+		if err := r.checkCurrent(ctx, ai); err != nil {
+			return err
 		}
-		maps.Copy(pvc.Annotations, homeAnnotations(ai))
-	}
-	grow := s.Running && want.Spec.Resources.Requests.Storage().Cmp(*pvc.Spec.Resources.Requests.Storage()) > 0
-	if grow {
-		pvc.Spec.Resources.Requests = want.Spec.Resources.Requests
 	}
 	if upgrade || grow {
+		base := pvc.DeepCopy()
+		if upgrade {
+			if pvc.Annotations == nil {
+				pvc.Annotations = map[string]string{}
+			}
+			maps.Copy(pvc.Annotations, homeAnnotations(ai))
+		}
+		if grow {
+			pvc.Spec.Resources.Requests = want.Spec.Resources.Requests
+		}
 		if err := r.Client.Patch(ctx, pvc, client.MergeFromWithOptions(base, client.MergeFromWithOptimisticLock{})); err != nil {
 			return err
 		}
 	}
-	if st.HomePVCUID == "" || !st.DataCreationConsumed || statusMismatch {
+	if needStatusWrite {
 		return r.writeHomeStatus(ctx, ai, true, string(pvc.UID))
 	}
 	return nil
@@ -407,19 +410,23 @@ func preflightHome(ctx context.Context, r client.Reader, s EnsureSpec, namespace
 	}
 	ai := &v1alpha1.AgentInstance{}
 	err = r.Get(ctx, client.ObjectKey{Namespace: namespace, Name: name}, ai)
-	if apierrors.IsNotFound(err) {
+	return preflightHomeWithExisting(ctx, r, s, ai, err)
+}
+
+func preflightHomeWithExisting(ctx context.Context, r client.Reader, s EnsureSpec, ai *v1alpha1.AgentInstance, getErr error) error {
+	if apierrors.IsNotFound(getErr) {
 		if !*s.AllowCreateData {
 			return errHomeMissing
 		}
 		return nil
 	}
-	if err != nil {
-		return err
+	if getErr != nil {
+		return getErr
 	}
 	if err := validateDataTransition(ai, s); err != nil {
 		return err
 	}
-	_, err = readHome(ctx, r, ai)
+	_, err := readHome(ctx, r, ai)
 	if err == nil {
 		if *s.AllowCreateData && s.DataGeneration != ai.Spec.DataGeneration {
 			return errHomeMismatch

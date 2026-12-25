@@ -11,8 +11,10 @@ import (
 	"slices"
 	"strings"
 	"sync"
+	"time"
 
 	corev1 "k8s.io/api/core/v1"
+	apierrors "k8s.io/apimachinery/pkg/api/errors"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/types"
 	ctrl "sigs.k8s.io/controller-runtime"
@@ -29,7 +31,11 @@ import (
 	tunnelv1 "github.com/opengent7/opengent/server/proto/gen/tunnel/v1"
 )
 
-const egressPolicyKey = "policy.json"
+const (
+	egressPolicyKey           = "policy.json"
+	defaultProxyIPTTL         = 30 * time.Second
+	defaultProxyIPNegativeTTL = 5 * time.Second
+)
 
 type Egress struct {
 	Client    client.Client
@@ -41,6 +47,14 @@ type Egress struct {
 	lastHash string
 	trigger  chan event.GenericEvent
 	builds   map[string]buildEgress
+
+	proxyMu       sync.RWMutex
+	proxyIP       string
+	proxyIPSet    bool
+	proxyIPAt     time.Time
+	proxyIPTTL    time.Duration
+	proxyIPNegTTL time.Duration
+	now           func() time.Time
 }
 
 type buildEgress struct {
@@ -119,13 +133,100 @@ func (e *Egress) SetupWithManager(mgr ctrl.Manager) error {
 		Named("egress-policy").
 		WatchesRawSource(source.Channel(e.trigger, handler.EnqueueRequestsFromMapFunc(one))).
 		Watches(&corev1.Pod{}, handler.EnqueueRequestsFromMapFunc(one),
-			builder.WithPredicates(predicate.NewPredicateFuncs(func(o client.Object) bool {
-				l := o.GetLabels()
-				return l[k8s.LabelManagedBy] == k8s.ManagedBy && (l[k8s.LabelInstance] != "" || l[k8s.LabelBuild] != "")
-			}))).
+			builder.WithPredicates(e.podPredicate())).
 		Complete(reconcile.Func(func(ctx context.Context, _ reconcile.Request) (reconcile.Result, error) {
 			return reconcile.Result{}, e.write(ctx)
 		}))
+}
+
+type egressPodState struct {
+	managed    bool
+	instanceID string
+	buildID    string
+	podIP      string
+	deleting   bool
+	terminal   bool
+}
+
+func extractEgressPodState(o client.Object) (egressPodState, bool) {
+	pod, ok := o.(*corev1.Pod)
+	if !ok || pod == nil {
+		return egressPodState{}, false
+	}
+	l := pod.Labels
+	return egressPodState{
+		managed:    l[k8s.LabelManagedBy] == k8s.ManagedBy,
+		instanceID: l[k8s.LabelInstance],
+		buildID:    l[k8s.LabelBuild],
+		podIP:      pod.Status.PodIP,
+		deleting:   !pod.DeletionTimestamp.IsZero(),
+		terminal:   pod.Status.Phase == corev1.PodSucceeded || pod.Status.Phase == corev1.PodFailed,
+	}, true
+}
+
+func (s egressPodState) isTracked() bool {
+	return s.managed && (s.instanceID != "" || s.buildID != "")
+}
+
+func (s egressPodState) hasActiveAddr() bool {
+	return s.isTracked() && !s.terminal && !s.deleting && s.podIP != ""
+}
+
+func isEgressProxyPod(o client.Object, namespace string) bool {
+	if o == nil || o.GetNamespace() != namespace {
+		return false
+	}
+	return o.GetLabels()["app.kubernetes.io/name"] == k8s.EgressProxyApp
+}
+
+func (e *Egress) podPredicate() predicate.Predicate {
+	return predicate.Funcs{
+		CreateFunc: func(ev event.CreateEvent) bool {
+			if isEgressProxyPod(ev.Object, e.Namespace) {
+				e.InvalidateProxyIP()
+				return false
+			}
+			s, ok := extractEgressPodState(ev.Object)
+			return ok && s.hasActiveAddr()
+		},
+		UpdateFunc: func(ev event.UpdateEvent) bool {
+			if isEgressProxyPod(ev.ObjectNew, e.Namespace) || isEgressProxyPod(ev.ObjectOld, e.Namespace) {
+				oldPod, ok1 := ev.ObjectOld.(*corev1.Pod)
+				newPod, ok2 := ev.ObjectNew.(*corev1.Pod)
+				if !ok1 || !ok2 || oldPod.Status.PodIP != newPod.Status.PodIP ||
+					oldPod.DeletionTimestamp.IsZero() != newPod.DeletionTimestamp.IsZero() ||
+					oldPod.Status.Phase != newPod.Status.Phase {
+					e.InvalidateProxyIP()
+				}
+				return false
+			}
+			oldState, ok1 := extractEgressPodState(ev.ObjectOld)
+			newState, ok2 := extractEgressPodState(ev.ObjectNew)
+			if !ok1 || !ok2 {
+				return false
+			}
+			if !oldState.isTracked() && !newState.isTracked() {
+				return false
+			}
+			return oldState != newState
+		},
+		DeleteFunc: func(ev event.DeleteEvent) bool {
+			if isEgressProxyPod(ev.Object, e.Namespace) {
+				e.InvalidateProxyIP()
+				return false
+			}
+			s, ok := extractEgressPodState(ev.Object)
+			return ok && s.isTracked() && s.podIP != ""
+		},
+		GenericFunc: func(ev event.GenericEvent) bool {
+			if isEgressProxyPod(ev.Object, e.Namespace) {
+				e.InvalidateProxyIP()
+				return false
+			}
+			s, ok := extractEgressPodState(ev.Object)
+			return ok && s.isTracked()
+		},
+	}
 }
 
 func (e *Egress) write(ctx context.Context) error {
@@ -211,14 +312,66 @@ func (e *Egress) instanceAddrs(ctx context.Context) (map[string]netip.Addr, erro
 	return out, nil
 }
 
+func (e *Egress) clockNow() time.Time {
+	if e.now != nil {
+		return e.now()
+	}
+	return time.Now()
+}
+
+func (e *Egress) proxyTTL(found bool) time.Duration {
+	if found {
+		if e.proxyIPTTL > 0 {
+			return e.proxyIPTTL
+		}
+		return defaultProxyIPTTL
+	}
+	if e.proxyIPNegTTL > 0 {
+		return e.proxyIPNegTTL
+	}
+	return defaultProxyIPNegativeTTL
+}
+
+func (e *Egress) InvalidateProxyIP() {
+	e.proxyMu.Lock()
+	e.proxyIP = ""
+	e.proxyIPSet = false
+	e.proxyIPAt = time.Time{}
+	e.proxyMu.Unlock()
+}
+
 func (e *Egress) ProxyIP(ctx context.Context, reader client.Reader) string {
+	now := e.clockNow()
+	e.proxyMu.RLock()
+	if e.proxyIPSet && now.Sub(e.proxyIPAt) < e.proxyTTL(e.proxyIP != "") {
+		ip := e.proxyIP
+		e.proxyMu.RUnlock()
+		return ip
+	}
+	e.proxyMu.RUnlock()
+
+	e.proxyMu.Lock()
+	defer e.proxyMu.Unlock()
+	now = e.clockNow()
+	if e.proxyIPSet && now.Sub(e.proxyIPAt) < e.proxyTTL(e.proxyIP != "") {
+		return e.proxyIP
+	}
 	svc := &corev1.Service{}
 	if err := reader.Get(ctx, client.ObjectKey{Namespace: e.Namespace, Name: k8s.EgressService}, svc); err != nil {
 		e.Logger.WarnContext(ctx, "egress proxy service not found; instances will have no egress", "error", err)
+		if apierrors.IsNotFound(err) {
+			e.proxyIP = ""
+			e.proxyIPSet = true
+			e.proxyIPAt = now
+		}
 		return ""
 	}
-	if svc.Spec.ClusterIP == "" || svc.Spec.ClusterIP == corev1.ClusterIPNone {
-		return ""
+	ip := svc.Spec.ClusterIP
+	if ip == "" || ip == corev1.ClusterIPNone {
+		ip = ""
 	}
-	return svc.Spec.ClusterIP
+	e.proxyIP = ip
+	e.proxyIPSet = true
+	e.proxyIPAt = now
+	return ip
 }

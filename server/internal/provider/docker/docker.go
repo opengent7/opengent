@@ -39,12 +39,25 @@ import (
 )
 
 const (
-	LabelManaged  = "opengent.managed"
-	LabelInstance = "opengent.instance_id"
-	LabelTenant   = "opengent.tenant_id"
-	LabelSpecHash = "opengent.spec_hash"
-	LabelScope    = "opengent.scope"
+	LabelManaged     = "opengent.managed"
+	LabelInstance    = "opengent.instance_id"
+	LabelTenant      = "opengent.tenant_id"
+	LabelSpecHash    = "opengent.spec_hash"
+	LabelScope       = "opengent.scope"
+	LabelCPUMillis   = "opengent.cpu_millis"
+	LabelMemoryBytes = "opengent.memory_bytes"
 )
+
+const (
+	dockerBatchConcurrency = 16
+	externalUsageCacheTTL  = 60 * time.Second
+)
+
+type cachedContainerUsage struct {
+	cpuMillis   int64
+	memoryBytes int64
+	fetchedAt   time.Time
+}
 
 const (
 	StateRunning = "running"
@@ -189,6 +202,8 @@ type Provider struct {
 	identityWaitTimeout time.Duration
 	identityWaitInitial time.Duration
 	identityWaitMax     time.Duration
+	extUsageMu          sync.Mutex
+	extUsageCache       map[string]cachedContainerUsage
 }
 
 func New(opts Options) (*Provider, error) {
@@ -406,7 +421,12 @@ func (p *Provider) create(ctx context.Context, spec Spec, hash string) (string, 
 	}
 	sort.Strings(env)
 	labels := p.scoped(map[string]string{
-		LabelManaged: "true", LabelInstance: spec.InstanceID, LabelTenant: spec.TenantID, LabelSpecHash: hash,
+		LabelManaged:     "true",
+		LabelInstance:    spec.InstanceID,
+		LabelTenant:      spec.TenantID,
+		LabelSpecHash:    hash,
+		LabelCPUMillis:   strconv.FormatInt(spec.CPUMillis, 10),
+		LabelMemoryBytes: strconv.FormatInt(spec.MemoryBytes, 10),
 	})
 	if spec.data != nil {
 		spec.data.label(labels)
@@ -817,6 +837,12 @@ func (p *Provider) managedInstanceNetworks(ctx context.Context) ([]managedInstan
 		return nil, fmt.Errorf("list managed networks: %w", err)
 	}
 	networks := make([]managedInstanceNetwork, 0, len(res.Items))
+	type pendingInspect struct {
+		item       network.Summary
+		instanceID string
+		tenantID   string
+	}
+	var needInspect []pendingInspect
 	for _, item := range res.Items {
 		instanceID := item.Labels[LabelInstance]
 		if instanceID == "" {
@@ -826,23 +852,55 @@ func (p *Provider) managedInstanceNetworks(ctx context.Context) ([]managedInstan
 		if tenantID == "" || item.Name != "og-"+instanceID+"-net" {
 			return nil, fmt.Errorf("managed instance network %s has invalid labels or name", item.Name)
 		}
-		insp, err := p.cli.NetworkInspect(ctx, item.ID, client.NetworkInspectOptions{})
-		if err != nil {
-			return nil, fmt.Errorf("inspect managed network %s: %w", item.Name, err)
+		if len(item.IPAM.Config) > 0 {
+			subnet, hasIPv6, err := instanceIPv4Subnet(item.IPAM.Config)
+			if err != nil {
+				return nil, fmt.Errorf("managed instance network %s has invalid labels or IPAM", item.Name)
+			}
+			networks = append(networks, managedInstanceNetwork{
+				name: item.Name, instanceID: instanceID, tenantID: tenantID, subnet: subnet, internal: item.Internal, hasIPv6: hasIPv6,
+				scope: item.Labels[LabelScope],
+			})
+			continue
 		}
-		if insp.Network.Name != item.Name || insp.Network.Labels[LabelManaged] != "true" ||
-			insp.Network.Labels[LabelInstance] != instanceID || insp.Network.Labels[LabelTenant] != tenantID ||
-			len(insp.Network.IPAM.Config) == 0 {
-			return nil, fmt.Errorf("managed instance network %s has invalid labels or IPAM", item.Name)
+		needInspect = append(needInspect, pendingInspect{item: item, instanceID: instanceID, tenantID: tenantID})
+	}
+	if len(needInspect) > 0 {
+		inspected := make([]managedInstanceNetwork, len(needInspect))
+		errs := make([]error, len(needInspect))
+		concurrency := dockerBatchConcurrency
+		if len(needInspect) <= 4 {
+			concurrency = 1
 		}
-		subnet, hasIPv6, err := instanceIPv4Subnet(insp.Network.IPAM.Config)
-		if err != nil {
-			return nil, fmt.Errorf("managed instance network %s has invalid labels or IPAM", item.Name)
-		}
-		networks = append(networks, managedInstanceNetwork{
-			name: item.Name, instanceID: instanceID, tenantID: tenantID, subnet: subnet, internal: insp.Network.Internal, hasIPv6: hasIPv6,
-			scope: insp.Network.Labels[LabelScope],
+		runBounded(ctx, len(needInspect), concurrency, func(idx int) {
+			pi := needInspect[idx]
+			insp, err := p.cli.NetworkInspect(ctx, pi.item.ID, client.NetworkInspectOptions{})
+			if err != nil {
+				errs[idx] = fmt.Errorf("inspect managed network %s: %w", pi.item.Name, err)
+				return
+			}
+			if insp.Network.Name != pi.item.Name || insp.Network.Labels[LabelManaged] != "true" ||
+				insp.Network.Labels[LabelInstance] != pi.instanceID || insp.Network.Labels[LabelTenant] != pi.tenantID ||
+				len(insp.Network.IPAM.Config) == 0 {
+				errs[idx] = fmt.Errorf("managed instance network %s has invalid labels or IPAM", pi.item.Name)
+				return
+			}
+			subnet, hasIPv6, err := instanceIPv4Subnet(insp.Network.IPAM.Config)
+			if err != nil {
+				errs[idx] = fmt.Errorf("managed instance network %s has invalid labels or IPAM", pi.item.Name)
+				return
+			}
+			inspected[idx] = managedInstanceNetwork{
+				name: pi.item.Name, instanceID: pi.instanceID, tenantID: pi.tenantID, subnet: subnet, internal: insp.Network.Internal, hasIPv6: hasIPv6,
+				scope: insp.Network.Labels[LabelScope],
+			}
 		})
+		for _, ierr := range errs {
+			if ierr != nil {
+				return nil, ierr
+			}
+		}
+		networks = append(networks, inspected...)
 	}
 	sort.Slice(networks, func(i, j int) bool { return networks[i].name < networks[j].name })
 	return networks, nil
@@ -1009,6 +1067,48 @@ func (p *Provider) InstanceAddr(ctx context.Context, instanceID, tenantID string
 		return netip.Addr{}, ErrNotFound
 	}
 	return ep.IPAddress.Unmap(), nil
+}
+
+func (p *Provider) InstanceAddrs(ctx context.Context, instanceIDs []string) (map[string]netip.Addr, error) {
+	if len(instanceIDs) == 0 {
+		return map[string]netip.Addr{}, nil
+	}
+	want := make(map[string]struct{}, len(instanceIDs))
+	for _, id := range instanceIDs {
+		if id != "" {
+			want[id] = struct{}{}
+		}
+	}
+	if len(want) == 0 {
+		return map[string]netip.Addr{}, nil
+	}
+	res, err := p.cli.ContainerList(ctx, client.ContainerListOptions{
+		Filters: client.Filters{}.
+			Add("label", LabelManaged+"=true").
+			Add("label", LabelInstance),
+	})
+	if err != nil {
+		return nil, fmt.Errorf("list containers for addresses: %w", err)
+	}
+	out := make(map[string]netip.Addr, min(len(want), len(res.Items)))
+	for _, c := range res.Items {
+		id := c.Labels[LabelInstance]
+		if c.Labels[LabelManaged] != "true" || id == "" || !p.inScope(c.Labels) {
+			continue
+		}
+		if _, ok := want[id]; !ok {
+			continue
+		}
+		if c.NetworkSettings == nil {
+			continue
+		}
+		ep := p.endpoint(c.NetworkSettings.Networks, id, c.Labels[LabelTenant])
+		if ep == nil || !ep.IPAddress.IsValid() {
+			continue
+		}
+		out[id] = ep.IPAddress.Unmap()
+	}
+	return out, nil
 }
 
 func (p *Provider) endpoint(nets map[string]*network.EndpointSettings, instanceID, tenantID string) *network.EndpointSettings {
@@ -1327,6 +1427,41 @@ func (p *Provider) Status(ctx context.Context, instanceID string) (Status, error
 	return st, nil
 }
 
+func runBounded(ctx context.Context, total, concurrency int, fn func(idx int)) {
+	if total <= 0 {
+		return
+	}
+	if concurrency <= 1 || total == 1 {
+		for i := range total {
+			if ctx.Err() != nil {
+				return
+			}
+			fn(i)
+		}
+		return
+	}
+	workers := min(concurrency, total)
+	var next atomic.Int64
+	var wg sync.WaitGroup
+	wg.Add(workers)
+	for range workers {
+		go func() {
+			defer wg.Done()
+			for {
+				if ctx.Err() != nil {
+					return
+				}
+				idx := int(next.Add(1) - 1)
+				if idx >= total {
+					return
+				}
+				fn(idx)
+			}
+		}()
+	}
+	wg.Wait()
+}
+
 func (p *Provider) List(ctx context.Context) ([]Status, error) {
 	res, err := p.cli.ContainerList(ctx, client.ContainerListOptions{
 		All: true, Filters: client.Filters{}.Add("label", LabelManaged+"=true"),
@@ -1334,7 +1469,15 @@ func (p *Provider) List(ctx context.Context) ([]Status, error) {
 	if err != nil {
 		return nil, fmt.Errorf("list containers: %w", err)
 	}
+	type probeTarget struct {
+		outIdx int
+		cid    string
+		id     string
+		tenant string
+		detail string
+	}
 	out := make([]Status, 0, len(res.Items))
+	var toProbe []probeTarget
 	for _, c := range res.Items {
 		id := c.Labels[LabelInstance]
 		if id == "" || !p.inScope(c.Labels) {
@@ -1349,10 +1492,23 @@ func (p *Provider) List(ctx context.Context) ([]Status, error) {
 		if detail == "" {
 			detail = "unknown"
 		}
-		if st == StateRunning {
-			detail = p.resolveRunningIdentityDetail(ctx, c.ID, id, c.Labels[LabelTenant], detail)
-		}
+		outIdx := len(out)
 		out = append(out, Status{InstanceID: id, State: st, Detail: detail, RuntimeToken: c.ID})
+		if st == StateRunning && c.ID != "" && c.Labels[LabelTenant] != "" {
+			toProbe = append(toProbe, probeTarget{
+				outIdx: outIdx,
+				cid:    c.ID,
+				id:     id,
+				tenant: c.Labels[LabelTenant],
+				detail: detail,
+			})
+		}
+	}
+	if len(toProbe) > 0 {
+		runBounded(ctx, len(toProbe), dockerBatchConcurrency, func(i int) {
+			pt := toProbe[i]
+			out[pt.outIdx].Detail = p.resolveRunningIdentityDetail(ctx, pt.cid, pt.id, pt.tenant, pt.detail)
+		})
 	}
 	return out, nil
 }
@@ -1414,22 +1570,80 @@ func (p *Provider) ExternalUsage(ctx context.Context) (cpuMillis, memoryBytes in
 	if err != nil {
 		return 0, 0, fmt.Errorf("list containers: %w", err)
 	}
+	now := time.Now()
+	live := make(map[string]struct{}, len(res.Items))
+	var needInspect []string
+
+	p.extUsageMu.Lock()
 	for _, c := range res.Items {
 		if c.Labels[LabelManaged] == "true" {
 			continue
 		}
-		insp, err := p.cli.ContainerInspect(ctx, c.ID, client.ContainerInspectOptions{})
-		if errdefs.IsNotFound(err) {
+		live[c.ID] = struct{}{}
+		if cached, ok := p.extUsageCache[c.ID]; ok && now.Sub(cached.fetchedAt) < externalUsageCacheTTL {
+			cpuMillis += cached.cpuMillis
+			memoryBytes += cached.memoryBytes
 			continue
 		}
-		if err != nil {
-			return 0, 0, fmt.Errorf("inspect container %s: %w", c.ID, err)
-		}
-		if hc := insp.Container.HostConfig; hc != nil {
-			cpuMillis += containerCPUMillis(hc)
-			memoryBytes += hc.Memory
+		needInspect = append(needInspect, c.ID)
+	}
+	for id := range p.extUsageCache {
+		if _, ok := live[id]; !ok {
+			delete(p.extUsageCache, id)
 		}
 	}
+	p.extUsageMu.Unlock()
+
+	if len(needInspect) == 0 {
+		return cpuMillis, memoryBytes, nil
+	}
+	type inspectResult struct {
+		cpu   int64
+		mem   int64
+		found bool
+		err   error
+	}
+	results := make([]inspectResult, len(needInspect))
+	runBounded(ctx, len(needInspect), dockerBatchConcurrency, func(i int) {
+		cid := needInspect[i]
+		insp, ierr := p.cli.ContainerInspect(ctx, cid, client.ContainerInspectOptions{})
+		if errdefs.IsNotFound(ierr) {
+			return
+		}
+		if ierr != nil {
+			results[i].err = fmt.Errorf("inspect container %s: %w", cid, ierr)
+			return
+		}
+		results[i].found = true
+		if hc := insp.Container.HostConfig; hc != nil {
+			results[i].cpu = containerCPUMillis(hc)
+			results[i].mem = hc.Memory
+		}
+	})
+	if err := ctx.Err(); err != nil {
+		return 0, 0, err
+	}
+	p.extUsageMu.Lock()
+	if p.extUsageCache == nil {
+		p.extUsageCache = make(map[string]cachedContainerUsage, len(needInspect))
+	}
+	for i, r := range results {
+		if r.err != nil {
+			p.extUsageMu.Unlock()
+			return 0, 0, r.err
+		}
+		if !r.found {
+			continue
+		}
+		cpuMillis += r.cpu
+		memoryBytes += r.mem
+		p.extUsageCache[needInspect[i]] = cachedContainerUsage{
+			cpuMillis:   r.cpu,
+			memoryBytes: r.mem,
+			fetchedAt:   now,
+		}
+	}
+	p.extUsageMu.Unlock()
 	return cpuMillis, memoryBytes, nil
 }
 
@@ -1452,6 +1666,20 @@ func containerCPUMillis(hc *container.HostConfig) int64 {
 	return 0
 }
 
+func parseUsageLabels(labels map[string]string) (cpuMillis, memoryBytes int64, ok bool) {
+	cpuRaw, hasCPU := labels[LabelCPUMillis]
+	memRaw, hasMem := labels[LabelMemoryBytes]
+	if !hasCPU || !hasMem {
+		return 0, 0, false
+	}
+	cpu, err1 := strconv.ParseInt(cpuRaw, 10, 64)
+	mem, err2 := strconv.ParseInt(memRaw, 10, 64)
+	if err1 != nil || err2 != nil || cpu < 0 || mem < 0 {
+		return 0, 0, false
+	}
+	return cpu, mem, true
+}
+
 func (p *Provider) RunningUsage(ctx context.Context) (cpuMillis, memoryBytes int64, running int, err error) {
 	filters := client.Filters{}.
 		Add("label", LabelManaged+"=true").
@@ -1462,21 +1690,57 @@ func (p *Provider) RunningUsage(ctx context.Context) (cpuMillis, memoryBytes int
 	if err != nil {
 		return 0, 0, 0, fmt.Errorf("list containers: %w", err)
 	}
+	var needInspect []string
 	for _, c := range res.Items {
 		if c.Labels[LabelManaged] != "true" || c.Labels[LabelInstance] == "" || !p.inScope(c.Labels) {
 			continue
 		}
-		insp, err := p.cli.ContainerInspect(ctx, c.ID, client.ContainerInspectOptions{})
-		if errdefs.IsNotFound(err) {
+		if cpu, mem, ok := parseUsageLabels(c.Labels); ok {
+			cpuMillis += cpu
+			memoryBytes += mem
+			running++
 			continue
 		}
-		if err != nil {
-			return 0, 0, 0, fmt.Errorf("inspect container %s: %w", c.ID, err)
+		needInspect = append(needInspect, c.ID)
+	}
+	if len(needInspect) == 0 {
+		return cpuMillis, memoryBytes, running, nil
+	}
+	type inspectResult struct {
+		cpu   int64
+		mem   int64
+		found bool
+		err   error
+	}
+	results := make([]inspectResult, len(needInspect))
+	runBounded(ctx, len(needInspect), dockerBatchConcurrency, func(i int) {
+		cid := needInspect[i]
+		insp, ierr := p.cli.ContainerInspect(ctx, cid, client.ContainerInspectOptions{})
+		if errdefs.IsNotFound(ierr) {
+			return
 		}
+		if ierr != nil {
+			results[i].err = fmt.Errorf("inspect container %s: %w", cid, ierr)
+			return
+		}
+		results[i].found = true
 		if hc := insp.Container.HostConfig; hc != nil {
-			cpuMillis += hc.NanoCPUs / 1_000_000
-			memoryBytes += hc.Memory
+			results[i].cpu = hc.NanoCPUs / 1_000_000
+			results[i].mem = hc.Memory
 		}
+	})
+	if err := ctx.Err(); err != nil {
+		return 0, 0, 0, err
+	}
+	for _, r := range results {
+		if r.err != nil {
+			return 0, 0, 0, r.err
+		}
+		if !r.found {
+			continue
+		}
+		cpuMillis += r.cpu
+		memoryBytes += r.mem
 		running++
 	}
 	return cpuMillis, memoryBytes, running, nil

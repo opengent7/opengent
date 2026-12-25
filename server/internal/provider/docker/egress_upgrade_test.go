@@ -11,7 +11,9 @@ import (
 	"net/netip"
 	"path/filepath"
 	"runtime"
+	"slices"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 
@@ -468,7 +470,15 @@ func TestRunningUsageSkipsManagedNonInstanceContainers(t *testing.T) {
 }
 
 func TestExternalUsageCountsLimitsOfUnmanagedContainers(t *testing.T) {
-	var inspected []string
+	var (
+		mu        sync.Mutex
+		inspected []string
+	)
+	record := func(id string) {
+		mu.Lock()
+		inspected = append(inspected, id)
+		mu.Unlock()
+	}
 	p := testProvider(t, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		path := strings.TrimPrefix(r.URL.Path, "/v1.52")
 		w.Header().Set("Content-Type", "application/json")
@@ -482,13 +492,13 @@ func TestExternalUsageCountsLimitsOfUnmanagedContainers(t *testing.T) {
 				{"Id":"gone"}
 			]`))
 		case r.Method == http.MethodGet && path == "/containers/db/json":
-			inspected = append(inspected, "db")
+			record("db")
 			_, _ = w.Write([]byte(`{"HostConfig":{"NanoCpus":2000000000,"Memory":1073741824}}`))
 		case r.Method == http.MethodGet && path == "/containers/quota/json":
-			inspected = append(inspected, "quota")
+			record("quota")
 			_, _ = w.Write([]byte(`{"HostConfig":{"CpuQuota":50000,"CpuPeriod":100000,"Memory":536870912}}`))
 		case r.Method == http.MethodGet && path == "/containers/unlimited/json":
-			inspected = append(inspected, "unlimited")
+			record("unlimited")
 			_, _ = w.Write([]byte(`{"HostConfig":{}}`))
 		case r.Method == http.MethodGet && path == "/containers/gone/json":
 			w.WriteHeader(http.StatusNotFound)
@@ -502,8 +512,12 @@ func TestExternalUsageCountsLimitsOfUnmanagedContainers(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if cpu != 2500 || memory != 1536<<20 || fmt.Sprint(inspected) != "[db quota unlimited]" {
-		t.Fatalf("external = cpu:%d memory:%d inspected:%v", cpu, memory, inspected)
+	mu.Lock()
+	slices.Sort(inspected)
+	got := fmt.Sprint(inspected)
+	mu.Unlock()
+	if cpu != 2500 || memory != 1536<<20 || got != "[db quota unlimited]" {
+		t.Fatalf("external = cpu:%d memory:%d inspected:%s", cpu, memory, got)
 	}
 }
 
