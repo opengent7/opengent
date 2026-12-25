@@ -132,6 +132,7 @@ func (s *CredentialService) ResolveCredential(ctx context.Context, instanceID, c
 		}
 	}
 	type providerCredLoaded struct {
+		providerID           string
 		allowedProjectIDs    []string
 		keyAllowedProjectIDs []string
 		baseURL              *url.URL
@@ -161,6 +162,7 @@ func (s *CredentialService) ResolveCredential(ctx context.Context, instanceID, c
 		keyAllowed := slices.Clone(p.KeyAllowedProjectIds)
 		if !domain.ProjectAllowed(allowed, projectID) || !domain.ProjectAllowed(keyAllowed, projectID) {
 			return providerCredLoaded{
+				providerID:           p.ID,
 				allowedProjectIDs:    allowed,
 				keyAllowedProjectIDs: keyAllowed,
 				expiresAt:            expiresAt,
@@ -170,6 +172,7 @@ func (s *CredentialService) ResolveCredential(ctx context.Context, instanceID, c
 		up, keyBytes, err := s.providerUpstreamBytes(p)
 		if err != nil {
 			return providerCredLoaded{
+				providerID:           p.ID,
 				allowedProjectIDs:    allowed,
 				keyAllowedProjectIDs: keyAllowed,
 				expiresAt:            expiresAt,
@@ -181,6 +184,7 @@ func (s *CredentialService) ResolveCredential(ctx context.Context, instanceID, c
 			s.putCachedProviderCred(key, allowed, keyAllowed, up.BaseURL, up.Bearer, keyBytes, expiresAt, s.now(), genGlobal, genTenant)
 		}
 		return providerCredLoaded{
+			providerID:           p.ID,
 			allowedProjectIDs:    allowed,
 			keyAllowedProjectIDs: keyAllowed,
 			baseURL:              up.BaseURL,
@@ -190,14 +194,11 @@ func (s *CredentialService) ResolveCredential(ctx context.Context, instanceID, c
 		}, nil
 	}
 	finalize := func(res providerCredLoaded) (gateway.Upstream, error) {
-		meta.ProviderID = providerID
+		meta.ProviderID = res.providerID
 		if !domain.ProjectAllowed(res.allowedProjectIDs, inst.ProjectID) || !domain.ProjectAllowed(res.keyAllowedProjectIDs, inst.ProjectID) {
 			return meta, gateway.ErrCredentialDenied
 		}
 		if res.upstreamErr != nil {
-			if !errors.Is(res.upstreamErr, gateway.ErrCredentialDenied) {
-				meta.ProviderID = ""
-			}
 			return meta, res.upstreamErr
 		}
 		meta.BaseURL, meta.Bearer, meta.Key = cloneURL(res.baseURL), res.bearer, res.keyVal
@@ -206,9 +207,6 @@ func (s *CredentialService) ResolveCredential(ctx context.Context, instanceID, c
 	directResolve := func(writeCache bool, genG, genT uint64) (gateway.Upstream, error) {
 		res, lerr := load(ctx, inst.ProjectID, writeCache, genG, genT)
 		if lerr != nil {
-			if errors.Is(lerr, gateway.ErrCredentialDenied) {
-				meta.ProviderID = providerID
-			}
 			return meta, lerr
 		}
 		return finalize(res)
@@ -227,6 +225,7 @@ func (s *CredentialService) ResolveCredential(ctx context.Context, instanceID, c
 		}
 		if allowed, keyAllowed, baseURL, bearer, keyVal, exp, ok := s.getCachedProviderCred(key, s.now()); ok {
 			return providerCredLoaded{
+				providerID:           key.providerID,
 				allowedProjectIDs:    allowed,
 				keyAllowedProjectIDs: keyAllowed,
 				baseURL:              baseURL,
@@ -249,9 +248,6 @@ func (s *CredentialService) ResolveCredential(ctx context.Context, instanceID, c
 			if errors.Is(r.Err, errCacheBypassed) || errors.Is(r.Err, errCacheEpochChanged) || stale {
 				return directResolve(false, 0, 0)
 			}
-			if errors.Is(r.Err, gateway.ErrCredentialDenied) {
-				meta.ProviderID = providerID
-			}
 			return meta, r.Err
 		}
 		res := r.Val.(providerCredLoaded)
@@ -259,7 +255,7 @@ func (s *CredentialService) ResolveCredential(ctx context.Context, instanceID, c
 			return directResolve(false, 0, 0)
 		}
 		if !domain.ProjectAllowed(res.allowedProjectIDs, inst.ProjectID) || !domain.ProjectAllowed(res.keyAllowedProjectIDs, inst.ProjectID) {
-			meta.ProviderID = providerID
+			meta.ProviderID = res.providerID
 			return meta, gateway.ErrCredentialDenied
 		}
 		if res.deniedForLeader {

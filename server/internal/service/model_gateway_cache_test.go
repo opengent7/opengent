@@ -3038,3 +3038,128 @@ func TestSetCacheTTLConcurrentRaceWithResolvers(t *testing.T) {
 	}
 	wg.Wait()
 }
+
+func TestResolveCredentialProviderIDMetaSemantics(t *testing.T) {
+	for _, cacheEnabled := range []bool{true, false} {
+		name := "cache_disabled"
+		if cacheEnabled {
+			name = "cache_enabled"
+		}
+		t.Run(name, func(t *testing.T) {
+			newSvc := func(t *testing.T) (*CredentialService, *mockCredStore) {
+				t.Helper()
+				box := testSecretBox(t)
+				st := newSealedCredStore(t, box)
+				st.callerProjects = map[string]string{
+					"ins_auth":   "prj_auth",
+					"ins_unauth": "prj_unauth",
+				}
+				st.legacyProvAllowed = []string{"prj_auth"}
+				creds := NewCredentialService(st, box)
+				if cacheEnabled {
+					creds.SetCacheTTL(5 * time.Second)
+					creds.EnableSingleProcessCache()
+				} else {
+					creds.SetCacheTTL(-1)
+				}
+				t.Cleanup(func() { _ = creds.Close() })
+				return creds, st
+			}
+
+			t.Run("unknown provider leaves meta.ProviderID empty", func(t *testing.T) {
+				creds, st := newSvc(t)
+				st.mu.Lock()
+				st.provErr = pgx.ErrNoRows
+				st.mu.Unlock()
+
+				meta, err := creds.ResolveCredential(context.Background(), "ins_auth", "abc123", "mdp_unknown_caller_supplied")
+				if !errors.Is(err, gateway.ErrCredentialDenied) {
+					t.Fatalf("unknown provider err = %v, want gateway.ErrCredentialDenied", err)
+				}
+				if meta.ProviderID != "" {
+					t.Fatalf("unknown provider meta.ProviderID = %q, want empty", meta.ProviderID)
+				}
+				creds.provCredMu.Lock()
+				cacheLen := len(creds.provCredCache)
+				creds.provCredMu.Unlock()
+				if cacheLen != 0 {
+					t.Fatalf("unknown provider must not be cached, len=%d", cacheLen)
+				}
+			})
+
+			t.Run("db error leaves meta.ProviderID empty", func(t *testing.T) {
+				creds, st := newSvc(t)
+				st.mu.Lock()
+				st.provErr = errors.New("connection reset")
+				st.mu.Unlock()
+
+				meta, err := creds.ResolveCredential(context.Background(), "ins_auth", "abc123", "mdp_1")
+				if err == nil || errors.Is(err, gateway.ErrCredentialDenied) {
+					t.Fatalf("db error got %v, want non-denied error", err)
+				}
+				if meta.ProviderID != "" {
+					t.Fatalf("db error meta.ProviderID = %q, want empty", meta.ProviderID)
+				}
+			})
+
+			t.Run("existing project-denied provider preserves meta.ProviderID", func(t *testing.T) {
+				creds, _ := newSvc(t)
+				meta, err := creds.ResolveCredential(context.Background(), "ins_unauth", "abc123", "mdp_1")
+				if !errors.Is(err, gateway.ErrCredentialDenied) {
+					t.Fatalf("project-denied err = %v, want gateway.ErrCredentialDenied", err)
+				}
+				if meta.ProviderID != "mdp_1" {
+					t.Fatalf("project-denied meta.ProviderID = %q, want mdp_1", meta.ProviderID)
+				}
+			})
+
+			t.Run("existing bound-destination-denied provider preserves meta.ProviderID", func(t *testing.T) {
+				creds, st := newSvc(t)
+				st.mu.Lock()
+				st.legacyBoundDest = "https://other.example.com"
+				st.mu.Unlock()
+
+				meta, err := creds.ResolveCredential(context.Background(), "ins_auth", "abc123", "mdp_1")
+				if !errors.Is(err, gateway.ErrCredentialDenied) {
+					t.Fatalf("bound-destination-denied err = %v, want gateway.ErrCredentialDenied", err)
+				}
+				if meta.ProviderID != "mdp_1" {
+					t.Fatalf("bound-destination-denied meta.ProviderID = %q, want mdp_1", meta.ProviderID)
+				}
+			})
+
+			t.Run("existing decrypt-error provider preserves meta.ProviderID", func(t *testing.T) {
+				creds, st := newSvc(t)
+				st.mu.Lock()
+				st.legacyProvKeyEnc = []byte("corrupted-ciphertext")
+				st.mu.Unlock()
+
+				meta, err := creds.ResolveCredential(context.Background(), "ins_auth", "abc123", "mdp_1")
+				if err == nil || errors.Is(err, gateway.ErrCredentialDenied) {
+					t.Fatalf("decrypt error got %v, want non-denied error", err)
+				}
+				if meta.ProviderID != "mdp_1" {
+					t.Fatalf("decrypt error meta.ProviderID = %q, want mdp_1", meta.ProviderID)
+				}
+			})
+
+			t.Run("existing allowed then cached project-denied preserves meta.ProviderID", func(t *testing.T) {
+				creds, _ := newSvc(t)
+				up, err := creds.ResolveCredential(context.Background(), "ins_auth", "abc123", "mdp_1")
+				if err != nil {
+					t.Fatalf("allowed provider err = %v", err)
+				}
+				if up.ProviderID != "mdp_1" {
+					t.Fatalf("allowed provider meta.ProviderID = %q, want mdp_1", up.ProviderID)
+				}
+				meta, err := creds.ResolveCredential(context.Background(), "ins_unauth", "abc123", "mdp_1")
+				if !errors.Is(err, gateway.ErrCredentialDenied) {
+					t.Fatalf("project-denied after cache warm err = %v, want gateway.ErrCredentialDenied", err)
+				}
+				if meta.ProviderID != "mdp_1" {
+					t.Fatalf("project-denied after cache warm meta.ProviderID = %q, want mdp_1", meta.ProviderID)
+				}
+			})
+		})
+	}
+}
