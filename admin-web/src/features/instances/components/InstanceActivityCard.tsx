@@ -1,3 +1,4 @@
+import { useRowWindow } from "~/hooks/useRowWindow";
 import type { components } from "@opengent/sdk";
 import { useInfiniteQuery } from "@tanstack/react-query";
 import { Link } from "@tanstack/react-router";
@@ -91,9 +92,16 @@ function OperationsTable({ tenant, instance }: InstanceActivityCardProps) {
   const query = useInfiniteQuery(
     instanceOperationsQuery(tenant, instance.id, isTransitional(instance.state)),
   );
+  const items: Operation[] = query.data?.pages.flatMap((p) => p.items) ?? [];
+  const {
+    range: rows,
+    ref: scroller,
+    enabled,
+  } = useRowWindow<HTMLDivElement>(query.isError ? 0 : items.length, 48);
+  const visible = items.slice(rows.startIndex, rows.endIndex);
   const members = useMemberNames(
     tenant,
-    (query.data?.pages ?? []).flatMap((p) => p.items.map((op) => op.requested_by)),
+    items.map((op) => op.requested_by),
   );
   if (query.isPending) {
     return <ListSkeleton />;
@@ -101,7 +109,7 @@ function OperationsTable({ tenant, instance }: InstanceActivityCardProps) {
   if (query.isError) {
     return <ErrorAlert error={query.error} />;
   }
-  const items: Operation[] = query.data.pages.flatMap((p) => p.items);
+
   if (items.length === 0) {
     return (
       <p className="py-6 text-center text-xs text-muted-foreground">
@@ -117,7 +125,10 @@ function OperationsTable({ tenant, instance }: InstanceActivityCardProps) {
   };
   return (
     <>
-      <Table>
+      <Table
+        containerRef={scroller}
+        containerClassName={enabled ? "max-h-[400px] overflow-y-auto" : undefined}
+      >
         <TableHeader>
           <TableRow>
             <TableHead>{t("instances:activity.columns.time")}</TableHead>
@@ -128,8 +139,13 @@ function OperationsTable({ tenant, instance }: InstanceActivityCardProps) {
           </TableRow>
         </TableHeader>
         <TableBody>
-          {items.map((op) => (
-            <TableRow key={op.id}>
+          {rows.topSpacer > 0 ? (
+            <tr aria-hidden="true">
+              <td colSpan={5} style={{ height: rows.topSpacer, padding: 0 }} />
+            </tr>
+          ) : null}
+          {visible.map((op) => (
+            <TableRow key={op.id} style={enabled ? { height: 48 } : undefined}>
               <TableCell className="tabular-nums">{formatDateTime(op.created_at)}</TableCell>
               <TableCell>
                 <Link
@@ -153,6 +169,11 @@ function OperationsTable({ tenant, instance }: InstanceActivityCardProps) {
               </TableCell>
             </TableRow>
           ))}
+          {rows.bottomSpacer > 0 ? (
+            <tr aria-hidden="true">
+              <td colSpan={5} style={{ height: rows.bottomSpacer, padding: 0 }} />
+            </tr>
+          ) : null}
         </TableBody>
       </Table>
       <LoadMore
@@ -164,19 +185,27 @@ function OperationsTable({ tenant, instance }: InstanceActivityCardProps) {
   );
 }
 
+const EVENT_HEIGHT = 56;
+
 function EventsTimeline({ tenant, instance }: InstanceActivityCardProps) {
   const { t } = useTranslation(["instances", "common"]);
   const { formatDateTime } = useTimeZoneFormats();
   const query = useInfiniteQuery(
     instanceEventsQuery(tenant, instance.id, isTransitional(instance.state)),
   );
+  const items: InstanceEvent[] = query.data?.pages.flatMap((p) => p.items) ?? [];
+  const {
+    range: rows,
+    ref: scroller,
+    enabled,
+  } = useRowWindow<HTMLDivElement>(query.isError ? 0 : items.length, EVENT_HEIGHT);
   if (query.isPending) {
     return <ListSkeleton />;
   }
   if (query.isError) {
     return <ErrorAlert error={query.error} />;
   }
-  const items: InstanceEvent[] = query.data.pages.flatMap((p) => p.items);
+
   return (
     <>
       {items.length === 0 ? (
@@ -184,16 +213,29 @@ function EventsTimeline({ tenant, instance }: InstanceActivityCardProps) {
           {t("instances:activity.eventsEmpty")}
         </p>
       ) : (
-        <ol className="flex flex-col divide-y">
-          {items.map((e) => (
-            <li key={e.seq} className="flex items-start gap-3 py-2 text-sm">
-              <span className="w-40 shrink-0 text-xs text-muted-foreground tabular-nums">
-                {formatDateTime(e.created_at)}
-              </span>
-              <EventSummary event={e} />
-            </li>
-          ))}
-        </ol>
+        <div ref={scroller} style={enabled ? { maxHeight: 400, overflowY: "auto" } : undefined}>
+          <ol
+            className="flex flex-col divide-y"
+            style={{ paddingTop: rows.topSpacer, paddingBottom: rows.bottomSpacer }}
+          >
+            {items.slice(rows.startIndex, rows.endIndex).map((e) => (
+              <li
+                key={e.seq}
+                style={enabled ? { height: EVENT_HEIGHT } : undefined}
+                className={
+                  enabled
+                    ? "flex flex-col justify-center gap-1 overflow-hidden text-sm"
+                    : "flex items-start gap-3 py-2 text-sm"
+                }
+              >
+                <span className="w-40 shrink-0 text-xs text-muted-foreground tabular-nums">
+                  {formatDateTime(e.created_at)}
+                </span>
+                <EventSummary event={e} compact={enabled} />
+              </li>
+            ))}
+          </ol>
+        </div>
       )}
       <LoadMore
         hasNext={query.hasNextPage}
@@ -209,22 +251,25 @@ function str(v: unknown): string {
   return typeof v === "string" ? v : "";
 }
 
-function EventSummary({ event }: { event: InstanceEvent }) {
+function EventSummary({ event, compact }: { event: InstanceEvent; compact: boolean }) {
   const { t } = useTranslation(["instances"]);
   const d = event.data;
+  const className = compact
+    ? "flex min-w-0 items-center gap-2 overflow-hidden whitespace-nowrap"
+    : "flex min-w-0 flex-wrap items-center gap-2";
   if (event.type === "instance.warning") {
     const detail = str(d.message) || str(d.reason);
     return (
-      <div className="flex min-w-0 flex-wrap items-center gap-2">
+      <div className={className} title={[str(d.code), detail].filter(Boolean).join(": ")}>
         <Badge variant="outline">{t("instances:activity.warning")}</Badge>
-        <span className="font-mono text-xs">{str(d.code)}</span>
+        <span className="max-w-1/2 truncate font-mono text-xs">{str(d.code)}</span>
         {detail ? <span className="truncate text-xs text-muted-foreground">{detail}</span> : null}
       </div>
     );
   }
   const reason = [str(d.status_reason), str(d.status_message)].filter(Boolean).join(": ");
   return (
-    <div className="flex min-w-0 flex-wrap items-center gap-2">
+    <div className={className} title={reason}>
       {str(d.state) ? <StatusBadge kind="instance" status={str(d.state)} /> : null}
       {reason ? <span className="truncate text-xs text-muted-foreground">{reason}</span> : null}
     </div>

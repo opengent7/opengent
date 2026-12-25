@@ -7,7 +7,7 @@ import {
   createRouter,
   RouterProvider,
 } from "@tanstack/react-router";
-import { render, screen } from "@testing-library/react";
+import { fireEvent, render, screen, waitFor } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { afterEach, expect, it, vi } from "vite-plus/test";
 
@@ -153,4 +153,65 @@ it("shows state changes and warnings on the events tab", async () => {
       },
     }),
   );
+});
+
+it("windows large operation and event histories and reveals the last records", async () => {
+  vi.spyOn(api.instances, "listOperations").mockResolvedValue({
+    items: Array.from({ length: 1000 }, (_, i) => ({
+      id: "op_" + i,
+      instance_id: "ins_1",
+      type: "create" as const,
+      status: "failed" as const,
+      actor_type: "system" as const,
+      error_code: "FAILED",
+      error_message: "detail-" + i,
+      created_at: instance.created_at,
+    })),
+  });
+  vi.spyOn(api.instances, "listEvents").mockResolvedValue({
+    items: Array.from({ length: 1000 }, (_, i) => ({
+      seq: i,
+      type: "instance.warning" as const,
+      data: { message: "event-" + i },
+      created_at: instance.created_at,
+    })),
+  });
+  setup();
+  const table = await screen.findByRole("table");
+  expect(screen.getAllByRole("row").length).toBeLessThan(30);
+  fireEvent.scroll(table.parentElement!, { target: { scrollTop: 48000 } });
+  expect(await screen.findByText("FAILED: detail-999")).toBeVisible();
+  await userEvent.setup().click(screen.getByRole("tab", { name: "事件" }));
+  const list = await screen.findByRole("list");
+  expect(screen.getAllByRole("listitem").length).toBeLessThan(30);
+  fireEvent.scroll(list.parentElement!, { target: { scrollTop: 56000 } });
+  const detail = await screen.findByText("event-999");
+  expect(detail.closest("li")).toHaveStyle({ height: "56px" });
+  expect(detail.closest("[title]")).toHaveAttribute("title", "event-999");
+});
+
+it("keeps the two member batches stable across operation windows", async () => {
+  const members = vi.spyOn(api.members, "listTenant").mockResolvedValue({ items: [] });
+  vi.spyOn(api.instances, "listOperations").mockResolvedValue({
+    items: Array.from({ length: 250 }, (_, i) => ({
+      id: "op_" + i,
+      instance_id: "ins_1",
+      type: "create" as const,
+      status: "failed" as const,
+      actor_type: "user" as const,
+      requested_by: "usr_" + i,
+      error_code: "FAILED",
+      error_message: "detail-" + i,
+      created_at: instance.created_at,
+    })),
+  });
+  setup();
+  const table = await screen.findByRole("table");
+  await waitFor(() => expect(members).toHaveBeenCalledTimes(2));
+  expect(members.mock.calls.map(([args]) => args.query?.user_id?.length)).toEqual([200, 50]);
+  for (const index of [30, 100, 180, 249, 0]) {
+    fireEvent.scroll(table.parentElement!, { target: { scrollTop: index * 48 } });
+    expect(await screen.findByText("usr_" + index)).toBeVisible();
+    expect(members).toHaveBeenCalledTimes(2);
+  }
 });

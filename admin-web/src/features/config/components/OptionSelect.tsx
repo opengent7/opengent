@@ -1,3 +1,4 @@
+import { SearchableSelect } from "~/components/SearchPicker";
 import {
   Select,
   SelectContent,
@@ -28,6 +29,19 @@ export function OptionSelect({
   className,
   onOpenChange,
 }: OptionSelectProps) {
+  if (options.length > 60)
+    return (
+      <SearchableSelect
+        label={label}
+        options={options}
+        value={value}
+        className={className ?? "w-full"}
+        onChange={onChange}
+        placeholder={placeholder}
+        disabled={disabled}
+        onOpenChange={onOpenChange}
+      />
+    );
   return (
     <Select<string>
       value={value ?? null}

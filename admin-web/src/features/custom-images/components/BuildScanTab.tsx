@@ -51,7 +51,7 @@ import {
   parseScanSummary,
   type ScanSummary,
   SEVERITIES,
-  sortFindings,
+  sortedFindings,
   vulnerabilityURL,
   type WaiveState,
   waiveState,
@@ -344,7 +344,7 @@ function FindingsTable({ report, filters, onFiltersChange }: FindingsTableProps)
   const [page, setPage] = useState(0);
   const policy = parseScanSummary(report.summary).policy;
   const sort = filters.sort ?? "severity";
-  const rows = sortFindings(filterFindings(report.vulnerabilities, filters), sort);
+  const rows = filterFindings(sortedFindings(report.vulnerabilities, sort), filters);
   const pages = Math.max(1, Math.ceil(rows.length / PAGE_SIZE));
   const current = Math.min(page, pages - 1);
   const visible = rows.slice(current * PAGE_SIZE, (current + 1) * PAGE_SIZE);

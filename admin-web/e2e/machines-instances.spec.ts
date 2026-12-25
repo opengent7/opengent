@@ -537,3 +537,47 @@ test.describe("instances", () => {
     await expect(page.getByRole("link", { name: "main" }).last()).toBeVisible();
   });
 });
+
+test("keeps event scroll offsets stable and exposes long details on narrow screens", async ({
+  page,
+}) => {
+  await page.setViewportSize({ width: 375, height: 760 });
+  await mockApi(page, { persona: "tenantAdmin" });
+  const detail = "Long detail ".repeat(40);
+  const items = Array.from({ length: 1000 }, (_, seq) => ({
+    seq,
+    created_at: "2026-10-25T09:01:00Z",
+    type: seq % 2 ? "instance.warning" : "instance.updated",
+    data:
+      seq % 2
+        ? { code: "LONG_CODE".repeat(10), message: detail + seq }
+        : { state: "failed", status_reason: "FAILED", status_message: detail + seq },
+  }));
+  await page.route(/\/instances\/ins_bob-dev\/events(\?|$)/, (route) =>
+    route.fulfill({ json: { items } }),
+  );
+  await page.goto("./t/acme/instances/ins_bob-dev");
+  await page.getByRole("tab", { name: "事件", exact: true }).click();
+  const list = page.locator("ol").filter({ hasText: "Long detail" }).first();
+  await expect(list).toBeVisible();
+  const viewport = list.locator("..");
+  for (const index of [0, 500, 992, 0]) {
+    await viewport.evaluate((el, offset) => {
+      el.scrollTop = offset;
+    }, index * 56);
+    await expect(list.getByTitle("FAILED: " + detail + index, { exact: true })).toBeAttached();
+    await expect(
+      list.getByTitle("LONG_CODE".repeat(10) + ": " + detail + (index + 1), { exact: true }),
+    ).toBeAttached();
+    const metrics = await viewport.evaluate((el) => ({
+      offset: el.scrollTop,
+      height: el.scrollHeight,
+      rows: [
+        ...new Set(
+          Array.from(el.querySelectorAll("li"), (row) => row.getBoundingClientRect().height),
+        ),
+      ],
+    }));
+    expect(metrics).toEqual({ offset: index * 56, height: 56000, rows: [56] });
+  }
+});

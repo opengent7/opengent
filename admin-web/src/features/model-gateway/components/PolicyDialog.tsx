@@ -114,11 +114,28 @@ function RefToggleField({
   onToggle: (id: string) => void;
   ranked?: boolean;
 }) {
+  const { t } = useTranslation("common");
+  const [query, setQuery] = useState("");
+  const [page, setPage] = useState(0);
+  const pageSize = 40;
+  const large = items.length + staleIds.length > pageSize;
+  const needle = large ? query.trim().toLowerCase() : "";
+  const matches = needle
+    ? items.filter(
+        (item) =>
+          item.name.toLowerCase().includes(needle) || item.id.toLowerCase().includes(needle),
+      )
+    : items;
+  const stale = needle ? staleIds.filter((id) => id.toLowerCase().includes(needle)) : staleIds;
+  const count = matches.length + stale.length;
+  const current = Math.min(page, Math.max(0, Math.ceil(count / pageSize) - 1));
+  const start = current * pageSize;
+  const ranks = new Map(selectedIds.map((id, index) => [id, index]));
   if (items.length === 0 && staleIds.length === 0) return null;
   const renderRank = (id: string, variant: "secondary" | "outline") => {
     if (!ranked) return null;
-    const rank = selectedIds.indexOf(id);
-    if (rank < 0) return null;
+    const rank = ranks.get(id);
+    if (rank === undefined) return null;
     return (
       <Badge variant={variant} className="mr-1.5 px-1 font-mono text-xs">
         #{rank + 1}
@@ -128,31 +145,73 @@ function RefToggleField({
   return (
     <div className="flex flex-col gap-1.5">
       <Label>{label}</Label>
+      {large ? (
+        <div className="flex items-center gap-2">
+          <Input
+            aria-label={label}
+            placeholder={t("search.placeholderGeneric")}
+            value={query}
+            onChange={(e) => {
+              setQuery(e.target.value);
+              setPage(0);
+            }}
+            onKeyDown={(e) => {
+              if (e.key === "Enter") e.preventDefault();
+            }}
+          />
+          <Button
+            type="button"
+            size="sm"
+            variant="outline"
+            disabled={current === 0}
+            onClick={() => setPage(current - 1)}
+          >
+            {t("table.prev")}
+          </Button>
+          <Button
+            type="button"
+            size="sm"
+            variant="outline"
+            disabled={start + pageSize >= count}
+            onClick={() => setPage(current + 1)}
+          >
+            {t("table.next")}
+          </Button>
+        </div>
+      ) : null}
+      {count === 0 ? (
+        <span className="text-xs text-muted-foreground">{t("table.noMatch")}</span>
+      ) : null}
       <div className="flex flex-wrap gap-1.5">
-        {items.map((item) => (
+        {matches.slice(start, start + pageSize).map((item) => (
           <Button
             key={item.id}
             type="button"
             size="sm"
-            variant={selectedIds.includes(item.id) ? "default" : "outline"}
+            variant={ranks.has(item.id) ? "default" : "outline"}
             onClick={() => onToggle(item.id)}
           >
             {renderRank(item.id, "secondary")}
             {item.name}
           </Button>
         ))}
-        {staleIds.map((id) => (
-          <Button
-            key={id}
-            type="button"
-            size="sm"
-            variant={refsReady ? "destructive" : "secondary"}
-            onClick={() => onToggle(id)}
-          >
-            {renderRank(id, "outline")}
-            {refsReady ? unavailableLabel(id) : id}
-          </Button>
-        ))}
+        {stale
+          .slice(
+            Math.max(0, start - matches.length),
+            Math.max(0, start + pageSize - matches.length),
+          )
+          .map((id) => (
+            <Button
+              key={id}
+              type="button"
+              size="sm"
+              variant={refsReady ? "destructive" : "secondary"}
+              onClick={() => onToggle(id)}
+            >
+              {renderRank(id, "outline")}
+              {refsReady ? unavailableLabel(id) : id}
+            </Button>
+          ))}
       </div>
     </div>
   );
@@ -471,6 +530,10 @@ export function PolicyDialog({
     });
   };
 
+  const currentSlugs = modelSlugsRaw
+    .split(/[\n,]/)
+    .map((s) => s.trim())
+    .filter(Boolean);
   const projectIdSet = new Set(projects.map((p) => p.id));
   const staleProjectIds = projectIds.filter((id) => !projectIdSet.has(id));
   const routeGroupIdSet = new Set(routeGroups.map((rg) => rg.id));
@@ -625,39 +688,19 @@ export function PolicyDialog({
                 onChange={(e) => setModelSlugsRaw(e.target.value)}
                 placeholder={t("modelGateway:policies.dialog.modelSlugsPlaceholder")}
               />
-              {routeGroups.length > 0 ? (
-                <div className="flex flex-wrap items-center gap-1 pt-0.5">
-                  <span className="text-xs text-muted-foreground">
-                    {t("modelGateway:policies.dialog.modelSlugsQuickPick")}
-                  </span>
-                  {[...new Set(routeGroups.map((rg) => rg.model_slug).filter(Boolean))].map(
-                    (slug) => {
-                      const current = modelSlugsRaw
-                        .split(/[\n,]/)
-                        .map((s) => s.trim())
-                        .filter(Boolean);
-                      const active = current.includes(slug);
-                      return (
-                        <Button
-                          key={slug}
-                          type="button"
-                          size="xs"
-                          variant={active ? "default" : "outline"}
-                          className="font-mono"
-                          onClick={() => {
-                            const next = active
-                              ? current.filter((s) => s !== slug)
-                              : [...current, slug];
-                            setModelSlugsRaw(next.join(", "));
-                          }}
-                        >
-                          {slug}
-                        </Button>
-                      );
-                    },
-                  )}
-                </div>
-              ) : null}
+              <RefToggleField
+                label={t("modelGateway:policies.dialog.modelSlugsQuickPick")}
+                items={[...new Set(routeGroups.map((rg) => rg.model_slug).filter(Boolean))].map(
+                  (id) => ({ id, name: id }),
+                )}
+                selectedIds={currentSlugs}
+                staleIds={[]}
+                refsReady
+                unavailableLabel={(id) => id}
+                onToggle={(slug) =>
+                  toggleIn(currentSlugs, slug, (next) => setModelSlugsRaw(next.join(", ")))
+                }
+              />
             </div>
 
             <RefToggleField
