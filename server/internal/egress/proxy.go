@@ -117,45 +117,52 @@ type policyMatcher interface {
 	PlatformAddressAllowed(host string, addr netip.Addr, port uint16, now time.Time) bool
 }
 
-func (p *Proxy) clientMatcher(conn net.Conn) (Client, *Matcher, bool) {
+func (p *Proxy) clientMatcher(conn net.Conn) *flowPolicy {
 	from, err := netip.ParseAddrPort(conn.RemoteAddr().String())
 	if err != nil {
-		return Client{}, nil, false
+		return nil
 	}
-	c, m, ok := p.Tables.Current().lookupMatcher(from.Addr())
+	c, _, ok := p.Tables.Current().lookupMatcher(from.Addr())
 	if !ok {
 		p.Report.Blocked(BlockEvent{ClientIP: from.Addr(), Reason: ReasonUnknownClient})
+		return nil
 	}
-	return c, m, ok
+	return p.Tables.flowPolicy(c)
+}
+
+func (p *Proxy) policyFor(c Client, pol Policy) *flowPolicy {
+	if p.Tables != nil && c.IP.IsValid() {
+		return p.Tables.flowPolicy(c)
+	}
+	return &flowPolicy{client: c, matcher: pol}
 }
 
 func (p *Proxy) handleTransparent(ctx context.Context, conn net.Conn, port uint16) {
-	c, m, ok := p.clientMatcher(conn)
-	if !ok {
-		return
-	}
-	p.transparentWithMatcher(ctx, conn, port, c, m)
+	p.transparentWithMatcher(ctx, conn, port, p.clientMatcher(conn))
 }
 
 func (p *Proxy) TransparentAs(ctx context.Context, conn net.Conn, port uint16, c Client, pol Policy) {
-	p.transparentWithMatcher(ctx, conn, port, c, pol)
+	p.transparentWithMatcher(ctx, conn, port, p.policyFor(c, pol))
 }
 
-func (p *Proxy) transparentWithMatcher(ctx context.Context, conn net.Conn, port uint16, c Client, pol policyMatcher) {
+func (p *Proxy) transparentWithMatcher(ctx context.Context, conn net.Conn, port uint16, pol *flowPolicy) {
+	if pol == nil {
+		return
+	}
 	_ = conn.SetReadDeadline(time.Now().Add(p.SniffTimeout))
 	host, prefix := sniffHost(conn)
 	_ = conn.SetReadDeadline(time.Time{})
 	if host == "" {
-		p.Report.Blocked(BlockEvent{Client: c, Port: port, Reason: ReasonNoTarget})
+		p.Report.Blocked(BlockEvent{Client: pol.client, Port: port, Reason: ReasonNoTarget})
 		return
 	}
-	upstream, ok := p.connectTarget(ctx, c, pol, host, port)
+	flow, ok := p.connectTarget(ctx, pol, host, port, false)
 	if !ok {
 		return
 	}
-	defer func() { _ = upstream.Close() }()
-	stopClose := context.AfterFunc(ctx, func() { _ = upstream.Close() })
-	defer stopClose()
+	defer flow.close()
+	go flow.watch(conn)
+	upstream := flow.upstream
 	if _, err := upstream.Write(prefix); err != nil {
 		return
 	}
@@ -163,12 +170,7 @@ func (p *Proxy) transparentWithMatcher(ctx context.Context, conn net.Conn, port 
 }
 
 func (p *Proxy) handleConnect(ctx context.Context, conn net.Conn) {
-	c, m, ok := p.clientMatcher(conn)
-	if !ok {
-		p.RejectUnknownConnect(conn)
-		return
-	}
-	p.connectWithMatcher(ctx, conn, c, m)
+	p.connectWithMatcher(ctx, conn, p.clientMatcher(conn))
 }
 
 // external: Drain CONNECT request headers before writing 403 so unread kernel buffers do not trigger TCP RST.
@@ -191,10 +193,14 @@ func (p *Proxy) RejectUnknownConnect(conn net.Conn) {
 }
 
 func (p *Proxy) ConnectAs(ctx context.Context, conn net.Conn, c Client, pol Policy) {
-	p.connectWithMatcher(ctx, conn, c, pol)
+	p.connectWithMatcher(ctx, conn, p.policyFor(c, pol))
 }
 
-func (p *Proxy) connectWithMatcher(ctx context.Context, conn net.Conn, c Client, pol policyMatcher) {
+func (p *Proxy) connectWithMatcher(ctx context.Context, conn net.Conn, pol *flowPolicy) {
+	if pol == nil {
+		p.RejectUnknownConnect(conn)
+		return
+	}
 	_ = conn.SetReadDeadline(time.Now().Add(p.SniffTimeout))
 	br := bufio.NewReaderSize(io.LimitReader(conn, maxSniffBytes), 4096)
 	req, err := http.ReadRequest(br)
@@ -215,14 +221,14 @@ func (p *Proxy) connectWithMatcher(ctx context.Context, conn net.Conn, c Client,
 	publicOnly := slices.ContainsFunc(req.Header.Values(HeaderPublicOnly), func(v string) bool {
 		return strings.TrimSpace(v) == "1"
 	})
-	upstream, ok := p.connectTargetWithOptions(ctx, c, pol, host, uint16(port), publicOnly)
+	flow, ok := p.connectTarget(ctx, pol, host, uint16(port), publicOnly)
 	if !ok {
 		_, _ = io.WriteString(conn, "HTTP/1.1 403 Forbidden\r\nConnection: close\r\n\r\n")
 		return
 	}
-	defer func() { _ = upstream.Close() }()
-	stopClose := context.AfterFunc(ctx, func() { _ = upstream.Close() })
-	defer stopClose()
+	defer flow.close()
+	go flow.watch(conn)
+	upstream := flow.upstream
 	connectOK := "HTTP/1.1 200 Connection Established\r\n\r\n"
 	if publicOnly {
 		connectOK = "HTTP/1.1 200 Connection Established\r\n" + HeaderPublicOnly + ": " + HeaderPublicOnlyEnforced + "\r\n\r\n"
@@ -239,17 +245,13 @@ func (p *Proxy) connectWithMatcher(ctx context.Context, conn net.Conn, c Client,
 	pipe(conn, upstream)
 }
 
-func (p *Proxy) connectTarget(ctx context.Context, c Client, pol policyMatcher, host string, port uint16) (net.Conn, bool) {
-	return p.connectTargetWithOptions(ctx, c, pol, host, port, false)
-}
-
 func isStrictPublicDisallowed(a netip.Addr) bool {
 	a = a.WithZone("").Unmap()
 	return !a.IsValid() || IsPrivate(a) || ForbiddenAddr(a) || IsLoopbackAddr(a) || IsMetadata(a)
 }
 
-func (p *Proxy) connectTargetWithOptions(ctx context.Context, c Client, pol policyMatcher, host string, port uint16, publicOnly bool) (net.Conn, bool) {
-	now := p.Now()
+func (p *Proxy) connectTarget(ctx context.Context, pol *flowPolicy, host string, port uint16, publicOnly bool) (*activeFlow, bool) {
+	c := pol.client
 	var addrs []netip.Addr
 	viaDomain := false
 	if ip, err := netip.ParseAddr(host); err == nil {
@@ -261,7 +263,7 @@ func (p *Proxy) connectTargetWithOptions(ctx context.Context, c Client, pol poli
 		addrs = []netip.Addr{unmapped}
 	} else {
 		name := NormalizeHost(host)
-		if name == "" || !pol.DomainAllowed(name, port, now) {
+		if name == "" || !pol.domainAllowed(name, port, p.Now()) {
 			p.Report.Blocked(BlockEvent{Client: c, Host: host, Port: port, Reason: ReasonDomainNotAllow})
 			return nil, false
 		}
@@ -293,19 +295,23 @@ func (p *Proxy) connectTargetWithOptions(ctx context.Context, c Client, pol poli
 		if !a.Is4() {
 			continue
 		}
-		addrAllowed := pol.AddressAllowed(a, port, viaDomain, now)
-		if (p.BlockPrivate || publicOnly) && IsPrivate(a) {
-			addrAllowed = false
-		}
-		if !addrAllowed && (publicOnly || !viaDomain || !pol.PlatformAddressAllowed(host, a, port, now)) {
+		flow := &activeFlow{proxy: p, policy: pol, host: host, addr: a, port: port, viaDomain: viaDomain, publicOnly: publicOnly}
+		flowCtx, ok := flow.register(ctx)
+		if !ok {
 			p.Report.Blocked(BlockEvent{Client: c, Host: host, Addr: a, Port: port, Reason: ReasonAddressNotAllow})
 			continue
 		}
-		dctx, cancel := context.WithTimeout(ctx, p.DialTimeout)
+		dctx, cancel := context.WithTimeout(flowCtx, p.DialTimeout)
 		conn, err := p.Dial(dctx, "tcp", netip.AddrPortFrom(a, port).String())
 		cancel()
-		if err == nil {
-			return conn, true
+		flow.upstream = conn
+		if err == nil && flow.valid() {
+			return flow, true
+		}
+		revoked := flowCtx.Err() != nil
+		flow.close()
+		if revoked || err == nil {
+			return nil, false
 		}
 		lastErr = err
 	}

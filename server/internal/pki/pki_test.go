@@ -6,6 +6,7 @@ import (
 	"crypto/elliptic"
 	"crypto/rand"
 	"crypto/rsa"
+	"crypto/tls"
 	"crypto/x509"
 	"crypto/x509/pkix"
 	"encoding/pem"
@@ -18,6 +19,18 @@ import (
 	"github.com/opengent7/opengent/server/internal/pkg/clock/clocktest"
 	"github.com/opengent7/opengent/server/internal/pkg/ids"
 )
+
+func TestClientTLSConfigRequiresVerifier(t *testing.T) {
+	cfg := PinnedClientTLSConfig("platform.example", nil)
+	if cfg.InsecureSkipVerify || cfg.VerifyConnection != nil || cfg.ServerName != "platform.example" || cfg.MinVersion != tls.VersionTLS13 {
+		t.Fatal("missing callback must retain standard TLS verification")
+	}
+	rejected := errors.New("rejected")
+	cfg = PinnedClientTLSConfig("platform.example", func([]*x509.Certificate) (*x509.Certificate, error) { return nil, rejected })
+	if cfg.VerifyConnection == nil || !errors.Is(cfg.VerifyConnection(tls.ConnectionState{PeerCertificates: []*x509.Certificate{{}}}), rejected) {
+		t.Fatal("rejected trust anchor must fail the connection")
+	}
+}
 
 func TestCARoundTripAndNodeCertificate(t *testing.T) {
 	c := clocktest.New(time.Date(2026, 10, 11, 0, 0, 0, 0, time.UTC))

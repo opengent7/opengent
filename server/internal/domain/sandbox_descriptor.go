@@ -11,6 +11,7 @@ type SandboxDriverDescriptor struct {
 	Hostings                 []string
 	DefaultEgressModes       []string
 	UsesTrafficURL           bool
+	RequiresPublicEntry      bool
 	SaaSRequiresHTTPS        bool
 	PrivateHTTPAllowed       bool
 	AllowsClusterEgress      bool
@@ -28,6 +29,7 @@ type SandboxDriverDescriptor struct {
 	Persistence              string
 	Hibernate                string
 	UserIsolation            bool
+	OptionSpecs              []SandboxDriverOptionSpec
 }
 
 var sandboxDriverDescriptors = []SandboxDriverDescriptor{
@@ -35,16 +37,17 @@ var sandboxDriverDescriptors = []SandboxDriverDescriptor{
 		Driver:              SandboxDriverOpenSandbox,
 		DisplayName:         "OpenSandbox",
 		Hostings:            []string{SandboxSelfHosted},
-		DefaultEgressModes:  []string{"tunnel", "platform"},
+		DefaultEgressModes:  []string{"tunnel"},
 		AllowsClusterEgress: true,
 		SupportsPortPreview: true,
 		DefaultCustomImage:  true,
 		Persistence:         "disk",
-		Hibernate:           "stop",
+		Hibernate:           "pause",
 		UserIsolation:       true,
 	},
 	{
 		Driver:              SandboxDriverE2B,
+		RequiresPublicEntry: true,
 		DisplayName:         "E2B",
 		Hostings:            []string{SandboxSelfHosted, SandboxSaaS},
 		DefaultEgressModes:  []string{"tunnel", "platform"},
@@ -53,6 +56,7 @@ var sandboxDriverDescriptors = []SandboxDriverDescriptor{
 		SupportsTemplates:   true,
 		SupportsSessionCap:  true,
 		SupportsEphemeral:   true,
+		SupportsFork:        true,
 		SupportsWarmPool:    true,
 		SupportsPortPreview: true,
 		DefaultCustomImage:  true,
@@ -64,12 +68,13 @@ var sandboxDriverDescriptors = []SandboxDriverDescriptor{
 		Driver:              SandboxDriverCubeSandbox,
 		DisplayName:         "CubeSandbox",
 		Hostings:            []string{SandboxSelfHosted},
-		DefaultEgressModes:  []string{"tunnel", "platform"},
+		DefaultEgressModes:  []string{"tunnel"},
 		UsesTrafficURL:      true,
 		PrivateHTTPAllowed:  true,
 		SupportsTemplates:   true,
 		SupportsSessionCap:  true,
 		SupportsEphemeral:   true,
+		SupportsFork:        true,
 		SupportsWarmPool:    true,
 		SupportsPortPreview: true,
 		DefaultCustomImage:  true,
@@ -79,14 +84,16 @@ var sandboxDriverDescriptors = []SandboxDriverDescriptor{
 	},
 	{
 		Driver:              SandboxDriverSpace,
+		RequiresPublicEntry: true,
 		DisplayName:         "Perplexity SPACE",
 		Hostings:            []string{SandboxSelfHosted},
-		DefaultEgressModes:  []string{"tunnel", "platform"},
+		DefaultEgressModes:  []string{"tunnel"},
 		UsesTrafficURL:      true,
 		PrivateHTTPAllowed:  true,
 		SupportsTemplates:   true,
 		SupportsSessionCap:  true,
 		SupportsEphemeral:   true,
+		SupportsFork:        true,
 		SupportsWarmPool:    true,
 		SupportsPortPreview: true,
 		DefaultCustomImage:  false,
@@ -96,12 +103,14 @@ var sandboxDriverDescriptors = []SandboxDriverDescriptor{
 	},
 	{
 		Driver:              SandboxDriverDaytona,
+		RequiresPublicEntry: true,
 		DisplayName:         "Daytona",
 		Hostings:            []string{SandboxSaaS},
 		DefaultEgressModes:  []string{"tunnel"},
 		SaaSRequiresHTTPS:   true,
 		SupportsTemplates:   true,
 		SupportsEphemeral:   true,
+		SupportsFork:        true,
 		SupportsWarmPool:    true,
 		SupportsPortPreview: true,
 		DefaultCustomImage:  true,
@@ -119,6 +128,7 @@ var sandboxDriverDescriptors = []SandboxDriverDescriptor{
 		SupportsSnapshotSettings: true,
 		SupportsResourceShape:    true,
 		SupportsEphemeral:        true,
+		SupportsFork:             true,
 		SupportsWarmPool:         true,
 		SupportsPortPreview:      true,
 		DefaultCustomImage:       true,
@@ -129,16 +139,17 @@ var sandboxDriverDescriptors = []SandboxDriverDescriptor{
 	},
 }
 
-func cloneSandboxDriverDescriptor(d SandboxDriverDescriptor) SandboxDriverDescriptor {
+func (d SandboxDriverDescriptor) Clone() SandboxDriverDescriptor {
 	d.Hostings = slices.Clone(d.Hostings)
 	d.DefaultEgressModes = slices.Clone(d.DefaultEgressModes)
+	d.OptionSpecs = slices.Clone(d.OptionSpecs)
 	return d
 }
 
 func AllSandboxDriverDescriptors() []SandboxDriverDescriptor {
 	out := make([]SandboxDriverDescriptor, len(sandboxDriverDescriptors))
 	for i, d := range sandboxDriverDescriptors {
-		out[i] = cloneSandboxDriverDescriptor(d)
+		out[i] = d.Clone()
 	}
 	return out
 }
@@ -146,7 +157,7 @@ func AllSandboxDriverDescriptors() []SandboxDriverDescriptor {
 func LookupSandboxDriverDescriptor(driver string) (SandboxDriverDescriptor, bool) {
 	for _, d := range sandboxDriverDescriptors {
 		if d.Driver == driver {
-			return cloneSandboxDriverDescriptor(d), true
+			return d.Clone(), true
 		}
 	}
 	return SandboxDriverDescriptor{}, false

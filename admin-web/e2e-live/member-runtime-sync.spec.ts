@@ -41,7 +41,7 @@ async function eventually(page: Page, condition: string, label: string, timeout 
 }
 
 async function closeTerminal(page: Page) {
-  const toggle = page.getByRole("button", { name: "Toggle terminal drawer" });
+  const toggle = page.getByRole("button", { name: /^(Toggle terminal drawer|切换终端抽屉)$/ });
   if (await toggle.isVisible()) await toggle.click();
 }
 
@@ -116,7 +116,10 @@ test.describe("member runtime sync on a real Runtime (R6, R13)", () => {
     });
 
     const reopened = await client.reopen();
-    await enter(reopened, recovery.instanceID);
+    await enter(reopened, recovery.instanceID, {
+      name: recovery.instanceName,
+      email: recovery.state.member_email,
+    });
     await recovery.api.waitState(recovery.instanceID, "running");
     await expect
       .poll(() => routeThreadID(reopened.url()), { timeout: 120_000 })

@@ -22,12 +22,12 @@ func TestProcRunSerializesBeforeStartAcrossGenerations(t *testing.T) {
 
 	p.Run(ProcSpec{
 		Path: "/bin/true",
-		BeforeStart: func(ctx context.Context) error {
+		BeforeStart: func(ctx context.Context) ([]byte, error) {
 			close(firstEntered)
 			<-ctx.Done()
 			<-firstRelease
 			firstFinished.Store(true)
-			return ctx.Err()
+			return nil, ctx.Err()
 		},
 	}, time.Second)
 
@@ -36,12 +36,12 @@ func TestProcRunSerializesBeforeStartAcrossGenerations(t *testing.T) {
 	p.Run(ProcSpec{
 		Path: "/bin/sh",
 		Args: []string{"-c", "exec sleep 30"},
-		BeforeStart: func(context.Context) error {
+		BeforeStart: func(context.Context) ([]byte, error) {
 			if !firstFinished.Load() {
 				t.Error("second generation BeforeStart ran before first generation BeforeStart finished")
 			}
 			close(secondEntered)
-			return nil
+			return nil, nil
 		},
 	}, time.Second)
 

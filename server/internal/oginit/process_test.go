@@ -52,23 +52,23 @@ func TestCopyProcessOutputFiltersCredentials(t *testing.T) {
 func TestRunOnceCallsBeforeStartEveryAttempt(t *testing.T) {
 	p := NewProc("t3", io.Discard, quiet)
 	calls := 0
-	spec := ProcSpec{Path: "/nonexistent/og-test-binary", BeforeStart: func(context.Context) error { calls++; return nil }}
+	spec := ProcSpec{Path: "/nonexistent/og-test-binary", BeforeStart: func(context.Context) ([]byte, error) { calls++; return nil, nil }}
 	require.Error(t, p.runOnce(0, spec))
 	require.Error(t, p.runOnce(0, spec))
 	require.Equal(t, 2, calls)
 
 	prepErr := errors.New("write failed")
-	spec.BeforeStart = func(context.Context) error { return prepErr }
+	spec.BeforeStart = func(context.Context) ([]byte, error) { return nil, prepErr }
 	require.ErrorIs(t, p.runOnce(0, spec), prepErr)
 }
 
 func TestStopDoesNotWaitForLaunchPreparation(t *testing.T) {
 	p := NewProc("t3", io.Discard, quiet)
 	entered, release := make(chan struct{}), make(chan struct{})
-	spec := ProcSpec{Path: "/bin/sh", Args: []string{"-c", "sleep 30"}, BeforeStart: func(context.Context) error {
+	spec := ProcSpec{Path: "/bin/sh", Args: []string{"-c", "sleep 30"}, BeforeStart: func(context.Context) ([]byte, error) {
 		close(entered)
 		<-release
-		return nil
+		return nil, nil
 	}}
 	done := make(chan error, 1)
 	go func() { done <- p.runOnce(0, spec) }()

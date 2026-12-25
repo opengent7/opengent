@@ -120,6 +120,15 @@ func TestRuntimeVerificationGate(t *testing.T) {
 		require.Equal(t, 1, auditCount(t, "runtimeVerificationFinished", v.ID, "success"))
 		return v
 	}
+	blocked := create()
+	expect(t, verify(blocked, lp.w.super), http.StatusAccepted, "")
+	sweep(time.Now().UTC())
+	blockedCheck := load(blocked)
+	lp.waitState(t, blockedCheck.InstanceID.String, "running")
+	_, err = db.Pool().Exec(ctx, `UPDATE runtime_versions SET status='blocked' WHERE id=$1`, blocked)
+	require.NoError(t, err)
+	sweep(time.Now().UTC())
+	require.Equal(t, "failed", load(blocked).Status)
 	passed := run(candidate, false, false, false)
 	require.Equal(t, "passed", passed.Status)
 	expect(t, lp.c.do(http.MethodPost, "/runtimes/"+candidate+":publish", nil, bearer(lp.w.super)), http.StatusOK, "")

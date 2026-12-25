@@ -10,15 +10,18 @@ import (
 	"io"
 	"net"
 	"net/url"
+	"slices"
 	"testing"
 	"time"
 
 	"google.golang.org/grpc"
 	"google.golang.org/grpc/codes"
 	"google.golang.org/grpc/credentials"
+	"google.golang.org/grpc/metadata"
 	"google.golang.org/grpc/peer"
 	"google.golang.org/grpc/status"
 
+	"github.com/opengent7/opengent/server/internal/cache"
 	tunnelstream "github.com/opengent7/opengent/server/internal/tunnel/stream"
 	tunnelv1 "github.com/opengent7/opengent/server/proto/gen/tunnel/v1"
 )
@@ -84,6 +87,10 @@ func TestControlDialReturnsAfterUpstreamCloses(t *testing.T) {
 }
 
 func (p *platform) serveControl() string {
+	return p.serveControlServer(&ControlServer{Nodes: p.hub, Logger: quiet})
+}
+
+func (p *platform) serveControlServer(server tunnelv1.NodeControlServiceServer) string {
 	p.t.Helper()
 	cert, err := p.ca.IssueServer([]string{"localhost"}, time.Hour)
 	if err != nil {
@@ -94,7 +101,7 @@ func (p *platform) serveControl() string {
 		p.t.Fatal(err)
 	}
 	gs := grpc.NewServer(ServerOptions(ServerTLSConfig(cert, p.ca))...)
-	(&ControlServer{Nodes: p.hub, Logger: quiet}).Register(gs)
+	tunnelv1.RegisterNodeControlServiceServer(gs, server)
 	go func() { _ = gs.Serve(lis) }()
 	p.t.Cleanup(gs.Stop)
 	return lis.Addr().String()
@@ -134,7 +141,7 @@ func TestControlClientThroughGateway(t *testing.T) {
 		return d.DialContext(ctx, "tcp", echo)
 	}
 	_, ctl, _ := p.startAgent(e, dial, nil)
-	waitFor(t, p.rec.connected, "connect")
+	p.waitForNodeSession(e.NodeID)
 	addr := p.serveControl()
 
 	cert, err := p.ca.IssuePlatformClient("control-plane", time.Hour)
@@ -200,7 +207,8 @@ func TestControlServiceRejectsNodeCertificates(t *testing.T) {
 	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
 	defer cancel()
 	err = client.Send(ctx, e.NodeID, &tunnelv1.ControlMessage{})
-	if status.Code(err) != codes.PermissionDenied {
+	if status.Code(err) != codes.PermissionDenied || !errors.Is(err, ErrExplicitRejection) ||
+		!errors.Is(err, ErrNotPermitted) || IsOfflineBeforeSend(err) {
 		t.Fatalf("node certificate must be rejected, got %v", err)
 	}
 	if _, err := client.OpenStream(ctx, e.NodeID, "ins_echo", 7444); err == nil {
@@ -213,6 +221,114 @@ func TestControlServiceRejectsNodeCertificates(t *testing.T) {
 	defer func() { _ = noCert.Close() }()
 	if err := noCert.Send(ctx, e.NodeID, &tunnelv1.ControlMessage{}); err == nil {
 		t.Fatal("a client without a certificate must be rejected")
+	}
+}
+
+func TestControlRouteFailurePreservesLegacyRejection(t *testing.T) {
+	p := startPlatform(t)
+	cert, err := p.ca.IssuePlatformClient("control-plane", time.Hour)
+	if err != nil {
+		t.Fatal(err)
+	}
+	ctx, cancel := context.WithTimeout(t.Context(), 10*time.Second)
+	defer cancel()
+	failure := errors.New("internal route failure")
+	for _, tc := range []struct {
+		name    string
+		owners  OwnerStore
+		peerErr bool
+		route   string
+	}{
+		{"offline", cache.NewMemory(), false, "0"},
+		{"owner store failure", unavailableOwnerStore{Memory: cache.NewMemory(), err: failure}, false, "1"},
+		{"peer creation failure", cache.NewMemory(), true, "1"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			r := p.startReplica(tc.owners)
+			if tc.peerErr {
+				if err := tc.owners.Set(ctx, ownerKey("ins_test"), "remote", time.Minute); err != nil {
+					t.Fatal(err)
+				}
+				r.router.Peers = func(string) (NodeControl, error) { return nil, failure }
+			}
+			client, err := NewControlClient(r.ctlAddr, "localhost", cert, p.ca)
+			if err != nil {
+				t.Fatal(err)
+			}
+			t.Cleanup(func() { _ = client.Close() })
+			req := &tunnelv1.SendControlRequest{NodeId: "ins_test", Message: &tunnelv1.ControlMessage{
+				Payload: &tunnelv1.ControlMessage_EgressPolicy{EgressPolicy: &tunnelv1.EgressPolicy{}},
+			}}
+			var trailer metadata.MD
+			_, err = client.client.SendControl(ctx, req, grpc.Trailer(&trailer))
+			if status.Code(err) != codes.Unavailable || !slices.Contains(trailer.Get("x-opengent-node-offline"), "1") {
+				t.Errorf("N-1 client lost the pre-delivery rejection: %v", err)
+			}
+			if status.Convert(err).Message() != ErrNodeOffline.Error() {
+				t.Error("the wire status exposed an internal routing error")
+			}
+			if got := trailer.Get("x-opengent-route-unavailable"); !slices.Equal(got, []string{tc.route}) {
+				t.Errorf("route trailer = %q, want %q", got, tc.route)
+			}
+			allowCreate := false
+			for _, msg := range []*tunnelv1.ControlMessage{
+				req.Message,
+				{Payload: &tunnelv1.ControlMessage_Stop{Stop: &tunnelv1.StopInstance{RequireDurableStopAck: true}}},
+				{Payload: &tunnelv1.ControlMessage_Ensure{Ensure: &tunnelv1.EnsureInstance{AllowCreateData: &allowCreate}}},
+			} {
+				err = client.Send(ctx, req.NodeId, msg)
+				if !errors.Is(err, ErrExplicitRejection) || !errors.Is(err, ErrNodeOffline) ||
+					errors.Is(err, ErrRouteUnavailable) != (tc.route == "1") || IsOfflineBeforeSend(err) != (tc.route == "0") {
+					t.Fatalf("current client classified %T rejection incorrectly: %v", msg.GetPayload(), err)
+				}
+			}
+		})
+	}
+}
+
+func TestControlClientLegacyOfflineTrailer(t *testing.T) {
+	p := startPlatform(t)
+	cert, err := p.ca.IssuePlatformClient("control-plane", time.Hour)
+	if err != nil {
+		t.Fatal(err)
+	}
+	owners := cache.NewMemory()
+	replica := p.startReplica(owners)
+	forwarder, err := NewControlClient(replica.ctlAddr, "localhost", cert, p.ca)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = forwarder.Close() })
+	for _, tc := range []struct {
+		name     string
+		trailer  metadata.MD
+		rejected bool
+	}{
+		{"N-1 rejection", metadata.Pairs(nodeOfflineTrailer, "1"), true},
+		{"route rejection", metadata.Pairs(nodeOfflineTrailer, "route"), true},
+		{"missing rejection", metadata.Pairs(routeUnavailableTrailer, "0"), false},
+		{"contradictory route", metadata.Pairs(nodeOfflineTrailer, "1", routeUnavailableTrailer, "0", routeUnavailableTrailer, "1"), true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			addr := p.serveControlServer(&legacyV1OnlyControlServer{unavailable: tc.trailer})
+			client, err := NewControlClient(addr, "localhost", cert, p.ca)
+			if err != nil {
+				t.Fatal(err)
+			}
+			t.Cleanup(func() { _ = client.Close() })
+			ctx, cancel := context.WithTimeout(t.Context(), 5*time.Second)
+			defer cancel()
+			if err := owners.Set(ctx, ownerKey("ins_test"), addr, time.Minute); err != nil {
+				t.Fatal(err)
+			}
+			for _, c := range []*ControlClient{client, forwarder} {
+				err := c.Send(ctx, "ins_test", &tunnelv1.ControlMessage{})
+				if !errors.Is(err, ErrNodeOffline) || errors.Is(err, ErrExplicitRejection) != tc.rejected ||
+					errors.Is(err, ErrRouteUnavailable) != tc.rejected || IsOfflineBeforeSend(err) {
+					t.Fatalf("uncertain route misclassified (forwarded=%t): %v", c == forwarder, err)
+				}
+			}
+		})
 	}
 }
 
@@ -249,7 +365,7 @@ func TestControlClientSendExplicitRejectionVsTransportDrop(t *testing.T) {
 	errOffline := offlineClient.Send(ctx, "nod_missing", &tunnelv1.ControlMessage{
 		Payload: &tunnelv1.ControlMessage_Stop{Stop: &tunnelv1.StopInstance{OperationId: "op_1.1", InstanceId: "ins_1"}},
 	})
-	if !errors.Is(errOffline, ErrNodeOffline) || !errors.Is(errOffline, ErrExplicitRejection) {
+	if !errors.Is(errOffline, ErrNodeOffline) || !errors.Is(errOffline, ErrExplicitRejection) || !IsOfflineBeforeSend(errOffline) {
 		t.Fatalf("explicit gateway offline rejection must wrap both ErrNodeOffline and ErrExplicitRejection, got %v", errOffline)
 	}
 
@@ -289,7 +405,7 @@ func TestControlClientSendExplicitRejectionVsTransportDrop(t *testing.T) {
 	if errDrop == nil {
 		t.Fatal("expected transport error when gateway drops connection before reply")
 	}
-	if errors.Is(errDrop, ErrExplicitRejection) {
+	if errors.Is(errDrop, ErrExplicitRejection) || errors.Is(errDrop, ErrRouteUnavailable) || IsOfflineBeforeSend(errDrop) {
 		t.Fatalf("transport drop after delivery MUST NOT be classified as ErrExplicitRejection: %v", errDrop)
 	}
 }
@@ -365,10 +481,25 @@ func TestControlSendEnforcesDurableStopAckOnLiveSession(t *testing.T) {
 	case <-time.After(3 * time.Second):
 		t.Fatal("ordinary user Stop was not delivered to legacy session")
 	}
+	allowCreate := false
+	protectedEnsure := &tunnelv1.ControlMessage{Payload: &tunnelv1.ControlMessage_Ensure{Ensure: &tunnelv1.EnsureInstance{
+		OperationId: "op_data_guard.1", InstanceId: "ins_1", AllowCreateData: &allowCreate,
+	}}}
+	if err := client.Send(ctx, e.NodeID, protectedEnsure); !errors.Is(err, ErrDataProtectionRequired) {
+		t.Fatalf("protected Ensure to a legacy node session = %v, want ErrDataProtectionRequired", err)
+	}
+	select {
+	case m := <-received:
+		t.Fatalf("legacy node session must not receive protected Ensure, got %+v", m)
+	case <-time.After(80 * time.Millisecond):
+	}
 
 	acancel()
 	<-done
-	upgradedInfo := &tunnelv1.NodeInfo{Hostname: "upgraded-node", AgentVersion: "0.2.0", DurableStopAck: true}
+	upgradedInfo := &tunnelv1.NodeInfo{
+		Hostname: "upgraded-node", AgentVersion: "0.2.0", DurableStopAck: true,
+		DataProtection: true, InPlaceIdentityRepair: true,
+	}
 	upgradedAgent := NewAgent(AgentConfig{
 		Address: p.hubAddr, ServerName: "localhost", CA: e.CA, Certs: NewMemoryCertStore(e.Cert),
 		Node:      func() *tunnelv1.NodeInfo { return upgradedInfo },
@@ -404,22 +535,23 @@ func TestControlSendEnforcesDurableStopAckOnLiveSession(t *testing.T) {
 	case <-time.After(3 * time.Second):
 		t.Fatal("auto Stop was not delivered to upgraded session")
 	}
+	protectedEnsure = &tunnelv1.ControlMessage{Payload: &tunnelv1.ControlMessage_Ensure{Ensure: &tunnelv1.EnsureInstance{
+		OperationId: "op_data_guard.2", InstanceId: "ins_1", AllowCreateData: &allowCreate,
+	}}}
+	if err := client.Send(ctx, e.NodeID, protectedEnsure); err != nil {
+		t.Fatalf("protected Ensure over SendControlV3 to a capable session: %v", err)
+	}
+	select {
+	case m := <-received:
+		if m.GetEnsure().GetOperationId() != "op_data_guard.2" {
+			t.Fatalf("unexpected protected Ensure: %+v", m)
+		}
+	case <-time.After(3 * time.Second):
+		t.Fatal("protected Ensure was not delivered over SendControlV3")
+	}
 
-	legacyGWCert, err := p.ca.IssueServer([]string{"localhost"}, time.Hour)
-	if err != nil {
-		t.Fatal(err)
-	}
-	legacyGWLis, err := net.Listen("tcp", "127.0.0.1:0")
-	if err != nil {
-		t.Fatal(err)
-	}
-	legacyGWSrv := grpc.NewServer(ServerOptions(ServerTLSConfig(legacyGWCert, p.ca))...)
 	legacyHandler := &legacyV1OnlyControlServer{}
-	tunnelv1.RegisterNodeControlServiceServer(legacyGWSrv, legacyHandler)
-	go func() { _ = legacyGWSrv.Serve(legacyGWLis) }()
-	t.Cleanup(legacyGWSrv.Stop)
-
-	legacyGWClient, err := NewControlClient(legacyGWLis.Addr().String(), "localhost", cert, p.ca)
+	legacyGWClient, err := NewControlClient(p.serveControlServer(legacyHandler), "localhost", cert, p.ca)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -446,15 +578,27 @@ func TestControlSendEnforcesDurableStopAckOnLiveSession(t *testing.T) {
 	if legacyHandler.v1Calls != 1 {
 		t.Fatalf("ordinary user Stop must still use v1 SendControl on N-1 Gateway, got v1Calls=%d", legacyHandler.v1Calls)
 	}
+
+	if err := legacyGWClient.Send(ctx, e.NodeID, protectedEnsure); !errors.Is(err, ErrDataProtectionRequired) {
+		t.Fatalf("protected Ensure to N-1 Gateway = %v, want strict ErrDataProtectionRequired", err)
+	}
+	if legacyHandler.v1Calls != 1 {
+		t.Fatalf("N-1 Gateway must receive 0 v1 calls for protected Ensure, got v1Calls=%d", legacyHandler.v1Calls)
+	}
 }
 
 type legacyV1OnlyControlServer struct {
 	tunnelv1.UnimplementedNodeControlServiceServer
-	v1Calls int
+	v1Calls     int
+	unavailable metadata.MD
 }
 
-func (s *legacyV1OnlyControlServer) SendControl(_ context.Context, _ *tunnelv1.SendControlRequest) (*tunnelv1.SendControlResponse, error) {
+func (s *legacyV1OnlyControlServer) SendControl(ctx context.Context, _ *tunnelv1.SendControlRequest) (*tunnelv1.SendControlResponse, error) {
 	s.v1Calls++
+	if s.unavailable != nil {
+		_ = grpc.SetTrailer(ctx, s.unavailable)
+		return nil, status.Error(codes.Unavailable, ErrNodeOffline.Error())
+	}
 	return &tunnelv1.SendControlResponse{}, nil
 }
 

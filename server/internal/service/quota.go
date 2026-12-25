@@ -1,6 +1,7 @@
 package service
 
 import (
+	"bytes"
 	"context"
 	"errors"
 	"fmt"
@@ -24,6 +25,10 @@ func loadLimits(ctx context.Context, q *sqlc.Queries, project sqlc.Project, owne
 	view, err := loadView(ctx, q, project.TenantID)
 	if err != nil {
 		return scopeLimits{}, err
+	}
+	project, err = q.GetProject(ctx, sqlc.GetProjectParams{TenantID: project.TenantID, ID: project.ID})
+	if err != nil {
+		return scopeLimits{}, notFoundOr(err, "project")
 	}
 	projectLimits, err := domain.ParseLimits(project.QuotaOverrides)
 	if err != nil {
@@ -55,7 +60,7 @@ func memberLimits(ctx context.Context, q *sqlc.Queries, view *TenantView, userID
 func instanceUsage(ctx context.Context, q *sqlc.Queries, tenantID, projectID, ownerID string) (domain.InstanceUsage, error) {
 	u, err := q.InstanceUsage(ctx, sqlc.InstanceUsageParams{
 		TenantID: tenantID, ProjectID: projectID, OwnerID: ownerID,
-		CountedStates: domain.CountedStates(), RunningStates: domain.RunningStates(),
+		CountedStates: QuotaCountedStates(), RunningStates: domain.RunningStates(),
 	})
 	if err != nil {
 		return domain.InstanceUsage{}, err
@@ -121,6 +126,11 @@ type MemberQuota struct {
 	Usage     domain.ScopeUsage
 }
 
+func QuotaCountedStates() []string {
+	states := domain.CountedStates()
+	return append(states, string(domain.StateDeleting))
+}
+
 func (s *QuotaService) tenantScope(ctx context.Context, action authz.TenantAction, fn func(q *sqlc.Queries, tenantID string, p authz.Principal) error) error {
 	sc, p, err := tenantAuth(ctx, action)
 	if err != nil {
@@ -134,9 +144,57 @@ func (s *QuotaService) tenantScope(ctx context.Context, action authz.TenantActio
 	return nil
 }
 
+func lockQuotaUpdate(ctx context.Context, q *sqlc.Queries, tenantID string, desired domain.Limits, read func() ([]byte, error)) error {
+	before, err := read()
+	if err != nil {
+		return err
+	}
+	if err := q.LockTenantInstances(ctx, tenantID); err != nil {
+		return err
+	}
+	current, err := read()
+	if err != nil {
+		return err
+	}
+	if bytes.Equal(before, current) {
+		return nil
+	}
+	limits, err := domain.ParseLimits(current)
+	if err != nil {
+		return err
+	}
+	if !bytes.Equal(limits.JSON(), desired.JSON()) {
+		return errs.New(errs.CodeConflict, "quota changed during update, refresh and retry")
+	}
+	return nil
+}
+
 func (s *QuotaService) Tenant(ctx context.Context) (*TenantQuota, error) {
+	return s.tenantQuota(ctx, nil)
+}
+
+func (s *QuotaService) tenantQuota(ctx context.Context, update *domain.Limits) (*TenantQuota, error) {
 	var out *TenantQuota
 	err := s.tenantScope(ctx, authz.QuotaManage, func(q *sqlc.Queries, tenantID string, _ authz.Principal) error {
+		if update != nil {
+			if err := lockQuotaUpdate(ctx, q, tenantID, *update, func() ([]byte, error) {
+				row, err := q.GetTenant(ctx, tenantID)
+				if err != nil {
+					return nil, notFoundOr(err, "tenant")
+				}
+				return row.MemberQuotaDefaults, nil
+			}); err != nil {
+				return err
+			}
+			if err := q.SetMemberQuotaDefaults(ctx, sqlc.SetMemberQuotaDefaultsParams{ID: tenantID, MemberQuotaDefaults: update.JSON()}); err != nil {
+				return err
+			}
+			if err := s.audit.Record(ctx, q, audit.Entry{
+				Action: "setMemberQuotaDefaults", ResourceType: "tenant", ResourceID: tenantID, Params: limitsParams(*update),
+			}); err != nil {
+				return err
+			}
+		}
 		view, err := loadView(ctx, q, tenantID)
 		if err != nil {
 			return err
@@ -161,7 +219,10 @@ func (s *QuotaService) Tenant(ctx context.Context) (*TenantQuota, error) {
 		}
 		return nil
 	})
-	return out, err
+	if err != nil {
+		return nil, err
+	}
+	return out, nil
 }
 
 func (s *QuotaService) tenantImageQuota(ctx context.Context, q *sqlc.Queries, tenantID string, quotas domain.Quotas) (TenantImageQuota, error) {
@@ -184,23 +245,43 @@ func (s *QuotaService) SetMemberDefaults(ctx context.Context, l domain.Limits) (
 	if err := l.ValidateMember(); err != nil {
 		return nil, invalidArgument("limits", err)
 	}
-	err := s.tenantScope(ctx, authz.QuotaManage, func(q *sqlc.Queries, tenantID string, _ authz.Principal) error {
-		if err := q.SetMemberQuotaDefaults(ctx, sqlc.SetMemberQuotaDefaultsParams{ID: tenantID, MemberQuotaDefaults: l.JSON()}); err != nil {
-			return err
-		}
-		return s.audit.Record(ctx, q, audit.Entry{
-			Action: "setMemberQuotaDefaults", ResourceType: "tenant", ResourceID: tenantID, Params: limitsParams(l),
-		})
-	})
-	if err != nil {
-		return nil, err
-	}
-	return s.Tenant(ctx)
+	return s.tenantQuota(ctx, &l)
 }
 
 func (s *QuotaService) Project(ctx context.Context, projectID string) (*ScopeQuota, error) {
+	return s.projectQuota(ctx, projectID, nil)
+}
+
+func (s *QuotaService) projectQuota(ctx context.Context, projectID string, update *domain.Limits) (*ScopeQuota, error) {
 	var out *ScopeQuota
-	err := s.tenantScope(ctx, authz.TenantRead, func(q *sqlc.Queries, tenantID string, p authz.Principal) error {
+	action := authz.TenantRead
+	if update != nil {
+		action = authz.QuotaManage
+	}
+	err := s.tenantScope(ctx, action, func(q *sqlc.Queries, tenantID string, p authz.Principal) error {
+		if update != nil {
+			if err := lockQuotaUpdate(ctx, q, tenantID, *update, func() ([]byte, error) {
+				row, err := q.GetProject(ctx, sqlc.GetProjectParams{TenantID: tenantID, ID: projectID})
+				if err != nil {
+					return nil, notFoundOr(err, "project")
+				}
+				return row.QuotaOverrides, nil
+			}); err != nil {
+				return err
+			}
+			n, err := q.SetProjectQuota(ctx, sqlc.SetProjectQuotaParams{TenantID: tenantID, ID: projectID, QuotaOverrides: update.JSON()})
+			if err != nil {
+				return err
+			}
+			if n == 0 {
+				return errs.NotFound("project")
+			}
+			if err := s.audit.Record(ctx, q, audit.Entry{
+				Action: "setProjectQuota", ResourceType: "project", ResourceID: projectID, Params: limitsParams(*update),
+			}); err != nil {
+				return err
+			}
+		}
 		if err := projectVisible(ctx, q, tenantID, projectID, p); err != nil {
 			return err
 		}
@@ -223,34 +304,53 @@ func (s *QuotaService) Project(ctx context.Context, projectID string) (*ScopeQuo
 		out = &ScopeQuota{Limits: l, Usage: u.Project, CustomImages: images}
 		return nil
 	})
-	return out, err
+	if err != nil {
+		return nil, err
+	}
+	return out, nil
 }
 
 func (s *QuotaService) SetProject(ctx context.Context, projectID string, l domain.Limits) (*ScopeQuota, error) {
 	if err := l.Validate(); err != nil {
 		return nil, invalidArgument("limits", err)
 	}
-	err := s.tenantScope(ctx, authz.QuotaManage, func(q *sqlc.Queries, tenantID string, _ authz.Principal) error {
-		n, err := q.SetProjectQuota(ctx, sqlc.SetProjectQuotaParams{TenantID: tenantID, ID: projectID, QuotaOverrides: l.JSON()})
-		if err != nil {
-			return err
-		}
-		if n == 0 {
-			return errs.NotFound("project")
-		}
-		return s.audit.Record(ctx, q, audit.Entry{
-			Action: "setProjectQuota", ResourceType: "project", ResourceID: projectID, Params: limitsParams(l),
-		})
-	})
-	if err != nil {
-		return nil, err
-	}
-	return s.Project(ctx, projectID)
+	return s.projectQuota(ctx, projectID, &l)
 }
 
 func (s *QuotaService) Member(ctx context.Context, userID string) (*MemberQuota, error) {
+	return s.memberQuota(ctx, userID, nil)
+}
+
+func (s *QuotaService) memberQuota(ctx context.Context, userID string, update *domain.Limits) (*MemberQuota, error) {
 	var out *MemberQuota
-	err := s.tenantScope(ctx, authz.TenantRead, func(q *sqlc.Queries, tenantID string, p authz.Principal) error {
+	action := authz.TenantRead
+	if update != nil {
+		action = authz.QuotaManage
+	}
+	err := s.tenantScope(ctx, action, func(q *sqlc.Queries, tenantID string, p authz.Principal) error {
+		if update != nil {
+			if err := lockQuotaUpdate(ctx, q, tenantID, *update, func() ([]byte, error) {
+				row, err := q.GetMembershipQuota(ctx, sqlc.GetMembershipQuotaParams{TenantID: tenantID, UserID: userID})
+				if err != nil {
+					return nil, notFoundOr(err, "member")
+				}
+				return row, nil
+			}); err != nil {
+				return err
+			}
+			n, err := q.SetMembershipQuota(ctx, sqlc.SetMembershipQuotaParams{TenantID: tenantID, UserID: userID, QuotaOverrides: update.JSON()})
+			if err != nil {
+				return err
+			}
+			if n == 0 {
+				return errs.NotFound("member")
+			}
+			if err := s.audit.Record(ctx, q, audit.Entry{
+				Action: "setMemberQuota", ResourceType: "user", ResourceID: userID, Params: limitsParams(*update),
+			}); err != nil {
+				return err
+			}
+		}
 		if p.UserID != userID && authz.CanTenant(p, authz.QuotaManage) != nil {
 			return errs.New(errs.CodePermissionDenied, "permission denied").WithDetails(map[string]any{"action": string(authz.QuotaManage)})
 		}
@@ -277,29 +377,17 @@ func (s *QuotaService) Member(ctx context.Context, userID string) (*MemberQuota,
 		out = &MemberQuota{Override: own, Effective: effective, Usage: u.Member}
 		return nil
 	})
-	return out, err
+	if err != nil {
+		return nil, err
+	}
+	return out, nil
 }
 
 func (s *QuotaService) SetMember(ctx context.Context, userID string, l domain.Limits) (*MemberQuota, error) {
 	if err := l.ValidateMember(); err != nil {
 		return nil, invalidArgument("limits", err)
 	}
-	err := s.tenantScope(ctx, authz.QuotaManage, func(q *sqlc.Queries, tenantID string, _ authz.Principal) error {
-		n, err := q.SetMembershipQuota(ctx, sqlc.SetMembershipQuotaParams{TenantID: tenantID, UserID: userID, QuotaOverrides: l.JSON()})
-		if err != nil {
-			return err
-		}
-		if n == 0 {
-			return errs.NotFound("member")
-		}
-		return s.audit.Record(ctx, q, audit.Entry{
-			Action: "setMemberQuota", ResourceType: "user", ResourceID: userID, Params: limitsParams(l),
-		})
-	})
-	if err != nil {
-		return nil, err
-	}
-	return s.Member(ctx, userID)
+	return s.memberQuota(ctx, userID, &l)
 }
 
 func limitsParams(l domain.Limits) map[string]any {

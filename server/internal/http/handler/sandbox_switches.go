@@ -39,7 +39,7 @@ func sandboxInstanceSettingsDTO(s domain.SandboxInstanceSettings) gen.SandboxIns
 }
 
 func (a *API) ReapplyTargetSandboxEgress(ctx context.Context, req gen.ReapplyTargetSandboxEgressRequestObject) (gen.ReapplyTargetSandboxEgressResponseObject, error) {
-	v, err := a.Targets.ReapplySandboxEgress(ctx, req.Target)
+	v, err := a.Targets.ReapplySandboxEgress(requestContext(ctx), req.Target)
 	if err != nil {
 		return nil, err
 	}

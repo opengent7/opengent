@@ -12,25 +12,33 @@ import { Field, FieldDescription, FieldError, FieldGroup, FieldLabel } from "~/c
 import { Input } from "~/components/ui/input";
 import { Spinner } from "~/components/ui/spinner";
 import { ToggleGroup, ToggleGroupItem } from "~/components/ui/toggle-group";
-import { machineKeys, sandboxDriversQuery, tenantHeaders } from "~/features/machines/api";
 import {
+  isBuiltinDriver,
+  machineKeys,
+  sandboxDriversQuery,
+  tenantHeaders,
+} from "~/features/machines/api";
+import {
+  DynamicDriverOptions,
   applyDriverSwitch,
   saasDefaults,
   sandboxEndpointPlaceholder,
   sandboxInputValid,
   sandboxUrlHelpKey,
   sandboxUrlPlaceholder,
-  secureOrPrivate,
+  sandboxTransportError,
+  sandboxOptions,
   sessionCapValid,
   supportsSessionCap,
   usesSandboxTrafficUrl,
   type SandboxInput,
 } from "~/features/machines/components/SandboxTargetFields";
+import { VercelTargetOptions } from "~/features/machines/components/VercelTargetOptions";
 import {
-  VercelTargetOptions,
-  vercelOptions,
-} from "~/features/machines/components/VercelTargetOptions";
-import { sandboxDriverDisplayName } from "~/features/machines/sandboxCapabilities";
+  isStaleSandboxRevision,
+  sandboxDriverDisplayName,
+  sandboxRevision,
+} from "~/features/machines/sandboxCapabilities";
 import { useApiMutation } from "~/hooks/useApiMutation";
 
 type Target = components["schemas"]["Target"];
@@ -60,6 +68,8 @@ function initialSandboxInput(sb: SandboxConfig): SandboxInput {
     projectId: sb.options.project_id ?? "",
     platformRegion: sb.options.region ?? "",
     sessionCap: sb.options.session_cap ?? "",
+    extraOptions: sb.extra_options ?? {},
+    schema: sb.configuration_schema,
   };
 }
 
@@ -74,29 +84,21 @@ function needsSaasAck(value: SandboxInput, current: SandboxConfig): boolean {
 }
 
 function buildUpdateBody(value: SandboxInput, current: SandboxConfig): UpdateSandboxBody {
-  const options: components["schemas"]["SandboxTargetOptions"] =
-    value.driver === "vercel"
-      ? vercelOptions(value)
-      : value.driver === "daytona"
-        ? value.platformRegion !== ""
-          ? { region: value.platformRegion }
-          : {}
-        : supportsSessionCap(value.driver)
-          ? value.sessionCap !== ""
-            ? { session_cap: value.sessionCap }
-            : {}
-          : {};
   const requireAck = needsSaasAck(value, current);
   return {
     driver: value.driver as NonNullable<UpdateSandboxBody["driver"]>,
     hosting: value.hosting,
     endpoint: value.endpoint.trim(),
-    ...(usesSandboxTrafficUrl(value.driver)
+    ...((value.schema?.uses_traffic_url ?? usesSandboxTrafficUrl(value.driver))
       ? { sandbox_url: value.hosting === "saas" ? "" : value.sandboxUrl.trim() }
       : {}),
-    egress_policy: value.driver === "opensandbox" ? value.egressPolicy : "sandbox",
+    egress_policy:
+      (value.schema?.allows_cluster_egress ?? value.driver === "opensandbox") &&
+      value.hosting === "self-hosted"
+        ? value.egressPolicy
+        : "sandbox",
     max_concurrency: Number(value.maxConcurrency),
-    options,
+    ...sandboxOptions(value, true),
     ...(value.hosting === "saas"
       ? {
           region: value.region.trim(),
@@ -113,12 +115,13 @@ export function SandboxConfigEditor({ tenant, target, onDone }: SandboxConfigEdi
   const [value, setValue] = useState<SandboxInput>(() => initialSandboxInput(sb));
   const [error, setError] = useState<unknown>(null);
   const driversQuery = useQuery(sandboxDriversQuery(tenant));
-  const fetched = (driversQuery.data?.items ?? []).filter((d) => d.hosting.length > 0);
+  const fetched = (driversQuery.data?.selectable ?? []).filter((d) => d.hosting.length > 0);
   const drivers: Driver[] = fetched.some((d) => d.driver === sb.driver)
     ? fetched
     : [
         {
           driver: sb.driver,
+          configuration_schema: sb.configuration_schema,
           hosting: [sb.hosting],
           capabilities: sb.capabilities,
           limits: sb.limits,
@@ -129,19 +132,27 @@ export function SandboxConfigEditor({ tenant, target, onDone }: SandboxConfigEdi
   const driver = drivers.find((d) => d.driver === value.driver);
   const addressingLocked = sb.running_instances > 0;
   const set = (patch: Partial<SandboxInput>) => setValue((prev) => ({ ...prev, ...patch }));
-  const plainHttp =
-    usesSandboxTrafficUrl(value.driver) &&
-    /^https?:\/\/\S+$/.test(value.endpoint) &&
-    (!secureOrPrivate(value.endpoint) || !secureOrPrivate(value.sandboxUrl));
+  const transportError = value.endpoint && sandboxTransportError(value);
+  const schemaChanged =
+    JSON.stringify(value.schema) !== JSON.stringify(driver?.configuration_schema) &&
+    (value.schema !== undefined || !isBuiltinDriver(value.driver));
+  const unavailable =
+    !driver?.hosting.includes(value.hosting) ||
+    schemaChanged ||
+    (!isBuiltinDriver(value.driver) && sb.configuration_revision === undefined) ||
+    (!value.schema && sb.configuration_revision !== undefined);
   const needsAck = needsSaasAck(value, sb);
-  const valid = sandboxInputValid(needsAck ? value : { ...value, acknowledged: true });
+  const valid =
+    !unavailable &&
+    (driversQuery.isSuccess || value.driver === sb.driver) &&
+    sandboxInputValid(needsAck ? value : { ...value, acknowledged: true }, driver);
 
   const save = useApiMutation({
     mutationFn: () =>
       api.targets.update({
         path: { target: target.id },
         headers: tenantHeaders(tenant),
-        body: { sandbox: buildUpdateBody(value, sb) },
+        body: { ...sandboxRevision(sb), sandbox: buildUpdateBody(value, sb) },
       }),
     invalidate: [machineKeys.targets(tenant)],
     success: t("machines:sandbox.configSaved"),
@@ -150,6 +161,7 @@ export function SandboxConfigEditor({ tenant, target, onDone }: SandboxConfigEdi
   });
 
   const errorMessageOverride = (() => {
+    if (isStaleSandboxRevision(error)) return t("machines:sandbox.stale");
     if (!isApiError(error, "INVALID_STATE")) return undefined;
     const reason = error.details?.reason;
     if (reason === "target_has_instances") return t("machines:sandbox.errors.targetHasInstances");
@@ -159,6 +171,24 @@ export function SandboxConfigEditor({ tenant, target, onDone }: SandboxConfigEdi
 
   return (
     <div className="flex flex-col gap-4 rounded-lg border bg-muted/20 p-4">
+      {driversQuery.isPending ? <p role="status">{t("machines:sandbox.loading")}</p> : null}
+      {driversQuery.data?.unsupported.map((d) => (
+        <p key={d.driver} role="alert">
+          {d.display_name || d.driver} {t("machines:sandbox.unsupported")}
+        </p>
+      ))}
+      {driversQuery.isError ? (
+        <ErrorAlert
+          title={t("machines:sandbox.driversLoadError")}
+          error={driversQuery.error}
+          onRetry={
+            isApiError(driversQuery.error, "PERMISSION_DENIED")
+              ? undefined
+              : () => void driversQuery.refetch()
+          }
+        />
+      ) : null}
+      {unavailable ? <p role="alert">{t("machines:sandbox.unsupported")}</p> : null}
       {error ? <ErrorAlert error={error} message={errorMessageOverride} /> : null}
       <FieldGroup>
         <Field>
@@ -268,21 +298,22 @@ export function SandboxConfigEditor({ tenant, target, onDone }: SandboxConfigEdi
             id="sandbox-edit-endpoint"
             className="font-mono"
             maxLength={500}
-            disabled={save.isPending}
+            disabled={save.isPending || addressingLocked}
             placeholder={sandboxEndpointPlaceholder(value.driver, value.hosting)}
             value={value.endpoint}
             onChange={(e) => set({ endpoint: e.target.value.trim() })}
           />
-          {plainHttp ? <FieldError>{t("machines:sandbox.plainHttp")}</FieldError> : null}
+          {transportError ? <FieldError>{t(transportError)}</FieldError> : null}
         </Field>
-        {usesSandboxTrafficUrl(value.driver) && value.hosting !== "saas" ? (
+        {(value.schema?.uses_traffic_url ?? usesSandboxTrafficUrl(value.driver)) &&
+        value.hosting !== "saas" ? (
           <Field>
             <FieldLabel htmlFor="sandbox-edit-url">{t("machines:sandbox.sandboxUrl")}</FieldLabel>
             <Input
               id="sandbox-edit-url"
               className="font-mono"
               maxLength={500}
-              disabled={save.isPending}
+              disabled={save.isPending || addressingLocked}
               placeholder={sandboxUrlPlaceholder(value.driver)}
               value={value.sandboxUrl}
               onChange={(e) => set({ sandboxUrl: e.target.value.trim() })}
@@ -290,7 +321,7 @@ export function SandboxConfigEditor({ tenant, target, onDone }: SandboxConfigEdi
             <FieldDescription>{t(`machines:${sandboxUrlHelpKey(value.driver)}`)}</FieldDescription>
           </Field>
         ) : null}
-        {supportsSessionCap(value.driver) ? (
+        {(value.schema?.supports_session_cap ?? supportsSessionCap(value.driver)) ? (
           <Field>
             <FieldLabel htmlFor="sandbox-edit-session-cap">
               {t("machines:sandbox.options.session_cap")}
@@ -338,7 +369,8 @@ export function SandboxConfigEditor({ tenant, target, onDone }: SandboxConfigEdi
             <FieldDescription>{t("machines:sandbox.options.daytonaHelp")}</FieldDescription>
           </Field>
         ) : null}
-        {value.driver === "opensandbox" ? (
+        {(value.schema?.allows_cluster_egress ?? value.driver === "opensandbox") &&
+        value.hosting === "self-hosted" ? (
           <Field>
             <FieldLabel>{t("machines:sandbox.egressPolicy")}</FieldLabel>
             <ToggleGroup
@@ -362,6 +394,13 @@ export function SandboxConfigEditor({ tenant, target, onDone }: SandboxConfigEdi
             </FieldDescription>
           </Field>
         ) : null}
+        <DynamicDriverOptions
+          driver={driver && { ...driver, configuration_schema: value.schema }}
+          value={value}
+          disabled={save.isPending}
+          addressingLocked={addressingLocked}
+          onChange={set}
+        />
         {(() => {
           const concurrencyNum = Number(value.maxConcurrency);
           const concurrencyInvalid =
@@ -454,7 +493,7 @@ export function SandboxConfigEditor({ tenant, target, onDone }: SandboxConfigEdi
       <div className="flex gap-2">
         <Button
           size="sm"
-          disabled={!valid || save.isPending}
+          disabled={!valid || save.isPending || isStaleSandboxRevision(error)}
           onClick={() => {
             setError(null);
             save.mutate(undefined, { onError: setError });

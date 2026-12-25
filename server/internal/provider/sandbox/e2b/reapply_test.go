@@ -2,7 +2,9 @@ package e2b
 
 import (
 	"context"
+	"net/netip"
 	"testing"
+	"time"
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
@@ -15,7 +17,7 @@ import (
 func TestReapplyTunnelEgress(t *testing.T) {
 	f, d, tgt, _ := setup(t)
 	ctx := context.Background()
-	inst := provider.Instance{ID: "ins_old"}
+	inst := provider.Instance{ID: "ins_old", TenantID: "tnt_1"}
 	platform := []string{"relay.example.com:8443", "198.51.100.4:8446"}
 
 	tgt.Hosting = provider.HostingSelfHosted
@@ -51,4 +53,69 @@ func TestReapplyTunnelEgress(t *testing.T) {
 
 	require.NoError(t, d.Stop(ctx, tgt, provider.StopRequest{Instance: inst}))
 	require.ErrorIs(t, d.ReapplyTunnelEgress(ctx, tgt, inst, platform), sandbox.ErrNoRunningSandbox)
+}
+
+func TestReapplyTunnelEgressRejectsReplacedRun(t *testing.T) {
+	f, d, tgt, _ := setup(t)
+	tgt.Hosting = provider.HostingSaaS
+	inst := provider.Instance{ID: "ins_old", TenantID: "tnt_1"}
+	require.NoError(t, d.Ensure(t.Context(), tgt, ensureReq(inst.ID)))
+	f.events = nil
+	d.Resolve = func(ctx context.Context, host string) ([]netip.Addr, error) {
+		f.mu.Lock()
+		for _, sb := range f.sandboxes {
+			sb.started = sb.started.Add(time.Hour)
+		}
+		f.mu.Unlock()
+		return fakeResolve(ctx, host)
+	}
+	err := d.ReapplyTunnelEgress(t.Context(), tgt, inst, []string{"relay.example.com:8443"})
+	require.Error(t, err)
+	require.Empty(t, f.events)
+}
+
+func TestReapplyTunnelEgressFencesPinAndNetwork(t *testing.T) {
+	for _, tc := range []struct {
+		name     string
+		afterPin bool
+	}{{"before-pin", false}, {"before-network", true}} {
+		t.Run(tc.name, func(t *testing.T) {
+			f, d, target, _ := setup(t)
+			target.Hosting = provider.HostingSaaS
+			inst := provider.Instance{ID: "ins_old", TenantID: "tnt_1"}
+			require.NoError(t, d.Ensure(t.Context(), target, ensureReq(inst.ID)))
+			f.events = nil
+			guard := func(_ context.Context) error {
+				f.mu.Lock()
+				defer f.mu.Unlock()
+				if !tc.afterPin || len(f.events) > 0 {
+					return context.Canceled
+				}
+				return nil
+			}
+			err := d.ReapplyTunnelEgressChecked(t.Context(), target, inst, []string{"relay.example.com:8443"}, guard)
+			require.ErrorIs(t, err, context.Canceled)
+			require.Empty(t, f.networks)
+			if tc.afterPin {
+				require.Len(t, f.events, 1)
+			} else {
+				require.Empty(t, f.events)
+			}
+		})
+	}
+}
+
+func TestReapplyPlatformPinsPreservesNativeNetwork(t *testing.T) {
+	f, d, target, _ := setup(t)
+	target.Hosting = provider.HostingSaaS
+	inst := provider.Instance{ID: "ins_old", TenantID: "tnt_1"}
+	require.NoError(t, d.Ensure(t.Context(), target, ensureReq(inst.ID)))
+	target.EgressMode = provider.EgressPlatform
+	f.events = nil
+	addrs := []string{"relay.example.com:8443"}
+	require.ErrorIs(t, d.ReapplyTunnelEgress(t.Context(), target, inst, addrs), sandbox.ErrEgressReapplyUnsupported)
+	require.NoError(t, d.RefreshPlatformPins(t.Context(), target, inst, addrs, context.Context.Err))
+	require.Len(t, f.events, 1)
+	require.Empty(t, f.networks)
+	require.Contains(t, f.starts[len(f.starts)-1].args, "203.0.113.7 relay.example.com")
 }

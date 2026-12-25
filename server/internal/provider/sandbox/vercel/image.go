@@ -2,11 +2,15 @@ package vercel
 
 import (
 	"context"
+	"crypto/rand"
+	"crypto/sha256"
 	"errors"
 	"fmt"
+	"maps"
 	"net/http"
 	"net/url"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/google/go-containerregistry/pkg/authn"
@@ -33,8 +37,24 @@ type account struct {
 	Plan        string
 }
 
+func (d *Driver) project(ctx context.Context, t sandbox.Target) (string, error) {
+	var project struct {
+		ID        string `json:"id"`
+		AccountID string `json:"accountId"`
+		Name      string `json:"name"`
+	}
+	if err := d.do(ctx, t, http.MethodGet, "/v9/projects/"+url.PathEscape(t.Options[OptionProjectID]), nil, nil, &project); err != nil {
+		return "", fmt.Errorf("read project %s: %w", t.Options[OptionProjectID], err)
+	}
+	if project.ID == "" || project.ID != t.Options[OptionProjectID] || project.AccountID == "" || project.AccountID != t.Options[OptionTeamID] {
+		return "", fmt.Errorf("%w: Vercel project or owning account", ErrOwnership)
+	}
+	return project.Name, nil
+}
+
 func (d *Driver) account(ctx context.Context, t sandbox.Target) (account, error) {
 	var team struct {
+		ID      string `json:"id"`
 		Slug    string `json:"slug"`
 		Billing *struct {
 			Plan string `json:"plan"`
@@ -43,13 +63,14 @@ func (d *Driver) account(ctx context.Context, t sandbox.Target) (account, error)
 	if err := d.do(ctx, t, http.MethodGet, "/v2/teams/"+url.PathEscape(t.Options[OptionTeamID]), nil, nil, &team); err != nil {
 		return account{}, fmt.Errorf("read team %s: %w", t.Options[OptionTeamID], err)
 	}
-	var proj struct {
-		Name string `json:"name"`
+	projectName, err := d.project(ctx, t)
+	if err != nil {
+		return account{}, err
 	}
-	if err := d.do(ctx, t, http.MethodGet, "/v9/projects/"+url.PathEscape(t.Options[OptionProjectID]), nil, nil, &proj); err != nil {
-		return account{}, fmt.Errorf("read project %s: %w", t.Options[OptionProjectID], err)
+	if team.ID == "" || team.ID != t.Options[OptionTeamID] {
+		return account{}, fmt.Errorf("%w: image registry account or project", ErrOwnership)
 	}
-	a := account{TeamSlug: team.Slug, ProjectName: proj.Name}
+	a := account{TeamSlug: team.Slug, ProjectName: projectName}
 	if team.Billing != nil {
 		a.Plan = strings.ToLower(team.Billing.Plan)
 	}
@@ -90,19 +111,72 @@ func (d *Driver) Prepare(ctx context.Context, t sandbox.Target, image string, _ 
 	return err
 }
 
+func imageFlightKey(t sandbox.Target, image string, auth *provider.RegistryAuth) string {
+	parts := []string{t.TenantID, t.ID, t.Endpoint, t.Options[OptionTeamID], t.Options[OptionProjectID], t.Options[OptionRegion], image, t.APIKey}
+	if auth != nil {
+		parts = append(parts, auth.Server, auth.Scope, auth.Username, auth.Password, auth.Token)
+	}
+	return sandbox.FlightKey("vercel-image", t.ConfigurationRevision, parts)
+}
+
 func (d *Driver) syncImage(ctx context.Context, t sandbox.Target, image string, auth *provider.RegistryAuth) (string, error) {
-	ch := d.syncs.DoChan(t.ID+"|"+t.Options[OptionProjectID]+"|"+image, func() (any, error) {
-		return d.doSyncImage(ctx, t, image, auth)
+	if err := ctx.Err(); err != nil {
+		return "", err
+	}
+	t.Options = maps.Clone(t.Options)
+	if auth != nil {
+		copyAuth := *auth
+		auth = &copyAuth
+	}
+	ch := d.syncs.DoChan(imageFlightKey(t, image, auth), func() (any, error) {
+		syncCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), sandbox.TemplatePublicationTimeout)
+		defer cancel()
+		ref, err := d.doSyncImage(syncCtx, t, image, auth)
+		if auth != nil {
+			err = sandbox.RedactError(err, auth.Password, auth.Token)
+		}
+		return ref, sandbox.RedactError(err, t.APIKey)
 	})
 	select {
 	case <-ctx.Done():
 		return "", ctx.Err()
 	case res := <-ch:
+		if err := ctx.Err(); err != nil {
+			return "", err
+		}
 		if res.Err != nil {
 			return "", res.Err
 		}
 		return res.Val.(string), nil //nolint:forcetypeassert // doSyncImage 只返回 string
 	}
+}
+
+const maxDigestCache = 256
+
+type digestCache struct {
+	mu     sync.Mutex
+	values map[string]v1.Hash
+}
+
+func (c *digestCache) load(key string) v1.Hash {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	return c.values[key]
+}
+
+func (c *digestCache) store(key string, digest v1.Hash) {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	if c.values == nil {
+		c.values = make(map[string]v1.Hash)
+	}
+	if _, exists := c.values[key]; !exists && len(c.values) >= maxDigestCache {
+		for old := range c.values {
+			delete(c.values, old)
+			break
+		}
+	}
+	c.values[key] = digest
 }
 
 func (d *Driver) doSyncImage(ctx context.Context, t sandbox.Target, image string, srcAuth *provider.RegistryAuth) (string, error) {
@@ -124,10 +198,8 @@ func (d *Driver) doSyncImage(ctx context.Context, t sandbox.Target, image string
 		pinnedDigestKey string
 	)
 	if pinned, ok := srcRef.(name.Digest); ok && !srcAuth.Robot() {
-		pinnedDigestKey = pinned.Name()
-		if cached, hit := d.amd64Digests.Load(pinnedDigestKey); hit {
-			dg = cached.(v1.Hash) //nolint:forcetypeassert // amd64Digests 仅存入 v1.Hash
-		}
+		pinnedDigestKey = imageFlightKey(t, pinned.Name(), srcAuth)
+		dg = d.amd64Digests.load(pinnedDigestKey)
 	}
 	if dg == (v1.Hash{}) {
 		img, err = remote.Image(srcRef, d.remoteOptions(ctx, source)...)
@@ -148,20 +220,56 @@ func (d *Driver) doSyncImage(ctx context.Context, t sandbox.Target, image string
 			return "", err
 		}
 		if pinnedDigestKey != "" {
-			d.amd64Digests.Store(pinnedDigestKey, dg)
+			d.amd64Digests.store(pinnedDigestKey, dg)
 		}
 	}
 	tag := prefix + dg.Hex[:12]
 	repo := strings.Join([]string{d.registry(), acct.TeamSlug, acct.ProjectName, repository}, "/")
-	rec := sandbox.Template{Name: repository + ":" + tag, Image: image, Status: "building"}
+	rec := sandbox.Template{Name: repository + ":" + tag, Image: image, Status: "building", BuildID: rand.Text()}
+	if repository == CustomRepository {
+		rec.ResourceAccount = templateResourceID(t, repo, dg)
+	}
+	if err := sandbox.ObserveTemplate(ctx, d.Templates, t, &rec); err != nil {
+		return "", err
+	}
+	if rec.Prior != nil && rec.Prior.Publishing {
+		return "", errors.New("vercel: another image publication is in progress")
+	}
+	if repository == CustomRepository && rec.Prior != nil && rec.Prior.Bound && rec.Prior.ResourceID != rec.ResourceAccount {
+		return "", sandbox.ErrTemplateIdentity
+	}
 	auth := &authn.Basic{Username: t.Options[OptionTeamID], Password: t.APIKey}
 	dst, err := d.parseRef(repo + "@" + dg.String())
 	if err != nil {
 		return "", err
 	}
-	_, herr := remote.Head(dst, d.remoteOptions(ctx, auth)...)
+	dstTag, err := d.parseRef(repo + ":" + tag)
+	if err != nil {
+		return "", err
+	}
+	found, herr := remote.Head(dst, d.remoteOptions(ctx, auth)...)
 	switch {
 	case herr == nil:
+		if found.Digest != dg {
+			return "", sandbox.ErrTemplateIdentity
+		}
+		// external: A registry HEAD confirms availability but omits publisher identity.
+		prior := rec.Prior
+		if repository == CustomRepository && prior != nil && prior.Bound && (prior.Status == "building" || prior.Status == "failed") {
+			published, err := remote.Head(dstTag, d.remoteOptions(ctx, auth)...)
+			if err != nil || published.Digest != dg {
+				return "", sandbox.ErrTemplateIdentity
+			}
+			rec.ResourceID = prior.ResourceID
+			if prior.Status == "building" && !prior.CredentialChanged {
+				rec.BuildID = prior.BuildID
+			} else {
+				// external: VCR retries the same manifest without issuing a new build ID.
+				if err := sandbox.RecordTemplate(ctx, d.Templates, t, rec); err != nil {
+					return "", err
+				}
+			}
+		}
 	case registryNotFound(herr):
 		if img == nil {
 			img, err = remote.Image(srcRef, d.remoteOptions(ctx, source)...)
@@ -169,58 +277,126 @@ func (d *Driver) doSyncImage(ctx context.Context, t sandbox.Target, image string
 				return "", fmt.Errorf("vercel: read image %s: %w", image, err)
 			}
 		}
-		d.record(ctx, t, rec)
-		dstTag, err := d.parseRef(repo + ":" + tag)
-		if err != nil {
+		if repository == CustomRepository {
+			_, err := remote.Head(dstTag, d.remoteOptions(ctx, auth)...)
+			if err == nil {
+				return "", sandbox.ErrTemplateIdentity
+			}
+			if !registryNotFound(err) {
+				return "", fmt.Errorf("vercel: check destination tag: %w", err)
+			}
+		}
+		if prior := rec.Prior; repository == CustomRepository && prior != nil && prior.Bound {
+			rec.ResourceID = prior.ResourceID
+			rec.Republishing = true
+		}
+		if err := sandbox.RecordTemplate(ctx, d.Templates, t, rec); err != nil {
 			return "", err
 		}
+		rec.Republishing = false
 		if err := remote.Write(dstTag, img, d.remoteOptions(ctx, auth)...); err != nil {
 			if srcAuth != nil {
 				err = sandbox.RedactError(err, srcAuth.Password, srcAuth.Token)
 			}
 			return "", d.recordFailure(ctx, t, rec, fmt.Errorf("vercel: push %s to the team's container registry: %w", image, err))
 		}
+		if repository == CustomRepository {
+			published, err := remote.Head(dstTag, d.remoteOptions(ctx, auth)...)
+			if err != nil {
+				return "", d.recordFailure(ctx, t, rec, fmt.Errorf("vercel: verify published tag: %w", err))
+			}
+			if published.Digest != dg {
+				return "", d.recordFailure(ctx, t, rec, sandbox.ErrTemplateIdentity)
+			}
+			rec.ResourceID = templateResourceID(t, repo, published.Digest)
+			if err := sandbox.RecordTemplate(ctx, d.Templates, t, rec); err != nil {
+				return "", err
+			}
+		}
 	default:
 		return "", d.recordFailure(ctx, t, rec, fmt.Errorf("vercel: check the image in the team's container registry: %w", herr))
 	}
-	if err := d.waitImageReady(ctx, t, repository, tag, rec); err != nil {
+	if err := d.waitImageReady(ctx, t, repository, tag, dg, rec); err != nil {
 		return "", err
 	}
+	published, err := remote.Head(dstTag, d.remoteOptions(ctx, auth)...)
+	if err != nil {
+		return "", fmt.Errorf("vercel: verify ready tag: %w", err)
+	}
+	if published.Digest != dg {
+		return "", sandbox.ErrTemplateIdentity
+	}
 	rec.Status = "ready"
-	d.record(ctx, t, rec)
+	if err := sandbox.RecordTemplate(ctx, d.Templates, t, rec); err != nil {
+		return "", err
+	}
 	return acct.TeamSlug + "/" + acct.ProjectName + "/" + repository + "@" + dg.String(), nil
 }
 
+// external: Vercel team and project names can be reused after a transfer.
+func templateResourceID(t sandbox.Target, repo string, digest v1.Hash) string {
+	scope := fmt.Sprintf("%q", []string{t.Options[OptionTeamID], t.Options[OptionProjectID], repo})
+	return fmt.Sprintf("%x@%s", sha256.Sum256([]byte(scope)), digest)
+}
+
 func (d *Driver) RemoveTemplate(ctx context.Context, t sandbox.Target, tpl sandbox.Template) error {
+	if err := ctx.Err(); err != nil {
+		return err
+	}
 	repository, tag, ok := strings.Cut(tpl.Name, ":")
-	if !ok || repository != CustomRepository || !strings.HasPrefix(tag, "ci-") {
+	if repository == RuntimeRepository && strings.HasPrefix(tag, "rt-") {
 		return nil
+	}
+	_, raw, _ := strings.Cut(tpl.ResourceID, "@")
+	digest, err := v1.NewHash(raw)
+	if !ok || repository != CustomRepository || err != nil || digest.Algorithm != "sha256" || tag != "ci-"+digest.Hex[:12] {
+		return sandbox.ErrTemplateIdentity
 	}
 	acct, err := d.account(ctx, t)
 	if err != nil {
-		return err
+		if errors.Is(err, ErrOwnership) || (tpl.ConfigurationChanged && isNotFound(err)) {
+			return errors.Join(sandbox.ErrTemplateIdentity, sandbox.RedactError(err, t.APIKey))
+		}
+		return sandbox.RedactError(err, t.APIKey)
 	}
 	repo := strings.Join([]string{d.registry(), acct.TeamSlug, acct.ProjectName, repository}, "/")
+	if tpl.ResourceID != templateResourceID(t, repo, digest) {
+		return sandbox.ErrTemplateIdentity
+	}
 	auth := &authn.Basic{Username: t.Options[OptionTeamID], Password: t.APIKey}
 	ref, err := d.parseRef(repo + ":" + tag)
 	if err != nil {
 		return err
 	}
-	desc, err := remote.Head(ref, d.remoteOptions(ctx, auth)...)
+	dst, err := d.parseRef(repo + "@" + digest.String())
+	if err != nil {
+		return err
+	}
+	opts := d.remoteOptions(ctx, auth)
+	desc, err := remote.Head(ref, opts...)
+	if err == nil {
+		if desc.Digest != digest {
+			return sandbox.ErrTemplateIdentity
+		}
+		err = remote.Delete(dst, opts...)
+	}
+	if err != nil {
+		if !registryNotFound(err) {
+			return fmt.Errorf("vercel: clean up %s in the team's container registry: %w", tpl.Name, sandbox.RedactError(err, t.APIKey))
+		}
+		if tpl.ConfigurationChanged {
+			return sandbox.ErrTemplateIdentity
+		}
+	}
+	// external: A registry may hide the tag before it finishes removing the manifest.
+	_, err = remote.Head(dst, opts...)
 	if registryNotFound(err) {
 		return nil
 	}
 	if err != nil {
-		return fmt.Errorf("vercel: read %s in the team's container registry: %w", tpl.Name, err)
+		return fmt.Errorf("vercel: verify removal of %s: %w", tpl.Name, sandbox.RedactError(err, t.APIKey))
 	}
-	dst, err := d.parseRef(repo + "@" + desc.Digest.String())
-	if err != nil {
-		return err
-	}
-	if err := remote.Delete(dst, d.remoteOptions(ctx, auth)...); err != nil && !registryNotFound(err) {
-		return fmt.Errorf("vercel: delete %s from the team's container registry: %w", tpl.Name, err)
-	}
-	return nil
+	return fmt.Errorf("vercel: the registered manifest for %s is still present", tpl.Name)
 }
 
 func registryNotFound(err error) bool {
@@ -228,32 +404,48 @@ func registryNotFound(err error) bool {
 	return errors.As(err, &te) && te.StatusCode == http.StatusNotFound
 }
 
-func (d *Driver) waitImageReady(ctx context.Context, t sandbox.Target, repository, tag string, rec sandbox.Template) error {
+func (d *Driver) waitImageReady(ctx context.Context, t sandbox.Target, repository, tag string, digest v1.Hash, rec sandbox.Template) error {
 	path := "/v1/vcr/repository/" + url.PathEscape(repository) + "/tags/" + url.PathEscape(tag)
 	q := url.Values{"projectId": {t.Options[OptionProjectID]}}
 	for {
 		var res struct {
-			Status string `json:"status"`
-			Tag    *struct {
-				Status string `json:"status"`
+			Status         string `json:"status"`
+			ManifestDigest string `json:"manifestDigest"`
+			Tag            *struct {
+				Status         string `json:"status"`
+				Name           string `json:"name"`
+				Tag            string `json:"tag"`
+				ManifestDigest string `json:"manifestDigest"`
 			} `json:"tag"`
 		}
 		err := d.do(ctx, t, http.MethodGet, path, q, nil, &res)
 		if err != nil {
+			err = fmt.Errorf("vercel: read the image status: %w", err)
 			if isAuth(err) {
-				return d.recordFailure(ctx, t, rec, fmt.Errorf("vercel: read the image status: %w", err))
+				return d.recordFailure(ctx, t, rec, err)
 			}
-			return nil
+			return err
+		}
+		if res.ManifestDigest != "" && res.ManifestDigest != digest.String() {
+			return sandbox.ErrTemplateIdentity
 		}
 		status := res.Status
-		if res.Tag != nil {
-			status = res.Tag.Status
+		if got := res.Tag; got != nil {
+			if (got.Tag != "" && got.Tag != tag) || (got.Name != "" && got.Name != tag) ||
+				(got.ManifestDigest != "" && got.ManifestDigest != digest.String()) ||
+				(status != "" && !strings.EqualFold(got.Status, status)) {
+				return sandbox.ErrTemplateIdentity
+			}
+			status = got.Status
 		}
 		switch strings.ToLower(status) {
-		case "ready", "unoptimized", "":
+		case "ready", "unoptimized":
 			return nil
 		case "errored":
 			return d.recordFailure(ctx, t, rec, fmt.Errorf("vercel: the container registry failed to prepare %s", rec.Name))
+		case "preparing":
+		default:
+			return errors.New("vercel: missing or unknown image preparation status")
 		}
 		select {
 		case <-ctx.Done():
@@ -263,15 +455,8 @@ func (d *Driver) waitImageReady(ctx context.Context, t sandbox.Target, repositor
 	}
 }
 
-func (d *Driver) record(ctx context.Context, t sandbox.Target, rec sandbox.Template) {
-	if d.Templates != nil {
-		_ = d.Templates.RecordSandboxTemplate(ctx, t, rec)
-	}
-}
-
 func (d *Driver) recordFailure(ctx context.Context, t sandbox.Target, rec sandbox.Template, err error) error {
 	err = sandbox.RedactError(err, t.APIKey)
 	rec.Status, rec.Error = "failed", err.Error()
-	d.record(ctx, t, rec)
-	return err
+	return errors.Join(err, sandbox.RecordTemplate(ctx, d.Templates, t, rec))
 }

@@ -13,10 +13,12 @@ import (
 	"net/url"
 	"os"
 	"slices"
+	"strconv"
 	"strings"
 	"sync"
 	"time"
 
+	"github.com/go-logr/logr"
 	"github.com/jackc/pgx/v5"
 	"github.com/prometheus/client_golang/prometheus"
 	"github.com/prometheus/client_golang/prometheus/collectors"
@@ -24,6 +26,7 @@ import (
 	"google.golang.org/grpc"
 	"google.golang.org/grpc/credentials"
 	"sigs.k8s.io/controller-runtime/pkg/client"
+	ctrllog "sigs.k8s.io/controller-runtime/pkg/log"
 
 	"github.com/opengent7/opengent/server/internal/modelgateway/catalog"
 	"github.com/opengent7/opengent/server/internal/modelgateway/replay"
@@ -54,6 +57,7 @@ import (
 	"github.com/opengent7/opengent/server/internal/objectstore"
 	"github.com/opengent7/opengent/server/internal/pkg/clock"
 	"github.com/opengent7/opengent/server/internal/pkg/errs"
+	"github.com/opengent7/opengent/server/internal/pkg/ids"
 	"github.com/opengent7/opengent/server/internal/provider"
 	"github.com/opengent7/opengent/server/internal/provider/instancetunnel"
 	"github.com/opengent7/opengent/server/internal/provider/k8s"
@@ -69,6 +73,7 @@ import (
 	"github.com/opengent7/opengent/server/internal/ratelimit"
 	"github.com/opengent7/opengent/server/internal/registry"
 	"github.com/opengent7/opengent/server/internal/runtimeagent"
+	"github.com/opengent7/opengent/server/internal/runtimeagent/adapter"
 	"github.com/opengent7/opengent/server/internal/secret"
 	"github.com/opengent7/opengent/server/internal/service"
 	"github.com/opengent7/opengent/server/internal/store"
@@ -304,8 +309,10 @@ func NewServerHandler(ctx context.Context, cfg *config.Server, db *store.Store,
 	return s.Handler, nil
 }
 
+var controllerLoggerOnce sync.Once
+
 func BuildServer(ctx context.Context, cfg *config.Server, db *store.Store,
-	argon auth.Argon2Params, logger *slog.Logger,
+	argon auth.Argon2Params, logger *slog.Logger, extensions ...sandbox.Registration,
 ) (*Server, error) {
 	clk := clock.Real{}
 	seed, err := cfg.Auth.SigningKeySeed()
@@ -515,14 +522,14 @@ func BuildServer(ctx context.Context, cfg *config.Server, db *store.Store,
 		if err != nil {
 			return cfg, err
 		}
-		if ovs, ovErr := cliOverrides.InstanceOverridesForConfig(ctx, inst, cfg); ovErr != nil {
-			logger.WarnContext(ctx, "load runtime cli overrides failed; preserving existing overrides", "instance_id", inst.ID, "error", ovErr)
-			cfg.PreserveCLIOverrides = true
-		} else {
-			cfg.CLIOverrides = ovs
-		}
 		if agentPackages != nil {
-			cfg.AgentPackages, cfg.AgentPackageSkips = agentPackages.ConfigPackages(ctx, inst)
+			cfg.AgentPackages, cfg.AgentPackageSkips, err = agentPackages.ConfigPackagesForImage(ctx, inst, cfg.ImageCLIVersions)
+			if err != nil {
+				return cfg, err
+			}
+		}
+		if err := cliOverrides.ApplyInstanceOverridesForConfig(ctx, inst, &cfg); err != nil {
+			return cfg, err
 		}
 		cfg.Capabilities, err = caps.InstancePayloadWithReadiness(ctx, inst, opts.MCPGateway, domain.SecretDeliveryReadiness{
 			UserIsolation:        opts.UserIsolation,
@@ -532,7 +539,7 @@ func BuildServer(ctx context.Context, cfg *config.Server, db *store.Store,
 		})
 		return cfg, err
 	}
-	instanceTunnels := service.NewInstanceTunnelService(db, clk, install, logger.With("component", "instance-tunnel"))
+	instanceTunnels := service.NewInstanceTunnelService(db, clk, install, logger.With("component", "instance-tunnel")).WithAudit(rec)
 	modelGateway, gwClient, err := buildModelGateway(cfg, db, credClient, rec, box, logger)
 	if err != nil {
 		return nil, err
@@ -551,6 +558,8 @@ func BuildServer(ctx context.Context, cfg *config.Server, db *store.Store,
 	}
 	instanceTunnels.SetOperationWake(lc.Queue.WakeOperation)
 	modelGateway.WithModelSync(notifier, clk, cfg.ModelGateway.ModelSyncInterval, logger.With("component", "model-sync"))
+	t3Policies.SetPolicyRuntime(lc.Controller.RuntimeStatus, cfg.ModelGateway.Enabled)
+	lc.Controller.SetReadyPolicyReconciler(t3Policies.ReconcileReadyPolicy)
 	lc.Controller.SetModelSyncSweeper(modelGateway)
 	lc.Controller.SetSubscriptionSweeper(modelGateway)
 	lc.Controller.SetModelProviderTestSweeper(providers.WithAutoTest(cfg.ModelProviders.AutoTestInterval, logger.With("component", "model-provider-test")))
@@ -592,10 +601,14 @@ func BuildServer(ctx context.Context, cfg *config.Server, db *store.Store,
 	}
 	lc.Sandboxes.Lookup = targets.SandboxTarget
 	lc.NodeProvider.Client = func(ctx context.Context, tenantID, targetID string) (client.Client, error) {
-		if !lc.TargetTypes.kubernetes(ctx, tenantID, targetID) {
+		switch lc.TargetTypes.typeOf(ctx, tenantID, targetID) {
+		case "kubernetes":
+			return targets.K8sAPIClient(ctx, tenantID, targetID)
+		case "":
+			return nil, errors.New("target type unavailable")
+		default:
 			return nil, nil
 		}
-		return targets.K8sAPIClient(ctx, tenantID, targetID)
 	}
 	lc.Controller.SetK8sModeBVerifier(func(ctx context.Context, inst sqlc.AgentInstance) (bool, bool, error) {
 		if !inst.TargetID.Valid || inst.TargetID.String == "" {
@@ -605,11 +618,11 @@ func BuildServer(ctx context.Context, cfg *config.Server, db *store.Store,
 		if err := db.WithScope(ctx, store.Scope{Platform: true, ReadOnly: true}, func(q *sqlc.Queries) error {
 			var qerr error
 			target, qerr = q.GetTarget(ctx, sqlc.GetTargetParams{TenantID: inst.TenantID, ID: inst.TargetID.String})
+			if errors.Is(qerr, pgx.ErrNoRows) {
+				target, qerr = q.GetTarget(ctx, sqlc.GetTargetParams{TenantID: ids.PoolTenant, ID: inst.TargetID.String})
+			}
 			return qerr
 		}); err != nil {
-			if errors.Is(err, pgx.ErrNoRows) {
-				return false, false, nil
-			}
 			return false, false, err
 		}
 		if target.Type != "kubernetes" || target.AccessMode != service.AccessModeAPI {
@@ -643,26 +656,50 @@ func BuildServer(ctx context.Context, cfg *config.Server, db *store.Store,
 		CheckRedirect: noRedirect,
 	}
 	sandboxPublicHTTP := &http.Client{Transport: egress.GuardPublicTransport(nil, nil), CheckRedirect: noRedirect}
-	osb := &opensandbox.Driver{Allow: allow, HTTP: sandboxSelfHostedHTTP}
+	osb := &opensandbox.Driver{
+		Allow: allow, HTTP: sandboxSelfHostedHTTP,
+		WithDispatch: func(ctx context.Context, target sandbox.Target, instance provider.Instance, attemptID string, fenceSeq uint64, action func(context.Context) error) error {
+			if action == nil {
+				return opensandbox.ErrDispatchRejected
+			}
+			if err := verifyOpenSandboxDispatch(ctx, db, target, instance, attemptID, fenceSeq); err != nil {
+				return fmt.Errorf("%w: %w", opensandbox.ErrDispatchRejected, err)
+			}
+			return action(ctx)
+		},
+	}
 	e2bd := &e2b.Driver{Allow: allow, HTTP: sandboxSelfHostedHTTP, SaaSHTTP: sandboxPublicHTTP, Templates: targets, PlatformEgress: cfg.Sandbox.E2BPlatformEgress, SessionCap: cfg.Sandbox.E2BSessionCap}
 	cube := &cubesandbox.Driver{Allow: allow, HTTP: sandboxSelfHostedHTTP, Templates: targets}
 	spc := &space.Driver{Allow: allow, HTTP: sandboxSelfHostedHTTP, Templates: targets}
 	dtn := &daytona.Driver{Allow: allow, HTTP: sandboxPublicHTTP, Templates: targets}
-	vcl := &vercel.Driver{Allow: allow, HTTP: sandboxPublicHTTP, ServerName: install.ServerName, Templates: targets, PlatformEgress: cfg.Sandbox.VercelPlatformEgress}
+	vcl := &vercel.Driver{Allow: allow, HTTP: sandboxPublicHTTP, ServerName: install.ServerName, Templates: targets, Proofs: targets, PlatformEgress: cfg.Sandbox.VercelPlatformEgress}
 	drivers := map[string]sandbox.Driver{
 		domain.SandboxDriverOpenSandbox: osb, domain.SandboxDriverE2B: e2bd,
 		domain.SandboxDriverCubeSandbox: cube, domain.SandboxDriverSpace: spc,
 		domain.SandboxDriverDaytona: dtn, domain.SandboxDriverVercel: vcl,
 	}
-	targetDrivers := make(map[string]service.SandboxDriver, len(drivers))
-	for name, d := range drivers {
-		lc.Sandboxes.Drivers[name] = d
-		targetDrivers[name] = d
+	registrations := make([]sandbox.Registration, 0, len(drivers))
+	for _, desc := range domain.AllSandboxDriverDescriptors() {
+		d, ok := drivers[desc.Driver]
+		if !ok {
+			return nil, fmt.Errorf("sandbox registry has no implementation for trusted driver %q", desc.Driver)
+		}
+		registrations = append(registrations, sandbox.Registration{Descriptor: desc, Driver: d})
 	}
-	targets.SetSandboxDrivers(targetDrivers)
+	driverRegistry, err := sandbox.NewRegistry(append(registrations, extensions...))
+	if err != nil {
+		return nil, fmt.Errorf("build sandbox registry: %w", err)
+	}
+	if err := lc.Sandboxes.SetRegistry(driverRegistry); err != nil {
+		return nil, fmt.Errorf("configure sandbox router registry: %w", err)
+	}
+	if err := targets.SetSandboxRegistry(driverRegistry); err != nil {
+		return nil, fmt.Errorf("configure target sandbox registry: %w", err)
+	}
 	var renewableDrivers []string
-	for name, d := range drivers {
-		if _, ok := d.(sandbox.Renewer); ok {
+	for _, name := range driverRegistry.Keys() {
+		registration, _ := driverRegistry.Lookup(name)
+		if _, ok := registration.Driver.(sandbox.Renewer); ok {
 			renewableDrivers = append(renewableDrivers, name)
 		}
 	}
@@ -676,10 +713,15 @@ func BuildServer(ctx context.Context, cfg *config.Server, db *store.Store,
 	if images.Egress == "" {
 		images.Egress = "registry.cn-hangzhou.aliyuncs.com/opengent/egress:" + version.Version
 	}
-	k8sAPI := service.NewK8sAPIRunner(targets, images, cfg.Lifecycle.ScheduleTimeout, logger.With("component", "k8s-api"))
+	k8sLogger := logger.With("component", "k8s-api")
+	controllerLoggerOnce.Do(func() {
+		ctrllog.SetLogger(logr.FromSlogHandler(k8sLogger.Handler()))
+	})
+	k8sAPI := service.NewK8sAPIRunner(targets, images, cfg.Lifecycle.ScheduleTimeout, k8sLogger)
 	pairing := service.NewTrustedIssuer(db, assertions, lc.Controller)
 	instances := service.NewInstanceService(db, rec, clk, lc.Queue, service.ConnectOptions{
-		Pairing: pairing, EnvDomain: cfg.HTTP.EnvDomain, EnvScheme: cfg.HTTP.EnvScheme, EnvPort: cfg.HTTP.EnvPort,
+		RuntimeStatus: lc.Controller.RuntimeStatus,
+		Pairing:       pairing, EnvDomain: cfg.HTTP.EnvDomain, EnvScheme: cfg.HTTP.EnvScheme, EnvPort: cfg.HTTP.EnvPort,
 		PreviewDomain: cfg.HTTP.PreviewDomain, IDE: lc.Controller, Sessions: lc.Controller, Logs: lc.Controller,
 		SandboxRenew: func(ctx context.Context, inst provider.Instance) error {
 			if lc.TargetTypes.typeOf(ctx, inst.TenantID, inst.TargetID) != "sandbox" {
@@ -717,6 +759,7 @@ func BuildServer(ctx context.Context, cfg *config.Server, db *store.Store,
 		return lc.TargetTypes.typeOf(ctx, inst.TenantID, inst.TargetID.String)
 	}, logger.With("component", "agent-packages"))
 	instances.SetAgentPackageDelivery(agentPackages)
+	t3Policies.SetAgentPackageDelivery(agentPackages)
 	agentPackages.SetAudit(rec)
 	agentPackages.SetPresignTTL(cfg.Agents.ArtifactPresignTTL)
 	lc.Controller.SetAgentPackageSource(agentPackages.EnsurePackages)
@@ -742,7 +785,7 @@ func BuildServer(ctx context.Context, cfg *config.Server, db *store.Store,
 	}
 	onRuntimeDefault := func(ctx context.Context, rv sqlc.RuntimeVersion) {
 		if cfg.Lifecycle.PrewarmSandboxTemplates {
-			targets.PrepareDefaultRuntimeTemplates(context.WithoutCancel(ctx), rv)
+			targets.PrepareDefaultRuntimeTemplates(ctx, rv)
 		}
 	}
 	onRuntimePublished := func(ctx context.Context, rv sqlc.RuntimeVersion) {
@@ -807,6 +850,7 @@ func BuildServer(ctx context.Context, cfg *config.Server, db *store.Store,
 	otlpExporters := service.NewOTLPExporterService(db, rec, box, logger.With("component", "otlp"))
 	providerPolicies := service.NewProviderPolicyService(db, rec, cfg.ModelGateway.Enabled, cfg.ModelGateway.PublicURL)
 	providerPolicies.SetInstanceSyncer(lc.Queue)
+	t3Policies.SetInstanceSyncer(lc.Queue)
 	providerPolicies.SetEgressQueue(lc.Queue)
 	providerPolicies.SetNotifier(notifier)
 	providerPolicies.SetClock(clk)
@@ -835,7 +879,8 @@ func BuildServer(ctx context.Context, cfg *config.Server, db *store.Store,
 		limiters.New("signup", cfg.Signup.RateLimit, time.Hour), authSvc, cfg.Signup, logger.With("component", "signup"))
 	signups.SetVerifyLimiter(limiters.New("signup:verify", cfg.Auth.LoginRateLimit, cfg.Auth.LoginRateWindow))
 	api := &handler.API{
-		DB: db, Auth: authSvc, Me: service.NewMeService(db, rec).SetPortPreviewsEnabled(cfg.HTTP.PreviewDomain != ""), Clock: clk,
+		InstanceClientVersionHeader: cfg.HTTP.InstanceClientVersionHeader,
+		DB:                          db, Auth: authSvc, Me: service.NewMeService(db, rec).SetPortPreviewsEnabled(cfg.HTTP.PreviewDomain != ""), Clock: clk,
 		Tenants: tenants, Projects: service.NewProjectService(db, rec, lc.Queue, snapshots),
 		Members:          members,
 		ServiceAccounts:  service.NewSAService(db, rec, clk),
@@ -879,7 +924,7 @@ func BuildServer(ctx context.Context, cfg *config.Server, db *store.Store,
 		OTLPExporters:        otlpExporters,
 		Platform: service.NewPlatformService(db, rec, service.DeploymentInfo{
 			PublicURL: cfg.HTTP.PublicURL, EnvDomain: cfg.HTTP.EnvDomain, RelayAvailable: install.RelayAvailable(),
-			SandboxDrivers: slices.Sorted(maps.Keys(lc.Sandboxes.Drivers)),
+			SandboxDrivers: driverRegistry.Keys(),
 		}).SetComponentStatus(service.PlatformComponentConfig{
 			DB:                   db,
 			Queue:                lc.Runner,
@@ -952,23 +997,7 @@ func BuildServer(ctx context.Context, cfg *config.Server, db *store.Store,
 			T3EphemeralReady:     opts.T3EphemeralReady,
 		})
 	})
-	lc.Controller.SetModelSource(func(ctx context.Context, inst sqlc.AgentInstance, opts lifecycle.ConfigOptions) (runtimeagent.ModelsRequest, bool, error) {
-		models, ok, err := providers.InstanceGatewayModels(ctx, inst, opts)
-		if err != nil || !ok || !opts.ProviderHotReload || acpAgents == nil {
-			return models, ok, err
-		}
-		agents, aerr := acpAgents.InstanceAgentsForConfig(ctx, inst, runtimeagent.ConfigRequest{
-			ModelGatewayOnly: true,
-			ModelProviders:   models.ModelProviders,
-		})
-		if aerr != nil {
-			logger.WarnContext(ctx, "resolve acp agents for hot model sync", "instance_id", inst.ID, "error", aerr)
-			return models, ok, nil
-		}
-		models.ACPAgentsSet = true
-		models.ACPAgents = agents
-		return models, true, nil
-	})
+	lc.Controller.SetModelSource(gatewayModelSource(providers.InstanceGatewayModels, acpAgents.InstanceAgentsForConfig))
 	caps.SetSyncer(lc.Queue)
 	tenants.SetCapabilitySyncer(lc.Queue)
 	caps.SetEgress(egressSvc)
@@ -1027,6 +1056,61 @@ func BuildServer(ctx context.Context, cfg *config.Server, db *store.Store,
 	lc.Controller.SetSnapshotScheduler(snapshotSchedule)
 	builtOK = true
 	return &Server{Registry: registrySvc, TenantDomains: tenantDomains, RuntimeRollouts: runtimeRollouts, RuntimeVerifications: runtimeVerifications, Evals: evals, Reclaim: reclaim, BreakGlass: breakGlass, EphemeralSweeper: ephemeralSweeper, TenantDeletion: tenantDeletion, SnapshotSchedule: snapshotSchedule, ModelSync: modelGateway, ModelProviders: providers, Handler: h, Nodes: nodes, InstanceTunnels: instanceTunnels, Targets: targets, Egress: egressSvc, CA: ca, Lifecycle: lc, Bus: bus, DB: db, K8sAPI: k8sAPI, SandboxRenewer: renewer, SandboxHealth: sandboxHealth, SandboxSessions: sandboxSessions, retryRuntimeBootstrap: retryBootstrap, closeLimiters: limiters.Close}, nil
+}
+
+func gatewayModelSource(source lifecycle.ModelSource, resolve func(context.Context, sqlc.AgentInstance, runtimeagent.ConfigRequest) ([]adapter.ACPAgent, error)) lifecycle.ModelSource {
+	return func(ctx context.Context, inst sqlc.AgentInstance, opts lifecycle.ConfigOptions) (runtimeagent.ModelsRequest, bool, error) {
+		models, ok, err := source(ctx, inst, opts)
+		if err != nil || !ok || !opts.ProviderHotReload {
+			return models, ok, err
+		}
+		agents, aerr := resolve(ctx, inst, runtimeagent.ConfigRequest{
+			ModelGatewayOnly: true,
+			ModelProviders:   models.ModelProviders,
+		})
+		if aerr != nil {
+			return runtimeagent.ModelsRequest{}, false, fmt.Errorf("resolve ACP agents for model sync: %w", aerr)
+		}
+		models.ACPAgentsSet = true
+		models.ACPAgents = agents
+		return models, true, nil
+	}
+}
+
+func verifyOpenSandboxDispatch(ctx context.Context, db *store.Store, target sandbox.Target, instance provider.Instance, attemptID string, fenceSeq uint64) error {
+	if target.TenantID == "" || target.ID == "" || instance.ID == "" || instance.TenantID != target.TenantID ||
+		instance.ProjectID == "" || instance.TargetID != target.ID || fenceSeq == 0 || target.Driver != domain.SandboxDriverOpenSandbox {
+		return errors.New("opensandbox dispatch is missing trusted identity or fencing data")
+	}
+	opID, attemptText, ok := strings.Cut(attemptID, ".")
+	attempt, err := strconv.ParseInt(attemptText, 10, 32)
+	if !ok || opID == "" || err != nil || attempt <= 0 || strconv.FormatInt(attempt, 10) != attemptText {
+		return errors.New("opensandbox dispatch attempt is invalid")
+	}
+	return db.WithScope(ctx, store.Scope{TenantID: target.TenantID}, func(q *sqlc.Queries) error {
+		current, err := q.LockInstance(ctx, sqlc.LockInstanceParams{TenantID: target.TenantID, ID: instance.ID})
+		if err != nil {
+			return err
+		}
+		if current.ProjectID != instance.ProjectID || !current.TargetID.Valid || current.TargetID.String != target.ID || current.Revision <= 0 || uint64(current.Revision) != fenceSeq {
+			return errors.New("opensandbox placement or dispatch fence is stale")
+		}
+		cfg, err := q.GetTargetSandboxConfig(ctx, sqlc.GetTargetSandboxConfigParams{TenantID: target.TenantID, TargetID: target.ID})
+		if err != nil {
+			return err
+		}
+		if cfg.Driver != target.Driver || cfg.ConfigurationRevision != target.ConfigurationRevision {
+			return errors.New("opensandbox configuration changed before dispatch")
+		}
+		op, err := q.GetLatestOperation(ctx, sqlc.GetLatestOperationParams{TenantID: target.TenantID, InstanceID: instance.ID})
+		if err != nil {
+			return err
+		}
+		if op.ID != opID || op.Status != lifecycle.OpStatusRunning || !strings.HasPrefix(op.Phase, "await_") || int64(op.Attempts) != attempt || op.CancelRequestedAt.Valid || op.WithdrawReason != "" || op.NodeResult != "" {
+			return errors.New("opensandbox dispatch operation is no longer current")
+		}
+		return nil
+	})
 }
 
 func buildModelGateway(cfg *config.Server, db *store.Store, credClient *gateway.ConnectionTestClient, rec *audit.Recorder, box *secret.Box, logger *slog.Logger) (*service.ModelGatewayService, *gateway.ConnectionTestClient, error) {
@@ -1140,13 +1224,10 @@ func (t *targetTypes) sandbox(ctx context.Context, tenantID, targetID string) bo
 	return t.typeOf(ctx, tenantID, targetID) == "sandbox"
 }
 
-func (t *targetTypes) kubernetes(ctx context.Context, tenantID, targetID string) bool {
-	return t.typeOf(ctx, tenantID, targetID) == "kubernetes"
-}
-
 func (t *targetTypes) typeOf(ctx context.Context, tenantID, targetID string) string {
+	key := tenantID + "\x00" + targetID
 	t.mu.Lock()
-	typ, ok := t.types[targetID]
+	typ, ok := t.types[key]
 	t.mu.Unlock()
 	if !ok {
 		err := t.db.WithScope(ctx, store.Scope{TenantID: tenantID}, func(q *sqlc.Queries) error {
@@ -1158,7 +1239,7 @@ func (t *targetTypes) typeOf(ctx context.Context, tenantID, targetID string) str
 			return ""
 		}
 		t.mu.Lock()
-		t.types[targetID] = typ
+		t.types[key] = typ
 		t.mu.Unlock()
 	}
 	return typ

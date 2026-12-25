@@ -1,8 +1,13 @@
+import {
+  isStaleSandboxRevision,
+  type SandboxRevision,
+} from "~/features/machines/sandboxCapabilities";
 import type { components } from "@opengent/sdk";
 import { TriangleAlertIcon } from "~/components/icons";
 import { useState } from "react";
 import { useTranslation } from "react-i18next";
 
+import { ErrorAlert } from "~/components/ErrorAlert";
 import { api } from "~/api/client";
 import { HelpTip } from "~/components/HelpTip";
 import { Alert, AlertDescription, AlertTitle } from "~/components/ui/alert";
@@ -53,8 +58,10 @@ function intInRange(v: string, lo: number, hi: number): boolean {
 
 type SandboxTargetSettingsEditorProps = {
   tenant: string;
+  revision?: SandboxRevision;
   targetId: string;
   driver: string;
+  schema?: components["schemas"]["SandboxConfigurationSchema"];
   settings: Settings;
   driverCustomImage: boolean;
 };
@@ -62,13 +69,16 @@ type SandboxTargetSettingsEditorProps = {
 export function SandboxTargetSettingsEditor({
   tenant,
   targetId,
+  revision,
   driver,
+  schema,
   settings,
   driverCustomImage,
 }: SandboxTargetSettingsEditorProps) {
   const { t } = useTranslation(["machines", "common"]);
   const strictSupported = supportsStrictChecks(driver);
-  const snapshotSettings = hasSnapshotSettings(settings);
+  const snapshotSettings = schema?.supports_snapshot_settings ?? hasSnapshotSettings(settings);
+  const shapeSupported = schema?.supports_resource_shape ?? snapshotSettings;
   const [strict, setStrict] = useState(settings.strict_account_checks ?? false);
   const [customImages, setCustomImages] = useState(settings.custom_images ?? true);
   const [retention, setRetention] = useState(String(settings.snapshot_retention ?? 1));
@@ -80,29 +90,37 @@ export function SandboxTargetSettingsEditor({
   if (strict !== (settings.strict_account_checks ?? false)) patch.strict_account_checks = strict;
   if (customImages !== (settings.custom_images ?? true)) patch.custom_images = customImages;
   if (snapshotSettings) {
-    if (retentionValid && Number(retention) !== settings.snapshot_retention)
+    if (retentionValid && Number(retention) !== (settings.snapshot_retention ?? 1))
       patch.snapshot_retention = Number(retention);
-    if (expirationValid && Number(expiration) !== settings.snapshot_expiration_days)
+    if (expirationValid && Number(expiration) !== (settings.snapshot_expiration_days ?? 0))
       patch.snapshot_expiration_days = Number(expiration);
-    if (shape !== settings.resource_shape) patch.resource_shape = shape;
   }
+  if (shapeSupported && shape !== (settings.resource_shape ?? "round_up"))
+    patch.resource_shape = shape;
   const dirty = Object.keys(patch).length > 0;
   const save = useApiMutation({
     mutationFn: () =>
       api.targets.update({
         path: { target: targetId },
         headers: tenantHeaders(tenant),
-        body: { sandbox_settings: patch },
+        body: { ...revision, sandbox_settings: patch },
       }),
     invalidate: [machineKeys.targets(tenant)],
     success: t("machines:targetSettings.saved"),
+    toastError: false,
   });
-  if (!strictSupported && !driverCustomImage && !snapshotSettings) {
+  if (!strictSupported && !driverCustomImage && !snapshotSettings && !shapeSupported) {
     return null;
   }
   return (
     <div className="flex flex-col gap-3">
       <p className="text-xs font-medium">{t("machines:targetSettings.title")}</p>
+      {save.error ? (
+        <ErrorAlert
+          error={save.error}
+          message={isStaleSandboxRevision(save.error) ? t("machines:sandbox.stale") : undefined}
+        />
+      ) : null}
       <FieldGroup>
         {strictSupported ? (
           <Field orientation="horizontal">
@@ -189,24 +207,26 @@ export function SandboxTargetSettingsEditor({
                 </AlertDescription>
               </Alert>
             ) : null}
-            <Field>
-              <div className="flex items-center gap-1.5">
-                <FieldLabel>{t("machines:targetSettings.resourceShape")}</FieldLabel>
-                <HelpTip content={t(`machines:targetSettings.resourceShapeHelp.${shape}`)} />
-              </div>
-              <OptionSelect
-                label={t("machines:targetSettings.resourceShape")}
-                value={shape}
-                disabled={save.isPending}
-                className="w-72"
-                options={RESOURCE_SHAPES.map((v) => ({
-                  value: v,
-                  label: t(`machines:targetSettings.resourceShapes.${v}`),
-                }))}
-                onChange={(v) => setShape(v as ResourceShape)}
-              />
-            </Field>
           </>
+        ) : null}
+        {shapeSupported ? (
+          <Field>
+            <div className="flex items-center gap-1.5">
+              <FieldLabel>{t("machines:targetSettings.resourceShape")}</FieldLabel>
+              <HelpTip content={t(`machines:targetSettings.resourceShapeHelp.${shape}`)} />
+            </div>
+            <OptionSelect
+              label={t("machines:targetSettings.resourceShape")}
+              value={shape}
+              disabled={save.isPending}
+              className="w-72"
+              options={RESOURCE_SHAPES.map((v) => ({
+                value: v,
+                label: t(`machines:targetSettings.resourceShapes.${v}`),
+              }))}
+              onChange={(v) => setShape(v as ResourceShape)}
+            />
+          </Field>
         ) : null}
       </FieldGroup>
       {dirty || !retentionValid || !expirationValid ? (
@@ -215,7 +235,13 @@ export function SandboxTargetSettingsEditor({
           <div>
             <Button
               size="sm"
-              disabled={!dirty || !retentionValid || !expirationValid || save.isPending}
+              disabled={
+                !dirty ||
+                !retentionValid ||
+                !expirationValid ||
+                save.isPending ||
+                isStaleSandboxRevision(save.error)
+              }
               onClick={() => save.mutate()}
             >
               {save.isPending ? <Spinner data-icon="inline-start" /> : null}

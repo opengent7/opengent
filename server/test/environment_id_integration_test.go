@@ -363,7 +363,7 @@ func TestEnvironmentIDEventsAndEpochResync(t *testing.T) {
 	}
 	openCtx := auth.WithIdentity(tenant.With(ctx, tenant.Scope{
 		TenantID: w.tenantA, Slug: w.slugA, Status: "active", Role: "member",
-	}), auth.Identity{UserID: owner})
+	}), auth.Identity{UserID: owner, SessionID: sessionIDOf(t, w.memberA, owner)})
 	streamCtx, cancelStream := context.WithCancel(openCtx)
 	defer cancelStream()
 	eventSvc := service.NewEventService(db, idleEventBus{}, slog.New(slog.DiscardHandler))
@@ -918,7 +918,7 @@ func TestSSEResyncPreservesSameProjectWarningsAndPostRolloutWarnings(t *testing.
 	}
 	openCtx := auth.WithIdentity(tenant.With(ctx, tenant.Scope{
 		TenantID: w.tenantA, Slug: w.slugA, Status: "active", Role: "member",
-	}), auth.Identity{UserID: owner})
+	}), auth.Identity{UserID: owner, SessionID: sessionIDOf(t, w.memberA, owner)})
 	streamCtx, cancelStream := context.WithCancel(openCtx)
 	defer cancelStream()
 	eventSvc := service.NewEventService(db, idleEventBus{}, slog.New(slog.DiscardHandler))
@@ -1514,5 +1514,13 @@ func TestSSEResyncPreservesSameProjectWarningsAndPostRolloutWarnings(t *testing.
 	rSecond, ok := restoreStream.Next(restoreReadCtx, nil, nil)
 	if !ok || rSecond.Type != "instance.warning" || rSecond.Seq != warnAfterRestore {
 		t.Fatalf("future cursor second event = ok:%v ev:%+v, want instance.warning seq=%d", ok, rSecond, warnAfterRestore)
+	}
+
+	expect(t, c.do(http.MethodPost, "/auth/logout", nil, bearer(w.memberA)), http.StatusNoContent, "")
+	rollout(domain.EnvironmentIDRolloutComplete)
+	revokedCtx, cancelRevoked := context.WithTimeout(restoreCtx, 3*time.Second)
+	defer cancelRevoked()
+	if ev, ok := restoreStream.Next(revokedCtx, nil, nil); ok || revokedCtx.Err() != nil {
+		t.Fatalf("revoked stream must close before resync: ok=%v event=%+v err=%v", ok, ev, revokedCtx.Err())
 	}
 }

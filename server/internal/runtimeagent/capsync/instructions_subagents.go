@@ -169,6 +169,11 @@ func subagentFileExt(agent string) (string, bool) {
 	}
 }
 
+func SupportsSubagents(agent string) bool {
+	_, ok := subagentFileExt(agent)
+	return ok
+}
+
 func SyncSubagents(e Env, dirRel, agent string, items []Subagent, managedOnly bool) error {
 	ext, ok := subagentFileExt(agent)
 	if !ok {

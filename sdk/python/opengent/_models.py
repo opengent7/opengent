@@ -9,7 +9,7 @@ from uuid import UUID
 
 from attrs import define
 
-from ._types import UNSET, Unset, _ExtraModel, _IntEnum, _Model, _StrEnum
+from ._types import UNSET, Unset, _ExtraModel, _IntEnum, _Model, _SandboxDriver, _StrEnum
 
 
 class AddProjectMemberRequestRole(_StrEnum):
@@ -741,6 +741,7 @@ class ErrorCode(_StrEnum):
     SESSION_CHANGED = "SESSION_CHANGED"
     CREDENTIAL_REBIND_REQUIRED = "CREDENTIAL_REBIND_REQUIRED"
     CLIENT_POLICY_BEHIND = "CLIENT_POLICY_BEHIND"
+    T3_POLICY_BLOCKED = "T3_POLICY_BLOCKED"
     CLIENT_UPGRADE_REQUIRED = "CLIENT_UPGRADE_REQUIRED"
     RUNTIME_UPGRADE_REQUIRED = "RUNTIME_UPGRADE_REQUIRED"
 
@@ -2603,6 +2604,7 @@ class ProviderDriverKind(_StrEnum):
     ACPREGISTRY = "acpRegistry"
     ANTIGRAVITY = "antigravity"
     CURSOR = "cursor"
+    GITHUBCOPILOT = "githubCopilot"
     KIRO = "kiro"
     FX = "fx"
     MUSE = "muse"
@@ -2824,7 +2826,7 @@ class SandboxCheckWarningsItem(_StrEnum):
     VERCEL_PLATFORM_IP = "vercel_platform_ip"
 
 
-class SandboxDriverDriver(_StrEnum):
+class SandboxDriverDriver(_SandboxDriver):
     OPENSANDBOX = "opensandbox"
     E2B = "e2b"
     CUBESANDBOX = "cubesandbox"
@@ -2836,6 +2838,17 @@ class SandboxDriverDriver(_StrEnum):
 class SandboxDriverHostingItem(_StrEnum):
     SELF_HOSTED = "self-hosted"
     SAAS = "saas"
+
+
+class SandboxDriverOptionFormat(_StrEnum):
+    TEXT = "text"
+    IDENTIFIER = "identifier"
+    DURATION = "duration"
+
+
+class SandboxDriverOptionStorage(_StrEnum):
+    OPTIONS = "options"
+    EXTRA_OPTIONS = "extra_options"
 
 
 class SandboxDriverSettingsHiddenDriversItem(_StrEnum):
@@ -2862,7 +2875,7 @@ class SandboxPlatformEntryMigration(_StrEnum):
     REBUILD_ON_NEXT_WAKE = "rebuild_on_next_wake"
 
 
-class SandboxTargetConfigDriver(_StrEnum):
+class SandboxTargetConfigDriver(_SandboxDriver):
     OPENSANDBOX = "opensandbox"
     E2B = "e2b"
     CUBESANDBOX = "cubesandbox"
@@ -2881,7 +2894,7 @@ class SandboxTargetConfigHosting(_StrEnum):
     SAAS = "saas"
 
 
-class SandboxTargetInputDriver(_StrEnum):
+class SandboxTargetInputDriver(_SandboxDriver):
     OPENSANDBOX = "opensandbox"
     E2B = "e2b"
     CUBESANDBOX = "cubesandbox"
@@ -3612,7 +3625,7 @@ class UpdateRuntimeRegistrationSettingsRequestPromotionRequiresItem(_StrEnum):
     GATE_B = "gate_b"
 
 
-class UpdateSandboxTargetRequestDriver(_StrEnum):
+class UpdateSandboxTargetRequestDriver(_SandboxDriver):
     OPENSANDBOX = "opensandbox"
     E2B = "e2b"
     CUBESANDBOX = "cubesandbox"
@@ -3818,6 +3831,7 @@ class AgentDefinition(_ExtraModel[Any]):
     acp: Unset | AgentACPSpec = UNSET
     npm_package: Unset | str = UNSET
     upstream_sync_supported: Unset | bool = UNSET
+    invalid_policy_fields: Unset | list[str] = UNSET
     version_policy: Unset | AgentVersionPolicy = UNSET
 
 
@@ -5871,6 +5885,7 @@ class Instance(_ExtraModel[Any]):
     pinned: bool
     created_at: datetime.datetime
     updated_at: datetime.datetime
+    policy_application: Unset | T3PolicyApplication = UNSET
     revision: Unset | int = UNSET
     environment_id: Unset | UUID = UNSET
     environment_url: Unset | str = UNSET
@@ -5932,6 +5947,9 @@ class InstanceAgentVersionOptions(_ExtraModel[Any]):
     default_version: str
     versions: list[InstanceAgentVersionOption]
     resolved_version: Unset | str = UNSET
+    delivered_version: Unset | str = UNSET
+    installed_version: Unset | str = UNSET
+    selected_version_invalid_reason: Unset | str = UNSET
     latest_version: Unset | str = UNSET
     upgrade_available: Unset | bool = UNSET
 
@@ -5996,6 +6014,7 @@ class InstanceContentAccess(_ExtraModel[Any]):
     access: InstanceContentAccessAccess
     scopes: list[str]
     instance: InstanceContentAccessInstance
+    instance_client_version_header: Unset | bool = UNSET
     expires_at: Unset | datetime.datetime = UNSET
     grant_id: Unset | str = UNSET
 
@@ -8647,6 +8666,8 @@ class PlatformT3Policy(_ExtraModel[Any]):
     allow_linked_environments: bool
     managed_settings: PlatformT3PolicyManagedSettings
     allowed_setting_keys: list[str]
+    conflicts: Unset | list[T3PolicyConflict] = UNSET
+    runnable: Unset | bool = UNSET
 
 
 @define
@@ -9289,6 +9310,7 @@ class RuntimeManifest(_ExtraModel[Any]):
     variant: Unset | str = UNSET
     cli_order: Unset | list[str] = UNSET
     clis: Unset | RuntimeManifestClis = UNSET
+    clis_known: Unset | bool = UNSET
     settings_defaults_digest: Unset | str = UNSET
     t3_v2_migrations: Unset | list[int] = UNSET
     controlled_access_v2: Unset | bool = UNSET
@@ -9364,6 +9386,7 @@ class RuntimeVerification(_ExtraModel[Any]):
     created_by: str
     created_at: datetime.datetime
     updated_at: datetime.datetime
+    metadata_revision: Unset | int = UNSET
     instance_id: Unset | str = UNSET
     finished_at: Unset | datetime.datetime = UNSET
 
@@ -9424,6 +9447,9 @@ class RuntimeVersion(_ExtraModel[Any]):
     is_default: bool
     blocked_reason: str
     created_at: datetime.datetime
+    metadata_revision: Unset | int = UNSET
+    controlled_access_v2_known: Unset | bool = UNSET
+    manifest_version: Unset | str = UNSET
     latest_verification: Unset | RuntimeVerificationSummary = UNSET
     installed_clis: Unset | RuntimeVersionInstalledClis = UNSET
     manifest_source: Unset | RuntimeVersionManifestSource = UNSET
@@ -9543,6 +9569,20 @@ class SandboxCheck(_ExtraModel[Any]):
 
 
 @define
+class SandboxConfigurationSchema(_ExtraModel[Any]):
+    uses_traffic_url: bool
+    allows_cluster_egress: bool
+    private_http_allowed: bool
+    saas_requires_https: bool
+    supports_templates: bool
+    supports_session_cap: bool
+    supports_snapshot_settings: bool
+    supports_resource_shape: bool
+    requires_public_entry: bool
+    option_specs: list[SandboxDriverOption]
+
+
+@define
 class SandboxCredential(_ExtraModel[Any]):
     key_last4: str
     check: SandboxCheck
@@ -9552,6 +9592,8 @@ class SandboxCredential(_ExtraModel[Any]):
 @define
 class SandboxCredentialInput(_ExtraModel[Any]):
     api_key: str
+    expected_driver: Unset | str = UNSET
+    if_configuration_revision: Unset | int = UNSET
 
 
 @define
@@ -9561,6 +9603,7 @@ class SandboxDriver(_ExtraModel[Any]):
     capabilities: SandboxCapabilities
     limits: SandboxResourceLimits
     hosting: list[SandboxDriverHostingItem]
+    configuration_schema: Unset | SandboxConfigurationSchema = UNSET
     display_name: Unset | str = UNSET
 
 
@@ -9569,12 +9612,41 @@ class SandboxDriverList(_ExtraModel[Any]):
     items: list[SandboxDriver]
     relay_available: bool
     relay_selectable: bool
+    extension_items: Unset | list[SandboxDriver] = UNSET
+
+
+@define
+class SandboxDriverOption(_ExtraModel[Any]):
+    _wire_names: ClassVar[dict[str, str]] = {"format_": "format"}
+    key: str
+    label: str
+    storage: SandboxDriverOptionStorage
+    required: bool
+    addressing: bool
+    max_length: int
+    format_: SandboxDriverOptionFormat
 
 
 @define
 class SandboxDriverSettings(_ExtraModel[Any]):
     hidden_drivers: list[SandboxDriverSettingsHiddenDriversItem]
+    extension_drivers: Unset | list[SandboxExtensionDriver] = UNSET
+    revision: Unset | int = UNSET
+    extension_changes: Unset | SandboxDriverSettingsExtensionChanges = UNSET
+    if_revision: Unset | int = UNSET
     registered_drivers: Unset | list[str] = UNSET
+
+
+@define
+class SandboxDriverSettingsExtensionChanges(_ExtraModel[bool]):
+    pass
+
+
+@define
+class SandboxExtensionDriver(_ExtraModel[Any]):
+    key: str
+    registered: bool
+    hidden: bool
 
 
 @define
@@ -9623,9 +9695,17 @@ class SandboxTargetConfig(_ExtraModel[Any]):
     platform_entry_migration: SandboxPlatformEntryMigration
     platform_entry_editable: bool
     relay_selectable: bool
+    configuration_revision: Unset | int = UNSET
+    configuration_schema: Unset | SandboxConfigurationSchema = UNSET
+    extra_options: Unset | SandboxTargetConfigExtraOptions = UNSET
     check: Unset | SandboxCheck = UNSET
     sandbox_url: Unset | str = UNSET
     templates: Unset | list[SandboxTemplate] = UNSET
+
+
+@define
+class SandboxTargetConfigExtraOptions(_ExtraModel[str]):
+    pass
 
 
 @define
@@ -9634,6 +9714,7 @@ class SandboxTargetInput(_ExtraModel[Any]):
     hosting: SandboxTargetInputHosting
     endpoint: str
     max_concurrency: int
+    extra_options: Unset | SandboxTargetInputExtraOptions = UNSET
     region: Unset | str = UNSET
     data_processor: Unset | str = UNSET
     acknowledge_data_processing: Unset | bool = UNSET
@@ -9643,6 +9724,11 @@ class SandboxTargetInput(_ExtraModel[Any]):
     platform_entry_migration: Unset | SandboxPlatformEntryMigration = UNSET
     options: Unset | SandboxTargetOptions = UNSET
     settings: Unset | SandboxTargetSettings = UNSET
+
+
+@define
+class SandboxTargetInputExtraOptions(_ExtraModel[str]):
+    pass
 
 
 @define
@@ -9784,6 +9870,7 @@ class SetEvalSuiteCaptureResponse(_ExtraModel[Any]):
 @define
 class SetInstanceAgentVersionsRequest(_ExtraModel[Any]):
     agent_versions: InstanceAgentVersions
+    expected_agent_versions: Unset | InstanceAgentVersions = UNSET
     resolved_agent_versions: Unset | SetInstanceAgentVersionsRequestResolvedAgentVersions = UNSET
 
 
@@ -10142,6 +10229,32 @@ class SystemStatusItem(_ExtraModel[Any]):
 
 
 @define
+class T3McpLimitation(_ExtraModel[Any]):
+    name: str
+    reason: str
+    driver: Unset | str = UNSET
+
+
+@define
+class T3PolicyApplication(_ExtraModel[Any]):
+    state: str
+    projection_version: Unset | int = UNSET
+    config_seq: Unset | int = UNSET
+    capability_revision: Unset | int = UNSET
+    normalized_digest: Unset | str = UNSET
+    mcp_limitations: Unset | list[T3McpLimitation] = UNSET
+    failures: Unset | list[str] = UNSET
+    retryable: Unset | bool = UNSET
+
+
+@define
+class T3PolicyConflict(_ExtraModel[Any]):
+    field: str
+    reason: str
+    key: Unset | str = UNSET
+
+
+@define
 class Target(_ExtraModel[Any]):
     _wire_names: ClassVar[dict[str, str]] = {"type_": "type"}
     id: str
@@ -10157,6 +10270,7 @@ class Target(_ExtraModel[Any]):
     nodes_ready: int
     pool: bool
     created_at: datetime.datetime
+    extension_sandbox: Unset | SandboxTargetConfig = UNSET
     sandbox: Unset | SandboxTargetConfig = UNSET
     role: Unset | TargetRole = UNSET
     build_enabled: Unset | bool = UNSET
@@ -10459,10 +10573,18 @@ class TenantT3Policy(_ExtraModel[Any]):
     platform_allow_preview_tunnel: bool
     platform_allow_worktree_layout_commands: bool
     platform_allow_linked_environments: bool
+    conflicts: Unset | list[T3PolicyConflict] = UNSET
+    runnable: Unset | bool = UNSET
+    platform_managed_settings: Unset | TenantT3PolicyPlatformManagedSettings = UNSET
 
 
 @define
 class TenantT3PolicyManagedSettings(_ExtraModel[T3ManagedSettingRule]):
+    pass
+
+
+@define
+class TenantT3PolicyPlatformManagedSettings(_ExtraModel[T3ManagedSettingRule]):
     pass
 
 
@@ -10473,6 +10595,8 @@ class TenantT3PolicyPreview(_ExtraModel[Any]):
     effective_digest: str
     restart_required: bool
     locked_settings: list[str]
+    desired_mcp_limitations: Unset | list[T3McpLimitation] = UNSET
+    policy_application: Unset | T3PolicyApplication = UNSET
     instance_id: Unset | str = UNSET
     desired_digest: Unset | str = UNSET
     applied_digest: Unset | str = UNSET
@@ -10790,6 +10914,7 @@ class UpdateRuntimeRegistrationSettingsRequest(_ExtraModel[Any]):
 
 @define
 class UpdateSandboxTargetRequest(_ExtraModel[Any]):
+    extra_options: Unset | UpdateSandboxTargetRequestExtraOptions = UNSET
     driver: Unset | UpdateSandboxTargetRequestDriver = UNSET
     hosting: Unset | UpdateSandboxTargetRequestHosting = UNSET
     endpoint: Unset | str = UNSET
@@ -10800,6 +10925,11 @@ class UpdateSandboxTargetRequest(_ExtraModel[Any]):
     max_concurrency: Unset | int = UNSET
     acknowledge_data_processing: Unset | bool = UNSET
     options: Unset | SandboxTargetOptions = UNSET
+
+
+@define
+class UpdateSandboxTargetRequestExtraOptions(_ExtraModel[str]):
+    pass
 
 
 @define
@@ -10843,6 +10973,8 @@ class UpdateSubagentRequest(_ExtraModel[Any]):
 
 @define
 class UpdateTargetRequest(_ExtraModel[Any]):
+    expected_driver: Unset | str = UNSET
+    if_configuration_revision: Unset | int = UNSET
     name: Unset | str = UNSET
     min_sandbox_level: Unset | UpdateTargetRequestMinSandboxLevel = UNSET
     labels: Unset | UpdateTargetRequestLabels = UNSET
@@ -12003,15 +12135,21 @@ __all__ = [
     "SandboxCapabilitiesPersistence",
     "SandboxCheck",
     "SandboxCheckWarningsItem",
+    "SandboxConfigurationSchema",
     "SandboxCredential",
     "SandboxCredentialInput",
     "SandboxDriver",
     "SandboxDriverDriver",
     "SandboxDriverHostingItem",
     "SandboxDriverList",
+    "SandboxDriverOption",
+    "SandboxDriverOptionFormat",
+    "SandboxDriverOptionStorage",
     "SandboxDriverSettings",
+    "SandboxDriverSettingsExtensionChanges",
     "SandboxDriverSettingsHiddenDriversItem",
     "SandboxEgressMode",
+    "SandboxExtensionDriver",
     "SandboxInstanceSettings",
     "SandboxInstanceSettingsUpdate",
     "SandboxPlatformEntry",
@@ -12020,10 +12158,12 @@ __all__ = [
     "SandboxTargetConfig",
     "SandboxTargetConfigDriver",
     "SandboxTargetConfigEgressPolicy",
+    "SandboxTargetConfigExtraOptions",
     "SandboxTargetConfigHosting",
     "SandboxTargetInput",
     "SandboxTargetInputDriver",
     "SandboxTargetInputEgressPolicy",
+    "SandboxTargetInputExtraOptions",
     "SandboxTargetInputHosting",
     "SandboxTargetOptions",
     "SandboxTargetSettings",
@@ -12118,7 +12258,10 @@ __all__ = [
     "SystemStatusItem",
     "SystemStatusItemKey",
     "T3ManagedSettingRule",
+    "T3McpLimitation",
+    "T3PolicyApplication",
     "T3PolicyClient",
+    "T3PolicyConflict",
     "T3PolicyToggle",
     "T3RuntimeMode",
     "T3TenantRuntimeMode",
@@ -12190,6 +12333,7 @@ __all__ = [
     "TenantStatusChange",
     "TenantT3Policy",
     "TenantT3PolicyManagedSettings",
+    "TenantT3PolicyPlatformManagedSettings",
     "TenantT3PolicyPreview",
     "TenantT3PolicyPreviewPolicyJson",
     "TenantT3PolicyPreviewScope",
@@ -12259,6 +12403,7 @@ __all__ = [
     "UpdateSandboxTargetRequest",
     "UpdateSandboxTargetRequestDriver",
     "UpdateSandboxTargetRequestEgressPolicy",
+    "UpdateSandboxTargetRequestExtraOptions",
     "UpdateSandboxTargetRequestHosting",
     "UpdateSecretRequest",
     "UpdateServiceAccountRequest",

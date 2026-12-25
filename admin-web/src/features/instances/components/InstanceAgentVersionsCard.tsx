@@ -20,12 +20,14 @@ type InstanceAgentVersionsCardProps = {
   tenant: string;
   instance: Instance;
   canManage: boolean;
+  isOwner: boolean;
 };
 
 export function InstanceAgentVersionsCard({
   tenant,
   instance,
   canManage,
+  isOwner,
 }: InstanceAgentVersionsCardProps) {
   const { t } = useTranslation(["instances"]);
   const query = useQuery({
@@ -103,6 +105,7 @@ export function InstanceAgentVersionsCard({
             {agents.map((a) => {
               const retained = a.resolved_version || resolvedMap[a.agent_key];
               const latest = a.latest_version || a.default_version;
+              const invalid = a.selected_version_invalid_reason;
               return (
                 <div
                   key={a.agent_key}
@@ -116,11 +119,17 @@ export function InstanceAgentVersionsCard({
                         <Badge variant="default">
                           {t("instances:agentVersions.upgradeAvailable")}
                         </Badge>
-                      ) : retained ? (
+                      ) : retained && retained === latest && !invalid && query.data.applies ? (
                         <Badge variant="secondary">{t("instances:agentVersions.upToDate")}</Badge>
                       ) : null}
                     </div>
                     <div className="flex flex-wrap items-center gap-x-4 gap-y-0.5 text-muted-foreground">
+                      {a.selected_version ? (
+                        <span>
+                          {t("instances:agentVersions.selected")}:{" "}
+                          <span className="font-mono text-foreground">{a.selected_version}</span>
+                        </span>
+                      ) : null}
                       <span>
                         {t("instances:agentVersions.resolved")}:{" "}
                         <span className="font-mono text-foreground">
@@ -133,7 +142,30 @@ export function InstanceAgentVersionsCard({
                           <span className="font-mono text-foreground">{latest}</span>
                         </span>
                       ) : null}
+                      {isOwner && query.data.member_version_choice ? (
+                        <>
+                          <span>
+                            {t("instances:agentVersions.delivered")}:{" "}
+                            <span className="font-mono text-foreground">
+                              {a.delivered_version || t("instances:t3.unknown")}
+                            </span>
+                          </span>
+                          <span>
+                            {t("instances:agentVersions.installed")}:{" "}
+                            <span className="font-mono text-foreground">
+                              {a.installed_version || t("instances:t3.unknown")}
+                            </span>
+                          </span>
+                        </>
+                      ) : null}
                     </div>
+                    {invalid ? (
+                      <p className="text-destructive">
+                        {t(
+                          `instances:agentVersions.invalid.${invalid === "artifact" || invalid === "policy" ? invalid : "unavailable"}`,
+                        )}
+                      </p>
+                    ) : null}
                   </div>
                   {allowUpgrade && a.upgrade_available ? (
                     <Button

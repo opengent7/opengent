@@ -49,7 +49,7 @@ func ApplyCapabilities(ctx context.Context, e capsync.Env, p capsync.Plan) error
 	}
 	servers := map[string]any{}
 	origins := map[string]capsync.Origin{}
-	for _, m := range capsync.For(p.MCP, Agent) {
+	for _, m := range capsync.AdapterMCP(e.Report, p.MCP, Agent) {
 		if s, ok := mcpServer(e, m); ok {
 			servers[m.Name] = s
 			origins[m.Name] = m.Origin()
@@ -67,7 +67,7 @@ func ApplyCapabilities(ctx context.Context, e capsync.Env, p capsync.Plan) error
 	if err := capsync.MergeConfig(e, UserConfig, "json", "claude-mcp.json", managed); err != nil {
 		errs = append(errs, fmt.Errorf("claude mcp: %w", err))
 	}
-	if err := syncDisabledMCPTools(e, capsync.For(p.MCP, Agent)); err != nil {
+	if err := syncDisabledMCPTools(e, capsync.AdapterMCP(e.Report, p.MCP, Agent)); err != nil {
 		errs = append(errs, fmt.Errorf("claude disabled mcp tools: %w", err))
 	}
 	if err := capsync.SyncInstructions(e, InstructionsFile, capsync.For(p.Instructions, Agent)); err != nil {
@@ -201,9 +201,13 @@ func syncPlugins(ctx context.Context, e capsync.Env, plugins []capsync.Plugin) e
 	if prev.Registered && maps.Equal(prev.Installed, desired) && marketplaceIntact(e, desired) && !anyDesiredPluginDisabled(desired, disabled, settingsReadable) {
 		return nil
 	}
+	failures := len(e.Report.Failures)
 	built, err := capsync.BuildMarketplace(e, marketplace, plugins)
 	if err != nil {
 		return fmt.Errorf("claude marketplace: %w", err)
+	}
+	if len(e.Report.Failures) > failures {
+		return capsync.SavePluginState(e, pluginState, prev)
 	}
 	want := map[string]string{}
 	for _, p := range built {

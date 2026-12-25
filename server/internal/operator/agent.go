@@ -31,12 +31,20 @@ type Instances interface {
 	Dial(ctx context.Context, instanceID string, port uint32) (net.Conn, error)
 }
 
+type homeVerifier interface {
+	VerifyHome(ctx context.Context, s k8s.EnsureSpec, uid string) error
+}
+
 type fencedStopper interface {
 	StopWithFence(ctx context.Context, instanceID, attemptID, expectedRunOpID string, fenceSeq uint64, grace time.Duration) (*v1alpha1.AgentInstance, error)
 }
 
 type expectedRunStopper interface {
 	StopWithExpectedRun(ctx context.Context, instanceID, attemptID, expectedRunOpID string, grace time.Duration) (*v1alpha1.AgentInstance, error)
+}
+
+type scopedDeleter interface {
+	DeleteFor(ctx context.Context, tenantID, projectID, instanceID, attemptID string, fenceSeq uint64) error
 }
 
 type fencedDeleter interface {
@@ -357,6 +365,7 @@ func (a *Agent) HandleControl(sessionCtx context.Context, msg *tunnelv1.ControlM
 		requireDurableStopAck             bool
 		crBackedStopped                   bool
 		storageAbsentVerified             bool
+		verifiedHome                      *k8s.EnsureSpec
 	)
 	switch m := msg.GetPayload().(type) {
 	case *tunnelv1.ControlMessage_Ensure:
@@ -368,6 +377,7 @@ func (a *Agent) HandleControl(sessionCtx context.Context, msg *tunnelv1.ControlM
 				CPUMillis: e.GetLimits().GetCpuMillis(), MemoryBytes: e.GetLimits().GetMemoryBytes(), DiskBytes: e.GetLimits().GetDiskBytes(),
 			},
 			SandboxRuntime: e.GetSandboxRuntime(), Env: e.GetEnv(), Arch: e.GetArch(), Ephemeral: e.GetEphemeral(),
+			AllowCreateData: e.AllowCreateData, DataGeneration: e.GetDataGeneration(), DataOwnerOpID: e.GetDataOwnerOpId(),
 		}
 		if a.l1UserNamespacesEnabled() {
 			f := false
@@ -378,6 +388,13 @@ func (a *Agent) HandleControl(sessionCtx context.Context, msg *tunnelv1.ControlM
 		}
 		ensure = true
 		run = func(ctx context.Context) error {
+			if e.GetInPlaceIdentityRepair() {
+				return fmt.Errorf("%w: Kubernetes does not support in-place identity repair", provider.ErrDataProtectionUnsupported)
+			}
+			verifier, ok := a.inst.(homeVerifier)
+			if spec.AllowCreateData != nil && !ok {
+				return provider.ErrDataProtectionUnsupported
+			}
 			if a.egressProxy != nil {
 				spec.EgressProxy = a.egressProxy(ctx)
 			}
@@ -389,7 +406,19 @@ func (a *Agent) HandleControl(sessionCtx context.Context, msg *tunnelv1.ControlM
 			if ai != nil && !ai.Spec.Running && ai.Spec.AttemptID == opID+withdrawSuffix {
 				return a.finishWithdrawal(ctx, instanceID, opID, fenceSeq, "the pod was previously withdrawn after scheduling timeout")
 			}
-			return a.waitStarted(ctx, instanceID, opID, fenceSeq)
+			if err := a.waitStarted(ctx, instanceID, opID, fenceSeq); err != nil {
+				return err
+			}
+			if spec.AllowCreateData != nil {
+				if ai == nil {
+					return provider.ErrDataAuthorization
+				}
+				if err := verifier.VerifyHome(ctx, spec, string(ai.UID)); err != nil {
+					return err
+				}
+				verifiedHome = &spec
+			}
+			return nil
 		}
 	case *tunnelv1.ControlMessage_Stop:
 		isStop = true
@@ -455,8 +484,13 @@ func (a *Agent) HandleControl(sessionCtx context.Context, msg *tunnelv1.ControlM
 		tenantID, projectID := m.Delete.GetTenantId(), m.Delete.GetProjectId()
 		preempt = true
 		run = func(ctx context.Context) error {
+			if m.Delete.GetKeepVolume() {
+				return provider.ErrDataNotProtected
+			}
 			var err error
-			if fd, ok := a.inst.(fencedDeleter); ok {
+			if sd, ok := a.inst.(scopedDeleter); ok {
+				err = sd.DeleteFor(ctx, tenantID, projectID, instanceID, opID, fenceSeq)
+			} else if fd, ok := a.inst.(fencedDeleter); ok {
 				err = fd.DeleteWithFence(ctx, instanceID, opID, fenceSeq)
 			} else {
 				err = a.inst.Delete(ctx, instanceID, opID)
@@ -565,17 +599,25 @@ func (a *Agent) HandleControl(sessionCtx context.Context, msg *tunnelv1.ControlM
 			wasPreempted = ensureEntry.preempted
 			a.mu.Unlock()
 		}
+		if verifiedHome != nil && wasPreempted {
+			err = k8s.ErrAttemptSuperseded
+		}
 		res := &tunnelv1.OperationResult{
 			OperationId:           opID,
 			Ok:                    err == nil,
 			StorageAbsentVerified: err == nil && isDelete && storageAbsentVerified,
+		}
+		if verifiedHome != nil && !wasPreempted {
+			res.DataGeneration = verifiedHome.DataGeneration
+			res.DataOwnerOpId = verifiedHome.DataOwnerOpID
+			res.DataVerified = true
 		}
 		if err != nil {
 			res.ErrorCode, res.Message = errorCode(err), err.Error()
 			a.logger.Warn("instance operation failed", "operation_id", opID, "instance_id", instanceID, "error", err)
 		}
 		ambiguousStopErr := isStop && !res.GetOk() && !isDefinitiveStopRejection(res.GetErrorCode())
-		a.reportOperationFull(opParentCtx, instanceID, expectedRunOpID, fenceSeq, res, requireDurableStopAck, crBackedStopped, wasPreempted, ambiguousStopErr, isDelete && !res.GetOk())
+		a.reportOperationFull(opParentCtx, instanceID, expectedRunOpID, fenceSeq, res, requireDurableStopAck, crBackedStopped, wasPreempted, ambiguousStopErr, isDelete)
 	}()
 }
 
@@ -655,6 +697,12 @@ func (a *Agent) wait(ctx context.Context, instanceID, attemptID string, progress
 		return fmt.Errorf("%w: %s", errUnschedulable, r.Message)
 	}
 	if !r.OK() {
+		if strings.HasPrefix(r.Message, provider.CodeDataAuthorization+":") {
+			return fmt.Errorf("%w: %s", provider.ErrDataAuthorization, r.Message)
+		}
+		if strings.HasPrefix(r.Message, provider.CodeDataProtectionUnsupported+":") {
+			return provider.ErrDataProtectionUnsupported
+		}
 		return fmt.Errorf("%w: %s", errFailed, r.Message)
 	}
 	return nil

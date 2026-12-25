@@ -91,7 +91,7 @@ func TestInstanceTunnel(t *testing.T) {
 	forward := startFakeForward(t, lp.nodePlatform)
 	env := bootstrap(issuer)
 	if env[service.EnvTunnelHub] != lp.hubAddr || env[service.EnvTunnelToken] == "" || env[service.EnvInstanceTunnel] != "1" {
-		t.Fatalf("bootstrap env: %v", env)
+		t.Fatal("bootstrap missing instance tunnel settings")
 	}
 	identity, err := runtimeagent.LoadOrEnrollIdentity(ctx, runtimeagent.IdentityConfig{
 		InstanceID: instID, EnrollAddr: env[service.EnvTunnelEnroll], ServerName: env[service.EnvTunnelServerName],
@@ -117,7 +117,7 @@ func TestInstanceTunnel(t *testing.T) {
 		resp, body := gwRequest(t, gw, http.MethodGet, instID+"."+envDomain, "/api/orchestration",
 			map[string]string{"X-OpenGent-Authorization": "Bearer " + w.memberA})
 		if resp.StatusCode != http.StatusOK || body["path"] != "/api/orchestration" {
-			t.Fatalf("request through the instance tunnel: %d %v", resp.StatusCode, body)
+			t.Fatalf("request through the instance tunnel returned an unexpected response (status %d)", resp.StatusCode)
 		}
 	})
 

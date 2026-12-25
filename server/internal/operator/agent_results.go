@@ -26,7 +26,7 @@ func (a *Agent) reportOperationWithRun(ctx context.Context, instanceID, expected
 	a.reportOperationFull(ctx, instanceID, expectedRunOpID, fenceSeq, res, requireDurableStopAck, crBackedStopped, wasPreempted, ambiguousStopErr, false)
 }
 
-func (a *Agent) reportOperationFull(ctx context.Context, instanceID, expectedRunOpID string, fenceSeq uint64, res *tunnelv1.OperationResult, requireDurableStopAck, crBackedStopped, wasPreempted, ambiguousStopErr, suppressMissingStatus bool) {
+func (a *Agent) reportOperationFull(ctx context.Context, instanceID, expectedRunOpID string, fenceSeq uint64, res *tunnelv1.OperationResult, requireDurableStopAck, crBackedStopped, wasPreempted, ambiguousStopErr, isDelete bool) {
 	a.reconcileMu.RLock()
 	defer a.reconcileMu.RUnlock()
 	if ctx.Err() != nil {
@@ -52,14 +52,9 @@ func (a *Agent) reportOperationFull(ctx context.Context, instanceID, expectedRun
 			existing = lr
 		}
 		if existing != nil && !existing.ambiguousStopErr {
-			sameOutcome := existing.res.GetOk() == res.GetOk() &&
-				existing.res.GetErrorCode() == res.GetErrorCode() &&
-				existing.res.GetStorageAbsentVerified() == res.GetStorageAbsentVerified()
+			sameOutcome := sameResult(existing.res, res)
 			lastAlsoPersisted := lr != nil && lr.res != nil && !lr.ambiguousStopErr &&
-				lr.res.GetOperationId() == existing.res.GetOperationId() &&
-				lr.res.GetOk() == existing.res.GetOk() &&
-				lr.res.GetErrorCode() == existing.res.GetErrorCode() &&
-				lr.res.GetStorageAbsentVerified() == existing.res.GetStorageAbsentVerified() &&
+				sameResult(lr.res, existing.res) &&
 				lr.durableRequired && lr.persisted
 			existingPersistedDurable := (existing.durableRequired && existing.persisted) || lastAlsoPersisted
 			if !canReplaceOperatorResult(existing, res.GetOperationId(), fenceSeq, res, wasPreempted, isUndelivered) {
@@ -107,7 +102,8 @@ func (a *Agent) reportOperationFull(ctx context.Context, instanceID, expectedRun
 			}
 		}
 	}
-	needPreSendPersist := (requireDurableStopAck || res.GetStorageAbsentVerified()) && !crBackedStopped && !wasPreempted && !ambiguousStopErr && !alreadyPersistedDurable && a.hasResultStore()
+	durableReceipt := requireDurableStopAck || res.GetStorageAbsentVerified() || res.GetDataVerified() || isDelete && res.GetOk()
+	needPreSendPersist := durableReceipt && !crBackedStopped && !wasPreempted && !ambiguousStopErr && !alreadyPersistedDurable && a.hasResultStore()
 	recorded, persisted, perr := a.recordResultForReplayWithRun(a.leaderContext(), instanceID, expectedRunOpID, fenceSeq, res, needPreSendPersist, wasPreempted, ambiguousStopErr, requireDurableStopAck)
 	if ctx.Err() != nil || errors.Is(perr, ErrResultStoreFenced) {
 		a.logger.Warn("suppressing operation report after leader loss or result store fence",
@@ -119,7 +115,7 @@ func (a *Agent) reportOperationFull(ctx context.Context, instanceID, expectedRun
 			(res.GetErrorCode() == provider.CodeStaleStop || res.GetErrorCode() == "ATTEMPT_SUPERSEDED") &&
 			a.isDurablySupersededInStore(instanceID, res.GetOperationId(), expectedRunOpID, fenceSeq)
 		if !durablyCoveredStale {
-			a.logger.Error("persist durable operator stop result failed; downgrading to STATE_PERSIST_ERROR",
+			a.logger.Error("persist durable operator result failed",
 				"operation_id", res.GetOperationId(), "instance_id", instanceID, "persisted", persisted, "error", perr)
 			reason := "result not persisted to operator result store"
 			if perr != nil {
@@ -129,7 +125,7 @@ func (a *Agent) reportOperationFull(ctx context.Context, instanceID, expectedRun
 				OperationId: res.GetOperationId(),
 				Ok:          false,
 				ErrorCode:   "STATE_PERSIST_ERROR",
-				Message:     fmt.Sprintf("failed to persist durable stop result (%s): %s", res.GetErrorCode(), reason),
+				Message:     fmt.Sprintf("failed to persist durable operation result (%s): %s", res.GetErrorCode(), reason),
 			}
 		}
 	}
@@ -162,7 +158,7 @@ func (a *Agent) reportOperationFull(ctx context.Context, instanceID, expectedRun
 	var st *tunnelv1.InstanceStatus
 	switch {
 	case errors.Is(err, k8s.ErrNotFound):
-		if suppressMissingStatus || a.hasResidualResources(statusCtx, instanceID) {
+		if isDelete && !res.GetOk() || a.hasResidualResources(statusCtx, instanceID) {
 			st = &tunnelv1.InstanceStatus{InstanceId: instanceID, State: StateDeleting, Detail: "Deleting"}
 		} else {
 			st = &tunnelv1.InstanceStatus{InstanceId: instanceID, State: StateMissing}
@@ -266,7 +262,14 @@ func cloneOperationResult(res *tunnelv1.OperationResult) *tunnelv1.OperationResu
 		ErrorCode:             res.GetErrorCode(),
 		Message:               res.GetMessage(),
 		StorageAbsentVerified: res.GetStorageAbsentVerified(),
+		DataGeneration:        res.GetDataGeneration(), DataOwnerOpId: res.GetDataOwnerOpId(), DataVerified: res.GetDataVerified(),
 	}
+}
+
+func sameResult(a, b *tunnelv1.OperationResult) bool {
+	return a.GetOperationId() == b.GetOperationId() && a.GetOk() == b.GetOk() && a.GetErrorCode() == b.GetErrorCode() &&
+		a.GetStorageAbsentVerified() == b.GetStorageAbsentVerified() && a.GetDataVerified() == b.GetDataVerified() &&
+		a.GetDataOwnerOpId() == b.GetDataOwnerOpId() && a.GetDataGeneration() == b.GetDataGeneration()
 }
 
 func opBaseFromAttempt(attemptID string) string {
@@ -474,18 +477,14 @@ func (a *Agent) recordResultForReplayWithRun(ctx context.Context, instanceID, ex
 	if cur := a.pendingResults[instanceID]; cur != nil {
 		preserveStoreHasPending = preserveStoreHasPending || cur.storeHasPending || cur.persisted
 		if !ambiguousStopErr && cur.res != nil &&
-			cur.res.GetOperationId() == opID && cur.res.GetOk() == cp.GetOk() &&
-			cur.res.GetErrorCode() == cp.GetErrorCode() &&
-			cur.res.GetStorageAbsentVerified() == cp.GetStorageAbsentVerified() {
+			sameResult(cur.res, cp) {
 			preserveDurable = preserveDurable || cur.durableRequired
 			preservePendPersisted = cur.persisted
 		}
 	}
 	if !ambiguousStopErr {
 		if cur := a.lastResults[instanceID]; cur != nil && cur.res != nil &&
-			cur.res.GetOperationId() == opID && cur.res.GetOk() == cp.GetOk() &&
-			cur.res.GetErrorCode() == cp.GetErrorCode() &&
-			cur.res.GetStorageAbsentVerified() == cp.GetStorageAbsentVerified() {
+			sameResult(cur.res, cp) {
 			preserveDurable = preserveDurable || cur.durableRequired
 			preserveLastPersisted = cur.persisted
 		}
@@ -654,10 +653,7 @@ func (a *Agent) reconcileSavedSnapshotLocked(snap ResultSnapshot, skipDriftID st
 		}
 		cur, ok := a.pendingResults[id]
 		if !ok || cur == nil || cur.res == nil ||
-			cur.res.GetOperationId() != saved.OperationID ||
-			cur.res.GetOk() != saved.Ok ||
-			cur.res.GetErrorCode() != saved.ErrorCode ||
-			cur.res.GetStorageAbsentVerified() != saved.StorageAbsentVerified {
+			!sameResult(cur.res, saved.toProto()) {
 			drifted = true
 		}
 	}
@@ -667,16 +663,16 @@ func (a *Agent) reconcileSavedSnapshotLocked(snap ResultSnapshot, skipDriftID st
 		}
 		st, ok := snap.Pending[id]
 		pr.storeHasPending = ok
-		pr.persisted = ok && st.OperationID == pr.res.GetOperationId() && st.Ok == pr.res.GetOk() && st.ErrorCode == pr.res.GetErrorCode() && st.StorageAbsentVerified == pr.res.GetStorageAbsentVerified()
+		pr.persisted = ok && sameResult(st.toProto(), pr.res)
 	}
 	for id, lr := range a.lastResults {
 		if lr == nil || lr.res == nil {
 			continue
 		}
 		stLast, okLast := snap.Last[id]
-		inLast := okLast && stLast.OperationID == lr.res.GetOperationId() && stLast.Ok == lr.res.GetOk() && stLast.ErrorCode == lr.res.GetErrorCode() && stLast.StorageAbsentVerified == lr.res.GetStorageAbsentVerified()
+		inLast := okLast && sameResult(stLast.toProto(), lr.res)
 		stPend, okPend := snap.Pending[id]
-		inPend := okPend && stPend.OperationID == lr.res.GetOperationId() && stPend.Ok == lr.res.GetOk() && stPend.ErrorCode == lr.res.GetErrorCode() && stPend.StorageAbsentVerified == lr.res.GetStorageAbsentVerified()
+		inPend := okPend && sameResult(stPend.toProto(), lr.res)
 		lr.persisted = inLast || inPend
 	}
 	return drifted
@@ -723,10 +719,7 @@ func (a *Agent) markResultDeliveredInMemory(instanceID string, res *tunnelv1.Ope
 	if !ok || cur == nil || cur.res == nil {
 		return false
 	}
-	if cur.res.GetOperationId() != res.GetOperationId() ||
-		cur.res.GetOk() != res.GetOk() ||
-		cur.res.GetErrorCode() != res.GetErrorCode() ||
-		cur.res.GetStorageAbsentVerified() != res.GetStorageAbsentVerified() {
+	if !sameResult(cur.res, res) {
 		return false
 	}
 	needFlush := cur.persisted || cur.storeHasPending

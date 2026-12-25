@@ -132,6 +132,7 @@ func RenderEnv(env map[string]string, id Identity) (string, error) {
 	} {
 		all[k] = v
 	}
+	all["OPENGENT_TUNNEL_TOKEN_DELIVERY"] = "file"
 	return formatEnvLines(all)
 }
 

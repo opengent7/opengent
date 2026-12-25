@@ -27,6 +27,7 @@ import (
 	"github.com/opengent7/opengent/server/internal/secret"
 	"github.com/opengent7/opengent/server/internal/store"
 	"github.com/opengent7/opengent/server/internal/store/sqlc"
+	"github.com/opengent7/opengent/server/internal/tenant"
 )
 
 type stubNonPreparerSandboxDriver struct{}
@@ -890,6 +891,18 @@ func TestPrepareDefaultRuntimeTemplatesErrorIsolationAndRedactsSecretLogs(t *tes
 }
 
 func TestPrepareDefaultRuntimeTemplatesAsyncIgnoresCallerCancel(t *testing.T) {
+	t.Run("runtime publication", func(t *testing.T) {
+		testDetachedTemplatePreparation(t, (*TargetService).PrepareDefaultRuntimeTemplates)
+	})
+	t.Run("target update", func(t *testing.T) {
+		testDetachedTemplatePreparation(t, func(s *TargetService, ctx context.Context, _ sqlc.RuntimeVersion) {
+			s.prepareSandboxTemplate(ctx, "tgt_async")
+		})
+	})
+}
+
+func testDetachedTemplatePreparation(t *testing.T, start func(*TargetService, context.Context, sqlc.RuntimeVersion)) {
+	t.Helper()
 	box := newTestSecretBox(t)
 	rv := sqlc.RuntimeVersion{ID: "rtv_async", ImageRef: "ghcr.io/opengent/runtime:async", Status: domain.RuntimePublished, IsDefault: true}
 	db := &fakeSandboxPrepareDB{
@@ -902,13 +915,23 @@ func TestPrepareDefaultRuntimeTemplatesAsyncIgnoresCallerCancel(t *testing.T) {
 	}
 	addFakeSandboxTarget(t, db, box, "tnt_1", "tgt_async", domain.SandboxDriverE2B, "sk-async-1111", true)
 
-	preparedCh := make(chan string, 1)
+	preparedCh := make(chan error, 1)
+	type requestContextKey struct{}
 	drv := &stubTemplatePreparerDriver{
 		onPrepare: func(ctx context.Context, target sandbox.Target, _ string, _ provider.Resources) error {
-			if ctx.Err() != nil {
-				return ctx.Err()
+			deadline, bounded := ctx.Deadline()
+			switch {
+			case ctx.Err() != nil:
+				preparedCh <- ctx.Err()
+			case !bounded || time.Until(deadline) > sandboxPrepareTimeout:
+				preparedCh <- errors.New("template preparation exceeded its timeout budget")
+			case ctx.Value(requestContextKey{}) != nil:
+				preparedCh <- errors.New("request context value leaked into background template preparation")
+			case target.TenantID != "tnt_1" || target.ID != "tgt_async":
+				preparedCh <- fmt.Errorf("unexpected template target %s/%s", target.TenantID, target.ID)
+			default:
+				preparedCh <- nil
 			}
-			preparedCh <- target.ID
 			return nil
 		},
 	}
@@ -920,16 +943,16 @@ func TestPrepareDefaultRuntimeTemplatesAsyncIgnoresCallerCancel(t *testing.T) {
 		sandboxDrivers: map[string]SandboxDriver{domain.SandboxDriverE2B: drv},
 	}
 
-	reqCtx, cancel := context.WithCancel(context.Background())
-	svc.PrepareDefaultRuntimeTemplates(reqCtx, rv)
+	reqCtx, cancel := context.WithCancel(context.WithValue(context.Background(), requestContextKey{}, "gin-context"))
 	cancel()
+	start(svc, tenant.With(reqCtx, tenant.Scope{TenantID: "tnt_1"}), rv)
 
 	select {
-	case targetID := <-preparedCh:
-		if targetID != "tgt_async" {
-			t.Fatalf("prepared target = %q, want tgt_async", targetID)
+	case err := <-preparedCh:
+		if err != nil {
+			t.Fatal(err)
 		}
 	case <-time.After(2 * time.Second):
-		t.Fatal("timed out waiting for async PrepareDefaultRuntimeTemplates")
+		t.Fatal("timed out waiting for async template preparation")
 	}
 }

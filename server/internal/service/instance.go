@@ -87,6 +87,7 @@ type ConnectOptions struct {
 	Logs          RuntimeLogReader
 	SandboxRenew  func(ctx context.Context, inst provider.Instance) error
 	TunnelProbe   func(ctx context.Context, inst sqlc.AgentInstance) error
+	RuntimeStatus func(context.Context, sqlc.AgentInstance) (runtimeagent.StatusResponse, error)
 }
 
 func NewInstanceService(s Store, rec *audit.Recorder, c clock.Clock, q *lifecycle.Queue, conn ConnectOptions) *InstanceService {
@@ -1348,9 +1349,12 @@ func (s *InstanceService) createInTx(ctx context.Context, q *sqlc.Queries, tx pg
 	}
 	if ci := in.customImage; ci != nil {
 		create.Image, create.CustomImageID, create.CustomImageBuildID = ci.ImageRef, text(ci.CustomImageID), text(ci.BuildID)
-	} else if ci := resolved.image; ci != nil {
-		create.Image, create.CustomImageID, create.CustomImageBuildID = ci.ImageRef, text(ci.CustomImageID), text(ci.BuildID)
-		create.RuntimeVersionID = resolved.runtimeID
+	} else if build := resolved.build; build.BuildID != "" {
+		if err := lockCreateImage(ctx, q, p, project.ID, resolved); err != nil {
+			return err
+		}
+		create.Image, create.CustomImageID, create.CustomImageBuildID = build.ImageRef, text(resolved.image.ID), text(build.BuildID)
+		create.RuntimeVersionID = build.RuntimeVersionID
 	}
 	var inst sqlc.AgentInstance
 	if in.ephemeralLease != nil {
@@ -1385,7 +1389,7 @@ func (s *InstanceService) createInTx(ctx context.Context, q *sqlc.Queries, tx pg
 			return err
 		}
 	}
-	agentVersions, err := checkAgentVersions(ctx, q, sc.TenantID, create.RuntimeVersionID, in.AgentVersions, in.ephemeralLease == nil)
+	agentVersions, err := checkAgentVersions(ctx, q, inst, in.AgentVersions, in.ephemeralLease == nil)
 	if err != nil {
 		return err
 	}

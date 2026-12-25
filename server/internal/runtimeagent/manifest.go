@@ -51,7 +51,10 @@ func loadRuntimeManifest(path string) (*domain.RuntimeManifest, string, error) {
 		return nil, ManifestErrorTooLarge, domain.ErrRuntimeManifestTooLarge
 	}
 
-	manifest, err := domain.ParseRuntimeManifestJSON(raw)
+	manifest, err := domain.DecodeRuntimeManifestBase(raw)
+	if err == nil {
+		err = mergeRuntimeCLIFragments(&manifest, filepath.Join(filepath.Dir(path), "runtime.d", "cli"))
+	}
 	if err != nil {
 		switch {
 		case errors.Is(err, domain.ErrUnsupportedRuntimeManifestSchema):
@@ -62,21 +65,12 @@ func loadRuntimeManifest(path string) (*domain.RuntimeManifest, string, error) {
 			return nil, ManifestErrorInvalid, err
 		}
 	}
-	if err := mergeRuntimeCLIFragments(&manifest, filepath.Join(filepath.Dir(path), "runtime.d", "cli")); err != nil {
-		if errors.Is(err, domain.ErrRuntimeManifestTooLarge) {
-			return nil, ManifestErrorTooLarge, err
-		}
-		return nil, ManifestErrorInvalid, err
-	}
 	return &manifest, "", nil
 }
 
 func mergeRuntimeCLIFragments(manifest *domain.RuntimeManifest, dir string) error {
 	entries, err := os.ReadDir(dir)
-	if err != nil {
-		if errors.Is(err, os.ErrNotExist) {
-			return nil
-		}
+	if err != nil && !errors.Is(err, os.ErrNotExist) {
 		return fmt.Errorf("read runtime cli fragments dir: %w", err)
 	}
 	var frags []domain.RuntimeCLIFragment

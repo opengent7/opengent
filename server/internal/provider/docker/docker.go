@@ -1,8 +1,6 @@
 package docker
 
 import (
-	"archive/tar"
-	"bytes"
 	"context"
 	"crypto/sha256"
 	"encoding/base64"
@@ -35,7 +33,6 @@ import (
 	"github.com/moby/moby/api/types/registry"
 	"github.com/moby/moby/client"
 	"github.com/moby/moby/client/pkg/versions"
-	"golang.org/x/sync/errgroup"
 	"golang.org/x/sync/singleflight"
 
 	"github.com/opengent7/opengent/server/internal/provider"
@@ -60,12 +57,8 @@ const (
 	envTunnelTokenDelivery  = "OPENGENT_TUNNEL_TOKEN_DELIVERY" //nolint:gosec // env var name
 	tunnelTokenDeliveryFile = "file"
 
-	runtimeIdentityDir   = "/var/lib/opengent-runtime/identity"
-	runtimeIdentityNeeds = "/var/lib/opengent-runtime/identity/.needs-token"
-	runtimeIdentityCert  = "/var/lib/opengent-runtime/identity/instance.pem"
-	bootstrapTokenFile   = "bootstrap-token"
-	runtimeIdentityUID   = 10002
-	runtimeIdentityGID   = 10002
+	runtimeIdentityDir    = "/var/lib/opengent-runtime/identity"
+	runtimeIdentityHelper = "/opt/opengent/runtime/og-identity"
 
 	defaultIdentityWaitTimeout = 5 * time.Second
 	defaultIdentityWaitInitial = 50 * time.Millisecond
@@ -92,8 +85,9 @@ type Spec struct {
 	Cmd                   []string
 	DNS                   []netip.Addr
 	RegistryToken         string
-	BootstrapToken        string              `json:"-"`
-	InPlaceIdentityRepair bool                `json:"-"`
+	BootstrapToken        string `json:"-"`
+	InPlaceIdentityRepair bool   `json:"-"`
+	data                  *dataGrant
 	AgentPackages         []AgentPackageMount `json:",omitempty"`
 	AgentPackagesStrict   bool                `json:"-"`
 }
@@ -300,53 +294,34 @@ func sanitizeContainerEnv(env map[string]string) map[string]string {
 }
 
 func (p *Provider) EnsureWithID(ctx context.Context, spec Spec) (string, error) {
-	token := extractBootstrapToken(spec)
-	if spec.InPlaceIdentityRepair {
-		if spec.InstanceID == "" || spec.TenantID == "" {
-			return "", errors.New("instance id and tenant id are required")
-		}
-		name := containerName(spec.InstanceID)
-		insp, err := p.cli.ContainerInspect(ctx, name, client.ContainerInspectOptions{})
-		if errdefs.IsNotFound(err) {
-			return "", fmt.Errorf("in-place identity repair %s: %w", name, ErrNotFound)
-		}
-		if err != nil {
-			return "", fmt.Errorf("inspect %s for in-place identity repair: %w", name, err)
-		}
-		if insp.Container.Config == nil ||
-			insp.Container.Config.Labels[LabelManaged] != "true" ||
-			insp.Container.Config.Labels[LabelInstance] != spec.InstanceID ||
-			insp.Container.Config.Labels[LabelTenant] != spec.TenantID ||
-			!p.inScope(insp.Container.Config.Labels) {
-			return "", fmt.Errorf("container %s does not match managed instance %s", name, spec.InstanceID)
-		}
-		if insp.Container.State == nil || !insp.Container.State.Running {
-			return "", fmt.Errorf("container %s is not running for in-place identity repair", name)
-		}
-		if token == "" {
-			return "", errors.New("bootstrap token is required for in-place identity repair")
-		}
-		if err := p.deliverBootstrapTokenIfNeeded(ctx, insp.Container.ID, token); err != nil {
-			return "", err
-		}
-		return insp.Container.ID, nil
-	}
 	if spec.InstanceID == "" || spec.TenantID == "" || spec.Image == "" {
 		return "", errors.New("instance id, tenant id and image are required")
 	}
+	token := extractBootstrapToken(spec)
+	if spec.InPlaceIdentityRepair && token == "" {
+		return "", errors.New("bootstrap token is required for in-place identity repair")
+	}
 	spec.BootstrapToken = ""
 	spec.Env = sanitizeContainerEnv(spec.Env)
+	name := containerName(spec.InstanceID)
+	existing, err := p.inspectManaged(ctx, spec)
+	if err != nil {
+		return "", err
+	}
+	if spec.InPlaceIdentityRepair && existing == nil {
+		return "", ErrNotFound
+	}
+	if err := p.ensureDataVolumes(ctx, spec, existing); err != nil {
+		return "", err
+	}
+	if spec.InPlaceIdentityRepair {
+		return p.finishEnsure(ctx, spec, existing.ID, token)
+	}
 	egressIP, err := p.ensureNetwork(ctx, spec.InstanceID, spec.TenantID)
 	if err != nil {
 		return "", err
 	}
-	prep, prepCtx := errgroup.WithContext(ctx)
-	for _, v := range []string{homeVolume(spec.InstanceID), workVolume(spec.InstanceID)} {
-		vol := v
-		prep.Go(func() error { return p.ensureVolume(prepCtx, vol, spec) })
-	}
-	prep.Go(func() error { return p.ensureImage(prepCtx, spec.Image, spec.RegistryToken) })
-	if err := prep.Wait(); err != nil {
+	if err := p.ensureImage(ctx, spec.Image, spec.RegistryToken); err != nil {
 		return "", err
 	}
 	if egressIP.IsValid() {
@@ -356,151 +331,71 @@ func (p *Provider) EnsureWithID(ctx context.Context, spec Spec) (string, error) 
 		}
 	}
 	hash := specHash(spec)
-	name := containerName(spec.InstanceID)
-	insp, err := p.cli.ContainerInspect(ctx, name, client.ContainerInspectOptions{})
-	var containerID string
-	switch {
-	case errdefs.IsNotFound(err):
-		cid, cerr := p.create(ctx, spec, hash)
-		if cerr != nil {
-			return "", cerr
-		}
-		containerID = cid
-	case err != nil:
-		return "", fmt.Errorf("inspect %s: %w", name, err)
-	case insp.Container.Config.Labels[LabelSpecHash] != hash:
-		if _, err := p.cli.ContainerRemove(ctx, name, client.ContainerRemoveOptions{Force: true}); err != nil && !errdefs.IsNotFound(err) {
-			return "", fmt.Errorf("remove outdated %s: %w", name, err)
-		}
-		cid, cerr := p.create(ctx, spec, hash)
-		if cerr != nil {
-			return "", cerr
-		}
-		containerID = cid
-	case insp.Container.State != nil && insp.Container.State.Running:
-		if err := p.deliverBootstrapTokenIfNeeded(ctx, insp.Container.ID, token); err != nil {
+	if existing != nil {
+		current, err := p.inspectManaged(ctx, spec)
+		if err != nil {
 			return "", err
 		}
-		return insp.Container.ID, nil
-	default:
-		containerID = insp.Container.ID
+		if current != nil && current.ID != existing.ID {
+			return "", dataError("container changed during ensure")
+		}
+		existing = current
 	}
-	target := containerID
-	if target == "" {
-		target = name
+	if existing != nil && existing.Config.Labels[LabelSpecHash] != hash {
+		if _, err := p.cli.ContainerRemove(ctx, existing.ID, client.ContainerRemoveOptions{Force: true}); err != nil && !errdefs.IsNotFound(err) {
+			return "", fmt.Errorf("remove outdated %s: %w", name, err)
+		}
+		existing = nil
 	}
-	if err := p.startContainer(ctx, target); err != nil {
-		return "", fmt.Errorf("start %s: %w", name, err)
+	var id string
+	if existing == nil {
+		id, err = p.create(ctx, spec, hash)
+		if err != nil {
+			return "", err
+		}
+	} else {
+		id = existing.ID
+		if existing.State != nil && existing.State.Running {
+			return p.finishEnsure(ctx, spec, id, token)
+		}
 	}
-	if err := p.deliverBootstrapTokenIfNeeded(ctx, target, token); err != nil {
+	if id == "" {
+		return "", errors.New("empty container ID returned by Docker")
+	}
+	if err := p.verifyData(ctx, spec, id); err != nil {
 		return "", err
 	}
-	return containerID, nil
+	if err := p.startContainer(ctx, id); err != nil {
+		return "", fmt.Errorf("start %s: %w", name, err)
+	}
+	return p.finishEnsure(ctx, spec, id, token)
 }
 
-func (p *Provider) deliverBootstrapTokenIfNeeded(ctx context.Context, cid, token string) error {
-	if token == "" {
-		return nil
+func (p *Provider) inspectManaged(ctx context.Context, spec Spec) (*container.InspectResponse, error) {
+	res, err := p.cli.ContainerInspect(ctx, containerName(spec.InstanceID), client.ContainerInspectOptions{})
+	if errdefs.IsNotFound(err) {
+		return nil, nil
 	}
-	waitTimeout := p.identityWaitTimeout
-	if waitTimeout <= 0 {
-		waitTimeout = defaultIdentityWaitTimeout
+	if err != nil {
+		return nil, fmt.Errorf("inspect managed container: %w", err)
 	}
-	backoff := p.identityWaitInitial
-	if backoff <= 0 {
-		backoff = defaultIdentityWaitInitial
+	c := res.Container
+	if c.ID == "" || c.Config == nil || !p.managed(c.Config.Labels, spec) || (spec.data == nil && hasDataLabels(c.Config.Labels)) {
+		return nil, dataError("container ownership mismatch")
 	}
-	waitMax := p.identityWaitMax
-	if waitMax <= 0 {
-		waitMax = defaultIdentityWaitMax
-	}
-	deadline := time.Now().Add(waitTimeout)
-	for {
-		statRes, err := p.cli.ContainerStatPath(ctx, cid, client.ContainerStatPathOptions{Path: runtimeIdentityDir})
-		if err == nil {
-			if statRes.Stat.LinkTarget != "" || statRes.Stat.Mode&os.ModeSymlink != 0 || !statRes.Stat.Mode.IsDir() {
-				return fmt.Errorf("identity path %s in container %s is not a regular directory", runtimeIdentityDir, cid)
-			}
-			break
-		}
-		if !errdefs.IsNotFound(err) {
-			return fmt.Errorf("stat %s in container %s: %w", runtimeIdentityDir, cid, err)
-		}
-		insp, ierr := p.cli.ContainerInspect(ctx, cid, client.ContainerInspectOptions{})
-		if ierr != nil {
-			return fmt.Errorf("inspect container %s while waiting for %s: %w", cid, runtimeIdentityDir, ierr)
-		}
-		if insp.Container.State == nil || !insp.Container.State.Running {
-			return fmt.Errorf("container %s stopped before %s became ready", cid, runtimeIdentityDir)
-		}
-		rem := time.Until(deadline)
-		if rem <= 0 {
-			return fmt.Errorf("timed out waiting for %s in container %s", runtimeIdentityDir, cid)
-		}
-		timer := time.NewTimer(min(backoff, rem))
-		select {
-		case <-ctx.Done():
-			timer.Stop()
-			return ctx.Err()
-		case <-timer.C:
-		}
-		backoff = min(backoff*2, waitMax)
-	}
-
-	needsDelivery := false
-	if _, err := p.cli.ContainerStatPath(ctx, cid, client.ContainerStatPathOptions{Path: runtimeIdentityNeeds}); err == nil {
-		needsDelivery = true
-	} else if !errdefs.IsNotFound(err) {
-		return fmt.Errorf("stat %s in container %s: %w", runtimeIdentityNeeds, cid, err)
-	}
-	if !needsDelivery {
-		if _, err := p.cli.ContainerStatPath(ctx, cid, client.ContainerStatPathOptions{Path: runtimeIdentityCert}); err == nil {
-			return nil
-		} else if !errdefs.IsNotFound(err) {
-			return fmt.Errorf("stat %s in container %s: %w", runtimeIdentityCert, cid, err)
-		}
-	}
-
-	var tarBuf bytes.Buffer
-	tw := tar.NewWriter(&tarBuf)
-	payload := []byte(token)
-	if err := tw.WriteHeader(&tar.Header{
-		Name:     bootstrapTokenFile,
-		Mode:     0o600,
-		Size:     int64(len(payload)),
-		Uid:      runtimeIdentityUID,
-		Gid:      runtimeIdentityGID,
-		Typeflag: tar.TypeReg,
-		ModTime:  time.Now(),
-	}); err != nil {
-		return fmt.Errorf("encode bootstrap token tar header: %w", err)
-	}
-	if _, err := tw.Write(payload); err != nil {
-		return fmt.Errorf("encode bootstrap token payload: %w", err)
-	}
-	if err := tw.Close(); err != nil {
-		return fmt.Errorf("finalize bootstrap token tar: %w", err)
-	}
-	if _, err := p.cli.CopyToContainer(ctx, cid, client.CopyToContainerOptions{
-		DestinationPath: runtimeIdentityDir,
-		Content:         &tarBuf,
-		CopyUIDGID:      true,
-	}); err != nil {
-		return fmt.Errorf("copy bootstrap token to container %s: %w", cid, err)
-	}
-	return nil
+	return &c, nil
 }
 
-func (p *Provider) resolveRunningIdentityDetail(ctx context.Context, containerID, defaultDetail string) string {
-	if containerID == "" {
-		return defaultDetail
+func (p *Provider) finishEnsure(ctx context.Context, spec Spec, id, token string) (string, error) {
+	if token != "" {
+		if err := p.deliverBootstrapTokenIfNeeded(ctx, spec, id, token); err != nil {
+			return "", err
+		}
 	}
-	probeCtx, cancel := context.WithTimeout(ctx, 2*time.Second)
-	defer cancel()
-	if _, err := p.cli.ContainerStatPath(probeCtx, containerID, client.ContainerStatPathOptions{Path: runtimeIdentityNeeds}); err == nil {
-		return DetailIdentityMissing
+	if err := p.verifyData(ctx, spec, id); err != nil {
+		return "", err
 	}
-	return defaultDetail
+	return id, nil
 }
 
 func (p *Provider) create(ctx context.Context, spec Spec, hash string) (string, error) {
@@ -513,6 +408,9 @@ func (p *Provider) create(ctx context.Context, spec Spec, hash string) (string, 
 	labels := p.scoped(map[string]string{
 		LabelManaged: "true", LabelInstance: spec.InstanceID, LabelTenant: spec.TenantID, LabelSpecHash: hash,
 	})
+	if spec.data != nil {
+		spec.data.label(labels)
+	}
 	if l := agentPackagesLabel(spec); l != "" {
 		labels[LabelAgentPackages] = l
 	}
@@ -525,6 +423,7 @@ func (p *Provider) create(ctx context.Context, spec Spec, hash string) (string, 
 			sysctls = routedIPv6Sysctls()
 		}
 	}
+	home, workspace := homeVolume(spec.InstanceID), workVolume(spec.InstanceID)
 	host := &container.HostConfig{
 		RestartPolicy:  restartPolicy,
 		CapDrop:        []string{"ALL"},
@@ -539,8 +438,8 @@ func (p *Provider) create(ctx context.Context, spec Spec, hash string) (string, 
 			"/run/opengent/t3-ephemeral": "rw,nosuid,nodev,noexec,size=16m,uid=10001,gid=10001,mode=0700",
 		},
 		Mounts: append(append([]mount.Mount{
-			{Type: mount.TypeVolume, Source: homeVolume(spec.InstanceID), Target: "/home/agent"},
-			{Type: mount.TypeVolume, Source: workVolume(spec.InstanceID), Target: "/workspace"},
+			{Type: mount.TypeVolume, Source: home, Target: "/home/agent"},
+			{Type: mount.TypeVolume, Source: workspace, Target: "/workspace"},
 		}, p.resolvMounts(spec)...), p.agentPackageMounts(spec)...),
 		Resources: container.Resources{
 			NanoCPUs: spec.CPUMillis * 1_000_000, Memory: spec.MemoryBytes, PidsLimit: &pids,
@@ -1140,21 +1039,6 @@ func subnetCandidates(pool netip.Prefix, key string, bits int) []netip.Prefix {
 	return out
 }
 
-func (p *Provider) ensureVolume(ctx context.Context, name string, spec Spec) error {
-	if _, err := p.cli.VolumeInspect(ctx, name, client.VolumeInspectOptions{}); err == nil {
-		return nil
-	} else if !errdefs.IsNotFound(err) {
-		return fmt.Errorf("inspect volume %s: %w", name, err)
-	}
-	_, err := p.cli.VolumeCreate(ctx, client.VolumeCreateOptions{
-		Name: name, Labels: p.scoped(map[string]string{LabelManaged: "true", LabelInstance: spec.InstanceID, LabelTenant: spec.TenantID}),
-	})
-	if err != nil {
-		return fmt.Errorf("create volume %s: %w", name, err)
-	}
-	return nil
-}
-
 const maxImagePullTimeout = 15 * time.Minute
 
 func dockerImageFlightKey(ref, registryToken string) string {
@@ -1298,8 +1182,25 @@ func (p *Provider) StopRoutedInstances(ctx context.Context) (int, error) {
 }
 
 func (p *Provider) Delete(ctx context.Context, instanceID string, keepVolume bool) error {
-	if _, err := p.cli.ContainerRemove(ctx, containerName(instanceID), client.ContainerRemoveOptions{Force: true}); err != nil && !errdefs.IsNotFound(err) {
-		return fmt.Errorf("remove %s: %w", instanceID, err)
+	if !dataID.MatchString(instanceID) {
+		return provider.ErrDataAuthorization
+	}
+	tenant := ""
+	res, err := p.cli.ContainerInspect(ctx, containerName(instanceID), client.ContainerInspectOptions{})
+	if err == nil {
+		c := res.Container
+		if c.ID == "" || c.Config == nil {
+			return dataError("cannot verify Docker container for deletion")
+		}
+		tenant = c.Config.Labels[LabelTenant]
+		if tenant == "" || !p.managed(c.Config.Labels, Spec{InstanceID: instanceID, TenantID: tenant}) {
+			return dataError("foreign Docker container")
+		}
+		if _, err := p.cli.ContainerRemove(ctx, c.ID, client.ContainerRemoveOptions{Force: true}); err != nil && !errdefs.IsNotFound(err) {
+			return fmt.Errorf("remove %s: %w", instanceID, err)
+		}
+	} else if !errdefs.IsNotFound(err) {
+		return fmt.Errorf("inspect before delete: %w", err)
 	}
 	if p.opts.Egress != nil && p.opts.Egress.PolicyDir != "" {
 		if err := os.Remove(resolvPath(p.opts.Egress.PolicyDir, instanceID)); err != nil && !errors.Is(err, os.ErrNotExist) {
@@ -1312,9 +1213,26 @@ func (p *Provider) Delete(ctx context.Context, instanceID string, keepVolume boo
 	if keepVolume {
 		return nil
 	}
-	for _, v := range []string{homeVolume(instanceID), workVolume(instanceID)} {
-		if _, err := p.cli.VolumeRemove(ctx, v, client.VolumeRemoveOptions{Force: true}); err != nil && !errdefs.IsNotFound(err) {
-			return fmt.Errorf("remove volume %s: %w", v, err)
+	var names []string
+	for _, name := range []string{homeVolume(instanceID), workVolume(instanceID)} {
+		v, err := p.cli.VolumeInspect(ctx, name, client.VolumeInspectOptions{})
+		if errdefs.IsNotFound(err) {
+			continue
+		}
+		if err != nil {
+			return err
+		}
+		if tenant == "" {
+			tenant = v.Volume.Labels[LabelTenant]
+		}
+		if tenant == "" || v.Volume.Name != name || !p.managed(v.Volume.Labels, Spec{InstanceID: instanceID, TenantID: tenant}) {
+			return dataError("foreign Docker volume")
+		}
+		names = append(names, name)
+	}
+	for _, name := range names {
+		if _, err := p.cli.VolumeRemove(ctx, name, client.VolumeRemoveOptions{}); err != nil && !errdefs.IsNotFound(err) {
+			return fmt.Errorf("remove volume %s: %w", name, err)
 		}
 	}
 	absent, err := p.VerifyStorageAbsent(ctx, instanceID)
@@ -1373,7 +1291,7 @@ func (p *Provider) VolumeUsage(ctx context.Context) ([]VolumeUsage, error) {
 	byInstance := map[string]*VolumeUsage{}
 	for _, v := range res.Volumes.Items {
 		id, tenant := v.Labels[LabelInstance], v.Labels[LabelTenant]
-		if v.Labels[LabelManaged] != "true" || id == "" || tenant == "" || v.UsageData == nil || v.UsageData.Size < 0 {
+		if v.Labels[LabelManaged] != "true" || !p.inScope(v.Labels) || id == "" || tenant == "" || v.UsageData == nil || v.UsageData.Size < 0 {
 			continue
 		}
 		u := byInstance[id]
@@ -1403,8 +1321,8 @@ func (p *Provider) Status(ctx context.Context, instanceID string) (Status, error
 	if insp.Container.ID != "" {
 		st.RuntimeToken = insp.Container.ID
 	}
-	if st.State == StateRunning {
-		st.Detail = p.resolveRunningIdentityDetail(ctx, insp.Container.ID, st.Detail)
+	if st.State == StateRunning && insp.Container.Config != nil {
+		st.Detail = p.resolveRunningIdentityDetail(ctx, insp.Container.ID, instanceID, insp.Container.Config.Labels[LabelTenant], st.Detail)
 	}
 	return st, nil
 }
@@ -1432,7 +1350,7 @@ func (p *Provider) List(ctx context.Context) ([]Status, error) {
 			detail = "unknown"
 		}
 		if st == StateRunning {
-			detail = p.resolveRunningIdentityDetail(ctx, c.ID, detail)
+			detail = p.resolveRunningIdentityDetail(ctx, c.ID, id, c.Labels[LabelTenant], detail)
 		}
 		out = append(out, Status{InstanceID: id, State: st, Detail: detail, RuntimeToken: c.ID})
 	}
@@ -1584,7 +1502,14 @@ func specHash(s Spec) string {
 	s.BootstrapToken = ""
 	s.InPlaceIdentityRepair = false
 	s.Env = sanitizeContainerEnv(s.Env)
-	b, _ := json.Marshal(s)
+	var pair string
+	if s.data != nil {
+		pair = s.data.pair
+	}
+	b, _ := json.Marshal(struct {
+		Spec
+		Pair string `json:"data_pair,omitempty"`
+	}{s, pair})
 	sum := sha256.Sum256(b)
 	return hex.EncodeToString(sum[:8])
 }

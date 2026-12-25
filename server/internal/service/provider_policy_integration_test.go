@@ -195,7 +195,7 @@ func TestProviderPolicyIntegrationCRUDAndRewriteConfigs(t *testing.T) {
 	adminBCtx := tenantUserCtx(ctx, f.tenantB, f.adminB, "tenant_admin")
 
 	defs := svc.ListDefinitions(ctx)
-	require.Len(t, defs, 10)
+	require.Len(t, defs, len(domain.ProviderCatalog()))
 
 	list, err := svc.ListTenantProviders(adminACtx)
 	require.NoError(t, err)

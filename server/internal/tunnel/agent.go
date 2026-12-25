@@ -2,6 +2,7 @@ package tunnel
 
 import (
 	"context"
+	"crypto/ecdsa"
 	"crypto/tls"
 	"crypto/x509"
 	"errors"
@@ -102,7 +103,8 @@ type AgentConfig struct {
 }
 
 type Agent struct {
-	cfg AgentConfig
+	cfg            AgentConfig
+	pendingRenewal *pendingRenewal
 
 	mu          sync.Mutex
 	current     *agentSession
@@ -110,6 +112,13 @@ type Agent struct {
 	connectedAt time.Time
 	lastKickAt  time.Time
 	kick        chan struct{}
+}
+
+type pendingRenewal struct {
+	previous *x509.Certificate
+	key      *ecdsa.PrivateKey
+	csr      []byte
+	until    time.Time
 }
 
 type agentSession struct {
@@ -255,6 +264,9 @@ func (a *Agent) connect(ctx context.Context, tlsCfg *tls.Config) (bool, error) {
 	}
 	defer func() { _ = conn.Close() }()
 	client := tunnelv1.NewTunnelServiceClient(conn)
+	if a.pendingRenewal != nil && a.renewIfNeeded(ctx, client) {
+		return false, errReconnectRequested
+	}
 	a.mu.Lock()
 	a.client = client
 	a.mu.Unlock()
@@ -647,7 +659,7 @@ func (a *Agent) sendOpenStreamRejected(ctx context.Context, sess *agentSession, 
 func (a *Agent) renewLoop(ctx context.Context, client tunnelv1.TunnelServiceClient) bool {
 	for {
 		cur, err := a.cfg.Certs.Certificate()
-		if err != nil || cur.Leaf == nil {
+		if err != nil || cur == nil || cur.Leaf == nil {
 			return false
 		}
 		life := cur.Leaf.NotAfter.Sub(cur.Leaf.NotBefore)
@@ -662,7 +674,11 @@ func (a *Agent) renewLoop(ctx context.Context, client tunnelv1.TunnelServiceClie
 		if a.renewIfNeeded(ctx, client) {
 			return true
 		}
-		timer.Reset(time.Minute)
+		retry := time.Minute
+		if a.pendingRenewal != nil {
+			retry = 4 * time.Second
+		}
+		timer.Reset(retry)
 		select {
 		case <-ctx.Done():
 			timer.Stop()
@@ -674,32 +690,60 @@ func (a *Agent) renewLoop(ctx context.Context, client tunnelv1.TunnelServiceClie
 
 func (a *Agent) renewIfNeeded(ctx context.Context, client tunnelv1.TunnelServiceClient) bool {
 	cur, err := a.cfg.Certs.Certificate()
-	if err != nil || cur.Leaf == nil {
+	if err != nil || cur == nil || cur.Leaf == nil {
+		return false
+	}
+	if p := a.pendingRenewal; p != nil && (!cur.Leaf.Equal(p.previous) || !time.Now().Before(p.until)) {
+		a.pendingRenewal = nil
 		return false
 	}
 	lifetime := cur.Leaf.NotAfter.Sub(cur.Leaf.NotBefore)
-	if time.Until(cur.Leaf.NotAfter) > lifetime/3 {
+	if remaining := time.Until(cur.Leaf.NotAfter); remaining <= 0 || remaining > lifetime/3 {
 		return false
 	}
-	key, csr, err := pki.NewKeyAndCSR(cur.Leaf.Subject.CommonName)
-	if err != nil {
-		return false
+	id, instanceErr := pki.InstanceIDFromCertificate(cur.Leaf)
+	p := a.pendingRenewal
+	if p == nil {
+		key, csr, err := pki.NewKeyAndCSR(cur.Leaf.Subject.CommonName)
+		if err != nil {
+			return false
+		}
+		p = &pendingRenewal{previous: cur.Leaf, key: key, csr: csr, until: time.Now().Add(InstanceRenewalRecoveryWindow)}
+		if instanceErr == nil {
+			if cur.Leaf.NotAfter.Before(p.until) {
+				p.until = cur.Leaf.NotAfter
+			}
+			a.pendingRenewal = p
+		}
 	}
 	rctx, cancel := context.WithTimeout(ctx, 30*time.Second)
 	defer cancel()
-	resp, err := client.RenewCertificate(rctx, &tunnelv1.RenewCertificateRequest{CsrDer: csr})
+	resp, err := client.RenewCertificate(rctx, &tunnelv1.RenewCertificateRequest{CsrDer: p.csr})
 	if err != nil {
-		a.cfg.Logger.WarnContext(ctx, "renew node certificate", "error", err)
+		a.cfg.Logger.WarnContext(ctx, "certificate renewal failed")
 		return false
 	}
 	leaf, err := x509.ParseCertificate(resp.GetCertificateDer())
-	if err != nil {
+	if err != nil || !p.key.PublicKey.Equal(leaf.PublicKey) {
 		return false
 	}
-	if err := a.cfg.Certs.Replace(tls.Certificate{Certificate: [][]byte{leaf.Raw}, PrivateKey: key, Leaf: leaf}); err != nil {
-		a.cfg.Logger.ErrorContext(ctx, "store renewed certificate", "error", err)
+	if instanceErr == nil {
+		issuedID, err := pki.InstanceIDFromCertificate(leaf)
+		if err != nil || issuedID != id || a.cfg.CA == nil || leaf.SerialNumber.Cmp(cur.Leaf.SerialNumber) == 0 ||
+			time.Now().Before(leaf.NotBefore) || !time.Now().Before(leaf.NotAfter) || leaf.CheckSignatureFrom(a.cfg.CA) != nil {
+			return false
+		}
+		current, err := a.cfg.Certs.Certificate()
+		if err != nil || current == nil || current.Leaf == nil || !current.Leaf.Equal(p.previous) {
+			a.pendingRenewal = nil
+			return false
+		}
+	}
+	if err := a.cfg.Certs.Replace(tls.Certificate{Certificate: [][]byte{leaf.Raw}, PrivateKey: p.key, Leaf: leaf}); err != nil {
+		a.cfg.Logger.ErrorContext(ctx, "store renewed certificate failed")
 		return false
 	}
+	a.pendingRenewal = nil
 	a.cfg.Logger.InfoContext(ctx, "node certificate renewed", "expires_at", leaf.NotAfter)
 	return true
 }

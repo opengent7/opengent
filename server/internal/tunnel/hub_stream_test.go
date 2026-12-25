@@ -50,9 +50,11 @@ func TestOpenDataAbandonedRequest(t *testing.T) {
 			ctx = peer.NewContext(ctx, &peer.Peer{AuthInfo: credentials.TLSInfo{
 				State: tls.ConnectionState{VerifiedChains: [][]*x509.Certificate{{cert}}},
 			}})
-			p := &pendingStream{nodeID: nodeID, ready: make(chan openResult), done: make(chan struct{})}
+			s := &session{nodeID: nodeID, certSerial: "1"}
+			p := &pendingStream{nodeID: nodeID, session: s, ready: make(chan openResult), done: make(chan struct{})}
 			close(p.done)
 			h := NewHub(HubConfig{})
+			h.sessions[nodeID] = s
 			h.pending["abandoned"] = p
 			first := &tunnelv1.DataFrame{StreamId: "abandoned"}
 			if failed {

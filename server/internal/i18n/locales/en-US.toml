@@ -42,6 +42,8 @@ other = "This tenant is suspended"
 other = "The invitation link is invalid, expired or already used"
 [error.CLIENT_POLICY_BEHIND]
 other = "Client policy is out of date; reconnect or refresh before retrying"
+[error.T3_POLICY_BLOCKED]
+other = "Managed policy blocks access. Ask an administrator to check client permissions and policy loading."
 [error.CLIENT_UPGRADE_REQUIRED]
 other = "Client version is too old for this runtime; please upgrade T3 Code"
 [error.RUNTIME_UPGRADE_REQUIRED]
@@ -458,7 +460,7 @@ other = "The automatic rebuild of custom image {{.Image}} (revision {{.Revision}
 other = "Runtime rollout automatically paused"
 
 [notification.runtime_rollout_paused.body]
-other = "Rollout {{.Rollout}} was automatically paused. {{if .Blocked}}The target Runtime version has been blocked.{{else}}The instance upgrade failure rate reached the {{.Threshold}}% pause threshold.{{end}} Review instance upgrade results before resuming or cancelling."
+other = "Rollout {{.Rollout}} was automatically paused. {{if .Blocked}}The target Runtime version has been blocked.{{else if .MetadataChanged}}The target Runtime metadata or default version has changed.{{else}}The instance upgrade failure rate reached the {{.Threshold}}% pause threshold.{{end}} Review instance upgrade results before resuming or cancelling."
 [notification.tenant_deletion_scheduled.title]
 other = "Tenant scheduled for deletion: {{.Tenant}}"
 [notification.tenant_deletion_scheduled.body]

@@ -1,3 +1,7 @@
+import {
+  isStaleSandboxRevision,
+  type SandboxRevision,
+} from "~/features/machines/sandboxCapabilities";
 import type { components } from "@opengent/sdk";
 import { useQuery } from "@tanstack/react-query";
 import { TriangleAlertIcon } from "~/components/icons";
@@ -23,6 +27,7 @@ type EgressTranslation = components["schemas"]["EgressTranslation"];
 
 type EgressModeEditorProps = {
   tenant: string;
+  revision?: SandboxRevision;
   targetId: string;
   current: EgressMode;
   modes: EgressMode[];
@@ -32,6 +37,7 @@ type EgressModeEditorProps = {
 export function EgressModeEditor({
   tenant,
   targetId,
+  revision,
   current,
   modes,
   pending,
@@ -51,15 +57,22 @@ export function EgressModeEditor({
         headers: tenantHeaders(tenant),
         body:
           mode === "platform"
-            ? { egress_mode: mode, acknowledge_egress_losses: acknowledged }
-            : { egress_mode: mode },
+            ? { ...revision, egress_mode: mode, acknowledge_egress_losses: acknowledged }
+            : { ...revision, egress_mode: mode },
       }),
     invalidate: [machineKeys.targets(tenant)],
     success: t("machines:sandbox.egressMode.saved"),
+    toastError: false,
   });
   const blocked = mode === "platform" && (!acknowledged || !preview.data || !!preview.data.error);
   return (
     <div className="flex flex-col gap-2">
+      {save.error ? (
+        <ErrorAlert
+          error={save.error}
+          message={isStaleSandboxRevision(save.error) ? t("machines:sandbox.stale") : undefined}
+        />
+      ) : null}
       <Field>
         <div className="flex items-center gap-1.5">
           <FieldLabel>{t("machines:sandbox.egressMode.label")}</FieldLabel>
@@ -120,7 +133,11 @@ export function EgressModeEditor({
             </Field>
           ) : null}
           <div>
-            <Button size="sm" disabled={save.isPending || blocked} onClick={() => save.mutate()}>
+            <Button
+              size="sm"
+              disabled={save.isPending || blocked || isStaleSandboxRevision(save.error)}
+              onClick={() => save.mutate()}
+            >
               {save.isPending ? <Spinner data-icon="inline-start" /> : null}
               {t("common:actions.save")}
             </Button>

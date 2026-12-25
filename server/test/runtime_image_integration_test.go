@@ -53,10 +53,6 @@ func TestRealRuntimeImage(t *testing.T) {
 	defer func() { _ = cli.Close() }()
 	name := "og-" + spec.InstanceID
 	t.Cleanup(func() {
-		if t.Failed() {
-			out, _ := dockerLogs(name)
-			t.Logf("container logs:\n%s", out)
-		}
 		_ = prov.Delete(ctx, spec.InstanceID, false)
 		_, _ = cli.NetworkRemove(ctx, "og-"+spec.TenantID, dockerclient.NetworkRemoveOptions{})
 	})
@@ -134,14 +130,17 @@ func TestRealRuntimeImage(t *testing.T) {
 	cred, _ := pairing["credential"].(string)
 	scopes, _ := pairing["scopes"].([]any)
 	if resp.StatusCode != http.StatusOK || cred == "" || len(scopes) != 12 {
-		t.Fatalf("pairing from the real runtime: %d %v", resp.StatusCode, pairing)
+		t.Fatalf("pairing from the real runtime: HTTP %d, credential present=%t, scopes=%d", resp.StatusCode, cred != "", len(scopes))
 	}
 	for _, s := range scopes {
 		if str, _ := s.(string); strings.HasPrefix(str, "access:") || strings.HasPrefix(str, "relay:") {
 			t.Fatalf("member scopes must not include %s", str)
 		}
 	}
-	logs, _ := dockerLogs(name)
+	logs, err := dockerLogs(name)
+	if err != nil {
+		t.Fatalf("read container logs: %v", err)
+	}
 	if bytes.Contains(logs, []byte(cred)) {
 		t.Fatal("the pairing credential must not appear in container logs")
 	}
@@ -160,12 +159,12 @@ func TestRealRuntimeImage(t *testing.T) {
 			`d=$(mktemp -d); T3CODE_OPENGENT_PLATFORM=1 T3CODE_HOME="$d" timeout 25 t3 serve --host 127.0.0.1 --port 3999 --no-browser 2>&1; true`)
 		lower := strings.ToLower(string(out))
 		if !strings.Contains(string(out), "OpenGent platform mode") || strings.Contains(lower, "pairing url") || strings.Contains(lower, "token:") {
-			t.Fatalf("platform mode must not issue or print pairing credentials at startup:\n%s", out)
+			t.Fatal("expected platform mode startup without pairing credentials")
 		}
 		out, err := dockerOutput("exec", "-u", "10001", name, "sh", "-c",
 			`d=$(mktemp -d); T3CODE_OPENGENT_PLATFORM=1 T3CODE_HOME="$d" timeout 60 t3 update --yes 2>&1`)
 		if err == nil || !strings.Contains(string(out), "managed by the OpenGent platform") {
-			t.Fatalf("R7: t3 update must be refused in platform mode (err=%v):\n%s", err, out)
+			t.Fatalf("R7: t3 update must be refused in platform mode (err=%v)", err)
 		}
 	} else {
 		t.Logf("t3 installed from npm (%s); skipping the platform-mode startup and update checks", bytes.TrimSpace(source))

@@ -15,6 +15,7 @@ import (
 	"github.com/stretchr/testify/require"
 
 	"github.com/opengent7/opengent/server/internal/config"
+	"github.com/opengent7/opengent/server/internal/pkg/errs"
 	"github.com/opengent7/opengent/server/internal/provider"
 	"github.com/opengent7/opengent/server/internal/provider/sandbox"
 	"github.com/opengent7/opengent/server/internal/provider/sandbox/vercel"
@@ -234,6 +235,60 @@ func TestSandboxTargetSettingsAPI(t *testing.T) {
 	}
 }
 
+func TestSandboxTemplateRecordDuringSettingsUpdate(t *testing.T) {
+	c, built := newNodeClientWith(t, func(cfg *config.Server) {
+		cfg.Secrets.MasterKey = "MDEyMzQ1Njc4OWFiY2RlZjAxMjM0NTY3ODlhYmNkZWY="
+	})
+	w := setupWorld(t, c)
+	built.Targets.SetSandboxDrivers(map[string]service.SandboxDriver{"opensandbox": fakeSandboxDriver{}})
+	r := c.do(http.MethodPost, "/targets", map[string]any{
+		"name": "template-lock", "type": "sandbox",
+		"sandbox": map[string]any{"driver": "opensandbox", "hosting": "self-hosted", "endpoint": "http://10.0.0.5:8090", "max_concurrency": 2},
+	}, bearer(w.adminA), tenantHeader(w.slugA))
+	expect(t, r, http.StatusCreated, "")
+	ctx, cancel := context.WithTimeout(t.Context(), 10*time.Second)
+	defer cancel()
+	target := sandbox.Target{TenantID: w.tenantA, ID: r.str("id"), Driver: "opensandbox"}
+	tpl := sandbox.Template{Name: "test", Image: "runtime", Status: "building"}
+	var updated sqlc.TargetSandboxConfig
+	written := make(chan error, 1)
+	err := db.WithScopeTx(ctx, store.Scope{TenantID: w.tenantA}, func(q *sqlc.Queries, tx pgx.Tx) error {
+		if _, err := q.LockTarget(ctx, sqlc.LockTargetParams{TenantID: target.TenantID, ID: target.ID}); err != nil {
+			return err
+		}
+		cfg, err := q.GetTargetSandboxConfig(ctx, sqlc.GetTargetSandboxConfigParams{TenantID: target.TenantID, TargetID: target.ID})
+		if err != nil {
+			return err
+		}
+		target.ConfigurationRevision = cfg.ConfigurationRevision
+		go func() { written <- built.Targets.RecordSandboxTemplate(ctx, target, tpl) }()
+		for {
+			var waiting bool
+			err := db.Pool().QueryRow(ctx, `SELECT EXISTS (
+				SELECT 1 FROM pg_locks WHERE NOT granted AND $1::int = ANY(pg_blocking_pids(pid))
+			)`, tx.Conn().PgConn().PID()).Scan(&waiting)
+			if err != nil {
+				return err
+			}
+			if waiting {
+				break
+			}
+			time.Sleep(10 * time.Millisecond)
+		}
+		updated, err = q.SetTargetSandboxSettings(ctx, sqlc.SetTargetSandboxSettingsParams{
+			TenantID: target.TenantID, TargetID: target.ID, Healthy: cfg.Healthy,
+			Settings: []byte(`{"strict_account_checks":true}`),
+		})
+		return err
+	})
+	require.NoError(t, err)
+	var stale *errs.Error
+	require.ErrorAs(t, <-written, &stale)
+	require.Equal(t, errs.CodeConflict, stale.Code)
+	target.ConfigurationRevision = updated.ConfigurationRevision
+	require.NoError(t, built.Targets.RecordSandboxTemplate(ctx, target, tpl))
+}
+
 func TestVercelTargetSwitches(t *testing.T) {
 	p := startCustomImagePlatform(t, func(cfg *config.Server) {
 		cfg.Tunnel.EnrollPublicAddr, cfg.Tunnel.HubPublicAddr = "platform.opengent.test:8443", "platform.opengent.test:8444"
@@ -250,7 +305,8 @@ func TestVercelTargetSwitches(t *testing.T) {
 		HTTP: &http.Client{}, Registry: verceltest.Host(f.VCR), RegistryInsecure: true, PollInterval: 20 * time.Millisecond,
 		ServerName: "localhost", PurgeWait: 5 * time.Second, Templates: p.built.Targets,
 	}
-	p.built.Lifecycle.Sandboxes.Drivers["vercel"] = driver
+	driver.Proofs = p.built.Targets
+	p.built.Lifecycle.Sandboxes.ReplaceFixtureDriver("vercel", driver)
 	p.built.Targets.SetSandboxDrivers(map[string]service.SandboxDriver{"vercel": driver})
 	p.allowSaaS(t)
 

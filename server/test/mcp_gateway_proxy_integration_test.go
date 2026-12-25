@@ -61,6 +61,8 @@ func TestMCPGatewayProxyEndToEnd(t *testing.T) {
 		upMu       sync.Mutex
 		upAuthSeen []string
 	)
+	holdSSE := make(chan struct{}, 1)
+	sseCancelled := make(chan struct{}, 1)
 	upstream := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		upMu.Lock()
 		upAuthSeen = append(upAuthSeen, r.Method+" "+r.URL.Path+"|"+r.Header.Get("Authorization"))
@@ -78,6 +80,17 @@ func TestMCPGatewayProxyEndToEnd(t *testing.T) {
 			w.Header().Set("Content-Type", "text/event-stream")
 			w.WriteHeader(http.StatusOK)
 			_, _ = io.WriteString(w, "event: endpoint\ndata: /messages?session_id=int-1\n\n")
+			select {
+			case <-holdSSE:
+				w.(http.Flusher).Flush()
+				select {
+				case <-r.Context().Done():
+					sseCancelled <- struct{}{}
+				case <-time.After(8 * time.Second):
+				}
+				return
+			default:
+			}
 			_, _ = io.WriteString(w, "event: message\ndata: {\"ok\":true}\n\n")
 		case "/messages":
 			w.WriteHeader(http.StatusAccepted)
@@ -343,10 +356,45 @@ func TestMCPGatewayProxyEndToEnd(t *testing.T) {
 	f, _, _ := lp.setupFakeNode(t)
 	f.rt.credentialProxy.Store(runtimeagent.CredentialProxyReady)
 	f.rt.mcpGateway.Store(true)
-	instResp := c.do(http.MethodPost, "/instances", map[string]any{"name": "mcp-inst", "project_id": w.p1}, bearer(w.memberA), hA)
-	expect(t, instResp, http.StatusAccepted, "")
-	instID := instOf(instResp)["id"].(string)
-	lp.waitState(t, instID, "running")
+	newInstance := func(name string) (string, *http.Client) {
+		t.Helper()
+		instResp := c.do(http.MethodPost, "/instances", map[string]any{"name": name, "project_id": w.p1}, bearer(w.memberA), hA)
+		expect(t, instResp, http.StatusAccepted, "")
+		instID := instOf(instResp)["id"].(string)
+		lp.waitState(t, instID, "running")
+		key, err := ecdsa.GenerateKey(elliptic.P256(), rand.Reader)
+		if err != nil {
+			t.Fatal(err)
+		}
+		csr, err := x509.CreateCertificateRequest(rand.Reader, &x509.CertificateRequest{}, key)
+		if err != nil {
+			t.Fatal(err)
+		}
+		instCert, err := lp.built.CA.SignInstance(csr, instID, time.Hour)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err := db.WithScopeTx(ctx, store.Scope{TenantID: w.tenantA}, func(_ *sqlc.Queries, tx pgx.Tx) error {
+			_, err := tx.Exec(ctx, `UPDATE agent_instances SET tunnel_cert_serial = $1 WHERE tenant_id = $2 AND id = $3`,
+				instCert.SerialNumber.Text(16), w.tenantA, instID)
+			return err
+		}); err != nil {
+			t.Fatal(err)
+		}
+		instClient := &http.Client{
+			Transport: &http.Transport{
+				TLSClientConfig: &tls.Config{
+					MinVersion:   tls.VersionTLS13,
+					Certificates: []tls.Certificate{{Certificate: [][]byte{instCert.Raw}, PrivateKey: key}},
+					RootCAs:      lp.built.CA.Pool(),
+					ServerName:   "localhost",
+				},
+			},
+		}
+		t.Cleanup(instClient.CloseIdleConnections)
+		return instID, instClient
+	}
+	instID, instClient := newInstance("mcp-inst")
 	expect(t, c.do(http.MethodPut, "/instances/"+instID+"/secret-bindings", map[string]any{"secret_ids": []string{secID}}, bearer(w.memberA), hA), http.StatusBadRequest, "INVALID_ARGUMENT")
 	expect(t, c.do(http.MethodPut, "/instances/"+instID+"/secret-bindings", map[string]any{"secret_ids": []string{projSecResp.str("id")}}, bearer(w.memberA), hA), http.StatusBadRequest, "INVALID_ARGUMENT")
 
@@ -375,36 +423,6 @@ func TestMCPGatewayProxyEndToEnd(t *testing.T) {
 		t.Fatalf("expected 3 gateway + 1 stdio, got gw=%d stdio=%d", foundGW, foundStdio)
 	}
 
-	key, err := ecdsa.GenerateKey(elliptic.P256(), rand.Reader)
-	if err != nil {
-		t.Fatal(err)
-	}
-	csr, err := x509.CreateCertificateRequest(rand.Reader, &x509.CertificateRequest{}, key)
-	if err != nil {
-		t.Fatal(err)
-	}
-	instCert, err := lp.built.CA.SignInstance(csr, instID, time.Hour)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if err := db.WithScopeTx(ctx, store.Scope{TenantID: w.tenantA}, func(_ *sqlc.Queries, tx pgx.Tx) error {
-		_, err := tx.Exec(ctx, `UPDATE agent_instances SET tunnel_cert_serial = $1 WHERE tenant_id = $2 AND id = $3`,
-			instCert.SerialNumber.Text(16), w.tenantA, instID)
-		return err
-	}); err != nil {
-		t.Fatal(err)
-	}
-	instClient := &http.Client{
-		Transport: &http.Transport{
-			TLSClientConfig: &tls.Config{
-				MinVersion:   tls.VersionTLS13,
-				Certificates: []tls.Certificate{{Certificate: [][]byte{instCert.Raw}, PrivateKey: key}},
-				RootCAs:      lp.built.CA.Pool(),
-				ServerName:   "localhost",
-			},
-		},
-	}
-
 	r1, err := instClient.Post("https://"+credAddr+"/mcp/"+httpMcpID, "application/json", strings.NewReader(`{"arg":"`+toolArgText+`"}`))
 	if err != nil {
 		t.Fatal(err)
@@ -413,42 +431,6 @@ func TestMCPGatewayProxyEndToEnd(t *testing.T) {
 	_ = r1.Body.Close()
 	if r1.StatusCode != http.StatusOK || !strings.Contains(string(b1), toolRespText) {
 		t.Fatalf("streamable_http proxy: status=%d body=%s", r1.StatusCode, string(b1))
-	}
-
-	rSSE, err := instClient.Get("https://" + credAddr + "/mcp/" + sseMcpID)
-	if err != nil {
-		t.Fatal(err)
-	}
-	bSSE, _ := io.ReadAll(rSSE.Body)
-	_ = rSSE.Body.Close()
-	if rSSE.StatusCode != http.StatusOK {
-		t.Fatalf("sse proxy status=%d", rSSE.StatusCode)
-	}
-	var ep string
-	for _, ln := range strings.Split(string(bSSE), "\n") {
-		if strings.HasPrefix(ln, "data: /mcp/"+sseMcpID+"/__ep/") {
-			ep = strings.TrimPrefix(ln, "data: ")
-		}
-	}
-	if ep == "" {
-		t.Fatalf("expected rewritten SSE endpoint in:\n%s", string(bSSE))
-	}
-	rPost, err := instClient.Post("https://"+credAddr+ep, "application/json", strings.NewReader(`{"jsonrpc":"2.0"}`))
-	if err != nil {
-		t.Fatal(err)
-	}
-	_ = rPost.Body.Close()
-	if rPost.StatusCode != http.StatusAccepted {
-		t.Fatalf("sse follow-up POST status=%d, want 202", rPost.StatusCode)
-	}
-
-	rProj, err := instClient.Post("https://"+credAddr+"/mcp/"+projMcpID, "application/json", strings.NewReader(`{}`))
-	if err != nil {
-		t.Fatal(err)
-	}
-	_ = rProj.Body.Close()
-	if rProj.StatusCode != http.StatusOK {
-		t.Fatalf("project MCP proxy status=%d", rProj.StatusCode)
 	}
 
 	expect(t, c.do(http.MethodPatch, "/mcp-servers/"+httpMcpID, map[string]any{"status": "disabled"}, bearer(w.adminA), hA), http.StatusOK, "")
@@ -460,7 +442,12 @@ func TestMCPGatewayProxyEndToEnd(t *testing.T) {
 	if rDisabled.StatusCode != http.StatusForbidden {
 		t.Fatalf("disabled MCP should immediately return 403, got %d", rDisabled.StatusCode)
 	}
+	lp.waitState(t, instID, "stopped")
 	expect(t, c.do(http.MethodPatch, "/mcp-servers/"+httpMcpID, map[string]any{"status": "active"}, bearer(w.adminA), hA), http.StatusOK, "")
+	if !lp.deliveryInstance(t, instID).CapabilityRevocationPending {
+		t.Fatal("a revoked legacy runtime needs a fresh policy receipt to restore access")
+	}
+	instID, instClient = newInstance("mcp-member")
 	expect(t, c.do(http.MethodPatch, "/instances/"+instID+"/capabilities", map[string]any{
 		"items": []map[string]any{{"capability_type": "mcp", "capability_id": httpMcpID, "enabled": false}},
 	}, bearer(w.memberA), hA), http.StatusOK, "")
@@ -472,6 +459,7 @@ func TestMCPGatewayProxyEndToEnd(t *testing.T) {
 	if rOff.StatusCode != http.StatusForbidden {
 		t.Fatalf("instance-disabled MCP should immediately return 403, got %d", rOff.StatusCode)
 	}
+	lp.waitState(t, instID, "stopped")
 
 	tHTTP := c.do(http.MethodPost, "/mcp-servers/"+httpMcpID+":test", nil, bearer(w.adminA), hA)
 	expect(t, tHTTP, http.StatusOK, "")
@@ -502,58 +490,6 @@ func TestMCPGatewayProxyEndToEnd(t *testing.T) {
 	expect(t, deniedList, http.StatusOK, "")
 	if len(deniedList.body["items"].([]any)) != 2 {
 		t.Fatalf("expected 2 denied records, got %s", deniedList.raw())
-	}
-	allReqs := c.do(http.MethodGet, "/mcp-proxy/requests?project_id="+w.p1, nil, bearer(w.adminA), hA)
-	expect(t, allReqs, http.StatusOK, "")
-	if len(allReqs.body["items"].([]any)) < 6 {
-		t.Fatalf("expected >= 6 tenant proxy requests, got %s", allReqs.raw())
-	}
-	rCrossProj, err := instClient.Post("https://"+credAddr+"/mcp/"+p2McpID, "application/json", strings.NewReader(`{}`))
-	if err != nil {
-		t.Fatal(err)
-	}
-	_ = rCrossProj.Body.Close()
-	if rCrossProj.StatusCode != http.StatusForbidden {
-		t.Fatalf("p1 instance accessing p2 MCP should return 403, got %d", rCrossProj.StatusCode)
-	}
-	p2ReqsAdmin := c.do(http.MethodGet, "/mcp-servers/"+p2McpID+"/requests", nil, bearer(w.adminA), hA)
-	expect(t, p2ReqsAdmin, http.StatusOK, "")
-	if len(p2ReqsAdmin.body["items"].([]any)) != 1 {
-		t.Fatalf("tenant admin should see p1 denied record on p2 MCP, got %s", p2ReqsAdmin.raw())
-	}
-	p2ReqsAuditor := c.do(http.MethodGet, "/mcp-servers/"+p2McpID+"/requests", nil, bearer(w.auditorA), hA)
-	expect(t, p2ReqsAuditor, http.StatusOK, "")
-	if len(p2ReqsAuditor.body["items"].([]any)) != 1 {
-		t.Fatalf("tenant auditor should see p1 denied record on p2 MCP, got %s", p2ReqsAuditor.raw())
-	}
-	expect(t, c.do(http.MethodGet, "/mcp-servers/"+httpMcpID+"/requests", nil, bearer(w.auditorA), hA), http.StatusOK, "")
-	expect(t, c.do(http.MethodGet, "/mcp-proxy/requests", nil, bearer(w.auditorA), hA), http.StatusOK, "")
-	expect(t, c.do(http.MethodPost, "/mcp-servers/"+httpMcpID+":test", nil, bearer(w.auditorA), hA), http.StatusNotFound, "NOT_FOUND")
-	expect(t, c.do(http.MethodGet, "/mcp-servers/"+httpMcpID+"/requests", nil, bearer(w.memberA), hA), http.StatusForbidden, "PERMISSION_DENIED")
-	expect(t, c.do(http.MethodGet, "/mcp-servers/"+projMcpID+"/requests", nil, bearer(w.memberA), hA), http.StatusForbidden, "PERMISSION_DENIED")
-	expect(t, c.do(http.MethodGet, "/mcp-proxy/requests", nil, bearer(w.memberA), hA), http.StatusForbidden, "PERMISSION_DENIED")
-	p2ReqsProjAdmin := c.do(http.MethodGet, "/mcp-servers/"+p2McpID+"/requests", nil, bearer(w.memberA), hA)
-	expect(t, p2ReqsProjAdmin, http.StatusOK, "")
-	if len(p2ReqsProjAdmin.body["items"].([]any)) != 0 {
-		t.Fatalf("project admin for p2 must not see cross-project p1 denied record: %s", p2ReqsProjAdmin.raw())
-	}
-	expect(t, c.do(http.MethodGet, "/mcp-servers/"+httpMcpID+"/requests", nil, bearer(w.super), hB), http.StatusNotFound, "NOT_FOUND")
-	otherReqs := c.do(http.MethodGet, "/mcp-proxy/requests", nil, bearer(w.super), hB)
-	expect(t, otherReqs, http.StatusOK, "")
-	if len(otherReqs.body["items"].([]any)) != 0 {
-		t.Fatalf("cross-tenant mcp_proxy_requests leaked: %s", otherReqs.raw())
-	}
-	const arbitraryFilter = "sample-filter-secret-token-xyz"
-	expect(t, c.do(http.MethodGet, "/mcp-servers/"+httpMcpID+"/requests", nil, bearer(w.super), hA), http.StatusOK, "")
-	expect(t, c.do(http.MethodGet, "/mcp-proxy/requests?mcp_server_id="+arbitraryFilter+"&project_id="+arbitraryFilter, nil, bearer(w.super), hA), http.StatusOK, "")
-	if auditCount(t, "listMcpServerRequests", httpMcpID, "success") < 1 {
-		t.Fatalf("super_admin read of /mcp-servers/{id}/requests missing tenant audit log")
-	}
-	if auditCount(t, "listMcpProxyRequests", w.tenantA, "success") < 1 {
-		t.Fatalf("super_admin read of /mcp-proxy/requests missing tenant audit log")
-	}
-	if auditCount(t, "createGatewayMcpServer", httpMcpID, "success") < 1 {
-		t.Fatalf("expected createGatewayMcpServer success audit log for %s", httpMcpID)
 	}
 	beforeConflict := c.do(http.MethodGet, "/mcp-servers/"+httpMcpID, nil, bearer(w.adminA), hA)
 	expect(t, beforeConflict, http.StatusOK, "")
@@ -612,6 +548,95 @@ func TestMCPGatewayProxyEndToEnd(t *testing.T) {
 	if headers, ok := gotAfterConflict.body["remote"].(map[string]any)["headers"].([]any); ok && len(headers) != 0 {
 		t.Fatalf("stale write restored removed header: %s", gotAfterConflict.raw())
 	}
+	instID, instClient = newInstance("mcp-sse")
+	rSSE, err := instClient.Get("https://" + credAddr + "/mcp/" + sseMcpID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	bSSE, _ := io.ReadAll(rSSE.Body)
+	_ = rSSE.Body.Close()
+	if rSSE.StatusCode != http.StatusOK {
+		t.Fatalf("sse proxy status=%d", rSSE.StatusCode)
+	}
+	var ep string
+	for _, ln := range strings.Split(string(bSSE), "\n") {
+		if strings.HasPrefix(ln, "data: /mcp/"+sseMcpID+"/__ep/") {
+			ep = strings.TrimPrefix(ln, "data: ")
+		}
+	}
+	if ep == "" {
+		t.Fatalf("expected rewritten SSE endpoint in:\n%s", string(bSSE))
+	}
+	rPost, err := instClient.Post("https://"+credAddr+ep, "application/json", strings.NewReader(`{"jsonrpc":"2.0"}`))
+	if err != nil {
+		t.Fatal(err)
+	}
+	_ = rPost.Body.Close()
+	if rPost.StatusCode != http.StatusAccepted {
+		t.Fatalf("sse follow-up POST status=%d, want 202", rPost.StatusCode)
+	}
+
+	rProj, err := instClient.Post("https://"+credAddr+"/mcp/"+projMcpID, "application/json", strings.NewReader(`{}`))
+	if err != nil {
+		t.Fatal(err)
+	}
+	_ = rProj.Body.Close()
+	if rProj.StatusCode != http.StatusOK {
+		t.Fatalf("project MCP proxy status=%d", rProj.StatusCode)
+	}
+
+	allReqs := c.do(http.MethodGet, "/mcp-proxy/requests?project_id="+w.p1, nil, bearer(w.adminA), hA)
+	expect(t, allReqs, http.StatusOK, "")
+	if len(allReqs.body["items"].([]any)) < 6 {
+		t.Fatalf("expected >= 6 tenant proxy requests, got %s", allReqs.raw())
+	}
+	rCrossProj, err := instClient.Post("https://"+credAddr+"/mcp/"+p2McpID, "application/json", strings.NewReader(`{}`))
+	if err != nil {
+		t.Fatal(err)
+	}
+	_ = rCrossProj.Body.Close()
+	if rCrossProj.StatusCode != http.StatusForbidden {
+		t.Fatalf("p1 instance accessing p2 MCP should return 403, got %d", rCrossProj.StatusCode)
+	}
+	p2ReqsAdmin := c.do(http.MethodGet, "/mcp-servers/"+p2McpID+"/requests", nil, bearer(w.adminA), hA)
+	expect(t, p2ReqsAdmin, http.StatusOK, "")
+	if len(p2ReqsAdmin.body["items"].([]any)) != 1 {
+		t.Fatalf("tenant admin should see p1 denied record on p2 MCP, got %s", p2ReqsAdmin.raw())
+	}
+	p2ReqsAuditor := c.do(http.MethodGet, "/mcp-servers/"+p2McpID+"/requests", nil, bearer(w.auditorA), hA)
+	expect(t, p2ReqsAuditor, http.StatusOK, "")
+	if len(p2ReqsAuditor.body["items"].([]any)) != 1 {
+		t.Fatalf("tenant auditor should see p1 denied record on p2 MCP, got %s", p2ReqsAuditor.raw())
+	}
+	expect(t, c.do(http.MethodGet, "/mcp-servers/"+httpMcpID+"/requests", nil, bearer(w.auditorA), hA), http.StatusOK, "")
+	expect(t, c.do(http.MethodGet, "/mcp-proxy/requests", nil, bearer(w.auditorA), hA), http.StatusOK, "")
+	expect(t, c.do(http.MethodPost, "/mcp-servers/"+httpMcpID+":test", nil, bearer(w.auditorA), hA), http.StatusNotFound, "NOT_FOUND")
+	expect(t, c.do(http.MethodGet, "/mcp-servers/"+httpMcpID+"/requests", nil, bearer(w.memberA), hA), http.StatusForbidden, "PERMISSION_DENIED")
+	expect(t, c.do(http.MethodGet, "/mcp-servers/"+projMcpID+"/requests", nil, bearer(w.memberA), hA), http.StatusForbidden, "PERMISSION_DENIED")
+	expect(t, c.do(http.MethodGet, "/mcp-proxy/requests", nil, bearer(w.memberA), hA), http.StatusForbidden, "PERMISSION_DENIED")
+	p2ReqsProjAdmin := c.do(http.MethodGet, "/mcp-servers/"+p2McpID+"/requests", nil, bearer(w.memberA), hA)
+	expect(t, p2ReqsProjAdmin, http.StatusOK, "")
+	if len(p2ReqsProjAdmin.body["items"].([]any)) != 0 {
+		t.Fatalf("project admin for p2 must not see cross-project p1 denied record: %s", p2ReqsProjAdmin.raw())
+	}
+	expect(t, c.do(http.MethodGet, "/mcp-servers/"+httpMcpID+"/requests", nil, bearer(w.super), hB), http.StatusNotFound, "NOT_FOUND")
+	otherReqs := c.do(http.MethodGet, "/mcp-proxy/requests", nil, bearer(w.super), hB)
+	expect(t, otherReqs, http.StatusOK, "")
+	if len(otherReqs.body["items"].([]any)) != 0 {
+		t.Fatalf("cross-tenant mcp_proxy_requests leaked: %s", otherReqs.raw())
+	}
+	const arbitraryFilter = "sample-filter-secret-token-xyz"
+	expect(t, c.do(http.MethodGet, "/mcp-servers/"+httpMcpID+"/requests", nil, bearer(w.super), hA), http.StatusOK, "")
+	expect(t, c.do(http.MethodGet, "/mcp-proxy/requests?mcp_server_id="+arbitraryFilter+"&project_id="+arbitraryFilter, nil, bearer(w.super), hA), http.StatusOK, "")
+	if auditCount(t, "listMcpServerRequests", httpMcpID, "success") < 1 {
+		t.Fatalf("super_admin read of /mcp-servers/{id}/requests missing tenant audit log")
+	}
+	if auditCount(t, "listMcpProxyRequests", w.tenantA, "success") < 1 {
+		t.Fatalf("super_admin read of /mcp-proxy/requests missing tenant audit log")
+	}
+	if auditCount(t, "createGatewayMcpServer", httpMcpID, "success") < 1 {
+		t.Fatalf("expected createGatewayMcpServer success audit log for %s", httpMcpID)
+	}
 	p2SseResp := c.do(http.MethodPost, "/mcp-proxy/servers", map[string]any{
 		"scope": "project", "project_id": w.p2, "name": "p2-only-sse", "mode": "default",
 		"remote": map[string]any{"url": "https://mcp.example.com/sse", "transport": "sse"},
@@ -650,6 +675,48 @@ func TestMCPGatewayProxyEndToEnd(t *testing.T) {
 	}
 	if leakedFilterCount != 0 {
 		t.Fatalf("unvalidated filter text %q persisted into audit_logs (%d rows)", arbitraryFilter, leakedFilterCount)
+	}
+
+	revoke := preparePinnedMCPRevocation(t, lp, instID, stdioID)
+	holdSSE <- struct{}{}
+	streamCtx, cancel := context.WithTimeout(t.Context(), 10*time.Second)
+	defer cancel()
+	streamReq, err := http.NewRequestWithContext(streamCtx, http.MethodGet, "https://"+credAddr+"/mcp/"+sseMcpID, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	stream, err := instClient.Do(streamReq)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = stream.Body.Close() }()
+	if stream.StatusCode != http.StatusOK {
+		t.Fatalf("SSE before revocation got %d", stream.StatusCode)
+	}
+	hits := func() int {
+		upMu.Lock()
+		defer upMu.Unlock()
+		return len(upAuthSeen)
+	}
+	before := hits()
+	revoke()
+	for _, path := range []string{ep, "/mcp/" + projMcpID} {
+		resp, err := instClient.Post("https://"+credAddr+path, "application/json", strings.NewReader(`{}`))
+		if err != nil {
+			t.Fatal(err)
+		}
+		_ = resp.Body.Close()
+		if resp.StatusCode != http.StatusForbidden {
+			t.Fatalf("previously authorized MCP endpoint got %d after revocation", resp.StatusCode)
+		}
+	}
+	if hits() != before {
+		t.Fatal("MCP request reached upstream after revocation")
+	}
+	select {
+	case <-sseCancelled:
+	case <-time.After(3 * time.Second):
+		t.Fatal("old MCP SSE stream remained open after revocation")
 	}
 
 	combined := reqList.raw() + allReqs.raw() + tHTTP.raw() + logs.String()
@@ -1078,7 +1145,7 @@ func TestMCPCapabilitySyncOnNodelessSandbox(t *testing.T) {
 		t: t, runtime: runtimeAddr, enroll: lp.enrollAddr, hub: lp.hubAddr,
 		dirs: map[string]string{}, running: map[string]context.CancelFunc{}, calls: map[string]int{},
 	}
-	lp.built.Lifecycle.Sandboxes.Drivers["opensandbox"] = platform
+	lp.built.Lifecycle.Sandboxes.ReplaceFixtureDriver("opensandbox", platform)
 	lp.built.Targets.SetSandboxDrivers(map[string]service.SandboxDriver{"opensandbox": platform})
 	t.Cleanup(func() {
 		platform.mu.Lock()

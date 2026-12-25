@@ -98,7 +98,7 @@ func (a *API) DeleteAlertChannel(ctx context.Context, req gen.DeleteAlertChannel
 }
 
 func (a *API) TestAlertChannel(ctx context.Context, req gen.TestAlertChannelRequestObject) (gen.TestAlertChannelResponseObject, error) {
-	res, err := a.Alerts.TestChannel(ctx, req.Channel)
+	res, err := a.Alerts.TestChannel(requestContext(ctx), req.Channel)
 	if err != nil {
 		return nil, err
 	}
@@ -209,7 +209,7 @@ func (a *API) DeleteTenantOtlpExporter(ctx context.Context, req gen.DeleteTenant
 }
 
 func (a *API) TestTenantOtlpExporter(ctx context.Context, req gen.TestTenantOtlpExporterRequestObject) (gen.TestTenantOtlpExporterResponseObject, error) {
-	res, err := a.OTLPExporters.Test(ctx, req.Exporter)
+	res, err := a.OTLPExporters.Test(requestContext(ctx), req.Exporter)
 	if err != nil {
 		return nil, err
 	}

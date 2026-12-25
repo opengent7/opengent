@@ -2,11 +2,13 @@ package service
 
 import (
 	"context"
+	"crypto/tls"
 	"crypto/x509"
 	"errors"
 	"io"
 	"log/slog"
 	"math/big"
+	"net/url"
 	"strings"
 	"sync"
 	"testing"
@@ -15,13 +17,23 @@ import (
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgconn"
 	"github.com/jackc/pgx/v5/pgtype"
+	"google.golang.org/grpc"
+	"google.golang.org/grpc/codes"
+	"google.golang.org/grpc/credentials"
+	"google.golang.org/grpc/peer"
+	"google.golang.org/grpc/status"
 
 	"github.com/opengent7/opengent/server/internal/auth"
+	"github.com/opengent7/opengent/server/internal/cache"
 	"github.com/opengent7/opengent/server/internal/domain"
+	"github.com/opengent7/opengent/server/internal/egress"
 	"github.com/opengent7/opengent/server/internal/lifecycle"
+	"github.com/opengent7/opengent/server/internal/pkg/ids"
+	"github.com/opengent7/opengent/server/internal/pki"
 	"github.com/opengent7/opengent/server/internal/store"
 	"github.com/opengent7/opengent/server/internal/store/sqlc"
 	"github.com/opengent7/opengent/server/internal/tunnel"
+	tunnelv1 "github.com/opengent7/opengent/server/proto/gen/tunnel/v1"
 )
 
 type fakeInstanceTunnelDB struct {
@@ -37,6 +49,13 @@ func (db *fakeInstanceTunnelDB) Exec(_ context.Context, query string, args ...an
 	db.mu.Lock()
 	defer db.mu.Unlock()
 	switch {
+	case strings.Contains(query, "-- name: ClearInstanceTunnelRenewal "):
+		return pgconn.NewCommandTag("DELETE 0"), nil
+	case strings.Contains(query, "-- name: InsertAuditLog "):
+		if args[7] != "redeemInstanceTunnelToken" || args[8] != "instance" || string(args[10].([]byte)) != "{}" {
+			return pgconn.CommandTag{}, errors.New("unexpected instance enrollment audit")
+		}
+		return pgconn.NewCommandTag("INSERT 0 1"), nil
 	case strings.Contains(query, "-- name: SetInstanceTunnelCertSerial "):
 		tenantID := args[0].(string)
 		instID := args[1].(string)
@@ -109,7 +128,7 @@ func (db *fakeInstanceTunnelDB) QueryRow(_ context.Context, query string, args .
 			*dest[7].(*pgtype.Timestamptz) = cp.UpdatedAt
 			return nil
 		}}
-	case strings.Contains(query, "-- name: GetInstanceTunnelIdentity "):
+	case strings.Contains(query, "-- name: GetInstanceTunnelIdentity "), strings.Contains(query, "-- name: LockInstanceTunnelIdentity "):
 		instID := args[0].(string)
 		inst, ok := db.instances[instID]
 		if !ok {
@@ -251,7 +270,7 @@ func TestRedeemInstanceWakesActiveOperation(t *testing.T) {
 				t.Fatalf("RedeemInstance: %v", err)
 			}
 			if instID != "ins_1" || targetID != "tgt_docker_1" || cert == nil {
-				t.Fatalf("unexpected RedeemInstance result: inst=%q target=%q cert=%v", instID, targetID, cert)
+				t.Fatalf("unexpected RedeemInstance result: inst=%q target=%q has_cert=%t", instID, targetID, cert != nil)
 			}
 
 			select {
@@ -417,6 +436,15 @@ func TestRedeemInstanceFailureDoesNotWake(t *testing.T) {
 			instState: string(domain.StateProvisioning),
 		},
 		{
+			name:      "different_tenant",
+			callToken: tunnel.InstanceTokenPrefix + "stored_token",
+			storedTok: sqlc.InstanceTunnelToken{
+				ID: "itt_1", TenantID: "tnt_2", InstanceID: "ins_1",
+				ExpiresAt: pgtype.Timestamptz{Time: now.Add(10 * time.Minute), Valid: true},
+			},
+			instState: string(domain.StateProvisioning),
+		},
+		{
 			name:      "closed_instance",
 			callToken: tunnel.InstanceTokenPrefix + "stored_token",
 			storedTok: sqlc.InstanceTunnelToken{
@@ -494,5 +522,112 @@ func TestInstanceConnectedWakesActiveOperation(t *testing.T) {
 		}
 	case <-time.After(time.Second):
 		t.Fatal("timed out waiting for operationWake after InstanceConnected")
+	}
+}
+
+type instanceHelloStream struct {
+	grpc.ServerStream
+	ctx   context.Context
+	hello bool
+	ack   func() error
+}
+
+func (s *instanceHelloStream) Context() context.Context { return s.ctx }
+
+func (s *instanceHelloStream) Recv() (*tunnelv1.AgentMessage, error) {
+	if s.hello {
+		return nil, io.EOF
+	}
+	s.hello = true
+	return &tunnelv1.AgentMessage{Payload: &tunnelv1.AgentMessage_Hello{Hello: &tunnelv1.Hello{}}}, nil
+}
+
+func (s *instanceHelloStream) Send(m *tunnelv1.ControlMessage) error {
+	if m.GetHelloAck() == nil {
+		return errors.New("unexpected control message")
+	}
+	return s.ack()
+}
+
+func TestInstanceTunnelEgressSyncOnReady(t *testing.T) {
+	for _, tc := range []struct {
+		name string
+		want int
+	}{
+		{"ready", 1},
+		{"ack failed", 0},
+		{"disconnected", 0},
+		{"serial replaced", 0},
+		{"instance deleting", 0},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			id := ids.New(ids.Instance)
+			svc, _, db := newTestTunnelSetup(time.Now(), "", sqlc.InstanceTunnelToken{}, sqlc.GetInstanceTunnelIdentityRow{
+				ID: id, TenantID: "tnt_1", State: string(domain.StateRunning), TunnelCertSerial: "1",
+			}, nil)
+			hub := tunnel.NewHub(tunnel.HubConfig{
+				Logger: svc.logger, Instances: svc, Owners: cache.NewMemory(), Self: "first",
+				Egress: egress.NewTunnelEgress(egress.TunnelEgressConfig{Logger: svc.logger}),
+			})
+			leaf := &x509.Certificate{SerialNumber: big.NewInt(1), NotAfter: time.Now().Add(time.Hour), URIs: []*url.URL{pki.InstanceURI(id)}}
+			leaf.Subject.CommonName = id
+			ctx, cancel := context.WithTimeout(t.Context(), 3*time.Second)
+			defer cancel()
+			ctx = peer.NewContext(ctx, &peer.Peer{AuthInfo: credentials.TLSInfo{State: tls.ConnectionState{
+				VerifiedChains: [][]*x509.Certificate{{leaf}},
+			}}})
+			var acked bool
+			var calls int
+			svc.SetEgressSync(func(ctx context.Context) error {
+				calls++
+				if !acked {
+					t.Error("egress sync ran before HelloAck")
+				}
+				if owner, ok, err := hub.Owner(ctx, id); err != nil || !ok || owner != "first" {
+					t.Errorf("egress sync ran without ownership: %q, %v", owner, err)
+				}
+				policy := &tunnelv1.ControlMessage{Payload: &tunnelv1.ControlMessage_EgressPolicy{EgressPolicy: &tunnelv1.EgressPolicy{}}}
+				if err := hub.Send(ctx, id, policy); err != nil {
+					t.Errorf("synchronous policy delivery: %v", err)
+				}
+				return nil
+			})
+			stream := &instanceHelloStream{ctx: ctx, ack: func() error {
+				acked = true
+				switch tc.name {
+				case "ack failed":
+					return io.ErrClosedPipe
+				case "disconnected":
+					cancel()
+				case "serial replaced":
+					db.mu.Lock()
+					db.instances[id].TunnelCertSerial = "2"
+					db.mu.Unlock()
+				case "instance deleting":
+					db.mu.Lock()
+					db.instances[id].State = string(domain.StateDeleting)
+					db.mu.Unlock()
+				}
+				return nil
+			}}
+			err := hub.Connect(stream)
+			if !acked || hub.Connected(id) || calls != tc.want {
+				t.Fatalf("ack=%v connected=%v sync calls=%d, want %d (Connect: %v)", acked, hub.Connected(id), calls, tc.want, err)
+			}
+			switch tc.name {
+			case "ready":
+				if !errors.Is(err, io.EOF) {
+					t.Fatalf("expected normal stream end, got %v", err)
+				}
+			case "ack failed":
+				if !errors.Is(err, io.ErrClosedPipe) {
+					t.Fatalf("expected HelloAck error, got %v", err)
+				}
+			default:
+				if status.Code(err) != codes.Aborted {
+					t.Fatalf("stale session was not aborted: %v", err)
+				}
+			}
+		})
 	}
 }

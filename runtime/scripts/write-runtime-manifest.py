@@ -34,31 +34,35 @@ def fail(msg: str) -> None:
 
 
 def parse_bool_flag(raw: str) -> bool:
-    v = raw.strip().lower()
-    if v in ("1", "true", "yes"):
-        return True
-    if v in ("0", "false", "no", ""):
-        return False
+    if raw in ("true", "false"):
+        return raw == "true"
     fail(f"invalid boolean value: {raw!r}")
     return False
 
 
 def normalize_migrations(values: list[object]) -> list[int]:
+    if not values:
+        fail("t3_v2_migrations must be non-empty")
     if len(values) > MAX_MIGRATIONS:
         fail(f"too many t3_v2_migrations ({len(values)} > {MAX_MIGRATIONS})")
-    seen: set[int] = set()
+    previous = 0
     for item in values:
-        if isinstance(item, bool) or not isinstance(item, int) or item <= 0:
+        if type(item) is not int or not previous < item <= 2**63 - 1:
             fail(f"invalid t3_v2_migrations entry: {item!r}")
-        seen.add(item)
-    return sorted(seen)
+        previous = item
+    if len(",".join(map(str, values))) > 4096:
+        fail("t3_v2_migrations label exceeds 4096 bytes")
+    return values
 
 
 def load_migrations_file(path: str) -> list[int]:
     try:
-        with open(path, encoding="utf-8") as fh:
-            data = json.load(fh)
-    except (OSError, json.JSONDecodeError) as exc:
+        with open(path, "rb") as fh:
+            raw = fh.read(65537)
+        if len(raw) > 65536:
+            fail("migrations file exceeds 65536 bytes")
+        data = json.loads(raw.decode("utf-8"))
+    except (OSError, ValueError, RecursionError) as exc:
         fail(f"read migrations file {path!r}: {exc}")
     if not isinstance(data, list) or not data:
         fail(f"migrations file {path!r} must contain a non-empty JSON integer array")
@@ -68,7 +72,7 @@ def load_migrations_file(path: str) -> list[int]:
 def parse_migrations_csv(raw: str) -> list[int]:
     raw = raw.strip()
     if not raw:
-        return []
+        fail("--t3-v2-migrations requires a non-empty list")
     if raw.startswith("["):
         try:
             data = json.loads(raw)
@@ -80,18 +84,15 @@ def parse_migrations_csv(raw: str) -> list[int]:
     items: list[object] = []
     for part in raw.split(","):
         p = part.strip()
-        if not p:
-            continue
-        try:
-            items.append(int(p))
-        except ValueError:
+        if not re.fullmatch(r"[1-9][0-9]{0,18}", p):
             fail(f"invalid --t3-v2-migrations entry: {p!r}")
+        items.append(int(p))
     return normalize_migrations(items)
 
 
 def parse_args(
     argv: list[str],
-) -> tuple[str, str, str, str, dict[str, str], str, list[str], str, str, list[int], bool]:
+) -> tuple[str, str, str, str, dict[str, str], str, list[str], str, str, list[int], bool | None]:
     if len(argv) < 5:
         fail(
             "usage: write-runtime-manifest.py <runtime_ver> <t3_ver> <min_client> <features_csv> "
@@ -105,9 +106,9 @@ def parse_args(
     cli_order: list[str] = []
     runtime_agent_version = ""
     settings_defaults_digest = ""
-    migrations_file = ""
-    t3_v2_migrations_csv = ""
-    controlled_access_v2 = False
+    migrations_file = None
+    t3_v2_migrations_csv = None
+    controlled_access_v2 = None
     rest = argv[5:]
     i = 0
     while i < len(rest):
@@ -208,9 +209,11 @@ def parse_args(
     if len(set(cli_order)) != len(cli_order):
         fail(f"duplicate keys in cli_order: {cli_order!r}")
     t3_v2_migrations: list[int] = []
-    if migrations_file:
+    if migrations_file is not None and t3_v2_migrations_csv is not None:
+        fail("choose one migration source")
+    if migrations_file is not None:
         t3_v2_migrations = load_migrations_file(migrations_file)
-    elif t3_v2_migrations_csv:
+    elif t3_v2_migrations_csv is not None:
         t3_v2_migrations = parse_migrations_csv(t3_v2_migrations_csv)
     return (
         rv,
@@ -278,19 +281,16 @@ def main(argv: list[str]) -> None:
         "schema": 1,
         "version": rv,
         "t3_version": t3,
+        "runtime_agent_version": runtime_agent_version,
+        "min_client_version": min_client,
+        "settings_defaults_digest": settings_defaults_digest,
         "features": features,
         "clis": dict(sorted(clis.items())),
     }
-    if runtime_agent_version:
-        doc["runtime_agent_version"] = runtime_agent_version
-    if min_client:
-        doc["min_client_version"] = min_client
-    if settings_defaults_digest:
-        doc["settings_defaults_digest"] = settings_defaults_digest
     if t3_v2_migrations:
         doc["t3_v2_migrations"] = t3_v2_migrations
-    if controlled_access_v2:
-        doc["controlled_access_v2"] = True
+    if controlled_access_v2 is not None:
+        doc["controlled_access_v2"] = controlled_access_v2
     if variant:
         doc["variant"] = variant
     if cli_order:
@@ -306,11 +306,12 @@ def main(argv: list[str]) -> None:
         check.get("schema") != 1
         or check.get("version") != rv
         or check.get("t3_version") != t3
+        or check.get("features") != features
+        or check.get("t3_v2_migrations", []) != t3_v2_migrations
+        or check.get("controlled_access_v2") is not controlled_access_v2
         or check.get("clis") != dict(sorted(clis.items()))
         or (runtime_agent_version and check.get("runtime_agent_version") != runtime_agent_version)
         or (settings_defaults_digest and check.get("settings_defaults_digest") != settings_defaults_digest)
-        or (t3_v2_migrations and check.get("t3_v2_migrations") != t3_v2_migrations)
-        or (controlled_access_v2 and check.get("controlled_access_v2") is not True)
     ):
         fail("round-trip manifest verification failed")
 

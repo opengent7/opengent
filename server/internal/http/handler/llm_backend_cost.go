@@ -15,7 +15,7 @@ func (a *API) SyncModelGatewayProviderBackendCosts(ctx context.Context, req gen.
 	if req.Body != nil {
 		from, to = optDate(req.Body.From), optDate(req.Body.To)
 	}
-	res, err := a.ModelGateway.SyncBackendCosts(ctx, req.Provider, from, to)
+	res, err := a.ModelGateway.SyncBackendCosts(requestContext(ctx), req.Provider, from, to)
 	if err != nil {
 		return nil, err
 	}

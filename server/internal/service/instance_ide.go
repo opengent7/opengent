@@ -56,6 +56,12 @@ func (s *InstanceService) OpenIDE(ctx context.Context, instanceID string) (*Inst
 		if inst, err = ownedInstance(ctx, q, sc.TenantID, instanceID, p); err != nil {
 			return err
 		}
+		if err := checkLoginSession(ctx, q, s.clock.Now()); err != nil {
+			return err
+		}
+		if err := checkClientVersionForInstance(ctx, q, inst); err != nil {
+			return err
+		}
 		raw, err := q.GetTenantSecurityPolicy(ctx, inst.TenantID)
 		if err != nil {
 			return err
@@ -95,7 +101,7 @@ func (s *InstanceService) OpenIDE(ctx context.Context, instanceID string) (*Inst
 	}
 	pv, err := s.issuePreview(ctx, inst.ID, st.Port, "openInstanceIde", map[string]any{
 		"started": st.Started, "terminal_env": opts.TerminalEnv, "extension_marketplace": opts.ExtensionMarketplace,
-	})
+	}, &inst)
 	if err != nil {
 		return nil, fmt.Errorf("open ide %s: %w", instanceID, err)
 	}
@@ -103,10 +109,11 @@ func (s *InstanceService) OpenIDE(ctx context.Context, instanceID string) (*Inst
 }
 
 func runtimeSupportsIDE(ctx context.Context, q *sqlc.Queries, inst sqlc.AgentInstance) (bool, error) {
-	if inst.RuntimeVersionID == "" {
+	rtID := effectiveInstanceRuntimeVersionID(inst)
+	if rtID == "" {
 		return false, nil
 	}
-	features, err := q.GetRuntimeVersionFeatures(ctx, inst.RuntimeVersionID)
+	features, err := q.GetRuntimeVersionFeatures(ctx, rtID)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return false, nil
 	}

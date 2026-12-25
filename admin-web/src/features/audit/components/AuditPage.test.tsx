@@ -9,7 +9,7 @@ import {
   Outlet,
   RouterProvider,
 } from "@tanstack/react-router";
-import { render, screen, waitFor } from "@testing-library/react";
+import { act, render, screen, waitFor } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { afterEach, beforeAll, describe, expect, it, vi } from "vite-plus/test";
 import { z } from "zod";
@@ -272,10 +272,23 @@ describe("Tenant AuditPage MCP proxy audit tab", () => {
 
     const router = renderTenantAuditRoute("/t/acme/audit?tab=mcp_proxy");
     const serverFilter = await screen.findByLabelText(/MCP Server/);
-    await user.type(serverFilter, "abc");
+    vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"], shouldAdvanceTime: true });
+    try {
+      await user.type(serverFilter, "abc");
+      await act(async () => {
+        await vi.advanceTimersByTimeAsync(300);
+      });
+    } finally {
+      vi.useRealTimers();
+    }
 
-    await waitFor(() => expect(router.state.location.searchStr).toContain("mcp_server_id=abc"));
-    expect(mcpListSpy).toHaveBeenCalled();
+    await waitFor(() => {
+      expect(router.state.location.searchStr).toContain("mcp_server_id=abc");
+      expect(mcpListSpy).toHaveBeenLastCalledWith({
+        headers: { "X-OpenGent-Tenant": "acme" },
+        query: expect.objectContaining({ mcp_server_id: "abc" }),
+      });
+    });
     expect(auditListSpy).toHaveBeenCalledTimes(0);
 
     await user.click(screen.getByRole("tab", { name: /操作日志|Operation logs/ }));
@@ -309,6 +322,18 @@ describe("Tenant AuditPage MCP proxy audit tab", () => {
           result: "success",
           created_at: "2026-12-09T12:01:00Z",
         },
+        {
+          id: "aud_capability_revision",
+          tenant_id: "tnt_acme",
+          actor_type: "system",
+          actor_id: "lifecycle",
+          action: "setInstanceCapabilityDesired",
+          resource_type: "instance",
+          resource_id: "ins_123",
+          result: "success",
+          params: { previous_revision: 7, revision: 8 },
+          created_at: "2026-12-09T12:02:00Z",
+        },
       ],
     } as never);
     vi.spyOn(api.tenants, "list").mockResolvedValue({ items: [] } as never);
@@ -327,5 +352,17 @@ describe("Tenant AuditPage MCP proxy audit tab", () => {
       screen.getByText(/^(创建 OTLP 遥测导出器|Create OTLP telemetry exporter)$/),
     ).toBeVisible();
     expect(screen.getByText(/^(OTLP 导出器|OTLP exporter)$/)).toBeVisible();
+    const capabilityAction = screen.getByRole("button", {
+      name: /更新实例能力目标修订号|Update desired instance capability revision/,
+    });
+    expect(capabilityAction).toBeVisible();
+    await userEvent.setup().click(capabilityAction);
+    const details = screen.getByRole("dialog");
+    expect(details).toHaveTextContent("lifecycle");
+    expect(details).toHaveTextContent(
+      /更新实例能力目标修订号|Update desired instance capability revision/,
+    );
+    expect(details).toHaveTextContent('"previous_revision": 7');
+    expect(details).toHaveTextContent('"revision": 8');
   });
 });

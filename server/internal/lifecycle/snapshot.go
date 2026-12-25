@@ -619,8 +619,49 @@ func (c *Controller) sendRebuildDelete(ctx context.Context, op sqlc.Operation, i
 	})
 }
 
+var errStaleRecoveryTransition = errors.New("recovery operation has already moved on")
+
+func transitionRecoveryData(ctx context.Context, q *sqlc.Queries, op sqlc.Operation, inst sqlc.AgentInstance, advance bool) (sqlc.AgentInstance, error) {
+	cur, err := q.LockInstance(ctx, sqlc.LockInstanceParams{TenantID: inst.TenantID, ID: inst.ID})
+	if err != nil {
+		return sqlc.AgentInstance{}, err
+	}
+	active, err := q.LockOperation(ctx, sqlc.LockOperationParams{TenantID: op.TenantID, ID: op.ID})
+	if err != nil {
+		return sqlc.AgentInstance{}, err
+	}
+	if active.InstanceID != cur.ID || active.Type != op.Type || active.Phase != op.Phase || active.Attempts != op.Attempts ||
+		(active.Status != OpStatusRunning && active.Status != OpStatusPending) || active.CancelRequestedAt.Valid || active.WithdrawReason != "" ||
+		active.SnapshotID != op.SnapshotID || active.RestoreSnapshotID != op.RestoreSnapshotID || active.RebuildTargetID != op.RebuildTargetID ||
+		cur.State != inst.State || cur.NodeID != inst.NodeID || cur.TargetID != inst.TargetID || cur.DataClass != inst.DataClass ||
+		cur.DataGeneration != inst.DataGeneration || cur.DataOwnerOpID != inst.DataOwnerOpID || cur.DataDispatched != inst.DataDispatched {
+		return sqlc.AgentInstance{}, errStaleRecoveryTransition
+	}
+	if (active.Phase == phaseAwaitRebuildDelete || active.Phase == phaseAwaitRebuildKeepDelete || active.Phase == phaseAwaitReclaimDelete) && active.NodeResult != "ok" {
+		return sqlc.AgentInstance{}, errStaleRecoveryTransition
+	}
+	if !advance {
+		return cur, nil
+	}
+	return q.AdvanceInstanceDataGeneration(ctx, sqlc.AdvanceInstanceDataGenerationParams{TenantID: cur.TenantID, ID: cur.ID})
+}
+
+func (c *Controller) needsFreshNodeData(ctx context.Context, op sqlc.Operation, inst sqlc.AgentInstance) bool {
+	if domain.IsEphemeral(inst.DataClass) {
+		return false
+	}
+	if op.Type == OpRestore && (op.ResumeState != string(domain.StateArchived) || (inst.DataGeneration > 0 && !inst.DataDispatched)) {
+		return false
+	}
+	return inst.NodeID.Valid || inst.DataDispatched || c.providerFor(ctx, inst).Capabilities().Nodes
+}
+
 func (c *Controller) rebuildDeleted(ctx context.Context, op sqlc.Operation, inst sqlc.AgentInstance) (next, error) {
+	advance := c.needsFreshNodeData(ctx, op, inst)
 	err := c.tx(ctx, op.TenantID, func(q *sqlc.Queries, _ pgx.Tx) error {
+		if _, err := transitionRecoveryData(ctx, q, op, inst, advance); err != nil {
+			return err
+		}
 		if err := q.ClearInstancePlacement(ctx, sqlc.ClearInstancePlacementParams{
 			TenantID: inst.TenantID, ID: inst.ID, TargetID: op.RebuildTargetID,
 		}); err != nil {
@@ -629,6 +670,9 @@ func (c *Controller) rebuildDeleted(ctx context.Context, op sqlc.Operation, inst
 		_, err := q.SetOperationPhase(ctx, sqlc.SetOperationPhaseParams{TenantID: op.TenantID, ID: op.ID, Phase: phaseSchedule})
 		return err
 	})
+	if errors.Is(err, errStaleRecoveryTransition) {
+		return finished, nil
+	}
 	if err != nil {
 		return next{}, fmt.Errorf("clear placement of %s: %w", inst.ID, err)
 	}
@@ -661,13 +705,20 @@ func (c *Controller) reclaimDeleted(ctx context.Context, op sqlc.Operation, inst
 	if !op.SnapshotID.Valid {
 		return c.purged(ctx, op, inst)
 	}
+	advance := c.needsFreshNodeData(ctx, op, inst)
 	err := c.tx(ctx, inst.TenantID, func(q *sqlc.Queries, _ pgx.Tx) error {
+		if _, err := transitionRecoveryData(ctx, q, op, inst, advance); err != nil {
+			return err
+		}
 		if _, err := q.ArchiveInstance(ctx, sqlc.ArchiveInstanceParams{TenantID: inst.TenantID, ID: inst.ID, SnapshotID: op.SnapshotID}); err != nil {
 			return err
 		}
 		_, err := q.FinishOperation(ctx, sqlc.FinishOperationParams{TenantID: op.TenantID, ID: op.ID, Status: OpStatusSucceeded})
 		return err
 	})
+	if errors.Is(err, errStaleRecoveryTransition) {
+		return finished, nil
+	}
 	if err != nil {
 		return next{}, fmt.Errorf("archive instance %s: %w", inst.ID, err)
 	}

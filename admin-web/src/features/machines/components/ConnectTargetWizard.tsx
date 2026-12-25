@@ -35,6 +35,7 @@ import {
   k8sRbacManifestQuery,
   machineKeys,
   nodesQuery,
+  normalizeTarget,
   sandboxDriversQuery,
   tenantHeaders,
 } from "~/features/machines/api";
@@ -153,7 +154,7 @@ export function ConnectTargetWizard({
       ?.items.map((x) => x.name) ?? [];
 
   const types = pool ? POOL_TYPES : TYPES;
-  const driverList = drivers.data?.items ?? [];
+  const driverList = drivers.data?.selectable ?? [];
   const sandboxOptions = flattenSandboxOptions(driverList);
   const sandboxUnavailable = !drivers.isPending && !drivers.isError && sandboxOptions.length === 0;
   const available = (x: TargetType) => x !== "sandbox" || !sandboxUnavailable;
@@ -164,7 +165,13 @@ export function ConnectTargetWizard({
   const selectedSandboxOptionValid =
     !drivers.isError &&
     !drivers.isPending &&
-    sandboxOptions.some((o) => o.driver === sandbox.driver && o.hosting === sandbox.hosting);
+    sandboxOptions.some(
+      (o) =>
+        o.driver === sandbox.driver &&
+        o.hosting === sandbox.hosting &&
+        JSON.stringify(o.meta.configuration_schema) === JSON.stringify(sandbox.schema),
+    ) &&
+    (sandbox.platformEntry !== "relay" || drivers.data?.relay_selectable === true);
 
   const labels = parseLabels(labelsText);
   const nameInvalid = name.trim() === "" ? t("machines:validation.name") : null;
@@ -222,6 +229,19 @@ export function ConnectTargetWizard({
 
   function handleSandboxChange(next: SandboxInput) {
     invalidateProbes();
+    const addressingChanged = next.schema?.option_specs.some(
+      (spec) => spec.addressing && next.extraOptions[spec.key] !== sandbox.extraOptions[spec.key],
+    );
+    if (
+      sandboxApiKey &&
+      (next.endpoint !== sandbox.endpoint ||
+        next.sandboxUrl !== sandbox.sandboxUrl ||
+        next.teamId !== sandbox.teamId ||
+        next.projectId !== sandbox.projectId ||
+        next.platformRegion !== sandbox.platformRegion ||
+        addressingChanged)
+    )
+      setSandboxApiKey("");
     setSandbox(next);
   }
 
@@ -341,7 +361,7 @@ export function ConnectTargetWizard({
       }),
     onSuccess: async (created, sessionSeq) => {
       await queryClient.invalidateQueries({ queryKey: machineKeys.targets(tenant) });
-      const warnings = created.sandbox?.check?.warnings ?? [];
+      const warnings = normalizeTarget(created).sandbox?.check?.warnings ?? [];
       toast.add({
         type: warnings.length > 0 ? "warning" : "success",
         title: t(
@@ -501,7 +521,12 @@ export function ConnectTargetWizard({
   const sandboxCanTest =
     isDirectSandbox &&
     selectedSandboxOptionValid &&
-    sandboxInputValid(sandbox) &&
+    sandboxInputValid(
+      sandbox,
+      sandboxOptions.find(
+        (option) => option.driver === sandbox.driver && option.hosting === sandbox.hosting,
+      )?.meta,
+    ) &&
     sandboxApiKey.trim() !== "" &&
     !busy;
   const sandboxCanSave =
@@ -653,8 +678,17 @@ export function ConnectTargetWizard({
               </Field>
             ) : null}
 
+            {type === "sandbox" || sandboxUnavailable
+              ? drivers.data?.unsupported.map((d) => (
+                  <p key={d.driver} role="alert">
+                    {d.display_name || d.driver} {t("machines:sandbox.unsupported")}
+                  </p>
+                ))
+              : null}
             {isDirectSandbox ? (
-              drivers.isError ? (
+              drivers.isPending ? (
+                <p role="status">{t("machines:sandbox.loading")}</p>
+              ) : drivers.isError ? (
                 <div className="flex flex-col items-start gap-2">
                   <ErrorAlert
                     error={drivers.error}
@@ -664,6 +698,7 @@ export function ConnectTargetWizard({
                     type="button"
                     size="sm"
                     variant="outline"
+                    disabled={isApiError(drivers.error, "PERMISSION_DENIED")}
                     onClick={() => void drivers.refetch()}
                   >
                     {t("common:actions.retry")}
@@ -779,7 +814,8 @@ export function ConnectTargetWizard({
               <SandboxCheckResult
                 check={sandboxCheck}
                 selfHostedTrafficNote={
-                  usesSandboxTrafficUrl(sandbox.driver) && sandbox.hosting === "self-hosted"
+                  (sandbox.schema?.uses_traffic_url ?? usesSandboxTrafficUrl(sandbox.driver)) &&
+                  sandbox.hosting === "self-hosted"
                 }
                 onSwitchToRelay={
                   canQuickSwitchRelay && !saving

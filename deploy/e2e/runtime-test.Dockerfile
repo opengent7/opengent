@@ -23,5 +23,6 @@ RUN addgroup -g 10001 agent && adduser -D -u 10001 -G agent -h /home/agent agent
  && addgroup -g 10002 og-runtime && adduser -D -H -u 10002 -G og-runtime -h /nonexistent og-runtime \
  && chmod 0700 /home/agent && mkdir -p /workspace && chown agent:agent /workspace
 COPY --from=build /out/og-init /out/runtime-agent /opt/opengent/runtime/
+RUN ln -s og-init /opt/opengent/runtime/og-identity
 COPY --from=build /out/t3 /usr/local/bin/t3
 ENTRYPOINT ["/opt/opengent/runtime/og-init"]

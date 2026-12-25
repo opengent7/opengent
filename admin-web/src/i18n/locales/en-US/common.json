@@ -86,6 +86,7 @@
       "CREDENTIAL_REBIND_REQUIRED": "Saved write-only credentials cannot be reused against a different backend destination. Provide fresh credentials or discard saved credentials first.",
       "CLIENT_POLICY_BEHIND": "The instance's loaded T3 managed policy is behind the latest policy baseline. Restart the instance or refresh the policy and try again.",
       "CLIENT_UPGRADE_REQUIRED": "Your client version is older than the minimum version required by the instance Runtime. Upgrade the client before connecting.",
+      "T3_POLICY_BLOCKED": "The instance policy currently blocks this connection. Review the policy conflict and retry after it is resolved.",
       "RUNTIME_UPGRADE_REQUIRED": "The instance's Runtime version does not meet the requirements for this action (such as missing controlled-access support or an incompatible T3 migration history). Upgrade or choose a compatible Runtime."
     },
     "details": {

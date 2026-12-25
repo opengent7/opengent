@@ -539,15 +539,23 @@ func (s *SecretService) Update(ctx context.Context, id string, in SecretInput) (
 		if err != nil {
 			return conflictOr(err, "a secret with this name already exists", "name")
 		}
+		syncRequired := false
 		if in.Value != nil {
-			hasLegacyProviders, err := syncLegacyProviderKeys(ctx, q, s.box, a.tenantID, id, []byte(*in.Value))
+			syncRequired, err = syncLegacyProviderKeys(ctx, q, s.box, a.tenantID, id, []byte(*in.Value))
 			if err != nil {
 				return err
 			}
-			if hasLegacyProviders && s.instanceSync != nil {
-				if err := s.instanceSync.EnqueueCapabilitySync(ctx, tx, a.tenantID, ""); err != nil {
-					return err
-				}
+		}
+		if in.Value != nil || in.AllowedProjectIDs != nil {
+			used, err := syncCapabilitySecret(ctx, q, cur, r, in.Value != nil)
+			if err != nil {
+				return err
+			}
+			syncRequired = syncRequired || used
+		}
+		if syncRequired && s.instanceSync != nil {
+			if err := s.instanceSync.EnqueueCapabilitySync(ctx, tx, a.tenantID, ""); err != nil {
+				return err
 			}
 		}
 		out = newSecretView(r)
@@ -557,6 +565,37 @@ func (s *SecretService) Update(ctx context.Context, id string, in SecretInput) (
 		return SecretView{}, fmt.Errorf("update secret: %w", err)
 	}
 	return out, nil
+}
+
+func syncCapabilitySecret(ctx context.Context, q *sqlc.Queries, before, after sqlc.Secret, rotated bool) (bool, error) {
+	if !rotated && slices.Equal(before.AllowedProjectIds, after.AllowedProjectIds) {
+		return false, nil
+	}
+	n, err := q.CountCapabilitiesUsingSecret(ctx, sqlc.CountCapabilitiesUsingSecretParams{TenantID: before.TenantID, SecretID: before.ID})
+	if err != nil || n == 0 {
+		return false, err
+	}
+	revoke := sqlc.RevokeCapabilityGrantsParams{
+		TenantID: before.TenantID, ProjectID: before.ProjectID, Keys: []string{capKey("secret", before.ID)},
+	}
+	narrowed := len(after.AllowedProjectIds) > 0 &&
+		(len(before.AllowedProjectIds) == 0 || losesCapabilityItems(before.AllowedProjectIds, after.AllowedProjectIds))
+	if !rotated {
+		if !narrowed {
+			return true, nil
+		}
+		revoke.RetainedProjects = after.AllowedProjectIds
+	}
+	_, direct, err := loadMCPSecretUsage(ctx, q, before.TenantID, "")
+	if err != nil {
+		return false, err
+	}
+	if direct[before.ID] {
+		revoke.LegacyKeys = revoke.Keys
+		revoke.AllowNativeSync = rotated && !narrowed
+	}
+	_, err = q.RevokeCapabilityGrants(ctx, revoke)
+	return true, err
 }
 
 func (s *SecretService) Delete(ctx context.Context, id string) error {

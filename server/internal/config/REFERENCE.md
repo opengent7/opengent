@@ -12,6 +12,7 @@ YAML 键得到：键全部大写，层级用双下划线分隔（`http.addr` →
 | 环境变量 | YAML 键 | 类型 | 默认值 | 说明 |
 | --- | --- | --- | --- | --- |
 | `OPENGENT_MODE` | `mode` | 字符串 | `production` | Mode 是运行模式，默认 production；本地开发显式设置 OPENGENT_MODE=development。 |
+| `OPENGENT_HTTP__INSTANCE_CLIENT_VERSION_HEADER` | `http.instance_client_version_header` | 布尔 | — | 仅在所有实例 Gateway 已允许跨源的 X-OpenGent-Client-Version 头后启用，向已授权的客户端声明该能力。 |
 | `OPENGENT_HTTP__ADDR` | `http.addr` | 字符串 | `127.0.0.1:8081` | Addr 是 API 的监听地址；对外入口是 Gateway，控制面默认只监听回环。 |
 | `OPENGENT_HTTP__READ_TIMEOUT` | `http.read_timeout` | 时长 | `30s` | ReadTimeout 是读取整个请求（含请求体）的上限。 |
 | `OPENGENT_HTTP__SHUTDOWN_TIMEOUT` | `http.shutdown_timeout` | 时长 | `20s` | ShutdownTimeout 是收到停止信号后等待进行中请求结束的上限。 |

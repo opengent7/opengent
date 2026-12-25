@@ -85,6 +85,7 @@ func (f *fakeScanner) RunScan(_ context.Context, spec docker.ScanSpec, _ io.Writ
 }
 
 func TestCustomImageScanVerifyPublish(t *testing.T) {
+	useIsolatedTestDatabase(t)
 	ctx := context.Background()
 	reg := startTokenRegistry(t)
 	lp := startLifecyclePlatform(t, func(cfg *config.Server) {
@@ -271,7 +272,7 @@ func TestCustomImageScanVerifyPublish(t *testing.T) {
 	projImage := r.str("id")
 	expect(t, c.do(http.MethodPost, "/custom-images/"+projImage+":publish", map[string]any{"revision": 1}, bearer(w.memberA), hA), http.StatusConflict, "IMAGE_APPROVAL_REQUIRED")
 	expect(t, c.do(http.MethodPost, "/custom-images/"+projImage+"/revisions/1:approve", nil, bearer(w.adminA), hA), http.StatusOK, "")
-	verifyBuild := func(fail bool) response {
+	verifyBuild := func(fail bool, change string) response {
 		t.Helper()
 		node.rt.selfcheckFails.Store(fail)
 		id := c.do(http.MethodPost, "/custom-images/"+projImage+":build", nil, bearer(w.memberA), hA).str("id")
@@ -310,6 +311,21 @@ func TestCustomImageScanVerifyPublish(t *testing.T) {
 			return platformRow(`SELECT state FROM agent_instances WHERE id = $1`, instanceID).Scan(&state) == nil &&
 				(state == "running" || state == "deleting" || state == "purged")
 		})
+		if change == "blocked" {
+			tag, err := platformExec(`UPDATE runtime_versions SET is_default=false, status='blocked'
+				WHERE id = (SELECT runtime_version_id FROM runtime_verifications WHERE id = $1)`, vid)
+			require(err == nil && tag.RowsAffected() == 1, "block verification runtime: %v", err)
+			defer func() {
+				tag, err := platformExec(`UPDATE runtime_versions SET is_default=true, status='published'
+					WHERE id = (SELECT runtime_version_id FROM runtime_verifications WHERE id = $1)`, vid)
+				require(err == nil && tag.RowsAffected() == 1, "restore verification runtime: %v", err)
+			}()
+		}
+		if change == "metadata" {
+			tag, err := platformExec(`UPDATE runtime_versions SET metadata_revision = metadata_revision + 1
+				WHERE id = (SELECT runtime_version_id FROM runtime_verifications WHERE id = $1)`, vid)
+			require(err == nil && tag.RowsAffected() == 1, "change verification metadata: %v", err)
+		}
 		if err := lp.built.RuntimeVerifications.SweepVerifications(ctx, time.Now().UTC()); err != nil {
 			t.Fatal(err)
 		}
@@ -317,20 +333,46 @@ func TestCustomImageScanVerifyPublish(t *testing.T) {
 			var state string
 			return platformRow(`SELECT state FROM agent_instances WHERE id = $1`, instanceID).Scan(&state) == nil && state == "purged"
 		})
+		want, outcome := domain.VerificationPassed, domain.BuildSucceeded
+		if fail || change != "" {
+			want, outcome = domain.VerificationFailed, domain.BuildRejected
+		}
+		var result, reason, finished, gate, buildStatus string
+		err := platformRow(`SELECT v.status, v.error, a.params_digest->>'status', g.params_digest->>'verification_status', g.params_digest->>'status'
+			FROM runtime_verifications v
+			JOIN audit_logs a ON a.resource_id=v.custom_image_build_id AND a.action='imageVerificationFinished' AND a.params_digest->>'verification_id'=v.id
+			JOIN audit_logs g ON g.resource_id=v.custom_image_build_id AND g.action='gateCustomImageBuild' AND g.params_digest->>'verification_id'=v.id AND g.params_digest->>'status'<>'verifying'
+			WHERE v.id=$1`, vid).Scan(&result, &reason, &finished, &gate, &buildStatus)
+		if err != nil || result != want || (reason != "") != (want == domain.VerificationFailed) || finished != want || gate != want || buildStatus != outcome {
+			t.Errorf("verification=%s errorPresent=%t finished=%s gate=%s/%s want=%s/%s err=%v", result, reason != "", finished, buildStatus, gate, want, outcome, err)
+		}
 		return c.do(http.MethodGet, "/custom-image-builds/"+id, nil, bearer(w.adminA), hA)
 	}
-	r = verifyBuild(true)
+	r = verifyBuild(true, "")
 	if r.str("status") != domain.BuildRejected || r.str("error_code") != domain.BuildErrVerificationFailed || r.str("verification_status") != domain.VerificationFailed {
 		t.Fatalf("failed verification: %v", r.body)
 	}
-	r = verifyBuild(false)
+	r = verifyBuild(false, "metadata")
+	if r.str("status") != domain.BuildRejected || r.str("error_code") != domain.BuildErrVerificationFailed {
+		t.Fatalf("accepted late verification after metadata changed: %v", r.body)
+	}
+	r = verifyBuild(false, "blocked")
+	if r.str("status") != domain.BuildRejected || r.str("error_code") != domain.BuildErrVerificationFailed {
+		t.Fatal("accepted late verification after the Runtime was blocked")
+	}
+	r = verifyBuild(false, "")
 	if r.str("status") != domain.BuildSucceeded || r.str("verification_status") != domain.VerificationPassed {
 		t.Fatalf("passed verification: %v", r.body)
 	}
 	expect(t, c.do(http.MethodPost, "/custom-images/"+projImage+":publish", map[string]any{"revision": 1}, bearer(w.memberA), hA), http.StatusOK, "")
+	passedID := r.str("verification_id")
 	again := c.do(http.MethodPost, "/custom-images/"+projImage+":build", nil, bearer(w.memberA), hA).str("id")
 	if r = waitBuild(again, domain.BuildSucceeded, domain.BuildVerifying, domain.BuildRejected); r.str("verification_status") != domain.VerificationSkipped {
 		t.Fatalf("second build of a verified revision: %v", r.body)
+	}
+
+	if passedID == "" || r.str("verification_id") != passedID {
+		t.Fatal("the second build lost the verification it reused")
 	}
 
 	superImgRes := c.do(http.MethodPost, "/custom-images", map[string]any{

@@ -8,7 +8,6 @@ import (
 	"fmt"
 	"io"
 	"net/http"
-	"strings"
 	"sync"
 	"time"
 
@@ -50,7 +49,7 @@ func newAccessManager(init InitClient, runtimeAddr string) *accessManager {
 	return &accessManager{
 		init:        init,
 		runtimeAddr: runtimeAddr,
-		client:      &http.Client{Timeout: 10 * time.Second},
+		client:      oginit.NewT3LoopbackClient(10 * time.Second),
 	}
 }
 
@@ -61,14 +60,17 @@ func (m *accessManager) adminToken(ctx context.Context, renew bool) (string, err
 		return m.token, nil
 	}
 	resp, err := m.init.Do(ctx, oginit.Request{Op: oginit.OpIssueAdminSession})
-	if err != nil {
-		if resp != nil && !resp.OK {
+	if resp != nil && !resp.OK {
+		switch resp.Error {
+		case "unknown operation", "t3 auth: exit status 2":
 			return "", errLoopbackAccessUnsupported
 		}
+	}
+	if err != nil {
 		return "", err
 	}
 	if resp == nil || !resp.OK || resp.Token == "" {
-		return "", errLoopbackAccessUnsupported
+		return "", errors.New("missing T3 admin session")
 	}
 	m.token = resp.Token
 	return m.token, nil
@@ -96,12 +98,19 @@ func (m *accessManager) doLoopbackJSON(ctx context.Context, path string, reqBody
 		req.Header.Set("Content-Type", "application/json")
 		resp, err := m.client.Do(req)
 		if err != nil {
-			return errLoopbackAccessUnsupported
+			if ctx.Err() != nil {
+				return ctx.Err()
+			}
+			return errors.New("T3 control request failed")
 		}
-		body, readErr := io.ReadAll(io.LimitReader(resp.Body, 64<<10))
+		const maxReply = 64 << 10
+		body, readErr := io.ReadAll(io.LimitReader(resp.Body, maxReply+1))
 		_ = resp.Body.Close()
-		if readErr != nil {
-			return readErr
+		if ctx.Err() != nil {
+			return ctx.Err()
+		}
+		if readErr != nil || len(body) > maxReply {
+			return errors.New("invalid T3 control response")
 		}
 		if resp.StatusCode == http.StatusUnauthorized && attempt == 0 {
 			continue
@@ -132,18 +141,21 @@ func (m *accessManager) issuePairing(ctx context.Context, scopes []string, label
 	}
 	var p oginit.Pairing
 	err := m.doLoopbackJSON(ctx, runtimePairingPath, pairingRequest{Scopes: scopes, Label: label}, &p)
-	if err == nil && p.Credential != "" {
+	if err == nil {
+		if !p.Valid() {
+			return nil, errors.New("incomplete T3 pairing receipt")
+		}
 		return &p, nil
 	}
-	if err != nil && !errors.Is(err, errLoopbackAccessUnsupported) {
+	if !errors.Is(err, errLoopbackAccessUnsupported) {
 		return nil, err
 	}
 	resp, err := m.init.Do(ctx, oginit.Request{Op: oginit.OpIssuePairing, Scopes: scopes, Label: label})
 	if err != nil {
 		return nil, err
 	}
-	if !resp.OK || resp.Pairing == nil {
-		return nil, fmt.Errorf("issue pairing: %s", resp.Error)
+	if resp == nil || !resp.OK || !resp.Pairing.Valid() {
+		return nil, errors.New("incomplete og-init pairing receipt")
 	}
 	return resp.Pairing, nil
 }
@@ -210,13 +222,28 @@ func (m *accessManager) finishOrScheduleNextRevoke(baseCtx context.Context) {
 	}(next)
 }
 
-func (m *accessManager) revokeSessionsOnce(ctx context.Context, label string) (int, error) {
-	var res struct {
-		Revoked int `json:"revoked"`
+type revocationReceipt struct {
+	count int
+}
+
+func (r *revocationReceipt) UnmarshalJSON(data []byte) error {
+	fields, err := oginit.AccessFields(data)
+	if err != nil {
+		return err
 	}
+	var count *int
+	if json.Unmarshal(fields["revoked"], &count) != nil || count == nil || *count < 0 {
+		return errors.New("missing or invalid revocation count")
+	}
+	r.count = *count
+	return nil
+}
+
+func (m *accessManager) revokeSessionsOnce(ctx context.Context, label string) (int, error) {
+	var res revocationReceipt
 	err := m.doLoopbackJSON(ctx, runtimeRevokeSessionsPath, pairingRequest{Label: label}, &res)
 	if err == nil {
-		return res.Revoked, nil
+		return res.count, nil
 	}
 	if !errors.Is(err, errLoopbackAccessUnsupported) {
 		return 0, err
@@ -225,8 +252,8 @@ func (m *accessManager) revokeSessionsOnce(ctx context.Context, label string) (i
 	if err != nil {
 		return 0, err
 	}
-	if !resp.OK {
-		return 0, fmt.Errorf("revoke sessions: %s", resp.Error)
+	if resp == nil || !resp.OK || resp.Revoked < 0 {
+		return 0, errors.New("invalid og-init revocation receipt")
 	}
 	return resp.Revoked, nil
 }
@@ -235,12 +262,10 @@ func (m *accessManager) abortPairing(ctx context.Context, pairingID string) erro
 	if pairingID == "" {
 		return errors.New("pairing id is required")
 	}
-	var ack struct {
-		Aborted bool `json:"aborted"`
-	}
+	var ack json.RawMessage
 	err := m.doLoopbackJSON(ctx, runtimeAbortPairingPath, map[string]string{"id": pairingID}, &ack)
 	if err == nil {
-		if !ack.Aborted {
+		if !oginit.ValidAbortReceipt(ack) {
 			return errors.New("abort pairing: runtime did not acknowledge aborted=true")
 		}
 		return nil
@@ -249,14 +274,17 @@ func (m *accessManager) abortPairing(ctx context.Context, pairingID string) erro
 		return err
 	}
 	resp, err := m.init.Do(ctx, oginit.Request{Op: oginit.OpAbortPairing, AbortPairingID: pairingID})
+	if resp != nil && !resp.OK {
+		switch resp.Error {
+		case "unknown operation", "abort_pairing is not supported by this runtime", oginit.ErrAbortPairingUnsupported.Error():
+			return ErrAbortPairingUnsupported
+		}
+	}
 	if err != nil {
 		return err
 	}
-	if !resp.OK {
-		if strings.Contains(resp.Error, oginit.ErrAbortPairingUnsupported.Error()) || strings.Contains(resp.Error, "not supported") {
-			return ErrAbortPairingUnsupported
-		}
-		return fmt.Errorf("abort pairing: %s", resp.Error)
+	if resp == nil || !resp.OK {
+		return errors.New("missing og-init abort acknowledgement")
 	}
 	return nil
 }

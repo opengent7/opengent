@@ -12,6 +12,7 @@ import (
 	"github.com/opengent7/opengent/server/internal/lifecycle"
 	"github.com/opengent7/opengent/server/internal/oginit"
 	"github.com/opengent7/opengent/server/internal/pkg/errs"
+	"github.com/opengent7/opengent/server/internal/service"
 	"github.com/opengent7/opengent/server/internal/store"
 	"github.com/opengent7/opengent/server/internal/store/sqlc"
 )
@@ -53,6 +54,9 @@ type evalQuotaChecker struct {
 
 func (c evalQuotaChecker) CheckTenantQuota(ctx context.Context, tenantID, projectID string, requestedTrials int) error {
 	return c.db.WithScope(ctx, store.Scope{TenantID: tenantID}, func(q *sqlc.Queries) error {
+		if err := q.LockTenantInstances(ctx, tenantID); err != nil {
+			return err
+		}
 		t, err := q.GetTenant(ctx, tenantID)
 		if err != nil {
 			if errors.Is(err, pgx.ErrNoRows) {
@@ -88,7 +92,7 @@ func (c evalQuotaChecker) CheckTenantQuota(ctx context.Context, tenantID, projec
 			TenantID:      tenantID,
 			ProjectID:     projectID,
 			OwnerID:       "",
-			CountedStates: domain.CountedStates(),
+			CountedStates: service.QuotaCountedStates(),
 			RunningStates: domain.RunningStates(),
 		})
 		if err != nil {

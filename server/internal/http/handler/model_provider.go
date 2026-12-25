@@ -44,7 +44,7 @@ func modelProviderLastTestDTO(p *service.ModelProvider) *gen.ModelProviderLastTe
 }
 
 func (a *API) TestModelProvider(ctx context.Context, req gen.TestModelProviderRequestObject) (gen.TestModelProviderResponseObject, error) {
-	res, err := a.ModelProviders.Test(ctx, req.Provider)
+	res, err := a.ModelProviders.Test(requestContext(ctx), req.Provider)
 	if err != nil {
 		return nil, err
 	}

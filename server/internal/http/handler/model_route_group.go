@@ -144,7 +144,7 @@ func (a *API) ReconcileModelRouteAutoGroups(ctx context.Context, _ gen.Reconcile
 }
 
 func (a *API) ListModelRouteGroupsHealth(ctx context.Context, _ gen.ListModelRouteGroupsHealthRequestObject) (gen.ListModelRouteGroupsHealthResponseObject, error) {
-	h, err := a.ModelRouteGroups.ListGlobalHealth(ctx)
+	h, err := a.ModelRouteGroups.ListGlobalHealth(requestContext(ctx))
 	if err != nil {
 		return nil, err
 	}
@@ -167,7 +167,7 @@ func (a *API) ListModelRouteGroupsHealth(ctx context.Context, _ gen.ListModelRou
 }
 
 func (a *API) GetModelRouteGroupHealth(ctx context.Context, req gen.GetModelRouteGroupHealthRequestObject) (gen.GetModelRouteGroupHealthResponseObject, error) {
-	h, err := a.ModelRouteGroups.GetHealth(ctx, req.RouteGroup)
+	h, err := a.ModelRouteGroups.GetHealth(requestContext(ctx), req.RouteGroup)
 	if err != nil {
 		return nil, err
 	}
@@ -183,7 +183,7 @@ func (a *API) ResetModelRouteGroupCooldown(ctx context.Context, req gen.ResetMod
 			BackendModel: b.BackendModel, Protocol: strPtr(b.Protocol), ResetDrain: deref(b.ResetDrain), DrainOnly: deref(b.DrainOnly),
 		}
 	}
-	res, err := a.ModelRouteGroups.ResetCooldown(ctx, req.RouteGroup, in)
+	res, err := a.ModelRouteGroups.ResetCooldown(requestContext(ctx), req.RouteGroup, in)
 	if err != nil {
 		return nil, err
 	}

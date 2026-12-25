@@ -3,10 +3,29 @@ package runtimeagent
 import (
 	"context"
 	"fmt"
+	"slices"
 
 	"github.com/opengent7/opengent/server/internal/oginit"
 	"github.com/opengent7/opengent/server/internal/runtimeagent/adapter"
 )
+
+func (req ConfigRequest) sameCLIInstalls(other *ConfigRequest) bool {
+	return req.PreserveCLIOverrides == other.PreserveCLIOverrides &&
+		slices.EqualFunc(req.CLIOverrides, other.CLIOverrides, equalCLIOverride) &&
+		slices.Equal(req.AgentPackages, other.AgentPackages)
+}
+
+func (a *Agent) staleCLIConfig(req ConfigRequest) bool {
+	prev := a.applied
+	if a.failedCLIInstall != nil {
+		prev = a.failedCLIInstall
+	}
+	if prev == nil {
+		return false
+	}
+	return req.ConfigSeq < prev.ConfigSeq || req.PolicyGeneration < prev.PolicyGeneration ||
+		(req.ConfigSeq > 0 && req.ConfigSeq == prev.ConfigSeq && !req.sameCLIInstalls(prev))
+}
 
 func (a *Agent) syncCLIOverrides(ctx context.Context, overrides []adapter.CLIOverride, sync bool, env map[string]string) []ACPAgentStatus {
 	return a.syncCLIOverridesWithReservation(ctx, overrides, sync, env, "")
@@ -31,7 +50,7 @@ func (a *Agent) syncCLIOverridesWithReservation(ctx context.Context, overrides [
 	if len(installs) == 0 && !sync {
 		return statuses
 	}
-	results := map[string]oginit.ACPInstallResult{}
+	var results map[string]oginit.ACPInstallResult
 	resp, err := a.cfg.Init.Do(ctx, oginit.Request{
 		Op:                     oginit.OpInstallCLI,
 		CLI:                    installs,
@@ -49,15 +68,15 @@ func (a *Agent) syncCLIOverridesWithReservation(ctx context.Context, overrides [
 		}
 		a.cfg.Logger.Warn("sync cli overrides", "error", err)
 	default:
-		for _, r := range resp.CLI {
-			results[r.Key] = r
-		}
+		results = cliInstallResults(resp.CLI)
 	}
 	for _, ov := range pending {
 		r, ok := results[ov.Key]
 		switch {
 		case ok && r.OK && r.Version == ov.Version:
 			statuses = append(statuses, ACPAgentStatus{Key: ov.Key, Version: ov.Version, State: ACPReady, Cached: r.Cached})
+		case ok && r.OK:
+			statuses = append(statuses, ACPAgentStatus{Key: ov.Key, Version: ov.Version, State: ACPInstallFailed, Error: "unexpected installed CLI version"})
 		case ok:
 			statuses = append(statuses, ACPAgentStatus{Key: ov.Key, Version: ov.Version, State: ACPInstallFailed, Error: r.Error})
 		default:
@@ -69,6 +88,17 @@ func (a *Agent) syncCLIOverridesWithReservation(ctx context.Context, overrides [
 		}
 	}
 	return statuses
+}
+
+func cliInstallResults(results []oginit.ACPInstallResult) map[string]oginit.ACPInstallResult {
+	byKey := make(map[string]oginit.ACPInstallResult, len(results))
+	for _, r := range results {
+		if _, duplicate := byKey[r.Key]; duplicate {
+			r = oginit.ACPInstallResult{Key: r.Key, Error: "duplicate CLI install result"}
+		}
+		byKey[r.Key] = r
+	}
+	return byKey
 }
 
 func cliOverrideInstallOf(ov adapter.CLIOverride) (oginit.ACPInstall, error) {

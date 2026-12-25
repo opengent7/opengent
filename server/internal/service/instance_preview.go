@@ -11,7 +11,6 @@ import (
 	"github.com/opengent7/opengent/server/internal/audit"
 	"github.com/opengent7/opengent/server/internal/auth"
 	"github.com/opengent7/opengent/server/internal/pkg/errs"
-	"github.com/opengent7/opengent/server/internal/pkg/ids"
 	"github.com/opengent7/opengent/server/internal/runtimeagent"
 	"github.com/opengent7/opengent/server/internal/store"
 	"github.com/opengent7/opengent/server/internal/store/sqlc"
@@ -30,14 +29,14 @@ func (s *InstanceService) OpenPreview(ctx context.Context, instanceID string, po
 	if port < runtimeagent.MinPreviewPort || port > runtimeagent.MaxPreviewPort {
 		return nil, invalidArgument("port", errors.New("port must be between 1024 and 65535"))
 	}
-	out, err := s.issuePreview(ctx, instanceID, port, "openInstancePreview", nil)
+	out, err := s.issuePreview(ctx, instanceID, port, "openInstancePreview", nil, nil)
 	if err != nil {
 		return nil, fmt.Errorf("preview %s:%d: %w", instanceID, port, err)
 	}
 	return out, nil
 }
 
-func (s *InstanceService) issuePreview(ctx context.Context, instanceID string, port int, action string, params map[string]any) (*InstancePreview, error) {
+func (s *InstanceService) issuePreview(ctx context.Context, instanceID string, port int, action string, params map[string]any, started *sqlc.AgentInstance) (*InstancePreview, error) {
 	sc, p, err := scopeAndPrincipal(ctx)
 	if err != nil {
 		return nil, err
@@ -57,14 +56,26 @@ func (s *InstanceService) issuePreview(ctx context.Context, instanceID string, p
 		if err != nil {
 			return err
 		}
+		if err := checkLoginSession(ctx, q, s.clock.Now()); err != nil {
+			return err
+		}
+		if err := checkClientVersionForInstance(ctx, q, inst); err != nil {
+			return err
+		}
+		if started != nil && !sameInstanceRun(*started, inst) {
+			return errs.New(errs.CodeInstanceUnavailable, "instance changed during IDE startup")
+		}
 		if err := connectStateErr(inst); err != nil {
 			return err
 		}
-		ticketID := ids.New(ids.GatewayTicket)
-		if err := q.CreateGatewayTicket(ctx, sqlc.CreateGatewayTicketParams{
-			ID: ticketID, TenantID: sc.TenantID, InstanceID: inst.ID, UserID: p.UserID, SessionID: id.SessionID,
-			TokenHash: hash, Purpose: GatewayTicketPurposePreview, Port: int32(port), ExpiresAt: ts(out.ExpiresAt), //nolint:gosec // port 已校验 1-65535
-		}); err != nil {
+		out.ExpiresAt = s.clock.Now().Add(GatewayTicketTTL)
+		version := clientVersionEvidenceFromContext(ctx)
+		ticketID, err := persistGatewayTicket(ctx, q, hash, out.ExpiresAt, gatewayTicketBinding{
+			TenantID: sc.TenantID, InstanceID: inst.ID, UserID: p.UserID, SessionID: id.SessionID,
+			Purpose: GatewayTicketPurposePreview, Port: int32(port), AccessKind: instanceAccessOwner, //nolint:gosec // port is range-checked before this conversion.
+			Scopes: accessScopesForDecision(instanceAccessDecision{Kind: instanceAccessOwner}), Version: version,
+		})
+		if err != nil {
 			return err
 		}
 		auditParams := map[string]any{"port": port, "ticket_id": ticketID}

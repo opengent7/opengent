@@ -5,6 +5,7 @@ import (
 	"crypto/hmac"
 	"crypto/sha256"
 	"crypto/tls"
+	"errors"
 	"fmt"
 	"log/slog"
 	"net"
@@ -89,11 +90,22 @@ func NewPreviewProxy(o PreviewOptions) http.Handler {
 		Rewrite: p.rewrite,
 		Transport: &http.Transport{
 			DialTLSContext: p.dial, ForceAttemptHTTP2: false, MaxIdleConns: 128, MaxIdleConnsPerHost: 16,
-			IdleConnTimeout: 30 * time.Second, ResponseHeaderTimeout: 300 * time.Second,
+			DisableKeepAlives: true, IdleConnTimeout: 30 * time.Second, ResponseHeaderTimeout: 300 * time.Second,
 		},
 		FlushInterval: -1,
 		ModifyResponse: func(resp *http.Response) error {
 			stripGatewayCookie(resp.Header)
+			if resp.Request != nil {
+				ctx := resp.Request.Context()
+				if route, ok := ctx.Value(previewRouteKey{}).(previewRoute); ok && route.RefreshCookie && resp.StatusCode < http.StatusBadRequest {
+					if err := recheckRoute(ctx, p.o.Authorizer, p.o.Streams, route.Route); err != nil {
+						return err
+					}
+					if err := p.sessionCookie(resp.Header, route.Route, route.port); err != nil {
+						return err
+					}
+				}
+			}
 			if resp.Request != nil && !previewRequestSameOrigin(resp.Request, p.o.PublicScheme) {
 				resp.Header.Del("Access-Control-Allow-Credentials")
 				resp.Header.Del("Access-Control-Allow-Origin")
@@ -104,7 +116,14 @@ func NewPreviewProxy(o PreviewOptions) http.Handler {
 			if r.Context().Err() != nil {
 				return
 			}
-			o.Logger.DebugContext(r.Context(), "preview proxy", "host", r.Host, "error", err)
+			var appErr *errs.Error
+			if errors.As(err, &appErr) {
+				p.errs.writeError(w, r, appErr)
+				return
+			}
+			if o.Logger != nil {
+				o.Logger.DebugContext(r.Context(), "preview proxy", "host", r.Host, "error", err)
+			}
 			p.errs.writeError(w, r, errs.New(errs.CodeInstanceUnavailable, "nothing is listening on this port in the instance"))
 		},
 	}
@@ -138,6 +157,7 @@ func (p *previewProxy) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		p.errs.writeError(w, r, errs.NotFound("preview"))
 		return
 	}
+	r = accessRequest(r, port)
 	creds := credentialsOf(r)
 	creds.Session = ""
 	if c, err := r.Cookie(PreviewCookie); err == nil {
@@ -156,6 +176,11 @@ func (p *previewProxy) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		p.errs.writeError(w, r, errs.New(errs.CodePermissionDenied, "only GET WebSocket upgrades are allowed"))
 		return
 	}
+	route.TunnelGeneration = streamGeneration(p.o.Streams, route)
+	if err := recheckRoute(r.Context(), p.o.Authorizer, p.o.Streams, route); err != nil {
+		p.errs.writeError(w, r, err)
+		return
+	}
 	ctx := r.Context()
 	if isWebSocketUpgrade(r) {
 		release, ok := p.acquireWebSocket(id)
@@ -165,11 +190,10 @@ func (p *previewProxy) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 		defer release()
-		var cancel context.CancelFunc
-		ctx, cancel = context.WithCancel(ctx)
-		defer cancel()
-		go p.monitorWebSocket(ctx, cancel, route)
 	}
+	ctx, cancel := context.WithCancel(ctx)
+	defer cancel()
+	go p.monitorWebSocket(ctx, cancel, route)
 	p.proxy.ServeHTTP(w, r.WithContext(context.WithValue(ctx, previewRouteKey{}, previewRoute{Route: route, port: port})))
 }
 
@@ -198,14 +222,12 @@ func (p *previewProxy) monitorWebSocket(ctx context.Context, cancel context.Canc
 		case <-ctx.Done():
 			return
 		case <-ticker.C:
-			checkCtx, stop := context.WithTimeout(ctx, 5*time.Second)
-			_, err := owner(p.o.Authorizer.ReauthorizeSession(checkCtx, route.UserID, route.SessionID, route.InstanceID))
-			stop()
+			err := recheckRoute(ctx, p.o.Authorizer, p.o.Streams, route)
 			if err != nil {
 				if ctx.Err() != nil {
 					return
 				}
-				p.o.Logger.WarnContext(ctx, "closing unauthorized preview websocket", "instance_id", route.InstanceID,
+				p.o.Logger.WarnContext(ctx, "closing unauthorized preview stream", "instance_id", route.InstanceID,
 					"user_id", route.UserID, "code", errs.From(err).Code)
 				cancel()
 				return
@@ -236,15 +258,22 @@ func (p *previewProxy) authorize(w http.ResponseWriter, r *http.Request, id stri
 	}
 	claims, err := p.cookies.decode(c.Session, p.o.Now())
 	if err != nil || claims.InstanceID != id || claims.Port != port {
+		p.clearCookie(w)
 		return Route{}, errs.New(errs.CodeUnauthenticated, "invalid or expired preview session")
 	}
-	route, err := owner(p.o.Authorizer.AuthorizeSession(r.Context(), claims.UserID, claims.SessionID, id, true))
+	bound := claims.binding()
+	route, err := p.o.Authorizer.AuthorizeSession(WithBinding(r.Context(), bound), claims.UserID, claims.SessionID, id, true)
 	if err != nil {
+		if errs.From(err).Code == errs.CodeUnauthenticated {
+			p.clearCookie(w)
+		}
 		return Route{}, err
 	}
-	if time.Unix(claims.Expires, 0).Sub(p.o.Now()) < SessionTTL/2 {
-		p.setCookie(w, route, port)
+	if !bound.SameAccess(route) || bound.Version != route.Version || bound.Run != route.Run || bound.TokenExpires != route.TokenExpires {
+		p.clearCookie(w)
+		return Route{}, errs.New(errs.CodeUnauthenticated, "gateway authorization changed")
 	}
+	route.RefreshCookie = claims.Expires-p.o.Now().Unix() < int64(SessionTTL/time.Second)/2
 	return route, nil
 }
 
@@ -305,7 +334,15 @@ func (p *previewProxy) session(w http.ResponseWriter, r *http.Request, id string
 		p.errs.writeError(w, r, err)
 		return
 	}
-	p.setCookie(w, route, port)
+	route.TunnelGeneration = streamGeneration(p.o.Streams, route)
+	if err := recheckRoute(r.Context(), p.o.Authorizer, p.o.Streams, route); err != nil {
+		p.errs.writeError(w, r, err)
+		return
+	}
+	if err := p.setCookie(w, route, port); err != nil {
+		p.errs.writeError(w, r, err)
+		return
+	}
 	w.Header().Set("Cache-Control", "no-store")
 	to := r.URL.Query().Get("return_to")
 	if !safeReturnTo(to) {
@@ -314,12 +351,33 @@ func (p *previewProxy) session(w http.ResponseWriter, r *http.Request, id string
 	http.Redirect(w, r, to, http.StatusFound) //nolint:gosec // safeReturnTo 只放行站内路径
 }
 
-func (p *previewProxy) setCookie(w http.ResponseWriter, route Route, port int) {
+func (p *previewProxy) setCookie(w http.ResponseWriter, route Route, port int) error {
+	return p.sessionCookie(w.Header(), route, port)
+}
+
+func (p *previewProxy) sessionCookie(h http.Header, route Route, port int) error {
 	exp := p.o.Now().Add(SessionTTL)
-	http.SetCookie(w, &http.Cookie{ //nolint:gosec // HttpOnly、SameSite=Lax；Secure 只在公开协议为 http（本地开发）时关闭
+	claims, err := claimsForRoute(route, port, exp)
+	if err != nil {
+		return errs.Wrap(errs.CodeInternal, "incomplete gateway authorization", err)
+	}
+	value, err := p.cookies.encode(claims)
+	if err != nil {
+		return errs.Wrap(errs.CodeInternal, "preview session could not be issued", err)
+	}
+	cookie := &http.Cookie{ //nolint:gosec // HttpOnly; Secure follows the public scheme and SameSite is explicit.
 		Name:  PreviewCookie,
-		Value: p.cookies.encode(sessionClaims{InstanceID: route.InstanceID, UserID: route.UserID, SessionID: route.SessionID, Port: port, Expires: exp.Unix()}),
+		Value: value,
 		Path:  "/", Expires: exp, HttpOnly: true, Secure: p.o.PublicScheme == "https", SameSite: http.SameSiteLaxMode,
+	}
+	h.Add("Set-Cookie", cookie.String())
+	return nil
+}
+
+func (p *previewProxy) clearCookie(w http.ResponseWriter) {
+	http.SetCookie(w, &http.Cookie{ //nolint:gosec // HttpOnly; Secure follows the public scheme and SameSite is explicit.
+		Name: PreviewCookie, Path: "/", MaxAge: -1, Expires: time.Unix(1, 0),
+		HttpOnly: true, Secure: p.o.PublicScheme == "https", SameSite: http.SameSiteLaxMode,
 	})
 }
 
@@ -365,6 +423,10 @@ func (p *previewProxy) dial(ctx context.Context, _, _ string) (net.Conn, error) 
 	if tc.ConnectionState().NegotiatedProtocol != runtimeagent.PreviewALPN {
 		_ = tc.Close()
 		return nil, fmt.Errorf("the instance runtime does not support port previews; upgrade the instance")
+	}
+	if err := recheckRoute(octx, p.o.Authorizer, p.o.Streams, route.Route); err != nil {
+		_ = tc.Close()
+		return nil, err
 	}
 	return tc, nil
 }

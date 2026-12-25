@@ -393,7 +393,7 @@ func verifyLiveHTTPCorsContract(src string, allowedOrigins []string) []string {
 
 	var errs []string
 	allowedLiterals, err := resolveArrayStrings(mod, "browserApiCorsAllowedHeaders", map[string]knownTSImport{
-		"ORCHESTRATION_PROTOCOL_HEADER": {from: "@t3tools/contracts", value: "x-t3-orchestration-protocol"},
+		"ORCHESTRATION_PROTOCOL_HEADER": {from: "@t3tools/contracts/environment", value: "x-t3-orchestration-protocol"},
 	})
 	if err != nil {
 		return []string{err.Error()}
@@ -500,6 +500,7 @@ func TestDesktopOriginAndHeadersCORSContract(t *testing.T) {
 			"Idempotency-Key",
 			"X-OpenGent-Tenant",
 			"X-OpenGent-Client",
+			"X-OpenGent-Client-Version",
 			"traceparent",
 			"tracestate",
 		}
@@ -555,6 +556,7 @@ func TestDesktopOriginAndHeadersCORSContract(t *testing.T) {
 			"If-Modified-Since",
 			"Range",
 			"X-OpenGent-Authorization",
+			"X-OpenGent-Client-Version",
 			"X-Requested-With",
 			"X-T3-Orchestration-Protocol",
 			"traceparent",
@@ -600,9 +602,13 @@ func TestDesktopOriginAndHeadersCORSContract(t *testing.T) {
 	t.Run("instanceProxy preserves Range request header and Content-Range CORS exposure", func(t *testing.T) {
 		in := httptest.NewRequest(http.MethodGet, "https://ins-01j00000000000000000000000.env.opengent.example.com/api/fs/read", nil)
 		in.Header.Set("Range", "bytes=-512")
+		in.Header.Set("X-OpenGent-Client-Version", "1.5")
 		in.Header.Set(AuthorizationHeader, "Bearer platform-token")
 		out := in.Clone(in.Context())
 		scrubInstanceForwardRequest(in, out)
+		if out.Header.Get("X-OpenGent-Client-Version") != "" {
+			t.Fatal("client version reached instance")
+		}
 		if got := out.Header.Get("Range"); got != "bytes=-512" {
 			t.Fatalf("Range header after scrub = %q, want %q", got, "bytes=-512")
 		}
@@ -675,7 +681,7 @@ func TestDesktopOriginAndHeadersCORSContract(t *testing.T) {
 
 	t.Run("live httpCors.ts parity guard rejects missing or commented D-152 tokens and malformed syntax", func(t *testing.T) {
 		validSrc := `
-import { ORCHESTRATION_PROTOCOL_HEADER } from "@t3tools/contracts";
+import { ORCHESTRATION_PROTOCOL_HEADER } from "@t3tools/contracts/environment";
 // "ignored-header" ]
 export const browserApiCorsAllowedHeaders = [
   "authorization",
@@ -694,7 +700,7 @@ export const DESKTOP_RENDERER_ORIGINS = ["t3code://app", 't3code-dev://app'] as 
 			t.Fatalf("valid CRLF synthetic httpCors.ts failed: %v", errs)
 		}
 		validMixedCaseSrc := `
-import { ORCHESTRATION_PROTOCOL_HEADER } from "@t3tools/contracts";
+import { ORCHESTRATION_PROTOCOL_HEADER } from "@t3tools/contracts/environment";
 export const browserApiCorsAllowedHeaders = ["Authorization", "Range", ORCHESTRATION_PROTOCOL_HEADER] as const;
 export const browserApiCorsExposedHeaders = ["ETag", "Content-Range"] as const;
 export const DESKTOP_RENDERER_ORIGINS = ["t3code://app", "t3code-dev://app"] as const;
@@ -1011,7 +1017,7 @@ export const browserApiCorsAllowedHeaders = ["authorization", "range", ORCHESTRA
 export const browserApiCorsExposedHeaders = ["etag", "content-range"] as const;
 export const DESKTOP_RENDERER_ORIGINS = ["t3code://app", "t3code-dev://app"] as const;
 `,
-				wantToken: `must be imported from "@t3tools/contracts"`,
+				wantToken: `must be imported from "@t3tools/contracts/environment"`,
 			},
 			{
 				name: "leading U+00A0 in content-range fails closed",

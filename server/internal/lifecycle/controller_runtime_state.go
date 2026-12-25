@@ -232,7 +232,11 @@ func (c *Controller) deferAutoCapabilityRestart(ctx context.Context, op sqlc.Ope
 		if err != nil {
 			return err
 		}
-		if expectedPhase != "" && curOp.Phase != "" && curOp.Phase != expectedPhase {
+		phase := op.Phase
+		if phase == "" {
+			phase = expectedPhase
+		}
+		if curOp.Attempts != op.Attempts || (phase != "" && curOp.Phase != phase) {
 			phaseAdvanced = true
 			return nil
 		}
@@ -423,8 +427,16 @@ func (c *Controller) configure(ctx context.Context, op sqlc.Operation, inst sqlc
 		c.o.Logger.DebugContext(ctx, "runtime agent not ready for configuration", "instance_id", inst.ID, "error", err)
 		return waitFor(c.startupPollInterval(op)), nil
 	}
+	enableProjection, err := projectionProtocol(inst, st)
+	if errors.Is(err, errManagedProjectionUpgrade) {
+		return c.fail(ctx, op, inst, ReasonRuntimeNotReady, err.Error())
+	}
+	if err != nil {
+		return c.retryPolicyConfiguration(ctx, op, inst)
+	}
 	inPlaceRepair := IsSystemInPlaceIdentityRepair(op)
-	if inPlaceRepair {
+	legacyRepair := inPlaceRepair && !enableProjection
+	if inPlaceRepair && (legacyRepair || canAdoptPolicy(inst, st)) {
 		curRunID := runtimeRunOpID(inst)
 		if curRunID != "" &&
 			st.DrainRunID == curRunID &&
@@ -458,41 +470,70 @@ func (c *Controller) configure(ctx context.Context, op sqlc.Operation, inst sqlc
 			}
 		}
 	}
-	cfg, err := c.configFor(ctx, op.ID, inst, opts)
-	if err != nil {
-		return c.fail(ctx, op, inst, ReasonRuntimeNotReady, "could not build the instance configuration")
-	}
 	var allocatedSeq int64
-	if st.OgInitBootEpoch != "" || inst.T3MigrationConfigSeq > 0 || inPlaceRepair {
+	canAdopt := canAdoptPolicy(inst, st)
+	readPolicyState := enableProjection || st.OgInitBootEpoch != "" || inst.T3MigrationConfigSeq > 0 || inPlaceRepair
+	if readPolicyState {
 		if err := c.tx(ctx, inst.TenantID, func(q *sqlc.Queries, _ pgx.Tx) error {
+			if enableProjection {
+				if err := checkRunnablePolicy(ctx, q, inst.TenantID); err != nil {
+					return err
+				}
+			}
 			cur, err := q.LockInstance(ctx, sqlc.LockInstanceParams{TenantID: inst.TenantID, ID: inst.ID})
-			if errors.Is(err, pgx.ErrNoRows) {
+			if legacyRepair && errors.Is(err, pgx.ErrNoRows) {
 				return nil
 			}
 			if err != nil {
 				return err
 			}
+			if !samePolicyFence(cur, inst) || cur.T3MigrationConfigSeq != inst.T3MigrationConfigSeq {
+				return errManagedPolicyReceiptUnavailable
+			}
+			if enableProjection {
+				if err := lockConfigurationOperation(ctx, q, cur, op, phaseConfigure); err != nil {
+					return err
+				}
+			}
+			canAdopt = canAdoptPolicy(cur, st)
 			updated, err := q.AllocateInstanceT3MigrationConfigSeq(ctx, sqlc.AllocateInstanceT3MigrationConfigSeqParams{
-				TenantID:            cur.TenantID,
-				ID:                  cur.ID,
-				UnverifiedRuntimeID: effectiveRuntimeVersionID(cur),
+				TenantID: cur.TenantID, ID: cur.ID, UnverifiedRuntimeID: effectiveRuntimeVersionID(cur), EnableProjection: enableProjection,
 			})
 			if err != nil {
 				return err
 			}
 			allocatedSeq = updated.T3MigrationConfigSeq
+			inst = updated
 			return nil
 		}); err != nil {
+			if errors.Is(err, errManagedPolicyNotRunnable) {
+				return c.fail(ctx, op, inst, ReasonRuntimeNotReady, errManagedPolicyNotRunnable.Error())
+			}
+			if errors.Is(err, errManagedPolicyReceiptUnavailable) {
+				return c.retryPolicyConfiguration(ctx, op, inst)
+			}
 			return next{}, fmt.Errorf("allocate config seq for %s: %w", inst.ID, err)
 		}
 	}
+	if inst.PolicyGeneration > 0 {
+		c.clearConfig(op.ID)
+	}
+	cfg, err := c.configFor(ctx, op.ID, inst, opts)
+	if err != nil {
+		if errors.Is(err, runtimeagent.ErrStaleCapabilities) {
+			return c.retryPolicyConfiguration(ctx, op, inst)
+		}
+		return c.fail(ctx, op, inst, ReasonRuntimeNotReady, "could not build the instance configuration")
+	}
 	cfg.ConfigSeq = allocatedSeq
+	cfg.PolicyGeneration = inst.PolicyGeneration
 	cfg.InPlaceIdentityRepair = inPlaceRepair
 	sameRunAdopt := opts.DrainRunID != "" && opts.DrainRunID == op.ID
-	cfg.AllowWarm = inPlaceRepair || (!inst.ModelRestartRequiredAt.Valid &&
-		!inst.CapabilityRestartRequiredAt.Valid &&
-		!inst.PolicyRestartRequiredAt.Valid &&
-		(sameRunAdopt || (op.Type == OpWake && c.wakeKindFor(ctx, inst) == string(domain.SandboxWakeWarm))))
+	cfg.AllowWarm = legacyRepair || (canAdopt &&
+		(inPlaceRepair || sameRunAdopt || (op.Type == OpWake && c.wakeKindFor(ctx, inst) == string(domain.SandboxWakeWarm))))
+	if inst.PolicyGeneration > 0 && cfg.Capabilities != nil && cfg.Capabilities.Revision != inst.CapabilitySyncRevision {
+		cfg.AllowWarm = false
+	}
 	cctx, cancel := context.WithTimeout(ctx, runtimeConfigureTimeout)
 	defer cancel()
 	putStart := timeNow()
@@ -538,6 +579,13 @@ func (c *Controller) configure(ctx context.Context, op sqlc.Operation, inst sqlc
 	if effectiveRunOpID == "" {
 		effectiveRunOpID = op.ID
 	}
+	expectedCapabilityRevision := int64(0)
+	if cfg.Capabilities != nil {
+		expectedCapabilityRevision = cfg.Capabilities.Revision
+	}
+	if !validConfigurationResult(inst, st, cfg, res, expectedCapabilityRevision) {
+		return c.retryPolicyConfiguration(ctx, op, inst)
+	}
 	c.o.Metrics.ObserveConfigureStep("put_config", timeNow().Sub(putStart))
 	if res.Timings != nil {
 		t := res.Timings
@@ -569,10 +617,9 @@ func (c *Controller) configure(ctx context.Context, op sqlc.Operation, inst sqlc
 	c.reportAgentPackages(ctx, inst, cfg.AgentPackageSkips, res.AgentPackages)
 	deliveredDirect := directSecretMCPEnvKeys(cfg.Capabilities)
 	skippedGateway := []string{}
-	var capsRev int64
+	capsRev := expectedCapabilityRevision
 	if cfg.Capabilities != nil {
 		skippedGateway = sortedUniqueStrings(cfg.Capabilities.SkippedGatewayMCPs)
-		capsRev = cfg.Capabilities.Revision
 	}
 	opGone := false
 	if err := c.tx(ctx, inst.TenantID, func(q *sqlc.Queries, _ pgx.Tx) error {
@@ -592,16 +639,42 @@ func (c *Controller) configure(ctx context.Context, op sqlc.Operation, inst sqlc
 		if err != nil {
 			return err
 		}
-		if allocatedSeq > 0 && cur.T3MigrationConfigSeq == allocatedSeq && res.ObservedConfigSeq == allocatedSeq && res.OgInitBootEpoch != "" {
-			if _, err := q.BindInstanceT3MigrationConfigHandshake(ctx, sqlc.BindInstanceT3MigrationConfigHandshakeParams{
+		previousRevision := cur.CapabilitySyncRevision
+		if !samePolicyFence(cur, inst) || cur.T3MigrationConfigSeq != allocatedSeq ||
+			(cur.PolicyGeneration > 0 && !sameCapabilityRunRound(cur, inst)) {
+			return errManagedPolicyReceiptUnavailable
+		}
+		if !matchesDesiredRevision(cur, capsRev) {
+			return errManagedPolicyReceiptUnavailable
+		}
+		if cur.PolicyGeneration > 0 {
+			if err := lockConfigurationOperation(ctx, q, cur, op, phaseConfigure); err != nil {
+				return err
+			}
+		}
+		if allocatedSeq > 0 && res.ObservedConfigSeq == allocatedSeq && res.OgInitBootEpoch != "" {
+			rows, err := q.BindInstanceT3MigrationConfigHandshake(ctx, sqlc.BindInstanceT3MigrationConfigHandshakeParams{
 				TenantID:          cur.TenantID,
 				ID:                cur.ID,
 				BootEpoch:         res.OgInitBootEpoch,
 				CurrentBootID:     res.CurrentProcessBootID,
 				ObservedRunOpID:   effectiveRunOpID,
 				ExpectedConfigSeq: allocatedSeq,
-			}); err != nil {
+			})
+			if err != nil {
 				return err
+			}
+			if rows != 1 {
+				return errManagedPolicyReceiptUnavailable
+			}
+			cur.T3MigrationBootEpoch = res.OgInitBootEpoch
+			cur.T3MigrationObservedRunOpID = effectiveRunOpID
+		}
+		var coldLegacyGrants []string
+		if cur.PolicyGeneration == 0 && !res.Warm && cfg.Capabilities != nil {
+			coldLegacyGrants = cfg.Capabilities.MCPGrants()
+			if !cfg.ManagedPolicy {
+				coldLegacyGrants = append(coldLegacyGrants, "native_sync")
 			}
 		}
 		if err := q.SetInstanceDeliveredDirectMCPEnvKeys(ctx, sqlc.SetInstanceDeliveredDirectMCPEnvKeysParams{
@@ -609,28 +682,26 @@ func (c *Controller) configure(ctx context.Context, op sqlc.Operation, inst sqlc
 			ID:                           cur.ID,
 			RunOpID:                      pgtype.Text{String: effectiveRunOpID, Valid: effectiveRunOpID != ""},
 			DeliveredDirectMcpEnvKeys:    deliveredDirect,
+			ColdLegacyMcpGrants:          coldLegacyGrants,
 			McpGatewayUnsupportedServers: skippedGateway,
 			Revision:                     capsRev,
 		}); err != nil {
 			return err
 		}
-		if res.ManagedPolicyDigest != "" && res.AppliedPolicyRunOpID != "" && res.AppliedPolicyRunOpID == effectiveRunOpID {
-			desiredDigest := cur.DesiredManagedPolicyDigest
-			if desiredDigest == "" {
-				desiredDigest = res.ManagedPolicyDigest
+		if res.PolicyReceipt != nil {
+			if capsRev < cur.CapabilitySyncRevision {
+				return errManagedPolicyReceiptUnavailable
 			}
-			clearPolicyRestart := desiredDigest == res.ManagedPolicyDigest
-			if _, err := q.SetInstanceManagedPolicyState(ctx, sqlc.SetInstanceManagedPolicyStateParams{
-				TenantID:             cur.TenantID,
-				ID:                   cur.ID,
-				DesiredDigest:        desiredDigest,
-				AppliedDigest:        res.ManagedPolicyDigest,
-				ClearRestartRequired: clearPolicyRestart,
-			}); err != nil {
+			cur.RuntimeRunOpID = text(effectiveRunOpID)
+			cur.CapabilitySyncRevision = capsRev
+			if err := c.confirmPolicyReceiptTx(ctx, q, &cur, res.PolicyReceipt, !res.Warm); err != nil {
 				return err
 			}
 		}
-		if capsRev > cur.CapabilitySyncRevision && len(skippedGateway) > 0 && !slices.Equal(skippedGateway, cur.McpGatewayUnsupportedServers) {
+		if _, err := confirmAppliedPolicyStateTx(ctx, q, cur, effectiveRunOpID, res.AppliedPolicyRunOpID, res.ManagedPolicyDigest); err != nil {
+			return err
+		}
+		if capsRev > previousRevision && len(skippedGateway) > 0 && !slices.Equal(skippedGateway, cur.McpGatewayUnsupportedServers) {
 			if err := c.emitMCPGatewayUnsupportedTx(ctx, q, cur, skippedGateway); err != nil {
 				return err
 			}
@@ -638,6 +709,9 @@ func (c *Controller) configure(ctx context.Context, op sqlc.Operation, inst sqlc
 		if _, err := q.SetOperationPhase(ctx, sqlc.SetOperationPhaseParams{
 			TenantID: op.TenantID, ID: op.ID, Phase: phaseAwaitReady,
 		}); errors.Is(err, pgx.ErrNoRows) {
+			if cur.PolicyGeneration > 0 {
+				return errManagedPolicyReceiptUnavailable
+			}
 			opGone = true
 			return nil
 		} else if err != nil {
@@ -645,6 +719,9 @@ func (c *Controller) configure(ctx context.Context, op sqlc.Operation, inst sqlc
 		}
 		return nil
 	}); err != nil {
+		if errors.Is(err, errManagedPolicyReceiptUnavailable) {
+			return c.retryPolicyConfiguration(ctx, op, inst)
+		}
 		return next{}, fmt.Errorf("commit runtime configure state for %s: %w", inst.ID, err)
 	}
 	c.clearConfig(op.ID)
@@ -670,6 +747,8 @@ func (c *Controller) configOptionsWithStatus(ctx context.Context, inst sqlc.Agen
 	}
 	isolation := c.capabilitiesFor(ctx, inst).UserIsolation
 	opts := ConfigOptions{
+		ImageManifest:        st.Manifest,
+		BootEpoch:            st.OgInitBootEpoch,
 		UserIsolation:        isolation,
 		RuntimeIdentityReady: st.RuntimeIdentityReady,
 		SecretInjectionReady: st.SecretInjectionReady,
@@ -732,11 +811,20 @@ func (c *Controller) awaitReady(ctx context.Context, op sqlc.Operation, inst sql
 				c.o.Logger.DebugContext(ctx, "ignoring stale-generation runtime readiness",
 					"operation_id", op.ID, "instance_id", inst.ID, "drain_run_id", st.DrainRunID, "expected_run_id", expectedRunID)
 			}
+		} else if st.Ready && inst.PolicyGeneration > 0 && (!confirmedPolicyStatus(inst, st) ||
+			(c.readyPolicy != nil && (st.ManagedPolicyDigest == "" || st.ManagedPolicyDigest != inst.AppliedManagedPolicyDigest))) {
+			if !policyReceiptMatchesInstance(inst, inst.PolicyGeneration) {
+				return c.setPhaseFor(ctx, op, inst, phaseConfigure, 0)
+			}
+			if timeNow().Sub(op.PhaseStartedAt.Time) > c.o.ReadyTimeout {
+				return c.fail(ctx, op, inst, ReasonRuntimeNotReady, "the runtime did not confirm its loaded policy after startup")
+			}
+			return waitFor(c.startupPollInterval(op)), nil
 		} else if st.Ready {
 			if merr := c.recordT3MigrationObservation(ctx, inst, expectedRunID, st); merr != nil {
 				return next{}, fmt.Errorf("record T3 migration observation for %s: %w", inst.ID, merr)
 			}
-			return c.running(ctx, op, inst)
+			return c.running(ctx, op, inst, st)
 		} else {
 			if st.OgInitBootEpoch != "" && st.ObservedConfigSeq > 0 {
 				if merr := c.recordT3MigrationObservation(ctx, inst, expectedRunID, st); merr != nil && c.o.Logger != nil {
@@ -837,7 +925,7 @@ func (c *Controller) recordT3MigrationObservation(ctx context.Context, inst sqlc
 	})
 }
 
-func (c *Controller) running(ctx context.Context, op sqlc.Operation, inst sqlc.AgentInstance) (next, error) {
+func (c *Controller) running(ctx context.Context, op sqlc.Operation, inst sqlc.AgentInstance, st runtimeagent.StatusResponse) (next, error) {
 	wakeKind := ""
 	if op.Type == OpWake && inst.TargetID.Valid {
 		wakeKind = c.wakeKindFor(ctx, inst)
@@ -847,6 +935,27 @@ func (c *Controller) running(ctx context.Context, op sqlc.Operation, inst sqlc.A
 		cur, err := q.LockInstance(ctx, sqlc.LockInstanceParams{TenantID: inst.TenantID, ID: inst.ID})
 		if err != nil {
 			return err
+		}
+		if cur.PolicyGeneration != inst.PolicyGeneration {
+			return errManagedPolicyReceiptUnavailable
+		}
+		if cur.PolicyGeneration > 0 {
+			if !sameCapabilityRunRound(cur, inst) || cur.T3MigrationConfigSeq != inst.T3MigrationConfigSeq ||
+				cur.T3MigrationBootEpoch != inst.T3MigrationBootEpoch || !policyReceiptMatchesInstance(cur, inst.PolicyGeneration) {
+				return errManagedPolicyReceiptUnavailable
+			}
+			if err := lockConfigurationOperation(ctx, q, cur, op, phaseAwaitReady); err != nil {
+				return err
+			}
+			if c.readyPolicy != nil {
+				if !confirmedPolicyStatus(cur, st) || st.ManagedPolicyDigest == "" || st.ManagedPolicyDigest != cur.AppliedManagedPolicyDigest {
+					return errManagedPolicyReceiptUnavailable
+				}
+				cur, err = c.readyPolicy(ctx, q, cur, st)
+				if err != nil {
+					return err
+				}
+			}
 		}
 		inPlaceRepair := IsSystemInPlaceIdentityRepair(op)
 		coldRunStarted := !inPlaceRepair || runtimeRunOpID(cur) == op.ID
@@ -876,7 +985,13 @@ func (c *Controller) running(ctx context.Context, op sqlc.Operation, inst sqlc.A
 				return err
 			}
 		}
-		if coldRunStarted {
+		policyConfirmed := policyReceiptMatchesInstance(cur, cur.PolicyGeneration)
+		if !policyConfirmed && c.queue != nil {
+			if err := c.queue.EnqueueCapabilitySync(ctx, tx, cur.TenantID, cur.ID); err != nil {
+				return fmt.Errorf("retry policy receipt sync: %w", err)
+			}
+		}
+		if coldRunStarted && policyConfirmed {
 			if err := q.ClearInstanceModelRestartRequired(ctx, sqlc.ClearInstanceModelRestartRequiredParams{TenantID: inst.TenantID, ID: inst.ID}); err != nil {
 				return err
 			}
@@ -904,6 +1019,9 @@ func (c *Controller) running(ctx context.Context, op sqlc.Operation, inst sqlc.A
 		}
 		return err
 	})
+	if errors.Is(err, errManagedPolicyReceiptUnavailable) {
+		return proceed, nil
+	}
 	if err != nil {
 		return next{}, fmt.Errorf("instance %s running: %w", inst.ID, err)
 	}
@@ -1054,6 +1172,9 @@ func (c *Controller) purged(ctx context.Context, op sqlc.Operation, inst sqlc.Ag
 				vctx, vcancel := context.WithTimeout(ctx, 30*time.Second)
 				modeB, absent, verr := c.o.K8sModeBVerifier(vctx, inst)
 				vcancel()
+				if verr != nil && !modeB {
+					return c.retryOrFail(ctx, op, inst, phaseDelete, ReasonNodeFailed, "cannot resolve target for Kubernetes deletion verification")
+				}
 				isModeB = modeB
 				if modeB {
 					if verr != nil || !absent {

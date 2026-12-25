@@ -18,20 +18,32 @@ import (
 	"github.com/opengent7/opengent/server/internal/domain"
 	"github.com/opengent7/opengent/server/internal/pkg/clock"
 	"github.com/opengent7/opengent/server/internal/pkg/errs"
+	"github.com/opengent7/opengent/server/internal/runtimeagent"
 	"github.com/opengent7/opengent/server/internal/store"
 	"github.com/opengent7/opengent/server/internal/store/sqlc"
 	"github.com/opengent7/opengent/server/internal/tenant"
 )
 
 type t3PolicyTestDB struct {
+	inScope           bool
+	ownerRevoked      bool
+	sessionRevoked    bool
 	platformPolicy    []byte
 	platformProvider  []byte
 	tenantPolicies    map[string][]byte
 	tenantSecPolicies map[string][]byte
-	activeTenants     []string
+	policyTenants     []string
 	instances         map[string]sqlc.AgentInstance
 	memberships       map[string]sqlc.Membership
 	mcps              []sqlc.McpServer
+	runtimeVersion    sqlc.RuntimeVersion
+	overrides         []sqlc.RuntimeCliOverride
+	agents            []sqlc.AgentDefinition
+	agentVersions     []sqlc.AgentVersion
+	tenantAgents      []sqlc.TenantAgent
+	packageSettings   []byte
+	variants          []sqlc.RuntimeVersionVariant
+	providers         []sqlc.ListModelProvidersWithKeysRow
 
 	auditActions       []string
 	auditResourceTypes []string
@@ -52,6 +64,15 @@ func newT3PolicyTestDB() *t3PolicyTestDB {
 }
 
 func (d *t3PolicyTestDB) Exec(_ context.Context, query string, args ...any) (pgconn.CommandTag, error) {
+	if strings.Contains(query, "-- name: AdvanceTenantPolicyGeneration") {
+		for id, inst := range d.instances {
+			if inst.TenantID == args[1] && inst.State != "purged" {
+				inst.PolicyGeneration++
+				inst.PolicyRemotePending = inst.PolicyRemotePending || args[0].(bool)
+				d.instances[id] = inst
+			}
+		}
+	}
 	if strings.Contains(query, "INSERT INTO audit_logs") {
 		if len(args) >= 10 {
 			if act, ok := args[7].(string); ok {
@@ -70,8 +91,8 @@ func (d *t3PolicyTestDB) Exec(_ context.Context, query string, args ...any) (pgc
 
 func (d *t3PolicyTestDB) Query(_ context.Context, query string, args ...any) (pgx.Rows, error) {
 	switch {
-	case strings.Contains(query, "FROM tenants") && strings.Contains(query, "status = 'active'"):
-		return &t3StringRows{vals: d.activeTenants}, nil
+	case strings.Contains(query, "FROM tenants") && strings.Contains(query, "-- name: ListPolicyTenantIDs"):
+		return &t3StringRows{vals: d.policyTenants}, nil
 	case strings.Contains(query, "FROM agent_instances") && strings.Contains(query, "state = 'running'"):
 		var tid string
 		if len(args) > 0 {
@@ -84,6 +105,18 @@ func (d *t3PolicyTestDB) Query(_ context.Context, query string, args ...any) (pg
 			}
 		}
 		return &t3StructRows[sqlc.AgentInstance]{rows: out}, nil
+	case strings.Contains(query, "-- name: ListRuntimeCLIOverrides"):
+		return &t3StructRows[sqlc.RuntimeCliOverride]{rows: d.overrides}, nil
+	case strings.Contains(query, "-- name: ListTenantAgents"):
+		return &t3StructRows[sqlc.TenantAgent]{rows: d.tenantAgents}, nil
+	case strings.Contains(query, "-- name: ListAgentDefinitions"):
+		return &t3StructRows[sqlc.AgentDefinition]{rows: d.agents}, nil
+	case strings.Contains(query, "-- name: ListAllAgentVersions"):
+		return &t3StructRows[sqlc.AgentVersion]{rows: d.agentVersions}, nil
+	case strings.Contains(query, "-- name: ListRuntimeVersionVariants"):
+		return &t3StructRows[sqlc.RuntimeVersionVariant]{rows: d.variants}, nil
+	case strings.Contains(query, "-- name: ListModelProvidersWithKeys"):
+		return &t3StructRows[sqlc.ListModelProvidersWithKeysRow]{rows: d.providers}, nil
 	case strings.Contains(query, "FROM mcp_servers"):
 		return &t3StructRows[sqlc.McpServer]{rows: d.mcps}, nil
 	default:
@@ -93,6 +126,25 @@ func (d *t3PolicyTestDB) Query(_ context.Context, query string, args ...any) (pg
 
 func (d *t3PolicyTestDB) QueryRow(_ context.Context, query string, args ...any) pgx.Row {
 	switch {
+	case strings.Contains(query, "-- name: GetActiveSessionUser"):
+		if d.sessionRevoked {
+			return secretSingleRow{err: pgx.ErrNoRows}
+		}
+		return t3StructRow[sqlc.User]{val: sqlc.User{ID: args[1].(string), Status: "active"}}
+	case strings.Contains(query, "-- name: GetInstanceAccessRow"):
+		inst, ok := d.instances[args[1].(string)]
+		if !ok || args[0] != inst.TenantID {
+			return secretSingleRow{err: pgx.ErrNoRows}
+		}
+		return t3StructRow[sqlc.GetInstanceAccessRowRow]{val: sqlc.GetInstanceAccessRowRow{
+			ID: inst.ID, TenantID: inst.TenantID, OwnerID: inst.OwnerID, ProjectID: inst.ProjectID, State: inst.State,
+			TenantStatus: "active", ProjectStatus: "active", MembershipStatus: "active", OwnerInProject: !d.ownerRevoked,
+		}}
+	case strings.Contains(query, "-- name: GetRuntimeVersionByID"):
+		if args[0] != d.runtimeVersion.ID {
+			return secretSingleRow{err: pgx.ErrNoRows}
+		}
+		return t3StructRow[sqlc.RuntimeVersion]{val: d.runtimeVersion}
 	case strings.Contains(query, "SELECT t3_policy FROM platform_settings"):
 		return t3BytesRow{b: d.platformPolicy}
 	case strings.Contains(query, "UPDATE platform_settings SET t3_policy"):
@@ -102,6 +154,10 @@ func (d *t3PolicyTestDB) QueryRow(_ context.Context, query string, args ...any) 
 			}
 		}
 		return t3BytesRow{b: d.platformPolicy}
+	case strings.Contains(query, "-- name: GetAgentPackageSettings") && d.packageSettings != nil:
+		return t3BytesRow{b: d.packageSettings}
+	case strings.Contains(query, "-- name: GetAgentPackageSettings"), strings.Contains(query, "-- name: GetTenantAgentPackagePolicy"):
+		return t3BytesRow{b: []byte("{}")}
 	case strings.Contains(query, "SELECT provider_policy FROM platform_settings"):
 		return t3BytesRow{b: d.platformProvider}
 	case strings.Contains(query, "SELECT t3_policy FROM tenants"):
@@ -273,6 +329,8 @@ func (s *t3PolicyTestStore) WithTx(_ context.Context, fn func(*sqlc.Queries) err
 }
 
 func (s *t3PolicyTestStore) WithScope(_ context.Context, _ store.Scope, fn func(*sqlc.Queries) error) error {
+	s.db.inScope = true
+	defer func() { s.db.inScope = false }()
 	return fn(sqlc.New(s.db))
 }
 
@@ -298,7 +356,7 @@ func hasErrCode(err error, code errs.Code) bool {
 
 func TestT3PolicyServicePlatformUpdateValidationAuditAndRestartMarking(t *testing.T) {
 	db := newT3PolicyTestDB()
-	db.activeTenants = []string{"tnt_1"}
+	db.policyTenants = []string{"tnt_1"}
 	db.tenantPolicies["tnt_1"] = []byte(`{}`)
 	db.instances["ins_1"] = sqlc.AgentInstance{
 		ID:        "ins_1",
@@ -390,14 +448,11 @@ func TestT3PolicyServiceTenantUpdateCeilingCheckAndRevertClearsRestart(t *testin
 		t.Fatalf("unexpected template preview: %+v", initialPreview)
 	}
 
-	baseDoc, err := synthesizeInstanceManagedPolicy(context.Background(), sqlc.New(db), db.instances["ins_1"], domain.ResolveEffectiveT3Policy(plat, domain.DefaultTenantT3Policy()))
+	expanded, err := svc.projectInstancePolicy(context.Background(), sqlc.New(db), db.instances["ins_1"], domain.ResolveEffectiveT3Policy(plat, domain.DefaultTenantT3Policy()), nil)
 	if err != nil {
 		t.Fatal(err)
 	}
-	baseDigest, err := domain.ManagedPolicyDocumentDigest(baseDoc)
-	if err != nil {
-		t.Fatal(err)
-	}
+	baseDigest := expanded.ManagedPolicyDigest()
 	inst := db.instances["ins_1"]
 	inst.AppliedManagedPolicyDigest = baseDigest
 	inst.DesiredManagedPolicyDigest = baseDigest
@@ -505,6 +560,22 @@ func TestT3PolicyServiceInstancePreviewAuthzAndSensitiveReadAudit(t *testing.T) 
 	}
 }
 
+func TestPolicyApplicationViewRequiresCurrentGeneration(t *testing.T) {
+	inst := currentPolicyInstance(t)
+	view := policyApplicationView(inst)
+	if view.State != "loaded" || view.PolicyGeneration != 8 || view.ConfigSeq != 14 {
+		t.Fatalf("current generation receipt not reported as loaded: %+v", view)
+	}
+	inst.PolicyGeneration++
+	if view := policyApplicationView(inst); view.State != "unknown" {
+		t.Fatalf("stale generation receipt state = %q, want unknown", view.State)
+	}
+	inst.PolicyReceipt = []byte("not-json")
+	if view := policyApplicationView(inst); view.State != "unknown" {
+		t.Fatalf("malformed receipt state = %q, want unknown", view.State)
+	}
+}
+
 func mustJSON(t *testing.T, v any) string {
 	t.Helper()
 	b, err := json.Marshal(v)
@@ -512,4 +583,147 @@ func mustJSON(t *testing.T, v any) string {
 		t.Fatal(err)
 	}
 	return string(b)
+}
+
+func TestT3PolicyPreviewRuntimeAccess(t *testing.T) {
+	for _, tc := range []struct {
+		name         string
+		user         string
+		role         string
+		template     bool
+		token        bool
+		revoked      bool
+		inactive     bool
+		runtimeCalls int
+		denied       errs.Code
+	}{
+		{name: "template", user: "usr_owner", role: authz.Member, template: true},
+		{name: "member owner", user: "usr_owner", role: authz.Member, runtimeCalls: 1},
+		{name: "admin owner", user: "usr_owner", role: authz.TenantAdmin, runtimeCalls: 1},
+		{name: "owner read token", user: "usr_owner", role: authz.Member, token: true},
+		{name: "owner expired session", user: "usr_owner", role: authz.Member, revoked: true, denied: errs.CodeUnauthenticated},
+		{name: "other admin", user: "usr_admin", role: authz.TenantAdmin},
+		{name: "other member", user: "usr_member", role: authz.Member, denied: errs.CodeNotFound},
+		{name: "inactive admin", user: "usr_disabled", role: authz.TenantAdmin, inactive: true, denied: errs.CodeNotFound},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			inst := currentPolicyInstance(t)
+			db := newT3PolicyTestDB()
+			db.tenantPolicies[inst.TenantID] = []byte("{}")
+			db.instances[inst.ID] = inst
+			mem := sqlc.Membership{UserID: tc.user, TenantID: inst.TenantID, Role: tc.role, Status: "active"}
+			if tc.inactive {
+				mem.Status = "disabled"
+			}
+			db.memberships[inst.TenantID+":"+tc.user] = mem
+			svc := NewT3PolicyService(&t3PolicyTestStore{db: db}, audit.NewRecorder(clock.Real{}))
+			calls := 0
+			svc.SetPolicyRuntime(func(_ context.Context, got sqlc.AgentInstance) (runtimeagent.StatusResponse, error) {
+				calls++
+				if db.inScope || got.OwnerID != tc.user {
+					t.Errorf("runtime called inside transaction=%t owner=%t", db.inScope, got.OwnerID == tc.user)
+				}
+				return runtimeagent.StatusResponse{}, nil
+			}, true)
+			in := PreviewTenantT3PolicyInput{InstanceID: inst.ID}
+			if tc.template {
+				in.InstanceID = ""
+			}
+			db.sessionRevoked = tc.revoked
+			ctx := t3HumanCtx(tc.user, false, inst.TenantID, tc.role)
+			if tc.token {
+				ctx = auth.WithIdentity(ctx, auth.Identity{UserID: tc.user, TokenID: "tok_owner", Scopes: []string{ScopeRead}})
+			}
+			v, err := svc.PreviewTenantPolicy(ctx, in)
+			if calls != tc.runtimeCalls {
+				t.Errorf("runtime calls %d, want %d", calls, tc.runtimeCalls)
+			}
+			if tc.denied != "" {
+				if !hasErrCode(err, tc.denied) || len(db.auditActions) != 0 {
+					t.Fatalf("unexpected denial or audit: %v", err)
+				}
+				return
+			}
+			if err != nil {
+				t.Fatal(err)
+			}
+			if tc.template {
+				if v.Scope != "template" || len(db.auditActions) != 0 {
+					t.Fatal("template accessed instance")
+				}
+				return
+			}
+			if v.Scope != "instance" || v.PolicyApplication.State != "unknown" || len(db.auditActions) != 1 || db.auditActions[0] != "previewTenantT3Policy" {
+				t.Fatalf("invalid instance preview or audit: %v", db.auditActions)
+			}
+		})
+	}
+}
+
+func TestT3PolicyPreviewRechecksOwnerAndGeneration(t *testing.T) {
+	for _, tc := range []struct {
+		name   string
+		change func(*t3PolicyTestDB, *sqlc.AgentInstance)
+		denied errs.Code
+	}{
+		{"owner transfer", func(_ *t3PolicyTestDB, i *sqlc.AgentInstance) { i.OwnerID = "usr_new" }, errs.CodeNotFound},
+		{"project revoked", func(db *t3PolicyTestDB, _ *sqlc.AgentInstance) { db.ownerRevoked = true }, errs.CodePermissionDenied},
+		{"session revoked", func(db *t3PolicyTestDB, _ *sqlc.AgentInstance) { db.sessionRevoked = true }, errs.CodeUnauthenticated},
+		{"policy blocked", func(db *t3PolicyTestDB, i *sqlc.AgentInstance) {
+			db.tenantPolicies[i.TenantID] = []byte(`{"allowed_clients":["remote"]}`)
+		}, errs.CodeT3PolicyBlocked},
+		{"runtime mutation", func(_ *t3PolicyTestDB, i *sqlc.AgentInstance) { i.RuntimeVersionMutationSeq++ }, ""},
+		{"boot", func(_ *t3PolicyTestDB, i *sqlc.AgentInstance) { i.T3MigrationBootEpoch = "new" }, ""},
+		{"process restart", func(_ *t3PolicyTestDB, i *sqlc.AgentInstance) { i.T3MigrationMaxSeenBootID++ }, ""},
+		{"run", func(_ *t3PolicyTestDB, i *sqlc.AgentInstance) { i.RuntimeRunOpID = text("new") }, ""},
+		{"target", func(_ *t3PolicyTestDB, i *sqlc.AgentInstance) { i.TargetID = text("new") }, ""},
+		{"sequence", func(_ *t3PolicyTestDB, i *sqlc.AgentInstance) { i.T3MigrationConfigSeq++ }, ""},
+		{"generation", func(_ *t3PolicyTestDB, i *sqlc.AgentInstance) { i.PolicyGeneration++ }, ""},
+		{"revision", func(_ *t3PolicyTestDB, i *sqlc.AgentInstance) { i.CapabilitySyncRevision++ }, ""},
+		{"stopped", func(_ *t3PolicyTestDB, i *sqlc.AgentInstance) { i.State = "stopped" }, ""},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			inst := currentPolicyInstance(t)
+			db := newT3PolicyTestDB()
+			db.tenantPolicies[inst.TenantID] = []byte("{}")
+			db.instances[inst.ID] = inst
+			svc := NewT3PolicyService(&t3PolicyTestStore{db: db}, audit.NewRecorder(clock.Real{}))
+			db.memberships[inst.TenantID+":"+inst.OwnerID] = sqlc.Membership{
+				UserID: inst.OwnerID, TenantID: inst.TenantID, Role: authz.TenantAdmin, Status: "active",
+			}
+			ctx := t3HumanCtx(inst.OwnerID, false, inst.TenantID, authz.TenantAdmin)
+			in := PreviewTenantT3PolicyInput{InstanceID: inst.ID}
+			calls := 0
+			svc.SetPolicyRuntime(func(_ context.Context, old sqlc.AgentInstance) (runtimeagent.StatusResponse, error) {
+				calls++
+				updated := old
+				tc.change(db, &updated)
+				db.instances[inst.ID] = updated
+				return runtimeagent.StatusResponse{
+					ObservedRunOpID: old.RuntimeRunOpID.String, DrainRunID: old.RuntimeRunOpID.String,
+					ObservedConfigSeq: old.T3MigrationConfigSeq, OgInitBootEpoch: old.T3MigrationBootEpoch,
+					ManagedPolicy: true, ProviderHotReload: true, CredentialProxy: runtimeagent.CredentialProxyReady,
+					ModelGateway: true, Manifest: &domain.RuntimeManifest{Variant: "base"},
+				}, nil
+			}, true)
+			got, err := svc.PreviewTenantPolicy(ctx, in)
+			if calls != 1 {
+				t.Fatalf("runtime calls=%d", calls)
+			}
+			if tc.denied != "" {
+				if !hasErrCode(err, tc.denied) || got.PolicyJSON != nil || len(db.auditActions) != 0 {
+					t.Fatalf("returned preview after revocation: %v", err)
+				}
+				return
+			}
+			if err != nil || len(db.auditActions) != 1 {
+				t.Fatalf("authorized preview failed: %v", err)
+			}
+			svc.SetPolicyRuntime(nil, true)
+			want, err := svc.PreviewTenantPolicy(ctx, in)
+			if err != nil || got.EffectiveDigest != want.EffectiveDigest || got.PolicyApplication.State != "unknown" {
+				t.Fatalf("stale runtime data reached preview: %v", err)
+			}
+		})
+	}
 }

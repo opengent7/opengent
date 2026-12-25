@@ -2,6 +2,7 @@ package handler
 
 import (
 	"context"
+	"slices"
 
 	"github.com/opengent7/opengent/server/internal/domain"
 	"github.com/opengent7/opengent/server/internal/http/gen"
@@ -85,7 +86,7 @@ func (a *API) PreviewAgentVersionResolution(ctx context.Context, req gen.Preview
 }
 
 func (a *API) SyncAgentUpstreamVersions(ctx context.Context, req gen.SyncAgentUpstreamVersionsRequestObject) (gen.SyncAgentUpstreamVersionsResponseObject, error) {
-	res, err := a.Catalog.SyncAgentUpstreamVersions(ctx, req.Agent)
+	res, err := a.Catalog.SyncAgentUpstreamVersions(requestContext(ctx), req.Agent)
 	if err != nil {
 		return nil, err
 	}
@@ -201,10 +202,11 @@ func (a *API) CreateRuntime(ctx context.Context, req gen.CreateRuntimeRequestObj
 		return a.Catalog.CreateRuntime(ctx, service.CreateRuntimeInput{
 			Version: b.Version, Image: b.Image, T3Version: b.T3Version,
 			RuntimeAgentVersion: deref(b.RuntimeAgentVersion), MinClientVersion: deref(b.MinClientVersion),
-			SettingsDefaultsDigest: deref(b.SettingsDefaultsDigest),
-			T3V2Migrations:         deref(b.T3V2Migrations),
-			ControlledAccessV2:     deref(b.ControlledAccessV2),
-			AgentConstraints:       deref(b.AgentConstraints), Features: strs(deref(b.Features)),
+			SettingsDefaultsDigest:  deref(b.SettingsDefaultsDigest),
+			T3V2Migrations:          deref(b.T3V2Migrations),
+			ControlledAccessV2:      deref(b.ControlledAccessV2),
+			ControlledAccessV2Known: b.ControlledAccessV2 != nil,
+			AgentConstraints:        deref(b.AgentConstraints), Features: deref(strsPtr(b.Features)),
 		})
 	})
 	if err != nil {
@@ -218,22 +220,28 @@ func (a *API) RegisterRuntimeFromImage(ctx context.Context, req gen.RegisterRunt
 		var manifest *domain.RuntimeManifest
 		if b.Manifest != nil {
 			m := domain.RuntimeManifest{
-				Schema:                 int(b.Manifest.Schema),
-				Version:                b.Manifest.Version,
-				T3Version:              b.Manifest.T3Version,
-				RuntimeAgentVersion:    deref(b.Manifest.RuntimeAgentVersion),
-				MinClientVersion:       deref(b.Manifest.MinClientVersion),
-				SettingsDefaultsDigest: deref(b.Manifest.SettingsDefaultsDigest),
-				T3V2Migrations:         deref(b.Manifest.T3V2Migrations),
-				ControlledAccessV2:     deref(b.Manifest.ControlledAccessV2),
-				Variant:                deref(b.Manifest.Variant),
-				CLIOrder:               deref(b.Manifest.CliOrder),
-				Features:               strs(b.Manifest.Features),
-				CLIs:                   deref(b.Manifest.Clis),
+				Schema:                      int(b.Manifest.Schema),
+				Version:                     b.Manifest.Version,
+				T3Version:                   b.Manifest.T3Version,
+				RuntimeAgentVersion:         deref(b.Manifest.RuntimeAgentVersion),
+				MinClientVersion:            deref(b.Manifest.MinClientVersion),
+				SettingsDefaultsDigest:      deref(b.Manifest.SettingsDefaultsDigest),
+				T3V2Migrations:              deref(b.Manifest.T3V2Migrations),
+				ControlledAccessV2:          deref(b.Manifest.ControlledAccessV2),
+				ControlledAccessV2Known:     b.Manifest.ControlledAccessV2 != nil,
+				RuntimeAgentVersionKnown:    b.Manifest.RuntimeAgentVersion != nil,
+				MinClientVersionKnown:       b.Manifest.MinClientVersion != nil,
+				SettingsDefaultsDigestKnown: b.Manifest.SettingsDefaultsDigest != nil,
+				VariantKnown:                b.Manifest.Variant != nil,
+				Variant:                     deref(b.Manifest.Variant),
+				CLIOrder:                    deref(b.Manifest.CliOrder),
+				Features:                    strs(b.Manifest.Features),
+				CLIs:                        deref(b.Manifest.Clis),
+				CLIsKnown:                   deref(b.Manifest.ClisKnown),
 			}
 			manifest = &m
 		}
-		return a.Catalog.RegisterRuntimeFromImage(ctx, service.RegisterRuntimeFromImageInput{
+		return a.Catalog.RegisterRuntimeFromImage(requestContext(ctx), service.RegisterRuntimeFromImageInput{
 			Image:            b.Image,
 			Manifest:         manifest,
 			VersionOverride:  deref(b.Version),
@@ -343,6 +351,7 @@ func agentDTO(a service.AgentView) gen.AgentDefinition {
 		Id: a.ID, Key: a.Key, Kind: gen.AgentDefinitionKind(a.Kind), DisplayName: a.DisplayName, T3Provider: a.T3Provider,
 		Executable: a.Executable, EnvRequirements: a.EnvRequirements, AuthMethods: a.AuthMethods, EnabledByDefault: a.EnabledByDefault,
 		NpmPackage: optStr(a.NPMPackage), UpstreamSyncSupported: ptr(a.UpstreamSyncSupported),
+		InvalidPolicyFields: optSlice(a.InvalidPolicyFields),
 		VersionPolicy: &gen.AgentVersionPolicy{
 			Range:         &vp.Range,
 			AutoDiscover:  &vp.AutoDiscover,
@@ -484,7 +493,7 @@ func (a *API) FetchAgentArtifacts(ctx context.Context, req gen.FetchAgentArtifac
 		}
 		force = deref(req.Body.Force)
 	}
-	v, err := a.Catalog.FetchAgentArtifacts(ctx, req.Agent, req.Version, platforms, force)
+	v, err := a.Catalog.FetchAgentArtifacts(requestContext(ctx), req.Agent, req.Version, platforms, force)
 	if err != nil {
 		return nil, err
 	}
@@ -495,7 +504,8 @@ func (a *API) UploadAgentArtifact(ctx context.Context, req gen.UploadAgentArtifa
 	if req.Body == nil {
 		return nil, errInvalidBody
 	}
-	art, err := a.Catalog.UploadAgentArtifact(ctx, req.Agent, req.Version, req.Platform, req.Body)
+	// external: The object store HTTP transport may finish reading the context after Gin reuses it.
+	art, err := a.Catalog.UploadAgentArtifact(requestContext(ctx), req.Agent, req.Version, req.Platform, req.Body)
 	if err != nil {
 		return nil, err
 	}
@@ -504,13 +514,14 @@ func (a *API) UploadAgentArtifact(ctx context.Context, req gen.UploadAgentArtifa
 
 func runtimeDTO(r service.RuntimeVersionView) gen.RuntimeVersion {
 	out := gen.RuntimeVersion{
+		MetadataRevision: ptr(r.MetadataRevision), ManifestVersion: optStr(r.ManifestVersion), ControlledAccessV2Known: ptr(r.ControlledAccessV2Known),
 		Id: r.ID, Version: r.Version, Image: r.ImageRef, T3Version: r.T3Version,
 		RuntimeAgentVersion: r.RuntimeAgentVersion, MinClientVersion: r.MinClientVersion,
 		SettingsDefaultsDigest: optStr(r.SettingsDefaultsDigest),
-		T3V2Migrations:         optSliceClone(r.T3V2Migrations),
-		ControlledAccessV2:     ptr(r.ControlledAccessV2),
-		AgentConstraints:       r.AgentConstraints,
-		Status:                 gen.RuntimeVersionStatus(r.Status), IsDefault: r.IsDefault, BlockedReason: r.BlockedReason, CreatedAt: r.CreatedAt,
+
+		ControlledAccessV2: ptr(r.ControlledAccessV2),
+		AgentConstraints:   r.AgentConstraints,
+		Status:             gen.RuntimeVersionStatus(r.Status), IsDefault: r.IsDefault, BlockedReason: r.BlockedReason, CreatedAt: r.CreatedAt,
 		Features:       typed[gen.RuntimeFeature](r.Features),
 		ManifestSource: optEnum[gen.RuntimeVersionManifestSource](r.ManifestSource),
 	}
@@ -520,6 +531,9 @@ func runtimeDTO(r service.RuntimeVersionView) gen.RuntimeVersion {
 			clis[k] = v
 		}
 		out.InstalledClis = &clis
+	}
+	if r.T3V2Migrations != nil {
+		out.T3V2Migrations = ptr(slices.Clone(r.T3V2Migrations))
 	}
 	if v := r.LatestVerification; v != nil {
 		out.LatestVerification = &gen.RuntimeVerificationSummary{Id: v.ID, Status: gen.RuntimeVerificationSummaryStatus(v.Status), FinishedAt: v.FinishedAt}

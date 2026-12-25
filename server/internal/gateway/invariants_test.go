@@ -156,12 +156,8 @@ func TestFormalGatewayWireCookieAndCredentialInvariants(t *testing.T) {
 	now := time.Unix(1_800_000_000, 0)
 	gwKey := DeriveCookieKey([]byte("gateway-invariant-seed-0123456789"))
 	pvKey := DerivePreviewCookieKey([]byte("gateway-invariant-seed-0123456789"))
-	gwCookie := cookieCodec{key: gwKey}.encode(sessionClaims{
-		InstanceID: instID, UserID: "usr_owner", SessionID: "ses_1", Expires: now.Add(SessionTTL).Unix(),
-	})
-	pvCookie := cookieCodec{key: pvKey}.encode(sessionClaims{
-		InstanceID: instID, UserID: "usr_owner", SessionID: "ses_1", Port: 5173, Expires: now.Add(SessionTTL).Unix(),
-	})
+	gwCookie := testCookie(t, cookieCodec{key: gwKey}, testBoundRoute(instID, "usr_owner", "ses_1", ""), 0, now)
+	pvCookie := testCookie(t, cookieCodec{key: pvKey}, testBoundRoute(instID, "usr_owner", "ses_1", ""), 5173, now)
 
 	adversarialSetCookies := []string{
 		"og_gw=forged; Path=/",
@@ -214,7 +210,7 @@ func TestFormalGatewayWireCookieAndCredentialInvariants(t *testing.T) {
 	instAddr, clientCert := startTLSBackend(t, []string{"http/1.1"}, backend)
 	prevAddr, _ := startTLSBackend(t, []string{runtimeagent.PreviewALPN}, backend)
 	logger := slog.New(slog.NewTextHandler(io.Discard, nil))
-	authzStub := &stubRouteAuthorizer{route: Route{TenantID: "tnt_1", UserID: "usr_owner", SessionID: "ses_1"}}
+	authzStub := &stubRouteAuthorizer{route: testBoundRoute(instID, "usr_owner", "ses_1", "")}
 
 	instProxy := NewInstanceProxy(InstanceOptions{
 		Logger:         logger,
@@ -308,9 +304,7 @@ func TestFormalGatewayUpgradeAndPreviewSecurityMatrix(t *testing.T) {
 	now := time.Unix(1_800_000_000, 0)
 	gwKey := DeriveCookieKey([]byte("upgrade-matrix-seed-0123456789abc"))
 	pvKey := DerivePreviewCookieKey([]byte("upgrade-matrix-seed-0123456789abc"))
-	gwCookie := cookieCodec{key: gwKey}.encode(sessionClaims{
-		InstanceID: instID, UserID: "usr_owner", SessionID: "ses_1", Expires: now.Add(SessionTTL).Unix(),
-	})
+	gwCookie := testCookie(t, cookieCodec{key: gwKey}, testBoundRoute(instID, "usr_owner", "ses_1", ""), 0, now)
 
 	methods := []string{http.MethodGet, http.MethodHead, http.MethodPost, http.MethodPut, http.MethodDelete, http.MethodPatch}
 	connections := []string{"", "keep-alive", "Upgrade", "keep-alive, upgrade", "UPGRADE"}
@@ -338,7 +332,7 @@ func TestFormalGatewayUpgradeAndPreviewSecurityMatrix(t *testing.T) {
 	prevAddr, _ := startTLSBackend(t, []string{runtimeagent.PreviewALPN}, backend)
 	logger := slog.New(slog.NewTextHandler(io.Discard, nil))
 
-	authzStub := &stubRouteAuthorizer{route: Route{TenantID: "tnt_1", UserID: "usr_owner", SessionID: "ses_1"}}
+	authzStub := &stubRouteAuthorizer{route: testBoundRoute(instID, "usr_owner", "ses_1", "")}
 	mcpStub := fakeMCPAuthorizer{allowed: true, routes: map[string]Route{"ogt_mcp": {InstanceID: instID, TenantID: "tnt_1", UserID: "usr_owner"}}}
 	instProxy := NewInstanceProxy(InstanceOptions{
 		Logger:       logger,

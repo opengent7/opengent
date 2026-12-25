@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"maps"
+	"net/url"
 	"reflect"
 	"regexp"
 	"slices"
@@ -121,7 +122,15 @@ type EffectiveT3Policy struct {
 	PreviewTunnel          bool                            `json:"preview_tunnel"`
 	WorktreeLayoutCommands bool                            `json:"worktree_layout_commands"`
 	LinkedEnvironments     bool                            `json:"linked_environments"`
+	Runnable               bool                            `json:"runnable"`
+	Conflicts              []T3PolicyConflict              `json:"conflicts,omitempty"`
 	ManagedSettings        map[string]T3ManagedSettingRule `json:"managed_settings,omitempty"`
+}
+
+type T3PolicyConflict struct {
+	Field  string `json:"field"`
+	Reason string `json:"reason"`
+	Key    string `json:"key,omitempty"`
 }
 
 type ManagedPolicyMCPVar struct {
@@ -178,19 +187,21 @@ func DefaultTenantT3Policy() TenantT3Policy {
 }
 
 func ParsePlatformT3Policy(raw []byte) (PlatformT3Policy, error) {
+	policy, _, err := ParseStoredPlatformT3Policy(raw)
+	return policy, err
+}
+
+func ParseStoredPlatformT3Policy(raw []byte) (policy PlatformT3Policy, legacyURL string, err error) {
 	p := DefaultPlatformT3Policy()
 	trimmed := bytes.TrimSpace(raw)
 	if len(trimmed) == 0 || bytes.Equal(trimmed, []byte("{}")) || bytes.Equal(trimmed, []byte("null")) {
-		return p, nil
+		return p, "", nil
 	}
 	if err := json.Unmarshal(trimmed, &p); err != nil {
-		return DefaultPlatformT3Policy(), fmt.Errorf("%w: parse platform policy: %w", ErrInvalidT3Policy, err)
+		return DefaultPlatformT3Policy(), "", fmt.Errorf("%w: parse platform policy: %w", ErrInvalidT3Policy, err)
 	}
 	if p.ManagedSettings == nil {
 		p.ManagedSettings = map[string]T3ManagedSettingRule{}
-	}
-	if len(p.AllowedClients) == 0 {
-		p.AllowedClients = slices.Clone(canonicalT3ClientOrder)
 	}
 	if strings.TrimSpace(p.Organization) == "" {
 		p.Organization = DefaultManagedPolicyOrganization
@@ -198,11 +209,24 @@ func ParsePlatformT3Policy(raw []byte) (PlatformT3Policy, error) {
 	if strings.TrimSpace(p.MaxRuntimeModeCeiling) == "" {
 		p.MaxRuntimeModeCeiling = T3RuntimeModeFullAccess
 	}
-	norm, err := p.NormalizeAndValidate()
-	if err != nil {
-		return DefaultPlatformT3Policy(), err
+	policy, err = p.NormalizeAndValidate()
+	if errors.Is(err, ErrInvalidT3PolicySupportURL) && legacyPlatformSupportURL(p.SupportURL) {
+		legacyURL, p.SupportURL = p.SupportURL, ""
+		policy, err = p.NormalizeAndValidate()
 	}
-	return norm, nil
+	if err != nil {
+		return DefaultPlatformT3Policy(), "", err
+	}
+	return policy, legacyURL, nil
+}
+
+func legacyPlatformSupportURL(raw string) bool {
+	trimmed := strings.TrimSpace(raw)
+	if len(trimmed) > 512 || controlCharPattern.MatchString(raw) {
+		return false
+	}
+	u, err := url.Parse(trimmed)
+	return err == nil && u.Scheme == "https" && u.Host != "" && u.User == nil
 }
 
 func ParseTenantT3Policy(raw []byte) (TenantT3Policy, error) {
@@ -256,7 +280,7 @@ func (p PlatformT3Policy) NormalizeAndValidate() (PlatformT3Policy, error) {
 	if out.Organization == "" || utf8.RuneCountInString(out.Organization) > 128 || controlCharPattern.MatchString(out.Organization) {
 		return PlatformT3Policy{}, ErrInvalidT3PolicyOrganization
 	}
-	out.SupportURL = strings.TrimSpace(out.SupportURL)
+	out.SupportURL = trimSupportURL(out.SupportURL)
 	if out.SupportURL != "" {
 		if err := validateHTTPSPolicyURL(out.SupportURL); err != nil {
 			return PlatformT3Policy{}, fmt.Errorf("%w: %v", ErrInvalidT3PolicySupportURL, err)
@@ -311,7 +335,7 @@ func (t TenantT3Policy) NormalizeAndValidate(platform PlatformT3Policy) (TenantT
 			return TenantT3Policy{}, ErrInvalidT3PolicyOrganization
 		}
 	}
-	out.SupportURL = strings.TrimSpace(out.SupportURL)
+	out.SupportURL = trimSupportURL(out.SupportURL)
 	if out.SupportURL != "" {
 		if err := validateHTTPSPolicyURL(out.SupportURL); err != nil {
 			return TenantT3Policy{}, fmt.Errorf("%w: %v", ErrInvalidT3PolicySupportURL, err)
@@ -397,6 +421,7 @@ func (t TenantT3Policy) JSON() ([]byte, error) {
 
 func ResolveEffectiveT3Policy(platform PlatformT3Policy, tenant TenantT3Policy) EffectiveT3Policy {
 	plat, err := platform.NormalizeAndValidate()
+	platformValid := err == nil
 	if err != nil {
 		plat = DefaultPlatformT3Policy()
 	}
@@ -404,7 +429,7 @@ func ResolveEffectiveT3Policy(platform PlatformT3Policy, tenant TenantT3Policy) 
 	if org == "" || utf8.RuneCountInString(org) > 128 || controlCharPattern.MatchString(org) {
 		org = plat.Organization
 	}
-	supportURL := strings.TrimSpace(tenant.SupportURL)
+	supportURL := trimSupportURL(tenant.SupportURL)
 	if supportURL == "" || validateHTTPSPolicyURL(supportURL) != nil {
 		supportURL = plat.SupportURL
 	}
@@ -415,6 +440,10 @@ func ResolveEffectiveT3Policy(platform PlatformT3Policy, tenant TenantT3Policy) 
 		}
 	}
 	var clients []string
+	var conflicts []T3PolicyConflict
+	if !platformValid {
+		conflicts = append(conflicts, T3PolicyConflict{Field: "platform_policy", Reason: "invalid_platform_policy"})
+	}
 	if len(tenant.AllowedClients) == 0 {
 		clients = slices.Clone(plat.AllowedClients)
 	} else {
@@ -424,9 +453,58 @@ func ResolveEffectiveT3Policy(platform PlatformT3Policy, tenant TenantT3Policy) 
 			}
 		}
 		if len(clients) == 0 {
-			clients = slices.Clone(plat.AllowedClients)
+			conflicts = append(conflicts, T3PolicyConflict{Field: "allowed_clients", Reason: "empty_intersection"})
 		}
 	}
+	if !slices.Contains(clients, T3PolicyClientLocalBrowser) {
+		conflicts = append(conflicts, T3PolicyConflict{Field: "allowed_clients", Reason: "local_browser_required"})
+	}
+	if rank, ok := t3RuntimeModeRanks[strings.TrimSpace(tenant.MaxRuntimeMode)]; ok && rank > t3RuntimeModeRanks[plat.MaxRuntimeModeCeiling] {
+		conflicts = append(conflicts, T3PolicyConflict{Field: "max_runtime_mode", Reason: "platform_ceiling"})
+	} else if raw := strings.TrimSpace(tenant.MaxRuntimeMode); raw != "" && raw != T3PolicyInherit {
+		if _, ok := t3RuntimeModeRanks[raw]; !ok {
+			conflicts = append(conflicts, T3PolicyConflict{Field: "max_runtime_mode", Reason: "invalid_value"})
+		}
+	}
+	for _, client := range tenant.AllowedClients {
+		if !slices.Contains(canonicalT3ClientOrder, client) {
+			conflicts = append(conflicts, T3PolicyConflict{Field: "allowed_clients", Reason: "invalid_value", Key: client})
+		} else if len(tenant.AllowedClients) > 0 && !slices.Contains(plat.AllowedClients, client) {
+			conflicts = append(conflicts, T3PolicyConflict{Field: "allowed_clients", Reason: "platform_restricted", Key: client})
+		}
+	}
+	for _, toggle := range []struct {
+		field string
+		value string
+		cap   bool
+	}{{"allow_webhook_tasks", tenant.AllowWebhookTasks, plat.AllowWebhookTasks}, {"allow_preview_tunnel", tenant.AllowPreviewTunnel, plat.AllowPreviewTunnel}, {"allow_worktree_layout_commands", tenant.AllowWorktreeLayoutCommands, plat.AllowWorktreeLayoutCommands}, {"allow_linked_environments", tenant.AllowLinkedEnvironments, plat.AllowLinkedEnvironments}} {
+		if strings.TrimSpace(toggle.value) == T3PolicyToggleEnabled && !toggle.cap {
+			conflicts = append(conflicts, T3PolicyConflict{Field: toggle.field, Reason: "platform_disabled"})
+		} else if v := strings.TrimSpace(toggle.value); v != "" && v != T3PolicyToggleInherit && v != T3PolicyToggleEnabled && v != T3PolicyToggleDisabled {
+			conflicts = append(conflicts, T3PolicyConflict{Field: toggle.field, Reason: "invalid_value"})
+		}
+	}
+	for key, tRule := range tenant.ManagedSettings {
+		if !IsAllowedT3SettingKey(key) {
+			conflicts = append(conflicts, T3PolicyConflict{Field: "managed_settings", Reason: "invalid_key", Key: key})
+		} else if _, ok := normalizeT3SettingValue(key, tRule.Value); !ok {
+			conflicts = append(conflicts, T3PolicyConflict{Field: "managed_settings", Reason: "invalid_value", Key: key})
+		}
+	}
+	for key, pRule := range plat.ManagedSettings {
+		if tRule, ok := tenant.ManagedSettings[key]; ok && pRule.Locked && (!tRule.Locked || !t3SettingValueEqual(tRule.Value, pRule.Value)) {
+			conflicts = append(conflicts, T3PolicyConflict{Field: "managed_settings", Reason: "platform_locked", Key: key})
+		}
+	}
+	sort.Slice(conflicts, func(i, j int) bool {
+		if conflicts[i].Field != conflicts[j].Field {
+			return conflicts[i].Field < conflicts[j].Field
+		}
+		if conflicts[i].Key != conflicts[j].Key {
+			return conflicts[i].Key < conflicts[j].Key
+		}
+		return conflicts[i].Reason < conflicts[j].Reason
+	})
 	settings := make(map[string]T3ManagedSettingRule, len(plat.ManagedSettings)+len(tenant.ManagedSettings))
 	for k, pRule := range plat.ManagedSettings {
 		if !IsAllowedT3SettingKey(k) {
@@ -464,6 +542,8 @@ func ResolveEffectiveT3Policy(platform PlatformT3Policy, tenant TenantT3Policy) 
 		PreviewTunnel:          resolveEffectiveToggle(plat.AllowPreviewTunnel, tenant.AllowPreviewTunnel),
 		WorktreeLayoutCommands: resolveEffectiveToggle(plat.AllowWorktreeLayoutCommands, tenant.AllowWorktreeLayoutCommands),
 		LinkedEnvironments:     resolveEffectiveToggle(plat.AllowLinkedEnvironments, tenant.AllowLinkedEnvironments),
+		Runnable:               platformValid && slices.Contains(clients, T3PolicyClientLocalBrowser),
+		Conflicts:              conflicts,
 		ManagedSettings:        settings,
 	}
 }
@@ -474,7 +554,7 @@ func (e EffectiveT3Policy) NormalizeAndValidate() (EffectiveT3Policy, error) {
 	if out.Organization == "" || utf8.RuneCountInString(out.Organization) > 128 || controlCharPattern.MatchString(out.Organization) {
 		return EffectiveT3Policy{}, ErrInvalidT3PolicyOrganization
 	}
-	out.SupportURL = strings.TrimSpace(out.SupportURL)
+	out.SupportURL = trimSupportURL(out.SupportURL)
 	if out.SupportURL != "" {
 		if err := validateHTTPSPolicyURL(out.SupportURL); err != nil {
 			return EffectiveT3Policy{}, fmt.Errorf("%w: %v", ErrInvalidT3PolicySupportURL, err)
@@ -534,7 +614,7 @@ func ApplyEffectiveT3PolicyToDocument(
 	} else if strings.TrimSpace(out.Organization) == "" {
 		out.Organization = DefaultManagedPolicyOrganization
 	}
-	out.SupportURL = strings.TrimSpace(effective.SupportURL)
+	out.SupportURL = trimSupportURL(effective.SupportURL)
 
 	if out.Limits == nil {
 		out.Limits = &ManagedPolicyLimits{}
@@ -610,7 +690,7 @@ func applyMCPLocksToSettings(settings map[string]ManagedPolicySetting, managedMC
 	seen := make(map[string]bool, len(managedMCPs))
 	for _, m := range managedMCPs {
 		name := strings.TrimSpace(m.Name)
-		if !isValidT3MCPServerName(name) || seen[name] {
+		if !ValidT3MCPServerName(name) || seen[name] {
 			continue
 		}
 		if _, ok := buildT3MCPTransport(m); !ok {
@@ -660,11 +740,11 @@ func applyMCPLocksToSettings(settings map[string]ManagedPolicySetting, managedMC
 	}
 }
 
-func isValidT3MCPServerName(name string) bool {
+func ValidT3MCPServerName(name string) bool {
 	return t3MCPServerNamePattern.MatchString(name) && !t3ReservedMCPServerName[name]
 }
 
-func buildT3MCPTransport(m ManagedPolicyMCP) (map[string]any, bool) {
+func BuildT3MCPTransport(m ManagedPolicyMCP) (map[string]any, bool) {
 	switch m.Kind {
 	case "stdio":
 		cmd := strings.TrimSpace(m.Command)
@@ -695,6 +775,10 @@ func buildT3MCPTransport(m ManagedPolicyMCP) (map[string]any, bool) {
 	default:
 		return nil, false
 	}
+}
+
+func buildT3MCPTransport(m ManagedPolicyMCP) (map[string]any, bool) {
+	return BuildT3MCPTransport(m)
 }
 
 func buildT3MCPVariables(vars []ManagedPolicyMCPVar) []map[string]any {

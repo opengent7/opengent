@@ -19,7 +19,8 @@ type EgressTranslator interface {
 func (s *TargetService) SetEgressTranslator(t EgressTranslator) { s.egress = t }
 
 func (s *TargetService) egressModes(driver string) []string {
-	if _, ok := sandbox.AsEgressApplier(s.sandboxDrivers[driver]); ok && s.egress != nil {
+	d, _ := s.sandboxDriver(driver)
+	if _, ok := sandbox.AsEgressApplier(d); ok && s.egress != nil {
 		return []string{provider.EgressTunnel, provider.EgressPlatform}
 	}
 	return []string{provider.EgressTunnel}

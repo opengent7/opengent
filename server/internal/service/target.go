@@ -7,6 +7,7 @@ import (
 	"errors"
 	"fmt"
 	"log/slog"
+	"maps"
 	"net/netip"
 	"net/url"
 	"slices"
@@ -29,6 +30,7 @@ import (
 	"github.com/opengent7/opengent/server/internal/pkg/ids"
 	"github.com/opengent7/opengent/server/internal/provider"
 	"github.com/opengent7/opengent/server/internal/provider/k8s"
+	"github.com/opengent7/opengent/server/internal/provider/sandbox"
 	"github.com/opengent7/opengent/server/internal/secret"
 	"github.com/opengent7/opengent/server/internal/store"
 	"github.com/opengent7/opengent/server/internal/store/sqlc"
@@ -60,6 +62,7 @@ type TargetService struct {
 	box                 *secret.Box
 	k8sCheck            K8sChecker
 	sandboxDrivers      map[string]SandboxDriver
+	sandboxRegistry     *sandbox.Registry
 	notifier            *notify.Notifier
 	logger              *slog.Logger
 	customImages        bool
@@ -739,7 +742,7 @@ func (s *TargetService) Create(ctx context.Context, in CreateTargetInput) (*Targ
 					return err
 				}
 			}
-			synthCfg, err = syntheticSandboxConfig(sc.tenantID, *in.Sandbox)
+			synthCfg, err = s.syntheticSandboxConfig(sc.tenantID, *in.Sandbox)
 			if err != nil {
 				return err
 			}
@@ -842,6 +845,7 @@ func (s *TargetService) Create(ctx context.Context, in CreateTargetInput) (*Targ
 			if err := s.createSandboxConfig(ctx, q, sc, t.ID, *in.Sandbox); err != nil {
 				return err
 			}
+			params["extra_option_keys"] = slices.Sorted(maps.Keys(in.Sandbox.ExtraOptions))
 			params["driver"], params["hosting"], params["endpoint"] = in.Sandbox.Driver, in.Sandbox.Hosting, sanitizeAuditURL(in.Sandbox.Endpoint)
 			params["region"], params["data_processor"] = in.Sandbox.Region, in.Sandbox.DataProcessor
 			params["platform_entry"] = cmp.Or(in.Sandbox.PlatformEntry, domain.PlatformEntryDirect)
@@ -930,6 +934,8 @@ type TargetUpdate struct {
 	Sandbox                 *SandboxTargetUpdate
 	Role                    *string
 	BuildEnabled            *bool
+	ExpectedDriver          *string
+	IfConfigurationRevision *int64
 }
 
 func (s *TargetService) Update(ctx context.Context, targetID string, in TargetUpdate) (*TargetView, error) {
@@ -986,7 +992,7 @@ func (s *TargetService) Update(ctx context.Context, targetID string, in TargetUp
 	var precheckedSandbox *precheckedSandboxUpdate
 	if in.Sandbox != nil {
 		var err error
-		precheckedSandbox, err = s.precheckSandboxUpdate(ctx, targetID, *in.Sandbox)
+		precheckedSandbox, err = s.precheckSandboxUpdate(ctx, targetID, *in.Sandbox, in.ExpectedDriver, in.IfConfigurationRevision)
 		if err != nil {
 			return nil, err
 		}
@@ -995,6 +1001,9 @@ func (s *TargetService) Update(ctx context.Context, targetID string, in TargetUp
 	var prepareTemplate bool
 	err := s.manage(ctx, func(q *sqlc.Queries, sc tenantScope) error {
 		arg.TenantID = sc.tenantID
+		if err := s.lockSandboxUpdate(ctx, q, sc, targetID, in, precheckedSandbox); err != nil {
+			return err
+		}
 		t, err := q.UpdateTarget(ctx, arg)
 		if errors.Is(err, pgx.ErrNoRows) {
 			return errs.NotFound("target")

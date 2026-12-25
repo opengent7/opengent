@@ -104,6 +104,14 @@ const CodeStaleStop = "STALE_STOP"
 
 var ErrStaleStop = errors.New(CodeStaleStop + ": stop command superseded by newer run or operation state")
 
+const CodeDataAuthorization = "DATA_AUTHORIZATION"
+
+var ErrDataAuthorization = errors.New(CodeDataAuthorization + ": data generation and owner authorization are invalid or unavailable")
+
+const CodeDataProtectionUnsupported = "DATA_PROTECTION_UNSUPPORTED"
+
+var ErrDataProtectionUnsupported = errors.New(CodeDataProtectionUnsupported + ": the selected node does not implement the explicit data protection protocol")
+
 func FormatStopAttemptDetail(attemptID, detail string) string {
 	if attemptID == "" {
 		return detail
@@ -153,6 +161,8 @@ type EnsureRequest struct {
 	SandboxRuntime        string
 	AllowCreateData       bool
 	DataGeneration        int32
+	DataOwnerOpID         string
+	DataProtection        bool
 	Env                   map[string]string
 	RegistryAuth          *RegistryAuth
 	Arch                  string

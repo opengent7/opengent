@@ -16,9 +16,9 @@ RETURNING *;
 -- name: CreateOIDCLoginState :exec
 INSERT INTO oidc_login_states (
     state_hash, tenant_id, code_verifier, nonce, return_to, expires_at, in_app,
-    flow_version, browser_binding_hash, initiator_nonce
+    flow_version, browser_binding_hash, initiator_nonce, identity_revision
 )
-VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10);
+VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11);
 
 -- name: ConsumeOIDCLoginState :one
 DELETE FROM oidc_login_states
@@ -80,9 +80,9 @@ INSERT INTO oidc_identities (tenant_id, issuer, subject, user_id) VALUES ($1, $2
 -- name: CreateOIDCVerification :exec
 INSERT INTO oidc_email_verifications (
     token_hash, tenant_id, issuer, subject, email, name, groups, return_to, expires_at,
-    flow_version, browser_binding_hash, initiator_nonce
+    flow_version, browser_binding_hash, initiator_nonce, identity_revision
 )
-VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12);
+VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13);
 
 -- name: GetOIDCVerification :one
 -- scope: credential 以邮箱验证链接中的令牌摘要定位。
@@ -116,3 +116,19 @@ SELECT pg_advisory_xact_lock(hashtextextended(
 
 -- name: LockOIDCEmail :exec
 SELECT pg_advisory_xact_lock(hashtext('opengent.oidc_email:' || sqlc.arg('email')::text));
+
+-- name: GetSSOTenantForShare :one
+SELECT * FROM tenants WHERE id = $1 FOR SHARE;
+
+-- name: GetSSOProviderForShare :one
+SELECT * FROM tenant_sso_providers WHERE tenant_id = $1 FOR SHARE;
+
+-- name: GetSSOIdentityForShare :one
+SELECT * FROM oidc_identities WHERE tenant_id = $1 AND issuer = $2 AND subject = $3 FOR SHARE;
+
+-- name: GetSSOUserForUpdate :one
+SELECT * FROM users WHERE id = $1 FOR NO KEY UPDATE;
+
+-- name: GetSSOMembershipForUpdate :one
+-- Role synchronization can write this row. Take the write lock immediately.
+SELECT * FROM memberships WHERE tenant_id = $1 AND user_id = $2 FOR NO KEY UPDATE;

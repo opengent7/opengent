@@ -16,6 +16,7 @@ import (
 	"slices"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -49,6 +50,7 @@ type fakeTemplate struct {
 }
 
 type fakeSandbox struct {
+	metadata                      map[string]any
 	id, instance, state, template string
 	started                       time.Time
 }
@@ -112,19 +114,19 @@ func (f *fakeSpace) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 				continue
 			}
 			if (want == "" || s.instance == want) && (len(states) == 0 || slices.Contains(states, s.state)) {
-				items = append(items, map[string]any{"sandboxID": s.id, "state": s.state, "startedAt": s.started.Format(time.RFC3339Nano), "templateID": s.template})
+				items = append(items, map[string]any{"metadata": s.metadata, "sandboxID": s.id, "state": s.state, "startedAt": s.started.Format(time.RFC3339Nano), "templateID": s.template})
 			}
 		}
 		writeJSON(http.StatusOK, items)
 	case p == "/sandboxes" && r.Method == http.MethodPost:
 		tpl := body["templateID"].(string)
-		if t, ok := f.templates[tpl]; !ok || t.status != "ready" {
+		if t := f.byID(tpl); t == nil || t.status != "ready" {
 			writeJSON(http.StatusBadRequest, map[string]any{"code": 400, "message": "template not ready"})
 			return
 		}
 		f.created = append(f.created, body)
 		f.seq++
-		s := &fakeSandbox{id: fmt.Sprintf("sb%d", f.seq), instance: body["metadata"].(map[string]any)[e2bwire.MetaInstance].(string), state: "running", started: time.Now().UTC(), template: f.templates[tpl].id}
+		s := &fakeSandbox{metadata: body["metadata"].(map[string]any), id: fmt.Sprintf("sb%d", f.seq), instance: body["metadata"].(map[string]any)[e2bwire.MetaInstance].(string), state: "running", started: time.Now().UTC(), template: tpl}
 		f.sandboxes[s.id] = s
 		writeJSON(http.StatusCreated, session(s))
 	case len(parts) == 3 && parts[0] == "sandboxes" && r.Method == http.MethodPost:
@@ -159,7 +161,7 @@ func (f *fakeSpace) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 			notFound()
 			return
 		}
-		writeJSON(http.StatusOK, map[string]any{"sandboxID": s.id, "state": s.state})
+		writeJSON(http.StatusOK, map[string]any{"sandboxID": s.id, "state": s.state, "metadata": s.metadata})
 	case len(parts) == 2 && parts[0] == "sandboxes" && r.Method == http.MethodDelete:
 		delete(f.sandboxes, parts[1])
 		w.WriteHeader(http.StatusNoContent)
@@ -280,7 +282,7 @@ func setup(t *testing.T) (*fakeSpace, *Driver, sandbox.Target, *recorder) {
 			return []netip.Addr{netip.MustParseAddr("198.18.0.1")}, nil
 		},
 	}
-	return f, d, sandbox.Target{Driver: "space", Hosting: "self-hosted", Endpoint: srv.URL, SandboxURL: srv.URL, APIKey: "key"}, rec
+	return f, d, sandbox.Target{TenantID: "tnt_1", Driver: "space", Hosting: "self-hosted", Endpoint: srv.URL, SandboxURL: srv.URL, APIKey: "key"}, rec
 }
 
 func ensureReq(id string) provider.EnsureRequest {
@@ -416,4 +418,214 @@ func TestSpaceTemplateRemoverAndEphemeral(t *testing.T) {
 
 	require.NoError(t, d.RemoveTemplate(ctx, tgt, tpl))
 	assert.Len(t, f.deleted, 1)
+}
+
+func TestSpaceDeleteDuringPause(t *testing.T) {
+	for _, hidden := range []int{3, 4, e2bwire.MissingPolls} {
+		t.Run(fmt.Sprintf("hidden_for_%d", hidden), func(t *testing.T) {
+			f, d, target, _ := setup(t)
+			ctx := t.Context()
+			req := ensureReq("ins_hidden")
+			require.NoError(t, d.Ensure(ctx, target, req))
+			require.NoError(t, d.Stop(ctx, target, provider.StopRequest{Instance: req.Instance}))
+
+			for _, handle := range []string{"sb2", "", "previous"} {
+				f.hiddenLists = hidden
+				absent, err := d.VerifyEphemeralAbsent(ctx, target, req.Instance, handle)
+				require.NoError(t, err)
+				assert.False(t, absent, "hidden sandbox reported absent with handle %q", handle)
+			}
+			f.hiddenLists = hidden
+			require.NoError(t, d.Delete(ctx, target, provider.DeleteRequest{Instance: req.Instance}))
+			require.Empty(t, f.sandboxes)
+			require.NoError(t, d.Delete(ctx, target, provider.DeleteRequest{Instance: req.Instance}))
+			absent, err := d.VerifyEphemeralAbsent(ctx, target, req.Instance, "sb2")
+			require.NoError(t, err)
+			require.True(t, absent)
+		})
+	}
+
+	t.Run("interrupted verification", func(t *testing.T) {
+		f, d, target, _ := setup(t)
+		req := ensureReq("ins_interrupt")
+		require.NoError(t, d.Ensure(t.Context(), target, req))
+		f.hiddenLists = e2bwire.MissingPolls
+		d.PollInterval = 10 * time.Millisecond
+		ctx, cancel := context.WithTimeout(t.Context(), 100*time.Millisecond)
+		defer cancel()
+		require.ErrorIs(t, d.Delete(ctx, target, provider.DeleteRequest{Instance: req.Instance}), context.DeadlineExceeded)
+		require.Len(t, f.sandboxes, 1)
+	})
+}
+
+type spaceRegistry struct {
+	recorder
+	claims int
+}
+
+func (r *spaceRegistry) LookupSandboxTemplate(context.Context, sandbox.Target, sandbox.Template) (sandbox.TemplateRegistration, error) {
+	if len(r.recs) == 0 {
+		return sandbox.TemplateRegistration{}, nil
+	}
+	last := r.recs[len(r.recs)-1]
+	return sandbox.TemplateRegistration{Version: "observed", Bound: true, ResourceID: last.ResourceID, BuildID: last.BuildID, Status: last.Status}, nil
+}
+
+func (r *spaceRegistry) ClaimSandboxTemplateBuild(context.Context, sandbox.Target, sandbox.Template) error {
+	r.claims++
+	return nil
+}
+
+func TestSpaceRecoverRegisteredBuild(t *testing.T) {
+	for _, mode := range []string{"ready", "waiting", "building", "failed", "replaced", "different build", "unavailable"} {
+		t.Run(mode, func(t *testing.T) {
+			f, d, target, _ := setup(t)
+			registry := &spaceRegistry{}
+			d.Templates = registry
+			ctx, cancel := context.WithTimeout(t.Context(), 2*time.Second)
+			defer cancel()
+			req := ensureReq("ins_recover")
+			name, cpu, mem := TemplateName(req.Image, req.Resources)
+			registry.recs = []sandbox.Template{{
+				Name: name, Image: req.Image, CPUCount: cpu, MemoryMB: mem,
+				ResourceID: "registered", BuildID: "original", Status: "building",
+			}}
+			build := &fakeTemplate{id: "registered", build: "original", status: mode}
+			f.templates[name] = build
+			switch mode {
+			case "replaced":
+				build.id, build.status = "external", "ready"
+			case "different build":
+				build.build, build.status = "other", "building"
+			case "unavailable":
+				delete(f.templates, name)
+			}
+			err := d.Prepare(ctx, target, req.Image, req.Resources)
+			require.Zero(t, f.seq)
+			require.False(t, f.templateDetailHit)
+			if mode == "waiting" {
+				require.Len(t, f.buildStarts, 1)
+				require.Equal(t, 1, registry.claims)
+			} else {
+				require.Empty(t, f.buildStarts)
+			}
+			switch mode {
+			case "replaced", "different build", "unavailable":
+				require.Error(t, err)
+				require.Len(t, registry.recs, 1)
+				return
+			case "failed":
+				require.Error(t, err)
+				require.Len(t, registry.recs, 2)
+				require.Equal(t, "failed", registry.recs[1].Status)
+			default:
+				require.NoError(t, err)
+				require.Len(t, registry.recs, 2)
+				require.Equal(t, "ready", registry.recs[1].Status)
+			}
+			rec := registry.recs[1]
+			require.Equal(t, "registered", rec.ResourceID)
+			require.Equal(t, "original", rec.BuildID)
+			require.NotNil(t, rec.Prior)
+			require.Equal(t, "observed", rec.Prior.Version)
+		})
+	}
+}
+
+func TestSpaceFailedBuildRetry(t *testing.T) {
+	for _, old := range []string{"failed", "error", "waiting", "building", "ready", "unknown", "mismatch", "unavailable", "missing", "legacy", "republished", "replaced", "alias unavailable"} {
+		for _, next := range []string{"same", "different", "replay"} {
+			t.Run(old+"/"+next, func(t *testing.T) {
+				req := ensureReq("ins_retry")
+				name, _, _ := TemplateName(req.Image, req.Resources)
+				original := sandbox.Template{Name: name, ResourceID: "a", BuildID: "j", Status: "failed"}
+				if old == "legacy" {
+					original.BuildID = ""
+				}
+				registry := &spaceRegistry{}
+				registry.recs = []sandbox.Template{original}
+				id, job := "a", "k"
+				if next == "different" {
+					id = "b"
+				}
+				if next == "replay" {
+					job = "j"
+				}
+				var creates, starts, checks atomic.Int32
+				srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+					switch r.Method + " " + r.URL.Path {
+					case "GET /templates/aliases/" + name:
+						switch {
+						case starts.Load() > 0:
+							_, _ = fmt.Fprintf(w, `{"templateID":%q}`, id)
+						case checks.Load() == 0:
+							w.WriteHeader(404)
+						case old == "republished":
+							_, _ = io.WriteString(w, `{"templateID":"a"}`)
+						case old == "replaced":
+							_, _ = io.WriteString(w, `{"templateID":"b"}`)
+						case old == "alias unavailable":
+							w.WriteHeader(503)
+						default:
+							w.WriteHeader(404)
+						}
+					case "GET /templates/a/builds/j/status":
+						if starts.Load() > 0 {
+							_, _ = io.WriteString(w, `{"status":"ready"}`)
+							return
+						}
+						checks.Add(1)
+						switch old {
+						case "unavailable":
+							w.WriteHeader(503)
+						case "missing", "republished", "replaced", "alias unavailable":
+							w.WriteHeader(404)
+						case "mismatch":
+							_, _ = io.WriteString(w, `{"buildID":"other","status":"failed"}`)
+						default:
+							_, _ = fmt.Fprintf(w, `{"status":%q}`, old)
+						}
+					case "POST /v3/templates":
+						creates.Add(1)
+						_, _ = fmt.Fprintf(w, `{"templateID":%q,"buildID":%q}`, id, job)
+					case "POST /v2/templates/" + id + "/builds/" + job:
+						starts.Add(1)
+						w.WriteHeader(204)
+					case "GET /templates/" + id + "/builds/k/status":
+						_, _ = io.WriteString(w, `{"status":"ready"}`)
+					default:
+						t.Errorf("unexpected %s %s", r.Method, r.URL.Path)
+					}
+				}))
+				defer srv.Close()
+				d := Driver{HTTP: srv.Client(), Templates: registry}
+				ctx, cancel := context.WithTimeout(t.Context(), 2*time.Second)
+				defer cancel()
+				err := d.Prepare(ctx, sandbox.Target{Endpoint: srv.URL}, req.Image, req.Resources)
+				retryable := old == "failed" || old == "error" || old == "waiting" || old == "missing"
+				if retryable {
+					assert.EqualValues(t, 1, creates.Load())
+				} else {
+					assert.Zero(t, creates.Load())
+				}
+				if retryable && (next == "same" || next == "different" && old == "missing") {
+					require.NoError(t, err)
+					require.EqualValues(t, 1, starts.Load())
+					require.Equal(t, 1, registry.claims)
+					require.Len(t, registry.recs, 3)
+					for i, status := range []string{"building", "ready"} {
+						rec := registry.recs[i+1]
+						require.Equal(t, status, rec.Status)
+						require.Equal(t, id, rec.ResourceID)
+						require.Equal(t, "k", rec.BuildID)
+					}
+				} else {
+					require.Error(t, err)
+					require.Zero(t, starts.Load())
+					require.Zero(t, registry.claims)
+					require.Equal(t, []sandbox.Template{original}, registry.recs)
+				}
+			})
+		}
+	}
 }

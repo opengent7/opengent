@@ -17,7 +17,7 @@ WHERE tenant_id = $1
   AND state_hash = $2
   AND flow_version = 1
   AND status = 'pending_callback'
-RETURNING state_hash, tenant_id, code_verifier, nonce, return_to, expires_at, created_at, in_app, status, flow_version, browser_binding_hash, initiator_nonce, completion_code_hash, completion_user_id, completion_kind, completion_issuer, completion_subject, completion_email, completion_name, completion_domain, completion_groups
+RETURNING state_hash, tenant_id, code_verifier, nonce, return_to, expires_at, created_at, in_app, status, flow_version, browser_binding_hash, initiator_nonce, completion_code_hash, completion_user_id, completion_kind, completion_issuer, completion_subject, completion_email, completion_name, completion_domain, completion_groups, identity_revision
 `
 
 type ConsumeOIDCLoginStateParams struct {
@@ -50,12 +50,13 @@ func (q *Queries) ConsumeOIDCLoginState(ctx context.Context, arg ConsumeOIDCLogi
 		&i.CompletionName,
 		&i.CompletionDomain,
 		&i.CompletionGroups,
+		&i.IdentityRevision,
 	)
 	return i, err
 }
 
 const consumeOIDCVerification = `-- name: ConsumeOIDCVerification :one
-DELETE FROM oidc_email_verifications WHERE tenant_id = $1 AND token_hash = $2 RETURNING token_hash, tenant_id, issuer, subject, email, name, groups, expires_at, created_at, updated_at, return_to, flow_version, browser_binding_hash, initiator_nonce
+DELETE FROM oidc_email_verifications WHERE tenant_id = $1 AND token_hash = $2 RETURNING token_hash, tenant_id, issuer, subject, email, name, groups, expires_at, created_at, updated_at, return_to, flow_version, browser_binding_hash, initiator_nonce, identity_revision
 `
 
 type ConsumeOIDCVerificationParams struct {
@@ -81,6 +82,7 @@ func (q *Queries) ConsumeOIDCVerification(ctx context.Context, arg ConsumeOIDCVe
 		&i.FlowVersion,
 		&i.BrowserBindingHash,
 		&i.InitiatorNonce,
+		&i.IdentityRevision,
 	)
 	return i, err
 }
@@ -109,9 +111,9 @@ func (q *Queries) CreateOIDCIdentity(ctx context.Context, arg CreateOIDCIdentity
 const createOIDCLoginState = `-- name: CreateOIDCLoginState :exec
 INSERT INTO oidc_login_states (
     state_hash, tenant_id, code_verifier, nonce, return_to, expires_at, in_app,
-    flow_version, browser_binding_hash, initiator_nonce
+    flow_version, browser_binding_hash, initiator_nonce, identity_revision
 )
-VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10)
+VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11)
 `
 
 type CreateOIDCLoginStateParams struct {
@@ -125,6 +127,7 @@ type CreateOIDCLoginStateParams struct {
 	FlowVersion        int16
 	BrowserBindingHash pgtype.Text
 	InitiatorNonce     pgtype.Text
+	IdentityRevision   string
 }
 
 func (q *Queries) CreateOIDCLoginState(ctx context.Context, arg CreateOIDCLoginStateParams) error {
@@ -139,6 +142,7 @@ func (q *Queries) CreateOIDCLoginState(ctx context.Context, arg CreateOIDCLoginS
 		arg.FlowVersion,
 		arg.BrowserBindingHash,
 		arg.InitiatorNonce,
+		arg.IdentityRevision,
 	)
 	return err
 }
@@ -146,9 +150,9 @@ func (q *Queries) CreateOIDCLoginState(ctx context.Context, arg CreateOIDCLoginS
 const createOIDCVerification = `-- name: CreateOIDCVerification :exec
 INSERT INTO oidc_email_verifications (
     token_hash, tenant_id, issuer, subject, email, name, groups, return_to, expires_at,
-    flow_version, browser_binding_hash, initiator_nonce
+    flow_version, browser_binding_hash, initiator_nonce, identity_revision
 )
-VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12)
+VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13)
 `
 
 type CreateOIDCVerificationParams struct {
@@ -164,6 +168,7 @@ type CreateOIDCVerificationParams struct {
 	FlowVersion        int16
 	BrowserBindingHash pgtype.Text
 	InitiatorNonce     pgtype.Text
+	IdentityRevision   string
 }
 
 func (q *Queries) CreateOIDCVerification(ctx context.Context, arg CreateOIDCVerificationParams) error {
@@ -180,6 +185,7 @@ func (q *Queries) CreateOIDCVerification(ctx context.Context, arg CreateOIDCVeri
 		arg.FlowVersion,
 		arg.BrowserBindingHash,
 		arg.InitiatorNonce,
+		arg.IdentityRevision,
 	)
 	return err
 }
@@ -256,7 +262,7 @@ func (q *Queries) GetOIDCIdentity(ctx context.Context, arg GetOIDCIdentityParams
 }
 
 const getOIDCVerification = `-- name: GetOIDCVerification :one
-SELECT token_hash, tenant_id, issuer, subject, email, name, groups, expires_at, created_at, updated_at, return_to, flow_version, browser_binding_hash, initiator_nonce FROM oidc_email_verifications WHERE token_hash = $1
+SELECT token_hash, tenant_id, issuer, subject, email, name, groups, expires_at, created_at, updated_at, return_to, flow_version, browser_binding_hash, initiator_nonce, identity_revision FROM oidc_email_verifications WHERE token_hash = $1
 `
 
 // scope: credential 以邮箱验证链接中的令牌摘要定位。
@@ -278,12 +284,157 @@ func (q *Queries) GetOIDCVerification(ctx context.Context, tokenHash string) (Oi
 		&i.FlowVersion,
 		&i.BrowserBindingHash,
 		&i.InitiatorNonce,
+		&i.IdentityRevision,
+	)
+	return i, err
+}
+
+const getSSOIdentityForShare = `-- name: GetSSOIdentityForShare :one
+SELECT tenant_id, issuer, subject, user_id, created_at, updated_at FROM oidc_identities WHERE tenant_id = $1 AND issuer = $2 AND subject = $3 FOR SHARE
+`
+
+type GetSSOIdentityForShareParams struct {
+	TenantID string
+	Issuer   string
+	Subject  string
+}
+
+func (q *Queries) GetSSOIdentityForShare(ctx context.Context, arg GetSSOIdentityForShareParams) (OidcIdentity, error) {
+	row := q.db.QueryRow(ctx, getSSOIdentityForShare, arg.TenantID, arg.Issuer, arg.Subject)
+	var i OidcIdentity
+	err := row.Scan(
+		&i.TenantID,
+		&i.Issuer,
+		&i.Subject,
+		&i.UserID,
+		&i.CreatedAt,
+		&i.UpdatedAt,
+	)
+	return i, err
+}
+
+const getSSOMembershipForUpdate = `-- name: GetSSOMembershipForUpdate :one
+SELECT tenant_id, user_id, role, status, last_active_at, created_at, updated_at, quota_overrides FROM memberships WHERE tenant_id = $1 AND user_id = $2 FOR NO KEY UPDATE
+`
+
+type GetSSOMembershipForUpdateParams struct {
+	TenantID string
+	UserID   string
+}
+
+// Role synchronization can write this row. Take the write lock immediately.
+func (q *Queries) GetSSOMembershipForUpdate(ctx context.Context, arg GetSSOMembershipForUpdateParams) (Membership, error) {
+	row := q.db.QueryRow(ctx, getSSOMembershipForUpdate, arg.TenantID, arg.UserID)
+	var i Membership
+	err := row.Scan(
+		&i.TenantID,
+		&i.UserID,
+		&i.Role,
+		&i.Status,
+		&i.LastActiveAt,
+		&i.CreatedAt,
+		&i.UpdatedAt,
+		&i.QuotaOverrides,
+	)
+	return i, err
+}
+
+const getSSOProviderForShare = `-- name: GetSSOProviderForShare :one
+SELECT id, tenant_id, issuer, client_id, client_secret_enc, client_secret_last4, groups_claim, role_mappings, default_role, enabled, created_at, updated_at, protocol, org_id, agent_id, identity_revision FROM tenant_sso_providers WHERE tenant_id = $1 FOR SHARE
+`
+
+func (q *Queries) GetSSOProviderForShare(ctx context.Context, tenantID string) (TenantSsoProvider, error) {
+	row := q.db.QueryRow(ctx, getSSOProviderForShare, tenantID)
+	var i TenantSsoProvider
+	err := row.Scan(
+		&i.ID,
+		&i.TenantID,
+		&i.Issuer,
+		&i.ClientID,
+		&i.ClientSecretEnc,
+		&i.ClientSecretLast4,
+		&i.GroupsClaim,
+		&i.RoleMappings,
+		&i.DefaultRole,
+		&i.Enabled,
+		&i.CreatedAt,
+		&i.UpdatedAt,
+		&i.Protocol,
+		&i.OrgID,
+		&i.AgentID,
+		&i.IdentityRevision,
+	)
+	return i, err
+}
+
+const getSSOTenantForShare = `-- name: GetSSOTenantForShare :one
+SELECT id, name, slug, status, plan_id, quota_overrides, branding, default_locale, default_timezone, security_policy, settings, delete_after, created_at, updated_at, member_quota_defaults, status_before_delete, maintenance_window, system, default_custom_image_id, image_policy, model_provider_auto_test, agent_package_policy, t3_policy FROM tenants WHERE id = $1 FOR SHARE
+`
+
+func (q *Queries) GetSSOTenantForShare(ctx context.Context, id string) (Tenant, error) {
+	row := q.db.QueryRow(ctx, getSSOTenantForShare, id)
+	var i Tenant
+	err := row.Scan(
+		&i.ID,
+		&i.Name,
+		&i.Slug,
+		&i.Status,
+		&i.PlanID,
+		&i.QuotaOverrides,
+		&i.Branding,
+		&i.DefaultLocale,
+		&i.DefaultTimezone,
+		&i.SecurityPolicy,
+		&i.Settings,
+		&i.DeleteAfter,
+		&i.CreatedAt,
+		&i.UpdatedAt,
+		&i.MemberQuotaDefaults,
+		&i.StatusBeforeDelete,
+		&i.MaintenanceWindow,
+		&i.System,
+		&i.DefaultCustomImageID,
+		&i.ImagePolicy,
+		&i.ModelProviderAutoTest,
+		&i.AgentPackagePolicy,
+		&i.T3Policy,
+	)
+	return i, err
+}
+
+const getSSOUserForUpdate = `-- name: GetSSOUserForUpdate :one
+SELECT id, email, name, password_hash, status, is_super_admin, must_change_password, locale, timezone, preferences, last_tenant_id, last_login_at, created_at, updated_at, failed_login_count, locked_until, password_changed_at, preferences_updated_at, kind FROM users WHERE id = $1 FOR NO KEY UPDATE
+`
+
+func (q *Queries) GetSSOUserForUpdate(ctx context.Context, id string) (User, error) {
+	row := q.db.QueryRow(ctx, getSSOUserForUpdate, id)
+	var i User
+	err := row.Scan(
+		&i.ID,
+		&i.Email,
+		&i.Name,
+		&i.PasswordHash,
+		&i.Status,
+		&i.IsSuperAdmin,
+		&i.MustChangePassword,
+		&i.Locale,
+		&i.Timezone,
+		&i.Preferences,
+		&i.LastTenantID,
+		&i.LastLoginAt,
+		&i.CreatedAt,
+		&i.UpdatedAt,
+		&i.FailedLoginCount,
+		&i.LockedUntil,
+		&i.PasswordChangedAt,
+		&i.PreferencesUpdatedAt,
+		&i.Kind,
 	)
 	return i, err
 }
 
 const getTenantSSOProvider = `-- name: GetTenantSSOProvider :one
-SELECT id, tenant_id, issuer, client_id, client_secret_enc, client_secret_last4, groups_claim, role_mappings, default_role, enabled, created_at, updated_at, protocol, org_id, agent_id FROM tenant_sso_providers WHERE tenant_id = $1
+SELECT id, tenant_id, issuer, client_id, client_secret_enc, client_secret_last4, groups_claim, role_mappings, default_role, enabled, created_at, updated_at, protocol, org_id, agent_id, identity_revision FROM tenant_sso_providers WHERE tenant_id = $1
 `
 
 func (q *Queries) GetTenantSSOProvider(ctx context.Context, tenantID string) (TenantSsoProvider, error) {
@@ -305,12 +456,13 @@ func (q *Queries) GetTenantSSOProvider(ctx context.Context, tenantID string) (Te
 		&i.Protocol,
 		&i.OrgID,
 		&i.AgentID,
+		&i.IdentityRevision,
 	)
 	return i, err
 }
 
 const lockOIDCCompletion = `-- name: LockOIDCCompletion :one
-SELECT state_hash, tenant_id, code_verifier, nonce, return_to, expires_at, created_at, in_app, status, flow_version, browser_binding_hash, initiator_nonce, completion_code_hash, completion_user_id, completion_kind, completion_issuer, completion_subject, completion_email, completion_name, completion_domain, completion_groups FROM oidc_login_states
+SELECT state_hash, tenant_id, code_verifier, nonce, return_to, expires_at, created_at, in_app, status, flow_version, browser_binding_hash, initiator_nonce, completion_code_hash, completion_user_id, completion_kind, completion_issuer, completion_subject, completion_email, completion_name, completion_domain, completion_groups, identity_revision FROM oidc_login_states
 WHERE tenant_id = $1
   AND completion_code_hash = $2
   AND status = 'pending_completion'
@@ -348,6 +500,7 @@ func (q *Queries) LockOIDCCompletion(ctx context.Context, arg LockOIDCCompletion
 		&i.CompletionName,
 		&i.CompletionDomain,
 		&i.CompletionGroups,
+		&i.IdentityRevision,
 	)
 	return i, err
 }
@@ -362,7 +515,7 @@ func (q *Queries) LockOIDCEmail(ctx context.Context, email string) error {
 }
 
 const lockOIDCLoginStateForCallback = `-- name: LockOIDCLoginStateForCallback :one
-SELECT state_hash, tenant_id, code_verifier, nonce, return_to, expires_at, created_at, in_app, status, flow_version, browser_binding_hash, initiator_nonce, completion_code_hash, completion_user_id, completion_kind, completion_issuer, completion_subject, completion_email, completion_name, completion_domain, completion_groups FROM oidc_login_states
+SELECT state_hash, tenant_id, code_verifier, nonce, return_to, expires_at, created_at, in_app, status, flow_version, browser_binding_hash, initiator_nonce, completion_code_hash, completion_user_id, completion_kind, completion_issuer, completion_subject, completion_email, completion_name, completion_domain, completion_groups, identity_revision FROM oidc_login_states
 WHERE tenant_id = $1
   AND state_hash = $2
   AND status = 'pending_callback'
@@ -399,6 +552,7 @@ func (q *Queries) LockOIDCLoginStateForCallback(ctx context.Context, arg LockOID
 		&i.CompletionName,
 		&i.CompletionDomain,
 		&i.CompletionGroups,
+		&i.IdentityRevision,
 	)
 	return i, err
 }
@@ -422,7 +576,7 @@ func (q *Queries) LockOIDCSubject(ctx context.Context, arg LockOIDCSubjectParams
 }
 
 const lockOIDCVerification = `-- name: LockOIDCVerification :one
-SELECT token_hash, tenant_id, issuer, subject, email, name, groups, expires_at, created_at, updated_at, return_to, flow_version, browser_binding_hash, initiator_nonce FROM oidc_email_verifications WHERE token_hash = $1 FOR UPDATE
+SELECT token_hash, tenant_id, issuer, subject, email, name, groups, expires_at, created_at, updated_at, return_to, flow_version, browser_binding_hash, initiator_nonce, identity_revision FROM oidc_email_verifications WHERE token_hash = $1 FOR UPDATE
 `
 
 // scope: credential 校验浏览器绑定前先锁定待验证行，绑定不符时不消费邮箱令牌。
@@ -444,6 +598,7 @@ func (q *Queries) LockOIDCVerification(ctx context.Context, tokenHash string) (O
 		&i.FlowVersion,
 		&i.BrowserBindingHash,
 		&i.InitiatorNonce,
+		&i.IdentityRevision,
 	)
 	return i, err
 }
@@ -480,7 +635,7 @@ WHERE tenant_id = $11
   AND state_hash = $12
   AND status = 'pending_callback'
   AND flow_version = 2
-RETURNING state_hash, tenant_id, code_verifier, nonce, return_to, expires_at, created_at, in_app, status, flow_version, browser_binding_hash, initiator_nonce, completion_code_hash, completion_user_id, completion_kind, completion_issuer, completion_subject, completion_email, completion_name, completion_domain, completion_groups
+RETURNING state_hash, tenant_id, code_verifier, nonce, return_to, expires_at, created_at, in_app, status, flow_version, browser_binding_hash, initiator_nonce, completion_code_hash, completion_user_id, completion_kind, completion_issuer, completion_subject, completion_email, completion_name, completion_domain, completion_groups, identity_revision
 `
 
 type TransitionOIDCLoginStateToCompletionParams struct {
@@ -536,6 +691,7 @@ func (q *Queries) TransitionOIDCLoginStateToCompletion(ctx context.Context, arg 
 		&i.CompletionName,
 		&i.CompletionDomain,
 		&i.CompletionGroups,
+		&i.IdentityRevision,
 	)
 	return i, err
 }
@@ -550,7 +706,7 @@ SET issuer = EXCLUDED.issuer, client_id = EXCLUDED.client_id, client_secret_enc 
     role_mappings = EXCLUDED.role_mappings, default_role = EXCLUDED.default_role, enabled = EXCLUDED.enabled,
     protocol = EXCLUDED.protocol, org_id = EXCLUDED.org_id, agent_id = EXCLUDED.agent_id,
     updated_at = now()
-RETURNING id, tenant_id, issuer, client_id, client_secret_enc, client_secret_last4, groups_claim, role_mappings, default_role, enabled, created_at, updated_at, protocol, org_id, agent_id
+RETURNING id, tenant_id, issuer, client_id, client_secret_enc, client_secret_last4, groups_claim, role_mappings, default_role, enabled, created_at, updated_at, protocol, org_id, agent_id, identity_revision
 `
 
 type UpsertTenantSSOProviderParams struct {
@@ -602,6 +758,7 @@ func (q *Queries) UpsertTenantSSOProvider(ctx context.Context, arg UpsertTenantS
 		&i.Protocol,
 		&i.OrgID,
 		&i.AgentID,
+		&i.IdentityRevision,
 	)
 	return i, err
 }

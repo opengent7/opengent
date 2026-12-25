@@ -21,8 +21,10 @@ import (
 
 	"github.com/gin-gonic/gin"
 
+	"github.com/opengent7/opengent/server/internal/domain"
 	"github.com/opengent7/opengent/server/internal/http/actionpath"
 	"github.com/opengent7/opengent/server/internal/http/gen"
+	"github.com/opengent7/opengent/server/internal/http/handler"
 	"github.com/opengent7/opengent/server/internal/i18n"
 	"github.com/opengent7/opengent/server/internal/pkg/clientinfo"
 	"github.com/opengent7/opengent/server/internal/pkg/errs"
@@ -123,6 +125,10 @@ func NewHandler(logger *slog.Logger, api gen.StrictServerInterface, opts Options
 		guardedOps[op.route] = op
 	}
 	engine.Use(func(c *gin.Context) {
+		const versionHeader = "X-OpenGent-Client-Version"
+		if versions := c.Request.Header.Values(versionHeader); len(versions) > 1 {
+			c.Request.Header.Set(versionHeader, strings.Join(versions, ","))
+		}
 		routeKey := c.Request.Method + " " + c.FullPath()
 		next, ok := guarded[routeKey]
 		if !ok {
@@ -140,7 +146,9 @@ func NewHandler(logger *slog.Logger, api gen.StrictServerInterface, opts Options
 			}
 			writeError(c, logger, errs.From(err))
 		}
-	}, limitBody(maxBody, limits, logger, writeError), idempotencyWrites(opts.Idempotency, opts.IdempotencyFingerprintKey, logger, ops, writeError),
+	}, limitBody(maxBody, limits, logger, writeError),
+		guardRawWrites(guardedOps, logger, writeError),
+		idempotencyWrites(opts.Idempotency, opts.IdempotencyFingerprintKey, logger, ops, writeError),
 		strictJSONObject[gen.ResetModelRouteGroupCooldownRequest](ops, "ResetModelRouteGroupCooldown", logger, writeError),
 		strictNestedJSONObject[gen.CreateModelGatewayPolicyRequest](ops, "CreateModelGatewayPolicy", false, map[string][]string{
 			"":                           {"name", "actions"},
@@ -151,7 +159,7 @@ func NewHandler(logger *slog.Logger, api gen.StrictServerInterface, opts Options
 		}, logger, writeError),
 		strictNestedJSONObject[gen.EvaluateModelGatewayPoliciesRequest](ops, "EvaluateModelGatewayPolicies", false, nil, logger, writeError),
 		validateMCPDeliveryModeJSON(ops, logger, writeError))
-	strict := gen.NewStrictHandlerWithOptions(api, nil, gen.StrictGinServerOptions{
+	strict := gen.NewStrictHandlerWithOptions(api, []gen.StrictMiddlewareFunc{handler.IsolateRequestContext}, gen.StrictGinServerOptions{
 		RequestErrorHandlerFunc: func(c *gin.Context, err error) {
 			if tooLarge := (*http.MaxBytesError)(nil); errors.As(err, &tooLarge) {
 				writeError(c, logger, payloadTooLarge(tooLarge.Limit))
@@ -530,6 +538,193 @@ func validateStrictJSONSlice(raw []byte, elemType reflect.Type, path string, req
 	}
 	if _, err := dec.Token(); !errors.Is(err, io.EOF) {
 		return errs.New(errs.CodeInvalidArgument, "invalid request body")
+	}
+	return nil
+}
+
+func guardRawWrites(routes map[string]operation, logger *slog.Logger, writeError func(*gin.Context, *slog.Logger, *errs.Error)) gin.HandlerFunc {
+	return func(c *gin.Context) {
+		op := routes[c.Request.Method+" "+c.FullPath()].id
+		switch op {
+		case "createRuntime", "registerRuntimeFromImage", "setInstanceAgentVersions", "createTarget", "checkSandboxDriver", "updateTarget", "setTargetSandboxCredential", "updateSandboxDriverSettings":
+		default:
+			c.Next()
+			return
+		}
+		if c.Request.Body == nil {
+			writeError(c, logger, invalidRawWrite(op, "body"))
+			c.Abort()
+			return
+		}
+		raw, err := io.ReadAll(c.Request.Body)
+		if err != nil {
+			if tooLarge := (*http.MaxBytesError)(nil); errors.As(err, &tooLarge) {
+				writeError(c, logger, payloadTooLarge(tooLarge.Limit))
+			} else {
+				writeError(c, logger, invalidRawWrite(op, "body"))
+			}
+			c.Abort()
+			return
+		}
+		if e := validateRawWriteJSON(op, raw); e != nil {
+			writeError(c, logger, e)
+			c.Abort()
+			return
+		}
+		c.Request.Body = io.NopCloser(bytes.NewReader(raw))
+		c.Next()
+	}
+}
+
+var writeObjectKey = regexp.MustCompile(`^[a-z][a-z0-9_-]*$`)
+
+func invalidRawWrite(operation, field string) *errs.Error {
+	if operation == "createRuntime" || operation == "registerRuntimeFromImage" {
+		return errs.New(errs.CodeInvalidArgument, "invalid or ambiguous runtime input").WithDetails(map[string]any{"field": field})
+	}
+	if operation == "setInstanceAgentVersions" {
+		return errs.New(errs.CodeInvalidArgument, "invalid or ambiguous agent version input").WithDetails(map[string]any{"field": field})
+	}
+	return invalidSandboxWrite(field)
+}
+
+func invalidSandboxWrite(field string) *errs.Error {
+	return errs.New(errs.CodeInvalidArgument, "invalid or ambiguous sandbox input").WithDetails(map[string]any{"field": field})
+}
+
+func uniqueWriteObject(raw []byte) (map[string]json.RawMessage, bool) {
+	return domain.UniqueJSONObject(raw, writeObjectKey)
+}
+
+func validateRawWriteJSON(operation string, raw []byte) *errs.Error {
+	root, ok := uniqueWriteObject(raw)
+	if !ok {
+		return invalidRawWrite(operation, "body")
+	}
+	if operation == "createRuntime" || operation == "registerRuntimeFromImage" {
+		if constraints := root["agent_constraints"]; constraints != nil && !validStringMap(constraints, nil) {
+			return invalidRawWrite(operation, "agent_constraints")
+		}
+		if rawManifest := root["manifest"]; rawManifest != nil && operation == "registerRuntimeFromImage" {
+			manifest, err := domain.ParseRuntimeManifestJSON(rawManifest)
+			if err != nil || !manifest.FeaturesKnown {
+				return invalidRawWrite(operation, "manifest")
+			}
+		}
+		return nil
+	}
+	if operation == "setInstanceAgentVersions" {
+		return validateAgentVersionsJSON(root)
+	}
+	if operation == "updateSandboxDriverSettings" {
+		return validateDriverSettingsJSON(root)
+	}
+	driver, rev := root["expected_driver"], root["if_configuration_revision"]
+	if driver != nil || rev != nil {
+		var name string
+		var revision *int64
+		if (operation != "setTargetSandboxCredential" && operation != "updateTarget") || json.Unmarshal(driver, &name) != nil || !domain.ValidSandboxDriverKey(name) || json.Unmarshal(rev, &revision) != nil || revision == nil || *revision < 0 {
+			return invalidSandboxWrite("expected_driver")
+		}
+	}
+	for _, field := range []string{"sandbox_credential", "credential"} {
+		if value := root[field]; value != nil && string(value) != "null" {
+			credential, ok := uniqueWriteObject(value)
+			if !ok || credential["expected_driver"] != nil || credential["if_configuration_revision"] != nil {
+				return invalidSandboxWrite(field)
+			}
+		}
+	}
+	if value := root["sandbox_settings"]; value != nil && string(value) != "null" {
+		if _, ok := uniqueWriteObject(value); !ok {
+			return invalidSandboxWrite("sandbox_settings")
+		}
+	}
+	sb := root["sandbox"]
+	if sb == nil || string(sb) == "null" {
+		return nil
+	}
+	config, ok := uniqueWriteObject(sb)
+	if !ok || config["expected_driver"] != nil || config["if_configuration_revision"] != nil {
+		return invalidSandboxWrite("sandbox")
+	}
+	if settings := config["settings"]; settings != nil && string(settings) != "null" {
+		if _, ok := uniqueWriteObject(settings); !ok {
+			return invalidSandboxWrite("sandbox.settings")
+		}
+	}
+	for _, field := range []string{"options", "extra_options"} {
+		value := config[field]
+		if value == nil || string(value) == "null" {
+			continue
+		}
+		options, ok := uniqueWriteObject(value)
+		if !ok {
+			return invalidSandboxWrite("sandbox." + field)
+		}
+		for key, v := range options {
+			if field == "options" && key != "team_id" && key != "project_id" && key != "region" && key != domain.SandboxOptionSessionCap {
+				return invalidSandboxWrite("sandbox.options")
+			}
+			if v[0] != '"' {
+				return invalidSandboxWrite("sandbox." + field)
+			}
+		}
+	}
+	return nil
+}
+
+func validStringMap(raw []byte, keyPattern *regexp.Regexp) bool {
+	values, ok := domain.UniqueJSONObject(raw, keyPattern)
+	if !ok {
+		return false
+	}
+	for _, value := range values {
+		if value[0] != '"' {
+			return false
+		}
+	}
+	return true
+}
+
+func validateAgentVersionsJSON(root map[string]json.RawMessage) *errs.Error {
+	const op = "setInstanceAgentVersions"
+	if root["agent_versions"] == nil {
+		return invalidRawWrite(op, "agent_versions")
+	}
+	for field, raw := range root {
+		if field != "agent_versions" && field != "expected_agent_versions" {
+			return invalidRawWrite(op, "body")
+		}
+		if !validStringMap(raw, writeObjectKey) {
+			return invalidRawWrite(op, field)
+		}
+	}
+	return nil
+}
+
+func validateDriverSettingsJSON(root map[string]json.RawMessage) *errs.Error {
+	var hidden []string
+	if json.Unmarshal(root["hidden_drivers"], &hidden) != nil || hidden == nil {
+		return invalidSandboxWrite("hidden_drivers")
+	}
+	rev, changes := root["if_revision"], root["extension_changes"]
+	if rev != nil || changes != nil {
+		var revision *int64
+		if json.Unmarshal(rev, &revision) != nil || revision == nil || *revision < 0 {
+			return invalidSandboxWrite("if_revision")
+		}
+	}
+	if changes != nil {
+		patch, ok := uniqueWriteObject(changes)
+		if !ok {
+			return invalidSandboxWrite("extension_changes")
+		}
+		for key, value := range patch {
+			if !domain.ValidSandboxDriverKey(key) || (string(value) != "true" && string(value) != "false") {
+				return invalidSandboxWrite("extension_changes")
+			}
+		}
 	}
 	return nil
 }

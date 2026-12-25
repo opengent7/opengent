@@ -3,6 +3,7 @@ package service
 import (
 	"fmt"
 	"testing"
+	"time"
 
 	"github.com/jackc/pgx/v5/pgtype"
 	"github.com/stretchr/testify/assert"
@@ -70,10 +71,10 @@ func TestEvaluateUpgradingTransition384StateMatrix(t *testing.T) {
 								require.False(t, dec.Keep, "terminal state #%d must exit upgrading: %+v", count, in)
 								require.NotEqual(t, "upgrading", dec.NextStatus, "terminal state #%d remained upgrading", count)
 
-								attrOK := lastMatch && seqMatch && !hasPendingImg && (verIsTarget || pendingVer == targetRT)
+								attrOK := lastMatch && seqMatch && !hasPendingImg && ((verIsTarget && pendingVer == "") || (!verIsTarget && pendingVer == targetRT))
 								switch {
 								case !attrOK:
-									if outcome.status == lifecycle.OpStatusSucceeded && verIsTarget {
+									if outcome.status == lifecycle.OpStatusSucceeded && verIsTarget && !hasPendingImg && pendingVer == "" {
 										assert.Equal(t, "applied", dec.NextStatus, "state #%d: %+v", count, in)
 										assert.False(t, dec.ClearOperationID)
 									} else {
@@ -328,6 +329,57 @@ func TestEvaluateRolloutCandidateAdmissionVsContinuation(t *testing.T) {
 	})
 }
 
+func TestRolloutProgressUsesEffectiveSandboxRuntime(t *testing.T) {
+	r := sqlc.RuntimeRollout{ID: "rro_1", RuntimeVersionID: "rtv_b", Strategy: "on_next_start"}
+	tracked := sqlc.RuntimeRolloutInstance{RolloutID: r.ID, InstanceID: "ins_1", Status: "pending", AppliedMutationSeq: 9}
+	inst := sqlc.AgentInstance{
+		ID: "ins_1", DataClass: domain.DataClassDurable, State: string(domain.StateRunning),
+		RuntimeVersionID: "rtv_b", Image: "registry.example/runtime-b", SandboxImage: text("registry.example/runtime-a@sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"),
+		SandboxRuntimeVersionID: text("rtv_a"), LastRuntimeRolloutID: r.ID, RuntimeVersionMutationSeq: 9,
+	}
+	if got := evaluateTrackedNonUpgrading(r.ID, r.RuntimeVersionID, tracked, inst); got != nonUpgradingFailed {
+		t.Fatalf("control-plane version B with sandbox version A must require recovery: %q", got)
+	}
+	inst.SandboxImage = text(inst.Image)
+	inst.SandboxRuntimeVersionID = text("rtv_b")
+	if got := evaluateTrackedNonUpgrading(r.ID, r.RuntimeVersionID, tracked, inst); got != nonUpgradingApplied {
+		t.Fatalf("verified sandbox version B should be applied, got %q", got)
+	}
+	stale := sqlc.RuntimeRollout{MetadataRevision: 6}
+	current := sqlc.RuntimeVersion{MetadataRevision: 7}
+	if runtimeRolloutMetadataCurrent(stale, current) {
+		t.Fatal("changed runtime metadata must invalidate the rollout evidence generation")
+	}
+	decision := evaluateUpgradingTransition(upgradingEvalInput{
+		OpStatus: lifecycle.OpStatusSucceeded, RolloutID: r.ID, TargetRuntimeID: r.RuntimeVersionID,
+		AppliedMutationSeq: 9, InstanceLastRolloutID: r.ID, InstanceMutationSeq: 9,
+		InstanceRuntimeID: r.RuntimeVersionID, InstanceSandboxStale: true,
+	})
+	if decision.NextStatus != "failed" || !decision.ClearOperationID {
+		t.Fatalf("a completed operation with stale retained sandbox must require explicit recovery, got %+v", decision)
+	}
+}
+
+func TestRolloutRecoveryDeadlineIsBoundedFromRollbackStart(t *testing.T) {
+	started := time.Date(2026, 12, 23, 8, 0, 0, 0, time.UTC)
+	r := sqlc.RuntimeRollout{RolledBackAt: pgtype.Timestamptz{Time: started, Valid: true}}
+	for _, tc := range []struct {
+		name string
+		now  time.Time
+		want bool
+	}{
+		{name: "before deadline", now: started.Add(runtimeRolloutRecoveryTimeout - time.Nanosecond)},
+		{name: "at deadline", now: started.Add(runtimeRolloutRecoveryTimeout), want: true},
+		{name: "well after deadline", now: started.Add(4 * runtimeRolloutRecoveryTimeout), want: true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			if got := rolloutRecoveryExpired(r, tc.now); got != tc.want {
+				t.Fatalf("rolloutRecoveryExpired=%v want %v", got, tc.want)
+			}
+		})
+	}
+}
+
 func TestEvaluateRollbackInstanceCategorizationAndBuildPinning(t *testing.T) {
 	const (
 		rolloutID = "rlo_1"
@@ -537,5 +589,31 @@ func TestSummarizeRollbackAndFourBucketCompletion(t *testing.T) {
 			activeRolloutOps = 1
 		}
 		assert.Equal(t, mask == 0, rollbackFinished(s, activeRolloutOps), fmt.Sprintf("mask=%04b", mask))
+	}
+}
+
+func TestRolloutPreviousVersionAdmission(t *testing.T) {
+	for _, tc := range []struct {
+		status  string
+		allowed bool
+	}{
+		{domain.RuntimePublished, true},
+		{domain.RuntimeDeprecated, true},
+		{domain.RuntimeTesting, false},
+		{domain.RuntimeBlocked, false},
+		{"", false},
+	} {
+		t.Run(tc.status, func(t *testing.T) {
+			dec := evaluateRollbackInstance(rollbackEvalInput{
+				RolloutID: "rro_1", TargetRuntimeID: "rtv_target", InstanceFound: true,
+				Instance:         sqlc.AgentInstance{State: string(domain.StateStopped), LastRuntimeRolloutID: "rro_1", RuntimeVersionID: "rtv_target"},
+				Tracked:          sqlc.RuntimeRolloutInstance{PreviousRuntimeVersionID: text("rtv_old"), PreviousImage: "image_old"},
+				PrevRuntimeFound: true, PrevRuntimeStatus: tc.status, MigrationCompat: runtimeMigrationCompatResult{Compatible: true},
+			})
+			require.Equal(t, tc.allowed, dec.ExecuteRollback)
+			if !tc.allowed {
+				require.Equal(t, domain.RuntimeRolloutRollbackStateSkippedIncompatible, dec.NextState)
+			}
+		})
 	}
 }

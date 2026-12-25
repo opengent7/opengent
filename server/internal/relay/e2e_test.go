@@ -386,12 +386,19 @@ func (c *connector) serve(open *relayv1.Open, reject string) {
 		return
 	}
 	first := &tunnelv1.DataFrame{StreamId: open.GetStreamId(), Error: reject}
-	up, dialErr := net.Dial("tcp", c.h.ups[open.GetService()].addr)
-	if dialErr != nil && first.Error == "" {
-		first.Error = "dial upstream failed"
+	var up net.Conn
+	if reject == "" {
+		up, err = net.Dial("tcp", c.h.ups[open.GetService()].addr)
+		if err != nil {
+			first.Error = "dial upstream failed"
+		}
 	}
 	if err := ds.Send(first); err != nil || first.Error != "" {
 		_ = ds.CloseSend()
+		if err == nil {
+			// external: gRPC Send only queues the frame. Wait for RPC completion before canceling.
+			_, _ = ds.Recv()
+		}
 		cancel()
 		if up != nil {
 			_ = up.Close()
@@ -737,6 +744,9 @@ func TestRelayOpenTimeoutAndConnectorRejection(t *testing.T) {
 	}
 	h.waitResult(relayv1.Service_SERVICE_HUB, resultRejectedByConnector, 1)
 	waitFor(t, func() bool { return h.relay.activeStreams() == 0 })
+	if got := h.ups[relayv1.Service_SERVICE_HUB].count(); got != 0 {
+		t.Fatalf("unexpected upstream connections for ignored or rejected opens: %d", got)
+	}
 }
 
 func (s *Server) activeStreams() int {

@@ -38,6 +38,8 @@ var ErrNodeRemoved = errors.New("node has been removed")
 
 var ErrDurableStopAckRequired = errors.New("node session does not advertise durable_stop_ack")
 
+var ErrDataProtectionRequired = errors.New("node session does not advertise required data protection capabilities")
+
 type sessionConnectedAtKey struct{}
 
 func WithSessionConnectedAt(ctx context.Context, connectedAt time.Time) context.Context {
@@ -71,6 +73,10 @@ type InstanceHandler interface {
 	InstanceCertificateRenewed(ctx context.Context, instanceID, oldSerial, newSerial string) error
 }
 
+type InstanceCertificateRenewer interface {
+	RenewInstanceCertificate(ctx context.Context, previous *x509.Certificate, csr *x509.CertificateRequest, sign func() (*x509.Certificate, error)) (*x509.Certificate, error)
+}
+
 type InstanceEgress interface {
 	SetPolicy(instanceID string, p *tunnelv1.EgressPolicy) error
 	Forget(instanceID string)
@@ -100,22 +106,31 @@ type OwnerStore interface {
 func ownerKey(nodeID string) string { return "opengent:tunnel:owner:" + nodeID }
 
 const (
-	ownerOpTimeout       = 3 * time.Second
-	hubMinRenewInterval  = time.Minute
-	hubMaxRenewTrackSize = 4096
+	ownerOpTimeout                = 3 * time.Second
+	hubMinRenewInterval           = time.Minute
+	hubMaxRenewTrackSize          = 4096
+	renewalSessionGrace           = 5 * time.Second
+	InstanceRenewalRecoveryWindow = 90 * time.Second
 )
 
 type Hub struct {
 	tunnelv1.UnimplementedTunnelServiceServer
 	cfg HubConfig
 
-	mu         sync.Mutex
-	sessions   map[string]*session
-	pending    map[string]*pendingStream
-	sessionSeq atomic.Uint64
+	mu            sync.Mutex
+	sessions      map[string]*session
+	pending       map[string]*pendingStream
+	sessionSeq    atomic.Uint64
+	instanceLocks [256]sync.Mutex
 
 	renewMu   sync.Mutex
-	lastRenew map[string]time.Time
+	lastRenew map[string]renewalWindow
+}
+
+type renewalWindow struct {
+	start    time.Time
+	attempts int
+	signed   bool
 }
 
 type queuedControl struct {
@@ -124,19 +139,26 @@ type queuedControl struct {
 }
 
 type session struct {
-	nodeID         string
-	gen            string
-	instance       bool
-	durableStopAck atomic.Bool
-	send           chan queuedControl
-	done           chan struct{}
-	cancel         context.CancelFunc
+	nodeID                string
+	certSerial            string
+	certExpiresAt         time.Time
+	transport             *peer.Peer
+	replacement           atomic.Pointer[string]
+	gen                   string
+	instance              bool
+	durableStopAck        atomic.Bool
+	dataProtection        atomic.Bool
+	inPlaceIdentityRepair atomic.Bool
+	send                  chan queuedControl
+	done                  chan struct{}
+	cancel                context.CancelFunc
 }
 
 type pendingStream struct {
-	nodeID string
-	ready  chan openResult
-	done   chan struct{}
+	nodeID  string
+	session *session
+	ready   chan openResult
+	done    chan struct{}
 }
 
 type openResult struct {
@@ -158,7 +180,7 @@ func NewHub(cfg HubConfig) *Hub {
 		cfg:       cfg,
 		sessions:  map[string]*session{},
 		pending:   map[string]*pendingStream{},
-		lastRenew: map[string]time.Time{},
+		lastRenew: map[string]renewalWindow{},
 	}
 }
 
@@ -175,11 +197,12 @@ func (h *Hub) Connected(nodeID string) bool {
 
 func (h *Hub) StreamGeneration(nodeID string) string {
 	h.mu.Lock()
-	defer h.mu.Unlock()
-	if s, ok := h.sessions[nodeID]; ok {
-		return s.gen
+	s := h.sessions[nodeID]
+	h.mu.Unlock()
+	if s == nil || h.checkInstanceSession(context.Background(), s, false) != nil {
+		return ""
 	}
-	return ""
+	return s.gen
 }
 
 func (h *Hub) Send(ctx context.Context, nodeID string, msg *tunnelv1.ControlMessage) error {
@@ -192,9 +215,24 @@ func (h *Hub) Send(ctx context.Context, nodeID string, msg *tunnelv1.ControlMess
 	return h.sendToSession(ctx, nodeID, s, msg)
 }
 
+func protectedEnsure(ensure *tunnelv1.EnsureInstance) bool {
+	return ensure != nil && (ensure.AllowCreateData != nil || ensure.GetInPlaceIdentityRepair())
+}
+
 func (h *Hub) sendToSession(ctx context.Context, nodeID string, s *session, msg *tunnelv1.ControlMessage) error {
 	if s.instance && !instanceControl(msg) {
 		return fmt.Errorf("%w: %w: %T", ErrExplicitRejection, ErrNotPermitted, msg.GetPayload())
+	}
+	if err := h.checkInstanceSession(ctx, s, false); err != nil {
+		return err
+	}
+	if ensure := msg.GetEnsure(); protectedEnsure(ensure) {
+		if !s.dataProtection.Load() {
+			return fmt.Errorf("%w: %w", ErrExplicitRejection, ErrDataProtectionRequired)
+		}
+		if ensure.GetInPlaceIdentityRepair() && !s.inPlaceIdentityRepair.Load() {
+			return fmt.Errorf("%w: %w", ErrExplicitRejection, ErrDataProtectionRequired)
+		}
 	}
 	requireSyncAck := false
 	if stop := msg.GetStop(); stop != nil && stop.GetRequireDurableStopAck() {
@@ -204,6 +242,15 @@ func (h *Hub) sendToSession(ctx context.Context, nodeID string, s *session, msg 
 		requireSyncAck = true
 	}
 	if s.instance && msg.GetEgressPolicy() != nil && h.cfg.Egress != nil {
+		guard := h.instanceLock(nodeID)
+		guard.Lock()
+		defer guard.Unlock()
+		h.mu.Lock()
+		current := h.sessions[nodeID] == s && s.replacement.Load() == nil
+		h.mu.Unlock()
+		if !current {
+			return errInstanceSessionStale
+		}
 		return h.cfg.Egress.SetPolicy(nodeID, msg.GetEgressPolicy())
 	}
 	select {
@@ -247,16 +294,16 @@ func instanceControl(msg *tunnelv1.ControlMessage) bool {
 func (h *Hub) OpenStream(ctx context.Context, nodeID, instanceID string, port uint32) (net.Conn, error) {
 	h.mu.Lock()
 	s, ok := h.sessions[nodeID]
-	h.mu.Unlock()
 	if !ok {
+		h.mu.Unlock()
 		return nil, fmt.Errorf("%w: %w", ErrExplicitRejection, ErrNodeOffline)
 	}
 	if s.instance && instanceID != nodeID {
+		h.mu.Unlock()
 		return nil, fmt.Errorf("%w: instance tunnel %s cannot open a stream to %s", ErrNotPermitted, nodeID, instanceID)
 	}
 	id := newStreamID()
-	p := &pendingStream{nodeID: nodeID, ready: make(chan openResult), done: make(chan struct{})}
-	h.mu.Lock()
+	p := &pendingStream{nodeID: nodeID, session: s, ready: make(chan openResult), done: make(chan struct{})}
 	h.pending[id] = p
 	h.mu.Unlock()
 	defer func() {
@@ -286,8 +333,17 @@ func (h *Hub) OpenStream(ctx context.Context, nodeID, instanceID string, port ui
 	}
 }
 
+func (h *Hub) install(s *session) {
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	if old := h.sessions[s.nodeID]; old != nil {
+		old.cancel()
+	}
+	h.sessions[s.nodeID] = s
+}
+
 func (h *Hub) Connect(stream grpc.BidiStreamingServer[tunnelv1.AgentMessage, tunnelv1.ControlMessage]) error {
-	nodeID, serial, instance, err := peerIdentity(stream.Context())
+	nodeID, serial, instance, leaf, err := peerIdentityWithLeaf(stream.Context())
 	if err != nil {
 		return err
 	}
@@ -301,6 +357,9 @@ func (h *Hub) Connect(stream grpc.BidiStreamingServer[tunnelv1.AgentMessage, tun
 	if err != nil {
 		return err
 	}
+	if instance && !time.Now().Before(leaf.NotAfter) {
+		return status.Error(codes.Unauthenticated, "instance certificate expired")
+	}
 	ctx, cancel := context.WithCancel(stream.Context())
 	defer cancel()
 	connectedAt, err := ev.connected(ctx, nodeID, serial, hello)
@@ -310,23 +369,37 @@ func (h *Hub) Connect(stream grpc.BidiStreamingServer[tunnelv1.AgentMessage, tun
 	}
 
 	gen := strconv.FormatUint(h.sessionSeq.Add(1), 10)
-	s := &session{nodeID: nodeID, gen: gen, instance: instance, send: make(chan queuedControl, sendQueueDepth), done: make(chan struct{}), cancel: cancel}
-	s.durableStopAck.Store(hello.GetNode().GetDurableStopAck())
-	h.mu.Lock()
-	if old, ok := h.sessions[nodeID]; ok {
-		old.cancel()
+	s := &session{
+		nodeID: nodeID, certSerial: serial, certExpiresAt: leaf.NotAfter, gen: gen, instance: instance,
+		send: make(chan queuedControl, sendQueueDepth), done: make(chan struct{}), cancel: cancel,
 	}
-	h.sessions[nodeID] = s
-	h.mu.Unlock()
+	s.durableStopAck.Store(hello.GetNode().GetDurableStopAck())
+	s.dataProtection.Store(hello.GetNode().GetDataProtection())
+	s.inPlaceIdentityRepair.Store(hello.GetNode().GetInPlaceIdentityRepair())
+	var ownerDone <-chan struct{}
+	if instance {
+		s.transport, _ = peer.FromContext(ctx)
+		if err := h.activateInstance(ctx, s); err != nil {
+			return status.Error(codes.Unavailable, "instance tunnel owner unavailable")
+		}
+		context.AfterFunc(ctx, func() { close(s.done) })
+		ownerDone = h.watchInstance(ctx, s)
+	} else {
+		h.install(s)
+		ownerDone = h.claim(ctx, nodeID, log)
+	}
 	log.InfoContext(ctx, "node connected", "hostname", hello.GetNode().GetHostname(), "agent_version", hello.GetNode().GetAgentVersion())
-	ownerDone := h.claim(ctx, nodeID, log)
 	var (
 		msgMu     sync.Mutex
 		msgClosed bool
 		msgWg     sync.WaitGroup
 	)
 	defer func() {
-		close(s.done)
+		if instance {
+			cancel()
+		} else {
+			close(s.done)
+		}
 		for {
 			select {
 			case pending := <-s.send:
@@ -350,8 +423,8 @@ func (h *Hub) Connect(stream grpc.BidiStreamingServer[tunnelv1.AgentMessage, tun
 		msgClosed = true
 		msgMu.Unlock()
 		msgWg.Wait()
-		if instance && h.cfg.Egress != nil && !h.Connected(nodeID) {
-			h.cfg.Egress.Forget(nodeID)
+		if instance && !replaced {
+			h.releaseInstance(ctx, nodeID)
 		}
 		if replaced {
 			log.Info("node session replaced")
@@ -370,7 +443,22 @@ func (h *Hub) Connect(stream grpc.BidiStreamingServer[tunnelv1.AgentMessage, tun
 		return err
 	}
 
+	if instance {
+		if ready, ok := h.cfg.Instances.(InstanceReadyHandler); ok && h.checkInstanceSession(ctx, s, false) == nil {
+			ready.InstanceReady(ctx, nodeID)
+		}
+		if ctx.Err() != nil {
+			return status.Error(codes.Aborted, "session replaced or closed")
+		}
+	}
+
 	msgCtx := WithSessionConnectedAt(ctx, connectedAt)
+	var certExpiry <-chan time.Time
+	if !s.certExpiresAt.IsZero() {
+		timer := time.NewTimer(time.Until(s.certExpiresAt))
+		defer timer.Stop()
+		certExpiry = timer.C
+	}
 	recvErr := make(chan error, 1)
 	go func() {
 		for {
@@ -380,6 +468,13 @@ func (h *Hub) Connect(stream grpc.BidiStreamingServer[tunnelv1.AgentMessage, tun
 				return
 			}
 			if instance {
+				if s.replacement.Load() != nil {
+					continue
+				}
+				if msg.GetHeartbeat() == nil && h.checkInstanceSession(ctx, s, false) != nil {
+					recvErr <- status.Error(codes.PermissionDenied, "instance session replaced")
+					return
+				}
 				if err := checkInstanceMessage(nodeID, msg); err != nil {
 					log.WarnContext(ctx, "closing instance tunnel that sent another instance's event", "error", err)
 					recvErr <- status.Error(codes.PermissionDenied, err.Error())
@@ -388,9 +483,11 @@ func (h *Hub) Connect(stream grpc.BidiStreamingServer[tunnelv1.AgentMessage, tun
 			}
 			if ni := msg.GetNodeInfo(); ni != nil {
 				s.durableStopAck.Store(ni.GetDurableStopAck())
+				s.dataProtection.Store(ni.GetDataProtection())
+				s.inPlaceIdentityRepair.Store(ni.GetInPlaceIdentityRepair())
 			}
 			if rej := msg.GetOpenStreamRejected(); rej != nil {
-				h.failPendingStream(nodeID, rej.GetStreamId(), rej.GetError())
+				h.failPendingStream(s, rej.GetStreamId(), rej.GetError())
 				continue
 			}
 			msgMu.Lock()
@@ -406,7 +503,12 @@ func (h *Hub) Connect(stream grpc.BidiStreamingServer[tunnelv1.AgentMessage, tun
 			if errors.Is(err, ErrNodeRemoved) {
 				recvErr <- status.Error(codes.PermissionDenied, "node has been removed")
 				return
-			} else if err != nil {
+			}
+			if instance && err != nil {
+				recvErr <- status.Error(codes.Unavailable, "instance session validation failed")
+				return
+			}
+			if err != nil {
 				log.WarnContext(ctx, "handle node message", "error", err)
 			}
 		}
@@ -414,6 +516,9 @@ func (h *Hub) Connect(stream grpc.BidiStreamingServer[tunnelv1.AgentMessage, tun
 	for {
 		select {
 		case q := <-s.send:
+			if s.replacement.Load() != nil {
+				continue
+			}
 			if stop := q.msg.GetStop(); stop != nil && stop.GetRequireDurableStopAck() && !s.durableStopAck.Load() {
 				log.WarnContext(ctx, "rejecting stop command requiring durable_stop_ack before stream write on downgraded session",
 					"operation_id", stop.GetOperationId(), "instance_id", stop.GetInstanceId())
@@ -434,6 +539,8 @@ func (h *Hub) Connect(stream grpc.BidiStreamingServer[tunnelv1.AgentMessage, tun
 				log.InfoContext(ctx, "closing session of a removed node")
 			}
 			return ignoreClosed(err)
+		case <-certExpiry:
+			return status.Error(codes.Unauthenticated, "node certificate expired")
 		case <-ctx.Done():
 			return status.Error(codes.Aborted, "session replaced or closed")
 		}
@@ -550,30 +657,31 @@ func (h *Hub) Owner(ctx context.Context, nodeID string) (string, bool, error) {
 	return h.cfg.Owners.Get(octx, ownerKey(nodeID))
 }
 
-func (h *Hub) failPendingStream(nodeID, streamID, errText string) {
+func (h *Hub) failPendingStream(s *session, streamID, errText string) {
 	if streamID == "" {
 		return
 	}
 	h.mu.Lock()
 	p, ok := h.pending[streamID]
-	if ok && p.nodeID == nodeID {
+	current := ok && p.session == s && h.sessions[s.nodeID] == s
+	if current {
 		delete(h.pending, streamID)
 	}
 	h.mu.Unlock()
-	if !ok || p.nodeID != nodeID {
+	if !current {
 		return
 	}
 	if errText == "" {
 		errText = "agent rejected open stream"
 	}
 	select {
-	case p.ready <- openResult{err: fmt.Errorf("node %s could not open stream: %s", nodeID, errText)}:
+	case p.ready <- openResult{err: fmt.Errorf("node %s could not open stream: %s", s.nodeID, errText)}:
 	case <-p.done:
 	}
 }
 
 func (h *Hub) OpenData(stream grpc.BidiStreamingServer[tunnelv1.DataFrame, tunnelv1.DataFrame]) error {
-	nodeID, _, _, err := peerIdentity(stream.Context())
+	nodeID, serial, instance, err := peerIdentity(stream.Context())
 	if err != nil {
 		return err
 	}
@@ -583,12 +691,21 @@ func (h *Hub) OpenData(stream grpc.BidiStreamingServer[tunnelv1.DataFrame, tunne
 	}
 	h.mu.Lock()
 	p, ok := h.pending[first.GetStreamId()]
-	if ok && p.nodeID == nodeID {
+	current := ok && p.nodeID == nodeID && p.session != nil && h.sessions[nodeID] == p.session &&
+		p.session.matchesPeer(stream.Context(), serial, instance)
+	if current {
 		delete(h.pending, first.GetStreamId())
 	}
 	h.mu.Unlock()
-	if !ok || p.nodeID != nodeID {
+	if !current {
 		return status.Error(codes.NotFound, "unknown stream")
+	}
+	if h.checkInstanceSession(stream.Context(), p.session, false) != nil {
+		select {
+		case p.ready <- openResult{err: ErrNodeOffline}:
+		case <-p.done:
+		}
+		return status.Error(codes.PermissionDenied, "instance session replaced")
 	}
 	if e := first.GetError(); e != "" {
 		select {
@@ -606,6 +723,8 @@ func (h *Hub) OpenData(stream grpc.BidiStreamingServer[tunnelv1.DataFrame, tunne
 	}
 	select {
 	case <-done:
+	case <-p.session.done:
+		_ = conn.Close()
 	case <-stream.Context().Done():
 	}
 	return nil
@@ -614,7 +733,7 @@ func (h *Hub) OpenData(stream grpc.BidiStreamingServer[tunnelv1.DataFrame, tunne
 const egressMetadata = "og-egress"
 
 func (h *Hub) Egress(stream grpc.BidiStreamingServer[tunnelv1.DataFrame, tunnelv1.DataFrame]) error {
-	id, _, instance, err := peerIdentity(stream.Context())
+	id, serial, instance, err := peerIdentity(stream.Context())
 	if err != nil {
 		return err
 	}
@@ -626,6 +745,9 @@ func (h *Hub) Egress(stream grpc.BidiStreamingServer[tunnelv1.DataFrame, tunnelv
 	h.mu.Unlock()
 	if !ok || !s.instance {
 		return status.Error(codes.FailedPrecondition, "the instance tunnel is not connected to this hub")
+	}
+	if !s.matchesPeer(stream.Context(), serial, instance) || h.checkInstanceSession(stream.Context(), s, false) != nil {
+		return status.Error(codes.PermissionDenied, "instance session replaced")
 	}
 	mode, port, err := parseEgressMode(metadataValue(stream.Context(), egressMetadata))
 	if err != nil {
@@ -680,55 +802,97 @@ func (h *Hub) RenewCertificate(ctx context.Context, req *tunnelv1.RenewCertifica
 		return nil, status.Error(codes.Unimplemented, "certificate renewal is not configured")
 	}
 	now := time.Now()
-	minInterval := hubMinRenewInterval
-	if leaf != nil {
-		lifetime := leaf.NotAfter.Sub(leaf.NotBefore)
-		if lifetime > 0 {
-			if leaf.NotAfter.Sub(now) > lifetime/2 {
-				return nil, status.Error(codes.FailedPrecondition, "certificate renewal is not due yet")
+	if now.Before(leaf.NotBefore) || !now.Before(leaf.NotAfter) {
+		return nil, status.Error(codes.Unauthenticated, "certificate is not valid")
+	}
+	lifetime := leaf.NotAfter.Sub(leaf.NotBefore)
+	if leaf.NotAfter.Sub(now) > lifetime/2 {
+		return nil, status.Error(codes.FailedPrecondition, "certificate renewal is not due yet")
+	}
+	if instance && h.cfg.Instances == nil {
+		return nil, status.Error(codes.PermissionDenied, "instance tunnels are not enabled")
+	}
+	renewer, recoverable := h.cfg.Instances.(InstanceCertificateRenewer)
+	recoverable = instance && recoverable
+	interval := min(lifetime/4, hubMinRenewInterval)
+	if err := h.allowRenewal(nodeID, interval, !recoverable); err != nil {
+		return nil, err
+	}
+	var cert *x509.Certificate
+	if recoverable {
+		csr, parseErr := x509.ParseCertificateRequest(req.GetCsrDer())
+		if parseErr != nil || csr.CheckSignature() != nil {
+			return nil, status.Error(codes.InvalidArgument, "invalid CSR")
+		}
+		cert, err = renewer.RenewInstanceCertificate(ctx, leaf, csr, func() (*x509.Certificate, error) {
+			if err := h.allowRenewal(nodeID, interval, true); err != nil {
+				return nil, err
 			}
-			if scaled := lifetime / 4; scaled < minInterval {
-				minInterval = scaled
-			}
+			return h.cfg.CA.SignInstance(csr.Raw, nodeID, h.cfg.CertTTL)
+		})
+		if status.Code(err) == codes.ResourceExhausted {
+			return nil, status.Error(codes.ResourceExhausted, "certificate renewal requested too frequently")
+		}
+	} else {
+		sign := h.cfg.CA.SignNode
+		if instance {
+			sign = h.cfg.CA.SignInstance
+		}
+		cert, err = sign(req.GetCsrDer(), nodeID, h.cfg.CertTTL)
+		if err != nil {
+			return nil, status.Error(codes.InvalidArgument, "invalid CSR")
+		}
+		if instance {
+			err = h.cfg.Instances.InstanceCertificateRenewed(ctx, nodeID, serial, cert.SerialNumber.Text(16))
 		}
 	}
-	h.renewMu.Lock()
-	if h.lastRenew == nil {
-		h.lastRenew = map[string]time.Time{}
-	}
-	if last, ok := h.lastRenew[nodeID]; ok && minInterval > 0 && now.Sub(last) < minInterval {
-		h.renewMu.Unlock()
-		return nil, status.Error(codes.ResourceExhausted, "certificate renewal requested too frequently")
-	}
-	if len(h.lastRenew) >= hubMaxRenewTrackSize {
-		for k, ts := range h.lastRenew {
-			if now.Sub(ts) >= hubMinRenewInterval {
-				delete(h.lastRenew, k)
-			}
-		}
-	}
-	h.lastRenew[nodeID] = now
-	h.renewMu.Unlock()
-
-	sign := h.cfg.CA.SignNode
 	if instance {
-		if h.cfg.Instances == nil {
-			return nil, status.Error(codes.PermissionDenied, "instance tunnels are not enabled")
-		}
-		sign = h.cfg.CA.SignInstance
-	}
-	cert, err := sign(req.GetCsrDer(), nodeID, h.cfg.CertTTL)
-	if err != nil {
-		return nil, status.Error(codes.InvalidArgument, "invalid CSR")
-	}
-	if instance {
-		if err := h.cfg.Instances.InstanceCertificateRenewed(ctx, nodeID, serial, cert.SerialNumber.Text(16)); err != nil {
-			h.cfg.Logger.WarnContext(ctx, "instance certificate renewal rejected", "instance_id", nodeID, "error", err)
+		if err != nil || cert == nil || cert.CheckSignatureFrom(h.cfg.CA.Certificate()) != nil {
+			h.cfg.Logger.WarnContext(ctx, "instance certificate renewal rejected", "instance_id", nodeID)
 			return nil, status.Error(codes.PermissionDenied, "certificate renewal rejected")
 		}
+		h.mu.Lock()
+		newSerial := cert.SerialNumber.Text(16)
+		if s, ok := h.sessions[nodeID]; ok && s.certSerial == serial && s.replacement.CompareAndSwap(nil, &newSerial) {
+			time.AfterFunc(renewalSessionGrace, s.cancel)
+		}
+		h.mu.Unlock()
 	}
 	h.cfg.Logger.InfoContext(ctx, "node certificate renewed", "node_id", nodeID, "expires_at", cert.NotAfter)
 	return &tunnelv1.RenewCertificateResponse{CertificateDer: cert.Raw, ExpiresAt: timestamppb.New(cert.NotAfter)}, nil
+}
+
+func (h *Hub) allowRenewal(id string, interval time.Duration, signing bool) error {
+	h.renewMu.Lock()
+	defer h.renewMu.Unlock()
+	now := time.Now()
+	w := h.lastRenew[id]
+	if now.Sub(w.start) >= interval {
+		w = renewalWindow{start: now}
+	}
+	if signing {
+		if w.signed {
+			return status.Error(codes.ResourceExhausted, "certificate renewal requested too frequently")
+		}
+		w.signed = true
+	} else {
+		if w.attempts >= 16 {
+			return status.Error(codes.ResourceExhausted, "certificate renewal requested too frequently")
+		}
+		w.attempts++
+	}
+	if _, tracked := h.lastRenew[id]; !tracked && len(h.lastRenew) >= hubMaxRenewTrackSize {
+		for k, old := range h.lastRenew {
+			if now.Sub(old.start) >= hubMinRenewInterval {
+				delete(h.lastRenew, k)
+			}
+		}
+		if len(h.lastRenew) >= hubMaxRenewTrackSize {
+			return status.Error(codes.ResourceExhausted, "certificate renewal capacity exceeded")
+		}
+	}
+	h.lastRenew[id] = w
+	return nil
 }
 
 func peerIdentity(ctx context.Context) (id, serial string, instance bool, err error) {

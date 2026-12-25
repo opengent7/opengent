@@ -2,7 +2,6 @@ package k8s
 
 import (
 	"context"
-	"encoding/json"
 	"errors"
 	"fmt"
 	"maps"
@@ -24,6 +23,7 @@ import (
 	"sigs.k8s.io/controller-runtime/pkg/predicate"
 	"sigs.k8s.io/controller-runtime/pkg/reconcile"
 
+	"github.com/opengent7/opengent/server/internal/provider"
 	"github.com/opengent7/opengent/server/internal/provider/k8s/api/v1alpha1"
 )
 
@@ -51,6 +51,7 @@ func (r *Reconciler) SetupWithManager(mgr ctrl.Manager) error {
 		Named("agentinstance").
 		For(&v1alpha1.AgentInstance{}).
 		Owns(&appsv1.StatefulSet{}).
+		Owns(&corev1.PersistentVolumeClaim{}).
 		Watches(&corev1.Pod{}, handler.EnqueueRequestsFromMapFunc(podToInstance),
 			builder.WithPredicates(predicate.NewPredicateFuncs(func(o client.Object) bool {
 				return o.GetLabels()[LabelManagedBy] == ManagedBy && o.GetLabels()[LabelInstance] != ""
@@ -85,12 +86,15 @@ func (r *Reconciler) Reconcile(ctx context.Context, req reconcile.Request) (reco
 	if ai.Spec.Ephemeral {
 		return r.reconcileEphemeral(ctx, ai, timeout)
 	}
+	if !ai.Spec.Running {
+		return r.stopDurable(ctx, ai)
+	}
 	sts, err := r.applyResources(ctx, ai)
 	if err != nil {
 		if errors.Is(err, ErrAttemptSuperseded) {
 			return reconcile.Result{}, nil
 		}
-		if apierrors.IsInvalid(err) || apierrors.IsForbidden(err) {
+		if errors.Is(err, provider.ErrDataAuthorization) || errors.Is(err, provider.ErrDataProtectionUnsupported) || apierrors.IsInvalid(err) || apierrors.IsForbidden(err) {
 			return reconcile.Result{}, r.setStatus(ctx, ai, v1alpha1.PhaseFailed, err.Error())
 		}
 		return reconcile.Result{}, err
@@ -344,11 +348,23 @@ func (r *Reconciler) applyResources(ctx context.Context, ai *v1alpha1.AgentInsta
 		APIVersion: gvk.GroupVersion().String(), Kind: gvk.Kind, Name: ai.Name, UID: ai.UID,
 		Controller: ptr(true), BlockOwnerDeletion: ptr(true),
 	}
+	res.PVC.OwnerReferences = []metav1.OwnerReference{owner}
+	if err := r.ensureHome(ctx, ai, res.PVC); err != nil {
+		return nil, err
+	}
 	if err := r.bootstrapSecret(ctx, ai, res.BootstrapSecret, owner); err != nil {
 		return nil, err
 	}
-	objs := []client.Object{res.PVC, res.Service, res.NetworkPolicy, res.StatefulSet}
+	objs := []client.Object{res.Service, res.NetworkPolicy, res.StatefulSet}
 	for _, o := range objs {
+		if o == res.StatefulSet {
+			if err := r.checkCurrent(ctx, ai); err != nil {
+				return nil, err
+			}
+			if _, err := readHome(ctx, r.reader(), ai); err != nil {
+				return nil, err
+			}
+		}
 		o.SetOwnerReferences([]metav1.OwnerReference{owner})
 		if err := Apply(ctx, r.Client, o); err != nil {
 			return nil, fmt.Errorf("apply %T %s: %w", o, o.GetName(), err)
@@ -409,18 +425,7 @@ func (r *Reconciler) bootstrapSecret(ctx context.Context, ai *v1alpha1.AgentInst
 		}
 		return nil
 	}
-	patch, err := json.Marshal(map[string]any{"metadata": map[string]any{"ownerReferences": []metav1.OwnerReference{owner}}})
-	if err != nil {
-		return err
-	}
-	sec := &corev1.Secret{ObjectMeta: metav1.ObjectMeta{Namespace: ai.Namespace, Name: name}}
-	if err := r.Client.Patch(ctx, sec, client.RawPatch(types.MergePatchType, patch), client.FieldOwner(FieldOwner)); err != nil {
-		if apierrors.IsNotFound(err) {
-			return nil
-		}
-		return fmt.Errorf("adopt bootstrap secret %s: %w", name, err)
-	}
-	return nil
+	return attachBootstrapSecretOwner(ctx, r.Client, r.reader(), ai, owner, false)
 }
 
 func (r *Reconciler) setStatus(ctx context.Context, ai *v1alpha1.AgentInstance, phase, msg string) error {

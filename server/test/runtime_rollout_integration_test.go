@@ -29,9 +29,9 @@ type rolloutFixture struct {
 	seq                  int
 }
 
-func newRolloutFixture(t *testing.T) *rolloutFixture {
+func newRolloutFixture(t *testing.T, configure ...func(*config.Server)) *rolloutFixture {
 	t.Helper()
-	lp := startLifecyclePlatform(t, func(cfg *config.Server) { cfg.Lifecycle.IdleCheckInterval = time.Hour })
+	lp := startLifecyclePlatform(t, append(configure, func(cfg *config.Server) { cfg.Lifecycle.IdleCheckInterval = time.Hour })...)
 	f := &rolloutFixture{t: t, lp: lp, now: time.Now().UTC()}
 	f.old = useDefaultRuntime(t, lp.c, lp.w.super, fakeDigestImage())
 	f.node, f.target, _ = lp.setupFakeNode(t)
@@ -251,6 +251,7 @@ func TestRuntimeRollouts(t *testing.T) {
 		row, err := f.row(idle)
 		require.NoError(t, err)
 		require.True(t, row.OperationID.Valid)
+		f.checkTransition(idle, f.rollout, "forward", "pending", "upgrading", row.OperationID.String)
 	})
 	t.Run("scheduled", func(t *testing.T) {
 		f := newRolloutFixture(t)
@@ -280,6 +281,10 @@ func TestRuntimeRollouts(t *testing.T) {
 		require.Equal(t, count, f.node.count(f.node.ensures, id))
 		f.sweep(inside)
 		f.waitApplied(id, target)
+		row, err := f.row(id)
+		require.NoError(t, err)
+		require.True(t, row.OperationID.Valid)
+		f.checkTransition(id, f.rollout, "forward", "pending", "upgrading", row.OperationID.String)
 		r = patch(lp.w.adminA, lp.w.slugA, map[string]any{"maintenance_window": nil})
 		expect(t, r, http.StatusOK, "")
 		require.Nil(t, r.body["maintenance_window"])
@@ -325,6 +330,8 @@ func TestRuntimeRollouts(t *testing.T) {
 			row, err := f.row(id)
 			require.NoError(t, err)
 			require.Equal(t, "failed", row.Status)
+			require.True(t, row.OperationID.Valid)
+			f.checkTransition(id, f.rollout, "forward", "pending", "upgrading", row.OperationID.String)
 		}
 		require.Equal(t, 1, auditCount(t, "autoPauseRuntimeRollout", f.rollout, "success"))
 		notifications := lp.c.do(http.MethodGet, "/me/notifications", nil, bearer(lp.w.super))

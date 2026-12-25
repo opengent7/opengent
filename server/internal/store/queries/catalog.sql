@@ -4,6 +4,9 @@ SELECT * FROM agent_definitions ORDER BY key;
 -- name: GetAgentDefinition :one
 SELECT * FROM agent_definitions WHERE id = $1 OR key = $1;
 
+-- name: GetAgentDefinitionForUpdate :one
+SELECT * FROM agent_definitions WHERE id = $1 OR key = $1 FOR UPDATE;
+
 -- name: UpdateAgentDefinition :one
 UPDATE agent_definitions
 SET display_name = coalesce(sqlc.narg('display_name'), display_name),
@@ -41,14 +44,27 @@ RETURNING *;
 SELECT * FROM runtime_versions ORDER BY created_at DESC, id DESC;
 
 -- name: GetRuntimeVersion :one
-SELECT * FROM runtime_versions WHERE version = $1 OR id = $1 FOR UPDATE;
+SELECT * FROM runtime_versions WHERE version = $1 OR id = $1
+ORDER BY (id = $1) DESC LIMIT 1 FOR UPDATE;
+
+-- name: LockRuntimeVersionByID :one
+SELECT * FROM runtime_versions WHERE id = $1 FOR UPDATE;
+
+-- name: GetRuntimeVersionForShare :one
+SELECT * FROM runtime_versions WHERE id = $1 FOR SHARE;
 
 -- name: LockRuntimeImageRef :exec
 -- 按镜像摘要串行化自动登记，避免多副本启动或并发请求竞争导致重复插入或误报冲突。
 SELECT pg_advisory_xact_lock(hashtextextended('opengent.runtime_image:' || sqlc.arg('image_ref')::text, 0));
 
 -- name: GetRuntimeVersionByImageRef :one
-SELECT * FROM runtime_versions WHERE image_ref = $1 ORDER BY created_at ASC, id ASC LIMIT 1;
+SELECT * FROM runtime_versions WHERE image_ref = $1 ORDER BY created_at ASC, id ASC LIMIT 1 FOR UPDATE;
+
+-- name: ListRuntimeRegistrationCandidates :many
+SELECT * FROM runtime_versions
+WHERE image_ref = sqlc.arg('image_ref')
+ORDER BY (version = sqlc.arg('alias')::text) DESC, created_at, id
+LIMIT 2 FOR UPDATE;
 
 -- name: GetDefaultRuntimeVersion :one
 SELECT * FROM runtime_versions WHERE is_default;
@@ -56,23 +72,6 @@ SELECT * FROM runtime_versions WHERE is_default;
 -- name: CreateRuntimeVersion :one
 INSERT INTO runtime_versions (id, version, image_ref, t3_version, runtime_agent_version, min_client_version, agent_constraints, features, installed_clis, manifest_source, cli_order)
 VALUES ($1, $2, $3, $4, $5, $6, $7, sqlc.arg('features')::text[], sqlc.arg('installed_clis')::jsonb, sqlc.arg('manifest_source'), COALESCE(sqlc.arg('cli_order')::text[], '{}'::text[]))
-RETURNING *;
-
--- name: BackfillRuntimeVersionManifestMetadata :one
--- 仅在同 digest 已有记录缺失 installed_clis 或 cli_order 时安全补齐元数据，不覆盖已有非空字段或变更状态。
-UPDATE runtime_versions
-SET installed_clis = CASE
-        WHEN installed_clis = '{}'::jsonb AND sqlc.arg('installed_clis')::jsonb <> '{}'::jsonb
-        THEN sqlc.arg('installed_clis')::jsonb
-        ELSE installed_clis
-    END,
-    cli_order = CASE
-        WHEN COALESCE(array_length(cli_order, 1), 0) = 0 AND COALESCE(array_length(sqlc.arg('cli_order')::text[], 1), 0) > 0
-        THEN sqlc.arg('cli_order')::text[]
-        ELSE cli_order
-    END,
-    updated_at = now()
-WHERE id = sqlc.arg('id')
 RETURNING *;
 
 -- name: GetRuntimeVersionVariant :one
@@ -156,3 +155,24 @@ LIMIT sqlc.arg('page_limit');
 
 -- name: ListTenantModelProviderTypes :many
 SELECT DISTINCT type FROM model_providers WHERE tenant_id = $1 ORDER BY type;
+
+-- name: ApplyRuntimeMetadataEvidence :one
+-- 同摘要加锁校验后仅补齐未知值，按读取时的代次提交证据。
+UPDATE runtime_versions SET
+    manifest_version = sqlc.arg('manifest_version'),
+    metadata_sources = sqlc.arg('metadata_sources'),
+    controlled_access_v2_known = sqlc.arg('controlled_access_v2_known'),
+    controlled_access_v2 = sqlc.arg('controlled_access_v2'),
+    installed_clis_known = sqlc.arg('installed_clis_known'),
+    installed_clis = sqlc.arg('installed_clis')::jsonb,
+    cli_order = sqlc.arg('cli_order')::text[],
+    settings_defaults_digest = sqlc.arg('settings_defaults_digest'),
+    t3_v2_migrations = sqlc.narg('t3_v2_migrations')::jsonb,
+    features = sqlc.arg('features')::text[],
+    min_client_version = sqlc.arg('min_client_version'),
+    t3_version = sqlc.arg('t3_version'),
+    runtime_agent_version = sqlc.arg('runtime_agent_version'),
+    metadata_revision = metadata_revision + 1, updated_at = now()
+WHERE id = sqlc.arg('id') AND image_ref = sqlc.arg('image_ref')
+  AND metadata_revision = sqlc.arg('metadata_revision')
+RETURNING *;

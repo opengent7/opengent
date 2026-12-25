@@ -317,3 +317,22 @@ func TestInstanceProxyKeepAliveReuseAndPeerIsolation(t *testing.T) {
 	}
 	hsMu.Unlock()
 }
+
+func TestInstanceTransportPoolsBoundToRun(t *testing.T) {
+	proxy := NewInstanceProxy(InstanceOptions{}).(*instanceProxy)
+	route := Route{InstanceID: "ins_a", Run: RunGeneration{RuntimeID: "runtime_a"}}
+	old := proxy.poolFor(route)
+	current := route
+	current.Run.PolicyGeneration++
+	fresh := proxy.poolFor(current)
+	if old == fresh || old.serverName == fresh.serverName || proxy.verifyPoolGeneration(old, current) {
+		t.Fatal("two runtime generations shared a connection pool")
+	}
+	if proxy.poolFor(route) != old || proxy.poolFor(current) != fresh || fresh.invalidated.Load() {
+		t.Fatal("a late request with the prior generation evicted the current connection pool")
+	}
+	proxy.InvalidateInstance(route.InstanceID)
+	if !old.invalidated.Load() || !fresh.invalidated.Load() {
+		t.Fatal("instance invalidation missed one of the runtime generations")
+	}
+}

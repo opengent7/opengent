@@ -11,32 +11,66 @@ import (
 	"github.com/jackc/pgx/v5/pgtype"
 )
 
-const backfillRuntimeVersionManifestMetadata = `-- name: BackfillRuntimeVersionManifestMetadata :one
-UPDATE runtime_versions
-SET installed_clis = CASE
-        WHEN installed_clis = '{}'::jsonb AND $1::jsonb <> '{}'::jsonb
-        THEN $1::jsonb
-        ELSE installed_clis
-    END,
-    cli_order = CASE
-        WHEN COALESCE(array_length(cli_order, 1), 0) = 0 AND COALESCE(array_length($2::text[], 1), 0) > 0
-        THEN $2::text[]
-        ELSE cli_order
-    END,
-    updated_at = now()
-WHERE id = $3
-RETURNING id, version, image_ref, t3_version, runtime_agent_version, min_client_version, agent_constraints, status, is_default, blocked_reason, created_at, updated_at, features, installed_clis, manifest_source, cli_order, settings_defaults_digest, t3_v2_migrations, controlled_access_v2
+const applyRuntimeMetadataEvidence = `-- name: ApplyRuntimeMetadataEvidence :one
+UPDATE runtime_versions SET
+    manifest_version = $1,
+    metadata_sources = $2,
+    controlled_access_v2_known = $3,
+    controlled_access_v2 = $4,
+    installed_clis_known = $5,
+    installed_clis = $6::jsonb,
+    cli_order = $7::text[],
+    settings_defaults_digest = $8,
+    t3_v2_migrations = $9::jsonb,
+    features = $10::text[],
+    min_client_version = $11,
+    t3_version = $12,
+    runtime_agent_version = $13,
+    metadata_revision = metadata_revision + 1, updated_at = now()
+WHERE id = $14 AND image_ref = $15
+  AND metadata_revision = $16
+RETURNING id, version, image_ref, t3_version, runtime_agent_version, min_client_version, agent_constraints, status, is_default, blocked_reason, created_at, updated_at, features, installed_clis, manifest_source, cli_order, settings_defaults_digest, t3_v2_migrations, controlled_access_v2, controlled_access_v2_known, installed_clis_known, manifest_version, metadata_revision, metadata_sources
 `
 
-type BackfillRuntimeVersionManifestMetadataParams struct {
-	InstalledClis []byte
-	CliOrder      []string
-	ID            string
+type ApplyRuntimeMetadataEvidenceParams struct {
+	ManifestVersion         string
+	MetadataSources         []byte
+	ControlledAccessV2Known bool
+	ControlledAccessV2      bool
+	InstalledClisKnown      bool
+	InstalledClis           []byte
+	CliOrder                []string
+	SettingsDefaultsDigest  string
+	T3V2Migrations          []byte
+	Features                []string
+	MinClientVersion        string
+	T3Version               string
+	RuntimeAgentVersion     string
+	ID                      string
+	ImageRef                string
+	MetadataRevision        int64
 }
 
-// 仅在同 digest 已有记录缺失 installed_clis 或 cli_order 时安全补齐元数据，不覆盖已有非空字段或变更状态。
-func (q *Queries) BackfillRuntimeVersionManifestMetadata(ctx context.Context, arg BackfillRuntimeVersionManifestMetadataParams) (RuntimeVersion, error) {
-	row := q.db.QueryRow(ctx, backfillRuntimeVersionManifestMetadata, arg.InstalledClis, arg.CliOrder, arg.ID)
+// 同摘要加锁校验后仅补齐未知值，按读取时的代次提交证据。
+func (q *Queries) ApplyRuntimeMetadataEvidence(ctx context.Context, arg ApplyRuntimeMetadataEvidenceParams) (RuntimeVersion, error) {
+	row := q.db.QueryRow(ctx, applyRuntimeMetadataEvidence,
+		arg.ManifestVersion,
+		arg.MetadataSources,
+		arg.ControlledAccessV2Known,
+		arg.ControlledAccessV2,
+		arg.InstalledClisKnown,
+		arg.InstalledClis,
+		arg.CliOrder,
+		arg.SettingsDefaultsDigest,
+		arg.T3V2Migrations,
+		arg.Features,
+		arg.MinClientVersion,
+		arg.T3Version,
+		arg.RuntimeAgentVersion,
+		arg.ID,
+		arg.ImageRef,
+		arg.MetadataRevision,
+	)
 	var i RuntimeVersion
 	err := row.Scan(
 		&i.ID,
@@ -58,6 +92,11 @@ func (q *Queries) BackfillRuntimeVersionManifestMetadata(ctx context.Context, ar
 		&i.SettingsDefaultsDigest,
 		&i.T3V2Migrations,
 		&i.ControlledAccessV2,
+		&i.ControlledAccessV2Known,
+		&i.InstalledClisKnown,
+		&i.ManifestVersion,
+		&i.MetadataRevision,
+		&i.MetadataSources,
 	)
 	return i, err
 }
@@ -161,7 +200,7 @@ func (q *Queries) CreateAgentVersionIfNotExists(ctx context.Context, arg CreateA
 const createRuntimeVersion = `-- name: CreateRuntimeVersion :one
 INSERT INTO runtime_versions (id, version, image_ref, t3_version, runtime_agent_version, min_client_version, agent_constraints, features, installed_clis, manifest_source, cli_order)
 VALUES ($1, $2, $3, $4, $5, $6, $7, $8::text[], $9::jsonb, $10, COALESCE($11::text[], '{}'::text[]))
-RETURNING id, version, image_ref, t3_version, runtime_agent_version, min_client_version, agent_constraints, status, is_default, blocked_reason, created_at, updated_at, features, installed_clis, manifest_source, cli_order, settings_defaults_digest, t3_v2_migrations, controlled_access_v2
+RETURNING id, version, image_ref, t3_version, runtime_agent_version, min_client_version, agent_constraints, status, is_default, blocked_reason, created_at, updated_at, features, installed_clis, manifest_source, cli_order, settings_defaults_digest, t3_v2_migrations, controlled_access_v2, controlled_access_v2_known, installed_clis_known, manifest_version, metadata_revision, metadata_sources
 `
 
 type CreateRuntimeVersionParams struct {
@@ -213,6 +252,11 @@ func (q *Queries) CreateRuntimeVersion(ctx context.Context, arg CreateRuntimeVer
 		&i.SettingsDefaultsDigest,
 		&i.T3V2Migrations,
 		&i.ControlledAccessV2,
+		&i.ControlledAccessV2Known,
+		&i.InstalledClisKnown,
+		&i.ManifestVersion,
+		&i.MetadataRevision,
+		&i.MetadataSources,
 	)
 	return i, err
 }
@@ -223,6 +267,33 @@ SELECT id, key, display_name, t3_provider, source, install_template, executable,
 
 func (q *Queries) GetAgentDefinition(ctx context.Context, id string) (AgentDefinition, error) {
 	row := q.db.QueryRow(ctx, getAgentDefinition, id)
+	var i AgentDefinition
+	err := row.Scan(
+		&i.ID,
+		&i.Key,
+		&i.DisplayName,
+		&i.T3Provider,
+		&i.Source,
+		&i.InstallTemplate,
+		&i.Executable,
+		&i.EnvRequirements,
+		&i.AuthMethods,
+		&i.EnabledByDefault,
+		&i.CreatedAt,
+		&i.UpdatedAt,
+		&i.Kind,
+		&i.Acp,
+		&i.VersionPolicy,
+	)
+	return i, err
+}
+
+const getAgentDefinitionForUpdate = `-- name: GetAgentDefinitionForUpdate :one
+SELECT id, key, display_name, t3_provider, source, install_template, executable, env_requirements, auth_methods, enabled_by_default, created_at, updated_at, kind, acp, version_policy FROM agent_definitions WHERE id = $1 OR key = $1 FOR UPDATE
+`
+
+func (q *Queries) GetAgentDefinitionForUpdate(ctx context.Context, id string) (AgentDefinition, error) {
+	row := q.db.QueryRow(ctx, getAgentDefinitionForUpdate, id)
 	var i AgentDefinition
 	err := row.Scan(
 		&i.ID,
@@ -275,7 +346,7 @@ func (q *Queries) GetAgentVersion(ctx context.Context, arg GetAgentVersionParams
 }
 
 const getDefaultRuntimeVersion = `-- name: GetDefaultRuntimeVersion :one
-SELECT id, version, image_ref, t3_version, runtime_agent_version, min_client_version, agent_constraints, status, is_default, blocked_reason, created_at, updated_at, features, installed_clis, manifest_source, cli_order, settings_defaults_digest, t3_v2_migrations, controlled_access_v2 FROM runtime_versions WHERE is_default
+SELECT id, version, image_ref, t3_version, runtime_agent_version, min_client_version, agent_constraints, status, is_default, blocked_reason, created_at, updated_at, features, installed_clis, manifest_source, cli_order, settings_defaults_digest, t3_v2_migrations, controlled_access_v2, controlled_access_v2_known, installed_clis_known, manifest_version, metadata_revision, metadata_sources FROM runtime_versions WHERE is_default
 `
 
 func (q *Queries) GetDefaultRuntimeVersion(ctx context.Context) (RuntimeVersion, error) {
@@ -301,12 +372,18 @@ func (q *Queries) GetDefaultRuntimeVersion(ctx context.Context) (RuntimeVersion,
 		&i.SettingsDefaultsDigest,
 		&i.T3V2Migrations,
 		&i.ControlledAccessV2,
+		&i.ControlledAccessV2Known,
+		&i.InstalledClisKnown,
+		&i.ManifestVersion,
+		&i.MetadataRevision,
+		&i.MetadataSources,
 	)
 	return i, err
 }
 
 const getRuntimeVersion = `-- name: GetRuntimeVersion :one
-SELECT id, version, image_ref, t3_version, runtime_agent_version, min_client_version, agent_constraints, status, is_default, blocked_reason, created_at, updated_at, features, installed_clis, manifest_source, cli_order, settings_defaults_digest, t3_v2_migrations, controlled_access_v2 FROM runtime_versions WHERE version = $1 OR id = $1 FOR UPDATE
+SELECT id, version, image_ref, t3_version, runtime_agent_version, min_client_version, agent_constraints, status, is_default, blocked_reason, created_at, updated_at, features, installed_clis, manifest_source, cli_order, settings_defaults_digest, t3_v2_migrations, controlled_access_v2, controlled_access_v2_known, installed_clis_known, manifest_version, metadata_revision, metadata_sources FROM runtime_versions WHERE version = $1 OR id = $1
+ORDER BY (id = $1) DESC LIMIT 1 FOR UPDATE
 `
 
 func (q *Queries) GetRuntimeVersion(ctx context.Context, version string) (RuntimeVersion, error) {
@@ -332,12 +409,17 @@ func (q *Queries) GetRuntimeVersion(ctx context.Context, version string) (Runtim
 		&i.SettingsDefaultsDigest,
 		&i.T3V2Migrations,
 		&i.ControlledAccessV2,
+		&i.ControlledAccessV2Known,
+		&i.InstalledClisKnown,
+		&i.ManifestVersion,
+		&i.MetadataRevision,
+		&i.MetadataSources,
 	)
 	return i, err
 }
 
 const getRuntimeVersionByImageRef = `-- name: GetRuntimeVersionByImageRef :one
-SELECT id, version, image_ref, t3_version, runtime_agent_version, min_client_version, agent_constraints, status, is_default, blocked_reason, created_at, updated_at, features, installed_clis, manifest_source, cli_order, settings_defaults_digest, t3_v2_migrations, controlled_access_v2 FROM runtime_versions WHERE image_ref = $1 ORDER BY created_at ASC, id ASC LIMIT 1
+SELECT id, version, image_ref, t3_version, runtime_agent_version, min_client_version, agent_constraints, status, is_default, blocked_reason, created_at, updated_at, features, installed_clis, manifest_source, cli_order, settings_defaults_digest, t3_v2_migrations, controlled_access_v2, controlled_access_v2_known, installed_clis_known, manifest_version, metadata_revision, metadata_sources FROM runtime_versions WHERE image_ref = $1 ORDER BY created_at ASC, id ASC LIMIT 1 FOR UPDATE
 `
 
 func (q *Queries) GetRuntimeVersionByImageRef(ctx context.Context, imageRef string) (RuntimeVersion, error) {
@@ -363,6 +445,11 @@ func (q *Queries) GetRuntimeVersionByImageRef(ctx context.Context, imageRef stri
 		&i.SettingsDefaultsDigest,
 		&i.T3V2Migrations,
 		&i.ControlledAccessV2,
+		&i.ControlledAccessV2Known,
+		&i.InstalledClisKnown,
+		&i.ManifestVersion,
+		&i.MetadataRevision,
+		&i.MetadataSources,
 	)
 	return i, err
 }
@@ -376,6 +463,42 @@ func (q *Queries) GetRuntimeVersionFeatures(ctx context.Context, id string) ([]s
 	var features []string
 	err := row.Scan(&features)
 	return features, err
+}
+
+const getRuntimeVersionForShare = `-- name: GetRuntimeVersionForShare :one
+SELECT id, version, image_ref, t3_version, runtime_agent_version, min_client_version, agent_constraints, status, is_default, blocked_reason, created_at, updated_at, features, installed_clis, manifest_source, cli_order, settings_defaults_digest, t3_v2_migrations, controlled_access_v2, controlled_access_v2_known, installed_clis_known, manifest_version, metadata_revision, metadata_sources FROM runtime_versions WHERE id = $1 FOR SHARE
+`
+
+func (q *Queries) GetRuntimeVersionForShare(ctx context.Context, id string) (RuntimeVersion, error) {
+	row := q.db.QueryRow(ctx, getRuntimeVersionForShare, id)
+	var i RuntimeVersion
+	err := row.Scan(
+		&i.ID,
+		&i.Version,
+		&i.ImageRef,
+		&i.T3Version,
+		&i.RuntimeAgentVersion,
+		&i.MinClientVersion,
+		&i.AgentConstraints,
+		&i.Status,
+		&i.IsDefault,
+		&i.BlockedReason,
+		&i.CreatedAt,
+		&i.UpdatedAt,
+		&i.Features,
+		&i.InstalledClis,
+		&i.ManifestSource,
+		&i.CliOrder,
+		&i.SettingsDefaultsDigest,
+		&i.T3V2Migrations,
+		&i.ControlledAccessV2,
+		&i.ControlledAccessV2Known,
+		&i.InstalledClisKnown,
+		&i.ManifestVersion,
+		&i.MetadataRevision,
+		&i.MetadataSources,
+	)
+	return i, err
 }
 
 const getRuntimeVersionVariant = `-- name: GetRuntimeVersionVariant :one
@@ -548,6 +671,63 @@ func (q *Queries) ListAllAgentVersions(ctx context.Context) ([]AgentVersion, err
 	return items, nil
 }
 
+const listRuntimeRegistrationCandidates = `-- name: ListRuntimeRegistrationCandidates :many
+SELECT id, version, image_ref, t3_version, runtime_agent_version, min_client_version, agent_constraints, status, is_default, blocked_reason, created_at, updated_at, features, installed_clis, manifest_source, cli_order, settings_defaults_digest, t3_v2_migrations, controlled_access_v2, controlled_access_v2_known, installed_clis_known, manifest_version, metadata_revision, metadata_sources FROM runtime_versions
+WHERE image_ref = $1
+ORDER BY (version = $2::text) DESC, created_at, id
+LIMIT 2 FOR UPDATE
+`
+
+type ListRuntimeRegistrationCandidatesParams struct {
+	ImageRef string
+	Alias    string
+}
+
+func (q *Queries) ListRuntimeRegistrationCandidates(ctx context.Context, arg ListRuntimeRegistrationCandidatesParams) ([]RuntimeVersion, error) {
+	rows, err := q.db.Query(ctx, listRuntimeRegistrationCandidates, arg.ImageRef, arg.Alias)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []RuntimeVersion{}
+	for rows.Next() {
+		var i RuntimeVersion
+		if err := rows.Scan(
+			&i.ID,
+			&i.Version,
+			&i.ImageRef,
+			&i.T3Version,
+			&i.RuntimeAgentVersion,
+			&i.MinClientVersion,
+			&i.AgentConstraints,
+			&i.Status,
+			&i.IsDefault,
+			&i.BlockedReason,
+			&i.CreatedAt,
+			&i.UpdatedAt,
+			&i.Features,
+			&i.InstalledClis,
+			&i.ManifestSource,
+			&i.CliOrder,
+			&i.SettingsDefaultsDigest,
+			&i.T3V2Migrations,
+			&i.ControlledAccessV2,
+			&i.ControlledAccessV2Known,
+			&i.InstalledClisKnown,
+			&i.ManifestVersion,
+			&i.MetadataRevision,
+			&i.MetadataSources,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
 const listRuntimeVersionVariants = `-- name: ListRuntimeVersionVariants :many
 SELECT runtime_version_id, variant_key, platform, image_ref, installed_clis, features, created_at, updated_at FROM runtime_version_variants
 WHERE runtime_version_id = $1
@@ -584,7 +764,7 @@ func (q *Queries) ListRuntimeVersionVariants(ctx context.Context, runtimeVersion
 }
 
 const listRuntimeVersions = `-- name: ListRuntimeVersions :many
-SELECT id, version, image_ref, t3_version, runtime_agent_version, min_client_version, agent_constraints, status, is_default, blocked_reason, created_at, updated_at, features, installed_clis, manifest_source, cli_order, settings_defaults_digest, t3_v2_migrations, controlled_access_v2 FROM runtime_versions ORDER BY created_at DESC, id DESC
+SELECT id, version, image_ref, t3_version, runtime_agent_version, min_client_version, agent_constraints, status, is_default, blocked_reason, created_at, updated_at, features, installed_clis, manifest_source, cli_order, settings_defaults_digest, t3_v2_migrations, controlled_access_v2, controlled_access_v2_known, installed_clis_known, manifest_version, metadata_revision, metadata_sources FROM runtime_versions ORDER BY created_at DESC, id DESC
 `
 
 func (q *Queries) ListRuntimeVersions(ctx context.Context) ([]RuntimeVersion, error) {
@@ -616,6 +796,11 @@ func (q *Queries) ListRuntimeVersions(ctx context.Context) ([]RuntimeVersion, er
 			&i.SettingsDefaultsDigest,
 			&i.T3V2Migrations,
 			&i.ControlledAccessV2,
+			&i.ControlledAccessV2Known,
+			&i.InstalledClisKnown,
+			&i.ManifestVersion,
+			&i.MetadataRevision,
+			&i.MetadataSources,
 		); err != nil {
 			return nil, err
 		}
@@ -764,8 +949,44 @@ func (q *Queries) LockRuntimeImageRef(ctx context.Context, imageRef string) erro
 	return err
 }
 
+const lockRuntimeVersionByID = `-- name: LockRuntimeVersionByID :one
+SELECT id, version, image_ref, t3_version, runtime_agent_version, min_client_version, agent_constraints, status, is_default, blocked_reason, created_at, updated_at, features, installed_clis, manifest_source, cli_order, settings_defaults_digest, t3_v2_migrations, controlled_access_v2, controlled_access_v2_known, installed_clis_known, manifest_version, metadata_revision, metadata_sources FROM runtime_versions WHERE id = $1 FOR UPDATE
+`
+
+func (q *Queries) LockRuntimeVersionByID(ctx context.Context, id string) (RuntimeVersion, error) {
+	row := q.db.QueryRow(ctx, lockRuntimeVersionByID, id)
+	var i RuntimeVersion
+	err := row.Scan(
+		&i.ID,
+		&i.Version,
+		&i.ImageRef,
+		&i.T3Version,
+		&i.RuntimeAgentVersion,
+		&i.MinClientVersion,
+		&i.AgentConstraints,
+		&i.Status,
+		&i.IsDefault,
+		&i.BlockedReason,
+		&i.CreatedAt,
+		&i.UpdatedAt,
+		&i.Features,
+		&i.InstalledClis,
+		&i.ManifestSource,
+		&i.CliOrder,
+		&i.SettingsDefaultsDigest,
+		&i.T3V2Migrations,
+		&i.ControlledAccessV2,
+		&i.ControlledAccessV2Known,
+		&i.InstalledClisKnown,
+		&i.ManifestVersion,
+		&i.MetadataRevision,
+		&i.MetadataSources,
+	)
+	return i, err
+}
+
 const setDefaultRuntimeVersion = `-- name: SetDefaultRuntimeVersion :one
-UPDATE runtime_versions SET is_default = true, updated_at = now() WHERE id = $1 RETURNING id, version, image_ref, t3_version, runtime_agent_version, min_client_version, agent_constraints, status, is_default, blocked_reason, created_at, updated_at, features, installed_clis, manifest_source, cli_order, settings_defaults_digest, t3_v2_migrations, controlled_access_v2
+UPDATE runtime_versions SET is_default = true, updated_at = now() WHERE id = $1 RETURNING id, version, image_ref, t3_version, runtime_agent_version, min_client_version, agent_constraints, status, is_default, blocked_reason, created_at, updated_at, features, installed_clis, manifest_source, cli_order, settings_defaults_digest, t3_v2_migrations, controlled_access_v2, controlled_access_v2_known, installed_clis_known, manifest_version, metadata_revision, metadata_sources
 `
 
 func (q *Queries) SetDefaultRuntimeVersion(ctx context.Context, id string) (RuntimeVersion, error) {
@@ -791,6 +1012,11 @@ func (q *Queries) SetDefaultRuntimeVersion(ctx context.Context, id string) (Runt
 		&i.SettingsDefaultsDigest,
 		&i.T3V2Migrations,
 		&i.ControlledAccessV2,
+		&i.ControlledAccessV2Known,
+		&i.InstalledClisKnown,
+		&i.ManifestVersion,
+		&i.MetadataRevision,
+		&i.MetadataSources,
 	)
 	return i, err
 }
@@ -805,7 +1031,7 @@ SET settings_defaults_digest = CASE
     controlled_access_v2 = controlled_access_v2 OR $3::boolean,
     updated_at = now()
 WHERE id = $4
-RETURNING id, version, image_ref, t3_version, runtime_agent_version, min_client_version, agent_constraints, status, is_default, blocked_reason, created_at, updated_at, features, installed_clis, manifest_source, cli_order, settings_defaults_digest, t3_v2_migrations, controlled_access_v2
+RETURNING id, version, image_ref, t3_version, runtime_agent_version, min_client_version, agent_constraints, status, is_default, blocked_reason, created_at, updated_at, features, installed_clis, manifest_source, cli_order, settings_defaults_digest, t3_v2_migrations, controlled_access_v2, controlled_access_v2_known, installed_clis_known, manifest_version, metadata_revision, metadata_sources
 `
 
 type SetRuntimeVersionT3MetadataParams struct {
@@ -843,6 +1069,11 @@ func (q *Queries) SetRuntimeVersionT3Metadata(ctx context.Context, arg SetRuntim
 		&i.SettingsDefaultsDigest,
 		&i.T3V2Migrations,
 		&i.ControlledAccessV2,
+		&i.ControlledAccessV2Known,
+		&i.InstalledClisKnown,
+		&i.ManifestVersion,
+		&i.MetadataRevision,
+		&i.MetadataSources,
 	)
 	return i, err
 }
@@ -936,7 +1167,7 @@ func (q *Queries) UpdateAgentVersionStatus(ctx context.Context, arg UpdateAgentV
 }
 
 const updateRuntimeVersionStatus = `-- name: UpdateRuntimeVersionStatus :one
-UPDATE runtime_versions SET status = $2, blocked_reason = $3, updated_at = now() WHERE id = $1 RETURNING id, version, image_ref, t3_version, runtime_agent_version, min_client_version, agent_constraints, status, is_default, blocked_reason, created_at, updated_at, features, installed_clis, manifest_source, cli_order, settings_defaults_digest, t3_v2_migrations, controlled_access_v2
+UPDATE runtime_versions SET status = $2, blocked_reason = $3, updated_at = now() WHERE id = $1 RETURNING id, version, image_ref, t3_version, runtime_agent_version, min_client_version, agent_constraints, status, is_default, blocked_reason, created_at, updated_at, features, installed_clis, manifest_source, cli_order, settings_defaults_digest, t3_v2_migrations, controlled_access_v2, controlled_access_v2_known, installed_clis_known, manifest_version, metadata_revision, metadata_sources
 `
 
 type UpdateRuntimeVersionStatusParams struct {
@@ -968,6 +1199,11 @@ func (q *Queries) UpdateRuntimeVersionStatus(ctx context.Context, arg UpdateRunt
 		&i.SettingsDefaultsDigest,
 		&i.T3V2Migrations,
 		&i.ControlledAccessV2,
+		&i.ControlledAccessV2Known,
+		&i.InstalledClisKnown,
+		&i.ManifestVersion,
+		&i.MetadataRevision,
+		&i.MetadataSources,
 	)
 	return i, err
 }

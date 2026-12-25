@@ -61,7 +61,7 @@ func TestRecordFailureRedactsAPIKey(t *testing.T) {
 	recorder := &failureRecorder{}
 	d := &Driver{Templates: recorder}
 	cause := errors.New("build failed with credential " + key)
-	err := d.recordFailure(context.Background(), sandbox.Target{APIKey: key}, sandbox.Template{Name: "tpl-test"}, cause)
+	err := d.recordFailure(context.Background(), sandbox.Target{APIKey: key}, sandbox.Template{Name: "tpl-test", ResourceID: "snap-1"}, cause)
 	if !errors.Is(err, cause) || strings.Contains(err.Error(), key) {
 		t.Fatalf("expected redacted error preserving cause, got %v", err)
 	}

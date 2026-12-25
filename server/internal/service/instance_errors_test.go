@@ -251,20 +251,10 @@ func TestIssueGatewayTicketGrantQueryErrors(t *testing.T) {
 		t.Run(tc.name, func(t *testing.T) {
 			q := sqlc.New(instanceErrorDB{queryRow: func(query string) pgx.Row {
 				switch {
+				case strings.Contains(query, "-- name: GetInstanceForShare "):
+					return sandboxRenewInstanceRow{inst: sqlc.AgentInstance{ID: "ins_test", TenantID: "tnt_test", ProjectID: "prj_test", OwnerID: "usr_owner", State: "running"}}
 				case strings.Contains(query, "-- name: GetInstanceAccessRow "):
-					return funcRow{scan: func(dest ...any) error {
-						*dest[0].(*string) = "ins_test"
-						*dest[1].(*string) = "tnt_test"
-						*dest[2].(*string) = "prj_test"
-						*dest[3].(*string) = "usr_owner"
-						*dest[4].(*string) = "running"
-						*dest[6].(*string) = "applied"
-						*dest[7].(*string) = "active"
-						*dest[8].(*string) = "active"
-						*dest[9].(*string) = "active"
-						*dest[10].(*bool) = true
-						return nil
-					}}
+					return instanceAccessTestRow(string(domain.StateRunning), domain.EnvironmentIDApplied, "active", "active", "active", true)
 				case strings.Contains(query, "-- name: GetActiveBreakGlassGrant "):
 					return instanceErrorRow{err: tc.err}
 				default:

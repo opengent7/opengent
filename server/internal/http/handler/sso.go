@@ -72,7 +72,7 @@ func (a *API) PutTenantSSO(ctx context.Context, req gen.PutTenantSSORequestObjec
 }
 
 func (a *API) TestTenantSSO(ctx context.Context, _ gen.TestTenantSSORequestObject) (gen.TestTenantSSOResponseObject, error) {
-	r, err := a.SSO.Test(ctx)
+	r, err := a.SSO.Test(requestContext(ctx))
 	if err != nil {
 		return nil, err
 	}
@@ -81,7 +81,7 @@ func (a *API) TestTenantSSO(ctx context.Context, _ gen.TestTenantSSORequestObjec
 
 func (a *API) OidcAuthorize(ctx context.Context, req gen.OidcAuthorizeRequestObject) (gen.OidcAuthorizeResponseObject, error) {
 	res, err := a.SSO.Authorize(
-		ctx, req.TenantSlug, deref(req.Params.ReturnTo), deref(req.Params.InitiatorNonce), clientinfo.From(ctx).UserAgent,
+		requestContext(ctx), req.TenantSlug, deref(req.Params.ReturnTo), deref(req.Params.InitiatorNonce), clientinfo.From(ctx).UserAgent,
 	)
 	if err != nil {
 		return gen.OidcAuthorize302Response{Headers: gen.OidcAuthorize302ResponseHeaders{Location: a.ssoErrorURL(err)}}, nil
@@ -100,7 +100,7 @@ func (a *API) OidcCallback(ctx context.Context, req gen.OidcCallbackRequestObjec
 	if code == "" {
 		code = deref(p.AuthCode)
 	}
-	res, err := a.SSO.Callback(ctx, req.TenantSlug, code, deref(p.State), deref(p.Error), deref(p.UnderscoreUnderscoreHostOgSso))
+	res, err := a.SSO.Callback(requestContext(ctx), req.TenantSlug, code, deref(p.State), deref(p.Error), deref(p.UnderscoreUnderscoreHostOgSso))
 	if err != nil {
 		if errs.From(err).Code == errs.CodeRateLimited {
 			return nil, err

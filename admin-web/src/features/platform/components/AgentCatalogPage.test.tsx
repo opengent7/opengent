@@ -162,7 +162,12 @@ function mockCatalog(overrides?: {
 
 describe("AgentCatalogPage", () => {
   it("renders per-Agent tabs, delivery mode switch, version policy, live preview, and switches tabs", async () => {
-    mockCatalog();
+    mockCatalog({
+      preview: {
+        ...DEFAULT_PREVIEW,
+        default_stable: { ...DEFAULT_PREVIEW.default_stable, warning: "override_platform_pending" },
+      },
+    });
     const onSelectAgent = vi.fn();
     const user = userEvent.setup();
     renderWithQueryClient(<AgentCatalogPage onSelectAgent={onSelectAgent} />);
@@ -177,6 +182,9 @@ describe("AgentCatalogPage", () => {
       ),
     ).toBeVisible();
     expect(await screen.findByText("2.1.340")).toBeVisible();
+    expect(
+      screen.getByText(i18n.t("platform:agents.preview.warnings.override_platform_pending")),
+    ).toBeVisible();
     expect(screen.getByText("Acme")).toBeVisible();
 
     await user.click(screen.getByRole("tab", { name: /Qwen Code/ }));
@@ -212,9 +220,6 @@ describe("AgentCatalogPage", () => {
         body: {
           version_policy: {
             range: ">=2.1.310 <3.0.0",
-            auto_discover: true,
-            auto_publish: "beta",
-            cooldown_hours: 48,
           },
         },
       }),
@@ -395,6 +400,79 @@ describe("AgentCatalogPage", () => {
     expect(updateAgent).toHaveBeenCalledTimes(2);
   });
 
+  it("preserves the recovered range when repairing automatic publishing", async () => {
+    const agent = {
+      ...CLAUDE,
+      invalid_policy_fields: ["auto_publish"],
+      version_policy: { ...CLAUDE.version_policy, range: "<91.0.0", auto_publish: "off" as const },
+    };
+    mockCatalog({ agents: [agent] });
+    const update = vi.spyOn(api.agents, "update").mockResolvedValue(CLAUDE);
+    const user = userEvent.setup();
+    renderWithQueryClient(<AgentCatalogPage />);
+    const card = within(await screen.findByTestId("agent-policy-claude-code"));
+    expect(card.getByRole("alert")).toHaveTextContent(i18n.t("platform:agents.policy.autoPublish"));
+    expect(card.getByLabelText(i18n.t("platform:agents.policy.range"))).toHaveValue("<91.0.0");
+    await user.click(card.getByRole("button", { name: i18n.t("platform:agents.policy.save") }));
+    await waitFor(() =>
+      expect(update).toHaveBeenCalledWith({
+        path: { agent: "claude-code" },
+        body: { version_policy: { auto_publish: "off" } },
+      }),
+    );
+  });
+
+  it("requires confirmation to replace an unreadable policy with an unrestricted one", async () => {
+    const policy = {
+      range: "",
+      auto_discover: false,
+      auto_publish: "off" as const,
+      cooldown_hours: 48,
+    };
+    mockCatalog({
+      agents: [{ ...CLAUDE, invalid_policy_fields: Object.keys(policy), version_policy: policy }],
+    });
+    const update = vi.spyOn(api.agents, "update").mockResolvedValue(CLAUDE);
+    const user = userEvent.setup();
+    renderWithQueryClient(<AgentCatalogPage />);
+    const card = within(await screen.findByTestId("agent-policy-claude-code"));
+    const save = card.getByRole("button", { name: i18n.t("platform:agents.policy.save") });
+    expect(save).toBeDisabled();
+    await user.click(
+      card.getByRole("checkbox", { name: i18n.t("platform:agents.policy.confirmUnrestricted") }),
+    );
+    await user.click(save);
+    await waitFor(() =>
+      expect(update).toHaveBeenCalledWith({
+        path: { agent: "claude-code" },
+        body: { version_policy: policy },
+      }),
+    );
+  });
+
+  it("repairs only invalid fields and requires an explicit replacement for a lost range", async () => {
+    const agent = {
+      ...CLAUDE,
+      invalid_policy_fields: ["range", "auto_publish"],
+      version_policy: { ...CLAUDE.version_policy, range: "", auto_publish: "off" as const },
+    };
+    mockCatalog({ agents: [agent] });
+    const update = vi.spyOn(api.agents, "update").mockResolvedValue(CLAUDE);
+    const user = userEvent.setup();
+    renderWithQueryClient(<AgentCatalogPage />);
+    const card = within(await screen.findByTestId("agent-policy-claude-code"));
+    const save = card.getByRole("button", { name: i18n.t("platform:agents.policy.save") });
+    expect(save).toBeDisabled();
+    await user.type(card.getByLabelText(i18n.t("platform:agents.policy.range")), "<2");
+    await user.click(save);
+    await waitFor(() =>
+      expect(update).toHaveBeenCalledWith({
+        path: { agent: "claude-code" },
+        body: { version_policy: { range: "<2", auto_publish: "off" } },
+      }),
+    );
+  });
+
   it("shows cooldown validation error and unlocks Save when auto_publish is switched off", async () => {
     mockCatalog();
     const updateAgent = vi.spyOn(api.agents, "update").mockResolvedValue(CLAUDE);
@@ -438,7 +516,7 @@ describe("AgentCatalogPage", () => {
         expect.objectContaining({
           path: { agent: "claude-code" },
           body: expect.objectContaining({
-            version_policy: expect.objectContaining({ auto_publish: "off", cooldown_hours: 48 }),
+            version_policy: { auto_publish: "off" },
           }),
         }),
       ),

@@ -36,6 +36,12 @@ const (
 )
 
 func main() {
+	if filepath.Base(os.Args[0]) == "og-identity" {
+		if err := oginit.RunDockerIdentity(os.Args[1:], os.Stdin, os.Stdout); err != nil {
+			os.Exit(1)
+		}
+		return
+	}
 	if len(os.Args) == 3 && os.Args[1] == "selfcheck" {
 		home, err := os.UserHomeDir()
 		if err != nil {
@@ -236,6 +242,7 @@ func run(logger *slog.Logger, cfg config.OGInitEntrypoint, out io.Writer, logs *
 	t3 := oginit.NewProc("t3", out, logger)
 	t3.Signal = oginit.SignalAs(self)
 	runtime := &oginit.T3Runtime{Proc: t3, Agent: agent, Grace: 10 * time.Second}
+	runtime.SetEphemeralKey(oginit.T3EphemeralDir, "")
 
 	prepareRuntimeState(logger, cfg.RuntimeUID, cfg.RuntimeGID)
 	prepareRuntimeIdentityAsUser(logger, self, runtimeStateDir, cfg.RuntimeUID, cfg.RuntimeGID)

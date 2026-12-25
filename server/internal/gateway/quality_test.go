@@ -12,6 +12,8 @@ import (
 	"net/http/httptest"
 	"testing"
 	"time"
+
+	"github.com/opengent7/opengent/server/internal/pkg/ids"
 )
 
 func TestStripCookiePreservesQuotedValues(t *testing.T) {
@@ -29,7 +31,9 @@ func TestSessionRenewalUsesInjectedClock(t *testing.T) {
 	now := time.Now().Add(-24 * time.Hour).Truncate(time.Second)
 	key := DeriveCookieKey([]byte("test clock seed"))
 	codec := cookieCodec{key: key}
-	authorizer := &reauthOnlyAuthorizer{}
+	route := testBoundRoute(ids.New(ids.Instance), ids.New(ids.User), ids.New(ids.Session), "")
+	route.TenantID = ids.New(ids.Tenant)
+	authorizer := &routeReturningAuthorizer{route: route}
 	for _, tt := range []struct {
 		name        string
 		remaining   time.Duration
@@ -40,20 +44,36 @@ func TestSessionRenewalUsesInjectedClock(t *testing.T) {
 	} {
 		t.Run(tt.name, func(t *testing.T) {
 			for _, preview := range []bool{false, true} {
-				claims := sessionClaims{InstanceID: "ins_a", UserID: "usr_a", SessionID: "ses_a", Expires: now.Add(tt.remaining).Unix()}
+				port := 0
 				if preview {
-					claims.Port = 8080
+					port = 8080
 				}
-				creds := Credentials{Session: codec.encode(claims)}
+				claims, buildErr := claimsForRoute(route, port, now.Add(tt.remaining))
+				if buildErr != nil {
+					t.Fatal(buildErr)
+				}
+				value, encodeErr := codec.encode(claims)
+				if encodeErr != nil {
+					t.Fatal(encodeErr)
+				}
+				creds := Credentials{Session: value}
 				r := httptest.NewRequest(http.MethodGet, "https://instance.example/", nil)
 				w := httptest.NewRecorder()
 				var err error
 				if preview {
 					p := &previewProxy{o: PreviewOptions{Authorizer: authorizer, CookieKey: key, Now: func() time.Time { return now }}, cookies: codec}
-					_, err = p.authorize(w, r, "ins_a", 8080, creds)
+					var got Route
+					got, err = p.authorize(w, r, route.InstanceID, 8080, creds)
+					if err == nil && got.RefreshCookie {
+						err = p.setCookie(w, got, 8080)
+					}
 				} else {
 					p := &instanceProxy{o: InstanceOptions{Authorizer: authorizer, CookieKey: key, Now: func() time.Time { return now }}, cookies: codec}
-					_, err = p.authorize(w, r, "ins_a", creds)
+					var got Route
+					got, err = p.authorize(w, r, route.InstanceID, creds)
+					if err == nil && got.RefreshCookie {
+						err = p.setSessionCookie(w, got)
+					}
 				}
 				if err != nil {
 					t.Fatal(err)

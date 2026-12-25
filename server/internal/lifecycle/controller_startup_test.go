@@ -270,7 +270,7 @@ func TestDetectStartupCrash(t *testing.T) {
 }
 
 func TestConfigureAllowWarmSameRunOpIDAdoption(t *testing.T) {
-	now := time.Date(2026, 12, 18, 12, 0, 0, 0, time.UTC)
+	now := timeNow()
 	ts := pgtype.Timestamptz{Time: now, Valid: true}
 
 	tests := []struct {
@@ -282,7 +282,10 @@ func TestConfigureAllowWarmSameRunOpIDAdoption(t *testing.T) {
 		modelRestart  bool
 		capRestart    bool
 		wantAllowWarm bool
+		staleImage    bool
 	}{
+		{name: "first generation retries concurrent cold start", opType: OpStart, opID: "op_stale_start", hibernateMode: provider.HibernateStop, staleImage: true},
+		{name: "first generation retries concurrent wake", opType: OpWake, opID: "op_stale_wake", hibernateMode: provider.HibernatePause, staleImage: true, wantAllowWarm: true},
 		{
 			name:          "retried OpStart with matching DrainRunID adopts warm runtime",
 			opType:        OpStart,
@@ -379,6 +382,9 @@ func TestConfigureAllowWarmSameRunOpIDAdoption(t *testing.T) {
 					_ = json.NewEncoder(w).Encode(runtimeagent.StatusResponse{
 						Ready:      true,
 						DrainRunID: tc.drainRunID,
+						Manifest: &domain.RuntimeManifest{
+							Schema: 1, Version: "2", T3Version: "1", CLIs: map[string]string{"codex": "release_1"},
+						},
 					})
 				case "/v1/config":
 					if err := json.NewDecoder(r.Body).Decode(&gotReq); err != nil {
@@ -394,6 +400,17 @@ func TestConfigureAllowWarmSameRunOpIDAdoption(t *testing.T) {
 			defer srv.Close()
 
 			c, st, _ := drainController(t, nil)
+			calls := 0
+			c.o.Config = func(_ context.Context, _ sqlc.AgentInstance, opts ConfigOptions) (runtimeagent.ConfigRequest, error) {
+				calls++
+				if tc.staleImage && calls == 1 {
+					return runtimeagent.ConfigRequest{}, runtimeagent.ErrStaleCapabilities
+				}
+				if opts.ImageManifest.ImageCLIInventory()["codex"] != "release_1" {
+					t.Error("configuration missed the current runtime CLI inventory")
+				}
+				return runtimeagent.ConfigRequest{}, nil
+			}
 			c.o.PlatformCert = srv.TLS.Certificates[0]
 			c.o.ProviderFor = func(context.Context, sqlc.AgentInstance) Provider {
 				return &warmSandboxStubProvider{
@@ -428,6 +445,12 @@ func TestConfigureAllowWarmSameRunOpIDAdoption(t *testing.T) {
 				PhaseStartedAt: ts,
 			}
 
+			if tc.staleImage {
+				retry, err := c.configure(t.Context(), op, inst)
+				if err != nil || retry.done || retry.wait <= 0 || gotConfig || len(st.phases) > 0 {
+					t.Fatalf("stale startup: next=%+v err=%v sent=%t phases=%v", retry, err, gotConfig, st.phases)
+				}
+			}
 			n, err := c.configure(context.Background(), op, inst)
 			if err != nil {
 				t.Fatalf("configure: %v", err)

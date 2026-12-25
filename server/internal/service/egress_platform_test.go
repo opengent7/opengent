@@ -129,6 +129,9 @@ func (db *fakePlatformEgressDB) Query(_ context.Context, query string, _ ...any)
 		strings.Contains(query, "ListAgentDefinitions"),
 		strings.Contains(query, "ListTenantAgents"),
 		strings.Contains(query, "ListTenantProviders"),
+		strings.Contains(query, "ListEgressPackageRuntimes"),
+		strings.Contains(query, "ListEgressPackageTargets"),
+		strings.Contains(query, "ListAllAgentVersions"),
 		strings.Contains(query, "ListRuntimeCLIOverrides"):
 		return &stringTupleRows{idx: -1}, nil
 	default:
@@ -137,6 +140,12 @@ func (db *fakePlatformEgressDB) Query(_ context.Context, query string, _ ...any)
 }
 
 func (db *fakePlatformEgressDB) QueryRow(_ context.Context, query string, args ...any) pgx.Row {
+	if strings.Contains(query, "GetAgentPackageSettings") || strings.Contains(query, "GetTenantAgentPackagePolicy") {
+		return funcRow{scan: func(dest ...any) error {
+			*dest[0].(*[]byte) = []byte("{}")
+			return nil
+		}}
+	}
 	switch {
 	case strings.Contains(query, "-- name: GetPlatformEgressInstance "):
 		if db.egressMode != domain.SandboxEgressModePlatform && db.row == nil {

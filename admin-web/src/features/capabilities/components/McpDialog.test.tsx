@@ -18,6 +18,32 @@ afterEach(() => {
 });
 
 describe("McpDialog unsaved draft guard", () => {
+  it("warns about T3 delivery without narrowing the platform name contract", async () => {
+    vi.spyOn(api.secrets, "list").mockResolvedValue({ items: [] });
+    renderWithQueryClient(<McpDialog tenant="acme" initial={null} onClose={vi.fn()} />);
+    const field = await screen.findByLabelText("名称");
+    fireEvent.click(screen.getByRole("button", { name: "远程" }));
+    fireEvent.change(screen.getByLabelText("地址"), {
+      target: { value: "https://example.com/mcp" },
+    });
+    const save = screen.getByRole("button", { name: "保存" });
+    for (const value of ["1docs", "t3-code", "t3-code-direct", "a".repeat(49), "a".repeat(64)]) {
+      fireEvent.change(field, { target: { value } });
+      expect(screen.getByText(/T3.*48.*t3-code-direct/)).toBeVisible();
+      expect(save).toBeEnabled();
+    }
+    fireEvent.change(field, { target: { value: "a".repeat(65) } });
+    expect(save).toBeDisabled();
+    fireEvent.change(field, { target: { value: "a".repeat(48) } });
+    expect(screen.queryByText(/T3.*48.*t3-code-direct/)).toBeNull();
+    expect(save).toBeEnabled();
+    fireEvent.click(screen.getByRole("button", { name: "JSON" }));
+    fireEvent.change(screen.getByLabelText("MCP 配置 JSON"), {
+      target: { value: JSON.stringify({ mcpServers: { "t3-code": { command: "test" } } }) },
+    });
+    expect(screen.getByText(/T3.*48.*t3-code-direct/)).toBeVisible();
+  });
+
   it("closes an untouched dialog right away", async () => {
     const user = userEvent.setup();
     vi.spyOn(api.secrets, "list").mockResolvedValue({ items: [] });

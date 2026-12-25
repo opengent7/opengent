@@ -3,6 +3,7 @@ package gateway
 import (
 	"context"
 	"net/http"
+	"net/url"
 	"path"
 	"strings"
 
@@ -29,7 +30,31 @@ const (
 	mcpBlocked
 )
 
+var runtimePathAliases = strings.NewReplacer("\\", "/", "\t", "", "\r", "", "\n", "")
+
 func classifyMCPPath(p string) mcpPathKind {
+	kind := classifyRuntimePath(p)
+	if kind == mcpBlocked {
+		return kind
+	}
+	alias := runtimePathAliases.Replace(p)
+	for depth := 0; depth < 4; depth++ {
+		if classifyRuntimePath(alias) != kind {
+			return mcpBlocked
+		}
+		if !strings.Contains(alias, "%") {
+			return kind
+		}
+		decoded, err := url.PathUnescape(alias)
+		if err != nil {
+			return kind
+		}
+		alias = runtimePathAliases.Replace(decoded)
+	}
+	return mcpBlocked
+}
+
+func classifyRuntimePath(p string) mcpPathKind {
 	clean := strings.ToLower(path.Clean("/" + p))
 	under := func(prefix string) bool { return clean == prefix || strings.HasPrefix(clean, prefix+"/") }
 	switch {

@@ -246,7 +246,7 @@
         "package": "旧版制品挂载（已废弃，仅 Docker / SSH）"
       },
       "help": {
-        "image": "实例一律使用 Runtime 镜像内预装的 CLI；内置 Agent 版本表仅记账不生效。",
+        "image": "默认使用 Runtime 镜像预装的 CLI。可用的紧急覆盖优先，已拉黑的版本在镜像中也会被禁用。",
         "managed": "实例启动时按平台/租户 semver 范围解析最大可用版本，经通道 C 校验 sha512 安装到持久卷（命中镜像版本时免安装），支持 Docker / SSH / K8s 与全部沙箱。",
         "package": "旧版对象存储制品模式（D-131 已废弃）。建议切换为“Runtime 镜像预装”或“按版本范围托管交付”。"
       },
@@ -284,6 +284,8 @@
       "cooldownHours": "冷却时长（小时）",
       "cooldownHoursHelp": "上游发布超过该时长后才允许自动发布（默认 48 小时，范围 0–720）。",
       "cooldownHoursInvalid": "请输入 0 到 720 之间的整数。",
+      "invalidFields": "无法读取{fields}，当前显示默认值。请核对后保存以修复策略。",
+      "confirmUnrestricted": "确认不限制平台版本范围",
       "save": "保存策略",
       "saved": "{name} 的版本策略已保存",
       "syncNow": "立即同步上游",
@@ -312,7 +314,8 @@
         "none": "无可用版本"
       },
       "warnings": {
-        "no_compatible_version": "范围交集为空，无满足约束的版本"
+        "no_compatible_version": "范围交集为空，无满足约束的版本",
+        "override_platform_pending": "紧急覆盖仅支持部分架构。此处显示常规版本，实际版本取决于目标架构。"
       }
     },
     "overrides": {
@@ -400,7 +403,7 @@
     },
     "cliOverrides": {
       "title": "通用 CLI 覆盖版本",
-      "description": "登记应急或长尾 CLI 覆盖版本（适用于所有执行目标）。同一驱动按 SemVer 版本号优先下发最高已发布版本。",
+      "description": "每个驱动按 SemVer 从高到低选择首个符合 Runtime 约束的版本。非 SemVer 版本排在最后，仅在无版本约束时可选。若选中版本被拉黑、违反策略或缺少目标架构制品，该驱动将停用紧急覆盖。",
       "readOnlyBanner": "CLI 覆盖管理已整合至「Agent 目录」各 Agent 标签页，此处保留只读总览。",
       "manageInCatalog": "前往 Agent 目录管理",
       "add": "添加 CLI 覆盖",
@@ -413,11 +416,11 @@
       "status": "状态",
       "block": "拉黑",
       "blockTitle": "拉黑 CLI 覆盖 {driver} {version}",
-      "blockDescription": "拉黑后实例不再下载此版本。请填写原因。",
+      "blockDescription": "拉黑后，此驱动的同一构建在紧急覆盖、镜像和版本目录中都会被禁用。非 SemVer 版本按完整版本号匹配。请填写原因。",
       "blocked": "已拉黑 {driver} {version}",
       "delete": "删除",
       "deleteTitle": "删除 CLI 覆盖 {driver} {version}？",
-      "deleteDescription": "删除后不可恢复，新建或重启实例将回退到上一条已发布版本或镜像内置版本。",
+      "deleteDescription": "删除后无法恢复该记录。新建或重启实例时会重新选版。删除已拉黑的记录也会解除这条记录施加的封禁。",
       "deleted": "已删除 {driver} {version}",
       "empty": "暂无 CLI 覆盖版本",
       "emptyDescription": "需要临时热修或覆盖镜像内置 CLI 时，可在此登记 npm 或二进制包。",
@@ -439,6 +442,9 @@
     "t3": "T3 Code 版本",
     "agentVersion": "Runtime Agent 版本",
     "minClient": "最低客户端版本",
+    "accessUnknown": "受控访问状态未知",
+    "revision": "元数据修订 {revision}",
+    "manifestVersion": "清单版本 {version}",
     "status": "状态",
     "allStatuses": "全部状态",
     "default": "默认",
@@ -721,7 +727,9 @@
     "rolledBackAt": "回滚于 {date}",
     "rollbackSummary": "回滚分类明细",
     "rollbackSummaryItem": "{label}：{count}",
-    "empty": "暂无发布计划"
+    "empty": "暂无发布计划",
+    "defaultNotice": "当前平台默认版本：{version}",
+    "reviewDefault": "查看版本"
   },
   "signupRequests": {
     "email": "邮箱",
@@ -1003,7 +1011,7 @@
     "supportUrl": "支持链接",
     "supportUrlPlaceholder": "https://support.example.com",
     "supportUrlHelp": "可选的 ManagedPolicy.supportUrl 链接，留空表示不配置。",
-    "supportUrlInvalid": "请输入合法的 http:// 或 https:// 链接，或留空。",
+    "supportUrlInvalid": "请使用 512 字节以内的 HTTPS 链接，不能包含用户信息、控制字符或无效转义。",
     "maxRuntimeModeCeiling": "最高运行权限上限",
     "maxRuntimeModeCeilingHelp": "全平台租户可允许的最高 T3 运行权限级别。",
     "runtimeModes": {
@@ -1014,7 +1022,7 @@
     },
     "allowedClients": "允许连接的客户端类型",
     "allowedClientsHelp": "全平台允许连接到 T3 实例的客户端形态。",
-    "allowedClientsInvalid": "至少选择一种允许的客户端类型。",
+    "allowedClientsInvalid": "必须允许本地浏览器（local-browser）。",
     "clients": {
       "desktop": "桌面端",
       "local-browser": "本地浏览器",
@@ -1045,6 +1053,11 @@
       "defaultOnly": "仅默认值",
       "remove": "移除"
     },
-    "saved": "平台 T3 Policy 基线已保存"
+    "saved": "平台 T3 Policy 基线已保存",
+    "conflicts": {
+      "title": "平台策略存在冲突",
+      "description": "平台策略中的值与当前运行要求冲突。保存修正前请查看机器可读的冲突原因。",
+      "repair": "恢复所需客户端形态"
+    }
   }
 }

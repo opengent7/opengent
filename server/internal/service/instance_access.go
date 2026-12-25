@@ -13,6 +13,7 @@ import (
 	"github.com/opengent7/opengent/server/internal/auth"
 	"github.com/opengent7/opengent/server/internal/authz"
 	"github.com/opengent7/opengent/server/internal/domain"
+	"github.com/opengent7/opengent/server/internal/gateway"
 	"github.com/opengent7/opengent/server/internal/pkg/clock"
 	"github.com/opengent7/opengent/server/internal/pkg/errs"
 	"github.com/opengent7/opengent/server/internal/store"
@@ -88,7 +89,9 @@ func evaluateInstanceAccess(
 	if err != nil {
 		return instanceAccessDecision{}, err
 	}
-	if g.OwnerID != r.OwnerID {
+	if g.OwnerID != r.OwnerID || g.TenantID != r.TenantID || g.ProjectID != r.ProjectID || g.InstanceID != r.ID || g.RequesterID != userID ||
+		!validGrantIdentity(g) || g.Status != domain.BreakGlassActive ||
+		!g.ExpiresAt.Valid || !g.ExpiresAt.Time.After(now) {
 		return instanceAccessDecision{Kind: instanceAccessNone, Reason: accessReasonNotFound}, nil
 	}
 
@@ -200,16 +203,34 @@ func NewInstanceAccessService(s Store, tokens TokenVerifier, c clock.Clock, wake
 	return &InstanceAccessService{store: s, tokens: tokens, clock: c, waker: waker}
 }
 
-type InstanceRoute struct {
-	InstanceID    string
-	TenantID      string
-	NodeID        string
-	UserID        string
-	SessionID     string
-	Grant         bool
-	GrantID       string
-	SessionLabel  string
-	AllowedScopes []string
+type InstanceRoute = gateway.Route
+
+func loadAccessDecision(ctx context.Context, q *sqlc.Queries, tenantID, instanceID, userID string, now time.Time, allowBreakGlass bool) (sqlc.GetInstanceAccessRowRow, instanceAccessDecision, error) {
+	row, err := q.GetInstanceAccessRow(ctx, sqlc.GetInstanceAccessRowParams{TenantID: tenantID, ID: instanceID})
+	if err != nil {
+		return row, instanceAccessDecision{}, notFoundOr(err, "instance")
+	}
+	dec, err := evaluateInstanceAccess(ctx, q, instanceAccessRow{
+		ID: row.ID, TenantID: row.TenantID, ProjectID: row.ProjectID, OwnerID: row.OwnerID, State: row.State, NodeID: row.NodeID.String,
+		TenantStatus: row.TenantStatus, ProjectStatus: row.ProjectStatus, MembershipStatus: row.MembershipStatus, OwnerInProject: row.OwnerInProject,
+	}, userID, now, allowBreakGlass)
+	return row, dec, err
+}
+
+func decisionError(dec instanceAccessDecision) error {
+	switch dec.Reason {
+	case accessReasonAllowed:
+		if dec.Kind != instanceAccessNone {
+			return nil
+		}
+	case accessReasonTenantSuspended:
+		return errs.New(errs.CodeTenantSuspended, "tenant is suspended")
+	case accessReasonProjectArchived:
+		return errs.New(errs.CodePermissionDenied, "project is archived")
+	case accessReasonOwnerRevoked:
+		return errs.New(errs.CodePermissionDenied, "access to this instance has been revoked")
+	}
+	return errs.NotFound("instance")
 }
 
 func (s *InstanceAccessService) AuthorizeToken(ctx context.Context, accessToken, instanceID string, wake bool) (InstanceRoute, error) {
@@ -217,7 +238,11 @@ func (s *InstanceAccessService) AuthorizeToken(ctx context.Context, accessToken,
 	if err != nil {
 		return InstanceRoute{}, errs.Wrap(errs.CodeUnauthenticated, "invalid access token", err)
 	}
-	return s.AuthorizeSession(ctx, claims.Subject, claims.SessionID, instanceID, wake)
+	identity := InstanceRoute{UserID: claims.Subject, SessionID: claims.SessionID}
+	if claims.ExpiresAt != nil {
+		identity.TokenExpires = claims.ExpiresAt.Unix()
+	}
+	return s.authorize(ctx, identity, instanceID, wake)
 }
 
 func (s *InstanceAccessService) AuthorizeAPIToken(ctx context.Context, token, instanceID string) (InstanceRoute, error) {
@@ -241,59 +266,96 @@ func (s *InstanceAccessService) AuthorizeAPIToken(ctx context.Context, token, in
 		return InstanceRoute{}, errs.New(errs.CodePermissionDenied, "the API token lacks the write scope").
 			WithDetails(map[string]any{"scope": ScopeWrite})
 	}
-	return s.route(ctx, row.ID, instanceID, true)
+	return s.authorize(ctx, InstanceRoute{UserID: row.ID, APITokenID: row.TokenID, APITokenScopes: row.Scopes}, instanceID, true)
 }
 
 func (s *InstanceAccessService) AuthorizeSession(ctx context.Context, userID, sessionID, instanceID string, wake bool) (InstanceRoute, error) {
-	return s.authorizeSession(ctx, userID, sessionID, instanceID, wake)
+	identity := InstanceRoute{UserID: userID, SessionID: sessionID}
+	if bound := gateway.RequestAccess(ctx).Binding; bound != nil {
+		identity.TokenExpires = bound.TokenExpires
+	}
+	return s.authorize(ctx, identity, instanceID, wake)
 }
 
 func (s *InstanceAccessService) ReauthorizeSession(ctx context.Context, userID, sessionID, instanceID string) (InstanceRoute, error) {
-	return s.authorizeSession(ctx, userID, sessionID, instanceID, false)
+	identity := InstanceRoute{UserID: userID, SessionID: sessionID}
+	if bound := gateway.RequestAccess(ctx).Binding; bound != nil {
+		identity.APITokenID = bound.APITokenID
+		identity.APITokenScopes = bound.APITokenScopes
+		identity.TokenExpires = bound.TokenExpires
+	}
+	return s.authorize(ctx, identity, instanceID, false)
 }
 
-func (s *InstanceAccessService) authorizeSession(ctx context.Context, userID, sessionID, instanceID string, wake bool) (InstanceRoute, error) {
-	var (
-		user     sqlc.User
-		userErr  error
-		routeRow sqlc.GetInstanceRouteRow
-		routeErr error
-	)
-	err := s.store.WithScopeTx(ctx, store.Scope{Platform: true, ReadOnly: true}, func(q *sqlc.Queries, tx pgx.Tx) error {
-		return store.Batch(ctx, tx, q,
-			func(bq *sqlc.Queries) error {
-				user, userErr = bq.GetActiveSessionUser(ctx, sqlc.GetActiveSessionUserParams{
-					FamilyID: sessionID, UserID: userID, Now: ts(s.clock.Now()),
-				})
-				if errors.Is(userErr, pgx.ErrNoRows) {
-					return nil
-				}
-				return userErr
-			},
-			func(bq *sqlc.Queries) error {
-				routeRow, routeErr = bq.GetInstanceRoute(ctx, instanceID)
-				if errors.Is(routeErr, pgx.ErrNoRows) {
-					return nil
-				}
-				return routeErr
-			},
-		)
+func checkRouteIdentity(ctx context.Context, q *sqlc.Queries, identity InstanceRoute, now time.Time) error {
+	if identity.UserID == "" || (identity.TokenExpires != 0 && now.Unix() >= identity.TokenExpires) {
+		return errInvalidSession
+	}
+	if identity.APITokenID == "" {
+		if identity.SessionID == "" {
+			return errInvalidSession
+		}
+		user, err := q.GetActiveSessionUser(ctx, sqlc.GetActiveSessionUserParams{FamilyID: identity.SessionID, UserID: identity.UserID, Now: ts(now)})
+		return validateSessionUser(user, err, identity.SessionID)
+	}
+	if identity.SessionID != "" || !slices.Contains(identity.APITokenScopes, ScopeWrite) {
+		return errInvalidSession
+	}
+	user, err := q.GetUser(ctx, identity.UserID)
+	if err := validateSessionUser(user, err, ""); err != nil {
+		return err
+	}
+	tokens, err := q.ListUserApiTokens(ctx, sqlc.ListUserApiTokensParams{UserID: identity.UserID, Now: ts(now)})
+	if err != nil {
+		return err
+	}
+	for _, token := range tokens {
+		if token.ID == identity.APITokenID && slices.Equal(token.Scopes, identity.APITokenScopes) {
+			return nil
+		}
+	}
+	return errInvalidSession
+}
+
+func (s *InstanceAccessService) authorize(ctx context.Context, identity InstanceRoute, instanceID string, wake bool) (InstanceRoute, error) {
+	var route InstanceRoute
+	var state string
+	err := s.store.WithScope(ctx, store.Scope{Platform: true}, func(q *sqlc.Queries) error {
+		if err := checkRouteIdentity(ctx, q, identity, s.clock.Now()); err != nil {
+			return err
+		}
+		r, err := q.GetInstanceRoute(ctx, instanceID)
+		if err != nil {
+			return notFoundOr(err, "instance")
+		}
+		state = r.State
+		route, err = resolveRoute(ctx, q, r, identity, s.clock.Now())
+		if err != nil {
+			return err
+		}
+		if state == string(domain.StateFailed) {
+			inst, err := q.GetInstance(ctx, sqlc.GetInstanceParams{TenantID: r.TenantID, ID: r.ID})
+			if err != nil {
+				return err
+			}
+			return wakeFailure(ctx, q, inst)
+		}
+		return nil
 	})
 	if err != nil {
-		if userErr != nil && !errors.Is(userErr, pgx.ErrNoRows) {
-			return InstanceRoute{}, fmt.Errorf("load session %s: %w", sessionID, userErr)
-		}
-		return InstanceRoute{}, fmt.Errorf("route instance %s: %w", instanceID, err)
-	}
-	if err := validateSessionUser(user, userErr, sessionID); err != nil {
 		return InstanceRoute{}, err
 	}
-	if routeErr != nil {
-		return InstanceRoute{}, notFoundOrWrap(routeErr, "instance", fmt.Sprintf("route instance %s", instanceID))
+	if wake && state == string(domain.StateHibernated) && s.waker != nil {
+		bound := gateway.WithBinding(ctx, route)
+		if err := s.waker.WakeForAccess(bound, route.TenantID, instanceID, identity.UserID); err != nil {
+			return InstanceRoute{}, err
+		}
+		return s.authorize(bound, identity, instanceID, false)
 	}
-	r, err := s.finishRoute(ctx, routeRow, userID, wake)
-	r.SessionID = sessionID
-	return r, err
+	if err := InstanceReachable(instanceID, domain.InstanceState(state)); err != nil {
+		return InstanceRoute{}, err
+	}
+	return route, nil
 }
 
 const (
@@ -306,7 +368,7 @@ func (s *InstanceAccessService) AuthorizeTicket(ctx context.Context, ticket, ins
 }
 
 func (s *InstanceAccessService) AuthorizePreviewTicket(ctx context.Context, ticket, instanceID string, port int, wake bool) (InstanceRoute, error) {
-	if port < 1 || port > 65535 {
+	if port < 1024 || port > 65535 {
 		return InstanceRoute{}, errs.New(errs.CodeUnauthenticated, "invalid or expired gateway ticket")
 	}
 	return s.authorizeTicket(ctx, ticket, instanceID, GatewayTicketPurposePreview, int32(port), wake)
@@ -339,22 +401,23 @@ func (s *InstanceAccessService) authorizeTicket(ctx context.Context, ticket, ins
 	if err != nil {
 		return InstanceRoute{}, fmt.Errorf("consume gateway ticket: %w", err)
 	}
-	if t.InstanceID != instanceID {
+	// external: The atomic ticket update has committed, so authorization must use a fresh route and clock reading.
+	if t.InstanceID != instanceID || t.Purpose != purpose || t.Port != port || !t.ExpiresAt.Valid || !s.clock.Now().Before(t.ExpiresAt.Time) ||
+		!t.RunOpID.Valid || !t.RuntimeID.Valid || t.RuntimeID.String == "" || !t.MutationSeq.Valid || !t.PolicyGeneration.Valid ||
+		!t.AccessKind.Valid || !t.ClientVersionState.Valid || len(t.AccessScopes) == 0 || t.GrantID.Valid != (t.AccessKind.String != "owner") ||
+		(t.GrantID.Valid && t.GrantID.String == "") || (purpose == GatewayTicketPurposePreview && t.AccessKind.String != "owner") {
 		return InstanceRoute{}, invalid
 	}
-	if err := s.checkSession(ctx, t.UserID, t.SessionID); err != nil {
-		return InstanceRoute{}, err
+	version, err := domain.DecodeClientVersionEvidence(t.ClientVersionState.String, t.ClientVersionParts)
+	if err != nil {
+		return InstanceRoute{}, invalid
 	}
-	r, err := s.finishRoute(ctx, target, t.UserID, wake)
-	r.SessionID = t.SessionID
-	return r, err
-}
-
-func (s *InstanceAccessService) checkSession(ctx context.Context, userID, sessionID string) error {
-	user, err := s.store.Queries().GetActiveSessionUser(ctx, sqlc.GetActiveSessionUserParams{
-		FamilyID: sessionID, UserID: userID, Now: ts(s.clock.Now()),
-	})
-	return validateSessionUser(user, err, sessionID)
+	bound := InstanceRoute{
+		InstanceID: instanceID, TenantID: target.TenantID, UserID: t.UserID, SessionID: t.SessionID,
+		AccessKind: t.AccessKind.String, Grant: t.GrantID.Valid, GrantID: t.GrantID.String, AllowedScopes: t.AccessScopes, Version: version,
+		Run: gateway.RunGeneration{OperationID: t.RunOpID.String, RuntimeID: t.RuntimeID.String, MutationSeq: t.MutationSeq.Int64, PolicyGeneration: t.PolicyGeneration.Int64},
+	}
+	return s.AuthorizeSession(gateway.WithBinding(ctx, bound), t.UserID, t.SessionID, instanceID, wake)
 }
 
 func validateSessionUser(user sqlc.User, err error, sessionID string) error {
@@ -373,89 +436,90 @@ func validateSessionUser(user sqlc.User, err error, sessionID string) error {
 	return nil
 }
 
-func (s *InstanceAccessService) route(ctx context.Context, userID, instanceID string, wake bool) (InstanceRoute, error) {
-	var r sqlc.GetInstanceRouteRow
-	err := s.store.WithScope(ctx, store.Scope{Platform: true, ReadOnly: true}, func(q *sqlc.Queries) error {
-		var err error
-		r, err = q.GetInstanceRoute(ctx, instanceID)
-		return err
-	})
+func resolveRoute(ctx context.Context, q *sqlc.Queries, r sqlc.GetInstanceRouteRow, identity InstanceRoute, now time.Time) (InstanceRoute, error) {
+	dec, err := evaluateInstanceAccess(ctx, q, instanceAccessRow{
+		ID: r.ID, TenantID: r.TenantID, ProjectID: r.ProjectID, OwnerID: r.OwnerID, State: r.State, NodeID: r.NodeID.String,
+		TenantStatus: r.TenantStatus, ProjectStatus: r.ProjectStatus, MembershipStatus: r.MembershipStatus, OwnerInProject: r.OwnerInProject,
+	}, identity.UserID, now, true)
 	if err != nil {
-		return InstanceRoute{}, notFoundOrWrap(err, "instance", fmt.Sprintf("route instance %s", instanceID))
-	}
-	return s.finishRoute(ctx, r, userID, wake)
-}
-
-func (s *InstanceAccessService) finishRoute(ctx context.Context, r sqlc.GetInstanceRouteRow, userID string, wake bool) (InstanceRoute, error) {
-	instanceID := r.ID
-	row := instanceAccessRow{
-		ID: r.ID, TenantID: r.TenantID, ProjectID: r.ProjectID, OwnerID: r.OwnerID,
-		State: r.State, NodeID: r.NodeID.String,
-		TenantStatus: r.TenantStatus, ProjectStatus: r.ProjectStatus,
-		MembershipStatus: r.MembershipStatus, OwnerInProject: r.OwnerInProject,
-	}
-	var dec instanceAccessDecision
-	if r.OwnerID == userID {
-		var err error
-		dec, err = evaluateInstanceAccess(ctx, nil, row, userID, s.clock.Now(), true)
-		if err != nil {
-			return InstanceRoute{}, fmt.Errorf("route instance %s: %w", instanceID, err)
-		}
-	} else {
-		if err := s.store.WithScope(ctx, store.Scope{TenantID: r.TenantID, ReadOnly: true}, func(q *sqlc.Queries) error {
-			var err error
-			dec, err = evaluateInstanceAccess(ctx, q, row, userID, s.clock.Now(), true)
-			return err
-		}); err != nil {
-			return InstanceRoute{}, fmt.Errorf("route instance %s: %w", instanceID, err)
-		}
-	}
-	switch dec.Reason {
-	case accessReasonNotFound:
-		return InstanceRoute{}, errs.NotFound("instance")
-	case accessReasonTenantSuspended:
-		return InstanceRoute{}, errs.New(errs.CodeTenantSuspended, "tenant is suspended")
-	case accessReasonProjectArchived:
-		return InstanceRoute{}, errs.New(errs.CodePermissionDenied, "project is archived")
-	case accessReasonOwnerRevoked:
-		return InstanceRoute{}, errs.New(errs.CodePermissionDenied, "access to this instance has been revoked")
-	}
-	grant := dec.Kind != instanceAccessOwner
-	if wake && r.State == string(domain.StateHibernated) && s.waker != nil {
-		return InstanceRoute{}, s.waker.WakeForAccess(ctx, r.TenantID, r.ID, userID)
-	}
-	if r.State == string(domain.StateFailed) {
-		var failure error
-		if err := s.store.WithScope(ctx, store.Scope{TenantID: r.TenantID}, func(q *sqlc.Queries) error {
-			inst, err := q.GetInstance(ctx, sqlc.GetInstanceParams{TenantID: r.TenantID, ID: r.ID})
-			if err != nil {
-				return err
-			}
-			failure = wakeFailure(ctx, q, inst)
-			return nil
-		}); err != nil {
-			return InstanceRoute{}, fmt.Errorf("route instance %s: %w", instanceID, err)
-		}
-		if failure != nil {
-			return InstanceRoute{}, failure
-		}
-	}
-	if err := InstanceReachable(r.ID, domain.InstanceState(r.State)); err != nil {
 		return InstanceRoute{}, err
 	}
-	route := InstanceRoute{
-		InstanceID: r.ID,
-		TenantID:   r.TenantID,
-		NodeID:     r.NodeID.String,
-		UserID:     userID,
-		Grant:      grant,
+	if err := decisionError(dec); err != nil {
+		return InstanceRoute{}, err
 	}
-	if grant && dec.Grant != nil {
+	route := identity
+	route.InstanceID, route.TenantID, route.NodeID = r.ID, r.TenantID, r.NodeID.String
+	route.AccessKind = string(dec.Kind)
+	route.AllowedScopes = accessScopesForDecision(dec)
+	route.Grant = dec.Grant != nil
+	if route.Grant {
 		route.GrantID = dec.Grant.ID
 		route.SessionLabel = grantLabel(*dec.Grant)
-		route.AllowedScopes = domain.BreakGlassScopes(dec.Grant.IncludeFilesystem)
+	}
+	req := gateway.RequestAccess(ctx)
+	if route.Grant && (req.PreviewPort != 0 || req.MCP || route.APITokenID != "") {
+		return InstanceRoute{}, errs.NotFound("instance")
+	}
+	route.RequestVersion = clientVersionEvidenceFromContext(ctx)
+	route.Version = route.RequestVersion
+	if req.Binding != nil {
+		if !route.SameAccess(*req.Binding) {
+			return InstanceRoute{}, errs.New(errs.CodeUnauthenticated, "gateway authorization changed")
+		}
+		route.Version = req.Binding.Version
+	}
+	if req.MCP || route.APITokenID != "" {
+		allowed, err := tenantAllowsMCP(ctx, q, r.TenantID)
+		if err != nil {
+			return InstanceRoute{}, err
+		}
+		if !allowed {
+			return InstanceRoute{}, errs.NotFound("endpoint")
+		}
+	}
+	inst := sqlc.AgentInstance{ID: r.ID, TenantID: r.TenantID, RuntimeVersionID: r.RuntimeVersionID, SandboxRuntimeVersionID: r.SandboxRuntimeVersionID, PolicyRemotePending: r.PolicyRemotePending}
+	if err := checkClientVersionForInstance(ctx, q, inst); err != nil {
+		return InstanceRoute{}, err
+	}
+	route.Run = gateway.RunGeneration{
+		OperationID: r.RuntimeRunOpID.String, RuntimeID: effectiveInstanceRuntimeVersionID(inst),
+		MutationSeq: r.RuntimeVersionMutationSeq, PolicyGeneration: r.PolicyGeneration,
+	}
+	if req.Binding != nil && req.Binding.Run != route.Run {
+		return InstanceRoute{}, errs.New(errs.CodeUnauthenticated, "instance generation changed, request a new authorization")
 	}
 	return route, nil
+}
+
+func withWakeGrant(ctx context.Context, g sqlc.BreakGlassGrant, inst sqlc.AgentInstance) context.Context {
+	id, _ := auth.FromContext(ctx)
+	return gateway.WithBinding(ctx, InstanceRoute{
+		InstanceID: g.InstanceID, TenantID: g.TenantID, UserID: id.UserID, SessionID: id.SessionID,
+		Run: instanceRunGeneration(inst), AccessKind: g.Kind, Grant: true, GrantID: g.ID, AllowedScopes: domain.BreakGlassScopes(g.IncludeFilesystem), Version: clientVersionEvidenceFromContext(ctx),
+	})
+}
+
+// external: Revalidate under the wake transaction lock because login or grant state may change while waiting.
+func recheckAccessWake(ctx context.Context, q *sqlc.Queries, inst sqlc.AgentInstance, userID string, now time.Time) error {
+	id, _ := auth.FromContext(ctx)
+	identity := InstanceRoute{UserID: userID, SessionID: id.SessionID}
+	if bound := gateway.RequestAccess(ctx).Binding; bound != nil {
+		identity.SessionID = bound.SessionID
+		identity.APITokenID = bound.APITokenID
+		identity.APITokenScopes = bound.APITokenScopes
+		identity.TokenExpires = bound.TokenExpires
+	} else if inst.OwnerID != userID || id.UserID != userID {
+		return errs.NotFound("instance")
+	}
+	if err := checkRouteIdentity(ctx, q, identity, now); err != nil {
+		return err
+	}
+	row, err := q.GetInstanceRoute(ctx, inst.ID)
+	if err != nil {
+		return notFoundOr(err, "instance")
+	}
+	_, err = resolveRoute(ctx, q, row, identity, now)
+	return err
 }
 
 func (s *InstanceAccessService) activeBreakGlass(ctx context.Context, tenantID, instanceID, ownerID, userID string) (bool, string, error) {

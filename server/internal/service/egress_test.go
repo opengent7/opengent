@@ -17,6 +17,7 @@ import (
 	"github.com/opengent7/opengent/server/internal/domain"
 	"github.com/opengent7/opengent/server/internal/store"
 	"github.com/opengent7/opengent/server/internal/store/sqlc"
+	"github.com/opengent7/opengent/server/internal/tunnel"
 	tunnelv1 "github.com/opengent7/opengent/server/proto/gen/tunnel/v1"
 )
 
@@ -98,6 +99,9 @@ func (db *fakeEgressSyncDB) Query(_ context.Context, query string, args ...any) 
 		strings.Contains(query, "ListAgentDefinitions"),
 		strings.Contains(query, "ListTenantAgents"),
 		strings.Contains(query, "ListTenantProviders"),
+		strings.Contains(query, "ListEgressPackageRuntimes"),
+		strings.Contains(query, "ListEgressPackageTargets"),
+		strings.Contains(query, "ListAllAgentVersions"),
 		strings.Contains(query, "ListRuntimeCLIOverrides"):
 		return &stringTupleRows{idx: -1}, nil
 	default:
@@ -106,6 +110,12 @@ func (db *fakeEgressSyncDB) Query(_ context.Context, query string, args ...any) 
 }
 
 func (db *fakeEgressSyncDB) QueryRow(_ context.Context, query string, args ...any) pgx.Row {
+	if strings.Contains(query, "GetAgentPackageSettings") || strings.Contains(query, "GetTenantAgentPackagePolicy") {
+		return funcRow{scan: func(dest ...any) error {
+			*dest[0].(*[]byte) = []byte("{}")
+			return nil
+		}}
+	}
 	if strings.Contains(query, "-- name: GetInstance ") {
 		tenantID, _ := args[0].(string)
 		instID, _ := args[1].(string)
@@ -196,14 +206,60 @@ func (s *fakeEgressSyncStore) Queries() *sqlc.Queries { return sqlc.New(s.db) }
 
 type recordingEgressSender struct {
 	sent map[string]*tunnelv1.EgressPolicy
+	fail map[string]error
 }
 
 func (r *recordingEgressSender) SendControl(_ context.Context, targetID string, msg *tunnelv1.ControlMessage) error {
 	if r.sent == nil {
 		r.sent = map[string]*tunnelv1.EgressPolicy{}
 	}
+	if err := r.fail[targetID]; err != nil {
+		return err
+	}
 	r.sent[targetID] = msg.GetEgressPolicy()
 	return nil
+}
+
+func TestEgressDisconnectedInstanceBatch(t *testing.T) {
+	rejected := errors.Join(tunnel.ErrExplicitRejection, tunnel.ErrNodeOffline)
+	for _, tc := range []struct {
+		name      string
+		failure   error
+		wantError bool
+	}{
+		{"disconnected before send", rejected, false},
+		{"ambiguous delivery", tunnel.ErrNodeOffline, true},
+		{"owner lookup failed", errors.Join(rejected, tunnel.ErrRouteUnavailable), true},
+		{"peer unavailable", errors.Join(rejected, tunnel.ErrRouteUnavailable, context.DeadlineExceeded), true},
+		{"rejected for another reason", tunnel.ErrExplicitRejection, true},
+		{"forbidden", errors.Join(tunnel.ErrExplicitRejection, tunnel.ErrNotPermitted), true},
+		{"timeout", context.DeadlineExceeded, true},
+		{"canceled", context.Canceled, true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			db := &fakeEgressSyncDB{instances: []fakeEgressInstance{
+				{id: "ins_1", tenantID: "tnt_1", projectID: "prj_1", state: string(domain.StateRunning)},
+				{id: "ins_2", tenantID: "tnt_2", projectID: "prj_2", state: string(domain.StateRunning)},
+			}}
+			sender := &recordingEgressSender{fail: map[string]error{"ins_1": tc.failure}}
+			svc := NewEgressService(&fakeEgressSyncStore{db: db}, nil, nil, nil, sender, nil, slog.New(slog.NewTextHandler(io.Discard, nil)))
+			now := time.Now()
+			err := svc.SyncEgress(t.Context(), now)
+			if (err != nil) != tc.wantError || sender.sent["ins_1"] != nil || sender.sent["ins_2"] == nil {
+				t.Fatalf("batch delivery: %v, sent=%v", err, sender.sent)
+			}
+			if tc.wantError && !errors.Is(err, tc.failure) {
+				t.Fatalf("batch lost the original delivery error: %v", err)
+			}
+			if err := svc.SyncTunnelInstanceEgressNow(t.Context(), "tnt_1", "prj_1", "ins_1", now); !errors.Is(err, tc.failure) {
+				t.Fatalf("synchronous delivery must report the failure: %v", err)
+			}
+			delete(sender.fail, "ins_1")
+			if err := svc.SyncEgress(t.Context(), now); err != nil || sender.sent["ins_1"] == nil {
+				t.Fatalf("reconnect did not resend policy: %v", err)
+			}
+		})
+	}
 }
 
 func TestSyncEgressRendersPolicyForReclaimingInstances(t *testing.T) {
@@ -334,4 +390,103 @@ func TestMergeEgressApprovalRulePartialOverrides(t *testing.T) {
 			t.Fatal("expected expanding ports to be rejected")
 		}
 	})
+}
+
+func TestEgressPolicyRefreshBoundsStaleAccess(t *testing.T) {
+	now := time.Date(2026, 12, 23, 0, 0, 2, 0, time.UTC)
+	early := now.Add(18 * time.Second)
+	late := now.Add(time.Hour)
+	for _, state := range []domain.InstanceState{domain.StateFailed, domain.StateUnavailable, domain.StateStopped} {
+		t.Run(string(state), func(t *testing.T) {
+			db := &fakeEgressSyncDB{
+				nodes: []sqlc.ListEgressNodesRow{{ID: "nod_1", TenantID: "tnt_1"}},
+				instances: []fakeEgressInstance{
+					{id: "ins_node", tenantID: "tnt_1", projectID: "prj_1", nodeID: "nod_1", state: "running"},
+					{id: "ins_tunnel", tenantID: "tnt_1", projectID: "prj_1", state: "running"},
+					{id: "ins_other", tenantID: "tnt_2", projectID: "prj_2", state: "running"},
+				},
+			}
+			sender := &recordingEgressSender{}
+			svc := NewEgressService(&fakeEgressSyncStore{db: db}, nil, nil, nil, sender, nil, slog.New(slog.DiscardHandler))
+			svc.SetPlatformRules([]domain.EgressRule{
+				{Domain: "persistent.test", Ports: []int32{443}, Action: "allow", Platform: true},
+				{Domain: "temporary.test", Ports: []int32{443}, Action: "allow", ExpiresAt: &early},
+				{Domain: "long.test", Ports: []int32{443}, Action: "allow", ExpiresAt: &late},
+				{Domain: "deny.test", Ports: []int32{443}, Action: "deny", ExpiresAt: &late},
+			})
+			if err := svc.SyncEgress(t.Context(), now); err != nil {
+				t.Fatal(err)
+			}
+			for _, dest := range []string{"nod_1", "ins_tunnel"} {
+				rules := sender.sent[dest].GetPolicies()["tnt_1/prj_1"].GetRules()
+				expiries := map[string]int64{}
+				for _, rule := range rules {
+					expiries[rule.GetDomain()] = rule.GetExpiresAtUnix()
+				}
+				if expiries["temporary.test"] != early.Unix() || expiries["deny.test"] != late.Unix() {
+					t.Errorf("%s altered a shorter grant or longer deny: %v", dest, expiries)
+				}
+				for _, host := range []string{"persistent.test", "long.test"} {
+					expiry := time.Unix(expiries[host], 0)
+					if !expiry.After(now.Add(30*time.Second)) || expiry.After(now.Add(55*time.Second)) {
+						t.Errorf("%s %s authorization expired outside refresh budget: %s", dest, host, expiry)
+					}
+				}
+			}
+			previous := sender.sent
+			db.nodes[0].EgressPolicyHash = db.hashes["nod_1"]
+			sender.sent = nil
+			if err := svc.SyncEgress(t.Context(), now.Add(10*time.Second)); err != nil {
+				t.Fatal(err)
+			}
+			for _, dest := range []string{"nod_1", "ins_tunnel", "ins_other"} {
+				if sender.sent[dest] == nil || sender.sent[dest].GetVersion() == previous[dest].GetVersion() {
+					t.Fatalf("unchanged rules did not renew %s", dest)
+				}
+			}
+			previous = sender.sent
+			db.nodes[0].EgressPolicyHash = db.hashes["nod_1"]
+			db.instances[1].state = string(state)
+			sender.sent = nil
+			if err := svc.SyncEgress(t.Context(), now.Add(30*time.Second)); err != nil {
+				t.Fatal(err)
+			}
+			if sender.sent["ins_tunnel"] != nil {
+				t.Fatalf("%s retained a fresh authorization", state)
+			}
+			for _, dest := range []string{"nod_1", "ins_other"} {
+				fresh := sender.sent[dest]
+				if fresh == nil || previous[dest].GetVersion() == fresh.GetVersion() {
+					t.Fatalf("missing fresh deadline for %s", dest)
+				}
+			}
+		})
+	}
+}
+
+func TestEgressPackagePlatforms(t *testing.T) {
+	type target = sqlc.ListEgressPackageTargetsRow
+	both := []string{"linux-x64", "linux-arm64"}
+	for _, tc := range []struct {
+		name    string
+		targets []target
+		want    []string
+	}{
+		{"unplaced", nil, both},
+		{"unknown node", []target{{Arch: "arm64"}, {}}, both},
+		{"sandbox", []target{{TargetType: "sandbox"}}, []string{"linux-x64"}},
+		{"same arch", []target{{Arch: "arm64"}, {Arch: "arm64"}}, []string{"linux-arm64"}},
+		{"mixed targets", []target{{Arch: "arm64"}, {TargetType: "sandbox"}}, both},
+		{"cluster", []target{{Arch: "amd64", Cluster: []byte(`{"ready_arches":["arm64"]}`)}}, []string{"linux-arm64"}},
+		{"partial cluster", []target{{Arch: "amd64", Cluster: []byte(`{"nodes_truncated":true}`)}}, both},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			got := slices.Clone(egressPackagePlatforms(tc.targets))
+			slices.Sort(got)
+			slices.Sort(tc.want)
+			if !slices.Equal(got, tc.want) {
+				t.Fatalf("got %v, want %v", got, tc.want)
+			}
+		})
+	}
 }

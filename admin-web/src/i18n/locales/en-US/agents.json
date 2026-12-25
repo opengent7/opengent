@@ -31,7 +31,7 @@
     "hints": {
       "noProvider": "This tenant has no published model gateway route group supporting {provider} (or legacy model provider when the gateway is off), so the agent won't appear in instances even when enabled. Configure and publish a route group under Model gateway / Model route groups first.",
       "noVersion": "No version has been published to the stable channel yet, so the agent won't appear in instances for now.",
-      "pinnedBlocked": "The pinned version {version} was blocked by the platform. Pick another version."
+      "pinnedBlocked": "Pinned version {version} is unavailable and no other version qualifies. Check the version range or select another version."
     },
     "channel": "Channel",
     "followChannel": "Follow the channel",
@@ -158,14 +158,14 @@
       "organizationHelp": "Leave blank to inherit the platform value. Effective: {effective}.",
       "supportUrl": "Support URL (support_url)",
       "supportUrlHelp": "Leave blank to inherit the platform value. Effective: {effective}.",
-      "supportUrlInvalid": "Enter a valid http:// or https:// URL, or leave blank to inherit the platform value.",
+      "supportUrlInvalid": "Enter an HTTPS URL of up to 512 bytes without credentials, control characters or invalid escapes.",
       "maxRuntimeMode": "Max runtime mode (max_runtime_mode)",
       "maxRuntimeModeHelp": "Caps the highest runtime permission mode selectable inside T3 sessions; effective value never exceeds the platform ceiling.",
       "maxRuntimeModeClamped": "Selected mode exceeds the platform ceiling and will be clamped to: {ceiling}.",
       "allowedClients": "Allowed clients (allowed_clients)",
       "allowedClientsMode": "Client policy mode",
       "allowedClientsHelp": "Controls which T3 client surfaces may connect to instances; custom subsets are intersected with the platform allowlist.",
-      "allowedClientsRequired": "Select at least one client surface in custom mode."
+      "allowedClientsRequired": "Include Local browser and select only clients allowed by the platform."
     },
     "limits": {
       "title": "T3 Feature Limits (limits)",
@@ -217,8 +217,34 @@
       "includeDraft": "Include unsaved draft changes",
       "scopeTemplate": "Template preview",
       "scopeInstance": "Instance preview: {id}",
+      "states": {
+        "pending": "Pending confirmation",
+        "loaded": "Loaded",
+        "failed": "Failed to apply",
+        "unknown": "Unknown"
+      },
+      "sequence": "Config sequence {seq}, capability revision {revision}",
+      "normalized": "Normalized digest",
+      "current": "The policy JSON and effective digest include your unsaved draft. The load status comes from the instance receipt.",
+      "mcp": {
+        "actual": "MCP limitations reported by the instance",
+        "desired": "Expected MCP limitations in this preview",
+        "both": "MCP limitations shared by the receipt and preview",
+        "all": "Unavailable for all drivers",
+        "driver": "Affected driver: {driver}",
+        "name_unsupported": "The platform accepts this name, but T3 cannot deliver this MCP server. Use a name starting with a lowercase letter, up to 48 characters. Avoid the reserved names t3-code and t3-code-direct.",
+        "policy_disabled": "Policy disables this MCP server. Review the managed policy to enable it.",
+        "agent_unavailable": "The target agent is unavailable. Check the instance agent configuration.",
+        "agent_unsupported": "The target agent does not support this MCP server. Choose a compatible agent.",
+        "tool_filter_unsupported": "This driver cannot enforce disabled tool rules. Choose a driver that supports tool filtering.",
+        "transport_unsupported": "This driver does not support the transport. Check the MCP transport settings.",
+        "gateway_unsupported": "The runtime lacks gateway MCP support. Check the runtime version.",
+        "runtime_upgrade_required": "Upgrade the instance runtime and reapply the policy.",
+        "unknown": "Unknown limitation. Check the runtime version and managed configuration."
+      },
       "restartRequired": "Restart required",
-      "noRestartRequired": "Up to date",
+      "restartUnknown": "Waiting for the instance to confirm whether a restart is needed",
+      "noRestartRequired": "No restart required",
       "effectiveDigest": "Effective digest (effective_digest)",
       "desiredDigest": "Instance desired digest (desired_digest)",
       "appliedDigest": "Instance applied digest (applied_digest)",
@@ -227,7 +253,33 @@
       "policyJsonLabel": "Rendered policy.json",
       "copy": "Copy JSON",
       "copied": "Copied policy.json",
-      "copyFailed": "Failed to copy JSON"
+      "copyFailed": "Failed to copy JSON",
+      "applicationState": "Policy application state",
+      "applicationStateValue": "Application: {state}",
+      "applicationFailures": "Some managed settings failed to apply.",
+      "applicationRetryable": "The runtime reported that this can be retried."
+    },
+    "conflicts": {
+      "title": "Policy conflicts need repair",
+      "description": "The saved policy conflicts with platform settings. Restore the conflicting entries to inherit and review the draft before saving.",
+      "repair": "Restore conflicts to inherit",
+      "blocked": "The effective policy is currently blocked until the required client surface is available.",
+      "ready": "The draft resolves the displayed policy conflicts.",
+      "inherit": "inherited",
+      "platformSetting": "Platform value {key}: {value} ({state})",
+      "platformInvalid": "Ask a platform administrator to fix the platform policy and allow Local browser."
+    },
+    "reasons": {
+      "invalid_platform_policy": "Invalid platform policy",
+      "empty_intersection": "No clients in common with the platform",
+      "local_browser_required": "Local browser is required",
+      "platform_restricted": "Client blocked by platform",
+      "platform_ceiling": "Exceeds the platform limit",
+      "platform_disabled": "Disabled by platform",
+      "platform_locked": "Locked by platform",
+      "invalid_key": "Unsupported setting",
+      "invalid_value": "Invalid value",
+      "https_required": "Valid HTTPS URL required"
     }
   },
   "personalLogin": {

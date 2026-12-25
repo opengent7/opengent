@@ -9,9 +9,12 @@ import (
 	"encoding/json"
 	"net/http"
 	"net/http/httptest"
+	"slices"
 	"strings"
 	"testing"
 
+	"github.com/opengent7/opengent/server/internal/domain"
+	"github.com/opengent7/opengent/server/internal/runtimeagent"
 	"github.com/opengent7/opengent/server/internal/store/sqlc"
 )
 
@@ -385,29 +388,59 @@ func TestCapabilities(t *testing.T) {
 }
 
 func TestCapabilityDelivery(t *testing.T) {
+	t.Run("projected", func(t *testing.T) { testCapabilityDelivery(t, true) })
+	t.Run("legacy", func(t *testing.T) { testCapabilityDelivery(t, false) })
+}
+
+func (lp *lifecyclePlatform) setupDeliveryProviders(t *testing.T, rt *fakeRuntime) {
+	t.Helper()
+	c, w := lp.c, lp.w
+	rt.credentialProxy.Store(runtimeagent.CredentialProxyReady)
+	expect(t, c.do(http.MethodPut, "/tenants/"+w.slugA+"/security-policy", map[string]any{
+		"min_sandbox_level": "standard", "allow_member_capabilities": true, "instance_model_gateway": false,
+	}, bearer(w.adminA)), http.StatusOK, "")
+	for _, provider := range []string{"anthropic", "openai"} {
+		r := c.do(http.MethodPost, "/model-providers", map[string]any{
+			"type": provider, "name": provider, "api_key": "test-" + provider,
+			"models": []map[string]any{{"slug": provider + "-test"}}, "allowed_project_ids": []string{w.p1},
+		}, bearer(w.adminA), tenantHeader(w.slugA))
+		if r.status != http.StatusCreated {
+			t.Fatalf("create delivery provider returned %d", r.status)
+		}
+	}
+}
+
+func testCapabilityDelivery(t *testing.T, projected bool) {
 	lp := startLifecyclePlatform(t)
 	c, w := lp.c, lp.w
 	h := tenantHeader(w.slugA)
 	useDefaultRuntime(t, c, w.super, fakeDigestImage())
 	f, _, _ := lp.setupFakeNode(t)
+	f.rt.managedPolicy.Store(true)
+	f.rt.projection.Store(projected)
 	post := func(path string, body any) response {
 		t.Helper()
 		r := c.do(http.MethodPost, path, body, bearer(w.adminA), h)
 		if r.status >= 300 {
-			t.Fatalf("POST %s: %d %v", path, r.status, r.body)
+			t.Fatalf("POST %s returned %d", path, r.status)
 		}
 		return r
+	}
+	agents := []string{}
+	if projected {
+		agents = []string{"claude-code"}
+		lp.setupDeliveryProviders(t, f.rt)
 	}
 	skill := post("/skills", map[string]any{"scope": "tenant", "name": "review"}).str("id")
 	expect(t, c.upload("/skills/"+skill+"/versions", zipOf(t, map[string]string{"SKILL.md": "# v1"}), bearer(w.adminA), h), http.StatusCreated, "")
 	token := post("/secrets", map[string]any{"scope": "tenant", "name": "jira", "type": "env", "env_name": "JIRA_TOKEN", "value": "jira-secret"}).str("id")
-	post("/mcp-servers", map[string]any{
-		"scope": "tenant", "name": "jira", "kind": "remote", "applicable_agents": []string{"claude-code"},
+	jira := post("/mcp-servers", map[string]any{
+		"scope": "tenant", "name": "jira", "kind": "remote", "applicable_agents": agents,
 		"remote": map[string]any{
 			"url": "https://mcp.example.com", "transport": "streamable_http",
 			"headers": []map[string]any{{"name": "Authorization", "secret_id": token, "prefix": "Bearer "}},
 		},
-	})
+	}).str("id")
 	scanner := post("/secrets", map[string]any{"scope": "tenant", "name": "scanner", "type": "env", "env_name": "SCANNER_TOKEN", "value": "scan-secret"}).str("id")
 	plugin := post("/agent-plugins", map[string]any{"name": "sec", "agent": "claude-code"}).str("id")
 	r := c.upload("/agent-plugins/"+plugin+"/versions", zipOf(t, map[string]string{
@@ -421,28 +454,115 @@ func TestCapabilityDelivery(t *testing.T) {
 	r = c.do(http.MethodPost, "/instances", map[string]any{"name": "deliver", "project_id": w.p1}, bearer(w.memberA), h)
 	expect(t, r, http.StatusAccepted, "")
 	inst := instOf(r)["id"].(string)
-	lp.waitState(t, inst, "running")
-	caps := f.rt.lastConfig().Capabilities
-	if caps == nil || len(caps.Skills) != 1 || caps.Skills[0].Name != "review" || len(caps.Skills[0].Zip) == 0 || len(caps.Plugins) != 0 {
-		t.Fatalf("start capabilities: %+v", caps)
+	confirmed := func(previous int64) runtimeagent.Capabilities {
+		t.Helper()
+		view := lp.waitState(t, inst, "running")
+		cfg := f.rt.lastConfig()
+		caps := cfg.Capabilities
+		if caps == nil || caps.Revision <= previous {
+			t.Fatal("missing fresh capability configuration")
+		}
+		if projected {
+			expanded, err := expandProjectedConfig(cfg)
+			p := expanded.ManagedProjection
+			if err != nil || p == nil || len(p.MCP.Rules) != 1 || len(p.MCPLimitations) != 0 {
+				t.Fatal("expected a usable MCP projection")
+			}
+			rule := p.MCP.Rules[0]
+			if rule.Name != "jira" || rule.Source != "native" || len(rule.Targets) != 1 ||
+				rule.Targets[0].Driver != domain.ProviderDriverClaudeAgent || len(p.Providers) < 2 {
+				t.Fatal("Jira must be bound exclusively to the Claude provider")
+			}
+			application, _ := view.body["policy_application"].(map[string]any)
+			if application["state"] != "loaded" || application["projection_version"] != float64(domain.ManagedProjectionVersion) ||
+				application["normalized_digest"] != p.NormalizedDigest || application["config_seq"] != float64(cfg.ConfigSeq) ||
+				application["capability_revision"] != float64(caps.Revision) {
+				t.Fatalf("instance did not confirm projection loaded %t digest %t sequence %t revision %t",
+					application["state"] == "loaded", application["normalized_digest"] == p.NormalizedDigest,
+					application["config_seq"] == float64(cfg.ConfigSeq), application["capability_revision"] == float64(caps.Revision))
+			}
+		}
+		return *caps
 	}
-	if len(caps.MCP) != 1 || caps.MCP[0].Headers[0].Value != "Bearer jira-secret" || !caps.MCP[0].Headers[0].Secret ||
-		caps.MCP[0].Agents[0] != "claude-code" {
-		t.Fatalf("mcp payload: %+v", caps.MCP)
+	checkJira := func(caps runtimeagent.Capabilities) {
+		t.Helper()
+		if len(caps.MCP) != 1 || len(caps.PolicyMCPs) != 1 || !caps.PolicyMCPs[0].Enabled || caps.PolicyMCPs[0].Name != "jira" {
+			t.Fatal("expected a single enabled Jira server")
+		}
+		m := caps.MCP[0]
+		if m.ID != jira || m.Name != "jira" || m.Kind != "remote" || m.URL != "https://mcp.example.com" ||
+			m.Transport != "streamable_http" || !slices.Equal(m.Agents, agents) || len(m.Headers) != 1 ||
+			m.Headers[0].Name != "Authorization" || m.Headers[0].Value != "Bearer jira-secret" || !m.Headers[0].Secret {
+			t.Fatal("incorrect Jira transport, agent scope or credential delivery")
+		}
+	}
+	caps := confirmed(0)
+	checkJira(caps)
+	if !projected {
+		lp.checkLegacyDelivery(t, inst, "startup", caps.Revision)
+	}
+	if len(caps.Skills) != 1 || caps.Skills[0].Name != "review" || len(caps.Skills[0].Zip) == 0 || len(caps.Plugins) != 0 {
+		t.Fatal("startup must include the review skill archive and no plugins")
 	}
 	if auditCount(t, "useCapabilitySecrets", inst, "success") != 1 {
 		t.Fatal("decrypting capability secrets must be audited")
 	}
+	if projected {
+		before := f.rt.pushes.Load()
+		expect(t, c.do(http.MethodPatch, "/agent-plugins/"+plugin, map[string]any{"description": "reviewed"}, bearer(w.adminA), h), http.StatusOK, "")
+		eventually(t, "same-revision managed capability push", func() bool {
+			return f.rt.pushes.Load() > before
+		})
+		pushed := f.rt.lastCapabilities()
+		checkJira(pushed)
+		if pushed.Revision != caps.Revision || len(pushed.Plugins) != 0 || len(pushed.Skills) != 1 {
+			t.Fatal("metadata update changed the managed capability payload")
+		}
+	}
 
+	firstRevision := caps.Revision
+	firstConfig := f.rt.configs.Load()
 	pushes := f.rt.pushes.Load()
+	awaitDelivery := func(change string, matches func(runtimeagent.Capabilities) bool) {
+		t.Helper()
+		if projected {
+			if caps.Revision == firstRevision {
+				eventually(t, "automatic restart for first capability change", func() bool {
+					return f.rt.configs.Load() > firstConfig
+				})
+			} else {
+				eventually(t, "managed capability restart requested", func() bool {
+					return lp.instance(w.memberA, inst).str("capability_restart_required_at") != ""
+				})
+				expect(t, c.do(http.MethodPost, "/instances/"+inst+":restart", nil, bearer(w.memberA), h), http.StatusAccepted, "")
+			}
+			caps = confirmed(caps.Revision)
+		} else {
+			lp.checkLegacyDelivery(t, inst, change, caps.Revision)
+			eventually(t, "legacy push after "+change, func() bool {
+				view := lp.instance(w.memberA, inst)
+				if view.str("state") != "running" || view.str("capability_restart_required_at") != "" {
+					t.Fatal("unrestricted legacy capability change unexpectedly required a restart")
+				}
+				next := f.rt.lastCapabilities()
+				return f.rt.pushes.Load() > pushes && next.Revision > caps.Revision && matches(next)
+			})
+			caps = f.rt.lastCapabilities()
+			lp.checkLegacyDelivery(t, inst, change, caps.Revision)
+			pushes = f.rt.pushes.Load()
+		}
+		checkJira(caps)
+		if !matches(caps) {
+			t.Fatalf("incorrect capability delivery after %s", change)
+		}
+	}
 	expect(t, c.do(http.MethodPatch, "/instances/"+inst+"/capabilities", map[string]any{"items": []map[string]any{
 		{"capability_type": "plugin", "capability_id": plugin, "enabled": true},
 	}}, bearer(w.memberA), h), http.StatusOK, "")
-	eventually(t, "capabilities pushed", func() bool { return f.rt.pushes.Load() > pushes })
-	got := f.rt.lastCapabilities()
-	if len(got.Plugins) != 1 || got.Plugins[0].Tag != "0.3.0-og.1" || got.Plugins[0].Env["SCANNER_TOKEN"] != "scan-secret" || len(got.Plugins[0].Zip) == 0 {
-		t.Fatalf("plugin push: %+v", got.Plugins)
-	}
+	awaitDelivery("plugin enablement", func(next runtimeagent.Capabilities) bool {
+		return len(next.Plugins) == 1 && next.Plugins[0].Tag == "0.3.0-og.1" &&
+			next.Plugins[0].Env["SCANNER_TOKEN"] == "scan-secret" && len(next.Plugins[0].Zip) > 0
+	})
 
 	ctx := context.Background()
 	if err := db.WithTenant(ctx, w.tenantA, "", func(q *sqlc.Queries) error {
@@ -451,35 +571,34 @@ func TestCapabilityDelivery(t *testing.T) {
 	}); err != nil {
 		t.Fatal(err)
 	}
-	pushes = f.rt.pushes.Load()
 	expect(t, c.do(http.MethodPatch, "/agent-plugins/"+plugin, map[string]any{"description": "trigger reconciliation"}, bearer(w.adminA), h), http.StatusOK, "")
-	eventually(t, "invalid plugin removed", func() bool {
-		return f.rt.pushes.Load() > pushes && len(f.rt.lastCapabilities().Plugins) == 0
+	awaitDelivery("plugin invalidation", func(next runtimeagent.Capabilities) bool {
+		return len(next.Plugins) == 0
 	})
+	if projected && !slices.Contains(f.rt.eventSnapshot(), "revoke_capabilities") {
+		t.Fatal("missing revocation of the invalid plugin's previous grant")
+	}
 	r = c.do(http.MethodGet, "/audit-logs?action=useCapabilitySecrets&resource_id="+inst, nil, bearer(w.adminA), h)
 	expect(t, r, http.StatusOK, "")
 	params := r.body["items"].([]any)[0].(map[string]any)["params"].(map[string]any)
 	if skipped, ok := params["skipped_plugin_ids"].([]any); !ok || len(skipped) != 1 || skipped[0] != plugin {
-		t.Fatalf("missing skipped plugin audit: %v", params)
+		t.Fatal("missing skipped plugin audit")
 	}
-	pushes = f.rt.pushes.Load()
 	expect(t, c.do(http.MethodPatch, "/agent-plugins/"+plugin, map[string]any{"secret_refs": []map[string]any{{"env_name": "SCANNER_TOKEN", "secret_id": scanner}}}, bearer(w.adminA), h), http.StatusOK, "")
-	eventually(t, "repaired plugin delivered", func() bool {
-		ps := f.rt.lastCapabilities().Plugins
-		return f.rt.pushes.Load() > pushes && len(ps) == 1 && ps[0].Env["SCANNER_TOKEN"] == "scan-secret"
+	awaitDelivery("plugin repair", func(next runtimeagent.Capabilities) bool {
+		return len(next.Plugins) == 1 && next.Plugins[0].Env["SCANNER_TOKEN"] == "scan-secret"
 	})
 
-	pushes = f.rt.pushes.Load()
 	expect(t, c.do(http.MethodPatch, "/skills/"+skill, map[string]any{"status": "blocked"}, bearer(w.adminA), h), http.StatusOK, "")
-	eventually(t, "push after block", func() bool { return f.rt.pushes.Load() > pushes && len(f.rt.lastCapabilities().Skills) == 0 })
+	awaitDelivery("skill block", func(next runtimeagent.Capabilities) bool {
+		return len(next.Skills) == 0
+	})
 
-	pushes = f.rt.pushes.Load()
 	r = c.upload("/agent-plugins/"+plugin+"/versions", zipOf(t, map[string]string{".claude-plugin/plugin.json": `{"name":"sec","version":"0.4.0"}`}), bearer(w.adminA), h)
 	expect(t, r, http.StatusCreated, "")
 	post("/agent-plugins/"+plugin+"/versions/"+r.str("id")+":approve", nil)
-	eventually(t, "push after approve", func() bool {
-		ps := f.rt.lastCapabilities().Plugins
-		return f.rt.pushes.Load() > pushes && len(ps) == 1 && ps[0].Tag == "0.4.0-og.2"
+	awaitDelivery("version approval", func(next runtimeagent.Capabilities) bool {
+		return len(next.Plugins) == 1 && next.Plugins[0].Tag == "0.4.0-og.2" && len(next.Plugins[0].Zip) > 0
 	})
 }
 
@@ -493,9 +612,11 @@ func TestManagedOnlyCapabilities(t *testing.T) {
 	expect(t, r, http.StatusAccepted, "")
 	instanceID := instOf(r)["id"].(string)
 	lp.waitState(t, instanceID, "running")
-	if caps := f.rt.lastConfig().Capabilities; caps == nil || caps.ManagedOnly {
-		t.Fatalf("default policy must allow personal capabilities: %+v", caps)
+	initial := f.rt.lastConfig().Capabilities
+	if initial == nil || initial.ManagedOnly {
+		t.Fatal("default policy must allow personal capabilities")
 	}
+	lp.checkLegacyDelivery(t, instanceID, "personal startup", initial.Revision)
 	listManagedOnly := func(want bool) {
 		t.Helper()
 		r := c.do(http.MethodGet, "/instances/"+instanceID+"/capabilities", nil, bearer(w.memberA), h)
@@ -518,9 +639,13 @@ func TestManagedOnlyCapabilities(t *testing.T) {
 	}
 	pushes := f.rt.pushes.Load()
 	expect(t, updatePolicy(false), http.StatusOK, "")
+	lp.checkLegacyDelivery(t, instanceID, "disable personal", initial.Revision)
 	eventually(t, "managed-only policy delivered", func() bool {
-		return f.rt.pushes.Load() > pushes && f.rt.lastCapabilities().ManagedOnly
+		next := f.rt.lastCapabilities()
+		return f.rt.pushes.Load() > pushes && next.ManagedOnly && next.Revision > initial.Revision
 	})
+	managed := f.rt.lastCapabilities()
+	lp.checkLegacyDelivery(t, instanceID, "managed only", managed.Revision)
 	listManagedOnly(true)
 	expect(t, c.do(http.MethodGet, "/instances/"+instanceID+"/capabilities", nil, bearer(w.memberB), tenantHeader(w.slugB)),
 		http.StatusNotFound, "NOT_FOUND")
@@ -551,8 +676,10 @@ func TestManagedOnlyCapabilities(t *testing.T) {
 	pushes = f.rt.pushes.Load()
 	expect(t, updatePolicy(true), http.StatusOK, "")
 	eventually(t, "personal capabilities allowed again", func() bool {
-		return f.rt.pushes.Load() > pushes && !f.rt.lastCapabilities().ManagedOnly
+		next := f.rt.lastCapabilities()
+		return f.rt.pushes.Load() > pushes && !next.ManagedOnly && next.Revision > managed.Revision
 	})
+	lp.checkLegacyDelivery(t, instanceID, "enable personal", f.rt.lastCapabilities().Revision)
 	listManagedOnly(false)
 	if count := auditCount(t, "removeUnmanagedCapabilities", instanceID, "success"); count != 1 {
 		t.Fatalf("empty removal results must not emit audits, got %d", count)
@@ -573,9 +700,11 @@ func TestManagedOnlyCapabilitiesAtStartup(t *testing.T) {
 	expect(t, r, http.StatusAccepted, "")
 	instanceID := instOf(r)["id"].(string)
 	lp.waitState(t, instanceID, "running")
-	if caps := f.rt.lastConfig().Capabilities; caps == nil || !caps.ManagedOnly {
-		t.Fatalf("startup must enforce tenant managed-only policy: %+v", caps)
+	caps := f.rt.lastConfig().Capabilities
+	if caps == nil || !caps.ManagedOnly {
+		t.Fatal("startup must enforce tenant managed-only policy")
 	}
+	lp.checkLegacyDelivery(t, instanceID, "managed startup", caps.Revision)
 	r = c.do(http.MethodGet, "/instances/"+instanceID+"/capabilities", nil, bearer(w.memberA), h)
 	expect(t, r, http.StatusOK, "")
 	if r.body["managed_only"] != true {

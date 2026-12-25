@@ -1,0 +1,298 @@
+package vercel
+
+import (
+	"context"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"maps"
+	"net/http"
+	"net/url"
+	"strconv"
+	"strings"
+	"time"
+
+	"github.com/opengent7/opengent/server/internal/provider"
+	"github.com/opengent7/opengent/server/internal/provider/sandbox"
+)
+
+const (
+	maxSnapshotPages = 100
+	maxSnapshots     = maxSnapshotPages * 50
+)
+
+var errSnapshotBusy = errors.New("vercel: snapshot is still changing")
+
+func (s apiSnapshot) matchesScope(t sandbox.Target, name string) bool {
+	return validHandle(s.ID) && validHandle(s.SourceSessionID) &&
+		(s.SandboxName == nil || *s.SandboxName == name) &&
+		(s.TeamID == nil || *s.TeamID == t.Options[OptionTeamID]) &&
+		(s.ProjectID == nil || *s.ProjectID == t.Options[OptionProjectID]) &&
+		(s.Region == "" || t.Options[OptionRegion] == "" || s.Region == t.Options[OptionRegion])
+}
+
+func (d *Driver) snapshots(ctx context.Context, t sandbox.Target, name string) (map[string]string, error) {
+	sources := make(map[string]string)
+	seen := make(map[string]bool)
+	cursors := make(map[string]bool)
+	q := url.Values{"project": {t.Options[OptionProjectID]}, "name": {name}, "limit": {"50"}}
+	for range maxSnapshotPages {
+		var res struct {
+			Snapshots  []apiSnapshot `json:"snapshots"`
+			Pagination struct {
+				Count *int            `json:"count"`
+				Next  json.RawMessage `json:"next"`
+			} `json:"pagination"`
+		}
+		if err := d.do(ctx, t, http.MethodGet, "/v2/sandboxes/snapshots", q, nil, &res); err != nil {
+			return nil, fmt.Errorf("vercel: list snapshots of sandbox %s: %w", name, err)
+		}
+		if res.Snapshots == nil || len(res.Snapshots) > 50 || len(res.Pagination.Next) == 0 ||
+			res.Pagination.Count == nil || *res.Pagination.Count != len(res.Snapshots) {
+			return nil, fmt.Errorf("%w: invalid snapshot page", ErrOwnership)
+		}
+		for _, s := range res.Snapshots {
+			if !s.matchesScope(t, name) {
+				return nil, fmt.Errorf("%w: snapshot scope or handle", ErrOwnership)
+			}
+			if seen[s.ID] {
+				return nil, fmt.Errorf("%w: duplicate snapshot", ErrOwnership)
+			}
+			seen[s.ID] = true
+			switch s.Status {
+			case "deleted":
+				continue
+			case "created", "ready":
+				sources[s.ID] = s.SourceSessionID
+			case "creating", "pending", "deleting", "snapshotting":
+				return nil, errSnapshotBusy
+			default:
+				return nil, fmt.Errorf("%w: unknown snapshot status", ErrOwnership)
+			}
+		}
+		next := string(res.Pagination.Next)
+		if next == "null" || next == `""` {
+			return sources, nil
+		}
+		if next[0] == '"' {
+			if err := json.Unmarshal(res.Pagination.Next, &next); err != nil || strings.TrimSpace(next) == "" || len(next) > 4096 {
+				return nil, fmt.Errorf("%w: invalid snapshot cursor", ErrOwnership)
+			}
+		} else if _, err := strconv.ParseUint(next, 10, 64); err != nil {
+			return nil, fmt.Errorf("%w: invalid numeric snapshot cursor", ErrOwnership)
+		}
+		if cursors[next] {
+			return nil, fmt.Errorf("%w: snapshot pagination loop", ErrOwnership)
+		}
+		cursors[next] = true
+		q.Set("cursor", next)
+	}
+	return nil, fmt.Errorf("%w: snapshot pagination exceeded %d pages", ErrOwnership, maxSnapshotPages)
+}
+
+func (d *Driver) Delete(ctx context.Context, t sandbox.Target, req provider.DeleteRequest) error {
+	if req.KeepData {
+		return provider.ErrDataNotProtected
+	}
+	wait := d.PurgeWait
+	if wait <= 0 {
+		wait = time.Minute
+	}
+	ctx, cancel := context.WithTimeout(ctx, wait)
+	defer cancel()
+	r, release, err := d.acquire(ctx, t, req.Instance)
+	if err != nil {
+		return err
+	}
+	defer release()
+	if err := r.purge(ctx); err != nil {
+		return fmt.Errorf("%w: %w", ErrDataCleanupRequired, err)
+	}
+	return nil
+}
+
+type deleteProgress struct {
+	session           string
+	primaryAccepted   bool
+	finalSnapshot     string
+	acceptedSnapshots map[string]bool
+}
+
+func (r *resource) purge(ctx context.Context) error {
+	progress := &deleteProgress{session: r.proof.Session, acceptedSnapshots: make(map[string]bool)}
+	failures := 0
+	backoff := r.d.interval()
+	for {
+		done, err := r.deleteStep(ctx, progress)
+		if done {
+			return err
+		}
+		wait := r.d.interval()
+		switch {
+		case err == nil:
+			failures = 0
+			backoff = r.d.interval()
+		case isBusy(err) || isConflict(err) || errors.Is(err, errSnapshotBusy):
+			wait = backoff
+			backoff = min(backoff*2, 5*time.Second)
+		default:
+			e, ok := asAPI(err)
+			if !ok || failures >= 2 || (e.Status < 500 && e.Status != http.StatusTooManyRequests) || e.RetryAfter > maxRetryAfter {
+				return err
+			}
+			failures++
+			wait = max(e.RetryAfter, wait)
+		}
+		if err := r.d.sleepFor(ctx, wait, "waiting for verified deletion"); err != nil {
+			return err
+		}
+	}
+}
+
+func (r *resource) deleteStep(ctx context.Context, progress *deleteProgress) (bool, error) {
+	if err := r.checkRevision(ctx); err != nil {
+		return false, err
+	}
+	p := &r.proof
+	s, err := r.get(ctx)
+	if err != nil {
+		return false, err
+	}
+	if s != nil {
+		if p.Removed {
+			return false, fmt.Errorf("%w: sandbox reappeared after deletion", ErrOwnership)
+		}
+		if progress.session != "" && progress.session != s.Sandbox.CurrentSessionID {
+			return false, fmt.Errorf("%w: session changed during cleanup", ErrOwnership)
+		}
+		progress.session = s.Sandbox.CurrentSessionID
+		if err := r.bind(ctx, s, false); err != nil {
+			return false, err
+		}
+		if progress.primaryAccepted {
+			return false, nil
+		}
+		p.Deleting = true
+		if err := r.saveBound(ctx, s); err != nil {
+			return false, err
+		}
+		if err := r.recheck(ctx, s); err != nil {
+			return false, err
+		}
+		q := url.Values{"projectId": {p.Scope.Project}}
+		if s.Sandbox.Status == "stopped" {
+			q.Set("deleteOrphanSnapshots", "true")
+		}
+		var ack struct {
+			Sandbox *apiSandbox `json:"sandbox"`
+		}
+		err = r.d.do(ctx, r.t, http.MethodDelete, "/v2/sandboxes/"+url.PathEscape(p.Scope.Name), q, nil, &ack)
+		if err != nil {
+			if isNotFound(err) {
+				return false, nil
+			}
+			return false, err
+		}
+		if sb := ack.Sandbox; sb != nil {
+			if err := p.Scope.verifySandbox(*sb); err != nil || sb.CurrentSessionID != p.Session ||
+				s.Sandbox.Status == "stopped" && sb.CurrentSnapshotID != p.Snapshot {
+				return false, fmt.Errorf("%w: wrong sandbox in deletion response", ErrOwnership)
+			}
+			if sb.CurrentSnapshotID != p.Snapshot {
+				progress.finalSnapshot = sb.CurrentSnapshotID
+			}
+		}
+		progress.primaryAccepted = true
+		return false, nil
+	}
+	snaps, err := r.d.snapshots(ctx, r.t, p.Scope.Name)
+	if err != nil {
+		return false, err
+	}
+	if r.raw == nil && len(snaps) > 0 {
+		return false, fmt.Errorf("%w: unproven orphan snapshots", ErrOwnership)
+	}
+	if progress.finalSnapshot != "" {
+		if snaps[progress.finalSnapshot] != progress.session {
+			return false, fmt.Errorf("%w: final snapshot does not match deletion response", ErrOwnership)
+		}
+		progress.finalSnapshot = ""
+	}
+	if current, err := r.get(ctx); err != nil || current != nil {
+		if err != nil {
+			return false, err
+		}
+		return false, fmt.Errorf("%w: sandbox reappeared during cleanup", ErrOwnership)
+	}
+	p.Deleting, p.Removed = true, true
+	if err := r.verifySnapshots(snaps, ""); err != nil {
+		return false, err
+	}
+	if r.raw != nil {
+		if err := r.save(ctx); err != nil {
+			return false, err
+		}
+	}
+	remaining, err := r.d.snapshots(ctx, r.t, p.Scope.Name)
+	if err != nil {
+		return false, err
+	}
+	if !maps.Equal(remaining, snaps) {
+		return false, r.verifySnapshots(remaining, "")
+	}
+	if len(snaps) == 0 {
+		return true, r.replace(ctx, nil)
+	}
+	if err := r.checkRevision(ctx); err != nil {
+		return false, err
+	}
+	for id := range snaps {
+		if progress.acceptedSnapshots[id] {
+			continue
+		}
+		var ack struct {
+			Snapshot *apiSnapshot `json:"snapshot"`
+		}
+		err := r.d.do(ctx, r.t, http.MethodDelete, "/v2/sandboxes/snapshots/"+url.PathEscape(id), nil, nil, &ack)
+		if err != nil {
+			if isNotFound(err) {
+				return false, nil
+			}
+			return false, err
+		}
+		if snap := ack.Snapshot; snap != nil && (snap.ID != id || snap.SourceSessionID != snaps[id] || !snap.matchesScope(r.t, p.Scope.Name)) {
+			return false, fmt.Errorf("%w: wrong snapshot in deletion response", ErrOwnership)
+		}
+		progress.acceptedSnapshots[id] = true
+		break
+	}
+	return false, nil
+}
+
+func (d *Driver) VerifyEphemeralAbsent(ctx context.Context, t sandbox.Target, inst provider.Instance, providerHandle string) (bool, error) {
+	r, err := d.resource(ctx, t, inst)
+	if err != nil {
+		return false, err
+	}
+	name := r.proof.Scope.Name
+	if providerHandle != "" && providerHandle != name && providerHandle != r.proof.Session {
+		return false, fmt.Errorf("%w: unknown provider handle", ErrOwnership)
+	}
+	if r.raw != nil {
+		return false, nil
+	}
+	for range 2 {
+		s, err := r.get(ctx)
+		if err != nil || s != nil {
+			return false, err
+		}
+		snaps, err := d.snapshots(ctx, t, name)
+		if err != nil || len(snaps) != 0 {
+			return false, err
+		}
+	}
+	if err := r.checkRevision(ctx); err != nil {
+		return false, err
+	}
+	return true, nil
+}

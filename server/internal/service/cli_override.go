@@ -235,24 +235,18 @@ func sortCLIOverridesBySemverDesc(rows []sqlc.RuntimeCliOverride) {
 	})
 }
 
-func activeOverrideVersionByKey(rows []sqlc.RuntimeCliOverride) map[string]string {
-	sorted := slices.Clone(rows)
-	sortCLIOverridesBySemverDesc(sorted)
-	seen := map[string]bool{}
-	out := map[string]string{}
-	for _, r := range sorted {
-		if seen[r.Driver] {
+func blockedOverrideBuilds(rows []sqlc.RuntimeCliOverride) map[string]domain.AgentBuildBlocks {
+	blocked := make(map[string]domain.AgentBuildBlocks)
+	for _, row := range rows {
+		if row.Status != domain.CLIOverrideStatusBlocked {
 			continue
 		}
-		seen[r.Driver] = true
-		if r.Status != domain.CLIOverrideStatusPublished {
-			continue
+		if blocked[row.Driver] == nil {
+			blocked[row.Driver] = make(domain.AgentBuildBlocks)
 		}
-		if spec, ok := domain.LookupCLIOverrideSpec(r.Driver); ok {
-			out[spec.Key] = r.Version
-		}
+		blocked[row.Driver].Add(row.Version)
 	}
-	return out
+	return blocked
 }
 
 func adapterACPPackageFromDomain(pkgs domain.AgentPackages, registry string) adapter.ACPPackage {
@@ -279,259 +273,425 @@ func adapterACPPackageFromDomain(pkgs domain.AgentPackages, registry string) ada
 }
 
 func (d *CLIOverrideDelivery) InstanceOverridesForConfig(ctx context.Context, inst sqlc.AgentInstance, cfg runtimeagent.ConfigRequest) ([]adapter.CLIOverride, error) {
-	rows, err := d.store.Queries().ListRuntimeCLIOverrides(ctx)
+	if err := d.ApplyInstanceOverridesForConfig(ctx, inst, &cfg); err != nil {
+		return nil, err
+	}
+	return cfg.CLIOverrides, nil
+}
+
+func (d *CLIOverrideDelivery) ApplyInstanceOverridesForConfig(ctx context.Context, inst sqlc.AgentInstance, cfg *runtimeagent.ConfigRequest) error {
+	var result cliDeliveryResult
+	if inst.TenantID == "" {
+		return d.resolveCLIOverrides(ctx, d.store.Queries(), inst, cfg, &result)
+	}
+	err := d.store.WithScope(ctx, store.Scope{TenantID: inst.TenantID}, func(q *sqlc.Queries) error {
+		current, err := q.LockInstance(ctx, sqlc.LockInstanceParams{TenantID: inst.TenantID, ID: inst.ID})
+		if err != nil {
+			return err
+		}
+		if cfg.ImageCLIVersions != nil && !sameImageObservation(inst, current) {
+			return runtimeagent.ErrStaleCapabilities
+		}
+		return d.resolveCLIOverrides(ctx, q, current, cfg, &result)
+	})
 	if err != nil {
-		return nil, fmt.Errorf("list cli overrides for %s: %w", inst.ID, err)
+		return fmt.Errorf("resolve CLI overrides for %s: %w", inst.ID, err)
 	}
-	var rtCtx runtimeVersionContext
-	if rtID := effectiveInstanceRuntimeVersionID(inst); rtID != "" {
-		rv, rvErr := d.store.Queries().GetRuntimeVersionByID(ctx, rtID)
-		if rvErr != nil && !errors.Is(rvErr, pgx.ErrNoRows) {
-			return nil, fmt.Errorf("load runtime %s for cli overrides of %s: %w", rtID, inst.ID, rvErr)
-		}
-		if rvErr == nil {
-			rtCtx = runtimeVersionContextFromRow(rv)
+	result.apply(cfg)
+	return nil
+}
+
+type cliDeliveryResult struct {
+	overrides   []adapter.CLIOverride
+	unavailable map[string]bool
+	unverified  []runtimeagent.AgentPackageSkip
+}
+
+func (r cliDeliveryResult) apply(cfg *runtimeagent.ConfigRequest) {
+	cfg.CLIOverrides = r.overrides
+	cfg.AgentPackageSkips = append(cfg.AgentPackageSkips, r.unverified...)
+	cfg.PreserveCLIOverrides = false
+	if len(r.unavailable) == 0 {
+		return
+	}
+	if !cfg.DriverPolicyEnforced && (r.unavailable[domain.ProviderDriverClaudeAgent] || r.unavailable[domain.ProviderDriverCodex]) {
+		cfg.DriverPolicyEnforced = true
+		cfg.DriverPolicies = []adapter.DriverPolicy{
+			{Driver: domain.ProviderDriverClaudeAgent, Protocol: adapter.GatewayAnthropic},
+			{Driver: domain.ProviderDriverCodex, Protocol: adapter.GatewayResponses},
 		}
 	}
-	sortCLIOverridesBySemverDesc(rows)
-	var allowedDrivers map[string]bool
-	if cfg.DriverPolicyEnforced {
-		allowedDrivers = make(map[string]bool, len(cfg.DriverPolicies)+len(cfg.PersonalLoginDrivers))
-		for _, dp := range cfg.DriverPolicies {
-			allowedDrivers[dp.Driver] = true
-		}
-		for _, drv := range cfg.PersonalLoginDrivers {
-			allowedDrivers[drv] = true
-		}
+	cfg.DriverPolicies = slices.DeleteFunc(slices.Clone(cfg.DriverPolicies), func(dp adapter.DriverPolicy) bool { return r.unavailable[dp.Driver] })
+	cfg.PersonalLoginDrivers = slices.DeleteFunc(slices.Clone(cfg.PersonalLoginDrivers), func(driver string) bool { return r.unavailable[driver] })
+}
+
+func (d *CLIOverrideDelivery) resolveCLIOverrides(ctx context.Context, q *sqlc.Queries, inst sqlc.AgentInstance, cfg *runtimeagent.ConfigRequest, result *cliDeliveryResult) error {
+	rows, err := q.ListRuntimeCLIOverrides(ctx)
+	if err != nil {
+		return err
 	}
-	seenDriver := map[string]bool{}
-	overriddenDriver := map[string]bool{}
-	var out []adapter.CLIOverride
-	for _, r := range rows {
-		if seenDriver[r.Driver] {
-			continue
+	rt, err := loadAgentDeliveryRuntime(ctx, q, inst, agentRuntimeRunning)
+	if err != nil {
+		return err
+	}
+	rt.observeImage(cfg.ImageCLIVersions)
+	var catalog agentDeliveryCatalog
+	var tenant domain.TenantAgentPackagePolicy
+	var source string
+	result.unavailable = map[string]bool{}
+	if inst.TenantID != "" {
+		var settings domain.AgentPackageSettings
+		settings, tenant, err = loadAgentPackagePolicies(ctx, q, inst.TenantID)
+		if err != nil {
+			return err
 		}
-		spec, ok := domain.LookupCLIOverrideSpec(r.Driver)
-		if !ok {
-			continue
+		source = domain.EffectiveAgentCLISource(settings, tenant)
+		catalog, err = loadAgentDeliveryCatalog(ctx, q, inst.TenantID, rows)
+		if err != nil {
+			return err
 		}
-		if constraint := rtCtx.constraints[spec.Key]; constraint != "" && !domain.CLIOverrideSatisfiesRuntimeConstraint(r.Version, constraint) {
-			continue
+		drivers, err := agentDeliveryDrivers(ctx, q, inst)
+		if err != nil {
+			return err
 		}
-		seenDriver[r.Driver] = true
-		if r.Status != domain.CLIOverrideStatusPublished {
-			continue
-		}
-		if allowedDrivers != nil && !allowedDrivers[r.Driver] {
-			continue
-		}
-		var pkgs domain.AgentPackages
-		if err := json.Unmarshal(r.Packages, &pkgs); err != nil {
-			if d.logger != nil {
-				d.logger.WarnContext(ctx, "skip invalid cli override packages", "override_id", r.ID, "driver", r.Driver, "error", err)
+		for _, def := range domain.ProviderCatalog() {
+			if _, ok := domain.LookupCLIOverrideSpec(def.Driver); ok && (!drivers[def.Driver] || len(rt.platforms) == 0) {
+				result.unavailable[def.Driver] = true
 			}
+		}
+	}
+	var allowed map[string]bool
+	if cfg.DriverPolicyEnforced || inst.TenantID != "" {
+		allowed = make(map[string]bool, len(cfg.DriverPolicies)+len(cfg.PersonalLoginDrivers))
+		if cfg.DriverPolicyEnforced {
+			for _, dp := range cfg.DriverPolicies {
+				allowed[dp.Driver] = true
+			}
+		} else {
+			allowed[domain.ProviderDriverClaudeAgent] = true
+			allowed[domain.ProviderDriverCodex] = true
+		}
+		for _, driver := range cfg.PersonalLoginDrivers {
+			allowed[driver] = true
+		}
+	}
+	var filter *agentDeliveryCatalog
+	if inst.TenantID != "" {
+		filter = &catalog
+	}
+	overridden := map[string]bool{}
+	for _, row := range selectCLIOverrides(rows, rt, filter) {
+		if result.unavailable[row.Driver] || (allowed != nil && !allowed[row.Driver]) {
 			continue
 		}
-		overriddenDriver[spec.Driver] = true
-		out = append(out, adapter.CLIOverride{
-			Driver:  spec.Driver,
-			Key:     spec.Key,
-			Version: r.Version,
-			Bin:     spec.Bin,
-			Package: adapterACPPackageFromDomain(pkgs, d.registry),
+		spec, _ := domain.LookupCLIOverrideSpec(row.Driver)
+		v := sqlc.AgentVersion{ID: row.ID, Version: row.Version, Packages: row.Packages}
+		pkgs, err := PackagesOf(v)
+		if err != nil || pkgs.Empty() {
+			continue
+		}
+		overridden[spec.Driver] = true
+		result.overrides = append(result.overrides, adapter.CLIOverride{
+			Driver: spec.Driver, Key: spec.Key, Version: row.Version, Bin: spec.Bin, Package: adapterACPPackageFromDomain(pkgs, d.registry),
 		})
 	}
 	if inst.TenantID == "" {
-		return out, nil
+		result.apply(cfg)
+		return nil
 	}
-	managed, err := d.managedOverridesForConfig(ctx, inst, allowedDrivers, overriddenDriver)
-	if err != nil {
-		return nil, err
+	if source != domain.AgentCLISourceManaged {
+		replacements := map[string]string{}
+		for _, pkg := range cfg.AgentPackages {
+			replacements[pkg.Key] = pkg.Version
+		}
+		for _, override := range result.overrides {
+			replacements[override.Key] = override.Version
+		}
+		return result.checkCLIInventory(catalog, rt, source, replacements)
 	}
-	return append(out, managed...), nil
-}
-
-func (d *CLIOverrideDelivery) managedOverridesForConfig(
-	ctx context.Context,
-	inst sqlc.AgentInstance,
-	allowedDrivers map[string]bool,
-	overriddenDriver map[string]bool,
-) ([]adapter.CLIOverride, error) {
-	var out []adapter.CLIOverride
-	err := d.store.WithScope(ctx, store.Scope{TenantID: inst.TenantID}, func(q *sqlc.Queries) error {
-		settings, tenantPolicy, err := loadAgentPackagePolicies(ctx, q, inst.TenantID)
-		if err != nil {
-			return err
+	prev := domain.ParseMemberAgentVersions(inst.ResolvedAgentVersions)
+	next := maps.Clone(prev)
+	member := domain.ParseMemberAgentVersions(inst.AgentVersions)
+	allowChoice := tenant.MemberVersionChoice || domain.IsEphemeral(inst.DataClass)
+	var changes []map[string]any
+	for _, a := range catalog.agents {
+		spec, ok := domain.LookupCLIOverrideSpecByKey(a.Key)
+		if a.Kind != domain.AgentKindBuiltin || !ok || overridden[spec.Driver] || (!result.unavailable[spec.Driver] && allowed != nil && !allowed[spec.Driver]) {
+			continue
 		}
-		if domain.EffectiveAgentCLISource(settings, tenantPolicy) != domain.AgentCLISourceManaged {
-			return nil
-		}
-		var rtCtx runtimeVersionContext
-		if rtID := effectiveInstanceRuntimeVersionID(inst); rtID != "" {
-			rv, err := q.GetRuntimeVersionByID(ctx, rtID)
-			if err != nil && !errors.Is(err, pgx.ErrNoRows) {
+		agentVersions := versionsForAgent(catalog.versions, a.ID)
+		var plan agentDeliveryPlan
+		if !result.unavailable[spec.Driver] {
+			plan, err = catalog.deliveryPlan(a, agentVersions, rt, nil, true)
+			if err != nil {
 				return err
 			}
-			if err == nil {
-				rtCtx = runtimeVersionContextFromRow(rv)
-			}
 		}
-		agents, err := q.ListAgentDefinitions(ctx)
-		if err != nil {
-			return err
+		selected, recorded := agentVersionPreferences(member[a.Key], prev[a.Key], allowChoice)
+		res, reason := plan.resolve(selected, recorded, true)
+		if res.Source == domain.VersionSourceNone {
+			delete(next, a.Key)
+			result.unavailable[spec.Driver] = true
+		} else {
+			next[a.Key] = res.Candidate.Version
 		}
-		taRows, err := q.ListTenantAgents(ctx, inst.TenantID)
-		if err != nil {
-			return err
-		}
-		byAgent := make(map[string]sqlc.TenantAgent, len(taRows))
-		for _, r := range taRows {
-			byAgent[r.AgentID] = r
-		}
-		allVersions, err := q.ListAllAgentVersions(ctx)
-		if err != nil {
-			return err
-		}
-		verByID := make(map[string]sqlc.AgentVersion, len(allVersions))
-		for _, v := range allVersions {
-			verByID[v.ID] = v
-		}
-
-		persistedInst, getErr := q.LockInstance(ctx, sqlc.LockInstanceParams{TenantID: inst.TenantID, ID: inst.ID})
-		hasPersisted := getErr == nil
-		if getErr != nil && !errors.Is(getErr, pgx.ErrNoRows) {
-			return getErr
-		}
-		prevResolved := domain.ParseMemberAgentVersions(inst.ResolvedAgentVersions)
-		rawMemberBytes := inst.AgentVersions
-		dataClass := inst.DataClass
-		if hasPersisted {
-			prevResolved = domain.ParseMemberAgentVersions(persistedInst.ResolvedAgentVersions)
-			rawMemberBytes = persistedInst.AgentVersions
-			dataClass = persistedInst.DataClass
-		}
-		nextResolved := maps.Clone(prevResolved)
-		rawMember := domain.ParseMemberAgentVersions(rawMemberBytes)
-		allowInstanceChoice := tenantPolicy.MemberVersionChoice || domain.IsEphemeral(dataClass)
-		member := map[string]string{}
-		if allowInstanceChoice {
-			member = rawMember
-		}
-
-		for _, a := range agents {
-			if a.Kind != domain.AgentKindBuiltin {
-				continue
-			}
-			spec, ok := domain.LookupCLIOverrideSpecByKey(a.Key)
-			if !ok {
-				continue
-			}
-			if allowedDrivers != nil && !allowedDrivers[spec.Driver] {
-				continue
-			}
-			if overriddenDriver[spec.Driver] {
-				continue
-			}
-			policy, err := domain.ParseAgentVersionPolicy(a.VersionPolicy)
-			if err != nil {
-				policy = domain.DefaultAgentVersionPolicy()
-			}
-			row, configured := byAgent[a.ID]
-			channel, versionRange, pinnedID, upgradePolicy := "stable", "", "", domain.TenantAgentUpgradeKeep
-			if configured {
-				if row.Channel != "" {
-					channel = row.Channel
+		if res.Source == domain.VersionSourceVersion {
+			for _, v := range agentVersions {
+				if v.ID != res.Candidate.ID {
+					continue
 				}
-				versionRange = row.VersionRange
-				if row.PinnedVersionID.Valid {
-					pinnedID = row.PinnedVersionID.String
-				}
-				upgradePolicy = domain.NormalizeTenantAgentUpgradePolicy(row.UpgradePolicy)
-			}
-			agentVers := versionsForAgent(allVersions, a.ID)
-			imageVer := rtCtx.installedCLIs[a.Key]
-			recordedVer := prevResolved[a.Key]
-			if !allowInstanceChoice && recordedVer != "" && recordedVer == rawMember[a.Key] {
-				recordedVer = ""
-			}
-
-			res := domain.ResolveAgentVersion(domain.AgentVersionResolveInput{
-				Candidates:        buildAgentCandidates(agentVers, imageVer),
-				PlatformRange:     policy.Range,
-				TenantRange:       versionRange,
-				PinnedVersionID:   pinnedID,
-				Channel:           channel,
-				RuntimeVersion:    rtCtx.version,
-				RuntimeConstraint: rtCtx.constraints[a.Key],
-				UpgradePolicy:     upgradePolicy,
-				RecordedVersion:   recordedVer,
-				MemberVersion:     member[a.Key],
-			})
-			if res.RecordedInvalid && hasPersisted {
-				if err := lifecycle.EmitInstanceWarning(ctx, q, persistedInst, map[string]any{
-					"code":             lifecycle.WarningAgentVersionChanged,
-					"agent":            a.Key,
-					"previous_version": recordedVer,
-					"version":          res.Candidate.Version,
-					"reason":           res.Warning,
-				}); err != nil {
+				pkgs, err := PackagesOf(v)
+				if err != nil {
 					return err
 				}
+				result.overrides = append(result.overrides, adapter.CLIOverride{
+					Driver: spec.Driver, Key: spec.Key, Version: v.Version, Bin: spec.Bin, Package: adapterACPPackageFromDomain(pkgs, d.registry),
+				})
+				break
 			}
-			if res.Source == domain.VersionSourceFallbackImage || res.Source == domain.VersionSourceNone {
-				if hasPersisted {
-					if err := lifecycle.EmitInstanceWarning(ctx, q, persistedInst, map[string]any{
-						"code":   lifecycle.WarningAgentPackageUnavailable,
-						"agent":  a.Key,
-						"reason": res.Warning,
-					}); err != nil {
-						return err
-					}
-				}
-				continue
-			}
-			if res.Candidate.Version != "" {
-				nextResolved[a.Key] = res.Candidate.Version
-			}
-			if res.Source != domain.VersionSourceVersion {
-				continue
-			}
-			verRow, ok := verByID[res.Candidate.ID]
-			if !ok {
-				continue
-			}
-			pkgs, err := PackagesOf(verRow)
-			if err != nil || pkgs.Empty() {
-				if hasPersisted {
-					if err := lifecycle.EmitInstanceWarning(ctx, q, persistedInst, map[string]any{
-						"code":    lifecycle.WarningAgentPackageUnavailable,
-						"agent":   a.Key,
-						"version": verRow.Version,
-						"reason":  domain.AgentPackageNotFetched,
-					}); err != nil {
-						return err
-					}
-				}
-				continue
-			}
-			out = append(out, adapter.CLIOverride{
-				Driver:  spec.Driver,
-				Key:     spec.Key,
-				Version: verRow.Version,
-				Bin:     spec.Bin,
-				Package: adapterACPPackageFromDomain(pkgs, d.registry),
-			})
 		}
-
-		if hasPersisted {
-			if err := persistResolvedAgentVersions(ctx, q, d.audit, inst, "cli_override", prevResolved, nextResolved); err != nil {
+		cause := plan.changeReason(selected, recorded, next[a.Key], reason)
+		change, err := agentVersionChange(ctx, q, inst, a.Key, selected, recorded, next[a.Key], cause)
+		if err != nil {
+			return err
+		}
+		if change != nil {
+			changes = append(changes, change)
+		} else if plan.input.Candidates != nil && reason != "" && selected == "" && recorded == "" {
+			if err := lifecycle.EmitInstanceWarning(ctx, q, inst, map[string]any{
+				"code": lifecycle.WarningAgentPackageUnavailable, "agent": a.Key, "reason": reason,
+			}); err != nil {
 				return err
 			}
 		}
-		return nil
-	})
-	if err != nil {
-		return nil, fmt.Errorf("managed cli overrides for %s: %w", inst.ID, err)
 	}
-	return out, nil
+	return persistResolvedAgentVersions(ctx, q, d.audit, inst, "cli_override", prev, next, changes...)
+}
+
+func (r *cliDeliveryResult) checkCLIInventory(catalog agentDeliveryCatalog, rt agentDeliveryRuntime, source string, replacements map[string]string) error {
+	for _, a := range catalog.agents {
+		spec, ok := domain.LookupCLIOverrideSpecByKey(a.Key)
+		if !ok || a.Kind != domain.AgentKindBuiltin || r.unavailable[spec.Driver] {
+			continue
+		}
+		if version, installed := replacements[a.Key]; installed {
+			if !catalog.allowsOverride(a.Key, version, rt.version) || !domain.CLIOverrideSatisfiesRuntimeConstraint(version, rt.agentConstraint(a)) {
+				r.unavailable[spec.Driver] = true
+			}
+			continue
+		}
+		image := rt.installedCLIs[a.Key]
+		if source == domain.AgentCLISourceImage {
+			blocked := domain.BlockedAgentBuilds(buildAgentCandidates(versionsForAgent(catalog.versions, a.ID), ""))
+			overrides := catalog.overrideBlocks[a.ID]
+			if image == "" {
+				if rt.inventoryKnown {
+					r.unavailable[spec.Driver] = true
+				} else if len(overrides) > 0 || len(blocked) > 0 {
+					r.unavailable[spec.Driver] = true
+					r.unverified = append(r.unverified, runtimeagent.AgentPackageSkip{Key: a.Key, Reason: lifecycle.WarningImageCLIUnverified})
+				}
+				continue
+			}
+			if overrides.Contains(image) || blocked.Contains(image) {
+				r.unavailable[spec.Driver] = true
+			}
+			continue
+		}
+		plan, err := catalog.deliveryPlan(a, versionsForAgent(catalog.versions, a.ID), rt, nil, true)
+		if err != nil {
+			return err
+		}
+		plan.input.MemberVersion = image
+		res := domain.ResolveAgentVersion(plan.input)
+		if res.Source != domain.VersionSourceImage {
+			r.unavailable[spec.Driver] = true
+		}
+	}
+	return nil
+}
+
+func filterObservedCLIs(ctx context.Context, q *sqlc.Queries, inst sqlc.AgentInstance, rt agentDeliveryRuntime, cfg *runtimeagent.ConfigRequest, status *runtimeagent.StatusResponse, packages *AgentPackageDelivery) error {
+	settings, tenant, err := loadAgentPackagePolicies(ctx, q, inst.TenantID)
+	if err != nil {
+		return err
+	}
+	source := domain.EffectiveAgentCLISource(settings, tenant)
+	rows, err := q.ListRuntimeCLIOverrides(ctx)
+	if err != nil {
+		return err
+	}
+	catalog, err := loadAgentDeliveryCatalog(ctx, q, inst.TenantID, rows)
+	if err != nil {
+		return err
+	}
+	result := cliDeliveryResult{unavailable: map[string]bool{}}
+	if status != nil {
+		rt.observeImage(status.Manifest.ImageCLIInventory())
+	}
+	if rt.blocked {
+		for _, def := range domain.ProviderCatalog() {
+			if _, ok := domain.LookupCLIOverrideSpec(def.Driver); ok {
+				result.unavailable[def.Driver] = true
+			}
+		}
+		result.apply(cfg)
+		return nil
+	}
+	replacements := map[string]string{}
+	for _, row := range selectCLIOverrides(rows, rt, &catalog) {
+		spec, _ := domain.LookupCLIOverrideSpec(row.Driver)
+		replacements[spec.Key] = row.Version
+	}
+	if status == nil {
+		if err := projectPlannedCLIs(ctx, q, inst, rt, catalog, settings, tenant, packages, replacements); err != nil {
+			return err
+		}
+		if cfg.InstalledCLIs != nil {
+			for key := range replacements {
+				cfg.InstalledCLIs[key] = true
+			}
+		}
+	} else {
+		replacements, err = result.observedVersions(status, source, replacements, blockedOverrideBuilds(rows), catalog, rt)
+		if err != nil {
+			return err
+		}
+	}
+	if err := result.checkCLIInventory(catalog, rt, source, replacements); err != nil {
+		return err
+	}
+	result.apply(cfg)
+	return nil
+}
+
+func (r cliDeliveryResult) observedVersions(status *runtimeagent.StatusResponse, source string, active map[string]string, blocked map[string]domain.AgentBuildBlocks, catalog agentDeliveryCatalog, rt agentDeliveryRuntime) (map[string]string, error) {
+	installed := runtimeagent.InstalledCLIs(nil, true, status.CLIOverrides, status.AgentPackages)
+	versions := map[string]string{}
+	for key := range active {
+		if spec, ok := domain.LookupCLIOverrideSpecByKey(key); ok && !slices.ContainsFunc(status.CLIOverrides, func(st runtimeagent.ACPAgentStatus) bool {
+			return st.Key == key
+		}) {
+			r.unavailable[spec.Driver] = true
+		}
+	}
+	for _, pkg := range status.AgentPackages {
+		_, duplicate := versions[pkg.Key]
+		versions[pkg.Key] = pkg.Version
+		if spec, ok := domain.LookupCLIOverrideSpecByKey(pkg.Key); ok && (duplicate || source != domain.AgentCLISourcePackage) {
+			r.unavailable[spec.Driver] = true
+		}
+	}
+	for _, override := range status.CLIOverrides {
+		key := override.Key
+		versions[key] = override.Version
+		spec, ok := domain.LookupCLIOverrideSpecByKey(key)
+		if !ok {
+			continue
+		}
+		if blocked[spec.Driver].Contains(override.Version) || (active[key] == "" && source != domain.AgentCLISourceManaged) {
+			r.unavailable[spec.Driver] = true
+		}
+	}
+	for key, version := range versions {
+		spec, ok := domain.LookupCLIOverrideSpecByKey(key)
+		if !ok {
+			continue
+		}
+		if !installed[key] {
+			r.unavailable[spec.Driver] = true
+			continue
+		}
+		if emergency := active[key]; emergency != "" {
+			if domain.ValidateVersion(version) != nil || !domain.SameAgentBuildString(emergency, version) {
+				r.unavailable[spec.Driver] = true
+			}
+			continue
+		}
+		if !domain.IsAgentSemver(version) {
+			r.unavailable[spec.Driver] = true
+			continue
+		}
+		allowed, err := catalog.allowsObservedVersion(key, version, rt, source == domain.AgentCLISourceManaged)
+		if err != nil {
+			return nil, err
+		}
+		if !allowed {
+			r.unavailable[spec.Driver] = true
+		}
+	}
+	if rt.inventoryKnown {
+		for _, def := range domain.ProviderCatalog() {
+			if _, ok := domain.LookupCLIOverrideSpec(def.Driver); ok && versions[def.AgentKey] == "" && rt.installedCLIs[def.AgentKey] == "" {
+				r.unavailable[def.Driver] = true
+			}
+		}
+	}
+	return versions, nil
+}
+
+func (c agentDeliveryCatalog) allowsObservedVersion(key, version string, rt agentDeliveryRuntime, managed bool) (bool, error) {
+	for _, a := range c.agents {
+		if a.Key != key || a.Kind != domain.AgentKindBuiltin {
+			continue
+		}
+		versions := versionsForAgent(c.versions, a.ID)
+		plan, err := c.deliveryPlan(a, versions, rt, nil, managed)
+		if err != nil {
+			return false, err
+		}
+		for _, v := range versions {
+			if v.Version == version && plan.eligible[v.ID] {
+				return !managed || managedAgentReady(key, v, rt.platforms), nil
+			}
+		}
+	}
+	return false, nil
+}
+
+func projectPlannedCLIs(ctx context.Context, q *sqlc.Queries, inst sqlc.AgentInstance, rt agentDeliveryRuntime, catalog agentDeliveryCatalog, settings domain.AgentPackageSettings, tenant domain.TenantAgentPackagePolicy, packages *AgentPackageDelivery, replacements map[string]string) error {
+	source := domain.EffectiveAgentCLISource(settings, tenant)
+	if source == domain.AgentCLISourceImage {
+		return nil
+	}
+	managed := source == domain.AgentCLISourceManaged
+	var ready map[string][]sqlc.AgentArtifact
+	if !managed {
+		if packages == nil || domain.MemberVersionNotApplied(source, packages.objects != nil, rt.features, packages.targetType(ctx, inst)) != "" {
+			return nil
+		}
+		var err error
+		ready, err = readyAgentArtifacts(ctx, q, catalog.agents, catalog.versions, rt.platforms)
+		if err != nil {
+			return err
+		}
+	}
+	prev := domain.ParseMemberAgentVersions(inst.ResolvedAgentVersions)
+	member := domain.ParseMemberAgentVersions(inst.AgentVersions)
+	allowChoice := tenant.MemberVersionChoice || domain.IsEphemeral(inst.DataClass)
+	for _, a := range catalog.agents {
+		if a.Kind != domain.AgentKindBuiltin || replacements[a.Key] != "" || (!managed && !slices.Contains(domain.AgentPackageAgents, a.Key)) {
+			continue
+		}
+		plan, err := catalog.deliveryPlan(a, versionsForAgent(catalog.versions, a.ID), rt, ready, managed)
+		if err != nil {
+			return err
+		}
+		selected, recorded := agentVersionPreferences(member[a.Key], prev[a.Key], allowChoice)
+		res, _ := plan.resolve(selected, recorded, managed || domain.EffectiveCompatibleFallback(settings, tenant))
+		if res.Source == domain.VersionSourceVersion {
+			replacements[a.Key] = res.Candidate.Version
+		}
+	}
+	return nil
+}
+
+func agentVersionPreferences(selected, recorded string, allowChoice bool) (string, string) {
+	if allowChoice {
+		return selected, recorded
+	}
+	if domain.SameAgentBuildString(selected, recorded) {
+		recorded = ""
+	}
+	return "", recorded
 }

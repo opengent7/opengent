@@ -5,13 +5,17 @@ package test
 import (
 	"bytes"
 	"context"
+	"crypto/tls"
+	"crypto/x509"
 	"io"
 	"net"
 	"net/http"
 	"net/http/httptest"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 
@@ -40,10 +44,24 @@ func TestModelGatewayRevocation(t *testing.T) {
 		t.Fatal(err)
 	}
 	upstreamCalls := make(chan string, 64)
+	hold := make(chan struct{}, 2)
+	cancelled := make(chan string, 2)
 	upstream := httptest.NewServer(http.HandlerFunc(func(rw http.ResponseWriter, r *http.Request) {
 		_, _ = io.Copy(io.Discard, r.Body)
 		upstreamCalls <- r.URL.Path
 		rw.Header().Set("Content-Type", "text/event-stream")
+		select {
+		case <-hold:
+			_, _ = io.WriteString(rw, ": ping\n\n")
+			rw.(http.Flusher).Flush()
+			select {
+			case <-r.Context().Done():
+				cancelled <- r.URL.Path
+			case <-time.After(8 * time.Second):
+			}
+			return
+		default:
+		}
 		if r.URL.Path == "/v1/messages" {
 			_, _ = rw.Write(fixture)
 			return
@@ -168,16 +186,15 @@ func TestModelGatewayRevocation(t *testing.T) {
 	const gatewayBody = `{"model":"claude-revoke","stream":true,"max_tokens":16,"messages":[{"role":"user","content":"SECRET_PROMPT"}]}`
 	const substituteBody = `{"model":"gpt-test","messages":[{"role":"user","content":"SECRET_PROMPT"}]}`
 	try := func(id *runtimeagent.Identity, gateway bool) (int, error) {
-		t.Helper()
 		client, err := id.CredentialClient("localhost", "")
 		if err != nil {
-			t.Fatal(err)
+			return 0, err
 		}
 		path, body := "/p/"+substituteID+"/chat/completions", substituteBody
 		if gateway {
 			path, body = "/m/anthropic/v1/messages", gatewayBody
 		}
-		req, _ := http.NewRequest(http.MethodPost, "https://"+addr+path, strings.NewReader(body))
+		req, _ := http.NewRequestWithContext(t.Context(), http.MethodPost, "https://"+addr+path, strings.NewReader(body))
 		req.Header.Set("Authorization", "Bearer og-ph-placeholder")
 		resp, err := client.Do(req)
 		if err != nil {
@@ -269,7 +286,37 @@ func TestModelGatewayRevocation(t *testing.T) {
 	setState(inst, "running")
 	expectBoth("woken", identity, ok, ok)
 
+	var streams sync.WaitGroup
+	startStream := func(id *runtimeagent.Identity, gateway bool) {
+		t.Helper()
+		hold <- struct{}{}
+		streams.Go(func() { _, _ = try(id, gateway) })
+		select {
+		case <-upstreamCalls:
+		case <-time.After(5 * time.Second):
+			t.Fatal("credential stream never reached upstream")
+		}
+	}
+	expectCancelled := func(paths ...string) {
+		t.Helper()
+		deadline := time.After(3 * time.Second)
+		var got []string
+		for range paths {
+			select {
+			case path := <-cancelled:
+				got = append(got, path)
+			case <-deadline:
+				t.Fatalf("expected cancelled streams %v, got %v", paths, got)
+			}
+		}
+		streams.Wait()
+		slices.Sort(got)
+		if !slices.Equal(got, paths) {
+			t.Fatalf("expected cancelled streams %v, got %v", paths, got)
+		}
+	}
 	inst3, identity3 := newInstance(memberID)
+	startStream(identity3, false)
 	oldClient, _ := identity3.CredentialClient("localhost", "")
 	before, _ := identity3.Certificate()
 	_, csr, _ := pki.NewKeyAndCSR(inst3)
@@ -281,6 +328,7 @@ func TestModelGatewayRevocation(t *testing.T) {
 	if resp.StatusCode != http.StatusOK || lp.instanceCertSerial(t, inst3) == before.Leaf.SerialNumber.Text(16) {
 		t.Fatalf("renewal: %d", resp.StatusCode)
 	}
+	expectCancelled("/v1/chat/completions")
 	expectBoth("superseded certificate", identity3, denied, denied)
 
 	for _, tc := range []struct {
@@ -350,6 +398,46 @@ func TestModelGatewayRevocation(t *testing.T) {
 	}
 	stop = serve()
 	expectBoth("reconnected", identity, ok, ok)
+
+	pinned, old := newInstance(memberID)
+	revoke := preparePinnedMCPRevocation(t, lp, pinned, "")
+	startStream(old, true)
+	startStream(old, false)
+	revoke()
+	expectBoth("capability revoked", old, denied, denied)
+	expectCancelled("/v1/chat/completions", "/v1/messages")
+	expectBoth("other instance of same owner", identity, ok, ok)
+
+	renewalClient, err := old.CredentialClient("localhost", "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	key, renewalCSR, err := pki.NewKeyAndCSR(pinned)
+	if err != nil {
+		t.Fatal(err)
+	}
+	renewal, err := renewalClient.Post("https://"+addr+"/v1/certificate", "application/pkcs10", bytes.NewReader(renewalCSR))
+	if err != nil {
+		t.Fatal(err)
+	}
+	der, err := io.ReadAll(renewal.Body)
+	_ = renewal.Body.Close()
+	if err != nil || renewal.StatusCode != http.StatusOK {
+		t.Fatalf("pending instance renewal: %d, %v", renewal.StatusCode, err)
+	}
+	leaf, err := x509.ParseCertificate(der)
+	if err != nil {
+		t.Fatal(err)
+	}
+	execPlatform(t, "UPDATE agent_instances SET capability_revocation_pending=false WHERE id=$1", pinned)
+	expectBoth("superseded after recovery", old, denied, denied)
+	execPlatform(t, "UPDATE agent_instances SET capability_revocation_pending=true WHERE id=$1", pinned)
+	if err := old.Replace(tls.Certificate{Certificate: [][]byte{der}, PrivateKey: key, Leaf: leaf}); err != nil {
+		t.Fatal(err)
+	}
+	expectBoth("renewed but pending", old, denied, denied)
+	execPlatform(t, "UPDATE agent_instances SET capability_revocation_pending=false WHERE id=$1", pinned)
+	expectBoth("only remote policy pending", old, ok, ok)
 
 	setState(inst, "delete_pending")
 	expectBoth("delete pending", identity, denied, denied)

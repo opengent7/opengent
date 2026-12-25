@@ -208,6 +208,11 @@ func TestEnrollment(t *testing.T) {
 	}
 	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
 	defer cancel()
+	for _, name := range []string{"", "wrong.example"} {
+		if _, err := Enroll(ctx, p.enrollAddr, name, p.fp, "good-token", &tunnelv1.NodeInfo{}); err == nil {
+			t.Fatalf("unexpected enrollment with server name %q", name)
+		}
+	}
 	wrong := map[byte]string{'0': "1"}[p.fp[0]]
 	if wrong == "" {
 		wrong = "0"
@@ -277,6 +282,19 @@ func TestEnrollmentRejectsInvalidCSRSignatureBeforeRedeemingToken(t *testing.T) 
 	}
 }
 
+func (p *platform) waitForNodeSession(nodeID string) {
+	p.t.Helper()
+	if got := waitFor(p.t, p.rec.connected, "connect"); got != nodeID {
+		p.t.Fatalf("connected node %q, want %q", got, nodeID)
+	}
+	for i := 0; !p.hub.Connected(nodeID); i++ {
+		if i > 100 {
+			p.t.Fatal("hub must report the node as connected")
+		}
+		time.Sleep(10 * time.Millisecond)
+	}
+}
+
 func TestControlChannel(t *testing.T) {
 	p := startPlatform(t)
 	e, err := p.enroll("good-token")
@@ -284,15 +302,7 @@ func TestControlChannel(t *testing.T) {
 		t.Fatal(err)
 	}
 	a, ctl, _ := p.startAgent(e, nil, nil)
-	if got := waitFor(t, p.rec.connected, "connect"); got != e.NodeID {
-		t.Fatalf("connected node %q, want %q", got, e.NodeID)
-	}
-	for i := 0; !p.hub.Connected(e.NodeID); i++ {
-		if i > 100 {
-			t.Fatal("hub must report the node as connected")
-		}
-		time.Sleep(10 * time.Millisecond)
-	}
+	p.waitForNodeSession(e.NodeID)
 
 	if m := waitFor(t, p.rec.messages, "initial heartbeat"); m.GetHeartbeat() == nil {
 		t.Fatalf("first node message must be a heartbeat, got %T", m.GetPayload())
@@ -404,7 +414,7 @@ func TestOpenStream(t *testing.T) {
 		return d.DialContext(ctx, "tcp", echo.Addr().String())
 	}
 	p.startAgent(e, dial, nil)
-	waitFor(t, p.rec.connected, "connect")
+	p.waitForNodeSession(e.NodeID)
 
 	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
 	defer cancel()
@@ -699,7 +709,7 @@ func TestLongLivedDataStreamsDoNotExhaustOpenCapacityOrControlPort(t *testing.T)
 			return a, nil
 		}
 	})
-	waitFor(t, p.rec.connected, "connect")
+	p.waitForNodeSession(e.NodeID)
 
 	const held = 135
 	conns := make([]net.Conn, 0, held)
@@ -766,7 +776,7 @@ func TestSaturatedDataHandshakesReturnBusyErrorWhileControlPortSucceeds(t *testi
 			}
 		}
 	})
-	waitFor(t, p.rec.connected, "connect")
+	p.waitForNodeSession(e.NodeID)
 
 	const dataLimit = 128
 	openCtx, cancelOpens := context.WithTimeout(context.Background(), 15*time.Second)
@@ -862,7 +872,7 @@ func TestSaturatedRejectQueueFallsBackToControlChannelRejection(t *testing.T) {
 			}
 		}
 	})
-	waitFor(t, p.rec.connected, "connect")
+	p.waitForNodeSession(e.NodeID)
 
 	const dataLimit = 128
 	openCtx, cancelOpens := context.WithTimeout(context.Background(), 15*time.Second)

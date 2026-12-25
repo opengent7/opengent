@@ -12,6 +12,7 @@ import (
 
 	"github.com/jackc/pgx/v5"
 
+	"github.com/opengent7/opengent/server/internal/audit"
 	"github.com/opengent7/opengent/server/internal/auth"
 	"github.com/opengent7/opengent/server/internal/domain"
 	"github.com/opengent7/opengent/server/internal/lifecycle"
@@ -46,6 +47,7 @@ var errInstanceTunnelClosed = errors.New("instance tunnel is closed")
 
 type InstanceTunnelService struct {
 	store              Store
+	audit              *audit.Recorder
 	clock              clock.Clock
 	install            InstallInfo
 	logger             *slog.Logger
@@ -68,12 +70,21 @@ func (s *InstanceTunnelService) RecordEgressBlocks(ctx context.Context, msg *tun
 }
 
 func NewInstanceTunnelService(st Store, clk clock.Clock, install InstallInfo, logger *slog.Logger) *InstanceTunnelService {
-	return &InstanceTunnelService{store: st, clock: clk, install: install, logger: logger}
+	return &InstanceTunnelService{store: st, audit: audit.NewRecorder(clk), clock: clk, install: install, logger: logger}
+}
+
+func (s *InstanceTunnelService) WithAudit(rec *audit.Recorder) *InstanceTunnelService {
+	if rec != nil {
+		s.audit = rec
+	}
+	return s
 }
 
 var (
-	_ tunnel.InstanceRedeemer = (*InstanceTunnelService)(nil)
-	_ tunnel.InstanceHandler  = (*InstanceTunnelService)(nil)
+	_ tunnel.InstanceRedeemer         = (*InstanceTunnelService)(nil)
+	_ tunnel.InstanceHandler          = (*InstanceTunnelService)(nil)
+	_ tunnel.InstanceReadyHandler     = (*InstanceTunnelService)(nil)
+	_ tunnel.InstanceSessionValidator = (*InstanceTunnelService)(nil)
 )
 
 func (s *InstanceTunnelService) BootstrapEnv(ctx context.Context, inst sqlc.AgentInstance, tunneled bool) (map[string]string, error) {
@@ -109,7 +120,13 @@ func (s *InstanceTunnelService) BootstrapEnv(ctx context.Context, inst sqlc.Agen
 			ID: ids.New(ids.InstanceTunnelToken), TenantID: inst.TenantID, InstanceID: inst.ID, TokenHash: hash,
 			ExpiresAt: ts(s.clock.Now().Add(InstanceTunnelTokenTTL)),
 		})
-		return err
+		if err != nil {
+			return err
+		}
+		return s.audit.Record(ctx, q, audit.Entry{
+			TenantID: inst.TenantID, ActorType: audit.ActorSystem, ActorID: "instance-tunnel",
+			Action: "issueInstanceTunnelToken", ResourceType: "instance", ResourceID: inst.ID,
+		})
 	})
 	if err != nil {
 		return nil, fmt.Errorf("issue instance tunnel token for %s: %w", inst.ID, err)
@@ -166,11 +183,14 @@ func (s *InstanceTunnelService) RedeemInstance(ctx context.Context, token string
 		if t.UsedAt.Valid || !t.ExpiresAt.Time.After(s.clock.Now()) {
 			return tunnel.ErrInvalidToken
 		}
-		inst, err := q.GetInstanceTunnelIdentity(ctx, t.InstanceID)
+		inst, err := q.LockInstanceTunnelIdentity(ctx, t.InstanceID)
+		if errors.Is(err, pgx.ErrNoRows) {
+			return tunnel.ErrInvalidToken
+		}
 		if err != nil {
 			return err
 		}
-		if slices.Contains(tunnelClosedStates, inst.State) {
+		if inst.TenantID != t.TenantID || slices.Contains(tunnelClosedStates, inst.State) || !t.ExpiresAt.Time.After(s.clock.Now()) {
 			return tunnel.ErrInvalidToken
 		}
 		if cert, err = sign(inst.ID); err != nil {
@@ -184,8 +204,14 @@ func (s *InstanceTunnelService) RedeemInstance(ctx context.Context, token string
 		if err := q.MarkInstanceTunnelTokenUsed(ctx, sqlc.MarkInstanceTunnelTokenUsedParams{ID: t.ID, UsedAt: ts(s.clock.Now())}); err != nil {
 			return err
 		}
+		if err := q.ClearInstanceTunnelRenewal(ctx, sqlc.ClearInstanceTunnelRenewalParams{TenantID: inst.TenantID, InstanceID: inst.ID}); err != nil {
+			return err
+		}
 		tenantID, instanceID, targetID = inst.TenantID, inst.ID, inst.TargetID.String
-		return nil
+		return s.audit.Record(ctx, q, audit.Entry{
+			TenantID: tenantID, ActorType: audit.ActorSystem, ActorID: "instance-tunnel",
+			Action: "redeemInstanceTunnelToken", ResourceType: "instance", ResourceID: instanceID,
+		})
 	})
 	if err != nil {
 		return "", "", nil, err
@@ -236,13 +262,17 @@ func (s *InstanceTunnelService) InstanceConnected(ctx context.Context, instanceI
 		return fmt.Errorf("%w: certificate of %s was replaced", errInstanceTunnelClosed, instanceID)
 	}
 	s.logger.InfoContext(ctx, "instance tunnel connected", "instance_id", instanceID, "tenant_id", inst.TenantID)
-	if s.egressSync != nil {
-		if err := s.egressSync(ctx); err != nil {
-			s.logger.WarnContext(ctx, "trigger egress policy sync", "instance_id", instanceID, "error", err)
-		}
-	}
 	s.wakeActiveOperation(inst.TenantID, instanceID, s.wakeDelay())
 	return nil
+}
+
+func (s *InstanceTunnelService) InstanceReady(ctx context.Context, instanceID string) {
+	if s.egressSync == nil || ctx.Err() != nil {
+		return
+	}
+	if err := s.egressSync(ctx); err != nil {
+		s.logger.WarnContext(ctx, "trigger egress policy sync", "instance_id", instanceID, "error", err)
+	}
 }
 
 func (s *InstanceTunnelService) InstanceMessage(ctx context.Context, instanceID string, msg *tunnelv1.AgentMessage) error {
@@ -263,22 +293,28 @@ func (s *InstanceTunnelService) InstanceDisconnected(ctx context.Context, instan
 	s.logger.InfoContext(ctx, "instance tunnel disconnected", "instance_id", instanceID)
 }
 
-func (s *InstanceTunnelService) InstanceCertificateRenewed(ctx context.Context, instanceID, oldSerial, newSerial string) error {
-	var rows int64
-	err := s.store.WithScope(ctx, store.Scope{Platform: true}, func(q *sqlc.Queries) error {
-		var err error
-		rows, err = q.RenewInstanceTunnelCertSerial(ctx, sqlc.RenewInstanceTunnelCertSerialParams{
-			ID: instanceID, OldSerial: oldSerial, NewSerial: newSerial, ClosedStates: tunnelClosedStates,
-		})
-		return err
-	})
+func (s *InstanceTunnelService) ValidateInstanceTunnel(ctx context.Context, instanceID, serial string) error {
+	inst, err := s.identity(ctx, instanceID)
 	if err != nil {
-		return fmt.Errorf("renew instance tunnel certificate of %s: %w", instanceID, err)
+		return err
 	}
-	if rows == 0 {
-		return fmt.Errorf("%w: %s", errInstanceTunnelClosed, instanceID)
+	if serial == "" || inst.TunnelCertSerial != serial {
+		return errInstanceTunnelClosed
 	}
 	return nil
+}
+
+func (s *InstanceTunnelService) ClaimInstanceTunnel(ctx context.Context, id, serial string, publish func() error) error {
+	return s.store.WithScope(ctx, store.Scope{Platform: true}, func(q *sqlc.Queries) error {
+		inst, err := lockTunnelIdentity(ctx, q, id)
+		if err != nil {
+			return err
+		}
+		if inst.TunnelCertSerial != serial {
+			return errInstanceTunnelClosed
+		}
+		return publish()
+	})
 }
 
 func (s *InstanceTunnelService) identity(ctx context.Context, instanceID string) (sqlc.GetInstanceTunnelIdentityRow, error) {

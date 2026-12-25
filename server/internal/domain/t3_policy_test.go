@@ -3,10 +3,39 @@ package domain
 import (
 	"encoding/json"
 	"errors"
+	"os"
 	"slices"
 	"strings"
 	"testing"
 )
+
+func TestStoredT3PolicyClientPresence(t *testing.T) {
+	for _, tc := range []struct {
+		raw     string
+		want    []string
+		invalid bool
+	}{
+		{`{}`, canonicalT3ClientOrder, false},
+		{`{"organization":"Enterprise"}`, canonicalT3ClientOrder, false},
+		{`{"allowed_clients":["local-browser"]}`, []string{T3PolicyClientLocalBrowser}, false},
+		{`{"allowed_clients":[]}`, nil, true},
+		{`{"allowed_clients":null}`, nil, true},
+		{`{"allowed_clients":["unknown"]}`, nil, true},
+	} {
+		p, err := ParsePlatformT3Policy([]byte(tc.raw))
+		if tc.invalid {
+			if !errors.Is(err, ErrInvalidT3PolicyClients) {
+				t.Errorf("%s: expected invalid platform clients, got %v", tc.raw, err)
+			}
+		} else if err != nil || !slices.Equal(p.AllowedClients, tc.want) {
+			t.Errorf("%s: clients %v, err %v", tc.raw, p.AllowedClients, err)
+		}
+	}
+	tenant, err := ParseTenantT3Policy([]byte(`{"allowed_clients":[]}`))
+	if err != nil || len(tenant.AllowedClients) != 0 {
+		t.Fatalf("tenant inheritance lost: %v, %v", tenant.AllowedClients, err)
+	}
+}
 
 func TestPlatformT3PolicyValidationMatrix(t *testing.T) {
 	valid := DefaultPlatformT3Policy()
@@ -110,7 +139,7 @@ func TestPlatformT3PolicyValidationMatrix(t *testing.T) {
 
 	p := DefaultPlatformT3Policy()
 	p.SupportURL = " https://help.acme.example/t3?team=platform "
-	p.AllowedClients = []string{T3PolicyClientRemote, T3PolicyClientDesktop, T3PolicyClientRemote}
+	p.AllowedClients = []string{T3PolicyClientRemote, T3PolicyClientLocalBrowser, T3PolicyClientDesktop, T3PolicyClientRemote}
 	p.ManagedSettings = map[string]T3ManagedSettingRule{
 		"pullRequestMergeMethod": {Value: nil, Locked: false},
 		"worktreeSubmodules":     {Value: nil, Locked: true},
@@ -124,7 +153,7 @@ func TestPlatformT3PolicyValidationMatrix(t *testing.T) {
 	if norm.SupportURL != "https://help.acme.example/t3?team=platform" {
 		t.Fatalf("support_url = %q", norm.SupportURL)
 	}
-	if !slices.Equal(norm.AllowedClients, []string{T3PolicyClientDesktop, T3PolicyClientRemote}) {
+	if !slices.Equal(norm.AllowedClients, []string{T3PolicyClientDesktop, T3PolicyClientLocalBrowser, T3PolicyClientRemote}) {
 		t.Fatalf("canonical clients = %v", norm.AllowedClients)
 	}
 	if norm.ManagedSettings["branchNamePrefix"].Value != "acme/" {
@@ -137,7 +166,7 @@ func TestTenantT3PolicyCeilingAndLockEnforcement(t *testing.T) {
 		Organization:                "Platform Org",
 		SupportURL:                  "https://platform.example/help",
 		MaxRuntimeModeCeiling:       T3RuntimeModeAuto,
-		AllowedClients:              []string{T3PolicyClientDesktop, T3PolicyClientRemote},
+		AllowedClients:              []string{T3PolicyClientLocalBrowser, T3PolicyClientRemote},
 		AllowWebhookTasks:           false,
 		AllowPreviewTunnel:          true,
 		AllowWorktreeLayoutCommands: true,
@@ -159,9 +188,11 @@ func TestTenantT3PolicyCeilingAndLockEnforcement(t *testing.T) {
 			want:   ErrT3PolicyExceedsPlatformCeiling,
 		},
 		{
-			name:   "add client forbidden by platform",
-			mutate: func(tp *TenantT3Policy) { tp.AllowedClients = []string{T3PolicyClientLocalBrowser} },
-			want:   ErrT3PolicyExceedsPlatformCeiling,
+			name: "add client forbidden by platform",
+			mutate: func(tp *TenantT3Policy) {
+				tp.AllowedClients = []string{T3PolicyClientLocalBrowser, T3PolicyClientDesktop}
+			},
+			want: ErrT3PolicyExceedsPlatformCeiling,
 		},
 		{
 			name:   "enable webhook tasks forbidden by platform",
@@ -282,8 +313,11 @@ func TestResolveEffectiveT3PolicyClampsAfterPlatformTightening(t *testing.T) {
 	if eff.MaxRuntimeMode != T3RuntimeModeApprovalRequired {
 		t.Fatalf("maxRuntimeMode = %q, want approval-required", eff.MaxRuntimeMode)
 	}
-	if !slices.Equal(eff.Clients, []string{T3PolicyClientRemote}) {
-		t.Fatalf("clients = %v, want [remote]", eff.Clients)
+	if len(eff.Clients) != 0 || eff.Runnable {
+		t.Fatalf("empty client intersection must be blocked, got clients=%v runnable=%v", eff.Clients, eff.Runnable)
+	}
+	if len(eff.Conflicts) < 2 || eff.Conflicts[0].Field != "allow_linked_environments" {
+		t.Fatalf("empty intersection conflicts = %+v", eff.Conflicts)
 	}
 	if eff.WebhookTasks || eff.PreviewTunnel || eff.WorktreeLayoutCommands || eff.LinkedEnvironments {
 		t.Fatalf("all booleans must be clamped false: %+v", eff)
@@ -391,5 +425,87 @@ func TestApplyEffectiveT3PolicyToDocumentAndMCPLocks(t *testing.T) {
 	}
 	if strings.Contains(string(rawManagedOnly), "sk-") {
 		t.Fatalf("policy must never contain plaintext credentials: %s", rawManagedOnly)
+	}
+}
+
+func TestStoredPlatformT3PolicySupportURL(t *testing.T) {
+	for _, tc := range []struct {
+		name, raw, effective, editor string
+		wantErr                      error
+	}{
+		{"current", `{"support_url":"https://example.com/help"}`, "https://example.com/help", "", nil},
+		{"legacy port", `{"support_url":"https://example.com:65536/help"}`, "", "https://example.com:65536/help", nil},
+		{"legacy escape", `{"support_url":"https://example.com/?q=%zz"}`, "", "https://example.com/?q=%zz", nil},
+		{"legacy plus invalid clients", `{"support_url":"https://example.com:0","allowed_clients":[]}`, "", "", ErrInvalidT3PolicyClients},
+		{"legacy plus invalid ceiling", `{"support_url":"https://example.com:0","max_runtime_mode_ceiling":"bad"}`, "", "", ErrInvalidT3RuntimeMode},
+		{"userinfo", `{"support_url":"https://user@example.com:0/"}`, "", "", ErrInvalidT3PolicySupportURL},
+		{"controls", `{"support_url":"https://example.com:0/\n"}`, "", "", ErrInvalidT3PolicySupportURL},
+		{"scheme", `{"support_url":"http://example.com/"}`, "", "", ErrInvalidT3PolicySupportURL},
+		{"type", `{"support_url":{}}`, "", "", ErrInvalidT3Policy},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			policy, legacyURL, err := ParseStoredPlatformT3Policy([]byte(tc.raw))
+			if !errors.Is(err, tc.wantErr) || policy.SupportURL != tc.effective || legacyURL != tc.editor {
+				t.Fatalf("policy URL %q, legacy URL %q, error %v", policy.SupportURL, legacyURL, err)
+			}
+		})
+	}
+}
+
+func TestT3SupportURL(t *testing.T) {
+	raw, err := os.ReadFile("testdata/t3_support_urls.json")
+	if err != nil {
+		t.Fatal(err)
+	}
+	var cases []struct {
+		Name  string
+		Raw   string
+		Valid bool
+	}
+	if err := json.Unmarshal(raw, &cases); err != nil {
+		t.Fatal(err)
+	}
+	for _, tc := range cases {
+		t.Run(tc.Name, func(t *testing.T) {
+			want := strings.TrimSpace(tc.Raw)
+			check := func(source, got string, err error) {
+				t.Helper()
+				if tc.Valid {
+					if err != nil || got != want {
+						t.Errorf("%s: got %q, %v, want %q", source, got, err, want)
+					}
+				} else if !errors.Is(err, ErrInvalidT3PolicySupportURL) {
+					t.Errorf("%s: expected invalid support URL, got %v", source, err)
+				}
+			}
+			platform := DefaultPlatformT3Policy()
+			platform.SupportURL = tc.Raw
+			p, err := platform.NormalizeAndValidate()
+			check("platform", p.SupportURL, err)
+
+			base := DefaultPlatformT3Policy()
+			base.SupportURL = "https://platform.example/"
+			tenant := DefaultTenantT3Policy()
+			tenant.SupportURL = tc.Raw
+			normalized, err := tenant.NormalizeAndValidate(base)
+			check("tenant", normalized.SupportURL, err)
+
+			effective := ResolveEffectiveT3Policy(base, tenant)
+			if (!tc.Valid || want == "") && effective.SupportURL != base.SupportURL {
+				t.Error("empty or invalid tenant URL must fall back to platform")
+			}
+			if tc.Valid && want != "" && effective.SupportURL != want {
+				t.Error("valid tenant URL must override platform")
+			}
+			effective.SupportURL = tc.Raw
+			e, err := effective.NormalizeAndValidate()
+			check("effective", e.SupportURL, err)
+
+			doc := BuildManagedPolicyDocument(ManagedPolicyInput{})
+			doc = ApplyEffectiveT3PolicyToDocument(doc, effective, nil, false)
+			if err := ValidateManagedPolicyDocument(doc); (err == nil) != tc.Valid {
+				t.Errorf("managed document: valid=%v, got %v", tc.Valid, err)
+			}
+		})
 	}
 }

@@ -16,6 +16,7 @@ import (
 	"github.com/opengent7/opengent/server/internal/agentartifact"
 	"github.com/opengent7/opengent/server/internal/audit"
 	"github.com/opengent7/opengent/server/internal/domain"
+	"github.com/opengent7/opengent/server/internal/lifecycle"
 	"github.com/opengent7/opengent/server/internal/objectstore"
 	"github.com/opengent7/opengent/server/internal/pkg/clock"
 	"github.com/opengent7/opengent/server/internal/pkg/errs"
@@ -58,16 +59,33 @@ func persistResolvedAgentVersions(
 	inst sqlc.AgentInstance,
 	source string,
 	prevResolved, nextResolved map[string]string,
+	changes ...map[string]any,
 ) error {
-	if maps.Equal(prevResolved, nextResolved) {
+	changed := !maps.Equal(prevResolved, nextResolved)
+	if !changed && len(changes) == 0 {
 		return nil
 	}
-	if _, err := q.SetInstanceResolvedAgentVersions(ctx, sqlc.SetInstanceResolvedAgentVersionsParams{
-		TenantID:              inst.TenantID,
-		ID:                    inst.ID,
-		ResolvedAgentVersions: memberAgentVersionsJSON(nextResolved),
-	}); err != nil {
-		return err
+	if changed {
+		if _, err := q.SetInstanceResolvedAgentVersions(ctx, sqlc.SetInstanceResolvedAgentVersionsParams{
+			TenantID:              inst.TenantID,
+			ID:                    inst.ID,
+			ResolvedAgentVersions: memberAgentVersionsJSON(nextResolved),
+		}); err != nil {
+			return err
+		}
+	}
+	action := "syncInstanceResolvedAgentVersions"
+	params := map[string]any{"source": source, "resolved_versions": nextResolved, "previous": prevResolved}
+	params["requested_versions"] = domain.ParseMemberAgentVersions(inst.AgentVersions)
+	if len(changes) > 0 {
+		action = lifecycle.WarningAgentVersionChanged
+		params["code"] = lifecycle.WarningAgentVersionChanged
+		params["changes"] = changes
+		for _, change := range changes {
+			if err := lifecycle.EmitInstanceWarning(ctx, q, inst, change); err != nil {
+				return err
+			}
+		}
 	}
 	if rec == nil {
 		rec = audit.NewRecorder(clock.Real{})
@@ -76,26 +94,58 @@ func persistResolvedAgentVersions(
 		TenantID:     inst.TenantID,
 		ActorType:    audit.ActorSystem,
 		ActorID:      "system",
-		Action:       "syncInstanceResolvedAgentVersions",
+		Action:       action,
 		ResourceType: "instance",
 		ResourceID:   inst.ID,
-		Params: map[string]any{
-			"source":            source,
-			"resolved_versions": nextResolved,
-			"previous":          prevResolved,
-		},
+		Params:       params,
 	})
+}
+
+func agentVersionChange(ctx context.Context, q *sqlc.Queries, inst sqlc.AgentInstance, key, selected, recorded, next, reason string) (map[string]any, error) {
+	previous := recorded
+	if selected != "" && !domain.SameAgentBuildString(selected, next) {
+		previous = selected
+		if domain.SameAgentBuildString(recorded, next) {
+			logs, err := q.ListAuditLogsPage(ctx, sqlc.ListAuditLogsPageParams{
+				TenantID: optText(inst.TenantID), Action: optText(lifecycle.WarningAgentVersionChanged),
+				ResourceType: optText("instance"), ResourceID: optText(inst.ID), PageLimit: 1,
+			})
+			if err != nil {
+				return nil, err
+			}
+			if len(logs) > 0 {
+				var prior struct {
+					Requested map[string]string `json:"requested_versions"`
+					Resolved  map[string]string `json:"resolved_versions"`
+				}
+				if err := json.Unmarshal(logs[0].ParamsDigest, &prior); err != nil {
+					return nil, err
+				}
+				if prior.Requested[key] == selected && domain.SameAgentBuildString(prior.Resolved[key], next) {
+					return nil, nil
+				}
+			}
+		}
+	}
+	if previous == "" || domain.SameAgentBuildString(previous, next) {
+		return nil, nil
+	}
+	if reason == "" {
+		reason = domain.VersionWarningRecordedInvalidated
+	}
+	return map[string]any{"code": lifecycle.WarningAgentVersionChanged, "agent": key, "previous_version": previous, "version": next, "reason": reason}, nil
 }
 
 type resolvedPackage struct {
 	agent     string
 	version   string
 	artifacts []sqlc.AgentArtifact
+	platforms []string
 }
 
-func (d *AgentPackageDelivery) resolve(ctx context.Context, inst sqlc.AgentInstance) ([]resolvedPackage, []runtimeagent.AgentPackageSkip, provider.AgentPackageOptions, error) {
+func (d *AgentPackageDelivery) resolve(ctx context.Context, inst sqlc.AgentInstance, target agentRuntimeTarget, image map[string]string) ([]resolvedPackage, []runtimeagent.AgentPackageSkip, provider.AgentPackageOptions, error) {
 	var opts provider.AgentPackageOptions
-	if d == nil || d.objects == nil {
+	if d == nil {
 		return nil, nil, opts, nil
 	}
 	var (
@@ -103,6 +153,19 @@ func (d *AgentPackageDelivery) resolve(ctx context.Context, inst sqlc.AgentInsta
 		skips []runtimeagent.AgentPackageSkip
 	)
 	err := d.store.WithScope(ctx, store.Scope{TenantID: inst.TenantID}, func(q *sqlc.Queries) error {
+		current, err := q.LockInstance(ctx, sqlc.LockInstanceParams{TenantID: inst.TenantID, ID: inst.ID})
+		persisted := err == nil
+		if err != nil && !errors.Is(err, pgx.ErrNoRows) {
+			return err
+		}
+		if persisted {
+			if image != nil && !sameImageObservation(inst, current) {
+				return runtimeagent.ErrStaleCapabilities
+			}
+			inst = current
+		} else if inst.TargetID.Valid || inst.NodeID.Valid {
+			return pgx.ErrNoRows
+		}
 		settings, tenant, err := loadAgentPackagePolicies(ctx, q, inst.TenantID)
 		if err != nil {
 			return err
@@ -115,179 +178,73 @@ func (d *AgentPackageDelivery) resolve(ctx context.Context, inst sqlc.AgentInsta
 			StrictImage: settings.FailOnNoncompliantImage,
 		}
 		fallback := domain.EffectiveCompatibleFallback(settings, tenant)
-		persistedInst, getErr := q.LockInstance(ctx, sqlc.LockInstanceParams{TenantID: inst.TenantID, ID: inst.ID})
-		hasPersisted := getErr == nil
-		if getErr != nil && !errors.Is(getErr, pgx.ErrNoRows) {
-			return getErr
-		}
-		rawMemberBytes := inst.AgentVersions
 		prevResolved := domain.ParseMemberAgentVersions(inst.ResolvedAgentVersions)
-		dataClass := inst.DataClass
-		if hasPersisted {
-			rawMemberBytes = persistedInst.AgentVersions
-			prevResolved = domain.ParseMemberAgentVersions(persistedInst.ResolvedAgentVersions)
-			dataClass = persistedInst.DataClass
-		}
-		rawMember := domain.ParseMemberAgentVersions(rawMemberBytes)
-		allowInstanceChoice := tenant.MemberVersionChoice || domain.IsEphemeral(dataClass)
-		member := map[string]string{}
-		if allowInstanceChoice {
-			member = rawMember
-		}
+		member := domain.ParseMemberAgentVersions(inst.AgentVersions)
+		allowChoice := tenant.MemberVersionChoice || domain.IsEphemeral(inst.DataClass)
 		nextResolved := maps.Clone(prevResolved)
-		rv, err := q.GetRuntimeVersionByID(ctx, inst.RuntimeVersionID)
-		if errors.Is(err, pgx.ErrNoRows) {
-			return nil
+		for _, key := range domain.AgentPackageAgents {
+			delete(nextResolved, key)
 		}
+		rt, err := loadAgentDeliveryRuntime(ctx, q, inst, target)
 		if err != nil {
 			return err
 		}
-		if !slices.Contains(rv.Features, domain.RuntimeFeatureAgentPackages) {
-			d.logger.DebugContext(ctx, "runtime does not support agent packages", "instance_id", inst.ID, "runtime_version", rv.Version)
-			return nil
+		rt.observeImage(image)
+		drivers, err := agentDeliveryDrivers(ctx, q, inst)
+		if err != nil {
+			return err
 		}
-		if typ := d.targetType(ctx, inst); !domain.TargetSupportsAgentPackages(typ) {
-			d.logger.InfoContext(ctx, "target does not support agent packages; using the CLIs in the image", "instance_id", inst.ID, "target_type", typ)
-			return nil
+		applies := domain.MemberVersionNotApplied(domain.AgentCLISourcePackage, d.objects != nil, rt.features, d.targetType(ctx, inst)) == ""
+		catalog, err := loadAgentDeliveryCatalog(ctx, q, inst.TenantID, nil)
+		if err != nil {
+			return err
 		}
-		constraints := map[string]string{}
-		if len(rv.AgentConstraints) > 0 {
-			if err := json.Unmarshal(rv.AgentConstraints, &constraints); err != nil {
-				return fmt.Errorf("decode agent constraints of %s: %w", rv.Version, err)
+		var ready map[string][]sqlc.AgentArtifact
+		if applies {
+			ready, err = readyAgentArtifacts(ctx, q, catalog.agents, catalog.versions, rt.platforms)
+			if err != nil {
+				return err
 			}
 		}
-		agents, err := q.ListAgentDefinitions(ctx)
-		if err != nil {
-			return err
-		}
-		rows, err := q.ListTenantAgents(ctx, inst.TenantID)
-		if err != nil {
-			return err
-		}
-		byAgent := map[string]sqlc.TenantAgent{}
-		for _, r := range rows {
-			byAgent[r.AgentID] = r
-		}
-		versions, err := q.ListAllAgentVersions(ctx)
-		if err != nil {
-			return err
-		}
-		byID := map[string]sqlc.AgentVersion{}
-		for _, v := range versions {
-			byID[v.ID] = v
-		}
-		type pick struct {
-			agent  sqlc.AgentDefinition
-			ref    domain.AgentVersionRef
-			pinned bool
-		}
-		compatible := func(agentKey string) func(domain.AgentVersionRef) bool {
-			return func(v domain.AgentVersionRef) bool {
-				return domain.AgentVersionCompatible(v.Version, byID[v.ID].CompatibleRuntime, rv.Version, constraints[agentKey])
-			}
-		}
-		var picks []pick
-		var ids []string
-		for _, a := range agents {
+		var changes []map[string]any
+		for _, a := range catalog.agents {
 			if a.Kind != domain.AgentKindBuiltin || !slices.Contains(domain.AgentPackageAgents, a.Key) {
 				continue
 			}
-			policy, err := domain.ParseAgentVersionPolicy(a.VersionPolicy)
-			if err != nil {
-				policy = domain.DefaultAgentVersionPolicy()
-			}
-			row, configured := byAgent[a.ID]
-			pinned, channel, versionRange, upgradePolicy := "", "stable", "", domain.TenantAgentUpgradeKeep
-			if configured {
-				if row.PinnedVersionID.Valid {
-					pinned = row.PinnedVersionID.String
-				}
-				if row.Channel != "" {
-					channel = row.Channel
-				}
-				versionRange = row.VersionRange
-				upgradePolicy = domain.NormalizeTenantAgentUpgradePolicy(row.UpgradePolicy)
-			}
-			recordedVer := prevResolved[a.Key]
-			if !allowInstanceChoice && recordedVer != "" && recordedVer == rawMember[a.Key] {
-				recordedVer = ""
-			}
-			agentVers := versionsForAgent(versions, a.ID)
-			candidates := buildAgentCandidates(agentVers, "")
-			resolveInput := domain.AgentVersionResolveInput{
-				Candidates:      candidates,
-				PlatformRange:   policy.Range,
-				TenantRange:     versionRange,
-				PinnedVersionID: pinned,
-				Channel:         channel,
-				UpgradePolicy:   upgradePolicy,
-				RecordedVersion: recordedVer,
-				MemberVersion:   member[a.Key],
-			}
-			res := domain.ResolveAgentVersion(resolveInput)
-			var ref domain.AgentVersionRef
-			if res.Source == domain.VersionSourceVersion && res.Candidate.ID != "" {
-				ref = domain.AgentVersionRef{
-					ID: res.Candidate.ID, Version: res.Candidate.Version,
-					Status: res.Candidate.Status, Channel: res.Candidate.Channel,
+			spec, ok := domain.LookupCLIOverrideSpecByKey(a.Key)
+			enabled := ok && drivers[spec.Driver] && applies
+			var plan agentDeliveryPlan
+			if enabled {
+				plan, err = catalog.deliveryPlan(a, versionsForAgent(catalog.versions, a.ID), rt, ready, false)
+				if err != nil {
+					return err
 				}
 			}
-			if ref.ID != "" && fallback && !compatible(a.Key)(ref) {
-				fallbackInput := resolveInput
-				fallbackInput.RuntimeVersion = rv.Version
-				fallbackInput.RuntimeConstraint = constraints[a.Key]
-				fallbackInput.MemberVersion = ""
-				fallbackInput.RecordedVersion = ""
-				if alt := domain.ResolveAgentVersion(fallbackInput); alt.Source == domain.VersionSourceVersion && alt.Candidate.ID != "" {
-					d.logger.InfoContext(ctx, "agent version incompatible with the runtime; using the newest compatible version in range",
-						"instance_id", inst.ID, "agent", a.Key, "version", ref.Version, "fallback", alt.Candidate.Version)
-					ref = domain.AgentVersionRef{
-						ID: alt.Candidate.ID, Version: alt.Candidate.Version,
-						Status: alt.Candidate.Status, Channel: alt.Candidate.Channel,
-					}
+			selected, recorded := agentVersionPreferences(member[a.Key], prevResolved[a.Key], allowChoice)
+			res, reason := plan.resolve(selected, recorded, fallback)
+			if reason != "" {
+				in := plan.input
+				constrained := in.PinnedVersionID != "" || selected != "" || recorded != "" || in.TenantRange != "" || in.PlatformRange != ""
+				if enabled && domain.AgentPackageSkipWarns(reason, constrained) {
+					skips = append(skips, runtimeagent.AgentPackageSkip{Key: a.Key, Version: res.Candidate.Version, Reason: reason})
 				}
+			} else {
+				nextResolved[a.Key] = res.Candidate.Version
+				out = append(out, resolvedPackage{agent: a.Key, version: res.Candidate.Version, artifacts: ready[res.Candidate.ID], platforms: rt.platforms})
 			}
-			if ref.Version != "" {
-				nextResolved[a.Key] = ref.Version
-			}
-			picks = append(picks, pick{agent: a, ref: ref, pinned: pinned != "" || member[a.Key] != "" || versionRange != "" || policy.Range != ""})
-			if ref.ID != "" {
-				ids = append(ids, ref.ID)
+			if persisted {
+				cause := plan.changeReason(selected, recorded, nextResolved[a.Key], reason)
+				change, err := agentVersionChange(ctx, q, inst, a.Key, selected, recorded, nextResolved[a.Key], cause)
+				if err != nil {
+					return err
+				}
+				if change != nil {
+					changes = append(changes, change)
+				}
 			}
 		}
-		if hasPersisted {
-			if err := persistResolvedAgentVersions(ctx, q, d.audit, inst, "agent_package", prevResolved, nextResolved); err != nil {
-				return err
-			}
-		}
-		ready := map[string][]sqlc.AgentArtifact{}
-		if len(ids) > 0 {
-			arts, err := q.ListReadyAgentArtifacts(ctx, ids)
-			if err != nil {
-				return err
-			}
-			for _, it := range arts {
-				ready[it.AgentVersionID] = append(ready[it.AgentVersionID], it)
-			}
-		}
-		for _, p := range picks {
-			var platforms []string
-			for _, it := range ready[p.ref.ID] {
-				platforms = append(platforms, it.Platform)
-			}
-			ok, reason := domain.PlanAgentPackage(domain.AgentPackagePlanInput{
-				Version: p.ref, CompatibleRuntime: byID[p.ref.ID].CompatibleRuntime, RuntimeVersion: rv.Version,
-				AgentConstraint: constraints[p.agent.Key], ReadyPlatforms: platforms,
-			})
-			if !ok {
-				if !domain.AgentPackageSkipWarns(reason, p.pinned) {
-					d.logger.DebugContext(ctx, "no published agent version; using the CLI in the image", "instance_id", inst.ID, "agent", p.agent.Key)
-					continue
-				}
-				skips = append(skips, runtimeagent.AgentPackageSkip{Key: p.agent.Key, Version: p.ref.Version, Reason: reason})
-				continue
-			}
-			out = append(out, resolvedPackage{agent: p.agent.Key, version: p.ref.Version, artifacts: ready[p.ref.ID]})
+		if persisted {
+			return persistResolvedAgentVersions(ctx, q, d.audit, inst, "agent_package", prevResolved, nextResolved, changes...)
 		}
 		return nil
 	})
@@ -298,7 +255,7 @@ func (d *AgentPackageDelivery) resolve(ctx context.Context, inst sqlc.AgentInsta
 }
 
 func (d *AgentPackageDelivery) EnsurePackages(ctx context.Context, inst sqlc.AgentInstance) ([]provider.AgentPackage, provider.AgentPackageOptions) {
-	pkgs, _, opts, err := d.resolve(ctx, inst)
+	pkgs, _, opts, err := d.resolve(ctx, inst, agentRuntimeDesired, nil)
 	if err != nil {
 		d.logger.WarnContext(ctx, "resolve agent packages", "instance_id", inst.ID, "error", err)
 		return nil, provider.AgentPackageOptions{}
@@ -312,13 +269,15 @@ func (d *AgentPackageDelivery) EnsurePackages(ctx context.Context, inst sqlc.Age
 				continue
 			}
 			u, err := d.presign(ctx, key)
-			if err != nil {
-				d.logger.WarnContext(ctx, "presign agent package", "instance_id", inst.ID, "agent", p.agent, "platform", a.Platform, "error", err)
+			if err != nil || u == nil || u.Host == "" {
+				d.logger.WarnContext(ctx, "presign agent package", "instance_id", inst.ID, "agent", p.agent, "platform", a.Platform)
 				continue
 			}
 			ap.Files = append(ap.Files, provider.AgentPackageFile{Platform: a.Platform, SHA256: a.Sha256, Size: a.SizeBytes, URL: u.String()})
 		}
-		if len(ap.Files) > 0 {
+		if coversPlatforms(p.platforms, func(platform string) bool {
+			return slices.ContainsFunc(ap.Files, func(file provider.AgentPackageFile) bool { return file.Platform == platform })
+		}) {
 			out = append(out, ap)
 		}
 	}
@@ -338,16 +297,24 @@ func (d *AgentPackageDelivery) presign(ctx context.Context, key string) (*url.UR
 func (d *AgentPackageDelivery) SetPresignTTL(ttl time.Duration) { d.presignTTL = ttl }
 
 func (d *AgentPackageDelivery) ConfigPackages(ctx context.Context, inst sqlc.AgentInstance) ([]runtimeagent.AgentPackage, []runtimeagent.AgentPackageSkip) {
-	pkgs, skips, _, err := d.resolve(ctx, inst)
+	packages, skips, _ := d.ConfigPackagesForImage(ctx, inst, nil)
+	return packages, skips
+}
+
+func (d *AgentPackageDelivery) ConfigPackagesForImage(ctx context.Context, inst sqlc.AgentInstance, image map[string]string) ([]runtimeagent.AgentPackage, []runtimeagent.AgentPackageSkip, error) {
+	pkgs, skips, _, err := d.resolve(ctx, inst, agentRuntimeRunning, image)
+	if errors.Is(err, runtimeagent.ErrStaleCapabilities) {
+		return nil, nil, err
+	}
 	if err != nil {
 		d.logger.WarnContext(ctx, "resolve agent packages", "instance_id", inst.ID, "error", err)
-		return nil, nil
+		return nil, nil, nil
 	}
 	out := make([]runtimeagent.AgentPackage, 0, len(pkgs))
 	for _, p := range pkgs {
 		out = append(out, runtimeagent.AgentPackage{Key: p.agent, Version: p.version})
 	}
-	return out, skips
+	return out, skips, nil
 }
 
 type AgentPackageSettingsView struct {

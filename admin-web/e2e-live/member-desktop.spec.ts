@@ -16,12 +16,15 @@ import {
 } from "@playwright/test";
 
 import {
+  accountButton,
+  cloudPopoverRow,
+  confirmSignOut,
   RecoveryAPI,
   composer,
   enter,
-  instanceRow,
   marker,
   newWorkspace,
+  openCloudPopover,
   pickModel,
   readPrivateJSON,
   readProviders,
@@ -108,29 +111,6 @@ async function closeDesktop(desktop: Desktop | undefined) {
   }
   if (child.exitCode === null && child.signalCode === null) child.kill("SIGKILL");
 }
-
-/* eslint-disable no-await-in-loop -- Wizard steps must be clicked one after another. */
-async function finishLocalFirstRun(page: Page) {
-  const next = page.getByRole("button", {
-    name: /^(Continue|Do not import projects|Skip|Done|Finish|Start)$/,
-  });
-  const importHistory = page.getByRole("checkbox", { name: /^Import .* and their threads/ });
-  for (let step = 0; step < 10; step++) {
-    if (await modeSwitch(page, "platform").isVisible()) {
-      const blocked = (await page.locator('[role="dialog"]:visible').count()) > 0;
-      if (!blocked) return;
-    }
-    if ((await importHistory.isVisible()) && (await importHistory.isChecked())) {
-      await importHistory.uncheck();
-    } else if (await next.first().isVisible()) await next.first().click();
-    else await page.waitForTimeout(1_000);
-  }
-  await expect(page.locator('[role="dialog"]:visible')).toHaveCount(0);
-}
-/* eslint-enable no-await-in-loop */
-
-const modeSwitch = (page: Page, mode: "platform" | "local") =>
-  page.getByRole("button", { name: mode === "platform" ? "切换到平台模式" : "切换到本地模式" });
 
 test.describe("member desktop on a real Runtime (§11.4.4, C20)", () => {
   let state: RecoveryState;
@@ -288,23 +268,35 @@ test.describe("member desktop on a real Runtime (§11.4.4, C20)", () => {
     if (home) rmSync(home, { recursive: true, force: true });
   });
 
-  test("first run: choose platform mode and sign in through the system browser", async () => {
+  test("first run: sign in to OpenGent platform through the system browser (D-147)", async () => {
     const { app, window } = desktop;
-    await expect(window.getByText("选择使用方式", { exact: true })).toBeVisible({
-      timeout: 90_000,
-    });
-    await window.getByRole("button", { name: /OpenGent 平台/ }).click();
+    await expect(window.getByText("选择使用方式", { exact: true })).toHaveCount(0);
+    const signInTrigger = window.getByRole("button", { name: "登录 OpenGent", exact: true });
+    const welcomeStart = window.getByRole("button", { name: /^(开始|Start|跳过|Skip)$/ }).first();
+    await expect(signInTrigger.or(welcomeStart).first()).toBeVisible({ timeout: 90_000 });
+    if (
+      !(await signInTrigger.isVisible().catch(() => false)) &&
+      (await welcomeStart.isVisible().catch(() => false))
+    ) {
+      await welcomeStart.click();
+    }
+    await expect(signInTrigger).toBeVisible({ timeout: 90_000 });
+    await signInTrigger.click();
+    await window.getByRole("menuitem", { name: "登录 OpenGent", exact: true }).click();
     await window.getByLabel("平台地址").fill(platformURL);
     await window.getByRole("button", { name: "在浏览器中登录", exact: true }).click();
     await completeBrowserSignIn(app);
-    await expect(instanceRow(window, instanceID)).toBeVisible({ timeout: 60_000 });
-    await expect(instanceRow(window, instanceID)).toContainText("运行中");
+    await expect(accountButton(window, state.member_email)).toBeVisible({ timeout: 60_000 });
+    const popover = await openCloudPopover(window, state.member_email);
+    const row = cloudPopoverRow(popover, instanceName);
+    await expect(row).toBeVisible({ timeout: 60_000 });
+    await expect(row).toContainText("运行中", { timeout: 60_000 });
   });
 
   test("enter the instance and run a turn on the platform model", async () => {
     const { window } = desktop;
-    await enter(window, instanceID);
-    await newWorkspace(window);
+    await enter(window, instanceID, { name: instanceName, email: state.member_email });
+    await newWorkspace(window, instanceName);
     if (!providers[0]) {
       test
         .info()
@@ -319,42 +311,76 @@ test.describe("member desktop on a real Runtime (§11.4.4, C20)", () => {
     lastThread = window.url();
   });
 
-  test("switch to local mode and back without restarting or signing out (C20)", async () => {
+  test("local and cloud environments coexist without restarting or signing out (D-147 / C20)", async () => {
     const { app, window } = desktop;
     const pid = app.process().pid;
     const origin = await window.evaluate(() => performance.timeOrigin);
-    await modeSwitch(window, "local").click();
-    await expect(instanceRow(window, instanceID)).toHaveCount(0, { timeout: 30_000 });
-    await finishLocalFirstRun(window);
-    await modeSwitch(window, "platform").click();
-    await expect(instanceRow(window, instanceID)).toBeVisible({ timeout: 60_000 });
+    await window.getByRole("button", { name: /^(Settings|设置)$/ }).click();
+    const settingsDialog = window.getByRole("dialog", { name: /^(Settings|设置)$/ });
+    await expect(settingsDialog).toBeVisible({ timeout: 30_000 });
+    await settingsDialog
+      .getByRole("button", { name: /^(Connections|Environments|连接|环境)$/ })
+      .first()
+      .click();
+    await expect(settingsDialog.getByText(instanceName, { exact: true }).first()).toBeVisible({
+      timeout: 30_000,
+    });
+    await settingsDialog.getByRole("button", { name: /^(Close|关闭)$/ }).click();
+    await expect(settingsDialog).toHaveCount(0, { timeout: 15_000 });
+    const popover = await openCloudPopover(window, state.member_email);
+    await expect(cloudPopoverRow(popover, instanceName)).toBeVisible({ timeout: 30_000 });
+    await window.keyboard.press("Escape");
     expect(app.process().pid).toBe(pid);
     expect(await window.evaluate(() => performance.timeOrigin)).toBe(origin);
   });
 
-  test("close and reopen: still signed in and back on the last thread", async () => {
+  test("close and reopen: still signed in and cloud environment remains available", async () => {
     await closeDesktop(desktop);
     desktop = await launch();
     const { window } = desktop;
-    await expect(instanceRow(window, instanceID)).toBeVisible({ timeout: 90_000 });
+    await expect(accountButton(window, state.member_email)).toBeVisible({ timeout: 90_000 });
     await expect(window.getByText("选择使用方式", { exact: true })).toHaveCount(0);
+    await enter(window, instanceID, { name: instanceName, email: state.member_email });
     if (lastThread) {
-      await instanceRow(window, instanceID).click();
       const threadID = new URL(lastThread).pathname.split("/").at(-1);
       await expect
         .poll(() => new URL(window.url()).pathname.split("/").at(-1), { timeout: 120_000 })
         .toBe(threadID);
     }
-    await expect(composer(window)).toBeVisible({ timeout: 120_000 });
+    await expect(
+      composer(window)
+        .or(window.getByRole("button", { name: /^(Start without a project|不关联项目开始)$/ }))
+        .first(),
+    ).toBeVisible({ timeout: 120_000 });
   });
 
-  test("sign out returns to sign-in and keeps local mode available", async () => {
+  test("sign out clears cloud environments and keeps local mode available", async () => {
     const { window } = desktop;
-    await window.getByRole("button", { name: state.member_email, exact: true }).click();
-    await window.getByRole("menuitem", { name: "退出登录" }).click();
-    await expect(instanceRow(window, instanceID)).toHaveCount(0, { timeout: 30_000 });
+    await confirmSignOut(window, state.member_email);
+    const signInButton = window.getByRole("button", { name: "登录 OpenGent", exact: true });
+    await expect(signInButton).toBeVisible({ timeout: 60_000 });
+    await window.getByRole("button", { name: /^(Settings|设置)$/ }).click();
+    const settingsDialog = window.getByRole("dialog", { name: /^(Settings|设置)$/ });
+    await expect(settingsDialog).toBeVisible({ timeout: 30_000 });
+    await settingsDialog
+      .getByRole("button", { name: /^(Connections|Environments|连接|环境)$/ })
+      .first()
+      .click();
     await expect(
-      modeSwitch(window, "local").or(window.getByText("登录 OpenGent")).first(),
-    ).toBeVisible();
+      settingsDialog.getByRole("switch", { name: /^(Local environment|本地环境)$/ }),
+    ).toBeChecked({ timeout: 30_000 });
+    await expect(settingsDialog.getByText(instanceName, { exact: true })).toHaveCount(0, {
+      timeout: 30_000,
+    });
+    await settingsDialog.getByRole("button", { name: /^(Close|关闭)$/ }).click();
+    await expect(settingsDialog).toHaveCount(0, { timeout: 15_000 });
+    await expect(signInButton).toBeVisible({ timeout: 30_000 });
+    await expect(
+      window
+        .getByRole("button", {
+          name: /^(Add project|添加项目|Start without a project|不关联项目开始)$/,
+        })
+        .first(),
+    ).toBeVisible({ timeout: 30_000 });
   });
 });

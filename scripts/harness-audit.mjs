@@ -2682,7 +2682,7 @@ const BOUNDARY_MATRIX_RULES = [
       "t3code/packages/shared/src/serverSettings.ts",
       "t3code/packages/contracts/src/settings.ts",
       "t3code/apps/server/src/auth/ServerSecretStore.ts",
-      "t3code/apps/web/src/components/settings/mcpServerForm.logic.ts",
+      "t3code/packages/client-runtime/src/mcpServerForm.ts",
       "t3code/apps/web/src/components/settings/McpServerDialog.tsx",
       "t3code/apps/web/src/opengent/cloudSecretPatchGuard.ts",
       "t3code/apps/web/src/opengent/syncLocalSettingsToCloud.ts",

@@ -10,16 +10,17 @@ import (
 
 // external: Must stay 1:1 with upstream t3code/apps/server/src/policy/managedProviders.ts KNOWN_DRIVERS.
 const (
-	ProviderDriverCodex       = "codex"
-	ProviderDriverClaudeAgent = "claudeAgent"
-	ProviderDriverAntigravity = "antigravity"
-	ProviderDriverCursor      = "cursor"
-	ProviderDriverFx          = "fx"
-	ProviderDriverKiro        = "kiro"
-	ProviderDriverMuse        = "muse"
-	ProviderDriverOpenCode    = "opencode"
-	ProviderDriverPi          = "pi"
-	ProviderDriverACPRegistry = "acpRegistry"
+	ProviderDriverCodex         = "codex"
+	ProviderDriverClaudeAgent   = "claudeAgent"
+	ProviderDriverAntigravity   = "antigravity"
+	ProviderDriverCursor        = "cursor"
+	ProviderDriverFx            = "fx"
+	ProviderDriverGitHubCopilot = "githubCopilot"
+	ProviderDriverKiro          = "kiro"
+	ProviderDriverMuse          = "muse"
+	ProviderDriverOpenCode      = "opencode"
+	ProviderDriverPi            = "pi"
+	ProviderDriverACPRegistry   = "acpRegistry"
 )
 
 const (
@@ -176,6 +177,19 @@ var (
 		{
 			Driver:                ProviderDriverCursor,
 			DisplayName:           "Cursor",
+			Category:              ProviderCategoryAccountOnly,
+			AgentKey:              "",
+			SupportedProtocols:    nil,
+			DefaultProtocol:       "",
+			PreinstalledByDefault: false,
+			DefaultEnabled:        false,
+			WrapperPath:           "",
+			LockFields:            []string{"config.binaryPath"},
+			SupportsPersonalLogin: true,
+		},
+		{
+			Driver:                ProviderDriverGitHubCopilot,
+			DisplayName:           "GitHub Copilot",
 			Category:              ProviderCategoryAccountOnly,
 			AgentKey:              "",
 			SupportedProtocols:    nil,

@@ -364,6 +364,8 @@ func (a *Agent) NodeInfo() *tunnelv1.NodeInfo {
 	n := a.info(ctx)
 	if n != nil {
 		n.DurableStopAck = true
+		_, n.DataProtection = a.inst.(homeVerifier)
+		n.InPlaceIdentityRepair = false
 	}
 	return n
 }
@@ -421,6 +423,10 @@ func ephemeralAttemptSettled(ai *v1alpha1.AgentInstance) bool {
 
 func errorCode(err error) string {
 	switch {
+	case errors.Is(err, provider.ErrDataAuthorization):
+		return provider.CodeDataAuthorization
+	case errors.Is(err, provider.ErrDataProtectionUnsupported):
+		return provider.CodeDataProtectionUnsupported
 	case errors.Is(err, errUnschedulableWithdrawFailed):
 		return provider.CodeUnschedulableWithdrawFailed
 	case errors.Is(err, errUnschedulable):

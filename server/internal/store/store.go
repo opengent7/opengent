@@ -435,25 +435,15 @@ func runScopeTx(ctx context.Context, beginner txBeginner, scope Scope, fn func(q
 	if err != nil {
 		return fmt.Errorf("begin tx: %w", err)
 	}
+	committed := false
 	defer func() {
-		if p := recover(); p != nil {
-			rbCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 5*time.Second)
-			_ = tx.Rollback(rbCtx)
-			cancel()
-			panic(p)
+		if committed {
+			return
 		}
-		if err != nil {
-			rbCtx := ctx
-			var cancel context.CancelFunc
-			if rbCtx.Err() != nil {
-				rbCtx, cancel = context.WithTimeout(context.WithoutCancel(ctx), 5*time.Second)
-			}
-			if rbErr := tx.Rollback(rbCtx); rbErr != nil && !errors.Is(rbErr, pgx.ErrTxClosed) {
-				err = errors.Join(err, fmt.Errorf("rollback: %w", rbErr))
-			}
-			if cancel != nil {
-				cancel()
-			}
+		rbCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 5*time.Second)
+		defer cancel()
+		if rbErr := tx.Rollback(rbCtx); rbErr != nil && !errors.Is(rbErr, pgx.ErrTxClosed) {
+			err = errors.Join(err, fmt.Errorf("rollback: %w", rbErr))
 		}
 	}()
 	platform := ""
@@ -471,6 +461,7 @@ func runScopeTx(ctx context.Context, beginner txBeginner, scope Scope, fn func(q
 	if err = tx.Commit(ctx); err != nil {
 		return fmt.Errorf("commit tx: %w", err)
 	}
+	committed = true
 	return nil
 }
 

@@ -21,7 +21,9 @@ WHERE tenant_id = $2
   AND port = $6
   AND used_at IS NULL
   AND expires_at > $1::timestamptz
-RETURNING instance_id, user_id, session_id
+RETURNING instance_id, user_id, session_id, purpose, port, expires_at,
+          access_kind, grant_id, access_scopes, client_version_state, client_version_parts,
+          run_op_id, runtime_id, mutation_seq, policy_generation
 `
 
 type ConsumeGatewayTicketParams struct {
@@ -34,9 +36,21 @@ type ConsumeGatewayTicketParams struct {
 }
 
 type ConsumeGatewayTicketRow struct {
-	InstanceID string
-	UserID     string
-	SessionID  string
+	InstanceID         string
+	UserID             string
+	SessionID          string
+	Purpose            string
+	Port               int32
+	ExpiresAt          pgtype.Timestamptz
+	AccessKind         pgtype.Text
+	GrantID            pgtype.Text
+	AccessScopes       []string
+	ClientVersionState pgtype.Text
+	ClientVersionParts []byte
+	RunOpID            pgtype.Text
+	RuntimeID          pgtype.Text
+	MutationSeq        pgtype.Int8
+	PolicyGeneration   pgtype.Int8
 }
 
 func (q *Queries) ConsumeGatewayTicket(ctx context.Context, arg ConsumeGatewayTicketParams) (ConsumeGatewayTicketRow, error) {
@@ -49,25 +63,52 @@ func (q *Queries) ConsumeGatewayTicket(ctx context.Context, arg ConsumeGatewayTi
 		arg.Port,
 	)
 	var i ConsumeGatewayTicketRow
-	err := row.Scan(&i.InstanceID, &i.UserID, &i.SessionID)
+	err := row.Scan(
+		&i.InstanceID,
+		&i.UserID,
+		&i.SessionID,
+		&i.Purpose,
+		&i.Port,
+		&i.ExpiresAt,
+		&i.AccessKind,
+		&i.GrantID,
+		&i.AccessScopes,
+		&i.ClientVersionState,
+		&i.ClientVersionParts,
+		&i.RunOpID,
+		&i.RuntimeID,
+		&i.MutationSeq,
+		&i.PolicyGeneration,
+	)
 	return i, err
 }
 
 const createGatewayTicket = `-- name: CreateGatewayTicket :exec
-INSERT INTO gateway_tickets (id, tenant_id, instance_id, user_id, session_id, token_hash, purpose, port, expires_at)
-VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9)
+INSERT INTO gateway_tickets (id, tenant_id, instance_id, user_id, session_id, token_hash, purpose, port, expires_at,
+    access_kind, grant_id, access_scopes, client_version_state, client_version_parts,
+    run_op_id, runtime_id, mutation_seq, policy_generation)
+VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16, $17, $18)
 `
 
 type CreateGatewayTicketParams struct {
-	ID         string
-	TenantID   string
-	InstanceID string
-	UserID     string
-	SessionID  string
-	TokenHash  string
-	Purpose    string
-	Port       int32
-	ExpiresAt  pgtype.Timestamptz
+	ID                 string
+	TenantID           string
+	InstanceID         string
+	UserID             string
+	SessionID          string
+	TokenHash          string
+	Purpose            string
+	Port               int32
+	ExpiresAt          pgtype.Timestamptz
+	AccessKind         pgtype.Text
+	GrantID            pgtype.Text
+	AccessScopes       []string
+	ClientVersionState pgtype.Text
+	ClientVersionParts []byte
+	RunOpID            pgtype.Text
+	RuntimeID          pgtype.Text
+	MutationSeq        pgtype.Int8
+	PolicyGeneration   pgtype.Int8
 }
 
 func (q *Queries) CreateGatewayTicket(ctx context.Context, arg CreateGatewayTicketParams) error {
@@ -81,6 +122,15 @@ func (q *Queries) CreateGatewayTicket(ctx context.Context, arg CreateGatewayTick
 		arg.Purpose,
 		arg.Port,
 		arg.ExpiresAt,
+		arg.AccessKind,
+		arg.GrantID,
+		arg.AccessScopes,
+		arg.ClientVersionState,
+		arg.ClientVersionParts,
+		arg.RunOpID,
+		arg.RuntimeID,
+		arg.MutationSeq,
+		arg.PolicyGeneration,
 	)
 	return err
 }

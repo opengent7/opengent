@@ -16,7 +16,8 @@ func TestBreakGlass(t *testing.T) {
 	lp := startLifecyclePlatform(t)
 	c, w := lp.c, lp.w
 	h := tenantHeader(w.slugA)
-	useDefaultRuntime(t, c, w.super, fakeDigestImage())
+	runtimeID := useDefaultRuntime(t, c, w.super, fakeDigestImage())
+	execPlatform(t, "UPDATE runtime_versions SET controlled_access_v2_known=true WHERE id=$1", runtimeID)
 	f, _, _ := lp.setupFakeNode(t)
 	f.forward = startFakeForward(t, lp.nodePlatform)
 	r := c.do(http.MethodPost, "/instances", map[string]any{"name": "owned", "project_id": w.p1}, bearer(w.memberA), h)
@@ -62,7 +63,19 @@ func TestBreakGlass(t *testing.T) {
 		t.Fatal("only the requester holding an active grant may reach the instance")
 	}
 	expect(t, post(w.memberA, "/break-glass-grants/"+g1+":connect", nil), http.StatusForbidden, "PERMISSION_DENIED")
-	r = post(w.adminA, "/break-glass-grants/"+g1+":connect", nil)
+	expect(t, post(w.memberA, "/instances/"+inst+":hibernate", nil), http.StatusAccepted, "")
+	lp.waitState(t, inst, "hibernated")
+	execPlatform(t, "UPDATE runtime_versions SET min_client_version='2.0.0' WHERE id=$1", runtimeID)
+	connectPath := "/break-glass-grants/" + g1 + ":connect"
+	expect(t, c.do(http.MethodPost, connectPath, nil, bearer(w.adminA), h, func(req *http.Request) {
+		req.Header.Set("X-OpenGent-Client-Version", "1.5")
+	}), http.StatusConflict, "CLIENT_UPGRADE_REQUIRED")
+	if auditCount(t, "wakeInstance", inst, "success") != 0 {
+		t.Fatal("incompatible client woke a hibernated instance")
+	}
+	expect(t, post(w.adminA, connectPath, nil), http.StatusServiceUnavailable, "INSTANCE_WAKING")
+	lp.waitState(t, inst, "running")
+	r = post(w.adminA, connectPath, nil)
 	expect(t, r, http.StatusOK, "")
 	if !strings.HasPrefix(r.str("pairing_credential"), "PAIRING-SECRET-") || r.str("environment_url") != "https://"+host {
 		t.Fatalf("break-glass connect: %v", r.body)

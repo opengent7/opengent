@@ -33,7 +33,7 @@ type CatalogService struct {
 	artifactObjects    ArtifactObjects
 	enqueueArtifacts   func(context.Context) error
 	runtimeInspector   func(ctx context.Context, imageRef string) (domain.RuntimeManifest, error)
-	autoVerifier       func(ctx context.Context, runtimeID, actorID string, system bool) (string, error)
+	autoVerifier       func(ctx context.Context, runtimeID string, revision int64, actorID string, system bool) (string, error)
 	upstreamSyncer     *AgentVersionSyncer
 }
 
@@ -49,7 +49,7 @@ func (s *CatalogService) SetRuntimeInspector(fn func(ctx context.Context, imageR
 	s.runtimeInspector = fn
 }
 
-func (s *CatalogService) SetRuntimeAutoVerifier(fn func(ctx context.Context, runtimeID, actorID string, system bool) (string, error)) {
+func (s *CatalogService) SetRuntimeAutoVerifier(fn func(ctx context.Context, runtimeID string, revision int64, actorID string, system bool) (string, error)) {
 	s.autoVerifier = fn
 }
 
@@ -81,6 +81,30 @@ type AgentUpdate struct {
 	VersionPolicy    *domain.AgentVersionPolicyUpdate
 }
 
+func updatedAgentVersionPolicy(raw []byte, update domain.AgentVersionPolicyUpdate) (domain.AgentVersionPolicy, error) {
+	prev, invalid := agentPolicyForDisplay(raw)
+	if update.Range != nil {
+		if err := domain.ValidateVersionRange(*update.Range); err != nil {
+			return prev, err
+		}
+	}
+	if len(invalid) > 0 {
+		supplied := map[string]bool{
+			"range":          update.Range != nil,
+			"auto_discover":  update.AutoDiscover != nil,
+			"auto_publish":   update.AutoPublish != nil,
+			"cooldown_hours": update.CooldownHours != nil,
+		}
+		for _, key := range invalid {
+			if !supplied[key] {
+				return prev, fmt.Errorf("version_policy.%s requires explicit repair", key)
+			}
+		}
+	}
+	next := update.Apply(prev)
+	return next, next.Validate()
+}
+
 func (s *CatalogService) UpdateAgent(ctx context.Context, ref string, in AgentUpdate) (AgentView, error) {
 	var out sqlc.AgentDefinition
 	arg := sqlc.UpdateAgentDefinitionParams{}
@@ -96,20 +120,16 @@ func (s *CatalogService) UpdateAgent(ctx context.Context, ref string, in AgentUp
 		arg.EnabledByDefault, changed["enabled_by_default"] = pgtype.Bool{Bool: *in.EnabledByDefault, Valid: true}, *in.EnabledByDefault
 	}
 	err := s.manage(ctx, func(q *sqlc.Queries) error {
-		a, err := agentByRef(ctx, q, ref)
+		a, err := q.GetAgentDefinitionForUpdate(ctx, ref)
 		if err != nil {
-			return err
+			return notFoundOrWrap(err, "agent", fmt.Sprintf("get agent %q", ref))
 		}
 		if a.Kind == domain.AgentKindACP && in.EnabledByDefault != nil && *in.EnabledByDefault {
 			return invalidArgument("enabled_by_default", domain.ErrACPEnabledByDefault)
 		}
 		if in.VersionPolicy != nil {
-			prev, err := domain.ParseAgentVersionPolicy(a.VersionPolicy)
+			next, err := updatedAgentVersionPolicy(a.VersionPolicy, *in.VersionPolicy)
 			if err != nil {
-				prev = domain.DefaultAgentVersionPolicy()
-			}
-			next := in.VersionPolicy.Apply(prev)
-			if err := next.Validate(); err != nil {
 				field := "version_policy"
 				switch {
 				case errors.Is(err, domain.ErrInvalidVersionRange):
@@ -332,7 +352,7 @@ func (s *CatalogService) runtimeView(ctx context.Context, rv sqlc.RuntimeVersion
 		return RuntimeVersionView{}, err
 	}
 	v, err := s.store.Queries().GetLatestRuntimeVerification(ctx, rv.ID)
-	if errors.Is(err, pgx.ErrNoRows) {
+	if errors.Is(err, pgx.ErrNoRows) || (err == nil && v.MetadataRevision != rv.MetadataRevision) {
 		return newRuntimeVersionView(rv, nil)
 	}
 	if err != nil {
@@ -357,20 +377,40 @@ func (s *CatalogService) ListRuntimes(ctx context.Context) ([]RuntimeVersionView
 	return out, nil
 }
 
+func validateRuntimeAgentConstraints(ctx context.Context, q *sqlc.Queries, constraints map[string]string) error {
+	for key, expr := range constraints {
+		if err := domain.ValidateCompatibleRuntimeRange(expr); err != nil {
+			return invalidArgument("agent_constraints", fmt.Errorf("agent %q: %w", key, err))
+		}
+		a, err := q.GetAgentDefinition(ctx, key)
+		if errors.Is(err, pgx.ErrNoRows) || (err == nil && a.Key != key) {
+			return invalidArgument("agent_constraints", fmt.Errorf("unknown agent key %q", key))
+		}
+		if err != nil {
+			return fmt.Errorf("get constrained agent %q: %w", key, err)
+		}
+	}
+	return nil
+}
+
 type CreateRuntimeInput struct {
-	Version                string
-	Image                  string
-	T3Version              string
-	RuntimeAgentVersion    string
-	MinClientVersion       string
-	SettingsDefaultsDigest string
-	T3V2Migrations         []int
-	ControlledAccessV2     bool
-	AgentConstraints       map[string]string
-	Features               []string
+	Version                 string
+	Image                   string
+	T3Version               string
+	RuntimeAgentVersion     string
+	MinClientVersion        string
+	SettingsDefaultsDigest  string
+	T3V2Migrations          []int
+	ControlledAccessV2      bool
+	ControlledAccessV2Known bool
+	AgentConstraints        map[string]string
+	Features                []string
 }
 
 func (s *CatalogService) CreateRuntime(ctx context.Context, in CreateRuntimeInput) (RuntimeVersionView, error) {
+	if strings.EqualFold(in.Version, "latest") {
+		return RuntimeVersionView{}, invalidArgument("version", errors.New("version cannot be latest"))
+	}
 	var out sqlc.RuntimeVersion
 	features, err := domain.NormalizeRuntimeFeatures(in.Features)
 	if err != nil {
@@ -408,14 +448,14 @@ func (s *CatalogService) CreateRuntime(ctx context.Context, in CreateRuntimeInpu
 		return RuntimeVersionView{}, err
 	}
 	err = s.manage(ctx, func(q *sqlc.Queries) error {
-		for key := range in.AgentConstraints {
-			_, err := q.GetAgentDefinition(ctx, key)
-			if errors.Is(err, pgx.ErrNoRows) {
-				return invalidArgument("agent_constraints", fmt.Errorf("unknown agent %q", key))
-			}
-			if err != nil {
-				return fmt.Errorf("get constrained agent %q: %w", key, err)
-			}
+		if _, err := q.LockPlatformDefaultRuntimeRevision(ctx); err != nil {
+			return err
+		}
+		if err := q.LockRuntimeImageRef(ctx, in.Image); err != nil {
+			return err
+		}
+		if err := validateRuntimeAgentConstraints(ctx, q, in.AgentConstraints); err != nil {
+			return err
 		}
 		out, err = q.CreateRuntimeVersion(ctx, sqlc.CreateRuntimeVersionParams{
 			ID: ids.New(ids.RuntimeVersion), Version: in.Version, ImageRef: in.Image, T3Version: in.T3Version,
@@ -425,7 +465,13 @@ func (s *CatalogService) CreateRuntime(ctx context.Context, in CreateRuntimeInpu
 		if err != nil {
 			return conflictOr(err, "runtime version already exists")
 		}
-		if out, err = persistRuntimeT3Metadata(ctx, q, out, settingsDigest, migrations, in.ControlledAccessV2); err != nil {
+		manifest := domain.RuntimeManifest{
+			Schema: domain.RuntimeManifestSchema, Version: in.Version, T3Version: in.T3Version,
+			RuntimeAgentVersion: in.RuntimeAgentVersion, MinClientVersion: in.MinClientVersion, Features: in.Features,
+			SettingsDefaultsDigest: settingsDigest, T3V2Migrations: migrations, T3V2MigrationsKnown: in.T3V2Migrations != nil,
+			ControlledAccessV2: in.ControlledAccessV2, ControlledAccessV2Known: in.ControlledAccessV2Known,
+		}
+		if out, _, err = applyRuntimeManifestEvidence(ctx, q, out, manifest, domain.RuntimeManifestSourceManual, true); err != nil {
 			return err
 		}
 		return s.audit.Record(ctx, q, audit.Entry{
@@ -444,6 +490,9 @@ func (s *CatalogService) ChangeRuntime(ctx context.Context, ref, op, reason stri
 	}
 	action := map[string]string{"publish": "publishRuntime", "set-default": "setDefaultRuntime", "deprecate": "deprecateRuntime", "block": "blockRuntime"}[op]
 	err := s.manage(ctx, func(q *sqlc.Queries) error {
+		if _, err := q.LockPlatformDefaultRuntimeRevision(ctx); err != nil {
+			return err
+		}
 		rv, err := q.GetRuntimeVersion(ctx, ref)
 		if err != nil {
 			return notFoundOr(err, "runtime version")

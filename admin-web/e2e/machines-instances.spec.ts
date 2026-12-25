@@ -161,9 +161,7 @@ test.describe("machines", () => {
     await expect(dialog.getByLabel("名称")).toHaveValue("e2b");
     await dialog.getByLabel("平台 API 地址").fill("http://e2b.example.com:3000");
     await expect(
-      dialog.getByText(
-        "E2B / CubeSandbox / SPACE 平台只能经 https 访问，或使用私有 / 回环 IP 上的 http。",
-      ),
+      dialog.getByText("请使用 HTTPS。仅私有 IP 或回环 IP 地址可使用 HTTP。"),
     ).toBeVisible();
     await expect(dialog.getByRole("button", { name: "测试并保存" })).toBeDisabled();
     await dialog.getByLabel("平台 API 地址").fill("http://192.168.31.234:3000");
@@ -208,9 +206,7 @@ test.describe("machines", () => {
     );
     await dialog.getByLabel("平台 API 地址").fill("http://cube.example.com:80");
     await expect(
-      dialog.getByText(
-        "E2B / CubeSandbox / SPACE 平台只能经 https 访问，或使用私有 / 回环 IP 上的 http。",
-      ),
+      dialog.getByText("请使用 HTTPS。仅私有 IP 或回环 IP 地址可使用 HTTP。"),
     ).toBeVisible();
     await expect(dialog.getByRole("button", { name: "测试并保存" })).toBeDisabled();
     await dialog.getByLabel("平台 API 地址").fill("http://10.0.0.12:80");
@@ -230,7 +226,11 @@ test.describe("machines", () => {
         max_concurrency: 5,
       },
     });
-    await expect(page.getByText("CubeSandbox", { exact: true })).toBeVisible();
+    await expect(
+      page
+        .getByRole("tabpanel", { name: "沙箱概览与凭据" })
+        .getByText("CubeSandbox", { exact: true }),
+    ).toBeVisible();
     await expect(page.getByText("http://10.0.0.12:80").first()).toBeVisible();
     await expect(page.getByText(/registryUsername \/ registryPassword/)).toBeVisible();
     await expect(page.getByRole("switch", { name: "运行自定义镜像" })).toBeChecked();
@@ -273,7 +273,11 @@ test.describe("machines", () => {
         max_concurrency: 5,
       },
     });
-    await expect(page.getByText("Perplexity SPACE", { exact: true })).toBeVisible();
+    await expect(
+      page
+        .getByRole("tabpanel", { name: "沙箱概览与凭据" })
+        .getByText("Perplexity SPACE", { exact: true }),
+    ).toBeVisible();
     await expect(page.getByText("http://10.0.0.15:8090")).toBeVisible();
     await expect(page.getByText("不支持", { exact: true })).toBeVisible();
     await expect(page.getByText(/Perplexity SPACE 不支持私有仓库认证/)).toBeVisible();
@@ -442,6 +446,40 @@ test.describe("instances", () => {
     await dialog.getByLabel("输入 bob-old 以确认").fill("bob-old");
     await dialog.getByRole("button", { name: "立即删除" }).click();
     await expect.poll(() => state.instances.some((i) => i.id === "ins_bob-old")).toBe(false);
+  });
+
+  test("instance detail reports MCP limitations even with matching policy digests", async ({
+    page,
+  }) => {
+    const state = await mockApi(page, { persona: "tenantAdmin" });
+    const index = state.instances.findIndex((item) => item.id === "ins_bob-dev");
+    const instance = {
+      ...state.instances[index]!,
+      desired_managed_policy_digest: "same",
+      applied_managed_policy_digest: "same",
+      policy_application: {
+        state: "loaded",
+        mcp_limitations: [
+          { name: "docs", driver: "claudeAgent", reason: "tool_filter_unsupported" },
+        ],
+      },
+    };
+    state.instances[index] = instance;
+    await page.goto("./t/acme/instances/ins_bob-dev");
+    await expect(page.getByTestId("t3-policy-application-state")).toHaveText("已加载");
+    await expect(page.getByRole("list", { name: "实例回执中的 MCP 限制" })).toContainText(
+      /docs.*claudeAgent.*tool_filter_unsupported/,
+    );
+    await expect(page.getByText("策略已加载，MCP 受限", { exact: true }).first()).toBeVisible();
+    await expect(page.getByText("已同步", { exact: true })).toHaveCount(0);
+    state.instances[index] = {
+      ...instance,
+      policy_application: { ...instance.policy_application, failures: ["reload_failed"] },
+    };
+    await page.reload();
+    await expect(page.getByTestId("t3-policy-application-state")).toHaveText("应用失败");
+    await expect(page.getByText("策略应用失败", { exact: true }).first()).toBeVisible();
+    await expect(page.getByText("策略已加载，MCP 受限", { exact: true })).toHaveCount(0);
   });
 
   test("instance detail shows the sandbox session limit and the planned restart", async ({

@@ -12,8 +12,8 @@ import (
 )
 
 const createImageVerification = `-- name: CreateImageVerification :one
-INSERT INTO runtime_verifications (id, runtime_version_id, tenant_id, report, created_by, custom_image_build_id)
-VALUES ($1, $2, $3, $4, $5, $6) RETURNING id, runtime_version_id, status, instance_id, tenant_id, report, error, created_by, created_at, updated_at, finished_at, custom_image_build_id
+INSERT INTO runtime_verifications (id, runtime_version_id, tenant_id, report, created_by, custom_image_build_id, metadata_revision)
+VALUES ($1, $2, $3, $4, $5, $6, $7) RETURNING id, runtime_version_id, status, instance_id, tenant_id, report, error, created_by, created_at, updated_at, finished_at, custom_image_build_id, metadata_revision
 `
 
 type CreateImageVerificationParams struct {
@@ -23,6 +23,7 @@ type CreateImageVerificationParams struct {
 	Report             []byte
 	CreatedBy          string
 	CustomImageBuildID pgtype.Text
+	MetadataRevision   int64
 }
 
 func (q *Queries) CreateImageVerification(ctx context.Context, arg CreateImageVerificationParams) (RuntimeVerification, error) {
@@ -33,6 +34,7 @@ func (q *Queries) CreateImageVerification(ctx context.Context, arg CreateImageVe
 		arg.Report,
 		arg.CreatedBy,
 		arg.CustomImageBuildID,
+		arg.MetadataRevision,
 	)
 	var i RuntimeVerification
 	err := row.Scan(
@@ -48,13 +50,14 @@ func (q *Queries) CreateImageVerification(ctx context.Context, arg CreateImageVe
 		&i.UpdatedAt,
 		&i.FinishedAt,
 		&i.CustomImageBuildID,
+		&i.MetadataRevision,
 	)
 	return i, err
 }
 
 const createRuntimeVerification = `-- name: CreateRuntimeVerification :one
-INSERT INTO runtime_verifications (id, runtime_version_id, tenant_id, report, created_by)
-VALUES ($1, $2, $3, $4, $5) RETURNING id, runtime_version_id, status, instance_id, tenant_id, report, error, created_by, created_at, updated_at, finished_at, custom_image_build_id
+INSERT INTO runtime_verifications (id, runtime_version_id, tenant_id, report, created_by, metadata_revision)
+VALUES ($1, $2, $3, $4, $5, $6) RETURNING id, runtime_version_id, status, instance_id, tenant_id, report, error, created_by, created_at, updated_at, finished_at, custom_image_build_id, metadata_revision
 `
 
 type CreateRuntimeVerificationParams struct {
@@ -63,6 +66,7 @@ type CreateRuntimeVerificationParams struct {
 	TenantID         string
 	Report           []byte
 	CreatedBy        string
+	MetadataRevision int64
 }
 
 func (q *Queries) CreateRuntimeVerification(ctx context.Context, arg CreateRuntimeVerificationParams) (RuntimeVerification, error) {
@@ -72,6 +76,7 @@ func (q *Queries) CreateRuntimeVerification(ctx context.Context, arg CreateRunti
 		arg.TenantID,
 		arg.Report,
 		arg.CreatedBy,
+		arg.MetadataRevision,
 	)
 	var i RuntimeVerification
 	err := row.Scan(
@@ -87,13 +92,16 @@ func (q *Queries) CreateRuntimeVerification(ctx context.Context, arg CreateRunti
 		&i.UpdatedAt,
 		&i.FinishedAt,
 		&i.CustomImageBuildID,
+		&i.MetadataRevision,
 	)
 	return i, err
 }
 
 const getLatestRuntimeVerification = `-- name: GetLatestRuntimeVerification :one
-SELECT id, runtime_version_id, status, instance_id, tenant_id, report, error, created_by, created_at, updated_at, finished_at, custom_image_build_id FROM runtime_verifications WHERE runtime_version_id = $1 AND custom_image_build_id IS NULL
-ORDER BY created_at DESC, id DESC LIMIT 1
+SELECT v.id, v.runtime_version_id, v.status, v.instance_id, v.tenant_id, v.report, v.error, v.created_by, v.created_at, v.updated_at, v.finished_at, v.custom_image_build_id, v.metadata_revision FROM runtime_verifications v JOIN runtime_versions r
+    ON r.id = v.runtime_version_id AND r.metadata_revision = v.metadata_revision
+WHERE v.runtime_version_id = $1 AND v.custom_image_build_id IS NULL
+ORDER BY v.created_at DESC, v.id DESC LIMIT 1
 `
 
 func (q *Queries) GetLatestRuntimeVerification(ctx context.Context, runtimeVersionID string) (RuntimeVerification, error) {
@@ -112,12 +120,13 @@ func (q *Queries) GetLatestRuntimeVerification(ctx context.Context, runtimeVersi
 		&i.UpdatedAt,
 		&i.FinishedAt,
 		&i.CustomImageBuildID,
+		&i.MetadataRevision,
 	)
 	return i, err
 }
 
 const listRuntimeVerifications = `-- name: ListRuntimeVerifications :many
-SELECT id, runtime_version_id, status, instance_id, tenant_id, report, error, created_by, created_at, updated_at, finished_at, custom_image_build_id FROM runtime_verifications
+SELECT id, runtime_version_id, status, instance_id, tenant_id, report, error, created_by, created_at, updated_at, finished_at, custom_image_build_id, metadata_revision FROM runtime_verifications
 WHERE runtime_version_id = $1 AND custom_image_build_id IS NULL
   AND ($2::timestamptz IS NULL OR (created_at, id) < ($2::timestamptz, $3::text))
 ORDER BY created_at DESC, id DESC LIMIT $4
@@ -157,6 +166,7 @@ func (q *Queries) ListRuntimeVerifications(ctx context.Context, arg ListRuntimeV
 			&i.UpdatedAt,
 			&i.FinishedAt,
 			&i.CustomImageBuildID,
+			&i.MetadataRevision,
 		); err != nil {
 			return nil, err
 		}
@@ -169,7 +179,7 @@ func (q *Queries) ListRuntimeVerifications(ctx context.Context, arg ListRuntimeV
 }
 
 const listUnfinishedRuntimeVerifications = `-- name: ListUnfinishedRuntimeVerifications :many
-SELECT v.id, v.runtime_version_id, v.status, v.instance_id, v.tenant_id, v.report, v.error, v.created_by, v.created_at, v.updated_at, v.finished_at, v.custom_image_build_id FROM runtime_verifications v
+SELECT v.id, v.runtime_version_id, v.status, v.instance_id, v.tenant_id, v.report, v.error, v.created_by, v.created_at, v.updated_at, v.finished_at, v.custom_image_build_id, v.metadata_revision FROM runtime_verifications v
 WHERE ($1::text = '' OR v.id > $1)
   AND (v.status IN ('pending', 'running') OR EXISTS (
       SELECT 1 FROM agent_instances i WHERE i.tenant_id = v.tenant_id AND i.id = v.instance_id AND i.state <> 'purged'))
@@ -205,6 +215,7 @@ func (q *Queries) ListUnfinishedRuntimeVerifications(ctx context.Context, arg Li
 			&i.UpdatedAt,
 			&i.FinishedAt,
 			&i.CustomImageBuildID,
+			&i.MetadataRevision,
 		); err != nil {
 			return nil, err
 		}
@@ -217,7 +228,7 @@ func (q *Queries) ListUnfinishedRuntimeVerifications(ctx context.Context, arg Li
 }
 
 const lockRuntimeVerification = `-- name: LockRuntimeVerification :one
-SELECT id, runtime_version_id, status, instance_id, tenant_id, report, error, created_by, created_at, updated_at, finished_at, custom_image_build_id FROM runtime_verifications WHERE id = $1 FOR UPDATE SKIP LOCKED
+SELECT id, runtime_version_id, status, instance_id, tenant_id, report, error, created_by, created_at, updated_at, finished_at, custom_image_build_id, metadata_revision FROM runtime_verifications WHERE id = $1 FOR UPDATE SKIP LOCKED
 `
 
 func (q *Queries) LockRuntimeVerification(ctx context.Context, id string) (RuntimeVerification, error) {
@@ -236,6 +247,7 @@ func (q *Queries) LockRuntimeVerification(ctx context.Context, id string) (Runti
 		&i.UpdatedAt,
 		&i.FinishedAt,
 		&i.CustomImageBuildID,
+		&i.MetadataRevision,
 	)
 	return i, err
 }
@@ -243,7 +255,7 @@ func (q *Queries) LockRuntimeVerification(ctx context.Context, id string) (Runti
 const updateRuntimeVerification = `-- name: UpdateRuntimeVerification :one
 UPDATE runtime_verifications
 SET status = $2, instance_id = $3, report = $4, error = $5, finished_at = $6, updated_at = now()
-WHERE id = $1 RETURNING id, runtime_version_id, status, instance_id, tenant_id, report, error, created_by, created_at, updated_at, finished_at, custom_image_build_id
+WHERE id = $1 RETURNING id, runtime_version_id, status, instance_id, tenant_id, report, error, created_by, created_at, updated_at, finished_at, custom_image_build_id, metadata_revision
 `
 
 type UpdateRuntimeVerificationParams struct {
@@ -278,6 +290,7 @@ func (q *Queries) UpdateRuntimeVerification(ctx context.Context, arg UpdateRunti
 		&i.UpdatedAt,
 		&i.FinishedAt,
 		&i.CustomImageBuildID,
+		&i.MetadataRevision,
 	)
 	return i, err
 }

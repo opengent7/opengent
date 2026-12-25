@@ -19,6 +19,7 @@ import (
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/runtime"
 	"k8s.io/apimachinery/pkg/runtime/schema"
+	"k8s.io/apimachinery/pkg/types"
 	clientgoscheme "k8s.io/client-go/kubernetes/scheme"
 	"sigs.k8s.io/controller-runtime/pkg/client"
 	"sigs.k8s.io/controller-runtime/pkg/client/fake"
@@ -76,10 +77,10 @@ func (f *fakeInstances) Ensure(_ context.Context, s k8s.EnsureSpec) (*v1alpha1.A
 	}
 	f.rev++
 	ai := &v1alpha1.AgentInstance{
-		ObjectMeta: metav1.ObjectMeta{ResourceVersion: fmt.Sprintf("%d", f.rev)},
+		ObjectMeta: metav1.ObjectMeta{ResourceVersion: fmt.Sprintf("%d", f.rev), UID: types.UID("uid-" + s.InstanceID)},
 		Spec: v1alpha1.AgentInstanceSpec{
 			InstanceID: s.InstanceID, TenantID: s.TenantID, ProjectID: s.ProjectID, Image: s.Image, Resources: s.Resources,
-			Running: true, AttemptID: s.AttemptID,
+			Running: true, AttemptID: s.AttemptID, AllowCreateData: s.AllowCreateData, DataGeneration: s.DataGeneration, DataOwnerOpID: s.DataOwnerOpID,
 		},
 		Status: v1alpha1.AgentInstanceStatus{Phase: v1alpha1.PhaseRunning, ObservedAttemptID: s.AttemptID},
 	}

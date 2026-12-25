@@ -10,6 +10,7 @@ import (
 	"slices"
 	"strings"
 	"time"
+	"unicode"
 	"unicode/utf8"
 
 	egress "github.com/opengent7/opengent/server/internal/egress/policy"
@@ -65,11 +66,20 @@ type SandboxTarget struct {
 	PlatformEntry                                    string
 	PlatformEntryMigration                           string
 	Options                                          map[string]string
+	ExtraOptions                                     map[string]string
 	Settings                                         SandboxTargetSettingsPatch
 }
 
 func (t SandboxTarget) ResolvedSettings() SandboxTargetSettings {
 	s, err := DefaultSandboxTargetSettings().Apply(t.Driver, t.Settings)
+	if err != nil {
+		return DefaultSandboxTargetSettings()
+	}
+	return s
+}
+
+func (t SandboxTarget) ResolvedSettingsWithDescriptor(desc SandboxDriverDescriptor) SandboxTargetSettings {
+	s, err := DefaultSandboxTargetSettings().ApplyWithDescriptor(desc, t.Settings)
 	if err != nil {
 		return DefaultSandboxTargetSettings()
 	}
@@ -100,15 +110,15 @@ func NonPublicIP(ip netip.Addr) bool {
 }
 
 var (
-	ErrInvalidSandboxDriver     = errors.New("driver must be opensandbox, e2b, cubesandbox, space, vercel or daytona")
+	ErrInvalidSandboxDriver     = errors.New("a registered sandbox driver is required")
 	ErrInvalidSandboxHosting    = errors.New("hosting must be self-hosted or saas; opensandbox, cubesandbox and space are self-hosted only; vercel and daytona are saas only")
 	ErrSandboxSaaSPlainHTTP     = errors.New("vercel and daytona endpoints must use https")
 	ErrInvalidSandboxEndpoint   = errors.New("endpoint must be an http(s) URL without credentials, query parameters, or fragments")
 	ErrSandboxSaaSLabels        = errors.New("saas hosting requires region and data_processor, and acknowledge_data_processing must be true")
 	ErrInvalidConcurrency       = errors.New("max_concurrency must be between 1 and 10000")
 	ErrInvalidSandboxURL        = errors.New("sandbox_url must be an http(s) URL without credentials, query parameters, or fragments and is only used by e2b, cubesandbox or space")
-	ErrSandboxPlainHTTP         = errors.New("e2b, cubesandbox and space platforms must use https unless reached at a private IP address")
-	ErrInvalidEgressPolicy      = errors.New("egress_policy must be sandbox or cluster; cluster is only for opensandbox")
+	ErrSandboxPlainHTTP         = errors.New("the platform requires https unless explicitly allowed on a private address")
+	ErrInvalidEgressPolicy      = errors.New("egress_policy must be sandbox or cluster; cluster requires a supported self-hosted driver")
 	ErrSandboxRegionTooLong     = fmt.Errorf("region must be at most %d characters", MaxSandboxRegionLength)
 	ErrSandboxProcessorTooLong  = fmt.Errorf("data_processor must be at most %d characters", MaxSandboxDataProcessorLength)
 	ErrSandboxEndpointForbidden = fmt.Errorf("endpoint must not point to a cloud metadata, link-local or reserved address: %w", egress.ErrForbiddenDestination)
@@ -150,7 +160,10 @@ func sandboxOptionSpecFor(driver string) (map[string]bool, bool) {
 	return spec, true
 }
 
-var ErrInvalidSandboxOptions = errors.New("invalid sandbox options")
+var (
+	ErrInvalidSandboxOptions      = errors.New("invalid sandbox options")
+	ErrInvalidSandboxExtraOptions = fmt.Errorf("%w: extra_options", ErrInvalidSandboxOptions)
+)
 
 const SandboxOptionSessionCap = "session_cap"
 
@@ -191,9 +204,181 @@ func ValidateSandboxOptions(driver string, opts map[string]string) error {
 	return nil
 }
 
+var (
+	sandboxOptionKeyRE      = regexp.MustCompile(`^[a-z][a-z0-9_]{0,47}$`)
+	reservedSandboxOptionRE = regexp.MustCompile(`(token|password|passwd|secret|credential|apikey|privatekey|authorization|cookie|endpoint|proxy|url|(^|_)(key|auth|host|port|driver|hosting|settings|options|headers?|egress)($|_))`)
+)
+
+func reservedSandboxOption(key string) bool {
+	switch key {
+	case "platform_entry", "platform_entry_migration", "max_concurrency", "data_processor", "configuration_revision", "configuration_schema", "expected_driver", "if_configuration_revision",
+		"acknowledge_data_processing", "snapshot_retention", "snapshot_expiration_days", "strict_account_checks", "custom_images", "resource_shape":
+		return true
+	}
+	return reservedSandboxOptionRE.MatchString(key) || reservedSandboxOptionRE.MatchString(strings.ReplaceAll(key, "_", ""))
+}
+
+func ValidateSandboxOptionSpecs(desc SandboxDriverDescriptor) error {
+	seen := make(map[string]bool, len(desc.OptionSpecs))
+	for _, spec := range desc.OptionSpecs {
+		key := spec.Key
+		if !sandboxOptionKeyRE.MatchString(key) || seen[key] || spec.MaxLength < 1 || spec.MaxLength > 100 || strings.ContainsFunc(spec.Label, unicode.IsControl) {
+			return fmt.Errorf("%w: invalid or duplicate option declaration", ErrInvalidSandboxOptions)
+		}
+		seen[key] = true
+		if spec.NonAddressing && (spec.Addressing || spec.Storage != SandboxOptionStorageExtraOptions) {
+			return fmt.Errorf("%w: conflicting addressing declaration", ErrInvalidSandboxOptions)
+		}
+		switch spec.Format {
+		case "", "identifier", "text", "duration":
+		default:
+			return fmt.Errorf("%w: unknown option format", ErrInvalidSandboxOptions)
+		}
+		switch key {
+		case SandboxOptionSessionCap:
+			if spec.Storage != SandboxOptionStorageOptions || !desc.SupportsSessionCap || spec.Addressing || spec.Format != "duration" {
+				return fmt.Errorf("%w: invalid session_cap declaration", ErrInvalidSandboxOptions)
+			}
+		case "region", "team_id", "project_id":
+			if spec.Storage != SandboxOptionStorageOptions || (spec.Format != "" && spec.Format != "identifier") {
+				return fmt.Errorf("%w: invalid named option declaration", ErrInvalidSandboxOptions)
+			}
+		default:
+			if spec.Storage != SandboxOptionStorageExtraOptions || reservedSandboxOption(key) {
+				return fmt.Errorf("%w: invalid extra option declaration", ErrInvalidSandboxOptions)
+			}
+		}
+	}
+	return nil
+}
+
+func ValidateSandboxOptionsWithDescriptor(desc SandboxDriverDescriptor, opts map[string]string) error {
+	if _, builtIn := LookupSandboxDriverDescriptor(desc.Driver); builtIn {
+		return ValidateSandboxOptions(desc.Driver, opts)
+	}
+	return validateRegisteredSandboxOptions(desc, SandboxOptionStorageOptions, opts)
+}
+
+func ValidateSandboxExtraOptionsWithDescriptor(desc SandboxDriverDescriptor, opts map[string]string) error {
+	return validateRegisteredSandboxOptions(desc, SandboxOptionStorageExtraOptions, opts)
+}
+
+func validateRegisteredSandboxOptions(desc SandboxDriverDescriptor, storage string, opts map[string]string) error {
+	if err := ValidateSandboxOptionSpecs(desc); err != nil {
+		return err
+	}
+	matched := 0
+	for _, spec := range desc.ConfigurationSchema().OptionSpecs {
+		if spec.Storage != storage {
+			continue
+		}
+		value, present := opts[spec.Key]
+		if !present {
+			if spec.Required {
+				return fmt.Errorf("%w: %s requires option %s", ErrInvalidSandboxOptions, desc.Driver, spec.Key)
+			}
+			continue
+		}
+		if !validRegisteredSandboxOption(spec, value) {
+			return fmt.Errorf("%w: option %s is invalid", ErrInvalidSandboxOptions, spec.Key)
+		}
+		matched++
+	}
+	if matched != len(opts) {
+		return fmt.Errorf("%w: undeclared %s field", ErrInvalidSandboxOptions, storage)
+	}
+	return nil
+}
+
+func validRegisteredSandboxOption(spec SandboxDriverOptionSpec, value string) bool {
+	if strings.TrimSpace(value) == "" || utf8.RuneCountInString(value) > spec.MaxLength {
+		return false
+	}
+	switch spec.Format {
+	case "", "identifier":
+		return sandboxOptionRE.MatchString(value)
+	case "text":
+		return utf8.ValidString(value) && !strings.ContainsFunc(value, unicode.IsControl)
+	case "duration":
+		if value == "0" {
+			return true
+		}
+		duration, err := time.ParseDuration(value)
+		return err == nil && duration >= time.Minute && duration <= MaxSandboxSessionCap
+	default:
+		return false
+	}
+}
+
+const (
+	SandboxOptionStorageOptions      = "options"
+	SandboxOptionStorageExtraOptions = "extra_options"
+)
+
+type SandboxConfigurationSchema struct {
+	UsesTrafficURL           bool
+	AllowsClusterEgress      bool
+	PrivateHTTPAllowed       bool
+	SaaSRequiresHTTPS        bool
+	SupportsTemplates        bool
+	SupportsSessionCap       bool
+	SupportsSnapshotSettings bool
+	SupportsResourceShape    bool
+	RequiresPublicEntry      bool
+	OptionSpecs              []SandboxDriverOptionSpec
+}
+
+func (d SandboxDriverDescriptor) ConfigurationSchema() SandboxConfigurationSchema {
+	specs := slices.Clone(d.OptionSpecs)
+	for _, key := range []string{"team_id", "project_id", "region"} {
+		if required, ok := sandboxAddressingOptionSpecs[d.Driver][key]; ok {
+			specs = append(specs, SandboxDriverOptionSpec{Key: key, Storage: SandboxOptionStorageOptions, Required: required, Addressing: true, MaxLength: 100, Format: "identifier"})
+		}
+	}
+	if d.SupportsSessionCap && !slices.ContainsFunc(specs, func(spec SandboxDriverOptionSpec) bool { return spec.Key == SandboxOptionSessionCap }) {
+		specs = append(specs, SandboxDriverOptionSpec{Key: SandboxOptionSessionCap, Storage: SandboxOptionStorageOptions, MaxLength: 100, Format: "duration"})
+	}
+	for i := range specs {
+		if specs[i].Label == "" {
+			specs[i].Label = specs[i].Key
+		}
+		if specs[i].Format == "" {
+			specs[i].Format = "identifier"
+		}
+		specs[i].Addressing = specs[i].Key != SandboxOptionSessionCap && !specs[i].NonAddressing
+	}
+	_, builtin := LookupSandboxDriverDescriptor(d.Driver)
+	return SandboxConfigurationSchema{
+		UsesTrafficURL: d.UsesTrafficURL, AllowsClusterEgress: d.AllowsClusterEgress,
+		PrivateHTTPAllowed: d.PrivateHTTPAllowed, SaaSRequiresHTTPS: d.SaaSRequiresHTTPS || !builtin,
+		SupportsTemplates: d.SupportsTemplates, SupportsSessionCap: d.SupportsSessionCap,
+		SupportsSnapshotSettings: d.SupportsSnapshotSettings, SupportsResourceShape: d.SupportsResourceShape,
+		RequiresPublicEntry: d.RequiresPublicEntry,
+		OptionSpecs:         specs,
+	}
+}
+
+type SandboxDriverOptionSpec struct {
+	Key           string
+	Label         string
+	Storage       string
+	Format        string
+	Required      bool
+	Addressing    bool
+	NonAddressing bool
+	MaxLength     int
+}
+
 func (t SandboxTarget) Validate() error {
 	desc, ok := LookupSandboxDriverDescriptor(t.Driver)
 	if !ok {
+		return ErrInvalidSandboxDriver
+	}
+	return t.ValidateWithDescriptor(desc)
+}
+
+func (t SandboxTarget) ValidateWithDescriptor(desc SandboxDriverDescriptor) error {
+	if desc.Driver != t.Driver || !ValidSandboxDriverKey(t.Driver) {
 		return ErrInvalidSandboxDriver
 	}
 	if !slices.Contains(desc.Hostings, t.Hosting) {
@@ -219,13 +404,20 @@ func (t SandboxTarget) Validate() error {
 	if desc.PrivateHTTPAllowed && (!secureOrPrivate(t.Endpoint) || !secureOrPrivate(t.SandboxURL)) {
 		return ErrSandboxPlainHTTP
 	}
-	if desc.SaaSRequiresHTTPS && u.Scheme != "https" {
+	_, builtin := LookupSandboxDriverDescriptor(t.Driver)
+	if !builtin && (t.Hosting == SandboxSaaS || !desc.PrivateHTTPAllowed) && (u.Scheme != "https" || (t.SandboxURL != "" && !strings.HasPrefix(strings.ToLower(t.SandboxURL), "https://"))) {
+		return ErrSandboxPlainHTTP
+	}
+	if desc.SaaSRequiresHTTPS && t.Hosting == SandboxSaaS && u.Scheme != "https" {
 		return ErrSandboxSaaSPlainHTTP
 	}
-	if err := ValidateSandboxOptions(t.Driver, t.Options); err != nil {
+	if err := ValidateSandboxOptionsWithDescriptor(desc, t.Options); err != nil {
 		return err
 	}
-	if _, err := DefaultSandboxTargetSettings().Apply(t.Driver, t.Settings); err != nil {
+	if err := ValidateSandboxExtraOptionsWithDescriptor(desc, t.ExtraOptions); err != nil {
+		return fmt.Errorf("%w: %w", ErrInvalidSandboxExtraOptions, err)
+	}
+	if _, err := DefaultSandboxTargetSettings().ApplyWithDescriptor(desc, t.Settings); err != nil {
 		return err
 	}
 	if utf8.RuneCountInString(t.Region) > MaxSandboxRegionLength {
@@ -243,7 +435,7 @@ func (t SandboxTarget) Validate() error {
 	switch t.EgressPolicy {
 	case "", SandboxEgressSandbox:
 	case SandboxEgressCluster:
-		if !desc.AllowsClusterEgress {
+		if !desc.AllowsClusterEgress || t.Hosting != SandboxSelfHosted {
 			return ErrInvalidEgressPolicy
 		}
 	default:

@@ -362,8 +362,18 @@ export function RuntimesPage({ tab, onTabChange }: RuntimesPageProps = {}) {
             <div className="flex flex-wrap items-center gap-1">
               {rt.controlled_access_v2 === true ? (
                 <Badge variant="secondary">{t("platform:runtimes.controlledAccessV2")}</Badge>
-              ) : rt.controlled_access_v2 === false ? (
+              ) : rt.controlled_access_v2_known && rt.controlled_access_v2 === false ? (
                 <Badge variant="outline">{t("platform:runtimes.controlledAccessLegacy")}</Badge>
+              ) : (
+                <Badge variant="outline">{t("platform:runtimes.accessUnknown")}</Badge>
+              )}
+              {rt.metadata_revision !== undefined ? (
+                <span>{t("platform:runtimes.revision", { revision: rt.metadata_revision })}</span>
+              ) : null}
+              {rt.manifest_version && rt.manifest_version !== rt.version ? (
+                <span>
+                  {t("platform:runtimes.manifestVersion", { version: rt.manifest_version })}
+                </span>
               ) : null}
               {rt.t3_v2_migrations !== undefined ? (
                 <Badge variant="outline" className="font-mono tabular-nums">
@@ -646,7 +656,10 @@ export function RuntimesPage({ tab, onTabChange }: RuntimesPageProps = {}) {
           />
         </TabsContent>
         <TabsContent value="rollouts" className="pt-4">
-          <RuntimeRolloutsSection versions={query.data?.items ?? []} />
+          <RuntimeRolloutsSection
+            onVersions={() => setTab("versions")}
+            versions={query.data?.items ?? []}
+          />
         </TabsContent>
         <TabsContent value="cli-overrides" className="pt-4">
           <RuntimeCliOverridesSection readOnly />

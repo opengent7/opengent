@@ -344,3 +344,35 @@ export async function HoistedPlugin() {
 		t.Fatalf("unexpected node hoisted fetch result: status=%d header=%q", res.StatusCode, gotHeader)
 	}
 }
+
+func TestResolveRuntimeSkipsBrokenBunShim(t *testing.T) {
+	binDir := t.TempDir()
+	writeExec := func(name, content string) string {
+		t.Helper()
+		p := filepath.Join(binDir, name)
+		if err := os.WriteFile(p, []byte(content), 0o600); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.Chmod(p, 0o700); err != nil { //nolint:gosec // executable test shim in t.TempDir()
+			t.Fatal(err)
+		}
+		return p
+	}
+	_ = writeExec("bun", "#!/bin/sh\nexit 1\n")
+	nodePath := writeExec("node", "#!/bin/sh\necho v22.0.0\n")
+	npmPath := writeExec("npm", "#!/bin/sh\necho 10.0.0\n")
+	t.Setenv("PATH", binDir)
+
+	rt, err := ResolveRuntime("")
+	if err != nil {
+		t.Fatalf("ResolveRuntime() failed when bun shim is broken and node works: %v", err)
+	}
+	if rt.Kind != RuntimeNode || rt.Exec != nodePath || rt.NPMExec != npmPath {
+		t.Fatalf("ResolveRuntime() = %+v, want RuntimeNode (%s, npm=%s)", rt, nodePath, npmPath)
+	}
+
+	_ = writeExec("node", "#!/bin/sh\nexit 1\n")
+	if _, err := ResolveRuntime(""); err == nil {
+		t.Fatal("ResolveRuntime() should return ErrRuntimeUnavailable when both bun and node shims fail")
+	}
+}

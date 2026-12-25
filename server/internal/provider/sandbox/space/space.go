@@ -7,7 +7,6 @@ import (
 	"maps"
 	"net/http"
 	"net/netip"
-	"net/url"
 	"time"
 
 	"github.com/opengent7/opengent/server/internal/domain"
@@ -47,6 +46,7 @@ type Driver struct {
 
 var (
 	_ sandbox.Driver                   = (*Driver)(nil)
+	_ sandbox.TokenDeliverer           = (*Driver)(nil)
 	_ sandbox.DescriptorProvider       = (*Driver)(nil)
 	_ sandbox.EphemeralAbsenceVerifier = (*Driver)(nil)
 	_ sandbox.StopGenerationFencer     = (*Driver)(nil)
@@ -68,12 +68,15 @@ func (*Driver) StopGenerationFenced() bool { return false }
 
 func (d *Driver) wire() *e2bwire.Client {
 	return &e2bwire.Client{
-		Prefix:       "space",
-		HTTP:         d.HTTP,
-		PollInterval: d.PollInterval,
-		TTL:          d.TTL,
-		Templates:    d.Templates,
-		Resolve:      d.Resolve,
+		EnvdRoute:       e2bwire.RouteHost,
+		AbsencePolls:    e2bwire.MissingPolls,
+		Prefix:          "space",
+		BuildOnlyLookup: true,
+		HTTP:            d.HTTP,
+		PollInterval:    d.PollInterval,
+		TTL:             d.TTL,
+		Templates:       d.Templates,
+		Resolve:         d.Resolve,
 	}
 }
 
@@ -102,8 +105,12 @@ func (d *Driver) Check(ctx context.Context, t sandbox.Target) provider.SandboxCh
 }
 
 func (d *Driver) Ensure(ctx context.Context, t sandbox.Target, r provider.EnsureRequest) error {
+	return d.EnsureWithToken(ctx, t, r, "")
+}
+
+func (d *Driver) EnsureWithToken(ctx context.Context, t sandbox.Target, r provider.EnsureRequest, token string) error {
 	w := d.wire()
-	s, err := w.Find(ctx, t, r.Instance.ID)
+	s, err := w.FindInstance(ctx, t, r.Instance)
 	if err != nil {
 		return err
 	}
@@ -112,7 +119,7 @@ func (d *Driver) Ensure(ctx context.Context, t sandbox.Target, r provider.Ensure
 	var eg e2bwire.PlatformEgress
 	env := r.Env
 	if s != nil {
-		sess, err = w.Connect(ctx, t, s.SandboxID)
+		sess, err = w.ResumeSession(ctx, t, s, r, TemplateName)
 		if err != nil {
 			return err
 		}
@@ -144,10 +151,11 @@ func (d *Driver) Ensure(ctx context.Context, t sandbox.Target, r provider.Ensure
 			return err
 		}
 	}
-	if sess.SandboxID == "" && s != nil {
-		sess.SandboxID = s.SandboxID
-	}
-	return w.RunScript(ctx, t, sess, startScript, env, eg.Pins, e2bwire.RouteHost)
+	return w.StartRuntime(ctx, t, r.Instance, sess, startScript, env, eg.Pins, token)
+}
+
+func (d *Driver) DeliverToken(ctx context.Context, t sandbox.Target, inst provider.Instance, token string) error {
+	return d.wire().DeliverToken(ctx, t, inst, token)
 }
 
 func (d *Driver) VerifyEphemeralAbsent(ctx context.Context, t sandbox.Target, inst provider.Instance, providerHandle string) (bool, error) {
@@ -196,16 +204,46 @@ func (d *Driver) template(ctx context.Context, t sandbox.Target, image string, r
 	w := d.wire()
 	name, cpus, memMB := TemplateName(image, res)
 	rec := sandbox.Template{Name: name, Image: image, CPUCount: cpus, MemoryMB: memMB}
-	// external: Perplexity SPACE has no GET /templates/{id}; alias lookup returns 200 only once published and 404 while building or failed.
-	var alias struct {
-		TemplateID string `json:"templateID"`
-	}
-	err := w.Do(ctx, t, http.MethodGet, "/templates/aliases/"+url.PathEscape(name), nil, &alias)
-	if err == nil {
-		return name, nil
-	}
-	if !e2bwire.NotFound(err) {
+	if err := sandbox.ObserveTemplate(ctx, w.Templates, t, &rec); err != nil {
 		return "", err
+	}
+	// external: Perplexity SPACE has no GET /templates/{id}; alias lookup returns 200 only once published and 404 while building or failed.
+	previousID, err := w.LookupTemplateForBuild(ctx, t, rec)
+	if err != nil {
+		return "", err
+	}
+	if prior := rec.Prior; prior != nil && prior.Status == "building" && prior.Bound {
+		if previousID == "" {
+			return prior.ResourceID, w.ResumeBuild(ctx, t, rec, nil)
+		}
+		return prior.ResourceID, w.WaitBuild(ctx, t, prior.ResourceID, prior.BuildID, rec)
+	}
+	if previousID != "" {
+		if prior := rec.Prior; prior != nil && prior.ResourceID == previousID && prior.Status == "failed" {
+			return "", sandbox.ErrTemplateIdentity
+		}
+		return previousID, nil
+	}
+	var retryID string
+	if prior := rec.Prior; prior != nil && prior.Bound && prior.Status == "ready" {
+		rec.ConfirmedAbsentID = prior.ResourceID
+	}
+	if prior := rec.Prior; prior != nil && prior.Bound && prior.Status == "failed" {
+		st, err := w.BuildStatus(ctx, t, prior.ResourceID, prior.BuildID)
+		switch {
+		case e2bwire.NotFound(err):
+			if err := w.ConfirmAliasAbsent(ctx, t, name); err != nil {
+				return "", err
+			}
+			rec.ConfirmedAbsentID = prior.ResourceID
+		case err != nil:
+			return "", err
+		case st.Status == "failed" || st.Status == "error" || st.Status == "waiting":
+			// external: SPACE hides failed templates and can leave rejected builds waiting.
+			retryID = prior.ResourceID
+		default:
+			return "", sandbox.ErrTemplateIdentity
+		}
 	}
 	var created struct {
 		TemplateID string `json:"templateID"`
@@ -214,10 +252,11 @@ func (d *Driver) template(ctx context.Context, t sandbox.Target, image string, r
 	if err := w.Do(ctx, t, http.MethodPost, "/v3/templates", map[string]any{"name": name, "cpuCount": cpus, "memoryMB": memMB}, &created); err != nil {
 		return "", w.RecordFailure(ctx, t, rec, err)
 	}
-	rec.Status = "building"
-	w.Record(ctx, t, rec)
-	if err := w.Do(ctx, t, http.MethodPost, "/v2/templates/"+url.PathEscape(created.TemplateID)+"/builds/"+url.PathEscape(created.BuildID), map[string]any{"fromImage": image}, nil); err != nil {
-		return "", w.RecordFailure(ctx, t, rec, err)
+	if retryID != "" && created.TemplateID != retryID {
+		return "", fmt.Errorf("space: retry returned another template, reconciliation required: %w", sandbox.ErrTemplateIdentity)
 	}
-	return name, w.WaitBuild(ctx, t, created.TemplateID, created.BuildID, rec)
+	if err := w.RecordBuild(ctx, t, &rec, previousID, created.TemplateID, created.BuildID); err != nil {
+		return "", err
+	}
+	return rec.ResourceID, w.StartBuild(ctx, t, rec, nil)
 }

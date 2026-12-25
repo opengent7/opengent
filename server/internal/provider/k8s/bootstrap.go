@@ -20,6 +20,7 @@ import (
 	"github.com/opengent7/opengent/server/internal/domain"
 	"github.com/opengent7/opengent/server/internal/provider"
 	"github.com/opengent7/opengent/server/internal/provider/k8s/api/v1alpha1"
+	"github.com/opengent7/opengent/server/internal/tunnel"
 )
 
 func ClientScheme() (*runtime.Scheme, error) {
@@ -124,6 +125,46 @@ func checkInstanceAttemptNotSuperseded(ctx context.Context, r client.Reader, nam
 	return nil
 }
 
+func matchesBootstrapSecret(sec *corev1.Secret, namespace, instanceID string) bool {
+	ns, err := NamespaceName(sec.Labels[LabelTenant], sec.Labels[LabelProject])
+	return err == nil && ns == namespace && sec.Namespace == namespace &&
+		sec.Labels[LabelManagedBy] == ManagedBy && sec.Labels[LabelInstance] == instanceID &&
+		(sec.Type == "" || sec.Type == corev1.SecretTypeOpaque)
+}
+
+func attachBootstrapSecretOwner(ctx context.Context, c client.Client, reader client.Reader, ai *v1alpha1.AgentInstance, owner metav1.OwnerReference, mustExist bool) error {
+	name, err := BootstrapSecretName(ai.Spec.InstanceID)
+	if err != nil {
+		return err
+	}
+	sec := &corev1.Secret{ObjectMeta: metav1.ObjectMeta{Namespace: ai.Namespace, Name: name}}
+	if err := c.Patch(ctx, sec, client.RawPatch(types.MergePatchType, []byte("{}"))); err != nil {
+		if apierrors.IsNotFound(err) && !mustExist {
+			return nil
+		}
+		return fmt.Errorf("probe bootstrap secret %s: %w", name, err)
+	}
+	if !matchesBootstrapSecret(sec, ai.Namespace, ai.Spec.InstanceID) || sec.ResourceVersion == "" || sec.DeletionTimestamp != nil {
+		return fmt.Errorf("cannot verify ownership of bootstrap secret %s", name)
+	}
+	if len(sec.OwnerReferences) > 0 {
+		if len(sec.OwnerReferences) == 1 && hasInstanceController(sec, ai) {
+			return nil
+		}
+		return fmt.Errorf("bootstrap secret %s has a different owner", name)
+	}
+	live := &v1alpha1.AgentInstance{}
+	if err := reader.Get(ctx, client.ObjectKeyFromObject(ai), live); err != nil {
+		return err
+	}
+	if live.UID != owner.UID || live.Spec.AttemptID != ai.Spec.AttemptID || live.DeletionTimestamp != nil {
+		return ErrAttemptSuperseded
+	}
+	base := sec.DeepCopy()
+	sec.OwnerReferences = []metav1.OwnerReference{owner}
+	return c.Patch(ctx, sec, client.MergeFromWithOptions(base, client.MergeFromWithOptimisticLock{}), client.FieldOwner(BootstrapFieldOwner))
+}
+
 func applyBootstrapSecretForAttemptWithOwner(
 	ctx context.Context,
 	c client.Client,
@@ -190,6 +231,22 @@ func applyBootstrapSecretForAttemptWithOwnerAndFence(
 				continue
 			}
 			return fmt.Errorf("probe bootstrap secret %s/%s: %w", desired.Namespace, desired.Name, err)
+		}
+		if !matchesBootstrapSecret(current, desired.Namespace, instanceID) || current.DeletionTimestamp != nil {
+			return fmt.Errorf("cannot verify ownership of bootstrap secret %s", desired.Name)
+		}
+		if len(current.OwnerReferences) > 0 {
+			key, err := scopedInstanceKey(tenantID, projectID, instanceID)
+			if err != nil {
+				return err
+			}
+			ai := &v1alpha1.AgentInstance{}
+			if err := r.Get(ctx, key, ai); err != nil {
+				return err
+			}
+			if len(current.OwnerReferences) != 1 || !hasInstanceController(current, ai) || ai.DeletionTimestamp != nil || owner != nil && owner.UID != ai.UID {
+				return ErrAttemptSuperseded
+			}
 		}
 		existingAttempt := current.Annotations[AnnotationBootstrapAttempt]
 		curFenceSeq := fenceSeqForAttempt(current.Annotations, existingAttempt)
@@ -261,6 +318,16 @@ type APIBootstrap struct {
 }
 
 func (p *APIBootstrap) Ensure(ctx context.Context, r provider.EnsureRequest) error {
+	if err := p.prepareEnsure(ctx, &r); err != nil {
+		if r.DataProtection {
+			return fmt.Errorf("%w: %w", tunnel.ErrExplicitRejection, err)
+		}
+		return err
+	}
+	return p.NodeProvider.Ensure(ctx, r)
+}
+
+func (p *APIBootstrap) prepareEnsure(ctx context.Context, r *provider.EnsureRequest) error {
 	if p.Client != nil && r.Instance.TargetID != "" {
 		c, err := p.Client(ctx, r.Instance.TenantID, r.Instance.TargetID)
 		if err != nil {
@@ -269,7 +336,16 @@ func (p *APIBootstrap) Ensure(ctx context.Context, r provider.EnsureRequest) err
 		if c != nil {
 			wantEphemeral := r.Instance.DataClass == domain.DataClassEphemeral
 			wctx, cancel := context.WithTimeout(ctx, bootstrapWriteTimeout)
-			err := writeBootstrapSecretForAttemptWithFence(wctx, c, r.Instance.TenantID, r.Instance.ProjectID, r.Instance.ID, r.AttemptID, r.FenceSeq, r.Env, &wantEphemeral)
+			if r.InPlaceIdentityRepair {
+				cancel()
+				return provider.ErrDataProtectionUnsupported
+			}
+			if r.DataProtection {
+				err = preflightAPIHome(wctx, c, *r)
+			}
+			if err == nil {
+				err = writeBootstrapSecretForAttemptWithFence(wctx, c, r.Instance.TenantID, r.Instance.ProjectID, r.Instance.ID, r.AttemptID, r.FenceSeq, r.Env, &wantEphemeral)
+			}
 			cancel()
 			if err != nil {
 				return err
@@ -277,5 +353,33 @@ func (p *APIBootstrap) Ensure(ctx context.Context, r provider.EnsureRequest) err
 			r.Env = nil
 		}
 	}
-	return p.NodeProvider.Ensure(ctx, r)
+	return nil
+}
+
+func (p *APIBootstrap) Delete(ctx context.Context, r provider.DeleteRequest) error {
+	if r.KeepData {
+		return provider.ErrDataNotProtected
+	}
+	inst := r.Instance
+	if p.Client != nil && inst.TargetID != "" {
+		c, err := p.Client(ctx, inst.TenantID, inst.TargetID)
+		if err != nil {
+			return fmt.Errorf("kubernetes api client for target %s: %w", inst.TargetID, err)
+		}
+		if c != nil {
+			key, err := scopedInstanceKey(inst.TenantID, inst.ProjectID, inst.ID)
+			if err != nil {
+				return err
+			}
+			ai := &v1alpha1.AgentInstance{}
+			if err := c.Get(ctx, key, ai); err == nil {
+				if err := checkDelete(ctx, c, ai, inst.TenantID, inst.ProjectID, inst.ID, r.AttemptID, r.FenceSeq); err != nil {
+					return err
+				}
+			} else if !apierrors.IsNotFound(err) {
+				return err
+			}
+		}
+	}
+	return p.NodeProvider.Delete(ctx, r)
 }

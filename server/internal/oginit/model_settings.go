@@ -113,9 +113,9 @@ func preserveUnlockedEnvironment(prevRaw, nextRaw any, lockedEnv map[string]bool
 	var merged []any
 	seen := map[string]bool{}
 	if nextList, ok := nextRaw.([]any); ok {
-		merged = make([]any, 0, len(nextList)+len(prevList))
-		for _, item := range nextList {
-			merged = append(merged, cloneJSONValue(item))
+		merged = make([]any, len(nextList))
+		for i, item := range nextList {
+			merged[i] = cloneJSONValue(item)
 			if m, ok := item.(map[string]any); ok {
 				if name, ok := m["name"].(string); ok && name != "" {
 					seen[name] = true

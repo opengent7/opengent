@@ -84,15 +84,15 @@ func optionalImage(ctx context.Context, q *sqlc.Queries, tenantID string, id pgt
 }
 
 type createImageResult struct {
-	image     *instanceCustomImage
-	runtimeID string
+	build     domain.ImageBuildCandidate
+	image     sqlc.CustomImage
 	selection domain.ImageSelection
 }
 
 func resolveCreateImage(ctx context.Context, q *sqlc.Queries, p authz.Principal, role string, project sqlc.Project,
 	requested string, standard bool, targetID, targetType string, defaultRuntime sqlc.RuntimeVersion, checkTarget func() error,
 ) (createImageResult, error) {
-	out := createImageResult{runtimeID: defaultRuntime.ID}
+	var out createImageResult
 	defaults, err := q.ListTenantImageDefaults(ctx, sqlc.ListTenantImageDefaultsParams{TenantID: project.TenantID, ProjectID: project.ID})
 	if err != nil {
 		return out, err
@@ -178,9 +178,43 @@ func resolveCreateImage(ctx context.Context, q *sqlc.Queries, p authz.Principal,
 		}
 		return out, imageNotReady(ctx, q, img, defaultRuntime.ID, first)
 	}
-	out.image = &instanceCustomImage{ImageRef: build.ImageRef, CustomImageID: img.ID, BuildID: build.BuildID}
-	out.runtimeID = build.RuntimeVersionID
+	out.build, out.image = build, img
 	return out, nil
+}
+
+func lockCreateImage(ctx context.Context, q *sqlc.Queries, p authz.Principal, projectID string, resolved createImageResult) error {
+	img, build := resolved.image, resolved.build
+	rv, err := q.LockVerificationRuntime(ctx, build.RuntimeVersionID)
+	if err != nil {
+		return err
+	}
+	ok, err := lifecycle.LockImageBuildForBinding(ctx, q, img.TenantID, projectID, img.ID, build)
+	if err != nil {
+		return err
+	}
+	current, err := loadSelectableImage(ctx, q, p, img.TenantID, projectID, img.ID, "custom_image_id")
+	if err != nil {
+		return err
+	}
+	if !ok || rv.Status != domain.RuntimePublished || current.PublishedRevision != img.PublishedRevision {
+		return imageNotReady(ctx, q, current, build.RuntimeVersionID, build.Platform)
+	}
+	return nil
+}
+
+func lockRecoveryImageBuild(ctx context.Context, q *sqlc.Queries, projectID string, img sqlc.CustomImage, build domain.ImageBuildCandidate) error {
+	ok, err := lifecycle.LockImageBuildForBinding(ctx, q, img.TenantID, projectID, img.ID, build)
+	if err != nil {
+		return err
+	}
+	current, err := q.GetCustomImage(ctx, sqlc.GetCustomImageParams{TenantID: img.TenantID, ID: img.ID})
+	if err != nil {
+		return notFoundOr(err, "custom image")
+	}
+	if !ok || current.PublishedRevision != img.PublishedRevision {
+		return imageNotReady(ctx, q, current, build.RuntimeVersionID, build.Platform)
+	}
+	return nil
 }
 
 func skippedParams(s []domain.SkippedImage) []map[string]string {

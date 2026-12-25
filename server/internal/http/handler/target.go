@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"maps"
 	"regexp"
 	"strings"
 	"time"
@@ -45,7 +46,35 @@ func sandboxTargetInputFromDTO(sb *gen.SandboxTargetInput) *domain.SandboxTarget
 		Acknowledged: deref(sb.AcknowledgeDataProcessing), SandboxURL: deref(sb.SandboxUrl),
 		EgressPolicy: enumStr(sb.EgressPolicy), PlatformEntry: enumStr(sb.PlatformEntry),
 		PlatformEntryMigration: enumStr(sb.PlatformEntryMigration),
-		Options:                sandboxOptionsIn(sb.Options), Settings: sandboxSettingsIn(sb.Settings),
+		Options:                sandboxOptionsIn(sb.Options), ExtraOptions: mapStringMap(sb.ExtraOptions), Settings: sandboxSettingsIn(sb.Settings),
+	}
+}
+
+func mapStringMap(in *map[string]string) map[string]string {
+	if in == nil {
+		return nil
+	}
+	return maps.Clone(*in)
+}
+
+func sandboxConfigurationSchemaDTO(s *domain.SandboxConfigurationSchema) *gen.SandboxConfigurationSchema {
+	if s == nil {
+		return nil
+	}
+	options := make([]gen.SandboxDriverOption, 0, len(s.OptionSpecs))
+	for _, spec := range s.OptionSpecs {
+		options = append(options, gen.SandboxDriverOption{
+			Key: spec.Key, Label: spec.Label, Storage: gen.SandboxDriverOptionStorage(spec.Storage),
+			Required: spec.Required, Addressing: spec.Addressing, MaxLength: spec.MaxLength,
+			Format: gen.SandboxDriverOptionFormat(spec.Format),
+		})
+	}
+	return &gen.SandboxConfigurationSchema{
+		UsesTrafficUrl: s.UsesTrafficURL, AllowsClusterEgress: s.AllowsClusterEgress,
+		PrivateHttpAllowed: s.PrivateHTTPAllowed, SaasRequiresHttps: s.SaaSRequiresHTTPS,
+		SupportsTemplates: s.SupportsTemplates, SupportsSessionCap: s.SupportsSessionCap,
+		SupportsSnapshotSettings: s.SupportsSnapshotSettings, SupportsResourceShape: s.SupportsResourceShape,
+		RequiresPublicEntry: s.RequiresPublicEntry, OptionSpecs: options,
 	}
 }
 
@@ -83,6 +112,9 @@ func (a *API) CreateTarget(ctx context.Context, req gen.CreateTargetRequestObjec
 			}
 		}
 		if b.SandboxCredential != nil {
+			if b.SandboxCredential.ExpectedDriver != nil || b.SandboxCredential.IfConfigurationRevision != nil {
+				return gen.Target{}, errs.New(errs.CodeInvalidArgument, "configuration conditions are not allowed on create")
+			}
 			key := deref(b.SandboxCredential.ApiKey)
 			in.SandboxCredential = &key
 		}
@@ -90,7 +122,7 @@ func (a *API) CreateTarget(ctx context.Context, req gen.CreateTargetRequestObjec
 			k := k8sCredentialInputFromDTO(b.K8sCredential)
 			in.K8sCredential = &k
 		}
-		v, err := a.Targets.Create(ctx, in)
+		v, err := a.Targets.Create(requestContext(ctx), in)
 		if err != nil {
 			return gen.Target{}, a.mapTargetCheckError(ctx, err)
 		}
@@ -117,6 +149,7 @@ func (a *API) UpdateTarget(ctx context.Context, req gen.UpdateTargetRequestObjec
 			PlatformEntry: strPtr(b.PlatformEntry), PlatformEntryMigration: strPtr(b.PlatformEntryMigration),
 			EgressMode: strPtr(b.EgressMode), AcknowledgeEgressLosses: deref(b.AcknowledgeEgressLosses),
 			Role: strPtr(b.Role), BuildEnabled: b.BuildEnabled,
+			ExpectedDriver: b.ExpectedDriver, IfConfigurationRevision: b.IfConfigurationRevision,
 		}
 		if b.SandboxSettings != nil {
 			in.SandboxSettings = ptr(sandboxSettingsIn(b.SandboxSettings))
@@ -133,9 +166,12 @@ func (a *API) UpdateTarget(ctx context.Context, req gen.UpdateTargetRequestObjec
 			if sb.Options != nil {
 				u.Options = sandboxOptionsIn(sb.Options)
 			}
+			if sb.ExtraOptions != nil {
+				u.ExtraOptions = ptr(mapStringMap(sb.ExtraOptions))
+			}
 			in.Sandbox = u
 		}
-		return targetResp(a.Targets.Update(ctx, req.Target, in))
+		return targetResp(a.Targets.Update(requestContext(ctx), req.Target, in))
 	})
 	if err != nil {
 		return nil, err
@@ -162,7 +198,7 @@ func (a *API) SetTargetVisibility(ctx context.Context, req gen.SetTargetVisibili
 
 func (a *API) CreateSSHInstall(ctx context.Context, req gen.CreateSSHInstallRequestObject) (gen.CreateSSHInstallResponseObject, error) {
 	rec, err := requireBody(req.Body, func(b *gen.CreateSSHInstallJSONRequestBody) (service.SSHInstallView, error) {
-		return a.Targets.StartSSHInstall(ctx, req.Target, service.SSHInstallInput{
+		return a.Targets.StartSSHInstall(requestContext(ctx), req.Target, service.SSHInstallInput{
 			Host: b.Host, Port: deref(b.Port), Username: b.Username, PrivateKey: deref(b.PrivateKey), Password: deref(b.Password),
 			HostKeyFingerprint: deref(b.HostKeyFingerprint), KeepCredential: deref(b.KeepCredential),
 		})
@@ -273,8 +309,9 @@ func targetDTO(v *service.TargetView) (gen.Target, error) {
 			PlatformEntryEditable:  sb.PlatformEntryEditable, RelaySelectable: sb.RelaySelectable,
 			Capabilities: sandboxCapabilitiesDTO(sb.Capabilities), Limits: sandboxLimitsDTO(sb.Limits),
 			EgressMode: gen.SandboxEgressMode(sb.EgressMode), EgressModes: typed[gen.SandboxEgressMode](sb.EgressModes),
-			EgressPending: int(sb.EgressPending), Settings: sandboxSettingsDTO(sb.Driver, sb.Settings), DriverOffered: sb.DriverOffered,
-			SandboxUrl: optStr(sb.SandboxURL),
+			EgressPending: int(sb.EgressPending), Settings: sandboxSettingsDTO(sb.ConfigurationSchema, sb.Settings), DriverOffered: sb.DriverOffered,
+			SandboxUrl: optStr(sb.SandboxURL), ConfigurationRevision: &sb.ConfigurationRevision,
+			ConfigurationSchema: sandboxConfigurationSchemaDTO(sb.ConfigurationSchema),
 			Templates: optSlice(mapSlice(sb.Templates, func(tp service.SandboxTemplateView) gen.SandboxTemplate {
 				return gen.SandboxTemplate{
 					Name: tp.Name, Image: tp.Image, CpuCount: int(tp.CPUCount), MemoryMb: int(tp.MemoryMB),
@@ -282,10 +319,17 @@ func targetDTO(v *service.TargetView) (gen.Target, error) {
 				}
 			})),
 		}
+		if sb.ExtraOptions != nil {
+			cfg.ExtraOptions = &sb.ExtraOptions
+		}
 		if sb.Check != nil {
 			cfg.Check = ptr(sandboxCheckDTO(*sb.Check))
 		}
-		out.Sandbox = cfg
+		if _, builtIn := domain.LookupSandboxDriverDescriptor(sb.Driver); builtIn {
+			out.Sandbox = cfg
+		} else {
+			out.ExtensionSandbox = cfg
+		}
 	}
 	return out, nil
 }
@@ -340,8 +384,15 @@ func sanitizeK8sCheckError(c service.K8sCheckResult) string {
 func sandboxCheckDTO(c provider.SandboxCheck) gen.SandboxCheck {
 	out := gen.SandboxCheck{
 		Ok: c.OK(), Reachable: c.Reachable, Authorized: c.Authorized, CheckedAt: c.CheckedAt,
-		Error: optStr(sanitizeSandboxCheckError(c)), Warnings: optTyped[gen.SandboxCheckWarnings](c.Warnings),
+		Error: optStr(sanitizeSandboxCheckError(c)),
 	}
+	var warnings []gen.SandboxCheckWarnings
+	for _, raw := range c.Warnings {
+		if warning := gen.SandboxCheckWarnings(raw); warning.Valid() {
+			warnings = append(warnings, warning)
+		}
+	}
+	out.Warnings = optSlice(warnings)
 	if c.Limits != nil {
 		out.Limits = ptr(sandboxLimitsDTO(*c.Limits))
 	}
@@ -405,8 +456,11 @@ func sandboxCredentialDTO(v *service.SandboxCredentialView) gen.SandboxCredentia
 
 func (a *API) CheckSandboxDriver(ctx context.Context, req gen.CheckSandboxDriverRequestObject) (gen.CheckSandboxDriverResponseObject, error) {
 	dto, err := requireBody(req.Body, func(b *gen.CheckSandboxDriverRequest) (gen.SandboxCheck, error) {
+		if b.Credential.ExpectedDriver != nil || b.Credential.IfConfigurationRevision != nil {
+			return gen.SandboxCheck{}, errs.New(errs.CodeInvalidArgument, "configuration conditions are not allowed on driver checks")
+		}
 		sb := sandboxTargetInputFromDTO(&b.Sandbox)
-		c, err := a.Targets.CheckSandboxDriver(ctx, *sb, deref(b.Credential.ApiKey))
+		c, err := a.Targets.CheckSandboxDriver(requestContext(ctx), *sb, deref(b.Credential.ApiKey))
 		if err != nil {
 			return gen.SandboxCheck{}, err
 		}
@@ -428,7 +482,7 @@ func (a *API) GetK8sRbacManifest(ctx context.Context, _ gen.GetK8sRbacManifestRe
 
 func (a *API) CheckK8sCredential(ctx context.Context, req gen.CheckK8sCredentialRequestObject) (gen.CheckK8sCredentialResponseObject, error) {
 	dto, err := requireBody(req.Body, func(b *gen.K8sCredentialInput) (gen.K8sCredentialCheck, error) {
-		c, err := a.Targets.CheckK8sCredential(ctx, k8sCredentialInputFromDTO(b))
+		c, err := a.Targets.CheckK8sCredential(requestContext(ctx), k8sCredentialInputFromDTO(b))
 		if err != nil {
 			return gen.K8sCredentialCheck{}, err
 		}
@@ -449,19 +503,27 @@ func (a *API) ListSandboxDrivers(ctx context.Context, _ gen.ListSandboxDriversRe
 	if err != nil {
 		return nil, err
 	}
-	return gen.ListSandboxDrivers200JSONResponse{
-		RelayAvailable: a.Targets.RelayAvailable(), RelaySelectable: selectable,
-		Items: mapSlice(drivers, func(d service.SandboxDriverView) gen.SandboxDriver {
-			return gen.SandboxDriver{
-				Driver:       gen.SandboxDriverDriver(d.Driver),
-				DisplayName:  optStr(d.DisplayName),
-				Hosting:      typed[gen.SandboxDriverHosting](d.Hosting),
-				Capabilities: sandboxCapabilitiesDTO(d.Capabilities),
-				Limits:       sandboxLimitsDTO(d.Limits),
-				EgressModes:  typed[gen.SandboxEgressMode](d.EgressModes),
-			}
-		}),
-	}, nil
+	return sandboxDriverListDTO(drivers, a.Targets.RelayAvailable(), selectable), nil
+}
+
+func sandboxDriverListDTO(drivers []service.SandboxDriverView, available, selectable bool) gen.ListSandboxDrivers200JSONResponse {
+	out := gen.ListSandboxDrivers200JSONResponse{RelayAvailable: available, RelaySelectable: selectable, Items: []gen.SandboxDriver{}}
+	var extensions []gen.SandboxDriver
+	for _, d := range drivers {
+		dto := gen.SandboxDriver{
+			Driver: gen.SandboxDriverDriver(d.Driver), DisplayName: optStr(d.DisplayName),
+			Hosting: typed[gen.SandboxDriverHosting](d.Hosting), Capabilities: sandboxCapabilitiesDTO(d.Capabilities),
+			Limits: sandboxLimitsDTO(d.Limits), EgressModes: typed[gen.SandboxEgressMode](d.EgressModes),
+			ConfigurationSchema: sandboxConfigurationSchemaDTO(d.ConfigurationSchema),
+		}
+		if _, builtIn := domain.LookupSandboxDriverDescriptor(d.Driver); builtIn {
+			out.Items = append(out.Items, dto)
+		} else {
+			extensions = append(extensions, dto)
+		}
+	}
+	out.ExtensionItems = optSlice(extensions)
+	return out
 }
 
 func (a *API) GetTargetEgressTranslation(ctx context.Context, req gen.GetTargetEgressTranslationRequestObject) (gen.GetTargetEgressTranslationResponseObject, error) {
@@ -481,7 +543,7 @@ func (a *API) GetTargetEgressTranslation(ctx context.Context, req gen.GetTargetE
 
 func (a *API) SetTargetSandboxCredential(ctx context.Context, req gen.SetTargetSandboxCredentialRequestObject) (gen.SetTargetSandboxCredentialResponseObject, error) {
 	v, err := requireBody(req.Body, func(b *gen.SandboxCredentialInput) (*service.SandboxCredentialView, error) {
-		return a.Targets.SetSandboxCredential(ctx, req.Target, deref(b.ApiKey))
+		return a.Targets.SetSandboxCredentialWithRevision(requestContext(ctx), req.Target, deref(b.ApiKey), b.ExpectedDriver, b.IfConfigurationRevision)
 	})
 	if err != nil {
 		return nil, a.mapTargetCheckError(ctx, err)
@@ -498,7 +560,7 @@ func (a *API) GetTargetSandboxCredential(ctx context.Context, req gen.GetTargetS
 }
 
 func (a *API) VerifyTargetSandboxCredential(ctx context.Context, req gen.VerifyTargetSandboxCredentialRequestObject) (gen.VerifyTargetSandboxCredentialResponseObject, error) {
-	v, err := a.Targets.VerifySandboxCredential(ctx, req.Target)
+	v, err := a.Targets.VerifySandboxCredential(requestContext(ctx), req.Target)
 	if err != nil {
 		return nil, err
 	}
@@ -556,7 +618,7 @@ func nodeDTO(n service.NodeInfo) (gen.Node, error) {
 
 func (a *API) SetTargetK8sCredential(ctx context.Context, req gen.SetTargetK8sCredentialRequestObject) (gen.SetTargetK8sCredentialResponseObject, error) {
 	v, err := requireBody(req.Body, func(b *gen.K8sCredentialInput) (*service.K8sCredentialView, error) {
-		return a.Targets.SetK8sCredential(ctx, req.Target, k8sCredentialInputFromDTO(b))
+		return a.Targets.SetK8sCredential(requestContext(ctx), req.Target, k8sCredentialInputFromDTO(b))
 	})
 	if err != nil {
 		return nil, a.mapTargetCheckError(ctx, err)
@@ -573,7 +635,7 @@ func (a *API) GetTargetK8sCredential(ctx context.Context, req gen.GetTargetK8sCr
 }
 
 func (a *API) VerifyTargetK8sCredential(ctx context.Context, req gen.VerifyTargetK8sCredentialRequestObject) (gen.VerifyTargetK8sCredentialResponseObject, error) {
-	v, err := a.Targets.VerifyK8sCredential(ctx, req.Target)
+	v, err := a.Targets.VerifyK8sCredential(requestContext(ctx), req.Target)
 	if err != nil {
 		return nil, err
 	}

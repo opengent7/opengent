@@ -17,13 +17,18 @@ SET revoke_attempts = $1,
     revoke_next_attempt_at = $2,
     updated_at = now()
 WHERE tenant_id = $3 AND id = $4
+  AND status IN ('expired', 'revoked') AND activated_at IS NOT NULL
+  AND sessions_revoked = $5::boolean
+  AND (NOT sessions_revoked OR legacy_resweep_after <= now())
+  AND revoke_attempts = $1::int - 1
 `
 
 type AdvanceBreakGlassRevokeBackoffParams struct {
-	Attempts      int32
-	NextAttemptAt pgtype.Timestamptz
-	TenantID      string
-	ID            string
+	Attempts        int32
+	NextAttemptAt   pgtype.Timestamptz
+	TenantID        string
+	ID              string
+	ExpectedRevoked bool
 }
 
 func (q *Queries) AdvanceBreakGlassRevokeBackoff(ctx context.Context, arg AdvanceBreakGlassRevokeBackoffParams) error {
@@ -32,6 +37,7 @@ func (q *Queries) AdvanceBreakGlassRevokeBackoff(ctx context.Context, arg Advanc
 		arg.NextAttemptAt,
 		arg.TenantID,
 		arg.ID,
+		arg.ExpectedRevoked,
 	)
 	return err
 }
@@ -370,6 +376,43 @@ func (q *Queries) GetBreakGlassGrantForUpdate(ctx context.Context, arg GetBreakG
 	return i, err
 }
 
+const listActiveBreakGlassGrants = `-- name: ListActiveBreakGlassGrants :many
+SELECT tenant_id, id FROM break_glass_grants
+WHERE status = 'active' AND id > $1
+ORDER BY id LIMIT $2
+`
+
+type ListActiveBreakGlassGrantsParams struct {
+	AfterID string
+	MaxRows int32
+}
+
+type ListActiveBreakGlassGrantsRow struct {
+	TenantID string
+	ID       string
+}
+
+// scope: platform 跨租户按稳定游标发现待复验授权。写入前在租户作用域锁行复核。
+func (q *Queries) ListActiveBreakGlassGrants(ctx context.Context, arg ListActiveBreakGlassGrantsParams) ([]ListActiveBreakGlassGrantsRow, error) {
+	rows, err := q.db.Query(ctx, listActiveBreakGlassGrants, arg.AfterID, arg.MaxRows)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []ListActiveBreakGlassGrantsRow{}
+	for rows.Next() {
+		var i ListActiveBreakGlassGrantsRow
+		if err := rows.Scan(&i.TenantID, &i.ID); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
 const listActiveTenantMemberContacts = `-- name: ListActiveTenantMemberContacts :many
 SELECT u.id, u.email, u.locale FROM memberships m JOIN users u ON u.id = m.user_id
 WHERE m.tenant_id = $1 AND m.status = 'active' AND u.status = 'active' AND u.kind = 'human'
@@ -544,6 +587,59 @@ func (q *Queries) ListBreakGlassSessionsToRevoke(ctx context.Context) ([]BreakGl
 	return items, nil
 }
 
+const listUserActiveBreakGlassGrants = `-- name: ListUserActiveBreakGlassGrants :many
+SELECT id, tenant_id, project_id, instance_id, owner_id, requester_id, reason, duration_minutes, include_filesystem, approval_mode, status, approval_deadline, activated_at, expires_at, decided_at, decided_by, revoked_at, revoked_by, sessions_revoked, created_at, updated_at, kind, legacy_resweep_after, revoke_next_attempt_at, revoke_attempts FROM break_glass_grants
+WHERE requester_id = $1 AND status = 'active'
+ORDER BY tenant_id, id FOR UPDATE
+`
+
+// scope: platform 账户资格变更事务内复查该用户的授权。
+func (q *Queries) ListUserActiveBreakGlassGrants(ctx context.Context, requesterID string) ([]BreakGlassGrant, error) {
+	rows, err := q.db.Query(ctx, listUserActiveBreakGlassGrants, requesterID)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []BreakGlassGrant{}
+	for rows.Next() {
+		var i BreakGlassGrant
+		if err := rows.Scan(
+			&i.ID,
+			&i.TenantID,
+			&i.ProjectID,
+			&i.InstanceID,
+			&i.OwnerID,
+			&i.RequesterID,
+			&i.Reason,
+			&i.DurationMinutes,
+			&i.IncludeFilesystem,
+			&i.ApprovalMode,
+			&i.Status,
+			&i.ApprovalDeadline,
+			&i.ActivatedAt,
+			&i.ExpiresAt,
+			&i.DecidedAt,
+			&i.DecidedBy,
+			&i.RevokedAt,
+			&i.RevokedBy,
+			&i.SessionsRevoked,
+			&i.CreatedAt,
+			&i.UpdatedAt,
+			&i.Kind,
+			&i.LegacyResweepAfter,
+			&i.RevokeNextAttemptAt,
+			&i.RevokeAttempts,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
 const markBreakGlassSessionsRevoked = `-- name: MarkBreakGlassSessionsRevoked :exec
 UPDATE break_glass_grants
 SET sessions_revoked = true,
@@ -571,16 +667,25 @@ SET sessions_revoked = true,
     revoke_attempts = 0,
     updated_at = now()
 WHERE tenant_id = $2 AND id = $3
+  AND status IN ('expired', 'revoked') AND activated_at IS NOT NULL
+  AND sessions_revoked = $4::boolean
+  AND (NOT sessions_revoked OR legacy_resweep_after <= now())
 `
 
 type MarkBreakGlassSessionsRevokedWithLegacyResweepParams struct {
 	LegacyResweepAfter pgtype.Timestamptz
 	TenantID           string
 	ID                 string
+	ExpectedRevoked    bool
 }
 
 func (q *Queries) MarkBreakGlassSessionsRevokedWithLegacyResweep(ctx context.Context, arg MarkBreakGlassSessionsRevokedWithLegacyResweepParams) error {
-	_, err := q.db.Exec(ctx, markBreakGlassSessionsRevokedWithLegacyResweep, arg.LegacyResweepAfter, arg.TenantID, arg.ID)
+	_, err := q.db.Exec(ctx, markBreakGlassSessionsRevokedWithLegacyResweep,
+		arg.LegacyResweepAfter,
+		arg.TenantID,
+		arg.ID,
+		arg.ExpectedRevoked,
+	)
 	return err
 }
 

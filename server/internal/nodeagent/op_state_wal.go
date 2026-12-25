@@ -8,6 +8,8 @@ import (
 	"os"
 	"path/filepath"
 	"sort"
+
+	"github.com/opengent7/opengent/server/internal/pkg/ids"
 )
 
 type walFile interface {
@@ -301,6 +303,10 @@ func validatePersistedOpState(st *persistedOpState) error {
 		if _, inOrder := seenTombs[id]; !inOrder {
 			return fmt.Errorf("deleted tombstone %q missing from tombstone_order", id)
 		}
+		if tomb.DataGeneration < 0 || (tomb.DataOwnerOpID != "" && (!ids.Valid(ids.Operation, tomb.DataOwnerOpID) || tomb.DataTenantID == "" || tomb.MaxFenceSeq == 0)) ||
+			(tomb.DataOwnerOpID == "" && (tomb.DataGeneration != 0 || tomb.DataTenantID != "")) {
+			return fmt.Errorf("deleted tombstone %q has inconsistent data authorization", id)
+		}
 		if tomb.LastAttempt < 0 {
 			return fmt.Errorf("deleted tombstone %q has negative last_attempt %d", id, tomb.LastAttempt)
 		}
@@ -346,6 +352,16 @@ func validatePersistedOpState(st *persistedOpState) error {
 }
 
 func validateInstanceOpRecord(id string, rec *instanceOpRecord) error {
+	if rec.DataGeneration < 0 || (rec.DataDispatched && (rec.DataTenantID == "" || !ids.Valid(ids.Operation, rec.DataOwnerOpID) || rec.MaxFenceSeq == 0)) ||
+		(!rec.DataDispatched && (rec.DataVerified || rec.DataOwnerOpID != "" || rec.DataGeneration != 0 || rec.DataTenantID != "")) {
+		return fmt.Errorf("instance %q has inconsistent data authorization", id)
+	}
+	for _, result := range []*storedResult{rec.LastResult, rec.PendingResult} {
+		if result != nil && result.DataVerified && (!result.Ok || !rec.DataVerified || result.DataGeneration != rec.DataGeneration ||
+			result.DataOwnerOpID != rec.DataOwnerOpID || result.StorageAbsentVerified) {
+			return fmt.Errorf("instance %q has invalid data verification result", id)
+		}
+	}
 	if len(rec.OpOrder) != len(rec.MaxAttemptByOp) {
 		return fmt.Errorf("instance %q op_order length %d != max_attempt_by_op length %d", id, len(rec.OpOrder), len(rec.MaxAttemptByOp))
 	}
@@ -470,9 +486,7 @@ func (t *opTracker) persistTransactionalLocked() (pathRestored bool, err error) 
 	if merr != nil {
 		return true, fmt.Errorf("encode node op tx backup: %w", merr)
 	}
-	txBytes := make([]byte, 2+len(txJSON))
-	txBytes[0], txBytes[1] = '0', '\n'
-	copy(txBytes[2:], txJSON)
+	txBytes := append([]byte{'0', '\n'}, txJSON...)
 	if werr := t.writeAndRenameWALTemp(txPath+".tmp", txPath, txBytes); werr != nil {
 		return true, fmt.Errorf("write node op tx backup: %w", werr)
 	}
@@ -749,8 +763,11 @@ func buildDeletedTombstone(rec *instanceOpRecord) (deletedTombstone, bool) {
 		return deletedTombstone{}, false
 	}
 	return deletedTombstone{
-		MaxFenceSeq: rec.MaxFenceSeq,
-		LastOpBase:  wm,
-		LastAttempt: lastAttempt,
+		DataGeneration: rec.DataGeneration,
+		DataOwnerOpID:  rec.DataOwnerOpID,
+		DataTenantID:   rec.DataTenantID,
+		MaxFenceSeq:    rec.MaxFenceSeq,
+		LastOpBase:     wm,
+		LastAttempt:    lastAttempt,
 	}, true
 }

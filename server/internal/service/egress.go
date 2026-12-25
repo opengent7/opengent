@@ -15,6 +15,7 @@ import (
 
 	"github.com/jackc/pgx/v5"
 
+	"github.com/opengent7/opengent/server/internal/agentartifact"
 	"github.com/opengent7/opengent/server/internal/audit"
 	"github.com/opengent7/opengent/server/internal/authz"
 	"github.com/opengent7/opengent/server/internal/domain"
@@ -26,6 +27,7 @@ import (
 	"github.com/opengent7/opengent/server/internal/pkg/ids"
 	"github.com/opengent7/opengent/server/internal/store"
 	"github.com/opengent7/opengent/server/internal/store/sqlc"
+	"github.com/opengent7/opengent/server/internal/tunnel"
 	tunnelv1 "github.com/opengent7/opengent/server/proto/gen/tunnel/v1"
 )
 
@@ -321,65 +323,26 @@ func (s *EgressService) presetDomains(ctx context.Context, q *sqlc.Queries, tena
 }
 
 func (s *EgressService) agentPackageDomains(ctx context.Context, q *sqlc.Queries, tenantID string, v *EgressPresetView) error {
-	agents, err := tenantACPAgents(ctx, q, tenantID)
-	if err != nil {
-		return err
-	}
 	registry := s.npmRegistry
 	if registry == "" {
 		registry = DefaultNPMRegistry
-	}
-	for _, a := range agents {
-		if !a.enabled || a.version == "" {
-			continue
-		}
-		for _, d := range domain.AgentPackageDomains(a.packages, registry) {
-			if !slices.Contains(v.Domains, d) {
-				v.Domains = append(v.Domains, d)
-			}
-		}
 	}
 	overrides, err := q.ListRuntimeCLIOverrides(ctx)
 	if err != nil {
 		return err
 	}
-	sortCLIOverridesBySemverDesc(overrides)
-	seenDriver := map[string]bool{}
-	for _, ov := range overrides {
-		if seenDriver[ov.Driver] {
-			continue
-		}
-		seenDriver[ov.Driver] = true
-		if ov.Status != domain.CLIOverrideStatusPublished {
-			continue
-		}
-		var pkgs domain.AgentPackages
-		if json.Unmarshal(ov.Packages, &pkgs) != nil {
-			continue
-		}
-		for _, d := range domain.AgentPackageDomains(pkgs, registry) {
-			if !slices.Contains(v.Domains, d) {
-				v.Domains = append(v.Domains, d)
-			}
-		}
+	settings, tenantPolicy, err := loadAgentPackagePolicies(ctx, q, tenantID)
+	if err != nil {
+		return err
 	}
-	if settings, tenantPolicy, err := loadAgentPackagePolicies(ctx, q, tenantID); err == nil &&
-		domain.EffectiveAgentCLISource(settings, tenantPolicy) == domain.AgentCLISourceManaged {
-		if allVersions, err := q.ListAllAgentVersions(ctx); err == nil {
-			for _, ver := range allVersions {
-				if ver.Status != domain.AgentVersionPublished {
-					continue
-				}
-				pkgs, err := PackagesOf(ver)
-				if err != nil || pkgs.Empty() {
-					continue
-				}
-				for _, d := range domain.AgentPackageDomains(pkgs, registry) {
-					if !slices.Contains(v.Domains, d) {
-						v.Domains = append(v.Domains, d)
-					}
-				}
-			}
+	managed := domain.EffectiveAgentCLISource(settings, tenantPolicy) == domain.AgentCLISourceManaged
+	hosts, err := deliveryPackageDomains(ctx, q, tenantID, registry, overrides, managed)
+	if err != nil {
+		return err
+	}
+	for _, host := range hosts {
+		if !slices.Contains(v.Domains, host) {
+			v.Domains = append(v.Domains, host)
 		}
 	}
 	return nil
@@ -452,20 +415,26 @@ func (s *EgressService) SyncEgress(ctx context.Context, now time.Time) error {
 	if s.nodes == nil {
 		return nil
 	}
+	var syncErrors []error
 	var nodes []sqlc.ListEgressNodesRow
 	if err := s.store.WithScope(ctx, store.Scope{Platform: true}, func(q *sqlc.Queries) error {
 		var err error
 		nodes, err = q.ListEgressNodes(ctx, ts(now.Add(-nodeHeartbeatGrace)))
 		return err
 	}); err != nil {
-		return fmt.Errorf("list egress nodes: %w", err)
-	}
-	for _, n := range nodes {
-		if err := s.syncNode(ctx, n, now); err != nil {
-			s.logger.WarnContext(ctx, "egress policy sync failed", "node_id", n.ID, "error", err)
+		syncErrors = append(syncErrors, fmt.Errorf("list egress nodes: %w", err))
+	} else {
+		for _, n := range nodes {
+			if err := s.syncNode(ctx, n, now); err != nil {
+				s.logger.WarnContext(ctx, "egress policy sync failed", "node_id", n.ID, "error", err)
+				syncErrors = append(syncErrors, fmt.Errorf("sync egress policy for node %s: %w", n.ID, err))
+			}
 		}
 	}
-	return s.syncTunnelInstances(ctx, now)
+	if err := s.syncTunnelInstances(ctx, now); err != nil {
+		syncErrors = append(syncErrors, err)
+	}
+	return errors.Join(syncErrors...)
 }
 
 func (s *EgressService) syncTunnelInstances(ctx context.Context, now time.Time) error {
@@ -488,6 +457,7 @@ func (s *EgressService) syncTunnelInstances(ctx context.Context, now time.Time) 
 	if err != nil {
 		return err
 	}
+	var syncErrors []error
 	for _, in := range all.GetInstances() {
 		msg := &tunnelv1.EgressPolicy{
 			Version: all.GetVersion(), Instances: []*tunnelv1.EgressInstance{in},
@@ -495,9 +465,13 @@ func (s *EgressService) syncTunnelInstances(ctx context.Context, now time.Time) 
 		}
 		if err := s.nodes.SendControl(ctx, in.GetInstanceId(), &tunnelv1.ControlMessage{Payload: &tunnelv1.ControlMessage_EgressPolicy{EgressPolicy: msg}}); err != nil {
 			s.logger.DebugContext(ctx, "egress policy not delivered to instance tunnel", "instance_id", in.GetInstanceId(), "error", err)
+			if tunnel.IsOfflineBeforeSend(err) {
+				continue
+			}
+			syncErrors = append(syncErrors, fmt.Errorf("send egress policy to instance %s: %w", in.GetInstanceId(), err))
 		}
 	}
-	return nil
+	return errors.Join(syncErrors...)
 }
 
 func (s *EgressService) syncNode(ctx context.Context, n sqlc.ListEgressNodesRow, now time.Time) error {
@@ -551,7 +525,7 @@ func (s *EgressService) SyncNodeEgressNow(ctx context.Context, nodeID string, no
 			if err != nil {
 				return err
 			}
-			if !n.LastHeartbeatAt.Valid || !n.LastHeartbeatAt.Time.After(now.Add(-nodeHeartbeatGrace)) {
+			if !n.ConnectedAt.Valid || !n.LastHeartbeatAt.Valid || !n.LastHeartbeatAt.Time.After(now.Add(-nodeHeartbeatGrace)) {
 				return nil
 			}
 			targetNode, found = n, true
@@ -665,7 +639,15 @@ func (s *EgressService) nodePolicyWith(ctx context.Context, runner store.Session
 						rules = append(rules, rule)
 					}
 				}
-				msg.Policies[tenantID+"/"+projectID] = policyProto(domain.BuildEgressPolicy(rules, domains, now))
+				policy := domain.BuildEgressPolicy(rules, domains, now)
+				deadline := now.Add(55 * time.Second)
+				for i := range policy.Rules {
+					rule := &policy.Rules[i]
+					if rule.Action == egress.ActionAllow && (rule.ExpiresAt.IsZero() || rule.ExpiresAt.After(deadline)) {
+						rule.ExpiresAt = deadline
+					}
+				}
+				msg.Policies[tenantID+"/"+projectID] = policyProto(policy)
 			}
 			return nil
 		})
@@ -751,4 +733,137 @@ func (s *EgressService) BuildEgressRules(ctx context.Context, tenantID, projectI
 		return nil, fmt.Errorf("build egress rules for %s: %w", tenantID, err)
 	}
 	return out, nil
+}
+
+func deliveryPackageDomains(ctx context.Context, q *sqlc.Queries, tenantID, registry string, rows []sqlc.RuntimeCliOverride, managed bool) ([]string, error) {
+	providers, err := q.ListTenantProviders(ctx, tenantID)
+	if err != nil {
+		return nil, err
+	}
+	runtimes, err := q.ListEgressPackageRuntimes(ctx, tenantID)
+	if err != nil {
+		return nil, err
+	}
+	catalog, err := loadAgentDeliveryCatalog(ctx, q, tenantID, rows)
+	if err != nil {
+		return nil, err
+	}
+	if len(runtimes) == 0 {
+		runtimes = []sqlc.ListEgressPackageRuntimesRow{{}}
+	}
+	targets, err := q.ListEgressPackageTargets(ctx, tenantID)
+	if err != nil {
+		return nil, err
+	}
+	platforms := egressPackagePlatforms(targets)
+	var domains []string
+	for _, row := range runtimes {
+		rt, err := deliveryRuntimeFromMetadata(sqlc.RuntimeVersion{Version: row.Version, AgentConstraints: row.AgentConstraints}, nil)
+		if err != nil {
+			return nil, err
+		}
+		var versions []json.RawMessage
+		if len(row.Recorded) > 0 {
+			if err := json.Unmarshal(row.Recorded, &versions); err != nil {
+				return nil, err
+			}
+		}
+		for _, raw := range append(versions, nil) {
+			agents, err := catalog.resolveACPAgents(providers, rt.runtimeVersionContext, domain.ParseMemberAgentVersions(raw))
+			if err != nil {
+				return nil, err
+			}
+			for _, a := range agents {
+				if a.enabled && a.version != "" {
+					domains = addPackageHosts(domains, a.packages, platforms, registry)
+				}
+			}
+		}
+		for _, platform := range platforms {
+			rt.platforms = []string{platform}
+			for _, selected := range selectCLIOverrides(rows, rt, &catalog) {
+				v := sqlc.AgentVersion{Packages: selected.Packages}
+				domains, err = appendPackageDomains(domains, v, platform, registry)
+				if err != nil {
+					return nil, err
+				}
+			}
+			if managed {
+				domains, err = catalog.appendManagedDomains(domains, rt, platform, registry)
+				if err != nil {
+					return nil, err
+				}
+			}
+		}
+	}
+	return domains, nil
+}
+
+func (c agentDeliveryCatalog) appendManagedDomains(domains []string, rt agentDeliveryRuntime, platform, registry string) ([]string, error) {
+	for _, a := range c.agents {
+		if a.Kind != domain.AgentKindBuiltin {
+			continue
+		}
+		versions := versionsForAgent(c.versions, a.ID)
+		plan, err := c.deliveryPlan(a, versions, rt, nil, true)
+		if err != nil {
+			return nil, err
+		}
+		for _, v := range versions {
+			if !plan.ready[v.ID] {
+				continue
+			}
+			domains, err = appendPackageDomains(domains, v, platform, registry)
+			if err != nil {
+				return nil, err
+			}
+		}
+	}
+	return domains, nil
+}
+
+func appendPackageDomains(domains []string, v sqlc.AgentVersion, platform, registry string) ([]string, error) {
+	pkgs, err := PackagesOf(v)
+	if err != nil {
+		return nil, err
+	}
+	return addPackageHosts(domains, pkgs, []string{platform}, registry), nil
+}
+
+func addPackageHosts(domains []string, pkgs domain.AgentPackages, platforms []string, registry string) []string {
+	binaries := pkgs.Binary
+	pkgs.Binary = make(map[string]domain.BinaryPackage)
+	for _, platform := range platforms {
+		if binary, ok := binaries[platform]; ok {
+			pkgs.Binary[platform] = binary
+		}
+	}
+	for _, host := range domain.AgentPackageDomains(pkgs, registry) {
+		if !slices.Contains(domains, host) {
+			domains = append(domains, host)
+		}
+	}
+	return domains
+}
+
+func egressPackagePlatforms(targets []sqlc.ListEgressPackageTargetsRow) []string {
+	if len(targets) == 0 {
+		return agentartifact.Platforms
+	}
+	var platforms []string
+	for _, target := range targets {
+		arches := lifecycle.CandidateArches(target.Arch, target.Cluster)
+		if target.TargetType == "sandbox" {
+			arches = []string{domain.SandboxImageArch}
+		}
+		if len(arches) == 0 {
+			return agentartifact.Platforms
+		}
+		for _, platform := range packagePlatformsForArches(arches) {
+			if !slices.Contains(platforms, platform) {
+				platforms = append(platforms, platform)
+			}
+		}
+	}
+	return platforms
 }

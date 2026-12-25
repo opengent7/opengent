@@ -178,12 +178,8 @@ func testClusterConfig(t *testing.T) *rest.Config {
 	dyn := dynamic.NewForConfigOrDie(cfg)
 	ctx := context.Background()
 
-	raw, err := os.ReadFile("crd/opengent.io_agentinstances.yaml")
-	if err != nil {
-		t.Fatal(err)
-	}
 	crd := &unstructured.Unstructured{}
-	if err := yaml.Unmarshal(raw, &crd.Object); err != nil {
+	if err := yaml.Unmarshal([]byte(crdManifest), &crd.Object); err != nil {
 		t.Fatal(err)
 	}
 	deadline := time.Now().Add(time.Minute)

@@ -229,6 +229,14 @@ func apiProxy(target *url.URL, trusted []*net.IPNet, logger *slog.Logger) *httpu
 		Transport: transport,
 		Rewrite: func(pr *httputil.ProxyRequest) {
 			pr.SetURL(target)
+			// external: ReverseProxy sanitizes the query before Rewrite, so preserve parse failures for W1 authorization.
+			if instanceContentAccessPath(pr.In.URL) {
+				if _, err := url.ParseQuery(pr.In.URL.RawQuery); err != nil {
+					query := pr.Out.URL.Query()
+					query.Set("expected_access", "")
+					pr.Out.URL.RawQuery = query.Encode()
+				}
+			}
 			pr.Out.Host = pr.In.Host
 			setForwardedHeaders(pr, trusted)
 		},
@@ -240,6 +248,16 @@ func apiProxy(target *url.URL, trusted []*net.IPNet, logger *slog.Logger) *httpu
 			_, _ = w.Write([]byte(`{"error":{"code":"UNAVAILABLE","message":"control plane unavailable"}}` + "\n"))
 		},
 	}
+}
+
+func instanceContentAccessPath(u *url.URL) bool {
+	escaped := u.EscapedPath()
+	decoded, err := url.PathUnescape(escaped)
+	if err != nil {
+		return strings.Contains(strings.ToLower(escaped), "content-access")
+	}
+	clean := strings.ToLower(path.Clean("/" + decoded))
+	return strings.HasSuffix(clean, "/content-access")
 }
 
 func registryProxy(target *url.URL, trusted []*net.IPNet, logger *slog.Logger) *httputil.ReverseProxy {

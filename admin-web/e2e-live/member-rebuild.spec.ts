@@ -36,7 +36,7 @@ test("rebuild keeps the conversation and workspace (M2 E2)", async ({ client, re
     "git init -q && git -c user.email=e2e@opengent.local -c user.name=e2e commit -q --allow-empty -m init",
     marker("GITINIT"),
   );
-  await page.getByRole("button", { name: "Toggle terminal drawer" }).click();
+  await page.getByRole("button", { name: /^(Toggle terminal drawer|切换终端抽屉)$/ }).click();
   await pickModel(page, recovery.providers[0]!);
   await send(page, replyPrompt(reply));
   await expect(page).toHaveURL(threadURL, { timeout: 60_000 });
@@ -52,7 +52,7 @@ test("rebuild keeps the conversation and workspace (M2 E2)", async ({ client, re
       `[ "$(${refCount})" -ge 2 ] && [ "$(${sessionFiles})" -ge 1 ] && ${refCount} > .og-rebuild-refs && ${sessionFiles} > .og-rebuild-sessions`,
     marker("CHECKPOINTSEEN"),
   );
-  await page.getByRole("button", { name: "Toggle terminal drawer" }).click();
+  await page.getByRole("button", { name: /^(Toggle terminal drawer|切换终端抽屉)$/ }).click();
   await closeClientPage(page);
 
   const rebuilt = await recovery.api
@@ -76,7 +76,10 @@ test("rebuild keeps the conversation and workspace (M2 E2)", async ({ client, re
   await recovery.api.waitState(recovery.instanceID, "running");
 
   const reopened = await client.reopen();
-  await enter(reopened, recovery.instanceID);
+  await enter(reopened, recovery.instanceID, {
+    name: recovery.instanceName,
+    email: recovery.state.member_email,
+  });
   await reopened.goto(url);
   await expect(composer(reopened)).toBeVisible({ timeout: 60_000 });
   await waitReply(reopened, reply);

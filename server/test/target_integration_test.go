@@ -24,6 +24,7 @@ import (
 	"github.com/opengent7/opengent/server/internal/pkg/clock"
 	"github.com/opengent7/opengent/server/internal/pkg/ids"
 	"github.com/opengent7/opengent/server/internal/pki"
+	"github.com/opengent7/opengent/server/internal/provider/sandbox"
 	"github.com/opengent7/opengent/server/internal/store"
 	"github.com/opengent7/opengent/server/internal/store/sqlc"
 	"github.com/opengent7/opengent/server/internal/tunnel"
@@ -35,7 +36,7 @@ func newNodeClient(t *testing.T) (*client, *app.Server) {
 	return newNodeClientWith(t, nil)
 }
 
-func newNodeClientWith(t *testing.T, mutate func(*config.Server)) (*client, *app.Server) {
+func newNodeClientWith(t *testing.T, mutate func(*config.Server), extensions ...sandbox.Registration) (*client, *app.Server) {
 	t.Helper()
 	dir := t.TempDir()
 	_, certPEM, keyPEM, err := pki.GenerateCA("Test Platform CA", clock.Real{})
@@ -59,7 +60,7 @@ func newNodeClientWith(t *testing.T, mutate func(*config.Server)) (*client, *app
 		mutate(cfg)
 	}
 	var logs syncBuffer
-	built, err := app.BuildServer(context.Background(), cfg, db, fastArgon, newTestLogger(&logs))
+	built, err := app.BuildServer(context.Background(), cfg, db, fastArgon, newTestLogger(&logs), extensions...)
 	if err != nil {
 		t.Fatal(err)
 	}

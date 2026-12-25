@@ -59,6 +59,7 @@ const (
 	CodeSessionChanged                    = "SESSION_CHANGED"
 	CodeCredentialRebindRequired          = "CREDENTIAL_REBIND_REQUIRED"
 	CodeClientPolicyBehind                = "CLIENT_POLICY_BEHIND"
+	CodeT3PolicyBlocked                   = "T3_POLICY_BLOCKED"
 	CodeClientUpgradeRequired             = "CLIENT_UPGRADE_REQUIRED"
 	CodeRuntimeUpgradeRequired            = "RUNTIME_UPGRADE_REQUIRED"
 )

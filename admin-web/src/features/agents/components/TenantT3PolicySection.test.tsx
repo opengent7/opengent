@@ -4,7 +4,9 @@ import userEvent from "@testing-library/user-event";
 import { afterEach, describe, expect, it, vi } from "vite-plus/test";
 
 import { api } from "~/api/client";
+import { PolicyApplication } from "~/features/agents/components/PolicyApplication";
 import { TenantT3PolicySection } from "~/features/agents/components/TenantT3PolicySection";
+import { checkSupportUrlControls } from "~/features/agents/t3PolicyValidation.fixtures";
 import { i18n } from "~/i18n";
 import { renderWithQueryClient } from "~/test/render";
 
@@ -34,13 +36,13 @@ const BASE_POLICY: TenantT3Policy = {
   effective_organization: "OpenGent",
   effective_support_url: "https://platform.example.com/help",
   effective_max_runtime_mode: "auto",
-  effective_clients: ["desktop", "remote"],
+  effective_clients: ["desktop", "local-browser", "remote"],
   effective_webhook_tasks: false,
   effective_preview_tunnel: true,
   effective_worktree_layout_commands: true,
   effective_linked_environments: false,
   platform_max_runtime_mode_ceiling: "auto",
-  platform_allowed_clients: ["desktop", "remote"],
+  platform_allowed_clients: ["desktop", "local-browser", "remote"],
   platform_allow_webhook_tasks: false,
   platform_allow_preview_tunnel: true,
   platform_allow_worktree_layout_commands: true,
@@ -51,7 +53,106 @@ afterEach(() => {
   vi.restoreAllMocks();
 });
 
+it("applies the shared support URL contract to tenant preview and save", async () => {
+  vi.spyOn(api.agents, "getTenantT3Policy").mockResolvedValue({
+    ...BASE_POLICY,
+    support_url: "https://old.example/",
+  });
+  renderWithQueryClient(<TenantT3PolicySection tenant="acme" />);
+  const field = await screen.findByLabelText<HTMLInputElement>(
+    i18n.t("agents:t3Policy.fields.supportUrl"),
+  );
+  const save = screen.getByRole<HTMLButtonElement>("button", {
+    name: i18n.t("common:actions.save"),
+  });
+  const preview = screen.getByTestId<HTMLButtonElement>("t3-policy-preview-button");
+  await checkSupportUrlControls(field, save, preview);
+}, 15000);
+
 describe("TenantT3PolicySection", () => {
+  it("keeps loaded receipts distinct from policy exclusions and runtime limitations", () => {
+    renderWithQueryClient(
+      <PolicyApplication
+        receipt={{
+          state: "loaded",
+          mcp_limitations: [
+            { name: "docs", reason: "policy_disabled" },
+            { name: "search", driver: "claudeAgent", reason: "tool_filter_unsupported" },
+            { name: "future", reason: "private diagnostic" },
+            { name: "1legacy", reason: "name_unsupported" },
+          ],
+        }}
+      />,
+    );
+    expect(screen.getByTestId("t3-policy-application-state")).toHaveTextContent(
+      i18n.t("agents:t3Policy.preview.states.loaded"),
+    );
+    const rows = screen.getAllByRole("listitem");
+    expect(rows[0]).toHaveTextContent("docs");
+    expect(rows[0]).toHaveTextContent(i18n.t("agents:t3Policy.preview.mcp.all"));
+    expect(rows[0]).toHaveTextContent("policy_disabled");
+    expect(rows[1]).toHaveTextContent("search");
+    expect(rows[1]).toHaveTextContent("claudeAgent");
+    expect(rows[1]).toHaveTextContent(
+      i18n.t("agents:t3Policy.preview.mcp.tool_filter_unsupported"),
+    );
+    expect(rows[2]).toHaveTextContent(i18n.t("agents:t3Policy.preview.mcp.unknown"));
+    expect(screen.getByRole("status")).not.toHaveTextContent("private diagnostic");
+    expect(rows[3]).toHaveTextContent("1legacy");
+    expect(rows[3]).toHaveTextContent(i18n.t("agents:t3Policy.preview.mcp.name_unsupported"));
+  });
+
+  it("labels matching receipt and preview limits once regardless of order", () => {
+    const limits = [
+      { name: "docs", driver: "claudeAgent", reason: "agent_unsupported" },
+      { name: "search", reason: "runtime_upgrade_required" },
+    ];
+    renderWithQueryClient(
+      <PolicyApplication
+        receipt={{ state: "loaded", mcp_limitations: limits }}
+        desired={[...limits].reverse()}
+      />,
+    );
+    expect(screen.getByRole("list")).toHaveAccessibleName(
+      i18n.t("agents:t3Policy.preview.mcp.both"),
+    );
+    expect(screen.getAllByRole("listitem")).toHaveLength(2);
+  });
+
+  it.each(["unknown", "pending", "loaded", "failed"] as const)(
+    "displays receipt state %s",
+    (state) => {
+      renderWithQueryClient(
+        <PolicyApplication receipt={state === "unknown" ? undefined : { state }} />,
+      );
+      expect(screen.getByTestId("t3-policy-application-state")).toHaveTextContent(
+        i18n.t(`agents:t3Policy.preview.states.${state}`),
+      );
+    },
+  );
+
+  it("never treats partial failure as a successful application", () => {
+    renderWithQueryClient(
+      <PolicyApplication
+        receipt={{
+          state: "loaded",
+          failures: ["provider_unavailable"],
+          retryable: true,
+          config_seq: 6,
+          capability_revision: 4,
+        }}
+      />,
+    );
+    expect(screen.getByTestId("t3-policy-application-state")).toHaveTextContent(
+      i18n.t("agents:t3Policy.preview.states.failed"),
+    );
+    expect(screen.getByRole("status")).toHaveTextContent(
+      i18n.t("agents:t3Policy.preview.applicationRetryable"),
+    );
+    expect(screen.getByRole("status")).toHaveTextContent(
+      i18n.t("agents:t3Policy.preview.sequence", { seq: 6, revision: 4 }),
+    );
+  });
   it("renders platform ceilings, edits policy fields and managed_settings, and saves via PATCH /t3-policy", async () => {
     const user = userEvent.setup();
     vi.spyOn(api.agents, "getTenantT3Policy").mockResolvedValue(BASE_POLICY);
@@ -61,8 +162,8 @@ describe("TenantT3PolicySection", () => {
       support_url: "https://acme.example.com/support",
       max_runtime_mode: "auto-accept-edits",
       effective_max_runtime_mode: "auto-accept-edits",
-      allowed_clients: ["remote"],
-      effective_clients: ["remote"],
+      allowed_clients: ["local-browser", "remote"],
+      effective_clients: ["local-browser", "remote"],
       allow_preview_tunnel: "disabled",
       effective_preview_tunnel: false,
       managed_settings: {
@@ -79,15 +180,9 @@ describe("TenantT3PolicySection", () => {
     );
 
     const webhookCard = screen.getByTestId("t3-policy-toggle-allow_webhook_tasks");
-    await user.click(
-      within(webhookCard).getByRole("button", { name: i18n.t("agents:t3Policy.toggles.enabled") }),
-    );
     expect(
-      within(webhookCard).getByText(i18n.t("agents:t3Policy.limits.clampedByPlatform")),
-    ).toBeVisible();
-    await user.click(
-      within(webhookCard).getByRole("button", { name: i18n.t("agents:t3Policy.toggles.inherit") }),
-    );
+      within(webhookCard).getByRole("button", { name: i18n.t("agents:t3Policy.toggles.enabled") }),
+    ).toHaveAttribute("data-disabled");
 
     fireEvent.change(screen.getByLabelText(i18n.t("agents:t3Policy.fields.organization")), {
       target: { value: "Acme Engineering" },
@@ -157,7 +252,7 @@ describe("TenantT3PolicySection", () => {
         organization: "Acme Engineering",
         support_url: "https://acme.example.com/support",
         max_runtime_mode: "auto-accept-edits",
-        allowed_clients: ["remote"],
+        allowed_clients: ["local-browser", "remote"],
         allow_webhook_tasks: "inherit",
         allow_preview_tunnel: "disabled",
         allow_worktree_layout_commands: "inherit",
@@ -168,6 +263,22 @@ describe("TenantT3PolicySection", () => {
         },
       },
     });
+  });
+
+  it("requires a platform administrator to resolve an invalid inherited baseline", async () => {
+    vi.spyOn(api.agents, "getTenantT3Policy").mockResolvedValue({
+      ...BASE_POLICY,
+      platform_allowed_clients: ["remote"],
+      runnable: false,
+    });
+    renderWithQueryClient(<TenantT3PolicySection tenant="acme" />);
+    expect(
+      await screen.findByText(i18n.t("agents:t3Policy.conflicts.platformInvalid")),
+    ).toBeVisible();
+    expect(screen.getByTestId("t3-policy-preview-button")).toBeDisabled();
+    expect(
+      screen.getByRole("button", { name: i18n.t("agents:t3Policy.conflicts.repair") }),
+    ).toBeDisabled();
   });
 
   it("previews template-level draft policy.json and instance-level digests with restart_required", async () => {
@@ -192,6 +303,7 @@ describe("TenantT3PolicySection", () => {
           limits: { maxRuntimeMode: "auto" },
         },
         effective_digest: "sha256_template_abc",
+        desired_mcp_limitations: [{ name: "template-only", reason: "agent_unavailable" }],
         restart_required: false,
         locked_settings: ["enableProviderUpdateChecks", "pullRequestMergeMethod"],
       })
@@ -204,6 +316,11 @@ describe("TenantT3PolicySection", () => {
           limits: { maxRuntimeMode: "auto", providers: { allowedDrivers: ["claudeAgent"] } },
         },
         effective_digest: "sha256_effective_new",
+        desired_mcp_limitations: [{ name: "desired-only", reason: "transport_unsupported" }],
+        policy_application: {
+          state: "loaded",
+          mcp_limitations: [{ name: "actual-only", reason: "gateway_unsupported" }],
+        },
         desired_digest: "sha256_desired_old",
         applied_digest: "sha256_applied_old",
         restart_required: true,
@@ -230,8 +347,12 @@ describe("TenantT3PolicySection", () => {
     expect(within(sheet).getByTestId("t3-policy-restart-badge")).toHaveTextContent(
       i18n.t("agents:t3Policy.preview.noRestartRequired"),
     );
+    expect(
+      within(sheet).getByRole("list", { name: i18n.t("agents:t3Policy.preview.mcp.desired") }),
+    ).toHaveTextContent("template-only");
     expect(previewSpy).toHaveBeenNthCalledWith(1, {
       headers: { "X-OpenGent-Tenant": "acme" },
+      signal: expect.any(AbortSignal),
       body: {
         draft_policy: expect.objectContaining({ organization: "Draft Org" }),
       },
@@ -261,12 +382,68 @@ describe("TenantT3PolicySection", () => {
     expect(within(sheet).getByTestId("t3-policy-locked-settings")).toHaveTextContent(
       "mcpServers.github.transport",
     );
+    expect(
+      within(sheet).getByRole("list", { name: i18n.t("agents:t3Policy.preview.mcp.desired") }),
+    ).toHaveTextContent("desired-only");
+    expect(
+      within(sheet).getByRole("list", { name: i18n.t("agents:t3Policy.preview.mcp.actual") }),
+    ).toHaveTextContent("actual-only");
     expect(previewSpy).toHaveBeenNthCalledWith(2, {
       headers: { "X-OpenGent-Tenant": "acme" },
+      signal: expect.any(AbortSignal),
       body: {
         instance_id: "ins_123",
         draft_policy: expect.objectContaining({ organization: "Draft Org" }),
       },
     });
+
+    previewSpy.mockResolvedValueOnce({
+      scope: "instance",
+      instance_id: "ins_123",
+      policy_json: { schemaVersion: 1 },
+      effective_digest: "sha256_no_receipt",
+      restart_required: false,
+      locked_settings: [],
+    });
+    await user.click(
+      within(sheet).getByRole("button", { name: i18n.t("agents:t3Policy.preview.run") }),
+    );
+    await within(sheet).findByText("sha256_no_receipt");
+    expect(
+      within(sheet).queryByText(i18n.t("agents:t3Policy.preview.noRestartRequired")),
+    ).toBeNull();
+    expect(within(sheet).getByTestId("t3-policy-restart-badge")).toHaveTextContent(
+      i18n.t("agents:t3Policy.preview.restartUnknown"),
+    );
+  });
+
+  it("blocks remote-only previews and saves, then restores inheritance without automatic writes", async () => {
+    const user = userEvent.setup();
+    vi.spyOn(api.agents, "getTenantT3Policy").mockResolvedValue({
+      ...BASE_POLICY,
+      allowed_clients: ["remote"],
+    });
+    const update = vi.spyOn(api.agents, "updateTenantT3Policy").mockResolvedValue(BASE_POLICY);
+    renderWithQueryClient(<TenantT3PolicySection tenant="acme" />);
+    await user.type(
+      await screen.findByLabelText(i18n.t("agents:t3Policy.fields.organization")),
+      "Acme",
+    );
+    const preview = screen.getByTestId("t3-policy-preview-button");
+    const save = screen.getByRole("button", { name: i18n.t("common:actions.save") });
+    expect(preview).toBeDisabled();
+    expect(save).toBeDisabled();
+    await user.click(
+      screen.getByRole("button", { name: i18n.t("agents:t3Policy.conflicts.repair") }),
+    );
+    expect(update).not.toHaveBeenCalled();
+    expect(preview).toBeEnabled();
+    await user.click(save);
+    await waitFor(() =>
+      expect(update).toHaveBeenCalledWith({
+        headers: { "X-OpenGent-Tenant": "acme" },
+        body: expect.objectContaining({ allowed_clients: [], organization: "Acme" }),
+      }),
+    );
   });
 });

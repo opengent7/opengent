@@ -501,3 +501,45 @@ func TestInstallCLISyncEmptyAlwaysInvokesAgentHelper(t *testing.T) {
 	require.NotNil(t, res)
 	require.Empty(t, res)
 }
+
+func TestInternalHelperSessionRequestRequiresExactLabelScopeAndTTL(t *testing.T) {
+	tests := []struct {
+		label  string
+		scopes []string
+		ttl    string
+		want   bool
+	}{
+		{label: "opengent-admin", scopes: []string{"access:write"}, ttl: "10m", want: true},
+		{label: "opengent-drain", scopes: []string{"environment:maintain"}, ttl: "10m", want: true},
+		{label: "opengent-activity", scopes: []string{"orchestration:read"}, ttl: "24h", want: true},
+		{label: "opengent-drain", scopes: []string{"environment:maintain", "filesystem:read"}, ttl: "10m"},
+		{label: "opengent-drain", scopes: []string{"filesystem:read"}, ttl: "10m"},
+		{label: "opengent-drain", scopes: []string{"environment:maintain"}, ttl: "1h"},
+		{label: "opengent-user", scopes: []string{"environment:maintain"}, ttl: "10m"},
+	}
+	for _, test := range tests {
+		t.Run(test.label+"/"+strings.Join(test.scopes, ",")+"/"+test.ttl, func(t *testing.T) {
+			require.Equal(t, test.want, isInternalHelperSessionRequest(test.label, test.scopes, test.ttl))
+		})
+	}
+}
+
+func TestHelperSessionRegistryRejectsSymlinkAndRoundTripsOnlySessionMetadata(t *testing.T) {
+	dir := t.TempDir()
+	path := filepath.Join(dir, "t3-helper-sessions.json")
+	want := map[string]helperSession{
+		"session-id": {Label: "opengent-drain", Digest: strings.Repeat("a", 64), ExpiresAt: 1_900_000_000_000},
+	}
+	require.NoError(t, writeHelperSessions(path, want))
+	got, err := readHelperSessions(path)
+	require.NoError(t, err)
+	require.Equal(t, want, got)
+
+	target := filepath.Join(dir, "outside")
+	require.NoError(t, os.WriteFile(target, []byte(`{}`), 0o600))
+	link := filepath.Join(dir, "linked.json")
+	require.NoError(t, os.Symlink(target, link))
+	require.Error(t, writeHelperSessions(link, want))
+	_, err = readHelperSessions(link)
+	require.Error(t, err)
+}

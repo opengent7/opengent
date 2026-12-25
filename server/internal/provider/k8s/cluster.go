@@ -3,7 +3,6 @@ package k8s
 import (
 	"container/list"
 	"context"
-	"encoding/json"
 	"errors"
 	"fmt"
 	"log/slog"
@@ -15,6 +14,7 @@ import (
 	"sync"
 	"time"
 
+	appsv1 "k8s.io/api/apps/v1"
 	corev1 "k8s.io/api/core/v1"
 	nodev1 "k8s.io/api/node/v1"
 	apierrors "k8s.io/apimachinery/pkg/api/errors"
@@ -212,20 +212,23 @@ func (k *Cluster) WithLogger(l *slog.Logger) *Cluster {
 }
 
 type EnsureSpec struct {
-	AttemptID      string
-	FenceSeq       uint64
-	InstanceID     string
-	TenantID       string
-	ProjectID      string
-	Image          string
-	Resources      v1alpha1.InstanceResources
-	SandboxRuntime string
-	Env            map[string]string
-	EgressProxy    string
-	Registry       *RegistryCredential
-	Arch           string
-	Ephemeral      bool
-	HostUsers      *bool
+	AttemptID       string
+	FenceSeq        uint64
+	InstanceID      string
+	TenantID        string
+	ProjectID       string
+	Image           string
+	Resources       v1alpha1.InstanceResources
+	SandboxRuntime  string
+	Env             map[string]string
+	EgressProxy     string
+	Registry        *RegistryCredential
+	Arch            string
+	Ephemeral       bool
+	HostUsers       *bool
+	AllowCreateData *bool
+	DataGeneration  int32
+	DataOwnerOpID   string
 }
 
 type RegistryCredential struct {
@@ -242,6 +245,12 @@ type Result struct {
 func (r Result) OK() bool { return r.Phase != v1alpha1.PhaseFailed }
 
 func (k *Cluster) Ensure(ctx context.Context, s EnsureSpec) (*v1alpha1.AgentInstance, error) {
+	if err := validateDataRequest(s); err != nil {
+		return nil, err
+	}
+	if k.tunnelOnly && s.AllowCreateData != nil && len(s.Env) > 0 {
+		return nil, provider.ErrDataProtectionUnsupported
+	}
 	ns, err := RenderNamespace(s.TenantID, s.ProjectID, NamespaceQuota{})
 	if err != nil {
 		return nil, err
@@ -263,17 +272,28 @@ func (k *Cluster) Ensure(ctx context.Context, s EnsureSpec) (*v1alpha1.AgentInst
 		if _, _, immErr := checkEphemeralImmutability(preExisting, s.Ephemeral); immErr != nil {
 			return preExisting, immErr
 		}
+		if err := validateDataTransition(preExisting, s); err != nil {
+			return nil, err
+		}
 		if isAlreadyWithdrawnOrLatchedSameAttempt(preExisting, s.AttemptID) {
 			return preExisting, nil
 		}
 	}
 
+	if preErr != nil && s.AllowCreateData != nil && !*s.AllowCreateData {
+		return nil, errHomeMissing
+	}
 	if err := Apply(ctx, k.c, ns.Namespace); err != nil {
 		return nil, fmt.Errorf("apply namespace %s: %w", ns.Namespace.Name, err)
 	}
 	rc, err := k.runtimeClassFor(ctx, s.SandboxRuntime)
 	if err != nil {
 		return nil, err
+	}
+	if s.AllowCreateData != nil && !k.tunnelOnly {
+		if err := preflightHome(ctx, k.reader(), s, ns.Namespace.Name); err != nil {
+			return nil, err
+		}
 	}
 	var pullSecret string
 	if r := s.Registry; r != nil {
@@ -297,13 +317,16 @@ func (k *Cluster) Ensure(ctx context.Context, s EnsureSpec) (*v1alpha1.AgentInst
 		InstanceID: s.InstanceID, TenantID: s.TenantID, ProjectID: s.ProjectID, Image: s.Image, Resources: s.Resources,
 		Running: true, AttemptID: s.AttemptID, RuntimeClassName: rc, StopGraceSeconds: DefaultStopGrace, BootstrapSecretName: secretName,
 		EgressProxy: s.EgressProxy, ImagePullSecret: pullSecret, Ephemeral: s.Ephemeral,
+		AllowCreateData: s.AllowCreateData, DataGeneration: s.DataGeneration, DataOwnerOpID: s.DataOwnerOpID,
 	}
 	if rc == "" && s.HostUsers != nil && !*s.HostUsers {
 		spec.HostUsers = ptr(false)
 	}
-	if len(s.Env) > 0 {
+	if k.tunnelOnly && len(s.Env) > 0 {
+		spec.BootstrapEnv = s.Env
+	} else if len(s.Env) > 0 {
 		if err := applyBootstrapSecretForAttemptWithOwnerAndFence(ctx, k.c, k.reader(), s.TenantID, s.ProjectID, s.InstanceID, s.AttemptID, s.FenceSeq, s.Env, nil, nil, &s.Ephemeral); err != nil {
-			if !apierrors.IsForbidden(err) {
+			if s.AllowCreateData != nil || !apierrors.IsForbidden(err) {
 				return nil, err
 			}
 			k.logger.WarnContext(ctx, "not allowed to write the bootstrap secret; falling back to spec.bootstrapEnv "+
@@ -322,12 +345,18 @@ func (k *Cluster) Ensure(ctx context.Context, s EnsureSpec) (*v1alpha1.AgentInst
 			return nil, fmt.Errorf("get agent instance %s: %w", name, getErr)
 		}
 		if getErr == nil {
+			if preErr == nil && existing.UID != preExisting.UID {
+				return nil, ErrAttemptSuperseded
+			}
 			k.rememberObject(existing, true)
 			if IsSupersededAttempt(s.AttemptID, s.FenceSeq, existing.Spec.AttemptID, fenceSeqForAttempt(existing.Annotations, existing.Spec.AttemptID)) {
 				return existing, fmt.Errorf("%w: %s superseded by %s", ErrAttemptSuperseded, s.AttemptID, existing.Spec.AttemptID)
 			}
 			if _, _, immErr := checkEphemeralImmutability(existing, s.Ephemeral); immErr != nil {
 				return existing, immErr
+			}
+			if err := validateDataTransition(existing, s); err != nil {
+				return nil, err
 			}
 			if isAlreadyWithdrawnOrLatchedSameAttempt(existing, s.AttemptID) {
 				return existing, nil
@@ -336,14 +365,21 @@ func (k *Cluster) Ensure(ctx context.Context, s EnsureSpec) (*v1alpha1.AgentInst
 
 		var ai *v1alpha1.AgentInstance
 		if apierrors.IsNotFound(getErr) {
-			var ann map[string]string
+			if preErr == nil || retriedConflict || s.AllowCreateData != nil && !*s.AllowCreateData {
+				return nil, fmt.Errorf("%w: original AgentInstance is missing; restore its data before starting", provider.ErrDataAuthorization)
+			}
+			ann := map[string]string{}
+			if !spec.Ephemeral {
+				if spec.AllowCreateData == nil {
+					ann[initialDataAttempt] = spec.AttemptID
+				} else {
+					ann[protectedData] = "true"
+				}
+			}
 			if s.FenceSeq > 0 && s.AttemptID != "" {
-				ann = map[string]string{AnnotationFenceSeq: FormatFenceSeqAnnotation(s.FenceSeq, s.AttemptID)}
+				ann[AnnotationFenceSeq] = FormatFenceSeqAnnotation(s.FenceSeq, s.AttemptID)
 			}
 			if spec.Ephemeral {
-				if ann == nil {
-					ann = map[string]string{}
-				}
 				ann[AnnotationEphemeralDesired] = "true"
 			}
 			ai = &v1alpha1.AgentInstance{
@@ -376,23 +412,14 @@ func (k *Cluster) Ensure(ctx context.Context, s EnsureSpec) (*v1alpha1.AgentInst
 		k.rememberObject(ai, true)
 		var ownerRef *metav1.OwnerReference
 		if !k.tunnelOnly && len(spec.BootstrapEnv) == 0 && ai.UID != "" {
-			ctrl := true
-			blockDel := true
-			ownerRef = &metav1.OwnerReference{
-				APIVersion:         v1alpha1.GroupVersion.String(),
-				Kind:               "AgentInstance",
-				Name:               ai.Name,
-				UID:                ai.UID,
-				Controller:         &ctrl,
-				BlockOwnerDeletion: &blockDel,
-			}
+			ownerRef = metav1.NewControllerRef(ai, v1alpha1.GroupVersion.WithKind("AgentInstance"))
 		}
 		if (patchedExisting || retriedConflict) && len(s.Env) > 0 && len(spec.BootstrapEnv) == 0 {
 			if err := applyBootstrapSecretForAttemptWithOwnerAndFence(ctx, k.c, k.reader(), s.TenantID, s.ProjectID, s.InstanceID, s.AttemptID, s.FenceSeq, s.Env, ownerRef, nil, &s.Ephemeral); err != nil {
 				return nil, err
 			}
 		} else if ownerRef != nil {
-			if err := attachBootstrapSecretOwner(ctx, k.c, ai.Namespace, s.InstanceID, *ownerRef, len(s.Env) > 0); err != nil {
+			if err := attachBootstrapSecretOwner(ctx, k.c, k.reader(), ai, *ownerRef, len(s.Env) > 0); err != nil {
 				return nil, err
 			}
 		}
@@ -414,10 +441,15 @@ func checkEphemeralImmutability(existing *v1alpha1.AgentInstance, wantEphemeral 
 func (k *Cluster) createAgentInstance(ctx context.Context, ai *v1alpha1.AgentInstance, instanceID string) error {
 	wantEphemeral := ai.Spec.Ephemeral
 	wantHostUsersDisabled := ai.Spec.HostUsers != nil && !*ai.Spec.HostUsers
+	wantProtectedData := ai.Spec.AllowCreateData != nil
+	wantSpec := ai.Spec
 	for range 4 {
-		if wantHostUsersDisabled {
+		if wantHostUsersDisabled || wantProtectedData {
 			dry := ai.DeepCopy()
 			if derr := k.c.Create(ctx, dry, client.FieldOwner(FieldOwner), client.DryRunAll); derr != nil {
+				if wantProtectedData && unknownDataField(derr) {
+					return errUpgradeDataCRD
+				}
 				if unknownSpecField(derr, "hostUsers") {
 					return fmt.Errorf("%w: %v", ErrUserNamespacesUnsupported, derr)
 				}
@@ -426,12 +458,18 @@ func (k *Cluster) createAgentInstance(ctx context.Context, ai *v1alpha1.AgentIns
 				}
 				return derr
 			}
-			if dry.Spec.HostUsers == nil || *dry.Spec.HostUsers {
+			if wantProtectedData && !sameDataSpec(dry.Spec, ai.Spec) {
+				return errUpgradeDataCRD
+			}
+			if wantHostUsersDisabled && (dry.Spec.HostUsers == nil || *dry.Spec.HostUsers) {
 				return ErrUserNamespacesUnsupported
 			}
 		}
 		err := k.c.Create(ctx, ai, client.FieldOwner(FieldOwner))
 		if err == nil {
+			if wantProtectedData && !sameDataSpec(ai.Spec, wantSpec) {
+				return errUpgradeDataCRD
+			}
 			if wantHostUsersDisabled && (ai.Spec.HostUsers == nil || *ai.Spec.HostUsers) {
 				var delOpts []client.DeleteOption
 				if ai.UID != "" || ai.ResourceVersion != "" {
@@ -487,6 +525,7 @@ func (k *Cluster) patchExistingAgentInstance(ctx context.Context, existing *v1al
 	}
 	desiredSpec.Ephemeral = effectiveEphemeral
 	wantHostUsersDisabled := desiredSpec.HostUsers != nil && !*desiredSpec.HostUsers
+	wantProtectedData := desiredSpec.AllowCreateData != nil
 	buildTarget := func(spec v1alpha1.AgentInstanceSpec) (*v1alpha1.AgentInstance, client.Patch) {
 		if spec.StorageClassName == "" {
 			spec.StorageClassName = existing.Spec.StorageClassName
@@ -511,6 +550,18 @@ func (k *Cluster) patchExistingAgentInstance(ctx context.Context, existing *v1al
 		} else {
 			delete(updated.Annotations, AnnotationFenceSeq)
 		}
+		if spec.AllowCreateData != nil {
+			if updated.Annotations == nil {
+				updated.Annotations = map[string]string{}
+			}
+			if *spec.AllowCreateData {
+				delete(updated.Annotations, legacyData)
+			} else if existing.Spec.AllowCreateData == nil {
+				updated.Annotations[legacyData] = "true"
+			}
+			updated.Annotations[protectedData] = "true"
+			delete(updated.Annotations, initialDataAttempt)
+		}
 		updated.Spec = spec
 		return updated, client.MergeFromWithOptions(base, client.MergeFromWithOptimisticLock{})
 	}
@@ -520,9 +571,12 @@ func (k *Cluster) patchExistingAgentInstance(ctx context.Context, existing *v1al
 		err     error
 	)
 	for range 4 {
-		if wantHostUsersDisabled {
+		if wantHostUsersDisabled || wantProtectedData {
 			dryUpdated, dryPatch := buildTarget(spec)
 			if derr := k.c.Patch(ctx, dryUpdated, dryPatch, client.FieldOwner(FieldOwner), client.DryRunAll); derr != nil {
+				if wantProtectedData && unknownDataField(derr) {
+					return nil, errUpgradeDataCRD
+				}
 				if unknownSpecField(derr, "hostUsers") {
 					return nil, fmt.Errorf("%w: %v", ErrUserNamespacesUnsupported, derr)
 				}
@@ -531,7 +585,10 @@ func (k *Cluster) patchExistingAgentInstance(ctx context.Context, existing *v1al
 				}
 				return dryUpdated, derr
 			}
-			if dryUpdated.Spec.HostUsers == nil || *dryUpdated.Spec.HostUsers {
+			if wantProtectedData && !sameDataSpec(dryUpdated.Spec, spec) {
+				return nil, errUpgradeDataCRD
+			}
+			if wantHostUsersDisabled && (dryUpdated.Spec.HostUsers == nil || *dryUpdated.Spec.HostUsers) {
 				return nil, ErrUserNamespacesUnsupported
 			}
 		}
@@ -539,6 +596,9 @@ func (k *Cluster) patchExistingAgentInstance(ctx context.Context, existing *v1al
 		updated, patch = buildTarget(spec)
 		err = k.c.Patch(ctx, updated, patch, client.FieldOwner(FieldOwner))
 		if err == nil {
+			if wantProtectedData && !sameDataSpec(updated.Spec, spec) {
+				return nil, errUpgradeDataCRD
+			}
 			if wantHostUsersDisabled && (updated.Spec.HostUsers == nil || *updated.Spec.HostUsers) {
 				revertBase := updated.DeepCopy()
 				reverted := existing.DeepCopy()
@@ -917,16 +977,58 @@ func (k *Cluster) Delete(ctx context.Context, instanceID, attemptID string) erro
 }
 
 func (k *Cluster) DeleteWithFence(ctx context.Context, instanceID, attemptID string, fenceSeq uint64) error {
+	return k.DeleteFor(ctx, "", "", instanceID, attemptID, fenceSeq)
+}
+
+func checkDelete(ctx context.Context, volumeReader client.Reader, ai *v1alpha1.AgentInstance, tenantID, projectID, instanceID, attemptID string, fenceSeq uint64) error {
+	if tenantID != "" && (!isCanonicalObjectKey(ai) || ai.Spec.TenantID != tenantID || ai.Spec.ProjectID != projectID || ai.Spec.InstanceID != instanceID) {
+		return errHomeMismatch
+	}
+	if IsSupersededAttempt(attemptID, fenceSeq, ai.Spec.AttemptID, fenceSeqForAttempt(ai.Annotations, ai.Spec.AttemptID)) {
+		return fmt.Errorf("%w: %s superseded by %s", ErrAttemptSuperseded, attemptID, ai.Spec.AttemptID)
+	}
+	if volumeReader != nil && (ai.Spec.AllowCreateData != nil || ai.Status.HomePVCUID != "") {
+		if _, err := readOwnedHome(ctx, volumeReader, ai); err != nil && !apierrors.IsNotFound(err) {
+			return err
+		}
+	}
+	return nil
+}
+
+func (k *Cluster) DeleteFor(ctx context.Context, tenantID, projectID, instanceID, attemptID string, fenceSeq uint64) error {
+	var initialUID types.UID
+	var volumeReader client.Reader
+	if !k.tunnelOnly {
+		volumeReader = k.reader()
+	}
+	var key client.ObjectKey
+	if tenantID != "" || projectID != "" {
+		var err error
+		key, err = scopedInstanceKey(tenantID, projectID, instanceID)
+		if err != nil {
+			return err
+		}
+	}
 	for {
-		ai, err := k.findDirect(ctx, instanceID)
-		if errors.Is(err, ErrNotFound) {
+		var err error
+		ai := &v1alpha1.AgentInstance{}
+		if key.Namespace != "" {
+			err = k.reader().Get(ctx, key, ai)
+		} else {
+			ai, err = k.findDirect(ctx, instanceID)
+		}
+		if apierrors.IsNotFound(err) || errors.Is(err, ErrNotFound) {
 			return nil
 		}
 		if err != nil {
 			return err
 		}
-		if IsSupersededAttempt(attemptID, fenceSeq, ai.Spec.AttemptID, fenceSeqForAttempt(ai.Annotations, ai.Spec.AttemptID)) {
-			return fmt.Errorf("%w: %s superseded by %s", ErrAttemptSuperseded, attemptID, ai.Spec.AttemptID)
+		if initialUID != "" && ai.UID != initialUID {
+			return ErrAttemptSuperseded
+		}
+		initialUID = ai.UID
+		if err := checkDelete(ctx, volumeReader, ai, tenantID, projectID, instanceID, attemptID, fenceSeq); err != nil {
+			return err
 		}
 		precond := client.Preconditions{}
 		if ai.UID != "" {
@@ -995,27 +1097,13 @@ func (k *Cluster) WaitStopped(ctx context.Context, instanceID, attemptID string)
 	}
 }
 
-func attachBootstrapSecretOwner(ctx context.Context, c client.Client, namespace, instanceID string, owner metav1.OwnerReference, mustExist bool) error {
-	secName, err := BootstrapSecretName(instanceID)
+func scopedInstanceKey(tenantID, projectID, instanceID string) (client.ObjectKey, error) {
+	ns, err := NamespaceName(tenantID, projectID)
 	if err != nil {
-		return err
+		return client.ObjectKey{}, err
 	}
-	patchBody, err := json.Marshal(map[string]any{
-		"metadata": map[string]any{
-			"ownerReferences": []metav1.OwnerReference{owner},
-		},
-	})
-	if err != nil {
-		return err
-	}
-	sec := &corev1.Secret{ObjectMeta: metav1.ObjectMeta{Namespace: namespace, Name: secName}}
-	if err := c.Patch(ctx, sec, client.RawPatch(types.MergePatchType, patchBody), client.FieldOwner(BootstrapFieldOwner)); err != nil {
-		if apierrors.IsNotFound(err) && !mustExist {
-			return nil
-		}
-		return fmt.Errorf("attach owner reference to bootstrap secret %s/%s: %w", namespace, secName, err)
-	}
-	return nil
+	name, err := InstanceName(instanceID)
+	return client.ObjectKey{Namespace: ns, Name: name}, err
 }
 
 func (k *Cluster) WaitGone(ctx context.Context, instanceID string) error {
@@ -1025,17 +1113,14 @@ func (k *Cluster) WaitGone(ctx context.Context, instanceID string) error {
 
 func (k *Cluster) WaitGoneFor(ctx context.Context, tenantID, projectID, instanceID string) (bool, error) {
 	var lastKey types.NamespacedName
-	if tenantID != "" && projectID != "" {
-		if ns, err := NamespaceName(tenantID, projectID); err == nil {
-			if name, err := InstanceName(instanceID); err == nil {
-				lastKey = types.NamespacedName{Namespace: ns, Name: name}
-			}
+	if tenantID != "" || projectID != "" {
+		key, err := scopedInstanceKey(tenantID, projectID, instanceID)
+		if err != nil {
+			return false, err
 		}
-	}
-	if lastKey.Namespace == "" {
-		if entry, ok := k.cachedKey(instanceID); ok && entry.authoritative {
-			lastKey = entry.key
-		}
+		lastKey = key
+	} else if entry, ok := k.cachedKey(instanceID); ok && entry.authoritative {
+		lastKey = entry.key
 	}
 	t := time.NewTicker(pollInterval)
 	defer t.Stop()
@@ -1047,7 +1132,7 @@ func (k *Cluster) WaitGoneFor(ctx context.Context, tenantID, projectID, instance
 				lastKey = client.ObjectKeyFromObject(ai)
 			}
 		case errors.Is(err, ErrNotFound):
-			gone, verified, depErr := k.verifyDependentsGone(ctx, instanceID, lastKey)
+			gone, verified, depErr := k.verifyDependentsGone(ctx, instanceID, lastKey, true)
 			if depErr != nil {
 				return false, depErr
 			}
@@ -1072,11 +1157,7 @@ func VerifyInstanceAbsent(ctx context.Context, c client.Client, tenantID, projec
 	if c == nil || tenantID == "" || projectID == "" || instanceID == "" {
 		return false, nil
 	}
-	ns, err := NamespaceName(tenantID, projectID)
-	if err != nil {
-		return false, err
-	}
-	name, err := InstanceName(instanceID)
+	key, err := scopedInstanceKey(tenantID, projectID, instanceID)
 	if err != nil {
 		return false, err
 	}
@@ -1086,7 +1167,7 @@ func VerifyInstanceAbsent(ctx context.Context, c client.Client, tenantID, projec
 	} else if !errors.Is(err, ErrNotFound) {
 		return false, err
 	}
-	gone, verified, err := cluster.verifyDependentsGone(ctx, instanceID, types.NamespacedName{Namespace: ns, Name: name})
+	gone, verified, err := cluster.verifyDependentsGone(ctx, instanceID, key, true)
 	if err != nil {
 		return false, err
 	}
@@ -1098,7 +1179,7 @@ func (k *Cluster) HasInstanceResources(ctx context.Context, instanceID string) (
 	if entry, ok := k.cachedKey(instanceID); ok && entry.authoritative {
 		key = entry.key
 	}
-	gone, err := k.instanceDependentsGone(ctx, instanceID, key, nil)
+	gone, _, err := k.verifyDependentsGone(ctx, instanceID, key, false)
 	if err != nil {
 		return false, err
 	}
@@ -1117,6 +1198,15 @@ func (k *Cluster) ListResidualInstanceIDs(ctx context.Context) ([]string, error)
 		}
 	}
 	if !k.tunnelOnly {
+		sets := &appsv1.StatefulSetList{}
+		if err := k.c.List(ctx, sets, client.MatchingLabels{LabelManagedBy: ManagedBy}); err != nil {
+			return nil, fmt.Errorf("list managed statefulsets: %w", err)
+		}
+		for i := range sets.Items {
+			if id := sets.Items[i].Labels[LabelInstance]; id != "" {
+				seen[id] = struct{}{}
+			}
+		}
 		pvcs := &corev1.PersistentVolumeClaimList{}
 		if err := k.c.List(ctx, pvcs, client.MatchingLabels{LabelManagedBy: ManagedBy}); err != nil {
 			return nil, fmt.Errorf("list managed pvcs: %w", err)
@@ -1135,12 +1225,7 @@ func (k *Cluster) ListResidualInstanceIDs(ctx context.Context) ([]string, error)
 	return out, nil
 }
 
-func (k *Cluster) instanceDependentsGone(ctx context.Context, instanceID string, key types.NamespacedName, _ *bool) (bool, error) {
-	gone, _, err := k.verifyDependentsGone(ctx, instanceID, key)
-	return gone, err
-}
-
-func (k *Cluster) verifyDependentsGone(ctx context.Context, instanceID string, key types.NamespacedName) (gone bool, verified bool, err error) {
+func (k *Cluster) verifyDependentsGone(ctx context.Context, instanceID string, key types.NamespacedName, cleanup bool) (gone bool, verified bool, err error) {
 	if key.Namespace != "" && key.Name != "" {
 		ai := &v1alpha1.AgentInstance{}
 		if gerr := k.reader().Get(ctx, key, ai); gerr == nil {
@@ -1165,7 +1250,19 @@ func (k *Cluster) verifyDependentsGone(ctx context.Context, instanceID string, k
 	if k.tunnelOnly {
 		return true, false, nil
 	}
+	sets := &appsv1.StatefulSetList{}
+	if err := k.reader().List(ctx, sets, client.MatchingLabels{LabelInstance: instanceID}); err != nil {
+		return false, false, fmt.Errorf("check statefulsets gone for %s: %w", instanceID, err)
+	}
+	if len(sets.Items) > 0 {
+		return false, false, nil
+	}
 	if key.Namespace != "" && key.Name != "" {
+		if err := k.reader().Get(ctx, key, &appsv1.StatefulSet{}); err == nil {
+			return false, false, nil
+		} else if !apierrors.IsNotFound(err) {
+			return false, false, fmt.Errorf("check statefulset %s gone: %w", key, err)
+		}
 		pvc := &corev1.PersistentVolumeClaim{}
 		if gerr := k.reader().Get(ctx, client.ObjectKey{Namespace: key.Namespace, Name: key.Name + "-home"}, pvc); gerr == nil {
 			return false, false, nil
@@ -1188,15 +1285,30 @@ func (k *Cluster) verifyDependentsGone(ctx context.Context, instanceID string, k
 		return true, false, nil
 	}
 	probe := &corev1.Secret{ObjectMeta: metav1.ObjectMeta{Namespace: key.Namespace, Name: secName}}
-	perr := k.c.Patch(ctx, probe, client.RawPatch(types.MergePatchType, []byte("{}")), client.DryRunAll)
+	perr := k.c.Patch(ctx, probe, client.RawPatch(types.MergePatchType, []byte("{}")))
 	if apierrors.IsNotFound(perr) {
 		return true, true, nil
 	}
 	if perr != nil {
 		return false, false, fmt.Errorf("verify bootstrap secret %s/%s absent: %w", key.Namespace, secName, perr)
 	}
-	wiped := &corev1.Secret{ObjectMeta: metav1.ObjectMeta{Namespace: key.Namespace, Name: secName}}
-	if werr := k.c.Patch(ctx, wiped, client.RawPatch(types.MergePatchType, []byte(`{"data":null,"stringData":null}`)), client.FieldOwner(BootstrapFieldOwner)); werr != nil {
+	if !matchesBootstrapSecret(probe, key.Namespace, instanceID) || probe.ResourceVersion == "" {
+		return false, false, fmt.Errorf("cannot verify ownership of bootstrap secret %s/%s", key.Namespace, secName)
+	}
+	if len(probe.OwnerReferences) > 0 {
+		return false, false, nil
+	}
+	if !cleanup {
+		return len(probe.Data) == 0, false, nil
+	}
+	if err := k.reader().Get(ctx, key, &v1alpha1.AgentInstance{}); !apierrors.IsNotFound(err) {
+		return false, false, err
+	}
+	wiped := probe.DeepCopy()
+	wiped.Data = nil
+	wiped.StringData = nil
+	patch := client.MergeFromWithOptions(probe, client.MergeFromWithOptimisticLock{})
+	if werr := k.c.Patch(ctx, wiped, patch, client.FieldOwner(BootstrapFieldOwner)); werr != nil {
 		if apierrors.IsNotFound(werr) {
 			return true, true, nil
 		}

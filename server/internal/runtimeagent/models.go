@@ -19,6 +19,9 @@ import (
 )
 
 type ModelsRequest struct {
+	RunOpID                string                  `json:"run_op_id,omitempty"`
+	ConfigSeq              int64                   `json:"config_seq,omitempty"`
+	PolicyGeneration       int64                   `json:"policy_generation,omitempty"`
 	ModelProviders         []adapter.ModelProvider `json:"model_providers"`
 	ApplyRemovals          bool                    `json:"apply_removals,omitempty"`
 	DriverPolicyEnforced   bool                    `json:"driver_policy_enforced,omitempty"`
@@ -68,20 +71,35 @@ func (a *Agent) putModels(w http.ResponseWriter, r *http.Request) {
 		writeJSON(w, http.StatusConflict, map[string]string{"error": "the runtime has not been configured yet"})
 		return
 	}
+	if p := a.appliedProjection; p != nil {
+		if req.RunOpID != p.RunOpID || req.ConfigSeq < p.ConfigSeq || req.PolicyGeneration < p.PolicyGeneration {
+			writeJSON(w, http.StatusConflict, map[string]string{"error": "stale managed model projection"})
+			return
+		}
+		if req.PolicyGeneration != p.PolicyGeneration {
+			writeJSON(w, http.StatusOK, SyncResult{RestartRequired: true, SecurityRestartRequired: true})
+			return
+		}
+	} else if req.PolicyGeneration != 0 {
+		writeJSON(w, http.StatusOK, SyncResult{RestartRequired: true, SecurityRestartRequired: true})
+		return
+	}
 	var nextPersonal []string
 	personalShrank := false
 	if req.PersonalLoginPolicySet {
-		nextPersonal = domain.CanonicalPersonalLoginDriversLenient(req.PersonalLoginDrivers)
+		nextPersonal = availablePersonalLoginDrivers(req.PersonalLoginDrivers, a.applied.InstalledCLIs)
 		personalShrank = domain.PersonalLoginDriversShrank(a.applied.PersonalLoginDrivers, nextPersonal)
 	}
 	var scrubbedSubscriptions []string
 	var acpStatuses []ACPAgentStatus
+	var modelsReceipt *domain.PolicyReceipt
 	writeErrorWithSync := func(status int, err error, restartRequired bool) {
 		writeJSON(w, status, struct {
 			SyncResult
 			Error string `json:"error"`
 		}{
 			SyncResult: SyncResult{
+				PolicyReceipt:           modelsReceipt,
 				RestartRequired:         restartRequired || personalShrank,
 				SecurityRestartRequired: personalShrank,
 				ScrubbedSubscriptions:   scrubbedSubscriptions,
@@ -117,6 +135,10 @@ func (a *Agent) putModels(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	next := *a.applied
+	if a.appliedProjection != nil {
+		next.ConfigSeq = req.ConfigSeq
+		next.PolicyGeneration = req.PolicyGeneration
+	}
 	next.ModelProviders = providers
 	next.ModelBaseURL = a.modelBaseURL()
 	if req.DriverPolicyEnforced {
@@ -159,8 +181,16 @@ func (a *Agent) putModels(w http.ResponseWriter, r *http.Request) {
 	codexChanged := !sameCodexEndpoint(ex.Plan.CodexProvider, a.provider)
 	canHotSyncCodex := next.EntryModelEnv && a.hasAppliedPlan
 	needsRestart := func(expanded Expanded, sFile *oginit.File, otherFiles []oginit.File, codexDiff bool) bool {
-		return sFile == nil || !sameEnvExceptDefaults(expanded.Env, a.runEnv) || !slices.EqualFunc(otherFiles, appliedFiles, sameFile) ||
-			(codexDiff && !canHotSyncCodex) || expanded.ManagedPolicyDigest() != a.appliedManagedPolicy || personalShrank
+		projected := expanded.ManagedProjection != nil
+		settingsMissing := sFile == nil && !projected
+		return settingsMissing || !sameEnvExceptDefaults(expanded.Env, a.runEnv) ||
+			!slices.EqualFunc(otherFiles, appliedFiles, sameFile) || (codexDiff && (!canHotSyncCodex || projected)) ||
+			expanded.ManagedPolicyDigest() != a.appliedManagedPolicy || personalShrank ||
+			oginit.ManagedProjectionRequiresRestart(expanded.ManagedProjection, a.appliedProjection)
+	}
+	if p := ex.ManagedProjection; p != nil && p.ConfigSeq == a.appliedProjection.ConfigSeq && p.NormalizedDigest != a.appliedProjection.NormalizedDigest {
+		writeJSON(w, http.StatusConflict, map[string]string{"error": "conflicting managed model projection"})
+		return
 	}
 	if needsRestart(ex, settings, files, codexChanged) {
 		a.cfg.Logger.Info("model list change needs a runtime restart", "model_providers", len(providers), "security_restart_required", personalShrank)
@@ -170,7 +200,10 @@ func (a *Agent) putModels(w http.ResponseWriter, r *http.Request) {
 			ScrubbedSubscriptions:   scrubbedSubscriptions,
 			ACPAgents:               acpStatuses,
 		}
-		if req.ApplyRemovals {
+		if ex.ManagedProjection != nil {
+			res.SecurityRestartRequired = true
+		}
+		if req.ApplyRemovals && ex.ManagedProjection == nil {
 			trimmed, err := a.trimRemovedProtocols(r, providers, substituted, req.DriverPolicyEnforced, req.DriverPolicies)
 			if err != nil {
 				a.cfg.Logger.Warn("sync models", "error", err)
@@ -257,11 +290,24 @@ func (a *Agent) putModels(w http.ResponseWriter, r *http.Request) {
 		}
 		updatedPlan = &plan
 	}
-	if _, err := a.cfg.Init.Do(r.Context(), oginit.Request{
+	var managedPolicy json.RawMessage
+	if ex.ManagedProjection != nil {
+		managedPolicy = ex.ManagedPolicy
+	}
+	initResp, err := a.cfg.Init.Do(r.Context(), oginit.Request{
 		Op:                 oginit.OpSyncModels,
 		Files:              hotSyncFiles,
 		CapabilityBaseline: rawBaseline,
-	}); err != nil {
+		ManagedProjection:  ex.ManagedProjection,
+		ManagedPolicy:      managedPolicy,
+		RunOpID:            next.RunOpID,
+		ConfigSeq:          next.ConfigSeq,
+	})
+	modelsReceipt = a.recordProjectionFailure(initResp, ex.ManagedProjection)
+	if err == nil {
+		err = verifyProjectionResponse(initResp, ex.ManagedProjection)
+	}
+	if err != nil {
 		if updatedPlan != nil {
 			if prevRaw, rerr := json.Marshal(a.appliedPlan); rerr == nil {
 				rbCtx, rbCancel := context.WithTimeout(context.WithoutCancel(r.Context()), 5*time.Second)
@@ -286,8 +332,15 @@ func (a *Agent) putModels(w http.ResponseWriter, r *http.Request) {
 		a.acp.Store(&acpStatuses)
 	}
 	a.applied, a.appliedFiles, a.provider, a.capBaseline, a.trimmedSettings = &next, ex.Files, ex.Plan.CodexProvider, nextBaseline, ""
+	a.appliedManagedPolicy = ex.ManagedPolicyDigest()
+	a.appliedProjection = ex.ManagedProjection
+	a.failedProjection = nil
 	a.cfg.Logger.Info("model list updated", "model_providers", len(providers), "acp_agents", len(acpStatuses))
-	writeJSON(w, http.StatusOK, SyncResult{ScrubbedSubscriptions: scrubbedSubscriptions, ACPAgents: acpStatuses})
+	res := SyncResult{PolicyReceipt: initResp.PolicyReceipt, ScrubbedSubscriptions: scrubbedSubscriptions, ACPAgents: acpStatuses}
+	if ex.ManagedProjection != nil {
+		a.populateSyncHandshake(&res, initResp, ex.ManagedPolicyDigest(), ex.ManagedProjection)
+	}
+	writeJSON(w, http.StatusOK, res)
 }
 
 func (a *Agent) trimRemovedProtocols(r *http.Request, providers []adapter.ModelProvider, substituted, policyEnforced bool, policies []adapter.DriverPolicy) (bool, error) {

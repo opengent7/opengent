@@ -27,6 +27,7 @@ import (
 	"github.com/opengent7/opengent/server/internal/service"
 	"github.com/opengent7/opengent/server/internal/store"
 	"github.com/opengent7/opengent/server/internal/store/sqlc"
+	"github.com/opengent7/opengent/server/internal/tunnel"
 )
 
 func TestCustomImagePlatformBuildQueue(t *testing.T) {
@@ -77,6 +78,7 @@ func TestCustomImagePlatformBuildQueue(t *testing.T) {
 		        error_code, error, image_ref, builder_target_id, created_at, updated_at)
 		      SELECT $1, $2, $3, 1, rv.id, rv.image_ref, $10, 'manual', $4, $5, CASE WHEN $5 = '' THEN '' ELSE 'secret build output' END, $6, $7, $8, $8
 		      FROM runtime_versions rv WHERE rv.id = $9`, id, tenant, image, status, errorCode, imageRef, tgt, base.Add(offset), runtimeID, platform)
+		t.Cleanup(func() { exec(`DELETE FROM custom_image_builds WHERE id = $1`, id) })
 		return id
 	}
 	queued := seed(w.tenantA, imgA, "queued", "", "", time.Minute)
@@ -144,6 +146,12 @@ func TestCustomImagePlatformBuildQueue(t *testing.T) {
 	}
 }
 
+func tagSweepService(s service.Store, reg *service.RegistryService) *service.ImageBuildService {
+	clk := clock.Real{}
+	hub := tunnel.NewHub(tunnel.HubConfig{Logger: discard})
+	return service.NewImageBuildService(s, audit.NewRecorder(clk), clk, service.ImageBuildConfig{}, hub, reg, nil, discard)
+}
+
 func TestCustomImageTagSucceededCursorAvoidsStarvation(t *testing.T) {
 	c := newClient(t, nil)
 	w := setupWorld(t, c)
@@ -208,12 +216,12 @@ func TestCustomImageTagSucceededCursorAvoidsStarvation(t *testing.T) {
 	require.NoError(t, err)
 	signer, err := registry.NewSigner(key, cert, "opengent", "opengent-registry", clock.Real{})
 	require.NoError(t, err)
-	regSvc := service.NewRegistryService(db, nil, audit.NewRecorder(nil), clock.Real{}, service.RegistryConfig{
+	regSvc := service.NewRegistryService(db, nil, audit.NewRecorder(clock.Real{}), clock.Real{}, service.RegistryConfig{
 		Enabled:   true,
 		Host:      regURL.Host,
 		Namespace: "opengent",
 	}, signer, registry.NewClient(regURL, regSrv.Client()), nil)
-	buildSvc := service.NewImageBuildService(db, audit.NewRecorder(nil), clock.Real{}, service.ImageBuildConfig{}, nil, regSvc, nil, nil)
+	buildSvc := tagSweepService(db, regSvc)
 
 	repo, err := domain.RegistryTenantPrefix("opengent", w.tenantA)
 	require.NoError(t, err)
@@ -344,12 +352,12 @@ func TestCustomImageSweepPurgesLogsUnderSlowTaggingAndKeepsLatestRevisionDigest(
 	require.NoError(t, err)
 	signer, err := registry.NewSigner(key, cert, "opengent", "opengent-registry", clock.Real{})
 	require.NoError(t, err)
-	regSvc := service.NewRegistryService(db, nil, audit.NewRecorder(nil), clock.Real{}, service.RegistryConfig{
+	regSvc := service.NewRegistryService(db, nil, audit.NewRecorder(clock.Real{}), clock.Real{}, service.RegistryConfig{
 		Enabled:   true,
 		Host:      regURL.Host,
 		Namespace: "opengent",
 	}, signer, registry.NewClient(regURL, regSrv.Client()), nil)
-	buildSvc := service.NewImageBuildService(db, audit.NewRecorder(nil), clock.Real{}, service.ImageBuildConfig{}, nil, regSvc, nil, nil)
+	buildSvc := tagSweepService(db, regSvc)
 
 	repo, err := domain.RegistryTenantPrefix("opengent", w.tenantA)
 	require.NoError(t, err)
@@ -513,12 +521,12 @@ func TestCustomImageTagReconcileCoversLegacyDuplicatesSanitizedVersionsLockAndNe
 	require.NoError(t, err)
 	signer, err := registry.NewSigner(key, cert, "opengent", "opengent-registry", clock.Real{})
 	require.NoError(t, err)
-	regSvc := service.NewRegistryService(db, nil, audit.NewRecorder(nil), clock.Real{}, service.RegistryConfig{
+	regSvc := service.NewRegistryService(db, nil, audit.NewRecorder(clock.Real{}), clock.Real{}, service.RegistryConfig{
 		Enabled:   true,
 		Host:      regURL.Host,
 		Namespace: "opengent",
 	}, signer, registry.NewClient(regURL, regSrv.Client()), nil)
-	buildSvc := service.NewImageBuildService(db, audit.NewRecorder(nil), clock.Real{}, service.ImageBuildConfig{}, nil, regSvc, nil, nil)
+	buildSvc := tagSweepService(db, regSvc)
 
 	repo, err := domain.RegistryTenantPrefix("opengent", w.tenantA)
 	require.NoError(t, err)
@@ -549,12 +557,12 @@ func TestCustomImageTagReconcileCoversLegacyDuplicatesSanitizedVersionsLockAndNe
 	preDupOld := seedRow(1, rtPlus, olderDigest, sharedTagR1, now.Add(40*time.Minute))
 	preDupNew := seedRow(1, rtPlus, newerDigest, sharedTagR1, now.Add(41*time.Minute))
 
-	noClientRegSvc := service.NewRegistryService(db, nil, audit.NewRecorder(nil), clock.Real{}, service.RegistryConfig{
+	noClientRegSvc := service.NewRegistryService(db, nil, audit.NewRecorder(clock.Real{}), clock.Real{}, service.RegistryConfig{
 		Enabled:   true,
 		Host:      regURL.Host,
 		Namespace: "opengent",
 	}, signer, nil, nil)
-	noClientBuildSvc := service.NewImageBuildService(db, audit.NewRecorder(nil), clock.Real{}, service.ImageBuildConfig{}, nil, noClientRegSvc, nil, nil)
+	noClientBuildSvc := tagSweepService(db, noClientRegSvc)
 	require.NoError(t, noClientBuildSvc.SweepImageBuilds(ctx, now))
 	require.Equal(t, sharedTagR1, readTag(preDupOld))
 	require.Equal(t, sharedTagR1, readTag(preDupNew))
@@ -661,7 +669,7 @@ func TestCustomImageTagReconcileCoversLegacyDuplicatesSanitizedVersionsLockAndNe
 	}()
 	t.Cleanup(releaseDupLock)
 	require.NoError(t, <-dupLockReady)
-	dupBoundSvc := service.NewImageBuildService(db, audit.NewRecorder(nil), clock.Real{}, service.ImageBuildConfig{}, nil, regSvc, nil, nil)
+	dupBoundSvc := tagSweepService(db, regSvc)
 	for range 2 {
 		snCtx, snCancel := context.WithTimeout(ctx, 200*time.Millisecond)
 		require.NoError(t, dupBoundSvc.SweepImageBuilds(snCtx, now))
@@ -675,7 +683,7 @@ func TestCustomImageTagReconcileCoversLegacyDuplicatesSanitizedVersionsLockAndNe
 	require.Equal(t, sharedTagR6, readTag(dupLockNew))
 
 	hs := &probeHookStore{Store: db}
-	probeSvc := service.NewImageBuildService(hs, audit.NewRecorder(nil), clock.Real{}, service.ImageBuildConfig{}, nil, regSvc, nil, nil)
+	probeSvc := tagSweepService(hs, regSvc)
 	olderFastR8 := seedRow(8, rtPlus, fastValidDigest, "", now.Add(70*time.Minute))
 	_ = seedRow(9, rtPlus, fmt.Sprintf("%s%060x", slowDigestPrefix, 101), "", now.Add(71*time.Minute))
 	_ = seedRow(9, rtPlus, fmt.Sprintf("%s%060x", slowDigestPrefix, 102), "", now.Add(72*time.Minute))

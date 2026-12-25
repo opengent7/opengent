@@ -18,6 +18,7 @@ import (
 	"github.com/jackc/pgx/v5/pgtype"
 
 	"github.com/opengent7/opengent/server/internal/audit"
+	"github.com/opengent7/opengent/server/internal/auth"
 	"github.com/opengent7/opengent/server/internal/domain"
 	"github.com/opengent7/opengent/server/internal/lifecycle"
 	"github.com/opengent7/opengent/server/internal/pkg/clock"
@@ -1283,16 +1284,22 @@ type BuildLogPage struct {
 type BuildLogReader struct {
 	store             Store
 	tenantID, buildID string
+	identity          auth.Identity
+	hasIdentity       bool
 }
 
 func (s *CustomImageService) OpenBuildLogs(ctx context.Context, buildID string, follow bool) (*BuildLogReader, error) {
 	var r *BuildLogReader
 	err := s.withAccess(ctx, func(q *sqlc.Queries, a imageAccess) error {
+		identity, ok := auth.FromContext(ctx)
+		if !ok || identity.UserID != a.p.UserID {
+			return errs.New(errs.CodeUnauthenticated, "build log identity is unavailable")
+		}
 		b, err := s.loadManagedBuild(ctx, q, a, buildID)
 		if err != nil {
 			return err
 		}
-		r = &BuildLogReader{store: s.store, tenantID: a.tenantID, buildID: b.ID}
+		r = &BuildLogReader{store: s.store, tenantID: a.tenantID, buildID: b.ID, identity: identity, hasIdentity: true}
 		return s.audit.Record(ctx, q, audit.Entry{
 			Action: "getCustomImageBuildLogs", ResourceType: "custom_image_build", ResourceID: b.ID,
 			Params: map[string]any{"custom_image_id": b.CustomImageID, "follow": follow},
@@ -1309,10 +1316,34 @@ func (r *BuildLogReader) Read(ctx context.Context, afterSeq int32, limit int) (B
 		limit = maxBuildLogPage
 	}
 	page := BuildLogPage{Items: []BuildLogChunk{}, NextSeq: afterSeq}
-	err := r.store.WithScope(ctx, store.Scope{TenantID: r.tenantID}, func(q *sqlc.Queries) error {
+	if !r.hasIdentity {
+		return page, errs.New(errs.CodeUnauthenticated, "build log authorization cannot be revalidated")
+	}
+	if current, ok := auth.FromContext(ctx); !ok || current.UserID != r.identity.UserID || current.SessionID != r.identity.SessionID || current.TokenID != r.identity.TokenID {
+		return page, errs.New(errs.CodeUnauthenticated, "build log authorization changed")
+	}
+	service := &CustomImageService{store: r.store}
+	err := service.withAccess(ctx, func(q *sqlc.Queries, access imageAccess) error {
+		if access.tenantID != r.tenantID {
+			return errs.NotFound("custom image build")
+		}
+		if err := validateStreamIdentity(ctx, q, r.identity); err != nil {
+			return err
+		}
 		b, err := q.GetCustomImageBuild(ctx, sqlc.GetCustomImageBuildParams{TenantID: r.tenantID, ID: r.buildID})
 		if err != nil {
+			return notFoundOr(err, "custom image build")
+		}
+		img, err := service.loadImage(ctx, q, access, b.CustomImageID, false)
+		if err != nil {
+			return notFoundOr(err, "custom image build")
+		}
+		filter, err := loadEventFilter(ctx, q, r.tenantID, r.identity.UserID, "tenant")
+		if err != nil {
 			return err
+		}
+		if !filter.active || !canManageImageWithFilter(filter, img) {
+			return errs.NotFound("custom image build")
 		}
 		rows, err := q.ListImageBuildLogs(ctx, sqlc.ListImageBuildLogsParams{TenantID: r.tenantID, BuildID: r.buildID, AfterSeq: afterSeq, MaxRows: int32(limit)}) //nolint:gosec // limit <= 64
 		if err != nil {
@@ -1330,4 +1361,19 @@ func (r *BuildLogReader) Read(ctx context.Context, afterSeq int32, limit int) (B
 		return page, fmt.Errorf("read logs of build %s: %w", r.buildID, err)
 	}
 	return page, nil
+}
+
+func canManageImageWithFilter(filter eventFilter, img sqlc.CustomImage) bool {
+	if filter.superAdmin || filter.all {
+		return true
+	}
+	if img.ProjectID.Valid {
+		return filter.projects[img.ProjectID.String]
+	}
+	for projectID := range filter.projects {
+		if availableTo(img, projectID) {
+			return true
+		}
+	}
+	return false
 }

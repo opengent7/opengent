@@ -14,7 +14,9 @@ for (const [id, name, state] of [
     api.runtimes[0]!.is_default = false;
     Object.assign(api.runtimes[1]!, { status: "published", is_default: true });
     await page.goto(`./t/acme/instances/${id}`);
-    await expect(page.getByText("0.3.0", { exact: true })).toBeVisible();
+    const runtime = page.getByLabel("Runtime 版本", { exact: true });
+    await expect(runtime.getByText("0.3.0", { exact: true })).toBeVisible();
+    await expect(page.getByLabel("最低客户端版本", { exact: true })).toHaveText("0.3.0");
     await page.getByRole("button", { name: "升级 Runtime" }).click();
     await expect(page.getByRole("combobox", { name: "目标 Runtime 版本" })).toContainText(
       "0.4.0（平台默认）",
@@ -29,11 +31,11 @@ for (const [id, name, state] of [
       .toEqual({ runtime_version_id: "rtv_2" });
     if (state === "running") {
       await expect(page.getByText(`${name} 的 Runtime 已升级`, { exact: true })).toBeVisible();
-      await expect(page.getByText("0.4.0", { exact: true })).toBeVisible();
+      await expect(runtime.getByText("0.4.0", { exact: true })).toBeVisible();
       await expect(page.getByRole("button", { name: "升级 Runtime" })).toBeVisible();
     } else {
       await expect(page.getByText("将在下次启动时生效", { exact: true })).toBeVisible();
-      await expect(page.getByText("待生效：0.4.0", { exact: true })).toBeVisible();
+      await expect(runtime.getByText("待生效：0.4.0", { exact: true })).toBeVisible();
       await expect(page.getByRole("button", { name: "升级 Runtime" })).toHaveCount(0);
     }
   });

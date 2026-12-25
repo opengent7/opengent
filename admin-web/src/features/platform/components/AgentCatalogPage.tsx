@@ -512,7 +512,7 @@ function AgentTabPanel({
     },
   ];
 
-  const policyKey = JSON.stringify(agent.version_policy ?? {});
+  const policyKey = JSON.stringify([agent.version_policy, agent.invalid_policy_fields]);
 
   return (
     <div className="flex flex-col gap-6" data-testid={`agent-tab-${agent.key}`}>
@@ -858,6 +858,16 @@ function AgentVersionPolicyCard({
   const [autoDiscover, setAutoDiscover] = useState(Boolean(initial?.auto_discover));
   const [autoPublish, setAutoPublish] = useState<AutoPublishMode>(initial?.auto_publish ?? "off");
   const [cooldownRaw, setCooldownRaw] = useState(String(initial?.cooldown_hours ?? 48));
+  const [allowUnrestricted, setAllowUnrestricted] = useState(false);
+  const invalid = agent.invalid_policy_fields ?? [];
+  const labels: Record<string, string> = {
+    range: t("platform:agents.policy.range"),
+    auto_discover: t("platform:agents.policy.autoDiscover"),
+    auto_publish: t("platform:agents.policy.autoPublish"),
+    cooldown_hours: t("platform:agents.policy.cooldownHours"),
+  };
+  const range = draftRange.trim();
+  const needsRange = invalid.includes("range") && !range;
 
   const parsedCooldown = Number(cooldownRaw);
   const cooldownApplicable = supportsSync && autoPublish !== "off";
@@ -868,18 +878,26 @@ function AgentVersionPolicyCard({
       parsedCooldown >= 0 &&
       parsedCooldown <= 720);
 
+  const patch: components["schemas"]["AgentVersionPolicy"] = {};
+  if (invalid.includes("range") || range !== (initial?.range ?? "")) patch.range = range;
+  if (invalid.includes("auto_discover") || autoDiscover !== Boolean(initial?.auto_discover)) {
+    patch.auto_discover = supportsSync && autoDiscover;
+  }
+  if (invalid.includes("auto_publish") || autoPublish !== (initial?.auto_publish ?? "off")) {
+    patch.auto_publish = supportsSync ? autoPublish : "off";
+  }
+  if (
+    invalid.includes("cooldown_hours") ||
+    (cooldownApplicable && parsedCooldown !== (initial?.cooldown_hours ?? 48))
+  ) {
+    patch.cooldown_hours = cooldownApplicable ? parsedCooldown : (initial?.cooldown_hours ?? 48);
+  }
+
   const savePolicy = useApiMutation({
     mutationFn: () =>
       api.agents.update({
         path: { agent: agent.key },
-        body: {
-          version_policy: {
-            range: draftRange.trim(),
-            auto_discover: supportsSync ? autoDiscover : false,
-            auto_publish: supportsSync ? autoPublish : "off",
-            cooldown_hours: cooldownApplicable ? parsedCooldown : (initial?.cooldown_hours ?? 48),
-          },
-        },
+        body: { version_policy: patch },
       }),
     invalidate: [catalogKeys.agents(), catalogKeys.resolutionPreviewAll(agent.key)],
     success: t("platform:agents.policy.saved", { name: agent.display_name }),
@@ -907,6 +925,16 @@ function AgentVersionPolicyCard({
       <CardContent className="flex flex-col gap-4">
         {savePolicy.error ? <ErrorAlert error={savePolicy.error} /> : null}
         {syncNow.error ? <ErrorAlert error={syncNow.error} /> : null}
+        {invalid.length > 0 && (
+          <Alert variant="destructive">
+            <TriangleAlertIcon />
+            <AlertDescription>
+              {t("platform:agents.policy.invalidFields", {
+                fields: invalid.map((field) => labels[field] ?? field).join(", "),
+              })}
+            </AlertDescription>
+          </Alert>
+        )}
         <FieldGroup>
           <Field>
             <FieldLabel htmlFor={`agent-range-${agent.key}`}>
@@ -918,10 +946,25 @@ function AgentVersionPolicyCard({
               placeholder={t("platform:agents.policy.rangePlaceholder")}
               maxLength={128}
               value={draftRange}
-              onChange={(e) => onDraftRangeChange(e.target.value)}
+              onChange={(e) => {
+                setAllowUnrestricted(false);
+                onDraftRangeChange(e.target.value);
+              }}
             />
             <FieldDescription>{t("platform:agents.policy.rangeHelp")}</FieldDescription>
           </Field>
+          {needsRange && (
+            <Field orientation="horizontal">
+              <Checkbox
+                id={`agent-unrestricted-${agent.key}`}
+                checked={allowUnrestricted}
+                onCheckedChange={(value) => setAllowUnrestricted(value === true)}
+              />
+              <FieldLabel htmlFor={`agent-unrestricted-${agent.key}`}>
+                {t("platform:agents.policy.confirmUnrestricted")}
+              </FieldLabel>
+            </Field>
+          )}
 
           <Field orientation="horizontal">
             <Switch
@@ -985,7 +1028,12 @@ function AgentVersionPolicyCard({
         <div className="flex flex-wrap items-center gap-2">
           <Button
             size="sm"
-            disabled={!cooldownValid || savePolicy.isPending}
+            disabled={
+              !cooldownValid ||
+              (needsRange && !allowUnrestricted) ||
+              Object.keys(patch).length === 0 ||
+              savePolicy.isPending
+            }
             onClick={() => savePolicy.mutate()}
           >
             {savePolicy.isPending ? <Spinner data-icon="inline-start" /> : null}
@@ -1162,7 +1210,12 @@ function OutcomeBadge({ outcome }: { outcome: ResolutionOutcome }) {
         <span className="font-mono text-sm font-medium">{outcome.version ?? "—"}</span>
         <Badge variant={variant}>{t(`platform:agents.preview.sources.${outcome.source}`)}</Badge>
       </div>
-      {outcome.warning === "no_compatible_version" ? (
+      {outcome.warning === "override_platform_pending" ? (
+        <span className="inline-flex items-center gap-1 text-xs text-muted-foreground">
+          <InfoIcon className="size-3" />
+          {t("platform:agents.preview.warnings.override_platform_pending")}
+        </span>
+      ) : outcome.warning === "no_compatible_version" ? (
         <span className="inline-flex items-center gap-1 text-xs text-destructive">
           <InfoIcon className="size-3" />
           {t("platform:agents.preview.warnings.no_compatible_version")}

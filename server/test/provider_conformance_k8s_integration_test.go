@@ -6,6 +6,7 @@ import (
 	"context"
 	"crypto/tls"
 	"encoding/pem"
+	"errors"
 	"fmt"
 	"net/http"
 	"os"
@@ -19,6 +20,7 @@ import (
 	corev1 "k8s.io/api/core/v1"
 	networkingv1 "k8s.io/api/networking/v1"
 	apierrors "k8s.io/apimachinery/pkg/api/errors"
+	"k8s.io/apimachinery/pkg/api/meta"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/apis/meta/v1/unstructured"
 	"k8s.io/apimachinery/pkg/runtime/schema"
@@ -27,7 +29,6 @@ import (
 	"k8s.io/client-go/kubernetes"
 	"k8s.io/client-go/rest"
 	"k8s.io/client-go/tools/clientcmd"
-	ctrlclient "sigs.k8s.io/controller-runtime/pkg/client"
 	"sigs.k8s.io/yaml"
 
 	"github.com/opengent7/opengent/server/internal/app"
@@ -113,10 +114,10 @@ func (h *k8sHarness) Observe(ctx context.Context, inst provider.Instance) (provi
 
 func (h *k8sHarness) exec(inst provider.Instance, script string) (string, error) {
 	ns, name := h.names(inst)
-	out, err := exec.Command("kubectl", "--context", h.kubeContext, "-n", ns, "exec", name+"-0", "--", //nolint:gosec // test-owned names
-		"su", "-s", "/bin/sh", "agent", "-c", script).CombinedOutput()
+	out, err := exec.Command("kubectl", "--context", h.kubeContext, "-n", ns, "exec", name+"-0", "-c", "runtime", "--", //nolint:gosec // test-owned names
+		"su", "-s", "/bin/sh", "agent", "-c", script).Output()
 	if err != nil {
-		return "", fmt.Errorf("%w: %s", err, out)
+		return "", fmt.Errorf("exec in runtime: %w", err)
 	}
 	return strings.TrimSpace(string(out)), nil
 }
@@ -130,20 +131,15 @@ func (h *k8sHarness) ReadFile(_ context.Context, inst provider.Instance, path st
 	return h.exec(inst, fmt.Sprintf("cat %q", path))
 }
 
-func TestProviderConformanceKubernetesOperator(t *testing.T) {
-	runK8sConformance(t, false)
-}
-
 func TestProviderConformanceKubernetesAPI(t *testing.T) {
-	runK8sConformance(t, true)
+	runKubernetesAPIMode(t, false)
 }
 
-func runK8sConformance(t *testing.T, tunnelOnly bool) {
+func TestProviderConformanceKubernetesOperator(t *testing.T) {
 	kubeContext := os.Getenv("OPENGENT_TEST_KUBECONTEXT")
 	if kubeContext == "" {
 		t.Skip("set OPENGENT_TEST_KUBECONTEXT to a disposable cluster context")
 	}
-	ctx := context.Background()
 	restCfg, err := clientcmd.NewNonInteractiveDeferredLoadingClientConfig(
 		clientcmd.NewDefaultClientConfigLoadingRules(), &clientcmd.ConfigOverrides{CurrentContext: kubeContext}).ClientConfig()
 	if err != nil {
@@ -166,40 +162,8 @@ func runK8sConformance(t *testing.T, tunnelOnly bool) {
 	target := c.do(http.MethodPost, "/targets", map[string]any{"name": "conformance-k8s", "type": "kubernetes"}, bearer(w.adminA), h).str("id")
 	token := c.do(http.MethodPost, "/targets/"+target+"/registration-tokens", nil, bearer(w.adminA), h).str("token")
 
-	opNS := "og-conformance-" + strings.ToLower(ids.New(ids.Node)[len(ids.New(ids.Node))-8:])
-	if _, err := kube.CoreV1().Namespaces().Create(ctx, &corev1.Namespace{ObjectMeta: metav1.ObjectMeta{Name: opNS}}, metav1.CreateOptions{}); err != nil {
-		t.Fatal(err)
-	}
-	instNS, _ := k8s.NamespaceName(w.tenantA, w.p1)
-	t.Cleanup(func() {
-		for _, ns := range []string{opNS, instNS} {
-			_ = kube.CoreV1().Namespaces().Delete(context.Background(), ns, metav1.DeleteOptions{})
-		}
-	})
 	allowRuntimeAgentIngress(t, kube, w.tenantA, w.p1)
-	tokenFile := filepath.Join(t.TempDir(), "token")
-	if err := os.WriteFile(tokenFile, []byte(token), 0o600); err != nil {
-		t.Fatal(err)
-	}
-	runCtx, cancel := context.WithCancel(ctx)
-	done := make(chan struct{})
-	go func() {
-		_ = app.RunOperatorWithConfig(runCtx, rest.CopyConfig(restCfg), config.OperatorEntrypoint{
-			Namespace: opNS, IdentitySecret: "identity", EnrollAddr: lp.enrollAddr, HubAddr: lp.hubAddr, ServerName: "localhost",
-			CAFingerprint: tunnel.CertificateFingerprint(lp.built.CA.Certificate()), TokenFile: tokenFile, ClusterName: "conformance",
-			HealthAddr: "0", MetricsAddr: "0", TunnelOnly: tunnelOnly,
-		}, discard)
-		close(done)
-	}()
-	t.Cleanup(func() { cancel(); <-done })
-	if tunnelOnly {
-		reconciled := make(chan struct{})
-		go func() {
-			_ = k8s.RunPlatformReconciler(runCtx, rest.CopyConfig(restCfg), opNS, 0, discard)
-			close(reconciled)
-		}()
-		t.Cleanup(func() { cancel(); <-reconciled })
-	}
+	startChartOperator(t, lp, kube, restCfg, token, "conformance")
 	var nodeID string
 	eventually(t, "operator connected", func() bool {
 		items, _ := c.do(http.MethodGet, "/targets/"+target+"/nodes", nil, bearer(w.adminA), h).body["items"].([]any)
@@ -213,14 +177,7 @@ func runK8sConformance(t *testing.T, tunnelOnly bool) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	p := &k8s.APIBootstrap{NodeProvider: node.New(lp.hub)}
-	if tunnelOnly {
-		admin, err := ctrlclient.New(rest.CopyConfig(restCfg), ctrlclient.Options{})
-		if err != nil {
-			t.Fatal(err)
-		}
-		p.Client = func(context.Context, string, string) (ctrlclient.Client, error) { return admin, nil }
-	}
+	p := &k8s.APIBootstrap{NodeProvider: node.New(lp.hub), Client: lp.built.Targets.K8sAPIClient}
 	harness := &k8sHarness{
 		p: p, kube: kube, dyn: dynamic.NewForConfigOrDie(restCfg), kubeContext: kubeContext, cert: cert, image: image,
 		tenantID: w.tenantA, projectID: w.p1, nodeID: nodeID, targetID: target,
@@ -261,7 +218,7 @@ func testBootstrapOnlyInSecret(t *testing.T, h *k8sHarness, cfg *rest.Config) {
 		t.Fatal(err)
 	}
 	if strings.Contains(string(raw), marker) || strings.Contains(string(raw), "bootstrapEnv") {
-		t.Fatalf("the agent instance carries the bootstrap env: %s", raw)
+		t.Fatal("the agent instance carries the bootstrap env")
 	}
 	if err := h.p.Delete(ctx, provider.DeleteRequest{AttemptID: ids.New(ids.Operation) + ".1", Instance: req.Instance}); err != nil {
 		t.Fatal(err)
@@ -279,9 +236,7 @@ func allowRuntimeAgentIngress(t *testing.T, kube kubernetes.Interface, tenantID,
 	if err != nil {
 		t.Fatal(err)
 	}
-	if _, err := kube.CoreV1().Namespaces().Create(ctx, nsObj.Namespace, metav1.CreateOptions{}); err != nil && !apierrors.IsAlreadyExists(err) {
-		t.Fatal(err)
-	}
+	createInstanceNamespace(t, kube, nsObj.Namespace)
 	tcp := corev1.ProtocolTCP
 	port := func(p int32) networkingv1.NetworkPolicyPort {
 		v := intstr.FromInt32(p)
@@ -303,34 +258,129 @@ func allowRuntimeAgentIngress(t *testing.T, kube kubernetes.Interface, tenantID,
 	}
 }
 
-func installCRD(t *testing.T, cfg *rest.Config) {
+func startChartOperator(t *testing.T, lp *lifecyclePlatform, admin kubernetes.Interface, cfg *rest.Config, token, name string) {
 	t.Helper()
-	ctx := context.Background()
-	raw, err := os.ReadFile("../internal/provider/k8s/crd/opengent.io_agentinstances.yaml")
+	id := ids.New(ids.Node)
+	ns := "og-operator-" + id[len(id)-12:]
+	cluster, local := chartOperatorRules(t)
+	t.Cleanup(func() {
+		eventuallyFor(t, 2*time.Minute, "operator namespace removed", func() bool {
+			_, err := admin.CoreV1().Namespaces().Get(context.Background(), ns, metav1.GetOptions{})
+			return apierrors.IsNotFound(err)
+		})
+	})
+	restricted := operatorServiceAccount(t, admin, cfg, ns, ns, cluster, local)
+	startTestOperator(t, lp, restricted, token, config.OperatorEntrypoint{
+		Namespace: ns, IdentitySecret: "identity", ClusterName: name, Builds: config.OperatorBuildsOff,
+	})
+}
+
+func startTestOperator(t *testing.T, lp *lifecyclePlatform, cfg *rest.Config, token string, opts config.OperatorEntrypoint) {
+	t.Helper()
+	opts.TokenFile = filepath.Join(t.TempDir(), "token")
+	if err := os.WriteFile(opts.TokenFile, []byte(token), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	opts.EnrollAddr, opts.HubAddr, opts.ServerName = lp.enrollAddr, lp.hubAddr, "localhost"
+	opts.CAFingerprint = tunnel.CertificateFingerprint(lp.built.CA.Certificate())
+	opts.HealthAddr, opts.MetricsAddr = "0", "0"
+	ctx, cancel := context.WithCancel(context.Background())
+	done := make(chan error, 1)
+	go func() { done <- app.RunOperatorWithConfig(ctx, cfg, opts, discard) }()
+	t.Cleanup(func() {
+		cancel()
+		if err := <-done; err != nil && !errors.Is(err, context.Canceled) {
+			t.Errorf("operator exited: %v", err)
+		}
+	})
+}
+
+func createInstanceNamespace(t *testing.T, admin kubernetes.Interface, ns *corev1.Namespace) {
+	t.Helper()
+	namespaces := admin.CoreV1().Namespaces()
+	created, err := namespaces.Create(t.Context(), ns, metav1.CreateOptions{})
 	if err != nil {
 		t.Fatal(err)
 	}
-	crd := &unstructured.Unstructured{}
-	if err := yaml.Unmarshal(raw, &crd.Object); err != nil {
-		t.Fatal(err)
-	}
-	dyn := dynamic.NewForConfigOrDie(cfg)
-	gvr := schema.GroupVersionResource{Group: "apiextensions.k8s.io", Version: "v1", Resource: "customresourcedefinitions"}
-	if _, err := dyn.Resource(gvr).Create(ctx, crd, metav1.CreateOptions{}); err != nil && !apierrors.IsAlreadyExists(err) {
-		t.Fatal(err)
-	}
-	eventually(t, "CRD established", func() bool {
-		obj, err := dyn.Resource(gvr).Get(ctx, crd.GetName(), metav1.GetOptions{})
-		if err != nil {
-			return false
+	t.Cleanup(func() {
+		ctx := context.Background()
+		if err := namespaces.Delete(ctx, created.Name, metav1.DeleteOptions{Preconditions: &metav1.Preconditions{UID: &created.UID}}); err != nil && !apierrors.IsNotFound(err) {
+			t.Errorf("delete instance namespace: %v", err)
+			return
 		}
-		conds, _, _ := unstructured.NestedSlice(obj.Object, "status", "conditions")
-		for _, c := range conds {
-			if m, _ := c.(map[string]any); m["type"] == "Established" && m["status"] == "True" {
-				return true
+		eventuallyFor(t, 2*time.Minute, "instance namespace removed", func() bool {
+			_, err := namespaces.Get(ctx, created.Name, metav1.GetOptions{})
+			return apierrors.IsNotFound(err)
+		})
+	})
+}
+
+func installCRD(t *testing.T, cfg *rest.Config) {
+	t.Helper()
+	installKubernetesManifest(t, cfg, false)
+}
+
+func installKubernetesManifest(t *testing.T, cfg *rest.Config, apiMode bool) {
+	t.Helper()
+	dyn := dynamic.NewForConfigOrDie(cfg)
+	for _, doc := range strings.Split(k8s.RBACManifest(), "\n---\n") {
+		obj := &unstructured.Unstructured{}
+		if err := yaml.Unmarshal([]byte(doc), &obj.Object); err != nil {
+			t.Fatal(err)
+		}
+		if !apiMode && obj.GetName() != "agentinstances.opengent.io" {
+			continue
+		}
+		gvr, _ := meta.UnsafeGuessKindToResource(obj.GroupVersionKind())
+		resource := dyn.Resource(gvr).Namespace(obj.GetNamespace())
+		created, err := resource.Create(t.Context(), obj, metav1.CreateOptions{})
+		isCRD := obj.GetKind() == "CustomResourceDefinition"
+		if err == nil && obj.GetNamespace() == "" {
+			cleanupKubeObject(t, dyn, resource, created)
+		} else if err != nil && (!isCRD || !apierrors.IsAlreadyExists(err)) {
+			t.Fatalf("need a disposable cluster, create %s %s: %v", obj.GetKind(), obj.GetName(), err)
+		}
+		if isCRD {
+			eventually(t, obj.GetName()+" established", func() bool {
+				current, err := resource.Get(t.Context(), obj.GetName(), metav1.GetOptions{})
+				if err != nil || current.GetDeletionTimestamp() != nil {
+					return false
+				}
+				conds, _, _ := unstructured.NestedSlice(current.Object, "status", "conditions")
+				for _, c := range conds {
+					if m, _ := c.(map[string]any); m["type"] == "Established" && m["status"] == "True" {
+						return true
+					}
+				}
+				return false
+			})
+		}
+	}
+}
+
+func cleanupKubeObject(t *testing.T, dyn dynamic.Interface, resource dynamic.ResourceInterface, obj *unstructured.Unstructured) {
+	t.Helper()
+	t.Cleanup(func() {
+		ctx, cancel := context.WithTimeout(context.Background(), 2*time.Minute)
+		defer cancel()
+		name, uid := obj.GetName(), obj.GetUID()
+		if obj.GetKind() == "CustomResourceDefinition" {
+			plural, group, _ := strings.Cut(name, ".")
+			gvr := schema.GroupVersionResource{Group: group, Version: "v1alpha1", Resource: plural}
+			remaining, err := dyn.Resource(gvr).List(ctx, metav1.ListOptions{Limit: 1})
+			if err != nil || len(remaining.Items) != 0 {
+				t.Errorf("cannot confirm %s is empty for cleanup: %v", name, err)
+				return
 			}
 		}
-		return false
+		if err := resource.Delete(ctx, name, metav1.DeleteOptions{Preconditions: &metav1.Preconditions{UID: &uid}}); err != nil && !apierrors.IsNotFound(err) {
+			t.Errorf("delete %s %s: %v", obj.GetKind(), name, err)
+			return
+		}
+		eventuallyFor(t, 90*time.Second, "removed "+name, func() bool {
+			_, err := resource.Get(ctx, name, metav1.GetOptions{})
+			return apierrors.IsNotFound(err)
+		})
 	})
 }
 

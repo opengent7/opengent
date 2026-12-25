@@ -349,7 +349,7 @@ func TestControllerEmitsPhaseAndStartupMetricsAndStructuredLogs(t *testing.T) {
 		PhaseStartedAt: pgtype.Timestamptz{Time: now.Add(-750 * time.Millisecond), Valid: true},
 		CreatedAt:      pgtype.Timestamptz{Time: now.Add(-3200 * time.Millisecond), Valid: true},
 	}
-	if n, err := warmCtrl.running(context.Background(), opWake, sandboxInst); err != nil || !n.done {
+	if n, err := warmCtrl.running(context.Background(), opWake, sandboxInst, runtimeagent.StatusResponse{}); err != nil || !n.done {
 		t.Fatalf("running: next=%+v err=%v", n, err)
 	}
 	if cnt, sum, ok := histogramSample(t, reg, "opengent_lifecycle_phase_duration_seconds", map[string]string{

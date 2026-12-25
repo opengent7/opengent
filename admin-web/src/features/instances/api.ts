@@ -1,4 +1,4 @@
-import { infiniteQueryOptions, keepPreviousData, queryOptions } from "@tanstack/react-query";
+import { infiniteQueryOptions, queryOptions } from "@tanstack/react-query";
 
 import { api } from "~/api/client";
 import { isTransitional } from "~/features/instances/actions";
@@ -42,7 +42,7 @@ export const instancesQuery = (tenant: string, f: InstanceFilters) =>
         },
         signal,
       }),
-    placeholderData: keepPreviousData,
+    placeholderData: (previous, query) => (query?.queryKey[1] === tenant ? previous : undefined),
     refetchInterval: (q) => pollWhileTransitional((q.state.data?.items ?? []).map((i) => i.state)),
   });
 
@@ -77,7 +77,9 @@ export const instanceQuery = (tenant: string, id: string) =>
         path: { instance: id },
         signal,
       }),
-    refetchInterval: (q) => pollWhileTransitional(q.state.data ? [q.state.data.state] : []),
+    refetchInterval: (q) =>
+      pollWhileTransitional(q.state.data ? [q.state.data.state] : []) ||
+      (q.state.data?.policy_application?.state === "pending" ? 15000 : false),
   });
 
 export const instanceRuntimesQuery = (tenantId: string) =>

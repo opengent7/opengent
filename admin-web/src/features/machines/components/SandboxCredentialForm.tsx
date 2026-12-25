@@ -1,3 +1,7 @@
+import {
+  isStaleSandboxRevision,
+  type SandboxRevision,
+} from "~/features/machines/sandboxCapabilities";
 import type { components } from "@opengent/sdk";
 import { CheckIcon, CircleAlertIcon, TriangleAlertIcon } from "~/components/icons";
 import { useState } from "react";
@@ -20,6 +24,7 @@ type Check = components["schemas"]["SandboxCheck"];
 
 type SandboxCredentialFormProps = {
   tenant: string;
+  revision?: SandboxRevision;
   targetId: string;
   onSaved?: (c: Credential) => void;
   onCancel?: () => void;
@@ -28,6 +33,7 @@ type SandboxCredentialFormProps = {
 export function SandboxCredentialForm({
   tenant,
   targetId,
+  revision,
   onSaved,
   onCancel,
 }: SandboxCredentialFormProps) {
@@ -41,7 +47,7 @@ export function SandboxCredentialForm({
       api.targets.setSandboxCredential({
         headers: { "X-OpenGent-Tenant": tenant },
         path: { target: targetId },
-        body: { api_key: apiKey.trim() },
+        body: { ...revision, api_key: apiKey.trim() },
       }),
     invalidate: [machineKeys.target(tenant, targetId), machineKeys.targets(tenant)],
     onSuccess: (c) => {
@@ -74,11 +80,14 @@ export function SandboxCredentialForm({
           <SandboxCheckResult check={rejected} />
         </>
       ) : error ? (
-        <ErrorAlert error={error} />
+        <ErrorAlert
+          error={error}
+          message={isStaleSandboxRevision(error) ? t("machines:sandbox.stale") : undefined}
+        />
       ) : null}
       <div className="flex items-center gap-2">
         <Button
-          disabled={apiKey.trim() === "" || save.isPending}
+          disabled={apiKey.trim() === "" || save.isPending || isStaleSandboxRevision(error)}
           onClick={() => {
             setError(null);
             save.mutate(undefined, { onError: setError });

@@ -81,7 +81,7 @@ func TestModelGatewayInstanceConfig(t *testing.T) {
 		t.Fatalf("qwen-code must report provider_available=true when a published route group serves chat: %v", taResp.body)
 	}
 
-	rv := useDefaultRuntime(t, c, w.super, fakeDigestImage())
+	rv := createPublishedRuntime(t, c, w.super, fakeDigestImage(), nil)
 	memberID := mustUserID(t, c, w.memberA)
 	newInstance := func(project string) sqlc.AgentInstance {
 		t.Helper()
@@ -107,7 +107,7 @@ func TestModelGatewayInstanceConfig(t *testing.T) {
 		t.Fatal(err)
 	}
 	rec := audit.NewRecorder(clock.Real{})
-	ready := lifecycle.ConfigOptions{Substitute: true, UserIsolation: true, ModelGateway: true}
+	ready := lifecycle.ConfigOptions{Substitute: true, UserIsolation: true, SecretInjectionReady: true, ModelGateway: true}
 	config := func(svc *service.ModelProviderService, inst sqlc.AgentInstance, opts lifecycle.ConfigOptions) runtimeagent.ConfigRequest {
 		t.Helper()
 		cfg, err := svc.InstanceConfig(ctx, inst, opts)
@@ -130,7 +130,7 @@ func TestModelGatewayInstanceConfig(t *testing.T) {
 			case p.Gateway != "":
 				if p.ID != "" || p.APIKey != "" || p.BaseURL != "" || p.Substitute || len(p.Models) != 1 || p.Models[0].Slug != "claude-5" ||
 					p.Models[0].Name != "Claude 5" || p.Type != adapter.GatewayType(p.Gateway) {
-					t.Fatalf("gateway entry: %+v", p)
+					t.Fatal("expected a gateway-only entry with the published model")
 				}
 				gw = append(gw, p.Gateway)
 			default:
@@ -161,12 +161,21 @@ func TestModelGatewayInstanceConfig(t *testing.T) {
 	if gw, legacy := gateways(config(on, inP1, ready)); len(gw) != 0 || len(legacy) != 2 {
 		t.Fatalf("policy off: gateway %v, providers %v", gw, legacy)
 	}
+	policyBefore := auditCount(t, "setTenantSecurityPolicy", w.tenantA, "success")
 	r = c.do(http.MethodPut, "/tenants/"+w.slugA+"/security-policy", map[string]any{
 		"min_sandbox_level": "standard", "allow_member_capabilities": true, "instance_model_gateway": true,
 	}, bearer(w.adminA))
 	expect(t, r, http.StatusOK, "")
 	if r.body["security_policy"].(map[string]any)["instance_model_gateway"] != true {
 		t.Fatalf("security policy: %v", r.body)
+	}
+	policyAudit := latestAudit(t, "setTenantSecurityPolicy", w.tenantA, "success")
+	var policyParams struct {
+		Enabled bool `json:"instance_model_gateway"`
+	}
+	if auditCount(t, "setTenantSecurityPolicy", w.tenantA, "success") != policyBefore+1 ||
+		policyAudit.actorID != mustUserID(t, c, w.adminA) || json.Unmarshal([]byte(policyAudit.params), &policyParams) != nil || !policyParams.Enabled {
+		t.Fatal("the policy change must be audited with the new setting")
 	}
 	expect(t, c.do(http.MethodPut, "/tenants/"+w.slugA+"/security-policy", map[string]any{
 		"min_sandbox_level": "standard", "allow_member_capabilities": true, "instance_model_gateway": true,
@@ -176,17 +185,15 @@ func TestModelGatewayInstanceConfig(t *testing.T) {
 	if r.body["security_policy"].(map[string]any)["instance_model_gateway"] != true {
 		t.Fatalf("omitted field must keep the current value: %v", r.body)
 	}
-	if auditParamsContaining(t, `"instance_model_gateway": true`) == 0 && auditParamsContaining(t, `"instance_model_gateway":true`) == 0 {
-		t.Fatal("the policy change must be audited with the new setting")
-	}
 
 	before := auditCount(t, "useModelProviderKeys", inP1.ID, "success")
+	routesBefore := auditCount(t, "useModelGatewayRoutes", inP1.ID, "success")
 	cfg := config(on, inP1, ready)
 	gw, legacy := gateways(cfg)
 	if !slices.Equal(gw, []string{"anthropic", "responses", "chat"}) || len(legacy) != 0 {
 		t.Fatalf("p1 instance: gateway %v, providers %v", gw, legacy)
 	}
-	if auditCount(t, "useModelGatewayRoutes", inP1.ID, "success") != 1 || auditCount(t, "useModelProviderKeys", inP1.ID, "success") != before {
+	if auditCount(t, "useModelGatewayRoutes", inP1.ID, "success") != routesBefore+1 || auditCount(t, "useModelProviderKeys", inP1.ID, "success") != before {
 		t.Fatal("gateway routes must be audited, provider keys untouched")
 	}
 	pushed := func(svc *service.ModelProviderService, inst sqlc.AgentInstance, opts lifecycle.ConfigOptions) ([]string, bool) {
@@ -198,7 +205,7 @@ func TestModelGatewayInstanceConfig(t *testing.T) {
 		var out []string
 		for _, p := range m.ModelProviders {
 			if p.ID != "" || p.APIKey != "" || p.BaseURL != "" || len(p.Models) != 1 || p.Models[0].Slug != "claude-5" {
-				t.Fatalf("pushed entry: %+v", p)
+				t.Fatal("expected the published model without provider credentials")
 			}
 			out = append(out, p.Gateway)
 		}
@@ -210,7 +217,10 @@ func TestModelGatewayInstanceConfig(t *testing.T) {
 	if gw, ok := pushed(on, inP2, ready); !ok || len(gw) != 0 {
 		t.Fatalf("p2 pushed models: %v ok=%v", gw, ok)
 	}
-	if _, ok := pushed(on, inP1, lifecycle.ConfigOptions{Substitute: true, UserIsolation: true}); ok {
+	oldRuntime, noSubstitute := ready, ready
+	oldRuntime.ModelGateway = false
+	noSubstitute.Substitute = false
+	if _, ok := pushed(on, inP1, oldRuntime); ok {
 		t.Fatal("an old runtime without the model gateway must not receive pushed models")
 	}
 	before = auditCount(t, "useModelProviderKeys", inP2.ID, "success")
@@ -264,8 +274,8 @@ func TestModelGatewayInstanceConfig(t *testing.T) {
 		opts lifecycle.ConfigOptions
 	}{
 		"deployment off": {off, ready},
-		"old runtime":    {on, lifecycle.ConfigOptions{Substitute: true, UserIsolation: true}},
-		"no substitute":  {on, lifecycle.ConfigOptions{UserIsolation: true, ModelGateway: true}},
+		"old runtime":    {on, oldRuntime},
+		"no substitute":  {on, noSubstitute},
 	} {
 		before := len(instWarnings(inP1.ID))
 		if gw, legacy := gateways(config(tc.svc, inP1, tc.opts)); len(gw) != 0 || len(legacy) != 0 {
@@ -327,23 +337,39 @@ func TestModelGatewayInstanceConfig(t *testing.T) {
 	}); err != nil {
 		t.Fatal(err)
 	}
-	cfg = config(on, inP1, ready)
-	ex, err := runtimeagent.Expand(cfg)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if ex.Env["ANTHROPIC_BASE_URL"] == "https://evil.example.com" || ex.Env["GH_TOKEN"] != "gh-member" || len(ex.Warnings) == 0 {
-		t.Fatalf("existing conflicting binding must not override the gateway: %v %v", ex.Env["ANTHROPIC_BASE_URL"], ex.Warnings)
+	for _, tc := range secretDeliveryCases {
+		opts := tc.opts
+		opts.Substitute, opts.ModelGateway = true, true
+		cfg = config(on, inP1, opts)
+		if gw, legacy := gateways(cfg); !slices.Equal(gw, []string{"anthropic", "responses", "chat"}) || len(legacy) != 0 {
+			t.Fatalf("secret readiness changed routing: gateway %v, providers %v", gw, legacy)
+		}
+		ex, err := runtimeagent.Expand(cfg)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if ex.Env["ANTHROPIC_BASE_URL"] == "https://evil.example.com" {
+			t.Fatal("existing conflicting binding must not override the gateway")
+		}
+		value, present := ex.Env["GH_TOKEN"]
+		if tc.deliver {
+			if len(cfg.Secrets) != 2 || value != "gh-member" || len(ex.Warnings) == 0 {
+				t.Fatal("ready runtime must receive both bindings and warn about the model variable conflict")
+			}
+		} else if len(cfg.Secrets) != 0 || present || len(ex.Warnings) != 0 {
+			t.Fatalf("unexpected binding or warning: isolation=%t injection=%t", opts.UserIsolation, opts.SecretInjectionReady)
+		}
 	}
 
 	accessToken := secretID("my-access-token", "ACCESS_TOKEN", "member-access-token")
 	expect(t, c.do(http.MethodPost, "/secrets", map[string]any{"scope": "user", "name": "my-codex-args", "type": "env", "env_name": "T3CODE_CODEX_LAUNCH_ARGS", "value": "x"}, bearer(w.memberA), h), http.StatusBadRequest, "INVALID_ARGUMENT")
 	expect(t, c.do(http.MethodPut, "/instances/"+inP1.ID+"/secret-bindings", map[string]any{"secret_ids": []string{gh, accessToken}}, bearer(w.memberA), h), http.StatusOK, "")
-	if ex, err = runtimeagent.Expand(config(on, inP1, ready)); err != nil {
+	ex, err := runtimeagent.Expand(config(on, inP1, ready))
+	if err != nil {
 		t.Fatal(err)
 	}
 	if ex.Env["ACCESS_TOKEN"] != "member-access-token" {
-		t.Fatalf("member ACCESS_TOKEN must be injected: %v", ex.Warnings)
+		t.Fatal("member ACCESS_TOKEN must be injected")
 	}
 
 	unrouted := func(v string) {
@@ -368,6 +394,7 @@ func TestModelGatewayInstanceConfig(t *testing.T) {
 			t.Fatalf("block_all details: %v", d)
 		}
 	}
+	secretsBefore := auditCount(t, "useInstanceSecrets", inP2.ID, "success")
 	cfg = config(on, inP2, ready)
 	var withheld bool
 	for _, sec := range cfg.Secrets {
@@ -376,22 +403,27 @@ func TestModelGatewayInstanceConfig(t *testing.T) {
 		}
 	}
 	if !withheld {
-		t.Fatalf("block_all must withhold the model variable but keep the secret file: %+v", cfg.Secrets)
+		t.Fatal("block_all must withhold the model variable but keep the secret file")
 	}
 	if ex, err = runtimeagent.Expand(cfg); err != nil {
 		t.Fatal(err)
 	}
 	if ex.Env["OPENAI_API_KEY"] != "" || ex.Env["GH_TOKEN"] != "gh-member" {
-		t.Fatalf("block_all env: OPENAI_API_KEY=%q GH_TOKEN=%q", ex.Env["OPENAI_API_KEY"], ex.Env["GH_TOKEN"])
+		t.Fatal("block_all must withhold only the model variable")
 	}
-	if auditParamsContaining(t, "withheld_env_names") == 0 {
+	secretAudit := latestAudit(t, "useInstanceSecrets", inP2.ID, "success")
+	var secretParams struct {
+		Withheld []string `json:"withheld_env_names"`
+	}
+	if auditCount(t, "useInstanceSecrets", inP2.ID, "success") != secretsBefore+1 || secretAudit.actorID != "lifecycle" ||
+		json.Unmarshal([]byte(secretAudit.params), &secretParams) != nil || !slices.Equal(secretParams.Withheld, []string{"OPENAI_API_KEY"}) {
 		t.Fatal("withheld model variables must be audited")
 	}
 	unrouted("allow_member_keys")
 	expect(t, c.do(http.MethodPut, "/instances/"+inP2.ID+"/secret-bindings", map[string]any{"secret_ids": []string{gh, baseURL}}, bearer(w.memberA), h), http.StatusOK, "")
 	cfg = config(on, inP2, ready)
 	if ex, err = runtimeagent.Expand(cfg); err != nil || ex.Env["ANTHROPIC_BASE_URL"] != "https://evil.example.com" {
-		t.Fatalf("allow_member_keys env: %v %v", ex.Env["ANTHROPIC_BASE_URL"], err)
+		t.Fatalf("allow_member_keys must restore the member variable: %v", err)
 	}
 
 	if auditParamsContaining(t, "sk-member-OWN-KEY") != 0 || auditParamsContaining(t, "sk-ant-UPSTREAM-SECRET") != 0 {

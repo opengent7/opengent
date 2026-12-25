@@ -7,11 +7,12 @@ import {
   beginTurn,
   busy,
   closeClientPage,
+  cloudPopoverRow,
   composer,
   disconnected,
   enter,
-  instanceRow,
   marker,
+  openCloudPopover,
   pickModel,
   replyPrompt,
   signInHeading,
@@ -19,6 +20,7 @@ import {
   send,
   threadURL,
   waitReply,
+  waitVisible,
   type ModelProvider,
 } from "./memberRecoverySupport";
 import { checkBrowserPreview, checkTerminal, runTerminalCommand } from "./memberRecoveryStreams";
@@ -72,7 +74,10 @@ test.describe("member recovery on a real Runtime (§11.4.4)", () => {
     try {
       await network.send("Network.enable");
       await observer.goto("/");
-      await enter(observer, recovery.instanceID);
+      await enter(observer, recovery.instanceID, {
+        name: recovery.instanceName,
+        email: recovery.state.member_email,
+      });
       const reply = marker("NETWORK");
       const file = `/workspace/${marker("ticks")}.txt`;
       await beginTurn(
@@ -118,7 +123,10 @@ test.describe("member recovery on a real Runtime (§11.4.4)", () => {
     await closeClientPage(client.page);
     await new Promise((resolve) => setTimeout(resolve, 40_000));
     const reopened = await client.reopen();
-    await enter(reopened, recovery.instanceID);
+    await enter(reopened, recovery.instanceID, {
+      name: recovery.instanceName,
+      email: recovery.state.member_email,
+    });
     await reopened.goto(url);
     await waitReply(reopened, reply);
     await runTerminalCommand(reopened, `test "$(cat ${file})" = done`, marker("FILECHECK"));
@@ -135,24 +143,58 @@ test.describe("member recovery on a real Runtime (§11.4.4)", () => {
     await recovery.api.action(recovery.instanceID, "hibernate");
     await recovery.api.waitState(recovery.instanceID, "hibernated");
     const page = await client.reopen({ navigate: false });
-    const row = instanceRow(page, recovery.instanceID);
-    await page.goto("/");
+    await page.goto(url);
+    const wakeAndContinue = page.getByRole("button", { name: /^(唤醒并继续|Wake and continue)$/ });
     const phases = new Set<string>();
+    const wakePhases = ["唤醒中", "正在唤醒", "正在连接", "运行中"] as const;
+    if (await waitVisible(wakeAndContinue, 30_000)) {
+      phases.add("已休眠");
+      await wakeAndContinue.click();
+    } else {
+      const popover = await openCloudPopover(page, recovery.state.member_email);
+      const row = cloudPopoverRow(popover, recovery.instanceName);
+      await expect
+        .poll(
+          async () => {
+            const text = (await row.textContent().catch(() => "")) ?? "";
+            for (const phase of ["已休眠", ...wakePhases]) {
+              if (text.includes(phase)) phases.add(phase);
+            }
+            return phases.size > 0;
+          },
+          { timeout: 60_000, intervals: [100, 250, 500] },
+        )
+        .toBe(true);
+      const wakeBtn = row.getByRole("button", { name: /^(唤醒|打开|启动|Wake|Open|Start)$/ });
+      if (await waitVisible(wakeBtn, 5_000)) await wakeBtn.click();
+    }
     await expect
       .poll(
         async () => {
-          const text = (await row.textContent().catch(() => "")) ?? "";
-          for (const phase of ["已休眠", "唤醒中", "正在唤醒", "正在连接", "运行中"]) {
+          const text =
+            (await page
+              .locator("main")
+              .innerText()
+              .catch(() => "")) ?? "";
+          for (const phase of wakePhases) {
             if (text.includes(phase)) phases.add(phase);
           }
-          return phases.has("运行中") || phases.has("唤醒中") || phases.has("正在唤醒");
+          if (
+            await composer(page)
+              .isVisible()
+              .catch(() => false)
+          ) {
+            phases.add("运行中");
+            return true;
+          }
+          return wakePhases.some((phase) => phases.has(phase));
         },
-        { timeout: 60_000, intervals: [100, 250, 500] },
+        { timeout: 120_000, intervals: [200, 500, 1_000] },
       )
       .toBe(true);
-    test.info().annotations.push({ type: "wake phases", description: [...phases].join(" → ") });
-    await row.click();
+    expect(phases.size).toBeGreaterThan(0);
     await recovery.api.waitState(recovery.instanceID, "running");
+    test.info().annotations.push({ type: "wake phases", description: [...phases].join(" → ") });
     await expect
       .poll(() => routeThreadID(page.url()), { timeout: 60_000 })
       .toBe(routeThreadID(url));
@@ -161,17 +203,21 @@ test.describe("member recovery on a real Runtime (§11.4.4)", () => {
 
   test("restart while open shows restarting and reconnects", async ({ client, recovery }) => {
     const url = await seedThread(client.page, recovery.providers);
-    const row = instanceRow(client.page, recovery.instanceID);
+    const popover = await openCloudPopover(client.page, recovery.state.member_email);
+    const row = cloudPopoverRow(popover, recovery.instanceName);
     const restarting = expect(row).toContainText(/重启中|正在重启/, { timeout: 30_000 });
     await Promise.all([restarting, recovery.api.action(recovery.instanceID, "restart")]);
     await recovery.api.waitState(recovery.instanceID, "running");
     await expect(row).toContainText("运行中", { timeout: 60_000 });
+    await client.page.keyboard.press("Escape");
     await expect(disconnected(client.page)).not.toBeVisible({ timeout: 60_000 });
     await expect(client.page).toHaveURL(url);
     await expect(composer(client.page)).toBeVisible({ timeout: 60_000 });
     await runTerminalCommand(client.page, ":", marker("RECONNECTED"));
     if (recovery.providers[0]) {
-      await client.page.getByRole("button", { name: "Toggle terminal drawer" }).click();
+      await client.page
+        .getByRole("button", { name: /^(Toggle terminal drawer|切换终端抽屉)$/ })
+        .click();
       const reply = marker("RESTARTED");
       await pickModel(client.page, recovery.providers[0]);
       await send(client.page, replyPrompt(reply));
@@ -208,7 +254,10 @@ test.describe("member recovery on a real Runtime (§11.4.4)", () => {
     await expect(approve(client.page)).toBeVisible({ timeout: 120_000 });
     const url = client.page.url();
     const reopened = await client.reopen();
-    await enter(reopened, recovery.instanceID);
+    await enter(reopened, recovery.instanceID, {
+      name: recovery.instanceName,
+      email: recovery.state.member_email,
+    });
     await reopened.goto(url);
     await expect(approve(reopened)).toBeVisible({ timeout: 60_000 });
     await runTerminalCommand(reopened, `test ! -e ${file}`, marker("PENDING"));
@@ -268,23 +317,79 @@ test.describe("member recovery on a real Runtime (§11.4.4)", () => {
     await expect(signInHeading(client.page)).not.toBeVisible();
   });
 
-  test("revoked platform sessions prompt sign-in and preserve the same thread's unsent draft", async ({
+  test("revoked platform sessions prompt sign-in, purge revoked local cloud drafts (D-151 W1), and recover instance access", async ({
     client,
     recovery,
   }) => {
     const url = await seedThread(client.page, recovery.providers);
     const originalThreadID = routeThreadID(url);
     const draft = marker("UNSENT");
+    const readDraftStorage = () =>
+      client.page.evaluate((needle: string) => {
+        const og1KeysWithDraft: string[] = [];
+        let legacyContainsDraft = false;
+        for (let i = 0; i < localStorage.length; i++) {
+          const key = localStorage.key(i);
+          if (!key) continue;
+          const value = localStorage.getItem(key) ?? "";
+          if (/^og1:[^:]+:\d+:composer-drafts:v1$/.test(key)) {
+            if (value.includes(needle)) og1KeysWithDraft.push(key);
+          } else if (key.endsWith("composer-drafts:v1") && value.includes(needle)) {
+            legacyContainsDraft = true;
+          }
+        }
+        return { og1KeysWithDraft, legacyContainsDraft };
+      }, draft);
     await composer(client.page).fill(draft);
+    await expect
+      .poll(async () => readDraftStorage(), {
+        timeout: 15_000,
+        intervals: [100, 250, 500],
+        message: "Cloud draft must persist into an og1 partitioned storage key before revocation",
+      })
+      .toEqual({
+        og1KeysWithDraft: expect.arrayContaining([
+          expect.stringMatching(/^og1:[^:]+:\d+:composer-drafts:v1$/),
+        ]),
+        legacyContainsDraft: false,
+      });
+    const { og1KeysWithDraft: revokedDraftKeys } = await readDraftStorage();
+    expect(revokedDraftKeys.length).toBeGreaterThan(0);
+
     const sessions = await recovery.api.sessions();
     const browserSession = sessions.find((session) => session.id === recovery.browserSessionID);
     expect(browserSession).toBeDefined();
     expect(browserSession!.current).toBe(false);
     await recovery.api.call(`/me/sessions/${recovery.browserSessionID}`, "DELETE");
-    await instanceRow(client.page, recovery.instanceID).click();
+    const refreshPopover = await openCloudPopover(client.page, recovery.state.member_email);
+    await refreshPopover.getByRole("button", { name: /^(刷新状态|Refresh status)$/ }).click();
     await expect(signInHeading(client.page)).toBeVisible({ timeout: 90_000 });
-    await submitSignIn(client.page, recovery.state);
-    const row = instanceRow(client.page, recovery.instanceID);
+    await expect
+      .poll(
+        async () => {
+          const after = await readDraftStorage();
+          const revokedKeysStillPresent = await client.page.evaluate(
+            (keys: string[]) => keys.filter((k) => localStorage.getItem(k) !== null),
+            revokedDraftKeys,
+          );
+          return {
+            og1KeysWithDraft: after.og1KeysWithDraft,
+            legacyContainsDraft: after.legacyContainsDraft,
+            revokedKeysStillPresent,
+          };
+        },
+        {
+          timeout: 30_000,
+          intervals: [200, 500],
+          message: "D-151 W1: revoking the platform session must purge revoked og1 draft keys",
+        },
+      )
+      .toEqual({
+        og1KeysWithDraft: [],
+        legacyContainsDraft: false,
+        revokedKeysStillPresent: [],
+      });
+
     const pairings: Array<number> = [];
     client.page.on("response", (response) => {
       if (
@@ -294,16 +399,29 @@ test.describe("member recovery on a real Runtime (§11.4.4)", () => {
         pairings.push(response.status());
       }
     });
-    await row.click();
-    await expect(row).toContainText("运行中", { timeout: 60_000 });
+    await submitSignIn(client.page, recovery.state);
     await expect(client.page.getByText("无法进入实例。", { exact: true })).not.toBeVisible();
-    await expect
-      .poll(() => routeThreadID(client.page.url()), {
-        timeout: 60_000,
-      })
-      .toBe(originalThreadID);
-    await expect(composer(client.page)).toHaveText(draft, { timeout: 60_000 });
-    await runTerminalCommand(client.page, ":", marker("REAUTHENTICATED"));
+    if (recovery.providers[0]) {
+      await expect
+        .poll(() => routeThreadID(client.page.url()), {
+          timeout: 60_000,
+        })
+        .toBe(originalThreadID);
+    }
+    if (!(await waitVisible(composer(client.page), 15_000))) {
+      await enter(client.page, recovery.instanceID, {
+        name: recovery.instanceName,
+        email: recovery.state.member_email,
+      });
+    }
+    await expect(composer(client.page)).toBeVisible({ timeout: 60_000 });
+    await expect.poll(() => pairings.length, { timeout: 30_000 }).toBeGreaterThan(0);
     expect(pairings.every((status) => status >= 200 && status < 300)).toBe(true);
+    expect(await readDraftStorage()).toEqual({
+      og1KeysWithDraft: [],
+      legacyContainsDraft: false,
+    });
+    await expect(composer(client.page)).not.toContainText(draft);
+    await runTerminalCommand(client.page, ":", marker("REAUTHENTICATED"));
   });
 });

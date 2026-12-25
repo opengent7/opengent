@@ -118,26 +118,15 @@ func SynthesizeRuntimeVariant(ctx context.Context, fullImageRef, platformStr str
 	if err != nil {
 		return SynthesizedVariant{}, fmt.Errorf("%w: fetch source runtime manifest: %w", ErrRegistryInspect, err)
 	}
-	srcImg, err := resolveRuntimeImageForArch(desc, arch)
+	inspected, err := inspectRuntimeDescriptor(desc, arch)
 	if err != nil {
+		if errors.Is(err, ErrRuntimeManifestCLIIncomplete) {
+			return SynthesizedVariant{}, fmt.Errorf("%w: %w", ErrRuntimeVariantsUnsupported, err)
+		}
 		return SynthesizedVariant{}, fmt.Errorf("%w: %w", ErrRegistryInspect, err)
 	}
-
-	srcManifest, err := srcImg.Manifest()
-	if err != nil {
-		return SynthesizedVariant{}, fmt.Errorf("%w: read source manifest: %w", ErrRegistryInspect, err)
-	}
-	if srcManifest.Config.Size > maxImageConfigBytes {
-		return SynthesizedVariant{}, fmt.Errorf("%w: source image config blob size %d exceeds %d bytes", ErrRegistryInspect, srcManifest.Config.Size, maxImageConfigBytes)
-	}
+	srcImg := inspected.image
 	srcLimitedTr.setPhaseLimit(maxImageConfigBytes)
-	rawCfg, err := srcImg.RawConfigFile()
-	if err != nil {
-		return SynthesizedVariant{}, fmt.Errorf("%w: read source config: %w", ErrRegistryInspect, err)
-	}
-	if len(rawCfg) > maxImageConfigBytes {
-		return SynthesizedVariant{}, fmt.Errorf("%w: source image config blob exceeds %d bytes", ErrRegistryInspect, maxImageConfigBytes)
-	}
 	cfgFile, err := srcImg.ConfigFile()
 	if err != nil {
 		return SynthesizedVariant{}, fmt.Errorf("%w: decode source config: %w", ErrRegistryInspect, err)
@@ -145,13 +134,7 @@ func SynthesizeRuntimeVariant(ctx context.Context, fullImageRef, platformStr str
 	if cfgFile == nil {
 		return SynthesizedVariant{}, fmt.Errorf("%w: source image config is empty", ErrRegistryInspect)
 	}
-	if cfgFile.OS != "linux" || cfgFile.Architecture != arch {
-		return SynthesizedVariant{}, fmt.Errorf("%w: source image config platform is %s/%s, want linux/%s", ErrRegistryInspect, cfgFile.OS, cfgFile.Architecture, arch)
-	}
-	manifest, err := domain.ParseRuntimeManifestLabels(cfgFile.Config.Labels)
-	if err != nil {
-		return SynthesizedVariant{}, err
-	}
+	manifest := inspected.evidence.manifest
 	if len(manifest.CLIOrder) == 0 {
 		return SynthesizedVariant{}, fmt.Errorf("%w: missing %s label", ErrRuntimeVariantsUnsupported, domain.RuntimeLabelCLIOrder)
 	}
@@ -250,6 +233,9 @@ func SynthesizeRuntimeVariant(ctx context.Context, fullImageRef, platformStr str
 			newCfg.Config.Labels[domain.RuntimeLabelCLIPrefix+key] = ver
 		}
 	}
+	if err := validateRuntimeVariantMetadata(inspected.evidence, newCfg.Config.Labels, variantKey, installedCLIs); err != nil {
+		return SynthesizedVariant{}, fmt.Errorf("%w: %w", ErrRegistryInspect, err)
+	}
 	outImg, err = mutate.ConfigFile(outImg, newCfg)
 	if err != nil {
 		return SynthesizedVariant{}, fmt.Errorf("%w: apply variant config: %w", ErrRegistryInspect, err)
@@ -332,37 +318,6 @@ func parseLinuxPlatform(platformStr string) (string, error) {
 	default:
 		return "", fmt.Errorf("%w: unsupported platform %q", ErrRegistryInspect, platformStr)
 	}
-}
-
-func resolveRuntimeImageForArch(desc *remote.Descriptor, arch string) (v1.Image, error) {
-	if desc.MediaType.IsIndex() {
-		idx, err := desc.ImageIndex()
-		if err != nil {
-			return nil, fmt.Errorf("read image index: %w", err)
-		}
-		im, err := idx.IndexManifest()
-		if err != nil {
-			return nil, fmt.Errorf("read index manifest: %w", err)
-		}
-		for _, m := range im.Manifests {
-			if m.Platform != nil && m.Platform.OS == "linux" && m.Platform.Architecture == arch {
-				img, err := idx.Image(m.Digest)
-				if err != nil {
-					return nil, fmt.Errorf("read linux/%s manifest from index: %w", arch, err)
-				}
-				return img, nil
-			}
-		}
-		return nil, fmt.Errorf("image index has no linux/%s manifest", arch)
-	}
-	if desc.MediaType.IsImage() {
-		img, err := desc.Image()
-		if err != nil {
-			return nil, fmt.Errorf("read image manifest: %w", err)
-		}
-		return img, nil
-	}
-	return nil, fmt.Errorf("unsupported OCI media type %q", desc.MediaType)
 }
 
 type variantMetaLimitedTransport struct {

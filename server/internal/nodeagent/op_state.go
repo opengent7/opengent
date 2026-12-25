@@ -36,6 +36,9 @@ type storedResult struct {
 	Message               string `json:"message,omitempty"`
 	FenceSeq              uint64 `json:"fence_seq,omitempty"`
 	StorageAbsentVerified bool   `json:"storage_absent_verified,omitempty"`
+	DataGeneration        int32  `json:"data_generation,omitempty"`
+	DataVerified          bool   `json:"data_verified,omitempty"`
+	DataOwnerOpID         string `json:"data_owner_op_id,omitempty"`
 }
 
 func toStoredResult(r *tunnelv1.OperationResult, fenceSeq uint64) storedResult {
@@ -49,6 +52,9 @@ func toStoredResult(r *tunnelv1.OperationResult, fenceSeq uint64) storedResult {
 		Message:               r.GetMessage(),
 		FenceSeq:              fenceSeq,
 		StorageAbsentVerified: r.GetStorageAbsentVerified(),
+		DataGeneration:        r.GetDataGeneration(),
+		DataVerified:          r.GetDataVerified(),
+		DataOwnerOpID:         r.GetDataOwnerOpId(),
 	}
 }
 
@@ -59,6 +65,9 @@ func (r storedResult) toProto() *tunnelv1.OperationResult {
 		ErrorCode:             r.ErrorCode,
 		Message:               r.Message,
 		StorageAbsentVerified: r.StorageAbsentVerified,
+		DataGeneration:        r.DataGeneration,
+		DataVerified:          r.DataVerified,
+		DataOwnerOpId:         r.DataOwnerOpID,
 	}
 }
 
@@ -83,6 +92,11 @@ type instanceOpRecord struct {
 	Deleted               bool                    `json:"deleted,omitempty"`
 	PendingResult         *storedResult           `json:"pending_result,omitempty"`
 	LastResult            *storedResult           `json:"last_result,omitempty"`
+	DataGeneration        int32                   `json:"data_generation,omitempty"`
+	DataOwnerOpID         string                  `json:"data_owner_op_id,omitempty"`
+	DataTenantID          string                  `json:"data_tenant_id,omitempty"`
+	DataDispatched        bool                    `json:"data_dispatched,omitempty"`
+	DataVerified          bool                    `json:"data_verified,omitempty"`
 }
 
 func (r *instanceOpRecord) clone() *instanceOpRecord {
@@ -144,9 +158,12 @@ func (r *instanceOpRecord) clone() *instanceOpRecord {
 }
 
 type deletedTombstone struct {
-	MaxFenceSeq uint64 `json:"max_fence_seq,omitempty"`
-	LastOpBase  string `json:"last_op_base,omitempty"`
-	LastAttempt int64  `json:"last_attempt,omitempty"`
+	DataGeneration int32  `json:"data_generation,omitempty"`
+	DataOwnerOpID  string `json:"data_owner_op_id,omitempty"`
+	DataTenantID   string `json:"data_tenant_id,omitempty"`
+	MaxFenceSeq    uint64 `json:"max_fence_seq,omitempty"`
+	LastOpBase     string `json:"last_op_base,omitempty"`
+	LastAttempt    int64  `json:"last_attempt,omitempty"`
 }
 
 type persistedOpState struct {
@@ -386,6 +403,10 @@ func (t *opTracker) ensureRecordLocked(instanceID string) (*instanceOpRecord, re
 		mut.prevInstTomb = tomb
 		mut.hadInstTomb = true
 		rec.MaxFenceSeq = tomb.MaxFenceSeq
+		if tomb.DataOwnerOpID != "" {
+			rec.Deleted, rec.DataDispatched = true, true
+			rec.DataGeneration, rec.DataOwnerOpID, rec.DataTenantID = tomb.DataGeneration, tomb.DataOwnerOpID, tomb.DataTenantID
+		}
 		rec.LastOpBase = tomb.LastOpBase
 		if tomb.LastOpBase != "" && tomb.LastAttempt > 0 {
 			rec.MaxAttemptByOp = map[string]int64{tomb.LastOpBase: tomb.LastAttempt}

@@ -249,7 +249,8 @@ func TestSandboxCustomImageOnVercel(t *testing.T) {
 		HTTP: &http.Client{}, Registry: verceltest.Host(f.VCR), RegistryInsecure: true, PollInterval: 20 * time.Millisecond,
 		ServerName: "localhost", PurgeWait: 5 * time.Second, Templates: p.built.Targets,
 	}
-	p.built.Lifecycle.Sandboxes.Drivers["vercel"] = driver
+	driver.Proofs = p.built.Targets
+	p.built.Lifecycle.Sandboxes.ReplaceFixtureDriver("vercel", driver)
 	p.built.Targets.SetSandboxDrivers(map[string]service.SandboxDriver{"vercel": driver})
 	p.allowSaaS(t)
 
@@ -489,7 +490,7 @@ func TestSandboxCustomImageOnDaytona(t *testing.T) {
 	startFakeDaytonaRuntime(t, p.lifecyclePlatform, f, runtimeAddr)
 	daytonaDriver := &daytona.Driver{HTTP: f.Client(), PollInterval: 20 * time.Millisecond, Resolve: fakeDaytonaResolve, Templates: p.built.Targets}
 	use := func(d sandbox.Driver) {
-		p.built.Lifecycle.Sandboxes.Drivers["daytona"] = d
+		p.built.Lifecycle.Sandboxes.ReplaceFixtureDriver("daytona", d)
 		p.built.Targets.SetSandboxDrivers(map[string]service.SandboxDriver{"daytona": d})
 	}
 	use(noCustomImages{daytonaDriver})

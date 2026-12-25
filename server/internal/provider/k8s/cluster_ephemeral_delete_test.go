@@ -2,9 +2,11 @@ package k8s
 
 import (
 	"context"
+	"errors"
 	"testing"
 	"time"
 
+	appsv1 "k8s.io/api/apps/v1"
 	corev1 "k8s.io/api/core/v1"
 	apierrors "k8s.io/apimachinery/pkg/api/errors"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
@@ -13,8 +15,111 @@ import (
 	"sigs.k8s.io/controller-runtime/pkg/client/fake"
 	"sigs.k8s.io/controller-runtime/pkg/client/interceptor"
 
+	"github.com/opengent7/opengent/server/internal/provider"
 	"github.com/opengent7/opengent/server/internal/provider/k8s/api/v1alpha1"
 )
+
+func TestPlatformDeletionChecksHomeBeforeTunnelDispatch(t *testing.T) {
+	ai := sample()
+	ai.UID = "protected-cr"
+	ai.Labels = instanceLabels(ai.Spec)
+	ai.Spec.AllowCreateData = ptr(false)
+	pvc := ownedTestHome(t, ai)
+	pvc.Annotations = homeAnnotations(ai)
+	ai.Status.HomePVCUID = string(pvc.UID)
+	pvc.UID = "replacement"
+	c := fakeCluster(t, false, ai, pvc)
+	p := &APIBootstrap{NodeProvider: &recordingNodes{}, Client: func(context.Context, string, string) (client.Client, error) { return c, nil }}
+	request := provider.DeleteRequest{
+		AttemptID: "op_delete.1", FenceSeq: 2,
+		Instance: provider.Instance{ID: instance, TenantID: tenant, ProjectID: project, TargetID: "api"},
+	}
+	if err := p.Delete(context.Background(), request); !errors.Is(err, errHomeMismatch) {
+		t.Fatalf("deletion dispatched with replacement PVC: %v", err)
+	}
+}
+
+func TestPlatformDeletionProofBoundary(t *testing.T) {
+	ctx := context.Background()
+	ai := sample()
+	ai.Labels = instanceLabels(ai.Spec)
+	key := client.ObjectKeyFromObject(ai)
+	foreign, err := RenderBootstrapSecret(tenant, project, instance, bootstrapEnv())
+	if err != nil {
+		t.Fatal(err)
+	}
+	foreign.OwnerReferences = []metav1.OwnerReference{{Kind: "Other", Name: "other", UID: "foreign", Controller: ptr(true)}}
+	for _, tc := range []struct {
+		name string
+		obj  client.Object
+	}{
+		{"canonical StatefulSet", &appsv1.StatefulSet{ObjectMeta: metav1.ObjectMeta{Namespace: key.Namespace, Name: key.Name}}},
+		{"labeled StatefulSet", &appsv1.StatefulSet{ObjectMeta: metav1.ObjectMeta{Namespace: key.Namespace, Name: "other", Labels: ai.Labels}}},
+		{"foreign secret", foreign},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			c := fakeCluster(t, false, tc.obj)
+			absent, err := VerifyInstanceAbsent(ctx, c, tenant, project, instance)
+			if absent || tc.obj != foreign && err != nil {
+				t.Fatalf("unexpected proof: absent=%t err=%v", absent, err)
+			}
+			if tc.obj == foreign {
+				if sec, err := getBootstrapSecret(t, c); err != nil || len(sec.Data) == 0 {
+					t.Fatal("foreign secret was modified")
+				}
+			}
+		})
+	}
+}
+
+func TestPlatformDeletionRaces(t *testing.T) {
+	ctx := t.Context()
+	for _, tc := range []string{"revoked", "new CR", "rotated", "observation"} {
+		t.Run(tc, func(t *testing.T) {
+			ai := sample()
+			ai.UID = "new-instance"
+			ai.Labels = instanceLabels(ai.Spec)
+			secret, err := RenderBootstrapSecret(tenant, project, instance, bootstrapEnv())
+			if err != nil {
+				t.Fatal(err)
+			}
+			base := fakeCluster(t, false, secret).(client.WithWatch)
+			patches := 0
+			c := interceptor.NewClient(base, interceptor.Funcs{
+				Patch: func(ctx context.Context, cl client.WithWatch, obj client.Object, patch client.Patch, opts ...client.PatchOption) error {
+					patches++
+					if tc == "revoked" {
+						return apierrors.NewForbidden(schema.GroupResource{Resource: "secrets"}, obj.GetName(), nil)
+					}
+					if err := cl.Patch(ctx, obj, patch, opts...); err != nil || patches > 1 {
+						return err
+					}
+					switch tc {
+					case "new CR":
+						return cl.Create(ctx, ai)
+					case "rotated":
+						next := obj.(*corev1.Secret).DeepCopy()
+						next.Data = map[string][]byte{"new": []byte("new")}
+						return cl.Update(ctx, next)
+					}
+					return nil
+				},
+			})
+			if tc == "observation" {
+				cluster := NewCluster(c)
+				cluster.rememberObject(ai, true)
+				if has, err := cluster.HasInstanceResources(ctx, instance); err != nil || !has {
+					t.Fatalf("orphan not reported: %v", err)
+				}
+			} else if absent, err := VerifyInstanceAbsent(ctx, c, tenant, project, instance); absent || err == nil && tc != "new CR" {
+				t.Fatalf("unsafe deletion proof: absent=%t err=%v", absent, err)
+			}
+			if current, err := getBootstrapSecret(t, base); err != nil || len(current.Data) == 0 {
+				t.Fatal("credential was wiped without proof")
+			}
+		})
+	}
+}
 
 func TestEnsureAttachesOwnerReferenceOnBootstrapSecretOnlyInModeA(t *testing.T) {
 	scheme, err := ClientScheme()
@@ -152,7 +257,7 @@ func TestWaitGoneForAndVerifyInstanceAbsentLeastPrivilegeProof(t *testing.T) {
 
 	t.Run("mode A cold-start deterministic namespace verifies absent and wipes orphan secret", func(t *testing.T) {
 		orphanSecret := &corev1.Secret{
-			ObjectMeta: metav1.ObjectMeta{Namespace: ns, Name: secName},
+			ObjectMeta: metav1.ObjectMeta{Namespace: ns, Name: secName, Labels: instanceLabels(v1alpha1.AgentInstanceSpec{InstanceID: instanceID, TenantID: tenantID, ProjectID: projectID})},
 			Data:       map[string][]byte{"OPENGENT_TUNNEL_TOKEN": []byte("ogi_orphan")},
 		}
 		fc := fake.NewClientBuilder().WithScheme(scheme).WithObjects(orphanSecret).WithInterceptorFuncs(leastPrivInterceptor).Build()
@@ -210,7 +315,18 @@ func TestWaitGoneForAndVerifyInstanceAbsentLeastPrivilegeProof(t *testing.T) {
 
 	t.Run("mode B tunnelOnly returns false and never touches PVC or Secret", func(t *testing.T) {
 		fc := fake.NewClientBuilder().WithScheme(scheme).WithInterceptorFuncs(interceptor.Funcs{
+			Get: func(ctx context.Context, cl client.WithWatch, key client.ObjectKey, obj client.Object, opts ...client.GetOption) error {
+				switch obj.(type) {
+				case *corev1.PersistentVolumeClaim, *corev1.Secret, *appsv1.StatefulSet:
+					t.Fatalf("tunnel read platform resource %T", obj)
+				}
+				return cl.Get(ctx, key, obj, opts...)
+			},
 			List: func(ctx context.Context, cl client.WithWatch, list client.ObjectList, opts ...client.ListOption) error {
+				switch list.(type) {
+				case *appsv1.StatefulSetList, *corev1.SecretList:
+					t.Fatalf("tunnel listed platform resources %T", list)
+				}
 				if _, ok := list.(*corev1.PersistentVolumeClaimList); ok {
 					return apierrors.NewForbidden(schema.GroupResource{Resource: "persistentvolumeclaims"}, "", nil)
 				}

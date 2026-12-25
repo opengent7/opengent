@@ -17,7 +17,7 @@ import (
 const buildLogPollInterval = time.Second
 
 func (a *API) CancelCustomImageBuild(ctx context.Context, req gen.CancelCustomImageBuildRequestObject) (gen.CancelCustomImageBuildResponseObject, error) {
-	v, err := a.CustomImages.CancelBuild(ctx, req.Build)
+	v, err := a.CustomImages.CancelBuild(requestContext(ctx), req.Build)
 	if err != nil {
 		return nil, err
 	}
@@ -55,6 +55,7 @@ func (a *API) GetCustomImageBuildLogs(ctx context.Context, req gen.GetCustomImag
 		limit = *req.Params.Limit
 	}
 	follow := deref(req.Params.Follow)
+	ctx = requestContext(ctx)
 	r, err := a.CustomImages.OpenBuildLogs(ctx, req.Build, follow)
 	if err != nil {
 		return nil, err
@@ -67,7 +68,7 @@ func (a *API) GetCustomImageBuildLogs(ctx context.Context, req gen.GetCustomImag
 		}
 		return gen.GetCustomImageBuildLogs200JSONResponse{Body: logPageDTO(page), Headers: gen.GetCustomImageBuildLogs200ResponseHeaders{CacheControl: &noCache}}, nil
 	}
-	pr, pw, closeStream := newStreamPipe(ctx)
+	ctx, pr, pw, closeStream := newStreamPipe(ctx)
 	go func() {
 		defer closeStream()
 		if _, err := io.WriteString(pw, ": connected\n\n"); err != nil {

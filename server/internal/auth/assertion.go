@@ -63,12 +63,12 @@ type ConnectAssertion struct {
 }
 
 func (s *AssertionSigner) SignConnect(audience, subject string, scopes []string, label string) (ConnectAssertion, error) {
-	now := s.clock.Now().UTC().Truncate(time.Second)
-	exp := now.Add(ConnectAssertionTTL)
+	now := s.clock.Now().UTC()
+	exp := now.Truncate(time.Second).Add(ConnectAssertionTTL)
 	jti := ids.New(ids.ConnectAssertion)
 	claims := jwt.MapClaims{
 		"iss": s.issuer, "aud": audience, "sub": subject, "jti": jti,
-		"iat": now.Unix(), "exp": exp.Unix(), "scope": strings.Join(scopes, " "),
+		"iat": float64(now.UnixMilli()) / 1000, "exp": exp.Unix(), "scope": strings.Join(scopes, " "),
 	}
 	if label != "" {
 		claims["label"] = label
@@ -83,12 +83,12 @@ func (s *AssertionSigner) SignConnect(audience, subject string, scopes []string,
 }
 
 func (s *AssertionSigner) SignMCP(audience, subject, access, label string) (ConnectAssertion, error) {
-	now := s.clock.Now().UTC().Truncate(time.Second)
-	exp := now.Add(ConnectAssertionTTL)
+	now := s.clock.Now().UTC()
+	exp := now.Truncate(time.Second).Add(ConnectAssertionTTL)
 	jti := ids.New(ids.ConnectAssertion)
 	tok := jwt.NewWithClaims(jwt.SigningMethodEdDSA, jwt.MapClaims{
 		"iss": s.issuer, "aud": audience, "sub": subject, "jti": jti,
-		"iat": now.Unix(), "exp": exp.Unix(), "access": access, "label": label,
+		"iat": float64(now.UnixMilli()) / 1000, "exp": exp.Unix(), "access": access, "label": label,
 	})
 	tok.Header["typ"] = MCPAssertionType
 	signed, err := tok.SignedString(s.key)

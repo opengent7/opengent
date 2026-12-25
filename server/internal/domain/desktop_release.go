@@ -5,7 +5,6 @@ import (
 	"encoding/hex"
 	"fmt"
 	"regexp"
-	"strings"
 
 	"github.com/Masterminds/semver/v3"
 )
@@ -99,18 +98,5 @@ func (p DesktopChannelPolicy) Validate() error {
 }
 
 func ClientVersionMeetsMinimum(clientVersion, minClientVersion string) (bool, error) {
-	client := strings.TrimSpace(clientVersion)
-	minimum := strings.TrimSpace(minClientVersion)
-	if client == "" || minimum == "" {
-		return true, nil
-	}
-	minSV, err := versionOf(minimum)
-	if err != nil {
-		return true, nil
-	}
-	clientSV, err := versionOf(client)
-	if err != nil {
-		return false, fmt.Errorf("%w: %q", ErrInvalidVersion, client)
-	}
-	return !clientSV.LessThan(minSV), nil
+	return ParseClientVersionEvidence(clientVersion).MeetsMinimum(minClientVersion)
 }

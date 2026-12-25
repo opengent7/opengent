@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"strconv"
 	"strings"
 	"testing"
 
@@ -17,6 +18,35 @@ import (
 	"github.com/opengent7/opengent/server/internal/pkg/errs"
 	"github.com/opengent7/opengent/server/internal/store/sqlc"
 )
+
+func TestRuntimeManifestMigrationEvidenceExactIDs(t *testing.T) {
+	for _, tc := range []struct {
+		stored   string
+		incoming int64
+		conflict bool
+	}{
+		{"[173]", 173, false},
+		{"[173]", 174, true},
+		{"[]", 173, true},
+		{"[9007199254740992]", 9007199254740993, true},
+		{"[9223372036854775806]", 9223372036854775807, true},
+	} {
+		t.Run(tc.stored, func(t *testing.T) {
+			if strconv.IntSize == 32 && tc.incoming > 1<<31-1 {
+				t.Skip("migration ID exceeds platform int")
+			}
+			rv := sqlc.RuntimeVersion{ManifestVersion: "v1", T3Version: "v1", T3V2Migrations: []byte(tc.stored)}
+			manifest := domain.RuntimeManifest{Schema: 1, Version: "v1", T3Version: "v1", T3V2Migrations: []int{int(tc.incoming)}}
+			_, changed, err := applyRuntimeManifestEvidence(t.Context(), nil, rv, manifest, domain.RuntimeManifestSourceManifest, false)
+			require.False(t, changed)
+			if tc.conflict {
+				require.ErrorContains(t, err, "t3_v2_migrations")
+			} else {
+				require.NoError(t, err)
+			}
+		})
+	}
+}
 
 func TestMapInspectError(t *testing.T) {
 	tests := []struct {
@@ -112,6 +142,8 @@ func TestRegisterRuntimeFromImagePreconditions(t *testing.T) {
 
 func TestRuntimeBackfillMetadataPredicates(t *testing.T) {
 	full := sqlc.RuntimeVersion{
+		ManifestVersion: "1.0.0", T3Version: "2.0.0", RuntimeAgentVersion: "1.0.0", MinClientVersion: "2.0.0",
+		Features:               []string{domain.RuntimeFeatureTrustedIssuer},
 		InstalledClis:          []byte(`{"codex":"0.162.1"}`),
 		CliOrder:               []string{"codex"},
 		SettingsDefaultsDigest: "sha256:0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef",
@@ -119,27 +151,72 @@ func TestRuntimeBackfillMetadataPredicates(t *testing.T) {
 		ControlledAccessV2:     true,
 	}
 	assert.False(t, runtimeMissingBackfillMetadata(full))
-	assert.False(t, runtimeCanBackfillFromManifest(full, domain.RuntimeManifest{
-		SettingsDefaultsDigest: "sha256:ffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffff",
-		T3V2Migrations:         []int{1, 2, 3},
-		ControlledAccessV2:     true,
-	}))
+
+	for name, field := range map[string]func(*sqlc.RuntimeVersion){
+		"manifest": func(r *sqlc.RuntimeVersion) { r.ManifestVersion = "" }, "t3": func(r *sqlc.RuntimeVersion) { r.T3Version = "" },
+		"agent": func(r *sqlc.RuntimeVersion) { r.RuntimeAgentVersion = "" }, "minimum": func(r *sqlc.RuntimeVersion) { r.MinClientVersion = "" },
+	} {
+		r := full
+		field(&r)
+		assert.True(t, runtimeMissingBackfillMetadata(r), name)
+	}
+
+	missingFeatures := full
+	missingFeatures.Features = nil
+	assert.True(t, runtimeMissingBackfillMetadata(missingFeatures))
+	missingFeatures.MetadataSources = []byte(`{"features":"image_labels"}`)
+	assert.False(t, runtimeMissingBackfillMetadata(missingFeatures))
+	emptyBase := full
+	emptyBase.InstalledClis = []byte("{}")
+	emptyBase.InstalledClisKnown = true
+	emptyBase.CliOrder = nil
+	assert.False(t, runtimeMissingBackfillMetadata(emptyBase))
+	emptyBase.InstalledClisKnown = false
+	assert.True(t, runtimeMissingBackfillMetadata(emptyBase))
+	missingOrder := full
+	missingOrder.CliOrder = nil
+	assert.True(t, runtimeMissingBackfillMetadata(missingOrder))
+	missingOrder.MetadataSources = []byte(`{"cli_order":"image_labels"}`)
+	assert.False(t, runtimeMissingBackfillMetadata(missingOrder))
 
 	missingDigest := full
 	missingDigest.SettingsDefaultsDigest = ""
 	assert.True(t, runtimeMissingBackfillMetadata(missingDigest))
-	assert.False(t, runtimeCanBackfillFromManifest(missingDigest, domain.RuntimeManifest{}))
-	assert.True(t, runtimeCanBackfillFromManifest(missingDigest, domain.RuntimeManifest{
-		SettingsDefaultsDigest: "sha256:0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef",
-	}))
 
 	missingMigs := full
-	missingMigs.T3V2Migrations = []byte(`[]`)
+	missingMigs.T3V2Migrations = nil
 	assert.True(t, runtimeMissingBackfillMetadata(missingMigs))
-	assert.True(t, runtimeCanBackfillFromManifest(missingMigs, domain.RuntimeManifest{T3V2Migrations: []int{1}}))
+
+	knownEmptyMigs := full
+	knownEmptyMigs.T3V2Migrations = []byte("[]")
+	assert.False(t, runtimeMissingBackfillMetadata(knownEmptyMigs))
 
 	missingCA2 := full
 	missingCA2.ControlledAccessV2 = false
+	missingCA2.ControlledAccessV2Known = false
 	assert.True(t, runtimeMissingBackfillMetadata(missingCA2))
-	assert.True(t, runtimeCanBackfillFromManifest(missingCA2, domain.RuntimeManifest{ControlledAccessV2: true}))
+
+	knownFalseCA2 := full
+	knownFalseCA2.ControlledAccessV2 = false
+	knownFalseCA2.ControlledAccessV2Known = true
+	assert.False(t, runtimeMissingBackfillMetadata(knownFalseCA2))
+}
+
+func TestRuntimeManifestOrderAfterFragments(t *testing.T) {
+	dir := t.TempDir()
+	path := filepath.Join(dir, "runtime.json")
+	require.NoError(t, os.WriteFile(path, []byte(`{"schema":1,"version":"2","t3_version":"1","clis":{"codex":"1"},"cli_order":["codex","pi"]}`), 0o600))
+	_, err := readManifestFile(path)
+	require.ErrorIs(t, err, domain.ErrInvalidRuntimeManifest)
+	fragments := filepath.Join(dir, "runtime.d", "cli")
+	require.NoError(t, os.MkdirAll(fragments, 0o700))
+	part := filepath.Join(fragments, "pi.json")
+	require.NoError(t, os.WriteFile(part, []byte(`{"key":"pi","version":"1","order":2}`), 0o600))
+	m, err := readManifestFile(path)
+	require.NoError(t, err)
+	require.Equal(t, []string{"codex", "pi"}, m.CLIOrder)
+	require.Equal(t, map[string]string{"codex": "1", "pi": "1"}, m.CLIs)
+	require.NoError(t, os.WriteFile(part, []byte(`{"key":"other","version":"1","order":2}`), 0o600))
+	_, err = readManifestFile(path)
+	require.ErrorIs(t, err, domain.ErrInvalidRuntimeManifest)
 }

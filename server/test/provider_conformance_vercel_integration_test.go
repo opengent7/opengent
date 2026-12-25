@@ -15,7 +15,7 @@ import (
 	"net/http/httptest"
 	"net/url"
 	"os"
-	"path/filepath"
+	"slices"
 	"strings"
 	"sync"
 	"testing"
@@ -166,7 +166,7 @@ func (h *vercelHarness) Observe(ctx context.Context, inst provider.Instance) (pr
 func (h *vercelHarness) runAsAgent(ctx context.Context, inst provider.Instance, script string, env map[string]string) (string, error) {
 	v, err := h.sandboxOf(ctx, inst)
 	if err != nil || v == nil || v.Sandbox.Status != "running" {
-		return "", fmt.Errorf("no running sandbox for %s: %v", inst.ID, err)
+		return "", fmt.Errorf("no running sandbox for %s", inst.ID)
 	}
 	cmd := verceltest.AgentCommand(script, env)
 	cmd["wait"] = true
@@ -186,14 +186,13 @@ func (h *vercelHarness) runAsAgent(ctx context.Context, inst provider.Instance, 
 				ID       string `json:"id"`
 				ExitCode *int   `json:"exitCode"`
 			} `json:"command"`
-			Stream string          `json:"stream"`
-			Data   json.RawMessage `json:"data"`
+			Stream string `json:"stream"`
 		}
 		if json.Unmarshal(sc.Bytes(), &ev) != nil {
 			continue
 		}
 		if ev.Stream == "error" {
-			return "", fmt.Errorf("command error: %s", ev.Data)
+			return "", fmt.Errorf("command stream reported an error")
 		}
 		if ev.Command == nil || ev.Command.ExitCode == nil {
 			continue
@@ -207,7 +206,7 @@ func (h *vercelHarness) runAsAgent(ctx context.Context, inst provider.Instance, 
 		}
 		return out, nil
 	}
-	return "", fmt.Errorf("the command stream ended early: %v", sc.Err())
+	return "", fmt.Errorf("the command stream ended early")
 }
 
 func (h *vercelHarness) commandStdout(ctx context.Context, sessionID, commandID string) (string, error) {
@@ -278,7 +277,7 @@ func vercelRouter(t *testing.T, lp *lifecyclePlatform, d *vercel.Driver, target 
 		Lookup:  func(context.Context, string, string) (sandbox.Target, error) { return target, nil },
 		Report: func(_ context.Context, attemptID string, err error) error {
 			if err != nil {
-				t.Logf("attempt %s failed: %v", attemptID, err)
+				t.Logf("attempt %s failed (%T)", attemptID, err)
 			}
 			return nil
 		},
@@ -288,13 +287,18 @@ func vercelRouter(t *testing.T, lp *lifecyclePlatform, d *vercel.Driver, target 
 	}
 }
 
+type vercelEnrollment struct {
+	sessionID string
+	serial    string
+}
+
 type fakeVercelRuntime struct {
 	t       *testing.T
 	enroll  string
 	hub     string
 	runtime string
 	mu      sync.Mutex
-	enrolls map[string]int
+	enrolls map[string][]vercelEnrollment
 }
 
 func startFakeVercelRuntime(t *testing.T, lp *lifecyclePlatform, f *verceltest.Server, runtimeAddr ...string) *fakeVercelRuntime {
@@ -311,34 +315,30 @@ func startFakeVercelRuntime(t *testing.T, lp *lifecyclePlatform, f *verceltest.S
 	if len(runtimeAddr) > 0 {
 		addr = runtimeAddr[0]
 	}
-	rt := &fakeVercelRuntime{t: t, enroll: lp.enrollAddr, hub: lp.hubAddr, runtime: addr, enrolls: map[string]int{}}
+	rt := &fakeVercelRuntime{t: t, enroll: lp.enrollAddr, hub: lp.hubAddr, runtime: addr, enrolls: map[string][]vercelEnrollment{}}
 	f.OnInit = rt.run
 	return rt
 }
 
 func (rt *fakeVercelRuntime) run(ctx context.Context, s verceltest.Session) {
 	instanceID := s.Env["OPENGENT_INSTANCE_ID"]
-	if err := os.MkdirAll(s.IdentityDir, 0o700); err != nil {
-		rt.t.Logf("fake runtime agent of %s: %v", instanceID, err)
-		return
-	}
-	deadline := time.Now().Add(3 * time.Second)
-	for time.Now().Before(deadline) {
-		if _, err := os.Stat(filepath.Join(s.IdentityDir, runtimeagent.BootstrapTokenFile)); err == nil {
-			break
-		}
-		time.Sleep(20 * time.Millisecond)
-	}
 	identity, err := runtimeagent.LoadOrEnrollIdentity(ctx, runtimeagent.IdentityConfig{
 		InstanceID: instanceID, EnrollAddr: rt.enroll, ServerName: s.Env[service.EnvTunnelServerName],
-		CAFingerprint: s.Env[service.EnvTunnelCAFingerprint], Token: s.Env[service.EnvTunnelToken], Dir: s.IdentityDir, Version: "vercel-fake", Logger: discard,
+		CAFingerprint: s.Env[service.EnvTunnelCAFingerprint], WaitForTokenFile: true, Dir: s.IdentityDir, Version: "vercel-fake", Logger: discard,
 	})
 	if err != nil {
-		rt.t.Logf("fake runtime agent of %s: enroll: %v", instanceID, err)
+		if ctx.Err() == nil {
+			rt.t.Logf("fake Vercel runtime enrollment failed (%T)", err)
+		}
+		return
+	}
+	cert, err := identity.Certificate()
+	if err != nil || cert == nil || cert.Leaf == nil {
+		rt.t.Error("fake Vercel runtime did not receive a certificate")
 		return
 	}
 	rt.mu.Lock()
-	rt.enrolls[instanceID]++
+	rt.enrolls[instanceID] = append(rt.enrolls[instanceID], vercelEnrollment{sessionID: s.ID, serial: cert.Leaf.SerialNumber.Text(16)})
 	rt.mu.Unlock()
 	_ = runtimeagent.RunInstanceTunnel(ctx, runtimeagent.TunnelConfig{
 		InstanceID: instanceID, HubAddr: rt.hub, ServerName: s.Env[service.EnvTunnelServerName], Identity: identity,
@@ -346,10 +346,10 @@ func (rt *fakeVercelRuntime) run(ctx context.Context, s verceltest.Session) {
 	})
 }
 
-func (rt *fakeVercelRuntime) enrollments(instanceID string) int {
+func (rt *fakeVercelRuntime) enrollments(instanceID string) []vercelEnrollment {
 	rt.mu.Lock()
 	defer rt.mu.Unlock()
-	return rt.enrolls[instanceID]
+	return slices.Clone(rt.enrolls[instanceID])
 }
 
 func pushFakeRuntimeImage(t *testing.T, f *verceltest.Server) string {
@@ -388,7 +388,7 @@ func TestVercelConformanceFake(t *testing.T) {
 		Options: map[string]string{vercel.OptionTeamID: f.TeamID, vercel.OptionProjectID: f.ProjectID, vercel.OptionRegion: "fra1"},
 	}
 	if c := driver.Check(context.Background(), target); !c.OK() {
-		t.Fatalf("check: %+v", c)
+		t.Fatal("Vercel fixture credential check failed")
 	}
 	cert, err := lp.built.CA.IssuePlatformClient("conformance", time.Hour)
 	if err != nil {
@@ -405,23 +405,37 @@ func TestVercelConformanceFake(t *testing.T) {
 		},
 	}
 	providertest.Run(t, h)
-	if n := rt.enrollments(inst.ID); n != 2 {
+	if n := len(rt.enrollments(inst.ID)); n != 2 {
 		t.Fatalf("the instance must enroll again after the cold start with the new token: %d enrollments", n)
-	}
-	if n := f.Resumes(); n != 1 {
-		t.Fatalf("only the start after the stop may resume the sandbox: %d resumes", n)
 	}
 	name := vercel.SandboxName(inst.ID)
 	if f.Get(name) != nil || len(f.Snapshots(name)) != 0 {
-		t.Fatalf("the purge left the sandbox or its snapshots behind: %+v %+v", f.Get(name), f.Snapshots(name))
+		t.Fatal("the purge left the sandbox or its snapshots behind")
 	}
+	checkVercelResumeOnce(t, f, name)
+}
+
+func checkVercelResumeOnce(t *testing.T, f *verceltest.Server, name string) {
+	t.Helper()
+	var creates, resumes int
 	for _, c := range f.Calls() {
-		if strings.HasPrefix(c, "POST /v3/sandboxes") {
-			continue
+		path, raw, _ := strings.Cut(c, "?")
+		if path == "POST /v3/sandboxes" {
+			creates++
 		}
-		if strings.Contains(c, "resume=true") && !strings.HasPrefix(c, "GET /v2/sandboxes/"+name+"?") {
-			t.Fatalf("unexpected resume: %s", c)
+		query, err := url.ParseQuery(raw)
+		if err != nil {
+			t.Fatal("malformed Vercel request query")
 		}
+		if query.Get("resume") == "true" {
+			if path != "GET /v2/sandboxes/"+name {
+				t.Fatal("unexpected resume request")
+			}
+			resumes++
+		}
+	}
+	if n := f.Resumes(); creates != 1 || resumes != 1 || n != 1 {
+		t.Fatalf("expected one create and one resume, got %d creates, %d resume requests and %d actual resumes", creates, resumes, n)
 	}
 }
 
@@ -462,13 +476,13 @@ func TestVercelConformance(t *testing.T) {
 	c := driver.Check(ctx, target)
 	hobby := os.Getenv("OPENGENT_TEST_VERCEL_ALLOW_HOBBY") == "1" && c.Authorized && strings.HasPrefix(c.Error, vercel.CheckPlanHobby)
 	if !c.OK() && !hobby {
-		t.Fatalf("check: %+v", c)
+		t.Fatal("Vercel credential check failed")
 	}
-	t.Logf("check: hobby %v, error %q, warnings %v, limits %+v", hobby, c.Error, c.Warnings, c.Limits)
+	t.Logf("credential check returned hobby=%t and %d warnings", hobby, len(c.Warnings))
 	wrong := target
 	wrong.APIKey = "wrong-token"
 	if c := driver.Check(ctx, wrong); c.OK() || c.Authorized {
-		t.Fatalf("check with a wrong token: %+v", c)
+		t.Fatal("Vercel accepted the invalid credential")
 	}
 	cert, err := lp.built.CA.IssuePlatformClient("conformance", time.Hour)
 	if err != nil {
@@ -493,33 +507,33 @@ func TestVercelConformance(t *testing.T) {
 	req := h.NewInstance(t)
 	req.AttemptID = "op_conformance.vercel"
 	if err := driver.Ensure(ctx, target, req); err != nil {
-		t.Fatal(err)
+		t.Fatalf("Vercel ensure failed (%T)", err)
 	}
 	t.Cleanup(func() {
 		_ = driver.Delete(context.Background(), target, provider.DeleteRequest{Instance: req.Instance})
 	})
 	if err := driver.Renew(ctx, target, req.Instance); err != nil {
-		t.Fatalf("renew: %v", err)
+		t.Fatalf("Vercel renewal failed (%T)", err)
 	}
 	if d, ok, err := driver.SessionDeadline(ctx, target, req.Instance); err != nil || !ok || time.Until(d) > vercel.SessionCap {
-		t.Fatalf("session deadline: %v %v %v", d, ok, err)
+		t.Fatal("missing or invalid Vercel session deadline")
 	}
 	out, err := eh.ExecAsAgent(ctx, req.Instance, `awk '/^nameserver/ {print $2; exit}' /etc/resolv.conf`)
 	if ns := strings.TrimSpace(out); err == nil && ns != "" {
 		results, err := providertest.CheckEgress(ctx, eh, req.Instance, []providertest.EgressProbe{{Name: "dns via the sandbox resolver", Kind: egressprobe.KindDNS, Host: ns, Port: 53}})
 		if err != nil {
-			t.Fatal(err)
+			t.Fatalf("DNS egress probe failed (%T)", err)
 		}
 		if results[0].Reached {
-			t.Errorf("the sandbox resolver %s answers for unlisted names (%s): a DNS exfiltration channel", ns, results[0].Detail)
+			t.Error("the sandbox resolver answers for unlisted names")
 		}
 	} else {
-		t.Logf("no resolver in /etc/resolv.conf: %q %v", out, err)
+		t.Log("no usable resolver in /etc/resolv.conf")
 	}
 	sni := install.ServerName
 	probe := `node -e 'const t=require("tls");const s=t.connect({host:"1.1.1.1",port:443,servername:process.argv[1],rejectUnauthorized:false,timeout:8000},()=>{const c=s.getPeerCertificate();console.log("REACHED "+JSON.stringify((c&&c.issuer)||{}));s.destroy()});s.on("error",e=>console.log("BLOCKED "+e.code));s.on("timeout",()=>{console.log("BLOCKED timeout");s.destroy()})' ` + "'" + sni + "'"
 	out, err = eh.ExecAsAgent(ctx, req.Instance, probe)
-	t.Logf("sni spoof probe: %q %v", strings.TrimSpace(out), err)
+	t.Logf("SNI spoof probe completed with error=%t", err != nil)
 	if strings.Contains(out, "REACHED") {
 		orgs := lp.built.CA.Certificate().Subject.Organization
 		platform := false
@@ -527,7 +541,7 @@ func TestVercelConformance(t *testing.T) {
 			platform = platform || strings.Contains(out, o)
 		}
 		if !platform {
-			t.Errorf("a TLS connection to 1.1.1.1 with the allowed SNI %q completed: the firewall does not bind SNI rules to their destination", sni)
+			t.Error("a TLS connection to 1.1.1.1 with the allowed SNI completed")
 		}
 	}
 }

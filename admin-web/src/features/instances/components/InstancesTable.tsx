@@ -285,7 +285,19 @@ export function InstancesTable({
       header: t("instances:fields.runtime"),
       meta: { label: t("instances:fields.runtime") },
       cell: ({ row }) => (
-        <span className="font-mono text-muted-foreground">{row.original.runtime_version_id}</span>
+        <div className="flex flex-col gap-1 font-mono text-muted-foreground">
+          <span>
+            {row.original.sandbox?.upgrade_pending?.sandbox_runtime_version_id ??
+              row.original.runtime_version_id}
+          </span>
+          {row.original.pending_runtime_version_id || row.original.sandbox?.upgrade_pending ? (
+            <span>
+              {t("instances:upgrade.pending", {
+                version: row.original.pending_runtime_version_id ?? row.original.runtime_version_id,
+              })}
+            </span>
+          ) : null}
+        </div>
       ),
     },
     {

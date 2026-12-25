@@ -82,51 +82,32 @@ type acpGatewayOnly struct {
 func (d *ACPDelivery) instanceAgents(ctx context.Context, inst sqlc.AgentInstance, providerTypes []string, gw *acpGatewayOnly) ([]adapter.ACPAgent, error) {
 	var out []adapter.ACPAgent
 	err := d.store.WithScope(ctx, store.Scope{TenantID: inst.TenantID}, func(q *sqlc.Queries) error {
-		var (
-			features []string
-			rtCtx    runtimeVersionContext
-		)
-		if inst.RuntimeVersionID != "" {
-			rv, err := q.GetRuntimeVersionByID(ctx, inst.RuntimeVersionID)
-			if err != nil && !errors.Is(err, pgx.ErrNoRows) {
-				return err
-			}
-			if err == nil {
-				features = rv.Features
-				rtCtx = runtimeVersionContextFromRow(rv)
-			}
+		current, err := q.LockInstance(ctx, sqlc.LockInstanceParams{TenantID: inst.TenantID, ID: inst.ID})
+		hasPersisted := err == nil
+		if err != nil && !errors.Is(err, pgx.ErrNoRows) {
+			return err
 		}
-		persistedInst, getErr := q.LockInstance(ctx, sqlc.LockInstanceParams{TenantID: inst.TenantID, ID: inst.ID})
-		hasPersisted := getErr == nil
-		if getErr != nil && !errors.Is(getErr, pgx.ErrNoRows) {
-			return getErr
-		}
-		prevResolved := domain.ParseMemberAgentVersions(inst.ResolvedAgentVersions)
 		if hasPersisted {
-			prevResolved = domain.ParseMemberAgentVersions(persistedInst.ResolvedAgentVersions)
+			inst = current
 		}
+		rv, _, err := agentRuntimeMetadata(ctx, q, inst, agentRuntimeRunning)
+		if err != nil && !errors.Is(err, pgx.ErrNoRows) {
+			return err
+		}
+		if rv.Status == domain.RuntimeBlocked {
+			rv = sqlc.RuntimeVersion{}
+		}
+		rtCtx := runtimeVersionContextFromRow(rv)
+		prevResolved := domain.ParseMemberAgentVersions(inst.ResolvedAgentVersions)
 		nextResolved := maps.Clone(prevResolved)
 
 		candidates, err := tenantACPAgentsWithContext(ctx, q, inst.TenantID, rtCtx, prevResolved)
 		if err != nil || len(candidates) == 0 {
 			return err
 		}
+		var changes []map[string]any
 		for _, c := range candidates {
-			if c.recordedInvalid && hasPersisted {
-				if err := lifecycle.EmitInstanceWarning(ctx, q, persistedInst, map[string]any{
-					"code":             lifecycle.WarningAgentVersionChanged,
-					"agent":            c.agent.Key,
-					"previous_version": prevResolved[c.agent.Key],
-					"version":          c.version,
-					"reason":           domain.VersionWarningRecordedInvalidated,
-				}); err != nil {
-					return err
-				}
-			}
-			ok, reason := domain.ACPDelivery(domain.ACPDeliveryInput{
-				Key: c.agent.Key, Enabled: c.enabled, RuntimeFeatures: features, Version: c.version, Packages: c.packages,
-				RequiredProviderType: c.spec.ModelProviderType, ProviderTypes: providerTypes,
-			})
+			ok, reason := c.delivery(rv.Features, providerTypes)
 			if gw != nil && acpGatewayOnlyMissing(c.spec.ModelProviderType, ok, reason, gw.protocols) {
 				d.logger.WarnContext(ctx, "acp agent not delivered", "instance_id", inst.ID, "agent", c.agent.Key, "reason", lifecycle.WarningNoModelRoute)
 				if err := lifecycle.EmitInstanceWarning(ctx, q, inst,
@@ -134,6 +115,20 @@ func (d *ACPDelivery) instanceAgents(ctx context.Context, inst sqlc.AgentInstanc
 					return err
 				}
 				continue
+			}
+			if ok {
+				nextResolved[c.agent.Key] = c.version
+			} else if !c.enabled || reason == domain.ACPSkipNoVersion {
+				delete(nextResolved, c.agent.Key)
+			}
+			if c.recordedInvalid && prevResolved[c.agent.Key] != nextResolved[c.agent.Key] {
+				changes = append(changes, map[string]any{
+					"code":             lifecycle.WarningAgentVersionChanged,
+					"agent":            c.agent.Key,
+					"previous_version": prevResolved[c.agent.Key],
+					"version":          nextResolved[c.agent.Key],
+					"reason":           domain.VersionWarningRecordedInvalidated,
+				})
 			}
 			if !ok {
 				if reason == "" {
@@ -151,13 +146,10 @@ func (d *ACPDelivery) instanceAgents(ctx context.Context, inst sqlc.AgentInstanc
 				}
 				continue
 			}
-			if c.version != "" {
-				nextResolved[c.agent.Key] = c.version
-			}
 			out = append(out, d.agentOf(c))
 		}
 		if hasPersisted {
-			if err := persistResolvedAgentVersions(ctx, q, d.audit, inst, "acp", prevResolved, nextResolved); err != nil {
+			if err := persistResolvedAgentVersions(ctx, q, d.audit, inst, "acp", prevResolved, nextResolved, changes...); err != nil {
 				return err
 			}
 		}
@@ -187,36 +179,35 @@ type acpCandidate struct {
 	recordedInvalid bool
 }
 
-func tenantACPAgents(ctx context.Context, q *sqlc.Queries, tenantID string) ([]acpCandidate, error) {
-	return tenantACPAgentsWithContext(ctx, q, tenantID, runtimeVersionContext{}, nil)
+func (c acpCandidate) delivery(features, providerTypes []string) (bool, string) {
+	return domain.ACPDelivery(domain.ACPDeliveryInput{
+		Key: c.agent.Key, Enabled: c.enabled, RuntimeFeatures: features, Version: c.version, Packages: c.packages,
+		RequiredProviderType: c.spec.ModelProviderType, ProviderTypes: providerTypes,
+	})
 }
 
 func tenantACPAgentsWithContext(ctx context.Context, q *sqlc.Queries, tenantID string, rtCtx runtimeVersionContext, recorded map[string]string) ([]acpCandidate, error) {
-	agents, err := q.ListAgentDefinitions(ctx)
+	catalog, err := loadAgentDeliveryCatalog(ctx, q, tenantID, []sqlc.RuntimeCliOverride{})
 	if err != nil {
 		return nil, err
 	}
-	rows, err := q.ListTenantAgents(ctx, tenantID)
+	providers, err := q.ListTenantProviders(ctx, tenantID)
 	if err != nil {
 		return nil, err
 	}
-	byAgent := map[string]sqlc.TenantAgent{}
-	for _, r := range rows {
-		byAgent[r.AgentID] = r
-	}
-	tpRows, err := q.ListTenantProviders(ctx, tenantID)
-	if err != nil {
-		return nil, err
-	}
+	return catalog.resolveACPAgents(providers, rtCtx, recorded)
+}
+
+func (catalog agentDeliveryCatalog) resolveACPAgents(tpRows []sqlc.TenantProvider, rtCtx runtimeVersionContext, recorded map[string]string) ([]acpCandidate, error) {
 	tpByACP := map[string]sqlc.TenantProvider{}
 	for _, tp := range tpRows {
 		if tp.Driver == domain.ProviderDriverACPRegistry && tp.AcpKey != "" {
 			tpByACP[tp.AcpKey] = tp
 		}
 	}
-	var versions []sqlc.AgentVersion
+	versions := catalog.versions
 	var out []acpCandidate
-	for _, a := range agents {
+	for _, a := range catalog.agents {
 		if a.Kind != domain.AgentKindACP {
 			continue
 		}
@@ -227,21 +218,16 @@ func tenantACPAgentsWithContext(ctx context.Context, q *sqlc.Queries, tenantID s
 		if spec == nil {
 			continue
 		}
-		row, configured := byAgent[a.ID]
+		row, configured := catalog.byAgent[a.ID]
 		enabled := domain.TenantAgentEnabled(a.Kind, configured, row.Enabled)
 		if tp, ok := tpByACP[a.Key]; ok {
 			enabled = tp.Enabled
 		}
 		c := acpCandidate{agent: a, spec: *spec, enabled: enabled}
 		if c.enabled {
-			if versions == nil {
-				if versions, err = q.ListAllAgentVersions(ctx); err != nil {
-					return nil, err
-				}
-			}
 			policy, err := domain.ParseAgentVersionPolicy(a.VersionPolicy)
 			if err != nil {
-				policy = domain.DefaultAgentVersionPolicy()
+				return nil, fmt.Errorf("resolve ACP version policy for %s: %w", a.Key, err)
 			}
 			pinned := ""
 			if row.PinnedVersionID.Valid {
@@ -258,7 +244,7 @@ func tenantACPAgentsWithContext(ctx context.Context, q *sqlc.Queries, tenantID s
 				PinnedVersionID:   pinned,
 				Channel:           "stable",
 				RuntimeVersion:    rtCtx.version,
-				RuntimeConstraint: rtCtx.constraints[a.Key],
+				RuntimeConstraint: rtCtx.agentConstraint(a),
 				UpgradePolicy:     upgradePolicy,
 				RecordedVersion:   recorded[a.Key],
 			})

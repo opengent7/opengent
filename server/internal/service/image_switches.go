@@ -129,7 +129,7 @@ func (s *RuntimeRolloutService) restartForImage(ctx context.Context, candidate s
 		if err != nil || pending == nil || !pending.WhenIdle || inst.State != string(domain.StateRunning) {
 			return err
 		}
-		ready, err := pendingImageReady(ctx, q, inst, pending)
+		ready, err := pendingChangeApplies(ctx, q, inst)
 		if err != nil || !ready {
 			return err
 		}
@@ -158,25 +158,6 @@ func (s *RuntimeRolloutService) restartForImage(ctx context.Context, candidate s
 		return rerr
 	}
 	return txErr
-}
-
-func pendingImageReady(ctx context.Context, q *sqlc.Queries, inst sqlc.AgentInstance, pending *domain.PendingImage) (bool, error) {
-	if pending.CustomImageID == nil {
-		return true, nil
-	}
-	img, err := q.GetCustomImage(ctx, sqlc.GetCustomImageParams{TenantID: inst.TenantID, ID: *pending.CustomImageID})
-	if errors.Is(err, pgx.ErrNoRows) {
-		return false, nil
-	}
-	if err != nil {
-		return false, err
-	}
-	runtimeID := inst.RuntimeVersionID
-	if inst.PendingRuntimeVersionID.Valid {
-		runtimeID = inst.PendingRuntimeVersionID.String
-	}
-	_, _, ok, err := lifecycle.ImageBuildFor(ctx, q, inst, img, runtimeID)
-	return ok, err
 }
 
 type NodeSettingsSyncer struct {

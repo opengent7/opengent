@@ -25,6 +25,7 @@ import { ToggleGroup, ToggleGroupItem } from "~/components/ui/toggle-group";
 import { useCan } from "~/features/access/useCan";
 import { capKeys, mcpQuery } from "~/features/capabilities/api";
 import { AgentPicker, type AgentKind } from "~/features/capabilities/components/AgentPicker";
+import { McpNameWarning } from "~/features/capabilities/components/McpNameWarning";
 import {
   CapabilityDiscoverSection,
   type CustomMcpPrefill,
@@ -402,6 +403,7 @@ export function McpDialog({
     mode,
   };
 
+  const jsonServers = !initial && viewMode === "json" ? parseMcpJson(jsonText) : null;
   const valid =
     viewMode === "json"
       ? jsonText.trim() !== ""
@@ -922,6 +924,7 @@ export function McpDialog({
                 }}
               />
               <FieldDescription>{t("capabilities:mcp.jsonHelp")}</FieldDescription>
+              {jsonServers?.length === 1 && <McpNameWarning name={jsonServers[0]!.name || name} />}
             </Field>
             <AgentPicker
               tenant={tenant}
@@ -973,6 +976,7 @@ export function McpDialog({
                     value={name}
                     onChange={(e) => setName(e.target.value)}
                   />
+                  {!initial && <McpNameWarning name={name} />}
                 </Field>
                 <Field>
                   <FieldLabel htmlFor="mcp-description">

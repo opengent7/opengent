@@ -23,7 +23,7 @@ func TestNewBreakGlassGrantViewConvertsNullableColumns(t *testing.T) {
 	shanghai := time.FixedZone("CST", 8*3600)
 	created := time.Date(2026, 11, 18, 10, 0, 0, 0, shanghai)
 	row := sqlc.BreakGlassGrant{
-		ID: "bkg_1", TenantID: "tnt_1", ProjectID: "prj_1", InstanceID: "ins_1", OwnerID: "usr_1", RequesterID: "usr_2",
+		ID: accessTestGrantID, TenantID: "tnt_1", ProjectID: "prj_1", InstanceID: "ins_1", OwnerID: "usr_1", RequesterID: "usr_2",
 		Reason: "incident", DurationMinutes: 30, ApprovalMode: "owner_approval", Status: "pending", Kind: "break_glass",
 		CreatedAt: pgtype.Timestamptz{Time: created, Valid: true},
 	}
@@ -113,11 +113,11 @@ func projectTestRow(p sqlc.Project) pgx.Row {
 func TestBreakGlassConnectClientVersionAndControlledAccessV2(t *testing.T) {
 	now := time.Unix(1_800_000_000, 0).UTC()
 	runtimes := map[string]sqlc.RuntimeVersion{
-		"rtv_old": {ID: "rtv_old", Version: "v0.1.0", MinClientVersion: "1.0.0", ControlledAccessV2: false},
+		"rtv_old": {ID: "rtv_old", Version: "v0.1.0", MinClientVersion: "1.0.0", ControlledAccessV2: false, ControlledAccessV2Known: true},
 		"rtv_new": {ID: "rtv_new", Version: "v0.2.0", MinClientVersion: "2.0.0", ControlledAccessV2: true},
 	}
 	grant := sqlc.BreakGlassGrant{
-		ID:          "bkg_1",
+		ID:          accessTestGrantID,
 		TenantID:    "tnt_1",
 		ProjectID:   "prj_1",
 		InstanceID:  "ins_1",
@@ -142,9 +142,17 @@ func TestBreakGlassConnectClientVersionAndControlledAccessV2(t *testing.T) {
 	q := sqlc.New(mockQueryDB{
 		queryRow: func(query string, args ...any) pgx.Row {
 			switch {
+			case strings.Contains(query, "-- name: GetPlatformT3Policy "), strings.Contains(query, "-- name: GetTenantT3Policy "):
+				return allowRemotePolicyRow()
 			case strings.Contains(query, "-- name: GetBreakGlassGrant "):
 				return breakGlassGrantTestRow(grant)
-			case strings.Contains(query, "-- name: GetInstance "):
+			case strings.Contains(query, "-- name: GetActiveSessionUser "):
+				return loginTestRow()
+			case strings.Contains(query, "-- name: GetTenant "):
+				return funcRow{scan: func(dest ...any) error { *dest[3].(*string) = "active"; return nil }}
+			case strings.Contains(query, "-- name: GetMembership "):
+				return breakGlassQualificationMembershipRow("tnt_1", "usr_admin", authz.TenantAdmin, "active")
+			case strings.Contains(query, "-- name: GetInstanceForShare "):
 				return sandboxRenewInstanceRow{inst: inst}
 			case strings.Contains(query, "-- name: GetProject "):
 				return projectTestRow(proj)
@@ -155,7 +163,10 @@ func TestBreakGlassConnectClientVersionAndControlledAccessV2(t *testing.T) {
 				if !ok {
 					return instanceErrorRow{err: pgx.ErrNoRows}
 				}
-				return runtimeVersionTestRow{rv: rv}
+				return funcRow{scan: func(dest ...any) error {
+					*dest[19].(*bool) = rv.ControlledAccessV2Known
+					return (runtimeVersionTestRow{rv: rv}).Scan(dest...)
+				}}
 			default:
 				return instanceErrorRow{err: pgx.ErrNoRows}
 			}
@@ -164,11 +175,11 @@ func TestBreakGlassConnectClientVersionAndControlledAccessV2(t *testing.T) {
 
 	svc := NewBreakGlassService(instanceErrorStore{q: q}, nil, fixedClock(now), nil, nil, nil, nil)
 	ctx := tenant.With(
-		auth.WithIdentity(context.Background(), auth.Identity{UserID: "usr_admin"}),
+		auth.WithIdentity(context.Background(), auth.Identity{UserID: "usr_admin", SessionID: "ses_1"}),
 		tenant.Scope{TenantID: "tnt_1", Role: authz.TenantAdmin},
 	)
 
-	_, err := svc.Connect(WithClientVersion(ctx, "1.8.0"), "bkg_1", false)
+	_, err := svc.Connect(WithClientVersion(ctx, "1.8.0"), accessTestGrantID, false)
 	require.Error(t, err)
 	ae := errs.From(err)
 	assert.Equal(t, errs.CodeClientUpgradeRequired, ae.Code)
@@ -177,9 +188,13 @@ func TestBreakGlassConnectClientVersionAndControlledAccessV2(t *testing.T) {
 	assert.Equal(t, "2.0.0", ae.Details["min_client_version"])
 	assert.Equal(t, []string{"rtv_new"}, queriedRT)
 
-	assert.True(t, svc.runtimeSupportsControlledAccessV2(ctx, q, inst))
+	v2, err := runtimeRevocationSupport(ctx, q, inst)
+	require.NoError(t, err)
+	assert.True(t, v2)
 	staleSandbox := inst
 	staleSandbox.RuntimeVersionID = "rtv_new"
 	staleSandbox.SandboxRuntimeVersionID = pgtype.Text{String: "rtv_old", Valid: true}
-	assert.False(t, svc.runtimeSupportsControlledAccessV2(ctx, q, staleSandbox))
+	v2, err = runtimeRevocationSupport(ctx, q, staleSandbox)
+	require.NoError(t, err)
+	assert.False(t, v2)
 }

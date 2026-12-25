@@ -10,11 +10,13 @@ import (
 	"net/http/httptest"
 	"slices"
 	"strings"
+	"sync/atomic"
 	"testing"
 	"time"
 	"unicode/utf8"
 
 	authorizationv1 "k8s.io/api/authorization/v1"
+	rbacv1 "k8s.io/api/rbac/v1"
 	"k8s.io/client-go/rest"
 	"sigs.k8s.io/yaml"
 )
@@ -194,6 +196,7 @@ func TestRBACManifestGrantsEveryRequiredPermission(t *testing.T) {
 }
 
 func TestCheckListsMissingPermissions(t *testing.T) {
+	var clusterRevoked atomic.Bool
 	srv := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("Content-Type", "application/json")
 		switch {
@@ -207,6 +210,9 @@ func TestCheckListsMissingPermissions(t *testing.T) {
 			a := review.Spec.ResourceAttributes
 			missing := (a.Resource == "daemonsets" && a.Verb == "create") || (a.Resource == "statefulsets" && a.Verb == "delete")
 			review.Status.Allowed = !missing
+			if clusterRevoked.Load() {
+				review.Status.Allowed = a.Namespace == SystemNamespace
+			}
 			review.APIVersion, review.Kind = "authorization.k8s.io/v1", "SelfSubjectAccessReview"
 			_ = json.NewEncoder(w).Encode(review)
 		case strings.HasSuffix(r.URL.Path, "/storageclasses"):
@@ -233,6 +239,12 @@ func TestCheckListsMissingPermissions(t *testing.T) {
 	}
 	if len(res.StorageClasses) != 1 || res.RuntimeClasses[0] != "gvisor" {
 		t.Fatalf("classes: %+v", res)
+	}
+	clusterRevoked.Store(true)
+	revoked := Check(t.Context(), p.Config, time.Now())
+	if revoked.OK() || !slices.Contains(revoked.Missing, "create events") || !slices.Contains(revoked.Missing, "patch events") ||
+		!slices.Contains(revoked.Missing, "delete statefulsets.apps") || slices.Contains(revoked.Missing, "create daemonsets.apps in "+SystemNamespace) {
+		t.Fatalf("system Role must not mask a revoked ClusterRoleBinding: %+v", revoked)
 	}
 	bad, _ := Parse(Credential{Kind: CredentialToken, APIServer: "https://127.0.0.1:1", Token: "t", CAPEM: string(caPEM)}, false)
 	bad.Config.Timeout = 2 * time.Second
@@ -358,6 +370,94 @@ func manifestRules(t *testing.T, kind, name string) []manifestRule {
 		}
 	}
 	return out
+}
+
+func TestRBACManifestSeparatesTunnelAndReconciler(t *testing.T) {
+	for _, r := range manifestRules(t, "ClusterRole", TunnelServiceAccount) {
+		for _, resource := range []string{"*", "agentinstances/status", "agentinstances/finalizers", "persistentvolumeclaims", "statefulsets"} {
+			if slices.Contains(r.Resources, resource) {
+				t.Errorf("tunnel granted platform resource %s", resource)
+			}
+		}
+	}
+	var identity bool
+	for _, r := range manifestRules(t, "Role", TunnelServiceAccount) {
+		if !slices.Contains(r.Resources, "secrets") || !slices.Contains(r.Verbs, "get") && !slices.Contains(r.Verbs, "list") && !slices.Contains(r.Verbs, "watch") {
+			continue
+		}
+		if !slices.Equal(r.ResourceNames, []string{TunnelIdentity}) || !slices.Equal(r.Verbs, []string{"get", "patch"}) {
+			t.Errorf("tunnel can read credentials outside its identity: %+v", r)
+		}
+		identity = true
+	}
+	if !identity {
+		t.Fatal("tunnel cannot access its identity")
+	}
+	for resource, verbs := range map[string][]string{
+		"agentinstances/status":  {"get", "update", "patch"},
+		"persistentvolumeclaims": {"get", "list", "watch", "create", "patch"},
+		"statefulsets":           {"get", "list", "watch"},
+	} {
+		for _, verb := range verbs {
+			if !slices.ContainsFunc(RequiredPermissions(), func(p Permission) bool {
+				return p.Resource == resource && p.Verb == verb && p.Namespace == ""
+			}) {
+				t.Errorf("platform check omits %s %s", verb, resource)
+			}
+		}
+	}
+}
+
+func TestRBACManifestPlatformLeaderEventsAfterClusterRevocation(t *testing.T) {
+	const platform = "opengent-platform"
+	var bound, granted bool
+	for _, doc := range strings.Split(RBACManifest(), "\n---\n") {
+		var obj struct {
+			rbacv1.RoleBinding
+			Rules []manifestRule `json:"rules"`
+		}
+		if err := yaml.Unmarshal([]byte(doc), &obj); err != nil {
+			t.Fatal(err)
+		}
+		if obj.Name != platform {
+			continue
+		}
+		switch obj.Kind {
+		case "RoleBinding":
+			if obj.Namespace == SystemNamespace {
+				bound = obj.RoleRef == (rbacv1.RoleRef{APIGroup: rbacv1.GroupName, Kind: "Role", Name: platform}) &&
+					slices.Equal(obj.Subjects, []rbacv1.Subject{{Kind: "ServiceAccount", Namespace: SystemNamespace, Name: platform}})
+			}
+		case "Role":
+			for _, r := range obj.Rules {
+				if !slices.Contains(r.Resources, "events") && !slices.Contains(r.Resources, "*") {
+					continue
+				}
+				if obj.Namespace != SystemNamespace || !slices.Equal(r.APIGroups, []string{""}) ||
+					!slices.Equal(r.Resources, []string{"events"}) || len(r.ResourceNames) != 0 ||
+					!slices.Equal(r.Verbs, []string{"create", "patch"}) {
+					t.Errorf("unexpected event permission in %s: %+v", obj.Namespace, r)
+				}
+				granted = true
+			}
+		}
+	}
+	if !bound || !granted {
+		t.Fatalf("missing system Role for platform leader events: bound=%t granted=%t", bound, granted)
+	}
+}
+
+func TestPlatformEventCheckPreservesPreviousManifest(t *testing.T) {
+	var events []Permission
+	for _, p := range RequiredPermissions() {
+		if p.Resource == "events" {
+			events = append(events, p)
+		}
+	}
+	want := []Permission{{Resource: "events", Verb: "create"}, {Resource: "events", Verb: "patch"}}
+	if !slices.Equal(events, want) {
+		t.Fatalf("platform event checks = %v, want %v", events, want)
+	}
 }
 
 func TestRBACManifestLetsTheTunnelWriteOnlyTheRegistrySecret(t *testing.T) {

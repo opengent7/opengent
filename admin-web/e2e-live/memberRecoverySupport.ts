@@ -1,7 +1,7 @@
 import { randomUUID } from "node:crypto";
 import { readFileSync } from "node:fs";
 
-import { expect, type BrowserContext, type Page } from "@playwright/test";
+import { expect, type BrowserContext, type Locator, type Page } from "@playwright/test";
 
 /* eslint-disable no-await-in-loop -- Pagination, provider mutations, and quota cleanup depend on the preceding response. */
 
@@ -391,10 +391,67 @@ export class RecoveryAPI {
 
 export const composer = (page: Page) => page.locator('[contenteditable="true"]').first();
 export const instanceRow = (page: Page, id: string) => page.locator(`[data-instance-id="${id}"]`);
+export const accountButton = (page: Page, email: string) =>
+  page.getByRole("button", { name: email, exact: true });
 export const signInHeading = (page: Page) => page.getByRole("heading", { name: "登录 OpenGent" });
 export const busy = (page: Page) => page.getByText(/Working for|Thinking/).first();
 export const disconnected = (page: Page) =>
   page.getByText(/is (?:offline|reconnecting)|正在重连|连接已断开/i).first();
+
+export async function waitVisible(locator: Locator, timeout: number): Promise<boolean> {
+  return locator.waitFor({ state: "visible", timeout }).then(
+    () => true,
+    () => false,
+  );
+}
+
+export async function openCloudPopover(page: Page, email: string) {
+  const popup = page.locator("[data-slot=popover-popup]");
+  if (await popup.isVisible().catch(() => false)) return popup;
+  const trigger = accountButton(page, email);
+  await expect(trigger).toBeVisible({ timeout: 60_000 });
+  const capsule = page.locator("[data-opengent-cloud-capsule]");
+  await expect
+    .poll(
+      async () => {
+        if (await popup.isVisible().catch(() => false)) return true;
+        if (await capsule.isVisible().catch(() => false)) {
+          await capsule.click();
+          return await waitVisible(popup, 5_000);
+        }
+        if ((await trigger.getAttribute("aria-expanded")) === "true") {
+          await page.keyboard.press("Escape");
+          await page.waitForTimeout(200);
+        }
+        await trigger.click();
+        if (await waitVisible(capsule, 1_500)) {
+          await capsule.click();
+          return await waitVisible(popup, 5_000);
+        }
+        return false;
+      },
+      { timeout: 60_000, intervals: [500, 1_000, 1_500] },
+    )
+    .toBe(true);
+  await expect(popup).toBeVisible({ timeout: 30_000 });
+  return popup;
+}
+
+export function cloudPopoverRow(popover: ReturnType<Page["locator"]>, instanceName: string) {
+  return popover
+    .locator("div.flex.items-center.justify-between")
+    .filter({ has: popover.page().getByText(instanceName, { exact: true }) })
+    .first();
+}
+
+export async function confirmSignOut(page: Page, email: string) {
+  await accountButton(page, email).click();
+  await page.getByRole("menuitem", { name: "退出登录" }).click();
+  const confirmDialog = page.locator("[data-slot=alert-dialog-popup]");
+  if (await waitVisible(confirmDialog, 5_000)) {
+    await confirmDialog.getByRole("button", { name: "退出登录", exact: true }).click();
+  }
+}
 
 export async function closeClientPage(page: Page) {
   if (page.isClosed()) return;
@@ -405,14 +462,44 @@ export async function closeClientPage(page: Page) {
 
 export async function submitSignIn(page: Page, state: RecoveryState) {
   await expect(signInHeading(page)).toBeVisible({ timeout: 60_000 });
-  try {
-    await page.getByLabel("邮箱").fill(state.member_email);
-    await page.getByLabel("密码").fill(state.member_password);
-  } catch {
-    throw new Error("Could not fill member sign-in form (credentials omitted)");
-  }
-  await page.getByRole("button", { name: "登录", exact: true }).click();
-  await expect(page.getByText("我的实例", { exact: true })).toBeVisible({ timeout: 60_000 });
+  await expect
+    .poll(
+      async () => {
+        if (
+          await accountButton(page, state.member_email)
+            .isVisible()
+            .catch(() => false)
+        ) {
+          return true;
+        }
+        if (
+          !(await signInHeading(page)
+            .isVisible()
+            .catch(() => false))
+        )
+          return false;
+        const email = page.getByLabel("邮箱");
+        const password = page.getByLabel("密码");
+        if ((await email.inputValue().catch(() => "")) !== state.member_email) {
+          await email.fill(state.member_email).catch(() => {});
+        }
+        if ((await password.inputValue().catch(() => "")) !== state.member_password) {
+          await password.fill(state.member_password).catch(() => {});
+        }
+        if (
+          (await email.inputValue().catch(() => "")) === state.member_email &&
+          (await password.inputValue().catch(() => "")) === state.member_password
+        ) {
+          await page
+            .getByRole("button", { name: "登录", exact: true })
+            .click()
+            .catch(() => {});
+        }
+        return await waitVisible(accountButton(page, state.member_email), 5_000);
+      },
+      { timeout: 60_000, intervals: [500, 1_000] },
+    )
+    .toBe(true);
 }
 
 export async function signIn(context: BrowserContext, state: RecoveryState) {
@@ -422,25 +509,53 @@ export async function signIn(context: BrowserContext, state: RecoveryState) {
   return page;
 }
 
-export async function enter(page: Page, id: string) {
-  await instanceRow(page, id).click();
+export async function enter(page: Page, id: string, options: { name: string; email: string }) {
+  const legacyRow = instanceRow(page, id);
+  if (await legacyRow.isVisible().catch(() => false)) {
+    await legacyRow.click();
+  } else {
+    const popover = await openCloudPopover(page, options.email);
+    const row = cloudPopoverRow(popover, options.name);
+    await expect(row).toBeVisible({ timeout: 60_000 });
+    const actionBtn = row.getByRole("button", { name: /^(打开|唤醒|启动|Open|Wake|Start)$/ });
+    await expect(actionBtn).toBeVisible({ timeout: 60_000 });
+    await actionBtn.click();
+  }
   await expect(
     composer(page)
-      .or(page.getByRole("button", { name: "Start without a project" }))
+      .or(page.getByRole("button", { name: /^(Start without a project|不关联项目开始)$/ }))
       .first(),
   ).toBeVisible({ timeout: 180_000 });
 }
 
-export async function newWorkspace(page: Page) {
+export async function openAddProject(page: Page) {
+  const direct = page.getByRole("button", { name: /^(Add project|添加项目)$/ }).first();
+  if (await direct.isVisible().catch(() => false)) {
+    await direct.click();
+    return;
+  }
+  const nav = page.getByRole("navigation", { name: /^(会话|Threads)$/ }).first();
+  const scopeTrigger = nav.getByRole("combobox").nth(1);
+  await expect(scopeTrigger).toBeVisible({ timeout: 30_000 });
+  await scopeTrigger.click();
+  const addOption = page.getByRole("option", { name: /^(Add project|添加项目)$/ }).first();
+  await expect(addOption).toBeVisible({ timeout: 15_000 });
+  await addOption.click();
+}
+
+export async function newWorkspace(page: Page, environmentName?: string) {
   const name = `recovery-${randomUUID().slice(0, 8)}`;
-  await page
-    .getByRole("button", { name: /Add project|添加项目/ })
-    .first()
-    .click();
+  await openAddProject(page);
+  const dialog = page.getByRole("dialog", { name: /^(Command palette|命令面板)$/ });
+  if (environmentName) {
+    const envOption = dialog.getByRole("option").filter({ hasText: environmentName }).first();
+    if (await waitVisible(envOption, 3_000)) {
+      await envOption.click();
+    }
+  }
   await page.getByText("新建工作区", { exact: true }).click();
-  const dialog = page.getByRole("dialog", { name: "Command palette" });
-  await dialog.getByPlaceholder("Project name").fill(name);
-  const create = dialog.getByRole("button", { name: "Create (Enter)", exact: true });
+  await dialog.getByPlaceholder(/^(Project name|项目名称)$/).fill(name);
+  const create = dialog.getByRole("button", { name: /^(Create \(Enter\)|创建(?:\s*\(Enter\))?)$/ });
   await expect(create).toBeEnabled({ timeout: 30_000 });
   await create.click();
   try {
@@ -449,8 +564,12 @@ export async function newWorkspace(page: Page) {
     const shown = (await dialog.innerText().catch(() => "")).replace(/\s+/g, " ").slice(0, 300);
     throw new Error(`New workspace dialog stayed open: ${shown}`, { cause: error });
   }
-  if (!(await composer(page).isVisible()))
-    await page.getByRole("button", { name: `New thread in ${name}` }).click();
+  if (!(await composer(page).isVisible())) {
+    const newThread = page
+      .getByRole("button", { name: new RegExp(`(?:New thread in |新建会话).*${name}|^${name}`) })
+      .first();
+    if (await newThread.isVisible().catch(() => false)) await newThread.click();
+  }
   await expect(composer(page)).toBeVisible({ timeout: 30_000 });
   return name;
 }

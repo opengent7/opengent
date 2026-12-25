@@ -421,6 +421,8 @@ if [ "${E2E_M2:-}" = 1 ] || [ "${E2E_OBJECTSTORE:-}" = 1 ]; then
   compose exec -T -e MC_HOST_s="http://opengent:$secret@127.0.0.1:9000" objectstore mc mb -p s/opengent >/dev/null
 fi
 compose up -d "$BUILD_FLAG" --wait postgres mailpit registry server gateway
+echo "==> enabling environment-id rollout gate (D-118 / D-147)"
+compose exec -T server /usr/local/bin/opengent-server rollout environment-id complete
 if [ -n "$IMAGE_BUILDS" ]; then
   echo "==> starting the platform registry (custom image builds)"
   # 控制面首次启动生成令牌签名证书前，仓库会自动重试。

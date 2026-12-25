@@ -663,6 +663,24 @@ func benchE2E(c *client, s *e2eState, samples int, trigger, path, out string) er
 	return runBench(b, samples, trigger, out)
 }
 
+func ownerGatewaySession(c *client, member, tenant, id, instanceHost string) (string, opt, error) {
+	r := c.call(http.MethodPost, "/instances/"+id+"/gateway-tickets", nil, as(member, tenant))
+	if err := expect("gateway ticket", r, http.StatusCreated, ""); err != nil {
+		return "", nil, err
+	}
+	ticket := r.str("ticket")
+	r = c.do(http.MethodGet, "/_og/session?og_ticket="+url.QueryEscape(ticket)+"&return_to=%2F", nil, host(instanceHost))
+	if err := expect("establish og_gw", r, http.StatusFound, ""); err != nil {
+		return "", nil, err
+	}
+	for _, ck := range (&http.Response{Header: r.header}).Cookies() {
+		if ck.Name == "og_gw" && ck.Value != "" {
+			return ticket, header("Cookie", "og_gw="+ck.Value), nil
+		}
+	}
+	return "", nil, errors.New("og_gw cookie was not set")
+}
+
 func verify(c *client, s *e2eState, checkEgress, m1b bool) error {
 	admin, err := c.login(s.AdminEmail, s.AdminPassword)
 	if err != nil {
@@ -742,28 +760,10 @@ func verify(c *client, s *e2eState, checkEgress, m1b bool) error {
 	ih := envURL.Host
 
 	step("member reaches the runtime through the gateway with a one-time ticket and the og_gw cookie")
-	ticket := func() (string, error) {
-		r := c.call(http.MethodPost, "/instances/"+id+"/gateway-tickets", nil, as(member, s.Tenant))
-		return r.str("ticket"), expect("gateway ticket", r, http.StatusCreated, "")
-	}
-	t1, err := ticket()
+	t1, cookie, err := ownerGatewaySession(c, member, s.Tenant, id, ih)
 	if err != nil {
 		return err
 	}
-	r = c.do(http.MethodGet, "/_og/session?og_ticket="+url.QueryEscape(t1)+"&return_to=%2F", nil, host(ih))
-	if err := expect("establish og_gw", r, http.StatusFound, ""); err != nil {
-		return err
-	}
-	var session string
-	for _, ck := range (&http.Response{Header: r.header}).Cookies() {
-		if ck.Name == "og_gw" {
-			session = ck.Value
-		}
-	}
-	if session == "" {
-		return errors.New("og_gw cookie was not set")
-	}
-	cookie := header("Cookie", "og_gw="+session)
 	r = c.do(http.MethodGet, "/api/ping", nil, host(ih), cookie)
 	if err := expect("request through the gateway", r, http.StatusOK, ""); err != nil {
 		return err
@@ -805,12 +805,6 @@ func verify(c *client, s *e2eState, checkEgress, m1b bool) error {
 	}
 
 	if checkEgress {
-		if err := verifySecrets(c, member, s.Tenant, id); err != nil {
-			return err
-		}
-		if err := verifyCapabilities(c, admin, s.Tenant, id); err != nil {
-			return err
-		}
 		if err := verifyEgress(c, member, s.Tenant, id); err != nil {
 			return err
 		}
@@ -821,6 +815,15 @@ func verify(c *client, s *e2eState, checkEgress, m1b bool) error {
 			c: c, s: s, super: super, admin: admin, member: member, other: other,
 			instanceID: id, instanceHost: ih, ownerCookie: cookie,
 		}); err != nil {
+			return err
+		}
+	}
+
+	if checkEgress {
+		if err := verifySecrets(c, member, s.Tenant, id); err != nil {
+			return err
+		}
+		if err := verifyLegacyCapabilityRevocation(c, admin, member, s.Tenant, id); err != nil {
 			return err
 		}
 	}
@@ -892,7 +895,7 @@ func verifySecrets(c *client, member, tenant, instanceID string) error {
 	return expect("delete secret", c.call(http.MethodDelete, "/secrets/"+secretID, nil, as(member, tenant)), http.StatusNoContent, "")
 }
 
-func verifyCapabilities(c *client, admin, tenant, instanceID string) error {
+func verifyLegacyCapabilityRevocation(c *client, admin, member, tenant, instanceID string) error {
 	step("capabilities: a tenant skill and MCP server are delivered to the running instance")
 	r := c.call(http.MethodPost, "/skills", map[string]any{"scope": "tenant", "name": "e2e-review"}, as(admin, tenant))
 	if err := expect("create skill", r, http.StatusCreated, ""); err != nil {
@@ -943,19 +946,37 @@ func verifyCapabilities(c *client, admin, tenant, instanceID string) error {
 		return err
 	}
 	step("  ok: skill in ~/.claude/skills and ~/.codex/skills, MCP in ~/.claude.json and ~/.codex/config.toml")
-	for _, path := range []string{"/skills/" + skill, "/mcp-servers/" + mcp} {
-		if err := expect("delete "+path, c.call(http.MethodDelete, path, nil, as(admin, tenant)), http.StatusNoContent, ""); err != nil {
-			return err
-		}
+	if err := expect("delete skill", c.call(http.MethodDelete, "/skills/"+skill, nil, as(admin, tenant)), http.StatusNoContent, ""); err != nil {
+		return err
 	}
-	if err := wait("managed entries removed", 2*time.Minute, func() (bool, string) {
-		_, skillErr := cat("/home/agent/.claude/skills/e2e-review/SKILL.md")
-		cfg, _ := cat("/home/agent/.codex/config.toml")
-		return skillErr != nil && !strings.Contains(cfg, "e2e-fs"), "still present"
+	if err := wait("skill removed from Claude and Codex", 2*time.Minute, func() (bool, string) {
+		for _, dir := range []string{".claude", ".codex"} {
+			path := "/home/agent/" + dir + "/skills/e2e-review/SKILL.md"
+			cmd := osexec.Command("docker", "exec", "-u", "10001", "og-"+instanceID, "test", "!", "-e", path) //nolint:gosec // 测试工具，固定路径与实例 ID
+			if err := cmd.Run(); err != nil {
+				return false, path + ": " + err.Error()
+			}
+		}
+		return true, ""
 	}); err != nil {
 		return err
 	}
-	step("  ok: deleted entries are removed from the instance")
+	if out, err := cat("/home/agent/.codex/config.toml"); err != nil || !strings.Contains(out, "[mcp_servers.e2e-fs]") {
+		return errors.New("removing the skill also disrupted the MCP grant")
+	}
+	if err := expect("delete MCP", c.call(http.MethodDelete, "/mcp-servers/"+mcp, nil, as(admin, tenant)), http.StatusNoContent, ""); err != nil {
+		return err
+	}
+	if err := wait("legacy runtime stopped after MCP revocation", 2*time.Minute, func() (bool, string) {
+		state := c.call(http.MethodGet, "/instances/"+instanceID, nil, as(member, tenant)).str("state")
+		return state == "stopped", state
+	}); err != nil {
+		return err
+	}
+	if err := expect("revoked MCP blocks legacy access", c.call(http.MethodPost, "/instances/"+instanceID+":connect", nil, as(member, tenant)), http.StatusForbidden, "T3_POLICY_BLOCKED"); err != nil {
+		return err
+	}
+	step("  ok: skill removed and legacy runtime stopped and blocked after MCP revocation")
 	return nil
 }
 

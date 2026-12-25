@@ -1,3 +1,7 @@
+import {
+  isStaleSandboxRevision,
+  type SandboxRevision,
+} from "~/features/machines/sandboxCapabilities";
 import type { components } from "@opengent/sdk";
 import { useState } from "react";
 import { useTranslation } from "react-i18next";
@@ -20,6 +24,7 @@ export const PLATFORM_ENTRY_MIGRATIONS = [
 
 type PlatformEntryMigrationEditorProps = {
   tenant: string;
+  revision?: SandboxRevision;
   targetId: string;
   current: Migration;
 };
@@ -27,6 +32,7 @@ type PlatformEntryMigrationEditorProps = {
 export function PlatformEntryMigrationEditor({
   tenant,
   targetId,
+  revision,
   current,
 }: PlatformEntryMigrationEditorProps) {
   const { t } = useTranslation(["machines", "common"]);
@@ -36,7 +42,7 @@ export function PlatformEntryMigrationEditor({
       api.targets.update({
         path: { target: targetId },
         headers: tenantHeaders(tenant),
-        body: { platform_entry_migration: value },
+        body: { ...revision, platform_entry_migration: value },
       }),
     invalidate: [machineKeys.targets(tenant)],
     success: t("machines:sandbox.platformEntryMigrationSaved"),
@@ -58,7 +64,11 @@ export function PlatformEntryMigrationEditor({
           onChange={(v) => setValue(v as Migration)}
         />
         {value !== current ? (
-          <Button size="sm" disabled={save.isPending} onClick={() => save.mutate()}>
+          <Button
+            size="sm"
+            disabled={save.isPending || isStaleSandboxRevision(save.error)}
+            onClick={() => save.mutate()}
+          >
             {save.isPending ? <Spinner data-icon="inline-start" /> : null}
             {t("common:actions.save")}
           </Button>
@@ -67,7 +77,12 @@ export function PlatformEntryMigrationEditor({
       <FieldDescription>
         {t(`machines:sandbox.platformEntryMigrationHelp.${value}`)}
       </FieldDescription>
-      {save.error ? <ErrorAlert error={save.error} /> : null}
+      {save.error ? (
+        <ErrorAlert
+          error={save.error}
+          message={isStaleSandboxRevision(save.error) ? t("machines:sandbox.stale") : undefined}
+        />
+      ) : null}
     </Field>
   );
 }

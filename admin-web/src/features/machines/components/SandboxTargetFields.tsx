@@ -2,6 +2,7 @@ import type { components } from "@opengent/sdk";
 import { useState } from "react";
 import { useTranslation } from "react-i18next";
 
+import { isBuiltinDriver } from "~/features/machines/api";
 import { HelpTip } from "~/components/HelpTip";
 import { Badge } from "~/components/ui/badge";
 import { Button } from "~/components/ui/button";
@@ -24,7 +25,7 @@ import {
   hasLimits,
 } from "~/features/machines/sandboxCapabilities";
 
-type Driver = components["schemas"]["SandboxDriver"];
+export type Driver = components["schemas"]["SandboxDriver"];
 export type SandboxInput = {
   driver: Driver["driver"] | "";
   hosting: "self-hosted" | "saas";
@@ -40,6 +41,8 @@ export type SandboxInput = {
   projectId: string;
   platformRegion: string;
   sessionCap: string;
+  schema?: Driver["configuration_schema"];
+  extraOptions: Record<string, string>;
   sandboxUrlManual?: boolean;
 };
 
@@ -58,6 +61,7 @@ export const emptySandboxInput: SandboxInput = {
   projectId: "",
   platformRegion: "",
   sessionCap: "",
+  extraOptions: {},
   sandboxUrlManual: false,
 };
 
@@ -135,18 +139,33 @@ export function flattenSandboxOptions(drivers: Driver[]): SandboxPlatformOption[
 
 export function applyDriverSwitch(
   value: SandboxInput,
-  next: Pick<Driver, "driver" | "hosting">,
+  next: Pick<Driver, "driver" | "hosting" | "configuration_schema">,
 ): Partial<SandboxInput> {
   const nextHosting =
     next.driver === value.driver && next.hosting.includes(value.hosting)
       ? value.hosting
       : (next.hosting[0] ?? "self-hosted");
   const defaults = nextHosting === "saas" ? saasDefaults[next.driver] : undefined;
+  const usesTrafficUrl =
+    next.configuration_schema?.uses_traffic_url ?? usesSandboxTrafficUrl(next.driver);
+  const supportsCap =
+    next.configuration_schema?.supports_session_cap ?? supportsSessionCap(next.driver);
   return {
     driver: next.driver,
+    schema: next.configuration_schema,
+    ...(next.driver !== value.driver
+      ? {
+          teamId: "",
+          projectId: "",
+          platformRegion: "",
+          sessionCap: "",
+          egressPolicy: "sandbox" as const,
+        }
+      : {}),
     hosting: nextHosting,
-    ...(nextHosting === "saas" || !usesSandboxTrafficUrl(next.driver) ? { sandboxUrl: "" } : {}),
-    ...(!supportsSessionCap(next.driver) ? { sessionCap: "" } : {}),
+    ...(nextHosting === "saas" || !usesTrafficUrl ? { sandboxUrl: "" } : {}),
+    ...(!supportsCap ? { sessionCap: "" } : {}),
+    ...(next.driver !== value.driver ? { extraOptions: {} } : {}),
     ...(value.endpoint === "" || defaultEndpoints.has(value.endpoint)
       ? { endpoint: defaults?.endpoint ?? "" }
       : {}),
@@ -161,11 +180,13 @@ export function applyDriverSwitch(
 
 export function applyPlatformChoice(
   value: SandboxInput,
-  opt: Pick<SandboxPlatformOption, "driver" | "hosting">,
+  opt: Pick<SandboxPlatformOption, "driver" | "hosting"> &
+    Partial<Pick<SandboxPlatformOption, "meta">>,
 ): SandboxInput {
   const defaults = opt.hosting === "saas" ? saasDefaults[opt.driver] : undefined;
   const sameChoice = value.driver === opt.driver && value.hosting === opt.hosting;
-  if (sameChoice) return value;
+  if (sameChoice && JSON.stringify(value.schema) === JSON.stringify(opt.meta?.configuration_schema))
+    return value;
   const keepCustomEndpoint =
     opt.hosting === "self-hosted" &&
     value.hosting === "self-hosted" &&
@@ -175,6 +196,7 @@ export function applyPlatformChoice(
   return {
     ...value,
     driver: opt.driver,
+    schema: opt.meta?.configuration_schema,
     hosting: opt.hosting,
     endpoint:
       opt.hosting === "saas"
@@ -187,11 +209,12 @@ export function applyPlatformChoice(
     region: opt.hosting === "saas" ? (defaults?.region ?? "") : "",
     dataProcessor: opt.hosting === "saas" ? (defaults?.dataProcessor ?? "") : "",
     acknowledged: false,
-    sessionCap: supportsSessionCap(opt.driver) ? value.sessionCap : "",
+    sessionCap: "",
     egressPolicy: opt.driver === "opensandbox" ? value.egressPolicy : "sandbox",
     teamId: opt.driver === "vercel" ? value.teamId : "",
     projectId: opt.driver === "vercel" ? value.projectId : "",
-    platformRegion: opt.driver === "vercel" || opt.driver === "daytona" ? value.platformRegion : "",
+    platformRegion: "",
+    extraOptions: {},
   };
 }
 
@@ -350,7 +373,85 @@ export function secureOrPrivate(raw: string): boolean {
   return isPrivateOrLoopbackIPv4(u.hostname) || isPrivateOrLoopbackIPv6(u.hostname);
 }
 
-export function sandboxInputValid(v: SandboxInput): boolean {
+type OptionSpec = components["schemas"]["SandboxDriverOption"];
+
+const optionFields = {
+  team_id: "teamId",
+  project_id: "projectId",
+  region: "platformRegion",
+  session_cap: "sessionCap",
+} as const;
+
+function optionField(spec: OptionSpec) {
+  if (spec.storage === "options" && Object.hasOwn(optionFields, spec.key)) {
+    return optionFields[spec.key as keyof typeof optionFields];
+  }
+}
+
+function optionValue(v: SandboxInput, spec: OptionSpec) {
+  const field = optionField(spec);
+  return field
+    ? v[field]
+    : Object.hasOwn(v.extraOptions, spec.key)
+      ? v.extraOptions[spec.key]!
+      : "";
+}
+
+function optionValid(spec: OptionSpec, raw: string) {
+  if (!raw) return !spec.required;
+  if (!raw.trim() || /\p{Cc}/u.test(raw) || [...raw].length > Math.min(100, spec.max_length))
+    return false;
+  if (spec.format === "identifier") return optionPattern.test(raw);
+  if (spec.format === "duration") return sessionCapValid(raw);
+  return spec.format === "text";
+}
+
+export function sandboxOptions(v: SandboxInput, editing = false) {
+  const options: components["schemas"]["SandboxTargetOptions"] = {};
+  const extra: Record<string, string> = {};
+  if (v.schema) {
+    for (const spec of v.schema.option_specs) {
+      const raw = optionValue(v, spec);
+      if (
+        spec.storage === "extra_options" &&
+        (raw || (editing && Object.hasOwn(v.extraOptions, spec.key)))
+      )
+        extra[spec.key] = raw;
+      if (optionField(spec) && raw) Object.assign(options, { [spec.key]: raw });
+    }
+  } else if (v.driver === "vercel") Object.assign(options, vercelOptions(v));
+  else if (v.driver === "daytona" && v.platformRegion) options.region = v.platformRegion;
+  if ((v.schema?.supports_session_cap ?? supportsSessionCap(v.driver)) && v.sessionCap)
+    options.session_cap = v.sessionCap;
+  return {
+    ...(editing || Object.keys(options).length ? { options } : {}),
+    ...(Object.keys(extra).length ? { extra_options: extra } : {}),
+  };
+}
+
+export function sandboxTransportError(v: SandboxInput) {
+  const builtin = isBuiltinDriver(v.driver);
+  if (!builtin && !v.schema) return "sandbox.schemaUnavailable";
+  const httpsOnly = !builtin || (v.schema?.saas_requires_https ?? saasOnly(v.driver));
+  if (v.hosting === "saas" && httpsOnly)
+    return v.endpoint.startsWith("https://") ? null : "sandbox.httpsOnly";
+  if (v.schema?.private_http_allowed ?? usesSandboxTrafficUrl(v.driver))
+    return secureOrPrivate(v.endpoint) && secureOrPrivate(v.sandboxUrl)
+      ? null
+      : "sandbox.plainHttp";
+  if (
+    !builtin &&
+    (!v.endpoint.startsWith("https://") || (v.sandboxUrl && !v.sandboxUrl.startsWith("https://")))
+  )
+    return "sandbox.httpsOnly";
+  return null;
+}
+
+export function sandboxTransportValid(v: SandboxInput) {
+  return sandboxTransportError(v) === null;
+}
+
+export function sandboxInputValid(v: SandboxInput, driver?: Driver): boolean {
   const n = Number(v.maxConcurrency);
   if (
     v.driver === "" ||
@@ -362,18 +463,17 @@ export function sandboxInputValid(v: SandboxInput): boolean {
   ) {
     return false;
   }
-  if (
-    usesSandboxTrafficUrl(v.driver) &&
-    (!secureOrPrivate(v.endpoint) || !secureOrPrivate(v.sandboxUrl))
-  ) {
-    return false;
-  }
-  if (saasOnly(v.driver) && !v.endpoint.startsWith("https://")) return false;
+  if (!sandboxTransportValid(v)) return false;
+  if (driver && driver.driver !== v.driver) return false;
+  if (v.schema?.option_specs.some((spec) => !optionValid(spec, optionValue(v, spec)))) return false;
   if (v.driver === "vercel" && !vercelOptionsValid(v)) return false;
   if (v.driver === "daytona" && v.platformRegion !== "" && !optionPattern.test(v.platformRegion)) {
     return false;
   }
-  if (supportsSessionCap(v.driver) && !sessionCapValid(v.sessionCap)) {
+  if (
+    (v.schema?.supports_session_cap ?? supportsSessionCap(v.driver)) &&
+    !sessionCapValid(v.sessionCap)
+  ) {
     return false;
   }
   return (
@@ -390,7 +490,10 @@ export function sandboxAdvancedHasErrors(v: SandboxInput): boolean {
   if (v.driver === "") return false;
   const n = Number(v.maxConcurrency);
   if (!Number.isInteger(n) || n < 1 || n > 10000) return true;
-  if (supportsSessionCap(v.driver) && !sessionCapValid(v.sessionCap)) {
+  if (
+    (v.schema?.supports_session_cap ?? supportsSessionCap(v.driver)) &&
+    !sessionCapValid(v.sessionCap)
+  ) {
     return true;
   }
   if (
@@ -400,12 +503,7 @@ export function sandboxAdvancedHasErrors(v: SandboxInput): boolean {
   ) {
     return true;
   }
-  if (v.hosting === "saas") {
-    if (!sandboxUrlSyntaxValid(v.endpoint)) return true;
-    if (saasOnly(v.driver) && !v.endpoint.startsWith("https://")) return true;
-    if (usesSandboxTrafficUrl(v.driver) && !secureOrPrivate(v.endpoint)) return true;
-  }
-  return false;
+  return v.hosting === "saas" && (!sandboxUrlSyntaxValid(v.endpoint) || !sandboxTransportValid(v));
 }
 
 export function sandboxBody(v: SandboxInput): components["schemas"]["SandboxTargetInput"] {
@@ -413,19 +511,18 @@ export function sandboxBody(v: SandboxInput): components["schemas"]["SandboxTarg
     driver: v.driver as Driver["driver"],
     hosting: v.hosting,
     endpoint: v.endpoint.trim(),
-    ...(usesSandboxTrafficUrl(v.driver) && v.hosting !== "saas" && v.sandboxUrl !== ""
+    ...((v.schema?.uses_traffic_url ?? usesSandboxTrafficUrl(v.driver)) &&
+    v.hosting !== "saas" &&
+    v.sandboxUrl !== ""
       ? { sandbox_url: v.sandboxUrl.trim() }
       : {}),
-    egress_policy: v.driver === "opensandbox" ? v.egressPolicy : "sandbox",
+    egress_policy:
+      (v.schema?.allows_cluster_egress ?? v.driver === "opensandbox") && v.hosting === "self-hosted"
+        ? v.egressPolicy
+        : "sandbox",
     platform_entry: v.platformEntry,
     max_concurrency: Number(v.maxConcurrency),
-    ...(v.driver === "vercel" ? { options: vercelOptions(v) } : {}),
-    ...(v.driver === "daytona" && v.platformRegion !== ""
-      ? { options: { region: v.platformRegion } }
-      : {}),
-    ...(supportsSessionCap(v.driver) && v.sessionCap !== ""
-      ? { options: { session_cap: v.sessionCap } }
-      : {}),
+    ...sandboxOptions(v),
     ...(v.hosting === "saas"
       ? {
           region: v.region.trim(),
@@ -434,6 +531,75 @@ export function sandboxBody(v: SandboxInput): components["schemas"]["SandboxTarg
         }
       : {}),
   };
+}
+
+export function DynamicDriverOptions({
+  driver,
+  value,
+  addressingLocked,
+  disabled,
+  onChange,
+}: {
+  driver: Driver | undefined;
+  addressingLocked?: boolean;
+  value: SandboxInput;
+  disabled?: boolean;
+  onChange: (patch: Partial<SandboxInput>) => void;
+}) {
+  const { t } = useTranslation("machines");
+  const specs = (driver?.configuration_schema?.option_specs ?? []).filter(
+    (spec) =>
+      spec.storage === "extra_options" ||
+      (optionField(spec) &&
+        spec.key !== "session_cap" &&
+        value.driver !== "vercel" &&
+        value.driver !== "daytona"),
+  );
+  if (specs.length === 0) return null;
+  return (
+    <div className="flex flex-col gap-3 rounded-md border bg-muted/20 p-3">
+      <p className="text-xs font-medium">{t("sandbox.driverOptions")}</p>
+      {specs.map((spec) => {
+        const id = "sandbox-driver-option-" + spec.key.replace(/[^A-Za-z0-9_-]/g, "-");
+        const raw = optionValue(value, spec);
+        const field = optionField(spec);
+        const invalid = !optionValid(spec, raw);
+        return (
+          <Field key={spec.key} data-invalid={invalid || undefined}>
+            <FieldLabel htmlFor={id}>
+              {spec.label || spec.key}
+              {spec.required ? <span className="text-destructive"> *</span> : null}
+            </FieldLabel>
+            <Input
+              id={id}
+              aria-required={spec.required}
+              aria-describedby={invalid ? id + "-error" : id + "-hint"}
+              disabled={disabled || (addressingLocked && spec.addressing)}
+              value={raw}
+              aria-invalid={invalid}
+              onChange={(event) =>
+                onChange(
+                  field
+                    ? { [field]: event.target.value }
+                    : { extraOptions: { ...value.extraOptions, [spec.key]: event.target.value } },
+                )
+              }
+            />
+            <FieldDescription id={id + "-hint"}>
+              {spec.required
+                ? t("sandbox.driverOptionRequired")
+                : t("sandbox.driverOptionOptional")}
+            </FieldDescription>
+            {invalid ? (
+              <FieldError id={id + "-error"}>
+                {t("sandbox.driverOptionMissing", { format: spec.format, max: spec.max_length })}
+              </FieldError>
+            ) : null}
+          </Field>
+        );
+      })}
+    </div>
+  );
 }
 
 type SandboxTargetFieldsProps = {
@@ -458,7 +624,11 @@ export function SandboxTargetFields({
   const { t, i18n } = useTranslation("machines");
   const options = flattenSandboxOptions(drivers);
   const selectedKey = value.driver ? `${value.driver}:${value.hosting}` : "";
-  const selectedOption = options.find((o) => o.key === selectedKey);
+  const selectedOption = options.find(
+    (o) =>
+      o.key === selectedKey &&
+      JSON.stringify(o.meta.configuration_schema) === JSON.stringify(value.schema),
+  );
   const optionLabel = (opt: SandboxPlatformOption) => {
     const apiDisplayName = opt.meta.display_name?.trim();
     if (apiDisplayName) {
@@ -493,14 +663,11 @@ export function SandboxTargetFields({
         (value.sandboxUrl === "" || value.sandboxUrl === endpointInfo.suggestedSandboxUrl)));
 
   const showTrafficInput =
-    usesSandboxTrafficUrl(value.driver) &&
+    (value.schema?.uses_traffic_url ?? usesSandboxTrafficUrl(value.driver)) &&
     value.hosting !== "saas" &&
     (value.driver !== "cubesandbox" || !cubeAutoTraffic);
 
-  const plainHttp =
-    usesSandboxTrafficUrl(value.driver) &&
-    /^https?:\/\/\S+$/.test(value.endpoint) &&
-    (!secureOrPrivate(value.endpoint) || !secureOrPrivate(value.sandboxUrl));
+  const transportError = value.endpoint && sandboxTransportError(value);
 
   const saasHasMeta = value.region.trim() !== "" && value.dataProcessor.trim() !== "";
   const showSaasMetaInputs = value.hosting === "saas" && (!saasHasMeta || editingSaasMeta);
@@ -553,7 +720,7 @@ export function SandboxTargetFields({
           className="flex-wrap"
           aria-label={t("sandbox.platform")}
           disabled={disabled}
-          value={selectedKey ? [selectedKey] : []}
+          value={selectedOption ? [selectedKey] : []}
           onValueChange={(v) => {
             if (v[0]) handlePlatformChange(v[0]);
           }}
@@ -585,11 +752,23 @@ export function SandboxTargetFields({
           </FieldDescription>
         ) : null}
       </Field>
+      <DynamicDriverOptions
+        driver={selectedOption?.meta}
+        value={value}
+        disabled={disabled}
+        onChange={set}
+      />
 
+      {value.driver && !selectedOption ? (
+        <p role="alert">{t("sandbox.selectionLost", { driver: value.driver })}</p>
+      ) : null}
+      {value.schema?.requires_public_entry ? (
+        <FieldDescription>{t("sandbox.publicEntry")}</FieldDescription>
+      ) : null}
       {selectedOption ? (
         <>
           {value.hosting === "self-hosted" ? (
-            <Field data-invalid={plainHttp || undefined}>
+            <Field data-invalid={transportError ? true : undefined}>
               <FieldLabel htmlFor="sandbox-endpoint">{t("sandbox.endpoint")}</FieldLabel>
               <Input
                 id="sandbox-endpoint"
@@ -600,7 +779,7 @@ export function SandboxTargetFields({
                 value={value.endpoint}
                 onChange={(e) => handleEndpointChange(e.target.value)}
               />
-              {plainHttp ? <FieldError>{t("sandbox.plainHttp")}</FieldError> : null}
+              {transportError ? <FieldError>{t(transportError)}</FieldError> : null}
               {value.driver === "cubesandbox" && cubeAutoTraffic && endpointInfo.valid ? (
                 <div className="flex items-center gap-2 text-xs text-muted-foreground">
                   <span>{t("sandbox.sandboxUrlSameAsApi")}</span>
@@ -832,15 +1011,11 @@ export function SandboxAdvancedFields({
   const { t } = useTranslation("machines");
   if (!value.driver) return null;
   const set = (patch: Partial<SandboxInput>) => onChange({ ...value, ...patch });
-  const plainHttp =
-    value.hosting === "saas" &&
-    usesSandboxTrafficUrl(value.driver) &&
-    /^https?:\/\/\S+$/.test(value.endpoint) &&
-    !secureOrPrivate(value.endpoint);
+  const transportError = value.endpoint && sandboxTransportError(value);
   return (
     <FieldGroup>
       {value.hosting === "saas" ? (
-        <Field data-invalid={plainHttp || undefined}>
+        <Field data-invalid={transportError ? true : undefined}>
           <FieldLabel htmlFor="sandbox-endpoint-adv">{t("sandbox.endpoint")}</FieldLabel>
           <Input
             id="sandbox-endpoint-adv"
@@ -851,7 +1026,7 @@ export function SandboxAdvancedFields({
             value={value.endpoint}
             onChange={(e) => set({ endpoint: e.target.value.trim() })}
           />
-          {plainHttp ? <FieldError>{t("sandbox.plainHttp")}</FieldError> : null}
+          {transportError ? <FieldError>{t(transportError)}</FieldError> : null}
         </Field>
       ) : null}
       {value.driver === "vercel" ? (
@@ -893,7 +1068,7 @@ export function SandboxAdvancedFields({
           />
         </Field>
       ) : null}
-      {supportsSessionCap(value.driver) ? (
+      {(value.schema?.supports_session_cap ?? supportsSessionCap(value.driver)) ? (
         <Field>
           <div className="flex items-center gap-1.5">
             <FieldLabel htmlFor="sandbox-session-cap">
@@ -920,7 +1095,8 @@ export function SandboxAdvancedFields({
           ) : null}
         </Field>
       ) : null}
-      {value.driver === "opensandbox" ? (
+      {(value.schema?.allows_cluster_egress ?? value.driver === "opensandbox") &&
+      value.hosting === "self-hosted" ? (
         <Field>
           <div className="flex items-center gap-1.5">
             <FieldLabel>{t("sandbox.egressPolicy")}</FieldLabel>

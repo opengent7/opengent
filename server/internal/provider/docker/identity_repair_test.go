@@ -1,28 +1,18 @@
 package docker
 
 import (
-	"archive/tar"
-	"encoding/base64"
+	"encoding/binary"
 	"encoding/json"
+	"errors"
+	"fmt"
 	"io"
 	"net/http"
-	"os"
+	"slices"
 	"strings"
-	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
-
-	"github.com/moby/moby/api/types/container"
 )
-
-func encodePathStatHeader(t *testing.T, st container.PathStat) string {
-	t.Helper()
-	b, err := json.Marshal(st)
-	if err != nil {
-		t.Fatal(err)
-	}
-	return base64.StdEncoding.EncodeToString(b)
-}
 
 func TestSpecHashExcludesTransientCredentialsAndRepairFlag(t *testing.T) {
 	base := Spec{
@@ -50,225 +40,6 @@ func TestSpecHashExcludesTransientCredentialsAndRepairFlag(t *testing.T) {
 	changedReal.Image = "reg/runtime:v2"
 	if specHash(base) == specHash(changedReal) {
 		t.Fatal("specHash must change when Image changes")
-	}
-}
-
-func TestEnsureStripsTunnelTokenFromEnvAndDeliversViaTarFile(t *testing.T) {
-	var (
-		mu             sync.Mutex
-		createdEnv     []string
-		identityChecks int
-		deliveredToken string
-		deliveredMode  int64
-		deliveredUID   int
-		deliveredGID   int
-	)
-	p := testProvider(t, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		path := strings.TrimPrefix(r.URL.Path, "/v1.52")
-		mu.Lock()
-		defer mu.Unlock()
-		switch {
-		case r.Method == http.MethodGet && path == "/networks/og-tnt_1":
-			w.Header().Set("Content-Type", "application/json")
-			_, _ = w.Write([]byte(`{"Name":"og-tnt_1","IPAM":{"Config":[]}}`))
-		case r.Method == http.MethodGet && strings.HasPrefix(path, "/volumes/"):
-			w.Header().Set("Content-Type", "application/json")
-			_, _ = w.Write([]byte(`{"Name":"vol"}`))
-		case r.Method == http.MethodGet && strings.HasPrefix(path, "/images/"):
-			w.Header().Set("Content-Type", "application/json")
-			_, _ = w.Write([]byte(`{"Id":"sha256:img"}`))
-		case r.Method == http.MethodGet && path == "/containers/og-ins_file/json":
-			w.WriteHeader(http.StatusNotFound)
-			_, _ = w.Write([]byte(`{"message":"not found"}`))
-		case r.Method == http.MethodGet && path == "/containers/cid_new/json":
-			w.Header().Set("Content-Type", "application/json")
-			_, _ = w.Write([]byte(`{"Id":"cid_new","State":{"Running":true,"Status":"running"}}`))
-		case r.Method == http.MethodPost && path == "/containers/create":
-			var body struct {
-				Env []string `json:"Env"`
-			}
-			_ = json.NewDecoder(r.Body).Decode(&body)
-			createdEnv = body.Env
-			w.Header().Set("Content-Type", "application/json")
-			w.WriteHeader(http.StatusCreated)
-			_, _ = w.Write([]byte(`{"Id":"cid_new"}`))
-		case r.Method == http.MethodPost && path == "/containers/cid_new/start":
-			w.WriteHeader(http.StatusNoContent)
-		case r.Method == http.MethodHead && path == "/containers/cid_new/archive":
-			qPath := r.URL.Query().Get("path")
-			switch qPath {
-			case runtimeIdentityDir:
-				identityChecks++
-				if identityChecks < 2 {
-					w.WriteHeader(http.StatusNotFound)
-					return
-				}
-				w.Header().Set("X-Docker-Container-Path-Stat", encodePathStatHeader(t, container.PathStat{Name: "identity", Mode: os.ModeDir | 0o700}))
-				w.WriteHeader(http.StatusOK)
-			case runtimeIdentityNeeds, runtimeIdentityCert:
-				w.WriteHeader(http.StatusNotFound)
-			default:
-				w.WriteHeader(http.StatusNotFound)
-			}
-		case r.Method == http.MethodPut && path == "/containers/cid_new/archive":
-			if r.URL.Query().Get("path") != runtimeIdentityDir {
-				t.Errorf("unexpected copy path %q", r.URL.Query().Get("path"))
-			}
-			tr := tar.NewReader(r.Body)
-			hdr, err := tr.Next()
-			if err != nil {
-				t.Errorf("read tar header: %v", err)
-				w.WriteHeader(http.StatusInternalServerError)
-				return
-			}
-			data, _ := io.ReadAll(tr)
-			deliveredToken = string(data)
-			deliveredMode = hdr.Mode
-			deliveredUID = hdr.Uid
-			deliveredGID = hdr.Gid
-			w.WriteHeader(http.StatusOK)
-		default:
-			t.Errorf("unexpected Docker request: %s %s", r.Method, r.URL.String())
-			w.WriteHeader(http.StatusNotFound)
-		}
-	}), Options{})
-	p.identityWaitInitial = 5 * time.Millisecond
-	p.identityWaitMax = 10 * time.Millisecond
-	p.identityWaitTimeout = time.Second
-
-	cid, err := p.EnsureWithID(t.Context(), Spec{
-		InstanceID: "ins_file",
-		TenantID:   "tnt_1",
-		Image:      "reg/runtime:v1",
-		Env:        map[string]string{"OPENGENT_TUNNEL_TOKEN": "secret-tok-1", "KEEP": "1"},
-	})
-	if err != nil {
-		t.Fatalf("EnsureWithID: %v", err)
-	}
-	if cid != "cid_new" {
-		t.Fatalf("cid = %q", cid)
-	}
-	for _, kv := range createdEnv {
-		if strings.HasPrefix(kv, "OPENGENT_TUNNEL_TOKEN=") {
-			t.Fatalf("OPENGENT_TUNNEL_TOKEN leaked into ContainerCreate.Config.Env: %v", createdEnv)
-		}
-	}
-	foundDelivery := false
-	for _, kv := range createdEnv {
-		if kv == "OPENGENT_TUNNEL_TOKEN_DELIVERY=file" {
-			foundDelivery = true
-		}
-	}
-	if !foundDelivery {
-		t.Fatalf("missing OPENGENT_TUNNEL_TOKEN_DELIVERY=file in %v", createdEnv)
-	}
-	if deliveredToken != "secret-tok-1" || deliveredMode != 0o600 || deliveredUID != 10002 || deliveredGID != 10002 {
-		t.Fatalf("delivered token=%q mode=%#o uid=%d gid=%d", deliveredToken, deliveredMode, deliveredUID, deliveredGID)
-	}
-}
-
-func TestInPlaceIdentityRepairZeroRemoveAndDeliverToken(t *testing.T) {
-	var (
-		mu          sync.Mutex
-		delivered   string
-		forbiddenOp string
-	)
-	p := testProvider(t, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		path := strings.TrimPrefix(r.URL.Path, "/v1.52")
-		mu.Lock()
-		defer mu.Unlock()
-		switch {
-		case r.Method == http.MethodGet && path == "/containers/og-ins_rep/json":
-			w.Header().Set("Content-Type", "application/json")
-			_, _ = w.Write([]byte(`{
-				"Id":"cid_existing",
-				"State":{"Running":true,"Status":"running"},
-				"Config":{"Labels":{"opengent.managed":"true","opengent.instance_id":"ins_rep","opengent.tenant_id":"tnt_1","opengent.spec_hash":"stale-different"}}
-			}`))
-		case r.Method == http.MethodHead && path == "/containers/cid_existing/archive":
-			switch r.URL.Query().Get("path") {
-			case runtimeIdentityDir:
-				w.Header().Set("X-Docker-Container-Path-Stat", encodePathStatHeader(t, container.PathStat{Name: "identity", Mode: os.ModeDir | 0o700}))
-				w.WriteHeader(http.StatusOK)
-			case runtimeIdentityNeeds:
-				w.Header().Set("X-Docker-Container-Path-Stat", encodePathStatHeader(t, container.PathStat{Name: ".needs-token", Mode: 0o600}))
-				w.WriteHeader(http.StatusOK)
-			default:
-				w.WriteHeader(http.StatusNotFound)
-			}
-		case r.Method == http.MethodPut && path == "/containers/cid_existing/archive":
-			tr := tar.NewReader(r.Body)
-			_, _ = tr.Next()
-			b, _ := io.ReadAll(tr)
-			delivered = string(b)
-			w.WriteHeader(http.StatusOK)
-		default:
-			forbiddenOp = r.Method + " " + path
-			w.WriteHeader(http.StatusInternalServerError)
-		}
-	}), Options{})
-
-	cid, err := p.EnsureWithID(t.Context(), Spec{
-		InstanceID:            "ins_rep",
-		TenantID:              "tnt_1",
-		Image:                 "different-image-ignored",
-		InPlaceIdentityRepair: true,
-		Env:                   map[string]string{"OPENGENT_TUNNEL_TOKEN": "repair-tok"},
-	})
-	if err != nil {
-		t.Fatalf("in-place repair EnsureWithID: %v", err)
-	}
-	if forbiddenOp != "" {
-		t.Fatalf("in-place repair called forbidden Docker API: %s", forbiddenOp)
-	}
-	if cid != "cid_existing" {
-		t.Fatalf("cid = %q, want cid_existing", cid)
-	}
-	if delivered != "repair-tok" {
-		t.Fatalf("delivered = %q, want repair-tok", delivered)
-	}
-}
-
-func TestListAndStatusNeedsTokenParity(t *testing.T) {
-	needsTokenPresent := true
-	p := testProvider(t, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		path := strings.TrimPrefix(r.URL.Path, "/v1.52")
-		switch {
-		case r.Method == http.MethodGet && path == "/containers/json":
-			w.Header().Set("Content-Type", "application/json")
-			_, _ = w.Write([]byte(`[{"Id":"c1","State":"running","Labels":{"opengent.managed":"true","opengent.instance_id":"ins_1"}}]`))
-		case r.Method == http.MethodGet && path == "/containers/og-ins_1/json":
-			w.Header().Set("Content-Type", "application/json")
-			_, _ = w.Write([]byte(`{"Id":"c1","State":{"Running":true,"Status":"running"}}`))
-		case r.Method == http.MethodHead && path == "/containers/c1/archive":
-			if needsTokenPresent && r.URL.Query().Get("path") == runtimeIdentityNeeds {
-				w.Header().Set("X-Docker-Container-Path-Stat", encodePathStatHeader(t, container.PathStat{Name: ".needs-token", Mode: 0o600}))
-				w.WriteHeader(http.StatusOK)
-				return
-			}
-			w.WriteHeader(http.StatusNotFound)
-		default:
-			w.WriteHeader(http.StatusNotFound)
-		}
-	}), Options{})
-
-	st, err := p.Status(t.Context(), "ins_1")
-	if err != nil || st.State != StateRunning || st.Detail != DetailIdentityMissing {
-		t.Fatalf("Status with .needs-token = %+v, err=%v", st, err)
-	}
-	list, err := p.List(t.Context())
-	if err != nil || len(list) != 1 || list[0].State != StateRunning || list[0].Detail != DetailIdentityMissing {
-		t.Fatalf("List with .needs-token = %+v, err=%v", list, err)
-	}
-
-	needsTokenPresent = false
-	st2, err := p.Status(t.Context(), "ins_1")
-	if err != nil || st2.State != StateRunning || st2.Detail != "running" {
-		t.Fatalf("Status without .needs-token = %+v, err=%v", st2, err)
-	}
-	list2, err := p.List(t.Context())
-	if err != nil || len(list2) != 1 || list2[0].State != StateRunning || list2[0].Detail != "running" {
-		t.Fatalf("List without .needs-token = %+v, err=%v", list2, err)
 	}
 }
 
@@ -317,84 +88,192 @@ func TestDeleteVerifiesContainerAndBothVolumesAbsent(t *testing.T) {
 	}
 }
 
-func TestDeliverBootstrapTokenErrorAndSkipBoundaries(t *testing.T) {
-	t.Run("skips CopyToContainer when instance.pem exists and .needs-token is absent", func(t *testing.T) {
-		copied := false
-		p := testProvider(t, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-			path := strings.TrimPrefix(r.URL.Path, "/v1.52")
-			switch {
-			case r.Method == http.MethodHead && path == "/containers/c1/archive":
-				switch r.URL.Query().Get("path") {
-				case runtimeIdentityDir:
-					w.Header().Set("X-Docker-Container-Path-Stat", encodePathStatHeader(t, container.PathStat{Name: "identity", Mode: os.ModeDir | 0o700}))
-					w.WriteHeader(http.StatusOK)
-				case runtimeIdentityCert:
-					w.Header().Set("X-Docker-Container-Path-Stat", encodePathStatHeader(t, container.PathStat{Name: "instance.pem", Mode: 0o600}))
-					w.WriteHeader(http.StatusOK)
-				default:
-					w.WriteHeader(http.StatusNotFound)
+type identityMock struct {
+	state                             atomic.Value
+	writes, checks                    atomic.Int32
+	changeStart, failWrite, loseReply bool
+	create                            bool
+	started                           atomic.Bool
+}
+
+func (m *identityMock) provider(t *testing.T) *Provider {
+	t.Helper()
+	return testProvider(t, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		path := strings.TrimPrefix(r.URL.Path, "/v1.52")
+		w.Header().Set("Content-Type", "application/json")
+		switch {
+		case m.create && r.Method == "GET" && path == "/containers/og-ins_rep/json" && !m.started.Load():
+			w.WriteHeader(http.StatusNotFound)
+		case m.create && r.Method == "GET" && path == "/networks/og-tnt_1":
+			_, _ = io.WriteString(w, `{"Id":"net","Name":"og-tnt_1"}`)
+		case m.create && r.Method == "GET" && strings.HasPrefix(path, "/images/"):
+			_, _ = io.WriteString(w, `{"Id":"image"}`)
+		case m.create && r.Method == "POST" && path == "/containers/create":
+			var cfg struct {
+				Env        []string
+				HostConfig struct{ Tmpfs map[string]string }
+			}
+			body, err := io.ReadAll(r.Body)
+			if err != nil || strings.Contains(string(body), "test-input") || json.Unmarshal(body, &cfg) != nil || !slices.Contains(cfg.Env, envTunnelTokenDelivery+"=file") || !slices.Contains(cfg.Env, "PRESERVED=1") || !strings.Contains(cfg.HostConfig.Tmpfs["/var/lib/opengent-runtime"], "uid=10002,gid=10002,mode=0700") {
+				t.Error("invalid file delivery configuration")
+			}
+			w.WriteHeader(http.StatusCreated)
+			_, _ = io.WriteString(w, `{"Id":"c1"}`)
+		case m.create && r.Method == "POST" && path == "/containers/c1/start":
+			m.started.Store(true)
+			w.WriteHeader(http.StatusNoContent)
+		case r.Method == "GET" && (path == "/containers/og-ins_rep/json" || path == "/containers/c1/json"):
+			started := "start1"
+			if m.changeStart && m.checks.Load() > 0 {
+				started = "start2"
+			}
+			_, _ = fmt.Fprintf(w, `{"Id":"c1","Name":"/og-ins_rep","Image":"sha256:123","State":{"Running":true,"Status":"running","StartedAt":%q},"Config":{"Image":"image:1","Labels":{"opengent.managed":"true","opengent.tenant_id":"tnt_1","opengent.instance_id":"ins_rep","opengent.spec_hash":"stale"}},"HostConfig":{"Tmpfs":{"/var/lib/opengent-runtime":"rw"}}}`, started)
+		case r.Method == "GET" && path == "/containers/json":
+			_, _ = io.WriteString(w, `[{"Id":"c1","State":"running","Labels":{"opengent.managed":"true","opengent.instance_id":"ins_rep","opengent.tenant_id":"tnt_1"}}]`)
+		case r.Method == "GET" && strings.HasPrefix(path, "/volumes/"):
+			_ = json.NewEncoder(w).Encode(map[string]any{"Name": strings.TrimPrefix(path, "/volumes/"), "Driver": "local", "Scope": "local", "Labels": map[string]string{LabelManaged: "true", LabelInstance: "ins_rep", LabelTenant: "tnt_1"}})
+		case r.Method == "POST" && path == "/containers/c1/exec":
+			var req struct {
+				User                                       string
+				Cmd, Env                                   []string
+				AttachStdin, AttachStdout, Tty, Privileged bool
+			}
+			if json.NewDecoder(r.Body).Decode(&req) != nil || req.User != "10002:10002" || len(req.Cmd) != 2 || req.Cmd[0] != runtimeIdentityHelper || len(req.Env) > 0 || !req.AttachStdout || req.Privileged || req.Tty || req.AttachStdin != (req.Cmd[1] == "write") {
+				t.Error("unsafe exec options")
+				w.WriteHeader(400)
+				return
+			}
+			_, _ = fmt.Fprintf(w, `{"Id":%q}`, req.Cmd[1])
+		case r.Method == "POST" && (path == "/exec/status/start" || path == "/exec/write/start"):
+			_, _ = io.Copy(io.Discard, r.Body)
+			conn, rw, err := w.(http.Hijacker).Hijack()
+			if err != nil {
+				t.Error(err)
+				return
+			}
+			defer func() { _ = conn.Close() }()
+			_ = conn.SetDeadline(time.Now().Add(2 * time.Second))
+			_, _ = rw.WriteString("HTTP/1.1 101 Switching Protocols\r\nConnection: Upgrade\r\nUpgrade: tcp\r\n\r\n")
+			_ = rw.Flush()
+			state := m.state.Load().(string)
+			if path == "/exec/write/start" {
+				frame, err := io.ReadAll(io.LimitReader(rw, 1024))
+				if err != nil || len(frame) < 4 || int(binary.BigEndian.Uint32(frame)) != len(frame)-4 || string(frame[4:]) != "test-input" {
+					t.Error("unexpected bootstrap frame")
+					return
 				}
-			case r.Method == http.MethodPut:
-				copied = true
-				w.WriteHeader(http.StatusOK)
+				m.writes.Add(1)
+				state = "written"
+				if m.failWrite {
+					state = "test-input"
+				}
+				if m.loseReply {
+					m.state.Store("valid")
+					return
+				}
+			} else if m.checks.Add(1) == 1 && state == "unready" {
+				m.state.Store("missing")
 			}
-		}), Options{})
-		if err := p.deliverBootstrapTokenIfNeeded(t.Context(), "c1", "tok-skip"); err != nil {
-			t.Fatalf("deliverBootstrapTokenIfNeeded: %v", err)
+			state += "\n"
+			var hdr [8]byte
+			hdr[0] = 1
+			binary.BigEndian.PutUint32(hdr[4:], uint32(len(state))) //nolint:gosec // fixed fixture
+			_, _ = conn.Write(hdr[:])
+			_, _ = io.WriteString(conn, state)
+		case r.Method == "GET" && (path == "/exec/status/json" || path == "/exec/write/json"):
+			exit := 0
+			if m.failWrite && path == "/exec/write/json" {
+				exit = 1
+			}
+			_ = json.NewEncoder(w).Encode(map[string]any{"ID": strings.Split(path, "/")[2], "ContainerID": "c1", "Running": false, "ExitCode": exit})
+		default:
+			t.Errorf("unexpected Docker request %s %s", r.Method, path)
+			w.WriteHeader(400)
 		}
-		if copied {
-			t.Fatal("CopyToContainer must be skipped when cert exists and .needs-token is absent")
-		}
-	})
+	}), Options{})
+}
 
-	t.Run("returns retryable error on wait timeout, container stop, and copy failure without leaking token", func(t *testing.T) {
-		pTimeout := testProvider(t, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-			path := strings.TrimPrefix(r.URL.Path, "/v1.52")
-			if r.Method == http.MethodGet && path == "/containers/c1/json" {
-				w.Header().Set("Content-Type", "application/json")
-				_, _ = w.Write([]byte(`{"Id":"c1","State":{"Running":true,"Status":"running"}}`))
-				return
+func TestInPlaceIdentityRepairZeroRemoveAndDeliverToken(t *testing.T) {
+	for _, tc := range []struct {
+		name, state         string
+		changed, fail, lose bool
+		writes              int32
+		want                error
+	}{
+		{"delayed mount", "unready", false, false, false, 1, nil},
+		{"valid certificate", "valid", false, false, false, 0, nil},
+		{"container restarted", "missing", true, false, false, 0, errIdentityChanged},
+		{"helper refused", "missing", false, true, false, 1, errIdentityRefused},
+		{"lost feedback reconciles before retry", "missing", false, false, true, 1, nil},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			m := &identityMock{changeStart: tc.changed, failWrite: tc.fail, loseReply: tc.lose}
+			m.state.Store(tc.state)
+			p := m.provider(t)
+			spec := Spec{InstanceID: "ins_rep", TenantID: "tnt_1", Image: "image:1", InPlaceIdentityRepair: true, Env: map[string]string{envTunnelToken: "test-input"}}
+			id, err := p.EnsureWithID(t.Context(), spec)
+			if !errors.Is(err, tc.want) || (err != nil && strings.Contains(err.Error(), "test-input")) || (err == nil && id != "c1") || m.writes.Load() != tc.writes {
+				t.Fatalf("id=%q writes=%d error mismatch=%t", id, m.writes.Load(), !errors.Is(err, tc.want))
 			}
-			w.WriteHeader(http.StatusNotFound)
-		}), Options{})
-		pTimeout.identityWaitInitial = 5 * time.Millisecond
-		pTimeout.identityWaitMax = 10 * time.Millisecond
-		pTimeout.identityWaitTimeout = 30 * time.Millisecond
-		err := pTimeout.deliverBootstrapTokenIfNeeded(t.Context(), "c1", "super-secret-token")
-		if err == nil || !strings.Contains(err.Error(), "timed out") || strings.Contains(err.Error(), "super-secret-token") {
-			t.Fatalf("timeout error = %v", err)
-		}
+			if tc.lose && m.checks.Load() != 2 {
+				t.Fatal("uncertain write was not reconciled")
+			}
+		})
+	}
+}
 
-		pStopped := testProvider(t, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-			path := strings.TrimPrefix(r.URL.Path, "/v1.52")
-			if r.Method == http.MethodGet && path == "/containers/c1/json" {
-				w.Header().Set("Content-Type", "application/json")
-				_, _ = w.Write([]byte(`{"Id":"c1","State":{"Running":false,"Status":"exited"}}`))
-				return
-			}
-			w.WriteHeader(http.StatusNotFound)
-		}), Options{})
-		err = pStopped.deliverBootstrapTokenIfNeeded(t.Context(), "c1", "super-secret-token")
-		if err == nil || !strings.Contains(err.Error(), "stopped") || strings.Contains(err.Error(), "super-secret-token") {
-			t.Fatalf("stopped error = %v", err)
+func TestListAndStatusNeedsTokenParity(t *testing.T) {
+	m := &identityMock{}
+	p := m.provider(t)
+	for _, tc := range []struct{ state, detail string }{{"missing", DetailIdentityMissing}, {"valid", "running"}, {"pending", "running"}, {"ready", "running"}} {
+		m.state.Store(tc.state)
+		st, err := p.Status(t.Context(), "ins_rep")
+		if err != nil || st.Detail != tc.detail || st.State != StateRunning {
+			t.Fatalf("status=%+v err=%v", st, err)
 		}
+		list, err := p.List(t.Context())
+		if err != nil || len(list) != 1 || list[0].Detail != tc.detail || list[0].State != StateRunning {
+			t.Fatalf("list=%+v err=%v", list, err)
+		}
+	}
+}
 
-		pCopyFail := testProvider(t, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-			path := strings.TrimPrefix(r.URL.Path, "/v1.52")
-			switch {
-			case r.Method == http.MethodHead && path == "/containers/c1/archive" && r.URL.Query().Get("path") == runtimeIdentityDir:
-				w.Header().Set("X-Docker-Container-Path-Stat", encodePathStatHeader(t, container.PathStat{Name: "identity", Mode: os.ModeDir | 0o700}))
-				w.WriteHeader(http.StatusOK)
-			case r.Method == http.MethodHead:
-				w.WriteHeader(http.StatusNotFound)
-			case r.Method == http.MethodPut:
-				w.WriteHeader(http.StatusInternalServerError)
-				_, _ = w.Write([]byte(`{"message":"disk full"}`))
-			}
-		}), Options{})
-		err = pCopyFail.deliverBootstrapTokenIfNeeded(t.Context(), "c1", "super-secret-token")
-		if err == nil || strings.Contains(err.Error(), "super-secret-token") {
-			t.Fatalf("copy fail error = %v", err)
+func TestIdentityWaitBoundedAndSanitized(t *testing.T) {
+	m := &identityMock{}
+	m.state.Store("invalid-output")
+	p := m.provider(t)
+	p.identityWaitTimeout = 100 * time.Millisecond
+	spec := Spec{InstanceID: "ins_rep", TenantID: "tnt_1", Image: "image:1", InPlaceIdentityRepair: true, BootstrapToken: "test-input"}
+	if _, err := p.EnsureWithID(t.Context(), spec); err == nil || !strings.Contains(err.Error(), "timed out") || strings.Contains(err.Error(), "test-input") {
+		t.Fatal("expected sanitized timeout")
+	}
+	spec.Image = "another"
+	if _, err := p.EnsureWithID(t.Context(), spec); !errors.Is(err, errIdentityChanged) {
+		t.Fatal("image mismatch allowed")
+	}
+	if m.writes.Load() != 0 {
+		t.Fatal("untrusted target received credential")
+	}
+}
+
+func TestEnsureStripsTunnelTokenFromEnvAndDeliversViaExec(t *testing.T) {
+	m := &identityMock{create: true}
+	m.state.Store("unready")
+	p := m.provider(t)
+	spec := Spec{InstanceID: "ins_rep", TenantID: "tnt_1", Image: "image:1", Env: map[string]string{envTunnelToken: "test-input", "PRESERVED": "1"}}
+	id, err := p.EnsureWithID(t.Context(), spec)
+	if err != nil || id != "c1" || !m.started.Load() || m.writes.Load() != 1 || m.checks.Load() != 2 {
+		t.Fatalf("unexpected startup result id=%q err=%v", id, err)
+	}
+}
+
+func TestDockerIdentityEnvironmentBinding(t *testing.T) {
+	if !identityEnvironmentMatches([]string{"OPENGENT_INSTANCE_ID=ins_test", "OPENGENT_IDENTITY_DIR=" + runtimeIdentityDir, envTunnelTokenDelivery + "=file"}, "ins_test") {
+		t.Fatal("expected canonical environment")
+	}
+	for _, kv := range []string{"OPENGENT_INSTANCE_ID=ins_foreign", "OPENGENT_IDENTITY_DIR=/workspace", "OPENGENT_RUNTIME_UID=0", "OPENGENT_RUNTIME_GID=10001", envTunnelToken + "=invalid", envTunnelTokenDelivery + "=env"} {
+		if identityEnvironmentMatches([]string{kv}, "ins_test") {
+			t.Fatal("unsafe identity environment accepted")
 		}
-	})
+	}
 }

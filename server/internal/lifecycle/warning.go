@@ -19,6 +19,7 @@ const (
 	WarningACPInstallFailed          = "acp_install_failed"
 	WarningNoModelRoute              = "no_model_route"
 	WarningAgentPackageUnavailable   = "agent_package_unavailable"
+	WarningImageCLIUnverified        = "image_cli_unverified"
 	WarningAgentVersionChanged       = "agent_version_changed"
 	WarningModelRestartRequired      = "model_restart_required"
 	WarningCapabilityRestartRequired = "capability_restart_required"
@@ -98,9 +99,13 @@ func (c *Controller) reportAgentPackages(ctx context.Context, inst sqlc.AgentIns
 	}
 	err := c.tx(ctx, inst.TenantID, func(q *sqlc.Queries, _ pgx.Tx) error {
 		for _, w := range ws {
-			c.o.Logger.WarnContext(ctx, "agent package not used; the instance uses the CLI in the image", "instance_id", inst.ID,
+			c.o.Logger.WarnContext(ctx, "agent CLI delivery warning", "instance_id", inst.ID,
 				"agent", w.agent, "version", w.version, "reason", w.reason, "error", w.message)
-			data := map[string]any{"code": WarningAgentPackageUnavailable, "agent": w.agent, "version": w.version, "reason": w.reason}
+			code := WarningAgentPackageUnavailable
+			if w.reason == WarningImageCLIUnverified {
+				code = WarningImageCLIUnverified
+			}
+			data := map[string]any{"code": code, "agent": w.agent, "version": w.version, "reason": w.reason}
 			if w.message != "" {
 				data["message"] = w.message
 			}

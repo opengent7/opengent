@@ -20,6 +20,9 @@ type AgentInstance struct {
 
 // +kubebuilder:validation:XValidation:rule="(has(self.ephemeral) ? self.ephemeral : false) == (has(oldSelf.ephemeral) ? oldSelf.ephemeral : false)",message="spec.ephemeral is immutable"
 type AgentInstanceSpec struct {
+	AllowCreateData *bool  `json:"allowCreateData,omitempty"`
+	DataGeneration  int32  `json:"dataGeneration,omitempty"`
+	DataOwnerOpID   string `json:"dataOwnerOpID,omitempty"`
 	// +kubebuilder:validation:Pattern=`^ins_[0-9a-z]{26}$`
 	InstanceID string `json:"instanceID"`
 	// +kubebuilder:validation:Pattern=`^tnt_[0-9a-z]{26}$`
@@ -62,10 +65,14 @@ const (
 )
 
 type AgentInstanceStatus struct {
-	Phase             string             `json:"phase,omitempty"`
-	ObservedAttemptID string             `json:"observedAttemptID,omitempty"`
-	Message           string             `json:"message,omitempty"`
-	Conditions        []metav1.Condition `json:"conditions,omitempty"`
+	DataGeneration       int32              `json:"dataGeneration,omitempty"`
+	DataOwnerOpID        string             `json:"dataOwnerOpID,omitempty"`
+	DataCreationConsumed bool               `json:"dataCreationConsumed,omitempty"`
+	HomePVCUID           string             `json:"homePVCUID,omitempty"`
+	Phase                string             `json:"phase,omitempty"`
+	ObservedAttemptID    string             `json:"observedAttemptID,omitempty"`
+	Message              string             `json:"message,omitempty"`
+	Conditions           []metav1.Condition `json:"conditions,omitempty"`
 }
 
 // +kubebuilder:object:root=true

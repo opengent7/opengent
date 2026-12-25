@@ -30,10 +30,9 @@ import stat
 import subprocess
 import sys
 import time
-import urllib.error
 import urllib.parse
-import urllib.request
-from typing import Any
+from enum import IntEnum
+from typing import Any, NoReturn
 
 ORCHESTRATION_PROTOCOL_HEADER = "x-t3-orchestration-protocol"
 ORCHESTRATION_PROTOCOL_VERSION = "2"
@@ -41,7 +40,45 @@ DEFAULT_T3_ADDR = "127.0.0.1:3773"
 DEFAULT_GATE_B_MODEL = "replay-gate-b"
 
 
-def fail(msg: str, code: int = 1) -> None:
+# Public exit codes decoded by runtime_gate_b_driver.go. Never include raw child output.
+class Failure(IntEnum):
+    CLI_VERSION = 20
+    CLI_VERSION_TIMEOUT = 21
+    T3_ENVIRONMENT = 22
+    T3_ENVIRONMENT_TIMEOUT = 23
+    T3_PROTOCOL = 24
+    T3_SESSION = 25
+    T3_SESSION_TIMEOUT = 26
+    T3_SESSION_OUTPUT = 27
+    T3_SHELL = 28
+    T3_SHELL_TIMEOUT = 29
+    T3_SHELL_401 = 30
+    T3_SHELL_403 = 31
+    T3_SHELL_PAYLOAD = 32
+    T3_ANONYMOUS_ACCESS = 33
+    T3_ANONYMOUS_DENIAL = 34
+    GIT_INIT = 35
+    GIT_ADD = 36
+    GIT_COMMIT = 37
+    GIT_REV_PARSE = 38
+    GIT_TIMEOUT = 39
+    STATE = 40
+    REPLAY = 41
+    REPLAY_TIMEOUT = 42
+    REPLAY_502 = 43
+    REPLAY_PROTOCOL = 44
+    INTERNAL = 45
+    GIT = 46
+    REPLAY_CONFIG = 47
+
+
+class StepError(Exception):
+    def __init__(self, stage: Failure) -> None:
+        super().__init__(stage.name)
+        self.stage = stage
+
+
+def fail(msg: str, code: int = 1) -> NoReturn:
     sys.stderr.write(f"og-gate-b-step: {msg}\n")
     sys.exit(code)
 
@@ -89,30 +126,73 @@ def t3_bin() -> str:
     return (os.environ.get("OPENGENT_T3_BIN") or "/usr/local/bin/t3").strip()
 
 
-def http_get_json(url: str, headers: dict[str, str] | None = None, timeout: float = 10.0) -> tuple[int, Any]:
-    req = urllib.request.Request(url, method="GET", headers=headers or {})
-    # Never route loopback probes through HTTP(S)_PROXY.
-    opener = urllib.request.build_opener(urllib.request.ProxyHandler({}))
+def unique_object(items: list[tuple[str, Any]]) -> dict[str, Any]:
+    result = dict(items)
+    if len(result) != len(items):
+        raise ValueError("duplicate JSON key")
+    return result
+
+
+def t3_get(path: str, headers: dict[str, str], timeout: float = 10.0) -> tuple[int, Any]:
+    # Direct loopback request. Do not follow redirects or forward credentials to another origin.
+    shell = path == "/api/orchestration/shell"
+    failure = Failure.T3_SHELL if shell else Failure.T3_ENVIRONMENT
     try:
-        with opener.open(req, timeout=timeout) as resp:
-            raw = resp.read(4 << 20)
-            return resp.status, json.loads(raw.decode("utf-8"))
-    except urllib.error.HTTPError as exc:
-        return exc.code, None
-    except Exception as exc:
-        fail(f"GET {url} failed: {exc}")
-        return 0, None
+        addr = urllib.parse.urlparse(t3_base_url())
+        if addr.scheme not in ("http", "https") or addr.hostname not in ("localhost", "127.0.0.1", "::1"):
+            raise StepError(failure)
+        conn_cls = http.client.HTTPSConnection if addr.scheme == "https" else http.client.HTTPConnection
+        conn = conn_cls(addr.hostname, addr.port, timeout=timeout)
+        try:
+            conn.request("GET", addr.path.rstrip("/") + path, headers=headers)
+            resp = conn.getresponse()
+            limit = 4 << 20
+            raw = resp.read(limit + 1)
+        finally:
+            conn.close()
+    except TimeoutError:
+        raise StepError(Failure.T3_SHELL_TIMEOUT if shell else Failure.T3_ENVIRONMENT_TIMEOUT)
+    except (OSError, ValueError, http.client.HTTPException):
+        raise StepError(failure)
+    try:
+        payload = json.loads(raw.decode("utf-8"), object_pairs_hook=unique_object) if len(raw) <= limit else None
+    except (ValueError, RecursionError):
+        payload = None
+    return resp.status, payload
 
 
-def probe_t3_environment(timeout: float = 10.0) -> str:
-    url = f"{t3_base_url()}/.well-known/t3/environment"
-    status, data = http_get_json(url, timeout=timeout)
+def probe_t3_environment(timeout: float = 10.0) -> tuple[str, bool]:
+    status, data = t3_get("/.well-known/t3/environment", {}, timeout)
     if status != 200 or not isinstance(data, dict):
-        fail(f"t3 environment descriptor check failed (status={status})")
-    env_id = str(data.get("environmentId") or data.get("environment_id") or "").strip()
-    if not env_id:
-        fail("t3 environment descriptor missing environmentId")
-    return env_id
+        raise StepError(Failure.T3_ENVIRONMENT)
+    env_id = data.get("environmentId", data.get("environment_id"))
+    if not isinstance(env_id, str) or not env_id.strip() or ("environmentId" in data and "environment_id" in data):
+        raise StepError(Failure.T3_ENVIRONMENT)
+    protocol = data.get("orchestrationProtocolVersion")
+    if type(protocol) is not int or str(protocol) != ORCHESTRATION_PROTOCOL_VERSION:
+        raise StepError(Failure.T3_PROTOCOL)
+    caps = data.get("capabilities", {})
+    if not isinstance(caps, dict) or not isinstance(caps.get("opengentPlatform", False), bool):
+        raise StepError(Failure.T3_ENVIRONMENT)
+    return env_id.strip(), caps.get("opengentPlatform", False)
+
+
+def run_command(
+    args: list[str], failure: Failure, timeout_failure: Failure, timeout: int,
+    *, stdout: int = subprocess.PIPE, **kwargs: Any,
+) -> str:
+    try:
+        proc = subprocess.run(
+            args, stdout=stdout, stderr=subprocess.DEVNULL, text=True,
+            timeout=timeout, check=False, **kwargs,
+        )
+    except subprocess.TimeoutExpired:
+        raise StepError(timeout_failure)
+    except (OSError, ValueError):
+        raise StepError(failure)
+    if proc.returncode != 0:
+        raise StepError(failure)
+    return (proc.stdout or "").strip()
 
 
 def issue_t3_reader_token() -> str:
@@ -122,33 +202,38 @@ def issue_t3_reader_token() -> str:
         if found:
             t3 = found
         else:
-            return ""
-    proc = subprocess.run(
-        [
-            t3,
-            "auth",
-            "session",
-            "issue",
-            "--token-only",
-            "--ttl",
-            "5m",
-            "--label",
-            "opengent-gate-b",
-            "--scope",
-            "orchestration:read",
-            "--scope",
-            "environment:maintain",
-        ],
-        stdout=subprocess.PIPE,
-        stderr=subprocess.DEVNULL,
-        text=True,
-        timeout=15,
-        check=False,
+            raise StepError(Failure.T3_SESSION)
+    token = run_command(
+        [t3, "auth", "session", "issue", "--token-only", "--ttl", "5m",
+         "--label", "opengent-gate-b", "--scope", "orchestration:read"],
+        Failure.T3_SESSION, Failure.T3_SESSION_TIMEOUT, 15,
     )
-    if proc.returncode != 0:
-        return ""
-    parts = proc.stdout.strip().split()
-    return parts[-1] if parts else ""
+    if not token or not token.isascii() or not token.isprintable() or " " in token:
+        raise StepError(Failure.T3_SESSION_OUTPUT)
+    return token
+
+
+def check_t3_shell(managed: bool) -> None:
+    # Platform helper sessions are supervisor-only and route-bound. The shell has no helper.
+    headers = {ORCHESTRATION_PROTOCOL_HEADER: ORCHESTRATION_PROTOCOL_VERSION}
+    if not managed:
+        headers["Authorization"] = f"Bearer {issue_t3_reader_token()}"
+    status, payload = t3_get("/api/orchestration/shell", headers)
+    if managed:
+        if status == 200:
+            raise StepError(Failure.T3_ANONYMOUS_ACCESS)
+        if (
+            status != 401
+            or not isinstance(payload, dict)
+            or payload.get("code") != "auth_invalid"
+            or payload.get("reason") != "missing_credential"
+        ):
+            raise StepError(Failure.T3_ANONYMOUS_DENIAL)
+        return
+    if status != 200:
+        raise StepError({401: Failure.T3_SHELL_401, 403: Failure.T3_SHELL_403}.get(status, Failure.T3_SHELL))
+    if not isinstance(payload, dict) or not isinstance(payload.get("threads"), list):
+        raise StepError(Failure.T3_SHELL_PAYLOAD)
 
 
 CLI_BINARY_MAP = {
@@ -165,21 +250,12 @@ def check_cli_binary(cli: str) -> None:
     if cli == "t3":
         t3 = t3_bin()
         if not (os.path.isfile(t3) and os.access(t3, os.X_OK)) and not shutil.which("t3"):
-            fail("t3 binary not found in runtime image")
+            raise StepError(Failure.CLI_VERSION)
         return
-    binary = CLI_BINARY_MAP.get(cli, cli)
-    resolved = shutil.which(binary)
-    if not resolved:
-        fail(f"declared CLI {cli!r} (binary {binary!r}) is not on PATH")
-    proc = subprocess.run(
-        [resolved, "--version"],
-        stdout=subprocess.DEVNULL,
-        stderr=subprocess.DEVNULL,
-        timeout=10,
-        check=False,
-    )
-    if proc.returncode != 0:
-        fail(f"declared CLI {cli!r} (binary {binary!r}) failed --version (exit={proc.returncode})")
+    binary = shutil.which(CLI_BINARY_MAP.get(cli, cli))
+    if not binary:
+        raise StepError(Failure.CLI_VERSION)
+    run_command([binary, "--version"], Failure.CLI_VERSION, Failure.CLI_VERSION_TIMEOUT, 10, stdout=subprocess.DEVNULL)
 
 
 def git_run(repo: pathlib.Path, *args: str) -> str:
@@ -188,46 +264,17 @@ def git_run(repo: pathlib.Path, *args: str) -> str:
     env.setdefault("GIT_AUTHOR_EMAIL", "gate-b@opengent.local")
     env.setdefault("GIT_COMMITTER_NAME", "opengent-gate-b")
     env.setdefault("GIT_COMMITTER_EMAIL", "gate-b@opengent.local")
-    proc = subprocess.run(
-        ["git", *args],
-        cwd=str(repo),
-        env=env,
-        stdout=subprocess.PIPE,
-        stderr=subprocess.PIPE,
-        text=True,
-        timeout=15,
-        check=False,
-    )
-    if proc.returncode != 0:
-        fail(f"git {' '.join(args)} failed (exit={proc.returncode}): {proc.stderr.strip()[:200]}")
-    return proc.stdout.strip()
+    failure = {
+        "init": Failure.GIT_INIT, "add": Failure.GIT_ADD,
+        "commit": Failure.GIT_COMMIT, "rev-parse": Failure.GIT_REV_PARSE,
+    }.get(args[0], Failure.GIT)
+    return run_command(["git", *args], failure, Failure.GIT_TIMEOUT, 15, cwd=str(repo), env=env)
 
 
 def step_thread_create(cli: str) -> None:
     check_cli_binary(cli)
-    env_id = probe_t3_environment()
-
-    token = issue_t3_reader_token()
-    if token:
-        shell_url = f"{t3_base_url()}/api/orchestration/shell"
-        status, payload = http_get_json(
-            shell_url,
-            headers={
-                "Authorization": f"Bearer {token}",
-                ORCHESTRATION_PROTOCOL_HEADER: ORCHESTRATION_PROTOCOL_VERSION,
-            },
-        )
-        if status != 200 or not isinstance(payload, dict) or "threads" not in payload:
-            fail(f"t3 orchestration shell check failed (status={status})")
-    elif os.environ.get("OPENGENT_GATE_B_ALLOW_UNAUTH_T3") != "1":
-        # Verify whether T3 requires auth on /api/orchestration/shell.
-        shell_url = f"{t3_base_url()}/api/orchestration/shell"
-        status, _ = http_get_json(
-            shell_url,
-            headers={ORCHESTRATION_PROTOCOL_HEADER: ORCHESTRATION_PROTOCOL_VERSION},
-        )
-        if status not in (200, 401, 403):
-            fail(f"t3 orchestration shell probe failed unexpectedly (status={status})")
+    env_id, managed = probe_t3_environment()
+    check_t3_shell(managed)
 
     repo = gate_b_dir(cli) / "repo"
     if repo.exists():
@@ -250,7 +297,7 @@ def step_thread_create(cli: str) -> None:
             "thread_created": True,
         },
     )
-    print(f"PASS thread_create cli={cli} env={env_id}")
+    print("PASS thread_create", "managed_denial" if managed else "authenticated_shell")
 
 
 def canonical_gate_b_body(cli: str) -> bytes:
@@ -269,13 +316,11 @@ def step_stream_output(cli: str) -> None:
     gw_url = (os.environ.get("OPENGENT_MODEL_GATEWAY_URL") or "").strip().rstrip("/")
     gw_token = (os.environ.get("OPENGENT_MODEL_GATEWAY_TOKEN") or "").strip()
     if not gw_url or not gw_token:
-        fail("OPENGENT_MODEL_GATEWAY_URL and OPENGENT_MODEL_GATEWAY_TOKEN are required for stream_output")
+        raise StepError(Failure.REPLAY_CONFIG)
 
     parsed = urllib.parse.urlparse(gw_url)
-    if parsed.scheme not in ("http", "https") or not parsed.hostname:
-        fail(f"invalid OPENGENT_MODEL_GATEWAY_URL scheme/host: {parsed.scheme!r}")
-    if parsed.hostname not in ("127.0.0.1", "localhost", "::1"):
-        fail("OPENGENT_MODEL_GATEWAY_URL must target loopback runtime-agent proxy")
+    if parsed.scheme not in ("http", "https") or parsed.hostname not in ("127.0.0.1", "localhost", "::1"):
+        raise StepError(Failure.REPLAY_CONFIG)
 
     target_path = f"{parsed.path.rstrip('/')}/m/chat/v1/chat/completions"
     body = canonical_gate_b_body(cli)
@@ -297,24 +342,29 @@ def step_stream_output(cli: str) -> None:
         content_type = resp.getheader("Content-Type") or ""
         replay_step = resp.getheader("X-OpenGent-Replay-Step")
         status = resp.status
+    except TimeoutError:
+        raise StepError(Failure.REPLAY_TIMEOUT)
+    except (OSError, ValueError, http.client.HTTPException):
+        raise StepError(Failure.REPLAY)
     finally:
         conn.close()
 
     if status != 200:
-        fail(f"replay stream_output returned HTTP {status} (expected 200)")
-    if "text/event-stream" not in content_type.lower():
-        fail(f"replay stream_output unexpected Content-Type: {content_type!r}")
-    if replay_step is None or replay_step == "":
-        fail("replay stream_output missing X-OpenGent-Replay-Step header")
+        raise StepError(Failure.REPLAY_502 if status == 502 else Failure.REPLAY)
     expected_marker = f"gate-b-{cli.strip() or 't3'}-ok"
-    if expected_marker not in raw or "data: [DONE]" not in raw:
-        fail("replay stream_output missing expected SSE completion markers")
+    if (
+        "text/event-stream" not in content_type.lower()
+        or not replay_step
+        or expected_marker not in raw
+        or "data: [DONE]" not in raw
+    ):
+        raise StepError(Failure.REPLAY_PROTOCOL)
 
     st = load_state(cli)
     st["stream_verified"] = True
     st["replay_step"] = replay_step
     save_state(cli, st)
-    print(f"PASS stream_output cli={cli} replay_step={replay_step}")
+    print("PASS stream_output")
 
 
 def step_file_read_write(cli: str) -> None:
@@ -440,15 +490,15 @@ def find_t3_pid() -> int | None:
 
 def step_restart_t3(cli: str) -> None:
     st = load_state(cli)
-    want_env = st.get("environment_id") or probe_t3_environment()
+    want_env = st.get("environment_id") or probe_t3_environment()[0]
     old_pid = find_t3_pid()
     if old_pid is None:
         fail("could not locate live t3 serve process owned by agent user")
 
     try:
         os.kill(old_pid, signal.SIGTERM)
-    except OSError as exc:
-        fail(f"failed to signal t3 pid {old_pid}: {exc}")
+    except OSError:
+        fail("failed to signal t3")
 
     # og-init supervises T3 with exponential backoff capped at 30s across rapid consecutive restarts
     # (e.g. 5 CLIs in a D-143 full runtime: 1s -> 2s -> 4s -> 8s -> 16s), so allow 50s headroom.
@@ -458,18 +508,14 @@ def step_restart_t3(cli: str) -> None:
         cur = find_t3_pid()
         if cur is not None and cur != old_pid:
             # Confirm HTTP endpoint is back up with the same environmentId.
-            url = f"{t3_base_url()}/.well-known/t3/environment"
-            opener = urllib.request.build_opener(urllib.request.ProxyHandler({}))
             try:
-                with opener.open(urllib.request.Request(url, method="GET"), timeout=2.0) as resp:
-                    if resp.status == 200:
-                        data = json.loads(resp.read(1 << 20).decode("utf-8"))
-                        got_env = str(data.get("environmentId") or data.get("environment_id") or "").strip()
-                        if got_env == want_env:
-                            new_pid = cur
-                            break
-            except Exception:
-                pass
+                got_env, _ = probe_t3_environment(timeout=2.0)
+                if got_env == want_env:
+                    new_pid = cur
+                    break
+            except StepError as exc:
+                if exc.stage == Failure.T3_PROTOCOL:
+                    raise
         time.sleep(0.2)
 
     if new_pid is None:
@@ -501,7 +547,7 @@ def step_checkpoint_rollback(cli: str) -> None:
         fail("checkpoint_rollback left dirty files in workspace")
     head = git_run(repo, "rev-parse", "HEAD")
     if head != baseline:
-        fail(f"checkpoint_rollback HEAD mismatch: got {head}, want {baseline}")
+        fail("checkpoint_rollback HEAD mismatch")
 
     # Clean up temporary scenario directory after full pass.
     shutil.rmtree(gate_b_dir(cli), ignore_errors=True)
@@ -525,7 +571,14 @@ def main() -> None:
     parser.add_argument("--cli", required=True, help="Target CLI key (e.g. t3, claude, codex)")
     parser.add_argument("--step", required=True, choices=sorted(STEPS.keys()), help="PRD §9.4 Gate B step")
     args = parser.parse_args()
-    STEPS[args.step](args.cli)
+    try:
+        STEPS[args.step](args.cli)
+    except StepError as exc:
+        fail(exc.stage.name.lower(), exc.stage.value)
+    except (OSError, json.JSONDecodeError):
+        fail("state", Failure.STATE.value)
+    except Exception:
+        fail("internal", Failure.INTERNAL.value)
 
 
 if __name__ == "__main__":

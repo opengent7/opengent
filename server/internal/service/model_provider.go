@@ -945,7 +945,10 @@ func secretDeliveryReadiness(opts lifecycle.ConfigOptions) domain.SecretDelivery
 
 func (s *ModelProviderService) InstanceConfig(ctx context.Context, inst sqlc.AgentInstance, opts lifecycle.ConfigOptions) (runtimeagent.ConfigRequest, error) {
 	readiness := secretDeliveryReadiness(opts)
-	cfg := runtimeagent.ConfigRequest{Env: map[string]string{}, ManagedPolicy: opts.ManagedPolicy}
+	cfg := runtimeagent.ConfigRequest{
+		Env: map[string]string{}, ManagedPolicy: opts.ManagedPolicy,
+		ImageCLIVersions: opts.ImageManifest.ImageCLIInventory(),
+	}
 	err := s.store.WithScope(ctx, store.Scope{TenantID: inst.TenantID}, func(q *sqlc.Queries) error {
 		rawPolicy, err := q.GetTenantSecurityPolicy(ctx, inst.TenantID)
 		if err != nil {

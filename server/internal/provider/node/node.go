@@ -19,6 +19,7 @@ type Provider struct {
 func New(nodes tunnel.NodeControl) *Provider { return &Provider{nodes: nodes} }
 
 func (p *Provider) Ensure(ctx context.Context, r provider.EnsureRequest) error {
+	allowCreateData, dataGeneration, dataOwnerOpID := dataProtectionFields(r)
 	return p.send(ctx, r.Instance, &tunnelv1.ControlMessage{Payload: &tunnelv1.ControlMessage_Ensure{Ensure: &tunnelv1.EnsureInstance{
 		OperationId: r.AttemptID, InstanceId: r.Instance.ID, TenantId: r.Instance.TenantID, ProjectId: r.Instance.ProjectID, Image: r.Image,
 		Limits:                  &tunnelv1.Resources{CpuMillis: r.Resources.CPUMillis, MemoryBytes: r.Resources.MemoryBytes, DiskBytes: r.Resources.DiskBytes},
@@ -33,7 +34,18 @@ func (p *Provider) Ensure(ctx context.Context, r provider.EnsureRequest) error {
 		FenceSeq:                r.FenceSeq,
 		Ephemeral:               r.Instance.IsEphemeral(),
 		InPlaceIdentityRepair:   r.InPlaceIdentityRepair,
+		AllowCreateData:         allowCreateData,
+		DataGeneration:          dataGeneration,
+		DataOwnerOpId:           dataOwnerOpID,
 	}}})
+}
+
+func dataProtectionFields(r provider.EnsureRequest) (*bool, int32, string) {
+	if !r.DataProtection {
+		return nil, 0, ""
+	}
+	allow := r.AllowCreateData
+	return &allow, r.DataGeneration, r.DataOwnerOpID
 }
 
 func agentPackagesProto(in []provider.AgentPackage) []*tunnelv1.AgentPackage {

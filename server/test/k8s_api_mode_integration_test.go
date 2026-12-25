@@ -8,8 +8,6 @@ import (
 	"errors"
 	"net/http"
 	"os"
-	"os/exec"
-	"path/filepath"
 	"slices"
 	"strings"
 	"testing"
@@ -17,19 +15,18 @@ import (
 
 	dockerclient "github.com/moby/moby/client"
 	authenticationv1 "k8s.io/api/authentication/v1"
+	authorizationv1 "k8s.io/api/authorization/v1"
 	corev1 "k8s.io/api/core/v1"
 	rbacv1 "k8s.io/api/rbac/v1"
 	apierrors "k8s.io/apimachinery/pkg/api/errors"
+	"k8s.io/apimachinery/pkg/api/resource"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
-	"k8s.io/apimachinery/pkg/runtime"
 	"k8s.io/client-go/dynamic"
 	"k8s.io/client-go/kubernetes"
-	clientgoscheme "k8s.io/client-go/kubernetes/scheme"
 	"k8s.io/client-go/rest"
 	"k8s.io/client-go/tools/clientcmd"
 	ctrlclient "sigs.k8s.io/controller-runtime/pkg/client"
 
-	"github.com/opengent7/opengent/server/internal/app"
 	"github.com/opengent7/opengent/server/internal/config"
 	"github.com/opengent7/opengent/server/internal/pkg/ids"
 	"github.com/opengent7/opengent/server/internal/provider"
@@ -37,10 +34,14 @@ import (
 	"github.com/opengent7/opengent/server/internal/provider/k8s/api/v1alpha1"
 	"github.com/opengent7/opengent/server/internal/provider/node"
 	"github.com/opengent7/opengent/server/internal/provider/providertest"
-	"github.com/opengent7/opengent/server/internal/tunnel"
 )
 
 func TestKubernetesAPIMode(t *testing.T) {
+	runKubernetesAPIMode(t, true)
+}
+
+func runKubernetesAPIMode(t *testing.T, checkCredentialChanges bool) {
+	t.Helper()
 	kubeContext := os.Getenv("OPENGENT_TEST_KUBECONTEXT")
 	if kubeContext == "" {
 		t.Skip("set OPENGENT_TEST_KUBECONTEXT to a disposable cluster context")
@@ -53,38 +54,13 @@ func TestKubernetesAPIMode(t *testing.T) {
 	}
 	admin := kubernetes.NewForConfigOrDie(adminCfg)
 
-	manifest := filepath.Join(t.TempDir(), "rbac.yaml")
-	if err := os.WriteFile(manifest, []byte(k8s.RBACManifest()), 0o600); err != nil {
+	installKubernetesManifest(t, adminCfg, true)
+	quota := &corev1.ResourceQuota{
+		ObjectMeta: metav1.ObjectMeta{Name: "in-process-tunnel"},
+		Spec:       corev1.ResourceQuotaSpec{Hard: corev1.ResourceList{corev1.ResourcePods: resource.MustParse("0")}},
+	}
+	if _, err := admin.CoreV1().ResourceQuotas(k8s.SystemNamespace).Create(ctx, quota, metav1.CreateOptions{}); err != nil {
 		t.Fatal(err)
-	}
-	if out, err := exec.Command("kubectl", "--context", kubeContext, "apply", "-f", manifest).CombinedOutput(); err != nil { //nolint:gosec // test-owned file
-		t.Fatalf("apply rbac manifest: %v\n%s", err, out)
-	}
-	t.Cleanup(func() {
-		_, _ = exec.Command("kubectl", "--context", kubeContext, "delete", "--ignore-not-found", "--wait=false", //nolint:gosec // test-owned names
-			"clusterrolebinding/opengent-platform", "clusterrole/opengent-platform",
-			"clusterrolebinding/"+k8s.TunnelServiceAccount, "clusterrole/"+k8s.TunnelServiceAccount, "namespace/"+k8s.SystemNamespace,
-			"namespace/"+k8s.BuildNamespace).CombinedOutput()
-	})
-	saToken := func(sa string) string {
-		t.Helper()
-		var tok *authenticationv1.TokenRequest
-		eventually(t, "service account "+sa, func() bool {
-			var err error
-			tok, err = admin.CoreV1().ServiceAccounts(k8s.SystemNamespace).CreateToken(ctx, sa, &authenticationv1.TokenRequest{
-				Spec: authenticationv1.TokenRequestSpec{ExpirationSeconds: ptrInt64(3600)},
-			}, metav1.CreateOptions{})
-			return err == nil
-		})
-		return tok.Status.Token
-	}
-	caPEM := string(adminCfg.CAData)
-	if caPEM == "" && adminCfg.CAFile != "" {
-		raw, _ := os.ReadFile(adminCfg.CAFile)
-		caPEM = string(raw)
-	}
-	restricted := func(token string) *rest.Config {
-		return &rest.Config{Host: adminCfg.Host, BearerToken: token, TLSClientConfig: rest.TLSClientConfig{CAData: []byte(caPEM)}}
 	}
 
 	cli, err := dockerclient.New(dockerclient.FromEnv)
@@ -99,25 +75,12 @@ func TestKubernetesAPIMode(t *testing.T) {
 	lp.built.Targets.SetCustomImagesEnabled(true)
 	c, w := lp.c, lp.w
 	h := tenantHeader(w.slugA)
-	target := c.do(http.MethodPost, "/targets", map[string]any{"name": "api-direct", "type": "kubernetes", "access_mode": "api"}, bearer(w.adminA), h).str("id")
-
-	platformToken := saToken("opengent-platform")
-	r := c.do(http.MethodPut, "/targets/"+target+"/k8s-credential", map[string]any{
-		"kind": "token", "api_server": adminCfg.Host, "ca_pem": caPEM, "token": platformToken,
-	}, bearer(w.adminA), h)
-	expect(t, r, http.StatusOK, "")
-	if check := r.body["check"].(map[string]any); check["ok"] != true {
-		t.Fatalf("credential check: %v", check)
-	}
-	instNS, _ := k8s.NamespaceName(w.tenantA, w.p1)
-	t.Cleanup(func() { _ = admin.CoreV1().Namespaces().Delete(context.Background(), instNS, metav1.DeleteOptions{}) })
+	target, platformCfg := createKubernetesAPITarget(t, lp, admin, adminCfg)
+	tunnelCfg := apiServiceAccount(t, admin, adminCfg, k8s.TunnelServiceAccount)
+	assertTunnelPermissions(t, tunnelCfg)
 	allowRuntimeAgentIngress(t, admin, w.tenantA, w.p1)
 
-	runCtx, stopRunner := context.WithCancel(ctx)
-	runnerDone := make(chan struct{})
-	lp.built.K8sAPI.SetIntervals(3*time.Second, 3*time.Second)
-	go func() { lp.built.K8sAPI.Run(runCtx); close(runnerDone) }()
-	t.Cleanup(func() { stopRunner(); <-runnerDone })
+	startKubernetesAPIRunner(t, lp)
 	var token string
 	eventually(t, "components deployed", func() bool {
 		if _, err := admin.AppsV1().Deployments(k8s.SystemNamespace).Get(ctx, k8s.TunnelDeployment, metav1.GetOptions{}); err != nil {
@@ -133,25 +96,10 @@ func TestKubernetesAPIMode(t *testing.T) {
 		token = string(sec.Data["token"])
 		return strings.HasPrefix(token, "ogn_")
 	})
-	if err := admin.AppsV1().Deployments(k8s.SystemNamespace).Delete(ctx, k8s.TunnelDeployment, metav1.DeleteOptions{}); err != nil {
-		t.Fatal(err)
-	}
-	tokenFile := filepath.Join(t.TempDir(), "token")
-	if err := os.WriteFile(tokenFile, []byte(token), 0o600); err != nil {
-		t.Fatal(err)
-	}
-	tunCtx, stopTunnel := context.WithCancel(ctx)
-	tunDone := make(chan struct{})
-	tunnelToken := saToken(k8s.TunnelServiceAccount)
-	go func() {
-		_ = app.RunOperatorWithConfig(tunCtx, restricted(tunnelToken), config.OperatorEntrypoint{
-			Namespace: k8s.SystemNamespace, IdentitySecret: k8s.TunnelIdentity, EnrollAddr: lp.enrollAddr, HubAddr: lp.hubAddr,
-			ServerName: "localhost", CAFingerprint: tunnel.CertificateFingerprint(lp.built.CA.Certificate()), TokenFile: tokenFile,
-			ClusterName: "api-direct", HealthAddr: "0", MetricsAddr: "0", LeaderElection: true, TunnelOnly: true,
-		}, discard)
-		close(tunDone)
-	}()
-	t.Cleanup(func() { stopTunnel(); <-tunDone })
+	startTestOperator(t, lp, tunnelCfg, token, config.OperatorEntrypoint{
+		Namespace: k8s.SystemNamespace, IdentitySecret: k8s.TunnelIdentity, ClusterName: "api-direct",
+		LeaderElection: true, TunnelOnly: true,
+	})
 	var nodeID string
 	eventually(t, "tunnel component connected", func() bool {
 		items, _ := c.do(http.MethodGet, "/targets/"+target+"/nodes", nil, bearer(w.adminA), h).body["items"].([]any)
@@ -176,26 +124,34 @@ func TestKubernetesAPIMode(t *testing.T) {
 	}
 	providertest.Run(t, harness)
 	testBootstrapOnlyInSecret(t, harness, adminCfg)
-	testAPIModeCustomImage(t, harness, admin, restricted(tunnelToken), goarchOfDocker(t, cli))
-	testAPIModeOutdatedManifest(t, admin, restricted, platformToken, tunnelToken, c, w, h, target)
-	if out, err := exec.Command("kubectl", "--context", kubeContext, "apply", "-f", manifest).CombinedOutput(); err != nil { //nolint:gosec // test-owned file
-		t.Fatalf("re-apply the manifest: %v\n%s", err, out)
+	if !checkCredentialChanges {
+		return
 	}
+	testAPIModeCustomImage(t, harness, admin, tunnelCfg, goarchOfDocker(t, cli))
+	testAPIModeOutdatedManifest(t, admin, platformCfg, tunnelCfg, c, w, h, target)
 	eventually(t, "the custom image warning clears after re-applying the manifest", func() bool {
-		res := k8s.Check(ctx, restricted(platformToken), time.Now())
+		res := k8s.Check(ctx, platformCfg, time.Now())
 		return res.OK() && len(res.Warnings) == 0
 	})
 
-	r = c.do(http.MethodPut, "/targets/"+target+"/k8s-credential", map[string]any{
-		"kind": "token", "api_server": adminCfg.Host, "ca_pem": caPEM, "token": "not-a-valid-token-0000",
+	r := c.do(http.MethodPut, "/targets/"+target+"/k8s-credential", map[string]any{
+		"kind": "token", "api_server": adminCfg.Host, "ca_pem": string(platformCfg.CAData), "token": "not-a-valid-token-0000",
 	}, bearer(w.adminA), h)
 	expect(t, r, http.StatusBadRequest, "INVALID_ARGUMENT")
 	if last4 := c.do(http.MethodGet, "/targets/"+target+"/k8s-credential", nil, bearer(w.adminA), h).str("token_last4"); last4 == "0000" {
 		t.Fatal("a failing credential replaced the healthy one")
 	}
 
-	if out, err := exec.Command("kubectl", "--context", kubeContext, "delete", "clusterrolebinding/opengent-platform").CombinedOutput(); err != nil { //nolint:gosec // test-owned names
-		t.Fatalf("revoke: %v\n%s", err, out)
+	bindings := admin.RbacV1().ClusterRoleBindings()
+	binding, err := bindings.Get(ctx, "opengent-platform", metav1.GetOptions{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	subjects := binding.Subjects
+	binding.Subjects = nil
+	binding, err = bindings.Update(ctx, binding, metav1.UpdateOptions{})
+	if err != nil {
+		t.Fatal(err)
 	}
 	eventually(t, "target not ready after revocation", func() bool {
 		return c.do(http.MethodGet, "/targets/"+target, nil, bearer(w.adminA), h).str("status") == "not_ready"
@@ -206,8 +162,9 @@ func TestKubernetesAPIMode(t *testing.T) {
 	if !lp.hub.Connected(nodeID) {
 		t.Fatal("the tunnel component must stay connected")
 	}
-	if out, err := exec.Command("kubectl", "--context", kubeContext, "apply", "-f", manifest).CombinedOutput(); err != nil { //nolint:gosec // test-owned file
-		t.Fatalf("restore: %v\n%s", err, out)
+	binding.Subjects = subjects
+	if _, err := bindings.Update(ctx, binding, metav1.UpdateOptions{}); err != nil {
+		t.Fatal(err)
 	}
 	eventually(t, "target ready after restoring permissions", func() bool {
 		return c.do(http.MethodGet, "/targets/"+target, nil, bearer(w.adminA), h).str("status") == "ready"
@@ -215,6 +172,76 @@ func TestKubernetesAPIMode(t *testing.T) {
 	if !slices.Contains(notificationTypes(t, c, w.adminA), "k8s.credential.recovered") {
 		t.Fatal("tenant admins must be notified when the credential recovers")
 	}
+}
+
+func apiServiceAccount(t *testing.T, admin kubernetes.Interface, cfg *rest.Config, name string) *rest.Config {
+	t.Helper()
+	var tok *authenticationv1.TokenRequest
+	eventually(t, "service account "+name, func() bool {
+		var err error
+		tok, err = admin.CoreV1().ServiceAccounts(k8s.SystemNamespace).CreateToken(t.Context(), name, &authenticationv1.TokenRequest{
+			Spec: authenticationv1.TokenRequestSpec{ExpirationSeconds: ptrInt64(3600)},
+		}, metav1.CreateOptions{})
+		return err == nil
+	})
+	ca := cfg.CAData
+	if len(ca) == 0 && cfg.CAFile != "" {
+		var err error
+		ca, err = os.ReadFile(cfg.CAFile)
+		if err != nil {
+			t.Fatal(err)
+		}
+	}
+	return &rest.Config{Host: cfg.Host, BearerToken: tok.Status.Token, TLSClientConfig: rest.TLSClientConfig{CAData: ca}}
+}
+
+func assertTunnelPermissions(t *testing.T, cfg *rest.Config) {
+	t.Helper()
+	reviews := kubernetes.NewForConfigOrDie(cfg).AuthorizationV1().SelfSubjectAccessReviews()
+	for _, attr := range []authorizationv1.ResourceAttributes{
+		{Verb: "get", Resource: "secrets", Name: "opengent-platform-token", Namespace: k8s.SystemNamespace},
+		{Verb: "get", Resource: "persistentvolumeclaims"},
+		{Verb: "list", Resource: "persistentvolumeclaims"},
+		{Verb: "create", Resource: "pods"},
+		{Verb: "list", Group: "apps", Resource: "statefulsets"},
+		{Verb: "update", Group: "opengent.io", Resource: "agentinstances", Subresource: "status"},
+		{Verb: "patch", Group: "opengent.io", Resource: "agentinstances", Subresource: "status"},
+	} {
+		review, err := reviews.Create(t.Context(), &authorizationv1.SelfSubjectAccessReview{
+			Spec: authorizationv1.SelfSubjectAccessReviewSpec{ResourceAttributes: &attr},
+		}, metav1.CreateOptions{})
+		if err != nil || review.Status.Allowed || review.Status.EvaluationError != "" {
+			t.Fatalf("missing denial for tunnel %s %s/%s: %v", attr.Verb, attr.Resource, attr.Subresource, err)
+		}
+	}
+}
+
+func createKubernetesAPITarget(t *testing.T, lp *lifecyclePlatform, admin kubernetes.Interface, cfg *rest.Config) (string, *rest.Config) {
+	t.Helper()
+	c, w := lp.c, lp.w
+	h := tenantHeader(w.slugA)
+	target := c.do(http.MethodPost, "/targets", map[string]any{"name": "api-direct", "type": "kubernetes", "access_mode": "api"}, bearer(w.adminA), h).str("id")
+	platformCfg := apiServiceAccount(t, admin, cfg, "opengent-platform")
+	eventually(t, "platform RBAC propagated", func() bool {
+		return k8s.Check(t.Context(), platformCfg, time.Now()).OK()
+	})
+	r := c.do(http.MethodPut, "/targets/"+target+"/k8s-credential", map[string]any{
+		"kind": "token", "api_server": cfg.Host, "ca_pem": string(platformCfg.CAData), "token": platformCfg.BearerToken,
+	}, bearer(w.adminA), h)
+	expect(t, r, http.StatusOK, "")
+	if check := r.body["check"].(map[string]any); check["ok"] != true {
+		t.Fatal("platform credential check failed")
+	}
+	return target, platformCfg
+}
+
+func startKubernetesAPIRunner(t *testing.T, lp *lifecyclePlatform) {
+	t.Helper()
+	ctx, cancel := context.WithCancel(context.Background())
+	done := make(chan struct{})
+	lp.built.K8sAPI.SetIntervals(3*time.Second, 3*time.Second)
+	go func() { lp.built.K8sAPI.Run(ctx); close(done) }()
+	t.Cleanup(func() { cancel(); <-done })
 }
 
 func ptrInt64(v int64) *int64 { return &v }
@@ -262,17 +289,20 @@ func testAPIModeCustomImage(t *testing.T, h *k8sHarness, admin kubernetes.Interf
 	waitObserved(t, h, req.Instance, "deleted", func(o providertest.Observation) bool { return !o.Exists })
 }
 
-func testAPIModeOutdatedManifest(t *testing.T, admin kubernetes.Interface, restricted func(string) *rest.Config, platformToken, tunnelToken string,
+func testAPIModeOutdatedManifest(t *testing.T, admin kubernetes.Interface, platformCfg, tunnelCfg *rest.Config,
 	c *client, w world, h opt, target string,
 ) {
 	t.Helper()
 	ctx := context.Background()
+	var originalRoles []*rbacv1.ClusterRole
 	strip := func(name string, drop func(rbacv1.PolicyRule) bool) {
 		t.Helper()
 		role, err := admin.RbacV1().ClusterRoles().Get(ctx, name, metav1.GetOptions{})
 		if err != nil {
 			t.Fatal(err)
 		}
+		original := role.DeepCopy()
+		originalRoles = append(originalRoles, original)
 		role.Rules = slices.DeleteFunc(role.Rules, drop)
 		if _, err := admin.RbacV1().ClusterRoles().Update(ctx, role, metav1.UpdateOptions{}); err != nil {
 			t.Fatal(err)
@@ -282,17 +312,14 @@ func testAPIModeOutdatedManifest(t *testing.T, admin kubernetes.Interface, restr
 	strip("opengent-platform", func(r rbacv1.PolicyRule) bool { return slices.Contains(r.Resources, "subjectaccessreviews") })
 
 	eventually(t, "a non-fatal warning for custom images", func() bool {
-		res := k8s.Check(ctx, restricted(platformToken), time.Now())
+		res := k8s.Check(ctx, platformCfg, time.Now())
 		return res.OK() && slices.Equal(res.WarningCodes(), []string{k8s.WarningCustomImagePullSecret})
 	})
-	scheme := runtime.NewScheme()
-	if err := clientgoscheme.AddToScheme(scheme); err != nil {
+	scheme, err := k8s.ClientScheme()
+	if err != nil {
 		t.Fatal(err)
 	}
-	if err := v1alpha1.AddToScheme(scheme); err != nil {
-		t.Fatal(err)
-	}
-	tc, err := ctrlclient.New(restricted(tunnelToken), ctrlclient.Options{Scheme: scheme})
+	tc, err := ctrlclient.New(tunnelCfg, ctrlclient.Options{Scheme: scheme})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -302,10 +329,10 @@ func testAPIModeOutdatedManifest(t *testing.T, admin kubernetes.Interface, restr
 		Registry:  &k8s.RegistryCredential{Server: "registry.opengent.test", Username: "robot", Password: "pw"},
 	}
 	eventually(t, "the tunnel account is denied the pull secret", func() bool {
-		_, err := k8s.NewCluster(tc).Ensure(ctx, spec)
+		_, err := k8s.NewCluster(tc).WithTunnelOnly(true).Ensure(ctx, spec)
 		return errors.Is(err, k8s.ErrRegistrySecretForbidden)
 	})
-	if _, err := k8s.NewCluster(tc).Find(ctx, spec.InstanceID); !errors.Is(err, k8s.ErrNotFound) {
+	if _, err := k8s.NewCluster(tc).WithTunnelOnly(true).Find(ctx, spec.InstanceID); !errors.Is(err, k8s.ErrNotFound) {
 		t.Fatalf("an agent instance was written without its pull secret: %v", err)
 	}
 	eventually(t, "tenant admins are told to re-apply the manifest", func() bool {
@@ -317,6 +344,17 @@ func testAPIModeOutdatedManifest(t *testing.T, admin kubernetes.Interface, restr
 	check := c.do(http.MethodGet, "/targets/"+target+"/k8s-credential", nil, bearer(w.adminA), h).body["check"].(map[string]any)
 	if ws, _ := check["warnings"].([]any); check["ok"] != true || len(ws) != 1 || ws[0].(map[string]any)["code"] != k8s.WarningCustomImagePullSecret {
 		t.Fatalf("credential check: %v", check)
+	}
+	for _, original := range originalRoles {
+		roles := admin.RbacV1().ClusterRoles()
+		current, err := roles.Get(ctx, original.Name, metav1.GetOptions{})
+		if err != nil || current.UID != original.UID {
+			t.Fatalf("cannot restore role %s: %v", original.Name, err)
+		}
+		current.Rules = original.Rules
+		if _, err := roles.Update(ctx, current, metav1.UpdateOptions{}); err != nil {
+			t.Fatal(err)
+		}
 	}
 }
 

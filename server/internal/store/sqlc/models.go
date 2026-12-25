@@ -186,6 +186,18 @@ type AgentInstance struct {
 	T3MigrationMaxSeenBootID       int64
 	T3RecordedMigrations           []byte
 	T3MigrationUnverifiedRuntimeID string
+	PolicyGeneration               int64
+	PolicyRemotePending            bool
+	PolicyReceipt                  []byte
+	PolicyReceiptSeq               int64
+	CapabilityDesiredRevision      int64
+	CapabilityDesiredDigest        []byte
+	CapabilityDesiredGrants        []string
+	CapabilityAppliedGrants        []string
+	CapabilityRevocationPending    bool
+	DataOwnerOpID                  string
+	DataDispatched                 bool
+	DataVerified                   bool
 }
 
 type AgentPlugin struct {
@@ -442,6 +454,7 @@ type CustomImageBuild struct {
 	SourceBuildID      pgtype.Text
 	ImageTag           string
 	FailureNotifiedAt  pgtype.Timestamptz
+	VerificationExempt bool
 }
 
 type CustomImageBuildLog struct {
@@ -692,17 +705,26 @@ type ExecutionTarget struct {
 }
 
 type GatewayTicket struct {
-	ID         string
-	TenantID   string
-	InstanceID string
-	UserID     string
-	SessionID  string
-	TokenHash  string
-	ExpiresAt  pgtype.Timestamptz
-	UsedAt     pgtype.Timestamptz
-	CreatedAt  pgtype.Timestamptz
-	Purpose    string
-	Port       int32
+	ID                 string
+	TenantID           string
+	InstanceID         string
+	UserID             string
+	SessionID          string
+	TokenHash          string
+	ExpiresAt          pgtype.Timestamptz
+	UsedAt             pgtype.Timestamptz
+	CreatedAt          pgtype.Timestamptz
+	Purpose            string
+	Port               int32
+	AccessKind         pgtype.Text
+	GrantID            pgtype.Text
+	AccessScopes       []string
+	ClientVersionState pgtype.Text
+	ClientVersionParts []byte
+	RunOpID            pgtype.Text
+	RuntimeID          pgtype.Text
+	MutationSeq        pgtype.Int8
+	PolicyGeneration   pgtype.Int8
 }
 
 type HttpIdempotencyRecord struct {
@@ -792,6 +814,15 @@ type InstanceSecretBinding struct {
 	SecretID   string
 	CreatedAt  pgtype.Timestamptz
 	UpdatedAt  pgtype.Timestamptz
+}
+
+type InstanceTunnelRenewal struct {
+	TenantID       string
+	InstanceID     string
+	PreviousSerial string
+	IssuedSerial   string
+	CertificateDer []byte
+	RecoverUntil   pgtype.Timestamptz
 }
 
 type InstanceTunnelToken struct {
@@ -1524,6 +1555,7 @@ type OidcEmailVerification struct {
 	FlowVersion        int16
 	BrowserBindingHash pgtype.Text
 	InitiatorNonce     pgtype.Text
+	IdentityRevision   string
 }
 
 type OidcIdentity struct {
@@ -1557,6 +1589,7 @@ type OidcLoginState struct {
 	CompletionName     pgtype.Text
 	CompletionDomain   pgtype.Text
 	CompletionGroups   []byte
+	IdentityRevision   string
 }
 
 type Operation struct {
@@ -1601,6 +1634,11 @@ type Operation struct {
 	WithdrawReason            string
 	WithdrawMessage           string
 	NodeStorageAbsentVerified bool
+	NodeDataGeneration        int32
+	NodeDataOwnerOpID         string
+	NodeDataVerified          bool
+	AppliedRolloutID          pgtype.Text
+	AppliedRolloutSeq         pgtype.Int8
 }
 
 type Plan struct {
@@ -1643,6 +1681,7 @@ type PlatformSetting struct {
 	ProviderPolicy         []byte
 	T3Policy               []byte
 	DefaultRuntimeRevision int64
+	SandboxDriversRevision int64
 }
 
 type PluginEvalApproval struct {
@@ -1854,6 +1893,7 @@ type RuntimeRollout struct {
 	RolledBackAt            pgtype.Timestamptz
 	RolledBackBy            pgtype.Text
 	RollbackSummary         []byte
+	MetadataRevision        int64
 }
 
 type RuntimeRolloutInstance struct {
@@ -1887,28 +1927,34 @@ type RuntimeVerification struct {
 	UpdatedAt          pgtype.Timestamptz
 	FinishedAt         pgtype.Timestamptz
 	CustomImageBuildID pgtype.Text
+	MetadataRevision   int64
 }
 
 type RuntimeVersion struct {
-	ID                     string
-	Version                string
-	ImageRef               string
-	T3Version              string
-	RuntimeAgentVersion    string
-	MinClientVersion       string
-	AgentConstraints       []byte
-	Status                 string
-	IsDefault              bool
-	BlockedReason          string
-	CreatedAt              pgtype.Timestamptz
-	UpdatedAt              pgtype.Timestamptz
-	Features               []string
-	InstalledClis          []byte
-	ManifestSource         string
-	CliOrder               []string
-	SettingsDefaultsDigest string
-	T3V2Migrations         []byte
-	ControlledAccessV2     bool
+	ID                      string
+	Version                 string
+	ImageRef                string
+	T3Version               string
+	RuntimeAgentVersion     string
+	MinClientVersion        string
+	AgentConstraints        []byte
+	Status                  string
+	IsDefault               bool
+	BlockedReason           string
+	CreatedAt               pgtype.Timestamptz
+	UpdatedAt               pgtype.Timestamptz
+	Features                []string
+	InstalledClis           []byte
+	ManifestSource          string
+	CliOrder                []string
+	SettingsDefaultsDigest  string
+	T3V2Migrations          []byte
+	ControlledAccessV2      bool
+	ControlledAccessV2Known bool
+	InstalledClisKnown      bool
+	ManifestVersion         string
+	MetadataRevision        int64
+	MetadataSources         []byte
 }
 
 type RuntimeVersionVariant struct {
@@ -1923,16 +1969,22 @@ type RuntimeVersionVariant struct {
 }
 
 type SandboxTemplate struct {
-	TargetID  string
-	TenantID  string
-	Name      string
-	Image     string
-	CpuCount  int32
-	MemoryMb  int32
-	Status    string
-	Error     string
-	CreatedAt pgtype.Timestamptz
-	UpdatedAt pgtype.Timestamptz
+	TargetID           string
+	TenantID           string
+	Name               string
+	Image              string
+	CpuCount           int32
+	MemoryMb           int32
+	Status             string
+	Error              string
+	CreatedAt          pgtype.Timestamptz
+	UpdatedAt          pgtype.Timestamptz
+	ResourceID         string
+	ResourceScope      []byte
+	RegisteredRevision int64
+	BuildID            string
+	BuildStartUntil    pgtype.Timestamptz
+	ResourceAccount    string
 }
 
 type SchemaInfo struct {
@@ -2220,6 +2272,9 @@ type TargetSandboxConfig struct {
 	EgressMode             string
 	PlatformEntryMigration string
 	Settings               []byte
+	ExtraOptions           []byte
+	ConfigurationRevision  int64
+	CredentialRevision     int64
 }
 
 type TargetSshInstall struct {
@@ -2364,6 +2419,14 @@ type TenantSsoProvider struct {
 	Protocol          string
 	OrgID             string
 	AgentID           string
+	IdentityRevision  string
+}
+
+type UsableCustomImageBuild struct {
+	TenantID         string
+	ID               string
+	RuntimeStatus    string
+	RuntimeCreatedAt pgtype.Timestamptz
 }
 
 type UsageEvent struct {
@@ -2430,4 +2493,11 @@ type User struct {
 	PasswordChangedAt    pgtype.Timestamptz
 	PreferencesUpdatedAt pgtype.Timestamptz
 	Kind                 string
+}
+
+type VercelResourceProof struct {
+	TenantID   string
+	InstanceID string
+	TargetID   string
+	Proof      []byte
 }

@@ -58,8 +58,11 @@ func (f *fakeBreakGlassDB) Query(_ context.Context, _ string, _ ...any) (pgx.Row
 	return nil, errors.New("unexpected Query")
 }
 
-func (f *fakeBreakGlassDB) QueryRow(_ context.Context, _ string, _ ...any) pgx.Row {
-	return nil
+func (f *fakeBreakGlassDB) QueryRow(_ context.Context, query string, _ ...any) pgx.Row {
+	if strings.Contains(query, "GetRuntimeVersionByID") {
+		return runtimeVersionTestRow{}
+	}
+	return instanceErrorRow{err: pgx.ErrNoRows}
 }
 
 type mockScopeStore struct {
@@ -121,7 +124,7 @@ func TestBreakGlassRevokeSessionsRetainsPendingWorkWhileOffline(t *testing.T) {
 				runtime: rt,
 			}
 			grant := sqlc.BreakGlassGrant{
-				ID:              "bkg_1",
+				ID: accessTestGrantID, Kind: domain.GrantKindShare,
 				TenantID:        "tnt_1",
 				InstanceID:      "ins_1",
 				SessionsRevoked: tc.alreadyRevoked,
@@ -161,7 +164,7 @@ func TestBreakGlassRevokeSessionsRetainsPendingWorkWhileOffline(t *testing.T) {
 				clock:   fixedClock(now),
 				runtime: nil,
 			}
-			grant := sqlc.BreakGlassGrant{ID: "bkg_1", TenantID: "tnt_1", InstanceID: "ins_1"}
+			grant := sqlc.BreakGlassGrant{ID: accessTestGrantID, Kind: domain.GrantKindShare, TenantID: "tnt_1", InstanceID: "ins_1"}
 			inst := sqlc.AgentInstance{ID: "ins_1", TenantID: "tnt_1", State: string(tc.state)}
 			svc.revokeSessions(context.Background(), grant, inst)
 			if db.backoffCalls != tc.expectBackoff {
@@ -169,6 +172,27 @@ func TestBreakGlassRevokeSessionsRetainsPendingWorkWhileOffline(t *testing.T) {
 			}
 			if db.markRevokedCalls != tc.expectMarkRevoked {
 				t.Fatalf("mark revoked calls = %d, want %d", db.markRevokedCalls, tc.expectMarkRevoked)
+			}
+		})
+	}
+}
+
+func TestBreakGlassRevokeSessionsRequiresExactLabelAndKnownRuntime(t *testing.T) {
+	for _, tc := range []struct{ name, id, kind, tenant string }{
+		{"invalid ID", "bad", domain.GrantKindShare, "tnt_1"},
+		{"unknown kind", accessTestGrantID, "owner", "tnt_1"},
+		{"different tenant", accessTestGrantID, domain.GrantKindShare, "tnt_2"},
+		{"unconfirmed runtime capability", accessTestGrantID, domain.GrantKindShare, "tnt_1"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			db := &fakeBreakGlassDB{}
+			rt := &stubBreakGlassRuntime{}
+			svc := &BreakGlassService{store: &mockScopeStore{q: sqlc.New(db)}, clock: fixedClock(time.Now()), runtime: rt}
+			grant := sqlc.BreakGlassGrant{ID: tc.id, Kind: tc.kind, TenantID: tc.tenant, InstanceID: "ins_1"}
+			inst := sqlc.AgentInstance{ID: "ins_1", TenantID: "tnt_1", State: string(domain.StateRunning), RuntimeVersionID: "rtv_1"}
+			svc.revokeSessions(t.Context(), grant, inst)
+			if db.backoffCalls != 1 || db.markRevokedCalls != 0 || rt.revokeCalls != 0 {
+				t.Fatal("unconfirmed label or capability must remain pending without revoking other sessions")
 			}
 		})
 	}

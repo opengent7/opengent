@@ -156,14 +156,11 @@ func loadSelfCheckManifestCLIs(manifestPath string) (map[string]bool, bool) {
 	if err != nil || len(raw) > domain.MaxRuntimeManifestBytes {
 		return nil, false
 	}
-	m, err := domain.ParseRuntimeManifestJSON(raw)
+	m, err := domain.DecodeRuntimeManifestBase(raw)
 	if err != nil {
 		return nil, false
 	}
-	installed := make(map[string]bool, len(m.CLIs))
-	for k := range m.CLIs {
-		installed[k] = true
-	}
+	var frags []domain.RuntimeCLIFragment
 	fragDir := filepath.Join(filepath.Dir(manifestPath), "runtime.d", "cli")
 	if entries, err := os.ReadDir(fragDir); err == nil {
 		for _, e := range entries {
@@ -180,9 +177,17 @@ func loadSelfCheckManifestCLIs(manifestPath string) (map[string]bool, bool) {
 				continue
 			}
 			if frag, perr := domain.ParseRuntimeCLIFragmentJSON(fraw); perr == nil {
-				installed[frag.Key] = true
+				frags = append(frags, frag)
 			}
 		}
+	}
+	m, err = domain.MergeRuntimeCLIFragments(m, frags)
+	if err != nil {
+		return nil, false
+	}
+	installed := make(map[string]bool, len(m.CLIs))
+	for k := range m.CLIs {
+		installed[k] = true
 	}
 	return installed, true
 }

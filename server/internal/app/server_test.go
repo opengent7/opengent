@@ -12,6 +12,9 @@ import (
 	"time"
 
 	"github.com/opengent7/opengent/server/internal/lifecycle"
+	"github.com/opengent7/opengent/server/internal/runtimeagent"
+	"github.com/opengent7/opengent/server/internal/runtimeagent/adapter"
+	"github.com/opengent7/opengent/server/internal/store/sqlc"
 )
 
 func TestWaitServerShutdownDrainsBeforeStoppingWorkers(t *testing.T) {
@@ -158,5 +161,36 @@ func TestServeLifecycleMetricsExposesRegisteredHistograms(t *testing.T) {
 	}
 	if !strings.Contains(string(body), `opengent_lifecycle_configure_step_duration_seconds_count{step="scrub"} 1`) {
 		t.Fatalf("expected lifecycle histogram in /metrics output, got:\n%s", body)
+	}
+}
+
+func TestGatewayModelSourceACPFailureAndRetry(t *testing.T) {
+	failure := errors.New("failed ACP transaction")
+	source := func(context.Context, sqlc.AgentInstance, lifecycle.ConfigOptions) (runtimeagent.ModelsRequest, bool, error) {
+		return runtimeagent.ModelsRequest{ModelProviders: []adapter.ModelProvider{{Gateway: adapter.GatewayChat, Type: "openai"}}}, true, nil
+	}
+	var resolveErr error
+	var agents []adapter.ACPAgent
+	models := gatewayModelSource(source, func(_ context.Context, _ sqlc.AgentInstance, cfg runtimeagent.ConfigRequest) ([]adapter.ACPAgent, error) {
+		if !cfg.ModelGatewayOnly || len(cfg.ModelProviders) != 1 {
+			t.Fatal("missing gateway routes")
+		}
+		return agents, resolveErr
+	})
+	opts := lifecycle.ConfigOptions{ProviderHotReload: true}
+	agents = []adapter.ACPAgent{{Key: "qwen-code"}}
+	first, ok, err := models(t.Context(), sqlc.AgentInstance{}, opts)
+	if err != nil || !ok || !first.ACPAgentsSet || len(first.ACPAgents) != 1 {
+		t.Fatal("initial ACP not delivered")
+	}
+	agents, resolveErr = nil, failure
+	failed, ok, err := models(t.Context(), sqlc.AgentInstance{}, opts)
+	if !errors.Is(err, failure) || ok || len(failed.ModelProviders) > 0 {
+		t.Fatal("partial result after ACP failure")
+	}
+	resolveErr = nil
+	retry, ok, err := models(t.Context(), sqlc.AgentInstance{}, opts)
+	if err != nil || !ok || !retry.ACPAgentsSet || len(retry.ACPAgents) != 0 {
+		t.Fatal("retry did not explicitly revoke ACP")
 	}
 }

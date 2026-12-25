@@ -504,6 +504,9 @@ func TestSandboxPreCheckAndAtomicCreate(t *testing.T) {
 	go func() {
 		defer close(credTxDone)
 		credTxErr = db.WithScopeTx(ctx, store.Scope{TenantID: w.tenantA}, func(q *sqlc.Queries, _ pgx.Tx) error {
+			if _, err := q.LockTarget(ctx, sqlc.LockTargetParams{TenantID: w.tenantA, ID: credlessID}); err != nil {
+				return err
+			}
 			cur, err := q.GetTargetSandboxConfigForUpdate(ctx, sqlc.GetTargetSandboxConfigForUpdateParams{
 				TenantID: w.tenantA, TargetID: credlessID,
 			})
@@ -535,7 +538,11 @@ func TestSandboxPreCheckAndAtomicCreate(t *testing.T) {
 			return nil
 		})
 	}()
-	<-credTxReady
+	select {
+	case <-credTxReady:
+	case <-credTxDone:
+		t.Fatalf("concurrent credential transaction ended before acquiring its locks: %v", credTxErr)
+	}
 
 	var credlessPatchResp response
 	credlessDone := make(chan struct{})
@@ -548,7 +555,7 @@ func TestSandboxPreCheckAndAtomicCreate(t *testing.T) {
 			},
 		}, bearer(w.adminA), h)
 	}()
-	waitForBlockedSQL(t, "%-- name: GetTargetSandboxConfigForUpdate%FOR UPDATE%", 1)
+	waitForBlockedSQL(t, "%-- name: LockTarget%FOR UPDATE%", 1)
 	releaseCredTx()
 	<-credTxDone
 	if credTxErr != nil {

@@ -406,7 +406,13 @@ func TestFindDoesNotTreatFirstPageAsMissing(t *testing.T) {
 	for _, duplicate := range []bool{false, true} {
 		t.Run(fmt.Sprint(duplicate), func(t *testing.T) {
 			mutated := false
+			probes := 0
 			srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				if r.Method == http.MethodPost && r.URL.Path == "/v1/sandboxes/current/proxy/44772/command" {
+					probes++
+					_, _ = io.WriteString(w, `data: {"type":"execution_complete","exit_code":0}`)
+					return
+				}
 				if r.Method != http.MethodGet {
 					mutated = true
 					w.WriteHeader(500)
@@ -416,16 +422,18 @@ func TestFindDoesNotTreatFirstPageAsMissing(t *testing.T) {
 				if duplicate {
 					state = "Running"
 				}
-				if r.URL.Query().Get("page") == "1" {
-					_, _ = fmt.Fprintf(w, `{"items":[{"id":"old","status":{"state":%q}}],"pagination":{"totalPages":2,"hasNextPage":true}}`, state)
+				if r.URL.Path == "/v1/sandboxes/current" {
+					_, _ = io.WriteString(w, `{"id":"current","metadata":{"opengent.instance":"ins_1","opengent.storage":"retained-v1"},"status":{"state":"Running"}}`)
+				} else if r.URL.Query().Get("page") == "1" {
+					_, _ = fmt.Fprintf(w, `{"items":[{"id":"old","metadata":{"opengent.instance":"ins_1"},"status":{"state":%q}}],"pagination":{"totalPages":2,"hasNextPage":true}}`, state)
 				} else {
-					_, _ = w.Write([]byte(`{"items":[{"id":"current","status":{"state":"Running"}}],"pagination":{"totalPages":2}}`))
+					_, _ = w.Write([]byte(`{"items":[{"id":"current","metadata":{"opengent.instance":"ins_1","opengent.storage":"retained-v1"},"status":{"state":"Running"}}],"pagination":{"totalPages":2}}`))
 				}
 			}))
 			defer srv.Close()
 			err := (&Driver{}).Ensure(context.Background(), sandbox.Target{Endpoint: srv.URL}, provider.EnsureRequest{Instance: provider.Instance{ID: "ins_1"}})
-			if duplicate != (err != nil) || mutated {
-				t.Fatalf("duplicate=%v, error=%v, mutated=%v", duplicate, err, mutated)
+			if duplicate != (err != nil) || mutated || duplicate && probes != 0 || !duplicate && probes != 1 {
+				t.Fatalf("duplicate=%v, error=%v, mutated=%v, probes=%d", duplicate, err, mutated, probes)
 			}
 		})
 	}
@@ -481,7 +489,7 @@ func TestRebuildWithoutCaptureKeepsData(t *testing.T) {
 	})
 	t.Run("legacy sandbox is refused untouched", func(t *testing.T) {
 		f := &fakeServer{
-			sandboxes: map[string]*fakeSandbox{"legacy": {id: "legacy", instance: "ins_01ABC", state: "Failed"}},
+			sandboxes: map[string]*fakeSandbox{"legacy": {id: "legacy", instance: "ins_01ABC", state: "Failed", metadata: map[string]string{metaInstance: "ins_01ABC"}}},
 			volumes:   map[string]*fakeVolume{"og-01abc-home": {content: "session", deleteWith: "legacy"}, "og-01abc-workspace": {content: "work", deleteWith: "legacy"}},
 		}
 		srv := httptest.NewServer(f)
@@ -529,7 +537,7 @@ func TestIsStoppedStates(t *testing.T) {
 		t.Run(tc.name, func(t *testing.T) {
 			f := &fakeServer{sandboxes: map[string]*fakeSandbox{}}
 			if !tc.absent {
-				f.sandboxes["sb1"] = &fakeSandbox{id: "sb1", instance: inst.ID, state: tc.state}
+				f.sandboxes["sb1"] = &fakeSandbox{id: "sb1", instance: inst.ID, state: tc.state, metadata: map[string]string{metaInstance: inst.ID}}
 			}
 			srv := httptest.NewServer(f)
 			defer srv.Close()
@@ -597,7 +605,7 @@ func TestStopPausingReadOnlyWaitErrorCarriesErrStopNotDispatched(t *testing.T) {
 		}
 		if strings.HasSuffix(r.URL.Path, "/sandboxes") {
 			w.Header().Set("Content-Type", "application/json")
-			_, _ = w.Write([]byte(`{"items":[{"id":"sb_pausing","metadata":{"opengent.instance":"ins_01ABC"},"status":{"state":"Pausing"}}],"pagination":{"totalPages":1}}`))
+			_, _ = w.Write([]byte(`{"items":[{"id":"sb_pausing","metadata":{"opengent.instance":"ins_01ABC","opengent.tenant":"tnt_1","opengent.target":"tgt_os"},"status":{"state":"Pausing"}}],"pagination":{"totalPages":1}}`))
 			return
 		}
 		if strings.HasSuffix(r.URL.Path, "/sandboxes/sb_pausing") {
@@ -685,7 +693,7 @@ func TestEphemeralStoragePolicyAndPositiveAbsence(t *testing.T) {
 	f.mu.Lock()
 	f.sandboxes["sb-retained"] = &fakeSandbox{
 		id: "sb-retained", instance: inst.ID, state: "Running",
-		metadata: map[string]string{metaInstance: inst.ID, metaStorage: retainedStorage},
+		metadata: map[string]string{metaInstance: inst.ID, metaTenant: inst.TenantID, metaStorage: retainedStorage},
 	}
 	f.mu.Unlock()
 	err := d.Delete(ctx, tgt, provider.DeleteRequest{AttemptID: "op_del.2", Instance: inst})
@@ -792,7 +800,7 @@ func TestTokenDeliveryAcrossAllFourEnsurePathsAndNoContainerEnvLeak(t *testing.T
 	t.Run("symlink or non-tmpfs verification failure blocks upload", func(t *testing.T) {
 		for _, code := range []int{2, 3} {
 			f := &fakeServer{
-				sandboxes:       map[string]*fakeSandbox{"sb1": {id: "sb1", instance: "ins_bad", state: "Running"}},
+				sandboxes:       map[string]*fakeSandbox{"sb1": {id: "sb1", instance: "ins_bad", state: "Running", metadata: map[string]string{metaInstance: "ins_bad", metaStorage: retainedStorage}}},
 				commandExitCode: code,
 			}
 			srv := httptest.NewServer(f)
@@ -803,8 +811,8 @@ func TestTokenDeliveryAcrossAllFourEnsurePathsAndNoContainerEnvLeak(t *testing.T
 			if err == nil {
 				t.Fatalf("exit code %d must abort token delivery", code)
 			}
-			if len(f.uploads) != 0 {
-				t.Fatalf("exit code %d must never upload token, got %d uploads", code, len(f.uploads))
+			if len(f.commands) != 1 || len(f.uploads) != 0 {
+				t.Fatalf("exit code %d: commands=%d uploads=%d", code, len(f.commands), len(f.uploads))
 			}
 		}
 	})
@@ -851,6 +859,12 @@ func TestOpenSandboxCheckTmpfsMountShellMatrix(t *testing.T) {
 			name:   "rejects missing noexec flag",
 			dir:    "/run/opengent/secrets",
 			mounts: "tmpfs /run/opengent/secrets tmpfs rw,nosuid,nodev,size=16m 0 0\n",
+			wantOK: false,
+		},
+		{
+			name:   "rejects read-only tmpfs",
+			dir:    "/run/opengent/secrets",
+			mounts: "tmpfs /run/opengent/secrets tmpfs ro,nosuid,nodev,noexec,size=16m 0 0\n",
 			wantOK: false,
 		},
 		{
@@ -902,7 +916,7 @@ func TestOpenSandboxCheckTmpfsMountShellMatrix(t *testing.T) {
 			if err := os.WriteFile(mountsPath, []byte(tc.mounts), 0o600); err != nil {
 				t.Fatal(err)
 			}
-			cmd := exec.Command("/bin/sh", "-c", checkTmpfsMountShellFn+"\ncheck_tmpfs_mount \"$1\"", "--", tc.dir)
+			cmd := exec.Command("/bin/sh", "-c", strings.ReplaceAll(checkTmpfsMountShellFn, "/proc/self/mounts", `"$OPENGENT_PROC_MOUNTS"`)+"\ncheck_tmpfs_mount \"$1\"", "--", tc.dir)
 			cmd.Env = append(os.Environ(), "OPENGENT_PROC_MOUNTS="+mountsPath)
 			err := cmd.Run()
 			if tc.wantOK && err != nil {
@@ -912,5 +926,129 @@ func TestOpenSandboxCheckTmpfsMountShellMatrix(t *testing.T) {
 				t.Fatalf("expected check_tmpfs_mount to reject %q", tc.mounts)
 			}
 		})
+	}
+}
+
+func TestOpenSandboxLinuxNewOldScriptMatrix(t *testing.T) {
+	image := os.Getenv("OPENGENT_OPENSANDBOX_MATRIX_IMAGE")
+	if image == "" {
+		t.Skip("set OPENGENT_OPENSANDBOX_MATRIX_IMAGE on an isolated Linux VM")
+	}
+	newStart := strings.TrimSuffix(openSandboxBootstrapScript, "exec tini -- /opt/opengent/runtime/og-init") + "true"
+	old := `set -eu
+for d in /run/opengent/secrets /run/opengent/t3-ephemeral; do
+  chown 10002:10001 "$d"
+  chmod 0750 "$d"
+done`
+	cases := []struct {
+		name string
+		body string
+		want bool
+	}{
+		{name: "new-start-new-delivery", body: newStart + "\n" + verifyTokenMountScript, want: true},
+		{name: "new-start-old-delivery", body: newStart + "\n" + old, want: false},
+		{name: "old-start-new-delivery", body: old + "\n" + verifyTokenMountScript, want: true},
+		{name: "new-start-repeat-delivery", body: newStart + "\n" + verifyTokenMountScript + "\n" + verifyTokenMountScript, want: true},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			args := []string{
+				"run", "--rm", "--pull=never", "--read-only", "--network=none",
+				"--security-opt=no-new-privileges", "--cap-drop=ALL", "--cap-add=CHOWN",
+				"--cap-add=DAC_OVERRIDE", "--cap-add=FOWNER", "--pids-limit=48",
+				"--tmpfs", "/var/lib/opengent-runtime:size=16m,nosuid,nodev,noexec,mode=0700,uid=10002,gid=10002",
+				"--tmpfs", "/run/opengent/secrets:size=16m,nosuid,nodev,noexec,mode=0700,uid=10001,gid=10001",
+				"--tmpfs", "/run/opengent/t3-ephemeral:size=16m,nosuid,nodev,noexec,mode=0700,uid=10001,gid=10001",
+				"--entrypoint=/bin/sh", image, "-eu", "-c", tc.body + `
+test "$(stat -c '%a:%u:%g' /var/lib/opengent-runtime)" = 700:10002:10002
+test "$(stat -c '%a:%u:%g' /run/opengent/secrets)" = 700:10001:10001
+test "$(stat -c '%a:%u:%g' /run/opengent/t3-ephemeral)" = 700:10001:10001`,
+			}
+			cmd := exec.Command("docker", args...)
+			out, err := cmd.CombinedOutput()
+			if (err == nil) != tc.want {
+				t.Fatalf("matrix case %s returned %v, want pass=%t, output=%s", tc.name, err, tc.want, out)
+			}
+		})
+	}
+}
+
+func TestEnsureWithTokenRechecksDispatchAndOwnership(t *testing.T) {
+	f := &fakeServer{sandboxes: map[string]*fakeSandbox{}}
+	srv := httptest.NewServer(f)
+	defer srv.Close()
+	inst := provider.Instance{ID: "ins_dispatch", TenantID: "tnt_dispatch", ProjectID: "prj_dispatch", TargetID: "tgt_dispatch"}
+	tgt := sandbox.Target{ID: inst.TargetID, Endpoint: srv.URL, APIKey: "key"}
+	checks := 0
+	d := &Driver{HTTP: srv.Client(), PollInterval: time.Millisecond, VerifyDispatch: func(context.Context, sandbox.Target, provider.Instance, uint64) error {
+		checks++
+		return nil
+	}}
+	if err := d.EnsureWithToken(context.Background(), tgt, provider.EnsureRequest{
+		Instance: inst, Image: "runtime:test", AllowCreateData: true, FenceSeq: 7,
+	}, "dispatch-token"); err != nil {
+		t.Fatal(err)
+	}
+	if checks < 3 {
+		t.Fatalf("dispatch was checked %d times, want checks before discovery, create and token write", checks)
+	}
+	if len(f.uploads) != 1 {
+		t.Fatalf("uploads = %d, want one", len(f.uploads))
+	}
+
+	f.mu.Lock()
+	f.sandboxes["sb-1"].metadata[metaTenant] = "other-tenant"
+	f.mu.Unlock()
+	if err := d.Ensure(context.Background(), tgt, provider.EnsureRequest{Instance: inst, Image: "runtime:test"}); err == nil || !strings.Contains(err.Error(), "ownership mismatch") {
+		t.Fatalf("foreign ownership was accepted: %v", err)
+	}
+}
+
+func TestEnsureWithTokenHoldsVerifiedDispatchForExternalMutation(t *testing.T) {
+	f := &fakeServer{sandboxes: map[string]*fakeSandbox{}}
+	srv := httptest.NewServer(f)
+	defer srv.Close()
+	inst := provider.Instance{ID: "ins_fenced", TenantID: "tnt_fenced", ProjectID: "prj_fenced", TargetID: "tgt_fenced"}
+	tgt := sandbox.Target{ID: inst.TargetID, TenantID: inst.TenantID, Endpoint: srv.URL, APIKey: "key"}
+	var attempt string
+	var sequence uint64
+	d := &Driver{HTTP: srv.Client(), WithDispatch: func(ctx context.Context, target sandbox.Target, got provider.Instance, gotAttempt string, gotSequence uint64, action func(context.Context) error) error {
+		if target.ID != tgt.ID || got != inst {
+			t.Fatalf("dispatch identity mismatch: target=%#v instance=%#v", target, got)
+		}
+		attempt, sequence = gotAttempt, gotSequence
+		return action(ctx)
+	}}
+	err := d.EnsureWithToken(context.Background(), tgt, provider.EnsureRequest{
+		Instance: inst, AttemptID: "op_fenced.3", Image: "runtime:test", FenceSeq: 19, AllowCreateData: true,
+	}, "fenced-token")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if attempt != "op_fenced.3" || sequence != 19 {
+		t.Fatalf("dispatch = (%q, %d), want (op_fenced.3, 19)", attempt, sequence)
+	}
+	if len(f.created) != 1 || len(f.uploads) != 1 {
+		t.Fatalf("created=%d uploads=%d, want one each", len(f.created), len(f.uploads))
+	}
+
+	f.mu.Lock()
+	f.created = nil
+	f.mu.Unlock()
+	d.WithDispatch = func(context.Context, sandbox.Target, provider.Instance, string, uint64, func(context.Context) error) error {
+		return errors.New("stale dispatch")
+	}
+	err = d.EnsureWithToken(context.Background(), tgt, provider.EnsureRequest{
+		Instance:  provider.Instance{ID: "ins_stale", TenantID: inst.TenantID, ProjectID: inst.ProjectID, TargetID: inst.TargetID},
+		AttemptID: "op_fenced.2", Image: "runtime:test", FenceSeq: 18,
+	}, "stale-token")
+	if err == nil || !strings.Contains(err.Error(), "stale dispatch") {
+		t.Fatalf("stale dispatch error = %v", err)
+	}
+	f.mu.Lock()
+	created := len(f.created)
+	f.mu.Unlock()
+	if created != 0 {
+		t.Fatalf("stale dispatch created %d sandboxes", created)
 	}
 }

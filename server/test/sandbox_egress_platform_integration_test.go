@@ -116,7 +116,7 @@ func TestSandboxEgressModeAPI(t *testing.T) {
 	w := setupWorld(t, c)
 	h := tenantHeader(w.slugA)
 	egressDriver := newPlatformEgressDriver(t, nil)
-	built.Lifecycle.Sandboxes.Drivers["e2b"] = egressDriver
+	built.Lifecycle.Sandboxes.ReplaceFixtureDriver("e2b", egressDriver)
 	built.Targets.SetSandboxDrivers(map[string]service.SandboxDriver{"opensandbox": fakeSandboxDriver{}, "e2b": egressDriver})
 
 	r := c.do(http.MethodGet, "/sandbox-drivers", nil, bearer(w.adminA), h)
@@ -251,7 +251,7 @@ func TestSandboxPlatformEgressSync(t *testing.T) {
 	runtimeAddr, _ := startFakeRuntimeAgent(t, lp.nodePlatform)
 	base := &fakeSandboxPlatform{t: t, runtime: runtimeAddr, enroll: lp.enrollAddr, hub: lp.hubAddr, dirs: map[string]string{}, running: map[string]context.CancelFunc{}, calls: map[string]int{}}
 	d := newPlatformEgressDriver(t, base)
-	lp.built.Lifecycle.Sandboxes.Drivers["e2b"] = d
+	lp.built.Lifecycle.Sandboxes.ReplaceFixtureDriver("e2b", d)
 	lp.built.Targets.SetSandboxDrivers(map[string]service.SandboxDriver{"e2b": d})
 	t.Cleanup(func() {
 		base.mu.Lock()

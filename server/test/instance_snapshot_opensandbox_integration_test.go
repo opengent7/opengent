@@ -118,7 +118,7 @@ func TestInstanceSnapshotAndRebuildOnOpenSandbox(t *testing.T) {
 	lp.built.InstanceTunnels.SetEgressSync(lp.built.Lifecycle.Queue.EnqueueEgressSyncNow)
 
 	driver := &opensandbox.Driver{Allow: []string{enrollPublic, hubPublic}, Entrypoint: []string{"/opt/opengent/runtime/og-init"}}
-	lp.built.Lifecycle.Sandboxes.Drivers["opensandbox"] = driver
+	lp.built.Lifecycle.Sandboxes.ReplaceFixtureDriver("opensandbox", driver)
 	lp.built.Targets.SetSandboxDrivers(map[string]service.SandboxDriver{"opensandbox": driver})
 
 	c, w := lp.c, lp.w

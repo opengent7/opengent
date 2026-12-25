@@ -34,6 +34,8 @@
       "outdated": "Outdated"
     },
     "policySync": "ManagedPolicy sync",
+    "policyLimited": "Policy loaded with MCP limitations",
+    "policyFailed": "Policy application failed",
     "policyInSync": "In sync",
     "policyOutOfSync": "Pending restart",
     "policyUnreported": "Not reported",
@@ -52,6 +54,11 @@
       "rebuild": "Rebuild blocked"
     },
     "restartRequiredSince": "Required since {when}",
+    "minimum": "Minimum client",
+    "unknown": "Unknown",
+    "connection": "Connection",
+    "connectionUnknown": "Connection evidence unavailable",
+    "application": "Policy application",
     "mcpUnsupportedCount": "{count, plural, one {# remote MCP server skipped} other {# remote MCP servers skipped}}",
     "wakeEstimateValue": "Approx. {seconds}s"
   },
@@ -65,6 +72,7 @@
     "nameHelp": "1 to 100 characters; unique per owner within the project.",
     "projectPlaceholder": "Select an active project",
     "noProjects": "No active projects are available. Create or join a project first.",
+    "selectionUnavailable": "The selected option is no longer available. Refresh the list and choose again.",
     "classLabel": "Instance class",
     "classDefault": "Tenant default",
     "targetLabel": "Execution target",
@@ -75,7 +83,8 @@
     "defaultRuntimeHint": "Default T3 Runtime: {version}",
     "imageDefault": "Project / tenant default image",
     "imageStandard": "Platform standard image",
-    "coldStartTargetNotice": "Selected target hibernates by stopping; waking will cold-start running processes."
+    "coldStartTargetNotice": "Selected target hibernates by stopping; waking will cold-start running processes.",
+    "emptyDependency": "No available options for {label}."
   },
   "mcpGatewayUnsupportedTitle": "Runtime upgrade required for gateway-proxied MCP servers",
   "mcpGatewayUnsupportedDescription": "This instance is running an older Runtime that does not support MCP Gateway proxying; the following remote MCP servers were skipped: {servers}. Upgrade the instance Runtime to enable them.",
@@ -373,6 +382,14 @@
     "title": "Agent CLI versions",
     "description": "Shows each agent version retained by this instance and the latest compatible version allowed by policy. Upgrades take effect on next start, wake, or restart.",
     "resolved": "Retained",
+    "selected": "Selected",
+    "delivered": "Delivered",
+    "installed": "Installed",
+    "invalid": {
+      "artifact": "No matching artifact is available for the selected version.",
+      "policy": "Policy prevents use of the selected version.",
+      "unavailable": "The selected version is unavailable."
+    },
     "latest": "Latest available",
     "upgradeAvailable": "Upgrade available",
     "upToDate": "Up to date",

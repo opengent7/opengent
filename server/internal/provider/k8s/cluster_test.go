@@ -597,7 +597,7 @@ func TestEnsureClearsOptionalFieldsWhenSwitchingCustomArchToStandardImage(t *tes
 		t.Fatal(err)
 	}
 	c := fake.NewClientBuilder().WithScheme(s).WithReturnManagedFields().WithStatusSubresource(&v1alpha1.AgentInstance{}).
-		WithInterceptorFuncs(interceptor.Funcs{Apply: func(ctx context.Context, c client.WithWatch, obj runtime.ApplyConfiguration, opts ...client.ApplyOption) error {
+		WithInterceptorFuncs(interceptor.Funcs{Create: createWithTestUID, Apply: func(ctx context.Context, c client.WithWatch, obj runtime.ApplyConfiguration, opts ...client.ApplyOption) error {
 			if u, ok := obj.(interface{ UnstructuredContent() map[string]any }); ok && u.UnstructuredContent()["kind"] == "NetworkPolicy" {
 				return nil
 			}

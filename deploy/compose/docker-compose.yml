@@ -302,7 +302,9 @@ services:
       args: *build-args
     image: opengent/${OPENGENT_GATEWAY_IMAGE_NAME:-gateway}:${OPENGENT_IMAGE_TAG:-local}
     depends_on:
-      - server
+      # 首次启动时，Server 完成迁移后才会在共享卷中生成 Gateway 读取的平台 CA。
+      server:
+        condition: service_healthy
     environment:
       <<: *platform-env
       OPENGENT_HTTP__ADDR: 0.0.0.0:8080

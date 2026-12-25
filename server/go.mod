@@ -2,7 +2,7 @@ module github.com/opengent7/opengent/server
 
 go 1.26.9
 
-toolchain go1.27.4
+toolchain go1.27.5
 
 tool (
 	github.com/bufbuild/buf/cmd/buf

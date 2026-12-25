@@ -54,10 +54,6 @@ func TestRealRuntimeMCPEndpoint(t *testing.T) {
 	defer func() { _ = cli.Close() }()
 	name := "og-" + spec.InstanceID
 	t.Cleanup(func() {
-		if t.Failed() {
-			out, _ := dockerLogs(name)
-			t.Logf("container logs:\n%s", out)
-		}
 		_ = prov.Delete(ctx, spec.InstanceID, false)
 		_, _ = cli.NetworkRemove(ctx, "og-"+spec.TenantID, dockerclient.NetworkRemoveOptions{})
 	})
@@ -130,8 +126,8 @@ func TestRealRuntimeMCPEndpoint(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if code, out := exchange(connect.Token); code != http.StatusUnauthorized {
-		t.Fatalf("a connect assertion must not be exchanged for an MCP session: %d %v", code, out)
+	if code, _ := exchange(connect.Token); code != http.StatusUnauthorized {
+		t.Fatalf("a connect assertion must not be exchanged for an MCP session: %d", code)
 	}
 	a, err := signer.SignMCP(spec.InstanceID, "opengent:usr_test", "read-only", "OpenGent e2e")
 	if err != nil {
@@ -140,7 +136,7 @@ func TestRealRuntimeMCPEndpoint(t *testing.T) {
 	code, out := exchange(a.Token)
 	token, _ := out["token"].(string)
 	if code != http.StatusOK || token == "" || out["expires_at"] == nil {
-		t.Fatalf("exchange the MCP assertion: %d %v", code, out)
+		t.Fatalf("exchange the MCP assertion: HTTP %d, token present=%t, expiry present=%t", code, token != "", out["expires_at"] != nil)
 	}
 	if code, _ := exchange(a.Token); code != http.StatusUnauthorized {
 		t.Fatalf("an MCP assertion must be exchanged only once: %d", code)
@@ -180,10 +176,10 @@ func TestRealRuntimeMCPEndpoint(t *testing.T) {
 		"clientInfo": map[string]any{"name": "opengent-e2e", "version": "1"},
 	})
 	if code != http.StatusOK || !strings.Contains(body, `"serverInfo"`) {
-		t.Fatalf("MCP initialize: %d %s", code, body)
+		t.Fatalf("MCP initialize: HTTP %d, %d bytes", code, len(body))
 	}
 	if code, body := call(0, "notifications/initialized", nil); code >= 300 {
-		t.Fatalf("MCP initialized notification: %d %s", code, body)
+		t.Fatalf("MCP initialized notification: HTTP %d, %d bytes", code, len(body))
 	}
 	code, body = call(2, "tools/list", map[string]any{})
 	var list struct {
@@ -194,15 +190,18 @@ func TestRealRuntimeMCPEndpoint(t *testing.T) {
 		} `json:"result"`
 	}
 	if err := json.Unmarshal([]byte(body), &list); code != http.StatusOK || err != nil || len(list.Result.Tools) == 0 {
-		t.Fatalf("MCP tools/list: %d %v %s", code, err, body)
+		t.Fatalf("MCP tools/list: HTTP %d, %d bytes, decode error=%v", code, len(body), err)
 	}
 	t.Logf("tools/list returned %d tools (first: %s)", len(list.Result.Tools), list.Result.Tools[0].Name)
 
 	token = "invalid"
 	if code, body := call(3, "tools/list", map[string]any{}); code != http.StatusUnauthorized {
-		t.Fatalf("/mcp without a valid MCP session: %d %s", code, body)
+		t.Fatalf("/mcp without a valid MCP session: HTTP %d, %d bytes", code, len(body))
 	}
-	logs, _ := dockerLogs(name)
+	logs, err := dockerLogs(name)
+	if err != nil {
+		t.Fatalf("read container logs: %v", err)
+	}
 	if bytes.Contains(logs, []byte(a.Token)) || bytes.Contains(logs, []byte(out["token"].(string))) {
 		t.Fatal("assertions and MCP session tokens must not appear in container logs")
 	}

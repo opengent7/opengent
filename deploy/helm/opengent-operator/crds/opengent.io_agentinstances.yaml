@@ -49,6 +49,8 @@ spec:
             type: object
           spec:
             properties:
+              allowCreateData:
+                type: boolean
               attemptID:
                 type: string
               bootstrapEnv:
@@ -57,6 +59,11 @@ spec:
                 type: object
               bootstrapSecretName:
                 maxLength: 253
+                type: string
+              dataGeneration:
+                format: int32
+                type: integer
+              dataOwnerOpID:
                 type: string
               egressProxy:
                 type: string
@@ -181,6 +188,15 @@ spec:
                   - type
                   type: object
                 type: array
+              dataCreationConsumed:
+                type: boolean
+              dataGeneration:
+                format: int32
+                type: integer
+              dataOwnerOpID:
+                type: string
+              homePVCUID:
+                type: string
               message:
                 type: string
               observedAttemptID:

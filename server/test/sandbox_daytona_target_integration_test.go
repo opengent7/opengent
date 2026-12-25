@@ -30,7 +30,7 @@ func TestDaytonaSandboxTarget(t *testing.T) {
 	runtimeAddr, _ := startFakeRuntimeAgent(t, lp.nodePlatform)
 	rt := startFakeDaytonaRuntime(t, lp, f, runtimeAddr)
 	driver := &daytona.Driver{HTTP: f.Client(), PollInterval: 20 * time.Millisecond, Resolve: fakeDaytonaResolve, Templates: lp.built.Targets}
-	lp.built.Lifecycle.Sandboxes.Drivers["daytona"] = driver
+	lp.built.Lifecycle.Sandboxes.ReplaceFixtureDriver("daytona", driver)
 	lp.built.Targets.SetSandboxDrivers(map[string]service.SandboxDriver{"daytona": driver})
 
 	r := c.do(http.MethodGet, "/sandbox-drivers", nil, bearer(w.adminA), h)
@@ -123,7 +123,7 @@ func TestDaytonaSandboxTarget(t *testing.T) {
 	firstToken := sb.Token
 	f.Mu.Unlock()
 	if create["autoStopInterval"] != float64(0) || create["networkAllowList"] != "203.0.113.50/32" || create["target"] != "us" || create["env"] != nil || firstToken == "" {
-		t.Fatalf("create request %v, token delivered %q", create, firstToken)
+		t.Fatalf("unexpected Daytona create parameters or missing token (delivered %t)", firstToken != "")
 	}
 	if tpls, _ := c.do(http.MethodGet, "/targets/"+target, nil, bearer(w.adminA), h).body["sandbox"].(map[string]any)["templates"].([]any); len(tpls) == 0 ||
 		tpls[0].(map[string]any)["status"] != "ready" {

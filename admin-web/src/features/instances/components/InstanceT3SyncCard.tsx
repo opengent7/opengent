@@ -38,9 +38,20 @@ export function InstanceT3SyncCard({ instance }: InstanceT3SyncCardProps) {
     Boolean(instance.policy_restart_required_at) ||
     Boolean(desiredDigest && appliedDigest && desiredDigest !== appliedDigest) ||
     Boolean(desiredDigest && !appliedDigest);
+  const receipt = instance.policy_application;
+  const failed = receipt?.state === "failed" || Boolean(receipt?.failures?.length);
+  const limited = Boolean(receipt?.mcp_limitations?.length);
   const policyInSync =
-    !instance.policy_restart_required_at &&
-    Boolean(desiredDigest && appliedDigest && desiredDigest === appliedDigest);
+    receipt?.state === "loaded" && !policyOutOfSync && Boolean(desiredDigest && appliedDigest);
+  const policyBadge = failed ? (
+    <Badge variant="destructive">{t("t3.policyFailed")}</Badge>
+  ) : policyOutOfSync ? (
+    <Badge variant="outline">{t("t3.policyOutOfSync")}</Badge>
+  ) : limited && receipt?.state === "loaded" ? (
+    <Badge variant="outline">{t("t3.policyLimited")}</Badge>
+  ) : policyInSync ? (
+    <Badge variant="secondary">{t("t3.policyInSync")}</Badge>
+  ) : null;
 
   const pendingRestarts = [
     instance.capability_restart_required_at
@@ -66,11 +77,7 @@ export function InstanceT3SyncCard({ instance }: InstanceT3SyncCardProps) {
                 {t(`t3.statuses.${envStatus}`)}
               </Badge>
             ) : null}
-            {policyInSync ? (
-              <Badge variant="secondary">{t("t3.policyInSync")}</Badge>
-            ) : policyOutOfSync ? (
-              <Badge variant="outline">{t("t3.policyOutOfSync")}</Badge>
-            ) : null}
+            {policyBadge}
           </div>
           {instance.capability_sync_revision !== undefined &&
           instance.capability_sync_revision > 0 ? (
@@ -120,11 +127,7 @@ export function InstanceT3SyncCard({ instance }: InstanceT3SyncCardProps) {
           ) : null}
           <dt className="text-muted-foreground">{t("t3.policySync")}</dt>
           <dd className="flex flex-wrap items-center gap-2">
-            {policyInSync ? (
-              <Badge variant="secondary">{t("t3.policyInSync")}</Badge>
-            ) : policyOutOfSync ? (
-              <Badge variant="outline">{t("t3.policyOutOfSync")}</Badge>
-            ) : (
+            {policyBadge ?? (
               <span className="text-muted-foreground">{t("t3.policyUnreported")}</span>
             )}
           </dd>

@@ -23,10 +23,12 @@ func openDirNoFollow(dir string) (int, unix.Stat_t, error) {
 	}
 	trimmed := strings.TrimPrefix(clean, "/")
 	if trimmed != "" {
+		current := "/"
 		for part := range strings.SplitSeq(trimmed, "/") {
 			if part == "" || part == "." {
 				continue
 			}
+			current = filepath.Join(current, part)
 			nextFD, oerr := unix.Openat(curFD, part, unix.O_PATH|unix.O_NOFOLLOW|unix.O_DIRECTORY|unix.O_CLOEXEC, 0)
 			_ = unix.Close(curFD)
 			if oerr != nil {
@@ -34,6 +36,9 @@ func openDirNoFollow(dir string) (int, unix.Stat_t, error) {
 					return -1, unix.Stat_t{}, fmt.Errorf("ephemeral directory %s must not be a symlink", dir)
 				}
 				if errors.Is(oerr, unix.ENOTDIR) {
+					if info, lerr := os.Lstat(current); lerr == nil && info.Mode()&os.ModeSymlink != 0 {
+						return -1, unix.Stat_t{}, fmt.Errorf("ephemeral directory %s must not be a symlink", dir)
+					}
 					return -1, unix.Stat_t{}, fmt.Errorf("ephemeral path %s is not a directory", dir)
 				}
 				return -1, unix.Stat_t{}, fmt.Errorf("open ephemeral directory %s: %w", dir, oerr)
@@ -117,8 +122,4 @@ func verifyTmpfsDirPlatform(dir string, expectedUID, expectedGID uint32) error {
 		mountInfoFSType:     mi.fsType,
 		mountInfoMountPoint: mi.mountPoint,
 	})
-}
-
-func verifyTmpfsMount(dir string) error {
-	return verifyTmpfsDirPlatform(dir, 0, 0)
 }

@@ -1,4 +1,22 @@
 SHELL := /bin/bash
+
+# GNU Make 4.4 会为 $(shell ...) 构造导出环境。首次调用前先保护原样传递的参数。
+unexport RUNTIME_BUILD_ARGS
+ifneq ($(origin FACTORY_ARGS),undefined)
+override FACTORY_ARGS := $(value FACTORY_ARGS)
+export FACTORY_ARGS
+FACTORY_ARGS_FLAG := --args-from-env FACTORY_ARGS
+else
+FACTORY_ARGS_FLAG :=
+endif
+ifneq ($(origin FACTORY_LEDGER_DIR),undefined)
+override FACTORY_LEDGER_DIR := $(value FACTORY_LEDGER_DIR)
+export FACTORY_LEDGER_DIR
+FACTORY_LEDGER_FLAG := --ledger-dir "$$FACTORY_LEDGER_DIR"
+else
+FACTORY_LEDGER_FLAG :=
+endif
+
 SERVER_DIR := server
 COMPOSE := docker compose -f deploy/compose/docker-compose.yml --env-file deploy/compose/.env
 COMPONENTS := server gateway node operator runtime-agent og-init egress relay
@@ -78,7 +96,8 @@ publish-plan: ## 预览按改动范围推导的增量发布目标与触发文件
 	./scripts/detect-publish-targets.sh $(if $(BASE),--base "$(BASE)") --head "$(HEAD)" $(if $(TARGETS),--targets "$(TARGETS)") $(if $(filter 1,$(INCLUDE_UNTRACKED)),--include-untracked)
 
 publish-changed: ## 按改动范围增量构建/发布受影响组件（默认仅验证；PUSH=1 推送，TAG_LATEST=1 更新改动组件 latest，ALIAS_FROM=<tag> 服务端零上传别称未改动组件，DRY_RUN=1 预览）
-	IMAGE_NAMESPACE="$(IMAGE_NAMESPACE)" IMAGE_PLATFORMS="$(IMAGE_PLATFORMS)" ./scripts/publish-changed.sh \
+	@RUNTIME_BUILD_ARGS='$(subst ','\'',$(value RUNTIME_BUILD_ARGS))' \
+		IMAGE_NAMESPACE="$(IMAGE_NAMESPACE)" IMAGE_PLATFORMS="$(IMAGE_PLATFORMS)" ./scripts/publish-changed.sh \
 		$(if $(filter-out file default,$(origin VERSION)),--version "$(VERSION)") \
 		$(if $(BASE),--base "$(BASE)") --head "$(HEAD)" $(if $(TARGETS),--targets "$(TARGETS)") \
 		$(if $(filter 1,$(PUSH)),--push) $(if $(filter 1,$(TAG_LATEST)),--tag-latest) \
@@ -124,9 +143,16 @@ test: ## 单元测试：go test（server + sdk/go）+ sdk/python + admin-web vp 
 	@if command -v uv >/dev/null 2>&1; then cd sdk/python && uv run --frozen pytest -q; else echo "uv 不可用，跳过 sdk/python"; fi
 	$(WEB) test && pnpm test:dependency-security $(NO_PNPM)
 
+# factoryctl 的账本回归在 -race 下整包耗时超过 Go 默认的 10 分钟。
+TEST_RACE_TIMEOUT ?= 25m
+
 test-race: ## 单元测试加竞态检测（go test -race，server 与 sdk/go；不含集成测试）
-	cd $(SERVER_DIR) && go test -race ./...
+	cd $(SERVER_DIR) && go test -race -timeout $(TEST_RACE_TIMEOUT) ./...
 	cd sdk/go && go test -race ./...
+
+.PHONY: test-factory-race
+test-factory-race: ## 单独运行 factoryctl 竞态测试，使用与 server 全量测试相同的包超时
+	cd $(SERVER_DIR) && go test -race -timeout $(TEST_RACE_TIMEOUT) ./internal/tools/factoryctl/...
 
 fuzz: ## 模糊测试：server 中每个 Fuzz 目标各运行 FUZZTIME（默认 20s）；种子语料平时随 make test 运行
 	./scripts/go-fuzz.sh $(FUZZTIME)
@@ -199,20 +225,6 @@ fmt: ## 格式化：gofumpt / goimports + vp fmt
 	cd $(SERVER_DIR) && go tool golangci-lint fmt ./...
 	$(WEB) fmt $(NO_PNPM)
 
-ifneq ($(origin FACTORY_ARGS),undefined)
-override FACTORY_ARGS := $(value FACTORY_ARGS)
-export FACTORY_ARGS
-FACTORY_ARGS_FLAG := --args-from-env FACTORY_ARGS
-else
-FACTORY_ARGS_FLAG :=
-endif
-ifneq ($(origin FACTORY_LEDGER_DIR),undefined)
-override FACTORY_LEDGER_DIR := $(value FACTORY_LEDGER_DIR)
-export FACTORY_LEDGER_DIR
-FACTORY_LEDGER_FLAG := --ledger-dir "$$FACTORY_LEDGER_DIR"
-else
-FACTORY_LEDGER_FLAG :=
-endif
 factory-check: ## 校验统一 Software Factory 规范（.factory/factory.yaml、Open Factory Spec v0.1 Schema、图连通性与扩展契约）
 	@cd $(SERVER_DIR) && go run ./internal/tools/factoryctl check --repo .. $(FACTORY_ARGS_FLAG)
 
@@ -286,22 +298,16 @@ define runtime_binaries
 endef
 runtime-image: ## 构建实例 Runtime 镜像（T3 + Codex + Claude Code + code-server + og-init + runtime-agent），一次一种架构（RUNTIME_ARCH）
 	$(call runtime_binaries,$(RUNTIME_ARCH))
-	@case "$(RUNTIME_ARCH)" in amd64) key=x64 ;; arm64) key=arm64 ;; *) key="$(RUNTIME_ARCH)" ;; esac; \
-	archive=$$(find runtime/.build/t3-archive -maxdepth 1 -name "t3-*-linux-$$key.tar.gz" 2>/dev/null | sort | tail -n 1); \
-	meta_args=(--build-arg "RUNTIME_VERSION=$(VERSION)"); \
-	if [ -n "$$archive" ]; then \
-	  t3_ver=$$(basename "$$archive"); t3_ver=$${t3_ver#t3-}; t3_ver=$${t3_ver%-linux-$$key.tar.gz}; \
-	  meta_args+=(--build-arg "T3_VERSION=$$t3_ver" --build-arg "RUNTIME_FEATURES=trusted_issuer,mcp_assertion,ide:code-server,acp:qwen-code,agent-packages,managed_policy"); \
-	else \
-	  meta_args+=(--build-arg "RUNTIME_FEATURES=ide:code-server,acp:qwen-code,agent-packages,managed_policy"); \
-	fi; \
-	docker build --platform linux/$(RUNTIME_ARCH) "$${meta_args[@]}" $(RUNTIME_BUILD_ARGS) -f runtime/Dockerfile -t $(RUNTIME_IMAGE) runtime
+	RUNTIME_BUILD_ARGS='$(subst ','\'',$(value RUNTIME_BUILD_ARGS))' ./scripts/build-runtime-multiarch.sh --load --image "$(RUNTIME_IMAGE)" --runtime-version "$(VERSION)" --platforms "linux/$(RUNTIME_ARCH)" \
+		$(if $(RUNTIME_BUILDER),--builder "$(RUNTIME_BUILDER)") $(if $(filter 1,$(DRY_RUN)),--dry-run)
 
 RUNTIME_REGISTRY ?= localhost:$(or $(OPENGENT_REGISTRY_PORT),5000)
 runtime-image-push: runtime-image ## 构建 Runtime 镜像并推送到本地仓库，输出固定 digest 的引用（用于登记 Runtime 版本）
+ifneq ($(DRY_RUN),1)
 	docker tag $(RUNTIME_IMAGE) $(RUNTIME_REGISTRY)/opengent/runtime:$(VERSION)
 	docker push -q $(RUNTIME_REGISTRY)/opengent/runtime:$(VERSION) >/dev/null
 	@docker image inspect --format '{{range .RepoDigests}}{{println .}}{{end}}' $(RUNTIME_REGISTRY)/opengent/runtime:$(VERSION) | grep '^$(RUNTIME_REGISTRY)/'
+endif
 
 # 需开启 containerd 镜像存储（如 OrbStack）或 docker-container buildx builder（RUNTIME_BUILDER）与双架构归档（make t3-fetch）；DRY_RUN=1 仅打印命令。
 RUNTIME_PLATFORMS ?= linux/amd64,linux/arm64
@@ -311,7 +317,6 @@ UPDATE_BOOTSTRAP ?=
 REGISTER ?=
 NO_AUTO_VERIFY ?=
 OGCTL_TOKEN_FILE ?=
-unexport RUNTIME_BUILD_ARGS
 runtime-image-multiarch: ## buildx 构建 linux/amd64 + linux/arm64 Runtime 镜像；PUSH=1 推送到阿里云并输出 digest；UPDATE_BOOTSTRAP=1 同步回填 Helm/Compose 引导摘要；REGISTER=1 推送后经 ogctl 自动登记
 	$(call runtime_binaries,$(subst linux/,,$(subst $(comma), ,$(RUNTIME_PLATFORMS))))
 	RUNTIME_BUILD_ARGS='$(subst ','\'',$(value RUNTIME_BUILD_ARGS))' ./scripts/build-runtime-multiarch.sh --image "$(RUNTIME_PUBLISH_IMAGE)" --runtime-version "$(VERSION)" --platforms "$(RUNTIME_PLATFORMS)" \

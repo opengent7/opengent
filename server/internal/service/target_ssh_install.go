@@ -326,11 +326,20 @@ func (s *TargetService) runSSHInstall(parent context.Context, rec sqlc.TargetSsh
 }
 
 const sshPreflight = `set -e
-. /etc/os-release 2>/dev/null && echo "os: $PRETTY_NAME"
+if [ -r /etc/os-release ]; then . /etc/os-release 2>/dev/null; echo "os: $PRETTY_NAME"; else echo "os: unknown"; fi
 echo "arch: $(uname -m)"
 echo "kernel: $(uname -r)"
-echo "systemd: $(systemctl --version 2>/dev/null | head -1)"
-[ -f /sys/fs/cgroup/cgroup.controllers ] && echo "cgroup: v2" || echo "cgroup: v1"
+command -v systemctl >/dev/null || { echo "systemd: unavailable; SSH node mode requires systemd" >&2; exit 1; }
+systemd_output=$(systemctl --version 2>/dev/null) || { echo "systemd: unable to query version" >&2; exit 1; }
+read -r manager version _ <<< "$systemd_output" || exit 1
+if [[ "$manager" != systemd || ! "$version" =~ ^[0-9]+$ ]] || [ "$version" -lt 245 ]; then
+  echo "systemd >= 245 is required for SSH mode; upgrade the host before installation" >&2
+  exit 1
+fi
+echo "systemd: $version"
+[ -f /sys/fs/cgroup/cgroup.controllers ] || { echo "SSH mode requires cgroup v2" >&2; exit 1; }
+echo "cgroup: v2"
+echo "Check the connected Node Agent for data_protection and in_place_identity_repair before scheduling. Upgrade the Node Agent if either capability is missing."
 df -h / | tail -1
 command -v docker >/dev/null && echo "note: Docker is installed; Docker mode gives stronger isolation"
 if [ "$(id -u)" -ne 0 ]; then sudo -n true || { echo "the user needs root or passwordless sudo" >&2; exit 1; }; fi

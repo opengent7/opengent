@@ -1,10 +1,30 @@
 import type { components } from "@opengent/sdk";
 
+import { isApiError } from "~/api/errors";
 import { formatBytes, formatNumber } from "~/lib/format";
 
 type Limits = components["schemas"]["SandboxResourceLimits"];
 type SandboxCapabilities = components["schemas"]["SandboxCapabilities"];
 type SandboxDriver = components["schemas"]["SandboxDriver"];
+
+export type SandboxRevision = Pick<
+  components["schemas"]["UpdateTargetRequest"],
+  "expected_driver" | "if_configuration_revision"
+>;
+
+export function isStaleSandboxRevision(error: unknown) {
+  return (
+    isApiError(error, "CONFLICT") && error.details?.reason === "configuration_revision_mismatch"
+  );
+}
+
+export function sandboxRevision(
+  config: components["schemas"]["SandboxTargetConfig"],
+): SandboxRevision {
+  return config.configuration_revision === undefined
+    ? {}
+    : { expected_driver: config.driver, if_configuration_revision: config.configuration_revision };
+}
 
 export const SANDBOX_CAPABILITY_FLAGS = [
   "ephemeral",

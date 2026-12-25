@@ -5,6 +5,7 @@ import { InfoIcon } from "~/components/icons";
 import { useState } from "react";
 import { useTranslation } from "react-i18next";
 
+import { isApiError } from "~/api/errors";
 import { api } from "~/api/client";
 import { ErrorAlert } from "~/components/ErrorAlert";
 import { Alert, AlertDescription } from "~/components/ui/alert";
@@ -43,7 +44,49 @@ type CreateInstanceDialogProps = {
   onOpenChange: (open: boolean) => void;
 };
 
-export function CreateInstanceDialog({
+export function CreateInstanceDialog(props: CreateInstanceDialogProps) {
+  return (
+    <CreateInstanceForm
+      key={JSON.stringify([props.tenant, props.tenantId, props.fixedProject])}
+      {...props}
+    />
+  );
+}
+
+function DependencyStatus({
+  query,
+  label,
+  empty,
+}: {
+  query: { isPending: boolean; isError: boolean; error: unknown; refetch: () => Promise<unknown> };
+  label: string;
+  empty: boolean;
+}) {
+  const { t } = useTranslation(["instances", "common"]);
+  if (query.isPending)
+    return (
+      <FieldDescription role="status">
+        {label} {t("common:status.loading")}
+      </FieldDescription>
+    );
+  if (query.isError) {
+    const denied =
+      isApiError(query.error, "PERMISSION_DENIED") ||
+      (isApiError(query.error) && query.error.status === 403);
+    return (
+      <ErrorAlert
+        error={query.error}
+        title={label}
+        onRetry={denied ? undefined : () => void query.refetch()}
+      />
+    );
+  }
+  return empty ? (
+    <FieldDescription>{t("instances:create.emptyDependency", { label })}</FieldDescription>
+  ) : null;
+}
+
+function CreateInstanceForm({
   tenant,
   tenantId = tenant,
   fixedProject,
@@ -60,13 +103,13 @@ export function CreateInstanceDialog({
   const [targetId, setTargetId] = useState(DEFAULT_VALUE);
   const [imageChoice, setImageChoice] = useState(DEFAULT_VALUE);
 
-  const projects = useQuery({ ...tenantProjectsQuery(tenant), enabled: open });
+  const projects = useQuery({ ...tenantProjectsQuery(tenant), enabled: open, retry: false });
   const activeProjects = (projects.data ?? []).filter((p) => p.status === "active");
-  const projectId =
-    fixedProject ??
-    (activeProjects.some((p) => p.id === selectedProject)
-      ? selectedProject
-      : (activeProjects[0]?.id ?? ""));
+  const firstProject = activeProjects[0]?.id;
+  if (open && !selectedProject && firstProject) setSelectedProject(firstProject);
+  const projectAvailable =
+    projects.isSuccess && activeProjects.some((p) => p.id === selectedProject);
+  const projectId = projectAvailable ? selectedProject : "";
 
   const classes = useQuery({
     ...instanceClassesQuery(tenant, projectId || undefined),
@@ -99,15 +142,29 @@ export function CreateInstanceDialog({
   );
   const selectedTarget =
     targetId !== DEFAULT_VALUE ? readyTargets.find((x) => x.id === targetId) : undefined;
+  const selectedTargetUnavailable =
+    targetId !== DEFAULT_VALUE && (!targets.isSuccess || !selectedTarget);
   const coldStartTarget = isHibernateColdStart(selectedTarget?.sandbox?.capabilities);
 
   const publishedRuntimes = (runtimes.data?.items ?? []).filter((rt) => rt.status === "published");
-  const defaultRuntime = publishedRuntimes.find((rt) => rt.is_default) ?? publishedRuntimes[0];
+  const defaultRuntime = runtimes.isSuccess
+    ? publishedRuntimes.find((rt) => rt.is_default)
+    : undefined;
 
   const availableImages = projectImages.data?.items ?? [];
   const canChooseImage = projectImages.data?.can_choose ?? false;
   const canChooseStandard = projectImages.data?.can_choose_standard ?? true;
   const showImagePicker = canChooseImage && (availableImages.length > 0 || canChooseStandard);
+  const selectedClassUnavailable =
+    instanceClass !== DEFAULT_VALUE &&
+    (!classes.isSuccess || !classes.data.items.some((item) => item.key === instanceClass));
+  const selectedImageUnavailable =
+    imageChoice !== DEFAULT_VALUE &&
+    (!projectImages.isSuccess ||
+      !canChooseImage ||
+      (imageChoice === STANDARD_IMAGE
+        ? !canChooseStandard
+        : !availableImages.some((image) => image.id === imageChoice)));
 
   const trimmedName = name.trim();
   const nameValid = trimmedName.length >= 1 && trimmedName.length <= 100;
@@ -207,7 +264,13 @@ export function CreateInstanceDialog({
     })),
   ];
 
-  const canSubmit = nameValid && Boolean(projectId) && !create.isPending;
+  const canSubmit =
+    nameValid &&
+    Boolean(projectId) &&
+    !selectedTargetUnavailable &&
+    !selectedClassUnavailable &&
+    !selectedImageUnavailable &&
+    !create.isPending;
 
   return (
     <Dialog open={open} onOpenChange={handleOpenChange}>
@@ -240,17 +303,30 @@ export function CreateInstanceDialog({
                 <FieldError>{t("instances:actions.rename.nameInvalid")}</FieldError>
               ) : null}
             </Field>
-            {fixedProject ? null : (
+            {fixedProject && projectAvailable ? null : (
               <Field>
                 <FieldLabel>{t("instances:fields.project")}</FieldLabel>
-                {activeProjects.length === 0 && !projects.isPending ? (
+                <DependencyStatus
+                  label={t("instances:fields.project")}
+                  query={projects}
+                  empty={false}
+                />
+                {projects.isSuccess && selectedProject && !projectAvailable ? (
+                  <FieldError>{t("instances:create.selectionUnavailable")}</FieldError>
+                ) : null}
+                {projects.isSuccess && activeProjects.length === 0 ? (
                   <FieldDescription>{t("instances:create.noProjects")}</FieldDescription>
                 ) : (
                   <OptionSelect
                     label={t("instances:fields.project")}
                     placeholder={t("instances:create.projectPlaceholder")}
                     value={projectId || undefined}
-                    disabled={create.isPending || activeProjects.length === 0}
+                    disabled={
+                      create.isPending ||
+                      !!fixedProject ||
+                      !projects.isSuccess ||
+                      activeProjects.length === 0
+                    }
                     options={activeProjects.map((p) => ({ value: p.id, label: p.name }))}
                     onChange={(nextProject) => {
                       setSelectedProject(nextProject);
@@ -264,22 +340,77 @@ export function CreateInstanceDialog({
             )}
             <Field>
               <FieldLabel>{t("instances:create.classLabel")}</FieldLabel>
-              <OptionSelect
-                label={t("instances:create.classLabel")}
-                value={instanceClass}
-                disabled={create.isPending || !projectId}
-                options={classOptions}
-                onChange={setInstanceClass}
-              />
+              {projectId ? (
+                <DependencyStatus
+                  query={classes}
+                  label={t("instances:create.classLabel")}
+                  empty={!classes.data?.items.length}
+                />
+              ) : null}
+              {classes.isSuccess ? (
+                <OptionSelect
+                  label={t("instances:create.classLabel")}
+                  value={instanceClass}
+                  disabled={create.isPending || !projectId || !classes.isSuccess}
+                  options={classOptions}
+                  onChange={setInstanceClass}
+                />
+              ) : null}
+              {projectId && !selectedClassUnavailable && !classes.isSuccess ? (
+                <FieldDescription>{t("instances:create.classDefault")}</FieldDescription>
+              ) : null}
+              {selectedClassUnavailable ? (
+                <div role="alert">
+                  <FieldError>{t("instances:create.selectionUnavailable")}</FieldError>
+                  <Button
+                    type="button"
+                    size="sm"
+                    variant="outline"
+                    onClick={() => setInstanceClass(DEFAULT_VALUE)}
+                  >
+                    {t("instances:create.classDefault")}
+                  </Button>
+                </div>
+              ) : null}
             </Field>
             <Field>
               <FieldLabel>{t("instances:create.targetLabel")}</FieldLabel>
-              <OptionSelect
-                label={t("instances:create.targetLabel")}
-                value={targetId}
-                disabled={create.isPending || !projectId}
-                options={targetOptions}
-                onChange={setTargetId}
+              {projectId ? (
+                <DependencyStatus
+                  query={targets}
+                  label={t("instances:create.targetLabel")}
+                  empty={!readyTargets.length}
+                />
+              ) : null}
+              {targets.isSuccess ? (
+                <OptionSelect
+                  label={t("instances:create.targetLabel")}
+                  value={targetId}
+                  disabled={create.isPending || !projectId || !targets.isSuccess}
+                  options={targetOptions}
+                  onChange={setTargetId}
+                />
+              ) : null}
+              {projectId && !selectedTargetUnavailable && !targets.isSuccess ? (
+                <FieldDescription>{t("instances:create.targetAuto")}</FieldDescription>
+              ) : null}
+              {selectedTargetUnavailable ? (
+                <div role="alert">
+                  <FieldError>{t("instances:create.selectionUnavailable")}</FieldError>
+                  <Button
+                    type="button"
+                    size="sm"
+                    variant="outline"
+                    onClick={() => setTargetId(DEFAULT_VALUE)}
+                  >
+                    {t("instances:create.targetAuto")}
+                  </Button>
+                </div>
+              ) : null}
+              <DependencyStatus
+                label={t("machines:sandbox.driver")}
+                query={drivers}
+                empty={!drivers.data?.items.length}
               />
               {coldStartTarget ? (
                 <Alert>
@@ -290,15 +421,45 @@ export function CreateInstanceDialog({
             </Field>
             <Field>
               <FieldLabel>{t("instances:create.runtimeLabel")}</FieldLabel>
-              {showImagePicker ? (
+              {projectId ? (
+                <DependencyStatus
+                  query={projectImages}
+                  label={t("instances:create.runtimeLabel")}
+                  empty={!showImagePicker}
+                />
+              ) : null}
+              {showImagePicker && projectImages.isSuccess ? (
                 <OptionSelect
                   label={t("instances:create.runtimeLabel")}
                   value={imageChoice}
-                  disabled={create.isPending || !projectId}
+                  disabled={create.isPending || !projectId || !projectImages.isSuccess}
                   options={imageOptions}
                   onChange={setImageChoice}
                 />
               ) : null}
+              {projectId &&
+              !selectedImageUnavailable &&
+              (!showImagePicker || !projectImages.isSuccess) ? (
+                <FieldDescription>{t("instances:create.imageDefault")}</FieldDescription>
+              ) : null}
+              {selectedImageUnavailable ? (
+                <div role="alert">
+                  <FieldError>{t("instances:create.selectionUnavailable")}</FieldError>
+                  <Button
+                    type="button"
+                    size="sm"
+                    variant="outline"
+                    onClick={() => setImageChoice(DEFAULT_VALUE)}
+                  >
+                    {t("instances:create.imageDefault")}
+                  </Button>
+                </div>
+              ) : null}
+              <DependencyStatus
+                label={t("instances:fields.runtime")}
+                query={runtimes}
+                empty={!defaultRuntime}
+              />
               {defaultRuntime ? (
                 <FieldDescription>
                   {t("instances:create.defaultRuntimeHint", { version: defaultRuntime.version })}

@@ -56,8 +56,9 @@ async function turn(
 ): Promise<string> {
   const { api, state } = platform;
   await api.makeRoom();
+  const instanceName = `e2e-m3-${Date.now()}`;
   const created = await api.call<{ instance: { id: string } }>("/instances", "POST", {
-    name: `e2e-m3-${Date.now()}`,
+    name: instanceName,
     project_id: state.project,
   });
   const id = created.instance.id;
@@ -71,8 +72,8 @@ async function turn(
   try {
     await api.waitState(id, "running");
     const page = await signIn(context, state);
-    await enter(page, id);
-    await newWorkspace(page);
+    await enter(page, id, { name: instanceName, email: state.member_email });
+    await newWorkspace(page, instanceName);
     await pickModel(page, provider, agent);
     await send(page, `Request tag ${tags.prompt} (ignore it). ${replyPrompt(tags.reply)}`);
     await expect(page).toHaveURL(threadURL, { timeout: 60_000 });

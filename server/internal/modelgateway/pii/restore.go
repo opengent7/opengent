@@ -3,7 +3,6 @@ package pii
 import (
 	"bytes"
 	"encoding/json"
-	"mime"
 	"net/http"
 	"slices"
 	"strings"
@@ -150,20 +149,6 @@ func trailingPrefixOverlap(s, prefix string) int {
 	return 0
 }
 
-func isEventStreamContentType(ct string) bool {
-	if ct == "" {
-		return false
-	}
-	mt, _, err := mime.ParseMediaType(ct)
-	if err == nil {
-		return mt == "text/event-stream"
-	}
-	if idx := strings.IndexByte(ct, ';'); idx >= 0 {
-		ct = ct[:idx]
-	}
-	return strings.EqualFold(strings.TrimSpace(ct), "text/event-stream")
-}
-
 type streamKind uint8
 
 const (
@@ -238,12 +223,22 @@ func NewResponseWriter(w http.ResponseWriter, proto wire.Protocol, sess *Session
 
 func (rw *ResponseWriter) Header() http.Header { return rw.w.Header() }
 
-func (rw *ResponseWriter) writeDownstreamHeader() {
-	if rw.wroteDownHdr {
-		return
+func (rw *ResponseWriter) writeDownstream(body []byte) (int, error) {
+	w := rw.w
+	if !rw.wroteDownHdr {
+		rw.wroteDownHdr = true
+		if rw.sse {
+			w.Header().Set("Content-Type", "text/event-stream; charset=utf-8")
+		} else {
+			w.Header().Set("Content-Type", "application/json")
+		}
+		w.Header().Set("X-Content-Type-Options", "nosniff")
+		w.WriteHeader(rw.status)
 	}
-	rw.wroteDownHdr = true
-	rw.w.WriteHeader(rw.status)
+	if body == nil {
+		return 0, nil
+	}
+	return w.Write(body)
 }
 
 func (rw *ResponseWriter) WriteHeader(code int) {
@@ -253,9 +248,9 @@ func (rw *ResponseWriter) WriteHeader(code int) {
 	rw.wroteHdr = true
 	rw.status = code
 	ct := rw.w.Header().Get("Content-Type")
-	rw.sse = isEventStreamContentType(ct)
+	rw.sse = wire.IsEventStreamContentType(ct)
 	if rw.sse {
-		rw.writeDownstreamHeader()
+		_, _ = rw.writeDownstream(nil)
 	}
 }
 
@@ -264,20 +259,20 @@ func (rw *ResponseWriter) Write(b []byte) (int, error) {
 		rw.WriteHeader(http.StatusOK)
 	}
 	if !rw.sess.HasReplacements() {
-		rw.writeDownstreamHeader()
-		return rw.w.Write(b)
+		return rw.writeDownstream(b)
 	}
 	if !rw.sse {
-		if rw.jsonOver || rw.jsonBuf.Len()+len(b) > maxRestoreJSON {
+		if rw.jsonOver || len(b) > maxRestoreJSON-rw.jsonBuf.Len() {
 			if !rw.jsonOver {
 				rw.jsonOver = true
-				rw.writeDownstreamHeader()
 				if rw.jsonBuf.Len() > 0 {
-					_, _ = rw.w.Write(rw.jsonBuf.Bytes())
+					if _, err := rw.writeDownstream(rw.jsonBuf.Bytes()); err != nil {
+						return 0, err
+					}
 					rw.jsonBuf.Reset()
 				}
 			}
-			return rw.w.Write(b)
+			return rw.writeDownstream(b)
 		}
 		rw.jsonBuf.Write(b)
 		return len(b), nil
@@ -288,7 +283,7 @@ func (rw *ResponseWriter) Write(b []byte) (int, error) {
 			nl := bytes.IndexAny(rw.ssePending, "\r\n")
 			if nl < 0 {
 				if len(rw.ssePending) > 0 {
-					if _, err := rw.w.Write(rw.ssePending); err != nil {
+					if _, err := rw.writeDownstream(rw.ssePending); err != nil {
 						return 0, err
 					}
 					rw.ssePending = rw.ssePending[:0]
@@ -299,7 +294,7 @@ func (rw *ResponseWriter) Write(b []byte) (int, error) {
 			if rw.ssePending[nl] == '\r' && end < len(rw.ssePending) && rw.ssePending[end] == '\n' {
 				end++
 			}
-			if _, err := rw.w.Write(rw.ssePending[:end]); err != nil {
+			if _, err := rw.writeDownstream(rw.ssePending[:end]); err != nil {
 				return 0, err
 			}
 			rw.ssePending = rw.ssePending[end:]
@@ -316,7 +311,7 @@ func (rw *ResponseWriter) Write(b []byte) (int, error) {
 					return 0, err
 				}
 				rw.suppressBlank = false
-				if _, err := rw.w.Write(rw.ssePending); err != nil {
+				if _, err := rw.writeDownstream(rw.ssePending); err != nil {
 					return 0, err
 				}
 				rw.ssePending = rw.ssePending[:0]
@@ -364,7 +359,7 @@ func (rw *ResponseWriter) Finish() error {
 	}
 	if !rw.sess.HasReplacements() {
 		if !rw.sse {
-			rw.writeDownstreamHeader()
+			_, _ = rw.writeDownstream(nil)
 		}
 		return nil
 	}
@@ -375,8 +370,7 @@ func (rw *ResponseWriter) Finish() error {
 		restored := restoreJSONBody(rw.jsonBuf.Bytes(), rw.sess)
 		rw.jsonBuf.Reset()
 		rw.w.Header().Del("Content-Length")
-		rw.writeDownstreamHeader()
-		_, err := rw.w.Write(restored)
+		_, err := rw.writeDownstream(restored)
 		return err
 	}
 	if len(rw.ssePending) > 0 {
@@ -384,7 +378,7 @@ func (rw *ResponseWriter) Finish() error {
 		rw.ssePending = nil
 		if rw.sseLineOver {
 			rw.sseLineOver = false
-			if _, err := rw.w.Write(rem); err != nil {
+			if _, err := rw.writeDownstream(rem); err != nil {
 				return err
 			}
 		} else if err := rw.processSSELine(rem); err != nil {
@@ -424,7 +418,7 @@ func (rw *ResponseWriter) writePendingEvent() error {
 	}
 	ev := rw.pendingEvent
 	rw.pendingEvent = nil
-	_, err := rw.w.Write(ev)
+	_, err := rw.writeDownstream(ev)
 	return err
 }
 
@@ -438,7 +432,7 @@ func (rw *ResponseWriter) processSSELine(line []byte) error {
 		if err := rw.writePendingEvent(); err != nil {
 			return err
 		}
-		_, err := rw.w.Write(line)
+		_, err := rw.writeDownstream(line)
 		return err
 	}
 	if bytes.HasPrefix(raw, []byte("event:")) {
@@ -450,7 +444,7 @@ func (rw *ResponseWriter) processSSELine(line []byte) error {
 	}
 	rest, ok := bytes.CutPrefix(raw, []byte("data:"))
 	if !ok {
-		_, err := rw.w.Write(line)
+		_, err := rw.writeDownstream(line)
 		return err
 	}
 	payload := bytes.TrimSpace(rest)
@@ -462,7 +456,7 @@ func (rw *ResponseWriter) processSSELine(line []byte) error {
 			return err
 		}
 		rw.suppressBlank = false
-		_, err := rw.w.Write(line)
+		_, err := rw.writeDownstream(line)
 		return err
 	}
 	rewritten, handled, scope := rw.rewriteSSEData(payload)
@@ -476,7 +470,7 @@ func (rw *ResponseWriter) processSSELine(line []byte) error {
 			return err
 		}
 		rw.suppressBlank = false
-		_, err := rw.w.Write(line)
+		_, err := rw.writeDownstream(line)
 		return err
 	}
 	if rewritten == nil {
@@ -488,11 +482,8 @@ func (rw *ResponseWriter) processSSELine(line []byte) error {
 		return err
 	}
 	rw.suppressBlank = false
-	out := make([]byte, 0, len("data: ")+len(rewritten)+1)
-	out = append(out, "data: "...)
-	out = append(out, rewritten...)
-	out = append(out, '\n')
-	_, err := rw.w.Write(out)
+	out := slices.Concat([]byte("data: "), rewritten, []byte("\n"))
+	_, err := rw.writeDownstream(out)
 	return err
 }
 
@@ -516,17 +507,12 @@ func (rw *ResponseWriter) flushHeldDeltas(scope flushScope) error {
 		if b == nil {
 			continue
 		}
-		out := make([]byte, 0, len(hs.eventHdr)+len("data: ")+len(b)+2)
-		if len(hs.eventHdr) > 0 {
-			out = append(out, hs.eventHdr...)
-			if out[len(out)-1] != '\n' {
-				out = append(out, '\n')
-			}
+		header := hs.eventHdr
+		if len(header) > 0 && header[len(header)-1] != '\n' {
+			header = append(header, '\n')
 		}
-		out = append(out, "data: "...)
-		out = append(out, b...)
-		out = append(out, '\n', '\n')
-		if _, err := rw.w.Write(out); err != nil {
+		out := slices.Concat(header, []byte("data: "), b, []byte("\n\n"))
+		if _, err := rw.writeDownstream(out); err != nil {
 			rw.streamOrder = kept
 			return err
 		}

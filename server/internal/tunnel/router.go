@@ -43,11 +43,18 @@ type Router struct {
 var _ NodeControl = (*Router)(nil)
 
 func (r *Router) Send(ctx context.Context, nodeID string, msg *tunnelv1.ControlMessage) error {
+	var localErr error
 	if r.Hub.Connected(nodeID) || isLocalOnly(ctx) {
-		return r.Hub.Send(ctx, nodeID, msg)
+		localErr = r.Hub.Send(ctx, nodeID, msg)
+		if !errors.Is(localErr, errInstanceSessionStale) || isLocalOnly(ctx) {
+			return localErr
+		}
 	}
 	peer, err := r.peer(ctx, nodeID)
 	if err != nil {
+		if localErr != nil && IsOfflineBeforeSend(err) {
+			return localErr
+		}
 		return err
 	}
 	return peer.Send(metadata.AppendToOutgoingContext(ctx, forwardedKey, "1"), nodeID, msg)
@@ -65,7 +72,10 @@ func (r *Router) StreamGeneration(nodeID string) string {
 
 func (r *Router) OpenStream(ctx context.Context, nodeID, instanceID string, port uint32) (net.Conn, error) {
 	if r.Hub.Connected(nodeID) || isLocalOnly(ctx) {
-		return r.Hub.OpenStream(ctx, nodeID, instanceID, port)
+		conn, err := r.Hub.OpenStream(ctx, nodeID, instanceID, port)
+		if !errors.Is(err, errInstanceSessionStale) || isLocalOnly(ctx) {
+			return conn, err
+		}
 	}
 	peer, err := r.peer(ctx, nodeID)
 	if err != nil {
@@ -75,20 +85,22 @@ func (r *Router) OpenStream(ctx context.Context, nodeID, instanceID string, port
 }
 
 func (r *Router) peer(ctx context.Context, nodeID string) (NodeControl, error) {
-	if r.Peers == nil {
-		return nil, fmt.Errorf("%w: %w", ErrExplicitRejection, ErrNodeOffline)
-	}
 	owner, ok, err := r.Hub.Owner(ctx, nodeID)
 	if err != nil {
-		r.Logger.WarnContext(ctx, "look up tunnel owner", "node_id", nodeID, "error", err)
-		return nil, fmt.Errorf("%w: %w: %w", ErrExplicitRejection, ErrNodeOffline, err)
+		if r.Logger != nil {
+			r.Logger.WarnContext(ctx, "look up tunnel owner failed", "node_id", nodeID)
+		}
+		return nil, routeUnavailable(err)
 	}
 	if !ok || owner == r.Self {
 		return nil, fmt.Errorf("%w: %w", ErrExplicitRejection, ErrNodeOffline)
 	}
+	if r.Peers == nil {
+		return nil, routeUnavailable(errors.New("tunnel peer lookup is not configured"))
+	}
 	p, err := r.Peers(owner)
 	if err != nil {
-		return nil, fmt.Errorf("%w: %w: peer %s: %w", ErrExplicitRejection, ErrNodeOffline, owner, err)
+		return nil, routeUnavailable(err)
 	}
 	return p, nil
 }
@@ -277,7 +289,7 @@ type leasedPeerControl struct {
 func (l *leasedPeerControl) Send(ctx context.Context, nodeID string, msg *tunnelv1.ControlMessage) error {
 	e, err := l.peers.acquire(l.entry)
 	if err != nil {
-		return err
+		return routeUnavailable(err)
 	}
 	defer l.peers.release(e)
 	return e.client.Send(ctx, nodeID, msg)

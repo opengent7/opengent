@@ -9,6 +9,7 @@ import (
 	"log/slog"
 	"os"
 	"path/filepath"
+	"strconv"
 	"strings"
 	"sync"
 	"testing"
@@ -86,6 +87,157 @@ func seedVerificationFixture(t *testing.T, db *store.Store) (tenantID, projectID
 	return tenantID, projectID, adminID
 }
 
+func TestCatalogPolicyRepairConcurrency(t *testing.T) {
+	ctx := t.Context()
+	db := openRuntimeRegistrationTestStore(t)
+	_, _, owner := seedVerificationFixture(t, db)
+	cat := NewCatalogService(db, audit.NewRecorder(clock.Real{}), clock.Real{})
+	admin := auth.WithIdentity(ctx, auth.Identity{UserID: owner, IsSuperAdmin: true})
+	agent, err := db.Queries().GetAgentDefinition(ctx, "codex")
+	require.NoError(t, err)
+	for _, initial := range []string{`{"range":"<3","auto_publish":"invalid"}`, `{"range":"<3","auto_publish":"off"}`} {
+		t.Run(initial, func(t *testing.T) {
+			_, err := db.Queries().UpdateAgentDefinition(ctx, sqlc.UpdateAgentDefinitionParams{ID: agent.ID, VersionPolicy: []byte(initial)})
+			require.NoError(t, err)
+			got, err := cat.GetAgent(admin, agent.Key)
+			require.NoError(t, err)
+			assert.Equal(t, "<3", got.VersionPolicy.Range)
+			if strings.Contains(initial, "invalid") {
+				require.Equal(t, []string{"auto_publish"}, got.InvalidPolicyFields)
+			} else {
+				require.Empty(t, got.InvalidPolicyFields)
+			}
+			tx, err := db.Pool().Begin(ctx)
+			require.NoError(t, err)
+			defer func() { _ = tx.Rollback(ctx) }()
+			_, err = tx.Exec(ctx, `UPDATE agent_definitions SET version_policy=jsonb_set(version_policy,'{range}','"<2"') WHERE id=$1`, agent.ID)
+			require.NoError(t, err)
+			done := make(chan error, 1)
+			go func() {
+				hours, off := 12, "off"
+				_, err := cat.UpdateAgent(admin, agent.Key, AgentUpdate{VersionPolicy: &domain.AgentVersionPolicyUpdate{AutoPublish: &off, CooldownHours: &hours}})
+				done <- err
+			}()
+			require.Eventually(t, func() bool {
+				var waiting bool
+				err := tx.QueryRow(ctx, `SELECT EXISTS(SELECT 1 FROM pg_locks WHERE NOT granted AND pg_backend_pid()=ANY(pg_blocking_pids(pid)))`).Scan(&waiting)
+				return err == nil && waiting
+			}, 5*time.Second, 10*time.Millisecond)
+			require.NoError(t, tx.Commit(ctx))
+			require.NoError(t, <-done)
+			got, err = cat.GetAgent(admin, agent.Key)
+			require.NoError(t, err)
+			assert.Equal(t, "<2", got.VersionPolicy.Range)
+			assert.Equal(t, 12, got.VersionPolicy.CooldownHours)
+		})
+	}
+	for _, raw := range []string{"null", "[]", "42"} {
+		_, err := db.Queries().UpdateAgentDefinition(ctx, sqlc.UpdateAgentDefinitionParams{ID: agent.ID, VersionPolicy: []byte(raw)})
+		require.NoError(t, err)
+		off := "off"
+		_, err = cat.UpdateAgent(admin, agent.Key, AgentUpdate{VersionPolicy: &domain.AgentVersionPolicyUpdate{AutoPublish: &off}})
+		require.Error(t, err)
+		got, err := cat.GetAgent(admin, agent.Key)
+		require.NoError(t, err)
+		require.ElementsMatch(t, []string{"range", "auto_discover", "auto_publish", "cooldown_hours"}, got.InvalidPolicyFields)
+		limit, discover, hours := "<2", false, 12
+		got, err = cat.UpdateAgent(admin, agent.Key, AgentUpdate{VersionPolicy: &domain.AgentVersionPolicyUpdate{
+			Range: &limit, AutoDiscover: &discover, AutoPublish: &off, CooldownHours: &hours,
+		}})
+		require.NoError(t, err)
+		require.Empty(t, got.InvalidPolicyFields)
+		require.Equal(t, limit, got.VersionPolicy.Range)
+	}
+}
+
+func TestRuntimeConstraintKeys(t *testing.T) {
+	db := openRuntimeRegistrationTestStore(t)
+	_, _, owner := seedVerificationFixture(t, db)
+	cat := NewCatalogService(db, audit.NewRecorder(clock.Real{}), clock.Real{})
+	admin := auth.WithIdentity(t.Context(), auth.Identity{UserID: owner, IsSuperAdmin: true})
+	const image = "example.org/runtime@sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+	manifest := domain.RuntimeManifest{Schema: 1, Version: "2.0.0", T3Version: "1.0.0", Features: []string{domain.RuntimeFeatureTrustedIssuer}, CLIs: map[string]string{"codex": "1.1.0"}}
+	original := map[string]string{"codex": "<3"}
+	first, err := cat.RegisterRuntimeFromImage(admin, RegisterRuntimeFromImageInput{Image: image, Manifest: &manifest, AgentConstraints: original})
+	require.NoError(t, err)
+	require.True(t, first.Created)
+	before, err := db.Queries().GetRuntimeVersionByImageRef(admin, image)
+	require.NoError(t, err)
+	path := filepath.Join(t.TempDir(), "runtime.json")
+	for _, fields := range []string{
+		`"features":[],"features":[]`,
+		`"controlled_access_v2":false,"controlled_access_v2":true`,
+		`"clis":{"codex":"1","code\u0078":"2"}`,
+		`"features":null`,
+	} {
+		raw := `{"schema":1,"version":"2.0.0","t3_version":"1.0.0",` + fields + "}"
+		require.NoError(t, os.WriteFile(path, []byte(raw), 0o600))
+		_, err := cat.BootstrapRuntime(admin, BootstrapRuntimeInput{Image: image, ManifestFile: path})
+		require.ErrorIs(t, err, domain.ErrInvalidRuntimeManifest)
+		after, err := db.Queries().GetRuntimeVersionByImageRef(admin, image)
+		require.NoError(t, err)
+		require.Equal(t, before, after)
+	}
+	boundary := ">=1" + strings.Repeat(" ", 123) + "<3"
+	require.Len(t, boundary, 128)
+	for i, tc := range []struct {
+		name        string
+		constraints map[string]string
+		valid       bool
+	}{
+		{"id", map[string]string{"agt_codex": "<2"}, false},
+		{"mixed", map[string]string{"agt_codex": "<2", "codex": "<3"}, false},
+		{"unknown", map[string]string{"not-an-agent": "<2"}, false},
+		{"invalid", map[string]string{"codex": "newest"}, false},
+		{"too_long", map[string]string{"codex": boundary + "0"}, false},
+		{"boundary", map[string]string{"codex": boundary}, true},
+		{"leading", map[string]string{"codex": strings.Repeat(" ", 127) + "<3"}, false},
+		{"trailing", map[string]string{"codex": "<3" + strings.Repeat(" ", 127)}, false},
+		{"spaces", map[string]string{"codex": strings.Repeat(" ", 129)}, false},
+		{"unicode", map[string]string{"codex": strings.Repeat("\u3000", 43)}, false},
+		{"padded_limit", map[string]string{"codex": strings.Repeat("\u3000", 42) + "<3"}, true},
+		{"empty", map[string]string{"codex": ""}, true},
+		{"canonical", map[string]string{"codex": "<2"}, true},
+		{"runtime_prefix", map[string]string{"codex": "<rt-2.0.0"}, true},
+		{"misplaced_prefix", map[string]string{"codex": ">=1rt-0"}, false},
+		{"repeated_prefix", map[string]string{"codex": "rt-rt-1.0"}, false},
+		{"prerelease_prefix", map[string]string{"codex": "=rt-1.2.3-rt-1"}, true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			check := func(path string, err error) {
+				t.Helper()
+				if tc.valid {
+					assert.NoError(t, err, path)
+					return
+				}
+				var failure *errs.Error
+				if assert.ErrorAs(t, err, &failure, path) {
+					assert.Equal(t, errs.CodeInvalidArgument, failure.Code, path)
+					assert.Equal(t, "agent_constraints", failure.Details["field"], path)
+				}
+			}
+			version := "1.0." + strconv.Itoa(i)
+			digest := func(n int) string {
+				return "example.org/runtime@sha256:" + strings.Repeat(strconv.FormatInt(int64(n), 16), 32)
+			}
+			_, err := cat.CreateRuntime(admin, CreateRuntimeInput{Version: version, Image: digest(16 + i), T3Version: "1.0.0", AgentConstraints: tc.constraints})
+			check("manual", err)
+			fresh := manifest
+			fresh.Version = "3.0." + strconv.Itoa(i)
+			_, err = cat.RegisterRuntimeFromImage(admin, RegisterRuntimeFromImageInput{Image: digest(32 + i), Manifest: &fresh, AgentConstraints: tc.constraints})
+			check("new image", err)
+			for _, replay := range []*domain.RuntimeManifest{nil, &manifest} {
+				got, err := cat.RegisterRuntimeFromImage(admin, RegisterRuntimeFromImageInput{Image: image, Manifest: replay, AgentConstraints: tc.constraints})
+				check("replay", err)
+				if err == nil {
+					assert.False(t, got.Created)
+					assert.Equal(t, original, got.Runtime.AgentConstraints)
+				}
+			}
+		})
+	}
+}
+
 func TestRuntimeAutoRegistrationIntegration(t *testing.T) {
 	db := openRuntimeRegistrationTestStore(t)
 	_, _, adminID := seedVerificationFixture(t, db)
@@ -157,7 +309,9 @@ func TestRuntimeAutoRegistrationIntegration(t *testing.T) {
 		assert.Equal(t, 1, createdCount)
 		assert.Equal(t, 1, verifyCount)
 
-		vid, err := verifications.StartIfConfigured(t.Context(), runtimeID, "runtime-bootstrap", true)
+		current, err := db.Queries().GetRuntimeVersion(t.Context(), runtimeID)
+		require.NoError(t, err)
+		vid, err := verifications.StartIfConfigured(t.Context(), runtimeID, current.MetadataRevision, "runtime-bootstrap", true)
 		require.NoError(t, err)
 		assert.Empty(t, vid)
 
@@ -221,10 +375,18 @@ func TestRuntimeAutoRegistrationIntegration(t *testing.T) {
 		mBSecond.SettingsDefaultsDigest = "sha256:ffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffff"
 		mBSecond.T3V2Migrations = []int{99}
 		mBSecond.ControlledAccessV2 = false
+		_, err = catalog.RegisterRuntimeFromImage(adminCtx, RegisterRuntimeFromImageInput{
+			Image: digestB, Manifest: &mBSecond, AutoVerify: &noVerify,
+		})
+		require.Error(t, err)
+		require.Equal(t, errs.CodeConflict, errs.From(err).Code)
+		stored, err := db.Queries().GetRuntimeVersionByImageRef(t.Context(), digestB)
+		require.NoError(t, err)
+		assert.Equal(t, digestHex, stored.SettingsDefaultsDigest)
+		assert.JSONEq(t, "[1,2,3]", string(stored.T3V2Migrations))
+		assert.True(t, stored.ControlledAccessV2)
 		second, err := catalog.RegisterRuntimeFromImage(adminCtx, RegisterRuntimeFromImageInput{
-			Image:      digestB,
-			Manifest:   &mBSecond,
-			AutoVerify: &noVerify,
+			Image: digestB, Manifest: &mBBackfill, AutoVerify: &noVerify,
 		})
 		require.NoError(t, err)
 		assert.False(t, second.Created)
@@ -287,7 +449,7 @@ func TestRuntimeAutoRegistrationIntegration(t *testing.T) {
 
 		rtOldPub, err := db.Queries().GetRuntimeVersion(t.Context(), "v0.2.1")
 		require.NoError(t, err)
-		vidOldPub, err := verifications.StartIfConfigured(t.Context(), rtOldPub.ID, adminID, false)
+		vidOldPub, err := verifications.StartIfConfigured(t.Context(), rtOldPub.ID, rtOldPub.MetadataRevision, adminID, false)
 		require.NoError(t, err)
 		require.NotEmpty(t, vidOldPub)
 
@@ -421,4 +583,395 @@ func TestRuntimeRolloutSkipsVerificationInstances(t *testing.T) {
 	require.NoError(t, err)
 	assert.Contains(t, gotIDs, instNormal)
 	assert.NotContains(t, gotIDs, instVerify, "temporary verification instances must never be targeted by runtime rollouts")
+}
+
+func TestRuntimeEvidenceLifecycle(t *testing.T) {
+	db := openRuntimeRegistrationTestStore(t)
+	_, _, adminID := seedVerificationFixture(t, db)
+	ctx := auth.WithIdentity(t.Context(), auth.Identity{UserID: adminID, IsSuperAdmin: true})
+	clk := clock.Real{}
+	rec := audit.NewRecorder(clk)
+	cat := NewCatalogService(db, rec, clk)
+	verify := NewRuntimeVerificationService(db, rec, nil, nil)
+	const image = "registry.example.com/opengent/runtime@sha256:eeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeee"
+	const alias = "enterprise-2026"
+	cat.SetRuntimeInspector(func(context.Context, string) (domain.RuntimeManifest, error) {
+		return domain.RuntimeManifest{}, domain.ErrInvalidRuntimeManifest
+	})
+	successCount := func() int {
+		t.Helper()
+		var count int
+		err := db.WithScopeTx(ctx, store.Scope{Platform: true}, func(_ *sqlc.Queries, tx pgx.Tx) error {
+			return tx.QueryRow(ctx, `SELECT count(*) FROM audit_logs WHERE result='success'
+				AND action IN ('registerRuntimeFromImage','backfillRuntimeManifestMetadata')`).Scan(&count)
+		})
+		require.NoError(t, err)
+		return count
+	}
+	rejectInvalidImage := func() {
+		t.Helper()
+		before := successCount()
+		_, err := cat.RegisterRuntimeFromImage(ctx, RegisterRuntimeFromImageInput{Image: image, VersionOverride: alias})
+		require.Error(t, err)
+		require.Equal(t, errs.CodeInvalidArgument, errs.From(err).Code)
+		_, err = cat.BootstrapRuntime(ctx, BootstrapRuntimeInput{Image: image})
+		require.Error(t, err)
+		require.Equal(t, before, successCount())
+	}
+	rejectInvalidImage()
+	_, err := db.Queries().GetRuntimeVersionByImageRef(ctx, image)
+	require.ErrorIs(t, err, pgx.ErrNoRows)
+	m := domain.RuntimeManifest{Schema: 1, Version: "1.1.0", T3Version: "2.1.0", Features: []string{domain.RuntimeFeatureManagedPolicy}}
+	res, err := cat.RegisterRuntimeFromImage(ctx, RegisterRuntimeFromImageInput{Image: image, Manifest: &m, VersionOverride: alias})
+	require.NoError(t, err)
+	require.True(t, res.Created)
+	read := func() sqlc.RuntimeVersion {
+		rv, err := db.Queries().GetRuntimeVersionByImageRef(ctx, image)
+		require.NoError(t, err)
+		return rv
+	}
+	initial := read()
+	assert.Equal(t, alias, initial.Version)
+	assert.Equal(t, m.Version, initial.ManifestVersion)
+	assert.False(t, initial.ControlledAccessV2Known)
+	onVerified := domain.RuntimeAutoPromoteOnVerified
+	_, err = cat.UpdateRuntimeRegistrationSettings(ctx, domain.RuntimeRegistrationSettingsUpdate{AutoPromote: &onVerified})
+	require.NoError(t, err)
+	oldID, err := verify.StartIfConfigured(ctx, initial.ID, initial.MetadataRevision, adminID, false)
+	require.NoError(t, err)
+	require.NotEmpty(t, oldID)
+	old, err := db.Queries().GetLatestRuntimeVerification(ctx, initial.ID)
+	require.NoError(t, err)
+	require.Equal(t, initial.MetadataRevision, old.MetadataRevision)
+	for range 2 {
+		rejectInvalidImage()
+		require.Equal(t, initial, read())
+		verification, err := db.Queries().GetLatestRuntimeVerification(ctx, initial.ID)
+		require.NoError(t, err)
+		require.Equal(t, old, verification)
+	}
+	cat.SetRuntimeInspector(func(context.Context, string) (domain.RuntimeManifest, error) {
+		return domain.RuntimeManifest{}, context.DeadlineExceeded
+	})
+	checkInvalidConstraints := func() {
+		t.Helper()
+		before := read()
+		for _, constraints := range []map[string]string{{"agt_codex": "<2"}, {"codex": "newest"}, {"codex": "<2", "agt_codex": "<3"}} {
+			_, err := cat.RegisterRuntimeFromImage(ctx, RegisterRuntimeFromImageInput{Image: image, VersionOverride: alias, AgentConstraints: constraints})
+			require.Error(t, err)
+			assert.Equal(t, errs.CodeInvalidArgument, errs.From(err).Code)
+		}
+		after := read()
+		assert.Equal(t, before.MetadataRevision, after.MetadataRevision)
+		assert.JSONEq(t, string(before.AgentConstraints), string(after.AgentConstraints))
+	}
+	checkInvalidConstraints()
+	_, err = cat.BootstrapRuntime(ctx, BootstrapRuntimeInput{Image: image})
+	assert.Error(t, err, "the bootstrap retry worker must be notified about incomplete inspection")
+	assert.Equal(t, initial.MetadataRevision, read().MetadataRevision)
+	m.ControlledAccessV2Known = true
+	m.CLIs = map[string]string{}
+	m.T3V2Migrations = []int{172, 173, 178}
+	m.RuntimeAgentVersion = "1.2.0"
+	m.MinClientVersion = "2.0.0"
+	m.SettingsDefaultsDigest = "sha256:" + strings.Repeat("b", 64)
+	cat.SetRuntimeInspector(func(_ context.Context, ref string) (domain.RuntimeManifest, error) {
+		if ref != image {
+			return domain.RuntimeManifest{}, domain.ErrInvalidImageRef
+		}
+		return m.Clone(), nil
+	})
+	_, err = cat.BootstrapRuntime(ctx, BootstrapRuntimeInput{Image: image})
+	require.NoError(t, err)
+	now := read()
+	assert.Equal(t, initial.MetadataRevision+1, now.MetadataRevision)
+	assert.True(t, now.ControlledAccessV2Known)
+	assert.False(t, now.ControlledAccessV2)
+	assert.True(t, now.InstalledClisKnown)
+	assert.JSONEq(t, "[172,173,178]", string(now.T3V2Migrations))
+	assert.Equal(t, alias, now.Version)
+	assert.Equal(t, m.Version, now.ManifestVersion)
+	assert.Equal(t, m.RuntimeAgentVersion, now.RuntimeAgentVersion)
+	assert.Equal(t, m.MinClientVersion, now.MinClientVersion)
+	assert.Equal(t, domain.RuntimeManifestSourceManifest, now.ManifestSource)
+	var sources map[string]string
+	require.NoError(t, json.Unmarshal(now.MetadataSources, &sources))
+	assert.Equal(t, domain.RuntimeManifestSourceImageLabels, sources["controlled_access_v2"])
+	assert.Equal(t, domain.RuntimeManifestSourceManifest, sources["manifest_version"])
+	cat.SetRuntimeInspector(func(context.Context, string) (domain.RuntimeManifest, error) {
+		t.Error("complete base metadata unexpectedly requested a registry inspection")
+		return domain.RuntimeManifest{}, context.DeadlineExceeded
+	})
+	_, err = cat.BootstrapRuntime(ctx, BootstrapRuntimeInput{Image: image})
+	assert.NoError(t, err)
+	checkInvalidConstraints()
+	_, err = cat.RegisterRuntimeFromImage(ctx, RegisterRuntimeFromImageInput{Image: image, VersionOverride: alias})
+	assert.NoError(t, err)
+	var wg sync.WaitGroup
+	for i := range 16 {
+		wg.Go(func() {
+			candidate := m.Clone()
+			if i%2 == 0 {
+				candidate.ControlledAccessV2 = true
+			}
+			got, err := cat.RegisterRuntimeFromImage(ctx, RegisterRuntimeFromImageInput{Image: image, Manifest: &candidate, VersionOverride: alias})
+			if i%2 == 0 {
+				assert.Error(t, err)
+				if err != nil {
+					assert.Equal(t, errs.CodeConflict, errs.From(err).Code)
+				}
+			} else {
+				assert.NoError(t, err)
+				assert.False(t, got.Created)
+			}
+		})
+	}
+	wg.Wait()
+	assert.Equal(t, now.MetadataRevision, read().MetadataRevision)
+	_, err = db.Queries().GetLatestRuntimeVerification(ctx, now.ID)
+	assert.ErrorIs(t, err, pgx.ErrNoRows)
+	id, err := verify.StartIfConfigured(ctx, now.ID, now.MetadataRevision, adminID, false)
+	require.NoError(t, err)
+	require.NotEmpty(t, id)
+	assert.NotEqual(t, oldID, id)
+	duplicate, err := verify.StartIfConfigured(ctx, now.ID, now.MetadataRevision, adminID, false)
+	require.NoError(t, err)
+	require.Empty(t, duplicate)
+	coverage := &domain.RuntimeVerificationCoverage{SelfCheck: domain.GateCoveragePassed, GateB: domain.GateCoveragePassed}
+	err = db.WithPlatformScope(ctx, func(q *sqlc.Queries) error {
+		promoted, err := verify.finish(ctx, q, old, RuntimeVerificationReport{Coverage: coverage}, time.Now(), "")
+		assert.Nil(t, promoted)
+		return err
+	})
+	require.NoError(t, err)
+	assert.False(t, read().IsDefault)
+	fresh, err := db.Queries().GetLatestRuntimeVerification(ctx, now.ID)
+	require.NoError(t, err)
+	assert.Equal(t, now.MetadataRevision, fresh.MetadataRevision)
+	assert.Equal(t, id, fresh.ID)
+	assert.Equal(t, "pending", fresh.Status)
+}
+
+func TestRuntimeMetadataPresence(t *testing.T) {
+	db := openRuntimeRegistrationTestStore(t)
+	_, _, adminID := seedVerificationFixture(t, db)
+	ctx := auth.WithIdentity(t.Context(), auth.Identity{UserID: adminID, IsSuperAdmin: true})
+	clk := clock.Real{}
+	cat := NewCatalogService(db, audit.NewRecorder(clk), clk)
+	for _, tc := range []struct {
+		version string
+		hex     string
+		manual  bool
+		empty   bool
+	}{
+		{"1.0.0", "1", false, false},
+		{"2.0.0", "2", true, false},
+		{"3.0.0", "3", false, true},
+		{"4.0.0", "4", true, true},
+	} {
+		t.Run(tc.version, func(t *testing.T) {
+			image := "registry.example.com/test/runtime@sha256:" + strings.Repeat(tc.hex, 64)
+			m := domain.RuntimeManifest{Schema: 1, Version: tc.version, T3Version: "2.1.0"}
+			if tc.empty {
+				m.Features = []string{}
+				m.CLIOrder = []string{}
+			}
+			source := domain.RuntimeManifestSourceImageLabels
+			if tc.manual {
+				source = domain.RuntimeManifestSourceManual
+				_, err := cat.CreateRuntime(ctx, CreateRuntimeInput{Version: m.Version, Image: image, T3Version: m.T3Version, Features: m.Features})
+				require.NoError(t, err)
+			} else {
+				cat.SetRuntimeInspector(func(context.Context, string) (domain.RuntimeManifest, error) { return m, nil })
+				_, err := cat.BootstrapRuntime(ctx, BootstrapRuntimeInput{Image: image})
+				require.NoError(t, err)
+			}
+			rv, err := db.Queries().GetRuntimeVersionByImageRef(ctx, image)
+			require.NoError(t, err)
+			var sources map[string]string
+			require.NoError(t, json.Unmarshal(rv.MetadataSources, &sources))
+			assert.Equal(t, source, sources["t3_version"])
+			if tc.empty {
+				assert.Equal(t, source, sources["features"])
+			} else {
+				assert.NotContains(t, sources, "features")
+			}
+			if tc.empty && !tc.manual {
+				conflict := m.Clone()
+				conflict.CLIOrder = []string{"codex"}
+				_, err = cat.RegisterRuntimeFromImage(ctx, RegisterRuntimeFromImageInput{Image: image, Manifest: &conflict})
+				require.Error(t, err)
+				assert.Equal(t, errs.CodeConflict, errs.From(err).Code)
+			}
+			m.Features = []string{domain.RuntimeFeatureTrustedIssuer}
+			res, err := cat.RegisterRuntimeFromImage(ctx, RegisterRuntimeFromImageInput{Image: image, Manifest: &m})
+			if tc.empty {
+				require.Error(t, err)
+				assert.Equal(t, errs.CodeConflict, errs.From(err).Code)
+				stored, err := db.Queries().GetRuntimeVersionByImageRef(ctx, image)
+				require.NoError(t, err)
+				assert.Empty(t, stored.Features)
+				assert.Equal(t, rv.MetadataRevision, stored.MetadataRevision)
+			} else {
+				require.NoError(t, err)
+				assert.False(t, res.Created)
+				assert.Equal(t, m.Features, res.Runtime.Features)
+			}
+		})
+	}
+}
+
+func TestRuntimeBackfillVerificationAndAliasIsolation(t *testing.T) {
+	db := openRuntimeRegistrationTestStore(t)
+	_, _, adminID := seedVerificationFixture(t, db)
+	ctx := auth.WithIdentity(t.Context(), auth.Identity{UserID: adminID, IsSuperAdmin: true})
+	clk := clock.Real{}
+	rec := audit.NewRecorder(clk)
+	cat := NewCatalogService(db, rec, clk)
+	verify := NewRuntimeVerificationService(db, rec, nil, nil)
+	cat.SetRuntimeAutoVerifier(verify.StartIfConfigured)
+	no, yes := false, true
+	for i, tc := range []struct {
+		name      string
+		auto      bool
+		override  *bool
+		bootstrap bool
+		want      bool
+	}{
+		{"platform enabled", true, nil, false, true},
+		{"platform disabled", false, nil, false, false},
+		{"override disabled", true, &no, false, false},
+		{"override enabled", false, &yes, false, true},
+		{"bootstrap enabled", true, nil, true, true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			image := "registry.example.com/test/runtime@sha256:" + strings.Repeat(strconv.Itoa(i+1), 64)
+			_, err := cat.UpdateRuntimeRegistrationSettings(ctx, domain.RuntimeRegistrationSettingsUpdate{AutoVerifyOnRegister: &tc.auto})
+			require.NoError(t, err)
+			m := domain.RuntimeManifest{Schema: 1, Version: "2.0." + strconv.Itoa(i), T3Version: "2.1.0"}
+			initial, err := cat.RegisterRuntimeFromImage(ctx, RegisterRuntimeFromImageInput{Image: image, Manifest: &m, AutoVerify: &no})
+			require.NoError(t, err)
+			require.True(t, initial.Created)
+			m.T3V2Migrations = []int{1, 2}
+			cat.SetRuntimeInspector(func(context.Context, string) (domain.RuntimeManifest, error) { return m, nil })
+			register := func() (RegisterRuntimeResult, error) {
+				if tc.bootstrap {
+					return cat.BootstrapRuntime(ctx, BootstrapRuntimeInput{Image: image})
+				}
+				return cat.RegisterRuntimeFromImage(ctx, RegisterRuntimeFromImageInput{Image: image, Manifest: &m, AutoVerify: tc.override})
+			}
+			var wg sync.WaitGroup
+			results := make([]RegisterRuntimeResult, 8)
+			failures := make([]error, len(results))
+			for j := range results {
+				wg.Go(func() { results[j], failures[j] = register() })
+			}
+			wg.Wait()
+			started := 0
+			for j, res := range results {
+				require.NoError(t, failures[j])
+				require.False(t, res.Created)
+				require.Equal(t, initial.Runtime.ID, res.Runtime.ID)
+				if res.VerificationID != "" {
+					started++
+				}
+			}
+			if tc.want {
+				require.Equal(t, 1, started)
+				latest, err := db.Queries().GetLatestRuntimeVerification(ctx, initial.Runtime.ID)
+				require.NoError(t, err)
+				updated, err := db.Queries().GetRuntimeVersion(ctx, initial.Runtime.ID)
+				require.NoError(t, err)
+				require.Equal(t, updated.MetadataRevision, latest.MetadataRevision)
+			} else {
+				require.Zero(t, started)
+				_, err := db.Queries().GetLatestRuntimeVerification(ctx, initial.Runtime.ID)
+				require.ErrorIs(t, err, pgx.ErrNoRows)
+			}
+		})
+	}
+	image := "registry.example.com/test/runtime@sha256:" + strings.Repeat("a", 64)
+	manual, err := cat.CreateRuntime(ctx, CreateRuntimeInput{Version: "legacy", Image: image, T3Version: "2.0.0"})
+	require.NoError(t, err)
+	second, err := cat.CreateRuntime(ctx, CreateRuntimeInput{Version: "2.2.0", Image: image, T3Version: "2.1.0"})
+	require.NoError(t, err)
+	m := domain.RuntimeManifest{Schema: 1, Version: "2.2.0", T3Version: "2.1.0", T3V2Migrations: []int{1}}
+	cat.SetRuntimeInspector(func(context.Context, string) (domain.RuntimeManifest, error) { return m, nil })
+	for _, input := range []RegisterRuntimeFromImageInput{
+		{Image: image, Manifest: &m},
+		{Image: image, VersionOverride: "missing"},
+		{Image: image, VersionOverride: "legacy", Manifest: &m},
+	} {
+		_, err = cat.RegisterRuntimeFromImage(ctx, input)
+		require.Error(t, err)
+		require.Equal(t, errs.CodeConflict, errs.From(err).Code)
+	}
+	for _, manifest := range []*domain.RuntimeManifest{&m, nil} {
+		result, err := cat.RegisterRuntimeFromImage(ctx, RegisterRuntimeFromImageInput{Image: image, VersionOverride: m.Version, Manifest: manifest})
+		require.NoError(t, err)
+		require.False(t, result.Created)
+		require.Equal(t, second.ID, result.Runtime.ID)
+		require.Equal(t, []int{1}, result.Runtime.T3V2Migrations)
+	}
+	other, err := db.Queries().GetRuntimeVersion(ctx, manual.ID)
+	require.NoError(t, err)
+	require.False(t, runtimeJSONEvidenceKnown(other.T3V2Migrations))
+
+	shadow, err := cat.CreateRuntime(ctx, CreateRuntimeInput{
+		Version: manual.ID, Image: "registry.example.com/test/runtime@sha256:" + strings.Repeat("b", 64), T3Version: "2.0.0",
+	})
+	require.NoError(t, err)
+	resolved, err := db.Queries().GetRuntimeVersion(ctx, manual.ID)
+	require.NoError(t, err)
+	require.Equal(t, manual.ID, resolved.ID)
+	verification, err := verify.StartIfConfigured(ctx, manual.ID, other.MetadataRevision, adminID, false)
+	require.NoError(t, err)
+	require.NotEmpty(t, verification)
+	latest, err := db.Queries().GetLatestRuntimeVerification(ctx, manual.ID)
+	require.NoError(t, err)
+	require.Equal(t, verification, latest.ID)
+	_, err = db.Queries().GetLatestRuntimeVerification(ctx, shadow.ID)
+	require.ErrorIs(t, err, pgx.ErrNoRows)
+	byAlias, err := verify.StartIfConfigured(ctx, manual.Version, other.MetadataRevision, adminID, false)
+	require.NoError(t, err)
+	require.Empty(t, byAlias)
+}
+
+func TestRuntimeBackfillDelayedAutoVerification(t *testing.T) {
+	db := openRuntimeRegistrationTestStore(t)
+	_, _, adminID := seedVerificationFixture(t, db)
+	ctx := auth.WithIdentity(t.Context(), auth.Identity{UserID: adminID, IsSuperAdmin: true})
+	clk := clock.Real{}
+	rec := audit.NewRecorder(clk)
+	verify := NewRuntimeVerificationService(db, rec, nil, nil)
+	for i, enabled := range []bool{false, true} {
+		t.Run("successor-auto-"+strconv.FormatBool(enabled), func(t *testing.T) {
+			first := NewCatalogService(db, rec, clk)
+			second := NewCatalogService(db, rec, clk)
+			second.SetRuntimeAutoVerifier(verify.StartIfConfigured)
+			image := "registry.example.com/test/runtime@sha256:" + strings.Repeat(strconv.Itoa(i+1), 64)
+			m := domain.RuntimeManifest{Schema: 1, Version: "3.0." + strconv.Itoa(i), T3Version: "2.1.0"}
+			var next RegisterRuntimeResult
+			first.SetRuntimeAutoVerifier(func(ctx context.Context, id string, revision int64, actor string, system bool) (string, error) {
+				m.T3V2Migrations = []int{1}
+				var err error
+				next, err = second.RegisterRuntimeFromImage(ctx, RegisterRuntimeFromImageInput{Image: image, Manifest: &m, AutoVerify: &enabled})
+				require.NoError(t, err)
+				return verify.StartIfConfigured(ctx, id, revision, actor, system)
+			})
+			auto := true
+			initial, err := first.RegisterRuntimeFromImage(ctx, RegisterRuntimeFromImageInput{Image: image, Manifest: &m, AutoVerify: &auto})
+			require.NoError(t, err)
+			require.Equal(t, initial.Runtime.ID, next.Runtime.ID)
+			assert.Empty(t, initial.VerificationID)
+			latest, err := db.Queries().GetLatestRuntimeVerification(ctx, initial.Runtime.ID)
+			if enabled {
+				require.NoError(t, err)
+				require.NotEmpty(t, next.VerificationID)
+				assert.Equal(t, next.VerificationID, latest.ID)
+			} else {
+				assert.ErrorIs(t, err, pgx.ErrNoRows)
+			}
+		})
+	}
 }

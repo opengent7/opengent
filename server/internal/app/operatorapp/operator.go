@@ -52,16 +52,16 @@ func RunOperatorWithConfig(ctx context.Context, cfg *rest.Config, opts config.Op
 	}
 	managed := labels.SelectorFromSet(labels.Set{k8s.LabelManagedBy: k8s.ManagedBy})
 	byObject := map[client.Object]cache.ByObject{
-		&corev1.Pod{}:         {Label: managed},
-		&appsv1.StatefulSet{}: {Label: managed},
+		&corev1.Pod{}: {Label: managed},
 	}
 	if !opts.TunnelOnly {
+		byObject[&appsv1.StatefulSet{}] = cache.ByObject{Label: managed}
 		byObject[&corev1.PersistentVolumeClaim{}] = cache.ByObject{Label: managed}
 	}
 	mgr, err := ctrl.NewManager(cfg, ctrl.Options{
 		Scheme:                        scheme,
 		LeaderElection:                opts.LeaderElection,
-		LeaderElectionID:              "opengent-operator",
+		LeaderElectionID:              k8s.OperatorLease,
 		LeaderElectionNamespace:       opts.Namespace,
 		LeaderElectionReleaseOnCancel: true,
 		HealthProbeBindAddress:        opts.HealthAddr,

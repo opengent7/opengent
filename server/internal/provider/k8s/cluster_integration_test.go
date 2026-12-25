@@ -8,6 +8,7 @@ import (
 	"fmt"
 	"io"
 	"log/slog"
+	"os"
 	"strings"
 	"testing"
 	"time"
@@ -28,25 +29,39 @@ import (
 	ctrlconfig "sigs.k8s.io/controller-runtime/pkg/config"
 	metricsserver "sigs.k8s.io/controller-runtime/pkg/metrics/server"
 
+	"github.com/opengent7/opengent/server/internal/pkg/clock"
 	"github.com/opengent7/opengent/server/internal/pkg/ids"
+	"github.com/opengent7/opengent/server/internal/pki"
 	"github.com/opengent7/opengent/server/internal/provider/k8s/api/v1alpha1"
 )
 
-const pauseImage = "docker.io/rancher/mirrored-pause:3.6@sha256:74c4244427b7312c5b901fe0f67cbc53683d06f4f24c6faee65d4182bf0fa893"
+func clusterRuntime(t *testing.T) (image, ca string) {
+	t.Helper()
+	image = os.Getenv("OPENGENT_TEST_RUNTIME_IMAGE")
+	if image == "" {
+		image = "registry.cn-hangzhou.aliyuncs.com/opengent/runtime@sha256:5f3ecbfa13d7c19cef4f980da3caabd1fc65f6a006fbbcf3c910f238bfcde272"
+	}
+	_, cert, _, err := pki.GenerateCA("test", clock.Real{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	return image, string(cert)
+}
 
 func TestClusterLifecycleOnARealAPIServer(t *testing.T) {
 	cfg := testClusterConfig(t)
 	kube := kubernetes.NewForConfigOrDie(cfg)
 	mgr := startTestReconciler(t, cfg, 0)
-	k := NewCluster(mgr.GetClient())
+	k := NewCluster(mgr.GetClient()).WithAPIReader(mgr.GetAPIReader())
+	image, ca := clusterRuntime(t)
 	tenant, project, instance := ids.New(ids.Tenant), ids.New(ids.Project), ids.New(ids.Instance)
 	ns, _ := NamespaceName(tenant, project)
 	name, _ := InstanceName(instance)
 	t.Cleanup(func() { _ = kube.CoreV1().Namespaces().Delete(context.Background(), ns, metav1.DeleteOptions{}) })
 	spec := EnsureSpec{
-		InstanceID: instance, TenantID: tenant, ProjectID: project, Image: pauseImage,
-		Resources: v1alpha1.InstanceResources{CPUMillis: 100, MemoryBytes: 64 << 20, DiskBytes: 1 << 30},
-		Env:       map[string]string{"OPENGENT_INSTANCE_ID": instance},
+		InstanceID: instance, TenantID: tenant, ProjectID: project, Image: image,
+		Resources: v1alpha1.InstanceResources{CPUMillis: 100, MemoryBytes: 256 << 20, DiskBytes: 1 << 30},
+		Env:       map[string]string{"OPENGENT_INSTANCE_ID": instance, "OPENGENT_PLATFORM_CA": ca},
 	}
 	wait := func(t *testing.T, attempt string, timeout time.Duration) Result {
 		t.Helper()
@@ -55,7 +70,10 @@ func TestClusterLifecycleOnARealAPIServer(t *testing.T) {
 		r, err := k.WaitResult(ctx, instance, attempt, nil)
 		if err != nil {
 			ai, _ := k.Find(context.Background(), instance)
-			t.Fatalf("attempt %s: %v (status %+v)", attempt, err, ai)
+			if ai != nil {
+				t.Logf("phase %s, observed attempt %s", ai.Status.Phase, ai.Status.ObservedAttemptID)
+			}
+			t.Fatalf("attempt %s: %v", attempt, err)
 		}
 		return r
 	}
@@ -85,7 +103,7 @@ func TestClusterLifecycleOnARealAPIServer(t *testing.T) {
 			t.Fatal(err)
 		}
 		if strings.Contains(string(raw), "bootstrapEnv") {
-			t.Fatalf("agent instance: %s", raw)
+			t.Fatal("agent instance contains bootstrapEnv")
 		}
 	})
 
@@ -96,11 +114,12 @@ func TestClusterLifecycleOnARealAPIServer(t *testing.T) {
 		ai := &v1alpha1.AgentInstance{
 			ObjectMeta: metav1.ObjectMeta{Name: legacyName, Namespace: ns},
 			Spec: v1alpha1.AgentInstanceSpec{
-				InstanceID: legacyID, TenantID: tenant, ProjectID: project, Image: pauseImage,
+				InstanceID: legacyID, TenantID: tenant, ProjectID: project, Image: image,
 				Resources: v1alpha1.InstanceResources{CPUMillis: 100, MemoryBytes: 64 << 20, DiskBytes: 1 << 30},
 				AttemptID: "op_legacy.1", BootstrapEnv: map[string]string{"OPENGENT_INSTANCE_ID": legacyID, "LEGACY_MARKER": marker},
 			},
 		}
+		ai.Labels = instanceLabels(ai.Spec)
 		if err := mgr.GetClient().Create(ctx, ai); err != nil {
 			t.Fatal(err)
 		}
@@ -113,7 +132,7 @@ func TestClusterLifecycleOnARealAPIServer(t *testing.T) {
 				break
 			}
 			if time.Now().After(deadline) {
-				t.Fatalf("legacy bootstrap env not moved: secret err %v, agent instance %s", err, raw)
+				t.Fatalf("legacy bootstrap env not moved: secret err %v", err)
 			}
 			time.Sleep(time.Second)
 		}
@@ -237,7 +256,9 @@ func TestCapacityAcceptanceOnARealAPIServer(t *testing.T) {
 	cfg := testClusterConfig(t)
 	kube := kubernetes.NewForConfigOrDie(cfg)
 	const scheduleTimeout = 20 * time.Second
-	k := NewCluster(startTestReconciler(t, cfg, scheduleTimeout).GetClient())
+	mgr := startTestReconciler(t, cfg, scheduleTimeout)
+	k := NewCluster(mgr.GetClient()).WithAPIReader(mgr.GetAPIReader())
+	image, ca := clusterRuntime(t)
 	tenant, project := ids.New(ids.Tenant), ids.New(ids.Project)
 	ns, _ := NamespaceName(tenant, project)
 	t.Cleanup(func() { _ = kube.CoreV1().Namespaces().Delete(context.Background(), ns, metav1.DeleteOptions{}) })
@@ -245,9 +266,9 @@ func TestCapacityAcceptanceOnARealAPIServer(t *testing.T) {
 	newSpec := func(cpuMillis int64) EnsureSpec {
 		id := ids.New(ids.Instance)
 		return EnsureSpec{
-			InstanceID: id, TenantID: tenant, ProjectID: project, Image: pauseImage,
-			Resources: v1alpha1.InstanceResources{CPUMillis: cpuMillis, MemoryBytes: 64 << 20, DiskBytes: 1 << 30},
-			Env:       map[string]string{"OPENGENT_INSTANCE_ID": id},
+			InstanceID: id, TenantID: tenant, ProjectID: project, Image: image,
+			Resources: v1alpha1.InstanceResources{CPUMillis: cpuMillis, MemoryBytes: 256 << 20, DiskBytes: 1 << 30},
+			Env:       map[string]string{"OPENGENT_INSTANCE_ID": id, "OPENGENT_PLATFORM_CA": ca},
 		}
 	}
 	ensure := func(t *testing.T, s EnsureSpec, attempt string, timeout time.Duration, progress func(*v1alpha1.AgentInstance)) Result {
@@ -349,6 +370,7 @@ func startTestReconciler(t *testing.T, cfg *rest.Config, scheduleTimeout time.Du
 		Metrics: metricsserver.Options{BindAddress: "0"},
 		Cache: cache.Options{ByObject: map[client.Object]cache.ByObject{
 			&corev1.Pod{}: {Label: managed}, &appsv1.StatefulSet{}: {Label: managed},
+			&corev1.PersistentVolumeClaim{}: {Label: managed},
 		}},
 		Client:     client.Options{Cache: &client.CacheOptions{DisableFor: []client.Object{&corev1.Secret{}}}},
 		Controller: ctrlconfig.Controller{SkipNameValidation: ptr(true)},

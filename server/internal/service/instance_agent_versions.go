@@ -18,10 +18,6 @@ import (
 	"github.com/opengent7/opengent/server/internal/store/sqlc"
 )
 
-func checkMemberAgentVersions(ctx context.Context, q *sqlc.Queries, tenantID, runtimeVersionID string, in map[string]string) (map[string]string, error) {
-	return checkAgentVersions(ctx, q, tenantID, runtimeVersionID, in, true)
-}
-
 func memberVersionAllowed(
 	candidates []domain.AgentVersionCandidate,
 	targetID, targetVersion string,
@@ -41,7 +37,7 @@ func memberVersionAllowed(
 	return res.Source == domain.VersionSourceVersion && res.Candidate.ID == targetID
 }
 
-func checkAgentVersions(ctx context.Context, q *sqlc.Queries, tenantID, runtimeVersionID string, in map[string]string, requireMemberChoice bool) (map[string]string, error) {
+func checkAgentVersions(ctx context.Context, q *sqlc.Queries, inst sqlc.AgentInstance, in map[string]string, requireMemberChoice bool) (map[string]string, error) {
 	out, err := domain.NormalizeMemberAgentVersions(in)
 	if err != nil {
 		return nil, invalidArgument("agent_versions", err)
@@ -49,29 +45,26 @@ func checkAgentVersions(ctx context.Context, q *sqlc.Queries, tenantID, runtimeV
 	if len(out) == 0 {
 		return out, nil
 	}
-	if requireMemberChoice {
-		raw, err := q.GetTenantAgentPackagePolicy(ctx, tenantID)
-		if err != nil {
-			return nil, err
-		}
-		policy, err := domain.ParseTenantAgentPackagePolicy(raw)
-		if err != nil {
-			return nil, err
-		}
-		if !policy.MemberVersionChoice {
-			return nil, errs.Wrap(errs.CodePermissionDenied, domain.ErrMemberVersionChoiceOff.Error(), domain.ErrMemberVersionChoiceOff).
-				WithDetails(map[string]any{"field": "agent_versions", "reason": "member_version_choice_disabled"})
-		}
+	tenantID := inst.TenantID
+	settings, tenant, err := loadAgentPackagePolicies(ctx, q, tenantID)
+	if err != nil {
+		return nil, err
 	}
-	var rtCtx runtimeVersionContext
-	if runtimeVersionID != "" {
-		if rv, rvErr := q.GetRuntimeVersionByID(ctx, runtimeVersionID); rvErr == nil {
-			rtCtx = runtimeVersionContextFromRow(rv)
-		} else if !errors.Is(rvErr, pgx.ErrNoRows) {
-			return nil, rvErr
-		}
+	source := domain.EffectiveAgentCLISource(settings, tenant)
+	if requireMemberChoice && !tenant.MemberVersionChoice {
+		return nil, errs.Wrap(errs.CodePermissionDenied, domain.ErrMemberVersionChoiceOff.Error(), domain.ErrMemberVersionChoiceOff).
+			WithDetails(map[string]any{"field": "agent_versions", "reason": "member_version_choice_disabled"})
 	}
+	_, rv, err := agentRuntimeRow(ctx, q, inst, agentRuntimePreview)
+	if err != nil && !errors.Is(err, pgx.ErrNoRows) {
+		return nil, err
+	}
+	rtCtx := runtimeVersionContextFromRow(rv)
 	allVersions, err := q.ListAllAgentVersions(ctx)
+	if err != nil {
+		return nil, err
+	}
+	overrides, err := q.ListRuntimeCLIOverrides(ctx)
 	if err != nil {
 		return nil, err
 	}
@@ -95,7 +88,10 @@ func checkAgentVersions(ctx context.Context, q *sqlc.Queries, tenantID, runtimeV
 			return nil, errs.New(errs.CodeInvalidArgument, fmt.Sprintf("%s %s is not published", key, version)).
 				WithDetails(map[string]any{"field": "agent_versions", "agent": key, "version": version, "status": v.Status})
 		}
-		policy, _ := domain.ParseAgentVersionPolicy(a.VersionPolicy)
+		policy, err := domain.ParseAgentVersionPolicy(a.VersionPolicy)
+		if err != nil {
+			return nil, err
+		}
 		tenantRange, pinnedID, channel := "", "", "stable"
 		if ta, taErr := q.GetTenantAgent(ctx, sqlc.GetTenantAgentParams{TenantID: tenantID, AgentID: a.ID}); taErr == nil {
 			tenantRange = ta.VersionRange
@@ -108,8 +104,12 @@ func checkAgentVersions(ctx context.Context, q *sqlc.Queries, tenantID, runtimeV
 		} else if !errors.Is(taErr, pgx.ErrNoRows) {
 			return nil, taErr
 		}
-		candidates := buildAgentCandidates(versionsForAgent(allVersions, a.ID), "")
-		if !memberVersionAllowed(candidates, v.ID, v.Version, policy.Range, tenantRange, pinnedID, channel, rtCtx.version, rtCtx.constraints[a.Key]) {
+		versions := versionsForAgent(allVersions, a.ID)
+		applyOverrideBlocks([]sqlc.AgentDefinition{a}, versions, overrides)
+		candidates := buildAgentCandidates(versions, "")
+		checkBuild := source == domain.AgentCLISourceManaged || (source == domain.AgentCLISourcePackage && slices.Contains(domain.AgentPackageAgents, key))
+		restricted := checkBuild && managedBuildRestrictions(versions, rtCtx.version).Contains(v.Version)
+		if restricted || !memberVersionAllowed(candidates, v.ID, v.Version, policy.Range, tenantRange, pinnedID, channel, rtCtx.version, rtCtx.agentConstraint(a)) {
 			return nil, errs.New(errs.CodeInvalidArgument, fmt.Sprintf("%s %s does not satisfy the allowed version range", key, version)).
 				WithDetails(map[string]any{"field": "agent_versions", "agent": key, "version": version})
 		}
@@ -125,7 +125,7 @@ func memberAgentVersionsJSON(m map[string]string) []byte {
 	return raw
 }
 
-func (s *InstanceService) SetAgentVersions(ctx context.Context, instanceID string, in map[string]string) (InstanceView, error) {
+func (s *InstanceService) SetAgentVersions(ctx context.Context, instanceID string, in, expected map[string]string) (InstanceView, error) {
 	sc, p, err := scopeAndPrincipal(ctx)
 	if err != nil {
 		return InstanceView{}, err
@@ -143,11 +143,18 @@ func (s *InstanceService) SetAgentVersions(ctx context.Context, instanceID strin
 		case domain.StateDeleting, domain.StateReclaiming, domain.StateArchived, domain.StatePurged:
 			return stateErr(domain.ErrInvalidState, inst.State)
 		}
-		rvID := inst.RuntimeVersionID
-		if inst.PendingRuntimeVersionID.Valid && inst.PendingRuntimeVersionID.String != "" {
-			rvID = inst.PendingRuntimeVersionID.String
+		prevMember := domain.ParseMemberAgentVersions(inst.AgentVersions)
+		if expected != nil {
+			normalized, err := domain.NormalizeMemberAgentVersions(expected)
+			if err != nil {
+				return invalidArgument("expected_agent_versions", err)
+			}
+			if !maps.Equal(prevMember, normalized) {
+				return errs.New(errs.CodeConflict, "instance agent versions have changed").
+					WithDetails(map[string]any{"reason": "agent_versions_changed"})
+			}
 		}
-		versions, err := checkMemberAgentVersions(ctx, q, sc.TenantID, rvID, in)
+		versions, err := checkAgentVersions(ctx, q, inst, in, true)
 		if err != nil {
 			return err
 		}
@@ -156,11 +163,10 @@ func (s *InstanceService) SetAgentVersions(ctx context.Context, instanceID strin
 		}); err != nil {
 			return err
 		}
-		prevMember := domain.ParseMemberAgentVersions(inst.AgentVersions)
 		resolved := domain.ParseMemberAgentVersions(out.ResolvedAgentVersions)
 		nextResolved := maps.Clone(resolved)
 		for k, prevV := range prevMember {
-			if _, kept := versions[k]; !kept && nextResolved[k] == prevV {
+			if _, kept := versions[k]; !kept && domain.SameAgentBuildString(nextResolved[k], prevV) {
 				delete(nextResolved, k)
 			}
 		}

@@ -71,10 +71,11 @@ func tenantAllowsMCP(ctx context.Context, q *sqlc.Queries, tenantID string) (boo
 }
 
 func runtimeSupportsMCP(ctx context.Context, q *sqlc.Queries, inst sqlc.AgentInstance) (bool, error) {
-	if inst.RuntimeVersionID == "" {
+	rtID := effectiveInstanceRuntimeVersionID(inst)
+	if rtID == "" {
 		return false, nil
 	}
-	features, err := q.GetRuntimeVersionFeatures(ctx, inst.RuntimeVersionID)
+	features, err := q.GetRuntimeVersionFeatures(ctx, rtID)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return false, nil
 	}
@@ -145,6 +146,7 @@ func (s *MCPEndpointService) CreateConnection(ctx context.Context, instanceID st
 		return nil, errs.New(errs.CodeUnavailable, "the MCP endpoint is not configured")
 	}
 	var inst sqlc.AgentInstance
+	var a auth.ConnectAssertion
 	err = s.store.WithScope(ctx, store.Scope{TenantID: sc.TenantID, UserID: p.UserID}, func(q *sqlc.Queries) error {
 		if inst, err = ownedInstance(ctx, q, sc.TenantID, instanceID, p); err != nil {
 			return err
@@ -157,6 +159,12 @@ func (s *MCPEndpointService) CreateConnection(ctx context.Context, instanceID st
 			return errs.New(errs.CodePermissionDenied, "the tenant does not allow MCP endpoints").
 				WithDetails(map[string]any{"reason": "mcp_endpoint_disabled"})
 		}
+		if err := checkLoginSession(ctx, q, s.instances.clock.Now()); err != nil {
+			return err
+		}
+		if err := checkClientVersionForInstance(ctx, q, inst); err != nil {
+			return err
+		}
 		ok, err := runtimeSupportsMCP(ctx, q, inst)
 		if err != nil {
 			return err
@@ -165,22 +173,20 @@ func (s *MCPEndpointService) CreateConnection(ctx context.Context, instanceID st
 			return errs.New(errs.CodeInvalidState, "the instance runtime does not support MCP connections").
 				WithDetails(map[string]any{"reason": "runtime_unsupported", "instance_id": inst.ID})
 		}
-		return connectStateErr(inst)
-	})
-	if err != nil {
-		return nil, fmt.Errorf("mcp connection %s: %w", instanceID, err)
-	}
-	a, err := s.signer.SignMCP(inst.ID, "opengent:"+inst.OwnerID, in.Access, in.Label)
-	if err != nil {
-		return nil, fmt.Errorf("sign mcp assertion for %s: %w", inst.ID, err)
-	}
-	if err := s.store.WithScope(ctx, store.Scope{TenantID: sc.TenantID, UserID: p.UserID}, func(q *sqlc.Queries) error {
+		if err := connectStateErr(inst); err != nil {
+			return err
+		}
+		a, err = s.signer.SignMCP(inst.ID, "opengent:"+inst.OwnerID, in.Access, in.Label)
+		if err != nil {
+			return fmt.Errorf("sign mcp assertion for %s: %w", inst.ID, err)
+		}
 		return s.audit.Record(ctx, q, audit.Entry{
 			Action: "createMcpConnection", ResourceType: "instance", ResourceID: inst.ID,
 			Params: map[string]any{"assertion_id": a.ID, "access": in.Access, "label": in.Label},
 		})
-	}); err != nil {
-		return nil, fmt.Errorf("audit mcp connection %s: %w", instanceID, err)
+	})
+	if err != nil {
+		return nil, fmt.Errorf("mcp connection %s: %w", instanceID, err)
 	}
 	env := s.instances.environmentURL(inst.ID)
 	return &MCPConnection{

@@ -88,19 +88,24 @@ func (h *daytonaHarness) api(ctx context.Context, method, u string, body, out an
 		b, _ := json.Marshal(body)
 		rd = bytes.NewReader(b)
 	}
-	req, _ := http.NewRequestWithContext(ctx, method, u, rd)
+	req, err := http.NewRequestWithContext(ctx, method, u, rd)
+	if err != nil {
+		return 0, fmt.Errorf("invalid Daytona %s URL", method)
+	}
 	req.Header.Set("Authorization", "Bearer "+h.target.APIKey)
 	if body != nil {
 		req.Header.Set("Content-Type", "application/json")
 	}
-	resp, err := h.http.Do(req)
+	client := *h.http
+	client.CheckRedirect = func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }
+	resp, err := client.Do(req)
 	if err != nil {
-		return 0, err
+		return 0, fmt.Errorf("Daytona %s request failed", method)
 	}
 	defer func() { _ = resp.Body.Close() }()
 	raw, _ := io.ReadAll(resp.Body)
 	if resp.StatusCode >= 300 {
-		return resp.StatusCode, fmt.Errorf("%s %s: HTTP %d %s", method, u, resp.StatusCode, raw)
+		return resp.StatusCode, fmt.Errorf("Daytona %s: HTTP %d", method, resp.StatusCode)
 	}
 	if out != nil && len(raw) > 0 {
 		return resp.StatusCode, json.Unmarshal(raw, out)
@@ -139,14 +144,18 @@ func (h *daytonaHarness) Observe(ctx context.Context, inst provider.Instance) (p
 func (h *daytonaHarness) runAsAgent(ctx context.Context, inst provider.Instance, script string) (string, error) {
 	s, err := h.sandboxOf(ctx, inst)
 	if err != nil || s == nil || s.State != "started" {
-		return "", fmt.Errorf("no running sandbox for %s: %+v %v", inst.ID, s, err)
+		return "", fmt.Errorf("no running sandbox for %s: %v", inst.ID, err)
+	}
+	base, err := h.driver.ToolboxBaseURL(ctx, h.target, s.ID, s.ToolboxProxyURL)
+	if err != nil {
+		return "", err
 	}
 	var res struct {
 		ExitCode int    `json:"exitCode"`
 		Result   string `json:"result"`
 	}
 	body := map[string]any{"command": daytonatest.AgentCommand, "envs": map[string]string{daytonatest.AgentScriptEnv: script}, "timeout": 60}
-	if _, err := h.api(ctx, http.MethodPost, strings.TrimRight(s.ToolboxProxyURL, "/")+"/"+s.ID+"/process/execute", body, &res); err != nil {
+	if _, err := h.api(ctx, http.MethodPost, base+"/process/execute", body, &res); err != nil {
 		return "", err
 	}
 	if res.ExitCode != 0 {
@@ -383,7 +392,7 @@ func TestDaytonaConformanceFake(t *testing.T) {
 	f.Mu.Lock()
 	defer f.Mu.Unlock()
 	if len(f.Creates) != 1 || f.Creates[0]["networkAllowList"] != "203.0.113.50/32" || f.Creates[0]["autoStopInterval"] != float64(0) {
-		t.Fatalf("create requests: %v", f.Creates)
+		t.Fatalf("unexpected Daytona create parameters or count (%d)", len(f.Creates))
 	}
 	for _, ex := range f.Execs {
 		if strings.Contains(ex.Command, "og-init") && ex.Env[sandbox.TokenEnv] != "" {

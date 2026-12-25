@@ -25,7 +25,11 @@ func PolicyFromProto(r *tunnelv1.EgressRules) (Policy, error) {
 			}
 			rule.Ports = append(rule.Ports, uint16(port))
 		}
-		if at := pr.GetExpiresAtUnix(); at > 0 {
+		at := pr.GetExpiresAtUnix()
+		if at < 0 {
+			return out, fmt.Errorf("invalid egress rule expiry %d", at)
+		}
+		if at > 0 {
 			rule.ExpiresAt = time.Unix(at, 0).UTC()
 		}
 		out.Rules = append(out.Rules, rule)

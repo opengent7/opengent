@@ -145,6 +145,10 @@ type CredentialProxy struct {
 	mcpRLAuditMu sync.Mutex
 	mcpRLAudit   map[string]time.Time
 
+	watchMu sync.Mutex
+	watches map[credentialIdentity]*credentialWatch
+	closed  bool
+
 	errLogOnce sync.Once
 	errLog     *log.Logger
 }
@@ -185,8 +189,16 @@ func (p *CredentialProxy) Clone() *CredentialProxy {
 }
 
 func (p *CredentialProxy) Close(ctx context.Context) error {
-	if p == nil || p.ModelGateway == nil {
+	if p == nil {
 		return nil
+	}
+	p.watchMu.Lock()
+	p.closed = true
+	watches := p.watches
+	p.watches = nil
+	p.watchMu.Unlock()
+	for _, watch := range watches {
+		watch.stop()
 	}
 	return p.ModelGateway.Close(ctx)
 }
@@ -306,6 +318,19 @@ func (p *CredentialProxy) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	if r.URL.Path == "/v1/certificate" {
 		p.renew(w, r, instanceID, serial)
 		return
+	}
+	if strings.HasPrefix(r.URL.Path, "/m/") || strings.HasPrefix(r.URL.Path, "/mcp/") || strings.HasPrefix(r.URL.Path, "/p/") {
+		if !time.Now().Before(leaf.NotAfter) {
+			http.Error(w, "instance certificate expired", http.StatusForbidden)
+			return
+		}
+		ctx, release := p.watchCredential(r.Context(), credentialIdentity{instanceID, serial}, leaf.NotAfter)
+		defer release()
+		if ctx.Err() != nil {
+			http.Error(w, "credential proxy unavailable", http.StatusServiceUnavailable)
+			return
+		}
+		r = r.WithContext(ctx)
 	}
 	if rest, ok := strings.CutPrefix(r.URL.Path, "/m/"); ok && p.ModelGateway != nil {
 		p.serveModelGateway(w, r, instanceID, serial, rest)

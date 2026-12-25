@@ -9,11 +9,17 @@ import (
 	"fmt"
 	"io"
 	"net"
+	"net/netip"
 	"net/url"
 	"regexp"
 	"slices"
 	"sort"
+	"strconv"
 	"strings"
+	"unicode"
+	"unicode/utf8"
+
+	"golang.org/x/net/idna"
 )
 
 const (
@@ -365,14 +371,77 @@ func ManagedPolicyLockedSettings(doc ManagedPolicyDocument) []string {
 	return out
 }
 
+func trimSupportURL(raw string) string {
+	return strings.TrimFunc(raw, func(r rune) bool { return unicode.Is(unicode.Z, r) })
+}
+
 func validateHTTPSPolicyURL(raw string) error {
-	trimmed := strings.TrimSpace(raw)
-	if trimmed == "" || len(trimmed) > 512 || controlCharPattern.MatchString(raw) {
-		return errors.New("must be an https URL up to 512 printable characters")
+	trimmed := trimSupportURL(raw)
+	if trimmed == "" || len(trimmed) > 512 || !utf8.ValidString(raw) || strings.ContainsFunc(raw, unicode.IsControl) {
+		return errors.New("must be an https URL up to 512 bytes without control characters")
 	}
 	u, err := url.Parse(trimmed)
-	if err != nil || !strings.EqualFold(u.Scheme, "https") || u.Host == "" || u.User != nil {
+	if err != nil || u.Scheme != "https" || u.User != nil || !validSupportHost(u) {
 		return errors.New("must be a valid https URL without credentials")
+	}
+	if _, err := url.QueryUnescape(u.RawQuery); err != nil {
+		return errors.New("invalid query escape")
 	}
 	return nil
 }
+
+var supportIDNA = idna.New(
+	idna.MapForLookup(),
+	idna.StrictDomainName(false),
+	idna.CheckHyphens(false),
+	idna.BidiRule(),
+)
+
+func validSupportHost(u *url.URL) bool {
+	host := u.Hostname()
+	if host == "" || strings.HasSuffix(u.Host, ":") {
+		return false
+	}
+	if port := u.Port(); port != "" {
+		number, err := strconv.ParseUint(port, 10, 16)
+		if err != nil || number == 0 {
+			return false
+		}
+	}
+	if strings.HasPrefix(u.Host, "[") {
+		addr, err := netip.ParseAddr(host)
+		return err == nil && addr.Is6() && addr.Zone() == ""
+	}
+	ascii, err := supportIDNA.ToASCII(host)
+	if err != nil || strings.ContainsAny(ascii, " #%/:<>?@[\\]^|") {
+		return false
+	}
+	labels := strings.Split(strings.TrimSuffix(ascii, "."), ".")
+	if slices.Contains(labels, "") {
+		return false
+	}
+	if !supportNumericLabel.MatchString(labels[len(labels)-1]) {
+		return true
+	}
+	if len(labels) > 4 {
+		return false
+	}
+	for i, label := range labels {
+		bits := 8
+		if i == len(labels)-1 {
+			bits = 8 * (4 - i)
+		}
+		if !supportNumericLabel.MatchString(label) {
+			return false
+		}
+		if label == "0x" {
+			continue
+		}
+		if _, err := strconv.ParseUint(label, 0, bits); err != nil {
+			return false
+		}
+	}
+	return true
+}
+
+var supportNumericLabel = regexp.MustCompile(`^(?:[0-9]+|0x[0-9a-f]*)$`)

@@ -57,6 +57,14 @@ SELECT * FROM mcp_servers WHERE tenant_id = $1 AND id = $2 FOR UPDATE;
 -- name: ListMcpServers :many
 SELECT * FROM mcp_servers WHERE tenant_id = $1 ORDER BY scope DESC, project_id, name;
 
+-- name: LockMcpName :exec
+-- scope: tenant 同名项目和租户条目可并发创建，按租户和名称串行化覆盖关系。
+SELECT pg_advisory_xact_lock(hashtextextended('opengent.mcp_name:' || sqlc.arg('tenant_id')::text || ':' || sqlc.arg('name')::text, 0));
+
+-- name: GetShadowedTenantMcp :one
+SELECT id FROM mcp_servers
+WHERE tenant_id = $1 AND scope = 'tenant' AND project_id = '' AND name = $2 AND status = 'active';
+
 -- name: UpdateMcpServer :one
 UPDATE mcp_servers
 SET description = coalesce(sqlc.narg('description'), description),
@@ -133,6 +141,12 @@ SELECT * FROM capability_assignments
 WHERE tenant_id = sqlc.arg('tenant_id')
   AND (project_id = '' OR project_id = ANY(sqlc.arg('project_ids')::text[]));
 
+-- name: LockMcpAssignments :exec
+SELECT id FROM mcp_servers WHERE tenant_id = $1 AND id = ANY(sqlc.arg('ids')::text[]) ORDER BY id FOR UPDATE;
+
+-- name: LockPluginAssignments :exec
+SELECT id FROM agent_plugins WHERE tenant_id = $1 AND id = ANY(sqlc.arg('ids')::text[]) ORDER BY id FOR UPDATE;
+
 -- name: UpsertCapabilityAssignment :exec
 INSERT INTO capability_assignments (tenant_id, project_id, capability_type, capability_id, mode)
 VALUES ($1, $2, $3, $4, $5)
@@ -179,6 +193,72 @@ WHERE tenant_id = sqlc.arg('tenant_id') AND state = 'running' AND (node_id IS NO
 
 -- name: NextCapabilitySyncRevision :one
 SELECT nextval('capability_sync_revisions')::bigint;
+
+-- name: SetInstanceCapabilityDesired :execrows
+UPDATE agent_instances
+SET capability_desired_revision = sqlc.arg('revision'), capability_desired_digest = sqlc.arg('digest'),
+    capability_desired_grants = sqlc.arg('grants')::text[],
+    capability_revocation_pending = capability_revocation_pending OR sqlc.arg('revoke')::boolean,
+    policy_remote_pending = policy_remote_pending OR sqlc.arg('revoke')::boolean
+WHERE tenant_id = sqlc.arg('tenant_id') AND id = sqlc.arg('id') AND state <> 'purged'
+  AND capability_desired_revision < sqlc.arg('revision') AND capability_sync_revision < sqlc.arg('revision');
+
+-- name: TrackLegacyMCPGrants :execrows
+-- No receipt on old runtimes. Retain every possible grant until a confirmed cold configuration.
+UPDATE agent_instances SET capability_desired_grants = sqlc.arg('grants')::text[]
+WHERE tenant_id = sqlc.arg('tenant_id') AND id = sqlc.arg('id') AND state <> 'purged'
+  AND policy_generation = 0 AND capability_desired_revision = 0;
+
+-- name: RevokeCapabilityGrants :execrows
+-- 正在启动的实例即使还没有投递记录，也要写出新行版本。并发 REPEATABLE READ 的
+-- 首次投递会重试并读到最新授权。旧端没有应用回执，按可能驻留的 MCP 集合判断。
+-- legacy_keys 为 NULL 时不涉及旧端，空数组只命中没有历史授权明细的旧实例。
+WITH candidates AS MATERIALIZED (
+    SELECT a.id, a.tenant_id, a.state, a.policy_generation,
+           CASE WHEN a.policy_generation = 0 THEN
+               coalesce(a.capability_desired_grants && sqlc.narg('legacy_keys')::text[], a.capability_sync_revision > 0)
+               -- 个人工具可在启动后添加。旧端即使没有平台 MCP，也可能仍允许个人工具。
+               OR ('personal' = ANY(sqlc.narg('legacy_keys')::text[])
+                   AND a.state IN ('running', 'provisioning', 'starting', 'waking', 'restarting', 'rebuilding')
+                   AND NOT coalesce('native_sync' = ANY(a.capability_desired_grants), false))
+           ELSE
+               coalesce(a.capability_applied_grants && sqlc.arg('keys')::text[], false)
+               OR (a.state <> 'running' AND coalesce(a.capability_desired_grants && sqlc.arg('keys')::text[], false))
+               OR (a.capability_applied_grants IS NULL AND a.capability_sync_revision > 0)
+           END AS withdrawn
+    FROM agent_instances a
+    WHERE a.tenant_id = sqlc.arg('tenant_id')
+      AND a.state NOT IN ('purged', 'archived', 'stopped', 'hibernated')
+      AND (a.policy_generation > 0 OR (sqlc.narg('legacy_keys')::text[] IS NOT NULL
+           AND NOT (sqlc.arg('allow_native_sync')::boolean AND a.state = 'running'
+                    AND coalesce('native_sync' = ANY(a.capability_desired_grants), false))))
+      AND (sqlc.arg('project_id')::text = '' OR a.project_id = sqlc.arg('project_id'))
+      AND (sqlc.arg('instance_id')::text = '' OR a.id = sqlc.arg('instance_id'))
+      AND NOT (a.project_id = ANY(COALESCE(sqlc.arg('retained_projects')::text[], '{}'::text[])))
+      AND (a.state <> 'running' OR a.capability_applied_grants IS NULL
+           OR a.capability_applied_grants && sqlc.arg('keys')::text[])
+      AND (sqlc.arg('optional_id')::text = '' OR (
+           NOT EXISTS (
+               SELECT 1 FROM instance_capabilities c
+               WHERE c.tenant_id = a.tenant_id AND c.instance_id = a.id AND c.enabled
+                 AND c.capability_type = sqlc.arg('optional_type') AND c.capability_id = sqlc.arg('optional_id')
+           )
+           AND NOT EXISTS (
+               SELECT 1 FROM capability_assignments p
+               WHERE p.tenant_id = a.tenant_id AND p.project_id = a.project_id AND p.mode = 'default'
+                 AND p.capability_type = sqlc.arg('optional_type') AND p.capability_id = sqlc.arg('optional_id')
+           )
+      ))
+    ORDER BY a.id FOR UPDATE
+)
+UPDATE agent_instances AS i
+SET policy_generation = i.policy_generation + c.withdrawn::int,
+    policy_remote_pending = i.policy_remote_pending OR c.withdrawn,
+    capability_revocation_pending = i.capability_revocation_pending OR c.withdrawn,
+    updated_at = CASE WHEN c.withdrawn THEN now() ELSE i.updated_at END
+FROM candidates c
+WHERE i.tenant_id = sqlc.arg('tenant_id') AND i.tenant_id = c.tenant_id AND i.id = c.id
+  AND (c.withdrawn OR c.policy_generation = 0 OR c.state IN ('provisioning', 'starting', 'waking', 'restarting', 'rebuilding'));
 
 -- name: ListCapabilitySyncInstances :many
 -- scope: platform 周期对账在显式平台作用域扫描运行实例（租户变更调用时传入非空 tenant_id），覆盖节点型与无节点沙箱实例。
@@ -281,6 +361,11 @@ UPDATE agent_instances
 SET delivered_direct_mcp_run_op_id = sqlc.arg('run_op_id'),
     runtime_run_op_id = COALESCE(NULLIF(sqlc.arg('run_op_id')::text, ''), runtime_run_op_id),
     delivered_direct_mcp_env_keys = sqlc.arg('delivered_direct_mcp_env_keys')::text[],
+    capability_desired_grants = CASE
+        WHEN policy_generation = 0 AND sqlc.arg('revision')::bigint > capability_sync_revision
+        THEN coalesce(sqlc.narg('cold_legacy_mcp_grants')::text[], capability_desired_grants)
+        ELSE capability_desired_grants
+    END,
     mcp_gateway_unsupported_servers = CASE
         WHEN sqlc.arg('revision')::bigint > capability_sync_revision THEN sqlc.arg('mcp_gateway_unsupported_servers')::text[]
         ELSE mcp_gateway_unsupported_servers

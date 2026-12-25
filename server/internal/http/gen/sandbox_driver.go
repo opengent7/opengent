@@ -1,0 +1,6 @@
+package gen
+
+type SandboxDriverDriver string
+type SandboxTargetConfigDriver string
+type SandboxTargetInputDriver string
+type UpdateSandboxTargetRequestDriver string

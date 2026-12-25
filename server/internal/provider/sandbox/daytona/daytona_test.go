@@ -2,6 +2,7 @@ package daytona_test
 
 import (
 	"context"
+	"crypto/sha256"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -112,7 +113,9 @@ func TestEnsureCreatesSnapshotAndSandboxAndStartsInit(t *testing.T) {
 	assert.EqualValues(t, 10080, c["autoArchiveInterval"])
 	assert.Equal(t, false, c["public"])
 	assert.Equal(t, "eu", c["target"])
-	assert.Equal(t, map[string]any{"opengent.instance": "ins_01ABC", "opengent.tenant": "tnt_1"}, c["labels"])
+	account := sha256.Sum256([]byte(f.OrgID))
+	source := sha256.Sum256([]byte(fmt.Sprintf("%s\x00%s\x00%x\x00false", name, rec.last().ResourceID, account)))
+	assert.Equal(t, map[string]any{"opengent.instance": "ins_01ABC", "opengent.tenant": "tnt_1", "opengent.snapshot": fmt.Sprintf("%x", source)}, c["labels"])
 	assert.Equal(t, "203.0.113.7/32,203.0.113.20/32", c["networkAllowList"], "platform addresses only, by IPv4")
 	assert.NotContains(t, c, "domainAllowList", "no domain rules: they would need DNS inside the sandbox")
 	assert.NotContains(t, c, "networkBlockAll")
@@ -126,7 +129,8 @@ func TestEnsureCreatesSnapshotAndSandboxAndStartsInit(t *testing.T) {
 	assert.Equal(t, 1, sb.InitStarts)
 	assert.Equal(t, []string{"203.0.113.7 platform.example.com"}, sb.Hosts, "the platform host name is pinned to the allowed address")
 	init := f.Execs[len(f.Execs)-1]
-	assert.Equal(t, "ogi_first", init.Env[sandbox.TokenEnv], "the token of this start reaches og-init")
+	assert.Empty(t, init.Env[sandbox.TokenEnv], "bootstrap tokens never reach the long-running og-init process")
+	assert.Equal(t, "file", init.Env["OPENGENT_TUNNEL_TOKEN_DELIVERY"])
 	assert.Contains(t, init.Command, "setsid")
 	assert.Contains(t, init.Command, "mount -t tmpfs", "the instance identity stays off the archived filesystem")
 
@@ -598,7 +602,7 @@ func TestStopPostAcceptedThenGet404RespectsAllowAbsent(t *testing.T) {
 				"id":     "sb_d1",
 				"name":   "og-01abc",
 				"state":  "started",
-				"labels": map[string]string{daytona.LabelInstance: "ins_01ABC"},
+				"labels": map[string]string{daytona.LabelInstance: "ins_01ABC", daytona.LabelTenant: "tnt_1"},
 			})
 		case r.Method == http.MethodPost && strings.HasSuffix(r.URL.Path, "/stop"):
 			postSeen = true
@@ -610,7 +614,7 @@ func TestStopPostAcceptedThenGet404RespectsAllowAbsent(t *testing.T) {
 	defer srv.Close()
 
 	d := &daytona.Driver{HTTP: srv.Client(), PollInterval: 2 * time.Millisecond}
-	tgt := sandbox.Target{ID: "tgt_d", Driver: "daytona", Endpoint: srv.URL, APIKey: "tok"}
+	tgt := sandbox.Target{ID: "tgt_d", TenantID: "tnt_1", Driver: "daytona", Endpoint: srv.URL, APIKey: "tok"}
 	inst := provider.Instance{ID: "ins_01ABC", TenantID: "tnt_1", TargetID: "tgt_d"}
 
 	err := d.Stop(context.Background(), tgt, provider.StopRequest{AttemptID: "op_post404.1", Instance: inst})

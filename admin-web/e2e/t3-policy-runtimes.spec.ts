@@ -5,7 +5,9 @@ import { mockApi } from "./mockApi";
 test.describe("platform runtimes, T3 policy baseline & rollout rollback", () => {
   test("manages platform T3 policy baseline on /platform/runtimes?tab=policy", async ({ page }) => {
     const state = await mockApi(page, { persona: "superAdmin" });
-    await page.goto("./platform/runtimes?tab=policy");
+    await page.goto("./");
+    await page.getByRole("link", { name: "Runtime 版本" }).click();
+    await page.getByRole("tab", { name: "注册与校验策略" }).click();
 
     const card = page.getByTestId("platform-t3-policy-card");
     await expect(card).toBeVisible();
@@ -14,6 +16,13 @@ test.describe("platform runtimes, T3 policy baseline & rollout rollback", () => 
     await card.getByRole("combobox", { name: "最高运行权限上限" }).click();
     await page.getByRole("option", { name: /自动执行/ }).click();
     await card.getByRole("checkbox", { name: "本地浏览器" }).click();
+    await expect(card.getByRole("button", { name: "保存" })).toBeDisabled();
+    await expect(page.getByRole("listbox")).toHaveCount(0);
+    await card
+      .getByTestId("platform-t3-policy-conflicts")
+      .screenshot({ animations: "disabled", path: test.info().outputPath("platform-policy.png") });
+    await card.getByRole("button", { name: "恢复所需客户端形态" }).press("Enter");
+    await expect(card.getByRole("checkbox", { name: "本地浏览器" })).toBeChecked();
     await card.getByRole("switch", { name: "允许关联环境（linkedEnvironments）" }).click();
 
     await card.getByRole("button", { name: "添加配置键" }).click();
@@ -27,7 +36,7 @@ test.describe("platform runtimes, T3 policy baseline & rollout rollback", () => 
         organization: "OpenGent Enterprise",
         support_url: "https://support.opengent.example",
         max_runtime_mode_ceiling: "auto",
-        allowed_clients: ["desktop", "remote"],
+        allowed_clients: ["desktop", "local-browser", "remote"],
         allow_webhook_tasks: false,
         allow_preview_tunnel: true,
         allow_worktree_layout_commands: true,
@@ -107,6 +116,85 @@ test.describe("platform runtimes, T3 policy baseline & rollout rollback", () => 
     await expect(
       dialog.getByText("字段 version 必须是合法版本号（不能为 latest）。"),
     ).toBeVisible();
+  });
+
+  test("repairs multiple tenant conflicts by keyboard and previews the draft before saving", async ({
+    page,
+  }) => {
+    const state = await mockApi(page, { persona: "tenantAdmin" });
+    Object.assign(state.tenantT3Policy, {
+      allowed_clients: ["remote"],
+      max_runtime_mode: "full-access",
+      platform_max_runtime_mode_ceiling: "auto",
+      effective_max_runtime_mode: "auto",
+      allow_webhook_tasks: "enabled",
+      runnable: false,
+      managed_settings: {
+        pullRequestMergeMethod: { value: "squash", locked: true },
+        defaultRuntimeMode: { value: "auto", locked: false },
+      },
+      platform_managed_settings: { pullRequestMergeMethod: { value: "merge", locked: true } },
+      conflicts: [
+        { field: "allowed_clients", reason: "local_browser_required" },
+        { field: "allow_webhook_tasks", reason: "platform_disabled" },
+        { field: "managed_settings", key: "pullRequestMergeMethod", reason: "platform_locked" },
+        { field: "max_runtime_mode", reason: "platform_ceiling" },
+      ],
+    });
+    await page.goto("./");
+    await page.getByRole("link", { name: "Agent 与接入策略" }).click();
+    await page.getByRole("tab", { name: "T3 受管策略" }).click();
+    const section = page.getByTestId("tenant-t3-policy-section");
+    const preview = section.getByTestId("t3-policy-preview-button");
+    await expect(preview).toBeDisabled();
+    await section
+      .getByTestId("t3-policy-conflicts")
+      .screenshot({ animations: "disabled", path: test.info().outputPath("tenant-conflicts.png") });
+    await section.getByRole("button", { name: "将冲突项恢复为继承" }).press("Enter");
+    await expect(preview).toBeFocused();
+    await page.keyboard.press("Enter");
+    await expect(page.getByTestId("t3-policy-preview-json")).toContainText(
+      '"maxRuntimeMode": "auto"',
+    );
+    await page
+      .getByTestId("t3-policy-preview-sheet")
+      .screenshot({ animations: "disabled", path: test.info().outputPath("tenant-preview.png") });
+    const draft = {
+      allowed_clients: [],
+      max_runtime_mode: "inherit",
+      allow_webhook_tasks: "inherit",
+      managed_settings: { defaultRuntimeMode: { value: "auto", locked: false } },
+    };
+    expect(state.writes.filter((w) => w.key === "PATCH /t3-policy")).toHaveLength(0);
+    expect(state.writes.find((w) => w.key === "POST /t3-policy:preview")?.body).toMatchObject({
+      draft_policy: draft,
+    });
+    await page.keyboard.press("Escape");
+    await section.getByRole("button", { name: "保存", exact: true }).click();
+    await expect(section.getByTestId("t3-policy-conflicts")).toHaveCount(0);
+    expect(state.writes.filter((w) => w.key === "PATCH /t3-policy").map((w) => w.body)).toEqual([
+      expect.objectContaining(draft),
+    ]);
+  });
+
+  test("blocks unauthorized admin policy routes for members on narrow English screens", async ({
+    page,
+  }) => {
+    const state = await mockApi(page, { persona: "member" });
+    await page.setViewportSize({ width: 390, height: 844 });
+    await page.addInitScript(() => localStorage.setItem("opengent:locale", "en-US"));
+    await page.goto("./");
+    await expect(page.getByText("No admin access")).toBeVisible();
+    await page.screenshot({
+      animations: "disabled",
+      path: test.info().outputPath("member-access.png"),
+    });
+    await page.goto("./t/acme/agents?tab=t3-policy");
+    await expect(page).toHaveURL(/no-access/);
+    await expect(page.getByTestId("tenant-t3-policy-section")).toHaveCount(0);
+    expect(state.writes.some((w) => w.key.includes("/t3-policy"))).toBe(false);
+    await page.getByRole("button", { name: "Sign out" }).click();
+    await expect(page).toHaveURL(/login/);
   });
 
   test("supports tenant T3 policy mock endpoints on tenant agents route", async ({ page }) => {

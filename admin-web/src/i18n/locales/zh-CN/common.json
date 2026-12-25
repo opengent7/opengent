@@ -86,6 +86,7 @@
       "CREDENTIAL_REBIND_REQUIRED": "已保存的只写凭据不能跨目标复用。改指向新后端地址时请重新提供凭据，或先确认清空旧凭据。",
       "CLIENT_POLICY_BEHIND": "当前实例加载的 T3 受管策略已落后于最新策略基线，请重启实例或刷新策略后重试。",
       "CLIENT_UPGRADE_REQUIRED": "当前客户端版本低于目标实例 Runtime 要求的最低版本，请升级客户端后再连接。",
+      "T3_POLICY_BLOCKED": "当前实例策略阻止了此次连接，请修复策略冲突后重试。",
       "RUNTIME_UPGRADE_REQUIRED": "实例当前运行的 Runtime 版本不满足操作前提（如缺少受控访问能力或目标回滚版本不兼容已执行的 T3 迁移），请先升级或选择兼容 Runtime。"
     },
     "details": {

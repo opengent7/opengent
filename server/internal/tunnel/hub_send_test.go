@@ -25,6 +25,49 @@ func TestSendToEndedSessionReportsOffline(t *testing.T) {
 	}
 }
 
+func TestHubRequiresCurrentSessionCapabilitiesForProtectedEnsure(t *testing.T) {
+	allow := true
+	msg := &tunnelv1.ControlMessage{Payload: &tunnelv1.ControlMessage_Ensure{Ensure: &tunnelv1.EnsureInstance{
+		OperationId: "op_protected", InstanceId: "ins_a", AllowCreateData: &allow,
+	}}}
+	h := NewHub(HubConfig{})
+	s := &session{nodeID: "nod_a", send: make(chan queuedControl, 1), done: make(chan struct{})}
+	h.sessions[s.nodeID] = s
+	if err := h.Send(context.Background(), s.nodeID, msg); !errors.Is(err, ErrDataProtectionRequired) {
+		t.Fatalf("legacy session send error = %v, want ErrDataProtectionRequired", err)
+	}
+	if len(s.send) != 0 {
+		t.Fatal("protected Ensure reached a session without data_protection")
+	}
+	s.dataProtection.Store(true)
+	if err := h.Send(context.Background(), s.nodeID, msg); err != nil {
+		t.Fatalf("data-protected session send: %v", err)
+	}
+	if len(s.send) != 1 {
+		t.Fatal("protected Ensure did not reach its capable session")
+	}
+}
+
+func TestHubRequiresInPlaceIdentityRepairCapability(t *testing.T) {
+	h := NewHub(HubConfig{})
+	s := &session{nodeID: "nod_a", send: make(chan queuedControl, 1), done: make(chan struct{})}
+	h.sessions[s.nodeID] = s
+	msg := &tunnelv1.ControlMessage{Payload: &tunnelv1.ControlMessage_Ensure{Ensure: &tunnelv1.EnsureInstance{
+		OperationId: "op_repair", InstanceId: "ins_a", InPlaceIdentityRepair: true,
+	}}}
+	if err := h.Send(context.Background(), s.nodeID, msg); !errors.Is(err, ErrDataProtectionRequired) {
+		t.Fatalf("legacy session send error = %v, want ErrDataProtectionRequired", err)
+	}
+	s.dataProtection.Store(true)
+	if err := h.Send(context.Background(), s.nodeID, msg); !errors.Is(err, ErrDataProtectionRequired) {
+		t.Fatalf("session without in_place_identity_repair = %v, want ErrDataProtectionRequired", err)
+	}
+	s.inPlaceIdentityRepair.Store(true)
+	if err := h.Send(context.Background(), s.nodeID, msg); err != nil {
+		t.Fatalf("identity-repair-capable session send: %v", err)
+	}
+}
+
 func TestHubSendSyncRejectsDowngradedSessionBeforeStreamWrite(t *testing.T) {
 	h := NewHub(HubConfig{})
 	s := &session{nodeID: "nod_sync", send: make(chan queuedControl, sendQueueDepth), done: make(chan struct{})}

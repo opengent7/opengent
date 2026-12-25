@@ -2,6 +2,7 @@ package service
 
 import (
 	"context"
+	"errors"
 	"slices"
 	"strings"
 	"testing"
@@ -78,6 +79,98 @@ func filterGrants(all []sqlc.BreakGlassGrant, userID string, status, kind pgtype
 	return out
 }
 
+type offboardingGrantQueryTrace struct {
+	grants        []sqlc.BreakGlassGrant
+	users         map[string]string
+	roles         map[string]string
+	absentProject map[string]bool
+	currentGrant  string
+	failUserID    string
+	events        []string
+}
+
+func (o *offboardingGrantQueryTrace) row(query string, args ...any) (pgx.Row, bool) {
+	switch {
+	case strings.Contains(query, "-- name: GetBreakGlassGrantForUpdate "):
+		id := args[1].(string)
+		o.currentGrant = id
+		o.events = append(o.events, "lock:"+id)
+		for _, grant := range o.grants {
+			if grant.ID == id {
+				return breakGlassGrantTestRow(grant), true
+			}
+		}
+		return instanceErrorRow{err: pgx.ErrNoRows}, true
+	case strings.Contains(query, "-- name: GetUser "):
+		id := args[0].(string)
+		if o.currentGrant == "" {
+			return instanceErrorRow{err: pgx.ErrNoRows}, true
+		}
+		o.events = append(o.events, "check:"+o.currentGrant)
+		if id == o.failUserID {
+			return instanceErrorRow{err: errors.New("qualification lookup failed")}, true
+		}
+		status := o.users[id]
+		if status == "" {
+			status = "active"
+		}
+		return breakGlassQualificationUserRow(id, status, "human", false), true
+	case strings.Contains(query, "-- name: GetMembership "):
+		id := args[1].(string)
+		if o.currentGrant == "" {
+			return instanceErrorRow{err: pgx.ErrNoRows}, true
+		}
+		role := o.roles[id]
+		if role == "" {
+			role = authz.Member
+		}
+		return breakGlassQualificationMembershipRow("tnt_1", id, role, "active"), true
+	case strings.Contains(query, "-- name: GetProjectMemberRole "):
+		id := args[2].(string)
+		if o.absentProject[id] {
+			return instanceErrorRow{err: pgx.ErrNoRows}, true
+		}
+		role := o.roles[id]
+		if role == "" {
+			role = authz.ProjectMember
+		}
+		return funcRow{scan: func(dest ...any) error { *dest[0].(*string) = role; return nil }}, true
+	case strings.Contains(query, "-- name: RevokeBreakGlassGrant "):
+		id := args[3].(string)
+		o.events = append(o.events, "revoke:"+id)
+		return grantRow(id, "tnt_1", "prj_1", "ins_1", "usr_peer", "usr_depart", domain.BreakGlassRevoked, domain.GrantKindShare, time.Now()), true
+	default:
+		return nil, false
+	}
+}
+
+func (o *offboardingGrantQueryTrace) assertLockBeforeQualification(t *testing.T) {
+	t.Helper()
+	locks, checks, revokes := map[string]int{}, map[string]int{}, map[string]int{}
+	for i, event := range o.events {
+		kind, id, ok := strings.Cut(event, ":")
+		if !ok {
+			t.Fatalf("invalid query trace event %q", event)
+		}
+		switch kind {
+		case "lock":
+			locks[id] = i
+		case "check":
+			if checks[id] == 0 {
+				checks[id] = i + 1
+			}
+		case "revoke":
+			revokes[id] = i + 1
+		}
+	}
+	for id, revoke := range revokes {
+		check := checks[id] - 1
+		if lock, ok := locks[id]; !ok || check < lock || revoke <= check {
+			t.Errorf("grant %s query order does not lock then qualify then revoke: %v", id, o.events)
+		}
+	}
+}
+
 func TestRemoveMemberRevokesOutgoingSharesAndPreservesAdminBreakGlass(t *testing.T) {
 	now := time.Unix(1_800_000_000, 0)
 	ctx := auth.WithIdentity(context.Background(), auth.Identity{UserID: "usr_admin"})
@@ -110,8 +203,15 @@ func TestRemoveMemberRevokesOutgoingSharesAndPreservesAdminBreakGlass(t *testing
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			var revokedIDs []string
+			trace := &offboardingGrantQueryTrace{grants: grants, absentProject: map[string]bool{"usr_depart": true}}
 			q := sqlc.New(mockExecQueryDB{
 				queryRow: func(query string, args ...any) pgx.Row {
+					if row, ok := trace.row(query, args...); ok {
+						if strings.Contains(query, "RevokeBreakGlassGrant") {
+							revokedIDs = append(revokedIDs, args[3].(string))
+						}
+						return row
+					}
 					switch {
 					case strings.Contains(query, "-- name: GetProject "):
 						return projectRow("prj_1", "tnt_1", "demo")
@@ -162,6 +262,7 @@ func TestRemoveMemberRevokesOutgoingSharesAndPreservesAdminBreakGlass(t *testing
 				t.Fatalf("RemoveMember() err = %v", err)
 			}
 			slices.Sort(revokedIDs)
+			trace.assertLockBeforeQualification(t)
 			if !slices.Equal(revokedIDs, tc.wantRevoked) {
 				t.Fatalf("revoked = %v, want %v", revokedIDs, tc.wantRevoked)
 			}
@@ -183,8 +284,15 @@ func TestDisableMemberRevokesOutgoingSharesAndPreservesAdminBreakGlass(t *testin
 	}
 
 	var revokedIDs []string
+	trace := &offboardingGrantQueryTrace{grants: grants, users: map[string]string{"usr_disabled": "disabled"}}
 	q := sqlc.New(mockExecQueryDB{
 		queryRow: func(query string, args ...any) pgx.Row {
+			if row, ok := trace.row(query, args...); ok {
+				if strings.Contains(query, "RevokeBreakGlassGrant") {
+					revokedIDs = append(revokedIDs, args[3].(string))
+				}
+				return row
+			}
 			switch {
 			case strings.Contains(query, "-- name: GetMember "):
 				return memberRow("usr_disabled", authz.Member, "active")
@@ -234,6 +342,7 @@ func TestDisableMemberRevokesOutgoingSharesAndPreservesAdminBreakGlass(t *testin
 	}
 	slices.Sort(revokedIDs)
 	want := []string{"bgg_in_bg", "bgg_in_share", "bgg_out_share_p1", "bgg_out_share_p2"}
+	trace.assertLockBeforeQualification(t)
 	if !slices.Equal(revokedIDs, want) {
 		t.Fatalf("revoked = %v, want %v", revokedIDs, want)
 	}
@@ -252,8 +361,15 @@ func TestRoleDowngradeDoesNotRevokeOutgoingShares(t *testing.T) {
 
 	t.Run("project role downgrade preserves outgoing shares", func(t *testing.T) {
 		var revokedIDs []string
+		trace := &offboardingGrantQueryTrace{grants: grants, roles: map[string]string{"usr_demoted": authz.ProjectMember}}
 		q := sqlc.New(mockExecQueryDB{
 			queryRow: func(query string, args ...any) pgx.Row {
+				if row, ok := trace.row(query, args...); ok {
+					if strings.Contains(query, "RevokeBreakGlassGrant") {
+						revokedIDs = append(revokedIDs, args[3].(string))
+					}
+					return row
+				}
 				switch {
 				case strings.Contains(query, "-- name: GetProject "):
 					return projectRow("prj_1", "tnt_1", "demo")
@@ -297,6 +413,7 @@ func TestRoleDowngradeDoesNotRevokeOutgoingShares(t *testing.T) {
 		if err := svc.UpdateMemberRole(ctx, "prj_1", "usr_demoted", authz.ProjectMember); err != nil {
 			t.Fatalf("UpdateMemberRole() err = %v", err)
 		}
+		trace.assertLockBeforeQualification(t)
 		if !slices.Equal(revokedIDs, []string{"bgg_in_bg"}) {
 			t.Fatalf("revoked = %v, want [bgg_in_bg]", revokedIDs)
 		}
@@ -304,8 +421,15 @@ func TestRoleDowngradeDoesNotRevokeOutgoingShares(t *testing.T) {
 
 	t.Run("tenant admin downgrade preserves outgoing shares", func(t *testing.T) {
 		var revokedIDs []string
+		trace := &offboardingGrantQueryTrace{grants: grants, roles: map[string]string{"usr_demoted": authz.ProjectMember}, absentProject: map[string]bool{}}
 		q := sqlc.New(mockExecQueryDB{
 			queryRow: func(query string, args ...any) pgx.Row {
+				if row, ok := trace.row(query, args...); ok {
+					if strings.Contains(query, "RevokeBreakGlassGrant") {
+						revokedIDs = append(revokedIDs, args[3].(string))
+					}
+					return row
+				}
 				switch {
 				case strings.Contains(query, "-- name: GetMember "):
 					return memberRow("usr_demoted", authz.TenantAdmin, "active")
@@ -352,8 +476,39 @@ func TestRoleDowngradeDoesNotRevokeOutgoingShares(t *testing.T) {
 		if _, err := svc.Update(ctx, "usr_demoted", MemberUpdate{Role: &memberRole}); err != nil {
 			t.Fatalf("Update(member) err = %v", err)
 		}
+		trace.assertLockBeforeQualification(t)
 		if !slices.Equal(revokedIDs, []string{"bgg_in_bg"}) {
 			t.Fatalf("revoked = %v, want [bgg_in_bg]", revokedIDs)
 		}
 	})
+}
+
+func TestOffboardingGrantQualificationFailureRetainsGrant(t *testing.T) {
+	grant := sqlc.BreakGlassGrant{ID: "bgg_active_share", TenantID: "tnt_1", ProjectID: "prj_1", InstanceID: "ins_1", OwnerID: "usr_depart", RequesterID: "usr_peer", Status: domain.BreakGlassActive, Kind: domain.GrantKindShare}
+	trace := &offboardingGrantQueryTrace{grants: []sqlc.BreakGlassGrant{grant}, failUserID: "usr_peer"}
+	q := sqlc.New(mockExecQueryDB{
+		queryRow: func(query string, args ...any) pgx.Row {
+			if row, ok := trace.row(query, args...); ok {
+				return row
+			}
+			return instanceErrorRow{err: pgx.ErrNoRows}
+		},
+		query: func(query string, args ...any) (pgx.Rows, error) {
+			if strings.Contains(query, "-- name: ListBreakGlassGrants ") {
+				return &grantSliceRows{items: filterGrants([]sqlc.BreakGlassGrant{grant}, args[2].(string), args[5].(pgtype.Text), args[6].(pgtype.Text))}, nil
+			}
+			return emptyRows{}, nil
+		},
+		exec: func(string, ...any) (pgconn.CommandTag, error) {
+			t.Fatal("qualification lookup failure must prevent grant revocation")
+			return pgconn.CommandTag{}, nil
+		},
+	})
+	_, err := revokeBreakGlassGrantsFor(context.Background(), q, "tnt_1", "prj_1", "usr_depart", "", nil, true, time.Now(), "usr_admin")
+	if err == nil || !strings.Contains(err.Error(), "qualification lookup failed") {
+		t.Fatalf("revokeBreakGlassGrantsFor error=%v, want qualification failure", err)
+	}
+	if !slices.Equal(trace.events, []string{"lock:" + grant.ID, "check:" + grant.ID}) {
+		t.Fatalf("query order after failed qualification=%v", trace.events)
+	}
 }

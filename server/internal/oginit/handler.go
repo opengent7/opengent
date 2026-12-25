@@ -12,6 +12,7 @@ import (
 	"log/slog"
 	"maps"
 	"net"
+	"os"
 	"path"
 	"slices"
 	"strconv"
@@ -98,6 +99,7 @@ type Server struct {
 	Logger                      *slog.Logger
 	ManagedPolicyPath           string
 	ManagedPolicyLinkPath       string
+	ManagedProjectionPath       string
 	RuntimeStateDir             string
 	RuntimeUID                  uint32
 	RuntimeGID                  uint32
@@ -113,32 +115,40 @@ type Server struct {
 	RuntimeReady                func(ctx context.Context) bool
 	DiskUsageTTL                time.Duration
 
-	bootEpochOnce        sync.Once
-	bootEpochVal         string
-	lastConfigSeq        atomic.Int64
-	applyMu              sync.Mutex
-	latestRevision       int64
-	appliedPlan          string
-	drain                DrainTracker
-	baselineMu           sync.Mutex
-	capabilityBaseline   json.RawMessage
-	policyMu             sync.Mutex
-	policyApplied        bool
-	personalLoginDrivers []string
-	appliedPolicyRunOpID string
-	lastMigrationRunOpID string
-	warmMu               sync.Mutex
-	lastWarmDigest       string
-	lastWarmRestarts     int
-	lastWarmRunOpID      string
-	lastWarmRemoved      []string
-	lastWarmScrubbed     []string
-	revokeMu             sync.Mutex
-	diskMu               sync.Mutex
-	diskCached           bool
-	diskCachedAt         time.Time
-	diskWorkspaceBytes   int64
-	diskAgentHomeBytes   int64
+	bootEpochOnce           sync.Once
+	bootEpochVal            string
+	lastConfigSeq           atomic.Int64
+	applyMu                 sync.Mutex
+	latestRevision          int64
+	appliedPlan             string
+	drain                   DrainTracker
+	baselineMu              sync.Mutex
+	capabilityBaseline      json.RawMessage
+	policyMu                sync.Mutex
+	policyApplied           bool
+	projection              *domain.ManagedProjection
+	projectionReceipt       *domain.PolicyReceipt
+	projectionPending       *domain.PolicyReceipt
+	revokedProjection       *projectionRevocation
+	projectionInputDigest   [sha256.Size]byte
+	projectionProcessBootID int64
+	projectionRestarts      int
+	projectionPolicyDigest  string
+	personalLoginDrivers    []string
+	appliedPolicyRunOpID    string
+	lastMigrationRunOpID    string
+	warmMu                  sync.Mutex
+	lastWarmDigest          string
+	lastWarmRestarts        int
+	lastWarmRunOpID         string
+	lastWarmRemoved         []string
+	lastWarmScrubbed        []string
+	revokeMu                sync.Mutex
+	diskMu                  sync.Mutex
+	diskCached              bool
+	diskCachedAt            time.Time
+	diskWorkspaceBytes      int64
+	diskAgentHomeBytes      int64
 }
 
 func (s *Server) bootEpoch() string {
@@ -146,6 +156,150 @@ func (s *Server) bootEpoch() string {
 		s.bootEpochVal = newPrefixedULID("ogb")
 	})
 	return s.bootEpochVal
+}
+
+func cloneManagedProjection(p *domain.ManagedProjection) *domain.ManagedProjection {
+	if p == nil {
+		return nil
+	}
+	cp := *p
+	cp.Providers = slices.Clone(p.Providers)
+	cp.MCP.Rules = slices.Clone(p.MCP.Rules)
+	cp.MCPLimitations = slices.Clone(p.MCPLimitations)
+	return &cp
+}
+
+func projectionInputDigest(p *domain.ManagedProjection) [sha256.Size]byte {
+	raw, _ := json.Marshal(p)
+	return sha256.Sum256(raw)
+}
+
+func (s *Server) validateProjectionRequest(req Request) error {
+	p := req.ManagedProjection
+	s.policyMu.Lock()
+	defer s.policyMu.Unlock()
+	if err := s.checkProjectionRevocation(req); err != nil {
+		return err
+	}
+	if p == nil {
+		if s.projection != nil || s.projectionPending != nil {
+			return errors.New("managed projection cannot be disabled")
+		}
+		return nil
+	}
+	if req.RunOpID == "" || p.RunOpID != req.RunOpID || p.ConfigSeq != req.ConfigSeq || p.ConfigSeq <= 0 || p.PolicyGeneration <= 0 || len(req.ManagedPolicy) == 0 || !s.managedPolicyAvailable() {
+		return errors.New("managed projection does not match request")
+	}
+	digest, err := domain.ManagedProjectionDigest(p)
+	if err != nil || digest != p.NormalizedDigest {
+		return errors.New("invalid managed projection digest")
+	}
+	if req.Op == OpStartRuntime {
+		var plan struct {
+			Revision int64
+			MCP      []json.RawMessage
+		}
+		if (len(req.Capabilities) > 0 && json.Unmarshal(req.Capabilities, &plan) != nil) || plan.Revision != p.CapabilityRevision || len(plan.MCP) != 0 {
+			return errors.New("managed capability plan does not match projection")
+		}
+	} else if s.drain.RunOpID() != p.RunOpID || !s.Runtime.Status().RuntimeRunning ||
+		s.projectionPolicyDigest != domain.ManagedPolicyDigest(req.ManagedPolicy) || ManagedProjectionRequiresRestart(p, s.projection) {
+		return errors.New("managed projection requires a runtime restart")
+	}
+	for _, prev := range []*domain.PolicyReceipt{s.projectionReceipt, s.projectionPending} {
+		if prev == nil {
+			continue
+		}
+		if p.ConfigSeq < prev.ConfigSeq || p.PolicyGeneration < prev.PolicyGeneration || p.CapabilityRevision < prev.CapabilityRevision {
+			return errors.New("managed projection is stale")
+		}
+		if p.ConfigSeq == prev.ConfigSeq && (p.NormalizedDigest != prev.NormalizedDigest || s.projectionInputDigest != projectionInputDigest(p)) {
+			return errors.New("managed projection conflicts at the same config sequence")
+		}
+	}
+	return nil
+}
+
+func (s *Server) stageManagedProjection(p *domain.ManagedProjection) (func(), error) {
+	if p == nil {
+		return func() {}, nil
+	}
+	path := managedProjectionPath(s.ManagedProjectionPath)
+	previous, previousErr := loadManagedProjectionFile(path)
+	revoked := s.revokedProjection
+	if err := writeManagedProjectionFile(path, p); err != nil {
+		if revoked != nil {
+			_ = writeProjectionRecord(path, revoked)
+		}
+		return nil, err
+	}
+	return func() {
+		if revoked != nil {
+			_ = writeProjectionRecord(path, revoked)
+		} else if previousErr == nil {
+			_ = writeManagedProjectionFile(path, previous)
+		} else {
+			_ = os.Remove(path)
+		}
+	}, nil
+}
+
+func (s *Server) markProjectionPending(p *domain.ManagedProjection, reason string) {
+	if p == nil {
+		return
+	}
+	s.policyMu.Lock()
+	defer s.policyMu.Unlock()
+	s.projectionPending = pendingProjection(p, s.bootEpoch(), reason)
+	s.projectionInputDigest = projectionInputDigest(p)
+}
+
+func (s *Server) commitManagedProjection(req Request, observed *projectionObservation) error {
+	if req.ManagedProjection == nil {
+		return nil
+	}
+	s.policyMu.Lock()
+	defer s.policyMu.Unlock()
+	st := s.Runtime.Status()
+	if observed == nil || !st.RuntimeRunning || observed.processBootID != st.CurrentProcessBootID || observed.restarts != st.Restarts {
+		return errProjectionUnconfirmed
+	}
+	s.projection = cloneManagedProjection(req.ManagedProjection)
+	s.projectionInputDigest = projectionInputDigest(req.ManagedProjection)
+	s.projectionReceipt = observed.receipt
+	s.projectionProcessBootID = observed.processBootID
+	s.projectionRestarts = observed.restarts
+	s.projectionPolicyDigest = domain.ManagedPolicyDigest(req.ManagedPolicy)
+	s.projectionPending = nil
+	s.revokedProjection = nil
+	s.latestRevision = req.ManagedProjection.CapabilityRevision
+	s.lastConfigSeq.Store(req.ConfigSeq)
+	return nil
+}
+
+func (s *Server) managedProjectionReceipt() *domain.PolicyReceipt {
+	s.policyMu.Lock()
+	defer s.policyMu.Unlock()
+	if s.projectionPending != nil {
+		cp := *s.projectionPending
+		cp.Failures = slices.Clone(s.projectionPending.Failures)
+		cp.MCPLimitations = slices.Clone(s.projectionPending.MCPLimitations)
+		return &cp
+	}
+	if s.projectionReceipt != nil {
+		if !s.activeProjectionOnDisk() {
+			return pendingProjection(s.projection, s.bootEpoch(), "projection_unavailable")
+		}
+		st := s.Runtime.Status()
+		if !st.RuntimeRunning || st.CurrentProcessBootID != s.projectionProcessBootID || st.Restarts != s.projectionRestarts {
+			return pendingProjection(s.projection, s.bootEpoch(), "process_changed")
+		}
+		cp := *s.projectionReceipt
+		cp.Failures = slices.Clone(s.projectionReceipt.Failures)
+		cp.MCPLimitations = slices.Clone(s.projectionReceipt.MCPLimitations)
+		return &cp
+	}
+	return nil
 }
 
 func (s *Server) setAppliedPolicyRunOpID(runOpID string) {
@@ -512,8 +666,8 @@ func (s *Server) Handle(ctx context.Context, req Request) Response {
 		}
 		return Response{OK: true, InstallsMatched: matched}
 	case OpAbortPairing:
-		id := strings.TrimSpace(req.AbortPairingID)
-		if id == "" || len(id) > 256 {
+		id := req.AbortPairingID
+		if !ValidPairingID(id) {
 			return fail(errors.New("abort_pairing_id is required"))
 		}
 		aborter, ok := s.Agent.(PairingAborter)
@@ -564,7 +718,7 @@ func (s *Server) Handle(ctx context.Context, req Request) Response {
 			if !ok {
 				return fail(errors.New("runtime is not quiescently stopped; cannot reserve cold start"))
 			}
-			if req.ConfigSeq > 0 {
+			if req.ConfigSeq > 0 && req.PolicyGeneration == 0 {
 				s.lastConfigSeq.Store(req.ConfigSeq)
 			}
 			return Response{
@@ -613,6 +767,7 @@ func (s *Server) Handle(ctx context.Context, req Request) Response {
 		if err != nil {
 			return fail(err)
 		}
+		projection := req.ManagedProjection
 		if req.ColdStartReservationID != "" {
 			resCtx, exitRes, rerr := s.enterColdStartReservation(ctx, req.ColdStartReservationID)
 			if rerr != nil {
@@ -635,18 +790,43 @@ func (s *Server) Handle(ctx context.Context, req Request) Response {
 		if s.isStaleCapabilityRevision(req.Capabilities) {
 			return s.staleStartResponse(s.lastConfigSeq.Load())
 		}
+		if err := s.validateProjectionRequest(req); err != nil {
+			return fail(err)
+		}
+		startEnv := maps.Clone(req.Env)
+		if startEnv == nil {
+			startEnv = map[string]string{}
+		}
+		delete(startEnv, EnvT3ReservedPorts)
+		if ports := previewPortsEnv(req.ReservedPorts); ports != "" {
+			startEnv[EnvT3ReservedPorts] = ports
+		}
+		req.Env = startEnv
 		digest := warmStartDigest(req, personalLoginDrivers)
 		prevDigest, prevRestarts, prevRunOpID, prevRemoved, prevScrubbed := s.getWarmState()
 		if req.AllowWarm {
 			rtStatus := s.Runtime.Status()
 			prevActiveRunID := s.drain.RunOpID()
-			canWarm := prevDigest != "" && prevDigest == digest && rtStatus.RuntimeRunning && rtStatus.Restarts == prevRestarts
+			canWarm := s.revokedProjection == nil && prevDigest != "" && prevDigest == digest && rtStatus.RuntimeRunning && rtStatus.Restarts == prevRestarts
 			if req.InPlaceIdentityRepair && prevActiveRunID == "" {
 				canWarm = false
 			}
+			if canWarm && projection != nil {
+				observed, err := s.observeProjection(ctx, projection)
+				if err == nil {
+					err = s.commitManagedProjection(req, observed)
+				}
+				if err != nil {
+					s.markProjectionPending(projection, "warm_load_failed")
+					s.clearWarmDigest()
+					response := fail(err)
+					response.PolicyReceipt = s.managedProjectionReceipt()
+					return response
+				}
+			}
 			if canWarm {
 				s.commitCapabilityRevision(req.Capabilities)
-				if req.ConfigSeq > 0 {
+				if req.ConfigSeq > 0 && req.PolicyGeneration == 0 {
 					s.lastConfigSeq.Store(req.ConfigSeq)
 				}
 				s.setPersonalLoginDrivers(personalLoginDrivers)
@@ -662,6 +842,7 @@ func (s *Server) Handle(ctx context.Context, req Request) Response {
 					return Response{
 						OK:                    true,
 						Warm:                  true,
+						PolicyReceipt:         s.managedProjectionReceipt(),
 						EffectiveRunOpID:      prevActiveRunID,
 						AppliedPolicyRunOpID:  s.getAppliedPolicyRunOpID(),
 						OgInitBootEpoch:       s.bootEpoch(),
@@ -690,6 +871,7 @@ func (s *Server) Handle(ctx context.Context, req Request) Response {
 				return Response{
 					OK:                    true,
 					Warm:                  true,
+					PolicyReceipt:         s.managedProjectionReceipt(),
 					EffectiveRunOpID:      runOpID,
 					AppliedPolicyRunOpID:  s.getAppliedPolicyRunOpID(),
 					OgInitBootEpoch:       s.bootEpoch(),
@@ -706,7 +888,7 @@ func (s *Server) Handle(ctx context.Context, req Request) Response {
 			if !ok {
 				return fail(errors.New("runtime is not quiescently stopped; cannot reserve cold start"))
 			}
-			if req.ConfigSeq > 0 {
+			if projection == nil && req.ConfigSeq > 0 {
 				s.lastConfigSeq.Store(req.ConfigSeq)
 			}
 			return Response{
@@ -720,8 +902,17 @@ func (s *Server) Handle(ctx context.Context, req Request) Response {
 				Timings:                &ConfigureTimings{TotalMS: MSPtr(time.Since(opStart))},
 			}
 		}
-		s.commitCapabilityRevision(req.Capabilities)
-		if req.ConfigSeq > 0 {
+		if projection == nil {
+			s.commitCapabilityRevision(req.Capabilities)
+		}
+		s.markProjectionPending(projection, "start_failed")
+		if projection != nil && (s.Runtime.Status().RuntimeRunning || (s.revokedProjection != nil && req.ColdStartReservationID == "")) {
+			s.Runtime.Stop()
+			s.drain.ResetForRun("")
+			s.setAppliedPolicyRunOpID("")
+			s.setCapabilityBaseline(nil)
+		}
+		if projection == nil && req.ConfigSeq > 0 {
 			s.lastConfigSeq.Store(req.ConfigSeq)
 		}
 		var carryRemoved, carryScrubbed []string
@@ -781,7 +972,11 @@ func (s *Server) Handle(ctx context.Context, req Request) Response {
 		}
 		timings.FilesSecretsMS = MSPtr(time.Since(filesSecretsStart))
 		capSyncStart := time.Now()
-		report, syncErr := s.syncCapabilities(ctx, req.Capabilities)
+		var report CapabilityReport
+		var syncErr error
+		if projection == nil {
+			report, syncErr = s.syncCapabilities(ctx, req.Capabilities)
+		}
 		timings.CapSyncMS = MSPtr(time.Since(capSyncStart))
 		removed := mergeSortedUnique(carryRemoved, report.Removed)
 		if req.RunOpID != "" {
@@ -795,8 +990,10 @@ func (s *Server) Handle(ctx context.Context, req Request) Response {
 			response.Timings = timings
 			return response
 		}
+		policyRollback := func() {}
 		if len(req.ManagedPolicy) > 0 {
-			if err := writeManagedPolicyFile(s.ManagedPolicyPath, req.ManagedPolicy); err != nil {
+			policyRollback, err = stageManagedPolicy(s.ManagedPolicyPath, req.ManagedPolicy)
+			if err != nil {
 				timings.TotalMS = MSPtr(time.Since(opStart))
 				response := fail(err)
 				response.Warnings, response.Removed, response.ScrubbedSubscriptions = report.Warnings, removed, scrubbed
@@ -804,15 +1001,26 @@ func (s *Server) Handle(ctx context.Context, req Request) Response {
 				return response
 			}
 		}
+		projectionRollback, err := s.stageManagedProjection(projection)
+		if err != nil {
+			policyRollback()
+			timings.TotalMS = MSPtr(time.Since(opStart))
+			response := fail(err)
+			response.Warnings, response.Removed, response.ScrubbedSubscriptions = report.Warnings, removed, scrubbed
+			response.PolicyReceipt = s.managedProjectionReceipt()
+			response.Timings = timings
+			return response
+		}
 		s.drain.ResetForRun("")
 		s.setCapabilityBaseline(nil)
-		startEnv := maps.Clone(req.Env)
-		if startEnv == nil {
-			startEnv = map[string]string{}
-		}
 		delete(startEnv, EnvT3EphemeralSecretsDir)
 		delete(startEnv, EnvT3EphemeralSecretsReady)
 		delete(startEnv, EnvT3SecretStoreKeyFile)
+		if projection != nil {
+			startEnv[domain.ManagedProjectionEnv] = "1"
+		} else {
+			delete(startEnv, domain.ManagedProjectionEnv)
+		}
 		if ekr, ok := s.Runtime.(EphemeralKeyRuntime); ok {
 			ekr.SetEphemeralKey(s.EphemeralDir, "")
 		}
@@ -851,11 +1059,37 @@ func (s *Server) Handle(ctx context.Context, req Request) Response {
 		} else {
 			startErr = s.Runtime.Start(startEnv, prelaunchFiles(req.Files))
 		}
+		if startErr == nil && projection != nil {
+			var observed *projectionObservation
+			observed, startErr = s.observeProjection(ctx, projection)
+			if startErr == nil {
+				capSyncStart = time.Now()
+				applied, err := s.syncCapabilities(ctx, req.Capabilities)
+				timings.CapSyncMS = MSPtr(time.Since(capSyncStart))
+				report.Warnings = append(report.Warnings, applied.Warnings...)
+				removed = mergeSortedUnique(removed, applied.Removed)
+				s.setRunReceipts(req.RunOpID, removed, scrubbed)
+				if err != nil {
+					startErr = err
+					s.markProjectionPending(projection, "capability_apply_failed")
+				} else if startErr = s.commitManagedProjection(req, observed); startErr != nil {
+					s.markProjectionPending(projection, "process_changed")
+				}
+			} else {
+				s.markProjectionPending(projection, "projection_load_failed")
+			}
+			if startErr != nil {
+				s.Runtime.Stop()
+			}
+		}
 		if startErr != nil {
+			projectionRollback()
+			policyRollback()
 			timings.StartRuntimeMS = MSPtr(time.Since(startRuntimeStart))
 			timings.TotalMS = MSPtr(time.Since(opStart))
 			s.appliedPlan = ""
 			response := fail(startErr)
+			response.PolicyReceipt = s.managedProjectionReceipt()
 			response.Warnings, response.Removed, response.ScrubbedSubscriptions = report.Warnings, removed, scrubbed
 			response.Timings = timings
 			return response
@@ -881,6 +1115,7 @@ func (s *Server) Handle(ctx context.Context, req Request) Response {
 		timings.TotalMS = MSPtr(time.Since(opStart))
 		s.Logger.Info("runtime (re)started", "env_keys", len(req.Env), "files", len(req.Files), "secrets", len(req.Secrets))
 		return Response{
+			PolicyReceipt:         s.managedProjectionReceipt(),
 			OK:                    true,
 			EffectiveRunOpID:      runOpID,
 			AppliedPolicyRunOpID:  s.getAppliedPolicyRunOpID(),
@@ -892,6 +1127,8 @@ func (s *Server) Handle(ctx context.Context, req Request) Response {
 			ScrubbedSubscriptions: scrubbed,
 			Timings:               timings,
 		}
+	case OpRevokeCapabilities:
+		return s.revokeCapabilities(req.CapabilityRevocation)
 	case OpSyncCapabilities:
 		if len(req.Capabilities) == 0 {
 			return fail(errors.New("capabilities are required"))
@@ -903,7 +1140,26 @@ func (s *Server) Handle(ctx context.Context, req Request) Response {
 		defer finishUnreserved()
 		s.applyMu.Lock()
 		defer s.applyMu.Unlock()
-		if s.acceptCapabilityRevision(req.Capabilities) {
+		if err := s.checkProjectionRevocation(req); err != nil {
+			return fail(err)
+		}
+		if p := s.projection; p != nil || s.projectionPending != nil {
+			var meta struct {
+				Revision int64
+				MCP      []json.RawMessage
+			}
+			if p == nil || s.projectionPending != nil || req.RunOpID != p.RunOpID || req.ConfigSeq != p.ConfigSeq || s.drain.RunOpID() != p.RunOpID || json.Unmarshal(req.Capabilities, &meta) != nil || meta.Revision != p.CapabilityRevision || len(meta.MCP) != 0 || !projectionMatches(s.managedProjectionReceipt(), p) {
+				return fail(errors.New("managed capabilities require the active projection"))
+			}
+		}
+		managedProjectionActive := s.projection != nil
+		var stale bool
+		if managedProjectionActive {
+			stale = s.isStaleCapabilityRevision(req.Capabilities)
+		} else {
+			stale = s.acceptCapabilityRevision(req.Capabilities)
+		}
+		if stale {
 			return Response{OK: true, Stale: true}
 		}
 		s.clearWarmDigest()
@@ -919,9 +1175,26 @@ func (s *Server) Handle(ctx context.Context, req Request) Response {
 			response.Warnings, response.Removed = report.Warnings, report.Removed
 			return response
 		}
-		return Response{OK: true, Warnings: report.Warnings, Removed: report.Removed}
+		res := Response{OK: true, Warnings: report.Warnings, Removed: report.Removed}
+		if s.projection != nil {
+			observed, err := s.observeProjection(ctx, s.projection)
+			if err != nil {
+				return fail(err)
+			}
+			res.PolicyReceipt = observed.receipt
+			if st := s.Runtime.Status(); !st.RuntimeRunning || observed.processBootID != st.CurrentProcessBootID || observed.restarts != st.Restarts {
+				return fail(errProjectionUnconfirmed)
+			}
+			res.CurrentProcessBootID = observed.processBootID
+			res.EffectiveRunOpID = s.drain.RunOpID()
+			res.AppliedPolicyRunOpID = s.getAppliedPolicyRunOpID()
+			res.OgInitBootEpoch = s.bootEpoch()
+			res.ObservedConfigSeq = s.lastConfigSeq.Load()
+			s.commitCapabilityRevision(req.Capabilities)
+		}
+		return res
 	case OpSyncModels:
-		if err := ValidModelSettingsFiles(req.Files); err != nil {
+		if err := validateModelSyncFiles(req); err != nil {
 			return fail(err)
 		}
 		finishUnreserved, err := s.beginUnreservedMutation()
@@ -931,15 +1204,39 @@ func (s *Server) Handle(ctx context.Context, req Request) Response {
 		defer finishUnreserved()
 		s.applyMu.Lock()
 		defer s.applyMu.Unlock()
-		s.clearWarmDigest()
-		if err := s.Agent.WriteFiles(ctx, req.Files); err != nil {
+		if err := s.validateProjectionRequest(req); err != nil {
 			return fail(err)
+		}
+		if req.ManagedProjection == nil && len(req.ManagedPolicy) > 0 {
+			return fail(errors.New("sync_models cannot replace managed policy"))
+		}
+		s.clearWarmDigest()
+		projection := req.ManagedProjection
+		s.markProjectionPending(projection, "reload_failed")
+		rollback, err := s.stageManagedProjection(projection)
+		if err == nil && len(req.Files) > 0 {
+			err = s.Agent.WriteFiles(ctx, req.Files)
+		}
+		var observed *projectionObservation
+		if err == nil {
+			observed, err = s.observeProjection(ctx, projection)
+		}
+		if err == nil {
+			err = s.commitManagedProjection(req, observed)
+		}
+		if err != nil {
+			if rollback != nil {
+				rollback()
+			}
+			response := fail(err)
+			response.PolicyReceipt = s.managedProjectionReceipt()
+			return response
 		}
 		if len(req.CapabilityBaseline) > 0 {
 			s.setCapabilityBaseline(req.CapabilityBaseline)
 		}
 		s.Logger.Info("model settings updated")
-		return Response{OK: true}
+		return Response{OK: true, PolicyReceipt: s.managedProjectionReceipt(), EffectiveRunOpID: s.drain.RunOpID(), AppliedPolicyRunOpID: s.getAppliedPolicyRunOpID(), OgInitBootEpoch: s.bootEpoch(), ObservedConfigSeq: s.lastConfigSeq.Load(), CurrentProcessBootID: s.currentBootID()}
 	case OpSyncPersonalLogin:
 		allowed := domain.CanonicalPersonalLoginDriversLenient(req.PersonalLoginDrivers)
 		finishUnreserved, err := s.beginUnreservedMutation()
@@ -1011,11 +1308,14 @@ func (s *Server) Handle(ctx context.Context, req Request) Response {
 		if err != nil {
 			return fail(err)
 		}
+		if !p.Valid() {
+			return fail(errors.New("invalid pairing receipt"))
+		}
 		s.Logger.Info("pairing credential issued", "pairing_id", p.ID, "label", label)
 		return Response{OK: true, Pairing: p}
 	case OpRevokeSessions:
-		if req.Label != "" && !breakGlassLabel.MatchString(req.Label) {
-			return fail(fmt.Errorf("invalid session label %q", req.Label))
+		if req.Label != "" && !ValidGrantLabel(req.Label) {
+			return fail(errors.New("invalid session label"))
 		}
 		s.revokeMu.Lock()
 		n, err := s.Agent.RevokeSessions(ctx, req.Label)
@@ -1155,10 +1455,14 @@ func (s *Server) Handle(ctx context.Context, req Request) Response {
 		_, st.CrossInstanceSanitize = s.Agent.(CrossInstanceSecretSanitizer)
 		st.RunOpID = s.drain.RunOpID()
 		st.ManagedPolicy = s.managedPolicyAvailable()
+		if _, ok := s.Agent.(projectionReader); ok && st.ManagedPolicy {
+			st.ManagedProjectionVersion = domain.ManagedProjectionVersion
+		}
 		st.RuntimeIdentityReady = s.dirReady(s.RuntimeStateDir, s.RuntimeUID, s.RuntimeGID, nil)
 		st.SecretInjectionReady = s.dirReady(s.SecretsDir, s.SecretsUID, s.SecretsGID, nil)
 		st.T3EphemeralReady = s.dirReady(s.EphemeralDir, s.EphemeralUID, s.EphemeralGID, s.VerifyEphemeral)
 		st.AppliedPolicyRunOpID = s.getAppliedPolicyRunOpID()
+		st.PolicyReceipt = s.managedProjectionReceipt()
 		st.OgInitBootEpoch = s.bootEpoch()
 		st.ObservedConfigSeq = s.lastConfigSeq.Load()
 		st.CurrentProcessBootID = s.currentBootID()
@@ -1390,6 +1694,20 @@ func prelaunchFiles(files []File) []File {
 	return nil
 }
 
+func previewPortsEnv(ports []int) string {
+	if len(ports) == 0 || len(ports) > 32 {
+		return ""
+	}
+	values := make([]string, len(ports))
+	for i, port := range ports {
+		if port < 1 || port > 65535 || slices.Contains(ports[:i], port) {
+			return ""
+		}
+		values[i] = strconv.Itoa(port)
+	}
+	return strings.Join(values, ",")
+}
+
 func warmStartDigest(req Request, personalLoginDrivers []string) string {
 	h := sha256.New()
 	writeStr := func(v string) {
@@ -1454,6 +1772,12 @@ func warmStartDigest(req Request, personalLoginDrivers []string) string {
 	writeStr("personal:" + strconv.Itoa(len(personalLoginDrivers)))
 	for _, drv := range personalLoginDrivers {
 		writeStr(drv)
+	}
+	if req.ManagedProjection != nil {
+		digest := projectionInputDigest(req.ManagedProjection)
+		writeStr("projection:" + hex.EncodeToString(digest[:]))
+	} else {
+		writeStr("projection:")
 	}
 	sum := h.Sum(nil)
 	return hex.EncodeToString(sum)

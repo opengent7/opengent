@@ -35,6 +35,17 @@ type phaseStore struct {
 
 type boolScanRow struct{ val bool }
 
+type policyScanRow struct{}
+
+func (policyScanRow) Scan(dest ...any) error {
+	for _, value := range dest {
+		if raw, ok := value.(*[]byte); ok {
+			*raw = nil
+		}
+	}
+	return nil
+}
+
 func (r boolScanRow) Scan(dest ...any) error {
 	if len(dest) > 0 {
 		if p, ok := dest[0].(*bool); ok {
@@ -112,6 +123,8 @@ func (s *phaseStore) QueryRow(_ context.Context, query string, args ...any) pgx.
 		return reliabilityRow{err: pgx.ErrNoRows}
 	case strings.Contains(query, "InstanceHasEnsureHistory"):
 		return boolScanRow{val: s.hasEnsureHistory}
+	case strings.Contains(query, "GetPlatformT3Policy"), strings.Contains(query, "GetTenantT3Policy"):
+		return policyScanRow{}
 	case strings.Contains(query, "WithdrawOperation") && len(args) >= 2:
 		s.phases = append(s.phases, phaseStop)
 		s.phaseAttempts = 0

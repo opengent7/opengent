@@ -2,6 +2,9 @@ package sandbox
 
 import (
 	"context"
+	"crypto/hmac"
+	"crypto/rand"
+	"crypto/sha256"
 	"errors"
 	"fmt"
 	"log/slog"
@@ -9,24 +12,35 @@ import (
 	"net"
 	"slices"
 	"strings"
+	"sync/atomic"
 	"time"
 
 	"github.com/opengent7/opengent/server/internal/domain"
 	"github.com/opengent7/opengent/server/internal/provider"
 )
 
+var flightKeySecret = []byte(rand.Text())
+
+func FlightKey(operation string, revision int64, parts []string, options ...map[string]string) string {
+	mac := hmac.New(sha256.New, flightKeySecret)
+	_, _ = fmt.Fprintf(mac, "%q:%d:%q:%q", operation, revision, parts, options)
+	return string(mac.Sum(nil))
+}
+
 type Target struct {
-	ID            string
-	TenantID      string
-	Driver        string
-	Hosting       string
-	Endpoint      string
-	APIKey        string
-	Options       map[string]string
-	SandboxURL    string
-	ClusterEgress bool
-	EgressMode    string
-	Settings      Settings
+	ConfigurationRevision int64
+	ID                    string
+	TenantID              string
+	Driver                string
+	Hosting               string
+	Endpoint              string
+	APIKey                string
+	Options               map[string]string
+	ExtraOptions          map[string]string
+	SandboxURL            string
+	ClusterEgress         bool
+	EgressMode            string
+	Settings              Settings
 }
 
 type Settings struct {
@@ -134,11 +148,22 @@ type DescriptorProvider interface {
 	Descriptor() domain.SandboxDriverDescriptor
 }
 
+type EnsureTokenDriver interface {
+	EnsureWithToken(context.Context, Target, provider.EnsureRequest, string) error
+}
+
 func ValidateDriver(name string, d Driver) error {
-	if d == nil {
+	if driverIsNil(d) {
 		return fmt.Errorf("sandbox driver %q is nil", name)
 	}
 	caps := d.Capabilities()
+	if dp, ok := d.(DescriptorProvider); ok {
+		desc := dp.Descriptor()
+		if name != "" && desc.Driver != name {
+			return fmt.Errorf("sandbox driver %q descriptor mismatch: got %q", name, desc.Driver)
+		}
+		return validateDescriptor(desc, d, caps)
+	}
 	if caps.Ephemeral {
 		if _, ok := d.(EphemeralAbsenceVerifier); !ok {
 			return fmt.Errorf("sandbox driver %q declares Ephemeral capability but does not implement EphemeralAbsenceVerifier", name)
@@ -147,18 +172,6 @@ func ValidateDriver(name string, d Driver) error {
 	if caps.Hibernate == provider.HibernateStop {
 		if _, ok := d.(TokenDeliverer); !ok {
 			return fmt.Errorf("sandbox driver %q declares Hibernate=stop but does not implement TokenDeliverer", name)
-		}
-	}
-	if dp, ok := d.(DescriptorProvider); ok {
-		desc := dp.Descriptor()
-		if desc.Driver == "" {
-			return fmt.Errorf("sandbox driver %q returned an empty descriptor", name)
-		}
-		if name != "" && desc.Driver != name {
-			return fmt.Errorf("sandbox driver %q descriptor mismatch: got %q", name, desc.Driver)
-		}
-		if desc.SupportsEphemeral != caps.Ephemeral {
-			return fmt.Errorf("sandbox driver %q descriptor supports_ephemeral=%t disagrees with capabilities ephemeral=%t", name, desc.SupportsEphemeral, caps.Ephemeral)
 		}
 	}
 	return nil
@@ -235,17 +248,87 @@ func LimitsFor(d Driver, t Target, checked *provider.ResourceLimits) provider.Re
 	return l
 }
 
+const TemplatePublicationTimeout = 10 * time.Minute
+
 type Template struct {
-	Name     string
-	Image    string
-	CPUCount int64
-	MemoryMB int64
-	Status   string
-	Error    string
+	Republishing         bool
+	ResourceID           string
+	ResourceAccount      string
+	BuildID              string
+	Prior                *TemplateRegistration
+	ConfirmedAbsentID    string
+	ConfigurationChanged bool
+	Name                 string
+	Image                string
+	CPUCount             int64
+	MemoryMB             int64
+	Status               string
+	Error                string
 }
 
 type TemplateRecorder interface {
 	RecordSandboxTemplate(ctx context.Context, t Target, tpl Template) error
+}
+
+type TemplateRegistration struct {
+	Version           string
+	Bound             bool
+	Publishing        bool
+	CredentialChanged bool
+	ResourceAccount   string
+	ResourceID        string
+	BuildID           string
+	Status            string
+}
+
+type TemplateRegistry interface {
+	TemplateRecorder
+	LookupSandboxTemplate(ctx context.Context, t Target, tpl Template) (TemplateRegistration, error)
+	ClaimSandboxTemplateBuild(ctx context.Context, t Target, tpl Template) error
+}
+
+func ObserveTemplate(ctx context.Context, recorder TemplateRecorder, target Target, tpl *Template) error {
+	registry, ok := recorder.(TemplateRegistry)
+	if !ok {
+		return nil
+	}
+	prior, err := registry.LookupSandboxTemplate(ctx, target, *tpl)
+	if err != nil {
+		return err
+	}
+	tpl.Prior = &prior
+	tpl.ConfirmedAbsentID = ""
+	return nil
+}
+
+func RecordTemplate(ctx context.Context, recorder TemplateRecorder, target Target, tpl Template) error {
+	if recorder == nil {
+		return nil
+	}
+	ctx, cancel := context.WithTimeout(ctx, 5*time.Second)
+	defer cancel()
+	var err error
+	for attempt := range 3 {
+		if attempt > 0 {
+			select {
+			case <-ctx.Done():
+			case <-time.After(time.Duration(attempt) * 50 * time.Millisecond):
+			}
+		}
+		if ctx.Err() != nil {
+			err = ctx.Err()
+			break
+		}
+		err = recorder.RecordSandboxTemplate(ctx, target, tpl)
+		if err == nil {
+			return nil
+		}
+		if errors.Is(err, ErrTemplateIdentity) {
+			break
+		}
+	}
+	msg := fmt.Sprintf("sandbox template %q registration failed on target %s at revision %d (%s), reconciliation required", tpl.Name, target.ID, target.ConfigurationRevision, tpl.Status)
+	return &redactedError{msg: Redact(msg, target.APIKey), cause: err}
 }
 
 type TemplatePreparer interface {
@@ -255,6 +338,8 @@ type TemplatePreparer interface {
 type TemplateRemover interface {
 	RemoveTemplate(ctx context.Context, t Target, tpl Template) error
 }
+
+var ErrTemplateIdentity = errors.New("cannot verify the registered sandbox template identity")
 
 var ErrTemplateInUse = errors.New("the template is still used by sandboxes on the platform")
 
@@ -282,10 +367,11 @@ type DataKeeper interface {
 }
 
 type Router struct {
-	Drivers map[string]Driver
-	Lookup  func(ctx context.Context, tenantID, targetID string) (Target, error)
-	Report  func(ctx context.Context, attemptID string, err error) error
-	Dialer  interface {
+	Drivers  map[string]Driver
+	registry atomic.Pointer[Registry]
+	Lookup   func(ctx context.Context, tenantID, targetID string) (Target, error)
+	Report   func(ctx context.Context, attemptID string, err error) error
+	Dialer   interface {
 		Dial(ctx context.Context, inst provider.Instance, port uint32) (net.Conn, error)
 	}
 	Timeout                time.Duration
@@ -298,7 +384,27 @@ type Router struct {
 	stopGate AttemptGate
 }
 
+func (r *Router) SetRegistry(registry *Registry) error {
+	if err := registry.Validate(); err != nil {
+		return err
+	}
+	r.registry.Store(registry)
+	return nil
+}
+
+func (r *Router) driver(name string) (Driver, bool) {
+	if registry := r.registry.Load(); registry != nil {
+		registration, ok := registry.Lookup(name)
+		return registration.Driver, ok
+	}
+	driver, ok := r.Drivers[name]
+	return driver, ok
+}
+
 func (r *Router) Register(name string, d Driver) error {
+	if r.registry.Load() != nil {
+		return errors.New("cannot register a driver after installing the sandbox registry")
+	}
 	if err := ValidateDriver(name, d); err != nil {
 		return err
 	}
@@ -310,6 +416,9 @@ func (r *Router) Register(name string, d Driver) error {
 }
 
 func (r *Router) ValidateDrivers() error {
+	if registry := r.registry.Load(); registry != nil {
+		return registry.Validate()
+	}
 	for name, d := range r.Drivers {
 		if err := ValidateDriver(name, d); err != nil {
 			return err
@@ -334,7 +443,7 @@ func (r *Router) VerifyEphemeralAbsent(ctx context.Context, inst provider.Instan
 	if err != nil {
 		return false, fmt.Errorf("load sandbox target %s: %w", inst.TargetID, err)
 	}
-	d, ok := r.Drivers[t.Driver]
+	d, ok := r.driver(t.Driver)
 	if !ok {
 		return false, fmt.Errorf("sandbox driver %s is not available", t.Driver)
 	}
@@ -353,7 +462,7 @@ func (r *Router) SupportsEphemeralAbsenceVerification(ctx context.Context, inst 
 	if err != nil {
 		return false
 	}
-	d, ok := r.Drivers[t.Driver]
+	d, ok := r.driver(t.Driver)
 	if !ok {
 		return false
 	}
@@ -369,7 +478,7 @@ func (r *Router) DeleteEphemeralSync(ctx context.Context, req provider.DeleteReq
 	if err != nil {
 		return fmt.Errorf("load sandbox target %s: %w", req.Instance.TargetID, err)
 	}
-	d, ok := r.Drivers[t.Driver]
+	d, ok := r.driver(t.Driver)
 	if !ok {
 		return fmt.Errorf("sandbox driver %s is not available", t.Driver)
 	}
@@ -392,6 +501,13 @@ func (r *Router) DeleteEphemeralSync(ctx context.Context, req provider.DeleteReq
 }
 
 func (r *Router) CapabilitiesOf(t Target) provider.Capabilities {
+	if registry := r.registry.Load(); registry != nil {
+		registration, ok := registry.Lookup(t.Driver)
+		if !ok {
+			return provider.Capabilities{}
+		}
+		return registration.CapabilitiesFor(t)
+	}
 	d, ok := r.Drivers[t.Driver]
 	if !ok {
 		return provider.Capabilities{}
@@ -407,15 +523,16 @@ func (r *Router) CapabilitiesFor(ctx context.Context, inst provider.Instance) (p
 	if err != nil {
 		return provider.Capabilities{}, fmt.Errorf("load sandbox target %s: %w", inst.TargetID, err)
 	}
-	d, ok := r.Drivers[t.Driver]
-	if !ok {
+	caps := r.CapabilitiesOf(t)
+	if caps.Access == "" {
 		return provider.Capabilities{}, fmt.Errorf("sandbox driver %s is not available", t.Driver)
 	}
-	return CapabilitiesFor(d, t), nil
+	return caps, nil
 }
 
 func (r *Router) ShapeMismatch(t Target, res provider.Resources) (string, bool) {
-	sf, ok := r.Drivers[t.Driver].(ShapeFitter)
+	d, _ := r.driver(t.Driver)
+	sf, ok := d.(ShapeFitter)
 	if !ok {
 		return "", false
 	}
@@ -423,7 +540,7 @@ func (r *Router) ShapeMismatch(t Target, res provider.Resources) (string, bool) 
 }
 
 func (r *Router) LimitsFor(t Target, checked *provider.ResourceLimits) provider.ResourceLimits {
-	d, ok := r.Drivers[t.Driver]
+	d, ok := r.driver(t.Driver)
 	if !ok {
 		return provider.ResourceLimits{}
 	}
@@ -457,7 +574,8 @@ func (r *Router) Ensure(ctx context.Context, req provider.EnsureRequest) error {
 }
 
 func (r *Router) EgressSpecOf(driver string) (provider.EgressSpec, bool) {
-	ea, ok := AsEgressApplier(r.Drivers[driver])
+	d, _ := r.driver(driver)
+	ea, ok := AsEgressApplier(d)
 	if !ok {
 		return provider.EgressSpec{}, false
 	}
@@ -472,7 +590,8 @@ func (r *Router) ApplyEgress(ctx context.Context, inst provider.Instance, policy
 	if err != nil {
 		return fmt.Errorf("load sandbox target %s: %w", inst.TargetID, err)
 	}
-	ea, ok := AsEgressApplier(r.Drivers[t.Driver])
+	d, _ := r.driver(t.Driver)
+	ea, ok := AsEgressApplier(d)
 	if !ok {
 		return fmt.Errorf("sandbox driver %s cannot apply a platform egress policy", t.Driver)
 	}
@@ -492,6 +611,11 @@ func ensureAndDeliver(ctx context.Context, d Driver, t Target, req provider.Ensu
 	if len(req.Env) > 0 {
 		stripped.Env = maps.Clone(req.Env)
 		delete(stripped.Env, TokenEnv)
+	}
+	if token != "" {
+		if tokenDriver, ok := d.(EnsureTokenDriver); ok {
+			return tokenDriver.EnsureWithToken(ctx, t, stripped, token)
+		}
 	}
 	if err := d.Ensure(ctx, t, stripped); err != nil {
 		return err
@@ -566,7 +690,8 @@ func (r *Router) Renew(ctx context.Context, inst provider.Instance) error {
 	if err != nil {
 		return fmt.Errorf("load sandbox target %s: %w", inst.TargetID, err)
 	}
-	rn, ok := r.Drivers[t.Driver].(Renewer)
+	d, _ := r.driver(t.Driver)
+	rn, ok := d.(Renewer)
 	if !ok {
 		return nil
 	}
@@ -575,7 +700,14 @@ func (r *Router) Renew(ctx context.Context, inst provider.Instance) error {
 
 func (r *Router) SessionDrivers() []string {
 	var out []string
-	for name, d := range r.Drivers {
+	drivers := r.Drivers
+	if registry := r.registry.Load(); registry != nil {
+		drivers = make(map[string]Driver, len(registry.entries))
+		for name, registration := range registry.entries {
+			drivers[name] = registration.Driver
+		}
+	}
+	for name, d := range drivers {
 		if _, ok := d.(SessionLimiter); ok {
 			out = append(out, name)
 		}
@@ -592,7 +724,8 @@ func (r *Router) SessionDeadline(ctx context.Context, inst provider.Instance) (t
 	if err != nil {
 		return time.Time{}, false, fmt.Errorf("load sandbox target %s: %w", inst.TargetID, err)
 	}
-	sl, ok := r.Drivers[t.Driver].(SessionLimiter)
+	d, _ := r.driver(t.Driver)
+	sl, ok := d.(SessionLimiter)
 	if !ok {
 		return time.Time{}, false, nil
 	}
@@ -608,7 +741,8 @@ func (r *Router) KeepsData(ctx context.Context, inst provider.Instance) bool {
 		r.Logger.WarnContext(ctx, "load sandbox target", "target_id", inst.TargetID, "error", err)
 		return false
 	}
-	k, ok := r.Drivers[t.Driver].(DataKeeper)
+	d, _ := r.driver(t.Driver)
+	k, ok := d.(DataKeeper)
 	return ok && k.KeepsData()
 }
 
@@ -624,7 +758,8 @@ func (r *Router) IsStopped(ctx context.Context, inst provider.Instance) (stopped
 	if err != nil {
 		return false, false, fmt.Errorf("load sandbox target %s: %w", inst.TargetID, err)
 	}
-	ins, ok := r.Drivers[t.Driver].(StopStateInspector)
+	d, _ := r.driver(t.Driver)
+	ins, ok := d.(StopStateInspector)
 	if !ok {
 		return false, false, nil
 	}
@@ -643,7 +778,8 @@ func (r *Router) CurrentRunID(ctx context.Context, inst provider.Instance) (runI
 	if err != nil {
 		return "", false, false, fmt.Errorf("load sandbox target %s: %w", inst.TargetID, err)
 	}
-	ri, has := r.Drivers[t.Driver].(RunInspector)
+	d, _ := r.driver(t.Driver)
+	ri, has := d.(RunInspector)
 	if !has {
 		return "", false, false, nil
 	}
@@ -662,13 +798,14 @@ func (r *Router) StopGenerationFenced(ctx context.Context, inst provider.Instanc
 	if err != nil {
 		return false
 	}
-	sf, ok := r.Drivers[t.Driver].(StopGenerationFencer)
+	d, _ := r.driver(t.Driver)
+	sf, ok := d.(StopGenerationFencer)
 	return ok && sf.StopGenerationFenced()
 }
 
 func Redact(s string, secrets ...string) string {
 	for _, sec := range secrets {
-		if len(sec) >= 8 {
+		if sec != "" {
 			s = strings.ReplaceAll(s, sec, "[redacted]")
 		}
 	}
@@ -721,7 +858,7 @@ func (r *Router) dispatchWithTimeout(ctx context.Context, inst provider.Instance
 	if err != nil {
 		return fmt.Errorf("load sandbox target %s: %w", inst.TargetID, err)
 	}
-	d, ok := r.Drivers[t.Driver]
+	d, ok := r.driver(t.Driver)
 	if !ok {
 		return fmt.Errorf("sandbox driver %s is not available", t.Driver)
 	}

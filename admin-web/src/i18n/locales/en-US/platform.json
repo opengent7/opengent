@@ -246,7 +246,7 @@
         "package": "Legacy package mount (deprecated, Docker / SSH only)"
       },
       "help": {
-        "image": "Instances always use the CLIs preinstalled in the Runtime image; built-in catalog versions do not take effect.",
+        "image": "Instances use the CLI bundled with the Runtime image by default. Eligible emergency overrides take priority. Blocks also apply to bundled versions.",
         "managed": "Instances resolve the highest SemVer version inside platform/tenant ranges and install via Channel C with sha512 verification (skips install when matching the image CLI). Works across Docker, SSH, K8s, and all sandboxes.",
         "package": "Legacy object-storage package mode (deprecated in D-131). Switch to Runtime image or Managed delivery."
       },
@@ -284,6 +284,8 @@
       "cooldownHours": "Cooldown (hours)",
       "cooldownHoursHelp": "Minimum age since upstream publish before auto-publishing (default 48h, range 0–720).",
       "cooldownHoursInvalid": "Enter a whole number between 0 and 720.",
+      "invalidFields": "{fields} could not be read. Review the displayed defaults and save your changes to repair the policy.",
+      "confirmUnrestricted": "Allow all versions at the platform level",
       "save": "Save policy",
       "saved": "Version policy saved for {name}",
       "syncNow": "Sync upstream now",
@@ -312,7 +314,8 @@
         "none": "None"
       },
       "warnings": {
-        "no_compatible_version": "Empty intersection — no version satisfies all constraints"
+        "no_compatible_version": "Empty intersection — no version satisfies all constraints",
+        "override_platform_pending": "The emergency override supports only some architectures. The standard version is shown here. The target architecture determines which version runs."
       }
     },
     "overrides": {
@@ -400,7 +403,7 @@
     },
     "cliOverrides": {
       "title": "Runtime CLI overrides",
-      "description": "Register emergency or long-tail CLI overrides for all target types. The highest SemVer published override per driver is distributed to instances.",
+      "description": "Each driver selects the highest SemVer that meets the Runtime constraints. Other versions come last and require an unconstrained Runtime. A block, policy conflict, or missing package for the target architecture disables the override for that driver.",
       "readOnlyBanner": "CLI override management has moved into each agent's tab under Agent Catalog. This tab remains a read-only overview.",
       "manageInCatalog": "Manage in Agent Catalog",
       "add": "Add CLI override",
@@ -413,11 +416,11 @@
       "status": "Status",
       "block": "Block",
       "blockTitle": "Block CLI override {driver} {version}",
-      "blockDescription": "Instances will stop downloading this override. Enter a reason.",
+      "blockDescription": "This blocks the same build for this driver across overrides, images, and the catalog. Non-SemVer versions match by exact version string. Enter a reason.",
       "blocked": "Blocked {driver} {version}",
       "delete": "Delete",
       "deleteTitle": "Delete CLI override {driver} {version}?",
-      "deleteDescription": "This cannot be undone. Instances will fall back to the previous published override or the bundled CLI.",
+      "deleteDescription": "This permanently deletes the record. Instances select a version again on creation or restart. Deleting a blocked record also lifts the block it imposed.",
       "deleted": "Deleted {driver} {version}",
       "empty": "No CLI overrides yet",
       "emptyDescription": "Register an npm or binary package here to hotfix or override a bundled agent CLI.",
@@ -439,6 +442,9 @@
     "t3": "T3 Code version",
     "agentVersion": "Runtime Agent version",
     "minClient": "Minimum client version",
+    "accessUnknown": "Controlled access status unknown",
+    "revision": "Metadata revision {revision}",
+    "manifestVersion": "Manifest {version}",
     "status": "Status",
     "allStatuses": "All statuses",
     "default": "Default",
@@ -721,7 +727,9 @@
     "rolledBackAt": "Rolled back at {date}",
     "rollbackSummary": "Rollback breakdown",
     "rollbackSummaryItem": "{label}: {count}",
-    "empty": "No rollouts yet"
+    "empty": "No rollouts yet",
+    "defaultNotice": "Current platform default: {version}",
+    "reviewDefault": "Review versions"
   },
   "signupRequests": {
     "email": "Email",
@@ -1003,7 +1011,7 @@
     "supportUrl": "Support URL",
     "supportUrlPlaceholder": "https://support.example.com",
     "supportUrlHelp": "Optional ManagedPolicy.supportUrl link (leave blank to omit).",
-    "supportUrlInvalid": "Enter a valid http:// or https:// URL, or leave blank.",
+    "supportUrlInvalid": "Enter an HTTPS URL of up to 512 bytes without credentials, control characters or invalid escapes.",
     "maxRuntimeModeCeiling": "Max runtime mode ceiling",
     "maxRuntimeModeCeilingHelp": "Highest T3 runtime permission level tenants may allow.",
     "runtimeModes": {
@@ -1014,7 +1022,7 @@
     },
     "allowedClients": "Allowed client surfaces",
     "allowedClientsHelp": "Client types permitted to connect to T3 instances across the platform.",
-    "allowedClientsInvalid": "Select at least one allowed client surface.",
+    "allowedClientsInvalid": "Local browser (local-browser) must be allowed.",
     "clients": {
       "desktop": "Desktop app",
       "local-browser": "Local browser",
@@ -1045,6 +1053,11 @@
       "defaultOnly": "Default only",
       "remove": "Remove"
     },
-    "saved": "Platform T3 Policy baseline saved"
+    "saved": "Platform T3 Policy baseline saved",
+    "conflicts": {
+      "title": "Platform policy conflicts",
+      "description": "The platform policy has values that conflict with current runtime requirements. Review the machine-readable reasons before saving a correction.",
+      "repair": "Restore the required client surface"
+    }
   }
 }

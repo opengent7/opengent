@@ -28,6 +28,22 @@ import (
 
 const runtimeRolloutBatch = 200
 
+const runtimeRolloutRecoveryTimeout = 24 * time.Hour
+
+func runtimeRolloutMetadataCurrent(r sqlc.RuntimeRollout, rv sqlc.RuntimeVersion) bool {
+	return r.MetadataRevision == rv.MetadataRevision
+}
+
+func forwardRolloutPauseReason(r sqlc.RuntimeRollout, rv sqlc.RuntimeVersion) string {
+	if rv.Status == domain.RuntimeBlocked {
+		return "target_runtime_blocked"
+	}
+	if !runtimeRolloutMetadataCurrent(r, rv) || rv.Status != domain.RuntimePublished || !rv.IsDefault {
+		return "runtime_metadata_or_default_changed"
+	}
+	return ""
+}
+
 type RuntimeRolloutService struct {
 	store        Store
 	queue        *lifecycle.Queue
@@ -183,6 +199,9 @@ func (s *RuntimeRolloutService) Create(ctx context.Context, in CreateRuntimeRoll
 			canaryPercent = 100
 		}
 
+		if _, err := q.LockPlatformDefaultRuntimeRevision(ctx); err != nil {
+			return err
+		}
 		rv, err := q.GetRuntimeVersion(ctx, in.RuntimeVersionID)
 		if err != nil {
 			return notFoundOr(err, "runtime version")
@@ -194,7 +213,7 @@ func (s *RuntimeRolloutService) Create(ctx context.Context, in CreateRuntimeRoll
 			return err
 		}
 		r, err := q.CreateRuntimeRollout(ctx, sqlc.CreateRuntimeRolloutParams{
-			ID: ids.New(ids.RuntimeRollout), RuntimeVersionID: rv.ID, Strategy: in.Strategy,
+			ID: ids.New(ids.RuntimeRollout), RuntimeVersionID: rv.ID, MetadataRevision: rv.MetadataRevision, Strategy: in.Strategy,
 			CanaryPercent: int32(canaryPercent), FailureThresholdPercent: int32(threshold), CreatedBy: userID, //nolint:gosec // validated 1..100
 		})
 		if err != nil {
@@ -250,17 +269,24 @@ func (s *RuntimeRolloutService) Rollback(ctx context.Context, id, reason string)
 		if r.RollbackStatus != "" {
 			return errs.New(errs.CodeInvalidState, "runtime rollout cannot be rolled back in its current state")
 		}
+		target, err := q.GetRuntimeVersionByID(ctx, r.RuntimeVersionID)
+		if err != nil {
+			return err
+		}
+		if !runtimeRolloutMetadataCurrent(r, target) {
+			return errs.New(errs.CodeConflict, "rollout rollback snapshot predates runtime metadata")
+		}
 		rows, err := q.ListRuntimeRolloutInstancesForRollout(ctx, sqlc.ListRuntimeRolloutInstancesForRolloutParams{RolloutID: r.ID})
 		if err != nil {
 			return err
 		}
-		for i, tr := range rows {
-			nextState, nextReason, err := s.initializeRollbackInstance(ctx, q, r, tr)
-			if err != nil {
+		for i := range rows {
+			if err := s.initializeRollbackInstance(ctx, q, r, &rows[i]); err != nil {
 				return err
 			}
-			rows[i].RollbackState = nextState
-			rows[i].RollbackReason = nextReason
+		}
+		if err := q.LockRollbackImageBuilds(ctx, r.ID); err != nil {
+			return err
 		}
 		summary := summarizeRollback(rows)
 		summaryRaw, err := json.Marshal(summary)
@@ -292,96 +318,96 @@ func (s *RuntimeRolloutService) Rollback(ctx context.Context, id, reason string)
 	return out, err
 }
 
-func (s *RuntimeRolloutService) initializeRollbackInstance(ctx context.Context, q *sqlc.Queries, r sqlc.RuntimeRollout, tr sqlc.RuntimeRolloutInstance) (string, string, error) {
+func (s *RuntimeRolloutService) updateRollbackProgress(ctx context.Context, q *sqlc.Queries, tr *sqlc.RuntimeRolloutInstance, next, reason string, opID pgtype.Text) error {
+	evidence := opID
+	if !evidence.Valid {
+		evidence = tr.RollbackOperationID
+	}
+	return s.writeRollbackProgress(ctx, q, tr, next, reason, opID, evidence)
+}
+
+func rollbackAuditReason(from, reason string) string {
+	code, _, _ := strings.Cut(reason, ":")
+	switch code {
+	case "target_migrations_unknown", "unknown_t3_migrations", "t3_migrations_unverified", "incompatible_t3_migrations":
+		return code
+	}
+	switch reason {
+	case "active_operation", "operation_timeout_manual_recovery", "rollback_wait_timeout_manual_recovery",
+		"superseded", "instance_purged", "instance_absent", "instance_recovery_required",
+		"instance_archived", "instance_reclaiming", "instance_delete_pending", "instance_deleting",
+		"external_runtime_or_image_change", "pending_image_set", "pending_runtime_overridden",
+		"not_applied", "missing_previous_runtime", "already_on_previous_runtime",
+		"previous_runtime_unavailable", "previous_custom_image_build_unavailable",
+		"sandbox_retained_previous_image", "sandbox_rebuild_required", "applied_while_offline",
+		"rollback_image_not_restored", "scheduled_on_next_start", "rollback_operation_missing",
+		"rollback_operation_mismatch", "verified_after_restart":
+		return reason
+	}
+	if reason != "" {
+		return "rollback_operation_failed"
+	}
+	if from == "" {
+		return "rollback_requested"
+	}
+	return "rollback_progress"
+}
+
+func (s *RuntimeRolloutService) writeRollbackProgress(ctx context.Context, q *sqlc.Queries, tr *sqlc.RuntimeRolloutInstance, next, reason string, opID, evidence pgtype.Text) error {
+	if tr.RollbackState == next && tr.RollbackReason == reason && tr.RollbackOperationID == opID {
+		return nil
+	}
+	if err := q.UpdateRuntimeRolloutInstanceRollback(ctx, sqlc.UpdateRuntimeRolloutInstanceRollbackParams{
+		TenantID: tr.TenantID, RolloutID: tr.RolloutID, InstanceID: tr.InstanceID,
+		RollbackState: next, RollbackReason: reason, RollbackOperationID: opID,
+	}); err != nil {
+		return err
+	}
+	event := rollbackAuditReason(tr.RollbackState, reason)
+	if err := lifecycle.RecordRolloutTransition(ctx, q, s.audit, *tr, "rollback", tr.RollbackState, next, event, evidence); err != nil {
+		return err
+	}
+	tr.RollbackState, tr.RollbackReason, tr.RollbackOperationID = next, reason, opID
+	return nil
+}
+
+func (s *RuntimeRolloutService) initializeRollbackInstance(ctx context.Context, q *sqlc.Queries, r sqlc.RuntimeRollout, tr *sqlc.RuntimeRolloutInstance) error {
 	if tr.Status == "superseded" {
-		if err := q.UpdateRuntimeRolloutInstanceRollback(ctx, sqlc.UpdateRuntimeRolloutInstanceRollbackParams{
-			TenantID:       tr.TenantID,
-			RolloutID:      tr.RolloutID,
-			InstanceID:     tr.InstanceID,
-			RollbackState:  domain.RuntimeRolloutRollbackStateSkippedOverridden,
-			RollbackReason: "superseded",
-		}); err != nil {
-			return "", "", err
-		}
-		return domain.RuntimeRolloutRollbackStateSkippedOverridden, "superseded", nil
+		return s.updateRollbackProgress(ctx, q, tr, domain.RuntimeRolloutRollbackStateSkippedOverridden, "superseded", pgtype.Text{})
 	}
 	if tr.Status == "waiting_image" || tr.Status == "pending" {
 		inst, err := q.LockInstance(ctx, sqlc.LockInstanceParams{TenantID: tr.TenantID, ID: tr.InstanceID})
 		if errors.Is(err, pgx.ErrNoRows) || (err == nil && inst.State == string(domain.StatePurged)) {
-			if uerr := q.UpdateRuntimeRolloutInstanceRollback(ctx, sqlc.UpdateRuntimeRolloutInstanceRollbackParams{
-				TenantID:       tr.TenantID,
-				RolloutID:      tr.RolloutID,
-				InstanceID:     tr.InstanceID,
-				RollbackState:  domain.RuntimeRolloutRollbackStateSkippedOverridden,
-				RollbackReason: "instance_purged",
-			}); uerr != nil {
-				return "", "", uerr
-			}
-			return domain.RuntimeRolloutRollbackStateSkippedOverridden, "instance_purged", nil
+			return s.updateRollbackProgress(ctx, q, tr, domain.RuntimeRolloutRollbackStateSkippedOverridden, "instance_purged", pgtype.Text{})
 		}
 		if err != nil {
-			return "", "", err
+			return err
 		}
-		_, actErr := q.GetActiveOperation(ctx, sqlc.GetActiveOperationParams{TenantID: inst.TenantID, InstanceID: inst.ID})
+		active, actErr := q.GetActiveOperation(ctx, sqlc.GetActiveOperationParams{TenantID: inst.TenantID, InstanceID: inst.ID})
+		if actErr != nil && !errors.Is(actErr, pgx.ErrNoRows) {
+			return actErr
+		}
 		if actErr == nil || isTransientInstanceState(inst.State) {
-			if uerr := q.UpdateRuntimeRolloutInstanceRollback(ctx, sqlc.UpdateRuntimeRolloutInstanceRollbackParams{
-				TenantID:       tr.TenantID,
-				RolloutID:      tr.RolloutID,
-				InstanceID:     tr.InstanceID,
-				RollbackState:  domain.RuntimeRolloutRollbackStateWaitingActiveOp,
-				RollbackReason: "active_operation",
-			}); uerr != nil {
-				return "", "", uerr
-			}
-			return domain.RuntimeRolloutRollbackStateWaitingActiveOp, "active_operation", nil
-		}
-		if !errors.Is(actErr, pgx.ErrNoRows) {
-			return "", "", actErr
+			return s.writeRollbackProgress(ctx, q, tr, domain.RuntimeRolloutRollbackStateWaitingActiveOp, "active_operation", pgtype.Text{}, optText(active.ID))
 		}
 		if inst.RuntimeVersionID != r.RuntimeVersionID && effectiveInstanceRuntimeVersionID(inst) != r.RuntimeVersionID {
 			if inst.LastRuntimeRolloutID != r.ID || inst.RuntimeVersionMutationSeq != tr.AppliedMutationSeq ||
 				hasPendingImage(inst.PendingImage) ||
 				(inst.PendingRuntimeVersionID.Valid && inst.PendingRuntimeVersionID.String != r.RuntimeVersionID) {
-				if uerr := q.UpdateRuntimeRolloutInstanceRollback(ctx, sqlc.UpdateRuntimeRolloutInstanceRollbackParams{
-					TenantID:       tr.TenantID,
-					RolloutID:      tr.RolloutID,
-					InstanceID:     tr.InstanceID,
-					RollbackState:  domain.RuntimeRolloutRollbackStateSkippedOverridden,
-					RollbackReason: "external_runtime_or_image_change",
-				}); uerr != nil {
-					return "", "", uerr
-				}
-				return domain.RuntimeRolloutRollbackStateSkippedOverridden, "external_runtime_or_image_change", nil
+				return s.updateRollbackProgress(ctx, q, tr, domain.RuntimeRolloutRollbackStateSkippedOverridden, "external_runtime_or_image_change", pgtype.Text{})
 			}
 			if inst.PendingRuntimeVersionID.Valid && inst.PendingRuntimeVersionID.String == r.RuntimeVersionID {
 				if _, perr := q.SetPendingRuntime(ctx, sqlc.SetPendingRuntimeParams{
 					TenantID: inst.TenantID,
 					ID:       inst.ID,
 				}); perr != nil {
-					return "", "", perr
+					return perr
 				}
 			}
-			if uerr := q.UpdateRuntimeRolloutInstanceRollback(ctx, sqlc.UpdateRuntimeRolloutInstanceRollbackParams{
-				TenantID:       tr.TenantID,
-				RolloutID:      tr.RolloutID,
-				InstanceID:     tr.InstanceID,
-				RollbackState:  domain.RuntimeRolloutRollbackStateSkippedNotApplied,
-				RollbackReason: "not_applied",
-			}); uerr != nil {
-				return "", "", uerr
-			}
-			return domain.RuntimeRolloutRollbackStateSkippedNotApplied, "not_applied", nil
+			return s.updateRollbackProgress(ctx, q, tr, domain.RuntimeRolloutRollbackStateSkippedNotApplied, "not_applied", pgtype.Text{})
 		}
 	}
-	if err := q.UpdateRuntimeRolloutInstanceRollback(ctx, sqlc.UpdateRuntimeRolloutInstanceRollbackParams{
-		TenantID:      tr.TenantID,
-		RolloutID:     tr.RolloutID,
-		InstanceID:    tr.InstanceID,
-		RollbackState: domain.RuntimeRolloutRollbackStatePending,
-	}); err != nil {
-		return "", "", err
-	}
-	return domain.RuntimeRolloutRollbackStatePending, "", nil
+	return s.updateRollbackProgress(ctx, q, tr, domain.RuntimeRolloutRollbackStatePending, "", pgtype.Text{})
 }
 
 func (s *RuntimeRolloutService) List(ctx context.Context, pageSize int, token string) (RuntimeRolloutPage, error) {
@@ -416,10 +442,16 @@ func (s *RuntimeRolloutService) List(ctx context.Context, pageSize int, token st
 func (s *RuntimeRolloutService) Change(ctx context.Context, id, action string, percent int) (RuntimeRolloutView, error) {
 	var out RuntimeRolloutView
 	err := s.platform(ctx, func(q *sqlc.Queries, _ string) error {
+		if action == "resume" || action == "promote" {
+			if _, err := q.LockPlatformDefaultRuntimeRevision(ctx); err != nil {
+				return err
+			}
+		}
 		r, err := q.LockRuntimeRollout(ctx, id)
 		if err != nil {
 			return notFoundOr(err, "runtime rollout")
 		}
+		previous := r
 		invalid := func() error { return errs.New(errs.CodeInvalidState, "invalid rollout state or action") }
 		if r.RollbackStatus != "" {
 			return invalid()
@@ -433,9 +465,6 @@ func (s *RuntimeRolloutService) Change(ctx context.Context, id, action string, p
 		case "resume":
 			if r.Status != "paused" {
 				return invalid()
-			}
-			if _, _, err := lockAndCheckRuntimePromotion(ctx, q, promotionOpResumeRollout, r.ID, r.RuntimeVersionID, nil); err != nil {
-				return err
 			}
 			r.Status, r.PauseReason = "active", ""
 		case "cancel":
@@ -453,6 +482,23 @@ func (s *RuntimeRolloutService) Change(ctx context.Context, id, action string, p
 			r.CanaryPercent = int32(percent) //nolint:gosec // validated 1..100
 		default:
 			return invalid()
+		}
+		if action == "resume" || action == "promote" {
+			if _, _, err := lockAndCheckRuntimePromotion(ctx, q, promotionOpResumeRollout, r.ID, r.RuntimeVersionID, nil); err != nil {
+				return err
+			}
+			target, err := q.GetRuntimeVersionByID(ctx, r.RuntimeVersionID)
+			if err != nil {
+				return err
+			}
+			if forwardRolloutPauseReason(r, target) != "" {
+				return errs.New(errs.CodeConflict, "rollout runtime metadata or default changed")
+			}
+		}
+		if previous.Status == "paused" || action == "cancel" {
+			if err := s.reconcileForwardRows(ctx, q, previous, action == "cancel"); err != nil {
+				return err
+			}
 		}
 		r, err = q.ChangeRuntimeRollout(ctx, sqlc.ChangeRuntimeRolloutParams{ID: r.ID, Status: r.Status, PauseReason: r.PauseReason, CanaryPercent: r.CanaryPercent})
 		if err != nil {
@@ -474,12 +520,13 @@ func rolloutIncludes(r sqlc.RuntimeRollout, inst sqlc.AgentInstance) bool {
 type rolloutCandidateAction string
 
 const (
-	candidateSkip        rolloutCandidateAction = "skip"
-	candidateAdmit       rolloutCandidateAction = "admit"
-	candidateWaitImage   rolloutCandidateAction = "waiting_image"
-	candidateContinue    rolloutCandidateAction = "continue_pending"
-	candidateMarkApplied rolloutCandidateAction = "mark_applied"
-	candidateMarkSuper   rolloutCandidateAction = "mark_superseded"
+	candidateSkip          rolloutCandidateAction = "skip"
+	candidateWaitOperation rolloutCandidateAction = "wait_operation"
+	candidateAdmit         rolloutCandidateAction = "admit"
+	candidateWaitImage     rolloutCandidateAction = "waiting_image"
+	candidateContinue      rolloutCandidateAction = "continue_pending"
+	candidateMarkApplied   rolloutCandidateAction = "mark_applied"
+	candidateMarkSuper     rolloutCandidateAction = "mark_superseded"
 )
 
 type trackedNonUpgradingAction string
@@ -488,6 +535,7 @@ const (
 	nonUpgradingKeep       trackedNonUpgradingAction = "keep"
 	nonUpgradingApplied    trackedNonUpgradingAction = "applied"
 	nonUpgradingSuperseded trackedNonUpgradingAction = "superseded"
+	nonUpgradingFailed     trackedNonUpgradingAction = "failed"
 )
 
 func hasPendingImage(raw []byte) bool {
@@ -505,13 +553,104 @@ func isTransientInstanceState(state string) bool {
 	return false
 }
 
+func rolloutSandboxPresent(inst sqlc.AgentInstance) bool {
+	return inst.SandboxImage.Valid || inst.SandboxRuntimeVersionID.Valid
+}
+
+func rolloutHasExecutionHistory(inst sqlc.AgentInstance) bool {
+	return rolloutSandboxPresent(inst) || inst.LastEnsureOpID.Valid
+}
+
+func rolloutSandboxMatches(inst sqlc.AgentInstance, runtimeID, image string) bool {
+	return inst.SandboxRuntimeVersionID.Valid && inst.SandboxImage.Valid && runtimeID != "" && image != "" &&
+		inst.SandboxRuntimeVersionID.String == runtimeID && inst.SandboxImage.String == image
+}
+
+func rolloutSandboxStale(inst sqlc.AgentInstance) bool {
+	return rolloutSandboxPresent(inst) && !rolloutSandboxMatches(inst, inst.RuntimeVersionID, inst.Image)
+}
+
+func rolloutEvidenceStart(tr sqlc.RuntimeRolloutInstance) pgtype.Timestamptz {
+	if tr.RollbackReason == "scheduled_on_next_start" && !tr.RollbackOperationID.Valid {
+		return tr.UpdatedAt
+	}
+	return tr.CreatedAt
+}
+
+func appliedRolloutOperation(ctx context.Context, q *sqlc.Queries, inst sqlc.AgentInstance, tr sqlc.RuntimeRolloutInstance) (sqlc.Operation, error) {
+	if !waitingImageAttrOK(tr.RolloutID, tr, inst) {
+		return sqlc.Operation{}, nil
+	}
+	op, err := q.GetAppliedRolloutOperation(ctx, sqlc.GetAppliedRolloutOperationParams{
+		TenantID: tr.TenantID, InstanceID: tr.InstanceID, RolloutID: tr.RolloutID,
+		MutationSeq: tr.AppliedMutationSeq, RegisteredAt: rolloutEvidenceStart(tr),
+	})
+	if errors.Is(err, pgx.ErrNoRows) {
+		return sqlc.Operation{}, nil
+	}
+	return op, err
+}
+
+func rolloutRecovery(ctx context.Context, q *sqlc.Queries, op sqlc.Operation, tr sqlc.RuntimeRolloutInstance) (sqlc.Operation, error) {
+	if op.Status != lifecycle.OpStatusFailed || !op.AppliedRolloutID.Valid || !op.FinishedAt.Valid || !rolloutEnsureOperation(op, tr) {
+		return op, nil
+	}
+	retry, err := q.GetRolloutRecoveryOperation(ctx, sqlc.GetRolloutRecoveryOperationParams{
+		TenantID: tr.TenantID, InstanceID: tr.InstanceID, FailedAt: op.FinishedAt,
+	})
+	if errors.Is(err, pgx.ErrNoRows) {
+		return op, nil
+	}
+	return retry, err
+}
+
+func rolloutLastEnsure(ctx context.Context, q *sqlc.Queries, inst sqlc.AgentInstance, tr sqlc.RuntimeRolloutInstance) (sqlc.Operation, error) {
+	if !inst.LastEnsureOpID.Valid {
+		return sqlc.Operation{}, nil
+	}
+	op, err := q.GetOperation(ctx, sqlc.GetOperationParams{TenantID: inst.TenantID, ID: inst.LastEnsureOpID.String})
+	if err == nil && op.Type == lifecycle.OpSnapshot && waitingImageAttrOK(tr.RolloutID, tr, inst) {
+		op, err = q.GetLegacyRolloutOperationBeforeSnapshot(ctx, sqlc.GetLegacyRolloutOperationBeforeSnapshotParams{
+			TenantID: inst.TenantID, InstanceID: inst.ID, LastEnsureID: op.ID, RegisteredAt: rolloutEvidenceStart(tr),
+		})
+	}
+	if errors.Is(err, pgx.ErrNoRows) {
+		return sqlc.Operation{}, nil
+	}
+	if err != nil {
+		return sqlc.Operation{}, err
+	}
+	if !rolloutEnsureOperation(op, tr) || (tr.RollbackState == "" && tr.OperationID.Valid && tr.OperationID.String != op.ID) {
+		return sqlc.Operation{}, nil
+	}
+	return op, nil
+}
+
+func rolloutFailedOperation(ctx context.Context, q *sqlc.Queries, inst sqlc.AgentInstance, tr sqlc.RuntimeRolloutInstance) (sqlc.Operation, error) {
+	if !waitingImageAttrOK(tr.RolloutID, tr, inst) || !inst.StateChangedAt.Valid {
+		return sqlc.Operation{}, nil
+	}
+	op, err := q.GetLatestOperation(ctx, sqlc.GetLatestOperationParams{TenantID: inst.TenantID, InstanceID: inst.ID})
+	if errors.Is(err, pgx.ErrNoRows) {
+		return sqlc.Operation{}, nil
+	}
+	if err != nil {
+		return sqlc.Operation{}, err
+	}
+	if !rolloutEnsureOperation(op, tr) || op.Status != lifecycle.OpStatusFailed || op.ErrorCode != inst.StatusReason ||
+		!op.FinishedAt.Valid || !op.FinishedAt.Time.Equal(inst.StateChangedAt.Time) {
+		return sqlc.Operation{}, nil
+	}
+	return op, nil
+}
+
 func rolloutFirstTimeEligible(inst sqlc.AgentInstance, target string) bool {
 	return inst.DataClass == domain.DataClassDurable &&
 		(inst.State == string(domain.StateRunning) || inst.State == string(domain.StateHibernated) || inst.State == string(domain.StateStopped)) &&
 		inst.RuntimeVersionID != target &&
 		!inst.PendingRuntimeVersionID.Valid &&
 		!hasPendingImage(inst.PendingImage) &&
-		!sandboxImageOf(inst).Stale()
+		!rolloutSandboxStale(inst)
 }
 
 func waitingImageAttrOK(rolloutID string, tracked sqlc.RuntimeRolloutInstance, inst sqlc.AgentInstance) bool {
@@ -537,6 +676,16 @@ func evaluateTrackedNonUpgrading(rolloutID, target string, tracked sqlc.RuntimeR
 		return nonUpgradingSuperseded
 	}
 	if inst.RuntimeVersionID == target {
+		if isTransientInstanceState(inst.State) {
+			return nonUpgradingKeep
+		}
+		if inst.PendingRuntimeVersionID.Valid || hasPendingImage(inst.PendingImage) ||
+			(rolloutHasExecutionHistory(inst) && !waitingImageAttrOK(rolloutID, tracked, inst)) {
+			return nonUpgradingSuperseded
+		}
+		if rolloutSandboxStale(inst) || inst.State == string(domain.StateFailed) {
+			return nonUpgradingFailed
+		}
 		return nonUpgradingApplied
 	}
 	if tracked.Status == "waiting_image" {
@@ -563,6 +712,8 @@ func evaluateRolloutCandidate(r sqlc.RuntimeRollout, inst sqlc.AgentInstance, tr
 		switch evaluateTrackedNonUpgrading(r.ID, r.RuntimeVersionID, *tracked, inst) {
 		case nonUpgradingApplied:
 			return candidateMarkApplied
+		case nonUpgradingFailed:
+			return candidateSkip
 		case nonUpgradingSuperseded:
 			return candidateMarkSuper
 		default:
@@ -578,6 +729,8 @@ func evaluateRolloutCandidate(r sqlc.RuntimeRollout, inst sqlc.AgentInstance, tr
 		switch evaluateTrackedNonUpgrading(r.ID, r.RuntimeVersionID, *tracked, inst) {
 		case nonUpgradingApplied:
 			return candidateMarkApplied
+		case nonUpgradingFailed:
+			return candidateSkip
 		case nonUpgradingSuperseded:
 			return candidateMarkSuper
 		default:
@@ -595,7 +748,7 @@ func evaluateRolloutCandidate(r sqlc.RuntimeRollout, inst sqlc.AgentInstance, tr
 }
 
 func countsTowardRemainingEligible(act rolloutCandidateAction) bool {
-	return act == candidateAdmit || act == candidateWaitImage || act == candidateContinue
+	return act == candidateAdmit || act == candidateWaitImage || act == candidateContinue || act == candidateWaitOperation
 }
 
 type upgradingEvalInput struct {
@@ -609,7 +762,10 @@ type upgradingEvalInput struct {
 	InstanceHasPendingImage  bool
 	InstanceRuntimeID        string
 	InstancePendingRuntimeID string
+	InstanceSandboxStale     bool
+	HasExecutionHistory      bool
 	ImageReady               bool
+	KeepRegisteredPending    bool
 }
 
 type upgradingEvalDecision struct {
@@ -626,24 +782,29 @@ func evaluateUpgradingTransition(in upgradingEvalInput) upgradingEvalDecision {
 	attrOK := in.InstanceLastRolloutID == in.RolloutID &&
 		in.InstanceMutationSeq == in.AppliedMutationSeq &&
 		!in.InstanceHasPendingImage &&
-		(in.InstanceRuntimeID == in.TargetRuntimeID || in.InstancePendingRuntimeID == in.TargetRuntimeID)
+		((in.InstanceRuntimeID == in.TargetRuntimeID && in.InstancePendingRuntimeID == "") ||
+			(in.InstanceRuntimeID != in.TargetRuntimeID && in.InstancePendingRuntimeID == in.TargetRuntimeID))
 	if !attrOK {
-		if in.OpStatus == lifecycle.OpStatusSucceeded && in.InstanceRuntimeID == in.TargetRuntimeID {
+		if in.OpStatus == lifecycle.OpStatusSucceeded && in.InstanceRuntimeID == in.TargetRuntimeID &&
+			!in.HasExecutionHistory && !in.InstanceSandboxStale && !in.InstanceHasPendingImage && in.InstancePendingRuntimeID == "" {
 			return upgradingEvalDecision{NextStatus: "applied"}
 		}
 		return upgradingEvalDecision{NextStatus: "superseded", ClearOperationID: true}
 	}
 	if in.OpStatus == lifecycle.OpStatusFailed {
-		if in.OpErrorCode == "IDLE_RESTART_DEFERRED" {
+		if in.OpErrorCode == lifecycle.ReasonIdleRestartDeferred {
 			return upgradingEvalDecision{NextStatus: "pending", ClearOperationID: true}
 		}
 		return upgradingEvalDecision{NextStatus: "failed"}
 	}
 	if in.OpStatus == lifecycle.OpStatusSucceeded {
+		if in.InstanceRuntimeID == in.TargetRuntimeID && in.InstanceSandboxStale {
+			return upgradingEvalDecision{NextStatus: "failed", ClearOperationID: true}
+		}
 		if in.InstanceRuntimeID == in.TargetRuntimeID {
 			return upgradingEvalDecision{NextStatus: "applied"}
 		}
-		if in.ImageReady {
+		if in.ImageReady || in.KeepRegisteredPending {
 			return upgradingEvalDecision{NextStatus: "pending", ClearOperationID: true}
 		}
 		return upgradingEvalDecision{
@@ -652,14 +813,30 @@ func evaluateUpgradingTransition(in upgradingEvalInput) upgradingEvalDecision {
 			ClearInstancePendingForWaitingImage: true,
 		}
 	}
-	if in.InstanceRuntimeID == in.TargetRuntimeID {
-		return upgradingEvalDecision{NextStatus: "applied"}
-	}
-	return upgradingEvalDecision{NextStatus: "superseded", ClearOperationID: true}
+	return upgradingEvalDecision{NextStatus: "failed"}
 }
 
 func (s *RuntimeRolloutService) candidates(ctx context.Context, q *sqlc.Queries, r sqlc.RuntimeRollout, after string) ([]sqlc.AgentInstance, error) {
 	return q.ListRuntimeRolloutCandidates(ctx, sqlc.ListRuntimeRolloutCandidatesParams{RuntimeVersionID: r.RuntimeVersionID, AfterID: after, MaxRows: runtimeRolloutBatch})
+}
+
+func rolloutCandidate(ctx context.Context, q *sqlc.Queries, r sqlc.RuntimeRollout, inst sqlc.AgentInstance, tracked *sqlc.RuntimeRolloutInstance) (rolloutCandidateAction, error) {
+	if tracked == nil && inst.PendingRuntimeVersionID.Valid && inst.LastRuntimeRolloutID != "" && inst.LastRuntimeRolloutID != r.ID {
+		cancelled, err := q.IsCancelledRolloutPending(ctx, sqlc.IsCancelledRolloutPendingParams{
+			TenantID: inst.TenantID, InstanceID: inst.ID, RolloutID: inst.LastRuntimeRolloutID,
+			MutationSeq: inst.RuntimeVersionMutationSeq, PendingRuntime: inst.PendingRuntimeVersionID.String,
+		})
+		if err != nil {
+			return candidateSkip, err
+		}
+		if cancelled {
+			if isTransientInstanceState(inst.State) && inst.DataClass == domain.DataClassDurable && rolloutIncludes(r, inst) {
+				return candidateWaitOperation, nil
+			}
+			inst.PendingRuntimeVersionID = pgtype.Text{}
+		}
+	}
+	return evaluateRolloutCandidate(r, inst, tracked), nil
 }
 
 func (s *RuntimeRolloutService) view(ctx context.Context, q *sqlc.Queries, r sqlc.RuntimeRollout) (RuntimeRolloutView, error) {
@@ -690,7 +867,11 @@ func (s *RuntimeRolloutService) view(ctx context.Context, q *sqlc.Queries, r sql
 			if tr, ok := trackedByInst[inst.ID]; ok {
 				trackedPtr = &tr
 			}
-			if countsTowardRemainingEligible(evaluateRolloutCandidate(r, inst, trackedPtr)) {
+			act, err := rolloutCandidate(ctx, q, r, inst, trackedPtr)
+			if err != nil {
+				return RuntimeRolloutView{}, err
+			}
+			if countsTowardRemainingEligible(act) {
 				remaining++
 			}
 		}
@@ -712,8 +893,112 @@ func (s *RuntimeRolloutService) record(ctx context.Context, q *sqlc.Queries, r s
 	return s.audit.Record(ctx, q, entry)
 }
 
+func (s *RuntimeRolloutService) supersedeInstance(ctx context.Context, q *sqlc.Queries, tr *sqlc.RuntimeRolloutInstance, reason string) error {
+	if tr.Status != "pending" && tr.Status != "waiting_image" && tr.Status != "upgrading" {
+		return nil
+	}
+	changed, err := q.MarkRuntimeRolloutInstanceSuperseded(ctx, sqlc.MarkRuntimeRolloutInstanceSupersededParams{
+		TenantID: tr.TenantID, RolloutID: tr.RolloutID, InstanceID: tr.InstanceID,
+	})
+	if err != nil {
+		return err
+	}
+	if changed != 1 {
+		return pgx.ErrNoRows
+	}
+	if err := lifecycle.RecordRolloutTransition(ctx, q, s.audit, *tr, "forward", tr.Status, "superseded", reason, tr.OperationID); err != nil {
+		return err
+	}
+	tr.Status, tr.OperationID = "superseded", pgtype.Text{}
+	return nil
+}
+
+func (s *RuntimeRolloutService) reconcileCancelledRollouts(ctx context.Context, now time.Time) error {
+	page := sqlc.ListCancelledRolloutChangesParams{MaxRows: runtimeRolloutBatch}
+	for {
+		var rows []sqlc.RuntimeRolloutInstance
+		err := s.store.WithScope(ctx, store.Scope{Platform: true}, func(q *sqlc.Queries) error {
+			var err error
+			rows, err = q.ListCancelledRolloutChanges(ctx, page)
+			return err
+		})
+		if err != nil {
+			return err
+		}
+		for _, row := range rows {
+			if err := s.store.WithScope(ctx, store.Scope{TenantID: row.TenantID}, func(q *sqlc.Queries) error {
+				return s.reconcileCancelledInstance(ctx, q, row, now)
+			}); err != nil {
+				return err
+			}
+			page.AfterRollout, page.AfterInstance = row.RolloutID, row.InstanceID
+		}
+		if len(rows) < runtimeRolloutBatch {
+			return nil
+		}
+	}
+}
+
+func (s *RuntimeRolloutService) reconcileCancelledInstance(ctx context.Context, q *sqlc.Queries, row sqlc.RuntimeRolloutInstance, now time.Time) error {
+	r, err := q.LockRuntimeRollout(ctx, row.RolloutID)
+	if err != nil || r.Status != "cancelled" || r.RollbackStatus != "" {
+		return err
+	}
+	inst, err := q.LockInstance(ctx, sqlc.LockInstanceParams{TenantID: row.TenantID, ID: row.InstanceID})
+	purged := errors.Is(err, pgx.ErrNoRows)
+	if !purged && (err != nil || isTransientInstanceState(inst.State)) {
+		return err
+	}
+	tr, err := q.GetRuntimeRolloutInstance(ctx, sqlc.GetRuntimeRolloutInstanceParams{TenantID: row.TenantID, InstanceID: row.InstanceID, RolloutID: r.ID})
+	if err != nil || tr.RollbackState != "" {
+		return err
+	}
+	if purged {
+		return s.supersedeInstance(ctx, q, &tr, "instance_purged")
+	}
+	if _, err = q.GetActiveOperation(ctx, sqlc.GetActiveOperationParams{TenantID: inst.TenantID, InstanceID: inst.ID}); !errors.Is(err, pgx.ErrNoRows) {
+		return err
+	}
+	if tr.Status == "waiting_image" {
+		return s.reconcileNonUpgradingRow(ctx, q, r, tr, inst)
+	}
+	if tr.Status != "pending" && tr.Status != "upgrading" && tr.Status != "failed" {
+		return nil
+	}
+	if pendingAttrOK(r.ID, r.RuntimeVersionID, tr, inst) {
+		target, err := q.LockRuntimeVersionByID(ctx, r.RuntimeVersionID)
+		if err != nil {
+			return err
+		}
+		if reason := forwardRolloutPauseReason(r, target); reason != "" {
+			inst, err = q.SetPendingRuntime(ctx, sqlc.SetPendingRuntimeParams{TenantID: inst.TenantID, ID: inst.ID})
+			if err != nil {
+				return err
+			}
+			if err := s.audit.Record(ctx, q, audit.Entry{
+				TenantID: inst.TenantID, ActorType: audit.ActorSystem, ActorID: "system", Action: "clearStaleRuntimeRolloutInstance", ResourceType: "instance", ResourceID: inst.ID,
+				Params: map[string]any{"rollout_id": r.ID, "runtime_version_id": r.RuntimeVersionID, "reason": reason},
+			}); err != nil {
+				return err
+			}
+		} else if inst.CustomImageID.Valid && s.buildEnabled && inst.State != string(domain.StatePurged) {
+			if _, err := s.imageReady(ctx, q, inst, r.RuntimeVersionID, false, time.Time{}, now); err != nil {
+				return err
+			}
+		}
+	}
+	if tr.Status == "upgrading" {
+		_, _, err = s.reconcileUpgradingRow(ctx, q, r, tr, inst)
+		return err
+	}
+	return s.reconcileNonUpgradingRow(ctx, q, r, tr, inst)
+}
+
 func (s *RuntimeRolloutService) Sweep(ctx context.Context, now time.Time) error {
 	if err := s.sweepBlocked(ctx, now); err != nil {
+		return err
+	}
+	if err := s.reconcileCancelledRollouts(ctx, now); err != nil {
 		return err
 	}
 	if err := s.notifyFailedAutoBuilds(ctx, now); err != nil {
@@ -725,6 +1010,51 @@ func (s *RuntimeRolloutService) Sweep(ctx context.Context, now time.Time) error 
 	if err := s.sweepRollbacks(ctx, now); err != nil {
 		return err
 	}
+	if err := s.sweepForward(ctx, now); err != nil {
+		return err
+	}
+	return s.store.WithScope(ctx, store.Scope{Platform: true}, func(q *sqlc.Queries) error {
+		rows, err := q.ClearFailedRolloutChanges(ctx, sqlc.ClearFailedRolloutChangesParams{MaxRows: runtimeRolloutBatch})
+		if err != nil {
+			return err
+		}
+		for _, row := range rows {
+			if err := q.UpdateRuntimeRolloutInstanceStateAndSeq(ctx, sqlc.UpdateRuntimeRolloutInstanceStateAndSeqParams{
+				TenantID: row.TenantID, RolloutID: row.RolloutID, InstanceID: row.ID,
+				Status: row.Status, OperationID: row.OperationID, AppliedMutationSeq: row.RuntimeVersionMutationSeq,
+			}); err != nil {
+				return err
+			}
+			if err := s.auditFailedRolloutCleanup(ctx, q, row.TenantID, row.ID, row.RolloutID, row.PendingRuntimeVersionID.String); err != nil {
+				return err
+			}
+		}
+		return nil
+	})
+}
+
+func (s *RuntimeRolloutService) clearFailedForwardPending(ctx context.Context, q *sqlc.Queries, r sqlc.RuntimeRollout, tr *sqlc.RuntimeRolloutInstance) error {
+	cleared, err := q.SetRolloutPendingRuntime(ctx, sqlc.SetRolloutPendingRuntimeParams{
+		TenantID: tr.TenantID, ID: tr.InstanceID, RolloutID: r.ID,
+	})
+	if err != nil {
+		return err
+	}
+	tr.AppliedMutationSeq = cleared.RuntimeVersionMutationSeq
+	if err := lifecycle.UpdateForwardRolloutProgress(ctx, q, s.audit, tr, "failed", "failed_before_apply", tr.OperationID, pgtype.Text{}); err != nil {
+		return err
+	}
+	return s.auditFailedRolloutCleanup(ctx, q, tr.TenantID, tr.InstanceID, r.ID, r.RuntimeVersionID)
+}
+
+func (s *RuntimeRolloutService) auditFailedRolloutCleanup(ctx context.Context, q *sqlc.Queries, tenantID, instanceID, rolloutID, runtimeID string) error {
+	return s.audit.Record(ctx, q, audit.Entry{
+		TenantID: tenantID, ActorType: audit.ActorSystem, ActorID: "system", Action: "clearStaleRuntimeRolloutInstance", ResourceType: "instance", ResourceID: instanceID,
+		Params: map[string]any{"rollout_id": rolloutID, "runtime_version_id": runtimeID, "reason": "failed_before_apply"},
+	})
+}
+
+func (s *RuntimeRolloutService) sweepForward(ctx context.Context, now time.Time) error {
 	var r sqlc.RuntimeRollout
 	err := s.store.WithScope(ctx, store.Scope{Platform: true}, func(q *sqlc.Queries) error {
 		var err error
@@ -737,7 +1067,8 @@ func (s *RuntimeRolloutService) Sweep(ctx context.Context, now time.Time) error 
 	if err != nil {
 		return err
 	}
-	if err := s.refresh(ctx, r.ID, now); err != nil {
+	active, err := s.refresh(ctx, r.ID, now)
+	if err != nil || !active {
 		return err
 	}
 	after := ""
@@ -764,7 +1095,8 @@ func (s *RuntimeRolloutService) Sweep(ctx context.Context, now time.Time) error 
 		}
 		after = rows[len(rows)-1].ID
 	}
-	return s.refresh(ctx, r.ID, now)
+	_, err = s.refresh(ctx, r.ID, now)
+	return err
 }
 
 func (s *RuntimeRolloutService) reconcileUpgradingRow(
@@ -774,18 +1106,26 @@ func (s *RuntimeRolloutService) reconcileUpgradingRow(
 	tr sqlc.RuntimeRolloutInstance,
 	inst sqlc.AgentInstance,
 ) (sqlc.RuntimeRolloutInstance, bool, error) {
-	var opStatus, opErrorCode string
-	if tr.OperationID.Valid {
-		op, err := q.GetOperation(ctx, sqlc.GetOperationParams{TenantID: tr.TenantID, ID: tr.OperationID.String})
-		if err != nil && !errors.Is(err, pgx.ErrNoRows) {
+	op, err := lifecycle.RolloutRestartOperation(ctx, q, tr)
+	if err != nil {
+		return tr, false, err
+	}
+	recoverable := op.Status == lifecycle.OpStatusFailed && op.AppliedRolloutID.Valid && waitingImageAttrOK(r.ID, tr, inst)
+	if (op.Status == lifecycle.OpStatusSucceeded || recoverable) && isTransientInstanceState(inst.State) {
+		return tr, false, nil
+	}
+	var recoveryID pgtype.Text
+	if recoverable {
+		op, err = rolloutRecovery(ctx, q, op, tr)
+		if err != nil {
 			return tr, false, err
 		}
-		if err == nil {
-			opStatus, opErrorCode = op.Status, op.ErrorCode
+		if op.Status == lifecycle.OpStatusSucceeded {
+			recoveryID = text(op.ID)
 		}
 	}
 	imgReady := true
-	if opStatus == lifecycle.OpStatusSucceeded && inst.RuntimeVersionID != r.RuntimeVersionID && inst.CustomImageID.Valid {
+	if op.Status == lifecycle.OpStatusSucceeded && inst.RuntimeVersionID != r.RuntimeVersionID && inst.CustomImageID.Valid {
 		img, err := q.GetCustomImage(ctx, sqlc.GetCustomImageParams{TenantID: inst.TenantID, ID: inst.CustomImageID.String})
 		if errors.Is(err, pgx.ErrNoRows) {
 			imgReady = false
@@ -799,9 +1139,21 @@ func (s *RuntimeRolloutService) reconcileUpgradingRow(
 			imgReady = ok
 		}
 	}
+	stale := rolloutSandboxStale(inst)
+	if op.Status == lifecycle.OpStatusSucceeded {
+		if op.AppliedRolloutID.Valid || recoveryID.Valid {
+			stale = stale || !rolloutEnsureOperation(op, tr) || !op.EnsureDispatched
+		} else if !stale && rolloutSandboxPresent(inst) && inst.LastEnsureOpID != tr.OperationID {
+			executor, err := rolloutLastEnsure(ctx, q, inst, tr)
+			if err != nil {
+				return tr, false, err
+			}
+			stale = executor.ID != op.ID
+		}
+	}
 	dec := evaluateUpgradingTransition(upgradingEvalInput{
-		OpStatus:                 opStatus,
-		OpErrorCode:              opErrorCode,
+		OpStatus:                 op.Status,
+		OpErrorCode:              op.ErrorCode,
 		RolloutID:                r.ID,
 		TargetRuntimeID:          r.RuntimeVersionID,
 		AppliedMutationSeq:       tr.AppliedMutationSeq,
@@ -810,7 +1162,10 @@ func (s *RuntimeRolloutService) reconcileUpgradingRow(
 		InstanceHasPendingImage:  hasPendingImage(inst.PendingImage),
 		InstanceRuntimeID:        inst.RuntimeVersionID,
 		InstancePendingRuntimeID: inst.PendingRuntimeVersionID.String,
+		InstanceSandboxStale:     stale,
+		HasExecutionHistory:      rolloutHasExecutionHistory(inst),
 		ImageReady:               imgReady,
+		KeepRegisteredPending:    (r.Status == "paused" || r.Status == "cancelled") && r.RollbackStatus == "",
 	})
 	if dec.Keep {
 		return tr, true, nil
@@ -824,50 +1179,30 @@ func (s *RuntimeRolloutService) reconcileUpgradingRow(
 		if err != nil {
 			return tr, false, err
 		}
-		if err := q.UpdateRuntimeRolloutInstanceStateAndSeq(ctx, sqlc.UpdateRuntimeRolloutInstanceStateAndSeqParams{
-			TenantID:           tr.TenantID,
-			RolloutID:          tr.RolloutID,
-			InstanceID:         tr.InstanceID,
-			Status:             dec.NextStatus,
-			OperationID:        pgtype.Text{},
-			AppliedMutationSeq: updatedInst.RuntimeVersionMutationSeq,
-		}); err != nil {
-			return tr, false, err
-		}
-		tr.Status = dec.NextStatus
-		tr.OperationID = pgtype.Text{}
 		tr.AppliedMutationSeq = updatedInst.RuntimeVersionMutationSeq
-		return tr, false, nil
 	}
 	if dec.NextStatus == "superseded" {
-		if err := q.MarkRuntimeRolloutInstanceSuperseded(ctx, sqlc.MarkRuntimeRolloutInstanceSupersededParams{
-			TenantID:   tr.TenantID,
-			RolloutID:  tr.RolloutID,
-			InstanceID: tr.InstanceID,
-		}); err != nil {
+		err = s.supersedeInstance(ctx, q, &tr, "rollout_ownership_changed")
+		return tr, false, err
+	}
+	if dec.NextStatus == "failed" && (r.Status == "active" || r.Status == "paused") && r.RollbackStatus == "" && pendingAttrOK(r.ID, r.RuntimeVersionID, tr, inst) {
+		active, err := q.GetActiveOperation(ctx, sqlc.GetActiveOperationParams{TenantID: inst.TenantID, InstanceID: inst.ID})
+		if err != nil && !errors.Is(err, pgx.ErrNoRows) {
 			return tr, false, err
 		}
-		tr.Status = "superseded"
-		tr.OperationID = pgtype.Text{}
-		return tr, false, nil
+		if errors.Is(err, pgx.ErrNoRows) || (op.Status == lifecycle.OpStatusFailed && active.ID != op.ID) {
+			err = s.clearFailedForwardPending(ctx, q, r, &tr)
+			return tr, false, err
+		}
 	}
 	opID := tr.OperationID
 	if dec.ClearOperationID {
 		opID = pgtype.Text{}
+	} else if dec.NextStatus == "applied" && recoveryID.Valid {
+		opID = recoveryID
 	}
-	if err := q.UpdateRuntimeRolloutInstanceStateAndSeq(ctx, sqlc.UpdateRuntimeRolloutInstanceStateAndSeqParams{
-		TenantID:           tr.TenantID,
-		RolloutID:          tr.RolloutID,
-		InstanceID:         tr.InstanceID,
-		Status:             dec.NextStatus,
-		OperationID:        opID,
-		AppliedMutationSeq: tr.AppliedMutationSeq,
-	}); err != nil {
-		return tr, false, err
-	}
-	tr.Status = dec.NextStatus
-	tr.OperationID = opID
-	return tr, false, nil
+	err = lifecycle.UpdateForwardRolloutProgress(ctx, q, s.audit, &tr, dec.NextStatus, "restart_result", opID, recoveryID)
+	return tr, false, err
 }
 
 func (s *RuntimeRolloutService) reconcileNonUpgradingRow(
@@ -877,99 +1212,128 @@ func (s *RuntimeRolloutService) reconcileNonUpgradingRow(
 	tr sqlc.RuntimeRolloutInstance,
 	inst sqlc.AgentInstance,
 ) error {
-	switch evaluateTrackedNonUpgrading(r.ID, r.RuntimeVersionID, tr, inst) {
-	case nonUpgradingApplied:
-		return q.UpdateRuntimeRolloutInstanceStateAndSeq(ctx, sqlc.UpdateRuntimeRolloutInstanceStateAndSeqParams{
-			TenantID:           tr.TenantID,
-			RolloutID:          tr.RolloutID,
-			InstanceID:         tr.InstanceID,
-			Status:             "applied",
-			OperationID:        tr.OperationID,
-			AppliedMutationSeq: tr.AppliedMutationSeq,
-		})
+	action := evaluateTrackedNonUpgrading(r.ID, r.RuntimeVersionID, tr, inst)
+	switch action {
+	case nonUpgradingApplied, nonUpgradingFailed:
+		op, err := appliedRolloutOperation(ctx, q, inst, tr)
+		if err != nil {
+			return err
+		}
+		applied := action == nonUpgradingApplied
+		if op.ID != "" {
+			op, err = rolloutRecovery(ctx, q, op, tr)
+			applied = rolloutEnsureOperation(op, tr) && op.EnsureDispatched && !rolloutSandboxStale(inst)
+		} else if inst.State == string(domain.StateFailed) {
+			op, err = rolloutFailedOperation(ctx, q, inst, tr)
+		} else {
+			op, err = rolloutLastEnsure(ctx, q, inst, tr)
+		}
+		if err != nil {
+			return err
+		}
+		offline := op.ID == "" && !rolloutHasExecutionHistory(inst)
+		if applied && (offline || op.Status == lifecycle.OpStatusSucceeded) {
+			return lifecycle.UpdateForwardRolloutProgress(ctx, q, s.audit, &tr, "applied", "runtime_applied", tr.OperationID, optText(op.ID))
+		}
+		return lifecycle.UpdateForwardRolloutProgress(ctx, q, s.audit, &tr, "failed", "runtime_apply_failed", pgtype.Text{}, optText(op.ID))
 	case nonUpgradingSuperseded:
-		return q.MarkRuntimeRolloutInstanceSuperseded(ctx, sqlc.MarkRuntimeRolloutInstanceSupersededParams{
-			TenantID:   tr.TenantID,
-			RolloutID:  tr.RolloutID,
-			InstanceID: tr.InstanceID,
-		})
+		return s.supersedeInstance(ctx, q, &tr, "rollout_ownership_changed")
 	default:
 		return nil
 	}
 }
 
-func (s *RuntimeRolloutService) refresh(ctx context.Context, id string, now time.Time) error {
-	return s.store.WithScope(ctx, store.Scope{Platform: true}, func(q *sqlc.Queries) error {
+func (s *RuntimeRolloutService) reconcileForwardRows(ctx context.Context, q *sqlc.Queries, r sqlc.RuntimeRollout, cancelling bool) error {
+	rows, err := q.ListForwardRolloutChanges(ctx, sqlc.ListForwardRolloutChangesParams{
+		RolloutID: r.ID, TargetRuntime: text(r.RuntimeVersionID), Paused: r.Status == "paused", Cancelling: cancelling,
+	})
+	if err != nil {
+		return err
+	}
+	for _, tr := range rows {
+		inst, err := q.LockInstance(ctx, sqlc.LockInstanceParams{TenantID: tr.TenantID, ID: tr.InstanceID})
+		if errors.Is(err, pgx.ErrNoRows) {
+			if err := s.supersedeInstance(ctx, q, &tr, "instance_purged"); err != nil {
+				return err
+			}
+			continue
+		}
+		if err != nil {
+			return err
+		}
+		switch tr.Status {
+		case "failed":
+			if pendingAttrOK(r.ID, r.RuntimeVersionID, tr, inst) {
+				err = s.clearFailedForwardPending(ctx, q, r, &tr)
+			}
+		case "upgrading":
+			_, _, err = s.reconcileUpgradingRow(ctx, q, r, tr, inst)
+		default:
+			err = s.reconcileNonUpgradingRow(ctx, q, r, tr, inst)
+		}
+		if err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+func (s *RuntimeRolloutService) refresh(ctx context.Context, id string, now time.Time) (bool, error) {
+	active := false
+	err := s.store.WithScope(ctx, store.Scope{Platform: true}, func(q *sqlc.Queries) error {
 		r, err := q.LockRuntimeRollout(ctx, id)
-		if err != nil {
+		if err != nil || r.RollbackStatus != "" {
 			return err
 		}
-		rows, err := q.ListRuntimeRolloutInstancesForRollout(ctx, sqlc.ListRuntimeRolloutInstancesForRolloutParams{RolloutID: r.ID})
-		if err != nil {
-			return err
+		if r.Status == "paused" {
+			return s.reconcileForwardRows(ctx, q, r, false)
 		}
-		for _, tr := range rows {
-			if tr.Status != "upgrading" && tr.Status != "waiting_image" && tr.Status != "pending" {
-				continue
-			}
-			inst, err := q.LockInstance(ctx, sqlc.LockInstanceParams{TenantID: tr.TenantID, ID: tr.InstanceID})
-			if errors.Is(err, pgx.ErrNoRows) {
-				if merr := q.MarkRuntimeRolloutInstanceSuperseded(ctx, sqlc.MarkRuntimeRolloutInstanceSupersededParams{
-					TenantID:   tr.TenantID,
-					RolloutID:  tr.RolloutID,
-					InstanceID: tr.InstanceID,
-				}); merr != nil {
-					return merr
-				}
-				continue
-			}
-			if err != nil {
-				return err
-			}
-			if tr.Status == "upgrading" {
-				if _, _, err := s.reconcileUpgradingRow(ctx, q, r, tr, inst); err != nil {
-					return err
-				}
-				continue
-			}
-			if err := s.reconcileNonUpgradingRow(ctx, q, r, tr, inst); err != nil {
-				return err
-			}
-		}
-		if r.Status != "active" || r.RollbackStatus != "" {
+		if r.Status != "active" {
 			return nil
+		}
+		target, err := q.GetRuntimeVersionByID(ctx, r.RuntimeVersionID)
+		if err != nil {
+			return err
+		}
+		if reason := forwardRolloutPauseReason(r, target); reason != "" {
+			r.Status = "paused"
+			if err := s.reconcileForwardRows(ctx, q, r, false); err != nil {
+				return err
+			}
+			return s.pauseRollout(ctx, q, r, reason, now)
+		}
+		if err := s.reconcileForwardRows(ctx, q, r, false); err != nil {
+			return err
 		}
 		v, err := s.view(ctx, q, r)
 		if err != nil {
 			return err
 		}
-		target, err := q.GetRuntimeVersion(ctx, r.RuntimeVersionID)
+		if r.Strategy == "canary" && domain.RuntimeRolloutAutoPause(v.Progress.Applied, v.Progress.Failed, r.FailureThresholdPercent) {
+			return s.pauseRollout(ctx, q, r, "failure_threshold_exceeded", now)
+		}
+		if (r.Strategy == "canary" && r.CanaryPercent < 100) || v.RemainingEligible != 0 || v.Progress.Pending != 0 || v.Progress.WaitingImage != 0 || v.Progress.Upgrading != 0 {
+			active = true
+			return nil
+		}
+		r, err = q.ChangeRuntimeRollout(ctx, sqlc.ChangeRuntimeRolloutParams{ID: r.ID, Status: "completed", CanaryPercent: r.CanaryPercent})
 		if err != nil {
 			return err
 		}
-		action := ""
-		switch {
-		case target.Status == domain.RuntimeBlocked:
-			r.Status, r.PauseReason, action = "paused", "target_runtime_blocked", "autoPauseRuntimeRollout"
-		case r.Strategy == "canary" && domain.RuntimeRolloutAutoPause(v.Progress.Applied, v.Progress.Failed, r.FailureThresholdPercent):
-			r.Status, r.PauseReason, action = "paused", "failure_threshold_exceeded", "autoPauseRuntimeRollout"
-		case (r.Strategy != "canary" || r.CanaryPercent == 100) && v.RemainingEligible == 0 && v.Progress.Pending == 0 && v.Progress.WaitingImage == 0 && v.Progress.Upgrading == 0:
-			r.Status, action = "completed", "completeRuntimeRollout"
-		}
-		if action == "" {
-			return nil
-		}
-		if _, err := q.ChangeRuntimeRollout(ctx, sqlc.ChangeRuntimeRolloutParams{ID: r.ID, Status: r.Status, PauseReason: r.PauseReason, CanaryPercent: r.CanaryPercent}); err != nil {
-			return err
-		}
-		if err := s.record(ctx, q, r, action, true); err != nil {
-			return err
-		}
-		if r.Status == "paused" {
-			return s.notifyRolloutPaused(ctx, q, r, now)
-		}
-		return nil
+		return s.record(ctx, q, r, "completeRuntimeRollout", true)
 	})
+	return active, err
+}
+
+func (s *RuntimeRolloutService) pauseRollout(ctx context.Context, q *sqlc.Queries, r sqlc.RuntimeRollout, reason string, now time.Time) error {
+	paused, err := q.ChangeRuntimeRollout(ctx, sqlc.ChangeRuntimeRolloutParams{ID: r.ID, Status: "paused", PauseReason: reason, CanaryPercent: r.CanaryPercent})
+	if err != nil {
+		return err
+	}
+	if err := s.record(ctx, q, paused, "autoPauseRuntimeRollout", true); err != nil {
+		return err
+	}
+	return s.notifyRolloutPaused(ctx, q, paused, now)
 }
 
 func (s *RuntimeRolloutService) advance(ctx context.Context, rollout sqlc.RuntimeRollout, candidate sqlc.AgentInstance, now time.Time) error {
@@ -1003,6 +1367,13 @@ func (s *RuntimeRolloutService) advance(ctx context.Context, rollout sqlc.Runtim
 		if err != nil {
 			return err
 		}
+		target, err := q.GetRuntimeVersionByID(ctx, r.RuntimeVersionID)
+		if err != nil {
+			return err
+		}
+		if forwardRolloutPauseReason(r, target) != "" {
+			return nil
+		}
 		tracked, err := q.GetRuntimeRolloutInstance(ctx, sqlc.GetRuntimeRolloutInstanceParams{TenantID: inst.TenantID, RolloutID: r.ID, InstanceID: inst.ID})
 		if err != nil && !errors.Is(err, pgx.ErrNoRows) {
 			return err
@@ -1011,65 +1382,98 @@ func (s *RuntimeRolloutService) advance(ctx context.Context, rollout sqlc.Runtim
 		if err == nil {
 			trackedPtr = &tracked
 		}
-		act := evaluateRolloutCandidate(r, inst, trackedPtr)
+		act, err := rolloutCandidate(ctx, q, r, inst, trackedPtr)
+		if err != nil {
+			return err
+		}
 		switch act {
-		case candidateSkip:
+		case candidateSkip, candidateWaitOperation:
 			return nil
-		case candidateMarkApplied:
-			return q.UpdateRuntimeRolloutInstanceStateAndSeq(ctx, sqlc.UpdateRuntimeRolloutInstanceStateAndSeqParams{
-				TenantID:           inst.TenantID,
-				RolloutID:          r.ID,
-				InstanceID:         inst.ID,
-				Status:             "applied",
-				OperationID:        tracked.OperationID,
-				AppliedMutationSeq: tracked.AppliedMutationSeq,
-			})
-		case candidateMarkSuper:
-			return q.MarkRuntimeRolloutInstanceSuperseded(ctx, sqlc.MarkRuntimeRolloutInstanceSupersededParams{
-				TenantID:   inst.TenantID,
-				RolloutID:  r.ID,
-				InstanceID: inst.ID,
-			})
-		case candidateAdmit:
-			targetRV, rvErr := q.GetRuntimeVersionByID(ctx, r.RuntimeVersionID)
-			if rvErr != nil && !errors.Is(rvErr, pgx.ErrNoRows) {
-				return rvErr
-			}
-			if rvErr == nil {
-				compat, cerr := checkInstanceRuntimeMigrationCompatibility(ctx, q, inst, targetRV)
-				if cerr != nil {
-					return cerr
-				}
-				if !compat.Compatible {
-					if err := q.TrackRuntimeRolloutInstanceWithSnapshot(ctx, sqlc.TrackRuntimeRolloutInstanceWithSnapshotParams{
-						TenantID:                   inst.TenantID,
-						RolloutID:                  r.ID,
-						InstanceID:                 inst.ID,
-						Status:                     "superseded",
-						PreviousRuntimeVersionID:   text(inst.RuntimeVersionID),
-						PreviousImage:              inst.Image,
-						PreviousCustomImageID:      inst.CustomImageID,
-						PreviousCustomImageBuildID: inst.CustomImageBuildID,
-						AppliedMutationSeq:         inst.RuntimeVersionMutationSeq,
-					}); err != nil {
+		case candidateMarkApplied, candidateMarkSuper:
+			return s.reconcileNonUpgradingRow(ctx, q, r, tracked, inst)
+		}
+		compat, err := checkInstanceRuntimeMigrationCompatibility(ctx, q, inst, target)
+		if err != nil {
+			return err
+		}
+		if !compat.Compatible {
+			if act == candidateAdmit {
+				err = q.TrackRuntimeRolloutInstanceWithSnapshot(ctx, sqlc.TrackRuntimeRolloutInstanceWithSnapshotParams{
+					TenantID: inst.TenantID, RolloutID: r.ID, InstanceID: inst.ID, Status: "superseded",
+					PreviousRuntimeVersionID: text(inst.RuntimeVersionID), PreviousImage: inst.Image,
+					PreviousCustomImageID: inst.CustomImageID, PreviousCustomImageBuildID: inst.CustomImageBuildID,
+					AppliedMutationSeq: inst.RuntimeVersionMutationSeq,
+				})
+			} else {
+				if act == candidateContinue && pendingAttrOK(r.ID, r.RuntimeVersionID, tracked, inst) {
+					if _, err := q.SetPendingRuntime(ctx, sqlc.SetPendingRuntimeParams{TenantID: inst.TenantID, ID: inst.ID}); err != nil {
 						return err
 					}
-					return s.audit.Record(ctx, q, audit.Entry{
-						TenantID: inst.TenantID, ActorType: audit.ActorSystem, ActorID: "system", Action: "skipIncompatibleRuntimeRolloutInstance", ResourceType: "instance", ResourceID: inst.ID,
-						Params: map[string]any{"rollout_id": r.ID, "runtime_version_id": r.RuntimeVersionID, "reason": compat.Reason, "unknown_migrations": compat.Unknown},
-					})
+				}
+				err = s.supersedeInstance(ctx, q, &tracked, "incompatible_migrations")
+			}
+			if err != nil {
+				return err
+			}
+			return s.audit.Record(ctx, q, audit.Entry{
+				TenantID: inst.TenantID, ActorType: audit.ActorSystem, ActorID: "system", Action: "skipIncompatibleRuntimeRolloutInstance", ResourceType: "instance", ResourceID: inst.ID,
+				Params: map[string]any{"rollout_id": r.ID, "runtime_version_id": r.RuntimeVersionID, "reason": compat.Reason, "unknown_migrations": compat.Unknown},
+			})
+		}
+		switch act {
+		case candidateContinue:
+			if inst.CustomImageID.Valid {
+				ready, err := s.imageReady(ctx, q, inst, r.RuntimeVersionID, false, time.Time{}, now)
+				if err != nil || !ready {
+					return err
+				}
+			}
+		case candidateAdmit:
+			carryPending := false
+			if inst.PendingRuntimeVersionID.Valid {
+				if _, err := q.GetActiveOperation(ctx, sqlc.GetActiveOperationParams{TenantID: inst.TenantID, InstanceID: inst.ID}); !errors.Is(err, pgx.ErrNoRows) {
+					return err
+				}
+				owner, err := q.GetPendingRolloutForShare(ctx, sqlc.GetPendingRolloutForShareParams{
+					TenantID: inst.TenantID, InstanceID: inst.ID, RolloutID: inst.LastRuntimeRolloutID,
+				})
+				if errors.Is(err, pgx.ErrNoRows) {
+					return nil
+				}
+				if err != nil {
+					return err
+				}
+				if owner.Status != "cancelled" || owner.RollbackStatus != "" {
+					return nil
+				}
+				carryPending = owner.RuntimeVersionID == r.RuntimeVersionID && runtimeRolloutMetadataCurrent(owner, target)
+				previous, err := q.GetRuntimeRolloutInstance(ctx, sqlc.GetRuntimeRolloutInstanceParams{
+					TenantID: inst.TenantID, InstanceID: inst.ID, RolloutID: owner.ID,
+				})
+				if err != nil {
+					return err
+				}
+				if err := s.supersedeInstance(ctx, q, &previous, "rollout_replaced"); err != nil {
+					return err
+				}
+				if !carryPending {
+					inst, err = q.SetPendingRuntime(ctx, sqlc.SetPendingRuntimeParams{TenantID: inst.TenantID, ID: inst.ID})
+					if err != nil {
+						return err
+					}
 				}
 			}
 			prevRuntimeID := inst.RuntimeVersionID
 			prevImage := inst.Image
 			prevCustomImageID := inst.CustomImageID
 			prevCustomImageBuildID := inst.CustomImageBuildID
+			ready := true
 			if inst.CustomImageID.Valid {
-				ready, err := s.imageReady(ctx, q, inst, r.RuntimeVersionID, false, time.Time{}, now)
+				ready, err = s.imageReady(ctx, q, inst, r.RuntimeVersionID, false, time.Time{}, now)
 				if err != nil {
 					return err
 				}
-				if !ready {
+				if !ready && !carryPending {
 					inst, err = q.SetRolloutWaitingAttribution(ctx, sqlc.SetRolloutWaitingAttributionParams{
 						TenantID:  inst.TenantID,
 						ID:        inst.ID,
@@ -1125,30 +1529,10 @@ func (s *RuntimeRolloutService) advance(ctx context.Context, rollout sqlc.Runtim
 			}); err != nil {
 				return err
 			}
+			if !ready {
+				return nil
+			}
 		case candidateWaitImage:
-			targetRV, rvErr := q.GetRuntimeVersionByID(ctx, r.RuntimeVersionID)
-			if rvErr != nil && !errors.Is(rvErr, pgx.ErrNoRows) {
-				return rvErr
-			}
-			if rvErr == nil {
-				compat, cerr := checkInstanceRuntimeMigrationCompatibility(ctx, q, inst, targetRV)
-				if cerr != nil {
-					return cerr
-				}
-				if !compat.Compatible {
-					if err := q.MarkRuntimeRolloutInstanceSuperseded(ctx, sqlc.MarkRuntimeRolloutInstanceSupersededParams{
-						TenantID:   inst.TenantID,
-						RolloutID:  r.ID,
-						InstanceID: inst.ID,
-					}); err != nil {
-						return err
-					}
-					return s.audit.Record(ctx, q, audit.Entry{
-						TenantID: inst.TenantID, ActorType: audit.ActorSystem, ActorID: "system", Action: "skipIncompatibleRuntimeRolloutInstance", ResourceType: "instance", ResourceID: inst.ID,
-						Params: map[string]any{"rollout_id": r.ID, "runtime_version_id": r.RuntimeVersionID, "reason": compat.Reason, "unknown_migrations": compat.Unknown},
-					})
-				}
-			}
 			if inst.CustomImageID.Valid {
 				ready, err := s.imageReady(ctx, q, inst, r.RuntimeVersionID, false, time.Time{}, now)
 				if err != nil {
@@ -1167,14 +1551,8 @@ func (s *RuntimeRolloutService) advance(ctx context.Context, rollout sqlc.Runtim
 			if err != nil {
 				return err
 			}
-			if err := q.UpdateRuntimeRolloutInstanceStateAndSeq(ctx, sqlc.UpdateRuntimeRolloutInstanceStateAndSeqParams{
-				TenantID:           inst.TenantID,
-				RolloutID:          r.ID,
-				InstanceID:         inst.ID,
-				Status:             "pending",
-				OperationID:        pgtype.Text{},
-				AppliedMutationSeq: inst.RuntimeVersionMutationSeq,
-			}); err != nil {
+			tracked.AppliedMutationSeq = inst.RuntimeVersionMutationSeq
+			if err := lifecycle.UpdateForwardRolloutProgress(ctx, q, s.audit, &tracked, "pending", "image_ready", pgtype.Text{}, pgtype.Text{}); err != nil {
 				return err
 			}
 			if err := s.audit.Record(ctx, q, audit.Entry{
@@ -1182,38 +1560,6 @@ func (s *RuntimeRolloutService) advance(ctx context.Context, rollout sqlc.Runtim
 				Params: map[string]any{"rollout_id": r.ID, "runtime_version_id": r.RuntimeVersionID},
 			}); err != nil {
 				return err
-			}
-		case candidateContinue:
-			targetRV, rvErr := q.GetRuntimeVersionByID(ctx, r.RuntimeVersionID)
-			if rvErr != nil && !errors.Is(rvErr, pgx.ErrNoRows) {
-				return rvErr
-			}
-			if rvErr == nil {
-				compat, cerr := checkInstanceRuntimeMigrationCompatibility(ctx, q, inst, targetRV)
-				if cerr != nil {
-					return cerr
-				}
-				if !compat.Compatible {
-					if inst.PendingRuntimeVersionID.Valid && inst.PendingRuntimeVersionID.String == r.RuntimeVersionID && inst.LastRuntimeRolloutID == r.ID {
-						if _, perr := q.SetPendingRuntime(ctx, sqlc.SetPendingRuntimeParams{
-							TenantID: inst.TenantID,
-							ID:       inst.ID,
-						}); perr != nil {
-							return perr
-						}
-					}
-					if err := q.MarkRuntimeRolloutInstanceSuperseded(ctx, sqlc.MarkRuntimeRolloutInstanceSupersededParams{
-						TenantID:   inst.TenantID,
-						RolloutID:  r.ID,
-						InstanceID: inst.ID,
-					}); err != nil {
-						return err
-					}
-					return s.audit.Record(ctx, q, audit.Entry{
-						TenantID: inst.TenantID, ActorType: audit.ActorSystem, ActorID: "system", Action: "skipIncompatibleRuntimeRolloutInstance", ResourceType: "instance", ResourceID: inst.ID,
-						Params: map[string]any{"rollout_id": r.ID, "runtime_version_id": r.RuntimeVersionID, "reason": compat.Reason, "unknown_migrations": compat.Unknown},
-					})
-				}
 			}
 		}
 		restart := r.Strategy == "when_idle" || r.Strategy == "canary"
@@ -1239,7 +1585,13 @@ func (s *RuntimeRolloutService) advance(ctx context.Context, rollout sqlc.Runtim
 		if err := claimIdleRestartHolder(ctx, q, inst.TenantID, permit.holder, op.ID); err != nil {
 			return err
 		}
-		if err := q.MarkRuntimeRolloutUpgrading(ctx, sqlc.MarkRuntimeRolloutUpgradingParams{TenantID: inst.TenantID, RolloutID: r.ID, InstanceID: inst.ID, OperationID: text(op.ID)}); err != nil {
+		upgrading, err := q.MarkRuntimeRolloutUpgrading(ctx, sqlc.MarkRuntimeRolloutUpgradingParams{
+			TenantID: inst.TenantID, RolloutID: r.ID, InstanceID: inst.ID, OperationID: text(op.ID),
+		})
+		if err != nil {
+			return err
+		}
+		if err := lifecycle.RecordRolloutTransition(ctx, q, s.audit, upgrading, "forward", "pending", upgrading.Status, "restart_dispatched", upgrading.OperationID); err != nil {
 			return err
 		}
 		attemptedOpID = op.ID
@@ -1344,6 +1696,9 @@ func evaluateRollbackInstance(in rollbackEvalInput) rollbackEvalDecision {
 		}
 	}
 	if in.Tracked.PreviousRuntimeVersionID.String == in.Instance.RuntimeVersionID {
+		if rolloutSandboxStale(in.Instance) {
+			return rollbackEvalDecision{NextState: domain.RuntimeRolloutRollbackStateFailed, Reason: "sandbox_rebuild_required"}
+		}
 		return rollbackEvalDecision{
 			NextState: domain.RuntimeRolloutRollbackStateSkippedNotApplied,
 			Reason:    "already_on_previous_runtime",
@@ -1356,7 +1711,7 @@ func evaluateRollbackInstance(in rollbackEvalInput) rollbackEvalDecision {
 			Reason:    "instance_" + in.Instance.State,
 		}
 	}
-	if !in.PrevRuntimeFound || in.PrevRuntimeStatus == domain.RuntimeBlocked {
+	if !in.PrevRuntimeFound || (in.PrevRuntimeStatus != domain.RuntimePublished && in.PrevRuntimeStatus != domain.RuntimeDeprecated) {
 		return rollbackEvalDecision{
 			NextState: domain.RuntimeRolloutRollbackStateSkippedIncompatible,
 			Reason:    "previous_runtime_unavailable",
@@ -1428,7 +1783,15 @@ func rollbackFinished(summary RuntimeRolloutRollbackSummary, activeRolloutOps in
 		activeRolloutOps == 0
 }
 
-func (s *RuntimeRolloutService) sweepRollbacks(ctx context.Context, _ time.Time) error {
+func rolloutRecoveryExpired(r sqlc.RuntimeRollout, now time.Time) bool {
+	start := r.RolledBackAt
+	if !start.Valid {
+		start = r.CreatedAt
+	}
+	return !start.Valid || !now.Before(start.Time.Add(runtimeRolloutRecoveryTimeout))
+}
+
+func (s *RuntimeRolloutService) sweepRollbacks(ctx context.Context, now time.Time) error {
 	var rollouts []sqlc.RuntimeRollout
 	if err := s.store.WithScope(ctx, store.Scope{Platform: true}, func(q *sqlc.Queries) error {
 		var err error
@@ -1456,7 +1819,7 @@ func (s *RuntimeRolloutService) sweepRollbacks(ctx context.Context, _ time.Time)
 			if isTerminalRollbackState(tr.RollbackState) {
 				continue
 			}
-			if err := s.advanceRollbackInstance(ctx, r.ID, tr.TenantID, tr.InstanceID); err != nil {
+			if err := s.advanceRollbackInstance(ctx, r.ID, tr.TenantID, tr.InstanceID, now); err != nil {
 				return fmt.Errorf("advance rollback rollout %s instance %s: %w", r.ID, tr.InstanceID, err)
 			}
 		}
@@ -1467,8 +1830,8 @@ func (s *RuntimeRolloutService) sweepRollbacks(ctx context.Context, _ time.Time)
 	return nil
 }
 
-func (s *RuntimeRolloutService) advanceRollbackInstance(ctx context.Context, rolloutID, tenantID, instanceID string) error {
-	return s.store.WithScopeTx(ctx, store.Scope{Platform: true}, func(q *sqlc.Queries, tx pgx.Tx) error {
+func (s *RuntimeRolloutService) advanceRollbackInstance(ctx context.Context, rolloutID, tenantID, instanceID string, now time.Time) error {
+	err := s.store.WithScopeTx(ctx, store.Scope{Platform: true}, func(q *sqlc.Queries, tx pgx.Tx) error {
 		r, err := q.LockRuntimeRollout(ctx, rolloutID)
 		if errors.Is(err, pgx.ErrNoRows) || (err == nil && r.RollbackStatus != domain.RuntimeRolloutRollbackRollingBack) {
 			return nil
@@ -1494,7 +1857,7 @@ func (s *RuntimeRolloutService) advanceRollbackInstance(ctx context.Context, rol
 		}
 
 		if tr.RollbackState == domain.RuntimeRolloutRollbackStateRollingBack {
-			return s.reconcileRollingBackInstance(ctx, q, tr, instFound, inst)
+			return s.reconcileRollingBackInstance(ctx, q, tr, instFound, inst, rolloutRecoveryExpired(r, now))
 		}
 
 		activeRolloutOpInFlight := false
@@ -1507,13 +1870,15 @@ func (s *RuntimeRolloutService) advanceRollbackInstance(ctx context.Context, rol
 			activeRolloutOpInFlight = stillRunning
 		}
 
-		hasActiveInstanceOp := false
-		if instFound && !activeRolloutOpInFlight {
-			if _, aerr := q.GetActiveOperation(ctx, sqlc.GetActiveOperationParams{TenantID: inst.TenantID, InstanceID: inst.ID}); aerr == nil {
-				hasActiveInstanceOp = true
-			} else if !errors.Is(aerr, pgx.ErrNoRows) {
+		var blockingOp pgtype.Text
+		if activeRolloutOpInFlight {
+			blockingOp = tr.OperationID
+		} else if instFound {
+			active, aerr := q.GetActiveOperation(ctx, sqlc.GetActiveOperationParams{TenantID: inst.TenantID, InstanceID: inst.ID})
+			if aerr != nil && !errors.Is(aerr, pgx.ErrNoRows) {
 				return aerr
 			}
+			blockingOp = optText(active.ID)
 		}
 
 		var (
@@ -1522,10 +1887,11 @@ func (s *RuntimeRolloutService) advanceRollbackInstance(ctx context.Context, rol
 			compat          = runtimeMigrationCompatResult{Compatible: true}
 			prevBuildUsable bool
 		)
-		if instFound && !activeRolloutOpInFlight && !hasActiveInstanceOp && tr.PreviousRuntimeVersionID.Valid && tr.PreviousRuntimeVersionID.String != "" {
-			prevRV, perr := q.GetRuntimeVersionByID(ctx, tr.PreviousRuntimeVersionID.String)
+		if instFound && !blockingOp.Valid && tr.PreviousRuntimeVersionID.Valid && tr.PreviousRuntimeVersionID.String != "" {
+			prevRV, perr := q.LockRuntimeVersionByID(ctx, tr.PreviousRuntimeVersionID.String)
 			if perr == nil {
-				prevFound = true
+				prevFound = tr.PreviousImage != "" && ((tr.PreviousCustomImageID.Valid && tr.PreviousCustomImageID.String != "") ||
+					(!tr.PreviousCustomImageID.Valid && !tr.PreviousCustomImageBuildID.Valid && tr.PreviousImage == prevRV.ImageRef))
 				prevStatus = prevRV.Status
 				compat, err = checkInstanceRuntimeMigrationCompatibility(ctx, q, inst, prevRV)
 				if err != nil {
@@ -1548,13 +1914,19 @@ func (s *RuntimeRolloutService) advanceRollbackInstance(ctx context.Context, rol
 			Tracked:                 tr,
 			InstanceFound:           instFound,
 			Instance:                inst,
-			HasActiveInstanceOp:     hasActiveInstanceOp,
+			HasActiveInstanceOp:     blockingOp.Valid && !activeRolloutOpInFlight,
 			ActiveRolloutOpInFlight: activeRolloutOpInFlight,
 			PrevRuntimeFound:        prevFound,
 			PrevRuntimeStatus:       prevStatus,
 			MigrationCompat:         compat,
 			PrevCustomBuildUsable:   prevBuildUsable,
 		})
+		if dec.NextState == domain.RuntimeRolloutRollbackStateWaitingActiveOp {
+			if rolloutRecoveryExpired(r, now) {
+				return s.writeRollbackProgress(ctx, q, &tr, domain.RuntimeRolloutRollbackStateFailed, "operation_timeout_manual_recovery", pgtype.Text{}, blockingOp)
+			}
+			return s.writeRollbackProgress(ctx, q, &tr, dec.NextState, dec.Reason, pgtype.Text{}, blockingOp)
+		}
 		if !dec.ExecuteRollback {
 			if dec.ClearRolloutPending {
 				if _, perr := q.SetPendingRuntime(ctx, sqlc.SetPendingRuntimeParams{
@@ -1564,22 +1936,34 @@ func (s *RuntimeRolloutService) advanceRollbackInstance(ctx context.Context, rol
 					return perr
 				}
 			}
-			return q.UpdateRuntimeRolloutInstanceRollback(ctx, sqlc.UpdateRuntimeRolloutInstanceRollbackParams{
-				TenantID:       tr.TenantID,
-				RolloutID:      tr.RolloutID,
-				InstanceID:     tr.InstanceID,
-				RollbackState:  dec.NextState,
-				RollbackReason: dec.Reason,
-			})
+			return s.updateRollbackProgress(ctx, q, &tr, dec.NextState, dec.Reason, pgtype.Text{})
+		}
+		_, recoveryErr := q.GetInstanceRecovery(ctx, sqlc.GetInstanceRecoveryParams{TenantID: inst.TenantID, InstanceID: inst.ID})
+		if recoveryErr == nil {
+			return s.updateRollbackProgress(ctx, q, &tr, domain.RuntimeRolloutRollbackStateFailed, "instance_recovery_required", pgtype.Text{})
+		}
+		if !errors.Is(recoveryErr, pgx.ErrNoRows) {
+			return recoveryErr
+		}
+		if rolloutSandboxPresent(inst) {
+			if rolloutSandboxMatches(inst, tr.PreviousRuntimeVersionID.String, tr.PreviousImage) {
+				op, err := rolloutLastEnsure(ctx, q, inst, tr)
+				if err != nil {
+					return err
+				}
+				if op.Status == lifecycle.OpStatusSucceeded {
+					if _, err := q.ApplyRolloutInstanceRuntimeImage(ctx, sqlc.ApplyRolloutInstanceRuntimeImageParams{
+						TenantID: inst.TenantID, ID: inst.ID, RuntimeVersionID: tr.PreviousRuntimeVersionID.String, Image: tr.PreviousImage,
+						CustomImageID: tr.PreviousCustomImageID, CustomImageBuildID: tr.PreviousCustomImageBuildID,
+					}); err != nil {
+						return err
+					}
+					return s.updateRollbackProgress(ctx, q, &tr, domain.RuntimeRolloutRollbackStateSkippedNotApplied, "sandbox_retained_previous_image", pgtype.Text{})
+				}
+			}
+			return s.updateRollbackProgress(ctx, q, &tr, domain.RuntimeRolloutRollbackStateFailed, "sandbox_rebuild_required", pgtype.Text{})
 		}
 
-		if inst, err = q.SetPendingRuntime(ctx, sqlc.SetPendingRuntimeParams{
-			TenantID:         inst.TenantID,
-			ID:               inst.ID,
-			RuntimeVersionID: text(tr.PreviousRuntimeVersionID.String),
-		}); err != nil {
-			return err
-		}
 		if dec.PinCustomImageID != "" {
 			imgID := dec.PinCustomImageID
 			rawPI, merr := json.Marshal(domain.PendingImage{
@@ -1605,66 +1989,55 @@ func (s *RuntimeRolloutService) advanceRollbackInstance(ctx context.Context, rol
 				return err
 			}
 		}
+		inst, err = q.SetRolloutPendingRuntime(ctx, sqlc.SetRolloutPendingRuntimeParams{
+			TenantID: inst.TenantID, ID: inst.ID, RuntimeVersionID: tr.PreviousRuntimeVersionID, RolloutID: r.ID,
+		})
+		if err != nil {
+			return err
+		}
+		tr.AppliedMutationSeq = inst.RuntimeVersionMutationSeq
+		if err := q.UpdateRuntimeRolloutInstanceStateAndSeq(ctx, sqlc.UpdateRuntimeRolloutInstanceStateAndSeqParams{
+			TenantID: tr.TenantID, RolloutID: tr.RolloutID, InstanceID: tr.InstanceID,
+			Status: tr.Status, OperationID: tr.OperationID, AppliedMutationSeq: inst.RuntimeVersionMutationSeq,
+		}); err != nil {
+			return err
+		}
 
 		if inst.State == string(domain.StateRunning) {
 			op, _, berr := lifecycle.Begin(ctx, q, tx, s.queue, inst, lifecycle.OpRestart, domain.StateRestarting, lifecycle.Actor{System: true}, "")
-			if errors.Is(berr, domain.ErrOperationInProgress) {
-				return q.UpdateRuntimeRolloutInstanceRollback(ctx, sqlc.UpdateRuntimeRolloutInstanceRollbackParams{
-					TenantID:       tr.TenantID,
-					RolloutID:      tr.RolloutID,
-					InstanceID:     tr.InstanceID,
-					RollbackState:  domain.RuntimeRolloutRollbackStateWaitingActiveOp,
-					RollbackReason: "active_operation",
-				})
-			}
 			if berr != nil {
 				return berr
 			}
-			return q.UpdateRuntimeRolloutInstanceRollback(ctx, sqlc.UpdateRuntimeRolloutInstanceRollbackParams{
-				TenantID:            tr.TenantID,
-				RolloutID:           tr.RolloutID,
-				InstanceID:          tr.InstanceID,
-				RollbackState:       domain.RuntimeRolloutRollbackStateRollingBack,
-				RollbackOperationID: text(op.ID),
-			})
+			return s.updateRollbackProgress(ctx, q, &tr, domain.RuntimeRolloutRollbackStateRollingBack, "", text(op.ID))
 		}
-		if inst.State == string(domain.StateStopped) || (inst.State == string(domain.StateHibernated) && !inst.SandboxImage.Valid) {
+		if inst.State == string(domain.StateStopped) || inst.State == string(domain.StateHibernated) {
+			if err := s.updateRollbackProgress(ctx, q, &tr, domain.RuntimeRolloutRollbackStateRollingBack, "", pgtype.Text{}); err != nil {
+				return err
+			}
 			appliedInst, applyRes, aerr := lifecycle.ApplyPending(ctx, q, inst)
 			if aerr != nil {
 				return aerr
 			}
 			if applyRes.Applied && rollbackSnapshotRestored(tr, appliedInst) {
-				return q.UpdateRuntimeRolloutInstanceRollback(ctx, sqlc.UpdateRuntimeRolloutInstanceRollbackParams{
-					TenantID:       tr.TenantID,
-					RolloutID:      tr.RolloutID,
-					InstanceID:     tr.InstanceID,
-					RollbackState:  domain.RuntimeRolloutRollbackStateRolledBack,
-					RollbackReason: "applied_while_offline",
-				})
+				return s.updateRollbackProgress(ctx, q, &tr, domain.RuntimeRolloutRollbackStateRolledBack, "applied_while_offline", pgtype.Text{})
 			}
-			return q.UpdateRuntimeRolloutInstanceRollback(ctx, sqlc.UpdateRuntimeRolloutInstanceRollbackParams{
-				TenantID:       tr.TenantID,
-				RolloutID:      tr.RolloutID,
-				InstanceID:     tr.InstanceID,
-				RollbackState:  domain.RuntimeRolloutRollbackStateFailed,
-				RollbackReason: "rollback_image_not_restored",
-			})
+			return s.updateRollbackProgress(ctx, q, &tr, domain.RuntimeRolloutRollbackStateFailed, "rollback_image_not_restored", pgtype.Text{})
 		}
-		return q.UpdateRuntimeRolloutInstanceRollback(ctx, sqlc.UpdateRuntimeRolloutInstanceRollbackParams{
-			TenantID:       tr.TenantID,
-			RolloutID:      tr.RolloutID,
-			InstanceID:     tr.InstanceID,
-			RollbackState:  domain.RuntimeRolloutRollbackStateRollingBack,
-			RollbackReason: "scheduled_on_next_start",
-		})
+		return s.updateRollbackProgress(ctx, q, &tr, domain.RuntimeRolloutRollbackStateRollingBack, "scheduled_on_next_start", pgtype.Text{})
 	})
+	if errors.Is(err, domain.ErrOperationInProgress) {
+		return nil
+	}
+	return err
 }
 
 func rollbackSnapshotRestored(tr sqlc.RuntimeRolloutInstance, inst sqlc.AgentInstance) bool {
-	if !tr.PreviousRuntimeVersionID.Valid || inst.RuntimeVersionID != tr.PreviousRuntimeVersionID.String {
+	if !tr.PreviousRuntimeVersionID.Valid || tr.PreviousRuntimeVersionID.String == "" || inst.RuntimeVersionID != tr.PreviousRuntimeVersionID.String ||
+		tr.PreviousCustomImageID.Valid != tr.PreviousCustomImageBuildID.Valid ||
+		inst.LastRuntimeRolloutID != tr.RolloutID || inst.RuntimeVersionMutationSeq != tr.AppliedMutationSeq {
 		return false
 	}
-	if tr.PreviousImage != "" && inst.Image != tr.PreviousImage {
+	if tr.PreviousImage == "" || inst.Image != tr.PreviousImage || rolloutSandboxStale(inst) {
 		return false
 	}
 	if inst.CustomImageID.Valid != tr.PreviousCustomImageID.Valid || inst.CustomImageID.String != tr.PreviousCustomImageID.String {
@@ -1679,180 +2052,153 @@ func rollbackSnapshotRestored(tr sqlc.RuntimeRolloutInstance, inst sqlc.AgentIns
 	return true
 }
 
+func rolloutEnsureOperation(op sqlc.Operation, tr sqlc.RuntimeRolloutInstance) bool {
+	if op.InstanceID != tr.InstanceID || op.TenantID != tr.TenantID || op.CreatedAt.Time.Before(tr.CreatedAt.Time) {
+		return false
+	}
+	if op.AppliedRolloutID.Valid != op.AppliedRolloutSeq.Valid {
+		return false
+	}
+	if op.AppliedRolloutID.Valid && (op.AppliedRolloutID.String != tr.RolloutID || op.AppliedRolloutSeq.Int64 != tr.AppliedMutationSeq) {
+		return false
+	}
+	switch op.Type {
+	case lifecycle.OpStart, lifecycle.OpWake, lifecycle.OpRestart, lifecycle.OpRebuild, lifecycle.OpRestore, lifecycle.OpRetry:
+		return true
+	}
+	return false
+}
+
 func (s *RuntimeRolloutService) reconcileRollingBackInstance(
 	ctx context.Context,
 	q *sqlc.Queries,
 	tr sqlc.RuntimeRolloutInstance,
 	instFound bool,
 	inst sqlc.AgentInstance,
+	expired bool,
 ) error {
-	if !tr.RollbackOperationID.Valid {
-		if tr.RollbackReason == "scheduled_on_next_start" {
-			if !instFound || inst.State == string(domain.StatePurged) {
-				return q.UpdateRuntimeRolloutInstanceRollback(ctx, sqlc.UpdateRuntimeRolloutInstanceRollbackParams{
-					TenantID:       tr.TenantID,
-					RolloutID:      tr.RolloutID,
-					InstanceID:     tr.InstanceID,
-					RollbackState:  domain.RuntimeRolloutRollbackStateSkippedNotApplied,
-					RollbackReason: "instance_absent",
-				})
-			}
-			activeOp, aerr := q.GetActiveOperation(ctx, sqlc.GetActiveOperationParams{
-				TenantID:   inst.TenantID,
-				InstanceID: inst.ID,
-			})
-			if aerr == nil {
-				if activeOp.Type == lifecycle.OpStart || activeOp.Type == lifecycle.OpWake ||
-					activeOp.Type == lifecycle.OpRestart || activeOp.Type == lifecycle.OpRebuild {
-					return q.UpdateRuntimeRolloutInstanceRollback(ctx, sqlc.UpdateRuntimeRolloutInstanceRollbackParams{
-						TenantID:            tr.TenantID,
-						RolloutID:           tr.RolloutID,
-						InstanceID:          tr.InstanceID,
-						RollbackState:       domain.RuntimeRolloutRollbackStateRollingBack,
-						RollbackOperationID: text(activeOp.ID),
-						RollbackReason:      tr.RollbackReason,
-					})
-				}
-				return nil
-			}
-			if !errors.Is(aerr, pgx.ErrNoRows) {
-				return aerr
-			}
-			if inst.State == string(domain.StateStarting) || inst.State == string(domain.StateRebuilding) {
-				return nil
-			}
-			if rollbackSnapshotRestored(tr, inst) {
-				latestOp, lerr := q.GetLatestOperation(ctx, sqlc.GetLatestOperationParams{
-					TenantID:   inst.TenantID,
-					InstanceID: inst.ID,
-				})
-				if lerr != nil && !errors.Is(lerr, pgx.ErrNoRows) {
-					return lerr
-				}
-				if lerr == nil && (latestOp.Type == lifecycle.OpStart || latestOp.Type == lifecycle.OpWake ||
-					latestOp.Type == lifecycle.OpRestart || latestOp.Type == lifecycle.OpRebuild) {
-					switch latestOp.Status {
-					case lifecycle.OpStatusPending, lifecycle.OpStatusRunning:
-						return q.UpdateRuntimeRolloutInstanceRollback(ctx, sqlc.UpdateRuntimeRolloutInstanceRollbackParams{
-							TenantID:            tr.TenantID,
-							RolloutID:           tr.RolloutID,
-							InstanceID:          tr.InstanceID,
-							RollbackState:       domain.RuntimeRolloutRollbackStateRollingBack,
-							RollbackOperationID: text(latestOp.ID),
-							RollbackReason:      tr.RollbackReason,
-						})
-					case lifecycle.OpStatusFailed:
-						reason := latestOp.ErrorMessage
-						if reason == "" {
-							reason = "rollback_operation_failed"
-						}
-						return q.UpdateRuntimeRolloutInstanceRollback(ctx, sqlc.UpdateRuntimeRolloutInstanceRollbackParams{
-							TenantID:            tr.TenantID,
-							RolloutID:           tr.RolloutID,
-							InstanceID:          tr.InstanceID,
-							RollbackState:       domain.RuntimeRolloutRollbackStateFailed,
-							RollbackOperationID: text(latestOp.ID),
-							RollbackReason:      reason,
-						})
-					}
-				}
-				if sandboxImageOf(inst).Stale() {
-					return nil
-				}
-				return q.UpdateRuntimeRolloutInstanceRollback(ctx, sqlc.UpdateRuntimeRolloutInstanceRollbackParams{
-					TenantID:       tr.TenantID,
-					RolloutID:      tr.RolloutID,
-					InstanceID:     tr.InstanceID,
-					RollbackState:  domain.RuntimeRolloutRollbackStateRolledBack,
-					RollbackReason: "verified_after_restart",
-				})
-			}
-			if !inst.PendingRuntimeVersionID.Valid || inst.PendingRuntimeVersionID.String != tr.PreviousRuntimeVersionID.String {
-				return q.UpdateRuntimeRolloutInstanceRollback(ctx, sqlc.UpdateRuntimeRolloutInstanceRollbackParams{
-					TenantID:       tr.TenantID,
-					RolloutID:      tr.RolloutID,
-					InstanceID:     tr.InstanceID,
-					RollbackState:  domain.RuntimeRolloutRollbackStateSkippedOverridden,
-					RollbackReason: "external_runtime_or_image_change",
-				})
-			}
-			return nil
-		}
-		return q.UpdateRuntimeRolloutInstanceRollback(ctx, sqlc.UpdateRuntimeRolloutInstanceRollbackParams{
-			TenantID:       tr.TenantID,
-			RolloutID:      tr.RolloutID,
-			InstanceID:     tr.InstanceID,
-			RollbackState:  domain.RuntimeRolloutRollbackStateFailed,
-			RollbackReason: "rollback_operation_missing",
-		})
+	update := func(state, reason string, opID pgtype.Text) error {
+		return s.updateRollbackProgress(ctx, q, &tr, state, reason, opID)
 	}
-	op, err := q.GetOperation(ctx, sqlc.GetOperationParams{TenantID: tr.TenantID, ID: tr.RollbackOperationID.String})
+	wait := func(evidence pgtype.Text) error {
+		if expired {
+			return s.writeRollbackProgress(ctx, q, &tr, domain.RuntimeRolloutRollbackStateFailed, "rollback_wait_timeout_manual_recovery", tr.RollbackOperationID, evidence)
+		}
+		return nil
+	}
+	var op, active sqlc.Operation
+	var err error
+	overridden := instFound && inst.State != string(domain.StatePurged) &&
+		(inst.LastRuntimeRolloutID != tr.RolloutID || inst.RuntimeVersionMutationSeq != tr.AppliedMutationSeq)
+	if instFound && (!tr.RollbackOperationID.Valid || overridden || isTransientInstanceState(inst.State)) {
+		active, err = q.GetActiveOperation(ctx, sqlc.GetActiveOperationParams{TenantID: inst.TenantID, InstanceID: inst.ID})
+		if err != nil && !errors.Is(err, pgx.ErrNoRows) {
+			return err
+		}
+	}
+	blockingOp := optText(active.ID)
+	if overridden && (tr.RollbackOperationID.Valid || tr.RollbackReason == "scheduled_on_next_start") {
+		if blockingOp.Valid || isTransientInstanceState(inst.State) {
+			return wait(blockingOp)
+		}
+		return update(domain.RuntimeRolloutRollbackStateSkippedOverridden, "external_runtime_or_image_change", tr.RollbackOperationID)
+	}
+	verified := false
+	if tr.RollbackOperationID.Valid {
+		op, err = q.GetOperation(ctx, sqlc.GetOperationParams{TenantID: tr.TenantID, ID: tr.RollbackOperationID.String})
+		if err == nil && instFound && isTransientInstanceState(inst.State) && (op.Status == lifecycle.OpStatusSucceeded || op.Status == lifecycle.OpStatusFailed) {
+			return wait(blockingOp)
+		}
+		if err == nil && op.Status == lifecycle.OpStatusSucceeded && !op.AppliedRolloutID.Valid && inst.LastEnsureOpID.Valid && inst.LastEnsureOpID.String != op.ID {
+			var last sqlc.Operation
+			last, err = rolloutLastEnsure(ctx, q, inst, tr)
+			verified = last.ID == op.ID
+		}
+	} else if tr.RollbackReason == "scheduled_on_next_start" {
+		if !instFound || inst.State == string(domain.StatePurged) {
+			return update(domain.RuntimeRolloutRollbackStateSkippedNotApplied, "instance_absent", pgtype.Text{})
+		}
+		op, err = appliedRolloutOperation(ctx, q, inst, tr)
+		if err != nil {
+			return err
+		}
+		switch {
+		case op.ID != "":
+			if active.ID != op.ID && (blockingOp.Valid || isTransientInstanceState(inst.State)) {
+				return wait(blockingOp)
+			}
+		case blockingOp.Valid:
+			op = active
+		case isTransientInstanceState(inst.State), inst.PendingRuntimeVersionID.Valid && inst.PendingRuntimeVersionID == tr.PreviousRuntimeVersionID:
+			return wait(pgtype.Text{})
+		case inst.State == string(domain.StateFailed):
+			op, err = rolloutFailedOperation(ctx, q, inst, tr)
+		case inst.LastEnsureOpID.Valid:
+			op, err = rolloutLastEnsure(ctx, q, inst, tr)
+			verified = op.ID != ""
+		default:
+			op, err = q.GetLatestOperation(ctx, sqlc.GetLatestOperationParams{TenantID: inst.TenantID, InstanceID: inst.ID})
+		}
+		if err == nil && (!rolloutEnsureOperation(op, tr) || op.CreatedAt.Time.Before(tr.UpdatedAt.Time)) {
+			return wait(blockingOp)
+		}
+	} else {
+		return update(domain.RuntimeRolloutRollbackStateFailed, "rollback_operation_missing", pgtype.Text{})
+	}
 	if errors.Is(err, pgx.ErrNoRows) {
-		return q.UpdateRuntimeRolloutInstanceRollback(ctx, sqlc.UpdateRuntimeRolloutInstanceRollbackParams{
-			TenantID:       tr.TenantID,
-			RolloutID:      tr.RolloutID,
-			InstanceID:     tr.InstanceID,
-			RollbackState:  domain.RuntimeRolloutRollbackStateFailed,
-			RollbackReason: "rollback_operation_missing",
-		})
+		return update(domain.RuntimeRolloutRollbackStateFailed, "rollback_operation_missing", tr.RollbackOperationID)
 	}
 	if err != nil {
 		return err
 	}
+	if !rolloutEnsureOperation(op, tr) {
+		return update(domain.RuntimeRolloutRollbackStateFailed, "rollback_operation_mismatch", tr.RollbackOperationID)
+	}
+	if op.Status == lifecycle.OpStatusFailed && waitingImageAttrOK(tr.RolloutID, tr, inst) {
+		op, err = rolloutRecovery(ctx, q, op, tr)
+		if err != nil {
+			return err
+		}
+		verified = op.Status == lifecycle.OpStatusSucceeded && op.EnsureDispatched && rolloutEnsureOperation(op, tr)
+	}
 	switch op.Status {
 	case lifecycle.OpStatusPending, lifecycle.OpStatusRunning:
+		if expired {
+			return update(domain.RuntimeRolloutRollbackStateFailed, "operation_timeout_manual_recovery", text(op.ID))
+		}
+		if !tr.RollbackOperationID.Valid {
+			return update(domain.RuntimeRolloutRollbackStateRollingBack, tr.RollbackReason, text(op.ID))
+		}
 		return nil
 	case lifecycle.OpStatusSucceeded:
-		if instFound && rollbackSnapshotRestored(tr, inst) && !sandboxImageOf(inst).Stale() {
-			return q.UpdateRuntimeRolloutInstanceRollback(ctx, sqlc.UpdateRuntimeRolloutInstanceRollbackParams{
-				TenantID:            tr.TenantID,
-				RolloutID:           tr.RolloutID,
-				InstanceID:          tr.InstanceID,
-				RollbackState:       domain.RuntimeRolloutRollbackStateRolledBack,
-				RollbackOperationID: tr.RollbackOperationID,
-			})
+		if !tr.RollbackOperationID.Valid && rolloutSandboxStale(inst) {
+			return wait(text(op.ID))
 		}
-		return q.UpdateRuntimeRolloutInstanceRollback(ctx, sqlc.UpdateRuntimeRolloutInstanceRollbackParams{
-			TenantID:            tr.TenantID,
-			RolloutID:           tr.RolloutID,
-			InstanceID:          tr.InstanceID,
-			RollbackState:       domain.RuntimeRolloutRollbackStateFailed,
-			RollbackOperationID: tr.RollbackOperationID,
-			RollbackReason:      "rollback_image_not_restored",
-		})
+		if op.AppliedRolloutID.Valid {
+			verified = op.EnsureDispatched
+		} else if !inst.LastEnsureOpID.Valid || inst.LastEnsureOpID.String == op.ID {
+			verified = true
+		}
+		if verified && instFound && inst.State != string(domain.StatePurged) && rollbackSnapshotRestored(tr, inst) {
+			return update(domain.RuntimeRolloutRollbackStateRolledBack, "verified_after_restart", text(op.ID))
+		}
+		return update(domain.RuntimeRolloutRollbackStateFailed, "rollback_image_not_restored", text(op.ID))
 	default:
-		if op.ErrorCode == "IDLE_RESTART_DEFERRED" {
-			return q.UpdateRuntimeRolloutInstanceRollback(ctx, sqlc.UpdateRuntimeRolloutInstanceRollbackParams{
-				TenantID:      tr.TenantID,
-				RolloutID:     tr.RolloutID,
-				InstanceID:    tr.InstanceID,
-				RollbackState: domain.RuntimeRolloutRollbackStatePending,
-			})
+		if op.ErrorCode == "IDLE_RESTART_DEFERRED" && !expired {
+			return s.writeRollbackProgress(ctx, q, &tr, domain.RuntimeRolloutRollbackStatePending, "", pgtype.Text{}, text(op.ID))
 		}
 		reason := op.ErrorCode
 		if reason == "" {
-			reason = op.ErrorMessage
-		}
-		if reason == "" {
 			reason = "rollback_operation_failed"
 		}
-		return q.UpdateRuntimeRolloutInstanceRollback(ctx, sqlc.UpdateRuntimeRolloutInstanceRollbackParams{
-			TenantID:            tr.TenantID,
-			RolloutID:           tr.RolloutID,
-			InstanceID:          tr.InstanceID,
-			RollbackState:       domain.RuntimeRolloutRollbackStateFailed,
-			RollbackOperationID: tr.RollbackOperationID,
-			RollbackReason:      reason,
-		})
+		return update(domain.RuntimeRolloutRollbackStateFailed, reason, text(op.ID))
 	}
 }
 
 func rollbackCustomBuildUsable(ctx context.Context, q *sqlc.Queries, inst sqlc.AgentInstance, tr sqlc.RuntimeRolloutInstance, prevRuntimeID string) (bool, error) {
 	if tr.PreviousCustomImageBuildID.Valid && tr.PreviousCustomImageBuildID.String != "" {
-		b, err := q.GetCustomImageBuild(ctx, sqlc.GetCustomImageBuildParams{
-			TenantID: inst.TenantID,
-			ID:       tr.PreviousCustomImageBuildID.String,
-		})
+		buildID := tr.PreviousCustomImageBuildID.String
+		b, err := lifecycle.LockUsableImageBuild(ctx, q, inst.TenantID, buildID)
 		if errors.Is(err, pgx.ErrNoRows) {
 			return false, nil
 		}
@@ -1860,19 +2206,12 @@ func rollbackCustomBuildUsable(ctx context.Context, q *sqlc.Queries, inst sqlc.A
 			return false, err
 		}
 		return b.Status == domain.BuildSucceeded &&
-			b.ImageRef != "" &&
+			b.ImageRef != "" && b.ImageRef == tr.PreviousImage &&
 			b.CustomImageID == tr.PreviousCustomImageID.String &&
+			(!b.ProjectID.Valid || b.ProjectID.String == inst.ProjectID) &&
 			b.RuntimeVersionID == prevRuntimeID, nil
 	}
-	img, err := q.GetCustomImage(ctx, sqlc.GetCustomImageParams{TenantID: inst.TenantID, ID: tr.PreviousCustomImageID.String})
-	if errors.Is(err, pgx.ErrNoRows) {
-		return false, nil
-	}
-	if err != nil {
-		return false, err
-	}
-	_, _, ok, err := lifecycle.ImageBuildFor(ctx, q, inst, img, prevRuntimeID)
-	return ok, err
+	return false, nil
 }
 
 func (s *RuntimeRolloutService) finalizeRollbackProgress(ctx context.Context, rolloutID string) error {
@@ -1891,6 +2230,9 @@ func (s *RuntimeRolloutService) finalizeRollbackProgress(ctx context.Context, ro
 		var activeRolloutOps int64
 		for _, row := range rows {
 			if row.Status != "upgrading" || !row.OperationID.Valid {
+				continue
+			}
+			if row.RollbackState == domain.RuntimeRolloutRollbackStateFailed && row.RollbackReason == "operation_timeout_manual_recovery" {
 				continue
 			}
 			op, oerr := q.GetOperation(ctx, sqlc.GetOperationParams{TenantID: row.TenantID, ID: row.OperationID.String})

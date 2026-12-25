@@ -74,7 +74,7 @@ func RunGateway(ctx context.Context, cfg *config.Gateway, logger *slog.Logger) e
 	defer func() { _ = owners.Close() }()
 	limiters := ratelimit.NewFactoryFromCache(owners, "", clk, logger.With("component", "ratelimit"))
 	self := cfg.Tunnel.ControlAdvertiseAddr
-	instances := service.NewInstanceTunnelService(db, clk, service.InstallInfo{}, logger.With("component", "instance-tunnel"))
+	instances := service.NewInstanceTunnelService(db, clk, service.InstallInfo{}, logger.With("component", "instance-tunnel")).WithAudit(audit.NewRecorder(clk))
 	instances.SetEgressSync(queue.EnqueueEgressSyncNow)
 	instances.SetOperationWake(queue.WakeOperation)
 	tunnelEgress := egress.NewTunnelEgress(egress.TunnelEgressConfig{
@@ -376,19 +376,9 @@ type accessAuthorizer struct {
 
 func toRoute(r service.InstanceRoute, err error) (gateway.Route, error) {
 	if err != nil {
-		return gateway.Route{}, err
+		return r, err
 	}
-	return gateway.Route{
-		InstanceID:    r.InstanceID,
-		TenantID:      r.TenantID,
-		NodeID:        r.NodeID,
-		UserID:        r.UserID,
-		SessionID:     r.SessionID,
-		Grant:         r.Grant,
-		GrantID:       r.GrantID,
-		SessionLabel:  r.SessionLabel,
-		AllowedScopes: r.AllowedScopes,
-	}, nil
+	return r, nil
 }
 
 func (a accessAuthorizer) AuthorizeToken(ctx context.Context, token, instanceID string, wake bool) (gateway.Route, error) {
@@ -525,7 +515,7 @@ func NewCredentialProxy(cfg *config.Gateway, db *store.Store, ca *pki.CA, clk cl
 	if !box.Configured() {
 		return nil, errors.New("the credential proxy requires secrets.master_key")
 	}
-	renewer := service.NewInstanceTunnelService(db, clk, service.InstallInfo{}, logger)
+	renewer := service.NewInstanceTunnelService(db, clk, service.InstallInfo{}, logger).WithAudit(audit.NewRecorder(clk))
 	return newCredentialProxyWithDeps(cfg, db, ca, box, renewer, clk, nil, logger)
 }
 

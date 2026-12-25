@@ -463,6 +463,7 @@ export type MockState = {
   modelGatewaySettings: S["ModelGatewaySettings"];
   relayRenewals: S["RelayCertRenewal"][];
   sandboxDriverSettings: S["SandboxDriverSettings"];
+  extensionDrivers?: S["SandboxDriver"][];
   runtimeRegistrationSettings: S["RuntimeRegistrationSettings"];
   platformT3Policy: S["PlatformT3Policy"];
   tenantT3Policy: S["TenantT3Policy"];
@@ -1087,16 +1088,34 @@ export async function mockApi(page: Page, opts: MockOptions): Promise<MockState>
     ...singletons(state, [
       ["/platform/model-gateway-settings", "PATCH", "modelGatewaySettings"],
       ["/platform/relay-settings", "PUT", "relaySettings"],
-      ["/platform/sandbox-driver-settings", "PUT", "sandboxDriverSettings"],
       ["/platform/runtime-registration-settings", "PUT", "runtimeRegistrationSettings"],
       ["/platform/t3-policy", "PUT", "platformT3Policy"],
     ]),
+    "GET /platform/sandbox-driver-settings": (c) => c.ok(state.sandboxDriverSettings),
+    "PUT /platform/sandbox-driver-settings": (c) => {
+      const body = c.body<S["SandboxDriverSettings"]>();
+      const current = state.sandboxDriverSettings;
+      if (body.if_revision !== undefined && body.if_revision !== current.revision)
+        return c.err(409, "CONFLICT", { revision: current.revision });
+      state.sandboxDriverSettings = {
+        ...current,
+        hidden_drivers: body.hidden_drivers,
+        revision: current.revision === undefined ? undefined : current.revision + 1,
+        extension_drivers: current.extension_drivers?.map((d) => ({
+          ...d,
+          hidden: body.extension_changes?.[d.key] ?? d.hidden,
+        })),
+      };
+      return c.ok(state.sandboxDriverSettings);
+    },
     "GET /t3-policy": (c) => c.ok(state.tenantT3Policy),
     "PATCH /t3-policy": (c) => {
       const b = c.body<S["UpdateTenantT3PolicyRequest"]>();
       state.tenantT3Policy = {
         ...state.tenantT3Policy,
         ...b,
+        conflicts: [],
+        runnable: true,
         effective_organization:
           b.organization !== undefined
             ? b.organization || state.platformT3Policy.organization
@@ -1111,7 +1130,8 @@ export async function mockApi(page: Page, opts: MockOptions): Promise<MockState>
     "POST /t3-policy:preview": (c) => {
       const b = c.body<S["PreviewTenantT3PolicyRequest"]>();
       const effectiveOrg =
-        b.draft_policy?.organization || state.tenantT3Policy.effective_organization;
+        (b.draft_policy?.organization ?? state.tenantT3Policy.organization) ||
+        state.platformT3Policy.organization;
       const effectiveMode =
         b.draft_policy?.max_runtime_mode && b.draft_policy.max_runtime_mode !== "inherit"
           ? b.draft_policy.max_runtime_mode
@@ -1122,13 +1142,20 @@ export async function mockApi(page: Page, opts: MockOptions): Promise<MockState>
         policy_json: {
           schemaVersion: 1,
           organization: effectiveOrg,
-          settings: state.tenantT3Policy.managed_settings,
+          settings: b.draft_policy?.managed_settings ?? state.tenantT3Policy.managed_settings,
           limits: {
             maxRuntimeMode: effectiveMode,
             linkedEnvironments: state.tenantT3Policy.effective_linked_environments,
           },
         },
-        desired_digest: "sha256:abcdef0123456789",
+        effective_digest: "sha256:abcdef0123456789",
+        locked_settings: Object.keys(state.tenantT3Policy.platform_managed_settings ?? {}).filter(
+          (key) => state.tenantT3Policy.platform_managed_settings?.[key]?.locked,
+        ),
+        policy_application: b.instance_id
+          ? state.instances.find((inst) => inst.id === b.instance_id)?.policy_application
+          : undefined,
+        desired_digest: b.instance_id ? "sha256:abcdef0123456789" : undefined,
         applied_digest: b.instance_id ? "sha256:abcdef0123456789" : undefined,
         restart_required: false,
       });
@@ -1973,6 +2000,7 @@ export async function mockApi(page: Page, opts: MockOptions): Promise<MockState>
     },
     "GET /sandbox-drivers": (c) =>
       c.ok({
+        extension_items: state.extensionDrivers,
         items: table(
           "driver capabilities egress_modes",
           [
@@ -2258,6 +2286,15 @@ export async function mockApi(page: Page, opts: MockOptions): Promise<MockState>
           updated_at: NOW,
         };
       }
+      const extension = state.extensionDrivers?.find((d) => d.driver === sb?.driver);
+      if (extension && x.sandbox) {
+        x.extension_sandbox = {
+          ...x.sandbox,
+          configuration_schema: extension.configuration_schema,
+          configuration_revision: 1,
+        } as S["SandboxTargetConfig"];
+        delete x.sandbox;
+      }
       state.targets.push(x);
       state.nodes[x.id] = [];
       return c.created(x);
@@ -2282,6 +2319,30 @@ export async function mockApi(page: Page, opts: MockOptions): Promise<MockState>
     }),
     "GET /targets/{id}": onTarget(okItem),
     "PATCH /targets/{id}": onTarget((x, c) => {
+      if (x.extension_sandbox && c.rawBody().sandbox) {
+        const body = c.body<S["UpdateTargetRequest"]>();
+        const sb = x.extension_sandbox;
+        if (
+          body.expected_driver !== sb.driver ||
+          body.if_configuration_revision !== sb.configuration_revision
+        )
+          return c.err(409, "CONFLICT", {
+            reason: "configuration_revision_mismatch",
+            configuration_revision: sb.configuration_revision,
+          });
+        const updated = { ...sb.extra_options };
+        for (const [key, value] of Object.entries(body.sandbox?.extra_options ?? {})) {
+          if (value) updated[key] = value;
+          else delete updated[key];
+        }
+        x.extension_sandbox = {
+          ...sb,
+          ...body.sandbox,
+          extra_options: updated,
+          configuration_revision: (sb.configuration_revision ?? 0) + 1,
+        };
+        return c.ok(x);
+      }
       const {
         platform_entry,
         platform_entry_migration,
@@ -2714,7 +2775,10 @@ export async function mockApi(page: Page, opts: MockOptions): Promise<MockState>
     "PATCH /agents/{key}": (c) => {
       const b = c.body<Partial<S["AgentDefinition"]>>();
       const found = state.agents.find((a) => a.key === c.params[0]);
-      if (found) Object.assign(found, b);
+      if (found) {
+        const policy = { ...found.version_policy, ...b.version_policy };
+        Object.assign(found, b, { version_policy: policy });
+      }
       c.record(b);
       return c.ok(found ?? { key: c.params[0], ...b });
     },

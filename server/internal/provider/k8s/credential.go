@@ -275,24 +275,27 @@ var requiredRules = []rule{
 }
 
 var tunnelClusterRules = []rule{
-	{group: "opengent.io", resources: []string{"agentinstances"}, verbs: []string{"get", "list", "watch", "create", "update", "patch", "delete"}},
-	{resources: []string{"namespaces"}, verbs: []string{"get", "list", "watch", "create", "patch"}},
+	{group: "opengent.io", resources: []string{"agentinstances"}, verbs: []string{"get", "list", "watch", "create", "patch", "delete"}},
+	{resources: []string{"namespaces"}, verbs: []string{"create", "patch"}},
 	tunnelRegistrySecretRule,
 	{resources: []string{"pods"}, verbs: []string{"get", "list", "watch", "delete"}},
-	{resources: []string{"nodes"}, verbs: []string{"get", "list", "watch"}},
-	{group: "storage.k8s.io", resources: []string{"storageclasses"}, verbs: []string{"get", "list", "watch"}},
-	{group: "node.k8s.io", resources: []string{"runtimeclasses"}, verbs: []string{"get", "list", "watch"}},
+	{resources: []string{"nodes"}, verbs: []string{"list"}},
+	{group: "storage.k8s.io", resources: []string{"storageclasses"}, verbs: []string{"list"}},
+	{group: "node.k8s.io", resources: []string{"runtimeclasses"}, verbs: []string{"list", "watch"}},
 	{resources: []string{"events"}, verbs: []string{"create", "patch"}},
 }
 
 var tunnelRegistrySecretRule = rule{resources: []string{"secrets"}, names: []string{RegistrySecretName}, verbs: []string{"create", "patch"}}
 
 var tunnelNamespaceRules = []rule{
-	{resources: []string{"secrets"}, verbs: []string{"get", "create", "update", "patch"}},
-	{resources: []string{"configmaps"}, verbs: []string{"get", "list", "watch", "create", "update", "patch"}},
-	{resources: []string{"services"}, verbs: []string{"get"}},
+	{resources: []string{"secrets", "configmaps"}, verbs: []string{"create"}},
+	{resources: []string{"secrets"}, names: []string{TunnelIdentity}, verbs: []string{"get", "patch"}},
+	{resources: []string{"configmaps"}, names: []string{OperatorResults}, verbs: []string{"get", "update"}},
+	{resources: []string{"configmaps"}, names: []string{EgressPolicyConfigMap}, verbs: []string{"patch"}},
+	{resources: []string{"services"}, names: []string{EgressService}, verbs: []string{"get"}},
 	{resources: []string{"pods/log"}, verbs: []string{"get"}},
-	{group: "coordination.k8s.io", resources: []string{"leases"}, verbs: []string{"get", "list", "watch", "create", "update", "patch", "delete"}},
+	{group: "coordination.k8s.io", resources: []string{"leases"}, verbs: []string{"create"}},
+	{group: "coordination.k8s.io", resources: []string{"leases"}, names: []string{OperatorLease}, verbs: []string{"get", "update"}},
 }
 
 var platformBuildRules = []rule{
@@ -314,6 +317,10 @@ var platformCheckRules = []rule{
 
 var platformEphemeralPodRules = []rule{
 	{resources: []string{"pods"}, verbs: []string{"create"}},
+}
+
+var platformLeaderEventRules = []rule{
+	{namespace: SystemNamespace, resources: []string{"events"}, verbs: []string{"create", "patch"}},
 }
 
 var egressNamespaceRules = []rule{
@@ -575,7 +582,7 @@ metadata:
     kubernetes.io/service-account.name: opengent-platform
 type: kubernetes.io/service-account-token
 `)
-	writeRoleSet(&b, "opengent-platform", slices.Concat(requiredRules, platformCheckRules, platformEphemeralPodRules, platformBuildRules), true)
+	writeRoleSet(&b, "opengent-platform", slices.Concat(requiredRules, platformCheckRules, platformEphemeralPodRules, platformLeaderEventRules, platformBuildRules), true)
 	b.WriteString("---\napiVersion: v1\nkind: ServiceAccount\nmetadata:\n  name: " + TunnelServiceAccount + "\n  namespace: " + SystemNamespace + "\n")
 	writeRoleSet(&b, TunnelServiceAccount, slices.Concat(tunnelClusterRules, withNamespace(tunnelNamespaceRules), tunnelBuildRules), true)
 	b.WriteString("---\napiVersion: v1\nkind: ServiceAccount\nmetadata:\n  name: " + EgressServiceAccount + "\n  namespace: " + SystemNamespace + "\n")
