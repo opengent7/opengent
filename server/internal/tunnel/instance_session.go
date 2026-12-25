@@ -89,6 +89,12 @@ func (h *Hub) checkInstanceSession(ctx context.Context, s *session, keepAlive bo
 	if replacement != nil && !keepAlive {
 		return errInstanceSessionStale
 	}
+	if !s.certExpiresAt.IsZero() && !time.Now().Before(s.certExpiresAt) {
+		if ctx.Err() == nil {
+			s.cancel()
+		}
+		return errInstanceSessionStale
+	}
 	checkCtx, cancel := context.WithTimeout(ctx, 2*time.Second)
 	defer cancel()
 	var err error
@@ -110,9 +116,9 @@ func (h *Hub) checkInstanceSession(ctx context.Context, s *session, keepAlive bo
 		}
 		return errInstanceSessionStale
 	}
-	h.mu.Lock()
+	h.mu.RLock()
 	current := h.sessions[s.nodeID] == s
-	h.mu.Unlock()
+	h.mu.RUnlock()
 	if !current || (s.replacement.Load() != nil && !keepAlive) {
 		return errInstanceSessionStale
 	}

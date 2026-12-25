@@ -63,21 +63,18 @@ func TestInstanceProxyWriteErrorInternalNilLoggerDoesNotPanic(t *testing.T) {
 	}
 }
 
-func TestPreviewProxyMonitorWebSocketNilLoggerDoesNotPanic(t *testing.T) {
+func TestPreviewProxyStreamMonitorNilLoggerDoesNotPanic(t *testing.T) {
 	called := make(chan struct{})
 	p := NewPreviewProxy(PreviewOptions{
 		Authorizer:                   failingReauthAuthorizer{called: called},
 		WebSocketReauthorizeInterval: 5 * time.Millisecond,
 	}).(*previewProxy)
 
-	ctx, cancel := context.WithCancel(t.Context())
-	defer cancel()
+	ctx, cancel := context.WithCancelCause(t.Context())
+	defer cancel(nil)
 
-	done := make(chan struct{})
-	go func() {
-		defer close(done)
-		p.monitorWebSocket(ctx, cancel, Route{InstanceID: "ins_1", UserID: "usr_1", SessionID: "ses_1"})
-	}()
+	unregister := p.monitor.register(ctx, cancel, Route{InstanceID: "ins_1", UserID: "usr_1", SessionID: "ses_1"})
+	defer unregister()
 
 	select {
 	case <-called:
@@ -85,11 +82,8 @@ func TestPreviewProxyMonitorWebSocketNilLoggerDoesNotPanic(t *testing.T) {
 		t.Fatal("ReauthorizeSession was not called")
 	}
 	select {
-	case <-done:
+	case <-ctx.Done():
 	case <-time.After(2 * time.Second):
-		t.Fatal("monitorWebSocket did not exit after authorization failure")
-	}
-	if ctx.Err() == nil {
-		t.Fatal("expected monitorWebSocket to cancel context on authorization failure")
+		t.Fatal("streamMonitor did not cancel context on authorization failure")
 	}
 }

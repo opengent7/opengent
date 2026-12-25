@@ -117,7 +117,7 @@ type Hub struct {
 	tunnelv1.UnimplementedTunnelServiceServer
 	cfg HubConfig
 
-	mu            sync.Mutex
+	mu            sync.RWMutex
 	sessions      map[string]*session
 	pending       map[string]*pendingStream
 	sessionSeq    atomic.Uint64
@@ -189,16 +189,16 @@ func (h *Hub) SetEgress(e InstanceEgress) { h.cfg.Egress = e }
 func (h *Hub) Register(s *grpc.Server) { tunnelv1.RegisterTunnelServiceServer(s, h) }
 
 func (h *Hub) Connected(nodeID string) bool {
-	h.mu.Lock()
-	defer h.mu.Unlock()
+	h.mu.RLock()
+	defer h.mu.RUnlock()
 	_, ok := h.sessions[nodeID]
 	return ok
 }
 
 func (h *Hub) StreamGeneration(nodeID string) string {
-	h.mu.Lock()
+	h.mu.RLock()
 	s := h.sessions[nodeID]
-	h.mu.Unlock()
+	h.mu.RUnlock()
 	if s == nil || h.checkInstanceSession(context.Background(), s, false) != nil {
 		return ""
 	}
@@ -206,9 +206,9 @@ func (h *Hub) StreamGeneration(nodeID string) string {
 }
 
 func (h *Hub) Send(ctx context.Context, nodeID string, msg *tunnelv1.ControlMessage) error {
-	h.mu.Lock()
+	h.mu.RLock()
 	s, ok := h.sessions[nodeID]
-	h.mu.Unlock()
+	h.mu.RUnlock()
 	if !ok {
 		return fmt.Errorf("%w: %w", ErrExplicitRejection, ErrNodeOffline)
 	}
@@ -740,9 +740,9 @@ func (h *Hub) Egress(stream grpc.BidiStreamingServer[tunnelv1.DataFrame, tunnelv
 	if !instance || h.cfg.Egress == nil {
 		return status.Error(codes.PermissionDenied, "egress streams are only for instance tunnels")
 	}
-	h.mu.Lock()
+	h.mu.RLock()
 	s, ok := h.sessions[id]
-	h.mu.Unlock()
+	h.mu.RUnlock()
 	if !ok || !s.instance {
 		return status.Error(codes.FailedPrecondition, "the instance tunnel is not connected to this hub")
 	}
