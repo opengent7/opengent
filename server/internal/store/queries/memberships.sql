@@ -11,8 +11,12 @@ SELECT * FROM memberships WHERE tenant_id = $1 AND user_id = $2;
 SELECT * FROM memberships WHERE tenant_id = $1 AND user_id = $2 FOR SHARE;
 
 -- name: ListMembershipsForUser :many
--- scope: user 登录用户列出自己所属的全部租户成员关系。
-SELECT m.*, t.name AS tenant_name, t.slug AS tenant_slug, t.status AS tenant_status
+-- scope: user 登录用户列出自己所属的全部租户成员关系（含各租户是否担任项目管理员）。
+SELECT m.*, t.name AS tenant_name, t.slug AS tenant_slug, t.status AS tenant_status,
+       EXISTS (
+           SELECT 1 FROM project_members pm
+           WHERE pm.tenant_id = m.tenant_id AND pm.user_id = $1 AND pm.role = 'project_admin'
+       )::bool AS manages_projects
 FROM memberships m JOIN tenants t ON t.id = m.tenant_id
 WHERE m.user_id = $1
 ORDER BY t.name;

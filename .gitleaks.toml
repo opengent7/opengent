@@ -32,3 +32,14 @@ regexTarget = "line"
 regexes = [
   '''^\s*"sha": "[0-9a-f]{40}",?$''',
 ]
+
+[[allowlists]]
+description = "Fleet 评测用例中的固定合成零泄漏哨兵值（非真实凭据）"
+condition = "AND"
+paths = [
+  '''(^|/)evals/fleet-failures/cases/secret-no-echo-env-redline\.json$''',
+]
+regexTarget = "line"
+regexes = [
+  '''^\s*"OPENGENT_PLATFORM_TOKEN": "ogt_synthetic_eval_canary_0000",?$''',
+]

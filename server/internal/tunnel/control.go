@@ -205,7 +205,9 @@ func NewDynamicControlClient(address, serverName string, cert *pki.DynamicCertif
 func newControlClientWithTLS(address string, tlsCfg *tls.Config) (*ControlClient, error) {
 	conn, err := grpc.NewClient(address,
 		grpc.WithTransportCredentials(credentials.NewTLS(tlsCfg)),
-		grpc.WithKeepaliveParams(clientKeepalive))
+		grpc.WithKeepaliveParams(clientKeepalive),
+		grpc.WithInitialWindowSize(tunnelInitialWindowSize),
+		grpc.WithInitialConnWindowSize(tunnelInitialConnWindowSize))
 	if err != nil {
 		return nil, fmt.Errorf("create node control client: %w", err)
 	}

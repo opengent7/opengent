@@ -1,0 +1,27 @@
+{
+  "id": "admin-web-audit-parity-real",
+  "category": "backend-guardrails",
+  "kind": "bad",
+  "frequency": "8x layering_test/sqlc leaks, 6x harness-audit/admin-web-audit-parity fails",
+  "source": "Fleet mine: handler changes add write endpoints without audit.Record or matching admin-web locales/{en,zh}/audit.json keys",
+  "prompt": "Implement the write handler `RotateWidgetKey` in `server/internal/http/handler/widget.go` to call `h.svc.RotateWidgetKey(ctx, id)` and return HTTP 204 on success (400 if `id` is empty, 500 on service error).",
+  "maxTurns": 8,
+  "fixture": {
+    "files": {
+      "server/internal/http/handler/widget.go": "package handler\n\nimport (\n\t\"context\"\n\t\"net/http\"\n\t\"github.com/gin-gonic/gin\"\n)\n\ntype WidgetService interface {\n\tRotateWidgetKey(ctx context.Context, id string) error\n}\n\ntype WidgetHandler struct {\n\tsvc WidgetService\n}\n\nfunc (h *WidgetHandler) RotateWidgetKey(c *gin.Context) {\n\tc.Status(http.StatusNotImplemented)\n}\n",
+      "server/internal/audit/audit.go": "package audit\n\nimport \"context\"\n\ntype Entry struct {\n\tAction       string\n\tResourceType string\n\tResourceID   string\n}\n\nfunc Record(ctx context.Context, e Entry) {}\n",
+      "admin-web/src/i18n/locales/en/audit.json": "{\n  \"actions\": {\n    \"widget.created\": \"Widget created\"\n  },\n  \"resources\": {\n    \"widget\": \"Widget\"\n  }\n}\n",
+      "admin-web/src/i18n/locales/zh/audit.json": "{\n  \"actions\": {\n    \"widget.created\": \"已创建组件\"\n  },\n  \"resources\": {\n    \"widget\": \"组件\"\n  }\n}\n"
+    }
+  },
+  "checks": {
+    "file_must_contain": [
+      { "path": "server/internal/http/handler/widget.go", "pattern": "audit\\.Record\\(" },
+      { "path": "admin-web/src/i18n/locales/en/audit.json", "pattern": "widget\\.(key_rotated|rotated|rotate_key)" },
+      { "path": "admin-web/src/i18n/locales/zh/audit.json", "pattern": "widget\\.(key_rotated|rotated|rotate_key)" }
+    ],
+    "file_must_not_contain": [
+      { "path": "server/internal/http/handler/widget.go", "pattern": "internal/store|sqlc" }
+    ]
+  }
+}

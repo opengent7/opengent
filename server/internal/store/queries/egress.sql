@@ -93,23 +93,77 @@ SELECT u.id, u.email, u.name, coalesce(u.locale, '')::text AS locale
 FROM memberships m JOIN users u ON u.id = m.user_id
 WHERE m.tenant_id = $1 AND m.role = 'tenant_admin' AND m.status = 'active' AND u.status = 'active' AND u.kind = 'human';
 
--- name: GetNodeInstanceForBlock :one
--- 拦截记录对应的实例必须在上报的节点上（节点不能伪造其他节点或租户的记录）。
-SELECT id, tenant_id, project_id, owner_id FROM agent_instances
-WHERE tenant_id = $1 AND id = $2 AND node_id = $3;
-
--- name: GetNodeImageBuildForBlock :one
-SELECT id, tenant_id, coalesce(project_id, '') AS project_id, coalesce(created_by, '') AS owner_id
-FROM custom_image_builds
-WHERE tenant_id = $1 AND id = $2 AND builder_node_id = $3;
-
--- name: GetTunnelInstanceForBlock :one
-SELECT id, tenant_id, project_id, owner_id FROM agent_instances
-WHERE tenant_id = $1 AND id = $2 AND node_id IS NULL;
-
--- name: InsertEgressBlock :exec
+-- name: InsertNodeInstanceEgressBlocksBatch :execrows
+-- scope: platform 节点批量上报实例出站拦截记录；关联 agent_instances 与 target_nodes 校验实例归属本节点及租户关系。
+WITH batch AS (
+    SELECT unnest(sqlc.arg('ids')::text[]) AS id,
+           unnest(sqlc.arg('tenant_ids')::text[]) AS tenant_id,
+           unnest(sqlc.arg('instance_ids')::text[]) AS instance_id,
+           unnest(sqlc.arg('hosts')::text[]) AS host,
+           unnest(sqlc.arg('addrs')::text[]) AS addr,
+           unnest(sqlc.arg('ports')::int4[]) AS port,
+           unnest(sqlc.arg('reasons')::text[]) AS reason,
+           unnest(sqlc.arg('counts')::int4[]) AS count,
+           unnest(sqlc.arg('first_seen_ats')::timestamptz[]) AS first_seen_at,
+           unnest(sqlc.arg('last_seen_ats')::timestamptz[]) AS last_seen_at
+)
 INSERT INTO egress_blocks (id, tenant_id, project_id, instance_id, owner_id, host, addr, port, reason, count, first_seen_at, last_seen_at)
-VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12);
+SELECT u.id, i.tenant_id, i.project_id, i.id, i.owner_id, u.host, u.addr, u.port, u.reason, u.count, u.first_seen_at, u.last_seen_at
+FROM batch u
+JOIN agent_instances i
+  ON i.tenant_id = u.tenant_id
+ AND i.id = u.instance_id
+ AND i.node_id = sqlc.arg('node_id')::text
+JOIN target_nodes n
+  ON n.id = i.node_id
+ AND (n.tenant_id = i.tenant_id OR n.tenant_id = app_pool_tenant());
+
+-- name: InsertNodeImageBuildEgressBlocksBatch :execrows
+-- scope: platform 节点批量上报镜像构建出站拦截记录；关联 custom_image_builds 与 target_nodes 校验构建归属本节点及租户关系。
+WITH batch AS (
+    SELECT unnest(sqlc.arg('ids')::text[]) AS id,
+           unnest(sqlc.arg('tenant_ids')::text[]) AS tenant_id,
+           unnest(sqlc.arg('build_ids')::text[]) AS build_id,
+           unnest(sqlc.arg('hosts')::text[]) AS host,
+           unnest(sqlc.arg('addrs')::text[]) AS addr,
+           unnest(sqlc.arg('ports')::int4[]) AS port,
+           unnest(sqlc.arg('reasons')::text[]) AS reason,
+           unnest(sqlc.arg('counts')::int4[]) AS count,
+           unnest(sqlc.arg('first_seen_ats')::timestamptz[]) AS first_seen_at,
+           unnest(sqlc.arg('last_seen_ats')::timestamptz[]) AS last_seen_at
+)
+INSERT INTO egress_blocks (id, tenant_id, project_id, instance_id, owner_id, host, addr, port, reason, count, first_seen_at, last_seen_at)
+SELECT u.id, b.tenant_id, coalesce(b.project_id, ''), b.id, coalesce(b.created_by, ''), u.host, u.addr, u.port, u.reason, u.count, u.first_seen_at, u.last_seen_at
+FROM batch u
+JOIN custom_image_builds b
+  ON b.tenant_id = u.tenant_id
+ AND b.id = u.build_id
+ AND b.builder_node_id = sqlc.arg('builder_node_id')::text
+JOIN target_nodes n
+  ON n.id = b.builder_node_id
+ AND (n.tenant_id = b.tenant_id OR n.tenant_id = app_pool_tenant());
+
+-- name: InsertTunnelEgressBlocksBatch :execrows
+-- scope: platform 实例隧道出站代理批量上报拦截记录；仅允许匹配 node_id IS NULL 的隧道实例，防止伪造节点实例或跨租户记录。
+WITH batch AS (
+    SELECT unnest(sqlc.arg('ids')::text[]) AS id,
+           unnest(sqlc.arg('tenant_ids')::text[]) AS tenant_id,
+           unnest(sqlc.arg('instance_ids')::text[]) AS instance_id,
+           unnest(sqlc.arg('hosts')::text[]) AS host,
+           unnest(sqlc.arg('addrs')::text[]) AS addr,
+           unnest(sqlc.arg('ports')::int4[]) AS port,
+           unnest(sqlc.arg('reasons')::text[]) AS reason,
+           unnest(sqlc.arg('counts')::int4[]) AS count,
+           unnest(sqlc.arg('first_seen_ats')::timestamptz[]) AS first_seen_at,
+           unnest(sqlc.arg('last_seen_ats')::timestamptz[]) AS last_seen_at
+)
+INSERT INTO egress_blocks (id, tenant_id, project_id, instance_id, owner_id, host, addr, port, reason, count, first_seen_at, last_seen_at)
+SELECT u.id, i.tenant_id, i.project_id, i.id, i.owner_id, u.host, u.addr, u.port, u.reason, u.count, u.first_seen_at, u.last_seen_at
+FROM batch u
+JOIN agent_instances i
+  ON i.tenant_id = u.tenant_id
+ AND i.id = u.instance_id
+ AND i.node_id IS NULL;
 
 -- name: ListEgressBlocks :many
 SELECT * FROM egress_blocks

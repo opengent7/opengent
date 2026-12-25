@@ -348,68 +348,6 @@ func (q *Queries) GetInstancePlatformEgress(ctx context.Context, arg GetInstance
 	return i, err
 }
 
-const getNodeImageBuildForBlock = `-- name: GetNodeImageBuildForBlock :one
-SELECT id, tenant_id, coalesce(project_id, '') AS project_id, coalesce(created_by, '') AS owner_id
-FROM custom_image_builds
-WHERE tenant_id = $1 AND id = $2 AND builder_node_id = $3
-`
-
-type GetNodeImageBuildForBlockParams struct {
-	TenantID      string
-	ID            string
-	BuilderNodeID pgtype.Text
-}
-
-type GetNodeImageBuildForBlockRow struct {
-	ID        string
-	TenantID  string
-	ProjectID string
-	OwnerID   string
-}
-
-func (q *Queries) GetNodeImageBuildForBlock(ctx context.Context, arg GetNodeImageBuildForBlockParams) (GetNodeImageBuildForBlockRow, error) {
-	row := q.db.QueryRow(ctx, getNodeImageBuildForBlock, arg.TenantID, arg.ID, arg.BuilderNodeID)
-	var i GetNodeImageBuildForBlockRow
-	err := row.Scan(
-		&i.ID,
-		&i.TenantID,
-		&i.ProjectID,
-		&i.OwnerID,
-	)
-	return i, err
-}
-
-const getNodeInstanceForBlock = `-- name: GetNodeInstanceForBlock :one
-SELECT id, tenant_id, project_id, owner_id FROM agent_instances
-WHERE tenant_id = $1 AND id = $2 AND node_id = $3
-`
-
-type GetNodeInstanceForBlockParams struct {
-	TenantID string
-	ID       string
-	NodeID   pgtype.Text
-}
-
-type GetNodeInstanceForBlockRow struct {
-	ID        string
-	TenantID  string
-	ProjectID string
-	OwnerID   string
-}
-
-// 拦截记录对应的实例必须在上报的节点上（节点不能伪造其他节点或租户的记录）。
-func (q *Queries) GetNodeInstanceForBlock(ctx context.Context, arg GetNodeInstanceForBlockParams) (GetNodeInstanceForBlockRow, error) {
-	row := q.db.QueryRow(ctx, getNodeInstanceForBlock, arg.TenantID, arg.ID, arg.NodeID)
-	var i GetNodeInstanceForBlockRow
-	err := row.Scan(
-		&i.ID,
-		&i.TenantID,
-		&i.ProjectID,
-		&i.OwnerID,
-	)
-	return i, err
-}
-
 const getPlatformEgressInstance = `-- name: GetPlatformEgressInstance :one
 SELECT i.id, i.tenant_id, i.project_id, i.target_id::text AS target_id, coalesce(i.platform_entry, '')::text AS platform_entry,
        c.egress_mode
@@ -484,71 +422,179 @@ func (q *Queries) GetPlatformEgressInstanceForce(ctx context.Context, arg GetPla
 	return i, err
 }
 
-const getTunnelInstanceForBlock = `-- name: GetTunnelInstanceForBlock :one
-SELECT id, tenant_id, project_id, owner_id FROM agent_instances
-WHERE tenant_id = $1 AND id = $2 AND node_id IS NULL
-`
-
-type GetTunnelInstanceForBlockParams struct {
-	TenantID string
-	ID       string
-}
-
-type GetTunnelInstanceForBlockRow struct {
-	ID        string
-	TenantID  string
-	ProjectID string
-	OwnerID   string
-}
-
-func (q *Queries) GetTunnelInstanceForBlock(ctx context.Context, arg GetTunnelInstanceForBlockParams) (GetTunnelInstanceForBlockRow, error) {
-	row := q.db.QueryRow(ctx, getTunnelInstanceForBlock, arg.TenantID, arg.ID)
-	var i GetTunnelInstanceForBlockRow
-	err := row.Scan(
-		&i.ID,
-		&i.TenantID,
-		&i.ProjectID,
-		&i.OwnerID,
-	)
-	return i, err
-}
-
-const insertEgressBlock = `-- name: InsertEgressBlock :exec
+const insertNodeImageBuildEgressBlocksBatch = `-- name: InsertNodeImageBuildEgressBlocksBatch :execrows
+WITH batch AS (
+    SELECT unnest($2::text[]) AS id,
+           unnest($3::text[]) AS tenant_id,
+           unnest($4::text[]) AS build_id,
+           unnest($5::text[]) AS host,
+           unnest($6::text[]) AS addr,
+           unnest($7::int4[]) AS port,
+           unnest($8::text[]) AS reason,
+           unnest($9::int4[]) AS count,
+           unnest($10::timestamptz[]) AS first_seen_at,
+           unnest($11::timestamptz[]) AS last_seen_at
+)
 INSERT INTO egress_blocks (id, tenant_id, project_id, instance_id, owner_id, host, addr, port, reason, count, first_seen_at, last_seen_at)
-VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12)
+SELECT u.id, b.tenant_id, coalesce(b.project_id, ''), b.id, coalesce(b.created_by, ''), u.host, u.addr, u.port, u.reason, u.count, u.first_seen_at, u.last_seen_at
+FROM batch u
+JOIN custom_image_builds b
+  ON b.tenant_id = u.tenant_id
+ AND b.id = u.build_id
+ AND b.builder_node_id = $1::text
+JOIN target_nodes n
+  ON n.id = b.builder_node_id
+ AND (n.tenant_id = b.tenant_id OR n.tenant_id = app_pool_tenant())
 `
 
-type InsertEgressBlockParams struct {
-	ID          string
-	TenantID    string
-	ProjectID   string
-	InstanceID  string
-	OwnerID     string
-	Host        string
-	Addr        string
-	Port        int32
-	Reason      string
-	Count       int32
-	FirstSeenAt pgtype.Timestamptz
-	LastSeenAt  pgtype.Timestamptz
+type InsertNodeImageBuildEgressBlocksBatchParams struct {
+	BuilderNodeID string
+	Ids           []string
+	TenantIds     []string
+	BuildIds      []string
+	Hosts         []string
+	Addrs         []string
+	Ports         []int32
+	Reasons       []string
+	Counts        []int32
+	FirstSeenAts  []pgtype.Timestamptz
+	LastSeenAts   []pgtype.Timestamptz
 }
 
-func (q *Queries) InsertEgressBlock(ctx context.Context, arg InsertEgressBlockParams) error {
-	_, err := q.db.Exec(ctx, insertEgressBlock,
-		arg.ID,
-		arg.TenantID,
-		arg.ProjectID,
-		arg.InstanceID,
-		arg.OwnerID,
-		arg.Host,
-		arg.Addr,
-		arg.Port,
-		arg.Reason,
-		arg.Count,
-		arg.FirstSeenAt,
-		arg.LastSeenAt,
+// scope: platform 节点批量上报镜像构建出站拦截记录；关联 custom_image_builds 与 target_nodes 校验构建归属本节点及租户关系。
+func (q *Queries) InsertNodeImageBuildEgressBlocksBatch(ctx context.Context, arg InsertNodeImageBuildEgressBlocksBatchParams) (int64, error) {
+	result, err := q.db.Exec(ctx, insertNodeImageBuildEgressBlocksBatch,
+		arg.BuilderNodeID,
+		arg.Ids,
+		arg.TenantIds,
+		arg.BuildIds,
+		arg.Hosts,
+		arg.Addrs,
+		arg.Ports,
+		arg.Reasons,
+		arg.Counts,
+		arg.FirstSeenAts,
+		arg.LastSeenAts,
 	)
-	return err
+	if err != nil {
+		return 0, err
+	}
+	return result.RowsAffected(), nil
+}
+
+const insertNodeInstanceEgressBlocksBatch = `-- name: InsertNodeInstanceEgressBlocksBatch :execrows
+WITH batch AS (
+    SELECT unnest($2::text[]) AS id,
+           unnest($3::text[]) AS tenant_id,
+           unnest($4::text[]) AS instance_id,
+           unnest($5::text[]) AS host,
+           unnest($6::text[]) AS addr,
+           unnest($7::int4[]) AS port,
+           unnest($8::text[]) AS reason,
+           unnest($9::int4[]) AS count,
+           unnest($10::timestamptz[]) AS first_seen_at,
+           unnest($11::timestamptz[]) AS last_seen_at
+)
+INSERT INTO egress_blocks (id, tenant_id, project_id, instance_id, owner_id, host, addr, port, reason, count, first_seen_at, last_seen_at)
+SELECT u.id, i.tenant_id, i.project_id, i.id, i.owner_id, u.host, u.addr, u.port, u.reason, u.count, u.first_seen_at, u.last_seen_at
+FROM batch u
+JOIN agent_instances i
+  ON i.tenant_id = u.tenant_id
+ AND i.id = u.instance_id
+ AND i.node_id = $1::text
+JOIN target_nodes n
+  ON n.id = i.node_id
+ AND (n.tenant_id = i.tenant_id OR n.tenant_id = app_pool_tenant())
+`
+
+type InsertNodeInstanceEgressBlocksBatchParams struct {
+	NodeID       string
+	Ids          []string
+	TenantIds    []string
+	InstanceIds  []string
+	Hosts        []string
+	Addrs        []string
+	Ports        []int32
+	Reasons      []string
+	Counts       []int32
+	FirstSeenAts []pgtype.Timestamptz
+	LastSeenAts  []pgtype.Timestamptz
+}
+
+// scope: platform 节点批量上报实例出站拦截记录；关联 agent_instances 与 target_nodes 校验实例归属本节点及租户关系。
+func (q *Queries) InsertNodeInstanceEgressBlocksBatch(ctx context.Context, arg InsertNodeInstanceEgressBlocksBatchParams) (int64, error) {
+	result, err := q.db.Exec(ctx, insertNodeInstanceEgressBlocksBatch,
+		arg.NodeID,
+		arg.Ids,
+		arg.TenantIds,
+		arg.InstanceIds,
+		arg.Hosts,
+		arg.Addrs,
+		arg.Ports,
+		arg.Reasons,
+		arg.Counts,
+		arg.FirstSeenAts,
+		arg.LastSeenAts,
+	)
+	if err != nil {
+		return 0, err
+	}
+	return result.RowsAffected(), nil
+}
+
+const insertTunnelEgressBlocksBatch = `-- name: InsertTunnelEgressBlocksBatch :execrows
+WITH batch AS (
+    SELECT unnest($1::text[]) AS id,
+           unnest($2::text[]) AS tenant_id,
+           unnest($3::text[]) AS instance_id,
+           unnest($4::text[]) AS host,
+           unnest($5::text[]) AS addr,
+           unnest($6::int4[]) AS port,
+           unnest($7::text[]) AS reason,
+           unnest($8::int4[]) AS count,
+           unnest($9::timestamptz[]) AS first_seen_at,
+           unnest($10::timestamptz[]) AS last_seen_at
+)
+INSERT INTO egress_blocks (id, tenant_id, project_id, instance_id, owner_id, host, addr, port, reason, count, first_seen_at, last_seen_at)
+SELECT u.id, i.tenant_id, i.project_id, i.id, i.owner_id, u.host, u.addr, u.port, u.reason, u.count, u.first_seen_at, u.last_seen_at
+FROM batch u
+JOIN agent_instances i
+  ON i.tenant_id = u.tenant_id
+ AND i.id = u.instance_id
+ AND i.node_id IS NULL
+`
+
+type InsertTunnelEgressBlocksBatchParams struct {
+	Ids          []string
+	TenantIds    []string
+	InstanceIds  []string
+	Hosts        []string
+	Addrs        []string
+	Ports        []int32
+	Reasons      []string
+	Counts       []int32
+	FirstSeenAts []pgtype.Timestamptz
+	LastSeenAts  []pgtype.Timestamptz
+}
+
+// scope: platform 实例隧道出站代理批量上报拦截记录；仅允许匹配 node_id IS NULL 的隧道实例，防止伪造节点实例或跨租户记录。
+func (q *Queries) InsertTunnelEgressBlocksBatch(ctx context.Context, arg InsertTunnelEgressBlocksBatchParams) (int64, error) {
+	result, err := q.db.Exec(ctx, insertTunnelEgressBlocksBatch,
+		arg.Ids,
+		arg.TenantIds,
+		arg.InstanceIds,
+		arg.Hosts,
+		arg.Addrs,
+		arg.Ports,
+		arg.Reasons,
+		arg.Counts,
+		arg.FirstSeenAts,
+		arg.LastSeenAts,
+	)
+	if err != nil {
+		return 0, err
+	}
+	return result.RowsAffected(), nil
 }
 
 const invalidateInstancePlatformEgressOnLeaseLoss = `-- name: InvalidateInstancePlatformEgressOnLeaseLoss :exec

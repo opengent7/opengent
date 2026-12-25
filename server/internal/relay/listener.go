@@ -2,8 +2,15 @@ package relay
 
 import (
 	"context"
+	"errors"
+	"io"
 	"net"
+	"os"
 	"sync"
+	"time"
+
+	"github.com/opengent7/opengent/server/internal/tunnel/stream"
+	tunnelv1 "github.com/opengent7/opengent/server/proto/gen/tunnel/v1"
 )
 
 type Listener struct {
@@ -53,6 +60,249 @@ func (a relayAddr) String() string { return string(a) }
 type relayedConn struct {
 	net.Conn
 	remote net.Addr
+
+	closeMu   sync.Mutex
+	closed    bool
+	accounted bool
+	stopWatch func() bool
+	onClose   func()
 }
 
 func (c *relayedConn) RemoteAddr() net.Addr { return c.remote }
+
+func (c *relayedConn) activate(ctx context.Context, onAccount, onClose func()) bool {
+	c.closeMu.Lock()
+	if c.closed {
+		c.closeMu.Unlock()
+		return false
+	}
+	c.accounted = true
+	c.onClose = onClose
+	if onAccount != nil {
+		onAccount()
+	}
+	c.closeMu.Unlock()
+
+	stop := context.AfterFunc(ctx, func() { _ = c.Close() })
+	c.closeMu.Lock()
+	if c.closed {
+		c.closeMu.Unlock()
+		stop()
+		return true
+	}
+	c.stopWatch = stop
+	c.closeMu.Unlock()
+	return true
+}
+
+func (c *relayedConn) Close() error {
+	err := c.Conn.Close()
+	c.closeMu.Lock()
+	if c.closed {
+		c.closeMu.Unlock()
+		return err
+	}
+	c.closed = true
+	stop := c.stopWatch
+	c.stopWatch = nil
+	var fn func()
+	if c.accounted {
+		fn = c.onClose
+		c.onClose = nil
+	}
+	c.closeMu.Unlock()
+	if stop != nil {
+		stop()
+	}
+	if fn != nil {
+		fn()
+	}
+	return err
+}
+
+// external: net/http connReader.abortPendingRead calls SetReadDeadline(aLongTimeAgo) and reuses keep-alive conns.
+type readDeadline struct {
+	mu     sync.Mutex
+	timer  *time.Timer
+	cancel chan struct{}
+	gen    uint64
+}
+
+func newReadDeadline() *readDeadline {
+	return &readDeadline{cancel: make(chan struct{})}
+}
+
+func (d *readDeadline) set(t time.Time) {
+	d.mu.Lock()
+	defer d.mu.Unlock()
+	d.gen++
+	if d.timer != nil {
+		d.timer.Stop()
+		d.timer = nil
+	}
+	closed := isClosedChan(d.cancel)
+	if t.IsZero() {
+		if closed {
+			d.cancel = make(chan struct{})
+		}
+		return
+	}
+	dur := time.Until(t)
+	if dur <= 0 {
+		if !closed {
+			close(d.cancel)
+		}
+		return
+	}
+	if closed {
+		d.cancel = make(chan struct{})
+	}
+	ch := d.cancel
+	gen := d.gen
+	d.timer = time.AfterFunc(dur, func() {
+		d.mu.Lock()
+		if d.gen == gen && d.cancel == ch && !isClosedChan(ch) {
+			close(ch)
+			d.timer = nil
+		}
+		d.mu.Unlock()
+	})
+}
+
+func (d *readDeadline) stop() {
+	d.mu.Lock()
+	d.gen++
+	if d.timer != nil {
+		d.timer.Stop()
+		d.timer = nil
+	}
+	d.mu.Unlock()
+}
+
+func (d *readDeadline) wait() <-chan struct{} {
+	d.mu.Lock()
+	ch := d.cancel
+	d.mu.Unlock()
+	return ch
+}
+
+func isClosedChan(ch <-chan struct{}) bool {
+	select {
+	case <-ch:
+		return true
+	default:
+		return false
+	}
+}
+
+type recvFrame struct {
+	frame *tunnelv1.DataFrame
+	err   error
+}
+
+type readDeadlineStreamConn struct {
+	*stream.Conn
+	dl        *readDeadline
+	frames    chan recvFrame
+	closed    chan struct{}
+	closeOnce sync.Once
+	readMu    sync.Mutex
+	buf       []byte
+	rerr      error
+}
+
+func newReadDeadlineStreamConn(ctx context.Context, conn *stream.Conn, ds stream.FrameStream) *readDeadlineStreamConn {
+	rc := &readDeadlineStreamConn{
+		Conn:   conn,
+		dl:     newReadDeadline(),
+		frames: make(chan recvFrame, 16),
+		closed: make(chan struct{}),
+	}
+	go func() {
+		defer close(rc.frames)
+		for {
+			f, err := ds.Recv()
+			select {
+			case rc.frames <- recvFrame{frame: f, err: err}:
+			case <-rc.closed:
+				return
+			case <-ctx.Done():
+				return
+			}
+			if err != nil || f.GetError() != "" || f.GetFin() {
+				return
+			}
+		}
+	}()
+	return rc
+}
+
+func (c *readDeadlineStreamConn) Read(p []byte) (int, error) {
+	c.readMu.Lock()
+	defer c.readMu.Unlock()
+
+	for len(c.buf) == 0 {
+		if c.rerr != nil {
+			return 0, c.rerr
+		}
+		dl := c.dl.wait()
+		select {
+		case <-dl:
+			return 0, os.ErrDeadlineExceeded
+		case <-c.closed:
+			return 0, net.ErrClosed
+		default:
+		}
+		select {
+		case <-dl:
+			return 0, os.ErrDeadlineExceeded
+		case <-c.closed:
+			return 0, net.ErrClosed
+		case fr, ok := <-c.frames:
+			if !ok {
+				if isClosedChan(c.closed) {
+					return 0, net.ErrClosed
+				}
+				c.rerr = io.EOF
+				return 0, io.EOF
+			}
+			switch {
+			case errors.Is(fr.err, io.EOF):
+				c.rerr = io.EOF
+			case fr.err != nil:
+				if isClosedChan(c.closed) {
+					return 0, net.ErrClosed
+				}
+				return 0, fr.err
+			case fr.frame.GetError() != "":
+				c.rerr = errors.New("tunnel stream: " + fr.frame.GetError())
+			default:
+				c.buf = fr.frame.GetData()
+				if fr.frame.GetFin() {
+					c.rerr = io.EOF
+				}
+			}
+		}
+	}
+	n := copy(p, c.buf)
+	c.buf = c.buf[n:]
+	return n, nil
+}
+
+func (c *readDeadlineStreamConn) SetReadDeadline(t time.Time) error {
+	c.dl.set(t)
+	return nil
+}
+
+func (c *readDeadlineStreamConn) SetDeadline(t time.Time) error {
+	c.dl.set(t)
+	return c.SetWriteDeadline(t)
+}
+
+func (c *readDeadlineStreamConn) Close() error {
+	c.closeOnce.Do(func() {
+		c.dl.stop()
+		close(c.closed)
+	})
+	return c.Conn.Close()
+}

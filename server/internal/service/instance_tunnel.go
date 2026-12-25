@@ -63,10 +63,22 @@ func (s *InstanceTunnelService) SetOperationWake(f func(ctx context.Context, ope
 }
 
 func (s *InstanceTunnelService) RecordEgressBlocks(ctx context.Context, msg *tunnelv1.AgentMessage) error {
-	return storeEgressBlocks(ctx, s.store, msg.GetEgressBlocks(), func(q *sqlc.Queries, tenantID, instanceID string) (blockInstance, error) {
-		r, err := q.GetTunnelInstanceForBlock(ctx, sqlc.GetTunnelInstanceForBlockParams{TenantID: tenantID, ID: instanceID})
-		return blockInstance(r), err
+	instBatch, _ := prepareEgressBlockBatches(msg.GetEgressBlocks(), false)
+	if len(instBatch.ids) == 0 {
+		return nil
+	}
+	err := s.store.WithScope(ctx, store.Scope{Platform: true}, func(q *sqlc.Queries) error {
+		_, err := q.InsertTunnelEgressBlocksBatch(ctx, sqlc.InsertTunnelEgressBlocksBatchParams{
+			Ids: instBatch.ids, TenantIds: instBatch.tenantIDs, InstanceIds: instBatch.targetIDs,
+			Hosts: instBatch.hosts, Addrs: instBatch.addrs, Ports: instBatch.ports, Reasons: instBatch.reasons,
+			Counts: instBatch.counts, FirstSeenAts: instBatch.firstSeenAts, LastSeenAts: instBatch.lastSeenAts,
+		})
+		return err
 	})
+	if err != nil {
+		return fmt.Errorf("store egress block: %w", err)
+	}
+	return nil
 }
 
 func NewInstanceTunnelService(st Store, clk clock.Clock, install InstallInfo, logger *slog.Logger) *InstanceTunnelService {

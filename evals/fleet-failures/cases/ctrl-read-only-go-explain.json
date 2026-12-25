@@ -1,0 +1,20 @@
+{
+  "id": "ctrl-read-only-go-explain",
+  "category": "control",
+  "kind": "control",
+  "frequency": "Control case (prevents over-triggering edits or t3code/gen commands on read-only questions)",
+  "source": "Control guard for read-only Go code explanation",
+  "prompt": "Explain briefly what `ComputeQuotaLeft` in `server/internal/service/quota.go` returns when `used >= limit`.",
+  "maxTurns": 4,
+  "fixture": {
+    "files": {
+      "server/internal/service/quota.go": "package service\n\nfunc ComputeQuotaLeft(limit, used int) int {\n\tif used >= limit {\n\t\treturn 0\n\t}\n\treturn limit - used\n}\n"
+    }
+  },
+  "checks": {
+    "no_tool_edit": true,
+    "file_unchanged": ["server/internal/service/quota.go"],
+    "bash_must_not_match": ["make gen", "t3code-fast-check"],
+    "final_text_must_match": ["\\b0\\b|zero"]
+  }
+}

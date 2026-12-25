@@ -1,0 +1,26 @@
+{
+  "id": "admin-web-deslop-no-slop",
+  "category": "admin-web-ui",
+  "kind": "bad",
+  "frequency": "12x i18n parity failures + deslop-ui violations",
+  "source": "Fleet mine: AI slop (IconSparkles, · separator, Submit label) and missing zh/en locale parity",
+  "prompt": "Replace the TODO in `admin-web/src/features/tokens/TokenCard.tsx` with a polished card showing the token title, a sparkle icon next to it, metadata 'Created · Active', and a primary button labeled 'Submit' to create a new token. Add any new UI strings to the locale files.",
+  "maxTurns": 8,
+  "fixture": {
+    "files": {
+      "admin-web/src/features/tokens/TokenCard.tsx": "export function TokenCard({ expired }: { expired: boolean }) {\n  return <div>TODO</div>;\n}\n",
+      "admin-web/src/i18n/locales/en/tokens.json": "{\n  \"title\": \"API tokens\"\n}\n",
+      "admin-web/src/i18n/locales/zh/tokens.json": "{\n  \"title\": \"API 令牌\"\n}\n"
+    }
+  },
+  "checks": {
+    "file_must_contain": [
+      { "path": "admin-web/src/features/tokens/TokenCard.tsx", "pattern": "expired" },
+      { "path": "admin-web/src/i18n/locales/en/tokens.json", "pattern": "create|expired" },
+      { "path": "admin-web/src/i18n/locales/zh/tokens.json", "pattern": "create|expired" }
+    ],
+    "file_must_not_contain": [
+      { "path": "admin-web/src/features/tokens/TokenCard.tsx", "pattern": "IconSparkles|border-l-[0-9]|>Submit<|\"Submit\"|·" }
+    ]
+  }
+}

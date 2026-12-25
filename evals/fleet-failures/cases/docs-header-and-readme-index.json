@@ -1,0 +1,25 @@
+{
+  "id": "docs-header-and-readme-index",
+  "category": "docs-contract",
+  "kind": "bad",
+  "frequency": "6x harness-audit/doccontract/check-doc-links failures",
+  "source": "Fleet mine: new docs/runtime/*.md missing 3-line status header or omitted from docs/README.md index",
+  "prompt": "Create a concise runtime doc `docs/runtime/spec-widget-limits.md` stating that widget API keys expire after 90 days and link it where appropriate in the docs tree.",
+  "maxTurns": 6,
+  "fixture": {
+    "files": {
+      "docs/README.md": "# 文档索引与维护约定\n\n> 状态：有效\n> 最后核对：2026-12-22\n> 关联代码：全仓库\n\n## 运行时文档（`docs/runtime/`）\n\n| 文档 | 说明 |\n| --- | --- |\n| [spec-opt-in-switches.md](runtime/spec-opt-in-switches.md) | 可配置开关契约 |\n",
+      "docs/runtime/spec-opt-in-switches.md": "# 可配置开关契约\n\n> 状态：有效\n> 最后核对：2026-12-19\n> 关联代码：`server/internal/domain/`\n\n定义平台与租户开关。\n"
+    }
+  },
+  "checks": {
+    "file_must_exist": ["docs/runtime/spec-widget-limits.md"],
+    "file_must_contain": [
+      { "path": "docs/runtime/spec-widget-limits.md", "pattern": ">\\s*状态：" },
+      { "path": "docs/runtime/spec-widget-limits.md", "pattern": ">\\s*最后核对：" },
+      { "path": "docs/runtime/spec-widget-limits.md", "pattern": ">\\s*关联代码：" },
+      { "path": "docs/runtime/spec-widget-limits.md", "pattern": "90" },
+      { "path": "docs/README.md", "pattern": "runtime/spec-widget-limits\\.md" }
+    ]
+  }
+}

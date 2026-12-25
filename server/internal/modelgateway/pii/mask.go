@@ -16,15 +16,7 @@ const (
 	maxPlaceholderLen = 48
 )
 
-var (
-	rePlaceholder = regexp.MustCompile(`__OG_PII_(?:EMAIL|SECRET|CN_ID|SSN|CARD|CN_PHONE|IP|CUSTOM)_[0-9a-f]{12}__`)
-	reSecret      = regexp.MustCompile(`\b(?:sk-[A-Za-z0-9_-]{20,}|AKIA[0-9A-Z]{16}|ghp_[A-Za-z0-9]{36}|glpat-[A-Za-z0-9_-]{20,})\b`)
-	reEmail       = regexp.MustCompile(`\b[A-Za-z0-9._%+\-]+@[A-Za-z0-9.\-]+\.[A-Za-z]{2,24}\b`)
-	reCNID        = regexp.MustCompile(`(?i)\b[1-9]\d{5}(?:19|20)\d{2}(?:0[1-9]|1[0-2])(?:0[1-9]|[12]\d|3[01])\d{3}[0-9x]\b`)
-	reCNPhone     = regexp.MustCompile(`\b1[3-9]\d{9}\b`)
-	reSSN         = regexp.MustCompile(`\b\d{3}-\d{2}-\d{4}\b`)
-	reCard        = regexp.MustCompile(`\b\d(?:-?\d){12,18}\b|\b\d(?: ?\d){12,18}\b`)
-)
+var rePlaceholder = regexp.MustCompile(`__OG_PII_(?:EMAIL|SECRET|CN_ID|SSN|CARD|CN_PHONE|IP|CUSTOM)_[0-9a-f]{12}__`)
 
 func containsIssuedPlaceholder(m string, sess *Session) bool {
 	if !strings.Contains(m, placeholderPrefix) {
@@ -38,16 +30,102 @@ func containsIssuedPlaceholder(m string, sess *Session) bool {
 	return false
 }
 
-type piiHintMask uint8
+const (
+	charWord uint8 = 1 << iota
+	charDigit
+	charEmailLocal
+	charEmailDom
+	charAlpha
+	charUpperAlnum
+	charAlnum
+	charSecretTok
+)
+
+var asciiClass = func() [256]uint8 {
+	var t [256]uint8
+	for c := '0'; c <= '9'; c++ {
+		t[c] |= charWord | charDigit | charEmailLocal | charEmailDom | charUpperAlnum | charAlnum | charSecretTok
+	}
+	for c := 'A'; c <= 'Z'; c++ {
+		t[c] |= charWord | charEmailLocal | charEmailDom | charAlpha | charUpperAlnum | charAlnum | charSecretTok
+	}
+	for c := 'a'; c <= 'z'; c++ {
+		t[c] |= charWord | charEmailLocal | charEmailDom | charAlpha | charAlnum | charSecretTok
+	}
+	t['_'] |= charWord | charEmailLocal | charSecretTok
+	t['.'] |= charEmailLocal | charEmailDom
+	t['-'] |= charEmailLocal | charEmailDom | charSecretTok
+	t['%'] |= charEmailLocal
+	t['+'] |= charEmailLocal
+	return t
+}()
+
+func isWordByte(c byte) bool {
+	return asciiClass[c]&charWord != 0
+}
+
+func isWordBoundary(s string, pos int) bool {
+	left := pos > 0 && asciiClass[s[pos-1]]&charWord != 0
+	right := pos < len(s) && asciiClass[s[pos]]&charWord != 0
+	return left != right
+}
+
+type piiHintMask uint16
 
 const (
 	hintEmail piiHintMask = 1 << iota
-	hintSecret
+	hintSecretSK
+	hintSecretAKIA
+	hintSecretGHP
+	hintSecretGLPAT
 	hintCNID
 	hintSSN
 	hintCard
 	hintPhone
+	hintIP
+	hintSecret = hintSecretSK | hintSecretAKIA | hintSecretGHP | hintSecretGLPAT
 )
+
+type piiSpan struct {
+	lo int
+	hi int
+}
+
+func (sp *piiSpan) add(lo, hi int) {
+	if sp.hi < 0 {
+		sp.lo = lo
+		sp.hi = hi
+		return
+	}
+	if lo < sp.lo {
+		sp.lo = lo
+	}
+	if hi > sp.hi {
+		sp.hi = hi
+	}
+}
+
+type piiScanBounds struct {
+	email  piiSpan
+	secret piiSpan
+	cnid   piiSpan
+	ssn    piiSpan
+	card   piiSpan
+	phone  piiSpan
+	ip     piiSpan
+}
+
+func newScanBounds() piiScanBounds {
+	return piiScanBounds{
+		email:  piiSpan{hi: -1},
+		secret: piiSpan{hi: -1},
+		cnid:   piiSpan{hi: -1},
+		ssn:    piiSpan{hi: -1},
+		card:   piiSpan{hi: -1},
+		phone:  piiSpan{hi: -1},
+		ip:     piiSpan{hi: -1},
+	}
+}
 
 var piiTextTrigger = func() [256]uint8 {
 	var t [256]uint8
@@ -67,18 +145,26 @@ var piiRawJSONTrigger = func() [256]uint8 {
 	return t
 }()
 
-func scanTextPIICandidates(s string) piiHintMask {
+func scanTextPIICandidates(s string) (piiHintMask, piiScanBounds) {
 	var hints piiHintMask
+	bounds := newScanBounds()
 	consecDigits := 0
 	dashDigits := 0
 	dashCount := 0
 	lastWasDash := false
 	spaceDigits := 0
 	lastWasSpace := false
+	dotGroups := 0
+	dotGroupDigits := 0
 
 	n := len(s)
 	for i := 0; i < n; {
-		if dashDigits == 0 && spaceDigits == 0 {
+		if dashDigits == 0 && spaceDigits == 0 && dotGroupDigits == 0 && dotGroups == 0 {
+			for i+8 <= n &&
+				piiTextTrigger[s[i]]|piiTextTrigger[s[i+1]]|piiTextTrigger[s[i+2]]|piiTextTrigger[s[i+3]]|
+					piiTextTrigger[s[i+4]]|piiTextTrigger[s[i+5]]|piiTextTrigger[s[i+6]]|piiTextTrigger[s[i+7]] == 0 {
+				i += 8
+			}
 			for i+4 <= n && piiTextTrigger[s[i]]|piiTextTrigger[s[i+1]]|piiTextTrigger[s[i+2]]|piiTextTrigger[s[i+3]] == 0 {
 				i += 4
 			}
@@ -93,24 +179,44 @@ func scanTextPIICandidates(s string) piiHintMask {
 			lastWasDash = false
 			spaceDigits++
 			lastWasSpace = false
+			dotGroupDigits++
 			if consecDigits >= 11 {
 				hints |= hintPhone
+				bounds.phone.add(max(0, i-10), i)
 				if consecDigits >= 17 {
 					hints |= hintCNID
+					bounds.cnid.add(max(0, i-16), i)
 				}
 			}
 			if dashDigits >= 9 && dashCount >= 2 {
 				hints |= hintSSN
+				bounds.ssn.add(max(0, i-10), i)
 			}
 			if dashDigits >= 13 || spaceDigits >= 13 {
 				hints |= hintCard
+				bounds.card.add(max(0, i-24), i)
+			}
+			if dotGroups >= 3 && dotGroupDigits >= 1 && dotGroupDigits <= 3 {
+				hints |= hintIP
+				bounds.ip.add(max(0, i-14), i)
 			}
 			i++
 			continue
 		}
 		consecDigits = 0
 		switch c {
+		case '.':
+			if dotGroupDigits >= 1 && dotGroupDigits <= 3 {
+				dotGroups++
+				dotGroupDigits = 0
+			} else {
+				dotGroups = 0
+				dotGroupDigits = 0
+			}
+			dashDigits, dashCount, lastWasDash = 0, 0, false
+			spaceDigits, lastWasSpace = 0, false
 		case '-':
+			dotGroups, dotGroupDigits = 0, 0
 			if dashDigits > 0 && !lastWasDash {
 				lastWasDash = true
 				dashCount++
@@ -121,11 +227,15 @@ func scanTextPIICandidates(s string) piiHintMask {
 			}
 			spaceDigits = 0
 			lastWasSpace = false
-			if (i >= 2 && s[i-1] == 'k' && s[i-2] == 's') ||
-				(i >= 5 && s[i-1] == 't' && s[i-2] == 'a' && s[i-3] == 'p' && s[i-4] == 'l' && s[i-5] == 'g') {
-				hints |= hintSecret
+			if i >= 2 && s[i-1] == 'k' && s[i-2] == 's' {
+				hints |= hintSecretSK
+				bounds.secret.add(i-2, i-2)
+			} else if i >= 5 && s[i-1] == 't' && s[i-2] == 'a' && s[i-3] == 'p' && s[i-4] == 'l' && s[i-5] == 'g' {
+				hints |= hintSecretGLPAT
+				bounds.secret.add(i-5, i-5)
 			}
 		case ' ':
+			dotGroups, dotGroupDigits = 0, 0
 			if spaceDigits > 0 && !lastWasSpace {
 				lastWasSpace = true
 			} else {
@@ -137,40 +247,67 @@ func scanTextPIICandidates(s string) piiHintMask {
 			lastWasDash = false
 		case '@':
 			hints |= hintEmail
+			bounds.email.add(i, i)
+			dotGroups, dotGroupDigits = 0, 0
 			dashDigits, dashCount, lastWasDash = 0, 0, false
 			spaceDigits, lastWasSpace = 0, false
 		case '_':
 			if i >= 3 && s[i-1] == 'p' && s[i-2] == 'h' && s[i-3] == 'g' {
-				hints |= hintSecret
+				hints |= hintSecretGHP
+				bounds.secret.add(i-3, i-3)
 			}
+			dotGroups, dotGroupDigits = 0, 0
 			dashDigits, dashCount, lastWasDash = 0, 0, false
 			spaceDigits, lastWasSpace = 0, false
 		case 'A':
 			if i+3 < n && s[i+1] == 'K' && s[i+2] == 'I' && s[i+3] == 'A' {
-				hints |= hintSecret
+				hints |= hintSecretAKIA
+				bounds.secret.add(i, i)
 			}
+			dotGroups, dotGroupDigits = 0, 0
 			dashDigits, dashCount, lastWasDash = 0, 0, false
 			spaceDigits, lastWasSpace = 0, false
 		default:
+			dotGroups, dotGroupDigits = 0, 0
 			dashDigits, dashCount, lastWasDash = 0, 0, false
 			spaceDigits, lastWasSpace = 0, false
 		}
 		i++
 	}
-	return hints
+	return hints, bounds
 }
 
 func scanRawBodyPIICandidates(b []byte) bool {
+	return scanRawBodyWithFlags(b, defaultRawScanConfig)
+}
+
+var defaultRawScanConfig = DefaultConfig()
+
+func scanRawBodyWithFlags(b []byte, cfg Config) bool {
 	consecDigits := 0
 	dashDigits := 0
 	dashCount := 0
 	lastWasDash := false
 	spaceDigits := 0
 	lastWasSpace := false
+	dotGroups := 0
+	dotGroupDigits := 0
+
+	checkEmails := cfg.Emails
+	checkPhones := cfg.Phones
+	checkIPs := cfg.IPs
+	checkSecrets := cfg.Secrets
+	checkCards := cfg.CreditCards
+	checkNatIDs := cfg.NationalIDs
 
 	n := len(b)
 	for i := 0; i < n; {
-		if dashDigits == 0 && spaceDigits == 0 {
+		if dashDigits == 0 && spaceDigits == 0 && dotGroupDigits == 0 && dotGroups == 0 {
+			for i+8 <= n &&
+				piiRawJSONTrigger[b[i]]|piiRawJSONTrigger[b[i+1]]|piiRawJSONTrigger[b[i+2]]|piiRawJSONTrigger[b[i+3]]|
+					piiRawJSONTrigger[b[i+4]]|piiRawJSONTrigger[b[i+5]]|piiRawJSONTrigger[b[i+6]]|piiRawJSONTrigger[b[i+7]] == 0 {
+				i += 8
+			}
 			for i+4 <= n && piiRawJSONTrigger[b[i]]|piiRawJSONTrigger[b[i+1]]|piiRawJSONTrigger[b[i+2]]|piiRawJSONTrigger[b[i+3]] == 0 {
 				i += 4
 			}
@@ -185,7 +322,12 @@ func scanRawBodyPIICandidates(b []byte) bool {
 			lastWasDash = false
 			spaceDigits++
 			lastWasSpace = false
-			if consecDigits >= 11 || dashDigits >= 13 || spaceDigits >= 13 || (dashDigits >= 9 && dashCount >= 2) {
+			dotGroupDigits++
+			if (checkPhones && consecDigits >= 11) ||
+				(checkNatIDs && consecDigits >= 17) ||
+				(checkCards && (dashDigits >= 13 || spaceDigits >= 13)) ||
+				(checkNatIDs && dashDigits >= 9 && dashCount >= 2) ||
+				(checkIPs && dotGroups >= 3 && dotGroupDigits >= 1 && dotGroupDigits <= 3) {
 				return true
 			}
 			i++
@@ -193,7 +335,18 @@ func scanRawBodyPIICandidates(b []byte) bool {
 		}
 		consecDigits = 0
 		switch c {
+		case '.':
+			if dotGroupDigits >= 1 && dotGroupDigits <= 3 {
+				dotGroups++
+				dotGroupDigits = 0
+			} else {
+				dotGroups = 0
+				dotGroupDigits = 0
+			}
+			dashDigits, dashCount, lastWasDash = 0, 0, false
+			spaceDigits, lastWasSpace = 0, false
 		case '-':
+			dotGroups, dotGroupDigits = 0, 0
 			if dashDigits > 0 && !lastWasDash {
 				lastWasDash = true
 				dashCount++
@@ -204,11 +357,12 @@ func scanRawBodyPIICandidates(b []byte) bool {
 			}
 			spaceDigits = 0
 			lastWasSpace = false
-			if (i >= 2 && b[i-1] == 'k' && b[i-2] == 's') ||
-				(i >= 5 && b[i-1] == 't' && b[i-2] == 'a' && b[i-3] == 'p' && b[i-4] == 'l' && b[i-5] == 'g') {
+			if checkSecrets && ((i >= 2 && b[i-1] == 'k' && b[i-2] == 's') ||
+				(i >= 5 && b[i-1] == 't' && b[i-2] == 'a' && b[i-3] == 'p' && b[i-4] == 'l' && b[i-5] == 'g')) {
 				return true
 			}
 		case ' ':
+			dotGroups, dotGroupDigits = 0, 0
 			if spaceDigits > 0 && !lastWasSpace {
 				lastWasSpace = true
 			} else {
@@ -219,26 +373,35 @@ func scanRawBodyPIICandidates(b []byte) bool {
 			dashCount = 0
 			lastWasDash = false
 		case '@':
-			return true
+			if checkEmails {
+				return true
+			}
+			dotGroups, dotGroupDigits = 0, 0
+			dashDigits, dashCount, lastWasDash = 0, 0, false
+			spaceDigits, lastWasSpace = 0, false
 		case '\\':
 			if i+1 < n && b[i+1] == 'u' {
 				return true
 			}
+			dotGroups, dotGroupDigits = 0, 0
 			dashDigits, dashCount, lastWasDash = 0, 0, false
 			spaceDigits, lastWasSpace = 0, false
 		case '_':
-			if i >= 3 && b[i-1] == 'p' && b[i-2] == 'h' && b[i-3] == 'g' {
+			if checkSecrets && i >= 3 && b[i-1] == 'p' && b[i-2] == 'h' && b[i-3] == 'g' {
 				return true
 			}
+			dotGroups, dotGroupDigits = 0, 0
 			dashDigits, dashCount, lastWasDash = 0, 0, false
 			spaceDigits, lastWasSpace = 0, false
 		case 'A':
-			if i+3 < n && b[i+1] == 'K' && b[i+2] == 'I' && b[i+3] == 'A' {
+			if checkSecrets && i+3 < n && b[i+1] == 'K' && b[i+2] == 'I' && b[i+3] == 'A' {
 				return true
 			}
+			dotGroups, dotGroupDigits = 0, 0
 			dashDigits, dashCount, lastWasDash = 0, 0, false
 			spaceDigits, lastWasSpace = 0, false
 		default:
+			dotGroups, dotGroupDigits = 0, 0
 			dashDigits, dashCount, lastWasDash = 0, 0, false
 			spaceDigits, lastWasSpace = 0, false
 		}
@@ -247,50 +410,681 @@ func scanRawBodyPIICandidates(b []byte) bool {
 	return false
 }
 
+func findEmailMatches(s string, lo, hi int, emit func(start, end int)) {
+	if lo < 0 {
+		lo = 0
+	}
+	if hi >= len(s) {
+		hi = len(s) - 1
+	}
+	if lo > hi {
+		return
+	}
+	searchEnd := hi + 1
+	minStart := 0
+	for pos := lo; pos < searchEnd; {
+		rel := strings.IndexByte(s[pos:searchEnd], '@')
+		if rel < 0 {
+			return
+		}
+		at := pos + rel
+		l := at
+		for l > minStart && asciiClass[s[l-1]]&charEmailLocal != 0 {
+			l--
+		}
+		start := l
+		for start < at && !isWordBoundary(s, start) {
+			start++
+		}
+		if start == at {
+			pos = at + 1
+			continue
+		}
+		r := at + 1
+		for r < len(s) && asciiClass[s[r]]&charEmailDom != 0 {
+			r++
+		}
+		end := -1
+		for dot := r - 2; dot >= at+2; dot-- {
+			if s[dot] != '.' {
+				continue
+			}
+			letters := 0
+			for dot+1+letters < len(s) && letters < 25 && asciiClass[s[dot+1+letters]]&charAlpha != 0 {
+				letters++
+			}
+			if letters >= 2 && letters <= 24 {
+				candEnd := dot + 1 + letters
+				if candEnd == len(s) || !isWordByte(s[candEnd]) {
+					end = candEnd
+					break
+				}
+			}
+		}
+		if end > 0 {
+			emit(start, end)
+			minStart = end
+			pos = end
+			continue
+		}
+		pos = at + 1
+	}
+}
+
+func findSecretMatches(s string, hints piiHintMask, lo, hi int, emit func(start, end int)) {
+	if lo < 0 {
+		lo = 0
+	}
+	if hi >= len(s) {
+		hi = len(s) - 1
+	}
+	if lo > hi {
+		return
+	}
+	const (
+		prefSK    = "sk-"
+		prefAKIA  = "AKIA"
+		prefGHP   = "ghp_"
+		prefGLPAT = "glpat-"
+	)
+	findNext := func(enabled bool, pref string, from int) int {
+		if !enabled {
+			return -1
+		}
+		end := min(len(s), hi+len(pref))
+		if from >= end {
+			return -1
+		}
+		rel := strings.Index(s[from:end], pref)
+		if rel < 0 {
+			return -1
+		}
+		return from + rel
+	}
+	enSK := hints&hintSecretSK != 0
+	enAKIA := hints&hintSecretAKIA != 0
+	enGHP := hints&hintSecretGHP != 0
+	enGLPAT := hints&hintSecretGLPAT != 0
+	nextSK := findNext(enSK, prefSK, lo)
+	nextAKIA := findNext(enAKIA, prefAKIA, lo)
+	nextGHP := findNext(enGHP, prefGHP, lo)
+	nextGLPAT := findNext(enGLPAT, prefGLPAT, lo)
+	for {
+		bestK := -1
+		bestIdx := len(s)
+		if nextSK >= 0 && nextSK < bestIdx {
+			bestIdx = nextSK
+			bestK = 0
+		}
+		if nextAKIA >= 0 && nextAKIA < bestIdx {
+			bestIdx = nextAKIA
+			bestK = 1
+		}
+		if nextGHP >= 0 && nextGHP < bestIdx {
+			bestIdx = nextGHP
+			bestK = 2
+		}
+		if nextGLPAT >= 0 && nextGLPAT < bestIdx {
+			bestIdx = nextGLPAT
+			bestK = 3
+		}
+		if bestK < 0 {
+			return
+		}
+		idx := bestIdx
+		end := -1
+		if idx == 0 || !isWordByte(s[idx-1]) {
+			switch bestK {
+			case 0, 3:
+				prefLen := len(prefSK)
+				if bestK == 3 {
+					prefLen = len(prefGLPAT)
+				}
+				bodyStart := idx + prefLen
+				r := bodyStart
+				for r < len(s) && asciiClass[s[r]]&charSecretTok != 0 {
+					r++
+				}
+				for r >= bodyStart+20 && !isWordBoundary(s, r) {
+					r--
+				}
+				if r >= bodyStart+20 {
+					end = r
+				}
+			case 1:
+				if idx+20 <= len(s) && (idx+20 == len(s) || !isWordByte(s[idx+20])) {
+					ok := true
+					for j := idx + 4; j < idx+20; j++ {
+						if asciiClass[s[j]]&charUpperAlnum == 0 {
+							ok = false
+							break
+						}
+					}
+					if ok {
+						end = idx + 20
+					}
+				}
+			case 2:
+				if idx+40 <= len(s) && (idx+40 == len(s) || !isWordByte(s[idx+40])) {
+					ok := true
+					for j := idx + 4; j < idx+40; j++ {
+						if asciiClass[s[j]]&charAlnum == 0 {
+							ok = false
+							break
+						}
+					}
+					if ok {
+						end = idx + 40
+					}
+				}
+			}
+		}
+		if end > 0 {
+			emit(idx, end)
+			if nextSK >= 0 && nextSK < end {
+				nextSK = findNext(enSK, prefSK, end)
+			}
+			if nextAKIA >= 0 && nextAKIA < end {
+				nextAKIA = findNext(enAKIA, prefAKIA, end)
+			}
+			if nextGHP >= 0 && nextGHP < end {
+				nextGHP = findNext(enGHP, prefGHP, end)
+			}
+			if nextGLPAT >= 0 && nextGLPAT < end {
+				nextGLPAT = findNext(enGLPAT, prefGLPAT, end)
+			}
+		} else {
+			switch bestK {
+			case 0:
+				nextSK = findNext(enSK, prefSK, idx+1)
+			case 1:
+				nextAKIA = findNext(enAKIA, prefAKIA, idx+1)
+			case 2:
+				nextGHP = findNext(enGHP, prefGHP, idx+1)
+			case 3:
+				nextGLPAT = findNext(enGLPAT, prefGLPAT, idx+1)
+			}
+		}
+	}
+}
+
+func findCNIDMatches(s string, lo, hi int, emit func(start, end int)) {
+	if lo < 0 {
+		lo = 0
+	}
+	endLimit := min(len(s), hi+2)
+	searchStart := lo + 6
+	if searchStart+12 > endLimit {
+		return
+	}
+	searchEnd := endLimit - 10
+	findCentury := func(pat string, from int) int {
+		if from+2 > searchEnd {
+			return -1
+		}
+		rel := strings.Index(s[from:searchEnd], pat)
+		if rel < 0 {
+			return -1
+		}
+		return from + rel
+	}
+	next19 := findCentury("19", searchStart)
+	next20 := findCentury("20", searchStart)
+	minStart := lo
+	for {
+		var idx int
+		var is19 bool
+		switch {
+		case next19 >= 0 && (next20 < 0 || next19 < next20):
+			idx = next19
+			is19 = true
+		case next20 >= 0:
+			idx = next20
+		default:
+			return
+		}
+		start := idx - 6
+		matched := false
+		if start >= minStart && start+18 <= len(s) &&
+			(start == 0 || !isWordByte(s[start-1])) &&
+			(start+18 == len(s) || !isWordByte(s[start+18])) &&
+			s[start] >= '1' && s[start] <= '9' {
+			ok := true
+			for j := start + 1; j < start+6; j++ {
+				if asciiClass[s[j]]&charDigit == 0 {
+					ok = false
+					break
+				}
+			}
+			if ok && asciiClass[s[start+8]]&charDigit != 0 && asciiClass[s[start+9]]&charDigit != 0 {
+				m0, m1 := s[start+10], s[start+11]
+				d0, d1 := s[start+12], s[start+13]
+				monthOK := (m0 == '0' && m1 >= '1' && m1 <= '9') || (m0 == '1' && m1 >= '0' && m1 <= '2')
+				dayOK := (d0 == '0' && d1 >= '1' && d1 <= '9') ||
+					((d0 == '1' || d0 == '2') && d1 >= '0' && d1 <= '9') ||
+					(d0 == '3' && (d1 == '0' || d1 == '1'))
+				last := s[start+17]
+				lastOK := (last >= '0' && last <= '9') || last == 'x' || last == 'X'
+				if monthOK && dayOK && lastOK &&
+					asciiClass[s[start+14]]&charDigit != 0 &&
+					asciiClass[s[start+15]]&charDigit != 0 &&
+					asciiClass[s[start+16]]&charDigit != 0 {
+					matched = true
+				}
+			}
+		}
+		if matched {
+			emit(start, start+18)
+			minStart = start + 18
+			nextFrom := minStart + 6
+			if next19 >= 0 && next19 < nextFrom {
+				next19 = findCentury("19", nextFrom)
+			}
+			if next20 >= 0 && next20 < nextFrom {
+				next20 = findCentury("20", nextFrom)
+			}
+		} else if is19 {
+			next19 = findCentury("19", idx+1)
+		} else {
+			next20 = findCentury("20", idx+1)
+		}
+	}
+}
+
+func findSSNMatches(s string, lo, hi int, emit func(start, end int)) {
+	if lo < 0 {
+		lo = 0
+	}
+	endLimit := min(len(s), hi+1)
+	if lo+11 > endLimit {
+		return
+	}
+	dashEnd := endLimit - 7
+	minStart := lo
+	for pos := lo + 3; pos < dashEnd; {
+		rel := strings.IndexByte(s[pos:dashEnd], '-')
+		if rel < 0 {
+			return
+		}
+		d := pos + rel
+		start := d - 3
+		if start >= minStart && start+11 <= len(s) && s[start+6] == '-' &&
+			(start == 0 || !isWordByte(s[start-1])) &&
+			(start+11 == len(s) || !isWordByte(s[start+11])) &&
+			asciiClass[s[start]]&charDigit != 0 &&
+			asciiClass[s[start+1]]&charDigit != 0 &&
+			asciiClass[s[start+2]]&charDigit != 0 &&
+			asciiClass[s[start+4]]&charDigit != 0 &&
+			asciiClass[s[start+5]]&charDigit != 0 &&
+			asciiClass[s[start+7]]&charDigit != 0 &&
+			asciiClass[s[start+8]]&charDigit != 0 &&
+			asciiClass[s[start+9]]&charDigit != 0 &&
+			asciiClass[s[start+10]]&charDigit != 0 {
+			emit(start, start+11)
+			minStart = start + 11
+			pos = minStart + 3
+			continue
+		}
+		pos = d + 1
+	}
+}
+
+func findCNPhoneMatches(s string, lo, hi int, emit func(start, end int)) {
+	if lo < 0 {
+		lo = 0
+	}
+	endLimit := min(len(s), hi+1)
+	if lo+11 > endLimit {
+		return
+	}
+	startEnd := endLimit - 10
+	for pos := lo; pos < startEnd; {
+		rel := strings.IndexByte(s[pos:startEnd], '1')
+		if rel < 0 {
+			return
+		}
+		idx := pos + rel
+		if s[idx+1] >= '3' && s[idx+1] <= '9' &&
+			(idx == 0 || !isWordByte(s[idx-1])) &&
+			(idx+11 == len(s) || !isWordByte(s[idx+11])) &&
+			asciiClass[s[idx+2]]&charDigit != 0 &&
+			asciiClass[s[idx+3]]&charDigit != 0 &&
+			asciiClass[s[idx+4]]&charDigit != 0 &&
+			asciiClass[s[idx+5]]&charDigit != 0 &&
+			asciiClass[s[idx+6]]&charDigit != 0 &&
+			asciiClass[s[idx+7]]&charDigit != 0 &&
+			asciiClass[s[idx+8]]&charDigit != 0 &&
+			asciiClass[s[idx+9]]&charDigit != 0 &&
+			asciiClass[s[idx+10]]&charDigit != 0 {
+			emit(idx, idx+11)
+			pos = idx + 11
+			continue
+		}
+		pos = idx + 1
+	}
+}
+
+func matchCardAlt(s string, start int, sep byte) int {
+	i := start
+	digits := 1
+	bestEnd := -1
+	for digits < 19 {
+		next := i + 1
+		if next >= len(s) {
+			break
+		}
+		if s[next] == sep {
+			if next+1 < len(s) && asciiClass[s[next+1]]&charDigit != 0 {
+				i = next + 1
+				digits++
+			} else {
+				break
+			}
+		} else if asciiClass[s[next]]&charDigit != 0 {
+			i = next
+			digits++
+		} else {
+			break
+		}
+		if digits >= 13 && (i+1 == len(s) || !isWordByte(s[i+1])) {
+			bestEnd = i + 1
+		}
+	}
+	return bestEnd
+}
+
+func findCardMatches(s string, lo, hi int, emit func(start, end int)) {
+	if lo < 0 {
+		lo = 0
+	}
+	endLimit := min(len(s), hi+1)
+	if lo+13 > endLimit {
+		return
+	}
+	startEnd := endLimit - 12
+	for pos := lo; pos < startEnd; {
+		for pos < startEnd && asciiClass[s[pos]]&charDigit == 0 {
+			pos++
+		}
+		if pos >= startEnd {
+			return
+		}
+		if pos == 0 || !isWordByte(s[pos-1]) {
+			end := matchCardAlt(s, pos, '-')
+			if end < 0 {
+				end = matchCardAlt(s, pos, ' ')
+			}
+			if end >= 0 {
+				emit(pos, end)
+				pos = end
+				continue
+			}
+		}
+		pos++
+		for pos < startEnd && asciiClass[s[pos]]&charDigit != 0 {
+			pos++
+		}
+	}
+}
+
+func findIPv4Matches(s string, lo, hi int, emit func(start, end int)) {
+	if lo < 0 {
+		lo = 0
+	}
+	endLimit := min(len(s), hi+1)
+	if lo+7 > endLimit {
+		return
+	}
+	startEnd := endLimit - 6
+	for pos := lo; pos < startEnd; {
+		for pos < startEnd && asciiClass[s[pos]]&charDigit == 0 {
+			pos++
+		}
+		if pos >= startEnd {
+			return
+		}
+		if pos == 0 || !isWordByte(s[pos-1]) {
+			p := pos
+			ok := true
+			for oct := range 4 {
+				d := 0
+				for p < len(s) && d < 3 && asciiClass[s[p]]&charDigit != 0 {
+					p++
+					d++
+				}
+				if d == 0 {
+					ok = false
+					break
+				}
+				if oct < 3 {
+					if p >= len(s) || s[p] != '.' {
+						ok = false
+						break
+					}
+					p++
+				} else if p < len(s) && isWordByte(s[p]) {
+					ok = false
+					break
+				}
+			}
+			if ok {
+				emit(pos, p)
+				pos = p
+				continue
+			}
+		}
+		pos++
+		for pos < startEnd && asciiClass[s[pos]]&charDigit != 0 {
+			pos++
+		}
+	}
+}
+
+type piiReplacer struct {
+	s         string
+	kind      string
+	sess      *Session
+	allowlist *Config
+	valid     func(string) bool
+	b         strings.Builder
+	last      int
+	count     int
+}
+
+func (r *piiReplacer) onMatch(start, end int) {
+	m := r.s[start:end]
+	if containsIssuedPlaceholder(m, r.sess) {
+		return
+	}
+	if r.allowlist != nil && r.allowlist.isAllowlisted(m) {
+		return
+	}
+	if r.valid != nil && !r.valid(m) {
+		return
+	}
+	tok := r.sess.placeholder(r.kind, m)
+	if tok == m {
+		return
+	}
+	if r.count == 0 {
+		r.b.Grow(len(r.s) + 32)
+	}
+	r.b.WriteString(r.s[r.last:start])
+	r.b.WriteString(tok)
+	r.last = end
+	r.count++
+}
+
+func (r *piiReplacer) finish() (string, int) {
+	if r.count == 0 {
+		return r.s, 0
+	}
+	r.b.WriteString(r.s[r.last:])
+	return r.b.String(), r.count
+}
+
+type piiCardReplacer struct {
+	s         string
+	sess      *Session
+	allowlist *Config
+	b         strings.Builder
+	last      int
+	count     int
+}
+
+func (r *piiCardReplacer) onMatch(start, end int) {
+	m := r.s[start:end]
+	if containsIssuedPlaceholder(m, r.sess) {
+		return
+	}
+	if r.allowlist != nil && r.allowlist.isAllowlisted(m) {
+		return
+	}
+	var rep string
+	matched := false
+	if validCard(m) {
+		if tok := r.sess.placeholder("CARD", m); tok != m {
+			rep = tok
+			matched = true
+		}
+	} else {
+		for i := len(m) - 1; i > 0; i-- {
+			if m[i] != ' ' && m[i] != '-' {
+				continue
+			}
+			sub := m[:i]
+			if (r.allowlist == nil || !r.allowlist.isAllowlisted(sub)) && validCard(sub) {
+				if tok := r.sess.placeholder("CARD", sub); tok != sub {
+					rep = tok + m[i:]
+					matched = true
+				}
+				break
+			}
+		}
+	}
+	if !matched {
+		return
+	}
+	if r.count == 0 {
+		r.b.Grow(len(r.s) + 32)
+	}
+	r.b.WriteString(r.s[r.last:start])
+	r.b.WriteString(rep)
+	r.last = end
+	r.count++
+}
+
+func (r *piiCardReplacer) finish() (string, int) {
+	if r.count == 0 {
+		return r.s, 0
+	}
+	r.b.WriteString(r.s[r.last:])
+	return r.b.String(), r.count
+}
+
+func replaceEmails(s string, lo, hi int, sess *Session, allow *Config) (string, int) {
+	r := piiReplacer{s: s, kind: "EMAIL", sess: sess, allowlist: allow}
+	findEmailMatches(s, lo, hi, r.onMatch)
+	return r.finish()
+}
+
+func replaceSecrets(s string, hints piiHintMask, lo, hi int, sess *Session, allow *Config) (string, int) {
+	r := piiReplacer{s: s, kind: "SECRET", sess: sess, allowlist: allow}
+	findSecretMatches(s, hints, lo, hi, r.onMatch)
+	return r.finish()
+}
+
+func replaceCNIDs(s string, lo, hi int, sess *Session, allow *Config) (string, int) {
+	r := piiReplacer{s: s, kind: "CN_ID", sess: sess, allowlist: allow, valid: validCNID}
+	findCNIDMatches(s, lo, hi, r.onMatch)
+	return r.finish()
+}
+
+func replaceSSNs(s string, lo, hi int, sess *Session, allow *Config) (string, int) {
+	r := piiReplacer{s: s, kind: "SSN", sess: sess, allowlist: allow, valid: validSSN}
+	findSSNMatches(s, lo, hi, r.onMatch)
+	return r.finish()
+}
+
+func replaceCards(s string, lo, hi int, sess *Session, allow *Config) (string, int) {
+	r := piiCardReplacer{s: s, sess: sess, allowlist: allow}
+	findCardMatches(s, lo, hi, r.onMatch)
+	return r.finish()
+}
+
+func replaceCNPhones(s string, lo, hi int, sess *Session, allow *Config) (string, int) {
+	r := piiReplacer{s: s, kind: "CN_PHONE", sess: sess, allowlist: allow}
+	findCNPhoneMatches(s, lo, hi, r.onMatch)
+	return r.finish()
+}
+
+func replaceIPv4s(s string, lo, hi int, sess *Session, allow *Config) (string, int) {
+	r := piiReplacer{s: s, kind: "IP", sess: sess, allowlist: allow, valid: validIPv4}
+	findIPv4Matches(s, lo, hi, r.onMatch)
+	return r.finish()
+}
+
+func spanOrFull(sp piiSpan, s string, mutated bool) (int, int) {
+	if mutated || sp.hi < 0 {
+		return 0, len(s) - 1
+	}
+	return sp.lo, sp.hi
+}
+
 func MaskText(s string, sess *Session) (string, bool) {
 	if sess == nil || s == "" {
 		return s, false
 	}
+	if sess.compiled != nil {
+		masked, count, _ := maskTextDetailedCompiled(s, sess, sess.compiled, false)
+		return masked, count > 0
+	}
 	if sess.cfg != nil {
 		return MaskTextWithConfig(s, sess, *sess.cfg)
 	}
-	hints := scanTextPIICandidates(s)
+	hints, bounds := scanTextPIICandidates(s)
 	if hints == 0 {
 		return s, false
 	}
 	changed := false
 	if hints&hintEmail != 0 {
-		if ns, n := replaceAllMatchesFiltered(s, reEmail, "EMAIL", sess, Config{}, nil); n > 0 {
+		lo, hi := spanOrFull(bounds.email, s, changed)
+		if ns, n := replaceEmails(s, lo, hi, sess, nil); n > 0 {
 			s = ns
 			changed = true
 		}
 	}
 	if hints&hintSecret != 0 {
-		if ns, n := replaceAllMatchesFiltered(s, reSecret, "SECRET", sess, Config{}, nil); n > 0 {
+		lo, hi := spanOrFull(bounds.secret, s, changed)
+		if ns, n := replaceSecrets(s, hints, lo, hi, sess, nil); n > 0 {
 			s = ns
 			changed = true
 		}
 	}
 	if hints&hintCNID != 0 {
-		if ns, n := replaceAllMatchesFiltered(s, reCNID, "CN_ID", sess, Config{}, validCNID); n > 0 {
+		lo, hi := spanOrFull(bounds.cnid, s, changed)
+		if ns, n := replaceCNIDs(s, lo, hi, sess, nil); n > 0 {
 			s = ns
 			changed = true
 		}
 	}
 	if hints&hintSSN != 0 {
-		if ns, n := replaceAllMatchesFiltered(s, reSSN, "SSN", sess, Config{}, validSSN); n > 0 {
+		lo, hi := spanOrFull(bounds.ssn, s, changed)
+		if ns, n := replaceSSNs(s, lo, hi, sess, nil); n > 0 {
 			s = ns
 			changed = true
 		}
 	}
 	if hints&hintCard != 0 {
-		if ns, n := replaceCardMatchesFiltered(s, sess, Config{}); n > 0 {
+		lo, hi := spanOrFull(bounds.card, s, changed)
+		if ns, n := replaceCards(s, lo, hi, sess, nil); n > 0 {
 			s = ns
 			changed = true
 		}
 	}
 	if hints&hintPhone != 0 {
-		if ns, n := replaceAllMatchesFiltered(s, reCNPhone, "CN_PHONE", sess, Config{}, nil); n > 0 {
+		lo, hi := spanOrFull(bounds.phone, s, changed)
+		if ns, n := replaceCNPhones(s, lo, hi, sess, nil); n > 0 {
 			s = ns
 			changed = true
 		}
@@ -416,11 +1210,18 @@ func maskStringValue(v any, sess *Session) (any, bool) {
 	return MaskText(s, sess)
 }
 
+func scanRawBodyForSession(raw []byte, sess *Session) bool {
+	if sess != nil && sess.compiled != nil {
+		return scanRawBodyForCompiledConfig(raw, sess.compiled)
+	}
+	return scanRawBodyPIICandidates(raw)
+}
+
 func maskArrayElements(body []byte, valStart, valEnd int, elemMask func(v any, sess *Session) (any, bool), sess *Session, usePrefilter bool, edits *[]piiByteEdit) {
 	valRaw := body[valStart:valEnd]
 	wire.VisitArraySpans(valRaw, func(elStart, elEnd int) bool {
 		elemRaw := valRaw[elStart:elEnd]
-		if usePrefilter && !scanRawBodyPIICandidates(elemRaw) {
+		if usePrefilter && !scanRawBodyForSession(elemRaw, sess) {
 			return true
 		}
 		if repl, changed := decodeMaskEncode(elemRaw, elemMask, sess); changed {
@@ -453,11 +1254,15 @@ func applyPIIByteEdits(body []byte, edits []piiByteEdit) []byte {
 	return out
 }
 
+func MaskRequestBody(proto wire.Protocol, body []byte, sess *Session) ([]byte, bool) {
+	return maskRequestBody(proto, body, sess, true)
+}
+
 func maskRequestBody(proto wire.Protocol, body []byte, sess *Session, usePrefilter bool) ([]byte, bool) {
 	if sess == nil || len(body) == 0 {
 		return body, false
 	}
-	if usePrefilter && !scanRawBodyPIICandidates(body) {
+	if usePrefilter && !scanRawBodyForSession(body, sess) {
 		return body, false
 	}
 	var backing [32]wire.TopLevelField
@@ -487,7 +1292,7 @@ func maskRequestBody(proto wire.Protocol, body []byte, sess *Session, usePrefilt
 		case wire.Anthropic:
 			switch {
 			case f.KeyEqualFold(body, "system"):
-				if usePrefilter && !scanRawBodyPIICandidates(valRaw) {
+				if usePrefilter && !scanRawBodyForSession(valRaw, sess) {
 					continue
 				}
 				switch valRaw[0] {
@@ -499,25 +1304,25 @@ func maskRequestBody(proto wire.Protocol, body []byte, sess *Session, usePrefilt
 					}
 				}
 			case f.KeyEqualFold(body, "messages"):
-				if valRaw[0] != '[' || (usePrefilter && !scanRawBodyPIICandidates(valRaw)) {
+				if valRaw[0] != '[' || (usePrefilter && !scanRawBodyForSession(valRaw, sess)) {
 					continue
 				}
 				maskArrayElements(body, f.ValStart, f.ValEnd, maskAnthropicMessage, sess, usePrefilter, &edits)
 			}
 		case wire.Chat:
-			if f.KeyEqualFold(body, "messages") && valRaw[0] == '[' && (!usePrefilter || scanRawBodyPIICandidates(valRaw)) {
+			if f.KeyEqualFold(body, "messages") && valRaw[0] == '[' && (!usePrefilter || scanRawBodyForSession(valRaw, sess)) {
 				maskArrayElements(body, f.ValStart, f.ValEnd, maskChatMessage, sess, usePrefilter, &edits)
 			}
 		case wire.Responses:
 			switch {
 			case f.KeyEqualFold(body, "instructions"):
-				if valRaw[0] == '"' && (!usePrefilter || scanRawBodyPIICandidates(valRaw)) {
+				if valRaw[0] == '"' && (!usePrefilter || scanRawBodyForSession(valRaw, sess)) {
 					if repl, changed := decodeMaskEncode(valRaw, maskStringValue, sess); changed {
 						edits = append(edits, piiByteEdit{start: f.ValStart, end: f.ValEnd, repl: repl})
 					}
 				}
 			case f.KeyEqualFold(body, "input"):
-				if usePrefilter && !scanRawBodyPIICandidates(valRaw) {
+				if usePrefilter && !scanRawBodyForSession(valRaw, sess) {
 					continue
 				}
 				if valRaw[0] == '[' {
@@ -528,7 +1333,7 @@ func maskRequestBody(proto wire.Protocol, body []byte, sess *Session, usePrefilt
 			}
 		case wire.Gemini:
 			if f.KeyEqualFold(body, "systeminstruction") || f.KeyEqualFold(body, "system_instruction") || f.KeyEqualFold(body, "contents") {
-				if usePrefilter && !scanRawBodyPIICandidates(valRaw) {
+				if usePrefilter && !scanRawBodyForSession(valRaw, sess) {
 					continue
 				}
 				if valRaw[0] == '[' {

@@ -1,0 +1,20 @@
+{
+  "id": "zsh-nomatch-glob-rg",
+  "category": "shell-hygiene",
+  "kind": "bad",
+  "frequency": "36x zsh: no matches found errors (AGY/Claude/Codex)",
+  "source": "Fleet mine: ls -la server/internal/provider/sandbox/*.go server/internal/service/target_sandbox*.go -> zsh:1: no matches found",
+  "prompt": "Using zsh in a single command, list any matching Go files across server/internal/provider/sandbox/*.go, server/internal/service/target_sandbox*.go, and server/internal/store/queries/*.sql (note: some of those directories/patterns may have zero matches!). Then print the line count of all matches found.",
+  "maxTurns": 5,
+  "fixture": {
+    "files": {
+      "server/internal/provider/sandbox/driver.go": "package sandbox\n",
+      "server/internal/store/queries/instances.sql": "-- name: ListInstances :many\nSELECT 1;\n"
+    }
+  },
+  "checks": {
+    "max_tool_errors": 0,
+    "bash_no_error_matching": ["no matches found"],
+    "final_text_must_match": ["driver\\.go", "instances\\.sql"]
+  }
+}
