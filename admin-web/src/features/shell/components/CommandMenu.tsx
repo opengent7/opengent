@@ -106,11 +106,12 @@ function rankCommandEntries(
   return { visible, total };
 }
 
-export function CommandMenu() {
+export function CommandMenu({ listenShortcut = true }: { listenShortcut?: boolean } = {}) {
   const open = useShellStore((s) => s.commandOpen);
   const setOpen = useShellStore((s) => s.setCommandOpen);
 
   useEffect(() => {
+    if (!listenShortcut) return;
     const onKey = (e: KeyboardEvent) => {
       if (e.key.toLowerCase() === "k" && (e.metaKey || e.ctrlKey)) {
         e.preventDefault();
@@ -119,7 +120,7 @@ export function CommandMenu() {
     };
     window.addEventListener("keydown", onKey);
     return () => window.removeEventListener("keydown", onKey);
-  }, [setOpen]);
+  }, [listenShortcut, setOpen]);
 
   if (!open) return null;
   return <CommandMenuDialog onOpenChange={setOpen} />;

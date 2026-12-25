@@ -1,7 +1,11 @@
 import { z } from "zod";
 
-import { IMAGE_SCOPES, IMAGE_STATUSES } from "~/features/custom-images/api";
-import { FINDING_SORTS, SEVERITIES } from "~/features/custom-images/scan";
+import {
+  FINDING_SORTS,
+  IMAGE_SCOPES,
+  IMAGE_STATUSES,
+  SEVERITIES,
+} from "~/features/custom-images/constants";
 
 export const CUSTOM_IMAGE_LIST_TABS = ["images", "policy"] as const;
 export type CustomImageListTab = (typeof CUSTOM_IMAGE_LIST_TABS)[number];

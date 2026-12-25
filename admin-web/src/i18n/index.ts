@@ -1,9 +1,9 @@
-import i18n from "i18next";
-import ICU from "i18next-icu";
+import i18n, { type BackendModule } from "i18next";
+import ICU, { type IcuInstance } from "i18next-icu";
 import { initReactI18next } from "react-i18next";
-import { z } from "zod";
 
-import { type LocaleMessages, NAMESPACES } from "./bundles/namespaces";
+import { type Namespace, NAMESPACES } from "./bundles/namespaces";
+import { bootNamespacesForPath, routeNamespacesForPath } from "./routeNamespaces";
 
 export const LOCALES = ["zh-CN", "en-US"] as const;
 export type Locale = (typeof LOCALES)[number];
@@ -11,47 +11,144 @@ const DEFAULT_LOCALE: Locale = "zh-CN";
 
 export const LOCALE_STORAGE_KEY = "opengent:locale";
 
-const LOCALE_BUNDLES: Record<Locale, () => Promise<{ default: LocaleMessages }>> = {
-  "zh-CN": () => import("./bundles/zh-CN"),
-  "en-US": () => import("./bundles/en-US"),
-};
+const NAMESPACE_SET: ReadonlySet<string> = new Set(NAMESPACES);
 
-const fetchingLocale = new Map<Locale, Promise<LocaleMessages>>();
+type NamespaceModule = { default: Record<string, unknown> };
+const LOCALE_NAMESPACE_LOADERS = import.meta.glob<NamespaceModule>("./locales/*/*.json");
 
-function fetchLocaleMessages(locale: Locale): Promise<LocaleMessages> {
-  let pending = fetchingLocale.get(locale);
+const fetchingNamespace = new Map<string, Promise<Record<string, unknown>>>();
+
+function isNamespace(v: string): v is Namespace {
+  return NAMESPACE_SET.has(v);
+}
+
+function fetchNamespaceMessages(locale: Locale, ns: Namespace): Promise<Record<string, unknown>> {
+  const cacheKey = `${locale}:${ns}`;
+  let pending = fetchingNamespace.get(cacheKey);
   if (!pending) {
-    pending = LOCALE_BUNDLES[locale]().then(
-      (bundle) => bundle.default,
+    const loader = LOCALE_NAMESPACE_LOADERS[`./locales/${locale}/${ns}.json`];
+    if (!loader) {
+      return Promise.resolve({});
+    }
+    pending = loader().then(
+      (mod) => mod.default,
       (err: unknown) => {
-        fetchingLocale.delete(locale);
+        fetchingNamespace.delete(cacheKey);
         throw err;
       },
     );
-    fetchingLocale.set(locale, pending);
+    fetchingNamespace.set(cacheKey, pending);
   }
   return pending;
 }
 
-function addLocaleBundles(locale: Locale, messages: LocaleMessages) {
-  for (const [ns, content] of Object.entries(messages)) {
-    if (!i18n.hasResourceBundle(locale, ns)) i18n.addResourceBundle(locale, ns, content);
+async function loadNamespaceForLocale(locale: Locale, ns: Namespace): Promise<void> {
+  if (i18n.hasResourceBundle(locale, ns)) return;
+  const content = await fetchNamespaceMessages(locale, ns);
+  if (!i18n.hasResourceBundle(locale, ns)) {
+    i18n.addResourceBundle(locale, ns, content);
   }
 }
 
-export async function loadLocale(locale: Locale): Promise<void> {
-  const messages = await fetchLocaleMessages(locale);
-  addLocaleBundles(locale, messages);
+export async function ensureNamespaces(
+  namespaces: readonly Namespace[],
+  locale?: Locale,
+): Promise<void> {
+  const target: Locale = locale ?? (isLocale(i18n.language) ? i18n.language : DEFAULT_LOCALE);
+  const missing = namespaces.filter((ns) => !i18n.hasResourceBundle(target, ns));
+  if (missing.length === 0) return;
+  await Promise.all(missing.map((ns) => loadNamespaceForLocale(target, ns)));
 }
 
-const ZOD_LOCALES: Record<Locale, typeof z.locales.en> = {
-  "zh-CN": z.locales.zhCN,
-  "en-US": z.locales.en,
+export async function loadLocale(locale: Locale): Promise<void> {
+  await Promise.all(NAMESPACES.map((ns) => loadNamespaceForLocale(locale, ns)));
+}
+
+type ZodLocaleLoader = () => Promise<{ default: () => Record<string, unknown> }>;
+const ZOD_LOCALE_LOADERS: Record<Locale, ZodLocaleLoader> = {
+  "zh-CN": () => import("zod/v4/locales/zh-CN.js"),
+  "en-US": () => import("zod/v4/locales/en.js"),
+};
+const zodLocaleCache = new Map<Locale, Record<string, unknown>>();
+
+async function loadZodLocale(locale: Locale): Promise<Record<string, unknown>> {
+  const cached = zodLocaleCache.get(locale);
+  if (cached) return cached;
+  const mod = await ZOD_LOCALE_LOADERS[locale]();
+  const cfg = mod.default();
+  zodLocaleCache.set(locale, cfg);
+  return cfg;
+}
+
+function applyZodConfig(cfg: Record<string, unknown>) {
+  const g = globalThis as typeof globalThis & { __zod_globalConfig?: Record<string, unknown> };
+  g.__zod_globalConfig ??= {};
+  Object.assign(g.__zod_globalConfig, cfg);
+}
+
+function applyLocaleSideEffects(lng: string) {
+  if (isLocale(lng)) {
+    const cached = zodLocaleCache.get(lng);
+    if (cached) {
+      applyZodConfig(cached);
+    } else {
+      void loadZodLocale(lng).then((cfg) => {
+        if (i18n.language === lng) applyZodConfig(cfg);
+      });
+    }
+  }
+  if (typeof document !== "undefined") document.documentElement.lang = lng;
+}
+
+type IcuWithParse = IcuInstance & {
+  parse: (
+    res: string,
+    options: Record<string, unknown> | undefined,
+    lng: string,
+    ns: string,
+    key: string,
+    info?: unknown,
+  ) => string;
 };
 
-function applyZodLocale(lng: string) {
-  if (isLocale(lng)) z.config(ZOD_LOCALES[lng]());
-  if (typeof document !== "undefined") document.documentElement.lang = lng;
+export function createFastICU(): IcuInstance {
+  const icu = new ICU() as IcuWithParse;
+  const origParse = icu.parse.bind(icu);
+  icu.parse = function fastParse(res, options, lng, ns, key, info) {
+    // external: i18next-icu invokes new IntlMessageFormat even for plain strings without ICU syntax.
+    if (typeof res === "string" && !res.includes("{") && !res.includes("'")) {
+      return res;
+    }
+    return origParse(res, options, lng, ns, key, info);
+  };
+  return icu;
+}
+
+const namespaceBackend: BackendModule = {
+  type: "backend",
+  init() {},
+  read(language, namespace, callback) {
+    if (!isLocale(language) || !isNamespace(namespace)) {
+      callback(null, {});
+      return;
+    }
+    fetchNamespaceMessages(language, namespace).then(
+      (messages) => callback(null, messages),
+      (err: unknown) => callback(err instanceof Error ? err : new Error(String(err)), null),
+    );
+  },
+};
+
+function getLoadedNamespaces(locale: string): Namespace[] {
+  const storeData = i18n.store?.data as Record<string, Record<string, unknown>> | undefined;
+  const currentMap = storeData?.[locale];
+  const set = new Set<Namespace>(["common"]);
+  if (currentMap) {
+    for (const ns of Object.keys(currentMap)) {
+      if (isNamespace(ns)) set.add(ns);
+    }
+  }
+  return Array.from(set);
 }
 
 export function isLocale(v: unknown): v is Locale {
@@ -90,8 +187,13 @@ async function applyLocale(
   notifyUserListeners: boolean,
 ): Promise<boolean> {
   const seq = ++localeReqSeq;
-  await loadLocale(locale);
+  const activeNamespaces = getLoadedNamespaces(i18n.language || DEFAULT_LOCALE);
+  const [, zodCfg] = await Promise.all([
+    ensureNamespaces(activeNamespaces, locale),
+    loadZodLocale(locale),
+  ]);
   if (seq !== localeReqSeq) return false;
+  applyZodConfig(zodCfg);
   if (remember) {
     try {
       localStorage.setItem(LOCALE_STORAGE_KEY, locale);
@@ -122,21 +224,34 @@ export function onUserLocaleChange(listener: (locale: Locale) => void): () => vo
   return () => userLocaleListeners.delete(listener);
 }
 
-export async function initI18n(locale: Locale = detectLocale()) {
-  const messages = await fetchLocaleMessages(locale);
-  applyZodLocale(locale);
-  i18n.off("languageChanged", applyZodLocale);
-  i18n.on("languageChanged", applyZodLocale);
+export async function initI18n(
+  locale: Locale = detectLocale(),
+  namespaces: readonly Namespace[] = typeof window !== "undefined"
+    ? bootNamespacesForPath(window.location.pathname)
+    : ["common"],
+) {
+  const bootNs = Array.from(new Set<Namespace>(["common", ...namespaces]));
+  const [entries, zodCfg] = await Promise.all([
+    Promise.all(bootNs.map(async (ns) => [ns, await fetchNamespaceMessages(locale, ns)] as const)),
+    loadZodLocale(locale),
+  ]);
+  const initialResources: Record<string, Record<string, unknown>> = Object.fromEntries(entries);
+  applyZodConfig(zodCfg);
+  applyLocaleSideEffects(locale);
+  i18n.off("languageChanged", applyLocaleSideEffects);
+  i18n.on("languageChanged", applyLocaleSideEffects);
   await i18n
-    .use(ICU)
+    .use(namespaceBackend)
+    .use(createFastICU())
     .use(initReactI18next)
     .init({
-      resources: { [locale]: { ...messages } },
+      resources: { [locale]: initialResources },
+      partialBundledLanguages: true,
       lng: locale,
-      fallbackLng: DEFAULT_LOCALE,
+      fallbackLng: false,
       supportedLngs: LOCALES,
       defaultNS: "common",
-      ns: [...NAMESPACES],
+      ns: bootNs,
       react: { useSuspense: false },
       interpolation: { escapeValue: false },
       returnNull: false,
@@ -144,4 +259,5 @@ export async function initI18n(locale: Locale = detectLocale()) {
   return i18n;
 }
 
-export { i18n, NAMESPACES };
+export { bootNamespacesForPath, i18n, NAMESPACES, routeNamespacesForPath };
+export type { Namespace };

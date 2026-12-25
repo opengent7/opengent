@@ -162,6 +162,7 @@ export function sanitizeConsolePath(raw: string): string {
 
 type ShellState = {
   commandOpen: boolean;
+  commandLoaded: boolean;
   profileOpen: boolean;
   timeZoneOpen: boolean;
   activeUserId: string | null;
@@ -184,6 +185,7 @@ type ShellState = {
 
 export const useShellStore = create<ShellState>((set, get) => ({
   commandOpen: false,
+  commandLoaded: false,
   profileOpen: false,
   timeZoneOpen: false,
   activeUserId: null,
@@ -191,7 +193,8 @@ export const useShellStore = create<ShellState>((set, get) => ({
   lastPlatformPath: null,
   listSearchByPath: {},
   permissionDeniedNotice: 0,
-  setCommandOpen: (commandOpen) => set({ commandOpen }),
+  setCommandOpen: (commandOpen) =>
+    set((s) => ({ commandOpen, commandLoaded: s.commandLoaded || commandOpen })),
   setProfileOpen: (profileOpen) => set({ profileOpen }),
   setTimeZoneOpen: (timeZoneOpen) => set({ timeZoneOpen }),
   setActiveUserId: (userId) => {

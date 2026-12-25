@@ -13,7 +13,7 @@ import {
   isSigningOut,
   setSessionCacheClearer,
 } from "~/features/auth/session";
-import { abortActiveOperationPollers } from "~/features/instances/useInstanceAction";
+import { abortActiveOperationPollers } from "~/features/instances/operationPollers";
 import { useShellStore } from "~/features/shell/store";
 import { createAppRouter } from "~/router";
 import { ThemeProvider } from "~/theme/ThemeProvider";

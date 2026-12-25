@@ -11,9 +11,14 @@ import {
   EmptyHeader,
   EmptyTitle,
 } from "~/components/ui/empty";
+import { ensureNamespaces, routeNamespacesForPath } from "~/i18n";
 import type { RouterContext } from "~/router";
 
 export const Route = createRootRouteWithContext<RouterContext>()({
+  beforeLoad: ({ location }) => {
+    void ensureNamespaces(routeNamespacesForPath(location.pathname));
+  },
+  loader: ({ location }) => ensureNamespaces(routeNamespacesForPath(location.pathname)),
   component: Outlet,
   notFoundComponent: NotFound,
   errorComponent: RootError,
