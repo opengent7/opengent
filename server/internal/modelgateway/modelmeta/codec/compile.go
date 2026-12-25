@@ -1,4 +1,4 @@
-package modelmeta
+package codec
 
 import (
 	"bytes"
@@ -61,7 +61,7 @@ func CompileJSONGzip(gz []byte) ([]byte, error) {
 	if err != nil {
 		return nil, err
 	}
-	if _, err := decodeCatalog(out); err != nil {
+	if _, err := Decode(out); err != nil {
 		return nil, fmt.Errorf("modelmeta: self-verify failed: %w", err)
 	}
 	return out, nil

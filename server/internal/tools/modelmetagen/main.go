@@ -4,7 +4,7 @@ import (
 	"fmt"
 	"os"
 
-	"github.com/opengent7/opengent/server/internal/modelgateway/modelmeta"
+	"github.com/opengent7/opengent/server/internal/modelgateway/modelmeta/codec"
 )
 
 func main() {
@@ -23,7 +23,7 @@ func run(inPath, outPath string) error {
 	if err != nil {
 		return err
 	}
-	compiled, err := modelmeta.CompileJSONGzip(src)
+	compiled, err := codec.CompileJSONGzip(src)
 	if err != nil {
 		return err
 	}

@@ -1,4 +1,4 @@
-package modelmeta
+package codec
 
 import (
 	"regexp"
