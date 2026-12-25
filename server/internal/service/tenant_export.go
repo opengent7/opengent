@@ -2,6 +2,7 @@ package service
 
 import (
 	"archive/zip"
+	"bufio"
 	"context"
 	"encoding/csv"
 	"encoding/json"
@@ -16,14 +17,17 @@ import (
 	"github.com/opengent7/opengent/server/internal/audit"
 	"github.com/opengent7/opengent/server/internal/authz"
 	"github.com/opengent7/opengent/server/internal/pkg/clock"
+	"github.com/opengent7/opengent/server/internal/store"
 	"github.com/opengent7/opengent/server/internal/store/sqlc"
 )
 
 const (
-	defaultExportAuditDays = 90
-	maxExportAuditDays     = 366
-	maxExportAuditRows     = 500_000
-	exportPage             = 1000
+	defaultExportAuditDays  = 90
+	maxExportAuditDays      = 366
+	maxExportAuditRows      = 500_000
+	exportPage              = 1000
+	exportStreamBufferBytes = 64 * 1024
+	exportAbortAuditTimeout = 5 * time.Second
 )
 
 type TenantExportService struct {
@@ -56,7 +60,17 @@ type ExportManifest struct {
 	AuditTruncated bool `json:"audit_truncated"`
 }
 
-func (s *TenantExportService) Export(ctx context.Context, in TenantExportInput, w io.Writer) (*ExportManifest, error) {
+type PreparedTenantExport struct {
+	scope      store.Scope
+	TenantID   string
+	Slug       string
+	Name       string
+	ExportedAt time.Time
+	AuditFrom  time.Time
+	AuditTo    time.Time
+}
+
+func (s *TenantExportService) PrepareExport(ctx context.Context, in TenantExportInput) (*PreparedTenantExport, error) {
 	sc, _, err := tenantAuth(ctx, authz.TenantUpdate)
 	if err != nil {
 		return nil, err
@@ -75,24 +89,70 @@ func (s *TenantExportService) Export(ctx context.Context, in TenantExportInput, 
 	if to.Sub(from) > maxExportAuditDays*24*time.Hour {
 		return nil, invalidArgument("from", fmt.Errorf("the audit range must not exceed %d days", maxExportAuditDays))
 	}
-	m := &ExportManifest{ExportedAt: now, AuditFrom: from, AuditTo: to}
-	zw := zip.NewWriter(w)
-	err = s.store.WithScope(ctx, sc, func(q *sqlc.Queries) error {
-		t, err := q.GetTenant(ctx, sc.TenantID)
-		if err != nil {
+	roScope := sc
+	roScope.ReadOnly = true
+	var t sqlc.Tenant
+	err = s.store.WithScope(ctx, roScope, func(q *sqlc.Queries) error {
+		var err error
+		t, err = q.GetTenant(ctx, sc.TenantID)
+		return err
+	})
+	if err != nil {
+		return nil, fmt.Errorf("export tenant %s: %w", sc.TenantID, err)
+	}
+	return &PreparedTenantExport{
+		scope:      sc,
+		TenantID:   t.ID,
+		Slug:       t.Slug,
+		Name:       t.Name,
+		ExportedAt: now,
+		AuditFrom:  from,
+		AuditTo:    to,
+	}, nil
+}
+
+func (s *TenantExportService) StreamExport(ctx context.Context, prep *PreparedTenantExport, w io.Writer) (*ExportManifest, error) {
+	m := &ExportManifest{
+		TenantID:   prep.TenantID,
+		Slug:       prep.Slug,
+		Name:       prep.Name,
+		ExportedAt: prep.ExportedAt,
+		AuditFrom:  prep.AuditFrom,
+		AuditTo:    prep.AuditTo,
+	}
+	roScope := prep.scope
+	roScope.ReadOnly = true
+	bw := bufio.NewWriterSize(w, exportStreamBufferBytes)
+	zw := zip.NewWriter(bw)
+
+	recordAudit := func(auditCtx context.Context, result string, aborted bool) error {
+		params := map[string]any{
+			"audit_from": prep.AuditFrom, "audit_to": prep.AuditTo, "members": m.Counts.Members, "projects": m.Counts.Projects,
+			"instances": m.Counts.Instances, "audit_logs": m.Counts.AuditLogs, "audit_truncated": m.AuditTruncated,
+		}
+		if aborted {
+			params["aborted"] = true
+		}
+		return s.store.WithScope(auditCtx, prep.scope, func(q *sqlc.Queries) error {
+			return s.audit.Record(auditCtx, q, audit.Entry{
+				Action: "exportTenantData", ResourceType: "tenant", ResourceID: prep.TenantID,
+				Result: result, Params: params,
+			})
+		})
+	}
+
+	streamErr := func() error {
+		var err error
+		if m.Counts.Members, err = s.members(ctx, roScope, zw, bw, prep.TenantID); err != nil {
 			return err
 		}
-		m.TenantID, m.Slug, m.Name = t.ID, t.Slug, t.Name
-		if m.Counts.Members, err = s.members(ctx, q, zw, t.ID); err != nil {
+		if m.Counts.Projects, err = s.projects(ctx, roScope, zw, bw, prep.TenantID); err != nil {
 			return err
 		}
-		if m.Counts.Projects, err = s.projects(ctx, q, zw, t.ID); err != nil {
+		if m.Counts.Instances, err = s.instances(ctx, roScope, zw, bw, prep.TenantID); err != nil {
 			return err
 		}
-		if m.Counts.Instances, err = s.instances(ctx, q, zw, t.ID); err != nil {
-			return err
-		}
-		if m.Counts.AuditLogs, m.AuditTruncated, err = s.auditLogs(ctx, q, zw, t.ID, from, to); err != nil {
+		if m.Counts.AuditLogs, m.AuditTruncated, err = s.auditLogs(ctx, roScope, zw, bw, prep.TenantID, prep.AuditFrom, prep.AuditTo); err != nil {
 			return err
 		}
 		mf, err := zw.Create("manifest.json")
@@ -101,24 +161,32 @@ func (s *TenantExportService) Export(ctx context.Context, in TenantExportInput, 
 		}
 		enc := json.NewEncoder(mf)
 		enc.SetIndent("", "  ")
-		if err := enc.Encode(m); err != nil {
-			return err
-		}
-		return s.audit.Record(ctx, q, audit.Entry{
-			Action: "exportTenantData", ResourceType: "tenant", ResourceID: t.ID,
-			Params: map[string]any{
-				"audit_from": from, "audit_to": to, "members": m.Counts.Members, "projects": m.Counts.Projects,
-				"instances": m.Counts.Instances, "audit_logs": m.Counts.AuditLogs, "audit_truncated": m.AuditTruncated,
-			},
-		})
-	})
-	if err != nil {
-		return nil, fmt.Errorf("export tenant %s: %w", sc.TenantID, err)
+		return enc.Encode(m)
+	}()
+	if streamErr != nil {
+		auditCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), exportAbortAuditTimeout)
+		_ = recordAudit(auditCtx, audit.ResultFailure, true)
+		cancel()
+		return nil, fmt.Errorf("export tenant %s: %w", prep.TenantID, streamErr)
+	}
+	if err := recordAudit(ctx, audit.ResultSuccess, false); err != nil {
+		return nil, fmt.Errorf("export tenant %s: %w", prep.TenantID, err)
 	}
 	if err := zw.Close(); err != nil {
-		return nil, fmt.Errorf("close tenant %s export archive: %w", sc.TenantID, err)
+		return nil, fmt.Errorf("close tenant %s export archive: %w", prep.TenantID, err)
+	}
+	if err := bw.Flush(); err != nil {
+		return nil, fmt.Errorf("close tenant %s export archive: %w", prep.TenantID, err)
 	}
 	return m, nil
+}
+
+func (s *TenantExportService) Export(ctx context.Context, in TenantExportInput, w io.Writer) (*ExportManifest, error) {
+	prep, err := s.PrepareExport(ctx, in)
+	if err != nil {
+		return nil, err
+	}
+	return s.StreamExport(ctx, prep, w)
 }
 
 func csvFile(zw *zip.Writer, name string, header []string) (*csv.Writer, error) {
@@ -137,7 +205,7 @@ func tsText(t pgtype.Timestamptz) string {
 	return t.Time.UTC().Format(time.RFC3339)
 }
 
-func (s *TenantExportService) members(ctx context.Context, q *sqlc.Queries, zw *zip.Writer, tenantID string) (int, error) {
+func (s *TenantExportService) members(ctx context.Context, roScope store.Scope, zw *zip.Writer, bw *bufio.Writer, tenantID string) (int, error) {
 	w, err := csvFile(zw, "members.csv", []string{"user_id", "email", "name", "role", "status", "joined_at", "last_login_at"})
 	if err != nil {
 		return 0, err
@@ -145,8 +213,15 @@ func (s *TenantExportService) members(ctx context.Context, q *sqlc.Queries, zw *
 	n := 0
 	arg := sqlc.ListMembersPageParams{TenantID: tenantID, PageLimit: exportPage}
 	for {
-		rows, err := q.ListMembersPage(ctx, arg)
-		if err != nil {
+		if err := ctx.Err(); err != nil {
+			return n, err
+		}
+		var rows []sqlc.ListMembersPageRow
+		if err := s.store.WithScope(ctx, roScope, func(q *sqlc.Queries) error {
+			var err error
+			rows, err = q.ListMembersPage(ctx, arg)
+			return err
+		}); err != nil {
 			return n, err
 		}
 		for _, r := range rows {
@@ -162,16 +237,26 @@ func (s *TenantExportService) members(ctx context.Context, q *sqlc.Queries, zw *
 		arg.AfterCreatedAt, arg.AfterID = last.CreatedAt, text(last.UserID)
 	}
 	w.Flush()
-	return n, w.Error()
+	if err := w.Error(); err != nil {
+		return n, err
+	}
+	return n, bw.Flush()
 }
 
-func (s *TenantExportService) projects(ctx context.Context, q *sqlc.Queries, zw *zip.Writer, tenantID string) (int, error) {
+func (s *TenantExportService) projects(ctx context.Context, roScope store.Scope, zw *zip.Writer, bw *bufio.Writer, tenantID string) (int, error) {
+	if err := ctx.Err(); err != nil {
+		return 0, err
+	}
 	w, err := csvFile(zw, "projects.csv", []string{"id", "slug", "name", "status", "created_at"})
 	if err != nil {
 		return 0, err
 	}
-	rows, err := q.ListProjects(ctx, tenantID)
-	if err != nil {
+	var rows []sqlc.Project
+	if err := s.store.WithScope(ctx, roScope, func(q *sqlc.Queries) error {
+		var err error
+		rows, err = q.ListProjects(ctx, tenantID)
+		return err
+	}); err != nil {
 		return 0, err
 	}
 	for _, r := range rows {
@@ -180,10 +265,13 @@ func (s *TenantExportService) projects(ctx context.Context, q *sqlc.Queries, zw 
 		}
 	}
 	w.Flush()
-	return len(rows), w.Error()
+	if err := w.Error(); err != nil {
+		return len(rows), err
+	}
+	return len(rows), bw.Flush()
 }
 
-func (s *TenantExportService) instances(ctx context.Context, q *sqlc.Queries, zw *zip.Writer, tenantID string) (int, error) {
+func (s *TenantExportService) instances(ctx context.Context, roScope store.Scope, zw *zip.Writer, bw *bufio.Writer, tenantID string) (int, error) {
 	w, err := csvFile(zw, "instances.csv", []string{
 		"id", "name", "project_id", "owner_id", "state", "instance_class", "cpu_millis", "memory_bytes", "disk_bytes",
 		"sandbox_level", "runtime_version_id", "target_id", "created_at", "last_active_at",
@@ -194,8 +282,15 @@ func (s *TenantExportService) instances(ctx context.Context, q *sqlc.Queries, zw
 	n := 0
 	arg := sqlc.ListInstancesPageParams{TenantID: tenantID, PageLimit: exportPage}
 	for {
-		rows, err := q.ListInstancesPage(ctx, arg)
-		if err != nil {
+		if err := ctx.Err(); err != nil {
+			return n, err
+		}
+		var rows []sqlc.AgentInstance
+		if err := s.store.WithScope(ctx, roScope, func(q *sqlc.Queries) error {
+			var err error
+			rows, err = q.ListInstancesPage(ctx, arg)
+			return err
+		}); err != nil {
 			return n, err
 		}
 		for _, r := range rows {
@@ -215,10 +310,13 @@ func (s *TenantExportService) instances(ctx context.Context, q *sqlc.Queries, zw
 		arg.AfterCreatedAt, arg.AfterID = last.CreatedAt, text(last.ID)
 	}
 	w.Flush()
-	return n, w.Error()
+	if err := w.Error(); err != nil {
+		return n, err
+	}
+	return n, bw.Flush()
 }
 
-func (s *TenantExportService) auditLogs(ctx context.Context, q *sqlc.Queries, zw *zip.Writer, tenantID string, from, to time.Time) (int, bool, error) {
+func (s *TenantExportService) auditLogs(ctx context.Context, roScope store.Scope, zw *zip.Writer, bw *bufio.Writer, tenantID string, from, to time.Time) (int, bool, error) {
 	w, err := csvFile(zw, "audit_logs.csv", []string{
 		"created_at", "actor_type", "actor_id", "actor_role", "action", "resource_type", "resource_id", "result", "ip", "params",
 	})
@@ -228,14 +326,27 @@ func (s *TenantExportService) auditLogs(ctx context.Context, q *sqlc.Queries, zw
 	n := 0
 	arg := sqlc.ListAuditLogsPageParams{TenantID: text(tenantID), Since: ts(from), Until: ts(to), PageLimit: exportPage}
 	for {
-		rows, err := q.ListAuditLogsPage(ctx, arg)
-		if err != nil {
+		if err := ctx.Err(); err != nil {
+			return n, false, err
+		}
+		if n >= maxExportAuditRows {
+			arg.PageLimit = 1
+		}
+		var rows []sqlc.AuditLog
+		if err := s.store.WithScope(ctx, roScope, func(q *sqlc.Queries) error {
+			var err error
+			rows, err = q.ListAuditLogsPage(ctx, arg)
+			return err
+		}); err != nil {
 			return n, false, err
 		}
 		for _, r := range rows {
 			if n >= maxExportAuditRows {
 				w.Flush()
-				return n, true, w.Error()
+				if err := w.Error(); err != nil {
+					return n, true, err
+				}
+				return n, true, bw.Flush()
 			}
 			if err := w.Write([]string{
 				tsText(r.CreatedAt), r.ActorType, r.ActorID, r.ActorRole, r.Action, r.ResourceType, r.ResourceID, r.Result,
@@ -245,12 +356,15 @@ func (s *TenantExportService) auditLogs(ctx context.Context, q *sqlc.Queries, zw
 			}
 			n++
 		}
-		if len(rows) < exportPage {
+		if len(rows) < int(arg.PageLimit) {
 			break
 		}
 		last := rows[len(rows)-1]
 		arg.BeforeCreatedAt, arg.BeforeID = last.CreatedAt, text(last.ID)
 	}
 	w.Flush()
-	return n, false, w.Error()
+	if err := w.Error(); err != nil {
+		return n, false, err
+	}
+	return n, false, bw.Flush()
 }

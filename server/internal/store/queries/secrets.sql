@@ -13,6 +13,13 @@ SELECT * FROM secrets WHERE tenant_id = sqlc.arg('tenant_id') AND id = ANY(sqlc.
 -- name: GetSecretForUpdate :one
 SELECT * FROM secrets WHERE tenant_id = $1 AND id = $2 FOR UPDATE;
 
+-- name: GetSecretsForUpdateByIDs :many
+-- 按 id 升序加行锁，防止并发绑定不同顺序的密钥集产生死锁。
+SELECT * FROM secrets
+WHERE tenant_id = sqlc.arg('tenant_id') AND id = ANY(sqlc.arg('ids')::text[])
+ORDER BY id
+FOR UPDATE;
+
 -- name: ListTenantSecrets :many
 SELECT * FROM secrets
 -- 模型网关用途的密钥（purpose <> 'general'）只经模型网关接口维护，不出现在这里。
@@ -64,6 +71,11 @@ DELETE FROM instance_secret_bindings WHERE tenant_id = $1 AND instance_id = $2;
 
 -- name: AddInstanceSecretBinding :exec
 INSERT INTO instance_secret_bindings (tenant_id, instance_id, secret_id) VALUES ($1, $2, $3)
+ON CONFLICT DO NOTHING;
+
+-- name: AddInstanceSecretBindings :exec
+INSERT INTO instance_secret_bindings (tenant_id, instance_id, secret_id)
+SELECT sqlc.arg('tenant_id'), sqlc.arg('instance_id'), unnest(sqlc.arg('secret_ids')::text[])
 ON CONFLICT DO NOTHING;
 
 -- name: SecretHasBindings :one

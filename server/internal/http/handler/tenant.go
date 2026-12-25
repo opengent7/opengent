@@ -1,9 +1,9 @@
 package handler
 
 import (
-	"bytes"
 	"context"
 	"fmt"
+	"io"
 
 	"github.com/opengent7/opengent/server/internal/domain"
 	"github.com/opengent7/opengent/server/internal/http/gen"
@@ -206,15 +206,33 @@ func quotasFromDTO(q gen.Quotas) domain.Quotas {
 	}
 }
 
+type cancelOnCloseReader struct {
+	io.ReadCloser
+	cancel context.CancelFunc
+}
+
+func (r *cancelOnCloseReader) Close() error {
+	r.cancel()
+	return r.ReadCloser.Close()
+}
+
 func (a *API) ExportTenantData(ctx context.Context, req gen.ExportTenantDataRequestObject) (gen.ExportTenantDataResponseObject, error) {
-	var buf bytes.Buffer
-	m, err := a.TenantExport.Export(ctx, service.TenantExportInput{From: deref(req.Params.From), To: deref(req.Params.To)}, &buf)
+	reqCtx := requestContext(ctx)
+	prep, err := a.TenantExport.PrepareExport(reqCtx, service.TenantExportInput{From: deref(req.Params.From), To: deref(req.Params.To)})
 	if err != nil {
 		return nil, err
 	}
-	name := fmt.Sprintf(`attachment; filename="opengent-%s-%s.zip"`, m.Slug, m.ExportedAt.Format("20060102-150405"))
+	pr, pw := io.Pipe()
+	streamCtx, cancel := context.WithCancel(reqCtx)
+	go func() {
+		defer cancel()
+		_, streamErr := a.TenantExport.StreamExport(streamCtx, prep, pw)
+		_ = pw.CloseWithError(streamErr)
+	}()
+	name := fmt.Sprintf(`attachment; filename="opengent-%s-%s.zip"`, prep.Slug, prep.ExportedAt.Format("20060102-150405"))
 	return gen.ExportTenantData200ApplicationzipResponse{
-		Body: bytes.NewReader(buf.Bytes()), ContentLength: int64(buf.Len()),
-		Headers: gen.ExportTenantData200ResponseHeaders{ContentDisposition: &name},
+		Body:          &cancelOnCloseReader{ReadCloser: pr, cancel: cancel},
+		ContentLength: 0,
+		Headers:       gen.ExportTenantData200ResponseHeaders{ContentDisposition: &name},
 	}, nil
 }

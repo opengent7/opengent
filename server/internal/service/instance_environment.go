@@ -45,21 +45,28 @@ func (g EnvironmentGate) For(v InstanceView) InstanceEnvironment {
 	return out
 }
 
-func (s *InstanceService) EnvironmentGate(ctx context.Context) (EnvironmentGate, error) {
+func (s *InstanceService) environmentGateInTx(ctx context.Context, q *sqlc.Queries) (EnvironmentGate, error) {
 	g := EnvironmentGate{}
 	if s.conn.EnvDomain != "" {
 		g.url = s.environmentURL
 	}
-	err := s.store.WithScope(ctx, store.Scope{ReadOnly: true}, func(q *sqlc.Queries) error {
-		st, err := q.GetEnvironmentIDRolloutState(ctx)
-		if err != nil {
-			return err
-		}
-		g.rollout, g.resyncSeq = st.EnvironmentIDRollout, st.EnvironmentIDResyncSeq
-		return nil
-	})
+	st, err := q.GetEnvironmentIDRolloutState(ctx)
 	if err != nil {
 		return EnvironmentGate{}, fmt.Errorf("read environment id rollout: %w", err)
+	}
+	g.rollout, g.resyncSeq = st.EnvironmentIDRollout, st.EnvironmentIDResyncSeq
+	return g, nil
+}
+
+func (s *InstanceService) EnvironmentGate(ctx context.Context) (EnvironmentGate, error) {
+	var g EnvironmentGate
+	err := s.store.WithScope(ctx, store.Scope{ReadOnly: true}, func(q *sqlc.Queries) error {
+		var err error
+		g, err = s.environmentGateInTx(ctx, q)
+		return err
+	})
+	if err != nil {
+		return EnvironmentGate{}, err
 	}
 	return g, nil
 }
