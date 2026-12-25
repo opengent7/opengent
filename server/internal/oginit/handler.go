@@ -688,7 +688,7 @@ func (s *Server) handleStream(ctx context.Context, conn net.Conn, br *bufio.Read
 		return
 	}
 	if op == OpPackVolumes {
-		fw := FrameWriter{W: conn}
+		fw := NewFrameWriter(conn)
 		err := s.Agent.PackVolumes(ctx, fw, format)
 		if cerr := fw.Close(); err == nil {
 			err = cerr
@@ -696,7 +696,7 @@ func (s *Server) handleStream(ctx context.Context, conn net.Conn, br *bufio.Read
 		respond(err)
 		return
 	}
-	fr := &FrameReader{R: br}
+	fr := NewFrameReader(br)
 	err = s.Agent.UnpackVolumes(ctx, fr, format)
 	if err == nil {
 		if _, rerr := io.Copy(io.Discard, fr); rerr != nil {

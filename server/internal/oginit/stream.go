@@ -1,27 +1,92 @@
 package oginit
 
 import (
+	"bufio"
 	"encoding/binary"
 	"errors"
 	"io"
+	"sync"
 )
 
-const maxFrame = 1 << 20
+const (
+	maxFrame         = 1 << 20
+	StreamBufferSize = 256 << 10
+)
 
-var ErrBadFrame = errors.New("oginit: invalid stream frame")
+var (
+	ErrBadFrame  = errors.New("oginit: invalid stream frame")
+	frameBufPool = sync.Pool{
+		New: func() any {
+			b := make([]byte, 0, 4+64<<10)
+			return &b
+		},
+	}
+)
 
-type FrameWriter struct{ W io.Writer }
+type FrameWriter struct {
+	W  io.Writer
+	bw *bufio.Writer
+}
+
+func NewFrameWriter(w io.Writer) *FrameWriter {
+	if bw, ok := w.(*bufio.Writer); ok && bw.Size() >= StreamBufferSize {
+		return &FrameWriter{W: bw, bw: bw}
+	}
+	bw := bufio.NewWriterSize(w, StreamBufferSize)
+	return &FrameWriter{W: bw, bw: bw}
+}
+
+func (f FrameWriter) bufferedWriter() *bufio.Writer {
+	if f.bw != nil {
+		return f.bw
+	}
+	bw, _ := f.W.(*bufio.Writer)
+	return bw
+}
 
 func (f FrameWriter) Write(p []byte) (int, error) {
 	written := 0
+	if bw := f.bufferedWriter(); bw != nil {
+		for len(p) > 0 {
+			n := min(len(p), maxFrame)
+			u := uint32(n) //nolint:gosec // 不超过 maxFrame
+			if err := bw.WriteByte(byte((u >> 24) & 0xff)); err != nil {
+				return written, err
+			}
+			if err := bw.WriteByte(byte((u >> 16) & 0xff)); err != nil {
+				return written, err
+			}
+			if err := bw.WriteByte(byte((u >> 8) & 0xff)); err != nil {
+				return written, err
+			}
+			if err := bw.WriteByte(byte(u & 0xff)); err != nil {
+				return written, err
+			}
+			if _, err := bw.Write(p[:n]); err != nil {
+				return written, err
+			}
+			p, written = p[n:], written+n
+		}
+		return written, nil
+	}
 	for len(p) > 0 {
 		n := min(len(p), maxFrame)
-		var hdr [4]byte
-		binary.BigEndian.PutUint32(hdr[:], uint32(n)) //nolint:gosec // 不超过 maxFrame
-		if _, err := f.W.Write(hdr[:]); err != nil {
-			return written, err
+		need := 4 + n
+		bp := frameBufPool.Get().(*[]byte)
+		buf := *bp
+		if cap(buf) < need {
+			buf = make([]byte, need)
+		} else {
+			buf = buf[:need]
 		}
-		if _, err := f.W.Write(p[:n]); err != nil {
+		binary.BigEndian.PutUint32(buf[:4], uint32(n)) //nolint:gosec // 不超过 maxFrame
+		copy(buf[4:], p[:n])
+		_, err := f.W.Write(buf)
+		if cap(buf) <= 4+maxFrame {
+			*bp = buf[:0]
+			frameBufPool.Put(bp)
+		}
+		if err != nil {
 			return written, err
 		}
 		p, written = p[n:], written+n
@@ -29,15 +94,36 @@ func (f FrameWriter) Write(p []byte) (int, error) {
 	return written, nil
 }
 
+func (f FrameWriter) Flush() error {
+	if bw := f.bufferedWriter(); bw != nil {
+		return bw.Flush()
+	}
+	return nil
+}
+
 func (f FrameWriter) Close() error {
+	if bw := f.bufferedWriter(); bw != nil {
+		if _, err := bw.Write([]byte{0, 0, 0, 0}); err != nil {
+			return err
+		}
+		return bw.Flush()
+	}
 	_, err := f.W.Write([]byte{0, 0, 0, 0})
 	return err
 }
 
 type FrameReader struct {
 	R    io.Reader
+	hdr  [4]byte
 	left uint32
 	done bool
+}
+
+func NewFrameReader(r io.Reader) *FrameReader {
+	if br, ok := r.(*bufio.Reader); ok && br.Size() >= StreamBufferSize {
+		return &FrameReader{R: br}
+	}
+	return &FrameReader{R: bufio.NewReaderSize(r, StreamBufferSize)}
 }
 
 func (f *FrameReader) Read(p []byte) (int, error) {
@@ -45,14 +131,13 @@ func (f *FrameReader) Read(p []byte) (int, error) {
 		if f.done {
 			return 0, io.EOF
 		}
-		var hdr [4]byte
-		if _, err := io.ReadFull(f.R, hdr[:]); err != nil {
+		if _, err := io.ReadFull(f.R, f.hdr[:]); err != nil {
 			if errors.Is(err, io.EOF) {
 				return 0, io.ErrUnexpectedEOF
 			}
 			return 0, err
 		}
-		n := binary.BigEndian.Uint32(hdr[:])
+		n := binary.BigEndian.Uint32(f.hdr[:])
 		if n == 0 {
 			f.done = true
 			return 0, io.EOF

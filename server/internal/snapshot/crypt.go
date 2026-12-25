@@ -44,15 +44,9 @@ func newAEAD(key []byte) (cipher.AEAD, error) {
 	return cipher.NewGCM(block)
 }
 
-func nonce(prefix []byte, i uint64) []byte {
-	n := make([]byte, 12)
-	copy(n, prefix)
-	binary.BigEndian.PutUint64(n[4:], i)
-	return n
-}
-
 func aad(snapshotID string, final bool) []byte {
 	var b bytes.Buffer
+	b.Grow(len(aadPrefix) + len(snapshotID) + 1)
 	b.WriteString(aadPrefix)
 	b.WriteString(snapshotID)
 	if final {
@@ -64,13 +58,15 @@ func aad(snapshotID string, final bool) []byte {
 }
 
 type Encrypter struct {
-	w          io.Writer
-	aead       cipher.AEAD
-	prefix     []byte
-	snapshotID string
-	buf        []byte
-	n          uint64
-	closed     bool
+	w        io.Writer
+	aead     cipher.AEAD
+	nonceBuf [12]byte
+	aadCont  []byte
+	aadFinal []byte
+	buf      []byte
+	ctBuf    []byte
+	n        uint64
+	closed   bool
 }
 
 func NewEncrypter(w io.Writer, key []byte, snapshotID string) (*Encrypter, error) {
@@ -78,17 +74,23 @@ func NewEncrypter(w io.Writer, key []byte, snapshotID string) (*Encrypter, error
 	if err != nil {
 		return nil, err
 	}
-	prefix := make([]byte, 4)
-	if _, err := rand.Read(prefix); err != nil {
+	var hdr [len(magic) + 4]byte
+	copy(hdr[:], magic)
+	if _, err := rand.Read(hdr[len(magic):]); err != nil {
 		return nil, err
 	}
-	if _, err := io.WriteString(w, magic); err != nil {
+	if _, err := w.Write(hdr[:]); err != nil {
 		return nil, err
 	}
-	if _, err := w.Write(prefix); err != nil {
-		return nil, err
+	e := &Encrypter{
+		w:        w,
+		aead:     a,
+		aadCont:  aad(snapshotID, false),
+		aadFinal: aad(snapshotID, true),
+		buf:      make([]byte, 0, ChunkSize),
 	}
-	return &Encrypter{w: w, aead: a, prefix: prefix, snapshotID: snapshotID, buf: make([]byte, 0, ChunkSize)}, nil
+	copy(e.nonceBuf[:4], hdr[len(magic):])
+	return e, nil
 }
 
 func (e *Encrypter) Write(p []byte) (int, error) {
@@ -110,15 +112,23 @@ func (e *Encrypter) Write(p []byte) (int, error) {
 }
 
 func (e *Encrypter) seal(final bool) error {
-	ct := e.aead.Seal(nil, nonce(e.prefix, e.n), e.buf, aad(e.snapshotID, final))
-	var hdr [4]byte
-	binary.BigEndian.PutUint32(hdr[:], uint32(len(ct))) //nolint:gosec // 不超过 ChunkSize + tag
-	if _, err := e.w.Write(hdr[:]); err != nil {
+	binary.BigEndian.PutUint64(e.nonceBuf[4:], e.n)
+	chunkAAD := e.aadCont
+	if final {
+		chunkAAD = e.aadFinal
+	}
+	need := 4 + len(e.buf) + tagSize
+	if cap(e.ctBuf) < need {
+		e.ctBuf = make([]byte, 4, max(need, 4+ChunkSize+tagSize))
+	} else {
+		e.ctBuf = e.ctBuf[:4]
+	}
+	out := e.aead.Seal(e.ctBuf, e.nonceBuf[:], e.buf, chunkAAD)
+	binary.BigEndian.PutUint32(out[:4], uint32(len(out)-4)) //nolint:gosec // 不超过 ChunkSize + tag
+	if _, err := e.w.Write(out); err != nil {
 		return err
 	}
-	if _, err := e.w.Write(ct); err != nil {
-		return err
-	}
+	e.ctBuf = out
 	e.n++
 	e.buf = e.buf[:0]
 	return nil
@@ -133,14 +143,17 @@ func (e *Encrypter) Close() error {
 }
 
 type Decrypter struct {
-	r          io.Reader
-	aead       cipher.AEAD
-	prefix     []byte
-	snapshotID string
-	plain      []byte
-	n          uint64
-	done       bool
-	err        error
+	r        io.Reader
+	aead     cipher.AEAD
+	nonceBuf [12]byte
+	aadCont  []byte
+	aadFinal []byte
+	ctBuf    []byte
+	plainBuf []byte
+	plain    []byte
+	n        uint64
+	done     bool
+	err      error
 }
 
 func NewDecrypter(r io.Reader, key []byte, snapshotID string) (*Decrypter, error) {
@@ -148,14 +161,21 @@ func NewDecrypter(r io.Reader, key []byte, snapshotID string) (*Decrypter, error
 	if err != nil {
 		return nil, err
 	}
-	hdr := make([]byte, len(magic)+4)
-	if _, err := io.ReadFull(r, hdr); err != nil {
+	var hdr [len(magic) + 4]byte
+	if _, err := io.ReadFull(r, hdr[:]); err != nil {
 		return nil, ErrNotSnapshot
 	}
 	if string(hdr[:len(magic)]) != magic {
 		return nil, ErrNotSnapshot
 	}
-	return &Decrypter{r: r, aead: a, prefix: hdr[len(magic):], snapshotID: snapshotID}, nil
+	d := &Decrypter{
+		r:        r,
+		aead:     a,
+		aadCont:  aad(snapshotID, false),
+		aadFinal: aad(snapshotID, true),
+	}
+	copy(d.nonceBuf[:4], hdr[len(magic):])
+	return d, nil
 }
 
 func (d *Decrypter) Read(p []byte) (int, error) {
@@ -193,19 +213,30 @@ func (d *Decrypter) next() error {
 	if size < tagSize || size > ChunkSize+tagSize {
 		return ErrCorrupt
 	}
-	ct := make([]byte, size)
+	if cap(d.ctBuf) < int(size) {
+		d.ctBuf = make([]byte, size)
+	}
+	ct := d.ctBuf[:size]
 	if _, err := io.ReadFull(d.r, ct); err != nil {
 		if errors.Is(err, io.EOF) || errors.Is(err, io.ErrUnexpectedEOF) {
 			return ErrTruncated
 		}
 		return err
 	}
-	for _, final := range []bool{false, true} {
-		if plain, err := d.aead.Open(nil, nonce(d.prefix, d.n), ct, aad(d.snapshotID, final)); err == nil {
-			d.plain, d.done = plain, final
-			d.n++
-			return nil
-		}
+	binary.BigEndian.PutUint64(d.nonceBuf[4:], d.n)
+	plainCap := int(size) - tagSize
+	if cap(d.plainBuf) < plainCap {
+		d.plainBuf = make([]byte, 0, plainCap)
+	}
+	if plain, err := d.aead.Open(d.plainBuf[:0], d.nonceBuf[:], ct, d.aadCont); err == nil {
+		d.plainBuf, d.plain, d.done = plain, plain, false
+		d.n++
+		return nil
+	}
+	if plain, err := d.aead.Open(d.plainBuf[:0], d.nonceBuf[:], ct, d.aadFinal); err == nil {
+		d.plainBuf, d.plain, d.done = plain, plain, true
+		d.n++
+		return nil
 	}
 	return ErrCorrupt
 }
