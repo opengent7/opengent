@@ -255,3 +255,53 @@ func TestSWARStringScanAndDecodeParity(t *testing.T) {
 		}
 	}
 }
+
+func TestWireScannersTruncatedAndMalformedNoPanic(t *testing.T) {
+	samples := []string{
+		`{"a":1,"b":[1,{"c":"x\n\u0041"},true,null],"d":{"e":false}}`,
+		`[{"role":"user","content":"hello"}, {"role":"assistant","content":["a","b"]}]`,
+	}
+	for _, s := range samples {
+		full := []byte(s)
+		for cut := 0; cut < len(full); cut++ {
+			p := full[:cut]
+			var fBuf [8]TopLevelField
+			if _, _, ok := ScanTopLevelFields(p, fBuf[:]); ok {
+				t.Fatalf("ScanTopLevelFields accepted truncated %q", p)
+			}
+			if _, ok := ParseTopLevelObject(p); ok {
+				t.Fatalf("ParseTopLevelObject accepted truncated %q", p)
+			}
+			if VisitObjectFields(p, func(TopLevelField) bool { return true }) {
+				t.Fatalf("VisitObjectFields accepted truncated %q", p)
+			}
+			if VisitArraySpans(p, func(int, int) bool { return true }) {
+				t.Fatalf("VisitArraySpans accepted truncated %q", p)
+			}
+			var sBuf [8]Span
+			if _, _, ok := ScanArraySpans(p, sBuf[:]); ok {
+				t.Fatalf("ScanArraySpans accepted truncated %q", p)
+			}
+			if _, ok := ScanArraySpansBuf(p, sBuf[:0]); ok {
+				t.Fatalf("ScanArraySpansBuf accepted truncated %q", p)
+			}
+			if ForEachArrayElement(p, func([]byte) bool { return false }) {
+				t.Fatalf("ForEachArrayElement accepted truncated %q", p)
+			}
+			_, _ = SkipJSONValue(p, 0)
+			_, _, _ = ScanJSONStringDecodedLen(p, 0)
+		}
+	}
+	for _, bad := range []string{`[1,`, `[1, `, `{"a":1,`, `{"a":1, `, `{"a":`, `"\`, `"\u12`} {
+		b := []byte(bad)
+		if VisitArraySpans(b, func(int, int) bool { return true }) {
+			t.Fatalf("VisitArraySpans accepted %q", bad)
+		}
+		if VisitObjectFields(b, func(TopLevelField) bool { return true }) {
+			t.Fatalf("VisitObjectFields accepted %q", bad)
+		}
+		if _, ok := ParseTopLevelObject(b); ok {
+			t.Fatalf("ParseTopLevelObject accepted %q", bad)
+		}
+	}
+}

@@ -18,9 +18,35 @@ type Features struct {
 	MessageChars int
 }
 
+type ContentRouteDetail struct {
+	MessageChars int
+	LastUserText string
+}
+
 type lastUserRef struct {
 	span       wire.Span
 	isReminder bool
+}
+
+type chatRoleKind uint8
+
+const (
+	chatRoleOther chatRoleKind = iota
+	chatRoleSystem
+	chatRoleUser
+	chatRoleAssistant
+	chatRoleTool
+)
+
+type contentIRAcc struct {
+	chatPartsChars    int
+	stringOrTextChars int
+}
+
+type geminiFRPartsAcc struct {
+	withPrefix    int
+	withoutPrefix int
+	seenNonSpace  bool
 }
 
 type lastUserTracker struct {
@@ -32,6 +58,15 @@ type lastUserTracker struct {
 	curRunBuf  [4]lastUserRef
 	bestRun    []lastUserRef
 	bestRunBuf [4]lastUserRef
+
+	irChars           int
+	chatPreSysCount   int
+	respSysChars      int
+	geminiHasSnakeKey bool
+	geminiHasCamelSys bool
+	geminiCamelSysLen int
+	geminiSnakeSysLen int
+	geminiRespWsDelta int
 }
 
 func (t *lastUserTracker) init(proto wire.Protocol) {
@@ -39,6 +74,48 @@ func (t *lastUserTracker) init(proto wire.Protocol) {
 	t.proto = proto
 	t.curRun = t.curRunBuf[:0]
 	t.bestRun = t.bestRunBuf[:0]
+}
+
+func (t *lastUserTracker) noteGeminiKey(src []byte, kf wire.TopLevelField) {
+	if !t.enabled || t.geminiHasSnakeKey {
+		return
+	}
+	if kf.KeyEnd-kf.KeyStart <= 2 {
+		return
+	}
+	inner := src[kf.KeyStart+1 : kf.KeyEnd-1]
+	if bytes.IndexByte(inner, '_') < 0 {
+		return
+	}
+	if kf.KeyEquals(src, "args") || kf.KeyEquals(src, "response") ||
+		kf.KeyEquals(src, "parameters") || kf.KeyEquals(src, "parametersJsonSchema") ||
+		kf.KeyEquals(src, "responseSchema") || kf.KeyEquals(src, "responseJsonSchema") ||
+		kf.KeyEquals(src, "labels") {
+		return
+	}
+	t.geminiHasSnakeKey = true
+}
+
+func (t *lastUserTracker) finalizeContentRoute(proto wire.Protocol, src []byte, f Features) ContentRouteDetail {
+	irChars := t.irChars
+	if proto == wire.Gemini {
+		if t.geminiHasCamelSys {
+			irChars += t.geminiCamelSysLen
+		} else {
+			irChars += t.geminiSnakeSysLen
+		}
+		if t.geminiHasSnakeKey {
+			irChars -= t.geminiRespWsDelta
+		}
+	}
+	crChars := f.MessageChars
+	if irChars > crChars {
+		crChars = irChars
+	}
+	return ContentRouteDetail{
+		MessageChars: crChars,
+		LastUserText: decodeLastUserText(proto, src, t),
+	}
 }
 
 func (t *lastUserTracker) flushResponsesRun() {
@@ -53,7 +130,7 @@ func ExtractFeatures(proto wire.Protocol, body []byte) (Features, bool) {
 	return f, ok
 }
 
-func ExtractFeaturesWithLastUser(proto wire.Protocol, body []byte) (Features, string, bool) {
+func ExtractFeaturesWithLastUser(proto wire.Protocol, body []byte) (Features, ContentRouteDetail, bool) {
 	return extractFeaturesInternal(proto, body, true)
 }
 
@@ -62,23 +139,23 @@ func ExtractFeaturesFromFields(proto wire.Protocol, src []byte, fields []wire.To
 	return f, ok
 }
 
-func ExtractFeaturesFromFieldsWithLastUser(proto wire.Protocol, src []byte, fields []wire.TopLevelField) (Features, string, bool) {
+func ExtractFeaturesFromFieldsWithLastUser(proto wire.Protocol, src []byte, fields []wire.TopLevelField) (Features, ContentRouteDetail, bool) {
 	return extractFeaturesFromFieldsInternal(proto, src, fields, true)
 }
 
-func extractFeaturesInternal(proto wire.Protocol, body []byte, wantLastUser bool) (Features, string, bool) {
+func extractFeaturesInternal(proto wire.Protocol, body []byte, wantLastUser bool) (Features, ContentRouteDetail, bool) {
 	n := len(body)
 	pos := wire.SkipJSONSpace(body, 0)
 	if pos >= n || body[pos] != '{' {
-		return Features{}, "", false
+		return Features{}, ContentRouteDetail{}, false
 	}
 	pos = wire.SkipJSONSpace(body, pos+1)
 	if pos >= n {
-		return Features{}, "", false
+		return Features{}, ContentRouteDetail{}, false
 	}
 	if body[pos] == '}' {
 		pos = wire.SkipJSONSpace(body, pos+1)
-		return Features{}, "", pos == n
+		return Features{}, ContentRouteDetail{}, pos == n
 	}
 
 	var f Features
@@ -92,21 +169,24 @@ func extractFeaturesInternal(proto wire.Protocol, body []byte, wantLastUser bool
 		keyStart := pos
 		keyEnd, hasEsc, hasNonASCII, valid := wire.ScanJSONStringMeta(body, pos)
 		if !valid {
-			return Features{}, "", false
+			return Features{}, ContentRouteDetail{}, false
 		}
 		pos = wire.SkipJSONSpace(body, keyEnd)
 		if pos >= n || body[pos] != ':' {
-			return Features{}, "", false
+			return Features{}, ContentRouteDetail{}, false
 		}
 		valStart := wire.SkipJSONSpace(body, pos+1)
 		if valStart >= n {
-			return Features{}, "", false
+			return Features{}, ContentRouteDetail{}, false
 		}
 		kf := wire.TopLevelField{
 			KeyStart:    keyStart,
 			KeyEnd:      keyEnd,
 			HasEscape:   hasEsc,
 			HasNonASCII: hasNonASCII,
+		}
+		if proto == wire.Gemini && tr != nil {
+			tr.noteGeminiKey(body, kf)
 		}
 
 		var valEnd int
@@ -127,49 +207,67 @@ func extractFeaturesInternal(proto wire.Protocol, body []byte, wantLastUser bool
 		case (proto == wire.Anthropic || proto == wire.Chat) && kf.KeyEqualFold(body, "messages"):
 			valEnd, ok = walkMessagesAt(proto, body, valStart, &f, tr, 0)
 		case proto == wire.Responses && kf.KeyEqualFold(body, "instructions"):
-			valEnd, ok = walkContentAt(body, valStart, &f, 0)
+			if tr != nil && tr.enabled && body[valStart] == '"' {
+				var dlen int
+				valEnd, dlen, ok = wire.ScanJSONStringDecodedLen(body, valStart)
+				if ok {
+					f.MessageChars += dlen
+					tr.respSysChars = dlen
+					tr.irChars += dlen
+				}
+			} else {
+				valEnd, ok = walkContentAt(body, valStart, &f, 0)
+			}
 		case proto == wire.Responses && kf.KeyEqualFold(body, "input"):
 			valEnd, ok = walkResponsesInputAt(body, valStart, &f, tr, 0)
 		case proto == wire.Gemini && (kf.KeyEqualFold(body, "systeminstruction") || kf.KeyEqualFold(body, "system_instruction")):
-			valEnd, ok = walkGeminiContentAt(body, valStart, &f, nil, 0)
+			valEnd, ok = walkGeminiSystemAt(body, valStart, &f, tr, kf.KeyEqualFold(body, "systeminstruction"), 0)
 		case proto == wire.Gemini && kf.KeyEqualFold(body, "contents"):
 			valEnd, ok = walkGeminiContentsAt(body, valStart, &f, tr, 0)
 		default:
 			valEnd, ok = wire.SkipJSONValue(body, valStart)
 		}
 		if !ok {
-			return Features{}, "", false
+			return Features{}, ContentRouteDetail{}, false
 		}
 
 		pos = wire.SkipJSONSpace(body, valEnd)
 		if pos >= n {
-			return Features{}, "", false
+			return Features{}, ContentRouteDetail{}, false
 		}
 		if body[pos] == ',' {
 			pos = wire.SkipJSONSpace(body, pos+1)
+			if pos >= n {
+				return Features{}, ContentRouteDetail{}, false
+			}
 			continue
 		}
 		if body[pos] == '}' {
 			pos = wire.SkipJSONSpace(body, pos+1)
 			if pos != n {
-				return Features{}, "", false
+				return Features{}, ContentRouteDetail{}, false
 			}
-			var lastUser string
+			var cr ContentRouteDetail
 			if tr != nil {
-				lastUser = decodeLastUserText(proto, body, tr)
+				cr = tr.finalizeContentRoute(proto, body, f)
 			}
-			return f, lastUser, true
+			return f, cr, true
 		}
-		return Features{}, "", false
+		return Features{}, ContentRouteDetail{}, false
 	}
 }
 
-func extractFeaturesFromFieldsInternal(proto wire.Protocol, src []byte, fields []wire.TopLevelField, wantLastUser bool) (Features, string, bool) {
+func extractFeaturesFromFieldsInternal(proto wire.Protocol, src []byte, fields []wire.TopLevelField, wantLastUser bool) (Features, ContentRouteDetail, bool) {
 	var f Features
 	var tr *lastUserTracker
 	if wantLastUser {
 		tr = new(lastUserTracker)
 		tr.init(proto)
+		if proto == wire.Gemini {
+			for i := range fields {
+				tr.noteGeminiKey(src, fields[i])
+			}
+		}
 	}
 	for i := range fields {
 		kf := &fields[i]
@@ -185,35 +283,43 @@ func extractFeaturesFromFieldsInternal(proto wire.Protocol, src []byte, fields [
 			}
 		case proto == wire.Anthropic && kf.KeyEqualFold(src, "system"):
 			if _, ok := walkContentAt(src, valStart, &f, 0); !ok {
-				return Features{}, "", false
+				return Features{}, ContentRouteDetail{}, false
 			}
 		case (proto == wire.Anthropic || proto == wire.Chat) && kf.KeyEqualFold(src, "messages"):
 			if _, ok := walkMessagesAt(proto, src, valStart, &f, tr, 0); !ok {
-				return Features{}, "", false
+				return Features{}, ContentRouteDetail{}, false
 			}
 		case proto == wire.Responses && kf.KeyEqualFold(src, "instructions"):
-			if _, ok := walkContentAt(src, valStart, &f, 0); !ok {
-				return Features{}, "", false
+			if tr != nil && tr.enabled && valStart < kf.ValEnd && src[valStart] == '"' {
+				_, dlen, ok := wire.ScanJSONStringDecodedLen(src, valStart)
+				if !ok {
+					return Features{}, ContentRouteDetail{}, false
+				}
+				f.MessageChars += dlen
+				tr.respSysChars = dlen
+				tr.irChars += dlen
+			} else if _, ok := walkContentAt(src, valStart, &f, 0); !ok {
+				return Features{}, ContentRouteDetail{}, false
 			}
 		case proto == wire.Responses && kf.KeyEqualFold(src, "input"):
 			if _, ok := walkResponsesInputAt(src, valStart, &f, tr, 0); !ok {
-				return Features{}, "", false
+				return Features{}, ContentRouteDetail{}, false
 			}
 		case proto == wire.Gemini && (kf.KeyEqualFold(src, "systeminstruction") || kf.KeyEqualFold(src, "system_instruction")):
-			if _, ok := walkGeminiContentAt(src, valStart, &f, nil, 0); !ok {
-				return Features{}, "", false
+			if _, ok := walkGeminiSystemAt(src, valStart, &f, tr, kf.KeyEqualFold(src, "systeminstruction"), 0); !ok {
+				return Features{}, ContentRouteDetail{}, false
 			}
 		case proto == wire.Gemini && kf.KeyEqualFold(src, "contents"):
 			if _, ok := walkGeminiContentsAt(src, valStart, &f, tr, 0); !ok {
-				return Features{}, "", false
+				return Features{}, ContentRouteDetail{}, false
 			}
 		}
 	}
-	var lastUser string
+	var cr ContentRouteDetail
 	if tr != nil {
-		lastUser = decodeLastUserText(proto, src, tr)
+		cr = tr.finalizeContentRoute(proto, src, f)
 	}
-	return f, lastUser, true
+	return f, cr, true
 }
 
 func walkMessagesAt(proto wire.Protocol, b []byte, pos int, f *Features, tr *lastUserTracker, depth int) (int, bool) {
@@ -229,6 +335,9 @@ func walkMessagesAt(proto wire.Protocol, b []byte, pos int, f *Features, tr *las
 		return pos + 1, true
 	}
 	for {
+		if pos >= n {
+			return 0, false
+		}
 		if b[pos] != '{' {
 			var ok bool
 			pos, ok = wire.SkipJSONValue(b, pos)
@@ -248,6 +357,9 @@ func walkMessagesAt(proto wire.Protocol, b []byte, pos int, f *Features, tr *las
 		}
 		if b[pos] == ',' {
 			pos = wire.SkipJSONSpace(b, pos+1)
+			if pos >= n {
+				return 0, false
+			}
 			continue
 		}
 		if b[pos] == ']' {
@@ -267,8 +379,11 @@ func walkMessageObjAt(proto wire.Protocol, b []byte, pos int, f *Features, tr *l
 		return pos + 1, true
 	}
 	roleIsUser := false
+	hasExactRole := false
+	roleKind := chatRoleOther
 	hasUserText := false
 	var contentSpan wire.Span
+	var winContentIR contentIRAcc
 	hasExactContent := false
 
 	for {
@@ -295,7 +410,12 @@ func walkMessageObjAt(proto wire.Protocol, b []byte, pos int, f *Features, tr *l
 		var ok bool
 		if kf.KeyEqualFold(b, "content") {
 			var foundText bool
-			valEnd, ok = walkContentAtTrack(proto, b, valStart, f, depth+1, tr != nil && tr.enabled, &foundText)
+			var acc contentIRAcc
+			var accPtr *contentIRAcc
+			if tr != nil && tr.enabled && proto == wire.Chat {
+				accPtr = &acc
+			}
+			valEnd, ok = walkContentAtTrack(proto, b, valStart, f, depth+1, tr != nil && tr.enabled, &foundText, accPtr, true, false)
 			if ok && tr != nil && tr.enabled {
 				isExact := kf.KeyEquals(b, "content")
 				if isExact || !hasExactContent {
@@ -304,12 +424,34 @@ func walkMessageObjAt(proto wire.Protocol, b []byte, pos int, f *Features, tr *l
 					}
 					contentSpan = wire.Span{Start: valStart, End: valEnd}
 					hasUserText = foundText
+					winContentIR = acc
 				}
 			}
 		} else if tr != nil && tr.enabled && kf.KeyEqualFold(b, "role") {
 			valEnd, ok = wire.SkipJSONValue(b, valStart)
-			if ok && wire.JSONStringEquals(b[valStart:valEnd], "user") {
-				roleIsUser = true
+			if ok {
+				isExact := kf.KeyEquals(b, "role")
+				if isExact || !hasExactRole {
+					if isExact {
+						hasExactRole = true
+					}
+					rawRole := b[valStart:valEnd]
+					roleIsUser = wire.JSONStringEquals(rawRole, "user")
+					if proto == wire.Chat {
+						switch {
+						case roleIsUser:
+							roleKind = chatRoleUser
+						case wire.JSONStringEquals(rawRole, "system"), wire.JSONStringEquals(rawRole, "developer"):
+							roleKind = chatRoleSystem
+						case wire.JSONStringEquals(rawRole, "assistant"):
+							roleKind = chatRoleAssistant
+						case wire.JSONStringEquals(rawRole, "tool"):
+							roleKind = chatRoleTool
+						default:
+							roleKind = chatRoleOther
+						}
+					}
+				}
 			}
 		} else {
 			valEnd, ok = wire.SkipJSONValue(b, valStart)
@@ -323,11 +465,36 @@ func walkMessageObjAt(proto wire.Protocol, b []byte, pos int, f *Features, tr *l
 		}
 		if b[pos] == ',' {
 			pos = wire.SkipJSONSpace(b, pos+1)
+			if pos >= n {
+				return 0, false
+			}
 			continue
 		}
 		if b[pos] == '}' {
-			if tr != nil && tr.enabled && roleIsUser && hasUserText && contentSpan.End > contentSpan.Start {
-				tr.singleSpan = contentSpan
+			if tr != nil && tr.enabled {
+				if roleIsUser && hasUserText && contentSpan.End > contentSpan.Start {
+					tr.singleSpan = contentSpan
+				}
+				if proto == wire.Chat {
+					switch roleKind {
+					case chatRoleSystem:
+						if !tr.replied {
+							if tr.chatPreSysCount > 0 {
+								tr.irChars += 2
+							}
+							tr.chatPreSysCount++
+						}
+						tr.irChars += winContentIR.stringOrTextChars
+					case chatRoleUser:
+						tr.irChars += winContentIR.chatPartsChars
+					case chatRoleAssistant:
+						tr.replied = true
+						tr.irChars += winContentIR.chatPartsChars
+					case chatRoleTool:
+						tr.replied = true
+						tr.irChars += winContentIR.stringOrTextChars
+					}
+				}
 			}
 			return pos + 1, true
 		}
@@ -346,9 +513,12 @@ func walkResponsesInputAt(b []byte, pos int, f *Features, tr *lastUserTracker, d
 			return 0, false
 		}
 		f.MessageChars += dlen
-		if tr != nil && tr.enabled && dlen > 0 {
-			tr.curRun = append(tr.curRun[:0], lastUserRef{span: wire.Span{Start: pos, End: end}})
-			tr.flushResponsesRun()
+		if tr != nil && tr.enabled {
+			tr.irChars += dlen
+			if dlen > 0 {
+				tr.curRun = append(tr.curRun[:0], lastUserRef{span: wire.Span{Start: pos, End: end}})
+				tr.flushResponsesRun()
+			}
 		}
 		return end, true
 	case '[':
@@ -372,6 +542,9 @@ func walkResponsesInputAt(b []byte, pos int, f *Features, tr *lastUserTracker, d
 			}
 			if b[pos] == ',' {
 				pos = wire.SkipJSONSpace(b, pos+1)
+				if pos >= n {
+					return 0, false
+				}
 				continue
 			}
 			if b[pos] == ']' {
@@ -414,6 +587,8 @@ func walkResponsesItemAt(b []byte, pos int, f *Features, tr *lastUserTracker, de
 		roleSpan      wire.Span
 		contentSpan   wire.Span
 		contentHasTxt bool
+		contentIR     contentIRAcc
+		outputIR      contentIRAcc
 	)
 
 	for {
@@ -479,13 +654,27 @@ func walkResponsesItemAt(b []byte, pos int, f *Features, tr *lastUserTracker, de
 			valEnd, ok = walkSourceAt(b, valStart, f, depth+1)
 		case kf.KeyEqualFold(b, "content"):
 			var foundTxt bool
-			valEnd, ok = walkContentAtTrack(wire.Responses, b, valStart, f, depth+1, tr != nil && tr.enabled, &foundTxt)
+			var acc contentIRAcc
+			var accPtr *contentIRAcc
+			if tr != nil && tr.enabled {
+				accPtr = &acc
+			}
+			valEnd, ok = walkContentAtTrack(wire.Responses, b, valStart, f, depth+1, tr != nil && tr.enabled, &foundTxt, accPtr, true, false)
 			if ok && tr != nil && tr.enabled {
 				contentSpan = wire.Span{Start: valStart, End: valEnd}
 				contentHasTxt = foundTxt
+				contentIR = acc
 			}
 		case kf.KeyEqualFold(b, "output"):
-			valEnd, ok = walkContentAt(b, valStart, f, depth+1)
+			var acc contentIRAcc
+			var accPtr *contentIRAcc
+			if tr != nil && tr.enabled {
+				accPtr = &acc
+			}
+			valEnd, ok = walkContentAtTrack(wire.Responses, b, valStart, f, depth+1, false, nil, accPtr, true, false)
+			if ok && tr != nil && tr.enabled {
+				outputIR = acc
+			}
 		default:
 			valEnd, ok = wire.SkipJSONValue(b, valStart)
 		}
@@ -498,6 +687,9 @@ func walkResponsesItemAt(b []byte, pos int, f *Features, tr *lastUserTracker, de
 		}
 		if b[pos] == ',' {
 			pos = wire.SkipJSONSpace(b, pos+1)
+			if pos >= n {
+				return 0, false
+			}
 			continue
 		}
 		if b[pos] == '}' {
@@ -505,7 +697,7 @@ func walkResponsesItemAt(b []byte, pos int, f *Features, tr *lastUserTracker, de
 				f.HasTools = true
 			}
 			if tr != nil && tr.enabled {
-				trackResponsesItem(b, tr, typeSpan, roleSpan, contentSpan, contentHasTxt)
+				trackResponsesItem(b, tr, typeSpan, roleSpan, contentSpan, contentHasTxt, contentIR.chatPartsChars, outputIR.stringOrTextChars)
 			}
 			return pos + 1, true
 		}
@@ -513,7 +705,7 @@ func walkResponsesItemAt(b []byte, pos int, f *Features, tr *lastUserTracker, de
 	}
 }
 
-func trackResponsesItem(b []byte, tr *lastUserTracker, typeSpan, roleSpan, contentSpan wire.Span, contentHasTxt bool) {
+func trackResponsesItem(b []byte, tr *lastUserTracker, typeSpan, roleSpan, contentSpan wire.Span, contentHasTxt bool, contentChars, outputChars int) {
 	var typRaw, roleRaw []byte
 	if typeSpan.End > typeSpan.Start {
 		typRaw = b[typeSpan.Start:typeSpan.End]
@@ -530,9 +722,9 @@ func trackResponsesItem(b []byte, tr *lastUserTracker, typeSpan, roleSpan, conte
 		wire.JSONStringEquals(typRaw, "custom_tool_call") ||
 		wire.JSONStringEquals(typRaw, "tool_search_call") ||
 		wire.JSONStringEquals(typRaw, "reasoning"))
-	isToolOutput := len(typRaw) > 0 && (wire.JSONStringEquals(typRaw, "function_call_output") ||
-		wire.JSONStringEquals(typRaw, "custom_tool_call_output") ||
-		wire.JSONStringEquals(typRaw, "tool_search_output"))
+	isFuncOrCustomOutput := len(typRaw) > 0 && (wire.JSONStringEquals(typRaw, "function_call_output") ||
+		wire.JSONStringEquals(typRaw, "custom_tool_call_output"))
+	isToolOutput := isFuncOrCustomOutput || (len(typRaw) > 0 && wire.JSONStringEquals(typRaw, "tool_search_output"))
 
 	if isAssistantRole || isFuncCall || isToolOutput {
 		tr.replied = true
@@ -542,31 +734,47 @@ func trackResponsesItem(b []byte, tr *lastUserTracker, typeSpan, roleSpan, conte
 	case isMsgType:
 		if isAssistantRole {
 			tr.flushResponsesRun()
+			tr.irChars += contentChars
 			return
 		}
 		if isSystemOrDev {
-			if tr.replied && contentHasTxt && contentSpan.End > contentSpan.Start {
-				tr.curRun = append(tr.curRun, lastUserRef{span: contentSpan, isReminder: true})
+			if tr.replied {
+				if contentChars > 0 {
+					tr.irChars += len("<system-reminder>\n") + contentChars + len("\n</system-reminder>")
+				}
+				if contentHasTxt && contentSpan.End > contentSpan.Start {
+					tr.curRun = append(tr.curRun, lastUserRef{span: contentSpan, isReminder: true})
+				}
+			} else if contentChars > 0 {
+				if tr.respSysChars > 0 {
+					tr.irChars += 2
+				}
+				tr.respSysChars += contentChars
+				tr.irChars += contentChars
 			}
 			return
 		}
+		tr.irChars += contentChars
 		if contentHasTxt && contentSpan.End > contentSpan.Start {
 			tr.curRun = append(tr.curRun, lastUserRef{span: contentSpan})
 		}
 	case isAgentMsg:
+		tr.irChars += contentChars
 		if contentHasTxt && contentSpan.End > contentSpan.Start {
 			tr.curRun = append(tr.curRun, lastUserRef{span: contentSpan})
 		}
 	case isFuncCall:
 		tr.flushResponsesRun()
+	case isFuncOrCustomOutput:
+		tr.irChars += outputChars
 	}
 }
 
 func walkContentAt(b []byte, pos int, f *Features, depth int) (int, bool) {
-	return walkContentAtTrack("", b, pos, f, depth, false, nil)
+	return walkContentAtTrack("", b, pos, f, depth, false, nil, nil, false, false)
 }
 
-func walkContentAtTrack(proto wire.Protocol, b []byte, pos int, f *Features, depth int, trackText bool, hasText *bool) (int, bool) {
+func walkContentAtTrack(proto wire.Protocol, b []byte, pos int, f *Features, depth int, trackText bool, hasText *bool, irAcc *contentIRAcc, topLevel, elemInArray bool) (int, bool) {
 	if depth >= maxFeatureWalkDepth || pos >= len(b) {
 		return wire.SkipJSONValue(b, pos)
 	}
@@ -580,6 +788,10 @@ func walkContentAtTrack(proto wire.Protocol, b []byte, pos int, f *Features, dep
 		if trackText && hasText != nil && dlen > 0 {
 			*hasText = true
 		}
+		if topLevel && irAcc != nil {
+			irAcc.chatPartsChars += dlen
+			irAcc.stringOrTextChars += dlen
+		}
 		return end, true
 	case '[':
 		n := len(b)
@@ -590,9 +802,10 @@ func walkContentAtTrack(proto wire.Protocol, b []byte, pos int, f *Features, dep
 		if b[pos] == ']' {
 			return pos + 1, true
 		}
+		childElemInArray := topLevel && irAcc != nil
 		for {
 			var ok bool
-			pos, ok = walkContentAtTrack(proto, b, pos, f, depth+1, trackText, hasText)
+			pos, ok = walkContentAtTrack(proto, b, pos, f, depth+1, trackText, hasText, irAcc, false, childElemInArray)
 			if !ok {
 				return 0, false
 			}
@@ -602,6 +815,9 @@ func walkContentAtTrack(proto wire.Protocol, b []byte, pos int, f *Features, dep
 			}
 			if b[pos] == ',' {
 				pos = wire.SkipJSONSpace(b, pos+1)
+				if pos >= n {
+					return 0, false
+				}
 				continue
 			}
 			if b[pos] == ']' {
@@ -619,10 +835,11 @@ func walkContentAtTrack(proto wire.Protocol, b []byte, pos int, f *Features, dep
 			return pos + 1, true
 		}
 		var (
-			blkTypeRaw  []byte
-			blkTextLen  int
-			blkDocIsTxt bool
-			blkDocLen   int
+			blkTypeRaw     []byte
+			blkTextLen     int
+			blkToolNameLen int
+			blkDocIsTxt    bool
+			blkDocLen      int
 		)
 		for {
 			keyStart := pos
@@ -672,6 +889,16 @@ func walkContentAtTrack(proto wire.Protocol, b []byte, pos int, f *Features, dep
 				} else {
 					valEnd, ok = wire.SkipJSONValue(b, valStart)
 				}
+			case elemInArray && irAcc != nil && kf.KeyEqualFold(b, "tool_name"):
+				if b[valStart] == '"' {
+					var dlen int
+					valEnd, dlen, ok = wire.ScanJSONStringDecodedLen(b, valStart)
+					if ok {
+						blkToolNameLen = dlen
+					}
+				} else {
+					valEnd, ok = wire.SkipJSONValue(b, valStart)
+				}
 			case kf.KeyEqualFold(b, "source"):
 				valEnd, ok = walkSourceAtTrack(b, valStart, f, depth+1, trackText && proto == wire.Anthropic, &blkDocIsTxt, &blkDocLen)
 			case kf.KeyEqualFold(b, "content"), kf.KeyEqualFold(b, "output"):
@@ -688,9 +915,42 @@ func walkContentAtTrack(proto wire.Protocol, b []byte, pos int, f *Features, dep
 			}
 			if b[pos] == ',' {
 				pos = wire.SkipJSONSpace(b, pos+1)
+				if pos >= n {
+					return 0, false
+				}
 				continue
 			}
 			if b[pos] == '}' {
+				if elemInArray && irAcc != nil {
+					switch proto {
+					case wire.Chat:
+						switch {
+						case wire.JSONStringEquals(blkTypeRaw, "text"):
+							irAcc.chatPartsChars += blkTextLen
+							irAcc.stringOrTextChars += blkTextLen
+						case wire.JSONStringEquals(blkTypeRaw, "input_text"), wire.JSONStringEquals(blkTypeRaw, "output_text"):
+							irAcc.stringOrTextChars += blkTextLen
+						case wire.JSONStringEquals(blkTypeRaw, "tool_reference"):
+							if irAcc.stringOrTextChars > 0 {
+								irAcc.stringOrTextChars++
+							}
+							irAcc.stringOrTextChars += len("Tool ") + blkToolNameLen + len(" is loaded and can be called now.")
+						}
+					case wire.Responses:
+						switch {
+						case wire.JSONStringEquals(blkTypeRaw, "input_text"),
+							wire.JSONStringEquals(blkTypeRaw, "output_text"),
+							wire.JSONStringEquals(blkTypeRaw, "text"):
+							irAcc.chatPartsChars += blkTextLen
+							irAcc.stringOrTextChars += blkTextLen
+						case wire.JSONStringEquals(blkTypeRaw, "tool_reference"):
+							if irAcc.stringOrTextChars > 0 {
+								irAcc.stringOrTextChars++
+							}
+							irAcc.stringOrTextChars += len("Tool ") + blkToolNameLen + len(" is loaded and can be called now.")
+						}
+					}
+				}
 				if trackText && hasText != nil && !*hasText {
 					switch proto {
 					case wire.Anthropic:
@@ -806,6 +1066,9 @@ func walkSourceAtTrack(b []byte, pos int, f *Features, depth int, trackDoc bool,
 		}
 		if b[pos] == ',' {
 			pos = wire.SkipJSONSpace(b, pos+1)
+			if pos >= n {
+				return 0, false
+			}
 			continue
 		}
 		if b[pos] == '}' {
@@ -826,6 +1089,24 @@ func walkSourceAtTrack(b []byte, pos int, f *Features, depth int, trackDoc bool,
 	}
 }
 
+func walkGeminiSystemAt(b []byte, pos int, f *Features, tr *lastUserTracker, isCamel bool, depth int) (int, bool) {
+	if tr == nil || !tr.enabled {
+		return walkGeminiContentAt(b, pos, f, nil, depth)
+	}
+	var sysChars int
+	end, ok := walkGeminiContentMode(b, pos, f, tr, nil, &sysChars, nil, geminiWalkSystem, depth)
+	if !ok {
+		return 0, false
+	}
+	if isCamel {
+		tr.geminiHasCamelSys = true
+		tr.geminiCamelSysLen = sysChars
+	} else {
+		tr.geminiSnakeSysLen = sysChars
+	}
+	return end, true
+}
+
 func walkGeminiContentsAt(b []byte, pos int, f *Features, tr *lastUserTracker, depth int) (int, bool) {
 	if depth >= maxFeatureWalkDepth || pos >= len(b) || b[pos] != '[' {
 		return walkGeminiContentAt(b, pos, f, nil, depth)
@@ -839,6 +1120,9 @@ func walkGeminiContentsAt(b []byte, pos int, f *Features, tr *lastUserTracker, d
 		return pos + 1, true
 	}
 	for {
+		if pos >= n {
+			return 0, false
+		}
 		if tr == nil || !tr.enabled || b[pos] != '{' {
 			var ok bool
 			pos, ok = walkGeminiContentAt(b, pos, f, nil, depth+1)
@@ -858,6 +1142,9 @@ func walkGeminiContentsAt(b []byte, pos int, f *Features, tr *lastUserTracker, d
 		}
 		if b[pos] == ',' {
 			pos = wire.SkipJSONSpace(b, pos+1)
+			if pos >= n {
+				return 0, false
+			}
 			continue
 		}
 		if b[pos] == ']' {
@@ -900,6 +1187,7 @@ func walkGeminiTurnObjAt(b []byte, pos int, f *Features, tr *lastUserTracker, de
 			HasEscape:   hasEsc,
 			HasNonASCII: hasNonASCII,
 		}
+		tr.noteGeminiKey(b, kf)
 		var valEnd int
 		var ok bool
 		switch {
@@ -910,10 +1198,331 @@ func walkGeminiTurnObjAt(b []byte, pos int, f *Features, tr *lastUserTracker, de
 			}
 		case kf.KeyEqualFold(b, "parts"):
 			var foundTxt bool
-			valEnd, ok = walkGeminiContentAt(b, valStart, f, &foundTxt, depth+1)
+			valEnd, ok = walkGeminiContentMode(b, valStart, f, tr, &foundTxt, nil, nil, geminiWalkTurnParts, depth+1)
 			if ok {
 				partsSpan = wire.Span{Start: valStart, End: valEnd}
 				hasUserText = foundTxt
+			}
+		case kf.KeyEqualFold(b, "inlinedata"), kf.KeyEqualFold(b, "inline_data"),
+			kf.KeyEqualFold(b, "filedata"), kf.KeyEqualFold(b, "file_data"):
+			valEnd, ok = wire.SkipJSONValue(b, valStart)
+			if ok && !bytes.Equal(b[valStart:valEnd], nullLiteral) {
+				f.HasImages = true
+			}
+		case kf.KeyEqualFold(b, "text"):
+			if b[valStart] == '"' {
+				var dlen int
+				valEnd, dlen, ok = wire.ScanJSONStringDecodedLen(b, valStart)
+				if ok {
+					f.MessageChars += dlen
+				}
+			} else {
+				valEnd, ok = wire.SkipJSONValue(b, valStart)
+			}
+		case kf.KeyEqualFold(b, "functionresponse"), kf.KeyEqualFold(b, "function_response"):
+			valEnd, ok = walkGeminiFunctionResponseAt(b, valStart, f, tr, nil, depth+1)
+		default:
+			valEnd, ok = wire.SkipJSONValue(b, valStart)
+		}
+		if !ok {
+			return 0, false
+		}
+		pos = wire.SkipJSONSpace(b, valEnd)
+		if pos >= n {
+			return 0, false
+		}
+		if b[pos] == ',' {
+			pos = wire.SkipJSONSpace(b, pos+1)
+			if pos >= n {
+				return 0, false
+			}
+			continue
+		}
+		if b[pos] == '}' {
+			if !isModel && hasUserText && partsSpan.End > partsSpan.Start {
+				tr.singleSpan = partsSpan
+			}
+			return pos + 1, true
+		}
+		return 0, false
+	}
+}
+
+type geminiWalkMode uint8
+
+const (
+	geminiWalkPlain geminiWalkMode = iota
+	geminiWalkSystem
+	geminiWalkTurnParts
+	geminiWalkFuncRespParts
+)
+
+func walkGeminiContentAt(b []byte, pos int, f *Features, hasPlainText *bool, depth int) (int, bool) {
+	return walkGeminiContentMode(b, pos, f, nil, hasPlainText, nil, nil, geminiWalkPlain, depth)
+}
+
+func walkGeminiContentMode(
+	b []byte,
+	pos int,
+	f *Features,
+	tr *lastUserTracker,
+	hasPlainText *bool,
+	sysChars *int,
+	frParts *geminiFRPartsAcc,
+	mode geminiWalkMode,
+	depth int,
+) (int, bool) {
+	if depth >= maxFeatureWalkDepth || pos >= len(b) {
+		return wire.SkipJSONValue(b, pos)
+	}
+	switch b[pos] {
+	case '"':
+		end, dlen, ok := wire.ScanJSONStringDecodedLen(b, pos)
+		if !ok {
+			return 0, false
+		}
+		f.MessageChars += dlen
+		if mode == geminiWalkSystem && sysChars != nil && depth == 0 {
+			*sysChars += dlen
+		}
+		return end, true
+	case '[':
+		n := len(b)
+		pos = wire.SkipJSONSpace(b, pos+1)
+		if pos >= n {
+			return 0, false
+		}
+		if b[pos] == ']' {
+			return pos + 1, true
+		}
+		for {
+			var ok bool
+			pos, ok = walkGeminiContentMode(b, pos, f, tr, hasPlainText, sysChars, frParts, mode, depth+1)
+			if !ok {
+				return 0, false
+			}
+			pos = wire.SkipJSONSpace(b, pos)
+			if pos >= n {
+				return 0, false
+			}
+			if b[pos] == ',' {
+				pos = wire.SkipJSONSpace(b, pos+1)
+				if pos >= n {
+					return 0, false
+				}
+				continue
+			}
+			if b[pos] == ']' {
+				return pos + 1, true
+			}
+			return 0, false
+		}
+	case '{':
+		n := len(b)
+		pos = wire.SkipJSONSpace(b, pos+1)
+		if pos >= n {
+			return 0, false
+		}
+		if b[pos] == '}' {
+			return pos + 1, true
+		}
+		isThought := false
+		partTextLen := 0
+		var partTextSpan wire.Span
+		hasFuncCall := false
+		hasFuncResp := false
+		funcRespChars := 0
+		hasInlineOrFile := false
+		for {
+			keyStart := pos
+			keyEnd, hasEsc, hasNonASCII, valid := wire.ScanJSONStringMeta(b, pos)
+			if !valid {
+				return 0, false
+			}
+			pos = wire.SkipJSONSpace(b, keyEnd)
+			if pos >= n || b[pos] != ':' {
+				return 0, false
+			}
+			valStart := wire.SkipJSONSpace(b, pos+1)
+			if valStart >= n {
+				return 0, false
+			}
+			kf := wire.TopLevelField{
+				KeyStart:    keyStart,
+				KeyEnd:      keyEnd,
+				HasEscape:   hasEsc,
+				HasNonASCII: hasNonASCII,
+			}
+			if tr != nil {
+				tr.noteGeminiKey(b, kf)
+			}
+			var valEnd int
+			var ok bool
+			switch {
+			case kf.KeyEqualFold(b, "inlinedata"), kf.KeyEqualFold(b, "inline_data"),
+				kf.KeyEqualFold(b, "filedata"), kf.KeyEqualFold(b, "file_data"):
+				valEnd, ok = wire.SkipJSONValue(b, valStart)
+				if ok && !bytes.Equal(b[valStart:valEnd], nullLiteral) {
+					f.HasImages = true
+					hasInlineOrFile = true
+				}
+			case kf.KeyEqualFold(b, "functioncall"), kf.KeyEqualFold(b, "function_call"):
+				valEnd, ok = wire.SkipJSONValue(b, valStart)
+				if ok && !bytes.Equal(b[valStart:valEnd], nullLiteral) {
+					hasFuncCall = true
+				}
+			case kf.KeyEqualFold(b, "thought"):
+				valEnd, ok = wire.SkipJSONValue(b, valStart)
+				if ok && bytes.Equal(b[valStart:valEnd], []byte("true")) {
+					isThought = true
+				}
+			case kf.KeyEqualFold(b, "text"):
+				if b[valStart] == '"' {
+					var dlen int
+					valEnd, dlen, ok = wire.ScanJSONStringDecodedLen(b, valStart)
+					if ok {
+						f.MessageChars += dlen
+						partTextLen = dlen
+						partTextSpan = wire.Span{Start: valStart, End: valEnd}
+					}
+				} else {
+					valEnd, ok = wire.SkipJSONValue(b, valStart)
+				}
+			case kf.KeyEqualFold(b, "parts"):
+				childMode := mode
+				if mode == geminiWalkTurnParts || mode == geminiWalkFuncRespParts {
+					childMode = geminiWalkPlain
+				}
+				valEnd, ok = walkGeminiContentMode(b, valStart, f, tr, hasPlainText, sysChars, frParts, childMode, depth+1)
+			case kf.KeyEqualFold(b, "functionresponse"), kf.KeyEqualFold(b, "function_response"):
+				var frOut *int
+				if mode == geminiWalkTurnParts && tr != nil && tr.enabled {
+					frOut = &funcRespChars
+				}
+				valEnd, ok = walkGeminiFunctionResponseAt(b, valStart, f, tr, frOut, depth+1)
+				if ok && !bytes.Equal(b[valStart:valEnd], nullLiteral) {
+					hasFuncResp = true
+				}
+			default:
+				valEnd, ok = wire.SkipJSONValue(b, valStart)
+			}
+			if !ok {
+				return 0, false
+			}
+			pos = wire.SkipJSONSpace(b, valEnd)
+			if pos >= n {
+				return 0, false
+			}
+			if b[pos] == ',' {
+				pos = wire.SkipJSONSpace(b, pos+1)
+				if pos >= n {
+					return 0, false
+				}
+				continue
+			}
+			if b[pos] == '}' {
+				if hasPlainText != nil && !isThought && partTextLen > 0 {
+					*hasPlainText = true
+				}
+				switch mode {
+				case geminiWalkSystem:
+					if depth >= 1 && sysChars != nil && !isThought && partTextLen > 0 {
+						if *sysChars > 0 {
+							*sysChars += 2
+						}
+						*sysChars += partTextLen
+					}
+				case geminiWalkTurnParts:
+					if tr != nil && tr.enabled {
+						switch {
+						case hasFuncCall:
+						case hasFuncResp:
+							tr.irChars += funcRespChars
+						case hasInlineOrFile:
+						case !isThought && partTextLen > 0:
+							tr.irChars += partTextLen
+						}
+					}
+				case geminiWalkFuncRespParts:
+					if frParts != nil && !hasInlineOrFile && !isThought && partTextLen > 0 {
+						frParts.withPrefix += 2 + partTextLen
+						if frParts.seenNonSpace {
+							frParts.withoutPrefix += 2
+						}
+						frParts.withoutPrefix += partTextLen
+						if partTextSpan.End > partTextSpan.Start && jsonStringHasNonSpace(b[partTextSpan.Start:partTextSpan.End]) {
+							frParts.seenNonSpace = true
+						}
+					}
+				}
+				return pos + 1, true
+			}
+			return 0, false
+		}
+	default:
+		return wire.SkipJSONValue(b, pos)
+	}
+}
+
+func walkGeminiFunctionResponseAt(b []byte, pos int, f *Features, tr *lastUserTracker, outChars *int, depth int) (int, bool) {
+	if depth >= maxFeatureWalkDepth || pos >= len(b) || b[pos] != '{' {
+		return walkGeminiContentAt(b, pos, f, nil, depth)
+	}
+	n := len(b)
+	pos = wire.SkipJSONSpace(b, pos+1)
+	if pos >= n {
+		return 0, false
+	}
+	if b[pos] == '}' {
+		return pos + 1, true
+	}
+
+	var respSpan wire.Span
+	hasExactResp := false
+	var frParts geminiFRPartsAcc
+
+	for {
+		keyStart := pos
+		keyEnd, hasEsc, hasNonASCII, valid := wire.ScanJSONStringMeta(b, pos)
+		if !valid {
+			return 0, false
+		}
+		pos = wire.SkipJSONSpace(b, keyEnd)
+		if pos >= n || b[pos] != ':' {
+			return 0, false
+		}
+		valStart := wire.SkipJSONSpace(b, pos+1)
+		if valStart >= n {
+			return 0, false
+		}
+		kf := wire.TopLevelField{
+			KeyStart:    keyStart,
+			KeyEnd:      keyEnd,
+			HasEscape:   hasEsc,
+			HasNonASCII: hasNonASCII,
+		}
+		if tr != nil {
+			tr.noteGeminiKey(b, kf)
+		}
+		var valEnd int
+		var ok bool
+		switch {
+		case kf.KeyEqualFold(b, "response"):
+			valEnd, ok = wire.SkipJSONValue(b, valStart)
+			if ok && outChars != nil {
+				isExact := kf.KeyEquals(b, "response")
+				if isExact || !hasExactResp {
+					if isExact {
+						hasExactResp = true
+					}
+					respSpan = wire.Span{Start: valStart, End: valEnd}
+				}
+			}
+		case kf.KeyEqualFold(b, "parts"):
+			if outChars != nil {
+				valEnd, ok = walkGeminiContentMode(b, valStart, f, tr, nil, nil, &frParts, geminiWalkFuncRespParts, depth+1)
+			} else {
+				valEnd, ok = walkGeminiContentAt(b, valStart, f, nil, depth+1)
 			}
 		case kf.KeyEqualFold(b, "inlinedata"), kf.KeyEqualFold(b, "inline_data"),
 			kf.KeyEqualFold(b, "filedata"), kf.KeyEqualFold(b, "file_data"):
@@ -945,11 +1554,26 @@ func walkGeminiTurnObjAt(b []byte, pos int, f *Features, tr *lastUserTracker, de
 		}
 		if b[pos] == ',' {
 			pos = wire.SkipJSONSpace(b, pos+1)
+			if pos >= n {
+				return 0, false
+			}
 			continue
 		}
 		if b[pos] == '}' {
-			if !isModel && hasUserText && partsSpan.End > partsSpan.Start {
-				tr.singleSpan = partsSpan
+			if outChars != nil {
+				var respChars, wsDelta int
+				var respNonSpace bool
+				if respSpan.End > respSpan.Start {
+					respChars, respNonSpace, wsDelta = geminiFunctionResponseTextLen(b[respSpan.Start:respSpan.End])
+					if tr != nil {
+						tr.geminiRespWsDelta += wsDelta
+					}
+				}
+				if respNonSpace {
+					*outChars = respChars + frParts.withPrefix
+				} else {
+					*outChars = respChars + frParts.withoutPrefix
+				}
 			}
 			return pos + 1, true
 		}
@@ -957,131 +1581,114 @@ func walkGeminiTurnObjAt(b []byte, pos int, f *Features, tr *lastUserTracker, de
 	}
 }
 
-func walkGeminiContentAt(b []byte, pos int, f *Features, hasPlainText *bool, depth int) (int, bool) {
-	if depth >= maxFeatureWalkDepth || pos >= len(b) {
-		return wire.SkipJSONValue(b, pos)
+func geminiFunctionResponseTextLen(raw []byte) (chars int, hasNonSpace bool, wsDelta int) {
+	if len(raw) == 0 || bytes.Equal(raw, nullLiteral) {
+		return 0, false, 0
 	}
-	switch b[pos] {
+	switch raw[0] {
 	case '"':
-		end, dlen, ok := wire.ScanJSONStringDecodedLen(b, pos)
+		_, dlen, ok := wire.ScanJSONStringDecodedLen(raw, 0)
 		if !ok {
-			return 0, false
+			return 0, false, 0
 		}
-		f.MessageChars += dlen
-		return end, true
-	case '[':
-		n := len(b)
-		pos = wire.SkipJSONSpace(b, pos+1)
-		if pos >= n {
-			return 0, false
-		}
-		if b[pos] == ']' {
-			return pos + 1, true
-		}
-		for {
-			var ok bool
-			pos, ok = walkGeminiContentAt(b, pos, f, hasPlainText, depth+1)
-			if !ok {
-				return 0, false
-			}
-			pos = wire.SkipJSONSpace(b, pos)
-			if pos >= n {
-				return 0, false
-			}
-			if b[pos] == ',' {
-				pos = wire.SkipJSONSpace(b, pos+1)
-				continue
-			}
-			if b[pos] == ']' {
-				return pos + 1, true
-			}
-			return 0, false
-		}
+		return dlen, jsonStringHasNonSpace(raw), 0
 	case '{':
-		n := len(b)
-		pos = wire.SkipJSONSpace(b, pos+1)
-		if pos >= n {
-			return 0, false
-		}
-		if b[pos] == '}' {
-			return pos + 1, true
-		}
-		isThought := false
-		partTextLen := 0
-		for {
-			keyStart := pos
-			keyEnd, hasEsc, hasNonASCII, valid := wire.ScanJSONStringMeta(b, pos)
-			if !valid {
-				return 0, false
-			}
-			pos = wire.SkipJSONSpace(b, keyEnd)
-			if pos >= n || b[pos] != ':' {
-				return 0, false
-			}
-			valStart := wire.SkipJSONSpace(b, pos+1)
-			if valStart >= n {
-				return 0, false
-			}
-			kf := wire.TopLevelField{
-				KeyStart:    keyStart,
-				KeyEnd:      keyEnd,
-				HasEscape:   hasEsc,
-				HasNonASCII: hasNonASCII,
-			}
-			var valEnd int
-			var ok bool
+		hasError := false
+		hasOutput := false
+		hasOther := false
+		var errVal, outVal []byte
+		ok := wire.VisitObjectFields(raw, func(f wire.TopLevelField) bool {
 			switch {
-			case kf.KeyEqualFold(b, "inlinedata"), kf.KeyEqualFold(b, "inline_data"),
-				kf.KeyEqualFold(b, "filedata"), kf.KeyEqualFold(b, "file_data"):
-				valEnd, ok = wire.SkipJSONValue(b, valStart)
-				if ok && !bytes.Equal(b[valStart:valEnd], nullLiteral) {
-					f.HasImages = true
-				}
-			case kf.KeyEqualFold(b, "thought"):
-				valEnd, ok = wire.SkipJSONValue(b, valStart)
-				if ok && bytes.Equal(b[valStart:valEnd], []byte("true")) {
-					isThought = true
-				}
-			case kf.KeyEqualFold(b, "text"):
-				if b[valStart] == '"' {
-					var dlen int
-					valEnd, dlen, ok = wire.ScanJSONStringDecodedLen(b, valStart)
-					if ok {
-						f.MessageChars += dlen
-						partTextLen = dlen
-					}
-				} else {
-					valEnd, ok = wire.SkipJSONValue(b, valStart)
-				}
-			case kf.KeyEqualFold(b, "parts"):
-				valEnd, ok = walkGeminiContentAt(b, valStart, f, hasPlainText, depth+1)
-			case kf.KeyEqualFold(b, "functionresponse"), kf.KeyEqualFold(b, "function_response"):
-				valEnd, ok = walkGeminiContentAt(b, valStart, f, nil, depth+1)
+			case f.KeyEquals(raw, "error"):
+				hasError = true
+				errVal = f.ValRaw(raw)
+			case f.KeyEquals(raw, "output"):
+				hasOutput = true
+				outVal = f.ValRaw(raw)
 			default:
-				valEnd, ok = wire.SkipJSONValue(b, valStart)
+				hasOther = true
 			}
-			if !ok {
-				return 0, false
+			return true
+		})
+		if ok && !hasOther {
+			var soleVal []byte
+			switch {
+			case hasError && !hasOutput:
+				soleVal = errVal
+			case hasOutput && !hasError:
+				soleVal = outVal
 			}
-			pos = wire.SkipJSONSpace(b, valEnd)
-			if pos >= n {
-				return 0, false
+			if soleVal != nil {
+				if bytes.Equal(soleVal, nullLiteral) {
+					return 0, false, 0
+				}
+				if len(soleVal) > 0 && soleVal[0] == '"' {
+					_, dlen, sok := wire.ScanJSONStringDecodedLen(soleVal, 0)
+					if sok {
+						return dlen, jsonStringHasNonSpace(soleVal), 0
+					}
+				}
+				return len(soleVal), len(bytes.TrimSpace(soleVal)) > 0, len(soleVal) - jsonCompactLen(soleVal)
 			}
-			if b[pos] == ',' {
-				pos = wire.SkipJSONSpace(b, pos+1)
+		}
+		return len(raw), true, len(raw) - jsonCompactLen(raw)
+	default:
+		return len(raw), len(bytes.TrimSpace(raw)) > 0, len(raw) - jsonCompactLen(raw)
+	}
+}
+
+func jsonStringHasNonSpace(raw []byte) bool {
+	if len(raw) <= 2 || raw[0] != '"' || raw[len(raw)-1] != '"' {
+		return false
+	}
+	inner := raw[1 : len(raw)-1]
+	if bytes.IndexByte(inner, '\\') < 0 {
+		return len(bytes.TrimSpace(inner)) > 0
+	}
+	var stackBuf [256]byte
+	if len(inner) <= len(stackBuf) {
+		if unesc, ok := wire.AppendUnescapedJSONString(stackBuf[:0], raw, 0); ok {
+			return len(bytes.TrimSpace(unesc)) > 0
+		}
+	} else if unesc, ok := wire.AppendUnescapedJSONString(make([]byte, 0, len(inner)), raw, 0); ok {
+		return len(bytes.TrimSpace(unesc)) > 0
+	}
+	var s string
+	if json.Unmarshal(raw, &s) == nil {
+		return strings.TrimSpace(s) != ""
+	}
+	return false
+}
+
+func jsonCompactLen(raw []byte) int {
+	n := 0
+	inStr := false
+	esc := false
+	for i := range len(raw) {
+		c := raw[i]
+		if inStr {
+			n++
+			if esc {
+				esc = false
 				continue
 			}
-			if b[pos] == '}' {
-				if hasPlainText != nil && !isThought && partTextLen > 0 {
-					*hasPlainText = true
-				}
-				return pos + 1, true
+			switch c {
+			case '\\':
+				esc = true
+			case '"':
+				inStr = false
 			}
-			return 0, false
+			continue
 		}
-	default:
-		return wire.SkipJSONValue(b, pos)
+		if c == ' ' || c == '\t' || c == '\r' || c == '\n' {
+			continue
+		}
+		n++
+		if c == '"' {
+			inStr = true
+		}
 	}
+	return n
 }
 
 func isImageContentType(raw []byte) bool {

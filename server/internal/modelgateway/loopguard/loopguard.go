@@ -47,7 +47,7 @@ func New() *Guard { return &Guard{} }
 func (g *Guard) Tripped() bool { return g.tripped }
 
 func (g *Guard) clearOnTrip() {
-	clear(g.pending)
+	clear(g.pending[:cap(g.pending)])
 	g.pending = nil
 	g.scan = 0
 	clear(g.unescBuf[:])
@@ -230,6 +230,14 @@ func (g *Guard) FeedSSE(b []byte) bool {
 		return g.tripped
 	}
 
+	if len(g.pending)+len(b) > cap(g.pending) {
+		old := g.pending
+		newCap := max(cap(old)*2, 256, len(old)+len(b))
+		next := make([]byte, len(old), newCap)
+		copy(next, old)
+		clear(old[:cap(old)])
+		g.pending = next
+	}
 	g.pending = append(g.pending, b...)
 	off := 0
 	for off < len(g.pending) {
@@ -558,14 +566,32 @@ type curBuf struct {
 
 func (b *curBuf) Len() int { return len(b.buf) }
 
+func (b *curBuf) grow(extra int) {
+	if len(b.buf)+extra <= cap(b.buf) {
+		return
+	}
+	old := b.buf
+	newCap := max(cap(old)*2, 64, len(old)+extra)
+	next := make([]byte, len(old), newCap)
+	copy(next, old)
+	clear(old[:cap(old)])
+	b.buf = next
+}
+
 func (b *curBuf) appendByte(c byte) {
+	if len(b.buf)+1 > cap(b.buf) {
+		b.grow(1)
+	}
 	b.buf = append(b.buf, c)
 }
 
 func (b *curBuf) appendRune(r rune) {
 	if r >= 0 && r < utf8.RuneSelf {
-		b.buf = append(b.buf, byte(r))
+		b.appendByte(byte(r))
 		return
+	}
+	if len(b.buf)+utf8.UTFMax > cap(b.buf) {
+		b.grow(utf8.UTFMax)
 	}
 	b.buf = utf8.AppendRune(b.buf, r)
 }
@@ -582,7 +608,7 @@ func (b *curBuf) Reset() {
 }
 
 func (b *curBuf) Clear() {
-	clear(b.buf)
+	clear(b.buf[:cap(b.buf)])
 	b.buf = nil
 }
 

@@ -6,7 +6,9 @@ import (
 	"testing"
 
 	"github.com/opengent7/opengent/server/internal/domain"
+	mgpolicy "github.com/opengent7/opengent/server/internal/modelgateway/policy"
 	"github.com/opengent7/opengent/server/internal/modelgateway/route"
+	"github.com/opengent7/opengent/server/internal/modelgateway/translate"
 	"github.com/opengent7/opengent/server/internal/modelgateway/wire"
 )
 
@@ -313,6 +315,201 @@ func TestExtractFeaturesMultiProtocolLastUserAndEdgeCases(t *testing.T) {
 			f2 := ExtractFeaturesFromFields(tc.proto, obj.Src, obj.Fields)
 			if f2 != f {
 				t.Fatalf("ExtractFeaturesFromFields=%+v != ExtractFeatures=%+v", f2, f)
+			}
+		})
+	}
+}
+
+func baselineExtractFeatures(proto wire.Protocol, body []byte) Features {
+	var f Features
+	if pf, ok := mgpolicy.ExtractFeatures(proto, body); ok {
+		f.HasTools = pf.HasTools
+		f.HasImages = pf.HasImages
+		f.MessageChars = pf.MessageChars
+	}
+	ir, err := translate.ParseRequest(proto, body)
+	if err != nil || ir == nil {
+		return f
+	}
+	if len(ir.Tools) > 0 {
+		f.HasTools = true
+	}
+	irChars := len(ir.System)
+	for _, m := range ir.Messages {
+		var userBuf strings.Builder
+		for _, p := range m.Parts {
+			switch p.Kind {
+			case translate.Text:
+				irChars += len(p.Text)
+				if m.Role == "user" {
+					if userBuf.Len() > 0 {
+						userBuf.WriteByte('\n')
+					}
+					userBuf.WriteString(p.Text)
+				}
+			case translate.Image, translate.File:
+				f.HasImages = true
+			case translate.ToolResult:
+				irChars += len(p.Text)
+			}
+		}
+		if m.Role == "user" && userBuf.Len() > 0 {
+			f.LastUserText = userBuf.String()
+		}
+	}
+	if irChars > f.MessageChars {
+		f.MessageChars = irChars
+	}
+	return f
+}
+
+func TestExtractFeaturesExactParityAgainstIRBaseline(t *testing.T) {
+	cases := []struct {
+		name      string
+		proto     wire.Protocol
+		body      string
+		wantChars int
+	}{
+		{
+			name:  "gemini functionResponse output string",
+			proto: wire.Gemini,
+			body: `{
+				"contents":[
+					{"role":"user","parts":[{"functionResponse":{"name":"read_file","response":{"output":"file body line 1\nline 2"}}}]}
+				]
+			}`,
+			wantChars: len("file body line 1\nline 2"),
+		},
+		{
+			name:  "gemini functionResponse error string",
+			proto: wire.Gemini,
+			body: `{
+				"contents":[
+					{"role":"user","parts":[{"functionResponse":{"name":"bash","response":{"error":"permission denied\u0021"}}}]}
+				]
+			}`,
+			wantChars: len("permission denied!"),
+		},
+		{
+			name:      "gemini functionResponse multi-key object camelCase preserves raw bytes",
+			proto:     wire.Gemini,
+			body:      `{"contents":[{"role":"user","parts":[{"functionResponse":{"name":"stat","response":{"status": "ok", "count": 42}}}]}]}`,
+			wantChars: len(`{"status": "ok", "count": 42}`),
+		},
+		{
+			name:      "gemini snake_case function_response multi-key object matches GeminiCamel",
+			proto:     wire.Gemini,
+			body:      `{"contents":[{"role":"user","parts":[{"function_response":{"name":"stat","response":{"status": "ok", "count": 42}}}]}]}`,
+			wantChars: len(`{"status":"ok","count":42}`),
+		},
+		{
+			name:  "gemini functionResponse plain string and nested parts with separator and thought",
+			proto: wire.Gemini,
+			body: `{
+				"systemInstruction":{"parts":[{"text":"sys1"},{"text":"sys2"}]},
+				"contents":[
+					{"role":"user","parts":[
+						{"text":"check"},
+						{"functionResponse":{
+							"name":"tool_a",
+							"parts":[{"text":"part1"},{"thought":true,"text":"skip-thought"},{"text":"part2"}],
+							"response":{"output":"resp-out"}
+						}}
+					]}
+				]
+			}`,
+			wantChars: len("sys1\n\nsys2") + len("check") + len("resp-out\n\npart1\n\npart2"),
+		},
+		{
+			name:      "gemini functionResponse null and output null yield zero",
+			proto:     wire.Gemini,
+			body:      `{"contents":[{"role":"user","parts":[{"functionResponse":{"name":"noop","response":null}},{"functionResponse":{"name":"noop2","response":{"output":null}}}]}]}`,
+			wantChars: 0,
+		},
+		{
+			name:      "gemini thought text longer than functionResponse keeps policy max",
+			proto:     wire.Gemini,
+			body:      `{"contents":[{"role":"model","parts":[{"thought":true,"text":"0123456789abcdef"}]},{"role":"user","parts":[{"functionResponse":{"name":"f","response":{"output":"hi"}}}]}]}`,
+			wantChars: len("0123456789abcdef"),
+		},
+		{
+			name:  "chat two pre-reply system messages include double-newline separator",
+			proto: wire.Chat,
+			body: `{
+				"model":"gpt-5",
+				"messages":[
+					{"role":"system","content":"sys one"},
+					{"role":"system","content":"sys two"},
+					{"role":"user","content":"hello"}
+				]
+			}`,
+			wantChars: len("sys one\n\nsys two") + len("hello"),
+		},
+		{
+			name:  "chat three system and developer messages including empty content",
+			proto: wire.Chat,
+			body: `{
+				"model":"gpt-5",
+				"messages":[
+					{"role":"system","content":"alpha"},
+					{"role":"developer","content":""},
+					{"role":"system","content":[{"type":"text","text":"be"},{"type":"text","text":"ta"}]},
+					{"role":"user","content":"go"}
+				]
+			}`,
+			wantChars: len("alpha\n\n\n\nbeta") + len("go"),
+		},
+		{
+			name:  "chat system message after assistant reply does not add system join separator",
+			proto: wire.Chat,
+			body: `{
+				"model":"gpt-5",
+				"messages":[
+					{"role":"system","content":"s1"},
+					{"role":"assistant","content":"ack"},
+					{"role":"system","content":"s2"},
+					{"role":"user","content":"next"}
+				]
+			}`,
+			wantChars: len("s1") + len("ack") + len("s2") + len("next"),
+		},
+		{
+			name:  "responses instructions plus pre-reply system and post-reply reminder",
+			proto: wire.Responses,
+			body: `{
+				"model":"gpt-5",
+				"instructions":"base",
+				"input":[
+					{"type":"message","role":"system","content":"extra"},
+					{"type":"message","role":"assistant","content":"ok"},
+					{"type":"message","role":"system","content":"remind"},
+					{"type":"message","role":"user","content":"hi"}
+				]
+			}`,
+			wantChars: len("base\n\nextra") + len("ok") + len("<system-reminder>\nremind\n</system-reminder>") + len("hi"),
+		},
+	}
+
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			raw := []byte(tc.body)
+			want := baselineExtractFeatures(tc.proto, raw)
+			if want.MessageChars != tc.wantChars {
+				t.Fatalf("sanity check: baseline MessageChars=%d, expected fixture wantChars=%d (baseline=%+v)", want.MessageChars, tc.wantChars, want)
+			}
+
+			got := ExtractFeatures(tc.proto, raw)
+			if got != want {
+				t.Fatalf("ExtractFeatures=%+v != baseline=%+v", got, want)
+			}
+
+			obj, ok := wire.ParseTopLevelObject(raw)
+			if !ok {
+				t.Fatalf("ParseTopLevelObject failed")
+			}
+			gotFields := ExtractFeaturesFromFields(tc.proto, obj.Src, obj.Fields)
+			if gotFields != want {
+				t.Fatalf("ExtractFeaturesFromFields=%+v != baseline=%+v", gotFields, want)
 			}
 		})
 	}

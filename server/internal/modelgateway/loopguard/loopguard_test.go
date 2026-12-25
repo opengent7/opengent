@@ -1,6 +1,7 @@
 package loopguard
 
 import (
+	"bytes"
 	"fmt"
 	"strings"
 	"testing"
@@ -9,6 +10,17 @@ import (
 func TestLoopGuardDetectsLoops(t *testing.T) {
 	t.Run("low-diversity reasoning loop", func(t *testing.T) {
 		g := New()
+		secret := []byte("SECRET_")
+		if g.FeedThink("Let me write SECRET_LOOP_PARTIAL") {
+			t.Fatal("partial think must not trip")
+		}
+		thinkBacking := g.think.cur.buf[:cap(g.think.cur.buf)]
+		if !bytes.Contains(thinkBacking, secret) {
+			t.Fatal("expected think.cur.buf backing array to contain secret prior to trip")
+		}
+		if g.FeedThink(".\n") {
+			t.Fatal("single line must not trip")
+		}
 		lines := []string{
 			"Now.\n", "Writing.\n", "Go.\n", "Let me write SECRET_LOOP_TEXT.\n",
 			"OK.\n", "Producing.\n", "Here.\n", "Final.\n",
@@ -25,8 +37,11 @@ func TestLoopGuardDetectsLoops(t *testing.T) {
 		if !tripped || !g.Tripped() {
 			t.Fatalf("expected low-diversity reasoning loop to trip")
 		}
-		if dump := fmt.Sprintf("%+v", g); strings.Contains(dump, "SECRET_") {
-			t.Fatalf("guard retained secret text: %s", dump)
+		if g.think.cur.buf != nil {
+			t.Fatal("expected think.cur.buf to be nil after trip")
+		}
+		if bytes.Contains(thinkBacking, secret) || bytes.Contains(g.unescBuf[:], secret) {
+			t.Fatal("guard backing buffers retained secret text after trip")
 		}
 	})
 
@@ -316,19 +331,72 @@ func TestLoopGuardBlankToolArguments(t *testing.T) {
 func TestLoopGuardSSEEdgeCasesUnicodeKeyOrderAndDroppedStream(t *testing.T) {
 	t.Run("unicode escapes and arbitrary key order trip without retaining secrets", func(t *testing.T) {
 		g := New()
-		line := "data: {\"delta\":{\"text\":\"SECRET_TOKEN_\\u0041 repeat.\\n\",\"type\":\"text_delta\"},\"type\":\"content_block_delta\"}\n\n"
-		raw := []byte(strings.Repeat(line, 300))
-		tripped := false
+		secret := []byte("SECRET_TOKEN")
+
+		if g.FeedThink("partial SECRET_TOKEN_THINK") {
+			t.Fatal("partial think seed must not trip")
+		}
+		if cap(g.think.cur.buf) == 0 {
+			t.Fatal("expected think.cur.buf to be allocated")
+		}
+		thinkBacking := g.think.cur.buf[:cap(g.think.cur.buf)]
+		if !bytes.Contains(thinkBacking, secret) {
+			t.Fatal("expected think.cur.buf backing array to contain secret before trip")
+		}
+
+		pair := "data: {\"delta\":{\"text\":\"SECRET_TOKEN_\\u0041 \",\"type\":\"text_delta\"},\"type\":\"content_block_delta\"}\n\n" +
+			"data: {\"delta\":{\"text\":\"repeat.\\n\",\"type\":\"text_delta\"},\"type\":\"content_block_delta\"}\n\n"
+		raw := []byte(strings.Repeat(pair, 300))
+
+		var (
+			pendingBacking []byte
+			textBacking    []byte
+			sawPending     bool
+			sawText        bool
+			tripped        bool
+		)
 		for i := 0; i < len(raw) && !tripped; i++ {
 			if g.FeedSSE(raw[i : i+1]) {
 				tripped = true
+				break
+			}
+			if cap(g.pending) > 0 {
+				pendingBacking = g.pending[:cap(g.pending)]
+				if bytes.Contains(pendingBacking, secret) {
+					sawPending = true
+				}
+			}
+			if cap(g.text.cur.buf) > 0 {
+				textBacking = g.text.cur.buf[:cap(g.text.cur.buf)]
+				if bytes.Contains(textBacking, secret) {
+					sawText = true
+				}
+			}
+			if bytes.Contains(g.unescBuf[:], secret) {
+				t.Fatal("unescBuf retained secret bytes between SSE chunks")
 			}
 		}
 		if !tripped || !g.Tripped() {
 			t.Fatal("expected 1-byte fragmented unicode-escaped SSE loop to trip")
 		}
-		if dump := fmt.Sprintf("%+v", g); strings.Contains(dump, "SECRET_TOKEN") {
-			t.Fatalf("guard retained secret text after SSE trip: %s", dump)
+		if !sawPending || !sawText {
+			t.Fatalf("expected backing arrays to observe secret prior to trip (sawPending=%v sawText=%v)", sawPending, sawText)
+		}
+		if g.pending != nil || g.text.cur.buf != nil || g.think.cur.buf != nil {
+			t.Fatalf("expected guard buffers to be nil after trip: pending=%v text=%v think=%v",
+				g.pending != nil, g.text.cur.buf != nil, g.think.cur.buf != nil)
+		}
+		if bytes.Contains(g.unescBuf[:], secret) {
+			t.Fatalf("unescBuf backing array retained secret after trip")
+		}
+		if bytes.Contains(pendingBacking, secret) {
+			t.Fatalf("pending backing array retained secret after trip")
+		}
+		if bytes.Contains(textBacking, secret) {
+			t.Fatalf("text.cur backing array retained secret after trip")
+		}
+		if bytes.Contains(thinkBacking, secret) {
+			t.Fatalf("think.cur backing array retained secret after trip")
 		}
 	})
 

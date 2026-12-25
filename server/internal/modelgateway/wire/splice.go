@@ -155,6 +155,9 @@ func ScanTopLevelFields(src []byte, dst []TopLevelField) (count int, overflow bo
 		}
 		if src[pos] == ',' {
 			pos = skipJSONSpace(src, pos+1)
+			if pos >= n {
+				return 0, false, false
+			}
 			continue
 		}
 		if src[pos] == '}' {
@@ -210,6 +213,9 @@ func VisitObjectFields(src []byte, fn func(f TopLevelField) bool) bool {
 		}
 		if src[pos] == ',' {
 			pos = skipJSONSpace(src, pos+1)
+			if pos >= n {
+				return false
+			}
 			continue
 		}
 		if src[pos] == '}' {
@@ -275,6 +281,9 @@ func VisitArraySpans(src []byte, fn func(start, end int) bool) bool {
 		}
 		if src[pos] == ',' {
 			pos = skipJSONSpace(src, pos+1)
+			if pos >= n {
+				return false
+			}
 			continue
 		}
 		if src[pos] == ']' {
@@ -317,6 +326,9 @@ func ScanArraySpans(src []byte, dst []Span) (count int, overflow bool, ok bool) 
 		}
 		if src[pos] == ',' {
 			pos = skipJSONSpace(src, pos+1)
+			if pos >= n {
+				return 0, false, false
+			}
 			continue
 		}
 		if src[pos] == ']' {
@@ -376,6 +388,9 @@ func ParseTopLevelObjectBuf(src []byte, backing []TopLevelField) (TopLevelObject
 		}
 		if src[pos] == ',' {
 			pos = skipJSONSpace(src, pos+1)
+			if pos >= n {
+				return TopLevelObject{}, false
+			}
 			continue
 		}
 		if src[pos] == '}' {
@@ -511,6 +526,9 @@ func ScanArraySpansBuf(src []byte, backing []Span) ([]Span, bool) {
 		}
 		if src[pos] == ',' {
 			pos = skipJSONSpace(src, pos+1)
+			if pos >= n {
+				return nil, false
+			}
 			continue
 		}
 		if src[pos] == ']' {
@@ -549,6 +567,9 @@ func ForEachArrayElement(src []byte, fn func(elem []byte) bool) bool {
 		}
 		if src[pos] == ',' {
 			pos = skipJSONSpace(src, pos+1)
+			if pos >= n {
+				return false
+			}
 			continue
 		}
 		if src[pos] == ']' {

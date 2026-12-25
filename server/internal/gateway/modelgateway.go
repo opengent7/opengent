@@ -729,18 +729,18 @@ func (p *CredentialProxy) dispatchModel(w http.ResponseWriter, r *http.Request, 
 		}
 		if !continuation && structuredPolicyActive {
 			var (
-				f        mgpolicy.Features
-				lastUser string
-				ok       bool
+				f  mgpolicy.Features
+				ok bool
 			)
 			if isInferencePath && contentRoutingActive {
-				f, lastUser, ok = mgpolicy.ExtractFeaturesFromFieldsWithLastUser(proto, body, topFields)
+				var cr mgpolicy.ContentRouteDetail
+				f, cr, ok = mgpolicy.ExtractFeaturesFromFieldsWithLastUser(proto, body, topFields)
 				if ok {
 					cachedContentFeatures = &contentroute.Features{
 						HasTools:     f.HasTools,
 						HasImages:    f.HasImages,
-						MessageChars: f.MessageChars,
-						LastUserText: lastUser,
+						MessageChars: cr.MessageChars,
+						LastUserText: cr.LastUserText,
 					}
 				}
 			} else {

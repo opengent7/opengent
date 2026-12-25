@@ -33,28 +33,28 @@ type Decision struct {
 }
 
 func ExtractFeatures(proto wire.Protocol, body []byte) Features {
-	pf, lastUser, ok := mgpolicy.ExtractFeaturesWithLastUser(proto, body)
+	pf, cr, ok := mgpolicy.ExtractFeaturesWithLastUser(proto, body)
 	if !ok {
 		return Features{}
 	}
 	return Features{
 		HasTools:     pf.HasTools,
 		HasImages:    pf.HasImages,
-		MessageChars: pf.MessageChars,
-		LastUserText: lastUser,
+		MessageChars: cr.MessageChars,
+		LastUserText: cr.LastUserText,
 	}
 }
 
 func ExtractFeaturesFromFields(proto wire.Protocol, src []byte, fields []wire.TopLevelField) Features {
-	pf, lastUser, ok := mgpolicy.ExtractFeaturesFromFieldsWithLastUser(proto, src, fields)
+	pf, cr, ok := mgpolicy.ExtractFeaturesFromFieldsWithLastUser(proto, src, fields)
 	if !ok {
 		return Features{}
 	}
 	return Features{
 		HasTools:     pf.HasTools,
 		HasImages:    pf.HasImages,
-		MessageChars: pf.MessageChars,
-		LastUserText: lastUser,
+		MessageChars: cr.MessageChars,
+		LastUserText: cr.LastUserText,
 	}
 }
 
