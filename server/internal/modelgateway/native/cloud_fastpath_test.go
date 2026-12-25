@@ -384,4 +384,81 @@ func TestNativePluginOnStreamEndedFiresBeforeLastEventAndSkipsFailures(t *testin
 			t.Fatal("OnStreamEnded must not fire on response.failed")
 		}
 	})
+
+	t.Run("header_data_split_waits_for_final_id_and_skips_missing_id", func(t *testing.T) {
+		srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			w.Header().Set("Content-Type", "text/event-stream")
+			w.WriteHeader(http.StatusOK)
+			fl := w.(http.Flusher)
+			switch r.URL.Query().Get("mode") {
+			case "split":
+				_, _ = io.WriteString(w, "event: response.completed\n")
+				fl.Flush()
+				_, _ = io.WriteString(w, "data: {\"type\":\"response.completed\",\"response\":{\"id\":\"resp_split_final\",\"status\":\"completed\",\"usage\":{\"input_tokens\":5,\"output_tokens\":2}}}\n\n")
+				fl.Flush()
+			case "missing_id":
+				_, _ = io.WriteString(w, "event: response.completed\ndata: {\"type\":\"response.completed\",\"response\":{\"status\":\"completed\"}}\n\n")
+				fl.Flush()
+			case "truncated":
+				_, _ = io.WriteString(w, "event: response.completed\n")
+				fl.Flush()
+			}
+		}))
+		defer srv.Close()
+		base, _ := url.Parse(srv.URL)
+		p := New(Options{Client: srv.Client(), Clock: clock.Real{}})
+
+		rec := httptest.NewRecorder()
+		var bound []string
+		var seenAtCallback string
+		_, err := p.Call(context.Background(), modelgateway.CallRequest{
+			Protocol: wire.Responses,
+			Method:   http.MethodPost,
+			Path:     "v1/responses",
+			Query:    "mode=split",
+			Body:     []byte(`{"model":"gpt-5.4","stream":true,"input":"hi"}`),
+			Meta:     meter.RequestMeta{Model: "gpt-5.4", Stream: true},
+			Upstream: modelgateway.Upstream{
+				BaseURL:    base,
+				Protocol:   wire.Responses,
+				Model:      "gpt-5.4",
+				Credential: modelgateway.Credential{Header: HeaderAuthorization, Value: "sk-test"},
+			},
+			OnStreamEnded: func(id string) {
+				bound = append(bound, id)
+				seenAtCallback = rec.Body.String()
+			},
+		}, rec)
+		if err != nil {
+			t.Fatalf("split call err: %v", err)
+		}
+		if len(bound) != 1 || bound[0] != "resp_split_final" {
+			t.Fatalf("split OnStreamEnded = %v, want [resp_split_final]", bound)
+		}
+		if strings.Contains(seenAtCallback, "resp_split_final") {
+			t.Fatalf("OnStreamEnded fired after final data reached client: %q", seenAtCallback)
+		}
+
+		for _, mode := range []string{"missing_id", "truncated"} {
+			var fired []string
+			_, _ = p.Call(context.Background(), modelgateway.CallRequest{
+				Protocol: wire.Responses,
+				Method:   http.MethodPost,
+				Path:     "v1/responses",
+				Query:    "mode=" + mode,
+				Body:     []byte(`{"model":"gpt-5.4","stream":true,"input":"hi"}`),
+				Meta:     meter.RequestMeta{Model: "gpt-5.4", Stream: true},
+				Upstream: modelgateway.Upstream{
+					BaseURL:    base,
+					Protocol:   wire.Responses,
+					Model:      "gpt-5.4",
+					Credential: modelgateway.Credential{Header: HeaderAuthorization, Value: "sk-test"},
+				},
+				OnStreamEnded: func(id string) { fired = append(fired, id) },
+			}, httptest.NewRecorder())
+			if len(fired) != 0 {
+				t.Fatalf("mode=%s unexpectedly fired OnStreamEnded: %v", mode, fired)
+			}
+		}
+	})
 }

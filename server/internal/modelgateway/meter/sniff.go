@@ -28,6 +28,11 @@ var (
 	nullLiteral = []byte("null")
 )
 
+const (
+	sniffEndedSeen uint8 = 1 << iota
+	sniffEndedTerminalValid
+)
+
 type Sniffer struct {
 	proto          wire.Protocol
 	sse            bool
@@ -40,7 +45,7 @@ type Sniffer struct {
 	u              Usage
 	prompt         PromptCount
 	served         string
-	ended          bool
+	ended          uint8
 	failed         bool
 	final, closing bool
 	metered        bool
@@ -231,7 +236,7 @@ func (s *Sniffer) line(line []byte) {
 	if rest, ok := bytes.CutPrefix(line, prefixEvent); ok {
 		ev := bytes.TrimSpace(rest)
 		if lastEventBytes(ev) {
-			s.ended = true
+			s.ended |= sniffEndedSeen
 			switch string(ev) {
 			case "error", "response.failed":
 				s.failed = true
@@ -298,7 +303,8 @@ func present(v json.RawMessage) bool {
 
 func (s *Sniffer) parse(b []byte) {
 	if s.sse && bytes.Equal(b, doneMarker) {
-		s.ended, s.final = true, true
+		s.ended |= sniffEndedSeen | sniffEndedTerminalValid
+		s.final = true
 		return
 	}
 	s.parseJSON(b)
@@ -432,6 +438,7 @@ func parseGeminiUsageFast(raw []byte) (gUsage, bool) {
 		return gUsage{}, false
 	}
 	var out gUsage
+	var seen uint8
 	for i := range un {
 		f := &uBuf[i]
 		if f.HasEscape || f.HasNonASCII {
@@ -441,30 +448,50 @@ func parseGeminiUsageFast(raw []byte) (gUsage, bool) {
 		v := raw[f.ValStart:f.ValEnd]
 		switch string(k) {
 		case "promptTokenCount":
+			if seen&(1<<0) != 0 {
+				return gUsage{}, false
+			}
+			seen |= 1 << 0
 			n, ok := parseJSONInt(v)
 			if !ok {
 				return gUsage{}, false
 			}
 			out.PromptTokenCount = n
 		case "candidatesTokenCount":
+			if seen&(1<<1) != 0 {
+				return gUsage{}, false
+			}
+			seen |= 1 << 1
 			n, ok := parseJSONInt(v)
 			if !ok {
 				return gUsage{}, false
 			}
 			out.CandidatesTokenCount = n
 		case "cachedContentTokenCount":
+			if seen&(1<<2) != 0 {
+				return gUsage{}, false
+			}
+			seen |= 1 << 2
 			n, ok := parseJSONInt(v)
 			if !ok {
 				return gUsage{}, false
 			}
 			out.CachedContentTokenCount = n
 		case "thoughtsTokenCount":
+			if seen&(1<<3) != 0 {
+				return gUsage{}, false
+			}
+			seen |= 1 << 3
 			n, ok := parseJSONInt(v)
 			if !ok {
 				return gUsage{}, false
 			}
 			out.ThoughtsTokenCount = n
 		case "totalTokenCount":
+			if seen&(1<<4) != 0 {
+				return gUsage{}, false
+			}
+			seen |= 1 << 4
 			n, ok := parseJSONInt(v)
 			if !ok {
 				return gUsage{}, false
@@ -533,6 +560,7 @@ func (s *Sniffer) parseGeminiJSON(b []byte) bool {
 		rawType, rawError, rawResponse                      []byte
 		rawRespID, rawModelVer, rawUsageMeta, rawCandidates []byte
 		rawTopCandidates                                    []byte
+		seenTop                                             uint16
 	)
 	for i := range fields {
 		f := &fields[i]
@@ -544,18 +572,53 @@ func (s *Sniffer) parseGeminiJSON(b []byte) bool {
 		val := b[f.ValStart:f.ValEnd]
 		switch string(k) {
 		case "type":
+			if seenTop&(1<<0) != 0 {
+				s.parseSlowJSON(b)
+				return true
+			}
+			seenTop |= 1 << 0
 			rawType = val
 		case "error":
+			if seenTop&(1<<1) != 0 {
+				s.parseSlowJSON(b)
+				return true
+			}
+			seenTop |= 1 << 1
 			rawError = val
 		case "response":
+			if seenTop&(1<<2) != 0 {
+				s.parseSlowJSON(b)
+				return true
+			}
+			seenTop |= 1 << 2
 			rawResponse = val
 		case "responseId":
+			if seenTop&(1<<3) != 0 {
+				s.parseSlowJSON(b)
+				return true
+			}
+			seenTop |= 1 << 3
 			rawRespID = val
 		case "modelVersion":
+			if seenTop&(1<<4) != 0 {
+				s.parseSlowJSON(b)
+				return true
+			}
+			seenTop |= 1 << 4
 			rawModelVer = val
 		case "usageMetadata":
+			if seenTop&(1<<5) != 0 {
+				s.parseSlowJSON(b)
+				return true
+			}
+			seenTop |= 1 << 5
 			rawUsageMeta = val
 		case "candidates":
+			if seenTop&(1<<6) != 0 {
+				s.parseSlowJSON(b)
+				return true
+			}
+			seenTop |= 1 << 6
 			rawCandidates = val
 			rawTopCandidates = val
 		case "stop_reason", "delta", "choices":
@@ -582,7 +645,7 @@ func (s *Sniffer) parseGeminiJSON(b []byte) bool {
 			applySSETypeAndError(s, evType, true)
 		}
 		s.failed = true
-		s.ended = true
+		s.ended |= sniffEndedSeen
 		return true
 	}
 
@@ -611,6 +674,7 @@ func (s *Sniffer) parseGeminiJSON(b []byte) bool {
 			rFields = rObj.Fields
 		}
 		rawRespID, rawModelVer, rawUsageMeta, rawCandidates = nil, nil, nil, nil
+		var seenResp uint8
 		for i := range rFields {
 			rf := &rFields[i]
 			if rf.HasEscape || rf.HasNonASCII {
@@ -621,12 +685,32 @@ func (s *Sniffer) parseGeminiJSON(b []byte) bool {
 			rv := rawResponse[rf.ValStart:rf.ValEnd]
 			switch string(rk) {
 			case "responseId":
+				if seenResp&(1<<0) != 0 {
+					s.parseSlowJSON(b)
+					return true
+				}
+				seenResp |= 1 << 0
 				rawRespID = rv
 			case "modelVersion":
+				if seenResp&(1<<1) != 0 {
+					s.parseSlowJSON(b)
+					return true
+				}
+				seenResp |= 1 << 1
 				rawModelVer = rv
 			case "usageMetadata":
+				if seenResp&(1<<2) != 0 {
+					s.parseSlowJSON(b)
+					return true
+				}
+				seenResp |= 1 << 2
 				rawUsageMeta = rv
 			case "candidates":
+				if seenResp&(1<<3) != 0 {
+					s.parseSlowJSON(b)
+					return true
+				}
+				seenResp |= 1 << 3
 				rawCandidates = rv
 			default:
 				if geminiKeyFoldMatch(rk) {
@@ -665,6 +749,7 @@ func (s *Sniffer) parseGeminiJSON(b []byte) bool {
 				return false
 			}
 			var rawFinish, rawContent []byte
+			var seenCand uint8
 			var cBuf [12]wire.TopLevelField
 			cn, cOver, cok := wire.ScanTopLevelFields(cand, cBuf[:])
 			if !cok {
@@ -680,8 +765,18 @@ func (s *Sniffer) parseGeminiJSON(b []byte) bool {
 				cv := cand[cf.ValStart:cf.ValEnd]
 				switch string(ck) {
 				case "finishReason":
+					if seenCand&(1<<0) != 0 {
+						needSlow = true
+						return false
+					}
+					seenCand |= 1 << 0
 					rawFinish = cv
 				case "content":
+					if seenCand&(1<<1) != 0 {
+						needSlow = true
+						return false
+					}
+					seenCand |= 1 << 1
 					rawContent = cv
 				default:
 					if (len(ck) == 12 && wire.EqualFoldASCIIBytes(ck, "finishreason")) ||
@@ -718,6 +813,7 @@ func (s *Sniffer) parseGeminiJSON(b []byte) bool {
 					return false
 				}
 				var rawParts []byte
+				var seenParts bool
 				if !wire.VisitObjectFields(rawContent, func(pf wire.TopLevelField) bool {
 					if pf.HasEscape || pf.HasNonASCII {
 						needSlow = true
@@ -725,6 +821,11 @@ func (s *Sniffer) parseGeminiJSON(b []byte) bool {
 					}
 					pk := rawContent[pf.KeyStart+1 : pf.KeyEnd-1]
 					if string(pk) == "parts" {
+						if seenParts {
+							needSlow = true
+							return false
+						}
+						seenParts = true
 						rawParts = rawContent[pf.ValStart:pf.ValEnd]
 					} else if len(pk) == 5 && wire.EqualFoldASCIIBytes(pk, "parts") {
 						needSlow = true
@@ -750,6 +851,7 @@ func (s *Sniffer) parseGeminiJSON(b []byte) bool {
 							return false
 						}
 						var rawText, rawFnCall []byte
+						var seenPart uint8
 						if !wire.VisitObjectFields(pt, func(tf wire.TopLevelField) bool {
 							if tf.HasEscape || tf.HasNonASCII {
 								needSlow = true
@@ -759,8 +861,18 @@ func (s *Sniffer) parseGeminiJSON(b []byte) bool {
 							tv := pt[tf.ValStart:tf.ValEnd]
 							switch string(tk) {
 							case "text":
+								if seenPart&(1<<0) != 0 {
+									needSlow = true
+									return false
+								}
+								seenPart |= 1 << 0
 								rawText = tv
 							case "functionCall":
+								if seenPart&(1<<1) != 0 {
+									needSlow = true
+									return false
+								}
+								seenPart |= 1 << 1
 								rawFnCall = tv
 							default:
 								if (len(tk) == 4 && wire.EqualFoldASCIIBytes(tk, "text")) ||
@@ -834,7 +946,7 @@ func (s *Sniffer) parseGeminiJSON(b []byte) bool {
 	if !lastFinishReason.empty() {
 		lastFinishReason.assignTo(&s.u.Stop)
 		if s.sse {
-			s.ended = true
+			s.ended |= sniffEndedSeen | sniffEndedTerminalValid
 			s.final = true
 		}
 	}
@@ -864,10 +976,17 @@ func applySSETypeAndError(s *Sniffer, evType rawStr, hasErr bool) {
 	}
 	switch {
 	case evLast:
-		s.ended = true
+		s.ended |= sniffEndedSeen
 		s.final = s.final || !evFail
+		if !evFail {
+			s.ended |= sniffEndedTerminalValid
+		}
 	case evType.empty():
-		s.ended = s.ended || hasErr
+		if hasErr {
+			s.ended |= sniffEndedSeen
+		} else if s.closing {
+			s.ended |= sniffEndedTerminalValid
+		}
 	}
 	if evFail || (evType.empty() && hasErr) {
 		s.failed = true
@@ -881,6 +1000,7 @@ func parseResponsesUsageFast(raw []byte) (rUsage, bool) {
 		return rUsage{}, false
 	}
 	var out rUsage
+	var seen uint8
 	for i := range un {
 		f := &uBuf[i]
 		if f.HasEscape || f.HasNonASCII {
@@ -890,24 +1010,40 @@ func parseResponsesUsageFast(raw []byte) (rUsage, bool) {
 		v := raw[f.ValStart:f.ValEnd]
 		switch string(k) {
 		case "input_tokens":
+			if seen&(1<<0) != 0 {
+				return rUsage{}, false
+			}
+			seen |= 1 << 0
 			n, ok := parseJSONInt(v)
 			if !ok {
 				return rUsage{}, false
 			}
 			out.InputTokens = n
 		case "output_tokens":
+			if seen&(1<<1) != 0 {
+				return rUsage{}, false
+			}
+			seen |= 1 << 1
 			n, ok := parseJSONInt(v)
 			if !ok {
 				return rUsage{}, false
 			}
 			out.OutputTokens = n
 		case "total_tokens":
+			if seen&(1<<2) != 0 {
+				return rUsage{}, false
+			}
+			seen |= 1 << 2
 			n, ok := parseJSONInt(v)
 			if !ok {
 				return rUsage{}, false
 			}
 			out.TotalTokens = n
 		case "input_tokens_details":
+			if seen&(1<<3) != 0 {
+				return rUsage{}, false
+			}
+			seen |= 1 << 3
 			if bytes.Equal(v, nullLiteral) {
 				continue
 			}
@@ -919,6 +1055,7 @@ func parseResponsesUsageFast(raw []byte) (rUsage, bool) {
 			if !dok || dOver {
 				return rUsage{}, false
 			}
+			var seenDet uint8
 			for j := range dn {
 				df := &dBuf[j]
 				if df.HasEscape || df.HasNonASCII {
@@ -928,12 +1065,20 @@ func parseResponsesUsageFast(raw []byte) (rUsage, bool) {
 				dv := v[df.ValStart:df.ValEnd]
 				switch string(dk) {
 				case "cached_tokens":
+					if seenDet&(1<<0) != 0 {
+						return rUsage{}, false
+					}
+					seenDet |= 1 << 0
 					n, ok := parseJSONInt(dv)
 					if !ok {
 						return rUsage{}, false
 					}
 					out.InputTokensDetails.CachedTokens = n
 				case "cache_write_tokens":
+					if seenDet&(1<<1) != 0 {
+						return rUsage{}, false
+					}
+					seenDet |= 1 << 1
 					n, ok := parseJSONInt(dv)
 					if !ok {
 						return rUsage{}, false
@@ -946,6 +1091,10 @@ func parseResponsesUsageFast(raw []byte) (rUsage, bool) {
 				}
 			}
 		case "output_tokens_details":
+			if seen&(1<<4) != 0 {
+				return rUsage{}, false
+			}
+			seen |= 1 << 4
 			if bytes.Equal(v, nullLiteral) {
 				continue
 			}
@@ -957,6 +1106,7 @@ func parseResponsesUsageFast(raw []byte) (rUsage, bool) {
 			if !dok || dOver {
 				return rUsage{}, false
 			}
+			var seenOutDet bool
 			for j := range dn {
 				df := &dBuf[j]
 				if df.HasEscape || df.HasNonASCII {
@@ -966,6 +1116,10 @@ func parseResponsesUsageFast(raw []byte) (rUsage, bool) {
 				dv := v[df.ValStart:df.ValEnd]
 				switch string(dk) {
 				case "reasoning_tokens":
+					if seenOutDet {
+						return rUsage{}, false
+					}
+					seenOutDet = true
 					n, ok := parseJSONInt(dv)
 					if !ok {
 						return rUsage{}, false
@@ -978,6 +1132,10 @@ func parseResponsesUsageFast(raw []byte) (rUsage, bool) {
 				}
 			}
 		case "server_tool_use":
+			if seen&(1<<5) != 0 {
+				return rUsage{}, false
+			}
+			seen |= 1 << 5
 			if bytes.Equal(v, nullLiteral) {
 				continue
 			}
@@ -990,6 +1148,7 @@ func parseResponsesUsageFast(raw []byte) (rUsage, bool) {
 				return rUsage{}, false
 			}
 			var stu serverToolUse
+			var seenWS bool
 			for j := range stn {
 				sf := &stBuf[j]
 				if sf.HasEscape || sf.HasNonASCII {
@@ -999,6 +1158,10 @@ func parseResponsesUsageFast(raw []byte) (rUsage, bool) {
 				sv := v[sf.ValStart:sf.ValEnd]
 				switch string(sk) {
 				case "web_search_requests":
+					if seenWS {
+						return rUsage{}, false
+					}
+					seenWS = true
 					n, ok := parseJSONInt(sv)
 					if !ok {
 						return rUsage{}, false
@@ -1028,6 +1191,7 @@ func parseResponsesIncompleteReasonFast(raw []byte) (reason rawStr, fallback, ba
 		return rawStr{}, false, true
 	}
 	var rawReason []byte
+	var seenReason bool
 	ok := wire.VisitObjectFields(raw, func(f wire.TopLevelField) bool {
 		if f.HasEscape || f.HasNonASCII {
 			fallback = true
@@ -1035,6 +1199,11 @@ func parseResponsesIncompleteReasonFast(raw []byte) (reason rawStr, fallback, ba
 		}
 		k := raw[f.KeyStart+1 : f.KeyEnd-1]
 		if string(k) == "reason" {
+			if seenReason {
+				fallback = true
+				return false
+			}
+			seenReason = true
 			rawReason = raw[f.ValStart:f.ValEnd]
 		} else if len(k) == 6 && wire.EqualFoldASCIIBytes(k, "reason") {
 			fallback = true
@@ -1055,7 +1224,7 @@ func parseResponsesIncompleteReasonFast(raw []byte) (reason rawStr, fallback, ba
 	return r, false, false
 }
 
-func parseResponsesOutputFast(raw []byte, wantFuncCall bool) (hasFuncCall, fallback, badType bool) {
+func parseResponsesOutputFast(raw []byte) (hasFuncCall, fallback, badType bool) {
 	if len(raw) == 0 || bytes.Equal(raw, nullLiteral) {
 		return false, false, false
 	}
@@ -1071,10 +1240,8 @@ func parseResponsesOutputFast(raw []byte, wantFuncCall bool) (hasFuncCall, fallb
 			badType = true
 			return false
 		}
-		if !wantFuncCall || hasFuncCall {
-			return true
-		}
 		var rawItemType []byte
+		var seenType bool
 		eok := wire.VisitObjectFields(elem, func(f wire.TopLevelField) bool {
 			if f.HasEscape || f.HasNonASCII {
 				fallback = true
@@ -1082,6 +1249,11 @@ func parseResponsesOutputFast(raw []byte, wantFuncCall bool) (hasFuncCall, fallb
 			}
 			k := elem[f.KeyStart+1 : f.KeyEnd-1]
 			if string(k) == "type" {
+				if seenType {
+					fallback = true
+					return false
+				}
+				seenType = true
 				rawItemType = elem[f.ValStart:f.ValEnd]
 			} else if len(k) == 4 && wire.EqualFoldASCIIBytes(k, "type") {
 				fallback = true
@@ -1118,34 +1290,27 @@ func parseResponsesOutputFast(raw []byte, wantFuncCall bool) (hasFuncCall, fallb
 }
 
 func responsesStopReasonFast(status rawStr, rawIncomplete, rawOutput []byte) (stop string, fallback, badType bool) {
+	reason, fbInc, btInc := parseResponsesIncompleteReasonFast(rawIncomplete)
+	if fbInc || btInc {
+		return "", fbInc, btInc
+	}
+	hasFuncCall, fbOut, btOut := parseResponsesOutputFast(rawOutput)
+	if fbOut || btOut {
+		return "", fbOut, btOut
+	}
 	if status.equals("completed") {
-		hasFuncCall, fb, bt := parseResponsesOutputFast(rawOutput, true)
-		if fb || bt {
-			return "", fb, bt
-		}
 		if hasFuncCall {
 			return "tool_calls", false, false
 		}
 		return "end_turn", false, false
 	}
 	if status.equals("incomplete") {
-		reason, fb, bt := parseResponsesIncompleteReasonFast(rawIncomplete)
-		if fb || bt {
-			return "", fb, bt
-		}
 		switch {
 		case reason.equals("max_output_tokens"):
 			return "max_output_tokens", false, false
 		case reason.equals("content_filter"), reason.equals("content-filter"):
 			return "content_filter", false, false
 		}
-		return "", false, false
-	}
-	if _, fb, bt := parseResponsesIncompleteReasonFast(rawIncomplete); fb || bt {
-		return "", fb, bt
-	}
-	if _, fb, bt := parseResponsesOutputFast(rawOutput, false); fb || bt {
-		return "", fb, bt
 	}
 	return "", false, false
 }
@@ -1155,6 +1320,7 @@ func parseResponsesObjectFast(raw []byte) (id, model rawStr, stop string, usage 
 		return rawStr{}, rawStr{}, "", rUsage{}, false, false, true
 	}
 	var rawID, rawModel, rawStatus, rawIncomplete, rawOutput, rawUsage []byte
+	var seen uint8
 	ok := wire.VisitObjectFields(raw, func(f wire.TopLevelField) bool {
 		if f.HasEscape || f.HasNonASCII {
 			fallback = true
@@ -1164,16 +1330,46 @@ func parseResponsesObjectFast(raw []byte) (id, model rawStr, stop string, usage 
 		v := raw[f.ValStart:f.ValEnd]
 		switch string(k) {
 		case "id":
+			if seen&(1<<0) != 0 {
+				fallback = true
+				return false
+			}
+			seen |= 1 << 0
 			rawID = v
 		case "model":
+			if seen&(1<<1) != 0 {
+				fallback = true
+				return false
+			}
+			seen |= 1 << 1
 			rawModel = v
 		case "status":
+			if seen&(1<<2) != 0 {
+				fallback = true
+				return false
+			}
+			seen |= 1 << 2
 			rawStatus = v
 		case "incomplete_details":
+			if seen&(1<<3) != 0 {
+				fallback = true
+				return false
+			}
+			seen |= 1 << 3
 			rawIncomplete = v
 		case "output":
+			if seen&(1<<4) != 0 {
+				fallback = true
+				return false
+			}
+			seen |= 1 << 4
 			rawOutput = v
 		case "usage":
+			if seen&(1<<5) != 0 {
+				fallback = true
+				return false
+			}
+			seen |= 1 << 5
 			rawUsage = v
 		default:
 			if hasASCIIUpper(k) {
@@ -1259,6 +1455,7 @@ func (s *Sniffer) parseJSON(b []byte) bool {
 		rawDelta, rawChoices, rawUsage                    []byte
 		rawContentBlock, rawMessage, rawResponse          []byte
 		rawStatus, rawIncompleteDetails, rawOutput        []byte
+		seenTop                                           uint16
 	)
 	for i := range fields {
 		f := &fields[i]
@@ -1270,32 +1467,102 @@ func (s *Sniffer) parseJSON(b []byte) bool {
 		val := b[f.ValStart:f.ValEnd]
 		switch string(k) {
 		case "type":
+			if seenTop&(1<<0) != 0 {
+				s.parseSlowJSON(b)
+				return true
+			}
+			seenTop |= 1 << 0
 			rawType = val
 		case "error":
+			if seenTop&(1<<1) != 0 {
+				s.parseSlowJSON(b)
+				return true
+			}
+			seenTop |= 1 << 1
 			rawError = val
 		case "id":
+			if seenTop&(1<<2) != 0 {
+				s.parseSlowJSON(b)
+				return true
+			}
+			seenTop |= 1 << 2
 			rawID = val
 		case "model":
+			if seenTop&(1<<3) != 0 {
+				s.parseSlowJSON(b)
+				return true
+			}
+			seenTop |= 1 << 3
 			rawModel = val
 		case "stop_reason":
+			if seenTop&(1<<4) != 0 {
+				s.parseSlowJSON(b)
+				return true
+			}
+			seenTop |= 1 << 4
 			rawStopReason = val
 		case "delta":
+			if seenTop&(1<<5) != 0 {
+				s.parseSlowJSON(b)
+				return true
+			}
+			seenTop |= 1 << 5
 			rawDelta = val
 		case "choices":
+			if seenTop&(1<<6) != 0 {
+				s.parseSlowJSON(b)
+				return true
+			}
+			seenTop |= 1 << 6
 			rawChoices = val
 		case "usage":
+			if seenTop&(1<<7) != 0 {
+				s.parseSlowJSON(b)
+				return true
+			}
+			seenTop |= 1 << 7
 			rawUsage = val
 		case "content_block":
+			if seenTop&(1<<8) != 0 {
+				s.parseSlowJSON(b)
+				return true
+			}
+			seenTop |= 1 << 8
 			rawContentBlock = val
 		case "message":
+			if seenTop&(1<<9) != 0 {
+				s.parseSlowJSON(b)
+				return true
+			}
+			seenTop |= 1 << 9
 			rawMessage = val
 		case "response":
+			if seenTop&(1<<10) != 0 {
+				s.parseSlowJSON(b)
+				return true
+			}
+			seenTop |= 1 << 10
 			rawResponse = val
 		case "status":
+			if seenTop&(1<<11) != 0 {
+				s.parseSlowJSON(b)
+				return true
+			}
+			seenTop |= 1 << 11
 			rawStatus = val
 		case "incomplete_details":
+			if seenTop&(1<<12) != 0 {
+				s.parseSlowJSON(b)
+				return true
+			}
+			seenTop |= 1 << 12
 			rawIncompleteDetails = val
 		case "output":
+			if seenTop&(1<<13) != 0 {
+				s.parseSlowJSON(b)
+				return true
+			}
+			seenTop |= 1 << 13
 			rawOutput = val
 		default:
 			if hasASCIIUpper(k) {
@@ -1307,9 +1574,8 @@ func (s *Sniffer) parseJSON(b []byte) bool {
 
 	hasErr := len(rawError) > 0 && !bytes.Equal(rawError, nullLiteral)
 	evType, typeOK := decodeRawStr(rawType)
+	var evLast, evFail bool
 	if s.sse && typeOK {
-		evLast := false
-		evFail := false
 		if !evType.empty() {
 			if evType.isEscaped {
 				evLast = lastEvent(evType.escaped)
@@ -1321,10 +1587,12 @@ func (s *Sniffer) parseJSON(b []byte) bool {
 		}
 		switch {
 		case evLast:
-			s.ended = true
+			s.ended |= sniffEndedSeen
 			s.final = s.final || !evFail
 		case evType.empty():
-			s.ended = s.ended || hasErr
+			if hasErr {
+				s.ended |= sniffEndedSeen
+			}
 		}
 		if evFail || (evType.empty() && hasErr) {
 			s.failed = true
@@ -1538,7 +1806,16 @@ func (s *Sniffer) parseJSON(b []byte) bool {
 		}
 		idVal, idOK := decodeRawStr(rawID)
 		modelVal, modelOK := decodeRawStr(rawModel)
-		if !idOK || !modelOK {
+		statusVal, statusOK := decodeRawStr(rawStatus)
+		if !idOK || !modelOK || !statusOK {
+			return true
+		}
+		topStopStr, fbTop, btTop := responsesStopReasonFast(statusVal, rawIncompleteDetails, rawOutput)
+		if fbTop {
+			s.parseSlowJSON(b)
+			return true
+		}
+		if btTop {
 			return true
 		}
 		var (
@@ -1557,17 +1834,9 @@ func (s *Sniffer) parseJSON(b []byte) bool {
 			if bt {
 				return true
 			}
-		} else if len(rawStatus) > 0 && !bytes.Equal(rawStatus, nullLiteral) {
-			if stVal, ok := decodeRawStr(rawStatus); ok && !stVal.empty() {
-				stStop, fb, bt := responsesStopReasonFast(stVal, rawIncompleteDetails, rawOutput)
-				if fb {
-					s.parseSlowJSON(b)
-					return true
-				}
-				if !bt {
-					respStop = stStop
-				}
-			}
+		}
+		if respStop == "" {
+			respStop = topStopStr
 		}
 		var (
 			ru       rUsage
@@ -1605,6 +1874,9 @@ func (s *Sniffer) parseJSON(b []byte) bool {
 			s.u.add(respUsage.usage())
 		} else if hasUsage {
 			s.u.add(ru.usage())
+		}
+		if s.sse && !s.failed && (evLast || (evType.empty() && !hasErr && s.closing)) {
+			s.ended |= sniffEndedTerminalValid
 		}
 
 	default:
@@ -1670,6 +1942,9 @@ func (s *Sniffer) parseJSON(b []byte) bool {
 		if au != nil {
 			s.u.add(au.usage())
 		}
+		if s.sse && !s.failed && (evLast || (evType.empty() && !hasErr && s.closing)) {
+			s.ended |= sniffEndedTerminalValid
+		}
 	}
 	return true
 }
@@ -1679,15 +1954,23 @@ func (s *Sniffer) parseSlowJSON(b []byte) {
 		Type  string          `json:"type"`
 		Error json.RawMessage `json:"error"`
 	}
+	slowEvLast := false
+	slowEvEmpty := false
+	slowHasErr := false
 	if s.sse && json.Unmarshal(b, &t) == nil {
+		slowHasErr = present(t.Error)
+		slowEvEmpty = t.Type == ""
 		switch {
 		case lastEvent(t.Type):
-			s.ended = true
+			s.ended |= sniffEndedSeen
+			slowEvLast = true
 			s.final = s.final || (t.Type != "error" && t.Type != "response.failed")
 		case t.Type == "":
-			s.ended = s.ended || present(t.Error)
+			if slowHasErr {
+				s.ended |= sniffEndedSeen
+			}
 		}
-		if t.Type == "error" || t.Type == "response.failed" || t.Type == "" && present(t.Error) {
+		if t.Type == "error" || t.Type == "response.failed" || t.Type == "" && slowHasErr {
 			s.failed = true
 		}
 	}
@@ -1773,6 +2056,9 @@ func (s *Sniffer) parseSlowJSON(b []byte) {
 			} else if v.Usage != nil {
 				s.u.add(v.Usage.usage())
 			}
+			if s.sse && !s.failed && (slowEvLast || (slowEvEmpty && !slowHasErr && s.closing)) {
+				s.ended |= sniffEndedTerminalValid
+			}
 		}
 	case wire.Gemini:
 		type gChunk struct {
@@ -1797,7 +2083,7 @@ func (s *Sniffer) parseSlowJSON(b []byte) {
 		if json.Unmarshal(b, &v) == nil {
 			if present(v.Error) {
 				s.failed = true
-				s.ended = true
+				s.ended |= sniffEndedSeen
 				return
 			}
 			c := v.gChunk
@@ -1820,7 +2106,7 @@ func (s *Sniffer) parseSlowJSON(b []byte) {
 				if cand.FinishReason != "" {
 					s.u.Stop = cand.FinishReason
 					if s.sse {
-						s.ended = true
+						s.ended |= sniffEndedSeen | sniffEndedTerminalValid
 						s.final = true
 					}
 				}
@@ -1873,6 +2159,9 @@ func (s *Sniffer) parseSlowJSON(b []byte) {
 			if v.Usage != nil {
 				s.u.add(v.Usage.usage())
 			}
+			if s.sse && !s.failed && (slowEvLast || (slowEvEmpty && !slowHasErr && s.closing)) {
+				s.ended |= sniffEndedTerminalValid
+			}
 		}
 	}
 }
@@ -1901,7 +2190,7 @@ func lastEventBytes(t []byte) bool {
 
 func (s *Sniffer) Whole() bool {
 	s.drain()
-	return s.ended
+	return s.ended&sniffEndedSeen != 0
 }
 
 func (s *Sniffer) Truncated() bool {
@@ -1913,7 +2202,7 @@ func (s *Sniffer) FailedSoFar() bool {
 }
 
 func (s *Sniffer) EndedSoFar() bool {
-	return s.ended
+	return s.ended&sniffEndedSeen != 0
 }
 
 func (s *Sniffer) Failed() bool {
@@ -1961,7 +2250,7 @@ func (s *Sniffer) Settled() bool {
 }
 
 func (s *Sniffer) Ended() (responseID string, ok bool) {
-	return s.u.ResponseID, s.sse && s.ended && !s.failed
+	return s.u.ResponseID, s.sse && s.ended&sniffEndedTerminalValid != 0 && !s.failed
 }
 
 func (s *Sniffer) HasContent() bool {

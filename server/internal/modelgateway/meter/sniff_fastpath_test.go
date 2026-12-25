@@ -67,6 +67,21 @@ func TestSnifferGeminiBoundaryMatrixParity(t *testing.T) {
 			payloads: []string{`{"responseId":"first","responseId":"second","candidates":[{"finishReason":"STOP"}],"usageMetadata":{"promptTokenCount":10,"candidatesTokenCount":2,"candidatesTokenCount":7}}`},
 		},
 		{
+			name:     "duplicate_usageMetadata_objects_merge",
+			sse:      true,
+			payloads: []string{`{"responseId":"gem_merge","candidates":[{"finishReason":"STOP"}],"usageMetadata":{"promptTokenCount":100},"usageMetadata":{"candidatesTokenCount":7,"thoughtsTokenCount":3}}`},
+		},
+		{
+			name:     "usageMetadata_scalar_then_null_preserves_scalar",
+			sse:      true,
+			payloads: []string{`{"responseId":"gem_null","responseId":null,"modelVersion":"gem-v1","modelVersion":null,"candidates":[{"finishReason":"STOP","finishReason":null}],"usageMetadata":{"promptTokenCount":100,"promptTokenCount":null,"candidatesTokenCount":7,"candidatesTokenCount":null}}`},
+		},
+		{
+			name:     "duplicate_response_and_content_merge",
+			sse:      true,
+			payloads: []string{`{"response":{"responseId":"gem_r1","usageMetadata":{"promptTokenCount":80}},"response":{"modelVersion":"gem-2","candidates":[{"content":{"parts":[{"text":"hi"}]},"content":{"parts":[{"text":"hi"}]},"finishReason":"STOP"}],"usageMetadata":{"candidatesTokenCount":9}}}`},
+		},
+		{
 			name:     "error_payload",
 			sse:      true,
 			payloads: []string{`{"error":{"code":429,"message":"quota exceeded","status":"RESOURCE_EXHAUSTED"}}`},
@@ -190,6 +205,36 @@ func TestSnifferResponsesBoundaryMatrixParity(t *testing.T) {
 			payload: `{"type":"response.completed","response":{"id":"r1","id":"r2","model":"m1","model":"m2","status":"in_progress","status":"completed","output":[],"usage":{"input_tokens":10,"output_tokens":2,"output_tokens":8}}}`,
 		},
 		{
+			name:    "duplicate_usage_objects_merge",
+			sse:     true,
+			payload: `{"type":"response.completed","response":{"id":"r_um","model":"gpt-5.4","status":"completed","output":[],"usage":{"input_tokens":100,"input_tokens_details":{"cached_tokens":20}},"usage":{"output_tokens":7,"server_tool_use":{"web_search_requests":2}}}}`,
+		},
+		{
+			name:    "duplicate_top_level_usage_objects_merge",
+			sse:     false,
+			payload: `{"id":"r_tum","model":"gpt-5.4","status":"completed","output":[],"usage":{"input_tokens":100},"usage":{"output_tokens":7}}`,
+		},
+		{
+			name:    "duplicate_server_tool_use_and_scalar_null",
+			sse:     true,
+			payload: `{"type":"response.completed","response":{"id":"r_sn","id":null,"model":"gpt-5.4","status":"completed","output":[],"usage":{"input_tokens":50,"input_tokens":null,"output_tokens":5,"server_tool_use":{"web_search_requests":4},"server_tool_use":{}}}}`,
+		},
+		{
+			name:    "output_valid_function_call_then_invalid_type_rejected",
+			sse:     true,
+			payload: `{"type":"response.completed","response":{"id":"r_mixbad","model":"gpt-5.4","status":"completed","output":[{"type":"function_call"},{"type":123}],"usage":{"input_tokens":10,"output_tokens":2}}}`,
+		},
+		{
+			name:    "status_incomplete_with_invalid_output_item_type_rejected",
+			sse:     true,
+			payload: `{"type":"response.incomplete","response":{"id":"r_incbad","model":"gpt-5.4","status":"incomplete","incomplete_details":{"reason":"max_output_tokens"},"output":[{"type":123}],"usage":{"input_tokens":10,"output_tokens":2}}}`,
+		},
+		{
+			name:    "incomplete_details_duplicate_reason_then_null",
+			sse:     true,
+			payload: `{"type":"response.incomplete","response":{"id":"r_incnull","model":"gpt-5.4","status":"incomplete","incomplete_details":{"reason":"max_output_tokens","reason":null},"usage":{"input_tokens":10,"output_tokens":2}}}`,
+		},
+		{
 			name:    "non_sse_json_completed_function_call",
 			sse:     false,
 			payload: `{"id":"resp_json_1","model":"gpt-5.4","status":"completed","output":[{"type":"reasoning"},{"type":"function_call","name":"bash"}],"usage":{"input_tokens":80,"output_tokens":15,"input_tokens_details":{"cached_tokens":20}}}`,
@@ -274,4 +319,58 @@ func TestSnifferGeminiAndResponsesArbitrarySSEChunkSplits(t *testing.T) {
 			t.Fatalf("step=%d unexpected responses result: usage=%+v whole=%v failed=%v content=%v", step, got, s.Whole(), s.Failed(), s.HasContent())
 		}
 	}
+}
+
+func TestSnifferEndedWaitsForCompleteValidTerminalJSON(t *testing.T) {
+	t.Run("header_then_data_split_does_not_fire_early", func(t *testing.T) {
+		s := NewSniffer(wire.Responses, "text/event-stream")
+		_, _ = s.Write([]byte("event: response.completed\n"))
+		if id, ok := s.Ended(); ok || id != "" {
+			t.Fatalf("Ended() fired on header alone: id=%q ok=%v", id, ok)
+		}
+		_, _ = s.Write([]byte("data: {\"type\":\"response.completed\",\"response\":{\"id\":\"resp_final\"}}\n\n"))
+		if id, ok := s.Ended(); !ok || id != "resp_final" {
+			t.Fatalf("Ended() after data = (%q, %v), want (resp_final, true)", id, ok)
+		}
+	})
+
+	t.Run("byte_by_byte_split_fires_with_final_id", func(t *testing.T) {
+		raw := "event: response.completed\ndata: {\"type\":\"response.completed\",\"response\":{\"id\":\"resp_byte_1\"}}\n\n"
+		s := NewSniffer(wire.Responses, "text/event-stream")
+		var gotID string
+		for i := range len(raw) {
+			_, _ = s.Write([]byte{raw[i]})
+			if id, ok := s.Ended(); ok {
+				if id == "" {
+					t.Fatalf("Ended() fired with empty id at byte %d", i)
+				}
+				gotID = id
+				break
+			}
+		}
+		if gotID != "resp_byte_1" {
+			t.Fatalf("gotID = %q, want resp_byte_1", gotID)
+		}
+	})
+
+	t.Run("truncated_or_malformed_or_failed_after_header_never_fires", func(t *testing.T) {
+		for _, tc := range []struct {
+			name   string
+			chunks []string
+		}{
+			{"header_only_truncated", []string{"event: response.completed\n"}},
+			{"malformed_data", []string{"event: response.completed\n", "data: {broken\n\n"}},
+			{"failed_data_after_completed_header", []string{"event: response.completed\n", "data: {\"type\":\"response.failed\",\"response\":{\"id\":\"resp_x\"}}\n\n"}},
+		} {
+			t.Run(tc.name, func(t *testing.T) {
+				s := NewSniffer(wire.Responses, "text/event-stream")
+				for _, ch := range tc.chunks {
+					_, _ = s.Write([]byte(ch))
+					if id, ok := s.Ended(); ok {
+						t.Fatalf("Ended() unexpectedly returned (%q, true)", id)
+					}
+				}
+			})
+		}
+	})
 }

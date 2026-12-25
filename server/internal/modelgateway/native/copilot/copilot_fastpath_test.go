@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"encoding/json"
 	"io"
+	"net/http"
 	"strings"
 	"testing"
 )
@@ -37,6 +38,12 @@ func TestLastRoleBoundaryMatrixParity(t *testing.T) {
 		{"messages_case_folded_keys", []byte(`{"MESSAGES":[{"ROLE":"user","CONTENT":[{"TYPE":"tool_result"}]}]}`)},
 		{"messages_duplicate_keys_last_wins", []byte(`{"messages":[{"role":"assistant"}],"messages":[{"role":"user"}]}`)},
 		{"messages_duplicate_role_last_wins", []byte(`{"messages":[{"role":"assistant","role":"user"}]}`)},
+		{"messages_duplicate_role_then_null", []byte(`{"messages":[{"role":"user","role":null}]}`)},
+		{"messages_earlier_invalid_role_type", []byte(`{"messages":[{"role":123},{"role":"user"}]}`)},
+		{"messages_earlier_duplicate_role_null", []byte(`{"messages":[{"role":"assistant","role":null},{"role":"user"}]}`)},
+		{"messages_tool_result_duplicate_type_null", []byte(`{"messages":[{"role":"user","content":[{"type":"tool_result","type":null}]}]}`)},
+		{"input_earlier_invalid_role_type", []byte(`{"input":[{"role":123},{"role":"user"}]}`)},
+		{"input_duplicate_role_then_null", []byte(`{"input":[{"role":"user","role":null}]}`)},
 		{"messages_unicode_content", []byte(`{"messages":[{"role":"user","content":"你好世界 🚀"}]}`)},
 		{"messages_non_string_role", []byte(`{"messages":[{"role":123}]}`)},
 		{"input_string", []byte(`{"input":"hello world"}`)},
@@ -59,6 +66,15 @@ func TestLastRoleBoundaryMatrixParity(t *testing.T) {
 			want := lastRoleSlow(tc.body)
 			if got != want {
 				t.Fatalf("lastRole = %q, want %q (slow parity)", got, want)
+			}
+			gotHdr := http.Header{}
+			ApplyRequestHeaders(gotHdr, "tok", tc.body)
+			wantInitiator := "agent"
+			if want == "user" {
+				wantInitiator = "user"
+			}
+			if gotHdr.Get("X-Initiator") != wantInitiator {
+				t.Fatalf("X-Initiator = %q, want %q", gotHdr.Get("X-Initiator"), wantInitiator)
 			}
 		})
 	}
@@ -191,5 +207,25 @@ func TestChatObjectBackfillReaderArbitraryChunkSplitsAndLargeLine(t *testing.T) 
 				t.Fatalf("chunk=%d readBuf=%d mismatch (got %d bytes, want %d bytes)", chunk, readBuf, out.Len(), len(want))
 			}
 		}
+	}
+}
+
+func TestChatObjectBackfillReaderOversizedLineBoundedPassthroughAndRecovery(t *testing.T) {
+	oversized := "data: {\"id\":\"huge\",\"choices\":[{\"delta\":{\"content\":\"" + strings.Repeat("Z", maxBackfillLineBytes+64*1024) + "\"}}]}\n"
+	follow := "data: {\"id\":\"next\",\"choices\":[{\"delta\":{\"content\":\"ok\"}}]}\n\n"
+	stream := oversized + follow
+
+	rd := NewChatObjectBackfillReader(&chunkedReader{data: []byte(stream), chunkSize: 16 << 10})
+	got, err := io.ReadAll(rd)
+	if err != nil {
+		t.Fatalf("ReadAll: %v", err)
+	}
+	if !bytes.HasPrefix(got, []byte(oversized)) {
+		t.Fatalf("expected oversized line to pass through unmodified")
+	}
+	tail := string(got[len(oversized):])
+	wantTail := "data: {\"object\":\"chat.completion.chunk\",\"id\":\"next\",\"choices\":[{\"delta\":{\"content\":\"ok\"}}]}\n\n"
+	if tail != wantTail {
+		t.Fatalf("subsequent line after oversized passthrough was not backfilled:\n got:  %q\n want: %q", tail, wantTail)
 	}
 }

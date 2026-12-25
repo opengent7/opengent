@@ -225,8 +225,14 @@ func TestPreviewProxyPoolKeepAliveRevocationCertRotationAndIsolation(t *testing.
 	}
 
 	p.poolMu.RLock()
-	instAPoolsBefore := len(p.poolsByInst[instA])
-	instBPoolsBefore := len(p.poolsByInst[instB])
+	instAPoolsBefore := 0
+	if s := p.poolsByInst[instA]; s != nil {
+		instAPoolsBefore = len(s.pools)
+	}
+	instBPoolsBefore := 0
+	if s := p.poolsByInst[instB]; s != nil {
+		instBPoolsBefore = len(s.pools)
+	}
 	p.poolMu.RUnlock()
 	if instAPoolsBefore == 0 || instBPoolsBefore == 0 {
 		t.Fatalf("expected active pools for both instances, got A=%d B=%d", instAPoolsBefore, instBPoolsBefore)
@@ -242,8 +248,14 @@ func TestPreviewProxyPoolKeepAliveRevocationCertRotationAndIsolation(t *testing.
 		t.Fatalf("revoked request must not dial upstream")
 	}
 	p.poolMu.RLock()
-	instAPoolsAfter := len(p.poolsByInst[instA])
-	instBPoolsAfter := len(p.poolsByInst[instB])
+	instAPoolsAfter := 0
+	if s := p.poolsByInst[instA]; s != nil {
+		instAPoolsAfter = len(s.pools)
+	}
+	instBPoolsAfter := 0
+	if s := p.poolsByInst[instB]; s != nil {
+		instBPoolsAfter = len(s.pools)
+	}
 	p.poolMu.RUnlock()
 	if instAPoolsAfter != 0 {
 		t.Fatalf("revocation must evict instA pools immediately, left %d", instAPoolsAfter)
@@ -447,3 +459,175 @@ func TestAPIAndRegistryProxyPooledBufferIntegrityParallel(t *testing.T) {
 }
 
 func ptrHandler(h http.Handler) *http.Handler { return &h }
+
+func TestPreviewProxyWarmConnectionRecheckRejectsAndInvalidatesPool(t *testing.T) {
+	serverCert := benchSelfSignedCert(t, "preview-warm-server")
+	clientCert := benchSelfSignedCert(t, "preview-warm-client")
+
+	var backendHits atomic.Int64
+	rawLn, err := net.Listen("tcp", "127.0.0.1:0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	tlsLn := tls.NewListener(rawLn, &tls.Config{
+		MinVersion:   tls.VersionTLS13,
+		Certificates: []tls.Certificate{serverCert},
+		ClientAuth:   tls.RequireAnyClientCert,
+		NextProtos:   []string{runtimeagent.PreviewALPN},
+	})
+	srv := &http.Server{
+		ReadHeaderTimeout: 5 * time.Second,
+		Handler: http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+			backendHits.Add(1)
+			w.WriteHeader(http.StatusOK)
+			_, _ = w.Write([]byte("ok"))
+		}),
+	}
+	go func() { _ = srv.Serve(&recordingHandshakeListener{Listener: tlsLn}) }()
+	t.Cleanup(func() {
+		_ = srv.Close()
+		_ = tlsLn.Close()
+	})
+
+	instID := ids.New(ids.Instance)
+	streams := &benchCountingStreams{addr: rawLn.Addr().String()}
+	streams.gen.Store("local:1")
+	authz := &benchCountingAuthorizer{
+		route: Route{
+			InstanceID: instID,
+			TenantID:   "tnt_1",
+			NodeID:     "nod_1",
+			UserID:     "usr_1",
+			SessionID:  "ses_1",
+			AccessKind: "owner",
+			Run:        RunGeneration{RuntimeID: "rt_1", PolicyGeneration: 1},
+		},
+	}
+	p := NewPreviewProxy(PreviewOptions{
+		Logger:                       slog.New(slog.NewTextHandler(io.Discard, nil)),
+		PreviewDomain:                ".preview.example",
+		Authorizer:                   authz,
+		Streams:                      streams,
+		ClientCert:                   clientCert,
+		WebSocketReauthorizeInterval: 30 * time.Second,
+	}).(*previewProxy)
+
+	doReq := func() *httptest.ResponseRecorder {
+		req := httptest.NewRequest(http.MethodGet, "https://5173-"+instID+".preview.example/secret", nil)
+		req.Header.Set(AuthorizationHeader, "Bearer tok")
+		rec := httptest.NewRecorder()
+		p.ServeHTTP(rec, req)
+		return rec
+	}
+
+	if rec := doReq(); rec.Code != http.StatusOK {
+		t.Fatalf("warmup failed: %d", rec.Code)
+	}
+	if rec := doReq(); rec.Code != http.StatusOK {
+		t.Fatalf("second warm request failed: %d", rec.Code)
+	}
+	if streams.dials.Load() != 1 || backendHits.Load() != 2 {
+		t.Fatalf("expected 1 dial and 2 backend hits before revocation, got dials=%d hits=%d", streams.dials.Load(), backendHits.Load())
+	}
+
+	authz.mu.Lock()
+	authz.reauthErr = errs.New(errs.CodeUnauthenticated, "session revoked before warm forward")
+	authz.mu.Unlock()
+
+	hitsBefore := backendHits.Load()
+	rec := doReq()
+	if rec.Code != http.StatusUnauthorized {
+		t.Fatalf("warm revoked request status = %d, want 401", rec.Code)
+	}
+	if backendHits.Load() != hitsBefore {
+		t.Fatalf("warm revoked request reached backend: before=%d after=%d", hitsBefore, backendHits.Load())
+	}
+	p.poolMu.RLock()
+	leftPools := len(p.pools)
+	leftInst := p.poolsByInst[instID]
+	p.poolMu.RUnlock()
+	if leftPools != 0 || leftInst != nil {
+		t.Fatalf("warm recheck rejection must immediately evict pool, got pools=%d inst=%v", leftPools, leftInst)
+	}
+}
+
+func TestPreviewProxyPoolCapacityCapsPortChurnAndFailedDialCleanup(t *testing.T) {
+	clientCert := benchSelfSignedCert(t, "preview-cap-client")
+	streams := &benchCountingStreams{addr: "127.0.0.1:1"}
+	streams.gen.Store("local:1")
+
+	p := NewPreviewProxy(PreviewOptions{
+		Logger:        slog.New(slog.NewTextHandler(io.Discard, nil)),
+		PreviewDomain: ".preview.example",
+		Streams:       streams,
+		ClientCert:    clientCert,
+	}).(*previewProxy)
+
+	instA := ids.New(ids.Instance)
+	for port := 3000; port < 3500; port++ {
+		p.poolFor(previewRoute{
+			Route: Route{InstanceID: instA, NodeID: "nod_1", Run: RunGeneration{RuntimeID: "rt_1"}},
+			port:  port,
+		})
+	}
+	p.poolMu.RLock()
+	instACount := len(p.poolsByInst[instA].pools)
+	totalAfterChurn := len(p.pools)
+	instPortCount := len(p.poolsByInstPort)
+	lruLen := p.globalLRU.Len()
+	p.poolMu.RUnlock()
+	if instACount > previewPoolMaxPerInstance {
+		t.Fatalf("per-instance pool count %d exceeded cap %d", instACount, previewPoolMaxPerInstance)
+	}
+	if totalAfterChurn != instACount || instPortCount != instACount || lruLen != instACount {
+		t.Fatalf("pool index mismatch: total=%d inst=%d instPort=%d lru=%d", totalAfterChurn, instACount, instPortCount, lruLen)
+	}
+
+	p.maxPerInst = 8
+	p.maxGlobal = 20
+	p.InvalidateInstance(instA)
+	for i := range 10 {
+		inst := fmt.Sprintf("ins_%026d", i)
+		for port := 4000; port < 4005; port++ {
+			p.poolFor(previewRoute{
+				Route: Route{InstanceID: inst, NodeID: "nod_1", Run: RunGeneration{RuntimeID: "rt_1"}},
+				port:  port,
+			})
+		}
+	}
+	p.poolMu.RLock()
+	globalCount := len(p.pools)
+	globalLRU := p.globalLRU.Len()
+	globalInstPorts := len(p.poolsByInstPort)
+	p.poolMu.RUnlock()
+	if globalCount != 20 || globalLRU != 20 || globalInstPorts != 20 {
+		t.Fatalf("global cap violated: pools=%d lru=%d instPort=%d want 20", globalCount, globalLRU, globalInstPorts)
+	}
+
+	streams.dialFail.Store(true)
+	failProxy := NewPreviewProxy(PreviewOptions{
+		Logger:        slog.New(slog.NewTextHandler(io.Discard, nil)),
+		PreviewDomain: ".preview.example",
+		Streams:       streams,
+		ClientCert:    clientCert,
+	}).(*previewProxy)
+	for port := 5000; port < 5020; port++ {
+		pr := previewRoute{
+			Route: Route{InstanceID: instA, NodeID: "nod_1", Run: RunGeneration{RuntimeID: "rt_1"}, TunnelGeneration: "local:1", hasTunnelGen: true},
+			port:  port,
+		}
+		req := httptest.NewRequest(http.MethodGet, fmt.Sprintf("https://%s:%d/probe", instA, port), nil)
+		req = req.WithContext(context.WithValue(req.Context(), previewRouteKey{}, pr))
+		if _, err := failProxy.roundTrip(req); err == nil {
+			t.Fatalf("expected dial failure for port %d", port)
+		}
+	}
+	failProxy.poolMu.RLock()
+	zombies := len(failProxy.pools)
+	zombieInst := len(failProxy.poolsByInst)
+	zombiePorts := len(failProxy.poolsByInstPort)
+	failProxy.poolMu.RUnlock()
+	if zombies != 0 || zombieInst != 0 || zombiePorts != 0 {
+		t.Fatalf("failed initial dials left zombie pools: pools=%d byInst=%d byInstPort=%d", zombies, zombieInst, zombiePorts)
+	}
+}

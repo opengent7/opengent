@@ -57,6 +57,7 @@ func TestCodexHeaderExtractionBoundaryMatrixParity(t *testing.T) {
 		{"escaped_values", []byte(`{"model":"gpt-\u0035.4","service_tier":"priority","prompt_cache_key":"k-\u0031"}`), ""},
 		{"case_folded_keys", []byte(`{"MODEL":"gpt-fold","Service_Tier":"priority","PROMPT_CACHE_KEY":"k-fold"}`), ""},
 		{"duplicate_keys_last_wins", []byte(`{"model":"m1","model":"m2","service_tier":"t1","service_tier":"t2","prompt_cache_key":"k1","prompt_cache_key":"k2"}`), ""},
+		{"duplicate_key_then_null_preserves_value", []byte(`{"model":"gpt-5.4","model":null,"service_tier":"priority","service_tier":null,"prompt_cache_key":"k-keep","prompt_cache_key":null}`), ""},
 		{"model_non_string_still_sets_session", []byte(`{"model":123,"prompt_cache_key":"k-still"}`), ""},
 		{"tier_non_string_drops_routing_hint", []byte(`{"model":"gpt-5.4","service_tier":123,"prompt_cache_key":"k-ok"}`), ""},
 		{"key_non_string_still_sets_routing_hint", []byte(`{"model":"gpt-5.4","service_tier":"priority","prompt_cache_key":999}`), ""},
@@ -102,19 +103,36 @@ func TestCodexHeaderExtractionBoundaryMatrixParity(t *testing.T) {
 }
 
 func TestRewriteResponsesBodyWithMetaMatchesApplyRequestHeaders(t *testing.T) {
-	raw := []byte(`{"model":"gpt-6.2-sol","service_tier":"fast","input":"hello world"}`)
-	rewritten, meta, ok := RewriteResponsesBodyWithMeta(raw, "")
-	if !ok {
-		t.Fatal("expected RewriteResponsesBodyWithMeta ok=true")
+	cases := []struct {
+		name          string
+		raw           string
+		modelOverride string
+	}{
+		{"normal_fast_tier", `{"model":"gpt-6.2-sol","service_tier":"fast","input":"hello world"}`, ""},
+		{"uppercase_keys", `{"MODEL":"gpt-6.2-sol","SERVICE_TIER":"priority","PROMPT_CACHE_KEY":"k-up","input":"hello"}`, ""},
+		{"mixed_case_conflict", `{"model":"gpt-5.4","MODEL":"gpt-6.2-sol","Service_Tier":"priority","input":"hello"}`, ""},
+		{"mixed_case_with_override", `{"MODEL":"gpt-5.4","PROMPT_CACHE_KEY":"k-ov","input":"hello"}`, "gpt-6.2-sol"},
+		{"non_string_model", `{"model":123,"prompt_cache_key":"k-num","input":"hello"}`, ""},
+		{"non_string_prompt_cache_key", `{"model":"gpt-5.4","prompt_cache_key":999,"input":"hello"}`, ""},
+		{"invalid_json_passthrough", `{broken`, ""},
 	}
-	hFromMeta := http.Header{}
-	ApplyRequestHeadersWithMeta(hFromMeta, "tok_1", "acct_1", true, meta, nil, true)
-	hFromScan := http.Header{}
-	ApplyRequestHeaders(hFromScan, "tok_1", "acct_1", rewritten, nil, true)
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			rewritten, meta, ok := RewriteResponsesBodyWithMeta([]byte(tc.raw), tc.modelOverride)
+			hSub := http.Header{}
+			if ok {
+				ApplyRequestHeadersWithMeta(hSub, "tok_1", "acct_1", true, meta, nil, true)
+			} else {
+				ApplyRequestHeaders(hSub, "tok_1", "acct_1", rewritten, nil, true)
+			}
+			hScan := http.Header{}
+			ApplyRequestHeaders(hScan, "tok_1", "acct_1", RewriteResponsesBody([]byte(tc.raw), tc.modelOverride), nil, true)
 
-	for _, k := range []string{"session-id", "thread-id", RoutingHintHeader, "Authorization", "chatgpt-account-id", "Accept"} {
-		if hFromMeta.Get(k) != hFromScan.Get(k) {
-			t.Fatalf("header %q mismatch: meta=%q scan=%q", k, hFromMeta.Get(k), hFromScan.Get(k))
-		}
+			for _, k := range []string{"session-id", "thread-id", RoutingHintHeader, "Authorization", "chatgpt-account-id", "Accept"} {
+				if hSub.Get(k) != hScan.Get(k) {
+					t.Fatalf("header %q mismatch (ok=%v): sub=%q scan=%q", k, ok, hSub.Get(k), hScan.Get(k))
+				}
+			}
+		})
 	}
 }

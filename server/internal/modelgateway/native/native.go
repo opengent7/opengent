@@ -989,7 +989,7 @@ func copyFlushWithHooks(
 				return delivered, true, nil
 			}
 			if !endedFired && onStreamEnded != nil && onEndCheck != nil {
-				if id, ok := onEndCheck(); ok {
+				if id, ok := onEndCheck(); ok && id != "" {
 					endedFired = true
 					onStreamEnded(id)
 				}

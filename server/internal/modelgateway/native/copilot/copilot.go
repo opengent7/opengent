@@ -98,6 +98,7 @@ func isAllToolResultBlocks(contentRaw []byte) (allToolResult bool, needSlow bool
 		}
 		total++
 		var typeRaw []byte
+		var seenType bool
 		elemOK := wire.VisitObjectFields(elem, func(f wire.TopLevelField) bool {
 			if f.HasEscape || f.HasNonASCII {
 				needSlow = true
@@ -105,6 +106,11 @@ func isAllToolResultBlocks(contentRaw []byte) (allToolResult bool, needSlow bool
 			}
 			k := elem[f.KeyStart+1 : f.KeyEnd-1]
 			if string(k) == "type" {
+				if seenType {
+					needSlow = true
+					return false
+				}
+				seenType = true
 				typeRaw = elem[f.ValStart:f.ValEnd]
 			} else if len(k) == 4 && wire.EqualFoldASCIIBytes(k, "type") {
 				needSlow = true
@@ -143,6 +149,7 @@ func lastRole(body []byte) string {
 	var (
 		messagesRaw []byte
 		inputRaw    []byte
+		seenTop     uint8
 		needSlow    bool
 	)
 	ok := wire.VisitObjectFields(body, func(f wire.TopLevelField) bool {
@@ -153,8 +160,18 @@ func lastRole(body []byte) string {
 		k := body[f.KeyStart+1 : f.KeyEnd-1]
 		switch string(k) {
 		case "messages":
+			if seenTop&(1<<0) != 0 {
+				needSlow = true
+				return false
+			}
+			seenTop |= 1 << 0
 			messagesRaw = body[f.ValStart:f.ValEnd]
 		case "input":
+			if seenTop&(1<<1) != 0 {
+				needSlow = true
+				return false
+			}
+			seenTop |= 1 << 1
 			inputRaw = body[f.ValStart:f.ValEnd]
 		default:
 			if (len(k) == 8 && wire.EqualFoldASCIIBytes(k, "messages")) ||
@@ -176,43 +193,48 @@ func lastRole(body []byte) string {
 			return ""
 		}
 		var (
-			lastStart, lastEnd int
-			count              int
-			badElem            bool
+			lastRoleRaw    []byte
+			lastContentRaw []byte
+			lastIsNull     bool
+			count          int
+			badElem        bool
 		)
 		arrOK := wire.VisitArraySpans(messagesRaw, func(start, end int) bool {
 			elem := messagesRaw[start:end]
-			if len(elem) == 0 || (elem[0] != '{' && !bytes.Equal(elem, copilotNullLiteral)) {
+			if bytes.Equal(elem, copilotNullLiteral) {
+				lastRoleRaw = nil
+				lastContentRaw = nil
+				lastIsNull = true
+				count++
+				return true
+			}
+			if len(elem) == 0 || elem[0] != '{' {
 				badElem = true
 				return false
 			}
-			lastStart, lastEnd = start, end
-			count++
-			return true
-		})
-		if badElem {
-			return lastRoleSlow(body)
-		}
-		if !arrOK {
-			return ""
-		}
-		if count > 0 {
-			lastElem := messagesRaw[lastStart:lastEnd]
-			if bytes.Equal(lastElem, copilotNullLiteral) {
-				return ""
-			}
 			var roleRaw, contentRaw []byte
-			elemOK := wire.VisitObjectFields(lastElem, func(f wire.TopLevelField) bool {
+			var seenElem uint8
+			elemOK := wire.VisitObjectFields(elem, func(f wire.TopLevelField) bool {
 				if f.HasEscape || f.HasNonASCII {
 					needSlow = true
 					return false
 				}
-				k := lastElem[f.KeyStart+1 : f.KeyEnd-1]
+				k := elem[f.KeyStart+1 : f.KeyEnd-1]
 				switch string(k) {
 				case "role":
-					roleRaw = lastElem[f.ValStart:f.ValEnd]
+					if seenElem&(1<<0) != 0 {
+						needSlow = true
+						return false
+					}
+					seenElem |= 1 << 0
+					roleRaw = elem[f.ValStart:f.ValEnd]
 				case "content":
-					contentRaw = lastElem[f.ValStart:f.ValEnd]
+					if seenElem&(1<<1) != 0 {
+						needSlow = true
+						return false
+					}
+					seenElem |= 1 << 1
+					contentRaw = elem[f.ValStart:f.ValEnd]
 				default:
 					if (len(k) == 4 && wire.EqualFoldASCIIBytes(k, "role")) ||
 						(len(k) == 7 && wire.EqualFoldASCIIBytes(k, "content")) {
@@ -223,17 +245,38 @@ func lastRole(body []byte) string {
 				return true
 			})
 			if needSlow {
-				return lastRoleSlow(body)
+				return false
 			}
 			if !elemOK {
+				badElem = true
+				return false
+			}
+			if len(roleRaw) > 0 && !bytes.Equal(roleRaw, copilotNullLiteral) && roleRaw[0] != '"' {
+				badElem = true
+				return false
+			}
+			lastRoleRaw = roleRaw
+			lastContentRaw = contentRaw
+			lastIsNull = false
+			count++
+			return true
+		})
+		if needSlow {
+			return lastRoleSlow(body)
+		}
+		if badElem || !arrOK {
+			return ""
+		}
+		if count > 0 {
+			if lastIsNull {
 				return ""
 			}
-			role, roleOK := decodeCommonRole(roleRaw)
+			role, roleOK := decodeCommonRole(lastRoleRaw)
 			if !roleOK {
 				return ""
 			}
-			if role == "user" && len(contentRaw) > 0 && contentRaw[0] == '[' {
-				allTool, slow := isAllToolResultBlocks(contentRaw)
+			if role == "user" && len(lastContentRaw) > 0 && lastContentRaw[0] == '[' {
+				allTool, slow := isAllToolResultBlocks(lastContentRaw)
 				if slow {
 					return lastRoleSlow(body)
 				}
@@ -254,52 +297,67 @@ func lastRole(body []byte) string {
 		return ""
 	}
 	var (
-		lastStart, lastEnd int
-		count              int
-		badElem            bool
+		lastRoleRaw []byte
+		lastIsNull  bool
+		count       int
+		badElem     bool
 	)
 	arrOK := wire.VisitArraySpans(inputRaw, func(start, end int) bool {
 		elem := inputRaw[start:end]
-		if len(elem) == 0 || (elem[0] != '{' && !bytes.Equal(elem, copilotNullLiteral)) {
+		if bytes.Equal(elem, copilotNullLiteral) {
+			lastRoleRaw = nil
+			lastIsNull = true
+			count++
+			return true
+		}
+		if len(elem) == 0 || elem[0] != '{' {
 			badElem = true
 			return false
 		}
-		lastStart, lastEnd = start, end
+		var roleRaw []byte
+		var seenRole bool
+		elemOK := wire.VisitObjectFields(elem, func(f wire.TopLevelField) bool {
+			if f.HasEscape || f.HasNonASCII {
+				needSlow = true
+				return false
+			}
+			k := elem[f.KeyStart+1 : f.KeyEnd-1]
+			if string(k) == "role" {
+				if seenRole {
+					needSlow = true
+					return false
+				}
+				seenRole = true
+				roleRaw = elem[f.ValStart:f.ValEnd]
+			} else if len(k) == 4 && wire.EqualFoldASCIIBytes(k, "role") {
+				needSlow = true
+				return false
+			}
+			return true
+		})
+		if needSlow {
+			return false
+		}
+		if !elemOK {
+			badElem = true
+			return false
+		}
+		if len(roleRaw) > 0 && !bytes.Equal(roleRaw, copilotNullLiteral) && roleRaw[0] != '"' {
+			badElem = true
+			return false
+		}
+		lastRoleRaw = roleRaw
+		lastIsNull = false
 		count++
-		return true
-	})
-	if badElem {
-		return lastRoleSlow(body)
-	}
-	if !arrOK || count == 0 {
-		return ""
-	}
-	lastElem := inputRaw[lastStart:lastEnd]
-	if bytes.Equal(lastElem, copilotNullLiteral) {
-		return ""
-	}
-	var roleRaw []byte
-	elemOK := wire.VisitObjectFields(lastElem, func(f wire.TopLevelField) bool {
-		if f.HasEscape || f.HasNonASCII {
-			needSlow = true
-			return false
-		}
-		k := lastElem[f.KeyStart+1 : f.KeyEnd-1]
-		if string(k) == "role" {
-			roleRaw = lastElem[f.ValStart:f.ValEnd]
-		} else if len(k) == 4 && wire.EqualFoldASCIIBytes(k, "role") {
-			needSlow = true
-			return false
-		}
 		return true
 	})
 	if needSlow {
 		return lastRoleSlow(body)
 	}
-	if !elemOK {
+	if badElem || !arrOK || count == 0 || lastIsNull {
 		return ""
 	}
-	role, roleOK := decodeCommonRole(roleRaw)
+	role, roleOK := decodeCommonRole(lastRoleRaw)
 	if !roleOK {
 		return ""
 	}
@@ -551,20 +609,25 @@ func BackfillChatSSEChunkObject(line []byte) []byte {
 	return out
 }
 
-const maxBackfillRetainedBuf = 64 << 10
+const (
+	maxBackfillRetainedBuf = 64 << 10
+	maxBackfillLineBytes   = 1 << 20
+)
 
 func NewChatObjectBackfillReader(r io.Reader) io.Reader {
 	return &chatObjectBackfillReader{r: r}
 }
 
 type chatObjectBackfillReader struct {
-	r      io.Reader
-	in     []byte
-	inOff  int
-	out    []byte
-	outOff int
-	err    error
-	eof    bool
+	r               io.Reader
+	in              []byte
+	inOff           int
+	scanPos         int
+	out             []byte
+	outOff          int
+	passthroughLine bool
+	err             error
+	eof             bool
 }
 
 func (b *chatObjectBackfillReader) resetOut() {
@@ -583,6 +646,7 @@ func (b *chatObjectBackfillReader) resetIn() {
 		b.in = b.in[:0]
 	}
 	b.inOff = 0
+	b.scanPos = 0
 }
 
 func (b *chatObjectBackfillReader) Read(p []byte) (int, error) {
@@ -598,6 +662,7 @@ func (b *chatObjectBackfillReader) Read(p []byte) (int, error) {
 		}
 		if b.inOff > 0 {
 			rem := copy(b.in, b.in[b.inOff:])
+			b.scanPos = max(b.scanPos-b.inOff, 0)
 			b.in = b.in[:rem]
 			b.inOff = 0
 		}
@@ -638,21 +703,51 @@ func (b *chatObjectBackfillReader) Read(p []byte) (int, error) {
 }
 
 func (b *chatObjectBackfillReader) drainLines(flush bool) {
-	for {
-		idx := bytes.IndexByte(b.in[b.inOff:], '\n')
+	for b.inOff < len(b.in) {
+		if b.scanPos < b.inOff {
+			b.scanPos = b.inOff
+		}
+		if b.passthroughLine {
+			idx := bytes.IndexByte(b.in[b.scanPos:], '\n')
+			if idx < 0 {
+				b.out = append(b.out, b.in[b.inOff:]...)
+				b.resetIn()
+				return
+			}
+			nl := b.scanPos + idx
+			b.out = append(b.out, b.in[b.inOff:nl+1]...)
+			b.inOff = nl + 1
+			b.scanPos = b.inOff
+			b.passthroughLine = false
+			continue
+		}
+		idx := bytes.IndexByte(b.in[b.scanPos:], '\n')
 		if idx < 0 {
+			b.scanPos = len(b.in)
+			if len(b.in)-b.inOff > maxBackfillLineBytes {
+				b.out = append(b.out, b.in[b.inOff:]...)
+				b.resetIn()
+				b.passthroughLine = true
+				return
+			}
 			break
 		}
-		line := b.in[b.inOff : b.inOff+idx+1]
+		nl := b.scanPos + idx
+		line := b.in[b.inOff : nl+1]
 		b.out = appendBackfilledChatSSELine(b.out, line)
-		b.inOff += idx + 1
+		b.inOff = nl + 1
+		b.scanPos = b.inOff
 	}
 	if b.inOff >= len(b.in) {
 		b.resetIn()
 		return
 	}
 	if flush {
-		b.out = appendBackfilledChatSSELine(b.out, b.in[b.inOff:])
+		if b.passthroughLine {
+			b.out = append(b.out, b.in[b.inOff:]...)
+		} else {
+			b.out = appendBackfilledChatSSELine(b.out, b.in[b.inOff:])
+		}
 		b.resetIn()
 	}
 }

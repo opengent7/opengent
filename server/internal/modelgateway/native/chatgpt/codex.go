@@ -142,6 +142,7 @@ func decodeCodexJSONString(raw []byte) (string, bool) {
 func extractCodexHeaderMeta(body []byte, wantSession, wantRouting bool) (meta RequestHeaderMeta, sessionOK, routingOK bool) {
 	var (
 		rawKey, rawModel, rawTier []byte
+		seen                      uint8
 		needSlow                  bool
 	)
 	ok := wire.VisitObjectFields(body, func(f wire.TopLevelField) bool {
@@ -152,10 +153,25 @@ func extractCodexHeaderMeta(body []byte, wantSession, wantRouting bool) (meta Re
 		k := body[f.KeyStart+1 : f.KeyEnd-1]
 		switch string(k) {
 		case "prompt_cache_key":
+			if seen&(1<<0) != 0 {
+				needSlow = true
+				return false
+			}
+			seen |= 1 << 0
 			rawKey = body[f.ValStart:f.ValEnd]
 		case "model":
+			if seen&(1<<1) != 0 {
+				needSlow = true
+				return false
+			}
+			seen |= 1 << 1
 			rawModel = body[f.ValStart:f.ValEnd]
 		case "service_tier":
+			if seen&(1<<2) != 0 {
+				needSlow = true
+				return false
+			}
+			seen |= 1 << 2
 			rawTier = body[f.ValStart:f.ValEnd]
 		default:
 			switch len(k) {
@@ -432,12 +448,27 @@ func RewriteResponsesBodyWithMeta(body []byte, modelOverride string) ([]byte, Re
 	if enc.Encode(m) != nil {
 		return body, RequestHeaderMeta{}, false
 	}
+	out := bytes.TrimSuffix(buf.Bytes(), []byte("\n"))
+	for k := range m {
+		switch k {
+		case "model", "service_tier", "prompt_cache_key":
+			if v := m[k]; v != nil {
+				if _, isStr := v.(string); !isStr {
+					return out, RequestHeaderMeta{}, false
+				}
+			}
+		default:
+			if strings.EqualFold(k, "model") || strings.EqualFold(k, "service_tier") || strings.EqualFold(k, "prompt_cache_key") {
+				return out, RequestHeaderMeta{}, false
+			}
+		}
+	}
 	meta := RequestHeaderMeta{
 		Model: model,
 	}
 	meta.PromptCacheKey, _ = m["prompt_cache_key"].(string)
 	meta.ServiceTier, _ = m["service_tier"].(string)
-	return bytes.TrimSuffix(buf.Bytes(), []byte("\n")), meta, true
+	return out, meta, true
 }
 
 func InstructionsAfterInput(model string) bool {
