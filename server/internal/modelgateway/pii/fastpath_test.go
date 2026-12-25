@@ -3,6 +3,7 @@ package pii
 import (
 	"bytes"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"net/http"
 	"net/http/httptest"
@@ -11,6 +12,7 @@ import (
 	"strconv"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/opengent7/opengent/server/internal/modelgateway/wire"
 	"github.com/opengent7/opengent/server/internal/pkg/proptest"
@@ -362,24 +364,51 @@ func TestMaskRequestBodyWithConfigPrefilterZeroFalseNegatives(t *testing.T) {
 
 	t.Run("custom-terms-placeholder-skip-exact-parity", func(t *testing.T) {
 		refReplaceSingle := func(s, term string, sess *Session) (string, int) {
-			if !strings.Contains(s, term) {
+			if s == "" || term == "" || !strings.Contains(s, term) {
 				return s, 0
+			}
+			type span struct{ lo, hi int }
+			var issued []span
+			if sess.HasReplacements() {
+				for pos := 0; pos < len(s); {
+					rel := strings.Index(s[pos:], placeholderPrefix)
+					if rel < 0 {
+						break
+					}
+					p := pos + rel
+					start := p + len(placeholderPrefix)
+					winEnd := min(len(s), p+maxPlaceholderLen)
+					if start < winEnd {
+						if end := strings.Index(s[start:winEnd], placeholderSuffix); end >= 0 {
+							endIdx := start + end + len(placeholderSuffix)
+							if sess.hasPlaceholder(s[p:endIdx]) {
+								issued = append(issued, span{p, endIdx})
+								pos = endIdx
+								continue
+							}
+						}
+					}
+					pos = p + 1
+				}
+			}
+			overlapsIssued := func(lo, hi int) (int, bool) {
+				for _, sp := range issued {
+					if lo < sp.hi && sp.lo < hi {
+						return sp.hi, true
+					}
+				}
+				return 0, false
 			}
 			var b strings.Builder
 			i := 0
 			replaced := 0
 			for i < len(s) {
-				if strings.HasPrefix(s[i:], placeholderPrefix) {
-					start := i + len(placeholderPrefix)
-					winEnd := min(len(s), start+maxPlaceholderLen+len(placeholderSuffix))
-					if end := strings.Index(s[start:winEnd], placeholderSuffix); end >= 0 && end < maxPlaceholderLen {
-						endIdx := start + end + len(placeholderSuffix)
+				if strings.HasPrefix(s[i:], term) {
+					if endIdx, hit := overlapsIssued(i, i+len(term)); hit {
 						b.WriteString(s[i:endIdx])
 						i = endIdx
 						continue
 					}
-				}
-				if strings.HasPrefix(s[i:], term) {
 					b.WriteString(sess.placeholder("CUSTOM", term))
 					i += len(term)
 					replaced++
@@ -394,27 +423,176 @@ func TestMaskRequestBodyWithConfigPrefilterZeroFalseNegatives(t *testing.T) {
 			return b.String(), replaced
 		}
 
-		samples := []struct {
-			text string
-			term string
-		}{
-			{"__OG_PII_CUSTOM_0123456789ab__ CUSTOM __OG_PII_EMAIL_abcdef012345__", "CUSTOM"},
-			{"__OG_PII_EMAIL_abcdef012345__ foo __OG_PII_unclosed foo", "__OG"},
-			{"foo__OG_PII_CUSTOM_0123456789ab__foo", "foo__OG"},
-			{"__OG_PII_" + strings.Repeat("A", 50) + "__ foo", "AAA"},
-			{"__OG_PII_short__ a __OG_PII_short__ a", "a"},
-			{"__OG_PII_CUSTOM_0123456789ab__", "CUSTOM"},
-		}
-		for _, tc := range samples {
+		makeSessions := func() (*Session, *Session, string, string) {
 			s1 := reg.NewSession("tnt_parity_ct")
 			s2 := reg.NewSession("tnt_parity_ct")
+			tokEmail1, _ := MaskText("alice@corp.example", s1)
+			tokEmail2, _ := MaskText("alice@corp.example", s2)
+			if tokEmail1 != tokEmail2 {
+				t.Fatalf("deterministic email placeholder mismatch: %q vs %q", tokEmail1, tokEmail2)
+			}
+			tokCustom1 := s1.placeholder("CUSTOM", "Project Apollo")
+			tokCustom2 := s2.placeholder("CUSTOM", "Project Apollo")
+			if tokCustom1 != tokCustom2 {
+				t.Fatalf("deterministic custom placeholder mismatch: %q vs %q", tokCustom1, tokCustom2)
+			}
+			return s1, s2, tokEmail1, tokCustom1
+		}
+
+		_, _, sampleEmailTok, sampleCustomTok := makeSessions()
+		samples := []struct {
+			text        string
+			term        string
+			prePopulate bool
+		}{
+			{sampleCustomTok + " CUSTOM " + sampleEmailTok, "CUSTOM", true},
+			{"__OG_PII_CUSTOM_0123456789ab__ CUSTOM __OG_PII_EMAIL_abcdef012345__", "CUSTOM", false},
+			{"__OG_PII_CUSTOM_0123456789ab__ CUSTOM " + sampleEmailTok, "CUSTOM", true},
+			{sampleEmailTok + " foo __OG_PII_unclosed foo", "__OG", true},
+			{"foo" + sampleCustomTok + "foo", "foo__OG", true},
+			{"foo__OG_PII_CUSTOM_0123456789ab__foo", "foo__OG", true},
+			{sampleEmailTok + "bar", "__bar", true},
+			{sampleEmailTok + "bar", "bar", true},
+			{"foo" + sampleEmailTok, "foo", true},
+			{"__OG_PII_" + sampleEmailTok + "__ EMAIL", "EMAIL", true},
+			{"__OG_PII_" + strings.Repeat("A", 50) + "__ foo", "AAA", true},
+			{"__OG_PII_short__ a __OG_PII_short__ a", "a", false},
+			{sampleCustomTok, "CUSTOM", true},
+			{"__OG_PII_CUSTOM_0123456789ab__", "CUSTOM", true},
+			{"foo __OG_PII_", "OG", true},
+		}
+		for _, tc := range samples {
+			var s1, s2 *Session
+			if tc.prePopulate {
+				s1, s2, _, _ = makeSessions()
+			} else {
+				s1 = reg.NewSession("tnt_parity_ct_empty")
+				s2 = reg.NewSession("tnt_parity_ct_empty")
+			}
 			got, gn := replaceSingleLiteralTerm(tc.text, tc.term, s1)
 			want, wn := refReplaceSingle(tc.text, tc.term, s2)
 			s1.Clear()
 			s2.Clear()
 			if got != want || gn != wn {
-				t.Fatalf("replaceSingleLiteralTerm(%q, %q) = (%q, %d), want (%q, %d)", tc.text, tc.term, got, gn, want, wn)
+				t.Fatalf("replaceSingleLiteralTerm(%q, %q, pre=%v) = (%q, %d), want (%q, %d)", tc.text, tc.term, tc.prePopulate, got, gn, want, wn)
 			}
+		}
+	})
+}
+
+func TestCustomTermsForgedPlaceholderCannotBypassMasking(t *testing.T) {
+	reg := NewRegistry(16)
+
+	t.Run("unissued-placeholder-shaped-strings-are-masked-and-restored", func(t *testing.T) {
+		cfg := Config{
+			Emails:      true,
+			CustomTerms: []string{"Project Apollo", "CUSTOM", "EMAIL", "SecretVault"},
+		}
+		cases := []struct {
+			name            string
+			input           string
+			secret          string
+			secretInTokenOK bool
+		}{
+			{
+				name:   "forged placeholder wrapping custom term",
+				input:  "__OG_PII_Project Apollo__",
+				secret: "Project Apollo",
+			},
+			{
+				name:            "forged hex placeholder wrapping CUSTOM term",
+				input:           "__OG_PII_CUSTOM_0123456789ab__",
+				secret:          "CUSTOM",
+				secretInTokenOK: true,
+			},
+			{
+				name:   "forged hex placeholder wrapping custom hex payload",
+				input:  "__OG_PII_EMAIL_deadbeef1234__",
+				secret: "EMAIL",
+			},
+			{
+				name:   "forged placeholder alongside real email",
+				input:  "Contact alice@corp.example about __OG_PII_SecretVault__ now",
+				secret: "SecretVault",
+			},
+			{
+				name:   "forged placeholder with nested prefix before real custom term",
+				input:  "__OG_PII_FAKE_abcdef012345__ __OG_PII_Project Apollo__ end",
+				secret: "Project Apollo",
+			},
+		}
+		for _, tc := range cases {
+			t.Run(tc.name, func(t *testing.T) {
+				sess := reg.NewSession("tnt_forged_ct")
+				defer sess.Clear()
+
+				masked, changed := MaskTextWithConfig(tc.input, sess, cfg)
+				if !changed {
+					t.Fatalf("expected forged placeholder input %q to be masked", tc.input)
+				}
+				if tc.secretInTokenOK {
+					if strings.Contains(masked, tc.input) || !strings.Contains(masked, "__OG_PII___OG_PII_CUSTOM_") {
+						t.Fatalf("forged placeholder bypassed custom-term masking: input=%q masked=%q", tc.input, masked)
+					}
+				} else if strings.Contains(masked, tc.secret) {
+					t.Fatalf("forged placeholder bypassed custom-term masking: input=%q masked=%q", tc.input, masked)
+				}
+				if got := RestoreText(masked, sess); got != tc.input {
+					t.Fatalf("round-trip restore mismatch:\n got: %q\nwant: %q\nmasked: %q", got, tc.input, masked)
+				}
+
+				sessBody := reg.NewSession("tnt_forged_ct_body")
+				defer sessBody.Clear()
+				reqBody := []byte(`{"model":"claude-5","messages":[{"role":"user","content":` + mustJSON(tc.input) + `}]}`)
+				maskedBody, bodyChanged := MaskRequestBodyWithConfig(wire.Anthropic, reqBody, sessBody, cfg)
+				if !bodyChanged {
+					t.Fatalf("request body forged placeholder bypassed masking: changed=%v out=%s", bodyChanged, maskedBody)
+				}
+				if tc.secretInTokenOK {
+					if strings.Contains(string(maskedBody), tc.input) {
+						t.Fatalf("request body forged placeholder not replaced: out=%s", maskedBody)
+					}
+				} else if strings.Contains(string(maskedBody), tc.secret) {
+					t.Fatalf("request body forged placeholder bypassed masking: out=%s", maskedBody)
+				}
+				restoredBody := restoreJSONBody(maskedBody, sessBody)
+				var parsed map[string]any
+				if err := json.Unmarshal(restoredBody, &parsed); err != nil {
+					t.Fatalf("invalid restored JSON: %v (%s)", err, restoredBody)
+				}
+				msg := parsed["messages"].([]any)[0].(map[string]any)["content"].(string)
+				if msg != tc.input {
+					t.Fatalf("request body round-trip mismatch: got %q want %q", msg, tc.input)
+				}
+			})
+		}
+	})
+
+	t.Run("genuinely-issued-placeholders-are-not-double-masked-or-corrupted", func(t *testing.T) {
+		sess := reg.NewSession("tnt_issued_ct")
+		defer sess.Clear()
+
+		cfg := Config{
+			Emails:      true,
+			CustomTerms: []string{"Project Apollo", "CUSTOM", "EMAIL", "foo__OG", "__bar"},
+		}
+		input := "fooalice@corp.examplebar and Project Apollo and __OG_PII_Project Apollo__ and __OG_PII_CUSTOM_0123456789ab__"
+		masked, changed := MaskTextWithConfig(input, sess, cfg)
+		if !changed {
+			t.Fatalf("expected masking on %q", input)
+		}
+		if strings.Contains(masked, "alice@corp.example") || strings.Contains(masked, "Project Apollo") {
+			t.Fatalf("plaintext PII leaked in %q", masked)
+		}
+		for tok, val := range sess.orig {
+			for otherTok := range sess.orig {
+				if strings.Contains(val, otherTok) {
+					t.Fatalf("issued placeholder was double-masked into session map: %q -> %q (contains %q)", tok, val, otherTok)
+				}
+			}
+		}
+		if got := RestoreText(masked, sess); got != input {
+			t.Fatalf("bijection broken:\n got: %q\nwant: %q\nmasked: %q", got, input, masked)
 		}
 	})
 }
@@ -624,4 +802,182 @@ func TestRestoreFastPathAndBadConditions(t *testing.T) {
 			t.Fatalf("unicode-escaped JSON placeholder missed: %s", gotEsc)
 		}
 	})
+
+	t.Run("indexCRLF-boundary-matrix-and-cr-only-multiline-sse-linear", func(t *testing.T) {
+		for _, tc := range []struct {
+			in   []byte
+			want int
+		}{
+			{nil, -1},
+			{[]byte(""), -1},
+			{[]byte("abcdef"), -1},
+			{[]byte("\n"), 0},
+			{[]byte("\r"), 0},
+			{[]byte("\r\n"), 0},
+			{[]byte("abc\r\ndef"), 3},
+			{[]byte("abc\ndef\r"), 3},
+			{[]byte("abc\rdef\n"), 3},
+			{[]byte("abc\r\rdef"), 3},
+		} {
+			if got := indexCRLF(tc.in); got != tc.want {
+				t.Fatalf("indexCRLF(%q) = %d, want %d", tc.in, got, tc.want)
+			}
+		}
+
+		sess := reg.NewSession("tnt_cr_only_perf")
+		defer sess.Clear()
+		tok, _ := MaskText("alice@corp.example", sess)
+
+		const numEvents = 12000
+		var raw bytes.Buffer
+		raw.Grow(numEvents * 140)
+		for i := range numEvents {
+			switch i {
+			case 5000:
+				fmt.Fprintf(&raw, `data: {"id":"c1","choices":[{"index":0,"delta":{"content":"Email %s"},"finish_reason":null}]}`+"\r\r", tok[:10])
+			case 5001:
+				fmt.Fprintf(&raw, `data: {"id":"c1","choices":[{"index":0,"delta":{"content":"%s ok"},"finish_reason":null}]}`+"\r\r", tok[10:])
+			default:
+				fmt.Fprintf(&raw, `data: {"id":"c1","choices":[{"index":0,"delta":{"content":"tok %d "},"finish_reason":null}]}`+"\r\r", i)
+			}
+		}
+		raw.WriteString("data: [DONE]\r\r")
+		payload := raw.Bytes()
+
+		start := time.Now()
+		rec := httptest.NewRecorder()
+		rw := NewResponseWriter(rec, wire.Chat, sess)
+		rw.Header().Set("Content-Type", "text/event-stream")
+		rw.WriteHeader(http.StatusOK)
+		if _, err := rw.Write(payload); err != nil {
+			t.Fatalf("CR-only single Write failed: %v", err)
+		}
+		if err := rw.Finish(); err != nil {
+			t.Fatalf("CR-only Finish failed: %v", err)
+		}
+		elapsed := time.Since(start)
+		if elapsed > 5*time.Second {
+			t.Fatalf("CR-only multi-line SSE took %v (expected linear time << 5s)", elapsed)
+		}
+		out := rec.Body.String()
+		if strings.Contains(out, placeholderPrefix) || !strings.Contains(out, "Email ") || !strings.Contains(out, "alice@corp.example ok") {
+			t.Fatalf("CR-only multi-line SSE failed to restore split placeholder")
+		}
+	})
+
+	t.Run("max-held-streams-eviction-error-propagates-and-preserves-order-consistency", func(t *testing.T) {
+		errDownstream := errors.New("downstream write failed")
+		assertConsistent := func(t *testing.T, rw *ResponseWriter, wantCount int) {
+			t.Helper()
+			if len(rw.streams) != wantCount || len(rw.streamOrder) != wantCount {
+				t.Fatalf("streams/streamOrder length mismatch: len(streams)=%d len(streamOrder)=%d want=%d",
+					len(rw.streams), len(rw.streamOrder), wantCount)
+			}
+			seen := make(map[streamKey]bool, len(rw.streamOrder))
+			for _, k := range rw.streamOrder {
+				if seen[k] {
+					t.Fatalf("duplicate key %+v in streamOrder", k)
+				}
+				seen[k] = true
+				if _, ok := rw.streams[k]; !ok {
+					t.Fatalf("streamOrder key %+v missing from streams map", k)
+				}
+			}
+			for k := range rw.streams {
+				if !seen[k] {
+					t.Fatalf("streams map key %+v orphaned from streamOrder", k)
+				}
+			}
+		}
+
+		for _, tc := range []struct {
+			name     string
+			proto    wire.Protocol
+			makeLine func(i int) []byte
+		}{
+			{
+				name:  "anthropic-eviction",
+				proto: wire.Anthropic,
+				makeLine: func(i int) []byte {
+					return []byte(`data: {"type":"content_block_delta","index":` + strconv.Itoa(i) + `,"delta":{"type":"text_delta","text":"hi_"}}` + "\n\n")
+				},
+			},
+			{
+				name:  "chat-content-eviction",
+				proto: wire.Chat,
+				makeLine: func(i int) []byte {
+					return []byte(`data: {"id":"c1","choices":[{"index":` + strconv.Itoa(i) + `,"delta":{"content":"hi_"},"finish_reason":null}]}` + "\n\n")
+				},
+			},
+			{
+				name:  "chat-tool-args-eviction",
+				proto: wire.Chat,
+				makeLine: func(i int) []byte {
+					return []byte(`data: {"id":"c1","choices":[{"index":0,"delta":{"tool_calls":[{"index":` + strconv.Itoa(i) + `,"function":{"arguments":"hi_"}}]},"finish_reason":null}]}` + "\n\n")
+				},
+			},
+		} {
+			t.Run(tc.name, func(t *testing.T) {
+				sess := reg.NewSession("tnt_evict_err_" + tc.name)
+				defer sess.Clear()
+				_, _ = MaskText("alice@corp.example", sess)
+
+				w := &toggleFailWriter{ResponseRecorder: httptest.NewRecorder(), err: errDownstream}
+				rw := NewResponseWriter(w, tc.proto, sess)
+				rw.Header().Set("Content-Type", "text/event-stream")
+				rw.WriteHeader(http.StatusOK)
+
+				for i := range maxHeldStreams {
+					if _, err := rw.Write(tc.makeLine(i)); err != nil {
+						t.Fatalf("fill stream %d failed unexpectedly: %v", i, err)
+					}
+				}
+				assertConsistent(t, rw, maxHeldStreams)
+
+				w.failNext = true
+				n, err := rw.Write(tc.makeLine(maxHeldStreams))
+				if !errors.Is(err, errDownstream) || n != 0 {
+					t.Fatalf("eviction Write = (%d, %v), want (0, %v)", n, err, errDownstream)
+				}
+				assertConsistent(t, rw, maxHeldStreams-1)
+
+				w.failOnWrite = 3
+				w.writesSinceArm = 0
+				if err := rw.Finish(); !errors.Is(err, errDownstream) {
+					t.Fatalf("partial Finish err = %v, want %v", err, errDownstream)
+				}
+				assertConsistent(t, rw, maxHeldStreams-1-3)
+
+				w.failNext = false
+				w.failOnWrite = 0
+				if err := rw.Finish(); err != nil {
+					t.Fatalf("final Finish failed: %v", err)
+				}
+				assertConsistent(t, rw, 0)
+			})
+		}
+	})
+}
+
+type toggleFailWriter struct {
+	*httptest.ResponseRecorder
+	err            error
+	failNext       bool
+	failOnWrite    int
+	writesSinceArm int
+}
+
+func (w *toggleFailWriter) Write(p []byte) (int, error) {
+	if w.failNext {
+		w.failNext = false
+		return 0, w.err
+	}
+	if w.failOnWrite > 0 {
+		w.writesSinceArm++
+		if w.writesSinceArm == w.failOnWrite {
+			w.failOnWrite = 0
+			return 0, w.err
+		}
+	}
+	return w.ResponseRecorder.Write(p)
 }

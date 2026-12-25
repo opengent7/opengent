@@ -59,20 +59,12 @@ func ssePayloadMayNeedRestore(payload []byte) bool {
 }
 
 func indexCRLF(b []byte) int {
-	nl := bytes.IndexByte(b, '\n')
-	if nl >= 0 && nl < len(b) {
-		if nl > 0 && b[nl-1] == '\r' {
-			if cr := bytes.IndexByte(b[:nl-1], '\r'); cr >= 0 {
-				return cr
-			}
-			return nl - 1
+	for i, c := range b {
+		if c == '\n' || c == '\r' {
+			return i
 		}
-		if cr := bytes.IndexByte(b[:nl], '\r'); cr >= 0 {
-			return cr
-		}
-		return nl
 	}
-	return bytes.IndexByte(b, '\r')
+	return -1
 }
 
 func RestoreText(s string, sess *Session) string {
@@ -543,21 +535,23 @@ func (rw *ResponseWriter) Finish() error {
 	return nil
 }
 
-func (rw *ResponseWriter) getStream(key streamKey) *heldStream {
+func (rw *ResponseWriter) getStream(key streamKey) (*heldStream, error) {
 	if rw.streams == nil {
 		rw.streams = make(map[streamKey]*heldStream, 4)
 	}
 	if hs, ok := rw.streams[key]; ok {
-		return hs
+		return hs, nil
 	}
 	if len(rw.streams) >= maxHeldStreams && len(rw.streamOrder) > 0 {
 		oldest := rw.streamOrder[0]
-		_ = rw.flushHeldDeltas(flushScope{keys: []streamKey{oldest}})
+		if err := rw.flushHeldDeltas(flushScope{keys: []streamKey{oldest}}); err != nil {
+			return nil, err
+		}
 	}
 	hs := &heldStream{rep: streamReplacer{sess: rw.sess}}
 	rw.streams[key] = hs
 	rw.streamOrder = append(rw.streamOrder, key)
-	return hs
+	return hs, nil
 }
 
 func (rw *ResponseWriter) deleteStream(key streamKey) {
@@ -630,7 +624,10 @@ func (rw *ResponseWriter) processSSELine(line []byte) error {
 		_, err := rw.writeDownstream(line)
 		return err
 	}
-	rewritten, handled, scope := rw.rewriteSSEData(payload)
+	rewritten, handled, scope, err := rw.rewriteSSEData(payload)
+	if err != nil {
+		return err
+	}
 	if scope.active() && len(rw.streams) > 0 {
 		if err := rw.flushHeldDeltas(scope); err != nil {
 			return err
@@ -654,13 +651,13 @@ func (rw *ResponseWriter) processSSELine(line []byte) error {
 	}
 	rw.suppressBlank = false
 	out := slices.Concat(sseDataOutPrefix, rewritten, sseLF)
-	_, err := rw.writeDownstream(out)
+	_, err = rw.writeDownstream(out)
 	return err
 }
 
 func (rw *ResponseWriter) flushHeldDeltas(scope flushScope) error {
 	kept := rw.streamOrder[:0]
-	for _, key := range rw.streamOrder {
+	for i, key := range rw.streamOrder {
 		if !scope.matches(key) {
 			kept = append(kept, key)
 			continue
@@ -684,6 +681,7 @@ func (rw *ResponseWriter) flushHeldDeltas(scope flushScope) error {
 		}
 		out := slices.Concat(header, []byte("data: "), b, []byte("\n\n"))
 		if _, err := rw.writeDownstream(out); err != nil {
+			kept = append(kept, rw.streamOrder[i+1:]...)
 			rw.streamOrder = kept
 			return err
 		}
@@ -740,13 +738,17 @@ func (rw *ResponseWriter) emitSyntheticDelta(key streamKey, tmpl []byte, text st
 	return encodeJSON(m)
 }
 
-func (rw *ResponseWriter) pushStreamDelta(key streamKey, payload []byte, delta string) (string, bool) {
+func (rw *ResponseWriter) pushStreamDelta(key streamKey, payload []byte, delta string) (string, bool, error) {
 	hs, exists := rw.streams[key]
 	if !exists && !strings.Contains(delta, placeholderPrefix) && trailingPrefixOverlap(delta, placeholderPrefix) == 0 {
-		return delta, false
+		return delta, false, nil
 	}
 	if hs == nil {
-		hs = rw.getStream(key)
+		var err error
+		hs, err = rw.getStream(key)
+		if err != nil {
+			return "", false, err
+		}
 	}
 	out := hs.rep.push(delta)
 	if hs.rep.hold != "" {
@@ -754,7 +756,7 @@ func (rw *ResponseWriter) pushStreamDelta(key streamKey, payload []byte, delta s
 	} else {
 		rw.deleteStream(key)
 	}
-	return out, out != delta
+	return out, out != delta, nil
 }
 
 func (rw *ResponseWriter) recordTemplate(hs *heldStream, tmpl []byte) {
@@ -764,12 +766,12 @@ func (rw *ResponseWriter) recordTemplate(hs *heldStream, tmpl []byte) {
 	}
 }
 
-func (rw *ResponseWriter) rewriteSSEData(payload []byte) ([]byte, bool, flushScope) {
+func (rw *ResponseWriter) rewriteSSEData(payload []byte) ([]byte, bool, flushScope, error) {
 	dec := json.NewDecoder(bytes.NewReader(payload))
 	dec.UseNumber()
 	var m map[string]any
 	if err := dec.Decode(&m); err != nil || m == nil {
-		return nil, false, flushScope{}
+		return nil, false, flushScope{}, nil
 	}
 	typ, _ := m["type"].(string)
 	switch rw.proto {
@@ -777,12 +779,12 @@ func (rw *ResponseWriter) rewriteSSEData(payload []byte) ([]byte, bool, flushSco
 		switch typ {
 		case "content_block_start":
 			if restored, changed := restoreJSONValues(m, rw.sess); changed {
-				return encodeJSON(restored), true, flushScope{}
+				return encodeJSON(restored), true, flushScope{}, nil
 			}
 		case "content_block_delta":
 			d, ok := m["delta"].(map[string]any)
 			if !ok {
-				return nil, false, flushScope{}
+				return nil, false, flushScope{}, nil
 			}
 			idx := jsonInt(m["index"], 0)
 			dt, _ := d["type"].(string)
@@ -790,37 +792,43 @@ func (rw *ResponseWriter) rewriteSSEData(payload []byte) ([]byte, bool, flushSco
 			case "text_delta":
 				txt, ok := d["text"].(string)
 				if !ok {
-					return nil, false, flushScope{}
+					return nil, false, flushScope{}, nil
 				}
-				out, changed := rw.pushStreamDelta(streamKey{kind: streamText, idx: idx}, payload, txt)
+				out, changed, err := rw.pushStreamDelta(streamKey{kind: streamText, idx: idx}, payload, txt)
+				if err != nil {
+					return nil, false, flushScope{}, err
+				}
 				if !changed {
-					return nil, false, flushScope{}
+					return nil, false, flushScope{}, nil
 				}
 				if out == "" {
-					return nil, true, flushScope{}
+					return nil, true, flushScope{}, nil
 				}
 				d["text"] = out
-				return encodeJSON(m), true, flushScope{}
+				return encodeJSON(m), true, flushScope{}, nil
 			case "input_json_delta":
 				pj, ok := d["partial_json"].(string)
 				if !ok {
-					return nil, false, flushScope{}
+					return nil, false, flushScope{}, nil
 				}
-				out, changed := rw.pushStreamDelta(streamKey{kind: streamArgs, idx: idx}, payload, pj)
+				out, changed, err := rw.pushStreamDelta(streamKey{kind: streamArgs, idx: idx}, payload, pj)
+				if err != nil {
+					return nil, false, flushScope{}, err
+				}
 				if !changed {
-					return nil, false, flushScope{}
+					return nil, false, flushScope{}, nil
 				}
 				if out == "" {
-					return nil, true, flushScope{}
+					return nil, true, flushScope{}, nil
 				}
 				d["partial_json"] = out
-				return encodeJSON(m), true, flushScope{}
+				return encodeJSON(m), true, flushScope{}, nil
 			}
 		case "content_block_stop":
 			idx := jsonInt(m["index"], 0)
-			return nil, false, flushScope{idxs: []int{idx}}
+			return nil, false, flushScope{idxs: []int{idx}}, nil
 		case "message_delta", "message_stop", "error":
-			return nil, false, flushScope{all: true}
+			return nil, false, flushScope{all: true}, nil
 		}
 	case wire.Chat:
 		return rw.rewriteChatSSEData(m)
@@ -829,58 +837,67 @@ func (rw *ResponseWriter) rewriteSSEData(payload []byte) ([]byte, bool, flushSco
 		case "response.output_text.delta":
 			txt, ok := m["delta"].(string)
 			if !ok {
-				return nil, false, flushScope{}
+				return nil, false, flushScope{}, nil
 			}
 			key := streamKey{
 				kind:   streamText,
 				idx:    jsonInt(m["output_index"], 0),
 				subIdx: jsonInt(m["content_index"], 0),
 			}
-			out, changed := rw.pushStreamDelta(key, payload, txt)
+			out, changed, err := rw.pushStreamDelta(key, payload, txt)
+			if err != nil {
+				return nil, false, flushScope{}, err
+			}
 			if !changed {
-				return nil, false, flushScope{}
+				return nil, false, flushScope{}, nil
 			}
 			if out == "" {
-				return nil, true, flushScope{}
+				return nil, true, flushScope{}, nil
 			}
 			m["delta"] = out
-			return encodeJSON(m), true, flushScope{}
+			return encodeJSON(m), true, flushScope{}, nil
 		case "response.function_call_arguments.delta":
 			txt, ok := m["delta"].(string)
 			if !ok {
-				return nil, false, flushScope{}
+				return nil, false, flushScope{}, nil
 			}
 			key := streamKey{
 				kind: streamArgs,
 				idx:  jsonInt(m["output_index"], 0),
 			}
-			out, changed := rw.pushStreamDelta(key, payload, txt)
+			out, changed, err := rw.pushStreamDelta(key, payload, txt)
+			if err != nil {
+				return nil, false, flushScope{}, err
+			}
 			if !changed {
-				return nil, false, flushScope{}
+				return nil, false, flushScope{}, nil
 			}
 			if out == "" {
-				return nil, true, flushScope{}
+				return nil, true, flushScope{}, nil
 			}
 			m["delta"] = out
-			return encodeJSON(m), true, flushScope{}
+			return encodeJSON(m), true, flushScope{}, nil
 		case "response.custom_tool_call_input.delta":
 			txt, ok := m["delta"].(string)
 			if !ok {
-				return nil, false, flushScope{}
+				return nil, false, flushScope{}, nil
 			}
 			key := streamKey{
 				kind: streamCustomArgs,
 				idx:  jsonInt(m["output_index"], 0),
 			}
-			out, changed := rw.pushStreamDelta(key, payload, txt)
+			out, changed, err := rw.pushStreamDelta(key, payload, txt)
+			if err != nil {
+				return nil, false, flushScope{}, err
+			}
 			if !changed {
-				return nil, false, flushScope{}
+				return nil, false, flushScope{}, nil
 			}
 			if out == "" {
-				return nil, true, flushScope{}
+				return nil, true, flushScope{}, nil
 			}
 			m["delta"] = out
-			return encodeJSON(m), true, flushScope{}
+			return encodeJSON(m), true, flushScope{}, nil
 		case "response.output_text.done", "response.content_part.done":
 			scope := flushScope{keys: []streamKey{{
 				kind:   streamText,
@@ -888,44 +905,44 @@ func (rw *ResponseWriter) rewriteSSEData(payload []byte) ([]byte, bool, flushSco
 				subIdx: jsonInt(m["content_index"], 0),
 			}}}
 			if restored, changed := restoreJSONValues(m, rw.sess); changed {
-				return encodeJSON(restored), true, scope
+				return encodeJSON(restored), true, scope, nil
 			}
-			return nil, false, scope
+			return nil, false, scope, nil
 		case "response.function_call_arguments.done":
 			scope := flushScope{keys: []streamKey{{
 				kind: streamArgs,
 				idx:  jsonInt(m["output_index"], 0),
 			}}}
 			if restored, changed := restoreJSONValues(m, rw.sess); changed {
-				return encodeJSON(restored), true, scope
+				return encodeJSON(restored), true, scope, nil
 			}
-			return nil, false, scope
+			return nil, false, scope, nil
 		case "response.custom_tool_call_input.done":
 			scope := flushScope{keys: []streamKey{{
 				kind: streamCustomArgs,
 				idx:  jsonInt(m["output_index"], 0),
 			}}}
 			if restored, changed := restoreJSONValues(m, rw.sess); changed {
-				return encodeJSON(restored), true, scope
+				return encodeJSON(restored), true, scope, nil
 			}
-			return nil, false, scope
+			return nil, false, scope, nil
 		case "response.output_item.done":
 			scope := flushScope{idxs: []int{jsonInt(m["output_index"], 0)}}
 			if restored, changed := restoreJSONValues(m, rw.sess); changed {
-				return encodeJSON(restored), true, scope
+				return encodeJSON(restored), true, scope, nil
 			}
-			return nil, false, scope
+			return nil, false, scope, nil
 		case "response.completed", "response.incomplete", "response.failed":
 			scope := flushScope{all: true}
 			if restored, changed := restoreJSONValues(m, rw.sess); changed {
-				return encodeJSON(restored), true, scope
+				return encodeJSON(restored), true, scope, nil
 			}
-			return nil, false, scope
+			return nil, false, scope, nil
 		}
 	case wire.Gemini:
 		cands, ok := m["candidates"].([]any)
 		if !ok || len(cands) == 0 {
-			return nil, false, flushScope{}
+			return nil, false, flushScope{}, nil
 		}
 		changed := false
 		var scope flushScope
@@ -958,7 +975,10 @@ func (rw *ResponseWriter) rewriteSSEData(payload []byte) ([]byte, bool, flushSco
 					continue
 				}
 				if txt, ok := part["text"].(string); ok && txt != "" {
-					out, chg := rw.pushStreamDelta(streamKey{kind: streamText, idx: candIdx}, payload, txt)
+					out, chg, err := rw.pushStreamDelta(streamKey{kind: streamText, idx: candIdx}, payload, txt)
+					if err != nil {
+						return nil, false, flushScope{}, err
+					}
 					if chg {
 						changed = true
 					}
@@ -982,17 +1002,17 @@ func (rw *ResponseWriter) rewriteSSEData(payload []byte) ([]byte, bool, flushSco
 			content["parts"] = kept
 		}
 		if changed {
-			return encodeJSON(m), true, scope
+			return encodeJSON(m), true, scope, nil
 		}
-		return nil, false, scope
+		return nil, false, scope, nil
 	}
-	return nil, false, flushScope{}
+	return nil, false, flushScope{}, nil
 }
 
-func (rw *ResponseWriter) rewriteChatSSEData(m map[string]any) ([]byte, bool, flushScope) {
+func (rw *ResponseWriter) rewriteChatSSEData(m map[string]any) ([]byte, bool, flushScope, error) {
 	chs, ok := m["choices"].([]any)
 	if !ok || len(chs) == 0 {
-		return nil, false, flushScope{}
+		return nil, false, flushScope{}, nil
 	}
 	changed := false
 	allSuppressed := true
@@ -1028,7 +1048,11 @@ func (rw *ResponseWriter) rewriteChatSSEData(m map[string]any) ([]byte, bool, fl
 					out := txt
 					if exists || strings.Contains(txt, placeholderPrefix) || trailingPrefixOverlap(txt, placeholderPrefix) > 0 {
 						if hs == nil {
-							hs = rw.getStream(key)
+							var err error
+							hs, err = rw.getStream(key)
+							if err != nil {
+								return nil, false, flushScope{}, err
+							}
 						}
 						out = hs.rep.push(txt)
 						if choiceTerminal {
@@ -1085,7 +1109,11 @@ func (rw *ResponseWriter) rewriteChatSSEData(m map[string]any) ([]byte, bool, fl
 								out := args
 								if exists || strings.Contains(args, placeholderPrefix) || trailingPrefixOverlap(args, placeholderPrefix) > 0 {
 									if hs == nil {
-										hs = rw.getStream(key)
+										var err error
+										hs, err = rw.getStream(key)
+										if err != nil {
+											return nil, false, flushScope{}, err
+										}
 									}
 									out = hs.rep.push(args)
 									if choiceTerminal {
@@ -1122,12 +1150,12 @@ func (rw *ResponseWriter) rewriteChatSSEData(m map[string]any) ([]byte, bool, fl
 	}
 	scope := flushScope{idxs: flushIdxs}
 	if !changed {
-		return nil, false, scope
+		return nil, false, scope, nil
 	}
 	if allSuppressed && !scope.active() {
-		return nil, true, scope
+		return nil, true, scope, nil
 	}
-	return encodeJSON(m), true, scope
+	return encodeJSON(m), true, scope, nil
 }
 
 func chatSyntheticTemplate(m map[string]any, kind streamKind, choiceIdx, subIdx int) []byte {

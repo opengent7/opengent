@@ -239,11 +239,17 @@ func scanRawBodyForCompiledConfig(b []byte, cc *compiledConfig) bool {
 }
 
 func replaceSingleLiteralTerm(s, term string, sess *Session) (string, int) {
+	if s == "" || term == "" {
+		return s, 0
+	}
 	first := strings.Index(s, term)
 	if first < 0 {
 		return s, 0
 	}
-	nextP := strings.Index(s, placeholderPrefix)
+	nextP := -1
+	if sess.HasReplacements() {
+		nextP = strings.Index(s, placeholderPrefix)
+	}
 	if nextP < 0 {
 		var b strings.Builder
 		b.Grow(len(s) + 32)
@@ -275,28 +281,33 @@ func replaceSingleLiteralTerm(s, term string, sess *Session) (string, int) {
 			break
 		}
 		tPos := i + tRel
+		tEnd := tPos + len(term)
 		skipped := false
-		for nextP >= 0 && nextP <= tPos {
+		for nextP >= 0 && nextP < tEnd {
 			start := nextP + len(placeholderPrefix)
-			winEnd := min(len(s), start+maxPlaceholderLen+len(placeholderSuffix))
-			if end := strings.Index(s[start:winEnd], placeholderSuffix); end >= 0 && end < maxPlaceholderLen {
-				endIdx := start + end + len(placeholderSuffix)
-				if endIdx > tPos {
-					i = endIdx
-					if rel := strings.Index(s[i:], placeholderPrefix); rel >= 0 {
-						nextP = i + rel
-					} else {
-						nextP = -1
+			winEnd := min(len(s), nextP+maxPlaceholderLen)
+			if start < winEnd {
+				if end := strings.Index(s[start:winEnd], placeholderSuffix); end >= 0 {
+					endIdx := start + end + len(placeholderSuffix)
+					if sess.hasPlaceholder(s[nextP:endIdx]) {
+						if endIdx > tPos {
+							i = endIdx
+							if rel := strings.Index(s[i:], placeholderPrefix); rel >= 0 {
+								nextP = i + rel
+							} else {
+								nextP = -1
+							}
+							skipped = true
+							break
+						}
+						if rel := strings.Index(s[endIdx:], placeholderPrefix); rel >= 0 {
+							nextP = endIdx + rel
+						} else {
+							nextP = -1
+						}
+						continue
 					}
-					skipped = true
-					break
 				}
-				if rel := strings.Index(s[endIdx:], placeholderPrefix); rel >= 0 {
-					nextP = endIdx + rel
-				} else {
-					nextP = -1
-				}
-				continue
 			}
 			if rel := strings.Index(s[nextP+1:], placeholderPrefix); rel >= 0 {
 				nextP = nextP + 1 + rel
@@ -312,7 +323,7 @@ func replaceSingleLiteralTerm(s, term string, sess *Session) (string, int) {
 		}
 		b.WriteString(s[written:tPos])
 		b.WriteString(sess.placeholder("CUSTOM", term))
-		i = tPos + len(term)
+		i = tEnd
 		written = i
 		replaced++
 		if nextP >= 0 && nextP < i {

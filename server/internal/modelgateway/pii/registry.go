@@ -174,3 +174,11 @@ func (s *Session) lookup(token string) (string, bool) {
 	v, ok := s.orig[token]
 	return v, ok
 }
+
+func (s *Session) hasPlaceholder(token string) bool {
+	if s == nil || len(s.orig) == 0 {
+		return false
+	}
+	_, ok := s.orig[token]
+	return ok
+}
