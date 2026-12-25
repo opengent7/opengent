@@ -9,7 +9,6 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
-	"io"
 	"log/slog"
 	"net"
 	"net/http"
@@ -56,9 +55,7 @@ type Route struct {
 	Run              RunGeneration
 	TunnelGeneration string
 	RefreshCookie    bool
-	authorizedAt     time.Time
 	hasTunnelGen     bool
-	monitored        bool
 }
 
 type Credentials struct {
@@ -181,6 +178,16 @@ func NewInstanceProxy(o InstanceOptions) http.Handler {
 		cookies:     cookieCodec{key: o.CookieKey},
 	}
 	p.lastSweepNano.Store(time.Now().UnixNano())
+	p.monitor = streamMonitor{
+		interval:   o.WebSocketReauthorizeInterval,
+		authorizer: o.Authorizer,
+		streams:    o.Streams,
+		logger:     o.Logger,
+		logMsg:     "closing unauthorized instance stream",
+		onSuccess: func(route Route) {
+			p.touch(route, true)
+		},
+	}
 	p.proxy = &httputil.ReverseProxy{
 		Rewrite:        p.rewrite,
 		Transport:      roundTripperFunc(p.roundTrip),
@@ -188,6 +195,12 @@ func NewInstanceProxy(o InstanceOptions) http.Handler {
 		BufferPool:     sharedProxyBufferPool,
 		ModifyResponse: p.modifyResponse,
 		ErrorHandler: func(w http.ResponseWriter, r *http.Request, err error) {
+			var revoked *streamRevokedError
+			if errors.As(context.Cause(r.Context()), &revoked) {
+				p.corsHeaders(w.Header(), r.Header.Get("Origin"))
+				p.writeError(w, r.WithContext(context.WithoutCancel(r.Context())), errs.From(revoked.err))
+				return
+			}
 			if r.Context().Err() != nil {
 				return
 			}
@@ -273,6 +286,7 @@ type instanceProxy struct {
 	poolsByInst   map[string]map[transportGenKey]*instanceTransportPool
 	lastSweepNano atomic.Int64
 	certCache     atomic.Pointer[cachedClientCert]
+	monitor       streamMonitor
 }
 
 const sessionPath = "/_og/session"
@@ -340,13 +354,12 @@ func (p *instanceProxy) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		p.writeError(w, r, errs.New(errs.CodeUnauthenticated, "instance authorization changed"))
 		return
 	}
-	route.authorizedAt = time.Now()
 	route.TunnelGeneration = streamGeneration(p.o.Streams, route)
 	route.hasTunnelGen = true
 	p.touch(route, false)
-	proxyCtx := r.Context()
-	wsUpgrade := isWebSocketUpgrade(r)
-	if wsUpgrade {
+	proxyCtx, cancelCause := context.WithCancelCause(r.Context())
+	defer cancelCause(nil)
+	if isWebSocketUpgrade(r) {
 		release, ok := p.acquireWebSocket(id)
 		if !ok {
 			p.writeError(w, r, errs.New(errs.CodeRateLimited, "too many connections to this instance").
@@ -356,13 +369,7 @@ func (p *instanceProxy) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		defer release()
 		defer p.touch(route, true)
 	}
-	if wsUpgrade || isEventStreamRequest(r) {
-		var cancel context.CancelFunc
-		proxyCtx, cancel = context.WithCancel(proxyCtx)
-		defer cancel()
-		route.monitored = true
-		go p.monitorWebSocket(proxyCtx, cancel, route)
-	}
+	defer p.monitor.register(proxyCtx, cancelCause, route)()
 	clearInstanceCORSHeaders(w.Header())
 	w.Header().Del("Vary")
 	p.proxy.ServeHTTP(w, r.WithContext(context.WithValue(proxyCtx, routeKey{}, route)))
@@ -703,38 +710,6 @@ func stripCookie(h http.Header, name string) {
 	}
 }
 
-func isEventStreamHeader(v string) bool {
-	if len(v) < len("text/event-stream") {
-		return false
-	}
-	const needle = "text/event-stream"
-	for i := 0; i <= len(v)-len(needle); i++ {
-		if strings.EqualFold(v[i:i+len(needle)], needle) {
-			return true
-		}
-	}
-	return false
-}
-
-func isEventStreamRequest(r *http.Request) bool {
-	for _, v := range r.Header.Values("Accept") {
-		if isEventStreamHeader(v) {
-			return true
-		}
-	}
-	return false
-}
-
-type monitoredReadCloser struct {
-	io.ReadCloser
-	stop context.CancelFunc
-}
-
-func (m *monitoredReadCloser) Close() error {
-	m.stop()
-	return m.ReadCloser.Close()
-}
-
 func (p *instanceProxy) InvalidateInstance(instanceID string) {
 	if instanceID == "" {
 		return
@@ -1012,13 +987,6 @@ func (p *instanceProxy) roundTrip(req *http.Request) (*http.Response, error) {
 
 var errTransportGenerationInvalidated = errors.New("instance transport generation invalidated")
 
-func (p *instanceProxy) dialRecheckThreshold() time.Duration {
-	if p.o.WebSocketReauthorizeInterval > 0 && p.o.WebSocketReauthorizeInterval < time.Second {
-		return p.o.WebSocketReauthorizeInterval
-	}
-	return time.Second
-}
-
 func (p *instanceProxy) dialWithPool(ctx context.Context, pool *instanceTransportPool, _, _ string) (net.Conn, error) {
 	route, ok := ctx.Value(routeKey{}).(Route)
 	if !ok {
@@ -1061,7 +1029,7 @@ func (p *instanceProxy) dialWithPool(ctx context.Context, pool *instanceTranspor
 		_ = tc.Close()
 		return nil, errTransportGenerationInvalidated
 	}
-	if p.o.Authorizer != nil && (route.authorizedAt.IsZero() || time.Since(route.authorizedAt) >= p.dialRecheckThreshold()) {
+	if p.o.Authorizer != nil {
 		if err := recheckRoute(octx, p.o.Authorizer, p.o.Streams, route); err != nil {
 			_ = tc.Close()
 			return nil, err
@@ -1080,23 +1048,12 @@ func (p *instanceProxy) modifyResponse(resp *http.Response) error {
 	stripGatewayCookie(resp.Header)
 	if resp.Request != nil {
 		ctx := resp.Request.Context()
-		if route, ok := ctx.Value(routeKey{}).(Route); ok {
-			if route.RefreshCookie && resp.StatusCode < http.StatusBadRequest {
-				if err := recheckRoute(ctx, p.o.Authorizer, p.o.Streams, route); err != nil {
-					return err
-				}
-				if err := p.sessionCookie(resp.Header, route); err != nil {
-					return err
-				}
+		if route, ok := ctx.Value(routeKey{}).(Route); ok && route.RefreshCookie && resp.StatusCode < http.StatusBadRequest {
+			if err := recheckRoute(ctx, p.o.Authorizer, p.o.Streams, route); err != nil {
+				return err
 			}
-			if !route.monitored && p.o.Authorizer != nil && resp.Body != nil && isEventStreamHeader(resp.Header.Get("Content-Type")) {
-				mctx, stop := context.WithCancel(ctx)
-				body := resp.Body
-				go p.monitorWebSocket(mctx, func() {
-					stop()
-					_ = body.Close()
-				}, route)
-				resp.Body = &monitoredReadCloser{ReadCloser: body, stop: stop}
+			if err := p.sessionCookie(resp.Header, route); err != nil {
+				return err
 			}
 		}
 	}

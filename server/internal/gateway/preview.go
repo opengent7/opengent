@@ -63,6 +63,7 @@ type previewProxy struct {
 	errs    *instanceProxy
 	mu      sync.Mutex
 	ws      map[string]int
+	monitor streamMonitor
 }
 
 func NewPreviewProxy(o PreviewOptions) http.Handler {
@@ -85,6 +86,13 @@ func NewPreviewProxy(o PreviewOptions) http.Handler {
 		o: o, cookies: cookieCodec{key: o.CookieKey},
 		errs: &instanceProxy{o: InstanceOptions{Logger: o.Logger, Translator: o.Translator}},
 		ws:   map[string]int{},
+		monitor: streamMonitor{
+			interval:   o.WebSocketReauthorizeInterval,
+			authorizer: o.Authorizer,
+			streams:    o.Streams,
+			logger:     o.Logger,
+			logMsg:     "closing unauthorized preview stream",
+		},
 	}
 	p.proxy = &httputil.ReverseProxy{
 		Rewrite: p.rewrite,
@@ -98,23 +106,12 @@ func NewPreviewProxy(o PreviewOptions) http.Handler {
 			stripGatewayCookie(resp.Header)
 			if resp.Request != nil {
 				ctx := resp.Request.Context()
-				if route, ok := ctx.Value(previewRouteKey{}).(previewRoute); ok {
-					if route.RefreshCookie && resp.StatusCode < http.StatusBadRequest {
-						if err := recheckRoute(ctx, p.o.Authorizer, p.o.Streams, route.Route); err != nil {
-							return err
-						}
-						if err := p.sessionCookie(resp.Header, route.Route, route.port); err != nil {
-							return err
-						}
+				if route, ok := ctx.Value(previewRouteKey{}).(previewRoute); ok && route.RefreshCookie && resp.StatusCode < http.StatusBadRequest {
+					if err := recheckRoute(ctx, p.o.Authorizer, p.o.Streams, route.Route); err != nil {
+						return err
 					}
-					if !route.monitored && p.o.Authorizer != nil && resp.Body != nil && isEventStreamHeader(resp.Header.Get("Content-Type")) {
-						mctx, stop := context.WithCancel(ctx)
-						body := resp.Body
-						go p.monitorWebSocket(mctx, func() {
-							stop()
-							_ = body.Close()
-						}, route.Route)
-						resp.Body = &monitoredReadCloser{ReadCloser: body, stop: stop}
+					if err := p.sessionCookie(resp.Header, route.Route, route.port); err != nil {
+						return err
 					}
 				}
 			}
@@ -125,6 +122,11 @@ func NewPreviewProxy(o PreviewOptions) http.Handler {
 			return nil
 		},
 		ErrorHandler: func(w http.ResponseWriter, r *http.Request, err error) {
+			var revoked *streamRevokedError
+			if errors.As(context.Cause(r.Context()), &revoked) {
+				p.errs.writeError(w, r.WithContext(context.WithoutCancel(r.Context())), errs.From(revoked.err))
+				return
+			}
 			if r.Context().Err() != nil {
 				return
 			}
@@ -192,12 +194,10 @@ func (p *previewProxy) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		p.errs.writeError(w, r, errs.New(errs.CodeUnauthenticated, "instance authorization changed"))
 		return
 	}
-	route.authorizedAt = time.Now()
 	route.TunnelGeneration = streamGeneration(p.o.Streams, route)
-	route.hasTunnelGen = true
-	ctx := r.Context()
-	wsUpgrade := isWebSocketUpgrade(r)
-	if wsUpgrade {
+	ctx, cancelCause := context.WithCancelCause(r.Context())
+	defer cancelCause(nil)
+	if isWebSocketUpgrade(r) {
 		release, ok := p.acquireWebSocket(id)
 		if !ok {
 			p.errs.writeError(w, r, errs.New(errs.CodeRateLimited, "too many connections to this instance").
@@ -206,13 +206,7 @@ func (p *previewProxy) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		}
 		defer release()
 	}
-	if wsUpgrade || isEventStreamRequest(r) {
-		var cancel context.CancelFunc
-		ctx, cancel = context.WithCancel(ctx)
-		defer cancel()
-		route.monitored = true
-		go p.monitorWebSocket(ctx, cancel, route)
-	}
+	defer p.monitor.register(ctx, cancelCause, route)()
 	p.proxy.ServeHTTP(w, r.WithContext(context.WithValue(ctx, previewRouteKey{}, previewRoute{Route: route, port: port})))
 }
 
@@ -231,28 +225,6 @@ func (p *previewProxy) acquireWebSocket(id string) (func(), bool) {
 		}
 		p.mu.Unlock()
 	}, true
-}
-
-func (p *previewProxy) monitorWebSocket(ctx context.Context, cancel context.CancelFunc, route Route) {
-	ticker := time.NewTicker(p.o.WebSocketReauthorizeInterval)
-	defer ticker.Stop()
-	for {
-		select {
-		case <-ctx.Done():
-			return
-		case <-ticker.C:
-			err := recheckRoute(ctx, p.o.Authorizer, p.o.Streams, route)
-			if err != nil {
-				if ctx.Err() != nil {
-					return
-				}
-				p.o.Logger.WarnContext(ctx, "closing unauthorized preview stream", "instance_id", route.InstanceID,
-					"user_id", route.UserID, "code", errs.From(err).Code)
-				cancel()
-				return
-			}
-		}
-	}
 }
 
 func owner(route Route, err error) (Route, error) {
@@ -442,7 +414,7 @@ func (p *previewProxy) dial(ctx context.Context, _, _ string) (net.Conn, error) 
 		_ = tc.Close()
 		return nil, fmt.Errorf("the instance runtime does not support port previews; upgrade the instance")
 	}
-	if p.o.Authorizer != nil && (route.authorizedAt.IsZero() || time.Since(route.authorizedAt) >= min(time.Second, p.o.WebSocketReauthorizeInterval)) {
+	if p.o.Authorizer != nil {
 		if err := recheckRoute(octx, p.o.Authorizer, p.o.Streams, route.Route); err != nil {
 			_ = tc.Close()
 			return nil, err

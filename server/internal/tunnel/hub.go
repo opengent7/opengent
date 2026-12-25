@@ -199,10 +199,7 @@ func (h *Hub) StreamGeneration(nodeID string) string {
 	h.mu.RLock()
 	s := h.sessions[nodeID]
 	h.mu.RUnlock()
-	if s == nil {
-		return ""
-	}
-	if s.instance && !h.checkInstanceStreamGeneration(s) {
+	if s == nil || h.checkInstanceSession(context.Background(), s, false) != nil {
 		return ""
 	}
 	return s.gen

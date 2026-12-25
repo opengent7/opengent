@@ -173,6 +173,7 @@ func (p *CredentialProxy) runRevocationLoop(loopCtx context.Context, stopCh <-ch
 }
 
 func (p *CredentialProxy) dispatchRevocationTick(loopCtx context.Context) {
+	deadline := time.Now().Add(credentialRecheckInterval)
 	p.watchMu.RLock()
 	if p.closed || len(p.watches) == 0 {
 		p.watchMu.RUnlock()
@@ -190,7 +191,7 @@ func (p *CredentialProxy) dispatchRevocationTick(loopCtx context.Context) {
 	}
 
 	if batchResolver, ok := p.Resolver.(BatchCredentialCallerResolver); ok && len(due) > 1 {
-		go p.recheckCredentialBatches(loopCtx, batchResolver, due)
+		p.dispatchCredentialBatches(loopCtx, batchResolver, due, deadline)
 		return
 	}
 
@@ -204,36 +205,50 @@ func (p *CredentialProxy) dispatchRevocationTick(loopCtx context.Context) {
 					return
 				}
 				item := due[i]
-				p.recheckSingleCredential(item.id, item.watch)
+				p.recheckSingleCredential(item.id, item.watch, deadline)
 			}
 		}()
 	}
 }
 
-func (p *CredentialProxy) recheckSingleCredential(id credentialIdentity, watch *credentialWatch) {
+func (p *CredentialProxy) recheckSingleCredential(id credentialIdentity, watch *credentialWatch, deadline time.Time) {
 	defer watch.inFlight.Store(false)
 	lifetime := watch.ctx()
 	if lifetime.Err() != nil {
 		return
 	}
-	ctx, cancel := context.WithTimeout(lifetime, credentialRecheckInterval)
-	_, err := p.Resolver.ResolveCaller(ctx, id.instanceID, id.serial)
+	ctx, cancel := context.WithDeadline(lifetime, deadline)
+	var err error
+	if ctx.Err() == nil {
+		_, err = p.Resolver.ResolveCaller(ctx, id.instanceID, id.serial)
+	}
 	valid := err == nil && ctx.Err() == nil
 	cancel()
-	if !valid {
+	if !valid && lifetime.Err() == nil {
 		p.revokeWatch(id, watch)
 	}
 }
 
-func (p *CredentialProxy) recheckCredentialBatches(loopCtx context.Context, resolver BatchCredentialCallerResolver, due []dueCredentialWatch) {
-	for start := 0; start < len(due); start += credentialRecheckBatchSize {
-		end := min(start+credentialRecheckBatchSize, len(due))
-		chunk := due[start:end]
-		p.recheckCredentialChunk(loopCtx, resolver, chunk)
+func (p *CredentialProxy) dispatchCredentialBatches(loopCtx context.Context, resolver BatchCredentialCallerResolver, due []dueCredentialWatch, deadline time.Time) {
+	numChunks := (len(due) + credentialRecheckBatchSize - 1) / credentialRecheckBatchSize
+	workers := min(numChunks, credentialRecheckMaxConcurrency)
+	var nextChunk atomic.Int64
+	for range workers {
+		go func() {
+			for {
+				c := int(nextChunk.Add(1) - 1)
+				if c >= numChunks {
+					return
+				}
+				start := c * credentialRecheckBatchSize
+				end := min(start+credentialRecheckBatchSize, len(due))
+				p.recheckCredentialChunk(loopCtx, resolver, due[start:end], deadline)
+			}
+		}()
 	}
 }
 
-func (p *CredentialProxy) recheckCredentialChunk(loopCtx context.Context, resolver BatchCredentialCallerResolver, chunk []dueCredentialWatch) {
+func (p *CredentialProxy) recheckCredentialChunk(loopCtx context.Context, resolver BatchCredentialCallerResolver, chunk []dueCredentialWatch, deadline time.Time) {
 	defer func() {
 		for _, item := range chunk {
 			item.watch.inFlight.Store(false)
@@ -254,11 +269,20 @@ func (p *CredentialProxy) recheckCredentialChunk(loopCtx context.Context, resolv
 	if len(active) == 0 {
 		return
 	}
-	ctx, cancel := context.WithTimeout(loopCtx, credentialRecheckInterval)
-	results, err := resolver.ResolveCallers(ctx, callers)
+	ctx, cancel := context.WithDeadline(loopCtx, deadline)
+	var (
+		results map[CredentialCaller]bool
+		err     error
+	)
+	if ctx.Err() == nil {
+		results, err = resolver.ResolveCallers(ctx, callers)
+	}
 	timedOut := ctx.Err() != nil
 	cancel()
 	for i, item := range active {
+		if item.watch.ctx().Err() != nil {
+			continue
+		}
 		if err != nil || timedOut || !results[callers[i]] {
 			p.revokeWatch(item.id, item.watch)
 		}

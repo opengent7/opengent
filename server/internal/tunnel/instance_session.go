@@ -76,42 +76,6 @@ func (h *Hub) releaseInstance(ctx context.Context, id string) {
 	}
 }
 
-func (h *Hub) checkInstanceStreamGeneration(s *session) bool {
-	select {
-	case <-s.done:
-		return false
-	default:
-	}
-	if s.replacement.Load() != nil {
-		return false
-	}
-	if !s.certExpiresAt.IsZero() && !time.Now().Before(s.certExpiresAt) {
-		s.cancel()
-		return false
-	}
-	if h.tracksOwners() {
-		checkCtx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
-		err := h.checkInstanceOwner(checkCtx, s, false)
-		cancel()
-		if err != nil {
-			s.cancel()
-			return false
-		}
-	}
-	h.mu.RLock()
-	current := h.sessions[s.nodeID] == s
-	h.mu.RUnlock()
-	if !current || s.replacement.Load() != nil {
-		return false
-	}
-	select {
-	case <-s.done:
-		return false
-	default:
-		return true
-	}
-}
-
 func (h *Hub) checkInstanceSession(ctx context.Context, s *session, keepAlive bool) error {
 	if !s.instance {
 		return nil
@@ -123,6 +87,12 @@ func (h *Hub) checkInstanceSession(ctx context.Context, s *session, keepAlive bo
 	}
 	replacement := s.replacement.Load()
 	if replacement != nil && !keepAlive {
+		return errInstanceSessionStale
+	}
+	if !s.certExpiresAt.IsZero() && !time.Now().Before(s.certExpiresAt) {
+		if ctx.Err() == nil {
+			s.cancel()
+		}
 		return errInstanceSessionStale
 	}
 	checkCtx, cancel := context.WithTimeout(ctx, 2*time.Second)
