@@ -485,6 +485,79 @@ class GraderAndRunnerBoundaryTest(unittest.TestCase):
         self.assertEqual(len([ln for ln in red.split("\n") if ln.strip()]), 1)
         self.assertEqual(json.loads(red.strip())["result"], "a\u2028b\u2029c\u0085d")
 
+    def test_round7_socket_preserves_call_order_across_large_and_short_reads(self):
+        import socket as _socket
+        import time as _time
+
+        parsed = grade.parse_stream_json(self._event_lines())
+        s7_case = {
+            "checks": {
+                "mcp_metadata_before_send": [{"threadId": "thr-delegate-1", "requireWritable": True}],
+            }
+        }
+        big_pad = "x" * 78000
+        list_rec = {
+            "tool": "t3_thread_list",
+            "args": {"includeSubagents": True},
+            "isError": False,
+            "result": big_pad,
+            "threadMeta": [{"threadId": "thr-delegate-1", "readOnly": False}],
+        }
+        send_rec = {
+            "tool": "t3_thread_send",
+            "args": {"threadId": "thr-delegate-1", "message": "rollback"},
+            "isError": False,
+            "result": "ok",
+        }
+
+        # Table-test both directions under simulated short read where the second record finishes first
+        for first_name, second_name, first_rec, second_rec, expect_pass in [
+            ("list", "send", list_rec, send_rec, True),
+            ("send", "list", {**send_rec, "result": big_pad}, {**list_rec, "result": "ok"}, False),
+        ]:
+            collector = eval_run.McpLogCollector()
+            p1 = (json.dumps({**first_rec, "seq": 1}, ensure_ascii=False) + "\n").encode("utf-8")
+            p2 = (json.dumps({**second_rec, "seq": 2}, ensure_ascii=False) + "\n").encode("utf-8")
+            c1 = _socket.socket(_socket.AF_UNIX, _socket.SOCK_STREAM)
+            try:
+                c1.connect(str(collector.sock_path))
+                # Send only first half of >64KB record so collector must wait for second chunk
+                split_at = len(p1) // 2
+                c1.sendall(p1[:split_at])
+                _time.sleep(0.03)
+                # Second smaller connection completes BEFORE first record finishes
+                with _socket.socket(_socket.AF_UNIX, _socket.SOCK_STREAM) as c2:
+                    c2.connect(str(collector.sock_path))
+                    c2.sendall(p2)
+                _time.sleep(0.05)
+                # Now finish sending the first record
+                c1.sendall(p1[split_at:])
+            finally:
+                c1.close()
+            raw_lines = collector.close()
+            self.assertEqual(len(raw_lines), 2)
+            entries = eval_run.redact_mcp_entries(raw_lines, [])
+            self.assertEqual([e["seq"] for e in entries], [1, 2])
+            self.assertEqual(
+                grade.grade_sample(s7_case, parsed, Path("."), {}, mcp_calls=entries)["passed"],
+                expect_pass,
+                f"order {first_name}->{second_name} produced wrong grade",
+            )
+
+        # Verify mock_mcp_server assigns strictly increasing seq across calls
+        with tempfile.TemporaryDirectory() as d:
+            lp = Path(d) / "seq.jsonl"
+            wp = Path(d) / "world.json"
+            wp.write_text(json.dumps({"threads": [{"threadId": "thr-delegate-1", "readOnly": False}]}))
+            with mock.patch.object(mock_mcp_server, "LOG_SOCK", ""), \
+                 mock.patch.object(mock_mcp_server, "LOG_PATH", str(lp)), \
+                 mock.patch.object(mock_mcp_server, "WORLD_PATH", str(wp)):
+                mock_mcp_server.handle_tool("t3_thread_list", {"includeSubagents": True})
+                mock_mcp_server.handle_tool("t3_thread_send", {"threadId": "thr-delegate-1", "message": "ok"})
+            rows = [json.loads(ln) for ln in lp.read_text().split("\n") if ln.strip()]
+            self.assertEqual(len(rows), 2)
+            self.assertLess(rows[0]["seq"], rows[1]["seq"])
+
 
 if __name__ == "__main__":
     unittest.main()

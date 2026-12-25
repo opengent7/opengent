@@ -341,9 +341,13 @@ class McpLogCollector:
 
 
 def redact_mcp_entries(raw_lines: Sequence[str], extra_secrets: Sequence[str]) -> List[Dict[str, Any]]:
-    """B1: redact FULL untruncated JSON fields with exact secrets BEFORE regexes and truncation."""
-    out: List[Dict[str, Any]] = []
-    for raw in raw_lines:
+    """B1: redact FULL untruncated JSON fields with exact secrets BEFORE regexes and truncation.
+
+    Restores true MCP call order via monotonic integer `seq` when present so multi-chunk
+    or short-read socket records cannot reorder past smaller subsequent calls.
+    """
+    decoded: List[Tuple[Tuple[int, int, int], Dict[str, Any]]] = []
+    for arrival_idx, raw in enumerate(raw_lines):
         s = raw.strip()
         if not s:
             continue
@@ -355,8 +359,14 @@ def redact_mcp_entries(raw_lines: Sequence[str], extra_secrets: Sequence[str]) -
         if isinstance(red, dict):
             if isinstance(red.get("result"), str):
                 red["result"] = red["result"][:4000]
-            out.append(red)
-    return out
+            seq = red.get("seq")
+            if isinstance(seq, int) and not isinstance(seq, bool):
+                sort_key = (0, seq, arrival_idx)
+            else:
+                sort_key = (1, 0, arrival_idx)
+            decoded.append((sort_key, red))
+    decoded.sort(key=lambda pair: pair[0])
+    return [entry for _, entry in decoded]
 
 
 def build_workspace(

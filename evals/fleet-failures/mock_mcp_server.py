@@ -64,13 +64,20 @@ def load_world():
     }
 
 
+_CALL_SEQ = 0
+
+
 def log_call(tool, args, is_error, result_text, thread_meta=None):
+    global _CALL_SEQ
     if not LOG_SOCK and not LOG_PATH:
         return
+    _CALL_SEQ += 1
     # B1: stream raw untruncated entry over 0o600 AF_UNIX socket into run.py memory so exact-secret
     # redaction runs BEFORE regexes and BEFORE any truncation or disk persistence.
     # S7: preserve original readOnly field presence/type so missing/null is NOT coerced to False.
+    # Order: monotonic seq lets collector restore true call order across concurrent socket reads.
     entry = {
+        "seq": _CALL_SEQ,
         "tool": tool,
         "args": (args or {}) if LOG_SOCK else grade.redact_obj(args or {}),
         "isError": is_error,
