@@ -564,19 +564,26 @@ func (a *Agent) runRestoreV2(vs VolumeStreamer, req RestoreRequest, st *JobStatu
 		if _, err := a.cfg.Init.Do(ctx, oginit.Request{Op: oginit.OpStopRuntime}); err != nil {
 			return fmt.Errorf("stop runtime: %w", err)
 		}
+		unpackCtx, cancelUnpack := context.WithCancel(ctx)
+		defer cancelUnpack()
 		pr, pw := io.Pipe()
 		unpackErr := make(chan error, 1)
 		go func() {
-			err := vs.UnpackVolumes(ctx, pr, snapshot.FormatV2)
+			err := vs.UnpackVolumes(unpackCtx, pr, snapshot.FormatV2)
 			_ = pr.CloseWithError(err)
 			unpackErr <- err
 		}()
-		err = snapshot.RestoreContext(ctx, pw, idx, keys, func(fCtx context.Context, pack string, off, n int64) (io.ReadCloser, error) {
+		err = snapshot.RestoreContextWithOptions(ctx, pw, idx, keys, func(fCtx context.Context, pack string, off, n int64) (io.ReadCloser, error) {
 			u, ok := req.PackURLs[pack]
 			if !ok {
 				return nil, fmt.Errorf("no download address for pack %s", pack)
 			}
 			return a.getRange(fCtx, u, off, n)
+		}, snapshot.RestoreOptions{
+			OnAbort: func(abortErr error) {
+				cancelUnpack()
+				_ = pw.CloseWithError(abortErr)
+			},
 		})
 		_ = pw.CloseWithError(err)
 		if uerr := <-unpackErr; err == nil {

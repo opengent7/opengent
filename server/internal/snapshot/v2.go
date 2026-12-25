@@ -334,11 +334,66 @@ func (b *byteBudget) release(n int64) {
 	b.mu.Unlock()
 }
 
+func (b *byteBudget) acquireHeld(held, delta int64) bool {
+	if delta <= 0 {
+		return true
+	}
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	for !b.closed && b.used > held && b.used+delta > b.limit {
+		b.cond.Wait()
+	}
+	if b.closed {
+		return false
+	}
+	b.used += delta
+	return true
+}
+
+func (b *byteBudget) adjust(delta int64) {
+	if delta == 0 {
+		return
+	}
+	b.mu.Lock()
+	b.used += delta
+	if delta < 0 {
+		b.cond.Broadcast()
+	}
+	b.mu.Unlock()
+}
+
+func (b *byteBudget) releaseExact(n int64) {
+	if n <= 0 {
+		return
+	}
+	b.mu.Lock()
+	b.used -= n
+	b.cond.Broadcast()
+	b.mu.Unlock()
+}
+
 func (b *byteBudget) close() {
 	b.mu.Lock()
 	b.closed = true
 	b.cond.Broadcast()
 	b.mu.Unlock()
+}
+
+func nextExactPackCap(curCap, needed, packSize int) int {
+	if needed <= curCap {
+		return curCap
+	}
+	if needed > packSize {
+		return needed
+	}
+	target := max(curCap*2, min(packSize, 4<<20))
+	if target > packSize {
+		target = packSize
+	}
+	if target < needed {
+		target = needed
+	}
+	return target
 }
 
 func getPooledBytes(pool *sync.Pool, n int) []byte {
@@ -512,7 +567,7 @@ func BackupContext(ctx context.Context, r io.Reader, o BackupOptions) (*BackupRe
 	var plainPool sync.Pool
 	var packPool sync.Pool
 	const maxKeepPlain = ChunkMax
-	maxKeepPack := o.PackSize + ChunkMax/4
+	maxKeepPack := o.PackSize
 
 	jobCh := make(chan sealJob, sealWindow)
 	orderCh := make(chan backupTicket, sealWindow)
@@ -552,12 +607,12 @@ func BackupContext(ctx context.Context, r io.Reader, o BackupOptions) (*BackupRe
 			for job := range uploadCh {
 				if runCtx.Err() != nil {
 					putPooledBytes(&packPool, job.data, maxKeepPack)
-					packMem.release(job.reserved)
+					packMem.releaseExact(job.reserved)
 					continue
 				}
 				err := putPack(runCtx, job.idx, job.data)
 				putPooledBytes(&packPool, job.data, maxKeepPack)
-				packMem.release(job.reserved)
+				packMem.releaseExact(job.reserved)
 				if err != nil {
 					fail(fmt.Errorf("upload pack %s: %w", o.Packs[job.idx], err))
 				}
@@ -581,7 +636,7 @@ func BackupContext(ctx context.Context, r io.Reader, o BackupOptions) (*BackupRe
 				pack = nil
 			}
 			if packReserved > 0 {
-				packMem.release(packReserved)
+				packMem.releaseExact(packReserved)
 				packReserved = 0
 			}
 		}
@@ -601,6 +656,48 @@ func BackupContext(ctx context.Context, r io.Reader, o BackupOptions) (*BackupRe
 				releaseActivePack()
 				return false
 			}
+		}
+		ensurePackCap := func(needed int) bool {
+			if pack == nil {
+				if v := packPool.Get(); v != nil {
+					bp := v.(*[]byte)
+					buf := (*bp)[:0]
+					if cap(buf) >= needed && cap(buf) <= maxKeepPack {
+						reserve := int64(cap(buf))
+						if !packMem.acquireHeld(0, reserve) {
+							putPooledBytes(&packPool, buf, maxKeepPack)
+							return false
+						}
+						pack = buf
+						packReserved = reserve
+						return true
+					}
+				}
+				targetCap := nextExactPackCap(0, needed, o.PackSize)
+				if !packMem.acquireHeld(0, int64(targetCap)) {
+					return false
+				}
+				pack = make([]byte, 0, targetCap)
+				actualCap := int64(cap(pack))
+				packMem.adjust(actualCap - int64(targetCap))
+				packReserved = actualCap
+				return true
+			}
+			if cap(pack) >= needed {
+				return true
+			}
+			targetCap := nextExactPackCap(cap(pack), needed, o.PackSize)
+			delta := int64(targetCap) - packReserved
+			if !packMem.acquireHeld(packReserved, delta) {
+				return false
+			}
+			next := make([]byte, len(pack), targetCap)
+			copy(next, pack)
+			pack = next
+			actualCap := int64(cap(pack))
+			packMem.adjust(actualCap - int64(targetCap))
+			packReserved = actualCap
+			return true
 		}
 	assemble:
 		for t := range orderCh {
@@ -636,18 +733,9 @@ func BackupContext(ctx context.Context, r io.Reader, o BackupOptions) (*BackupRe
 					fail(ErrPackExhausted)
 					break assemble
 				}
-				reserve := int64(o.PackSize)
-				if !packMem.acquire(reserve) {
-					break assemble
-				}
-				packReserved = reserve
-				initCap := min(o.PackSize, 4<<20)
-				if v := packPool.Get(); v != nil {
-					bp := v.(*[]byte)
-					pack = (*bp)[:0]
-				} else {
-					pack = make([]byte, 0, initCap)
-				}
+			}
+			if !ensurePackCap(len(pack) + len(out.blob)) {
+				break assemble
 			}
 			e := IndexEntry{
 				ID: t.id, Pack: o.Packs[packIdx], Offset: uint64(len(pack)),
@@ -740,6 +828,10 @@ type (
 	ContextRangeFetcher func(ctx context.Context, pack string, offset, length int64) (io.ReadCloser, error)
 )
 
+type RestoreOptions struct {
+	OnAbort func(err error)
+}
+
 type restoreSpan struct {
 	start  int
 	end    int
@@ -788,31 +880,61 @@ type decodeJob struct {
 }
 
 func RestoreContext(ctx context.Context, w io.Writer, x *Index, keys *Keys, fetch ContextRangeFetcher) error {
+	return RestoreContextWithOptions(ctx, w, x, keys, fetch, RestoreOptions{})
+}
+
+func RestoreContextWithOptions(ctx context.Context, w io.Writer, x *Index, keys *Keys, fetch ContextRangeFetcher, o RestoreOptions) error {
 	entries := x.Entries
 	if len(entries) == 0 {
 		return nil
 	}
+	var abortOnce sync.Once
+	triggerAbort := func(err error) {
+		abortOnce.Do(func() {
+			if o.OnAbort != nil {
+				o.OnAbort(err)
+			}
+			if pw, ok := w.(*io.PipeWriter); ok {
+				_ = pw.CloseWithError(err)
+			}
+		})
+	}
 	if len(entries) == 1 {
 		if err := ctx.Err(); err != nil {
+			triggerAbort(err)
 			return err
 		}
+		stopAbort := context.AfterFunc(ctx, func() {
+			triggerAbort(ctx.Err())
+		})
+		defer stopAbort()
 		e := entries[0]
 		rc, err := fetch(ctx, e.Pack, int64(e.Offset), int64(e.Length)) //nolint:gosec // 偏移来自已认证的索引
 		if err != nil {
-			return fmt.Errorf("read pack %s: %w", e.Pack, err)
+			rerr := fmt.Errorf("read pack %s: %w", e.Pack, err)
+			triggerAbort(rerr)
+			return rerr
 		}
 		blob := make([]byte, e.Length)
 		_, rerr := io.ReadFull(rc, blob)
 		_ = rc.Close()
 		if rerr != nil {
-			return fmt.Errorf("read pack %s: %w", e.Pack, rerr)
+			rerr = fmt.Errorf("read pack %s: %w", e.Pack, rerr)
+			triggerAbort(rerr)
+			return rerr
 		}
 		plain, err := keys.OpenChunk(e.ID, blob, int(e.PlainLength))
 		if err != nil {
+			triggerAbort(err)
 			return err
 		}
-		_, err = w.Write(plain)
-		return err
+		if _, err := w.Write(plain); err != nil {
+			if ctxErr := ctx.Err(); ctxErr != nil {
+				return ctxErr
+			}
+			return err
+		}
+		return nil
 	}
 
 	spans := buildRestoreSpans(entries)
@@ -835,13 +957,18 @@ func RestoreContext(ctx context.Context, w io.Writer, x *Index, keys *Keys, fetc
 		if err == nil {
 			return
 		}
+		isFirst := false
 		mu.Lock()
 		if firstErr == nil {
 			firstErr = err
+			isFirst = true
 			cancel()
 			cond.Broadcast()
 		}
 		mu.Unlock()
+		if isFirst {
+			triggerAbort(err)
+		}
 	}
 	stopAfter := context.AfterFunc(runCtx, func() {
 		fail(runCtx.Err())
@@ -982,7 +1109,11 @@ func RestoreContext(ctx context.Context, w io.Writer, x *Index, keys *Keys, fetc
 		_, werr := w.Write(plain)
 		putPooledBytes(&plainPool, plain, maxKeepPlain)
 		if werr != nil {
-			fail(werr)
+			if ctxErr := runCtx.Err(); ctxErr != nil {
+				fail(ctxErr)
+			} else {
+				fail(werr)
+			}
 			break
 		}
 
