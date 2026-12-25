@@ -1,6 +1,7 @@
 package doccontract_test
 
 import (
+	"encoding/json"
 	"fmt"
 	"os"
 	"path/filepath"
@@ -336,6 +337,21 @@ func TestProviderCatalogDocContract(t *testing.T) {
 	}
 }
 
+func TestModelGatewayProtocolsDocContract(t *testing.T) {
+	block := extractContractBlock(t, "docs/runtime/arch-model-gateway.md", "mg-protocols")
+	want := []string{
+		domain.GatewayProtocolAnthropic,
+		domain.GatewayProtocolChat,
+		domain.GatewayProtocolResponses,
+		domain.GatewayProtocolGemini,
+	}
+	for _, proto := range want {
+		if !strings.Contains(block, "`"+proto+"`") {
+			t.Errorf("arch-model-gateway.md: mg-protocols block missing `%s`", proto)
+		}
+	}
+}
+
 func TestSandboxDriversDocContract(t *testing.T) {
 	block := extractContractBlock(t, "docs/runtime/arch-provider.md", "sandbox-drivers")
 	rows := parseMarkdownTable(block)
@@ -390,6 +406,125 @@ func TestSandboxDriversDocContract(t *testing.T) {
 		}
 		if got := stripBackticks(row[4]); got != strconv.FormatBool(caps.CustomImage) {
 			t.Errorf("sandbox %s: CustomImage = %q, want %v", item.key, got, caps.CustomImage)
+		}
+	}
+}
+
+func TestBulkDeleteCopyRespectsZeroGraceDefault(t *testing.T) {
+	if domain.PlatformLifecycleDefaults().DeletionGraceHours != 0 {
+		t.Skip("platform default DeletionGraceHours is non-zero")
+	}
+
+	type bulkLocale struct {
+		Bulk struct {
+			Delete struct {
+				Description string `json:"description"`
+			} `json:"delete"`
+			Hibernate struct {
+				Description string `json:"description"`
+			} `json:"hibernate"`
+		} `json:"bulk"`
+	}
+
+	checks := []struct {
+		locale      string
+		mustContain []string
+		mustAvoid   []string
+	}{
+		{
+			locale:      "zh-CN",
+			mustContain: []string{"默认立即", "仅当"},
+			mustAvoid:   []string{"宽限期内可以撤销"},
+		},
+		{
+			locale:      "en-US",
+			mustContain: []string{"By default", "only"},
+			mustAvoid:   []string{"Deletion can be undone within the grace period."},
+		},
+	}
+
+	for _, tc := range checks {
+		p := filepath.Join(repoRoot(), "admin-web", "src", "i18n", "locales", tc.locale, "instances.json")
+		raw, err := os.ReadFile(p)
+		if err != nil {
+			t.Fatalf("read %s: %v", p, err)
+		}
+		var parsed bulkLocale
+		if err := json.Unmarshal(raw, &parsed); err != nil {
+			t.Fatalf("unmarshal %s: %v", p, err)
+		}
+		desc := parsed.Bulk.Delete.Description
+		for _, sub := range tc.mustContain {
+			if !strings.Contains(desc, sub) {
+				t.Errorf("%s bulk.delete.description missing %q: %q", tc.locale, sub, desc)
+			}
+		}
+		for _, bad := range tc.mustAvoid {
+			if strings.Contains(desc, bad) {
+				t.Errorf("%s bulk.delete.description contains unconditional grace promise %q: %q", tc.locale, bad, desc)
+			}
+		}
+		if parsed.Bulk.Hibernate.Description == "" {
+			t.Errorf("%s bulk.hibernate.description must not be empty", tc.locale)
+		}
+	}
+}
+
+func TestMCPDisabledToolsEnforcementCopy(t *testing.T) {
+	type capLocale struct {
+		MCP struct {
+			DisabledTools struct {
+				Help string `json:"help"`
+			} `json:"disabledTools"`
+		} `json:"mcp"`
+	}
+	checks := []struct {
+		locale      string
+		mustContain []string
+	}{
+		{locale: "zh-CN", mustContain: []string{"Gateway 代理", "直连", "stdio", "尽力"}},
+		{locale: "en-US", mustContain: []string{"Gateway proxy", "direct", "stdio", "best-effort"}},
+	}
+	for _, tc := range checks {
+		p := filepath.Join(repoRoot(), "admin-web", "src", "i18n", "locales", tc.locale, "capabilities.json")
+		raw, err := os.ReadFile(p)
+		if err != nil {
+			t.Fatalf("read %s: %v", p, err)
+		}
+		var parsed capLocale
+		if err := json.Unmarshal(raw, &parsed); err != nil {
+			t.Fatalf("unmarshal %s: %v", p, err)
+		}
+		for _, sub := range tc.mustContain {
+			if !strings.Contains(parsed.MCP.DisabledTools.Help, sub) {
+				t.Errorf("%s mcp.disabledTools.help missing %q: %q", tc.locale, sub, parsed.MCP.DisabledTools.Help)
+			}
+		}
+	}
+}
+
+func TestActiveDocsAvoidNonexistentErrorCodes(t *testing.T) {
+	forbidden := []string{"INSTANCE_HIBERNATED"}
+	for _, dir := range []string{"docs/runtime", "docs/design"} {
+		entries, err := os.ReadDir(filepath.Join(repoRoot(), dir))
+		if err != nil {
+			t.Fatalf("readdir %s: %v", dir, err)
+		}
+		for _, e := range entries {
+			if e.IsDir() || !strings.HasSuffix(e.Name(), ".md") {
+				continue
+			}
+			rel := filepath.Join(dir, e.Name())
+			raw, err := os.ReadFile(filepath.Join(repoRoot(), rel))
+			if err != nil {
+				t.Fatalf("read %s: %v", rel, err)
+			}
+			s := string(raw)
+			for _, bad := range forbidden {
+				if strings.Contains(s, bad) {
+					t.Errorf("%s references nonexistent error code %q (use INSTANCE_UNAVAILABLE with state=hibernated)", rel, bad)
+				}
+			}
 		}
 	}
 }
