@@ -19,6 +19,8 @@ import (
 	"github.com/jackc/pgx/v5/pgtype"
 
 	"github.com/opengent7/opengent/server/internal/audit"
+	"github.com/opengent7/opengent/server/internal/auth"
+	"github.com/opengent7/opengent/server/internal/authz"
 	"github.com/opengent7/opengent/server/internal/domain"
 	"github.com/opengent7/opengent/server/internal/gateway"
 	"github.com/opengent7/opengent/server/internal/modelgateway/route"
@@ -28,6 +30,7 @@ import (
 	"github.com/opengent7/opengent/server/internal/secret"
 	"github.com/opengent7/opengent/server/internal/store"
 	"github.com/opengent7/opengent/server/internal/store/sqlc"
+	"github.com/opengent7/opengent/server/internal/tenant"
 )
 
 func testSecretBox(t testing.TB) *secret.Box {
@@ -165,6 +168,7 @@ type mockCredStore struct {
 	callerRevoked     bool
 	callerSerial      string
 	callerProjectID   string
+	callerProjects    map[string]string
 	routeRevisionID   string
 	routeStrategyRaw  []byte
 	routeMembersRaw   []byte
@@ -255,7 +259,7 @@ func (m *mockCredStore) Query(ctx context.Context, query string, _ ...any) (pgx.
 	}
 }
 
-func (m *mockCredStore) QueryRow(ctx context.Context, query string, _ ...any) pgx.Row {
+func (m *mockCredStore) QueryRow(ctx context.Context, query string, args ...any) pgx.Row {
 	if err := m.sleepRTT(ctx); err != nil {
 		return genericSingleRow{err: err}
 	}
@@ -330,6 +334,15 @@ func (m *mockCredStore) QueryRow(ctx context.Context, query string, _ ...any) pg
 			serial = "abc123"
 		}
 		proj := m.callerProjectID
+		instID := "ins_1"
+		if len(args) > 0 {
+			if id, ok := args[0].(string); ok && id != "" {
+				instID = id
+				if p, exists := m.callerProjects[id]; exists {
+					proj = p
+				}
+			}
+		}
 		if proj == "" {
 			proj = "prj_1"
 		}
@@ -338,7 +351,7 @@ func (m *mockCredStore) QueryRow(ctx context.Context, query string, _ ...any) pg
 			state = string(domain.StateStopping)
 		}
 		return genericSingleRow{vals: []any{
-			"ins_1", "tnt_1", proj, "usr_1",
+			instID, "tnt_1", proj, "usr_1",
 			pgtype.Text{String: "tgt_1", Valid: true},
 			state, serial,
 			m.callerRevoked, "active", "active", "active", "active", true, false,
@@ -1785,7 +1798,7 @@ func TestModelRouteDeepCloneMutationIsolation(t *testing.T) {
 	g, te := creds.epochs("tnt_1")
 	creds.putCachedRoute(rk, orig, clk.Now().Add(5*time.Second), clk.Now(), g, te)
 
-	got1, ok := creds.getCachedRoute(rk, clk.Now())
+	got1, _, ok := creds.getCachedRoute(rk, clk.Now())
 	if !ok {
 		t.Fatal("expected cached route hit")
 	}
@@ -1845,7 +1858,7 @@ func TestModelRouteDeepCloneMutationIsolation(t *testing.T) {
 	got1.Policies[0].Actions.PreferProviderIDs[0] = "MUTATED"
 	got1.Policies[0].Actions.InjectSystemPrompt.Content = "MUTATED"
 
-	got2, ok := creds.getCachedRoute(rk, clk.Now())
+	got2, _, ok := creds.getCachedRoute(rk, clk.Now())
 	if !ok {
 		t.Fatal("expected second cached route hit")
 	}
@@ -1855,7 +1868,7 @@ func TestModelRouteDeepCloneMutationIsolation(t *testing.T) {
 
 	pk := providerCredCacheKey{tenantID: "tnt_1", providerID: "mdp_1"}
 	creds.putCachedProviderCred(pk, []string{"prj_1"}, []string{"prj_key_1"}, baseURL, true, []byte("sk-p"), clk.Now().Add(5*time.Second), clk.Now(), g, te)
-	a1, ka1, u1, _, _, ok := creds.getCachedProviderCred(pk, clk.Now())
+	a1, ka1, u1, _, _, _, ok := creds.getCachedProviderCred(pk, clk.Now())
 	if !ok {
 		t.Fatal("expected cached provider cred hit")
 	}
@@ -1863,7 +1876,7 @@ func TestModelRouteDeepCloneMutationIsolation(t *testing.T) {
 	ka1[0] = "MUTATED"
 	u1.Host = "evil.example"
 
-	a2, ka2, u2, _, _, ok := creds.getCachedProviderCred(pk, clk.Now())
+	a2, ka2, u2, _, _, _, ok := creds.getCachedProviderCred(pk, clk.Now())
 	if !ok {
 		t.Fatal("expected second cached provider cred hit")
 	}
@@ -2154,4 +2167,714 @@ func TestPollSingleDeviceSigninExplicitlyInvalidatesTenantCache(t *testing.T) {
 	if !hasTnt2 {
 		t.Fatal("tnt_2 route cache should remain intact after tnt_1 device signin")
 	}
+}
+
+type fakeNotifyTx struct {
+	pgx.Tx
+	mu         sync.Mutex
+	notifyErr  error
+	notifies   []publishedCacheEvent
+	committed  bool
+	rolledBack bool
+}
+
+func (tx *fakeNotifyTx) Exec(_ context.Context, sql string, arguments ...any) (pgconn.CommandTag, error) {
+	tx.mu.Lock()
+	defer tx.mu.Unlock()
+	if strings.Contains(sql, "pg_notify") {
+		if tx.notifyErr != nil {
+			return pgconn.CommandTag{}, tx.notifyErr
+		}
+		ch, _ := arguments[0].(string)
+		payload, _ := arguments[1].(string)
+		tx.notifies = append(tx.notifies, publishedCacheEvent{channel: ch, payload: payload})
+	}
+	return pgconn.NewCommandTag("SELECT 1"), nil
+}
+
+func (tx *fakeNotifyTx) QueryRow(_ context.Context, _ string, _ ...any) pgx.Row {
+	return genericSingleRow{vals: []any{
+		"mga_1", "tnt_1", "mgw_1",
+		pgtype.Text{},
+		"acct", domain.AccountAuthAPIKey, "", "active",
+		pgtype.Timestamptz{},
+		[]byte(nil),
+		pgtype.Text{},
+		ts(time.Now()), ts(time.Now()),
+		pgtype.Int4{},
+		pgtype.Int4{},
+		"",
+		pgtype.Timestamptz{},
+		int64(1), "",
+		pgtype.Text{},
+		pgtype.Timestamptz{},
+	}}
+}
+
+func (tx *fakeNotifyTx) Query(_ context.Context, _ string, _ ...any) (pgx.Rows, error) {
+	return &genericSliceRows{}, nil
+}
+
+func (tx *fakeNotifyTx) Commit(_ context.Context) error {
+	tx.mu.Lock()
+	tx.committed = true
+	tx.mu.Unlock()
+	return nil
+}
+
+func (tx *fakeNotifyTx) Rollback(_ context.Context) error {
+	tx.mu.Lock()
+	tx.rolledBack = true
+	tx.mu.Unlock()
+	return nil
+}
+
+type fakeTransactionalStore struct {
+	mu        sync.Mutex
+	notifyErr error
+	lastTx    *fakeNotifyTx
+}
+
+func (s *fakeTransactionalStore) Queries() *sqlc.Queries { return sqlc.New(s.lastTx) }
+func (s *fakeTransactionalStore) WithTx(ctx context.Context, fn func(*sqlc.Queries) error) error {
+	return s.WithScope(ctx, store.Scope{}, fn)
+}
+
+func (s *fakeTransactionalStore) WithScope(ctx context.Context, sc store.Scope, fn func(*sqlc.Queries) error) error {
+	return s.WithScopeTx(ctx, sc, func(q *sqlc.Queries, _ pgx.Tx) error { return fn(q) })
+}
+
+func (s *fakeTransactionalStore) WithScopeTx(ctx context.Context, _ store.Scope, fn func(*sqlc.Queries, pgx.Tx) error) error {
+	s.mu.Lock()
+	tx := &fakeNotifyTx{notifyErr: s.notifyErr}
+	s.lastTx = tx
+	s.mu.Unlock()
+	if err := fn(sqlc.New(tx), tx); err != nil {
+		_ = tx.Rollback(ctx)
+		return err
+	}
+	return tx.Commit(ctx)
+}
+
+func TestTransactionalPgNotifyRollbackOnFailureAndCommitInvalidation(t *testing.T) {
+	box := testSecretBox(t)
+	credStore := newSealedCredStore(t, box)
+	creds := NewCredentialService(credStore, box)
+	creds.SetCacheTTL(5 * time.Second)
+	creds.EnableSingleProcessCache()
+	defer func() { _ = creds.Close() }()
+
+	warmRoute := func() {
+		t.Helper()
+		if _, err := creds.ResolveModelRoute(context.Background(), gateway.Upstream{TenantID: "tnt_1", ProjectID: "prj_1"}, "gpt-4o"); err != nil {
+			t.Fatal(err)
+		}
+	}
+	hasCachedRoute := func() bool {
+		creds.routeMu.Lock()
+		defer creds.routeMu.Unlock()
+		_, ok := creds.routeCache[modelRouteCacheKey{tenantID: "tnt_1", projectID: "prj_1", model: "gpt-4o"}]
+		return ok
+	}
+
+	adminCtx := tenant.With(
+		auth.WithIdentity(context.Background(), auth.Identity{UserID: "usr_admin"}),
+		tenant.Scope{TenantID: "tnt_1", Role: authz.TenantAdmin},
+	)
+
+	t.Run("withGatewayChange rolls back when pg_notify fails", func(t *testing.T) {
+		warmRoute()
+		if !hasCachedRoute() {
+			t.Fatal("expected route cache to be warm")
+		}
+		txStore := &fakeTransactionalStore{notifyErr: errors.New("pg_notify failed")}
+		err := withGatewayChange(adminCtx, txStore, nil, authz.ModelGatewayManage, func(*sqlc.Queries, string, string) error {
+			return nil
+		})
+		if err == nil || !strings.Contains(err.Error(), "pg_notify failed") {
+			t.Fatalf("expected pg_notify error, got %v", err)
+		}
+		if txStore.lastTx.committed || !txStore.lastTx.rolledBack {
+			t.Fatalf("expected transaction rollback on pg_notify failure, committed=%v rolledBack=%v", txStore.lastTx.committed, txStore.lastTx.rolledBack)
+		}
+		if !hasCachedRoute() {
+			t.Fatal("failed/rolled-back transaction must not invalidate local cache")
+		}
+	})
+
+	t.Run("withGatewayChange emits pg_notify in tx and invalidates locally on commit", func(t *testing.T) {
+		warmRoute()
+		txStore := &fakeTransactionalStore{}
+		if err := withGatewayChange(adminCtx, txStore, nil, authz.ModelGatewayManage, func(*sqlc.Queries, string, string) error {
+			return nil
+		}); err != nil {
+			t.Fatalf("withGatewayChange: %v", err)
+		}
+		if !txStore.lastTx.committed || txStore.lastTx.rolledBack {
+			t.Fatalf("expected committed tx, committed=%v rolledBack=%v", txStore.lastTx.committed, txStore.lastTx.rolledBack)
+		}
+		if len(txStore.lastTx.notifies) != 1 || txStore.lastTx.notifies[0] != (publishedCacheEvent{ModelGatewayCacheChannel, "tnt_1"}) {
+			t.Fatalf("expected single transactional pg_notify for tnt_1, got %+v", txStore.lastTx.notifies)
+		}
+		if hasCachedRoute() {
+			t.Fatal("expected local cache invalidation after commit")
+		}
+	})
+
+	t.Run("MarkSubscriptionAccountRevoked uses WithScopeTx and rolls back on pg_notify failure", func(t *testing.T) {
+		warmRoute()
+		txStore := &fakeTransactionalStore{notifyErr: errors.New("notify boom")}
+		svc := NewCredentialService(txStore, box)
+		defer func() { _ = svc.Close() }()
+		if err := svc.MarkSubscriptionAccountRevoked(context.Background(), "tnt_1", "mgw_1", "mga_1", "UPSTREAM_ACCOUNT_REVOKED"); err == nil {
+			t.Fatal("expected error when pg_notify fails inside MarkSubscriptionAccountRevoked")
+		}
+		if txStore.lastTx.committed || !txStore.lastTx.rolledBack {
+			t.Fatalf("expected rollback, committed=%v rolledBack=%v", txStore.lastTx.committed, txStore.lastTx.rolledBack)
+		}
+
+		txStore.notifyErr = nil
+		if err := svc.MarkSubscriptionAccountRevoked(context.Background(), "tnt_1", "mgw_1", "mga_1", "UPSTREAM_ACCOUNT_REVOKED"); err != nil {
+			t.Fatalf("MarkSubscriptionAccountRevoked: %v", err)
+		}
+		if !txStore.lastTx.committed || len(txStore.lastTx.notifies) != 1 || txStore.lastTx.notifies[0] != (publishedCacheEvent{ModelGatewayCacheChannel, "tnt_1"}) {
+			t.Fatalf("expected committed tx with pg_notify for tnt_1, committed=%v notifies=%+v", txStore.lastTx.committed, txStore.lastTx.notifies)
+		}
+		if hasCachedRoute() {
+			t.Fatal("expected local cache invalidation after MarkSubscriptionAccountRevoked commit")
+		}
+	})
+
+	t.Run("wildcard payload emitted for platform-wide config change", func(t *testing.T) {
+		tx := &fakeNotifyTx{}
+		if err := notifyModelGatewayConfigChangedTx(context.Background(), tx, ""); err != nil {
+			t.Fatalf("notifyModelGatewayConfigChangedTx: %v", err)
+		}
+		if len(tx.notifies) != 1 || tx.notifies[0] != (publishedCacheEvent{ModelGatewayCacheChannel, "*"}) {
+			t.Fatalf("expected wildcard pg_notify, got %+v", tx.notifies)
+		}
+	})
+}
+
+func TestSingleflightRejectsExpiredResultForConcurrentCallers(t *testing.T) {
+	t.Run("ResolveModelRoute", func(t *testing.T) {
+		box := testSecretBox(t)
+		st := newSealedCredStore(t, box)
+		st.routeRevisionID = "mrr_expired_v1"
+		clk := clocktest.New(time.Date(2026, 12, 25, 12, 0, 0, 0, time.UTC))
+		creds := NewCredentialService(st, box)
+		creds.SetClock(clk)
+		creds.SetCacheTTL(5 * time.Second)
+		creds.EnableSingleProcessCache()
+		defer func() { _ = creds.Close() }()
+
+		entered := make(chan struct{})
+		release := make(chan struct{})
+		var once sync.Once
+		st.mu.Lock()
+		st.beforeRouteLoad = func(context.Context) {
+			once.Do(func() {
+				close(entered)
+				<-release
+			})
+		}
+		st.mu.Unlock()
+
+		caller := gateway.Upstream{TenantID: "tnt_1", ProjectID: "prj_1"}
+		res1Ch := make(chan gateway.ModelRoute, 1)
+		err1Ch := make(chan error, 1)
+		go func() {
+			rt, err := creds.ResolveModelRoute(context.Background(), caller, "gpt-4o")
+			res1Ch <- rt
+			err1Ch <- err
+		}()
+		<-entered
+
+		// Caller 2 joins mid-flight before TTL expires.
+		clk.Advance(2 * time.Second)
+		res2Ch := make(chan gateway.ModelRoute, 1)
+		err2Ch := make(chan error, 1)
+		go func() {
+			rt, err := creds.ResolveModelRoute(context.Background(), caller, "gpt-4o")
+			res2Ch <- rt
+			err2Ch <- err
+		}()
+		// Give caller 2 time to coalesce into the active singleflight.
+		time.Sleep(25 * time.Millisecond)
+
+		// Flight exceeds TTL (total 6s > 5s) and underlying state updates to v2.
+		clk.Advance(4 * time.Second)
+		st.mu.Lock()
+		st.routeRevisionID = "mrr_fresh_v2"
+		st.mu.Unlock()
+		close(release)
+
+		if err := <-err1Ch; err != nil {
+			t.Fatalf("caller 1 error: %v", err)
+		}
+		if err := <-err2Ch; err != nil {
+			t.Fatalf("caller 2 error: %v", err)
+		}
+		rt1, rt2 := <-res1Ch, <-res2Ch
+		if rt1.RevisionID != "mrr_fresh_v2" {
+			t.Fatalf("caller 1 received expired snapshot %q, want mrr_fresh_v2", rt1.RevisionID)
+		}
+		if rt2.RevisionID != "mrr_fresh_v2" {
+			t.Fatalf("caller 2 received expired snapshot %q, want mrr_fresh_v2", rt2.RevisionID)
+		}
+	})
+
+	t.Run("ModelCredentialAtVersion", func(t *testing.T) {
+		box := testSecretBox(t)
+		st := newSealedCredStore(t, box)
+		clk := clocktest.New(time.Date(2026, 12, 25, 12, 0, 0, 0, time.UTC))
+		creds := NewCredentialService(st, box)
+		creds.SetClock(clk)
+		creds.SetCacheTTL(5 * time.Second)
+		creds.EnableSingleProcessCache()
+		defer func() { _ = creds.Close() }()
+
+		entered := make(chan struct{})
+		release := make(chan struct{})
+		var once sync.Once
+		st.mu.Lock()
+		st.beforeCredLoad = func(context.Context) {
+			once.Do(func() {
+				close(entered)
+				<-release
+			})
+		}
+		st.mu.Unlock()
+
+		res1Ch := make(chan string, 1)
+		err1Ch := make(chan error, 1)
+		go func() {
+			c, err := creds.ModelCredentialAtVersion(context.Background(), "tnt_1", "mgw_1", "mga_1", st.providerUpdatedAt)
+			res1Ch <- c.Value
+			err1Ch <- err
+		}()
+		<-entered
+
+		clk.Advance(2 * time.Second)
+		res2Ch := make(chan string, 1)
+		err2Ch := make(chan error, 1)
+		go func() {
+			c, err := creds.ModelCredentialAtVersion(context.Background(), "tnt_1", "mgw_1", "mga_1", st.providerUpdatedAt)
+			res2Ch <- c.Value
+			err2Ch <- err
+		}()
+		time.Sleep(25 * time.Millisecond)
+
+		clk.Advance(4 * time.Second)
+		freshEnc, aadVer, err := sealSecretForDestination(box, "tnt_1", st.secretID, "sk-fresh-v2", st.boundDest)
+		if err != nil {
+			t.Fatal(err)
+		}
+		st.mu.Lock()
+		st.secretEnc = freshEnc
+		st.aadVersion = aadVer
+		st.mu.Unlock()
+		close(release)
+
+		if err := <-err1Ch; err != nil {
+			t.Fatalf("caller 1 error: %v", err)
+		}
+		if err := <-err2Ch; err != nil {
+			t.Fatalf("caller 2 error: %v", err)
+		}
+		v1, v2 := <-res1Ch, <-res2Ch
+		if v1 != "sk-fresh-v2" {
+			t.Fatalf("caller 1 received expired credential %q, want sk-fresh-v2", v1)
+		}
+		if v2 != "sk-fresh-v2" {
+			t.Fatalf("caller 2 received expired credential %q, want sk-fresh-v2", v2)
+		}
+	})
+
+	t.Run("ResolveCredential", func(t *testing.T) {
+		box := testSecretBox(t)
+		st := newSealedCredStore(t, box)
+		st.legacyProvAllowed = []string{"prj_1"}
+		clk := clocktest.New(time.Date(2026, 12, 25, 12, 0, 0, 0, time.UTC))
+		creds := NewCredentialService(st, box)
+		creds.SetClock(clk)
+		creds.SetCacheTTL(5 * time.Second)
+		creds.EnableSingleProcessCache()
+		defer func() { _ = creds.Close() }()
+
+		entered := make(chan struct{})
+		release := make(chan struct{})
+		var once sync.Once
+		st.mu.Lock()
+		st.beforeProvLoad = func(context.Context) {
+			once.Do(func() {
+				close(entered)
+				<-release
+			})
+		}
+		st.mu.Unlock()
+
+		res1Ch := make(chan string, 1)
+		err1Ch := make(chan error, 1)
+		go func() {
+			up, err := creds.ResolveCredential(context.Background(), "ins_1", "abc123", "mdp_1")
+			res1Ch <- up.Key
+			err1Ch <- err
+		}()
+		<-entered
+
+		clk.Advance(2 * time.Second)
+		res2Ch := make(chan string, 1)
+		err2Ch := make(chan error, 1)
+		go func() {
+			up, err := creds.ResolveCredential(context.Background(), "ins_1", "abc123", "mdp_1")
+			res2Ch <- up.Key
+			err2Ch <- err
+		}()
+		time.Sleep(25 * time.Millisecond)
+
+		clk.Advance(4 * time.Second)
+		freshEnc, aadVer, err := sealSecretForDestination(box, "tnt_1", st.legacySecretID, "sk-legacy-fresh-v2", st.legacyBoundDest)
+		if err != nil {
+			t.Fatal(err)
+		}
+		st.mu.Lock()
+		st.legacyProvKeyEnc = freshEnc
+		st.legacyAadVersion = aadVer
+		st.mu.Unlock()
+		close(release)
+
+		if err := <-err1Ch; err != nil {
+			t.Fatalf("caller 1 error: %v", err)
+		}
+		if err := <-err2Ch; err != nil {
+			t.Fatalf("caller 2 error: %v", err)
+		}
+		k1, k2 := <-res1Ch, <-res2Ch
+		if k1 != "sk-legacy-fresh-v2" {
+			t.Fatalf("caller 1 received expired /p/ key %q, want sk-legacy-fresh-v2", k1)
+		}
+		if k2 != "sk-legacy-fresh-v2" {
+			t.Fatalf("caller 2 received expired /p/ key %q, want sk-legacy-fresh-v2", k2)
+		}
+	})
+}
+
+func TestResolveCredentialAuthBeforeDecryptOnCacheMiss(t *testing.T) {
+	t.Run("unauthorized project against corrupted ciphertext returns ErrCredentialDenied and skips cache", func(t *testing.T) {
+		for _, cacheEnabled := range []bool{true, false} {
+			name := "cache_disabled"
+			if cacheEnabled {
+				name = "cache_enabled"
+			}
+			t.Run(name, func(t *testing.T) {
+				box := testSecretBox(t)
+				st := newSealedCredStore(t, box)
+				st.callerProjects = map[string]string{
+					"ins_auth":   "prj_auth",
+					"ins_unauth": "prj_unauth",
+				}
+				st.legacyProvAllowed = []string{"prj_auth"}
+				st.legacyProvKeyEnc = []byte("corrupted-ciphertext-must-not-be-decrypted")
+				creds := NewCredentialService(st, box)
+				if cacheEnabled {
+					creds.SetCacheTTL(5 * time.Second)
+					creds.EnableSingleProcessCache()
+				} else {
+					creds.SetCacheTTL(-1)
+				}
+				defer func() { _ = creds.Close() }()
+
+				meta, err := creds.ResolveCredential(context.Background(), "ins_unauth", "abc123", "mdp_1")
+				if !errors.Is(err, gateway.ErrCredentialDenied) {
+					t.Fatalf("unauthorized project against corrupted ciphertext got err=%v, want gateway.ErrCredentialDenied (403)", err)
+				}
+				if meta.ProviderID != "mdp_1" {
+					t.Fatalf("expected meta.ProviderID=mdp_1 on ErrCredentialDenied, got %q", meta.ProviderID)
+				}
+				creds.provCredMu.Lock()
+				cacheLen := len(creds.provCredCache)
+				creds.provCredMu.Unlock()
+				if cacheLen != 0 {
+					t.Fatalf("unauthorized miss must not populate provCredCache, len=%d", cacheLen)
+				}
+
+				// Also verify key-level project restriction denies before decryption.
+				st.mu.Lock()
+				st.legacyProvAllowed = []string{"prj_auth", "prj_unauth"}
+				st.legacyKeyAllowed = []string{"prj_auth"}
+				st.mu.Unlock()
+				if _, err := creds.ResolveCredential(context.Background(), "ins_unauth", "abc123", "mdp_1"); !errors.Is(err, gateway.ErrCredentialDenied) {
+					t.Fatalf("key-denied project against corrupted ciphertext got err=%v, want gateway.ErrCredentialDenied", err)
+				}
+
+				// Authorized project against corrupted ciphertext still hits decryption error (503).
+				_, err = creds.ResolveCredential(context.Background(), "ins_auth", "abc123", "mdp_1")
+				if err == nil || errors.Is(err, gateway.ErrCredentialDenied) {
+					t.Fatalf("authorized project against corrupted ciphertext should receive decrypt error, got %v", err)
+				}
+			})
+		}
+	})
+
+	t.Run("concurrent authorized leader and unauthorized follower do not bypass auth", func(t *testing.T) {
+		box := testSecretBox(t)
+		st := newSealedCredStore(t, box)
+		st.callerProjects = map[string]string{
+			"ins_auth":   "prj_auth",
+			"ins_unauth": "prj_unauth",
+		}
+		st.legacyProvAllowed = []string{"prj_auth"}
+		creds := NewCredentialService(st, box)
+		creds.SetCacheTTL(5 * time.Second)
+		creds.EnableSingleProcessCache()
+		defer func() { _ = creds.Close() }()
+
+		entered := make(chan struct{})
+		release := make(chan struct{})
+		var once sync.Once
+		st.mu.Lock()
+		st.beforeProvLoad = func(context.Context) {
+			once.Do(func() {
+				close(entered)
+				<-release
+			})
+		}
+		st.mu.Unlock()
+
+		authErrCh := make(chan error, 1)
+		authUpCh := make(chan gateway.Upstream, 1)
+		go func() {
+			up, err := creds.ResolveCredential(context.Background(), "ins_auth", "abc123", "mdp_1")
+			authUpCh <- up
+			authErrCh <- err
+		}()
+		<-entered
+
+		unauthErrCh := make(chan error, 1)
+		go func() {
+			_, err := creds.ResolveCredential(context.Background(), "ins_unauth", "abc123", "mdp_1")
+			unauthErrCh <- err
+		}()
+		time.Sleep(25 * time.Millisecond)
+		close(release)
+
+		if err := <-authErrCh; err != nil {
+			t.Fatalf("authorized caller failed: %v", err)
+		}
+		if up := <-authUpCh; up.Key != "sk-legacy-secret-9999" {
+			t.Fatalf("authorized caller key = %q, want sk-legacy-secret-9999", up.Key)
+		}
+		if err := <-unauthErrCh; !errors.Is(err, gateway.ErrCredentialDenied) {
+			t.Fatalf("unauthorized follower got err=%v, want gateway.ErrCredentialDenied", err)
+		}
+	})
+
+	t.Run("concurrent unauthorized leader and authorized follower both get exact outcomes", func(t *testing.T) {
+		box := testSecretBox(t)
+		st := newSealedCredStore(t, box)
+		st.callerProjects = map[string]string{
+			"ins_auth":   "prj_auth",
+			"ins_unauth": "prj_unauth",
+		}
+		st.legacyProvAllowed = []string{"prj_auth"}
+		creds := NewCredentialService(st, box)
+		creds.SetCacheTTL(5 * time.Second)
+		creds.EnableSingleProcessCache()
+		defer func() { _ = creds.Close() }()
+
+		entered := make(chan struct{})
+		release := make(chan struct{})
+		var once sync.Once
+		st.mu.Lock()
+		st.beforeProvLoad = func(context.Context) {
+			once.Do(func() {
+				close(entered)
+				<-release
+			})
+		}
+		st.mu.Unlock()
+
+		unauthErrCh := make(chan error, 1)
+		go func() {
+			_, err := creds.ResolveCredential(context.Background(), "ins_unauth", "abc123", "mdp_1")
+			unauthErrCh <- err
+		}()
+		<-entered
+
+		authErrCh := make(chan error, 1)
+		authUpCh := make(chan gateway.Upstream, 1)
+		go func() {
+			up, err := creds.ResolveCredential(context.Background(), "ins_auth", "abc123", "mdp_1")
+			authUpCh <- up
+			authErrCh <- err
+		}()
+		time.Sleep(25 * time.Millisecond)
+		close(release)
+
+		if err := <-unauthErrCh; !errors.Is(err, gateway.ErrCredentialDenied) {
+			t.Fatalf("unauthorized leader got err=%v, want gateway.ErrCredentialDenied", err)
+		}
+		if err := <-authErrCh; err != nil {
+			t.Fatalf("authorized follower failed when unauthorized caller led flight: %v", err)
+		}
+		if up := <-authUpCh; up.Key != "sk-legacy-secret-9999" {
+			t.Fatalf("authorized follower key = %q, want sk-legacy-secret-9999", up.Key)
+		}
+	})
+
+	t.Run("concurrent authorized leader on corrupted ciphertext still returns 403 to unauthorized follower", func(t *testing.T) {
+		box := testSecretBox(t)
+		st := newSealedCredStore(t, box)
+		st.callerProjects = map[string]string{
+			"ins_auth":   "prj_auth",
+			"ins_unauth": "prj_unauth",
+		}
+		st.legacyProvAllowed = []string{"prj_auth"}
+		st.legacyProvKeyEnc = []byte("corrupted-ciphertext")
+		creds := NewCredentialService(st, box)
+		creds.SetCacheTTL(5 * time.Second)
+		creds.EnableSingleProcessCache()
+		defer func() { _ = creds.Close() }()
+
+		entered := make(chan struct{})
+		release := make(chan struct{})
+		var once sync.Once
+		st.mu.Lock()
+		st.beforeProvLoad = func(context.Context) {
+			once.Do(func() {
+				close(entered)
+				<-release
+			})
+		}
+		st.mu.Unlock()
+
+		authErrCh := make(chan error, 1)
+		go func() {
+			_, err := creds.ResolveCredential(context.Background(), "ins_auth", "abc123", "mdp_1")
+			authErrCh <- err
+		}()
+		<-entered
+
+		unauthErrCh := make(chan error, 1)
+		go func() {
+			_, err := creds.ResolveCredential(context.Background(), "ins_unauth", "abc123", "mdp_1")
+			unauthErrCh <- err
+		}()
+		time.Sleep(25 * time.Millisecond)
+		close(release)
+
+		if err := <-unauthErrCh; !errors.Is(err, gateway.ErrCredentialDenied) {
+			t.Fatalf("unauthorized follower got err=%v, want gateway.ErrCredentialDenied (403)", err)
+		}
+		if err := <-authErrCh; err == nil || errors.Is(err, gateway.ErrCredentialDenied) {
+			t.Fatalf("authorized leader should get decrypt error, got %v", err)
+		}
+	})
+
+	t.Run("multiple authorized projects coalesce in singleflight and verify independently", func(t *testing.T) {
+		box := testSecretBox(t)
+		st := newSealedCredStore(t, box)
+		st.callerProjects = map[string]string{
+			"ins_p1": "prj_1",
+			"ins_p2": "prj_2",
+		}
+		st.legacyProvAllowed = []string{"prj_1", "prj_2"}
+		creds := NewCredentialService(st, box)
+		creds.SetCacheTTL(5 * time.Second)
+		creds.EnableSingleProcessCache()
+		defer func() { _ = creds.Close() }()
+
+		entered := make(chan struct{})
+		release := make(chan struct{})
+		var once sync.Once
+		st.mu.Lock()
+		st.beforeProvLoad = func(context.Context) {
+			once.Do(func() {
+				close(entered)
+				<-release
+			})
+		}
+		st.mu.Unlock()
+
+		err1 := make(chan error, 1)
+		err2 := make(chan error, 1)
+		go func() {
+			_, err := creds.ResolveCredential(context.Background(), "ins_p1", "abc123", "mdp_1")
+			err1 <- err
+		}()
+		<-entered
+		go func() {
+			_, err := creds.ResolveCredential(context.Background(), "ins_p2", "abc123", "mdp_1")
+			err2 <- err
+		}()
+		time.Sleep(25 * time.Millisecond)
+		close(release)
+
+		if err := <-err1; err != nil {
+			t.Fatalf("prj_1 failed: %v", err)
+		}
+		if err := <-err2; err != nil {
+			t.Fatalf("prj_2 failed: %v", err)
+		}
+		if got := st.provLoads.Load(); got != 1 {
+			t.Fatalf("expected 1 coalesced DB load for two authorized projects, got %d", got)
+		}
+	})
+}
+
+func TestSetCacheTTLConcurrentRaceWithResolvers(t *testing.T) {
+	box := testSecretBox(t)
+	st := newSealedCredStore(t, box)
+	st.legacyProvAllowed = []string{"prj_1"}
+	creds := NewCredentialService(st, box)
+	creds.EnableSingleProcessCache()
+	defer func() { _ = creds.Close() }()
+
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+
+	var wg sync.WaitGroup
+	wg.Add(1)
+	go func() {
+		defer wg.Done()
+		ttls := []time.Duration{5 * time.Second, -1, 100 * time.Millisecond, 0, time.Second}
+		for i := range 200 {
+			creds.SetCacheTTL(ttls[i%len(ttls)])
+		}
+		cancel()
+	}()
+
+	caller := gateway.Upstream{TenantID: "tnt_1", ProjectID: "prj_1"}
+	for range 4 {
+		wg.Add(3)
+		go func() {
+			defer wg.Done()
+			for ctx.Err() == nil {
+				if _, err := creds.ResolveModelRoute(context.Background(), caller, "gpt-4o"); err != nil {
+					t.Errorf("ResolveModelRoute: %v", err)
+					return
+				}
+			}
+		}()
+		go func() {
+			defer wg.Done()
+			for ctx.Err() == nil {
+				if _, err := creds.ModelCredentialAtVersion(context.Background(), "tnt_1", "mgw_1", "mga_1", st.providerUpdatedAt); err != nil {
+					t.Errorf("ModelCredentialAtVersion: %v", err)
+					return
+				}
+			}
+		}()
+		go func() {
+			defer wg.Done()
+			for ctx.Err() == nil {
+				if _, err := creds.ResolveCredential(context.Background(), "ins_1", "abc123", "mdp_1"); err != nil {
+					t.Errorf("ResolveCredential: %v", err)
+					return
+				}
+			}
+		}()
+	}
+	wg.Wait()
 }

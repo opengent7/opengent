@@ -9,6 +9,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgtype"
 
 	"github.com/opengent7/opengent/server/internal/audit"
@@ -19,6 +20,7 @@ import (
 	"github.com/opengent7/opengent/server/internal/pkg/errs"
 	"github.com/opengent7/opengent/server/internal/pkg/ids"
 	"github.com/opengent7/opengent/server/internal/pkg/pagination"
+	"github.com/opengent7/opengent/server/internal/store"
 	"github.com/opengent7/opengent/server/internal/store/sqlc"
 )
 
@@ -185,7 +187,8 @@ func (s *ModelGatewayPolicyService) Create(ctx context.Context, in ModelGatewayP
 		out             *domain.ModelGatewayPolicy
 		changedTenantID string
 	)
-	err = withGatewayAction(ctx, s.store, authz.ModelGatewayPolicyManage, func(q *sqlc.Queries, tenantID, userID string) error {
+	err = withTenantTx(ctx, s.store, authz.ModelGatewayPolicyManage, func(q *sqlc.Queries, tx pgx.Tx, sc store.Scope, _ authz.Principal) error {
+		tenantID, userID := sc.TenantID, sc.UserID
 		changedTenantID = tenantID
 		if err := q.LockTenantModelGatewayPolicies(ctx, tenantID); err != nil {
 			return fmt.Errorf("lock tenant model gateway policies: %w", err)
@@ -242,10 +245,10 @@ func (s *ModelGatewayPolicyService) Create(ctx context.Context, in ModelGatewayP
 			return err
 		}
 		out = &p
-		return nil
+		return notifyModelGatewayConfigChangedTx(ctx, tx, tenantID)
 	})
 	if err == nil && changedTenantID != "" {
-		notifyModelGatewayConfigChanged(ctx, s.store, changedTenantID)
+		invalidateModelGatewayCache(changedTenantID)
 	}
 	return out, err
 }
@@ -258,7 +261,8 @@ func (s *ModelGatewayPolicyService) Update(ctx context.Context, id string, in Mo
 		out             *domain.ModelGatewayPolicy
 		changedTenantID string
 	)
-	err := withGatewayAction(ctx, s.store, authz.ModelGatewayPolicyManage, func(q *sqlc.Queries, tenantID, _ string) error {
+	err := withTenantTx(ctx, s.store, authz.ModelGatewayPolicyManage, func(q *sqlc.Queries, tx pgx.Tx, sc store.Scope, _ authz.Principal) error {
+		tenantID := sc.TenantID
 		changedTenantID = tenantID
 		existingRow, err := q.GetModelGatewayPolicyForUpdate(ctx, sqlc.GetModelGatewayPolicyForUpdateParams{
 			TenantID: tenantID,
@@ -355,10 +359,10 @@ func (s *ModelGatewayPolicyService) Update(ctx context.Context, id string, in Mo
 			return err
 		}
 		out = &p
-		return nil
+		return notifyModelGatewayConfigChangedTx(ctx, tx, tenantID)
 	})
 	if err == nil && changedTenantID != "" {
-		notifyModelGatewayConfigChanged(ctx, s.store, changedTenantID)
+		invalidateModelGatewayCache(changedTenantID)
 	}
 	return out, err
 }
@@ -368,7 +372,8 @@ func (s *ModelGatewayPolicyService) Delete(ctx context.Context, id string) error
 		return errs.NotFound("model_gateway_policy")
 	}
 	var changedTenantID string
-	err := withGatewayAction(ctx, s.store, authz.ModelGatewayPolicyManage, func(q *sqlc.Queries, tenantID, _ string) error {
+	err := withTenantTx(ctx, s.store, authz.ModelGatewayPolicyManage, func(q *sqlc.Queries, tx pgx.Tx, sc store.Scope, _ authz.Principal) error {
+		tenantID := sc.TenantID
 		changedTenantID = tenantID
 		n, err := q.DeleteModelGatewayPolicy(ctx, sqlc.DeleteModelGatewayPolicyParams{
 			TenantID: tenantID,
@@ -380,15 +385,18 @@ func (s *ModelGatewayPolicyService) Delete(ctx context.Context, id string) error
 		if n == 0 {
 			return errs.NotFound("model_gateway_policy")
 		}
-		return s.audit.Record(ctx, q, audit.Entry{
+		if err := s.audit.Record(ctx, q, audit.Entry{
 			TenantID:     tenantID,
 			Action:       "deleteModelGatewayPolicy",
 			ResourceType: "model_gateway_policy",
 			ResourceID:   id,
-		})
+		}); err != nil {
+			return err
+		}
+		return notifyModelGatewayConfigChangedTx(ctx, tx, tenantID)
 	})
 	if err == nil && changedTenantID != "" {
-		notifyModelGatewayConfigChanged(ctx, s.store, changedTenantID)
+		invalidateModelGatewayCache(changedTenantID)
 	}
 	return err
 }

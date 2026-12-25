@@ -3,6 +3,7 @@ package service
 import (
 	"context"
 	"errors"
+	"fmt"
 	"log/slog"
 	"maps"
 	"net/url"
@@ -13,6 +14,8 @@ import (
 	"sync/atomic"
 	"time"
 	"weak"
+
+	"github.com/jackc/pgx/v5"
 
 	"github.com/opengent7/opengent/server/internal/domain"
 	"github.com/opengent7/opengent/server/internal/gateway"
@@ -108,12 +111,42 @@ func SetModelGatewayCachePublisher(pub pubsub.Publisher) {
 	gatewayCacheBus.setPublisher(pub)
 }
 
+func modelGatewayCachePayload(tenantID string) string {
+	if tenantID == "" {
+		return "*"
+	}
+	return tenantID
+}
+
+func notifyModelGatewayConfigChangedTx(ctx context.Context, tx pgx.Tx, tenantID string) error {
+	payload := modelGatewayCachePayload(tenantID)
+	if tx != nil {
+		if _, err := tx.Exec(ctx, "SELECT pg_notify($1, $2)", ModelGatewayCacheChannel, payload); err != nil {
+			return fmt.Errorf("notify model gateway cache (%s): %w", ModelGatewayCacheChannel, err)
+		}
+		return nil
+	}
+	if pub := gatewayCacheBus.getPublisher(); pub != nil {
+		baseCtx := context.Background()
+		if ctx != nil {
+			baseCtx = context.WithoutCancel(ctx)
+		}
+		pubCtx, cancel := context.WithTimeout(baseCtx, modelGatewayCacheNotifyTimeout)
+		defer cancel()
+		if err := pub.Publish(pubCtx, ModelGatewayCacheChannel, payload); err != nil {
+			return fmt.Errorf("publish model gateway cache (%s): %w", ModelGatewayCacheChannel, err)
+		}
+	}
+	return nil
+}
+
+func invalidateModelGatewayCache(tenantID string) {
+	gatewayCacheBus.notifyLocal(tenantID)
+}
+
 func notifyModelGatewayConfigChanged(ctx context.Context, st Store, tenantID string) {
 	gatewayCacheBus.notifyLocal(tenantID)
-	payload := tenantID
-	if payload == "" {
-		payload = "*"
-	}
+	payload := modelGatewayCachePayload(tenantID)
 	baseCtx := context.Background()
 	if ctx != nil {
 		baseCtx = context.WithoutCancel(ctx)
@@ -253,13 +286,14 @@ func (s *CredentialService) bumpTenantEpoch(tenantID string) {
 }
 
 func (s *CredentialService) effectiveCacheTTL() time.Duration {
-	if s.cacheTTL < 0 {
+	ttl := time.Duration(s.cacheTTL.Load())
+	if ttl < 0 {
 		return 0
 	}
-	if s.cacheTTL == 0 {
+	if ttl == 0 {
 		return defaultModelGatewayCacheTTL
 	}
-	return s.cacheTTL
+	return ttl
 }
 
 func (s *CredentialService) effectiveCacheMaxEntries() int {
@@ -670,25 +704,25 @@ func (s *CredentialService) Close() error {
 	return nil
 }
 
-func (s *CredentialService) getCachedRoute(key modelRouteCacheKey, now time.Time) (gateway.ModelRoute, bool) {
+func (s *CredentialService) getCachedRoute(key modelRouteCacheKey, now time.Time) (gateway.ModelRoute, time.Time, bool) {
 	if !s.cacheActive() {
-		return gateway.ModelRoute{}, false
+		return gateway.ModelRoute{}, time.Time{}, false
 	}
 	curGlobal, curTenant := s.epochs(key.tenantID)
 	s.routeMu.Lock()
 	defer s.routeMu.Unlock()
 	if !s.cacheActive() {
-		return gateway.ModelRoute{}, false
+		return gateway.ModelRoute{}, time.Time{}, false
 	}
 	e, ok := s.routeCache[key]
 	if !ok {
-		return gateway.ModelRoute{}, false
+		return gateway.ModelRoute{}, time.Time{}, false
 	}
 	if !now.Before(e.expiresAt) || e.globalEpoch != curGlobal || e.tenantEpoch != curTenant {
 		delete(s.routeCache, key)
-		return gateway.ModelRoute{}, false
+		return gateway.ModelRoute{}, time.Time{}, false
 	}
-	return cloneModelRoute(e.route), true
+	return cloneModelRoute(e.route), e.expiresAt, true
 }
 
 func (s *CredentialService) putCachedRoute(key modelRouteCacheKey, rt gateway.ModelRoute, expiresAt, now time.Time, genGlobal, genTenant uint64) {
@@ -744,26 +778,26 @@ func (s *CredentialService) putCachedRoute(key modelRouteCacheKey, rt gateway.Mo
 	s.ensureSweeperStarted()
 }
 
-func (s *CredentialService) getCachedCred(key modelCredCacheKey, now time.Time) (string, string, string, time.Time, time.Time, bool) {
+func (s *CredentialService) getCachedCred(key modelCredCacheKey, now time.Time) (string, string, string, time.Time, time.Time, time.Time, bool) {
 	if !s.cacheActive() {
-		return "", "", "", time.Time{}, time.Time{}, false
+		return "", "", "", time.Time{}, time.Time{}, time.Time{}, false
 	}
 	curGlobal, curTenant := s.epochs(key.tenantID)
 	s.credMu.Lock()
 	defer s.credMu.Unlock()
 	if !s.cacheActive() {
-		return "", "", "", time.Time{}, time.Time{}, false
+		return "", "", "", time.Time{}, time.Time{}, time.Time{}, false
 	}
 	e, ok := s.credCache[key]
 	if !ok {
-		return "", "", "", time.Time{}, time.Time{}, false
+		return "", "", "", time.Time{}, time.Time{}, time.Time{}, false
 	}
 	if !now.Before(e.expiresAt) || e.globalEpoch != curGlobal || e.tenantEpoch != curTenant {
 		e.zeroize()
 		delete(s.credCache, key)
-		return "", "", "", time.Time{}, time.Time{}, false
+		return "", "", "", time.Time{}, time.Time{}, time.Time{}, false
 	}
-	return string(e.secretBytes), e.boundDestination, e.secretID, e.secretUpdatedAt, e.providerUpdated, true
+	return string(e.secretBytes), e.boundDestination, e.secretID, e.secretUpdatedAt, e.providerUpdated, e.expiresAt, true
 }
 
 func (s *CredentialService) putCachedCred(
@@ -839,26 +873,26 @@ func (s *CredentialService) putCachedCred(
 	s.ensureSweeperStarted()
 }
 
-func (s *CredentialService) getCachedProviderCred(key providerCredCacheKey, now time.Time) (allowedProjectIDs, keyAllowedProjectIDs []string, baseURL *url.URL, bearer bool, keyVal string, ok bool) {
+func (s *CredentialService) getCachedProviderCred(key providerCredCacheKey, now time.Time) (allowedProjectIDs, keyAllowedProjectIDs []string, baseURL *url.URL, bearer bool, keyVal string, expiresAt time.Time, ok bool) {
 	if !s.cacheActive() {
-		return nil, nil, nil, false, "", false
+		return nil, nil, nil, false, "", time.Time{}, false
 	}
 	curGlobal, curTenant := s.epochs(key.tenantID)
 	s.provCredMu.Lock()
 	defer s.provCredMu.Unlock()
 	if !s.cacheActive() {
-		return nil, nil, nil, false, "", false
+		return nil, nil, nil, false, "", time.Time{}, false
 	}
 	e, found := s.provCredCache[key]
 	if !found {
-		return nil, nil, nil, false, "", false
+		return nil, nil, nil, false, "", time.Time{}, false
 	}
 	if !now.Before(e.expiresAt) || e.globalEpoch != curGlobal || e.tenantEpoch != curTenant {
 		e.zeroize()
 		delete(s.provCredCache, key)
-		return nil, nil, nil, false, "", false
+		return nil, nil, nil, false, "", time.Time{}, false
 	}
-	return slices.Clone(e.allowedProjectIDs), slices.Clone(e.keyAllowedProjectIDs), cloneURL(e.baseURL), e.bearer, string(e.keyBytes), true
+	return slices.Clone(e.allowedProjectIDs), slices.Clone(e.keyAllowedProjectIDs), cloneURL(e.baseURL), e.bearer, string(e.keyBytes), e.expiresAt, true
 }
 
 func (s *CredentialService) putCachedProviderCred(

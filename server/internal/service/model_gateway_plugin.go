@@ -14,6 +14,7 @@ import (
 	"github.com/opengent7/opengent/server/internal/domain"
 	"github.com/opengent7/opengent/server/internal/modelgateway/catalog"
 	"github.com/opengent7/opengent/server/internal/pkg/errs"
+	"github.com/opengent7/opengent/server/internal/store"
 	"github.com/opengent7/opengent/server/internal/store/sqlc"
 )
 
@@ -98,7 +99,8 @@ func (s *ModelGatewayPluginService) setTenantStatus(ctx context.Context, id, sta
 		out             TenantGatewayPlugin
 		changedTenantID string
 	)
-	err := withGatewayAction(ctx, s.store, authz.ModelGatewayManage, func(q *sqlc.Queries, tenantID, userID string) error {
+	err := withTenantTx(ctx, s.store, authz.ModelGatewayManage, func(q *sqlc.Queries, tx pgx.Tx, sc store.Scope, _ authz.Principal) error {
+		tenantID, userID := sc.TenantID, sc.UserID
 		changedTenantID = tenantID
 		plugin, err := q.LockModelGatewayPlugin(ctx, id)
 		if err != nil {
@@ -144,13 +146,13 @@ func (s *ModelGatewayPluginService) setTenantStatus(ctx context.Context, id, sta
 				out, _ = s.tenantView(r)
 			}
 		}
-		return nil
+		return notifyModelGatewayConfigChangedTx(ctx, tx, tenantID)
 	})
 	if err != nil {
 		return TenantGatewayPlugin{}, fmt.Errorf("model gateway plugin %s: %w", id, err)
 	}
 	if changedTenantID != "" {
-		notifyModelGatewayConfigChanged(ctx, s.store, changedTenantID)
+		invalidateModelGatewayCache(changedTenantID)
 	}
 	return out, nil
 }
@@ -210,7 +212,7 @@ func (s *ModelGatewayPluginService) DenyPlatformPlugin(ctx context.Context, id s
 
 func (s *ModelGatewayPluginService) setPlatformStatus(ctx context.Context, id, status, action string) (PlatformGatewayPlugin, error) {
 	var out PlatformGatewayPlugin
-	err := s.platform(ctx, func(q *sqlc.Queries, userID string) error {
+	err := s.platformTx(ctx, func(q *sqlc.Queries, tx pgx.Tx, userID string) error {
 		cur, err := q.GetModelGatewayPlugin(ctx, id)
 		if err != nil {
 			return notFoundOr(err, "model gateway plugin")
@@ -240,12 +242,12 @@ func (s *ModelGatewayPluginService) setPlatformStatus(ctx context.Context, id, s
 				out = platformView(r, s.byKey[r.PluginKey])
 			}
 		}
-		return nil
+		return notifyModelGatewayConfigChangedTx(ctx, tx, "")
 	})
 	if err != nil {
 		return PlatformGatewayPlugin{}, fmt.Errorf("model gateway plugin %s: %w", id, err)
 	}
-	notifyModelGatewayConfigChanged(ctx, s.store, "")
+	invalidateModelGatewayCache("")
 	return out, nil
 }
 
@@ -263,7 +265,7 @@ func (s *ModelGatewayPluginService) SetPlatformPluginTenantDefault(ctx context.C
 		return PlatformGatewayPlugin{}, invalidArgument("tenant_default_status", errors.New("tenant_default_status must be enabled or disabled"))
 	}
 	var out PlatformGatewayPlugin
-	err := s.platform(ctx, func(q *sqlc.Queries, userID string) error {
+	err := s.platformTx(ctx, func(q *sqlc.Queries, tx pgx.Tx, userID string) error {
 		cur, err := q.GetModelGatewayPlugin(ctx, id)
 		if err != nil {
 			return notFoundOr(err, "model gateway plugin")
@@ -289,24 +291,27 @@ func (s *ModelGatewayPluginService) SetPlatformPluginTenantDefault(ctx context.C
 				out = platformView(r, entry)
 			}
 		}
-		return s.audit.Record(ctx, q, audit.Entry{
+		if err := s.audit.Record(ctx, q, audit.Entry{
 			Action: "setModelGatewayPluginTenantDefault", ResourceType: "model_gateway_plugin", ResourceID: id,
 			Params: map[string]any{
 				"plugin_key": cur.PluginKey, "tenant_default_status": status, "previous": previous, "changed": previous != status,
 				"tenants_using_default": out.TenantsUsingDefault,
 			},
-		})
+		}); err != nil {
+			return err
+		}
+		return notifyModelGatewayConfigChangedTx(ctx, tx, "")
 	})
 	if err != nil {
 		return PlatformGatewayPlugin{}, fmt.Errorf("model gateway plugin %s: %w", id, err)
 	}
-	notifyModelGatewayConfigChanged(ctx, s.store, "")
+	invalidateModelGatewayCache("")
 	return out, nil
 }
 
 func (s *ModelGatewayPluginService) SetPlatformPluginDedicatedManagement(ctx context.Context, id string, allow bool) (PlatformGatewayPlugin, error) {
 	var out PlatformGatewayPlugin
-	err := s.platform(ctx, func(q *sqlc.Queries, userID string) error {
+	err := s.platformTx(ctx, func(q *sqlc.Queries, tx pgx.Tx, userID string) error {
 		cur, err := q.GetModelGatewayPlugin(ctx, id)
 		if err != nil {
 			return notFoundOr(err, "model gateway plugin")
@@ -338,23 +343,30 @@ func (s *ModelGatewayPluginService) SetPlatformPluginDedicatedManagement(ctx con
 				out = platformView(r, entry)
 			}
 		}
-		return s.audit.Record(ctx, q, audit.Entry{
+		if err := s.audit.Record(ctx, q, audit.Entry{
 			Action: "setModelGatewayPluginDedicatedManagement", ResourceType: "model_gateway_plugin", ResourceID: id,
 			Params: map[string]any{
 				"plugin_key": cur.PluginKey, "allow_dedicated_management": allow, "previous": cur.AllowDedicatedManagement,
 				"changed": cur.AllowDedicatedManagement != allow, "dedicated_connections": out.DedicatedConnections,
 			},
-		})
+		}); err != nil {
+			return err
+		}
+		return notifyModelGatewayConfigChangedTx(ctx, tx, "")
 	})
 	if err != nil {
 		return PlatformGatewayPlugin{}, fmt.Errorf("model gateway plugin %s: %w", id, err)
 	}
-	notifyModelGatewayConfigChanged(ctx, s.store, "")
+	invalidateModelGatewayCache("")
 	return out, nil
 }
 
 func (s *ModelGatewayPluginService) platform(ctx context.Context, fn func(*sqlc.Queries, string) error) error {
 	return NewPlatformService(s.store, s.audit, DeploymentInfo{}).platform(ctx, authz.PlatformManageCatalog, fn)
+}
+
+func (s *ModelGatewayPluginService) platformTx(ctx context.Context, fn func(*sqlc.Queries, pgx.Tx, string) error) error {
+	return NewPlatformService(s.store, s.audit, DeploymentInfo{}).platformTx(ctx, authz.PlatformManageCatalog, fn)
 }
 
 func checkGatewayPlugin(ctx context.Context, q *sqlc.Queries, tenantID, pluginKey string, failed []string) error {

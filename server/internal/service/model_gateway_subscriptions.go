@@ -328,7 +328,6 @@ func (s *ModelGatewayService) StartDeviceSignin(ctx context.Context, providerID 
 	}); err != nil {
 		return nil, err
 	}
-	notifyModelGatewayConfigChanged(ctx, s.store, tenantID)
 	return out, nil
 }
 
@@ -780,7 +779,7 @@ func (s *ModelGatewayService) refreshAccountUsageInternal(ctx context.Context, t
 	}
 	now := s.now().UTC()
 	var out *GatewayAccount
-	if err := s.store.WithScope(ctx, store.Scope{TenantID: tenantID}, func(q *sqlc.Queries) error {
+	if err := s.store.WithScopeTx(ctx, store.Scope{TenantID: tenantID}, func(q *sqlc.Queries, tx pgx.Tx) error {
 		updated, err := q.UpdateSubscriptionAccountQuota(ctx, sqlc.UpdateSubscriptionAccountQuotaParams{
 			TenantID:      tenantID,
 			ID:            accountID,
@@ -794,7 +793,7 @@ func (s *ModelGatewayService) refreshAccountUsageInternal(ctx context.Context, t
 		l4, _ := secretLast4(ctx, q, tenantID, updated.SecretID)
 		out = newGatewayAccount(updated, l4)
 		if auditManual {
-			return s.audit.Record(ctx, q, audit.Entry{
+			if err := s.audit.Record(ctx, q, audit.Entry{
 				Action:       "refreshModelGatewayAccountUsage",
 				ResourceType: "model_gateway_account",
 				ResourceID:   accountID,
@@ -804,13 +803,15 @@ func (s *ModelGatewayService) refreshAccountUsageInternal(ctx context.Context, t
 					"plan_type":         updated.PlanType,
 					"windows_count":     len(res.Snapshot.Windows),
 				},
-			})
+			}); err != nil {
+				return err
+			}
 		}
-		return nil
+		return notifyModelGatewayConfigChangedTx(ctx, tx, tenantID)
 	}); err != nil {
 		return nil, err
 	}
-	notifyModelGatewayConfigChanged(ctx, s.store, tenantID)
+	invalidateModelGatewayCache(tenantID)
 	return out, nil
 }
 
@@ -824,8 +825,9 @@ func (s *ModelGatewayService) refreshSubscriptionAccountTokenInternal(ctx contex
 	var (
 		providerID string
 		revokedErr error
+		changed    bool
 	)
-	err := s.store.WithScopeTx(ctx, store.Scope{TenantID: tenantID}, func(q *sqlc.Queries, _ pgx.Tx) error {
+	err := s.store.WithScopeTx(ctx, store.Scope{TenantID: tenantID}, func(q *sqlc.Queries, tx pgx.Tx) error {
 		if err := q.LockSubscriptionAccountRefresh(ctx, sqlc.LockSubscriptionAccountRefreshParams{
 			TenantID: tenantID, AccountID: accountID,
 		}); err != nil {
@@ -887,6 +889,10 @@ func (s *ModelGatewayService) refreshSubscriptionAccountTokenInternal(ctx contex
 				}); aerr != nil {
 					return aerr
 				}
+				if err := notifyModelGatewayConfigChangedTx(ctx, tx, tenantID); err != nil {
+					return err
+				}
+				changed = true
 				permanentGone = true
 				revokedErr = errs.New(errs.CodeUpstreamAccountRevoked, "subscription refresh token permanently rejected")
 				return nil
@@ -914,11 +920,15 @@ func (s *ModelGatewayService) refreshSubscriptionAccountTokenInternal(ctx contex
 		}); err != nil {
 			return err
 		}
+		if err := notifyModelGatewayConfigChangedTx(ctx, tx, tenantID); err != nil {
+			return err
+		}
+		changed = true
 		outJSON = resp.CredentialJSON
 		return nil
 	})
-	if err == nil {
-		notifyModelGatewayConfigChanged(ctx, s.store, tenantID)
+	if err == nil && changed {
+		invalidateModelGatewayCache(tenantID)
 	}
 	if err == nil && revokedErr != nil {
 		err = revokedErr
@@ -937,7 +947,7 @@ func (s *ModelGatewayService) refreshSubscriptionAccountTokenInternal(ctx contex
 }
 
 func (s *ModelGatewayService) markSubscriptionAccountError(ctx context.Context, tenantID, providerID, accountID, errorCode string) error {
-	err := s.store.WithScope(ctx, store.Scope{TenantID: tenantID}, func(q *sqlc.Queries) error {
+	err := s.store.WithScopeTx(ctx, store.Scope{TenantID: tenantID}, func(q *sqlc.Queries, tx pgx.Tx) error {
 		if _, err := q.MarkSubscriptionAccountError(ctx, sqlc.MarkSubscriptionAccountErrorParams{
 			TenantID:  tenantID,
 			ID:        accountID,
@@ -945,7 +955,7 @@ func (s *ModelGatewayService) markSubscriptionAccountError(ctx context.Context, 
 		}); err != nil {
 			return err
 		}
-		return s.audit.Record(ctx, q, audit.Entry{
+		if err := s.audit.Record(ctx, q, audit.Entry{
 			TenantID:     tenantID,
 			ActorType:    audit.ActorSystem,
 			ActorID:      "subscription-refresher",
@@ -953,10 +963,13 @@ func (s *ModelGatewayService) markSubscriptionAccountError(ctx context.Context, 
 			ResourceType: "model_gateway_account",
 			ResourceID:   accountID,
 			Params:       map[string]any{"provider_id": providerID, "error_code": errorCode},
-		})
+		}); err != nil {
+			return err
+		}
+		return notifyModelGatewayConfigChangedTx(ctx, tx, tenantID)
 	})
 	if err == nil {
-		notifyModelGatewayConfigChanged(ctx, s.store, tenantID)
+		invalidateModelGatewayCache(tenantID)
 	}
 	return err
 }
@@ -1168,6 +1181,9 @@ func (s *ModelGatewayService) pollSingleDeviceSignin(ctx context.Context, tr Sub
 					return err
 				}
 			}
+			if err := notifyModelGatewayConfigChangedTx(ctx, tx, tenantID); err != nil {
+				return err
+			}
 			completed = true
 			return nil
 		}); txErr != nil {
@@ -1202,7 +1218,7 @@ func (s *ModelGatewayService) pollSingleDeviceSignin(ctx context.Context, tr Sub
 			}
 		}
 		if completed {
-			notifyModelGatewayConfigChanged(ctx, s.store, tenantID)
+			invalidateModelGatewayCache(tenantID)
 			s.reconcileAutoGroupsForTenantBestEffort(ctx, tenantID)
 		}
 	default:

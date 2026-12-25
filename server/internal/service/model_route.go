@@ -63,13 +63,18 @@ func (s *CredentialService) ResolveModelRoute(ctx context.Context, caller gatewa
 	}
 	cacheKey := modelRouteCacheKey{tenantID: caller.TenantID, projectID: caller.ProjectID, model: model}
 	if s.cacheActive() {
-		if cached, ok := s.getCachedRoute(cacheKey, s.now()); ok {
+		if cached, _, ok := s.getCachedRoute(cacheKey, s.now()); ok {
 			return cached, nil
 		}
 	}
-	load := func(loadCtx context.Context, writeCache bool, genGlobal, genTenant uint64) (gateway.ModelRoute, error) {
+	type routeFlightResult struct {
+		route     gateway.ModelRoute
+		expiresAt time.Time
+	}
+	load := func(loadCtx context.Context, writeCache bool, genGlobal, genTenant uint64) (routeFlightResult, error) {
 		startedAt := s.now()
 		ttl := s.effectiveCacheTTL()
+		expiresAt := startedAt.Add(ttl)
 		var loaded gateway.ModelRoute
 		err := s.store.WithScopeTx(loadCtx, store.Scope{TenantID: caller.TenantID, ReadOnly: true}, func(q *sqlc.Queries, tx pgx.Tx) error {
 			g, err := q.GetPublishedModelRoute(loadCtx, sqlc.GetPublishedModelRouteParams{TenantID: caller.TenantID, ModelSlug: model})
@@ -90,17 +95,18 @@ func (s *CredentialService) ResolveModelRoute(ctx context.Context, caller gatewa
 		})
 		if err != nil {
 			if !errors.Is(err, gateway.ErrModelRouteNotFound) {
-				return gateway.ModelRoute{}, fmt.Errorf("resolve model route: %w", err)
+				return routeFlightResult{}, fmt.Errorf("resolve model route: %w", err)
 			}
-			return gateway.ModelRoute{}, err
+			return routeFlightResult{}, err
 		}
 		if writeCache && ttl > 0 {
-			s.putCachedRoute(cacheKey, loaded, startedAt.Add(ttl), s.now(), genGlobal, genTenant)
+			s.putCachedRoute(cacheKey, loaded, expiresAt, s.now(), genGlobal, genTenant)
 		}
-		return loaded, nil
+		return routeFlightResult{route: loaded, expiresAt: expiresAt}, nil
 	}
 	if !s.cacheActive() {
-		return load(ctx, false, 0, 0)
+		res, err := load(ctx, false, 0, 0)
+		return res.route, err
 	}
 	genGlobal, genTenant := s.epochs(caller.TenantID)
 	sfKey := routeSingleflightKey(caller.TenantID, caller.ProjectID, model, genGlobal, genTenant)
@@ -111,8 +117,8 @@ func (s *CredentialService) ResolveModelRoute(ctx context.Context, caller gatewa
 		if curG, curT := s.epochs(caller.TenantID); curG != genGlobal || curT != genTenant {
 			return nil, errCacheEpochChanged
 		}
-		if cached, ok := s.getCachedRoute(cacheKey, s.now()); ok {
-			return cached, nil
+		if cached, exp, ok := s.getCachedRoute(cacheKey, s.now()); ok {
+			return routeFlightResult{route: cached, expiresAt: exp}, nil
 		}
 		fetchCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), modelGatewayCacheFetchTimeout)
 		defer cancel()
@@ -126,14 +132,17 @@ func (s *CredentialService) ResolveModelRoute(ctx context.Context, caller gatewa
 		stale := !s.cacheActive() || curG != genGlobal || curT != genTenant
 		if r.Err != nil {
 			if errors.Is(r.Err, errCacheBypassed) || errors.Is(r.Err, errCacheEpochChanged) || stale {
-				return load(ctx, false, 0, 0)
+				res, err := load(ctx, false, 0, 0)
+				return res.route, err
 			}
 			return gateway.ModelRoute{}, r.Err
 		}
-		if stale {
-			return load(ctx, false, 0, 0)
+		res := r.Val.(routeFlightResult)
+		if stale || !s.now().Before(res.expiresAt) {
+			fresh, err := load(ctx, false, 0, 0)
+			return fresh.route, err
 		}
-		return cloneModelRoute(r.Val.(gateway.ModelRoute)), nil
+		return cloneModelRoute(res.route), nil
 	}
 }
 
@@ -612,7 +621,7 @@ func (s *CredentialService) ModelCredentialAtVersion(ctx context.Context, tenant
 		cacheKey.expectedUnixNS = expectedUpdatedAt.UTC().UnixNano()
 	}
 	if s.cacheActive() {
-		if val, boundDest, secretID, secretUpdatedAt, providerUpdated, ok := s.getCachedCred(cacheKey, s.now()); ok {
+		if val, boundDest, secretID, secretUpdatedAt, providerUpdated, _, ok := s.getCachedCred(cacheKey, s.now()); ok {
 			if !expectedUpdatedAt.IsZero() && !providerUpdated.Equal(expectedUpdatedAt) {
 				s.InvalidateCredential(tenantID, providerID, accountID)
 				return modelgateway.Credential{}, gateway.ErrCredentialDenied
@@ -625,9 +634,14 @@ func (s *CredentialService) ModelCredentialAtVersion(ctx context.Context, tenant
 			}, nil
 		}
 	}
-	load := func(loadCtx context.Context, writeCache bool, genGlobal, genTenant uint64) (modelgateway.Credential, error) {
+	type credFlightResult struct {
+		cred      modelgateway.Credential
+		expiresAt time.Time
+	}
+	load := func(loadCtx context.Context, writeCache bool, genGlobal, genTenant uint64) (credFlightResult, error) {
 		startedAt := s.now()
 		ttl := s.effectiveCacheTTL()
+		expiresAt := startedAt.Add(ttl)
 		var row sqlc.GetModelGatewayAccountCredentialRow
 		err := s.store.WithScope(loadCtx, store.Scope{TenantID: tenantID, ReadOnly: true}, func(q *sqlc.Queries) error {
 			if accountID == "" {
@@ -648,31 +662,35 @@ func (s *CredentialService) ModelCredentialAtVersion(ctx context.Context, tenant
 			return err
 		})
 		if errors.Is(err, pgx.ErrNoRows) {
-			return modelgateway.Credential{}, gateway.ErrCredentialDenied
+			return credFlightResult{}, gateway.ErrCredentialDenied
 		}
 		if err != nil {
-			return modelgateway.Credential{}, fmt.Errorf("load credential of %s/%s: %w", providerID, accountID, err)
+			return credFlightResult{}, fmt.Errorf("load credential of %s/%s: %w", providerID, accountID, err)
 		}
 		if !expectedUpdatedAt.IsZero() && (!row.UpdatedAt.Valid || !row.UpdatedAt.Time.Equal(expectedUpdatedAt)) {
-			return modelgateway.Credential{}, gateway.ErrCredentialDenied
+			return credFlightResult{}, gateway.ErrCredentialDenied
 		}
 		key, err := openSecretValue(s.box, tenantID, row.SecretID, row.ValueEnc, row.BoundDestination, row.AadVersion)
 		if err != nil {
-			return modelgateway.Credential{}, fmt.Errorf("decrypt credential of %s/%s: %w", providerID, accountID, err)
+			return credFlightResult{}, fmt.Errorf("decrypt credential of %s/%s: %w", providerID, accountID, err)
 		}
 		defer clear(key)
 		if writeCache && ttl > 0 {
-			s.putCachedCred(cacheKey, key, row.BoundDestination, row.SecretID, row.SecretUpdatedAt.Time, row.UpdatedAt.Time, startedAt.Add(ttl), s.now(), genGlobal, genTenant)
+			s.putCachedCred(cacheKey, key, row.BoundDestination, row.SecretID, row.SecretUpdatedAt.Time, row.UpdatedAt.Time, expiresAt, s.now(), genGlobal, genTenant)
 		}
-		return modelgateway.Credential{
-			Value:            string(key),
-			BoundDestination: row.BoundDestination,
-			SecretID:         row.SecretID,
-			SecretUpdatedAt:  row.SecretUpdatedAt.Time,
+		return credFlightResult{
+			cred: modelgateway.Credential{
+				Value:            string(key),
+				BoundDestination: row.BoundDestination,
+				SecretID:         row.SecretID,
+				SecretUpdatedAt:  row.SecretUpdatedAt.Time,
+			},
+			expiresAt: expiresAt,
 		}, nil
 	}
 	if !s.cacheActive() {
-		return load(ctx, false, 0, 0)
+		res, err := load(ctx, false, 0, 0)
+		return res.cred, err
 	}
 	genGlobal, genTenant := s.epochs(tenantID)
 	sfKey := credSingleflightKey(cacheKey, genGlobal, genTenant)
@@ -683,16 +701,19 @@ func (s *CredentialService) ModelCredentialAtVersion(ctx context.Context, tenant
 		if curG, curT := s.epochs(tenantID); curG != genGlobal || curT != genTenant {
 			return nil, errCacheEpochChanged
 		}
-		if val, boundDest, secretID, secretUpdatedAt, providerUpdated, ok := s.getCachedCred(cacheKey, s.now()); ok {
+		if val, boundDest, secretID, secretUpdatedAt, providerUpdated, exp, ok := s.getCachedCred(cacheKey, s.now()); ok {
 			if !expectedUpdatedAt.IsZero() && !providerUpdated.Equal(expectedUpdatedAt) {
 				s.InvalidateCredential(tenantID, providerID, accountID)
-				return modelgateway.Credential{}, gateway.ErrCredentialDenied
+				return credFlightResult{}, gateway.ErrCredentialDenied
 			}
-			return modelgateway.Credential{
-				Value:            val,
-				BoundDestination: boundDest,
-				SecretID:         secretID,
-				SecretUpdatedAt:  secretUpdatedAt,
+			return credFlightResult{
+				cred: modelgateway.Credential{
+					Value:            val,
+					BoundDestination: boundDest,
+					SecretID:         secretID,
+					SecretUpdatedAt:  secretUpdatedAt,
+				},
+				expiresAt: exp,
 			}, nil
 		}
 		fetchCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), modelGatewayCacheFetchTimeout)
@@ -707,14 +728,17 @@ func (s *CredentialService) ModelCredentialAtVersion(ctx context.Context, tenant
 		stale := !s.cacheActive() || curG != genGlobal || curT != genTenant
 		if r.Err != nil {
 			if errors.Is(r.Err, errCacheBypassed) || errors.Is(r.Err, errCacheEpochChanged) || stale {
-				return load(ctx, false, 0, 0)
+				res, err := load(ctx, false, 0, 0)
+				return res.cred, err
 			}
 			return modelgateway.Credential{}, r.Err
 		}
-		if stale {
-			return load(ctx, false, 0, 0)
+		res := r.Val.(credFlightResult)
+		if stale || !s.now().Before(res.expiresAt) {
+			fresh, err := load(ctx, false, 0, 0)
+			return fresh.cred, err
 		}
-		return r.Val.(modelgateway.Credential), nil
+		return res.cred, nil
 	}
 }
 
@@ -872,7 +896,7 @@ func (s *CredentialService) UpdateModelAccountCredential(ctx context.Context, te
 
 	rctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 10*time.Second)
 	defer cancel()
-	err := s.store.WithScopeTx(rctx, store.Scope{TenantID: tenantID}, func(q *sqlc.Queries, _ pgx.Tx) error {
+	err := s.store.WithScopeTx(rctx, store.Scope{TenantID: tenantID}, func(q *sqlc.Queries, tx pgx.Tx) error {
 		row, err := q.GetModelGatewayAccountCredential(rctx, sqlc.GetModelGatewayAccountCredentialParams{
 			TenantID: tenantID, ProviderID: providerID, AccountID: accountID,
 		})
@@ -903,22 +927,24 @@ func (s *CredentialService) UpdateModelAccountCredential(ctx context.Context, te
 		if updatedRows == 0 {
 			return errors.New("stale plugin credential refresh discarded due to concurrent secret update")
 		}
-		if s.audit == nil {
-			return nil
+		if s.audit != nil {
+			if err := s.audit.Record(rctx, q, audit.Entry{
+				TenantID:     tenantID,
+				ActorType:    audit.ActorSystem,
+				ActorID:      "model-gateway",
+				Action:       "refreshModelAccountCredential",
+				ResourceType: "model_gateway_account",
+				ResourceID:   accountID,
+				Params:       map[string]any{"provider_id": providerID, "last4": l4},
+			}); err != nil {
+				return err
+			}
 		}
-		return s.audit.Record(rctx, q, audit.Entry{
-			TenantID:     tenantID,
-			ActorType:    audit.ActorSystem,
-			ActorID:      "model-gateway",
-			Action:       "refreshModelAccountCredential",
-			ResourceType: "model_gateway_account",
-			ResourceID:   accountID,
-			Params:       map[string]any{"provider_id": providerID, "last4": l4},
-		})
+		return notifyModelGatewayConfigChangedTx(rctx, tx, tenantID)
 	})
 	if err == nil {
 		s.InvalidateCredential(tenantID, providerID, accountID)
-		notifyModelGatewayConfigChanged(ctx, s.store, tenantID)
+		invalidateModelGatewayCache(tenantID)
 	}
 	return err
 }
@@ -1031,8 +1057,9 @@ func (s *CredentialService) RefreshChatGPTAccountToken(
 		outMeta    gateway.AccountRouteMeta
 		gone       bool
 		revokedErr error
+		changed    bool
 	)
-	err := s.store.WithScopeTx(rctx, store.Scope{TenantID: tenantID}, func(q *sqlc.Queries, _ pgx.Tx) error {
+	err := s.store.WithScopeTx(rctx, store.Scope{TenantID: tenantID}, func(q *sqlc.Queries, tx pgx.Tx) error {
 		if err := q.LockSubscriptionAccountRefresh(rctx, sqlc.LockSubscriptionAccountRefreshParams{
 			TenantID: tenantID, AccountID: accountID,
 		}); err != nil {
@@ -1091,6 +1118,10 @@ func (s *CredentialService) RefreshChatGPTAccountToken(
 						return aerr
 					}
 				}
+				if err := notifyModelGatewayConfigChangedTx(rctx, tx, tenantID); err != nil {
+					return err
+				}
+				changed = true
 				gone = true
 				revokedErr = rerr
 				return nil
@@ -1146,6 +1177,10 @@ func (s *CredentialService) RefreshChatGPTAccountToken(
 				Params:       map[string]any{"provider_id": providerID, "last4": l4, "reason": reason},
 			})
 		}
+		if err := notifyModelGatewayConfigChangedTx(rctx, tx, tenantID); err != nil {
+			return err
+		}
+		changed = true
 		outCred = modelgateway.Credential{Value: string(freshBytes)}
 		outMeta = gateway.AccountRouteMeta{
 			AuthKind:           updated.AuthKind,
@@ -1156,9 +1191,9 @@ func (s *CredentialService) RefreshChatGPTAccountToken(
 		}
 		return nil
 	})
-	if err == nil {
+	if err == nil && changed {
 		s.InvalidateTenant(tenantID)
-		notifyModelGatewayConfigChanged(ctx, s.store, tenantID)
+		invalidateModelGatewayCache(tenantID)
 	}
 	if err == nil && revokedErr != nil {
 		err = revokedErr
@@ -1173,28 +1208,30 @@ func (s *CredentialService) MarkSubscriptionAccountRevoked(ctx context.Context, 
 	if errorCode == "" {
 		errorCode = "UPSTREAM_ACCOUNT_REVOKED"
 	}
-	err := s.store.WithScope(ctx, store.Scope{TenantID: tenantID}, func(q *sqlc.Queries) error {
+	err := s.store.WithScopeTx(ctx, store.Scope{TenantID: tenantID}, func(q *sqlc.Queries, tx pgx.Tx) error {
 		if _, err := q.MarkSubscriptionAccountError(ctx, sqlc.MarkSubscriptionAccountErrorParams{
 			TenantID: tenantID, ID: accountID, ErrorCode: errorCode,
 		}); err != nil {
 			return err
 		}
-		if s.audit == nil {
-			return nil
+		if s.audit != nil {
+			if err := s.audit.Record(ctx, q, audit.Entry{
+				TenantID:     tenantID,
+				ActorType:    audit.ActorSystem,
+				ActorID:      "model-gateway",
+				Action:       "markModelGatewayAccountError",
+				ResourceType: "model_gateway_account",
+				ResourceID:   accountID,
+				Params:       map[string]any{"provider_id": providerID, "error_code": errorCode},
+			}); err != nil {
+				return err
+			}
 		}
-		return s.audit.Record(ctx, q, audit.Entry{
-			TenantID:     tenantID,
-			ActorType:    audit.ActorSystem,
-			ActorID:      "model-gateway",
-			Action:       "markModelGatewayAccountError",
-			ResourceType: "model_gateway_account",
-			ResourceID:   accountID,
-			Params:       map[string]any{"provider_id": providerID, "error_code": errorCode},
-		})
+		return notifyModelGatewayConfigChangedTx(ctx, tx, tenantID)
 	})
 	if err == nil {
 		s.InvalidateTenant(tenantID)
-		notifyModelGatewayConfigChanged(ctx, s.store, tenantID)
+		invalidateModelGatewayCache(tenantID)
 	}
 	return err
 }
@@ -1210,7 +1247,7 @@ func (s *CredentialService) MergeSubscriptionObservedQuota(
 	if tenantID == "" || accountID == "" || len(windows) == 0 {
 		return nil
 	}
-	err := s.store.WithScopeTx(ctx, store.Scope{TenantID: tenantID}, func(q *sqlc.Queries, _ pgx.Tx) error {
+	err := s.store.WithScopeTx(ctx, store.Scope{TenantID: tenantID}, func(q *sqlc.Queries, tx pgx.Tx) error {
 		row, err := q.GetSubscriptionAccountForUpdate(ctx, sqlc.GetSubscriptionAccountForUpdateParams{
 			TenantID: tenantID, ID: accountID,
 		})
@@ -1251,18 +1288,20 @@ func (s *CredentialService) MergeSubscriptionObservedQuota(
 		if err != nil {
 			return err
 		}
-		_, err = q.UpdateSubscriptionAccountQuota(ctx, sqlc.UpdateSubscriptionAccountQuotaParams{
+		if _, err = q.UpdateSubscriptionAccountQuota(ctx, sqlc.UpdateSubscriptionAccountQuotaParams{
 			TenantID:      tenantID,
 			ID:            accountID,
 			QuotaSnapshot: raw,
 			ObservedAt:    ts(observedAt.UTC()),
 			PlanType:      snap.PlanType,
-		})
-		return err
+		}); err != nil {
+			return err
+		}
+		return notifyModelGatewayConfigChangedTx(ctx, tx, tenantID)
 	})
 	if err == nil {
 		s.InvalidateTenant(tenantID)
-		notifyModelGatewayConfigChanged(ctx, s.store, tenantID)
+		invalidateModelGatewayCache(tenantID)
 	}
 	return err
 }

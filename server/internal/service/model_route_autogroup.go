@@ -56,13 +56,18 @@ func (s *ModelRouteGroupService) ReconcileAutoGroupsForTenant(ctx context.Contex
 		if err != nil {
 			return err
 		}
-		if anyChanged && s.instanceSync != nil {
-			return s.instanceSync.EnqueueCapabilitySync(ctx, tx, tenantID, "")
+		if anyChanged {
+			if s.instanceSync != nil {
+				if err := s.instanceSync.EnqueueCapabilitySync(ctx, tx, tenantID, ""); err != nil {
+					return err
+				}
+			}
+			return notifyModelGatewayConfigChangedTx(ctx, tx, tenantID)
 		}
 		return nil
 	})
 	if err == nil && anyChanged {
-		notifyModelGatewayConfigChanged(ctx, s.store, tenantID)
+		invalidateModelGatewayCache(tenantID)
 	}
 	return res, err
 }

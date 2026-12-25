@@ -113,10 +113,12 @@ func (s *ModelRouteGroupService) changeConditional(ctx context.Context, fn func(
 			return err
 		}
 		changedTenantID = sc.TenantID
-		if !needsSync || s.instanceSync == nil {
-			return nil
+		if needsSync && s.instanceSync != nil {
+			if err := s.instanceSync.EnqueueCapabilitySync(ctx, tx, sc.TenantID, ""); err != nil {
+				return err
+			}
 		}
-		return s.instanceSync.EnqueueCapabilitySync(ctx, tx, sc.TenantID, "")
+		return notifyModelGatewayConfigChangedTx(ctx, tx, sc.TenantID)
 	}); err != nil {
 		if isLockNotAvailable(err) {
 			return fmt.Errorf("model route group: %w", errs.Wrap(errs.CodeUnavailable, "route group is busy; retry shortly", err))
@@ -124,7 +126,7 @@ func (s *ModelRouteGroupService) changeConditional(ctx context.Context, fn func(
 		return fmt.Errorf("model route group: %w", err)
 	}
 	if changedTenantID != "" {
-		notifyModelGatewayConfigChanged(ctx, s.store, changedTenantID)
+		invalidateModelGatewayCache(changedTenantID)
 	}
 	return nil
 }

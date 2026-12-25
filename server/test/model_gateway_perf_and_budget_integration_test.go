@@ -4,18 +4,22 @@ package test
 
 import (
 	"context"
+	"errors"
 	"log/slog"
 	"math"
+	"net/http"
 	"testing"
 	"time"
 
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgtype"
 
+	"github.com/opengent7/opengent/server/internal/config"
 	"github.com/opengent7/opengent/server/internal/domain"
 	"github.com/opengent7/opengent/server/internal/gateway"
 	"github.com/opengent7/opengent/server/internal/pkg/ids"
 	"github.com/opengent7/opengent/server/internal/pubsub"
+	"github.com/opengent7/opengent/server/internal/secret"
 	"github.com/opengent7/opengent/server/internal/service"
 	"github.com/opengent7/opengent/server/internal/store"
 	"github.com/opengent7/opengent/server/internal/store/sqlc"
@@ -301,6 +305,137 @@ func TestModelGatewayCacheCrossProcessPostgresListenNotify(t *testing.T) {
 		}
 	case <-ctx.Done():
 		t.Fatalf("timed out waiting for wildcard pg_notify on %s", service.ModelGatewayCacheChannel)
+	}
+
+	// Verify rolled-back transaction suppresses pg_notify delivery.
+	sentinelErr := errors.New("intentional rollback after pg_notify")
+	err = db.WithScopeTx(ctx, store.Scope{Platform: true}, func(_ *sqlc.Queries, tx pgx.Tx) error {
+		if _, err := tx.Exec(ctx, "SELECT pg_notify($1, $2)", service.ModelGatewayCacheChannel, "tnt_rolled_back"); err != nil {
+			return err
+		}
+		return sentinelErr
+	})
+	if !errors.Is(err, sentinelErr) {
+		t.Fatalf("expected sentinel rollback error, got %v", err)
+	}
+	select {
+	case got := <-ch:
+		t.Fatalf("rolled-back transaction must not emit pg_notify, got %q", string(got))
+	case <-time.After(150 * time.Millisecond):
+	}
+
+	// Verify real mutating service API commits transactional pg_notify and invalidates a second replica cache via PG LISTEN/NOTIFY.
+	c := newClient(t, func(cfg *config.Server) {
+		cfg.Secrets.MasterKey = vkMasterKey
+	})
+	w := setupWorld(t, c)
+	h := tenantHeader(w.slugA)
+
+	r := c.do(http.MethodPost, "/model-providers", map[string]any{
+		"type":                "openai",
+		"name":                "pg-notify-replica-test",
+		"api_key":             "sk-replica-v1-1234",
+		"models":              []map[string]any{{"slug": "gpt-4o"}},
+		"allowed_project_ids": []string{w.p1},
+	}, bearer(w.adminA), h)
+	expect(t, r, http.StatusCreated, "")
+	provID := r.str("id")
+
+	// Drain notification emitted by CreateModelProvider.
+	drainDeadline := time.After(3 * time.Second)
+	for {
+		select {
+		case got := <-ch:
+			if string(got) == w.tenantA {
+				goto drainedCreate
+			}
+		case <-drainDeadline:
+			t.Fatalf("timed out waiting for transactional pg_notify after POST /model-providers for tenant %s", w.tenantA)
+		}
+	}
+drainedCreate:
+
+	key, err := secret.ParseMasterKey(vkMasterKey)
+	if err != nil {
+		t.Fatal(err)
+	}
+	box, err := secret.New(key)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	// Create a running instance bound to w.p1 so replica2 can warm its /p/ provider credential cache.
+	rv := useDefaultRuntime(t, c, w.super, fakeDigestImage())
+	memberID := mustUserID(t, c, w.memberA)
+	instID := ids.New(ids.Instance)
+	const certSerial = "serial-pg18-replica"
+	if err := db.WithScopeTx(ctx, store.Scope{TenantID: w.tenantA}, func(_ *sqlc.Queries, tx pgx.Tx) error {
+		_, err := tx.Exec(ctx, `INSERT INTO agent_instances
+			(id, tenant_id, project_id, owner_id, name, state, desired_state, actual_state, instance_class,
+			 cpu_millis, memory_bytes, disk_bytes, runtime_version_id, image, sandbox_level, tunnel_cert_serial)
+			VALUES ($1, $2, $3, $4, 'pg18-cache-inst', 'running', 'running', 'running', 'standard-2c4g',
+			        2000, 4294967296, 21474836480, $5, $6, 'standard', $7)`,
+			instID, w.tenantA, w.p1, memberID, rv, fakeDigestImage(), certSerial)
+		return err
+	}); err != nil {
+		t.Fatalf("insert test instance: %v", err)
+	}
+
+	replica2Bus := pubsub.NewPostgres(db.Pool(), slog.New(slog.DiscardHandler))
+	defer replica2Bus.Close()
+	replica2 := service.NewCredentialService(db, box)
+	replica2.SetCacheTTL(60 * time.Second)
+	replica2.AttachPubSub(replica2Bus, slog.New(slog.DiscardHandler))
+	defer func() { _ = replica2.Close() }()
+	if err := replica2.WaitPubSubReady(ctx); err != nil {
+		t.Fatalf("replica2.WaitPubSubReady: %v", err)
+	}
+
+	up, err := replica2.ResolveCredential(ctx, instID, certSerial, provID)
+	if err != nil || up.Key != "sk-replica-v1-1234" {
+		t.Fatalf("replica2 initial ResolveCredential = (%+v, %v), want key sk-replica-v1-1234", up, err)
+	}
+
+	// Simulate Replica 1 revoking w.p1 access in an isolated PostgreSQL transaction with transactional pg_notify
+	// (bypassing same-process local invalidation so ONLY PostgreSQL LISTEN/NOTIFY can invalidate replica2!).
+	if err := db.WithScopeTx(ctx, store.Scope{TenantID: w.tenantA}, func(_ *sqlc.Queries, tx pgx.Tx) error {
+		if _, err := tx.Exec(ctx, `UPDATE model_providers SET allowed_project_ids = $1 WHERE tenant_id = $2 AND id = $3`,
+			[]string{w.p2}, w.tenantA, provID); err != nil {
+			return err
+		}
+		_, err := tx.Exec(ctx, "SELECT pg_notify($1, $2)", service.ModelGatewayCacheChannel, w.tenantA)
+		return err
+	}); err != nil {
+		t.Fatalf("commit cross-replica revocation tx: %v", err)
+	}
+
+	// Wait for replica2's PG LISTEN subscriber to invalidate its 60s-TTL cache and immediately deny w.p1.
+	revokedDeadline := time.Now().Add(3 * time.Second)
+	for {
+		_, rerr := replica2.ResolveCredential(ctx, instID, certSerial, provID)
+		if errors.Is(rerr, gateway.ErrCredentialDenied) {
+			break
+		}
+		if time.Now().After(revokedDeadline) {
+			t.Fatalf("replica2 cache was not invalidated via PG LISTEN/NOTIFY after cross-replica revocation commit; last err=%v", rerr)
+		}
+		time.Sleep(25 * time.Millisecond)
+	}
+
+	// Also verify HTTP PATCH /model-providers/{id} emits transactional pg_notify on commit.
+	expect(t, c.do(http.MethodPatch, "/model-providers/"+provID, map[string]any{
+		"allowed_project_ids": []string{w.p1},
+	}, bearer(w.adminA), h), http.StatusOK, "")
+	patchDeadline := time.After(3 * time.Second)
+	for {
+		select {
+		case got := <-ch:
+			if string(got) == w.tenantA {
+				return
+			}
+		case <-patchDeadline:
+			t.Fatalf("timed out waiting for transactional pg_notify after PATCH /model-providers/%s", provID)
+		}
 	}
 }
 
