@@ -66,11 +66,12 @@ type AuditRecord struct {
 }
 
 type Session struct {
-	key    [32]byte
-	orig   map[string]string
-	kinds  map[string]string
-	counts map[string]int
-	cfg    *Config
+	key      [32]byte
+	orig     map[string]string
+	kinds    map[string]string
+	counts   map[string]int
+	cfg      *Config
+	compiled *compiledConfig
 }
 
 func (s *Session) HasReplacements() bool {
@@ -172,4 +173,12 @@ func (s *Session) lookup(token string) (string, bool) {
 	}
 	v, ok := s.orig[token]
 	return v, ok
+}
+
+func (s *Session) hasPlaceholder(token string) bool {
+	if s == nil || len(s.orig) == 0 {
+		return false
+	}
+	_, ok := s.orig[token]
+	return ok
 }
