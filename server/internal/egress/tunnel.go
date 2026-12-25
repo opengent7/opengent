@@ -2,6 +2,8 @@ package egress
 
 import (
 	"context"
+	"crypto/sha256"
+	"encoding/binary"
 	"fmt"
 	"log/slog"
 	"net"
@@ -17,7 +19,10 @@ const (
 	TunnelModeTransparent = "transparent"
 )
 
-const blockFlushInterval = 10 * time.Second
+const (
+	blockFlushInterval     = 10 * time.Second
+	maxMatcherCacheEntries = 1024
+)
 
 type TunnelEgressConfig struct {
 	Resolve      func(ctx context.Context, host string) ([]netip.Addr, error)
@@ -33,7 +38,10 @@ type TunnelEgress struct {
 	batcher *BlockBatcher
 	now     func() time.Time
 
-	mu       sync.Mutex
+	matcherMu    sync.RWMutex
+	matcherCache map[[32]byte]*Matcher
+
+	mu       sync.RWMutex
 	policies map[string]*flowPolicy
 }
 
@@ -50,13 +58,23 @@ func NewTunnelEgress(cfg TunnelEgressConfig) *TunnelEgress {
 		d := net.Dialer{Control: DialControlNoLoopback}
 		cfg.Dial = d.DialContext
 	}
-	t := &TunnelEgress{now: cfg.Now, policies: map[string]*flowPolicy{}}
+	t := &TunnelEgress{
+		now:          cfg.Now,
+		matcherCache: make(map[[32]byte]*Matcher),
+		policies:     map[string]*flowPolicy{},
+	}
 	t.batcher = &BlockBatcher{Send: cfg.SendBlocks, Logger: cfg.Logger}
 	t.proxy = &Proxy{
 		Resolve: cfg.Resolve, Dial: cfg.Dial, Report: t, Now: cfg.Now, Logger: cfg.Logger,
 		SniffTimeout: 10 * time.Second, DialTimeout: 10 * time.Second, BlockPrivate: cfg.BlockPrivate,
 	}
 	return t
+}
+
+func (t *TunnelEgress) Close() {
+	if t.proxy != nil {
+		t.proxy.Close()
+	}
 }
 
 func (t *TunnelEgress) Run(ctx context.Context) {
@@ -75,60 +93,171 @@ func (t *TunnelEgress) Run(ctx context.Context) {
 	}
 }
 
+var rulesDigestBufPool = sync.Pool{
+	New: func() any {
+		b := make([]byte, 0, 2048)
+		return &b
+	},
+}
+
+func digestEgressRules(r *tunnelv1.EgressRules) [32]byte {
+	bp, _ := rulesDigestBufPool.Get().(*[]byte)
+	var buf []byte
+	if bp != nil {
+		buf = (*bp)[:0]
+	}
+	rules := r.GetRules()
+	buf = binary.LittleEndian.AppendUint32(buf, uint32(len(rules))) //nolint:gosec // 策略规则数远小于 uint32 上限
+	for _, pr := range rules {
+		if pr == nil {
+			buf = append(buf, 0)
+			continue
+		}
+		buf = append(buf, 1)
+		domain := pr.GetDomain()
+		buf = binary.LittleEndian.AppendUint32(buf, uint32(len(domain))) //nolint:gosec // 域名长度远小于 uint32 上限
+		buf = append(buf, domain...)
+		cidr := pr.GetCidr()
+		buf = binary.LittleEndian.AppendUint32(buf, uint32(len(cidr))) //nolint:gosec // CIDR 字符串长度远小于 uint32 上限
+		buf = append(buf, cidr...)
+		action := pr.GetAction()
+		buf = binary.LittleEndian.AppendUint32(buf, uint32(len(action))) //nolint:gosec // 动作字符串长度远小于 uint32 上限
+		buf = append(buf, action...)
+		buf = binary.LittleEndian.AppendUint64(buf, uint64(pr.GetExpiresAtUnix())) //nolint:gosec // 按原始位模式编码有符号时间戳
+		if pr.GetPlatform() {
+			buf = append(buf, 1)
+		} else {
+			buf = append(buf, 0)
+		}
+		ports := pr.GetPorts()
+		buf = binary.LittleEndian.AppendUint32(buf, uint32(len(ports))) //nolint:gosec // 端口数量远小于 uint32 上限
+		for _, port := range ports {
+			buf = binary.LittleEndian.AppendUint32(buf, port)
+		}
+	}
+	sum := sha256.Sum256(buf)
+	if bp != nil {
+		if cap(buf) <= 64<<10 {
+			*bp = buf[:0]
+			rulesDigestBufPool.Put(bp)
+		}
+	}
+	return sum
+}
+
+func (t *TunnelEgress) compileCachedRules(rules *tunnelv1.EgressRules) (*Matcher, error) {
+	digest := digestEgressRules(rules)
+	t.matcherMu.RLock()
+	m := t.matcherCache[digest]
+	t.matcherMu.RUnlock()
+	if m != nil {
+		return m, nil
+	}
+	pol, err := PolicyFromProto(rules)
+	if err == nil {
+		err = pol.Validate()
+	}
+	if err != nil {
+		return nil, err
+	}
+	compiled := pol.Compile()
+	t.matcherMu.Lock()
+	if t.matcherCache == nil {
+		t.matcherCache = make(map[[32]byte]*Matcher)
+	}
+	if existing := t.matcherCache[digest]; existing != nil {
+		t.matcherMu.Unlock()
+		return existing, nil
+	}
+	if len(t.matcherCache) >= maxMatcherCacheEntries {
+		clear(t.matcherCache)
+	}
+	t.matcherCache[digest] = compiled
+	t.matcherMu.Unlock()
+	return compiled, nil
+}
+
 func (t *TunnelEgress) SetPolicy(instanceID string, p *tunnelv1.EgressPolicy) error {
-	until := t.now().Add(tunnelPolicyLifetime)
-	var client Client
-	var matcher *Matcher
+	now := t.now()
+	until := now.Add(tunnelPolicyLifetime)
+	var matched *tunnelv1.EgressInstance
+	var rules *tunnelv1.EgressRules
 	for _, in := range p.GetInstances() {
 		if in.GetInstanceId() != instanceID {
 			continue
 		}
-		rules := p.GetPolicies()[in.GetPolicy()]
-		if rules == nil || matcher != nil {
+		r := p.GetPolicies()[in.GetPolicy()]
+		if r == nil || matched != nil {
 			t.Forget(instanceID)
 			return fmt.Errorf("invalid egress policy of %s", instanceID)
 		}
-		pol, err := PolicyFromProto(rules)
-		if err == nil {
-			err = pol.Validate()
-		}
-		if err != nil {
-			t.Forget(instanceID)
-			return fmt.Errorf("egress policy of %s: %w", instanceID, err)
-		}
-		client = Client{InstanceID: instanceID, TenantID: in.GetTenantId(), ProjectID: in.GetProjectId(), Policy: in.GetPolicy()}
-		matcher = pol.Compile()
+		matched = in
+		rules = r
 	}
-	if matcher == nil {
+	if matched == nil {
 		t.Forget(instanceID)
 		return nil
 	}
-	t.mu.Lock()
-	defer t.mu.Unlock()
-	if previous := t.policies[instanceID]; previous != nil {
-		if previous.matches(client) {
-			previous.replace(matcher, until)
+	client := Client{
+		InstanceID: instanceID,
+		TenantID:   matched.GetTenantId(),
+		ProjectID:  matched.GetProjectId(),
+		Policy:     matched.GetPolicy(),
+	}
+	matcher, err := t.compileCachedRules(rules)
+	if err != nil {
+		t.Forget(instanceID)
+		return fmt.Errorf("egress policy of %s: %w", instanceID, err)
+	}
+
+	t.mu.RLock()
+	previous := t.policies[instanceID]
+	if previous != nil && previous.matches(client) {
+		if previous.extendUntil(matcher, until, now) {
+			t.mu.RUnlock()
 			return nil
 		}
-		previous.replace(nil, time.Time{})
+		revoked := previous.replaceCollect(matcher, until)
+		t.mu.RUnlock()
+		closeRevokedFlows(revoked)
+		return nil
 	}
-	t.policies[instanceID] = &flowPolicy{client: client, matcher: matcher, until: until}
+	t.mu.RUnlock()
+
+	t.mu.Lock()
+	var revoked []revokedFlow
+	if previous := t.policies[instanceID]; previous != nil {
+		if previous.matches(client) {
+			if !previous.extendUntil(matcher, until, now) {
+				revoked = previous.replaceCollect(matcher, until)
+			}
+			t.mu.Unlock()
+			closeRevokedFlows(revoked)
+			return nil
+		}
+		revoked = previous.replaceCollect(nil, time.Time{})
+	}
+	t.policies[instanceID] = newFlowPolicy(client, matcher, until)
+	t.mu.Unlock()
+	closeRevokedFlows(revoked)
 	return nil
 }
 
 func (t *TunnelEgress) Forget(instanceID string) {
 	t.mu.Lock()
-	defer t.mu.Unlock()
+	var revoked []revokedFlow
 	if p := t.policies[instanceID]; p != nil {
-		p.replace(nil, time.Time{})
+		revoked = p.replaceCollect(nil, time.Time{})
 		delete(t.policies, instanceID)
 	}
+	t.mu.Unlock()
+	closeRevokedFlows(revoked)
 }
 
 func (t *TunnelEgress) Serve(ctx context.Context, instanceID, mode string, port uint16, conn net.Conn) {
-	t.mu.Lock()
+	t.mu.RLock()
 	p := t.policies[instanceID]
-	t.mu.Unlock()
+	t.mu.RUnlock()
 	switch mode {
 	case TunnelModeConnect:
 		t.proxy.connectWithMatcher(ctx, conn, p)

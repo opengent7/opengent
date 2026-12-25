@@ -5,6 +5,7 @@ import (
 	"net"
 	"net/netip"
 	"sync"
+	"sync/atomic"
 	"time"
 )
 
@@ -13,12 +14,91 @@ const (
 	tunnelPolicyLifetime = 55 * time.Second
 )
 
+type policySnapshot struct {
+	matcher        policyMatcher
+	until          time.Time
+	earliestExpiry time.Time
+}
+
+func matcherEarliestExpiry(m policyMatcher) time.Time {
+	switch v := m.(type) {
+	case nil:
+		return time.Time{}
+	case interface{ EarliestExpiry() time.Time }:
+		return v.EarliestExpiry()
+	case Policy:
+		var earliest time.Time
+		for i := range v.Rules {
+			exp := v.Rules[i].ExpiresAt
+			if !exp.IsZero() && (earliest.IsZero() || exp.Before(earliest)) {
+				earliest = exp
+			}
+		}
+		return earliest
+	default:
+		return time.Time{}
+	}
+}
+
+func newPolicySnapshot(m policyMatcher, until time.Time) *policySnapshot {
+	return &policySnapshot{
+		matcher:        m,
+		until:          until,
+		earliestExpiry: matcherEarliestExpiry(m),
+	}
+}
+
+func (s *policySnapshot) current(now time.Time) policyMatcher {
+	if s == nil || (!s.until.IsZero() && !now.Before(s.until)) {
+		return nil
+	}
+	return s.matcher
+}
+
+func (s *policySnapshot) nextExpiry() time.Time {
+	if s == nil {
+		return time.Time{}
+	}
+	if s.until.IsZero() {
+		return s.earliestExpiry
+	}
+	if s.earliestExpiry.IsZero() || s.until.Before(s.earliestExpiry) {
+		return s.until
+	}
+	return s.earliestExpiry
+}
+
+type revokedFlow struct {
+	cancel   context.CancelFunc
+	upstream net.Conn
+	client   net.Conn
+}
+
+func closeRevokedFlows(revoked []revokedFlow) {
+	for _, r := range revoked {
+		if r.cancel != nil {
+			r.cancel()
+		}
+		if r.upstream != nil {
+			_ = r.upstream.Close()
+		}
+		if r.client != nil {
+			_ = r.client.Close()
+		}
+	}
+}
+
 type flowPolicy struct {
-	client  Client
-	mu      sync.Mutex
-	matcher policyMatcher
-	until   time.Time
-	active  map[*activeFlow]struct{}
+	client Client
+	snap   atomic.Pointer[policySnapshot]
+	mu     sync.Mutex
+	active map[*activeFlow]struct{}
+}
+
+func newFlowPolicy(client Client, matcher policyMatcher, until time.Time) *flowPolicy {
+	p := &flowPolicy{client: client}
+	p.snap.Store(newPolicySnapshot(matcher, until))
+	return p
 }
 
 func (p *flowPolicy) matches(c Client) bool {
@@ -27,29 +107,66 @@ func (p *flowPolicy) matches(c Client) bool {
 }
 
 func (p *flowPolicy) current(now time.Time) policyMatcher {
-	if !p.until.IsZero() && !now.Before(p.until) {
-		return nil
-	}
-	return p.matcher
+	return p.snap.Load().current(now)
 }
 
 func (p *flowPolicy) domainAllowed(host string, port uint16, now time.Time) bool {
-	p.mu.Lock()
-	defer p.mu.Unlock()
 	m := p.current(now)
 	return m != nil && m.DomainAllowed(host, port, now)
 }
 
-func (p *flowPolicy) replace(next policyMatcher, until time.Time) {
+func (p *flowPolicy) extendUntil(matcher *Matcher, until, now time.Time) bool {
+	if matcher == nil {
+		return false
+	}
 	p.mu.Lock()
-	defer p.mu.Unlock()
+	cur := p.snap.Load()
+	if cur != nil &&
+		cur.matcher == policyMatcher(matcher) &&
+		(cur.until.IsZero() || now.Before(cur.until)) &&
+		(until.IsZero() || now.Before(until)) &&
+		(cur.earliestExpiry.IsZero() || now.Before(cur.earliestExpiry)) {
+		p.snap.Store(&policySnapshot{
+			matcher:        matcher,
+			until:          until,
+			earliestExpiry: cur.earliestExpiry,
+		})
+		p.mu.Unlock()
+		return true
+	}
+	p.mu.Unlock()
+	return false
+}
+
+func (p *flowPolicy) replaceCollect(next policyMatcher, until time.Time) []revokedFlow {
+	nextSnap := newPolicySnapshot(next, until)
+	p.mu.Lock()
+	oldSnap := p.snap.Load()
+	var revoked []revokedFlow
 	for f := range p.active {
-		now := f.proxy.Now()
-		if !f.allowed(p.current(now), now) || !f.allowed(next, now) {
-			f.cancel()
+		now := f.proxy.now()
+		if !f.allowed(oldSnap.current(now), now) || !f.allowed(nextSnap.current(now), now) {
+			revoked = append(revoked, f.markRevokedLocked())
+			delete(p.active, f)
 		}
 	}
-	p.matcher, p.until = next, until
+	p.snap.Store(nextSnap)
+	p.mu.Unlock()
+	return revoked
+}
+
+func (p *flowPolicy) sweepExpiredCollect(revoked []revokedFlow) []revokedFlow {
+	p.mu.Lock()
+	snap := p.snap.Load()
+	for f := range p.active {
+		now := f.proxy.now()
+		if !f.allowed(snap.current(now), now) {
+			revoked = append(revoked, f.markRevokedLocked())
+			delete(p.active, f)
+		}
+	}
+	p.mu.Unlock()
+	return revoked
 }
 
 type activeFlow struct {
@@ -60,9 +177,16 @@ type activeFlow struct {
 	port       uint16
 	viaDomain  bool
 	publicOnly bool
-	done       <-chan struct{}
-	cancel     context.CancelFunc
-	upstream   net.Conn
+
+	done           <-chan struct{}
+	cancel         context.CancelFunc
+	stopAfter      func() bool
+	tracked        bool
+	upstream       net.Conn
+	client         net.Conn
+	revoked        bool
+	upstreamClosed bool
+	clientClosed   bool
 }
 
 func (f *activeFlow) allowed(m policyMatcher, now time.Time) bool {
@@ -78,11 +202,25 @@ func (f *activeFlow) allowed(m policyMatcher, now time.Time) bool {
 	return !f.publicOnly && f.viaDomain && m.PlatformAddressAllowed(f.host, f.addr, f.port, now)
 }
 
+func (f *activeFlow) markRevokedLocked() revokedFlow {
+	f.revoked = true
+	r := revokedFlow{cancel: f.cancel}
+	if f.upstream != nil && !f.upstreamClosed {
+		f.upstreamClosed = true
+		r.upstream = f.upstream
+	}
+	if f.client != nil && !f.clientClosed {
+		f.clientClosed = true
+		r.client = f.client
+	}
+	return r
+}
+
 func (f *activeFlow) register(ctx context.Context) (context.Context, bool) {
 	p := f.policy
 	p.mu.Lock()
 	defer p.mu.Unlock()
-	now := f.proxy.Now()
+	now := f.proxy.now()
 	if ctx.Err() != nil || !f.allowed(p.current(now), now) {
 		return nil, false
 	}
@@ -95,47 +233,177 @@ func (f *activeFlow) register(ctx context.Context) (context.Context, bool) {
 	return ctx, true
 }
 
-func (f *activeFlow) valid() bool {
+func (f *activeFlow) setUpstreamAndCheck(conn net.Conn) bool {
 	p := f.policy
 	p.mu.Lock()
-	defer p.mu.Unlock()
-	now := f.proxy.Now()
-	select {
-	case <-f.done:
-		return false
-	default:
-		return f.allowed(p.current(now), now)
+	now := f.proxy.now()
+	valid := !f.revoked && f.allowed(p.current(now), now)
+	if valid {
+		select {
+		case <-f.done:
+			valid = false
+		default:
+		}
 	}
+	if !valid {
+		p.mu.Unlock()
+		if conn != nil {
+			_ = conn.Close()
+		}
+		return false
+	}
+	f.upstream = conn
+	p.mu.Unlock()
+	return true
+}
+
+func (f *activeFlow) attachClient(ctx context.Context, client net.Conn) bool {
+	p := f.policy
+	p.mu.Lock()
+	now := f.proxy.now()
+	if f.revoked || ctx.Err() != nil || !f.allowed(p.current(now), now) {
+		delete(p.active, f)
+		r := f.markRevokedLocked()
+		p.mu.Unlock()
+		closeRevokedFlows([]revokedFlow{r})
+		_ = client.Close()
+		return false
+	}
+	f.client = client
+	f.tracked = true
+	p.mu.Unlock()
+	f.proxy.trackFlow(p)
+	f.stopAfter = context.AfterFunc(ctx, f.revoke)
+	return true
+}
+
+func (f *activeFlow) revoke() {
+	p := f.policy
+	p.mu.Lock()
+	delete(p.active, f)
+	r := f.markRevokedLocked()
+	p.mu.Unlock()
+	closeRevokedFlows([]revokedFlow{r})
 }
 
 func (f *activeFlow) close() {
-	f.policy.mu.Lock()
-	delete(f.policy.active, f)
-	f.policy.mu.Unlock()
-	f.cancel()
-	if f.upstream != nil {
-		_ = f.upstream.Close()
+	if f.stopAfter != nil {
+		f.stopAfter()
+	}
+	p := f.policy
+	p.mu.Lock()
+	delete(p.active, f)
+	cancel := f.cancel
+	var up net.Conn
+	if f.upstream != nil && !f.upstreamClosed {
+		f.upstreamClosed = true
+		up = f.upstream
+	}
+	tracked := f.tracked
+	f.tracked = false
+	p.mu.Unlock()
+	if tracked {
+		f.proxy.untrackFlow(p)
+	}
+	if cancel != nil {
+		cancel()
+	}
+	if up != nil {
+		_ = up.Close()
 	}
 }
 
-func (f *activeFlow) watch(client net.Conn) {
+type flowSweeper struct {
+	mu       sync.Mutex
+	policies map[*flowPolicy]int
+	total    int
+	running  bool
+	closed   bool
+	stopCh   chan struct{}
+	wg       sync.WaitGroup
+}
+
+func (s *flowSweeper) track(proxy *Proxy, p *flowPolicy) {
+	s.mu.Lock()
+	if s.policies == nil {
+		s.policies = make(map[*flowPolicy]int)
+	}
+	s.policies[p]++
+	s.total++
+	if !s.running && !s.closed {
+		stopCh := make(chan struct{})
+		s.stopCh = stopCh
+		s.running = true
+		s.wg.Add(1)
+		go s.loop(proxy, stopCh)
+	}
+	s.mu.Unlock()
+}
+
+func (s *flowSweeper) untrack(p *flowPolicy) {
+	s.mu.Lock()
+	if n := s.policies[p]; n <= 1 {
+		delete(s.policies, p)
+	} else {
+		s.policies[p] = n - 1
+	}
+	s.total--
+	if s.total == 0 && s.running {
+		close(s.stopCh)
+		s.running = false
+		s.stopCh = nil
+	}
+	s.mu.Unlock()
+}
+
+func (s *flowSweeper) close() {
+	s.mu.Lock()
+	s.closed = true
+	if s.running {
+		close(s.stopCh)
+		s.running = false
+		s.stopCh = nil
+	}
+	s.mu.Unlock()
+	s.wg.Wait()
+}
+
+func (s *flowSweeper) loop(proxy *Proxy, stopCh <-chan struct{}) {
+	defer s.wg.Done()
 	tick := time.NewTicker(flowCheckInterval)
 	defer tick.Stop()
 	for {
 		select {
-		case <-f.done:
+		case <-stopCh:
+			return
 		case <-tick.C:
-			if f.valid() {
-				continue
-			}
+			s.sweep(proxy)
 		}
-		f.policy.mu.Lock()
-		_, active := f.policy.active[f]
-		f.policy.mu.Unlock()
-		if active {
-			_ = f.upstream.Close()
-			_ = client.Close()
+	}
+}
+
+func (s *flowSweeper) sweep(proxy *Proxy) {
+	now := proxy.now()
+	var candidates []*flowPolicy
+	s.mu.Lock()
+	for p := range s.policies {
+		snap := p.snap.Load()
+		if snap == nil {
+			candidates = append(candidates, p)
+			continue
 		}
+		exp := snap.nextExpiry()
+		if !exp.IsZero() && !now.Before(exp) {
+			candidates = append(candidates, p)
+		}
+	}
+	s.mu.Unlock()
+	if len(candidates) == 0 {
 		return
 	}
+	var revoked []revokedFlow
+	for _, p := range candidates {
+		revoked = p.sweepExpiredCollect(revoked)
+	}
+	closeRevokedFlows(revoked)
 }

@@ -621,15 +621,15 @@ func TestProxyBlockPrivateRejectsTenantPrivateCIDRButAllowsPlatform(t *testing.T
 	m := testPolicy().Compile()
 	client := Client{InstanceID: "ins_1", TenantID: "tnt_1"}
 
-	source := &flowPolicy{client: client, matcher: m}
-	if flow, ok := p.connectTarget(context.Background(), source, "10.20.1.5", 22, false); ok {
+	source := newFlowPolicy(client, m, time.Time{})
+	if flow, _, ok := p.connectTarget(context.Background(), source, "10.20.1.5", 22, false); ok {
 		flow.close()
 		t.Fatal("BlockPrivate proxy must block tenant private CIDR allow rule 10.20.1.5:22")
 	}
 	if rep.last().Reason != ReasonAddressNotAllow {
 		t.Fatalf("unexpected block reason: %+v", rep.last())
 	}
-	if flow, ok := p.connectTarget(context.Background(), source, "enroll.corp.test", 8443, false); !ok {
+	if flow, _, ok := p.connectTarget(context.Background(), source, "enroll.corp.test", 8443, false); !ok {
 		t.Fatal("BlockPrivate proxy must still allow Platform domain rule to private address")
 	} else {
 		flow.close()

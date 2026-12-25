@@ -156,3 +156,75 @@ func TestIsPrivateHostTransitionAndLegacyForms(t *testing.T) {
 		}
 	}
 }
+
+func TestParseLegacyIPv4BoundaryMatrix(t *testing.T) {
+	cases := []struct {
+		in     string
+		wantOK bool
+		wantIP string
+	}{
+		{"", false, ""},
+		{".", false, ""},
+		{"api.openai.com", false, ""},
+		{"0", true, "0.0.0.0"},
+		{"0.0.0.0", true, "0.0.0.0"},
+		{"255.255.255.255", true, "255.255.255.255"},
+		{"2852039166", true, "169.254.169.254"},
+		{"4294967295", true, "255.255.255.255"},
+		{"4294967296", false, ""},
+		{"169.16689662", true, "169.254.169.254"},
+		{"169.16777216", false, ""},
+		{"169.254.43518", true, "169.254.169.254"},
+		{"169.254.65536", false, ""},
+		{"169.254.169.254", true, "169.254.169.254"},
+		{"169.254.169.256", false, ""},
+		{"256.0.0.1", false, ""},
+		{"1.2.3.4.5", false, ""},
+		{"1.2.3.4.", false, ""},
+		{"1.2..3", false, ""},
+		{".1.2.3", false, ""},
+		{"0x", true, "0.0.0.0"},
+		{"0x.0x.0x.0x", true, "0.0.0.0"},
+		{"0xa9fea9fe", true, "169.254.169.254"},
+		{"0xa9.0xfe.0xa9.0xfe", true, "169.254.169.254"},
+		{"0x100.0.0.1", false, ""},
+		{"0x100000000", false, ""},
+		{"0x7f.1", true, "127.0.0.1"},
+		{"0251.0376.0251.0376", true, "169.254.169.254"},
+		{"0177.0.0.1", true, "127.0.0.1"},
+		{"00000177.000.000.001", true, "127.0.0.1"},
+		{"08.8.8.8", false, ""},
+		{"09", false, ""},
+		{"+127.0.0.1", false, ""},
+		{"-1.0.0.1", false, ""},
+		{"127.0.0.1 ", false, ""},
+		{" 127.0.0.1", false, ""},
+		{"::ffff:169.254.169.254", false, ""},
+		{"127.0.0.1:80", false, ""},
+	}
+	for _, tc := range cases {
+		got, ok := parseLegacyIPv4(tc.in)
+		if ok != tc.wantOK {
+			t.Errorf("parseLegacyIPv4(%q) ok = %v (ip=%s), want %v", tc.in, ok, got, tc.wantOK)
+			continue
+		}
+		if ok && got.String() != tc.wantIP {
+			t.Errorf("parseLegacyIPv4(%q) = %s, want %s", tc.in, got, tc.wantIP)
+		}
+	}
+}
+
+func TestHostCandidatesIDNAAndForbidden(t *testing.T) {
+	if !ForbiddenHost("metadata.google.internal") {
+		t.Fatal("metadata host must be forbidden")
+	}
+	if !ForbiddenHost("ｍｅｔａｄａｔａ.google.internal") {
+		t.Fatal("fullwidth unicode IDNA metadata host must be forbidden")
+	}
+	if !IsLoopbackHost("ｌｏｃａｌｈｏｓｔ") {
+		t.Fatal("fullwidth unicode IDNA localhost must be loopback")
+	}
+	if ForbiddenHost("例子.测试") {
+		t.Fatal("ordinary IDNA host must not be forbidden")
+	}
+}

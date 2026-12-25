@@ -253,3 +253,70 @@ func BenchmarkWithinPrivate(b *testing.B) {
 		})
 	}
 }
+
+func BenchmarkForbiddenHost(b *testing.B) {
+	cases := []struct {
+		name string
+		host string
+	}{
+		{"hostname_allowed", "api.openai.com"},
+		{"ipv4_literal", "140.82.112.3"},
+		{"legacy_ipv4_hex", "0xa9fea9fe"},
+		{"legacy_ipv4_octal", "0251.0376.0251.0376"},
+		{"ipv6_mapped", "[::ffff:169.254.169.254]"},
+		{"idna_unicode", "例子.测试"},
+	}
+	for _, tc := range cases {
+		b.Run(tc.name, func(b *testing.B) {
+			b.ReportAllocs()
+			var ok bool
+			for b.Loop() {
+				ok = ForbiddenHost(tc.host)
+			}
+			benchBoolSink = ok
+		})
+	}
+}
+
+func BenchmarkIsPrivateHost(b *testing.B) {
+	cases := []struct {
+		name string
+		host string
+	}{
+		{"hostname_public", "api.anthropic.com"},
+		{"ipv4_private", "10.0.0.5"},
+		{"legacy_loopback", "0177.0.0.1"},
+	}
+	for _, tc := range cases {
+		b.Run(tc.name, func(b *testing.B) {
+			b.ReportAllocs()
+			var ok bool
+			for b.Loop() {
+				ok = IsPrivateHost(tc.host)
+			}
+			benchBoolSink = ok
+		})
+	}
+}
+
+func BenchmarkParseLegacyIPv4(b *testing.B) {
+	cases := []struct {
+		name string
+		host string
+	}{
+		{"hostname_reject", "api.openai.com"},
+		{"decimal_4part", "169.254.169.254"},
+		{"hex_1part", "0xa9fea9fe"},
+		{"octal_4part", "0251.0376.0251.0376"},
+	}
+	for _, tc := range cases {
+		b.Run(tc.name, func(b *testing.B) {
+			b.ReportAllocs()
+			var ok bool
+			for b.Loop() {
+				_, ok = parseLegacyIPv4(tc.host)
+			}
+			benchBoolSink = ok
+		})
+	}
+}
