@@ -894,11 +894,12 @@ type ModelVirtualKeyAuthService struct {
 	ignoreLocalBus     atomic.Bool
 	pubsubHealth       atomic.Pointer[virtualKeyPubSubHealth]
 
-	pubsubMu          sync.Mutex
-	pubsubCancel      context.CancelFunc
-	pubsubDone        chan struct{}
-	pubsubReadyCh     chan struct{}
-	pubsubReadyClosed bool
+	pubsubMu               sync.Mutex
+	pubsubCancel           context.CancelFunc
+	pubsubDone             chan struct{}
+	pubsubReadyCh          chan struct{}
+	pubsubReadyClosed      bool
+	testBeforeHandlePubSub func()
 
 	invalidationSeq atomic.Uint64
 	globalEpoch     atomic.Uint64
@@ -1141,6 +1142,9 @@ func (s *ModelVirtualKeyAuthService) markPubSubDown() {
 }
 
 func (s *ModelVirtualKeyAuthService) handlePubSubNotification(payload []byte) {
+	if fn := s.testBeforeHandlePubSub; fn != nil {
+		fn()
+	}
 	msg := strings.TrimSpace(string(payload))
 	if msg == "" || msg == "*" {
 		s.InvalidateAll()

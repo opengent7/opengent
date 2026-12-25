@@ -223,10 +223,11 @@ func (s *EphemeralLeaseSweeper) ReclaimLease(
 ) (sqlc.EphemeralInstanceLease, error) {
 	scope := store.Scope{TenantID: tenantID}
 	var (
-		lease     sqlc.EphemeralInstanceLease
-		inst      sqlc.AgentInstance
-		attemptID string
-		done      bool
+		lease           sqlc.EphemeralInstanceLease
+		inst            sqlc.AgentInstance
+		attemptID       string
+		done            bool
+		invalidateCache bool
 	)
 	err := s.store.WithScopeTx(ctx, scope, func(q *sqlc.Queries, tx pgx.Tx) error {
 		var qerr error
@@ -285,6 +286,7 @@ func (s *EphemeralLeaseSweeper) ReclaimLease(
 				}
 				lease = purgedLease
 				done = true
+				invalidateCache = true
 				if committed {
 					return s.FinalizePurgedLeaseInTx(ctx, q, lease)
 				}
@@ -297,6 +299,8 @@ func (s *EphemeralLeaseSweeper) ReclaimLease(
 				if !errors.Is(berr, domain.ErrOperationInProgress) {
 					return berr
 				}
+			} else {
+				invalidateCache = true
 			}
 			lease = cur
 			if cur.State == domain.EphemeralLeaseActive {
@@ -327,6 +331,9 @@ func (s *EphemeralLeaseSweeper) ReclaimLease(
 	})
 	if err != nil {
 		return sqlc.EphemeralInstanceLease{}, fmt.Errorf("write ephemeral deleting intent for %s: %w", instanceID, err)
+	}
+	if invalidateCache {
+		invalidateModelGatewayCache(tenantID)
 	}
 	if done || lease.State == domain.EphemeralLeasePurged || lease.State == domain.EphemeralLeaseCleanupRequired {
 		return lease, nil

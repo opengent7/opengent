@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"log/slog"
+	"reflect"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -647,9 +648,22 @@ func TestModelVirtualKeyAuthFailClosedImmediatelyOnBufferedBacklogDisconnect(t *
 	st := newVKMockStore(0, 0)
 	keyID, tok := st.addKey("tnt_1", "prj_1", "usr_1", now)
 
+	consumerPaused := make(chan struct{})
+	releaseConsumer := make(chan struct{})
+	var pauseOnce sync.Once
+
 	bus := &liveBacklogBus{}
 	svc := NewModelVirtualKeyAuthService(st, fixedClock(now), slog.New(slog.DiscardHandler))
-	defer func() { _ = svc.Close() }()
+	svc.testBeforeHandlePubSub = func() {
+		pauseOnce.Do(func() {
+			close(consumerPaused)
+			<-releaseConsumer
+		})
+	}
+	defer func() {
+		close(releaseConsumer)
+		_ = svc.Close()
+	}()
 	svc.AttachPubSub(bus, slog.New(slog.DiscardHandler))
 	if err := svc.WaitPubSubReady(context.Background()); err != nil {
 		t.Fatalf("WaitPubSubReady: %v", err)
@@ -670,24 +684,209 @@ func TestModelVirtualKeyAuthFailClosedImmediatelyOnBufferedBacklogDisconnect(t *
 	sub := bus.sub
 	bus.mu.Unlock()
 
-	for range 2048 {
-		select {
-		case sub.ch <- []byte("tnt_unrelated"):
-		default:
-		}
+	sub.ch <- []byte("tnt_pause_trigger")
+	select {
+	case <-consumerPaused:
+	case <-time.After(2 * time.Second):
+		t.Fatal("timed out waiting for pubsub consumer to pause")
 	}
-	sub.alive.Store(false)
 
+	for range cap(sub.ch) {
+		sub.ch <- []byte("tnt_unrelated")
+	}
+	if got := len(sub.ch); got != cap(sub.ch) {
+		t.Fatalf("expected full unread backlog (%d), got %d", cap(sub.ch), got)
+	}
+
+	sub.alive.Store(false)
+	close(sub.ch)
+
+	if got := len(sub.ch); got != cap(sub.ch) {
+		t.Fatalf("expected unread backlog (%d) before consumer resumes, got %d", cap(sub.ch), got)
+	}
 	if svc.PubSubLive() {
-		t.Fatal("PubSubLive must immediately return false when live sub health drops, even with unread backlog")
+		t.Fatal("PubSubLive must immediately return false when live sub health drops, even with 4096 unread messages")
 	}
 	if _, err := svc.AuthenticateVirtualKey(context.Background(), tok); !errors.Is(err, gateway.ErrVirtualKeyDenied) {
-		t.Fatalf("VERY NEXT auth after alive=false must immediately bypass cache and see revocation, got %v", err)
+		t.Fatalf("VERY NEXT auth after alive=false + close(ch) must immediately bypass cache and see revocation, got %v", err)
 	}
 	if st.dbAuthReads.Load() != 2 {
 		t.Fatalf("expected immediate DB bypass read, got %d", st.dbAuthReads.Load())
 	}
+}
+
+func TestModelVirtualKeyAuthPubSubLoopExitsCleanlyOnErrBusClosed(t *testing.T) {
+	now := time.Date(2026, 12, 26, 8, 0, 0, 0, time.UTC)
+	st := newVKMockStore(0, 0)
+
+	bus := &liveBacklogBus{}
+	svc := NewModelVirtualKeyAuthService(st, fixedClock(now), slog.New(slog.DiscardHandler))
+	svc.AttachPubSub(bus, slog.New(slog.DiscardHandler))
+	if err := svc.WaitPubSubReady(context.Background()); err != nil {
+		t.Fatalf("WaitPubSubReady: %v", err)
+	}
+
+	svc.pubsubMu.Lock()
+	done := svc.pubsubDone
+	svc.pubsubMu.Unlock()
+	if done == nil {
+		t.Fatal("expected non-nil pubsubDone channel")
+	}
+
+	bus.mu.Lock()
+	sub := bus.sub
+	bus.mu.Unlock()
+	sub.alive.Store(false)
 	close(sub.ch)
+
+	select {
+	case <-done:
+	case <-time.After(2 * time.Second):
+		t.Fatal("runPubSubLoop did not exit cleanly after ErrBusClosed without Close()")
+	}
+	if svc.PubSubLive() {
+		t.Fatal("expected PubSubLive() == false after bus closed")
+	}
+}
+
+type structValsRow struct {
+	vals []any
+	err  error
+}
+
+func (r structValsRow) Scan(dest ...any) error {
+	if r.err != nil {
+		return r.err
+	}
+	for i := range dest {
+		reflect.ValueOf(dest[i]).Elem().Set(reflect.ValueOf(r.vals[i]))
+	}
+	return nil
+}
+
+func structFieldValues(v any) []any {
+	rv := reflect.ValueOf(v)
+	out := make([]any, rv.NumField())
+	for i := range rv.NumField() {
+		out[i] = rv.Field(i).Interface()
+	}
+	return out
+}
+
+type nodeEphemeralReclaimMockStore struct {
+	Store
+	mu         sync.Mutex
+	inst       sqlc.AgentInstance
+	lease      sqlc.EphemeralInstanceLease
+	pgNotified bool
+}
+
+func (m *nodeEphemeralReclaimMockStore) WithScopeTx(_ context.Context, _ store.Scope, fn func(*sqlc.Queries, pgx.Tx) error) error {
+	q := sqlc.New(mockExecQueryDB{
+		exec: func(query string, _ ...any) (pgconn.CommandTag, error) {
+			if strings.Contains(query, "pg_notify") {
+				m.mu.Lock()
+				m.pgNotified = true
+				m.mu.Unlock()
+			}
+			return pgconn.CommandTag{}, nil
+		},
+		queryRow: func(query string, _ ...any) pgx.Row {
+			m.mu.Lock()
+			defer m.mu.Unlock()
+			switch {
+			case strings.Contains(query, "-- name: GetActivePurgeOperation "):
+				return funcRow{scan: func(...any) error { return pgx.ErrNoRows }}
+			case strings.Contains(query, "-- name: LockInstance "):
+				return structValsRow{vals: structFieldValues(m.inst)}
+			case strings.Contains(query, "-- name: LockEphemeralLeaseByInstance "):
+				return structValsRow{vals: structFieldValues(m.lease)}
+			case strings.Contains(query, "-- name: MarkEphemeralLeasePurgedVerified "):
+				m.lease.State = domain.EphemeralLeasePurged
+				return structValsRow{vals: structFieldValues(m.lease)}
+			case strings.Contains(query, "-- name: UpdateInstanceState "):
+				m.inst.State = string(domain.StatePurged)
+				return structValsRow{vals: structFieldValues(m.inst)}
+			default:
+				return funcRow{scan: func(...any) error { return pgx.ErrNoRows }}
+			}
+		},
+	})
+	return fn(q, nil)
+}
+
+func TestEphemeralLeaseNodeSideReclaimInvalidatesSingleProcessVirtualKeyCache(t *testing.T) {
+	now := time.Date(2026, 12, 26, 8, 0, 0, 0, time.UTC)
+	vkStore := newVKMockStore(0, 0)
+	keyID, tok := vkStore.addKey("tnt_node_eph", "prj_1", "usr_1", now)
+	vkStore.mutateKey(keyID, func(r *sqlc.GetModelVirtualKeyAuthByIDRow) {
+		r.InstanceID = "ins_node_eph"
+		r.InstanceFound = true
+		r.InstanceState = string(domain.StateRunning)
+		r.InstanceOwnerID = "usr_1"
+		r.InstanceProjectID = "prj_1"
+	})
+
+	authSvc := NewModelVirtualKeyAuthService(vkStore, fixedClock(now), slog.New(slog.DiscardHandler))
+	defer func() { _ = authSvc.Close() }()
+	authSvc.EnableSingleProcessCache()
+
+	if _, err := authSvc.AuthenticateVirtualKey(context.Background(), tok); err != nil {
+		t.Fatalf("warm auth failed: %v", err)
+	}
+	if vkStore.dbAuthReads.Load() != 1 {
+		t.Fatalf("expected 1 DB read, got %d", vkStore.dbAuthReads.Load())
+	}
+
+	reclaimStore := &nodeEphemeralReclaimMockStore{
+		inst: sqlc.AgentInstance{
+			ID:             "ins_node_eph",
+			TenantID:       "tnt_node_eph",
+			ProjectID:      "prj_1",
+			OwnerID:        "usr_1",
+			State:          string(domain.StateDeleting),
+			NodeID:         pgtype.Text{String: "nod_1", Valid: true},
+			TargetID:       pgtype.Text{String: "tgt_1", Valid: true},
+			DataGeneration: 1,
+		},
+		lease: sqlc.EphemeralInstanceLease{
+			ID:                      "epl_node_1",
+			TenantID:                "tnt_node_eph",
+			InstanceID:              "ins_node_eph",
+			OwnerKind:               domain.EphemeralOwnerRuntimeVerification,
+			OwnerRefID:              "ver_1",
+			State:                   domain.EphemeralLeaseDeleting,
+			ProviderHandle:          "sbx_node_1",
+			TargetID:                "tgt_1",
+			DataGeneration:          1,
+			CurrentDeleteAttemptID:  "op_node.1",
+			VerifiedDeleteAttemptID: "op_node.1",
+		},
+	}
+
+	sweeper := NewEphemeralLeaseSweeper(reclaimStore, nil, nil, slog.New(slog.DiscardHandler))
+	vkStore.mutateKey(keyID, func(r *sqlc.GetModelVirtualKeyAuthByIDRow) {
+		r.InstanceState = string(domain.StatePurged)
+	})
+	if _, err := sweeper.ReclaimLease(context.Background(), "tnt_node_eph", "ins_node_eph", "sbx_node_1"); err != nil {
+		t.Fatalf("ReclaimLease node-side commit: %v", err)
+	}
+	if !reclaimStore.pgNotified {
+		t.Fatal("expected CommitVerifiedEphemeralPurgeInTx to emit pg_notify")
+	}
+
+	authSvc.cacheMu.Lock()
+	_, stillCached := authSvc.cache[keyID]
+	authSvc.cacheMu.Unlock()
+	if stillCached {
+		t.Fatal("expected single-process virtual key cache to be invalidated immediately after node-side ReclaimLease")
+	}
+	if _, err := authSvc.AuthenticateVirtualKey(context.Background(), tok); !errors.Is(err, gateway.ErrVirtualKeyDenied) {
+		t.Fatalf("expected purged bound instance key to be denied immediately, got %v", err)
+	}
+	if vkStore.dbAuthReads.Load() != 2 {
+		t.Fatalf("expected second DB read after invalidation, got %d", vkStore.dbAuthReads.Load())
+	}
 }
 
 func TestModelVirtualKeyAuthSingleflightClonesSlicesPerCaller(t *testing.T) {
