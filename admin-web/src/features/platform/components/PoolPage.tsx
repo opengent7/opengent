@@ -24,7 +24,12 @@ import { StatusBadge } from "~/components/StatusBadge";
 import { Alert, AlertDescription, AlertTitle } from "~/components/ui/alert";
 import { Badge } from "~/components/ui/badge";
 import { Button } from "~/components/ui/button";
-import { machineKeys, POOL_TENANT, targetsQuery, tenantHeaders } from "~/features/machines/api";
+import {
+  nodeMutationFilters,
+  POOL_TENANT,
+  targetsQuery,
+  tenantHeaders,
+} from "~/features/machines/api";
 import { ConnectTargetWizard } from "~/features/machines/components/ConnectTargetWizard";
 import { platformKeys, poolGrantsQuery } from "~/features/platform/api";
 import { PoolGrantDialog } from "~/features/platform/components/PoolGrantDialog";
@@ -105,7 +110,8 @@ export function PoolPage({ search, onSearchChange }: PoolPageProps = {}) {
   const removeTarget = useApiMutation({
     mutationFn: (target: Target) =>
       api.targets.delete({ path: { target: target.id }, headers: tenantHeaders(POOL_TENANT) }),
-    invalidate: [machineKeys.targets(POOL_TENANT), platformKeys.poolGrants()],
+    invalidate: [platformKeys.poolGrants()],
+    invalidateFilters: (target) => nodeMutationFilters(POOL_TENANT, target.id),
     success: t("machines:deleted"),
     onSuccess: (_data, target) => {
       setDeleting(null);

@@ -105,7 +105,7 @@ export function SandboxTargetSettingsEditor({
         headers: tenantHeaders(tenant),
         body: { ...revision, sandbox_settings: patch },
       }),
-    invalidate: [machineKeys.targets(tenant)],
+    invalidate: [machineKeys.target(tenant, targetId), machineKeys.targetLists(tenant)],
     success: t("machines:targetSettings.saved"),
     toastError: false,
   });

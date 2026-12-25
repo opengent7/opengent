@@ -9,7 +9,7 @@ import { errorMessage, errorRequestId } from "~/api/errors";
 import { toast } from "~/components/ui/toast";
 import { dashboardKeys } from "~/features/dashboard/api";
 import type { InstanceAction } from "~/features/instances/actions";
-import { instanceKeys } from "~/features/instances/api";
+import { instanceKeys, instanceSummaryFilters } from "~/features/instances/api";
 import { setAbortOperationPollersHandler } from "~/features/instances/operationPollers";
 import { operationKeys } from "~/features/operations/api";
 
@@ -248,9 +248,15 @@ function registerPoller(
 export async function invalidateInstanceViews(
   queryClient: QueryClient,
   tenant: string,
+  ids: readonly string[] = [],
 ): Promise<void> {
+  const affected = new Set(ids);
   await Promise.all([
-    queryClient.invalidateQueries({ queryKey: instanceKeys.all(tenant) }),
+    queryClient.invalidateQueries({ queryKey: instanceKeys.lists(tenant) }),
+    queryClient.invalidateQueries({
+      queryKey: [...instanceKeys.all(tenant), "detail"],
+      predicate: ({ queryKey }) => affected.has(String(queryKey[4])),
+    }),
     queryClient.invalidateQueries({ queryKey: dashboardKeys.instanceStats(tenant) }),
     queryClient.invalidateQueries({ queryKey: dashboardKeys.operationsAll(tenant) }),
     queryClient.invalidateQueries({ queryKey: operationKeys.lists(tenant) }),
@@ -339,7 +345,6 @@ export function useInstanceAction(tenant: string) {
   const queryClient = useQueryClient();
   const router = useRouter();
   const controllersByTenantRef = useTenantPollers(tenant);
-  const refresh = () => invalidateInstanceViews(queryClient, tenant);
 
   return async function run(
     action: InstanceAction,
@@ -347,6 +352,16 @@ export function useInstanceAction(tenant: string) {
     opts: RunOptions = {},
   ): Promise<void> {
     const { ac, release } = registerPoller(tenant, controllersByTenantRef.current);
+    const refresh = () => {
+      if (action === "pin" || action === "unpin") {
+        return Promise.all(
+          instanceSummaryFilters(tenant, inst.id).map((filter) =>
+            queryClient.invalidateQueries(filter),
+          ),
+        );
+      }
+      return invalidateInstanceViews(queryClient, tenant, [inst.id]);
+    };
     let result: unknown;
     try {
       result = await callInstanceAction(tenant, action, inst, opts);
@@ -644,7 +659,11 @@ export function useBulkInstanceAction(tenant: string) {
     } finally {
       release();
       if (!ac.signal.aborted) {
-        void invalidateInstanceViews(queryClient, tenant);
+        void invalidateInstanceViews(
+          queryClient,
+          tenant,
+          targets.map((target) => target.id),
+        );
       }
     }
     if (failures.length === 0 && unknown.length === 0) {

@@ -1,6 +1,7 @@
 import { collect, type components, OpenGentApiError } from "@opengent/sdk";
 import { keepPreviousData, queryOptions, useQuery, useQueryClient } from "@tanstack/react-query";
 
+import { runtimeCatalogQuery, runtimeCatalogKey } from "~/api/runtimes";
 import { api } from "~/api/client";
 import { backoffPollInterval } from "~/api/polling";
 import { LIST_QUERY_GC_TIME_MS } from "~/api/queryClient";
@@ -25,7 +26,7 @@ export const platformKeys = {
   users: (f: object) => [...platformKeys.all, "users", f] as const,
   rollouts: () => [...platformKeys.all, "runtime-rollouts"] as const,
   cliOverrides: () => [...platformKeys.all, "runtime-cli-overrides"] as const,
-  runtimes: () => [...platformKeys.all, "runtimes"] as const,
+  runtimes: () => runtimeCatalogKey,
   runtimeRegistrationSettings: () =>
     [...platformKeys.all, "runtime-registration-settings"] as const,
   t3Policy: () => [...platformKeys.all, "t3-policy"] as const,
@@ -154,8 +155,7 @@ export const platformGatewayPluginsQuery = () =>
 
 export const runtimesQuery = () =>
   queryOptions({
-    queryKey: platformKeys.runtimes(),
-    queryFn: ({ signal }) => api.runtimes.list({ signal }),
+    ...runtimeCatalogQuery(),
     refetchInterval: (q) =>
       backoffPollInterval(
         q.state.data?.items.some(
@@ -212,6 +212,7 @@ export const signupRequestsQuery = (
 ) =>
   queryOptions({
     queryKey: [...platformKeys.signupRequests(), { status, cursor }],
+    placeholderData: keepPreviousData,
     queryFn: ({ signal }) =>
       api.platform.listSignupRequests({
         query: { status, page_size: 50, page_token: cursor },

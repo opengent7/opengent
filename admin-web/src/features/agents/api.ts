@@ -1,6 +1,7 @@
 import type { components } from "@opengent/sdk";
-import { keepPreviousData, queryOptions } from "@tanstack/react-query";
+import { queryOptions } from "@tanstack/react-query";
 
+import { keepPreviousPage } from "~/api/queryClient";
 import { api } from "~/api/client";
 import { tenantKeys } from "~/features/tenants/api";
 
@@ -80,7 +81,7 @@ export const providerRequestsQuery = (
         },
         signal,
       }),
-    placeholderData: keepPreviousData,
+    placeholderData: keepPreviousPage(tenantKeys.all(tenant)),
   });
 };
 

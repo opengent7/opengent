@@ -24,10 +24,12 @@ export const Route = createFileRoute("/_app/t/$tenantSlug/projects/$projectId")(
       throw redirect({ to: target, params: { tenantSlug: params.tenantSlug } });
     }
   },
-  loader: ({ context, params }) => {
+  preloadStaleTime: 0,
+  loader: ({ context, params, preload }) => {
     const { queryClient, access } = context;
     const { tenantSlug, projectId } = params;
     void queryClient.prefetchQuery(projectQuery(tenantSlug, projectId));
+    if (preload) return;
     void queryClient.prefetchQuery(projectMembersQuery(tenantSlug, projectId));
     if (can(access, "model_gateway.manage")) {
       void queryClient.prefetchQuery(allRouteGroupsQuery(tenantSlug));

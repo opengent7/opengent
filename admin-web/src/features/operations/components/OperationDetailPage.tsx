@@ -196,7 +196,7 @@ function CancelWaitingButton({ tenant, operation }: CancelWaitingButtonProps) {
     },
     onSettled: (_data, _error, _vars, epoch) => {
       if (getSessionEpoch() !== epoch) return;
-      void invalidateInstanceViews(queryClient, tenant);
+      void invalidateInstanceViews(queryClient, tenant, [operation.instance_id]);
     },
   });
   if (operation.cancel_requested_at && ["pending", "running"].includes(operation.status)) {

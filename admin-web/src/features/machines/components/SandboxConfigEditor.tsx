@@ -161,7 +161,7 @@ export function SandboxConfigEditor({ tenant, target, onDone }: SandboxConfigEdi
         headers: tenantHeaders(tenant),
         body: { ...sandboxRevision(sb), sandbox: buildUpdateBody(value, sb) },
       }),
-    invalidate: [machineKeys.targets(tenant)],
+    invalidate: [machineKeys.target(tenant, target.id), machineKeys.targetLists(tenant)],
     success: t("machines:sandbox.configSaved"),
     onSuccess: onDone,
     toastError: false,

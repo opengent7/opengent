@@ -1,7 +1,7 @@
-import { keepPreviousData, queryOptions, useQuery } from "@tanstack/react-query";
+import { queryOptions, useQuery } from "@tanstack/react-query";
 
 import { api } from "~/api/client";
-import { LIST_QUERY_GC_TIME_MS } from "~/api/queryClient";
+import { keepPreviousPage, LIST_QUERY_GC_TIME_MS } from "~/api/queryClient";
 import { tenantKeys } from "~/features/tenants/api";
 
 export const projectKeys = {
@@ -46,7 +46,7 @@ export const projectMembersQuery = (tenant: string, project: string, cursor?: st
         signal,
       }),
     gcTime: LIST_QUERY_GC_TIME_MS,
-    placeholderData: keepPreviousData,
+    placeholderData: keepPreviousPage(projectKeys.members(tenant, project)),
   });
 
 export const projectMemberSearchQuery = (tenant: string, project: string, q: string) =>
@@ -123,7 +123,7 @@ const membersByIdQuery = (tenant: string, ids: readonly (string | undefined | nu
     enabled: Boolean(tenant) && unique.length > 0,
     staleTime: 60_000,
     gcTime: LIST_QUERY_GC_TIME_MS,
-    placeholderData: keepPreviousData,
+    placeholderData: keepPreviousPage(tenantKeys.all(tenant)),
   });
 };
 

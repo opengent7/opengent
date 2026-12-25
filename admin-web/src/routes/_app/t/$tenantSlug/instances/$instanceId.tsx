@@ -15,10 +15,12 @@ import { targetsQuery } from "~/features/machines/api";
 import { tenantProjectsQuery } from "~/features/tenants/api";
 
 export const Route = createFileRoute("/_app/t/$tenantSlug/instances/$instanceId")({
-  loader: ({ context, params }) => {
+  preloadStaleTime: 0,
+  loader: ({ context, params, preload }) => {
     const { queryClient, tenant, access } = context;
     const { tenantSlug, instanceId } = params;
     void queryClient.prefetchQuery(instanceQuery(tenantSlug, instanceId));
+    if (preload) return;
     void queryClient.prefetchQuery(tenantProjectsQuery(tenantSlug));
     void queryClient.prefetchQuery(targetsQuery(tenantSlug));
     void queryClient.prefetchQuery(instanceRuntimesQuery(tenant.id));

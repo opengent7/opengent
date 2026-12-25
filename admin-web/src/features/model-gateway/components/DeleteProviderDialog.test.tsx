@@ -191,6 +191,7 @@ it("previews affected route groups and reports auto-detach count on delete", asy
 
   renderDialog();
   const alert = await screen.findByTestId("affected-route-groups");
+  expect(api.modelRouteGroups.list).not.toHaveBeenCalled();
   expect(alert).toHaveTextContent("将自动从 2 个路由组解绑");
   expect(alert).toHaveTextContent("Claude Sonnet");
   expect(alert).toHaveTextContent("清空判定模型");

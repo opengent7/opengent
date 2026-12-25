@@ -32,6 +32,7 @@ import { useCan } from "~/features/access/useCan";
 import { OptionSelect } from "~/features/config/components/OptionSelect";
 import {
   machineKeys,
+  nodeMutationFilters,
   nodesQuery,
   sandboxDriversQuery,
   targetQuery,
@@ -323,7 +324,7 @@ function AccessCard({ tenant, target }: AccessCardProps) {
         headers: tenantHeaders(tenant),
         body: value,
       }),
-    invalidate: [machineKeys.targets(tenant)],
+    invalidate: [machineKeys.target(tenant, target.id), machineKeys.targetLists(tenant)],
     success: t("machines:visibility.saved"),
   });
   return (
@@ -369,15 +370,14 @@ function SettingsCard({ tenant, target, hasNodes, pool, onDeleted }: SettingsCar
           ...(editableSandboxLevel ? { min_sandbox_level: level } : {}),
         },
       }),
-    invalidate: [machineKeys.targets(tenant)],
+    invalidate: [machineKeys.target(tenant, target.id), machineKeys.targetLists(tenant)],
     success: t("machines:saved"),
   });
   const remove = useApiMutation({
     mutationFn: () =>
       api.targets.delete({ path: { target: target.id }, headers: tenantHeaders(tenant) }),
-    invalidate: pool
-      ? [machineKeys.targets(tenant), platformKeys.poolGrants()]
-      : [machineKeys.targets(tenant)],
+    invalidate: pool ? [platformKeys.poolGrants()] : [],
+    invalidateFilters: () => nodeMutationFilters(tenant, target.id),
     success: t("machines:deleted"),
     onSuccess: onDeleted,
   });

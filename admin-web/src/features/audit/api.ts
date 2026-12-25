@@ -1,7 +1,7 @@
-import { keepPreviousData, queryOptions } from "@tanstack/react-query";
+import { queryOptions } from "@tanstack/react-query";
 
 import { api } from "~/api/client";
-import { LIST_QUERY_GC_TIME_MS } from "~/api/queryClient";
+import { keepPreviousPage, LIST_QUERY_GC_TIME_MS } from "~/api/queryClient";
 import { type AuditRange, sinceOf } from "~/features/audit/range";
 import type { McpProxyStatusFilter } from "~/features/capabilities/api";
 import { platformKeys } from "~/features/platform/api";
@@ -62,6 +62,7 @@ export const mcpProxyAuditQuery = (
 ) =>
   queryOptions({
     queryKey: auditKeys.mcpProxy(tenant, opts),
+    placeholderData: keepPreviousPage(tenantKeys.all(tenant)),
     queryFn: ({ signal }) =>
       api.mcpServers.listMcpProxyRequests({
         headers: { "X-OpenGent-Tenant": tenant },
@@ -94,5 +95,12 @@ export const auditQuery = (tenant: string | undefined, search: AuditSearch) =>
         : api.auditLogs.listPlatform({ query: { ...filter, tenant_id: search.tenant }, signal });
     },
     gcTime: LIST_QUERY_GC_TIME_MS,
-    placeholderData: keepPreviousData,
+    placeholderData: tenant
+      ? keepPreviousPage(tenantKeys.all(tenant))
+      : (previous, query) => {
+          const prior = query?.queryKey[2] as { tenant?: string } | undefined;
+          return query?.queryKey[0] === "platform" && prior?.tenant === search.tenant
+            ? previous
+            : undefined;
+        },
   });

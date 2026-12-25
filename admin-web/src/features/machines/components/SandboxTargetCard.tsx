@@ -71,7 +71,7 @@ export function SandboxTargetCard({ tenant, target }: SandboxTargetCardProps) {
         headers: { "X-OpenGent-Tenant": tenant },
         path: { target: target.id },
       }),
-    invalidate: [machineKeys.target(tenant, target.id), machineKeys.targets(tenant)],
+    invalidate: [machineKeys.target(tenant, target.id), machineKeys.targetLists(tenant)],
     success: t("machines:sandbox.verified"),
   });
   if (!sb) return null;
@@ -378,7 +378,7 @@ export function PlatformEntryEditor({
         headers: tenantHeaders(tenant),
         body: { ...revision, platform_entry: entry },
       }),
-    invalidate: [machineKeys.targets(tenant)],
+    invalidate: [machineKeys.target(tenant, targetId), machineKeys.targetLists(tenant)],
     success: t("machines:sandbox.platformEntrySaved"),
     toastError: false,
   });

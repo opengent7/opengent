@@ -1699,7 +1699,7 @@ describe("events", () => {
     const events: string[] = [];
     let releaseLock!: () => void;
     let locked = false;
-    const withRefreshLock = async <T,>(fn: () => Promise<T>): Promise<T> => {
+    const withRefreshLock = async <T>(fn: () => Promise<T>): Promise<T> => {
       events.push("lock:wait");
       while (locked) {
         await new Promise<void>((r) => {
@@ -1750,4 +1750,362 @@ describe("events", () => {
       "lock:exit",
     ]);
   });
+});
+
+describe("request deadlines and upload replay", () => {
+  const stalled: typeof fetch = async (input) => {
+    const signal = (input as Request).signal;
+    return new Promise<Response>((_, reject) => {
+      if (signal.aborted) reject(signal.reason);
+      else signal.addEventListener("abort", () => reject(signal.reason), { once: true });
+    });
+  };
+
+  it("bounds normal requests, direct refresh and automatic refresh", async () => {
+    const baseUrl = "https://og.test";
+    const client = createClient({ baseUrl, fetch: stalled, timeoutMs: 20 });
+    await expect(client.projects.list()).rejects.toMatchObject({ name: "TimeoutError" });
+    await expect(client.auth.refreshToken({ body: {} })).rejects.toMatchObject({
+      name: "TimeoutError",
+    });
+    const auto = createClient({
+      baseUrl,
+      accessToken: "old",
+      credentials: "include",
+      refreshTimeoutMs: 20,
+      fetch: async (input) =>
+        (input as Request).url.endsWith("/auth/refresh") ? stalled(input) : json(401, {}),
+    });
+    await expect(auto.projects.list()).rejects.toMatchObject({ name: "TimeoutError" });
+    expect(auto.session.accessToken).toBe("old");
+  });
+
+  it("preserves caller cancellation without AbortSignal.any", async () => {
+    const any = Object.getOwnPropertyDescriptor(AbortSignal, "any")!;
+    Object.defineProperty(AbortSignal, "any", { ...any, value: undefined });
+    try {
+      const client = createClient({ baseUrl: "https://og.test", fetch: stalled, timeoutMs: 50 });
+      const ac = new AbortController();
+      const request = client.projects.list({ signal: ac.signal });
+      ac.abort();
+      await expect(request).rejects.toMatchObject({ name: "AbortError" });
+      await expect(client.projects.list()).rejects.toMatchObject({ name: "TimeoutError" });
+    } finally {
+      Object.defineProperty(AbortSignal, "any", any);
+    }
+  });
+
+  it("respects opt-out and long-lived event streams", async () => {
+    const timeout = vi.spyOn(AbortSignal, "timeout");
+    try {
+      const baseUrl = "https://og.test";
+      const fetch = async () => json(200, { items: [] });
+      await createClient({ baseUrl, fetch, timeoutMs: 0 }).projects.list();
+      await createClient({ baseUrl, fetch }).session.send(
+        new Request(baseUrl + "/api/v1/events/stream"),
+      );
+      expect(timeout).not.toHaveBeenCalled();
+    } finally {
+      timeout.mockRestore();
+    }
+  });
+
+  it("never clones or replays a 10 MiB or streaming upload, even on an idempotent path", async () => {
+    const clone = vi.spyOn(Request.prototype, "clone");
+    const fetch = vi.fn(async () => json(503, {}));
+    try {
+      const baseUrl = "https://og.test";
+      const client = createClient({ baseUrl, accessToken: "old", credentials: "include", fetch });
+      const bytes = new ArrayBuffer(10 * 1024 * 1024);
+      const form = new FormData();
+      form.append("file", new Blob(["zip"]));
+      const bodies = [
+        bytes,
+        new Blob([bytes], { type: "application/zip" }),
+        form,
+        new ReadableStream({
+          start(c) {
+            c.close();
+          },
+        }),
+      ];
+      for (const body of bodies) {
+        const request = new Request(baseUrl + "/api/v1/instances/ins_1:start", {
+          method: "POST",
+          body,
+          duplex: "half",
+        } as RequestInit);
+        expect((await client.session.send(request)).status).toBe(503);
+      }
+      expect(fetch).toHaveBeenCalledTimes(bodies.length);
+      expect(clone).not.toHaveBeenCalled();
+    } finally {
+      clone.mockRestore();
+    }
+  });
+});
+
+describe("transfer and authentication deadlines", () => {
+  const baseUrl = "https://og.test";
+  const pause = (ms: number) => new Promise<void>((resolve) => setTimeout(resolve, ms));
+
+  it("does not interrupt an export body after headers or a slow multipart upload", async () => {
+    const client = createClient({
+      baseUrl,
+      timeoutMs: 10,
+      fetch: async (input) => {
+        const req = input as Request;
+        if (req.method === "GET")
+          return new Response(
+            new ReadableStream({
+              async start(controller) {
+                await pause(35);
+                if (req.signal.aborted) controller.error(req.signal.reason);
+                else {
+                  controller.enqueue(new TextEncoder().encode("csv"));
+                  controller.close();
+                }
+              },
+            }),
+          );
+        await pause(35);
+        req.signal.throwIfAborted();
+        return json(200, {});
+      },
+    });
+    const exported = await client.raw.GET("/usage/report/export", {
+      params: { header: { "X-OpenGent-Tenant": "acme" }, query: { group_by: "project" } },
+      parseAs: "blob",
+    });
+    expect(exported.data).toBeInstanceOf(Blob);
+    expect(await (exported.data as unknown as Blob).text()).toBe("csv");
+    const form = new FormData();
+    form.append("file", new Blob(["payload"]));
+    const upload = (signal?: AbortSignal) =>
+      client.session.send(
+        new Request(baseUrl + "/api/v1/artifacts", { method: "POST", body: form, signal }),
+      );
+    expect((await upload()).ok).toBe(true);
+    const cancel = new AbortController();
+    const pending = upload(cancel.signal);
+    cancel.abort();
+    await expect(pending).rejects.toMatchObject({ name: "AbortError" });
+  });
+
+  it("stops a 20ms waiter without cancelling the shared 90ms refresh or replaying it", async () => {
+    const token = fakeJwt("same");
+    let unlocked = false;
+    let refreshes = 0;
+    const calls: string[] = [];
+    const client = createClient({
+      baseUrl,
+      timeoutMs: 20,
+      refreshTimeoutMs: 500,
+      credentials: "include",
+      accessToken: token,
+      withRefreshLock: async (run) => {
+        await pause(90);
+        unlocked = true;
+        return run();
+      },
+      fetch: async (input) => {
+        const request = input as Request;
+        if (request.url.endsWith("/auth/refresh")) {
+          refreshes++;
+          return json(200, { access_token: token + "2" });
+        }
+        calls.push(new URL(request.url).pathname);
+        return json(unlocked ? 200 : 401, {});
+      },
+    });
+    const first = client.projects.list();
+    const survivor = client.session.send(new Request(baseUrl + "/api/v1/usage/report/export"));
+    await expect(first).rejects.toMatchObject({ name: "TimeoutError" });
+    expect(unlocked).toBe(false);
+    expect((await survivor).status).toBe(200);
+    expect(refreshes).toBe(1);
+    expect(calls.filter((path) => path.endsWith("/projects"))).toHaveLength(1);
+    expect(calls).toHaveLength(3);
+  });
+
+  it.each(["abort", "epoch"])("discards late login bodies after %s", async (mode) => {
+    const lock = new AbortController();
+    let body!: ReadableStreamDefaultController<Uint8Array>;
+    let entered!: () => void;
+    const ready = new Promise<void>((resolve) => {
+      entered = resolve;
+    });
+    const onTokens = vi.fn();
+    const client = createClient({
+      baseUrl,
+      onTokens,
+      withRefreshLock: (run) => run(lock.signal),
+      fetch: async () =>
+        new Response(
+          new ReadableStream({
+            start(controller) {
+              body = controller;
+              entered();
+            },
+          }),
+        ),
+    });
+    const login = client.login("user@example.com", "pw");
+    await ready;
+    if (mode === "abort") lock.abort();
+    else client.session.invalidateSession();
+    const epoch = client.session.currentEpoch;
+    body.enqueue(new TextEncoder().encode(JSON.stringify({ access_token: "late" })));
+    body.close();
+    if (mode === "abort") await expect(login).rejects.toMatchObject({ name: "AbortError" });
+    else await login;
+    expect(onTokens).not.toHaveBeenCalled();
+    expect(client.session.accessToken).toBeUndefined();
+    expect(client.session.currentEpoch).toBe(epoch);
+  });
+
+  it("cleans fallback deadlines on body completion and cancellation", async () => {
+    const any = Object.getOwnPropertyDescriptor(AbortSignal, "any")!;
+    Object.defineProperty(AbortSignal, "any", { ...any, value: undefined });
+    vi.useFakeTimers();
+    try {
+      let body!: ReadableStreamDefaultController<Uint8Array>;
+      const client = createClient({
+        baseUrl,
+        fetch: async () =>
+          new Response(
+            new ReadableStream({
+              start(controller) {
+                body = controller;
+              },
+            }),
+          ),
+      });
+      for (const cancel of [false, true]) {
+        const request = new Request(baseUrl + "/api/v1/projects");
+        const remove = vi.spyOn(request.signal, "removeEventListener");
+        const response = await client.session.send(request);
+        expect(vi.getTimerCount()).toBe(1);
+        if (cancel) await response.body?.cancel();
+        else {
+          body.close();
+          await response.text();
+        }
+        expect(vi.getTimerCount()).toBe(0);
+        expect(remove).toHaveBeenCalledWith("abort", expect.any(Function));
+      }
+    } finally {
+      vi.useRealTimers();
+      Object.defineProperty(AbortSignal, "any", any);
+    }
+  });
+});
+
+it("aborts an automatic refresh with delayed body without committing tokens or advancing the epoch", async () => {
+  const lock = new AbortController();
+  const onTokens = vi.fn();
+  let entered!: () => void;
+  const ready = new Promise<void>((resolve) => {
+    entered = resolve;
+  });
+  let body!: ReadableStreamDefaultController<Uint8Array>;
+  const token = fakeJwt("original");
+  const client = createClient({
+    baseUrl: "https://og.test",
+    credentials: "include",
+    accessToken: token,
+    onTokens,
+    withRefreshLock: (run) => run(lock.signal),
+    fetch: async (input) =>
+      (input as Request).url.endsWith("/auth/refresh")
+        ? new Response(
+            new ReadableStream({
+              start(controller) {
+                body = controller;
+                entered();
+              },
+            }),
+          )
+        : json(401, {}),
+  });
+  const epoch = client.session.currentEpoch;
+  const request = client.projects.list();
+  await ready;
+  lock.abort(new DOMException("Lock expired", "TimeoutError"));
+  body.enqueue(new TextEncoder().encode(JSON.stringify({ access_token: token + "2" })));
+  body.close();
+  await expect(request).rejects.toMatchObject({ name: "TimeoutError" });
+  expect(onTokens).not.toHaveBeenCalled();
+  expect(client.session.currentEpoch).toBe(epoch);
+  expect(client.session.accessToken).toBe(token);
+});
+
+describe.each(["cookie queue", "cross-tab lock", "HTTP response"])(
+  "login waiting for %s",
+  (stage) => {
+    it.each(["invalidateSession", "setTokens"])(
+      "preserves the session after %s",
+      async (change) => {
+        let release!: () => void;
+        const gate = new Promise<void>((resolve) => {
+          release = resolve;
+        });
+        let entered!: () => void;
+        const ready = new Promise<void>((resolve) => {
+          entered = resolve;
+        });
+        const wait = () => {
+          entered();
+          return gate;
+        };
+        const onTokens = vi.fn();
+        const fetch = vi.fn(async () => {
+          if (stage === "HTTP response") await wait();
+          return json(200, { access_token: "stale", refresh_token: "stale-refresh" });
+        });
+        const client = createClient({
+          baseUrl: "https://og.test",
+          onTokens,
+          fetch,
+          withRefreshLock: async (run) => {
+            if (stage === "cross-tab lock") await wait();
+            return run();
+          },
+        });
+        const queued = stage === "cookie queue" ? client.session.runCookieAuth(wait) : undefined;
+        const login = client.login("user@example.com", "pw");
+        await ready;
+        if (change === "invalidateSession") client.session.invalidateSession();
+        else client.setTokens({ accessToken: "new", refreshToken: "new-refresh" });
+        const epoch = client.session.currentEpoch;
+        onTokens.mockClear();
+        release();
+        await queued;
+        if (stage === "HTTP response") await login;
+        else await expect(login).rejects.toMatchObject({ name: "AbortError" });
+        expect(fetch).toHaveBeenCalledTimes(stage === "HTTP response" ? 1 : 0);
+        expect(onTokens).not.toHaveBeenCalled();
+        expect(client.session.currentEpoch).toBe(epoch);
+        expect(client.session.accessToken).toBe(change === "setTokens" ? "new" : undefined);
+        expect(client.session.refreshToken).toBe(
+          change === "setTokens" ? "new-refresh" : undefined,
+        );
+      },
+    );
+  },
+);
+
+it("commits two queued logins in order when no external session change intervenes", async () => {
+  const onTokens = vi.fn();
+  const fetch = vi
+    .fn()
+    .mockResolvedValueOnce(json(200, { access_token: "first" }))
+    .mockResolvedValueOnce(json(200, { access_token: "second" }));
+  const client = createClient({ baseUrl: "https://og.test", fetch, onTokens });
+  await Promise.all([
+    client.login("first@example.com", "pw"),
+    client.login("second@example.com", "pw"),
+  ]);
+  expect(onTokens.mock.calls.map(([tokens]) => tokens.accessToken)).toEqual(["first", "second"]);
+  expect(client.session.accessToken).toBe("second");
 });

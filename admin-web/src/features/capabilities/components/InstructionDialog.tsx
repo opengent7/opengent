@@ -78,7 +78,7 @@ export function InstructionDialog({ tenant, projectId, initial, onClose }: Instr
               applicable_agents: agents,
             },
           }),
-    invalidate: [capKeys.all(tenant)],
+    invalidate: [capKeys.kind(tenant, "instruction"), capKeys.assignmentLists(tenant)],
     success: initial
       ? t("capabilities:instruction.updated")
       : t("capabilities:instruction.created"),

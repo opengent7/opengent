@@ -20,8 +20,10 @@ export type ClientOptions = {
   onTokens?: (tokens: Tokens) => void;
   onSessionExpired?: () => void;
   onSessionChanged?: () => void;
-  withRefreshLock?: <T>(fn: () => Promise<T>) => Promise<T>;
+  withRefreshLock?: <T>(fn: (signal?: AbortSignal) => Promise<T>) => Promise<T>;
   fetch?: typeof fetch;
+  timeoutMs?: number;
+  refreshTimeoutMs?: number;
   retry?: { attempts?: number; baseDelayMs?: number; maxDelayMs?: number };
   autoIdempotency?: boolean;
 };
@@ -31,15 +33,20 @@ const TENANT_HEADER = "X-OpenGent-Tenant";
 const RETRY_STATUS = new Set([429, 502, 503, 504]);
 
 function compileOperationMatchers(list: readonly (readonly [string, string])[]) {
-  return list.map(([method, template]) => ({
-    method,
-    pattern: new RegExp(
-      `^${template
-        .split(/\{[^}]+\}/)
-        .map((part) => part.replace(/[.*+?^${}()|[\]\\]/g, "\\$&"))
-        .join("[^/]+")}$`,
-    ),
-  }));
+  const byMethod = new Map<string, RegExp[]>();
+  for (const [method, template] of list) {
+    const patterns = byMethod.get(method) ?? [];
+    patterns.push(
+      new RegExp(
+        `^${template
+          .split(/\{[^}]+\}/)
+          .map((part) => part.replace(/[.*+?^${}()|[\]\\]/g, "\\$&"))
+          .join("[^/]+")}$`,
+      ),
+    );
+    byMethod.set(method, patterns);
+  }
+  return byMethod;
 }
 
 function apiPathOf(urlStr: string): string | undefined {
@@ -53,13 +60,89 @@ const PUBLIC_OPERATIONS = compileOperationMatchers(publicOperations);
 const IDEMPOTENT_WRITES = compileOperationMatchers(idempotentWrites);
 const REFRESH_COOKIE_OPERATIONS = compileOperationMatchers(refreshCookieOperations);
 
-type OperationMatcher = { method: string; pattern: RegExp };
-
-function matchesOperation(req: Request, matchers: readonly OperationMatcher[]): boolean {
+function matchesOperation(req: Request, matchers: Map<string, RegExp[]>): boolean {
+  const patterns = matchers.get(req.method.toUpperCase());
+  if (!patterns) return false;
   const path = apiPathOf(req.url);
-  if (!path) return false;
-  const method = req.method.toUpperCase();
-  return matchers.some((o) => o.method === method && o.pattern.test(path));
+  return !!path && patterns.some((pattern) => pattern.test(path));
+}
+
+function replayable(req: Request): boolean {
+  if (!req.body) return true;
+  const type = req.headers.get("Content-Type")?.split(";")[0]?.trim().toLowerCase();
+  return type === "application/json" || !!type?.endsWith("+json");
+}
+
+function deadline(
+  signal: AbortSignal,
+  ms: number,
+  lock?: AbortSignal,
+): { signal: AbortSignal; cleanup?: () => void } {
+  if (signal.aborted || (ms <= 0 && !lock)) return { signal };
+  if (typeof AbortSignal.timeout === "function" && typeof AbortSignal.any === "function") {
+    const signals = [signal];
+    if (lock) signals.push(lock);
+    if (ms > 0) signals.push(AbortSignal.timeout(ms));
+    return { signal: AbortSignal.any(signals) };
+  }
+  const controller = new AbortController();
+  const forward = () => controller.abort(signal.reason);
+  const cancelLock = () => controller.abort(lock?.reason);
+  const timer =
+    ms > 0
+      ? setTimeout(
+          () => controller.abort(new DOMException("Request timed out", "TimeoutError")),
+          ms,
+        )
+      : undefined;
+  const cleanup = () => {
+    clearTimeout(timer);
+    signal.removeEventListener("abort", forward);
+    lock?.removeEventListener("abort", cancelLock);
+    controller.signal.removeEventListener("abort", cleanup);
+  };
+  signal.addEventListener("abort", forward, { once: true });
+  lock?.addEventListener("abort", cancelLock, { once: true });
+  controller.signal.addEventListener("abort", cleanup, { once: true });
+  if (lock?.aborted) cancelLock();
+  return { signal: controller.signal, cleanup };
+}
+
+function finishAfterBody(response: Response, cleanup: () => void): Response {
+  if (!response.body) {
+    cleanup();
+    return response;
+  }
+  const reader = response.body.getReader();
+  void reader.closed.then(cleanup, cleanup);
+  const body = new ReadableStream<Uint8Array>({
+    async pull(controller) {
+      const chunk = await reader.read();
+      if (chunk.done) controller.close();
+      else controller.enqueue(chunk.value);
+    },
+    cancel: (reason) => reader.cancel(reason),
+  });
+  const wrapped = new Response(body, response);
+  for (const key of ["url", "redirected", "type"] as const) {
+    Object.defineProperty(wrapped, key, { value: response[key] });
+  }
+  return wrapped;
+}
+
+async function waitWithSignal<T>(signal: AbortSignal, run: () => Promise<T>): Promise<T> {
+  signal.throwIfAborted();
+  let rejectAbort!: (reason: unknown) => void;
+  const aborted = new Promise<never>((_, reject) => {
+    rejectAbort = reject;
+  });
+  const onAbort = () => rejectAbort(signal.reason);
+  signal.addEventListener("abort", onAbort, { once: true });
+  try {
+    return await Promise.race([run(), aborted]);
+  } finally {
+    signal.removeEventListener("abort", onAbort);
+  }
 }
 
 function env(name: string): string | undefined {
@@ -119,6 +202,7 @@ export class Session {
   private _sid?: string;
   refreshToken?: string;
   private tokenEpoch = 0;
+  private loginGeneration = 0;
   private refreshing?: Promise<boolean>;
   private refreshAbort?: AbortController;
   private authCookieQueue: Promise<void> = Promise.resolve();
@@ -156,12 +240,16 @@ export class Session {
   }
 
   set accessToken(value: string | undefined) {
+    this.replaceAccessToken(value);
+    this.invalidateSession();
+  }
+
+  private replaceAccessToken(value: string | undefined) {
     this._accessToken = value;
     const id = jwtIdentity(value);
     this._subject = id.sub;
     this._sid = id.sid;
     if (value === undefined) this.refreshToken = undefined;
-    this.invalidateSession();
   }
 
   get currentEpoch(): number {
@@ -169,6 +257,11 @@ export class Session {
   }
 
   invalidateSession(): number {
+    this.loginGeneration += 1;
+    return this.advanceTokenEpoch();
+  }
+
+  private advanceTokenEpoch(): number {
     this.tokenEpoch += 1;
     this.refreshing = undefined;
     this.refreshAbort?.abort();
@@ -233,8 +326,39 @@ export class Session {
     return typeof lang === "function" ? lang() : lang;
   }
 
+  runLogin(
+    request: (headers: Record<string, string>, signal?: AbortSignal) => Promise<Tokens>,
+  ): Promise<Tokens> {
+    if (this.accessToken || this.refreshToken) this.accessToken = undefined;
+    const generation = this.loginGeneration;
+    const checkGeneration = () => {
+      if (generation !== this.loginGeneration) {
+        throw new DOMException("Login superseded by a session change", "AbortError");
+      }
+    };
+    const runWithLock =
+      this.options.withRefreshLock ?? (<T>(fn: (signal?: AbortSignal) => Promise<T>) => fn());
+    return this.runCookieAuth((headers) => {
+      checkGeneration();
+      return runWithLock(async (signal) => {
+        signal?.throwIfAborted();
+        checkGeneration();
+        const tokens = await request(headers, signal);
+        signal?.throwIfAborted();
+        if (generation === this.loginGeneration) this.commitTokens(tokens);
+        return tokens;
+      });
+    });
+  }
+
   setTokens(tokens: Tokens): void {
-    this.accessToken = tokens.accessToken;
+    this.loginGeneration += 1;
+    this.commitTokens(tokens);
+  }
+
+  private commitTokens(tokens: Tokens): void {
+    this.replaceAccessToken(tokens.accessToken);
+    this.advanceTokenEpoch();
     this.refreshToken = tokens.refreshToken;
     this.options.onTokens?.(tokens);
   }
@@ -314,24 +438,57 @@ export class Session {
                 signal: outbound.signal,
               });
             }
-          } catch {
-          }
+          } catch {}
         }
       }
       if (!isRefreshOp && !isVerifySignupOp) {
         this.accessToken = undefined;
       }
       const clearOnAcquire = !isRefreshOp && !isVerifySignupOp && (isLogoutOp || method === "GET");
-      const runWithLock = this.options.withRefreshLock ?? (<T>(fn: () => Promise<T>) => fn());
+      const runWithLock =
+        this.options.withRefreshLock ?? (<T>(fn: (signal?: AbortSignal) => Promise<T>) => fn());
       return this.enqueueCookieAuth(
-        () => runWithLock(() => this.sendDirect(outbound)),
+        () => runWithLock((signal) => this.sendDirect(outbound, signal)),
         clearOnAcquire,
       );
     }
     return this.sendDirect(request);
   }
 
-  private async sendDirect(request: Request): Promise<Response> {
+  private fetchRequest(request: Request) {
+    return waitWithSignal(request.signal, () => this.fetch(request));
+  }
+
+  private get refreshTimeoutMs() {
+    return this.options.refreshTimeoutMs ?? Math.min(this.options.timeoutMs ?? 30_000, 15_000);
+  }
+
+  private async sendDirect(request: Request, lock?: AbortSignal): Promise<Response> {
+    const path = apiPathOf(request.url);
+    const refresh = path === operations.auth.refreshToken.path;
+    const transfer =
+      (request.method === "GET" && path?.endsWith("/export")) ||
+      !replayable(request) ||
+      path === "/events/stream" ||
+      request.headers.get("Accept")?.includes("text/event-stream");
+    const timeout = refresh
+      ? this.refreshTimeoutMs
+      : transfer
+        ? 0
+        : (this.options.timeoutMs ?? 30_000);
+    const { signal, cleanup } = deadline(request.signal, timeout, lock);
+    try {
+      const response = await this.sendWithAuth(
+        signal === request.signal ? request : new Request(request, { signal }),
+      );
+      return cleanup ? finishAfterBody(response, cleanup) : response;
+    } catch (error) {
+      cleanup?.();
+      throw error;
+    }
+  }
+
+  private async sendWithAuth(request: Request): Promise<Response> {
     const pinnedTenant: string | null = request.headers.get(TENANT_HEADER) ?? this.tenant() ?? null;
     const idempotentSupported = matchesOperation(request, IDEMPOTENT_WRITES);
     const method = request.method.toUpperCase();
@@ -349,7 +506,7 @@ export class Session {
     const used = this.accessToken;
     const canRetryAuth =
       !matchesOperation(original, PUBLIC_OPERATIONS) && !hasExplicitAuth && this.canRefresh(used);
-    const spare = canRetryAuth ? original.clone() : undefined;
+    const spare = canRetryAuth && replayable(original) ? original.clone() : undefined;
     const sendEpoch = this.tokenEpoch;
     const res = await this.withRetry(
       original,
@@ -367,7 +524,7 @@ export class Session {
       let shouldClear = true;
       if (isVerifySignupOp && res.status >= 200 && res.status < 300) {
         try {
-          const parsed = (await res.clone().json()) as {
+          const parsed = (await waitWithSignal(original.signal, () => res.clone().json())) as {
             status?: unknown;
           };
           shouldClear = parsed?.status !== "pending_approval";
@@ -375,12 +532,18 @@ export class Session {
           shouldClear = true;
         }
       }
+      original.signal.throwIfAborted();
+      if (this.tokenEpoch !== sendEpoch) return res;
       if (shouldClear) {
-        this.accessToken = undefined;
+        if (request.headers.get(Session.COOKIE_LOCK_HEADER) === this.activeCookieLock)
+          this.replaceAccessToken(undefined);
+        else this.accessToken = undefined;
       }
     }
     if (res.status !== 401 || !spare || this.tokenEpoch !== sendEpoch) return res;
-    if (!(await this.refresh(used, sendEpoch))) return res;
+    const refreshed = await waitWithSignal(original.signal, () => this.refresh(used, sendEpoch));
+    original.signal.throwIfAborted();
+    if (!refreshed) return res;
     if (this.tokenEpoch !== sendEpoch) return res;
     const refreshedToken = this._accessToken;
     if (!this.identityMatches(used, refreshedToken)) return res;
@@ -419,6 +582,7 @@ export class Session {
     const { attempts = 3, baseDelayMs = 200, maxDelayMs = 5000 } = this.options.retry ?? {};
     const retryable =
       allowRetry &&
+      replayable(req) &&
       (req.method === "GET" ||
         req.method === "HEAD" ||
         (req.headers.has("Idempotency-Key") && idempotentSupported));
@@ -428,7 +592,7 @@ export class Session {
       }
       const last = !retryable || attempt >= attempts;
       try {
-        const res = await this.fetch(
+        const res = await this.fetchRequest(
           this.decorate(last ? req : req.clone(), pinnedTenant, pinnedToken),
         );
         if (last || !RETRY_STATUS.has(res.status)) return res;
@@ -466,6 +630,7 @@ export class Session {
     this._subject = undefined;
     this._sid = undefined;
     this.refreshToken = undefined;
+    this.loginGeneration += 1;
     this.tokenEpoch += 1;
     if (this.options.onSessionChanged) {
       this.options.onSessionChanged();
@@ -487,9 +652,11 @@ export class Session {
       return Promise.resolve(true);
     }
     if (!this.refreshing) {
-      const runWithLock = this.options.withRefreshLock ?? (<T>(fn: () => Promise<T>) => fn());
+      const runWithLock =
+        this.options.withRefreshLock ?? (<T>(fn: (signal?: AbortSignal) => Promise<T>) => fn());
       const p = this.runCookieAuth(() =>
-        runWithLock(async () => {
+        runWithLock(async (lockSignal) => {
+          lockSignal?.throwIfAborted();
           if (this.tokenEpoch !== reqEpoch) return false;
           if (this._accessToken && this._accessToken !== used) {
             if (!jwtIdentityMatches(expectedSub, expectedSid, this._accessToken)) {
@@ -500,34 +667,39 @@ export class Session {
           }
           const ac = new AbortController();
           this.refreshAbort = ac;
+          const { signal, cleanup } = deadline(ac.signal, this.refreshTimeoutMs, lockSignal);
           try {
             const payload: Record<string, string> = {};
             if (this.refreshToken) payload.refresh_token = this.refreshToken;
             if (expectedSid) payload.expected_sid = expectedSid;
             const body = JSON.stringify(payload);
-            const res = await this.fetch(
+            const res = await this.fetchRequest(
               new Request(`${this.baseUrl}${API_PREFIX}/auth/refresh`, {
                 method: "POST",
                 headers: { "Content-Type": "application/json" },
                 body,
                 credentials: this.options.credentials,
-                signal: ac.signal,
+                signal,
               }),
             );
             if (this.tokenEpoch !== reqEpoch) {
               void res.body?.cancel().catch(() => undefined);
               return false;
             }
+            signal.throwIfAborted();
             if (!res.ok) {
               let errorCode: string | undefined;
               if (res.status === 409) {
                 try {
-                  const errBody = (await res.clone().json()) as { error?: { code?: unknown } };
+                  const errBody = (await waitWithSignal(signal, () => res.clone().json())) as {
+                    error?: { code?: unknown };
+                  };
                   if (typeof errBody?.error?.code === "string") errorCode = errBody.error.code;
-                } catch {
-                }
+                } catch {}
               }
               void res.body?.cancel().catch(() => undefined);
+              signal.throwIfAborted();
+              if (this.tokenEpoch !== reqEpoch) return false;
               if (res.status === 409 && errorCode === "SESSION_CHANGED") {
                 this.clearAndNotifySessionChanged();
                 return false;
@@ -537,13 +709,18 @@ export class Session {
                 this._subject = undefined;
                 this._sid = undefined;
                 this.refreshToken = undefined;
+                this.loginGeneration += 1;
                 this.tokenEpoch += 1;
                 this.options.onSessionExpired?.();
               }
               return false;
             }
-            const t = (await res.json()) as { access_token: string; refresh_token?: string };
+            const t = (await waitWithSignal(signal, () => res.json())) as {
+              access_token: string;
+              refresh_token?: string;
+            };
             if (this.tokenEpoch !== reqEpoch) return false;
+            signal.throwIfAborted();
             const nextId = jwtIdentity(t.access_token);
             if (!jwtIdentityMatches(expectedSub, expectedSid, nextId)) {
               this.clearAndNotifySessionChanged();
@@ -562,6 +739,7 @@ export class Session {
             if (ac.signal.aborted || this.tokenEpoch !== reqEpoch) return false;
             throw err;
           } finally {
+            cleanup?.();
             if (this.refreshAbort === ac) this.refreshAbort = undefined;
           }
         }),
@@ -628,24 +806,19 @@ export function createClient(options: ClientOptions = {}): OpenGentClient {
     session,
     setTokens: (t: Tokens) => session.setTokens(t),
     async login(email: string, password: string, device?: string): Promise<Tokens> {
-      session.accessToken = undefined;
-      const runWithLock = options.withRefreshLock ?? (<T>(fn: () => Promise<T>) => fn());
-      return session.runCookieAuth((cookieHeaders) =>
-        runWithLock(async () => {
-          const res = (await call("post", operations.auth.login.path, {
-            headers: cookieHeaders,
-            body: {
-              email,
-              password,
-              device,
-              refresh_token_delivery: options.credentials === "include" ? "cookie" : "body",
-            },
-          })) as { access_token: string; refresh_token?: string };
-          const tokens = { accessToken: res.access_token, refreshToken: res.refresh_token };
-          session.setTokens(tokens);
-          return tokens;
-        }),
-      );
+      return session.runLogin(async (cookieHeaders, lockSignal) => {
+        const res = (await call("post", operations.auth.login.path, {
+          signal: lockSignal,
+          headers: cookieHeaders,
+          body: {
+            email,
+            password,
+            device,
+            refresh_token_delivery: options.credentials === "include" ? "cookie" : "body",
+          },
+        })) as { access_token: string; refresh_token?: string };
+        return { accessToken: res.access_token, refreshToken: res.refresh_token };
+      });
     },
   });
   return client;

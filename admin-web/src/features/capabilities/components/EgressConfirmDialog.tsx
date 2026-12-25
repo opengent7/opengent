@@ -65,7 +65,11 @@ export function EgressConfirmDialog({ tenant, kind, id, name, onClose }: EgressC
             path: { plugin: id },
             body: { domains: chosen },
           }),
-    invalidate: [capKeys.all(tenant), configKeys.egress(tenant)],
+    invalidate: [
+      capKeys.kind(tenant, kind),
+      capKeys.assignmentLists(tenant),
+      configKeys.egress(tenant),
+    ],
     success: t("capabilities:egress.confirmed"),
     onSuccess: onClose,
     toastError: false,

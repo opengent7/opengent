@@ -20,6 +20,7 @@ import { Spinner } from "~/components/ui/spinner";
 import { toast } from "~/components/ui/toast";
 import {
   type GatewayProvider,
+  catalogRouteFilters,
   modelGatewayKeys,
   modelSyncQuery,
   type Protocol,
@@ -66,14 +67,8 @@ export function ModelSyncCard({ tenant, provider, onAdd }: ModelSyncCardProps) {
         path: { provider: provider.id, model: entry.id },
         body: { enabled: true },
       }),
-    invalidate: [
-      modelGatewayKeys.models(tenant, provider.id),
-      modelGatewayKeys.provider(tenant, provider.id),
-      modelGatewayKeys.routeGroups(tenant),
-      modelGatewayKeys.routeGroupDetails(tenant),
-      modelGatewayKeys.allRevisions(tenant),
-      modelGatewayKeys.globalHealth(tenant),
-    ],
+    invalidate: [modelGatewayKeys.models(tenant, provider.id)],
+    invalidateFilters: () => catalogRouteFilters(queryClient, tenant, provider.id),
     success: (_res, entry) => t("modelGateway:modelSync.reenabled", { model: entry.model_slug }),
     error: (err) => gatewayErrorMessage(err, "modelSave"),
   });
@@ -109,11 +104,9 @@ export function ModelSyncCard({ tenant, provider, onAdd }: ModelSyncCardProps) {
       setSelectedIds(new Set());
       await Promise.all([
         queryClient.invalidateQueries({ queryKey: modelGatewayKeys.models(tenant, provider.id) }),
-        queryClient.invalidateQueries({ queryKey: modelGatewayKeys.provider(tenant, provider.id) }),
-        queryClient.invalidateQueries({ queryKey: modelGatewayKeys.routeGroups(tenant) }),
-        queryClient.invalidateQueries({ queryKey: modelGatewayKeys.routeGroupDetails(tenant) }),
-        queryClient.invalidateQueries({ queryKey: modelGatewayKeys.allRevisions(tenant) }),
-        queryClient.invalidateQueries({ queryKey: modelGatewayKeys.globalHealth(tenant) }),
+        ...catalogRouteFilters(queryClient, tenant, provider.id).map((filter) =>
+          queryClient.invalidateQueries(filter),
+        ),
       ]);
       toast.add({
         type: failed === 0 ? "success" : added > 0 ? "warning" : "error",
@@ -137,13 +130,15 @@ export function ModelSyncCard({ tenant, provider, onAdd }: ModelSyncCardProps) {
         headers: { "X-OpenGent-Tenant": tenant },
         path: { provider: provider.id },
       }),
-    invalidate: [
-      modelGatewayKeys.provider(tenant, provider.id),
-      modelGatewayKeys.providers(tenant),
-      modelGatewayKeys.models(tenant, provider.id),
-      modelGatewayKeys.routeGroups(tenant),
-      modelGatewayKeys.routeGroupDetails(tenant),
-      modelGatewayKeys.globalHealth(tenant),
+    invalidate: [modelGatewayKeys.providers(tenant)],
+    invalidateFilters: (_, result) => [
+      { queryKey: modelGatewayKeys.provider(tenant, provider.id), exact: true },
+      ...(result.disabled_entries?.length
+        ? [
+            { queryKey: modelGatewayKeys.models(tenant, provider.id) },
+            ...catalogRouteFilters(queryClient, tenant, provider.id),
+          ]
+        : [{ queryKey: modelGatewayKeys.modelSync(tenant, provider.id) }]),
     ],
     error: (err) => gatewayErrorMessage(err, "modelSync"),
     onSuccess: (r) => {

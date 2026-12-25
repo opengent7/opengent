@@ -26,7 +26,7 @@ import { useCan } from "~/features/access/useCan";
 import { instanceClassesQuery } from "~/features/config/api";
 import { OptionSelect } from "~/features/config/components/OptionSelect";
 import {
-  machineKeys,
+  nodeMutationFilters,
   sandboxDriversQuery,
   targetsQuery,
   tenantHeaders,
@@ -134,7 +134,7 @@ export function TargetsPage({ tenant, search, onSearchChange }: TargetsPageProps
   const remove = useApiMutation({
     mutationFn: (target: Target) =>
       api.targets.delete({ path: { target: target.id }, headers: tenantHeaders(tenant) }),
-    invalidate: [machineKeys.targets(tenant)],
+    invalidateFilters: (target) => nodeMutationFilters(tenant, target.id),
     success: t("machines:deleted"),
     onSuccess: () => setDeleting(null),
   });

@@ -44,7 +44,7 @@ export function PlatformEntryMigrationEditor({
         headers: tenantHeaders(tenant),
         body: { ...revision, platform_entry_migration: value },
       }),
-    invalidate: [machineKeys.targets(tenant)],
+    invalidate: [machineKeys.target(tenant, targetId), machineKeys.targetLists(tenant)],
     success: t("machines:sandbox.platformEntryMigrationSaved"),
     toastError: false,
   });

@@ -85,10 +85,11 @@ afterEach(() => {
 });
 
 describe("invalidateInstanceViews", () => {
-  it("invalidates instance pages and the dashboard card without invalidating usage", async () => {
+  it("invalidates the affected instance and dashboard without touching unrelated details or usage", async () => {
     const queryClient = new QueryClient();
     const listKey = instanceKeys.list("acme", {});
     const detailKey = instanceKeys.detail("acme", "ins_1");
+    const otherDetail = instanceKeys.detail("acme", "ins_2");
     const logsKey = instanceKeys.logs("acme", "ins_1", 200);
     const dashboardKey = dashboardKeys.instanceStats("acme");
     const dashboardOpsUserKey = dashboardKeys.operations("acme", "user");
@@ -99,6 +100,7 @@ describe("invalidateInstanceViews", () => {
     for (const key of [
       listKey,
       detailKey,
+      otherDetail,
       logsKey,
       dashboardKey,
       dashboardOpsUserKey,
@@ -110,10 +112,11 @@ describe("invalidateInstanceViews", () => {
       queryClient.setQueryData(key, {});
     }
 
-    await invalidateInstanceViews(queryClient, "acme");
+    await invalidateInstanceViews(queryClient, "acme", ["ins_1"]);
 
     expect(queryClient.getQueryState(listKey)?.isInvalidated).toBe(true);
     expect(queryClient.getQueryState(detailKey)?.isInvalidated).toBe(true);
+    expect(queryClient.getQueryState(otherDetail)?.isInvalidated).toBe(false);
     expect(queryClient.getQueryState(logsKey)?.isInvalidated).toBe(false);
     expect(queryClient.getQueryState(dashboardKey)?.isInvalidated).toBe(true);
     expect(queryClient.getQueryState(dashboardOpsUserKey)?.isInvalidated).toBe(true);
@@ -265,7 +268,7 @@ describe("useInstanceAction", () => {
       body: { owner_id: "usr_2" },
     });
     expect(mocks.invalidateQueries).toHaveBeenCalledWith({
-      queryKey: instanceKeys.all("acme"),
+      queryKey: instanceKeys.lists("acme"),
     });
     expect(mocks.invalidateQueries).toHaveBeenCalledWith({
       queryKey: dashboardKeys.instanceStats("acme"),

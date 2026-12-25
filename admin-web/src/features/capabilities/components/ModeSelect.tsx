@@ -2,9 +2,9 @@ import { useTranslation } from "react-i18next";
 
 import { api } from "~/api/client";
 import type { CapabilityKind } from "~/features/capabilities/api";
-import { capKeys } from "~/features/capabilities/api";
+import { modeKeys } from "~/features/capabilities/api";
 import { OptionSelect } from "~/features/config/components/OptionSelect";
-import { instanceKeys } from "~/features/instances/api";
+import { instanceCapabilityFilter } from "~/features/instances/api";
 import { useApiMutation } from "~/hooks/useApiMutation";
 
 export type Mode = "default" | "optional" | "disabled" | "inherit";
@@ -27,7 +27,8 @@ export function ModeSelect({ tenant, kind, id, name, value, options, projectId }
         headers: { "X-OpenGent-Tenant": tenant },
         body: { capability_type: kind, capability_id: id, mode, project_id: projectId },
       }),
-    invalidate: [capKeys.all(tenant), instanceKeys.all(tenant)],
+    invalidateFilters: () => [instanceCapabilityFilter(tenant)],
+    invalidate: modeKeys(tenant, kind, projectId),
     success: t("modeSaved"),
   });
   return (

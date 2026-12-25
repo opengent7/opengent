@@ -302,6 +302,7 @@
     "routingMode": "路由模式",
     "membersTitle": "成员列表",
     "addMemberPlaceholder": "搜索并添加供应商模型…",
+    "catalogLoadFailed": "部分供应商的模型目录加载失败。",
     "noCatalogModels": "暂无可用的模型目录条目，请先在供应商中添加并启用模型。",
     "weightShare": "约 {pct}%",
     "manualActive": "当前手动选中",

@@ -393,6 +393,43 @@ test.describe("machines", () => {
 });
 
 test.describe("instances", () => {
+  test("fetches the instance list once on entry and opening create", async ({ page }) => {
+    await mockApi(page, { persona: "tenantAdmin" });
+    const requests: string[] = [];
+    page.on("request", (request) => {
+      const url = new URL(request.url());
+      if (request.method() === "GET" && url.pathname === "/api/v1/instances")
+        requests.push(url.search);
+    });
+    await page.goto("./t/acme");
+    await expect(page.getByRole("heading", { name: "概览" })).toBeVisible();
+    await page.getByRole("link", { name: "实例", exact: true }).first().click();
+    await expect(page.getByRole("link", { name: "bob-dev" })).toBeVisible();
+    expect.soft(requests).toHaveLength(1);
+    await page.getByRole("button", { name: "新建实例" }).click();
+    await expect(page.getByRole("dialog")).toBeVisible();
+    await expect(page).toHaveURL(/create=true/);
+    expect(requests).toHaveLength(1);
+  });
+
+  test("preloads only the instance on hover and loads cards on navigation", async ({ page }) => {
+    await mockApi(page, { persona: "tenantAdmin" });
+    await page.goto("./t/acme/instances");
+    const row = page.getByRole("link", { name: "bob-dev" });
+    await expect(row).toBeVisible();
+    const paths: string[] = [];
+    page.on("request", (request) => {
+      const path = new URL(request.url()).pathname;
+      if (path.startsWith("/api/v1/instances/ins_bob-dev")) paths.push(path);
+    });
+    await row.hover();
+    await expect.poll(() => paths.length).toBeGreaterThan(0);
+    expect(paths).toEqual(["/api/v1/instances/ins_bob-dev"]);
+    await row.click();
+    await expect.poll(() => paths.some((path) => path.endsWith("/operations"))).toBe(true);
+    expect(paths.filter((path) => path.endsWith("/ins_bob-dev"))).toHaveLength(1);
+  });
+
   test("filters through the URL and runs lifecycle actions with progress", async ({ page }) => {
     const state = await mockApi(page, { persona: "tenantAdmin" });
     await page.goto("./t/acme/instances?state=running");
