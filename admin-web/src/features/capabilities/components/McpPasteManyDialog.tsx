@@ -270,7 +270,8 @@ export function McpPasteManyDialog({
       const created = entries.filter(([, r]) => r.status === "created").length;
       const failed = entries.filter(([, r]) => r.status === "failed").length;
       if (created > 0) {
-        void qc.invalidateQueries({ queryKey: capKeys.all(tenant) });
+        void qc.invalidateQueries({ queryKey: capKeys.kind(tenant, "mcp") });
+        void qc.invalidateQueries({ queryKey: capKeys.assignmentLists(tenant) });
         toast.add({
           type: failed > 0 ? "info" : "success",
           title: t("capabilities:mcp.pasteMany.doneSummary", {

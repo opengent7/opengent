@@ -1,5 +1,10 @@
-import { infiniteQueryOptions, queryOptions } from "@tanstack/react-query";
+import {
+  type InvalidateQueryFilters,
+  infiniteQueryOptions,
+  queryOptions,
+} from "@tanstack/react-query";
 
+import { runtimeCatalogQuery } from "~/api/runtimes";
 import { api } from "~/api/client";
 import { backoffPollInterval } from "~/api/polling";
 import { LIST_QUERY_GC_TIME_MS } from "~/api/queryClient";
@@ -17,11 +22,33 @@ export type InstanceFilters = {
 
 export const instanceKeys = {
   all: (tenant: string) => [...tenantKeys.all(tenant), "instances"] as const,
-  list: (tenant: string, f: InstanceFilters) => [...instanceKeys.all(tenant), "list", f] as const,
+  lists: (tenant: string) => [...instanceKeys.all(tenant), "list"] as const,
+  list: (tenant: string, f: InstanceFilters) =>
+    [
+      ...instanceKeys.lists(tenant),
+      {
+        project: f.project,
+        state: f.state,
+        owner: f.owner,
+        target: f.target,
+        q: f.q || undefined,
+        cursor: f.cursor,
+      },
+    ] as const,
   detail: (tenant: string, id: string) => [...instanceKeys.all(tenant), "detail", id] as const,
   logs: (tenant: string, id: string, tail: number) =>
     [...tenantKeys.all(tenant), "instance-logs", id, tail] as const,
 };
+
+export const instanceCapabilityFilter = (tenant: string) => ({
+  queryKey: [...instanceKeys.all(tenant), "detail"],
+  predicate: ({ queryKey }: { queryKey: readonly unknown[] }) => queryKey[5] === "capabilities",
+});
+
+export const instanceSummaryFilters = (tenant: string, id: string): InvalidateQueryFilters[] => [
+  { queryKey: instanceKeys.lists(tenant) },
+  { queryKey: instanceKeys.detail(tenant, id), exact: true },
+];
 
 const pollWhileTransitional = (states: string[]) =>
   states.some((s) => isTransitional(s as never)) ? 3000 : false;
@@ -92,11 +119,7 @@ export const instanceQuery = (tenant: string, id: string) =>
       ),
   });
 
-export const instanceRuntimesQuery = (tenantId: string) =>
-  queryOptions({
-    queryKey: [...tenantKeys.all(tenantId), "instances", "runtimes"] as const,
-    queryFn: ({ signal }) => api.runtimes.list({ signal }),
-  });
+export const instanceRuntimesQuery = (_tenantId: string) => runtimeCatalogQuery();
 
 export const instanceOperationsQuery = (tenant: string, id: string, transitional: boolean) =>
   infiniteQueryOptions({

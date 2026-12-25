@@ -41,7 +41,7 @@ export function K8sCredentialCard({ tenant, targetId }: K8sCredentialCardProps) 
         path: { target: targetId },
         headers: tenantHeaders(tenant),
       }),
-    invalidate: [key, machineKeys.targets(tenant)],
+    invalidate: [machineKeys.target(tenant, targetId), machineKeys.targetLists(tenant)],
     success: t("machines:k8sApi.verified"),
   });
   const missing = query.isError && isApiError(query.error, "NOT_FOUND");

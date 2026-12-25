@@ -248,7 +248,8 @@ function SkillCreateDialog({
     setResults((prev) => ({ ...prev, ...map }));
     setSelected(nextSelected);
     if (created > 0) {
-      void qc.invalidateQueries({ queryKey: capKeys.all(tenant) });
+      void qc.invalidateQueries({ queryKey: capKeys.kind(tenant, "skill") });
+      void qc.invalidateQueries({ queryKey: capKeys.assignmentLists(tenant) });
       toast.add({
         type: failed > 0 ? "info" : "success",
         title: t("capabilities:skill.import.doneSummary", {
@@ -342,7 +343,7 @@ function SkillCreateDialog({
         },
         headers: { "X-OpenGent-Tenant": tenant },
       }),
-    invalidate: [capKeys.all(tenant)],
+    invalidate: [capKeys.kind(tenant, "skill"), capKeys.assignmentLists(tenant)],
     success: (s) =>
       s.current_version > 0
         ? t("capabilities:skill.createdReady")

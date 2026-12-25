@@ -45,7 +45,7 @@ export function SkillEditDialog({
         path: { skill: initial.id },
         body: { description, applicable_agents: agents },
       }),
-    invalidate: [capKeys.all(tenant)],
+    invalidate: [capKeys.kind(tenant, "skill"), capKeys.assignmentLists(tenant)],
     success: t("capabilities:skill.updated"),
     onSuccess: () => onClose(),
     toastError: false,

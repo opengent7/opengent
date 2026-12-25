@@ -247,10 +247,40 @@ export function consumeSSOV1ReturnNonceFromLocation(): boolean {
 
 let fallbackLockTail: Promise<void> = Promise.resolve();
 
+const LOCK_TIMEOUT_MS = 75_000;
+
+async function runBounded<T>(fn: () => Promise<T>): Promise<T> {
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  const timeout = new Promise<never>((_, reject) => {
+    timer = setTimeout(
+      () => reject(new DOMException("Authentication lock timed out", "TimeoutError")),
+      LOCK_TIMEOUT_MS,
+    );
+  });
+  try {
+    return await Promise.race([fn(), timeout]);
+  } finally {
+    clearTimeout(timer);
+  }
+}
+
 export async function withPlatformRefreshLock<T>(fn: () => Promise<T>): Promise<T> {
   const locks = typeof navigator !== "undefined" ? navigator.locks : undefined;
   if (locks && typeof locks.request === "function") {
-    return locks.request(PLATFORM_REFRESH_LOCK_NAME, () => fn());
+    const controller = new AbortController();
+    const timer = setTimeout(
+      () =>
+        controller.abort(new DOMException("Authentication lock wait timed out", "TimeoutError")),
+      90_000,
+    );
+    try {
+      return await locks.request(PLATFORM_REFRESH_LOCK_NAME, { signal: controller.signal }, () => {
+        clearTimeout(timer);
+        return runBounded(fn);
+      });
+    } finally {
+      clearTimeout(timer);
+    }
   }
   const prev = fallbackLockTail;
   let release!: () => void;
@@ -259,7 +289,7 @@ export async function withPlatformRefreshLock<T>(fn: () => Promise<T>): Promise<
   });
   await prev;
   try {
-    return await fn();
+    return await runBounded(fn);
   } finally {
     release();
   }

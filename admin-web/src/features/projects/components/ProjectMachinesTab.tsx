@@ -106,10 +106,18 @@ function AssignDialog({ tenant, project, open, onOpenChange }: AssignDialogProps
         const failed = results.find((r): r is PromiseRejectedResult => r.status === "rejected");
         if (failed) throw failed.reason;
       } finally {
-        void queryClient.invalidateQueries({ queryKey: machineKeys.targets(tenant) });
+        await Promise.all([
+          queryClient.invalidateQueries({ queryKey: machineKeys.targetLists(tenant) }),
+          ...changed.map(({ id }) =>
+            queryClient.invalidateQueries({
+              queryKey: machineKeys.target(tenant, id),
+              exact: true,
+            }),
+          ),
+        ]);
       }
     },
-    invalidate: [machineKeys.targets(tenant)],
+
     success: t("projects:machines.saved"),
     onSuccess: () => close(false),
     toastError: false,

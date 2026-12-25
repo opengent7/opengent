@@ -11,12 +11,8 @@ import { Badge } from "~/components/ui/badge";
 import { Checkbox } from "~/components/ui/checkbox";
 import { Field, FieldDescription, FieldLabel } from "~/components/ui/field";
 import { Spinner } from "~/components/ui/spinner";
+import { type AffectedRouteGroup } from "~/features/model-gateway/affectedRouteGroups";
 import {
-  type AffectedRouteGroup,
-  computeAffectedRouteGroups,
-} from "~/features/model-gateway/affectedRouteGroups";
-import {
-  allRouteGroupsQuery,
   type GatewayProvider,
   modelGatewayKeys,
   type ProviderDeletion,
@@ -73,10 +69,7 @@ function DeleteProviderDialogContent({
     ...providerCapabilitiesQuery(tenant, provider.id),
     enabled: external,
   });
-  const routeGroups = useQuery({
-    ...allRouteGroupsQuery(tenant),
-    enabled: true,
-  });
+
   const serverPreview = useQuery({
     queryKey: [...modelGatewayKeys.providers(tenant), provider.id, "delete-preview", openSeq],
     queryFn: ({ signal }) =>
@@ -102,11 +95,7 @@ function DeleteProviderDialogContent({
         impact: !g.published ? "draft" : g.will_disable ? "disable" : "republish",
         decisionModelCleared: g.decision_model_cleared,
       }))
-    : computeAffectedRouteGroups(
-        routeGroups.data,
-        (m) => m.provider_id === provider.id,
-        (dm) => dm.provider_id === provider.id,
-      );
+    : [];
   const affectedPolicies = serverPreview.data?.affected_policies ?? [];
   const capability = caps.data?.items.find((c) => c.capability === "tokens.issue");
   const canDeleteKeys = capability?.status === "supported";

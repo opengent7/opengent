@@ -36,8 +36,26 @@ type PickerOption = {
 
 const MAX_VISIBLE_MEMBER_OPTIONS = 60;
 
+function createCatalogQueue() {
+  const pending: Array<() => void> = [];
+  let active = 0;
+  return async <T,>(signal: AbortSignal, load: () => Promise<T>) => {
+    if (active >= 4) await new Promise<void>((resolve) => pending.push(resolve));
+    else active++;
+    try {
+      signal.throwIfAborted();
+      return await load();
+    } finally {
+      const next = pending.shift();
+      if (next) next();
+      else active--;
+    }
+  };
+}
+
 export function MemberModelPicker({ tenant, existing, disabled, onAdd }: MemberModelPickerProps) {
   const { t } = useTranslation(["modelGateway", "common"]);
+  const [enqueue] = useState(createCatalogQueue);
   const [open, setOpen] = useState(false);
   const [search, setSearch] = useState("");
   const deferredSearch = useDeferredValue(search);
@@ -50,16 +68,13 @@ export function MemberModelPicker({ tenant, existing, disabled, onAdd }: MemberM
   const activeProviders = (providersQuery.data ?? []).filter((p) => p.status === "active");
 
   const catalogQueries = useQueries({
-    queries: activeProviders.map((p) => ({
-      ...allCatalogEntriesQuery(tenant, p.id),
-      enabled: open,
-    })),
+    queries: open ? activeProviders.map((p) => allCatalogEntriesQuery(tenant, p.id, enqueue)) : [],
   });
 
   const loading = providersQuery.isPending || catalogQueries.some((q) => q.isPending);
 
   const options: PickerOption[] = [];
-  if (open && !loading) {
+  if (open) {
     const existingKeys = new Set<string>();
     for (const m of existing) {
       existingKeys.add(
@@ -126,7 +141,7 @@ export function MemberModelPicker({ tenant, existing, disabled, onAdd }: MemberM
           />
         </div>
         <div className="max-h-64 overflow-y-auto">
-          {loading ? (
+          {loading && filtered.length === 0 ? (
             <div className="flex items-center justify-center py-6 text-muted-foreground">
               <Spinner />
             </div>

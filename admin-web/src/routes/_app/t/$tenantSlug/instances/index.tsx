@@ -16,15 +16,14 @@ import { tenantProjectsQuery } from "~/features/tenants/api";
 export const Route = createFileRoute("/_app/t/$tenantSlug/instances/")({
   validateSearch: instanceSearch,
   beforeLoad: requireCan("instances.view"),
-  loaderDeps: ({ search }) => ({ search }),
+  loaderDeps: ({ search: { create: _create, target_id, ...filters } }) => ({
+    ...filters,
+    target: filters.target ?? target_id,
+  }),
   loader: ({ context, params, deps }) => {
     const { queryClient } = context;
     const { tenantSlug } = params;
-    const filters = {
-      ...deps.search,
-      target: deps.search.target ?? deps.search.target_id,
-      target_id: undefined,
-    };
+    const filters = deps;
     void queryClient.prefetchQuery(instancesQuery(tenantSlug, filters));
     void queryClient.prefetchQuery(tenantProjectsQuery(tenantSlug));
     void queryClient.prefetchQuery(targetsQuery(tenantSlug));
@@ -50,11 +49,7 @@ function InstancesRoute() {
     void navigate({ search: rest, replace: true });
   };
 
-  const filters = {
-    ...search,
-    target: search.target ?? search.target_id,
-    target_id: undefined,
-  };
+  const filters = Route.useLoaderDeps();
 
   return (
     <div className="flex flex-col gap-6">

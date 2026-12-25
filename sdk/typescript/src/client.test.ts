@@ -1699,7 +1699,7 @@ describe("events", () => {
     const events: string[] = [];
     let releaseLock!: () => void;
     let locked = false;
-    const withRefreshLock = async <T,>(fn: () => Promise<T>): Promise<T> => {
+    const withRefreshLock = async <T>(fn: () => Promise<T>): Promise<T> => {
       events.push("lock:wait");
       while (locked) {
         await new Promise<void>((r) => {
@@ -1749,5 +1749,98 @@ describe("events", () => {
       "fetch:/api/v1/auth/login",
       "lock:exit",
     ]);
+  });
+});
+
+describe("request deadlines and upload replay", () => {
+  const stalled: typeof fetch = async (input) => {
+    const signal = (input as Request).signal;
+    return new Promise<Response>((_, reject) => {
+      if (signal.aborted) reject(signal.reason);
+      else signal.addEventListener("abort", () => reject(signal.reason), { once: true });
+    });
+  };
+
+  it("bounds normal requests, direct refresh and automatic refresh", async () => {
+    const baseUrl = "https://og.test";
+    const client = createClient({ baseUrl, fetch: stalled, timeoutMs: 20 });
+    await expect(client.projects.list()).rejects.toMatchObject({ name: "TimeoutError" });
+    await expect(client.auth.refreshToken({ body: {} })).rejects.toMatchObject({
+      name: "TimeoutError",
+    });
+    const auto = createClient({
+      baseUrl,
+      accessToken: "old",
+      credentials: "include",
+      refreshTimeoutMs: 20,
+      fetch: async (input) =>
+        (input as Request).url.endsWith("/auth/refresh") ? stalled(input) : json(401, {}),
+    });
+    await expect(auto.projects.list()).rejects.toMatchObject({ name: "TimeoutError" });
+    expect(auto.session.accessToken).toBe("old");
+  });
+
+  it("preserves caller cancellation without AbortSignal.any", async () => {
+    const any = Object.getOwnPropertyDescriptor(AbortSignal, "any")!;
+    Object.defineProperty(AbortSignal, "any", { ...any, value: undefined });
+    try {
+      const client = createClient({ baseUrl: "https://og.test", fetch: stalled, timeoutMs: 50 });
+      const ac = new AbortController();
+      const request = client.projects.list({ signal: ac.signal });
+      ac.abort();
+      await expect(request).rejects.toMatchObject({ name: "AbortError" });
+      await expect(client.projects.list()).rejects.toMatchObject({ name: "TimeoutError" });
+    } finally {
+      Object.defineProperty(AbortSignal, "any", any);
+    }
+  });
+
+  it("respects opt-out and long-lived event streams", async () => {
+    const timeout = vi.spyOn(AbortSignal, "timeout");
+    try {
+      const baseUrl = "https://og.test";
+      const fetch = async () => json(200, { items: [] });
+      await createClient({ baseUrl, fetch, timeoutMs: 0 }).projects.list();
+      await createClient({ baseUrl, fetch }).session.send(
+        new Request(baseUrl + "/api/v1/events/stream"),
+      );
+      expect(timeout).not.toHaveBeenCalled();
+    } finally {
+      timeout.mockRestore();
+    }
+  });
+
+  it("never clones or replays a 10 MiB or streaming upload, even on an idempotent path", async () => {
+    const clone = vi.spyOn(Request.prototype, "clone");
+    const fetch = vi.fn(async () => json(503, {}));
+    try {
+      const baseUrl = "https://og.test";
+      const client = createClient({ baseUrl, accessToken: "old", credentials: "include", fetch });
+      const bytes = new ArrayBuffer(10 * 1024 * 1024);
+      const form = new FormData();
+      form.append("file", new Blob(["zip"]));
+      const bodies = [
+        bytes,
+        new Blob([bytes], { type: "application/zip" }),
+        form,
+        new ReadableStream({
+          start(c) {
+            c.close();
+          },
+        }),
+      ];
+      for (const body of bodies) {
+        const request = new Request(baseUrl + "/api/v1/instances/ins_1:start", {
+          method: "POST",
+          body,
+          duplex: "half",
+        } as RequestInit);
+        expect((await client.session.send(request)).status).toBe(503);
+      }
+      expect(fetch).toHaveBeenCalledTimes(bodies.length);
+      expect(clone).not.toHaveBeenCalled();
+    } finally {
+      clone.mockRestore();
+    }
   });
 });

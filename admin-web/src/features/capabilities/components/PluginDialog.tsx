@@ -43,7 +43,7 @@ export function PluginDialog({ tenant, initial, onClose, onCreated }: PluginDial
             headers: { "X-OpenGent-Tenant": tenant },
             body: { name, description, agent, mode },
           }),
-    invalidate: [capKeys.all(tenant)],
+    invalidate: [capKeys.kind(tenant, "plugin"), capKeys.assignmentLists(tenant)],
     success: initial ? t("capabilities:plugin.updated") : t("capabilities:plugin.created"),
     onSuccess: (p) => {
       onClose();

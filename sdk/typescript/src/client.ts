@@ -22,6 +22,8 @@ export type ClientOptions = {
   onSessionChanged?: () => void;
   withRefreshLock?: <T>(fn: () => Promise<T>) => Promise<T>;
   fetch?: typeof fetch;
+  timeoutMs?: number;
+  refreshTimeoutMs?: number;
   retry?: { attempts?: number; baseDelayMs?: number; maxDelayMs?: number };
   autoIdempotency?: boolean;
 };
@@ -31,15 +33,20 @@ const TENANT_HEADER = "X-OpenGent-Tenant";
 const RETRY_STATUS = new Set([429, 502, 503, 504]);
 
 function compileOperationMatchers(list: readonly (readonly [string, string])[]) {
-  return list.map(([method, template]) => ({
-    method,
-    pattern: new RegExp(
-      `^${template
-        .split(/\{[^}]+\}/)
-        .map((part) => part.replace(/[.*+?^${}()|[\]\\]/g, "\\$&"))
-        .join("[^/]+")}$`,
-    ),
-  }));
+  const byMethod = new Map<string, RegExp[]>();
+  for (const [method, template] of list) {
+    const patterns = byMethod.get(method) ?? [];
+    patterns.push(
+      new RegExp(
+        `^${template
+          .split(/\{[^}]+\}/)
+          .map((part) => part.replace(/[.*+?^${}()|[\]\\]/g, "\\$&"))
+          .join("[^/]+")}$`,
+      ),
+    );
+    byMethod.set(method, patterns);
+  }
+  return byMethod;
 }
 
 function apiPathOf(urlStr: string): string | undefined {
@@ -53,13 +60,40 @@ const PUBLIC_OPERATIONS = compileOperationMatchers(publicOperations);
 const IDEMPOTENT_WRITES = compileOperationMatchers(idempotentWrites);
 const REFRESH_COOKIE_OPERATIONS = compileOperationMatchers(refreshCookieOperations);
 
-type OperationMatcher = { method: string; pattern: RegExp };
-
-function matchesOperation(req: Request, matchers: readonly OperationMatcher[]): boolean {
+function matchesOperation(req: Request, matchers: Map<string, RegExp[]>): boolean {
+  const patterns = matchers.get(req.method.toUpperCase());
+  if (!patterns) return false;
   const path = apiPathOf(req.url);
-  if (!path) return false;
-  const method = req.method.toUpperCase();
-  return matchers.some((o) => o.method === method && o.pattern.test(path));
+  return !!path && patterns.some((pattern) => pattern.test(path));
+}
+
+function replayable(req: Request): boolean {
+  if (!req.body) return true;
+  const type = req.headers.get("Content-Type")?.split(";")[0]?.trim().toLowerCase();
+  return type === "application/json" || !!type?.endsWith("+json");
+}
+
+function deadline(signal: AbortSignal, ms: number): AbortSignal {
+  if (ms <= 0 || signal.aborted) return signal;
+  if (typeof AbortSignal.timeout === "function" && typeof AbortSignal.any === "function") {
+    return AbortSignal.any([signal, AbortSignal.timeout(ms)]);
+  }
+  const controller = new AbortController();
+  const forward = () => controller.abort(signal.reason);
+  const timer = setTimeout(
+    () => controller.abort(new DOMException("Request timed out", "TimeoutError")),
+    ms,
+  );
+  signal.addEventListener("abort", forward, { once: true });
+  controller.signal.addEventListener(
+    "abort",
+    () => {
+      clearTimeout(timer);
+      signal.removeEventListener("abort", forward);
+    },
+    { once: true },
+  );
+  return controller.signal;
 }
 
 function env(name: string): string | undefined {
@@ -314,8 +348,7 @@ export class Session {
                 signal: outbound.signal,
               });
             }
-          } catch {
-          }
+          } catch {}
         }
       }
       if (!isRefreshOp && !isVerifySignupOp) {
@@ -331,6 +364,26 @@ export class Session {
     return this.sendDirect(request);
   }
 
+  private async fetchRequest(request: Request): Promise<Response> {
+    const signal = request.signal;
+    signal.throwIfAborted();
+    let rejectAbort!: (reason: unknown) => void;
+    const aborted = new Promise<never>((_, reject) => {
+      rejectAbort = reject;
+    });
+    const onAbort = () => rejectAbort(signal.reason);
+    signal.addEventListener("abort", onAbort, { once: true });
+    try {
+      return await Promise.race([this.fetch(request), aborted]);
+    } finally {
+      signal.removeEventListener("abort", onAbort);
+    }
+  }
+
+  private get refreshTimeoutMs() {
+    return this.options.refreshTimeoutMs ?? Math.min(this.options.timeoutMs ?? 30_000, 15_000);
+  }
+
   private async sendDirect(request: Request): Promise<Response> {
     const pinnedTenant: string | null = request.headers.get(TENANT_HEADER) ?? this.tenant() ?? null;
     const idempotentSupported = matchesOperation(request, IDEMPOTENT_WRITES);
@@ -339,6 +392,12 @@ export class Session {
     const isRefreshCookieOp = matchesOperation(request, REFRESH_COOKIE_OPERATIONS);
     const isRefreshOp = method === "POST" && apiPath === operations.auth.refreshToken.path;
     const isVerifySignupOp = method === "POST" && apiPath === operations.auth.verifySignup.path;
+    const streaming =
+      apiPath === "/events/stream" || request.headers.get("Accept")?.includes("text/event-stream");
+    const timeout = isRefreshOp ? this.refreshTimeoutMs : (this.options.timeoutMs ?? 30_000);
+    if (!streaming && timeout > 0) {
+      request = new Request(request, { signal: deadline(request.signal, timeout) });
+    }
     const hasAuth = Boolean(
       this.accessToken ||
       this.options.credentials === "include" ||
@@ -349,7 +408,7 @@ export class Session {
     const used = this.accessToken;
     const canRetryAuth =
       !matchesOperation(original, PUBLIC_OPERATIONS) && !hasExplicitAuth && this.canRefresh(used);
-    const spare = canRetryAuth ? original.clone() : undefined;
+    const spare = canRetryAuth && replayable(original) ? original.clone() : undefined;
     const sendEpoch = this.tokenEpoch;
     const res = await this.withRetry(
       original,
@@ -419,6 +478,7 @@ export class Session {
     const { attempts = 3, baseDelayMs = 200, maxDelayMs = 5000 } = this.options.retry ?? {};
     const retryable =
       allowRetry &&
+      replayable(req) &&
       (req.method === "GET" ||
         req.method === "HEAD" ||
         (req.headers.has("Idempotency-Key") && idempotentSupported));
@@ -428,7 +488,7 @@ export class Session {
       }
       const last = !retryable || attempt >= attempts;
       try {
-        const res = await this.fetch(
+        const res = await this.fetchRequest(
           this.decorate(last ? req : req.clone(), pinnedTenant, pinnedToken),
         );
         if (last || !RETRY_STATUS.has(res.status)) return res;
@@ -505,13 +565,13 @@ export class Session {
             if (this.refreshToken) payload.refresh_token = this.refreshToken;
             if (expectedSid) payload.expected_sid = expectedSid;
             const body = JSON.stringify(payload);
-            const res = await this.fetch(
+            const res = await this.fetchRequest(
               new Request(`${this.baseUrl}${API_PREFIX}/auth/refresh`, {
                 method: "POST",
                 headers: { "Content-Type": "application/json" },
                 body,
                 credentials: this.options.credentials,
-                signal: ac.signal,
+                signal: deadline(ac.signal, this.refreshTimeoutMs),
               }),
             );
             if (this.tokenEpoch !== reqEpoch) {
@@ -524,8 +584,7 @@ export class Session {
                 try {
                   const errBody = (await res.clone().json()) as { error?: { code?: unknown } };
                   if (typeof errBody?.error?.code === "string") errorCode = errBody.error.code;
-                } catch {
-                }
+                } catch {}
               }
               void res.body?.cancel().catch(() => undefined);
               if (res.status === 409 && errorCode === "SESSION_CHANGED") {

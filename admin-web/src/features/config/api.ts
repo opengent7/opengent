@@ -1,7 +1,7 @@
 import { queryOptions } from "@tanstack/react-query";
 
 import { api } from "~/api/client";
-import { LIST_QUERY_GC_TIME_MS } from "~/api/queryClient";
+import { keepPreviousPage, LIST_QUERY_GC_TIME_MS } from "~/api/queryClient";
 import { tenantKeys } from "~/features/tenants/api";
 
 export const configKeys = {
@@ -125,6 +125,7 @@ export const egressRequestsQuery = (
 ) =>
   queryOptions({
     queryKey: [...configKeys.egress(tenant), "requests", filter, cursor],
+    placeholderData: keepPreviousPage(tenantKeys.all(tenant)),
     queryFn: ({ signal }) =>
       api.egress.listRuleRequests({
         query: { ...filter, page_size: 50, page_token: cursor },
@@ -158,6 +159,7 @@ export const egressBlocksQuery = (
 ) =>
   queryOptions({
     queryKey: [...configKeys.egress(tenant), "blocks", filter],
+    placeholderData: keepPreviousPage(tenantKeys.all(tenant)),
     queryFn: ({ signal }) =>
       api.egress.listBlocks({
         query: {

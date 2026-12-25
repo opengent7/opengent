@@ -747,7 +747,7 @@ export function McpDialog({
         },
       });
     },
-    invalidate: [capKeys.all(tenant)],
+    invalidate: [capKeys.kind(tenant, "mcp"), capKeys.assignmentLists(tenant)],
     success: initial ? t("capabilities:mcp.updated") : t("capabilities:mcp.created"),
     onSuccess: (m) => {
       onClose();

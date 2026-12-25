@@ -21,7 +21,7 @@ import {
   DropdownMenuSeparator,
   DropdownMenuTrigger,
 } from "~/components/ui/dropdown-menu";
-import { machineKeys, tenantHeaders } from "~/features/machines/api";
+import { nodeMutationFilters, tenantHeaders } from "~/features/machines/api";
 import { useApiMutation } from "~/hooks/useApiMutation";
 import { formatBytes, formatNumber, formatRelative } from "~/lib/format";
 
@@ -108,7 +108,7 @@ export function NodesTable({
       if (v.action === "drain") return api.targets.drainNode({ path, headers });
       return api.targets.deleteNode({ path, headers });
     },
-    invalidate: [machineKeys.targets(tenant)],
+    invalidateFilters: ({ node }) => nodeMutationFilters(tenant, node.target?.id ?? targetId!),
     success: (_, v) => t(`machines:nodeActions.${v.action}Done`, { name: v.node.hostname }),
   });
 

@@ -76,7 +76,7 @@ export function InstanceSnapshotsCard({
       toast.add({ type: "error", title: errorMessage(err) });
       throw err;
     } finally {
-      void invalidateInstanceViews(queryClient, tenant);
+      void invalidateInstanceViews(queryClient, tenant, [instance.id]);
     }
   };
 

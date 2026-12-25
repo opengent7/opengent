@@ -1,7 +1,7 @@
 import { queryOptions } from "@tanstack/react-query";
 
 import { api, ApiError } from "~/api/client";
-import { LIST_QUERY_GC_TIME_MS } from "~/api/queryClient";
+import { keepPreviousPage, LIST_QUERY_GC_TIME_MS } from "~/api/queryClient";
 import { meKeys } from "~/features/auth/api";
 import { tenantKeys } from "~/features/tenants/api";
 import { downloadFilename, saveDownload } from "~/features/usage/download";
@@ -23,6 +23,7 @@ export const USAGE_PAGE_SIZE = 50;
 export const usageReportQuery = (tenantId: string, filters: UsageFilters, cursor?: string) =>
   queryOptions({
     queryKey: usageKeys.report(tenantId, filters, cursor),
+    placeholderData: keepPreviousPage(tenantKeys.all(tenantId)),
     queryFn: ({ signal }) =>
       api.usage.getReport({
         query: { ...filters, page_size: USAGE_PAGE_SIZE, page_token: cursor },
@@ -61,6 +62,7 @@ export const llmBackendCostsQuery = (
 ) =>
   queryOptions({
     queryKey: llmUsageKeys.backendCosts(tenantId, filters, cursor),
+    placeholderData: keepPreviousPage(tenantKeys.all(tenantId)),
     queryFn: ({ signal }) =>
       api.llmUsage.listBackendCosts({
         query: { ...filters, page_size: USAGE_PAGE_SIZE, page_token: cursor },
@@ -90,6 +92,7 @@ export const llmUsageReportQuery = (
   const { granularity: _g, ...reportFilters } = filters;
   return queryOptions({
     queryKey: llmUsageKeys.report(tenantId, reportFilters, groupBy, cursor),
+    placeholderData: keepPreviousPage(tenantKeys.all(tenantId)),
     queryFn: ({ signal }) =>
       api.llmUsage.getReport({
         query: {
@@ -124,6 +127,7 @@ export const myLlmUsageRequestsQuery = (
 ) =>
   queryOptions({
     queryKey: llmUsageKeys.myRequests(userId, tenant, filters, cursor),
+    placeholderData: keepPreviousPage([...meKeys.all, userId, "llm-usage", tenant]),
     queryFn: ({ signal }) =>
       api.llmUsage.listMyRequests({
         query: { ...filters, page_size: USAGE_PAGE_SIZE, page_token: cursor },
@@ -140,6 +144,7 @@ export const llmUsageRequestsQuery = (
 ) =>
   queryOptions({
     queryKey: llmUsageKeys.requests(tenantId, filters, cursor),
+    placeholderData: keepPreviousPage(tenantKeys.all(tenantId)),
     queryFn: ({ signal }) =>
       api.llmUsage.listRequests({
         query: { ...filters, page_size: USAGE_PAGE_SIZE, page_token: cursor },
