@@ -1,10 +1,11 @@
 import type { components } from "@opengent/sdk";
+import type { QueryKey } from "@tanstack/react-query";
 import type { ColumnDef } from "@tanstack/react-table";
 import type { TFunction } from "i18next";
 import type { ReactNode } from "react";
 import { useTranslation } from "react-i18next";
 
-import { RefreshCwIcon, SearchIcon, StethoscopeIcon, XIcon } from "~/components/icons";
+import { SearchIcon, StethoscopeIcon, XIcon } from "~/components/icons";
 import { StatusBadge } from "~/components/StatusBadge";
 import { Badge } from "~/components/ui/badge";
 import { Button } from "~/components/ui/button";
@@ -15,6 +16,7 @@ import {
   InputGroupInput,
 } from "~/components/ui/input-group";
 import { OptionSelect } from "~/features/config/components/OptionSelect";
+import { AutoRefreshToggle } from "~/features/usage/components/AutoRefreshToggle";
 import {
   cacheHitRate,
   formatCurrency,
@@ -311,12 +313,10 @@ type LlmRequestsToolbarProps = {
   status: LlmRequestStatus | undefined;
   errorClass: LlmErrorClass | undefined;
   retried: boolean | undefined;
-  autoRefresh: boolean;
-  isFetching: boolean;
+  autoRefreshQueryKey: QueryKey;
   onStatusChange: (status: LlmRequestStatus | undefined) => void;
   onErrorClassChange: (errorClass: LlmErrorClass | undefined) => void;
   onToggleRetried: () => void;
-  onToggleAutoRefresh: () => void;
   chips: readonly ActiveFilterChip[];
   hasFilters: boolean;
   onReset: () => void;
@@ -330,12 +330,10 @@ export function LlmRequestsToolbar({
   status,
   errorClass,
   retried,
-  autoRefresh,
-  isFetching,
+  autoRefreshQueryKey,
   onStatusChange,
   onErrorClassChange,
   onToggleRetried,
-  onToggleAutoRefresh,
   chips,
   hasFilters,
   onReset,
@@ -402,18 +400,10 @@ export function LlmRequestsToolbar({
       >
         {t("llmUsage:requests.filters.retriedOnly")}
       </Button>
-      <Button
-        type="button"
-        variant={autoRefresh ? "secondary" : "outline"}
-        size="sm"
-        onClick={onToggleAutoRefresh}
-      >
-        <RefreshCwIcon
-          data-icon="inline-start"
-          className={autoRefresh && isFetching ? "animate-spin" : undefined}
-        />
-        {t("llmUsage:requests.filters.autoRefresh")}
-      </Button>
+      <AutoRefreshToggle
+        queryKey={autoRefreshQueryKey}
+        label={t("llmUsage:requests.filters.autoRefresh")}
+      />
       {chips.map((chip) => (
         <Badge key={chip.key} variant="secondary" className="gap-1 font-mono text-xs">
           <span>{chip.label}</span>

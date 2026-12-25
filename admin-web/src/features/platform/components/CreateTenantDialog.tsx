@@ -8,6 +8,7 @@ import { api } from "~/api/client";
 import { ConfirmDialog } from "~/components/ConfirmDialog";
 import { CopyButton } from "~/components/CopyButton";
 import { ErrorAlert } from "~/components/ErrorAlert";
+import { SearchPicker } from "~/components/SearchPicker";
 import { Alert, AlertDescription, AlertTitle } from "~/components/ui/alert";
 import { Button } from "~/components/ui/button";
 import {
@@ -48,6 +49,7 @@ export function CreateTenantDialog({ onClose }: CreateTenantDialogProps) {
   const [locale, setLocale] = useState<"zh-CN" | "en-US" | undefined>();
   const [zone, setZone] = useState<string | undefined>();
   const [tzLoaded, setTzLoaded] = useState(false);
+  const [zoneSearch, setZoneSearch] = useState("");
   const zoneLabel = useTimeZoneLabel();
   const timeZoneOptions = useTimeZoneOptions(tzLoaded ? getTimeZones() : EMPTY_ZONES, {
     enabled: tzLoaded,
@@ -59,6 +61,19 @@ export function CreateTenantDialog({ onClose }: CreateTenantDialogProps) {
       ? timeZoneOptions
       : [{ value: effectiveZone, label: zoneLabel(effectiveZone) }, ...timeZoneOptions]
     : [{ value: effectiveZone, label: zoneLabel(effectiveZone) }];
+  const zoneNeedle = zoneSearch.trim().toLowerCase();
+  const filteredTimeZoneOptions = zoneNeedle
+    ? effectiveTimeZoneOptions.filter(
+        (o) =>
+          o.label.toLowerCase().includes(zoneNeedle) || o.value.toLowerCase().includes(zoneNeedle),
+      )
+    : effectiveTimeZoneOptions;
+  const selectedTimeZoneOption = effectiveTimeZoneOptions.find(
+    (o) => o.value === effectiveZone,
+  ) ?? {
+    value: effectiveZone,
+    label: zoneLabel(effectiveZone),
+  };
   const [email, setEmail] = useState("");
   const [adminName, setAdminName] = useState("");
   const [result, setResult] = useState<Result | null>(null);
@@ -187,14 +202,22 @@ export function CreateTenantDialog({ onClose }: CreateTenantDialogProps) {
                 </Field>
                 <Field className="sm:col-span-2">
                   <FieldLabel>{t("platform:tenants.timezone")}</FieldLabel>
-                  <OptionSelect
+                  <SearchPicker
                     label={t("platform:tenants.timezone")}
-                    value={effectiveZone}
-                    options={effectiveTimeZoneOptions}
+                    placeholder={t("platform:tenants.timezone")}
+                    searchPlaceholder={t("common:search.placeholderTimeZone")}
+                    value={selectedTimeZoneOption}
+                    options={filteredTimeZoneOptions}
+                    search={zoneSearch}
+                    onSearchChange={setZoneSearch}
                     onOpenChange={(next) => {
                       if (next) setTzLoaded(true);
                     }}
-                    onChange={setZone}
+                    onChange={(o) => {
+                      setZoneSearch("");
+                      setZone(o.value);
+                    }}
+                    emptyText={t("common:search.noTimeZones")}
                   />
                 </Field>
               </div>

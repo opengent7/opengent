@@ -2,7 +2,7 @@ import type { components } from "@opengent/sdk";
 import { useQuery } from "@tanstack/react-query";
 import type { ColumnDef } from "@tanstack/react-table";
 import { NetworkIcon, PlusIcon, RotateCcwIcon, TriangleAlertIcon } from "~/components/icons";
-import { useState } from "react";
+import { useDeferredValue, useState } from "react";
 import { useTranslation } from "react-i18next";
 
 import { api } from "~/api/client";
@@ -38,6 +38,7 @@ export function EgressRulesTable({ tenant, projectId }: EgressRulesTableProps) {
   const [adding, setAdding] = useState(false);
   const [deleting, setDeleting] = useState<Rule | null>(null);
   const [searchText, setSearchText] = useState("");
+  const deferredSearch = useDeferredValue(searchText);
   const [actionFilter, setActionFilter] = useState<Rule["action"] | undefined>();
   const [sourceFilter, setSourceFilter] = useState<Rule["source"] | undefined>();
   const [scopeFilter, setScopeFilter] = useState<string | undefined>();
@@ -50,7 +51,7 @@ export function EgressRulesTable({ tenant, projectId }: EgressRulesTableProps) {
   const projectNameById = new Map((projects.data ?? []).map((p) => [p.id, p.name]));
   const projectName = (id?: string) =>
     id ? (projectNameById.get(id) ?? id) : t("config:egress.tenantScope");
-  const needle = searchText.trim().toLowerCase();
+  const needle = deferredSearch.trim().toLowerCase();
   const hasFilters = Boolean(needle || actionFilter || sourceFilter || scopeFilter);
   const filteredRules = query.data?.items.filter((r) => {
     if (actionFilter && r.action !== actionFilter) return false;

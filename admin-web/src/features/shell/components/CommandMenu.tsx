@@ -16,7 +16,7 @@ import {
   ShieldIcon,
   SunIcon,
 } from "~/components/icons";
-import { useEffect } from "react";
+import { type ComponentType, useEffect, useState } from "react";
 import { useTranslation } from "react-i18next";
 
 import {
@@ -52,6 +52,16 @@ import { chooseLocale, LOCALES } from "~/i18n";
 import { useThemeStore } from "~/stores/theme";
 
 const GROUP_PREFIX = /^(page|tenant|theme|timezone|language|account)\s+/;
+const MAX_COMMAND_ITEMS_PER_GROUP = 60;
+
+type CommandEntry = {
+  id: string;
+  value: string;
+  label: string;
+  keywords?: string[];
+  icon: ComponentType;
+  onSelect: () => void;
+};
 
 function filterCommand(value: string, search: string, keywords?: string[]): number {
   const query = search.trim().toLowerCase();
@@ -72,10 +82,53 @@ function filterCommand(value: string, search: string, keywords?: string[]): numb
   return 0.5;
 }
 
+function rankCommandEntries(
+  entries: readonly CommandEntry[],
+  search: string,
+  limit = MAX_COMMAND_ITEMS_PER_GROUP,
+): { visible: CommandEntry[]; total: number } {
+  const query = search.trim();
+  if (!query) {
+    return {
+      visible: entries.length > limit ? entries.slice(0, limit) : [...entries],
+      total: entries.length,
+    };
+  }
+  const scored: { entry: CommandEntry; score: number; index: number }[] = [];
+  for (let i = 0; i < entries.length; i++) {
+    const entry = entries[i]!;
+    const score = filterCommand(entry.value, query, entry.keywords);
+    if (score > 0) scored.push({ entry, score, index: i });
+  }
+  scored.sort((a, b) => (b.score !== a.score ? b.score - a.score : a.index - b.index));
+  const total = scored.length;
+  const visible = scored.slice(0, limit).map((s) => s.entry);
+  return { visible, total };
+}
+
 export function CommandMenu() {
-  const { t, i18n } = useTranslation(["shell", "nav", "common"]);
   const open = useShellStore((s) => s.commandOpen);
   const setOpen = useShellStore((s) => s.setCommandOpen);
+
+  useEffect(() => {
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key.toLowerCase() === "k" && (e.metaKey || e.ctrlKey)) {
+        e.preventDefault();
+        setOpen(!useShellStore.getState().commandOpen);
+      }
+    };
+    window.addEventListener("keydown", onKey);
+    return () => window.removeEventListener("keydown", onKey);
+  }, [setOpen]);
+
+  if (!open) return null;
+  return <CommandMenuDialog onOpenChange={setOpen} />;
+}
+
+function CommandMenuDialog({ onOpenChange }: { onOpenChange: (open: boolean) => void }) {
+  const { t, i18n } = useTranslation(["shell", "nav", "common"]);
+  const [search, setSearch] = useState("");
+  const [activeValue, setActiveValue] = useState("");
   const setTimeZoneOpen = useShellStore((s) => s.setTimeZoneOpen);
   const lastConsolePath = useShellStore((s) => s.lastConsolePath);
   const me = useMe();
@@ -93,19 +146,8 @@ export function CommandMenu() {
   });
   const gatewayEnabled = tenantDetail.data?.security_policy.instance_model_gateway ?? true;
 
-  useEffect(() => {
-    const onKey = (e: KeyboardEvent) => {
-      if (e.key.toLowerCase() === "k" && (e.metaKey || e.ctrlKey)) {
-        e.preventDefault();
-        setOpen(!useShellStore.getState().commandOpen);
-      }
-    };
-    window.addEventListener("keydown", onKey);
-    return () => window.removeEventListener("keydown", onKey);
-  }, [setOpen]);
-
   const run = (fn: () => unknown) => {
-    setOpen(false);
+    onOpenChange(false);
     void fn();
   };
 
@@ -162,189 +204,257 @@ export function CommandMenu() {
   const switchableTenants = me.tenants.filter(
     (m) => m.status === "active" && (me.user.is_super_admin || membershipHasAdminAccess(m)),
   );
-  const showTenantsGroup = me.user.is_super_admin || switchableTenants.length > 0;
-
   const showBackToConsole = !platform && !access && Boolean(lastConsolePath);
   const backLocation = parseStoredLocation(lastConsolePath, "/");
 
+  const pageEntries: CommandEntry[] = [
+    ...(showBackToConsole
+      ? [
+          {
+            id: "__back_to_console__",
+            value: `page ${t("shell:sidebar.backToConsole")}`,
+            label: t("shell:sidebar.backToConsole"),
+            keywords: ["back", "console", "返回", "控制台"],
+            icon: ChevronLeftIcon,
+            onSelect: () =>
+              run(() =>
+                navigate({
+                  to: backLocation.to as never,
+                  search: backLocation.search as never,
+                }),
+              ),
+          },
+        ]
+      : []),
+    ...pages.map((p) => {
+      const label = t(`nav:items.${p.key}` as never);
+      const kwKey = `nav:commandKeywords.${p.keywordsKey}`;
+      const keywords = i18n.exists(kwKey)
+        ? String(t(kwKey as never))
+            .split(/\s+/)
+            .filter(Boolean)
+        : undefined;
+      return {
+        id: p.key,
+        value: `page ${label}`,
+        label,
+        keywords,
+        icon: p.icon,
+        onSelect: () => run(p.go),
+      };
+    }),
+  ];
+
+  const tenantEntries: CommandEntry[] = [
+    ...(me.user.is_super_admin
+      ? [
+          {
+            id: "__platform__",
+            value: `tenant ${t("shell:tenantSwitcher.platform")}`,
+            label: t("shell:tenantSwitcher.platform"),
+            keywords: ["platform", "平台管理"],
+            icon: ShieldIcon,
+            onSelect: () => run(() => navigate({ to: "/platform" })),
+          },
+        ]
+      : []),
+    ...switchableTenants.map((m) => ({
+      id: m.id,
+      value: `tenant ${m.name}`,
+      label: m.name,
+      keywords: [m.slug, "tenant", "租户"],
+      icon: Building2Icon,
+      onSelect: () =>
+        run(() => navigate({ to: tenantSection(pathname), params: { tenantSlug: m.slug } })),
+    })),
+  ];
+
+  const preferenceEntries: CommandEntry[] = [
+    {
+      id: "theme-light",
+      value: `theme ${t("shell:theme.light")}`,
+      label: t("shell:theme.light"),
+      keywords: ["theme", "light", "浅色", "外观"],
+      icon: SunIcon,
+      onSelect: () => run(() => setMode("light")),
+    },
+    {
+      id: "theme-dark",
+      value: `theme ${t("shell:theme.dark")}`,
+      label: t("shell:theme.dark"),
+      keywords: ["theme", "dark", "深色", "外观"],
+      icon: MoonIcon,
+      onSelect: () => run(() => setMode("dark")),
+    },
+    {
+      id: "theme-system",
+      value: `theme ${t("shell:theme.system")}`,
+      label: t("shell:theme.system"),
+      keywords: ["theme", "system", "系统", "外观"],
+      icon: MonitorIcon,
+      onSelect: () => run(() => setMode("system")),
+    },
+    {
+      id: "timezone",
+      value: `timezone ${t("shell:userMenu.timeZone")}`,
+      label: t("shell:userMenu.timeZone"),
+      keywords: ["timezone", "time", "zone", "时区"],
+      icon: Clock3Icon,
+      onSelect: () => run(() => setTimeZoneOpen(true)),
+    },
+    ...LOCALES.filter((l) => l !== i18n.language).map((l) => {
+      const label = t("shell:language.switchTo", { language: t(`common:locales.${l}`) });
+      return {
+        id: `lang-${l}`,
+        value: `language ${label}`,
+        label,
+        keywords: ["language", "语言", l, t(`common:locales.${l}`)],
+        icon: LanguagesIcon,
+        onSelect: () => run(() => chooseLocale(l)),
+      };
+    }),
+  ];
+
+  const accountEntries: CommandEntry[] = [
+    {
+      id: "account-api-tokens",
+      value: `account ${t("shell:userMenu.apiTokens")}`,
+      label: t("shell:userMenu.apiTokens"),
+      keywords: ["account", "api", "tokens", "personal", "token"],
+      icon: KeyIcon,
+      onSelect: () => run(() => navigate({ to: "/account/api-tokens" })),
+    },
+    {
+      id: "account-model-keys",
+      value: `account ${t("shell:userMenu.modelKeys")}`,
+      label: t("shell:userMenu.modelKeys"),
+      keywords: ["account", "model", "keys", "api", "key", "虚拟密钥"],
+      icon: BotIcon,
+      onSelect: () => run(() => navigate({ to: "/account/model-keys" })),
+    },
+    {
+      id: "account-my-llm-usage",
+      value: `account ${t("shell:userMenu.myLlmUsage")}`,
+      label: t("shell:userMenu.myLlmUsage"),
+      keywords: ["account", "llm", "model", "usage", "tokens", "cost", "模型用量"],
+      icon: BarChart3Icon,
+      onSelect: () => run(() => navigate({ to: "/account/llm-usage" })),
+    },
+    {
+      id: "account-sessions",
+      value: `account ${t("shell:userMenu.sessions")}`,
+      label: t("shell:userMenu.sessions"),
+      keywords: ["account", "sessions", "devices", "登录", "设备", "会话"],
+      icon: MonitorSmartphoneIcon,
+      onSelect: () => run(() => navigate({ to: "/account/sessions" })),
+    },
+    {
+      id: "account-password",
+      value: `account ${t("shell:userMenu.changePassword")}`,
+      label: t("shell:userMenu.changePassword"),
+      keywords: ["account", "password", "密码"],
+      icon: KeyRoundIcon,
+      onSelect: () => run(() => navigate({ to: "/account/password" })),
+    },
+    {
+      id: "account-sign-out",
+      value: `account ${t("common:actions.signOut")}`,
+      label: t("common:actions.signOut"),
+      keywords: ["account", "sign", "out", "logout", "退出"],
+      icon: LogOutIcon,
+      onSelect: () => run(() => signOutAndRedirect(queryClient, navigate)),
+    },
+  ];
+
+  const matchedPages = rankCommandEntries(pageEntries, search);
+  const matchedTenants = rankCommandEntries(tenantEntries, search);
+  const matchedPreferences = rankCommandEntries(preferenceEntries, search);
+  const matchedAccount = rankCommandEntries(accountEntries, search);
+  const visibleValues = [
+    ...matchedPages.visible,
+    ...matchedTenants.visible,
+    ...matchedPreferences.visible,
+    ...matchedAccount.visible,
+  ].map((item) => item.value);
+  const effectiveValue =
+    activeValue && visibleValues.includes(activeValue) ? activeValue : (visibleValues[0] ?? "");
+
   return (
     <CommandDialog
-      open={open}
-      onOpenChange={setOpen}
+      open
+      onOpenChange={onOpenChange}
       title={t("shell:command.title")}
       description={t("shell:command.description")}
     >
-      <Command label={t("shell:command.title")} filter={filterCommand}>
-        <CommandInput placeholder={t("shell:command.placeholder")} />
+      <Command
+        label={t("shell:command.title")}
+        shouldFilter={false}
+        value={effectiveValue}
+        onValueChange={setActiveValue}
+      >
+        <CommandInput
+          value={search}
+          onValueChange={setSearch}
+          placeholder={t("shell:command.placeholder")}
+        />
         <CommandList aria-label={t("shell:command.title")}>
           <CommandEmpty>{t("shell:command.empty")}</CommandEmpty>
-          {pages.length > 0 || showBackToConsole ? (
+          {matchedPages.visible.length > 0 ? (
             <CommandGroup heading={t("shell:command.pages")}>
-              {showBackToConsole ? (
-                <CommandItem
-                  value={`page ${t("shell:sidebar.backToConsole")}`}
-                  keywords={["back", "console", "返回", "控制台"]}
-                  onSelect={() =>
-                    run(() =>
-                      navigate({
-                        to: backLocation.to as never,
-                        search: backLocation.search as never,
-                      }),
-                    )
-                  }
-                >
-                  <ChevronLeftIcon />
-                  {t("shell:sidebar.backToConsole")}
+              {matchedPages.visible.map((item) => (
+                <CommandItem key={item.id} value={item.value} onSelect={item.onSelect}>
+                  <item.icon />
+                  {item.label}
                 </CommandItem>
+              ))}
+              {matchedPages.total > matchedPages.visible.length ? (
+                <p className="px-2.5 py-1.5 text-xs text-muted-foreground">
+                  {t("common:search.refineCount", {
+                    count: matchedPages.visible.length,
+                    total: matchedPages.total,
+                  })}
+                </p>
               ) : null}
-              {pages.map((p) => {
-                const kwKey = `nav:commandKeywords.${p.keywordsKey}`;
-                const keywords = i18n.exists(kwKey)
-                  ? String(t(kwKey as never))
-                      .split(/\s+/)
-                      .filter(Boolean)
-                  : undefined;
-                return (
-                  <CommandItem
-                    key={p.key}
-                    value={`page ${t(`nav:items.${p.key}` as never)}`}
-                    keywords={keywords}
-                    onSelect={() => run(p.go)}
-                  >
-                    <p.icon />
-                    {t(`nav:items.${p.key}` as never)}
-                  </CommandItem>
-                );
-              })}
             </CommandGroup>
           ) : null}
-          {showTenantsGroup ? (
+          {matchedTenants.visible.length > 0 ? (
             <CommandGroup heading={t("shell:command.tenants")}>
-              {me.user.is_super_admin ? (
-                <CommandItem
-                  value={`tenant ${t("shell:tenantSwitcher.platform")}`}
-                  keywords={["platform", "平台管理"]}
-                  onSelect={() => run(() => navigate({ to: "/platform" }))}
-                >
-                  <ShieldIcon />
-                  {t("shell:tenantSwitcher.platform")}
+              {matchedTenants.visible.map((item) => (
+                <CommandItem key={item.id} value={item.value} onSelect={item.onSelect}>
+                  <item.icon />
+                  {item.label}
                 </CommandItem>
+              ))}
+              {matchedTenants.total > matchedTenants.visible.length ? (
+                <p className="px-2.5 py-1.5 text-xs text-muted-foreground">
+                  {t("common:search.refineCount", {
+                    count: matchedTenants.visible.length,
+                    total: matchedTenants.total,
+                  })}
+                </p>
               ) : null}
-              {switchableTenants.map((m) => (
-                <CommandItem
-                  key={m.id}
-                  value={`tenant ${m.name}`}
-                  keywords={[m.slug, "tenant", "租户"]}
-                  onSelect={() =>
-                    run(() =>
-                      navigate({ to: tenantSection(pathname), params: { tenantSlug: m.slug } }),
-                    )
-                  }
-                >
-                  <Building2Icon />
-                  {m.name}
+            </CommandGroup>
+          ) : null}
+          {matchedPreferences.visible.length > 0 ? (
+            <CommandGroup heading={t("shell:command.preferences")}>
+              {matchedPreferences.visible.map((item) => (
+                <CommandItem key={item.id} value={item.value} onSelect={item.onSelect}>
+                  <item.icon />
+                  {item.label}
                 </CommandItem>
               ))}
             </CommandGroup>
           ) : null}
-          <CommandGroup heading={t("shell:command.preferences")}>
-            <CommandItem
-              value={`theme ${t("shell:theme.light")}`}
-              keywords={["theme", "light", "浅色", "外观"]}
-              onSelect={() => run(() => setMode("light"))}
-            >
-              <SunIcon />
-              {t("shell:theme.light")}
-            </CommandItem>
-            <CommandItem
-              value={`theme ${t("shell:theme.dark")}`}
-              keywords={["theme", "dark", "深色", "外观"]}
-              onSelect={() => run(() => setMode("dark"))}
-            >
-              <MoonIcon />
-              {t("shell:theme.dark")}
-            </CommandItem>
-            <CommandItem
-              value={`theme ${t("shell:theme.system")}`}
-              keywords={["theme", "system", "系统", "外观"]}
-              onSelect={() => run(() => setMode("system"))}
-            >
-              <MonitorIcon />
-              {t("shell:theme.system")}
-            </CommandItem>
-            <CommandItem
-              value={`timezone ${t("shell:userMenu.timeZone")}`}
-              keywords={["timezone", "time", "zone", "时区"]}
-              onSelect={() => run(() => setTimeZoneOpen(true))}
-            >
-              <Clock3Icon />
-              {t("shell:userMenu.timeZone")}
-            </CommandItem>
-            {LOCALES.filter((l) => l !== i18n.language).map((l) => {
-              const label = t("shell:language.switchTo", { language: t(`common:locales.${l}`) });
-              return (
-                <CommandItem
-                  key={l}
-                  value={`language ${label}`}
-                  keywords={["language", "语言", l, t(`common:locales.${l}`)]}
-                  onSelect={() => run(() => chooseLocale(l))}
-                >
-                  <LanguagesIcon />
-                  {label}
+          {matchedAccount.visible.length > 0 ? (
+            <CommandGroup heading={t("shell:command.account")}>
+              {matchedAccount.visible.map((item) => (
+                <CommandItem key={item.id} value={item.value} onSelect={item.onSelect}>
+                  <item.icon />
+                  {item.label}
                 </CommandItem>
-              );
-            })}
-          </CommandGroup>
-          <CommandGroup heading={t("shell:command.account")}>
-            <CommandItem
-              value={`account ${t("shell:userMenu.apiTokens")}`}
-              keywords={["account", "api", "tokens", "personal", "token"]}
-              onSelect={() => run(() => navigate({ to: "/account/api-tokens" }))}
-            >
-              <KeyIcon />
-              {t("shell:userMenu.apiTokens")}
-            </CommandItem>
-            <CommandItem
-              value={`account ${t("shell:userMenu.modelKeys")}`}
-              keywords={["account", "model", "keys", "api", "key", "虚拟密钥"]}
-              onSelect={() => run(() => navigate({ to: "/account/model-keys" }))}
-            >
-              <BotIcon />
-              {t("shell:userMenu.modelKeys")}
-            </CommandItem>
-            <CommandItem
-              value={`account ${t("shell:userMenu.myLlmUsage")}`}
-              keywords={["account", "llm", "model", "usage", "tokens", "cost", "模型用量"]}
-              onSelect={() => run(() => navigate({ to: "/account/llm-usage" }))}
-            >
-              <BarChart3Icon />
-              {t("shell:userMenu.myLlmUsage")}
-            </CommandItem>
-            <CommandItem
-              value={`account ${t("shell:userMenu.sessions")}`}
-              keywords={["account", "sessions", "devices", "登录", "设备", "会话"]}
-              onSelect={() => run(() => navigate({ to: "/account/sessions" }))}
-            >
-              <MonitorSmartphoneIcon />
-              {t("shell:userMenu.sessions")}
-            </CommandItem>
-            <CommandItem
-              value={`account ${t("shell:userMenu.changePassword")}`}
-              keywords={["account", "password", "密码"]}
-              onSelect={() => run(() => navigate({ to: "/account/password" }))}
-            >
-              <KeyRoundIcon />
-              {t("shell:userMenu.changePassword")}
-            </CommandItem>
-            <CommandItem
-              value={`account ${t("common:actions.signOut")}`}
-              keywords={["account", "sign", "out", "logout", "退出"]}
-              onSelect={() => run(() => signOutAndRedirect(queryClient, navigate))}
-            >
-              <LogOutIcon />
-              {t("common:actions.signOut")}
-            </CommandItem>
-          </CommandGroup>
+              ))}
+            </CommandGroup>
+          ) : null}
         </CommandList>
       </Command>
     </CommandDialog>

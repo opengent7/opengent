@@ -44,6 +44,12 @@ import {
   TableRow,
 } from "~/components/ui/table";
 import { cn } from "~/lib/utils";
+import {
+  computeVirtualWindow,
+  DEFAULT_ROW_HEIGHT,
+  DEFAULT_VIEWPORT_HEIGHT,
+  DEFAULT_VIRTUAL_THRESHOLD,
+} from "~/lib/virtualWindow";
 
 declare module "@tanstack/react-table" {
   // oxlint-disable-next-line no-unused-vars -- TanStack Table 的模块扩展要求保留泛型参数。
@@ -97,6 +103,8 @@ type DataTableProps<T> = {
   defaultHidden?: string[];
   onRowClick?: (row: T) => void;
   isRowClickable?: (row: T) => boolean;
+  virtualizeThreshold?: number;
+  estimatedRowHeight?: number;
 };
 
 export function DataTable<T>({
@@ -115,6 +123,8 @@ export function DataTable<T>({
   defaultHidden = NONE,
   onRowClick,
   isRowClickable,
+  virtualizeThreshold = DEFAULT_VIRTUAL_THRESHOLD,
+  estimatedRowHeight = DEFAULT_ROW_HEIGHT,
 }: DataTableProps<T>) {
   const { t } = useTranslation();
   const [visibility, setVisibility] = useState<VisibilityState>(() =>
@@ -122,6 +132,11 @@ export function DataTable<T>({
   );
   const frameRef = useRef<HTMLDivElement>(null);
   const [hasRightOverflow, setHasRightOverflow] = useState(false);
+  const [scrollMetrics, setScrollMetrics] = useState({
+    scrollTop: 0,
+    viewportHeight: DEFAULT_VIEWPORT_HEIGHT,
+  });
+  const lastWindowRef = useRef({ startIndex: -1, endIndex: -1 });
   // oxlint-disable-next-line react/incompatible-library -- TanStack Table 返回不可记忆的函数，React Compiler 跳过本组件的记忆化是预期行为。
   const table = useReactTable({
     data: data ?? [],
@@ -132,7 +147,9 @@ export function DataTable<T>({
     state: { columnVisibility: visibility },
     onColumnVisibilityChange: setVisibility,
   });
-  const rowCount = table.getRowModel().rows.length;
+  const allRows = table.getRowModel().rows;
+  const rowCount = allRows.length;
+  const isVirtualized = rowCount > virtualizeThreshold;
   const hideable = table.getAllLeafColumns().filter((c) => c.columnDef.meta?.label);
   const visibleHideableCount = hideable.filter((c) => c.getIsVisible()).length;
   const visibleLeafCols = table.getVisibleLeafColumns();
@@ -159,20 +176,54 @@ export function DataTable<T>({
       setHasRightOverflow(false);
       return;
     }
-    const update = () => {
+    let rafId: number | null = null;
+    const syncVirtualWindow = () => {
+      if (!isVirtualized) return;
+      const viewportHeight = scroller.clientHeight || DEFAULT_VIEWPORT_HEIGHT;
+      const maxScrollTop = Math.max(0, rowCount * estimatedRowHeight - viewportHeight);
+      if (scroller.scrollTop > maxScrollTop) {
+        scroller.scrollTop = maxScrollTop;
+      }
+      const next = computeVirtualWindow(
+        scroller.scrollTop,
+        viewportHeight,
+        rowCount,
+        estimatedRowHeight,
+      );
+      const prev = lastWindowRef.current;
+      if (next.startIndex !== prev.startIndex || next.endIndex !== prev.endIndex) {
+        lastWindowRef.current = { startIndex: next.startIndex, endIndex: next.endIndex };
+        setScrollMetrics({ scrollTop: scroller.scrollTop, viewportHeight });
+      }
+    };
+    const updateOverflow = () => {
       setHasRightOverflow(scroller.scrollWidth - scroller.clientWidth - scroller.scrollLeft > 1);
     };
-    update();
-    scroller.addEventListener("scroll", update, { passive: true });
-    const observer = typeof ResizeObserver === "function" ? new ResizeObserver(update) : null;
+    const updateAll = () => {
+      updateOverflow();
+      syncVirtualWindow();
+    };
+    const onScroll = () => {
+      updateOverflow();
+      if (!isVirtualized || rafId !== null) return;
+      rafId = requestAnimationFrame(() => {
+        rafId = null;
+        syncVirtualWindow();
+      });
+    };
+    lastWindowRef.current = { startIndex: -1, endIndex: -1 };
+    updateAll();
+    scroller.addEventListener("scroll", onScroll, { passive: true });
+    const observer = typeof ResizeObserver === "function" ? new ResizeObserver(updateAll) : null;
     observer?.observe(scroller);
     const tableEl = scroller.querySelector("table");
     if (tableEl) observer?.observe(tableEl);
     return () => {
-      scroller.removeEventListener("scroll", update);
+      if (rafId !== null) cancelAnimationFrame(rafId);
+      scroller.removeEventListener("scroll", onScroll);
       observer?.disconnect();
     };
-  }, [showTable, error, rowCount, visibility]);
+  }, [showTable, error, rowCount, visibility, isVirtualized, estimatedRowHeight]);
 
   let body: ReactNode;
   if ((isPending && !hasRows) || (hideStaleRows && !error && (isPending || isRefreshing))) {
@@ -240,6 +291,19 @@ export function DataTable<T>({
       </Empty>
     );
   } else {
+    const virtualWindow = isVirtualized
+      ? computeVirtualWindow(
+          scrollMetrics.scrollTop,
+          scrollMetrics.viewportHeight,
+          rowCount,
+          estimatedRowHeight,
+        )
+      : null;
+    const renderedRows = virtualWindow
+      ? allRows.slice(virtualWindow.startIndex, virtualWindow.endIndex)
+      : allRows;
+    const colSpan = Math.max(visibleLeafCols.length + (onRowClick ? 1 : 0), 1);
+
     body = (
       <>
         {error ? (
@@ -247,10 +311,15 @@ export function DataTable<T>({
             <ErrorAlert error={error} title={t("table.loadFailed")} onRetry={onRetry} />
           </div>
         ) : null}
-        <Table>
-          <TableHeader>
+        <Table
+          containerClassName={isVirtualized ? "max-h-[70vh] overflow-y-auto" : undefined}
+          aria-rowcount={isVirtualized ? rowCount + 1 : undefined}
+        >
+          <TableHeader
+            className={isVirtualized ? "sticky top-0 z-10 bg-muted in-surface:bg-card" : undefined}
+          >
             {table.getHeaderGroups().map((hg) => (
-              <TableRow key={hg.id}>
+              <TableRow key={hg.id} aria-rowindex={isVirtualized ? 1 : undefined}>
                 {hg.headers.map((h) => (
                   <TableHead
                     key={h.id}
@@ -258,7 +327,10 @@ export function DataTable<T>({
                       h.column.columnDef.meta?.className,
                       h.column.id === "actions" &&
                         hasRightOverflow &&
-                        "sticky right-0 z-10 bg-muted shadow-[-1px_0_0_var(--border)] in-surface:bg-card",
+                        cn(
+                          "sticky right-0 bg-muted shadow-[-1px_0_0_var(--border)] in-surface:bg-card",
+                          isVirtualized ? "z-20" : "z-10",
+                        ),
                     )}
                   >
                     {h.isPlaceholder
@@ -271,12 +343,21 @@ export function DataTable<T>({
             ))}
           </TableHeader>
           <TableBody>
-            {table.getRowModel().rows.map((row) => {
+            {virtualWindow && virtualWindow.topSpacer > 0 ? (
+              <tr aria-hidden="true" data-slot="table-spacer">
+                <td
+                  colSpan={colSpan}
+                  style={{ height: virtualWindow.topSpacer, padding: 0, border: 0 }}
+                />
+              </tr>
+            ) : null}
+            {renderedRows.map((row) => {
               const rowClickable =
                 Boolean(onRowClick) && (isRowClickable ? isRowClickable(row.original) : true);
               return (
                 <TableRow
                   key={row.id}
+                  aria-rowindex={isVirtualized ? row.index + 2 : undefined}
                   className={cn(rowClickable && "group/row cursor-pointer")}
                   onClick={
                     rowClickable && onRowClick
@@ -318,6 +399,14 @@ export function DataTable<T>({
                 </TableRow>
               );
             })}
+            {virtualWindow && virtualWindow.bottomSpacer > 0 ? (
+              <tr aria-hidden="true" data-slot="table-spacer">
+                <td
+                  colSpan={colSpan}
+                  style={{ height: virtualWindow.bottomSpacer, padding: 0, border: 0 }}
+                />
+              </tr>
+            ) : null}
           </TableBody>
         </Table>
       </>

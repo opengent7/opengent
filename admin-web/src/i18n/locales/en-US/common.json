@@ -207,6 +207,7 @@
     "confirm": "Confirm",
     "continue": "Continue",
     "more": "More actions",
+    "showMore": "Show more",
     "helpTip": "More info"
   },
   "table": {
@@ -217,6 +218,7 @@
     "loadFailed": "Couldn't load",
     "noMatch": "No matching results",
     "noMatchDescription": "Try adjusting your filters or clearing the search.",
+    "showingOf": "Showing {shown} of {total}",
     "actions": "Actions"
   },
   "confirm": {
@@ -232,6 +234,7 @@
     "placeholderTenant": "Search by tenant name or slug…",
     "placeholderTimeZone": "Search by time zone, city, or offset…",
     "refine": "Showing the first 20 results. Keep typing to narrow down.",
+    "refineCount": "Showing the first {count} of {total} results. Keep typing to narrow down.",
     "noMembers": "No matching members",
     "noTenants": "No matching tenants",
     "noTimeZones": "No matching time zones"

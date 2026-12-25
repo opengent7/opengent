@@ -11,7 +11,7 @@ import {
   SlidersHorizontalIcon,
   XIcon,
 } from "~/components/icons";
-import { useState } from "react";
+import { useDeferredValue, useState } from "react";
 import { useTranslation } from "react-i18next";
 
 import { api } from "~/api/client";
@@ -147,6 +147,8 @@ export function RouteGroupsPage({
   );
 }
 
+const ROUTE_GROUP_CARD_PAGE_SIZE = 40;
+
 function RouteGroupsBoard({ tenant, cursor, q, onQueryChange }: RouteGroupsPageProps) {
   const { t } = useTranslation(["modelGateway", "common"]);
   const navigate = useNavigate();
@@ -180,7 +182,15 @@ function RouteGroupsBoard({ tenant, cursor, q, onQueryChange }: RouteGroupsPageP
   const [editorTarget, setEditorTarget] = useState<"create" | RouteGroup | null>(null);
   const [simOpen, setSimOpen] = useState(false);
 
-  const filterQuery = searchFilter.text.trim().toLowerCase();
+  const deferredSearchText = useDeferredValue(searchFilter.text);
+  const filterQuery = deferredSearchText.trim().toLowerCase();
+  const [visibleLimit, setVisibleLimit] = useState(ROUTE_GROUP_CARD_PAGE_SIZE);
+  const listKey = `${filterQuery}\u0000${cursor ?? ""}`;
+  const [prevListKey, setPrevListKey] = useState(listKey);
+  if (listKey !== prevListKey) {
+    setPrevListKey(listKey);
+    setVisibleLimit(ROUTE_GROUP_CARD_PAGE_SIZE);
+  }
   const allGroupsQuery = useQuery({
     ...allRouteGroupsQuery(tenant),
     enabled: Boolean(filterQuery) || simOpen,
@@ -198,6 +208,8 @@ function RouteGroupsBoard({ tenant, cursor, q, onQueryChange }: RouteGroupsPageP
           g.model_slug.toLowerCase().includes(filterQuery) ||
           g.description.toLowerCase().includes(filterQuery),
       );
+  const visibleItems =
+    filteredItems.length > visibleLimit ? filteredItems.slice(0, visibleLimit) : filteredItems;
 
   return (
     <div className="flex flex-col gap-4">
@@ -275,7 +287,7 @@ function RouteGroupsBoard({ tenant, cursor, q, onQueryChange }: RouteGroupsPageP
         </Empty>
       ) : (
         <div className="flex flex-col gap-3">
-          {filteredItems.map((group) => (
+          {visibleItems.map((group) => (
             <RouteGroupCard
               key={group.id}
               tenant={tenant}
@@ -285,6 +297,24 @@ function RouteGroupsBoard({ tenant, cursor, q, onQueryChange }: RouteGroupsPageP
               onEdit={() => setEditorTarget(group)}
             />
           ))}
+          {filteredItems.length > visibleItems.length ? (
+            <div className="flex items-center justify-between rounded-xl border bg-muted/20 px-4 py-2.5 text-xs text-muted-foreground">
+              <span>
+                {t("common:table.showingOf", {
+                  shown: visibleItems.length,
+                  total: filteredItems.length,
+                })}
+              </span>
+              <Button
+                type="button"
+                variant="outline"
+                size="sm"
+                onClick={() => setVisibleLimit((n) => n + ROUTE_GROUP_CARD_PAGE_SIZE)}
+              >
+                {t("common:actions.showMore")}
+              </Button>
+            </div>
+          ) : null}
         </div>
       )}
 

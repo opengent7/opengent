@@ -1,10 +1,8 @@
 import { useQuery } from "@tanstack/react-query";
 import { useNavigate } from "@tanstack/react-router";
 import { BarChart3Icon, ListIcon } from "~/components/icons";
-import { useState } from "react";
 import { useTranslation } from "react-i18next";
 
-import { backoffPollInterval } from "~/api/polling";
 import { DataTable } from "~/components/DataTable";
 import { PageHeader } from "~/components/PageHeader";
 import {
@@ -62,7 +60,6 @@ export function MyLlmUsagePage({ search }: { search: MyLlmUsageSearch }) {
   const me = useMe();
   const { timeZone } = useTimeZoneFormats();
   const navigate = useNavigate();
-  const [autoRefresh, setAutoRefresh] = useState(false);
 
   const tenants = me.tenants.filter((m) => m.status === "active");
   const tenant =
@@ -107,10 +104,15 @@ export function MyLlmUsagePage({ search }: { search: MyLlmUsageSearch }) {
     ...myLlmUsageOverviewQuery(me.user.id, tenant ?? "", overviewFilters),
     enabled: tenant !== undefined && valid,
   });
+  const requestsOptions = myLlmUsageRequestsQuery(
+    me.user.id,
+    tenant ?? "",
+    requestFilters,
+    search.cursor,
+  );
   const requests = useQuery({
-    ...myLlmUsageRequestsQuery(me.user.id, tenant ?? "", requestFilters, search.cursor),
+    ...requestsOptions,
     enabled: tenant !== undefined && valid,
-    refetchInterval: (q) => backoffPollInterval(autoRefresh ? 10_000 : false, q),
   });
   const pagination = useCursorPage(
     search.cursor,
@@ -156,12 +158,10 @@ export function MyLlmUsagePage({ search }: { search: MyLlmUsageSearch }) {
       status={search.status}
       errorClass={search.error_class}
       retried={search.retried}
-      autoRefresh={autoRefresh}
-      isFetching={requests.isFetching}
+      autoRefreshQueryKey={requestsOptions.queryKey}
       onStatusChange={(status) => setSearch({ status })}
       onErrorClassChange={(error_class) => setSearch({ error_class })}
       onToggleRetried={() => setSearch({ retried: search.retried ? undefined : true })}
-      onToggleAutoRefresh={() => setAutoRefresh((v) => !v)}
       chips={activeChips}
       hasFilters={hasRequestFilters}
       onReset={resetRequestFilters}

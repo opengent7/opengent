@@ -1,6 +1,6 @@
 import { useQueries, useQuery } from "@tanstack/react-query";
 import { CheckIcon, PlusIcon, SearchIcon } from "~/components/icons";
-import { useState } from "react";
+import { useDeferredValue, useState } from "react";
 import { useTranslation } from "react-i18next";
 
 import { Badge } from "~/components/ui/badge";
@@ -34,10 +34,13 @@ type PickerOption = {
   alreadyAdded: boolean;
 };
 
+const MAX_VISIBLE_MEMBER_OPTIONS = 60;
+
 export function MemberModelPicker({ tenant, existing, disabled, onAdd }: MemberModelPickerProps) {
-  const { t } = useTranslation("modelGateway");
+  const { t } = useTranslation(["modelGateway", "common"]);
   const [open, setOpen] = useState(false);
   const [search, setSearch] = useState("");
+  const deferredSearch = useDeferredValue(search);
 
   const providersQuery = useQuery({
     ...allGatewayProvidersQuery(tenant),
@@ -55,37 +58,39 @@ export function MemberModelPicker({ tenant, existing, disabled, onAdd }: MemberM
 
   const loading = providersQuery.isPending || catalogQueries.some((q) => q.isPending);
 
-  const existingKeys = new Set<string>();
-  for (const m of existing) {
-    existingKeys.add(
-      [m.provider_id, m.backend_model, m.backend_route_ref ?? "", m.protocol].join("\u0000"),
-    );
+  const options: PickerOption[] = [];
+  if (open && !loading) {
+    const existingKeys = new Set<string>();
+    for (const m of existing) {
+      existingKeys.add(
+        [m.provider_id, m.backend_model, m.backend_route_ref ?? "", m.protocol].join("\u0000"),
+      );
+    }
+
+    activeProviders.forEach((prov, idx) => {
+      const entries = catalogQueries[idx]?.data ?? [];
+      for (const entry of entries) {
+        if (!entry.enabled) continue;
+        for (const proto of entry.protocols as Protocol[]) {
+          const key = [prov.id, entry.backend_model, entry.backend_route_ref ?? "", proto].join(
+            "\u0000",
+          );
+          options.push({
+            key,
+            providerId: prov.id,
+            providerName: prov.name,
+            backendModel: entry.backend_model,
+            backendRouteRef: entry.backend_route_ref ?? "",
+            protocol: proto,
+            contextTokens: entry.context_tokens ?? undefined,
+            alreadyAdded: existingKeys.has(key),
+          });
+        }
+      }
+    });
   }
 
-  const options: PickerOption[] = [];
-  activeProviders.forEach((prov, idx) => {
-    const entries = catalogQueries[idx]?.data ?? [];
-    for (const entry of entries) {
-      if (!entry.enabled) continue;
-      for (const proto of entry.protocols as Protocol[]) {
-        const key = [prov.id, entry.backend_model, entry.backend_route_ref ?? "", proto].join(
-          "\u0000",
-        );
-        options.push({
-          key,
-          providerId: prov.id,
-          providerName: prov.name,
-          backendModel: entry.backend_model,
-          backendRouteRef: entry.backend_route_ref ?? "",
-          protocol: proto,
-          contextTokens: entry.context_tokens ?? undefined,
-          alreadyAdded: existingKeys.has(key),
-        });
-      }
-    }
-  });
-
-  const q = search.trim().toLowerCase();
+  const q = deferredSearch.trim().toLowerCase();
   const filtered = !q
     ? options
     : options.filter(
@@ -94,6 +99,10 @@ export function MemberModelPicker({ tenant, existing, disabled, onAdd }: MemberM
           o.backendModel.toLowerCase().includes(q) ||
           o.protocol.toLowerCase().includes(q),
       );
+  const visibleOptions =
+    filtered.length > MAX_VISIBLE_MEMBER_OPTIONS
+      ? filtered.slice(0, MAX_VISIBLE_MEMBER_OPTIONS)
+      : filtered;
 
   return (
     <Popover open={open} onOpenChange={setOpen}>
@@ -127,7 +136,7 @@ export function MemberModelPicker({ tenant, existing, disabled, onAdd }: MemberM
             </p>
           ) : (
             <div className="flex flex-col gap-0.5">
-              {filtered.map((o) => {
+              {visibleOptions.map((o) => {
                 const ctx = formatContextTokens(o.contextTokens);
                 return (
                   <button
@@ -171,6 +180,14 @@ export function MemberModelPicker({ tenant, existing, disabled, onAdd }: MemberM
                   </button>
                 );
               })}
+              {filtered.length > visibleOptions.length ? (
+                <p className="px-2 py-1.5 text-xs text-muted-foreground">
+                  {t("common:search.refineCount", {
+                    count: visibleOptions.length,
+                    total: filtered.length,
+                  })}
+                </p>
+              ) : null}
             </div>
           )}
         </div>

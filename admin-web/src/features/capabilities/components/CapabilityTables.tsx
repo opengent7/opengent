@@ -14,7 +14,7 @@ import {
   ShieldCheckIcon,
   TriangleAlertIcon,
 } from "~/components/icons";
-import { useState } from "react";
+import { useDeferredValue, useState } from "react";
 import { useTranslation } from "react-i18next";
 
 import { api } from "~/api/client";
@@ -137,7 +137,8 @@ export function SkillsTable({ tenant, projectId }: CapabilityTableProps) {
   const [uploading, setUploading] = useState<Skill | null>(null);
   const [history, setHistory] = useState<Skill | null>(null);
   const [searchText, setSearchText] = useState("");
-  const needle = searchText.trim().toLowerCase();
+  const deferredSearch = useDeferredValue(searchText);
+  const needle = deferredSearch.trim().toLowerCase();
   const scopedRows = query.data?.items.filter((s) =>
     projectId ? s.scope === "project" && s.project_id === projectId : s.scope === "tenant",
   );
@@ -375,7 +376,8 @@ export function McpTable({ tenant, projectId, prefill, onClearPrefill }: McpTabl
       }),
   });
   const [searchText, setSearchText] = useState("");
-  const needle = searchText.trim().toLowerCase();
+  const deferredSearch = useDeferredValue(searchText);
+  const needle = deferredSearch.trim().toLowerCase();
   const scopedRows = query.data?.items.filter((s) =>
     projectId ? s.scope === "project" && s.project_id === projectId : s.scope === "tenant",
   );
@@ -723,7 +725,8 @@ export function PluginsTable({ tenant }: PluginsTableProps) {
   const [egress, setEgress] = useState<Plugin | null>(null);
   const [review, setReview] = useState<{ plugin: Plugin; version: PluginVersion } | null>(null);
   const [searchText, setSearchText] = useState("");
-  const needle = searchText.trim().toLowerCase();
+  const deferredSearch = useDeferredValue(searchText);
+  const needle = deferredSearch.trim().toLowerCase();
   const rows = query.data?.items.filter((p) =>
     matchesNeedle(needle, [p.name, p.description, p.agent]),
   );
@@ -927,7 +930,8 @@ export function InstructionsTable({ tenant, projectId }: CapabilityTableProps) {
   const query = useQuery(instructionsQuery(tenant, projectId));
   const [editing, setEditing] = useState<Instruction | "new" | null>(null);
   const [searchText, setSearchText] = useState("");
-  const needle = searchText.trim().toLowerCase();
+  const deferredSearch = useDeferredValue(searchText);
+  const needle = deferredSearch.trim().toLowerCase();
   const scopedRows = query.data?.items.filter((i) =>
     projectId ? i.scope === "project" && i.project_id === projectId : i.scope === "tenant",
   );
@@ -1043,7 +1047,8 @@ export function SubagentsTable({ tenant, projectId }: CapabilityTableProps) {
   const query = useQuery(subagentsQuery(tenant, projectId));
   const [editing, setEditing] = useState<Subagent | "new" | null>(null);
   const [searchText, setSearchText] = useState("");
-  const needle = searchText.trim().toLowerCase();
+  const deferredSearch = useDeferredValue(searchText);
+  const needle = deferredSearch.trim().toLowerCase();
   const scopedRows = query.data?.items.filter((s) =>
     projectId ? s.scope === "project" && s.project_id === projectId : s.scope === "tenant",
   );

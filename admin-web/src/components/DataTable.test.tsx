@@ -1,6 +1,6 @@
 import { OpenGentApiError } from "@opengent/sdk";
 import type { ColumnDef } from "@tanstack/react-table";
-import { screen } from "@testing-library/react";
+import { act, fireEvent, screen } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { createPortal } from "react-dom";
 import { describe, expect, it, vi } from "vite-plus/test";
@@ -355,5 +355,70 @@ describe("DataTable states", () => {
     await user.click(screen.getByText("Portaled menu item"));
     expect(onPortalAction).toHaveBeenCalledTimes(1);
     expect(onRowClick).not.toHaveBeenCalled();
+  });
+
+  it("virtualizes tables exceeding the threshold, updates rows on scroll, and exits virtualization when filtered", () => {
+    const manyRows: Item[] = Array.from({ length: 200 }, (_, i) => ({
+      id: `item_${i}`,
+      name: `Item ${i}`,
+      role: i % 2 === 0 ? "Admin" : "Member",
+    }));
+    const origRaf = globalThis.requestAnimationFrame;
+    const origCancelRaf = globalThis.cancelAnimationFrame;
+    vi.stubGlobal("requestAnimationFrame", (cb: FrameRequestCallback) => {
+      cb(0);
+      return 1;
+    });
+    vi.stubGlobal("cancelAnimationFrame", () => undefined);
+
+    try {
+      const { container, rerender } = renderWithQueryClient(
+        <DataTable
+          columns={COLUMNS}
+          data={manyRows}
+          isPending={false}
+          error={null}
+          getRowId={(r) => r.id}
+          empty={{ icon: InboxIcon, title: "Empty" }}
+        />,
+      );
+
+      const table = screen.getByRole("table");
+      expect(table).toHaveAttribute("aria-rowcount", "201");
+      const renderedRows = screen.getAllByRole("row");
+      expect(renderedRows.length).toBeLessThan(40);
+      expect(screen.getByText("Item 0")).toBeVisible();
+      expect(screen.queryByText("Item 150")).toBeNull();
+      expect(container.querySelectorAll('[data-slot="table-spacer"]').length).toBeGreaterThan(0);
+
+      const scroller = container.querySelector<HTMLElement>('[data-slot="table-container"]')!;
+      Object.defineProperty(scroller, "clientHeight", { configurable: true, value: 520 });
+      act(() => {
+        scroller.scrollTop = 150 * 52;
+        fireEvent.scroll(scroller);
+      });
+
+      expect(screen.getByText("Item 150")).toBeVisible();
+      expect(screen.queryByText("Item 0")).toBeNull();
+
+      rerender(
+        <DataTable
+          columns={COLUMNS}
+          data={ROWS}
+          isPending={false}
+          error={null}
+          getRowId={(r) => r.id}
+          empty={{ icon: InboxIcon, title: "Empty" }}
+        />,
+      );
+
+      expect(screen.getByRole("table")).not.toHaveAttribute("aria-rowcount");
+      expect(container.querySelectorAll('[data-slot="table-spacer"]')).toHaveLength(0);
+      expect(screen.getByText("Alice")).toBeVisible();
+      expect(screen.getByText("Bob")).toBeVisible();
+    } finally {
+      vi.stubGlobal("requestAnimationFrame", origRaf);
+      vi.stubGlobal("cancelAnimationFrame", origCancelRaf);
+    }
   });
 });

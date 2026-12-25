@@ -276,6 +276,7 @@ test.describe("shell", () => {
     await page.getByRole("menuitem", { name: "时区" }).click();
     const dialog = page.getByRole("dialog", { name: "个人时区" });
     await dialog.getByLabel("时区").click();
+    await page.getByPlaceholder("输入时区、城市或偏移量搜索…").fill("Honolulu");
     await page.getByRole("option", { name: /^Pacific\/Honolulu[（(]/ }).click();
     await dialog.getByRole("button", { name: "保存" }).click();
 
