@@ -352,13 +352,53 @@ func parseClientHelloMessage(data []byte) (helloInfo, bool) {
 			}
 
 		case extPreSharedKey:
-			if pos != len(data) {
+			if pos != len(data) || !validPreSharedKeyExt(extData) {
 				return helloInfo{}, false
 			}
 		}
 	}
 
 	return info, true
+}
+
+func validPreSharedKeyExt(extData []byte) bool {
+	if len(extData) < 2 {
+		return false
+	}
+	identitiesLen := int(extData[0])<<8 | int(extData[1])
+	ep := 2
+	identitiesEnd := ep + identitiesLen
+	if identitiesLen == 0 || identitiesEnd > len(extData) {
+		return false
+	}
+	for ep < identitiesEnd {
+		if ep+2 > identitiesEnd {
+			return false
+		}
+		labelLen := int(extData[ep])<<8 | int(extData[ep+1])
+		ep += 2
+		if labelLen == 0 || ep+labelLen+4 > identitiesEnd {
+			return false
+		}
+		ep += labelLen + 4
+	}
+	if ep+2 > len(extData) {
+		return false
+	}
+	bindersLen := int(extData[ep])<<8 | int(extData[ep+1])
+	ep += 2
+	if bindersLen == 0 || ep+bindersLen != len(extData) {
+		return false
+	}
+	for ep < len(extData) {
+		binderLen := int(extData[ep])
+		ep++
+		if binderLen == 0 || ep+binderLen > len(extData) {
+			return false
+		}
+		ep += binderLen
+	}
+	return true
 }
 
 func (h *helloInfo) check(serverName string, requireH2 bool) error {

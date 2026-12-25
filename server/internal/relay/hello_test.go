@@ -391,8 +391,67 @@ func TestReadClientHelloDifferentialAgainstCryptoTLS(t *testing.T) {
 	)
 	pskNotLast := buildRawClientHello(tls.VersionTLS12, []uint16{0x1301}, true,
 		buildSNIExt(sniEntry(0, testServerName)),
-		rawExt{typ: extPreSharedKey, data: []byte{0x00, 0x01, 0x00}},
+		rawExt{typ: extPreSharedKey, data: []byte{0x00, 0x09, 0x00, 0x03, 'p', 's', 'k', 0, 0, 0, 1, 0x00, 0x05, 0x04, 1, 2, 3, 4}},
 		buildSupportedVersionsExt(tls.VersionTLS13),
+	)
+	pskValidSingle := buildRawClientHello(tls.VersionTLS12, []uint16{0x1301}, true,
+		buildSNIExt(sniEntry(0, testServerName)),
+		buildSupportedVersionsExt(tls.VersionTLS13),
+		buildALPNExt("h2"),
+		rawExt{typ: extPreSharedKey, data: []byte{0x00, 0x09, 0x00, 0x03, 'p', 's', 'k', 0, 0, 0, 1, 0x00, 0x05, 0x04, 1, 2, 3, 4}},
+	)
+	pskValidMulti := buildRawClientHello(tls.VersionTLS12, []uint16{0x1301}, true,
+		buildSNIExt(sniEntry(0, testServerName)),
+		buildSupportedVersionsExt(tls.VersionTLS13),
+		buildALPNExt("h2"),
+		rawExt{typ: extPreSharedKey, data: []byte{
+			0x00, 0x10,
+			0x00, 0x02, 'a', '1', 0, 0, 0, 1,
+			0x00, 0x02, 'b', '2', 0, 0, 0, 2,
+			0x00, 0x08,
+			0x03, 1, 2, 3,
+			0x03, 4, 5, 6,
+		}},
+	)
+	pskEmptyIdentities := buildRawClientHello(tls.VersionTLS12, []uint16{0x1301}, true,
+		buildSNIExt(sniEntry(0, testServerName)),
+		buildSupportedVersionsExt(tls.VersionTLS13),
+		rawExt{typ: extPreSharedKey, data: []byte{0x00, 0x00, 0x00, 0x02, 0x01, 0xaa}},
+	)
+	pskZeroLenIdentity := buildRawClientHello(tls.VersionTLS12, []uint16{0x1301}, true,
+		buildSNIExt(sniEntry(0, testServerName)),
+		buildSupportedVersionsExt(tls.VersionTLS13),
+		rawExt{typ: extPreSharedKey, data: []byte{0x00, 0x06, 0x00, 0x00, 0, 0, 0, 1, 0x00, 0x02, 0x01, 0xaa}},
+	)
+	pskTruncatedIdentityAge := buildRawClientHello(tls.VersionTLS12, []uint16{0x1301}, true,
+		buildSNIExt(sniEntry(0, testServerName)),
+		buildSupportedVersionsExt(tls.VersionTLS13),
+		rawExt{typ: extPreSharedKey, data: []byte{0x00, 0x06, 0x00, 0x02, 'a', 'b', 0, 0, 0x00, 0x02, 0x01, 0xaa}},
+	)
+	pskMissingBinders := buildRawClientHello(tls.VersionTLS12, []uint16{0x1301}, true,
+		buildSNIExt(sniEntry(0, testServerName)),
+		buildSupportedVersionsExt(tls.VersionTLS13),
+		rawExt{typ: extPreSharedKey, data: []byte{0x00, 0x08, 0x00, 0x02, 'a', 'b', 0, 0, 0, 1}},
+	)
+	pskEmptyBinders := buildRawClientHello(tls.VersionTLS12, []uint16{0x1301}, true,
+		buildSNIExt(sniEntry(0, testServerName)),
+		buildSupportedVersionsExt(tls.VersionTLS13),
+		rawExt{typ: extPreSharedKey, data: []byte{0x00, 0x08, 0x00, 0x02, 'a', 'b', 0, 0, 0, 1, 0x00, 0x00}},
+	)
+	pskZeroLenBinder := buildRawClientHello(tls.VersionTLS12, []uint16{0x1301}, true,
+		buildSNIExt(sniEntry(0, testServerName)),
+		buildSupportedVersionsExt(tls.VersionTLS13),
+		rawExt{typ: extPreSharedKey, data: []byte{0x00, 0x08, 0x00, 0x02, 'a', 'b', 0, 0, 0, 1, 0x00, 0x01, 0x00}},
+	)
+	pskTruncatedBinder := buildRawClientHello(tls.VersionTLS12, []uint16{0x1301}, true,
+		buildSNIExt(sniEntry(0, testServerName)),
+		buildSupportedVersionsExt(tls.VersionTLS13),
+		rawExt{typ: extPreSharedKey, data: []byte{0x00, 0x08, 0x00, 0x02, 'a', 'b', 0, 0, 0, 1, 0x00, 0x03, 0x04, 1, 2}},
+	)
+	pskTrailingGarbage := buildRawClientHello(tls.VersionTLS12, []uint16{0x1301}, true,
+		buildSNIExt(sniEntry(0, testServerName)),
+		buildSupportedVersionsExt(tls.VersionTLS13),
+		rawExt{typ: extPreSharedKey, data: []byte{0x00, 0x08, 0x00, 0x02, 'a', 'b', 0, 0, 0, 1, 0x00, 0x02, 0x01, 0xaa, 0xff}},
 	)
 	emptyHandshakeRec := []byte{0x16, 0x03, 0x01, 0x00, 0x00}
 	wrongHandshakeType := func() []byte {
@@ -447,6 +506,16 @@ func TestReadClientHelloDifferentialAgainstCryptoTLS(t *testing.T) {
 		{"odd_supported_versions", oddSupportedVersions, 16 * 1024, 0},
 		{"empty_supported_versions", emptySupportedVersions, 16 * 1024, 0},
 		{"psk_not_last", pskNotLast, 16 * 1024, 0},
+		{"psk_valid_single", pskValidSingle, 16 * 1024, 0},
+		{"psk_valid_multi", pskValidMulti, 16 * 1024, 0},
+		{"psk_empty_identities", pskEmptyIdentities, 16 * 1024, 0},
+		{"psk_zero_len_identity", pskZeroLenIdentity, 16 * 1024, 0},
+		{"psk_truncated_identity_age", pskTruncatedIdentityAge, 16 * 1024, 0},
+		{"psk_missing_binders", pskMissingBinders, 16 * 1024, 0},
+		{"psk_empty_binders", pskEmptyBinders, 16 * 1024, 0},
+		{"psk_zero_len_binder", pskZeroLenBinder, 16 * 1024, 0},
+		{"psk_truncated_binder", pskTruncatedBinder, 16 * 1024, 0},
+		{"psk_trailing_garbage", pskTrailingGarbage, 16 * 1024, 0},
 		{"empty_handshake_record", emptyHandshakeRec, 16 * 1024, 0},
 		{"wrong_handshake_type", wrongHandshakeType, 16 * 1024, 0},
 		{"trailing_body_byte", trailingBodyByte, 16 * 1024, 0},

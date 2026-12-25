@@ -1,6 +1,7 @@
 package relay
 
 import (
+	"bytes"
 	"context"
 	"crypto/rand"
 	"encoding/hex"
@@ -37,6 +38,7 @@ const (
 	meterFlushThreshold    = 1 << 20
 	coarseClockDefaultTick = 500 * time.Millisecond
 	coarseClockMinTick     = 10 * time.Millisecond
+	maxIdleCloseWorkers    = 32
 )
 
 type Limits struct {
@@ -80,6 +82,10 @@ type Server struct {
 	sweeperRun  bool
 	runActive   bool
 	sweeperStop chan struct{}
+
+	closeMu      sync.Mutex
+	closeQueue   []func()
+	closeWorkers int
 }
 
 type idleEntry struct {
@@ -231,7 +237,38 @@ func (s *Server) sweepOnce(nowNanos int64, tick time.Duration) {
 	}
 	s.maybeStopSweeperLocked()
 	s.idleMu.Unlock()
-	for _, fn := range expired {
+	s.enqueueIdleCloses(expired)
+}
+
+func (s *Server) enqueueIdleCloses(fns []func()) {
+	if len(fns) == 0 {
+		return
+	}
+	s.closeMu.Lock()
+	s.closeQueue = append(s.closeQueue, fns...)
+	need := min(len(s.closeQueue), maxIdleCloseWorkers-s.closeWorkers)
+	s.closeWorkers += need
+	s.closeMu.Unlock()
+	for range need {
+		go s.runIdleCloseWorker()
+	}
+}
+
+func (s *Server) runIdleCloseWorker() {
+	for {
+		s.closeMu.Lock()
+		if len(s.closeQueue) == 0 {
+			s.closeWorkers--
+			s.closeMu.Unlock()
+			return
+		}
+		fn := s.closeQueue[0]
+		s.closeQueue[0] = nil
+		s.closeQueue = s.closeQueue[1:]
+		if len(s.closeQueue) == 0 && cap(s.closeQueue) > maxIdleCloseWorkers*2 {
+			s.closeQueue = nil
+		}
+		s.closeMu.Unlock()
 		fn()
 	}
 }
@@ -618,21 +655,29 @@ func (s *Server) forwardWithBuf(ctx context.Context, label, client string, c net
 	stop := context.AfterFunc(ctx, closeBoth)
 	defer stop()
 	entry := s.registerConn(m, s.cfg.Limits.IdleTimeout, closeBoth)
-	defer s.unregisterConn(entry)
+	defer func() { s.unregisterConn(entry) }()
 	if ctx.Err() != nil {
 		rawBuf.release()
 		closeBoth()
 		return
 	}
-	_, err := data.Write(raw)
-	rawLen := int64(len(raw))
-	rawBuf.release()
+	wire := raw
+	if rawBuf != nil {
+		wire = bytes.Clone(raw)
+		rawBuf.release()
+	}
+	n, err := data.Write(wire)
+	if n > 0 {
+		m.addUp(int64(n))
+	}
 	if err != nil {
 		closeBoth()
 		return
 	}
-	m.addUp(rawLen)
 	stream.Pipe(m, data)
+	s.unregisterConn(entry)
+	entry = nil
+	m.flush()
 	s.cfg.Logger.DebugContext(ctx, "relay connection closed", "service", label, "client_addr", client,
 		"bytes_up", m.totalUp(), "bytes_down", m.totalDown(), "duration", time.Since(start))
 }
