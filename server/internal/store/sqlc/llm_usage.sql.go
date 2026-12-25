@@ -1803,6 +1803,20 @@ func (q *Queries) PruneExpiredLLMRequestPayloads(ctx context.Context, arg PruneE
 	return result.RowsAffected(), nil
 }
 
+const pruneExpiredLLMRequestPayloadsPlatform = `-- name: PruneExpiredLLMRequestPayloadsPlatform :execrows
+DELETE FROM llm_request_payloads
+WHERE ctid IN (SELECT sub.ctid FROM llm_request_payloads sub WHERE sub.expires_at <= $1 LIMIT 5000)
+`
+
+// scope: platform 跨租户分批清理过期 D-129 请求正文留存。
+func (q *Queries) PruneExpiredLLMRequestPayloadsPlatform(ctx context.Context, now pgtype.Timestamptz) (int64, error) {
+	result, err := q.db.Exec(ctx, pruneExpiredLLMRequestPayloadsPlatform, now)
+	if err != nil {
+		return 0, err
+	}
+	return result.RowsAffected(), nil
+}
+
 const pruneLLMAttemptUsageEvents = `-- name: PruneLLMAttemptUsageEvents :execrows
 DELETE FROM llm_attempt_usage_events t
 WHERE t.tenant_id = $1 AND t.ctid IN (SELECT sub.ctid FROM llm_attempt_usage_events sub WHERE sub.tenant_id = $1 AND sub.occurred_at < $2 LIMIT 5000)
@@ -1815,6 +1829,20 @@ type PruneLLMAttemptUsageEventsParams struct {
 
 func (q *Queries) PruneLLMAttemptUsageEvents(ctx context.Context, arg PruneLLMAttemptUsageEventsParams) (int64, error) {
 	result, err := q.db.Exec(ctx, pruneLLMAttemptUsageEvents, arg.TenantID, arg.Before)
+	if err != nil {
+		return 0, err
+	}
+	return result.RowsAffected(), nil
+}
+
+const pruneLLMAttemptUsageEventsPlatform = `-- name: PruneLLMAttemptUsageEventsPlatform :execrows
+DELETE FROM llm_attempt_usage_events
+WHERE ctid IN (SELECT sub.ctid FROM llm_attempt_usage_events sub WHERE sub.occurred_at < $1 LIMIT 5000)
+`
+
+// scope: platform 跨租户分批清理过期尝试用量事件。
+func (q *Queries) PruneLLMAttemptUsageEventsPlatform(ctx context.Context, before pgtype.Timestamptz) (int64, error) {
+	result, err := q.db.Exec(ctx, pruneLLMAttemptUsageEventsPlatform, before)
 	if err != nil {
 		return 0, err
 	}
@@ -1839,6 +1867,20 @@ func (q *Queries) PruneLLMAttempts(ctx context.Context, arg PruneLLMAttemptsPara
 	return result.RowsAffected(), nil
 }
 
+const pruneLLMAttemptsPlatform = `-- name: PruneLLMAttemptsPlatform :execrows
+DELETE FROM llm_attempts
+WHERE ctid IN (SELECT sub.ctid FROM llm_attempts sub WHERE sub.started_at < $1 LIMIT 5000)
+`
+
+// scope: platform 跨租户分批清理过期模型尝试账本。
+func (q *Queries) PruneLLMAttemptsPlatform(ctx context.Context, before pgtype.Timestamptz) (int64, error) {
+	result, err := q.db.Exec(ctx, pruneLLMAttemptsPlatform, before)
+	if err != nil {
+		return 0, err
+	}
+	return result.RowsAffected(), nil
+}
+
 const pruneModelUsageEvents = `-- name: PruneModelUsageEvents :execrows
 DELETE FROM llm_usage_events t
 WHERE t.tenant_id = $1 AND t.ctid IN (SELECT sub.ctid FROM llm_usage_events sub WHERE sub.tenant_id = $1 AND sub.occurred_at < $2 LIMIT 5000)
@@ -1857,6 +1899,20 @@ func (q *Queries) PruneModelUsageEvents(ctx context.Context, arg PruneModelUsage
 	return result.RowsAffected(), nil
 }
 
+const pruneModelUsageEventsPlatform = `-- name: PruneModelUsageEventsPlatform :execrows
+DELETE FROM llm_usage_events
+WHERE ctid IN (SELECT sub.ctid FROM llm_usage_events sub WHERE sub.occurred_at < $1 LIMIT 5000)
+`
+
+// scope: platform 跨租户分批清理过期模型用量明细。
+func (q *Queries) PruneModelUsageEventsPlatform(ctx context.Context, before pgtype.Timestamptz) (int64, error) {
+	result, err := q.db.Exec(ctx, pruneModelUsageEventsPlatform, before)
+	if err != nil {
+		return 0, err
+	}
+	return result.RowsAffected(), nil
+}
+
 const pruneModelUsageHourly = `-- name: PruneModelUsageHourly :execrows
 DELETE FROM llm_usage_hourly t
 WHERE t.tenant_id = $1 AND t.ctid IN (SELECT sub.ctid FROM llm_usage_hourly sub WHERE sub.tenant_id = $1 AND sub.period_start < $2 LIMIT 5000)
@@ -1869,6 +1925,20 @@ type PruneModelUsageHourlyParams struct {
 
 func (q *Queries) PruneModelUsageHourly(ctx context.Context, arg PruneModelUsageHourlyParams) (int64, error) {
 	result, err := q.db.Exec(ctx, pruneModelUsageHourly, arg.TenantID, arg.Before)
+	if err != nil {
+		return 0, err
+	}
+	return result.RowsAffected(), nil
+}
+
+const pruneModelUsageHourlyPlatform = `-- name: PruneModelUsageHourlyPlatform :execrows
+DELETE FROM llm_usage_hourly
+WHERE ctid IN (SELECT sub.ctid FROM llm_usage_hourly sub WHERE sub.period_start < $1 LIMIT 5000)
+`
+
+// scope: platform 跨租户分批清理过期小时级模型用量汇总。
+func (q *Queries) PruneModelUsageHourlyPlatform(ctx context.Context, before pgtype.Timestamptz) (int64, error) {
+	result, err := q.db.Exec(ctx, pruneModelUsageHourlyPlatform, before)
 	if err != nil {
 		return 0, err
 	}

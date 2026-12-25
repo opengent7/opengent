@@ -11,6 +11,7 @@ import (
 	"time"
 
 	"github.com/jackc/pgx/v5"
+	"golang.org/x/sync/errgroup"
 	"google.golang.org/protobuf/proto"
 
 	"github.com/opengent7/opengent/server/internal/audit"
@@ -95,12 +96,30 @@ func (s *RuntimeRolloutService) sweepWhenIdleImages(ctx context.Context, now tim
 		if err != nil {
 			return fmt.Errorf("list when-idle image instances: %w", err)
 		}
-		for _, inst := range rows {
+		if len(rows) == 1 {
 			if err := ctx.Err(); err != nil {
 				return err
 			}
-			if err := s.restartForImage(ctx, inst, now); err != nil {
-				return fmt.Errorf("restart instance %s for its image: %w", inst.ID, err)
+			if err := s.restartForImage(ctx, rows[0], now); err != nil {
+				return fmt.Errorf("restart instance %s for its image: %w", rows[0].ID, err)
+			}
+		} else if len(rows) > 1 {
+			eg, gctx := errgroup.WithContext(ctx)
+			eg.SetLimit(runtimeRolloutSweeperConcurrency)
+			for _, inst := range rows {
+				candidate := inst
+				eg.Go(func() error {
+					if err := gctx.Err(); err != nil {
+						return err
+					}
+					if err := s.restartForImage(gctx, candidate, now); err != nil {
+						return fmt.Errorf("restart instance %s for its image: %w", candidate.ID, err)
+					}
+					return nil
+				})
+			}
+			if err := eg.Wait(); err != nil {
+				return err
 			}
 		}
 		if len(rows) < runtimeRolloutBatch {
@@ -185,6 +204,8 @@ func nodeSettingsMessage(s domain.ImageBuildSettings) (*tunnelv1.NodeSettings, s
 	return msg, msg.Version, nil
 }
 
+const nodeSettingsSyncConcurrency = 16
+
 func (n *NodeSettingsSyncer) SyncNodeSettings(ctx context.Context, now time.Time) error {
 	var (
 		rows     []sqlc.ListNodeSettingsNodesRow
@@ -204,19 +225,61 @@ func (n *NodeSettingsSyncer) SyncNodeSettings(ctx context.Context, now time.Time
 	if err != nil {
 		return err
 	}
+	pending := make([]sqlc.ListNodeSettingsNodesRow, 0, len(rows))
 	for _, r := range rows {
-		if r.NodeSettingsHash == version {
+		if r.NodeSettingsHash != version {
+			pending = append(pending, r)
+		}
+	}
+	if len(pending) == 0 {
+		return nil
+	}
+	ctrl := &tunnelv1.ControlMessage{Payload: &tunnelv1.ControlMessage_NodeSettings{NodeSettings: msg}}
+	succeeded := make([]bool, len(pending))
+	if len(pending) == 1 {
+		if err := n.nodes.SendControl(ctx, pending[0].ID, ctrl); err != nil {
+			n.logger.DebugContext(ctx, "node settings not delivered", "node_id", pending[0].ID, "error", err)
+		} else {
+			succeeded[0] = true
+		}
+	} else {
+		var eg errgroup.Group
+		eg.SetLimit(nodeSettingsSyncConcurrency)
+		for i, r := range pending {
+			idx, row := i, r
+			eg.Go(func() error {
+				if err := n.nodes.SendControl(ctx, row.ID, ctrl); err != nil {
+					n.logger.DebugContext(ctx, "node settings not delivered", "node_id", row.ID, "error", err)
+					return nil
+				}
+				succeeded[idx] = true
+				return nil
+			})
+		}
+		_ = eg.Wait()
+	}
+	var (
+		tenantIDs []string
+		nodeIDs   []string
+	)
+	for i, ok := range succeeded {
+		if !ok {
 			continue
 		}
-		if err := n.nodes.SendControl(ctx, r.ID, &tunnelv1.ControlMessage{Payload: &tunnelv1.ControlMessage_NodeSettings{NodeSettings: msg}}); err != nil {
-			n.logger.DebugContext(ctx, "node settings not delivered", "node_id", r.ID, "error", err)
-			continue
-		}
-		if err := n.store.WithScope(ctx, store.Scope{TenantID: r.TenantID}, func(q *sqlc.Queries) error {
-			return q.SetNodeSettingsHash(ctx, sqlc.SetNodeSettingsHashParams{TenantID: r.TenantID, ID: r.ID, NodeSettingsHash: version})
-		}); err != nil {
-			return fmt.Errorf("record node settings of %s: %w", r.ID, err)
-		}
+		tenantIDs = append(tenantIDs, pending[i].TenantID)
+		nodeIDs = append(nodeIDs, pending[i].ID)
+	}
+	if len(nodeIDs) == 0 {
+		return nil
+	}
+	if err := n.store.WithScope(ctx, store.Scope{Platform: true}, func(q *sqlc.Queries) error {
+		return q.BatchSetNodeSettingsHash(ctx, sqlc.BatchSetNodeSettingsHashParams{
+			NodeSettingsHash: version,
+			TenantIds:        tenantIDs,
+			Ids:              nodeIDs,
+		})
+	}); err != nil {
+		return fmt.Errorf("record node settings batch (%d nodes): %w", len(nodeIDs), err)
 	}
 	return nil
 }

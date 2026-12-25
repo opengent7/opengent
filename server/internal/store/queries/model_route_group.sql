@@ -96,6 +96,17 @@ DELETE FROM model_route_groups WHERE tenant_id = $1 AND id = $2;
 -- name: ListModelRouteMembers :many
 SELECT * FROM model_route_members WHERE tenant_id = $1 AND route_group_id = $2 ORDER BY priority;
 
+-- name: ListModelRouteMembersByGroups :many
+SELECT * FROM model_route_members
+WHERE tenant_id = sqlc.arg('tenant_id')
+  AND route_group_id = ANY(sqlc.arg('route_group_ids')::text[])
+ORDER BY route_group_id, priority;
+
+-- name: ListAllModelRouteMembers :many
+SELECT * FROM model_route_members
+WHERE tenant_id = $1
+ORDER BY route_group_id, priority;
+
 -- name: DeleteModelRouteMembers :exec
 DELETE FROM model_route_members WHERE tenant_id = $1 AND route_group_id = $2;
 
@@ -103,6 +114,24 @@ DELETE FROM model_route_members WHERE tenant_id = $1 AND route_group_id = $2;
 INSERT INTO model_route_members (id, tenant_id, route_group_id, provider_id, backend_model, backend_route_ref, protocol,
                                  priority, weight, enabled, reasoning_effort)
 VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11);
+
+-- name: CreateModelRouteMembersBatch :exec
+INSERT INTO model_route_members (
+    id, tenant_id, route_group_id, provider_id, backend_model, backend_route_ref, protocol,
+    priority, weight, enabled, reasoning_effort
+)
+SELECT
+    unnest(sqlc.arg('ids')::text[]),
+    sqlc.arg('tenant_id'),
+    sqlc.arg('route_group_id'),
+    unnest(sqlc.arg('provider_ids')::text[]),
+    unnest(sqlc.arg('backend_models')::text[]),
+    unnest(sqlc.arg('backend_route_refs')::text[]),
+    unnest(sqlc.arg('protocols')::text[]),
+    unnest(sqlc.arg('priorities')::integer[]),
+    unnest(sqlc.arg('weights')::integer[]),
+    unnest(sqlc.arg('enableds')::boolean[]),
+    unnest(sqlc.arg('reasoning_efforts')::text[]);
 
 -- name: NextModelRouteRevisionNo :one
 SELECT (coalesce(max(revision_no), 0) + 1)::integer FROM model_route_revisions WHERE tenant_id = $1 AND route_group_id = $2;
@@ -121,6 +150,11 @@ ORDER BY revision_no DESC LIMIT sqlc.arg('page_limit');
 
 -- name: GetModelRouteRevision :one
 SELECT * FROM model_route_revisions WHERE tenant_id = $1 AND route_group_id = $2 AND id = $3;
+
+-- name: ListModelRouteRevisionsByIDs :many
+SELECT * FROM model_route_revisions
+WHERE tenant_id = sqlc.arg('tenant_id')
+  AND id = ANY(sqlc.arg('ids')::text[]);
 
 -- name: ListPublishedModelRouteRevisions :many
 SELECT r.* FROM model_route_revisions r

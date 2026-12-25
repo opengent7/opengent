@@ -13,6 +13,7 @@ import (
 
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgtype"
+	"golang.org/x/sync/errgroup"
 
 	"github.com/opengent7/opengent/server/internal/audit"
 	"github.com/opengent7/opengent/server/internal/authz"
@@ -772,6 +773,67 @@ func (s *BreakGlassService) Connect(ctx context.Context, grantID string, wake bo
 	return &ConnectResult{EnvironmentURL: env, PairingURL: pair.String(), Credential: pairing.Credential, ExpiresAt: pairing.ExpiresAt}, nil
 }
 
+const breakGlassSweepConcurrency = 8
+
+func loadInstancesAnyStateMap(ctx context.Context, q *sqlc.Queries, grants []sqlc.BreakGlassGrant) (map[[2]string]sqlc.AgentInstance, error) {
+	out := make(map[[2]string]sqlc.AgentInstance, len(grants))
+	if len(grants) == 0 {
+		return out, nil
+	}
+	tenantIDs := make([]string, 0, len(grants))
+	instanceIDs := make([]string, 0, len(grants))
+	seen := make(map[[2]string]struct{}, len(grants))
+	for _, g := range grants {
+		k := [2]string{g.TenantID, g.InstanceID}
+		if _, ok := seen[k]; ok {
+			continue
+		}
+		seen[k] = struct{}{}
+		tenantIDs = append(tenantIDs, g.TenantID)
+		instanceIDs = append(instanceIDs, g.InstanceID)
+	}
+	rows, err := q.ListInstancesAnyStateByTenantAndIDs(ctx, sqlc.ListInstancesAnyStateByTenantAndIDsParams{
+		TenantIds:   tenantIDs,
+		InstanceIds: instanceIDs,
+	})
+	if err != nil {
+		return nil, err
+	}
+	for _, inst := range rows {
+		out[[2]string{inst.TenantID, inst.ID}] = inst
+	}
+	return out, nil
+}
+
+func (s *BreakGlassService) sendMails(ctx context.Context, notices []*pendingNotice) {
+	if len(notices) == 0 || !s.notifier.MailEnabled() {
+		return
+	}
+	filtered := make([]*pendingNotice, 0, len(notices))
+	for _, n := range notices {
+		if n != nil {
+			filtered = append(filtered, n)
+		}
+	}
+	if len(filtered) == 0 {
+		return
+	}
+	if len(filtered) == 1 {
+		s.sendMail(ctx, filtered[0])
+		return
+	}
+	var eg errgroup.Group
+	eg.SetLimit(breakGlassSweepConcurrency)
+	for _, n := range filtered {
+		notice := n
+		eg.Go(func() error {
+			s.sendMail(ctx, notice)
+			return nil
+		})
+	}
+	_ = eg.Wait()
+}
+
 func (s *BreakGlassService) Sweep(ctx context.Context, now time.Time) error {
 	var (
 		ended   []sqlc.BreakGlassGrant
@@ -782,15 +844,17 @@ func (s *BreakGlassService) Sweep(ctx context.Context, now time.Time) error {
 		if ended, err = q.ExpireBreakGlassGrants(ctx, ts(now)); err != nil {
 			return err
 		}
+		instByKey, err := loadInstancesAnyStateMap(ctx, q, ended)
+		if err != nil {
+			return err
+		}
 		for _, g := range ended {
-			inst, err := q.GetInstanceAnyState(ctx, sqlc.GetInstanceAnyStateParams{TenantID: g.TenantID, ID: g.InstanceID})
-			if errors.Is(err, pgx.ErrNoRows) {
+			inst, ok := instByKey[[2]string{g.TenantID, g.InstanceID}]
+			if !ok {
 				if s.logger != nil {
 					s.logger.WarnContext(ctx, "break-glass expired grant references missing instance", "grant_id", g.ID, "instance_id", g.InstanceID)
 				}
 				inst = sqlc.AgentInstance{ID: g.InstanceID, TenantID: g.TenantID, State: string(domain.StatePurged)}
-			} else if err != nil {
-				return err
 			}
 			key, action := "break_glass_expired", "expireBreakGlassGrant"
 			if g.Status == domain.BreakGlassDenied {
@@ -813,37 +877,51 @@ func (s *BreakGlassService) Sweep(ctx context.Context, now time.Time) error {
 	if err != nil {
 		return fmt.Errorf("expire break-glass grants: %w", err)
 	}
-	for _, n := range notices {
-		s.sendMail(ctx, n)
-	}
+	s.sendMails(ctx, notices)
 	qualificationErr := s.sweepActiveQualifications(ctx, now)
-	var pending []sqlc.BreakGlassGrant
-	if err := s.store.WithScope(ctx, store.Scope{Platform: true}, func(q *sqlc.Queries) error {
+	var (
+		pending          []sqlc.BreakGlassGrant
+		pendingInstByKey map[[2]string]sqlc.AgentInstance
+	)
+	if err := s.store.WithScope(ctx, store.Scope{Platform: true, ReadOnly: true}, func(q *sqlc.Queries) error {
 		var err error
 		pending, err = q.ListBreakGlassSessionsToRevoke(ctx)
+		if err != nil || len(pending) == 0 {
+			return err
+		}
+		pendingInstByKey, err = loadInstancesAnyStateMap(ctx, q, pending)
 		return err
 	}); err != nil {
 		return fmt.Errorf("list break-glass sessions to revoke: %w", err)
 	}
-	for _, g := range pending {
-		var inst sqlc.AgentInstance
-		err := s.store.WithScope(ctx, store.Scope{TenantID: g.TenantID}, func(q *sqlc.Queries) error {
-			var qerr error
-			inst, qerr = q.GetInstanceAnyState(ctx, sqlc.GetInstanceAnyStateParams{TenantID: g.TenantID, ID: g.InstanceID})
-			return qerr
-		})
-		if errors.Is(err, pgx.ErrNoRows) {
+	if len(pending) == 1 {
+		g := pending[0]
+		inst, ok := pendingInstByKey[[2]string{g.TenantID, g.InstanceID}]
+		if !ok {
 			if s.logger != nil {
 				s.logger.WarnContext(ctx, "break-glass revoke sessions references missing instance", "grant_id", g.ID, "instance_id", g.InstanceID)
 			}
 			inst = sqlc.AgentInstance{ID: g.InstanceID, TenantID: g.TenantID, State: string(domain.StatePurged)}
-		} else if err != nil {
-			if s.logger != nil {
-				s.logger.WarnContext(ctx, "load instance for break-glass session revocation", "grant_id", g.ID, "instance_id", g.InstanceID, "error", err)
-			}
-			continue
 		}
 		s.revokeSessions(ctx, g, inst)
+	} else if len(pending) > 1 {
+		var eg errgroup.Group
+		eg.SetLimit(breakGlassSweepConcurrency)
+		for _, g := range pending {
+			grant := g
+			inst, ok := pendingInstByKey[[2]string{grant.TenantID, grant.InstanceID}]
+			if !ok {
+				if s.logger != nil {
+					s.logger.WarnContext(ctx, "break-glass revoke sessions references missing instance", "grant_id", grant.ID, "instance_id", grant.InstanceID)
+				}
+				inst = sqlc.AgentInstance{ID: grant.InstanceID, TenantID: grant.TenantID, State: string(domain.StatePurged)}
+			}
+			eg.Go(func() error {
+				s.revokeSessions(ctx, grant, inst)
+				return nil
+			})
+		}
+		_ = eg.Wait()
 	}
 	return qualificationErr
 }
@@ -853,11 +931,11 @@ func (s *BreakGlassService) sweepActiveQualifications(ctx context.Context, now t
 	afterID := ""
 	var firstErr error
 	for {
-		var rows []sqlc.ListActiveBreakGlassGrantsRow
-		if err := s.store.WithScope(ctx, store.Scope{Platform: true}, func(q *sqlc.Queries) error {
+		var rows []sqlc.ListDisqualifiedActiveBreakGlassGrantsRow
+		if err := s.store.WithScope(ctx, store.Scope{Platform: true, ReadOnly: true}, func(q *sqlc.Queries) error {
 			var err error
-			rows, err = q.ListActiveBreakGlassGrants(ctx, sqlc.ListActiveBreakGlassGrantsParams{
-				AfterID: afterID, MaxRows: batchSize,
+			rows, err = q.ListDisqualifiedActiveBreakGlassGrants(ctx, sqlc.ListDisqualifiedActiveBreakGlassGrantsParams{
+				Now: ts(now), AfterID: afterID, MaxRows: batchSize,
 			})
 			return err
 		}); err != nil {
@@ -866,6 +944,7 @@ func (s *BreakGlassService) sweepActiveQualifications(ctx context.Context, now t
 		if len(rows) == 0 {
 			return firstErr
 		}
+		notices := make([]*pendingNotice, 0, len(rows))
 		for _, row := range rows {
 			var notice *pendingNotice
 			err := s.store.WithScope(ctx, store.Scope{TenantID: row.TenantID}, func(q *sqlc.Queries) error {
@@ -927,8 +1006,11 @@ func (s *BreakGlassService) sweepActiveQualifications(ctx context.Context, now t
 				}
 				continue
 			}
-			s.sendMail(ctx, notice)
+			if notice != nil {
+				notices = append(notices, notice)
+			}
 		}
+		s.sendMails(ctx, notices)
 		afterID = rows[len(rows)-1].ID
 		if len(rows) < batchSize {
 			return firstErr

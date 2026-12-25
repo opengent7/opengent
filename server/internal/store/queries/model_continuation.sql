@@ -28,6 +28,11 @@ DELETE FROM model_continuation_bindings t
 WHERE t.tenant_id = sqlc.arg('tenant_id')
   AND t.ctid IN (SELECT sub.ctid FROM model_continuation_bindings sub WHERE sub.tenant_id = sqlc.arg('tenant_id') AND sub.expires_at <= sqlc.arg('before')::timestamptz LIMIT 5000);
 
+-- name: PruneModelContinuationBindingsPlatform :execrows
+-- scope: platform 跨租户分批清理过期续答绑定记录。
+DELETE FROM model_continuation_bindings
+WHERE ctid IN (SELECT sub.ctid FROM model_continuation_bindings sub WHERE sub.expires_at <= sqlc.arg('before')::timestamptz LIMIT 5000);
+
 -- name: CountActiveModelContinuationsByRevision :many
 SELECT revision_id, count(*)::bigint AS active
 FROM model_continuation_bindings

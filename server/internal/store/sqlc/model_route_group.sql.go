@@ -196,6 +196,56 @@ func (q *Queries) CreateModelRouteMember(ctx context.Context, arg CreateModelRou
 	return err
 }
 
+const createModelRouteMembersBatch = `-- name: CreateModelRouteMembersBatch :exec
+INSERT INTO model_route_members (
+    id, tenant_id, route_group_id, provider_id, backend_model, backend_route_ref, protocol,
+    priority, weight, enabled, reasoning_effort
+)
+SELECT
+    unnest($1::text[]),
+    $2,
+    $3,
+    unnest($4::text[]),
+    unnest($5::text[]),
+    unnest($6::text[]),
+    unnest($7::text[]),
+    unnest($8::integer[]),
+    unnest($9::integer[]),
+    unnest($10::boolean[]),
+    unnest($11::text[])
+`
+
+type CreateModelRouteMembersBatchParams struct {
+	Ids              []string
+	TenantID         string
+	RouteGroupID     string
+	ProviderIds      []string
+	BackendModels    []string
+	BackendRouteRefs []string
+	Protocols        []string
+	Priorities       []int32
+	Weights          []int32
+	Enableds         []bool
+	ReasoningEfforts []string
+}
+
+func (q *Queries) CreateModelRouteMembersBatch(ctx context.Context, arg CreateModelRouteMembersBatchParams) error {
+	_, err := q.db.Exec(ctx, createModelRouteMembersBatch,
+		arg.Ids,
+		arg.TenantID,
+		arg.RouteGroupID,
+		arg.ProviderIds,
+		arg.BackendModels,
+		arg.BackendRouteRefs,
+		arg.Protocols,
+		arg.Priorities,
+		arg.Weights,
+		arg.Enableds,
+		arg.ReasoningEfforts,
+	)
+	return err
+}
+
 const createModelRouteRevision = `-- name: CreateModelRouteRevision :one
 INSERT INTO model_route_revisions (id, tenant_id, route_group_id, revision_no, strategy_snapshot, members_snapshot,
                                    published_by, published_at)
@@ -652,6 +702,47 @@ func (q *Queries) ListAllModelRouteGroups(ctx context.Context, tenantID string) 
 	return items, nil
 }
 
+const listAllModelRouteMembers = `-- name: ListAllModelRouteMembers :many
+SELECT id, tenant_id, route_group_id, provider_id, backend_model, backend_route_ref, protocol, priority, weight, constraints, created_at, updated_at, enabled, reasoning_effort FROM model_route_members
+WHERE tenant_id = $1
+ORDER BY route_group_id, priority
+`
+
+func (q *Queries) ListAllModelRouteMembers(ctx context.Context, tenantID string) ([]ModelRouteMember, error) {
+	rows, err := q.db.Query(ctx, listAllModelRouteMembers, tenantID)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []ModelRouteMember{}
+	for rows.Next() {
+		var i ModelRouteMember
+		if err := rows.Scan(
+			&i.ID,
+			&i.TenantID,
+			&i.RouteGroupID,
+			&i.ProviderID,
+			&i.BackendModel,
+			&i.BackendRouteRef,
+			&i.Protocol,
+			&i.Priority,
+			&i.Weight,
+			&i.Constraints,
+			&i.CreatedAt,
+			&i.UpdatedAt,
+			&i.Enabled,
+			&i.ReasoningEffort,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
 const listEnabledCatalogEntriesForAutoGroups = `-- name: ListEnabledCatalogEntriesForAutoGroups :many
 SELECT e.id, e.provider_id, e.backend_model, e.backend_route_ref, e.model_slug, e.display_name, e.protocols,
        p.name AS provider_name, p.provider_kind, p.plugin_key, p.upstream_provider, p.upstream_base_url,
@@ -1016,6 +1107,53 @@ func (q *Queries) ListModelRouteMembers(ctx context.Context, arg ListModelRouteM
 	return items, nil
 }
 
+const listModelRouteMembersByGroups = `-- name: ListModelRouteMembersByGroups :many
+SELECT id, tenant_id, route_group_id, provider_id, backend_model, backend_route_ref, protocol, priority, weight, constraints, created_at, updated_at, enabled, reasoning_effort FROM model_route_members
+WHERE tenant_id = $1
+  AND route_group_id = ANY($2::text[])
+ORDER BY route_group_id, priority
+`
+
+type ListModelRouteMembersByGroupsParams struct {
+	TenantID      string
+	RouteGroupIds []string
+}
+
+func (q *Queries) ListModelRouteMembersByGroups(ctx context.Context, arg ListModelRouteMembersByGroupsParams) ([]ModelRouteMember, error) {
+	rows, err := q.db.Query(ctx, listModelRouteMembersByGroups, arg.TenantID, arg.RouteGroupIds)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []ModelRouteMember{}
+	for rows.Next() {
+		var i ModelRouteMember
+		if err := rows.Scan(
+			&i.ID,
+			&i.TenantID,
+			&i.RouteGroupID,
+			&i.ProviderID,
+			&i.BackendModel,
+			&i.BackendRouteRef,
+			&i.Protocol,
+			&i.Priority,
+			&i.Weight,
+			&i.Constraints,
+			&i.CreatedAt,
+			&i.UpdatedAt,
+			&i.Enabled,
+			&i.ReasoningEffort,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
 const listModelRouteProviders = `-- name: ListModelRouteProviders :many
 SELECT p.id, p.name, p.plugin_key, p.provider_kind, p.conversion, p.upstream_provider, p.upstream_base_url, p.upstream_config,
        p.base_api, p.chat_base_url, p.responses_base_url, p.anthropic_base_url, p.gemini_base_url, p.models_url, p.auth_header, p.fetch_models,
@@ -1137,6 +1275,48 @@ func (q *Queries) ListModelRouteRevisions(ctx context.Context, arg ListModelRout
 		arg.BeforeRevisionNo,
 		arg.PageLimit,
 	)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []ModelRouteRevision{}
+	for rows.Next() {
+		var i ModelRouteRevision
+		if err := rows.Scan(
+			&i.ID,
+			&i.TenantID,
+			&i.RouteGroupID,
+			&i.RevisionNo,
+			&i.StrategySnapshot,
+			&i.MembersSnapshot,
+			&i.PublishedBy,
+			&i.PublishedAt,
+			&i.CreatedAt,
+			&i.UpdatedAt,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
+const listModelRouteRevisionsByIDs = `-- name: ListModelRouteRevisionsByIDs :many
+SELECT id, tenant_id, route_group_id, revision_no, strategy_snapshot, members_snapshot, published_by, published_at, created_at, updated_at FROM model_route_revisions
+WHERE tenant_id = $1
+  AND id = ANY($2::text[])
+`
+
+type ListModelRouteRevisionsByIDsParams struct {
+	TenantID string
+	Ids      []string
+}
+
+func (q *Queries) ListModelRouteRevisionsByIDs(ctx context.Context, arg ListModelRouteRevisionsByIDsParams) ([]ModelRouteRevision, error) {
+	rows, err := q.db.Query(ctx, listModelRouteRevisionsByIDs, arg.TenantID, arg.Ids)
 	if err != nil {
 		return nil, err
 	}

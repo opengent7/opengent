@@ -280,37 +280,61 @@ func (s *RuntimeRolloutService) notifyFailedAutoBuilds(ctx context.Context, now 
 	}); err != nil {
 		return fmt.Errorf("list failed automatic image builds: %w", err)
 	}
+	if len(rows) == 0 {
+		return nil
+	}
+	tenantOrder := make([]string, 0, len(rows))
+	byTenant := make(map[string][]sqlc.ListUnnotifiedFailedAutoBuildsRow, len(rows))
 	for _, b := range rows {
-		err := s.store.WithScope(ctx, store.Scope{TenantID: b.TenantID}, func(q *sqlc.Queries) error {
-			n, err := q.MarkImageBuildFailureNotified(ctx, sqlc.MarkImageBuildFailureNotifiedParams{TenantID: b.TenantID, ID: b.ID})
-			if err != nil || n == 0 || s.notifier == nil {
-				return err
-			}
-			admins, err := q.ListTenantAdminContacts(ctx, b.TenantID)
-			if err != nil {
-				return err
-			}
-			ref, err := json.Marshal(map[string]any{"build_id": b.ID, "custom_image_id": b.CustomImageID, "runtime_version_id": b.RuntimeVersionID, "error_code": b.ErrorCode})
-			if err != nil {
-				return err
-			}
-			for _, a := range admins {
-				title, body, err := s.notifier.Render("custom_image_build_failed", i18n.Resolve(a.Locale.String),
-					map[string]any{"Image": b.ImageName, "Revision": b.Revision, "Version": b.RuntimeVersion})
+		if _, exists := byTenant[b.TenantID]; !exists {
+			tenantOrder = append(tenantOrder, b.TenantID)
+		}
+		byTenant[b.TenantID] = append(byTenant[b.TenantID], b)
+	}
+	for _, tenantID := range tenantOrder {
+		builds := byTenant[tenantID]
+		err := s.store.WithScope(ctx, store.Scope{TenantID: tenantID}, func(q *sqlc.Queries) error {
+			var (
+				admins       []sqlc.ListTenantAdminContactsRow
+				adminsLoaded bool
+			)
+			for _, b := range builds {
+				n, err := q.MarkImageBuildFailureNotified(ctx, sqlc.MarkImageBuildFailureNotifiedParams{TenantID: b.TenantID, ID: b.ID})
 				if err != nil {
-					return err
+					return fmt.Errorf("notify failed image build %s: %w", b.ID, err)
 				}
-				if err := q.CreateNotification(ctx, sqlc.CreateNotificationParams{
-					ID: ids.New(ids.Notification), UserID: a.ID, TenantID: text(b.TenantID), Type: "custom_image.build_failed",
-					Title: title, Body: body, Data: ref, CreatedAt: ts(now),
-				}); err != nil {
-					return err
+				if n == 0 || s.notifier == nil {
+					continue
+				}
+				if !adminsLoaded {
+					admins, err = q.ListTenantAdminContacts(ctx, tenantID)
+					if err != nil {
+						return fmt.Errorf("notify failed image build %s: %w", b.ID, err)
+					}
+					adminsLoaded = true
+				}
+				ref, err := json.Marshal(map[string]any{"build_id": b.ID, "custom_image_id": b.CustomImageID, "runtime_version_id": b.RuntimeVersionID, "error_code": b.ErrorCode})
+				if err != nil {
+					return fmt.Errorf("notify failed image build %s: %w", b.ID, err)
+				}
+				for _, a := range admins {
+					title, body, err := s.notifier.Render("custom_image_build_failed", i18n.Resolve(a.Locale.String),
+						map[string]any{"Image": b.ImageName, "Revision": b.Revision, "Version": b.RuntimeVersion})
+					if err != nil {
+						return fmt.Errorf("notify failed image build %s: %w", b.ID, err)
+					}
+					if err := q.CreateNotification(ctx, sqlc.CreateNotificationParams{
+						ID: ids.New(ids.Notification), UserID: a.ID, TenantID: text(b.TenantID), Type: "custom_image.build_failed",
+						Title: title, Body: body, Data: ref, CreatedAt: ts(now),
+					}); err != nil {
+						return fmt.Errorf("notify failed image build %s: %w", b.ID, err)
+					}
 				}
 			}
 			return nil
 		})
 		if err != nil {
-			return fmt.Errorf("notify failed image build %s: %w", b.ID, err)
+			return err
 		}
 	}
 	return nil

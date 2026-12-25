@@ -230,6 +230,7 @@ func (s *T3PolicyService) UpdatePlatformPolicy(ctx context.Context, in UpdatePla
 			if err != nil {
 				return err
 			}
+			var platCache *t3PolicyPlatformCache
 			for _, tid := range tenantIDs {
 				tenantRaw, err := q.LockTenantT3Policy(ctx, tid)
 				if err != nil {
@@ -248,7 +249,10 @@ func (s *T3PolicyService) UpdatePlatformPolicy(ctx context.Context, in UpdatePla
 				if prevEff.Equal(nextEff) && !removeInheritedLink {
 					continue
 				}
-				if err := s.reconcileTenantPolicyDigests(ctx, q, tx, tid, prevEff, nextEff); err != nil {
+				if platCache == nil {
+					platCache = &t3PolicyPlatformCache{}
+				}
+				if err := s.reconcileTenantPolicyDigestsWithCache(ctx, q, tx, tid, prevEff, nextEff, platCache); err != nil {
 					return err
 				}
 			}
@@ -860,6 +864,10 @@ func mapT3PolicyError(err error, platform bool) error {
 }
 
 func (s *T3PolicyService) reconcileTenantPolicyDigests(ctx context.Context, q *sqlc.Queries, tx pgx.Tx, tenantID string, previous, effective domain.EffectiveT3Policy) error {
+	return s.reconcileTenantPolicyDigestsWithCache(ctx, q, tx, tenantID, previous, effective, nil)
+}
+
+func (s *T3PolicyService) reconcileTenantPolicyDigestsWithCache(ctx context.Context, q *sqlc.Queries, tx pgx.Tx, tenantID string, previous, effective domain.EffectiveT3Policy, platCache *t3PolicyPlatformCache) error {
 	block := !previous.Runnable || !effective.Runnable || !slices.Contains(previous.Clients, domain.T3PolicyClientRemote) || !slices.Contains(effective.Clients, domain.T3PolicyClientRemote)
 	if _, err := q.AdvanceTenantPolicyGeneration(ctx, sqlc.AdvanceTenantPolicyGenerationParams{TenantID: tenantID, BlockRemote: block}); err != nil {
 		return err
@@ -878,32 +886,61 @@ func (s *T3PolicyService) reconcileTenantPolicyDigests(ctx context.Context, q *s
 	if err != nil {
 		return err
 	}
+	if len(rows) == 0 {
+		return nil
+	}
+	policyJSON, err := json.Marshal(effective)
+	if err != nil {
+		return err
+	}
+	if platCache == nil {
+		platCache = &t3PolicyPlatformCache{}
+	}
+	tenantCache, err := newT3PolicyTenantCache(ctx, q, tenantID, rows, platCache)
+	if err != nil {
+		return err
+	}
+	var (
+		clearIDs     []string
+		clearDesired []string
+		clearApplied []string
+		markIDs      []string
+		markDesired  []string
+	)
 	for _, inst := range rows {
-		projected, err := s.projectInstancePolicy(ctx, q, inst, effective, nil)
+		projected, err := s.projectInstancePolicyCached(ctx, q, inst, effective, policyJSON, tenantCache)
 		if err != nil {
 			return err
 		}
 		desiredDigest := projected.ManagedPolicyDigest()
 		if !inst.PolicyRemotePending && inst.AppliedManagedPolicyDigest != "" && desiredDigest == inst.AppliedManagedPolicyDigest {
-			if _, err := q.SetInstanceManagedPolicyState(ctx, sqlc.SetInstanceManagedPolicyStateParams{
-				TenantID:             inst.TenantID,
-				ID:                   inst.ID,
-				DesiredDigest:        desiredDigest,
-				AppliedDigest:        inst.AppliedManagedPolicyDigest,
-				ClearRestartRequired: true,
-			}); err != nil {
-				return err
-			}
+			clearIDs = append(clearIDs, inst.ID)
+			clearDesired = append(clearDesired, desiredDigest)
+			clearApplied = append(clearApplied, inst.AppliedManagedPolicyDigest)
 			continue
 		}
 		if desiredDigest != inst.DesiredManagedPolicyDigest || !inst.PolicyRestartRequiredAt.Valid {
-			if _, err := q.MarkInstancePolicyRestartRequired(ctx, sqlc.MarkInstancePolicyRestartRequiredParams{
-				TenantID:      inst.TenantID,
-				ID:            inst.ID,
-				DesiredDigest: desiredDigest,
-			}); err != nil {
-				return err
-			}
+			markIDs = append(markIDs, inst.ID)
+			markDesired = append(markDesired, desiredDigest)
+		}
+	}
+	if len(clearIDs) > 0 {
+		if err := q.BatchSetInstanceManagedPolicyStateClearRestart(ctx, sqlc.BatchSetInstanceManagedPolicyStateClearRestartParams{
+			TenantID:       tenantID,
+			Ids:            clearIDs,
+			DesiredDigests: clearDesired,
+			AppliedDigests: clearApplied,
+		}); err != nil {
+			return err
+		}
+	}
+	if len(markIDs) > 0 {
+		if err := q.BatchMarkInstancePolicyRestartRequired(ctx, sqlc.BatchMarkInstancePolicyRestartRequiredParams{
+			TenantID:       tenantID,
+			Ids:            markIDs,
+			DesiredDigests: markDesired,
+		}); err != nil {
+			return err
 		}
 	}
 	return nil
@@ -913,15 +950,103 @@ func mcpNeedsProjection(agents, disabledTools []string) bool {
 	return len(agents) > 0 || len(disabledTools) > 0
 }
 
+func instanceMCPCapabilities(ctx context.Context, q *sqlc.Queries, inst sqlc.AgentInstance) ([]InstanceCapability, []sqlc.McpServer, error) {
+	mcps, err := q.ListMcpServers(ctx, inst.TenantID)
+	if err != nil || len(mcps) == 0 {
+		return nil, mcps, err
+	}
+	assignRows, err := q.ListMCPCapabilityAssignments(ctx, sqlc.ListMCPCapabilityAssignmentsParams{
+		TenantID:  inst.TenantID,
+		ProjectID: inst.ProjectID,
+	})
+	if err != nil {
+		return nil, nil, err
+	}
+	modes := capModes{}
+	for _, r := range assignRows {
+		m := modes[capKey(r.CapabilityType, r.CapabilityID)]
+		switch r.ProjectID {
+		case "":
+			m.Tenant = r.Mode
+		case inst.ProjectID:
+			m.Project = r.Mode
+		}
+		modes[capKey(r.CapabilityType, r.CapabilityID)] = m
+	}
+	overrides, err := q.ListInstanceMCPCapabilityOverrides(ctx, sqlc.ListInstanceMCPCapabilityOverridesParams{
+		TenantID:   inst.TenantID,
+		InstanceID: inst.ID,
+	})
+	if err != nil {
+		return nil, nil, err
+	}
+	member := make(map[string]bool, len(overrides))
+	for _, o := range overrides {
+		member[capKey(o.CapabilityType, o.CapabilityID)] = o.Enabled
+	}
+	return resolveMCPCapabilities(mcps, inst.ProjectID, modes, member), mcps, nil
+}
+
+func resolveMCPCapabilities(mcps []sqlc.McpServer, projectID string, modes capModes, member map[string]bool) []InstanceCapability {
+	out := make([]InstanceCapability, 0, len(mcps))
+	for _, r := range mcps {
+		entry := domain.CapabilityEntry{
+			Type:      domain.CapabilityMCP,
+			Scope:     r.Scope,
+			ProjectID: r.ProjectID,
+			Status:    r.Status,
+			Published: true,
+		}
+		key := capKey(domain.CapabilityMCP, r.ID)
+		m := modes[key]
+		if !domain.InstanceVisible(entry, projectID, m) {
+			continue
+		}
+		var setting *bool
+		if v, ok := member[key]; ok {
+			setting = &v
+		}
+		out = append(out, InstanceCapability{
+			Type:      domain.CapabilityMCP,
+			ID:        r.ID,
+			Name:      r.Name,
+			Source:    entry.Scope,
+			Mode:      domain.EffectiveMode(entry, projectID, m),
+			Enabled:   domain.InstanceEnabled(entry, projectID, m, setting),
+			MemberSet: setting != nil,
+			Version:   r.ConfigVersion,
+		})
+	}
+	return out
+}
+
 func projectPolicyMCPs(ctx context.Context, q *sqlc.Queries, inst sqlc.AgentInstance, blockHighRiskStdio, gateway bool, caps *runtimeagent.Capabilities) error {
-	items, err := instanceCapabilities(ctx, q, inst)
+	items, mcps, err := instanceMCPCapabilities(ctx, q, inst)
 	if err != nil {
 		return err
 	}
-	return projectSelectedMCPs(ctx, q, inst, items, blockHighRiskStdio, gateway, caps, nil)
+	return projectSelectedMCPsWithRows(ctx, inst, items, mcps, blockHighRiskStdio, gateway, caps, nil)
 }
 
 func projectSelectedMCPs(ctx context.Context, q *sqlc.Queries, inst sqlc.AgentInstance, items []InstanceCapability, blockHighRiskStdio, gateway bool, caps *runtimeagent.Capabilities, deliver *delivery) error {
+	hasMCP := false
+	for _, it := range items {
+		if it.Type == domain.CapabilityMCP {
+			hasMCP = true
+			break
+		}
+	}
+	if !hasMCP {
+		return nil
+	}
+	rows, err := q.ListMcpServers(ctx, inst.TenantID)
+	if err != nil {
+		return err
+	}
+	return projectSelectedMCPsWithRows(ctx, inst, items, rows, blockHighRiskStdio, gateway, caps, deliver)
+}
+
+func projectSelectedMCPsWithRows(ctx context.Context, inst sqlc.AgentInstance, items []InstanceCapability, rows []sqlc.McpServer, blockHighRiskStdio, gateway bool, caps *runtimeagent.Capabilities, deliver *delivery) error {
 	visibleMCPs := map[string]InstanceCapability{}
 	for _, it := range items {
 		if it.Type == domain.CapabilityMCP {
@@ -930,10 +1055,6 @@ func projectSelectedMCPs(ctx context.Context, q *sqlc.Queries, inst sqlc.AgentIn
 	}
 	if len(visibleMCPs) == 0 {
 		return nil
-	}
-	rows, err := q.ListMcpServers(ctx, inst.TenantID)
-	if err != nil {
-		return err
 	}
 	winners := winningCapabilityIDs(items, domain.CapabilityMCP)
 	for _, r := range rows {

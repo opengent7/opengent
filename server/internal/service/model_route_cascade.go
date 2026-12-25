@@ -317,10 +317,30 @@ func rewriteRouteGroupsTx(
 		return nil, nil
 	}
 
+	allMemberRows, err := q.ListAllModelRouteMembers(ctx, tenantID)
+	if err != nil {
+		return nil, err
+	}
+	membersByGroup := groupRouteMembersByGroupID(allMemberRows)
+	pubRevs, err := q.ListPublishedModelRouteRevisions(ctx, tenantID)
+	if err != nil {
+		return nil, err
+	}
+	pubRevByGroup := make(map[string]sqlc.ModelRouteRevision, len(pubRevs))
+	for _, r := range pubRevs {
+		pubRevByGroup[r.RouteGroupID] = r
+	}
+
 	var candidateIDs []string
 	anyAuto := false
 	for _, g := range groups {
-		affected, err := routeGroupAffected(ctx, q, tenantID, g, matchMember, matchDecision)
+		var pubRev *sqlc.ModelRouteRevision
+		if g.Status == domain.RouteGroupPublished && g.PublishedRevisionID.Valid {
+			if r, ok := pubRevByGroup[g.ID]; ok && r.ID == g.PublishedRevisionID.String {
+				pubRev = &r
+			}
+		}
+		affected, err := routeGroupAffectedPreloaded(g, membersByGroup[g.ID], pubRev, matchMember, matchDecision)
 		if err != nil {
 			return nil, err
 		}
@@ -389,14 +409,8 @@ func rewriteRouteGroupsTx(
 			if err := q.DeleteModelRouteMembers(ctx, sqlc.DeleteModelRouteMembersParams{TenantID: tenantID, RouteGroupID: cur.ID}); err != nil {
 				return nil, err
 			}
-			for _, m := range rw.Members {
-				if err := q.CreateModelRouteMember(ctx, sqlc.CreateModelRouteMemberParams{
-					ID: m.ID, TenantID: tenantID, RouteGroupID: cur.ID, ProviderID: m.ProviderID,
-					BackendModel: m.BackendModel, BackendRouteRef: m.BackendRouteRef, Protocol: m.Protocol,
-					Priority: m.Priority, Weight: m.Weight, Enabled: m.IsEnabled(), ReasoningEffort: m.ReasoningEffort,
-				}); err != nil {
-					return nil, err
-				}
+			if err := insertModelRouteMembersBatch(ctx, q, tenantID, cur.ID, rw.Members); err != nil {
+				return nil, err
 			}
 		}
 

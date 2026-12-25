@@ -515,6 +515,18 @@ SELECT id, tenant_id, node_settings_hash FROM target_nodes WHERE last_heartbeat_
 -- name: SetNodeSettingsHash :exec
 UPDATE target_nodes SET node_settings_hash = $3 WHERE tenant_id = $1 AND id = $2;
 
+-- name: BatchSetNodeSettingsHash :exec
+-- scope: platform 批量回写已成功下发节点配置的节点哈希。
+WITH req AS (
+    SELECT
+        unnest(sqlc.arg('tenant_ids')::text[]) AS tenant_id,
+        unnest(sqlc.arg('ids')::text[]) AS id
+)
+UPDATE target_nodes n
+SET node_settings_hash = sqlc.arg('node_settings_hash')
+FROM req
+WHERE n.tenant_id = req.tenant_id AND n.id = req.id;
+
 -- name: ListTargetNodesByTargets :many
 SELECT * FROM target_nodes
 WHERE tenant_id = sqlc.arg('tenant_id') AND target_id = ANY(sqlc.arg('target_ids')::text[])

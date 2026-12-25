@@ -449,8 +449,13 @@ func TestSnapshotServiceCollectInstancePacks(t *testing.T) {
 		objs := &fakeSnapshotObjects{}
 		var deletedPackIDs []string
 		q := newMockDB(func(query string, args ...any) (pgconn.CommandTag, error) {
-			if strings.Contains(query, "-- name: DeleteSnapshotPack ") {
+			switch {
+			case strings.Contains(query, "-- name: DeleteSnapshotPack "):
 				deletedPackIDs = append(deletedPackIDs, args[1].(string))
+				return pgconn.NewCommandTag("DELETE 1"), nil
+			case strings.Contains(query, "-- name: DeleteSnapshotPacksBatch "):
+				ids := args[1].([]string)
+				deletedPackIDs = append(deletedPackIDs, ids...)
 				return pgconn.NewCommandTag("DELETE 1"), nil
 			}
 			t.Fatalf("unexpected Exec: %s", query)
@@ -472,7 +477,7 @@ func TestSnapshotServiceCollectInstancePacks(t *testing.T) {
 		objs := &fakeSnapshotObjects{delErr: errors.New("s3 503")}
 		dbDeleted := false
 		q := newMockDB(func(query string, _ ...any) (pgconn.CommandTag, error) {
-			if strings.Contains(query, "-- name: DeleteSnapshotPack ") {
+			if strings.Contains(query, "-- name: DeleteSnapshotPack ") || strings.Contains(query, "-- name: DeleteSnapshotPacksBatch ") {
 				dbDeleted = true
 			}
 			return pgconn.CommandTag{}, nil
