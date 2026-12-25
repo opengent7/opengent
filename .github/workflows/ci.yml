@@ -177,7 +177,8 @@ jobs:
           working-directory: sdk/go
           args: --config ../../server/.golangci.yml --timeout=15m
 
-  # Go 单元 + 集成测试（-tags=integration 是单元测试的超集，不再单独跑一遍 go test ./...），按实测耗时均衡分到 6 台 runner（server/test 约 25 分钟）。
+  # Go 单元 + 集成测试（-tags=integration 是单元测试的超集，不再单独跑一遍 go test ./...），
+  # 将 server/test 与 server/internal/service 按测试函数粒度与其余包一起 LPT 均衡分到 12 台 runner。
   go-test:
     needs: changes
     if: needs.changes.outputs.go == 'true'
@@ -185,7 +186,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        shard: [0, 1, 2, 3, 4, 5]
+        shard: [0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11]
     steps:
       - uses: actions/checkout@v7
       - uses: actions/setup-go@v7
@@ -194,8 +195,8 @@ jobs:
           cache-dependency-path: |
             server/go.sum
             sdk/go/go.sum
-      - name: tests (shard ${{ matrix.shard }} of 6)
-        run: scripts/ci/go-test-shard.sh 6 ${{ matrix.shard }}
+      - name: tests (shard ${{ matrix.shard }} of 12)
+        run: scripts/ci/go-test-shard.sh 12 ${{ matrix.shard }}
 
   # 竞态检测只跑单元测试：按实测 -race 包耗时 LPT 均分到 4 台 runner；当 factory-check 同轮已跑 factoryctl -race 时自动去重。
   # 隧道、Gateway 与中继是并发密集的代码；Fuzz 目标的种子语料也随单元测试运行。缓存键多带一个文件，不与 go-test 的非 -race 缓存互相覆盖。
