@@ -93,9 +93,11 @@ function applyLocaleSideEffects(lng: string) {
     if (cached) {
       applyZodConfig(cached);
     } else {
-      void loadZodLocale(lng).then((cfg) => {
-        if (i18n.language === lng) applyZodConfig(cfg);
-      });
+      void loadZodLocale(lng)
+        .then((cfg) => {
+          if (i18n.language === lng) applyZodConfig(cfg);
+        })
+        .catch(() => undefined);
     }
   }
   if (typeof document !== "undefined") document.documentElement.lang = lng;
@@ -283,10 +285,12 @@ export async function initI18n(
     : ["common"],
 ) {
   const bootNs = Array.from(new Set<Namespace>(["common", ...namespaces]));
-  const entries = await Promise.all(
-    bootNs.map(async (ns) => [ns, await fetchNamespaceMessages(locale, ns)] as const),
-  );
+  const [entries, zodCfg] = await Promise.all([
+    Promise.all(bootNs.map(async (ns) => [ns, await fetchNamespaceMessages(locale, ns)] as const)),
+    loadZodLocale(locale).catch(() => undefined),
+  ]);
   const initialResources: Record<string, Record<string, unknown>> = Object.fromEntries(entries);
+  if (zodCfg) applyZodConfig(zodCfg);
   applyLocaleSideEffects(locale);
   i18n.off("languageChanged", applyLocaleSideEffects);
   i18n.on("languageChanged", applyLocaleSideEffects);

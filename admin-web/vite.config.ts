@@ -275,7 +275,7 @@ export default defineConfig({
               group: [
                 "lucide-react",
                 "@tabler/icons-react",
-                "@tabler/icons-react/*",
+                "@tabler/icons-react/**",
                 "antd",
                 "@mui/*",
                 "element-plus",

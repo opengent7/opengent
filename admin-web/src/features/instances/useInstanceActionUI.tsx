@@ -1,9 +1,10 @@
 import type { components } from "@opengent/sdk";
 import { useQuery } from "@tanstack/react-query";
-import { lazy, Suspense, useState } from "react";
+import { useState } from "react";
 import { useTranslation } from "react-i18next";
 
 import { ConfirmDialog } from "~/components/ConfirmDialog";
+import { LazyDialogBoundary } from "~/components/LazyDialogBoundary";
 import { Badge } from "~/components/ui/badge";
 import { Button } from "~/components/ui/button";
 import {
@@ -28,21 +29,18 @@ import type { InstanceAction } from "~/features/instances/actions";
 import { type RunOptions, useInstanceAction } from "~/features/instances/useInstanceAction";
 import { targetsQuery } from "~/features/machines/api";
 
-const LazyArchiveInstanceDialog = lazy(() =>
+const loadArchiveInstanceDialog = () =>
   import("~/features/instances/components/ArchiveInstanceDialog").then((m) => ({
     default: m.ArchiveInstanceDialog,
-  })),
-);
-const LazyTransferInstanceDialog = lazy(() =>
+  }));
+const loadTransferInstanceDialog = () =>
   import("~/features/instances/components/TransferInstanceDialog").then((m) => ({
     default: m.TransferInstanceDialog,
-  })),
-);
-const LazyUpgradeInstanceDialog = lazy(() =>
+  }));
+const loadUpgradeInstanceDialog = () =>
   import("~/features/instances/components/UpgradeInstanceDialog").then((m) => ({
     default: m.UpgradeInstanceDialog,
-  })),
-);
+  }));
 
 type Instance = components["schemas"]["Instance"];
 
@@ -212,40 +210,47 @@ export function useInstanceActionUI(tenant: string, tenantId = tenant) {
   } else if (pending?.action === "upgrade") {
     const { inst } = pending;
     dialog = (
-      <Suspense fallback={null}>
-        <LazyUpgradeInstanceDialog
-          tenant={tenant}
-          tenantId={tenantId}
-          instance={inst}
-          onClose={close}
-          onConfirm={(choice) => run("upgrade", inst, choice)}
-        />
-      </Suspense>
+      <LazyDialogBoundary
+        key={`upgrade:${inst.id}`}
+        load={loadUpgradeInstanceDialog}
+        onClose={close}
+        componentProps={{
+          tenant,
+          tenantId,
+          instance: inst,
+          onClose: close,
+          onConfirm: (choice) => run("upgrade", inst, choice),
+        }}
+      />
     );
   } else if (pending?.action === "archive") {
     const { inst } = pending;
     dialog = (
-      <Suspense fallback={null}>
-        <LazyArchiveInstanceDialog
-          key={inst.id}
-          name={inst.name}
-          onClose={close}
-          onConfirm={(reason) => run("archive", inst, { reason })}
-        />
-      </Suspense>
+      <LazyDialogBoundary
+        key={`archive:${inst.id}`}
+        load={loadArchiveInstanceDialog}
+        onClose={close}
+        componentProps={{
+          name: inst.name,
+          onClose: close,
+          onConfirm: (reason) => run("archive", inst, { reason }),
+        }}
+      />
     );
   } else if (pending?.action === "transfer") {
     const { inst } = pending;
     dialog = (
-      <Suspense fallback={null}>
-        <LazyTransferInstanceDialog
-          key={inst.id}
-          tenant={tenant}
-          instance={inst}
-          onClose={close}
-          onConfirm={(ownerId) => run("transfer", inst, { ownerId })}
-        />
-      </Suspense>
+      <LazyDialogBoundary
+        key={`transfer:${inst.id}`}
+        load={loadTransferInstanceDialog}
+        onClose={close}
+        componentProps={{
+          tenant,
+          instance: inst,
+          onClose: close,
+          onConfirm: (ownerId) => run("transfer", inst, { ownerId }),
+        }}
+      />
     );
   } else if (pending) {
     const c = CONFIRM[pending.action]!;

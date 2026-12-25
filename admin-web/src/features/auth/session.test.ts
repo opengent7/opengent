@@ -33,6 +33,7 @@ import { createSessionChangedHandler, createSessionExpiredHandler } from "~/App"
 import { meQuery } from "~/features/auth/api";
 import {
   clearLocallyLoggedOut,
+  bumpLoginGen,
   consumeUnconfirmedPreviousLogoutNotice,
   isLocallyLoggedOut,
   markLocallyLoggedOut,
@@ -40,6 +41,7 @@ import {
   readSSOInitiatorNonce,
 } from "~/features/auth/crossTab";
 import {
+  advanceSessionEpoch,
   completeOIDCLogin,
   getOIDCVerificationInfo,
   getSessionEpoch,
@@ -730,19 +732,33 @@ describe("boot session priming", () => {
 
   it.each([
     ["/admin/login", "", true],
+    ["/admin/login/", "", true],
+    ["/admin/LOGIN/", "", true],
     ["/admin/login", "?redirect=%2Ft%2Facme", true],
     ["/admin/login", "?sso_tenant=acme", false],
+    ["/admin/LOGIN", "?sso_tenant=a", false],
+    ["/admin/LOGIN/", "?sso_tenant=a", false],
     ["/admin/t/acme", "", true],
+    ["/admin/t/acme/", "", true],
     ["/admin/", "", true],
+    ["/admin///", "", true],
     ["/admin/native-login", "?code_challenge=abc", true],
     ["/admin/break-glass/bg_1", "?tenant=acme", true],
     ["/admin/change-password", "", true],
     ["/admin/no-access", "", true],
     ["/admin/sso/complete", "?code=123", false],
+    ["/admin/SSO/complete", "?code=123", false],
+    ["/admin/SSO/complete/", "?code=123", false],
     ["/admin/sso/verify", "?token=abc", false],
+    ["/ADMIN/SSO/verify/", "?token=abc", false],
     ["/admin/signup", "", false],
+    ["/admin/SIGNUP", "", false],
+    ["/admin/SIGNUP/", "", false],
     ["/admin/signup/verify", "?token=abc", false],
+    ["/admin/SIGNUP/verify///", "?token=abc", false],
     ["/admin/invite", "?token=abc", false],
+    ["/admin/INVITE", "?token=abc", false],
+    ["/admin/INVITE/", "?token=abc", false],
   ])("shouldPrimeBootSession(%s, %s) -> %s", (pathname, search, expected) => {
     expect(shouldPrimeBootSession(pathname, search)).toBe(expected);
   });
@@ -750,8 +766,6 @@ describe("boot session priming", () => {
   it("dedupes an early 401 boot refresh once and allows subsequent restores", async () => {
     mocks.refreshToken.mockRejectedValueOnce(new OpenGentApiError(401, "UNAUTHENTICATED", "no"));
     primeBootSession();
-    await Promise.resolve();
-    await Promise.resolve();
     await new Promise((r) => setTimeout(r, 0));
 
     expect(mocks.refreshToken).toHaveBeenCalledTimes(1);
@@ -760,6 +774,112 @@ describe("boot session priming", () => {
 
     mocks.refreshToken.mockResolvedValueOnce({
       access_token: "fresh_token",
+      must_change_password: false,
+    });
+    await expect(restoreSession()).resolves.toBe(true);
+    expect(mocks.refreshToken).toHaveBeenCalledTimes(2);
+  });
+
+  it("invalidates a settled 401 boot result when cross-tab loginGen or session/SDK epochs advance", async () => {
+    mocks.refreshToken.mockRejectedValueOnce(new OpenGentApiError(401, "UNAUTHENTICATED", "no"));
+    primeBootSession();
+    await new Promise((r) => setTimeout(r, 0));
+    expect(mocks.refreshToken).toHaveBeenCalledTimes(1);
+
+    bumpLoginGen();
+    mocks.refreshToken.mockResolvedValueOnce({
+      access_token: "cross_tab_token",
+      must_change_password: false,
+    });
+    await expect(restoreSession()).resolves.toBe(true);
+    expect(mocks.refreshToken).toHaveBeenCalledTimes(2);
+
+    const { api } = await import("~/api/client");
+    (api.session as { accessToken?: string }).accessToken = undefined;
+    mocks.refreshToken.mockRejectedValueOnce(new OpenGentApiError(401, "UNAUTHENTICATED", "no"));
+    primeBootSession();
+    await new Promise((r) => setTimeout(r, 0));
+    expect(mocks.refreshToken).toHaveBeenCalledTimes(3);
+
+    advanceSessionEpoch();
+    mocks.refreshToken.mockResolvedValueOnce({
+      access_token: "post_epoch_token",
+      must_change_password: false,
+    });
+    await expect(restoreSession()).resolves.toBe(true);
+    expect(mocks.refreshToken).toHaveBeenCalledTimes(4);
+
+    (api.session as { accessToken?: string; currentEpoch?: number }).accessToken = undefined;
+    (api.session as { currentEpoch?: number }).currentEpoch = 10;
+    try {
+      mocks.refreshToken.mockRejectedValueOnce(new OpenGentApiError(401, "UNAUTHENTICATED", "no"));
+      primeBootSession();
+      await new Promise((r) => setTimeout(r, 0));
+      expect(mocks.refreshToken).toHaveBeenCalledTimes(5);
+
+      (api.session as { currentEpoch?: number }).currentEpoch = 11;
+      mocks.refreshToken.mockResolvedValueOnce({
+        access_token: "post_sdk_epoch_token",
+        must_change_password: false,
+      });
+      await expect(restoreSession()).resolves.toBe(true);
+      expect(mocks.refreshToken).toHaveBeenCalledTimes(6);
+    } finally {
+      delete (api.session as { currentEpoch?: number }).currentEpoch;
+    }
+  });
+
+  it("does not stamp an outdated in-flight 401 completion after cross-tab loginGen bumps", async () => {
+    let rejectRefresh!: (err: unknown) => void;
+    mocks.refreshToken.mockImplementationOnce(
+      () =>
+        new Promise((_resolve, reject) => {
+          rejectRefresh = reject;
+        }),
+    );
+
+    primeBootSession();
+    await new Promise((r) => setTimeout(r, 0));
+    bumpLoginGen();
+    rejectRefresh(new OpenGentApiError(401, "UNAUTHENTICATED", "stale"));
+    await new Promise((r) => setTimeout(r, 0));
+
+    mocks.refreshToken.mockResolvedValueOnce({
+      access_token: "new_gen_token",
+      must_change_password: false,
+    });
+    await expect(restoreSession()).resolves.toBe(true);
+    expect(mocks.refreshToken).toHaveBeenCalledTimes(2);
+  });
+
+  it("preserves an early 500 boot error once and retries cleanly on the next restoreSession", async () => {
+    const serverErr = new OpenGentApiError(500, "INTERNAL", "db down");
+    mocks.refreshToken.mockRejectedValueOnce(serverErr);
+
+    primeBootSession();
+    await new Promise((r) => setTimeout(r, 0));
+    expect(mocks.refreshToken).toHaveBeenCalledTimes(1);
+
+    await expect(restoreSession()).rejects.toBe(serverErr);
+    expect(mocks.refreshToken).toHaveBeenCalledTimes(1);
+
+    mocks.refreshToken.mockResolvedValueOnce({
+      access_token: "recovered_token",
+      must_change_password: false,
+    });
+    await expect(restoreSession()).resolves.toBe(true);
+    expect(mocks.refreshToken).toHaveBeenCalledTimes(2);
+  });
+
+  it("discards a settled 500 boot error when cross-tab loginGen advances before consumption", async () => {
+    mocks.refreshToken.mockRejectedValueOnce(new OpenGentApiError(500, "INTERNAL", "db down"));
+    primeBootSession();
+    await new Promise((r) => setTimeout(r, 0));
+    expect(mocks.refreshToken).toHaveBeenCalledTimes(1);
+
+    bumpLoginGen();
+    mocks.refreshToken.mockResolvedValueOnce({
+      access_token: "fresh_after_err",
       must_change_password: false,
     });
     await expect(restoreSession()).resolves.toBe(true);

@@ -1,8 +1,8 @@
 import { createFileRoute, useNavigate } from "@tanstack/react-router";
 import { PlusIcon } from "~/components/icons";
-import { lazy, Suspense } from "react";
 import { useTranslation } from "react-i18next";
 
+import { LazyDialogBoundary } from "~/components/LazyDialogBoundary";
 import { PageHeader } from "~/components/PageHeader";
 import { Button } from "~/components/ui/button";
 import { requireCan } from "~/features/access/guard";
@@ -13,11 +13,10 @@ import { targetsQuery } from "~/features/machines/api";
 import { useCurrentTenant } from "~/features/shell/context";
 import { tenantProjectsQuery } from "~/features/tenants/api";
 
-const LazyCreateInstanceDialog = lazy(() =>
+const loadCreateInstanceDialog = () =>
   import("~/features/instances/components/CreateInstanceDialog").then((m) => ({
     default: m.CreateInstanceDialog,
-  })),
-);
+  }));
 
 export const Route = createFileRoute("/_app/t/$tenantSlug/instances/")({
   validateSearch: instanceSearch,
@@ -85,14 +84,16 @@ function InstancesRoute() {
         onCreateInstance={() => handleCreateOpenChange(true)}
       />
       {creating ? (
-        <Suspense fallback={null}>
-          <LazyCreateInstanceDialog
-            tenant={tenantSlug}
-            tenantId={currentTenant?.id ?? tenantSlug}
-            open={creating}
-            onOpenChange={handleCreateOpenChange}
-          />
-        </Suspense>
+        <LazyDialogBoundary
+          load={loadCreateInstanceDialog}
+          onClose={() => handleCreateOpenChange(false)}
+          componentProps={{
+            tenant: tenantSlug,
+            tenantId: currentTenant?.id ?? tenantSlug,
+            open: creating,
+            onOpenChange: handleCreateOpenChange,
+          }}
+        />
       ) : null}
     </div>
   );

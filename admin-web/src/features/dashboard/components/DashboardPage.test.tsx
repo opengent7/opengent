@@ -418,3 +418,94 @@ it("loads deferred audit and instances namespaces on demand inside DashboardFeed
     await loadLocale("zh-CN");
   }
 });
+
+it("shows a localized retry fallback instead of raw keys when a deferred DashboardFeeds namespace fails, and recovers on retry", async () => {
+  const { i18n, loadLocale } = await import("~/i18n");
+  const user = userEvent.setup();
+  const backend = (
+    i18n.services as unknown as {
+      backendConnector: {
+        backend: {
+          read: (
+            lng: string,
+            ns: string,
+            cb: (err: Error | null, data: Record<string, unknown> | null) => void,
+          ) => void;
+        };
+        state: Record<string, number>;
+      };
+    }
+  ).backendConnector;
+  const origRead = backend.backend.read.bind(backend.backend);
+  backend.backend.read = (lng, ns, cb) => {
+    if (lng === "zh-CN" && ns === "audit") {
+      cb(new TypeError("Failed to fetch dynamically imported module"), null);
+      return;
+    }
+    origRead(lng, ns, cb);
+  };
+  i18n.removeResourceBundle("zh-CN", "audit");
+  delete backend.state["zh-CN|audit"];
+  try {
+    setupMocks();
+    renderDashboard();
+
+    const retryButtons = await screen.findAllByRole("button", { name: "重试" });
+    expect(retryButtons.length).toBeGreaterThanOrEqual(1);
+    expect(screen.queryByText(/audit:/)).toBeNull();
+
+    backend.backend.read = origRead;
+    await user.click(retryButtons[0]!);
+    expect(await screen.findByText("创建实例")).toBeVisible();
+    expect(screen.queryByText(/audit:/)).toBeNull();
+  } finally {
+    backend.backend.read = origRead;
+    await loadLocale("zh-CN");
+  }
+});
+
+it("clears stale DashboardFeeds namespace error and renders localized content on language switch mid-load", async () => {
+  const { i18n, loadLocale, setLocale } = await import("~/i18n");
+  const backend = (
+    i18n.services as unknown as {
+      backendConnector: {
+        backend: {
+          read: (
+            lng: string,
+            ns: string,
+            cb: (err: Error | null, data: Record<string, unknown> | null) => void,
+          ) => void;
+        };
+        state: Record<string, number>;
+      };
+    }
+  ).backendConnector;
+  const origRead = backend.backend.read.bind(backend.backend);
+  backend.backend.read = (lng, ns, cb) => {
+    if (lng === "zh-CN" && ns === "audit") {
+      cb(new TypeError("Failed to fetch dynamically imported module"), null);
+      return;
+    }
+    origRead(lng, ns, cb);
+  };
+  i18n.removeResourceBundle("zh-CN", "audit");
+  delete backend.state["zh-CN|audit"];
+  try {
+    setupMocks();
+    renderDashboard();
+
+    expect((await screen.findAllByRole("button", { name: "重试" })).length).toBeGreaterThanOrEqual(
+      1,
+    );
+    expect(screen.queryByText(/audit:/)).toBeNull();
+
+    await setLocale("en-US", false);
+    expect(await screen.findByText("Create instance")).toBeVisible();
+    expect(screen.queryByText(/audit:/)).toBeNull();
+  } finally {
+    backend.backend.read = origRead;
+    await loadLocale("zh-CN");
+    await loadLocale("en-US");
+    await setLocale("zh-CN", false);
+  }
+});

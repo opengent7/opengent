@@ -29,6 +29,7 @@ import {
 } from "~/features/capabilities/api";
 import { dashboardOperationsQuery } from "~/features/dashboard/api";
 import { useMemberNames } from "~/features/projects/api";
+import { ensureNamespaces, isLocale, type Namespace } from "~/i18n";
 import { formatRelative } from "~/lib/format";
 
 type FeedsProps = { tenant: string };
@@ -37,9 +38,49 @@ type FeedCardProps = {
   more?: ReactNode;
   loading: boolean;
   error: unknown;
+  onRetry?: () => void;
   empty: boolean;
   children: ReactNode;
 };
+
+function useDeferredNamespace(ns: Namespace) {
+  const { t, i18n, ready } = useTranslation(["dashboard", ns]);
+  const lang = i18n.resolvedLanguage ?? i18n.language;
+  const hasBundle = i18n.hasResourceBundle(lang, ns);
+  const [retryState, setRetryState] = useState<{
+    lang: string;
+    retrying: boolean;
+    error: unknown;
+  }>({ lang, retrying: false, error: null });
+
+  const isCurrentLang = retryState.lang === lang;
+  const retrying = isCurrentLang && retryState.retrying;
+  const retryError = isCurrentLang ? retryState.error : null;
+
+  const retry = () => {
+    const targetLang = i18n.resolvedLanguage ?? i18n.language;
+    setRetryState({ lang: targetLang, retrying: true, error: null });
+    void (async () => {
+      try {
+        await ensureNamespaces([ns], isLocale(targetLang) ? targetLang : undefined);
+        await i18n.loadNamespaces(ns);
+        setRetryState((prev) =>
+          prev.lang === targetLang ? { lang: targetLang, retrying: false, error: null } : prev,
+        );
+      } catch (err) {
+        setRetryState((prev) =>
+          prev.lang === targetLang ? { lang: targetLang, retrying: false, error: err } : prev,
+        );
+      }
+    })();
+  };
+
+  const loading = !hasBundle && (!ready || retrying);
+  const failed = !hasBundle && ready && !retrying;
+  const error = failed ? (retryError ?? new Error(`Failed to load namespace ${ns}`)) : null;
+
+  return { t, i18n, loading, error, retry };
+}
 
 const LIMIT = 6;
 const byUpdated = (a: { updated_at: string }, b: { updated_at: string }) =>
@@ -58,7 +99,7 @@ export function DashboardFeeds({ tenant }: FeedsProps) {
   );
 }
 
-function FeedCard({ title, more, loading, error, empty, children }: FeedCardProps) {
+function FeedCard({ title, more, loading, error, onRetry, empty, children }: FeedCardProps) {
   const { t } = useTranslation("dashboard");
   return (
     <Card className="gap-0 py-0">
@@ -75,7 +116,7 @@ function FeedCard({ title, more, loading, error, empty, children }: FeedCardProp
           </div>
         ) : error ? (
           <div className="p-5">
-            <ErrorAlert error={error} />
+            <ErrorAlert error={error} onRetry={onRetry} />
           </div>
         ) : empty ? (
           <p className="p-5 text-xs text-muted-foreground">{t("feeds.empty")}</p>
@@ -106,7 +147,13 @@ function MoreLink({ to, tenant, children }: MoreLinkProps) {
 }
 
 function RecentTasks({ tenant }: FeedsProps) {
-  const { t, i18n, ready } = useTranslation(["dashboard", "instances"]);
+  const {
+    t,
+    i18n,
+    loading: nsLoading,
+    error: nsError,
+    retry: retryNs,
+  } = useDeferredNamespace("instances");
   const [scope, setScope] = useState<"user" | "all">("user");
   const q = useQuery(dashboardOperationsQuery(tenant, scope === "user" ? "user" : undefined));
   const items = (q.data?.items ?? []).slice(0, LIMIT);
@@ -123,8 +170,18 @@ function RecentTasks({ tenant }: FeedsProps) {
   return (
     <FeedCard
       title={t("dashboard:feeds.tasks")}
-      loading={q.isPending || !ready}
-      error={q.error}
+      loading={q.isPending || nsLoading}
+      error={q.error ?? nsError}
+      onRetry={
+        q.error
+          ? () => {
+              void q.refetch();
+              if (nsError) retryNs();
+            }
+          : nsError
+            ? retryNs
+            : undefined
+      }
       empty={items.length === 0}
       more={
         <div className="flex items-center gap-2.5">
@@ -266,7 +323,7 @@ function RecentCapabilities({ tenant }: FeedsProps) {
 }
 
 function RecentActivity({ tenant }: FeedsProps) {
-  const { t, ready } = useTranslation(["dashboard", "audit"]);
+  const { t, loading: nsLoading, error: nsError, retry: retryNs } = useDeferredNamespace("audit");
   const actionLabel = useAuditActionLabel();
   const resourceTypeLabel = useAuditResourceTypeLabel();
   const q = useQuery(auditQuery(tenant, { range: "7d" }));
@@ -278,8 +335,18 @@ function RecentActivity({ tenant }: FeedsProps) {
   return (
     <FeedCard
       title={t("dashboard:feeds.activity")}
-      loading={q.isPending || !ready}
-      error={q.error}
+      loading={q.isPending || nsLoading}
+      error={q.error ?? nsError}
+      onRetry={
+        q.error
+          ? () => {
+              void q.refetch();
+              if (nsError) retryNs();
+            }
+          : nsError
+            ? retryNs
+            : undefined
+      }
       empty={items.length === 0}
       more={
         <MoreLink to="/t/$tenantSlug/audit" tenant={tenant}>
