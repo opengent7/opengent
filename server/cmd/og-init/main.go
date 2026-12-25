@@ -275,10 +275,9 @@ func run(logger *slog.Logger, cfg config.OGInitEntrypoint, out io.Writer, logs *
 	}
 	ctx, stop := signal.NotifyContext(context.Background(), syscall.SIGTERM, syscall.SIGINT)
 	defer stop()
+	serveDone := make(chan error, 1)
 	go func() {
-		if err := srv.ServeContext(ctx, lis); err != nil {
-			logger.Error("init.sock stopped", "error", err)
-		}
+		serveDone <- srv.ServeContext(ctx, lis)
 	}()
 
 	ra := oginit.NewProc("runtime-agent", out, logger)
@@ -291,9 +290,13 @@ func run(logger *slog.Logger, cfg config.OGInitEntrypoint, out io.Writer, logs *
 	go scrubSubscriptions(ctx, srv, agent, logger)
 	<-ctx.Done()
 	logger.Info("stopping")
+	_ = lis.Close()
 	runtime.Proc.Stop(10 * time.Second)
 	ideProc.Stop(5 * time.Second)
 	ra.Stop(5 * time.Second)
+	if err := <-serveDone; err != nil {
+		logger.Error("init.sock stopped", "error", err)
+	}
 	return nil
 }
 

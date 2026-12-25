@@ -1555,7 +1555,7 @@ func (a *Agent) status(w http.ResponseWriter, r *http.Request) {
 		out.ManagedPolicyDigest = ""
 	} else if out.RuntimeRunning {
 		if initRuntimeReady != nil {
-			out.Ready = *initRuntimeReady
+			out.Ready = *initRuntimeReady && (out.ObservedProcessBootID == 0 || out.ObservedProcessBootID == out.CurrentProcessBootID)
 		} else {
 			out.Ready = a.runtimeAnswers()
 		}

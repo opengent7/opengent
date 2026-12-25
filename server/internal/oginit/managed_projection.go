@@ -234,9 +234,11 @@ func (a *AgentExec) readManagedProjection(ctx context.Context, expected *domain.
 		if err == nil {
 			return receipt, nil
 		}
-		if (statusCode == http.StatusUnauthorized || statusCode == http.StatusForbidden) && attempt == 0 {
+		if statusCode == http.StatusUnauthorized || statusCode == http.StatusForbidden {
 			a.invalidateProjectionSessionToken(boot, token)
-			continue
+			if attempt == 0 {
+				continue
+			}
 		}
 		return nil, errProjectionUnconfirmed
 	}

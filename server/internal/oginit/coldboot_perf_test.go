@@ -42,6 +42,7 @@ type spyDiskUsageAgent struct {
 	migEntries []T3MigrationEntry
 	migMu      sync.Mutex
 	migErr     error
+	onReadMig  func()
 	secretsCnt atomic.Int32
 }
 
@@ -86,12 +87,17 @@ func (a *spyDiskUsageAgent) T3MigrationDBPath() string {
 func (a *spyDiskUsageAgent) ReadT3Migrations(_ context.Context) ([]T3MigrationEntry, error) {
 	a.migCalls.Add(1)
 	a.migMu.Lock()
-	defer a.migMu.Unlock()
-	if a.migErr != nil {
-		return nil, a.migErr
-	}
+	hook := a.onReadMig
+	err := a.migErr
 	out := make([]T3MigrationEntry, len(a.migEntries))
 	copy(out, a.migEntries)
+	a.migMu.Unlock()
+	if hook != nil {
+		hook()
+	}
+	if err != nil {
+		return nil, err
+	}
 	return out, nil
 }
 
@@ -493,6 +499,429 @@ func TestObserveProjectionProgressiveReadinessPoll(t *testing.T) {
 	require.NoError(t, err)
 	require.NotNil(t, obs)
 	require.Less(t, elapsed, 110*time.Millisecond, "progressive readiness poll should beat fixed 150ms interval (took %v)", elapsed)
+}
+
+func TestReadManagedProjectionInvalidatesCachedTokenOnSecond401And403(t *testing.T) {
+	newFixture := func(t *testing.T, handler http.HandlerFunc) (*AgentExec, *domain.ManagedProjection, func() int) {
+		t.Helper()
+		dir := t.TempDir()
+		bin := filepath.Join(dir, "t3")
+		counterPath := filepath.Join(dir, "issue-count")
+		script := fmt.Sprintf(`#!/bin/sh
+set -eu
+if [ "$1" = "write-ephemeral-key" ]; then
+    cat >/dev/null
+    exit 0
+fi
+test "$1" = auth
+test "$2 $3" = "session issue"
+n=0
+if [ -f %q ]; then
+    n=$(cat %q)
+fi
+n=$((n + 1))
+printf '%%d' "$n" > %q
+printf '{"sessionId":"sess-%%d","token":"tok-%%d","expiresAt":"%s"}\n' "$n" "$n"
+`, counterPath, counterPath, counterPath, time.Now().Add(5*time.Minute).UTC().Format(time.RFC3339))
+		require.NoError(t, os.WriteFile(bin, []byte(script), 0o700)) //nolint:gosec // test CLI stub
+
+		ts := httptest.NewServer(handler)
+		t.Cleanup(ts.Close)
+
+		a := &AgentExec{
+			Home:            dir,
+			T3Bin:           bin,
+			Self:            bin,
+			Port:            ts.Listener.Addr().(*net.TCPAddr).Port,
+			skipCredentials: true,
+		}
+		rt := &T3Runtime{Agent: a, Proc: NewProc("auth", io.Discard, slog.Default())}
+		rt.SetEphemeralKey(dir, "fixture-stdin-only")
+		spec := rt.buildSpec(nil, nil)
+		a.helperPath = filepath.Join(dir, "registry.json")
+		_, err := spec.BeforeStart(t.Context())
+		require.NoError(t, err)
+		rt.Proc.currentBootID = 1
+		rt.Proc.running = true
+		t.Cleanup(rt.Stop)
+
+		readCount := func() int {
+			b, rerr := os.ReadFile(counterPath) //nolint:gosec // test temp dir
+			if errors.Is(rerr, os.ErrNotExist) {
+				return 0
+			}
+			require.NoError(t, rerr)
+			n, perr := strconv.Atoi(strings.TrimSpace(string(b)))
+			require.NoError(t, perr)
+			return n
+		}
+		return a, testProjection(t, "run-s1", 5), readCount
+	}
+
+	t.Run("two_consecutive_401s_clear_cached_token", func(t *testing.T) {
+		var httpCalls atomic.Int32
+		a, p, readCount := newFixture(t, func(w http.ResponseWriter, _ *http.Request) {
+			httpCalls.Add(1)
+			w.WriteHeader(http.StatusUnauthorized)
+		})
+		_, err := a.readManagedProjection(t.Context(), p)
+		require.ErrorIs(t, err, errProjectionUnconfirmed)
+		require.Equal(t, int32(2), httpCalls.Load(), "must attempt initial + 1 retry")
+		require.Equal(t, 2, readCount())
+
+		boot := a.authBoot()
+		a.authMu.Lock()
+		cached := append([]byte(nil), boot.projToken...)
+		expiry := boot.projTokenExpiry
+		a.authMu.Unlock()
+		require.Empty(t, cached, "second 401 must clear cached boot.projToken")
+		require.True(t, expiry.IsZero(), "second 401 must clear cached boot.projTokenExpiry")
+
+		_, err = a.readManagedProjection(t.Context(), p)
+		require.ErrorIs(t, err, errProjectionUnconfirmed)
+		require.Equal(t, 4, readCount())
+	})
+
+	t.Run("403_invalidates_and_clears_on_second_rejection", func(t *testing.T) {
+		var allowToken atomic.Value
+		allowToken.Store("tok-2")
+		var pRef atomic.Pointer[domain.ManagedProjection]
+		a, p, readCount := newFixture(t, func(w http.ResponseWriter, r *http.Request) {
+			want := allowToken.Load().(string)
+			if want == "" || r.Header.Get("Authorization") != "Bearer "+want {
+				w.WriteHeader(http.StatusForbidden)
+				return
+			}
+			proj := pRef.Load()
+			w.WriteHeader(http.StatusOK)
+			_ = json.NewEncoder(w).Encode(map[string]any{
+				"projection": proj,
+				"receipt":    t3Receipt(proj),
+			})
+		})
+		pRef.Store(p)
+
+		rec, err := a.readManagedProjection(t.Context(), p)
+		require.NoError(t, err)
+		require.True(t, projectionMatches(rec, p))
+		require.Equal(t, 2, readCount())
+
+		allowToken.Store("")
+		_, err = a.readManagedProjection(t.Context(), p)
+		require.ErrorIs(t, err, errProjectionUnconfirmed)
+		require.Equal(t, 3, readCount())
+
+		boot := a.authBoot()
+		a.authMu.Lock()
+		cached := append([]byte(nil), boot.projToken...)
+		expiry := boot.projTokenExpiry
+		a.authMu.Unlock()
+		require.Empty(t, cached, "second 403 must clear cached boot.projToken")
+		require.True(t, expiry.IsZero(), "second 403 must clear cached boot.projTokenExpiry")
+	})
+}
+
+func TestOpStatusReadT3MigrationsCacheSecurityAndIdentityInvalidation(t *testing.T) {
+	t3Home := t.TempDir()
+	dbDir := filepath.Join(t3Home, "userdata")
+	require.NoError(t, os.MkdirAll(dbDir, 0o700))
+	dbPath := filepath.Join(dbDir, "statev2.sqlite")
+	walPath := dbPath + "-wal"
+	shmPath := dbPath + "-shm"
+	require.NoError(t, os.WriteFile(dbPath, []byte("sqlite-v1"), 0o600))
+
+	rt := newFakeReservationRuntime()
+	ag := &spyDiskUsageAgent{
+		fakeAgent:  &fakeAgent{},
+		migDBPath:  dbPath,
+		migEntries: []T3MigrationEntry{{ID: 1, Name: "init"}},
+	}
+	srv := &Server{
+		Runtime:      rt,
+		Agent:        ag,
+		Logger:       quiet,
+		RuntimeReady: func(context.Context) bool { return true },
+	}
+	ctx := context.Background()
+
+	st := srv.Handle(ctx, Request{Op: OpStatus})
+	require.True(t, st.OK)
+	require.Equal(t, int32(1), ag.migCalls.Load())
+	st = srv.Handle(ctx, Request{Op: OpStatus})
+	require.True(t, st.OK)
+	require.Equal(t, int32(1), ag.migCalls.Load())
+
+	origInfo, err := os.Lstat(dbPath)
+	require.NoError(t, err)
+	replacement := filepath.Join(dbDir, "statev2.sqlite.new")
+	require.NoError(t, os.WriteFile(replacement, []byte("sqlite-v2"), 0o600))
+	require.NoError(t, os.Chtimes(replacement, origInfo.ModTime(), origInfo.ModTime()))
+	require.NoError(t, os.Rename(replacement, dbPath))
+	st = srv.Handle(ctx, Request{Op: OpStatus})
+	require.True(t, st.OK)
+	require.Equal(t, int32(2), ag.migCalls.Load(), "same-size same-mtime inode replacement must invalidate cache")
+
+	require.NoError(t, os.Chmod(dbPath, 0o644)) //nolint:gosec // test verifies mode-change cache invalidation
+	st = srv.Handle(ctx, Request{Op: OpStatus})
+	require.True(t, st.OK)
+	require.Equal(t, int32(3), ag.migCalls.Load(), "mode change must invalidate cache")
+
+	require.NoError(t, os.Chmod(dbPath, 0o000))
+	t.Cleanup(func() { _ = os.Chmod(dbPath, 0o600) })
+	st = srv.Handle(ctx, Request{Op: OpStatus})
+	require.True(t, st.OK)
+	require.Equal(t, int32(4), ag.migCalls.Load(), "unreadable file must invalidate cache")
+	st = srv.Handle(ctx, Request{Op: OpStatus})
+	require.True(t, st.OK)
+	require.Equal(t, int32(5), ag.migCalls.Load(), "unreadable file must never hit cache")
+
+	require.NoError(t, os.Chmod(dbPath, 0o600))
+	st = srv.Handle(ctx, Request{Op: OpStatus})
+	require.True(t, st.OK)
+	require.Equal(t, int32(6), ag.migCalls.Load())
+	st = srv.Handle(ctx, Request{Op: OpStatus})
+	require.True(t, st.OK)
+	require.Equal(t, int32(6), ag.migCalls.Load())
+
+	realTarget := filepath.Join(t.TempDir(), "real.sqlite")
+	require.NoError(t, os.WriteFile(realTarget, []byte("sqlite-v2"), 0o600))
+	require.NoError(t, os.Remove(dbPath))
+	require.NoError(t, os.Symlink(realTarget, dbPath))
+	st = srv.Handle(ctx, Request{Op: OpStatus})
+	require.True(t, st.OK)
+	require.Equal(t, int32(7), ag.migCalls.Load(), "symlink DB must invalidate cache")
+	st = srv.Handle(ctx, Request{Op: OpStatus})
+	require.True(t, st.OK)
+	require.Equal(t, int32(8), ag.migCalls.Load(), "symlink DB must never be cached")
+
+	require.NoError(t, os.Remove(dbPath))
+	require.NoError(t, os.WriteFile(dbPath, []byte("sqlite-v3"), 0o600))
+	st = srv.Handle(ctx, Request{Op: OpStatus})
+	require.True(t, st.OK)
+	require.Equal(t, int32(9), ag.migCalls.Load())
+	st = srv.Handle(ctx, Request{Op: OpStatus})
+	require.True(t, st.OK)
+	require.Equal(t, int32(9), ag.migCalls.Load())
+
+	require.NoError(t, os.WriteFile(walPath, []byte("wal-frame-A"), 0o600))
+	st = srv.Handle(ctx, Request{Op: OpStatus})
+	require.True(t, st.OK)
+	require.Equal(t, int32(10), ag.migCalls.Load())
+	walInfo, err := os.Lstat(walPath)
+	require.NoError(t, err)
+	walNew := filepath.Join(dbDir, "statev2.sqlite-wal.new")
+	require.NoError(t, os.WriteFile(walNew, []byte("wal-frame-B"), 0o600))
+	require.NoError(t, os.Chtimes(walNew, walInfo.ModTime(), walInfo.ModTime()))
+	require.NoError(t, os.Rename(walNew, walPath))
+	st = srv.Handle(ctx, Request{Op: OpStatus})
+	require.True(t, st.OK)
+	require.Equal(t, int32(11), ag.migCalls.Load(), "same-size same-mtime WAL rebuild must invalidate cache")
+
+	require.NoError(t, os.WriteFile(shmPath, []byte("shm-v1"), 0o600))
+	st = srv.Handle(ctx, Request{Op: OpStatus})
+	require.True(t, st.OK)
+	require.Equal(t, int32(12), ag.migCalls.Load(), "-shm creation must invalidate cache")
+
+	require.NoError(t, os.Chmod(dbDir, 0o600))
+	t.Cleanup(func() { _ = os.Chmod(dbDir, 0o700) }) //nolint:gosec // test restores directory execute permission
+	st = srv.Handle(ctx, Request{Op: OpStatus})
+	require.True(t, st.OK)
+	require.Equal(t, int32(13), ag.migCalls.Load(), "non-traversable parent dir must invalidate cache")
+	require.NoError(t, os.Chmod(dbDir, 0o700)) //nolint:gosec // test restores directory execute permission
+
+	realUserdata := filepath.Join(t.TempDir(), "real-userdata")
+	require.NoError(t, os.MkdirAll(realUserdata, 0o700))
+	require.NoError(t, os.WriteFile(filepath.Join(realUserdata, "statev2.sqlite"), []byte("sqlite-v3"), 0o600))
+	require.NoError(t, os.RemoveAll(dbDir))
+	require.NoError(t, os.Symlink(realUserdata, dbDir))
+	st = srv.Handle(ctx, Request{Op: OpStatus})
+	require.True(t, st.OK)
+	require.Equal(t, int32(14), ag.migCalls.Load(), "symlink parent dir must bypass cache")
+	st = srv.Handle(ctx, Request{Op: OpStatus})
+	require.True(t, st.OK)
+	require.Equal(t, int32(15), ag.migCalls.Load(), "symlink parent dir must never be cached")
+}
+
+func TestOpStatusRuntimeReadyClearedWhenProcessStopsOrRestartsDuringMigrationObservation(t *testing.T) {
+	ctx := context.Background()
+
+	t.Run("stops_during_migration_read", func(t *testing.T) {
+		rt := newFakeReservationRuntime()
+		ag := &spyDiskUsageAgent{
+			fakeAgent:  &fakeAgent{},
+			migEntries: []T3MigrationEntry{{ID: 1, Name: "init"}},
+		}
+		srv := &Server{
+			Runtime:      rt,
+			Agent:        ag,
+			Logger:       quiet,
+			RuntimeReady: func(context.Context) bool { return true },
+		}
+		require.True(t, srv.Handle(ctx, Request{Op: OpStartRuntime, RunOpID: "op_1", ConfigSeq: 1}).OK)
+
+		ag.migMu.Lock()
+		ag.onReadMig = func() { rt.Stop() }
+		ag.migMu.Unlock()
+
+		st := srv.Handle(ctx, Request{Op: OpStatus})
+		require.True(t, st.OK)
+		require.NotNil(t, st.Status.RuntimeReady)
+		require.False(t, *st.Status.RuntimeReady, "RuntimeReady must be false when process stops before migration observation completes")
+		require.Equal(t, domain.T3MigrationStatePending, st.Status.VerifiedMigrationState)
+	})
+
+	t.Run("restarts_during_migration_read", func(t *testing.T) {
+		rt := newFakeReservationRuntime()
+		ag := &spyDiskUsageAgent{
+			fakeAgent:  &fakeAgent{},
+			migEntries: []T3MigrationEntry{{ID: 1, Name: "init"}},
+		}
+		srv := &Server{
+			Runtime:      rt,
+			Agent:        ag,
+			Logger:       quiet,
+			RuntimeReady: func(context.Context) bool { return true },
+		}
+		require.True(t, srv.Handle(ctx, Request{Op: OpStartRuntime, RunOpID: "op_1", ConfigSeq: 1}).OK)
+
+		ag.migMu.Lock()
+		ag.onReadMig = func() {
+			rt.proc.mu.Lock()
+			rt.proc.currentBootID++
+			rt.proc.mu.Unlock()
+		}
+		ag.migMu.Unlock()
+
+		st := srv.Handle(ctx, Request{Op: OpStatus})
+		require.True(t, st.OK)
+		require.NotNil(t, st.Status.RuntimeReady)
+		require.False(t, *st.Status.RuntimeReady, "RuntimeReady must be false when process boot changes during migration observation")
+		require.Equal(t, domain.T3MigrationStatePending, st.Status.VerifiedMigrationState)
+	})
+
+	t.Run("run_op_changes_during_migration_read", func(t *testing.T) {
+		rt := newFakeReservationRuntime()
+		ag := &spyDiskUsageAgent{
+			fakeAgent:  &fakeAgent{},
+			migEntries: []T3MigrationEntry{{ID: 1, Name: "init"}},
+		}
+		srv := &Server{
+			Runtime:      rt,
+			Agent:        ag,
+			Logger:       quiet,
+			RuntimeReady: func(context.Context) bool { return true },
+		}
+		require.True(t, srv.Handle(ctx, Request{Op: OpStartRuntime, RunOpID: "op_1", ConfigSeq: 1}).OK)
+
+		ag.migMu.Lock()
+		ag.onReadMig = func() { srv.drain.ResetForRun("op_2") }
+		ag.migMu.Unlock()
+
+		st := srv.Handle(ctx, Request{Op: OpStatus})
+		require.True(t, st.OK)
+		require.NotNil(t, st.Status.RuntimeReady)
+		require.False(t, *st.Status.RuntimeReady, "RuntimeReady must be false when run identity changes during migration observation")
+		require.Equal(t, domain.T3MigrationStatePending, st.Status.VerifiedMigrationState)
+	})
+
+	t.Run("stops_during_readiness_probe", func(t *testing.T) {
+		rt := newFakeReservationRuntime()
+		ag := &spyDiskUsageAgent{
+			fakeAgent:  &fakeAgent{},
+			migEntries: []T3MigrationEntry{{ID: 1, Name: "init"}},
+		}
+		srv := &Server{
+			Runtime: rt,
+			Agent:   ag,
+			Logger:  quiet,
+			RuntimeReady: func(context.Context) bool {
+				rt.Stop()
+				return true
+			},
+		}
+		require.True(t, srv.Handle(ctx, Request{Op: OpStartRuntime, RunOpID: "op_1", ConfigSeq: 1}).OK)
+
+		st := srv.Handle(ctx, Request{Op: OpStatus})
+		require.True(t, st.OK)
+		require.NotNil(t, st.Status.RuntimeReady)
+		require.False(t, *st.Status.RuntimeReady, "RuntimeReady must be false when process stops during readiness probe")
+		require.Equal(t, domain.T3MigrationStatePending, st.Status.VerifiedMigrationState)
+		require.Equal(t, int32(0), ag.migCalls.Load())
+	})
+}
+
+func TestServeContextShutdownRacesInFlightConnOpStatusNoLeak(t *testing.T) {
+	baseG := runtime.NumGoroutine()
+	for iter := 0; iter < 10; iter++ {
+		ag := &spyDiskUsageAgent{
+			fakeAgent: &fakeAgent{},
+			wsDir:     t.TempDir(),
+			homeDir:   t.TempDir(),
+			delay:     2 * time.Second,
+		}
+		accepted := make(chan struct{}, 1)
+		srv := &Server{
+			Runtime:      &fakeRuntime{},
+			Agent:        ag,
+			Logger:       quiet,
+			DiskUsageTTL: time.Millisecond,
+			PeerUID: func(net.Conn) (uint32, error) {
+				select {
+				case accepted <- struct{}{}:
+				default:
+				}
+				return 0, nil
+			},
+		}
+		lis, err := net.Listen("tcp", "127.0.0.1:0")
+		require.NoError(t, err)
+
+		serveDone := make(chan error, 1)
+		go func() {
+			serveDone <- srv.ServeContext(context.Background(), lis)
+		}()
+
+		conn, err := net.Dial("tcp", lis.Addr().String())
+		require.NoError(t, err)
+		select {
+		case <-accepted:
+		case <-time.After(time.Second):
+			t.Fatal("accepted connection did not enter handle")
+		}
+
+		if iter%2 == 0 {
+			require.NoError(t, lis.Close())
+			_, err = conn.Write([]byte(`{"op":"status"}` + "\n"))
+			require.NoError(t, err)
+		} else {
+			go func() { _ = lis.Close() }()
+			_, err = conn.Write([]byte(`{"op":"status"}` + "\n"))
+			require.NoError(t, err)
+		}
+
+		_ = conn.SetReadDeadline(time.Now().Add(2 * time.Second))
+		var resp Response
+		_ = json.NewDecoder(conn).Decode(&resp)
+		_ = conn.Close()
+
+		select {
+		case err := <-serveDone:
+			require.NoError(t, err)
+		case <-time.After(2 * time.Second):
+			t.Fatal("ServeContext did not return promptly after listener close")
+		}
+
+		srv.diskMu.Lock()
+		refreshing := srv.diskRefreshing
+		shuttingDown := srv.diskShuttingDown
+		srv.diskMu.Unlock()
+		require.True(t, shuttingDown)
+		require.False(t, refreshing, "no async disk-usage task may remain running after ServeContext returns")
+	}
+
+	require.Eventually(t, func() bool {
+		return runtime.NumGoroutine() <= baseG+2
+	}, 2*time.Second, 10*time.Millisecond, "in-flight OpStatus during shutdown must not leak goroutines")
 }
 
 func BenchmarkOpStatusHugeWorkspaceSyncBefore(b *testing.B) {

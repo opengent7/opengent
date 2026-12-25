@@ -253,11 +253,14 @@ func TestAgentStatusAvoidsDuplicateReadinessProbe(t *testing.T) {
 	cases := []struct {
 		name           string
 		initReady      *bool
+		currentBootID  int64
+		observedBootID int64
 		wantReady      bool
 		wantHTTPProbes int32
 	}{
 		{name: "init_reports_ready_true", initReady: &trueVal, wantReady: true, wantHTTPProbes: 0},
 		{name: "init_reports_ready_false", initReady: &falseVal, wantReady: false, wantHTTPProbes: 0},
+		{name: "init_reports_ready_true_stale_boot", initReady: &trueVal, currentBootID: 2, observedBootID: 1, wantReady: false, wantHTTPProbes: 0},
 		{name: "init_omits_ready_falls_back", initReady: nil, wantReady: true, wantHTTPProbes: 1},
 	}
 
@@ -266,8 +269,10 @@ func TestAgentStatusAvoidsDuplicateReadinessProbe(t *testing.T) {
 			probes.Store(0)
 			init := &recordingInit{
 				status: oginit.Status{
-					RuntimeRunning: true,
-					RuntimeReady:   tc.initReady,
+					RuntimeRunning:        true,
+					RuntimeReady:          tc.initReady,
+					CurrentProcessBootID:  tc.currentBootID,
+					ObservedProcessBootID: tc.observedBootID,
 				},
 			}
 			a := &Agent{cfg: Config{

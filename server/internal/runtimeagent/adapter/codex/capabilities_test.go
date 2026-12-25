@@ -222,3 +222,131 @@ func TestPluginFailureOmitsCommandOutput(t *testing.T) {
 		}
 	}
 }
+
+func makeWritableCodexTest(t *testing.T, p string) {
+	t.Helper()
+	_ = os.Chmod(filepath.Dir(p), 0o700) //nolint:gosec // test fixture tamper setup
+	_ = os.Chmod(p, 0o600)
+}
+
+func TestCodexMarketplaceIntegrityVerificationAndRebuild(t *testing.T) {
+	home := t.TempDir()
+	run := &fakeRunner{}
+	rep := &capsync.Report{}
+	e := capsync.Env{Home: home, Runner: run, Report: rep}
+	ctx := context.Background()
+
+	origSkill := "codex plugin skill body v1"
+	plan := capsync.Plan{
+		Plugins: []capsync.Plugin{{
+			ID: "plg_1", Name: "cf", Agent: Agent, Tag: "0.1.2-og.1",
+			Zip: zipOf(t, map[string]string{
+				".codex-plugin/plugin.json": `{"name":"cf","version":"0.1.2","skills":"./skills/"}`,
+				"skills/a/SKILL.md":         origSkill,
+			}),
+		}},
+	}
+	if err := ApplyCapabilities(ctx, e, plan); err != nil {
+		t.Fatal(err)
+	}
+
+	mpRoot := filepath.Join(home, MarketplaceDir)
+	mpJSONPath := filepath.Join(mpRoot, ".agents", "plugins", "marketplace.json")
+	skillFilePath := filepath.Join(mpRoot, "plugins", "cf", "skills", "a", "SKILL.md")
+
+	mpOrigBytes, err := os.ReadFile(mpJSONPath) //nolint:gosec // test temp dir
+	if err != nil {
+		t.Fatal(err)
+	}
+	mpInfoBefore, err := os.Stat(mpJSONPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	run.calls = nil
+	if err := ApplyCapabilities(ctx, e, plan); err != nil {
+		t.Fatal(err)
+	}
+	if len(run.calls) != 0 {
+		t.Fatalf("steady-state sync unexpectedly ran commands: %v", run.calls)
+	}
+	mpInfoAfter, err := os.Stat(mpJSONPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !os.SameFile(mpInfoBefore, mpInfoAfter) {
+		t.Fatal("steady-state sync unexpectedly rebuilt intact marketplace")
+	}
+
+	makeWritableCodexTest(t, mpJSONPath)
+	corruptMP := strings.Repeat("{", len(mpOrigBytes))
+	if err := os.WriteFile(mpJSONPath, []byte(corruptMP), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := ApplyCapabilities(ctx, e, plan); err != nil {
+		t.Fatal(err)
+	}
+	if got, err := os.ReadFile(mpJSONPath); err != nil || string(got) != string(mpOrigBytes) { //nolint:gosec // test temp dir
+		t.Fatalf("corrupted marketplace.json was not repaired: err=%v got=%q", err, string(got))
+	}
+
+	makeWritableCodexTest(t, skillFilePath)
+	if err := os.WriteFile(skillFilePath, []byte(strings.Repeat("Z", len(origSkill))), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := ApplyCapabilities(ctx, e, plan); err != nil {
+		t.Fatal(err)
+	}
+	if got, err := os.ReadFile(skillFilePath); err != nil || string(got) != origSkill { //nolint:gosec // test temp dir
+		t.Fatalf("equal-length tampered plugin file was not repaired: err=%v got=%q", err, string(got))
+	}
+
+	extraFile := filepath.Join(mpRoot, "plugins", "cf", "evil.sh")
+	_ = os.Chmod(filepath.Dir(extraFile), 0o700)                                            //nolint:gosec // test fixture
+	if err := os.WriteFile(extraFile, []byte("#!/bin/sh\necho bad\n"), 0o700); err != nil { //nolint:gosec // test fixture
+		t.Fatal(err)
+	}
+	if err := ApplyCapabilities(ctx, e, plan); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := os.Lstat(extraFile); !os.IsNotExist(err) {
+		t.Fatalf("extra file inside plugin was not removed on rebuild: err=%v", err)
+	}
+
+	extDir := t.TempDir()
+	if err := os.WriteFile(filepath.Join(extDir, "SKILL.md"), []byte(origSkill), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	skillsADir := filepath.Join(mpRoot, "plugins", "cf", "skills", "a")
+	makeWritableCodexTest(t, skillFilePath)
+	_ = os.Chmod(filepath.Dir(skillsADir), 0o700) //nolint:gosec // test fixture
+	if err := os.RemoveAll(skillsADir); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Symlink(extDir, skillsADir); err != nil {
+		t.Fatal(err)
+	}
+	if err := ApplyCapabilities(ctx, e, plan); err != nil {
+		t.Fatal(err)
+	}
+	if fi, err := os.Lstat(skillsADir); err != nil || fi.Mode()&os.ModeSymlink != 0 || !fi.IsDir() {
+		t.Fatalf("symlink inside marketplace plugin was not replaced: err=%v mode=%v", err, fi)
+	}
+
+	updatedSkill := "codex plugin skill body v2"
+	updatedPlan := capsync.Plan{
+		Plugins: []capsync.Plugin{{
+			ID: "plg_1", Name: "cf", Agent: Agent, Tag: "0.1.2-og.1",
+			Zip: zipOf(t, map[string]string{
+				".codex-plugin/plugin.json": `{"name":"cf","version":"0.1.2","skills":"./skills/"}`,
+				"skills/a/SKILL.md":         updatedSkill,
+			}),
+		}},
+	}
+	if err := ApplyCapabilities(ctx, e, updatedPlan); err != nil {
+		t.Fatal(err)
+	}
+	if got, err := os.ReadFile(skillFilePath); err != nil || string(got) != updatedSkill { //nolint:gosec // test temp dir
+		t.Fatalf("same-version different-content update did not rebuild: err=%v got=%q", err, string(got))
+	}
+}

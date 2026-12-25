@@ -417,7 +417,7 @@ func (a *AgentExec) invalidateProjectionSessionToken(boot *t3AuthBoot, token str
 	}
 	a.authMu.Lock()
 	defer a.authMu.Unlock()
-	if string(boot.projToken) == token {
+	if a.auth == boot && len(boot.projToken) > 0 && string(boot.projToken) == token {
 		clear(boot.projToken)
 		boot.projToken = nil
 		boot.projTokenExpiry = time.Time{}

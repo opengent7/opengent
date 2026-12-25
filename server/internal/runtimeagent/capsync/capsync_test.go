@@ -6,6 +6,7 @@ import (
 	"context"
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 )
 
@@ -175,5 +176,158 @@ func TestBuildMarketplaceKeepsPreviousReleaseWhenUpgradeIsInvalid(t *testing.T) 
 	got, err := os.ReadFile(e.Path(".opengent/marketplace/plugins/stable/plugin.json"))
 	if err != nil || string(got) != string(old) || len(e.Report.Failures) <= reportFailures {
 		t.Fatalf("previous marketplace was not preserved: old=%q got=%q err=%v failures=%v", old, got, err, e.Report.Failures)
+	}
+}
+
+func makeWritable(t *testing.T, p string) {
+	t.Helper()
+	_ = os.Chmod(filepath.Dir(p), 0o700) //nolint:gosec // test fixture tamper setup
+	_ = os.Chmod(p, 0o600)
+}
+
+func TestSyncSkillDirsIntegrityVerificationAndRebuild(t *testing.T) {
+	home := t.TempDir()
+	e := Env{Home: home, Runner: noRunner{}, Report: &Report{}}
+	origSkillMD := "# review skill\noriginal content!"
+	origHelper := "#!/bin/sh\necho ok\n"
+	skill := Skill{
+		ID:   "skl_integrity",
+		Name: "review",
+		Tag:  "1.0.0-og.1",
+		Zip: zipOf(t, map[string]string{
+			"SKILL.md":          origSkillMD,
+			"scripts/helper.sh": origHelper,
+		}),
+	}
+	skillDir := filepath.Join(home, SkillStore, skill.Name)
+	skillMDPath := filepath.Join(skillDir, "SKILL.md")
+	helperPath := filepath.Join(skillDir, "scripts", "helper.sh")
+	markerPath := filepath.Join(skillDir, MarkerFile)
+
+	if err := SyncSkillDirs(e, SkillStore, []Skill{skill}); err != nil {
+		t.Fatal(err)
+	}
+	markerInfo1, err := os.Stat(markerPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := SyncSkillDirs(e, SkillStore, []Skill{skill}); err != nil {
+		t.Fatal(err)
+	}
+	markerInfo2, err := os.Stat(markerPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !os.SameFile(markerInfo1, markerInfo2) {
+		t.Fatal("steady-state SyncSkillDirs unexpectedly rebuilt intact skill")
+	}
+
+	tamperedSameLen := strings.Repeat("X", len(origSkillMD))
+	makeWritable(t, skillMDPath)
+	if err := os.WriteFile(skillMDPath, []byte(tamperedSameLen), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := SyncSkillDirs(e, SkillStore, []Skill{skill}); err != nil {
+		t.Fatal(err)
+	}
+	if got, err := os.ReadFile(skillMDPath); err != nil || string(got) != origSkillMD { //nolint:gosec // test temp dir
+		t.Fatalf("same-length content tampering was not repaired: err=%v got=%q", err, string(got))
+	}
+
+	extraExec := filepath.Join(skillDir, "scripts", "evil.sh")
+	_ = os.Chmod(filepath.Dir(extraExec), 0o700)                                              //nolint:gosec // test fixture tamper setup
+	if err := os.WriteFile(extraExec, []byte("#!/bin/sh\necho pwned\n"), 0o700); err != nil { //nolint:gosec // test fixture
+		t.Fatal(err)
+	}
+	if err := SyncSkillDirs(e, SkillStore, []Skill{skill}); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := os.Lstat(extraExec); !os.IsNotExist(err) {
+		t.Fatalf("extra executable file was not removed on rebuild: err=%v", err)
+	}
+
+	extraDir := filepath.Join(skillDir, "unexpected-dir")
+	_ = os.Chmod(skillDir, 0o700) //nolint:gosec // test fixture
+	if err := os.MkdirAll(extraDir, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if err := SyncSkillDirs(e, SkillStore, []Skill{skill}); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := os.Lstat(extraDir); !os.IsNotExist(err) {
+		t.Fatalf("extra directory was not removed on rebuild: err=%v", err)
+	}
+
+	extDir := t.TempDir()
+	extHelper := filepath.Join(extDir, "helper.sh")
+	if err := os.WriteFile(extHelper, []byte(origHelper), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	scriptsDir := filepath.Join(skillDir, "scripts")
+	makeWritable(t, helperPath)
+	_ = os.Chmod(skillDir, 0o700) //nolint:gosec // test fixture
+	if err := os.RemoveAll(scriptsDir); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Symlink(extDir, scriptsDir); err != nil {
+		t.Fatal(err)
+	}
+	if err := SyncSkillDirs(e, SkillStore, []Skill{skill}); err != nil {
+		t.Fatal(err)
+	}
+	if fi, err := os.Lstat(scriptsDir); err != nil || fi.Mode()&os.ModeSymlink != 0 || !fi.IsDir() {
+		t.Fatalf("intermediate symlink directory was not replaced with real directory: err=%v mode=%v", err, fi)
+	}
+	if _, err := os.Stat(extHelper); err != nil {
+		t.Fatalf("external symlink target should not be deleted during rebuild: %v", err)
+	}
+
+	extFile := filepath.Join(t.TempDir(), "SKILL.md")
+	if err := os.WriteFile(extFile, []byte(origSkillMD), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	makeWritable(t, skillMDPath)
+	if err := os.Remove(skillMDPath); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Symlink(extFile, skillMDPath); err != nil {
+		t.Fatal(err)
+	}
+	if err := SyncSkillDirs(e, SkillStore, []Skill{skill}); err != nil {
+		t.Fatal(err)
+	}
+	if fi, err := os.Lstat(skillMDPath); err != nil || fi.Mode()&os.ModeSymlink != 0 || !fi.Mode().IsRegular() {
+		t.Fatalf("file symlink was not replaced with regular file: err=%v mode=%v", err, fi)
+	}
+
+	makeWritable(t, markerPath)
+	if err := os.WriteFile(markerPath, []byte(`{"source":"opengent","id":"skl_integrity","tag":"1.0.0-og.1"}`), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	makeWritable(t, helperPath)
+	if err := os.Remove(helperPath); err != nil {
+		t.Fatal(err)
+	}
+	if err := SyncSkillDirs(e, SkillStore, []Skill{skill}); err != nil {
+		t.Fatal(err)
+	}
+	if got, err := os.ReadFile(helperPath); err != nil || string(got) != origHelper { //nolint:gosec // test temp dir
+		t.Fatalf("legacy marker missing file was not rebuilt: err=%v got=%q", err, string(got))
+	}
+	if m, ok := readMarker(skillDir); !ok || m.ZipSHA256 == "" {
+		t.Fatalf("rebuilt skill marker must carry zip_sha256: ok=%v marker=%+v", ok, m)
+	}
+
+	updatedSkillMD := "# review skill\nupdated v2 content"
+	updatedSkill := skill
+	updatedSkill.Zip = zipOf(t, map[string]string{
+		"SKILL.md":          updatedSkillMD,
+		"scripts/helper.sh": origHelper,
+	})
+	if err := SyncSkillDirs(e, SkillStore, []Skill{updatedSkill}); err != nil {
+		t.Fatal(err)
+	}
+	if got, err := os.ReadFile(skillMDPath); err != nil || string(got) != updatedSkillMD { //nolint:gosec // test temp dir
+		t.Fatalf("same-tag updated skill zip did not rebuild: err=%v got=%q", err, string(got))
 	}
 }

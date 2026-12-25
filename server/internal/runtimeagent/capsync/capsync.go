@@ -3,15 +3,20 @@ package capsync
 import (
 	"bytes"
 	"context"
+	"crypto/sha256"
+	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"fmt"
+	"io"
 	"os"
 	"os/exec"
+	"path"
 	"path/filepath"
 	"slices"
 	"sort"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/pelletier/go-toml/v2"
@@ -191,10 +196,107 @@ const StateDir = ".opengent/state"
 const MarkerFile = ".opengent-managed.json"
 
 type marker struct {
-	Source string           `json:"source"`
-	ID     string           `json:"id"`
-	Tag    string           `json:"tag"`
-	Files  map[string]int64 `json:"files,omitempty"`
+	Source    string `json:"source"`
+	ID        string `json:"id"`
+	Tag       string `json:"tag"`
+	ZipSHA256 string `json:"zip_sha256,omitempty"`
+}
+
+const maxManifestCacheEntries = 512
+
+var (
+	skillManifestMu    sync.RWMutex
+	skillManifestCache = map[[sha256.Size]byte]map[string][sha256.Size]byte{}
+
+	pluginManifestMu    sync.RWMutex
+	pluginManifestCache = map[pluginManifestKey]map[string][sha256.Size]byte{}
+)
+
+type pluginManifestKey struct {
+	zipSHA256      [sha256.Size]byte
+	pluginManifest string
+	tag            string
+}
+
+func hashArchiveFiles(files archive.Files) map[string][sha256.Size]byte {
+	manifest := make(map[string][sha256.Size]byte, len(files))
+	for rel, f := range files {
+		manifest[rel] = sha256.Sum256(f.Data)
+	}
+	return manifest
+}
+
+func cacheSkillManifest(zipSum [sha256.Size]byte, manifest map[string][sha256.Size]byte) {
+	skillManifestMu.Lock()
+	if len(skillManifestCache) >= maxManifestCacheEntries {
+		clear(skillManifestCache)
+	}
+	skillManifestCache[zipSum] = manifest
+	skillManifestMu.Unlock()
+}
+
+func expectedSkillManifest(zipBytes []byte) ([sha256.Size]byte, map[string][sha256.Size]byte, archive.Files, error) {
+	zipSum := sha256.Sum256(zipBytes)
+	skillManifestMu.RLock()
+	cached, ok := skillManifestCache[zipSum]
+	skillManifestMu.RUnlock()
+	if ok {
+		return zipSum, cached, nil, nil
+	}
+	files, err := archive.FromZip(zipBytes)
+	if err != nil {
+		return zipSum, nil, nil, err
+	}
+	manifest := hashArchiveFiles(files)
+	cacheSkillManifest(zipSum, manifest)
+	return zipSum, manifest, files, nil
+}
+
+func cachePluginManifest(key pluginManifestKey, manifest map[string][sha256.Size]byte) {
+	pluginManifestMu.Lock()
+	if len(pluginManifestCache) >= maxManifestCacheEntries {
+		clear(pluginManifestCache)
+	}
+	pluginManifestCache[key] = manifest
+	pluginManifestMu.Unlock()
+}
+
+func buildPluginFiles(mk Marketplace, p Plugin) (archive.Files, [sha256.Size]byte, error) {
+	zipSum := sha256.Sum256(p.Zip)
+	files, err := archive.FromZip(p.Zip)
+	if err != nil {
+		return nil, zipSum, err
+	}
+	manifest := map[string]any{}
+	f, has := files[mk.PluginManifest]
+	if !has || json.Unmarshal(f.Data, &manifest) != nil || manifest == nil {
+		return nil, zipSum, fmt.Errorf("missing or invalid %s", mk.PluginManifest)
+	}
+	manifest["version"] = p.Tag
+	b, err := json.MarshalIndent(manifest, "", "  ")
+	if err != nil {
+		return nil, zipSum, err
+	}
+	files[mk.PluginManifest] = archive.File{Data: b}
+	return files, zipSum, nil
+}
+
+func expectedPluginManifest(mk Marketplace, p Plugin) (map[string][sha256.Size]byte, error) {
+	zipSum := sha256.Sum256(p.Zip)
+	key := pluginManifestKey{zipSHA256: zipSum, pluginManifest: mk.PluginManifest, tag: p.Tag}
+	pluginManifestMu.RLock()
+	cached, ok := pluginManifestCache[key]
+	pluginManifestMu.RUnlock()
+	if ok {
+		return cached, nil
+	}
+	files, _, err := buildPluginFiles(mk, p)
+	if err != nil {
+		return nil, err
+	}
+	manifest := hashArchiveFiles(files)
+	cachePluginManifest(key, manifest)
+	return manifest, nil
 }
 
 const SkillStore = ".opengent/skills"
@@ -289,15 +391,26 @@ func SyncSkillDirs(e Env, root string, skills []Skill) error {
 	}
 	intact := make(map[string]bool, len(want))
 	packages := make(map[string]archive.Files)
+	zipHashes := make(map[string]string, len(want))
 	for name, s := range want {
-		if m, ok := current[name]; ok && s.Tag != "" && m.Tag == s.Tag && m.ID == s.ID && skillDirIntact(filepath.Join(dir, name), m) {
-			intact[name] = true
-			continue
-		}
-		files, ferr := archive.FromZip(s.Zip)
+		zipSum, manifest, files, ferr := expectedSkillManifest(s.Zip)
 		if ferr != nil {
 			e.Report.Fail("skill %s: %v", name, ferr)
 			continue
+		}
+		zipHex := hex.EncodeToString(zipSum[:])
+		zipHashes[name] = zipHex
+		if m, ok := current[name]; ok && s.Tag != "" && m.Tag == s.Tag && m.ID == s.ID && m.ZipSHA256 != "" && m.ZipSHA256 == zipHex &&
+			skillDirIntact(filepath.Join(dir, name), manifest) {
+			intact[name] = true
+			continue
+		}
+		if files == nil {
+			files, ferr = archive.FromZip(s.Zip)
+			if ferr != nil {
+				e.Report.Fail("skill %s: %v", name, ferr)
+				continue
+			}
 		}
 		packages[name] = files
 	}
@@ -317,49 +430,130 @@ func SyncSkillDirs(e Env, root string, skills []Skill) error {
 		if !ok {
 			continue
 		}
-		fileSizes := make(map[string]int64, len(files))
-		for rel, f := range files {
-			fileSizes[rel] = int64(len(f.Data))
-		}
-		if err := installDir(filepath.Join(dir, name), files, marker{Source: "opengent", ID: s.ID, Tag: s.Tag, Files: fileSizes}); err != nil {
+		if err := installDir(filepath.Join(dir, name), files, marker{Source: "opengent", ID: s.ID, Tag: s.Tag, ZipSHA256: zipHashes[name]}); err != nil {
 			return fmt.Errorf("install skill %s: %w", name, err)
 		}
 	}
 	return nil
 }
 
-func skillDirIntact(dir string, m marker) bool {
+func skillDirIntact(dir string, expected map[string][sha256.Size]byte) bool {
+	if len(expected) == 0 {
+		return false
+	}
+	return verifyDirMatchesManifest(dir, expected, map[string]bool{MarkerFile: true}, nil)
+}
+
+func verifyDirMatchesManifest(dir string, expected map[string][sha256.Size]byte, allowedTopFiles map[string]bool, allowedDirs []string) bool {
 	info, err := os.Lstat(dir)
 	if err != nil || info.Mode()&os.ModeSymlink != 0 || !info.IsDir() {
 		return false
 	}
-	if len(m.Files) == 0 {
-		entries, err := os.ReadDir(dir)
-		if err != nil {
+	expectedDirs := make(map[string]bool, len(allowedDirs))
+	for _, ad := range allowedDirs {
+		clean, cerr := archive.CleanPath(ad)
+		if cerr != nil {
+			return false
+		}
+		for d := clean; d != "." && d != "/"; d = path.Dir(d) {
+			expectedDirs[d] = true
+		}
+	}
+	cleanExpected := make(map[string][sha256.Size]byte, len(expected))
+	for rel, sum := range expected {
+		clean, cerr := archive.CleanPath(rel)
+		if cerr != nil {
+			return false
+		}
+		cleanExpected[clean] = sum
+		for d := path.Dir(clean); d != "." && d != "/"; d = path.Dir(d) {
+			expectedDirs[d] = true
+		}
+	}
+	root, err := os.OpenRoot(dir)
+	if err != nil {
+		return false
+	}
+	defer func() { _ = root.Close() }()
+
+	matched := 0
+	var walk func(absDir, relPrefix string) bool
+	walk = func(absDir, relPrefix string) bool {
+		entries, rerr := os.ReadDir(absDir)
+		if rerr != nil {
 			return false
 		}
 		for _, entry := range entries {
-			if entry.Name() != MarkerFile {
-				return true
+			name := entry.Name()
+			full := filepath.Join(absDir, name)
+			fi, lerr := os.Lstat(full)
+			if lerr != nil || fi.Mode()&os.ModeSymlink != 0 {
+				return false
 			}
+			rel := name
+			if relPrefix != "" {
+				rel = relPrefix + "/" + name
+			}
+			if fi.IsDir() {
+				if !expectedDirs[rel] {
+					return false
+				}
+				if !walk(full, rel) {
+					return false
+				}
+				continue
+			}
+			if !fi.Mode().IsRegular() {
+				return false
+			}
+			if relPrefix == "" && allowedTopFiles[name] {
+				if _, alsoExpected := cleanExpected[rel]; !alsoExpected {
+					continue
+				}
+			}
+			wantSum, ok := cleanExpected[rel]
+			if !ok {
+				return false
+			}
+			if !rootFileMatchesSHA256(root, filepath.FromSlash(rel), wantSum) {
+				return false
+			}
+			matched++
 		}
+		return true
+	}
+	if !walk(dir, "") {
 		return false
 	}
-	for rel, wantSize := range m.Files {
-		clean, err := archive.CleanPath(rel)
-		if err != nil {
-			return false
-		}
-		fi, err := os.Lstat(filepath.Join(dir, filepath.FromSlash(clean)))
-		if err != nil || !fi.Mode().IsRegular() || fi.Size() != wantSize {
-			return false
-		}
+	return matched == len(cleanExpected)
+}
+
+func rootFileMatchesSHA256(root *os.Root, rel string, want [sha256.Size]byte) bool {
+	fi, err := root.Lstat(rel)
+	if err != nil || fi.Mode()&os.ModeSymlink != 0 || !fi.Mode().IsRegular() {
+		return false
 	}
-	return true
+	f, err := root.Open(rel)
+	if err != nil {
+		return false
+	}
+	defer func() { _ = f.Close() }()
+	h := sha256.New()
+	if _, err := io.Copy(h, f); err != nil {
+		return false
+	}
+	var got [sha256.Size]byte
+	h.Sum(got[:0])
+	return got == want
 }
 
 func readMarker(dir string) (marker, bool) {
-	b, err := os.ReadFile(filepath.Join(dir, MarkerFile)) //nolint:gosec // 家目录内的固定文件名
+	p := filepath.Join(dir, MarkerFile)
+	fi, err := os.Lstat(p)
+	if err != nil || fi.Mode()&os.ModeSymlink != 0 || !fi.Mode().IsRegular() {
+		return marker{}, false
+	}
+	b, err := os.ReadFile(p) //nolint:gosec // 家目录内的固定文件名
 	if err != nil {
 		return marker{}, false
 	}
@@ -618,6 +812,51 @@ type Marketplace struct {
 	Header         map[string]any
 }
 
+func marketplaceManifestBytes(mk Marketplace, entries []map[string]any) ([]byte, error) {
+	doc := map[string]any{"name": MarketplaceName, "plugins": entries}
+	for k, v := range mk.Header {
+		doc[k] = v
+	}
+	if entries == nil {
+		doc["plugins"] = []any{}
+	}
+	return json.MarshalIndent(doc, "", "  ")
+}
+
+func MarketplaceIntact(e Env, mk Marketplace, plugins []Plugin) bool {
+	mpRel, err := archive.CleanPath(mk.ManifestPath)
+	if err != nil {
+		return false
+	}
+	expected := make(map[string][sha256.Size]byte)
+	var entries []map[string]any
+	seen := make(map[string]bool, len(plugins))
+	for _, p := range plugins {
+		if p.Name == "" || strings.Contains(p.Name, "/") || strings.Contains(p.Name, "\\") || p.Name == "." || p.Name == ".." || seen[p.Name] {
+			return false
+		}
+		seen[p.Name] = true
+		pManifest, perr := expectedPluginManifest(mk, p)
+		if perr != nil {
+			return false
+		}
+		for rel, sum := range pManifest {
+			fullRel, cerr := archive.CleanPath("plugins/" + p.Name + "/" + rel)
+			if cerr != nil {
+				return false
+			}
+			expected[fullRel] = sum
+		}
+		entries = append(entries, mk.Entry(p.Name, "./plugins/"+p.Name, p.Tag))
+	}
+	mpBytes, err := marketplaceManifestBytes(mk, entries)
+	if err != nil {
+		return false
+	}
+	expected[mpRel] = sha256.Sum256(mpBytes)
+	return verifyDirMatchesManifest(e.Path(mk.Dir), expected, nil, []string{"plugins"})
+}
+
 func BuildMarketplace(e Env, mk Marketplace, plugins []Plugin) ([]Plugin, error) {
 	dir := e.Path(mk.Dir)
 	stage := dir + ".og-stage"
@@ -635,22 +874,13 @@ func BuildMarketplace(e Env, mk Marketplace, plugins []Plugin) ([]Plugin, error)
 	var ok []Plugin
 	failed := false
 	for _, p := range plugins {
-		files, err := archive.FromZip(p.Zip)
+		files, zipSum, err := buildPluginFiles(mk, p)
 		if err != nil {
 			e.Report.Fail("plugin %s: %v", p.Name, err)
 			failed = true
 			continue
 		}
-		manifest := map[string]any{}
-		f, has := files[mk.PluginManifest]
-		if !has || json.Unmarshal(f.Data, &manifest) != nil || manifest == nil {
-			e.Report.Fail("plugin %s: missing or invalid %s", p.Name, mk.PluginManifest)
-			failed = true
-			continue
-		}
-		manifest["version"] = p.Tag
-		b, _ := json.MarshalIndent(manifest, "", "  ")
-		files[mk.PluginManifest] = archive.File{Data: b}
+		cachePluginManifest(pluginManifestKey{zipSHA256: zipSum, pluginManifest: mk.PluginManifest, tag: p.Tag}, hashArchiveFiles(files))
 		if err := files.Extract(filepath.Join(stage, "plugins", p.Name)); err != nil {
 			return nil, fmt.Errorf("extract plugin %s: %w", p.Name, err)
 		}
@@ -661,14 +891,7 @@ func BuildMarketplace(e Env, mk Marketplace, plugins []Plugin) ([]Plugin, error)
 		_ = archive.RemoveAll(stage)
 		return nil, nil
 	}
-	doc := map[string]any{"name": MarketplaceName, "plugins": entries}
-	for k, v := range mk.Header {
-		doc[k] = v
-	}
-	if entries == nil {
-		doc["plugins"] = []any{}
-	}
-	b, _ := json.MarshalIndent(doc, "", "  ")
+	b, _ := marketplaceManifestBytes(mk, entries)
 	mp := filepath.Join(stage, filepath.FromSlash(mk.ManifestPath))
 	if err := os.MkdirAll(filepath.Dir(mp), 0o755); err != nil { //nolint:gosec // Agent 需要读取市场
 		return nil, err
