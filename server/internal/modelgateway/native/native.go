@@ -13,6 +13,7 @@ import (
 	"net/url"
 	"slices"
 	"strings"
+	"sync"
 	"time"
 	"unicode"
 	"unicode/utf8"
@@ -947,9 +948,21 @@ func joinUnder(base *url.URL, rest, query string) (*url.URL, bool) {
 	return finalizeEndpointURL(u, prefix, rest, query), true
 }
 
+var copyFlushBufPool = sync.Pool{
+	New: func() any {
+		b := make([]byte, copyChunk)
+		return &b
+	},
+}
+
 func copyFlush(ctx context.Context, w http.ResponseWriter, r io.Reader, settled func() bool, guard *loopguard.Guard) (delivered, looped bool, err error) {
 	rc := http.NewResponseController(w)
-	buf := make([]byte, copyChunk)
+	bufPtr := copyFlushBufPool.Get().(*[]byte)
+	buf := *bufPtr
+	defer func() {
+		clear(buf)
+		copyFlushBufPool.Put(bufPtr)
+	}()
 	for {
 		n, err := r.Read(buf)
 		if n > 0 {

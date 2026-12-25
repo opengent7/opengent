@@ -713,6 +713,7 @@ func (p *CredentialProxy) dispatchModel(w http.ResponseWriter, r *http.Request, 
 			"policy_id", m.PolicyID, "mode", m.Mode, "actions", acts)
 	}
 	var policyRes mgpolicy.Result
+	var cachedContentFeatures *contentroute.Features
 	if len(rt.Policies) > 0 {
 		pin := mgpolicy.Input{
 			CallerKind:        mc.callerKind(),
@@ -727,7 +728,24 @@ func (p *CredentialProxy) dispatchModel(w http.ResponseWriter, r *http.Request, 
 			AllowSystemPrompt: rt.D129.PolicySystemPrompt,
 		}
 		if !continuation && structuredPolicyActive {
-			f, ok := mgpolicy.ExtractFeatures(proto, body)
+			var (
+				f  mgpolicy.Features
+				ok bool
+			)
+			if isInferencePath && contentRoutingActive {
+				var cr mgpolicy.ContentRouteDetail
+				f, cr, ok = mgpolicy.ExtractFeaturesFromFieldsWithLastUser(proto, body, topFields)
+				if ok {
+					cachedContentFeatures = &contentroute.Features{
+						HasTools:     f.HasTools,
+						HasImages:    f.HasImages,
+						MessageChars: cr.MessageChars,
+						LastUserText: cr.LastUserText,
+					}
+				}
+			} else {
+				f, ok = mgpolicy.ExtractFeaturesFromFields(proto, body, topFields)
+			}
 			if !ok {
 				fail(http.StatusBadRequest, domain.LLMStatusFailed, domain.LLMErrorBadRequest, errs.CodeInvalidArgument,
 					"the request must be a JSON object naming a model")
@@ -739,7 +757,7 @@ func (p *CredentialProxy) dispatchModel(w http.ResponseWriter, r *http.Request, 
 			pin.MessageChars = f.MessageChars
 		}
 		if !continuation && regexPolicyActive {
-			pin.PromptText = mgpolicy.ExtractPromptText(proto, body, 64<<10)
+			pin.PromptText = mgpolicy.ExtractPromptTextFromFields(proto, body, topFields, 64<<10)
 		}
 		policyRes = mgpolicy.Evaluate(rt.Policies, pin)
 		for _, m := range policyRes.Matched {
@@ -797,24 +815,30 @@ func (p *CredentialProxy) dispatchModel(w http.ResponseWriter, r *http.Request, 
 
 	effectivePIIMasking := domain.EffectiveRoutePIIMasking(rt.PIIMasking, rt.PIIMaskingOverride, policyRes.RequirePIIRedaction)
 	reqBody := body
+	reqTopFields := topFields
 	var piiSess *pii.Session
 	if effectivePIIMasking {
 		piiSess = p.piiSession(caller.TenantID)
 		defer piiSess.Clear()
 		if masked, changed := pii.MaskRequestBodyWithConfig(proto, body, piiSess, pii.ConfigFromDomain(rt.PIIConfig)); changed {
 			reqBody = masked
+			reqTopFields = nil
+			cachedContentFeatures = nil
 			defer clear(masked)
 		}
 	}
 	if isInferencePath && policyRes.CapMaxTokens != nil {
 		if capped, changed := mgpolicy.CapMaxTokens(proto, reqBody, *policyRes.CapMaxTokens); changed {
 			reqBody = capped
+			reqTopFields = nil
 			defer clear(capped)
 		}
 	}
 	if isInferencePath && rt.D129.PolicySystemPrompt && policyRes.InjectSystemPrompt != nil {
 		if injected, changed := mgpolicy.ApplySystemPrompt(proto, reqBody, policyRes.InjectSystemPrompt); changed {
 			reqBody = injected
+			reqTopFields = nil
+			cachedContentFeatures = nil
 			defer clear(injected)
 		}
 	}
@@ -838,7 +862,9 @@ func (p *CredentialProxy) dispatchModel(w http.ResponseWriter, r *http.Request, 
 	} else {
 		if isInferencePath && contentRoutingActive {
 			var routedBody []byte
-			ordered, routedBody, contentRouteRes, contentAppliedEffort = g.applyContentRouting(r.Context(), p, r, proto, mc, rt, ordered, reqBody, routePolicy.RequestTokens)
+			ordered, routedBody, contentRouteRes, contentAppliedEffort = g.applyContentRoutingWithFeatures(
+				r.Context(), p, r, proto, mc, rt, ordered, reqBody, routePolicy.RequestTokens, cachedContentFeatures, reqTopFields,
+			)
 			if len(routedBody) > 0 && (len(reqBody) == 0 || &routedBody[0] != &reqBody[0]) {
 				reqBody = routedBody
 				defer clear(routedBody)

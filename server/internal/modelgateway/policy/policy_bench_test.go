@@ -132,4 +132,207 @@ func BenchmarkEvaluate(b *testing.B) {
 			}
 		}
 	})
+
+	regexPolicies := make([]domain.ModelGatewayPolicy, 8)
+	for i := range regexPolicies {
+		regexPolicies[i] = domain.ModelGatewayPolicy{
+			ID:       fmt.Sprintf("mgpol_re_%02d", i),
+			Name:     fmt.Sprintf("regex-%d", i),
+			Enabled:  true,
+			Priority: (i + 1) * 10,
+			Mode:     domain.PolicyModeEnforce,
+			Conditions: domain.ModelGatewayPolicyConditions{
+				PromptRegexes: []string{
+					`(?i)(?:secret|token|apikey)-[a-z0-9]{16,}`,
+					`(?i)confidential\s+project\s+[0-9]{4}`,
+					`(?i)BEGIN\s+(?:RSA|EC|OPENSSH)\s+PRIVATE\s+KEY`,
+				},
+			},
+			Actions: domain.ModelGatewayPolicyActions{Deny: true},
+		}
+	}
+	regexIn := in
+	regexIn.AllowRegex = true
+	regexIn.PromptText = strings.Repeat("func processBatch(ctx context.Context, items []string) error { return nil }\n", 800)
+
+	b.Run("Regex8x3_64KBPrompt_NoMatch", func(b *testing.B) {
+		b.SetBytes(int64(len(regexIn.PromptText)))
+		b.ReportAllocs()
+		b.ResetTimer()
+		for range b.N {
+			res := Evaluate(regexPolicies, regexIn)
+			if res.Denied {
+				b.Fatal("unexpected deny")
+			}
+		}
+	})
+
+	shortRegexIn := regexIn
+	shortRegexIn.PromptText = strings.Repeat("func processBatch(ctx context.Context, items []string) error { return nil }\n", 25)
+	b.Run("Regex8x3_2KBPrompt_NoMatch", func(b *testing.B) {
+		b.SetBytes(int64(len(shortRegexIn.PromptText)))
+		b.ReportAllocs()
+		b.ResetTimer()
+		for range b.N {
+			res := Evaluate(regexPolicies, shortRegexIn)
+			if res.Denied {
+				b.Fatal("unexpected deny")
+			}
+		}
+	})
+}
+
+func buildHugeAgentPayload(proto wire.Protocol, targetBytes int, toolCount int) []byte {
+	var b bytes.Buffer
+	b.Grow(targetBytes + 8192)
+	b.WriteByte('{')
+	b.WriteString(`"model":"claude-sonnet-4-5","max_tokens":8192,"stream":true,`)
+	if proto == wire.Anthropic {
+		b.WriteString(`"system":"You are a meticulous senior systems engineer reviewing Go services.",`)
+	}
+	b.WriteString(`"tools":[`)
+	for i := range toolCount {
+		if i > 0 {
+			b.WriteByte(',')
+		}
+		if proto == wire.Anthropic {
+			fmt.Fprintf(&b, `{"name":"tool_%02d","description":"Execute workspace operation %d","input_schema":{"type":"object","properties":{"path":{"type":"string"},"limit":{"type":"integer"}},"required":["path"]}}`, i, i)
+		} else {
+			fmt.Fprintf(&b, `{"type":"function","function":{"name":"tool_%02d","description":"Execute workspace operation %d","parameters":{"type":"object","properties":{"path":{"type":"string"},"limit":{"type":"integer"}},"required":["path"]}}}`, i, i)
+		}
+	}
+	b.WriteString(`],"messages":[`)
+	if proto == wire.Chat {
+		b.WriteString(`{"role":"system","content":"You are a meticulous senior systems engineer reviewing Go services."},`)
+	}
+	snippet := strings.Repeat(`func computeMetric(values []float64) float64 { var sum float64; for _, v := range values { sum += v }; return sum }\n`, 28)
+	for i := 0; b.Len() < targetBytes; i++ {
+		if i > 0 {
+			b.WriteByte(',')
+		}
+		if i%2 == 0 {
+			if proto == wire.Anthropic {
+				fmt.Fprintf(&b, `{"role":"user","content":[{"type":"text","text":"Turn %d:\n%s"}]}`, i, snippet)
+			} else {
+				fmt.Fprintf(&b, `{"role":"user","content":"Turn %d:\n%s"}`, i, snippet)
+			}
+		} else {
+			if proto == wire.Anthropic {
+				fmt.Fprintf(&b, `{"role":"assistant","content":[{"type":"text","text":"Checked turn %d"},{"type":"tool_use","id":"toolu_%04d","name":"tool_01","input":{"path":"server/file_%d.go"}}]}`, i, i, i)
+			} else {
+				fmt.Fprintf(&b, `{"role":"assistant","content":"Checked turn %d","tool_calls":[{"id":"call_%04d","type":"function","function":{"name":"tool_01","arguments":"{\"path\":\"server/file_%d.go\"}"}}]}`, i, i, i)
+			}
+		}
+	}
+	b.WriteString(`]}`)
+	return b.Bytes()
+}
+
+func BenchmarkExtractFeatures(b *testing.B) {
+	ant1MB := buildHugeAgentPayload(wire.Anthropic, 1<<20, 40)
+	chat1MB := buildHugeAgentPayload(wire.Chat, 1<<20, 40)
+
+	b.Run("Anthropic_1MB_40Tools", func(b *testing.B) {
+		b.SetBytes(int64(len(ant1MB)))
+		b.ReportAllocs()
+		b.ResetTimer()
+		for range b.N {
+			f, ok := ExtractFeatures(wire.Anthropic, ant1MB)
+			if !ok || !f.HasTools || f.MessageChars == 0 {
+				b.Fatalf("unexpected features: %+v ok=%v", f, ok)
+			}
+		}
+	})
+
+	b.Run("Chat_1MB_40Tools", func(b *testing.B) {
+		b.SetBytes(int64(len(chat1MB)))
+		b.ReportAllocs()
+		b.ResetTimer()
+		for range b.N {
+			f, ok := ExtractFeatures(wire.Chat, chat1MB)
+			if !ok || !f.HasTools || f.MessageChars == 0 {
+				b.Fatalf("unexpected features: %+v ok=%v", f, ok)
+			}
+		}
+	})
+}
+
+func BenchmarkExtractPromptText(b *testing.B) {
+	ant1MB := buildHugeAgentPayload(wire.Anthropic, 1<<20, 40)
+	chat1MB := buildHugeAgentPayload(wire.Chat, 1<<20, 40)
+
+	b.Run("Anthropic_1MB_64KB", func(b *testing.B) {
+		b.SetBytes(int64(len(ant1MB)))
+		b.ReportAllocs()
+		b.ResetTimer()
+		for range b.N {
+			s := ExtractPromptText(wire.Anthropic, ant1MB, 64<<10)
+			if len(s) != 64<<10 {
+				b.Fatalf("len=%d want %d", len(s), 64<<10)
+			}
+		}
+	})
+
+	b.Run("Chat_1MB_64KB", func(b *testing.B) {
+		b.SetBytes(int64(len(chat1MB)))
+		b.ReportAllocs()
+		b.ResetTimer()
+		for range b.N {
+			s := ExtractPromptText(wire.Chat, chat1MB, 64<<10)
+			if len(s) != 64<<10 {
+				b.Fatalf("len=%d want %d", len(s), 64<<10)
+			}
+		}
+	})
+
+	var fieldBuf [32]wire.TopLevelField
+	fn, fOver, fok := wire.ScanTopLevelFields(ant1MB, fieldBuf[:])
+	if !fok || fOver {
+		b.Fatalf("scan top fields failed")
+	}
+	antFields := fieldBuf[:fn]
+	b.Run("Anthropic_1MB_64KB_FromFields", func(b *testing.B) {
+		b.SetBytes(64 << 10)
+		b.ReportAllocs()
+		b.ResetTimer()
+		for range b.N {
+			s := ExtractPromptTextFromFields(wire.Anthropic, ant1MB, antFields, 64<<10)
+			if len(s) != 64<<10 {
+				b.Fatalf("len=%d want %d", len(s), 64<<10)
+			}
+		}
+	})
+}
+
+func BenchmarkApplySystemPrompt(b *testing.B) {
+	ant1MB := buildHugeAgentPayload(wire.Anthropic, 1<<20, 40)
+	chat1MB := buildHugeAgentPayload(wire.Chat, 1<<20, 40)
+	act := &domain.PolicySystemPromptAction{
+		Mode:    domain.PolicySystemPromptPrepend,
+		Content: "Follow strict enterprise data handling guidelines.",
+	}
+
+	b.Run("Anthropic_Prepend_1MB", func(b *testing.B) {
+		b.SetBytes(int64(len(ant1MB)))
+		b.ReportAllocs()
+		b.ResetTimer()
+		for range b.N {
+			out, chg := ApplySystemPrompt(wire.Anthropic, ant1MB, act)
+			if !chg || len(out) == 0 {
+				b.Fatal("expected change")
+			}
+		}
+	})
+
+	b.Run("Chat_Prepend_1MB", func(b *testing.B) {
+		b.SetBytes(int64(len(chat1MB)))
+		b.ReportAllocs()
+		b.ResetTimer()
+		for range b.N {
+			out, chg := ApplySystemPrompt(wire.Chat, chat1MB, act)
+			if !chg || len(out) == 0 {
+				b.Fatal("expected change")
+			}
+		}
+	})
 }

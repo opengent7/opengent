@@ -60,10 +60,34 @@ func (g *ModelGateway) applyContentRouting(
 	reqBody []byte,
 	reqTokens int64,
 ) ([]route.Candidate, []byte, contentRouteOutcome, bool) {
+	return g.applyContentRoutingWithFeatures(ctx, p, r, proto, mc, rt, ordered, reqBody, reqTokens, nil, nil)
+}
+
+func (g *ModelGateway) applyContentRoutingWithFeatures(
+	ctx context.Context,
+	p *CredentialProxy,
+	r *http.Request,
+	proto wire.Protocol,
+	mc ModelCaller,
+	rt ModelRoute,
+	ordered []route.Candidate,
+	reqBody []byte,
+	reqTokens int64,
+	precomputed *contentroute.Features,
+	topFields []wire.TopLevelField,
+) ([]route.Candidate, []byte, contentRouteOutcome, bool) {
 	if !rt.ContentRoutingEnabled || !rt.ContentRouting.Active() {
 		return ordered, reqBody, contentRouteOutcome{}, false
 	}
-	features := contentroute.ExtractFeatures(proto, reqBody)
+	var features contentroute.Features
+	switch {
+	case precomputed != nil:
+		features = *precomputed
+	case len(topFields) > 0:
+		features = contentroute.ExtractFeaturesFromFields(proto, reqBody, topFields)
+	default:
+		features = contentroute.ExtractFeatures(proto, reqBody)
+	}
 	var outcome contentRouteOutcome
 	dec, ok := contentroute.MatchRule(rt.ContentRouting.Rules, features)
 	if ok {
