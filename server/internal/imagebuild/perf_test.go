@@ -4,6 +4,7 @@ import (
 	"archive/tar"
 	"bytes"
 	"context"
+	"encoding/json"
 	"fmt"
 	"io"
 	"os"
@@ -11,7 +12,6 @@ import (
 	"reflect"
 	"strings"
 	"sync"
-	"sync/atomic"
 	"testing"
 	"time"
 
@@ -247,6 +247,55 @@ func TestBaseIndexCacheCorruptedAndStaleFallback(t *testing.T) {
 		t.Fatal(err)
 	}
 
+	validDir := t.TempDir()
+	validPath := filepath.Join(validDir, BaseIndexFile)
+	if err := SaveBaseIndex(validPath, d.String(), domain.PlatformAMD64, want); err != nil {
+		t.Fatal(err)
+	}
+	validRaw, err := os.ReadFile(validPath) //nolint:gosec // test temp dir
+	if err != nil {
+		t.Fatal(err)
+	}
+	var validEnv cachedBaseIndex
+	if err := json.Unmarshal(validRaw, &validEnv); err != nil {
+		t.Fatal(err)
+	}
+	tamperFile := validEnv
+	tamperFile.Index = domain.ImageBaseIndex{
+		Files:  map[string]domain.ImageFileInfo{},
+		Passwd: validEnv.Index.Passwd,
+		Group:  validEnv.Index.Group,
+	}
+	for k, v := range validEnv.Index.Files {
+		v.Mode = 0o777
+		tamperFile.Index.Files[k] = v
+	}
+	tamperFileJSON, _ := json.Marshal(tamperFile)
+
+	dropAccounts := validEnv
+	dropAccounts.Index.Passwd = ""
+	dropAccounts.Index.Group = ""
+	dropAccountsJSON, _ := json.Marshal(dropAccounts)
+
+	emptyFilesWithValidDigest := cachedBaseIndex{
+		Version:      baseIndexSchemaVersion,
+		BaseDigest:   d.String(),
+		Platform:     domain.PlatformAMD64,
+		PolicyDigest: baseIndexPolicyDigest(),
+		FileCount:    0,
+		Index:        domain.ImageBaseIndex{Files: map[string]domain.ImageFileInfo{}},
+	}
+	emptyIdxRaw, _ := json.Marshal(emptyFilesWithValidDigest.Index) //nolint:gosec // /etc/passwd index metadata, not a credential
+	emptyFilesWithValidDigest.IntegritySHA256 = computeBaseIndexIntegrity(
+		emptyFilesWithValidDigest.Version,
+		emptyFilesWithValidDigest.BaseDigest,
+		emptyFilesWithValidDigest.Platform,
+		emptyFilesWithValidDigest.PolicyDigest,
+		emptyFilesWithValidDigest.FileCount,
+		emptyIdxRaw,
+	)
+	emptyFilesJSON, _ := json.Marshal(emptyFilesWithValidDigest)
+
 	cases := []struct {
 		name    string
 		content string
@@ -258,6 +307,9 @@ func TestBaseIndexCacheCorruptedAndStaleFallback(t *testing.T) {
 		{name: "wrong_platform", content: fmt.Sprintf(`{"version":1,"base_digest":%q,"platform":"linux/arm64","policy_digest":%q,"index":{"files":{}}}`, d.String(), baseIndexPolicyDigest())},
 		{name: "stale_policy", content: fmt.Sprintf(`{"version":1,"base_digest":%q,"platform":%q,"policy_digest":"old-policy-hash","index":{"files":{}}}`, d.String(), domain.PlatformAMD64)},
 		{name: "null_files", content: fmt.Sprintf(`{"version":1,"base_digest":%q,"platform":%q,"policy_digest":%q,"index":{"files":null}}`, d.String(), domain.PlatformAMD64, baseIndexPolicyDigest())},
+		{name: "tampered_file_record", content: string(tamperFileJSON)},
+		{name: "removed_accounts", content: string(dropAccountsJSON)},
+		{name: "empty_files_even_with_valid_digest", content: string(emptyFilesJSON)},
 	}
 
 	for _, tc := range cases {
@@ -326,15 +378,11 @@ func TestLogChunkerArbitraryBoundaryRedactionAndSlowSend(t *testing.T) {
 	var sendOnce sync.Once
 	var mu sync.Mutex
 	var received []*tunnelv1.ImageBuildLog
-	var failedCalls atomic.Int32
 	l := NewLogChunker("cib_slow", "tnt_a", 1<<20, secrets, func(m *tunnelv1.ImageBuildLog) {
 		sendOnce.Do(func() {
 			close(sendStarted)
 			<-releaseSend
 		})
-		if m.GetSeq()%2 == 0 {
-			failedCalls.Add(1)
-		}
 		mu.Lock()
 		received = append(received, m)
 		mu.Unlock()
@@ -374,5 +422,98 @@ func TestLogChunkerArbitraryBoundaryRedactionAndSlowSend(t *testing.T) {
 	}
 	if full.String() != "line1 [redacted]\nline2 [redacted]\n" {
 		t.Fatalf("slow-send output = %q", full.String())
+	}
+}
+
+func TestLogChunkerConcurrentWriteAndRepeatedCloseNeverLeaksOrPanics(t *testing.T) {
+	const secret = "final-boundary-secret-0123456789"
+	sendStarted := make(chan struct{})
+	releaseSend := make(chan struct{})
+	var sendOnce sync.Once
+	var mu sync.Mutex
+	var chunks []*tunnelv1.ImageBuildLog
+	l := NewLogChunker("cib_close_race", "tnt_a", 1<<20, []string{secret}, func(m *tunnelv1.ImageBuildLog) {
+		sendOnce.Do(func() {
+			close(sendStarted)
+			<-releaseSend
+		})
+		mu.Lock()
+		chunks = append(chunks, m)
+		mu.Unlock()
+	})
+
+	_, _ = l.Write([]byte("before-close\n" + secret[:10]))
+	flushDone := make(chan struct{})
+	go func() {
+		defer close(flushDone)
+		l.flush(false)
+	}()
+	<-sendStarted
+
+	_, _ = l.Write([]byte(secret[10:] + "\n"))
+
+	var closeWG sync.WaitGroup
+	closeWG.Add(4)
+	go func() {
+		defer closeWG.Done()
+		l.Close()
+	}()
+
+	deadline := time.Now().Add(time.Second)
+	for {
+		l.mu.Lock()
+		isClosed := l.closed
+		l.mu.Unlock()
+		if isClosed {
+			break
+		}
+		if time.Now().After(deadline) {
+			close(releaseSend)
+			t.Fatal("Close did not transition l.closed before waiting on sendMu")
+		}
+		time.Sleep(time.Millisecond)
+	}
+
+	for range 3 {
+		go func() {
+			defer closeWG.Done()
+			l.Close()
+		}()
+	}
+
+	var writeWG sync.WaitGroup
+	writeWG.Add(4)
+	for range 4 {
+		go func() {
+			defer writeWG.Done()
+			for range 20 {
+				_, _ = l.Write([]byte("after-close " + secret[:10]))
+				_, _ = l.Write([]byte(secret[10:] + "\n"))
+			}
+		}()
+	}
+
+	writeWG.Wait()
+	close(releaseSend)
+	<-flushDone
+	closeWG.Wait()
+
+	l.Close()
+
+	mu.Lock()
+	defer mu.Unlock()
+	var out strings.Builder
+	for i, c := range chunks {
+		if c.GetSeq() != int32(i) {
+			t.Fatalf("seq mismatch at %d: got %d", i, c.GetSeq())
+		}
+		out.Write(c.GetData())
+	}
+	got := out.String()
+	if strings.Contains(got, "after-close") || strings.Contains(got, secret) || strings.Contains(got, secret[:10]) || strings.Contains(got, secret[10:]) {
+		t.Fatalf("post-close write or split secret leaked: %q", got)
+	}
+	if got != "before-close\n[redacted]\n" {
+		t.Fatalf("output = %q, want %q", got, "before-close\n[redacted]\n")
 	}
 }

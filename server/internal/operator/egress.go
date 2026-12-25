@@ -134,9 +134,44 @@ func (e *Egress) SetupWithManager(mgr ctrl.Manager) error {
 		WatchesRawSource(source.Channel(e.trigger, handler.EnqueueRequestsFromMapFunc(one))).
 		Watches(&corev1.Pod{}, handler.EnqueueRequestsFromMapFunc(one),
 			builder.WithPredicates(e.podPredicate())).
+		Watches(&corev1.Service{}, handler.EnqueueRequestsFromMapFunc(one),
+			builder.WithPredicates(e.servicePredicate())).
 		Complete(reconcile.Func(func(ctx context.Context, _ reconcile.Request) (reconcile.Result, error) {
 			return reconcile.Result{}, e.write(ctx)
 		}))
+}
+
+func (e *Egress) isProxyService(o client.Object) bool {
+	return o != nil && o.GetNamespace() == e.Namespace && o.GetName() == k8s.EgressService
+}
+
+func (e *Egress) servicePredicate() predicate.Predicate {
+	return predicate.Funcs{
+		CreateFunc: func(ev event.CreateEvent) bool {
+			if e.isProxyService(ev.Object) {
+				e.InvalidateProxyIP()
+			}
+			return false
+		},
+		UpdateFunc: func(ev event.UpdateEvent) bool {
+			if e.isProxyService(ev.ObjectNew) || e.isProxyService(ev.ObjectOld) {
+				e.InvalidateProxyIP()
+			}
+			return false
+		},
+		DeleteFunc: func(ev event.DeleteEvent) bool {
+			if e.isProxyService(ev.Object) {
+				e.InvalidateProxyIP()
+			}
+			return false
+		},
+		GenericFunc: func(ev event.GenericEvent) bool {
+			if e.isProxyService(ev.Object) {
+				e.InvalidateProxyIP()
+			}
+			return false
+		},
+	}
 }
 
 type egressPodState struct {

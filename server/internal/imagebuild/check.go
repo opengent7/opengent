@@ -36,11 +36,20 @@ const (
 )
 
 type cachedBaseIndex struct {
-	Version      int                   `json:"version"`
-	BaseDigest   string                `json:"base_digest"`
-	Platform     string                `json:"platform"`
-	PolicyDigest string                `json:"policy_digest"`
-	Index        domain.ImageBaseIndex `json:"index"`
+	Version         int                   `json:"version"`
+	BaseDigest      string                `json:"base_digest"`
+	Platform        string                `json:"platform"`
+	PolicyDigest    string                `json:"policy_digest"`
+	FileCount       int                   `json:"file_count"`
+	IntegritySHA256 string                `json:"integrity_sha256"`
+	Index           domain.ImageBaseIndex `json:"index"`
+}
+
+func computeBaseIndexIntegrity(version int, baseDigest, platform, policyDigest string, fileCount int, canonicalIndexJSON []byte) string {
+	h := sha256.New()
+	_, _ = fmt.Fprintf(h, "v%d\x00%s\x00%s\x00%s\x00%d\x00", version, baseDigest, platform, policyDigest, fileCount)
+	_, _ = h.Write(canonicalIndexJSON)
+	return hex.EncodeToString(h.Sum(nil))
 }
 
 func baseIndexPolicyDigest() string {
@@ -78,11 +87,24 @@ func LoadBaseIndex(indexPath, baseDigest, platform string) (domain.ImageBaseInde
 	if err := json.Unmarshal(raw, &cached); err != nil {
 		return domain.ImageBaseIndex{}, false
 	}
+	policyDigest := baseIndexPolicyDigest()
 	if cached.Version != baseIndexSchemaVersion ||
 		cached.BaseDigest != baseDigest ||
 		cached.Platform != platform ||
-		cached.PolicyDigest != baseIndexPolicyDigest() ||
-		cached.Index.Files == nil {
+		cached.PolicyDigest != policyDigest ||
+		cached.IntegritySHA256 == "" ||
+		len(cached.Index.Files) == 0 ||
+		cached.FileCount != len(cached.Index.Files) {
+		return domain.ImageBaseIndex{}, false
+	}
+	canonicalIndexJSON, err := json.Marshal(cached.Index) //nolint:gosec // /etc/passwd index metadata, not a credential
+	if err != nil {
+		return domain.ImageBaseIndex{}, false
+	}
+	wantIntegrity := computeBaseIndexIntegrity(
+		cached.Version, cached.BaseDigest, cached.Platform, policyDigest, cached.FileCount, canonicalIndexJSON,
+	)
+	if cached.IntegritySHA256 != wantIntegrity {
 		return domain.ImageBaseIndex{}, false
 	}
 	return cached.Index, true
@@ -95,12 +117,20 @@ func SaveBaseIndex(indexPath, baseDigest, platform string, idx domain.ImageBaseI
 	if idx.Files == nil {
 		idx.Files = map[string]domain.ImageFileInfo{}
 	}
+	canonicalIndexJSON, err := json.Marshal(idx) //nolint:gosec // /etc/passwd index metadata, not a credential
+	if err != nil {
+		return err
+	}
+	policyDigest := baseIndexPolicyDigest()
+	fileCount := len(idx.Files)
 	raw, err := json.Marshal(cachedBaseIndex{
-		Version:      baseIndexSchemaVersion,
-		BaseDigest:   baseDigest,
-		Platform:     platform,
-		PolicyDigest: baseIndexPolicyDigest(),
-		Index:        idx,
+		Version:         baseIndexSchemaVersion,
+		BaseDigest:      baseDigest,
+		Platform:        platform,
+		PolicyDigest:    policyDigest,
+		FileCount:       fileCount,
+		IntegritySHA256: computeBaseIndexIntegrity(baseIndexSchemaVersion, baseDigest, platform, policyDigest, fileCount, canonicalIndexJSON),
+		Index:           idx,
 	})
 	if err != nil {
 		return err

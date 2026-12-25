@@ -399,4 +399,110 @@ func TestK8sReconcilePodPredicateFiltersNoopStatusChurn(t *testing.T) {
 	if !pred.Update(event.UpdateEvent{ObjectOld: base, ObjectNew: unready}) {
 		t.Fatal("PodReady transition must trigger reconcile")
 	}
+
+	unschedEmptyMsg := base.DeepCopy()
+	unschedEmptyMsg.Status.Conditions = append(unschedEmptyMsg.Status.Conditions, corev1.PodCondition{
+		Type:   corev1.PodScheduled,
+		Status: corev1.ConditionFalse,
+		Reason: corev1.PodReasonUnschedulable,
+	})
+	if !pred.Update(event.UpdateEvent{ObjectOld: base, ObjectNew: unschedEmptyMsg}) {
+		t.Fatal("Unschedulable condition with empty Message must trigger reconcile")
+	}
+
+	ctrlTrue := true
+	owned := base.DeepCopy()
+	owned.OwnerReferences = []metav1.OwnerReference{{
+		APIVersion: v1alpha1.GroupVersion.String(),
+		Kind:       "AgentInstance",
+		Name:       "ins-1",
+		UID:        "uid-owner-a",
+		Controller: &ctrlTrue,
+	}}
+	if !pred.Update(event.UpdateEvent{ObjectOld: base, ObjectNew: owned}) {
+		t.Fatal("adding controller OwnerReference must trigger reconcile")
+	}
+	reowned := owned.DeepCopy()
+	reowned.OwnerReferences[0].UID = "uid-owner-b"
+	if !pred.Update(event.UpdateEvent{ObjectOld: owned, ObjectNew: reowned}) {
+		t.Fatal("changing controller OwnerReference UID must trigger reconcile")
+	}
+	if !pred.Update(event.UpdateEvent{ObjectOld: owned, ObjectNew: base}) {
+		t.Fatal("removing controller OwnerReference must trigger reconcile")
+	}
+}
+
+func TestK8sReconcileChecksHomePVCBeforeStatefulSetApply(t *testing.T) {
+	for _, mode := range []string{"deleted", "replaced_uid", "claim_lost"} {
+		t.Run(mode, func(t *testing.T) {
+			ctx := context.Background()
+			ai := sample()
+			ai.UID = "uid-b3"
+			ai.Labels = instanceLabels(ai.Spec)
+			ai.Spec.BootstrapEnv = nil
+			pvc := ownedTestHome(t, ai)
+			ai.Status.HomePVCUID = string(pvc.UID)
+			ai.Status.DataCreationConsumed = true
+			ai.Status.Phase = v1alpha1.PhaseRunning
+			ai.Status.ObservedAttemptID = ai.Spec.AttemptID
+
+			base := fakeCluster(t, false, ai, pvc).(client.WithWatch)
+			var pvcReads atomic.Int32
+			var stsApplied atomic.Bool
+			c := interceptor.NewClient(base, interceptor.Funcs{
+				Get: func(ctx context.Context, cl client.WithWatch, key client.ObjectKey, obj client.Object, opts ...client.GetOption) error {
+					_, isPVC := obj.(*corev1.PersistentVolumeClaim)
+					err := cl.Get(ctx, key, obj, opts...)
+					if isPVC && key.Name == pvc.Name {
+						if pvcReads.Add(1) == 1 && err == nil {
+							gotPVC := obj.(*corev1.PersistentVolumeClaim)
+							switch mode {
+							case "deleted":
+								if derr := cl.Delete(ctx, gotPVC.DeepCopy()); derr != nil {
+									return derr
+								}
+							case "replaced_uid":
+								updated := gotPVC.DeepCopy()
+								updated.UID = "uid-replaced-pvc"
+								if uerr := cl.Update(ctx, updated); uerr != nil {
+									return uerr
+								}
+							case "claim_lost":
+								updated := gotPVC.DeepCopy()
+								updated.Status.Phase = corev1.ClaimLost
+								if uerr := cl.Status().Update(ctx, updated); uerr != nil {
+									return uerr
+								}
+							}
+						}
+					}
+					return err
+				},
+				Apply: func(ctx context.Context, cl client.WithWatch, obj runtime.ApplyConfiguration, opts ...client.ApplyOption) error {
+					if u, ok := obj.(interface{ UnstructuredContent() map[string]any }); ok && u.UnstructuredContent()["kind"] == "StatefulSet" {
+						stsApplied.Store(true)
+					}
+					return cl.Apply(ctx, obj, opts...)
+				},
+			})
+
+			rec := &Reconciler{Client: c, Reader: c}
+			_, err := rec.Reconcile(ctx, clientObjectKeyRequest(ai))
+			if mode == "deleted" && err == nil {
+				t.Fatal("expected Reconcile error when PVC is deleted before StatefulSet apply")
+			}
+			if stsApplied.Load() {
+				t.Fatalf("StatefulSet must NOT be applied when PVC became %s between ensureHome and apply", mode)
+			}
+			if pvcReads.Load() < 2 {
+				t.Fatalf("expected >= 2 real-time PVC reads, got %d", pvcReads.Load())
+			}
+			if mode != "deleted" {
+				gotAI := getInstance(t, base)
+				if gotAI.Status.Phase != v1alpha1.PhaseFailed {
+					t.Fatalf("mode=%s status phase = %q, want Failed", mode, gotAI.Status.Phase)
+				}
+			}
+		})
+	}
 }

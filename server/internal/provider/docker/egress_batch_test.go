@@ -26,6 +26,7 @@ func BenchmarkEgressWriterRenderWith200(b *testing.B) {
 	}
 	type listItem struct {
 		ID              string            `json:"Id"`
+		Names           []string          `json:"Names"`
 		State           string            `json:"State"`
 		Labels          map[string]string `json:"Labels"`
 		NetworkSettings netSettings       `json:"NetworkSettings"`
@@ -45,6 +46,7 @@ func BenchmarkEgressWriterRenderWith200(b *testing.B) {
 		ns := netSettings{Networks: map[string]ep{netName: {IPAddress: ip}}}
 		items[i] = listItem{
 			ID:    fmt.Sprintf("ctr-%03d", i),
+			Names: []string{"/og-" + id},
 			State: "running",
 			Labels: map[string]string{
 				docker.LabelManaged:  "true",
@@ -122,6 +124,7 @@ func TestEgressWriterRenderWithConcurrent200BatchRPC(t *testing.T) {
 	}
 	type listItem struct {
 		ID              string            `json:"Id"`
+		Names           []string          `json:"Names,omitempty"`
 		State           string            `json:"State"`
 		Labels          map[string]string `json:"Labels"`
 		NetworkSettings *netSettings      `json:"NetworkSettings,omitempty"`
@@ -156,6 +159,7 @@ func TestEgressWriterRenderWithConcurrent200BatchRPC(t *testing.T) {
 			ip := fmt.Sprintf("10.213.%d.%d", i/16, (i%16)*16+2)
 			items = append(items, listItem{
 				ID:    fmt.Sprintf("ctr-%03d", i),
+				Names: []string{"/og-" + id},
 				State: "running",
 				Labels: map[string]string{
 					docker.LabelManaged:  "true",

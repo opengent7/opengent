@@ -59,18 +59,22 @@ func (r *Reconciler) reader() client.Reader {
 }
 
 type reconcilePodSnapshot struct {
-	managed      bool
-	instanceID   string
-	phase        corev1.PodPhase
-	deleting     bool
-	ready        bool
-	unschedMsg   string
-	waitFail     string
-	revHash      string
-	specHash     string
-	attemptID    string
-	statusReason string
-	statusMsg    string
+	managed        bool
+	instanceID     string
+	phase          corev1.PodPhase
+	deleting       bool
+	ready          bool
+	unschedulable  bool
+	unschedMsg     string
+	waitFail       string
+	revHash        string
+	specHash       string
+	attemptID      string
+	statusReason   string
+	statusMsg      string
+	controllerUID  types.UID
+	controllerKind string
+	controllerName string
 }
 
 func snapshotReconcilePod(o client.Object) (reconcilePodSnapshot, bool) {
@@ -89,11 +93,17 @@ func snapshotReconcilePod(o client.Object) (reconcilePodSnapshot, bool) {
 		statusReason: pod.Status.Reason,
 		statusMsg:    pod.Status.Message,
 	}
+	if owner := metav1.GetControllerOf(pod); owner != nil {
+		snap.controllerUID = owner.UID
+		snap.controllerKind = owner.Kind
+		snap.controllerName = owner.Name
+	}
 	for _, c := range pod.Status.Conditions {
 		if c.Type == corev1.PodReady && c.Status == corev1.ConditionTrue {
 			snap.ready = true
 		}
 		if c.Type == corev1.PodScheduled && c.Status == corev1.ConditionFalse && c.Reason == corev1.PodReasonUnschedulable {
+			snap.unschedulable = true
 			snap.unschedMsg = c.Message
 		}
 	}
@@ -454,10 +464,8 @@ func (r *Reconciler) applyResources(ctx context.Context, ai *v1alpha1.AgentInsta
 			if err := r.checkCurrent(ctx, ai); err != nil {
 				return nil, err
 			}
-			if hadBootstrapEnv {
-				if _, err := readHome(ctx, r.reader(), ai); err != nil {
-					return nil, err
-				}
+			if _, err := readHome(ctx, r.reader(), ai); err != nil {
+				return nil, err
 			}
 		}
 		o.SetOwnerReferences([]metav1.OwnerReference{owner})

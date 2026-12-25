@@ -28,6 +28,7 @@ type LogChunker struct {
 	sent      int64
 	truncated bool
 	closed    bool
+	closeDone chan struct{}
 	stop      chan struct{}
 	done      chan struct{}
 }
@@ -80,7 +81,7 @@ func (l *LogChunker) Write(p []byte) (int, error) {
 	if !l.closed && !l.truncated {
 		l.buf = append(l.buf, p...)
 	}
-	full := len(l.buf) >= domain.MaxBuildLogChunk
+	full := !l.closed && len(l.buf) >= domain.MaxBuildLogChunk
 	l.mu.Unlock()
 	if full {
 		l.flush(false)
@@ -89,12 +90,22 @@ func (l *LogChunker) Write(p []byte) (int, error) {
 }
 
 func (l *LogChunker) Close() {
+	l.mu.Lock()
+	if l.closed {
+		ch := l.closeDone
+		l.mu.Unlock()
+		<-ch
+		return
+	}
+	l.closed = true
+	ch := make(chan struct{})
+	l.closeDone = ch
+	l.mu.Unlock()
+
+	defer close(ch)
 	close(l.stop)
 	<-l.done
 	l.flush(true)
-	l.mu.Lock()
-	l.closed = true
-	l.mu.Unlock()
 }
 
 func (l *LogChunker) flush(final bool) {

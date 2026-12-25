@@ -18,7 +18,7 @@ type AddrResolver interface {
 }
 
 type BatchAddrResolver interface {
-	InstanceAddrs(ctx context.Context, instanceIDs []string) (map[string]netip.Addr, error)
+	InstanceAddrs(ctx context.Context, targets []docker.InstanceAddrTarget) (map[string]netip.Addr, error)
 }
 
 type EgressWriter struct {
@@ -39,8 +39,8 @@ func (w *EgressWriter) RenderWith(ctx context.Context, p *tunnelv1.EgressPolicy,
 		usedBatch  bool
 	)
 	if batch, ok := w.Addr.(BatchAddrResolver); ok {
-		seen := make(map[string]struct{}, len(p.GetInstances()))
-		missing := make([]string, 0, len(p.GetInstances()))
+		seen := make(map[docker.InstanceAddrTarget]struct{}, len(p.GetInstances()))
+		missing := make([]docker.InstanceAddrTarget, 0, len(p.GetInstances()))
 		for _, in := range p.GetInstances() {
 			id := in.GetInstanceId()
 			if id == "" {
@@ -49,11 +49,12 @@ func (w *EgressWriter) RenderWith(ctx context.Context, p *tunnelv1.EgressPolicy,
 			if _, ok := static[id]; ok {
 				continue
 			}
-			if _, dup := seen[id]; dup {
+			target := docker.InstanceAddrTarget{InstanceID: id, TenantID: in.GetTenantId()}
+			if _, dup := seen[target]; dup {
 				continue
 			}
-			seen[id] = struct{}{}
-			missing = append(missing, id)
+			seen[target] = struct{}{}
+			missing = append(missing, target)
 		}
 		if len(missing) > 0 {
 			var err error

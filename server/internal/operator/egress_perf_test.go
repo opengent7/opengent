@@ -299,3 +299,76 @@ func TestEgressProxyIPCacheAndInvalidation(t *testing.T) {
 		t.Fatalf("GET count after TTL expiry = %d, want 3", got)
 	}
 }
+
+func TestEgressProxyServicePredicateInvalidatesWithoutPodEvents(t *testing.T) {
+	scheme, err := k8s.ClientScheme()
+	if err != nil {
+		t.Fatal(err)
+	}
+	svc := &corev1.Service{
+		ObjectMeta: metav1.ObjectMeta{Namespace: k8s.SystemNamespace, Name: k8s.EgressService},
+		Spec:       corev1.ServiceSpec{ClusterIP: "10.96.0.53"},
+	}
+	var gets atomic.Int64
+	c := fake.NewClientBuilder().WithScheme(scheme).WithObjects(svc).WithInterceptorFuncs(interceptor.Funcs{
+		Get: func(ctx context.Context, cl client.WithWatch, key client.ObjectKey, obj client.Object, opts ...client.GetOption) error {
+			gets.Add(1)
+			return cl.Get(ctx, key, obj, opts...)
+		},
+	}).Build()
+
+	e := NewEgress(c, k8s.SystemNamespace, slog.New(slog.NewTextHandler(io.Discard, nil)))
+	pred := e.servicePredicate()
+	ctx := context.Background()
+
+	if ip := e.ProxyIP(ctx, c); ip != "10.96.0.53" || gets.Load() != 1 {
+		t.Fatalf("initial ProxyIP = %q gets=%d, want 10.96.0.53 / 1", ip, gets.Load())
+	}
+
+	otherSvc := &corev1.Service{
+		ObjectMeta: metav1.ObjectMeta{Namespace: k8s.SystemNamespace, Name: "unrelated-svc"},
+		Spec:       corev1.ServiceSpec{ClusterIP: "10.96.9.9"},
+	}
+	if pred.Update(event.UpdateEvent{ObjectOld: otherSvc, ObjectNew: otherSvc}) {
+		t.Fatal("unrelated service update must not enqueue policy rebuild")
+	}
+	if ip := e.ProxyIP(ctx, c); ip != "10.96.0.53" || gets.Load() != 1 {
+		t.Fatalf("unrelated service invalidated cache: ip=%q gets=%d", ip, gets.Load())
+	}
+
+	updatedSvc := svc.DeepCopy()
+	updatedSvc.Spec.ClusterIP = "10.96.0.88"
+	if err := c.Update(ctx, updatedSvc); err != nil {
+		t.Fatal(err)
+	}
+	if pred.Update(event.UpdateEvent{ObjectOld: svc, ObjectNew: updatedSvc}) {
+		t.Fatal("proxy service update should invalidate ProxyIP without enqueueing policy rebuild")
+	}
+	if ip := e.ProxyIP(ctx, c); ip != "10.96.0.88" || gets.Load() != 2 {
+		t.Fatalf("ProxyIP after service update = %q gets=%d, want 10.96.0.88 / 2", ip, gets.Load())
+	}
+
+	if err := c.Delete(ctx, updatedSvc); err != nil {
+		t.Fatal(err)
+	}
+	if pred.Delete(event.DeleteEvent{Object: updatedSvc}) {
+		t.Fatal("proxy service delete should invalidate ProxyIP without enqueueing policy rebuild")
+	}
+	if ip := e.ProxyIP(ctx, c); ip != "" || gets.Load() != 3 {
+		t.Fatalf("ProxyIP after service delete = %q gets=%d, want empty / 3", ip, gets.Load())
+	}
+
+	recreated := &corev1.Service{
+		ObjectMeta: metav1.ObjectMeta{Namespace: k8s.SystemNamespace, Name: k8s.EgressService},
+		Spec:       corev1.ServiceSpec{ClusterIP: "10.96.0.123"},
+	}
+	if err := c.Create(ctx, recreated); err != nil {
+		t.Fatal(err)
+	}
+	if pred.Create(event.CreateEvent{Object: recreated}) {
+		t.Fatal("proxy service create should invalidate ProxyIP without enqueueing policy rebuild")
+	}
+	if ip := e.ProxyIP(ctx, c); ip != "10.96.0.123" || gets.Load() != 4 {
+		t.Fatalf("ProxyIP after service recreate = %q gets=%d, want 10.96.0.123 / 4", ip, gets.Load())
+	}
+}
