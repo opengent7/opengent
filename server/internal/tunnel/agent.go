@@ -31,10 +31,12 @@ var (
 )
 
 const (
-	reconcileSendTimeout     = 10 * time.Second
-	reconnectFreshGuard      = 2 * time.Second
-	resumeWatchPollInterval  = 2 * time.Second
-	resumeClockJumpThreshold = 5 * time.Second
+	reconcileSendTimeout        = 10 * time.Second
+	reconnectFreshGuard         = 2 * time.Second
+	resumeWatchPollInterval     = 2 * time.Second
+	resumeClockJumpThreshold    = 5 * time.Second
+	tunnelInitialWindowSize     = 1 << 20
+	tunnelInitialConnWindowSize = 16 << 20
 )
 
 var errReconnectRequested = errors.New("tunnel reconnect requested")
@@ -45,6 +47,8 @@ func ServerOptions(tlsCfg *tls.Config) []grpc.ServerOption {
 		grpc.MaxConcurrentStreams(1024),
 		grpc.KeepaliveEnforcementPolicy(serverKeepalive),
 		grpc.KeepaliveParams(keepalive.ServerParameters{Time: time.Minute, Timeout: 20 * time.Second}),
+		grpc.InitialWindowSize(tunnelInitialWindowSize),
+		grpc.InitialConnWindowSize(tunnelInitialConnWindowSize),
 	}
 }
 
@@ -258,7 +262,9 @@ func (a *Agent) Run(ctx context.Context) error {
 func (a *Agent) connect(ctx context.Context, tlsCfg *tls.Config) (bool, error) {
 	conn, err := grpc.NewClient(a.cfg.Address,
 		grpc.WithTransportCredentials(credentials.NewTLS(tlsCfg)),
-		grpc.WithKeepaliveParams(clientKeepalive))
+		grpc.WithKeepaliveParams(clientKeepalive),
+		grpc.WithInitialWindowSize(tunnelInitialWindowSize),
+		grpc.WithInitialConnWindowSize(tunnelInitialConnWindowSize))
 	if err != nil {
 		return false, fmt.Errorf("create tunnel client: %w", err)
 	}

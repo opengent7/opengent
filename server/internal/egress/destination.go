@@ -9,8 +9,11 @@ import (
 	"net/url"
 	"slices"
 	"strings"
+	"sync"
 	"syscall"
 	"time"
+
+	"golang.org/x/sync/singleflight"
 
 	"github.com/opengent7/opengent/server/internal/egress/policy"
 )
@@ -53,6 +56,17 @@ func DialControlNoLoopback(_, address string, _ syscall.RawConn) error {
 
 type Lookup func(ctx context.Context, host string) ([]netip.Addr, error)
 
+const (
+	defaultDNSCacheTTL = 5 * time.Second
+	maxDNSCacheEntries = 1024
+	dnsLookupTimeout   = 10 * time.Second
+)
+
+type dnsCacheEntry struct {
+	addrs   []netip.Addr
+	expires time.Time
+}
+
 type GuardedDialer struct {
 	Dialer              net.Dialer
 	Lookup              Lookup
@@ -61,6 +75,12 @@ type GuardedDialer struct {
 	BlockPrivate        bool
 	AllowedPrivateCIDRs []netip.Prefix
 	AllowedPrivateHosts []string
+
+	now      func() time.Time
+	dnsTTL   time.Duration
+	sf       singleflight.Group
+	dnsMu    sync.RWMutex
+	dnsCache map[string]dnsCacheEntry
 }
 
 type GuardOptions struct {
@@ -203,14 +223,129 @@ func (d *GuardedDialer) DialContext(ctx context.Context, network, address string
 	return nil, firstErr
 }
 
+func (d *GuardedDialer) currentTime() time.Time {
+	if d.now != nil {
+		return d.now()
+	}
+	return time.Now()
+}
+
+func (d *GuardedDialer) effectiveDNSTTL() time.Duration {
+	if d.dnsTTL > 0 {
+		return d.dnsTTL
+	}
+	return defaultDNSCacheTTL
+}
+
+func (d *GuardedDialer) dnsCacheKey(host string) string {
+	if norm := policy.NormalizeHost(host); norm != "" {
+		return norm
+	}
+	return strings.ToLower(host)
+}
+
+func (d *GuardedDialer) cachedAddrs(key string, now time.Time) ([]netip.Addr, bool) {
+	d.dnsMu.RLock()
+	entry, ok := d.dnsCache[key]
+	d.dnsMu.RUnlock()
+	if !ok || !now.Before(entry.expires) {
+		return nil, false
+	}
+	return entry.addrs, true
+}
+
+func (d *GuardedDialer) canCacheResolved(host string, addrs []netip.Addr) bool {
+	if len(addrs) == 0 {
+		return false
+	}
+	blockLoopback := d.BlockPrivate || d.BlockLoopback || d.BlockDNSLoopback
+	for _, a := range addrs {
+		if !a.IsValid() || ForbiddenAddr(a) || IsMetadata(a) {
+			return false
+		}
+		if blockLoopback && policy.IsLoopbackAddr(a) {
+			return false
+		}
+		if d.BlockPrivate && policy.IsPrivate(a) && !d.isAllowedPrivate(host, a) {
+			return false
+		}
+	}
+	return true
+}
+
+func (d *GuardedDialer) storeCachedAddrs(key string, addrs []netip.Addr, now time.Time) {
+	ttl := d.effectiveDNSTTL()
+	d.dnsMu.Lock()
+	defer d.dnsMu.Unlock()
+	if d.dnsCache == nil {
+		d.dnsCache = make(map[string]dnsCacheEntry)
+	}
+	if len(d.dnsCache) >= maxDNSCacheEntries {
+		for k, e := range d.dnsCache {
+			if !now.Before(e.expires) {
+				delete(d.dnsCache, k)
+			}
+		}
+		if len(d.dnsCache) >= maxDNSCacheEntries {
+			clear(d.dnsCache)
+		}
+	}
+	d.dnsCache[key] = dnsCacheEntry{
+		addrs:   addrs,
+		expires: now.Add(ttl),
+	}
+}
+
 func (d *GuardedDialer) resolve(ctx context.Context, host string) ([]netip.Addr, error) {
 	if a, err := netip.ParseAddr(host); err == nil {
 		return []netip.Addr{a}, nil
 	}
-	if d.Lookup != nil {
-		return d.Lookup(ctx, host)
+	if err := ctx.Err(); err != nil {
+		return nil, err
 	}
-	return net.DefaultResolver.LookupNetIP(ctx, "ip", host)
+	key := d.dnsCacheKey(host)
+	if addrs, ok := d.cachedAddrs(key, d.currentTime()); ok {
+		return addrs, nil
+	}
+	ch := d.sf.DoChan(key, func() (any, error) {
+		if addrs, ok := d.cachedAddrs(key, d.currentTime()); ok {
+			return addrs, nil
+		}
+		timeout := dnsLookupTimeout
+		if d.Dialer.Timeout > 0 && d.Dialer.Timeout < timeout {
+			timeout = d.Dialer.Timeout
+		}
+		lookupCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), timeout)
+		defer cancel()
+
+		var (
+			addrs []netip.Addr
+			err   error
+		)
+		if d.Lookup != nil {
+			addrs, err = d.Lookup(lookupCtx, host)
+		} else {
+			addrs, err = net.DefaultResolver.LookupNetIP(lookupCtx, "ip", host)
+		}
+		if err != nil || len(addrs) == 0 {
+			return addrs, err
+		}
+		cloned := slices.Clone(addrs)
+		if d.canCacheResolved(host, cloned) {
+			d.storeCachedAddrs(key, cloned, d.currentTime())
+		}
+		return cloned, nil
+	})
+	select {
+	case res := <-ch:
+		if res.Err != nil {
+			return nil, res.Err
+		}
+		addrs, _ := res.Val.([]netip.Addr)
+		return addrs, nil
+	case <-ctx.Done():
+		return nil, ctx.Err()
+	}
 }
 
 func GuardTransport(base *http.Transport, lookup Lookup) http.RoundTripper {
