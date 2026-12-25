@@ -363,15 +363,81 @@ func (q *Queries) UpsertUsageRecord(ctx context.Context, arg UpsertUsageRecordPa
 	return err
 }
 
+const upsertUsageRecords = `-- name: UpsertUsageRecords :exec
+INSERT INTO usage_records (id, tenant_id, project_id, user_id, instance_id, target_id, target_scope, instance_class,
+                           sandbox_level, metric, value, period_start, period_end)
+SELECT unnest($1::text[]),
+       unnest($2::text[]),
+       unnest($3::text[]),
+       unnest($4::text[]),
+       unnest($5::text[]),
+       unnest($6::text[]),
+       unnest($7::text[]),
+       unnest($8::text[]),
+       unnest($9::text[]),
+       unnest($10::text[]),
+       unnest($11::float8[]),
+       $12::timestamptz,
+       $13::timestamptz
+ON CONFLICT (tenant_id, instance_id, metric, period_start) DO UPDATE SET
+    project_id = EXCLUDED.project_id, user_id = EXCLUDED.user_id, target_id = EXCLUDED.target_id,
+    target_scope = EXCLUDED.target_scope, instance_class = EXCLUDED.instance_class,
+    sandbox_level = EXCLUDED.sandbox_level, value = EXCLUDED.value, period_end = EXCLUDED.period_end, updated_at = now()
+`
+
+type UpsertUsageRecordsParams struct {
+	Ids             []string
+	TenantIds       []string
+	ProjectIds      []string
+	UserIds         []string
+	InstanceIds     []string
+	TargetIds       []string
+	TargetScopes    []string
+	InstanceClasses []string
+	SandboxLevels   []string
+	Metrics         []string
+	Values          []float64
+	PeriodStart     pgtype.Timestamptz
+	PeriodEnd       pgtype.Timestamptz
+}
+
+// 小时级用量汇总任务批量幂等覆盖用量记录（跨租户调用方已在平台作用域中）。
+func (q *Queries) UpsertUsageRecords(ctx context.Context, arg UpsertUsageRecordsParams) error {
+	_, err := q.db.Exec(ctx, upsertUsageRecords,
+		arg.Ids,
+		arg.TenantIds,
+		arg.ProjectIds,
+		arg.UserIds,
+		arg.InstanceIds,
+		arg.TargetIds,
+		arg.TargetScopes,
+		arg.InstanceClasses,
+		arg.SandboxLevels,
+		arg.Metrics,
+		arg.Values,
+		arg.PeriodStart,
+		arg.PeriodEnd,
+	)
+	return err
+}
+
 const usageForPeriod = `-- name: UsageForPeriod :many
 WITH running AS (
     SELECT tenant_id, instance_id, project_id, user_id, target_id, instance_class, sandbox_level, started_at,
            cpu_millis, memory_bytes,
-           extract(epoch FROM least(coalesce(ended_at, 'infinity'::timestamptz), $1::timestamptz)
+           extract(epoch FROM $1::timestamptz
                               - greatest(started_at, $2::timestamptz))::float8 AS secs
     FROM usage_events
-    WHERE kind = 'running' AND started_at < $1::timestamptz
-      AND (ended_at IS NULL OR ended_at > $2::timestamptz)
+    WHERE kind = 'running' AND ended_at IS NULL AND started_at < $1::timestamptz
+    UNION ALL
+    SELECT tenant_id, instance_id, project_id, user_id, target_id, instance_class, sandbox_level, started_at,
+           cpu_millis, memory_bytes,
+           extract(epoch FROM least(ended_at, $1::timestamptz)
+                              - greatest(started_at, $2::timestamptz))::float8 AS secs
+    FROM usage_events
+    WHERE kind = 'running' AND ended_at IS NOT NULL
+      AND ended_at > $2::timestamptz
+      AND started_at < $1::timestamptz
 ), metrics AS (
     SELECT tenant_id, instance_id, project_id, user_id, target_id, instance_class, sandbox_level, started_at,
            'instance_running_seconds' AS metric, secs AS value FROM running
@@ -462,6 +528,7 @@ type UsageForPeriodRow struct {
 }
 
 // scope: platform 小时级用量汇总任务跨租户聚合资源与构建用量。
+// 将 running 拆为未结束（命中 usage_events_running_open）与已结束（命中 usage_events_running_ended）两个互斥分支，避免 30 天全表扫描。
 func (q *Queries) UsageForPeriod(ctx context.Context, arg UsageForPeriodParams) ([]UsageForPeriodRow, error) {
 	rows, err := q.db.Query(ctx, usageForPeriod, arg.PeriodEnd, arg.PeriodStart)
 	if err != nil {

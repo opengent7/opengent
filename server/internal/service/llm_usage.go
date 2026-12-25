@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"log/slog"
 	"math"
+	"math/big"
 	"slices"
 	"time"
 
@@ -522,6 +523,15 @@ func (s *LLMUsageService) dropOutsideWindowMark(ctx context.Context, tenantID st
 	return nil
 }
 
+var zeroCostNumeric = pgtype.Numeric{Int: big.NewInt(0), Valid: true}
+
+func encodeNullableText(t pgtype.Text) string {
+	if !t.Valid {
+		return ""
+	}
+	return "+" + t.String
+}
+
 func (s *LLMUsageService) RollupPeriod(ctx context.Context, tenantID string, start time.Time) (int, error) {
 	start = start.UTC().Truncate(time.Hour)
 	var n int
@@ -538,20 +548,116 @@ func (s *LLMUsageService) RollupPeriod(ctx context.Context, tenantID string, sta
 		if _, err := q.DeleteModelUsageHour(ctx, sqlc.DeleteModelUsageHourParams{TenantID: tenantID, PeriodStart: ts(start)}); err != nil {
 			return err
 		}
-		for _, r := range rows {
-			if err := q.InsertModelUsageHourly(ctx, sqlc.InsertModelUsageHourlyParams{
-				ID: ids.New(ids.LLMUsageHourly), TenantID: tenantID, UserID: r.UserID, ProjectID: r.ProjectID,
-				InstanceID: r.InstanceID, ProviderID: r.ProviderID, Model: r.Model, RouteGroupID: r.RouteGroupID,
-				ServedModel:  r.ServedModel,
-				CostCurrency: r.CostCurrency, CostBasis: r.CostBasis, CostSource: r.CostSource, CostStatus: r.CostStatus,
-				TargetScope: r.TargetScope, PeriodStart: ts(start), RequestCount: r.RequestCount, FailedCount: r.FailedCount,
-				DeniedCount: r.DeniedCount, AbortedCount: r.AbortedCount, LatencyMs: r.LatencyMs,
-				BytesIn: r.BytesIn, BytesOut: r.BytesOut, UsageReportedCount: r.UsageReportedCount,
-				InputTokens: r.InputTokens, OutputTokens: r.OutputTokens, CacheReadTokens: r.CacheReadTokens,
-				CacheWriteTokens: r.CacheWriteTokens, CacheWrite1hTokens: r.CacheWrite1hTokens,
-				ReasoningTokens: r.ReasoningTokens, WebSearchRequests: r.WebSearchRequests,
-				CostAmount: r.CostAmount, AttemptCount: r.AttemptCount,
-			}); err != nil {
+		if len(rows) == 0 {
+			return nil
+		}
+		capSize := min(len(rows), rollupBatchSize)
+		params := sqlc.InsertModelUsageHourlyBatchParams{
+			Ids:                    make([]string, 0, capSize),
+			TenantID:               tenantID,
+			UserIds:                make([]string, 0, capSize),
+			ProjectIds:             make([]string, 0, capSize),
+			InstanceIds:            make([]string, 0, capSize),
+			ProviderIds:            make([]string, 0, capSize),
+			Models:                 make([]string, 0, capSize),
+			ServedModels:           make([]string, 0, capSize),
+			RouteGroupIds:          make([]string, 0, capSize),
+			CostCurrencies:         make([]string, 0, capSize),
+			CostBases:              make([]string, 0, capSize),
+			CostSources:            make([]string, 0, capSize),
+			CostStatuses:           make([]string, 0, capSize),
+			TargetScopes:           make([]string, 0, capSize),
+			PeriodStart:            ts(start),
+			RequestCounts:          make([]int64, 0, capSize),
+			FailedCounts:           make([]int64, 0, capSize),
+			DeniedCounts:           make([]int64, 0, capSize),
+			AbortedCounts:          make([]int64, 0, capSize),
+			LatencyMsList:          make([]int64, 0, capSize),
+			BytesInList:            make([]int64, 0, capSize),
+			BytesOutList:           make([]int64, 0, capSize),
+			UsageReportedCounts:    make([]int64, 0, capSize),
+			InputTokensList:        make([]int64, 0, capSize),
+			OutputTokensList:       make([]int64, 0, capSize),
+			CacheReadTokensList:    make([]int64, 0, capSize),
+			CacheWriteTokensList:   make([]int64, 0, capSize),
+			CacheWrite1hTokensList: make([]int64, 0, capSize),
+			ReasoningTokensList:    make([]int64, 0, capSize),
+			WebSearchRequestsList:  make([]int64, 0, capSize),
+			CostAmounts:            make([]pgtype.Numeric, 0, capSize),
+			AttemptCounts:          make([]int64, 0, capSize),
+		}
+		for off := 0; off < len(rows); off += rollupBatchSize {
+			if err := ctx.Err(); err != nil {
+				return err
+			}
+			chunk := rows[off:min(off+rollupBatchSize, len(rows))]
+			params.Ids = params.Ids[:0]
+			params.UserIds = params.UserIds[:0]
+			params.ProjectIds = params.ProjectIds[:0]
+			params.InstanceIds = params.InstanceIds[:0]
+			params.ProviderIds = params.ProviderIds[:0]
+			params.Models = params.Models[:0]
+			params.ServedModels = params.ServedModels[:0]
+			params.RouteGroupIds = params.RouteGroupIds[:0]
+			params.CostCurrencies = params.CostCurrencies[:0]
+			params.CostBases = params.CostBases[:0]
+			params.CostSources = params.CostSources[:0]
+			params.CostStatuses = params.CostStatuses[:0]
+			params.TargetScopes = params.TargetScopes[:0]
+			params.RequestCounts = params.RequestCounts[:0]
+			params.FailedCounts = params.FailedCounts[:0]
+			params.DeniedCounts = params.DeniedCounts[:0]
+			params.AbortedCounts = params.AbortedCounts[:0]
+			params.LatencyMsList = params.LatencyMsList[:0]
+			params.BytesInList = params.BytesInList[:0]
+			params.BytesOutList = params.BytesOutList[:0]
+			params.UsageReportedCounts = params.UsageReportedCounts[:0]
+			params.InputTokensList = params.InputTokensList[:0]
+			params.OutputTokensList = params.OutputTokensList[:0]
+			params.CacheReadTokensList = params.CacheReadTokensList[:0]
+			params.CacheWriteTokensList = params.CacheWriteTokensList[:0]
+			params.CacheWrite1hTokensList = params.CacheWrite1hTokensList[:0]
+			params.ReasoningTokensList = params.ReasoningTokensList[:0]
+			params.WebSearchRequestsList = params.WebSearchRequestsList[:0]
+			params.CostAmounts = params.CostAmounts[:0]
+			params.AttemptCounts = params.AttemptCounts[:0]
+			for _, r := range chunk {
+				params.Ids = append(params.Ids, ids.New(ids.LLMUsageHourly))
+				params.UserIds = append(params.UserIds, r.UserID)
+				params.ProjectIds = append(params.ProjectIds, r.ProjectID)
+				params.InstanceIds = append(params.InstanceIds, r.InstanceID)
+				params.ProviderIds = append(params.ProviderIds, encodeNullableText(r.ProviderID))
+				params.Models = append(params.Models, encodeNullableText(r.Model))
+				params.ServedModels = append(params.ServedModels, encodeNullableText(r.ServedModel))
+				params.RouteGroupIds = append(params.RouteGroupIds, encodeNullableText(r.RouteGroupID))
+				params.CostCurrencies = append(params.CostCurrencies, encodeNullableText(r.CostCurrency))
+				params.CostBases = append(params.CostBases, encodeNullableText(r.CostBasis))
+				params.CostSources = append(params.CostSources, encodeNullableText(r.CostSource))
+				params.CostStatuses = append(params.CostStatuses, encodeNullableText(r.CostStatus))
+				params.TargetScopes = append(params.TargetScopes, r.TargetScope)
+				params.RequestCounts = append(params.RequestCounts, r.RequestCount)
+				params.FailedCounts = append(params.FailedCounts, r.FailedCount)
+				params.DeniedCounts = append(params.DeniedCounts, r.DeniedCount)
+				params.AbortedCounts = append(params.AbortedCounts, r.AbortedCount)
+				params.LatencyMsList = append(params.LatencyMsList, r.LatencyMs)
+				params.BytesInList = append(params.BytesInList, r.BytesIn)
+				params.BytesOutList = append(params.BytesOutList, r.BytesOut)
+				params.UsageReportedCounts = append(params.UsageReportedCounts, r.UsageReportedCount)
+				params.InputTokensList = append(params.InputTokensList, r.InputTokens)
+				params.OutputTokensList = append(params.OutputTokensList, r.OutputTokens)
+				params.CacheReadTokensList = append(params.CacheReadTokensList, r.CacheReadTokens)
+				params.CacheWriteTokensList = append(params.CacheWriteTokensList, r.CacheWriteTokens)
+				params.CacheWrite1hTokensList = append(params.CacheWrite1hTokensList, r.CacheWrite1hTokens)
+				params.ReasoningTokensList = append(params.ReasoningTokensList, r.ReasoningTokens)
+				params.WebSearchRequestsList = append(params.WebSearchRequestsList, r.WebSearchRequests)
+				cost := r.CostAmount
+				if !cost.Valid {
+					cost = zeroCostNumeric
+				}
+				params.CostAmounts = append(params.CostAmounts, cost)
+				params.AttemptCounts = append(params.AttemptCounts, r.AttemptCount)
+			}
+			if err := q.InsertModelUsageHourlyBatch(ctx, params); err != nil {
 				return err
 			}
 		}

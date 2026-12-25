@@ -5,7 +5,6 @@ import (
 	"errors"
 	"fmt"
 	"log/slog"
-	"slices"
 	"time"
 
 	"github.com/jackc/pgx/v5"
@@ -22,6 +21,7 @@ const (
 	UsageRecordRetention = 395 * 24 * time.Hour
 	usageRecompute       = 2
 	usageMaxBackfill     = 14 * 24
+	rollupBatchSize      = 1000
 )
 
 type UsageService struct {
@@ -91,20 +91,67 @@ func (s *UsageService) RollupPeriod(ctx context.Context, start time.Time) (int, 
 		if err != nil {
 			return err
 		}
+		if len(rows) == 0 {
+			return nil
+		}
 		poolTargets, err := q.ListPoolTargetIDs(ctx)
 		if err != nil {
 			return err
 		}
-		for _, r := range rows {
-			scope := "tenant"
-			if slices.Contains(poolTargets, r.TargetID) {
-				scope = "platform"
+		poolSet := make(map[string]struct{}, len(poolTargets))
+		for _, id := range poolTargets {
+			poolSet[id] = struct{}{}
+		}
+		capSize := min(len(rows), rollupBatchSize)
+		params := sqlc.UpsertUsageRecordsParams{
+			Ids:             make([]string, 0, capSize),
+			TenantIds:       make([]string, 0, capSize),
+			ProjectIds:      make([]string, 0, capSize),
+			UserIds:         make([]string, 0, capSize),
+			InstanceIds:     make([]string, 0, capSize),
+			TargetIds:       make([]string, 0, capSize),
+			TargetScopes:    make([]string, 0, capSize),
+			InstanceClasses: make([]string, 0, capSize),
+			SandboxLevels:   make([]string, 0, capSize),
+			Metrics:         make([]string, 0, capSize),
+			Values:          make([]float64, 0, capSize),
+			PeriodStart:     ts(start),
+			PeriodEnd:       ts(end),
+		}
+		for off := 0; off < len(rows); off += rollupBatchSize {
+			if err := ctx.Err(); err != nil {
+				return err
 			}
-			if err := q.UpsertUsageRecord(ctx, sqlc.UpsertUsageRecordParams{
-				ID: ids.New(ids.UsageRecord), TenantID: r.TenantID, ProjectID: r.ProjectID, UserID: r.UserID,
-				InstanceID: r.InstanceID, TargetID: r.TargetID, TargetScope: scope, InstanceClass: r.InstanceClass,
-				SandboxLevel: r.SandboxLevel, Metric: r.Metric, Value: r.Value, PeriodStart: ts(start), PeriodEnd: ts(end),
-			}); err != nil {
+			chunk := rows[off:min(off+rollupBatchSize, len(rows))]
+			params.Ids = params.Ids[:0]
+			params.TenantIds = params.TenantIds[:0]
+			params.ProjectIds = params.ProjectIds[:0]
+			params.UserIds = params.UserIds[:0]
+			params.InstanceIds = params.InstanceIds[:0]
+			params.TargetIds = params.TargetIds[:0]
+			params.TargetScopes = params.TargetScopes[:0]
+			params.InstanceClasses = params.InstanceClasses[:0]
+			params.SandboxLevels = params.SandboxLevels[:0]
+			params.Metrics = params.Metrics[:0]
+			params.Values = params.Values[:0]
+			for _, r := range chunk {
+				scope := "tenant"
+				if _, ok := poolSet[r.TargetID]; ok {
+					scope = "platform"
+				}
+				params.Ids = append(params.Ids, ids.New(ids.UsageRecord))
+				params.TenantIds = append(params.TenantIds, r.TenantID)
+				params.ProjectIds = append(params.ProjectIds, r.ProjectID)
+				params.UserIds = append(params.UserIds, r.UserID)
+				params.InstanceIds = append(params.InstanceIds, r.InstanceID)
+				params.TargetIds = append(params.TargetIds, r.TargetID)
+				params.TargetScopes = append(params.TargetScopes, scope)
+				params.InstanceClasses = append(params.InstanceClasses, r.InstanceClass)
+				params.SandboxLevels = append(params.SandboxLevels, r.SandboxLevel)
+				params.Metrics = append(params.Metrics, r.Metric)
+				params.Values = append(params.Values, r.Value)
+			}
+			if err := q.UpsertUsageRecords(ctx, params); err != nil {
 				return err
 			}
 		}

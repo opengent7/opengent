@@ -698,6 +698,8 @@ type Querier interface {
 	InsertMcpProxyRequest(ctx context.Context, arg InsertMcpProxyRequestParams) error
 	InsertModelRequest(ctx context.Context, arg InsertModelRequestParams) (int64, error)
 	InsertModelUsageHourly(ctx context.Context, arg InsertModelUsageHourlyParams) error
+	// 小时级模型用量汇总批量写入：可空文本列以 '+' 前缀编码非空值、空串经 array_replace 转为 NULL，再经 substr 还原精确 NULL/空串语义。
+	InsertModelUsageHourlyBatch(ctx context.Context, arg InsertModelUsageHourlyBatchParams) error
 	InsertModelVirtualKeyEvent(ctx context.Context, arg InsertModelVirtualKeyEventParams) error
 	// scope: platform 用量汇总任务跨租户采样实例快照存储占用。
 	InsertSnapshotStorageSamples(ctx context.Context, at pgtype.Timestamptz) (int64, error)
@@ -860,6 +862,8 @@ type Querier interface {
 	// LEFT JOIN 限定 occurred_at 窗口（允许请求在开始后 6 小时内结束）以走 (tenant_id, occurred_at) 索引。
 	ListLLMAttemptsForReconciliation(ctx context.Context, arg ListLLMAttemptsForReconciliationParams) ([]ListLLMAttemptsForReconciliationRow, error)
 	ListLLMBackendCosts(ctx context.Context, arg ListLLMBackendCostsParams) ([]ListLLMBackendCostsRow, error)
+	// 先在 page CTE 中按过滤条件与游标分页截断到 page_limit 行，再仅对当前页做 llm_attempts / model_providers / LATERAL 聚合。
+	// retried_only=true 走 llm_attempts(attempt_no=2) 局部索引分支，避免扫描全部未重试请求。
 	ListLLMUsageRequests(ctx context.Context, arg ListLLMUsageRequestsParams) ([]ListLLMUsageRequestsRow, error)
 	// scope: platform 控制面启动时把旧供应商的 Key 迁移为密钥。
 	ListLegacyModelProviderKeys(ctx context.Context) ([]ModelProvider, error)
@@ -1671,7 +1675,10 @@ type Querier interface {
 	UpsertUploadedAgentArtifact(ctx context.Context, arg UpsertUploadedAgentArtifactParams) (AgentArtifact, error)
 	// 同一实例、指标、小时重新汇总时覆盖（汇总可以重复执行）。
 	UpsertUsageRecord(ctx context.Context, arg UpsertUsageRecordParams) error
+	// 小时级用量汇总任务批量幂等覆盖用量记录（跨租户调用方已在平台作用域中）。
+	UpsertUsageRecords(ctx context.Context, arg UpsertUsageRecordsParams) error
 	// scope: platform 小时级用量汇总任务跨租户聚合资源与构建用量。
+	// 将 running 拆为未结束（命中 usage_events_running_open）与已结束（命中 usage_events_running_ended）两个互斥分支，避免 30 天全表扫描。
 	UsageForPeriod(ctx context.Context, arg UsageForPeriodParams) ([]UsageForPeriodRow, error)
 	UsageInstanceLabels(ctx context.Context, arg UsageInstanceLabelsParams) ([]UsageInstanceLabelsRow, error)
 	UsageMemberLabels(ctx context.Context, arg UsageMemberLabelsParams) ([]UsageMemberLabelsRow, error)
