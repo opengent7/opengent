@@ -880,8 +880,6 @@ func TestFetchCancelAfterHeadFinishesBeforeAbortWrite(t *testing.T) {
 		t.Fatal("body read blocked on stdin abort write")
 	}
 
-	// Body.Close must return promptly BEFORE stdin stops blocking, reclaim the pending fetch,
-	// and deduplicate abort frames so only a single abort is ever written.
 	closeDone := make(chan error, 1)
 	go func() {
 		closeDone <- got.resp.Body.Close()
