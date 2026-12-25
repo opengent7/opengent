@@ -302,7 +302,7 @@ func (s *Shared) recordPendingReset(key string, now time.Time) (overflowed bool)
 			if cur := s.overflowUntilNano.Load(); expiresNano > cur {
 				s.overflowUntilNano.Store(expiresNano)
 			}
-			clear(s.pendingResets)
+			s.pendingResets = nil
 			s.pendingResetCount.Store(0)
 			s.resetMu.Unlock()
 			return true
@@ -331,6 +331,10 @@ func (s *Shared) flushPendingReset(ctx context.Context, key, fullKey string) (di
 		}
 		now := s.clock.Now()
 		s.resetMu.Lock()
+		if s.inResetOverflow() {
+			s.resetMu.Unlock()
+			return didRemoteReset, errResetOverflow
+		}
 		entry, ok := s.pendingResets[key]
 		if !ok {
 			s.resetMu.Unlock()
