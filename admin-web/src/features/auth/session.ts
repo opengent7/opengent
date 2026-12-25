@@ -36,9 +36,8 @@ type BootRestoreOutcome =
 let restoring: Promise<boolean> | undefined;
 let restoringSeq = 0;
 let restoringSdkEpoch: number | undefined;
-let bootRestoreSeq = 0;
-let bootRestoreActiveId = 0;
-let bootRestoreOutcome: BootRestoreOutcome | undefined;
+let pendingBootRestore: Promise<BootRestoreOutcome | undefined> | undefined;
+let bootRestoreInFlight = false;
 let lastRestoreCommittedSSOV1 = false;
 let sessionEpoch = 0;
 let authTransitionSeq = 0;
@@ -92,8 +91,8 @@ function beginAuthTransition(isOwnRestore401 = false): number {
   restoring = undefined;
   restoringSdkEpoch = undefined;
   if (!isOwnRestore401) {
-    bootRestoreActiveId = 0;
-    bootRestoreOutcome = undefined;
+    pendingBootRestore = undefined;
+    bootRestoreInFlight = false;
   }
   activeAuthAbort?.abort();
   activeAuthAbort = undefined;
@@ -335,106 +334,114 @@ export function shouldPrimeBootSession(pathname: string, search = ""): boolean {
 
 export function primeBootSession(): void {
   const startSnap = captureBootRestoreSnapshot();
-  const bootId = ++bootRestoreSeq;
-  bootRestoreActiveId = bootId;
-  bootRestoreOutcome = undefined;
+  bootRestoreInFlight = true;
   lastRestoreCommittedSSOV1 = false;
-  void runRestoreSession()
-    .then((ok) => {
-      if (bootRestoreActiveId !== bootId) return;
-      bootRestoreActiveId = 0;
-      if (ok) {
+  const bootPromise: Promise<BootRestoreOutcome | undefined> = runRestoreSession()
+    .then(
+      (ok): BootRestoreOutcome | undefined => {
+        if (ok) {
+          if (
+            isSigningIn() ||
+            isSigningOut() ||
+            authTransitionSeq !== startSnap.authTransitionSeq ||
+            !api.session.accessToken
+          ) {
+            return undefined;
+          }
+          const effectiveLoginGen = lastRestoreCommittedSSOV1
+            ? (activeTabLoginGen ?? readLoginGen())
+            : startSnap.loginGen;
+          const expectedSessionEpoch =
+            startSnap.sessionEpoch + (sessionEpoch > startSnap.sessionEpoch ? 1 : 0);
+          return {
+            kind: "ok",
+            value: true,
+            token: api.session.accessToken,
+            snapshot: {
+              authTransitionSeq,
+              sessionEpoch: expectedSessionEpoch,
+              sdkEpoch: api.session.currentEpoch,
+              loginGen: effectiveLoginGen,
+            },
+          };
+        }
+        if (isSigningIn() || isSigningOut() || api.session.accessToken) return undefined;
+        if (readLoginGen() !== startSnap.loginGen) return undefined;
+        const unchanged = matchesBootRestoreSnapshot(startSnap);
+        const own401Transition =
+          authTransitionSeq === startSnap.authTransitionSeq + 1 &&
+          sessionEpoch === startSnap.sessionEpoch + 1;
+        if (!unchanged && !own401Transition) return undefined;
+        return {
+          kind: "ok",
+          value: false,
+          snapshot: captureBootRestoreSnapshot(),
+        };
+      },
+      (err: unknown): BootRestoreOutcome | undefined => {
         if (
+          !matchesBootRestoreSnapshot(startSnap) ||
           isSigningIn() ||
           isSigningOut() ||
-          authTransitionSeq !== startSnap.authTransitionSeq ||
-          !api.session.accessToken
+          api.session.accessToken
         ) {
-          return;
+          return undefined;
         }
-        const effectiveLoginGen = lastRestoreCommittedSSOV1
-          ? (activeTabLoginGen ?? readLoginGen())
-          : startSnap.loginGen;
-        const expectedSessionEpoch =
-          startSnap.sessionEpoch + (sessionEpoch > startSnap.sessionEpoch ? 1 : 0);
-        bootRestoreOutcome = {
-          kind: "ok",
-          value: true,
-          token: api.session.accessToken,
-          snapshot: {
-            authTransitionSeq,
-            sessionEpoch: expectedSessionEpoch,
-            sdkEpoch: api.session.currentEpoch,
-            loginGen: effectiveLoginGen,
-          },
+        return {
+          kind: "error",
+          error: err,
+          snapshot: startSnap,
         };
-        return;
+      },
+    )
+    .finally(() => {
+      if (pendingBootRestore === bootPromise) {
+        bootRestoreInFlight = false;
       }
-      if (isSigningIn() || isSigningOut() || api.session.accessToken) return;
-      if (readLoginGen() !== startSnap.loginGen) return;
-      const unchanged = matchesBootRestoreSnapshot(startSnap);
-      const own401Transition =
-        authTransitionSeq === startSnap.authTransitionSeq + 1 &&
-        sessionEpoch === startSnap.sessionEpoch + 1;
-      if (!unchanged && !own401Transition) return;
-      bootRestoreOutcome = {
-        kind: "ok",
-        value: false,
-        snapshot: captureBootRestoreSnapshot(),
-      };
-    })
-    .catch((err: unknown) => {
-      if (bootRestoreActiveId !== bootId) return;
-      bootRestoreActiveId = 0;
-      if (
-        !matchesBootRestoreSnapshot(startSnap) ||
-        isSigningIn() ||
-        isSigningOut() ||
-        api.session.accessToken
-      ) {
-        return;
-      }
-      bootRestoreOutcome = {
-        kind: "error",
-        error: err,
-        snapshot: startSnap,
-      };
     });
+  pendingBootRestore = bootPromise;
 }
 
-export function restoreSession(): Promise<boolean> {
+export async function restoreSession(): Promise<boolean> {
   if (consumeSSOV1ReturnNonceFromLocation()) {
     pendingSSOV1ReturnVerified = true;
   }
-  bootRestoreActiveId = 0;
-  if (bootRestoreOutcome) {
-    const outcome = bootRestoreOutcome;
-    bootRestoreOutcome = undefined;
-    if (outcome.kind === "ok" && outcome.value === true) {
-      if (!isSigningIn() && !isSigningOut() && api.session.accessToken === outcome.token) {
-        if (
-          !pendingSSOV1ReturnVerified &&
-          matchesBootRestoreSnapshot(outcome.snapshot) &&
-          !isLocallyLoggedOut()
-        ) {
-          return Promise.resolve(true);
+  const boot = pendingBootRestore;
+  if (boot && !bootRestoreInFlight) {
+    pendingBootRestore = undefined;
+  }
+  if (boot) {
+    const outcome = await boot;
+    if (pendingBootRestore === boot) {
+      pendingBootRestore = undefined;
+    }
+    if (outcome) {
+      if (outcome.kind === "ok" && outcome.value === true) {
+        if (!isSigningIn() && !isSigningOut() && api.session.accessToken === outcome.token) {
+          if (
+            !pendingSSOV1ReturnVerified &&
+            matchesBootRestoreSnapshot(outcome.snapshot) &&
+            !isLocallyLoggedOut()
+          ) {
+            return true;
+          }
+          if (outcome.snapshot.authTransitionSeq === authTransitionSeq) {
+            api.session.accessToken = undefined;
+            api.session.invalidateSession?.();
+          }
         }
-        if (outcome.snapshot.authTransitionSeq === authTransitionSeq) {
-          api.session.accessToken = undefined;
-          api.session.invalidateSession?.();
+      } else if (
+        matchesBootRestoreSnapshot(outcome.snapshot) &&
+        !pendingSSOV1ReturnVerified &&
+        !api.session.accessToken &&
+        !isSigningIn() &&
+        !isSigningOut()
+      ) {
+        if (outcome.kind === "error") {
+          throw outcome.error;
         }
+        return false;
       }
-    } else if (
-      matchesBootRestoreSnapshot(outcome.snapshot) &&
-      !pendingSSOV1ReturnVerified &&
-      !api.session.accessToken &&
-      !isSigningIn() &&
-      !isSigningOut()
-    ) {
-      if (outcome.kind === "error") {
-        return Promise.reject(outcome.error);
-      }
-      return Promise.resolve(false);
     }
   }
   return runRestoreSession();

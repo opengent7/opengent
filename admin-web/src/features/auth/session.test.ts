@@ -1032,4 +1032,76 @@ describe("boot session priming", () => {
       mocks.setTokens.mockReset();
     }
   });
+
+  it("invalidates stale Account A token and re-refreshes when restoreSession is called BEFORE an in-flight boot refresh resolves after cross-tab bumpLoginGen", async () => {
+    const { api } = await import("~/api/client");
+    const invalidateSpy = vi.fn();
+    (api.session as { invalidateSession?: () => void }).invalidateSession = invalidateSpy;
+    let resolveInflight!: (v: { access_token: string; must_change_password: boolean }) => void;
+    mocks.setTokens.mockImplementation(({ accessToken }: { accessToken?: string }) => {
+      (api.session as { accessToken?: string }).accessToken = accessToken;
+    });
+    try {
+      mocks.refreshToken.mockImplementationOnce(
+        () =>
+          new Promise((resolve) => {
+            resolveInflight = resolve;
+          }),
+      );
+      primeBootSession();
+      await new Promise((r) => setTimeout(r, 0));
+
+      bumpLoginGen();
+      mocks.refreshToken.mockResolvedValueOnce({
+        access_token: "fresh_account_b",
+        must_change_password: false,
+      });
+
+      const restorePromise = restoreSession();
+      expect(mocks.refreshToken).toHaveBeenCalledTimes(1);
+
+      resolveInflight({ access_token: "stale_inflight_a", must_change_password: false });
+      await expect(restorePromise).resolves.toBe(true);
+      expect(mocks.refreshToken).toHaveBeenCalledTimes(2);
+      expect(invalidateSpy).toHaveBeenCalled();
+      expect(api.session.accessToken).toBe("fresh_account_b");
+    } finally {
+      delete (api.session as { invalidateSession?: () => void }).invalidateSession;
+      mocks.setTokens.mockReset();
+    }
+  });
+
+  it("never clobbers a newer in-tab signIn that completes during an in-flight boot refresh", async () => {
+    const { api } = await import("~/api/client");
+    let resolveInflight!: (v: { access_token: string; must_change_password: boolean }) => void;
+    mocks.setTokens.mockImplementation(({ accessToken }: { accessToken?: string }) => {
+      (api.session as { accessToken?: string }).accessToken = accessToken;
+    });
+    try {
+      mocks.refreshToken.mockImplementationOnce(
+        () =>
+          new Promise((resolve) => {
+            resolveInflight = resolve;
+          }),
+      );
+      primeBootSession();
+      await new Promise((r) => setTimeout(r, 0));
+
+      mocks.logout.mockResolvedValueOnce(undefined);
+      mocks.login.mockResolvedValueOnce({
+        access_token: "intab_during_inflight",
+        must_change_password: false,
+      });
+      const signInPromise = signIn("intab@example.com", "pw");
+      resolveInflight({ access_token: "stale_boot_a", must_change_password: false });
+      await signInPromise;
+      expect(api.session.accessToken).toBe("intab_during_inflight");
+
+      await expect(restoreSession()).resolves.toBe(true);
+      expect(mocks.refreshToken).toHaveBeenCalledTimes(1);
+      expect(api.session.accessToken).toBe("intab_during_inflight");
+    } finally {
+      mocks.setTokens.mockReset();
+    }
+  });
 });
