@@ -2,9 +2,12 @@ package codex
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"maps"
+	"os"
+	"path/filepath"
 	"slices"
 	"strings"
 
@@ -164,9 +167,42 @@ func split(vals map[string]capsync.Value) (map[string]any, map[string]string) {
 
 const pluginState = "codex-plugins.json"
 
+func marketplaceIntact(e capsync.Env, desired map[string]string) bool {
+	root := e.Path(MarketplaceDir)
+	info, err := os.Lstat(filepath.Join(root, filepath.FromSlash(marketplace.ManifestPath)))
+	if err != nil || !info.Mode().IsRegular() {
+		return false
+	}
+	for name, wantTag := range desired {
+		pmPath := filepath.Join(root, "plugins", name, filepath.FromSlash(marketplace.PluginManifest))
+		pinfo, perr := os.Lstat(pmPath)
+		if perr != nil || !pinfo.Mode().IsRegular() {
+			return false
+		}
+		raw, rerr := os.ReadFile(pmPath) //nolint:gosec // Fixed managed marketplace path.
+		if rerr != nil {
+			return false
+		}
+		var doc struct {
+			Version string `json:"version"`
+		}
+		if json.Unmarshal(raw, &doc) != nil || doc.Version != wantTag {
+			return false
+		}
+	}
+	return true
+}
+
 func syncPlugins(ctx context.Context, e capsync.Env, plugins []capsync.Plugin) error {
 	prev := capsync.LoadPluginState(e, pluginState)
 	if len(plugins) == 0 && len(prev.Installed) == 0 {
+		return nil
+	}
+	desired := make(map[string]string, len(plugins))
+	for _, p := range plugins {
+		desired[p.Name] = p.Tag
+	}
+	if prev.Registered && maps.Equal(prev.Installed, desired) && marketplaceIntact(e, desired) {
 		return nil
 	}
 	failures := len(e.Report.Failures)

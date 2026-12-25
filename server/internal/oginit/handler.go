@@ -85,9 +85,36 @@ type T3MigrationReader interface {
 	ReadT3Migrations(ctx context.Context) ([]T3MigrationEntry, error)
 }
 
+type t3MigrationDBPathProvider interface {
+	T3MigrationDBPath() string
+}
+
+type fileStatKey struct {
+	exists      bool
+	size        int64
+	modTimeNano int64
+}
+
+type t3MigrationCacheKey struct {
+	bootID int64
+	dbPath string
+	db     fileStatKey
+	wal    fileStatKey
+}
+
+type t3MigrationCache struct {
+	valid   bool
+	key     t3MigrationCacheKey
+	entries []T3MigrationEntry
+}
+
 type PeerUID func(conn net.Conn) (uint32, error)
 
-const defaultDiskUsageTTL = 30 * time.Second
+const (
+	defaultDiskUsageTTL         = 30 * time.Second
+	defaultDiskUsageErrCooldown = 2 * time.Second
+	diskUsageRefreshTimeout     = 10 * time.Second
+)
 
 type Server struct {
 	Runtime                     Runtime
@@ -144,11 +171,18 @@ type Server struct {
 	lastWarmRemoved         []string
 	lastWarmScrubbed        []string
 	revokeMu                sync.Mutex
+	bgMu                    sync.Mutex
+	bgDone                  <-chan struct{}
 	diskMu                  sync.Mutex
 	diskCached              bool
 	diskCachedAt            time.Time
+	diskRetryAfter          time.Time
 	diskWorkspaceBytes      int64
 	diskAgentHomeBytes      int64
+	diskRefreshing          bool
+	diskDone                chan struct{}
+	migMu                   sync.Mutex
+	migCache                t3MigrationCache
 }
 
 func (s *Server) bootEpoch() string {
@@ -504,6 +538,23 @@ func (s *Server) Serve(lis net.Listener) error {
 }
 
 func (s *Server) ServeContext(ctx context.Context, lis net.Listener) error {
+	doneCh := ctx.Done()
+	s.bgMu.Lock()
+	s.bgDone = doneCh
+	s.bgMu.Unlock()
+	defer func() {
+		s.diskMu.Lock()
+		done := s.diskDone
+		s.diskMu.Unlock()
+		if done != nil {
+			<-done
+		}
+		s.bgMu.Lock()
+		if s.bgDone == doneCh {
+			s.bgDone = nil
+		}
+		s.bgMu.Unlock()
+	}()
 	var tempDelay time.Duration
 	for {
 		conn, err := lis.Accept()
@@ -961,14 +1012,16 @@ func (s *Server) Handle(ctx context.Context, req Request) Response {
 				return response
 			}
 		}
-		if err := s.Agent.WriteSecrets(ctx, req.Secrets); err != nil {
-			timings.FilesSecretsMS = MSPtr(time.Since(filesSecretsStart))
-			timings.TotalMS = MSPtr(time.Since(opStart))
-			response := fail(err)
-			response.Removed = carryRemoved
-			response.ScrubbedSubscriptions = scrubbed
-			response.Timings = timings
-			return response
+		if len(req.Secrets) > 0 || !s.canSkipEmptySecretsWrite() {
+			if err := s.Agent.WriteSecrets(ctx, req.Secrets); err != nil {
+				timings.FilesSecretsMS = MSPtr(time.Since(filesSecretsStart))
+				timings.TotalMS = MSPtr(time.Since(opStart))
+				response := fail(err)
+				response.Removed = carryRemoved
+				response.ScrubbedSubscriptions = scrubbed
+				response.Timings = timings
+				return response
+			}
 		}
 		timings.FilesSecretsMS = MSPtr(time.Since(filesSecretsStart))
 		capSyncStart := time.Now()
@@ -1480,6 +1533,28 @@ func (s *Server) Handle(ctx context.Context, req Request) Response {
 	return fail(errors.New("unknown operation"))
 }
 
+func (s *Server) canSkipEmptySecretsWrite() bool {
+	if s.SecretsDir == "" {
+		return false
+	}
+	info, err := os.Lstat(s.SecretsDir)
+	if errors.Is(err, os.ErrNotExist) {
+		return true
+	}
+	if err != nil || info.Mode()&os.ModeSymlink != 0 || !info.IsDir() {
+		return false
+	}
+	entries, err := os.ReadDir(s.SecretsDir)
+	return err == nil && len(entries) == 0
+}
+
+func (s *Server) backgroundDone() <-chan struct{} {
+	s.bgMu.Lock()
+	ch := s.bgDone
+	s.bgMu.Unlock()
+	return ch
+}
+
 func (s *Server) populateDiskUsage(ctx context.Context, st *Status) {
 	reader, ok := s.Agent.(DiskUsageReader)
 	if !ok {
@@ -1489,36 +1564,152 @@ func (s *Server) populateDiskUsage(ctx context.Context, st *Status) {
 	if ttl <= 0 {
 		ttl = defaultDiskUsageTTL
 	}
+	now := time.Now()
 	s.diskMu.Lock()
-	if s.diskCached && time.Since(s.diskCachedAt) < ttl {
+	if s.diskCached {
 		st.WorkspaceDiskBytes = s.diskWorkspaceBytes
 		st.AgentHomeDiskBytes = s.diskAgentHomeBytes
+	}
+	fresh := s.diskCached && now.Sub(s.diskCachedAt) < ttl
+	inCooldown := !s.diskRetryAfter.IsZero() && now.Before(s.diskRetryAfter)
+	if fresh || inCooldown || s.diskRefreshing || ctx.Err() != nil {
 		s.diskMu.Unlock()
 		return
 	}
+	s.diskRefreshing = true
+	done := make(chan struct{})
+	s.diskDone = done
+	bgDone := s.backgroundDone()
 	s.diskMu.Unlock()
-	ws, home, err := reader.DiskUsage(ctx)
-	if err != nil {
-		return
+	go s.refreshDiskUsage(context.WithoutCancel(ctx), bgDone, reader, ttl, done)
+}
+
+func (s *Server) refreshDiskUsage(baseCtx context.Context, bgDone <-chan struct{}, reader DiskUsageReader, ttl time.Duration, done chan struct{}) {
+	defer close(done)
+	rctx, cancel := context.WithTimeout(baseCtx, diskUsageRefreshTimeout)
+	defer cancel()
+	if bgDone != nil {
+		stop := make(chan struct{})
+		defer close(stop)
+		go func() {
+			select {
+			case <-bgDone:
+				cancel()
+			case <-stop:
+			}
+		}()
 	}
+	ws, home, err := reader.DiskUsage(rctx)
 	s.diskMu.Lock()
-	s.diskWorkspaceBytes = ws
-	s.diskAgentHomeBytes = home
-	s.diskCachedAt = time.Now()
-	s.diskCached = true
+	s.diskRefreshing = false
+	if err == nil {
+		s.diskWorkspaceBytes = ws
+		s.diskAgentHomeBytes = home
+		s.diskCachedAt = time.Now()
+		s.diskCached = true
+		s.diskRetryAfter = time.Time{}
+	} else {
+		s.diskRetryAfter = time.Now().Add(min(ttl, defaultDiskUsageErrCooldown))
+	}
 	s.diskMu.Unlock()
-	st.WorkspaceDiskBytes = ws
-	st.AgentHomeDiskBytes = home
+}
+
+func (s *Server) waitDiskUsage() {
+	s.diskMu.Lock()
+	done := s.diskDone
+	s.diskMu.Unlock()
+	if done != nil {
+		<-done
+	}
+}
+
+func (s *Server) probeRuntimeReady(ctx context.Context) (ready, probed bool) {
+	if s.RuntimeReady != nil {
+		return s.RuntimeReady(ctx), true
+	}
+	if ae, ok := s.Agent.(*AgentExec); ok {
+		return ProbeT3LoopbackReady(ctx, ae.Port), true
+	}
+	return false, false
 }
 
 func (s *Server) isRuntimeReady(ctx context.Context) bool {
-	if s.RuntimeReady != nil {
-		return s.RuntimeReady(ctx)
+	ready, _ := s.probeRuntimeReady(ctx)
+	return ready
+}
+
+func statFileKey(p string) (fileStatKey, bool) {
+	info, err := os.Stat(p)
+	if errors.Is(err, os.ErrNotExist) {
+		return fileStatKey{exists: false}, true
 	}
-	if ae, ok := s.Agent.(*AgentExec); ok {
-		return ProbeT3LoopbackReady(ctx, ae.Port)
+	if err != nil {
+		return fileStatKey{}, false
 	}
-	return false
+	return fileStatKey{
+		exists:      true,
+		size:        info.Size(),
+		modTimeNano: info.ModTime().UnixNano(),
+	}, true
+}
+
+func migrationCacheKey(bootID int64, dbPath string) (t3MigrationCacheKey, bool) {
+	if dbPath == "" {
+		return t3MigrationCacheKey{}, false
+	}
+	dbStat, ok := statFileKey(dbPath)
+	if !ok {
+		return t3MigrationCacheKey{}, false
+	}
+	walStat, ok := statFileKey(dbPath + "-wal")
+	if !ok {
+		return t3MigrationCacheKey{}, false
+	}
+	return t3MigrationCacheKey{
+		bootID: bootID,
+		dbPath: dbPath,
+		db:     dbStat,
+		wal:    walStat,
+	}, true
+}
+
+func (s *Server) readT3MigrationsCached(ctx context.Context, reader T3MigrationReader, bootID int64) ([]T3MigrationEntry, error) {
+	var dbPath string
+	if p, ok := reader.(t3MigrationDBPathProvider); ok {
+		dbPath = p.T3MigrationDBPath()
+	}
+	keyBefore, cacheable := migrationCacheKey(bootID, dbPath)
+	if cacheable {
+		s.migMu.Lock()
+		if s.migCache.valid && s.migCache.key == keyBefore {
+			entries := slices.Clone(s.migCache.entries)
+			s.migMu.Unlock()
+			return entries, nil
+		}
+		s.migMu.Unlock()
+	}
+	entries, err := reader.ReadT3Migrations(ctx)
+	if err != nil {
+		s.migMu.Lock()
+		s.migCache = t3MigrationCache{}
+		s.migMu.Unlock()
+		return nil, err
+	}
+	if cacheable {
+		keyAfter, okAfter := migrationCacheKey(bootID, dbPath)
+		s.migMu.Lock()
+		if okAfter && keyAfter == keyBefore {
+			s.migCache = t3MigrationCache{
+				valid:   true,
+				key:     keyAfter,
+				entries: slices.Clone(entries),
+			}
+		} else {
+			s.migCache = t3MigrationCache{}
+		}
+		s.migMu.Unlock()
+	}
+	return entries, nil
 }
 
 func (s *Server) observeT3Migrations(ctx context.Context, st *Status) {
@@ -1527,7 +1718,7 @@ func (s *Server) observeT3Migrations(ctx context.Context, st *Status) {
 		return
 	}
 	if bootBefore, quiescent := s.quiescentStoppedBootID(); quiescent {
-		entries, err := reader.ReadT3Migrations(ctx)
+		entries, err := s.readT3MigrationsCached(ctx, reader, bootBefore)
 		if err != nil {
 			st.VerifiedMigrationState = domain.T3MigrationStatePending
 			return
@@ -1549,19 +1740,25 @@ func (s *Server) observeT3Migrations(ctx context.Context, st *Status) {
 	}
 	bootBefore := s.currentBootID()
 	runOpBefore := s.drain.RunOpID()
-	if st.RuntimeRunning && bootBefore > 0 && s.isRuntimeReady(ctx) {
-		if midStatus := s.Runtime.Status(); midStatus.RuntimeRunning && s.currentBootID() == bootBefore {
-			entries, err := reader.ReadT3Migrations(ctx)
-			afterStatus := s.Runtime.Status()
-			bootAfter := s.currentBootID()
-			runOpAfter := s.drain.RunOpID()
-			if err == nil && afterStatus.RuntimeRunning && bootAfter == bootBefore && runOpAfter == runOpBefore {
-				st.VerifiedMigrationState = domain.T3MigrationStatePostReady
-				st.RecordedMigrations = entries
-				st.ObservedProcessBootID = bootBefore
-				st.ObservedRunOpID = runOpBefore
-				st.CurrentProcessBootID = bootAfter
-				return
+	if st.RuntimeRunning && bootBefore > 0 {
+		ready, probed := s.probeRuntimeReady(ctx)
+		if probed {
+			st.RuntimeReady = &ready
+		}
+		if ready {
+			if midStatus := s.Runtime.Status(); midStatus.RuntimeRunning && s.currentBootID() == bootBefore {
+				entries, err := s.readT3MigrationsCached(ctx, reader, bootBefore)
+				afterStatus := s.Runtime.Status()
+				bootAfter := s.currentBootID()
+				runOpAfter := s.drain.RunOpID()
+				if err == nil && afterStatus.RuntimeRunning && bootAfter == bootBefore && runOpAfter == runOpBefore {
+					st.VerifiedMigrationState = domain.T3MigrationStatePostReady
+					st.RecordedMigrations = entries
+					st.ObservedProcessBootID = bootBefore
+					st.ObservedRunOpID = runOpBefore
+					st.CurrentProcessBootID = bootAfter
+					return
+				}
 			}
 		}
 	}

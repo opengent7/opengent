@@ -178,9 +178,10 @@ func (ExecRunner) Has(name string) bool {
 }
 
 type Env struct {
-	Home   string
-	Runner Runner
-	Report *Report
+	Home            string
+	Runner          Runner
+	Report          *Report
+	PreSyncedSkills bool
 }
 
 func (e Env) Path(rel string) string { return filepath.Join(e.Home, filepath.FromSlash(rel)) }
@@ -190,16 +191,19 @@ const StateDir = ".opengent/state"
 const MarkerFile = ".opengent-managed.json"
 
 type marker struct {
-	Source string `json:"source"`
-	ID     string `json:"id"`
-	Tag    string `json:"tag"`
+	Source string           `json:"source"`
+	ID     string           `json:"id"`
+	Tag    string           `json:"tag"`
+	Files  map[string]int64 `json:"files,omitempty"`
 }
 
 const SkillStore = ".opengent/skills"
 
 func SyncSkills(e Env, agentRoot string, linked, all []Skill) error {
-	if err := SyncSkillDirs(e, SkillStore, all); err != nil {
-		return err
+	if !e.PreSyncedSkills {
+		if err := SyncSkillDirs(e, SkillStore, all); err != nil {
+			return err
+		}
 	}
 	return linkSkills(e, agentRoot, linked)
 }
@@ -263,18 +267,9 @@ func SyncSkillDirs(e Env, root string, skills []Skill) error {
 	if err := os.MkdirAll(dir, 0o755); err != nil { //nolint:gosec // Agent 需要读取 Skill 目录
 		return err
 	}
-	want := map[string]Skill{}
+	want := make(map[string]Skill, len(skills))
 	for _, s := range skills {
 		want[s.Name] = s
-	}
-	packages := make(map[string]archive.Files, len(want))
-	for name, s := range want {
-		files, ferr := archive.FromZip(s.Zip)
-		if ferr != nil {
-			e.Report.Fail("skill %s: %v", name, ferr)
-			continue
-		}
-		packages[name] = files
 	}
 	entries, err := os.ReadDir(dir)
 	if err != nil {
@@ -292,8 +287,22 @@ func SyncSkillDirs(e Env, root string, skills []Skill) error {
 			delete(want, d.Name())
 		}
 	}
-	for name, m := range current {
-		if s, ok := want[name]; !ok || (s.Tag != m.Tag && packages[name] != nil) {
+	intact := make(map[string]bool, len(want))
+	packages := make(map[string]archive.Files)
+	for name, s := range want {
+		if m, ok := current[name]; ok && s.Tag != "" && m.Tag == s.Tag && m.ID == s.ID && skillDirIntact(filepath.Join(dir, name), m) {
+			intact[name] = true
+			continue
+		}
+		files, ferr := archive.FromZip(s.Zip)
+		if ferr != nil {
+			e.Report.Fail("skill %s: %v", name, ferr)
+			continue
+		}
+		packages[name] = files
+	}
+	for name := range current {
+		if _, ok := want[name]; !ok || (!intact[name] && packages[name] != nil) {
 			if err := archive.RemoveAll(filepath.Join(dir, name)); err != nil {
 				return err
 			}
@@ -308,11 +317,45 @@ func SyncSkillDirs(e Env, root string, skills []Skill) error {
 		if !ok {
 			continue
 		}
-		if err := installDir(filepath.Join(dir, name), files, marker{Source: "opengent", ID: s.ID, Tag: s.Tag}); err != nil {
+		fileSizes := make(map[string]int64, len(files))
+		for rel, f := range files {
+			fileSizes[rel] = int64(len(f.Data))
+		}
+		if err := installDir(filepath.Join(dir, name), files, marker{Source: "opengent", ID: s.ID, Tag: s.Tag, Files: fileSizes}); err != nil {
 			return fmt.Errorf("install skill %s: %w", name, err)
 		}
 	}
 	return nil
+}
+
+func skillDirIntact(dir string, m marker) bool {
+	info, err := os.Lstat(dir)
+	if err != nil || info.Mode()&os.ModeSymlink != 0 || !info.IsDir() {
+		return false
+	}
+	if len(m.Files) == 0 {
+		entries, err := os.ReadDir(dir)
+		if err != nil {
+			return false
+		}
+		for _, entry := range entries {
+			if entry.Name() != MarkerFile {
+				return true
+			}
+		}
+		return false
+	}
+	for rel, wantSize := range m.Files {
+		clean, err := archive.CleanPath(rel)
+		if err != nil {
+			return false
+		}
+		fi, err := os.Lstat(filepath.Join(dir, filepath.FromSlash(clean)))
+		if err != nil || !fi.Mode().IsRegular() || fi.Size() != wantSize {
+			return false
+		}
+	}
+	return true
 }
 
 func readMarker(dir string) (marker, bool) {

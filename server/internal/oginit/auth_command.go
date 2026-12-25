@@ -16,20 +16,27 @@ const (
 var errAuthBootChanged = errors.New("T3 authentication process changed")
 
 type t3AuthBoot struct {
-	proc       *Proc
-	id         int64
-	dir        string
-	payload    string
-	sessionKey []byte
-	done       chan struct{}
+	proc            *Proc
+	id              int64
+	dir             string
+	payload         string
+	sessionKey      []byte
+	done            chan struct{}
+	projToken       []byte
+	projTokenExpiry time.Time
 }
 
 func (a *AgentExec) replaceAuthBoot(boot *t3AuthBoot) {
 	a.authMu.Lock()
 	defer a.authMu.Unlock()
-	if a.auth != nil && a.auth.done != nil {
-		close(a.auth.done)
+	if a.auth != nil {
+		if a.auth.done != nil {
+			close(a.auth.done)
+		}
 		clear(a.auth.sessionKey)
+		clear(a.auth.projToken)
+		a.auth.projToken = nil
+		a.auth.projTokenExpiry = time.Time{}
 	}
 	a.auth = boot
 }
