@@ -1,6 +1,7 @@
 -- name: DeleteExpiredHTTPIdempotency :exec
 DELETE FROM http_idempotency_records
 WHERE tenant_id = sqlc.arg('tenant_id') AND user_id = sqlc.arg('user_id')
+  AND idempotency_key = sqlc.arg('idempotency_key')
   AND expires_at <= sqlc.arg('now');
 
 -- name: CreateHTTPIdempotency :execrows

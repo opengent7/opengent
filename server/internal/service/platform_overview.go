@@ -6,6 +6,8 @@ import (
 	"fmt"
 	"time"
 
+	"github.com/jackc/pgx/v5"
+
 	"github.com/opengent7/opengent/server/internal/auth"
 	"github.com/opengent7/opengent/server/internal/authz"
 	"github.com/opengent7/opengent/server/internal/domain"
@@ -123,124 +125,167 @@ func (s *PlatformService) Overview(ctx context.Context, days int, tz string, now
 		Daily:     daily,
 	}
 	runningStates := domain.RunningStates()
+	runningSet := make(map[string]struct{}, len(runningStates))
+	for _, st := range runningStates {
+		runningSet[st] = struct{}{}
+	}
+	failedSince := ts(now.UTC().Add(-24 * time.Hour))
+	usageSince := ts(first.UTC())
+	tzName := loc.String()
 
-	err = s.store.WithScope(ctx, store.Scope{Platform: true, UserID: id.UserID, ReadOnly: true}, func(q *sqlc.Queries) error {
-		counts, err := q.PlatformOverviewCounts(ctx)
-		if err != nil {
-			return err
-		}
-		out.Counts = PlatformOverviewCountsView{
-			TenantsTotal:          int(counts.TenantsTotal),
-			TenantsActive:         int(counts.TenantsActive),
-			TenantsSuspended:      int(counts.TenantsSuspended),
-			TenantsDeleting:       int(counts.TenantsDeleting),
-			SignupRequestsPending: int(counts.SignupRequestsPending),
-			ProjectsTotal:         int(counts.ProjectsTotal),
-			ProjectsActive:        int(counts.ProjectsActive),
-			UsersTotal:            int(counts.UsersTotal),
-			UsersActive:           int(counts.UsersActive),
-		}
+	var (
+		counts     sqlc.PlatformOverviewCountsRow
+		states     []sqlc.PlatformCountInstancesByStateRow
+		targetRows []sqlc.ListPlatformTargetHealthRowsRow
+		nodeRows   []sqlc.ListPlatformNodeHealthRowsRow
+		builds     sqlc.PlatformImageBuildSummaryRow
+		usageRows  []sqlc.PlatformDailyUsageRow
+		wakeRows   []sqlc.PlatformDailyWakeDurationRow
+		topRows    []sqlc.PlatformTopTenantsRow
+	)
 
-		states, err := q.PlatformCountInstancesByState(ctx)
-		if err != nil {
-			return err
-		}
-		for _, r := range states {
-			c := int(r.Count)
-			out.Instances.ByState[r.State] = c
-			out.Instances.Total += c
-		}
-
-		res, err := q.PlatformRunningInstanceResources(ctx, runningStates)
-		if err != nil {
-			return err
-		}
-		out.Instances.RunningCPUMillis = res.RunningCpuMillis
-		out.Instances.RunningMemoryBytes = res.RunningMemoryBytes
-
-		targetRows, err := q.ListPlatformTargetHealthRows(ctx)
-		if err != nil {
-			return err
-		}
-		nodeRows, err := q.ListPlatformNodeHealthRows(ctx)
-		if err != nil {
-			return err
-		}
-		out.Targets = summarizePlatformTargets(targetRows, nodeRows, now)
-
-		builds, err := q.PlatformImageBuildSummary(ctx, ts(now.UTC().Add(-24*time.Hour)))
-		if err != nil {
-			return err
-		}
-		out.ImageBuilds = PlatformOverviewImageBuildsView{
-			Active:    int(builds.Active),
-			Failed24h: int(builds.Failed24h),
-		}
-
-		usageRows, err := q.PlatformDailyUsage(ctx, sqlc.PlatformDailyUsageParams{
-			Tz: loc.String(), Since: ts(first.UTC()),
-		})
-		if err != nil {
-			return err
-		}
-		for _, r := range usageRows {
-			i, ok := dayIndex[r.Day.Time.Format(time.DateOnly)]
-			if !ok {
-				continue
-			}
-			switch r.Metric {
-			case "instance_running_seconds":
-				out.Daily[i].InstanceRunningSeconds = r.Total
-			case "vcpu_seconds":
-				out.Daily[i].VCPUSeconds = r.Total
-			case "memory_gib_seconds":
-				out.Daily[i].MemoryGiBSeconds = r.Total
-			case "storage_gib_hours":
-				out.Daily[i].StorageGiBHours = r.Total
-			case "wake_count":
-				out.Daily[i].WakeCount = r.Total
-			}
-		}
-
-		wakeRows, err := q.PlatformDailyWakeDuration(ctx, sqlc.PlatformDailyWakeDurationParams{
-			Tz: loc.String(), Since: ts(first.UTC()),
-		})
-		if err != nil {
-			return err
-		}
-		for _, w := range wakeRows {
-			if i, ok := dayIndex[w.Day.Time.Format(time.DateOnly)]; ok {
-				out.Daily[i].WakeDurationMS = w.DurationMs
-				out.Daily[i].WakeDurationCount = w.SampleCount
-				out.Daily[i].WakeFailedCount = w.FailedCount
-			}
-		}
-
-		topRows, err := q.PlatformTopTenants(ctx, sqlc.PlatformTopTenantsParams{
-			RunningStates: runningStates, LimitCount: platformTopTenantsLimit,
-		})
-		if err != nil {
-			return err
-		}
-		out.TopTenants = make([]PlatformTenantUsageView, 0, len(topRows))
-		for _, r := range topRows {
-			out.TopTenants = append(out.TopTenants, PlatformTenantUsageView{
-				ID:                 r.ID,
-				Slug:               r.Slug,
-				Name:               r.Name,
-				Status:             r.Status,
-				ProjectsCount:      int(r.ProjectsCount),
-				InstancesTotal:     int(r.InstancesTotal),
-				RunningInstances:   int(r.RunningInstances),
-				RunningCPUMillis:   r.RunningCpuMillis,
-				RunningMemoryBytes: r.RunningMemoryBytes,
-				CreatedAt:          r.CreatedAt.Time.UTC(),
-			})
-		}
-		return nil
+	err = s.store.WithScopeTx(ctx, store.Scope{Platform: true, UserID: id.UserID, ReadOnly: true}, func(q *sqlc.Queries, tx pgx.Tx) error {
+		return store.Batch(ctx, tx, q,
+			func(bq *sqlc.Queries) error {
+				r, err := bq.PlatformOverviewCounts(ctx)
+				if err != nil {
+					return err
+				}
+				counts = r
+				return nil
+			},
+			func(bq *sqlc.Queries) error {
+				r, err := bq.PlatformCountInstancesByState(ctx)
+				if err != nil {
+					return err
+				}
+				states = r
+				return nil
+			},
+			func(bq *sqlc.Queries) error {
+				r, err := bq.ListPlatformTargetHealthRows(ctx)
+				if err != nil {
+					return err
+				}
+				targetRows = r
+				return nil
+			},
+			func(bq *sqlc.Queries) error {
+				r, err := bq.ListPlatformNodeHealthRows(ctx)
+				if err != nil {
+					return err
+				}
+				nodeRows = r
+				return nil
+			},
+			func(bq *sqlc.Queries) error {
+				r, err := bq.PlatformImageBuildSummary(ctx, failedSince)
+				if err != nil {
+					return err
+				}
+				builds = r
+				return nil
+			},
+			func(bq *sqlc.Queries) error {
+				r, err := bq.PlatformDailyUsage(ctx, sqlc.PlatformDailyUsageParams{
+					Tz: tzName, Since: usageSince,
+				})
+				if err != nil {
+					return err
+				}
+				usageRows = r
+				return nil
+			},
+			func(bq *sqlc.Queries) error {
+				r, err := bq.PlatformDailyWakeDuration(ctx, sqlc.PlatformDailyWakeDurationParams{
+					Tz: tzName, Since: usageSince,
+				})
+				if err != nil {
+					return err
+				}
+				wakeRows = r
+				return nil
+			},
+			func(bq *sqlc.Queries) error {
+				r, err := bq.PlatformTopTenants(ctx, sqlc.PlatformTopTenantsParams{
+					RunningStates: runningStates, LimitCount: platformTopTenantsLimit,
+				})
+				if err != nil {
+					return err
+				}
+				topRows = r
+				return nil
+			},
+		)
 	})
 	if err != nil {
 		return nil, fmt.Errorf("get platform overview: %w", err)
+	}
+
+	out.Counts = PlatformOverviewCountsView{
+		TenantsTotal:          int(counts.TenantsTotal),
+		TenantsActive:         int(counts.TenantsActive),
+		TenantsSuspended:      int(counts.TenantsSuspended),
+		TenantsDeleting:       int(counts.TenantsDeleting),
+		SignupRequestsPending: int(counts.SignupRequestsPending),
+		ProjectsTotal:         int(counts.ProjectsTotal),
+		ProjectsActive:        int(counts.ProjectsActive),
+		UsersTotal:            int(counts.UsersTotal),
+		UsersActive:           int(counts.UsersActive),
+	}
+	for _, r := range states {
+		c := int(r.Count)
+		out.Instances.ByState[r.State] = c
+		out.Instances.Total += c
+		if _, ok := runningSet[r.State]; ok {
+			out.Instances.RunningCPUMillis += r.CpuMillis
+			out.Instances.RunningMemoryBytes += r.MemoryBytes
+		}
+	}
+	out.Targets = summarizePlatformTargets(targetRows, nodeRows, now)
+	out.ImageBuilds = PlatformOverviewImageBuildsView{
+		Active:    int(builds.Active),
+		Failed24h: int(builds.Failed24h),
+	}
+	for _, r := range usageRows {
+		i, ok := dayIndex[r.Day.Time.Format(time.DateOnly)]
+		if !ok {
+			continue
+		}
+		switch r.Metric {
+		case "instance_running_seconds":
+			out.Daily[i].InstanceRunningSeconds = r.Total
+		case "vcpu_seconds":
+			out.Daily[i].VCPUSeconds = r.Total
+		case "memory_gib_seconds":
+			out.Daily[i].MemoryGiBSeconds = r.Total
+		case "storage_gib_hours":
+			out.Daily[i].StorageGiBHours = r.Total
+		case "wake_count":
+			out.Daily[i].WakeCount = r.Total
+		}
+	}
+	for _, w := range wakeRows {
+		if i, ok := dayIndex[w.Day.Time.Format(time.DateOnly)]; ok {
+			out.Daily[i].WakeDurationMS = w.DurationMs
+			out.Daily[i].WakeDurationCount = w.SampleCount
+			out.Daily[i].WakeFailedCount = w.FailedCount
+		}
+	}
+	out.TopTenants = make([]PlatformTenantUsageView, 0, len(topRows))
+	for _, r := range topRows {
+		out.TopTenants = append(out.TopTenants, PlatformTenantUsageView{
+			ID:                 r.ID,
+			Slug:               r.Slug,
+			Name:               r.Name,
+			Status:             r.Status,
+			ProjectsCount:      int(r.ProjectsCount),
+			InstancesTotal:     int(r.InstancesTotal),
+			RunningInstances:   int(r.RunningInstances),
+			RunningCPUMillis:   r.RunningCpuMillis,
+			RunningMemoryBytes: r.RunningMemoryBytes,
+			CreatedAt:          r.CreatedAt.Time.UTC(),
+		})
 	}
 
 	out.SystemStatus = s.platformSystemStatus(ctx, now, out.Targets.PoolTargetsReady, out.Targets.PoolTargetsTotal)

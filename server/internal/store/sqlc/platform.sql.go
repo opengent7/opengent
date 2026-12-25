@@ -446,20 +446,28 @@ func (q *Queries) LockRuntimeRegistrationSettings(ctx context.Context) ([]byte, 
 }
 
 const platformCountInstancesByState = `-- name: PlatformCountInstancesByState :many
-SELECT i.state, count(*)::int AS count
+WITH non_system_tenants AS MATERIALIZED (
+    SELECT id FROM tenants WHERE NOT system
+)
+SELECT i.state,
+       count(*)::int AS count,
+       coalesce(sum(i.cpu_millis), 0)::bigint AS cpu_millis,
+       coalesce(sum(i.memory_bytes), 0)::bigint AS memory_bytes
 FROM agent_instances i
-JOIN tenants t ON t.id = i.tenant_id
-WHERE NOT t.system AND i.state <> 'purged'
+JOIN non_system_tenants t ON t.id = i.tenant_id
+WHERE i.state <> 'purged'
 GROUP BY i.state
 ORDER BY i.state
 `
 
 type PlatformCountInstancesByStateRow struct {
-	State string
-	Count int32
+	State       string
+	Count       int32
+	CpuMillis   int64
+	MemoryBytes int64
 }
 
-// scope: platform 平台概览：跨租户（不含系统租户）按状态统计实例数，不含已清除实例。
+// scope: platform 平台概览：跨租户（不含系统租户）按状态统计实例数与资源占用，不含已清除实例。
 func (q *Queries) PlatformCountInstancesByState(ctx context.Context) ([]PlatformCountInstancesByStateRow, error) {
 	rows, err := q.db.Query(ctx, platformCountInstancesByState)
 	if err != nil {
@@ -469,7 +477,12 @@ func (q *Queries) PlatformCountInstancesByState(ctx context.Context) ([]Platform
 	items := []PlatformCountInstancesByStateRow{}
 	for rows.Next() {
 		var i PlatformCountInstancesByStateRow
-		if err := rows.Scan(&i.State, &i.Count); err != nil {
+		if err := rows.Scan(
+			&i.State,
+			&i.Count,
+			&i.CpuMillis,
+			&i.MemoryBytes,
+		); err != nil {
 			return nil, err
 		}
 		items = append(items, i)
@@ -481,10 +494,13 @@ func (q *Queries) PlatformCountInstancesByState(ctx context.Context) ([]Platform
 }
 
 const platformDailyUsage = `-- name: PlatformDailyUsage :many
+WITH non_system_tenants AS MATERIALIZED (
+    SELECT id FROM tenants WHERE NOT system
+)
 SELECT (r.period_start AT TIME ZONE $1::text)::date AS day, r.metric, sum(r.value)::float8 AS total
 FROM usage_records r
-JOIN tenants t ON t.id = r.tenant_id
-WHERE NOT t.system AND r.period_start >= $2
+JOIN non_system_tenants t ON t.id = r.tenant_id
+WHERE r.period_start >= $2
 GROUP BY 1, 2
 ORDER BY 1, 2
 `
@@ -522,13 +538,16 @@ func (q *Queries) PlatformDailyUsage(ctx context.Context, arg PlatformDailyUsage
 }
 
 const platformDailyWakeDuration = `-- name: PlatformDailyWakeDuration :many
+WITH non_system_tenants AS MATERIALIZED (
+    SELECT id FROM tenants WHERE NOT system
+)
 SELECT (o.finished_at AT TIME ZONE $1::text)::date AS day,
        coalesce(sum(greatest(0, extract(epoch FROM (o.finished_at - o.created_at))) * 1000) FILTER (WHERE o.status = 'succeeded'), 0)::float8 AS duration_ms,
        count(*) FILTER (WHERE o.status = 'succeeded')::bigint AS sample_count,
        count(*) FILTER (WHERE o.status = 'failed' AND o.error_code <> 'CANCELLED')::bigint AS failed_count
 FROM operations o
-JOIN tenants t ON t.id = o.tenant_id
-WHERE NOT t.system AND o.type = 'wake' AND o.status IN ('succeeded', 'failed')
+JOIN non_system_tenants t ON t.id = o.tenant_id
+WHERE o.type = 'wake' AND o.status IN ('succeeded', 'failed')
   AND o.finished_at >= $2::timestamptz
 GROUP BY day ORDER BY day
 `
@@ -573,9 +592,10 @@ func (q *Queries) PlatformDailyWakeDuration(ctx context.Context, arg PlatformDai
 
 const platformImageBuildSummary = `-- name: PlatformImageBuildSummary :one
 SELECT
-    count(*) FILTER (WHERE status IN ('queued', 'preparing', 'building', 'scanning', 'publishing', 'verifying'))::bigint AS active,
-    count(*) FILTER (WHERE status IN ('failed', 'rejected') AND finished_at >= $1::timestamptz)::bigint AS failed_24h
-FROM custom_image_builds
+    (SELECT count(*) FROM custom_image_builds
+     WHERE status IN ('queued', 'preparing', 'building', 'scanning', 'publishing', 'verifying'))::bigint AS active,
+    (SELECT count(*) FROM custom_image_builds
+     WHERE status IN ('failed', 'rejected') AND finished_at >= $1::timestamptz)::bigint AS failed_24h
 `
 
 type PlatformImageBuildSummaryRow struct {
@@ -592,16 +612,46 @@ func (q *Queries) PlatformImageBuildSummary(ctx context.Context, failedSince pgt
 }
 
 const platformOverviewCounts = `-- name: PlatformOverviewCounts :one
+WITH non_system_tenants AS MATERIALIZED (
+    SELECT id, status FROM tenants WHERE NOT system
+)
 SELECT
-    (SELECT count(*) FROM tenants WHERE NOT system)::bigint AS tenants_total,
-    (SELECT count(*) FROM tenants WHERE NOT system AND status = 'active')::bigint AS tenants_active,
-    (SELECT count(*) FROM tenants WHERE NOT system AND status = 'suspended')::bigint AS tenants_suspended,
-    (SELECT count(*) FROM tenants WHERE NOT system AND status = 'deleting')::bigint AS tenants_deleting,
-    (SELECT count(*) FROM signup_requests WHERE status = 'pending_approval')::bigint AS signup_requests_pending,
-    (SELECT count(*) FROM projects p JOIN tenants t ON t.id = p.tenant_id WHERE NOT t.system)::bigint AS projects_total,
-    (SELECT count(*) FROM projects p JOIN tenants t ON t.id = p.tenant_id WHERE NOT t.system AND p.status = 'active')::bigint AS projects_active,
-    (SELECT count(*) FROM users WHERE kind = 'human')::bigint AS users_total,
-    (SELECT count(*) FROM users WHERE kind = 'human' AND status = 'active')::bigint AS users_active
+    tc.tenants_total,
+    tc.tenants_active,
+    tc.tenants_suspended,
+    tc.tenants_deleting,
+    sr.signup_requests_pending,
+    pc.projects_total,
+    pc.projects_active,
+    uc.users_total,
+    uc.users_active
+FROM (
+    SELECT
+        count(*)::bigint AS tenants_total,
+        count(*) FILTER (WHERE status = 'active')::bigint AS tenants_active,
+        count(*) FILTER (WHERE status = 'suspended')::bigint AS tenants_suspended,
+        count(*) FILTER (WHERE status = 'deleting')::bigint AS tenants_deleting
+    FROM non_system_tenants
+) tc
+CROSS JOIN (
+    SELECT count(*)::bigint AS signup_requests_pending
+    FROM signup_requests
+    WHERE status = 'pending_approval'
+) sr
+CROSS JOIN (
+    SELECT
+        count(*)::bigint AS projects_total,
+        count(*) FILTER (WHERE p.status = 'active')::bigint AS projects_active
+    FROM projects p
+    JOIN non_system_tenants t ON t.id = p.tenant_id
+) pc
+CROSS JOIN (
+    SELECT
+        count(*)::bigint AS users_total,
+        count(*) FILTER (WHERE status = 'active')::bigint AS users_active
+    FROM users
+    WHERE kind = 'human'
+) uc
 `
 
 type PlatformOverviewCountsRow struct {
@@ -634,48 +684,36 @@ func (q *Queries) PlatformOverviewCounts(ctx context.Context) (PlatformOverviewC
 	return i, err
 }
 
-const platformRunningInstanceResources = `-- name: PlatformRunningInstanceResources :one
-SELECT
-    coalesce(sum(i.cpu_millis), 0)::bigint AS running_cpu_millis,
-    coalesce(sum(i.memory_bytes), 0)::bigint AS running_memory_bytes
-FROM agent_instances i
-JOIN tenants t ON t.id = i.tenant_id
-WHERE NOT t.system AND i.state = ANY($1::text[])
-`
-
-type PlatformRunningInstanceResourcesRow struct {
-	RunningCpuMillis   int64
-	RunningMemoryBytes int64
-}
-
-// scope: platform 平台概览：跨租户（不含系统租户）运行中实例的 CPU 与内存占用合计。
-func (q *Queries) PlatformRunningInstanceResources(ctx context.Context, runningStates []string) (PlatformRunningInstanceResourcesRow, error) {
-	row := q.db.QueryRow(ctx, platformRunningInstanceResources, runningStates)
-	var i PlatformRunningInstanceResourcesRow
-	err := row.Scan(&i.RunningCpuMillis, &i.RunningMemoryBytes)
-	return i, err
-}
-
 const platformTopTenants = `-- name: PlatformTopTenants :many
-SELECT t.id, t.slug, t.name, t.status, t.created_at,
-       (SELECT count(*) FROM projects p WHERE p.tenant_id = t.id)::bigint AS projects_count,
-       coalesce(ins.instances_total, 0)::bigint AS instances_total,
-       coalesce(ins.running_instances, 0)::bigint AS running_instances,
-       coalesce(ins.running_cpu_millis, 0)::bigint AS running_cpu_millis,
-       coalesce(ins.running_memory_bytes, 0)::bigint AS running_memory_bytes
-FROM tenants t
-LEFT JOIN (
-    SELECT tenant_id,
-           count(*) FILTER (WHERE state <> 'purged')::bigint AS instances_total,
-           count(*) FILTER (WHERE state = ANY($1::text[]))::bigint AS running_instances,
-           coalesce(sum(cpu_millis) FILTER (WHERE state = ANY($1::text[])), 0)::bigint AS running_cpu_millis,
-           coalesce(sum(memory_bytes) FILTER (WHERE state = ANY($1::text[])), 0)::bigint AS running_memory_bytes
-    FROM agent_instances
-    GROUP BY tenant_id
-) ins ON ins.tenant_id = t.id
-WHERE NOT t.system
-ORDER BY running_instances DESC, instances_total DESC, t.created_at DESC, t.id DESC
-LIMIT $2
+WITH top AS (
+    SELECT t.id, t.slug, t.name, t.status, t.created_at,
+           coalesce(ins.instances_total, 0)::bigint AS instances_total,
+           coalesce(ins.running_instances, 0)::bigint AS running_instances,
+           coalesce(ins.running_cpu_millis, 0)::bigint AS running_cpu_millis,
+           coalesce(ins.running_memory_bytes, 0)::bigint AS running_memory_bytes
+    FROM tenants t
+    LEFT JOIN (
+        SELECT tenant_id,
+               count(*)::bigint AS instances_total,
+               count(*) FILTER (WHERE state = ANY($1::text[]))::bigint AS running_instances,
+               coalesce(sum(cpu_millis) FILTER (WHERE state = ANY($1::text[])), 0)::bigint AS running_cpu_millis,
+               coalesce(sum(memory_bytes) FILTER (WHERE state = ANY($1::text[])), 0)::bigint AS running_memory_bytes
+        FROM agent_instances
+        WHERE state <> 'purged'
+        GROUP BY tenant_id
+    ) ins ON ins.tenant_id = t.id
+    WHERE NOT t.system
+    ORDER BY running_instances DESC, instances_total DESC, t.created_at DESC, t.id DESC
+    LIMIT $2
+)
+SELECT top.id, top.slug, top.name, top.status, top.created_at,
+       (SELECT count(*) FROM projects p WHERE p.tenant_id = top.id)::bigint AS projects_count,
+       top.instances_total,
+       top.running_instances,
+       top.running_cpu_millis,
+       top.running_memory_bytes
+FROM top
+ORDER BY top.running_instances DESC, top.instances_total DESC, top.created_at DESC, top.id DESC
 `
 
 type PlatformTopTenantsParams struct {

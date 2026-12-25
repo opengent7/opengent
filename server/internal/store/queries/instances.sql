@@ -28,6 +28,7 @@ SELECT
     coalesce(sum(i.disk_bytes) FILTER (WHERE i.owner_id = sqlc.arg('owner_id') AND i.state = ANY(sqlc.arg('counted_states')::text[])), 0)::bigint AS member_disk_bytes
 FROM agent_instances i
 WHERE i.tenant_id = sqlc.arg('tenant_id')
+  AND i.state <> 'purged'
   AND NOT EXISTS (
       SELECT 1 FROM runtime_verifications rv
       WHERE rv.tenant_id = i.tenant_id
@@ -811,8 +812,9 @@ WHERE tenant_id = sqlc.arg('tenant_id') AND id = sqlc.arg('id')
 SELECT * FROM agent_instances
 WHERE state = 'running'
   AND data_class = 'durable'
+  AND state_changed_at < sqlc.arg('cutoff')
   AND GREATEST(coalesce(last_active_at, '-infinity'), state_changed_at, coalesce(keep_awake_until, '-infinity')) < sqlc.arg('cutoff')
-AND (sqlc.narg('after_state_changed_at')::timestamptz IS NULL
+  AND (sqlc.narg('after_state_changed_at')::timestamptz IS NULL
        OR (state_changed_at, id) > (sqlc.narg('after_state_changed_at'), sqlc.arg('after_id')::text))
 ORDER BY state_changed_at, id
 LIMIT sqlc.arg('max_rows');
