@@ -61,12 +61,14 @@ type lastUserTracker struct {
 
 	irChars           int
 	chatPreSysCount   int
-	respSysChars      int
+	respInstrLen      int
+	respHasExactInstr bool
+	respPreSysCount   int
 	geminiHasSnakeKey bool
 	geminiHasCamelSys bool
 	geminiCamelSysLen int
 	geminiSnakeSysLen int
-	geminiRespWsDelta int
+	geminiRespDelta   int
 }
 
 func (t *lastUserTracker) init(proto wire.Protocol) {
@@ -76,36 +78,26 @@ func (t *lastUserTracker) init(proto wire.Protocol) {
 	t.bestRun = t.bestRunBuf[:0]
 }
 
-func (t *lastUserTracker) noteGeminiKey(src []byte, kf wire.TopLevelField) {
-	if !t.enabled || t.geminiHasSnakeKey {
-		return
-	}
-	if kf.KeyEnd-kf.KeyStart <= 2 {
-		return
-	}
-	inner := src[kf.KeyStart+1 : kf.KeyEnd-1]
-	if bytes.IndexByte(inner, '_') < 0 {
-		return
-	}
-	if kf.KeyEquals(src, "args") || kf.KeyEquals(src, "response") ||
-		kf.KeyEquals(src, "parameters") || kf.KeyEquals(src, "parametersJsonSchema") ||
-		kf.KeyEquals(src, "responseSchema") || kf.KeyEquals(src, "responseJsonSchema") ||
-		kf.KeyEquals(src, "labels") {
-		return
-	}
-	t.geminiHasSnakeKey = true
-}
-
 func (t *lastUserTracker) finalizeContentRoute(proto wire.Protocol, src []byte, f Features) ContentRouteDetail {
 	irChars := t.irChars
-	if proto == wire.Gemini {
+	switch proto {
+	case wire.Responses:
+		irChars += t.respInstrLen
+		segs := t.respPreSysCount
+		if t.respInstrLen > 0 {
+			segs++
+		}
+		if segs > 1 {
+			irChars += (segs - 1) * 2
+		}
+	case wire.Gemini:
 		if t.geminiHasCamelSys {
 			irChars += t.geminiCamelSysLen
 		} else {
 			irChars += t.geminiSnakeSysLen
 		}
-		if t.geminiHasSnakeKey {
-			irChars -= t.geminiRespWsDelta
+		if t.geminiRespDelta != 0 && (t.geminiHasSnakeKey || geminiHasOuterSnakeKey(src)) {
+			irChars -= t.geminiRespDelta
 		}
 	}
 	crChars := f.MessageChars
@@ -185,9 +177,6 @@ func extractFeaturesInternal(proto wire.Protocol, body []byte, wantLastUser bool
 			HasEscape:   hasEsc,
 			HasNonASCII: hasNonASCII,
 		}
-		if proto == wire.Gemini && tr != nil {
-			tr.noteGeminiKey(body, kf)
-		}
 
 		var valEnd int
 		var ok bool
@@ -212,8 +201,13 @@ func extractFeaturesInternal(proto wire.Protocol, body []byte, wantLastUser bool
 				valEnd, dlen, ok = wire.ScanJSONStringDecodedLen(body, valStart)
 				if ok {
 					f.MessageChars += dlen
-					tr.respSysChars = dlen
-					tr.irChars += dlen
+					isExact := kf.KeyEquals(body, "instructions")
+					if isExact || !tr.respHasExactInstr {
+						if isExact {
+							tr.respHasExactInstr = true
+						}
+						tr.respInstrLen = dlen
+					}
 				}
 			} else {
 				valEnd, ok = walkContentAt(body, valStart, &f, 0)
@@ -263,11 +257,6 @@ func extractFeaturesFromFieldsInternal(proto wire.Protocol, src []byte, fields [
 	if wantLastUser {
 		tr = new(lastUserTracker)
 		tr.init(proto)
-		if proto == wire.Gemini {
-			for i := range fields {
-				tr.noteGeminiKey(src, fields[i])
-			}
-		}
 	}
 	for i := range fields {
 		kf := &fields[i]
@@ -296,8 +285,13 @@ func extractFeaturesFromFieldsInternal(proto wire.Protocol, src []byte, fields [
 					return Features{}, ContentRouteDetail{}, false
 				}
 				f.MessageChars += dlen
-				tr.respSysChars = dlen
-				tr.irChars += dlen
+				isExact := kf.KeyEquals(src, "instructions")
+				if isExact || !tr.respHasExactInstr {
+					if isExact {
+						tr.respHasExactInstr = true
+					}
+					tr.respInstrLen = dlen
+				}
 			} else if _, ok := walkContentAt(src, valStart, &f, 0); !ok {
 				return Features{}, ContentRouteDetail{}, false
 			}
@@ -746,10 +740,7 @@ func trackResponsesItem(b []byte, tr *lastUserTracker, typeSpan, roleSpan, conte
 					tr.curRun = append(tr.curRun, lastUserRef{span: contentSpan, isReminder: true})
 				}
 			} else if contentChars > 0 {
-				if tr.respSysChars > 0 {
-					tr.irChars += 2
-				}
-				tr.respSysChars += contentChars
+				tr.respPreSysCount++
 				tr.irChars += contentChars
 			}
 			return
@@ -1187,7 +1178,6 @@ func walkGeminiTurnObjAt(b []byte, pos int, f *Features, tr *lastUserTracker, de
 			HasEscape:   hasEsc,
 			HasNonASCII: hasNonASCII,
 		}
-		tr.noteGeminiKey(b, kf)
 		var valEnd int
 		var ok bool
 		switch {
@@ -1333,6 +1323,10 @@ func walkGeminiContentMode(
 		hasFuncResp := false
 		funcRespChars := 0
 		hasInlineOrFile := false
+		var execCodeSpan wire.Span
+		execCodePrio := 0
+		var codeExecResSpan wire.Span
+		codeExecResPrio := 0
 		for {
 			keyStart := pos
 			keyEnd, hasEsc, hasNonASCII, valid := wire.ScanJSONStringMeta(b, pos)
@@ -1353,9 +1347,6 @@ func walkGeminiContentMode(
 				HasEscape:   hasEsc,
 				HasNonASCII: hasNonASCII,
 			}
-			if tr != nil {
-				tr.noteGeminiKey(b, kf)
-			}
 			var valEnd int
 			var ok bool
 			switch {
@@ -1370,6 +1361,32 @@ func walkGeminiContentMode(
 				valEnd, ok = wire.SkipJSONValue(b, valStart)
 				if ok && !bytes.Equal(b[valStart:valEnd], nullLiteral) {
 					hasFuncCall = true
+				}
+			case kf.KeyEqualFold(b, "executablecode"), kf.KeyEqualFold(b, "executable_code"):
+				valEnd, ok = wire.SkipJSONValue(b, valStart)
+				if ok && mode == geminiWalkTurnParts && tr != nil && tr.enabled {
+					prio := geminiKeyPriority(b, kf, "executableCode", "executable_code")
+					if prio >= execCodePrio {
+						execCodePrio = prio
+						if b[valStart] == '{' {
+							execCodeSpan = wire.Span{Start: valStart, End: valEnd}
+						} else {
+							execCodeSpan = wire.Span{}
+						}
+					}
+				}
+			case kf.KeyEqualFold(b, "codeexecutionresult"), kf.KeyEqualFold(b, "code_execution_result"):
+				valEnd, ok = wire.SkipJSONValue(b, valStart)
+				if ok && mode == geminiWalkTurnParts && tr != nil && tr.enabled {
+					prio := geminiKeyPriority(b, kf, "codeExecutionResult", "code_execution_result")
+					if prio >= codeExecResPrio {
+						codeExecResPrio = prio
+						if b[valStart] == '{' {
+							codeExecResSpan = wire.Span{Start: valStart, End: valEnd}
+						} else {
+							codeExecResSpan = wire.Span{}
+						}
+					}
 				}
 			case kf.KeyEqualFold(b, "thought"):
 				valEnd, ok = wire.SkipJSONValue(b, valStart)
@@ -1421,8 +1438,25 @@ func walkGeminiContentMode(
 				continue
 			}
 			if b[pos] == '}' {
-				if hasPlainText != nil && !isThought && partTextLen > 0 {
-					*hasPlainText = true
+				var ranCodeChars int
+				hasRanCode := execCodeSpan.End > execCodeSpan.Start || codeExecResSpan.End > codeExecResSpan.Start
+				if mode == geminiWalkTurnParts && tr != nil && tr.enabled && !hasFuncCall && !hasFuncResp && !hasInlineOrFile && hasRanCode {
+					if execCodeSpan.End > execCodeSpan.Start {
+						ranCodeChars = geminiExecCodeLen(b[execCodeSpan.Start:execCodeSpan.End])
+					} else {
+						ranCodeChars = geminiCodeExecResultLen(b[codeExecResSpan.Start:codeExecResSpan.End])
+					}
+				}
+				if hasPlainText != nil {
+					switch {
+					case hasFuncCall || hasFuncResp || hasInlineOrFile:
+					case hasRanCode:
+						if ranCodeChars > 0 {
+							*hasPlainText = true
+						}
+					case !isThought && partTextLen > 0:
+						*hasPlainText = true
+					}
 				}
 				switch mode {
 				case geminiWalkSystem:
@@ -1439,6 +1473,8 @@ func walkGeminiContentMode(
 						case hasFuncResp:
 							tr.irChars += funcRespChars
 						case hasInlineOrFile:
+						case hasRanCode:
+							tr.irChars += ranCodeChars
 						case !isThought && partTextLen > 0:
 							tr.irChars += partTextLen
 						}
@@ -1501,9 +1537,6 @@ func walkGeminiFunctionResponseAt(b []byte, pos int, f *Features, tr *lastUserTr
 			HasEscape:   hasEsc,
 			HasNonASCII: hasNonASCII,
 		}
-		if tr != nil {
-			tr.noteGeminiKey(b, kf)
-		}
 		var valEnd int
 		var ok bool
 		switch {
@@ -1561,12 +1594,15 @@ func walkGeminiFunctionResponseAt(b []byte, pos int, f *Features, tr *lastUserTr
 		}
 		if b[pos] == '}' {
 			if outChars != nil {
-				var respChars, wsDelta int
-				var respNonSpace bool
+				var respChars, delta int
+				var respNonSpace, respCamelChanged bool
 				if respSpan.End > respSpan.Start {
-					respChars, respNonSpace, wsDelta = geminiFunctionResponseTextLen(b[respSpan.Start:respSpan.End])
+					respChars, respNonSpace, delta, respCamelChanged = geminiFunctionResponseTextLen(b[respSpan.Start:respSpan.End], !hasExactResp)
 					if tr != nil {
-						tr.geminiRespWsDelta += wsDelta
+						tr.geminiRespDelta += delta
+						if respCamelChanged {
+							tr.geminiHasSnakeKey = true
+						}
 					}
 				}
 				if respNonSpace {
@@ -1581,17 +1617,17 @@ func walkGeminiFunctionResponseAt(b []byte, pos int, f *Features, tr *lastUserTr
 	}
 }
 
-func geminiFunctionResponseTextLen(raw []byte) (chars int, hasNonSpace bool, wsDelta int) {
+func geminiFunctionResponseTextLen(raw []byte, camelCaseKeys bool) (chars int, hasNonSpace bool, delta int, camelChanged bool) {
 	if len(raw) == 0 || bytes.Equal(raw, nullLiteral) {
-		return 0, false, 0
+		return 0, false, 0, false
 	}
 	switch raw[0] {
 	case '"':
 		_, dlen, ok := wire.ScanJSONStringDecodedLen(raw, 0)
 		if !ok {
-			return 0, false, 0
+			return 0, false, 0, false
 		}
-		return dlen, jsonStringHasNonSpace(raw), 0
+		return dlen, jsonStringHasNonSpace(raw), 0, false
 	case '{':
 		hasError := false
 		hasOutput := false
@@ -1620,21 +1656,383 @@ func geminiFunctionResponseTextLen(raw []byte) (chars int, hasNonSpace bool, wsD
 			}
 			if soleVal != nil {
 				if bytes.Equal(soleVal, nullLiteral) {
-					return 0, false, 0
+					return 0, false, 0, false
 				}
 				if len(soleVal) > 0 && soleVal[0] == '"' {
 					_, dlen, sok := wire.ScanJSONStringDecodedLen(soleVal, 0)
 					if sok {
-						return dlen, jsonStringHasNonSpace(soleVal), 0
+						return dlen, jsonStringHasNonSpace(soleVal), 0, false
 					}
 				}
-				return len(soleVal), len(bytes.TrimSpace(soleVal)) > 0, len(soleVal) - jsonCompactLen(soleVal)
+				normLen, changed := geminiNormalizedJSONLen(soleVal, camelCaseKeys)
+				return len(soleVal), len(bytes.TrimSpace(soleVal)) > 0, len(soleVal) - normLen, changed
 			}
 		}
-		return len(raw), true, len(raw) - jsonCompactLen(raw)
+		normLen, changed := geminiNormalizedJSONLen(raw, camelCaseKeys)
+		return len(raw), true, len(raw) - normLen, changed
 	default:
-		return len(raw), len(bytes.TrimSpace(raw)) > 0, len(raw) - jsonCompactLen(raw)
+		normLen, changed := geminiNormalizedJSONLen(raw, camelCaseKeys)
+		return len(raw), len(bytes.TrimSpace(raw)) > 0, len(raw) - normLen, changed
 	}
+}
+
+func geminiNormalizedJSONLen(raw []byte, camelCaseKeys bool) (normLen int, camelChanged bool) {
+	dec := json.NewDecoder(bytes.NewReader(raw))
+	dec.UseNumber()
+	var v any
+	if dec.Decode(&v) != nil {
+		return len(raw), false
+	}
+	if camelCaseKeys {
+		v = geminiCamelKeys(v, &camelChanged)
+	}
+	var buf bytes.Buffer
+	enc := json.NewEncoder(&buf)
+	enc.SetEscapeHTML(false)
+	if enc.Encode(v) != nil {
+		return len(raw), camelChanged
+	}
+	return len(bytes.TrimSuffix(buf.Bytes(), []byte("\n"))), camelChanged
+}
+
+func geminiCamelKeys(v any, changed *bool) any {
+	switch t := v.(type) {
+	case []any:
+		for i := range t {
+			t[i] = geminiCamelKeys(t[i], changed)
+		}
+	case map[string]any:
+		for k, val := range t {
+			nk := k
+			if strings.Contains(k, "_") {
+				nk = geminiSnakeToCamel(k)
+			}
+			if !isGeminiOwnName(nk) {
+				val = geminiCamelKeys(val, changed)
+			}
+			if nk == k {
+				t[k] = val
+				continue
+			}
+			*changed = true
+			delete(t, k)
+			if _, both := t[nk]; !both {
+				t[nk] = val
+			}
+		}
+	}
+	return v
+}
+
+func isGeminiOwnName(k string) bool {
+	switch k {
+	case "args", "response", "parameters", "parametersJsonSchema",
+		"responseSchema", "responseJsonSchema", "labels":
+		return true
+	}
+	return false
+}
+
+func isGeminiOwnField(src []byte, kf wire.TopLevelField) bool {
+	return kf.KeyEquals(src, "args") ||
+		kf.KeyEquals(src, "response") ||
+		kf.KeyEquals(src, "parameters") ||
+		kf.KeyEquals(src, "parametersJsonSchema") ||
+		kf.KeyEquals(src, "responseSchema") ||
+		kf.KeyEquals(src, "responseJsonSchema") ||
+		kf.KeyEquals(src, "labels")
+}
+
+func geminiSnakeToCamel(s string) string {
+	parts := strings.Split(s, "_")
+	for i := 1; i < len(parts); i++ {
+		if p := parts[i]; p != "" {
+			parts[i] = strings.ToUpper(p[:1]) + p[1:]
+		}
+	}
+	return strings.Join(parts, "")
+}
+
+func geminiKeyHasUnderscore(src []byte, kf wire.TopLevelField) bool {
+	if kf.KeyEnd-kf.KeyStart <= 2 {
+		return false
+	}
+	if !kf.HasEscape {
+		return bytes.IndexByte(src[kf.KeyStart+1:kf.KeyEnd-1], '_') >= 0
+	}
+	var s string
+	if json.Unmarshal(src[kf.KeyStart:kf.KeyEnd], &s) != nil {
+		return false
+	}
+	return strings.IndexByte(s, '_') >= 0
+}
+
+func geminiHasOuterSnakeKey(src []byte) bool {
+	if bytes.IndexByte(src, '_') < 0 {
+		return false
+	}
+	pos := wire.SkipJSONSpace(src, 0)
+	found, _, _ := scanGeminiOuterSnakeKeyAt(src, pos, 0)
+	return found
+}
+
+func scanGeminiOuterSnakeKeyAt(b []byte, pos int, depth int) (found bool, next int, ok bool) {
+	if depth >= 128 || pos >= len(b) {
+		end, valid := wire.SkipJSONValue(b, pos)
+		return false, end, valid
+	}
+	n := len(b)
+	switch b[pos] {
+	case '{':
+		pos = wire.SkipJSONSpace(b, pos+1)
+		if pos >= n {
+			return false, 0, false
+		}
+		if b[pos] == '}' {
+			return false, pos + 1, true
+		}
+		for {
+			keyStart := pos
+			keyEnd, hasEsc, hasNonASCII, valid := wire.ScanJSONStringMeta(b, pos)
+			if !valid {
+				return false, 0, false
+			}
+			pos = wire.SkipJSONSpace(b, keyEnd)
+			if pos >= n || b[pos] != ':' {
+				return false, 0, false
+			}
+			valStart := wire.SkipJSONSpace(b, pos+1)
+			if valStart >= n {
+				return false, 0, false
+			}
+			kf := wire.TopLevelField{
+				KeyStart:    keyStart,
+				KeyEnd:      keyEnd,
+				HasEscape:   hasEsc,
+				HasNonASCII: hasNonASCII,
+			}
+			if geminiKeyHasUnderscore(b, kf) {
+				return true, valStart, true
+			}
+			var valEnd int
+			if isGeminiOwnField(b, kf) {
+				valEnd, valid = wire.SkipJSONValue(b, valStart)
+			} else {
+				var subFound bool
+				subFound, valEnd, valid = scanGeminiOuterSnakeKeyAt(b, valStart, depth+1)
+				if subFound {
+					return true, valEnd, true
+				}
+			}
+			if !valid {
+				return false, 0, false
+			}
+			pos = wire.SkipJSONSpace(b, valEnd)
+			if pos >= n {
+				return false, 0, false
+			}
+			if b[pos] == ',' {
+				pos = wire.SkipJSONSpace(b, pos+1)
+				if pos >= n {
+					return false, 0, false
+				}
+				continue
+			}
+			if b[pos] == '}' {
+				return false, pos + 1, true
+			}
+			return false, 0, false
+		}
+	case '[':
+		pos = wire.SkipJSONSpace(b, pos+1)
+		if pos >= n {
+			return false, 0, false
+		}
+		if b[pos] == ']' {
+			return false, pos + 1, true
+		}
+		for {
+			var subFound, valid bool
+			subFound, pos, valid = scanGeminiOuterSnakeKeyAt(b, pos, depth+1)
+			if subFound {
+				return true, pos, true
+			}
+			if !valid {
+				return false, 0, false
+			}
+			pos = wire.SkipJSONSpace(b, pos)
+			if pos >= n {
+				return false, 0, false
+			}
+			if b[pos] == ',' {
+				pos = wire.SkipJSONSpace(b, pos+1)
+				if pos >= n {
+					return false, 0, false
+				}
+				continue
+			}
+			if b[pos] == ']' {
+				return false, pos + 1, true
+			}
+			return false, 0, false
+		}
+	default:
+		end, valid := wire.SkipJSONValue(b, pos)
+		return false, end, valid
+	}
+}
+
+func geminiKeyPriority(src []byte, f wire.TopLevelField, exactCamel, exactSnake string) int {
+	if f.KeyEquals(src, exactCamel) {
+		return 3
+	}
+	if f.KeyEquals(src, exactSnake) {
+		return 2
+	}
+	return 1
+}
+
+func geminiExtractTwoStrings(raw []byte, keyA, keyB string) (valA, valB []byte) {
+	hasExactA, hasExactB := false, false
+	wire.VisitObjectFields(raw, func(f wire.TopLevelField) bool {
+		switch {
+		case f.KeyEqualFold(raw, keyA):
+			val := f.ValRaw(raw)
+			isExact := f.KeyEquals(raw, keyA)
+			if isExact || !hasExactA {
+				if isExact {
+					hasExactA = true
+				}
+				if len(val) > 0 && val[0] == '"' {
+					valA = val
+				}
+			}
+		case f.KeyEqualFold(raw, keyB):
+			val := f.ValRaw(raw)
+			isExact := f.KeyEquals(raw, keyB)
+			if isExact || !hasExactB {
+				if isExact {
+					hasExactB = true
+				}
+				if len(val) > 0 && val[0] == '"' {
+					valB = val
+				}
+			}
+		}
+		return true
+	})
+	return valA, valB
+}
+
+func geminiExecCodeLen(raw []byte) int {
+	langRaw, codeRaw := geminiExtractTwoStrings(raw, "language", "code")
+	return 10 + geminiLowerJSONStringLen(langRaw) + jsonStringTrimRightNewlinesLen(codeRaw)
+}
+
+func geminiCodeExecResultLen(raw []byte) int {
+	outcomeRaw, outputRaw := geminiExtractTwoStrings(raw, "outcome", "output")
+	n := 0
+	if len(outcomeRaw) > 2 {
+		if _, dlen, ok := wire.ScanJSONStringDecodedLen(outcomeRaw, 0); ok && dlen > 0 && !wire.JSONStringEquals(outcomeRaw, "OUTCOME_OK") {
+			n += 2 + dlen
+		}
+	}
+	if outLen := jsonStringTrimRightNewlinesLen(outputRaw); outLen > 0 {
+		n += 10 + outLen
+	}
+	return n
+}
+
+func geminiDecodeRanCode(execRaw, resRaw []byte) string {
+	if len(execRaw) > 0 {
+		langRaw, codeRaw := geminiExtractTwoStrings(execRaw, "language", "code")
+		var lang, code string
+		if len(langRaw) > 0 {
+			_ = json.Unmarshal(langRaw, &lang)
+		}
+		if len(codeRaw) > 0 {
+			_ = json.Unmarshal(codeRaw, &code)
+		}
+		return "\n```" + strings.ToLower(lang) + "\n" + strings.TrimRight(code, "\n") + "\n```\n"
+	}
+	outcomeRaw, outputRaw := geminiExtractTwoStrings(resRaw, "outcome", "output")
+	var outcome, output string
+	if len(outcomeRaw) > 0 {
+		_ = json.Unmarshal(outcomeRaw, &outcome)
+	}
+	if len(outputRaw) > 0 {
+		_ = json.Unmarshal(outputRaw, &output)
+	}
+	var b strings.Builder
+	if outcome != "" && outcome != "OUTCOME_OK" {
+		b.WriteString("\n" + outcome + ":")
+	}
+	if out := strings.TrimRight(output, "\n"); out != "" {
+		b.WriteString("\n```\n" + out + "\n```\n")
+	}
+	return b.String()
+}
+
+func geminiLowerJSONStringLen(raw []byte) int {
+	if len(raw) <= 2 || raw[0] != '"' {
+		return 0
+	}
+	end, hasEsc, hasNonASCII, ok := wire.ScanJSONStringMeta(raw, 0)
+	if !ok || end != len(raw) {
+		return 0
+	}
+	if !hasEsc && !hasNonASCII {
+		return len(raw) - 2
+	}
+	var s string
+	if json.Unmarshal(raw, &s) != nil {
+		return 0
+	}
+	return len(strings.ToLower(s))
+}
+
+func jsonStringTrimRightNewlinesLen(raw []byte) int {
+	if len(raw) <= 2 || raw[0] != '"' || raw[len(raw)-1] != '"' {
+		return 0
+	}
+	end, dlen, ok := wire.ScanJSONStringDecodedLen(raw, 0)
+	if !ok || end != len(raw) || dlen == 0 {
+		return 0
+	}
+	inner := raw[1 : len(raw)-1]
+	cur := len(inner)
+	trimmed := dlen
+	for cur >= 2 {
+		if inner[cur-1] == 'n' && inner[cur-2] == '\\' {
+			bs := 0
+			for i := cur - 2; i >= 0 && inner[i] == '\\'; i-- {
+				bs++
+			}
+			if bs%2 == 1 {
+				trimmed--
+				cur -= 2
+				continue
+			}
+			break
+		}
+		if cur >= 6 &&
+			(inner[cur-1] == 'a' || inner[cur-1] == 'A') &&
+			inner[cur-2] == '0' && inner[cur-3] == '0' && inner[cur-4] == '0' &&
+			inner[cur-5] == 'u' && inner[cur-6] == '\\' {
+			bs := 0
+			for i := cur - 6; i >= 0 && inner[i] == '\\'; i-- {
+				bs++
+			}
+			if bs%2 == 1 {
+				trimmed--
+				cur -= 6
+				continue
+			}
+			break
+		}
+		break
+	}
+	return trimmed
 }
 
 func jsonStringHasNonSpace(raw []byte) bool {
@@ -1658,37 +2056,6 @@ func jsonStringHasNonSpace(raw []byte) bool {
 		return strings.TrimSpace(s) != ""
 	}
 	return false
-}
-
-func jsonCompactLen(raw []byte) int {
-	n := 0
-	inStr := false
-	esc := false
-	for i := range len(raw) {
-		c := raw[i]
-		if inStr {
-			n++
-			if esc {
-				esc = false
-				continue
-			}
-			switch c {
-			case '\\':
-				esc = true
-			case '"':
-				inStr = false
-			}
-			continue
-		}
-		if c == ' ' || c == '\t' || c == '\r' || c == '\n' {
-			continue
-		}
-		n++
-		if c == '"' {
-			inStr = true
-		}
-	}
-	return n
 }
 
 func isImageContentType(raw []byte) bool {
@@ -1756,22 +2123,60 @@ func decodeLastUserText(proto wire.Protocol, src []byte, tr *lastUserTracker) st
 				return true
 			}
 			isThought := false
-			var textRaw []byte
+			hasSkipPart := false
+			var textRaw, execRaw, resRaw []byte
+			execPrio, resPrio := 0, 0
 			wire.VisitObjectFields(elem, func(f wire.TopLevelField) bool {
+				val := f.ValRaw(elem)
 				switch {
-				case f.KeyEquals(elem, "thought"):
-					if bytes.Equal(f.ValRaw(elem), []byte("true")) {
+				case f.KeyEqualFold(elem, "functioncall"), f.KeyEqualFold(elem, "function_call"),
+					f.KeyEqualFold(elem, "functionresponse"), f.KeyEqualFold(elem, "function_response"),
+					f.KeyEqualFold(elem, "inlinedata"), f.KeyEqualFold(elem, "inline_data"),
+					f.KeyEqualFold(elem, "filedata"), f.KeyEqualFold(elem, "file_data"):
+					if !bytes.Equal(val, nullLiteral) {
+						hasSkipPart = true
+					}
+				case f.KeyEqualFold(elem, "executablecode"), f.KeyEqualFold(elem, "executable_code"):
+					prio := geminiKeyPriority(elem, f, "executableCode", "executable_code")
+					if prio >= execPrio {
+						execPrio = prio
+						if len(val) > 0 && val[0] == '{' {
+							execRaw = val
+						} else {
+							execRaw = nil
+						}
+					}
+				case f.KeyEqualFold(elem, "codeexecutionresult"), f.KeyEqualFold(elem, "code_execution_result"):
+					prio := geminiKeyPriority(elem, f, "codeExecutionResult", "code_execution_result")
+					if prio >= resPrio {
+						resPrio = prio
+						if len(val) > 0 && val[0] == '{' {
+							resRaw = val
+						} else {
+							resRaw = nil
+						}
+					}
+				case f.KeyEqualFold(elem, "thought"):
+					if bytes.Equal(val, []byte("true")) {
 						isThought = true
 					}
-				case f.KeyEquals(elem, "text"):
-					val := f.ValRaw(elem)
+				case f.KeyEqualFold(elem, "text"):
 					if len(val) > 0 && val[0] == '"' {
 						textRaw = val
 					}
 				}
 				return true
 			})
-			if !isThought && len(textRaw) > 2 {
+			switch {
+			case hasSkipPart:
+			case len(execRaw) > 0 || len(resRaw) > 0:
+				if s := geminiDecodeRanCode(execRaw, resRaw); s != "" {
+					if b.Len() > 0 {
+						b.WriteByte('\n')
+					}
+					b.WriteString(s)
+				}
+			case !isThought && len(textRaw) > 2:
 				writeChunk(textRaw)
 			}
 			return true

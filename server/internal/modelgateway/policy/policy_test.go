@@ -886,6 +886,32 @@ func TestExtractFeaturesTruncatedAndMalformedNoPanic(t *testing.T) {
 	}
 }
 
+func TestExtractFeaturesResponsesKeyOrderInvariance(t *testing.T) {
+	before := []byte(`{"instructions":"base","input":[{"role":"system","content":"abc"}]}`)
+	after := []byte(`{"input":[{"role":"system","content":"abc"}],"instructions":"base"}`)
+
+	pf1, cr1, ok1 := ExtractFeaturesWithLastUser(wire.Responses, before)
+	pf2, cr2, ok2 := ExtractFeaturesWithLastUser(wire.Responses, after)
+	if !ok1 || !ok2 {
+		t.Fatalf("ExtractFeaturesWithLastUser failed: ok1=%v ok2=%v", ok1, ok2)
+	}
+	if pf1 != pf2 || cr1 != cr2 || cr1.MessageChars != len("base\n\nabc") {
+		t.Fatalf("order mismatch: before=(%+v,%+v) after=(%+v,%+v)", pf1, cr1, pf2, cr2)
+	}
+
+	obj1, okO1 := wire.ParseTopLevelObject(before)
+	obj2, okO2 := wire.ParseTopLevelObject(after)
+	if !okO1 || !okO2 {
+		t.Fatalf("ParseTopLevelObject failed: %v %v", okO1, okO2)
+	}
+	fpf1, fcr1, fok1 := ExtractFeaturesFromFieldsWithLastUser(wire.Responses, obj1.Src, obj1.Fields)
+	fpf2, fcr2, fok2 := ExtractFeaturesFromFieldsWithLastUser(wire.Responses, obj2.Src, obj2.Fields)
+	if !fok1 || !fok2 || fpf1 != pf1 || fpf2 != pf1 || fcr1 != cr1 || fcr2 != cr1 {
+		t.Fatalf("FromFields mismatch: before=(%+v,%+v,%v) after=(%+v,%+v,%v) want=(%+v,%+v)",
+			fpf1, fcr1, fok1, fpf2, fcr2, fok2, pf1, cr1)
+	}
+}
+
 func FuzzExtractFeatures(f *testing.F) {
 	seeds := []string{
 		`{"messages":[{},`,
@@ -894,6 +920,9 @@ func FuzzExtractFeatures(f *testing.F) {
 		`{"messages":[{"role":"user","content":[{"type":"text","text":"hi"},`,
 		`{"contents":[{"role":"user","parts":[{"functionResponse":{"response":{"output":"x"},`,
 		`{"model":"gpt-5","messages":[{"role":"system","content":"a"},{"role":"system","content":"b"}]}`,
+		`{"input":[{"role":"system","content":"abc"}],"instructions":"base"}`,
+		`{"contents":[{"role":"model","parts":[{"executable_code":{"language":"PYTHON","code":"print(1)\n"}},{"code_execution_result":{"outcome":"OUTCOME_FAILED","output":"err\n"}}]}]}`,
+		`{"contents":[{"role":"user","parts":[{"function_response":{"name":"fn","response":{"value":"\u0041","nested_key":{"inner_val":1}}}}]}]}`,
 	}
 	for _, s := range seeds {
 		f.Add([]byte(s))
