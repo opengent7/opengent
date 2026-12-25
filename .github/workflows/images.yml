@@ -60,7 +60,7 @@ defaults:
 
 jobs:
   plan:
-    runs-on: ubuntu-latest
+    runs-on: ${{ vars.CI_RUNNER_LINUX_SMALL || 'ubuntu-latest' }}
     timeout-minutes: 10
     outputs:
       version: ${{ steps.detect.outputs.version }}
@@ -315,7 +315,7 @@ jobs:
   publish:
     needs: plan
     if: needs.plan.outputs.run_publish == 'true'
-    runs-on: ubuntu-latest
+    runs-on: ${{ vars.CI_RUNNER_LINUX_LARGE || 'ubuntu-latest' }}
     timeout-minutes: 30
     steps:
       - uses: actions/checkout@v7
@@ -390,19 +390,21 @@ jobs:
             server/go.sum
             scripts/build-image-binaries.sh
             deploy/docker/docker-bake.hcl
-      - name: Go binaries (changed targets, amd64 & arm64)
+      - name: Go binaries (changed targets, amd64 & arm64, parallel)
         if: steps.resolve.outputs.need_go == 'true'
         env:
           VERSION: ${{ needs.plan.outputs.version }}
           COMMIT: ${{ github.sha }}
           BUILD_TARGETS: ${{ steps.resolve.outputs.build_targets }}
-        run: scripts/build-image-binaries.sh --targets "$BUILD_TARGETS" amd64 arm64
+        run: scripts/build-image-binaries.sh --parallel --targets "$BUILD_TARGETS" amd64 arm64
       # 只有 node 目标的 apk add 需要在 arm64 模拟下执行；未改动 node 时跳过 QEMU 安装。
       - uses: docker/setup-qemu-action@v4
         if: steps.resolve.outputs.need_qemu == 'true'
         with:
           platforms: arm64
       - uses: docker/setup-buildx-action@v4
+        if: steps.resolve.outputs.need_go == 'true'
+      - uses: crazy-max/ghaction-github-runtime@v4
         if: steps.resolve.outputs.need_go == 'true'
       # 一次 bake 仅构建并推送受影响组件（共享构建上下文与公共阶段），并将本次产出的不可变 digest 写入 metadata 文件供 latest 晋升复用。
       - name: Build and push changed components
@@ -452,7 +454,7 @@ jobs:
             built_refs+=("${c}=${NAMESPACE}/${c}@${digest}")
           done
           echo "built_refs=${built_refs[*]}" >> "$GITHUB_OUTPUT"
-      # 服务端零上传别称未改动组件（按 resolve 阶段锁定的不可变 digest 晋升），确保 VERSION 标签集合完整。
+      # 服务端零上传别称未改动组件（按 resolve 阶段锁定的不可变 digest 并发晋升），确保 VERSION 标签集合完整。
       - name: Fast-alias unchanged components
         if: steps.resolve.outputs.alias_refs != ''
         env:
@@ -460,12 +462,19 @@ jobs:
           ALIAS_REFS: ${{ steps.resolve.outputs.alias_refs }}
         run: |
           read -r -a entries <<< "$ALIAS_REFS"
+          pids=()
           for entry in "${entries[@]}"; do
             c="${entry%%=*}"
             src_ref="${entry#*=}"
             echo "aliasing ${NAMESPACE}/${c}:${VERSION} <- ${src_ref}"
-            docker buildx imagetools create -t "${NAMESPACE}/${c}:${VERSION}" "$src_ref"
+            docker buildx imagetools create -t "${NAMESPACE}/${c}:${VERSION}" "$src_ref" &
+            pids+=("$!")
           done
+          status=0
+          for pid in "${pids[@]}"; do
+            wait "$pid" || status=1
+          done
+          exit "$status"
       # 在串行 images-main 队列中，仅当确认不存在更新的主干 publish 作业已成功时，按本次 bake 输出的不可变 digest 晋升 latest（查询失败 fail-closed）。
       - name: Tag latest (changed components only)
         if: needs.plan.outputs.tag_latest == 'true' && steps.bake.outputs.built_refs != ''
@@ -523,17 +532,24 @@ jobs:
             done
           fi
           read -r -a entries <<< "$BUILT_REFS"
+          pids=()
           for entry in "${entries[@]}"; do
             c="${entry%%=*}"
             src_ref="${entry#*=}"
             echo "promoting ${NAMESPACE}/${c}:latest <- ${src_ref}"
-            docker buildx imagetools create -t "${NAMESPACE}/${c}:latest" "$src_ref"
+            docker buildx imagetools create -t "${NAMESPACE}/${c}:latest" "$src_ref" &
+            pids+=("$!")
           done
+          status=0
+          for pid in "${pids[@]}"; do
+            wait "$pid" || status=1
+          done
+          exit "$status"
 
   runtime:
     needs: plan
     if: needs.plan.outputs.need_runtime == 'true'
-    runs-on: ubuntu-latest
+    runs-on: ${{ vars.CI_RUNNER_LINUX_LARGE || 'ubuntu-latest' }}
     timeout-minutes: 45
     steps:
       - uses: actions/checkout@v7
@@ -547,6 +563,7 @@ jobs:
         with:
           platforms: arm64
       - uses: docker/setup-buildx-action@v4
+      - uses: crazy-max/ghaction-github-runtime@v4
       - uses: docker/login-action@v4
         with:
           registry: registry.cn-hangzhou.aliyuncs.com

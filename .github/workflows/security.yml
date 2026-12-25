@@ -25,7 +25,7 @@ env:
 jobs:
   # PR 事件按改动语言筛选 CodeQL 矩阵，避免只改前端时跑 9 分钟 Go CodeQL autobuild；main 推送与每周定时保持全量 4 语言。
   changes:
-    runs-on: ubuntu-latest
+    runs-on: ${{ vars.CI_RUNNER_LINUX_SMALL || 'ubuntu-latest' }}
     permissions:
       contents: read
       pull-requests: read
@@ -94,7 +94,7 @@ jobs:
           echo "has_codeql=$([ "$count" -gt 0 ] && echo true || echo false)" >> "$GITHUB_OUTPUT"
 
   secrets:
-    runs-on: ubuntu-latest
+    runs-on: ${{ vars.CI_RUNNER_LINUX_SMALL || 'ubuntu-latest' }}
     steps:
       - uses: actions/checkout@v7
         with:
@@ -133,7 +133,7 @@ jobs:
   codeql:
     needs: changes
     if: ${{ !github.event.repository.private && needs.changes.outputs.has_codeql == 'true' }}
-    runs-on: ubuntu-latest
+    runs-on: ${{ vars.CI_RUNNER_LINUX_LARGE || 'ubuntu-latest' }}
     permissions:
       contents: read
       security-events: write

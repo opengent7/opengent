@@ -1,18 +1,21 @@
 #!/usr/bin/env bash
 # 交叉编译平台 Go 二进制到 .build/images/（供 Dockerfile GO_BINARIES=go-prebuilt 复用宿主机/CI 构建缓存）。
 # 用法：
-#   scripts/build-image-binaries.sh [--targets "server gateway"] [架构...]
+#   scripts/build-image-binaries.sh [--parallel] [--targets "server gateway"] [架构...]
 #   也可通过环境变量 IMAGE_TARGETS 指定待编译组件（空格或逗号分隔）；默认全部 6 个组件、双架构 amd64 arm64。
+#   传入 --parallel 时并行交叉编译多架构（共享 Go 模块缓存、输出目录隔离）。
 #   仅当目标包含 gateway / gateway-plugins 时生成 .build/images/install/ 双架构 Node 安装二进制。
 set -euo pipefail
 cd "$(dirname "$0")/.."
 
 targets_raw=${IMAGE_TARGETS:-}
+parallel=0
 archs=()
 while [ $# -gt 0 ]; do
   case "$1" in
     --targets) targets_raw=$2; shift 2 ;;
-    -h|--help) sed -n '2,6p' "$0"; exit 0 ;;
+    --parallel) parallel=1; shift ;;
+    -h|--help) sed -n '2,7p' "$0"; exit 0 ;;
     --) shift; archs+=("$@"); break ;;
     -*) echo "build-image-binaries: unknown option: $1" >&2; exit 2 ;;
     *) archs+=("$1"); shift ;;
@@ -20,6 +23,17 @@ while [ $# -gt 0 ]; do
 done
 
 [ ${#archs[@]} -gt 0 ] || archs=(amd64 arm64)
+
+# 架构参数按首次出现顺序去重，防止重复架构（如 amd64 amd64）在 --parallel 下并发写入同一输出目录。
+unique_archs=()
+for a in "${archs[@]}"; do
+  seen=0
+  for existing in "${unique_archs[@]+"${unique_archs[@]}"}"; do
+    [ "$existing" = "$a" ] && { seen=1; break; }
+  done
+  [ "$seen" -eq 0 ] && unique_archs+=("$a")
+done
+archs=("${unique_archs[@]}")
 
 cmds=()
 need_install=0
@@ -72,15 +86,44 @@ build() { # 架构 输出目录 组件...（一次 go build 并行链接多个�
   (cd server && CGO_ENABLED=0 GOOS=linux GOARCH=$arch go build -trimpath -ldflags "$ldflags" -o "$dir/" "${@/#/./cmd/}")
 }
 
-for arch in "${archs[@]}"; do
-  build "$arch" "$out/linux-$arch" "${cmds[@]}"
-done
+if [ "$parallel" -eq 1 ] && [ "${#archs[@]}" -gt 1 ]; then
+  pids=()
+  for arch in "${archs[@]}"; do
+    build "$arch" "$out/linux-$arch" "${cmds[@]}" &
+    pids+=("$!")
+  done
+  status=0
+  for pid in "${pids[@]}"; do
+    wait "$pid" || status=1
+  done
+  [ "$status" -eq 0 ] || exit "$status"
+else
+  for arch in "${archs[@]}"; do
+    build "$arch" "$out/linux-$arch" "${cmds[@]}"
+  done
+fi
 
 if [ "$need_install" -eq 1 ]; then
   mkdir -p "$out/install"
+  if [ "$parallel" -eq 1 ]; then
+    node_pids=()
+    for arch in amd64 arm64; do
+      if [ ! -f "$out/linux-$arch/node" ]; then
+        build "$arch" "$out/node-$arch" node &
+        node_pids+=("$!")
+      fi
+    done
+    status=0
+    for pid in "${node_pids[@]+"${node_pids[@]}"}"; do
+      wait "$pid" || status=1
+    done
+    [ "$status" -eq 0 ] || exit "$status"
+  fi
   for arch in amd64 arm64; do
     if [ -f "$out/linux-$arch/node" ]; then
       cp "$out/linux-$arch/node" "$out/install/opengent-node-linux-$arch"
+    elif [ -f "$out/node-$arch/node" ]; then
+      mv "$out/node-$arch/node" "$out/install/opengent-node-linux-$arch"
     else
       build "$arch" "$out/node-$arch" node
       mv "$out/node-$arch/node" "$out/install/opengent-node-linux-$arch"
