@@ -594,23 +594,44 @@ func (u Usage) responses() map[string]any {
 }
 
 type responsesDecoder struct {
-	started   bool
-	called    bool
-	calling   bool
-	args      strings.Builder
-	full      string
-	waiting   []*rCall
-	lastAdded *rCall
-	giving    *rCall
+	started     bool
+	called      bool
+	calling     bool
+	args        strings.Builder
+	full        string
+	waiting     []*rCall
+	lastAdded   *rCall
+	giving      *rCall
+	active      *rCall
+	releasedIDs map[string]struct{}
+	releasedIdx map[int]struct{}
 }
 
 type rCall struct {
 	itemID   string
 	index    int
+	hasIndex bool
 	lines    []string
+	argBuf   strings.Builder
 	done     bool
 	anonArgs bool
 	ended    bool
+}
+
+func (c *rCall) argsReady() bool {
+	return c.done || (c.anonArgs && json.Valid([]byte(strings.TrimSpace(c.argBuf.String()))))
+}
+
+func (d *responsesDecoder) isReleased(itemID string, index *int) bool {
+	if itemID != "" {
+		_, ok := d.releasedIDs[itemID]
+		return ok
+	}
+	if index != nil {
+		_, ok := d.releasedIdx[*index]
+		return ok
+	}
+	return false
 }
 
 func (d *responsesDecoder) waitingCall(itemID string, index *int) *rCall {
@@ -666,7 +687,7 @@ func (d *responsesDecoder) giveWaitingWhere(all, includeReady bool, emit func(Ev
 	calls := slices.Clone(d.waiting)
 	slices.SortStableFunc(calls, func(a, b *rCall) int { return a.index - b.index })
 	for _, c := range calls {
-		if all || c.ended || (includeReady && (c.done || c.anonArgs)) {
+		if all || c.ended || (includeReady && c.argsReady()) {
 			if err := d.give(c, emit); err != nil {
 				return err
 			}
@@ -683,6 +704,21 @@ func (d *responsesDecoder) endCall(emit func(Event)) {
 		return
 	}
 	d.calling = false
+	if d.active != nil {
+		if d.active.itemID != "" {
+			if d.releasedIDs == nil {
+				d.releasedIDs = make(map[string]struct{})
+			}
+			d.releasedIDs[d.active.itemID] = struct{}{}
+		}
+		if d.active.hasIndex {
+			if d.releasedIdx == nil {
+				d.releasedIdx = make(map[int]struct{})
+			}
+			d.releasedIdx[d.active.index] = struct{}{}
+		}
+		d.active = nil
+	}
 	args := pickArgs(d.args.String(), d.full)
 	d.args.Reset()
 	d.full = ""
@@ -738,6 +774,7 @@ func (d *responsesDecoder) decode(data string, emit func(Event)) error {
 				c := &rCall{itemID: ev.Item.ID, lines: []string{data}}
 				if ev.OutputIndex != nil {
 					c.index = *ev.OutputIndex
+					c.hasIndex = true
 				}
 				d.waiting = append(d.waiting, c)
 				d.lastAdded = c
@@ -751,6 +788,7 @@ func (d *responsesDecoder) decode(data string, emit func(Event)) error {
 		d.endCall(emit)
 		if ev.Item.Type == "function_call" {
 			d.called, d.calling = true, true
+			d.active = d.giving
 			emit(Event{Kind: KToolStart, ID: ev.Item.CallID, Name: ev.Item.Name})
 		}
 		if ev.Item.Type == "reasoning" {
@@ -766,6 +804,7 @@ func (d *responsesDecoder) decode(data string, emit func(Event)) error {
 		if d.giving == nil {
 			if c := d.waitingCall(ev.ItemID, ev.OutputIndex); c != nil {
 				c.lines = append(c.lines, data)
+				c.argBuf.WriteString(ev.Delta)
 				if ev.ItemID == "" && ev.OutputIndex == nil {
 					c.anonArgs = true
 				}
@@ -773,6 +812,9 @@ func (d *responsesDecoder) decode(data string, emit func(Event)) error {
 					return nil
 				}
 				return d.give(c, emit)
+			}
+			if d.isReleased(ev.ItemID, ev.OutputIndex) {
+				return nil
 			}
 		}
 		if d.calling {
@@ -788,6 +830,9 @@ func (d *responsesDecoder) decode(data string, emit func(Event)) error {
 				if ev.ItemID == "" && ev.OutputIndex == nil {
 					c.anonArgs = true
 				}
+				return nil
+			}
+			if d.isReleased(ev.ItemID, ev.OutputIndex) {
 				return nil
 			}
 		}
@@ -807,6 +852,9 @@ func (d *responsesDecoder) decode(data string, emit func(Event)) error {
 						return nil
 					}
 					return d.give(c, emit)
+				}
+				if d.isReleased(ev.Item.ID, ev.OutputIndex) {
+					return nil
 				}
 			}
 			if ev.Item.Arguments != "" {

@@ -1395,6 +1395,43 @@ func TestResponsesMixedIdentifiableThenUnidentifiableToolCallsKeepOrder(t *testi
 				{id: "call_b", name: "tool_b", args: `{"b":2}`},
 			},
 		},
+		{
+			name: "partial anonymous delta followed by anonymous call and explicit tail delta",
+			chunks: []string{
+				`{"type":"response.output_item.added","output_index":0,"item":{"id":"fc_a","type":"function_call","call_id":"call_a","name":"tool_a"}}`,
+				`{"type":"response.function_call_arguments.delta","item_id":"fc_a","output_index":0,"delta":"{\"a\":1}"}`,
+				`{"type":"response.output_item.added","output_index":1,"item":{"id":"fc_b","type":"function_call","call_id":"call_b","name":"tool_b"}}`,
+				`{"type":"response.function_call_arguments.delta","delta":"{\"b\":"}`,
+				`{"type":"response.output_item.added","item":{"type":"function_call","call_id":"call_c","name":"tool_c"}}`,
+				`{"type":"response.function_call_arguments.delta","delta":"{\"c\":3}"}`,
+				`{"type":"response.function_call_arguments.delta","item_id":"fc_b","output_index":1,"delta":"2}"}`,
+				`{"type":"response.completed","response":{"id":"r1","status":"completed","output":[]}}`,
+			},
+			want: []call{
+				{id: "call_a", name: "tool_a", args: `{"a":1}`},
+				{id: "call_c", name: "tool_c", args: `{"c":3}`},
+				{id: "call_b", name: "tool_b", args: `{"b":2}`},
+			},
+		},
+		{
+			name: "late output_item.done for already released call does not clobber active anonymous call",
+			chunks: []string{
+				`{"type":"response.output_item.added","output_index":0,"item":{"id":"fc_a","type":"function_call","call_id":"call_a","name":"tool_a"}}`,
+				`{"type":"response.function_call_arguments.delta","item_id":"fc_a","output_index":0,"delta":"{\"a\":1}"}`,
+				`{"type":"response.output_item.added","output_index":1,"item":{"id":"fc_b","type":"function_call","call_id":"call_b","name":"tool_b"}}`,
+				`{"type":"response.function_call_arguments.done","item_id":"fc_b","output_index":1,"arguments":"{\"long_b\":2}"}`,
+				`{"type":"response.output_item.added","item":{"type":"function_call","call_id":"call_c","name":"tool_c"}}`,
+				`{"type":"response.function_call_arguments.delta","delta":"{\"c\":"}`,
+				`{"type":"response.output_item.done","output_index":1,"item":{"id":"fc_b","type":"function_call","call_id":"call_b","name":"tool_b","arguments":"{\"long_b\":2}"}}`,
+				`{"type":"response.function_call_arguments.delta","delta":"3}"}`,
+				`{"type":"response.completed","response":{"id":"r1","status":"completed","output":[]}}`,
+			},
+			want: []call{
+				{id: "call_a", name: "tool_a", args: `{"a":1}`},
+				{id: "call_b", name: "tool_b", args: `{"long_b":2}`},
+				{id: "call_c", name: "tool_c", args: `{"c":3}`},
+			},
+		},
 	}
 	for _, tc := range tests {
 		t.Run(tc.name, func(t *testing.T) {

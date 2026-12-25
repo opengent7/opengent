@@ -968,15 +968,11 @@ func (p *pluginProc) abortLoop() {
 	if timeout <= 0 {
 		timeout = defaultAbortWriteTimeout
 	}
-	defer func() {
-		p.mu.Lock()
-		p.abortRunning = false
-		p.mu.Unlock()
-	}()
 	for {
 		p.mu.Lock()
 		if p.dead || len(p.abortQueue) == 0 {
 			p.abortQueue = nil
+			p.abortRunning = false
 			p.mu.Unlock()
 			return
 		}
@@ -993,6 +989,9 @@ func (p *pluginProc) abortLoop() {
 		timer.Stop()
 		if err != nil {
 			p.failDeadAndTerminate()
+			p.mu.Lock()
+			p.abortRunning = false
+			p.mu.Unlock()
 			return
 		}
 	}
