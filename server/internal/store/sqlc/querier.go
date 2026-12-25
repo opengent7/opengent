@@ -1266,7 +1266,7 @@ type Querier interface {
 	PinInstanceRecovery(ctx context.Context, arg PinInstanceRecoveryParams) (int64, error)
 	// 首次发送停止指令时固定宽限时间，重试与等待共用同一值。
 	PinOperationStopGrace(ctx context.Context, arg PinOperationStopGraceParams) (pgtype.Int4, error)
-	// scope: platform 平台概览：跨租户（不含系统租户）按状态统计实例数，不含已清除实例。
+	// scope: platform 平台概览：跨租户（不含系统租户）按状态统计实例数与资源占用，不含已清除实例。
 	PlatformCountInstancesByState(ctx context.Context) ([]PlatformCountInstancesByStateRow, error)
 	// scope: platform 平台概览：跨租户（不含系统租户）按时区汇总每日用量。
 	PlatformDailyUsage(ctx context.Context, arg PlatformDailyUsageParams) ([]PlatformDailyUsageRow, error)
@@ -1276,8 +1276,6 @@ type Querier interface {
 	PlatformImageBuildSummary(ctx context.Context, failedSince pgtype.Timestamptz) (PlatformImageBuildSummaryRow, error)
 	// scope: platform 平台概览基础计数：租户（不含系统租户）、待审批注册申请、项目与人类用户。
 	PlatformOverviewCounts(ctx context.Context) (PlatformOverviewCountsRow, error)
-	// scope: platform 平台概览：跨租户（不含系统租户）运行中实例的 CPU 与内存占用合计。
-	PlatformRunningInstanceResources(ctx context.Context, runningStates []string) (PlatformRunningInstanceResourcesRow, error)
 	// scope: platform 平台概览：按运行中实例数、实例总数与创建时间排序的前 N 个租户及其资源占用。
 	PlatformTopTenants(ctx context.Context, arg PlatformTopTenantsParams) ([]PlatformTopTenantsRow, error)
 	PluginVersionNumbers(ctx context.Context, tenantID string) ([]PluginVersionNumbersRow, error)

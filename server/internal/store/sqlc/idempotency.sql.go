@@ -80,17 +80,24 @@ func (q *Queries) CreateHTTPIdempotency(ctx context.Context, arg CreateHTTPIdemp
 const deleteExpiredHTTPIdempotency = `-- name: DeleteExpiredHTTPIdempotency :exec
 DELETE FROM http_idempotency_records
 WHERE tenant_id = $1 AND user_id = $2
-  AND expires_at <= $3
+  AND idempotency_key = $3
+  AND expires_at <= $4
 `
 
 type DeleteExpiredHTTPIdempotencyParams struct {
-	TenantID string
-	UserID   string
-	Now      pgtype.Timestamptz
+	TenantID       string
+	UserID         string
+	IdempotencyKey string
+	Now            pgtype.Timestamptz
 }
 
 func (q *Queries) DeleteExpiredHTTPIdempotency(ctx context.Context, arg DeleteExpiredHTTPIdempotencyParams) error {
-	_, err := q.db.Exec(ctx, deleteExpiredHTTPIdempotency, arg.TenantID, arg.UserID, arg.Now)
+	_, err := q.db.Exec(ctx, deleteExpiredHTTPIdempotency,
+		arg.TenantID,
+		arg.UserID,
+		arg.IdempotencyKey,
+		arg.Now,
+	)
 	return err
 }
 

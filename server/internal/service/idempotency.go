@@ -127,7 +127,7 @@ func (s *HTTPIdempotencyService) Reserve(ctx context.Context, tenantID, userID, 
 	err := s.store.WithScope(ctx, store.Scope{TenantID: tenantID, UserID: userID}, func(q *sqlc.Queries) error {
 		now := s.clock.Now()
 		if err := q.DeleteExpiredHTTPIdempotency(ctx, sqlc.DeleteExpiredHTTPIdempotencyParams{
-			TenantID: tenantID, UserID: userID, Now: ts(now),
+			TenantID: tenantID, UserID: userID, IdempotencyKey: key, Now: ts(now),
 		}); err != nil {
 			return err
 		}
