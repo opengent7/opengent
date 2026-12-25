@@ -69,18 +69,26 @@ awk -v long_pkg="$long" -v svc_pkg="$svc" '
   FILENAME == ARGV[4] {
     if ($0 == "" || $0 == long_pkg || $0 == svc_pkg) next
     w = 1
-    if ($0 == "github.com/opengent7/opengent/server/internal/store") w = 110
-    else if ($0 == "github.com/opengent7/opengent/server/internal/provider/docker") w = 20
-    else if ($0 == "github.com/opengent7/opengent/server/internal/tunnel") w = 15
-    else if ($0 == "github.com/opengent7/opengent/server/internal/lifecycle") w = 13
-    else if ($0 == "github.com/opengent7/opengent/server/internal/provider/providertest") w = 11
-    else if ($0 == "github.com/opengent7/opengent/server/internal/provider/providertest/egressprobe") w = 10
-    else if ($0 == "github.com/opengent7/opengent/server/internal/http") w = 10
-    else if ($0 == "github.com/opengent7/opengent/server/internal/gateway") w = 9
-    else if ($0 == "github.com/opengent7/opengent/server/internal/objectstore") w = 6
-    else if ($0 == "github.com/opengent7/opengent/server/internal/cache") w = 6
-    else if ($0 == "github.com/opengent7/opengent/server/internal/provider/k8s") w = 5
-    else if ($0 == "github.com/opengent7/opengent/server/internal/nodeagent") w = 5
+    if ($0 == "github.com/opengent7/opengent/server/internal/store") w = 231
+    else if ($0 == "github.com/opengent7/opengent/server/internal/lifecycle") w = 74
+    else if ($0 == "github.com/opengent7/opengent/server/internal/provider/docker") w = 35
+    else if ($0 == "github.com/opengent7/opengent/server/internal/version") w = 33
+    else if ($0 == "github.com/opengent7/opengent/server/internal/tools/factoryctl") w = 25
+    else if ($0 == "github.com/opengent7/opengent/server/internal/provider/sandbox/vercel") w = 18
+    else if ($0 == "github.com/opengent7/opengent/server/internal/http/handler") w = 15
+    else if ($0 == "github.com/opengent7/opengent/server/internal/pubsub") w = 15
+    else if ($0 == "github.com/opengent7/opengent/server/internal/modelgateway/replay") w = 13
+    else if ($0 == "github.com/opengent7/opengent/server/internal/operator") w = 11
+    else if ($0 == "github.com/opengent7/opengent/server/internal/eval") w = 10
+    else if ($0 == "github.com/opengent7/opengent/server/internal/gateway") w = 10
+    else if ($0 == "github.com/opengent7/opengent/server/internal/oginit") w = 9
+    else if ($0 == "github.com/opengent7/opengent/server/internal/nodeagent") w = 9
+    else if ($0 == "github.com/opengent7/opengent/server/internal/provider/k8s") w = 9
+    else if ($0 == "github.com/opengent7/opengent/server/internal/objectstore") w = 8
+    else if ($0 == "github.com/opengent7/opengent/server/internal/cache") w = 7
+    else if ($0 == "github.com/opengent7/opengent/server/internal/domain") w = 6
+    else if ($0 == "github.com/opengent7/opengent/server/internal/provider/providertest") w = 5
+    else if ($0 == "github.com/opengent7/opengent/server/internal/ratelimit") w = 5
     printf "%d p %s\n", w, $0
   }
 ' "$DURATIONS_FILE" "$tmpdir/test_list.raw" "$tmpdir/svc_list.raw" "$tmpdir/pkg_list.raw" >"$tmpdir/items.raw"
