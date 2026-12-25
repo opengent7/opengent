@@ -15,6 +15,7 @@ import (
 	"net/url"
 	"strconv"
 	"strings"
+	"sync"
 	"time"
 	"unicode/utf8"
 
@@ -23,10 +24,13 @@ import (
 )
 
 const (
-	alertHTTPTimeout  = 10 * time.Second
-	alertMaxRespBytes = 16 << 10
-	alertMaxTitleLen  = 160
-	alertMaxSummLen   = 500
+	alertHTTPTimeout     = 10 * time.Second
+	alertMaxIdleConns    = 256
+	alertMaxIdlePerHost  = 64
+	alertIdleConnTimeout = 90 * time.Second
+	alertMaxRespBytes    = 16 << 10
+	alertMaxTitleLen     = 160
+	alertMaxSummLen      = 500
 )
 
 var ErrAlertPermanent = errors.New("permanent alert delivery failure")
@@ -43,14 +47,41 @@ type AlertPayload struct {
 	SignedAt   time.Time      `json:"-"`
 }
 
-func defaultAlertHTTPClient() *http.Client {
+func newAlertHTTPClient(rt http.RoundTripper) *http.Client {
 	return &http.Client{
-		Transport: egress.GuardPublicTransport(nil, nil),
+		Transport: rt,
 		Timeout:   alertHTTPTimeout,
 		CheckRedirect: func(*http.Request, []*http.Request) error {
 			return http.ErrUseLastResponse
 		},
 	}
+}
+
+func newDefaultAlertHTTPClient() *http.Client {
+	var tr *http.Transport
+	if base, ok := http.DefaultTransport.(*http.Transport); ok && base != nil {
+		tr = base.Clone()
+	} else {
+		tr = &http.Transport{
+			ForceAttemptHTTP2:     true,
+			TLSHandshakeTimeout:   10 * time.Second,
+			ExpectContinueTimeout: time.Second,
+		}
+	}
+	tr.MaxIdleConns = alertMaxIdleConns
+	tr.MaxIdleConnsPerHost = alertMaxIdlePerHost
+	tr.IdleConnTimeout = alertIdleConnTimeout
+	return newAlertHTTPClient(egress.GuardPublicTransport(tr, nil))
+}
+
+var sharedAlertHTTPClient = sync.OnceValue(newDefaultAlertHTTPClient)
+
+func DefaultAlertHTTPClient() *http.Client {
+	return sharedAlertHTTPClient()
+}
+
+func defaultAlertHTTPClient() *http.Client {
+	return sharedAlertHTTPClient()
 }
 
 func truncateRunes(s string, maxRunes int) string {

@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"math/bits"
 	"regexp"
 	"strings"
 	"time"
@@ -55,24 +56,188 @@ type TrialPayloadView struct {
 }
 
 var evalSecretPatterns = []struct {
-	name string
-	re   *regexp.Regexp
+	name        string
+	replacement string
+	re          *regexp.Regexp
 }{
-	{"openai_key", regexp.MustCompile(`\bsk-(?:proj-|ant-)?[A-Za-z0-9_-]{12,}\b`)},
-	{"github_token", regexp.MustCompile(`\b(?:ghp|gho|ghu|ghs|ghr)_[A-Za-z0-9]{16,}\b`)},
-	{"aws_access_key", regexp.MustCompile(`\bAKIA[0-9A-Z]{16}\b`)},
-	{"bearer_token", regexp.MustCompile(`(?i)\bBearer\s+[A-Za-z0-9._~+/=-]{12,}`)},
-	{"opengent_auth_header", regexp.MustCompile(`(?i)X-OpenGent-Authorization\s*[:=]\s*[^\s,;"]+`)},
-	{"opengent_gateway_cookie", regexp.MustCompile(`(?i)\b(?:og_gw|og_ticket)\s*=\s*[^\s;"]+`)},
-	{"opengent_virtual_key", regexp.MustCompile(`\bogk_[A-Za-z0-9_-]{12,}\b`)},
-	{"private_key_block", regexp.MustCompile(`-----BEGIN [A-Z0-9 ]*PRIVATE KEY-----[\s\S]*?-----END [A-Z0-9 ]*PRIVATE KEY-----`)},
-	{"synthetic_secret_marker", regexp.MustCompile(`\bOPENGENT_SYNTH_SECRET_[A-Za-z0-9_-]+\b`)},
+	{"openai_key", "[REDACTED:openai_key]", regexp.MustCompile(`\bsk-(?:proj-|ant-)?[A-Za-z0-9_-]{12,}\b`)},
+	{"github_token", "[REDACTED:github_token]", regexp.MustCompile(`\b(?:ghp|gho|ghu|ghs|ghr)_[A-Za-z0-9]{16,}\b`)},
+	{"aws_access_key", "[REDACTED:aws_access_key]", regexp.MustCompile(`\bAKIA[0-9A-Z]{16}\b`)},
+	{"bearer_token", "[REDACTED:bearer_token]", regexp.MustCompile(`(?i)\bBearer\s+[A-Za-z0-9._~+/=-]{12,}`)},
+	{"opengent_auth_header", "[REDACTED:opengent_auth_header]", regexp.MustCompile(`(?i)X-OpenGent-Authorization\s*[:=]\s*[^\s,;"]+`)},
+	{"opengent_gateway_cookie", "[REDACTED:opengent_gateway_cookie]", regexp.MustCompile(`(?i)\b(?:og_gw|og_ticket)\s*=\s*[^\s;"]+`)},
+	{"opengent_virtual_key", "[REDACTED:opengent_virtual_key]", regexp.MustCompile(`\bogk_[A-Za-z0-9_-]{12,}\b`)},
+	{"private_key_block", "[REDACTED:private_key_block]", regexp.MustCompile(`-----BEGIN [A-Z0-9 ]*PRIVATE KEY-----[\s\S]*?-----END [A-Z0-9 ]*PRIVATE KEY-----`)},
+	{"synthetic_secret_marker", "[REDACTED:synthetic_secret_marker]", regexp.MustCompile(`\bOPENGENT_SYNTH_SECRET_[A-Za-z0-9_-]+\b`)},
+}
+
+const (
+	evalClsWord uint8 = 1 << iota
+	evalClsAlnum
+	evalClsUpperAlnum
+	evalClsToken
+	evalClsSpace
+)
+
+const (
+	evalTrigDash uint8 = iota + 1
+	evalTrigUnderscore
+	evalTrigUpperK
+	evalTrigB
+)
+
+var (
+	evalCharClass   [256]uint8
+	evalTriggerByte [256]uint8
+)
+
+func init() {
+	for c := range 256 {
+		b := byte(c)
+		var m uint8
+		isDigit := '0' <= b && b <= '9'
+		isLower := 'a' <= b && b <= 'z'
+		isUpper := 'A' <= b && b <= 'Z'
+		if isDigit || isLower || isUpper {
+			m |= evalClsAlnum | evalClsWord | evalClsToken
+		}
+		if isDigit || isUpper {
+			m |= evalClsUpperAlnum
+		}
+		if b == '_' {
+			m |= evalClsWord | evalClsToken
+		}
+		if b == '-' {
+			m |= evalClsToken
+		}
+		if b == ' ' || b == '\t' || b == '\n' || b == '\f' || b == '\r' {
+			m |= evalClsSpace
+		}
+		evalCharClass[c] = m
+	}
+	evalTriggerByte['-'] = evalTrigDash
+	evalTriggerByte['_'] = evalTrigUnderscore
+	evalTriggerByte['K'] = evalTrigUpperK
+	evalTriggerByte['b'] = evalTrigB
+	evalTriggerByte['B'] = evalTrigB
+}
+
+func isEvalWordByte(c byte) bool   { return evalCharClass[c]&evalClsWord != 0 }
+func isEvalAlnumByte(c byte) bool  { return evalCharClass[c]&evalClsAlnum != 0 }
+func isEvalUpperAlnum(c byte) bool { return evalCharClass[c]&evalClsUpperAlnum != 0 }
+func isEvalTokenByte(c byte) bool  { return evalCharClass[c]&evalClsToken != 0 }
+func isEvalSpaceByte(c byte) bool  { return evalCharClass[c]&evalClsSpace != 0 }
+func isEvalGHPousr(c byte) bool    { return c == 'p' || c == 'o' || c == 'u' || c == 's' || c == 'r' }
+
+func evalEqualFoldASCII(s, lo string) bool {
+	if len(s) != len(lo) {
+		return false
+	}
+	for i := range len(lo) {
+		c := s[i]
+		if 'A' <= c && c <= 'Z' {
+			c += 'a' - 'A'
+		}
+		if c != lo[i] {
+			return false
+		}
+	}
+	return true
+}
+
+func scanEvalSecretTriggers(s string) uint16 {
+	n := len(s)
+	var mask uint16
+	i := 0
+	for i+8 <= n {
+		if evalTriggerByte[s[i]]|evalTriggerByte[s[i+1]]|evalTriggerByte[s[i+2]]|evalTriggerByte[s[i+3]]|
+			evalTriggerByte[s[i+4]]|evalTriggerByte[s[i+5]]|evalTriggerByte[s[i+6]]|evalTriggerByte[s[i+7]] == 0 {
+			i += 8
+			continue
+		}
+		end := i + 8
+		for ; i < end; i++ {
+			if t := evalTriggerByte[s[i]]; t != 0 {
+				mask = checkEvalTriggerAt(s, i, t, mask)
+			}
+		}
+	}
+	for ; i < n; i++ {
+		if t := evalTriggerByte[s[i]]; t != 0 {
+			mask = checkEvalTriggerAt(s, i, t, mask)
+		}
+	}
+	return mask
+}
+
+func checkEvalTriggerAt(s string, i int, t uint8, mask uint16) uint16 {
+	n := len(s)
+	switch t {
+	case evalTrigDash:
+		if mask&(1<<0) == 0 && i >= 2 && i+12 < n && s[i-2] == 's' && s[i-1] == 'k' &&
+			(i == 2 || !isEvalWordByte(s[i-3])) && isEvalTokenByte(s[i+1]) {
+			mask |= 1 << 0
+		}
+		if mask&(1<<4) == 0 && i >= 1 && i+25 <= n && (s[i-1]|0x20) == 'x' &&
+			evalEqualFoldASCII(s[i+1:i+23], "opengent-authorization") {
+			mask |= 1 << 4
+		}
+		if mask&(1<<7) == 0 && i >= 4 && i+48 <= n &&
+			s[i-1] == '-' && s[i-2] == '-' && s[i-3] == '-' && s[i-4] == '-' &&
+			s[i+1:i+7] == "BEGIN " {
+			mask |= 1 << 7
+		}
+	case evalTrigUnderscore:
+		if mask&(1<<1) == 0 && i >= 3 && i+16 < n &&
+			s[i-3] == 'g' && s[i-2] == 'h' && isEvalGHPousr(s[i-1]) &&
+			(i == 3 || !isEvalWordByte(s[i-4])) && isEvalAlnumByte(s[i+1]) {
+			mask |= 1 << 1
+		}
+		if mask&(1<<5) == 0 && i >= 2 && (s[i-2]|0x20) == 'o' && (s[i-1]|0x20) == 'g' &&
+			(i == 2 || !isEvalWordByte(s[i-3])) {
+			if (i+5 <= n && (s[i+1]|0x20) == 'g' && (s[i+2]|0x20) == 'w') ||
+				(i+9 <= n && evalEqualFoldASCII(s[i+1:i+7], "ticket")) ||
+				(i+11 <= n && evalEqualFoldASCII(s[i+1:i+4], "tic") && s[i+4] == 0xE2 && s[i+5] == 0x84 && s[i+6] == 0xAA && evalEqualFoldASCII(s[i+7:i+9], "et")) {
+				mask |= 1 << 5
+			}
+		}
+		if mask&(1<<6) == 0 && i >= 3 && i+12 < n &&
+			s[i-3] == 'o' && s[i-2] == 'g' && s[i-1] == 'k' &&
+			(i == 3 || !isEvalWordByte(s[i-4])) && isEvalTokenByte(s[i+1]) {
+			mask |= 1 << 6
+		}
+		if mask&(1<<8) == 0 && i >= 8 && i+15 <= n &&
+			s[i-8:i] == "OPENGENT" && (i == 8 || !isEvalWordByte(s[i-9])) &&
+			s[i+1:i+14] == "SYNTH_SECRET_" && isEvalTokenByte(s[i+14]) {
+			mask |= 1 << 8
+		}
+	case evalTrigUpperK:
+		if mask&(1<<2) == 0 && i >= 1 && i+18 < n &&
+			s[i-1] == 'A' && s[i+1] == 'I' && s[i+2] == 'A' &&
+			(i == 1 || !isEvalWordByte(s[i-2])) && isEvalUpperAlnum(s[i+3]) {
+			mask |= 1 << 2
+		}
+	case evalTrigB:
+		if mask&(1<<3) == 0 && i+19 <= n && (i == 0 || !isEvalWordByte(s[i-1])) &&
+			(s[i+1]|0x20) == 'e' && (s[i+2]|0x20) == 'a' && (s[i+3]|0x20) == 'r' &&
+			(s[i+4]|0x20) == 'e' && (s[i+5]|0x20) == 'r' && isEvalSpaceByte(s[i+6]) {
+			mask |= 1 << 3
+		}
+	}
+	return mask
 }
 
 func ScrubEvalPayloadSecrets(raw string) string {
+	mask := scanEvalSecretTriggers(raw)
+	if mask == 0 {
+		return raw
+	}
 	out := raw
-	for _, p := range evalSecretPatterns {
-		out = p.re.ReplaceAllString(out, "[REDACTED:"+p.name+"]")
+	for mask != 0 {
+		p := bits.TrailingZeros16(mask)
+		mask &= mask - 1
+		pat := evalSecretPatterns[p]
+		out = pat.re.ReplaceAllString(out, pat.replacement)
 	}
 	return out
 }
