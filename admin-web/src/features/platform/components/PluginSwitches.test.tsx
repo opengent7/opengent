@@ -22,7 +22,6 @@ const PLUGIN = {
   updated_at: "2026-10-24T08:00:00Z",
 } as unknown as PlatformPlugin;
 
-
 it("changes the tenant default after confirmation", async () => {
   const user = userEvent.setup();
   const set = vi
