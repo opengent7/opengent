@@ -413,6 +413,10 @@ if [ "$DRY_RUN" = 1 ]; then
     --build-arg 'RUNTIME_MANIFEST_SHA256=<from-seed>' --build-arg T3_V2_MIGRATIONS_KNOWN=true --build-arg CONTROLLED_ACCESS_V2_KNOWN=true)
 else
   python3 "$context_dir/scripts/verify-runtime-build-inputs.py" --export "${exports[@]}" >"$work/labels"
+  if [ -n "${RUNTIME_LABELS_FILE:-}" ]; then
+    mkdir -p "$(dirname "$RUNTIME_LABELS_FILE")"
+    cp "$work/labels" "$RUNTIME_LABELS_FILE"
+  fi
   while IFS= read -r label; do cmd+=(--build-arg "$label"); done <"$work/labels"
 fi
 if [ "$PUSH" = 1 ]; then
