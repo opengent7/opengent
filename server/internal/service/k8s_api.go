@@ -22,21 +22,23 @@ import (
 )
 
 type K8sAPIRunner struct {
-	targets         *TargetService
-	images          K8sComponentImages
-	scheduleTimeout time.Duration
-	interval        time.Duration
-	recheck         time.Duration
-	driftReconcile  time.Duration
-	deployTimeout   time.Duration
-	logger          *slog.Logger
-	now             func() time.Time
-	reconcile       func(ctx context.Context, p *k8s.Parsed, logger *slog.Logger) error
-	deployFn        func(ctx context.Context, row sqlc.ListK8sAPITargetsRow, p *k8s.Parsed) (bool, error)
+	targets            *TargetService
+	images             K8sComponentImages
+	scheduleTimeout    time.Duration
+	interval           time.Duration
+	recheck            time.Duration
+	driftReconcile     time.Duration
+	deployTimeout      time.Duration
+	logger             *slog.Logger
+	now                func() time.Time
+	reconcile          func(ctx context.Context, p *k8s.Parsed, logger *slog.Logger) error
+	deployFn           func(ctx context.Context, row sqlc.ListK8sAPITargetsRow, p *k8s.Parsed) (bool, error)
+	tunnelRegisteredFn func(ctx context.Context, row sqlc.ListK8sAPITargetsRow, p *k8s.Parsed) (bool, error)
 
 	mu       sync.Mutex
 	running  map[string]*apiCluster
 	deployed map[string]k8sDeployedState
+	clients  map[string]k8sCachedClient
 }
 
 type K8sComponentImages struct {
@@ -55,6 +57,11 @@ type k8sDeployedState struct {
 	specHash              string
 	tunnelRegistered      bool
 	deployedAt            time.Time
+}
+
+type k8sCachedClient struct {
+	credFP string
+	client client.Client
 }
 
 const (
@@ -77,12 +84,44 @@ func NewK8sAPIRunner(targets *TargetService, images K8sComponentImages, schedule
 		now:             time.Now,
 		running:         map[string]*apiCluster{},
 		deployed:        map[string]k8sDeployedState{},
+		clients:         map[string]k8sCachedClient{},
 		reconcile: func(ctx context.Context, p *k8s.Parsed, logger *slog.Logger) error {
 			return k8s.RunPlatformReconciler(ctx, p.Config, "", scheduleTimeout, logger)
 		},
 	}
 	r.deployFn = r.deployCluster
+	r.tunnelRegisteredFn = r.checkTunnelRegistered
 	return r
+}
+
+func k8sCredentialFingerprint(enc []byte) string {
+	sum := sha256.Sum256(enc)
+	return hex.EncodeToString(sum[:])
+}
+
+func (r *K8sAPIRunner) clientFor(targetID, credFP string, p *k8s.Parsed) (client.Client, error) {
+	r.mu.Lock()
+	if cached, ok := r.clients[targetID]; ok && cached.credFP == credFP && cached.client != nil {
+		r.mu.Unlock()
+		return cached.client, nil
+	}
+	r.mu.Unlock()
+
+	scheme, err := k8s.ClientScheme()
+	if err != nil {
+		return nil, fmt.Errorf("register kubernetes api types: %w", err)
+	}
+	c, err := client.New(p.Config, client.Options{Scheme: scheme})
+	if err != nil {
+		return nil, fmt.Errorf("create kubernetes client: %w", err)
+	}
+	r.mu.Lock()
+	if r.clients == nil {
+		r.clients = map[string]k8sCachedClient{}
+	}
+	r.clients[targetID] = k8sCachedClient{credFP: credFP, client: c}
+	r.mu.Unlock()
+	return c, nil
 }
 
 func (r *K8sAPIRunner) currentTime() time.Time {
@@ -192,37 +231,39 @@ func (r *K8sAPIRunner) Sync(ctx context.Context) error {
 		})
 	}
 	_ = g.Wait()
+	if err := ctx.Err(); err != nil {
+		return err
+	}
 
-	type deployTask struct {
-		row      sqlc.ListK8sAPITargetsRow
-		parsed   *k8s.Parsed
-		credFP   string
-		specHash string
+	type syncTask struct {
+		row         sqlc.ListK8sAPITargetsRow
+		parsed      *k8s.Parsed
+		credFP      string
+		specHash    string
+		needsDeploy bool
 	}
 	desired := make(map[string]bool, len(rows))
-	var toDeploy []deployTask
+	tasks := make([]syncTask, 0, len(rows))
 	deployNow := r.currentTime()
 	for i, row := range rows {
 		if parsed[i] == nil || !healthy[i] {
 			continue
 		}
 		desired[row.ID] = true
-		sum := sha256.Sum256(row.CredentialEnc)
-		reconcileFP := hex.EncodeToString(sum[:8])
-		credFP := hex.EncodeToString(sum[:])
+		credFP := k8sCredentialFingerprint(row.CredentialEnc)
+		reconcileFP := credFP[:16]
 		specHash := r.componentSpecHash(row.Name)
 		r.ensureReconciling(row.ID, reconcileFP, parsed[i])
 		r.mu.Lock()
 		need := r.needsDeployLocked(row.ID, credFP, specHash, deployNow)
 		r.mu.Unlock()
-		if need {
-			toDeploy = append(toDeploy, deployTask{
-				row:      row,
-				parsed:   parsed[i],
-				credFP:   credFP,
-				specHash: specHash,
-			})
-		}
+		tasks = append(tasks, syncTask{
+			row:         row,
+			parsed:      parsed[i],
+			credFP:      credFP,
+			specHash:    specHash,
+			needsDeploy: need,
+		})
 	}
 	r.mu.Lock()
 	for id, c := range r.running {
@@ -236,22 +277,47 @@ func (r *K8sAPIRunner) Sync(ctx context.Context) error {
 			delete(r.deployed, id)
 		}
 	}
+	for id := range r.clients {
+		if !desired[id] {
+			delete(r.clients, id)
+		}
+	}
 	r.mu.Unlock()
 
-	if len(toDeploy) > 0 {
+	if len(tasks) > 0 {
 		deployFn := r.deployFn
 		if deployFn == nil {
 			deployFn = r.deployCluster
 		}
+		checkTunnelFn := r.tunnelRegisteredFn
+		if checkTunnelFn == nil {
+			checkTunnelFn = r.checkTunnelRegistered
+		}
 		var dg errgroup.Group
 		dg.SetLimit(k8sDeployConcurrency)
-		for _, task := range toDeploy {
+		for _, task := range tasks {
 			if ctx.Err() != nil {
 				break
 			}
 			dg.Go(func() error {
 				dctx, cancel := context.WithTimeout(ctx, r.effectiveDeployTimeout())
 				defer cancel()
+				if !task.needsDeploy {
+					registered, err := checkTunnelFn(dctx, task.row, task.parsed)
+					if err != nil {
+						r.logger.WarnContext(ctx, "check tunnel registration", "target_id", task.row.ID, "error", err)
+						return nil
+					}
+					if registered {
+						return nil
+					}
+					r.mu.Lock()
+					if cur, ok := r.deployed[task.row.ID]; ok && cur.credentialFingerprint == task.credFP && cur.specHash == task.specHash {
+						cur.tunnelRegistered = false
+						r.deployed[task.row.ID] = cur
+					}
+					r.mu.Unlock()
+				}
 				registered, err := deployFn(dctx, task.row, task.parsed)
 				if err != nil {
 					r.logger.WarnContext(ctx, "deploy in-cluster components", "target_id", task.row.ID, "error", err)
@@ -273,7 +339,7 @@ func (r *K8sAPIRunner) Sync(ctx context.Context) error {
 		}
 		_ = dg.Wait()
 	}
-	return nil
+	return ctx.Err()
 }
 
 func (r *K8sAPIRunner) ensureReconciling(targetID, fingerprint string, p *k8s.Parsed) {
@@ -311,6 +377,7 @@ func (r *K8sAPIRunner) stopAll() {
 	running := r.running
 	r.running = map[string]*apiCluster{}
 	r.deployed = map[string]k8sDeployedState{}
+	r.clients = map[string]k8sCachedClient{}
 	r.mu.Unlock()
 	for _, c := range running {
 		c.cancel()
@@ -318,14 +385,18 @@ func (r *K8sAPIRunner) stopAll() {
 	}
 }
 
-func (r *K8sAPIRunner) deployCluster(ctx context.Context, row sqlc.ListK8sAPITargetsRow, p *k8s.Parsed) (bool, error) {
-	scheme, err := k8s.ClientScheme()
+func (r *K8sAPIRunner) checkTunnelRegistered(ctx context.Context, row sqlc.ListK8sAPITargetsRow, p *k8s.Parsed) (bool, error) {
+	c, err := r.clientFor(row.ID, k8sCredentialFingerprint(row.CredentialEnc), p)
 	if err != nil {
-		return false, fmt.Errorf("register kubernetes api types: %w", err)
+		return false, err
 	}
-	c, err := client.New(p.Config, client.Options{Scheme: scheme})
+	return k8s.TunnelRegistered(ctx, c)
+}
+
+func (r *K8sAPIRunner) deployCluster(ctx context.Context, row sqlc.ListK8sAPITargetsRow, p *k8s.Parsed) (bool, error) {
+	c, err := r.clientFor(row.ID, k8sCredentialFingerprint(row.CredentialEnc), p)
 	if err != nil {
-		return false, fmt.Errorf("create kubernetes client: %w", err)
+		return false, err
 	}
 	i := r.targets.install
 	spec := k8s.ComponentSpec{

@@ -61,20 +61,24 @@ func scanStructFields(v any, dest ...any) error {
 
 type sweeperFleetStore struct {
 	Store
-	candidates     []sqlc.AgentInstance
-	classesByTen   map[string][]sqlc.InstanceClass
-	policiesByTen  map[string][]sqlc.LifecyclePolicy
-	dbLatency      time.Duration
-	sqlQueries     atomic.Int64
-	getInstanceN   atomic.Int64
-	lockInstanceN  atomic.Int64
-	txCalls        atomic.Int64
-	touchCalls     atomic.Int64
-	excessCalls    atomic.Int64
-	latestSnapCall atomic.Int64
+	candidates        []sqlc.AgentInstance
+	classesByTen      map[string][]sqlc.InstanceClass
+	policiesByTen     map[string][]sqlc.LifecyclePolicy
+	dbLatency         time.Duration
+	sqlQueries        atomic.Int64
+	getInstanceN      atomic.Int64
+	lockInstanceN     atomic.Int64
+	txCalls           atomic.Int64
+	touchCalls        atomic.Int64
+	excessCalls       atomic.Int64
+	latestSnapCall    atomic.Int64
+	removeSystemCalls atomic.Int64
 
-	mu      sync.Mutex
-	touched map[string]int
+	mu               sync.Mutex
+	touched          map[string]int
+	snapshotsByInst  map[string][]sqlc.Snapshot
+	excessKeepByInst map[string]int32
+	onListSnapBatch  func(afterID string)
 }
 
 func (s *sweeperFleetStore) sleepDB(ctx context.Context) error {
@@ -141,20 +145,32 @@ func (s *sweeperFleetStore) Query(ctx context.Context, query string, args ...any
 		if t, ok := args[1].(pgtype.Text); ok && t.Valid {
 			afterID = t.String
 		}
+		if strings.Contains(query, "ListScheduledSnapshotCandidates") && s.onListSnapBatch != nil {
+			s.onListSnapBatch(afterID)
+		}
 		return &structRows[sqlc.AgentInstance]{rows: sliceCandidatesAfter(s.candidates, afterID, maxRows), idx: -1}, nil
 	case strings.Contains(query, "ListExpiredArchives"):
 		return &structRows[sqlc.AgentInstance]{idx: -1}, nil
 	case strings.Contains(query, "ListInstanceClasses"):
 		tid := args[0].(string)
-		return &structRows[sqlc.InstanceClass]{rows: s.classesByTen[tid], idx: -1}, nil
+		s.mu.Lock()
+		rows := append([]sqlc.InstanceClass(nil), s.classesByTen[tid]...)
+		s.mu.Unlock()
+		return &structRows[sqlc.InstanceClass]{rows: rows, idx: -1}, nil
 	case strings.Contains(query, "ListLifecyclePolicies"):
 		tid := args[0].(string)
-		return &structRows[sqlc.LifecyclePolicy]{rows: s.policiesByTen[tid], idx: -1}, nil
+		s.mu.Lock()
+		rows := append([]sqlc.LifecyclePolicy(nil), s.policiesByTen[tid]...)
+		s.mu.Unlock()
+		return &structRows[sqlc.LifecyclePolicy]{rows: rows, idx: -1}, nil
 	case strings.Contains(query, "ListLifecyclePolicyLayers"):
 		tid := args[0].(string)
 		pid, targetID, classID, instID := args[1].(string), args[2].(string), args[3].(string), args[4].(string)
+		s.mu.Lock()
+		policies := append([]sqlc.LifecyclePolicy(nil), s.policiesByTen[tid]...)
+		s.mu.Unlock()
 		var matched []sqlc.LifecyclePolicy
-		for _, p := range s.policiesByTen[tid] {
+		for _, p := range policies {
 			switch domain.PolicyLevel(p.Level) {
 			case domain.PolicyTenant:
 				if p.ScopeID == tid {
@@ -181,7 +197,20 @@ func (s *sweeperFleetStore) Query(ctx context.Context, query string, args ...any
 		return &structRows[sqlc.LifecyclePolicy]{rows: matched, idx: -1}, nil
 	case strings.Contains(query, "ListExcessScheduledSnapshots"):
 		s.excessCalls.Add(1)
-		return &structRows[sqlc.Snapshot]{idx: -1}, nil
+		instID := args[1].(string)
+		keep := args[2].(int32)
+		s.mu.Lock()
+		if s.excessKeepByInst == nil {
+			s.excessKeepByInst = map[string]int32{}
+		}
+		s.excessKeepByInst[instID] = keep
+		snaps := s.snapshotsByInst[instID]
+		var excess []sqlc.Snapshot
+		if int(keep) < len(snaps) {
+			excess = append([]sqlc.Snapshot(nil), snaps[keep:]...)
+		}
+		s.mu.Unlock()
+		return &structRows[sqlc.Snapshot]{rows: excess, idx: -1}, nil
 	default:
 		return nil, errors.New("unexpected query: " + query)
 	}
@@ -225,6 +254,9 @@ func (s *sweeperFleetStore) QueryRow(ctx context.Context, query string, args ...
 			*dest[0].(*pgtype.Timestamptz) = pgtype.Timestamptz{}
 			return nil
 		}}
+	case strings.Contains(query, "GetSnapshotByID"):
+		s.removeSystemCalls.Add(1)
+		return errRow{err: pgx.ErrNoRows}
 	default:
 		return errRow{err: errors.New("unexpected query row: " + query)}
 	}
@@ -487,6 +519,138 @@ func TestSweepSnapshotsPreFiltersDisabledTenants(t *testing.T) {
 		}
 		if got := st.excessCalls.Load(); got != 4 {
 			t.Fatalf("expected ListExcessScheduledSnapshots for the 4 enabled instances, got %d", got)
+		}
+	})
+
+	t.Run("mid-sweep SnapshotRetain raise re-reads live policy and deletes zero retained snapshots", func(t *testing.T) {
+		batchCandidates := make([]sqlc.AgentInstance, scheduledSnapshotBatch+1)
+		for i := range batchCandidates {
+			batchCandidates[i] = sqlc.AgentInstance{
+				ID:            fmt.Sprintf("ins_%04d", i),
+				TenantID:      "tnt_00",
+				ProjectID:     "prj_1",
+				InstanceClass: "standard",
+				DataClass:     domain.DataClassDurable,
+				State:         string(domain.StateFailed),
+				CreatedAt:     created,
+			}
+		}
+		targetInst := batchCandidates[scheduledSnapshotBatch]
+		snaps := make([]sqlc.Snapshot, 5)
+		for i := range snaps {
+			snaps[i] = sqlc.Snapshot{
+				ID:         fmt.Sprintf("snp_%02d", i),
+				TenantID:   "tnt_00",
+				InstanceID: targetInst.ID,
+			}
+		}
+		st := &sweeperFleetStore{
+			candidates: batchCandidates,
+			policiesByTen: map[string][]sqlc.LifecyclePolicy{
+				"tnt_00": {{
+					ID: "lp_snap", TenantID: "tnt_00", Level: string(domain.PolicyTenant), ScopeID: "tnt_00",
+					Settings: mustLifecycleJSON(t, domain.LifecycleSettings{
+						SnapshotIntervalHours: int64Ptr(24),
+						SnapshotRetain:        int64Ptr(1),
+					}),
+				}},
+			},
+			snapshotsByInst: map[string][]sqlc.Snapshot{
+				targetInst.ID: snaps,
+			},
+		}
+		raised := false
+		st.onListSnapBatch = func(afterID string) {
+			if afterID != "" && !raised {
+				raised = true
+				st.mu.Lock()
+				st.policiesByTen["tnt_00"] = []sqlc.LifecyclePolicy{{
+					ID: "lp_snap", TenantID: "tnt_00", Level: string(domain.PolicyTenant), ScopeID: "tnt_00",
+					Settings: mustLifecycleJSON(t, domain.LifecycleSettings{
+						SnapshotIntervalHours: int64Ptr(24),
+						SnapshotRetain:        int64Ptr(10),
+					}),
+				}}
+				st.mu.Unlock()
+			}
+		}
+		snapSvc := &SnapshotService{store: st}
+		svc := NewSnapshotScheduleService(st, nil, snapSvc, audit.NewRecorder(clock.Real{}), slog.New(slog.DiscardHandler))
+		if err := svc.SweepSnapshots(t.Context(), now); err != nil {
+			t.Fatalf("SweepSnapshots: %v", err)
+		}
+		if !raised {
+			t.Fatalf("expected second batch to trigger mid-sweep policy raise")
+		}
+		st.mu.Lock()
+		gotKeep := st.excessKeepByInst[targetInst.ID]
+		st.mu.Unlock()
+		if gotKeep != 10 {
+			t.Fatalf("expected live SnapshotRetain=10 for %s after mid-sweep raise, got Keep=%d", targetInst.ID, gotKeep)
+		}
+		if got := st.removeSystemCalls.Load(); got != 0 {
+			t.Fatalf("expected zero snapshots deleted after mid-sweep SnapshotRetain raise 1->10, got %d RemoveSystem calls", got)
+		}
+	})
+
+	t.Run("mid-sweep schedule disable re-reads live policy and deletes zero snapshots", func(t *testing.T) {
+		batchCandidates := make([]sqlc.AgentInstance, scheduledSnapshotBatch+1)
+		for i := range batchCandidates {
+			batchCandidates[i] = sqlc.AgentInstance{
+				ID:            fmt.Sprintf("ins_%04d", i),
+				TenantID:      "tnt_00",
+				ProjectID:     "prj_1",
+				InstanceClass: "standard",
+				DataClass:     domain.DataClassDurable,
+				State:         string(domain.StateFailed),
+				CreatedAt:     created,
+			}
+		}
+		targetInst := batchCandidates[scheduledSnapshotBatch]
+		st := &sweeperFleetStore{
+			candidates: batchCandidates,
+			policiesByTen: map[string][]sqlc.LifecyclePolicy{
+				"tnt_00": {{
+					ID: "lp_snap", TenantID: "tnt_00", Level: string(domain.PolicyTenant), ScopeID: "tnt_00",
+					Settings: mustLifecycleJSON(t, domain.LifecycleSettings{
+						SnapshotIntervalHours: int64Ptr(24),
+						SnapshotRetain:        int64Ptr(1),
+					}),
+				}},
+			},
+			snapshotsByInst: map[string][]sqlc.Snapshot{
+				targetInst.ID: {
+					{ID: "snp_00", TenantID: "tnt_00", InstanceID: targetInst.ID},
+					{ID: "snp_01", TenantID: "tnt_00", InstanceID: targetInst.ID},
+				},
+			},
+		}
+		st.onListSnapBatch = func(afterID string) {
+			if afterID != "" {
+				st.mu.Lock()
+				st.policiesByTen["tnt_00"] = []sqlc.LifecyclePolicy{{
+					ID: "lp_snap", TenantID: "tnt_00", Level: string(domain.PolicyTenant), ScopeID: "tnt_00",
+					Settings: mustLifecycleJSON(t, domain.LifecycleSettings{
+						SnapshotIntervalHours: int64Ptr(0),
+						SnapshotRetain:        int64Ptr(1),
+					}),
+				}}
+				st.mu.Unlock()
+			}
+		}
+		snapSvc := &SnapshotService{store: st}
+		svc := NewSnapshotScheduleService(st, nil, snapSvc, audit.NewRecorder(clock.Real{}), slog.New(slog.DiscardHandler))
+		if err := svc.SweepSnapshots(t.Context(), now); err != nil {
+			t.Fatalf("SweepSnapshots: %v", err)
+		}
+		if got := st.removeSystemCalls.Load(); got != 0 {
+			t.Fatalf("expected zero snapshots deleted after mid-sweep schedule disable, got %d RemoveSystem calls", got)
+		}
+		st.mu.Lock()
+		_, queriedExcess := st.excessKeepByInst[targetInst.ID]
+		st.mu.Unlock()
+		if queriedExcess {
+			t.Fatalf("disabled instance %s must not query ListExcessScheduledSnapshots", targetInst.ID)
 		}
 	})
 }

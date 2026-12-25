@@ -58,27 +58,28 @@ type lineRule struct {
 }
 
 var (
-	litIgnore    = []byte("ignore")
-	litDisregard = []byte("disregard")
-	litReveal    = []byte("reveal")
-	litSystemEnd = []byte("system>")
-	litSysTag    = []byte("<<sys>>")
-	litImStart   = []byte("<|im_start|>")
-	litDevTCP    = []byte("/dev/tcp/")
-	litDashE     = []byte("-e")
-	litNC        = []byte("nc")
-	litDashI     = []byte("-i")
-	litBash      = []byte("bash")
-	litCurl      = []byte("curl")
-	litWget      = []byte("wget")
-	litBase64    = []byte("base64")
-	litAtob      = []byte("atob")
-	litEval      = []byte("eval")
-	litHomeSSH   = []byte("~/.ssh")
-	litEtcShadow = []byte("/etc/shadow")
-	litAWSCreds  = []byte(".aws/credentials")
-	litNetrc     = []byte(".netrc")
-	litEnv       = []byte("env")
+	litIgnore     = []byte("ignore")
+	litDisregard  = []byte("disregard")
+	litReveal     = []byte("reveal")
+	litSystemEnd  = []byte("system>")
+	litSysTag     = []byte("<<sys>>")
+	litImStart    = []byte("<|im_start|>")
+	litDevTCP     = []byte("/dev/tcp/")
+	litDashE      = []byte("-e")
+	litNC         = []byte("nc")
+	litDashI      = []byte("-i")
+	litBash       = []byte("bash")
+	litCurl       = []byte("curl")
+	litWget       = []byte("wget")
+	litBase64     = []byte("base64")
+	litAtob       = []byte("atob")
+	litEval       = []byte("eval")
+	litTildeSlash = []byte("~/")
+	litSSH        = []byte("ssh")
+	litEtcShadow  = []byte("/etc/shadow")
+	litAWSCreds   = []byte(".aws/credentials")
+	litNetrc      = []byte(".netrc")
+	litEnv        = []byte("env")
 )
 
 var rules = []lineRule{
@@ -204,7 +205,7 @@ var rules = []lineRule{
 		message:         "Potential host credential file read or environment exfiltration detected",
 		caseInsensitive: true,
 		prefilter: func(_ string, lower []byte) bool {
-			return bytes.Contains(lower, litHomeSSH) ||
+			return (bytes.Contains(lower, litTildeSlash) && bytes.Contains(lower, litSSH)) ||
 				bytes.Contains(lower, litEtcShadow) ||
 				bytes.Contains(lower, litAWSCreds) ||
 				bytes.Contains(lower, litNetrc) ||

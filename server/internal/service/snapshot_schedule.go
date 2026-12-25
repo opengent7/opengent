@@ -132,12 +132,7 @@ func (s *SnapshotScheduleService) checkWithCache(ctx context.Context, inst sqlc.
 		if err != nil {
 			return err
 		}
-		var policy domain.Lifecycle
-		if cache != nil {
-			policy, err = cache.forInstance(ctx, cur)
-		} else {
-			policy, err = instanceLifecycle(ctx, q, cur)
-		}
+		policy, err := instanceLifecycle(ctx, q, cur)
 		if err != nil {
 			return err
 		}

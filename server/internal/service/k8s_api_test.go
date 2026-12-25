@@ -3,9 +3,12 @@ package service
 import (
 	"context"
 	"encoding/json"
+	"encoding/pem"
 	"errors"
 	"fmt"
 	"log/slog"
+	"net/http"
+	"net/http/httptest"
 	"runtime"
 	"strings"
 	"sync"
@@ -16,7 +19,14 @@ import (
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgconn"
 	"github.com/jackc/pgx/v5/pgtype"
+	appsv1 "k8s.io/api/apps/v1"
+	corev1 "k8s.io/api/core/v1"
+	apierrors "k8s.io/apimachinery/pkg/api/errors"
+	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
+	"k8s.io/apimachinery/pkg/runtime/schema"
 
+	"github.com/opengent7/opengent/server/internal/audit"
+	"github.com/opengent7/opengent/server/internal/pkg/clock"
 	"github.com/opengent7/opengent/server/internal/provider/k8s"
 	"github.com/opengent7/opengent/server/internal/secret"
 	"github.com/opengent7/opengent/server/internal/store"
@@ -51,8 +61,10 @@ func (r *k8sAPITargetRows) Scan(dest ...any) error {
 
 type fakeK8sTargetStore struct {
 	Store
-	mu   sync.Mutex
-	rows []sqlc.ListK8sAPITargetsRow
+	mu          sync.Mutex
+	rows        []sqlc.ListK8sAPITargetsRow
+	onListRows  func()
+	tokensAdded atomic.Int64
 }
 
 func (s *fakeK8sTargetStore) Queries() *sqlc.Queries { return sqlc.New(s) }
@@ -62,10 +74,18 @@ func (s *fakeK8sTargetStore) WithScope(_ context.Context, _ store.Scope, fn func
 }
 
 func (s *fakeK8sTargetStore) Exec(_ context.Context, query string, _ ...any) (pgconn.CommandTag, error) {
+	if strings.Contains(query, "InsertAuditLog") || strings.Contains(query, "UpdateTargetK8sCredentialCheck") {
+		return pgconn.NewCommandTag("OK"), nil
+	}
 	return pgconn.CommandTag{}, errors.New("unexpected exec: " + query)
 }
 
-func (s *fakeK8sTargetStore) QueryRow(_ context.Context, query string, _ ...any) pgx.Row {
+func (s *fakeK8sTargetStore) QueryRow(_ context.Context, query string, args ...any) pgx.Row {
+	if strings.Contains(query, "CreateRegistrationToken") {
+		s.tokensAdded.Add(1)
+		tok := sqlc.RegistrationToken{ID: args[0].(string), TenantID: args[1].(string), TargetID: args[2].(string)}
+		return funcRow{scan: func(dest ...any) error { return scanStructFields(tok, dest...) }}
+	}
 	return errRow{err: errors.New("unexpected query row: " + query)}
 }
 
@@ -73,7 +93,11 @@ func (s *fakeK8sTargetStore) Query(_ context.Context, query string, _ ...any) (p
 	if strings.Contains(query, "ListK8sAPITargets") {
 		s.mu.Lock()
 		cp := append([]sqlc.ListK8sAPITargetsRow(nil), s.rows...)
+		cb := s.onListRows
 		s.mu.Unlock()
+		if cb != nil {
+			cb()
+		}
 		return &k8sAPITargetRows{rows: cp, idx: -1}, nil
 	}
 	return nil, errors.New("unexpected query: " + query)
@@ -139,6 +163,9 @@ func newTestK8sRunner(t testing.TB, numClusters int, now time.Time) (*K8sAPIRunn
 		<-ctx.Done()
 		return ctx.Err()
 	}
+	r.tunnelRegisteredFn = func(_ context.Context, _ sqlc.ListK8sAPITargetsRow, _ *k8s.Parsed) (bool, error) {
+		return true, nil
+	}
 	return r, st, box
 }
 
@@ -156,10 +183,11 @@ func TestK8sAPIRunnerSyncChangeTrackingAndDriftReconcile(t *testing.T) {
 	}
 
 	var (
-		mu          sync.Mutex
-		deployCalls = map[string]int{}
-		registered  = map[string]bool{}
-		failTarget  string
+		mu               sync.Mutex
+		deployCalls      = map[string]int{}
+		tunnelCheckCalls = map[string]int{}
+		registered       = map[string]bool{}
+		failTarget       string
 	)
 	for i := range 10 {
 		registered[fmt.Sprintf("tgt_%02d", i)] = true
@@ -173,6 +201,12 @@ func TestK8sAPIRunnerSyncChangeTrackingAndDriftReconcile(t *testing.T) {
 		if failTarget == row.ID {
 			return false, errors.New("api server unavailable")
 		}
+		return registered[row.ID], nil
+	}
+	r.tunnelRegisteredFn = func(_ context.Context, row sqlc.ListK8sAPITargetsRow, _ *k8s.Parsed) (bool, error) {
+		mu.Lock()
+		defer mu.Unlock()
+		tunnelCheckCalls[row.ID]++
 		return registered[row.ID], nil
 	}
 
@@ -197,9 +231,60 @@ func TestK8sAPIRunnerSyncChangeTrackingAndDriftReconcile(t *testing.T) {
 		if deployCalls[id] != 1 {
 			t.Fatalf("tick 2: unchanged registered target %s should skip deploy, count = %d", id, deployCalls[id])
 		}
+		if tunnelCheckCalls[id] != 1 {
+			t.Fatalf("tick 2: unchanged registered target %s must still verify tunnel registration, check count = %d", id, tunnelCheckCalls[id])
+		}
 	}
 	if deployCalls["tgt_09"] != 2 {
 		t.Fatalf("tick 2: unregistered target tgt_09 must keep deploying, count = %d", deployCalls["tgt_09"])
+	}
+
+	mu.Lock()
+	registered["tgt_01"] = false
+	mu.Unlock()
+	if err := r.Sync(t.Context()); err != nil {
+		t.Fatal(err)
+	}
+	if deployCalls["tgt_01"] != 2 {
+		t.Fatalf("lost tunnel registration (true -> false) must trigger immediate redeploy on next tick: tgt_01=%d", deployCalls["tgt_01"])
+	}
+	if deployCalls["tgt_00"] != 1 {
+		t.Fatalf("other unchanged registered targets must still skip deploy: tgt_00=%d", deployCalls["tgt_00"])
+	}
+	mu.Lock()
+	registered["tgt_01"] = true
+	mu.Unlock()
+	if err := r.Sync(t.Context()); err != nil {
+		t.Fatal(err)
+	}
+	if deployCalls["tgt_01"] != 3 {
+		t.Fatalf("tgt_01 should deploy once while cached tunnelRegistered=false: count=%d", deployCalls["tgt_01"])
+	}
+	if err := r.Sync(t.Context()); err != nil {
+		t.Fatal(err)
+	}
+	if deployCalls["tgt_01"] != 3 {
+		t.Fatalf("tgt_01 should skip deploy once re-registered: count=%d", deployCalls["tgt_01"])
+	}
+	mu.Lock()
+	registered["tgt_04"] = false
+	failTarget = "tgt_04"
+	mu.Unlock()
+	if err := r.Sync(t.Context()); err != nil {
+		t.Fatal(err)
+	}
+	if deployCalls["tgt_04"] != 2 {
+		t.Fatalf("tgt_04 lost tunnel registration should attempt deploy even if deploy fails: count=%d", deployCalls["tgt_04"])
+	}
+	mu.Lock()
+	registered["tgt_04"] = true
+	failTarget = ""
+	mu.Unlock()
+	if err := r.Sync(t.Context()); err != nil {
+		t.Fatal(err)
+	}
+	if deployCalls["tgt_04"] != 3 {
+		t.Fatalf("tgt_04 must retry deploy on next tick after failed recovery: count=%d", deployCalls["tgt_04"])
 	}
 
 	mu.Lock()
@@ -208,13 +293,13 @@ func TestK8sAPIRunnerSyncChangeTrackingAndDriftReconcile(t *testing.T) {
 	if err := r.Sync(t.Context()); err != nil {
 		t.Fatal(err)
 	}
-	if deployCalls["tgt_09"] != 3 {
-		t.Fatalf("tick 3: tgt_09 deploy count = %d, want 3", deployCalls["tgt_09"])
+	if deployCalls["tgt_09"] != 8 {
+		t.Fatalf("tick 3: tgt_09 deploy count = %d, want 8", deployCalls["tgt_09"])
 	}
 	if err := r.Sync(t.Context()); err != nil {
 		t.Fatal(err)
 	}
-	if deployCalls["tgt_09"] != 3 {
+	if deployCalls["tgt_09"] != 8 {
 		t.Fatalf("tick 4: registered tgt_09 should now skip deploy, count = %d", deployCalls["tgt_09"])
 	}
 
@@ -225,7 +310,7 @@ func TestK8sAPIRunnerSyncChangeTrackingAndDriftReconcile(t *testing.T) {
 	if err := r.Sync(t.Context()); err != nil {
 		t.Fatal(err)
 	}
-	if deployCalls["tgt_02"] != 2 || deployCalls["tgt_01"] != 1 {
+	if deployCalls["tgt_02"] != 2 || deployCalls["tgt_01"] != 3 {
 		t.Fatalf("credential rotation should only redeploy tgt_02: tgt_02=%d tgt_01=%d", deployCalls["tgt_02"], deployCalls["tgt_01"])
 	}
 
@@ -257,7 +342,7 @@ func TestK8sAPIRunnerSyncChangeTrackingAndDriftReconcile(t *testing.T) {
 	if err := r.Sync(t.Context()); err != nil {
 		t.Fatal(err)
 	}
-	if deployCalls["tgt_00"] != 3 || deployCalls["tgt_01"] != 3 {
+	if deployCalls["tgt_00"] != 3 || deployCalls["tgt_01"] != 5 {
 		t.Fatalf("drift reconcile should redeploy after interval: tgt_00=%d tgt_01=%d", deployCalls["tgt_00"], deployCalls["tgt_01"])
 	}
 
@@ -326,6 +411,324 @@ func TestK8sAPIRunnerStalledClusterDoesNotBlockReconcileOrHealthyDeploys(t *test
 		time.Sleep(10 * time.Millisecond)
 	}
 	t.Fatalf("goroutine leak after K8sAPIRunner.stopAll: before=%d after=%d", before, runtime.NumGoroutine())
+}
+
+func TestK8sAPIRunnerDetectsLostTunnelRegistrationWithCachedClient(t *testing.T) {
+	var (
+		identityExists   atomic.Bool
+		discoveryCalls   atomic.Int64
+		identityGetCalls atomic.Int64
+		patchCalls       atomic.Int64
+	)
+	identityExists.Store(true)
+
+	srv := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, req *http.Request) {
+		w.Header().Set("Content-Type", "application/json")
+		switch {
+		case req.Method == http.MethodGet && req.URL.Path == "/api":
+			discoveryCalls.Add(1)
+			_ = json.NewEncoder(w).Encode(&metav1.APIVersions{Versions: []string{"v1"}})
+		case req.Method == http.MethodGet && req.URL.Path == "/api/v1":
+			discoveryCalls.Add(1)
+			_ = json.NewEncoder(w).Encode(&metav1.APIResourceList{
+				GroupVersion: "v1",
+				APIResources: []metav1.APIResource{
+					{Name: "secrets", Namespaced: true, Kind: "Secret", Verbs: []string{"get", "patch"}},
+					{Name: "services", Namespaced: true, Kind: "Service", Verbs: []string{"get", "patch"}},
+				},
+			})
+		case req.Method == http.MethodGet && req.URL.Path == "/apis":
+			discoveryCalls.Add(1)
+			_ = json.NewEncoder(w).Encode(&metav1.APIGroupList{
+				Groups: []metav1.APIGroup{{
+					Name:             "apps",
+					Versions:         []metav1.GroupVersionForDiscovery{{GroupVersion: "apps/v1", Version: "v1"}},
+					PreferredVersion: metav1.GroupVersionForDiscovery{GroupVersion: "apps/v1", Version: "v1"},
+				}},
+			})
+		case req.Method == http.MethodGet && req.URL.Path == "/apis/apps/v1":
+			discoveryCalls.Add(1)
+			_ = json.NewEncoder(w).Encode(&metav1.APIResourceList{
+				GroupVersion: "apps/v1",
+				APIResources: []metav1.APIResource{
+					{Name: "deployments", Namespaced: true, Kind: "Deployment", Verbs: []string{"get", "patch"}},
+					{Name: "daemonsets", Namespaced: true, Kind: "DaemonSet", Verbs: []string{"get", "patch"}},
+				},
+			})
+		case req.Method == http.MethodGet && req.URL.Path == "/api/v1/namespaces/"+k8s.SystemNamespace+"/secrets/"+k8s.TunnelIdentity:
+			identityGetCalls.Add(1)
+			if identityExists.Load() {
+				_ = json.NewEncoder(w).Encode(&corev1.Secret{
+					TypeMeta:   metav1.TypeMeta{APIVersion: "v1", Kind: "Secret"},
+					ObjectMeta: metav1.ObjectMeta{Name: k8s.TunnelIdentity, Namespace: k8s.SystemNamespace},
+				})
+				return
+			}
+			w.WriteHeader(http.StatusNotFound)
+			_ = json.NewEncoder(w).Encode(&apierrors.NewNotFound(schema.GroupResource{Resource: "secrets"}, k8s.TunnelIdentity).ErrStatus)
+		case req.Method == http.MethodGet && req.URL.Path == "/api/v1/namespaces/"+k8s.SystemNamespace+"/secrets/"+k8s.TunnelRegistration:
+			w.WriteHeader(http.StatusNotFound)
+			_ = json.NewEncoder(w).Encode(&apierrors.NewNotFound(schema.GroupResource{Resource: "secrets"}, k8s.TunnelRegistration).ErrStatus)
+		case req.Method == http.MethodPatch && strings.HasPrefix(req.URL.Path, "/api/v1/namespaces/"+k8s.SystemNamespace+"/secrets/"):
+			patchCalls.Add(1)
+			_ = json.NewEncoder(w).Encode(&corev1.Secret{
+				TypeMeta:   metav1.TypeMeta{APIVersion: "v1", Kind: "Secret"},
+				ObjectMeta: metav1.ObjectMeta{Name: k8s.TunnelRegistration, Namespace: k8s.SystemNamespace},
+			})
+		case req.Method == http.MethodPatch && strings.HasPrefix(req.URL.Path, "/api/v1/namespaces/"+k8s.SystemNamespace+"/services/"):
+			patchCalls.Add(1)
+			_ = json.NewEncoder(w).Encode(&corev1.Service{
+				TypeMeta:   metav1.TypeMeta{APIVersion: "v1", Kind: "Service"},
+				ObjectMeta: metav1.ObjectMeta{Name: k8s.EgressService, Namespace: k8s.SystemNamespace},
+			})
+		case req.Method == http.MethodPatch && strings.HasPrefix(req.URL.Path, "/apis/apps/v1/namespaces/"+k8s.SystemNamespace+"/daemonsets/"):
+			patchCalls.Add(1)
+			_ = json.NewEncoder(w).Encode(&appsv1.DaemonSet{
+				TypeMeta:   metav1.TypeMeta{APIVersion: "apps/v1", Kind: "DaemonSet"},
+				ObjectMeta: metav1.ObjectMeta{Name: k8s.EgressProxyApp, Namespace: k8s.SystemNamespace},
+			})
+		case req.Method == http.MethodPatch && strings.HasPrefix(req.URL.Path, "/apis/apps/v1/namespaces/"+k8s.SystemNamespace+"/deployments/"):
+			patchCalls.Add(1)
+			_ = json.NewEncoder(w).Encode(&appsv1.Deployment{
+				TypeMeta:   metav1.TypeMeta{APIVersion: "apps/v1", Kind: "Deployment"},
+				ObjectMeta: metav1.ObjectMeta{Name: k8s.TunnelDeployment, Namespace: k8s.SystemNamespace},
+			})
+		default:
+			http.NotFound(w, req)
+		}
+	}))
+	defer srv.Close()
+
+	now := time.Date(2026, 12, 25, 12, 0, 0, 0, time.UTC)
+	box, err := secret.New(make([]byte, 32))
+	if err != nil {
+		t.Fatal(err)
+	}
+	caPEM := string(pem.EncodeToMemory(&pem.Block{Type: "CERTIFICATE", Bytes: srv.Certificate().Raw}))
+	credRaw, err := json.Marshal(K8sCredentialInput{
+		Kind:      "token",
+		APIServer: srv.URL,
+		CAPEM:     caPEM,
+		Token:     "tok-live",
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	enc, err := box.Seal(credRaw, k8sCredentialPurpose("tnt_00", "tgt_00"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	st := &fakeK8sTargetStore{
+		rows: []sqlc.ListK8sAPITargetsRow{{
+			ID:            "tgt_00",
+			TenantID:      "tnt_00",
+			Name:          "cluster-live",
+			CredentialEnc: enc,
+			CheckedAt:     pgtype.Timestamptz{Time: now, Valid: true},
+			Healthy:       true,
+		}},
+	}
+	targets := &TargetService{
+		store: st,
+		box:   box,
+		audit: audit.NewRecorder(clock.Real{}),
+		clock: clock.Real{},
+		install: InstallInfo{
+			EnrollAddr:      "enroll.example.com:443",
+			HubAddr:         "hub.example.com:443",
+			ServerName:      "opengent.example.com",
+			CAFingerprint:   "sha256:test",
+			RegistrationTTL: time.Hour,
+		},
+	}
+	r := NewK8sAPIRunner(targets, K8sComponentImages{
+		Operator: "ghcr.io/opengent/operator:v1",
+		Egress:   "ghcr.io/opengent/egress:v1",
+	}, 2*time.Minute, slog.New(slog.DiscardHandler))
+	defer r.stopAll()
+	curTime := now
+	r.now = func() time.Time { return curTime }
+	r.reconcile = func(ctx context.Context, _ *k8s.Parsed, _ *slog.Logger) error {
+		<-ctx.Done()
+		return ctx.Err()
+	}
+
+	if err := r.Sync(t.Context()); err != nil {
+		t.Fatalf("tick 1 Sync: %v", err)
+	}
+	if got := patchCalls.Load(); got != 3 {
+		t.Fatalf("tick 1: expected 3 SSA patches, got %d", got)
+	}
+	discAfterTick1 := discoveryCalls.Load()
+	getsAfterTick1 := identityGetCalls.Load()
+
+	curTime = now.Add(30 * time.Second)
+	if err := r.Sync(t.Context()); err != nil {
+		t.Fatalf("tick 2 Sync: %v", err)
+	}
+	if discoveryCalls.Load() != discAfterTick1 {
+		t.Fatalf("tick 2: expected 0 discovery calls with cached client, delta=%d", discoveryCalls.Load()-discAfterTick1)
+	}
+	if patchCalls.Load() != 3 {
+		t.Fatalf("tick 2: expected 0 SSA patches while tunnel remains registered, got total=%d", patchCalls.Load())
+	}
+	if identityGetCalls.Load() != getsAfterTick1+1 {
+		t.Fatalf("tick 2: expected 1 lightweight TunnelIdentity GET, delta=%d", identityGetCalls.Load()-getsAfterTick1)
+	}
+
+	identityExists.Store(false)
+	curTime = now.Add(60 * time.Second)
+	if err := r.Sync(t.Context()); err != nil {
+		t.Fatalf("tick 3 Sync: %v", err)
+	}
+	if got := st.tokensAdded.Load(); got != 1 {
+		t.Fatalf("tick 3: expected 1 registration token issued on true->false loss, got %d", got)
+	}
+	if got := patchCalls.Load(); got != 7 {
+		t.Fatalf("tick 3: expected 4 additional SSA patches (token secret + 3 components), got total=%d", got)
+	}
+	if discoveryCalls.Load() != discAfterTick1 {
+		t.Fatalf("tick 3: expected 0 extra discovery calls with cached client, delta=%d", discoveryCalls.Load()-discAfterTick1)
+	}
+	r.mu.Lock()
+	state := r.deployed["tgt_00"]
+	r.mu.Unlock()
+	if state.tunnelRegistered {
+		t.Fatalf("tick 3: expected deployed state tunnelRegistered=false after identity loss")
+	}
+}
+
+func TestK8sAPIRunnerCanceledSyncPreservesActiveReconcilersAndCache(t *testing.T) {
+	now := time.Date(2026, 12, 25, 12, 0, 0, 0, time.UTC)
+
+	t.Run("context canceled before credential loop completes preserves running reconcilers and caches", func(t *testing.T) {
+		r, st, _ := newTestK8sRunner(t, 5, now)
+		defer r.stopAll()
+		r.deployFn = func(_ context.Context, _ sqlc.ListK8sAPITargetsRow, _ *k8s.Parsed) (bool, error) {
+			return true, nil
+		}
+
+		if err := r.Sync(t.Context()); err != nil {
+			t.Fatalf("initial Sync: %v", err)
+		}
+		r.mu.Lock()
+		for i := range 5 {
+			id := fmt.Sprintf("tgt_%02d", i)
+			r.clients[id] = k8sCachedClient{credFP: r.deployed[id].credentialFingerprint}
+		}
+		initialClusters := make(map[string]*apiCluster, len(r.running))
+		for id, c := range r.running {
+			initialClusters[id] = c
+		}
+		r.mu.Unlock()
+
+		syncCtx, cancel := context.WithCancel(t.Context())
+		st.mu.Lock()
+		st.onListRows = func() { cancel() }
+		st.mu.Unlock()
+
+		err := r.Sync(syncCtx)
+		if !errors.Is(err, context.Canceled) {
+			t.Fatalf("expected context.Canceled from canceled Sync, got %v", err)
+		}
+
+		r.mu.Lock()
+		defer r.mu.Unlock()
+		if len(r.running) != 5 || len(r.deployed) != 5 || len(r.clients) != 5 {
+			t.Fatalf("canceled Sync must not prune state: running=%d deployed=%d clients=%d",
+				len(r.running), len(r.deployed), len(r.clients))
+		}
+		for id, orig := range initialClusters {
+			if r.running[id] != orig {
+				t.Fatalf("reconciler %s was replaced/removed on canceled Sync", id)
+			}
+			select {
+			case <-orig.done:
+				t.Fatalf("reconciler %s was stopped on canceled Sync", id)
+			default:
+			}
+		}
+	})
+
+	t.Run("context canceled mid-recheck preserves active reconcilers and deploy cache", func(t *testing.T) {
+		var cancelOnce sync.Once
+		var cancelRecheck context.CancelFunc
+		srv := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, req *http.Request) {
+			cancelOnce.Do(func() {
+				if cancelRecheck != nil {
+					cancelRecheck()
+				}
+			})
+			<-req.Context().Done()
+			w.WriteHeader(http.StatusRequestTimeout)
+		}))
+		defer srv.Close()
+
+		box, err := secret.New(make([]byte, 32))
+		if err != nil {
+			t.Fatal(err)
+		}
+		caPEM := string(pem.EncodeToMemory(&pem.Block{Type: "CERTIFICATE", Bytes: srv.Certificate().Raw}))
+		rows := make([]sqlc.ListK8sAPITargetsRow, 3)
+		for i := range rows {
+			tid := "tnt_00"
+			id := fmt.Sprintf("tgt_%02d", i)
+			raw, err := json.Marshal(K8sCredentialInput{
+				Kind: "token", APIServer: srv.URL, CAPEM: caPEM, Token: fmt.Sprintf("tok-%d", i),
+			})
+			if err != nil {
+				t.Fatal(err)
+			}
+			enc, err := box.Seal(raw, k8sCredentialPurpose(tid, id))
+			if err != nil {
+				t.Fatal(err)
+			}
+			rows[i] = sqlc.ListK8sAPITargetsRow{
+				ID: id, TenantID: tid, Name: fmt.Sprintf("cluster-%d", i),
+				CredentialEnc: enc, CheckedAt: pgtype.Timestamptz{Time: now, Valid: true}, Healthy: true,
+			}
+		}
+		st := &fakeK8sTargetStore{rows: rows}
+		targets := &TargetService{store: st, box: box, clock: clock.Real{}}
+		r := NewK8sAPIRunner(targets, K8sComponentImages{Operator: "op:v1", Egress: "eg:v1"}, time.Minute, slog.New(slog.DiscardHandler))
+		defer r.stopAll()
+		curTime := now
+		r.now = func() time.Time { return curTime }
+		r.reconcile = func(ctx context.Context, _ *k8s.Parsed, _ *slog.Logger) error {
+			<-ctx.Done()
+			return ctx.Err()
+		}
+		r.deployFn = func(_ context.Context, _ sqlc.ListK8sAPITargetsRow, _ *k8s.Parsed) (bool, error) {
+			return true, nil
+		}
+		r.tunnelRegisteredFn = func(_ context.Context, _ sqlc.ListK8sAPITargetsRow, _ *k8s.Parsed) (bool, error) {
+			return true, nil
+		}
+
+		if err := r.Sync(t.Context()); err != nil {
+			t.Fatalf("initial Sync: %v", err)
+		}
+		curTime = now.Add(r.recheck + time.Second)
+		syncCtx, cancel := context.WithCancel(t.Context())
+		cancelRecheck = cancel
+		err = r.Sync(syncCtx)
+		if !errors.Is(err, context.Canceled) {
+			t.Fatalf("expected context.Canceled during mid-recheck cancel, got %v", err)
+		}
+		r.mu.Lock()
+		defer r.mu.Unlock()
+		if len(r.running) != 3 || len(r.deployed) != 3 {
+			t.Fatalf("mid-recheck cancel must preserve all reconcilers and deploy cache: running=%d deployed=%d",
+				len(r.running), len(r.deployed))
+		}
+		for id, c := range r.running {
+			select {
+			case <-c.done:
+				t.Fatalf("reconciler %s was stopped on mid-recheck cancel", id)
+			default:
+			}
+		}
+	})
 }
 
 func BenchmarkK8sAPIRunnerSync(b *testing.B) {
