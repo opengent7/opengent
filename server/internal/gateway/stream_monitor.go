@@ -35,6 +35,7 @@ type monitoredStream struct {
 	cancel    context.CancelCauseFunc
 	route     Route
 	nextCheck time.Time
+	deadline  time.Time
 	inFlight  bool
 	removed   bool
 }
@@ -152,6 +153,7 @@ func (m *streamMonitor) onTick(gen uint64) {
 
 	var (
 		due      []dueStream
+		expired  []*monitoredStream
 		earliest time.Time
 	)
 	for entry := range m.entries {
@@ -161,14 +163,34 @@ func (m *streamMonitor) onTick(gen uint64) {
 			continue
 		}
 		if entry.inFlight {
+			if !now.Before(entry.deadline) {
+				entry.removed = true
+				delete(m.entries, entry)
+				expired = append(expired, entry)
+				continue
+			}
+			if earliest.IsZero() || entry.deadline.Before(earliest) {
+				earliest = entry.deadline
+			}
 			continue
 		}
 		if !now.Before(entry.nextCheck) {
+			deadline := entry.nextCheck.Add(routeRecheckTimeout)
+			if !now.Before(deadline) {
+				entry.removed = true
+				delete(m.entries, entry)
+				expired = append(expired, entry)
+				continue
+			}
 			entry.inFlight = true
+			entry.deadline = deadline
 			due = append(due, dueStream{
 				entry:    entry,
-				deadline: entry.nextCheck.Add(routeRecheckTimeout),
+				deadline: deadline,
 			})
+			if earliest.IsZero() || deadline.Before(earliest) {
+				earliest = deadline
+			}
 			continue
 		}
 		if earliest.IsZero() || entry.nextCheck.Before(earliest) {
@@ -183,6 +205,10 @@ func (m *streamMonitor) onTick(gen uint64) {
 		m.ensureScheduledLocked(now, target)
 	}
 	m.mu.Unlock()
+
+	for _, entry := range expired {
+		m.revokeEntry(entry, context.DeadlineExceeded)
+	}
 
 	if len(due) == 0 {
 		return
@@ -206,6 +232,17 @@ func (m *streamMonitor) onTick(gen uint64) {
 		go runWorker()
 	}
 	runWorker()
+}
+
+func (m *streamMonitor) revokeEntry(entry *monitoredStream, err error) {
+	ctx := entry.ctx()
+	if ctx.Err() != nil {
+		return
+	}
+	if m.logger != nil {
+		m.logger.WarnContext(ctx, m.logMsg, "instance_id", entry.route.InstanceID, "user_id", entry.route.UserID, "code", errs.From(err).Code)
+	}
+	entry.cancel(&streamRevokedError{err: err})
 }
 
 func (m *streamMonitor) recheckEntry(entry *monitoredStream, deadline time.Time) {
@@ -235,13 +272,10 @@ func (m *streamMonitor) recheckEntry(entry *monitoredStream, deadline time.Time)
 		delete(m.entries, entry)
 		m.stopTimerIfEmptyLocked()
 		m.mu.Unlock()
-		if removed || ctx.Err() != nil {
+		if removed {
 			return
 		}
-		if m.logger != nil {
-			m.logger.WarnContext(ctx, m.logMsg, "instance_id", entry.route.InstanceID, "user_id", entry.route.UserID, "code", errs.From(err).Code)
-		}
-		entry.cancel(&streamRevokedError{err: err})
+		m.revokeEntry(entry, err)
 		return
 	}
 	now := time.Now()
@@ -249,6 +283,7 @@ func (m *streamMonitor) recheckEntry(entry *monitoredStream, deadline time.Time)
 	stillActive := !entry.removed && ctx.Err() == nil
 	if stillActive {
 		entry.inFlight = false
+		entry.deadline = time.Time{}
 		entry.nextCheck = now.Add(m.interval)
 		m.ensureScheduledLocked(now, entry.nextCheck)
 	} else if !entry.removed {

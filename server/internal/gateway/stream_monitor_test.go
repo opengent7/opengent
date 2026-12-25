@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"sync"
+	"sync/atomic"
 	"testing"
 	"testing/synctest"
 	"time"
@@ -14,7 +15,7 @@ type slowStreamMonitorAuthorizer struct {
 	mu              sync.Mutex
 	delay           time.Duration
 	hangUntilDone   bool
-	ignoreTimeout   bool
+	blockUntil      <-chan struct{}
 	reauthCalls     int
 	inFlight        int
 	peakConcurrency int
@@ -45,7 +46,7 @@ func (a *slowStreamMonitorAuthorizer) ReauthorizeSession(ctx context.Context, us
 	}
 	delay := a.delay
 	hangUntilDone := a.hangUntilDone
-	ignoreTimeout := a.ignoreTimeout
+	blockUntil := a.blockUntil
 	a.mu.Unlock()
 
 	defer func() {
@@ -54,20 +55,18 @@ func (a *slowStreamMonitorAuthorizer) ReauthorizeSession(ctx context.Context, us
 		a.mu.Unlock()
 	}()
 
-	if hangUntilDone {
+	if blockUntil != nil {
+		<-blockUntil
+	} else if hangUntilDone {
 		<-ctx.Done()
-		if !ignoreTimeout {
-			return Route{}, ctx.Err()
-		}
+		return Route{}, ctx.Err()
 	} else if delay > 0 {
 		timer := time.NewTimer(delay)
 		defer timer.Stop()
 		select {
 		case <-timer.C:
 		case <-ctx.Done():
-			if !ignoreTimeout {
-				return Route{}, ctx.Err()
-			}
+			return Route{}, ctx.Err()
 		}
 	}
 
@@ -78,6 +77,12 @@ func (a *slowStreamMonitorAuthorizer) stats() (calls, peak int) {
 	a.mu.Lock()
 	defer a.mu.Unlock()
 	return a.reauthCalls, a.peakConcurrency
+}
+
+func (a *slowStreamMonitorAuthorizer) inFlightCount() int {
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	return a.inFlight
 }
 
 func TestStreamMonitorBacklogDeadlineFailClosed(t *testing.T) {
@@ -207,34 +212,106 @@ func TestStreamMonitorBacklogDeadlineFailClosed(t *testing.T) {
 	})
 
 	t.Run("authorizer_ignoring_timeout_still_fails_closed", func(t *testing.T) {
-		synctest.Test(t, func(t *testing.T) {
-			const interval = 10 * time.Second
-			authz := &slowStreamMonitorAuthorizer{
-				delay:         routeRecheckTimeout + time.Second,
-				ignoreTimeout: true,
-			}
-			m := &streamMonitor{
-				interval:   interval,
-				authorizer: authz,
-				logMsg:     "closing unauthorized instance stream",
-			}
-			ctx, cancel := context.WithCancelCause(t.Context())
-			defer cancel(nil)
-			unreg := m.register(ctx, cancel, Route{InstanceID: "ins_1", UserID: "usr_1", SessionID: "ses_1"})
-			defer unreg()
-			synctest.Wait()
+		for _, tc := range []struct {
+			name string
+			n    int
+		}{
+			{name: "single_stream", n: 1},
+			{name: "backlog_exceeds_workers", n: 40},
+		} {
+			t.Run(tc.name, func(t *testing.T) {
+				synctest.Test(t, func(t *testing.T) {
+					const interval = 10 * time.Second
+					release := make(chan struct{})
+					var releaseOnce sync.Once
+					unblock := func() { releaseOnce.Do(func() { close(release) }) }
 
-			time.Sleep(interval + routeRecheckTimeout)
-			synctest.Wait()
+					var onSuccessCalls atomic.Int64
+					authz := &slowStreamMonitorAuthorizer{blockUntil: release}
+					m := &streamMonitor{
+						interval:   interval,
+						authorizer: authz,
+						logMsg:     "closing unauthorized instance stream",
+						onSuccess: func(Route) {
+							onSuccessCalls.Add(1)
+						},
+					}
 
-			if ctx.Err() == nil {
-				t.Fatal("stream stayed alive when authorizer ignored context deadline")
-			}
-			var revoked *streamRevokedError
-			if !errors.As(context.Cause(ctx), &revoked) || !errors.Is(revoked.err, context.DeadlineExceeded) {
-				t.Fatalf("cause = %v, want streamRevokedError(DeadlineExceeded)", context.Cause(ctx))
-			}
-		})
+					ctxs := make([]context.Context, tc.n)
+					unregs := make([]func(), tc.n)
+					cancels := make([]context.CancelCauseFunc, tc.n)
+					for i := range tc.n {
+						ctxs[i], cancels[i] = context.WithCancelCause(t.Context())
+						route := Route{
+							InstanceID: fmt.Sprintf("ins_%026d", i),
+							UserID:     "usr_1",
+							SessionID:  fmt.Sprintf("ses_%d", i),
+						}
+						unregs[i] = m.register(ctxs[i], cancels[i], route)
+					}
+					defer func() {
+						for i := range tc.n {
+							unregs[i]()
+							cancels[i](nil)
+						}
+						unblock()
+						synctest.Wait()
+					}()
+					synctest.Wait()
+
+					// Advance to interval + routeRecheckTimeout while the authorizer remains
+					// completely blocked on release (ignoring ctx.Done()).
+					time.Sleep(interval + routeRecheckTimeout)
+					synctest.Wait()
+
+					wantWorkers := min(tc.n, streamMonitorMaxWorkers)
+					calls, peak := authz.stats()
+					if peak != wantWorkers {
+						t.Fatalf("peakConcurrency = %d, want %d", peak, wantWorkers)
+					}
+					if calls != wantWorkers {
+						t.Fatalf("reauthCalls = %d, want %d", calls, wantWorkers)
+					}
+					if active := authz.inFlightCount(); active != wantWorkers {
+						t.Fatalf("inFlight = %d, want %d (workers should still be blocked in authorizer)", active, wantWorkers)
+					}
+
+					for i, ctx := range ctxs {
+						if ctx.Err() == nil {
+							t.Fatalf("stream #%d stayed alive past deadline while authorizer ignored ctx.Done()", i)
+						}
+						var revoked *streamRevokedError
+						if !errors.As(context.Cause(ctx), &revoked) || !errors.Is(revoked.err, context.DeadlineExceeded) {
+							t.Fatalf("stream #%d cause = %v, want streamRevokedError(DeadlineExceeded)", i, context.Cause(ctx))
+						}
+					}
+
+					m.mu.Lock()
+					entries := len(m.entries)
+					scheduled := m.scheduled
+					timer := m.timer
+					m.mu.Unlock()
+					if entries != 0 || scheduled || timer != nil {
+						t.Fatalf("monitor not clean after deadline cancel: entries=%d scheduled=%v timer=%v", entries, scheduled, timer)
+					}
+
+					// Unblock the misbehaving authorizer and verify all blocked workers drain cleanly
+					// without calling ReauthorizeSession on queued streams or invoking onSuccess.
+					unblock()
+					synctest.Wait()
+
+					if active := authz.inFlightCount(); active != 0 {
+						t.Fatalf("inFlight after unblock = %d, want 0", active)
+					}
+					if callsAfter, _ := authz.stats(); callsAfter != wantWorkers {
+						t.Fatalf("reauthCalls after unblock = %d, want %d", callsAfter, wantWorkers)
+					}
+					if got := onSuccessCalls.Load(); got != 0 {
+						t.Fatalf("onSuccessCalls = %d, want 0", got)
+					}
+				})
+			})
+		}
 	})
 
 	t.Run("overdue_deadline_short_circuits_without_calling_authorizer", func(t *testing.T) {
