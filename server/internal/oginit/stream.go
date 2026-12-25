@@ -70,12 +70,15 @@ func (f FrameWriter) Write(p []byte) (int, error) {
 		return written, nil
 	}
 	for len(p) > 0 {
-		n := min(len(p), maxFrame)
+		n := len(p)
+		if n > maxFrame {
+			n = maxFrame
+		}
 		need := 4 + n
 		bp := frameBufPool.Get().(*[]byte)
 		buf := *bp
 		if cap(buf) < need {
-			buf = make([]byte, need)
+			buf = make([]byte, need, 4+maxFrame)
 		} else {
 			buf = buf[:need]
 		}

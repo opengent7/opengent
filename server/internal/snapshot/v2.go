@@ -673,7 +673,12 @@ func BackupContext(ctx context.Context, r io.Reader, o BackupOptions) (*BackupRe
 						return true
 					}
 				}
+				const maxPackAllocCap = MaxPackSize + (16 << 20)
 				targetCap := nextExactPackCap(0, needed, o.PackSize)
+				if targetCap <= 0 || targetCap > maxPackAllocCap {
+					fail(ErrPackSizeTooLarge)
+					return false
+				}
 				if !packMem.acquireHeld(0, int64(targetCap)) {
 					return false
 				}
@@ -686,7 +691,12 @@ func BackupContext(ctx context.Context, r io.Reader, o BackupOptions) (*BackupRe
 			if cap(pack) >= needed {
 				return true
 			}
+			const maxPackAllocCap = MaxPackSize + (16 << 20)
 			targetCap := nextExactPackCap(cap(pack), needed, o.PackSize)
+			if targetCap <= 0 || targetCap > maxPackAllocCap {
+				fail(ErrPackSizeTooLarge)
+				return false
+			}
 			oldReserved := packReserved
 			if !packMem.acquireHeld(oldReserved, int64(targetCap)) {
 				return false

@@ -117,9 +117,12 @@ func (e *Encrypter) seal(final bool) error {
 	if final {
 		chunkAAD = e.aadFinal
 	}
-	need := 4 + len(e.buf) + tagSize
-	if cap(e.ctBuf) < need {
-		e.ctBuf = make([]byte, 4, max(need, 4+ChunkSize+tagSize))
+	const maxSealedChunk = 4 + ChunkSize + tagSize
+	if len(e.buf) > ChunkSize {
+		return fmt.Errorf("snapshot: chunk length %d exceeds %d", len(e.buf), ChunkSize)
+	}
+	if cap(e.ctBuf) < maxSealedChunk {
+		e.ctBuf = make([]byte, 4, maxSealedChunk)
 	} else {
 		e.ctBuf = e.ctBuf[:4]
 	}
