@@ -43,6 +43,15 @@ type FeedCardProps = {
   children: ReactNode;
 };
 
+async function reloadNamespace(
+  i18n: { loadNamespaces: (ns: Namespace) => Promise<unknown> },
+  ns: Namespace,
+  targetLang: string,
+) {
+  await ensureNamespaces([ns], isLocale(targetLang) ? targetLang : undefined);
+  await i18n.loadNamespaces(ns);
+}
+
 function useDeferredNamespace(ns: Namespace) {
   const { t, i18n, ready } = useTranslation(["dashboard", ns]);
   const lang = i18n.resolvedLanguage ?? i18n.language;
@@ -60,19 +69,18 @@ function useDeferredNamespace(ns: Namespace) {
   const retry = () => {
     const targetLang = i18n.resolvedLanguage ?? i18n.language;
     setRetryState({ lang: targetLang, retrying: true, error: null });
-    void (async () => {
-      try {
-        await ensureNamespaces([ns], isLocale(targetLang) ? targetLang : undefined);
-        await i18n.loadNamespaces(ns);
+    void reloadNamespace(i18n, ns, targetLang).then(
+      () => {
         setRetryState((prev) =>
           prev.lang === targetLang ? { lang: targetLang, retrying: false, error: null } : prev,
         );
-      } catch (err) {
+      },
+      (err: unknown) => {
         setRetryState((prev) =>
           prev.lang === targetLang ? { lang: targetLang, retrying: false, error: err } : prev,
         );
-      }
-    })();
+      },
+    );
   };
 
   const loading = !hasBundle && (!ready || retrying);
