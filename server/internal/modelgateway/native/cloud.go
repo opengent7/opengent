@@ -39,6 +39,12 @@ const (
 	vertexCloudScope        = "https://www.googleapis.com/auth/cloud-platform"
 )
 
+var (
+	bedrockAnthropicVersionJSON = []byte(`"` + bedrockAnthropicVersion + `"`)
+	vertexAnthropicVersionJSON  = []byte(`"` + vertexAnthropicVersion + `"`)
+	jsonTrueLiteral             = []byte("true")
+)
+
 type vertexTokenEntry struct {
 	token  string
 	expiry time.Time
@@ -347,29 +353,49 @@ func (p *Plugin) doBedrockHTTP(ctx context.Context, method string, target *url.U
 }
 
 func transformAnthropicToBedrock(body []byte, in http.Header) ([]byte, error) {
-	var root map[string]json.RawMessage
-	if err := json.Unmarshal(body, &root); err != nil {
-		return nil, err
+	var fieldBuf [16]wire.TopLevelField
+	fn, overflow, ok := wire.ScanTopLevelFields(body, fieldBuf[:])
+	if !ok {
+		return nil, errors.New("invalid anthropic request body")
 	}
-	delete(root, "model")
-	delete(root, "stream")
-	root["anthropic_version"], _ = json.Marshal(bedrockAnthropicVersion)
+	fields := fieldBuf[:fn]
+	if overflow {
+		obj, ok := wire.ParseTopLevelObject(body)
+		if !ok {
+			return nil, errors.New("invalid anthropic request body")
+		}
+		fields = obj.Fields
+	}
+	var ops [4]wire.SpliceOp
+	ops[0] = wire.SpliceOp{Kind: wire.SpliceDeleteExact, Key: "model"}
+	ops[1] = wire.SpliceOp{Kind: wire.SpliceDeleteExact, Key: "stream"}
+	ops[2] = wire.SpliceOp{Kind: wire.SpliceSetExact, Key: "anthropic_version", RawValue: bedrockAnthropicVersionJSON}
+	nOps := 3
 	if in != nil {
 		if betas := in.Values("anthropic-beta"); len(betas) > 0 {
-			var list []string
+			var betaBuf [256]byte
+			betaJSON := append(betaBuf[:0], '[')
+			count := 0
 			for _, raw := range betas {
-				for _, part := range strings.Split(raw, ",") {
+				for part := range strings.SplitSeq(raw, ",") {
 					if p := strings.TrimSpace(part); p != "" {
-						list = append(list, p)
+						if count > 0 {
+							betaJSON = append(betaJSON, ',')
+						}
+						betaJSON = wire.AppendJSONString(betaJSON, p)
+						count++
 					}
 				}
 			}
-			if len(list) > 0 {
-				root["anthropic_beta"], _ = json.Marshal(list)
+			if count > 0 {
+				betaJSON = append(betaJSON, ']')
+				ops[nOps] = wire.SpliceOp{Kind: wire.SpliceSetExact, Key: "anthropic_beta", RawValue: betaJSON}
+				nOps++
 			}
 		}
 	}
-	return json.Marshal(root)
+	obj := wire.TopLevelObject{Src: body, Fields: fields}
+	return obj.Splice(ops[:nOps]...), nil
 }
 
 func signAWSV4(req *http.Request, body []byte, creds awsSigV4Creds, region, service string, now time.Time) {
@@ -784,31 +810,17 @@ func (p *Plugin) sendVertex(ctx context.Context, method string, up modelgateway.
 		if projectID == "" {
 			return nil, modelgateway.NewError(modelgateway.ErrorBadRequest, 0, nil)
 		}
-		var root map[string]json.RawMessage
-		if err := json.Unmarshal(body, &root); err != nil {
+		isCountTokens := strings.HasSuffix(cleanRest, "count_tokens")
+		adapted, modelID, err := transformVertexAnthropicBody(body, up.Model, isCountTokens, stream)
+		if err != nil {
 			return nil, modelgateway.NewError(modelgateway.ErrorBadRequest, 0, nil)
 		}
-		if _, hasVer := root["anthropic_version"]; !hasVer {
-			root["anthropic_version"], _ = json.Marshal(vertexAnthropicVersion)
-		}
-		if strings.HasSuffix(cleanRest, "count_tokens") {
+		sendBody = adapted
+		if isCountTokens {
 			// external: Vertex Anthropic count-tokens requires keeping "model" in the body and posting to count-tokens:rawPredict.
-			sendBody, _ = json.Marshal(root)
 			base.Path = fmt.Sprintf("%s/v1/projects/%s/locations/%s/publishers/anthropic/models/count-tokens:rawPredict",
 				prefix, url.PathEscape(projectID), url.PathEscape(location))
 		} else {
-			modelID := strings.TrimSpace(up.Model)
-			if modelID == "" {
-				modelID = extractJSONStringField(body, "model")
-			}
-			if modelID == "" {
-				return nil, modelgateway.NewError(modelgateway.ErrorBadRequest, 0, nil)
-			}
-			delete(root, "model")
-			if stream {
-				root["stream"] = json.RawMessage("true")
-			}
-			sendBody, _ = json.Marshal(root)
 			suffix := ":rawPredict"
 			if stream {
 				suffix = ":streamRawPredict"
@@ -832,23 +844,121 @@ func (p *Plugin) sendVertex(ctx context.Context, method string, up modelgateway.
 	return p.sendDirect(ctx, http.MethodPost, vxUp, &base, in, extra, sendBody, stream)
 }
 
+func transformVertexAnthropicBody(body []byte, modelOverride string, countTokens, stream bool) ([]byte, string, error) {
+	var fieldBuf [16]wire.TopLevelField
+	fn, overflow, ok := wire.ScanTopLevelFields(body, fieldBuf[:])
+	if !ok {
+		return nil, "", errors.New("invalid anthropic request body")
+	}
+	fields := fieldBuf[:fn]
+	if overflow {
+		obj, ok := wire.ParseTopLevelObject(body)
+		if !ok {
+			return nil, "", errors.New("invalid anthropic request body")
+		}
+		fields = obj.Fields
+	}
+	var (
+		hasVer       bool
+		hasModel     bool
+		modelRaw     []byte
+		streamCount  int
+		streamIsTrue bool
+	)
+	for i := range fields {
+		f := &fields[i]
+		if f.KeyEquals(body, "anthropic_version") {
+			hasVer = true
+		} else if f.KeyEquals(body, "model") {
+			hasModel = true
+			modelRaw = f.ValRaw(body)
+		} else if stream && f.KeyEquals(body, "stream") {
+			streamCount++
+			streamIsTrue = streamCount == 1 && bytes.Equal(f.ValRaw(body), jsonTrueLiteral)
+		}
+	}
+	if countTokens {
+		if hasVer {
+			return body, "", nil
+		}
+		obj := wire.TopLevelObject{Src: body, Fields: fields}
+		return obj.Splice(wire.SpliceOp{
+			Kind:     wire.SpliceSetExact,
+			Key:      "anthropic_version",
+			RawValue: vertexAnthropicVersionJSON,
+		}), "", nil
+	}
+	modelID := strings.TrimSpace(modelOverride)
+	if modelID == "" {
+		modelID = decodeTrimmedJSONString(modelRaw)
+	}
+	if modelID == "" {
+		return nil, "", errors.New("missing model")
+	}
+	var ops [3]wire.SpliceOp
+	nOps := 0
+	if !hasVer {
+		ops[nOps] = wire.SpliceOp{Kind: wire.SpliceSetExact, Key: "anthropic_version", RawValue: vertexAnthropicVersionJSON}
+		nOps++
+	}
+	if hasModel {
+		ops[nOps] = wire.SpliceOp{Kind: wire.SpliceDeleteExact, Key: "model"}
+		nOps++
+	}
+	if stream && !streamIsTrue {
+		ops[nOps] = wire.SpliceOp{Kind: wire.SpliceSetExact, Key: "stream", RawValue: jsonTrueLiteral}
+		nOps++
+	}
+	if nOps == 0 {
+		return body, modelID, nil
+	}
+	obj := wire.TopLevelObject{Src: body, Fields: fields}
+	return obj.Splice(ops[:nOps]...), modelID, nil
+}
+
 func stripVertexGeminiFields(body []byte) []byte {
-	var root map[string]json.RawMessage
-	if json.Unmarshal(body, &root) != nil {
+	var fieldBuf [16]wire.TopLevelField
+	nFields := 0
+	var overflowFields []wire.TopLevelField
+	hasModel, hasStream := false, false
+	ok := wire.VisitObjectFields(body, func(f wire.TopLevelField) bool {
+		if nFields < len(fieldBuf) {
+			fieldBuf[nFields] = f
+			nFields++
+		} else {
+			if overflowFields == nil {
+				overflowFields = make([]wire.TopLevelField, nFields, 32)
+				copy(overflowFields, fieldBuf[:nFields])
+			}
+			overflowFields = append(overflowFields, f)
+		}
+		if !hasModel && f.KeyEquals(body, "model") {
+			hasModel = true
+		} else if !hasStream && f.KeyEquals(body, "stream") {
+			hasStream = true
+		}
+		return true
+	})
+	if !ok || (!hasModel && !hasStream) {
 		return body
 	}
-	_, hasModel := root["model"]
-	_, hasStream := root["stream"]
-	if !hasModel && !hasStream {
-		return body
+	fields := overflowFields
+	if fields == nil {
+		fields = make([]wire.TopLevelField, nFields)
+		copy(fields, fieldBuf[:nFields])
 	}
-	delete(root, "model")
-	delete(root, "stream")
-	out, err := json.Marshal(root)
-	if err != nil {
-		return body
+	var ops [2]wire.SpliceOp
+	nOps := 0
+	if hasModel {
+		ops[nOps] = wire.SpliceOp{Kind: wire.SpliceDeleteExact, Key: "model"}
+		nOps++
 	}
-	return out
+	if hasStream {
+		ops[nOps] = wire.SpliceOp{Kind: wire.SpliceDeleteExact, Key: "stream"}
+		nOps++
+	}
+	obj := wire.TopLevelObject{Src: body, Fields: fields}
+	return obj.Splice(ops[:nOps]...)
 }
 
 func allowedVertexTokenURI(raw string) bool {

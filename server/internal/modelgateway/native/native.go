@@ -428,6 +428,12 @@ func (p *Plugin) passthrough(ctx context.Context, req modelgateway.CallRequest, 
 			Usage:        sniff.Usage(),
 			Complete:     sniff.Whole() && !sniff.Failed(),
 			StreamFailed: sniff.Failed(),
+			UpstreamSSE:  true,
+		}
+		if terr == nil && trOut.Said && !out.StreamFailed && req.OnStreamEnded != nil {
+			if id, ok := sniff.Ended(); ok && id != "" {
+				req.OnStreamEnded(id)
+			}
 		}
 		if !firstContentAt.IsZero() {
 			out.FirstContentAt = firstContentAt
@@ -448,19 +454,35 @@ func (p *Plugin) passthrough(ctx context.Context, req modelgateway.CallRequest, 
 		h.Set("X-Accel-Buffering", "no")
 	}
 	w.WriteHeader(res.StatusCode)
-	out := modelgateway.CallResult{StatusCode: res.StatusCode, Wrote: true}
+	out := modelgateway.CallResult{StatusCode: res.StatusCode, Wrote: true, UpstreamSSE: sse}
 	sniff := meter.NewSniffer(up.Protocol, ct)
 	var settled func() bool
 	var guard *loopguard.Guard
+	var onEndCheck func() (string, bool)
+	var onStreamEnded func(string)
+	endedFired := false
 	if sse {
 		settled = sniff.Settled
+		if req.OnStreamEnded != nil {
+			onEndCheck = sniff.Ended
+			onStreamEnded = func(id string) {
+				endedFired = true
+				req.OnStreamEnded(id)
+			}
+		}
 		if req.LoopGuard {
 			guard = loopguard.New()
 		}
 	}
-	delivered, looped, cerr := copyFlush(ctx, w, io.TeeReader(bodyReader, sniff), settled, guard)
+	delivered, looped, cerr := copyFlushWithHooks(ctx, w, io.TeeReader(bodyReader, sniff), settled, guard, onEndCheck, onStreamEnded)
 	out.Usage = sniff.Usage()
 	out.StreamFailed = sniff.Failed()
+	if sse && !endedFired && req.OnStreamEnded != nil && !looped && cerr == nil && !out.StreamFailed {
+		if id, ok := sniff.Ended(); ok && id != "" {
+			endedFired = true
+			req.OnStreamEnded(id)
+		}
+	}
 	if !firstContentAt.IsZero() {
 		out.FirstContentAt = firstContentAt
 	} else {
@@ -956,6 +978,18 @@ var copyFlushBufPool = sync.Pool{
 }
 
 func copyFlush(ctx context.Context, w http.ResponseWriter, r io.Reader, settled func() bool, guard *loopguard.Guard) (delivered, looped bool, err error) {
+	return copyFlushWithHooks(ctx, w, r, settled, guard, nil, nil)
+}
+
+func copyFlushWithHooks(
+	ctx context.Context,
+	w http.ResponseWriter,
+	r io.Reader,
+	settled func() bool,
+	guard *loopguard.Guard,
+	onEndCheck func() (string, bool),
+	onStreamEnded func(string),
+) (delivered, looped bool, err error) {
 	rc := http.NewResponseController(w)
 	bufPtr := copyFlushBufPool.Get().(*[]byte)
 	buf := *bufPtr
@@ -963,11 +997,18 @@ func copyFlush(ctx context.Context, w http.ResponseWriter, r io.Reader, settled 
 		clear(buf)
 		copyFlushBufPool.Put(bufPtr)
 	}()
+	endedFired := false
 	for {
 		n, err := r.Read(buf)
 		if n > 0 {
 			if guard != nil && guard.FeedSSE(buf[:n]) {
 				return delivered, true, nil
+			}
+			if !endedFired && onStreamEnded != nil && onEndCheck != nil {
+				if id, ok := onEndCheck(); ok && id != "" {
+					endedFired = true
+					onStreamEnded(id)
+				}
 			}
 			live := ctx.Err() == nil
 			if _, werr := w.Write(buf[:n]); werr != nil {

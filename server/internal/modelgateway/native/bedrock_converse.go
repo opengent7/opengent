@@ -13,6 +13,7 @@ import (
 	"regexp"
 	"strings"
 	"sync"
+	"unicode/utf8"
 
 	"github.com/opengent7/opengent/server/internal/domain"
 	"github.com/opengent7/opengent/server/internal/modelgateway"
@@ -193,55 +194,107 @@ func (p *Plugin) sendBedrockMantle(ctx context.Context, method string, up modelg
 }
 
 func stripMantleAnthropicFields(body []byte) []byte {
-	var root map[string]json.RawMessage
-	if json.Unmarshal(body, &root) != nil {
+	var fieldBuf [16]wire.TopLevelField
+	nFields := 0
+	var overflowFields []wire.TopLevelField
+	hasMeta := false
+	ok := wire.VisitObjectFields(body, func(f wire.TopLevelField) bool {
+		if nFields < len(fieldBuf) {
+			fieldBuf[nFields] = f
+			nFields++
+		} else {
+			if overflowFields == nil {
+				overflowFields = make([]wire.TopLevelField, nFields, 32)
+				copy(overflowFields, fieldBuf[:nFields])
+			}
+			overflowFields = append(overflowFields, f)
+		}
+		if !hasMeta && f.KeyEquals(body, "metadata") {
+			hasMeta = true
+		}
+		return true
+	})
+	if !ok || !hasMeta {
 		return body
 	}
-	if _, hasMeta := root["metadata"]; !hasMeta {
-		return body
+	fields := overflowFields
+	if fields == nil {
+		fields = make([]wire.TopLevelField, nFields)
+		copy(fields, fieldBuf[:nFields])
 	}
-	delete(root, "metadata")
-	out, err := json.Marshal(root)
-	if err != nil {
-		return body
-	}
-	return out
+	obj := wire.TopLevelObject{Src: body, Fields: fields}
+	return obj.Splice(wire.SpliceOp{Kind: wire.SpliceDeleteExact, Key: "metadata"})
 }
 
 func rewriteMantleChatMaxTokens(body []byte) []byte {
-	var root map[string]json.RawMessage
-	if json.Unmarshal(body, &root) != nil {
+	var fieldBuf [16]wire.TopLevelField
+	nFields := 0
+	var overflowFields []wire.TopLevelField
+	var maxRaw []byte
+	hasComp := false
+	ok := wire.VisitObjectFields(body, func(f wire.TopLevelField) bool {
+		if nFields < len(fieldBuf) {
+			fieldBuf[nFields] = f
+			nFields++
+		} else {
+			if overflowFields == nil {
+				overflowFields = make([]wire.TopLevelField, nFields, 32)
+				copy(overflowFields, fieldBuf[:nFields])
+			}
+			overflowFields = append(overflowFields, f)
+		}
+		if f.KeyEquals(body, "max_tokens") {
+			maxRaw = f.ValRaw(body)
+		} else if f.KeyEquals(body, "max_completion_tokens") {
+			hasComp = true
+		}
+		return true
+	})
+	if !ok || maxRaw == nil {
 		return body
 	}
-	raw, hasMax := root["max_tokens"]
-	if !hasMax {
-		return body
+	fields := overflowFields
+	if fields == nil {
+		fields = make([]wire.TopLevelField, nFields)
+		copy(fields, fieldBuf[:nFields])
 	}
-	if _, hasComp := root["max_completion_tokens"]; !hasComp {
-		root["max_completion_tokens"] = raw
+	obj := wire.TopLevelObject{Src: body, Fields: fields}
+	if hasComp {
+		return obj.Splice(wire.SpliceOp{Kind: wire.SpliceDeleteExact, Key: "max_tokens"})
 	}
-	delete(root, "max_tokens")
-	out, err := json.Marshal(root)
-	if err != nil {
-		return body
-	}
-	return out
+	return obj.Splice(
+		wire.SpliceOp{Kind: wire.SpliceDeleteExact, Key: "max_tokens"},
+		wire.SpliceOp{Kind: wire.SpliceSetExact, Key: "max_completion_tokens", RawValue: maxRaw},
+	)
 }
 
-func extractJSONStringField(body []byte, key string) string {
-	var obj map[string]json.RawMessage
-	if json.Unmarshal(body, &obj) != nil {
+func decodeTrimmedJSONString(raw []byte) string {
+	if len(raw) < 2 || raw[0] != '"' || raw[len(raw)-1] != '"' {
 		return ""
 	}
-	raw, ok := obj[key]
-	if !ok {
-		return ""
+	inner := raw[1 : len(raw)-1]
+	if bytes.IndexByte(inner, '\\') < 0 && utf8.Valid(inner) {
+		return strings.TrimSpace(string(inner))
 	}
 	var s string
 	if json.Unmarshal(raw, &s) != nil {
 		return ""
 	}
 	return strings.TrimSpace(s)
+}
+
+func extractJSONStringField(body []byte, key string) string {
+	var raw []byte
+	ok := wire.VisitObjectFields(body, func(f wire.TopLevelField) bool {
+		if f.KeyEquals(body, key) {
+			raw = f.ValRaw(body)
+		}
+		return true
+	})
+	if !ok || raw == nil {
+		return ""
+	}
+	return decodeTrimmedJSONString(raw)
 }
 
 func (p *Plugin) sendBedrockConverse(ctx context.Context, up modelgateway.Upstream, query string,
