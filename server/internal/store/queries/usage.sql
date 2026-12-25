@@ -1,12 +1,23 @@
--- name: InsertStorageSample :execrows
--- 卷用量采样：实例必须在上报的节点上（节点不能伪造其他节点或租户的用量）。
+-- name: InsertStorageSamplesBatch :execrows
+-- scope: platform 节点批量上报卷用量采样；逐条关联 agent_instances 与 target_nodes 校验实例归属本节点及租户关系，防跨节点/跨租户伪造。
+WITH batch AS (
+    SELECT unnest(sqlc.arg('tenant_ids')::text[]) AS tenant_id,
+           unnest(sqlc.arg('instance_ids')::text[]) AS instance_id,
+           unnest(sqlc.arg('bytes')::float8[]) AS bytes
+)
 INSERT INTO usage_events (tenant_id, project_id, user_id, instance_id, target_id, instance_class, sandbox_level,
                           kind, started_at, value)
 SELECT i.tenant_id, i.project_id, i.owner_id, i.id, coalesce(i.target_id, ''), i.instance_class, i.sandbox_level,
-       'storage', sqlc.arg('at'), sqlc.arg('bytes')::float8
-FROM agent_instances i
-WHERE i.tenant_id = sqlc.arg('tenant_id') AND i.id = sqlc.arg('instance_id') AND i.node_id = sqlc.arg('node_id')
-  AND i.state <> 'purged';
+       'storage', sqlc.arg('at'), u.bytes
+FROM batch u
+JOIN agent_instances i
+  ON i.tenant_id = u.tenant_id
+ AND i.id = u.instance_id
+ AND i.node_id = sqlc.arg('node_id')::text
+ AND i.state <> 'purged'
+JOIN target_nodes n
+  ON n.id = i.node_id
+ AND (n.tenant_id = i.tenant_id OR n.tenant_id = app_pool_tenant());
 
 -- name: UsageForPeriod :many
 -- scope: platform 小时级用量汇总任务跨租户聚合资源与构建用量。

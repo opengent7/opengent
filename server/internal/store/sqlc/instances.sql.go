@@ -5123,6 +5123,31 @@ func (q *Queries) MarkInstanceSessionsForRevocation(ctx context.Context, arg Mar
 	return err
 }
 
+const markPoolNodeUnreportedInstancesMissing = `-- name: MarkPoolNodeUnreportedInstancesMissing :exec
+UPDATE agent_instances i
+SET actual_state = 'missing', actual_detail = '', actual_state_changed_at = $1,
+    node_recovery_not_before = NULL, updated_at = $1
+WHERE i.node_id = $2::text
+  AND EXISTS (
+      SELECT 1 FROM target_nodes n
+      WHERE n.id = $2::text AND n.tenant_id = app_pool_tenant()
+  )
+  AND NOT (i.id = ANY($3::text[]))
+  AND i.actual_state <> 'missing'
+`
+
+type MarkPoolNodeUnreportedInstancesMissingParams struct {
+	ObservedAt  pgtype.Timestamptz
+	NodeID      string
+	ReportedIds []string
+}
+
+// scope: platform 共享池节点对账时一次性将本节点未上报实例标记为 missing，避免按租户循环。
+func (q *Queries) MarkPoolNodeUnreportedInstancesMissing(ctx context.Context, arg MarkPoolNodeUnreportedInstancesMissingParams) error {
+	_, err := q.db.Exec(ctx, markPoolNodeUnreportedInstancesMissing, arg.ObservedAt, arg.NodeID, arg.ReportedIds)
+	return err
+}
+
 const markUnreportedInstancesMissing = `-- name: MarkUnreportedInstancesMissing :exec
 UPDATE agent_instances
 SET actual_state = 'missing', actual_detail = '', actual_state_changed_at = $1,
@@ -5404,6 +5429,294 @@ func (q *Queries) RecordOperationProviderResult(ctx context.Context, arg RecordO
 		arg.NodeError,
 		arg.ID,
 		arg.Attempts,
+	)
+	if err != nil {
+		return 0, err
+	}
+	return result.RowsAffected(), nil
+}
+
+const recordPoolNodeInstanceActualState = `-- name: RecordPoolNodeInstanceActualState :execrows
+UPDATE agent_instances i
+SET actual_state = $1,
+    actual_detail = $2,
+    actual_state_changed_at = CASE
+        WHEN i.actual_state IS DISTINCT FROM $1
+          OR ((i.actual_detail = 'identity_missing') IS DISTINCT FROM ($2 = 'identity_missing'))
+        THEN $3
+        ELSE i.actual_state_changed_at
+    END,
+    node_recovery_attempts = CASE
+        WHEN i.actual_state = 'running'
+         AND i.actual_detail <> 'identity_missing'
+         AND $1 = 'running'
+         AND $2 <> 'identity_missing'
+         AND i.node_recovery_attempts > 0
+         AND i.actual_state_changed_at <= $4
+        THEN 0
+        ELSE i.node_recovery_attempts
+    END,
+    node_recovery_not_before = CASE
+        WHEN NOT (i.actual_state = 'stopped' OR (i.actual_state = 'running' AND i.actual_detail = 'identity_missing'))
+         AND ($1 = 'stopped' OR ($1 = 'running' AND $2 = 'identity_missing'))
+        THEN $3 + make_interval(secs => LEAST(
+            $5::double precision,
+            $6::double precision *
+                power(2::double precision, LEAST(i.node_recovery_attempts, 30))
+        ))
+        WHEN ($1 = 'stopped' OR ($1 = 'running' AND $2 = 'identity_missing'))
+        THEN COALESCE(
+            i.node_recovery_not_before,
+            $3 + make_interval(secs => LEAST(
+                $5::double precision,
+                $6::double precision *
+                    power(2::double precision, LEAST(i.node_recovery_attempts, 30))
+            ))
+        )
+        WHEN $1 = 'running' AND $2 <> 'identity_missing' THEN NULL
+        WHEN i.actual_state IS DISTINCT FROM $1 THEN NULL
+        ELSE i.node_recovery_not_before
+    END,
+    updated_at = $3
+WHERE i.id = $7
+  AND i.node_id = $8::text
+  AND EXISTS (
+      SELECT 1 FROM target_nodes n
+      WHERE n.id = $8::text AND n.tenant_id = app_pool_tenant()
+  )
+  AND (
+      i.actual_state IS DISTINCT FROM $1
+      OR i.actual_detail IS DISTINCT FROM $2
+      OR (($1 = 'stopped'
+           OR ($1 = 'running' AND $2 = 'identity_missing'))
+          AND i.node_recovery_not_before IS NULL)
+      OR (i.actual_state = 'running'
+          AND i.actual_detail <> 'identity_missing'
+          AND $1 = 'running'
+          AND $2 <> 'identity_missing'
+          AND i.node_recovery_attempts > 0
+          AND i.actual_state_changed_at <= $4)
+  )
+`
+
+type RecordPoolNodeInstanceActualStateParams struct {
+	ActualState         string
+	ActualDetail        string
+	ObservedAt          pgtype.Timestamptz
+	StableBefore        pgtype.Timestamptz
+	RecoveryMaxSeconds  float64
+	RecoveryBaseSeconds float64
+	ID                  string
+	NodeID              string
+}
+
+// scope: platform 共享池节点上报单个实例状态时按节点归属一次性更新，避免遍历池节点上的全部租户。
+// 节点只能更新放置在自身上的实例，且校验目标节点属于平台资源池，防止跨节点或跨租户改写。
+func (q *Queries) RecordPoolNodeInstanceActualState(ctx context.Context, arg RecordPoolNodeInstanceActualStateParams) (int64, error) {
+	result, err := q.db.Exec(ctx, recordPoolNodeInstanceActualState,
+		arg.ActualState,
+		arg.ActualDetail,
+		arg.ObservedAt,
+		arg.StableBefore,
+		arg.RecoveryMaxSeconds,
+		arg.RecoveryBaseSeconds,
+		arg.ID,
+		arg.NodeID,
+	)
+	if err != nil {
+		return 0, err
+	}
+	return result.RowsAffected(), nil
+}
+
+const recordPoolNodeInstancesActualStateBatch = `-- name: RecordPoolNodeInstancesActualStateBatch :execrows
+WITH batch AS (
+    SELECT unnest($6::text[]) AS instance_id,
+           unnest($7::text[]) AS actual_state,
+           unnest($8::text[]) AS actual_detail
+)
+UPDATE agent_instances i
+SET actual_state = u.actual_state,
+    actual_detail = u.actual_detail,
+    actual_state_changed_at = CASE
+        WHEN i.actual_state IS DISTINCT FROM u.actual_state
+          OR ((i.actual_detail = 'identity_missing') IS DISTINCT FROM (u.actual_detail = 'identity_missing'))
+        THEN $1
+        ELSE i.actual_state_changed_at
+    END,
+    node_recovery_attempts = CASE
+        WHEN i.actual_state = 'running'
+         AND i.actual_detail <> 'identity_missing'
+         AND u.actual_state = 'running'
+         AND u.actual_detail <> 'identity_missing'
+         AND i.node_recovery_attempts > 0
+         AND i.actual_state_changed_at <= $2
+        THEN 0
+        ELSE i.node_recovery_attempts
+    END,
+    node_recovery_not_before = CASE
+        WHEN NOT (i.actual_state = 'stopped' OR (i.actual_state = 'running' AND i.actual_detail = 'identity_missing'))
+         AND (u.actual_state = 'stopped' OR (u.actual_state = 'running' AND u.actual_detail = 'identity_missing'))
+        THEN $1 + make_interval(secs => LEAST(
+            $3::double precision,
+            $4::double precision *
+                power(2::double precision, LEAST(i.node_recovery_attempts, 30))
+        ))
+        WHEN (u.actual_state = 'stopped' OR (u.actual_state = 'running' AND u.actual_detail = 'identity_missing'))
+        THEN COALESCE(
+            i.node_recovery_not_before,
+            $1 + make_interval(secs => LEAST(
+                $3::double precision,
+                $4::double precision *
+                    power(2::double precision, LEAST(i.node_recovery_attempts, 30))
+            ))
+        )
+        WHEN u.actual_state = 'running' AND u.actual_detail <> 'identity_missing' THEN NULL
+        WHEN i.actual_state IS DISTINCT FROM u.actual_state THEN NULL
+        ELSE i.node_recovery_not_before
+    END,
+    updated_at = $1
+FROM batch u
+WHERE i.id = u.instance_id
+  AND i.node_id = $5::text
+  AND EXISTS (
+      SELECT 1 FROM target_nodes n
+      WHERE n.id = $5::text AND n.tenant_id = app_pool_tenant()
+  )
+  AND (
+      i.actual_state IS DISTINCT FROM u.actual_state
+      OR i.actual_detail IS DISTINCT FROM u.actual_detail
+      OR ((u.actual_state = 'stopped'
+           OR (u.actual_state = 'running' AND u.actual_detail = 'identity_missing'))
+          AND i.node_recovery_not_before IS NULL)
+      OR (i.actual_state = 'running'
+          AND i.actual_detail <> 'identity_missing'
+          AND u.actual_state = 'running'
+          AND u.actual_detail <> 'identity_missing'
+          AND i.node_recovery_attempts > 0
+          AND i.actual_state_changed_at <= $2)
+  )
+`
+
+type RecordPoolNodeInstancesActualStateBatchParams struct {
+	ObservedAt          pgtype.Timestamptz
+	StableBefore        pgtype.Timestamptz
+	RecoveryMaxSeconds  float64
+	RecoveryBaseSeconds float64
+	NodeID              string
+	Ids                 []string
+	ActualStates        []string
+	ActualDetails       []string
+}
+
+// scope: platform 共享池节点对账时通过 UNNEST 一次性批量更新本节点全部租户实例的实际状态，消除 O(T*I) 查询风暴。
+func (q *Queries) RecordPoolNodeInstancesActualStateBatch(ctx context.Context, arg RecordPoolNodeInstancesActualStateBatchParams) (int64, error) {
+	result, err := q.db.Exec(ctx, recordPoolNodeInstancesActualStateBatch,
+		arg.ObservedAt,
+		arg.StableBefore,
+		arg.RecoveryMaxSeconds,
+		arg.RecoveryBaseSeconds,
+		arg.NodeID,
+		arg.Ids,
+		arg.ActualStates,
+		arg.ActualDetails,
+	)
+	if err != nil {
+		return 0, err
+	}
+	return result.RowsAffected(), nil
+}
+
+const recordTenantNodeInstancesActualStateBatch = `-- name: RecordTenantNodeInstancesActualStateBatch :execrows
+WITH batch AS (
+    SELECT unnest($7::text[]) AS instance_id,
+           unnest($8::text[]) AS actual_state,
+           unnest($9::text[]) AS actual_detail
+)
+UPDATE agent_instances i
+SET actual_state = u.actual_state,
+    actual_detail = u.actual_detail,
+    actual_state_changed_at = CASE
+        WHEN i.actual_state IS DISTINCT FROM u.actual_state
+          OR ((i.actual_detail = 'identity_missing') IS DISTINCT FROM (u.actual_detail = 'identity_missing'))
+        THEN $1
+        ELSE i.actual_state_changed_at
+    END,
+    node_recovery_attempts = CASE
+        WHEN i.actual_state = 'running'
+         AND i.actual_detail <> 'identity_missing'
+         AND u.actual_state = 'running'
+         AND u.actual_detail <> 'identity_missing'
+         AND i.node_recovery_attempts > 0
+         AND i.actual_state_changed_at <= $2
+        THEN 0
+        ELSE i.node_recovery_attempts
+    END,
+    node_recovery_not_before = CASE
+        WHEN NOT (i.actual_state = 'stopped' OR (i.actual_state = 'running' AND i.actual_detail = 'identity_missing'))
+         AND (u.actual_state = 'stopped' OR (u.actual_state = 'running' AND u.actual_detail = 'identity_missing'))
+        THEN $1 + make_interval(secs => LEAST(
+            $3::double precision,
+            $4::double precision *
+                power(2::double precision, LEAST(i.node_recovery_attempts, 30))
+        ))
+        WHEN (u.actual_state = 'stopped' OR (u.actual_state = 'running' AND u.actual_detail = 'identity_missing'))
+        THEN COALESCE(
+            i.node_recovery_not_before,
+            $1 + make_interval(secs => LEAST(
+                $3::double precision,
+                $4::double precision *
+                    power(2::double precision, LEAST(i.node_recovery_attempts, 30))
+            ))
+        )
+        WHEN u.actual_state = 'running' AND u.actual_detail <> 'identity_missing' THEN NULL
+        WHEN i.actual_state IS DISTINCT FROM u.actual_state THEN NULL
+        ELSE i.node_recovery_not_before
+    END,
+    updated_at = $1
+FROM batch u
+WHERE i.tenant_id = $5
+  AND i.id = u.instance_id
+  AND i.node_id = $6::text
+  AND (
+      i.actual_state IS DISTINCT FROM u.actual_state
+      OR i.actual_detail IS DISTINCT FROM u.actual_detail
+      OR ((u.actual_state = 'stopped'
+           OR (u.actual_state = 'running' AND u.actual_detail = 'identity_missing'))
+          AND i.node_recovery_not_before IS NULL)
+      OR (i.actual_state = 'running'
+          AND i.actual_detail <> 'identity_missing'
+          AND u.actual_state = 'running'
+          AND u.actual_detail <> 'identity_missing'
+          AND i.node_recovery_attempts > 0
+          AND i.actual_state_changed_at <= $2)
+  )
+`
+
+type RecordTenantNodeInstancesActualStateBatchParams struct {
+	ObservedAt          pgtype.Timestamptz
+	StableBefore        pgtype.Timestamptz
+	RecoveryMaxSeconds  float64
+	RecoveryBaseSeconds float64
+	TenantID            string
+	NodeID              string
+	Ids                 []string
+	ActualStates        []string
+	ActualDetails       []string
+}
+
+// 租户专属节点对账时批量更新本节点上该租户实例的实际状态，保留租户与节点双重归属校验。
+func (q *Queries) RecordTenantNodeInstancesActualStateBatch(ctx context.Context, arg RecordTenantNodeInstancesActualStateBatchParams) (int64, error) {
+	result, err := q.db.Exec(ctx, recordTenantNodeInstancesActualStateBatch,
+		arg.ObservedAt,
+		arg.StableBefore,
+		arg.RecoveryMaxSeconds,
+		arg.RecoveryBaseSeconds,
+		arg.TenantID,
+		arg.NodeID,
+		arg.Ids,
+		arg.ActualStates,
+		arg.ActualDetails,
 	)
 	if err != nil {
 		return 0, err

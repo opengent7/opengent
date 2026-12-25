@@ -13,6 +13,7 @@ import (
 	"unicode/utf8"
 
 	"github.com/jackc/pgx/v5"
+	"github.com/jackc/pgx/v5/pgtype"
 
 	"github.com/opengent7/opengent/server/internal/audit"
 	"github.com/opengent7/opengent/server/internal/auth"
@@ -178,25 +179,7 @@ func (s *NodeService) NodeMessage(ctx context.Context, nodeID string, msg *tunne
 	case *tunnelv1.AgentMessage_Result:
 		return s.result(ctx, nodeID, m.Result)
 	case *tunnelv1.AgentMessage_Status:
-		return s.store.WithScope(ctx, store.Scope{Platform: true}, func(q *sqlc.Queries) error {
-			node, err := q.GetNodeByID(ctx, nodeID)
-			if errors.Is(err, pgx.ErrNoRows) {
-				return tunnel.ErrNodeRemoved
-			}
-			if err != nil {
-				return err
-			}
-			tenants, err := nodeInstanceTenants(ctx, q, node)
-			if err != nil {
-				return err
-			}
-			for _, tenantID := range tenants {
-				if err := recordActual(ctx, q, tenantID, nodeID, m.Status, s.clock.Now()); err != nil {
-					return err
-				}
-			}
-			return nil
-		})
+		return s.recordStatus(ctx, nodeID, m.Status)
 	case *tunnelv1.AgentMessage_Reconcile:
 		return s.reconcile(ctx, nodeID, m.Reconcile)
 	case *tunnelv1.AgentMessage_EgressBlocks:
@@ -225,72 +208,112 @@ func (s *NodeService) volumeUsage(ctx context.Context, nodeID string, m *tunnelv
 	if len(items) > maxUsagePerReport {
 		items = items[:maxUsagePerReport]
 	}
+	tenantIDs := make([]string, 0, len(items))
+	instanceIDs := make([]string, 0, len(items))
+	bytesList := make([]float64, 0, len(items))
 	for _, u := range items {
 		if !ids.Valid(ids.Tenant, u.GetTenantId()) || !ids.Valid(ids.Instance, u.GetInstanceId()) || u.GetBytes() < 0 {
 			continue
 		}
-		err := s.store.WithScope(ctx, store.Scope{TenantID: u.GetTenantId()}, func(q *sqlc.Queries) error {
-			_, err := q.InsertStorageSample(ctx, sqlc.InsertStorageSampleParams{
-				TenantID: u.GetTenantId(), InstanceID: u.GetInstanceId(), NodeID: text(nodeID), At: at, Bytes: float64(u.GetBytes()),
-			})
-			return err
+		tenantIDs = append(tenantIDs, u.GetTenantId())
+		instanceIDs = append(instanceIDs, u.GetInstanceId())
+		bytesList = append(bytesList, float64(u.GetBytes()))
+	}
+	if len(tenantIDs) == 0 {
+		return nil
+	}
+	err := s.store.WithScope(ctx, store.Scope{Platform: true}, func(q *sqlc.Queries) error {
+		_, err := q.InsertStorageSamplesBatch(ctx, sqlc.InsertStorageSamplesBatchParams{
+			At: at, NodeID: nodeID, TenantIds: tenantIDs, InstanceIds: instanceIDs, Bytes: bytesList,
 		})
-		if err != nil {
-			return fmt.Errorf("store volume usage: %w", err)
-		}
+		return err
+	})
+	if err != nil {
+		return fmt.Errorf("store volume usage: %w", err)
 	}
 	return nil
 }
 
 const maxBlocksPerReport = 500
 
-func (s *NodeService) egressBlocks(ctx context.Context, nodeID string, m *tunnelv1.EgressBlocks) error {
-	return storeEgressBlocks(ctx, s.store, m, func(q *sqlc.Queries, tenantID, instanceID string) (blockInstance, error) {
-		if ids.Valid(ids.CustomImageBuild, instanceID) {
-			r, err := q.GetNodeImageBuildForBlock(ctx, sqlc.GetNodeImageBuildForBlockParams{TenantID: tenantID, ID: instanceID, BuilderNodeID: text(nodeID)})
-			return blockInstance{ID: r.ID, TenantID: r.TenantID, ProjectID: r.ProjectID, OwnerID: r.OwnerID}, err
-		}
-		r, err := q.GetNodeInstanceForBlock(ctx, sqlc.GetNodeInstanceForBlockParams{TenantID: tenantID, ID: instanceID, NodeID: text(nodeID)})
-		return blockInstance(r), err
-	})
+type egressBlockBatch struct {
+	ids          []string
+	tenantIDs    []string
+	targetIDs    []string
+	hosts        []string
+	addrs        []string
+	ports        []int32
+	reasons      []string
+	counts       []int32
+	firstSeenAts []pgtype.Timestamptz
+	lastSeenAts  []pgtype.Timestamptz
 }
 
-type blockInstance struct {
-	ID, TenantID, ProjectID, OwnerID string
+func (b *egressBlockBatch) appendBlock(blk *tunnelv1.EgressBlock) {
+	first, last := time.Unix(blk.GetFirstAtUnix(), 0).UTC(), time.Unix(blk.GetLastAtUnix(), 0).UTC()
+	if last.Before(first) {
+		last = first
+	}
+	port := min(blk.GetPort(), 65535)
+	b.ids = append(b.ids, ids.New(ids.EgressBlock))
+	b.tenantIDs = append(b.tenantIDs, blk.GetTenantId())
+	b.targetIDs = append(b.targetIDs, blk.GetInstanceId())
+	b.hosts = append(b.hosts, sanitizePGText(blk.GetHost(), 253))
+	b.addrs = append(b.addrs, sanitizePGText(blk.GetAddr(), 64))
+	b.ports = append(b.ports, int32(port)) //nolint:gosec // port <= 65535
+	b.reasons = append(b.reasons, sanitizePGText(blk.GetReason(), 32))
+	b.counts = append(b.counts, int32(min(blk.GetCount(), 1<<30))) //nolint:gosec // 已截断
+	b.firstSeenAts = append(b.firstSeenAts, ts(first))
+	b.lastSeenAts = append(b.lastSeenAts, ts(last))
 }
 
-func storeEgressBlocks(ctx context.Context, st Store, m *tunnelv1.EgressBlocks, lookup func(q *sqlc.Queries, tenantID, instanceID string) (blockInstance, error)) error {
+func prepareEgressBlockBatches(m *tunnelv1.EgressBlocks, includeBuilds bool) (instBatch, buildBatch egressBlockBatch) {
 	blocks := m.GetBlocks()
 	if len(blocks) > maxBlocksPerReport {
 		blocks = blocks[:maxBlocksPerReport]
 	}
-	for _, b := range blocks {
-		if !ids.Valid(ids.Tenant, b.GetTenantId()) || (!ids.Valid(ids.Instance, b.GetInstanceId()) && !ids.Valid(ids.CustomImageBuild, b.GetInstanceId())) {
+	for _, blk := range blocks {
+		if !ids.Valid(ids.Tenant, blk.GetTenantId()) {
 			continue
 		}
-		err := st.WithScope(ctx, store.Scope{TenantID: b.GetTenantId()}, func(q *sqlc.Queries) error {
-			inst, err := lookup(q, b.GetTenantId(), b.GetInstanceId())
-			if errors.Is(err, pgx.ErrNoRows) {
-				return nil
-			}
-			if err != nil {
+		switch {
+		case ids.Valid(ids.Instance, blk.GetInstanceId()):
+			instBatch.appendBlock(blk)
+		case includeBuilds && ids.Valid(ids.CustomImageBuild, blk.GetInstanceId()):
+			buildBatch.appendBlock(blk)
+		}
+	}
+	return instBatch, buildBatch
+}
+
+func (s *NodeService) egressBlocks(ctx context.Context, nodeID string, m *tunnelv1.EgressBlocks) error {
+	instBatch, buildBatch := prepareEgressBlockBatches(m, true)
+	if len(instBatch.ids) == 0 && len(buildBatch.ids) == 0 {
+		return nil
+	}
+	err := s.store.WithScope(ctx, store.Scope{Platform: true}, func(q *sqlc.Queries) error {
+		if len(instBatch.ids) > 0 {
+			if _, err := q.InsertNodeInstanceEgressBlocksBatch(ctx, sqlc.InsertNodeInstanceEgressBlocksBatchParams{
+				NodeID: nodeID, Ids: instBatch.ids, TenantIds: instBatch.tenantIDs, InstanceIds: instBatch.targetIDs,
+				Hosts: instBatch.hosts, Addrs: instBatch.addrs, Ports: instBatch.ports, Reasons: instBatch.reasons,
+				Counts: instBatch.counts, FirstSeenAts: instBatch.firstSeenAts, LastSeenAts: instBatch.lastSeenAts,
+			}); err != nil {
 				return err
 			}
-			first, last := time.Unix(b.GetFirstAtUnix(), 0).UTC(), time.Unix(b.GetLastAtUnix(), 0).UTC()
-			if last.Before(first) {
-				last = first
-			}
-			port := min(b.GetPort(), 65535)
-			return q.InsertEgressBlock(ctx, sqlc.InsertEgressBlockParams{
-				ID: ids.New(ids.EgressBlock), TenantID: inst.TenantID, ProjectID: inst.ProjectID, InstanceID: inst.ID,
-				OwnerID: inst.OwnerID, Host: truncate(b.GetHost(), 253), Addr: truncate(b.GetAddr(), 64),
-				Port: int32(port), Reason: truncate(b.GetReason(), 32), //nolint:gosec // port <= 65535
-				Count: int32(min(b.GetCount(), 1<<30)), FirstSeenAt: ts(first), LastSeenAt: ts(last), //nolint:gosec // 已截断
-			})
-		})
-		if err != nil {
-			return fmt.Errorf("store egress block: %w", err)
 		}
+		if len(buildBatch.ids) > 0 {
+			if _, err := q.InsertNodeImageBuildEgressBlocksBatch(ctx, sqlc.InsertNodeImageBuildEgressBlocksBatchParams{
+				BuilderNodeID: nodeID, Ids: buildBatch.ids, TenantIds: buildBatch.tenantIDs, BuildIds: buildBatch.targetIDs,
+				Hosts: buildBatch.hosts, Addrs: buildBatch.addrs, Ports: buildBatch.ports, Reasons: buildBatch.reasons,
+				Counts: buildBatch.counts, FirstSeenAts: buildBatch.firstSeenAts, LastSeenAts: buildBatch.lastSeenAts,
+			}); err != nil {
+				return err
+			}
+		}
+		return nil
+	})
+	if err != nil {
+		return fmt.Errorf("store egress block: %w", err)
 	}
 	return nil
 }
@@ -443,6 +466,32 @@ const (
 	nodeRecoveryStableWindow = 5 * time.Minute
 )
 
+func (s *NodeService) recordStatus(ctx context.Context, nodeID string, st *tunnelv1.InstanceStatus) error {
+	observedAt := s.clock.Now()
+	return s.store.WithScope(ctx, store.Scope{Platform: true}, func(q *sqlc.Queries) error {
+		node, err := q.GetNodeByID(ctx, nodeID)
+		if errors.Is(err, pgx.ErrNoRows) {
+			return tunnel.ErrNodeRemoved
+		}
+		if err != nil {
+			return err
+		}
+		if !ids.Valid(ids.Instance, st.GetInstanceId()) {
+			return nil
+		}
+		if node.TenantID == ids.PoolTenant {
+			_, err := q.RecordPoolNodeInstanceActualState(ctx, sqlc.RecordPoolNodeInstanceActualStateParams{
+				ID: st.GetInstanceId(), NodeID: nodeID,
+				ActualState: truncate(st.GetState(), 32), ActualDetail: truncate(st.GetDetail(), 255),
+				ObservedAt: ts(observedAt), StableBefore: ts(observedAt.Add(-nodeRecoveryStableWindow)),
+				RecoveryBaseSeconds: nodeRecoveryBaseDelay.Seconds(), RecoveryMaxSeconds: nodeRecoveryMaxDelay.Seconds(),
+			})
+			return err
+		}
+		return recordActual(ctx, q, node.TenantID, nodeID, st, observedAt)
+	})
+}
+
 func recordActual(ctx context.Context, q *sqlc.Queries, tenantID, nodeID string, st *tunnelv1.InstanceStatus, observedAt time.Time) error {
 	if !ids.Valid(ids.Instance, st.GetInstanceId()) {
 		return nil
@@ -456,15 +505,39 @@ func recordActual(ctx context.Context, q *sqlc.Queries, tenantID, nodeID string,
 	return err
 }
 
-func (s *NodeService) reconcile(ctx context.Context, nodeID string, r *tunnelv1.ReconcileReport) error {
-	reported := make([]string, 0, len(r.GetInstances()))
-	for _, st := range r.GetInstances() {
-		if ids.Valid(ids.Instance, st.GetInstanceId()) {
-			reported = append(reported, st.GetInstanceId())
-		}
+func prepareReconcileStatuses(instances []*tunnelv1.InstanceStatus) (idsList, states, details []string) {
+	if len(instances) == 0 {
+		return []string{}, nil, nil
 	}
-	var tenants []string
+	idxByID := make(map[string]int, len(instances))
+	idsList = make([]string, 0, len(instances))
+	states = make([]string, 0, len(instances))
+	details = make([]string, 0, len(instances))
+	for _, st := range instances {
+		id := st.GetInstanceId()
+		if !ids.Valid(ids.Instance, id) {
+			continue
+		}
+		state := sanitizePGText(st.GetState(), 32)
+		detail := sanitizePGText(st.GetDetail(), 255)
+		if idx, exists := idxByID[id]; exists {
+			states[idx] = state
+			details[idx] = detail
+			continue
+		}
+		idxByID[id] = len(idsList)
+		idsList = append(idsList, id)
+		states = append(states, state)
+		details = append(details, detail)
+	}
+	return idsList, states, details
+}
+
+func (s *NodeService) reconcile(ctx context.Context, nodeID string, r *tunnelv1.ReconcileReport) error {
+	reported, states, details := prepareReconcileStatuses(r.GetInstances())
+	var recoveryTenants []string
 	observedAt := s.clock.Now()
+	stableBefore := observedAt.Add(-nodeRecoveryStableWindow)
 	err := s.store.WithScope(ctx, store.Scope{Platform: true}, func(q *sqlc.Queries) error {
 		node, err := q.GetNodeByID(ctx, nodeID)
 		if errors.Is(err, pgx.ErrNoRows) {
@@ -473,19 +546,55 @@ func (s *NodeService) reconcile(ctx context.Context, nodeID string, r *tunnelv1.
 		if err != nil {
 			return err
 		}
-		if tenants, err = nodeInstanceTenants(ctx, q, node); err != nil {
-			return err
-		}
-		for _, tenantID := range tenants {
-			for _, st := range r.GetInstances() {
-				if err := recordActual(ctx, q, tenantID, nodeID, st, observedAt); err != nil {
+		if node.TenantID == ids.PoolTenant {
+			if len(reported) > 0 {
+				if _, err := q.RecordPoolNodeInstancesActualStateBatch(ctx, sqlc.RecordPoolNodeInstancesActualStateBatchParams{
+					NodeID: nodeID, Ids: reported, ActualStates: states, ActualDetails: details,
+					ObservedAt: ts(observedAt), StableBefore: ts(stableBefore),
+					RecoveryBaseSeconds: nodeRecoveryBaseDelay.Seconds(), RecoveryMaxSeconds: nodeRecoveryMaxDelay.Seconds(),
+				}); err != nil {
 					return err
 				}
 			}
-			if err := q.MarkUnreportedInstancesMissing(ctx, sqlc.MarkUnreportedInstancesMissingParams{
-				TenantID: tenantID, NodeID: text(nodeID), ReportedIds: reported, ObservedAt: ts(observedAt),
+			if err := q.MarkPoolNodeUnreportedInstancesMissing(ctx, sqlc.MarkPoolNodeUnreportedInstancesMissingParams{
+				NodeID: nodeID, ReportedIds: reported, ObservedAt: ts(observedAt),
 			}); err != nil {
 				return err
+			}
+			if node.FirewallHealthy {
+				recoveryNow := s.clock.Now()
+				if recoveryTenants, err = q.ListPoolNodeRecoveryTenants(ctx, sqlc.ListPoolNodeRecoveryTenantsParams{
+					NodeID: nodeID, AsOf: ts(recoveryNow),
+				}); err != nil {
+					return err
+				}
+			}
+			return nil
+		}
+		if len(reported) > 0 {
+			if _, err := q.RecordTenantNodeInstancesActualStateBatch(ctx, sqlc.RecordTenantNodeInstancesActualStateBatchParams{
+				TenantID: node.TenantID, NodeID: nodeID, Ids: reported, ActualStates: states, ActualDetails: details,
+				ObservedAt: ts(observedAt), StableBefore: ts(stableBefore),
+				RecoveryBaseSeconds: nodeRecoveryBaseDelay.Seconds(), RecoveryMaxSeconds: nodeRecoveryMaxDelay.Seconds(),
+			}); err != nil {
+				return err
+			}
+		}
+		if err := q.MarkUnreportedInstancesMissing(ctx, sqlc.MarkUnreportedInstancesMissingParams{
+			TenantID: node.TenantID, NodeID: text(nodeID), ReportedIds: reported, ObservedAt: ts(observedAt),
+		}); err != nil {
+			return err
+		}
+		if node.FirewallHealthy {
+			recoveryNow := s.clock.Now()
+			hasDue, err := q.HasTenantNodeRecoveryInstances(ctx, sqlc.HasTenantNodeRecoveryInstancesParams{
+				TenantID: node.TenantID, NodeID: nodeID, AsOf: ts(recoveryNow),
+			})
+			if err != nil {
+				return err
+			}
+			if hasDue {
+				recoveryTenants = []string{node.TenantID}
 			}
 		}
 		return nil
@@ -493,23 +602,12 @@ func (s *NodeService) reconcile(ctx context.Context, nodeID string, r *tunnelv1.
 	if err != nil {
 		return fmt.Errorf("reconcile %s: %w", nodeID, err)
 	}
-	for _, tenantID := range tenants {
+	for _, tenantID := range recoveryTenants {
 		if err := s.recoverStoppedInstances(ctx, tenantID, nodeID); err != nil {
 			return fmt.Errorf("recover instances on %s: %w", nodeID, err)
 		}
 	}
 	return nil
-}
-
-func nodeInstanceTenants(ctx context.Context, q *sqlc.Queries, node sqlc.TargetNode) ([]string, error) {
-	if node.TenantID != ids.PoolTenant {
-		return []string{node.TenantID}, nil
-	}
-	tenants, err := q.ListNodeInstanceTenants(ctx, text(node.ID))
-	if err != nil {
-		return nil, fmt.Errorf("list tenants on pool node %s: %w", node.ID, err)
-	}
-	return tenants, nil
 }
 
 func (s *NodeService) recoverStoppedInstances(ctx context.Context, tenantID, nodeID string) error {
@@ -603,6 +701,16 @@ type resourceJSON struct {
 
 func resources(r *tunnelv1.Resources) resourceJSON {
 	return resourceJSON{CPUMillis: r.GetCpuMillis(), MemoryBytes: r.GetMemoryBytes(), DiskBytes: r.GetDiskBytes()}
+}
+
+func sanitizePGText(s string, maxBytes int) string {
+	if strings.IndexByte(s, 0) >= 0 {
+		s = strings.ReplaceAll(s, "\x00", "")
+	}
+	if !utf8.ValidString(s) {
+		s = strings.ToValidUTF8(s, "")
+	}
+	return truncate(s, maxBytes)
 }
 
 func truncate(s string, n int) string {
