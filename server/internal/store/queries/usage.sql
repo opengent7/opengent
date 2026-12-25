@@ -10,14 +10,23 @@ WHERE i.tenant_id = sqlc.arg('tenant_id') AND i.id = sqlc.arg('instance_id') AND
 
 -- name: UsageForPeriod :many
 -- scope: platform 小时级用量汇总任务跨租户聚合资源与构建用量。
+-- 将 running 拆为未结束（命中 usage_events_running_open）与已结束（命中 usage_events_running_ended）两个互斥分支，避免 30 天全表扫描。
 WITH running AS (
     SELECT tenant_id, instance_id, project_id, user_id, target_id, instance_class, sandbox_level, started_at,
            cpu_millis, memory_bytes,
-           extract(epoch FROM least(coalesce(ended_at, 'infinity'::timestamptz), sqlc.arg('period_end')::timestamptz)
+           extract(epoch FROM sqlc.arg('period_end')::timestamptz
                               - greatest(started_at, sqlc.arg('period_start')::timestamptz))::float8 AS secs
     FROM usage_events
-    WHERE kind = 'running' AND started_at < sqlc.arg('period_end')::timestamptz
-      AND (ended_at IS NULL OR ended_at > sqlc.arg('period_start')::timestamptz)
+    WHERE kind = 'running' AND ended_at IS NULL AND started_at < sqlc.arg('period_end')::timestamptz
+    UNION ALL
+    SELECT tenant_id, instance_id, project_id, user_id, target_id, instance_class, sandbox_level, started_at,
+           cpu_millis, memory_bytes,
+           extract(epoch FROM least(ended_at, sqlc.arg('period_end')::timestamptz)
+                              - greatest(started_at, sqlc.arg('period_start')::timestamptz))::float8 AS secs
+    FROM usage_events
+    WHERE kind = 'running' AND ended_at IS NOT NULL
+      AND ended_at > sqlc.arg('period_start')::timestamptz
+      AND started_at < sqlc.arg('period_end')::timestamptz
 ), metrics AS (
     SELECT tenant_id, instance_id, project_id, user_id, target_id, instance_class, sandbox_level, started_at,
            'instance_running_seconds' AS metric, secs AS value FROM running
@@ -118,6 +127,28 @@ INSERT INTO usage_records (id, tenant_id, project_id, user_id, instance_id, targ
 VALUES (sqlc.arg('id'), sqlc.arg('tenant_id'), sqlc.arg('project_id'), sqlc.arg('user_id'), sqlc.arg('instance_id'),
         sqlc.arg('target_id'), sqlc.arg('target_scope'), sqlc.arg('instance_class'), sqlc.arg('sandbox_level'),
         sqlc.arg('metric'), sqlc.arg('value'), sqlc.arg('period_start'), sqlc.arg('period_end'))
+ON CONFLICT (tenant_id, instance_id, metric, period_start) DO UPDATE SET
+    project_id = EXCLUDED.project_id, user_id = EXCLUDED.user_id, target_id = EXCLUDED.target_id,
+    target_scope = EXCLUDED.target_scope, instance_class = EXCLUDED.instance_class,
+    sandbox_level = EXCLUDED.sandbox_level, value = EXCLUDED.value, period_end = EXCLUDED.period_end, updated_at = now();
+
+-- name: UpsertUsageRecords :exec
+-- 小时级用量汇总任务批量幂等覆盖用量记录（跨租户调用方已在平台作用域中）。
+INSERT INTO usage_records (id, tenant_id, project_id, user_id, instance_id, target_id, target_scope, instance_class,
+                           sandbox_level, metric, value, period_start, period_end)
+SELECT unnest(sqlc.arg('ids')::text[]),
+       unnest(sqlc.arg('tenant_ids')::text[]),
+       unnest(sqlc.arg('project_ids')::text[]),
+       unnest(sqlc.arg('user_ids')::text[]),
+       unnest(sqlc.arg('instance_ids')::text[]),
+       unnest(sqlc.arg('target_ids')::text[]),
+       unnest(sqlc.arg('target_scopes')::text[]),
+       unnest(sqlc.arg('instance_classes')::text[]),
+       unnest(sqlc.arg('sandbox_levels')::text[]),
+       unnest(sqlc.arg('metrics')::text[]),
+       unnest(sqlc.arg('values')::float8[]),
+       sqlc.arg('period_start')::timestamptz,
+       sqlc.arg('period_end')::timestamptz
 ON CONFLICT (tenant_id, instance_id, metric, period_start) DO UPDATE SET
     project_id = EXCLUDED.project_id, user_id = EXCLUDED.user_id, target_id = EXCLUDED.target_id,
     target_scope = EXCLUDED.target_scope, instance_class = EXCLUDED.instance_class,
