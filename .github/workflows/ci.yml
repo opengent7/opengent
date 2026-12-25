@@ -197,12 +197,16 @@ jobs:
       - name: tests (shard ${{ matrix.shard }} of 6)
         run: scripts/ci/go-test-shard.sh 6 ${{ matrix.shard }}
 
-  # 竞态检测只跑单元测试：-race 下耗时是平时的数倍，集成测试已经分 6 片，不再加一遍。隧道、Gateway 与中继是并发密集的
-  # 代码；Fuzz 目标的种子语料也随单元测试运行。缓存键多带一个文件，不与 go-test 的非 -race 缓存互相覆盖。
+  # 竞态检测只跑单元测试：按实测 -race 包耗时 LPT 均分到 4 台 runner；当 factory-check 同轮已跑 factoryctl -race 时自动去重。
+  # 隧道、Gateway 与中继是并发密集的代码；Fuzz 目标的种子语料也随单元测试运行。缓存键多带一个文件，不与 go-test 的非 -race 缓存互相覆盖。
   go-race:
     needs: changes
     if: needs.changes.outputs.go == 'true'
     runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        shard: [0, 1, 2, 3]
     steps:
       - uses: actions/checkout@v7
       - uses: actions/setup-go@v7
@@ -212,8 +216,10 @@ jobs:
             server/go.sum
             sdk/go/go.sum
             scripts/go-fuzz.sh
-      - name: unit tests with the race detector
-        run: make test-race
+      - name: unit tests with the race detector (shard ${{ matrix.shard }} of 4)
+        env:
+          SKIP_FACTORYCTL: ${{ needs.changes.outputs.factory == 'true' && '1' || '0' }}
+        run: scripts/ci/go-race-shard.sh 4 ${{ matrix.shard }}
 
   # govulncheck 只报告代码实际调用到的已知漏洞（server 与 Go SDK）。漏洞库随时间更新：与改动无关的拉取请求也可能因为
   # 新公布的漏洞失败，这时升级受影响的依赖或 Go 版本，不要跳过本任务。
