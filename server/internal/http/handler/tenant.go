@@ -209,19 +209,15 @@ func quotasFromDTO(q gen.Quotas) domain.Quotas {
 }
 
 type httpResponseFlushWriter struct {
-	w http.ResponseWriter
-}
-
-func (fw httpResponseFlushWriter) Write(p []byte) (int, error) {
-	return fw.w.Write(p)
+	io.Writer
+	flush func() error
 }
 
 func (fw httpResponseFlushWriter) FlushError() error {
-	err := http.NewResponseController(fw.w).Flush()
-	if errors.Is(err, http.ErrNotSupported) {
+	if fw.flush == nil {
 		return nil
 	}
-	return err
+	return fw.flush()
 }
 
 type exportTenantDataStreamResponse struct {
@@ -231,9 +227,20 @@ type exportTenantDataStreamResponse struct {
 
 func (r exportTenantDataStreamResponse) VisitExportTenantDataResponse(w http.ResponseWriter) error {
 	w.Header().Set("Content-Type", "application/zip")
+	w.Header().Set("X-Content-Type-Options", "nosniff")
 	w.Header().Set("Content-Disposition", r.disposition)
 	w.WriteHeader(http.StatusOK)
-	return r.stream(httpResponseFlushWriter{w: w})
+	rc := http.NewResponseController(w)
+	return r.stream(httpResponseFlushWriter{
+		Writer: w,
+		flush: func() error {
+			err := rc.Flush()
+			if errors.Is(err, http.ErrNotSupported) {
+				return nil
+			}
+			return err
+		},
+	})
 }
 
 func (a *API) ExportTenantData(ctx context.Context, req gen.ExportTenantDataRequestObject) (gen.ExportTenantDataResponseObject, error) {
