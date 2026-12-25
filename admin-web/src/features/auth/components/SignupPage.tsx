@@ -39,10 +39,12 @@ function SignupCard() {
     resolver: zodResolver(schema),
     defaultValues: { email: "", name: "", password: "", tenant_name: "", tenant_slug: "" },
   });
+  const { errors, isSubmitting } = form.formState;
   const submit = form.handleSubmit(async (values) => {
     setError(null);
+    const locale = matchLocale(i18n.language) ?? "zh-CN";
     try {
-      await api.auth.signup({ body: { ...values, locale: matchLocale(i18n.language) ?? "zh-CN" } });
+      await api.auth.signup({ body: { ...values, locale } });
       form.reset();
       setSent(true);
     } catch (err) {
@@ -88,7 +90,7 @@ function SignupCard() {
               ) : null}
               {(["email", "name", "password", "tenant_name", "tenant_slug"] as const).map(
                 (name) => (
-                  <Field key={name} data-invalid={Boolean(form.formState.errors[name])}>
+                  <Field key={name} data-invalid={Boolean(errors[name])}>
                     <FieldLabel htmlFor={`signup-${name}`}>{t(`signup.fields.${name}`)}</FieldLabel>
                     <Input
                       id={`signup-${name}`}
@@ -102,15 +104,15 @@ function SignupCard() {
                               ? "name"
                               : "off"
                       }
-                      aria-invalid={Boolean(form.formState.errors[name])}
+                      aria-invalid={Boolean(errors[name])}
                       {...form.register(name)}
                     />
-                    <FieldError errors={[form.formState.errors[name]]} />
+                    <FieldError errors={[errors[name]]} />
                   </Field>
                 ),
               )}
-              <Button type="submit" size="lg" disabled={form.formState.isSubmitting}>
-                {form.formState.isSubmitting ? <Spinner data-icon="inline-start" /> : null}
+              <Button type="submit" size="lg" disabled={isSubmitting}>
+                {isSubmitting ? <Spinner data-icon="inline-start" /> : null}
                 {t("signup.submit")}
               </Button>
             </FieldGroup>

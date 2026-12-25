@@ -42,24 +42,49 @@ function useScrollFade(
   const [fade, setFade] = React.useState<ScrollFadeState>({ start: false, end: false });
   React.useEffect(() => {
     const el = ref.current;
-    if (!enabled || !el || typeof ResizeObserver === "undefined") return;
+    if (!enabled || !el) return;
+    let rafId: number | null = null;
+    let scheduled = false;
+    let lastFade = el.dataset.fade;
     const update = () => {
       const start = el.scrollLeft > 1;
       const end = el.scrollLeft + el.clientWidth < el.scrollWidth - 1;
-      el.dataset.fade = start && end ? "both" : start ? "start" : end ? "end" : "none";
+      const nextFade = start && end ? "both" : start ? "start" : end ? "end" : "none";
+      if (nextFade !== lastFade) {
+        lastFade = nextFade;
+        el.dataset.fade = nextFade;
+      }
       setFade((prev) => (prev.start === start && prev.end === end ? prev : { start, end }));
+    };
+    const scheduleUpdate = () => {
+      if (scheduled) return;
+      scheduled = true;
+      const id = requestAnimationFrame(() => {
+        scheduled = false;
+        rafId = null;
+        update();
+      });
+      if (scheduled) {
+        rafId = id;
+      }
     };
     const active = el.querySelector<HTMLElement>("[data-active], [aria-current='page']");
     if (active && active.offsetLeft + active.offsetWidth > el.clientWidth) {
       el.scrollLeft = active.offsetLeft + active.offsetWidth - el.clientWidth + 48;
     }
     update();
-    el.addEventListener("scroll", update, { passive: true });
-    const observer = new ResizeObserver(update);
-    observer.observe(el);
+    el.addEventListener("scroll", scheduleUpdate, { passive: true });
+    const resizeObserver = typeof ResizeObserver === "function" ? new ResizeObserver(update) : null;
+    resizeObserver?.observe(el);
+    const mutationObserver =
+      typeof MutationObserver === "function" ? new MutationObserver(scheduleUpdate) : null;
+    mutationObserver?.observe(el, { childList: true });
     return () => {
-      el.removeEventListener("scroll", update);
-      observer.disconnect();
+      if (rafId !== null) cancelAnimationFrame(rafId);
+      scheduled = false;
+      el.removeEventListener("scroll", scheduleUpdate);
+      resizeObserver?.disconnect();
+      mutationObserver?.disconnect();
     };
   }, [ref, enabled]);
   return fade;

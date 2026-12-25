@@ -1,3 +1,4 @@
+import ICU from "i18next-icu";
 import { describe, expect, it } from "vite-plus/test";
 import { z } from "zod";
 
@@ -165,31 +166,179 @@ describe("namespace-split routing and selective locale switching", () => {
   });
 });
 
-describe("FastICU plain-string fast path", () => {
-  it("returns plain strings directly and delegates ICU placeholders/quotes to IntlMessageFormat", () => {
-    const icu = createFastICU() as ReturnType<typeof createFastICU> & {
-      parse: (
-        res: string,
-        options: Record<string, unknown> | undefined,
-        lng: string,
-        ns: string,
-        key: string,
-      ) => string;
-      mem: Record<string, unknown>;
-    };
+function collectAllLeafStrings(
+  obj: Record<string, unknown>,
+  prefix = "",
+  out: Array<{ key: string; value: string }> = [],
+): Array<{ key: string; value: string }> {
+  for (const [k, v] of Object.entries(obj)) {
+    const key = prefix ? `${prefix}.${k}` : k;
+    if (typeof v === "string") {
+      out.push({ key, value: v });
+    } else if (v && typeof v === "object") {
+      collectAllLeafStrings(v as Record<string, unknown>, key, out);
+    }
+  }
+  return out;
+}
+
+function buildSampleVars(template: string): Record<string, unknown> {
+  const vars: Record<string, unknown> = {};
+  const re = /\{([A-Za-z_][A-Za-z0-9_]*)(?:,|\})/g;
+  for (const match of template.matchAll(re)) {
+    const name = match[1]!;
+    if (!(name in vars)) {
+      vars[name] =
+        /count|num|max|min|total|days|hours|minutes|seconds|size|limit|port|len|page/i.test(name) ||
+        name === "n"
+          ? 3
+          : `sample_${name}`;
+    }
+  }
+  return vars;
+}
+
+type TestIcu = ReturnType<typeof createFastICU> & {
+  parse: (
+    res: string,
+    options: Record<string, unknown> | undefined,
+    lng: string,
+    ns: string,
+    key: string,
+  ) => string;
+  mem: Record<string, unknown>;
+};
+
+describe("FastICU fast path, parity, and cache eviction", () => {
+  it("handles plain strings, apostrophe contractions, and simple {var} without AST memoization", () => {
+    const icu = createFastICU() as TestIcu;
     expect(icu.parse("OpenGent Admin", undefined, "en-US", "common", "plain")).toBe(
       "OpenGent Admin",
     );
+    expect(icu.parse("Can't delete workspace", undefined, "en-US", "common", "apos")).toBe(
+      "Can't delete workspace",
+    );
+    expect(
+      icu.parse(
+        "Can't delete {name} ({count})",
+        { name: "prod", count: 42 },
+        "en-US",
+        "common",
+        "simpleVar",
+      ),
+    ).toBe("Can't delete prod (42)");
     expect(Object.keys(icu.mem)).toHaveLength(0);
+
     expect(
       icu.parse(
         "{count, plural, one {# item} other {# items}}",
         { count: 3 },
         "en-US",
         "common",
-        "n",
+        "plural",
       ),
     ).toBe("3 items");
-    expect(icu.parse("It''s ready", undefined, "en-US", "common", "q")).toBe("It's ready");
+    expect(icu.parse("It''s ready", undefined, "en-US", "common", "escaped")).toBe("It's ready");
+    expect(Object.keys(icu.mem)).toHaveLength(1);
+  });
+
+  it("matches i18next-icu exactly on edge-case escapes, missing/null/boolean/object values, and stray braces", () => {
+    const fast = createFastICU() as TestIcu;
+    const baseline = new ICU() as unknown as TestIcu;
+    const cases: Array<[string, Record<string, unknown> | undefined]> = [
+      ["It''s ready", undefined],
+      ["Quote '{x}' literal", { x: "a" }],
+      ["Quote '<tag>' literal", {}],
+      ["Quote '#' literal", {}],
+      ["Single quote end'", {}],
+      ["Hello {name}", undefined],
+      ["Hello {name}", {}],
+      ["Hello {name}", { name: null }],
+      ["Hello {name}", { name: undefined }],
+      ["Flag {b}", { b: true }],
+      ["Flag {b}", { b: false }],
+      ["Obj {o}", { o: { a: 1 } }],
+      ["Num {n}", { n: 0 }],
+      ["Num {n}", { n: -0 }],
+      ["Num {n}", { n: 1234567 }],
+      ["Num {n}", { n: Number.NaN }],
+      ["Proto {toString}", {}],
+      ["Stray } close", {}],
+      ["Stray } before {name}", { name: "x" }],
+      ["Stray after {name} }", { name: "x" }],
+      ["Unclosed {name", { name: "x" }],
+      ["Spaced { name }", { name: "x" }],
+    ];
+    for (let i = 0; i < cases.length; i++) {
+      const [res, opts] = cases[i]!;
+      const got = fast.parse(res, opts, "en-US", "common", `edge_${i}`);
+      const want = baseline.parse(res, opts, "en-US", "common", `edge_${i}`);
+      expect(got, `edge case ${i}: ${res}`).toEqual(want);
+    }
+    expect(fast.parse("Hello {name}", { name: "world" }, "en_US", "common", "bad_locale")).toEqual(
+      baseline.parse("Hello {name}", { name: "world" }, "en_US", "common", "bad_locale"),
+    );
+  });
+
+  it("achieves 100% output equivalence across every key in en-US and zh-CN against i18next-icu", () => {
+    const fast = createFastICU() as TestIcu;
+    const baseline = new ICU() as unknown as TestIcu;
+    let totalChecked = 0;
+
+    for (const locale of LOCALES) {
+      for (const ns of NAMESPACES) {
+        const bundle = i18n.getResourceBundle(locale, ns) as Record<string, unknown>;
+        const entries = collectAllLeafStrings(bundle);
+        for (const { key, value } of entries) {
+          const vars = buildSampleVars(value);
+          const got = fast.parse(value, vars, locale, ns, key);
+          const want = baseline.parse(value, vars, locale, ns, key);
+          expect(got, `${locale}:${ns}:${key}`).toBe(want);
+          totalChecked++;
+        }
+      }
+    }
+
+    expect(totalChecked).toBeGreaterThan(15_000);
+    const fastCachedCount = Object.values(fast.mem).reduce<number>((acc, nsMap) => {
+      if (!nsMap || typeof nsMap !== "object") return acc;
+      return (
+        acc +
+        Object.values(nsMap as Record<string, Record<string, unknown>>).reduce<number>(
+          (nsAcc, keys) => nsAcc + Object.keys(keys).length,
+          0,
+        )
+      );
+    }, 0);
+    expect(fastCachedCount).toBeLessThan(200);
+  });
+
+  it("evicts cached ICU ASTs on languageChanged", () => {
+    const icu = createFastICU() as TestIcu;
+    const listeners = new Map<string, Array<() => void>>();
+    const fakeI18n = {
+      options: {},
+      on(event: string, fn: () => void) {
+        const arr = listeners.get(event) ?? [];
+        arr.push(fn);
+        listeners.set(event, arr);
+      },
+      store: { on() {} },
+    };
+    icu.init(fakeI18n as never);
+
+    expect(
+      icu.parse(
+        "{count, plural, one {# item} other {# items}}",
+        { count: 2 },
+        "en-US",
+        "common",
+        "items",
+      ),
+    ).toBe("2 items");
+    expect(Object.keys(icu.mem)).toHaveLength(1);
+
+    for (const fn of listeners.get("languageChanged") ?? []) fn();
+    expect(Object.keys(icu.mem)).toHaveLength(0);
   });
 });

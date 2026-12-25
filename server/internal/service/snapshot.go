@@ -8,6 +8,7 @@ import (
 	"time"
 
 	"github.com/jackc/pgx/v5"
+	"golang.org/x/sync/errgroup"
 
 	"github.com/opengent7/opengent/server/internal/audit"
 	"github.com/opengent7/opengent/server/internal/domain"
@@ -344,17 +345,51 @@ func (s *SnapshotService) collectPacks(ctx context.Context, scope store.Scope, i
 	if err != nil {
 		return err
 	}
-	for _, p := range orphans {
-		if err := s.objects.Delete(ctx, os, p.ObjectKey); err != nil {
-			return err
+	const packDeleteConcurrency = 8
+	deleted := make([]bool, len(orphans))
+	delErrs := make([]error, len(orphans))
+	if len(orphans) == 1 {
+		if err := s.objects.Delete(ctx, os, orphans[0].ObjectKey); err != nil {
+			delErrs[0] = err
+		} else {
+			deleted[0] = true
 		}
+	} else {
+		var eg errgroup.Group
+		eg.SetLimit(packDeleteConcurrency)
+		for i, p := range orphans {
+			idx, pack := i, p
+			eg.Go(func() error {
+				if err := s.objects.Delete(ctx, os, pack.ObjectKey); err != nil {
+					delErrs[idx] = err
+				} else {
+					deleted[idx] = true
+				}
+				return nil
+			})
+		}
+		_ = eg.Wait()
+	}
+	succeededIDs := make([]string, 0, len(orphans))
+	var firstErr error
+	for i, p := range orphans {
+		if deleted[i] {
+			succeededIDs = append(succeededIDs, p.ID)
+		} else if firstErr == nil && delErrs[i] != nil {
+			firstErr = delErrs[i]
+		}
+	}
+	if len(succeededIDs) > 0 {
 		if err := s.store.WithScope(ctx, scope, func(q *sqlc.Queries) error {
-			return q.DeleteSnapshotPack(ctx, sqlc.DeleteSnapshotPackParams{TenantID: scope.TenantID, ID: p.ID})
+			return q.DeleteSnapshotPacksBatch(ctx, sqlc.DeleteSnapshotPacksBatchParams{
+				TenantID: scope.TenantID,
+				Ids:      succeededIDs,
+			})
 		}); err != nil {
 			return err
 		}
 	}
-	return nil
+	return firstErr
 }
 
 func (s *SnapshotService) instance(ctx context.Context, q *sqlc.Queries, tenantID, instanceID string) (sqlc.AgentInstance, error) {

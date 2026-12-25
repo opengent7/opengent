@@ -3,11 +3,10 @@ package service
 import (
 	"context"
 	"encoding/json"
-	"errors"
+	"fmt"
 	"slices"
 
-	"github.com/jackc/pgx/v5"
-
+	"github.com/opengent7/opengent/server/internal/authz"
 	"github.com/opengent7/opengent/server/internal/domain"
 	"github.com/opengent7/opengent/server/internal/store/sqlc"
 )
@@ -129,7 +128,14 @@ func (s *ModelGatewayService) PreviewDeleteProvider(ctx context.Context, id stri
 		AffectedRouteGroups: []DeletePreviewRouteGroupImpact{},
 		AffectedPolicies:    []DeletePreviewPolicyImpact{},
 	}
-	err := s.manage(ctx, func(q *sqlc.Queries, tenantID, _ string) error {
+	sc, _, err := tenantAuth(ctx, authz.ModelGatewayManage)
+	if err != nil {
+		return nil, fmt.Errorf("model gateway: %w", err)
+	}
+	sc.ReadOnly = true
+	sc.RepeatableRead = true
+	tenantID := sc.TenantID
+	err = s.store.WithScope(ctx, sc, func(q *sqlc.Queries) error {
 		if _, err := loadGatewayProvider(ctx, q, tenantID, id, false); err != nil {
 			return err
 		}
@@ -140,15 +146,44 @@ func (s *ModelGatewayService) PreviewDeleteProvider(ctx context.Context, id stri
 		matchMember := func(m domain.RouteMember) bool { return m.ProviderID == id }
 		matchDecision := func(dm *domain.DecisionModelConfig) bool { return dm != nil && dm.ProviderID == id }
 
+		var membersByGroup map[string][]domain.RouteMember
+		var pubRevByID map[string]sqlc.ModelRouteRevision
+		if len(groups) > 0 {
+			allMemberRows, err := q.ListAllModelRouteMembers(ctx, tenantID)
+			if err != nil {
+				return err
+			}
+			membersByGroup = groupRouteMembersByGroupID(allMemberRows)
+			revIDs := make([]string, 0, len(groups))
+			seenRevs := make(map[string]struct{}, len(groups))
+			for _, g := range groups {
+				if g.Status == domain.RouteGroupPublished && g.PublishedRevisionID.Valid {
+					if _, ok := seenRevs[g.PublishedRevisionID.String]; !ok {
+						seenRevs[g.PublishedRevisionID.String] = struct{}{}
+						revIDs = append(revIDs, g.PublishedRevisionID.String)
+					}
+				}
+			}
+			if len(revIDs) > 0 {
+				pubRevs, err := q.ListModelRouteRevisionsByIDs(ctx, sqlc.ListModelRouteRevisionsByIDsParams{
+					TenantID: tenantID,
+					Ids:      revIDs,
+				})
+				if err != nil {
+					return err
+				}
+				pubRevByID = make(map[string]sqlc.ModelRouteRevision, len(pubRevs))
+				for _, r := range pubRevs {
+					pubRevByID[r.ID] = r
+				}
+			}
+		}
+
 		minAutoProviders := domain.DefaultAutoGroupMinProviders
 		loadedAutoMin := false
 
 		for _, g := range groups {
-			rows, err := q.ListModelRouteMembers(ctx, sqlc.ListModelRouteMembersParams{TenantID: tenantID, RouteGroupID: g.ID})
-			if err != nil {
-				return err
-			}
-			draftMembers := rowsToRouteMembers(rows)
+			draftMembers := membersByGroup[g.ID]
 			draftCR, err := domain.ParseContentRouting(g.ContentRouting)
 			if err != nil {
 				return err
@@ -160,13 +195,7 @@ func (s *ModelGatewayService) PreviewDeleteProvider(ctx context.Context, id stri
 			publishedAffected := false
 			published := g.Status == domain.RouteGroupPublished
 			if published && g.PublishedRevisionID.Valid {
-				prevRev, rerr := q.GetModelRouteRevision(ctx, sqlc.GetModelRouteRevisionParams{
-					TenantID: tenantID, RouteGroupID: g.ID, ID: g.PublishedRevisionID.String,
-				})
-				if rerr != nil && !errors.Is(rerr, pgx.ErrNoRows) {
-					return rerr
-				}
-				if rerr == nil {
+				if prevRev, ok := pubRevByID[g.PublishedRevisionID.String]; ok && prevRev.RouteGroupID == g.ID {
 					publishedAffected = publishedRevisionMatches(prevRev.StrategySnapshot, prevRev.MembersSnapshot, matchMember, matchDecision)
 				}
 			}
@@ -200,7 +229,7 @@ func (s *ModelGatewayService) PreviewDeleteProvider(ctx context.Context, id stri
 					if pruned.ManualRefChanged {
 						prunedGroup.ManualMemberRef = pruned.ManualMemberRef
 					}
-					if _, _, verr := validateRouteGroupPublishCandidates(ctx, q, tenantID, prunedGroup, pruned.Members, pruned.ContentRouting); verr != nil {
+					if _, _, verr := validateRouteGroupPublishCandidatesWithMode(ctx, q, tenantID, prunedGroup, pruned.Members, pruned.ContentRouting, false); verr != nil {
 						if isPublishFallbackErr(verr) {
 							willDisable = true
 						} else {
@@ -230,7 +259,7 @@ func (s *ModelGatewayService) PreviewDeleteProvider(ctx context.Context, id stri
 		return nil
 	})
 	if err != nil {
-		return nil, err
+		return nil, fmt.Errorf("model gateway: %w", err)
 	}
 	return out, nil
 }

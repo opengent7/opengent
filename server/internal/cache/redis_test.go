@@ -84,3 +84,49 @@ func TestRedisCompareAndExpireKeepsPositiveTTL(t *testing.T) {
 		})
 	}
 }
+
+func TestNewRedisEnablesContextTimeoutAndBoundsTCPBlackhole(t *testing.T) {
+	ln, err := net.Listen("tcp", "127.0.0.1:0")
+	if err != nil {
+		t.Fatalf("listen: %v", err)
+	}
+	done := make(chan struct{})
+	defer func() {
+		close(done)
+		_ = ln.Close()
+	}()
+	go func() {
+		for {
+			conn, aerr := ln.Accept()
+			if aerr != nil {
+				return
+			}
+			go func(c net.Conn) {
+				defer func() { _ = c.Close() }()
+				<-done
+			}(conn)
+		}
+	}()
+
+	r, err := NewRedis("redis://" + ln.Addr().String() + "/0")
+	if err != nil {
+		t.Fatalf("NewRedis: %v", err)
+	}
+	defer func() { _ = r.Close() }()
+
+	if !r.cli.Options().ContextTimeoutEnabled {
+		t.Fatal("NewRedis must enable go-redis ContextTimeoutEnabled so ctx deadlines bound socket I/O")
+	}
+
+	ctx, cancel := context.WithTimeout(t.Context(), 100*time.Millisecond)
+	defer cancel()
+	start := time.Now()
+	_, _, err = r.WindowAllow(ctx, "og:rl:blackhole", 5, time.Minute, 1)
+	elapsed := time.Since(start)
+	if err == nil {
+		t.Fatal("expected blackhole WindowAllow to fail with timeout")
+	}
+	if elapsed > 500*time.Millisecond {
+		t.Fatalf("WindowAllow ignored ctx deadline on TCP blackhole: took %v", elapsed)
+	}
+}

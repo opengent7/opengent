@@ -123,4 +123,40 @@ describe("NotificationsMenu", () => {
     expect(await screen.findByText(i18n.t("shell:notifications.emptyUnread"))).toBeVisible();
     expect(markRead).toHaveBeenCalledTimes(1);
   });
+
+  it("clears expanded state when the notifications popover closes", async () => {
+    vi.spyOn(api.me, "get").mockResolvedValue({
+      user: { id: "usr_1", email: "a@example.com", name: "A", is_super_admin: false },
+      tenants: [],
+    } as never);
+    vi.spyOn(api.me, "listMyNotifications").mockResolvedValue({
+      items: [
+        {
+          id: "ntf_read",
+          type: "info",
+          title: "Release notes",
+          body: "Long release notes body",
+          data: {},
+          read_at: "2026-10-20T09:00:00Z",
+          created_at: "2026-10-20T08:00:00Z",
+        },
+      ],
+      unread_count: 0,
+    });
+    const user = userEvent.setup();
+
+    renderWithQueryClient(<NotificationsMenu />);
+    const trigger = screen.getByRole("button", { name: /通知/ });
+    await user.click(trigger);
+
+    const row = await screen.findByRole("button", { name: /Release notes/ });
+    expect(row).toHaveAttribute("aria-expanded", "false");
+    await user.click(row);
+    expect(row).toHaveAttribute("aria-expanded", "true");
+
+    await user.keyboard("{Escape}");
+    await user.click(trigger);
+    const reopenedRow = await screen.findByRole("button", { name: /Release notes/ });
+    expect(reopenedRow).toHaveAttribute("aria-expanded", "false");
+  });
 });

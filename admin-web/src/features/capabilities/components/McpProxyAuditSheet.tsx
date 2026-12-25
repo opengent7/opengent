@@ -40,7 +40,7 @@ export function McpProxyAuditSheet({ tenant, mcp, onClose }: McpProxyAuditSheetP
 
   const query = useQuery(mcpRequestsQuery(tenant, mcp.id, { status, pageToken: currentToken }));
   const items = query.data?.items ?? [];
-  const nextToken = query.data?.next_page_token;
+  const nextToken = query.isPlaceholderData ? undefined : query.data?.next_page_token;
 
   return (
     <Sheet open onOpenChange={(o) => !o && onClose()}>
@@ -93,9 +93,11 @@ export function McpProxyAuditSheet({ tenant, mcp, onClose }: McpProxyAuditSheetP
               items={items}
               isFetching={query.isFetching}
               hasPrev={pageStack.length > 1}
-              hasNext={Boolean(nextToken)}
+              hasNext={Boolean(nextToken && nextToken !== pageStack.at(-1))}
               onPrev={() => setPageStack((s) => (s.length > 1 ? s.slice(0, -1) : s))}
-              onNext={() => nextToken && setPageStack((s) => [...s, nextToken])}
+              onNext={() =>
+                nextToken && setPageStack((s) => (s.at(-1) === nextToken ? s : [...s, nextToken]))
+              }
             />
           )}
         </div>

@@ -39,6 +39,7 @@ type SearchPickerProps = {
   emptyText: string;
   disabled?: boolean;
   onOpenChange?: (open: boolean) => void;
+  onVisibleLimitChange?: (limit: number) => void;
 };
 
 export function SearchPicker({
@@ -61,6 +62,7 @@ export function SearchPicker({
   emptyText,
   disabled = false,
   onOpenChange,
+  onVisibleLimitChange,
 }: SearchPickerProps) {
   const { t } = useTranslation("common");
   const [open, setOpen] = useState(false);
@@ -79,6 +81,7 @@ export function SearchPicker({
     if (!next) {
       setExpanded({ query: "", batches: 1 });
       setActiveValue("");
+      onVisibleLimitChange?.(batchSize);
       if (search) onSearchChange("");
     }
   };
@@ -147,6 +150,7 @@ export function SearchPicker({
               onValueChange={(query) => {
                 setExpanded({ query, batches: 1 });
                 setActiveValue("");
+                onVisibleLimitChange?.(batchSize);
                 onSearchChange(query);
               }}
               placeholder={inputPlaceholder}
@@ -204,7 +208,11 @@ export function SearchPicker({
             type="button"
             variant="ghost"
             size="sm"
-            onClick={() => setExpanded({ query: search, batches: batches + 1 })}
+            onClick={() => {
+              const nextBatches = batches + 1;
+              setExpanded({ query: search, batches: nextBatches });
+              onVisibleLimitChange?.(batchSize * nextBatches);
+            }}
           >
             {t("actions.showMore")}
           </Button>

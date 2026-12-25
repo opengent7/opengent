@@ -159,22 +159,33 @@ func Extract(r io.Reader, dir string) (Manifest, error) {
 		return Manifest{}, err
 	}
 	defer func() { _ = root.Close() }()
+	copyBuf := make([]byte, 32*1024)
+	createdDirs := map[string]struct{}{}
+	ensureDir := func(d string) error {
+		if d == "." || d == "" {
+			return nil
+		}
+		if _, ok := createdDirs[d]; ok {
+			return nil
+		}
+		if err := root.MkdirAll(d, 0o755); err != nil {
+			return err
+		}
+		createdDirs[d] = struct{}{}
+		return nil
+	}
 	st, err := walk(r, func(kind entryKind, name string, h *tar.Header, body io.Reader) error {
 		switch kind {
 		case kindDir:
-			return root.MkdirAll(name, 0o755)
+			return ensureDir(name)
 		case kindSymlink:
-			if dir := path.Dir(name); dir != "." {
-				if err := root.MkdirAll(dir, 0o755); err != nil {
-					return err
-				}
+			if err := ensureDir(path.Dir(name)); err != nil {
+				return err
 			}
 			return root.Symlink(h.Linkname, name)
 		default:
-			if dir := path.Dir(name); dir != "." {
-				if err := root.MkdirAll(dir, 0o755); err != nil {
-					return err
-				}
+			if err := ensureDir(path.Dir(name)); err != nil {
+				return err
 			}
 			perm := os.FileMode(0o644)
 			if h.Mode&0o111 != 0 {
@@ -184,7 +195,7 @@ func Extract(r io.Reader, dir string) (Manifest, error) {
 			if err != nil {
 				return err
 			}
-			n, err := io.Copy(f, body)
+			n, err := io.CopyBuffer(f, body, copyBuf)
 			if cerr := f.Close(); err == nil {
 				err = cerr
 			}

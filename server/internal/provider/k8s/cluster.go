@@ -281,7 +281,7 @@ func (k *Cluster) Ensure(ctx context.Context, s EnsureSpec) (*v1alpha1.AgentInst
 		return nil, err
 	}
 	if s.AllowCreateData != nil && !k.tunnelOnly {
-		if err := preflightHome(ctx, k.reader(), s, ns.Namespace.Name); err != nil {
+		if err := preflightHomeWithExisting(ctx, k.reader(), s, preExisting, preErr); err != nil {
 			return nil, err
 		}
 	}
@@ -1107,6 +1107,9 @@ func (k *Cluster) WaitGone(ctx context.Context, instanceID string) error {
 }
 
 func (k *Cluster) WaitGoneFor(ctx context.Context, tenantID, projectID, instanceID string) (bool, error) {
+	if err := ctx.Err(); err != nil {
+		return false, err
+	}
 	var lastKey types.NamespacedName
 	if tenantID != "" || projectID != "" {
 		key, err := scopedInstanceKey(tenantID, projectID, instanceID)
@@ -1120,14 +1123,39 @@ func (k *Cluster) WaitGoneFor(ctx context.Context, tenantID, projectID, instance
 	t := time.NewTicker(pollInterval)
 	defer t.Stop()
 	for {
-		ai, err := k.findDirect(ctx, instanceID)
+		if err := ctx.Err(); err != nil {
+			return false, err
+		}
+		var (
+			ai            *v1alpha1.AgentInstance
+			err           error
+			crAlreadyGone bool
+		)
+		if lastKey.Namespace != "" && lastKey.Name != "" {
+			got := &v1alpha1.AgentInstance{}
+			gerr := k.reader().Get(ctx, lastKey, got)
+			switch {
+			case gerr == nil:
+				ai = got
+			case apierrors.IsNotFound(gerr):
+				if entry, ok := k.cachedKey(instanceID); ok {
+					k.forgetKeyIf(instanceID, entry)
+				}
+				err = ErrNotFound
+				crAlreadyGone = true
+			default:
+				err = fmt.Errorf("get %s: %w", instanceID, gerr)
+			}
+		} else {
+			ai, err = k.findDirect(ctx, instanceID)
+		}
 		switch {
 		case err == nil && ai != nil:
 			if lastKey.Namespace == "" && isCanonicalObjectKey(ai) {
 				lastKey = client.ObjectKeyFromObject(ai)
 			}
 		case errors.Is(err, ErrNotFound):
-			gone, verified, depErr := k.verifyDependentsGone(ctx, instanceID, lastKey, true)
+			gone, verified, depErr := k.verifyDependentsGone(ctx, instanceID, lastKey, true, crAlreadyGone)
 			if depErr != nil {
 				return false, depErr
 			}
@@ -1157,12 +1185,12 @@ func VerifyInstanceAbsent(ctx context.Context, c client.Client, tenantID, projec
 		return false, err
 	}
 	cluster := NewCluster(c)
-	if _, err := cluster.findDirect(ctx, instanceID); err == nil {
+	if err := cluster.reader().Get(ctx, key, &v1alpha1.AgentInstance{}); err == nil {
 		return false, nil
-	} else if !errors.Is(err, ErrNotFound) {
+	} else if !apierrors.IsNotFound(err) {
 		return false, err
 	}
-	gone, verified, err := cluster.verifyDependentsGone(ctx, instanceID, key, true)
+	gone, verified, err := cluster.verifyDependentsGone(ctx, instanceID, key, true, true)
 	if err != nil {
 		return false, err
 	}
@@ -1174,7 +1202,7 @@ func (k *Cluster) HasInstanceResources(ctx context.Context, instanceID string) (
 	if entry, ok := k.cachedKey(instanceID); ok && entry.authoritative {
 		key = entry.key
 	}
-	gone, _, err := k.verifyDependentsGone(ctx, instanceID, key, false)
+	gone, _, err := k.verifyDependentsGone(ctx, instanceID, key, false, false)
 	if err != nil {
 		return false, err
 	}
@@ -1220,13 +1248,19 @@ func (k *Cluster) ListResidualInstanceIDs(ctx context.Context) ([]string, error)
 	return out, nil
 }
 
-func (k *Cluster) verifyDependentsGone(ctx context.Context, instanceID string, key types.NamespacedName, cleanup bool) (gone bool, verified bool, err error) {
+func (k *Cluster) verifyDependentsGone(ctx context.Context, instanceID string, key types.NamespacedName, cleanup, crAlreadyGone bool) (gone bool, verified bool, err error) {
+	listOpts := []client.ListOption{client.MatchingLabels{LabelInstance: instanceID}}
+	if key.Namespace != "" {
+		listOpts = append(listOpts, client.InNamespace(key.Namespace))
+	}
 	if key.Namespace != "" && key.Name != "" {
-		ai := &v1alpha1.AgentInstance{}
-		if gerr := k.reader().Get(ctx, key, ai); gerr == nil {
-			return false, false, nil
-		} else if !apierrors.IsNotFound(gerr) {
-			return false, false, fmt.Errorf("check agent instance %s/%s gone: %w", key.Namespace, key.Name, gerr)
+		if !crAlreadyGone {
+			ai := &v1alpha1.AgentInstance{}
+			if gerr := k.reader().Get(ctx, key, ai); gerr == nil {
+				return false, false, nil
+			} else if !apierrors.IsNotFound(gerr) {
+				return false, false, fmt.Errorf("check agent instance %s/%s gone: %w", key.Namespace, key.Name, gerr)
+			}
 		}
 		pod := &corev1.Pod{}
 		if gerr := k.reader().Get(ctx, client.ObjectKey{Namespace: key.Namespace, Name: key.Name + "-0"}, pod); gerr == nil {
@@ -1236,7 +1270,7 @@ func (k *Cluster) verifyDependentsGone(ctx context.Context, instanceID string, k
 		}
 	}
 	pods := &corev1.PodList{}
-	if lerr := k.reader().List(ctx, pods, client.MatchingLabels{LabelInstance: instanceID}); lerr != nil {
+	if lerr := k.reader().List(ctx, pods, listOpts...); lerr != nil {
 		return false, false, fmt.Errorf("check pods gone for %s: %w", instanceID, lerr)
 	}
 	if len(pods.Items) > 0 {
@@ -1246,7 +1280,7 @@ func (k *Cluster) verifyDependentsGone(ctx context.Context, instanceID string, k
 		return true, false, nil
 	}
 	sets := &appsv1.StatefulSetList{}
-	if err := k.reader().List(ctx, sets, client.MatchingLabels{LabelInstance: instanceID}); err != nil {
+	if err := k.reader().List(ctx, sets, listOpts...); err != nil {
 		return false, false, fmt.Errorf("check statefulsets gone for %s: %w", instanceID, err)
 	}
 	if len(sets.Items) > 0 {
@@ -1266,7 +1300,7 @@ func (k *Cluster) verifyDependentsGone(ctx context.Context, instanceID string, k
 		}
 	}
 	pvcs := &corev1.PersistentVolumeClaimList{}
-	if lerr := k.reader().List(ctx, pvcs, client.MatchingLabels{LabelInstance: instanceID}); lerr != nil {
+	if lerr := k.reader().List(ctx, pvcs, listOpts...); lerr != nil {
 		return false, false, fmt.Errorf("check pvcs gone for %s: %w", instanceID, lerr)
 	}
 	if len(pvcs.Items) > 0 {

@@ -264,3 +264,203 @@ func TestStreamCancellationUnblocksRead(t *testing.T) {
 		t.Fatal("Read must fail once the stream is cancelled")
 	}
 }
+
+func TestServerMutualFinFastCloseBothOrders(t *testing.T) {
+	t.Run("peer_fin_then_local_close", func(t *testing.T) {
+		synctest.Test(t, func(t *testing.T) {
+			s := newStuck()
+			s.sends = make(chan *tunnelv1.DataFrame, 4)
+			aborted := make(chan struct{})
+			c := NewConn("mf1", s, func() { close(aborted) }, nil)
+
+			s.recv <- &tunnelv1.DataFrame{Data: []byte("final-payload"), Fin: true}
+			buf := make([]byte, 32)
+			n, err := c.Read(buf)
+			if err != nil || string(buf[:n]) != "final-payload" {
+				t.Fatalf("Read = %q %v", buf[:n], err)
+			}
+			if _, err := c.Read(buf); !errors.Is(err, io.EOF) {
+				t.Fatalf("second Read = %v, want io.EOF", err)
+			}
+
+			start := time.Now()
+			within(t, time.Second, "Close", func() { _ = c.Close() })
+			select {
+			case <-aborted:
+			default:
+				t.Fatal("server Conn must abort immediately on mutual FIN without waiting for drain grace")
+			}
+			if elapsed := time.Since(start); elapsed >= currentDrainGrace() {
+				t.Fatalf("fast close took %v, expected < %v", elapsed, currentDrainGrace())
+			}
+			if f := <-s.sends; !f.GetFin() {
+				t.Fatalf("expected Fin frame, got %v", f)
+			}
+		})
+	})
+
+	t.Run("local_close_then_peer_writes_500ms_then_fin", func(t *testing.T) {
+		synctest.Test(t, func(t *testing.T) {
+			s := newStuck()
+			s.sends = make(chan *tunnelv1.DataFrame, 4)
+			aborted := make(chan struct{})
+			c := NewConn("mf2", s, func() { close(aborted) }, nil)
+
+			within(t, time.Second, "Close", func() { _ = c.Close() })
+			if f := <-s.sends; !f.GetFin() {
+				t.Fatalf("expected Fin frame, got %v", f)
+			}
+
+			var got []byte
+			readDone := make(chan error, 1)
+			go func() {
+				b, err := io.ReadAll(c)
+				got = b
+				readDone <- err
+			}()
+
+			for range 5 {
+				time.Sleep(100 * time.Millisecond)
+				synctest.Wait()
+				select {
+				case <-aborted:
+					t.Fatal("half-closed stream aborted early while peer was still writing")
+				default:
+				}
+				s.recv <- &tunnelv1.DataFrame{Data: []byte("chunk")}
+			}
+			s.recv <- &tunnelv1.DataFrame{Data: []byte("-end"), Fin: true}
+			synctest.Wait()
+
+			if err := <-readDone; err != nil {
+				t.Fatalf("ReadAll: %v", err)
+			}
+			if string(got) != "chunkchunkchunkchunkchunk-end" {
+				t.Fatalf("got %q, want all half-closed payload bytes", got)
+			}
+			select {
+			case <-aborted:
+			default:
+				t.Fatal("server Conn must abort immediately once peer FIN arrives after local Close")
+			}
+		})
+	})
+
+	t.Run("payload_with_fin_not_truncated_when_small_buffer", func(t *testing.T) {
+		synctest.Test(t, func(t *testing.T) {
+			s := newStuck()
+			s.sends = make(chan *tunnelv1.DataFrame, 4)
+			aborted := make(chan struct{})
+			c := NewConn("mf3", s, func() { close(aborted) }, nil)
+
+			within(t, time.Second, "Close", func() { _ = c.Close() })
+			s.recv <- &tunnelv1.DataFrame{Data: []byte("abcdef"), Fin: true}
+
+			p1 := make([]byte, 2)
+			n, err := c.Read(p1)
+			if err != nil || string(p1[:n]) != "ab" {
+				t.Fatalf("first small Read = %q %v", p1[:n], err)
+			}
+			select {
+			case <-aborted:
+			default:
+				t.Fatal("expected immediate abort after peer Fin frame buffered")
+			}
+			rest, err := io.ReadAll(c)
+			if err != nil || string(rest) != "cdef" {
+				t.Fatalf("remaining ReadAll = %q %v", rest, err)
+			}
+		})
+	})
+}
+
+type eofRecvStream struct {
+	*stuckStream
+	eofCh chan error
+}
+
+func (e *eofRecvStream) Recv() (*tunnelv1.DataFrame, error) {
+	select {
+	case f := <-e.recv:
+		return f, nil
+	default:
+	}
+	select {
+	case f := <-e.recv:
+		return f, nil
+	case err := <-e.eofCh:
+		return nil, err
+	case <-e.ctx.Done():
+		return nil, e.ctx.Err()
+	}
+}
+
+func TestClientMutualFinWaitsForTrailerWithoutRSTAndBoundsStalledPeer(t *testing.T) {
+	t.Run("clean_trailer_fast_close", func(t *testing.T) {
+		synctest.Test(t, func(t *testing.T) {
+			s := &eofRecvStream{stuckStream: newStuck(), eofCh: make(chan error, 1)}
+			s.sends = make(chan *tunnelv1.DataFrame, 4)
+			aborted := make(chan struct{})
+			halfClosed := false
+			c := NewConn("cmf1", s, func() { close(aborted); s.cancel() }, func() { halfClosed = true })
+
+			s.recv <- &tunnelv1.DataFrame{Data: []byte("ok"), Fin: true}
+			buf := make([]byte, 8)
+			if n, err := c.Read(buf); err != nil || string(buf[:n]) != "ok" {
+				t.Fatalf("Read = %q %v", buf[:n], err)
+			}
+
+			within(t, time.Second, "Close", func() { _ = c.Close() })
+			if !halfClosed {
+				t.Fatal("halfClose must run")
+			}
+			synctest.Wait()
+			select {
+			case <-aborted:
+				t.Fatal("client Conn must wait for clean server EOF trailer instead of racing RST_STREAM")
+			default:
+			}
+
+			s.eofCh <- io.EOF
+			synctest.Wait()
+			select {
+			case <-aborted:
+			default:
+				t.Fatal("client Conn must abort immediately once server EOF trailer arrives")
+			}
+		})
+	})
+
+	t.Run("stalled_server_trailer_bounded_by_drain_grace", func(t *testing.T) {
+		synctest.Test(t, func(t *testing.T) {
+			grace := currentDrainGrace()
+			s := &eofRecvStream{stuckStream: newStuck(), eofCh: make(chan error, 1)}
+			s.sends = make(chan *tunnelv1.DataFrame, 4)
+			aborted := make(chan struct{})
+			c := NewConn("cmf2", s, func() { close(aborted); s.cancel() }, func() {})
+
+			s.recv <- &tunnelv1.DataFrame{Fin: true}
+			_, _ = c.Read(make([]byte, 8))
+
+			start := time.Now()
+			within(t, time.Second, "Close", func() { _ = c.Close() })
+			time.Sleep(grace / 2)
+			synctest.Wait()
+			select {
+			case <-aborted:
+				t.Fatal("client Conn aborted before drain grace on stalled trailer")
+			default:
+			}
+			time.Sleep(grace)
+			synctest.Wait()
+			select {
+			case <-aborted:
+			default:
+				t.Fatal("client Conn must abort after drain grace if server trailer stalls")
+			}
+			if elapsed := time.Since(start); elapsed < grace {
+				t.Fatalf("elapsed = %v, want >= %v", elapsed, grace)
+			}
+		})
+	})
+}

@@ -24,10 +24,11 @@ import { useApiMutation } from "~/hooks/useApiMutation";
 import { useDirtyGuard } from "~/hooks/useDirtyGuard";
 import { useTimeZoneLabel, useTimeZoneOptions } from "~/hooks/useTimeZoneLabel";
 import { setCurrentTimeZone } from "~/lib/format";
-import { getBrowserTimeZone, getTimeZones, isKnownTimeZone } from "~/lib/timezones";
+import { getBrowserTimeZone, getTimeZonesWithExtra } from "~/lib/timezones";
 
 const FOLLOW_DEFAULT = "__default__";
 const EMPTY_ZONES: readonly string[] = [];
+const INITIAL_VISIBLE_ZONES = 60;
 
 type TimeZoneDialogProps = {
   open: boolean;
@@ -43,14 +44,18 @@ export function TimeZoneDialog({ open, onOpenChange }: TimeZoneDialogProps) {
   const [zone, setZone] = useState(current);
   const [zoneSearch, setZoneSearch] = useState("");
   const [tzLoaded, setTzLoaded] = useState(false);
+  const [visibleLimit, setVisibleLimit] = useState(INITIAL_VISIBLE_ZONES);
   const zoneLabel = useTimeZoneLabel();
   const loadZones = open && tzLoaded;
-  const baseZones = loadZones ? getTimeZones() : EMPTY_ZONES;
-  const zones =
-    loadZones && zone !== FOLLOW_DEFAULT && !isKnownTimeZone(zone)
-      ? [zone, ...baseZones]
-      : baseZones;
-  const zoneOptions = useTimeZoneOptions(zones, { enabled: loadZones });
+  const needle = zoneSearch.trim().toLowerCase();
+  const zones = loadZones
+    ? getTimeZonesWithExtra(zone !== FOLLOW_DEFAULT ? zone : undefined)
+    : EMPTY_ZONES;
+  const zoneOptions = useTimeZoneOptions(zones, {
+    enabled: loadZones,
+    eagerLimit: needle ? undefined : visibleLimit,
+    selectedValue: zone !== FOLLOW_DEFAULT ? zone : undefined,
+  });
   const inheritedZone = open ? (tenant?.default_timezone ?? getBrowserTimeZone()) : "";
   const inheritLabel = !open
     ? ""
@@ -60,7 +65,6 @@ export function TimeZoneDialog({ open, onOpenChange }: TimeZoneDialogProps) {
   const allOptions: SearchPickerOption[] = loadZones
     ? [{ value: FOLLOW_DEFAULT, label: inheritLabel }, ...zoneOptions]
     : [];
-  const needle = zoneSearch.trim().toLowerCase();
   const filteredOptions = needle
     ? allOptions.filter(
         (o) => o.label.toLowerCase().includes(needle) || o.value.toLowerCase().includes(needle),
@@ -91,6 +95,7 @@ export function TimeZoneDialog({ open, onOpenChange }: TimeZoneDialogProps) {
     save.reset();
     setZone(current);
     setZoneSearch("");
+    setVisibleLimit(INITIAL_VISIBLE_ZONES);
     onOpenChange(false);
   };
   const guard = useDirtyGuard({
@@ -127,6 +132,7 @@ export function TimeZoneDialog({ open, onOpenChange }: TimeZoneDialogProps) {
             onOpenChange={(next) => {
               if (next) setTzLoaded(true);
             }}
+            onVisibleLimitChange={setVisibleLimit}
             emptyText={t("common:search.noTimeZones")}
           />
           <FieldDescription>{t("shell:timeZone.help")}</FieldDescription>

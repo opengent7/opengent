@@ -278,6 +278,7 @@ func (a *Agent) objectClient() *http.Client {
 	a.objOnce.Do(func() {
 		tr := http.DefaultTransport.(*http.Transport).Clone()
 		tr.Proxy = nil
+		tr.MaxIdleConnsPerHost = 8
 		proxy := a.cfg.ObjectProxy
 		if proxy == "" {
 			proxy = a.cfg.EgressProxy
@@ -389,7 +390,8 @@ func (s *SocketInit) PackVolumes(ctx context.Context, w io.Writer, format int) e
 		return err
 	}
 	defer func() { _ = conn.Close() }()
-	if _, err := io.Copy(w, &oginit.FrameReader{R: br}); err != nil {
+	buf := make([]byte, oginit.StreamBufferSize)
+	if _, err := io.CopyBuffer(w, oginit.NewFrameReader(br), buf); err != nil {
 		return err
 	}
 	return readResponse(br)
@@ -401,8 +403,9 @@ func (s *SocketInit) UnpackVolumes(ctx context.Context, r io.Reader, format int)
 		return err
 	}
 	defer func() { _ = conn.Close() }()
-	fw := oginit.FrameWriter{W: conn}
-	if _, err := io.Copy(fw, r); err != nil {
+	fw := oginit.NewFrameWriter(conn)
+	buf := make([]byte, oginit.StreamBufferSize)
+	if _, err := io.CopyBuffer(fw, r, buf); err != nil {
 		return err
 	}
 	if err := fw.Close(); err != nil {
@@ -429,7 +432,7 @@ func (s *SocketInit) stream(ctx context.Context, op string, format int) (net.Con
 		_ = conn.Close()
 		return nil, nil, err
 	}
-	return conn, bufio.NewReader(conn), nil
+	return conn, bufio.NewReaderSize(conn, oginit.StreamBufferSize), nil
 }
 
 func readResponse(br *bufio.Reader) error {
@@ -452,7 +455,7 @@ func validRestoreSource(req RestoreRequest) bool {
 
 func validSnapshotTarget(req SnapshotRequest) bool {
 	if req.Format == snapshot.FormatV2 {
-		return len(req.Packs) > 0 && req.IndexURL != ""
+		return len(req.Packs) > 0 && req.IndexURL != "" && req.PackSize >= 0 && req.PackSize <= snapshot.MaxPackSize
 	}
 	return len(req.URLs) > 0
 }
@@ -481,18 +484,27 @@ func (a *Agent) runSnapshotV2(vs VolumeStreamer, req SnapshotRequest, st *JobSta
 		for i, p := range req.Packs {
 			names[i] = p.Name
 		}
+		packCtx, cancelPack := context.WithCancel(ctx)
+		defer cancelPack()
 		pr, pw := io.Pipe()
 		packErr := make(chan error, 1)
 		go func() {
-			err := vs.PackVolumes(ctx, pw, snapshot.FormatV2)
+			err := vs.PackVolumes(packCtx, pw, snapshot.FormatV2)
 			_ = pw.CloseWithError(err)
 			packErr <- err
 		}()
-		res, err = snapshot.Backup(pr, snapshot.BackupOptions{
+		res, err = snapshot.BackupContext(ctx, pr, snapshot.BackupOptions{
 			Keys: keys, SnapshotID: req.SnapshotID, Previous: prev, Packs: names, PackSize: req.PackSize,
-			PutPack: func(i int, data []byte) error { return a.putSegment(ctx, req.Packs[i].URL, data) },
+			PutPackContext: func(uCtx context.Context, i int, data []byte) error {
+				return a.putSegment(uCtx, req.Packs[i].URL, data)
+			},
+			OnAbort: func(abortErr error) {
+				cancelPack()
+				_ = pr.CloseWithError(abortErr)
+			},
 		})
 		if err != nil {
+			cancelPack()
 			_ = pr.CloseWithError(err)
 			<-packErr
 			return err
@@ -552,19 +564,26 @@ func (a *Agent) runRestoreV2(vs VolumeStreamer, req RestoreRequest, st *JobStatu
 		if _, err := a.cfg.Init.Do(ctx, oginit.Request{Op: oginit.OpStopRuntime}); err != nil {
 			return fmt.Errorf("stop runtime: %w", err)
 		}
+		unpackCtx, cancelUnpack := context.WithCancel(ctx)
+		defer cancelUnpack()
 		pr, pw := io.Pipe()
 		unpackErr := make(chan error, 1)
 		go func() {
-			err := vs.UnpackVolumes(ctx, pr, snapshot.FormatV2)
+			err := vs.UnpackVolumes(unpackCtx, pr, snapshot.FormatV2)
 			_ = pr.CloseWithError(err)
 			unpackErr <- err
 		}()
-		err = snapshot.Restore(pw, idx, keys, func(pack string, off, n int64) (io.ReadCloser, error) {
+		err = snapshot.RestoreContextWithOptions(ctx, pw, idx, keys, func(fCtx context.Context, pack string, off, n int64) (io.ReadCloser, error) {
 			u, ok := req.PackURLs[pack]
 			if !ok {
 				return nil, fmt.Errorf("no download address for pack %s", pack)
 			}
-			return a.getRange(ctx, u, off, n)
+			return a.getRange(fCtx, u, off, n)
+		}, snapshot.RestoreOptions{
+			OnAbort: func(abortErr error) {
+				cancelUnpack()
+				_ = pw.CloseWithError(abortErr)
+			},
 		})
 		_ = pw.CloseWithError(err)
 		if uerr := <-unpackErr; err == nil {

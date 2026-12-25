@@ -2,6 +2,7 @@ package snapshot
 
 import (
 	"bytes"
+	"context"
 	"crypto/cipher"
 	"crypto/hkdf"
 	"crypto/hmac"
@@ -10,24 +11,36 @@ import (
 	"encoding/binary"
 	"errors"
 	"fmt"
+	"hash"
 	"io"
+	"runtime"
+	"sync"
 
 	"github.com/klauspost/compress/zstd"
 )
 
 const (
-	FormatV1        = 1
-	FormatV2        = 2
-	DefaultPackSize = 64 << 20
-	idSize          = 32
-	nonceSize       = 12
-	indexMagic      = "OGIDX2\n"
+	FormatV1                = 1
+	FormatV2                = 2
+	DefaultPackSize         = 64 << 20
+	MaxPackSize             = 128 << 20
+	idSize                  = 32
+	nonceSize               = 12
+	indexMagic              = "OGIDX2\n"
+	maxPipelineWorkers      = 4
+	maxRestoreFetchWorkers  = 8
+	maxBackupSealInFlight   = 32 << 20
+	maxBackupPackInFlight   = 128 << 20
+	maxRestoreInFlightBytes = 48 << 20
+	restoreWindowChunks     = 256
 )
 
 var (
-	ErrChunkCorrupt  = errors.New("snapshot: chunk is corrupt or was tampered with")
-	ErrIndexCorrupt  = errors.New("snapshot: index is corrupt or was tampered with")
-	ErrPackExhausted = errors.New("snapshot: more packs than upload slots")
+	ErrChunkCorrupt       = errors.New("snapshot: chunk is corrupt or was tampered with")
+	ErrIndexCorrupt       = errors.New("snapshot: index is corrupt or was tampered with")
+	ErrPackExhausted      = errors.New("snapshot: more packs than upload slots")
+	ErrPackSizeTooLarge   = errors.New("snapshot: pack size exceeds maximum")
+	backupPackBudgetBytes = int64(maxBackupPackInFlight)
 )
 
 type Keys struct {
@@ -63,43 +76,90 @@ func DeriveKeys(instanceKey []byte) (*Keys, error) {
 	return k, nil
 }
 
-func (k *Keys) ChunkID(plain []byte) [idSize]byte {
-	m := hmac.New(sha256.New, k.id)
-	m.Write(plain)
+func chunkIDWith(h hash.Hash, plain []byte) [idSize]byte {
+	h.Reset()
+	_, _ = h.Write(plain)
 	var id [idSize]byte
-	copy(id[:], m.Sum(nil))
+	h.Sum(id[:0])
 	return id
 }
 
+func (k *Keys) ChunkID(plain []byte) [idSize]byte {
+	return chunkIDWith(hmac.New(sha256.New, k.id), plain)
+}
+
 var (
-	chunkEncoder, _ = zstd.NewWriter(nil, zstd.WithEncoderLevel(zstd.SpeedDefault), zstd.WithEncoderConcurrency(1))
-	chunkDecoder, _ = zstd.NewReader(nil, zstd.WithDecoderMaxWindow(maxDecoderWindow), zstd.WithDecoderConcurrency(1))
+	chunkEncoder, _ = zstd.NewWriter(nil, zstd.WithEncoderLevel(zstd.SpeedDefault), zstd.WithEncoderConcurrency(min(maxPipelineWorkers, max(1, runtime.GOMAXPROCS(0)))))
+	chunkDecoder, _ = zstd.NewReader(nil, zstd.WithDecoderMaxWindow(maxDecoderWindow), zstd.WithDecoderConcurrency(min(maxPipelineWorkers, max(1, runtime.GOMAXPROCS(0)))))
+	v2EncoderPool   sync.Pool
+	v2DecoderPool   sync.Pool
 )
 
-func (k *Keys) SealChunk(id [idSize]byte, plain []byte) ([]byte, error) {
-	nonce := make([]byte, nonceSize, nonceSize+len(plain)/2+64)
-	if _, err := rand.Read(nonce); err != nil {
-		return nil, err
+func acquireV2Encoder() (*zstd.Encoder, error) {
+	if v := v2EncoderPool.Get(); v != nil {
+		return v.(*zstd.Encoder), nil
 	}
-	return k.chunkAEAD.Seal(nonce, nonce, chunkEncoder.EncodeAll(plain, nil), id[:]), nil
+	return zstd.NewWriter(nil, zstd.WithEncoderLevel(zstd.SpeedDefault), zstd.WithEncoderConcurrency(1))
+}
+
+func releaseV2Encoder(enc *zstd.Encoder) {
+	if enc != nil {
+		v2EncoderPool.Put(enc)
+	}
+}
+
+func acquireV2Decoder() (*zstd.Decoder, error) {
+	if v := v2DecoderPool.Get(); v != nil {
+		return v.(*zstd.Decoder), nil
+	}
+	return zstd.NewReader(nil, zstd.WithDecoderMaxWindow(maxDecoderWindow), zstd.WithDecoderConcurrency(1))
+}
+
+func releaseV2Decoder(dec *zstd.Decoder) {
+	if dec != nil {
+		v2DecoderPool.Put(dec)
+	}
+}
+
+func (k *Keys) sealChunkWith(enc *zstd.Encoder, compBuf []byte, id [idSize]byte, plain []byte) ([]byte, []byte, error) {
+	comp := enc.EncodeAll(plain, compBuf[:0])
+	nonce := make([]byte, nonceSize, nonceSize+len(comp)+tagSize)
+	if _, err := rand.Read(nonce); err != nil {
+		return nil, comp, err
+	}
+	blob := k.chunkAEAD.Seal(nonce, nonce, comp, id[:])
+	return blob, comp, nil
+}
+
+func (k *Keys) SealChunk(id [idSize]byte, plain []byte) ([]byte, error) {
+	blob, _, err := k.sealChunkWith(chunkEncoder, nil, id, plain)
+	return blob, err
+}
+
+func (k *Keys) openChunkWith(dec *zstd.Decoder, h hash.Hash, decBuf []byte, id [idSize]byte, blob []byte, plainLen int, plainDst []byte) ([]byte, []byte, error) {
+	if len(blob) < nonceSize+tagSize {
+		return nil, decBuf, ErrChunkCorrupt
+	}
+	compressed, err := k.chunkAEAD.Open(decBuf[:0], blob[:nonceSize], blob[nonceSize:], id[:])
+	if err != nil {
+		return nil, decBuf, ErrChunkCorrupt
+	}
+	if cap(plainDst) < plainLen {
+		plainDst = make([]byte, 0, plainLen)
+	}
+	plain, err := dec.DecodeAll(compressed, plainDst[:0])
+	if err != nil || len(plain) != plainLen {
+		return nil, compressed, ErrChunkCorrupt
+	}
+	if chunkIDWith(h, plain) != id {
+		return nil, compressed, ErrChunkCorrupt
+	}
+	return plain, compressed, nil
 }
 
 func (k *Keys) OpenChunk(id [idSize]byte, blob []byte, plainLen int) ([]byte, error) {
-	if len(blob) < nonceSize+tagSize {
-		return nil, ErrChunkCorrupt
-	}
-	compressed, err := k.chunkAEAD.Open(nil, blob[:nonceSize], blob[nonceSize:], id[:])
-	if err != nil {
-		return nil, ErrChunkCorrupt
-	}
-	plain, err := chunkDecoder.DecodeAll(compressed, make([]byte, 0, plainLen))
-	if err != nil || len(plain) != plainLen {
-		return nil, ErrChunkCorrupt
-	}
-	if k.ChunkID(plain) != id {
-		return nil, ErrChunkCorrupt
-	}
-	return plain, nil
+	plain, _, err := k.openChunkWith(chunkDecoder, hmac.New(sha256.New, k.id), nil, id, blob, plainLen, make([]byte, 0, plainLen))
+	return plain, err
 }
 
 type IndexEntry struct {
@@ -216,13 +276,15 @@ type PackInfo struct {
 }
 
 type BackupOptions struct {
-	Keys       *Keys
-	SnapshotID string
-	Previous   *Index
-	Packs      []string
-	PutPack    func(i int, data []byte) error
-	PackSize   int
-	Chunker    func(io.Reader) *Chunker
+	Keys           *Keys
+	SnapshotID     string
+	Previous       *Index
+	Packs          []string
+	PutPack        func(i int, data []byte) error
+	PutPackContext func(ctx context.Context, i int, data []byte) error
+	OnAbort        func(err error)
+	PackSize       int
+	Chunker        func(io.Reader) *Chunker
 }
 
 type BackupResult struct {
@@ -232,83 +294,564 @@ type BackupResult struct {
 	LogicalBytes int64
 }
 
+type byteBudget struct {
+	mu     sync.Mutex
+	cond   *sync.Cond
+	used   int64
+	limit  int64
+	closed bool
+}
+
+func newByteBudget(limit int64) *byteBudget {
+	b := &byteBudget{limit: limit}
+	b.cond = sync.NewCond(&b.mu)
+	return b
+}
+
+func (b *byteBudget) acquire(n int64) bool {
+	if n > b.limit {
+		n = b.limit
+	}
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	for !b.closed && b.used > 0 && b.used+n > b.limit {
+		b.cond.Wait()
+	}
+	if b.closed {
+		return false
+	}
+	b.used += n
+	return true
+}
+
+func (b *byteBudget) release(n int64) {
+	if n > b.limit {
+		n = b.limit
+	}
+	b.mu.Lock()
+	b.used -= n
+	b.cond.Broadcast()
+	b.mu.Unlock()
+}
+
+func (b *byteBudget) acquireHeld(held, delta int64) bool {
+	if delta <= 0 {
+		return true
+	}
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	for !b.closed && b.used > held && b.used+delta > b.limit {
+		b.cond.Wait()
+	}
+	if b.closed {
+		return false
+	}
+	b.used += delta
+	return true
+}
+
+func (b *byteBudget) adjust(delta int64) {
+	if delta == 0 {
+		return
+	}
+	b.mu.Lock()
+	b.used += delta
+	if delta < 0 {
+		b.cond.Broadcast()
+	}
+	b.mu.Unlock()
+}
+
+func (b *byteBudget) releaseExact(n int64) {
+	if n <= 0 {
+		return
+	}
+	b.mu.Lock()
+	b.used -= n
+	b.cond.Broadcast()
+	b.mu.Unlock()
+}
+
+func (b *byteBudget) close() {
+	b.mu.Lock()
+	b.closed = true
+	b.cond.Broadcast()
+	b.mu.Unlock()
+}
+
+func nextExactPackCap(curCap, needed, packSize int) int {
+	if needed <= curCap {
+		return curCap
+	}
+	if needed > packSize {
+		return needed
+	}
+	target := max(curCap*2, min(packSize, 4<<20))
+	if target > packSize {
+		target = packSize
+	}
+	if target < needed {
+		target = needed
+	}
+	return target
+}
+
+func getPooledBytes(pool *sync.Pool, n int) []byte {
+	if v := pool.Get(); v != nil {
+		bp := v.(*[]byte)
+		if cap(*bp) >= n {
+			return (*bp)[:n]
+		}
+	}
+	return make([]byte, n)
+}
+
+func putPooledBytes(pool *sync.Pool, b []byte, maxKeep int) {
+	if b == nil || cap(b) > maxKeep {
+		return
+	}
+	b = b[:0]
+	pool.Put(&b)
+}
+
+type sealResult struct {
+	blob []byte
+	err  error
+}
+
+type sealJob struct {
+	id    [idSize]byte
+	plain []byte
+	done  chan sealResult
+}
+
+type backupTicket struct {
+	id       [idSize]byte
+	plainLen int
+	cost     int64
+	dup      bool
+	done     chan sealResult
+}
+
+type uploadJob struct {
+	idx      int
+	data     []byte
+	reserved int64
+}
+
 func Backup(r io.Reader, o BackupOptions) (*BackupResult, error) {
-	if o.PackSize <= 0 {
+	return BackupContext(context.Background(), r, o)
+}
+
+func BackupContext(ctx context.Context, r io.Reader, o BackupOptions) (*BackupResult, error) {
+	if o.PackSize < 0 || o.PackSize > MaxPackSize {
+		return nil, ErrPackSizeTooLarge
+	}
+	if o.PackSize == 0 {
 		o.PackSize = DefaultPackSize
 	}
 	newChunker := o.Chunker
 	if newChunker == nil {
 		newChunker = NewChunker
 	}
+	putPack := o.PutPackContext
+	if putPack == nil {
+		putPack = func(_ context.Context, i int, data []byte) error {
+			return o.PutPack(i, data)
+		}
+	}
+	var abortOnce sync.Once
+	triggerAbort := func(err error) {
+		abortOnce.Do(func() {
+			if o.OnAbort != nil {
+				o.OnAbort(err)
+			}
+			if pr, ok := r.(*io.PipeReader); ok {
+				_ = pr.CloseWithError(err)
+			}
+		})
+	}
+	stopOuterAbort := context.AfterFunc(ctx, func() {
+		triggerAbort(ctx.Err())
+	})
+	defer stopOuterAbort()
+
 	known := map[[idSize]byte]IndexEntry{}
+	seen := map[[idSize]byte]bool{}
 	if o.Previous != nil {
 		for _, e := range o.Previous.Entries {
 			known[e.ID] = e
+			seen[e.ID] = true
 		}
 	}
 	res := &BackupResult{Index: &Index{}}
-	var (
-		pack    []byte
-		packIdx = -1
-	)
-	flush := func() error {
-		if packIdx < 0 || len(pack) == 0 {
-			return nil
-		}
-		if err := o.PutPack(packIdx, pack); err != nil {
-			return fmt.Errorf("upload pack %s: %w", o.Packs[packIdx], err)
-		}
-		res.NewPacks = append(res.NewPacks, PackInfo{Name: o.Packs[packIdx], Size: int64(len(pack))})
-		res.NewBytes += int64(len(pack))
-		pack = pack[:0]
-		return nil
-	}
+	idHash := hmac.New(sha256.New, o.Keys.id)
 	c := newChunker(r)
+
+	var firstPlain []byte
+	var firstID [idSize]byte
 	for {
-		plain, err := c.Next()
-		if errors.Is(err, io.EOF) {
-			break
-		}
-		if err != nil {
+		if err := ctx.Err(); err != nil {
 			return nil, err
 		}
-		res.LogicalBytes += int64(len(plain))
-		id := o.Keys.ChunkID(plain)
+		plain, err := c.Next()
+		if errors.Is(err, io.EOF) {
+			return res, nil
+		}
+		if err != nil {
+			if ctxErr := ctx.Err(); ctxErr != nil {
+				return nil, ctxErr
+			}
+			return nil, err
+		}
+		id := chunkIDWith(idHash, plain)
 		if e, ok := known[id]; ok {
+			res.LogicalBytes += int64(len(plain))
 			res.Index.Entries = append(res.Index.Entries, e)
 			continue
 		}
-		blob, err := o.Keys.SealChunk(id, plain)
-		if err != nil {
-			return nil, err
-		}
-		if packIdx < 0 || len(pack)+len(blob) > o.PackSize && len(pack) > 0 {
-			if err := flush(); err != nil {
-				return nil, err
-			}
-			packIdx++
-			if packIdx >= len(o.Packs) {
-				return nil, ErrPackExhausted
-			}
-		}
-		e := IndexEntry{
-			ID: id, Pack: o.Packs[packIdx], Offset: uint64(len(pack)),
-			Length: uint32(len(blob)), PlainLength: uint32(len(plain)), //nolint:gosec // 不超过 ChunkMax 加开销
-		}
-		pack = append(pack, blob...)
-		known[id] = e
-		res.Index.Entries = append(res.Index.Entries, e)
+		firstPlain = plain
+		firstID = id
+		break
 	}
-	if err := flush(); err != nil {
+
+	runCtx, cancel := context.WithCancel(ctx)
+	defer cancel()
+
+	var (
+		errMu    sync.Mutex
+		firstErr error
+	)
+	fail := func(err error) {
+		if err == nil {
+			return
+		}
+		isFirst := false
+		errMu.Lock()
+		if firstErr == nil {
+			firstErr = err
+			isFirst = true
+			cancel()
+		}
+		errMu.Unlock()
+		if isFirst {
+			triggerAbort(err)
+		}
+	}
+	getErr := func() error {
+		errMu.Lock()
+		err := firstErr
+		errMu.Unlock()
+		return err
+	}
+
+	sealWorkers := min(maxPipelineWorkers, max(1, runtime.GOMAXPROCS(0)))
+	packBudgetLimit := max(backupPackBudgetBytes, int64(o.PackSize))
+	maxConcurrentPacks := max(1, int(packBudgetLimit/int64(o.PackSize)))
+	uploadWorkers := min(maxPipelineWorkers, maxConcurrentPacks)
+	if len(o.Packs) > 0 && uploadWorkers > len(o.Packs) {
+		uploadWorkers = len(o.Packs)
+	}
+	sealWindow := sealWorkers * 2
+
+	sealMem := newByteBudget(maxBackupSealInFlight)
+	packMem := newByteBudget(packBudgetLimit)
+	stopBudgets := context.AfterFunc(runCtx, func() {
+		fail(runCtx.Err())
+		sealMem.close()
+		packMem.close()
+		triggerAbort(runCtx.Err())
+	})
+	defer stopBudgets()
+
+	var plainPool sync.Pool
+	var packPool sync.Pool
+	const maxKeepPlain = ChunkMax
+	maxKeepPack := o.PackSize
+
+	jobCh := make(chan sealJob, sealWindow)
+	orderCh := make(chan backupTicket, sealWindow)
+	uploadCh := make(chan uploadJob)
+
+	var sealWG sync.WaitGroup
+	for range sealWorkers {
+		sealWG.Add(1)
+		go func() {
+			defer sealWG.Done()
+			enc, err := acquireV2Encoder()
+			if err != nil {
+				fail(err)
+				return
+			}
+			defer releaseV2Encoder(enc)
+			var compBuf []byte
+			for job := range jobCh {
+				if runCtx.Err() != nil {
+					putPooledBytes(&plainPool, job.plain, maxKeepPlain)
+					job.done <- sealResult{err: runCtx.Err()}
+					continue
+				}
+				var blob []byte
+				blob, compBuf, err = o.Keys.sealChunkWith(enc, compBuf, job.id, job.plain)
+				putPooledBytes(&plainPool, job.plain, maxKeepPlain)
+				job.done <- sealResult{blob: blob, err: err}
+			}
+		}()
+	}
+
+	var uploadWG sync.WaitGroup
+	for range uploadWorkers {
+		uploadWG.Add(1)
+		go func() {
+			defer uploadWG.Done()
+			for job := range uploadCh {
+				if runCtx.Err() != nil {
+					putPooledBytes(&packPool, job.data, maxKeepPack)
+					packMem.releaseExact(job.reserved)
+					continue
+				}
+				err := putPack(runCtx, job.idx, job.data)
+				putPooledBytes(&packPool, job.data, maxKeepPack)
+				packMem.releaseExact(job.reserved)
+				if err != nil {
+					fail(fmt.Errorf("upload pack %s: %w", o.Packs[job.idx], err))
+				}
+			}
+		}()
+	}
+
+	var assemblerWG sync.WaitGroup
+	assemblerWG.Add(1)
+	go func() {
+		defer assemblerWG.Done()
+		defer close(uploadCh)
+		var (
+			pack         []byte
+			packIdx      = -1
+			packReserved int64
+		)
+		releaseActivePack := func() {
+			if pack != nil {
+				putPooledBytes(&packPool, pack, maxKeepPack)
+				pack = nil
+			}
+			if packReserved > 0 {
+				packMem.releaseExact(packReserved)
+				packReserved = 0
+			}
+		}
+		dispatchPack := func() bool {
+			if packIdx < 0 || len(pack) == 0 {
+				releaseActivePack()
+				return true
+			}
+			res.NewPacks = append(res.NewPacks, PackInfo{Name: o.Packs[packIdx], Size: int64(len(pack))})
+			res.NewBytes += int64(len(pack))
+			select {
+			case uploadCh <- uploadJob{idx: packIdx, data: pack, reserved: packReserved}:
+				pack = nil
+				packReserved = 0
+				return true
+			case <-runCtx.Done():
+				releaseActivePack()
+				return false
+			}
+		}
+		ensurePackCap := func(needed int) bool {
+			if pack == nil {
+				if v := packPool.Get(); v != nil {
+					bp := v.(*[]byte)
+					buf := (*bp)[:0]
+					if cap(buf) >= needed && cap(buf) <= maxKeepPack {
+						reserve := int64(cap(buf))
+						if !packMem.acquireHeld(0, reserve) {
+							putPooledBytes(&packPool, buf, maxKeepPack)
+							return false
+						}
+						pack = buf
+						packReserved = reserve
+						return true
+					}
+				}
+				const maxPackAllocCap = MaxPackSize + (16 << 20)
+				targetCap := nextExactPackCap(0, needed, o.PackSize)
+				if targetCap <= 0 || targetCap > maxPackAllocCap {
+					fail(ErrPackSizeTooLarge)
+					return false
+				}
+				if !packMem.acquireHeld(0, int64(targetCap)) {
+					return false
+				}
+				pack = make([]byte, 0, targetCap)
+				actualCap := int64(cap(pack))
+				packMem.adjust(actualCap - int64(targetCap))
+				packReserved = actualCap
+				return true
+			}
+			if cap(pack) >= needed {
+				return true
+			}
+			const maxPackAllocCap = MaxPackSize + (16 << 20)
+			targetCap := nextExactPackCap(cap(pack), needed, o.PackSize)
+			if targetCap <= 0 || targetCap > maxPackAllocCap {
+				fail(ErrPackSizeTooLarge)
+				return false
+			}
+			oldReserved := packReserved
+			if !packMem.acquireHeld(oldReserved, int64(targetCap)) {
+				return false
+			}
+			next := make([]byte, len(pack), targetCap)
+			copy(next, pack)
+			pack = next
+			actualCap := int64(cap(pack))
+			packMem.adjust(actualCap - int64(targetCap) - oldReserved)
+			packReserved = actualCap
+			return true
+		}
+	assemble:
+		for t := range orderCh {
+			if runCtx.Err() != nil {
+				if !t.dup {
+					sealMem.release(t.cost)
+				}
+				break assemble
+			}
+			res.LogicalBytes += int64(t.plainLen)
+			if t.dup {
+				res.Index.Entries = append(res.Index.Entries, known[t.id])
+				continue
+			}
+			var out sealResult
+			select {
+			case out = <-t.done:
+			case <-runCtx.Done():
+				sealMem.release(t.cost)
+				break assemble
+			}
+			sealMem.release(t.cost)
+			if out.err != nil {
+				fail(out.err)
+				break assemble
+			}
+			if packIdx < 0 || len(pack)+len(out.blob) > o.PackSize && len(pack) > 0 {
+				if !dispatchPack() {
+					break assemble
+				}
+				packIdx++
+				if packIdx >= len(o.Packs) {
+					fail(ErrPackExhausted)
+					break assemble
+				}
+			}
+			if !ensurePackCap(len(pack) + len(out.blob)) {
+				break assemble
+			}
+			e := IndexEntry{
+				ID: t.id, Pack: o.Packs[packIdx], Offset: uint64(len(pack)),
+				Length: uint32(len(out.blob)), PlainLength: uint32(t.plainLen), //nolint:gosec // 不超过 ChunkMax 加开销
+			}
+			pack = append(pack, out.blob...)
+			known[t.id] = e
+			res.Index.Entries = append(res.Index.Entries, e)
+		}
+		if getErr() == nil && runCtx.Err() == nil {
+			dispatchPack()
+		} else {
+			releaseActivePack()
+		}
+	}()
+
+	enqueueChunk := func(id [idSize]byte, plain []byte) bool {
+		if runCtx.Err() != nil {
+			return false
+		}
+		if seen[id] {
+			select {
+			case orderCh <- backupTicket{id: id, plainLen: len(plain), dup: true}:
+				return true
+			case <-runCtx.Done():
+				return false
+			}
+		}
+		seen[id] = true
+		cost := int64(max(len(plain), 1))
+		if !sealMem.acquire(cost) {
+			return false
+		}
+		cp := getPooledBytes(&plainPool, len(plain))
+		copy(cp, plain)
+		done := make(chan sealResult, 1)
+		select {
+		case orderCh <- backupTicket{id: id, plainLen: len(plain), cost: cost, done: done}:
+		case <-runCtx.Done():
+			putPooledBytes(&plainPool, cp, maxKeepPlain)
+			sealMem.release(cost)
+			return false
+		}
+		select {
+		case jobCh <- sealJob{id: id, plain: cp, done: done}:
+			return true
+		case <-runCtx.Done():
+			putPooledBytes(&plainPool, cp, maxKeepPlain)
+			return false
+		}
+	}
+
+	if enqueueChunk(firstID, firstPlain) {
+		for runCtx.Err() == nil {
+			plain, err := c.Next()
+			if errors.Is(err, io.EOF) {
+				break
+			}
+			if err != nil {
+				if ctxErr := runCtx.Err(); ctxErr != nil {
+					fail(ctxErr)
+				} else {
+					fail(err)
+				}
+				break
+			}
+			if !enqueueChunk(chunkIDWith(idHash, plain), plain) {
+				break
+			}
+		}
+	}
+
+	close(jobCh)
+	close(orderCh)
+	sealWG.Wait()
+	assemblerWG.Wait()
+	uploadWG.Wait()
+
+	if err := getErr(); err != nil {
+		return nil, err
+	}
+	if err := runCtx.Err(); err != nil {
 		return nil, err
 	}
 	return res, nil
 }
 
-type RangeFetcher func(pack string, offset, length int64) (io.ReadCloser, error)
+type (
+	RangeFetcher        func(pack string, offset, length int64) (io.ReadCloser, error)
+	ContextRangeFetcher func(ctx context.Context, pack string, offset, length int64) (io.ReadCloser, error)
+)
 
-func Restore(w io.Writer, x *Index, keys *Keys, fetch RangeFetcher) error {
-	entries := x.Entries
+type RestoreOptions struct {
+	OnAbort func(err error)
+}
+
+type restoreSpan struct {
+	start  int
+	end    int
+	pack   string
+	offset uint64
+	length uint64
+}
+
+func buildRestoreSpans(entries []IndexEntry) []restoreSpan {
+	var spans []restoreSpan
 	for i := 0; i < len(entries); {
 		j := i + 1
 		end := entries[i].Offset + uint64(entries[i].Length)
@@ -316,28 +859,290 @@ func Restore(w io.Writer, x *Index, keys *Keys, fetch RangeFetcher) error {
 			end += uint64(entries[j].Length)
 			j++
 		}
-		rc, err := fetch(entries[i].Pack, int64(entries[i].Offset), int64(end-entries[i].Offset)) //nolint:gosec // 偏移来自已认证的索引
-		if err != nil {
-			return fmt.Errorf("read pack %s: %w", entries[i].Pack, err)
-		}
-		for k := i; k < j; k++ {
-			blob := make([]byte, entries[k].Length)
-			if _, err := io.ReadFull(rc, blob); err != nil {
-				_ = rc.Close()
-				return fmt.Errorf("read pack %s: %w", entries[k].Pack, err)
-			}
-			plain, err := keys.OpenChunk(entries[k].ID, blob, int(entries[k].PlainLength))
-			if err != nil {
-				_ = rc.Close()
-				return err
-			}
-			if _, err := w.Write(plain); err != nil {
-				_ = rc.Close()
-				return err
-			}
-		}
-		_ = rc.Close()
+		spans = append(spans, restoreSpan{
+			start:  i,
+			end:    j,
+			pack:   entries[i].Pack,
+			offset: entries[i].Offset,
+			length: end - entries[i].Offset,
+		})
 		i = j
 	}
-	return nil
+	return spans
+}
+
+func Restore(w io.Writer, x *Index, keys *Keys, fetch RangeFetcher) error {
+	return RestoreContext(context.Background(), w, x, keys, func(_ context.Context, pack string, offset, length int64) (io.ReadCloser, error) {
+		return fetch(pack, offset, length)
+	})
+}
+
+type restoreSlot struct {
+	plain []byte
+	cost  int64
+	ready bool
+}
+
+type decodeJob struct {
+	idx   int
+	entry IndexEntry
+	blob  []byte
+}
+
+func RestoreContext(ctx context.Context, w io.Writer, x *Index, keys *Keys, fetch ContextRangeFetcher) error {
+	return RestoreContextWithOptions(ctx, w, x, keys, fetch, RestoreOptions{})
+}
+
+func RestoreContextWithOptions(ctx context.Context, w io.Writer, x *Index, keys *Keys, fetch ContextRangeFetcher, o RestoreOptions) error {
+	entries := x.Entries
+	if len(entries) == 0 {
+		return nil
+	}
+	var abortOnce sync.Once
+	triggerAbort := func(err error) {
+		abortOnce.Do(func() {
+			if o.OnAbort != nil {
+				o.OnAbort(err)
+			}
+			if pw, ok := w.(*io.PipeWriter); ok {
+				_ = pw.CloseWithError(err)
+			}
+		})
+	}
+	if len(entries) == 1 {
+		if err := ctx.Err(); err != nil {
+			triggerAbort(err)
+			return err
+		}
+		stopAbort := context.AfterFunc(ctx, func() {
+			triggerAbort(ctx.Err())
+		})
+		defer stopAbort()
+		e := entries[0]
+		rc, err := fetch(ctx, e.Pack, int64(e.Offset), int64(e.Length)) //nolint:gosec // 偏移来自已认证的索引
+		if err != nil {
+			rerr := fmt.Errorf("read pack %s: %w", e.Pack, err)
+			triggerAbort(rerr)
+			return rerr
+		}
+		blob := make([]byte, e.Length)
+		_, rerr := io.ReadFull(rc, blob)
+		_ = rc.Close()
+		if rerr != nil {
+			rerr = fmt.Errorf("read pack %s: %w", e.Pack, rerr)
+			triggerAbort(rerr)
+			return rerr
+		}
+		plain, err := keys.OpenChunk(e.ID, blob, int(e.PlainLength))
+		if err != nil {
+			triggerAbort(err)
+			return err
+		}
+		if _, err := w.Write(plain); err != nil {
+			if ctxErr := ctx.Err(); ctxErr != nil {
+				return ctxErr
+			}
+			return err
+		}
+		return nil
+	}
+
+	spans := buildRestoreSpans(entries)
+	workers := min(maxPipelineWorkers, max(1, runtime.GOMAXPROCS(0)))
+	fetchWorkers := min(maxRestoreFetchWorkers, len(spans))
+	decodeWorkers := min(workers, len(entries))
+
+	runCtx, cancel := context.WithCancel(ctx)
+	defer cancel()
+
+	var (
+		mu            sync.Mutex
+		cond          = sync.NewCond(&mu)
+		ring          [restoreWindowChunks]restoreSlot
+		nextToEmit    int
+		inFlightBytes int64
+		firstErr      error
+	)
+	fail := func(err error) {
+		if err == nil {
+			return
+		}
+		isFirst := false
+		mu.Lock()
+		if firstErr == nil {
+			firstErr = err
+			isFirst = true
+			cancel()
+			cond.Broadcast()
+		}
+		mu.Unlock()
+		if isFirst {
+			triggerAbort(err)
+		}
+	}
+	stopAfter := context.AfterFunc(runCtx, func() {
+		fail(runCtx.Err())
+	})
+	defer stopAfter()
+
+	var (
+		blobPool  sync.Pool
+		plainPool sync.Pool
+	)
+	const maxKeepBlob = ChunkMax + ChunkMax/8 + 1024
+	const maxKeepPlain = ChunkMax
+
+	var (
+		spanMu   sync.Mutex
+		nextSpan int
+	)
+	takeSpan := func() (restoreSpan, bool) {
+		spanMu.Lock()
+		defer spanMu.Unlock()
+		if nextSpan >= len(spans) {
+			return restoreSpan{}, false
+		}
+		sp := spans[nextSpan]
+		nextSpan++
+		return sp, true
+	}
+
+	decodeCh := make(chan decodeJob, decodeWorkers*2)
+
+	var fetchWG sync.WaitGroup
+	for range fetchWorkers {
+		fetchWG.Add(1)
+		go func() {
+			defer fetchWG.Done()
+			for runCtx.Err() == nil {
+				sp, ok := takeSpan()
+				if !ok {
+					return
+				}
+				rc, err := fetch(runCtx, sp.pack, int64(sp.offset), int64(sp.length)) //nolint:gosec // 偏移来自已认证的索引
+				if err != nil {
+					fail(fmt.Errorf("read pack %s: %w", sp.pack, err))
+					return
+				}
+				for k := sp.start; k < sp.end; k++ {
+					e := entries[k]
+					cost := max(int64(e.Length)+int64(e.PlainLength), 1)
+					mu.Lock()
+					for firstErr == nil && (k-nextToEmit >= restoreWindowChunks || (k != nextToEmit && inFlightBytes+cost > maxRestoreInFlightBytes)) {
+						cond.Wait()
+					}
+					if firstErr != nil {
+						mu.Unlock()
+						_ = rc.Close()
+						return
+					}
+					inFlightBytes += cost
+					ring[k%restoreWindowChunks].cost = cost
+					mu.Unlock()
+
+					blob := getPooledBytes(&blobPool, int(e.Length))
+					if _, err := io.ReadFull(rc, blob); err != nil {
+						putPooledBytes(&blobPool, blob, maxKeepBlob)
+						_ = rc.Close()
+						fail(fmt.Errorf("read pack %s: %w", e.Pack, err))
+						return
+					}
+					select {
+					case decodeCh <- decodeJob{idx: k, entry: e, blob: blob}:
+					case <-runCtx.Done():
+						putPooledBytes(&blobPool, blob, maxKeepBlob)
+						_ = rc.Close()
+						return
+					}
+				}
+				_ = rc.Close()
+			}
+		}()
+	}
+
+	go func() {
+		fetchWG.Wait()
+		close(decodeCh)
+	}()
+
+	var decodeWG sync.WaitGroup
+	for range decodeWorkers {
+		decodeWG.Add(1)
+		go func() {
+			defer decodeWG.Done()
+			dec, err := acquireV2Decoder()
+			if err != nil {
+				fail(err)
+				return
+			}
+			defer releaseV2Decoder(dec)
+			h := hmac.New(sha256.New, keys.id)
+			var decBuf []byte
+			for job := range decodeCh {
+				if runCtx.Err() != nil {
+					putPooledBytes(&blobPool, job.blob, maxKeepBlob)
+					continue
+				}
+				plainBuf := getPooledBytes(&plainPool, int(job.entry.PlainLength))
+				var plain []byte
+				plain, decBuf, err = keys.openChunkWith(dec, h, decBuf, job.entry.ID, job.blob, int(job.entry.PlainLength), plainBuf[:0])
+				putPooledBytes(&blobPool, job.blob, maxKeepBlob)
+				if err != nil {
+					putPooledBytes(&plainPool, plainBuf, maxKeepPlain)
+					fail(err)
+					continue
+				}
+				mu.Lock()
+				slot := &ring[job.idx%restoreWindowChunks]
+				slot.plain = plain
+				slot.ready = true
+				cond.Broadcast()
+				mu.Unlock()
+			}
+		}()
+	}
+
+	for k := range entries {
+		mu.Lock()
+		for !ring[k%restoreWindowChunks].ready && firstErr == nil {
+			cond.Wait()
+		}
+		if firstErr != nil {
+			mu.Unlock()
+			break
+		}
+		slot := &ring[k%restoreWindowChunks]
+		plain := slot.plain
+		cost := slot.cost
+		mu.Unlock()
+
+		_, werr := w.Write(plain)
+		putPooledBytes(&plainPool, plain, maxKeepPlain)
+		if werr != nil {
+			if ctxErr := runCtx.Err(); ctxErr != nil {
+				fail(ctxErr)
+			} else {
+				fail(werr)
+			}
+			break
+		}
+
+		mu.Lock()
+		slot = &ring[k%restoreWindowChunks]
+		slot.plain = nil
+		slot.cost = 0
+		slot.ready = false
+		inFlightBytes -= cost
+		nextToEmit++
+		cond.Broadcast()
+		mu.Unlock()
+	}
+
+	fetchWG.Wait()
+	decodeWG.Wait()
+
+	mu.Lock()
+	err := firstErr
+	mu.Unlock()
+	return err
 }

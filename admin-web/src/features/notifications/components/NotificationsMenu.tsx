@@ -92,7 +92,10 @@ export function NotificationsMenu() {
       open={open}
       onOpenChange={(next) => {
         setOpen(next);
-        if (!next) setRetainedUnread(new Map());
+        if (!next) {
+          setRetainedUnread(new Map());
+          setExpanded((prev) => (prev.size === 0 ? prev : new Set()));
+        }
       }}
     >
       <PopoverTrigger
@@ -220,6 +223,8 @@ export function NotificationsMenu() {
                         onClick={() => {
                           if (!n.read_at) markRead.mutate(n.id);
                           setOpen(false);
+                          setRetainedUnread((prev) => (prev.size === 0 ? prev : new Map()));
+                          setExpanded((prev) => (prev.size === 0 ? prev : new Set()));
                         }}
                       >
                         {content}

@@ -688,3 +688,32 @@ describe("signOutAndRedirect", () => {
     clearLocallyLoggedOut();
   });
 });
+
+it("discards a delayed login after the lock expires without advancing the epoch", async () => {
+  vi.useFakeTimers();
+  vi.clearAllMocks();
+  try {
+    let release!: () => void;
+    mocks.login.mockImplementationOnce(
+      () =>
+        new Promise((resolve) => {
+          release = () => resolve({ access_token: "late" });
+        }),
+    );
+    const pending = expect(signIn("test@example.com", "pw")).rejects.toMatchObject({
+      name: "TimeoutError",
+    });
+    await vi.advanceTimersByTimeAsync(0);
+    const epoch = getSessionEpoch();
+    const generation = readLoginGen();
+    await vi.advanceTimersByTimeAsync(75000);
+    expect(mocks.login.mock.calls[0]?.[0].signal.aborted).toBe(true);
+    release();
+    await pending;
+    expect(mocks.setTokens).not.toHaveBeenCalled();
+    expect(getSessionEpoch()).toBe(epoch);
+    expect(readLoginGen()).toBe(generation);
+  } finally {
+    vi.useRealTimers();
+  }
+});

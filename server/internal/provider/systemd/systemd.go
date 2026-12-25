@@ -485,9 +485,69 @@ func (p *Provider) ensureUsers(ctx context.Context, instanceID string, id Identi
 	}
 }
 
+const systemctlShowBatchSize = 256
+
 func (p *Provider) unitState(ctx context.Context, name string) (string, error) {
 	out, err := p.o.Run(ctx, "systemctl", "show", "--property=ActiveState", "--value", name)
 	return strings.TrimSpace(string(out)), err
+}
+
+func parseUnitStates(out []byte) map[string]string {
+	states := map[string]string{}
+	var curID, curState string
+	flush := func() {
+		if curID != "" {
+			states[curID] = curState
+		}
+		curID, curState = "", ""
+	}
+	sc := bufio.NewScanner(bytes.NewReader(out))
+	for sc.Scan() {
+		line := strings.TrimSpace(sc.Text())
+		if line == "" {
+			flush()
+			continue
+		}
+		k, v, ok := strings.Cut(line, "=")
+		if !ok {
+			continue
+		}
+		switch k {
+		case "Id":
+			if curID != "" {
+				flush()
+			}
+			curID = v
+		case "ActiveState":
+			curState = v
+		}
+	}
+	flush()
+	return states
+}
+
+func (p *Provider) unitStates(ctx context.Context, units []string) (map[string]string, error) {
+	if len(units) == 0 {
+		return map[string]string{}, nil
+	}
+	states := make(map[string]string, len(units))
+	for start := 0; start < len(units); start += systemctlShowBatchSize {
+		if err := ctx.Err(); err != nil {
+			return nil, err
+		}
+		end := min(start+systemctlShowBatchSize, len(units))
+		args := make([]string, 0, 2+(end-start))
+		args = append(args, "show", "--property=Id,ActiveState")
+		args = append(args, units[start:end]...)
+		out, err := p.o.Run(ctx, "systemctl", args...)
+		if err != nil {
+			return nil, err
+		}
+		for k, v := range parseUnitStates(out) {
+			states[k] = v
+		}
+	}
+	return states, nil
 }
 
 func (p *Provider) Stop(ctx context.Context, instanceID string, _ time.Duration) error {
@@ -691,18 +751,30 @@ func (p *Provider) Status(ctx context.Context, instanceID string) (docker.Status
 func (p *Provider) List(ctx context.Context) ([]docker.Status, error) {
 	p.mu.Lock()
 	ids := make([]string, 0, len(p.recs))
-	for id := range p.recs {
+	recs := make(map[string]record, len(p.recs))
+	for id, r := range p.recs {
 		ids = append(ids, id)
+		recs[id] = r
 	}
 	p.mu.Unlock()
 	sort.Strings(ids)
+	units := make([]string, len(ids))
+	for i, id := range ids {
+		units[i] = UnitName(id)
+	}
+	states, err := p.unitStates(ctx, units)
+	if err != nil {
+		return nil, err
+	}
 	out := make([]docker.Status, 0, len(ids))
-	for _, id := range ids {
-		st, err := p.Status(ctx, id)
-		if err != nil {
-			return nil, err
+	for i, id := range ids {
+		st := states[units[i]]
+		status := statusOf(id, st)
+		r := recs[id]
+		if st == "active" && r.Data != nil && p.identityMissing(ctx, id, r) {
+			status.Detail = docker.DetailIdentityMissing
 		}
-		out = append(out, st)
+		out = append(out, status)
 	}
 	return out, nil
 }
@@ -797,17 +869,25 @@ func (p *Provider) ExternalUsage(context.Context) (cpuMillis, memoryBytes int64,
 
 func (p *Provider) RunningUsage(ctx context.Context) (cpuMillis, memoryBytes int64, running int, err error) {
 	p.mu.Lock()
+	ids := make([]string, 0, len(p.recs))
 	recs := make(map[string]record, len(p.recs))
 	for k, v := range p.recs {
+		ids = append(ids, k)
 		recs[k] = v
 	}
 	p.mu.Unlock()
-	for id, r := range recs {
-		st, err := p.unitState(ctx, UnitName(id))
-		if err != nil {
-			return 0, 0, 0, err
-		}
-		if statusOf(id, st).State == docker.StateRunning {
+	sort.Strings(ids)
+	units := make([]string, len(ids))
+	for i, id := range ids {
+		units[i] = UnitName(id)
+	}
+	states, err := p.unitStates(ctx, units)
+	if err != nil {
+		return 0, 0, 0, err
+	}
+	for i, id := range ids {
+		if statusOf(id, states[units[i]]).State == docker.StateRunning {
+			r := recs[id]
 			cpuMillis += r.CPUMillis
 			memoryBytes += r.MemoryBytes
 			running++
@@ -817,6 +897,9 @@ func (p *Provider) RunningUsage(ctx context.Context) (cpuMillis, memoryBytes int
 }
 
 func (p *Provider) VolumeUsage(ctx context.Context) ([]docker.VolumeUsage, error) {
+	if err := ctx.Err(); err != nil {
+		return nil, err
+	}
 	p.mu.Lock()
 	recs := make(map[string]record, len(p.recs))
 	for k, v := range p.recs {
@@ -825,9 +908,15 @@ func (p *Provider) VolumeUsage(ctx context.Context) ([]docker.VolumeUsage, error
 	p.mu.Unlock()
 	out := make([]docker.VolumeUsage, 0, len(recs))
 	for id, r := range recs {
+		if err := ctx.Err(); err != nil {
+			return nil, err
+		}
 		var size int64
-		_ = filepath.WalkDir(p.instanceDir(id), func(_ string, d fs.DirEntry, err error) error {
-			if err != nil || ctx.Err() != nil {
+		walkErr := filepath.WalkDir(p.instanceDir(id), func(_ string, d fs.DirEntry, err error) error {
+			if cerr := ctx.Err(); cerr != nil {
+				return cerr
+			}
+			if err != nil {
 				return nil //nolint:nilerr // 统计尽力而为
 			}
 			if info, err := d.Info(); err == nil && info.Mode().IsRegular() {
@@ -835,6 +924,9 @@ func (p *Provider) VolumeUsage(ctx context.Context) ([]docker.VolumeUsage, error
 			}
 			return nil
 		})
+		if walkErr != nil && ctx.Err() != nil {
+			return nil, ctx.Err()
+		}
 		out = append(out, docker.VolumeUsage{InstanceID: id, TenantID: r.TenantID, Bytes: size})
 	}
 	sort.Slice(out, func(i, j int) bool { return out[i].InstanceID < out[j].InstanceID })

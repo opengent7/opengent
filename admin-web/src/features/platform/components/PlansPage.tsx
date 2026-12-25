@@ -93,7 +93,13 @@ function PlanCard({ plan }: PlanCardProps) {
           allow_relay: allowRelay,
         },
       }),
-    invalidate: [platformKeys.plans(), platformKeys.tenants(), tenantKeys.root],
+    invalidate: [platformKeys.plans(), platformKeys.tenants()],
+    invalidateFilters: () => [
+      {
+        queryKey: tenantKeys.root,
+        predicate: ({ queryKey }) => queryKey[2] === "detail" || queryKey[2] === "quotas",
+      },
+    ],
     success: t("platform:plans.saved"),
   });
   return (

@@ -35,6 +35,39 @@ func TestFrames(t *testing.T) {
 	}
 }
 
+func TestBufferedFramesAndProtocolBoundary(t *testing.T) {
+	data := bytes.Repeat([]byte("abcdefgh01234567"), (3*maxFrame+12345)/16)
+	var wire bytes.Buffer
+	fw := NewFrameWriter(&wire)
+	for off := 0; off < len(data); off += 4096 {
+		end := min(off+4096, len(data))
+		if _, err := fw.Write(data[off:end]); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := fw.Flush(); err != nil {
+		t.Fatal(err)
+	}
+	if err := fw.Close(); err != nil {
+		t.Fatal(err)
+	}
+	wire.WriteString(`{"ok":true}` + "\n")
+
+	br := bufio.NewReaderSize(&wire, StreamBufferSize)
+	got, err := io.ReadAll(NewFrameReader(br))
+	if err != nil || !bytes.Equal(got, data) {
+		t.Fatalf("buffered frames mismatch: len=%d want=%d err=%v", len(got), len(data), err)
+	}
+	if rest, _ := io.ReadAll(br); string(rest) != `{"ok":true}`+"\n" {
+		t.Fatalf("trailing response lost: %q", rest)
+	}
+
+	bad := []byte{0xff, 0xff, 0xff, 0xff}
+	if _, err := io.ReadAll(NewFrameReader(bytes.NewReader(bad))); !errors.Is(err, ErrBadFrame) {
+		t.Fatalf("bad frame = %v, want ErrBadFrame", err)
+	}
+}
+
 func streamServer(t *testing.T, rt *fakeRuntime, ag *fakeAgent) string {
 	t.Helper()
 	lis, err := net.Listen("tcp", "127.0.0.1:0")

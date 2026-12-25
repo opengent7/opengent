@@ -16,8 +16,9 @@ import type { SSHInstallRequest } from "~/features/machines/schema";
 
 export const machineKeys = {
   targets: (tenant: string) => [...tenantKeys.all(tenant), "targets"] as const,
+  targetLists: (tenant: string) => [...machineKeys.targets(tenant), "list"] as const,
   targetList: (tenant: string, project?: string) =>
-    [...machineKeys.targets(tenant), "list", project ?? ""] as const,
+    [...machineKeys.targetLists(tenant), project ?? ""] as const,
   target: (tenant: string, id: string) => [...machineKeys.targets(tenant), "detail", id] as const,
   nodes: (tenant: string, target: string) =>
     [...machineKeys.targets(tenant), "nodes", target] as const,
@@ -28,6 +29,12 @@ export const machineKeys = {
   egressTranslation: (tenant: string, target: string) =>
     [...machineKeys.target(tenant, target), "egress-translation"] as const,
 };
+
+export const nodeMutationFilters = (tenant: string, id: string) => [
+  { queryKey: machineKeys.nodes(tenant, id) },
+  { queryKey: machineKeys.targetLists(tenant) },
+  { queryKey: machineKeys.target(tenant, id), exact: true },
+];
 
 export const POOL_TENANT = "platform-pool";
 
@@ -160,7 +167,7 @@ export const nodesQuery = (tenant: string, target: string, poll = false) =>
     refetchInterval: (q) => backoffPollInterval(poll ? 3000 : 30_000, q),
   });
 
-const sshInstallQuery = (tenant: string, target: string, install: string | undefined) =>
+export const sshInstallQuery = (tenant: string, target: string, install: string | undefined) =>
   queryOptions({
     queryKey: machineKeys.sshInstall(tenant, target, install),
     queryFn: ({ signal }) =>
@@ -171,11 +178,9 @@ const sshInstallQuery = (tenant: string, target: string, install: string | undef
       }),
     enabled: Boolean(install),
     refetchInterval: (query) =>
-      query.state.status === "error" || isSSHInstallTerminal(query.state.data?.status)
-        ? false
-        : 2000,
+      backoffPollInterval(isSSHInstallTerminal(query.state.data?.status) ? false : 2000, query),
     refetchOnMount: (query) => !isSSHInstallTerminal(query.state.data?.status),
-    refetchOnWindowFocus: (query) => !isSSHInstallTerminal(query.state.data?.status),
+    refetchOnWindowFocus: false,
     refetchOnReconnect: (query) => !isSSHInstallTerminal(query.state.data?.status),
   });
 
@@ -208,7 +213,7 @@ export function useSSHInstall(tenant: string, target: string, installId: string 
     void Promise.all([
       queryClient.invalidateQueries({ queryKey: machineKeys.target(tenant, target), exact: true }),
       queryClient.invalidateQueries({ queryKey: machineKeys.nodes(tenant, target), exact: true }),
-      queryClient.invalidateQueries({ queryKey: [...machineKeys.targets(tenant), "list"] }),
+      queryClient.invalidateQueries({ queryKey: machineKeys.targetLists(tenant) }),
     ]);
   }, [installId, queryClient, status, target, tenant]);
 

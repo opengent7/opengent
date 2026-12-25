@@ -18,7 +18,7 @@ import { Field, FieldError, FieldLabel } from "~/components/ui/field";
 import { Input } from "~/components/ui/input";
 import { Spinner } from "~/components/ui/spinner";
 import { canRenameInstanceState } from "~/features/instances/actions";
-import { instanceKeys } from "~/features/instances/api";
+import { instanceSummaryFilters } from "~/features/instances/api";
 import { useApiMutation } from "~/hooks/useApiMutation";
 import { useDirtyGuard } from "~/hooks/useDirtyGuard";
 
@@ -45,7 +45,7 @@ export function RenameInstanceDialog({ tenant, instance, onClose }: RenameInstan
         headers: { "X-OpenGent-Tenant": tenant },
         body: { name: trimmed },
       }),
-    invalidate: [instanceKeys.all(tenant)],
+    invalidateFilters: () => instanceSummaryFilters(tenant, instance.id),
     success: (next) => t("instances:actions.rename.done", { name: next.name }),
     toastError: false,
     onSuccess: onClose,

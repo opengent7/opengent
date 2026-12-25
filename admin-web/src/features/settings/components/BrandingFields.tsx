@@ -161,6 +161,26 @@ function Preview({ color }: PreviewProps) {
   );
 }
 
+async function runLogoUpload(args: {
+  file: File;
+  save: LogoFieldProps["upload"];
+  onChange: (id: string) => void;
+  setBusy: (v: boolean) => void;
+}): Promise<void> {
+  args.setBusy(true);
+  try {
+    const asset = await args.save({
+      content_type: args.file.type as (typeof TYPES)[number],
+      data: await toBase64(args.file),
+    });
+    args.onChange(asset.id);
+  } catch (err) {
+    toast.add({ type: "error", title: errorMessage(err) });
+  } finally {
+    args.setBusy(false);
+  }
+}
+
 function LogoField({ label, value, onChange, dark, upload: save }: LogoFieldProps) {
   const { t } = useTranslation("settings");
   const input = useRef<HTMLInputElement>(null);
@@ -174,18 +194,7 @@ function LogoField({ label, value, onChange, dark, upload: save }: LogoFieldProp
       toast.add({ type: "error", title: t("branding.logoSize") });
       return;
     }
-    setBusy(true);
-    try {
-      const asset = await save({
-        content_type: file.type as (typeof TYPES)[number],
-        data: await toBase64(file),
-      });
-      onChange(asset.id);
-    } catch (err) {
-      toast.add({ type: "error", title: errorMessage(err) });
-    } finally {
-      setBusy(false);
-    }
+    await runLogoUpload({ file, save, onChange, setBusy });
   };
   return (
     <Field>

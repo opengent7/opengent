@@ -119,6 +119,14 @@ DELETE FROM snapshot_packs p
 WHERE p.tenant_id = $1 AND p.id = $2 AND p.deleting
   AND NOT EXISTS (SELECT 1 FROM snapshot_pack_refs r WHERE r.tenant_id = p.tenant_id AND r.pack_id = p.id);
 
+-- name: DeleteSnapshotPacksBatch :exec
+-- 批量删除对象存储已删除成功的已认领孤儿 pack。
+DELETE FROM snapshot_packs p
+WHERE p.tenant_id = sqlc.arg('tenant_id')
+  AND p.id = ANY(sqlc.arg('ids')::text[])
+  AND p.deleting
+  AND NOT EXISTS (SELECT 1 FROM snapshot_pack_refs r WHERE r.tenant_id = p.tenant_id AND r.pack_id = p.id);
+
 -- name: TransferInstanceSnapshots :exec
 -- 调用方持有实例锁；索引与共享 pack 一起转移，包含仍计费的 deleting pack。
 WITH transferred_packs AS (

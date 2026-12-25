@@ -284,7 +284,7 @@ export function SkillsTable({ tenant, projectId }: CapabilityTableProps) {
           kind="skill"
           id={uploading.id}
           name={uploading.name}
-          invalidate={[capKeys.all(tenant)]}
+          invalidate={[capKeys.kind(tenant, "skill")]}
           onClose={() => setUploading(null)}
         />
       ) : null}
@@ -880,7 +880,7 @@ export function PluginsTable({ tenant }: PluginsTableProps) {
           kind="plugin"
           id={uploading.id}
           name={uploading.name}
-          invalidate={[capKeys.all(tenant)]}
+          invalidate={[capKeys.kind(tenant, "plugin")]}
           onClose={() => setUploading(null)}
           onCreated={(v) => setReview({ plugin: uploading, version: v as PluginVersion })}
         />

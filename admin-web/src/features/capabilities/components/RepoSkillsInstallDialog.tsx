@@ -41,6 +41,43 @@ export type SkillRepoGroup = {
   totalInstalls: number;
 };
 
+async function installMarketplaceSkills(args: {
+  picked: ProbeSkillCandidate[];
+  customNames: Record<string, string>;
+  projectId?: string;
+  mode: "default" | "optional";
+  agents: AgentKind[];
+  targetTenant: string;
+}): Promise<ImportItemResult[]> {
+  const out: ImportItemResult[] = [];
+  for (const c of args.picked) {
+    const itemId = c.path.slice(2);
+    const targetName = (args.customNames[c.path] ?? c.suggested_name).trim();
+    try {
+      await api.capabilities.installMarketplaceItem({
+        body: {
+          id: itemId,
+          scope: args.projectId ? "project" : "tenant",
+          project_id: args.projectId,
+          name: targetName,
+          mode: args.mode,
+          applicable_agents: args.agents,
+        },
+        headers: { "X-OpenGent-Tenant": args.targetTenant },
+      });
+      out.push({ path: c.path, name: targetName, status: "created" });
+    } catch (e) {
+      out.push({
+        path: c.path,
+        name: targetName,
+        status: "failed",
+        error: e instanceof Error ? e.message : String(e),
+      });
+    }
+  }
+  return out;
+}
+
 export function RepoSkillsInstallDialog({
   tenant,
   projectId,
@@ -168,37 +205,19 @@ export function RepoSkillsInstallDialog({
         });
         return res.items;
       }
-      const headers = { "X-OpenGent-Tenant": targetTenant };
-      const out: ImportItemResult[] = [];
-      for (const c of picked) {
-        const itemId = c.path.slice(2);
-        const targetName = (customNames[c.path] ?? c.suggested_name).trim();
-        try {
-          await api.capabilities.installMarketplaceItem({
-            body: {
-              id: itemId,
-              scope: projectId ? "project" : "tenant",
-              project_id: projectId,
-              name: targetName,
-              mode,
-              applicable_agents: agents,
-            },
-            headers,
-          });
-          out.push({ path: c.path, name: targetName, status: "created" });
-        } catch (e) {
-          out.push({
-            path: c.path,
-            name: targetName,
-            status: "failed",
-            error: e instanceof Error ? e.message : String(e),
-          });
-        }
-      }
-      return out;
+      return installMarketplaceSkills({
+        picked,
+        customNames,
+        projectId,
+        mode,
+        agents,
+        targetTenant,
+      });
     },
     onSuccess: (items) => {
-      void qc.invalidateQueries({ queryKey: capKeys.all(tenant) });
+      void qc.invalidateQueries({ queryKey: capKeys.kind(tenant, "skill") });
+      void qc.invalidateQueries({ queryKey: capKeys.assignmentLists(tenant) });
+      void qc.invalidateQueries({ queryKey: capKeys.marketplace(tenant) });
       const batchResults: Record<string, ImportItemResult> = {};
       for (const it of items) {
         batchResults[it.path] = it;

@@ -111,7 +111,14 @@ const (
 	hubMaxRenewTrackSize          = 4096
 	renewalSessionGrace           = 5 * time.Second
 	InstanceRenewalRecoveryWindow = 90 * time.Second
+	pendingShardCount             = 64
 )
+
+type pendingShard struct {
+	mu sync.Mutex
+	m  map[string]*pendingStream
+	_  [48]byte
+}
 
 type Hub struct {
 	tunnelv1.UnimplementedTunnelServiceServer
@@ -119,7 +126,7 @@ type Hub struct {
 
 	mu            sync.RWMutex
 	sessions      map[string]*session
-	pending       map[string]*pendingStream
+	pending       [pendingShardCount]pendingShard
 	sessionSeq    atomic.Uint64
 	instanceLocks [256]sync.Mutex
 
@@ -159,6 +166,7 @@ type pendingStream struct {
 	session *session
 	ready   chan openResult
 	done    chan struct{}
+	claimed atomic.Bool
 }
 
 type openResult struct {
@@ -176,12 +184,24 @@ func NewHub(cfg HubConfig) *Hub {
 	if cfg.OwnerTTL <= 0 {
 		cfg.OwnerTTL = 45 * time.Second
 	}
-	return &Hub{
+	h := &Hub{
 		cfg:       cfg,
 		sessions:  map[string]*session{},
-		pending:   map[string]*pendingStream{},
 		lastRenew: map[string]renewalWindow{},
 	}
+	for i := range h.pending {
+		h.pending[i].m = map[string]*pendingStream{}
+	}
+	return h
+}
+
+func (h *Hub) pendingShardFor(id string) *pendingShard {
+	var hash uint64 = 14695981039346656037
+	for i := range len(id) {
+		hash ^= uint64(id[i])
+		hash *= 1099511628211
+	}
+	return &h.pending[hash&(pendingShardCount-1)]
 }
 
 func (h *Hub) SetEgress(e InstanceEgress) { h.cfg.Egress = e }
@@ -245,9 +265,9 @@ func (h *Hub) sendToSession(ctx context.Context, nodeID string, s *session, msg 
 		guard := h.instanceLock(nodeID)
 		guard.Lock()
 		defer guard.Unlock()
-		h.mu.Lock()
+		h.mu.RLock()
 		current := h.sessions[nodeID] == s && s.replacement.Load() == nil
-		h.mu.Unlock()
+		h.mu.RUnlock()
 		if !current {
 			return errInstanceSessionStale
 		}
@@ -292,25 +312,28 @@ func instanceControl(msg *tunnelv1.ControlMessage) bool {
 }
 
 func (h *Hub) OpenStream(ctx context.Context, nodeID, instanceID string, port uint32) (net.Conn, error) {
-	h.mu.Lock()
+	h.mu.RLock()
 	s, ok := h.sessions[nodeID]
+	h.mu.RUnlock()
 	if !ok {
-		h.mu.Unlock()
 		return nil, fmt.Errorf("%w: %w", ErrExplicitRejection, ErrNodeOffline)
 	}
 	if s.instance && instanceID != nodeID {
-		h.mu.Unlock()
 		return nil, fmt.Errorf("%w: instance tunnel %s cannot open a stream to %s", ErrNotPermitted, nodeID, instanceID)
 	}
 	id := newStreamID()
 	p := &pendingStream{nodeID: nodeID, session: s, ready: make(chan openResult), done: make(chan struct{})}
-	h.pending[id] = p
-	h.mu.Unlock()
+	shard := h.pendingShardFor(id)
+	shard.mu.Lock()
+	shard.m[id] = p
+	shard.mu.Unlock()
 	defer func() {
 		close(p.done)
-		h.mu.Lock()
-		delete(h.pending, id)
-		h.mu.Unlock()
+		if !p.claimed.Load() {
+			shard.mu.Lock()
+			delete(shard.m, id)
+			shard.mu.Unlock()
+		}
 	}()
 	err := h.sendToSession(ctx, nodeID, s, &tunnelv1.ControlMessage{Payload: &tunnelv1.ControlMessage_OpenStream{
 		OpenStream: &tunnelv1.OpenStream{StreamId: id, InstanceId: instanceID, Port: port},
@@ -661,13 +684,22 @@ func (h *Hub) failPendingStream(s *session, streamID, errText string) {
 	if streamID == "" {
 		return
 	}
-	h.mu.Lock()
-	p, ok := h.pending[streamID]
-	current := ok && p.session == s && h.sessions[s.nodeID] == s
-	if current {
-		delete(h.pending, streamID)
+	shard := h.pendingShardFor(streamID)
+	h.mu.RLock()
+	var p *pendingStream
+	var current bool
+	if h.sessions[s.nodeID] == s {
+		shard.mu.Lock()
+		var ok bool
+		p, ok = shard.m[streamID]
+		current = ok && p.session == s
+		if current {
+			delete(shard.m, streamID)
+			p.claimed.Store(true)
+		}
+		shard.mu.Unlock()
 	}
-	h.mu.Unlock()
+	h.mu.RUnlock()
 	if !current {
 		return
 	}
@@ -689,14 +721,24 @@ func (h *Hub) OpenData(stream grpc.BidiStreamingServer[tunnelv1.DataFrame, tunne
 	if err != nil {
 		return err
 	}
-	h.mu.Lock()
-	p, ok := h.pending[first.GetStreamId()]
-	current := ok && p.nodeID == nodeID && p.session != nil && h.sessions[nodeID] == p.session &&
-		p.session.matchesPeer(stream.Context(), serial, instance)
-	if current {
-		delete(h.pending, first.GetStreamId())
+	streamID := first.GetStreamId()
+	shard := h.pendingShardFor(streamID)
+	h.mu.RLock()
+	curSess := h.sessions[nodeID]
+	var p *pendingStream
+	var current bool
+	if curSess != nil && curSess.matchesPeer(stream.Context(), serial, instance) {
+		shard.mu.Lock()
+		var ok bool
+		p, ok = shard.m[streamID]
+		current = ok && p.nodeID == nodeID && p.session == curSess
+		if current {
+			delete(shard.m, streamID)
+			p.claimed.Store(true)
+		}
+		shard.mu.Unlock()
 	}
-	h.mu.Unlock()
+	h.mu.RUnlock()
 	if !current {
 		return status.Error(codes.NotFound, "unknown stream")
 	}

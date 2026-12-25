@@ -176,29 +176,28 @@ export function CreateModelKeyDialog({
           noValidate
           onSubmit={form.handleSubmit(async (values) => {
             setError(null);
+            const payload = {
+              project_id: values.project_id,
+              name: values.name.trim(),
+              ttl_days: values.ttl_days,
+              model_patterns: parseModelPatterns(values.model_patterns) ?? [],
+              route_group_ids:
+                values.route_group_ids.length > 0 ? values.route_group_ids : undefined,
+              instance_id: values.instance_id || undefined,
+              budget_usd_daily:
+                parseOptionalPositiveFloat(values.budget_usd_daily, MAX_BUDGET_USD_DAILY) ??
+                undefined,
+              budget_usd_monthly:
+                parseOptionalPositiveFloat(values.budget_usd_monthly, MAX_BUDGET_USD_MONTHLY) ??
+                undefined,
+              budget_tokens_daily:
+                parseOptionalPositiveInt(values.budget_tokens_daily, MAX_BUDGET_TOKENS_DAILY) ??
+                undefined,
+              max_concurrency:
+                parseOptionalPositiveInt(values.max_concurrency, MAX_CONCURRENCY) ?? undefined,
+            };
             try {
-              setIssued(
-                await onCreate({
-                  project_id: values.project_id,
-                  name: values.name.trim(),
-                  ttl_days: values.ttl_days,
-                  model_patterns: parseModelPatterns(values.model_patterns) ?? [],
-                  route_group_ids:
-                    values.route_group_ids.length > 0 ? values.route_group_ids : undefined,
-                  instance_id: values.instance_id || undefined,
-                  budget_usd_daily:
-                    parseOptionalPositiveFloat(values.budget_usd_daily, MAX_BUDGET_USD_DAILY) ??
-                    undefined,
-                  budget_usd_monthly:
-                    parseOptionalPositiveFloat(values.budget_usd_monthly, MAX_BUDGET_USD_MONTHLY) ??
-                    undefined,
-                  budget_tokens_daily:
-                    parseOptionalPositiveInt(values.budget_tokens_daily, MAX_BUDGET_TOKENS_DAILY) ??
-                    undefined,
-                  max_concurrency:
-                    parseOptionalPositiveInt(values.max_concurrency, MAX_CONCURRENCY) ?? undefined,
-                }),
-              );
+              setIssued(await onCreate(payload));
             } catch (err) {
               setError(err);
             }

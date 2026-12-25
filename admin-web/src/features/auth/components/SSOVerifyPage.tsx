@@ -22,6 +22,29 @@ export function tokenFromHash(hash: string): string | undefined {
   return new URLSearchParams(hash.replace(/^#/, "")).get("token") || undefined;
 }
 
+async function runSSOVerify(args: {
+  token: string;
+  navigate: ReturnType<typeof useNavigate>;
+  unconfirmedLogoutTitle: string;
+  setError: (err: unknown) => void;
+  setVerifying: (v: boolean) => void;
+}): Promise<void> {
+  try {
+    const { mustChangePassword, returnTo } = await verifyOIDCEmail(args.token);
+    await completeSSORedirect({
+      mustChangePassword,
+      returnTo,
+      navigate: args.navigate,
+      unconfirmedLogoutTitle: args.unconfirmedLogoutTitle,
+    });
+  } catch (err) {
+    if (err instanceof Error && err.name === "StaleAuthAttemptError") return;
+    args.setError(err);
+  } finally {
+    args.setVerifying(false);
+  }
+}
+
 export function SSOVerifyPage() {
   const { t } = useTranslation("auth");
   const navigate = useNavigate();
@@ -74,20 +97,13 @@ export function SSOVerifyPage() {
     if (!token) return;
     setVerifying(true);
     setError(null);
-    try {
-      const { mustChangePassword, returnTo } = await verifyOIDCEmail(token);
-      await completeSSORedirect({
-        mustChangePassword,
-        returnTo,
-        navigate,
-        unconfirmedLogoutTitle: t("login.previous_session_unconfirmed"),
-      });
-    } catch (err) {
-      if (err instanceof Error && err.name === "StaleAuthAttemptError") return;
-      setError(err);
-    } finally {
-      setVerifying(false);
-    }
+    await runSSOVerify({
+      token,
+      navigate,
+      unconfirmedLogoutTitle: t("login.previous_session_unconfirmed"),
+      setError,
+      setVerifying,
+    });
   }
 
   return (

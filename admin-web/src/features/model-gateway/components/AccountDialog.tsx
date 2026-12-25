@@ -65,6 +65,42 @@ export function isValidServiceTokenJson(raw: string): boolean {
   }
 }
 
+async function createBulkGatewayAccounts(args: {
+  tenant: string;
+  providerId: string;
+  accountLabel: string;
+  keys: string[];
+  status: "active" | "disabled";
+  limits: GatewayAccountLimits;
+  queryClient: ReturnType<typeof useQueryClient>;
+}): Promise<{ account: GatewayAccount; count: number }> {
+  let last: GatewayAccount | null = null;
+  let created = 0;
+  try {
+    for (let i = 0; i < args.keys.length; i++) {
+      last = await api.modelGateway.createAccount({
+        headers: { "X-OpenGent-Tenant": args.tenant },
+        path: { provider: args.providerId },
+        body: {
+          account_label: `${args.accountLabel} #${i + 1}`.slice(0, 100),
+          auth_kind: "api_key",
+          api_key: args.keys[i]!,
+          status: args.status,
+          limits: args.limits,
+        },
+      });
+      created++;
+    }
+    return { account: last!, count: args.keys.length };
+  } finally {
+    if (created > 0) {
+      void args.queryClient.invalidateQueries({
+        queryKey: modelGatewayKeys.accounts(args.tenant, args.providerId),
+      });
+    }
+  }
+}
+
 export function AccountDialog({ tenant, providerId, mode, account, onClose }: AccountDialogProps) {
   const { t } = useTranslation(["modelGateway", "common"]);
   const queryClient = useQueryClient();
@@ -151,33 +187,15 @@ export function AccountDialog({ tenant, providerId, mode, account, onClose }: Ac
         }
         const keys = parseBulkApiKeys(v.api_key);
         if (keys.length > 1) {
-          return (async () => {
-            let last: GatewayAccount | null = null;
-            let created = 0;
-            try {
-              for (let i = 0; i < keys.length; i++) {
-                last = await api.modelGateway.createAccount({
-                  headers: { "X-OpenGent-Tenant": tenant },
-                  path: { provider: providerId },
-                  body: {
-                    account_label: `${v.account_label} #${i + 1}`.slice(0, 100),
-                    auth_kind: "api_key",
-                    api_key: keys[i]!,
-                    status,
-                    limits,
-                  },
-                });
-                created++;
-              }
-              return { account: last!, count: keys.length };
-            } finally {
-              if (created > 0) {
-                void queryClient.invalidateQueries({
-                  queryKey: modelGatewayKeys.accounts(tenant, providerId),
-                });
-              }
-            }
-          })();
+          return createBulkGatewayAccounts({
+            tenant,
+            providerId,
+            accountLabel: v.account_label,
+            keys,
+            status,
+            limits,
+            queryClient,
+          });
         }
         return api.modelGateway
           .createAccount({

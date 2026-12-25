@@ -62,15 +62,16 @@ type AlertService struct {
 
 func NewAlertService(s Store, rec *audit.Recorder, box *secret.Box, mailer notify.Mailer, queue AlertQueue, logger *slog.Logger) *AlertService {
 	return &AlertService{
-		store:    s,
-		audit:    rec,
-		box:      box,
-		mailer:   mailer,
-		queue:    queue,
-		logger:   logger,
-		emitSem:  make(chan struct{}, alertEmitConcurrency),
-		dedup:    make(map[string]time.Time),
-		testHits: make(map[string][]time.Time),
+		store:      s,
+		audit:      rec,
+		box:        box,
+		mailer:     mailer,
+		queue:      queue,
+		httpClient: notify.DefaultAlertHTTPClient(),
+		logger:     logger,
+		emitSem:    make(chan struct{}, alertEmitConcurrency),
+		dedup:      make(map[string]time.Time),
+		testHits:   make(map[string][]time.Time),
 	}
 }
 

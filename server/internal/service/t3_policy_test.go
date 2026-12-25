@@ -73,6 +73,38 @@ func (d *t3PolicyTestDB) Exec(_ context.Context, query string, args ...any) (pgc
 			}
 		}
 	}
+	if strings.Contains(query, "-- name: BatchMarkInstancePolicyRestartRequired") {
+		tid, _ := args[0].(string)
+		ids, _ := args[1].([]string)
+		desireds, _ := args[2].([]string)
+		for i, id := range ids {
+			inst := d.instances[id]
+			inst.TenantID = tid
+			inst.ID = id
+			if desireds[i] != "" {
+				inst.DesiredManagedPolicyDigest = desireds[i]
+			}
+			inst.PolicyRestartRequiredAt = pgtype.Timestamptz{Time: time.Now().UTC(), Valid: true}
+			d.instances[id] = inst
+			d.markedRestart[id] = desireds[i]
+		}
+	}
+	if strings.Contains(query, "-- name: BatchSetInstanceManagedPolicyStateClearRestart") {
+		tid, _ := args[0].(string)
+		ids, _ := args[1].([]string)
+		desireds, _ := args[2].([]string)
+		applieds, _ := args[3].([]string)
+		for i, id := range ids {
+			inst := d.instances[id]
+			inst.TenantID = tid
+			inst.ID = id
+			inst.DesiredManagedPolicyDigest = desireds[i]
+			inst.AppliedManagedPolicyDigest = applieds[i]
+			inst.PolicyRestartRequiredAt = pgtype.Timestamptz{}
+			d.instances[id] = inst
+			d.clearedRestart[id] = true
+		}
+	}
 	if strings.Contains(query, "INSERT INTO audit_logs") {
 		if len(args) >= 10 {
 			if act, ok := args[7].(string); ok {
@@ -113,6 +145,15 @@ func (d *t3PolicyTestDB) Query(_ context.Context, query string, args ...any) (pg
 		return &t3StructRows[sqlc.AgentDefinition]{rows: d.agents}, nil
 	case strings.Contains(query, "-- name: ListAllAgentVersions"):
 		return &t3StructRows[sqlc.AgentVersion]{rows: d.agentVersions}, nil
+	case strings.Contains(query, "-- name: ListRuntimeVersionsByIDs"):
+		reqIDs, _ := args[0].([]string)
+		var out []sqlc.RuntimeVersion
+		for _, id := range reqIDs {
+			if id == d.runtimeVersion.ID && d.runtimeVersion.ID != "" {
+				out = append(out, d.runtimeVersion)
+			}
+		}
+		return &t3StructRows[sqlc.RuntimeVersion]{rows: out}, nil
 	case strings.Contains(query, "-- name: ListRuntimeVersionVariants"):
 		return &t3StructRows[sqlc.RuntimeVersionVariant]{rows: d.variants}, nil
 	case strings.Contains(query, "-- name: ListModelProvidersWithKeys"):

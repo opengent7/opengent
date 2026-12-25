@@ -10,6 +10,7 @@ import (
 	"net/http"
 	"net/url"
 	"strings"
+	"sync"
 )
 
 func normalizedOrigin(u *url.URL) (scheme, hostPort string, ok bool) {
@@ -92,15 +93,47 @@ func rewriteSSEEndpointURL(rawData string, baseURL *url.URL, instanceID, mcpID s
 	return rewritten, nil
 }
 
-type gzipReadCloser struct {
-	gr         *gzip.Reader
-	underlying io.ReadCloser
+type pooledSSEGunzip struct {
+	br *bufio.Reader
+	gr *gzip.Reader
 }
 
-func (g *gzipReadCloser) Read(p []byte) (int, error) { return g.gr.Read(p) }
+var sseGzipReaderPool sync.Pool
+
+type gzipReadCloser struct {
+	pooled     *pooledSSEGunzip
+	underlying io.ReadCloser
+	readErr    error
+	closed     bool
+}
+
+func (g *gzipReadCloser) Read(p []byte) (int, error) {
+	if g.pooled == nil || g.pooled.gr == nil {
+		return 0, io.EOF
+	}
+	n, err := g.pooled.gr.Read(p)
+	if err != nil && !errors.Is(err, io.EOF) {
+		g.readErr = err
+	}
+	return n, err
+}
 
 func (g *gzipReadCloser) Close() error {
-	return errors.Join(g.gr.Close(), g.underlying.Close())
+	if g.closed {
+		return nil
+	}
+	g.closed = true
+	p := g.pooled
+	g.pooled = nil
+	var gerr error
+	if p != nil && p.gr != nil {
+		gerr = p.gr.Close()
+		if gerr == nil && g.readErr == nil {
+			p.br.Reset(nil)
+			sseGzipReaderPool.Put(p)
+		}
+	}
+	return errors.Join(gerr, g.underlying.Close())
 }
 
 func decodeSSEBody(resp *http.Response) (io.ReadCloser, error) {
@@ -118,14 +151,28 @@ func decodeSSEBody(resp *http.Response) (io.ReadCloser, error) {
 		return resp.Body, nil
 	}
 	if len(encodings) == 1 && encodings[0] == "gzip" {
-		gr, err := gzip.NewReader(resp.Body)
+		var p *pooledSSEGunzip
+		var err error
+		if v, ok := sseGzipReaderPool.Get().(*pooledSSEGunzip); ok && v != nil {
+			v.br.Reset(resp.Body)
+			if err = v.gr.Reset(v.br); err == nil {
+				p = v
+			}
+		} else {
+			br := bufio.NewReader(resp.Body)
+			var gr *gzip.Reader
+			gr, err = gzip.NewReader(br)
+			if err == nil {
+				p = &pooledSSEGunzip{br: br, gr: gr}
+			}
+		}
 		if err != nil {
 			_ = resp.Body.Close()
 			return nil, errUnsupportedSSEEncoding
 		}
 		resp.Header.Del("Content-Encoding")
 		resp.Uncompressed = true
-		return &gzipReadCloser{gr: gr, underlying: resp.Body}, nil
+		return &gzipReadCloser{pooled: p, underlying: resp.Body}, nil
 	}
 	_ = resp.Body.Close()
 	return nil, errUnsupportedSSEEncoding

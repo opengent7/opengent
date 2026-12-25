@@ -315,6 +315,25 @@ func (q *Queries) DeleteSnapshotPackRefs(ctx context.Context, arg DeleteSnapshot
 	return err
 }
 
+const deleteSnapshotPacksBatch = `-- name: DeleteSnapshotPacksBatch :exec
+DELETE FROM snapshot_packs p
+WHERE p.tenant_id = $1
+  AND p.id = ANY($2::text[])
+  AND p.deleting
+  AND NOT EXISTS (SELECT 1 FROM snapshot_pack_refs r WHERE r.tenant_id = p.tenant_id AND r.pack_id = p.id)
+`
+
+type DeleteSnapshotPacksBatchParams struct {
+	TenantID string
+	Ids      []string
+}
+
+// 批量删除对象存储已删除成功的已认领孤儿 pack。
+func (q *Queries) DeleteSnapshotPacksBatch(ctx context.Context, arg DeleteSnapshotPacksBatchParams) error {
+	_, err := q.db.Exec(ctx, deleteSnapshotPacksBatch, arg.TenantID, arg.Ids)
+	return err
+}
+
 const failSnapshot = `-- name: FailSnapshot :exec
 UPDATE snapshots SET status = 'failed', error = $3, updated_at = now()
 WHERE tenant_id = $1 AND id = $2 AND status IN ('pending', 'uploading')
