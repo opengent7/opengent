@@ -55,7 +55,7 @@ def redact_jsonl_text(text: str, extra_secrets: Sequence[str] = ()) -> str:
     if not text:
         return ""
     out_lines: List[str] = []
-    for raw in text.splitlines():
+    for raw in text.split("\n"):
         s = raw.strip()
         if not s:
             continue

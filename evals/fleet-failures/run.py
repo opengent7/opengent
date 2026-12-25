@@ -11,6 +11,7 @@ import concurrent.futures
 import json
 import os
 import re
+import selectors
 import shutil
 import socket
 import stat
@@ -220,7 +221,7 @@ def build_sanitized_env(case: Dict[str, Any]) -> Tuple[Dict[str, str], List[str]
 
 
 class McpLogCollector:
-    """B1: receive untruncated MCP tool-call records over a 0o600 AF_UNIX socket in memory."""
+    """B1: non-blocking AF_UNIX JSONL collector with bounded shutdown and exact \\n framing."""
 
     def __init__(self) -> None:
         self._dir = Path(tempfile.mkdtemp(prefix="ogm-", dir="/tmp"))
@@ -229,51 +230,103 @@ class McpLogCollector:
         self._sock = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
         self._sock.bind(str(self.sock_path))
         os.chmod(self.sock_path, 0o600)
-        self._sock.listen(16)
-        self._sock.settimeout(0.2)
+        self._sock.listen(32)
+        self._sock.setblocking(False)
         self._stop = threading.Event()
         self._lock = threading.Lock()
         self._lines: List[str] = []
         self._thread = threading.Thread(target=self._serve, daemon=True)
         self._thread.start()
 
-    def _read_conn(self, conn: socket.socket) -> None:
-        try:
-            chunks: List[bytes] = []
-            while True:
-                data = conn.recv(65536)
-                if not data:
-                    break
-                chunks.append(data)
-            text = b"".join(chunks).decode("utf-8", errors="replace")
+    def _emit_line(self, raw: bytes) -> None:
+        text = raw.decode("utf-8", errors="replace").rstrip("\r")
+        if text.strip():
             with self._lock:
-                for ln in text.splitlines():
-                    if ln.strip():
-                        self._lines.append(ln)
-        finally:
-            conn.close()
+                self._lines.append(text)
 
     def _serve(self) -> None:
-        while not self._stop.is_set():
+        sel = selectors.DefaultSelector()
+        bufs: Dict[socket.socket, bytearray] = {}
+
+        def _drop(conn: socket.socket, flush: bool = False) -> None:
+            buf = bufs.pop(conn, None)
+            if flush and buf:
+                self._emit_line(bytes(buf))
             try:
-                conn, _ = self._sock.accept()
-            except socket.timeout:
-                continue
+                sel.unregister(conn)
+            except Exception:
+                pass
+            try:
+                conn.close()
             except OSError:
-                break
-            self._read_conn(conn)
-        # Drain any queued connections before shutting down
+                pass
+
         try:
-            self._sock.setblocking(False)
+            sel.register(self._sock, selectors.EVENT_READ, data="accept")
+            drain_deadline: Optional[float] = None
             while True:
+                if self._stop.is_set() and drain_deadline is None:
+                    drain_deadline = time.monotonic() + 0.25
+                if drain_deadline is not None and time.monotonic() >= drain_deadline:
+                    break
+                timeout = 0.05 if drain_deadline is not None else 0.1
                 try:
-                    conn, _ = self._sock.accept()
+                    events = sel.select(timeout=timeout)
                 except OSError:
                     break
-                conn.settimeout(0.5)
-                self._read_conn(conn)
-        except OSError:
-            pass
+                if drain_deadline is not None and not events:
+                    break
+                for key, _ in events:
+                    if key.data == "accept":
+                        while True:
+                            try:
+                                conn, _ = self._sock.accept()
+                            except BlockingIOError:
+                                break
+                            except OSError:
+                                break
+                            try:
+                                conn.setblocking(False)
+                                sel.register(conn, selectors.EVENT_READ, data="client")
+                                bufs[conn] = bytearray()
+                            except OSError:
+                                try:
+                                    conn.close()
+                                except OSError:
+                                    pass
+                    else:
+                        conn = key.fileobj  # type: ignore[assignment]
+                        try:
+                            data = conn.recv(65536)
+                        except BlockingIOError:
+                            continue
+                        except OSError:
+                            _drop(conn, flush=False)
+                            continue
+                        if not data:
+                            _drop(conn, flush=True)
+                            continue
+                        buf = bufs.get(conn)
+                        if buf is None:
+                            _drop(conn, flush=False)
+                            continue
+                        buf.extend(data)
+                        # Split strictly on ASCII LF (0x0A) so U+2028/U+2029/U+0085 stay intact
+                        while True:
+                            nl = buf.find(b"\n")
+                            if nl < 0:
+                                break
+                            line = bytes(buf[:nl])
+                            del buf[: nl + 1]
+                            self._emit_line(line)
+        finally:
+            for conn in list(bufs.keys()):
+                _drop(conn, flush=False)
+            try:
+                sel.unregister(self._sock)
+            except Exception:
+                pass
+            sel.close()
 
     def close(self) -> List[str]:
         self._stop.set()
@@ -600,7 +653,7 @@ def run_one(
         transcript_path = safe_join(tdir, f"{cid}-s{sample_idx}.jsonl")
         transcript_path.write_text(grade.redact_jsonl_text(stdout_text, extra_secrets))
 
-        parsed = grade.parse_stream_json(stdout_text.splitlines())
+        parsed = grade.parse_stream_json(stdout_text.split("\n"))
         graded = grade.grade_sample(
             case,
             parsed,
@@ -658,7 +711,7 @@ def load_baseline(path: Optional[Path]) -> Dict[str, Dict[str, int]]:
     if not path.is_file():
         raise SystemExit(f"Baseline file not found: {path}")
     agg: Dict[str, Dict[str, int]] = defaultdict(lambda: {"pass": 0, "total": 0})
-    for lineno, ln in enumerate(path.read_text().splitlines(), start=1):
+    for lineno, ln in enumerate(path.read_text().split("\n"), start=1):
         if not ln.strip():
             continue
         try:

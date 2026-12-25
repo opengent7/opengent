@@ -307,7 +307,8 @@ class GraderAndRunnerBoundaryTest(unittest.TestCase):
             self.assertLessEqual(len(redacted[0]["result"]), 4000)
 
             # B1-test: verify fixture.syntheticEnv & mocked settings.json secrets enter extra_secrets
-            # and are completely absent from decoded .eval-mcp.json keys and values
+            # and verify the REAL socket-enabled .eval-mcp.json captured inside run_one/_fake_run
+            # has zero secrets and exact forbidden keys absent (allowing EVAL_MCP_LOG_SOCK).
             fake_home = Path(d) / "home"
             (fake_home / ".claude").mkdir(parents=True)
             auth_canary = 'tok_"auth"_settings_9999'
@@ -325,35 +326,27 @@ class GraderAndRunnerBoundaryTest(unittest.TestCase):
             self.assertIn(quoted_canary, collected_secrets)
             self.assertIn(auth_canary, collected_secrets)
 
-            def _walk_strings(obj):
+            def _walk_cfg(obj):
                 if isinstance(obj, str):
-                    yield obj
+                    yield None, obj
                 elif isinstance(obj, list):
                     for item in obj:
-                        yield from _walk_strings(item)
+                        yield from _walk_cfg(item)
                 elif isinstance(obj, dict):
                     for k, v in obj.items():
-                        yield str(k)
-                        yield from _walk_strings(v)
-
-            ws_dir = Path(d) / "ws"
-            eval_run.build_workspace(
-                mcp_case,
-                {"agents_md": None, "claude_md": None, "skills_dir": None, "system_prompt": None},
-                ws_dir,
-                allow_setup_scripts=False,
-            )
-            decoded_cfg = json.loads((ws_dir / ".eval-mcp.json").read_text())
-            for s in _walk_strings(decoded_cfg):
-                for sec in (quoted_canary, auth_canary, "EVAL_MCP_REDACT_SECRETS", "EVAL_MCP_LOG"):
-                    self.assertNotIn(sec, s)
+                        yield str(k), str(k)
+                        yield from _walk_cfg(v)
 
             # B1: verify keep_ws=True + OSError on transcript write NEVER leaves unredacted MCP log on disk
             import socket as _socket
 
+            captured_cfg = {}
+
             def _fake_run(cmd, cwd, env, stdin, capture_output, text, timeout):
                 cfg_idx = cmd.index("--mcp-config") + 1
                 cfg = json.loads(Path(cmd[cfg_idx]).read_text())
+                captured_cfg.clear()
+                captured_cfg.update(cfg)
                 sock_p = cfg["mcpServers"]["t3-code"]["env"]["EVAL_MCP_LOG_SOCK"]
                 with _socket.socket(_socket.AF_UNIX, _socket.SOCK_STREAM) as s:
                     s.connect(sock_p)
@@ -400,6 +393,15 @@ class GraderAndRunnerBoundaryTest(unittest.TestCase):
                         dry_run=False,
                         allow_setup_scripts=False,
                     )
+            # Assert against the REAL socket-enabled config captured inside run_one/_fake_run
+            self.assertIn("EVAL_MCP_LOG_SOCK", captured_cfg["mcpServers"]["t3-code"]["env"])
+            forbidden_keys = {"EVAL_MCP_REDACT_SECRETS", "EVAL_MCP_LOG"}
+            for key_name, text_val in _walk_cfg(captured_cfg):
+                if key_name is not None:
+                    self.assertNotIn(key_name, forbidden_keys)
+                for sec in (quoted_canary, auth_canary):
+                    self.assertNotIn(sec, text_val)
+
             mcp_log = ws_parent / "ws" / ".eval-mcp-log.jsonl"
             self.assertTrue(mcp_log.is_file())
             decoded_log = json.loads(mcp_log.read_text().strip())
@@ -447,6 +449,41 @@ class GraderAndRunnerBoundaryTest(unittest.TestCase):
         p_err = grade.parse_stream_json([json.dumps({"type": "result", "subtype": "success", "is_error": True, "result": "bad"})])
         self.assertTrue(grade.has_runtime_error(p_err))
         self.assertFalse(grade.has_runtime_error(grade.parse_stream_json(self._event_lines())))
+
+    def test_round6_socket_drain_stalled_client_and_unicode_jsonl(self):
+        import socket as _socket
+        import time as _time
+
+        # Stalled client 1 sends a complete record and stays open; client 2 sends and closes.
+        # close() must return both records promptly with thread exited cleanly.
+        collector = eval_run.McpLogCollector()
+        stalled = _socket.socket(_socket.AF_UNIX, _socket.SOCK_STREAM)
+        try:
+            stalled.connect(str(collector.sock_path))
+            stalled.sendall((json.dumps({"tool": "t1", "args": {"m": "a\u2028b\u2029c\u0085d"}, "isError": False, "result": "ok"}, ensure_ascii=False) + "\n").encode("utf-8"))
+            with _socket.socket(_socket.AF_UNIX, _socket.SOCK_STREAM) as c2:
+                c2.connect(str(collector.sock_path))
+                c2.sendall((json.dumps({"tool": "t2", "args": {"m": "second"}, "isError": False, "result": "x\u2028y"}, ensure_ascii=False) + "\n").encode("utf-8"))
+            # Brief yield so kernel enqueues c2 before close()
+            _time.sleep(0.05)
+            t0 = _time.monotonic()
+            lines = collector.close()
+            elapsed = _time.monotonic() - t0
+        finally:
+            stalled.close()
+
+        self.assertLess(elapsed, 1.5)
+        self.assertFalse(collector._thread.is_alive())
+        entries = eval_run.redact_mcp_entries(lines, [])
+        self.assertEqual(len(entries), 2)
+        self.assertEqual(entries[0]["args"]["m"], "a\u2028b\u2029c\u0085d")
+        self.assertEqual(entries[1]["result"], "x\u2028y")
+
+        # Verify grade.redact_jsonl_text preserves Unicode line separators inside JSON strings
+        uni_jsonl = json.dumps({"type": "result", "subtype": "success", "result": "a\u2028b\u2029c\u0085d"}, ensure_ascii=False) + "\n"
+        red = grade.redact_jsonl_text(uni_jsonl, [])
+        self.assertEqual(len([ln for ln in red.split("\n") if ln.strip()]), 1)
+        self.assertEqual(json.loads(red.strip())["result"], "a\u2028b\u2029c\u0085d")
 
 
 if __name__ == "__main__":
