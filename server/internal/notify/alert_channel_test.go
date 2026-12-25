@@ -5,14 +5,19 @@ import (
 	"encoding/json"
 	"errors"
 	"io"
+	"net"
 	"net/http"
 	"net/http/httptest"
+	"runtime"
+	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 
 	"github.com/stretchr/testify/require"
 
 	"github.com/opengent7/opengent/server/internal/domain"
+	"github.com/opengent7/opengent/server/internal/egress"
 )
 
 type stubMailer struct {
@@ -278,4 +283,133 @@ func (m *partialFailMailer) Send(_ context.Context, msg Message) error {
 		return errors.New("smtp error")
 	}
 	return nil
+}
+
+func TestDefaultAlertHTTPClientSharedAndBlocksSSRF(t *testing.T) {
+	t.Parallel()
+	const workers = 32
+	clients := make([]*http.Client, workers)
+	var wg sync.WaitGroup
+	for i := range workers {
+		wg.Add(1)
+		go func(idx int) {
+			defer wg.Done()
+			clients[idx] = DefaultAlertHTTPClient()
+		}(i)
+	}
+	wg.Wait()
+	base := clients[0]
+	require.NotNil(t, base)
+	for i := 1; i < workers; i++ {
+		require.Same(t, base, clients[i], "DefaultAlertHTTPClient must share a single *http.Client")
+		require.Same(t, base.Transport, clients[i].Transport, "DefaultAlertHTTPClient must share a single guarded Transport")
+	}
+
+	req, err := http.NewRequestWithContext(t.Context(), http.MethodPost, "https://example.com/hook", nil)
+	require.NoError(t, err)
+	require.ErrorIs(t, base.CheckRedirect(req, nil), http.ErrUseLastResponse)
+
+	blockedURLs := []string{
+		"http://127.0.0.1:8080/hook",
+		"http://[::1]:8080/hook",
+		"http://localhost:8080/hook",
+		"http://10.0.0.1/hook",
+		"http://192.168.1.1/hook",
+		"http://169.254.169.254/latest/meta-data/",
+	}
+	for _, rawURL := range blockedURLs {
+		t.Run(rawURL, func(t *testing.T) {
+			code, errClass, sendErr := SendAlertChannel(t.Context(), nil, nil, domain.AlertChannelWebhook, domain.AlertChannelConfig{
+				URL: rawURL,
+			}, AlertPayload{
+				EventType:  domain.AlertEventTest,
+				Title:      "SSRF check",
+				OccurredAt: time.Now().UTC(),
+			})
+			require.Error(t, sendErr)
+			require.Equal(t, 0, code)
+			require.Equal(t, "network_error", errClass)
+		})
+	}
+}
+
+func TestSendAlertChannelConcurrentHTTPS200ReusesConnsAndZeroGoroutineLeak(t *testing.T) {
+	var newConns atomic.Int64
+	srv := httptest.NewUnstartedServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		_, _ = io.Copy(io.Discard, r.Body)
+		w.WriteHeader(http.StatusAccepted)
+	}))
+	srv.Config.ConnState = func(_ net.Conn, state http.ConnState) {
+		if state == http.StateNew {
+			newConns.Add(1)
+		}
+	}
+	srv.StartTLS()
+	defer srv.Close()
+
+	baseTr := srv.Client().Transport.(*http.Transport).Clone()
+	baseTr.MaxIdleConns = alertMaxIdleConns
+	baseTr.MaxIdleConnsPerHost = alertMaxIdlePerHost
+	baseTr.IdleConnTimeout = alertIdleConnTimeout
+	client := newAlertHTTPClient(egress.GuardTransport(baseTr, nil))
+
+	cfg := domain.AlertChannelConfig{
+		URL:    srv.URL + "/webhook",
+		Secret: "shared-transport-secret",
+	}
+	payload := AlertPayload{
+		ID:         "ald_reuse",
+		TenantID:   "tnt_1",
+		EventType:  domain.AlertEventBudgetExceeded,
+		Severity:   "critical",
+		Title:      "Budget exceeded",
+		Summary:    "Concurrent delivery check",
+		OccurredAt: time.Date(2026, 12, 9, 12, 0, 0, 0, time.UTC),
+	}
+
+	runtime.GC()
+	baselineGoroutines := runtime.NumGoroutine()
+
+	for range 50 {
+		code, _, err := SendAlertChannel(t.Context(), client, nil, domain.AlertChannelWebhook, cfg, payload)
+		require.NoError(t, err)
+		require.Equal(t, http.StatusAccepted, code)
+	}
+	require.Equal(t, int64(1), newConns.Load(), "sequential HTTPS alerts must reuse a single TLS connection")
+
+	const (
+		totalAlerts = 200
+		workers     = 16
+	)
+	jobs := make(chan int, totalAlerts)
+	for i := range totalAlerts {
+		jobs <- i
+	}
+	close(jobs)
+
+	var (
+		wg       sync.WaitGroup
+		failures atomic.Int64
+	)
+	for range workers {
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			for range jobs {
+				code, _, err := SendAlertChannel(t.Context(), client, nil, domain.AlertChannelWebhook, cfg, payload)
+				if err != nil || code != http.StatusAccepted {
+					failures.Add(1)
+				}
+			}
+		}()
+	}
+	wg.Wait()
+	require.Zero(t, failures.Load(), "all 200 concurrent HTTPS alerts must succeed")
+	require.LessOrEqual(t, newConns.Load(), int64(alertMaxIdlePerHost), "shared guarded transport must reuse TLS connections instead of handshaking per alert")
+
+	client.CloseIdleConnections()
+	require.Eventually(t, func() bool {
+		runtime.GC()
+		return runtime.NumGoroutine() <= baselineGoroutines+6
+	}, 2*time.Second, 20*time.Millisecond, "shared guarded transport must not leak goroutines after 200 alerts (baseline=%d)", baselineGoroutines)
 }
