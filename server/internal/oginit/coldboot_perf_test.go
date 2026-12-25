@@ -28,22 +28,25 @@ import (
 
 type spyDiskUsageAgent struct {
 	*fakeAgent
-	wsDir      string
-	homeDir    string
-	delay      time.Duration
-	calls      atomic.Int32
-	enter      chan struct{}
-	release    chan struct{}
-	returnErr  atomic.Bool
-	lastWS     atomic.Int64
-	lastHome   atomic.Int64
-	migDBPath  string
-	migCalls   atomic.Int32
-	migEntries []T3MigrationEntry
-	migMu      sync.Mutex
-	migErr     error
-	onReadMig  func()
-	secretsCnt atomic.Int32
+	wsDir       string
+	homeDir     string
+	delay       time.Duration
+	calls       atomic.Int32
+	enter       chan struct{}
+	release     chan struct{}
+	returnErr   atomic.Bool
+	lastWS      atomic.Int64
+	lastHome    atomic.Int64
+	migDBPath   string
+	migHasCreds bool
+	migUID      uint32
+	migGID      uint32
+	migCalls    atomic.Int32
+	migEntries  []T3MigrationEntry
+	migMu       sync.Mutex
+	migErr      error
+	onReadMig   func()
+	secretsCnt  atomic.Int32
 }
 
 func (a *spyDiskUsageAgent) DiskUsage(ctx context.Context) (int64, int64, error) {
@@ -82,6 +85,20 @@ func (a *spyDiskUsageAgent) DiskUsage(ctx context.Context) (int64, int64, error)
 
 func (a *spyDiskUsageAgent) T3MigrationDBPath() string {
 	return a.migDBPath
+}
+
+func (a *spyDiskUsageAgent) T3MigrationCredentials() (uint32, uint32) {
+	if a.migHasCreds {
+		return a.migUID, a.migGID
+	}
+	return uint32(os.Geteuid()), uint32(os.Getegid()) //nolint:gosec // effective uid/gid are non-negative on Unix
+}
+
+func realTempDir(tb testing.TB) string {
+	tb.Helper()
+	resolved, err := filepath.EvalSymlinks(tb.TempDir())
+	require.NoError(tb, err)
+	return resolved
 }
 
 func (a *spyDiskUsageAgent) ReadT3Migrations(_ context.Context) ([]T3MigrationEntry, error) {
@@ -246,7 +263,7 @@ func TestOpStatusDiskUsageSingleflight32ConcurrentAndCleanShutdown(t *testing.T)
 }
 
 func TestOpStatusReadT3MigrationsCacheInvalidation(t *testing.T) {
-	t3Home := t.TempDir()
+	t3Home := realTempDir(t)
 	dbDir := filepath.Join(t3Home, "userdata")
 	require.NoError(t, os.MkdirAll(dbDir, 0o700))
 	dbPath := filepath.Join(dbDir, "statev2.sqlite")
@@ -622,7 +639,7 @@ printf '{"sessionId":"sess-%%d","token":"tok-%%d","expiresAt":"%s"}\n' "$n" "$n"
 }
 
 func TestOpStatusReadT3MigrationsCacheSecurityAndIdentityInvalidation(t *testing.T) {
-	t3Home := t.TempDir()
+	t3Home := realTempDir(t)
 	dbDir := filepath.Join(t3Home, "userdata")
 	require.NoError(t, os.MkdirAll(dbDir, 0o700))
 	dbPath := filepath.Join(dbDir, "statev2.sqlite")
@@ -740,6 +757,195 @@ func TestOpStatusReadT3MigrationsCacheSecurityAndIdentityInvalidation(t *testing
 	st = srv.Handle(ctx, Request{Op: OpStatus})
 	require.True(t, st.OK)
 	require.Equal(t, int32(15), ag.migCalls.Load(), "symlink parent dir must never be cached")
+}
+
+func TestMigrationAncestorDirsFullChainFromRoot(t *testing.T) {
+	dirs, ok := migrationAncestorDirs("/home/agent/.t3/userdata/statev2.sqlite")
+	require.True(t, ok)
+	require.Equal(t, []string{
+		"/",
+		"/home",
+		"/home/agent",
+		"/home/agent/.t3",
+		"/home/agent/.t3/userdata",
+	}, dirs)
+
+	rootDirs, ok := migrationAncestorDirs("/statev2.sqlite")
+	require.True(t, ok)
+	require.Equal(t, []string{"/"}, rootDirs)
+
+	_, ok = migrationAncestorDirs("userdata/statev2.sqlite")
+	require.False(t, ok, "relative path must not be cacheable")
+}
+
+func TestOpStatusReadT3MigrationsCacheFullAncestorPermissionsAndACL(t *testing.T) {
+	// Use canonical /tmp (/private/tmp on macOS, /tmp on Linux) so all system
+	// ancestors above our test root are symlink-free and world-traversable (0755/1777)
+	// for distinct non-current (agentUID, agentGID) credentials.
+	tmpRoot, err := filepath.EvalSymlinks("/tmp")
+	require.NoError(t, err)
+	baseDir, err := os.MkdirTemp(tmpRoot, "oginit-mig-ancestors-*")
+	require.NoError(t, err)
+	t.Cleanup(func() {
+		_ = filepath.WalkDir(baseDir, func(p string, d os.DirEntry, werr error) error {
+			if werr == nil && d.Type()&os.ModeSymlink == 0 && d.IsDir() {
+				_ = os.Chmod(p, 0o755) //nolint:gosec // test cleanup
+			}
+			return nil
+		})
+		_ = os.RemoveAll(baseDir)
+	})
+	require.NoError(t, os.Chmod(baseDir, 0o755)) //nolint:gosec // traversable test root
+
+	homeParent := filepath.Join(baseDir, "home")
+	agentHome := filepath.Join(homeParent, "agent")
+	t3Dir := filepath.Join(agentHome, ".t3")
+	dbDir := filepath.Join(t3Dir, "userdata")
+	for _, d := range []string{homeParent, agentHome, t3Dir, dbDir} {
+		require.NoError(t, os.MkdirAll(d, 0o755)) //nolint:gosec // traversable test hierarchy
+		require.NoError(t, os.Chmod(d, 0o755))    //nolint:gosec // bypass umask
+	}
+	dbPath := filepath.Join(dbDir, "statev2.sqlite")
+	require.NoError(t, os.WriteFile(dbPath, []byte("sqlite-v1"), 0o644)) //nolint:gosec // readable by non-owner agent UID
+	require.NoError(t, os.Chmod(dbPath, 0o644))                          //nolint:gosec // bypass umask
+
+	homeInfo, err := os.Lstat(homeParent)
+	require.NoError(t, err)
+	homeKey, ok := statFileKeyFromInfo(homeInfo)
+	require.True(t, ok)
+	homeGID := homeKey.gid
+
+	curUID := uint32(os.Geteuid()) //nolint:gosec // effective uid is non-negative on Unix
+	curGID := uint32(os.Getegid()) //nolint:gosec // effective gid is non-negative on Unix
+	otherUID := curUID + 1000
+	otherGID := max(curGID, homeGID) + 1000
+
+	var aclTarget atomic.Value
+	aclTarget.Store("")
+
+	rt := newFakeReservationRuntime()
+	ag := &spyDiskUsageAgent{
+		fakeAgent:   &fakeAgent{},
+		migDBPath:   dbPath,
+		migHasCreds: true,
+		migUID:      otherUID,
+		migGID:      otherGID,
+		migEntries:  []T3MigrationEntry{{ID: 1, Name: "init"}},
+	}
+	srv := &Server{
+		Runtime:      rt,
+		Agent:        ag,
+		Logger:       quiet,
+		RuntimeReady: func(context.Context) bool { return true },
+		migPathHasACL: func(p string) bool {
+			target, _ := aclTarget.Load().(string)
+			return target != "" && p == target
+		},
+	}
+	ctx := context.Background()
+
+	// 1. Distinct (otherUID, otherGID) with full traversable chain caches and hits.
+	st := srv.Handle(ctx, Request{Op: OpStatus})
+	require.True(t, st.OK)
+	require.Equal(t, int32(1), ag.migCalls.Load())
+	st = srv.Handle(ctx, Request{Op: OpStatus})
+	require.True(t, st.OK)
+	require.Equal(t, int32(1), ag.migCalls.Load(), "distinct agent UID/GID with traversable ancestors must hit cache")
+
+	// 2. Revoking traverse permission on /home equivalent (above agentHome) must
+	// invalidate and bypass cache even though agentHome/userdata/db remain 0755/0644.
+	require.NoError(t, os.Chmod(homeParent, 0o750)) //nolint:gosec // revoke other execute bit on /home
+	st = srv.Handle(ctx, Request{Op: OpStatus})
+	require.True(t, st.OK)
+	require.Equal(t, int32(2), ag.migCalls.Load(), "revoking traverse on /home ancestor must invalidate cache")
+	st = srv.Handle(ctx, Request{Op: OpStatus})
+	require.True(t, st.OK)
+	require.Equal(t, int32(3), ag.migCalls.Load(), "non-traversable /home ancestor must never hit cache")
+
+	// 3. Restoring /home traverse permission re-enables caching.
+	require.NoError(t, os.Chmod(homeParent, 0o755)) //nolint:gosec // restore other execute bit
+	st = srv.Handle(ctx, Request{Op: OpStatus})
+	require.True(t, st.OK)
+	require.Equal(t, int32(4), ag.migCalls.Load())
+	st = srv.Handle(ctx, Request{Op: OpStatus})
+	require.True(t, st.OK)
+	require.Equal(t, int32(4), ag.migCalls.Load())
+
+	// 4. Revoking traverse on agentHome or read on dbPath for otherUID/otherGID bypasses cache.
+	require.NoError(t, os.Chmod(agentHome, 0o750)) //nolint:gosec // revoke other execute bit on /home/agent
+	st = srv.Handle(ctx, Request{Op: OpStatus})
+	require.True(t, st.OK)
+	require.Equal(t, int32(5), ag.migCalls.Load(), "revoking traverse on /home/agent must invalidate cache")
+	require.NoError(t, os.Chmod(agentHome, 0o755)) //nolint:gosec // restore
+
+	require.NoError(t, os.Chmod(dbPath, 0o640)) //nolint:gosec // revoke other read bit on DB
+	st = srv.Handle(ctx, Request{Op: OpStatus})
+	require.True(t, st.OK)
+	require.Equal(t, int32(6), ag.migCalls.Load(), "revoking other read bit on DB must invalidate cache")
+	st = srv.Handle(ctx, Request{Op: OpStatus})
+	require.True(t, st.OK)
+	require.Equal(t, int32(7), ag.migCalls.Load(), "unreadable DB for agent UID/GID must never hit cache")
+	require.NoError(t, os.Chmod(dbPath, 0o644)) //nolint:gosec // restore
+
+	// 5. Distinct UID with matching GID follows POSIX group-precedence semantics.
+	ag.migGID = homeGID
+	require.NoError(t, os.Chmod(homeParent, 0o750)) //nolint:gosec // group has x, other does not
+	st = srv.Handle(ctx, Request{Op: OpStatus})
+	require.True(t, st.OK)
+	require.Equal(t, int32(8), ag.migCalls.Load())
+	st = srv.Handle(ctx, Request{Op: OpStatus})
+	require.True(t, st.OK)
+	require.Equal(t, int32(8), ag.migCalls.Load(), "matching group with x bit on /home must hit cache")
+
+	require.NoError(t, os.Chmod(homeParent, 0o705)) //nolint:gosec // group lacks x even though other has x
+	st = srv.Handle(ctx, Request{Op: OpStatus})
+	require.True(t, st.OK)
+	require.Equal(t, int32(9), ag.migCalls.Load(), "POSIX group without x must deny even when other has x")
+	st = srv.Handle(ctx, Request{Op: OpStatus})
+	require.True(t, st.OK)
+	require.Equal(t, int32(10), ag.migCalls.Load(), "denied group on /home must never hit cache")
+	require.NoError(t, os.Chmod(homeParent, 0o755)) //nolint:gosec // restore
+	ag.migGID = otherGID
+
+	// 6. ACL / extended-attribute conservative fallback on /home ancestor and DB file.
+	st = srv.Handle(ctx, Request{Op: OpStatus})
+	require.True(t, st.OK)
+	require.Equal(t, int32(11), ag.migCalls.Load())
+	st = srv.Handle(ctx, Request{Op: OpStatus})
+	require.True(t, st.OK)
+	require.Equal(t, int32(11), ag.migCalls.Load())
+
+	aclTarget.Store(homeParent)
+	st = srv.Handle(ctx, Request{Op: OpStatus})
+	require.True(t, st.OK)
+	require.Equal(t, int32(12), ag.migCalls.Load(), "ACL on /home ancestor must invalidate cache")
+	st = srv.Handle(ctx, Request{Op: OpStatus})
+	require.True(t, st.OK)
+	require.Equal(t, int32(13), ag.migCalls.Load(), "ACL on /home ancestor must never hit cache")
+
+	aclTarget.Store(dbPath)
+	st = srv.Handle(ctx, Request{Op: OpStatus})
+	require.True(t, st.OK)
+	require.Equal(t, int32(14), ag.migCalls.Load(), "ACL on DB file must bypass cache")
+
+	aclTarget.Store("")
+	st = srv.Handle(ctx, Request{Op: OpStatus})
+	require.True(t, st.OK)
+	require.Equal(t, int32(15), ag.migCalls.Load())
+	st = srv.Handle(ctx, Request{Op: OpStatus})
+	require.True(t, st.OK)
+	require.Equal(t, int32(15), ag.migCalls.Load(), "clearing ACL must allow caching again")
+
+	// 7. Symlink on ancestor above agentHome (/home-link -> /home) must never cache.
+	homeLink := filepath.Join(baseDir, "home-link")
+	require.NoError(t, os.Symlink(homeParent, homeLink))
+	ag.migDBPath = filepath.Join(homeLink, "agent", ".t3", "userdata", "statev2.sqlite")
+	st = srv.Handle(ctx, Request{Op: OpStatus})
+	require.True(t, st.OK)
+	require.Equal(t, int32(16), ag.migCalls.Load(), "symlinked /home ancestor must invalidate cache")
+	st = srv.Handle(ctx, Request{Op: OpStatus})
+	require.True(t, st.OK)
+	require.Equal(t, int32(17), ag.migCalls.Load(), "symlinked /home ancestor must never hit cache")
 }
 
 func TestOpStatusRuntimeReadyClearedWhenProcessStopsOrRestartsDuringMigrationObservation(t *testing.T) {
@@ -1003,7 +1209,7 @@ func BenchmarkReadT3MigrationsCachedAfter(b *testing.B) {
 	if err != nil {
 		b.Skip("sqlite3 not installed")
 	}
-	t3Home := b.TempDir()
+	t3Home := realTempDir(b)
 	dbDir := filepath.Join(t3Home, "userdata")
 	require.NoError(b, os.MkdirAll(dbDir, 0o700))
 	dbPath := filepath.Join(dbDir, "statev2.sqlite")

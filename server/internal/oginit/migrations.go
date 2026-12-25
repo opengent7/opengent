@@ -128,11 +128,11 @@ func (a *AgentExec) T3MigrationDBPath() string {
 	return filepath.Join(a.T3Home, "userdata", "statev2.sqlite")
 }
 
-func (a *AgentExec) T3MigrationDBScope() (string, uint32, uint32) {
+func (a *AgentExec) T3MigrationCredentials() (uint32, uint32) {
 	if a.skipCredentials {
-		return a.Home, uint32(os.Geteuid()), uint32(os.Getegid()) //nolint:gosec // effective uid/gid are non-negative on Unix
+		return uint32(os.Geteuid()), uint32(os.Getegid()) //nolint:gosec // effective uid/gid are non-negative on Unix
 	}
-	return a.Home, a.UID, a.GID
+	return a.UID, a.GID
 }
 
 func (a *AgentExec) ReadT3Migrations(ctx context.Context) ([]T3MigrationEntry, error) {

@@ -13,6 +13,7 @@ import (
 
 	"github.com/pelletier/go-toml/v2"
 
+	"github.com/opengent7/opengent/server/internal/capability/archive"
 	"github.com/opengent7/opengent/server/internal/runtimeagent/capsync"
 )
 
@@ -348,5 +349,91 @@ func TestCodexMarketplaceIntegrityVerificationAndRebuild(t *testing.T) {
 	}
 	if got, err := os.ReadFile(skillFilePath); err != nil || string(got) != updatedSkill { //nolint:gosec // test temp dir
 		t.Fatalf("same-version different-content update did not rebuild: err=%v got=%q", err, string(got))
+	}
+}
+
+func TestCodexMarketplacePermissionOnlyTamperingRebuilds(t *testing.T) {
+	home := t.TempDir()
+	run := &fakeRunner{}
+	rep := &capsync.Report{}
+	e := capsync.Env{Home: home, Runner: run, Report: rep}
+	ctx := context.Background()
+
+	zipBytes, _, err := (archive.Files{
+		".codex-plugin/plugin.json": {Data: []byte(`{"name":"cf","version":"0.1.2","skills":"./skills/"}`), Exec: false},
+		"skills/a/SKILL.md":         {Data: []byte("codex skill doc"), Exec: false},
+		"scripts/run.sh":            {Data: []byte("#!/bin/sh\necho ok\n"), Exec: true},
+	}).Zip()
+	if err != nil {
+		t.Fatal(err)
+	}
+	plan := capsync.Plan{
+		Plugins: []capsync.Plugin{{
+			ID: "plg_perm", Name: "cf", Agent: Agent, Tag: "0.1.2-og.1", Zip: zipBytes,
+		}},
+	}
+	if err := ApplyCapabilities(ctx, e, plan); err != nil {
+		t.Fatal(err)
+	}
+
+	mpRoot := filepath.Join(home, MarketplaceDir)
+	mpJSONPath := filepath.Join(mpRoot, ".agents", "plugins", "marketplace.json")
+	skillFilePath := filepath.Join(mpRoot, "plugins", "cf", "skills", "a", "SKILL.md")
+	scriptPath := filepath.Join(mpRoot, "plugins", "cf", "scripts", "run.sh")
+
+	if fi, err := os.Lstat(scriptPath); err != nil || fi.Mode().Perm() != 0o555 {
+		t.Fatalf("expected plugin script mode 0555, got err=%v mode=%04o", err, fi.Mode().Perm())
+	}
+	if fi, err := os.Lstat(skillFilePath); err != nil || fi.Mode().Perm() != 0o444 {
+		t.Fatalf("expected plugin file mode 0444, got err=%v mode=%04o", err, fi.Mode().Perm())
+	}
+
+	mpBefore, err := os.Stat(mpJSONPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	run.calls = nil
+	if err := ApplyCapabilities(ctx, e, plan); err != nil {
+		t.Fatal(err)
+	}
+	mpAfter, err := os.Stat(mpJSONPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(run.calls) != 0 || !os.SameFile(mpBefore, mpAfter) {
+		t.Fatalf("steady-state sync unexpectedly rebuilt intact marketplace: calls=%v", run.calls)
+	}
+
+	// Permission-only tamper 1: strip exec bit from plugin script (0555 -> 0444).
+	if err := os.Chmod(scriptPath, 0o444); err != nil { //nolint:gosec // test fixture tamper
+		t.Fatal(err)
+	}
+	if err := ApplyCapabilities(ctx, e, plan); err != nil {
+		t.Fatal(err)
+	}
+	if fi, err := os.Lstat(scriptPath); err != nil || fi.Mode().Perm() != 0o555 {
+		t.Fatalf("plugin script chmod 0444 was not repaired to 0555: err=%v mode=%04o", err, fi.Mode().Perm())
+	}
+
+	// Permission-only tamper 2: make read-only plugin file writable (0444 -> 0644).
+	if err := os.Chmod(skillFilePath, 0o644); err != nil { //nolint:gosec // test fixture tamper
+		t.Fatal(err)
+	}
+	if err := ApplyCapabilities(ctx, e, plan); err != nil {
+		t.Fatal(err)
+	}
+	if fi, err := os.Lstat(skillFilePath); err != nil || fi.Mode().Perm() != 0o444 {
+		t.Fatalf("plugin SKILL.md chmod 0644 was not repaired to 0444: err=%v mode=%04o", err, fi.Mode().Perm())
+	}
+
+	// Permission-only tamper 3: make marketplace.json writable (0444 -> 0644).
+	if err := os.Chmod(mpJSONPath, 0o644); err != nil { //nolint:gosec // test fixture tamper
+		t.Fatal(err)
+	}
+	if err := ApplyCapabilities(ctx, e, plan); err != nil {
+		t.Fatal(err)
+	}
+	if fi, err := os.Lstat(mpJSONPath); err != nil || fi.Mode().Perm() != 0o444 {
+		t.Fatalf("marketplace.json chmod 0644 was not repaired to 0444: err=%v mode=%04o", err, fi.Mode().Perm())
 	}
 }

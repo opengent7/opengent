@@ -90,8 +90,8 @@ type t3MigrationDBPathProvider interface {
 	T3MigrationDBPath() string
 }
 
-type t3MigrationDBScopeProvider interface {
-	T3MigrationDBScope() (rootDir string, uid, gid uint32)
+type t3MigrationCredentialsProvider interface {
+	T3MigrationCredentials() (uid, gid uint32)
 }
 
 type fileStatKey struct {
@@ -201,6 +201,7 @@ type Server struct {
 	diskRefreshing          bool
 	migMu                   sync.Mutex
 	migCache                t3MigrationCache
+	migPathHasACL           func(string) bool
 }
 
 func (s *Server) bootEpoch() string {
@@ -1659,7 +1660,7 @@ func canAccessBit(uid, gid uint32, key fileStatKey, needBit uint32) bool {
 	}
 }
 
-func statRegularFileKey(p string, uid, gid uint32) (fileStatKey, bool) {
+func statRegularFileKey(p string, uid, gid uint32, hasACL func(string) bool) (fileStatKey, bool) {
 	info, err := os.Lstat(p)
 	if errors.Is(err, os.ErrNotExist) {
 		return fileStatKey{exists: false}, true
@@ -1671,10 +1672,13 @@ func statRegularFileKey(p string, uid, gid uint32) (fileStatKey, bool) {
 	if !ok || !canAccessBit(uid, gid, key, 0o4) {
 		return fileStatKey{}, false
 	}
+	if hasACL != nil && hasACL(p) {
+		return fileStatKey{}, false
+	}
 	return key, true
 }
 
-func statDirKey(p string, uid, gid uint32) (fileStatKey, bool) {
+func statDirKey(p string, uid, gid uint32, hasACL func(string) bool) (fileStatKey, bool) {
 	info, err := os.Lstat(p)
 	if errors.Is(err, os.ErrNotExist) {
 		return fileStatKey{exists: false}, true
@@ -1686,45 +1690,46 @@ func statDirKey(p string, uid, gid uint32) (fileStatKey, bool) {
 	if !ok || !canAccessBit(uid, gid, key, 0o1) {
 		return fileStatKey{}, false
 	}
+	if hasACL != nil && hasACL(p) {
+		return fileStatKey{}, false
+	}
 	return key, true
 }
 
-func migrationAncestorDirs(dbPath, rootDir string) []string {
-	parent := filepath.Dir(dbPath)
-	if rootDir != "" {
-		cleanRoot := filepath.Clean(rootDir)
-		rel, err := filepath.Rel(cleanRoot, parent)
-		if err == nil && rel != ".." && !strings.HasPrefix(rel, ".."+string(filepath.Separator)) {
-			dirs := []string{cleanRoot}
-			if rel != "." {
-				cur := cleanRoot
-				for _, part := range strings.Split(rel, string(filepath.Separator)) {
-					if part == "" || part == "." {
-						continue
-					}
-					cur = filepath.Join(cur, part)
-					dirs = append(dirs, cur)
-				}
-			}
-			return dirs
+func migrationAncestorDirs(dbPath string) ([]string, bool) {
+	if dbPath == "" {
+		return nil, false
+	}
+	cleanDB := filepath.Clean(dbPath)
+	if !filepath.IsAbs(cleanDB) {
+		return nil, false
+	}
+	parent := filepath.Dir(cleanDB)
+	var rev []string
+	for cur := parent; ; cur = filepath.Dir(cur) {
+		rev = append(rev, cur)
+		next := filepath.Dir(cur)
+		if next == cur {
+			break
 		}
 	}
-	grandParent := filepath.Dir(parent)
-	if grandParent != parent && grandParent != string(filepath.Separator) && grandParent != "." {
-		return []string{grandParent, parent}
-	}
-	return []string{parent}
+	slices.Reverse(rev)
+	return rev, true
 }
 
-func migrationCacheKey(bootID int64, dbPath, rootDir string, uid, gid uint32) (t3MigrationCacheKey, bool) {
+func migrationCacheKey(bootID int64, dbPath string, uid, gid uint32, hasACL func(string) bool) (t3MigrationCacheKey, bool) {
 	if dbPath == "" {
 		return t3MigrationCacheKey{}, false
 	}
 	cleanDB := filepath.Clean(dbPath)
+	ancestorsList, ok := migrationAncestorDirs(cleanDB)
+	if !ok {
+		return t3MigrationCacheKey{}, false
+	}
 	h := sha256.New()
 	missingParent := false
-	for _, dir := range migrationAncestorDirs(cleanDB, rootDir) {
-		dk, ok := statDirKey(dir, uid, gid)
+	for _, dir := range ancestorsList {
+		dk, ok := statDirKey(dir, uid, gid, hasACL)
 		if !ok {
 			return t3MigrationCacheKey{}, false
 		}
@@ -1737,15 +1742,15 @@ func migrationCacheKey(bootID int64, dbPath, rootDir string, uid, gid uint32) (t
 		_, _ = fmt.Fprintf(h, "%s:%t:%d:%d:%d:%d:%d:%d:%d:%d:%d:%d\n",
 			dir, dk.exists, dk.dev, dk.ino, dk.size, dk.modTimeSec, dk.modTimeNsec, dk.chgTimeSec, dk.chgTimeNsec, dk.mode, dk.uid, dk.gid)
 	}
-	dbStat, ok := statRegularFileKey(cleanDB, uid, gid)
+	dbStat, ok := statRegularFileKey(cleanDB, uid, gid, hasACL)
 	if !ok {
 		return t3MigrationCacheKey{}, false
 	}
-	walStat, ok := statRegularFileKey(cleanDB+"-wal", uid, gid)
+	walStat, ok := statRegularFileKey(cleanDB+"-wal", uid, gid, hasACL)
 	if !ok {
 		return t3MigrationCacheKey{}, false
 	}
-	shmStat, ok := statRegularFileKey(cleanDB+"-shm", uid, gid)
+	shmStat, ok := statRegularFileKey(cleanDB+"-shm", uid, gid, hasACL)
 	if !ok {
 		return t3MigrationCacheKey{}, false
 	}
@@ -1771,13 +1776,16 @@ func (s *Server) readT3MigrationsCached(ctx context.Context, reader T3MigrationR
 	if p, ok := reader.(t3MigrationDBPathProvider); ok {
 		dbPath = p.T3MigrationDBPath()
 	}
-	var rootDir string
 	uid := uint32(os.Geteuid()) //nolint:gosec // effective uid/gid are non-negative on Unix
 	gid := uint32(os.Getegid()) //nolint:gosec // effective uid/gid are non-negative on Unix
-	if sp, ok := reader.(t3MigrationDBScopeProvider); ok {
-		rootDir, uid, gid = sp.T3MigrationDBScope()
+	if cp, ok := reader.(t3MigrationCredentialsProvider); ok {
+		uid, gid = cp.T3MigrationCredentials()
 	}
-	keyBefore, cacheable := migrationCacheKey(bootID, dbPath, rootDir, uid, gid)
+	hasACL := s.migPathHasACL
+	if hasACL == nil {
+		hasACL = pathHasAccessACL
+	}
+	keyBefore, cacheable := migrationCacheKey(bootID, dbPath, uid, gid, hasACL)
 	if cacheable {
 		s.migMu.Lock()
 		if s.migCache.valid && s.migCache.key == keyBefore {
@@ -1799,7 +1807,7 @@ func (s *Server) readT3MigrationsCached(ctx context.Context, reader T3MigrationR
 		return nil, err
 	}
 	if cacheable {
-		keyAfter, okAfter := migrationCacheKey(bootID, dbPath, rootDir, uid, gid)
+		keyAfter, okAfter := migrationCacheKey(bootID, dbPath, uid, gid, hasACL)
 		s.migMu.Lock()
 		if okAfter && keyAfter == keyBefore {
 			s.migCache = t3MigrationCache{

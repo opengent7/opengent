@@ -41,8 +41,8 @@ func Apply(ctx context.Context, home string, plan capsync.Plan, runner capsync.R
 	}
 	e := capsync.Env{Home: home, Runner: runner, Report: &rep}
 	if ctx.Err() == nil {
-		if err := capsync.SyncSkillDirs(e, capsync.SkillStore, plan.Skills); err == nil {
-			e.PreSyncedSkills = true
+		if verified, err := capsync.SyncSkillDirs(e, capsync.SkillStore, plan.Skills); err == nil {
+			e.PreSyncedSkills = verified
 		}
 	}
 	for _, apply := range adapters {

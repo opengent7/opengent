@@ -3,8 +3,11 @@
 package oginit
 
 import (
+	"errors"
 	"os"
 	"syscall"
+
+	"golang.org/x/sys/unix"
 )
 
 func statFileKeyFromInfo(info os.FileInfo) (fileStatKey, bool) {
@@ -25,4 +28,18 @@ func statFileKeyFromInfo(info os.FileInfo) (fileStatKey, bool) {
 		uid:         st.Uid,
 		gid:         st.Gid,
 	}, true
+}
+
+func pathHasAccessACL(p string) bool {
+	for _, attr := range []string{"system.posix_acl_access", "system.nfs4_acl", "system.richacl"} {
+		_, err := unix.Lgetxattr(p, attr, nil)
+		if err == nil {
+			return true
+		}
+		if errors.Is(err, unix.ENODATA) || errors.Is(err, unix.ENOTSUP) || errors.Is(err, unix.EOPNOTSUPP) {
+			continue
+		}
+		return true
+	}
+	return false
 }
