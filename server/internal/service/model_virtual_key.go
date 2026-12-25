@@ -1420,7 +1420,7 @@ func (s *ModelVirtualKeyAuthService) AuthenticateVirtualKey(ctx context.Context,
 		}
 		if entry, hit := s.getCachedAuth(keyID, now); hit {
 			if !auth.VirtualKeyMatches(token, entry.secretHash) {
-				s.recordDeny(ctx, entry.tenantID, keyID, domain.VirtualKeyDenySecret)
+				s.recordDeny(ctx, entry.tenantID, entry.keyID, domain.VirtualKeyDenySecret)
 				return gateway.ModelCaller{}, gateway.ErrVirtualKeyDenied
 			}
 			if !now.Before(entry.expiresAt) {
@@ -1475,7 +1475,7 @@ func (s *ModelVirtualKeyAuthService) AuthenticateVirtualKey(ctx context.Context,
 		if useCache {
 			s.rememberAbsent(keyID, startSeq)
 		}
-		s.logger.DebugContext(ctx, "model virtual key denied", "virtual_key_id", keyID, "reason", domain.VirtualKeyDenyMalformedOrAbsent)
+		s.logger.DebugContext(ctx, "model virtual key denied", "reason", domain.VirtualKeyDenyMalformedOrAbsent)
 		return gateway.ModelCaller{}, gateway.ErrVirtualKeyDenied
 	}
 	if err != nil {
@@ -1484,7 +1484,7 @@ func (s *ModelVirtualKeyAuthService) AuthenticateVirtualKey(ctx context.Context,
 	policy, err := domain.ParseSecurityPolicy(row.SecurityPolicy)
 	if err != nil {
 		s.logger.ErrorContext(ctx, "parse tenant security policy for a model virtual key", "tenant_id", row.TenantID,
-			"virtual_key_id", keyID, "error", err)
+			"virtual_key_id", row.ID, "error", err)
 		return gateway.ModelCaller{}, gateway.ErrVirtualKeyDenied
 	}
 	var settings domain.ModelGatewaySettings
@@ -1493,7 +1493,7 @@ func (s *ModelVirtualKeyAuthService) AuthenticateVirtualKey(ctx context.Context,
 		settings, parseErr = domain.ParseModelGatewaySettings(row.ModelGatewaySettings)
 		if parseErr != nil {
 			s.logger.WarnContext(ctx, "decode model gateway settings for virtual key auth; using defaults",
-				"tenant_id", row.TenantID, "virtual_key_id", keyID, "error", parseErr)
+				"tenant_id", row.TenantID, "virtual_key_id", row.ID, "error", parseErr)
 		}
 	}
 	verifyNow := s.clock.Now()
@@ -1505,7 +1505,7 @@ func (s *ModelVirtualKeyAuthService) AuthenticateVirtualKey(ctx context.Context,
 		InstanceOwnerID: row.InstanceOwnerID, InstanceProjectID: row.InstanceProjectID, UserID: row.UserID, ProjectID: row.ProjectID,
 	}
 	if reason := state.DenyReason(verifyNow); reason != "" {
-		s.recordDeny(ctx, row.TenantID, keyID, reason)
+		s.recordDeny(ctx, row.TenantID, row.ID, reason)
 		return gateway.ModelCaller{}, gateway.ErrVirtualKeyDenied
 	}
 	caller := gateway.ModelCaller{
