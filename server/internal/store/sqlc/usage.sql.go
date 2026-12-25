@@ -165,32 +165,43 @@ func (q *Queries) InsertSnapshotStorageSamples(ctx context.Context, at pgtype.Ti
 	return result.RowsAffected(), nil
 }
 
-const insertStorageSample = `-- name: InsertStorageSample :execrows
+const insertStorageSamplesBatch = `-- name: InsertStorageSamplesBatch :execrows
+WITH batch AS (
+    SELECT unnest($3::text[]) AS tenant_id,
+           unnest($4::text[]) AS instance_id,
+           unnest($5::float8[]) AS bytes
+)
 INSERT INTO usage_events (tenant_id, project_id, user_id, instance_id, target_id, instance_class, sandbox_level,
                           kind, started_at, value)
 SELECT i.tenant_id, i.project_id, i.owner_id, i.id, coalesce(i.target_id, ''), i.instance_class, i.sandbox_level,
-       'storage', $1, $2::float8
-FROM agent_instances i
-WHERE i.tenant_id = $3 AND i.id = $4 AND i.node_id = $5
-  AND i.state <> 'purged'
+       'storage', $1, u.bytes
+FROM batch u
+JOIN agent_instances i
+  ON i.tenant_id = u.tenant_id
+ AND i.id = u.instance_id
+ AND i.node_id = $2::text
+ AND i.state <> 'purged'
+JOIN target_nodes n
+  ON n.id = i.node_id
+ AND (n.tenant_id = i.tenant_id OR n.tenant_id = app_pool_tenant())
 `
 
-type InsertStorageSampleParams struct {
-	At         pgtype.Timestamptz
-	Bytes      float64
-	TenantID   string
-	InstanceID string
-	NodeID     pgtype.Text
+type InsertStorageSamplesBatchParams struct {
+	At          pgtype.Timestamptz
+	NodeID      string
+	TenantIds   []string
+	InstanceIds []string
+	Bytes       []float64
 }
 
-// 卷用量采样：实例必须在上报的节点上（节点不能伪造其他节点或租户的用量）。
-func (q *Queries) InsertStorageSample(ctx context.Context, arg InsertStorageSampleParams) (int64, error) {
-	result, err := q.db.Exec(ctx, insertStorageSample,
+// scope: platform 节点批量上报卷用量采样；逐条关联 agent_instances 与 target_nodes 校验实例归属本节点及租户关系，防跨节点/跨租户伪造。
+func (q *Queries) InsertStorageSamplesBatch(ctx context.Context, arg InsertStorageSamplesBatchParams) (int64, error) {
+	result, err := q.db.Exec(ctx, insertStorageSamplesBatch,
 		arg.At,
-		arg.Bytes,
-		arg.TenantID,
-		arg.InstanceID,
 		arg.NodeID,
+		arg.TenantIds,
+		arg.InstanceIds,
+		arg.Bytes,
 	)
 	if err != nil {
 		return 0, err

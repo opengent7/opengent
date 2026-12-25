@@ -34,6 +34,50 @@ WHERE tenant_id = sqlc.arg('tenant_id')
   AND node_id = sqlc.arg('node_id')
   AND (actual_state = 'stopped' OR (actual_state = 'running' AND actual_detail = 'identity_missing'));
 
--- name: ListNodeInstanceTenants :many
--- scope: identity 节点上报实例状态时按节点 ID 定位承载的租户集合。
-SELECT DISTINCT tenant_id FROM agent_instances WHERE node_id = sqlc.arg('node_id') AND state <> 'purged' ORDER BY tenant_id;
+-- name: ListPoolNodeRecoveryTenants :many
+-- scope: platform 共享池节点对账后仅列出存在到期可恢复实例的租户，避免为空闲租户逐一开启恢复事务。
+SELECT DISTINCT i.tenant_id
+FROM agent_instances i
+JOIN target_nodes n
+  ON n.id = i.node_id
+ AND n.tenant_id = app_pool_tenant()
+ AND n.firewall_healthy
+WHERE i.node_id = sqlc.arg('node_id')::text
+  AND i.state = 'running'
+  AND i.desired_state = 'running'
+  AND (i.actual_state = 'stopped' OR (i.actual_state = 'running' AND i.actual_detail = 'identity_missing'))
+  AND i.node_recovery_not_before IS NOT NULL
+  AND i.node_recovery_not_before <= sqlc.arg('as_of')
+  AND NOT EXISTS (
+      SELECT 1
+      FROM operations o
+      WHERE o.tenant_id = i.tenant_id
+        AND o.instance_id = i.id
+        AND o.status IN ('pending', 'running')
+  )
+ORDER BY i.tenant_id;
+
+-- name: HasTenantNodeRecoveryInstances :one
+-- 租户专属节点对账后检查是否存在到期可恢复实例，避免无异常实例时额外开启恢复事务。
+SELECT EXISTS (
+    SELECT 1
+    FROM agent_instances i
+    JOIN target_nodes n
+      ON n.id = i.node_id
+     AND n.tenant_id = i.tenant_id
+     AND n.firewall_healthy
+    WHERE i.tenant_id = sqlc.arg('tenant_id')
+      AND i.node_id = sqlc.arg('node_id')::text
+      AND i.state = 'running'
+      AND i.desired_state = 'running'
+      AND (i.actual_state = 'stopped' OR (i.actual_state = 'running' AND i.actual_detail = 'identity_missing'))
+      AND i.node_recovery_not_before IS NOT NULL
+      AND i.node_recovery_not_before <= sqlc.arg('as_of')
+      AND NOT EXISTS (
+          SELECT 1
+          FROM operations o
+          WHERE o.tenant_id = i.tenant_id
+            AND o.instance_id = i.id
+            AND o.status IN ('pending', 'running')
+      )
+)::boolean;

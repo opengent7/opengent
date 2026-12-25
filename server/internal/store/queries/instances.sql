@@ -304,6 +304,205 @@ WHERE tenant_id = sqlc.arg('tenant_id')
           AND actual_state_changed_at <= sqlc.arg('stable_before'))
   );
 
+-- name: RecordPoolNodeInstanceActualState :execrows
+-- scope: platform 共享池节点上报单个实例状态时按节点归属一次性更新，避免遍历池节点上的全部租户。
+-- 节点只能更新放置在自身上的实例，且校验目标节点属于平台资源池，防止跨节点或跨租户改写。
+UPDATE agent_instances i
+SET actual_state = sqlc.arg('actual_state'),
+    actual_detail = sqlc.arg('actual_detail'),
+    actual_state_changed_at = CASE
+        WHEN i.actual_state IS DISTINCT FROM sqlc.arg('actual_state')
+          OR ((i.actual_detail = 'identity_missing') IS DISTINCT FROM (sqlc.arg('actual_detail') = 'identity_missing'))
+        THEN sqlc.arg('observed_at')
+        ELSE i.actual_state_changed_at
+    END,
+    node_recovery_attempts = CASE
+        WHEN i.actual_state = 'running'
+         AND i.actual_detail <> 'identity_missing'
+         AND sqlc.arg('actual_state') = 'running'
+         AND sqlc.arg('actual_detail') <> 'identity_missing'
+         AND i.node_recovery_attempts > 0
+         AND i.actual_state_changed_at <= sqlc.arg('stable_before')
+        THEN 0
+        ELSE i.node_recovery_attempts
+    END,
+    node_recovery_not_before = CASE
+        WHEN NOT (i.actual_state = 'stopped' OR (i.actual_state = 'running' AND i.actual_detail = 'identity_missing'))
+         AND (sqlc.arg('actual_state') = 'stopped' OR (sqlc.arg('actual_state') = 'running' AND sqlc.arg('actual_detail') = 'identity_missing'))
+        THEN sqlc.arg('observed_at') + make_interval(secs => LEAST(
+            sqlc.arg('recovery_max_seconds')::double precision,
+            sqlc.arg('recovery_base_seconds')::double precision *
+                power(2::double precision, LEAST(i.node_recovery_attempts, 30))
+        ))
+        WHEN (sqlc.arg('actual_state') = 'stopped' OR (sqlc.arg('actual_state') = 'running' AND sqlc.arg('actual_detail') = 'identity_missing'))
+        THEN COALESCE(
+            i.node_recovery_not_before,
+            sqlc.arg('observed_at') + make_interval(secs => LEAST(
+                sqlc.arg('recovery_max_seconds')::double precision,
+                sqlc.arg('recovery_base_seconds')::double precision *
+                    power(2::double precision, LEAST(i.node_recovery_attempts, 30))
+            ))
+        )
+        WHEN sqlc.arg('actual_state') = 'running' AND sqlc.arg('actual_detail') <> 'identity_missing' THEN NULL
+        WHEN i.actual_state IS DISTINCT FROM sqlc.arg('actual_state') THEN NULL
+        ELSE i.node_recovery_not_before
+    END,
+    updated_at = sqlc.arg('observed_at')
+WHERE i.id = sqlc.arg('id')
+  AND i.node_id = sqlc.arg('node_id')::text
+  AND EXISTS (
+      SELECT 1 FROM target_nodes n
+      WHERE n.id = sqlc.arg('node_id')::text AND n.tenant_id = app_pool_tenant()
+  )
+  AND (
+      i.actual_state IS DISTINCT FROM sqlc.arg('actual_state')
+      OR i.actual_detail IS DISTINCT FROM sqlc.arg('actual_detail')
+      OR ((sqlc.arg('actual_state') = 'stopped'
+           OR (sqlc.arg('actual_state') = 'running' AND sqlc.arg('actual_detail') = 'identity_missing'))
+          AND i.node_recovery_not_before IS NULL)
+      OR (i.actual_state = 'running'
+          AND i.actual_detail <> 'identity_missing'
+          AND sqlc.arg('actual_state') = 'running'
+          AND sqlc.arg('actual_detail') <> 'identity_missing'
+          AND i.node_recovery_attempts > 0
+          AND i.actual_state_changed_at <= sqlc.arg('stable_before'))
+  );
+
+-- name: RecordTenantNodeInstancesActualStateBatch :execrows
+-- 租户专属节点对账时批量更新本节点上该租户实例的实际状态，保留租户与节点双重归属校验。
+WITH batch AS (
+    SELECT unnest(sqlc.arg('ids')::text[]) AS instance_id,
+           unnest(sqlc.arg('actual_states')::text[]) AS actual_state,
+           unnest(sqlc.arg('actual_details')::text[]) AS actual_detail
+)
+UPDATE agent_instances i
+SET actual_state = u.actual_state,
+    actual_detail = u.actual_detail,
+    actual_state_changed_at = CASE
+        WHEN i.actual_state IS DISTINCT FROM u.actual_state
+          OR ((i.actual_detail = 'identity_missing') IS DISTINCT FROM (u.actual_detail = 'identity_missing'))
+        THEN sqlc.arg('observed_at')
+        ELSE i.actual_state_changed_at
+    END,
+    node_recovery_attempts = CASE
+        WHEN i.actual_state = 'running'
+         AND i.actual_detail <> 'identity_missing'
+         AND u.actual_state = 'running'
+         AND u.actual_detail <> 'identity_missing'
+         AND i.node_recovery_attempts > 0
+         AND i.actual_state_changed_at <= sqlc.arg('stable_before')
+        THEN 0
+        ELSE i.node_recovery_attempts
+    END,
+    node_recovery_not_before = CASE
+        WHEN NOT (i.actual_state = 'stopped' OR (i.actual_state = 'running' AND i.actual_detail = 'identity_missing'))
+         AND (u.actual_state = 'stopped' OR (u.actual_state = 'running' AND u.actual_detail = 'identity_missing'))
+        THEN sqlc.arg('observed_at') + make_interval(secs => LEAST(
+            sqlc.arg('recovery_max_seconds')::double precision,
+            sqlc.arg('recovery_base_seconds')::double precision *
+                power(2::double precision, LEAST(i.node_recovery_attempts, 30))
+        ))
+        WHEN (u.actual_state = 'stopped' OR (u.actual_state = 'running' AND u.actual_detail = 'identity_missing'))
+        THEN COALESCE(
+            i.node_recovery_not_before,
+            sqlc.arg('observed_at') + make_interval(secs => LEAST(
+                sqlc.arg('recovery_max_seconds')::double precision,
+                sqlc.arg('recovery_base_seconds')::double precision *
+                    power(2::double precision, LEAST(i.node_recovery_attempts, 30))
+            ))
+        )
+        WHEN u.actual_state = 'running' AND u.actual_detail <> 'identity_missing' THEN NULL
+        WHEN i.actual_state IS DISTINCT FROM u.actual_state THEN NULL
+        ELSE i.node_recovery_not_before
+    END,
+    updated_at = sqlc.arg('observed_at')
+FROM batch u
+WHERE i.tenant_id = sqlc.arg('tenant_id')
+  AND i.id = u.instance_id
+  AND i.node_id = sqlc.arg('node_id')::text
+  AND (
+      i.actual_state IS DISTINCT FROM u.actual_state
+      OR i.actual_detail IS DISTINCT FROM u.actual_detail
+      OR ((u.actual_state = 'stopped'
+           OR (u.actual_state = 'running' AND u.actual_detail = 'identity_missing'))
+          AND i.node_recovery_not_before IS NULL)
+      OR (i.actual_state = 'running'
+          AND i.actual_detail <> 'identity_missing'
+          AND u.actual_state = 'running'
+          AND u.actual_detail <> 'identity_missing'
+          AND i.node_recovery_attempts > 0
+          AND i.actual_state_changed_at <= sqlc.arg('stable_before'))
+  );
+
+-- name: RecordPoolNodeInstancesActualStateBatch :execrows
+-- scope: platform 共享池节点对账时通过 UNNEST 一次性批量更新本节点全部租户实例的实际状态，消除 O(T*I) 查询风暴。
+WITH batch AS (
+    SELECT unnest(sqlc.arg('ids')::text[]) AS instance_id,
+           unnest(sqlc.arg('actual_states')::text[]) AS actual_state,
+           unnest(sqlc.arg('actual_details')::text[]) AS actual_detail
+)
+UPDATE agent_instances i
+SET actual_state = u.actual_state,
+    actual_detail = u.actual_detail,
+    actual_state_changed_at = CASE
+        WHEN i.actual_state IS DISTINCT FROM u.actual_state
+          OR ((i.actual_detail = 'identity_missing') IS DISTINCT FROM (u.actual_detail = 'identity_missing'))
+        THEN sqlc.arg('observed_at')
+        ELSE i.actual_state_changed_at
+    END,
+    node_recovery_attempts = CASE
+        WHEN i.actual_state = 'running'
+         AND i.actual_detail <> 'identity_missing'
+         AND u.actual_state = 'running'
+         AND u.actual_detail <> 'identity_missing'
+         AND i.node_recovery_attempts > 0
+         AND i.actual_state_changed_at <= sqlc.arg('stable_before')
+        THEN 0
+        ELSE i.node_recovery_attempts
+    END,
+    node_recovery_not_before = CASE
+        WHEN NOT (i.actual_state = 'stopped' OR (i.actual_state = 'running' AND i.actual_detail = 'identity_missing'))
+         AND (u.actual_state = 'stopped' OR (u.actual_state = 'running' AND u.actual_detail = 'identity_missing'))
+        THEN sqlc.arg('observed_at') + make_interval(secs => LEAST(
+            sqlc.arg('recovery_max_seconds')::double precision,
+            sqlc.arg('recovery_base_seconds')::double precision *
+                power(2::double precision, LEAST(i.node_recovery_attempts, 30))
+        ))
+        WHEN (u.actual_state = 'stopped' OR (u.actual_state = 'running' AND u.actual_detail = 'identity_missing'))
+        THEN COALESCE(
+            i.node_recovery_not_before,
+            sqlc.arg('observed_at') + make_interval(secs => LEAST(
+                sqlc.arg('recovery_max_seconds')::double precision,
+                sqlc.arg('recovery_base_seconds')::double precision *
+                    power(2::double precision, LEAST(i.node_recovery_attempts, 30))
+            ))
+        )
+        WHEN u.actual_state = 'running' AND u.actual_detail <> 'identity_missing' THEN NULL
+        WHEN i.actual_state IS DISTINCT FROM u.actual_state THEN NULL
+        ELSE i.node_recovery_not_before
+    END,
+    updated_at = sqlc.arg('observed_at')
+FROM batch u
+WHERE i.id = u.instance_id
+  AND i.node_id = sqlc.arg('node_id')::text
+  AND EXISTS (
+      SELECT 1 FROM target_nodes n
+      WHERE n.id = sqlc.arg('node_id')::text AND n.tenant_id = app_pool_tenant()
+  )
+  AND (
+      i.actual_state IS DISTINCT FROM u.actual_state
+      OR i.actual_detail IS DISTINCT FROM u.actual_detail
+      OR ((u.actual_state = 'stopped'
+           OR (u.actual_state = 'running' AND u.actual_detail = 'identity_missing'))
+          AND i.node_recovery_not_before IS NULL)
+      OR (i.actual_state = 'running'
+          AND i.actual_detail <> 'identity_missing'
+          AND u.actual_state = 'running'
+          AND u.actual_detail <> 'identity_missing'
+          AND i.node_recovery_attempts > 0
+          AND i.actual_state_changed_at <= sqlc.arg('stable_before'))
+  );
+
 -- name: MarkUnreportedInstancesMissing :exec
 UPDATE agent_instances
 SET actual_state = 'missing', actual_detail = '', actual_state_changed_at = sqlc.arg('observed_at'),
@@ -312,6 +511,19 @@ WHERE tenant_id = sqlc.arg('tenant_id')
   AND node_id = sqlc.arg('node_id')
   AND NOT (id = ANY(sqlc.arg('reported_ids')::text[]))
   AND actual_state <> 'missing';
+
+-- name: MarkPoolNodeUnreportedInstancesMissing :exec
+-- scope: platform 共享池节点对账时一次性将本节点未上报实例标记为 missing，避免按租户循环。
+UPDATE agent_instances i
+SET actual_state = 'missing', actual_detail = '', actual_state_changed_at = sqlc.arg('observed_at'),
+    node_recovery_not_before = NULL, updated_at = sqlc.arg('observed_at')
+WHERE i.node_id = sqlc.arg('node_id')::text
+  AND EXISTS (
+      SELECT 1 FROM target_nodes n
+      WHERE n.id = sqlc.arg('node_id')::text AND n.tenant_id = app_pool_tenant()
+  )
+  AND NOT (i.id = ANY(sqlc.arg('reported_ids')::text[]))
+  AND i.actual_state <> 'missing';
 
 -- name: CreateOperation :one
 -- 同一实例已有进行中的操作时不插入、不返回行（调用方得到 ErrNoRows）：用 ON CONFLICT 而不是让唯一约束报错，
