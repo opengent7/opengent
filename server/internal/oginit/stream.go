@@ -74,18 +74,18 @@ func (f FrameWriter) Write(p []byte) (int, error) {
 		if n > maxFrame {
 			n = maxFrame
 		}
+		const maxFrameBuf = 4 + maxFrame
 		need := 4 + n
 		bp := frameBufPool.Get().(*[]byte)
 		buf := *bp
 		if cap(buf) < need {
-			buf = make([]byte, need, 4+maxFrame)
-		} else {
-			buf = buf[:need]
+			buf = make([]byte, 0, maxFrameBuf)
 		}
+		buf = buf[:need]
 		binary.BigEndian.PutUint32(buf[:4], uint32(n)) //nolint:gosec // 不超过 maxFrame
 		copy(buf[4:], p[:n])
 		_, err := f.W.Write(buf)
-		if cap(buf) <= 4+maxFrame {
+		if cap(buf) <= maxFrameBuf {
 			*bp = buf[:0]
 			frameBufPool.Put(bp)
 		}
