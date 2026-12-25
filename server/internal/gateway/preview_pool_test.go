@@ -631,3 +631,117 @@ func TestPreviewProxyPoolCapacityCapsPortChurnAndFailedDialCleanup(t *testing.T)
 		t.Fatalf("failed initial dials left zombie pools: pools=%d byInst=%d byInstPort=%d", zombies, zombieInst, zombiePorts)
 	}
 }
+
+func TestPreviewProxyStaleEvictDoesNotDeleteFreshPool(t *testing.T) {
+	clientCert := benchSelfSignedCert(t, "preview-stale-client")
+	streams := &benchCountingStreams{addr: "127.0.0.1:1"}
+	streams.gen.Store("local:1")
+	p := NewPreviewProxy(PreviewOptions{
+		Logger:        slog.New(slog.NewTextHandler(io.Discard, nil)),
+		PreviewDomain: ".preview.example",
+		Streams:       streams,
+		ClientCert:    clientCert,
+	}).(*previewProxy)
+
+	pr := previewRoute{
+		Route: Route{InstanceID: ids.New(ids.Instance), NodeID: "nod_1", Run: RunGeneration{RuntimeID: "rt_1"}},
+		port:  5173,
+	}
+	oldPool := p.poolFor(pr)
+	p.evictPool(oldPool)
+
+	newPool := p.poolFor(pr)
+	if newPool == oldPool {
+		t.Fatal("expected distinct newPool after evicting oldPool")
+	}
+	p.evictPool(oldPool)
+
+	p.poolMu.RLock()
+	gotByKey := p.pools[newPool.key]
+	gotByInstPort := p.poolsByInstPort[newPool.key.instPortKey()]
+	var gotByInst *previewTransportPool
+	if set := p.poolsByInst[pr.InstanceID]; set != nil {
+		gotByInst = set.pools[newPool.key]
+	}
+	lruLen := p.globalLRU.Len()
+	p.poolMu.RUnlock()
+
+	if gotByKey != newPool || gotByInstPort != newPool || gotByInst != newPool || lruLen != 1 || newPool.invalidated.Load() {
+		t.Fatalf("stale evictPool(oldPool) corrupted newPool: byKey=%v byInstPort=%v byInst=%v lruLen=%d inv=%v",
+			gotByKey == newPool, gotByInstPort == newPool, gotByInst == newPool, lruLen, newPool.invalidated.Load())
+	}
+}
+
+func TestPreviewProxyLRUEvictionOrderPerInstanceAndGlobal(t *testing.T) {
+	clientCert := benchSelfSignedCert(t, "preview-lru-client")
+	streams := &benchCountingStreams{addr: "127.0.0.1:1"}
+	streams.gen.Store("local:1")
+
+	t.Run("per_instance_lru_evicts_cold_b_and_keeps_hot_a_and_c", func(t *testing.T) {
+		p := NewPreviewProxy(PreviewOptions{
+			Logger:        slog.New(slog.NewTextHandler(io.Discard, nil)),
+			PreviewDomain: ".preview.example",
+			Streams:       streams,
+			ClientCert:    clientCert,
+		}).(*previewProxy)
+		p.maxPerInst = 2
+		p.maxGlobal = 10
+
+		inst := ids.New(ids.Instance)
+		mk := func(port int) previewRoute {
+			return previewRoute{
+				Route: Route{InstanceID: inst, NodeID: "nod_1", Run: RunGeneration{RuntimeID: "rt_1"}},
+				port:  port,
+			}
+		}
+		poolA := p.poolFor(mk(3001))
+		poolB := p.poolFor(mk(3002))
+		if hitA := p.poolFor(mk(3001)); hitA != poolA {
+			t.Fatal("expected cache hit on port 3001")
+		}
+		poolC := p.poolFor(mk(3003))
+
+		p.poolMu.RLock()
+		hasA := p.pools[poolA.key] == poolA
+		hasB := p.pools[poolB.key] == poolB
+		hasC := p.pools[poolC.key] == poolC
+		p.poolMu.RUnlock()
+		if !hasA || hasB || !hasC || !poolB.invalidated.Load() {
+			t.Fatalf("per-instance LRU wrong victim: hasA=%v hasB=%v hasC=%v invB=%v", hasA, hasB, hasC, poolB.invalidated.Load())
+		}
+	})
+
+	t.Run("global_lru_evicts_cold_b_and_keeps_hot_a_and_c", func(t *testing.T) {
+		p := NewPreviewProxy(PreviewOptions{
+			Logger:        slog.New(slog.NewTextHandler(io.Discard, nil)),
+			PreviewDomain: ".preview.example",
+			Streams:       streams,
+			ClientCert:    clientCert,
+		}).(*previewProxy)
+		p.maxPerInst = 10
+		p.maxGlobal = 2
+
+		mk := func(inst string) previewRoute {
+			return previewRoute{
+				Route: Route{InstanceID: inst, NodeID: "nod_1", Run: RunGeneration{RuntimeID: "rt_1"}},
+				port:  5173,
+			}
+		}
+		instA, instB, instC := ids.New(ids.Instance), ids.New(ids.Instance), ids.New(ids.Instance)
+		poolA := p.poolFor(mk(instA))
+		poolB := p.poolFor(mk(instB))
+		if hitA := p.poolFor(mk(instA)); hitA != poolA {
+			t.Fatal("expected cache hit on instA")
+		}
+		poolC := p.poolFor(mk(instC))
+
+		p.poolMu.RLock()
+		hasA := p.pools[poolA.key] == poolA
+		hasB := p.pools[poolB.key] == poolB
+		hasC := p.pools[poolC.key] == poolC
+		p.poolMu.RUnlock()
+		if !hasA || hasB || !hasC || !poolB.invalidated.Load() {
+			t.Fatalf("global LRU wrong victim: hasA=%v hasB=%v hasC=%v invB=%v", hasA, hasB, hasC, poolB.invalidated.Load())
+		}
+	})
+}

@@ -479,7 +479,9 @@ func (p *previewProxy) removePoolLocked(pool *previewTransportPool) {
 		return
 	}
 	pool.invalidated.Store(true)
-	delete(p.pools, pool.key)
+	if p.pools[pool.key] == pool {
+		delete(p.pools, pool.key)
+	}
 	pk := pool.key.instPortKey()
 	if p.poolsByInstPort[pk] == pool {
 		delete(p.poolsByInstPort, pk)
@@ -489,7 +491,9 @@ func (p *previewProxy) removePoolLocked(pool *previewTransportPool) {
 		pool.globalElem = nil
 	}
 	if instSet := p.poolsByInst[pool.key.instanceID]; instSet != nil {
-		delete(instSet.pools, pool.key)
+		if instSet.pools[pool.key] == pool {
+			delete(instSet.pools, pool.key)
+		}
 		if pool.instElem != nil {
 			instSet.lru.Remove(pool.instElem)
 			pool.instElem = nil
@@ -604,22 +608,25 @@ func (p *previewProxy) poolForWithGen(route previewRoute, gen string, hasStreamG
 	key, cert := p.transportGenKeyForWithGen(route, gen, hasStreamGenProvider)
 	nowNano := time.Now().UnixNano()
 
-	p.poolMu.RLock()
+	var stale []*previewTransportPool
+	p.poolMu.Lock()
 	if cur := p.pools[key]; cur != nil && !cur.invalidated.Load() {
 		last := cur.lastUsedNano.Load()
 		if time.Duration(nowNano-last) <= instancePoolIdleEvictAfter {
 			if nowNano-last >= int64(instancePoolTouchInterval) {
 				cur.lastUsedNano.Store(nowNano)
 			}
-			p.poolMu.RUnlock()
+			if cur.globalElem != nil {
+				p.globalLRU.MoveToFront(cur.globalElem)
+			}
+			if instSet := p.poolsByInst[key.instanceID]; instSet != nil && cur.instElem != nil {
+				instSet.lru.MoveToFront(cur.instElem)
+			}
+			p.poolMu.Unlock()
 			p.maybeSweepIdlePools(nowNano)
 			return cur
 		}
 	}
-	p.poolMu.RUnlock()
-
-	var stale []*previewTransportPool
-	p.poolMu.Lock()
 	if p.pools == nil {
 		p.pools = map[previewTransportGenKey]*previewTransportPool{}
 	}

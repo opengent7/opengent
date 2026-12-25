@@ -236,11 +236,14 @@ func (s *Sniffer) line(line []byte) {
 	if rest, ok := bytes.CutPrefix(line, prefixEvent); ok {
 		ev := bytes.TrimSpace(rest)
 		if lastEventBytes(ev) {
-			s.ended |= sniffEndedSeen
 			switch string(ev) {
 			case "error", "response.failed":
+				s.ended |= sniffEndedSeen
 				s.failed = true
 			default:
+				if s.proto != wire.Responses {
+					s.ended |= sniffEndedSeen
+				}
 				s.closing = true
 			}
 		}
@@ -303,6 +306,9 @@ func present(v json.RawMessage) bool {
 
 func (s *Sniffer) parse(b []byte) {
 	if s.sse && bytes.Equal(b, doneMarker) {
+		if s.proto == wire.Responses {
+			return
+		}
 		s.ended |= sniffEndedSeen | sniffEndedTerminalValid
 		s.final = true
 		return
@@ -807,7 +813,7 @@ func (s *Sniffer) parseGeminiJSON(b []byte) bool {
 					lastFinishReason = fr
 				}
 			}
-			if wantContent && !sawContent && len(rawContent) > 0 && !bytes.Equal(rawContent, nullLiteral) {
+			if len(rawContent) > 0 && !bytes.Equal(rawContent, nullLiteral) {
 				if rawContent[0] != '{' {
 					needSlow = true
 					return false
@@ -892,11 +898,11 @@ func (s *Sniffer) parseGeminiJSON(b []byte) bool {
 								needSlow = true
 								return false
 							}
-							if !tv.empty() {
+							if wantContent && !sawContent && !tv.empty() {
 								sawContent = true
 							}
 						}
-						if len(rawFnCall) > 0 && !bytes.Equal(rawFnCall, nullLiteral) {
+						if wantContent && !sawContent && len(rawFnCall) > 0 && !bytes.Equal(rawFnCall, nullLiteral) {
 							sawContent = true
 						}
 						return true
@@ -1862,7 +1868,7 @@ func (s *Sniffer) parseJSON(b []byte) bool {
 		}
 		if !s.sse {
 			idVal.assignTo(&s.u.ResponseID)
-		} else if evType.hasPrefix("response.") && !respIDVal.empty() {
+		} else if (evType.hasPrefix("response.") || s.closing) && !respIDVal.empty() {
 			respIDVal.assignTo(&s.u.ResponseID)
 		}
 		if respStop != "" {
@@ -1876,7 +1882,10 @@ func (s *Sniffer) parseJSON(b []byte) bool {
 			s.u.add(ru.usage())
 		}
 		if s.sse && !s.failed && (evLast || (evType.empty() && !hasErr && s.closing)) {
-			s.ended |= sniffEndedTerminalValid
+			s.ended |= sniffEndedSeen
+			if !respIDVal.empty() {
+				s.ended |= sniffEndedTerminalValid
+			}
 		}
 
 	default:
@@ -2041,7 +2050,7 @@ func (s *Sniffer) parseSlowJSON(b []byte) {
 			}
 			if !s.sse {
 				s.u.add(Usage{ResponseID: v.ID})
-			} else if strings.HasPrefix(v.Type, "response.") {
+			} else if strings.HasPrefix(v.Type, "response.") || s.closing {
 				s.u.add(Usage{ResponseID: v.Response.ID})
 			}
 			if st := responsesStopReason(v.Response.Status, v.Response.IncompleteDetails, v.Response.Output); st != "" {
@@ -2057,7 +2066,10 @@ func (s *Sniffer) parseSlowJSON(b []byte) {
 				s.u.add(v.Usage.usage())
 			}
 			if s.sse && !s.failed && (slowEvLast || (slowEvEmpty && !slowHasErr && s.closing)) {
-				s.ended |= sniffEndedTerminalValid
+				s.ended |= sniffEndedSeen
+				if v.Response.ID != "" {
+					s.ended |= sniffEndedTerminalValid
+				}
 			}
 		}
 	case wire.Gemini:

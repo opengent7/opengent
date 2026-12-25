@@ -734,7 +734,11 @@ func (b *chatObjectBackfillReader) drainLines(flush bool) {
 		}
 		nl := b.scanPos + idx
 		line := b.in[b.inOff : nl+1]
-		b.out = appendBackfilledChatSSELine(b.out, line)
+		if len(line) > maxBackfillLineBytes {
+			b.out = append(b.out, line...)
+		} else {
+			b.out = appendBackfilledChatSSELine(b.out, line)
+		}
 		b.inOff = nl + 1
 		b.scanPos = b.inOff
 	}
@@ -743,10 +747,11 @@ func (b *chatObjectBackfillReader) drainLines(flush bool) {
 		return
 	}
 	if flush {
-		if b.passthroughLine {
-			b.out = append(b.out, b.in[b.inOff:]...)
+		rem := b.in[b.inOff:]
+		if b.passthroughLine || len(rem) > maxBackfillLineBytes {
+			b.out = append(b.out, rem...)
 		} else {
-			b.out = appendBackfilledChatSSELine(b.out, b.in[b.inOff:])
+			b.out = appendBackfilledChatSSELine(b.out, rem)
 		}
 		b.resetIn()
 	}

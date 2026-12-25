@@ -454,11 +454,15 @@ func (p *Plugin) passthrough(ctx context.Context, req modelgateway.CallRequest, 
 	var guard *loopguard.Guard
 	var onEndCheck func() (string, bool)
 	var onStreamEnded func(string)
+	endedFired := false
 	if sse {
 		settled = sniff.Settled
 		if req.OnStreamEnded != nil {
 			onEndCheck = sniff.Ended
-			onStreamEnded = req.OnStreamEnded
+			onStreamEnded = func(id string) {
+				endedFired = true
+				req.OnStreamEnded(id)
+			}
 		}
 		if req.LoopGuard {
 			guard = loopguard.New()
@@ -467,6 +471,12 @@ func (p *Plugin) passthrough(ctx context.Context, req modelgateway.CallRequest, 
 	delivered, looped, cerr := copyFlushWithHooks(ctx, w, io.TeeReader(bodyReader, sniff), settled, guard, onEndCheck, onStreamEnded)
 	out.Usage = sniff.Usage()
 	out.StreamFailed = sniff.Failed()
+	if sse && !endedFired && req.OnStreamEnded != nil && !looped && cerr == nil && !out.StreamFailed {
+		if id, ok := sniff.Ended(); ok && id != "" {
+			endedFired = true
+			req.OnStreamEnded(id)
+		}
+	}
 	if !firstContentAt.IsZero() {
 		out.FirstContentAt = firstContentAt
 	} else {

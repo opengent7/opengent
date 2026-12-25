@@ -211,21 +211,43 @@ func TestChatObjectBackfillReaderArbitraryChunkSplitsAndLargeLine(t *testing.T) 
 }
 
 func TestChatObjectBackfillReaderOversizedLineBoundedPassthroughAndRecovery(t *testing.T) {
-	oversized := "data: {\"id\":\"huge\",\"choices\":[{\"delta\":{\"content\":\"" + strings.Repeat("Z", maxBackfillLineBytes+64*1024) + "\"}}]}\n"
+	bigPayload := "data: {\"id\":\"huge\",\"choices\":[{\"delta\":{\"content\":\"" + strings.Repeat("Z", maxBackfillLineBytes+64*1024) + "\"}}]}"
 	follow := "data: {\"id\":\"next\",\"choices\":[{\"delta\":{\"content\":\"ok\"}}]}\n\n"
-	stream := oversized + follow
-
-	rd := NewChatObjectBackfillReader(&chunkedReader{data: []byte(stream), chunkSize: 16 << 10})
-	got, err := io.ReadAll(rd)
-	if err != nil {
-		t.Fatalf("ReadAll: %v", err)
-	}
-	if !bytes.HasPrefix(got, []byte(oversized)) {
-		t.Fatalf("expected oversized line to pass through unmodified")
-	}
-	tail := string(got[len(oversized):])
 	wantTail := "data: {\"object\":\"chat.completion.chunk\",\"id\":\"next\",\"choices\":[{\"delta\":{\"content\":\"ok\"}}]}\n\n"
-	if tail != wantTail {
-		t.Fatalf("subsequent line after oversized passthrough was not backfilled:\n got:  %q\n want: %q", tail, wantTail)
+
+	for _, tc := range []struct {
+		name      string
+		stream    string
+		want      string
+		chunkSize int
+		readBuf   int
+	}{
+		{"lf_16kb_chunks", bigPayload + "\n" + follow, bigPayload + "\n" + wantTail, 16 << 10, 32 << 10},
+		{"lf_2mb_single_read", bigPayload + "\n" + follow, bigPayload + "\n" + wantTail, 2 << 20, 2 << 20},
+		{"crlf_16kb_chunks", bigPayload + "\r\n" + follow, bigPayload + "\r\n" + wantTail, 16 << 10, 32 << 10},
+		{"crlf_2mb_single_read", bigPayload + "\r\n" + follow, bigPayload + "\r\n" + wantTail, 2 << 20, 2 << 20},
+		{"eof_no_newline_16kb", bigPayload, bigPayload, 16 << 10, 32 << 10},
+		{"eof_no_newline_2mb", bigPayload, bigPayload, 2 << 20, 2 << 20},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			rd := NewChatObjectBackfillReader(&chunkedReader{data: []byte(tc.stream), chunkSize: tc.chunkSize})
+			var out bytes.Buffer
+			buf := make([]byte, tc.readBuf)
+			for {
+				n, err := rd.Read(buf)
+				if n > 0 {
+					out.Write(buf[:n])
+				}
+				if err == io.EOF {
+					break
+				}
+				if err != nil {
+					t.Fatalf("Read: %v", err)
+				}
+			}
+			if !bytes.Equal(out.Bytes(), []byte(tc.want)) {
+				t.Fatalf("mismatch: got len=%d want len=%d", out.Len(), len(tc.want))
+			}
+		})
 	}
 }

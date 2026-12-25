@@ -107,6 +107,24 @@ func TestSnifferGeminiBoundaryMatrixParity(t *testing.T) {
 			payloads: []string{`{"responseId":123,"candidates":"bad","usageMetadata":"bad"}`},
 		},
 		{
+			name:     "invalid_content_type_in_second_candidate",
+			sse:      true,
+			payloads: []string{`{"responseId":"gem_invalid","candidates":[{"content":{"parts":[{"text":"ok"}]}},{"content":42,"finishReason":"STOP"}],"usageMetadata":{"promptTokenCount":100}}`},
+		},
+		{
+			name: "invalid_content_type_in_second_sse_chunk_after_content_seen",
+			sse:  true,
+			payloads: []string{
+				`{"responseId":"gem_c1","candidates":[{"content":{"parts":[{"text":"first"}]}}],"usageMetadata":{"promptTokenCount":10,"candidatesTokenCount":2}}`,
+				`{"responseId":"gem_c2","candidates":[{"content":42,"finishReason":"STOP"}],"usageMetadata":{"promptTokenCount":10,"candidatesTokenCount":99}}`,
+			},
+		},
+		{
+			name:     "invalid_content_type_in_non_sse_json",
+			sse:      false,
+			payloads: []string{`{"responseId":"gem_non_sse_bad","candidates":[{"content":42,"finishReason":"STOP"}],"usageMetadata":{"promptTokenCount":100,"candidatesTokenCount":7}}`},
+		},
+		{
 			name:     "large_2mb_gemini_chunk",
 			sse:      true,
 			payloads: []string{`{"responseId":"gem_2m","modelVersion":"gemini-2.5-pro","candidates":[{"finishReason":"STOP","content":{"parts":[{"text":"` + bigText + `"}]}}],"usageMetadata":{"promptTokenCount":8000,"candidatesTokenCount":1200,"cachedContentTokenCount":2000}}`},
@@ -369,6 +387,34 @@ func TestSnifferEndedWaitsForCompleteValidTerminalJSON(t *testing.T) {
 					if id, ok := s.Ended(); ok {
 						t.Fatalf("Ended() unexpectedly returned (%q, true)", id)
 					}
+				}
+			})
+		}
+	})
+
+	t.Run("prior_created_id_never_bound_on_missing_terminal_id_done_or_header_only_eof", func(t *testing.T) {
+		created := "event: response.created\ndata: {\"type\":\"response.created\",\"response\":{\"id\":\"resp_old\"}}\n\n"
+		for _, tc := range []struct {
+			name      string
+			tail      string
+			wantWhole bool
+		}{
+			{"completed_missing_id", "event: response.completed\ndata: {\"type\":\"response.completed\",\"response\":{\"status\":\"completed\"}}\n\n", true},
+			{"done_marker_only", "data: [DONE]\n\n", false},
+			{"header_only_eof", "event: response.completed\n", false},
+		} {
+			t.Run(tc.name, func(t *testing.T) {
+				s := NewSniffer(wire.Responses, "text/event-stream")
+				_, _ = s.Write([]byte(created))
+				_, _ = s.Write([]byte(tc.tail))
+				if id, ok := s.Ended(); ok {
+					t.Fatalf("Ended() unexpectedly fired with (%q, true)", id)
+				}
+				if gotWhole := s.Whole(); gotWhole != tc.wantWhole {
+					t.Fatalf("Whole() = %v, want %v", gotWhole, tc.wantWhole)
+				}
+				if id, ok := s.Ended(); ok {
+					t.Fatalf("Ended() after Whole/drain unexpectedly fired with (%q, true)", id)
 				}
 			})
 		}

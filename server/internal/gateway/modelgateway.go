@@ -1138,7 +1138,7 @@ func (p *CredentialProxy) dispatchModel(w http.ResponseWriter, r *http.Request, 
 				err = modelgateway.NewError(modelgateway.ErrorUpstreamStream, res.StatusCode, ferr)
 			}
 		}
-		if wantsContinuation && !continuationFired && err == nil && res.Complete {
+		if wantsContinuation && !continuationFired && err == nil && res.Complete && !wire.IsEventStreamContentType(cw.Header().Get("Content-Type")) {
 			g.recordContinuation(ctx, p, bindCaller, rt, c, res.Usage.ResponseID)
 		}
 		last = res
