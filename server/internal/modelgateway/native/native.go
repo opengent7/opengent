@@ -428,6 +428,12 @@ func (p *Plugin) passthrough(ctx context.Context, req modelgateway.CallRequest, 
 			Usage:        sniff.Usage(),
 			Complete:     sniff.Whole() && !sniff.Failed(),
 			StreamFailed: sniff.Failed(),
+			UpstreamSSE:  true,
+		}
+		if terr == nil && trOut.Said && !out.StreamFailed && req.OnStreamEnded != nil {
+			if id, ok := sniff.Ended(); ok && id != "" {
+				req.OnStreamEnded(id)
+			}
 		}
 		if !firstContentAt.IsZero() {
 			out.FirstContentAt = firstContentAt
@@ -448,7 +454,7 @@ func (p *Plugin) passthrough(ctx context.Context, req modelgateway.CallRequest, 
 		h.Set("X-Accel-Buffering", "no")
 	}
 	w.WriteHeader(res.StatusCode)
-	out := modelgateway.CallResult{StatusCode: res.StatusCode, Wrote: true}
+	out := modelgateway.CallResult{StatusCode: res.StatusCode, Wrote: true, UpstreamSSE: sse}
 	sniff := meter.NewSniffer(up.Protocol, ct)
 	var settled func() bool
 	var guard *loopguard.Guard

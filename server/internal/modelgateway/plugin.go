@@ -127,6 +127,7 @@ type CallResult struct {
 	Usage                 meter.Usage
 	Complete              bool
 	StreamFailed          bool
+	UpstreamSSE           bool
 	Wrote                 bool
 	FirstContentAt        time.Time
 	BackendTraceID        string

@@ -2,6 +2,7 @@ package gateway
 
 import (
 	"bytes"
+	"context"
 	"fmt"
 	"io"
 	"log/slog"
@@ -12,6 +13,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/opengent7/opengent/server/internal/domain"
 	"github.com/opengent7/opengent/server/internal/modelgateway"
 	"github.com/opengent7/opengent/server/internal/modelgateway/native"
 	"github.com/opengent7/opengent/server/internal/modelgateway/route"
@@ -136,6 +138,100 @@ func TestModelGatewayResponsesContinuationRequiresTerminalResponseID(t *testing.
 
 			if got := len(conts.all()); got != tc.wantCount {
 				t.Fatalf("bindings = %d (%+v), want %d", got, conts.all(), tc.wantCount)
+			}
+		})
+	}
+}
+
+type chatgptCollectRoutes struct {
+	*respRoutes
+}
+
+func (f *chatgptCollectRoutes) ResolveModelRoute(ctx context.Context, caller Upstream, model string) (ModelRoute, error) {
+	rt, err := f.respRoutes.ResolveModelRoute(ctx, caller, model)
+	if err != nil {
+		return rt, err
+	}
+	rt.ProviderURLs = map[string]map[wire.Protocol]ResolvedUpstreamURL{
+		"mgw_1": {
+			wire.Responses: {URL: f.base, UpstreamProvider: domain.UpstreamChatGPT},
+		},
+	}
+	return rt, nil
+}
+
+func (f *chatgptCollectRoutes) ModelCredential(_ context.Context, tenantID, _, _ string) (modelgateway.Credential, error) {
+	if tenantID != "tnt_x" {
+		return modelgateway.Credential{}, ErrCredentialDenied
+	}
+	return modelgateway.Credential{
+		Value: `{"access_token":"tok_test","account_id":"acct_test"}`,
+	}, nil
+}
+
+func TestModelGatewayChatGPTNonStreamingCollectedContinuation(t *testing.T) {
+	created := "event: response.created\ndata: {\"type\":\"response.created\",\"response\":{\"id\":\"resp_old\",\"status\":\"in_progress\"}}\n\n"
+	delta := "event: response.output_text.delta\ndata: {\"type\":\"response.output_text.delta\",\"delta\":\"hello\"}\n\n"
+	cases := []struct {
+		name      string
+		sse       string
+		wantCount int
+		wantID    string
+	}{
+		{
+			name:      "missing_terminal_id_does_not_bind_old_id",
+			sse:       created + delta + "event: response.completed\ndata: {\"type\":\"response.completed\",\"response\":{\"status\":\"completed\"}}\n\n",
+			wantCount: 0,
+		},
+		{
+			name:      "valid_terminal_id_binds",
+			sse:       created + delta + "event: response.completed\ndata: {\"type\":\"response.completed\",\"response\":{\"id\":\"resp_final_json\",\"status\":\"completed\"}}\n\n",
+			wantCount: 1,
+			wantID:    "resp_final_json",
+		},
+	}
+
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			upstream := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+				w.Header().Set("Content-Type", "text/event-stream")
+				w.WriteHeader(http.StatusOK)
+				_, _ = io.WriteString(w, tc.sse)
+			}))
+			defer upstream.Close()
+			base, _ := url.Parse(upstream.URL)
+
+			conts := &fakeContinuations{bindings: map[string]ContinuationBinding{}, protocol: wire.Responses, base: base}
+			mg := &ModelGateway{
+				Routes:        &chatgptCollectRoutes{respRoutes: &respRoutes{base: base, protocol: wire.Responses}},
+				Plugins:       map[string]modelgateway.Plugin{native.PluginKey: native.New(native.Options{Client: upstream.Client(), Clock: clock.Real{}})},
+				Registry:      route.NewRegistry(route.Options{}),
+				Continuations: conts,
+			}
+			cp := &CredentialProxy{
+				Logger:       slog.New(slog.NewTextHandler(io.Discard, nil)),
+				ModelGateway: mg,
+				Clock:        clock.Real{},
+			}
+			reqBody := []byte(`{"model":"gpt-slug","stream":false,"input":"hello"}`)
+			caller := ModelCaller{
+				Upstream:   Upstream{TenantID: "tnt_x", ProjectID: "prj_x", UserID: "usr_x"},
+				InstanceID: "ins_x",
+			}
+			req := httptest.NewRequest(http.MethodPost, "http://gateway.local/m/responses/v1/responses", bytes.NewReader(reqBody))
+			req.Header.Set("Content-Type", "application/json")
+			rec := httptest.NewRecorder()
+			cp.dispatchModel(rec, req, wire.Responses, "v1/responses", caller, nil, time.Now())
+
+			if rec.Code != http.StatusOK {
+				t.Fatalf("status = %d, want 200; body=%s", rec.Code, rec.Body.String())
+			}
+			got := conts.all()
+			if len(got) != tc.wantCount {
+				t.Fatalf("bindings = %d (%+v), want %d", len(got), got, tc.wantCount)
+			}
+			if tc.wantID != "" && got[0].ResponseHash != domain.ContinuationHash(tc.wantID) {
+				t.Fatalf("bound ResponseHash = %q, want hash of %q (%q)", got[0].ResponseHash, tc.wantID, domain.ContinuationHash(tc.wantID))
 			}
 		})
 	}

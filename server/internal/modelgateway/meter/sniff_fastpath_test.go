@@ -419,4 +419,44 @@ func TestSnifferEndedWaitsForCompleteValidTerminalJSON(t *testing.T) {
 			})
 		}
 	})
+
+	t.Run("trailing_created_after_completed_does_not_overwrite_terminal_id", func(t *testing.T) {
+		for _, tc := range []struct {
+			name   string
+			chunks []string
+		}{
+			{
+				name: "fast_path_single_write",
+				chunks: []string{
+					"data: {\"type\":\"response.completed\",\"response\":{\"id\":\"resp_final\",\"status\":\"completed\"}}\n\n" +
+						"data: {\"type\":\"response.created\",\"response\":{\"id\":\"resp_other\",\"status\":\"in_progress\"}}\n\n",
+				},
+			},
+			{
+				name: "fast_path_split_writes",
+				chunks: []string{
+					"data: {\"type\":\"response.completed\",\"response\":{\"id\":\"resp_final\",\"status\":\"completed\"}}\n\n",
+					"data: {\"type\":\"response.created\",\"response\":{\"id\":\"resp_other\",\"status\":\"in_progress\"}}\n\n",
+				},
+			},
+			{
+				name: "slow_path_escaped_key_single_write",
+				chunks: []string{
+					"data: {\"\\u0074ype\":\"response.completed\",\"response\":{\"id\":\"resp_final\",\"status\":\"completed\"}}\n\n" +
+						"data: {\"type\":\"response.created\",\"response\":{\"id\":\"resp_other\",\"status\":\"in_progress\"}}\n\n",
+				},
+			},
+		} {
+			t.Run(tc.name, func(t *testing.T) {
+				s := NewSniffer(wire.Responses, "text/event-stream")
+				for _, ch := range tc.chunks {
+					_, _ = s.Write([]byte(ch))
+				}
+				id, ok := s.Ended()
+				if !ok || id != "resp_final" {
+					t.Fatalf("Ended() = (%q, %v), want (\"resp_final\", true)", id, ok)
+				}
+			})
+		}
+	})
 }

@@ -1868,7 +1868,7 @@ func (s *Sniffer) parseJSON(b []byte) bool {
 		}
 		if !s.sse {
 			idVal.assignTo(&s.u.ResponseID)
-		} else if (evType.hasPrefix("response.") || s.closing) && !respIDVal.empty() {
+		} else if s.ended&sniffEndedTerminalValid == 0 && (evType.hasPrefix("response.") || s.closing) && !respIDVal.empty() {
 			respIDVal.assignTo(&s.u.ResponseID)
 		}
 		if respStop != "" {
@@ -2050,7 +2050,7 @@ func (s *Sniffer) parseSlowJSON(b []byte) {
 			}
 			if !s.sse {
 				s.u.add(Usage{ResponseID: v.ID})
-			} else if strings.HasPrefix(v.Type, "response.") || s.closing {
+			} else if s.ended&sniffEndedTerminalValid == 0 && (strings.HasPrefix(v.Type, "response.") || s.closing) {
 				s.u.add(Usage{ResponseID: v.Response.ID})
 			}
 			if st := responsesStopReason(v.Response.Status, v.Response.IncompleteDetails, v.Response.Output); st != "" {
