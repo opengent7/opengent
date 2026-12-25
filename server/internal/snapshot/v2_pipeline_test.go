@@ -346,3 +346,241 @@ func TestV2HighConcurrencyRace(t *testing.T) {
 		t.Fatal(err)
 	}
 }
+
+func TestV2BackupStalledPipeAbortsPromptly(t *testing.T) {
+	key, _ := NewKey()
+	keys, _ := DeriveKeys(key)
+
+	t.Run("put_pack_failure", func(t *testing.T) {
+		baseline := runtime.NumGoroutine()
+		pr, pw := io.Pipe()
+		defer func() { _ = pw.Close() }()
+
+		writerDone := make(chan struct{})
+		go func() {
+			defer close(writerDone)
+			_, _ = pw.Write(pseudoRandom(160<<10, 401))
+			_, _ = pw.Write(pseudoRandom(160<<10, 402))
+		}()
+
+		uploadErr := errors.New("put pack 503 on stalled pipe")
+		var aborted atomic.Bool
+		names := []string{"p0", "p1", "p2", "p3", "p4"}
+		start := time.Now()
+		_, err := BackupContext(context.Background(), pr, BackupOptions{
+			Keys:       keys,
+			SnapshotID: "snp_stalled_put",
+			Packs:      names,
+			PackSize:   32 << 10,
+			Chunker:    smallChunker,
+			PutPackContext: func(_ context.Context, i int, _ []byte) error {
+				if i == 0 {
+					return uploadErr
+				}
+				return nil
+			},
+			OnAbort: func(abortErr error) {
+				aborted.Store(true)
+				_ = pr.CloseWithError(abortErr)
+			},
+		})
+		if !errors.Is(err, uploadErr) {
+			t.Fatalf("err = %v, want %v", err, uploadErr)
+		}
+		if elapsed := time.Since(start); elapsed > 500*time.Millisecond {
+			t.Fatalf("stalled pipe backup took %v, want < 500ms", elapsed)
+		}
+		if !aborted.Load() {
+			t.Fatal("OnAbort was not invoked on PutPack failure")
+		}
+		<-writerDone
+		waitGoroutinesSettled(t, baseline, 4)
+	})
+
+	t.Run("pack_exhausted", func(t *testing.T) {
+		baseline := runtime.NumGoroutine()
+		pr, pw := io.Pipe()
+		defer func() { _ = pw.Close() }()
+
+		writerDone := make(chan struct{})
+		go func() {
+			defer close(writerDone)
+			_, _ = pw.Write(pseudoRandom(96<<10, 403))
+		}()
+
+		var aborted atomic.Bool
+		start := time.Now()
+		_, err := BackupContext(context.Background(), pr, BackupOptions{
+			Keys:       keys,
+			SnapshotID: "snp_stalled_exhausted",
+			Packs:      []string{"only-one"},
+			PackSize:   32 << 10,
+			Chunker:    smallChunker,
+			PutPack:    func(int, []byte) error { return nil },
+			OnAbort: func(abortErr error) {
+				aborted.Store(true)
+				_ = pr.CloseWithError(abortErr)
+			},
+		})
+		if !errors.Is(err, ErrPackExhausted) {
+			t.Fatalf("err = %v, want ErrPackExhausted", err)
+		}
+		if elapsed := time.Since(start); elapsed > 500*time.Millisecond {
+			t.Fatalf("stalled pipe ErrPackExhausted took %v, want < 500ms", elapsed)
+		}
+		if !aborted.Load() {
+			t.Fatal("OnAbort was not invoked on ErrPackExhausted")
+		}
+		<-writerDone
+		waitGoroutinesSettled(t, baseline, 4)
+	})
+
+	t.Run("external_context_cancel_before_first_chunk", func(t *testing.T) {
+		baseline := runtime.NumGoroutine()
+		pr, pw := io.Pipe()
+		defer func() { _ = pw.Close() }()
+
+		ctx, cancel := context.WithCancel(context.Background())
+		var aborted atomic.Bool
+		go func() {
+			time.Sleep(30 * time.Millisecond)
+			cancel()
+		}()
+
+		start := time.Now()
+		_, err := BackupContext(ctx, pr, BackupOptions{
+			Keys:       keys,
+			SnapshotID: "snp_stalled_cancel_pre",
+			Packs:      []string{"p0", "p1"},
+			PackSize:   32 << 10,
+			Chunker:    smallChunker,
+			PutPack:    func(int, []byte) error { return nil },
+			OnAbort: func(abortErr error) {
+				aborted.Store(true)
+				_ = pr.CloseWithError(abortErr)
+			},
+		})
+		if !errors.Is(err, context.Canceled) {
+			t.Fatalf("err = %v, want context.Canceled", err)
+		}
+		if elapsed := time.Since(start); elapsed > 500*time.Millisecond {
+			t.Fatalf("stalled pipe pre-chunk cancel took %v, want < 500ms", elapsed)
+		}
+		if !aborted.Load() {
+			t.Fatal("OnAbort was not invoked on external context cancel")
+		}
+		waitGoroutinesSettled(t, baseline, 4)
+	})
+
+	t.Run("external_context_cancel_mid_backup", func(t *testing.T) {
+		baseline := runtime.NumGoroutine()
+		pr, pw := io.Pipe()
+		defer func() { _ = pw.Close() }()
+
+		ctx, cancel := context.WithCancel(context.Background())
+		packZeroStarted := make(chan struct{})
+		var startOnce sync.Once
+		writerDone := make(chan struct{})
+		go func() {
+			defer close(writerDone)
+			_, _ = pw.Write(pseudoRandom(96<<10, 405))
+			<-packZeroStarted
+			cancel()
+		}()
+
+		var aborted atomic.Bool
+		start := time.Now()
+		_, err := BackupContext(ctx, pr, BackupOptions{
+			Keys:       keys,
+			SnapshotID: "snp_stalled_cancel_mid",
+			Packs:      []string{"p0", "p1", "p2", "p3"},
+			PackSize:   32 << 10,
+			Chunker:    smallChunker,
+			PutPackContext: func(uCtx context.Context, _ int, _ []byte) error {
+				startOnce.Do(func() { close(packZeroStarted) })
+				<-uCtx.Done()
+				return uCtx.Err()
+			},
+			OnAbort: func(abortErr error) {
+				aborted.Store(true)
+				_ = pr.CloseWithError(abortErr)
+			},
+		})
+		if !errors.Is(err, context.Canceled) {
+			t.Fatalf("err = %v, want context.Canceled", err)
+		}
+		if elapsed := time.Since(start); elapsed > 500*time.Millisecond {
+			t.Fatalf("stalled pipe mid-backup cancel took %v, want < 500ms", elapsed)
+		}
+		if !aborted.Load() {
+			t.Fatal("OnAbort was not invoked on mid-backup context cancel")
+		}
+		<-writerDone
+		waitGoroutinesSettled(t, baseline, 4)
+	})
+}
+
+func TestV2BackupPackSizeLimitAndUnifiedBudget(t *testing.T) {
+	key, _ := NewKey()
+	keys, _ := DeriveKeys(key)
+
+	for _, badSize := range []int{-1, MaxPackSize + 1} {
+		_, err := BackupContext(context.Background(), bytes.NewReader([]byte("x")), BackupOptions{
+			Keys:       keys,
+			SnapshotID: "snp_bad_size",
+			Packs:      []string{"p0"},
+			PackSize:   badSize,
+			PutPack:    func(int, []byte) error { return nil },
+		})
+		if !errors.Is(err, ErrPackSizeTooLarge) {
+			t.Fatalf("PackSize=%d err = %v, want ErrPackSizeTooLarge", badSize, err)
+		}
+	}
+
+	oldBudget := backupPackBudgetBytes
+	backupPackBudgetBytes = 128 << 10
+	t.Cleanup(func() { backupPackBudgetBytes = oldBudget })
+
+	incompressible := pseudoRandom(640<<10, 888)
+	names := make([]string, 32)
+	for i := range names {
+		names[i] = fmt.Sprintf("budget-%02d", i)
+	}
+	packs := &memPacks{data: map[string][]byte{}}
+	var activeUploads atomic.Int32
+	var peakUploads atomic.Int32
+
+	res, err := BackupContext(context.Background(), bytes.NewReader(incompressible), BackupOptions{
+		Keys:       keys,
+		SnapshotID: "snp_budget",
+		Packs:      names,
+		PackSize:   64 << 10,
+		Chunker:    smallChunker,
+		PutPackContext: func(_ context.Context, i int, b []byte) error {
+			cur := activeUploads.Add(1)
+			for {
+				prev := peakUploads.Load()
+				if cur <= prev || peakUploads.CompareAndSwap(prev, cur) {
+					break
+				}
+			}
+			time.Sleep(15 * time.Millisecond)
+			err := packs.put(names)(i, b)
+			activeUploads.Add(-1)
+			return err
+		},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if peak := peakUploads.Load(); peak > 2 {
+		t.Fatalf("unified pack budget exceeded: peak concurrent uploads = %d, want <= 2 for 128KiB budget / 64KiB pack", peak)
+	}
+	if len(res.NewPacks) < 6 {
+		t.Fatalf("expected >= 6 packs for incompressible stream, got %d", len(res.NewPacks))
+	}
+	var out bytes.Buffer
+	if err := Restore(&out, res.Index, keys, packs.fetch); err != nil || !bytes.Equal(out.Bytes(), incompressible) {
+		t.Fatalf("restore failed: err=%v eq=%v", err, bytes.Equal(out.Bytes(), incompressible))
+	}
+}

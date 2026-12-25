@@ -152,8 +152,10 @@ func UnpackTar(r io.Reader, roots Roots) error {
 }
 
 type restoreSyncStrategy struct {
-	bulkSync bool
-	syncFS   func(fd int) error
+	bulkSync   bool
+	syncFS     func(fd int) error
+	deviceID   func(rootName string, f *os.File) (uint64, bool)
+	syncFileFn func(f *os.File) error
 }
 
 func defaultRestoreSyncStrategy() restoreSyncStrategy {
@@ -170,6 +172,11 @@ type restoreDestination struct {
 	writable bool
 }
 
+type syncFSHandle struct {
+	dev uint64
+	fd  *os.File
+}
+
 func restoreArchive(r io.Reader, roots Roots, verifySource func() error) error {
 	return restoreArchiveWithStrategy(r, roots, verifySource, defaultRestoreSyncStrategy())
 }
@@ -177,7 +184,11 @@ func restoreArchive(r io.Reader, roots Roots, verifySource func() error) error {
 func restoreArchiveWithStrategy(r io.Reader, roots Roots, verifySource func() error, policy restoreSyncStrategy) error {
 	staged := Roots{}
 	destinations := map[string]*restoreDestination{}
+	var syncHandles []syncFSHandle
 	defer func() {
+		for _, h := range syncHandles {
+			_ = h.fd.Close()
+		}
 		for _, d := range destinations {
 			if d.stage != "" {
 				_ = removeRestoreEntry(d.root, d.stage)
@@ -189,7 +200,23 @@ func restoreArchiveWithStrategy(r io.Reader, roots Roots, verifySource func() er
 		}
 	}()
 	names := make([]string, 0, len(roots))
-	for name, dir := range roots {
+	for name := range roots {
+		names = append(names, name)
+	}
+	sort.Strings(names)
+	devID := policy.deviceID
+	if devID == nil {
+		devID = func(_ string, f *os.File) (uint64, bool) {
+			return fileDeviceID(f)
+		}
+	}
+	syncFile := policy.syncFileFn
+	if syncFile == nil {
+		syncFile = syncAndCloseRestore
+	}
+	seenDevs := make(map[uint64]bool, len(names))
+	for _, name := range names {
+		dir := roots[name]
 		root, err := os.OpenRoot(dir)
 		if err != nil {
 			return err
@@ -201,6 +228,23 @@ func restoreArchiveWithStrategy(r io.Reader, roots Roots, verifySource func() er
 		}
 		d := &restoreDestination{root: root, mode: info.Mode()}
 		destinations[name] = d
+		if policy.bulkSync && policy.syncFS != nil {
+			f, err := openDestinationDirForSync(d)
+			if err != nil {
+				return err
+			}
+			dev, hasDev := devID(name, f)
+			if hasDev && seenDevs[dev] {
+				if cerr := f.Close(); cerr != nil {
+					return cerr
+				}
+			} else {
+				if hasDev {
+					seenDevs[dev] = true
+				}
+				syncHandles = append(syncHandles, syncFSHandle{dev: dev, fd: f})
+			}
+		}
 		stage, err := os.MkdirTemp(dir, ".opengent-restore-")
 		if errors.Is(err, fs.ErrPermission) {
 			if err = root.Chmod(".", info.Mode()|0o700); err != nil {
@@ -214,7 +258,6 @@ func restoreArchiveWithStrategy(r io.Reader, roots Roots, verifySource func() er
 		}
 		d.stage = filepath.Base(stage)
 		staged[name] = stage
-		names = append(names, name)
 	}
 	if err := unpackTarWithSync(r, staged, !policy.bulkSync); err != nil {
 		return err
@@ -227,16 +270,14 @@ func restoreArchiveWithStrategy(r io.Reader, roots Roots, verifySource func() er
 			return fmt.Errorf("verify snapshot source: %w", err)
 		}
 	}
-	sort.Strings(names)
 	bulkSynced := false
 	if policy.bulkSync {
 		var err error
-		bulkSynced, err = syncStagedDestinations(destinations, names, policy.syncFS)
+		bulkSynced, err = syncStagedDestinations(destinations, names, syncHandles, policy.syncFS, syncFile)
 		if err != nil {
 			return err
 		}
 	}
-	needFinalBulkSync := false
 	for _, name := range names {
 		d := destinations[name]
 		if err := syncRestoreDirectory(d.root, "."); err != nil {
@@ -294,7 +335,6 @@ func restoreArchiveWithStrategy(r io.Reader, roots Roots, verifySource func() er
 					if err := applyRestoreDirectoryMeta(d.root, entry.Name(), mode, mtime); err != nil {
 						return err
 					}
-					needFinalBulkSync = true
 				} else if chmodded {
 					if err := finishRestoreDirectory(d.root, entry.Name(), mode, mtime); err != nil {
 						return err
@@ -314,77 +354,62 @@ func restoreArchiveWithStrategy(r io.Reader, roots Roots, verifySource func() er
 		d.mode = info.Mode()
 		d.writable = false
 	}
-	if bulkSynced && needFinalBulkSync {
-		if err := syncDestinationFilesystems(destinations, names, policy.syncFS); err != nil {
+	if bulkSynced {
+		if err := syncPreOpenedFilesystems(syncHandles, policy.syncFS); err != nil {
 			return err
 		}
 	}
 	return nil
 }
 
-func syncStagedDestinations(destinations map[string]*restoreDestination, names []string, syncFS func(fd int) error) (bool, error) {
-	if syncFS == nil {
-		return false, syncAllStagedTrees(destinations, names)
+func openDestinationDirForSync(d *restoreDestination) (*os.File, error) {
+	f, err := d.root.Open(".")
+	if errors.Is(err, fs.ErrPermission) {
+		if cerr := d.root.Chmod(".", d.mode|0o700); cerr != nil {
+			return nil, cerr
+		}
+		d.writable = true
+		f, err = d.root.Open(".")
 	}
-	err := syncDestinationFilesystems(destinations, names, syncFS)
+	return f, err
+}
+
+func syncStagedDestinations(destinations map[string]*restoreDestination, names []string, handles []syncFSHandle, syncFS func(fd int) error, syncFile func(f *os.File) error) (bool, error) {
+	if syncFS == nil || len(handles) == 0 {
+		return false, syncAllStagedTrees(destinations, names, syncFile)
+	}
+	err := syncPreOpenedFilesystems(handles, syncFS)
 	if err == nil {
 		return true, nil
 	}
 	if errors.Is(err, errSyncFSUnsupported) {
-		return false, syncAllStagedTrees(destinations, names)
+		return false, syncAllStagedTrees(destinations, names, syncFile)
 	}
 	return false, err
 }
 
-func syncDestinationFilesystems(destinations map[string]*restoreDestination, names []string, syncFS func(fd int) error) error {
-	syncedDevs := make(map[uint64]bool, len(names))
-	for _, name := range names {
-		d := destinations[name]
-		f, err := d.root.Open(".")
-		if errors.Is(err, fs.ErrPermission) {
-			if cerr := d.root.Chmod(".", d.mode|0o700); cerr != nil {
-				return cerr
-			}
-			d.writable = true
-			f, err = d.root.Open(".")
-		}
+func syncPreOpenedFilesystems(handles []syncFSHandle, syncFS func(fd int) error) error {
+	for _, h := range handles {
+		err := syncFS(int(h.fd.Fd()))
+		runtime.KeepAlive(h.fd)
 		if err != nil {
 			return err
 		}
-		dev, hasDev := fileDeviceID(f)
-		if hasDev && syncedDevs[dev] {
-			if cerr := f.Close(); cerr != nil {
-				return cerr
-			}
-			continue
-		}
-		syncErr := syncFS(int(f.Fd()))
-		runtime.KeepAlive(f)
-		closeErr := f.Close()
-		if syncErr != nil {
-			return syncErr
-		}
-		if closeErr != nil {
-			return closeErr
-		}
-		if hasDev {
-			syncedDevs[dev] = true
-		}
 	}
 	return nil
 }
 
-func syncAllStagedTrees(destinations map[string]*restoreDestination, names []string) error {
+func syncAllStagedTrees(destinations map[string]*restoreDestination, names []string, syncFile func(f *os.File) error) error {
 	for _, name := range names {
 		d := destinations[name]
-		if err := syncStagedTree(d.root, d.stage); err != nil {
+		if err := syncStagedTreeWith(d.root, d.stage, syncFile); err != nil {
 			return err
 		}
 	}
 	return nil
 }
 
-func syncStagedTree(root *os.Root, name string) error {
+func syncStagedTreeWith(root *os.Root, name string, syncFile func(f *os.File) error) error {
 	info, err := root.Lstat(name)
 	if err != nil {
 		return err
@@ -401,7 +426,7 @@ func syncStagedTree(root *os.Root, name string) error {
 			}
 			chmodded = true
 		}
-		entries, err := restoreEntries(root, name)
+		dirFile, err := root.Open(name)
 		if err != nil {
 			if chmodded {
 				_ = root.Chmod(name, mode)
@@ -409,24 +434,43 @@ func syncStagedTree(root *os.Root, name string) error {
 			}
 			return err
 		}
-		for _, entry := range entries {
-			if err := syncStagedTree(root, path.Join(name, entry.Name())); err != nil {
-				if chmodded {
-					_ = root.Chmod(name, mode)
-					_ = root.Chtimes(name, info.ModTime(), info.ModTime())
+		entries, err := dirFile.ReadDir(-1)
+		if err != nil {
+			if chmodded {
+				_ = dirFile.Chmod(mode)
+				_ = root.Chtimes(name, info.ModTime(), info.ModTime())
+			}
+			return errors.Join(err, dirFile.Close())
+		}
+		if !chmodded {
+			if cerr := dirFile.Close(); cerr != nil {
+				return cerr
+			}
+			for _, entry := range entries {
+				if err := syncStagedTreeWith(root, path.Join(name, entry.Name()), syncFile); err != nil {
+					return err
 				}
+			}
+			f, err := root.Open(name)
+			if err != nil {
 				return err
+			}
+			return syncFile(f)
+		}
+		for _, entry := range entries {
+			if err := syncStagedTreeWith(root, path.Join(name, entry.Name()), syncFile); err != nil {
+				_ = dirFile.Chmod(mode)
+				_ = root.Chtimes(name, info.ModTime(), info.ModTime())
+				return errors.Join(err, dirFile.Close())
 			}
 		}
-		if chmodded {
-			if err := root.Chmod(name, mode); err != nil {
-				return err
-			}
-			if err := root.Chtimes(name, info.ModTime(), info.ModTime()); err != nil {
-				return err
-			}
+		if err := errors.Join(
+			dirFile.Chmod(mode),
+			root.Chtimes(name, info.ModTime(), info.ModTime()),
+		); err != nil {
+			return errors.Join(err, dirFile.Close())
 		}
-		return syncRestoreDirectory(root, name)
+		return syncFile(dirFile)
 	case mode.IsRegular():
 		f, err := root.Open(name)
 		chmodded := false
@@ -444,11 +488,15 @@ func syncStagedTree(root *os.Root, name string) error {
 			}
 			return err
 		}
-		syncErr := syncAndCloseRestore(f)
 		if chmodded {
-			syncErr = errors.Join(syncErr, root.Chmod(name, mode), root.Chtimes(name, info.ModTime(), info.ModTime()))
+			if err := errors.Join(
+				f.Chmod(mode),
+				root.Chtimes(name, info.ModTime(), info.ModTime()),
+			); err != nil {
+				return errors.Join(err, f.Close())
+			}
 		}
-		return syncErr
+		return syncFile(f)
 	default:
 		return nil
 	}

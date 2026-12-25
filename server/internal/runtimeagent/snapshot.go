@@ -455,7 +455,7 @@ func validRestoreSource(req RestoreRequest) bool {
 
 func validSnapshotTarget(req SnapshotRequest) bool {
 	if req.Format == snapshot.FormatV2 {
-		return len(req.Packs) > 0 && req.IndexURL != ""
+		return len(req.Packs) > 0 && req.IndexURL != "" && req.PackSize >= 0 && req.PackSize <= snapshot.MaxPackSize
 	}
 	return len(req.URLs) > 0
 }
@@ -484,10 +484,12 @@ func (a *Agent) runSnapshotV2(vs VolumeStreamer, req SnapshotRequest, st *JobSta
 		for i, p := range req.Packs {
 			names[i] = p.Name
 		}
+		packCtx, cancelPack := context.WithCancel(ctx)
+		defer cancelPack()
 		pr, pw := io.Pipe()
 		packErr := make(chan error, 1)
 		go func() {
-			err := vs.PackVolumes(ctx, pw, snapshot.FormatV2)
+			err := vs.PackVolumes(packCtx, pw, snapshot.FormatV2)
 			_ = pw.CloseWithError(err)
 			packErr <- err
 		}()
@@ -496,8 +498,13 @@ func (a *Agent) runSnapshotV2(vs VolumeStreamer, req SnapshotRequest, st *JobSta
 			PutPackContext: func(uCtx context.Context, i int, data []byte) error {
 				return a.putSegment(uCtx, req.Packs[i].URL, data)
 			},
+			OnAbort: func(abortErr error) {
+				cancelPack()
+				_ = pr.CloseWithError(abortErr)
+			},
 		})
 		if err != nil {
+			cancelPack()
 			_ = pr.CloseWithError(err)
 			<-packErr
 			return err

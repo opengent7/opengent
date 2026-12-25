@@ -23,21 +23,24 @@ const (
 	FormatV1                = 1
 	FormatV2                = 2
 	DefaultPackSize         = 64 << 20
+	MaxPackSize             = 128 << 20
 	idSize                  = 32
 	nonceSize               = 12
 	indexMagic              = "OGIDX2\n"
 	maxPipelineWorkers      = 4
 	maxRestoreFetchWorkers  = 8
 	maxBackupSealInFlight   = 32 << 20
-	maxBackupUploadInFlight = 128 << 20
+	maxBackupPackInFlight   = 128 << 20
 	maxRestoreInFlightBytes = 48 << 20
 	restoreWindowChunks     = 256
 )
 
 var (
-	ErrChunkCorrupt  = errors.New("snapshot: chunk is corrupt or was tampered with")
-	ErrIndexCorrupt  = errors.New("snapshot: index is corrupt or was tampered with")
-	ErrPackExhausted = errors.New("snapshot: more packs than upload slots")
+	ErrChunkCorrupt       = errors.New("snapshot: chunk is corrupt or was tampered with")
+	ErrIndexCorrupt       = errors.New("snapshot: index is corrupt or was tampered with")
+	ErrPackExhausted      = errors.New("snapshot: more packs than upload slots")
+	ErrPackSizeTooLarge   = errors.New("snapshot: pack size exceeds maximum")
+	backupPackBudgetBytes = int64(maxBackupPackInFlight)
 )
 
 type Keys struct {
@@ -279,6 +282,7 @@ type BackupOptions struct {
 	Packs          []string
 	PutPack        func(i int, data []byte) error
 	PutPackContext func(ctx context.Context, i int, data []byte) error
+	OnAbort        func(err error)
 	PackSize       int
 	Chunker        func(io.Reader) *Chunker
 }
@@ -375,8 +379,9 @@ type backupTicket struct {
 }
 
 type uploadJob struct {
-	idx  int
-	data []byte
+	idx      int
+	data     []byte
+	reserved int64
 }
 
 func Backup(r io.Reader, o BackupOptions) (*BackupResult, error) {
@@ -384,7 +389,10 @@ func Backup(r io.Reader, o BackupOptions) (*BackupResult, error) {
 }
 
 func BackupContext(ctx context.Context, r io.Reader, o BackupOptions) (*BackupResult, error) {
-	if o.PackSize <= 0 {
+	if o.PackSize < 0 || o.PackSize > MaxPackSize {
+		return nil, ErrPackSizeTooLarge
+	}
+	if o.PackSize == 0 {
 		o.PackSize = DefaultPackSize
 	}
 	newChunker := o.Chunker
@@ -397,6 +405,22 @@ func BackupContext(ctx context.Context, r io.Reader, o BackupOptions) (*BackupRe
 			return o.PutPack(i, data)
 		}
 	}
+	var abortOnce sync.Once
+	triggerAbort := func(err error) {
+		abortOnce.Do(func() {
+			if o.OnAbort != nil {
+				o.OnAbort(err)
+			}
+			if pr, ok := r.(*io.PipeReader); ok {
+				_ = pr.CloseWithError(err)
+			}
+		})
+	}
+	stopOuterAbort := context.AfterFunc(ctx, func() {
+		triggerAbort(ctx.Err())
+	})
+	defer stopOuterAbort()
+
 	known := map[[idSize]byte]IndexEntry{}
 	seen := map[[idSize]byte]bool{}
 	if o.Previous != nil {
@@ -420,6 +444,9 @@ func BackupContext(ctx context.Context, r io.Reader, o BackupOptions) (*BackupRe
 			return res, nil
 		}
 		if err != nil {
+			if ctxErr := ctx.Err(); ctxErr != nil {
+				return nil, ctxErr
+			}
 			return nil, err
 		}
 		id := chunkIDWith(idHash, plain)
@@ -444,12 +471,17 @@ func BackupContext(ctx context.Context, r io.Reader, o BackupOptions) (*BackupRe
 		if err == nil {
 			return
 		}
+		isFirst := false
 		errMu.Lock()
 		if firstErr == nil {
 			firstErr = err
+			isFirst = true
 			cancel()
 		}
 		errMu.Unlock()
+		if isFirst {
+			triggerAbort(err)
+		}
 	}
 	getErr := func() error {
 		errMu.Lock()
@@ -459,15 +491,23 @@ func BackupContext(ctx context.Context, r io.Reader, o BackupOptions) (*BackupRe
 	}
 
 	sealWorkers := min(maxPipelineWorkers, max(1, runtime.GOMAXPROCS(0)))
-	uploadWorkers := min(maxPipelineWorkers, max(2, maxBackupUploadInFlight/max(o.PackSize, 1)))
+	packBudgetLimit := max(backupPackBudgetBytes, int64(o.PackSize))
+	maxConcurrentPacks := max(1, int(packBudgetLimit/int64(o.PackSize)))
+	uploadWorkers := min(maxPipelineWorkers, maxConcurrentPacks)
 	if len(o.Packs) > 0 && uploadWorkers > len(o.Packs) {
 		uploadWorkers = len(o.Packs)
 	}
 	sealWindow := sealWorkers * 2
 
 	sealMem := newByteBudget(maxBackupSealInFlight)
-	stopBudget := context.AfterFunc(runCtx, sealMem.close)
-	defer stopBudget()
+	packMem := newByteBudget(packBudgetLimit)
+	stopBudgets := context.AfterFunc(runCtx, func() {
+		fail(runCtx.Err())
+		sealMem.close()
+		packMem.close()
+		triggerAbort(runCtx.Err())
+	})
+	defer stopBudgets()
 
 	var plainPool sync.Pool
 	var packPool sync.Pool
@@ -512,10 +552,12 @@ func BackupContext(ctx context.Context, r io.Reader, o BackupOptions) (*BackupRe
 			for job := range uploadCh {
 				if runCtx.Err() != nil {
 					putPooledBytes(&packPool, job.data, maxKeepPack)
+					packMem.release(job.reserved)
 					continue
 				}
 				err := putPack(runCtx, job.idx, job.data)
 				putPooledBytes(&packPool, job.data, maxKeepPack)
+				packMem.release(job.reserved)
 				if err != nil {
 					fail(fmt.Errorf("upload pack %s: %w", o.Packs[job.idx], err))
 				}
@@ -529,22 +571,34 @@ func BackupContext(ctx context.Context, r io.Reader, o BackupOptions) (*BackupRe
 		defer assemblerWG.Done()
 		defer close(uploadCh)
 		var (
-			pack    []byte
-			packIdx = -1
+			pack         []byte
+			packIdx      = -1
+			packReserved int64
 		)
+		releaseActivePack := func() {
+			if pack != nil {
+				putPooledBytes(&packPool, pack, maxKeepPack)
+				pack = nil
+			}
+			if packReserved > 0 {
+				packMem.release(packReserved)
+				packReserved = 0
+			}
+		}
 		dispatchPack := func() bool {
 			if packIdx < 0 || len(pack) == 0 {
+				releaseActivePack()
 				return true
 			}
 			res.NewPacks = append(res.NewPacks, PackInfo{Name: o.Packs[packIdx], Size: int64(len(pack))})
 			res.NewBytes += int64(len(pack))
 			select {
-			case uploadCh <- uploadJob{idx: packIdx, data: pack}:
+			case uploadCh <- uploadJob{idx: packIdx, data: pack, reserved: packReserved}:
 				pack = nil
+				packReserved = 0
 				return true
 			case <-runCtx.Done():
-				putPooledBytes(&packPool, pack, maxKeepPack)
-				pack = nil
+				releaseActivePack()
 				return false
 			}
 		}
@@ -582,6 +636,11 @@ func BackupContext(ctx context.Context, r io.Reader, o BackupOptions) (*BackupRe
 					fail(ErrPackExhausted)
 					break assemble
 				}
+				reserve := int64(o.PackSize)
+				if !packMem.acquire(reserve) {
+					break assemble
+				}
+				packReserved = reserve
 				initCap := min(o.PackSize, 4<<20)
 				if v := packPool.Get(); v != nil {
 					bp := v.(*[]byte)
@@ -600,8 +659,8 @@ func BackupContext(ctx context.Context, r io.Reader, o BackupOptions) (*BackupRe
 		}
 		if getErr() == nil && runCtx.Err() == nil {
 			dispatchPack()
-		} else if pack != nil {
-			putPooledBytes(&packPool, pack, maxKeepPack)
+		} else {
+			releaseActivePack()
 		}
 	}()
 
@@ -648,7 +707,11 @@ func BackupContext(ctx context.Context, r io.Reader, o BackupOptions) (*BackupRe
 				break
 			}
 			if err != nil {
-				fail(err)
+				if ctxErr := runCtx.Err(); ctxErr != nil {
+					fail(ctxErr)
+				} else {
+					fail(err)
+				}
 				break
 			}
 			if !enqueueChunk(chunkIDWith(idHash, plain), plain) {
