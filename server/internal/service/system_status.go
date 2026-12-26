@@ -27,6 +27,10 @@ type TargetStatusLister interface {
 	List(ctx context.Context, projectID string) ([]*TargetView, error)
 }
 
+type statusTargetLister interface {
+	ListStatusTargets(ctx context.Context) ([]*TargetView, error)
+}
+
 type SystemStatusConfig struct {
 	ModelGatewayEnabled  bool
 	ModelGatewayDegraded bool
@@ -77,7 +81,11 @@ func (s *SystemStatusService) Get(ctx context.Context, now time.Time) (*SystemSt
 
 	var targetViews []*TargetView
 	if s.targets != nil {
-		targetViews, err = s.targets.List(ctx, "")
+		if fast, ok := s.targets.(statusTargetLister); ok {
+			targetViews, err = fast.ListStatusTargets(ctx)
+		} else {
+			targetViews, err = s.targets.List(ctx, "")
+		}
 		if err != nil {
 			return nil, fmt.Errorf("list targets for system status in %s: %w", sc.TenantID, err)
 		}

@@ -1023,41 +1023,67 @@ func (s *TargetService) updateSandboxConfig(ctx context.Context, q *sqlc.Queries
 	return prepareTemplate, nil
 }
 
-func (s *TargetService) fillSandbox(ctx context.Context, q *sqlc.Queries, v *TargetView) error {
-	cfg, err := q.GetTargetSandboxConfig(ctx, sqlc.GetTargetSandboxConfigParams{TenantID: v.row.TenantID, TargetID: v.ID})
-	if errors.Is(err, pgx.ErrNoRows) {
-		v.Status = domain.TargetNotReady
-		return nil
-	}
-	if err != nil {
+func (s *TargetService) fillSandboxWithConfig(ctx context.Context, q *sqlc.Queries, tx pgx.Tx, v *TargetView, cfg sqlc.TargetSandboxConfig) error {
+	var (
+		running   int64
+		templates []sqlc.SandboxTemplate
+		other     int64
+		pending   int64
+		relayCfg  domain.RelaySettings
+		offering  domain.SandboxDriverSettings
+	)
+	if err := store.Batch(ctx, tx, q,
+		func(bq *sqlc.Queries) error {
+			var err error
+			running, err = bq.CountTargetInstances(ctx, sqlc.CountTargetInstancesParams{
+				TenantID: v.row.TenantID, TargetID: text(v.ID), States: domain.RunningStates(),
+			})
+			return err
+		},
+		func(bq *sqlc.Queries) error {
+			var err error
+			templates, err = bq.ListSandboxTemplates(ctx, sqlc.ListSandboxTemplatesParams{
+				TenantID: v.row.TenantID, TargetID: v.ID,
+			})
+			return err
+		},
+		func(bq *sqlc.Queries) error {
+			var err error
+			other, err = bq.CountTargetInstancesOnOtherEntry(ctx, sqlc.CountTargetInstancesOnOtherEntryParams{
+				TenantID: v.row.TenantID, TargetID: text(v.ID), PlatformEntry: cfg.PlatformEntry,
+			})
+			return err
+		},
+		func(bq *sqlc.Queries) error {
+			var err error
+			pending, err = bq.CountTargetPlatformEgressPending(ctx, sqlc.CountTargetPlatformEgressPendingParams{
+				TenantID: v.row.TenantID, TargetID: v.ID,
+			})
+			return err
+		},
+		func(bq *sqlc.Queries) error {
+			var err error
+			relayCfg, err = relaySettings(ctx, bq)
+			return err
+		},
+		func(bq *sqlc.Queries) error {
+			var err error
+			offering, err = sandboxDriverSettings(ctx, bq)
+			return err
+		},
+	); err != nil {
 		return err
 	}
-	running, err := q.CountTargetInstances(ctx, sqlc.CountTargetInstancesParams{TenantID: v.row.TenantID, TargetID: text(v.ID), States: domain.RunningStates()})
-	if err != nil {
-		return err
+	super := callerIsSuperAdmin(ctx)
+	planAllows := false
+	if relayCfg.PlatformEntryChooser == domain.PlatformEntryChooserByPlan && !super {
+		var err error
+		if planAllows, err = tenantAllowsRelay(ctx, q, v.row.TenantID); err != nil {
+			return err
+		}
 	}
-	templates, err := q.ListSandboxTemplates(ctx, sqlc.ListSandboxTemplatesParams{TenantID: v.row.TenantID, TargetID: v.ID})
-	if err != nil {
-		return err
-	}
-	other, err := q.CountTargetInstancesOnOtherEntry(ctx, sqlc.CountTargetInstancesOnOtherEntryParams{
-		TenantID: v.row.TenantID, TargetID: text(v.ID), PlatformEntry: cfg.PlatformEntry,
-	})
-	if err != nil {
-		return err
-	}
-	pending, err := q.CountTargetPlatformEgressPending(ctx, sqlc.CountTargetPlatformEgressPendingParams{TenantID: v.row.TenantID, TargetID: v.ID})
-	if err != nil {
-		return err
-	}
-	editable, selectable, err := s.entryChoices(ctx, q, v.row.TenantID)
-	if err != nil {
-		return err
-	}
-	offering, err := sandboxDriverSettings(ctx, q)
-	if err != nil {
-		return err
-	}
+	editable := relayCfg.PlatformEntryEditable(super)
+	selectable := s.install.RelayAvailable() && relayCfg.RelaySelectable(super, planAllows)
 	s.applySandboxView(v, cfg, running, templates, other, pending, editable, selectable, offering)
 	return nil
 }

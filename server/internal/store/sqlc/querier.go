@@ -1069,6 +1069,7 @@ type Querier interface {
 	ListTargetNodesByTargets(ctx context.Context, arg ListTargetNodesByTargetsParams) ([]TargetNode, error)
 	ListTargetSandboxConfigsByTargets(ctx context.Context, arg ListTargetSandboxConfigsByTargetsParams) ([]TargetSandboxConfig, error)
 	ListTargetSandboxInstances(ctx context.Context, arg ListTargetSandboxInstancesParams) ([]AgentInstance, error)
+	ListTargetSandboxReadinessByTargets(ctx context.Context, arg ListTargetSandboxReadinessByTargetsParams) ([]ListTargetSandboxReadinessByTargetsRow, error)
 	ListTargetTypesByIDs(ctx context.Context, arg ListTargetTypesByIDsParams) ([]ListTargetTypesByIDsRow, error)
 	ListTargets(ctx context.Context, tenantID string) ([]ExecutionTarget, error)
 	ListTenantAdminContacts(ctx context.Context, tenantID string) ([]ListTenantAdminContactsRow, error)

@@ -161,50 +161,138 @@ func NewTargetService(s Store, rec *audit.Recorder, c clock.Clock, install Insta
 	}
 }
 
+type targetViewOptions struct {
+	filterTenantID string
+	filterUserID   string
+}
+
 func (s *TargetService) view(ctx context.Context, q *sqlc.Queries, t sqlc.ExecutionTarget) (*TargetView, error) {
+	return s.viewTx(ctx, q, nil, t, targetViewOptions{})
+}
+
+func (s *TargetService) viewTx(ctx context.Context, q *sqlc.Queries, tx pgx.Tx, t sqlc.ExecutionTarget, opts targetViewOptions) (*TargetView, error) {
 	v, err := newTargetView(t)
 	if err != nil {
 		return nil, err
 	}
 	v.Pool = t.TenantID == ids.PoolTenant
-	nodes, err := q.ListTargetNodes(ctx, sqlc.ListTargetNodesParams{TenantID: t.TenantID, TargetID: t.ID})
-	if err != nil {
-		return nil, err
-	}
-	s.fillNodes(v, nodes)
-	if sc, ok := tenant.FromContext(ctx); v.Pool && (!ok || sc.TenantID != ids.PoolTenant) {
+	tenantScope, hasScope := tenant.FromContext(ctx)
+	hidePool := v.Pool && (!hasScope || tenantScope.TenantID != ids.PoolTenant)
+	if hidePool {
+		nodes, err := q.ListTargetNodes(ctx, sqlc.ListTargetNodesParams{TenantID: t.TenantID, TargetID: t.ID})
+		if err != nil {
+			return nil, err
+		}
+		s.fillNodes(v, nodes)
 		v.Nodes = []NodeInfo{}
 		v.Labels = map[string]string{}
 		return v, nil
 	}
+
+	var (
+		nodes         []sqlc.TargetNode
+		k8sCred       sqlc.TargetK8sCredential
+		hasK8sCred    bool
+		sandboxCfg    sqlc.TargetSandboxConfig
+		hasSandboxCfg bool
+		projectIDs    []string
+		myRoles       []sqlc.ListProjectRolesOfUserRow
+	)
+	steps := make([]func(*sqlc.Queries) error, 0, 5)
+	steps = append(steps, func(bq *sqlc.Queries) error {
+		var err error
+		nodes, err = bq.ListTargetNodes(ctx, sqlc.ListTargetNodesParams{TenantID: t.TenantID, TargetID: t.ID})
+		return err
+	})
 	if t.AccessMode == AccessModeAPI {
-		c, err := q.GetTargetK8sCredential(ctx, sqlc.GetTargetK8sCredentialParams{TenantID: t.TenantID, TargetID: t.ID})
-		if err != nil && !errors.Is(err, pgx.ErrNoRows) {
-			return nil, err
-		}
-		v.Status = domain.APITargetStatus(v.Status, err == nil && c.Healthy)
+		steps = append(steps, func(bq *sqlc.Queries) error {
+			c, err := bq.GetTargetK8sCredential(ctx, sqlc.GetTargetK8sCredentialParams{TenantID: t.TenantID, TargetID: t.ID})
+			if errors.Is(err, pgx.ErrNoRows) {
+				return nil
+			}
+			if err != nil {
+				return err
+			}
+			k8sCred = c
+			hasK8sCred = true
+			return nil
+		})
 	}
 	if t.Type == "sandbox" {
-		if err := s.fillSandbox(ctx, q, v); err != nil {
+		steps = append(steps, func(bq *sqlc.Queries) error {
+			c, err := bq.GetTargetSandboxConfig(ctx, sqlc.GetTargetSandboxConfigParams{TenantID: t.TenantID, TargetID: t.ID})
+			if errors.Is(err, pgx.ErrNoRows) {
+				return nil
+			}
+			if err != nil {
+				return err
+			}
+			sandboxCfg = c
+			hasSandboxCfg = true
+			return nil
+		})
+	}
+	if t.Visibility == "projects" {
+		steps = append(steps, func(bq *sqlc.Queries) error {
+			var err error
+			projectIDs, err = bq.ListTargetAssignments(ctx, sqlc.ListTargetAssignmentsParams{TenantID: t.TenantID, TargetID: t.ID})
+			return err
+		})
+		if opts.filterUserID != "" {
+			steps = append(steps, func(bq *sqlc.Queries) error {
+				var err error
+				myRoles, err = bq.ListProjectRolesOfUser(ctx, sqlc.ListProjectRolesOfUserParams{
+					TenantID: opts.filterTenantID, UserID: opts.filterUserID,
+				})
+				return err
+			})
+		}
+	}
+	if err := store.Batch(ctx, tx, q, steps...); err != nil {
+		return nil, err
+	}
+
+	s.fillNodes(v, nodes)
+	if t.AccessMode == AccessModeAPI {
+		v.Status = domain.APITargetStatus(v.Status, hasK8sCred && k8sCred.Healthy)
+	}
+	if t.Type == "sandbox" {
+		if !hasSandboxCfg {
+			v.Status = domain.TargetNotReady
+		} else if err := s.fillSandboxWithConfig(ctx, q, tx, v, sandboxCfg); err != nil {
 			return nil, err
 		}
 	}
 	if t.Visibility == "projects" {
-		if v.ProjectIDs, err = q.ListTargetAssignments(ctx, sqlc.ListTargetAssignmentsParams{TenantID: t.TenantID, TargetID: t.ID}); err != nil {
-			return nil, err
+		if projectIDs == nil {
+			projectIDs = []string{}
 		}
+		if opts.filterUserID != "" {
+			mine := make(map[string]bool, len(myRoles))
+			for _, r := range myRoles {
+				mine[r.ProjectID] = true
+			}
+			projectIDs = slices.DeleteFunc(projectIDs, func(id string) bool { return !mine[id] })
+		}
+		v.ProjectIDs = projectIDs
 	}
 	return v, nil
 }
 
-func (s *TargetService) fillNodes(v *TargetView, nodes []sqlc.TargetNode) {
+func (s *TargetService) nodeInfos(nodes []sqlc.TargetNode) []NodeInfo {
 	now := s.clock.Now()
-	views := make([]domain.NodeView, 0, len(nodes))
-	v.Nodes = make([]NodeInfo, 0, len(nodes))
+	out := make([]NodeInfo, 0, len(nodes))
 	for _, n := range nodes {
-		st := domain.NodeStatus(timePtr(n.LastHeartbeatAt), now)
-		v.Nodes = append(v.Nodes, newNodeInfo(n, st))
-		views = append(views, domain.NodeView{Status: st, Cordoned: n.Cordoned})
+		out = append(out, newNodeInfo(n, domain.NodeStatus(timePtr(n.LastHeartbeatAt), now)))
+	}
+	return out
+}
+
+func (s *TargetService) fillNodes(v *TargetView, nodes []sqlc.TargetNode) {
+	v.Nodes = s.nodeInfos(nodes)
+	views := make([]domain.NodeView, len(v.Nodes))
+	for i, n := range v.Nodes {
+		views[i] = domain.NodeView{Status: n.Status, Cordoned: n.Cordoned}
 	}
 	v.Status = domain.TargetStatus(views)
 }
@@ -215,6 +303,34 @@ func (s *TargetService) List(ctx context.Context, projectID string) ([]*TargetVi
 		return nil, err
 	}
 	sc.ReadOnly = true
+	if projectID == "" && authz.CanTenant(p, authz.TargetListAll) == nil {
+		var ownTargets, poolTargets []sqlc.ExecutionTarget
+		if err := withScopeReadBatch(ctx, s.store, sc,
+			func(q *sqlc.Queries) error {
+				var err error
+				ownTargets, err = q.ListTargets(ctx, sc.TenantID)
+				return err
+			},
+			func(q *sqlc.Queries) error {
+				var err error
+				poolTargets, err = q.ListGrantedPoolTargets(ctx, sc.TenantID)
+				return err
+			},
+		); err != nil {
+			return nil, fmt.Errorf("list targets in %s: %w", sc.TenantID, err)
+		}
+		targets := append(ownTargets, poolTargets...)
+		if len(targets) == 0 {
+			return []*TargetView{}, nil
+		}
+		views, err := s.viewsBatchRun(ctx, targets, func(steps ...func(*sqlc.Queries) error) error {
+			return withScopeReadBatch(ctx, s.store, sc, steps...)
+		})
+		if err != nil {
+			return nil, fmt.Errorf("list targets in %s: %w", sc.TenantID, err)
+		}
+		return views, nil
+	}
 	var out []*TargetView
 	err = s.store.WithScopeTx(ctx, sc, func(q *sqlc.Queries, tx pgx.Tx) error {
 		var targets []sqlc.ExecutionTarget
@@ -226,13 +342,6 @@ func (s *TargetService) List(ctx context.Context, projectID string) ([]*TargetVi
 			targets, err = q.ListVisibleTargets(ctx, sqlc.ListVisibleTargetsParams{
 				TenantID: sc.TenantID, ProjectIds: []string{projectID},
 			})
-		case authz.CanTenant(p, authz.TargetListAll) == nil:
-			if targets, err = q.ListTargets(ctx, sc.TenantID); err != nil {
-				return err
-			}
-			var pool []sqlc.ExecutionTarget
-			pool, err = q.ListGrantedPoolTargets(ctx, sc.TenantID)
-			targets = append(targets, pool...)
 		default:
 			var hidden bool
 			if hidden, err = targetsHiddenFrom(ctx, q, sc.TenantID, p.UserID); err != nil || hidden {
@@ -265,7 +374,162 @@ func (s *TargetService) List(ctx context.Context, projectID string) ([]*TargetVi
 	return out, nil
 }
 
+func (s *TargetService) ListStatusTargets(ctx context.Context) ([]*TargetView, error) {
+	sc, p, err := tenantAuth(ctx, authz.TenantRead)
+	if err != nil {
+		return nil, err
+	}
+	if err := authz.CanTenant(p, authz.TargetListAll); err != nil {
+		return nil, err
+	}
+	sc.ReadOnly = true
+	var ownTargets, poolTargets []sqlc.ExecutionTarget
+	if err := withScopeReadBatch(ctx, s.store, sc,
+		func(q *sqlc.Queries) error {
+			var err error
+			ownTargets, err = q.ListTargets(ctx, sc.TenantID)
+			return err
+		},
+		func(q *sqlc.Queries) error {
+			var err error
+			poolTargets, err = q.ListGrantedPoolTargets(ctx, sc.TenantID)
+			return err
+		},
+	); err != nil {
+		return nil, fmt.Errorf("list status targets in %s: %w", sc.TenantID, err)
+	}
+	targets := append(ownTargets, poolTargets...)
+	if len(targets) == 0 {
+		return []*TargetView{}, nil
+	}
+
+	tenantScope, hasScope := tenant.FromContext(ctx)
+	type statusGroup struct {
+		allIDs     []string
+		apiIDs     []string
+		sandboxIDs []string
+	}
+	groupOrder := make([]string, 0, 2)
+	groups := make(map[string]*statusGroup, 2)
+	for _, t := range targets {
+		g, ok := groups[t.TenantID]
+		if !ok {
+			g = &statusGroup{}
+			groups[t.TenantID] = g
+			groupOrder = append(groupOrder, t.TenantID)
+		}
+		g.allIDs = append(g.allIDs, t.ID)
+		hidePool := t.TenantID == ids.PoolTenant && (!hasScope || tenantScope.TenantID != ids.PoolTenant)
+		if hidePool {
+			continue
+		}
+		if t.AccessMode == AccessModeAPI {
+			g.apiIDs = append(g.apiIDs, t.ID)
+		}
+		if t.Type == "sandbox" {
+			g.sandboxIDs = append(g.sandboxIDs, t.ID)
+		}
+	}
+
+	type targetKey struct {
+		tenantID string
+		targetID string
+	}
+	nodesByTarget := make(map[targetKey][]sqlc.TargetNode, len(targets))
+	k8sByTarget := make(map[targetKey]sqlc.TargetK8sCredential)
+	sandboxReadinessByTarget := make(map[targetKey]sqlc.ListTargetSandboxReadinessByTargetsRow)
+
+	steps := make([]func(*sqlc.Queries) error, 0, len(groupOrder)*3)
+	for _, tid := range groupOrder {
+		tenantID := tid
+		g := groups[tenantID]
+		steps = append(steps, func(bq *sqlc.Queries) error {
+			rows, err := bq.ListTargetNodesByTargets(ctx, sqlc.ListTargetNodesByTargetsParams{
+				TenantID: tenantID, TargetIds: g.allIDs,
+			})
+			if err != nil {
+				return err
+			}
+			for _, n := range rows {
+				k := targetKey{tenantID: tenantID, targetID: n.TargetID}
+				nodesByTarget[k] = append(nodesByTarget[k], n)
+			}
+			return nil
+		})
+		if len(g.apiIDs) > 0 {
+			steps = append(steps, func(bq *sqlc.Queries) error {
+				rows, err := bq.ListTargetK8sCredentialsByTargets(ctx, sqlc.ListTargetK8sCredentialsByTargetsParams{
+					TenantID: tenantID, TargetIds: g.apiIDs,
+				})
+				if err != nil {
+					return err
+				}
+				for _, c := range rows {
+					k8sByTarget[targetKey{tenantID: tenantID, targetID: c.TargetID}] = c
+				}
+				return nil
+			})
+		}
+		if len(g.sandboxIDs) > 0 {
+			steps = append(steps, func(bq *sqlc.Queries) error {
+				rows, err := bq.ListTargetSandboxReadinessByTargets(ctx, sqlc.ListTargetSandboxReadinessByTargetsParams{
+					TenantID: tenantID, TargetIds: g.sandboxIDs,
+				})
+				if err != nil {
+					return err
+				}
+				for _, r := range rows {
+					sandboxReadinessByTarget[targetKey{tenantID: tenantID, targetID: r.TargetID}] = r
+				}
+				return nil
+			})
+		}
+	}
+	if err := withScopeReadBatch(ctx, s.store, sc, steps...); err != nil {
+		return nil, fmt.Errorf("list status targets in %s: %w", sc.TenantID, err)
+	}
+
+	out := make([]*TargetView, 0, len(targets))
+	for _, t := range targets {
+		v, err := newTargetView(t)
+		if err != nil {
+			return nil, fmt.Errorf("list status targets in %s: %w", sc.TenantID, err)
+		}
+		v.Pool = t.TenantID == ids.PoolTenant
+		k := targetKey{tenantID: t.TenantID, targetID: t.ID}
+		s.fillNodes(v, nodesByTarget[k])
+		if v.Pool && (!hasScope || tenantScope.TenantID != ids.PoolTenant) {
+			v.Nodes = []NodeInfo{}
+			v.Labels = map[string]string{}
+			out = append(out, v)
+			continue
+		}
+		if t.AccessMode == AccessModeAPI {
+			c, ok := k8sByTarget[k]
+			v.Status = domain.APITargetStatus(v.Status, ok && c.Healthy)
+		}
+		if t.Type == "sandbox" {
+			if sr, ok := sandboxReadinessByTarget[k]; !ok {
+				v.Status = domain.TargetNotReady
+			} else {
+				v.Status = domain.SandboxTargetStatus(sr.HasCredential, sr.Healthy)
+				if _, registered := s.sandboxDriver(sr.Driver); !registered {
+					v.Status = domain.TargetNotReady
+				}
+			}
+		}
+		out = append(out, v)
+	}
+	return out, nil
+}
+
 func (s *TargetService) viewsBatch(ctx context.Context, q *sqlc.Queries, tx pgx.Tx, targets []sqlc.ExecutionTarget) ([]*TargetView, error) {
+	return s.viewsBatchRun(ctx, targets, func(steps ...func(*sqlc.Queries) error) error {
+		return store.Batch(ctx, tx, q, steps...)
+	})
+}
+
+func (s *TargetService) viewsBatchRun(ctx context.Context, targets []sqlc.ExecutionTarget, runBatch func(steps ...func(*sqlc.Queries) error) error) ([]*TargetView, error) {
 	if len(targets) == 0 {
 		return []*TargetView{}, nil
 	}
@@ -321,6 +585,7 @@ func (s *TargetService) viewsBatch(ctx context.Context, q *sqlc.Queries, tx pgx.
 	var (
 		hasSandbox bool
 		offering   domain.SandboxDriverSettings
+		relayCfg   domain.RelaySettings
 	)
 	for _, tid := range groupOrder {
 		if len(groups[tid].sandboxIDs) > 0 {
@@ -329,46 +594,53 @@ func (s *TargetService) viewsBatch(ctx context.Context, q *sqlc.Queries, tx pgx.
 		}
 	}
 
-	steps := make([]func(*sqlc.Queries) error, 0, 12)
+	steps := make([]func(*sqlc.Queries) error, 0, 13)
 	if hasSandbox {
-		steps = append(steps, func(bq *sqlc.Queries) (err error) {
-			offering, err = sandboxDriverSettings(ctx, bq)
-			return err
-		})
+		steps = append(steps,
+			func(bq *sqlc.Queries) (err error) {
+				offering, err = sandboxDriverSettings(ctx, bq)
+				return err
+			},
+			func(bq *sqlc.Queries) (err error) {
+				relayCfg, err = relaySettings(ctx, bq)
+				return err
+			},
+		)
 	}
 	for _, tid := range groupOrder {
-		g := groups[tid]
+		tenantID := tid
+		g := groups[tenantID]
 		steps = append(steps, func(bq *sqlc.Queries) error {
-			rows, err := bq.ListTargetNodesByTargets(ctx, sqlc.ListTargetNodesByTargetsParams{TenantID: tid, TargetIds: g.allIDs})
+			rows, err := bq.ListTargetNodesByTargets(ctx, sqlc.ListTargetNodesByTargetsParams{TenantID: tenantID, TargetIds: g.allIDs})
 			if err != nil {
 				return err
 			}
 			for _, n := range rows {
-				k := targetKey{tenantID: tid, targetID: n.TargetID}
+				k := targetKey{tenantID: tenantID, targetID: n.TargetID}
 				nodesByTarget[k] = append(nodesByTarget[k], n)
 			}
 			return nil
 		})
 		if len(g.apiIDs) > 0 {
 			steps = append(steps, func(bq *sqlc.Queries) error {
-				rows, err := bq.ListTargetK8sCredentialsByTargets(ctx, sqlc.ListTargetK8sCredentialsByTargetsParams{TenantID: tid, TargetIds: g.apiIDs})
+				rows, err := bq.ListTargetK8sCredentialsByTargets(ctx, sqlc.ListTargetK8sCredentialsByTargetsParams{TenantID: tenantID, TargetIds: g.apiIDs})
 				if err != nil {
 					return err
 				}
 				for _, c := range rows {
-					k8sByTarget[targetKey{tenantID: tid, targetID: c.TargetID}] = c
+					k8sByTarget[targetKey{tenantID: tenantID, targetID: c.TargetID}] = c
 				}
 				return nil
 			})
 		}
 		if len(g.assignIDs) > 0 {
 			steps = append(steps, func(bq *sqlc.Queries) error {
-				rows, err := bq.ListTargetAssignmentsByTargets(ctx, sqlc.ListTargetAssignmentsByTargetsParams{TenantID: tid, TargetIds: g.assignIDs})
+				rows, err := bq.ListTargetAssignmentsByTargets(ctx, sqlc.ListTargetAssignmentsByTargetsParams{TenantID: tenantID, TargetIds: g.assignIDs})
 				if err != nil {
 					return err
 				}
 				for _, r := range rows {
-					k := targetKey{tenantID: tid, targetID: r.TargetID}
+					k := targetKey{tenantID: tenantID, targetID: r.TargetID}
 					assignByTarget[k] = append(assignByTarget[k], r.ProjectID)
 				}
 				return nil
@@ -377,77 +649,104 @@ func (s *TargetService) viewsBatch(ctx context.Context, q *sqlc.Queries, tx pgx.
 		if len(g.sandboxIDs) > 0 {
 			steps = append(steps,
 				func(bq *sqlc.Queries) error {
-					rows, err := bq.ListTargetSandboxConfigsByTargets(ctx, sqlc.ListTargetSandboxConfigsByTargetsParams{TenantID: tid, TargetIds: g.sandboxIDs})
+					rows, err := bq.ListTargetSandboxConfigsByTargets(ctx, sqlc.ListTargetSandboxConfigsByTargetsParams{TenantID: tenantID, TargetIds: g.sandboxIDs})
 					if err != nil {
 						return err
 					}
 					for _, c := range rows {
-						sandboxCfgByTarget[targetKey{tenantID: tid, targetID: c.TargetID}] = c
+						sandboxCfgByTarget[targetKey{tenantID: tenantID, targetID: c.TargetID}] = c
 					}
 					return nil
 				},
 				func(bq *sqlc.Queries) error {
 					rows, err := bq.CountTargetInstancesByTargets(ctx, sqlc.CountTargetInstancesByTargetsParams{
-						TenantID: tid, TargetIds: g.sandboxIDs, States: domain.RunningStates(),
+						TenantID: tenantID, TargetIds: g.sandboxIDs, States: domain.RunningStates(),
 					})
 					if err != nil {
 						return err
 					}
 					for _, r := range rows {
-						runningByTarget[targetKey{tenantID: tid, targetID: r.TargetID}] = r.Total
+						runningByTarget[targetKey{tenantID: tenantID, targetID: r.TargetID}] = r.Total
 					}
 					return nil
 				},
 				func(bq *sqlc.Queries) error {
-					rows, err := bq.ListSandboxTemplatesByTargets(ctx, sqlc.ListSandboxTemplatesByTargetsParams{TenantID: tid, TargetIds: g.sandboxIDs})
+					rows, err := bq.ListSandboxTemplatesByTargets(ctx, sqlc.ListSandboxTemplatesByTargetsParams{TenantID: tenantID, TargetIds: g.sandboxIDs})
 					if err != nil {
 						return err
 					}
 					for _, tpl := range rows {
-						k := targetKey{tenantID: tid, targetID: tpl.TargetID}
+						k := targetKey{tenantID: tenantID, targetID: tpl.TargetID}
 						templatesByTarget[k] = append(templatesByTarget[k], tpl)
 					}
 					return nil
 				},
 				func(bq *sqlc.Queries) error {
 					rows, err := bq.CountTargetInstancesOnOtherEntryByTargets(ctx, sqlc.CountTargetInstancesOnOtherEntryByTargetsParams{
-						TenantID: tid, TargetIds: g.sandboxIDs,
+						TenantID: tenantID, TargetIds: g.sandboxIDs,
 					})
 					if err != nil {
 						return err
 					}
 					for _, r := range rows {
-						otherByTarget[targetKey{tenantID: tid, targetID: r.TargetID}] = r.Total
+						otherByTarget[targetKey{tenantID: tenantID, targetID: r.TargetID}] = r.Total
 					}
 					return nil
 				},
 				func(bq *sqlc.Queries) error {
 					rows, err := bq.CountTargetPlatformEgressPendingByTargets(ctx, sqlc.CountTargetPlatformEgressPendingByTargetsParams{
-						TenantID: tid, TargetIds: g.sandboxIDs,
+						TenantID: tenantID, TargetIds: g.sandboxIDs,
 					})
 					if err != nil {
 						return err
 					}
 					for _, r := range rows {
-						pendingByTarget[targetKey{tenantID: tid, targetID: r.TargetID}] = r.Total
+						pendingByTarget[targetKey{tenantID: tenantID, targetID: r.TargetID}] = r.Total
 					}
 					return nil
 				},
 			)
 		}
 	}
-	if err := store.Batch(ctx, tx, q, steps...); err != nil {
+	if err := runBatch(steps...); err != nil {
 		return nil, err
 	}
-	for _, tid := range groupOrder {
-		if len(groups[tid].sandboxIDs) == 0 {
-			continue
+	if hasSandbox {
+		super := callerIsSuperAdmin(ctx)
+		planAllowsByTenant := make(map[string]bool, len(groupOrder))
+		if relayCfg.PlatformEntryChooser == domain.PlatformEntryChooserByPlan && !super {
+			allowSteps := make([]func(*sqlc.Queries) error, 0, len(groupOrder))
+			for _, tid := range groupOrder {
+				if len(groups[tid].sandboxIDs) == 0 {
+					continue
+				}
+				tenantID := tid
+				allowSteps = append(allowSteps, func(bq *sqlc.Queries) error {
+					ok, err := tenantAllowsRelay(ctx, bq, tenantID)
+					if err != nil {
+						return err
+					}
+					planAllowsByTenant[tenantID] = ok
+					return nil
+				})
+			}
+			if len(allowSteps) > 0 {
+				if err := runBatch(allowSteps...); err != nil {
+					return nil, err
+				}
+			}
 		}
-		editable, selectable, err := s.entryChoices(ctx, q, tid)
-		if err != nil {
-			return nil, err
+		editable := relayCfg.PlatformEntryEditable(super)
+		relayAvail := s.install.RelayAvailable()
+		for _, tid := range groupOrder {
+			if len(groups[tid].sandboxIDs) == 0 {
+				continue
+			}
+			entryByTenant[tid] = entryChoice{
+				editable:   editable,
+				selectable: relayAvail && relayCfg.RelaySelectable(super, planAllowsByTenant[tid]),
+			}
 		}
-		entryByTenant[tid] = entryChoice{editable: editable, selectable: selectable}
 	}
 
 	out := make([]*TargetView, 0, len(targets))
@@ -530,48 +829,69 @@ func (s *TargetService) Get(ctx context.Context, targetID string) (*TargetView, 
 	if err != nil {
 		return nil, err
 	}
+	sc.ReadOnly = true
+	canAll := authz.CanTenant(p, authz.TargetListAll) == nil
+	var opts targetViewOptions
+	if !canAll {
+		opts = targetViewOptions{filterTenantID: sc.TenantID, filterUserID: p.UserID}
+	}
 	var out *TargetView
-	err = s.store.WithScope(ctx, sc, func(q *sqlc.Queries) error {
+	err = s.store.WithScopeTx(ctx, sc, func(q *sqlc.Queries, tx pgx.Tx) error {
 		var t sqlc.ExecutionTarget
-		if authz.CanTenant(p, authz.TargetListAll) == nil {
+		if canAll {
 			t, err = q.GetTarget(ctx, sqlc.GetTargetParams{TenantID: sc.TenantID, ID: targetID})
-			if errors.Is(err, pgx.ErrNoRows) {
+			if errors.Is(err, pgx.ErrNoRows) && sc.TenantID != ids.PoolTenant {
 				var pool []sqlc.ExecutionTarget
 				if pool, err = q.ListGrantedPoolTargets(ctx, sc.TenantID); err == nil {
 					err = pgx.ErrNoRows
 					for _, pt := range pool {
 						if pt.ID == targetID {
 							t, err = pt, nil
+							break
 						}
 					}
 				}
 			}
 		} else {
-			var targets []sqlc.ExecutionTarget
-			var hidden bool
-			if hidden, err = targetsHiddenFrom(ctx, q, sc.TenantID, p.UserID); err == nil && !hidden {
-				targets, err = q.ListVisibleTargets(ctx, sqlc.ListVisibleTargetsParams{
-					TenantID: sc.TenantID, TargetID: text(targetID), UserID: text(p.UserID),
-				})
-			}
-			if err == nil && len(targets) == 0 {
-				err = pgx.ErrNoRows
-			} else if err == nil {
-				t = targets[0]
+			var (
+				pol          domain.SecurityPolicy
+				inAnyProject bool
+				targets      []sqlc.ExecutionTarget
+			)
+			err = store.Batch(ctx, tx, q,
+				func(bq *sqlc.Queries) error {
+					var berr error
+					pol, berr = loadSecurityPolicy(ctx, bq, sc.TenantID)
+					return berr
+				},
+				func(bq *sqlc.Queries) error {
+					var berr error
+					inAnyProject, berr = bq.UserInAnyProject(ctx, sqlc.UserInAnyProjectParams{
+						TenantID: sc.TenantID, UserID: p.UserID,
+					})
+					return berr
+				},
+				func(bq *sqlc.Queries) error {
+					var berr error
+					targets, berr = bq.ListVisibleTargets(ctx, sqlc.ListVisibleTargetsParams{
+						TenantID: sc.TenantID, TargetID: text(targetID), UserID: text(p.UserID),
+					})
+					return berr
+				},
+			)
+			if err == nil {
+				if (pol.TargetsRequireProjectMembership && !inAnyProject) || len(targets) == 0 {
+					err = pgx.ErrNoRows
+				} else {
+					t = targets[0]
+				}
 			}
 		}
 		if err != nil {
 			return notFoundOr(err, "target")
 		}
-		if out, err = s.view(ctx, q, t); err != nil {
-			return err
-		}
-		own, err := ownProjectFilter(ctx, q, sc.TenantID, p)
-		if err != nil {
-			return err
-		}
-		own(out)
-		return nil
+		out, err = s.viewTx(ctx, q, tx, t, opts)
+		return err
 	})
 	if err != nil {
 		return nil, fmt.Errorf("get target %s: %w", targetID, err)
@@ -1276,11 +1596,107 @@ func (s *TargetService) installCommand(targetType, token string) string {
 }
 
 func (s *TargetService) ListNodes(ctx context.Context, targetID string) ([]NodeInfo, error) {
-	v, err := s.Get(ctx, targetID)
+	sc, p, err := tenantAuth(ctx, authz.TenantRead)
 	if err != nil {
 		return nil, err
 	}
-	return v.Nodes, nil
+	sc.ReadOnly = true
+	if authz.CanTenant(p, authz.TargetListAll) == nil {
+		var (
+			ownFound  bool
+			poolFound bool
+			nodes     []sqlc.TargetNode
+		)
+		steps := make([]func(*sqlc.Queries) error, 0, 3)
+		steps = append(steps,
+			func(q *sqlc.Queries) error {
+				_, qerr := q.GetTarget(ctx, sqlc.GetTargetParams{TenantID: sc.TenantID, ID: targetID})
+				if errors.Is(qerr, pgx.ErrNoRows) {
+					return nil
+				}
+				if qerr != nil {
+					return qerr
+				}
+				ownFound = true
+				return nil
+			},
+			func(q *sqlc.Queries) error {
+				var qerr error
+				nodes, qerr = q.ListTargetNodes(ctx, sqlc.ListTargetNodesParams{TenantID: sc.TenantID, TargetID: targetID})
+				return qerr
+			},
+		)
+		if sc.TenantID != ids.PoolTenant {
+			steps = append(steps, func(q *sqlc.Queries) error {
+				pool, qerr := q.ListGrantedPoolTargets(ctx, sc.TenantID)
+				if qerr != nil {
+					return qerr
+				}
+				for _, pt := range pool {
+					if pt.ID == targetID {
+						poolFound = true
+						break
+					}
+				}
+				return nil
+			})
+		}
+		if err := withScopeReadBatch(ctx, s.store, sc, steps...); err != nil {
+			return nil, fmt.Errorf("list target %s nodes: %w", targetID, err)
+		}
+		if ownFound {
+			return s.nodeInfos(nodes), nil
+		}
+		if poolFound {
+			return []NodeInfo{}, nil
+		}
+		return nil, fmt.Errorf("list target %s nodes: %w", targetID, errs.NotFound("target"))
+	}
+
+	var (
+		pol          domain.SecurityPolicy
+		inAnyProject bool
+		targets      []sqlc.ExecutionTarget
+	)
+	if err := withScopeReadBatch(ctx, s.store, sc,
+		func(q *sqlc.Queries) error {
+			var qerr error
+			pol, qerr = loadSecurityPolicy(ctx, q, sc.TenantID)
+			return qerr
+		},
+		func(q *sqlc.Queries) error {
+			var qerr error
+			inAnyProject, qerr = q.UserInAnyProject(ctx, sqlc.UserInAnyProjectParams{
+				TenantID: sc.TenantID, UserID: p.UserID,
+			})
+			return qerr
+		},
+		func(q *sqlc.Queries) error {
+			var qerr error
+			targets, qerr = q.ListVisibleTargets(ctx, sqlc.ListVisibleTargetsParams{
+				TenantID: sc.TenantID, TargetID: text(targetID), UserID: text(p.UserID),
+			})
+			return qerr
+		},
+	); err != nil {
+		return nil, fmt.Errorf("list target %s nodes: %w", targetID, err)
+	}
+	if (pol.TargetsRequireProjectMembership && !inAnyProject) || len(targets) == 0 {
+		return nil, fmt.Errorf("list target %s nodes: %w", targetID, errs.NotFound("target"))
+	}
+	t := targets[0]
+	if t.TenantID == ids.PoolTenant && sc.TenantID != ids.PoolTenant {
+		return []NodeInfo{}, nil
+	}
+	var nodes []sqlc.TargetNode
+	if err := withScopeReadBatch(ctx, s.store, sc, func(q *sqlc.Queries) error {
+		var qerr error
+		nodes, qerr = q.ListTargetNodes(ctx, sqlc.ListTargetNodesParams{TenantID: t.TenantID, TargetID: t.ID})
+		return qerr
+	}); err != nil {
+		return nil, fmt.Errorf("list target %s nodes: %w", targetID, err)
+	}
+	return s.nodeInfos(nodes), nil
 }
 
 func (s *TargetService) SetNodeScheduling(ctx context.Context, targetID, nodeID, op string) (*NodeInfo, error) {
