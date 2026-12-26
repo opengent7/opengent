@@ -92,27 +92,7 @@ func NewHandler(o Options) (http.Handler, error) {
 	}
 	platform.Handle("/", readOnly(static))
 
-	var h http.Handler = http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		if o.ModelKeyHost != "" && o.ModelKeys != nil && sameHost(r.Host, o.ModelKeyHost) {
-			o.ModelKeys.ServeHTTP(w, r)
-			return
-		}
-		if o.PreviewDomain != "" && isEnvHost(r.Host, o.PreviewDomain) {
-			if o.Previews == nil {
-				http.NotFound(w, r)
-				return
-			}
-			o.Previews.ServeHTTP(w, r)
-			return
-		}
-		if o.EnvDomain != "" && isEnvHost(r.Host, o.EnvDomain) {
-			if o.Instances == nil {
-				http.NotFound(w, r)
-				return
-			}
-			o.Instances.ServeHTTP(w, r)
-			return
-		}
+	platformHandler := accessLogWithDemote(o.Logger, o.TrustedProxies, true, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		securityHeaders(w.Header())
 		if strings.HasPrefix(r.URL.Path, "/downloads/") && path.Clean(r.URL.Path) != r.URL.Path {
 			http.NotFound(w, r)
@@ -123,8 +103,32 @@ func NewHandler(o Options) (http.Handler, error) {
 			return
 		}
 		platform.ServeHTTP(w, r)
-	})
-	return accessLog(o.Logger, o.TrustedProxies, h), nil
+	}))
+	nonPlatform := func(next http.Handler) http.Handler {
+		if next == nil {
+			next = http.NotFoundHandler()
+		}
+		return accessLogWithDemote(o.Logger, o.TrustedProxies, false, next)
+	}
+	modelKeys := nonPlatform(o.ModelKeys)
+	previews := nonPlatform(o.Previews)
+	instances := nonPlatform(o.Instances)
+
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if o.ModelKeyHost != "" && o.ModelKeys != nil && sameHost(r.Host, o.ModelKeyHost) {
+			modelKeys.ServeHTTP(w, r)
+			return
+		}
+		if o.PreviewDomain != "" && isEnvHost(r.Host, o.PreviewDomain) {
+			previews.ServeHTTP(w, r)
+			return
+		}
+		if o.EnvDomain != "" && isEnvHost(r.Host, o.EnvDomain) {
+			instances.ServeHTTP(w, r)
+			return
+		}
+		platformHandler.ServeHTTP(w, r)
+	}), nil
 }
 
 func hasUnsafeAPIPath(cleanPath, rawPath string) bool {
@@ -495,7 +499,47 @@ func (s *statusRecorder) Hijack() (net.Conn, *bufio.ReadWriter, error) {
 	return conn, rw, nil
 }
 
+func isHealthProbePath(p string) bool {
+	return p == "/healthz" || p == "/api/v1/healthz" || p == "/api/v1/livez"
+}
+
+func hasDotDotSegment(p string) bool {
+	for seg := range strings.SplitSeq(p, "/") {
+		if seg == ".." {
+			return true
+		}
+	}
+	return false
+}
+
+func isStaticAssetPath(p string) bool {
+	return (strings.HasPrefix(p, "/assets/") || strings.HasPrefix(p, "/admin/assets/")) &&
+		!hasDotDotSegment(p)
+}
+
+func accessLogLevel(allowDemote bool, method, p string, status int) slog.Level {
+	if status >= http.StatusInternalServerError {
+		return slog.LevelWarn
+	}
+	if status >= http.StatusBadRequest {
+		return slog.LevelInfo
+	}
+	if allowDemote && (method == http.MethodGet || method == http.MethodHead) {
+		if isHealthProbePath(p) && status >= http.StatusOK && status < http.StatusMultipleChoices {
+			return slog.LevelDebug
+		}
+		if isStaticAssetPath(p) && status >= http.StatusOK && status < http.StatusBadRequest {
+			return slog.LevelDebug
+		}
+	}
+	return slog.LevelInfo
+}
+
 func accessLog(logger *slog.Logger, trusted []*net.IPNet, next http.Handler) http.Handler {
+	return accessLogWithDemote(logger, trusted, true, next)
+}
+
+func accessLogWithDemote(logger *slog.Logger, trusted []*net.IPNet, allowDemote bool, next http.Handler) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		start := time.Now()
 		rec := &statusRecorder{ResponseWriter: w}
@@ -503,9 +547,20 @@ func accessLog(logger *slog.Logger, trusted []*net.IPNet, next http.Handler) htt
 		if rec.status == 0 {
 			rec.status = http.StatusOK
 		}
-		logger.InfoContext(r.Context(), "access",
-			"host", r.Host, "method", r.Method, "path", r.URL.Path, "status", rec.status,
-			"bytes", rec.bytes, "duration_ms", time.Since(start).Milliseconds(),
-			"remote", r.RemoteAddr, "client_ip", clientIP(r, trusted))
+		ctx := r.Context()
+		level := accessLogLevel(allowDemote, r.Method, r.URL.Path, rec.status)
+		if logger == nil || !logger.Enabled(ctx, level) {
+			return
+		}
+		logger.LogAttrs(ctx, level, "access",
+			slog.String("host", r.Host),
+			slog.String("method", r.Method),
+			slog.String("path", r.URL.Path),
+			slog.Int("status", rec.status),
+			slog.Int64("bytes", rec.bytes),
+			slog.Int64("duration_ms", time.Since(start).Milliseconds()),
+			slog.String("remote", r.RemoteAddr),
+			slog.String("client_ip", clientIP(r, trusted)),
+		)
 	})
 }

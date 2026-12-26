@@ -1,5 +1,18 @@
 -- name: ListModelGatewayProviders :many
-SELECT * FROM model_gateway_providers
+SELECT id, plugin_key, plugin_version, provider_kind, name, conversion,
+       upstream_provider, upstream_base_url, upstream_config,
+       base_api, chat_base_url, responses_base_url, anthropic_base_url, gemini_base_url,
+       models_url, auth_header, fetch_models, backend_version,
+       inference_base_url, inference_secret_id, management_base_url, management_secret_id,
+       external_scope_ref, status, allowed_project_ids,
+       model_sync, auto_disable_missing, disable_on_empty_list, notify_email,
+       last_synced_at, last_sync_result, effort_rounding,
+       price_rate, count_free, use_first, no_stand_in,
+       management_scope, management_identity, management_result, management_checked_at,
+       dedicated_attested_by, dedicated_attested_at,
+       reconcile_quota_per_unit, reconcile_scope, rotation_delete_original_key, single_upstream_account,
+       created_at, updated_at
+FROM model_gateway_providers
 WHERE tenant_id = sqlc.arg('tenant_id')
   AND (sqlc.narg('after_created_at')::timestamptz IS NULL
        OR (created_at, id) > (sqlc.narg('after_created_at')::timestamptz, sqlc.narg('after_id')::text))

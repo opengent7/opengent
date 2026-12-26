@@ -1625,7 +1625,13 @@ func (q *Queries) ListAutoRebuildImages(ctx context.Context) ([]CustomImage, err
 }
 
 const listCustomImageBuildsPage = `-- name: ListCustomImageBuildsPage :many
-SELECT id, tenant_id, project_id, custom_image_id, revision, runtime_version_id, base_image_ref, platform, trigger, status, error_code, error, image_ref, layers, added_bytes, scan_status, scan_summary, scan_db_version, scan_waiver, verification_status, verification_id, stripped_files, builder_target_id, builder_node_id, log_bytes, log_truncated, started_at, finished_at, created_by, created_at, updated_at, unreferenced_since, deadline_at, cancel_requested_at, last_report_at, build_seconds, image_repository, scan_findings, scanned_at, source_build_id, image_tag, failure_notified_at, verification_exempt FROM custom_image_builds
+SELECT id, project_id, custom_image_id, revision, runtime_version_id, base_image_ref, platform, trigger,
+       status, error_code, error, image_ref, image_tag, added_bytes,
+       scan_status, scan_summary, scan_db_version, scan_waiver, scanned_at,
+       verification_status, verification_id, source_build_id, stripped_files,
+       log_bytes, log_truncated, build_seconds, started_at, finished_at,
+       created_by, created_at, updated_at
+FROM custom_image_builds
 WHERE tenant_id = $1 AND custom_image_id = $2
   AND ($3::timestamptz IS NULL
        OR (created_at, id) < ($3::timestamptz, $4::text))
@@ -1641,7 +1647,41 @@ type ListCustomImageBuildsPageParams struct {
 	PageLimit       int32
 }
 
-func (q *Queries) ListCustomImageBuildsPage(ctx context.Context, arg ListCustomImageBuildsPageParams) ([]CustomImageBuild, error) {
+type ListCustomImageBuildsPageRow struct {
+	ID                 string
+	ProjectID          pgtype.Text
+	CustomImageID      string
+	Revision           int32
+	RuntimeVersionID   string
+	BaseImageRef       string
+	Platform           string
+	Trigger            string
+	Status             string
+	ErrorCode          string
+	Error              string
+	ImageRef           string
+	ImageTag           string
+	AddedBytes         int64
+	ScanStatus         string
+	ScanSummary        []byte
+	ScanDbVersion      string
+	ScanWaiver         []byte
+	ScannedAt          pgtype.Timestamptz
+	VerificationStatus string
+	VerificationID     pgtype.Text
+	SourceBuildID      pgtype.Text
+	StrippedFiles      []byte
+	LogBytes           int64
+	LogTruncated       bool
+	BuildSeconds       int32
+	StartedAt          pgtype.Timestamptz
+	FinishedAt         pgtype.Timestamptz
+	CreatedBy          pgtype.Text
+	CreatedAt          pgtype.Timestamptz
+	UpdatedAt          pgtype.Timestamptz
+}
+
+func (q *Queries) ListCustomImageBuildsPage(ctx context.Context, arg ListCustomImageBuildsPageParams) ([]ListCustomImageBuildsPageRow, error) {
 	rows, err := q.db.Query(ctx, listCustomImageBuildsPage,
 		arg.TenantID,
 		arg.CustomImageID,
@@ -1653,12 +1693,11 @@ func (q *Queries) ListCustomImageBuildsPage(ctx context.Context, arg ListCustomI
 		return nil, err
 	}
 	defer rows.Close()
-	items := []CustomImageBuild{}
+	items := []ListCustomImageBuildsPageRow{}
 	for rows.Next() {
-		var i CustomImageBuild
+		var i ListCustomImageBuildsPageRow
 		if err := rows.Scan(
 			&i.ID,
-			&i.TenantID,
 			&i.ProjectID,
 			&i.CustomImageID,
 			&i.Revision,
@@ -1670,36 +1709,25 @@ func (q *Queries) ListCustomImageBuildsPage(ctx context.Context, arg ListCustomI
 			&i.ErrorCode,
 			&i.Error,
 			&i.ImageRef,
-			&i.Layers,
+			&i.ImageTag,
 			&i.AddedBytes,
 			&i.ScanStatus,
 			&i.ScanSummary,
 			&i.ScanDbVersion,
 			&i.ScanWaiver,
+			&i.ScannedAt,
 			&i.VerificationStatus,
 			&i.VerificationID,
+			&i.SourceBuildID,
 			&i.StrippedFiles,
-			&i.BuilderTargetID,
-			&i.BuilderNodeID,
 			&i.LogBytes,
 			&i.LogTruncated,
+			&i.BuildSeconds,
 			&i.StartedAt,
 			&i.FinishedAt,
 			&i.CreatedBy,
 			&i.CreatedAt,
 			&i.UpdatedAt,
-			&i.UnreferencedSince,
-			&i.DeadlineAt,
-			&i.CancelRequestedAt,
-			&i.LastReportAt,
-			&i.BuildSeconds,
-			&i.ImageRepository,
-			&i.ScanFindings,
-			&i.ScannedAt,
-			&i.SourceBuildID,
-			&i.ImageTag,
-			&i.FailureNotifiedAt,
-			&i.VerificationExempt,
 		); err != nil {
 			return nil, err
 		}

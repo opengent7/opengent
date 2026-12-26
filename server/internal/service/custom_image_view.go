@@ -95,6 +95,20 @@ type CustomImageBuildView struct {
 	Waiver   *CustomImageScanWaiver
 }
 
+func customImageBuildFromPageRow(r sqlc.ListCustomImageBuildsPageRow) sqlc.CustomImageBuild {
+	return sqlc.CustomImageBuild{
+		ID: r.ID, ProjectID: r.ProjectID, CustomImageID: r.CustomImageID, Revision: r.Revision,
+		RuntimeVersionID: r.RuntimeVersionID, BaseImageRef: r.BaseImageRef, Platform: r.Platform, Trigger: r.Trigger,
+		Status: r.Status, ErrorCode: r.ErrorCode, Error: r.Error, ImageRef: r.ImageRef, ImageTag: r.ImageTag,
+		AddedBytes: r.AddedBytes, ScanStatus: r.ScanStatus, ScanSummary: r.ScanSummary, ScanDbVersion: r.ScanDbVersion,
+		ScanWaiver: r.ScanWaiver, ScannedAt: r.ScannedAt, VerificationStatus: r.VerificationStatus,
+		VerificationID: r.VerificationID, SourceBuildID: r.SourceBuildID, StrippedFiles: r.StrippedFiles,
+		LogBytes: r.LogBytes, LogTruncated: r.LogTruncated, BuildSeconds: r.BuildSeconds,
+		StartedAt: r.StartedAt, FinishedAt: r.FinishedAt, CreatedBy: r.CreatedBy,
+		CreatedAt: r.CreatedAt, UpdatedAt: r.UpdatedAt,
+	}
+}
+
 func newCustomImageBuildView(b sqlc.CustomImageBuild) CustomImageBuildView {
 	return CustomImageBuildView{
 		ID: b.ID, CustomImageID: b.CustomImageID, ProjectID: b.ProjectID.String, Revision: b.Revision,
