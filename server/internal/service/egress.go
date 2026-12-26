@@ -419,9 +419,10 @@ func egressInstanceStates() []string {
 }
 
 const (
-	nodeHeartbeatGrace    = 2 * time.Minute
-	egressSyncConcurrency = 32
-	egressSendTimeout     = 10 * time.Second
+	nodeHeartbeatGrace          = 2 * time.Minute
+	egressSyncConcurrency       = 32
+	egressSendTimeout           = 10 * time.Second
+	egressNodeInstanceBatchSize = 256
 )
 
 type egressPlatformSnapshot struct {
@@ -737,29 +738,43 @@ func (s *EgressService) SyncEgress(ctx context.Context, now time.Time) error {
 	}
 
 	var (
-		nodes      []sqlc.ListEgressNodesRow
-		nodesErr   error
-		tunnelRows []sqlc.ListTunnelEgressInstancesRow
-		tunnelErr  error
+		nodes        []sqlc.ListEgressNodesRow
+		nodesLoaded  bool
+		nodesErr     error
+		tunnelRows   []sqlc.ListTunnelEgressInstancesRow
+		tunnelLoaded bool
+		tunnelErr    error
 	)
-	var listGroup errgroup.Group
-	listGroup.Go(func() error {
-		nodesErr = s.store.WithScope(ctx, store.Scope{Platform: true}, func(q *sqlc.Queries) error {
-			var err error
-			nodes, err = q.ListEgressNodes(ctx, ts(now.Add(-nodeHeartbeatGrace)))
-			return err
-		})
-		return nil
-	})
-	listGroup.Go(func() error {
-		tunnelErr = s.store.WithScope(ctx, store.Scope{Platform: true}, func(q *sqlc.Queries) error {
-			var err error
-			tunnelRows, err = q.ListTunnelEgressInstances(ctx, egressInstanceStates())
-			return err
-		})
-		return nil
-	})
-	_ = listGroup.Wait()
+	cutoff := ts(now.Add(-nodeHeartbeatGrace))
+	states := egressInstanceStates()
+	listErr := withScopeReadBatch(ctx, s.store, store.Scope{Platform: true, ReadOnly: true},
+		func(q *sqlc.Queries) error {
+			rows, err := q.ListEgressNodes(ctx, cutoff)
+			if err != nil {
+				return err
+			}
+			nodes = rows
+			nodesLoaded = true
+			return nil
+		},
+		func(q *sqlc.Queries) error {
+			rows, err := q.ListTunnelEgressInstances(ctx, states)
+			if err != nil {
+				return err
+			}
+			tunnelRows = rows
+			tunnelLoaded = true
+			return nil
+		},
+	)
+	if listErr != nil {
+		if nodesLoaded && !tunnelLoaded {
+			tunnelErr = listErr
+		} else {
+			nodesErr = listErr
+			tunnelErr = listErr
+		}
+	}
 
 	if nodesErr != nil {
 		addErr(fmt.Errorf("list egress nodes: %w", nodesErr))
@@ -773,20 +788,49 @@ func (s *EgressService) SyncEgress(ctx context.Context, now time.Time) error {
 	if nodesErr == nil && len(nodes) > 0 {
 		var fetchGroup errgroup.Group
 		fetchGroup.SetLimit(egressSyncConcurrency)
-		for i, n := range nodes {
+		for start := 0; start < len(nodes); start += egressNodeInstanceBatchSize {
+			end := min(start+egressNodeInstanceBatchSize, len(nodes))
 			if ctx.Err() != nil {
-				nodeInstErrs[i] = ctx.Err()
+				for i := start; i < end; i++ {
+					nodeInstErrs[i] = ctx.Err()
+				}
 				continue
 			}
+			chunkNodes := nodes[start:end]
+			nodeIDs := make([]string, len(chunkNodes))
+			indexByNodeID := make(map[string]int, len(chunkNodes))
+			for j, n := range chunkNodes {
+				nodeIDs[j] = n.ID
+				indexByNodeID[n.ID] = start + j
+			}
 			fetchGroup.Go(func() error {
-				err := s.store.WithScope(ctx, store.Scope{Platform: true}, func(q *sqlc.Queries) error {
-					var qerr error
-					nodeInsts[i], qerr = q.ListNodeEgressInstances(ctx, sqlc.ListNodeEgressInstancesParams{
-						NodeID: text(n.ID), States: egressInstanceStates(),
+				var rows []sqlc.ListNodesEgressInstancesRow
+				err := withScopeReadBatch(ctx, s.store, store.Scope{Platform: true, ReadOnly: true}, func(q *sqlc.Queries) error {
+					fetched, qerr := q.ListNodesEgressInstances(ctx, sqlc.ListNodesEgressInstancesParams{
+						NodeIds: nodeIDs,
+						States:  states,
 					})
-					return qerr
+					if qerr != nil {
+						return qerr
+					}
+					rows = fetched
+					return nil
 				})
-				nodeInstErrs[i] = err
+				if err != nil {
+					for i := start; i < end; i++ {
+						nodeInstErrs[i] = err
+					}
+					return nil
+				}
+				for _, r := range rows {
+					if idx, ok := indexByNodeID[r.NodeID]; ok {
+						nodeInsts[idx] = append(nodeInsts[idx], sqlc.ListNodeEgressInstancesRow{
+							ID:        r.ID,
+							TenantID:  r.TenantID,
+							ProjectID: r.ProjectID,
+						})
+					}
+				}
 				return nil
 			})
 		}

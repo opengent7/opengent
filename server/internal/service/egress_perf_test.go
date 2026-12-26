@@ -7,6 +7,7 @@ import (
 	"log/slog"
 	"runtime"
 	"slices"
+	"sort"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -62,11 +63,17 @@ type fleetEgressDB struct {
 	rulesByTenant map[string][]sqlc.EgressRule
 	dbLatency     time.Duration
 
-	sqlReads  atomic.Int64
-	sqlWrites atomic.Int64
+	listNodesErr  error
+	listTunnelErr error
+	nodeBatchErr  func(nodeIDs []string) error
 
-	mu     sync.Mutex
-	hashes map[string]string
+	sqlReads       atomic.Int64
+	sqlWrites      atomic.Int64
+	listQueryReads atomic.Int64
+
+	mu             sync.Mutex
+	hashes         map[string]string
+	nodeBatchSizes []int
 }
 
 func (db *fleetEgressDB) sleepDB(ctx context.Context) error {
@@ -107,12 +114,42 @@ func (db *fleetEgressDB) Query(ctx context.Context, query string, args ...any) (
 	db.sqlReads.Add(1)
 	switch {
 	case strings.Contains(query, "ListEgressNodes"):
+		db.listQueryReads.Add(1)
+		if db.listNodesErr != nil {
+			return nil, db.listNodesErr
+		}
 		rows := make([][]string, 0, len(db.nodes))
 		for _, n := range db.nodes {
 			rows = append(rows, []string{n.ID, n.TenantID, n.EgressPolicyHash})
 		}
 		return &stringTupleRows{rows: rows, idx: -1}, nil
+	case strings.Contains(query, "ListNodesEgressInstances"):
+		db.listQueryReads.Add(1)
+		nodeIDs := args[0].([]string)
+		states := args[1].([]string)
+		db.mu.Lock()
+		db.nodeBatchSizes = append(db.nodeBatchSizes, len(nodeIDs))
+		db.mu.Unlock()
+		if db.nodeBatchErr != nil {
+			if err := db.nodeBatchErr(nodeIDs); err != nil {
+				return nil, err
+			}
+		}
+		var rows [][]string
+		for _, inst := range db.instances {
+			if inst.nodeID != "" && slices.Contains(nodeIDs, inst.nodeID) && slices.Contains(states, inst.state) {
+				rows = append(rows, []string{inst.nodeID, inst.id, inst.tenantID, inst.projectID})
+			}
+		}
+		sort.Slice(rows, func(i, j int) bool {
+			if rows[i][0] != rows[j][0] {
+				return rows[i][0] < rows[j][0]
+			}
+			return rows[i][1] < rows[j][1]
+		})
+		return &stringTupleRows{rows: rows, idx: -1}, nil
 	case strings.Contains(query, "ListNodeEgressInstances"):
+		db.listQueryReads.Add(1)
 		nodeID := args[0].(pgtype.Text).String
 		states := args[1].([]string)
 		var rows [][]string
@@ -123,6 +160,10 @@ func (db *fleetEgressDB) Query(ctx context.Context, query string, args ...any) (
 		}
 		return &stringTupleRows{rows: rows, idx: -1}, nil
 	case strings.Contains(query, "ListTunnelEgressInstances"):
+		db.listQueryReads.Add(1)
+		if db.listTunnelErr != nil {
+			return nil, db.listTunnelErr
+		}
 		states := args[0].([]string)
 		var rows [][]string
 		for _, inst := range db.instances {
@@ -171,7 +212,8 @@ func (db *fleetEgressDB) QueryRow(ctx context.Context, query string, _ ...any) p
 }
 
 type fleetEgressStore struct {
-	db *fleetEgressDB
+	db         *fleetEgressDB
+	scopeCalls atomic.Int64
 }
 
 func (s *fleetEgressStore) WithTx(_ context.Context, fn func(q *sqlc.Queries) error) error {
@@ -179,6 +221,7 @@ func (s *fleetEgressStore) WithTx(_ context.Context, fn func(q *sqlc.Queries) er
 }
 
 func (s *fleetEgressStore) WithScope(_ context.Context, _ store.Scope, fn func(q *sqlc.Queries) error) error {
+	s.scopeCalls.Add(1)
 	return fn(sqlc.New(s.db))
 }
 
@@ -519,6 +562,671 @@ func BenchmarkSyncEgressFleet(b *testing.B) {
 				b.Fatal(err)
 			}
 		}
+		b.ReportMetric(float64(db.sqlReads.Load()), "sql-reads/op")
+	})
+}
+
+var errFakeBatchQueued = errors.New("fake: sqlc query queued into read batch")
+
+type fakeBatchCaptureDB struct {
+	queued int
+}
+
+func (c *fakeBatchCaptureDB) Exec(_ context.Context, _ string, _ ...any) (pgconn.CommandTag, error) {
+	c.queued++
+	return pgconn.CommandTag{}, errFakeBatchQueued
+}
+
+func (c *fakeBatchCaptureDB) Query(_ context.Context, _ string, _ ...any) (pgx.Rows, error) {
+	c.queued++
+	return nil, errFakeBatchQueued
+}
+
+func (c *fakeBatchCaptureDB) QueryRow(_ context.Context, _ string, _ ...any) pgx.Row {
+	c.queued++
+	return errRow{err: errFakeBatchQueued}
+}
+
+type captureReplayEgressStore struct {
+	db             *fleetEgressDB
+	commitErr      error
+	txCount        atomic.Int64
+	batchTxCount   atomic.Int64
+	withScopeCount atomic.Int64
+}
+
+func (s *captureReplayEgressStore) WithTx(_ context.Context, fn func(q *sqlc.Queries) error) error {
+	s.txCount.Add(1)
+	return fn(sqlc.New(s.db))
+}
+
+func (s *captureReplayEgressStore) WithScope(_ context.Context, _ store.Scope, fn func(q *sqlc.Queries) error) error {
+	s.txCount.Add(1)
+	s.withScopeCount.Add(1)
+	return fn(sqlc.New(s.db))
+}
+
+func (s *captureReplayEgressStore) WithScopeTx(_ context.Context, _ store.Scope, fn func(q *sqlc.Queries, tx pgx.Tx) error) error {
+	s.txCount.Add(1)
+	return fn(sqlc.New(s.db), nil)
+}
+
+func (s *captureReplayEgressStore) Queries() *sqlc.Queries { return sqlc.New(s.db) }
+
+func (s *captureReplayEgressStore) WithScopeReadBatch(_ context.Context, scope store.Scope, steps ...func(q *sqlc.Queries) error) error {
+	if !scope.ReadOnly {
+		return errors.New("expected ReadOnly scope for WithScopeReadBatch")
+	}
+	if len(steps) == 0 {
+		return nil
+	}
+	s.txCount.Add(1)
+	s.batchTxCount.Add(1)
+	capDB := &fakeBatchCaptureDB{}
+	capQ := sqlc.New(capDB)
+	for i, step := range steps {
+		if step == nil {
+			return fmt.Errorf("step %d is nil", i)
+		}
+		before := capDB.queued
+		if err := step(capQ); err != nil && !errors.Is(err, errFakeBatchQueued) {
+			return err
+		}
+		if capDB.queued-before > 1 {
+			return fmt.Errorf("step %d queued %d queries (max 1)", i, capDB.queued-before)
+		}
+	}
+	repQ := sqlc.New(s.db)
+	for _, step := range steps {
+		if err := step(repQ); err != nil {
+			return err
+		}
+	}
+	if s.commitErr != nil {
+		return s.commitErr
+	}
+	return nil
+}
+
+func TestSyncEgressBatchNodeInstances100NodesTXReduction(t *testing.T) {
+	now := time.Date(2026, 12, 26, 12, 0, 0, 0, time.UTC)
+
+	t.Run("100 online idle nodes with up-to-date hashes drops 102 TXs to 2 TXs", func(t *testing.T) {
+		tmpSvc := NewEgressService(nil, nil, nil, nil, nil, nil, slog.New(slog.DiscardHandler))
+		emptyBatchMsg, err := newEgressSweepCache(tmpSvc, now).buildNodePolicy(nil, true)
+		if err != nil {
+			t.Fatalf("buildNodePolicy(empty): %v", err)
+		}
+		emptyLegacyMsg, err := tmpSvc.nodePolicy(t.Context(), nil, now, true)
+		if err != nil {
+			t.Fatalf("nodePolicy(empty): %v", err)
+		}
+
+		makeIdle100 := func(hash string) *fleetEgressDB {
+			db := &fleetEgressDB{rulesByTenant: map[string][]sqlc.EgressRule{}}
+			for n := range 100 {
+				db.nodes = append(db.nodes, sqlc.ListEgressNodesRow{
+					ID:               fmt.Sprintf("nod_%03d", n),
+					TenantID:         ids.PoolTenant,
+					EgressPolicyHash: hash,
+				})
+			}
+			return db
+		}
+
+		beforeDB := makeIdle100(emptyLegacyMsg.GetVersion())
+		beforeStore := &fleetEgressStore{db: beforeDB}
+		beforeSvc := NewEgressService(beforeStore, nil, nil, nil, &fleetEgressSender{}, nil, slog.New(slog.DiscardHandler))
+		if err := baselineSyncEgressSerial(t.Context(), beforeSvc, now); err != nil {
+			t.Fatalf("baselineSyncEgressSerial: %v", err)
+		}
+		if got := beforeStore.scopeCalls.Load(); got != 102 {
+			t.Fatalf("before TX count = %d, want 102", got)
+		}
+		if got := beforeDB.sqlReads.Load(); got != 102 {
+			t.Fatalf("before SQL read count = %d, want 102", got)
+		}
+
+		afterDB := makeIdle100(emptyBatchMsg.GetVersion())
+		afterStore := &captureReplayEgressStore{db: afterDB}
+		afterSvc := NewEgressService(afterStore, nil, nil, nil, &fleetEgressSender{}, nil, slog.New(slog.DiscardHandler))
+		if err := afterSvc.SyncEgress(t.Context(), now); err != nil {
+			t.Fatalf("SyncEgress(batch): %v", err)
+		}
+		if got := afterStore.txCount.Load(); got != 2 {
+			t.Fatalf("after TX count (WithScopeReadBatch) = %d, want 2", got)
+		}
+		if got := afterStore.batchTxCount.Load(); got != 2 {
+			t.Fatalf("after batch TX count = %d, want 2", got)
+		}
+		if got := afterDB.sqlReads.Load(); got != 3 {
+			t.Fatalf("after SQL read count = %d, want 3", got)
+		}
+		if !slices.Equal(afterDB.nodeBatchSizes, []int{100}) {
+			t.Fatalf("nodeBatchSizes = %v, want [100]", afterDB.nodeBatchSizes)
+		}
+
+		fallbackDB := makeIdle100(emptyBatchMsg.GetVersion())
+		fallbackStore := &fleetEgressStore{db: fallbackDB}
+		fallbackSvc := NewEgressService(fallbackStore, nil, nil, nil, &fleetEgressSender{}, nil, slog.New(slog.DiscardHandler))
+		if err := fallbackSvc.SyncEgress(t.Context(), now); err != nil {
+			t.Fatalf("SyncEgress(fallback): %v", err)
+		}
+		if got := fallbackStore.scopeCalls.Load(); got != 2 {
+			t.Fatalf("after TX count (WithScope fallback) = %d, want 2", got)
+		}
+		if got := fallbackDB.sqlReads.Load(); got != 3 {
+			t.Fatalf("after SQL read count (fallback) = %d, want 3", got)
+		}
+	})
+
+	t.Run("100 online mixed nodes match baseline digests byte-for-byte with 2 listing TXs / 3 queries", func(t *testing.T) {
+		makeMixed100 := func() *fleetEgressDB {
+			db := &fleetEgressDB{rulesByTenant: map[string][]sqlc.EgressRule{}}
+			for tIdx := range 5 {
+				tid := fmt.Sprintf("tnt_%02d", tIdx)
+				pid := fmt.Sprintf("prj_%02d", tIdx)
+				db.rulesByTenant[tid] = []sqlc.EgressRule{
+					{
+						ID:       fmt.Sprintf("egr_%02d_pub", tIdx),
+						TenantID: tid,
+						Domain:   fmt.Sprintf("api.t%02d.example", tIdx),
+						Ports:    []int32{443},
+						Action:   "allow",
+					},
+					{
+						ID:        fmt.Sprintf("egr_%02d_priv", tIdx),
+						TenantID:  tid,
+						ProjectID: pgtype.Text{String: pid, Valid: true},
+						Cidr:      fmt.Sprintf("10.%d.0.0/16", tIdx+1),
+						Ports:     []int32{5432},
+						Action:    "allow",
+					},
+				}
+			}
+			for n := range 100 {
+				nid := fmt.Sprintf("nod_%03d", n)
+				tenantID := ids.PoolTenant
+				if n%10 == 1 {
+					tenantID = fmt.Sprintf("tnt_%02d", (n/10)%5)
+				}
+				db.nodes = append(db.nodes, sqlc.ListEgressNodesRow{ID: nid, TenantID: tenantID})
+				if n%5 == 0 {
+					continue
+				}
+				if tenantID == ids.PoolTenant {
+					tA := n % 5
+					tB := (n + 1) % 5
+					db.instances = append(db.instances,
+						fakeEgressInstance{
+							id: fmt.Sprintf("ins_n%03d_a", n), tenantID: fmt.Sprintf("tnt_%02d", tA),
+							projectID: fmt.Sprintf("prj_%02d", tA), nodeID: nid, state: string(domain.StateRunning),
+						},
+						fakeEgressInstance{
+							id: fmt.Sprintf("ins_n%03d_b", n), tenantID: fmt.Sprintf("tnt_%02d", tB),
+							projectID: fmt.Sprintf("prj_%02d", tB), nodeID: nid, state: string(domain.StateReclaiming),
+						},
+					)
+				} else {
+					tIdx := (n / 10) % 5
+					db.instances = append(db.instances, fakeEgressInstance{
+						id: fmt.Sprintf("ins_n%03d_ded", n), tenantID: tenantID,
+						projectID: fmt.Sprintf("prj_%02d", tIdx), nodeID: nid, state: string(domain.StateRunning),
+					})
+				}
+			}
+			for i := range 20 {
+				tIdx := i % 5
+				db.instances = append(db.instances, fakeEgressInstance{
+					id: fmt.Sprintf("ins_tun_%02d", i), tenantID: fmt.Sprintf("tnt_%02d", tIdx),
+					projectID: fmt.Sprintf("prj_%02d", tIdx), nodeID: "", state: string(domain.StateRunning),
+				})
+			}
+			return db
+		}
+
+		baseDB := makeMixed100()
+		baseSender := &fleetEgressSender{}
+		baseSvc := NewEgressService(&fleetEgressStore{db: baseDB}, nil, nil, nil, baseSender, nil, slog.New(slog.DiscardHandler))
+		if err := baselineSyncEgressSerial(t.Context(), baseSvc, now); err != nil {
+			t.Fatalf("baselineSyncEgressSerial: %v", err)
+		}
+		if got := baseDB.listQueryReads.Load(); got != 102 {
+			t.Fatalf("baseline listing query count = %d, want 102", got)
+		}
+
+		afterDB := makeMixed100()
+		afterStore := &captureReplayEgressStore{db: afterDB}
+		afterSender := &fleetEgressSender{}
+		afterSvc := NewEgressService(afterStore, nil, nil, nil, afterSender, nil, slog.New(slog.DiscardHandler))
+		if err := afterSvc.SyncEgress(t.Context(), now); err != nil {
+			t.Fatalf("SyncEgress: %v", err)
+		}
+
+		if got := afterStore.batchTxCount.Load(); got != 2 {
+			t.Fatalf("listing batch TX count = %d, want 2", got)
+		}
+		if got := afterDB.listQueryReads.Load(); got != 3 {
+			t.Fatalf("listing query count = %d, want 3", got)
+		}
+		if got := afterSender.sendCount.Load(); got != 120 {
+			t.Fatalf("sendCount = %d, want 120 (100 nodes + 20 tunnel instances)", got)
+		}
+
+		emptyBatchPol, err := newEgressSweepCache(afterSvc, now).buildNodePolicy(nil, true)
+		if err != nil {
+			t.Fatalf("buildNodePolicy(empty): %v", err)
+		}
+		for targetID, wantPol := range baseSender.sent {
+			gotPol := afterSender.sent[targetID]
+			if gotPol == nil {
+				t.Fatalf("missing policy for %s", targetID)
+			}
+			if len(gotPol.GetInstances()) != len(wantPol.GetInstances()) {
+				t.Fatalf("%s instances len = %d, want %d", targetID, len(gotPol.GetInstances()), len(wantPol.GetInstances()))
+			}
+			if len(wantPol.GetInstances()) == 0 {
+				if gotPol.GetVersion() != emptyBatchPol.GetVersion() || len(gotPol.GetPolicies()) != 0 {
+					t.Fatalf("empty node %s version = %q policies=%d, want %q policies=0",
+						targetID, gotPol.GetVersion(), len(gotPol.GetPolicies()), emptyBatchPol.GetVersion())
+				}
+				continue
+			}
+			if gotPol.GetVersion() != wantPol.GetVersion() {
+				t.Fatalf("%s version = %q, want %q", targetID, gotPol.GetVersion(), wantPol.GetVersion())
+			}
+		}
+
+		dedPol := afterSender.sent["nod_001"]
+		hasPrivate := false
+		for _, r := range dedPol.GetPolicies()["tnt_00/prj_00"].GetRules() {
+			if r.GetCidr() == "10.1.0.0/16" {
+				hasPrivate = true
+			}
+		}
+		if !hasPrivate {
+			t.Fatal("dedicated node nod_001 must preserve tenant private CIDR allow rule")
+		}
+
+		poolPol := afterSender.sent["nod_002"]
+		for _, r := range poolPol.GetPolicies()["tnt_02/prj_02"].GetRules() {
+			if strings.HasPrefix(r.GetCidr(), "10.") {
+				t.Fatalf("PoolTenant nod_002 leaked private CIDR %q", r.GetCidr())
+			}
+			if strings.HasPrefix(r.GetDomain(), "api.t") && r.GetDomain() != "api.t02.example" {
+				t.Fatalf("PoolTenant nod_002 leaked cross-tenant domain %q", r.GetDomain())
+			}
+		}
+	})
+}
+
+func TestSyncEgressBatchNodeInstancesEdgeCases(t *testing.T) {
+	now := time.Date(2026, 12, 26, 12, 0, 0, 0, time.UTC)
+
+	t.Run("0 online nodes empty fleet skips node instance batch query", func(t *testing.T) {
+		db := &fleetEgressDB{rulesByTenant: map[string][]sqlc.EgressRule{}}
+		st := &captureReplayEgressStore{db: db}
+		sender := &fleetEgressSender{}
+		svc := NewEgressService(st, nil, nil, nil, sender, nil, slog.New(slog.DiscardHandler))
+
+		if err := svc.SyncEgress(t.Context(), now); err != nil {
+			t.Fatalf("SyncEgress: %v", err)
+		}
+		if got := st.txCount.Load(); got != 1 {
+			t.Fatalf("txCount = %d, want 1", got)
+		}
+		if got := db.sqlReads.Load(); got != 2 {
+			t.Fatalf("sqlReads = %d, want 2 (ListEgressNodes + ListTunnelEgressInstances)", got)
+		}
+		if len(db.nodeBatchSizes) != 0 {
+			t.Fatalf("expected 0 ListNodesEgressInstances calls, got %v", db.nodeBatchSizes)
+		}
+		if got := sender.sendCount.Load(); got != 0 {
+			t.Fatalf("sendCount = %d, want 0", got)
+		}
+	})
+
+	t.Run("0 online nodes with tunnel instances only", func(t *testing.T) {
+		db := &fleetEgressDB{rulesByTenant: map[string][]sqlc.EgressRule{}}
+		for i := range 5 {
+			db.instances = append(db.instances, fakeEgressInstance{
+				id: fmt.Sprintf("ins_tun_%02d", i), tenantID: "tnt_00", projectID: "prj_00", state: string(domain.StateRunning),
+			})
+		}
+		st := &captureReplayEgressStore{db: db}
+		sender := &fleetEgressSender{}
+		svc := NewEgressService(st, nil, nil, nil, sender, nil, slog.New(slog.DiscardHandler))
+
+		if err := svc.SyncEgress(t.Context(), now); err != nil {
+			t.Fatalf("SyncEgress: %v", err)
+		}
+		if got := st.batchTxCount.Load(); got != 1 {
+			t.Fatalf("batchTxCount = %d, want 1", got)
+		}
+		if len(db.nodeBatchSizes) != 0 {
+			t.Fatalf("expected 0 ListNodesEgressInstances calls, got %v", db.nodeBatchSizes)
+		}
+		if got := sender.sendCount.Load(); got != 5 {
+			t.Fatalf("sendCount = %d, want 5", got)
+		}
+	})
+
+	t.Run("chunking over 256 nodes splits batches cleanly", func(t *testing.T) {
+		for _, tc := range []struct {
+			numNodes   int
+			wantChunks []int
+		}{
+			{numNodes: 256, wantChunks: []int{256}},
+			{numNodes: 257, wantChunks: []int{1, 256}},
+			{numNodes: 300, wantChunks: []int{44, 256}},
+			{numNodes: 513, wantChunks: []int{1, 256, 256}},
+		} {
+			t.Run(fmt.Sprintf("%d_nodes", tc.numNodes), func(t *testing.T) {
+				db := &fleetEgressDB{rulesByTenant: map[string][]sqlc.EgressRule{}}
+				for n := range tc.numNodes {
+					nid := fmt.Sprintf("nod_%04d", n)
+					db.nodes = append(db.nodes, sqlc.ListEgressNodesRow{ID: nid, TenantID: ids.PoolTenant})
+					if n%3 != 0 {
+						db.instances = append(db.instances, fakeEgressInstance{
+							id: fmt.Sprintf("ins_%04d", n), tenantID: "tnt_00", projectID: "prj_00", nodeID: nid, state: string(domain.StateRunning),
+						})
+					}
+				}
+				st := &captureReplayEgressStore{db: db}
+				sender := &fleetEgressSender{}
+				svc := NewEgressService(st, nil, nil, nil, sender, nil, slog.New(slog.DiscardHandler))
+
+				if err := svc.SyncEgress(t.Context(), now); err != nil {
+					t.Fatalf("SyncEgress: %v", err)
+				}
+				gotChunks := slices.Clone(db.nodeBatchSizes)
+				sort.Ints(gotChunks)
+				if !slices.Equal(gotChunks, tc.wantChunks) {
+					t.Fatalf("chunk sizes = %v, want %v", gotChunks, tc.wantChunks)
+				}
+				if got := st.batchTxCount.Load(); got != int64(1+len(tc.wantChunks)) {
+					t.Fatalf("batchTxCount = %d, want %d", got, 1+len(tc.wantChunks))
+				}
+				if got := sender.sendCount.Load(); got != int64(tc.numNodes) {
+					t.Fatalf("sendCount = %d, want %d", got, tc.numNodes)
+				}
+				for n := range tc.numNodes {
+					nid := fmt.Sprintf("nod_%04d", n)
+					pol := sender.sent[nid]
+					if pol == nil {
+						t.Fatalf("missing policy for %s", nid)
+					}
+					wantInsts := 1
+					if n%3 == 0 {
+						wantInsts = 0
+					}
+					if len(pol.GetInstances()) != wantInsts {
+						t.Fatalf("%s instances = %d, want %d", nid, len(pol.GetInstances()), wantInsts)
+					}
+				}
+			})
+		}
+	})
+
+	t.Run("empty nodes receive baseline policy and transition from active to empty", func(t *testing.T) {
+		db := &fleetEgressDB{
+			rulesByTenant: map[string][]sqlc.EgressRule{
+				"tnt_00": {
+					{ID: "egr_priv", TenantID: "tnt_00", Cidr: "10.9.0.0/16", Ports: []int32{5432}, Action: "allow"},
+				},
+			},
+			nodes: []sqlc.ListEgressNodesRow{
+				{ID: "nod_empty", TenantID: ids.PoolTenant},
+				{ID: "nod_draining", TenantID: "tnt_00"},
+			},
+			instances: []fakeEgressInstance{
+				{id: "ins_drain", tenantID: "tnt_00", projectID: "prj_00", nodeID: "nod_draining", state: string(domain.StateRunning)},
+				{id: "ins_tun", tenantID: "tnt_00", projectID: "prj_00", nodeID: "", state: string(domain.StateRunning)},
+			},
+		}
+		st := &captureReplayEgressStore{db: db}
+		sender := &fleetEgressSender{}
+		svc := NewEgressService(st, nil, nil, nil, sender, nil, slog.New(slog.DiscardHandler))
+
+		if err := svc.SyncEgress(t.Context(), now); err != nil {
+			t.Fatalf("sweep 1: %v", err)
+		}
+		emptyPol := sender.sent["nod_empty"]
+		if emptyPol == nil || emptyPol.GetVersion() == "" || len(emptyPol.GetInstances()) != 0 {
+			t.Fatalf("nod_empty must receive baseline policy, got %+v", emptyPol)
+		}
+		if db.hashes["nod_empty"] != emptyPol.GetVersion() {
+			t.Fatalf("nod_empty hash not persisted: got %q want %q", db.hashes["nod_empty"], emptyPol.GetVersion())
+		}
+		hasPriv := false
+		for _, r := range sender.sent["nod_draining"].GetPolicies()["tnt_00/prj_00"].GetRules() {
+			if r.GetCidr() == "10.9.0.0/16" {
+				hasPriv = true
+			}
+		}
+		if !hasPriv {
+			t.Fatal("dedicated node nod_draining must preserve private CIDR rule")
+		}
+		for _, r := range sender.sent["ins_tun"].GetPolicies()["tnt_00/prj_00"].GetRules() {
+			if r.GetCidr() == "10.9.0.0/16" {
+				t.Fatal("tunnel instance ins_tun must strip private CIDR rule")
+			}
+		}
+
+		db.nodes[0].EgressPolicyHash = db.hashes["nod_empty"]
+		db.nodes[1].EgressPolicyHash = db.hashes["nod_draining"]
+		db.instances[0].state = string(domain.StateStopped)
+		sender.sent = nil
+		if err := svc.SyncEgress(t.Context(), now.Add(15*time.Second)); err != nil {
+			t.Fatalf("sweep 2: %v", err)
+		}
+		if sender.sent["nod_empty"] != nil {
+			t.Fatal("nod_empty with unchanged baseline hash should not be resent")
+		}
+		drainedPol := sender.sent["nod_draining"]
+		if drainedPol == nil || len(drainedPol.GetInstances()) != 0 || drainedPol.GetVersion() != emptyPol.GetVersion() {
+			t.Fatalf("nod_draining must receive empty baseline policy after drain, got %+v", drainedPol)
+		}
+		if sender.sent["ins_tun"] == nil {
+			t.Fatal("tunnel instance ins_tun must always be renewed on subsequent sweep")
+		}
+	})
+
+	t.Run("chunk error isolates failing chunk without breaking healthy chunks or tunnel instances", func(t *testing.T) {
+		chunkErr := errors.New("db chunk 2 timeout")
+		db := &fleetEgressDB{
+			rulesByTenant: map[string][]sqlc.EgressRule{},
+			nodeBatchErr: func(nodeIDs []string) error {
+				if slices.Contains(nodeIDs, "nod_0256") {
+					return chunkErr
+				}
+				return nil
+			},
+		}
+		for n := range 300 {
+			nid := fmt.Sprintf("nod_%04d", n)
+			db.nodes = append(db.nodes, sqlc.ListEgressNodesRow{ID: nid, TenantID: ids.PoolTenant})
+			db.instances = append(db.instances, fakeEgressInstance{
+				id: fmt.Sprintf("ins_%04d", n), tenantID: "tnt_00", projectID: "prj_00", nodeID: nid, state: string(domain.StateRunning),
+			})
+		}
+		db.instances = append(db.instances, fakeEgressInstance{
+			id: "ins_tun_ok", tenantID: "tnt_00", projectID: "prj_00", nodeID: "", state: string(domain.StateRunning),
+		})
+
+		st := &captureReplayEgressStore{db: db}
+		sender := &fleetEgressSender{}
+		svc := NewEgressService(st, nil, nil, nil, sender, nil, slog.New(slog.DiscardHandler))
+
+		err := svc.SyncEgress(t.Context(), now)
+		if !errors.Is(err, chunkErr) {
+			t.Fatalf("expected chunk error wrapped, got %v", err)
+		}
+		if !strings.Contains(err.Error(), "sync egress policy for node nod_0256") {
+			t.Fatalf("expected per-node error attribution for failed chunk, got %v", err)
+		}
+		for n := range 256 {
+			if sender.sent[fmt.Sprintf("nod_%04d", n)] == nil {
+				t.Fatalf("healthy chunk 0 node nod_%04d was not synced", n)
+			}
+		}
+		if sender.sent["ins_tun_ok"] == nil {
+			t.Fatal("tunnel instance was not synced despite node batch chunk failure")
+		}
+		for n := 256; n < 300; n++ {
+			if sender.sent[fmt.Sprintf("nod_%04d", n)] != nil {
+				t.Fatalf("failed chunk 1 node nod_%04d must not receive policy on fetch error", n)
+			}
+		}
+	})
+
+	t.Run("ListTunnelEgressInstances error still syncs online nodes", func(t *testing.T) {
+		tunErr := errors.New("tunnel query failed")
+		db := &fleetEgressDB{
+			rulesByTenant: map[string][]sqlc.EgressRule{},
+			listTunnelErr: tunErr,
+			nodes:         []sqlc.ListEgressNodesRow{{ID: "nod_1", TenantID: ids.PoolTenant}},
+			instances: []fakeEgressInstance{
+				{id: "ins_1", tenantID: "tnt_00", projectID: "prj_00", nodeID: "nod_1", state: string(domain.StateRunning)},
+			},
+		}
+		st := &captureReplayEgressStore{db: db}
+		sender := &fleetEgressSender{}
+		svc := NewEgressService(st, nil, nil, nil, sender, nil, slog.New(slog.DiscardHandler))
+
+		err := svc.SyncEgress(t.Context(), now)
+		if !errors.Is(err, tunErr) || !strings.Contains(err.Error(), "list tunnel egress instances") {
+			t.Fatalf("expected tunnel list error, got %v", err)
+		}
+		if sender.sent["nod_1"] == nil {
+			t.Fatal("nod_1 should still sync when ListTunnelEgressInstances fails")
+		}
+	})
+
+	t.Run("ListEgressNodes error skips bogus sends and reports error", func(t *testing.T) {
+		nodesErr := errors.New("nodes query failed")
+		db := &fleetEgressDB{
+			rulesByTenant: map[string][]sqlc.EgressRule{},
+			listNodesErr:  nodesErr,
+			nodes:         []sqlc.ListEgressNodesRow{{ID: "nod_1", TenantID: ids.PoolTenant}},
+		}
+		st := &captureReplayEgressStore{db: db}
+		sender := &fleetEgressSender{}
+		svc := NewEgressService(st, nil, nil, nil, sender, nil, slog.New(slog.DiscardHandler))
+
+		err := svc.SyncEgress(t.Context(), now)
+		if !errors.Is(err, nodesErr) || !strings.Contains(err.Error(), "list egress nodes") {
+			t.Fatalf("expected nodes list error, got %v", err)
+		}
+		if got := sender.sendCount.Load(); got != 0 {
+			t.Fatalf("sendCount = %d, want 0", got)
+		}
+	})
+
+	t.Run("WithScopeReadBatch commit failure is not swallowed", func(t *testing.T) {
+		commitErr := errors.New("commit failed")
+		db := &fleetEgressDB{
+			rulesByTenant: map[string][]sqlc.EgressRule{},
+			nodes:         []sqlc.ListEgressNodesRow{{ID: "nod_1", TenantID: ids.PoolTenant}},
+		}
+		st := &captureReplayEgressStore{db: db, commitErr: commitErr}
+		sender := &fleetEgressSender{}
+		svc := NewEgressService(st, nil, nil, nil, sender, nil, slog.New(slog.DiscardHandler))
+
+		err := svc.SyncEgress(t.Context(), now)
+		if !errors.Is(err, commitErr) {
+			t.Fatalf("expected commit error, got %v", err)
+		}
+		if got := sender.sendCount.Load(); got != 0 {
+			t.Fatalf("sendCount = %d, want 0", got)
+		}
+	})
+}
+
+func BenchmarkSyncEgress100Nodes(b *testing.B) {
+	now := time.Date(2026, 12, 26, 12, 0, 0, 0, time.UTC)
+	tmpSvc := NewEgressService(nil, nil, nil, nil, nil, nil, slog.New(slog.DiscardHandler))
+	emptyBatchMsg, err := newEgressSweepCache(tmpSvc, now).buildNodePolicy(nil, true)
+	if err != nil {
+		b.Fatal(err)
+	}
+	emptyLegacyMsg, err := tmpSvc.nodePolicy(b.Context(), nil, now, true)
+	if err != nil {
+		b.Fatal(err)
+	}
+	makeIdle100 := func(hash string, dbLatency time.Duration) *fleetEgressDB {
+		db := &fleetEgressDB{rulesByTenant: map[string][]sqlc.EgressRule{}, dbLatency: dbLatency}
+		for n := range 100 {
+			db.nodes = append(db.nodes, sqlc.ListEgressNodesRow{
+				ID:               fmt.Sprintf("nod_%03d", n),
+				TenantID:         ids.PoolTenant,
+				EgressPolicyHash: hash,
+			})
+		}
+		return db
+	}
+
+	b.Run("idle-100nodes/before-per-node-tx", func(b *testing.B) {
+		db := makeIdle100(emptyLegacyMsg.GetVersion(), 0)
+		st := &fleetEgressStore{db: db}
+		svc := NewEgressService(st, nil, nil, nil, &fleetEgressSender{}, nil, slog.New(slog.DiscardHandler))
+		b.ResetTimer()
+		for i := 0; i < b.N; i++ {
+			st.scopeCalls.Store(0)
+			db.sqlReads.Store(0)
+			if err := baselineSyncEgressSerial(b.Context(), svc, now); err != nil {
+				b.Fatal(err)
+			}
+		}
+		b.ReportMetric(float64(st.scopeCalls.Load()), "txs/op")
+		b.ReportMetric(float64(db.sqlReads.Load()), "sql-reads/op")
+	})
+
+	b.Run("idle-100nodes/after-batched-tx", func(b *testing.B) {
+		db := makeIdle100(emptyBatchMsg.GetVersion(), 0)
+		st := &captureReplayEgressStore{db: db}
+		svc := NewEgressService(st, nil, nil, nil, &fleetEgressSender{}, nil, slog.New(slog.DiscardHandler))
+		b.ResetTimer()
+		for i := 0; i < b.N; i++ {
+			st.txCount.Store(0)
+			db.sqlReads.Store(0)
+			if err := svc.SyncEgress(b.Context(), now); err != nil {
+				b.Fatal(err)
+			}
+		}
+		b.ReportMetric(float64(st.txCount.Load()), "txs/op")
+		b.ReportMetric(float64(db.sqlReads.Load()), "sql-reads/op")
+	})
+
+	b.Run("simulated-rtt-idle-100nodes/before-per-node-tx", func(b *testing.B) {
+		db := makeIdle100(emptyLegacyMsg.GetVersion(), 500*time.Microsecond)
+		st := &fleetEgressStore{db: db}
+		svc := NewEgressService(st, nil, nil, nil, &fleetEgressSender{}, nil, slog.New(slog.DiscardHandler))
+		b.ResetTimer()
+		for i := 0; i < b.N; i++ {
+			st.scopeCalls.Store(0)
+			db.sqlReads.Store(0)
+			if err := baselineSyncEgressSerial(b.Context(), svc, now); err != nil {
+				b.Fatal(err)
+			}
+		}
+		b.ReportMetric(float64(st.scopeCalls.Load()), "txs/op")
+		b.ReportMetric(float64(db.sqlReads.Load()), "sql-reads/op")
+	})
+
+	b.Run("simulated-rtt-idle-100nodes/after-batched-tx", func(b *testing.B) {
+		db := makeIdle100(emptyBatchMsg.GetVersion(), 500*time.Microsecond)
+		st := &captureReplayEgressStore{db: db}
+		svc := NewEgressService(st, nil, nil, nil, &fleetEgressSender{}, nil, slog.New(slog.DiscardHandler))
+		b.ResetTimer()
+		for i := 0; i < b.N; i++ {
+			st.txCount.Store(0)
+			db.sqlReads.Store(0)
+			if err := svc.SyncEgress(b.Context(), now); err != nil {
+				b.Fatal(err)
+			}
+		}
+		b.ReportMetric(float64(st.txCount.Load()), "txs/op")
 		b.ReportMetric(float64(db.sqlReads.Load()), "sql-reads/op")
 	})
 }

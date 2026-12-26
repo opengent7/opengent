@@ -949,6 +949,8 @@ type Querier interface {
 	ListNodeRecoveryInstances(ctx context.Context, arg ListNodeRecoveryInstancesParams) ([]AgentInstance, error)
 	// scope: platform 节点设置同步任务扫描在线节点。
 	ListNodeSettingsNodes(ctx context.Context, cutoff pgtype.Timestamptz) ([]ListNodeSettingsNodesRow, error)
+	// scope: platform 出站策略同步任务按节点批次列出承载的实例。
+	ListNodesEgressInstances(ctx context.Context, arg ListNodesEgressInstancesParams) ([]ListNodesEgressInstancesRow, error)
 	// scope: user 站内通知按用户汇总，跨所属租户。
 	ListNotificationsPage(ctx context.Context, arg ListNotificationsPageParams) ([]Notification, error)
 	ListOrphanSnapshotPacks(ctx context.Context, arg ListOrphanSnapshotPacksParams) ([]SnapshotPack, error)
