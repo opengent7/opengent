@@ -39,6 +39,7 @@ type Querier interface {
 	AllocateInstanceT3MigrationConfigSeq(ctx context.Context, arg AllocateInstanceT3MigrationConfigSeqParams) (AgentInstance, error)
 	// 在当前事务内显式放行把 gateway_v1 远程 MCP 配置切回直连模式（配合数据库触发器防御旧版副本静默覆盖，D-126）。
 	AllowMcpGatewayDowngrade(ctx context.Context) error
+	AppendImageBuildLogChunk(ctx context.Context, arg AppendImageBuildLogChunkParams) (bool, error)
 	// 灰度待生效版本在启动前兑现时保留 last_runtime_rollout_id 与 runtime_version_mutation_seq，供灰度进度核对实际生效版本及归因。
 	ApplyRolloutInstanceRuntimeImage(ctx context.Context, arg ApplyRolloutInstanceRuntimeImageParams) (AgentInstance, error)
 	// 同摘要加锁校验后仅补齐未知值，按读取时的代次提交证据。

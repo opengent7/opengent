@@ -74,6 +74,49 @@ func (q *Queries) AdvanceImageBuild(ctx context.Context, arg AdvanceImageBuildPa
 	return i, err
 }
 
+const appendImageBuildLogChunk = `-- name: AppendImageBuildLogChunk :one
+WITH ins AS (
+    INSERT INTO custom_image_build_logs (tenant_id, build_id, seq, chunk)
+    VALUES ($1, $2, $3, $4)
+    ON CONFLICT (build_id, seq) DO NOTHING
+    RETURNING 1
+),
+upd AS (
+    UPDATE custom_image_builds
+    SET log_bytes = log_bytes + $5::bigint,
+        log_truncated = log_truncated OR $6::boolean,
+        last_report_at = now(),
+        updated_at = now()
+    WHERE tenant_id = $1 AND id = $2
+      AND EXISTS (SELECT 1 FROM ins)
+    RETURNING 1
+)
+SELECT EXISTS (SELECT 1 FROM ins) AS inserted
+`
+
+type AppendImageBuildLogChunkParams struct {
+	TenantID  string
+	BuildID   string
+	Seq       int32
+	Chunk     []byte
+	Bytes     int64
+	Truncated bool
+}
+
+func (q *Queries) AppendImageBuildLogChunk(ctx context.Context, arg AppendImageBuildLogChunkParams) (bool, error) {
+	row := q.db.QueryRow(ctx, appendImageBuildLogChunk,
+		arg.TenantID,
+		arg.BuildID,
+		arg.Seq,
+		arg.Chunk,
+		arg.Bytes,
+		arg.Truncated,
+	)
+	var inserted bool
+	err := row.Scan(&inserted)
+	return inserted, err
+}
+
 const claimImageBuild = `-- name: ClaimImageBuild :one
 UPDATE custom_image_builds
 SET status = 'preparing', builder_target_id = $1, builder_node_id = $2,
