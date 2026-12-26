@@ -6,7 +6,6 @@ import (
 	"context"
 	"database/sql"
 	"log/slog"
-	"strconv"
 	"strings"
 	"testing"
 
@@ -15,6 +14,7 @@ import (
 	"github.com/pressly/goose/v3"
 
 	"github.com/opengent7/opengent/server/internal/pkg/ids"
+	"github.com/opengent7/opengent/server/internal/store/storetest"
 )
 
 func migrateAsAdminThenHandOverToNoBypassOwner(t *testing.T, version int64) (*sql.DB, string) {
@@ -57,7 +57,10 @@ func migrateAsAdminThenHandOverToNoBypassOwner(t *testing.T, version int64) (*sq
 			t.Fatalf("%s: %v", stmt, err)
 		}
 	}
-	ownerURL := "postgres://" + role + ":secret@" + adminCfg.Host + ":" + strconv.Itoa(int(adminCfg.Port)) + "/" + adminCfg.Database + "?sslmode=disable"
+	ownerURL, err := storetest.ReplaceCredentials(adminURL, role, "secret")
+	if err != nil {
+		t.Fatalf("rewrite owner credentials: %v", err)
+	}
 	return adminDB, ownerURL
 }
 

@@ -7,7 +7,7 @@ import (
 	"errors"
 	"io"
 	"net"
-	"net/url"
+	"strconv"
 	"strings"
 	"sync/atomic"
 	"testing"
@@ -17,6 +17,7 @@ import (
 	"github.com/jackc/pgx/v5/pgconn"
 
 	"github.com/opengent7/opengent/server/internal/store/sqlc"
+	"github.com/opengent7/opengent/server/internal/store/storetest"
 )
 
 func TestWithScopeAndReadBatchConnectionHygiene(t *testing.T) {
@@ -239,15 +240,16 @@ type tcpDelayProxy struct {
 
 func startTCPDelayProxy(t *testing.T, pgURL string, rtt time.Duration) (string, *tcpDelayProxy) {
 	t.Helper()
-	u, err := url.Parse(pgURL)
+	cfg, err := pgx.ParseConfig(pgURL)
 	if err != nil {
 		t.Fatalf("parse pg url: %v", err)
 	}
+	target := net.JoinHostPort(cfg.Host, strconv.Itoa(int(cfg.Port)))
 	ln, err := net.Listen("tcp", "127.0.0.1:0")
 	if err != nil {
 		t.Fatalf("listen proxy: %v", err)
 	}
-	p := &tcpDelayProxy{ln: ln, target: u.Host, rtt: rtt}
+	p := &tcpDelayProxy{ln: ln, target: target, rtt: rtt}
 	go func() {
 		for {
 			cli, err := ln.Accept()
@@ -258,8 +260,11 @@ func startTCPDelayProxy(t *testing.T, pgURL string, rtt time.Duration) (string, 
 		}
 	}()
 	t.Cleanup(func() { _ = ln.Close() })
-	u.Host = ln.Addr().String()
-	return u.String(), p
+	proxiedURL, err := storetest.ReplaceHostPort(pgURL, ln.Addr().String())
+	if err != nil {
+		t.Fatalf("rewrite proxy host/port: %v", err)
+	}
+	return proxiedURL, p
 }
 
 func (p *tcpDelayProxy) handle(cli net.Conn) {

@@ -22,7 +22,10 @@ import (
 	"github.com/testcontainers/testcontainers-go/wait"
 )
 
-const defaultPostgresImage = "postgres:18-alpine"
+const (
+	defaultPostgresImage    = "postgres:18-alpine"
+	templateInitAdvisoryKey = "opengent:storetest:template-init"
+)
 
 var ephemeralPostgresCmd = []string{
 	"postgres",
@@ -81,6 +84,7 @@ type PostgresPool struct {
 	dbMu      sync.Mutex
 	seq       atomic.Uint64
 	closeOnce sync.Once
+	closeErr  error
 }
 
 func NewPostgresPool(migrateFn MigrateFunc) *PostgresPool {
@@ -141,6 +145,23 @@ func (p *PostgresPool) ensureTemplate(ctx context.Context) error {
 			p.templateErr = errors.New("FreshMigratedDB requires a non-nil migrateFn")
 			return
 		}
+		lockConn, err := p.adminPool.Acquire(ctx)
+		if err != nil {
+			p.templateErr = fmt.Errorf("acquire template init lock connection: %w", err)
+			return
+		}
+		if _, err := lockConn.Exec(ctx, "SELECT pg_advisory_lock(hashtextextended($1::text, 0))", templateInitAdvisoryKey); err != nil {
+			lockConn.Release()
+			p.templateErr = fmt.Errorf("acquire template init advisory lock: %w", err)
+			return
+		}
+		defer func() {
+			uctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+			defer cancel()
+			_, _ = lockConn.Exec(uctx, "SELECT pg_advisory_unlock(hashtextextended($1::text, 0))", templateInitAdvisoryKey)
+			lockConn.Release()
+		}()
+
 		tplName := "og_migrated_template_" + p.runID
 		tplIdent := pgx.Identifier{tplName}.Sanitize()
 
@@ -152,25 +173,31 @@ func (p *PostgresPool) ensureTemplate(ctx context.Context) error {
 			return
 		}
 
+		rollbackTemplate := func(cause error) {
+			cleanCtx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
+			defer cancel()
+			if dropErr := p.dropDB(cleanCtx, tplName); dropErr != nil {
+				p.templateErr = errors.Join(cause, dropErr)
+				return
+			}
+			p.templateErr = cause
+		}
+
 		tplURL, err := replaceDatabase(p.baseURL, tplName)
 		if err != nil {
-			p.dropDB(tplName)
-			p.templateErr = fmt.Errorf("build template database url: %w", err)
+			rollbackTemplate(fmt.Errorf("build template database url: %w", err))
 			return
 		}
 		if err := p.migrateFn(ctx, tplURL); err != nil {
-			p.dropDB(tplName)
-			p.templateErr = fmt.Errorf("migrate template database %s: %w", tplName, err)
+			rollbackTemplate(fmt.Errorf("migrate template database %s: %w", tplName, err))
 			return
 		}
 		if _, err := p.adminPool.Exec(ctx, "ALTER DATABASE "+tplIdent+" ALLOW_CONNECTIONS false"); err != nil {
-			p.dropDB(tplName)
-			p.templateErr = fmt.Errorf("lock template database %s: %w", tplName, err)
+			rollbackTemplate(fmt.Errorf("lock template database %s: %w", tplName, err))
 			return
 		}
 		if err := p.terminateConnections(ctx, tplName); err != nil {
-			p.dropDB(tplName)
-			p.templateErr = err
+			rollbackTemplate(err)
 			return
 		}
 		p.templateDB = tplName
@@ -229,7 +256,13 @@ func (p *PostgresPool) FreshEmptyDB(t testing.TB) string {
 	if err != nil {
 		t.Fatalf("storetest: create empty database %s: %v", dbName, err)
 	}
-	t.Cleanup(func() { p.dropDB(dbName) })
+	t.Cleanup(func() {
+		cleanCtx, cleanCancel := context.WithTimeout(context.Background(), 15*time.Second)
+		defer cleanCancel()
+		if dropErr := p.dropDB(cleanCtx, dbName); dropErr != nil {
+			t.Errorf("storetest: cleanup %v", dropErr)
+		}
+	})
 
 	dbURL, err := replaceDatabase(p.baseURL, dbName)
 	if err != nil {
@@ -256,7 +289,13 @@ func (p *PostgresPool) FreshMigratedDB(t testing.TB) string {
 	if err != nil {
 		t.Fatalf("storetest: clone template database %s into %s: %v", p.templateDB, dbName, err)
 	}
-	t.Cleanup(func() { p.dropDB(dbName) })
+	t.Cleanup(func() {
+		cleanCtx, cleanCancel := context.WithTimeout(context.Background(), 15*time.Second)
+		defer cleanCancel()
+		if dropErr := p.dropDB(cleanCtx, dbName); dropErr != nil {
+			t.Errorf("storetest: cleanup %v", dropErr)
+		}
+	})
 
 	dbURL, err := replaceDatabase(p.baseURL, dbName)
 	if err != nil {
@@ -265,23 +304,28 @@ func (p *PostgresPool) FreshMigratedDB(t testing.TB) string {
 	return dbURL
 }
 
-func (p *PostgresPool) dropDB(dbName string) {
+func (p *PostgresPool) dropDB(ctx context.Context, dbName string) error {
 	if p.adminPool == nil || dbName == "" {
-		return
+		return nil
 	}
-	ctx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
-	defer cancel()
-	_, _ = p.adminPool.Exec(ctx, "DROP DATABASE IF EXISTS "+pgx.Identifier{dbName}.Sanitize()+" WITH (FORCE)")
+	if _, err := p.adminPool.Exec(ctx, "DROP DATABASE IF EXISTS "+pgx.Identifier{dbName}.Sanitize()+" WITH (FORCE)"); err != nil {
+		return fmt.Errorf("drop database %s: %w", dbName, err)
+	}
+	return nil
 }
 
-func (p *PostgresPool) Close() {
+func (p *PostgresPool) Close() error {
 	if p == nil {
-		return
+		return nil
 	}
 	p.closeOnce.Do(func() {
 		if p.adminPool != nil {
 			if p.external && p.templateDB != "" {
-				p.dropDB(p.templateDB)
+				cleanCtx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
+				if err := p.dropDB(cleanCtx, p.templateDB); err != nil {
+					p.closeErr = fmt.Errorf("cleanup template database %s: %w", p.templateDB, err)
+				}
+				cancel()
 			}
 			p.adminPool.Close()
 		}
@@ -289,4 +333,5 @@ func (p *PostgresPool) Close() {
 			p.terminate()
 		}
 	})
+	return p.closeErr
 }

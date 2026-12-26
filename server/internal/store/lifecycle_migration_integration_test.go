@@ -125,8 +125,9 @@ func TestLifecycleAndEnvironmentEventsMigrationDownUp(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	ownerCfg := *cfg
+	ownerCfg := *cfg.Copy()
 	ownerCfg.User = role
+	ownerCfg.Password = "opengent"
 	db := stdlib.OpenDB(ownerCfg)
 	defer func() { _ = db.Close() }()
 
