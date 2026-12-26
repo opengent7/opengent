@@ -204,38 +204,41 @@ func (tx *connectFakeTx) SendBatch(ctx context.Context, b *pgx.Batch) pgx.BatchR
 type connectBatchFakeDB struct {
 	mu sync.Mutex
 
-	inst            sqlc.AgentInstance
-	recheckInst     *sqlc.AgentInstance
-	instErr         error
-	recheckInstErr  error
-	lockInst        *sqlc.AgentInstance
-	accessRow       sqlc.GetInstanceAccessRowRow
-	accessRowErr    error
-	projectRole     string
-	projectRoleErr  error
-	sessionUser     sqlc.User
-	sessionUserErr  error
-	platformPolicy  []byte
-	platformErr     error
-	tenantPolicy    []byte
-	tenantErr       error
-	runtimes        map[string]sqlc.RuntimeVersion
-	runtimeErr      error
-	latestOp        *sqlc.Operation
-	latestOpErr     error
-	grant           *sqlc.BreakGlassGrant
-	grantErr        error
-	membershipRole  string
-	membershipStat  string
-	membershipErr   error
-	deleteTicketErr error
-	createTicketErr error
-	auditErr        error
-	skipHistory     bool
+	inst                  sqlc.AgentInstance
+	recheckInst           *sqlc.AgentInstance
+	instErr               error
+	recheckInstErr        error
+	lockInst              *sqlc.AgentInstance
+	onGetInstanceForShare func()
+	accessRow             sqlc.GetInstanceAccessRowRow
+	accessRowErr          error
+	projectRole           string
+	projectRoleErr        error
+	sessionUser           sqlc.User
+	sessionExpiresAt      time.Time
+	sessionUserErr        error
+	platformPolicy        []byte
+	platformErr           error
+	tenantPolicy          []byte
+	tenantErr             error
+	runtimes              map[string]sqlc.RuntimeVersion
+	runtimeErr            error
+	latestOp              *sqlc.Operation
+	latestOpErr           error
+	grant                 *sqlc.BreakGlassGrant
+	grantErr              error
+	membershipRole        string
+	membershipStat        string
+	membershipErr         error
+	deleteTicketErr       error
+	createTicketErr       error
+	auditErr              error
+	skipHistory           bool
 
 	queries             atomic.Int64
 	getInstanceCalls    atomic.Int64
 	getForShareCalls    atomic.Int64
+	getGrantCalls       atomic.Int64
 	getFeaturesCalls    atomic.Int64
 	lockInstanceCalls   atomic.Int64
 	deleteTicketCalls   atomic.Int64
@@ -380,6 +383,9 @@ func (db *connectBatchFakeDB) queryRow(ctx context.Context, readOnly bool, query
 		return sandboxRenewInstanceRow{inst: db.inst}
 	case strings.Contains(query, "-- name: GetInstanceForShare "):
 		db.getForShareCalls.Add(1)
+		if db.onGetInstanceForShare != nil {
+			db.onGetInstanceForShare()
+		}
 		if db.recheckInstErr != nil {
 			return instanceErrorRow{err: db.recheckInstErr}
 		}
@@ -436,6 +442,11 @@ func (db *connectBatchFakeDB) queryRow(ctx context.Context, readOnly bool, query
 	case strings.Contains(query, "-- name: GetActiveSessionUser "):
 		if db.sessionUserErr != nil {
 			return instanceErrorRow{err: db.sessionUserErr}
+		}
+		if !db.sessionExpiresAt.IsZero() && len(args) >= 3 {
+			if nowArg, ok := args[2].(pgtype.Timestamptz); ok && nowArg.Valid && !db.sessionExpiresAt.After(nowArg.Time) {
+				return instanceErrorRow{err: pgx.ErrNoRows}
+			}
 		}
 		u := db.sessionUser
 		return funcRow{scan: func(dest ...any) error {
@@ -508,6 +519,7 @@ func (db *connectBatchFakeDB) queryRow(ctx context.Context, readOnly bool, query
 			return nil
 		}}
 	case strings.Contains(query, "-- name: GetActiveBreakGlassGrant "):
+		db.getGrantCalls.Add(1)
 		if db.grantErr != nil {
 			return instanceErrorRow{err: db.grantErr}
 		}
@@ -515,6 +527,11 @@ func (db *connectBatchFakeDB) queryRow(ctx context.Context, readOnly bool, query
 			return instanceErrorRow{err: pgx.ErrNoRows}
 		}
 		g := *db.grant
+		if len(args) >= 4 {
+			if nowArg, ok := args[3].(pgtype.Timestamptz); ok && nowArg.Valid && (!g.ExpiresAt.Valid || !g.ExpiresAt.Time.After(nowArg.Time)) {
+				return instanceErrorRow{err: pgx.ErrNoRows}
+			}
+		}
 		return grantRow(g.ID, g.TenantID, g.ProjectID, g.InstanceID, g.OwnerID, g.RequesterID, g.Status, g.Kind, g.ExpiresAt.Time)
 	case strings.Contains(query, "-- name: GetMembership "):
 		if db.membershipErr != nil {
@@ -829,9 +846,9 @@ func TestInstanceConnect_BatchAndFallbackParity(t *testing.T) {
 						if len(base.withScopeTxScope) != 1 || base.withScopeTxScope[0].ReadOnly {
 							t.Fatalf("Tx 2 must be writable WithScopeTx, got %+v", base.withScopeTxScope)
 						}
-						wantRTTs := int64(6) // Tx 1 (1) + Tx 2 (3 tx + 1 read batch + 1 audit)
+						wantRTTs := int64(7) // Tx 1 (1) + Tx 2 (3 tx + 1 FOR SHARE + 1 post-lock read batch + 1 audit)
 						if withVersion {
-							wantRTTs = 7 // +1 follow-up readBatch in Tx 1; Tx 2 pipelines speculative GetRuntimeVersionByID!
+							wantRTTs = 8 // +1 follow-up readBatch in Tx 1; Tx 2 pipelines GetRuntimeVersionByID in post-lock batch
 						}
 						if base.rtts.Load() != wantRTTs {
 							t.Fatalf("batched RTTs = %d, want %d", base.rtts.Load(), wantRTTs)
@@ -1270,7 +1287,7 @@ func TestIssueGatewayTicket_BatchAndFallbackParity(t *testing.T) {
 			callerID:   "usr_owner",
 			role:       authz.Member,
 			wantAccess: "owner",
-			wantRTTs:   5, // 3 tx overhead + 1 read batch + 1 write batch
+			wantRTTs:   6, // 3 tx overhead + 1 FOR SHARE + 1 post-lock read batch + 1 write batch
 		},
 		{
 			name:       "owner_with_client_version",
@@ -1278,7 +1295,7 @@ func TestIssueGatewayTicket_BatchAndFallbackParity(t *testing.T) {
 			role:       authz.Member,
 			clientVer:  "1.5.0",
 			wantAccess: "owner",
-			wantRTTs:   6, // +1 GetRuntimeVersionByID
+			wantRTTs:   6, // GetRuntimeVersionByID pipelined in post-lock read batch
 		},
 		{
 			name:     "share_project_member_allowed",
@@ -1299,7 +1316,7 @@ func TestIssueGatewayTicket_BatchAndFallbackParity(t *testing.T) {
 				db.projectRole = authz.ProjectMember
 			},
 			wantAccess: "share",
-			wantRTTs:   7, // 3 tx + 1 read batch + GetMembership + GetProjectMemberRole + 1 write batch
+			wantRTTs:   8, // 3 tx + 1 FOR SHARE + 1 post-lock read batch + GetMembership + GetProjectMemberRole + 1 write batch
 		},
 		{
 			name:     "out_of_project_break_glass_tenant_admin_allowed",
@@ -1321,7 +1338,7 @@ func TestIssueGatewayTicket_BatchAndFallbackParity(t *testing.T) {
 				db.projectRole = ""
 			},
 			wantAccess: "break_glass",
-			wantRTTs:   6, // 3 tx + 1 read batch + GetMembership + 1 write batch
+			wantRTTs:   7, // 3 tx + 1 FOR SHARE + 1 post-lock read batch + GetMembership + 1 write batch
 		},
 	}
 
@@ -1372,6 +1389,9 @@ func TestIssueGatewayTicket_BatchAndFallbackParity(t *testing.T) {
 					}
 					if params["access"] != tc.wantAccess {
 						t.Fatalf("audit access=%v, want %q", params["access"], tc.wantAccess)
+					}
+					if tc.wantAccess == "owner" && db.getGrantCalls.Load() != 0 {
+						t.Fatalf("owner path must not query GetActiveBreakGlassGrant, got %d calls", db.getGrantCalls.Load())
 					}
 					if base.txCommits.Load() != 1 || base.txRollbacks.Load() != 0 {
 						t.Fatalf("commits=%d rollbacks=%d, want 1/0", base.txCommits.Load(), base.txRollbacks.Load())
@@ -1569,6 +1589,180 @@ func TestIssueGatewayTicket_ErrorPrecedenceAndRollback(t *testing.T) {
 			}
 			if len(codes) == 2 && codes[0] != codes[1] {
 				t.Fatalf("batch vs fallback error code mismatch: %v vs %v", codes[0], codes[1])
+			}
+		})
+	}
+}
+
+type advancingClock struct {
+	mu  sync.Mutex
+	now time.Time
+}
+
+func (c *advancingClock) Now() time.Time {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	return c.now
+}
+
+func (c *advancingClock) Advance(d time.Duration) {
+	c.mu.Lock()
+	c.now = c.now.Add(d)
+	c.mu.Unlock()
+}
+
+func TestInstanceConnect_Tx2PostLockSessionExpiration(t *testing.T) {
+	t.Parallel()
+	start := time.Date(2026, 12, 26, 12, 0, 0, 0, time.UTC)
+
+	for _, mode := range connectStoreModes() {
+		t.Run(mode.name, func(t *testing.T) {
+			t.Parallel()
+			clk := &advancingClock{now: start}
+			db := defaultConnectFakeDB()
+			db.sessionExpiresAt = start.Add(5 * time.Second)
+			db.onGetInstanceForShare = func() {
+				// Simulate waiting on FOR SHARE row lock until session expires.
+				clk.Advance(10 * time.Second)
+			}
+			st, base := mode.make(db)
+			pairing := &recordingAbortPairing{}
+			svc := NewInstanceService(st, audit.NewRecorder(clk), clk, nil, ConnectOptions{
+				Pairing:   pairing,
+				EnvScheme: "https",
+				EnvDomain: "env.example",
+			})
+
+			ctx := ownerConnectCtx("usr_owner", "ses_1", authz.Member)
+			_, err := svc.Connect(ctx, "ins_1", false)
+			if err == nil {
+				t.Fatal("expected Tx 2 to reject session that expired during FOR SHARE lock wait")
+			}
+			if got := errs.From(err).Code; got != errs.CodeUnauthenticated {
+				t.Fatalf("code = %q (err=%v), want CodeUnauthenticated", got, err)
+			}
+			if pairing.issueCalls != 1 || len(pairing.abortedIDs) != 1 || pairing.abortedIDs[0] != "pair_123" {
+				t.Fatalf("pairing issue=%d aborted=%v, want 1/[pair_123]", pairing.issueCalls, pairing.abortedIDs)
+			}
+			if db.auditCalls.Load() != 0 || base.txRollbacks.Load() != 1 {
+				t.Fatalf("auditCalls=%d rollbacks=%d, want 0/1", db.auditCalls.Load(), base.txRollbacks.Load())
+			}
+		})
+	}
+}
+
+func TestIssueGatewayTicket_PostLockExpirationSemantics(t *testing.T) {
+	t.Parallel()
+	start := time.Date(2026, 12, 26, 12, 0, 0, 0, time.UTC)
+
+	t.Run("session_expires_during_for_share_lock_wait", func(t *testing.T) {
+		t.Parallel()
+		for _, mode := range connectStoreModes() {
+			t.Run(mode.name, func(t *testing.T) {
+				t.Parallel()
+				clk := &advancingClock{now: start}
+				db := defaultConnectFakeDB()
+				db.sessionExpiresAt = start.Add(5 * time.Second)
+				db.onGetInstanceForShare = func() {
+					clk.Advance(10 * time.Second)
+				}
+				st, base := mode.make(db)
+				svc := &InstanceService{store: st, clock: clk, audit: audit.NewRecorder(clk)}
+				ctx := ownerConnectCtx("usr_owner", "ses_1", authz.Member)
+
+				_, err := svc.IssueGatewayTicket(ctx, "ins_1")
+				if err == nil {
+					t.Fatal("expected IssueGatewayTicket to reject session expired during FOR SHARE wait")
+				}
+				if got := errs.From(err).Code; got != errs.CodeUnauthenticated {
+					t.Fatalf("code = %q (err=%v), want CodeUnauthenticated", got, err)
+				}
+				if db.createTicketCalls.Load() != 0 || db.auditCalls.Load() != 0 || base.txRollbacks.Load() != 1 {
+					t.Fatalf("writes=%d audits=%d rollbacks=%d, want 0/0/1",
+						db.createTicketCalls.Load(), db.auditCalls.Load(), base.txRollbacks.Load())
+				}
+			})
+		}
+	})
+
+	t.Run("break_glass_grant_expires_during_for_share_lock_wait", func(t *testing.T) {
+		t.Parallel()
+		for _, mode := range connectStoreModes() {
+			t.Run(mode.name, func(t *testing.T) {
+				t.Parallel()
+				clk := &advancingClock{now: start}
+				db := defaultConnectFakeDB()
+				db.grant = &sqlc.BreakGlassGrant{
+					ID:          accessTestGrantID,
+					TenantID:    "tnt_1",
+					ProjectID:   "prj_1",
+					InstanceID:  "ins_1",
+					OwnerID:     "usr_owner",
+					RequesterID: "usr_admin",
+					Status:      domain.BreakGlassActive,
+					Kind:        domain.GrantKindBreakGlass,
+					ExpiresAt:   pgtype.Timestamptz{Time: start.Add(5 * time.Second), Valid: true},
+				}
+				db.membershipRole = authz.TenantAdmin
+				db.onGetInstanceForShare = func() {
+					clk.Advance(10 * time.Second)
+				}
+				st, base := mode.make(db)
+				svc := &InstanceService{store: st, clock: clk, audit: audit.NewRecorder(clk)}
+				ctx := ownerConnectCtx("usr_admin", "ses_1", authz.TenantAdmin)
+
+				_, err := svc.IssueGatewayTicket(ctx, "ins_1")
+				if err == nil {
+					t.Fatal("expected IssueGatewayTicket to reject grant expired during FOR SHARE wait")
+				}
+				if got := errs.From(err).Code; got != errs.CodeNotFound {
+					t.Fatalf("code = %q (err=%v), want CodeNotFound", got, err)
+				}
+				if db.createTicketCalls.Load() != 0 || db.auditCalls.Load() != 0 || base.txRollbacks.Load() != 1 {
+					t.Fatalf("writes=%d audits=%d rollbacks=%d, want 0/0/1",
+						db.createTicketCalls.Load(), db.auditCalls.Load(), base.txRollbacks.Load())
+				}
+			})
+		}
+	})
+}
+
+func TestIssueGatewayTicket_OwnerSkipsBreakGlassGrantQueryEvenOnGrantTableError(t *testing.T) {
+	t.Parallel()
+	now := time.Date(2026, 12, 26, 12, 0, 0, 0, time.UTC)
+
+	for _, withVersion := range []bool{false, true} {
+		name := "NoClientVersion"
+		if withVersion {
+			name = "WithClientVersion"
+		}
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			for _, mode := range connectStoreModes() {
+				t.Run(mode.name, func(t *testing.T) {
+					t.Parallel()
+					db := defaultConnectFakeDB()
+					db.grantErr = errors.New("break_glass_grants table unavailable")
+					st, base := mode.make(db)
+					svc := &InstanceService{store: st, clock: fixedClock(now), audit: audit.NewRecorder(fixedClock(now))}
+					ctx := ownerConnectCtx("usr_owner", "ses_1", authz.Member)
+					if withVersion {
+						ctx = WithClientVersion(ctx, "1.5.0")
+					}
+					got, err := svc.IssueGatewayTicket(ctx, "ins_1")
+					if err != nil {
+						t.Fatalf("owner IssueGatewayTicket failed despite skipping grants: %v", err)
+					}
+					if !strings.HasPrefix(got.Ticket, GatewayTicketPrefix) {
+						t.Fatalf("unexpected ticket: %q", got.Ticket)
+					}
+					if db.getGrantCalls.Load() != 0 {
+						t.Fatalf("owner path queried GetActiveBreakGlassGrant %d times, want 0", db.getGrantCalls.Load())
+					}
+					if base.txCommits.Load() != 1 || base.txRollbacks.Load() != 0 {
+						t.Fatalf("commits=%d rollbacks=%d, want 1/0", base.txCommits.Load(), base.txRollbacks.Load())
+					}
+				})
 			}
 		})
 	}

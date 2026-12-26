@@ -348,30 +348,28 @@ type connectBatchReadSpec struct {
 	instanceID      string
 	userID          string
 	now             time.Time
-	forShare        bool
+	skipInstance    bool
 	includeGrant    bool
 	speculativeRTID string
 }
 
 func buildConnectReadSteps(ctx context.Context, spec connectBatchReadSpec, snap *connectReadSnapshot) []func(q *sqlc.Queries) error {
 	steps := make([]func(q *sqlc.Queries) error, 0, 6)
-	steps = append(steps, func(q *sqlc.Queries) error {
-		var err error
-		if spec.forShare {
-			snap.inst, err = q.GetInstanceForShare(ctx, sqlc.GetInstanceForShareParams{TenantID: spec.tenantID, ID: spec.instanceID})
-		} else {
+	if !spec.skipInstance {
+		steps = append(steps, func(q *sqlc.Queries) error {
+			var err error
 			snap.inst, err = q.GetInstance(ctx, sqlc.GetInstanceParams{TenantID: spec.tenantID, ID: spec.instanceID})
-		}
-		if errors.Is(err, pgx.ErrNoRows) {
-			snap.instNoRows = true
+			if errors.Is(err, pgx.ErrNoRows) {
+				snap.instNoRows = true
+				return nil
+			}
+			if err != nil {
+				return err
+			}
+			snap.instLoaded = true
 			return nil
-		}
-		if err != nil {
-			return err
-		}
-		snap.instLoaded = true
-		return nil
-	})
+		})
+	}
 	steps = append(steps, func(q *sqlc.Queries) error {
 		var err error
 		snap.row, err = q.GetInstanceAccessRow(ctx, sqlc.GetInstanceAccessRowParams{TenantID: spec.tenantID, ID: spec.instanceID})
@@ -551,7 +549,6 @@ func (s *InstanceService) Connect(ctx context.Context, instanceID string, wake b
 		instanceID: instanceID,
 		userID:     p.UserID,
 		now:        readNow,
-		forShare:   false,
 	}, &snap)...)
 	originalVersion, currentVersion, needRuntime, err := evaluateOwnedConnectSnapshot(ctx, p, &snap, batchErr, func(inst sqlc.AgentInstance) (string, error) {
 		var (
@@ -720,34 +717,53 @@ func (s *InstanceService) Connect(ctx context.Context, instanceID string, wake b
 	pair, _ := url.Parse(env)
 	pair.Path = "/pair"
 	pair.Fragment = url.Values{"token": {pairing.Credential}}.Encode()
-	instRTID := effectiveInstanceRuntimeVersionID(inst)
 	if err := s.store.WithScopeTx(ctx, store.Scope{TenantID: sc.TenantID, UserID: p.UserID}, func(q *sqlc.Queries, tx pgx.Tx) error {
-		var recheckSnap connectReadSnapshot
-		speculativeRTID := ""
-		if tx != nil && needRuntime && instRTID != "" {
-			speculativeRTID = instRTID
+		// Acquire the FOR SHARE row lock first so session expiration is evaluated against the post-lock clock.
+		current, err := q.GetInstanceForShare(ctx, sqlc.GetInstanceForShareParams{TenantID: sc.TenantID, ID: instanceID})
+		if err != nil {
+			return notFoundOr(err, "instance")
 		}
+		switch {
+		case !p.SuperAdmin && p.TenantRole == "":
+			return errs.NotFound("instance")
+		case !p.SuperAdmin && p.TenantRole != authz.TenantAdmin:
+			if current.OwnerID != p.UserID {
+				role, rerr := q.GetProjectMemberRole(ctx, sqlc.GetProjectMemberRoleParams{
+					TenantID: current.TenantID, ProjectID: current.ProjectID, UserID: p.UserID,
+				})
+				if rerr != nil && !errors.Is(rerr, pgx.ErrNoRows) {
+					return rerr
+				}
+				if _, cerr := authz.CanInstance(p, role, false); cerr != nil {
+					return cerr
+				}
+				return errs.New(errs.CodePermissionDenied, "only the owner can enter the instance")
+			}
+		default:
+			if current.OwnerID != p.UserID {
+				return errs.New(errs.CodePermissionDenied, "only the owner can enter the instance")
+			}
+		}
+
 		recheckNow := s.clock.Now()
+		curRTID := effectiveInstanceRuntimeVersionID(current)
+		speculativeRTID := ""
+		if tx != nil && needRuntime && curRTID != "" {
+			speculativeRTID = curRTID
+		}
+		recheckSnap := connectReadSnapshot{inst: current, instLoaded: true}
 		recheckBatchErr := store.Batch(ctx, tx, q, buildConnectReadSteps(ctx, connectBatchReadSpec{
 			tenantID:        sc.TenantID,
 			instanceID:      instanceID,
 			userID:          p.UserID,
 			now:             recheckNow,
-			forShare:        true,
+			skipInstance:    true,
 			speculativeRTID: speculativeRTID,
 		}, &recheckSnap)...)
-		origVer, curVer, needRT, err := evaluateOwnedConnectSnapshot(ctx, p, &recheckSnap, recheckBatchErr, func(cur sqlc.AgentInstance) (string, error) {
-			if recheckBatchErr != nil {
-				return "", recheckBatchErr
-			}
-			return q.GetProjectMemberRole(ctx, sqlc.GetProjectMemberRoleParams{
-				TenantID: cur.TenantID, ProjectID: cur.ProjectID, UserID: p.UserID,
-			})
-		})
+		origVer, curVer, needRT, err := evaluateOwnedConnectSnapshot(ctx, p, &recheckSnap, recheckBatchErr, nil)
 		if err != nil {
 			return err
 		}
-		current := recheckSnap.inst
 		if needRT {
 			rtID := effectiveInstanceRuntimeVersionID(current)
 			var rv sqlc.RuntimeVersion
@@ -835,35 +851,40 @@ func (s *InstanceService) IssueGatewayTicket(ctx context.Context, instanceID str
 	now := s.clock.Now()
 	out := &GatewayTicket{Ticket: token, ExpiresAt: now.Add(GatewayTicketTTL)}
 	err = s.store.WithScopeTx(ctx, store.Scope{TenantID: sc.TenantID, UserID: p.UserID}, func(q *sqlc.Queries, tx pgx.Tx) error {
+		// Acquire the FOR SHARE row lock first so session and grant expiration use the post-lock clock
+		// and owners never touch break_glass_grants.
+		inst, err := q.GetInstanceForShare(ctx, sqlc.GetInstanceForShareParams{TenantID: sc.TenantID, ID: instanceID})
+		if err != nil {
+			return notFoundOr(err, "instance")
+		}
 		var (
-			inst sqlc.AgentInstance
-			row  sqlc.GetInstanceAccessRowRow
-			dec  instanceAccessDecision
+			row sqlc.GetInstanceAccessRowRow
+			dec instanceAccessDecision
 		)
 		if tx != nil {
-			var snap connectReadSnapshot
 			readNow := s.clock.Now()
+			includeGrant := inst.OwnerID != p.UserID
+			rtID := effectiveInstanceRuntimeVersionID(inst)
+			speculativeRTID := ""
+			if _, _, wantRT, verErr := validateClientVersionEvidence(ctx); verErr == nil && wantRT && rtID != "" {
+				speculativeRTID = rtID
+			}
+			snap := connectReadSnapshot{inst: inst, instLoaded: true}
 			readBatchErr := store.Batch(ctx, tx, q, buildConnectReadSteps(ctx, connectBatchReadSpec{
-				tenantID:     sc.TenantID,
-				instanceID:   instanceID,
-				userID:       p.UserID,
-				now:          readNow,
-				forShare:     true,
-				includeGrant: true,
+				tenantID:        sc.TenantID,
+				instanceID:      instanceID,
+				userID:          p.UserID,
+				now:             readNow,
+				skipInstance:    true,
+				includeGrant:    includeGrant,
+				speculativeRTID: speculativeRTID,
 			}, &snap)...)
-			if snap.instNoRows {
-				return errs.NotFound("instance")
-			}
-			if !snap.instLoaded {
-				return readBatchErr
-			}
 			if snap.rowNoRows {
 				return errs.NotFound("instance")
 			}
 			if !snap.rowLoaded {
 				return readBatchErr
 			}
-			inst = snap.inst
 			row = snap.row
 			accessRow := instanceAccessRow{
 				ID: row.ID, TenantID: row.TenantID, ProjectID: row.ProjectID, OwnerID: row.OwnerID,
@@ -875,26 +896,36 @@ func (s *InstanceService) IssueGatewayTicket(ctx context.Context, instanceID str
 				if err := decisionError(dec); err != nil {
 					return err
 				}
-				if !snap.grantLoaded && !snap.grantNoRows && readBatchErr != nil {
-					return readBatchErr
-				}
 			} else {
-				var grantErr error
-				switch {
-				case snap.grantNoRows:
-					grantErr = pgx.ErrNoRows
-				case !snap.grantLoaded:
-					grantErr = readBatchErr
+				var (
+					grant    sqlc.BreakGlassGrant
+					grantErr error
+				)
+				if includeGrant {
+					grant = snap.grant
+					switch {
+					case snap.grantNoRows:
+						grantErr = pgx.ErrNoRows
+					case !snap.grantLoaded:
+						grantErr = readBatchErr
+					}
+					if grantErr == nil && readBatchErr != nil &&
+						grant.OwnerID == accessRow.OwnerID && grant.TenantID == accessRow.TenantID &&
+						grant.ProjectID == accessRow.ProjectID && grant.InstanceID == accessRow.ID &&
+						grant.RequesterID == p.UserID && validGrantIdentity(grant) &&
+						grant.Status == domain.BreakGlassActive && grant.ExpiresAt.Valid &&
+						grant.ExpiresAt.Time.After(readNow) {
+						return readBatchErr
+					}
+				} else {
+					if readBatchErr != nil {
+						return readBatchErr
+					}
+					grant, grantErr = q.GetActiveBreakGlassGrant(ctx, sqlc.GetActiveBreakGlassGrantParams{
+						TenantID: accessRow.TenantID, InstanceID: accessRow.ID, RequesterID: p.UserID, Now: ts(readNow),
+					})
 				}
-				if grantErr == nil && readBatchErr != nil &&
-					snap.grant.OwnerID == accessRow.OwnerID && snap.grant.TenantID == accessRow.TenantID &&
-					snap.grant.ProjectID == accessRow.ProjectID && snap.grant.InstanceID == accessRow.ID &&
-					snap.grant.RequesterID == p.UserID && validGrantIdentity(snap.grant) &&
-					snap.grant.Status == domain.BreakGlassActive && snap.grant.ExpiresAt.Valid &&
-					snap.grant.ExpiresAt.Time.After(readNow) {
-					return readBatchErr
-				}
-				dec, err = evaluateInstanceAccessWithGrant(ctx, q, accessRow, p.UserID, readNow, true, snap.grant, grantErr)
+				dec, err = evaluateInstanceAccessWithGrant(ctx, q, accessRow, p.UserID, readNow, true, grant, grantErr)
 				if err != nil {
 					return err
 				}
@@ -917,24 +948,35 @@ func (s *InstanceService) IssueGatewayTicket(ctx context.Context, instanceID str
 			if err != nil {
 				return err
 			}
-			if readBatchErr != nil {
-				return readBatchErr
-			}
 			if needRuntime {
-				rtID := effectiveInstanceRuntimeVersionID(inst)
-				rv, rerr := q.GetRuntimeVersionByID(ctx, rtID)
-				if rerr != nil {
-					return fmt.Errorf("load runtime %s for client version check: %w", rtID, rerr)
+				var rv sqlc.RuntimeVersion
+				if snap.rvRequestedID != "" && snap.rvRequestedID == rtID {
+					switch {
+					case snap.rvNoRows:
+						return fmt.Errorf("load runtime %s for client version check: %w", rtID, pgx.ErrNoRows)
+					case !snap.rvLoaded:
+						return fmt.Errorf("load runtime %s for client version check: %w", rtID, readBatchErr)
+					default:
+						rv = snap.rv
+					}
+				} else {
+					if readBatchErr != nil {
+						return readBatchErr
+					}
+					var rerr error
+					rv, rerr = q.GetRuntimeVersionByID(ctx, rtID)
+					if rerr != nil {
+						return fmt.Errorf("load runtime %s for client version check: %w", rtID, rerr)
+					}
 				}
 				if err := checkClientVersionAgainstRuntime(origVer, curVer, rv); err != nil {
 					return err
 				}
 			}
-		} else {
-			inst, err = q.GetInstanceForShare(ctx, sqlc.GetInstanceForShareParams{TenantID: sc.TenantID, ID: instanceID})
-			if err != nil {
-				return notFoundOr(err, "instance")
+			if readBatchErr != nil {
+				return readBatchErr
 			}
+		} else {
 			row, dec, err = loadAccessDecision(ctx, q, sc.TenantID, instanceID, p.UserID, s.clock.Now(), true)
 			if err != nil {
 				return err
