@@ -444,6 +444,11 @@ process.exitCode = res.cancelledSignal ? signalExitCode(res.cancelledSignal) : 0
       assert.doesNotMatch(genNoNodeOut, /run-parallel-tasks\.mjs/);
       assert.match(genNoNodeOut, /go tool sqlc generate/);
       assert.match(genNoNodeOut, /go run \.\/internal\/tools\/mgdigest/);
+      const sqlcIdx = genNoNodeOut.indexOf("sqlc generate");
+      const protoIdx = genNoNodeOut.indexOf("buf generate");
+      const mgdigestIdx = genNoNodeOut.indexOf("mgdigest");
+      assert.ok(sqlcIdx !== -1 && protoIdx !== -1 && mgdigestIdx !== -1);
+      assert.ok(sqlcIdx < mgdigestIdx && protoIdx < mgdigestIdx, "fallback gen must run sqlc and proto before mgdigest");
 
       const { stdout: lintNoNodeOut } = await execFileAsync("make", ["-n", "lint"], {
         cwd: repoRoot,
