@@ -191,20 +191,22 @@ func (s *AlertService) ListChannels(ctx context.Context) ([]AlertChannelView, er
 	if err != nil {
 		return nil, err
 	}
-	var out []AlertChannelView
-	err = s.store.WithScope(ctx, sc, func(q *sqlc.Queries) error {
-		rows, err := q.ListAlertChannels(ctx, sc.TenantID)
+	tenantID := sc.TenantID
+	var rows []sqlc.AlertChannel
+	err = withScopeReadBatch(ctx, s.store, store.Scope{TenantID: sc.TenantID, UserID: sc.UserID, ReadOnly: true}, func(q *sqlc.Queries) error {
+		got, err := q.ListAlertChannels(ctx, tenantID)
 		if err != nil {
 			return err
 		}
-		out = make([]AlertChannelView, 0, len(rows))
-		for _, r := range rows {
-			out = append(out, alertChannelView(r))
-		}
+		rows = got
 		return nil
 	})
 	if err != nil {
 		return nil, fmt.Errorf("list alert channels: %w", err)
+	}
+	out := make([]AlertChannelView, 0, len(rows))
+	for _, r := range rows {
+		out = append(out, alertChannelView(r))
 	}
 	return out, nil
 }
@@ -214,19 +216,20 @@ func (s *AlertService) GetChannel(ctx context.Context, id string) (AlertChannelV
 	if err != nil {
 		return AlertChannelView{}, err
 	}
-	var out AlertChannelView
-	err = s.store.WithScope(ctx, sc, func(q *sqlc.Queries) error {
-		r, err := q.GetAlertChannel(ctx, sqlc.GetAlertChannelParams{TenantID: sc.TenantID, ID: id})
+	params := sqlc.GetAlertChannelParams{TenantID: sc.TenantID, ID: id}
+	var row sqlc.AlertChannel
+	err = withScopeReadBatch(ctx, s.store, store.Scope{TenantID: sc.TenantID, UserID: sc.UserID, ReadOnly: true}, func(q *sqlc.Queries) error {
+		r, err := q.GetAlertChannel(ctx, params)
 		if err != nil {
-			return notFoundOr(err, "alert channel")
+			return err
 		}
-		out = alertChannelView(r)
+		row = r
 		return nil
 	})
 	if err != nil {
-		return AlertChannelView{}, fmt.Errorf("get alert channel: %w", err)
+		return AlertChannelView{}, fmt.Errorf("get alert channel: %w", notFoundOr(err, "alert channel"))
 	}
-	return out, nil
+	return alertChannelView(row), nil
 }
 
 func (s *AlertService) CreateChannel(ctx context.Context, in AlertChannelInput) (AlertChannelView, error) {
@@ -549,34 +552,36 @@ func (s *AlertService) ListDeliveries(ctx context.Context, channelID string, lim
 	if limit <= 0 || limit > 200 {
 		limit = 50
 	}
-	var out []AlertDeliveryView
-	err = s.store.WithScope(ctx, sc, func(q *sqlc.Queries) error {
-		rows, err := q.ListAlertDeliveries(ctx, sqlc.ListAlertDeliveriesParams{
-			TenantID:  sc.TenantID,
-			ChannelID: optText(channelID),
-			Limit:     int32(limit), //nolint:gosec // bounded 1..200
-		})
+	params := sqlc.ListAlertDeliveriesParams{
+		TenantID:  sc.TenantID,
+		ChannelID: optText(channelID),
+		Limit:     int32(limit), //nolint:gosec // bounded 1..200
+	}
+	var rows []sqlc.AlertDelivery
+	err = withScopeReadBatch(ctx, s.store, store.Scope{TenantID: sc.TenantID, UserID: sc.UserID, ReadOnly: true}, func(q *sqlc.Queries) error {
+		got, err := q.ListAlertDeliveries(ctx, params)
 		if err != nil {
 			return err
 		}
-		out = make([]AlertDeliveryView, 0, len(rows))
-		for _, r := range rows {
-			out = append(out, AlertDeliveryView{
-				ID:           r.ID,
-				ChannelID:    r.ChannelID,
-				EventType:    r.EventType,
-				Status:       r.Status,
-				StatusCode:   r.StatusCode,
-				ErrorClass:   r.ErrorClass,
-				AttemptCount: r.AttemptCount,
-				CreatedAt:    r.CreatedAt.Time.UTC(),
-				DeliveredAt:  utcTimePtr(r.DeliveredAt),
-			})
-		}
+		rows = got
 		return nil
 	})
 	if err != nil {
 		return nil, fmt.Errorf("list alert deliveries: %w", err)
+	}
+	out := make([]AlertDeliveryView, 0, len(rows))
+	for _, r := range rows {
+		out = append(out, AlertDeliveryView{
+			ID:           r.ID,
+			ChannelID:    r.ChannelID,
+			EventType:    r.EventType,
+			Status:       r.Status,
+			StatusCode:   r.StatusCode,
+			ErrorClass:   r.ErrorClass,
+			AttemptCount: r.AttemptCount,
+			CreatedAt:    r.CreatedAt.Time.UTC(),
+			DeliveredAt:  utcTimePtr(r.DeliveredAt),
+		})
 	}
 	return out, nil
 }
