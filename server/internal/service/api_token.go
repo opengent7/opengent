@@ -15,7 +15,9 @@ import (
 	"github.com/opengent7/opengent/server/internal/auth"
 	"github.com/opengent7/opengent/server/internal/pkg/errs"
 	"github.com/opengent7/opengent/server/internal/pkg/ids"
+	"github.com/opengent7/opengent/server/internal/store"
 	"github.com/opengent7/opengent/server/internal/store/sqlc"
+	"github.com/opengent7/opengent/server/internal/tenant"
 )
 
 const (
@@ -51,6 +53,58 @@ func (s *AuthService) authenticateAPIToken(ctx context.Context, token string) (a
 		UserID: row.ID, Email: row.Email, IsSuperAdmin: row.IsSuperAdmin, MustChangePassword: row.MustChangePassword,
 		TokenID: row.TokenID, Scopes: row.Scopes,
 	}, nil
+}
+
+func (s *AuthService) authenticateAPITokenWithTenant(ctx context.Context, token, tenantRef string) (auth.Identity, tenant.Resolution, error) {
+	if !ids.Valid(ids.Tenant, tenantRef) {
+		id, err := s.authenticateAPIToken(ctx, token)
+		return id, tenant.Resolution{}, err
+	}
+	now := s.clock.Now()
+	var (
+		row         sqlc.GetActiveApiTokenUserWithTenantByIDRow
+		tokenLoaded bool
+		tokenNoRows bool
+	)
+	err := withScopeReadBatch(ctx, s.store, store.Scope{TenantID: tenantRef, ReadOnly: true}, func(q *sqlc.Queries) error {
+		tokenLoaded, tokenNoRows = false, false
+		r, err := q.GetActiveApiTokenUserWithTenantByID(ctx, sqlc.GetActiveApiTokenUserWithTenantByIDParams{
+			TenantID:  tenantRef,
+			TokenHash: auth.HashToken(token),
+			Now:       ts(now),
+		})
+		if err != nil {
+			if errors.Is(err, pgx.ErrNoRows) {
+				tokenNoRows = true
+				return errs.New(errs.CodeUnauthenticated, "invalid API token")
+			}
+			return err
+		}
+		row = r
+		tokenLoaded = true
+		return nil
+	})
+	if tokenNoRows {
+		return auth.Identity{}, tenant.Resolution{}, errs.New(errs.CodeUnauthenticated, "invalid API token")
+	}
+	if err != nil || !tokenLoaded {
+		return auth.Identity{}, tenant.Resolution{}, fmt.Errorf("load API token: %w", err)
+	}
+	if row.Status != "active" {
+		return auth.Identity{}, tenant.Resolution{}, errAccountDisabled
+	}
+	if !row.LastUsedAt.Valid || now.Sub(row.LastUsedAt.Time) > apiTokenTouchEvery {
+		_ = s.store.Queries().TouchApiToken(ctx, sqlc.TouchApiTokenParams{ID: row.TokenID, At: ts(now)})
+	}
+	id := auth.Identity{
+		UserID: row.ID, Email: row.Email, IsSuperAdmin: row.IsSuperAdmin, MustChangePassword: row.MustChangePassword,
+		TokenID: row.TokenID, Scopes: row.Scopes,
+	}
+	if row.TenantID != tenantRef {
+		return id, tenant.Resolution{Err: errs.NotFound("tenant"), Resolved: true}, nil
+	}
+	sc, rerr := buildResolvedTenantScope(id, row.TenantID, row.TenantSlug, row.TenantStatus, row.Role, row.MembershipStatus, row.ServiceAccountFound)
+	return id, tenant.Resolution{Scope: sc, Err: rerr, Resolved: true}, nil
 }
 
 type CreateAPITokenInput struct {
