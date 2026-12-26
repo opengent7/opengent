@@ -9,6 +9,32 @@ SELECT * FROM tenants WHERE id = $1;
 -- name: GetTenantBySlug :one
 SELECT * FROM tenants WHERE slug = $1;
 
+-- name: ResolveTenantByID :one
+SELECT t.id, t.slug, t.status,
+       coalesce(m.role, '')::text AS role,
+       coalesce(m.status, '')::text AS membership_status
+FROM tenants t
+LEFT JOIN memberships m ON m.tenant_id = t.id AND m.user_id = sqlc.arg('user_id')
+WHERE t.id = sqlc.arg('id');
+
+-- name: ResolveTenantBySlug :one
+SELECT t.id, t.slug, t.status,
+       coalesce(m.role, '')::text AS role,
+       coalesce(m.status, '')::text AS membership_status
+FROM tenants t
+LEFT JOIN memberships m ON m.tenant_id = t.id AND m.user_id = sqlc.arg('user_id')
+WHERE t.slug = sqlc.arg('slug');
+
+-- name: ResolveServiceAccountTenantByID :one
+SELECT t.id, t.slug, t.status,
+       coalesce(m.role, '')::text AS role,
+       coalesce(m.status, '')::text AS membership_status,
+       (sa.id IS NOT NULL)::boolean AS service_account_found
+FROM tenants t
+LEFT JOIN memberships m ON m.tenant_id = t.id AND m.user_id = sqlc.arg('user_id')
+LEFT JOIN service_accounts sa ON sa.tenant_id = t.id AND sa.id = sqlc.arg('user_id')
+WHERE t.id = sqlc.arg('id');
+
 -- name: UpdateTenantStatus :one
 UPDATE tenants SET status = $2, updated_at = now() WHERE id = $1 RETURNING *;
 

@@ -51,12 +51,29 @@ func (a Actor) params() (string, pgtype.Text) {
 	return "user", pgtype.Text{String: a.UserID, Valid: true}
 }
 
+func isVirtualKeyInvalidatingInstanceState(state domain.InstanceState) bool {
+	switch state {
+	case domain.StateDeletePending, domain.StateDeleting, domain.StatePurged:
+		return true
+	}
+	return false
+}
+
 func Begin(ctx context.Context, q *sqlc.Queries, tx pgx.Tx, queue *Queue, inst sqlc.AgentInstance, opType string,
 	to domain.InstanceState, actor Actor, idempotencyKey string,
 ) (sqlc.Operation, sqlc.AgentInstance, error) {
-	return beginWithEnqueue(ctx, q, inst, opType, to, actor, idempotencyKey, func(tenantID, opID string) error {
+	op, updated, err := beginWithEnqueue(ctx, q, inst, opType, to, actor, idempotencyKey, func(tenantID, opID string) error {
 		return queue.EnqueueOperation(ctx, tx, tenantID, opID)
 	})
+	if err != nil {
+		return op, updated, err
+	}
+	if isVirtualKeyInvalidatingInstanceState(to) && tx != nil {
+		if _, nerr := tx.Exec(ctx, "SELECT pg_notify($1, $2)", "og_model_gateway_cache", updated.TenantID); nerr != nil {
+			return op, updated, fmt.Errorf("notify model gateway cache: %w", nerr)
+		}
+	}
+	return op, updated, nil
 }
 
 func BeginCapabilityAutoRestart(ctx context.Context, q *sqlc.Queries, tx pgx.Tx, queue *Queue, inst sqlc.AgentInstance,
@@ -142,7 +159,15 @@ func Complete(ctx context.Context, q *sqlc.Queries, inst sqlc.AgentInstance, opT
 		return op, inst, err
 	}
 	inst, err = q.UpdateInstanceState(ctx, sqlc.UpdateInstanceStateParams{TenantID: inst.TenantID, ID: inst.ID, State: string(to)})
-	return op, inst, err
+	if err != nil {
+		return op, inst, err
+	}
+	if isVirtualKeyInvalidatingInstanceState(to) {
+		if nerr := q.NotifyModelGatewayCache(ctx, inst.TenantID); nerr != nil {
+			return op, inst, fmt.Errorf("notify model gateway cache: %w", nerr)
+		}
+	}
+	return op, inst, nil
 }
 
 func Note(ctx context.Context, q *sqlc.Queries, inst sqlc.AgentInstance, opType string, actor Actor, idempotencyKey string) (sqlc.Operation, error) {

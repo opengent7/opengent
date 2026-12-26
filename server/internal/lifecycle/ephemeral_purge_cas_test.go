@@ -50,10 +50,15 @@ type fakeEphemeralPurgeDB struct {
 	leaseMissing       bool
 	instanceUpdated    bool
 	leasePurgeUpdated  bool
+	cacheNotified      bool
 	unexpectedMutation bool
 }
 
-func (f *fakeEphemeralPurgeDB) Exec(_ context.Context, _ string, _ ...any) (pgconn.CommandTag, error) {
+func (f *fakeEphemeralPurgeDB) Exec(_ context.Context, sql string, _ ...any) (pgconn.CommandTag, error) {
+	if strings.Contains(sql, "pg_notify") {
+		f.cacheNotified = true
+		return pgconn.CommandTag{}, nil
+	}
 	f.unexpectedMutation = true
 	return pgconn.CommandTag{}, errors.New("unexpected Exec")
 }
@@ -316,6 +321,9 @@ func TestCommitVerifiedEphemeralPurgeInTxBoundaryMatrix(t *testing.T) {
 			}
 			if db.leasePurgeUpdated != tc.wantLeaseUpdate {
 				t.Fatalf("leasePurgeUpdated = %v, want %v", db.leasePurgeUpdated, tc.wantLeaseUpdate)
+			}
+			if db.cacheNotified != tc.wantInstanceUpdate {
+				t.Fatalf("cacheNotified = %v, want %v", db.cacheNotified, tc.wantInstanceUpdate)
 			}
 			if db.unexpectedMutation {
 				t.Fatal("unexpected database mutation")

@@ -174,6 +174,9 @@ func CommitVerifiedEphemeralPurgeInTx(
 		}); err != nil {
 			return sqlc.EphemeralInstanceLease{}, false, err
 		}
+		if err := q.NotifyModelGatewayCache(ctx, p.TenantID); err != nil {
+			return sqlc.EphemeralInstanceLease{}, false, fmt.Errorf("notify model gateway cache: %w", err)
+		}
 		return sqlc.EphemeralInstanceLease{}, false, nil
 	}
 	if err != nil {
@@ -197,6 +200,9 @@ func CommitVerifiedEphemeralPurgeInTx(
 				TenantID: p.TenantID, ID: p.InstanceID, State: string(domain.StatePurged),
 			}); err != nil {
 				return lease, false, err
+			}
+			if err := q.NotifyModelGatewayCache(ctx, p.TenantID); err != nil {
+				return lease, false, fmt.Errorf("notify model gateway cache: %w", err)
 			}
 		}
 		return lease, false, nil
@@ -225,6 +231,9 @@ func CommitVerifiedEphemeralPurgeInTx(
 		TenantID: p.TenantID, ID: p.InstanceID, State: string(domain.StatePurged),
 	}); err != nil {
 		return sqlc.EphemeralInstanceLease{}, false, err
+	}
+	if err := q.NotifyModelGatewayCache(ctx, p.TenantID); err != nil {
+		return sqlc.EphemeralInstanceLease{}, false, fmt.Errorf("notify model gateway cache: %w", err)
 	}
 	return purgedLease, true, nil
 }

@@ -167,10 +167,14 @@ func TestPostgresDispatchBurstAndSlowSubscriberEviction(t *testing.T) {
 
 	healthy := make(chan []byte, subscriberBuffer)
 	slow := make(chan []byte, 4)
+	healthySub := &postgresSub{ch: healthy}
+	healthySub.alive.Store(true)
+	slowSub := &postgresSub{ch: slow}
+	slowSub.alive.Store(true)
 	bus.mu.Lock()
-	bus.subs["og_events"] = map[chan []byte]func() bool{
-		healthy: nil,
-		slow:    nil,
+	bus.subs["og_events"] = map[chan []byte]*postgresSub{
+		healthy: healthySub,
+		slow:    slowSub,
 	}
 	bus.mu.Unlock()
 
@@ -205,11 +209,13 @@ func TestPostgresDispatchConcurrentDropRace(_ *testing.T) {
 	const subsCount = 64
 	channels := make([]chan []byte, subsCount)
 	bus.mu.Lock()
-	bus.subs["og_events"] = make(map[chan []byte]func() bool, subsCount)
+	bus.subs["og_events"] = make(map[chan []byte]*postgresSub, subsCount)
 	for i := range subsCount {
 		ch := make(chan []byte, 8)
 		channels[i] = ch
-		bus.subs["og_events"][ch] = nil
+		sub := &postgresSub{ch: ch}
+		sub.alive.Store(true)
+		bus.subs["og_events"][ch] = sub
 	}
 	bus.mu.Unlock()
 
@@ -227,4 +233,45 @@ func TestPostgresDispatchConcurrentDropRace(_ *testing.T) {
 		})
 	}
 	wg.Wait()
+}
+
+func TestSubscribeLiveImmediateAliveFalseOnBacklogOverflowAndDisconnect(t *testing.T) {
+	p := newReadyBus("events")
+	defer p.Close()
+
+	sub, err := p.SubscribeLive(t.Context(), "events")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !sub.Alive() {
+		t.Fatal("expected Alive() == true right after SubscribeLive")
+	}
+	for range subscriberBuffer {
+		p.dispatch("events", []byte("x"))
+	}
+	if !sub.Alive() {
+		t.Fatal("expected Alive() == true while buffer not overflowed")
+	}
+	p.dispatch("events", []byte("overflow"))
+	if sub.Alive() {
+		t.Fatal("expected Alive() == false immediately upon overflow, before draining 4096 buffered messages")
+	}
+	if got := len(sub.Events()); got != subscriberBuffer {
+		t.Fatalf("expected %d unread messages still buffered, got %d", subscriberBuffer, got)
+	}
+
+	sub2, err := p.SubscribeLive(t.Context(), "events")
+	if err != nil {
+		t.Fatal(err)
+	}
+	for range 128 {
+		p.dispatch("events", []byte("y"))
+	}
+	p.listenerDown("events")
+	if sub2.Alive() {
+		t.Fatal("expected Alive() == false immediately upon listenerDown, before draining buffered messages")
+	}
+	if got := len(sub2.Events()); got != 128 {
+		t.Fatalf("expected 128 unread messages still buffered, got %d", got)
+	}
 }

@@ -549,6 +549,8 @@ type Querier interface {
 	GetModelRouteGroupPublishedRevisionForShare(ctx context.Context, arg GetModelRouteGroupPublishedRevisionForShareParams) (pgtype.Text, error)
 	GetModelRouteRevision(ctx context.Context, arg GetModelRouteRevisionParams) (ModelRouteRevision, error)
 	GetModelVirtualKeyAuth(ctx context.Context, arg GetModelVirtualKeyAuthParams) (GetModelVirtualKeyAuthRow, error)
+	// scope: credential 模型网关鉴权按虚拟 Key ID 单次读取归属租户、权限快照与平台审计开关。
+	GetModelVirtualKeyAuthByID(ctx context.Context, id string) (GetModelVirtualKeyAuthByIDRow, error)
 	GetModelVirtualKeyForUpdate(ctx context.Context, arg GetModelVirtualKeyForUpdateParams) (ModelVirtualKey, error)
 	GetModelVirtualKeyView(ctx context.Context, arg GetModelVirtualKeyViewParams) (GetModelVirtualKeyViewRow, error)
 	GetNativeAuthCodeForUpdate(ctx context.Context, codeHash string) (NativeAuthCode, error)
@@ -1305,6 +1307,7 @@ type Querier interface {
 	NextSkillVersion(ctx context.Context, arg NextSkillVersionParams) (int32, error)
 	// 发布闸门实际切换时通知所有在线事件流发出 resync，携带本次切换水位 seq 供已在 Open 阶段发出同轮 resync 的流去重。
 	NotifyEnvironmentRolloutChanged(ctx context.Context) error
+	NotifyModelGatewayCache(ctx context.Context, payload string) error
 	// 调用方持有实例锁。只接受本实例的可用快照；已有来源不可被重试覆盖。
 	PinInstanceRecovery(ctx context.Context, arg PinInstanceRecoveryParams) (int64, error)
 	// 首次发送停止指令时固定宽限时间，重试与等待共用同一值。
@@ -1437,6 +1440,9 @@ type Querier interface {
 	// Server-side mTLS instance -> ephemeral lease -> eval trial + live #31 approval + Arm route/model pinning + suite capture lookup (D-144 M3/M4).
 	ResolveEvalTrialGatewayBinding(ctx context.Context, arg ResolveEvalTrialGatewayBindingParams) (ResolveEvalTrialGatewayBindingRow, error)
 	ResolveLLMUsageRequestID(ctx context.Context, arg ResolveLLMUsageRequestIDParams) (string, error)
+	ResolveServiceAccountTenantByID(ctx context.Context, arg ResolveServiceAccountTenantByIDParams) (ResolveServiceAccountTenantByIDRow, error)
+	ResolveTenantByID(ctx context.Context, arg ResolveTenantByIDParams) (ResolveTenantByIDRow, error)
+	ResolveTenantBySlug(ctx context.Context, arg ResolveTenantBySlugParams) (ResolveTenantBySlugRow, error)
 	RestoreDeletingTenant(ctx context.Context, arg RestoreDeletingTenantParams) (Tenant, error)
 	// 审批只作用于待审批的修订；并发审批时后到者得到 no rows。
 	ReviewCustomImageRevision(ctx context.Context, arg ReviewCustomImageRevisionParams) (CustomImageRevision, error)

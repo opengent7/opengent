@@ -52,6 +52,18 @@ func (s *raceStore) WithScope(ctx context.Context, scope store.Scope, fn func(q 
 	return err
 }
 
+func (s *raceStore) WithScopeReadBatch(ctx context.Context, scope store.Scope, steps ...func(q *sqlc.Queries) error) error {
+	s.mu.Lock()
+	s.scopes = append(s.scopes, scope)
+	hook := s.hook
+	s.mu.Unlock()
+	err := s.Store.WithScopeReadBatch(ctx, scope, steps...)
+	if scope.Platform && hook != nil {
+		hook()
+	}
+	return err
+}
+
 func (s *raceStore) used() []store.Scope {
 	s.mu.Lock()
 	defer s.mu.Unlock()
@@ -392,35 +404,35 @@ func TestModelVirtualKeys(t *testing.T) {
 
 	rs := &raceStore{Store: db}
 	keys := service.NewModelVirtualKeyAuthService(rs, clock.Real{}, logger)
+	defer func() { _ = keys.Close() }()
 	if _, err := keys.AuthenticateVirtualKey(ctx, tokenA); err != nil {
 		t.Fatalf("authenticate: %v", err)
 	}
 	scopes := rs.used()
-	if len(scopes) != 2 || !scopes[0].Platform || !scopes[0].ReadOnly || scopes[0].TenantID != "" || scopes[1].Platform || scopes[1].TenantID != w.tenantA {
+	if len(scopes) != 1 || !scopes[0].Platform || !scopes[0].ReadOnly || scopes[0].TenantID != "" {
 		t.Fatalf("scopes: %+v", scopes)
 	}
 	r = c.do(http.MethodPost, "/me/model-keys", map[string]any{"project_id": w.p1, "name": "race"}, bearer(w.memberA), h)
 	expect(t, r, http.StatusCreated, "")
 	raceToken, raceKey := r.str("token"), r.str("id")
-	rs.hook = func() {
-		execSQL(t, store.Scope{TenantID: w.tenantA}, `UPDATE model_virtual_keys SET revoked_at = now(), revoked_reason = 'owner' WHERE id = $1`, raceKey)
-	}
+	execSQL(t, store.Scope{TenantID: w.tenantA}, `UPDATE model_virtual_keys SET revoked_at = now(), revoked_reason = 'owner' WHERE id = $1`, raceKey)
 	if _, err := keys.AuthenticateVirtualKey(ctx, raceToken); err != gateway.ErrVirtualKeyDenied {
-		t.Fatalf("revoked between locate and verify: %v", err)
+		t.Fatalf("revoked key must be denied immediately: %v", err)
 	}
-	rs.hook = func() {
-		execSQL(t, store.Scope{TenantID: w.tenantA}, `DELETE FROM model_virtual_keys WHERE id = $1`, raceKey)
-	}
+	execSQL(t, store.Scope{TenantID: w.tenantA}, `DELETE FROM model_virtual_keys WHERE id = $1`, raceKey)
 	if _, err := keys.AuthenticateVirtualKey(ctx, raceToken); err != gateway.ErrVirtualKeyDenied {
-		t.Fatalf("deleted between locate and verify: %v", err)
+		t.Fatalf("deleted key must be denied immediately: %v", err)
 	}
 
 	rs.hook = nil
+	keysWithCache := service.NewModelVirtualKeyAuthService(rs, clock.Real{}, logger)
+	keysWithCache.EnableSingleProcessCache()
+	defer func() { _ = keysWithCache.Close() }()
 	before := len(rs.used())
-	if _, err := keys.AuthenticateVirtualKey(ctx, unknown); err != gateway.ErrVirtualKeyDenied {
+	if _, err := keysWithCache.AuthenticateVirtualKey(ctx, unknown); err != gateway.ErrVirtualKeyDenied {
 		t.Fatalf("unknown: %v", err)
 	}
-	if _, err := keys.AuthenticateVirtualKey(ctx, unknown); err != gateway.ErrVirtualKeyDenied {
+	if _, err := keysWithCache.AuthenticateVirtualKey(ctx, unknown); err != gateway.ErrVirtualKeyDenied {
 		t.Fatalf("unknown again: %v", err)
 	}
 	if n := len(rs.used()) - before; n != 1 {
@@ -432,8 +444,8 @@ func TestModelVirtualKeys(t *testing.T) {
 			t.Fatalf("valid key: %v", err)
 		}
 	}
-	if n := len(rs.used()) - before; n != 4 {
-		t.Fatalf("a valid key must be looked up and verified every time, got %d transactions", n)
+	if n := len(rs.used()) - before; n != 2 {
+		t.Fatalf("a valid key without active cache must be looked up and verified every time, got %d transactions", n)
 	}
 	var policyRaw []byte
 	scan(t, store.Scope{Platform: true}, `SELECT security_policy FROM tenants WHERE id = $1`, []any{w.tenantA}, &policyRaw)

@@ -169,6 +169,11 @@ func finishCancelledTx(ctx context.Context, q *sqlc.Queries, op sqlc.Operation, 
 		}); err != nil {
 			return "", err
 		}
+		if isVirtualKeyInvalidatingInstanceState(to) {
+			if err := q.NotifyModelGatewayCache(ctx, cur.TenantID); err != nil {
+				return "", fmt.Errorf("notify model gateway cache: %w", err)
+			}
+		}
 		if desired != "" && cur.DesiredState != desired {
 			if err := q.SetInstanceDesiredState(ctx, sqlc.SetInstanceDesiredStateParams{
 				TenantID: cur.TenantID, ID: cur.ID, DesiredState: desired,

@@ -261,15 +261,15 @@ func (s *Store) WithPlatformScope(ctx context.Context, fn func(q *sqlc.Queries) 
 }
 
 func (s *Store) WithScope(ctx context.Context, scope Scope, fn func(q *sqlc.Queries) error) error {
-	return s.WithScopeTx(ctx, scope, func(q *sqlc.Queries, _ pgx.Tx) error { return fn(q) })
+	conn, err := s.pool.Acquire(ctx)
+	if err != nil {
+		return fmt.Errorf("begin tx: %w", err)
+	}
+	return runScopeOnConn(ctx, conn.Conn(), conn.Release, scope, fn)
 }
 
 type SessionTxRunner interface {
 	WithScope(ctx context.Context, scope Scope, fn func(q *sqlc.Queries) error) error
-}
-
-type txBeginner interface {
-	BeginTx(ctx context.Context, txOptions pgx.TxOptions) (pgx.Tx, error)
 }
 
 type sessionTxRunner struct {
@@ -277,7 +277,7 @@ type sessionTxRunner struct {
 }
 
 func (r *sessionTxRunner) WithScope(ctx context.Context, scope Scope, fn func(q *sqlc.Queries) error) error {
-	return runScopeTx(ctx, r.conn, scope, func(q *sqlc.Queries, _ pgx.Tx) error { return fn(q) })
+	return runScopeOnConn(ctx, r.conn.Conn(), nil, scope, fn)
 }
 
 func ParsePGLockTimeoutMS(raw string) int64 {
@@ -419,11 +419,65 @@ func (s *Store) TryWithAdvisoryLock(ctx context.Context, lockKey string, fn func
 	return true, fn()
 }
 
-func (s *Store) WithScopeTx(ctx context.Context, scope Scope, fn func(q *sqlc.Queries, tx pgx.Tx) error) error {
-	return runScopeTx(ctx, s.pool, scope, fn)
+const setScopeSQL = "SELECT set_config('app.tenant_id', $1, true), set_config('app.user_id', $2, true), set_config('app.platform_scope', $3, true)"
+
+func scopeBeginSQL(scope Scope) string {
+	switch {
+	case scope.RepeatableRead && scope.ReadOnly:
+		return "begin isolation level repeatable read read only"
+	case scope.RepeatableRead:
+		return "begin isolation level repeatable read"
+	case scope.ReadOnly:
+		return "begin read only"
+	default:
+		return "begin"
+	}
 }
 
-func runScopeTx(ctx context.Context, beginner txBeginner, scope Scope, fn func(q *sqlc.Queries, tx pgx.Tx) error) (err error) {
+func scopePlatformArg(scope Scope) string {
+	if scope.Platform {
+		return "on"
+	}
+	return ""
+}
+
+func closeConnBestEffort(ctx context.Context, conn *pgx.Conn) {
+	if conn == nil || conn.IsClosed() {
+		return
+	}
+	baseCtx := context.Background()
+	if ctx != nil {
+		baseCtx = context.WithoutCancel(ctx)
+	}
+	closeCtx, cancel := context.WithTimeout(baseCtx, 5*time.Second)
+	_ = conn.Close(closeCtx)
+	cancel()
+}
+
+func cleanupTxConn(ctx context.Context, conn *pgx.Conn) {
+	if conn == nil || conn.IsClosed() {
+		return
+	}
+	pgConn := conn.PgConn()
+	if pgConn.IsBusy() {
+		closeConnBestEffort(ctx, conn)
+		return
+	}
+	if pgConn.TxStatus() != 'I' {
+		baseCtx := context.Background()
+		if ctx != nil {
+			baseCtx = context.WithoutCancel(ctx)
+		}
+		rbCtx, cancel := context.WithTimeout(baseCtx, 5*time.Second)
+		_, rbErr := conn.Exec(rbCtx, "rollback")
+		cancel()
+		if rbErr != nil || conn.IsClosed() || conn.PgConn().IsBusy() || conn.PgConn().TxStatus() != 'I' {
+			closeConnBestEffort(ctx, conn)
+		}
+	}
+}
+
+func (s *Store) WithScopeTx(ctx context.Context, scope Scope, fn func(q *sqlc.Queries, tx pgx.Tx) error) (err error) {
 	opts := pgx.TxOptions{}
 	if scope.ReadOnly {
 		opts.AccessMode = pgx.ReadOnly
@@ -431,7 +485,7 @@ func runScopeTx(ctx context.Context, beginner txBeginner, scope Scope, fn func(q
 	if scope.RepeatableRead {
 		opts.IsoLevel = pgx.RepeatableRead
 	}
-	tx, err := beginner.BeginTx(ctx, opts)
+	tx, err := s.pool.BeginTx(ctx, opts)
 	if err != nil {
 		return fmt.Errorf("begin tx: %w", err)
 	}
@@ -446,13 +500,7 @@ func runScopeTx(ctx context.Context, beginner txBeginner, scope Scope, fn func(q
 			err = errors.Join(err, fmt.Errorf("rollback: %w", rbErr))
 		}
 	}()
-	platform := ""
-	if scope.Platform {
-		platform = "on"
-	}
-	if _, err = tx.Exec(ctx,
-		"SELECT set_config('app.tenant_id', $1, true), set_config('app.user_id', $2, true), set_config('app.platform_scope', $3, true)",
-		scope.TenantID, scope.UserID, platform); err != nil {
+	if _, err = tx.Exec(ctx, setScopeSQL, scope.TenantID, scope.UserID, scopePlatformArg(scope)); err != nil {
 		return fmt.Errorf("set scope: %w", err)
 	}
 	if err = fn(sqlc.New(tx), tx); err != nil {
@@ -460,6 +508,56 @@ func runScopeTx(ctx context.Context, beginner txBeginner, scope Scope, fn func(q
 	}
 	if err = tx.Commit(ctx); err != nil {
 		return fmt.Errorf("commit tx: %w", err)
+	}
+	committed = true
+	return nil
+}
+
+func runScopeOnConn(ctx context.Context, conn *pgx.Conn, release func(), scope Scope, fn func(q *sqlc.Queries) error) (err error) {
+	if release != nil {
+		defer release()
+	}
+
+	batch := &pgx.Batch{}
+	batch.Queue(scopeBeginSQL(scope))
+	batch.Queue(setScopeSQL, scope.TenantID, scope.UserID, scopePlatformArg(scope))
+
+	br := conn.SendBatch(ctx, batch)
+	brClosed := false
+	committed := false
+	defer func() {
+		if !brClosed {
+			_ = br.Close()
+		}
+		if !committed {
+			cleanupTxConn(ctx, conn)
+		}
+	}()
+
+	if _, beginErr := br.Exec(); beginErr != nil {
+		return fmt.Errorf("begin tx: %w", beginErr)
+	}
+	if _, scopeErr := br.Exec(); scopeErr != nil {
+		return fmt.Errorf("set scope: %w", scopeErr)
+	}
+	if closeErr := br.Close(); closeErr != nil {
+		brClosed = true
+		return fmt.Errorf("set scope: %w", closeErr)
+	}
+	brClosed = true
+
+	if err = fn(sqlc.New(conn)); err != nil {
+		return err
+	}
+	tag, commitErr := conn.Exec(ctx, "commit")
+	if commitErr != nil {
+		return fmt.Errorf("commit tx: %w", commitErr)
+	}
+	if tag.String() == "ROLLBACK" {
+		return fmt.Errorf("commit tx: %w", pgx.ErrTxCommitRollback)
+	}
+	if tag.String() != "COMMIT" {
+		return fmt.Errorf("commit tx: unexpected command tag %q", tag.String())
 	}
 	committed = true
 	return nil

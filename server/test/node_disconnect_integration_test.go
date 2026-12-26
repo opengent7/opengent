@@ -57,6 +57,7 @@ func TestStaleSessionNodeInfoDoesNotRestoreDurableStopAck(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	t.Cleanup(func() { lp.built.Nodes.NodeDisconnected(context.Background(), nodeID, t1) })
 	if !nodeDurableStopAck(t, nodeID) {
 		t.Fatal("expected durable_stop_ack=true after upgraded connect")
 	}
@@ -68,6 +69,7 @@ func TestStaleSessionNodeInfoDoesNotRestoreDurableStopAck(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	t.Cleanup(func() { lp.built.Nodes.NodeDisconnected(context.Background(), nodeID, t2) })
 	if !t2.After(t1) {
 		t.Fatalf("connection times %v and %v must differ", t1, t2)
 	}

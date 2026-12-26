@@ -9,6 +9,8 @@ import (
 	"time"
 	"unicode/utf8"
 
+	"github.com/jackc/pgx/v5"
+
 	"github.com/opengent7/opengent/server/internal/audit"
 	"github.com/opengent7/opengent/server/internal/auth"
 	"github.com/opengent7/opengent/server/internal/authz"
@@ -65,6 +67,12 @@ type SAKeyInput struct {
 }
 
 func (s *SAService) manage(ctx context.Context, write bool, fn func(q *sqlc.Queries, sc tenantScope) error) error {
+	return s.manageTx(ctx, write, func(q *sqlc.Queries, _ pgx.Tx, sc tenantScope) error {
+		return fn(q, sc)
+	})
+}
+
+func (s *SAService) manageTx(ctx context.Context, write bool, fn func(q *sqlc.Queries, tx pgx.Tx, sc tenantScope) error) error {
 	sc, p, err := scopeAndPrincipal(ctx)
 	if err != nil {
 		return err
@@ -75,8 +83,8 @@ func (s *SAService) manage(ctx context.Context, write bool, fn func(q *sqlc.Quer
 	if id, ok := auth.FromContext(ctx); write && (!ok || id.TokenID != "") {
 		return errHumanRequired
 	}
-	if err := s.store.WithScope(ctx, store.Scope{TenantID: sc.TenantID, UserID: p.UserID}, func(q *sqlc.Queries) error {
-		return fn(q, tenantScope{tenantID: sc.TenantID, userID: p.UserID})
+	if err := s.store.WithScopeTx(ctx, store.Scope{TenantID: sc.TenantID, UserID: p.UserID}, func(q *sqlc.Queries, tx pgx.Tx) error {
+		return fn(q, tx, tenantScope{tenantID: sc.TenantID, userID: p.UserID})
 	}); err != nil {
 		return fmt.Errorf("service account: %w", err)
 	}
@@ -257,8 +265,11 @@ func (s *SAService) Create(ctx context.Context, in SAInput) (SAView, error) {
 }
 
 func (s *SAService) Update(ctx context.Context, id string, in SAInput) (SAView, error) {
-	var out SAView
-	err := s.manage(ctx, true, func(q *sqlc.Queries, sc tenantScope) error {
+	var (
+		out      SAView
+		tenantID string
+	)
+	err := s.manageTx(ctx, true, func(q *sqlc.Queries, tx pgx.Tx, sc tenantScope) error {
 		if _, err := q.LockServiceAccount(ctx, sqlc.LockServiceAccountParams{TenantID: sc.tenantID, ID: id}); err != nil {
 			return notFoundIfNoRows(err)
 		}
@@ -307,14 +318,21 @@ func (s *SAService) Update(ctx context.Context, id string, in SAInput) (SAView, 
 		if out, err = s.view(ctx, q, sc.tenantID, id); err != nil {
 			return err
 		}
-		return s.audit.Record(ctx, q, audit.Entry{
+		if err := s.audit.Record(ctx, q, audit.Entry{
 			Action: "updateServiceAccount", ResourceType: "service_account", ResourceID: id,
 			Params: map[string]any{
 				"name": cfg.name, "role": cfg.role, "project_ids": cfg.projectIDs, "scopes": cfg.scopes, "status": cfg.status,
 				"model_keys_revoked": keys,
 			},
-		})
+		}); err != nil {
+			return err
+		}
+		tenantID = sc.tenantID
+		return notifyModelGatewayConfigChangedTx(ctx, tx, sc.tenantID)
 	})
+	if err == nil {
+		invalidateModelGatewayCache(tenantID)
+	}
 	return out, err
 }
 
