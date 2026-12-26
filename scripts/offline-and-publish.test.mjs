@@ -1082,7 +1082,7 @@ test("t3code-preflight parallel heavy jobs overlap concurrently, preserve output
       encoding: "utf8",
     });
     assert.notEqual(shallowRes.status, 0, "shallow clone missing first parent must fail closed");
-    assert.match(shallowRes.stderr, /shallow history missing first parent/);
+    assert.match(shallowRes.stderr, /shallow t3code repository cannot authoritatively verify/);
     assert.ok(c1.length === 40);
 
     // 2. Parallel heavy jobs (sdk_sync + artifact): controlled stubs prove overlap, deterministic stdout/stderr order,
@@ -1106,7 +1106,8 @@ test("t3code-preflight parallel heavy jobs overlap concurrently, preserve output
 set -euo pipefail
 if [ "\${OG_HANG_SDK:-0}" = "1" ]; then
   sleep 30 &
-  echo $! > "${sdkPidFile}"
+  printf '%s\n' "$!" > "${sdkPidFile}.tmp"
+  mv "${sdkPidFile}.tmp" "${sdkPidFile}"
   wait
 fi
 if [ "\${OG_BARRIER:-0}" = "1" ]; then
@@ -1127,7 +1128,8 @@ exit "\${OG_SDK_RC:-0}"
 set -euo pipefail
 if [ "\${OG_HANG_ART:-0}" = "1" ]; then
   sleep 30 &
-  echo $! > "${artPidFile}"
+  printf '%s\n' "$!" > "${artPidFile}.tmp"
+  mv "${artPidFile}.tmp" "${artPidFile}"
   wait
 fi
 if [ "\${OG_BARRIER:-0}" = "1" ]; then
@@ -1150,7 +1152,9 @@ exit "\${OG_ART_RC:-0}"
       encoding: "utf8",
     });
     assert.equal(okRun.status, 0, okRun.stderr);
-    assert.ok(okRun.stdout.indexOf("sdk-sync-out") < okRun.stdout.indexOf("verified artifact image"));
+    const sdkOutIdx = okRun.stdout.indexOf("sdk-sync-out");
+    const artOutIdx = okRun.stdout.indexOf("verified artifact image");
+    assert.ok(sdkOutIdx >= 0 && artOutIdx >= 0 && sdkOutIdx < artOutIdx, `unexpected stdout order: ${okRun.stdout}`);
 
     // First job fails (rc=3), second passes -> exit 3, both outputs in deterministic order.
     const firstFail = spawnSync("bash", ["scripts/t3code-preflight.sh", "--require-sdk-sync", "--require-artifact"], {
@@ -1177,10 +1181,19 @@ exit "\${OG_ART_RC:-0}"
       encoding: "utf8",
     });
     assert.equal(bothFail.status, 4);
-    assert.ok(bothFail.stderr.indexOf("sdk-sync-err") < bothFail.stderr.indexOf("artifact image"));
+    const sdkErrIdx = bothFail.stderr.indexOf("sdk-sync-err");
+    const artErrIdx = bothFail.stderr.indexOf("artifact image");
+    assert.ok(sdkErrIdx >= 0 && artErrIdx >= 0 && sdkErrIdx < artErrIdx, `unexpected stderr order: ${bothFail.stderr}`);
 
     // Signal cleanup for INT, TERM, HUP: descendant sleep processes must all terminate (no PPID=1 orphans).
     const { spawn } = await import("node:child_process");
+    const readValidPid = (filePath) => {
+      if (!existsSync(filePath)) return null;
+      const raw = readFileSync(filePath, "utf8").trim();
+      if (!/^[1-9][0-9]*$/.test(raw)) return null;
+      const pid = Number(raw);
+      return Number.isSafeInteger(pid) && pid > 1 ? pid : null;
+    };
     for (const sig of ["SIGINT", "SIGTERM", "SIGHUP"]) {
       rmSync(sdkPidFile, { force: true });
       rmSync(artPidFile, { force: true });
@@ -1189,27 +1202,36 @@ exit "\${OG_ART_RC:-0}"
         env: { ...parEnv, OG_HANG_SDK: "1", OG_HANG_ART: "1" },
         stdio: "ignore",
       });
-      const deadline = Date.now() + 5000;
-      while (Date.now() < deadline && (!existsSync(sdkPidFile) || !existsSync(artPidFile))) {
-        await new Promise((r) => setTimeout(r, 30));
-      }
-      assert.ok(existsSync(sdkPidFile) && existsSync(artPidFile), `${sig}: descendant pids were not spawned`);
-      const sdkDescPid = Number(readFileSync(sdkPidFile, "utf8").trim());
-      const artDescPid = Number(readFileSync(artPidFile, "utf8").trim());
-      child.kill(sig);
-      await new Promise((r) => child.on("close", r));
-      await new Promise((r) => setTimeout(r, 80));
-      for (const [label, pid] of [["sdk", sdkDescPid], ["artifact", artDescPid]]) {
-        let alive = true;
-        try {
-          process.kill(pid, 0);
-        } catch {
-          alive = false;
+      try {
+        const deadline = Date.now() + 5000;
+        let sdkDescPid = null;
+        let artDescPid = null;
+        while (Date.now() < deadline) {
+          sdkDescPid = readValidPid(sdkPidFile);
+          artDescPid = readValidPid(artPidFile);
+          if (sdkDescPid !== null && artDescPid !== null) break;
+          await new Promise((r) => setTimeout(r, 30));
         }
-        if (alive) {
-          try { process.kill(pid, "SIGKILL"); } catch {}
+        assert.ok(sdkDescPid !== null && artDescPid !== null, `${sig}: valid descendant pids (>1) were not spawned`);
+        child.kill(sig);
+        await new Promise((r) => child.on("close", r));
+        await new Promise((r) => setTimeout(r, 80));
+        for (const [label, pid] of [["sdk", sdkDescPid], ["artifact", artDescPid]]) {
+          let alive = true;
+          try {
+            process.kill(pid, 0);
+          } catch {
+            alive = false;
+          }
+          if (alive) {
+            try { process.kill(pid, "SIGKILL"); } catch {}
+          }
+          assert.equal(alive, false, `${sig}: ${label} descendant pid ${pid} survived parent signal`);
         }
-        assert.equal(alive, false, `${sig}: ${label} descendant pid ${pid} survived parent signal`);
+      } finally {
+        if (child.exitCode === null && child.signalCode === null) {
+          try { child.kill("SIGKILL"); } catch {}
+        }
       }
     }
   } finally {

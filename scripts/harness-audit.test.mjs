@@ -823,7 +823,8 @@ exec ${JSON.stringify(process.execPath)} "$@"
       `#!/usr/bin/env bash
 if [ "\${1:-}" = "test" ]; then
   sleep 30 &
-  echo $! > "${hangPidFile}"
+  printf '%s\n' "$!" > "${hangPidFile}.tmp"
+  mv "${hangPidFile}.tmp" "${hangPidFile}"
   wait
 fi
 sleep 30 &
@@ -831,6 +832,13 @@ wait
 `,
       { mode: 0o755 },
     );
+    const readValidPid = (filePath) => {
+      if (!existsSync(filePath)) return null;
+      const raw = readFileSyncSafe(filePath).trim();
+      if (!/^[1-9][0-9]*$/.test(raw)) return null;
+      const pid = Number(raw);
+      return Number.isSafeInteger(pid) && pid > 1 ? pid : null;
+    };
     for (const sig of ["SIGINT", "SIGTERM", "SIGHUP"]) {
       rmSync(hangPidFile, { force: true });
       const child = spawn("bash", ["scripts/t3code-fast-check.sh", "--", "--config=custom.ts"], {
@@ -838,25 +846,33 @@ wait
         env: envNode22WithMise24,
         stdio: "ignore",
       });
-      const deadline = Date.now() + 5000;
-      while (Date.now() < deadline && !existsSync(hangPidFile)) {
-        await new Promise((r) => setTimeout(r, 30));
-      }
-      assert.ok(existsSync(hangPidFile), `${sig}: descendant pid was not written`);
-      const descPid = Number(readFileSyncSafe(hangPidFile).trim());
-      child.kill(sig);
-      await new Promise((r) => child.on("close", r));
-      await new Promise((r) => setTimeout(r, 80));
-      let alive = true;
       try {
-        process.kill(descPid, 0);
-      } catch {
-        alive = false;
+        const deadline = Date.now() + 5000;
+        let descPid = null;
+        while (Date.now() < deadline) {
+          descPid = readValidPid(hangPidFile);
+          if (descPid !== null) break;
+          await new Promise((r) => setTimeout(r, 30));
+        }
+        assert.ok(descPid !== null, `${sig}: valid descendant pid (>1) was not written`);
+        child.kill(sig);
+        await new Promise((r) => child.on("close", r));
+        await new Promise((r) => setTimeout(r, 80));
+        let alive = true;
+        try {
+          process.kill(descPid, 0);
+        } catch {
+          alive = false;
+        }
+        if (alive) {
+          try { process.kill(descPid, "SIGKILL"); } catch {}
+        }
+        assert.equal(alive, false, `${sig}: t3code-fast-check descendant pid ${descPid} survived signal`);
+      } finally {
+        if (child.exitCode === null && child.signalCode === null) {
+          try { child.kill("SIGKILL"); } catch {}
+        }
       }
-      if (alive) {
-        try { process.kill(descPid, "SIGKILL"); } catch {}
-      }
-      assert.equal(alive, false, `${sig}: t3code-fast-check descendant pid ${descPid} survived signal`);
     }
     writeFileSync(join(t3Dir, "node_modules/.bin/vp"), origVp, { mode: 0o755 });
 

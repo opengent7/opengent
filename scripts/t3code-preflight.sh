@@ -254,6 +254,11 @@ if not upstream_ref and git_ok("rev-parse", "--verify", "-q", "refs/remotes/orig
     upstream_ref = "refs/remotes/origin/upstream/main"
 
 if upstream_ref:
+    if git_out("rev-parse", "--is-shallow-repository") == "true":
+        sys.stderr.write(
+            f"t3code-preflight: shallow t3code repository cannot authoritatively verify D-140 sync ledger against {upstream_ref}; fetch full history (git fetch --unshallow).\n"
+        )
+        sys.exit(1)
     if not git_ok("rev-parse", "--verify", "-q", upstream_ref):
         sys.stderr.write(f"t3code-preflight: configured upstream ref {upstream_ref} not found in t3code.\n")
         sys.exit(1)
