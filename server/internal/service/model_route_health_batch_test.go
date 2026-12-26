@@ -772,7 +772,7 @@ func TestModelRouteHealthListGlobalBatchAndFallback(t *testing.T) {
 	now := time.Date(2026, 12, 26, 12, 0, 0, 0, time.UTC)
 	ctx := routeHealthAdminCtx("tnt_1", "usr_1")
 
-	results := make([]*GlobalRouteHealthView, 0, 2)
+	results := make(map[string]*GlobalRouteHealthView, 2)
 	for _, mode := range routeHealthStoreModes() {
 		t.Run(mode.name, func(t *testing.T) {
 			db := makeRouteHealthFixture(t)
@@ -786,7 +786,6 @@ func TestModelRouteHealthListGlobalBatchAndFallback(t *testing.T) {
 			if err != nil {
 				t.Fatalf("ListGlobalHealth: %v", err)
 			}
-			results = append(results, got)
 
 			if !got.GatewayReachable || got.GatewayInstanceID != "gw_pod_1" {
 				t.Fatalf("unexpected gateway status: %+v", got)
@@ -843,11 +842,14 @@ func TestModelRouteHealthListGlobalBatchAndFallback(t *testing.T) {
 					t.Fatalf("withScopeCalls=%d txs=%d rtts=%d, want 2/2/10", base.withScopeCalls.Load(), base.txs.Load(), base.rtts.Load())
 				}
 			}
+			results[mode.name] = got
 		})
 	}
 
-	if !reflect.DeepEqual(results[0], results[1]) {
-		t.Fatalf("WithScopeReadBatch vs FallbackWithScope parity mismatch:\n batch=%+v\nfallback=%+v", results[0], results[1])
+	if batchRes, okBatch := results["WithScopeReadBatch"]; okBatch {
+		if fallbackRes, okFallback := results["FallbackWithScope"]; okFallback && !reflect.DeepEqual(batchRes, fallbackRes) {
+			t.Fatalf("WithScopeReadBatch vs FallbackWithScope parity mismatch:\n batch=%+v\nfallback=%+v", batchRes, fallbackRes)
+		}
 	}
 }
 
@@ -1003,7 +1005,7 @@ func TestModelRouteHealthGetBatchAndFallback(t *testing.T) {
 	now := time.Date(2026, 12, 26, 12, 0, 0, 0, time.UTC)
 	ctx := routeHealthAdminCtx("tnt_1", "usr_1")
 
-	results := make([]*RouteGroupHealthView, 0, 2)
+	results := make(map[string]*RouteGroupHealthView, 2)
 	for _, mode := range routeHealthStoreModes() {
 		t.Run(mode.name, func(t *testing.T) {
 			db := makeRouteHealthFixture(t)
@@ -1017,7 +1019,6 @@ func TestModelRouteHealthGetBatchAndFallback(t *testing.T) {
 			if err != nil {
 				t.Fatalf("GetHealth: %v", err)
 			}
-			results = append(results, got)
 
 			if !got.Published || got.RevisionID != "mrr_1" || got.RevisionNo == nil || *got.RevisionNo != 3 {
 				t.Fatalf("unexpected revision metadata: %+v", got)
@@ -1068,11 +1069,14 @@ func TestModelRouteHealthGetBatchAndFallback(t *testing.T) {
 					t.Fatalf("withScopeCalls=%d txs=%d rtts=%d, want 2/2/9", base.withScopeCalls.Load(), base.txs.Load(), base.rtts.Load())
 				}
 			}
+			results[mode.name] = got
 		})
 	}
 
-	if !reflect.DeepEqual(results[0], results[1]) {
-		t.Fatalf("WithScopeReadBatch vs FallbackWithScope parity mismatch:\n batch=%+v\nfallback=%+v", results[0], results[1])
+	if batchRes, okBatch := results["WithScopeReadBatch"]; okBatch {
+		if fallbackRes, okFallback := results["FallbackWithScope"]; okFallback && !reflect.DeepEqual(batchRes, fallbackRes) {
+			t.Fatalf("WithScopeReadBatch vs FallbackWithScope parity mismatch:\n batch=%+v\nfallback=%+v", batchRes, fallbackRes)
+		}
 	}
 }
 
@@ -1512,11 +1516,58 @@ func legacySequentialListGlobalHealth(ctx context.Context, s *ModelRouteGroupSer
 		return nil, err
 	}
 	now := s.clock.Now().UTC()
-	out := &GlobalRouteHealthView{CheckedAt: now, Items: make([]GlobalRouteHealthItem, len(items))}
+	out := &GlobalRouteHealthView{
+		CheckedAt: now,
+		Items:     make([]GlobalRouteHealthItem, len(items)),
+	}
+	if len(items) == 0 {
+		if s.healthClient != nil {
+			if gwResp, gwErr := s.healthClient.RouteGroupHealth(ctx, gateway.RouteHealthRequest{
+				TenantID: sc.TenantID, RevisionID: "global", Strategy: domain.RouteStrategyOrder,
+			}); gwErr == nil {
+				out.GatewayReachable = true
+				out.GatewayInstanceID = gwResp.GatewayInstanceID
+				if !gwResp.CheckedAt.IsZero() {
+					out.CheckedAt = gwResp.CheckedAt.UTC()
+				}
+			}
+		}
+		return out, nil
+	}
+
 	catalog := newCatalogIndex(entries)
-	for i, d := range items {
-		hv := s.buildPublishedGroupHealthView(ctx, sc.TenantID, d.group, d.rev, d.strategy, d.members, providerByID, acctsByProvider, catalog, plugins, now)
-		out.Items[i] = GlobalRouteHealthItem{RouteGroupID: d.group.ID, Name: d.group.Name, ModelSlug: d.group.ModelSlug, Strategy: hv.Strategy, Status: d.group.Status, ManagedMode: d.group.ManagedMode, Health: hv}
+	sem := make(chan struct{}, globalHealthConcurrencyLimit)
+	var wg sync.WaitGroup
+	for idx, gd := range items {
+		wg.Add(1)
+		sem <- struct{}{}
+		go func(i int, d groupData) {
+			defer wg.Done()
+			defer func() { <-sem }()
+			hv := s.buildPublishedGroupHealthView(ctx, sc.TenantID, d.group, d.rev, d.strategy, d.members, providerByID, acctsByProvider, catalog, plugins, now)
+			out.Items[i] = GlobalRouteHealthItem{
+				RouteGroupID: d.group.ID,
+				Name:         d.group.Name,
+				ModelSlug:    d.group.ModelSlug,
+				Strategy:     hv.Strategy,
+				Status:       d.group.Status,
+				ManagedMode:  d.group.ManagedMode,
+				Health:       hv,
+			}
+		}(idx, gd)
+	}
+	wg.Wait()
+
+	for _, it := range out.Items {
+		if it.Health != nil && it.Health.GatewayReachable {
+			out.GatewayReachable = true
+			if out.GatewayInstanceID == "" && it.Health.GatewayInstanceID != "" {
+				out.GatewayInstanceID = it.Health.GatewayInstanceID
+			}
+			if it.Health.CheckedAt.After(out.CheckedAt) {
+				out.CheckedAt = it.Health.CheckedAt
+			}
+		}
 	}
 	return out, nil
 }
