@@ -81,3 +81,27 @@ SELECT EXISTS (
             AND o.status IN ('pending', 'running')
       )
 )::boolean;
+
+-- name: ListNodeRecoveryTenants :many
+-- scope: platform 节点对账后统一列出本节点上存在到期可恢复实例的租户（资源池节点覆盖多租户，租户专属节点限定本租户）。
+SELECT DISTINCT i.tenant_id
+FROM agent_instances i
+JOIN target_nodes n
+  ON n.id = i.node_id
+ AND (n.tenant_id = app_pool_tenant() OR i.tenant_id = n.tenant_id)
+ AND n.firewall_healthy
+WHERE n.id = sqlc.arg('node_id')::text
+  AND i.node_id = n.id
+  AND i.state = 'running'
+  AND i.desired_state = 'running'
+  AND (i.actual_state = 'stopped' OR (i.actual_state = 'running' AND i.actual_detail = 'identity_missing'))
+  AND i.node_recovery_not_before IS NOT NULL
+  AND i.node_recovery_not_before <= sqlc.arg('as_of')
+  AND NOT EXISTS (
+      SELECT 1
+      FROM operations o
+      WHERE o.tenant_id = i.tenant_id
+        AND o.instance_id = i.id
+        AND o.status IN ('pending', 'running')
+  )
+ORDER BY i.tenant_id;

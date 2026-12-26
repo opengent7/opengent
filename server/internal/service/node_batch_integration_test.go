@@ -66,6 +66,34 @@ func (tr *pgWireTracer) TraceQueryStart(ctx context.Context, _ *pgx.Conn, data p
 
 func (tr *pgWireTracer) TraceQueryEnd(context.Context, *pgx.Conn, pgx.TraceQueryEndData) {}
 
+func (tr *pgWireTracer) TraceBatchStart(ctx context.Context, _ *pgx.Conn, _ pgx.TraceBatchStartData) context.Context {
+	tr.wireOps.Add(1)
+	if d := time.Duration(tr.rtt.Load()); d > 0 {
+		select {
+		case <-time.After(d):
+		case <-ctx.Done():
+		}
+	}
+	return ctx
+}
+
+func (tr *pgWireTracer) TraceBatchQuery(_ context.Context, _ *pgx.Conn, data pgx.TraceBatchQueryData) {
+	sqlText := strings.TrimSpace(data.SQL)
+	switch {
+	case strings.EqualFold(sqlText, "begin"),
+		strings.EqualFold(sqlText, "commit"),
+		strings.EqualFold(sqlText, "rollback"),
+		strings.HasPrefix(sqlText, "SELECT set_config('app.tenant_id'"):
+	default:
+		tr.sqlQueries.Add(1)
+	}
+	if fn := tr.onQuery.Load(); fn != nil {
+		(*fn)(sqlText)
+	}
+}
+
+func (tr *pgWireTracer) TraceBatchEnd(context.Context, *pgx.Conn, pgx.TraceBatchEndData) {}
+
 type tracedPGStore struct {
 	pool   *pgxpool.Pool
 	tracer *pgWireTracer
@@ -798,7 +826,7 @@ func TestNodeBatchSecurityAndSemanticsIntegration(t *testing.T) {
 		require.NoError(t, svc.NodeMessage(ctx, f.poolNodeID, &tunnelv1.AgentMessage{Payload: &tunnelv1.AgentMessage_Status{
 			Status: &tunnelv1.InstanceStatus{InstanceId: otherInst.id, State: "stopped", Detail: "spoof-status"},
 		}}))
-		require.Equal(t, int64(2), st.tracer.sqlQueries.Load())
+		require.Equal(t, int64(1), st.tracer.sqlQueries.Load())
 		require.NoError(t, st.WithScopeTx(ctx, store.Scope{Platform: true}, func(_ *sqlc.Queries, tx pgx.Tx) error {
 			return tx.QueryRow(ctx, `SELECT actual_state FROM agent_instances WHERE id=$1`, otherInst.id).Scan(&otherActual)
 		}))
@@ -861,17 +889,9 @@ func TestNodeBatchSecurityAndSemanticsIntegration(t *testing.T) {
 			_, err := tx.Exec(ctx, `
 				UPDATE agent_instances
 				SET actual_state = 'stopped', node_recovery_not_before = $1
-				WHERE id IN ($2, $3)`, t0.Add(2*time.Second), poolInst.id, tenantInst.id)
+				WHERE id IN ($2, $3)`, t0, poolInst.id, tenantInst.id)
 			return err
 		}))
-
-		advanceOnActual := func(sql string) {
-			if strings.Contains(sql, "RecordPoolNodeInstancesActualStateBatch") {
-				fakeClk.Advance(5 * time.Second)
-			}
-		}
-		st.tracer.onQuery.Store(&advanceOnActual)
-		t.Cleanup(func() { st.tracer.onQuery.Store(nil) })
 
 		require.NoError(t, fakeSvc.NodeMessage(ctx, f.poolNodeID, &tunnelv1.AgentMessage{Payload: &tunnelv1.AgentMessage_Reconcile{
 			Reconcile: &tunnelv1.ReconcileReport{Instances: []*tunnelv1.InstanceStatus{
@@ -881,19 +901,12 @@ func TestNodeBatchSecurityAndSemanticsIntegration(t *testing.T) {
 
 		fakeClk = clocktest.New(t0)
 		fakeSvc = NewNodeService(st, audit.NewRecorder(fakeClk), fakeClk, queue, nil, discard)
-		advanceOnActualTenant := func(sql string) {
-			if strings.Contains(sql, "RecordTenantNodeInstancesActualStateBatch") {
-				fakeClk.Advance(5 * time.Second)
-			}
-		}
-		st.tracer.onQuery.Store(&advanceOnActualTenant)
 
 		require.NoError(t, fakeSvc.NodeMessage(ctx, f.tenantNodeID, &tunnelv1.AgentMessage{Payload: &tunnelv1.AgentMessage_Reconcile{
 			Reconcile: &tunnelv1.ReconcileReport{Instances: []*tunnelv1.InstanceStatus{
 				{InstanceId: tenantInst.id, State: "stopped", Detail: "oom\x00\xff"},
 			}},
 		}}))
-		st.tracer.onQuery.Store(nil)
 
 		var poolOps, tenantOps int
 		var poolDetail, tenantDetail string

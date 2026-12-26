@@ -949,6 +949,8 @@ type Querier interface {
 	ListNodeEgressInstances(ctx context.Context, arg ListNodeEgressInstancesParams) ([]ListNodeEgressInstancesRow, error)
 	// 调用方先用 GetNodeByID 解析租户，再在租户作用域事务中执行本查询。
 	ListNodeRecoveryInstances(ctx context.Context, arg ListNodeRecoveryInstancesParams) ([]AgentInstance, error)
+	// scope: platform 节点对账后统一列出本节点上存在到期可恢复实例的租户（资源池节点覆盖多租户，租户专属节点限定本租户）。
+	ListNodeRecoveryTenants(ctx context.Context, arg ListNodeRecoveryTenantsParams) ([]string, error)
 	// scope: platform 节点设置同步任务扫描在线节点。
 	ListNodeSettingsNodes(ctx context.Context, cutoff pgtype.Timestamptz) ([]ListNodeSettingsNodesRow, error)
 	// scope: user 站内通知按用户汇总，跨所属租户。
@@ -1283,6 +1285,8 @@ type Querier interface {
 	MarkNodeDisconnected(ctx context.Context, arg MarkNodeDisconnectedParams) error
 	// 当前连接没有防火墙健康快照时保持 fail-closed；重复心跳不制造无意义写入。
 	MarkNodeFirewallUnknown(ctx context.Context, arg MarkNodeFirewallUnknownParams) (int64, error)
+	// scope: platform 节点对账时一次性将本节点未上报实例标记为 missing，按 target_nodes 归属统一校验资源池与租户专属节点。
+	MarkNodeUnreportedInstancesMissing(ctx context.Context, arg MarkNodeUnreportedInstancesMissingParams) error
 	// scope: user 站内通知按用户汇总，跨所属租户。
 	MarkNotificationRead(ctx context.Context, arg MarkNotificationReadParams) (int64, error)
 	// scope: platform 共享池节点对账时一次性将本节点未上报实例标记为 missing，避免按租户循环。
@@ -1399,6 +1403,10 @@ type Querier interface {
 	RecordModelGatewayManagementProbe(ctx context.Context, arg RecordModelGatewayManagementProbeParams) (int64, error)
 	RecordModelGatewayProviderSync(ctx context.Context, arg RecordModelGatewayProviderSyncParams) (ModelGatewayProvider, error)
 	RecordModelProviderTest(ctx context.Context, arg RecordModelProviderTestParams) (int64, error)
+	// scope: platform 节点上报单个实例状态时合并节点存在性校验与归属更新为单条原子 SQL（支持资源池与租户专属节点）。
+	RecordNodeInstanceActualState(ctx context.Context, arg RecordNodeInstanceActualStateParams) (bool, error)
+	// scope: platform 节点对账时通过 UNNEST 一次性批量更新本节点实例的实际状态，按 target_nodes 归属统一校验资源池与租户专属节点。
+	RecordNodeInstancesActualStateBatch(ctx context.Context, arg RecordNodeInstancesActualStateBatchParams) error
 	// scope: identity 节点凭隧道身份按操作 ID 与命令序号写回放置在自身上的操作结果。
 	// 按 o.attempts 严格匹配当前等待阶段，且仅在 node_result = '' 时一次性落库，防止重放覆写已确认回执。
 	RecordOperationNodeResult(ctx context.Context, arg RecordOperationNodeResultParams) (int64, error)

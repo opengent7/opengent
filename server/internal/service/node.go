@@ -468,41 +468,31 @@ const (
 
 func (s *NodeService) recordStatus(ctx context.Context, nodeID string, st *tunnelv1.InstanceStatus) error {
 	observedAt := s.clock.Now()
+	instanceID, actualState, actualDetail := "", "", ""
+	if ids.Valid(ids.Instance, st.GetInstanceId()) {
+		instanceID = st.GetInstanceId()
+		actualState = truncate(st.GetState(), 32)
+		actualDetail = truncate(st.GetDetail(), 255)
+	}
 	return s.store.WithScope(ctx, store.Scope{Platform: true}, func(q *sqlc.Queries) error {
-		node, err := q.GetNodeByID(ctx, nodeID)
-		if errors.Is(err, pgx.ErrNoRows) {
-			return tunnel.ErrNodeRemoved
-		}
+		nodeExists, err := q.RecordNodeInstanceActualState(ctx, sqlc.RecordNodeInstanceActualStateParams{
+			NodeID:              nodeID,
+			ID:                  instanceID,
+			ActualState:         actualState,
+			ActualDetail:        actualDetail,
+			ObservedAt:          ts(observedAt),
+			StableBefore:        ts(observedAt.Add(-nodeRecoveryStableWindow)),
+			RecoveryBaseSeconds: nodeRecoveryBaseDelay.Seconds(),
+			RecoveryMaxSeconds:  nodeRecoveryMaxDelay.Seconds(),
+		})
 		if err != nil {
 			return err
 		}
-		if !ids.Valid(ids.Instance, st.GetInstanceId()) {
-			return nil
+		if !nodeExists {
+			return tunnel.ErrNodeRemoved
 		}
-		if node.TenantID == ids.PoolTenant {
-			_, err := q.RecordPoolNodeInstanceActualState(ctx, sqlc.RecordPoolNodeInstanceActualStateParams{
-				ID: st.GetInstanceId(), NodeID: nodeID,
-				ActualState: truncate(st.GetState(), 32), ActualDetail: truncate(st.GetDetail(), 255),
-				ObservedAt: ts(observedAt), StableBefore: ts(observedAt.Add(-nodeRecoveryStableWindow)),
-				RecoveryBaseSeconds: nodeRecoveryBaseDelay.Seconds(), RecoveryMaxSeconds: nodeRecoveryMaxDelay.Seconds(),
-			})
-			return err
-		}
-		return recordActual(ctx, q, node.TenantID, nodeID, st, observedAt)
-	})
-}
-
-func recordActual(ctx context.Context, q *sqlc.Queries, tenantID, nodeID string, st *tunnelv1.InstanceStatus, observedAt time.Time) error {
-	if !ids.Valid(ids.Instance, st.GetInstanceId()) {
 		return nil
-	}
-	_, err := q.RecordInstanceActualState(ctx, sqlc.RecordInstanceActualStateParams{
-		TenantID: tenantID, ID: st.GetInstanceId(), NodeID: text(nodeID),
-		ActualState: truncate(st.GetState(), 32), ActualDetail: truncate(st.GetDetail(), 255),
-		ObservedAt: ts(observedAt), StableBefore: ts(observedAt.Add(-nodeRecoveryStableWindow)),
-		RecoveryBaseSeconds: nodeRecoveryBaseDelay.Seconds(), RecoveryMaxSeconds: nodeRecoveryMaxDelay.Seconds(),
 	})
-	return err
 }
 
 func prepareReconcileStatuses(instances []*tunnelv1.InstanceStatus) (idsList, states, details []string) {
@@ -535,67 +525,63 @@ func prepareReconcileStatuses(instances []*tunnelv1.InstanceStatus) (idsList, st
 
 func (s *NodeService) reconcile(ctx context.Context, nodeID string, r *tunnelv1.ReconcileReport) error {
 	reported, states, details := prepareReconcileStatuses(r.GetInstances())
+	if reported == nil {
+		reported = []string{}
+	}
 	var recoveryTenants []string
 	observedAt := s.clock.Now()
 	stableBefore := observedAt.Add(-nodeRecoveryStableWindow)
-	err := s.store.WithScope(ctx, store.Scope{Platform: true}, func(q *sqlc.Queries) error {
-		node, err := q.GetNodeByID(ctx, nodeID)
-		if errors.Is(err, pgx.ErrNoRows) {
-			return tunnel.ErrNodeRemoved
-		}
-		if err != nil {
+	err := s.store.WithScopeTx(ctx, store.Scope{Platform: true}, func(q *sqlc.Queries, tx pgx.Tx) error {
+		var (
+			node       sqlc.TargetNode
+			dueTenants []string
+		)
+		asOf := s.clock.Now()
+		steps := make([]func(q *sqlc.Queries) error, 0, 4)
+		steps = append(steps, func(q *sqlc.Queries) error {
+			var err error
+			node, err = q.GetNodeByID(ctx, nodeID)
+			if errors.Is(err, pgx.ErrNoRows) {
+				return tunnel.ErrNodeRemoved
+			}
 			return err
-		}
-		if node.TenantID == ids.PoolTenant {
-			if len(reported) > 0 {
-				if _, err := q.RecordPoolNodeInstancesActualStateBatch(ctx, sqlc.RecordPoolNodeInstancesActualStateBatchParams{
-					NodeID: nodeID, Ids: reported, ActualStates: states, ActualDetails: details,
-					ObservedAt: ts(observedAt), StableBefore: ts(stableBefore),
-					RecoveryBaseSeconds: nodeRecoveryBaseDelay.Seconds(), RecoveryMaxSeconds: nodeRecoveryMaxDelay.Seconds(),
-				}); err != nil {
-					return err
-				}
-			}
-			if err := q.MarkPoolNodeUnreportedInstancesMissing(ctx, sqlc.MarkPoolNodeUnreportedInstancesMissingParams{
-				NodeID: nodeID, ReportedIds: reported, ObservedAt: ts(observedAt),
-			}); err != nil {
-				return err
-			}
-			if node.FirewallHealthy {
-				recoveryNow := s.clock.Now()
-				if recoveryTenants, err = q.ListPoolNodeRecoveryTenants(ctx, sqlc.ListPoolNodeRecoveryTenantsParams{
-					NodeID: nodeID, AsOf: ts(recoveryNow),
-				}); err != nil {
-					return err
-				}
-			}
-			return nil
-		}
+		})
 		if len(reported) > 0 {
-			if _, err := q.RecordTenantNodeInstancesActualStateBatch(ctx, sqlc.RecordTenantNodeInstancesActualStateBatchParams{
-				TenantID: node.TenantID, NodeID: nodeID, Ids: reported, ActualStates: states, ActualDetails: details,
-				ObservedAt: ts(observedAt), StableBefore: ts(stableBefore),
-				RecoveryBaseSeconds: nodeRecoveryBaseDelay.Seconds(), RecoveryMaxSeconds: nodeRecoveryMaxDelay.Seconds(),
-			}); err != nil {
-				return err
-			}
+			steps = append(steps, func(q *sqlc.Queries) error {
+				return q.RecordNodeInstancesActualStateBatch(ctx, sqlc.RecordNodeInstancesActualStateBatchParams{
+					NodeID:              nodeID,
+					Ids:                 reported,
+					ActualStates:        states,
+					ActualDetails:       details,
+					ObservedAt:          ts(observedAt),
+					StableBefore:        ts(stableBefore),
+					RecoveryBaseSeconds: nodeRecoveryBaseDelay.Seconds(),
+					RecoveryMaxSeconds:  nodeRecoveryMaxDelay.Seconds(),
+				})
+			})
 		}
-		if err := q.MarkUnreportedInstancesMissing(ctx, sqlc.MarkUnreportedInstancesMissingParams{
-			TenantID: node.TenantID, NodeID: text(nodeID), ReportedIds: reported, ObservedAt: ts(observedAt),
-		}); err != nil {
+		steps = append(steps,
+			func(q *sqlc.Queries) error {
+				return q.MarkNodeUnreportedInstancesMissing(ctx, sqlc.MarkNodeUnreportedInstancesMissingParams{
+					NodeID:      nodeID,
+					ReportedIds: reported,
+					ObservedAt:  ts(observedAt),
+				})
+			},
+			func(q *sqlc.Queries) error {
+				var err error
+				dueTenants, err = q.ListNodeRecoveryTenants(ctx, sqlc.ListNodeRecoveryTenantsParams{
+					NodeID: nodeID,
+					AsOf:   ts(asOf),
+				})
+				return err
+			},
+		)
+		if err := store.Batch(ctx, tx, q, steps...); err != nil {
 			return err
 		}
 		if node.FirewallHealthy {
-			recoveryNow := s.clock.Now()
-			hasDue, err := q.HasTenantNodeRecoveryInstances(ctx, sqlc.HasTenantNodeRecoveryInstancesParams{
-				TenantID: node.TenantID, NodeID: nodeID, AsOf: ts(recoveryNow),
-			})
-			if err != nil {
-				return err
-			}
-			if hasDue {
-				recoveryTenants = []string{node.TenantID}
-			}
+			recoveryTenants = dueTenants
 		}
 		return nil
 	})
