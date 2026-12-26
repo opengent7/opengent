@@ -706,22 +706,27 @@ func ensureNotSymlinkInRoot(root *os.Root, name string) error {
 	return nil
 }
 
-func validateOpenedFileSingleLink(f *os.File, label string) (*syscall.Stat_t, error) {
+func validateOpenedFileSingleLinkStat(f *os.File, label string) (os.FileInfo, *syscall.Stat_t, error) {
 	st, err := f.Stat()
 	if err != nil {
-		return nil, fmt.Errorf("stat %s: %w", label, err)
+		return nil, nil, fmt.Errorf("stat %s: %w", label, err)
 	}
 	if !st.Mode().IsRegular() {
-		return nil, fmt.Errorf("ledger file %q must be a regular file", label)
+		return nil, nil, fmt.Errorf("ledger file %q must be a regular file", label)
 	}
 	sys, ok := st.Sys().(*syscall.Stat_t)
 	if !ok || sys == nil {
-		return nil, fmt.Errorf("inspect inode metadata for %s: unsupported stat type", label)
+		return nil, nil, fmt.Errorf("inspect inode metadata for %s: unsupported stat type", label)
 	}
 	if uint64(sys.Nlink) > 1 {
-		return nil, fmt.Errorf("ledger file %q must not have multiple hard links (nlink=%d)", label, sys.Nlink)
+		return nil, nil, fmt.Errorf("ledger file %q must not have multiple hard links (nlink=%d)", label, sys.Nlink)
 	}
-	return sys, nil
+	return st, sys, nil
+}
+
+func validateOpenedFileSingleLink(f *os.File, label string) (*syscall.Stat_t, error) {
+	_, sys, err := validateOpenedFileSingleLinkStat(f, label)
+	return sys, err
 }
 
 func validateExistingFileSingleLinkInRoot(root *os.Root, name string) error {
@@ -1061,13 +1066,30 @@ func scanJSONTokensNoSecretsBudget(raw []byte, rejectDuplicateKeys bool, depth i
 	}
 	dec := json.NewDecoder(bytes.NewReader(raw))
 	dec.UseNumber()
-	if _, err := scanJSONValue(dec, false, rejectDuplicateKeys, depth, budget); err != nil {
+	if _, _, err := scanJSONValueWithCapture(dec, false, rejectDuplicateKeys, false, depth, budget); err != nil {
 		return err
 	}
 	if _, err := dec.Token(); err != io.EOF {
 		return errors.New("invalid trailing JSON tokens")
 	}
 	return nil
+}
+
+func scanAndDecodeJSONNoSecrets(raw []byte, rejectDuplicateKeys bool, depth int) (any, error) {
+	if depth > maxSecretScanDepth {
+		return nil, errors.New("payload rejected: JSON nesting depth exceeds secret inspection limit")
+	}
+	budget := maxSecretScanOps
+	dec := json.NewDecoder(bytes.NewReader(raw))
+	dec.UseNumber()
+	val, _, err := scanJSONValueWithCapture(dec, false, rejectDuplicateKeys, true, depth, &budget)
+	if err != nil {
+		return nil, err
+	}
+	if _, err := dec.Token(); err != io.EOF {
+		return nil, errors.New("invalid trailing JSON tokens")
+	}
+	return val, nil
 }
 
 type containerSecretSummary struct {
@@ -1084,11 +1106,79 @@ type containerSecretSummary struct {
 	isScalarNumericUserPass     bool
 }
 
+func isSafeRedactionValue(s string) bool {
+	if len(s) < 3 {
+		return false
+	}
+	switch s[0] {
+	case 'b', 'B', '*', 'x', 'X', 'r', 'R', '[', '<', '\\', '$', '"', '\'':
+		return safeRedactionValue.MatchString(s)
+	default:
+		return false
+	}
+}
+
+func isSafeCLIFlagToken(s string) bool {
+	return len(s) > 0 && s[0] == '-' && safeCLIFlagToken.MatchString(s)
+}
+
+func isNumericPair(s string) bool {
+	return len(s) >= 3 && s[0] >= '0' && s[0] <= '9' && strings.ContainsRune(s, ':') && numericPairRe.MatchString(s)
+}
+
+func mayMatchHardSecret0(s string) bool {
+	if len(s) < 15 {
+		return false
+	}
+	for i := 0; i+2 < len(s); i++ {
+		switch s[i] {
+		case 's':
+			if s[i+1] == 'k' && s[i+2] == '-' {
+				return true
+			}
+		case 'g':
+			if s[i+1] == 'h' || s[i+1] == 'l' || s[i+1] == 'i' {
+				return true
+			}
+		case 'h':
+			if s[i+1] == 'f' && s[i+2] == '_' {
+				return true
+			}
+		case 'n':
+			if s[i+1] == 'p' && s[i+2] == 'm' {
+				return true
+			}
+		case 'x':
+			if s[i+1] == 'o' && s[i+2] == 'x' {
+				return true
+			}
+		case 'A':
+			if s[i+1] == 'K' || s[i+1] == 'S' || s[i+1] == 'I' {
+				return true
+			}
+		case 'y':
+			if s[i+1] == 'a' && s[i+2] == '2' {
+				return true
+			}
+		case 'o':
+			if s[i+1] == 'g' {
+				return true
+			}
+		}
+	}
+	return false
+}
+
 func unwrapCLITokenDecorations(raw string) (string, bool) {
 	s := strings.TrimSpace(raw)
 	wasQuoted := false
 	for len(s) >= 2 {
-		if safeRedactionValue.MatchString(s) {
+		switch s[0] {
+		case '"', '\'', '`', '*', '_', '~':
+		default:
+			return s, wasQuoted
+		}
+		if isSafeRedactionValue(s) {
 			return s, wasQuoted
 		}
 		switch {
@@ -1108,7 +1198,7 @@ func unwrapCLITokenDecorations(raw string) (string, bool) {
 		case s[0] == '_' && s[len(s)-1] == '_' && strings.HasPrefix(strings.TrimLeft(s, "_"), "-"):
 			s = s[1 : len(s)-1]
 		default:
-			return strings.TrimSpace(s), wasQuoted
+			return s, wasQuoted
 		}
 		s = strings.TrimSpace(s)
 	}
@@ -1189,22 +1279,27 @@ func isBundledCurlUserFlag(tok string) bool {
 }
 
 func isNonRedactedUserPassCredential(raw string, strictNumeric bool) bool {
-	clean, _ := unwrapCLITokenDecorations(raw)
-	if clean == "" || safeRedactionValue.MatchString(clean) || safeCLIFlagToken.MatchString(clean) {
+	if !strings.Contains(raw, ":") {
 		return false
 	}
-	if strings.HasPrefix(clean, "+%") || strictRFC3339Re.MatchString(clean) || uriSchemePrefixRe.MatchString(clean) {
+	clean, _ := unwrapCLITokenDecorations(raw)
+	if clean == "" || isSafeRedactionValue(clean) || isSafeCLIFlagToken(clean) {
+		return false
+	}
+	if strings.HasPrefix(clean, "+%") ||
+		(len(clean) >= 20 && clean[0] >= '0' && clean[0] <= '9' && strictRFC3339Re.MatchString(clean)) ||
+		(strings.Contains(clean, "://") && uriSchemePrefixRe.MatchString(clean)) {
 		return false
 	}
 	_, pass, hasColon := strings.Cut(clean, ":")
 	if !hasColon {
 		return false
 	}
-	if !strictNumeric && numericPairRe.MatchString(clean) {
+	if !strictNumeric && isNumericPair(clean) {
 		return false
 	}
 	passClean, _ := unwrapCLITokenDecorations(pass)
-	if passClean == "" || safeRedactionValue.MatchString(passClean) {
+	if passClean == "" || isSafeRedactionValue(passClean) {
 		return false
 	}
 	return true
@@ -1309,7 +1404,12 @@ func checkInlineCLIFlagSecretWithContext(tok string, strictCurl bool) error {
 func summarizeScalarForContainers(raw string) containerSecretSummary {
 	trimmed := strings.TrimSpace(raw)
 	clean, _ := unwrapCLITokenDecorations(trimmed)
-	nonRedacted := trimmed != "" && !safeRedactionValue.MatchString(trimmed) && !safeRedactionValue.MatchString(clean)
+	trimRedacted := isSafeRedactionValue(trimmed)
+	cleanRedacted := trimRedacted
+	if clean != trimmed {
+		cleanRedacted = isSafeRedactionValue(clean)
+	}
+	nonRedacted := trimmed != "" && !trimRedacted && !cleanRedacted
 	return containerSecretSummary{
 		hasSensitiveName:            isSensitiveKeyName(trimmed),
 		hasNonRedactedVal:           nonRedacted,
@@ -1318,10 +1418,10 @@ func summarizeScalarForContainers(raw string) containerSecretSummary {
 		isScalarBundledCurlUserFlag: isBundledCurlUserFlag(clean),
 		isScalarCurlCmd:             isCurlCommandToken(clean),
 		isScalarCurlInlineSecret:    checkInlineCLIFlagSecretWithContext(clean, true) != nil,
-		isScalarSafeCLIFlag:         safeCLIFlagToken.MatchString(clean),
-		isScalarNonRedactedArg:      clean != "" && !safeRedactionValue.MatchString(clean),
+		isScalarSafeCLIFlag:         isSafeCLIFlagToken(clean),
+		isScalarNonRedactedArg:      clean != "" && !cleanRedacted,
 		isScalarNonRedactedUserPass: isNonRedactedUserPassCredential(clean, false),
-		isScalarNumericUserPass:     numericPairRe.MatchString(clean),
+		isScalarNumericUserPass:     isNumericPair(clean),
 	}
 }
 
@@ -1391,7 +1491,7 @@ func (m *mappingPairTracker) finalize() (containerSecretSummary, error) {
 
 func inspectStringScalar(raw string, underSensitiveKey bool, sensitiveErr string, depth int, budget *int) (containerSecretSummary, error) {
 	trimmed := strings.TrimSpace(raw)
-	nonRedacted := trimmed != "" && !safeRedactionValue.MatchString(trimmed)
+	nonRedacted := trimmed != "" && !isSafeRedactionValue(trimmed)
 	if underSensitiveKey && nonRedacted {
 		return containerSecretSummary{}, errors.New(sensitiveErr)
 	}
@@ -1410,80 +1510,101 @@ func inspectStringScalar(raw string, underSensitiveKey bool, sensitiveErr string
 }
 
 func scanJSONValue(dec *json.Decoder, underSensitiveKey, rejectDuplicateKeys bool, depth int, budget *int) (containerSecretSummary, error) {
+	_, sum, err := scanJSONValueWithCapture(dec, underSensitiveKey, rejectDuplicateKeys, false, depth, budget)
+	return sum, err
+}
+
+func scanJSONValueWithCapture(dec *json.Decoder, underSensitiveKey, rejectDuplicateKeys, capture bool, depth int, budget *int) (any, containerSecretSummary, error) {
 	if depth > maxSecretScanDepth {
-		return containerSecretSummary{}, errors.New("payload rejected: JSON nesting depth exceeds secret inspection limit")
+		return nil, containerSecretSummary{}, errors.New("payload rejected: JSON nesting depth exceeds secret inspection limit")
 	}
 	if err := consumeScanBudget(budget); err != nil {
-		return containerSecretSummary{}, err
+		return nil, containerSecretSummary{}, err
 	}
 	tok, err := dec.Token()
 	if err != nil {
-		return containerSecretSummary{}, err
+		return nil, containerSecretSummary{}, err
 	}
 	switch v := tok.(type) {
 	case json.Delim:
 		switch v {
 		case '{':
 			seenFold := map[string]bool{}
+			var obj map[string]any
+			if capture {
+				obj = map[string]any{}
+			}
 			pairs := mappingPairTracker{errMsg: "payload rejected: sensitive credential pair holds non-redacted value"}
 			for dec.More() {
 				keyTok, kerr := dec.Token()
 				if kerr != nil {
-					return containerSecretSummary{}, kerr
+					return nil, containerSecretSummary{}, kerr
 				}
 				key, ok := keyTok.(string)
 				if !ok {
-					return containerSecretSummary{}, errors.New("expected JSON object key string")
+					return nil, containerSecretSummary{}, errors.New("expected JSON object key string")
 				}
 				foldKey := canonicalFoldKey(key)
 				if rejectDuplicateKeys && seenFold[foldKey] {
-					return containerSecretSummary{}, errors.New("payload rejected: duplicate JSON object member")
+					return nil, containerSecretSummary{}, errors.New("payload rejected: duplicate JSON object member")
 				}
 				seenFold[foldKey] = true
 				if serr := checkNoSecretsDepthBudget(key, depth+1, budget); serr != nil {
-					return containerSecretSummary{}, serr
+					return nil, containerSecretSummary{}, serr
 				}
 				trimKey := strings.TrimSpace(key)
 				childSensitive := underSensitiveKey || isSensitiveKeyName(trimKey)
-				childSum, verr := scanJSONValue(dec, childSensitive, rejectDuplicateKeys, depth+1, budget)
+				childVal, childSum, verr := scanJSONValueWithCapture(dec, childSensitive, rejectDuplicateKeys, capture, depth+1, budget)
 				if verr != nil {
-					return containerSecretSummary{}, verr
+					return nil, containerSecretSummary{}, verr
+				}
+				if capture {
+					obj[key] = childVal
 				}
 				pairs.record(trimKey, childSum)
 			}
 			if _, err := dec.Token(); err != nil {
-				return containerSecretSummary{}, err
+				return nil, containerSecretSummary{}, err
 			}
-			return pairs.finalize()
+			sum, ferr := pairs.finalize()
+			return obj, sum, ferr
 		case '[':
+			var arr []any
+			if capture {
+				arr = []any{}
+			}
 			seq := argvSeqScanner{seqContext: "argv sequence"}
 			for dec.More() {
-				childSum, verr := scanJSONValue(dec, underSensitiveKey, rejectDuplicateKeys, depth+1, budget)
+				childVal, childSum, verr := scanJSONValueWithCapture(dec, underSensitiveKey, rejectDuplicateKeys, capture, depth+1, budget)
 				if verr != nil {
-					return containerSecretSummary{}, verr
+					return nil, containerSecretSummary{}, verr
+				}
+				if capture {
+					arr = append(arr, childVal)
 				}
 				if err := seq.step(childSum); err != nil {
-					return containerSecretSummary{}, err
+					return nil, containerSecretSummary{}, err
 				}
 			}
 			if _, err := dec.Token(); err != nil {
-				return containerSecretSummary{}, err
+				return nil, containerSecretSummary{}, err
 			}
-			return seq.summary, nil
+			return arr, seq.summary, nil
 		default:
-			return containerSecretSummary{}, errors.New("unexpected JSON delimiter")
+			return nil, containerSecretSummary{}, errors.New("unexpected JSON delimiter")
 		}
 	case string:
-		return inspectStringScalar(v, underSensitiveKey, "payload rejected: sensitive credential key holds non-redacted value", depth, budget)
+		sum, serr := inspectStringScalar(v, underSensitiveKey, "payload rejected: sensitive credential key holds non-redacted value", depth, budget)
+		return v, sum, serr
 	case json.Number:
 		trimmed := strings.TrimSpace(v.String())
 		nonRedacted := trimmed != ""
 		if underSensitiveKey && nonRedacted {
-			return containerSecretSummary{}, errors.New("payload rejected: sensitive credential key holds non-redacted value")
+			return nil, containerSecretSummary{}, errors.New("payload rejected: sensitive credential key holds non-redacted value")
 		}
-		return containerSecretSummary{hasNonRedactedVal: nonRedacted, isScalarNonRedactedArg: nonRedacted}, nil
+		return v, containerSecretSummary{hasNonRedactedVal: nonRedacted, isScalarNonRedactedArg: nonRedacted}, nil
 	}
-	return containerSecretSummary{}, nil
+	return tok, containerSecretSummary{}, nil
 }
 
 func isASCII(s string) bool {
@@ -1651,7 +1772,7 @@ func checkNoSecretsDepthBudget(s string, depth int, budget *int) error {
 	if hasURIWithUserinfo(s) {
 		return errors.New("payload rejected: matched plaintext secret or credential pattern")
 	}
-	if hardSecretPatterns[0].MatchString(s) {
+	if mayMatchHardSecret0(s) && hardSecretPatterns[0].MatchString(s) {
 		return errors.New("payload rejected: matched plaintext secret or credential pattern")
 	}
 	if strings.Contains(s, "eyJ") && strings.Contains(s, ".") && hardSecretPatterns[1].MatchString(s) {
@@ -2168,6 +2289,9 @@ func checkCLICredentialFlags(s string, depth int, budget *int) error {
 }
 
 func checkLogfmtCredentialPairs(s string) error {
+	if !strings.Contains(s, "=") {
+		return nil
+	}
 	for _, line := range strings.Split(s, "\n") {
 		lower := strings.ToLower(line)
 		if !strings.Contains(lower, "=") ||
@@ -2939,7 +3063,7 @@ func checkYAMLCredentialPairs(s string, depth int, budget *int) error {
 		}
 		return nil
 	}
-	if !hasColon && !hasBlockScalarHeader && !hasYAMLStructCue && !hasQuotedOrEscaped && !hasYAMLSeq && !hasNewline {
+	if !hasFlowObj && !hasNewline && !hasQuotedOrEscaped && !hasYAMLSeq {
 		return nil
 	}
 	if hasFlowObj || hasNewline || hasQuotedOrEscaped || hasYAMLSeq {
@@ -3280,6 +3404,103 @@ func checkFindingInputNoSecrets(in FindingInput) error {
 	return nil
 }
 
+func checkEventBounds(ev LedgerEvent) error {
+	checkLen := func(name, val string, maxLen int) error {
+		if len(val) > maxLen {
+			return fmt.Errorf("%s exceeds max length %d", name, maxLen)
+		}
+		return nil
+	}
+
+	if err := checkLen("projectId", ev.ProjectID, maxIDLen); err != nil {
+		return err
+	}
+	if err := checkLen("dismissReason", ev.DismissReason, maxKindLen); err != nil {
+		return err
+	}
+	if err := checkLen("eventId", ev.EventID, maxIDLen); err != nil {
+		return err
+	}
+	if err := checkLen("supersedesEventId", ev.SupersedesEventID, maxIDLen); err != nil {
+		return err
+	}
+	if ev.Task != nil {
+		if err := checkLen("task.rootThreadId", ev.Task.RootThreadID, maxIDLen); err != nil {
+			return err
+		}
+		if err := checkLen("task.runId", ev.Task.RunID, maxIDLen); err != nil {
+			return err
+		}
+		if err := checkLen("task.kind", ev.Task.Kind, maxKindLen); err != nil {
+			return err
+		}
+		if err := checkLen("task.status", ev.Task.Status, maxKindLen); err != nil {
+			return err
+		}
+	}
+	if ev.Factory != nil {
+		if err := checkLen("factory.revision", ev.Factory.Revision, maxIDLen); err != nil {
+			return err
+		}
+		if err := checkLen("factory.digest", ev.Factory.Digest, maxIDLen); err != nil {
+			return err
+		}
+		if err := checkLen("factory.judgeDriver", ev.Factory.JudgeDriver, maxIDLen); err != nil {
+			return err
+		}
+		if err := checkLen("factory.judgeModel", ev.Factory.JudgeModel, maxIDLen); err != nil {
+			return err
+		}
+	}
+	for slug, sc := range ev.Scores {
+		if err := checkLen("scorer."+slug+".rubricDigest", sc.RubricDigest, maxIDLen); err != nil {
+			return err
+		}
+		if err := checkLen("scorer."+slug+".label", sc.Label, maxIDLen); err != nil {
+			return err
+		}
+		if err := checkLen("scorer."+slug+".category", sc.Category, maxIDLen); err != nil {
+			return err
+		}
+		if err := checkLen("scorer."+slug+".summary", sc.Summary, maxSummaryLen); err != nil {
+			return err
+		}
+		for _, ref := range sc.EvidenceRefs {
+			if err := checkLen("scorer."+slug+".evidenceRef", ref, maxEvidenceRefLen); err != nil {
+				return err
+			}
+		}
+	}
+	if ev.Finding != nil {
+		if err := checkLen("finding.category", ev.Finding.Category, maxIDLen); err != nil {
+			return err
+		}
+		if err := checkLen("finding.refType", ev.Finding.RefType, maxKindLen); err != nil {
+			return err
+		}
+		if err := checkLen("finding.refUrl", ev.Finding.RefURL, maxURLLen); err != nil {
+			return err
+		}
+		if err := checkLen("finding.mergedAt", ev.Finding.MergedAt, maxIDLen); err != nil {
+			return err
+		}
+		if err := checkLen("finding.note", ev.Finding.Note, maxFindingNoteLen); err != nil {
+			return err
+		}
+		for _, c := range ev.Finding.Categories {
+			if err := checkLen("finding.categories[]", c, maxIDLen); err != nil {
+				return err
+			}
+		}
+		for _, tk := range ev.Finding.TaskKeys {
+			if err := checkLen("finding.taskKeys[]", tk, maxTaskKeyLen); err != nil {
+				return err
+			}
+		}
+	}
+	return nil
+}
+
 func checkEventNoSecretsAndBounds(ev LedgerEvent) error {
 	checkLen := func(name, val string, maxLen int) error {
 		if len(val) > maxLen {
@@ -3398,14 +3619,9 @@ func validateRawLedgerEventLine(loaded *LoadedFactory, rawLine []byte) (LedgerEv
 	if len(rawLine) > maxLedgerLineBytes {
 		return LedgerEvent{}, fmt.Errorf("ledger line size %d exceeds max %d bytes", len(rawLine), maxLedgerLineBytes)
 	}
-	if err := scanJSONTokensNoSecrets(rawLine, true, 0); err != nil {
+	rawObj, err := scanAndDecodeJSONNoSecrets(rawLine, true, 0)
+	if err != nil {
 		return LedgerEvent{}, err
-	}
-	var rawObj any
-	dec := json.NewDecoder(bytes.NewReader(rawLine))
-	dec.UseNumber()
-	if err := dec.Decode(&rawObj); err != nil {
-		return LedgerEvent{}, fmt.Errorf("invalid JSON: %w", err)
 	}
 	if _, isMap := rawObj.(map[string]any); !isMap {
 		return LedgerEvent{}, errors.New("ledger line must be a JSON object")
@@ -3736,8 +3952,13 @@ func validateRawLedgerEventLine(loaded *LoadedFactory, rawLine []byte) (LedgerEv
 	default:
 		return LedgerEvent{}, fmt.Errorf("unknown ledger event type %q", ev.Event)
 	}
-	if err := checkEventNoSecretsAndBounds(ev); err != nil {
+	if err := checkEventBounds(ev); err != nil {
 		return LedgerEvent{}, err
+	}
+	if len(rawLine) > maxLedgerLineBytes-512 {
+		if raw, merr := marshalJSONNoEscape(ev); merr == nil && len(raw) > maxLedgerLineBytes {
+			return LedgerEvent{}, fmt.Errorf("serialized event size %d bytes exceeds max single-line limit %d bytes", len(raw), maxLedgerLineBytes)
+		}
 	}
 	return ev, nil
 }
@@ -4452,18 +4673,39 @@ func (rs *replayIntegrityState) applyAndValidate(ev LedgerEvent) error {
 	return nil
 }
 
-func readLedgerEventsFromRoot(root *os.Root, loaded *LoadedFactory) ([]LedgerEvent, int, bool, error) {
+type ledgerReadSnapshot struct {
+	events          []LedgerEvent
+	corrupt         int
+	endsWithNewline bool
+	exists          bool
+	statMatched     bool
+	size            int64
+	fileInfo        os.FileInfo
+	integrity       *replayIntegrityState
+}
+
+func readLedgerEventsFromRootWithMeta(root *os.Root, loaded *LoadedFactory) (*ledgerReadSnapshot, error) {
 	if err := ensureNotSymlinkInRoot(root, eventsV2Name); err != nil {
-		return nil, 0, false, err
+		return nil, err
 	}
 	f, err := root.Open(eventsV2Name)
 	if errors.Is(err, os.ErrNotExist) {
-		return nil, 0, true, nil
+		return &ledgerReadSnapshot{
+			endsWithNewline: true,
+			exists:          false,
+			statMatched:     true,
+			integrity:       newReplayIntegrityState(),
+		}, nil
 	}
 	if err != nil {
-		return nil, 0, false, fmt.Errorf("open %s: %w", eventsV2Name, err)
+		return nil, fmt.Errorf("open %s: %w", eventsV2Name, err)
 	}
 	defer func() { _ = f.Close() }()
+
+	st, serr := f.Stat()
+	if serr != nil {
+		return nil, fmt.Errorf("stat %s: %w", eventsV2Name, serr)
+	}
 
 	var events []LedgerEvent
 	integrity := newReplayIntegrityState()
@@ -4471,10 +4713,12 @@ func readLedgerEventsFromRoot(root *os.Root, loaded *LoadedFactory) ([]LedgerEve
 	endsWithNewline := true
 	reader := bufio.NewReaderSize(f, 64*1024)
 	sawAnyBytes := false
+	var bytesRead int64
 
 	for {
 		lineBytes, rerr := readBoundedLine(reader, maxReadLineBytes)
 		if len(lineBytes) > 0 {
+			bytesRead += int64(len(lineBytes))
 			sawAnyBytes = true
 			hasNL := lineBytes[len(lineBytes)-1] == '\n'
 			if errors.Is(rerr, io.EOF) && !hasNL {
@@ -4502,13 +4746,38 @@ func readLedgerEventsFromRoot(root *os.Root, loaded *LoadedFactory) ([]LedgerEve
 				corrupt++
 				continue
 			}
-			return nil, corrupt, endsWithNewline, fmt.Errorf("read %s: %w", eventsV2Name, rerr)
+			return &ledgerReadSnapshot{
+				events:          events,
+				corrupt:         corrupt,
+				endsWithNewline: endsWithNewline,
+				exists:          true,
+				size:            bytesRead,
+				fileInfo:        st,
+				integrity:       integrity,
+			}, fmt.Errorf("read %s: %w", eventsV2Name, rerr)
 		}
 	}
 	if !sawAnyBytes {
 		endsWithNewline = true
 	}
-	return events, corrupt, endsWithNewline, nil
+	return &ledgerReadSnapshot{
+		events:          events,
+		corrupt:         corrupt,
+		endsWithNewline: endsWithNewline,
+		exists:          true,
+		statMatched:     st.Size() == bytesRead,
+		size:            bytesRead,
+		fileInfo:        st,
+		integrity:       integrity,
+	}, nil
+}
+
+func readLedgerEventsFromRoot(root *os.Root, loaded *LoadedFactory) ([]LedgerEvent, int, bool, error) {
+	snap, err := readLedgerEventsFromRootWithMeta(root, loaded)
+	if snap == nil {
+		return nil, 0, false, err
+	}
+	return snap.events, snap.corrupt, snap.endsWithNewline, err
 }
 
 var errLineTooLong = errors.New("line exceeds maximum reader size")
@@ -4555,21 +4824,26 @@ type appendPlan struct {
 	merged     []LedgerEvent
 }
 
-func planLedgerAppend(existing []LedgerEvent, corrupt int, endsWithNewline bool, loaded *LoadedFactory, newEvents []LedgerEvent) (*appendPlan, error) {
-	if !endsWithNewline {
+func planLedgerAppendWithSnapshot(snap *ledgerReadSnapshot, loaded *LoadedFactory, newEvents []LedgerEvent) (*appendPlan, error) {
+	if !snap.endsWithNewline {
 		return nil, errors.New("events-v2.jsonl has an unterminated last line (possible truncated write); refusing to append to prevent silent event loss—quarantine or repair the trailing line first")
 	}
-	if corrupt > 0 {
-		return nil, fmt.Errorf("events-v2.jsonl contains %d corrupt or schema-invalid line(s); refusing to append until repaired", corrupt)
+	if snap.corrupt > 0 {
+		return nil, fmt.Errorf("events-v2.jsonl contains %d corrupt or schema-invalid line(s); refusing to append until repaired", snap.corrupt)
 	}
 
-	integrity := newReplayIntegrityState()
-	merged := append([]LedgerEvent{}, existing...)
-	for _, ev := range existing {
-		if err := integrity.applyAndValidate(ev); err != nil {
-			return nil, fmt.Errorf("existing ledger integrity failure: %w", err)
+	integrity := snap.integrity
+	if integrity == nil {
+		integrity = newReplayIntegrityState()
+		for _, ev := range snap.events {
+			if err := integrity.applyAndValidate(ev); err != nil {
+				return nil, fmt.Errorf("existing ledger integrity failure: %w", err)
+			}
 		}
 	}
+
+	merged := make([]LedgerEvent, len(snap.events), len(snap.events)+len(newEvents))
+	copy(merged, snap.events)
 
 	plan := &appendPlan{}
 	for _, ev := range newEvents {
@@ -4596,54 +4870,92 @@ func planLedgerAppend(existing []LedgerEvent, corrupt int, endsWithNewline bool,
 	return plan, nil
 }
 
-func appendLedgerEventsLocked(root *os.Root, loaded *LoadedFactory, newEvents []LedgerEvent) (int, []LedgerEvent, error) {
-	existing, corrupt, endsWithNewline, err := readLedgerEventsFromRoot(root, loaded)
-	if err != nil {
-		return 0, nil, err
-	}
-	plan, err := planLedgerAppend(existing, corrupt, endsWithNewline, loaded, newEvents)
-	if err != nil {
-		return 0, nil, err
-	}
+func appendLedgerEventsWithPlanLocked(root *os.Root, loaded *LoadedFactory, snap *ledgerReadSnapshot, plan *appendPlan) (int, []LedgerEvent, []LedgerEvent, int, error) {
 	if len(plan.toWrite) == 0 {
-		return 0, plan.effective, nil
+		return 0, plan.effective, snap.events, snap.corrupt, nil
 	}
 
 	if err := ensureNotSymlinkInRoot(root, eventsV2Name); err != nil {
-		return 0, nil, err
+		return 0, nil, nil, 0, err
 	}
 	f, err := root.OpenFile(eventsV2Name, os.O_CREATE|os.O_APPEND|os.O_WRONLY, ledgerFilePerm)
 	if err != nil {
-		return 0, nil, fmt.Errorf("open %s for append: %w", eventsV2Name, err)
+		return 0, nil, nil, 0, fmt.Errorf("open %s for append: %w", eventsV2Name, err)
 	}
-	if _, err := validateOpenedFileSingleLink(f, eventsV2Name); err != nil {
+	openInfo, _, err := validateOpenedFileSingleLinkStat(f, eventsV2Name)
+	if err != nil {
 		_ = f.Close()
-		return 0, nil, err
+		return 0, nil, nil, 0, err
 	}
+	preSize := openInfo.Size()
+	sameAsSnapshot := snap != nil && snap.statMatched &&
+		((!snap.exists && preSize == 0) || (snap.exists && snap.fileInfo != nil && os.SameFile(snap.fileInfo, openInfo) && preSize == snap.size))
+
 	if err := f.Chmod(ledgerFilePerm); err != nil {
 		_ = f.Close()
-		return 0, nil, err
+		return 0, nil, nil, 0, err
 	}
+	var expectedBytes int64
 	for _, line := range plan.toWrite {
-		if _, werr := f.Write(append(line, '\n')); werr != nil {
-			_ = f.Close()
-			return 0, nil, werr
-		}
+		expectedBytes += int64(len(line) + 1)
+	}
+	writeBuf := make([]byte, 0, expectedBytes)
+	for _, line := range plan.toWrite {
+		writeBuf = append(writeBuf, line...)
+		writeBuf = append(writeBuf, '\n')
+	}
+	if _, werr := f.Write(writeBuf); werr != nil {
+		_ = f.Close()
+		return 0, nil, nil, 0, werr
 	}
 	if err := f.Sync(); err != nil {
 		_ = f.Close()
-		return 0, nil, err
+		return 0, nil, nil, 0, err
 	}
 	if err := f.Close(); err != nil {
-		return 0, nil, err
+		return 0, nil, nil, 0, err
+	}
+
+	if sameAsSnapshot {
+		if err := ensureNotSymlinkInRoot(root, eventsV2Name); err != nil {
+			return 0, nil, nil, 0, fmt.Errorf("post-append verification failed: %w", err)
+		}
+		vf, oerr := root.Open(eventsV2Name)
+		if oerr != nil {
+			return 0, nil, nil, 0, fmt.Errorf("post-append verification failed: %w", oerr)
+		}
+		postInfo, _, serr := validateOpenedFileSingleLinkStat(vf, eventsV2Name)
+		if serr != nil {
+			_ = vf.Close()
+			return 0, nil, nil, 0, fmt.Errorf("post-append verification failed: %w", serr)
+		}
+		if os.SameFile(openInfo, postInfo) && postInfo.Size() == preSize+expectedBytes {
+			if _, seekErr := vf.Seek(preSize, io.SeekStart); seekErr == nil {
+				tailBytes, rerr := io.ReadAll(io.LimitReader(vf, expectedBytes+1))
+				_ = vf.Close()
+				if rerr != nil {
+					return 0, nil, nil, 0, fmt.Errorf("post-append verification failed: %w", rerr)
+				}
+				if int64(len(tailBytes)) == expectedBytes {
+					if err := verifyAppendedTailBytes(loaded, tailBytes, plan.writtenIDs); err != nil {
+						return 0, nil, nil, 0, err
+					}
+					return len(plan.toWrite), plan.effective, plan.merged, 0, nil
+				}
+			} else {
+				_ = vf.Close()
+			}
+		} else {
+			_ = vf.Close()
+		}
 	}
 
 	after, afterCorrupt, afterNL, verr := readLedgerEventsFromRoot(root, loaded)
 	if verr != nil {
-		return 0, nil, fmt.Errorf("post-append verification failed: %w", verr)
+		return 0, nil, nil, 0, fmt.Errorf("post-append verification failed: %w", verr)
 	}
 	if afterCorrupt > 0 || !afterNL {
-		return 0, nil, fmt.Errorf("post-append verification detected corruption (corrupt=%d, trailingNewline=%v)", afterCorrupt, afterNL)
+		return 0, nil, nil, 0, fmt.Errorf("post-append verification detected corruption (corrupt=%d, trailingNewline=%v)", afterCorrupt, afterNL)
 	}
 	afterSet := make(map[string]bool, len(after))
 	for _, ev := range after {
@@ -4651,10 +4963,64 @@ func appendLedgerEventsLocked(root *os.Root, loaded *LoadedFactory, newEvents []
 	}
 	for _, id := range plan.writtenIDs {
 		if !afterSet[id] {
-			return 0, nil, fmt.Errorf("post-append verification failed: event %s missing after write", id)
+			return 0, nil, nil, 0, fmt.Errorf("post-append verification failed: event %s missing after write", id)
 		}
 	}
-	return len(plan.toWrite), plan.effective, nil
+	return len(plan.toWrite), plan.effective, after, afterCorrupt, nil
+}
+
+func verifyAppendedTailBytes(loaded *LoadedFactory, tailBytes []byte, writtenIDs []string) error {
+	if len(tailBytes) == 0 || tailBytes[len(tailBytes)-1] != '\n' {
+		return fmt.Errorf("post-append verification detected corruption (corrupt=1, trailingNewline=false)")
+	}
+	reader := bufio.NewReader(bytes.NewReader(tailBytes))
+	corrupt := 0
+	endsWithNewline := true
+	seenIDs := make(map[string]bool, len(writtenIDs))
+	parsedCount := 0
+	for {
+		lineBytes, rerr := readBoundedLine(reader, maxReadLineBytes)
+		if len(lineBytes) > 0 {
+			hasNL := lineBytes[len(lineBytes)-1] == '\n'
+			if errors.Is(rerr, io.EOF) && !hasNL {
+				endsWithNewline = false
+				corrupt++
+				break
+			}
+			trimmed := bytes.TrimSpace(lineBytes)
+			if len(trimmed) > 0 {
+				ev, verr := validateRawLedgerEventLine(loaded, trimmed)
+				if verr != nil {
+					corrupt++
+				} else {
+					seenIDs[ev.EventID] = true
+					parsedCount++
+				}
+			}
+		}
+		if errors.Is(rerr, io.EOF) {
+			break
+		}
+		if rerr != nil {
+			if errors.Is(rerr, errLineTooLong) {
+				corrupt++
+				continue
+			}
+			return fmt.Errorf("post-append verification failed: %w", rerr)
+		}
+	}
+	if corrupt > 0 || !endsWithNewline {
+		return fmt.Errorf("post-append verification detected corruption (corrupt=%d, trailingNewline=%v)", corrupt, endsWithNewline)
+	}
+	if parsedCount != len(writtenIDs) {
+		return fmt.Errorf("post-append verification failed: expected %d written event(s), read back %d", len(writtenIDs), parsedCount)
+	}
+	for _, id := range writtenIDs {
+		if !seenIDs[id] {
+			return fmt.Errorf("post-append verification failed: event %s missing after write", id)
+		}
+	}
+	return nil
 }
 
 func randomHex8() string {
@@ -5276,15 +5642,15 @@ func MigrateV1Ledger(loaded *LoadedFactory, ledgerDir, projectID string, dryRun 
 		if _, berr := verifyExistingV1Backup(root, backupName, sum, v1SrcStat, false); berr != nil {
 			return nil, berr
 		}
-		existing, corrupt, endsWithNL, rerr := readLedgerEventsFromRoot(root, loaded)
+		snap, rerr := readLedgerEventsFromRootWithMeta(root, loaded)
 		if rerr != nil {
 			return nil, rerr
 		}
-		plan, perr := planLedgerAppend(existing, corrupt, endsWithNL, loaded, events)
+		plan, perr := planLedgerAppendWithSnapshot(snap, loaded, events)
 		if perr != nil {
 			return nil, perr
 		}
-		res.State = ComputeLedgerState(loaded, plan.merged, corrupt, projectID, nil)
+		res.State = ComputeLedgerState(loaded, plan.merged, snap.corrupt, projectID, nil)
 		return res, nil
 	}
 
@@ -5292,15 +5658,15 @@ func MigrateV1Ledger(loaded *LoadedFactory, ledgerDir, projectID string, dryRun 
 		if err := validateExistingFileSingleLinkInRoot(root, eventsV2Name); err != nil {
 			return err
 		}
-		existing, corrupt, endsWithNL, rerr := readLedgerEventsFromRoot(root, loaded)
+		snap, rerr := readLedgerEventsFromRootWithMeta(root, loaded)
 		if rerr != nil {
 			return rerr
 		}
-		plan, perr := planLedgerAppend(existing, corrupt, endsWithNL, loaded, events)
+		plan, perr := planLedgerAppendWithSnapshot(snap, loaded, events)
 		if perr != nil {
 			return perr
 		}
-		tmpState, serr := stageAtomicJSONLocked(root, stateV2Name, ComputeLedgerState(loaded, plan.merged, corrupt, "", nil))
+		tmpState, serr := stageAtomicJSONLocked(root, stateV2Name, ComputeLedgerState(loaded, plan.merged, snap.corrupt, "", nil))
 		if serr != nil {
 			return serr
 		}
@@ -5342,16 +5708,12 @@ func MigrateV1Ledger(loaded *LoadedFactory, ledgerDir, projectID string, dryRun 
 			return errors.New("migration output blocked: backup path matched secret pattern")
 		}
 
-		appended, _, aerr := appendLedgerEventsLocked(root, loaded, events)
+		appended, _, allEvents, afterCorrupt, aerr := appendLedgerEventsWithPlanLocked(root, loaded, snap, plan)
 		if aerr != nil {
 			return aerr
 		}
 		res.AppendedEvents = appended
 
-		allEvents, afterCorrupt, _, rerr2 := readLedgerEventsFromRoot(root, loaded)
-		if rerr2 != nil {
-			return rerr2
-		}
 		state := ComputeLedgerState(loaded, allEvents, afterCorrupt, projectID, nil)
 		if werr := commitAtomicJSONLocked(root, ledgerDir, tmpState, stateV2Name); werr != nil {
 			return werr
@@ -5481,10 +5843,11 @@ func RecordJudgeScores(loaded *LoadedFactory, ledgerDir string, in JudgeInput, f
 	var state LedgerStateV2
 
 	err := withLedgerLock(ledgerDir, func(root *os.Root) error {
-		existing, corrupt, endsWithNL, rerr := readLedgerEventsFromRoot(root, loaded)
+		snap, rerr := readLedgerEventsFromRootWithMeta(root, loaded)
 		if rerr != nil {
 			return rerr
 		}
+		existing, corrupt, endsWithNL := snap.events, snap.corrupt, snap.endsWithNewline
 		if !endsWithNL {
 			return errors.New("events-v2.jsonl has an unterminated last line; refusing write until repaired")
 		}
@@ -5579,7 +5942,7 @@ func RecordJudgeScores(loaded *LoadedFactory, ledgerDir string, in JudgeInput, f
 				EvidenceComplete: &evComplete,
 				DismissReason:    dismissReason,
 			}
-			plan, perr := planLedgerAppend(existing, corrupt, endsWithNL, loaded, []LedgerEvent{ev})
+			plan, perr := planLedgerAppendWithSnapshot(snap, loaded, []LedgerEvent{ev})
 			if perr != nil {
 				return perr
 			}
@@ -5587,17 +5950,12 @@ func RecordJudgeScores(loaded *LoadedFactory, ledgerDir string, in JudgeInput, f
 			if serr != nil {
 				return serr
 			}
-			_, eff, aerr := appendLedgerEventsLocked(root, loaded, []LedgerEvent{ev})
+			_, eff, all, afterCorrupt, aerr := appendLedgerEventsWithPlanLocked(root, loaded, snap, plan)
 			if aerr != nil {
 				_ = root.Remove(tmpState)
 				return aerr
 			}
 			storedEvent = eff[0]
-			all, afterCorrupt, _, rerr2 := readLedgerEventsFromRoot(root, loaded)
-			if rerr2 != nil {
-				_ = root.Remove(tmpState)
-				return rerr2
-			}
 			zero := 0
 			state = ComputeLedgerState(loaded, all, afterCorrupt, in.ProjectID, &zero)
 			state.EffectiveTasksDelta = state.TotalTasksScored - curState.TotalTasksScored
@@ -5692,7 +6050,7 @@ func RecordJudgeScores(loaded *LoadedFactory, ledgerDir string, in JudgeInput, f
 				},
 				EvidenceComplete: &evComplete,
 			}
-			plan, perr := planLedgerAppend(existing, corrupt, endsWithNL, loaded, []LedgerEvent{ev})
+			plan, perr := planLedgerAppendWithSnapshot(snap, loaded, []LedgerEvent{ev})
 			if perr != nil {
 				return perr
 			}
@@ -5700,17 +6058,12 @@ func RecordJudgeScores(loaded *LoadedFactory, ledgerDir string, in JudgeInput, f
 			if serr != nil {
 				return serr
 			}
-			_, eff, aerr := appendLedgerEventsLocked(root, loaded, []LedgerEvent{ev})
+			_, eff, all, afterCorrupt, aerr := appendLedgerEventsWithPlanLocked(root, loaded, snap, plan)
 			if aerr != nil {
 				_ = root.Remove(tmpState)
 				return aerr
 			}
 			storedEvent = eff[0]
-			all, afterCorrupt, _, rerr2 := readLedgerEventsFromRoot(root, loaded)
-			if rerr2 != nil {
-				_ = root.Remove(tmpState)
-				return rerr2
-			}
 			zero := 0
 			state = ComputeLedgerState(loaded, all, afterCorrupt, in.ProjectID, &zero)
 			state.LastTaskKey = tKey
@@ -5950,7 +6303,7 @@ func RecordJudgeScores(loaded *LoadedFactory, ledgerDir string, in JudgeInput, f
 			})
 		}
 
-		plan, perr := planLedgerAppend(existing, corrupt, endsWithNL, loaded, toAppend)
+		plan, perr := planLedgerAppendWithSnapshot(snap, loaded, toAppend)
 		if perr != nil {
 			return perr
 		}
@@ -5981,17 +6334,12 @@ func RecordJudgeScores(loaded *LoadedFactory, ledgerDir string, in JudgeInput, f
 			return serr
 		}
 
-		appended, eff, aerr := appendLedgerEventsLocked(root, loaded, toAppend)
+		appended, eff, all, afterCorrupt, aerr := appendLedgerEventsWithPlanLocked(root, loaded, snap, plan)
 		if aerr != nil {
 			_ = root.Remove(tmpState)
 			return aerr
 		}
 		storedEvent = eff[len(eff)-1]
-		all, afterCorrupt, _, rerr2 := readLedgerEventsFromRoot(root, loaded)
-		if rerr2 != nil {
-			_ = root.Remove(tmpState)
-			return rerr2
-		}
 		newTasks := 0
 		if appended > 0 && priorEventCount == 0 {
 			newTasks = 1
@@ -6156,10 +6504,11 @@ func RecordFindingTransition(loaded *LoadedFactory, ledgerDir string, in Finding
 	var storedEvent LedgerEvent
 	var state LedgerStateV2
 	err := withLedgerLock(ledgerDir, func(root *os.Root) error {
-		existing, corrupt, endsWithNL, rerr := readLedgerEventsFromRoot(root, loaded)
+		snap, rerr := readLedgerEventsFromRootWithMeta(root, loaded)
 		if rerr != nil {
 			return rerr
 		}
+		existing, corrupt, endsWithNL := snap.events, snap.corrupt, snap.endsWithNewline
 		if !endsWithNL {
 			return errors.New("events-v2.jsonl has an unterminated last line; refusing write until repaired")
 		}
@@ -6386,7 +6735,7 @@ func RecordFindingTransition(loaded *LoadedFactory, ledgerDir string, in Finding
 			Source:        "live",
 			Finding:       &findingCopy,
 		}
-		plan, perr := planLedgerAppend(existing, corrupt, endsWithNL, loaded, []LedgerEvent{ev})
+		plan, perr := planLedgerAppendWithSnapshot(snap, loaded, []LedgerEvent{ev})
 		if perr != nil {
 			return perr
 		}
@@ -6394,17 +6743,12 @@ func RecordFindingTransition(loaded *LoadedFactory, ledgerDir string, in Finding
 		if serr != nil {
 			return serr
 		}
-		_, eff, aerr := appendLedgerEventsLocked(root, loaded, []LedgerEvent{ev})
+		_, eff, all, afterCorrupt, aerr := appendLedgerEventsWithPlanLocked(root, loaded, snap, plan)
 		if aerr != nil {
 			_ = root.Remove(tmpState)
 			return aerr
 		}
 		storedEvent = eff[0]
-		all, afterCorrupt, _, rerr2 := readLedgerEventsFromRoot(root, loaded)
-		if rerr2 != nil {
-			_ = root.Remove(tmpState)
-			return rerr2
-		}
 		state = ComputeLedgerState(loaded, all, afterCorrupt, in.ProjectID, nil)
 		return commitAtomicJSONLocked(root, ledgerDir, tmpState, stateV2Name)
 	})

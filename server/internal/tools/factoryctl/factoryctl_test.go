@@ -4621,7 +4621,7 @@ func TestRound18FinalRegressions(t *testing.T) {
 			"GOCACHE="+strings.TrimSpace(string(goCacheOut)),
 		)
 		for _, target := range []string{"factory-migrate", "factory-report"} {
-			mkSecret := exec.Command("make", "-C", repo, target, "FACTORY_LEDGER_DIR=/tmp/"+signKey+"="+marker)
+			mkSecret := exec.Command("make", "-C", repo, target, "FACTORYCTL="+bin, "FACTORY_LEDGER_DIR=/tmp/"+signKey+"="+marker)
 			mkSecret.Env = baseMakeEnv
 			var mOut, mErr bytes.Buffer
 			mkSecret.Stdout = &mOut
@@ -4629,7 +4629,7 @@ func TestRound18FinalRegressions(t *testing.T) {
 			if err := mkSecret.Run(); err == nil || bytes.Contains(mOut.Bytes(), []byte(marker)) || bytes.Contains(mErr.Bytes(), []byte(marker)) {
 				t.Fatalf("P1-03: make %s echoed secret FACTORY_LEDGER_DIR or succeeded: err=%v out=%s stderr=%s", target, err, mOut.String(), mErr.String())
 			}
-			mkEmpty := exec.Command("make", "-C", repo, target, "FACTORY_LEDGER_DIR=")
+			mkEmpty := exec.Command("make", "-C", repo, target, "FACTORYCTL="+bin, "FACTORY_LEDGER_DIR=")
 			mkEmpty.Env = baseMakeEnv
 			if out, err := mkEmpty.CombinedOutput(); err == nil {
 				t.Fatalf("P2-07: make %s FACTORY_LEDGER_DIR='' must fail without creating default ledger, got ok: %s", target, string(out))
@@ -4916,6 +4916,7 @@ func TestRound19FinalRegressions(t *testing.T) {
 			"GOPATH="+strings.TrimSpace(string(goPathOut)),
 			"GOCACHE="+strings.TrimSpace(string(goCacheOut)),
 		)
+		bin := sharedFactoryctlBin(t)
 		secretDir := "/tmp/" + signKey + "=" + marker
 		for _, target := range []string{"factory-migrate", "factory-report"} {
 			mkDry := exec.Command("make", "-n", "-C", repo, target, "FACTORY_LEDGER_DIR="+secretDir)
@@ -4924,7 +4925,7 @@ func TestRound19FinalRegressions(t *testing.T) {
 			if bytes.Contains(outDry, []byte(marker)) {
 				t.Fatalf("P1-03: make -n %s leaked FACTORY_LEDGER_DIR: %s", target, string(outDry))
 			}
-			mkSyn := exec.Command("make", "-C", repo, target, "FACTORY_LEDGER_DIR="+secretDir, "FACTORY_ARGS=--project-id ui (test)")
+			mkSyn := exec.Command("make", "-C", repo, target, "FACTORYCTL="+bin, "FACTORY_LEDGER_DIR="+secretDir, "FACTORY_ARGS=--project-id ui (test)")
 			mkSyn.Env = baseEnv
 			outSyn, errSyn := mkSyn.CombinedOutput()
 			if errSyn == nil || bytes.Contains(outSyn, []byte(marker)) {
@@ -4932,7 +4933,6 @@ func TestRound19FinalRegressions(t *testing.T) {
 			}
 		}
 
-		bin := sharedFactoryctlBin(t)
 		rawScore, _ := json.Marshal(JudgeInput{
 			ProjectID: "proj", RootThreadID: "t-pos", RunID: "r1", Status: "completed",
 			RecordedAt: "2026-12-11T10:00:00Z", TaskFinishedAt: "2026-12-11T10:00:00Z",
@@ -5277,6 +5277,7 @@ func TestRound20FinalRegressions(t *testing.T) {
 			"GOPATH="+strings.TrimSpace(string(goPathOut)),
 			"GOCACHE="+strings.TrimSpace(string(goCacheOut)),
 		)
+		bin := sharedFactoryctlBin(t)
 		secretDir := "/tmp/" + signKey + "=" + marker
 		for _, target := range []string{"factory-migrate", "factory-report"} {
 			for _, fa := range []string{
@@ -5290,7 +5291,7 @@ func TestRound20FinalRegressions(t *testing.T) {
 				if bytes.Contains(outDry, []byte(marker)) {
 					t.Fatalf("P1-03: make -n %s leaked FACTORY_ARGS (%q): %s", target, fa, string(outDry))
 				}
-				mkRun := exec.Command("make", "-C", repo, target, "FACTORY_ARGS="+fa)
+				mkRun := exec.Command("make", "-C", repo, target, "FACTORYCTL="+bin, "FACTORY_ARGS="+fa)
 				mkRun.Env = baseEnv
 				outRun, errRun := mkRun.CombinedOutput()
 				if errRun == nil || bytes.Contains(outRun, []byte(marker)) {
@@ -5304,7 +5305,6 @@ func TestRound20FinalRegressions(t *testing.T) {
 			t.Fatalf("P1-03: --args-from-env must reject non-allowlisted env var")
 		}
 
-		bin := sharedFactoryctlBin(t)
 		rawScore, _ := json.Marshal(JudgeInput{
 			ProjectID: "proj", RootThreadID: "t-eq", RunID: "r1", Status: "completed",
 			RecordedAt: "2026-12-11T10:00:00Z", TaskFinishedAt: "2026-12-11T10:00:00Z",
@@ -5712,43 +5712,44 @@ func TestRound21FinalRegressions(t *testing.T) {
 			"GOPATH="+strings.TrimSpace(string(goPathOut)),
 			"GOCACHE="+strings.TrimSpace(string(goCacheOut)),
 		)
+		bin := sharedFactoryctlBin(t)
 		d1 := t.TempDir()
 		d2 := t.TempDir()
 		warnArgs := `--project-id $(warning ` + signKey + `=` + canary + `)proj --format json`
-		mkWarn := exec.Command("make", "-C", repo, "factory-report", "FACTORY_LEDGER_DIR="+d1, "FACTORY_ARGS="+warnArgs)
+		mkWarn := exec.Command("make", "-C", repo, "factory-report", "FACTORYCTL="+bin, "FACTORY_LEDGER_DIR="+d1, "FACTORY_ARGS="+warnArgs)
 		mkWarn.Env = baseEnv
 		outWarn, errWarn := mkWarn.CombinedOutput()
 		if errWarn == nil || bytes.Contains(outWarn, []byte(canary)) {
 			t.Fatalf("P1-03 CLI $(warning ...) executed or leaked canary: err=%v out=%s", errWarn, string(outWarn))
 		}
 		shellArgs := `--project-id $(shell printf EXEC_SHOULD_NOT_RUN) --format json`
-		mkShell := exec.Command("make", "-C", repo, "factory-report", "FACTORY_LEDGER_DIR="+d1, "FACTORY_ARGS="+shellArgs)
+		mkShell := exec.Command("make", "-C", repo, "factory-report", "FACTORYCTL="+bin, "FACTORY_LEDGER_DIR="+d1, "FACTORY_ARGS="+shellArgs)
 		mkShell.Env = baseEnv
 		outShell, _ := mkShell.CombinedOutput()
 		if bytes.Contains(outShell, []byte("EXEC_SHOULD_NOT_RUN")) && !bytes.Contains(outShell, []byte("$(shell")) {
 			t.Fatalf("P1-03 CLI $(shell ...) executed: %s", string(outShell))
 		}
 		dollarArgs := `--project-id project$alpha --format json`
-		mkDollar := exec.Command("make", "-C", repo, "factory-report", "FACTORY_LEDGER_DIR="+d1, "FACTORY_ARGS="+dollarArgs)
+		mkDollar := exec.Command("make", "-C", repo, "factory-report", "FACTORYCTL="+bin, "FACTORY_LEDGER_DIR="+d1, "FACTORY_ARGS="+dollarArgs)
 		mkDollar.Env = baseEnv
 		outDollar, errDollar := mkDollar.CombinedOutput()
 		if errDollar != nil || !bytes.Contains(outDollar, []byte(`"projectId": "project$alpha"`)) {
 			t.Fatalf("P1-03 CLI $alpha mangled: err=%v out=%s", errDollar, string(outDollar))
 		}
-		mkEnv := exec.Command("make", "-C", repo, "factory-report")
+		mkEnv := exec.Command("make", "-C", repo, "factory-report", "FACTORYCTL="+bin)
 		mkEnv.Env = append(append([]string{}, baseEnv...), "FACTORY_LEDGER_DIR="+d1, "FACTORY_ARGS="+dollarArgs)
 		outEnv, errEnv := mkEnv.CombinedOutput()
 		if errEnv != nil || !bytes.Contains(outEnv, []byte(`"projectId": "project$alpha"`)) {
 			t.Fatalf("P1-03 ENV $alpha mangled: err=%v out=%s", errEnv, string(outEnv))
 		}
-		mkEnvWarn := exec.Command("make", "-C", repo, "factory-report")
+		mkEnvWarn := exec.Command("make", "-C", repo, "factory-report", "FACTORYCTL="+bin)
 		mkEnvWarn.Env = append(append([]string{}, baseEnv...), "FACTORY_LEDGER_DIR="+d1, "FACTORY_ARGS="+warnArgs)
 		outEnvWarn, errEnvWarn := mkEnvWarn.CombinedOutput()
 		if errEnvWarn == nil || bytes.Contains(outEnvWarn, []byte(canary)) {
 			t.Fatalf("P1-03 ENV $(warning ...) leaked canary: err=%v out=%s", errEnvWarn, string(outEnvWarn))
 		}
 		for _, ldVal := range []string{d1, ""} {
-			mkDup := exec.Command("make", "-C", repo, "factory-migrate", "FACTORY_LEDGER_DIR="+ldVal, "FACTORY_ARGS=--ledger-dir "+d2)
+			mkDup := exec.Command("make", "-C", repo, "factory-migrate", "FACTORYCTL="+bin, "FACTORY_LEDGER_DIR="+ldVal, "FACTORY_ARGS=--ledger-dir "+d2)
 			mkDup.Env = baseEnv
 			if outDup, errDup := mkDup.CombinedOutput(); errDup == nil {
 				t.Fatalf("P2-02 duplicate --ledger-dir (%q vs %q) must fail, got: %s", ldVal, d2, string(outDup))
@@ -5766,7 +5767,6 @@ func TestRound21FinalRegressions(t *testing.T) {
 		if err := run([]string{"score-record", "--repo", repo, "--ledger-dir", d1, "--remaining-budget=0", "--remaining-budget=1", "--judge-driver", "drv", "--judge-model", "mdl"}, bytes.NewReader(rawSimpleScore), &dupBudgetOut); err == nil {
 			t.Fatalf("P2-02 duplicate --remaining-budget must be rejected")
 		}
-		bin := sharedFactoryctlBin(t)
 		for _, badArgs := range [][]string{
 			{"score-record", "--repo", repo, "--judge-driver=--ledger-dir", "--judge-model", "mdl"},
 			{"score-record", "--repo", repo, "--judge-driver", "--ledger-dri=" + d1, "--judge-model", "mdl"},
@@ -10242,4 +10242,160 @@ func TestReopenAfterMergedAndSecondPRConsistency(t *testing.T) {
 			}
 		})
 	}
+}
+
+func TestLedgerIncrementalVerifyAndSecretFastPathParity(t *testing.T) {
+	t.Parallel()
+	repo := repoRootForTest(t)
+	loaded, err := LoadAndValidateFactory(repo)
+	if err != nil {
+		t.Fatalf("LoadAndValidateFactory: %v", err)
+	}
+
+	t.Run("hardSecret0FastPathParity", func(t *testing.T) {
+		t.Parallel()
+		samples := []string{
+			"",
+			"short",
+			"2026-12-11T10:00:00Z",
+			"sha256:0123456789abcdef0123456789abcdef",
+			"sk-" + strings.Repeat("a", 12),
+			"prefix sk-ant-" + strings.Repeat("b", 12) + " suffix",
+			"gh" + "p_" + strings.Repeat("c", 20),
+			"github" + "_pat_" + strings.Repeat("d", 20),
+			"gl" + "pat-" + strings.Repeat("e", 20),
+			"h" + "f_" + strings.Repeat("f", 30),
+			"np" + "m_" + strings.Repeat("g", 36),
+			"xo" + "xb-" + strings.Repeat("h", 10),
+			"AK" + "IA" + strings.Repeat("1", 16),
+			"AS" + "IA" + strings.Repeat("2", 16),
+			"AI" + "za" + strings.Repeat("3", 20),
+			"ya" + "29." + strings.Repeat("4", 16),
+			"og-" + "ph-" + strings.Repeat("a", 16),
+			"og" + "ps2." + strings.Repeat("a", 12),
+			"og" + "vk." + strings.Repeat("a", 12),
+			"og" + "t_" + strings.Repeat("a", 12),
+			"og" + "sa_" + strings.Repeat("a", 12),
+		}
+		for _, s := range samples {
+			want := hardSecretPatterns[0].MatchString(s)
+			got := mayMatchHardSecret0(s) && hardSecretPatterns[0].MatchString(s)
+			if got != want {
+				t.Fatalf("mayMatchHardSecret0 parity mismatch for len=%d: got=%v want=%v", len(s), got, want)
+			}
+		}
+	})
+
+	t.Run("redactionAndTokenFastPathParity", func(t *testing.T) {
+		t.Parallel()
+		samples := []string{
+			"", "*", "**", "***", "****", "xxx", "xxxx", "XXXX",
+			"redacted", "REDACTED", "[REDACTED]", "<redacted>", "<secret>", "<token>",
+			`\u003credacted\u003e`, `\u003csecret\u003e`, `\u003ctoken\u003e`,
+			"${API_TOKEN}", `"***"`, `'[REDACTED]'`, "Bearer ***", "Basic [REDACTED]",
+			"bearer <token>", "completed", "efficiency", "-", "--flag", "-u", "--123",
+			"12:34", "0:0", "a:b", "12:34:56", "not-redacted",
+		}
+		for _, s := range samples {
+			if isSafeRedactionValue(s) != safeRedactionValue.MatchString(s) {
+				t.Fatalf("isSafeRedactionValue(%q) mismatch", s)
+			}
+			if isSafeCLIFlagToken(s) != safeCLIFlagToken.MatchString(s) {
+				t.Fatalf("isSafeCLIFlagToken(%q) mismatch", s)
+			}
+			if isNumericPair(s) != numericPairRe.MatchString(s) {
+				t.Fatalf("isNumericPair(%q) mismatch", s)
+			}
+		}
+	})
+
+	t.Run("scanAndDecodeParity", func(t *testing.T) {
+		t.Parallel()
+		raw := []byte(`{"a":1,"b":"ok","c":[],"d":{},"e":[true,false,null,2.5],"f":{"nested":"val"}}`)
+		got, err := scanAndDecodeJSONNoSecrets(raw, true, 0)
+		if err != nil {
+			t.Fatalf("scanAndDecodeJSONNoSecrets: %v", err)
+		}
+		var want any
+		dec := json.NewDecoder(bytes.NewReader(raw))
+		dec.UseNumber()
+		if err := dec.Decode(&want); err != nil {
+			t.Fatalf("json.Decoder: %v", err)
+		}
+		gotJSON, _ := marshalJSONNoEscape(got)
+		wantJSON, _ := marshalJSONNoEscape(want)
+		if !bytes.Equal(gotJSON, wantJSON) {
+			t.Fatalf("scanAndDecodeJSONNoSecrets mismatch:\ngot:  %s\nwant: %s", gotJSON, wantJSON)
+		}
+		if _, err := scanAndDecodeJSONNoSecrets([]byte(`{"a":1,"A":2}`), true, 0); err == nil {
+			t.Fatalf("expected duplicate folded key rejection")
+		}
+	})
+
+	t.Run("verifyAppendedTailBytesAndFallback", func(t *testing.T) {
+		t.Parallel()
+		dir := t.TempDir()
+		ev1, _, err := RecordJudgeScores(loaded, dir, JudgeInput{
+			ProjectID: "proj", RootThreadID: "th-inc-1", RunID: "r1", Status: "completed",
+			RecordedAt: "2026-12-11T10:00:00Z", TaskFinishedAt: "2026-12-11T10:00:00Z",
+			Judgments: map[string]JudgeScoreItem{"efficiency": {Label: "highly_efficient", Category: "pass"}},
+		}, "rev1", "drv", "mdl")
+		if err != nil {
+			t.Fatalf("RecordJudgeScores #1: %v", err)
+		}
+		raw1, err := marshalJSONNoEscape(ev1)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err := verifyAppendedTailBytes(loaded, raw1, []string{ev1.EventID}); err == nil {
+			t.Fatalf("expected missing trailing newline error")
+		}
+		if err := verifyAppendedTailBytes(loaded, []byte("{bad-json}\n"), []string{ev1.EventID}); err == nil {
+			t.Fatalf("expected corrupt tail error")
+		}
+		if err := verifyAppendedTailBytes(loaded, append(append([]byte{}, raw1...), '\n'), []string{"evt_missing_id"}); err == nil {
+			t.Fatalf("expected missing written event ID error")
+		}
+		if err := verifyAppendedTailBytes(loaded, append(append([]byte{}, raw1...), '\n'), []string{ev1.EventID, "evt_extra_id"}); err == nil {
+			t.Fatalf("expected event count mismatch error")
+		}
+
+		err = withLedgerLock(dir, func(root *os.Root) error {
+			snap, rerr := readLedgerEventsFromRootWithMeta(root, loaded)
+			if rerr != nil {
+				return rerr
+			}
+			snap.statMatched = false
+			ev2 := *ev1
+			ev2.EventID = deterministicEventID("live", "task_scored", "proj", "th-inc-2", "r1", "test")
+			ev2.Task = &LedgerTaskRef{RootThreadID: "th-inc-2", RunID: "r1", Status: "completed", FinishedAt: "2026-12-11T10:05:00Z"}
+			plan, perr := planLedgerAppendWithSnapshot(snap, loaded, []LedgerEvent{ev2})
+			if perr != nil {
+				return perr
+			}
+			appended, _, all, afterCorrupt, aerr := appendLedgerEventsWithPlanLocked(root, loaded, snap, plan)
+			if aerr != nil {
+				return aerr
+			}
+			if appended != 1 || afterCorrupt != 0 || len(all) != 2 {
+				t.Fatalf("unexpected fallback result: appended=%d corrupt=%d total=%d", appended, afterCorrupt, len(all))
+			}
+			return nil
+		})
+		if err != nil {
+			t.Fatalf("stale snapshot fallback failed: %v", err)
+		}
+	})
+
+	t.Run("defaultMakefileFACTORYCTLRender", func(t *testing.T) {
+		t.Parallel()
+		mk := exec.Command("make", "-n", "-C", repo, "factory-check")
+		out, err := mk.CombinedOutput()
+		if err != nil {
+			t.Fatalf("make -n factory-check failed: %v\n%s", err, string(out))
+		}
+		if !bytes.Contains(out, []byte("go run ./internal/tools/factoryctl check --repo ..")) {
+			t.Fatalf("expected default FACTORYCTL command in make -n output, got: %s", string(out))
+		}
+	})
 }
