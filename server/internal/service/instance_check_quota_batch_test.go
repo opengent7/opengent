@@ -155,9 +155,9 @@ func (db *icqFakeDB) Exec(_ context.Context, query string, args ...any) (pgconn.
 		db.desiredStateCalls++
 		if !db.skipHistory && len(args) == 3 {
 			db.desiredStateUpdates = append(db.desiredStateUpdates, sqlc.SetInstanceDesiredStateParams{
-				TenantID:     fmt.Sprint(args[0]),
-				ID:           fmt.Sprint(args[1]),
-				DesiredState: fmt.Sprint(args[2]),
+				DesiredState: fmt.Sprint(args[0]),
+				TenantID:     fmt.Sprint(args[1]),
+				ID:           fmt.Sprint(args[2]),
 			})
 		}
 		err := db.desiredStateErr
@@ -1171,8 +1171,17 @@ func TestInstanceBeginRunningBatchShapesAndFreshPostLockProject(t *testing.T) {
 					t.Fatalf("poolGrant queried mismatch: batched=%v fallback=%v want=%v",
 						batchedDB.poolGrantArgs, fallbackDB.poolGrantArgs, tc.wantPoolQueried)
 				}
+				wantDesiredUpdates := []sqlc.SetInstanceDesiredStateParams{{
+					DesiredState: "running",
+					TenantID:     "tnt_1",
+					ID:           "ins_1",
+				}}
 				if batchedDB.desiredStateCalls != 1 || fallbackDB.desiredStateCalls != 1 {
 					t.Fatalf("desiredStateCalls = (%d, %d), want (1, 1)", batchedDB.desiredStateCalls, fallbackDB.desiredStateCalls)
+				}
+				if !reflect.DeepEqual(batchedDB.desiredStateUpdates, wantDesiredUpdates) || !reflect.DeepEqual(fallbackDB.desiredStateUpdates, wantDesiredUpdates) {
+					t.Fatalf("desiredStateUpdates = (batched=%+v fallback=%+v), want %+v",
+						batchedDB.desiredStateUpdates, fallbackDB.desiredStateUpdates, wantDesiredUpdates)
 				}
 			})
 		}
@@ -1425,7 +1434,10 @@ func beginRunningSequentialBaseline(ctx context.Context, q *sqlc.Queries, inst s
 		return err
 	}
 	class := domain.InstanceClass{CPUMillis: inst.CpuMillis, MemoryBytes: inst.MemoryBytes, DiskBytes: inst.DiskBytes}
-	return checkQuotaSequentialBaseline(ctx, q, project, inst.OwnerID, class, false)
+	if err := checkQuotaSequentialBaseline(ctx, q, project, inst.OwnerID, class, false); err != nil {
+		return err
+	}
+	return q.SetInstanceDesiredState(ctx, sqlc.SetInstanceDesiredStateParams{TenantID: inst.TenantID, ID: inst.ID, DesiredState: "running"})
 }
 
 func BenchmarkInstanceCheckQuota(b *testing.B) {
@@ -1481,15 +1493,14 @@ func BenchmarkInstanceBeginRunning(b *testing.B) {
 
 		b.ResetTimer()
 		for range b.N {
+			var err error
 			if batched {
-				_, _, err := svc.beginRunning(ctx, q, tx, inst, lifecycle.OpRestart, domain.StateRestarting, lifecycle.Actor{UserID: "usr_1"}, "")
-				if !errors.Is(err, stopErr) {
-					b.Fatalf("beginRunning: got %v, want sentinel", err)
-				}
+				_, _, err = svc.beginRunning(ctx, q, tx, inst, lifecycle.OpRestart, domain.StateRestarting, lifecycle.Actor{UserID: "usr_1"}, "")
 			} else {
-				if err := beginRunningSequentialBaseline(ctx, q, inst); err != nil {
-					b.Fatalf("beginRunning baseline: %v", err)
-				}
+				err = beginRunningSequentialBaseline(ctx, q, inst)
+			}
+			if !errors.Is(err, stopErr) {
+				b.Fatalf("beginRunning(batched=%v): got %v, want sentinel", batched, err)
 			}
 		}
 		b.StopTimer()
