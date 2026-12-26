@@ -26,12 +26,12 @@ import (
 	"github.com/opengent7/opengent/server/internal/tenant"
 )
 
-type countingStore struct {
+type vkCountingStore struct {
 	*store.Store
 	reads atomic.Int64
 }
 
-func (c *countingStore) WithScopeReadBatch(ctx context.Context, scope store.Scope, steps ...func(*sqlc.Queries) error) error {
+func (c *vkCountingStore) WithScopeReadBatch(ctx context.Context, scope store.Scope, steps ...func(*sqlc.Queries) error) error {
 	c.reads.Add(1)
 	return c.Store.WithScopeReadBatch(ctx, scope, steps...)
 }
@@ -39,7 +39,7 @@ func (c *countingStore) WithScopeReadBatch(ctx context.Context, scope store.Scop
 func TestModelVirtualKeyAuthLivePGPubSubInvalidationAndFailClosed(t *testing.T) {
 	ctx := context.Background()
 	db, _ := openIntegrationDB(t)
-	cs := &countingStore{Store: db}
+	cs := &vkCountingStore{Store: db}
 
 	logger := slog.New(slog.DiscardHandler)
 	bus := pubsub.NewPostgres(db.Pool(), logger)
