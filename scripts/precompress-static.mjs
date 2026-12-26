@@ -30,7 +30,7 @@ function walk(dir) {
       writeFileSync(`${full}.gz`, gz);
     }
     const br = brotliCompressSync(raw, {
-      params: { [constants.BROTLI_PARAM_QUALITY]: 6 },
+      params: { [constants.BROTLI_PARAM_QUALITY]: 11 },
     });
     if (br.length < raw.length) {
       writeFileSync(`${full}.br`, br);

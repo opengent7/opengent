@@ -61,7 +61,7 @@ function appRouteExtras(p: string): readonly Namespace[] {
   const tenantMatch = /^\/t\/[^/]+(\/.*)?$/.exec(p);
   if (tenantMatch) {
     const sub = tenantMatch[1] || "";
-    if (sub === "" || sub === "/") return ["dashboard", "audit", "instances"];
+    if (sub === "" || sub === "/") return ["dashboard"];
     if (sub === "/agents") return ["agents", "visibilitySwitches"];
     if (sub === "/audit") return ["audit", "capabilities", "platform"];
     if (sub === "/capabilities") return ["capabilities", "agents"];

@@ -98,7 +98,7 @@ describe("useInstanceActionUI reclaim dialogs", () => {
     setup();
 
     await user.click(screen.getByRole("button", { name: "打开归档" }));
-    const dialog = screen.getByRole("dialog", { name: "归档实例？" });
+    const dialog = await screen.findByRole("dialog", { name: "归档实例？" });
     expect(within(dialog).getByText(/快照/)).toHaveTextContent(/保留期/);
     const reason = within(dialog).getByRole("textbox", { name: "归档原因" });
     const submit = within(dialog).getByRole("button", { name: "归档" });
@@ -156,7 +156,7 @@ describe("useInstanceActionUI reclaim dialogs", () => {
     setup();
 
     await user.click(screen.getByRole("button", { name: "打开转移" }));
-    const dialog = screen.getByRole("dialog", { name: "转移实例？" });
+    const dialog = await screen.findByRole("dialog", { name: "转移实例？" });
     expect(await within(dialog).findByText(/原所有者仍在当前项目成员列表中/)).toBeVisible();
     const submit = within(dialog).getByRole("button", { name: "转移所有者" });
     expect(submit).toBeDisabled();
@@ -224,7 +224,7 @@ describe("useInstanceActionUI reclaim dialogs", () => {
     setup();
 
     await user.click(screen.getByRole("button", { name: "打开转移" }));
-    const dialog = screen.getByRole("dialog", { name: "转移实例？" });
+    const dialog = await screen.findByRole("dialog", { name: "转移实例？" });
     const owner = await within(dialog).findByRole("combobox", { name: "新所有者" });
     await user.click(owner);
     await user.click(await screen.findByRole("option", { name: /新所有者/ }));

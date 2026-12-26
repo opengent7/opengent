@@ -404,6 +404,8 @@ test.describe("instances", () => {
     await page.goto("./t/acme");
     await expect(page.getByRole("heading", { name: "概览" })).toBeVisible();
     await page.getByRole("link", { name: "实例", exact: true }).first().click();
+    await expect(page).toHaveURL(/\/t\/acme\/instances(?:\?|$)/);
+    await expect(page.getByRole("heading", { name: "实例" })).toBeVisible();
     await expect(page.getByRole("link", { name: "bob-dev" })).toBeVisible();
     expect.soft(requests).toHaveLength(1);
     await page.getByRole("button", { name: "新建实例" }).click();

@@ -4,6 +4,7 @@ import { createQueryClient } from "~/api/queryClient";
 import { tenantKeys } from "~/features/tenants/api";
 import { llmUsageKeys, usageKeys } from "~/features/usage/api";
 import { createAppRouter, evictPreviousTenantCache } from "~/router";
+import { extractTenantSlugFromPath } from "~/routes/_app";
 
 describe("evictPreviousTenantCache", () => {
   it("removes both slug and id tenant query namespaces while keeping next tenant and platform caches", () => {
@@ -79,5 +80,20 @@ describe("createAppRouter", () => {
     expect(router.options.scrollRestoration).toBe(false);
     expect(docAddSpy).not.toHaveBeenCalledWith("scroll", expect.anything(), expect.anything());
     docAddSpy.mockRestore();
+  });
+});
+
+describe("extractTenantSlugFromPath", () => {
+  it.each([
+    ["/t/acme", "acme"],
+    ["/t/acme/", "acme"],
+    ["/t/acme/instances", "acme"],
+    ["/t/my%20org/settings", "my org"],
+    ["/t/%E0%A4%A/settings", "%E0%A4%A"],
+    ["/platform", undefined],
+    ["/account/sessions", undefined],
+    ["/", undefined],
+  ])("extractTenantSlugFromPath(%s) -> %s", (pathname, expected) => {
+    expect(extractTenantSlugFromPath(pathname)).toBe(expected);
   });
 });
