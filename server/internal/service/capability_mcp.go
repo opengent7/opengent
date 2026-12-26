@@ -29,14 +29,18 @@ func mcpEntry(r sqlc.McpServer) domain.CapabilityEntry {
 	return domain.CapabilityEntry{Type: domain.CapabilityMCP, Scope: r.Scope, ProjectID: r.ProjectID, Status: r.Status, Published: true}
 }
 
+func buildMcpViews(projectID string, rows []sqlc.McpServer, modes capModes) ([]McpView, error) {
+	return mapRowsErr(rows, func(r sqlc.McpServer) (McpView, error) {
+		return newMcpView(r, ownMode(mcpEntry(r), projectID, modes[capKey(domain.CapabilityMCP, r.ID)]))
+	})
+}
+
 func mcpViews(ctx context.Context, q *sqlc.Queries, tenantID, projectID string, rows []sqlc.McpServer) ([]McpView, error) {
 	modes, err := loadModes(ctx, q, tenantID, projectID)
 	if err != nil {
 		return nil, err
 	}
-	return mapRowsErr(rows, func(r sqlc.McpServer) (McpView, error) {
-		return newMcpView(r, ownMode(mcpEntry(r), projectID, modes[capKey(domain.CapabilityMCP, r.ID)]))
-	})
+	return buildMcpViews(projectID, rows, modes)
 }
 
 func mcpFieldErr(err error) error {
@@ -323,43 +327,26 @@ func checkGatewayMCPEgress(ctx context.Context, q *sqlc.Queries, a capAccess, pr
 }
 
 func (s *CapabilityService) ListMcpServers(ctx context.Context, projectID string) ([]McpView, error) {
-	var out []McpView
-	err := s.withAccess(ctx, func(q *sqlc.Queries, a capAccess) error {
-		if projectID != "" {
-			if err := projectVisible(ctx, q, a.tenantID, projectID, a.p); err != nil {
-				return err
+	return listCapabilitiesBatched[sqlc.McpServer, struct{}, McpView](
+		ctx, s, projectID, "list mcp servers",
+		func(q *sqlc.Queries, tid string) ([]sqlc.McpServer, error) { return q.ListMcpServers(ctx, tid) },
+		nil,
+		func(a capAccess, r sqlc.McpServer, pm capProjectModes) bool {
+			return a.capabilityVisible(mcpEntry(r), r.ID, projectID, pm) && (projectID == "" || r.Scope == "tenant" || r.ProjectID == projectID)
+		},
+		func(a capAccess, rows []sqlc.McpServer, modes capModes, _ struct{}) ([]McpView, error) {
+			views, err := buildMcpViews(projectID, rows, modes)
+			if err != nil {
+				return nil, err
 			}
-		}
-		rows, err := q.ListMcpServers(ctx, a.tenantID)
-		if err != nil {
-			return err
-		}
-		projectModes, err := loadMemberProjectModes(ctx, q, a, projectID)
-		if err != nil {
-			return err
-		}
-		var kept []sqlc.McpServer
-		for _, r := range rows {
-			if a.capabilityVisible(mcpEntry(r), r.ID, projectID, projectModes) && (projectID == "" || r.Scope == "tenant" || r.ProjectID == projectID) {
-				kept = append(kept, r)
+			for i := range views {
+				if a.canManage(views[i].Scope, views[i].ProjectID) != nil {
+					views[i].Config = domain.RedactMCPConfigForViewer(views[i].Config)
+				}
 			}
-		}
-		views, err := mcpViews(ctx, q, a.tenantID, projectID, kept)
-		if err != nil {
-			return err
-		}
-		for i := range views {
-			if a.canManage(views[i].Scope, views[i].ProjectID) != nil {
-				views[i].Config = domain.RedactMCPConfigForViewer(views[i].Config)
-			}
-		}
-		out = views
-		return nil
-	})
-	if err != nil {
-		return nil, fmt.Errorf("list mcp servers: %w", err)
-	}
-	return out, nil
+			return views, nil
+		},
+	)
 }
 
 type McpInput struct {
@@ -642,23 +629,30 @@ func loadMcp(ctx context.Context, q *sqlc.Queries, a capAccess, id string, manag
 }
 
 func (s *CapabilityService) GetMcpServer(ctx context.Context, id string) (McpView, error) {
-	var out McpView
-	err := s.withAccess(ctx, func(q *sqlc.Queries, a capAccess) error {
-		r, err := loadMcp(ctx, q, a, id, false)
-		if err != nil {
-			return err
-		}
-		views, err := mcpViews(ctx, q, a.tenantID, "", []sqlc.McpServer{r})
-		if err == nil {
-			out = views[0]
-			if a.canManage(r.Scope, r.ProjectID) != nil {
-				out.Config = domain.RedactMCPConfigForViewer(out.Config)
+	out, err := getCapabilityBatched[sqlc.McpServer, struct{}, McpView](
+		ctx, s, "mcp server", "get mcp server",
+		func(q *sqlc.Queries, tid string) (sqlc.McpServer, error) {
+			return q.GetMcpServer(ctx, sqlc.GetMcpServerParams{TenantID: tid, ID: id})
+		},
+		func(r sqlc.McpServer) (domain.CapabilityEntry, string) { return mcpEntry(r), r.ID },
+		func(a capAccess, r sqlc.McpServer) bool {
+			e := mcpEntry(r)
+			return a.visible(e.Scope, e.ProjectID, e.Status)
+		},
+		nil,
+		func(a capAccess, r sqlc.McpServer, modes capModes, _ struct{}) (McpView, error) {
+			view, err := newMcpView(r, ownMode(mcpEntry(r), "", modes[capKey(domain.CapabilityMCP, r.ID)]))
+			if err != nil {
+				return McpView{}, err
 			}
-		}
-		return err
-	})
+			if a.canManage(r.Scope, r.ProjectID) != nil {
+				view.Config = domain.RedactMCPConfigForViewer(view.Config)
+			}
+			return view, nil
+		},
+	)
 	if err != nil {
-		return McpView{}, fmt.Errorf("get mcp server: %w", err)
+		return McpView{}, err
 	}
 	out.UncoveredDomains = s.uncovered(ctx, out.ProjectID, mcpTargets(out.row))
 	return out, nil
