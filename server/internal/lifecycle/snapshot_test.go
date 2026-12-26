@@ -889,6 +889,44 @@ func TestCompleteSnapshotV2BatchPackInserts(t *testing.T) {
 		}
 	})
 
+	t.Run("conflict with deleting existing pack across chunk boundary returns retriable error with zero inserts", func(t *testing.T) {
+		newPacks, refs, _ := makeNewPacksFixture(snapshotID, 501)
+		db := &completeV2FakeDB{
+			snap: snap,
+			existingPacks: []sqlc.SnapshotPack{
+				{ID: newPacks[500].Name, TenantID: tenantID, InstanceID: instanceID, SizeBytes: 456, Deleting: true},
+			},
+		}
+		st := runtimeagent.JobStatus{NewPacks: newPacks, Packs: refs, IndexBytes: indexBytes}
+		err := completeSnapshotV2(context.Background(), sqlc.New(db), inst, snap, st)
+		if err == nil {
+			t.Fatal("expected error for conflict with deleting existing pack, got nil")
+		}
+		if errors.Is(err, errSnapshotResult) || errors.Is(err, domain.ErrInvalidState) {
+			t.Fatalf("err = %v, want retriable non-errSnapshotResult error", err)
+		}
+		if !strings.Contains(err.Error(), "being deleted") {
+			t.Fatalf("err = %v, want message mentioning 'being deleted'", err)
+		}
+		if db.batchInsertCalls != 0 || db.singleInsertCalls != 0 || len(db.packRefCalls) != 0 || db.completeCalls != 0 {
+			t.Fatalf("expected 0 writes on deleting pack conflict, got batch=%d single=%d refs=%d complete=%d",
+				db.batchInsertCalls, db.singleInsertCalls, len(db.packRefCalls), db.completeCalls)
+		}
+
+		refOnlyDB := &completeV2FakeDB{
+			snap: snap,
+			existingPacks: []sqlc.SnapshotPack{
+				{ID: "snp_prev-deleting", TenantID: tenantID, InstanceID: instanceID, SizeBytes: 456, Deleting: true},
+			},
+		}
+		refErr := completeSnapshotV2(context.Background(), sqlc.New(refOnlyDB), inst, snap, runtimeagent.JobStatus{
+			Packs: []string{"snp_prev-deleting"},
+		})
+		if !errors.Is(refErr, errSnapshotResult) || !strings.Contains(refErr.Error(), "unknown pack") {
+			t.Fatalf("referencing deleting pack err = %v, want errSnapshotResult 'unknown pack'", refErr)
+		}
+	})
+
 	t.Run("invalid pack prefix or negative size rejected with zero inserts", func(t *testing.T) {
 		for _, tc := range []struct {
 			name string

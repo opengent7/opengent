@@ -979,10 +979,16 @@ func completeSnapshotV2(ctx context.Context, q *sqlc.Queries, inst sqlc.AgentIns
 		return err
 	}
 	sizes := make(map[string]int64, len(existing)+len(st.NewPacks))
+	var deletingPacks map[string]struct{}
 	for _, p := range existing {
-		if !p.Deleting {
-			sizes[p.ID] = p.SizeBytes
+		if p.Deleting {
+			if deletingPacks == nil {
+				deletingPacks = make(map[string]struct{})
+			}
+			deletingPacks[p.ID] = struct{}{}
+			continue
 		}
+		sizes[p.ID] = p.SizeBytes
 	}
 	var added int64
 	if len(st.NewPacks) > 0 {
@@ -996,6 +1002,9 @@ func completeSnapshotV2(ctx context.Context, q *sqlc.Queries, inst sqlc.AgentIns
 			}
 			if _, dup := seenNew[p.Name]; dup {
 				return fmt.Errorf("%w: pack %q already exists", errSnapshotResult, p.Name)
+			}
+			if _, del := deletingPacks[p.Name]; del {
+				return fmt.Errorf("snapshot pack %q is being deleted", p.Name)
 			}
 			seenNew[p.Name] = struct{}{}
 		}
