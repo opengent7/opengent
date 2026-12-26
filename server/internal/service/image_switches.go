@@ -88,10 +88,14 @@ func (s *RuntimeRolloutService) sweepWhenIdleImages(ctx context.Context, now tim
 	after := ""
 	for {
 		var rows []sqlc.AgentInstance
-		err := s.store.WithScope(ctx, store.Scope{Platform: true}, func(q *sqlc.Queries) error {
-			var err error
-			rows, err = q.ListWhenIdleImageInstances(ctx, sqlc.ListWhenIdleImageInstancesParams{AfterID: after, MaxRows: runtimeRolloutBatch})
-			return err
+		params := sqlc.ListWhenIdleImageInstancesParams{AfterID: after, MaxRows: runtimeRolloutBatch}
+		err := withScopeReadBatch(ctx, s.store, store.Scope{Platform: true, ReadOnly: true}, func(q *sqlc.Queries) error {
+			r, err := q.ListWhenIdleImageInstances(ctx, params)
+			if err != nil {
+				return err
+			}
+			rows = r
+			return nil
 		})
 		if err != nil {
 			return fmt.Errorf("list when-idle image instances: %w", err)
