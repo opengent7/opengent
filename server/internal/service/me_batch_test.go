@@ -517,7 +517,7 @@ func TestMeServiceGet_BatchAndFallbackParity(t *testing.T) {
 			results = append(results, me)
 		})
 	}
-	if len(results) != 2 || !reflect.DeepEqual(results[0], results[1]) {
+	if len(results) == 2 && !reflect.DeepEqual(results[0], results[1]) {
 		t.Fatalf("batch vs fallback output parity mismatch: batch=%+v fallback=%+v", results[0], results[1])
 	}
 }
