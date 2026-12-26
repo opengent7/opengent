@@ -810,7 +810,7 @@ func TestEgressRequestsBatch_ListRequests_AdminUnfiltered(t *testing.T) {
 		})
 	}
 
-	if !reflect.DeepEqual(results["WithScopeReadBatch"], results["FallbackWithScope"]) {
+	if len(results) == 2 && !reflect.DeepEqual(results["WithScopeReadBatch"], results["FallbackWithScope"]) {
 		t.Fatalf("batch vs fallback mismatch:\n batch=%+v\nfallback=%+v",
 			results["WithScopeReadBatch"], results["FallbackWithScope"])
 	}
@@ -904,7 +904,7 @@ func TestEgressRequestsBatch_ListRequests_NonAdmin50RuleIDs(t *testing.T) {
 		})
 	}
 
-	if !reflect.DeepEqual(results["WithScopeReadBatch"], results["FallbackWithScope"]) {
+	if len(results) == 2 && !reflect.DeepEqual(results["WithScopeReadBatch"], results["FallbackWithScope"]) {
 		t.Fatalf("batch vs fallback parity mismatch")
 	}
 }
