@@ -96,13 +96,18 @@ func (s *ModelProviderService) SweepModelProviderTests(ctx context.Context, now 
 	if s.tester == nil {
 		return nil
 	}
+	params := sqlc.ListDueModelProviderTestsParams{
+		DueBefore: pgtype.Timestamptz{Time: now.Add(-s.autoTestInterval()).UTC(), Valid: true},
+		PageLimit: modelProviderTestBatch,
+	}
 	var due []sqlc.ListDueModelProviderTestsRow
-	if err := s.store.WithScope(ctx, store.Scope{Platform: true}, func(q *sqlc.Queries) error {
-		var err error
-		due, err = q.ListDueModelProviderTests(ctx, sqlc.ListDueModelProviderTestsParams{
-			DueBefore: pgtype.Timestamptz{Time: now.Add(-s.autoTestInterval()).UTC(), Valid: true}, PageLimit: modelProviderTestBatch,
-		})
-		return err
+	if err := withScopeReadBatch(ctx, s.store, store.Scope{Platform: true, ReadOnly: true}, func(q *sqlc.Queries) error {
+		rows, err := q.ListDueModelProviderTests(ctx, params)
+		if err != nil {
+			return err
+		}
+		due = rows
+		return nil
 	}); err != nil {
 		return fmt.Errorf("list due model provider tests: %w", err)
 	}
