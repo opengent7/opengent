@@ -124,7 +124,7 @@ func (s *ModelProviderService) InstanceGatewayModels(ctx context.Context, inst s
 		if domain.InstanceModelSourceFor(policy, s.gatewayEnabled, opts.Substitute && opts.ModelGateway) != domain.ModelSourceGateway {
 			return nil
 		}
-		routes, err := listInstanceGatewayRoutes(ctx, q, inst)
+		routes, err := listInstanceGatewayRoutesWithPolicy(ctx, q, inst, &policy)
 		if err != nil {
 			return err
 		}
@@ -132,7 +132,7 @@ func (s *ModelProviderService) InstanceGatewayModels(ctx context.Context, inst s
 		if err != nil {
 			return err
 		}
-		providerPol, err := resolveInstanceProviderPolicy(ctx, q, inst.TenantID, routes.availableProtocols(), onPool)
+		providerPol, preloadedAgents, err := resolveInstanceProviderPolicyWithPolicy(ctx, q, inst.TenantID, policy, routes.availableProtocols(), onPool)
 		if err != nil {
 			return err
 		}
@@ -157,7 +157,7 @@ func (s *ModelProviderService) InstanceGatewayModels(ctx context.Context, inst s
 		if err != nil {
 			return err
 		}
-		if err := filterObservedCLIs(ctx, q, inst, rt, &cfg, opts.ModelSyncStatus, nil); err != nil {
+		if err := filterObservedCLIsWithPreloaded(ctx, q, inst, rt, &cfg, opts.ModelSyncStatus, nil, &preloadedAgents); err != nil {
 			return err
 		}
 		out.DriverPolicies, out.DriverPolicyEnforced = cfg.DriverPolicies, cfg.DriverPolicyEnforced
@@ -174,7 +174,11 @@ func (s *ModelProviderService) InstanceGatewayModels(ctx context.Context, inst s
 }
 
 func listInstanceGatewayRoutes(ctx context.Context, q *sqlc.Queries, inst sqlc.AgentInstance) (instanceGatewayRoutes, error) {
-	routes, err := listProjectGatewayRoutes(ctx, q, inst.TenantID, inst.ProjectID)
+	return listInstanceGatewayRoutesWithPolicy(ctx, q, inst, nil)
+}
+
+func listInstanceGatewayRoutesWithPolicy(ctx context.Context, q *sqlc.Queries, inst sqlc.AgentInstance, preloadedPolicy *domain.SecurityPolicy) (instanceGatewayRoutes, error) {
+	routes, err := listProjectGatewayRoutesForProtocolsWithPolicy(ctx, q, inst.TenantID, inst.ProjectID, instanceGatewayProtocols, preloadedPolicy)
 	if err != nil || !domain.IsEphemeral(inst.DataClass) {
 		return routes, err
 	}
@@ -234,6 +238,10 @@ func listProjectGatewayRoutes(ctx context.Context, q *sqlc.Queries, tenantID, pr
 }
 
 func listProjectGatewayRoutesForProtocols(ctx context.Context, q *sqlc.Queries, tenantID, projectID string, protocols []string) (instanceGatewayRoutes, error) {
+	return listProjectGatewayRoutesForProtocolsWithPolicy(ctx, q, tenantID, projectID, protocols, nil)
+}
+
+func listProjectGatewayRoutesForProtocolsWithPolicy(ctx context.Context, q *sqlc.Queries, tenantID, projectID string, protocols []string, preloadedPolicy *domain.SecurityPolicy) (instanceGatewayRoutes, error) {
 	out := instanceGatewayRoutes{Models: map[string][]adapter.Model{}, RouteGroupBySlug: map[string]string{}}
 	groups, err := q.ListInstanceModelRoutes(ctx, tenantID)
 	if err != nil {
@@ -315,23 +323,27 @@ func listProjectGatewayRoutesForProtocols(ctx context.Context, q *sqlc.Queries, 
 			out.RouteGroupBySlug[g.row.ModelSlug] = g.row.RouteGroupID
 		}
 	}
-	if err := applyDefaultModelOrdering(ctx, q, tenantID, projectID, out.Models); err != nil {
+	if err := applyDefaultModelOrdering(ctx, q, tenantID, projectID, out.Models, preloadedPolicy); err != nil {
 		return out, err
 	}
 	return out, nil
 }
 
-func applyDefaultModelOrdering(ctx context.Context, q *sqlc.Queries, tenantID, projectID string, modelsByProto map[string][]adapter.Model) error {
+func applyDefaultModelOrdering(ctx context.Context, q *sqlc.Queries, tenantID, projectID string, modelsByProto map[string][]adapter.Model, preloadedPolicy *domain.SecurityPolicy) error {
 	if len(modelsByProto) == 0 {
 		return nil
 	}
 	var tenantDef, projDef domain.ModelGatewayDefaultModels
-	rawPolicy, err := q.GetTenantSecurityPolicy(ctx, tenantID)
-	if err != nil {
-		return err
-	}
-	if pol, perr := domain.ParseSecurityPolicy(rawPolicy); perr == nil {
-		tenantDef = pol.ModelGatewayDefaultModels
+	if preloadedPolicy != nil {
+		tenantDef = preloadedPolicy.ModelGatewayDefaultModels
+	} else {
+		rawPolicy, err := q.GetTenantSecurityPolicy(ctx, tenantID)
+		if err != nil {
+			return err
+		}
+		if pol, perr := domain.ParseSecurityPolicy(rawPolicy); perr == nil {
+			tenantDef = pol.ModelGatewayDefaultModels
+		}
 	}
 	if projectID != "" {
 		rawProj, perr := q.GetProjectModelGatewayDefaults(ctx, sqlc.GetProjectModelGatewayDefaultsParams{
