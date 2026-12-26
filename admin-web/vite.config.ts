@@ -13,7 +13,7 @@ const enableSourcemap = process.env.VITE_SOURCEMAP !== "false";
 const babelExclude =
   /[\/\\]node_modules[\/\\]|routeTree\.gen\.ts|sdk[\/\\]typescript[\/\\]src[\/\\]|src[\/\\]components[\/\\]icons\.ts$|\.json(?:$|\?)/;
 const reactTsCodeFilter =
-  /\buse[A-Z0-9]|["']use memo["']|createElement|\bReact\.|\bforwardRef\b|\bmemo\(|\bjsx(?:s|DEV)?\(/;
+  /\buse[A-Z0-9]|\buse\s*\(|["']use memo["']|createElement|\bReact\.|\bforwardRef\b|\bmemo\(|\bjsx(?:s|DEV)?\(/;
 const baseReactCompilerPreset = reactCompilerPreset();
 const reactCompilerTsPreset = defineRolldownBabelPreset({
   ...baseReactCompilerPreset,

@@ -425,6 +425,7 @@ if [ -z "${E2E_NO_BUILD:-}" ] && [ "${GO_BINARIES:-}" = go-prebuilt ] && [ -z "$
   echo "==> prebuilding Admin Web on the host (WEB_DIST=web-prebuilt)"
   VITE_SOURCEMAP=false pnpm -C admin-web build
   find admin-web/dist -name "*.map" -delete
+  node scripts/precompress-static.mjs admin-web/dist
   rm -rf .build/images/admin-web
   mkdir -p .build/images/admin-web
   cp -R admin-web/dist/. .build/images/admin-web/

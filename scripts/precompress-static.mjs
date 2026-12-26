@@ -12,10 +12,6 @@ export const EXTENSIONS = new Set([".js", ".mjs", ".css", ".svg", ".html", ".was
 export const MIN_BYTES = 1024;
 export const DEFAULT_CONCURRENCY = Math.max(1, Math.min(availableParallelism(), 8));
 
-if (!process.env.UV_THREADPOOL_SIZE) {
-  process.env.UV_THREADPOOL_SIZE = String(Math.max(4, DEFAULT_CONCURRENCY));
-}
-
 const gzipAsync = promisify(gzip);
 const brotliCompressAsync = promisify(brotliCompress);
 
