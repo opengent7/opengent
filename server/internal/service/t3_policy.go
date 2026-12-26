@@ -612,6 +612,16 @@ func (s *T3PolicyService) EffectivePolicyForTenant(ctx context.Context, tenantID
 	return out, nil
 }
 
+func checkEffectiveRemotePolicy(effective domain.EffectiveT3Policy) error {
+	if !effective.Runnable {
+		return t3PolicyBlocked("policy_not_runnable", effective.Conflicts)
+	}
+	if !slices.Contains(effective.Clients, domain.T3PolicyClientRemote) {
+		return t3PolicyBlocked("remote_client_disabled", effective.Conflicts)
+	}
+	return nil
+}
+
 func checkInstanceRemotePolicy(ctx context.Context, q *sqlc.Queries, tenantID string, remotePending bool) error {
 	if remotePending {
 		return t3PolicyBlocked("policy_generation_pending", nil)
@@ -620,13 +630,7 @@ func checkInstanceRemotePolicy(ctx context.Context, q *sqlc.Queries, tenantID st
 	if err != nil {
 		return err
 	}
-	if !effective.Runnable {
-		return t3PolicyBlocked("policy_not_runnable", effective.Conflicts)
-	}
-	if !slices.Contains(effective.Clients, domain.T3PolicyClientRemote) {
-		return t3PolicyBlocked("remote_client_disabled", effective.Conflicts)
-	}
-	return nil
+	return checkEffectiveRemotePolicy(effective)
 }
 
 func t3PolicyBlocked(reason string, conflicts []domain.T3PolicyConflict) error {
