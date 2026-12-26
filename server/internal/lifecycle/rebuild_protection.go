@@ -42,7 +42,7 @@ func (c *Controller) rebuildMustKeepData(ctx context.Context, op sqlc.Operation,
 		return false, nil
 	}
 	var keep bool
-	err := c.scopeReadOnly(ctx, inst.TenantID, func(q *sqlc.Queries) error {
+	err := c.tx(ctx, inst.TenantID, func(q *sqlc.Queries, _ pgx.Tx) error {
 		recovery, err := q.GetInstanceRecovery(ctx, sqlc.GetInstanceRecoveryParams{TenantID: inst.TenantID, InstanceID: inst.ID})
 		if errors.Is(err, pgx.ErrNoRows) {
 			keep = true
@@ -67,7 +67,7 @@ func (c *Controller) rebuildCaptureFailed(ctx context.Context, op sqlc.Operation
 		in.KeepsData = c.keepsData(ctx, inst)
 	}
 	if in.KeepsData {
-		err := c.scopeReadOnly(ctx, op.TenantID, func(q *sqlc.Queries) error {
+		err := c.tx(ctx, op.TenantID, func(q *sqlc.Queries, _ pgx.Tx) error {
 			var err error
 			if op.RestoreSnapshotID.Valid {
 				fallback, err = q.GetSnapshot(ctx, sqlc.GetSnapshotParams{TenantID: inst.TenantID, InstanceID: inst.ID, ID: op.RestoreSnapshotID.String})
@@ -111,7 +111,7 @@ func (c *Controller) rebuildCaptureFailed(ctx context.Context, op sqlc.Operation
 			c.cleanupSnapshotObjects(ctx, inst, snap)
 		}
 	}
-	err := c.scope(ctx, op.TenantID, func(q *sqlc.Queries) error {
+	err := c.tx(ctx, op.TenantID, func(q *sqlc.Queries, _ pgx.Tx) error {
 		if op.SnapshotID.Valid {
 			if err := q.FailSnapshot(ctx, sqlc.FailSnapshotParams{TenantID: op.TenantID, ID: op.SnapshotID.String, Error: code + ": " + msg}); err != nil {
 				return err
@@ -182,7 +182,7 @@ func (c *Controller) rebuildKeptDeleted(ctx context.Context, op sqlc.Operation, 
 	if snap, err := c.loadSnapshot(ctx, op.TenantID, restoreSnapshotID(op)); err == nil && snap.CompletedAt.Valid {
 		snapAt = snap.CompletedAt.Time.UTC()
 	}
-	err := c.scope(ctx, op.TenantID, func(q *sqlc.Queries) error {
+	err := c.tx(ctx, op.TenantID, func(q *sqlc.Queries, _ pgx.Tx) error {
 		cur, err := transitionRecoveryData(ctx, q, op, inst, true)
 		if err != nil {
 			return err

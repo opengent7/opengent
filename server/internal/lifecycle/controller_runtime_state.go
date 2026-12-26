@@ -1046,7 +1046,7 @@ func (c *Controller) purged(ctx context.Context, op sqlc.Operation, inst sqlc.Ag
 			}
 		}
 
-		err := c.scope(ctx, inst.TenantID, func(q *sqlc.Queries) error {
+		err := c.tx(ctx, inst.TenantID, func(q *sqlc.Queries, _ pgx.Tx) error {
 			if err := q.DeleteCapabilityDrainHoldersByInstance(ctx, sqlc.DeleteCapabilityDrainHoldersByInstanceParams{
 				TenantID: inst.TenantID, InstanceID: inst.ID,
 			}); err != nil {
@@ -1104,7 +1104,7 @@ func (c *Controller) purged(ctx context.Context, op sqlc.Operation, inst sqlc.Ag
 		return finished, nil
 	}
 
-	err := c.scope(ctx, inst.TenantID, func(q *sqlc.Queries) error {
+	err := c.tx(ctx, inst.TenantID, func(q *sqlc.Queries, _ pgx.Tx) error {
 		if err := q.DeleteCapabilityDrainHoldersByInstance(ctx, sqlc.DeleteCapabilityDrainHoldersByInstanceParams{
 			TenantID: inst.TenantID, InstanceID: inst.ID,
 		}); err != nil {

@@ -9,6 +9,8 @@ import (
 	"slices"
 	"strings"
 
+	"github.com/jackc/pgx/v5"
+
 	"github.com/opengent7/opengent/server/internal/audit"
 	"github.com/opengent7/opengent/server/internal/domain"
 	"github.com/opengent7/opengent/server/internal/oginit"
@@ -174,7 +176,7 @@ func lockPolicySync(ctx context.Context, q *sqlc.Queries, inst sqlc.AgentInstanc
 
 func (c *Controller) allocateModelSequence(ctx context.Context, inst sqlc.AgentInstance) (sqlc.AgentInstance, error) {
 	var allocated sqlc.AgentInstance
-	err := c.scope(ctx, inst.TenantID, func(q *sqlc.Queries) error {
+	err := c.tx(ctx, inst.TenantID, func(q *sqlc.Queries, _ pgx.Tx) error {
 		cur, err := lockPolicySync(ctx, q, inst)
 		if err != nil {
 			return err
@@ -214,7 +216,7 @@ func (c *Controller) confirmPolicyReceipt(ctx context.Context, inst sqlc.AgentIn
 		(res.ObservedConfigSeq != 0 && res.ObservedConfigSeq != inst.T3MigrationConfigSeq) {
 		return errManagedPolicyReceiptUnavailable
 	}
-	return c.scope(ctx, inst.TenantID, func(q *sqlc.Queries) error {
+	return c.tx(ctx, inst.TenantID, func(q *sqlc.Queries, _ pgx.Tx) error {
 		cur, err := lockPolicySync(ctx, q, inst)
 		if err != nil {
 			return err
