@@ -301,6 +301,7 @@ func (r *fakeHealthRows) Scan(dest ...any) error {
 	*dest[5].(*bool) = row.HasSandboxCfg
 	*dest[6].(*string) = row.SandboxKeyLast4
 	*dest[7].(*bool) = row.SandboxHealthy
+	*dest[8].(*string) = row.SandboxDriver
 	return nil
 }
 
@@ -393,6 +394,7 @@ func addFakeSandboxTarget(t *testing.T, db *fakeSandboxPrepareDB, box *secret.Bo
 		HasSandboxCfg:   true,
 		SandboxKeyLast4: last4,
 		SandboxHealthy:  healthy,
+		SandboxDriver:   driver,
 	})
 	db.configs[tenantID+"/"+targetID] = sqlc.TargetSandboxConfig{
 		TargetID:      targetID,
