@@ -53,7 +53,7 @@ func (c *Controller) sendCommand(ctx context.Context, op sqlc.Operation, inst sq
 		trackedHolder bool
 		pinnedHolder  *sqlc.CapabilityDrainHolder
 	)
-	if err := c.tx(ctx, op.TenantID, func(q *sqlc.Queries, _ pgx.Tx) error {
+	if err := c.scope(ctx, op.TenantID, func(q *sqlc.Queries) error {
 		trackedHolder = false
 		pinnedHolder = nil
 		locked, lerr := q.LockInstance(ctx, sqlc.LockInstanceParams{TenantID: op.TenantID, ID: inst.ID})
@@ -205,7 +205,7 @@ func (c *Controller) sendCommand(ctx context.Context, op sqlc.Operation, inst sq
 }
 
 func (c *Controller) releaseUndeliveredInstanceData(ctx context.Context, op sqlc.Operation, inst sqlc.AgentInstance, ensure provider.EnsureRequest) error {
-	return c.tx(ctx, op.TenantID, func(q *sqlc.Queries, _ pgx.Tx) error {
+	return c.scope(ctx, op.TenantID, func(q *sqlc.Queries) error {
 		n, err := q.ReleaseUndeliveredInstanceData(ctx, sqlc.ReleaseUndeliveredInstanceDataParams{
 			TenantID:       op.TenantID,
 			InstanceID:     inst.ID,
@@ -233,7 +233,7 @@ func (c *Controller) releaseUndeliveredInstanceData(ctx context.Context, op sqlc
 }
 
 func (c *Controller) clearUnackedAutoStopAttempt(ctx context.Context, tenantID, opID string, attempt int32) error {
-	return c.tx(ctx, tenantID, func(q *sqlc.Queries, _ pgx.Tx) error {
+	return c.scope(ctx, tenantID, func(q *sqlc.Queries) error {
 		return q.ClearCapabilityDrainHolderUnackedStopAttempt(ctx, sqlc.ClearCapabilityDrainHolderUnackedStopAttemptParams{
 			TenantID:    tenantID,
 			RestartOpID: opID,
@@ -504,25 +504,27 @@ func (c *Controller) sendStopCommand(ctx context.Context, op sqlc.Operation, ins
 			requireTrackedHolder = outcome == autoRestartVerifyReady || outcome == autoRestartVerifyReadyIdle
 		}
 	}
-	grace := c.o.StopGrace
-	if op.StopGraceSeconds.Valid {
-		grace = time.Duration(op.StopGraceSeconds.Int32) * time.Second
-	} else if op.Type == OpHibernate && c.hibernateGrace != nil {
-		var err error
-		grace, err = c.hibernateGrace(ctx, inst)
-		if err != nil {
-			return next{}, fmt.Errorf("load hibernate grace: %w", err)
-		}
-	}
 	var seconds pgtype.Int4
-	if err := c.tx(ctx, op.TenantID, func(q *sqlc.Queries, _ pgx.Tx) error {
-		var err error
-		seconds, err = q.PinOperationStopGrace(ctx, sqlc.PinOperationStopGraceParams{
-			TenantID: op.TenantID, ID: op.ID, GraceSeconds: int32(grace / time.Second), //nolint:gosec // 配置与策略均有上限
-		})
-		return err
-	}); err != nil {
-		return next{}, fmt.Errorf("pin stop grace: %w", err)
+	if op.StopGraceSeconds.Valid {
+		seconds = op.StopGraceSeconds
+	} else {
+		grace := c.o.StopGrace
+		if op.Type == OpHibernate && c.hibernateGrace != nil {
+			var err error
+			grace, err = c.hibernateGrace(ctx, inst)
+			if err != nil {
+				return next{}, fmt.Errorf("load hibernate grace: %w", err)
+			}
+		}
+		if err := c.scope(ctx, op.TenantID, func(q *sqlc.Queries) error {
+			var err error
+			seconds, err = q.PinOperationStopGrace(ctx, sqlc.PinOperationStopGraceParams{
+				TenantID: op.TenantID, ID: op.ID, GraceSeconds: int32(grace / time.Second), //nolint:gosec // 配置与策略均有上限
+			})
+			return err
+		}); err != nil {
+			return next{}, fmt.Errorf("pin stop grace: %w", err)
+		}
 	}
 	var expectedRunID string
 	if op.Type == OpRestart {
@@ -779,7 +781,7 @@ func (c *Controller) awaitNode(ctx context.Context, op sqlc.Operation, inst sqlc
 							fenceSeq   uint64
 							advanced   bool
 						)
-						if terr := c.tx(ctx, op.TenantID, func(q *sqlc.Queries, _ pgx.Tx) error {
+						if terr := c.scope(ctx, op.TenantID, func(q *sqlc.Queries) error {
 							if _, lerr := q.LockInstance(ctx, sqlc.LockInstanceParams{
 								TenantID: op.TenantID, ID: inst.ID,
 							}); lerr != nil && !errors.Is(lerr, pgx.ErrNoRows) {
@@ -981,7 +983,7 @@ func (c *Controller) ensured(ctx context.Context, op sqlc.Operation, inst sqlc.A
 	if inst.SessionRevokeVersion > 0 {
 		nextPhase = phaseRevokeBeforeConfigure
 	}
-	err := c.tx(ctx, inst.TenantID, func(q *sqlc.Queries, _ pgx.Tx) error {
+	err := c.scope(ctx, inst.TenantID, func(q *sqlc.Queries) error {
 		if inst.State == string(domain.StateProvisioning) {
 			if _, err := q.UpdateInstanceState(ctx, sqlc.UpdateInstanceStateParams{
 				TenantID: inst.TenantID, ID: inst.ID, State: string(domain.StateStarting),
@@ -1003,7 +1005,7 @@ func (c *Controller) claimSandboxImage(ctx context.Context, inst sqlc.AgentInsta
 	if !inst.TargetID.Valid || inst.NodeID.Valid {
 		return nil
 	}
-	if err := c.tx(ctx, inst.TenantID, func(q *sqlc.Queries, _ pgx.Tx) error {
+	if err := c.scope(ctx, inst.TenantID, func(q *sqlc.Queries) error {
 		return q.ClaimInstanceSandboxImage(ctx, sqlc.ClaimInstanceSandboxImageParams{TenantID: inst.TenantID, ID: inst.ID})
 	}); err != nil {
 		return fmt.Errorf("record sandbox image of %s: %w", inst.ID, err)

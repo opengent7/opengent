@@ -471,7 +471,7 @@ func (c *Controller) conditionalDrainForCapabilityRestart(ctx context.Context, i
 func (c *Controller) persistCapabilityDrainHolder(ctx context.Context, inst sqlc.AgentInstance, runOpID, holder string) error {
 	pctx, cancel := context.WithTimeout(ctx, 10*time.Second)
 	defer cancel()
-	return c.tx(pctx, inst.TenantID, func(q *sqlc.Queries, _ pgx.Tx) error {
+	return c.scope(pctx, inst.TenantID, func(q *sqlc.Queries) error {
 		return q.InsertCapabilityDrainHolder(pctx, sqlc.InsertCapabilityDrainHolderParams{
 			Holder:     holder,
 			TenantID:   inst.TenantID,
@@ -485,7 +485,7 @@ func (c *Controller) markCapabilityDrainHolderReleasing(ctx context.Context, ins
 	mctx, cancel := context.WithTimeout(ctx, 10*time.Second)
 	defer cancel()
 	var n int64
-	err := c.tx(mctx, inst.TenantID, func(q *sqlc.Queries, _ pgx.Tx) error {
+	err := c.scope(mctx, inst.TenantID, func(q *sqlc.Queries) error {
 		var qerr error
 		n, qerr = q.MarkCapabilityDrainHolderReleasing(mctx, sqlc.MarkCapabilityDrainHolderReleasingParams{
 			Holder:       holder,
@@ -503,7 +503,7 @@ func (c *Controller) markCapabilityDrainHolderReleasing(ctx context.Context, ins
 func (c *Controller) deleteCapabilityDrainHolder(ctx context.Context, tenantID, holder string) error {
 	dctx, cancel := context.WithTimeout(ctx, 10*time.Second)
 	defer cancel()
-	if err := c.tx(dctx, tenantID, func(q *sqlc.Queries, _ pgx.Tx) error {
+	if err := c.scope(dctx, tenantID, func(q *sqlc.Queries) error {
 		return q.DeleteCapabilityDrainHolder(dctx, sqlc.DeleteCapabilityDrainHolderParams{
 			TenantID: tenantID,
 			Holder:   holder,
@@ -518,7 +518,7 @@ func (c *Controller) deleteCapabilityDrainHolder(ctx context.Context, tenantID, 
 func (c *Controller) deleteCapabilityDrainHolderIfToken(ctx context.Context, tenantID, holder, releaseToken string) error {
 	dctx, cancel := context.WithTimeout(ctx, 10*time.Second)
 	defer cancel()
-	if err := c.tx(dctx, tenantID, func(q *sqlc.Queries, _ pgx.Tx) error {
+	if err := c.scope(dctx, tenantID, func(q *sqlc.Queries) error {
 		return q.DeleteCapabilityDrainHolderIfToken(dctx, sqlc.DeleteCapabilityDrainHolderIfTokenParams{
 			TenantID:     tenantID,
 			Holder:       holder,
@@ -534,7 +534,7 @@ func (c *Controller) deleteCapabilityDrainHolderIfToken(ctx context.Context, ten
 func (c *Controller) checkRestartOperationPersisted(ctx context.Context, tenantID, instanceID, opID string) (persisted, known bool) {
 	qctx, cancel := context.WithTimeout(ctx, 3*time.Second)
 	defer cancel()
-	err := c.o.Store.WithScopeTx(qctx, store.Scope{TenantID: tenantID}, func(q *sqlc.Queries, _ pgx.Tx) error {
+	err := c.scope(qctx, tenantID, func(q *sqlc.Queries) error {
 		if _, err := q.LockInstance(qctx, sqlc.LockInstanceParams{TenantID: tenantID, ID: instanceID}); err != nil {
 			return err
 		}
@@ -695,7 +695,7 @@ func (c *Controller) reconcileCapabilityDrainRelease(ctx context.Context, args C
 	)
 	qctx, cancel := context.WithTimeout(ctx, 10*time.Second)
 	defer cancel()
-	err := c.o.Store.WithScopeTx(qctx, store.Scope{TenantID: args.TenantID}, func(q *sqlc.Queries, _ pgx.Tx) error {
+	err := c.scope(qctx, args.TenantID, func(q *sqlc.Queries) error {
 		shouldRelease = false
 		cur, err := q.LockInstance(qctx, sqlc.LockInstanceParams{TenantID: args.TenantID, ID: args.InstanceID})
 		if errors.Is(err, pgx.ErrNoRows) {
@@ -1048,7 +1048,7 @@ func (c *Controller) handleLegacyModelRestartIfMarked(ctx context.Context, inst 
 		needMark    bool
 		directMatch bool
 	)
-	if err := c.tx(ctx, inst.TenantID, func(q *sqlc.Queries, _ pgx.Tx) error {
+	if err := c.scope(ctx, inst.TenantID, func(q *sqlc.Queries) error {
 		raw, err := q.GetTenantSecurityPolicy(ctx, inst.TenantID)
 		if err != nil {
 			return fmt.Errorf("tenant security policy: %w", err)
@@ -1108,7 +1108,7 @@ func (c *Controller) handleModelRestart(ctx context.Context, inst sqlc.AgentInst
 		if !inst.ModelRestartRequiredAt.Valid {
 			return nil
 		}
-		return c.tx(ctx, inst.TenantID, func(q *sqlc.Queries, _ pgx.Tx) error {
+		return c.scope(ctx, inst.TenantID, func(q *sqlc.Queries) error {
 			return q.ClearInstanceModelRestartRequired(ctx, sqlc.ClearInstanceModelRestartRequiredParams{TenantID: inst.TenantID, ID: inst.ID})
 		})
 	}
@@ -1144,7 +1144,7 @@ func (c *Controller) handleModelRestart(ctx context.Context, inst sqlc.AgentInst
 		})
 	}
 	var mode string
-	if err := c.tx(ctx, inst.TenantID, func(q *sqlc.Queries, _ pgx.Tx) error {
+	if err := c.scopeReadOnly(ctx, inst.TenantID, func(q *sqlc.Queries) error {
 		raw, err := q.GetTenantSecurityPolicy(ctx, inst.TenantID)
 		if err != nil {
 			return fmt.Errorf("tenant security policy: %w", err)

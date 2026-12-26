@@ -5,8 +5,6 @@ import (
 	"encoding/json"
 	"fmt"
 
-	"github.com/jackc/pgx/v5"
-
 	"github.com/opengent7/opengent/server/internal/domain"
 	"github.com/opengent7/opengent/server/internal/runtimeagent"
 	"github.com/opengent7/opengent/server/internal/store/sqlc"
@@ -65,7 +63,7 @@ func (c *Controller) reportACPAgents(ctx context.Context, inst sqlc.AgentInstanc
 	if len(failed) == 0 {
 		return
 	}
-	err := c.tx(ctx, inst.TenantID, func(q *sqlc.Queries, _ pgx.Tx) error {
+	err := c.scope(ctx, inst.TenantID, func(q *sqlc.Queries) error {
 		for _, s := range failed {
 			code, data := WarningACPInstallFailed, map[string]any{"agent": s.Key, "version": s.Version, "message": s.Error}
 			if s.State == runtimeagent.ACPSkipped {
@@ -97,7 +95,7 @@ func (c *Controller) reportAgentPackages(ctx context.Context, inst sqlc.AgentIns
 	if len(ws) == 0 {
 		return
 	}
-	err := c.tx(ctx, inst.TenantID, func(q *sqlc.Queries, _ pgx.Tx) error {
+	err := c.scope(ctx, inst.TenantID, func(q *sqlc.Queries) error {
 		for _, w := range ws {
 			c.o.Logger.WarnContext(ctx, "agent CLI delivery warning", "instance_id", inst.ID,
 				"agent", w.agent, "version", w.version, "reason", w.reason, "error", w.message)

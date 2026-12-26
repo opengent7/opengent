@@ -640,7 +640,7 @@ func (c *Controller) persistNextScheduledRunBestEffort(ctx context.Context, op s
 	if at != nil {
 		ts = pgtype.Timestamptz{Time: at.UTC(), Valid: true}
 	}
-	if err := c.tx(ctx, inst.TenantID, func(q *sqlc.Queries, _ pgx.Tx) error {
+	if err := c.scope(ctx, inst.TenantID, func(q *sqlc.Queries) error {
 		return q.SetInstanceNextScheduledRun(ctx, sqlc.SetInstanceNextScheduledRunParams{
 			TenantID: inst.TenantID, ID: inst.ID, At: ts,
 		})

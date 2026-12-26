@@ -168,7 +168,7 @@ func (c *Controller) revokePendingSessions(ctx context.Context, op sqlc.Operatio
 	cancel()
 	if err == nil {
 		cleared := false
-		if err := c.tx(ctx, inst.TenantID, func(q *sqlc.Queries, _ pgx.Tx) error {
+		if err := c.scope(ctx, inst.TenantID, func(q *sqlc.Queries) error {
 			n, err := q.ClearInstanceSessionRevokePending(ctx, sqlc.ClearInstanceSessionRevokePendingParams{
 				TenantID: inst.TenantID, ID: inst.ID, SessionRevokeVersion: inst.SessionRevokeVersion,
 			})
@@ -290,7 +290,7 @@ func (c *Controller) configure(ctx context.Context, op sqlc.Operation, inst sqlc
 	canAdopt := canAdoptPolicy(inst, st)
 	readPolicyState := enableProjection || st.OgInitBootEpoch != "" || inst.T3MigrationConfigSeq > 0 || inPlaceRepair
 	if readPolicyState {
-		if err := c.tx(ctx, inst.TenantID, func(q *sqlc.Queries, _ pgx.Tx) error {
+		if err := c.scope(ctx, inst.TenantID, func(q *sqlc.Queries) error {
 			if enableProjection {
 				if err := checkRunnablePolicy(ctx, q, inst.TenantID); err != nil {
 					return err
@@ -438,7 +438,7 @@ func (c *Controller) configure(ctx context.Context, op sqlc.Operation, inst sqlc
 		skippedGateway = sortedUniqueStrings(cfg.Capabilities.SkippedGatewayMCPs)
 	}
 	opGone := false
-	if err := c.tx(ctx, inst.TenantID, func(q *sqlc.Queries, _ pgx.Tx) error {
+	if err := c.scope(ctx, inst.TenantID, func(q *sqlc.Queries) error {
 		opGone = false
 		cur, err := q.LockInstance(ctx, sqlc.LockInstanceParams{TenantID: inst.TenantID, ID: inst.ID})
 		if errors.Is(err, pgx.ErrNoRows) {
@@ -874,7 +874,7 @@ func (c *Controller) stopped(ctx context.Context, op sqlc.Operation, inst sqlc.A
 	}
 	if op.Type == OpRestart && inst.DesiredState == "running" {
 		if op.ActorType == "system" {
-			err := c.tx(ctx, op.TenantID, func(q *sqlc.Queries, _ pgx.Tx) error {
+			err := c.scope(ctx, op.TenantID, func(q *sqlc.Queries) error {
 				if err := q.DeleteCapabilityDrainHoldersByRestartOp(ctx, sqlc.DeleteCapabilityDrainHoldersByRestartOpParams{
 					TenantID: op.TenantID, RestartOpID: op.ID,
 				}); err != nil {
@@ -1248,7 +1248,7 @@ func (c *Controller) finishOp(ctx context.Context, op sqlc.Operation, status, co
 	c.clearConfig(op.ID)
 	c.clearCommittedOpAudits(op.ID)
 	c.forgetStartupPause(op.ID)
-	err := c.tx(ctx, op.TenantID, func(q *sqlc.Queries, _ pgx.Tx) error {
+	err := c.scope(ctx, op.TenantID, func(q *sqlc.Queries) error {
 		if isSystemDrainTrackedOp(op) {
 			if err := q.DeleteCapabilityDrainHoldersByRestartOp(ctx, sqlc.DeleteCapabilityDrainHoldersByRestartOpParams{
 				TenantID: op.TenantID, RestartOpID: op.ID,
