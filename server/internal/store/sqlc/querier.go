@@ -1707,6 +1707,7 @@ type Querier interface {
 	UpsertCapabilityProbeBucket(ctx context.Context, arg UpsertCapabilityProbeBucketParams) error
 	UpsertInstanceCapability(ctx context.Context, arg UpsertInstanceCapabilityParams) error
 	UpsertLLMBackendCost(ctx context.Context, arg UpsertLLMBackendCostParams) error
+	UpsertLLMBackendCostsBatch(ctx context.Context, arg UpsertLLMBackendCostsBatchParams) error
 	UpsertLLMRequestPayload(ctx context.Context, arg UpsertLLMRequestPayloadParams) error
 	UpsertLifecyclePolicy(ctx context.Context, arg UpsertLifecyclePolicyParams) (LifecyclePolicy, error)
 	UpsertMCPOAuthToken(ctx context.Context, arg UpsertMCPOAuthTokenParams) (McpOauthToken, error)
