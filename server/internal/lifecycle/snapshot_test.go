@@ -543,3 +543,575 @@ func TestCrossInstanceRestoreRejectsLegacyRuntimeAgent(t *testing.T) {
 		t.Fatalf("expected awaitRestore to fail closed without cross_instance_sanitized receipt, got phases=%v", st2.phases)
 	}
 }
+
+type snapshotPackRows struct {
+	packs []sqlc.SnapshotPack
+	idx   int
+}
+
+func (*snapshotPackRows) Close()                                       {}
+func (*snapshotPackRows) Err() error                                   { return nil }
+func (*snapshotPackRows) CommandTag() pgconn.CommandTag                { return pgconn.NewCommandTag("SELECT") }
+func (*snapshotPackRows) FieldDescriptions() []pgconn.FieldDescription { return nil }
+func (*snapshotPackRows) RawValues() [][]byte                          { return nil }
+func (*snapshotPackRows) Conn() *pgx.Conn                              { return nil }
+func (*snapshotPackRows) TypeMap() *pgtype.Map                         { return nil }
+func (*snapshotPackRows) Values() ([]any, error)                       { return nil, nil }
+func (r *snapshotPackRows) Next() bool {
+	if r.idx >= len(r.packs) {
+		return false
+	}
+	r.idx++
+	return true
+}
+
+func (r *snapshotPackRows) Scan(dest ...any) error {
+	p := r.packs[r.idx-1]
+	vals := []any{
+		p.ID, p.TenantID, p.ProjectID, p.InstanceID, p.OwnerID,
+		p.ObjectKey, p.SizeBytes, p.CreatedAt, p.UpdatedAt, p.Deleting,
+	}
+	if len(dest) != len(vals) {
+		return fmt.Errorf("unexpected snapshot_pack scan column count: got %d want %d", len(dest), len(vals))
+	}
+	for i := range dest {
+		reflect.ValueOf(dest[i]).Elem().Set(reflect.ValueOf(vals[i]))
+	}
+	return nil
+}
+
+type insertedPackRecord struct {
+	ID         string
+	TenantID   string
+	ProjectID  string
+	InstanceID string
+	OwnerID    string
+	ObjectKey  string
+	SizeBytes  int64
+}
+
+type completeV2FakeDB struct {
+	snap          sqlc.Snapshot
+	existingPacks []sqlc.SnapshotPack
+	sqlDelay      time.Duration
+
+	failBatchAtCall int
+	batchErr        error
+	zeroRowRefPack  string
+
+	totalQueries      int
+	singleInsertCalls int
+	batchInsertCalls  int
+	batchChunkSizes   []int
+	insertedPacks     []insertedPackRecord
+	packRefCalls      []string
+	completeCalls     int
+	completedSize     int64
+	completedIndex    int64
+	completedRefBytes int64
+	completedSegments int32
+}
+
+func (db *completeV2FakeDB) resetCounters() {
+	db.totalQueries = 0
+	db.singleInsertCalls = 0
+	db.batchInsertCalls = 0
+	db.batchChunkSizes = db.batchChunkSizes[:0]
+	db.insertedPacks = db.insertedPacks[:0]
+	db.packRefCalls = db.packRefCalls[:0]
+	db.completeCalls = 0
+}
+
+func (db *completeV2FakeDB) delay() {
+	if db.sqlDelay > 0 {
+		time.Sleep(db.sqlDelay)
+	}
+}
+
+func (db *completeV2FakeDB) Exec(_ context.Context, query string, args ...any) (pgconn.CommandTag, error) {
+	db.totalQueries++
+	db.delay()
+	switch {
+	case strings.Contains(query, "CreateSnapshotPacksBatch"):
+		db.batchInsertCalls++
+		if db.failBatchAtCall > 0 && db.batchInsertCalls == db.failBatchAtCall {
+			return pgconn.CommandTag{}, db.batchErr
+		}
+		ids := args[0].([]string)
+		tenantID := args[1].(string)
+		projectID := args[2].(string)
+		instanceID := args[3].(string)
+		ownerID := args[4].(string)
+		objectKeys := args[5].([]string)
+		sizeBytes := args[6].([]int64)
+		if len(ids) != len(objectKeys) || len(ids) != len(sizeBytes) {
+			return pgconn.CommandTag{}, fmt.Errorf("mismatched batch arg lengths: ids=%d keys=%d sizes=%d", len(ids), len(objectKeys), len(sizeBytes))
+		}
+		db.batchChunkSizes = append(db.batchChunkSizes, len(ids))
+		for i := range ids {
+			db.insertedPacks = append(db.insertedPacks, insertedPackRecord{
+				ID:         ids[i],
+				TenantID:   tenantID,
+				ProjectID:  projectID,
+				InstanceID: instanceID,
+				OwnerID:    ownerID,
+				ObjectKey:  objectKeys[i],
+				SizeBytes:  sizeBytes[i],
+			})
+		}
+		return pgconn.NewCommandTag(fmt.Sprintf("INSERT 0 %d", len(ids))), nil
+	case strings.Contains(query, "CreateSnapshotPackRef"):
+		packID := args[2].(string)
+		db.packRefCalls = append(db.packRefCalls, packID)
+		if db.zeroRowRefPack != "" && packID == db.zeroRowRefPack {
+			return pgconn.NewCommandTag("INSERT 0 0"), nil
+		}
+		return pgconn.NewCommandTag("INSERT 0 1"), nil
+	case strings.Contains(query, "CreateSnapshotPack :exec"):
+		db.singleInsertCalls++
+		db.insertedPacks = append(db.insertedPacks, insertedPackRecord{
+			ID:         args[0].(string),
+			TenantID:   args[1].(string),
+			ProjectID:  args[2].(string),
+			InstanceID: args[3].(string),
+			OwnerID:    args[4].(string),
+			ObjectKey:  args[5].(string),
+			SizeBytes:  args[6].(int64),
+		})
+		return pgconn.NewCommandTag("INSERT 0 1"), nil
+	default:
+		return pgconn.CommandTag{}, fmt.Errorf("unexpected Exec: %s", query)
+	}
+}
+
+func (db *completeV2FakeDB) Query(_ context.Context, query string, _ ...any) (pgx.Rows, error) {
+	db.totalQueries++
+	db.delay()
+	if strings.Contains(query, "ListInstanceSnapshotPacks") {
+		return &snapshotPackRows{packs: db.existingPacks}, nil
+	}
+	return nil, fmt.Errorf("unexpected Query: %s", query)
+}
+
+func (db *completeV2FakeDB) QueryRow(_ context.Context, query string, args ...any) pgx.Row {
+	db.totalQueries++
+	db.delay()
+	switch {
+	case strings.Contains(query, "LockSnapshotInstance"):
+		return reliabilityRow{}
+	case strings.Contains(query, "LockSnapshot"):
+		return snapshotScanRow{snap: db.snap}
+	case strings.Contains(query, "CompleteSnapshotV2"):
+		db.completeCalls++
+		db.completedSize = args[0].(int64)
+		db.completedIndex = args[1].(int64)
+		db.completedRefBytes = args[2].(int64)
+		db.completedSegments = args[3].(int32)
+		return snapshotScanRow{snap: db.snap}
+	default:
+		return reliabilityRow{err: fmt.Errorf("unexpected QueryRow: %s", query)}
+	}
+}
+
+func makeNewPacksFixture(snapID string, count int) ([]snapshot.PackInfo, []string, int64) {
+	newPacks := make([]snapshot.PackInfo, count)
+	refNames := make([]string, count)
+	var totalBytes int64
+	for i := range count {
+		name := fmt.Sprintf("%s-%05d", snapID, i)
+		size := int64(1024 + i)
+		newPacks[i] = snapshot.PackInfo{Name: name, Size: size}
+		refNames[i] = name
+		totalBytes += size
+	}
+	return newPacks, refNames, totalBytes
+}
+
+func TestCompleteSnapshotV2BatchPackInserts(t *testing.T) {
+	const (
+		tenantID   = "tnt_01j9z3k6x8q2w5e7r9t1y3u5i7"
+		projectID  = "prj_snap_batch"
+		instanceID = "ins_snap_batch"
+		ownerID    = "usr_snap_batch"
+		snapshotID = "snp_batch_1"
+		indexBytes = int64(4096)
+	)
+	inst := sqlc.AgentInstance{ID: instanceID, TenantID: tenantID, ProjectID: projectID, OwnerID: ownerID}
+	snap := sqlc.Snapshot{
+		ID: snapshotID, TenantID: tenantID, ProjectID: projectID, InstanceID: instanceID, OwnerID: ownerID, Status: "uploading",
+	}
+	wantPrefix := "tenants/" + tenantID + "/instances/" + instanceID + "/packs"
+
+	t.Run("zero new packs referencing existing pack", func(t *testing.T) {
+		db := &completeV2FakeDB{
+			snap: snap,
+			existingPacks: []sqlc.SnapshotPack{
+				{ID: "snp_prev-00000", TenantID: tenantID, InstanceID: instanceID, SizeBytes: 8192},
+				{ID: "snp_prev-deleting", TenantID: tenantID, InstanceID: instanceID, SizeBytes: 999, Deleting: true},
+			},
+		}
+		st := runtimeagent.JobStatus{
+			Packs:      []string{"snp_prev-00000"},
+			IndexBytes: indexBytes,
+		}
+		if err := completeSnapshotV2(context.Background(), sqlc.New(db), inst, snap, st); err != nil {
+			t.Fatalf("completeSnapshotV2: %v", err)
+		}
+		if db.batchInsertCalls != 0 || db.singleInsertCalls != 0 {
+			t.Fatalf("insert calls = batch:%d single:%d, want 0/0", db.batchInsertCalls, db.singleInsertCalls)
+		}
+		if len(db.packRefCalls) != 1 || db.packRefCalls[0] != "snp_prev-00000" {
+			t.Fatalf("packRefCalls = %v, want [snp_prev-00000]", db.packRefCalls)
+		}
+		if db.completeCalls != 1 || db.completedSize != indexBytes || db.completedRefBytes != 8192+indexBytes || db.completedSegments != 0 {
+			t.Fatalf("complete args: calls=%d size=%d ref=%d seg=%d", db.completeCalls, db.completedSize, db.completedRefBytes, db.completedSegments)
+		}
+	})
+
+	t.Run("one new pack", func(t *testing.T) {
+		db := &completeV2FakeDB{snap: snap}
+		newPacks, refs, totalBytes := makeNewPacksFixture(snapshotID, 1)
+		st := runtimeagent.JobStatus{NewPacks: newPacks, Packs: refs, IndexBytes: indexBytes}
+		if err := completeSnapshotV2(context.Background(), sqlc.New(db), inst, snap, st); err != nil {
+			t.Fatalf("completeSnapshotV2: %v", err)
+		}
+		if db.batchInsertCalls != 1 || db.singleInsertCalls != 0 {
+			t.Fatalf("insert calls = batch:%d single:%d, want 1/0", db.batchInsertCalls, db.singleInsertCalls)
+		}
+		if !reflect.DeepEqual(db.batchChunkSizes, []int{1}) {
+			t.Fatalf("batchChunkSizes = %v, want [1]", db.batchChunkSizes)
+		}
+		want := insertedPackRecord{
+			ID:         snapshotID + "-00000",
+			TenantID:   tenantID,
+			ProjectID:  projectID,
+			InstanceID: instanceID,
+			OwnerID:    ownerID,
+			ObjectKey:  wantPrefix + "/" + snapshotID + "-00000",
+			SizeBytes:  1024,
+		}
+		if len(db.insertedPacks) != 1 || db.insertedPacks[0] != want {
+			t.Fatalf("insertedPacks = %+v, want [%+v]", db.insertedPacks, want)
+		}
+		if db.completedSize != totalBytes+indexBytes || db.completedRefBytes != totalBytes+indexBytes || db.completedSegments != 1 {
+			t.Fatalf("complete args: size=%d ref=%d seg=%d", db.completedSize, db.completedRefBytes, db.completedSegments)
+		}
+	})
+
+	t.Run("200 new packs in single batch query", func(t *testing.T) {
+		db := &completeV2FakeDB{snap: snap}
+		newPacks, refs, totalBytes := makeNewPacksFixture(snapshotID, 200)
+		st := runtimeagent.JobStatus{NewPacks: newPacks, Packs: refs, IndexBytes: indexBytes}
+		if err := completeSnapshotV2(context.Background(), sqlc.New(db), inst, snap, st); err != nil {
+			t.Fatalf("completeSnapshotV2: %v", err)
+		}
+		if db.batchInsertCalls != 1 || db.singleInsertCalls != 0 {
+			t.Fatalf("insert calls = batch:%d single:%d, want 1/0", db.batchInsertCalls, db.singleInsertCalls)
+		}
+		if !reflect.DeepEqual(db.batchChunkSizes, []int{200}) {
+			t.Fatalf("batchChunkSizes = %v, want [200]", db.batchChunkSizes)
+		}
+		if len(db.insertedPacks) != 200 {
+			t.Fatalf("insertedPacks len = %d, want 200", len(db.insertedPacks))
+		}
+		if len(db.packRefCalls) != 200 {
+			t.Fatalf("packRefCalls len = %d, want 200 (CreateSnapshotPackRef loop untouched)", len(db.packRefCalls))
+		}
+		if db.completedSize != totalBytes+indexBytes || db.completedRefBytes != totalBytes+indexBytes || db.completedSegments != 200 {
+			t.Fatalf("complete args: size=%d ref=%d seg=%d", db.completedSize, db.completedRefBytes, db.completedSegments)
+		}
+	})
+
+	t.Run("chunking at 500, 501, and 1001 new packs", func(t *testing.T) {
+		for _, tc := range []struct {
+			count      int
+			wantChunks []int
+		}{
+			{count: 500, wantChunks: []int{500}},
+			{count: 501, wantChunks: []int{500, 1}},
+			{count: 1001, wantChunks: []int{500, 500, 1}},
+		} {
+			db := &completeV2FakeDB{snap: snap}
+			newPacks, refs, totalBytes := makeNewPacksFixture(snapshotID, tc.count)
+			st := runtimeagent.JobStatus{NewPacks: newPacks, Packs: refs, IndexBytes: indexBytes}
+			if err := completeSnapshotV2(context.Background(), sqlc.New(db), inst, snap, st); err != nil {
+				t.Fatalf("count=%d completeSnapshotV2: %v", tc.count, err)
+			}
+			if db.batchInsertCalls != len(tc.wantChunks) || db.singleInsertCalls != 0 {
+				t.Fatalf("count=%d insert calls = batch:%d single:%d, want %d/0", tc.count, db.batchInsertCalls, db.singleInsertCalls, len(tc.wantChunks))
+			}
+			if !reflect.DeepEqual(db.batchChunkSizes, tc.wantChunks) {
+				t.Fatalf("count=%d batchChunkSizes = %v, want %v", tc.count, db.batchChunkSizes, tc.wantChunks)
+			}
+			if len(db.insertedPacks) != tc.count {
+				t.Fatalf("count=%d insertedPacks len = %d, want %d", tc.count, len(db.insertedPacks), tc.count)
+			}
+			if db.insertedPacks[tc.count-1].ID != fmt.Sprintf("%s-%05d", snapshotID, tc.count-1) {
+				t.Fatalf("count=%d last inserted ID = %q", tc.count, db.insertedPacks[tc.count-1].ID)
+			}
+			if db.completedSize != totalBytes+indexBytes || int(db.completedSegments) != tc.count {
+				t.Fatalf("count=%d complete args: size=%d seg=%d", tc.count, db.completedSize, db.completedSegments)
+			}
+		}
+	})
+
+	t.Run("duplicate name within NewPacks rejected with zero inserts", func(t *testing.T) {
+		newPacks, refs, _ := makeNewPacksFixture(snapshotID, 510)
+		newPacks[505].Name = newPacks[0].Name
+		db := &completeV2FakeDB{snap: snap}
+		st := runtimeagent.JobStatus{NewPacks: newPacks, Packs: refs, IndexBytes: indexBytes}
+		err := completeSnapshotV2(context.Background(), sqlc.New(db), inst, snap, st)
+		if !errors.Is(err, errSnapshotResult) || !strings.Contains(err.Error(), "already exists") {
+			t.Fatalf("err = %v, want errSnapshotResult 'already exists'", err)
+		}
+		if db.batchInsertCalls != 0 || db.singleInsertCalls != 0 || len(db.packRefCalls) != 0 || db.completeCalls != 0 {
+			t.Fatalf("expected 0 writes on duplicate NewPacks, got batch=%d single=%d refs=%d complete=%d",
+				db.batchInsertCalls, db.singleInsertCalls, len(db.packRefCalls), db.completeCalls)
+		}
+	})
+
+	t.Run("conflict with existing pack name rejected with zero inserts", func(t *testing.T) {
+		newPacks, refs, _ := makeNewPacksFixture(snapshotID, 10)
+		db := &completeV2FakeDB{
+			snap: snap,
+			existingPacks: []sqlc.SnapshotPack{
+				{ID: newPacks[5].Name, TenantID: tenantID, InstanceID: instanceID, SizeBytes: 123},
+			},
+		}
+		st := runtimeagent.JobStatus{NewPacks: newPacks, Packs: refs, IndexBytes: indexBytes}
+		err := completeSnapshotV2(context.Background(), sqlc.New(db), inst, snap, st)
+		if !errors.Is(err, errSnapshotResult) || !strings.Contains(err.Error(), "already exists") {
+			t.Fatalf("err = %v, want errSnapshotResult 'already exists'", err)
+		}
+		if db.batchInsertCalls != 0 || db.singleInsertCalls != 0 || len(db.packRefCalls) != 0 || db.completeCalls != 0 {
+			t.Fatalf("expected 0 writes on existing pack conflict, got batch=%d single=%d refs=%d complete=%d",
+				db.batchInsertCalls, db.singleInsertCalls, len(db.packRefCalls), db.completeCalls)
+		}
+	})
+
+	t.Run("conflict with deleting existing pack across chunk boundary returns retriable error with zero inserts", func(t *testing.T) {
+		newPacks, refs, _ := makeNewPacksFixture(snapshotID, 501)
+		db := &completeV2FakeDB{
+			snap: snap,
+			existingPacks: []sqlc.SnapshotPack{
+				{ID: newPacks[500].Name, TenantID: tenantID, InstanceID: instanceID, SizeBytes: 456, Deleting: true},
+			},
+		}
+		st := runtimeagent.JobStatus{NewPacks: newPacks, Packs: refs, IndexBytes: indexBytes}
+		err := completeSnapshotV2(context.Background(), sqlc.New(db), inst, snap, st)
+		if err == nil {
+			t.Fatal("expected error for conflict with deleting existing pack, got nil")
+		}
+		if errors.Is(err, errSnapshotResult) || errors.Is(err, domain.ErrInvalidState) {
+			t.Fatalf("err = %v, want retriable non-errSnapshotResult error", err)
+		}
+		if !strings.Contains(err.Error(), "being deleted") {
+			t.Fatalf("err = %v, want message mentioning 'being deleted'", err)
+		}
+		if db.batchInsertCalls != 0 || db.singleInsertCalls != 0 || len(db.packRefCalls) != 0 || db.completeCalls != 0 {
+			t.Fatalf("expected 0 writes on deleting pack conflict, got batch=%d single=%d refs=%d complete=%d",
+				db.batchInsertCalls, db.singleInsertCalls, len(db.packRefCalls), db.completeCalls)
+		}
+
+		refOnlyDB := &completeV2FakeDB{
+			snap: snap,
+			existingPacks: []sqlc.SnapshotPack{
+				{ID: "snp_prev-deleting", TenantID: tenantID, InstanceID: instanceID, SizeBytes: 456, Deleting: true},
+			},
+		}
+		refErr := completeSnapshotV2(context.Background(), sqlc.New(refOnlyDB), inst, snap, runtimeagent.JobStatus{
+			Packs: []string{"snp_prev-deleting"},
+		})
+		if !errors.Is(refErr, errSnapshotResult) || !strings.Contains(refErr.Error(), "unknown pack") {
+			t.Fatalf("referencing deleting pack err = %v, want errSnapshotResult 'unknown pack'", refErr)
+		}
+	})
+
+	t.Run("invalid pack prefix or negative size rejected with zero inserts", func(t *testing.T) {
+		for _, tc := range []struct {
+			name string
+			bad  snapshot.PackInfo
+		}{
+			{name: "wrong prefix", bad: snapshot.PackInfo{Name: "other-00001", Size: 100}},
+			{name: "negative size", bad: snapshot.PackInfo{Name: snapshotID + "-00001", Size: -1}},
+		} {
+			t.Run(tc.name, func(t *testing.T) {
+				db := &completeV2FakeDB{snap: snap}
+				st := runtimeagent.JobStatus{
+					NewPacks: []snapshot.PackInfo{
+						{Name: snapshotID + "-00000", Size: 100},
+						tc.bad,
+					},
+					Packs: []string{snapshotID + "-00000"},
+				}
+				err := completeSnapshotV2(context.Background(), sqlc.New(db), inst, snap, st)
+				if !errors.Is(err, errSnapshotResult) || !strings.Contains(err.Error(), "unexpected new pack") {
+					t.Fatalf("err = %v, want errSnapshotResult 'unexpected new pack'", err)
+				}
+				if db.batchInsertCalls != 0 || db.singleInsertCalls != 0 || len(db.packRefCalls) != 0 || db.completeCalls != 0 {
+					t.Fatalf("expected 0 writes on invalid pack, got batch=%d single=%d refs=%d complete=%d",
+						db.batchInsertCalls, db.singleInsertCalls, len(db.packRefCalls), db.completeCalls)
+				}
+			})
+		}
+	})
+
+	t.Run("DB error propagation on first and second batch chunks", func(t *testing.T) {
+		dbErr := errors.New("simulated postgres insert failure")
+		for _, tc := range []struct {
+			name       string
+			packCount  int
+			failAtCall int
+		}{
+			{name: "first chunk error", packCount: 20, failAtCall: 1},
+			{name: "second chunk error", packCount: 600, failAtCall: 2},
+		} {
+			t.Run(tc.name, func(t *testing.T) {
+				newPacks, refs, _ := makeNewPacksFixture(snapshotID, tc.packCount)
+				db := &completeV2FakeDB{snap: snap, failBatchAtCall: tc.failAtCall, batchErr: dbErr}
+				st := runtimeagent.JobStatus{NewPacks: newPacks, Packs: refs, IndexBytes: indexBytes}
+				err := completeSnapshotV2(context.Background(), sqlc.New(db), inst, snap, st)
+				if !errors.Is(err, dbErr) {
+					t.Fatalf("err = %v, want %v", err, dbErr)
+				}
+				if db.batchInsertCalls != tc.failAtCall {
+					t.Fatalf("batchInsertCalls = %d, want %d", db.batchInsertCalls, tc.failAtCall)
+				}
+				if len(db.packRefCalls) != 0 || db.completeCalls != 0 {
+					t.Fatalf("expected no pack refs or completion after batch error, got refs=%d complete=%d", len(db.packRefCalls), db.completeCalls)
+				}
+			})
+		}
+	})
+
+	t.Run("CreateSnapshotPackRef zero-row detection preserved", func(t *testing.T) {
+		newPacks, refs, _ := makeNewPacksFixture(snapshotID, 3)
+		db := &completeV2FakeDB{snap: snap, zeroRowRefPack: refs[1]}
+		st := runtimeagent.JobStatus{NewPacks: newPacks, Packs: refs, IndexBytes: indexBytes}
+		err := completeSnapshotV2(context.Background(), sqlc.New(db), inst, snap, st)
+		if !errors.Is(err, errSnapshotResult) || !strings.Contains(err.Error(), "is no longer available") {
+			t.Fatalf("err = %v, want errSnapshotResult 'is no longer available'", err)
+		}
+		if db.completeCalls != 0 {
+			t.Fatalf("completeCalls = %d, want 0", db.completeCalls)
+		}
+	})
+}
+
+func BenchmarkCompleteSnapshotV2_200NewPacks(b *testing.B) {
+	const (
+		tenantID   = "tnt_01j9z3k6x8q2w5e7r9t1y3u5i7"
+		projectID  = "prj_snap_bench"
+		instanceID = "ins_snap_bench"
+		ownerID    = "usr_snap_bench"
+		snapshotID = "snp_bench_200"
+		packCount  = 200
+		indexBytes = int64(4096)
+		sqlRTT     = 50 * time.Microsecond
+	)
+	inst := sqlc.AgentInstance{ID: instanceID, TenantID: tenantID, ProjectID: projectID, OwnerID: ownerID}
+	snap := sqlc.Snapshot{
+		ID: snapshotID, TenantID: tenantID, ProjectID: projectID, InstanceID: instanceID, OwnerID: ownerID, Status: "uploading",
+	}
+	newPacks, refs, _ := makeNewPacksFixture(snapshotID, packCount)
+	st := runtimeagent.JobStatus{NewPacks: newPacks, Packs: refs, IndexBytes: indexBytes}
+	ctx := context.Background()
+
+	completeSequentialBaseline := func(q *sqlc.Queries) error {
+		if _, err := q.LockSnapshotInstance(ctx, sqlc.LockSnapshotInstanceParams{TenantID: inst.TenantID, ID: inst.ID}); err != nil {
+			return err
+		}
+		current, err := q.LockSnapshot(ctx, sqlc.LockSnapshotParams{TenantID: inst.TenantID, InstanceID: inst.ID, ID: snap.ID})
+		if err != nil {
+			return err
+		}
+		if current.Status != "pending" && current.Status != "uploading" {
+			return fmt.Errorf("%w: the snapshot is no longer being created", errSnapshotResult)
+		}
+		prefix, err := packsPrefix(inst.TenantID, inst.ID)
+		if err != nil {
+			return err
+		}
+		existing, err := q.ListInstanceSnapshotPacks(ctx, sqlc.ListInstanceSnapshotPacksParams{TenantID: inst.TenantID, InstanceID: inst.ID})
+		if err != nil {
+			return err
+		}
+		sizes := make(map[string]int64, len(existing))
+		for _, p := range existing {
+			if !p.Deleting {
+				sizes[p.ID] = p.SizeBytes
+			}
+		}
+		var added int64
+		for _, p := range st.NewPacks {
+			if !strings.HasPrefix(p.Name, snap.ID+"-") || p.Size < 0 {
+				return fmt.Errorf("%w: unexpected new pack %q", errSnapshotResult, p.Name)
+			}
+			if _, dup := sizes[p.Name]; dup {
+				return fmt.Errorf("%w: pack %q already exists", errSnapshotResult, p.Name)
+			}
+			if err := q.CreateSnapshotPack(ctx, sqlc.CreateSnapshotPackParams{
+				ID: p.Name, TenantID: inst.TenantID, ProjectID: snap.ProjectID, InstanceID: inst.ID, OwnerID: snap.OwnerID,
+				ObjectKey: prefix + "/" + p.Name, SizeBytes: p.Size,
+			}); err != nil {
+				return err
+			}
+			sizes[p.Name] = p.Size
+			added += p.Size
+		}
+		var referenced int64
+		for _, name := range st.Packs {
+			size, ok := sizes[name]
+			if !ok {
+				return fmt.Errorf("%w: the snapshot references an unknown pack %q", errSnapshotResult, name)
+			}
+			n, err := q.CreateSnapshotPackRef(ctx, sqlc.CreateSnapshotPackRefParams{TenantID: inst.TenantID, SnapshotID: snap.ID, PackID: name})
+			if err != nil {
+				return err
+			}
+			if n != 1 {
+				return fmt.Errorf("%w: pack %q is no longer available", errSnapshotResult, name)
+			}
+			referenced += size
+		}
+		_, err = q.CompleteSnapshotV2(ctx, sqlc.CompleteSnapshotV2Params{
+			TenantID: inst.TenantID, ID: snap.ID, SizeBytes: added + st.IndexBytes, IndexBytes: st.IndexBytes,
+			ReferencedBytes: referenced + st.IndexBytes, Segments: int32(min(len(st.NewPacks), 1<<30)), //nolint:gosec // bounded
+		})
+		return err
+	}
+
+	b.Run("Before_Sequential", func(b *testing.B) {
+		db := &completeV2FakeDB{snap: snap, sqlDelay: sqlRTT}
+		q := sqlc.New(db)
+		var packInsertQueries, totalQueries int64
+		b.ResetTimer()
+		for range b.N {
+			db.resetCounters()
+			if err := completeSequentialBaseline(q); err != nil {
+				b.Fatal(err)
+			}
+			packInsertQueries += int64(db.singleInsertCalls)
+			totalQueries += int64(db.totalQueries)
+		}
+		b.ReportMetric(float64(packInsertQueries)/float64(b.N), "pack_insert_queries/op")
+		b.ReportMetric(float64(totalQueries)/float64(b.N), "total_sql_queries/op")
+	})
+
+	b.Run("After_Batched", func(b *testing.B) {
+		db := &completeV2FakeDB{snap: snap, sqlDelay: sqlRTT}
+		q := sqlc.New(db)
+		var packInsertQueries, totalQueries int64
+		b.ResetTimer()
+		for range b.N {
+			db.resetCounters()
+			if err := completeSnapshotV2(ctx, q, inst, snap, st); err != nil {
+				b.Fatal(err)
+			}
+			packInsertQueries += int64(db.batchInsertCalls)
+			totalQueries += int64(db.totalQueries)
+		}
+		b.ReportMetric(float64(packInsertQueries)/float64(b.N), "pack_insert_queries/op")
+		b.ReportMetric(float64(totalQueries)/float64(b.N), "total_sql_queries/op")
+	})
+}

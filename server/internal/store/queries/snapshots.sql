@@ -89,6 +89,17 @@ LIMIT 1;
 INSERT INTO snapshot_packs (id, tenant_id, project_id, instance_id, owner_id, object_key, size_bytes)
 VALUES ($1, $2, $3, $4, $5, $6, $7);
 
+-- name: CreateSnapshotPacksBatch :exec
+INSERT INTO snapshot_packs (id, tenant_id, project_id, instance_id, owner_id, object_key, size_bytes)
+SELECT
+    unnest(sqlc.arg('ids')::text[]),
+    sqlc.arg('tenant_id'),
+    sqlc.arg('project_id'),
+    sqlc.arg('instance_id'),
+    sqlc.arg('owner_id'),
+    unnest(sqlc.arg('object_keys')::text[]),
+    unnest(sqlc.arg('size_bytes')::bigint[]);
+
 -- name: ListInstanceSnapshotPacks :many
 SELECT * FROM snapshot_packs WHERE tenant_id = $1 AND instance_id = $2 ORDER BY id;
 
