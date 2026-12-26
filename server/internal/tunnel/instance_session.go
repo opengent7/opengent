@@ -5,18 +5,61 @@ import (
 	"fmt"
 	"hash/crc32"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	"google.golang.org/grpc/peer"
 )
+
+const (
+	instanceWatchBatchChunkSize   = 256
+	instanceWatchOwnerConcurrency = 32
+	instanceWatchCheckTimeout     = 2 * time.Second
+)
+
+type InstanceTunnelCheck struct {
+	ID     string
+	Serial string
+}
 
 type InstanceSessionValidator interface {
 	ValidateInstanceTunnel(ctx context.Context, id, serial string) error
 	ClaimInstanceTunnel(ctx context.Context, id, serial string, publish func() error) error
 }
 
+type BatchInstanceSessionValidator interface {
+	ValidateInstanceTunnels(ctx context.Context, checks []InstanceTunnelCheck) (map[InstanceTunnelCheck]bool, error)
+}
+
 type InstanceReadyHandler interface {
 	InstanceReady(ctx context.Context, instanceID string)
+}
+
+type watchedInstanceSession struct {
+	session            *session
+	ctxDone            <-chan struct{}
+	active             bool
+	inFlight           int
+	drained            chan struct{}
+	ownerCancel        context.CancelFunc
+	failed             atomic.Bool
+	ownerCheckInFlight atomic.Bool
+}
+
+func (e *watchedInstanceSession) canceled() bool {
+	select {
+	case <-e.ctxDone:
+		return true
+	default:
+		return false
+	}
+}
+
+type instanceWatcher struct {
+	mu          sync.Mutex
+	watched     map[*session]*watchedInstanceSession
+	stopCancel  context.CancelFunc
+	watcherDone chan struct{}
 }
 
 var errInstanceSessionStale = fmt.Errorf("%w: %w: instance session is no longer current", ErrExplicitRejection, ErrNodeOffline)
@@ -149,11 +192,53 @@ func (h *Hub) checkInstanceOwner(ctx context.Context, s *session, keepAlive bool
 	return nil
 }
 
+func (h *Hub) instanceWatchInterval() time.Duration {
+	return max(time.Millisecond, min(2*time.Second, h.cfg.OwnerTTL/3))
+}
+
+func isCertExpired(s *session, now time.Time) bool {
+	return !s.certExpiresAt.IsZero() && !now.Before(s.certExpiresAt)
+}
+
+func effectiveSessionSerial(s *session) string {
+	if rep := s.replacement.Load(); rep != nil {
+		return *rep
+	}
+	return s.certSerial
+}
+
+func (s *session) setReplacement(newSerial string) bool {
+	s.serialMu.Lock()
+	defer s.serialMu.Unlock()
+	if s.canceledBySerial || s.replacement.Load() != nil {
+		return false
+	}
+	s.replacement.Store(&newSerial)
+	return true
+}
+
+func (s *session) cancelIfSerial(wantSerial string, onCancel func()) bool {
+	s.serialMu.Lock()
+	defer s.serialMu.Unlock()
+	if effectiveSessionSerial(s) != wantSerial {
+		return false
+	}
+	s.canceledBySerial = true
+	if onCancel != nil {
+		onCancel()
+	}
+	s.cancel()
+	return true
+}
+
 func (h *Hub) watchInstance(ctx context.Context, s *session) <-chan struct{} {
+	if validator, ok := h.cfg.Instances.(BatchInstanceSessionValidator); ok {
+		return h.watchInstanceBatch(ctx, s, validator)
+	}
 	done := make(chan struct{})
 	go func() {
 		defer close(done)
-		tick := time.NewTicker(max(time.Millisecond, min(2*time.Second, h.cfg.OwnerTTL/3)))
+		tick := time.NewTicker(h.instanceWatchInterval())
 		defer tick.Stop()
 		for {
 			select {
@@ -168,4 +253,382 @@ func (h *Hub) watchInstance(ctx context.Context, s *session) <-chan struct{} {
 		}
 	}()
 	return done
+}
+
+func (h *Hub) watchInstanceBatch(ctx context.Context, s *session, validator BatchInstanceSessionValidator) <-chan struct{} {
+	done := make(chan struct{})
+	if ctx.Err() != nil {
+		close(done)
+		return done
+	}
+	entry := h.registerWatchedInstance(ctx, s, validator)
+	context.AfterFunc(ctx, func() {
+		defer close(done)
+		h.unregisterWatchedInstance(entry)
+	})
+	return done
+}
+
+func (h *Hub) registerWatchedInstance(ctx context.Context, s *session, validator BatchInstanceSessionValidator) *watchedInstanceSession {
+	entry := &watchedInstanceSession{
+		session: s,
+		ctxDone: ctx.Done(),
+		active:  true,
+	}
+	h.watcher.mu.Lock()
+	if h.watcher.watched == nil {
+		h.watcher.watched = make(map[*session]*watchedInstanceSession)
+	}
+	h.watcher.watched[s] = entry
+	if h.watcher.stopCancel == nil {
+		wCtx, wCancel := context.WithCancel(context.Background())
+		watcherDone := make(chan struct{})
+		h.watcher.stopCancel = wCancel
+		h.watcher.watcherDone = watcherDone
+		go h.runInstanceWatcher(wCtx, validator, watcherDone)
+	}
+	h.watcher.mu.Unlock()
+	return entry
+}
+
+func (h *Hub) unregisterWatchedInstance(entry *watchedInstanceSession) {
+	var (
+		drained     chan struct{}
+		ownerCancel context.CancelFunc
+		stopCancel  context.CancelFunc
+		watcherDone chan struct{}
+	)
+	h.watcher.mu.Lock()
+	if entry.active {
+		entry.active = false
+		delete(h.watcher.watched, entry.session)
+	}
+	ownerCancel = entry.ownerCancel
+	if entry.inFlight > 0 {
+		if entry.drained == nil {
+			entry.drained = make(chan struct{})
+		}
+		drained = entry.drained
+	}
+	if len(h.watcher.watched) == 0 && h.watcher.stopCancel != nil {
+		stopCancel = h.watcher.stopCancel
+		watcherDone = h.watcher.watcherDone
+		h.watcher.stopCancel = nil
+		h.watcher.watcherDone = nil
+	}
+	h.watcher.mu.Unlock()
+
+	if ownerCancel != nil {
+		ownerCancel()
+	}
+	if stopCancel != nil {
+		stopCancel()
+	}
+	if drained != nil {
+		<-drained
+	}
+	if watcherDone != nil {
+		<-watcherDone
+	}
+}
+
+func (h *Hub) releaseWatchedEntry(entry *watchedInstanceSession) {
+	h.watcher.mu.Lock()
+	entry.inFlight--
+	if entry.inFlight == 0 && entry.drained != nil {
+		close(entry.drained)
+		entry.drained = nil
+	}
+	h.watcher.mu.Unlock()
+}
+
+func (h *Hub) cancelWatchedSessionIfCurrent(entry *watchedInstanceSession, requireSerial string, checkSerial bool) {
+	s := entry.session
+	if entry.canceled() {
+		return
+	}
+	h.mu.RLock()
+	current := h.sessions[s.nodeID] == s
+	h.mu.RUnlock()
+	if !current {
+		return
+	}
+	if checkSerial {
+		s.cancelIfSerial(requireSerial, func() { entry.failed.Store(true) })
+		return
+	}
+	entry.failed.Store(true)
+	s.cancel()
+}
+
+func (h *Hub) runInstanceWatcher(wCtx context.Context, validator BatchInstanceSessionValidator, watcherDone chan struct{}) {
+	ownerPool := newOwnerCheckPool(h)
+	defer func() {
+		ownerPool.drainAndWait()
+		close(watcherDone)
+	}()
+	tick := time.NewTicker(h.instanceWatchInterval())
+	defer tick.Stop()
+	for {
+		select {
+		case <-wCtx.Done():
+			return
+		default:
+		}
+		select {
+		case <-wCtx.Done():
+			return
+		case <-tick.C:
+			if wCtx.Err() != nil {
+				return
+			}
+			h.runInstanceWatchTick(wCtx, validator, ownerPool)
+		}
+	}
+}
+
+func (h *Hub) runInstanceWatchTick(wCtx context.Context, validator BatchInstanceSessionValidator, ownerPool *ownerCheckPool) {
+	type snapItem struct {
+		entry *watchedInstanceSession
+		check InstanceTunnelCheck
+	}
+
+	now := time.Now()
+	tracksOwners := h.tracksOwners()
+
+	var (
+		expired []*watchedInstanceSession
+		items   []snapItem
+		toRedis []*watchedInstanceSession
+	)
+
+	h.watcher.mu.Lock()
+	for s, entry := range h.watcher.watched {
+		if !entry.active || entry.failed.Load() || entry.canceled() {
+			continue
+		}
+		select {
+		case <-s.done:
+			continue
+		default:
+		}
+		if isCertExpired(s, now) {
+			entry.inFlight++
+			expired = append(expired, entry)
+			continue
+		}
+		entry.inFlight++
+		items = append(items, snapItem{
+			entry: entry,
+			check: InstanceTunnelCheck{
+				ID:     s.nodeID,
+				Serial: effectiveSessionSerial(s),
+			},
+		})
+		if tracksOwners && entry.ownerCheckInFlight.CompareAndSwap(false, true) {
+			entry.inFlight++
+			toRedis = append(toRedis, entry)
+		}
+	}
+	h.watcher.mu.Unlock()
+
+	for _, entry := range expired {
+		h.cancelWatchedSessionIfCurrent(entry, "", false)
+		h.releaseWatchedEntry(entry)
+	}
+
+	if len(toRedis) > 0 {
+		ownerPool.enqueue(wCtx, toRedis)
+	}
+
+	if len(items) == 0 {
+		return
+	}
+
+	for start := 0; start < len(items); start += instanceWatchBatchChunkSize {
+		end := min(start+instanceWatchBatchChunkSize, len(items))
+		chunk := items[start:end]
+
+		if wCtx.Err() != nil {
+			for _, item := range chunk {
+				h.releaseWatchedEntry(item.entry)
+			}
+			continue
+		}
+
+		checks := make([]InstanceTunnelCheck, 0, len(chunk))
+		seen := make(map[InstanceTunnelCheck]struct{}, len(chunk))
+		for _, item := range chunk {
+			if _, ok := seen[item.check]; !ok {
+				seen[item.check] = struct{}{}
+				checks = append(checks, item.check)
+			}
+		}
+
+		chunkCtx, cancel := context.WithTimeout(wCtx, instanceWatchCheckTimeout)
+		results, err := validator.ValidateInstanceTunnels(chunkCtx, checks)
+		cancel()
+
+		if wCtx.Err() != nil {
+			for _, item := range chunk {
+				h.releaseWatchedEntry(item.entry)
+			}
+			continue
+		}
+
+		postNow := time.Now()
+		for _, item := range chunk {
+			if !item.entry.canceled() && !item.entry.failed.Load() {
+				switch {
+				case err != nil:
+					h.cancelWatchedSessionIfCurrent(item.entry, "", false)
+				case isCertExpired(item.entry.session, postNow):
+					h.cancelWatchedSessionIfCurrent(item.entry, "", false)
+				case !results[item.check]:
+					h.cancelWatchedSessionIfCurrent(item.entry, item.check.Serial, true)
+				}
+			}
+			h.releaseWatchedEntry(item.entry)
+		}
+	}
+}
+
+type ownerCheckPool struct {
+	hub     *Hub
+	mu      sync.Mutex
+	queue   []*watchedInstanceSession
+	workers int
+	busy    int
+	wake    chan struct{}
+	wg      sync.WaitGroup
+}
+
+func newOwnerCheckPool(hub *Hub) *ownerCheckPool {
+	return &ownerCheckPool{
+		hub:  hub,
+		wake: make(chan struct{}, instanceWatchOwnerConcurrency),
+	}
+}
+
+func (p *ownerCheckPool) signal(n int) {
+	for range min(n, instanceWatchOwnerConcurrency) {
+		select {
+		case p.wake <- struct{}{}:
+		default:
+			return
+		}
+	}
+}
+
+func (p *ownerCheckPool) enqueue(ctx context.Context, entries []*watchedInstanceSession) {
+	if len(entries) == 0 {
+		return
+	}
+	if ctx.Err() != nil {
+		for _, entry := range entries {
+			entry.ownerCheckInFlight.Store(false)
+			p.hub.releaseWatchedEntry(entry)
+		}
+		return
+	}
+	p.mu.Lock()
+	p.queue = append(p.queue, entries...)
+	queued := len(p.queue)
+	want := min(instanceWatchOwnerConcurrency, p.busy+queued)
+	for p.workers < want {
+		p.workers++
+		p.wg.Add(1)
+		go p.worker(ctx)
+	}
+	wakeCount := min(queued, p.workers)
+	p.mu.Unlock()
+	p.signal(wakeCount)
+}
+
+func (p *ownerCheckPool) pop() *watchedInstanceSession {
+	p.mu.Lock()
+	if len(p.queue) == 0 {
+		p.mu.Unlock()
+		return nil
+	}
+	entry := p.queue[0]
+	p.queue[0] = nil
+	p.queue = p.queue[1:]
+	if len(p.queue) == 0 {
+		p.queue = p.queue[:0]
+	}
+	p.busy++
+	more := len(p.queue)
+	p.mu.Unlock()
+	if more > 0 {
+		p.signal(1)
+	}
+	return entry
+}
+
+func (p *ownerCheckPool) worker(ctx context.Context) {
+	defer p.wg.Done()
+	for {
+		if ctx.Err() != nil {
+			return
+		}
+		entry := p.pop()
+		if entry == nil {
+			select {
+			case <-ctx.Done():
+				return
+			case <-p.wake:
+				continue
+			}
+		}
+		p.runCheck(ctx, entry)
+	}
+}
+
+func (p *ownerCheckPool) runCheck(ctx context.Context, entry *watchedInstanceSession) {
+	defer func() {
+		p.mu.Lock()
+		p.busy--
+		p.mu.Unlock()
+		entry.ownerCheckInFlight.Store(false)
+		p.hub.releaseWatchedEntry(entry)
+	}()
+	if ctx.Err() != nil || entry.canceled() || entry.failed.Load() {
+		return
+	}
+	checkCtx, cancel := context.WithTimeout(ctx, instanceWatchCheckTimeout)
+	p.hub.watcher.mu.Lock()
+	if !entry.active {
+		p.hub.watcher.mu.Unlock()
+		cancel()
+		return
+	}
+	entry.ownerCancel = cancel
+	p.hub.watcher.mu.Unlock()
+	defer func() {
+		p.hub.watcher.mu.Lock()
+		entry.ownerCancel = nil
+		p.hub.watcher.mu.Unlock()
+		cancel()
+	}()
+	s := entry.session
+	ok, err := p.hub.cfg.Owners.CompareAndExpire(checkCtx, ownerKey(s.nodeID), p.hub.cfg.Self, p.hub.cfg.OwnerTTL)
+	if ctx.Err() != nil || entry.canceled() {
+		return
+	}
+	if err != nil || !ok || isCertExpired(s, time.Now()) {
+		p.hub.cancelWatchedSessionIfCurrent(entry, "", false)
+	}
+}
+
+func (p *ownerCheckPool) drainAndWait() {
+	p.wg.Wait()
+	p.mu.Lock()
+	remaining := p.queue
+	p.queue = nil
+	p.mu.Unlock()
+	for _, entry := range remaining {
+		entry.ownerCheckInFlight.Store(false)
+		p.hub.releaseWatchedEntry(entry)
+	}
 }
