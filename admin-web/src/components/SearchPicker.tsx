@@ -38,6 +38,7 @@ type SearchPickerProps = {
   maxVisible?: number;
   emptyText: string;
   disabled?: boolean;
+  clientFilter?: boolean;
   onOpenChange?: (open: boolean) => void;
   onVisibleLimitChange?: (limit: number) => void;
 };
@@ -61,6 +62,7 @@ export function SearchPicker({
   maxVisible = DEFAULT_MAX_VISIBLE,
   emptyText,
   disabled = false,
+  clientFilter = false,
   onOpenChange,
   onVisibleLimitChange,
 }: SearchPickerProps) {
@@ -91,7 +93,7 @@ export function SearchPicker({
   let selected: SearchPickerOption | undefined;
   let total = 0;
   if (open) {
-    const needle = options.length > batchSize ? search.trim().toLowerCase() : "";
+    const needle = clientFilter || options.length > batchSize ? search.trim().toLowerCase() : "";
     for (const option of options) {
       const label = needle ? option.label.toLowerCase() : "";
       const id = needle ? option.value.toLowerCase() : "";
@@ -259,6 +261,7 @@ export function SearchableSelect({
       searchPlaceholder={t("search.placeholderGeneric")}
       placeholder={placeholder ?? ""}
       disabled={disabled}
+      clientFilter
       loading={loading}
       onOpenChange={onOpenChange}
       emptyText={t("table.noMatch")}

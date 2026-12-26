@@ -2,7 +2,7 @@ import { OpenGentApiError } from "@opengent/sdk";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
-import { afterEach, beforeEach, describe, expect, it, vi } from "vite-plus/test";
+import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vite-plus/test";
 
 import { toast } from "~/components/ui/toast";
 import { allRouteGroupsQuery } from "~/features/model-gateway/api";
@@ -44,6 +44,19 @@ function renderCard(qc?: QueryClient) {
     ),
   };
 }
+
+beforeAll(() => {
+  if (typeof globalThis.ResizeObserver === "undefined") {
+    globalThis.ResizeObserver = class {
+      observe() {}
+      unobserve() {}
+      disconnect() {}
+    };
+  }
+  if (!Element.prototype.scrollIntoView) {
+    Element.prototype.scrollIntoView = () => {};
+  }
+});
 
 beforeEach(() => {
   vi.clearAllMocks();
@@ -177,6 +190,55 @@ describe("AutoGroupsAndDefaultsCard", () => {
 
     await user.click(screen.getByRole("combobox", { name: /Codex/i }));
     expect(await screen.findByRole("option", { name: "gpt-5.3-codex" })).toBeVisible();
+  });
+
+  it("keeps the picker open and preserves focus when a delayed load crosses 60+ published models", async () => {
+    const user = userEvent.setup();
+    let resolveGroups!: (val: unknown) => void;
+    listRouteGroups.mockImplementationOnce(
+      () =>
+        new Promise((resolve) => {
+          resolveGroups = resolve;
+        }),
+    );
+
+    renderCard();
+    await screen.findByTestId("auto-groups-defaults-card");
+    expect(listRouteGroups).toHaveBeenCalledTimes(0);
+
+    const codexTrigger = screen.getByRole("combobox", { name: /Codex/i });
+    codexTrigger.focus();
+    await user.keyboard("{Enter}");
+    expect(listRouteGroups).toHaveBeenCalledTimes(1);
+    expect(codexTrigger).toHaveAttribute("aria-expanded", "true");
+
+    const searchInput = await screen.findByPlaceholderText(/搜索|Search/i);
+    searchInput.focus();
+    expect(document.activeElement).toBe(searchInput);
+
+    resolveGroups({
+      items: Array.from({ length: 65 }, (_, i) => ({
+        id: `mrg_${i}`,
+        name: `Model ${i}`,
+        model_slug: `model-${String(i).padStart(2, "0")}`,
+        status: "published",
+        managed_mode: "auto",
+        allowed_project_ids: [],
+        members: [],
+      })),
+    });
+
+    await waitFor(() => expect(screen.queryByRole("status", { name: /Loading/i })).toBeNull());
+    expect(codexTrigger).toHaveAttribute("aria-expanded", "true");
+    expect(screen.getByRole("listbox")).toBeVisible();
+    expect(document.activeElement).toBe(searchInput);
+
+    await user.type(searchInput, "model-64");
+    const targetOption = await screen.findByRole("option", { name: "model-64" });
+    await user.click(targetOption);
+
+    expect(codexTrigger).toHaveTextContent("model-64");
+    expect(screen.getByRole("button", { name: /保存|Save/i })).toBeEnabled();
   });
 
   it("clears a prior save error when a subsequent sync fails so the sync error is not shadowed", async () => {

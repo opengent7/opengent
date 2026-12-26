@@ -270,6 +270,7 @@ function AutoGroupsAndDefaultsInner({
               label={t("modelGateway:defaultModels.claudeCode")}
               value={claudeCode}
               options={buildModelOptions(claudeCode)}
+              searchable
               loading={groupsLoading}
               onOpenChange={(open) => {
                 if (open) onActivateModelPicker();
@@ -285,6 +286,7 @@ function AutoGroupsAndDefaultsInner({
               label={t("modelGateway:defaultModels.codex")}
               value={codex}
               options={buildModelOptions(codex)}
+              searchable
               loading={groupsLoading}
               onOpenChange={(open) => {
                 if (open) onActivateModelPicker();
@@ -300,6 +302,7 @@ function AutoGroupsAndDefaultsInner({
               label={t("modelGateway:defaultModels.acp")}
               value={acp}
               options={buildModelOptions(acp)}
+              searchable
               loading={groupsLoading}
               onOpenChange={(open) => {
                 if (open) onActivateModelPicker();

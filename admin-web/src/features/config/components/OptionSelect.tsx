@@ -19,6 +19,7 @@ type OptionSelectProps = {
   className?: string;
   onOpenChange?: (open: boolean) => void;
   loading?: boolean;
+  searchable?: boolean;
 };
 
 export function OptionSelect({
@@ -31,8 +32,9 @@ export function OptionSelect({
   className,
   onOpenChange,
   loading = false,
+  searchable = false,
 }: OptionSelectProps) {
-  if (options.length > 60)
+  if (searchable || options.length > 60)
     return (
       <SearchableSelect
         label={label}
