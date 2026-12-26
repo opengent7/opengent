@@ -31,15 +31,11 @@ func (a *API) ListProjects(ctx context.Context, req gen.ListProjectsRequestObjec
 }
 
 func (a *API) GetProject(ctx context.Context, req gen.GetProjectRequestObject) (gen.GetProjectResponseObject, error) {
-	p, role, err := a.Projects.Get(ctx, req.Project)
+	p, err := a.Projects.GetWithStats(ctx, req.Project)
 	if err != nil {
 		return nil, err
 	}
-	dto, err := a.projectWithStats(ctx, p, role)
-	if err != nil {
-		return nil, err
-	}
-	return gen.GetProject200JSONResponse(dto), nil
+	return gen.GetProject200JSONResponse(projectDTO(p.Project, p.Role, p.MemberCount, p.InstanceCount)), nil
 }
 
 func (a *API) UpdateProject(ctx context.Context, req gen.UpdateProjectRequestObject) (gen.UpdateProjectResponseObject, error) {

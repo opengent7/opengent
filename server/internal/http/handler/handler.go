@@ -97,6 +97,7 @@ type ProjectService interface {
 	List(ctx context.Context, pageSize int, pageToken string) (*service.ProjectPage, error)
 	Stats(ctx context.Context, projectID string) (memberCount, instanceCount int64, err error)
 	Get(ctx context.Context, projectID string) (service.ProjectView, string, error)
+	GetWithStats(ctx context.Context, projectID string) (service.ProjectWithStats, error)
 	Update(ctx context.Context, projectID string, in service.ProjectUpdate) (service.ProjectView, error)
 	Create(ctx context.Context, in service.CreateProjectInput) (service.ProjectView, error)
 	ChangeStatus(ctx context.Context, projectID, op string) (service.ProjectView, error)
