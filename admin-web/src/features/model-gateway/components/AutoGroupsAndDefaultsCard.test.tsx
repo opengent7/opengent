@@ -5,6 +5,7 @@ import userEvent from "@testing-library/user-event";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vite-plus/test";
 
 import { toast } from "~/components/ui/toast";
+import { allRouteGroupsQuery } from "~/features/model-gateway/api";
 import { AutoGroupsAndDefaultsCard } from "~/features/model-gateway/components/AutoGroupsAndDefaultsCard";
 import "~/i18n";
 
@@ -28,15 +29,20 @@ vi.mock("~/api/client", () => ({
   },
 }));
 
-function renderCard() {
-  const qc = new QueryClient({
-    defaultOptions: { queries: { retry: false }, mutations: { retry: false } },
-  });
-  return render(
-    <QueryClientProvider client={qc}>
-      <AutoGroupsAndDefaultsCard tenant="acme" />
-    </QueryClientProvider>,
-  );
+function renderCard(qc?: QueryClient) {
+  const client =
+    qc ??
+    new QueryClient({
+      defaultOptions: { queries: { retry: false }, mutations: { retry: false } },
+    });
+  return {
+    qc: client,
+    ...render(
+      <QueryClientProvider client={client}>
+        <AutoGroupsAndDefaultsCard tenant="acme" />
+      </QueryClientProvider>,
+    ),
+  };
 }
 
 beforeEach(() => {
@@ -93,9 +99,14 @@ beforeEach(() => {
 afterEach(cleanup);
 
 describe("AutoGroupsAndDefaultsCard", () => {
-  it("saves updated auto-groups toggle while preserving existing security policy fields", async () => {
+  it("defers allRouteGroupsQuery on initial render while displaying saved defaults, and keeps 0 fetches when saving auto-groups toggle", async () => {
     renderCard();
     await screen.findByTestId("auto-groups-defaults-card");
+
+    expect(screen.getByRole("combobox", { name: /Claude Code/i })).toHaveTextContent(
+      "claude-sonnet-4-5",
+    );
+    expect(listRouteGroups).toHaveBeenCalledTimes(0);
 
     const toggle = screen.getByRole("switch", { name: /启用自动路由组|Enable Auto-Groups/i });
     fireEvent.click(toggle);
@@ -117,6 +128,55 @@ describe("AutoGroupsAndDefaultsCard", () => {
         }),
       ),
     );
+    expect(listRouteGroups).toHaveBeenCalledTimes(0);
+  });
+
+  it("loads allRouteGroupsQuery lazily on keyboard focus and shares the cache across selectors", async () => {
+    const user = userEvent.setup();
+    const { qc } = renderCard();
+    await screen.findByTestId("auto-groups-defaults-card");
+
+    expect(listRouteGroups).toHaveBeenCalledTimes(0);
+
+    const codexSelect = screen.getByRole("combobox", { name: /Codex/i });
+    fireEvent.focus(codexSelect);
+
+    await waitFor(() => expect(listRouteGroups).toHaveBeenCalledTimes(1));
+    expect(qc.getQueryData(allRouteGroupsQuery("acme").queryKey)).toHaveLength(2);
+
+    await user.click(screen.getByRole("combobox", { name: /ACP/i }));
+    expect(await screen.findByRole("option", { name: "gpt-5.3-codex" })).toBeVisible();
+    expect(listRouteGroups).toHaveBeenCalledTimes(1);
+  });
+
+  it("shows loading state while first open is in flight, renders an error alert on failure, and recovers on retry", async () => {
+    const user = userEvent.setup();
+    let rejectFirst!: (err: unknown) => void;
+    listRouteGroups.mockImplementationOnce(
+      () =>
+        new Promise((_resolve, reject) => {
+          rejectFirst = reject;
+        }),
+    );
+
+    renderCard();
+    await screen.findByTestId("auto-groups-defaults-card");
+    expect(listRouteGroups).toHaveBeenCalledTimes(0);
+
+    await user.click(screen.getByRole("combobox", { name: /Codex/i }));
+    expect(listRouteGroups).toHaveBeenCalledTimes(1);
+    expect(await screen.findByRole("status", { name: /加载中|Loading/i })).toBeInTheDocument();
+
+    rejectFirst(new OpenGentApiError(500, "INTERNAL", "groups load failed", {}, "req_groups_fail"));
+    const alert = await screen.findByRole("alert");
+    expect(alert).toHaveTextContent("req_groups_fail");
+
+    await user.click(screen.getByRole("button", { name: /重试|Retry/i }));
+    await waitFor(() => expect(listRouteGroups).toHaveBeenCalledTimes(2));
+    await waitFor(() => expect(screen.queryByRole("alert")).toBeNull());
+
+    await user.click(screen.getByRole("combobox", { name: /Codex/i }));
+    expect(await screen.findByRole("option", { name: "gpt-5.3-codex" })).toBeVisible();
   });
 
   it("clears a prior save error when a subsequent sync fails so the sync error is not shadowed", async () => {

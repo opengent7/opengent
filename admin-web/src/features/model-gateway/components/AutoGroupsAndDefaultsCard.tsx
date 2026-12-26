@@ -32,9 +32,18 @@ type AutoGroupsAndDefaultsCardProps = {
 
 export function AutoGroupsAndDefaultsCard({ tenant }: AutoGroupsAndDefaultsCardProps) {
   const detail = useQuery(tenantQuery(tenant));
-  const groupsQuery = useQuery(allRouteGroupsQuery(tenant));
+  const [openedTenant, setOpenedTenant] = useState<string | null>(null);
+  const pickerOpened = openedTenant === tenant;
+  const groupsQuery = useQuery({
+    ...allRouteGroupsQuery(tenant),
+    enabled: pickerOpened,
+  });
   const policy = detail.data?.security_policy;
   if (!policy) return null;
+
+  const groupsLoading = pickerOpened && groupsQuery.isFetching && !groupsQuery.data;
+  const groupsError =
+    pickerOpened && groupsQuery.isError && !groupsQuery.isFetching ? groupsQuery.error : null;
 
   return (
     <AutoGroupsAndDefaultsInner
@@ -47,6 +56,10 @@ export function AutoGroupsAndDefaultsCard({ tenant }: AutoGroupsAndDefaultsCardP
       tenant={tenant}
       policy={policy}
       groups={groupsQuery.data ?? []}
+      groupsLoading={groupsLoading}
+      groupsError={groupsError}
+      onActivateModelPicker={() => setOpenedTenant(tenant)}
+      onRetryGroups={() => void groupsQuery.refetch()}
     />
   );
 }
@@ -55,10 +68,18 @@ function AutoGroupsAndDefaultsInner({
   tenant,
   policy,
   groups,
+  groupsLoading,
+  groupsError,
+  onActivateModelPicker,
+  onRetryGroups,
 }: {
   tenant: string;
   policy: Policy;
   groups: RouteGroup[];
+  groupsLoading: boolean;
+  groupsError: unknown;
+  onActivateModelPicker: () => void;
+  onRetryGroups: () => void;
 }) {
   const { t } = useTranslation(["modelGateway", "common"]);
 
@@ -231,6 +252,7 @@ function AutoGroupsAndDefaultsInner({
       <div className="flex flex-col gap-2 border-t pt-3">
         {savePolicy.error ? <ErrorAlert error={savePolicy.error} /> : null}
         {reconcile.error ? <ErrorAlert error={reconcile.error} /> : null}
+        {groupsError ? <ErrorAlert error={groupsError} onRetry={onRetryGroups} /> : null}
         <div className="flex flex-col gap-0.5">
           <span className="text-xs font-medium text-foreground">
             {t("modelGateway:defaultModels.title")}
@@ -239,7 +261,7 @@ function AutoGroupsAndDefaultsInner({
             {t("modelGateway:defaultModels.description")}
           </span>
         </div>
-        <div className="grid gap-3 sm:grid-cols-3">
+        <div className="grid gap-3 sm:grid-cols-3" onFocusCapture={onActivateModelPicker}>
           <div className="flex flex-col gap-1">
             <span className="text-xs text-muted-foreground">
               {t("modelGateway:defaultModels.claudeCode")}
@@ -248,6 +270,10 @@ function AutoGroupsAndDefaultsInner({
               label={t("modelGateway:defaultModels.claudeCode")}
               value={claudeCode}
               options={buildModelOptions(claudeCode)}
+              loading={groupsLoading}
+              onOpenChange={(open) => {
+                if (open) onActivateModelPicker();
+              }}
               onChange={(v) => setClaudeCode(v)}
             />
           </div>
@@ -259,6 +285,10 @@ function AutoGroupsAndDefaultsInner({
               label={t("modelGateway:defaultModels.codex")}
               value={codex}
               options={buildModelOptions(codex)}
+              loading={groupsLoading}
+              onOpenChange={(open) => {
+                if (open) onActivateModelPicker();
+              }}
               onChange={(v) => setCodex(v)}
             />
           </div>
@@ -270,6 +300,10 @@ function AutoGroupsAndDefaultsInner({
               label={t("modelGateway:defaultModels.acp")}
               value={acp}
               options={buildModelOptions(acp)}
+              loading={groupsLoading}
+              onOpenChange={(open) => {
+                if (open) onActivateModelPicker();
+              }}
               onChange={(v) => setAcp(v)}
             />
           </div>

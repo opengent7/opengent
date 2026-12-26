@@ -13,7 +13,7 @@ import { capKeys, modeKeys } from "~/features/capabilities/api";
 import { machineKeys, nodeMutationFilters } from "~/features/machines/api";
 import { buildRuntimesQuery, allRuntimesQuery } from "~/features/custom-images/api";
 import { keepPreviousPage, createQueryClient, LIST_QUERY_GC_TIME_MS } from "~/api/queryClient";
-import { auditQuery, mcpProxyAuditQuery } from "~/features/audit/api";
+import { auditQuery, dashboardAuditQuery, mcpProxyAuditQuery } from "~/features/audit/api";
 import { catalogRouteFilters, modelGatewayKeys } from "~/features/model-gateway/api";
 import { runtimesQuery, tenantPageQuery } from "~/features/platform/api";
 import { projectMembersQuery } from "~/features/projects/api";
@@ -84,6 +84,7 @@ describe("createQueryClient bounded inactive query cache", () => {
       }).gcTime,
     ).toBe(LIST_QUERY_GC_TIME_MS);
     expect(auditQuery("acme", { range: "7d" }).gcTime).toBe(LIST_QUERY_GC_TIME_MS);
+    expect(dashboardAuditQuery("acme", 6).gcTime).toBe(LIST_QUERY_GC_TIME_MS);
     expect(mcpProxyAuditQuery("acme").gcTime).toBe(LIST_QUERY_GC_TIME_MS);
     expect(instancesQuery("acme", { q: "web" }).gcTime).toBe(LIST_QUERY_GC_TIME_MS);
     expect(membersPageQuery("acme", "c1", "alice").gcTime).toBe(LIST_QUERY_GC_TIME_MS);

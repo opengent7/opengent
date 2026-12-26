@@ -231,6 +231,7 @@ export function SearchableSelect({
   disabled,
   className,
   onOpenChange,
+  loading,
 }: {
   label: string;
   options: SearchPickerOption[];
@@ -240,6 +241,7 @@ export function SearchableSelect({
   disabled?: boolean;
   className: string;
   onOpenChange?: (open: boolean) => void;
+  loading?: boolean;
 }) {
   const { t } = useTranslation("common");
   const [search, setSearch] = useState("");
@@ -257,6 +259,7 @@ export function SearchableSelect({
       searchPlaceholder={t("search.placeholderGeneric")}
       placeholder={placeholder ?? ""}
       disabled={disabled}
+      loading={loading}
       onOpenChange={onOpenChange}
       emptyText={t("table.noMatch")}
       search={search}

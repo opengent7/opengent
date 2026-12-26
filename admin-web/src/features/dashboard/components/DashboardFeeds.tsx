@@ -19,7 +19,7 @@ import { Skeleton } from "~/components/ui/skeleton";
 import { ToggleGroup, ToggleGroupItem } from "~/components/ui/toggle-group";
 import { useCan } from "~/features/access/useCan";
 import { useAuditActionLabel, useAuditResourceTypeLabel } from "~/features/audit/actionLabels";
-import { auditQuery } from "~/features/audit/api";
+import { dashboardAuditQuery } from "~/features/audit/api";
 import {
   instructionsQuery,
   mcpQuery,
@@ -360,7 +360,7 @@ function RecentActivity({ tenant }: FeedsProps) {
   const { t, loading: nsLoading, error: nsError, retry: retryNs } = useDeferredNamespace("audit");
   const actionLabel = useAuditActionLabel();
   const resourceTypeLabel = useAuditResourceTypeLabel();
-  const q = useQuery(auditQuery(tenant, { range: "7d" }));
+  const q = useQuery(dashboardAuditQuery(tenant, LIMIT));
   const items = (q.data?.items ?? []).slice(0, LIMIT);
   const members = useMemberNames(
     tenant,
