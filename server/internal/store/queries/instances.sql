@@ -45,6 +45,15 @@ RETURNING *;
 -- name: GetInstance :one
 SELECT * FROM agent_instances WHERE tenant_id = $1 AND id = $2 AND state <> 'purged';
 
+-- name: GetInstanceByOperation :one
+SELECT i.*
+FROM operations o
+JOIN agent_instances i
+  ON i.tenant_id = o.tenant_id AND i.id = o.instance_id
+WHERE o.tenant_id = sqlc.arg('tenant_id')
+  AND o.id = sqlc.arg('operation_id')
+  AND i.state <> 'purged';
+
 -- name: ListInstancesByIDs :many
 SELECT * FROM agent_instances
 WHERE tenant_id = sqlc.arg('tenant_id') AND id = ANY(sqlc.arg('ids')::text[]) AND state <> 'purged';

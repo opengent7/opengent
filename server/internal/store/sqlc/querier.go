@@ -471,6 +471,7 @@ type Querier interface {
 	GetInstance(ctx context.Context, arg GetInstanceParams) (AgentInstance, error)
 	GetInstanceAccessRow(ctx context.Context, arg GetInstanceAccessRowParams) (GetInstanceAccessRowRow, error)
 	GetInstanceAnyState(ctx context.Context, arg GetInstanceAnyStateParams) (AgentInstance, error)
+	GetInstanceByOperation(ctx context.Context, arg GetInstanceByOperationParams) (AgentInstance, error)
 	GetInstanceClass(ctx context.Context, arg GetInstanceClassParams) (InstanceClass, error)
 	GetInstanceClassByKey(ctx context.Context, arg GetInstanceClassByKeyParams) (InstanceClass, error)
 	// scope: identity 凭据代换与模型网关按实例证书中的实例 ID 校验访问条件。

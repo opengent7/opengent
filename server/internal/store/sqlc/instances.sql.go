@@ -2010,6 +2010,123 @@ func (q *Queries) GetInstanceAnyState(ctx context.Context, arg GetInstanceAnySta
 	return i, err
 }
 
+const getInstanceByOperation = `-- name: GetInstanceByOperation :one
+SELECT i.id, i.tenant_id, i.project_id, i.owner_id, i.name, i.state, i.desired_state, i.target_id, i.node_id, i.instance_class, i.cpu_millis, i.memory_bytes, i.disk_bytes, i.runtime_version_id, i.image, i.sandbox_runtime, i.actual_state, i.actual_detail, i.status_reason, i.status_message, i.delete_after, i.pinned, i.last_active_at, i.state_changed_at, i.created_at, i.updated_at, i.sandbox_level, i.keep_awake_until, i.session_revoke_version, i.actual_state_changed_at, i.node_recovery_attempts, i.node_recovery_not_before, i.tunnel_cert_serial, i.snapshot_key, i.reclaim_notice_ref, i.reclaim_notice_day, i.reclaim_notice_at, i.archive_snapshot_id, i.archive_expires_at, i.pending_runtime_version_id, i.next_scheduled_run_at, i.data_generation, i.custom_image_id, i.custom_image_build_id, i.pending_image, i.platform_entry, i.image_warning, i.session_deadline, i.session_checked_at, i.sandbox_image, i.sandbox_runtime_version_id, i.egress_warning, i.session_warned_at, i.rebuild_warning, i.model_restart_required_at, i.agent_versions, i.model_platform_restarted_at, i.environment_id_status, i.environment_id_run_op_id, i.revision, i.capability_restart_required_at, i.capability_platform_restarted_at, i.delivered_direct_mcp_run_op_id, i.delivered_direct_mcp_env_keys, i.mcp_gateway_unsupported_servers, i.capability_sync_revision, i.runtime_run_op_id, i.last_ensure_op_id, i.data_class, i.resolved_agent_versions, i.desired_managed_policy_digest, i.applied_managed_policy_digest, i.policy_restart_required_at, i.policy_platform_restarted_at, i.last_runtime_rollout_id, i.runtime_version_mutation_seq, i.t3_migration_config_seq, i.t3_migration_observed_run_op_id, i.t3_migration_boot_epoch, i.t3_migration_max_seen_boot_id, i.t3_recorded_migrations, i.t3_migration_unverified_runtime_id, i.policy_generation, i.policy_remote_pending, i.policy_receipt, i.policy_receipt_seq, i.capability_desired_revision, i.capability_desired_digest, i.capability_desired_grants, i.capability_applied_grants, i.capability_revocation_pending, i.data_owner_op_id, i.data_dispatched, i.data_verified
+FROM operations o
+JOIN agent_instances i
+  ON i.tenant_id = o.tenant_id AND i.id = o.instance_id
+WHERE o.tenant_id = $1
+  AND o.id = $2
+  AND i.state <> 'purged'
+`
+
+type GetInstanceByOperationParams struct {
+	TenantID    string
+	OperationID string
+}
+
+func (q *Queries) GetInstanceByOperation(ctx context.Context, arg GetInstanceByOperationParams) (AgentInstance, error) {
+	row := q.db.QueryRow(ctx, getInstanceByOperation, arg.TenantID, arg.OperationID)
+	var i AgentInstance
+	err := row.Scan(
+		&i.ID,
+		&i.TenantID,
+		&i.ProjectID,
+		&i.OwnerID,
+		&i.Name,
+		&i.State,
+		&i.DesiredState,
+		&i.TargetID,
+		&i.NodeID,
+		&i.InstanceClass,
+		&i.CpuMillis,
+		&i.MemoryBytes,
+		&i.DiskBytes,
+		&i.RuntimeVersionID,
+		&i.Image,
+		&i.SandboxRuntime,
+		&i.ActualState,
+		&i.ActualDetail,
+		&i.StatusReason,
+		&i.StatusMessage,
+		&i.DeleteAfter,
+		&i.Pinned,
+		&i.LastActiveAt,
+		&i.StateChangedAt,
+		&i.CreatedAt,
+		&i.UpdatedAt,
+		&i.SandboxLevel,
+		&i.KeepAwakeUntil,
+		&i.SessionRevokeVersion,
+		&i.ActualStateChangedAt,
+		&i.NodeRecoveryAttempts,
+		&i.NodeRecoveryNotBefore,
+		&i.TunnelCertSerial,
+		&i.SnapshotKey,
+		&i.ReclaimNoticeRef,
+		&i.ReclaimNoticeDay,
+		&i.ReclaimNoticeAt,
+		&i.ArchiveSnapshotID,
+		&i.ArchiveExpiresAt,
+		&i.PendingRuntimeVersionID,
+		&i.NextScheduledRunAt,
+		&i.DataGeneration,
+		&i.CustomImageID,
+		&i.CustomImageBuildID,
+		&i.PendingImage,
+		&i.PlatformEntry,
+		&i.ImageWarning,
+		&i.SessionDeadline,
+		&i.SessionCheckedAt,
+		&i.SandboxImage,
+		&i.SandboxRuntimeVersionID,
+		&i.EgressWarning,
+		&i.SessionWarnedAt,
+		&i.RebuildWarning,
+		&i.ModelRestartRequiredAt,
+		&i.AgentVersions,
+		&i.ModelPlatformRestartedAt,
+		&i.EnvironmentIDStatus,
+		&i.EnvironmentIDRunOpID,
+		&i.Revision,
+		&i.CapabilityRestartRequiredAt,
+		&i.CapabilityPlatformRestartedAt,
+		&i.DeliveredDirectMcpRunOpID,
+		&i.DeliveredDirectMcpEnvKeys,
+		&i.McpGatewayUnsupportedServers,
+		&i.CapabilitySyncRevision,
+		&i.RuntimeRunOpID,
+		&i.LastEnsureOpID,
+		&i.DataClass,
+		&i.ResolvedAgentVersions,
+		&i.DesiredManagedPolicyDigest,
+		&i.AppliedManagedPolicyDigest,
+		&i.PolicyRestartRequiredAt,
+		&i.PolicyPlatformRestartedAt,
+		&i.LastRuntimeRolloutID,
+		&i.RuntimeVersionMutationSeq,
+		&i.T3MigrationConfigSeq,
+		&i.T3MigrationObservedRunOpID,
+		&i.T3MigrationBootEpoch,
+		&i.T3MigrationMaxSeenBootID,
+		&i.T3RecordedMigrations,
+		&i.T3MigrationUnverifiedRuntimeID,
+		&i.PolicyGeneration,
+		&i.PolicyRemotePending,
+		&i.PolicyReceipt,
+		&i.PolicyReceiptSeq,
+		&i.CapabilityDesiredRevision,
+		&i.CapabilityDesiredDigest,
+		&i.CapabilityDesiredGrants,
+		&i.CapabilityAppliedGrants,
+		&i.CapabilityRevocationPending,
+		&i.DataOwnerOpID,
+		&i.DataDispatched,
+		&i.DataVerified,
+	)
+	return i, err
+}
+
 const getInstanceForShare = `-- name: GetInstanceForShare :one
 SELECT id, tenant_id, project_id, owner_id, name, state, desired_state, target_id, node_id, instance_class, cpu_millis, memory_bytes, disk_bytes, runtime_version_id, image, sandbox_runtime, actual_state, actual_detail, status_reason, status_message, delete_after, pinned, last_active_at, state_changed_at, created_at, updated_at, sandbox_level, keep_awake_until, session_revoke_version, actual_state_changed_at, node_recovery_attempts, node_recovery_not_before, tunnel_cert_serial, snapshot_key, reclaim_notice_ref, reclaim_notice_day, reclaim_notice_at, archive_snapshot_id, archive_expires_at, pending_runtime_version_id, next_scheduled_run_at, data_generation, custom_image_id, custom_image_build_id, pending_image, platform_entry, image_warning, session_deadline, session_checked_at, sandbox_image, sandbox_runtime_version_id, egress_warning, session_warned_at, rebuild_warning, model_restart_required_at, agent_versions, model_platform_restarted_at, environment_id_status, environment_id_run_op_id, revision, capability_restart_required_at, capability_platform_restarted_at, delivered_direct_mcp_run_op_id, delivered_direct_mcp_env_keys, mcp_gateway_unsupported_servers, capability_sync_revision, runtime_run_op_id, last_ensure_op_id, data_class, resolved_agent_versions, desired_managed_policy_digest, applied_managed_policy_digest, policy_restart_required_at, policy_platform_restarted_at, last_runtime_rollout_id, runtime_version_mutation_seq, t3_migration_config_seq, t3_migration_observed_run_op_id, t3_migration_boot_epoch, t3_migration_max_seen_boot_id, t3_recorded_migrations, t3_migration_unverified_runtime_id, policy_generation, policy_remote_pending, policy_receipt, policy_receipt_seq, capability_desired_revision, capability_desired_digest, capability_desired_grants, capability_applied_grants, capability_revocation_pending, data_owner_op_id, data_dispatched, data_verified FROM agent_instances WHERE tenant_id = $1 AND id = $2 AND state <> 'purged' FOR SHARE
 `
