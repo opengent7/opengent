@@ -42,19 +42,15 @@ func matchesDesiredRevision(inst sqlc.AgentInstance, revision int64) bool {
 	return inst.CapabilityDesiredRevision == 0 || inst.CapabilityDesiredRevision == revision
 }
 
-func checkRunnablePolicy(ctx context.Context, q *sqlc.Queries, tenantID string) error {
-	platformRaw, err := q.GetPlatformT3Policy(ctx)
+func parsePlatformRunnablePolicy(raw []byte) (domain.PlatformT3Policy, error) {
+	platform, err := domain.ParsePlatformT3Policy(raw)
 	if err != nil {
-		return fmt.Errorf("read platform T3 policy: %w", err)
+		return domain.PlatformT3Policy{}, fmt.Errorf("parse platform T3 policy: %w", err)
 	}
-	platform, err := domain.ParsePlatformT3Policy(platformRaw)
-	if err != nil {
-		return fmt.Errorf("parse platform T3 policy: %w", err)
-	}
-	tenantRaw, err := q.GetTenantT3Policy(ctx, tenantID)
-	if err != nil {
-		return fmt.Errorf("read tenant T3 policy: %w", err)
-	}
+	return platform, nil
+}
+
+func checkTenantRunnablePolicy(platform domain.PlatformT3Policy, tenantRaw []byte) error {
 	tenant, err := domain.ParseTenantT3Policy(tenantRaw)
 	if err != nil {
 		return fmt.Errorf("parse tenant T3 policy: %w", err)
@@ -63,6 +59,22 @@ func checkRunnablePolicy(ctx context.Context, q *sqlc.Queries, tenantID string) 
 		return errManagedPolicyNotRunnable
 	}
 	return nil
+}
+
+func checkRunnablePolicy(ctx context.Context, q *sqlc.Queries, tenantID string) error {
+	platformRaw, err := q.GetPlatformT3Policy(ctx)
+	if err != nil {
+		return fmt.Errorf("read platform T3 policy: %w", err)
+	}
+	platform, err := parsePlatformRunnablePolicy(platformRaw)
+	if err != nil {
+		return err
+	}
+	tenantRaw, err := q.GetTenantT3Policy(ctx, tenantID)
+	if err != nil {
+		return fmt.Errorf("read tenant T3 policy: %w", err)
+	}
+	return checkTenantRunnablePolicy(platform, tenantRaw)
 }
 
 func policyReceiptMatchesInstance(inst sqlc.AgentInstance, generation int64) bool {
