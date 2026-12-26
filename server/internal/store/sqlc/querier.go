@@ -1439,6 +1439,9 @@ type Querier interface {
 	ResetIdleClock(ctx context.Context, arg ResetIdleClockParams) error
 	// scope: platform 发布命令 complete：所有实例重置为待确认并更换运行标识，旧版本写下的确认结果因此作废。
 	ResetInstanceEnvironmentRuns(ctx context.Context, runID pgtype.Text) (int64, error)
+	// Server-side mTLS instance -> ephemeral lease + runtime_verification replay session or agent_eval trial/approval/capture lookup in 1 RTT (D-144 M3/M4).
+	// Deliberately does NOT filter l.state or l.expires_at so expired/deleting/purged/cleanup_required leases still return a row and are never cached as durable.
+	ResolveEphemeralLeaseBinding(ctx context.Context, arg ResolveEphemeralLeaseBindingParams) (ResolveEphemeralLeaseBindingRow, error)
 	// Server-side mTLS instance -> ephemeral lease -> eval trial + live #31 approval + Arm route/model pinning + suite capture lookup (D-144 M3/M4).
 	ResolveEvalTrialGatewayBinding(ctx context.Context, arg ResolveEvalTrialGatewayBindingParams) (ResolveEvalTrialGatewayBindingRow, error)
 	ResolveLLMUsageRequestID(ctx context.Context, arg ResolveLLMUsageRequestIDParams) (string, error)
