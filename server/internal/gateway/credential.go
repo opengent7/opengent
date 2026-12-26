@@ -159,6 +159,8 @@ type CredentialProxy struct {
 	revocationStop   chan struct{}
 	revocationCancel context.CancelFunc
 	closed           bool
+	recheckSemOnce   sync.Once
+	recheckSem       chan struct{}
 
 	errLogOnce sync.Once
 	errLog     *log.Logger
