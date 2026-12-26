@@ -545,6 +545,12 @@ ORDER BY target_id, project_id;
 SELECT * FROM target_sandbox_configs
 WHERE tenant_id = sqlc.arg('tenant_id') AND target_id = ANY(sqlc.arg('target_ids')::text[]);
 
+-- name: ListTargetSandboxReadinessByTargets :many
+SELECT target_id, driver, healthy,
+       coalesce(octet_length(credential_enc) > 0 OR key_last4 <> '', false)::boolean AS has_credential
+FROM target_sandbox_configs
+WHERE tenant_id = sqlc.arg('tenant_id') AND target_id = ANY(sqlc.arg('target_ids')::text[]);
+
 -- name: ListSandboxTemplatesByTargets :many
 SELECT target_id, tenant_id, name, image, cpu_count, memory_mb, status, error, created_at, updated_at,
        resource_id, resource_scope, registered_revision, build_id, build_start_until, resource_account

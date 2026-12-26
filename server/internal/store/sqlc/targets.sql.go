@@ -2102,6 +2102,50 @@ func (q *Queries) ListTargetSandboxConfigsByTargets(ctx context.Context, arg Lis
 	return items, nil
 }
 
+const listTargetSandboxReadinessByTargets = `-- name: ListTargetSandboxReadinessByTargets :many
+SELECT target_id, driver, healthy,
+       coalesce(octet_length(credential_enc) > 0 OR key_last4 <> '', false)::boolean AS has_credential
+FROM target_sandbox_configs
+WHERE tenant_id = $1 AND target_id = ANY($2::text[])
+`
+
+type ListTargetSandboxReadinessByTargetsParams struct {
+	TenantID  string
+	TargetIds []string
+}
+
+type ListTargetSandboxReadinessByTargetsRow struct {
+	TargetID      string
+	Driver        string
+	Healthy       bool
+	HasCredential bool
+}
+
+func (q *Queries) ListTargetSandboxReadinessByTargets(ctx context.Context, arg ListTargetSandboxReadinessByTargetsParams) ([]ListTargetSandboxReadinessByTargetsRow, error) {
+	rows, err := q.db.Query(ctx, listTargetSandboxReadinessByTargets, arg.TenantID, arg.TargetIds)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []ListTargetSandboxReadinessByTargetsRow{}
+	for rows.Next() {
+		var i ListTargetSandboxReadinessByTargetsRow
+		if err := rows.Scan(
+			&i.TargetID,
+			&i.Driver,
+			&i.Healthy,
+			&i.HasCredential,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
 const listTargets = `-- name: ListTargets :many
 SELECT id, tenant_id, name, type, visibility, min_sandbox_level, labels, config, created_by, created_at, updated_at, access_mode, role, build_enabled, owner_id FROM execution_targets WHERE tenant_id = $1 ORDER BY created_at, id
 `
