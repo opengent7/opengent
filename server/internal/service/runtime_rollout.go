@@ -2273,7 +2273,7 @@ func countActiveRollbackOps(ctx context.Context, q *sqlc.Queries, rows []sqlc.Ru
 		seen         map[opKey]struct{}
 	)
 	for _, row := range rows {
-		if row.Status != "upgrading" || !row.OperationID.Valid || row.OperationID.String == "" {
+		if row.Status != "upgrading" || !row.OperationID.Valid {
 			continue
 		}
 		if row.RollbackState == domain.RuntimeRolloutRollbackStateFailed && row.RollbackReason == "operation_timeout_manual_recovery" {
