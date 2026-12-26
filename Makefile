@@ -63,7 +63,7 @@ node-up: ## 注册并启动同机 Node Agent（ARGS 取自控制台生成的安�
 
 build: ## 构建全部 Go 组件到 bin/
 	@mkdir -p bin
-	@for c in $(COMPONENTS); do (cd $(SERVER_DIR) && go build -ldflags "$(LDFLAGS)" -o ../bin/$$c ./cmd/$$c) || exit 1; done
+	cd $(SERVER_DIR) && go build -ldflags "$(LDFLAGS)" -o ../bin/ $(addprefix ./cmd/,$(COMPONENTS))
 
 ogctl: ## 单独构建运维命令行工具 bin/ogctl
 	@mkdir -p bin
@@ -306,7 +306,7 @@ RUNTIME_ARCH ?= $(shell docker version -f '{{.Server.Arch}}' 2>/dev/null || echo
 RUNTIME_BUILD_ARGS ?=
 define runtime_binaries
 	@mkdir -p runtime/.build/t3-archive
-	@for a in $(1); do for c in og-init runtime-agent; do (cd $(SERVER_DIR) && CGO_ENABLED=0 GOOS=linux GOARCH=$$a go build -trimpath -ldflags "$(LDFLAGS) -s -w" -o ../runtime/.build/linux-$$a/$$c ./cmd/$$c) || exit 1; done; done
+	@for a in $(1); do mkdir -p runtime/.build/linux-$$a && (cd $(SERVER_DIR) && CGO_ENABLED=0 GOOS=linux GOARCH=$$a go build -trimpath -ldflags "$(LDFLAGS) -s -w" -o ../runtime/.build/linux-$$a/ ./cmd/og-init ./cmd/runtime-agent) || exit 1; done
 endef
 runtime-image: ## 构建实例 Runtime 镜像（T3 + Codex + Claude Code + code-server + og-init + runtime-agent），一次一种架构（RUNTIME_ARCH）
 	$(call runtime_binaries,$(RUNTIME_ARCH))

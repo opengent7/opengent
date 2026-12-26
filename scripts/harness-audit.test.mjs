@@ -29,13 +29,16 @@ import {
   evaluateGoBuildExpr,
   buildPreflightPlan,
   EXIT_BLOCKED,
+  EXIT_FAIL,
   EXIT_PASS,
   getBoundaryMatrixLiteralPaths,
   GIT_HOOK_ENV_VARS,
   INT_PROFILES,
   parseGitDiffNameStatusZ,
   resolveT3CloseoutBaseline,
+  runFastChecks,
   runPreflight,
+  runPreflightAsync,
   sanitizedGitEnv,
   sanitizedNodeTestEnv,
   verifyAllowlistedTests,
@@ -3396,6 +3399,224 @@ writeFileSync(${JSON.stringify(docLog)}, process.env.OG_ENV_SENTINEL ?? "unset")
     assert.match(gitLogged, /^custom-caller-env rev-parse --verify --quiet origin\/main\^\{commit\}$/m);
     assert.match(gitLogged, /^custom-caller-env diff --no-renames --name-status -z origin\/main -- server\/internal\/store\/migrations$/m);
     assert.equal(readFileSyncSafe(docLog), "custom-caller-env");
+  } finally {
+    rmSync(work, { recursive: true, force: true });
+  }
+});
+
+test("runFastChecks executes independent Go guard checks concurrently while preserving deterministic order, failure details, and BLOCKED semantics", async () => {
+  const work = mkdtempSync(join(tmpdir(), "og-fast-parallel-"));
+  try {
+    const repo = join(work, "repo");
+    const fakeBin = join(work, "bin");
+    const barrierDir = join(work, "barrier");
+    mkdirSync(join(repo, "scripts"), { recursive: true });
+    mkdirSync(join(repo, "server/cmd/app"), { recursive: true });
+    mkdirSync(join(repo, "server/internal/pkg"), { recursive: true });
+    mkdirSync(join(repo, ".agents/skills/demo"), { recursive: true });
+    mkdirSync(join(repo, ".claude/skills"), { recursive: true });
+    mkdirSync(fakeBin, { recursive: true });
+    mkdirSync(barrierDir, { recursive: true });
+
+    symlinkSync("../../.agents/skills/demo", join(repo, ".claude/skills/demo"));
+    writeFileSync(join(repo, "server/go.mod"), "module github.com/opengent7/opengent/server\n\ngo 1.24\n");
+    writeFileSync(join(repo, "server/internal/pkg/pkg.go"), "package pkg\nfunc Ping() {}\n");
+    writeFileSync(
+      join(repo, "server/cmd/app/main.go"),
+      'package main\nimport "github.com/opengent7/opengent/server/internal/pkg"\nfunc main() { pkg.Ping() }\n',
+    );
+    writeFileSync(join(repo, "scripts/check-doc-links.mjs"), "process.exit(0);\n");
+
+    const expectedOrder = [
+      "toolchain-visibility",
+      "doc-links-and-headers",
+      "skill-symlink-parity",
+      "go-cmd-wiring-parity",
+      "go-core-guards",
+      "go-migrations-guards",
+      "go-gateway-cred-parity",
+      "git-migrations-immutable",
+      "api-compat-readiness",
+    ];
+
+    // Fake `go` waits at a 3-process rendezvous barrier to prove concurrent execution,
+    // then finishes out-of-order (migrations -> gateway -> core) and supports targeted failure injection.
+    writeFileSync(
+      join(fakeBin, "go"),
+      `#!/usr/bin/env bash
+set -euo pipefail
+kind="core"
+for arg in "$@"; do
+  if [ "$arg" = "./internal/store" ]; then kind="migrations"; fi
+  if [ "$arg" = "./internal/gateway" ]; then kind="gateway"; fi
+done
+if [ -n "\${OG_FAST_BARRIER_DIR:-}" ]; then
+  : > "\${OG_FAST_BARRIER_DIR}/\${kind}.started"
+  deadline=$(( $(date +%s) + 3 ))
+  while [ "$(ls -1 "\${OG_FAST_BARRIER_DIR}"/*.started 2>/dev/null | wc -l | tr -d ' ')" -lt 3 ]; do
+    if [ "$(date +%s)" -ge "$deadline" ]; then
+      echo "barrier timeout waiting for concurrent go guards" >&2
+      exit 99
+    fi
+    sleep 0.02
+  done
+  if [ "$kind" = "core" ]; then sleep 0.08; elif [ "$kind" = "gateway" ]; then sleep 0.04; fi
+fi
+if [ "\${OG_FAST_FAIL_KIND:-}" = "$kind" ]; then
+  echo "injected failure for \${kind}" >&2
+  exit 1
+fi
+exit 0
+`,
+      { mode: 0o755 },
+    );
+
+    // 1) Concurrent PASS: all 3 Go guards hit the rendezvous barrier simultaneously and exit out-of-order,
+    // yet checks[] keeps exact deterministic order.
+    const passEnv = {
+      ...cleanBaseEnv,
+      PATH: `${fakeBin}:${cleanBaseEnv.PATH || ""}`,
+      OG_FAST_BARRIER_DIR: barrierDir,
+    };
+    const passRes = await runFastChecks(repo, { env: passEnv });
+    assert.deepEqual(
+      passRes.checks.map((c) => c.id),
+      expectedOrder,
+    );
+    for (const id of ["doc-links-and-headers", "skill-symlink-parity", "go-cmd-wiring-parity", "go-core-guards", "go-migrations-guards", "go-gateway-cred-parity"]) {
+      const item = passRes.checks.find((c) => c.id === id);
+      assert.equal(item.status, "PASS", `expected ${id} PASS, got ${item.status}: ${item.reason}`);
+    }
+
+    // 2) Targeted FAIL via CLI `--mode fast --json`: exact order, FAIL reason, and exit code 1.
+    const failEnv = {
+      ...cleanBaseEnv,
+      PATH: `${fakeBin}:${cleanBaseEnv.PATH || ""}`,
+      OG_FAST_FAIL_KIND: "migrations",
+    };
+    const cliFail = spawnSync(
+      process.execPath,
+      ["scripts/harness-audit.mjs", "--mode", "fast", "--root", repo, "--json"],
+      { cwd: repoRoot, env: failEnv, encoding: "utf8" },
+    );
+    assert.equal(cliFail.status, EXIT_FAIL);
+    const parsedFail = JSON.parse(cliFail.stdout);
+    assert.equal(parsedFail.mode, "fast");
+    assert.equal(parsedFail.status, "FAIL");
+    assert.equal(parsedFail.exitCode, EXIT_FAIL);
+    assert.deepEqual(
+      parsedFail.checks.map((c) => c.id),
+      expectedOrder,
+    );
+    assert.equal(parsedFail.checks.find((c) => c.id === "go-core-guards").status, "PASS");
+    const migFail = parsedFail.checks.find((c) => c.id === "go-migrations-guards");
+    assert.equal(migFail.status, "FAIL");
+    assert.match(migFail.reason, /injected failure for migrations/);
+    assert.equal(parsedFail.checks.find((c) => c.id === "go-gateway-cred-parity").status, "PASS");
+
+    // 3) Missing `go` in PATH -> BLOCKED (exit 2) for all 3 Go checks in exact order.
+    const noGoEnv = { ...cleanBaseEnv, PATH: "" };
+    const cliBlocked = spawnSync(
+      process.execPath,
+      ["scripts/harness-audit.mjs", "--mode", "fast", "--root", repo, "--json"],
+      { cwd: repoRoot, env: noGoEnv, encoding: "utf8" },
+    );
+    assert.equal(cliBlocked.status, EXIT_BLOCKED);
+    const parsedBlocked = JSON.parse(cliBlocked.stdout);
+    assert.equal(parsedBlocked.status, "BLOCKED");
+    assert.equal(parsedBlocked.exitCode, EXIT_BLOCKED);
+    assert.deepEqual(
+      parsedBlocked.checks.map((c) => c.id),
+      expectedOrder,
+    );
+    for (const id of ["go-core-guards", "go-migrations-guards", "go-gateway-cred-parity"]) {
+      assert.equal(parsedBlocked.checks.find((c) => c.id === id).status, "BLOCKED");
+    }
+  } finally {
+    rmSync(work, { recursive: true, force: true });
+  }
+});
+
+test("runPreflightAsync runs independent checks concurrently with bounded golangci-lint concurrency and deterministic order", async () => {
+  const work = mkdtempSync(join(tmpdir(), "og-preflight-async-"));
+  try {
+    const repo = join(work, "repo");
+    const fakeBin = join(work, "bin");
+    const goArgsLog = join(work, "go-args.log");
+    mkdirSync(join(repo, "docs"), { recursive: true });
+    mkdirSync(join(repo, "scripts"), { recursive: true });
+    mkdirSync(join(repo, "server/cmd/app"), { recursive: true });
+    mkdirSync(join(repo, "server/internal/pkg"), { recursive: true });
+    mkdirSync(fakeBin, { recursive: true });
+
+    const runGit = (args) => {
+      const r = spawnSync("git", args, { cwd: repo, env: cleanBaseEnv, encoding: "utf8" });
+      assert.equal(r.status, 0, `git ${args.join(" ")} failed: ${r.stderr}`);
+    };
+    runGit(["init", "-q", "-b", "main"]);
+    runGit(["config", "user.email", "t@og.local"]);
+    runGit(["config", "user.name", "Test"]);
+
+    writeFileSync(join(repo, "server/go.mod"), "module github.com/opengent7/opengent/server\n\ngo 1.24\n");
+    writeFileSync(join(repo, "server/internal/pkg/pkg.go"), "package pkg\nfunc Ping() {}\n");
+    writeFileSync(
+      join(repo, "server/cmd/app/main.go"),
+      'package main\nimport "github.com/opengent7/opengent/server/internal/pkg"\nfunc main() { pkg.Ping() }\n',
+    );
+    writeFileSync(join(repo, "docs/guide.md"), "# Guide\n");
+    writeFileSync(join(repo, "scripts/check-doc-links.mjs"), "process.exit(0);\n");
+    writeFileSync(join(repo, "scripts/demo.mjs"), "export const ok = true;\n");
+    writeFileSync(
+      join(repo, "scripts/demo.test.mjs"),
+      'import test from "node:test"; import assert from "node:assert/strict"; test("ok", () => assert.equal(1, 1));\n',
+    );
+    runGit(["add", "."]);
+    runGit(["commit", "-q", "-m", "init"]);
+
+    // Modify docs, scripts, and Go package so multiple independent preflight checks are scheduled.
+    writeFileSync(join(repo, "docs/guide.md"), "# Guide updated\n");
+    writeFileSync(join(repo, "scripts/demo.mjs"), "export const ok = 2;\n");
+    writeFileSync(join(repo, "server/internal/pkg/pkg.go"), "package pkg\nfunc Ping() { _ = 1 }\n");
+
+    writeFileSync(
+      join(fakeBin, "go"),
+      `#!/usr/bin/env bash
+printf '%s\\n' "$*" >> "${goArgsLog}"
+if [ "\${OG_FAIL_GO_TEST:-}" = "1" ] && [ "\${1:-}" = "test" ]; then
+  echo "injected go test failure" >&2
+  exit 1
+fi
+exit 0
+`,
+      { mode: 0o755 },
+    );
+
+    const env = { ...cleanBaseEnv, PATH: `${fakeBin}:${cleanBaseEnv.PATH || ""}` };
+    const syncPlan = buildPreflightPlan(repo, ["docs/guide.md", "scripts/demo.mjs", "server/internal/pkg/pkg.go"], {
+      env,
+    });
+    const asyncPass = await runPreflightAsync(repo, { env });
+    assert.equal(asyncPass.status, "PASS");
+    assert.equal(asyncPass.exitCode, EXIT_PASS);
+    assert.deepEqual(
+      asyncPass.checks.map((c) => c.id),
+      syncPlan.map((c) => c.id),
+    );
+    const goLog = readFileSyncSafe(goArgsLog);
+    assert.match(goLog, /^tool golangci-lint run --concurrency=[1-4] \.\/internal\/pkg$/m);
+
+    // Failure in one check must propagate FAIL while keeping deterministic check order.
+    const asyncFail = await runPreflightAsync(repo, { env: { ...env, OG_FAIL_GO_TEST: "1" } });
+    assert.equal(asyncFail.status, "FAIL");
+    assert.equal(asyncFail.exitCode, EXIT_FAIL);
+    assert.deepEqual(
+      asyncFail.checks.map((c) => c.id),
+      syncPlan.map((c) => c.id),
+    );
+    assert.equal(asyncFail.checks.find((c) => c.id === "doc-links-and-headers").status, "PASS");
+    const goCheck = asyncFail.checks.find((c) => c.id === "go-changed-packages");
+    assert.equal(goCheck.status, "FAIL");
+    assert.match(goCheck.reason, /injected go test failure/);
   } finally {
     rmSync(work, { recursive: true, force: true });
   }
