@@ -103,6 +103,21 @@ func (d *batchCountingDB) QueryRow(ctx context.Context, query string, args ...an
 	if err := d.maybeFail(ctx, query, args); err != nil {
 		return nodeResultRow{err: err}
 	}
+	if strings.Contains(query, "UpdateNodeHeartbeat") {
+		if d.nodeErr != nil {
+			return nodeResultRow{err: d.nodeErr}
+		}
+		return nodeResultRow{value: sqlc.UpdateNodeHeartbeatRow{
+			ID:                 d.node.ID,
+			TenantID:           d.node.TenantID,
+			TargetID:           d.node.TargetID,
+			Hostname:           d.node.Hostname,
+			FirewallHealthy:    d.node.FirewallHealthy,
+			FirewallIncidentID: d.node.FirewallIncidentID,
+			FirewallSequence:   d.node.FirewallSequence,
+			FirewallStatus:     d.node.FirewallStatus,
+		}}
+	}
 	if strings.Contains(query, "GetNodeByID") {
 		if d.nodeErr != nil {
 			return nodeResultRow{err: d.nodeErr}
@@ -162,12 +177,16 @@ func (r *batchStringRows) Scan(dest ...any) error {
 }
 
 type batchCountingStore struct {
-	db  *batchCountingDB
-	txs atomic.Int64
+	db         *batchCountingDB
+	txs        atomic.Int64
+	committed  atomic.Int64
+	rolledBack atomic.Int64
 }
 
 func (s *batchCountingStore) reset() {
 	s.txs.Store(0)
+	s.committed.Store(0)
+	s.rolledBack.Store(0)
 	s.db.queries.Store(0)
 	s.db.wireRTTs.Store(0)
 	s.db.lastSQLs = nil
@@ -191,8 +210,10 @@ func (s *batchCountingStore) WithScopeTx(ctx context.Context, _ store.Scope, fn 
 		return err
 	}
 	if err := fn(sqlc.New(s.db), nil); err != nil {
+		s.rolledBack.Add(1)
 		return err
 	}
+	s.committed.Add(1)
 	return s.db.sleepRTT(ctx)
 }
 
@@ -637,10 +658,19 @@ func BenchmarkNodeServiceBatchSlowRTT(b *testing.B) {
 		EgressBlocks: &tunnelv1.EgressBlocks{Blocks: blockItems},
 	}}
 
+	heartbeatMsg := &tunnelv1.AgentMessage{Payload: &tunnelv1.AgentMessage_Heartbeat{
+		Heartbeat: &tunnelv1.Heartbeat{
+			Used:             &tunnelv1.Resources{CpuMillis: 2000, MemoryBytes: 4096 << 20, DiskBytes: 20 << 30},
+			RunningInstances: 12,
+			HostFirewall:     &tunnelv1.HostFirewallStatus{Healthy: true, TransitionSequence: 1},
+		},
+	}}
+
 	for _, tc := range []struct {
 		name string
 		msg  *tunnelv1.AgentMessage
 	}{
+		{"heartbeat_steady_state", heartbeatMsg},
 		{"reconcile_pool_I500", reconcileMsg},
 		{"status_pool", statusMsg},
 		{"volumeUsage_N2000", usageMsg},
@@ -649,8 +679,14 @@ func BenchmarkNodeServiceBatchSlowRTT(b *testing.B) {
 		for _, rtt := range []time.Duration{0, 1 * time.Millisecond} {
 			b.Run(tc.name+"/rtt_"+rtt.String(), func(b *testing.B) {
 				db := &batchCountingDB{
-					node: sqlc.TargetNode{ID: nodeID, TenantID: ids.PoolTenant, FirewallHealthy: true},
-					rtt:  rtt,
+					node: sqlc.TargetNode{
+						ID:               nodeID,
+						TenantID:         ids.PoolTenant,
+						FirewallHealthy:  true,
+						FirewallStatus:   "healthy",
+						FirewallSequence: 1,
+					},
+					rtt: rtt,
 				}
 				st := &batchCountingStore{db: db}
 				svc := NewNodeService(st, nil, clk, nil, nil, discard)

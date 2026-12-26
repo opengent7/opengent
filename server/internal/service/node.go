@@ -323,15 +323,16 @@ func (s *NodeService) heartbeat(ctx context.Context, nodeID string, hb *tunnelv1
 	if err != nil {
 		return err
 	}
-	var rows int64
+	var removed bool
 	err = s.store.WithScope(ctx, store.Scope{Platform: true}, func(q *sqlc.Queries) error {
-		rows, err = q.UpdateNodeHeartbeat(ctx, sqlc.UpdateNodeHeartbeatParams{
+		removed = false
+		node, err := q.UpdateNodeHeartbeat(ctx, sqlc.UpdateNodeHeartbeatParams{
 			ID: nodeID, Used: used, RunningInstances: hb.GetRunningInstances(), LastHeartbeatAt: ts(s.clock.Now()),
 		})
-		if err != nil || rows == 0 {
-			return err
+		if errors.Is(err, pgx.ErrNoRows) {
+			removed = true
+			return nil
 		}
-		node, err := q.GetNodeByID(ctx, nodeID)
 		if err != nil {
 			return err
 		}
@@ -344,7 +345,7 @@ func (s *NodeService) heartbeat(ctx context.Context, nodeID string, hb *tunnelv1
 	if err != nil {
 		return fmt.Errorf("record heartbeat of %s: %w", nodeID, err)
 	}
-	if rows == 0 {
+	if removed {
 		return tunnel.ErrNodeRemoved
 	}
 	if err := touchImageBuilds(ctx, s.store, s.clock.Now(), nodeID, hb.GetActiveBuilds()); err != nil {
