@@ -9,8 +9,10 @@ import {
   readlinkSync,
   realpathSync,
   renameSync,
+  rmdirSync,
   rmSync,
   statSync,
+  unlinkSync,
   writeFileSync,
 } from "node:fs";
 import os from "node:os";
@@ -265,74 +267,171 @@ function resolveLockDir(adminWebDir) {
   return path.join(os.tmpdir(), `og-e2e-dist-${hash}.lock`);
 }
 
-function acquireLock(lockDir, timeoutMs = LOCK_TIMEOUT_MS) {
-  const ownerFile = path.join(lockDir, "owner.json");
-  const token = `${process.pid}-${Date.now()}-${randomUUID()}`;
-  const deadline = Date.now() + timeoutMs;
+const OWNER_FILE_PREFIX = "owner.";
+const OWNER_FILE_SUFFIX = ".json";
 
-  const tryEvictStaleLock = () => {
-    const staleDir = `${lockDir}.stale.${process.pid}.${randomUUID()}`;
+function parseOwnerFile(filePath, fsOps) {
+  try {
+    const parsed = JSON.parse(fsOps.readFileSync(filePath, "utf8"));
+    if (!parsed || typeof parsed !== "object") return null;
+    return parsed;
+  } catch {
+    return null;
+  }
+}
+
+export function acquireLock(
+  lockDir,
+  timeoutMs = LOCK_TIMEOUT_MS,
+  { fsOps = defaultLockFsOps, isAlive = isPidAlive, sleep = sleepSync, now = Date.now } = {},
+) {
+  const token = `${process.pid}-${now()}-${randomUUID()}`;
+  const ownerFileName = `${OWNER_FILE_PREFIX}${token}${OWNER_FILE_SUFFIX}`;
+  const deadline = now() + timeoutMs;
+
+  const createRelease = () => () => {
     try {
-      renameSync(lockDir, staleDir);
+      fsOps.unlinkSync(path.join(lockDir, ownerFileName));
     } catch {
-      return;
+      void 0;
     }
-    rmSync(staleDir, { recursive: true, force: true });
+    try {
+      fsOps.rmdirSync(lockDir);
+    } catch {
+      void 0;
+    }
+  };
+
+  const tryCreateLock = () => {
+    fsOps.mkdirSync(path.dirname(lockDir), { recursive: true });
+    const stagingDir = `${lockDir}.stage.${token}`;
+    fsOps.mkdirSync(stagingDir);
+    try {
+      fsOps.writeFileSync(
+        path.join(stagingDir, ownerFileName),
+        JSON.stringify({ pid: process.pid, token, createdAt: now() }),
+        "utf8",
+      );
+      fsOps.renameSync(stagingDir, lockDir);
+      return true;
+    } catch (err) {
+      try {
+        fsOps.rmSync(stagingDir, { recursive: true, force: true });
+      } catch {
+        void 0;
+      }
+      if (
+        (err?.code === "EEXIST" ||
+          err?.code === "ENOTEMPTY" ||
+          err?.code === "EPERM" ||
+          err?.code === "EACCES") &&
+        fsOps.existsSync(lockDir)
+      ) {
+        return false;
+      }
+      throw err;
+    }
   };
 
   while (true) {
+    if (tryCreateLock()) {
+      return createRelease();
+    }
+
+    let evicted = false;
+    let evictionBlockedByError = false;
     try {
-      mkdirSync(lockDir);
-      const ownerTmp = path.join(lockDir, `owner.${process.pid}.tmp`);
-      writeFileSync(
-        ownerTmp,
-        JSON.stringify({ pid: process.pid, token, createdAt: Date.now() }),
-        "utf8",
+      const entries = fsOps.readdirSync(lockDir);
+      const ownerEntries = entries.filter(
+        (name) => name.startsWith(OWNER_FILE_PREFIX) && name.endsWith(OWNER_FILE_SUFFIX),
       );
-      renameSync(ownerTmp, ownerFile);
-      return () => {
+      if (entries.length === 0) {
         try {
-          const current = JSON.parse(readFileSync(ownerFile, "utf8"));
-          if (current?.token !== token) return;
-        } catch {
-          return;
-        }
-        rmSync(lockDir, { recursive: true, force: true });
-      };
-    } catch (err) {
-      if (err?.code !== "EEXIST") throw err;
-      let shouldEvict = false;
-      try {
-        const owner = JSON.parse(readFileSync(ownerFile, "utf8"));
-        const ownerPid = Number(owner?.pid);
-        if (Number.isInteger(ownerPid) && ownerPid > 0) {
-          if (!isPidAlive(ownerPid)) {
-            shouldEvict = true;
+          fsOps.rmdirSync(lockDir);
+          evicted = true;
+        } catch (rmErr) {
+          if (rmErr?.code === "ENOENT") {
+            evicted = true;
+          } else if (rmErr?.code !== "ENOTEMPTY") {
+            evictionBlockedByError = true;
           }
-        } else if (Date.now() - Number(owner?.createdAt || 0) > LOCK_STALE_MS) {
-          shouldEvict = true;
         }
-      } catch {
-        try {
-          const st = statSync(lockDir);
-          if (Date.now() - st.mtimeMs > LOCK_OWNER_GRACE_MS) {
-            shouldEvict = true;
+      } else {
+        for (const entryName of ownerEntries) {
+          const entryPath = path.join(lockDir, entryName);
+          const owner = parseOwnerFile(entryPath, fsOps);
+          const ownerPid = Number(owner?.pid);
+          let isStale = false;
+          if (Number.isInteger(ownerPid) && ownerPid > 0) {
+            if (!isAlive(ownerPid)) {
+              isStale = true;
+            }
+          } else if (owner === null) {
+            isStale = true;
+          } else {
+            try {
+              const st = fsOps.statSync(entryPath);
+              if (now() - st.mtimeMs > LOCK_OWNER_GRACE_MS) {
+                isStale = true;
+              }
+            } catch {
+              void 0;
+            }
           }
-        } catch {
-          continue;
+          if (isStale) {
+            try {
+              fsOps.unlinkSync(entryPath);
+              try {
+                fsOps.rmdirSync(lockDir);
+              } catch {
+                void 0;
+              }
+              evicted = true;
+            } catch (unlinkErr) {
+              if (unlinkErr?.code !== "ENOENT") {
+                evictionBlockedByError = true;
+              }
+            }
+          }
         }
       }
-      if (shouldEvict) {
-        tryEvictStaleLock();
+    } catch (inspectErr) {
+      if (inspectErr?.code === "ENOENT") {
+        evicted = true;
+      } else {
+        evictionBlockedByError = true;
+      }
+    }
+
+    if (evicted && !evictionBlockedByError) {
+      if (now() < deadline) {
         continue;
       }
-      if (Date.now() >= deadline) {
-        throw new Error(`timed out waiting for admin-web e2e dist lock: ${lockDir}`);
+      if (tryCreateLock()) {
+        return createRelease();
       }
-      sleepSync(LOCK_POLL_MS);
     }
+
+    const remaining = deadline - now();
+    if (remaining <= 0) {
+      throw new Error(`timed out waiting for admin-web e2e dist lock: ${lockDir}`);
+    }
+    sleep(Math.min(LOCK_POLL_MS, remaining));
   }
 }
+
+const defaultLockFsOps = {
+  existsSync,
+  mkdirSync,
+  readdirSync,
+  readFileSync,
+  renameSync,
+  rmdirSync,
+  rmSync,
+  statSync,
+  unlinkSync,
+  writeFileSync,
+};
 
 export function resolvePnpmBuildCommand(platform = process.platform) {
   if (platform === "win32") {

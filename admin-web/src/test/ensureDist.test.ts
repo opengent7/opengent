@@ -1,11 +1,25 @@
 import { spawn } from "node:child_process";
-import { mkdirSync, mkdtempSync, readFileSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
+import {
+  existsSync,
+  mkdirSync,
+  mkdtempSync,
+  readdirSync,
+  readFileSync,
+  renameSync,
+  rmdirSync,
+  rmSync,
+  statSync,
+  symlinkSync,
+  unlinkSync,
+  writeFileSync,
+} from "node:fs";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
 import { afterEach, describe, expect, it } from "vite-plus/test";
 
 import {
+  acquireLock,
   collectDistManifest,
   computeDistFingerprint,
   ensureDist,
@@ -224,7 +238,7 @@ describe("ensureDist", () => {
     const lockDir = path.join(path.dirname(adminWebDir), ".test-lock");
     mkdirSync(lockDir);
     writeFileSync(
-      path.join(lockDir, "owner.json"),
+      path.join(lockDir, "owner.live-old-owner.json"),
       JSON.stringify({
         pid: process.pid,
         token: "live-old-owner",
@@ -245,7 +259,89 @@ describe("ensureDist", () => {
 
     mkdirSync(lockDir);
     writeFileSync(
-      path.join(lockDir, "owner.json"),
+      path.join(lockDir, "owner.dead-token.json"),
+      JSON.stringify({ pid: 99999999, token: "dead-token", createdAt: Date.now() - 1000 }),
+    );
+    const raceHolder: { releaseA: (() => void) | null } = { releaseA: null };
+    let injectedRace = false;
+    let fakeTime = 1000;
+    const realFs = {
+      existsSync: (p: string) => existsSync(p),
+      mkdirSync: (p: string, o?: Parameters<typeof mkdirSync>[1]) => mkdirSync(p, o),
+      readdirSync: (p: string) => {
+        const entries = readdirSync(p);
+        if (!injectedRace && p === lockDir && entries.includes("owner.dead-token.json")) {
+          injectedRace = true;
+          raceHolder.releaseA = acquireLock(lockDir, 200);
+        }
+        return entries;
+      },
+      readFileSync: (p: string, enc: BufferEncoding) => {
+        if (p.endsWith("owner.dead-token.json")) {
+          return JSON.stringify({ pid: 99999999, token: "dead-token", createdAt: 1 });
+        }
+        return readFileSync(p, enc);
+      },
+      renameSync: (a: string, b: string) => renameSync(a, b),
+      rmdirSync: (p: string) => rmdirSync(p),
+      rmSync: (p: string, o?: Parameters<typeof rmSync>[1]) => rmSync(p, o),
+      statSync: (p: string) => statSync(p),
+      unlinkSync: (p: string) => unlinkSync(p),
+      writeFileSync: (p: string, d: string, enc: BufferEncoding) => writeFileSync(p, d, enc),
+    };
+    expect(() =>
+      acquireLock(lockDir, 80, {
+        fsOps: realFs,
+        now: () => fakeTime,
+        sleep: (ms: number) => {
+          fakeTime += ms;
+        },
+      }),
+    ).toThrow(/timed out waiting for admin-web e2e dist lock/);
+    expect(injectedRace).toBe(true);
+    expect(existsSync(lockDir)).toBe(true);
+    expect(
+      readdirSync(lockDir).some((n) => n.startsWith("owner.") && n !== "owner.dead-token.json"),
+    ).toBe(true);
+    raceHolder.releaseA?.();
+    expect(existsSync(lockDir)).toBe(false);
+
+    mkdirSync(lockDir);
+    writeFileSync(
+      path.join(lockDir, "owner.stuck-dead.json"),
+      JSON.stringify({ pid: 99999999, token: "stuck-dead", createdAt: 1 }),
+    );
+    let eaccesUnlinkAttempts = 0;
+    let eaccesTime = 1000;
+    expect(() =>
+      acquireLock(lockDir, 100, {
+        now: () => eaccesTime,
+        sleep: (ms: number) => {
+          eaccesTime += ms;
+        },
+        fsOps: {
+          existsSync: (p: string) => existsSync(p),
+          mkdirSync: (p: string, o?: Parameters<typeof mkdirSync>[1]) => mkdirSync(p, o),
+          readdirSync: (p: string) => readdirSync(p),
+          readFileSync: (p: string, enc: BufferEncoding) => readFileSync(p, enc),
+          renameSync: (a: string, b: string) => renameSync(a, b),
+          rmdirSync: (p: string) => rmdirSync(p),
+          rmSync: (p: string, o?: Parameters<typeof rmSync>[1]) => rmSync(p, o),
+          statSync: (p: string) => statSync(p),
+          unlinkSync: () => {
+            eaccesUnlinkAttempts++;
+            throw Object.assign(new Error("EACCES"), { code: "EACCES" });
+          },
+          writeFileSync: (p: string, d: string, enc: BufferEncoding) => writeFileSync(p, d, enc),
+        },
+      }),
+    ).toThrow(/timed out waiting for admin-web e2e dist lock/);
+    expect(eaccesUnlinkAttempts).toBeLessThanOrEqual(4);
+    rmSync(lockDir, { recursive: true, force: true });
+
+    mkdirSync(lockDir);
+    writeFileSync(
+      path.join(lockDir, "owner.dead-owner.json"),
       JSON.stringify({ pid: 99999999, token: "dead-owner", createdAt: Date.now() - 1000 }),
     );
     const spawnWorker = (env: Record<string, string>) =>

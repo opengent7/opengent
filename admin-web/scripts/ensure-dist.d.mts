@@ -2,6 +2,17 @@ export function computeDistFingerprint(adminWebDir: string, env?: NodeJS.Process
 
 export function collectDistManifest(distDir: string): Array<{ rel: string; sha256: string }> | null;
 
+export function acquireLock(
+  lockDir: string,
+  timeoutMs?: number,
+  hooks?: {
+    fsOps?: Record<string, (...args: never[]) => unknown>;
+    isAlive?: (pid: number) => boolean;
+    sleep?: (ms: number) => void;
+    now?: () => number;
+  },
+): () => void;
+
 export function resolvePnpmBuildCommand(platform?: NodeJS.Platform): {
   cmd: string;
   args: string[];
