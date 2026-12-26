@@ -85,6 +85,25 @@ type Store interface {
 	WithScopeTx(ctx context.Context, scope store.Scope, fn func(q *sqlc.Queries, tx pgx.Tx) error) error
 }
 
+type scopeReadBatcher interface {
+	WithScopeReadBatch(ctx context.Context, scope store.Scope, steps ...func(q *sqlc.Queries) error) error
+}
+
+func withScopeReadBatch(ctx context.Context, st Store, scope store.Scope, steps ...func(q *sqlc.Queries) error) error {
+	scope.ReadOnly = true
+	if b, ok := st.(scopeReadBatcher); ok && b != nil {
+		return b.WithScopeReadBatch(ctx, scope, steps...)
+	}
+	return st.WithScope(ctx, scope, func(q *sqlc.Queries) error {
+		for _, step := range steps {
+			if err := step(q); err != nil {
+				return err
+			}
+		}
+		return nil
+	})
+}
+
 type ConfigSource func(ctx context.Context, inst sqlc.AgentInstance, opts ConfigOptions) (runtimeagent.ConfigRequest, error)
 
 type ConfigOptions struct {
@@ -628,29 +647,61 @@ func (c *Controller) handoffOperationToV2(ctx context.Context, job *river.Job[Op
 	})
 }
 
-func (c *Controller) step(ctx context.Context, tenantID, operationID string) (next, error) {
+func (c *Controller) loadStep(ctx context.Context, tenantID, operationID string) (sqlc.Operation, sqlc.AgentInstance, bool, error) {
 	var (
 		op   sqlc.Operation
 		inst sqlc.AgentInstance
 		gone bool
 	)
-	err := c.tx(ctx, tenantID, func(q *sqlc.Queries, _ pgx.Tx) error {
-		var err error
-		if op, err = q.GetOperation(ctx, sqlc.GetOperationParams{TenantID: tenantID, ID: operationID}); err != nil {
+	err := withScopeReadBatch(ctx, c.o.Store, store.Scope{TenantID: tenantID, ReadOnly: true, RepeatableRead: true},
+		func(q *sqlc.Queries) error {
+			var err error
+			op, err = q.GetOperation(ctx, sqlc.GetOperationParams{TenantID: tenantID, ID: operationID})
 			return err
-		}
-		if op.WorkerVersion == 1 && op.Status != OpStatusSucceeded && op.Status != OpStatusFailed {
-			if op, err = q.ClaimOperationV2(ctx, sqlc.ClaimOperationV2Params{TenantID: tenantID, ID: operationID}); err != nil {
-				return err
+		},
+		func(q *sqlc.Queries) error {
+			var err error
+			inst, err = q.GetInstanceByOperation(ctx, sqlc.GetInstanceByOperationParams{TenantID: tenantID, OperationID: operationID})
+			if errors.Is(err, pgx.ErrNoRows) {
+				gone = true
+				return nil
 			}
-		}
-		inst, err = q.GetInstance(ctx, sqlc.GetInstanceParams{TenantID: tenantID, ID: op.InstanceID})
-		if errors.Is(err, pgx.ErrNoRows) {
-			gone = true
+			return err
+		},
+	)
+	if err != nil {
+		return sqlc.Operation{}, sqlc.AgentInstance{}, false, err
+	}
+	if op.WorkerVersion == 1 && op.Status != OpStatusSucceeded && op.Status != OpStatusFailed {
+		err = c.o.Store.WithScope(ctx, store.Scope{TenantID: tenantID}, func(q *sqlc.Queries) error {
+			var claimErr error
+			if op, claimErr = q.ClaimOperationV2(ctx, sqlc.ClaimOperationV2Params{TenantID: tenantID, ID: operationID}); claimErr != nil {
+				return claimErr
+			}
+			if op.Status == OpStatusSucceeded || op.Status == OpStatusFailed {
+				return nil
+			}
+			var instErr error
+			inst, instErr = q.GetInstance(ctx, sqlc.GetInstanceParams{TenantID: op.TenantID, ID: op.InstanceID})
+			if errors.Is(instErr, pgx.ErrNoRows) {
+				gone = true
+				return nil
+			}
+			if instErr != nil {
+				return instErr
+			}
+			gone = false
 			return nil
+		})
+		if err != nil {
+			return sqlc.Operation{}, sqlc.AgentInstance{}, false, err
 		}
-		return err
-	})
+	}
+	return op, inst, gone, nil
+}
+
+func (c *Controller) step(ctx context.Context, tenantID, operationID string) (next, error) {
+	op, inst, gone, err := c.loadStep(ctx, tenantID, operationID)
 	if errors.Is(err, pgx.ErrNoRows) {
 		c.clearConfig(operationID)
 		c.clearCommittedOpAudits(operationID)
