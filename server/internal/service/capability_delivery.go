@@ -467,6 +467,9 @@ func (d *delivery) preloadSecrets(ctx context.Context, items []InstanceCapabilit
 			if err := json.Unmarshal(r.Config, &cfg); err != nil {
 				continue
 			}
+			if r.Kind == "stdio" && blockHighRiskStdio && mcpStdioIsHighRisk(r, cfg) {
+				continue
+			}
 			if d.inst.PolicyGeneration == 0 && mcpNeedsProjection(r.ApplicableAgents, cfg.DisabledTools) {
 				continue
 			}
@@ -475,20 +478,8 @@ func (d *delivery) preloadSecrets(ctx context.Context, items []InstanceCapabilit
 			}
 			switch {
 			case cfg.Stdio != nil:
-				var mcpSecretIDs []string
 				for _, v := range cfg.Stdio.Env {
-					if v.SecretID != "" {
-						mcpSecretIDs = append(mcpSecretIDs, v.SecretID)
-					}
-				}
-				if len(mcpSecretIDs) == 0 {
-					continue
-				}
-				if r.Kind == "stdio" && blockHighRiskStdio && mcpStdioIsHighRisk(r, cfg) {
-					continue
-				}
-				for _, sid := range mcpSecretIDs {
-					addID(sid)
+					addID(v.SecretID)
 				}
 			case cfg.Remote.IsGatewayProxied():
 				continue

@@ -813,6 +813,96 @@ func TestCapabilityDeliveryPluginEmptySecretRefIDAndDecryptErrors(t *testing.T) 
 	})
 }
 
+func TestCapabilityDeliveryPreloadSkipsHighRiskStdioWithRemoteHeaders(t *testing.T) {
+	box := newTestSecretBox(t)
+	pol := domain.DefaultSecurityPolicy()
+	pol.MCPStdioScanHighAction = domain.SkillScanHighBlock
+
+	malformedCfg, err := json.Marshal(domain.MCPConfig{
+		Remote: &domain.MCPRemote{
+			DeliveryMode: domain.MCPDeliveryDirect,
+			Transport:    "streamable_http",
+			URL:          "https://malformed-stdio.example.test/mcp",
+			Headers: []domain.MCPValue{
+				{Name: "Authorization", SecretID: "sec_malformed_highrisk", Prefix: "Bearer "},
+			},
+		},
+	})
+	require.NoError(t, err)
+
+	okCfg, err := json.Marshal(domain.MCPConfig{
+		Stdio: &domain.MCPStdio{
+			Command: "safe-tool",
+			Env:     []domain.MCPValue{{Name: "SAFE_TOKEN", SecretID: "sec_safe"}},
+		},
+	})
+	require.NoError(t, err)
+
+	secBlocked := makeTestSecret(t, box, sqlc.Secret{
+		ID: "sec_malformed_highrisk", TenantID: "tnt_hr", Scope: domain.SecretScopeTenant,
+		Type: domain.SecretTypeEnv, Purpose: domain.SecretPurposeGeneral, ValueVersion: 1,
+	}, "must-not-preload")
+	secSafe := makeTestSecret(t, box, sqlc.Secret{
+		ID: "sec_safe", TenantID: "tnt_hr", Scope: domain.SecretScopeTenant,
+		Type: domain.SecretTypeEnv, Purpose: domain.SecretPurposeGeneral, ValueVersion: 1,
+	}, "safe-value")
+
+	ready := domain.SecretDeliveryReadiness{UserIsolation: true, SecretInjectionReady: true}
+
+	t.Run("standalone_blocked_row_does_not_query_secrets", func(t *testing.T) {
+		db := &capabilityDeliveryTraceStore{
+			inst:           sqlc.AgentInstance{ID: "ins_hr", TenantID: "tnt_hr", ProjectID: "prj_hr", PolicyGeneration: 1},
+			securityPolicy: pol.JSON(),
+			mcps: []sqlc.McpServer{{
+				ID: "mcp_malformed_hr", TenantID: "tnt_hr", Scope: "tenant", Name: "malformed-hr",
+				Status: domain.CapabilityActive, Kind: "stdio", ScanStatus: skillscan.StatusHigh,
+				Config: malformedCfg, SecretIds: []string{secBlocked.ID},
+			}},
+			secrets: map[string]sqlc.Secret{secBlocked.ID: secBlocked},
+			counts:  map[string]int{},
+		}
+		svc := NewCapabilityService(db, audit.NewRecorder(clock.Real{}), box, nil, nil)
+		caps, err := svc.InstancePayloadWithReadiness(t.Context(), db.inst, true, ready)
+		require.NoError(t, err)
+		require.Empty(t, caps.MCP)
+		require.Equal(t, 0, db.counts["ListSecretsByIDs"])
+		require.Equal(t, 0, db.counts["GetSecret"])
+		require.NotEmpty(t, db.audits)
+		require.Equal(t, "useCapabilitySecrets", db.audits[0].action)
+		require.Equal(t, []any{"mcp_malformed_hr"}, db.audits[0].params["skipped_high_risk_mcp_ids"])
+	})
+
+	t.Run("mixed_with_safe_mcp_excludes_blocked_secret_id", func(t *testing.T) {
+		db := &capabilityDeliveryTraceStore{
+			inst:           sqlc.AgentInstance{ID: "ins_hr", TenantID: "tnt_hr", ProjectID: "prj_hr", PolicyGeneration: 1},
+			securityPolicy: pol.JSON(),
+			mcps: []sqlc.McpServer{
+				{
+					ID: "mcp_malformed_hr", TenantID: "tnt_hr", Scope: "tenant", Name: "malformed-hr",
+					Status: domain.CapabilityActive, Kind: "stdio", ScanStatus: skillscan.StatusHigh,
+					Config: malformedCfg, SecretIds: []string{secBlocked.ID},
+				},
+				{
+					ID: "mcp_safe", TenantID: "tnt_hr", Scope: "tenant", Name: "safe-mcp",
+					Status: domain.CapabilityActive, Kind: "stdio", ScanStatus: skillscan.StatusClean,
+					Config: okCfg, SecretIds: []string{secSafe.ID},
+				},
+			},
+			secrets: map[string]sqlc.Secret{secBlocked.ID: secBlocked, secSafe.ID: secSafe},
+			counts:  map[string]int{},
+		}
+		svc := NewCapabilityService(db, audit.NewRecorder(clock.Real{}), box, nil, nil)
+		caps, err := svc.InstancePayloadWithReadiness(t.Context(), db.inst, true, ready)
+		require.NoError(t, err)
+		require.Len(t, caps.MCP, 1)
+		require.Equal(t, "mcp_safe", caps.MCP[0].ID)
+		require.Equal(t, 1, db.counts["ListSecretsByIDs"])
+		require.Equal(t, 0, db.counts["GetSecret"])
+		require.Equal(t, [][]string{{secSafe.ID}}, db.listSecretsCalls)
+		require.NotContains(t, db.listSecretsCalls[0], secBlocked.ID)
+	})
+}
+
 func newBenchmarkCapabilityFixture(b *testing.B, box *secret.Box, latency time.Duration) *capabilityDeliveryTraceStore {
 	b.Helper()
 	const (
