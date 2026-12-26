@@ -128,16 +128,20 @@ type stepFakeDB struct {
 	getInstErr  error
 	claimOpErr  error
 	finishOpErr error
+	onClaim     func()
 
 	skipHistory bool
 
-	queries       atomic.Int64
-	getOpCalls    atomic.Int64
-	getInstCalls  atomic.Int64
-	claimOpCalls  atomic.Int64
-	finishOpCalls atomic.Int64
+	queries            atomic.Int64
+	getOpCalls         atomic.Int64
+	getInstCalls       atomic.Int64
+	getInstDirectCalls atomic.Int64
+	claimOpCalls       atomic.Int64
+	finishOpCalls      atomic.Int64
+	setPhaseCalls      atomic.Int64
 
 	finishRecords []finishOpRecord
+	setPhases     []string
 }
 
 func (d *stepFakeDB) Exec(_ context.Context, sql string, _ ...any) (pgconn.CommandTag, error) {
@@ -184,6 +188,7 @@ func (d *stepFakeDB) QueryRow(_ context.Context, sql string, args ...any) pgx.Ro
 
 	case strings.Contains(sql, "name: GetInstance :one"):
 		d.getInstCalls.Add(1)
+		d.getInstDirectCalls.Add(1)
 		if d.getInstErr != nil {
 			return structScanRow{err: d.getInstErr}
 		}
@@ -197,6 +202,9 @@ func (d *stepFakeDB) QueryRow(_ context.Context, sql string, args ...any) pgx.Ro
 
 	case strings.Contains(sql, "name: ClaimOperationV2 :one"):
 		d.claimOpCalls.Add(1)
+		if d.onClaim != nil {
+			d.onClaim()
+		}
 		if d.claimOpErr != nil {
 			return structScanRow{err: d.claimOpErr}
 		}
@@ -215,6 +223,23 @@ func (d *stepFakeDB) QueryRow(_ context.Context, sql string, args ...any) pgx.Ro
 		}
 		claimed.WorkerVersion = 2
 		return structScanRow{val: claimed}
+
+	case strings.Contains(sql, "name: SetOperationPhase :one"):
+		d.setPhaseCalls.Add(1)
+		if d.op == nil {
+			return structScanRow{err: pgx.ErrNoRows}
+		}
+		updated := *d.op
+		if len(args) >= 1 {
+			phase := fmt.Sprint(args[0])
+			updated.Phase = phase
+			if !d.skipHistory {
+				d.mu.Lock()
+				d.setPhases = append(d.setPhases, phase)
+				d.mu.Unlock()
+			}
+		}
+		return structScanRow{val: updated}
 
 	case strings.Contains(sql, "name: FinishOperation :one"):
 		d.finishOpCalls.Add(1)
@@ -589,6 +614,9 @@ func TestControllerStepLegacyV1NonTerminalClaimsInWriteScope(t *testing.T) {
 		if got := db.claimOpCalls.Load(); got != 1 {
 			t.Fatalf("ClaimOperationV2 calls = %d, want 1", got)
 		}
+		if got := db.getInstDirectCalls.Load(); got != 1 {
+			t.Fatalf("GetInstance re-read calls = %d, want 1", got)
+		}
 	})
 
 	t.Run("claim_returns_err_no_rows", func(t *testing.T) {
@@ -661,6 +689,9 @@ func TestControllerStepLegacyV1NonTerminalClaimsInWriteScope(t *testing.T) {
 		if got := db.finishOpCalls.Load(); got != 0 {
 			t.Fatalf("FinishOperation calls = %d, want 0 for terminal claimed op", got)
 		}
+		if got := db.getInstDirectCalls.Load(); got != 0 {
+			t.Fatalf("GetInstance re-read calls = %d, want 0 for terminal claimed op", got)
+		}
 	})
 
 	t.Run("claim_then_finish_when_instance_gone", func(t *testing.T) {
@@ -682,11 +713,109 @@ func TestControllerStepLegacyV1NonTerminalClaimsInWriteScope(t *testing.T) {
 		if got := db.claimOpCalls.Load(); got != 1 {
 			t.Fatalf("ClaimOperationV2 calls = %d, want 1", got)
 		}
+		if got := db.getInstDirectCalls.Load(); got != 1 {
+			t.Fatalf("GetInstance re-read calls = %d, want 1", got)
+		}
 		if got := db.finishOpCalls.Load(); got != 1 {
 			t.Fatalf("FinishOperation calls = %d, want 1", got)
 		}
 		if len(db.finishRecords) != 1 || db.finishRecords[0].errorCode != ReasonInstanceNotFound {
 			t.Fatalf("finishRecords = %+v, want ReasonInstanceNotFound", db.finishRecords)
+		}
+	})
+
+	t.Run("instance_desired_state_changes_between_read_and_v1_claim", func(t *testing.T) {
+		t.Parallel()
+		now := time.Now().UTC()
+		op := sampleActiveV2Op(now)
+		op.WorkerVersion = 1
+		op.Type = OpStart
+		op.Phase = phaseEnsure
+		inst := sampleActiveInstance()
+		inst.State = "starting"
+		inst.DesiredState = "running"
+		db := &stepFakeDB{op: &op, inst: &inst}
+		db.onClaim = func() {
+			db.inst.DesiredState = "stopped"
+		}
+		st := &stepBatchStore{db: db}
+		ctrl := newStepTestController(st)
+
+		n, err := ctrl.step(context.Background(), op.TenantID, op.ID)
+		if err != nil {
+			t.Fatalf("step: %v", err)
+		}
+		if n != proceed {
+			t.Fatalf("next = %+v, want proceed after desired_state redirect", n)
+		}
+		if got := db.claimOpCalls.Load(); got != 1 {
+			t.Fatalf("ClaimOperationV2 calls = %d, want 1", got)
+		}
+		if got := db.getInstDirectCalls.Load(); got != 1 {
+			t.Fatalf("GetInstance re-read calls = %d, want 1", got)
+		}
+		if len(db.setPhases) != 1 || db.setPhases[0] != phaseStop {
+			t.Fatalf("setPhases = %+v, want [%s]", db.setPhases, phaseStop)
+		}
+	})
+
+	t.Run("instance_purged_between_read_and_v1_claim", func(t *testing.T) {
+		t.Parallel()
+		now := time.Now().UTC()
+		op := sampleActiveV2Op(now)
+		op.WorkerVersion = 1
+		inst := sampleActiveInstance()
+		db := &stepFakeDB{op: &op, inst: &inst}
+		db.onClaim = func() {
+			db.inst.State = "purged"
+		}
+		st := &stepBatchStore{db: db}
+		ctrl := newStepTestController(st)
+
+		n, err := ctrl.step(context.Background(), op.TenantID, op.ID)
+		if err != nil {
+			t.Fatalf("step: %v", err)
+		}
+		if !n.done {
+			t.Fatalf("next = %+v, want done=true when instance purged before V1 claim", n)
+		}
+		if got := db.claimOpCalls.Load(); got != 1 {
+			t.Fatalf("ClaimOperationV2 calls = %d, want 1", got)
+		}
+		if got := db.getInstDirectCalls.Load(); got != 1 {
+			t.Fatalf("GetInstance re-read calls = %d, want 1", got)
+		}
+		if got := db.finishOpCalls.Load(); got != 1 {
+			t.Fatalf("FinishOperation calls = %d, want 1", got)
+		}
+		if len(db.finishRecords) != 1 || db.finishRecords[0].errorCode != ReasonInstanceNotFound {
+			t.Fatalf("finishRecords = %+v, want ReasonInstanceNotFound", db.finishRecords)
+		}
+	})
+
+	t.Run("reread_instance_db_error_propagates", func(t *testing.T) {
+		t.Parallel()
+		now := time.Now().UTC()
+		op := sampleActiveV2Op(now)
+		op.WorkerVersion = 1
+		inst := sampleActiveInstance()
+		boom := errors.New("instance reread failed")
+		db := &stepFakeDB{op: &op, inst: &inst}
+		db.onClaim = func() {
+			db.getInstErr = boom
+		}
+		st := &stepBatchStore{db: db}
+		ctrl := newStepTestController(st)
+
+		_, err := ctrl.step(context.Background(), op.TenantID, op.ID)
+		if !errors.Is(err, boom) {
+			t.Fatalf("err = %v, want %v", err, boom)
+		}
+		if !strings.Contains(err.Error(), "load operation "+op.ID) {
+			t.Fatalf("err = %q, want prefix 'load operation %s'", err.Error(), op.ID)
+		}
+		if got := db.finishOpCalls.Load(); got != 0 {
+			t.Fatalf("FinishOperation calls = %d, want 0 on reread DB error", got)
 		}
 	})
 }
@@ -928,7 +1057,7 @@ func BenchmarkControllerStepLoadComparison(b *testing.B) {
 					}
 				}
 				b.StopTimer()
-				b.ReportMetric(float64(st.rtts.Load())/float64(b.N), "rtts/op")
+				b.ReportMetric(float64(st.rtts.Load())/float64(b.N), "simulated_rtts/op")
 				b.ReportMetric(float64(st.batchCalls.Load())/float64(b.N), "read_batches/op")
 				b.ReportMetric(float64(st.writeTxCalls.Load())/float64(b.N), "write_txs/op")
 				b.ReportMetric(float64(db.queries.Load())/float64(b.N), "queries/op")
@@ -945,13 +1074,13 @@ func BenchmarkControllerStepLoadComparison(b *testing.B) {
 
 				b.ResetTimer()
 				for range b.N {
-					n, err := ctrl.step(ctx, op.TenantID, op.ID)
-					if err != nil || n.done || n.wait != 250*time.Millisecond {
-						b.Fatalf("step: next=%+v err=%v", n, err)
+					loadedOp, loadedInst, gone, err := ctrl.loadStep(ctx, op.TenantID, op.ID)
+					if err != nil || gone || loadedOp.ID != op.ID || loadedInst.ID != inst.ID {
+						b.Fatalf("loadStep: op=%s inst=%s gone=%v err=%v", loadedOp.ID, loadedInst.ID, gone, err)
 					}
 				}
 				b.StopTimer()
-				b.ReportMetric(float64(st.rtts.Load())/float64(b.N), "rtts/op")
+				b.ReportMetric(float64(st.rtts.Load())/float64(b.N), "simulated_rtts/op")
 				b.ReportMetric(float64(st.batchCalls.Load())/float64(b.N), "read_batches/op")
 				b.ReportMetric(float64(st.writeTxCalls.Load())/float64(b.N), "write_txs/op")
 				b.ReportMetric(float64(db.queries.Load())/float64(b.N), "queries/op")

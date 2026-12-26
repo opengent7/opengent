@@ -647,7 +647,7 @@ func (c *Controller) handoffOperationToV2(ctx context.Context, job *river.Job[Op
 	})
 }
 
-func (c *Controller) step(ctx context.Context, tenantID, operationID string) (next, error) {
+func (c *Controller) loadStep(ctx context.Context, tenantID, operationID string) (sqlc.Operation, sqlc.AgentInstance, bool, error) {
 	var (
 		op   sqlc.Operation
 		inst sqlc.AgentInstance
@@ -669,6 +669,39 @@ func (c *Controller) step(ctx context.Context, tenantID, operationID string) (ne
 			return err
 		},
 	)
+	if err != nil {
+		return sqlc.Operation{}, sqlc.AgentInstance{}, false, err
+	}
+	if op.WorkerVersion == 1 && op.Status != OpStatusSucceeded && op.Status != OpStatusFailed {
+		err = c.o.Store.WithScope(ctx, store.Scope{TenantID: tenantID}, func(q *sqlc.Queries) error {
+			var claimErr error
+			if op, claimErr = q.ClaimOperationV2(ctx, sqlc.ClaimOperationV2Params{TenantID: tenantID, ID: operationID}); claimErr != nil {
+				return claimErr
+			}
+			if op.Status == OpStatusSucceeded || op.Status == OpStatusFailed {
+				return nil
+			}
+			var instErr error
+			inst, instErr = q.GetInstance(ctx, sqlc.GetInstanceParams{TenantID: op.TenantID, ID: op.InstanceID})
+			if errors.Is(instErr, pgx.ErrNoRows) {
+				gone = true
+				return nil
+			}
+			if instErr != nil {
+				return instErr
+			}
+			gone = false
+			return nil
+		})
+		if err != nil {
+			return sqlc.Operation{}, sqlc.AgentInstance{}, false, err
+		}
+	}
+	return op, inst, gone, nil
+}
+
+func (c *Controller) step(ctx context.Context, tenantID, operationID string) (next, error) {
+	op, inst, gone, err := c.loadStep(ctx, tenantID, operationID)
 	if errors.Is(err, pgx.ErrNoRows) {
 		c.clearConfig(operationID)
 		c.clearCommittedOpAudits(operationID)
@@ -678,23 +711,6 @@ func (c *Controller) step(ctx context.Context, tenantID, operationID string) (ne
 	}
 	if err != nil {
 		return next{}, fmt.Errorf("load operation %s: %w", operationID, err)
-	}
-	if op.WorkerVersion == 1 && op.Status != OpStatusSucceeded && op.Status != OpStatusFailed {
-		err = c.o.Store.WithScope(ctx, store.Scope{TenantID: tenantID}, func(q *sqlc.Queries) error {
-			var claimErr error
-			op, claimErr = q.ClaimOperationV2(ctx, sqlc.ClaimOperationV2Params{TenantID: tenantID, ID: operationID})
-			return claimErr
-		})
-		if errors.Is(err, pgx.ErrNoRows) {
-			c.clearConfig(operationID)
-			c.clearCommittedOpAudits(operationID)
-			c.forgetStartupPause(operationID)
-			c.o.Logger.WarnContext(ctx, "operation not found", "operation_id", operationID)
-			return finished, nil
-		}
-		if err != nil {
-			return next{}, fmt.Errorf("load operation %s: %w", operationID, err)
-		}
 	}
 	if op.Status == OpStatusSucceeded || op.Status == OpStatusFailed {
 		c.clearConfig(op.ID)
