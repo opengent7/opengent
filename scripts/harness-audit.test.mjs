@@ -3674,10 +3674,37 @@ appendFileSync(process.argv[2], "child2-started\\n");
       return runCmdAsync(process.execPath, [secondChild, eventsFile], { cwd: work });
     });
     assert.equal(trapSeqResults[0].ok, false);
+    assert.equal(trapSeqResults[0].status, null);
     assert.match(trapSeqResults[0].stderr, /maxBuffer \(64 bytes\) exceeded/);
     assert.equal(trapSeqResults[1].ok, true);
     const trapEvents = readFileSyncSafe(eventsFile).trim().split("\n");
     assert.deepEqual(trapEvents, ["child1-started", "child1-exiting", "child2-started"]);
+
+    // 4b) Overflowed child trapping SIGTERM and exiting with 0, 2, or 3 MUST always report status: null
+    // (matching spawnSync ENOBUFS semantics so callers like formatT3Result never misclassify 2->BLOCKED or 3->NOT RUN).
+    const exitCodeTrapChild = join(work, "exit-code-trap-child.mjs");
+    writeFileSync(
+      exitCodeTrapChild,
+      `const code = Number(process.argv[2]);
+process.on("SIGTERM", () => process.exit(code));
+process.stdout.write("w".repeat(400));
+setTimeout(() => process.exit(code), 3000);
+`,
+    );
+    for (const trapExitCode of [0, 2, 3]) {
+      const overflowRes = await runCmdAsync(
+        process.execPath,
+        [exitCodeTrapChild, String(trapExitCode)],
+        { cwd: work, maxBuffer: 64, killGraceMs: 1000 },
+      );
+      assert.equal(overflowRes.ok, false, `expected ok=false when overflowed child exits ${trapExitCode}`);
+      assert.equal(
+        overflowRes.status,
+        null,
+        `expected status=null when overflowed child traps SIGTERM and exits ${trapExitCode}`,
+      );
+      assert.match(overflowRes.stderr, /maxBuffer \(64 bytes\) exceeded/);
+    }
 
     // 5) Child that completely ignores SIGTERM is force-killed via SIGKILL escalation,
     // and is confirmed dead (ESRCH) before child 2 starts under concurrency=1.

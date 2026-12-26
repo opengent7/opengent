@@ -426,7 +426,7 @@ export function runCmdAsync(
         finish({
           ok: false,
           notFound: false,
-          status: code,
+          status: null,
           stdout: Buffer.concat(stdoutChunks).toString("utf8"),
           stderr: capturedStderr ? `${capturedStderr}\n${overflowMsg}` : overflowMsg,
           durationMs: Date.now() - started,
