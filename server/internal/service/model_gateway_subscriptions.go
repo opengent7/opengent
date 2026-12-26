@@ -1218,14 +1218,18 @@ func (s *ModelGatewayService) pollSingleDeviceSignin(ctx context.Context, tr Sub
 
 func (s *ModelGatewayService) SweepSubscriptionTokenRefreshes(ctx context.Context) error {
 	now := s.now().UTC()
+	params := sqlc.ListDueSubscriptionTokenRefreshesParams{
+		RefreshBefore: ts(now.Add(10 * time.Minute)),
+		PageLimit:     50,
+	}
 	var due []sqlc.ListDueSubscriptionTokenRefreshesRow
-	if err := s.store.WithScope(ctx, store.Scope{Platform: true}, func(q *sqlc.Queries) error {
-		var err error
-		due, err = q.ListDueSubscriptionTokenRefreshes(ctx, sqlc.ListDueSubscriptionTokenRefreshesParams{
-			RefreshBefore: ts(now.Add(10 * time.Minute)),
-			PageLimit:     50,
-		})
-		return err
+	if err := withScopeReadBatch(ctx, s.store, store.Scope{Platform: true, ReadOnly: true}, func(q *sqlc.Queries) error {
+		listed, err := q.ListDueSubscriptionTokenRefreshes(ctx, params)
+		if err != nil {
+			return err
+		}
+		due = listed
+		return nil
 	}); err != nil {
 		return err
 	}
@@ -1240,14 +1244,18 @@ func (s *ModelGatewayService) SweepSubscriptionTokenRefreshes(ctx context.Contex
 
 func (s *ModelGatewayService) SweepSubscriptionQuotaRefreshes(ctx context.Context) error {
 	now := s.now().UTC()
+	params := sqlc.ListDueSubscriptionQuotaRefreshesParams{
+		ObservedBefore: ts(now.Add(-time.Minute)),
+		PageLimit:      50,
+	}
 	var due []sqlc.ListDueSubscriptionQuotaRefreshesRow
-	if err := s.store.WithScope(ctx, store.Scope{Platform: true}, func(q *sqlc.Queries) error {
-		var err error
-		due, err = q.ListDueSubscriptionQuotaRefreshes(ctx, sqlc.ListDueSubscriptionQuotaRefreshesParams{
-			ObservedBefore: ts(now.Add(-time.Minute)),
-			PageLimit:      50,
-		})
-		return err
+	if err := withScopeReadBatch(ctx, s.store, store.Scope{Platform: true, ReadOnly: true}, func(q *sqlc.Queries) error {
+		listed, err := q.ListDueSubscriptionQuotaRefreshes(ctx, params)
+		if err != nil {
+			return err
+		}
+		due = listed
+		return nil
 	}); err != nil {
 		return err
 	}

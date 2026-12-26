@@ -161,11 +161,15 @@ func validateTenantDeletionRestore(t sqlc.Tenant, now time.Time) error {
 }
 
 func (s *TenantDeletionService) SweepDeletions(ctx context.Context, now time.Time) error {
+	nowTS := ts(now)
 	var tenants []sqlc.Tenant
-	if err := s.store.WithScope(ctx, store.Scope{Platform: true}, func(q *sqlc.Queries) error {
-		var err error
-		tenants, err = q.ListTenantsToPurge(ctx, ts(now))
-		return err
+	if err := withScopeReadBatch(ctx, s.store, store.Scope{Platform: true, ReadOnly: true}, func(q *sqlc.Queries) error {
+		listed, err := q.ListTenantsToPurge(ctx, nowTS)
+		if err != nil {
+			return err
+		}
+		tenants = listed
+		return nil
 	}); err != nil {
 		return fmt.Errorf("list tenants to purge: %w", err)
 	}
