@@ -1444,7 +1444,20 @@ func (q *Queries) ListModelGatewayAccountsForUpdate(ctx context.Context, arg Lis
 }
 
 const listModelGatewayProviders = `-- name: ListModelGatewayProviders :many
-SELECT id, tenant_id, plugin_key, plugin_version, provider_kind, name, upstream_provider, upstream_base_url, backend_version, inference_base_url, inference_secret_id, management_base_url, management_secret_id, external_scope_ref, status, allowed_project_ids, created_by, created_at, updated_at, conversion, model_sync, auto_disable_missing, last_synced_at, last_sync_result, last_sync_models, last_sync_models_at, last_sync_truncated, disable_on_empty_list, notify_email, effort_rounding, management_scope, management_identity, management_checked_at, management_result, dedicated_attested_by, dedicated_attested_at, management_backend_key, inference_host_key, management_host_key, management_grants, reconcile_quota_per_unit, reconcile_scope, rotation_delete_original_key, single_upstream_account, backend_costs_synced_at, base_api, chat_base_url, responses_base_url, anthropic_base_url, models_url, auth_header, fetch_models, price_rate, count_free, upstream_config, gemini_base_url, use_first, no_stand_in, backend_costs_attempted_at, backend_costs_next_attempt_at, backend_costs_consecutive_failures FROM model_gateway_providers
+SELECT id, plugin_key, plugin_version, provider_kind, name, conversion,
+       upstream_provider, upstream_base_url, upstream_config,
+       base_api, chat_base_url, responses_base_url, anthropic_base_url, gemini_base_url,
+       models_url, auth_header, fetch_models, backend_version,
+       inference_base_url, inference_secret_id, management_base_url, management_secret_id,
+       external_scope_ref, status, allowed_project_ids,
+       model_sync, auto_disable_missing, disable_on_empty_list, notify_email,
+       last_synced_at, last_sync_result, effort_rounding,
+       price_rate, count_free, use_first, no_stand_in,
+       management_scope, management_identity, management_result, management_checked_at,
+       dedicated_attested_by, dedicated_attested_at,
+       reconcile_quota_per_unit, reconcile_scope, rotation_delete_original_key, single_upstream_account,
+       created_at, updated_at
+FROM model_gateway_providers
 WHERE tenant_id = $1
   AND ($2::timestamptz IS NULL
        OR (created_at, id) > ($2::timestamptz, $3::text))
@@ -1458,7 +1471,58 @@ type ListModelGatewayProvidersParams struct {
 	PageLimit      int32
 }
 
-func (q *Queries) ListModelGatewayProviders(ctx context.Context, arg ListModelGatewayProvidersParams) ([]ModelGatewayProvider, error) {
+type ListModelGatewayProvidersRow struct {
+	ID                        string
+	PluginKey                 string
+	PluginVersion             string
+	ProviderKind              string
+	Name                      string
+	Conversion                string
+	UpstreamProvider          string
+	UpstreamBaseUrl           string
+	UpstreamConfig            []byte
+	BaseApi                   string
+	ChatBaseUrl               string
+	ResponsesBaseUrl          string
+	AnthropicBaseUrl          string
+	GeminiBaseUrl             string
+	ModelsUrl                 string
+	AuthHeader                string
+	FetchModels               bool
+	BackendVersion            string
+	InferenceBaseUrl          string
+	InferenceSecretID         pgtype.Text
+	ManagementBaseUrl         string
+	ManagementSecretID        pgtype.Text
+	ExternalScopeRef          string
+	Status                    string
+	AllowedProjectIds         []string
+	ModelSync                 string
+	AutoDisableMissing        bool
+	DisableOnEmptyList        bool
+	NotifyEmail               bool
+	LastSyncedAt              pgtype.Timestamptz
+	LastSyncResult            string
+	EffortRounding            string
+	PriceRate                 pgtype.Numeric
+	CountFree                 bool
+	UseFirst                  bool
+	NoStandIn                 bool
+	ManagementScope           string
+	ManagementIdentity        string
+	ManagementResult          string
+	ManagementCheckedAt       pgtype.Timestamptz
+	DedicatedAttestedBy       pgtype.Text
+	DedicatedAttestedAt       pgtype.Timestamptz
+	ReconcileQuotaPerUnit     bool
+	ReconcileScope            string
+	RotationDeleteOriginalKey bool
+	SingleUpstreamAccount     bool
+	CreatedAt                 pgtype.Timestamptz
+	UpdatedAt                 pgtype.Timestamptz
+}
+
+func (q *Queries) ListModelGatewayProviders(ctx context.Context, arg ListModelGatewayProvidersParams) ([]ListModelGatewayProvidersRow, error) {
 	rows, err := q.db.Query(ctx, listModelGatewayProviders,
 		arg.TenantID,
 		arg.AfterCreatedAt,
@@ -1469,18 +1533,27 @@ func (q *Queries) ListModelGatewayProviders(ctx context.Context, arg ListModelGa
 		return nil, err
 	}
 	defer rows.Close()
-	items := []ModelGatewayProvider{}
+	items := []ListModelGatewayProvidersRow{}
 	for rows.Next() {
-		var i ModelGatewayProvider
+		var i ListModelGatewayProvidersRow
 		if err := rows.Scan(
 			&i.ID,
-			&i.TenantID,
 			&i.PluginKey,
 			&i.PluginVersion,
 			&i.ProviderKind,
 			&i.Name,
+			&i.Conversion,
 			&i.UpstreamProvider,
 			&i.UpstreamBaseUrl,
+			&i.UpstreamConfig,
+			&i.BaseApi,
+			&i.ChatBaseUrl,
+			&i.ResponsesBaseUrl,
+			&i.AnthropicBaseUrl,
+			&i.GeminiBaseUrl,
+			&i.ModelsUrl,
+			&i.AuthHeader,
+			&i.FetchModels,
 			&i.BackendVersion,
 			&i.InferenceBaseUrl,
 			&i.InferenceSecretID,
@@ -1489,51 +1562,29 @@ func (q *Queries) ListModelGatewayProviders(ctx context.Context, arg ListModelGa
 			&i.ExternalScopeRef,
 			&i.Status,
 			&i.AllowedProjectIds,
-			&i.CreatedBy,
-			&i.CreatedAt,
-			&i.UpdatedAt,
-			&i.Conversion,
 			&i.ModelSync,
 			&i.AutoDisableMissing,
-			&i.LastSyncedAt,
-			&i.LastSyncResult,
-			&i.LastSyncModels,
-			&i.LastSyncModelsAt,
-			&i.LastSyncTruncated,
 			&i.DisableOnEmptyList,
 			&i.NotifyEmail,
+			&i.LastSyncedAt,
+			&i.LastSyncResult,
 			&i.EffortRounding,
+			&i.PriceRate,
+			&i.CountFree,
+			&i.UseFirst,
+			&i.NoStandIn,
 			&i.ManagementScope,
 			&i.ManagementIdentity,
-			&i.ManagementCheckedAt,
 			&i.ManagementResult,
+			&i.ManagementCheckedAt,
 			&i.DedicatedAttestedBy,
 			&i.DedicatedAttestedAt,
-			&i.ManagementBackendKey,
-			&i.InferenceHostKey,
-			&i.ManagementHostKey,
-			&i.ManagementGrants,
 			&i.ReconcileQuotaPerUnit,
 			&i.ReconcileScope,
 			&i.RotationDeleteOriginalKey,
 			&i.SingleUpstreamAccount,
-			&i.BackendCostsSyncedAt,
-			&i.BaseApi,
-			&i.ChatBaseUrl,
-			&i.ResponsesBaseUrl,
-			&i.AnthropicBaseUrl,
-			&i.ModelsUrl,
-			&i.AuthHeader,
-			&i.FetchModels,
-			&i.PriceRate,
-			&i.CountFree,
-			&i.UpstreamConfig,
-			&i.GeminiBaseUrl,
-			&i.UseFirst,
-			&i.NoStandIn,
-			&i.BackendCostsAttemptedAt,
-			&i.BackendCostsNextAttemptAt,
-			&i.BackendCostsConsecutiveFailures,
+			&i.CreatedAt,
+			&i.UpdatedAt,
 		); err != nil {
 			return nil, err
 		}

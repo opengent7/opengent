@@ -149,7 +149,13 @@ SELECT * FROM custom_image_builds WHERE tenant_id = $1 AND id = $2 FOR UPDATE;
 SELECT * FROM custom_image_builds WHERE tenant_id = $1 AND id = $2;
 
 -- name: ListCustomImageBuildsPage :many
-SELECT * FROM custom_image_builds
+SELECT id, project_id, custom_image_id, revision, runtime_version_id, base_image_ref, platform, trigger,
+       status, error_code, error, image_ref, image_tag, added_bytes,
+       scan_status, scan_summary, scan_db_version, scan_waiver, scanned_at,
+       verification_status, verification_id, source_build_id, stripped_files,
+       log_bytes, log_truncated, build_seconds, started_at, finished_at,
+       created_by, created_at, updated_at
+FROM custom_image_builds
 WHERE tenant_id = sqlc.arg('tenant_id') AND custom_image_id = sqlc.arg('custom_image_id')
   AND (sqlc.narg('before_created_at')::timestamptz IS NULL
        OR (created_at, id) < (sqlc.narg('before_created_at')::timestamptz, sqlc.narg('before_id')::text))
