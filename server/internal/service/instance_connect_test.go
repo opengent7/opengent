@@ -39,7 +39,7 @@ func TestInstanceConnectProbesActiveTunnelAfterAuthz(t *testing.T) {
 					return allowRemotePolicyRow()
 				case strings.Contains(query, "-- name: GetActiveSessionUser "):
 					return loginTestRow()
-				case strings.Contains(query, "-- name: GetInstanceForShare "):
+				case strings.Contains(query, "-- name: GetInstance "), strings.Contains(query, "-- name: GetInstanceForShare "):
 					return sandboxRenewInstanceRow{inst: sqlc.AgentInstance{
 						ID:        "ins_1",
 						TenantID:  "tnt_1",
@@ -130,7 +130,7 @@ func TestInstanceConnectClientVersionEnforcement(t *testing.T) {
 					return allowRemotePolicyRow()
 				case strings.Contains(query, "-- name: GetActiveSessionUser "):
 					return loginTestRow()
-				case strings.Contains(query, "-- name: GetInstanceForShare "):
+				case strings.Contains(query, "-- name: GetInstance "), strings.Contains(query, "-- name: GetInstanceForShare "):
 					return sandboxRenewInstanceRow{inst: inst}
 				case strings.Contains(query, "-- name: GetProjectMemberRole "):
 					return funcRow{scan: func(dest ...any) error {

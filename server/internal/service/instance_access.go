@@ -56,30 +56,29 @@ type instanceAccessDecision struct {
 	Grant  *sqlc.BreakGlassGrant
 }
 
-func evaluateInstanceAccess(
+func evaluateOwnerAccess(r instanceAccessRow) instanceAccessDecision {
+	switch {
+	case r.TenantStatus != "active":
+		return instanceAccessDecision{Kind: instanceAccessOwner, Reason: accessReasonTenantSuspended}
+	case r.ProjectStatus != "active":
+		return instanceAccessDecision{Kind: instanceAccessOwner, Reason: accessReasonProjectArchived}
+	case r.MembershipStatus != "active" || !r.OwnerInProject:
+		return instanceAccessDecision{Kind: instanceAccessOwner, Reason: accessReasonOwnerRevoked}
+	default:
+		return instanceAccessDecision{Kind: instanceAccessOwner, Reason: accessReasonAllowed}
+	}
+}
+
+func evaluateInstanceAccessWithGrant(
 	ctx context.Context,
 	q *sqlc.Queries,
 	r instanceAccessRow,
 	userID string,
 	now time.Time,
 	allowBreakGlass bool,
+	g sqlc.BreakGlassGrant,
+	err error,
 ) (instanceAccessDecision, error) {
-	if r.OwnerID == userID {
-		switch {
-		case r.TenantStatus != "active":
-			return instanceAccessDecision{Kind: instanceAccessOwner, Reason: accessReasonTenantSuspended}, nil
-		case r.ProjectStatus != "active":
-			return instanceAccessDecision{Kind: instanceAccessOwner, Reason: accessReasonProjectArchived}, nil
-		case r.MembershipStatus != "active" || !r.OwnerInProject:
-			return instanceAccessDecision{Kind: instanceAccessOwner, Reason: accessReasonOwnerRevoked}, nil
-		default:
-			return instanceAccessDecision{Kind: instanceAccessOwner, Reason: accessReasonAllowed}, nil
-		}
-	}
-
-	g, err := q.GetActiveBreakGlassGrant(ctx, sqlc.GetActiveBreakGlassGrantParams{
-		TenantID: r.TenantID, InstanceID: r.ID, RequesterID: userID, Now: ts(now),
-	})
 	if errors.Is(err, pgx.ErrNoRows) {
 		return instanceAccessDecision{Kind: instanceAccessNone, Reason: accessReasonNotFound}, nil
 	}
@@ -114,6 +113,24 @@ func evaluateInstanceAccess(
 	default:
 		return instanceAccessDecision{Kind: kind, Reason: accessReasonAllowed, Grant: &g}, nil
 	}
+}
+
+func evaluateInstanceAccess(
+	ctx context.Context,
+	q *sqlc.Queries,
+	r instanceAccessRow,
+	userID string,
+	now time.Time,
+	allowBreakGlass bool,
+) (instanceAccessDecision, error) {
+	if r.OwnerID == userID {
+		return evaluateOwnerAccess(r), nil
+	}
+
+	g, err := q.GetActiveBreakGlassGrant(ctx, sqlc.GetActiveBreakGlassGrantParams{
+		TenantID: r.TenantID, InstanceID: r.ID, RequesterID: userID, Now: ts(now),
+	})
+	return evaluateInstanceAccessWithGrant(ctx, q, r, userID, now, allowBreakGlass, g, err)
 }
 
 func validateGrantGrantee(
