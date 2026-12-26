@@ -52,7 +52,7 @@ func main() {
 		}
 		ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 		defer stop()
-		memlimit.Apply(logger)
+		memlimit.Apply(logger, config.HasExplicitGOMEMLIMIT())
 		logger.Info("starting", "component", "egress", "version", version.Version, "commit", version.Commit)
 		if err := egressapp.RunEgress(ctx, cfg, logger); err != nil {
 			logger.Error("egress proxy stopped", "error", err)

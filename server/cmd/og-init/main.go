@@ -235,7 +235,7 @@ func main() {
 		logger.Error("invalid configuration", "error", cfgErr)
 		os.Exit(2)
 	}
-	memlimit.Apply(logger)
+	memlimit.Apply(logger, config.HasExplicitGOMEMLIMIT())
 	logger.Info("starting", "version", version.Version)
 	if err := run(logger, cfg, out, logs); err != nil {
 		logger.Error("og-init exited", "error", err)

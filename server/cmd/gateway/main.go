@@ -29,7 +29,7 @@ func main() {
 		os.Exit(2)
 	}
 	logger := logx.New(os.Stdout, cfg.Log.Format, cfg.Log.Level)
-	memlimit.Apply(logger)
+	memlimit.Apply(logger, config.HasExplicitGOMEMLIMIT())
 	logger.Info("starting", "component", "gateway", "version", version.Version, "commit", version.Commit)
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	defer stop()

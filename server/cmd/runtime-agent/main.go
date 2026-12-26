@@ -43,7 +43,7 @@ func main() {
 		logger.Error("invalid OPENGENT_PLATFORM_CA", "error", err)
 		os.Exit(2)
 	}
-	memlimit.Apply(logger)
+	memlimit.Apply(logger, config.HasExplicitGOMEMLIMIT())
 	agent, err := runtimeagent.New(runtimeagent.Config{
 		ForwardAddr: cfg.ForwardAddr,
 		ControlAddr: cfg.ControlAddr,

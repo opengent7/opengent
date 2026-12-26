@@ -30,7 +30,7 @@ func main() {
 		logger := logx.New(os.Stdout, "json", cfg.LogLevel).With("component", "operator")
 		ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 		defer stop()
-		memlimit.Apply(logger)
+		memlimit.Apply(logger, config.HasExplicitGOMEMLIMIT())
 		logger.Info("starting", "version", version.Version, "commit", version.Commit)
 		if err := operatorapp.RunOperator(ctx, cfg, logger); err != nil {
 			logger.Error("operator exited", "error", err)

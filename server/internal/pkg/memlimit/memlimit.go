@@ -25,11 +25,13 @@ const (
 	minHeadroomBytes  int64 = 4 << 20
 	maxAncestorDepth        = 64
 	maxProcFileBytes        = 64 << 10
+	maxMountInfoBytes       = 4 << 20
 	maxCgroupValBytes       = 128
 	maxStatFileBytes        = 64 << 10
 
-	defaultProcCgroup = "/proc/self/cgroup"
-	defaultCgroupRoot = "/sys/fs/cgroup"
+	defaultProcCgroup    = "/proc/self/cgroup"
+	defaultProcMountInfo = "/proc/self/mountinfo"
+	defaultCgroupRoot    = "/sys/fs/cgroup"
 )
 
 type Result struct {
@@ -41,28 +43,23 @@ type Result struct {
 }
 
 type options struct {
-	ratio       float64
-	procCgroup  string
-	cgroupRoot  string
-	ignoreOS    bool
-	setMemLimit func(int64) int64
+	ratio         float64
+	explicitEnv   bool
+	procCgroup    string
+	procMountInfo string
+	cgroupRoot    string
+	ignoreOS      bool
+	setMemLimit   func(int64) int64
 }
 
-func Apply(logger *slog.Logger) Result {
+func Apply(logger *slog.Logger, explicitEnv bool) Result {
 	return applyWithLogger(options{
-		ratio:       DefaultRatio,
-		procCgroup:  defaultProcCgroup,
-		cgroupRoot:  defaultCgroupRoot,
-		setMemLimit: debug.SetMemoryLimit,
-	}, logger)
-}
-
-func ApplyWithRatio(ratio float64, logger *slog.Logger) Result {
-	return applyWithLogger(options{
-		ratio:       ratio,
-		procCgroup:  defaultProcCgroup,
-		cgroupRoot:  defaultCgroupRoot,
-		setMemLimit: debug.SetMemoryLimit,
+		ratio:         DefaultRatio,
+		explicitEnv:   explicitEnv,
+		procCgroup:    defaultProcCgroup,
+		procMountInfo: defaultProcMountInfo,
+		cgroupRoot:    defaultCgroupRoot,
+		setMemLimit:   debug.SetMemoryLimit,
 	}, logger)
 }
 
@@ -93,8 +90,9 @@ func apply(opts options) Result {
 		setMemLimit = debug.SetMemoryLimit
 	}
 	// external: Go runtime initializes debug.SetMemoryLimit from GOMEMLIMIT at process start;
-	// math.MaxInt64 indicates no limit has been configured.
-	if cur := setMemLimit(-1); cur != math.MaxInt64 {
+	// math.MaxInt64 is returned both when unset and when GOMEMLIMIT=off or max int64, so
+	// explicitEnv disambiguates operator-disabled limits.
+	if cur := setMemLimit(-1); opts.explicitEnv || cur != math.MaxInt64 {
 		return Result{
 			Applied:    false,
 			LimitBytes: cur,
@@ -108,7 +106,7 @@ func apply(opts options) Result {
 		}
 	}
 
-	cgroupBytes, source, ok := detectCgroupLimit(opts.procCgroup, opts.cgroupRoot)
+	cgroupBytes, source, ok := detectCgroupLimit(opts.procCgroup, opts.procMountInfo, opts.cgroupRoot)
 	if !ok {
 		return Result{
 			Applied: false,
@@ -157,7 +155,18 @@ type cgroupPaths struct {
 	v1Found bool
 }
 
-func detectCgroupLimit(procCgroupPath, cgroupRoot string) (int64, string, bool) {
+type cgroupMount struct {
+	mountRoot  string
+	mountPoint string
+}
+
+type mountInfo struct {
+	validLines int
+	v2Mounts   []cgroupMount
+	v1Mounts   []cgroupMount
+}
+
+func detectCgroupLimit(procCgroupPath, procMountInfoPath, cgroupRoot string) (int64, string, bool) {
 	raw, err := readLimitedPath(procCgroupPath, maxProcFileBytes)
 	if err != nil {
 		return 0, "", false
@@ -167,25 +176,29 @@ func detectCgroupLimit(procCgroupPath, cgroupRoot string) (int64, string, bool) 
 		return 0, "", false
 	}
 
-	root, err := os.OpenRoot(cgroupRoot)
-	if err != nil {
-		return 0, "", false
-	}
-	defer func() { _ = root.Close() }()
+	mi, haveMountInfo := loadMountInfo(procMountInfoPath)
 
 	var best int64
 	var bestSource string
 	found := false
 
 	if paths.v2Found {
-		if limit, ok := readCgroupV2Limit(root, paths.v2Path); ok {
+		v2Mounts := mi.v2Mounts
+		if !haveMountInfo {
+			v2Mounts = []cgroupMount{{mountRoot: "/", mountPoint: cgroupRoot}}
+		}
+		if limit, ok := detectVersionLimit(paths.v2Path, v2Mounts, readCgroupV2Limit); ok {
 			best = limit
 			bestSource = "cgroupv2"
 			found = true
 		}
 	}
 	if paths.v1Found {
-		if limit, ok := readCgroupV1Limit(root, paths.v1Path); ok {
+		v1Mounts := mi.v1Mounts
+		if !haveMountInfo {
+			v1Mounts = []cgroupMount{{mountRoot: "/", mountPoint: filepath.Join(cgroupRoot, "memory")}}
+		}
+		if limit, ok := detectVersionLimit(paths.v1Path, v1Mounts, readCgroupV1Limit); ok {
 			if !found || limit < best {
 				best = limit
 				bestSource = "cgroupv1"
@@ -196,11 +209,158 @@ func detectCgroupLimit(procCgroupPath, cgroupRoot string) (int64, string, bool) 
 	return best, bestSource, found
 }
 
+func detectVersionLimit(cgPath string, mounts []cgroupMount, reader func(*os.Root, string) (int64, bool)) (int64, bool) {
+	var minLimit int64
+	found := false
+	for _, m := range mounts {
+		relPath, ok := stripMountRoot(cgPath, m.mountRoot)
+		if !ok {
+			continue
+		}
+		root, err := os.OpenRoot(m.mountPoint)
+		if err != nil {
+			continue
+		}
+		limit, ok := reader(root, relPath)
+		_ = root.Close()
+		if ok && (!found || limit < minLimit) {
+			minLimit = limit
+			found = true
+		}
+	}
+	return minLimit, found
+}
+
+func loadMountInfo(mountInfoPath string) (mountInfo, bool) {
+	if mountInfoPath == "" {
+		return mountInfo{}, false
+	}
+	dir := filepath.Dir(mountInfoPath)
+	base := filepath.Base(mountInfoPath)
+	root, err := os.OpenRoot(dir)
+	if err != nil {
+		return mountInfo{}, false
+	}
+	defer func() { _ = root.Close() }()
+	f, err := root.Open(base)
+	if err != nil {
+		return mountInfo{}, false
+	}
+	defer func() { _ = f.Close() }()
+
+	mi := parseMountInfo(io.LimitReader(f, maxMountInfoBytes))
+	return mi, mi.validLines > 0
+}
+
+func parseMountInfo(r io.Reader) mountInfo {
+	var out mountInfo
+	scanner := bufio.NewScanner(r)
+	scanner.Buffer(make([]byte, 4096), 64<<10)
+	for scanner.Scan() {
+		line := strings.TrimRight(scanner.Text(), "\r")
+		if line == "" {
+			continue
+		}
+		// external: Linux /proc/self/mountinfo separates optional fields from fstype/source/super-options with " - ".
+		before, after, ok := strings.Cut(line, " - ")
+		if !ok {
+			continue
+		}
+		beforeFields := strings.Split(before, " ")
+		afterFields := strings.Split(after, " ")
+		if len(beforeFields) < 6 || len(afterFields) < 3 {
+			continue
+		}
+		mountRoot, ok := unescapeMountInfoPath(beforeFields[3])
+		if !ok || !strings.HasPrefix(mountRoot, "/") {
+			continue
+		}
+		mountPoint, ok := unescapeMountInfoPath(beforeFields[4])
+		if !ok || !strings.HasPrefix(mountPoint, "/") {
+			continue
+		}
+		out.validLines++
+
+		if !isSafeMountPath(mountRoot) || !isSafeMountPath(mountPoint) {
+			continue
+		}
+		fsType := afterFields[0]
+		superOpts := afterFields[2]
+		switch fsType {
+		case "cgroup2":
+			out.v2Mounts = append(out.v2Mounts, cgroupMount{
+				mountRoot:  mountRoot,
+				mountPoint: mountPoint,
+			})
+		case "cgroup":
+			if hasController(superOpts, "memory") {
+				out.v1Mounts = append(out.v1Mounts, cgroupMount{
+					mountRoot:  mountRoot,
+					mountPoint: mountPoint,
+				})
+			}
+		}
+	}
+	return out
+}
+
+func unescapeMountInfoPath(raw string) (string, bool) {
+	if !strings.ContainsRune(raw, '\\') {
+		if strings.ContainsRune(raw, '\x00') {
+			return "", false
+		}
+		return raw, true
+	}
+	// external: Linux show_path escapes space, tab, newline, and backslash as 3-digit octal sequences (\040, \011, \012, \134).
+	var b strings.Builder
+	b.Grow(len(raw))
+	for i := 0; i < len(raw); {
+		if raw[i] != '\\' {
+			if raw[i] == 0 {
+				return "", false
+			}
+			b.WriteByte(raw[i])
+			i++
+			continue
+		}
+		if i+3 >= len(raw) {
+			return "", false
+		}
+		var val int
+		for j := 1; j <= 3; j++ {
+			d := raw[i+j]
+			if d < '0' || d > '7' {
+				return "", false
+			}
+			val = val*8 + int(d-'0')
+		}
+		if val == 0 || val > 0xFF {
+			return "", false
+		}
+		b.WriteByte(byte(val))
+		i += 4
+	}
+	return b.String(), true
+}
+
+func stripMountRoot(cgPath, mountRoot string) (string, bool) {
+	if mountRoot == "/" {
+		return cgPath, true
+	}
+	if cgPath == mountRoot {
+		return "/", true
+	}
+	if strings.HasPrefix(cgPath, mountRoot+"/") {
+		return cgPath[len(mountRoot):], true
+	}
+	return "", false
+}
+
 func parseProcCgroup(data []byte) cgroupPaths {
 	var out cgroupPaths
 	scanner := bufio.NewScanner(bytes.NewReader(data))
 	for scanner.Scan() {
-		line := strings.TrimSpace(scanner.Text())
+		line := strings.TrimRight(scanner.Text(), "\r")
 		if line == "" {
 			continue
 		}
@@ -236,10 +396,17 @@ func hasController(controllers, target string) bool {
 }
 
 func isSafeCgroupPath(p string) bool {
+	if strings.ContainsRune(p, '\\') {
+		return false
+	}
+	return isSafeMountPath(p)
+}
+
+func isSafeMountPath(p string) bool {
 	if !strings.HasPrefix(p, "/") {
 		return false
 	}
-	if strings.ContainsAny(p, "\\\x00") {
+	if strings.ContainsRune(p, '\x00') {
 		return false
 	}
 	if p == "/" {
@@ -297,11 +464,13 @@ func readCgroupV1Limit(root *os.Root, cgPath string) (int64, bool) {
 	var minLimit int64
 	found := false
 	for _, dir := range ancestorDirs(cgPath) {
-		base := "memory"
+		limitRel := "memory.limit_in_bytes"
+		statRel := "memory.stat"
 		if dir != "" {
-			base = path.Join("memory", dir)
+			limitRel = path.Join(dir, "memory.limit_in_bytes")
+			statRel = path.Join(dir, "memory.stat")
 		}
-		if raw, err := readLimitedFromRoot(root, path.Join(base, "memory.limit_in_bytes"), maxCgroupValBytes); err == nil {
+		if raw, err := readLimitedFromRoot(root, limitRel, maxCgroupValBytes); err == nil {
 			if limit, ok := parseMemoryLimit(string(raw)); ok {
 				if !found || limit < minLimit {
 					minLimit = limit
@@ -310,7 +479,7 @@ func readCgroupV1Limit(root *os.Root, cgPath string) (int64, bool) {
 			}
 		}
 		// external: Linux cgroup v1 exposes the effective ancestor ceiling as hierarchical_memory_limit in memory.stat.
-		if raw, err := readLimitedFromRoot(root, path.Join(base, "memory.stat"), maxStatFileBytes); err == nil {
+		if raw, err := readLimitedFromRoot(root, statRel, maxStatFileBytes); err == nil {
 			if limit, ok := parseHierarchicalMemoryLimit(raw); ok {
 				if !found || limit < minLimit {
 					minLimit = limit

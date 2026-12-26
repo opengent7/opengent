@@ -109,7 +109,7 @@ func main() {
 			}
 			opts.SubnetPool = p
 		}
-		memlimit.Apply(logger)
+		memlimit.Apply(logger, config.HasExplicitGOMEMLIMIT())
 		if err := nodeapp.RunNode(ctx, opts, logger); err != nil {
 			logger.Error("node agent exited", "error", err)
 			os.Exit(1)
