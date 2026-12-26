@@ -352,6 +352,10 @@ func (s *AuthService) createSession(ctx context.Context, q *sqlc.Queries, user s
 	}, nil
 }
 
+var issueRefreshAccessToken = func(signer *auth.TokenSigner, userID, familyID string) (string, time.Time, error) {
+	return signer.Issue(userID, familyID)
+}
+
 func (s *AuthService) Refresh(ctx context.Context, refreshToken, expectedSID string) (*Tokens, error) {
 	if refreshToken == "" {
 		if err := s.allowAnonymousRefreshFailure(ctx); err != nil {
@@ -375,33 +379,51 @@ func (s *AuthService) Refresh(ctx context.Context, refreshToken, expectedSID str
 		tokens *Tokens
 		result error
 	)
-	err := s.store.WithTx(ctx, func(q *sqlc.Queries) error {
+	err := s.store.WithScopeTx(ctx, store.Scope{}, func(q *sqlc.Queries, tx pgx.Tx) error {
 		hash := auth.HashToken(refreshToken)
-		familyID, err := q.GetAuthSessionFamilyByTokenHash(ctx, hash)
-		if errors.Is(err, pgx.ErrNoRows) {
+		var (
+			lockNotFound bool
+			sessNotFound bool
+			sessUser     sqlc.GetAuthSessionWithUserByTokenHashRow
+		)
+		if err := store.Batch(ctx, tx, q,
+			func(bq *sqlc.Queries) error {
+				_, err := bq.LockAuthSessionFamilyByTokenHash(ctx, hash)
+				if errors.Is(err, pgx.ErrNoRows) {
+					lockNotFound = true
+					return nil
+				}
+				return err
+			},
+			func(bq *sqlc.Queries) error {
+				if lockNotFound && tx == nil {
+					return nil
+				}
+				row, err := bq.GetAuthSessionWithUserByTokenHash(ctx, hash)
+				if errors.Is(err, pgx.ErrNoRows) {
+					sessNotFound = true
+					return nil
+				}
+				if err != nil {
+					return err
+				}
+				if !lockNotFound {
+					sessUser = row
+				}
+				return nil
+			},
+		); err != nil {
+			return err
+		}
+		if lockNotFound || sessNotFound {
 			if result = s.allowAnonymousRefreshFailure(ctx); result != nil {
 				return nil
 			}
 			result = errInvalidSession
 			return s.recordRefreshFailure(ctx, q, "", "", "unknown")
 		}
-		if err != nil {
-			return err
-		}
-		if err := q.LockAuthSessionFamily(ctx, familyID); err != nil {
-			return err
-		}
-		sess, err := q.GetAuthSessionByTokenHash(ctx, hash)
-		if errors.Is(err, pgx.ErrNoRows) {
-			if result = s.allowAnonymousRefreshFailure(ctx); result != nil {
-				return nil
-			}
-			result = errInvalidSession
-			return s.recordRefreshFailure(ctx, q, "", "", "unknown")
-		}
-		if err != nil {
-			return err
-		}
+		sess := sessUser.AuthSession
+		user := sessUser.User
 		if sess.RevokedAt.Valid {
 			if !domain.RefreshReuseIsTheft(sess.RevokedAt.Time, now, s.cfg.RefreshReuseGrace) {
 				if result = s.allowAnonymousRefreshFailure(ctx); result != nil {
@@ -441,10 +463,6 @@ func (s *AuthService) Refresh(ctx context.Context, refreshToken, expectedSID str
 			result = errInvalidSession
 			return s.recordRefreshFailure(ctx, q, sess.UserID, sess.FamilyID, "expired")
 		}
-		user, err := q.GetUser(ctx, sess.UserID)
-		if err != nil {
-			return err
-		}
 		if user.Status != "active" {
 			n, err := q.RevokeAuthSessionFamily(ctx, sqlc.RevokeAuthSessionFamilyParams{
 				FamilyID: sess.FamilyID, UserID: sess.UserID, Now: ts(now),
@@ -464,16 +482,50 @@ func (s *AuthService) Refresh(ctx context.Context, refreshToken, expectedSID str
 			result = accountLocked(d)
 			return s.recordRefreshFailure(ctx, q, sess.UserID, sess.FamilyID, "account_locked")
 		}
-		if err := q.RevokeAuthSession(ctx, sqlc.RevokeAuthSessionParams{ID: sess.ID, RevokedAt: ts(now)}); err != nil {
-			return err
-		}
 		familyExp := sess.ExpiresAt.Time
 		if maxExp := now.Add(s.cfg.RefreshTokenTTL); familyExp.After(maxExp) {
 			familyExp = maxExp
 		}
-		tokens, err = s.createSession(ctx, q, user, ids.New(ids.Session), sess.FamilyID, sess.ID, sess.Device, familyExp)
+		newSessionID := ids.New(ids.Session)
+		newRefresh, newRefreshHash, err := auth.NewRefreshToken()
 		if err != nil {
 			return err
+		}
+		ci := clientinfo.From(ctx)
+		createParams := sqlc.CreateAuthSessionParams{
+			ID:               newSessionID,
+			FamilyID:         sess.FamilyID,
+			UserID:           user.ID,
+			RefreshTokenHash: newRefreshHash,
+			RotatedFrom:      pgtype.Text{String: sess.ID, Valid: sess.ID != ""},
+			Device:           sess.Device,
+			Ip:               ci.IP,
+			UserAgent:        ci.UserAgent,
+			ExpiresAt:        ts(familyExp),
+		}
+		if err := store.Batch(ctx, tx, q,
+			func(bq *sqlc.Queries) error {
+				return bq.RevokeAuthSession(ctx, sqlc.RevokeAuthSessionParams{ID: sess.ID, RevokedAt: ts(now)})
+			},
+			func(bq *sqlc.Queries) error {
+				if _, err := bq.CreateAuthSession(ctx, createParams); err != nil {
+					return fmt.Errorf("create session: %w", err)
+				}
+				return nil
+			},
+		); err != nil {
+			return err
+		}
+		access, accessExp, err := issueRefreshAccessToken(s.signer, user.ID, sess.FamilyID)
+		if err != nil {
+			return err
+		}
+		tokens = &Tokens{
+			AccessToken:        access,
+			AccessExpiresAt:    accessExp,
+			RefreshToken:       newRefresh,
+			RefreshExpiresAt:   familyExp,
+			MustChangePassword: user.MustChangePassword,
 		}
 		return s.audit.Record(ctx, q, audit.Entry{
 			ActorType: audit.ActorUser, ActorID: sess.UserID,
