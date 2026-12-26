@@ -145,7 +145,7 @@ func (d *delivery) populate(ctx context.Context, out *runtimeagent.Capabilities)
 		return err
 	}
 	out.ManagedOnly = secPol.CapabilitiesManagedOnly()
-	items, subagents, err := instanceCapabilitiesWithSubagents(ctx, q, inst)
+	items, subagents, rows, err := instanceCapabilitiesWithRows(ctx, q, inst)
 	if err != nil {
 		return err
 	}
@@ -156,28 +156,30 @@ func (d *delivery) populate(ctx context.Context, out *runtimeagent.Capabilities)
 			enabled[capKey(it.Type, it.ID)] = true
 		}
 	}
+	blockHighRiskStdio := secPol.BlocksHighRiskStdioMCP()
 	if len(enabled) > 0 {
-		d.gwSecrets, err = gatewayMcpSecretSet(ctx, q, inst.TenantID)
+		d.gwSecrets, err = gatewayMcpSecretSetFromRows(rows.mcps)
 		if err != nil {
 			return err
 		}
+		if err := d.preloadSecrets(ctx, items, rows.mcps, rows.plugins, enabled, blockHighRiskStdio); err != nil {
+			return err
+		}
 	}
-	if err := projectSelectedMCPs(ctx, q, inst, items, secPol.BlocksHighRiskStdioMCP(), d.mcpGateway, out, d); err != nil {
+	if err := projectSelectedMCPsWithRows(ctx, inst, items, rows.mcps, blockHighRiskStdio, d.mcpGateway, out, d); err != nil {
 		return err
 	}
 	if len(enabled) == 0 && len(skillWinners) == 0 {
 		return nil
 	}
 	d.blockHighRiskSkills = secPol.BlocksHighRiskSkills()
-	if err := d.skills(ctx, skillWinners, out); err != nil {
+	if err := d.skills(ctx, skillWinners, rows.skills, out); err != nil {
 		return err
 	}
-	if err := d.plugins(ctx, enabled, out); err != nil {
+	if err := d.plugins(ctx, enabled, rows.plugins, out); err != nil {
 		return err
 	}
-	if err := d.instructions(ctx, enabled, out); err != nil {
-		return err
-	}
+	d.instructions(enabled, rows.instructions, out)
 	out.Subagents = append(out.Subagents, subagents...)
 	if len(d.secretIDs) == 0 && len(d.skippedPlugins) == 0 && len(d.skippedHighRiskSkills) == 0 && len(d.skippedHighRiskMCPs) == 0 {
 		return nil
@@ -225,6 +227,8 @@ type delivery struct {
 	readiness             domain.SecretDeliveryReadiness
 	blockHighRiskSkills   bool
 	gwSecrets             map[string]bool
+	preloadedSecretIDs    map[string]struct{}
+	preloadedSecrets      map[string]sqlc.Secret
 	secretIDs             []string
 	pluginSecretRefs      map[string]map[string]string
 	skipped               []string
@@ -366,13 +370,9 @@ func deduplicatePolicyMCPs(items []domain.ManagedPolicyMCP) []domain.ManagedPoli
 	return out
 }
 
-func (d *delivery) skills(ctx context.Context, winners []InstanceCapability, out *runtimeagent.Capabilities) error {
+func (d *delivery) skills(ctx context.Context, winners []InstanceCapability, rows []sqlc.Skill, out *runtimeagent.Capabilities) error {
 	if len(winners) == 0 {
 		return nil
-	}
-	rows, err := d.q.ListSkills(ctx, d.inst.TenantID)
-	if err != nil {
-		return err
 	}
 	winnerIDs := make(map[string]bool, len(winners))
 	for _, w := range winners {
@@ -435,6 +435,107 @@ func (d *delivery) skills(ctx context.Context, winners []InstanceCapability, out
 	return nil
 }
 
+func (d *delivery) preloadSecrets(ctx context.Context, items []InstanceCapability, mcps []sqlc.McpServer, plugins []sqlc.AgentPlugin, enabled map[string]bool, blockHighRiskStdio bool) error {
+	if !d.readiness.CanDeliverDirectMCPSecrets() {
+		return nil
+	}
+	var ids []string
+	addID := func(secretID string) {
+		if secretID == "" || d.gwSecrets[secretID] {
+			return
+		}
+		ids = append(ids, secretID)
+	}
+
+	visibleMCPs := map[string]InstanceCapability{}
+	for _, it := range items {
+		if it.Type == domain.CapabilityMCP {
+			visibleMCPs[it.ID] = it
+		}
+	}
+	if len(visibleMCPs) > 0 {
+		winners := winningCapabilityIDs(items, domain.CapabilityMCP)
+		for _, r := range mcps {
+			it, ok := visibleMCPs[r.ID]
+			if !ok || !it.Enabled || winners[strings.ToLower(strings.TrimSpace(r.Name))] != r.ID {
+				continue
+			}
+			if !domain.ValidT3MCPServerName(r.Name) {
+				continue
+			}
+			var cfg domain.MCPConfig
+			if err := json.Unmarshal(r.Config, &cfg); err != nil {
+				continue
+			}
+			if d.inst.PolicyGeneration == 0 && mcpNeedsProjection(r.ApplicableAgents, cfg.DisabledTools) {
+				continue
+			}
+			if cfg.Remote.IsGatewayProxied() && !d.mcpGateway {
+				continue
+			}
+			switch {
+			case cfg.Stdio != nil:
+				var mcpSecretIDs []string
+				for _, v := range cfg.Stdio.Env {
+					if v.SecretID != "" {
+						mcpSecretIDs = append(mcpSecretIDs, v.SecretID)
+					}
+				}
+				if len(mcpSecretIDs) == 0 {
+					continue
+				}
+				if r.Kind == "stdio" && blockHighRiskStdio && mcpStdioIsHighRisk(r, cfg) {
+					continue
+				}
+				for _, sid := range mcpSecretIDs {
+					addID(sid)
+				}
+			case cfg.Remote.IsGatewayProxied():
+				continue
+			case cfg.Remote != nil:
+				for _, h := range cfg.Remote.Headers {
+					addID(h.SecretID)
+				}
+			}
+		}
+	}
+
+	for _, r := range plugins {
+		if !enabled[capKey(domain.CapabilityPlugin, r.ID)] || !r.CurrentVersionID.Valid {
+			continue
+		}
+		var refs []PluginSecretRef
+		if err := json.Unmarshal(r.SecretRefs, &refs); err != nil {
+			continue
+		}
+		for _, ref := range refs {
+			addID(ref.SecretID)
+		}
+	}
+
+	slices.Sort(ids)
+	ids = slices.Compact(ids)
+	d.preloadedSecretIDs = make(map[string]struct{}, len(ids))
+	d.preloadedSecrets = make(map[string]sqlc.Secret, len(ids))
+	if len(ids) == 0 {
+		return nil
+	}
+	rows, err := d.q.ListSecretsByIDs(ctx, sqlc.ListSecretsByIDsParams{
+		TenantID: d.inst.TenantID,
+		Ids:      ids,
+	})
+	if err != nil {
+		return fmt.Errorf("load capability secrets: %w", err)
+	}
+	for _, id := range ids {
+		d.preloadedSecretIDs[id] = struct{}{}
+	}
+	for _, row := range rows {
+		d.preloadedSecrets[row.ID] = row
+	}
+	return nil
+}
+
 func (d *delivery) secretValue(ctx context.Context, secretID string) (string, string, bool, error) {
 	if !d.readiness.CanDeliverDirectMCPSecrets() {
 		d.skipped = append(d.skipped, secretID)
@@ -444,13 +545,28 @@ func (d *delivery) secretValue(ctx context.Context, secretID string) (string, st
 		d.skipped = append(d.skipped, secretID)
 		return "", "", false, nil
 	}
-	sec, err := d.q.GetSecret(ctx, sqlc.GetSecretParams{TenantID: d.inst.TenantID, ID: secretID})
-	if errors.Is(err, pgx.ErrNoRows) {
+	var sec sqlc.Secret
+	if d.preloadedSecretIDs != nil && secretID == "" {
 		d.skipped = append(d.skipped, secretID)
 		return "", "", false, nil
 	}
-	if err != nil {
-		return "", "", false, fmt.Errorf("load capability secret %s: %w", secretID, err)
+	if _, preloaded := d.preloadedSecretIDs[secretID]; preloaded {
+		var ok bool
+		sec, ok = d.preloadedSecrets[secretID]
+		if !ok {
+			d.skipped = append(d.skipped, secretID)
+			return "", "", false, nil
+		}
+	} else {
+		var err error
+		sec, err = d.q.GetSecret(ctx, sqlc.GetSecretParams{TenantID: d.inst.TenantID, ID: secretID})
+		if errors.Is(err, pgx.ErrNoRows) {
+			d.skipped = append(d.skipped, secretID)
+			return "", "", false, nil
+		}
+		if err != nil {
+			return "", "", false, fmt.Errorf("load capability secret %s: %w", secretID, err)
+		}
 	}
 	usable := domain.SecretSelectable(sec.Purpose) && sec.Type != domain.SecretTypeAPIKey &&
 		(sec.Scope == domain.SecretScopeTenant && domain.ProjectAllowed(sec.AllowedProjectIds, d.inst.ProjectID) ||
@@ -503,19 +619,18 @@ func (d *delivery) materializeMCP(ctx context.Context, cfg domain.MCPConfig, m *
 	return err
 }
 
-func (d *delivery) plugins(ctx context.Context, enabled map[string]bool, out *runtimeagent.Capabilities) error {
-	rows, err := d.q.ListAgentPlugins(ctx, d.inst.TenantID)
-	if err != nil {
-		return err
+func (d *delivery) plugins(ctx context.Context, enabled map[string]bool, rows []sqlc.AgentPlugin, out *runtimeagent.Capabilities) error {
+	kept := make([]sqlc.AgentPlugin, 0, len(rows))
+	for _, r := range rows {
+		if enabled[capKey(domain.CapabilityPlugin, r.ID)] && r.CurrentVersionID.Valid {
+			kept = append(kept, r)
+		}
 	}
-	rows = slices.DeleteFunc(rows, func(r sqlc.AgentPlugin) bool {
-		return !enabled[capKey(domain.CapabilityPlugin, r.ID)] || !r.CurrentVersionID.Valid
-	})
-	if len(rows) == 0 {
+	if len(kept) == 0 {
 		return nil
 	}
-	ids := make([]string, len(rows))
-	for i, r := range rows {
+	ids := make([]string, len(kept))
+	for i, r := range kept {
 		ids[i] = r.CurrentVersionID.String
 	}
 	pkgRows, err := d.q.ListAgentPluginPackages(ctx, sqlc.ListAgentPluginPackagesParams{TenantID: d.inst.TenantID, Ids: ids})
@@ -526,7 +641,7 @@ func (d *delivery) plugins(ctx context.Context, enabled map[string]bool, out *ru
 	for _, p := range pkgRows {
 		pkgs[p.ID] = p
 	}
-	for _, r := range rows {
+	for _, r := range kept {
 		pkg, ok := pkgs[r.CurrentVersionID.String]
 		if !ok {
 			return fmt.Errorf("load plugin %s package: %w", r.ID, pgx.ErrNoRows)
@@ -574,11 +689,7 @@ func (d *delivery) plugins(ctx context.Context, enabled map[string]bool, out *ru
 	return nil
 }
 
-func (d *delivery) instructions(ctx context.Context, enabled map[string]bool, out *runtimeagent.Capabilities) error {
-	rows, err := d.q.ListInstructions(ctx, d.inst.TenantID)
-	if err != nil {
-		return err
-	}
+func (d *delivery) instructions(enabled map[string]bool, rows []sqlc.Instruction, out *runtimeagent.Capabilities) {
 	for _, r := range rows {
 		if !enabled[capKey(domain.CapabilityInstruction, r.ID)] {
 			continue
@@ -590,7 +701,6 @@ func (d *delivery) instructions(ctx context.Context, enabled map[string]bool, ou
 			Content: r.Content,
 		})
 	}
-	return nil
 }
 
 func selectWinningSubagents(items []InstanceCapability, rows map[string]*sqlc.Subagent) []capsync.Subagent {
