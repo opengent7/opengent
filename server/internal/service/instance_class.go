@@ -102,12 +102,12 @@ func (s *InstanceClassService) List(ctx context.Context, projectID string) ([]In
 			return nil
 		})
 	} else {
-		steps = append(steps, func(q *sqlc.Queries) error {
-			_, err := q.GetProject(ctx, sqlc.GetProjectParams{TenantID: sc.TenantID, ID: projectID})
-			return notFoundOr(err, "project")
-		})
-		if authz.CanProject(p, "", authz.ProjectRead) != nil {
-			steps = append(steps, func(q *sqlc.Queries) error {
+		steps = append(steps,
+			func(q *sqlc.Queries) error {
+				_, err := q.GetProject(ctx, sqlc.GetProjectParams{TenantID: sc.TenantID, ID: projectID})
+				return notFoundOr(err, "project")
+			},
+			func(q *sqlc.Queries) error {
 				role, err := q.GetProjectMemberRole(ctx, sqlc.GetProjectMemberRoleParams{
 					TenantID: sc.TenantID, ProjectID: projectID, UserID: p.UserID,
 				})
@@ -118,18 +118,18 @@ func (s *InstanceClassService) List(ctx context.Context, projectID string) ([]In
 					return err
 				}
 				return authz.CanProject(p, role, authz.ProjectRead)
-			})
-		}
-		steps = append(steps, func(q *sqlc.Queries) error {
-			r, err := q.ListInstanceClassesForProject(ctx, sqlc.ListInstanceClassesForProjectParams{
-				TenantID: sc.TenantID, ProjectID: projectID,
-			})
-			if err != nil {
-				return err
-			}
-			rows = r
-			return nil
-		})
+			},
+			func(q *sqlc.Queries) error {
+				r, err := q.ListInstanceClassesForProject(ctx, sqlc.ListInstanceClassesForProjectParams{
+					TenantID: sc.TenantID, ProjectID: projectID,
+				})
+				if err != nil {
+					return err
+				}
+				rows = r
+				return nil
+			},
+		)
 	}
 
 	err = withScopeReadBatch(ctx, s.store, readScope, steps...)

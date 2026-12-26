@@ -734,7 +734,7 @@ func TestCreateInstanceReadsBatch_ListProjectImages(t *testing.T) {
 			}
 		})
 
-		t.Run(mode.name+"/AdminSkipsMemberRoleAndHandlesMissingAndEmptyDefaults", func(t *testing.T) {
+		t.Run(mode.name+"/AdminHandlesMissingAndEmptyDefaultsIn1RTT", func(t *testing.T) {
 			db := newCreateInstanceFixtureDB()
 			st, base := mode.make(db)
 			svc := NewCustomImageService(st, nil, true)
@@ -753,12 +753,28 @@ func TestCreateInstanceReadsBatch_ListProjectImages(t *testing.T) {
 			if !got.CanChoose || !got.CanChooseStandard {
 				t.Fatalf("tenant_admin must have CanChoose=true CanChooseStandard=true, got %+v", got)
 			}
-			wantOps := []string{"GetProject", "ListCustomImages", "ListTenantImageDefaults"}
+			wantOps := []string{"GetProject", "GetProjectMemberRole", "ListCustomImages", "ListTenantImageDefaults"}
 			if !reflect.DeepEqual(db.ops, wantOps) {
-				t.Fatalf("admin ops = %v, want %v (must skip GetProjectMemberRole)", db.ops, wantOps)
+				t.Fatalf("admin ops = %v, want %v", db.ops, wantOps)
 			}
 			if mode.batch && base.rtts.Load() != 1 {
 				t.Fatalf("rtts = %d, want 1", base.rtts.Load())
+			}
+		})
+
+		t.Run(mode.name+"/AdminRoleDBErrorTakesPrecedenceOverDownstreamErrors", func(t *testing.T) {
+			db := newCreateInstanceFixtureDB()
+			roleBoom := errors.New("admin role db boom")
+			db.getMemberRoleErr = roleBoom
+			db.listImagesErr = errors.New("images db boom")
+			db.listDefaultsErr = errors.New("defaults db boom")
+			st, _ := mode.make(db)
+			svc := NewCustomImageService(st, nil, true)
+
+			ctx := createInstanceCtx("tnt_1", "usr_admin", authz.TenantAdmin, false)
+			_, err := svc.ListProjectImages(ctx, "prj_a")
+			if !errors.Is(err, roleBoom) {
+				t.Fatalf("admin ListProjectImages err = %v, want %v", err, roleBoom)
 			}
 		})
 
@@ -922,6 +938,21 @@ func TestCreateInstanceReadsBatch_CustomImageListAndGet(t *testing.T) {
 			}
 		})
 
+		t.Run(mode.name+"/List_AdminProjectRoleDBErrorTakesPrecedenceOverDownstreamErrors", func(t *testing.T) {
+			db := newCreateInstanceFixtureDB()
+			roleBoom := errors.New("admin project role db boom")
+			db.getMemberRoleErr = roleBoom
+			db.listImagesErr = errors.New("images db boom")
+			db.revisionSummariesErr = errors.New("summaries db boom")
+			st, _ := mode.make(db)
+			svc := NewCustomImageService(st, nil, true)
+
+			ctx := createInstanceCtx("tnt_1", "usr_admin", authz.TenantAdmin, false)
+			if _, err := svc.List(ctx, "prj_a"); !errors.Is(err, roleBoom) {
+				t.Fatalf("admin List(prj_a) err = %v, want %v", err, roleBoom)
+			}
+		})
+
 		t.Run(mode.name+"/List_AdminSkipsRoleQueries", func(t *testing.T) {
 			db := newCreateInstanceFixtureDB()
 			db.images[4].Verification = nil
@@ -1034,7 +1065,7 @@ func TestCreateInstanceReadsBatch_InstanceClassList(t *testing.T) {
 			}
 		})
 
-		t.Run(mode.name+"/SeededTenant_AdminAllAndProjectSkipsRole", func(t *testing.T) {
+		t.Run(mode.name+"/SeededTenant_AdminAllAndProjectIn1RTT", func(t *testing.T) {
 			db := newCreateInstanceFixtureDB()
 			st, base := mode.make(db)
 			svc := NewInstanceClassService(st, nil)
@@ -1060,9 +1091,26 @@ func TestCreateInstanceReadsBatch_InstanceClassList(t *testing.T) {
 			if len(projA) != 2 {
 				t.Fatalf("admin List(prj_a) len = %d, want 2", len(projA))
 			}
-			wantProjOps := []string{"CountInstanceClasses", "GetProject", "ListInstanceClassesForProject"}
+			wantProjOps := []string{"CountInstanceClasses", "GetProject", "GetProjectMemberRole", "ListInstanceClassesForProject"}
 			if !reflect.DeepEqual(db.ops, wantProjOps) {
 				t.Fatalf("admin project ops = %v, want %v", db.ops, wantProjOps)
+			}
+			if base.writeTxCalls.Load() != 0 {
+				t.Fatalf("writeTxCalls = %d, want 0", base.writeTxCalls.Load())
+			}
+		})
+
+		t.Run(mode.name+"/SeededTenant_AdminRoleDBErrorTakesPrecedenceOverDownstreamErrors", func(t *testing.T) {
+			db := newCreateInstanceFixtureDB()
+			roleBoom := errors.New("admin class role db boom")
+			db.getMemberRoleErr = roleBoom
+			db.listProjClassesErr = errors.New("list project classes db boom")
+			st, base := mode.make(db)
+			svc := NewInstanceClassService(st, nil)
+
+			ctx := createInstanceCtx("tnt_1", "usr_admin", authz.TenantAdmin, false)
+			if _, err := svc.List(ctx, "prj_a"); !errors.Is(err, roleBoom) {
+				t.Fatalf("admin List(prj_a) err = %v, want %v", err, roleBoom)
 			}
 			if base.writeTxCalls.Load() != 0 {
 				t.Fatalf("writeTxCalls = %d, want 0", base.writeTxCalls.Load())
@@ -1202,6 +1250,7 @@ func legacyListProjectImages(ctx context.Context, st Store, projectID string) (P
 		if err != nil {
 			return err
 		}
+		out.ProjectDefault, out.TenantDefault, out.MemberImageChoice = defaults.ProjectDefault.String, defaults.TenantDefault.String, defaults.MemberImageChoice
 		req := domain.ImageRequest{}
 		if req.ProjectDefault, err = optionalImage(ctx, q, a.tenantID, defaults.ProjectDefault, project.ID); err != nil {
 			return err
@@ -1214,6 +1263,9 @@ func legacyListProjectImages(ctx context.Context, st Store, projectID string) (P
 			return err
 		}
 		out.EffectiveDefault, out.EffectiveSource = sel.ImageID, sel.Source
+		out.CanChoose = authz.CanChooseCustomImage(a.p, a.roles[project.ID], defaults.MemberImageChoice) == nil
+		out.StandardImageChoice = defaults.StandardImageChoice
+		out.CanChooseStandard = authz.CanChooseStandardImage(a.p, a.roles[project.ID], defaults.MemberImageChoice, defaults.StandardImageChoice) == nil
 		return nil
 	})
 	return out, err

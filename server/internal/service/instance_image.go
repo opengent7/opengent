@@ -402,7 +402,6 @@ func (s *CustomImageService) ListProjectImages(ctx context.Context, projectID st
 		return ProjectImages{}, fmt.Errorf("list images of project %s: %w", projectID, err)
 	}
 	readScope := store.Scope{TenantID: sc.TenantID, UserID: p.UserID, ReadOnly: true, RepeatableRead: true}
-	needRole := authz.CanProject(p, "", authz.ProjectRead) != nil
 
 	var (
 		project  sqlc.Project
@@ -410,17 +409,16 @@ func (s *CustomImageService) ListProjectImages(ctx context.Context, projectID st
 		rows     []sqlc.CustomImage
 		defaults sqlc.ListTenantImageDefaultsRow
 	)
-	steps := make([]func(q *sqlc.Queries) error, 0, 4)
-	steps = append(steps, func(q *sqlc.Queries) error {
-		proj, err := q.GetProject(ctx, sqlc.GetProjectParams{TenantID: sc.TenantID, ID: projectID})
-		if err != nil {
-			return notFoundOr(err, "project")
-		}
-		project = proj
-		return nil
-	})
-	if needRole {
-		steps = append(steps, func(q *sqlc.Queries) error {
+	steps := []func(q *sqlc.Queries) error{
+		func(q *sqlc.Queries) error {
+			proj, err := q.GetProject(ctx, sqlc.GetProjectParams{TenantID: sc.TenantID, ID: projectID})
+			if err != nil {
+				return notFoundOr(err, "project")
+			}
+			project = proj
+			return nil
+		},
+		func(q *sqlc.Queries) error {
 			r, err := q.GetProjectMemberRole(ctx, sqlc.GetProjectMemberRoleParams{
 				TenantID: sc.TenantID, ProjectID: projectID, UserID: p.UserID,
 			})
@@ -435,9 +433,7 @@ func (s *CustomImageService) ListProjectImages(ctx context.Context, projectID st
 			}
 			role = r
 			return nil
-		})
-	}
-	steps = append(steps,
+		},
 		func(q *sqlc.Queries) error {
 			r, err := q.ListCustomImages(ctx, sc.TenantID)
 			if err != nil {
@@ -456,7 +452,7 @@ func (s *CustomImageService) ListProjectImages(ctx context.Context, projectID st
 			defaults = d
 			return nil
 		},
-	)
+	}
 	if err := withScopeReadBatch(ctx, s.store, readScope, steps...); err != nil {
 		return ProjectImages{}, fmt.Errorf("list images of project %s: %w", projectID, err)
 	}

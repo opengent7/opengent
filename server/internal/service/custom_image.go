@@ -274,12 +274,12 @@ func (s *CustomImageService) List(ctx context.Context, projectID string) ([]Cust
 		})
 	}
 	if projectID != "" {
-		steps = append(steps, func(q *sqlc.Queries) error {
-			_, err := q.GetProject(ctx, sqlc.GetProjectParams{TenantID: sc.TenantID, ID: projectID})
-			return notFoundOr(err, "project")
-		})
-		if !tenantAdmin {
-			steps = append(steps, func(q *sqlc.Queries) error {
+		steps = append(steps,
+			func(q *sqlc.Queries) error {
+				_, err := q.GetProject(ctx, sqlc.GetProjectParams{TenantID: sc.TenantID, ID: projectID})
+				return notFoundOr(err, "project")
+			},
+			func(q *sqlc.Queries) error {
 				role, err := q.GetProjectMemberRole(ctx, sqlc.GetProjectMemberRoleParams{
 					TenantID: sc.TenantID, ProjectID: projectID, UserID: p.UserID,
 				})
@@ -290,8 +290,8 @@ func (s *CustomImageService) List(ctx context.Context, projectID string) ([]Cust
 					return err
 				}
 				return authz.CanProject(p, role, authz.ProjectRead)
-			})
-		}
+			},
+		)
 	}
 	steps = append(steps,
 		func(q *sqlc.Queries) error {
