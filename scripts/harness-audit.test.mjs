@@ -4069,12 +4069,16 @@ test("createConcurrencyLimiter enforces atomic FIFO permit handoff under microta
     active -= 1;
     throw new Error("boom-B");
   });
-  // Release A and immediately schedule C in the same tick to test queue-jumping.
+  // Release A and yield two microtasks so A's finally hands off the permit to queued B
+  // before C arrives; an implementation that decrements active before resuming B allows C to jump the queue.
   releaseA();
+  await Promise.resolve();
+  await Promise.resolve();
   const pC = limit1(async () => {
     active += 1;
     peak = Math.max(peak, active);
     order.push("C-start");
+    await Promise.resolve();
     active -= 1;
     return "C";
   });
