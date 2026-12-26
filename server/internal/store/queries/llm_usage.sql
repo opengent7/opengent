@@ -90,6 +90,45 @@ SELECT period_start FROM llm_usage_rollup_marks
 WHERE tenant_id = sqlc.arg('tenant_id') AND period_start < sqlc.arg('until')
 ORDER BY period_start;
 
+-- name: ListModelUsageRollupWorkPlatform :many
+-- scope: platform 跨租户发现需要小时汇总或清理窗口外标记的 (tenant_id, period_start) 工作项，避免对空闲租户逐个开事务。
+WITH tenant_since AS (
+    SELECT t.id AS tenant_id,
+           GREATEST(
+               sqlc.arg('floor')::timestamptz,
+               COALESCE(lh.period_start - interval '1 hour', sqlc.arg('floor')::timestamptz)
+           ) AS since
+    FROM tenants t
+    LEFT JOIN LATERAL (
+        SELECT h.period_start
+        FROM llm_usage_hourly h
+        WHERE h.tenant_id = t.id
+        ORDER BY h.period_start DESC
+        LIMIT 1
+    ) lh ON true
+)
+SELECT ts.tenant_id, w.period_start
+FROM tenant_since ts
+CROSS JOIN LATERAL (
+    SELECT date_trunc('hour', e.occurred_at)::timestamptz AS period_start
+    FROM llm_usage_events e
+    WHERE e.tenant_id = ts.tenant_id
+      AND e.occurred_at >= ts.since
+      AND e.occurred_at < sqlc.arg('until')::timestamptz
+    UNION
+    SELECT date_trunc('hour', a.occurred_at)::timestamptz AS period_start
+    FROM llm_attempt_usage_events a
+    WHERE a.tenant_id = ts.tenant_id
+      AND a.occurred_at >= ts.since
+      AND a.occurred_at < sqlc.arg('until')::timestamptz
+    UNION
+    SELECT m.period_start::timestamptz AS period_start
+    FROM llm_usage_rollup_marks m
+    WHERE m.tenant_id = ts.tenant_id
+      AND m.period_start < sqlc.arg('until')::timestamptz
+) w
+ORDER BY ts.tenant_id ASC, w.period_start ASC;
+
 -- name: DeleteModelUsageRollupMark :execrows
 -- 重算一个小时之前先删除它的标记（同一事务，在读取事件之前）。
 DELETE FROM llm_usage_rollup_marks WHERE tenant_id = sqlc.arg('tenant_id') AND period_start = sqlc.arg('period_start');
@@ -399,6 +438,13 @@ UPDATE llm_attempts SET status = sqlc.arg('status'), error_class = sqlc.arg('err
     updated_at = now()
 WHERE tenant_id = $1 AND request_id = sqlc.arg('request_id') AND attempt_id = sqlc.arg('attempt_id')
     AND status IN ('dispatching', 'unknown');
+
+-- name: ListDispatchingLLMAttemptTenantsBefore :many
+-- scope: platform 跨租户发现超时未结束的 dispatching 尝试所属租户，避免对空闲租户逐个开事务。
+SELECT DISTINCT tenant_id
+FROM llm_attempts
+WHERE status = 'dispatching' AND started_at < sqlc.arg('before')
+ORDER BY tenant_id;
 
 -- name: MarkLLMAttemptsUnknown :execrows
 UPDATE llm_attempts SET status = 'unknown', updated_at = now()

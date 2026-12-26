@@ -804,6 +804,8 @@ type Querier interface {
 	ListDesktopChannelPolicies(ctx context.Context) ([]DesktopChannelPolicy, error)
 	ListDesktopReleases(ctx context.Context, arg ListDesktopReleasesParams) ([]DesktopRelease, error)
 	ListDirectModelProviderIDs(ctx context.Context, tenantID string) ([]string, error)
+	// scope: platform 跨租户发现超时未结束的 dispatching 尝试所属租户，避免对空闲租户逐个开事务。
+	ListDispatchingLLMAttemptTenantsBefore(ctx context.Context, before pgtype.Timestamptz) ([]string, error)
 	// scope: platform 跨租户只读预筛不再满足授权条件的活跃授权（严格保守：任何缺失/空值均返回，写入前仍在租户作用域锁行复核）。
 	ListDisqualifiedActiveBreakGlassGrants(ctx context.Context, arg ListDisqualifiedActiveBreakGlassGrantsParams) ([]ListDisqualifiedActiveBreakGlassGrantsRow, error)
 	// scope: platform 周期任务扫描到期的外部模型后端成本同步连接。
@@ -940,6 +942,8 @@ type Querier interface {
 	ListModelRouteRevisionsByIDs(ctx context.Context, arg ListModelRouteRevisionsByIDsParams) ([]ModelRouteRevision, error)
 	ListModelUsagePeriods(ctx context.Context, arg ListModelUsagePeriodsParams) ([]pgtype.Timestamptz, error)
 	ListModelUsageRollupMarks(ctx context.Context, arg ListModelUsageRollupMarksParams) ([]pgtype.Timestamptz, error)
+	// scope: platform 跨租户发现需要小时汇总或清理窗口外标记的 (tenant_id, period_start) 工作项，避免对空闲租户逐个开事务。
+	ListModelUsageRollupWorkPlatform(ctx context.Context, arg ListModelUsageRollupWorkPlatformParams) ([]ListModelUsageRollupWorkPlatformRow, error)
 	ListModelUsageTenants(ctx context.Context) ([]string, error)
 	ListModelVirtualKeys(ctx context.Context, arg ListModelVirtualKeysParams) ([]ListModelVirtualKeysRow, error)
 	ListMyProjectRoles(ctx context.Context, arg ListMyProjectRolesParams) ([]ListMyProjectRolesRow, error)
