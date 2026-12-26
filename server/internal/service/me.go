@@ -40,33 +40,40 @@ type Me struct {
 }
 
 func (s *MeService) Get(ctx context.Context, id auth.Identity) (*Me, error) {
-	me := Me{PortPreviewsEnabled: s.portPreviewsEnabled}
-	err := s.store.WithScope(ctx, store.Scope{UserID: id.UserID, ReadOnly: true}, func(q *sqlc.Queries) error {
-		u, err := q.GetUser(ctx, id.UserID)
-		if err != nil {
+	var (
+		u    sqlc.User
+		rows []sqlc.ListMembershipsForUserRow
+	)
+	err := withScopeReadBatch(ctx, s.store, store.Scope{UserID: id.UserID, ReadOnly: true},
+		func(q *sqlc.Queries) error {
+			var err error
+			u, err = q.GetUser(ctx, id.UserID)
 			return err
-		}
-		me.User = newMeUser(u)
-		rows, err := q.ListMembershipsForUser(ctx, id.UserID)
-		if err != nil {
+		},
+		func(q *sqlc.Queries) error {
+			var err error
+			rows, err = q.ListMembershipsForUser(ctx, id.UserID)
 			return err
-		}
-		me.Tenants = make([]TenantMembership, 0, len(rows))
-		for _, r := range rows {
-			if r.Status != "active" {
-				continue
-			}
-			me.Tenants = append(me.Tenants, TenantMembership{
-				TenantID: r.TenantID, TenantSlug: r.TenantSlug, TenantName: r.TenantName,
-				TenantStatus: r.TenantStatus, Role: r.Role, ManagesProjects: r.ManagesProjects,
-			})
-		}
-		return nil
-	})
+		},
+	)
 	if err != nil {
 		return nil, fmt.Errorf("load me %s: %w", id.UserID, err)
 	}
-	return &me, nil
+	tenants := make([]TenantMembership, 0, len(rows))
+	for _, r := range rows {
+		if r.Status != "active" {
+			continue
+		}
+		tenants = append(tenants, TenantMembership{
+			TenantID: r.TenantID, TenantSlug: r.TenantSlug, TenantName: r.TenantName,
+			TenantStatus: r.TenantStatus, Role: r.Role, ManagesProjects: r.ManagesProjects,
+		})
+	}
+	return &Me{
+		User:                newMeUser(u),
+		Tenants:             tenants,
+		PortPreviewsEnabled: s.portPreviewsEnabled,
+	}, nil
 }
 
 type MeUpdate struct {

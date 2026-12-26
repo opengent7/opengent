@@ -21,12 +21,19 @@ import (
 
 type countingMeStore struct {
 	*store.Store
-	txCount atomic.Int64
+	txCount    atomic.Int64
+	batchCount atomic.Int64
 }
 
 func (c *countingMeStore) WithScope(ctx context.Context, scope store.Scope, fn func(q *sqlc.Queries) error) error {
 	c.txCount.Add(1)
 	return c.Store.WithScope(ctx, scope, fn)
+}
+
+func (c *countingMeStore) WithScopeReadBatch(ctx context.Context, scope store.Scope, steps ...func(q *sqlc.Queries) error) error {
+	c.txCount.Add(1)
+	c.batchCount.Add(1)
+	return c.Store.WithScopeReadBatch(ctx, scope, steps...)
 }
 
 func sleepCtx(ctx context.Context, d time.Duration) error {
@@ -141,6 +148,9 @@ func TestMeServiceGetSingleTxIntegration(t *testing.T) {
 	}
 	if got := cs.txCount.Load(); got != 1 {
 		t.Fatalf("MeService.Get opened %d transactions for 20 tenants, want 1", got)
+	}
+	if got := cs.batchCount.Load(); got != 1 {
+		t.Fatalf("MeService.Get executed %d read batches for 20 tenants, want 1", got)
 	}
 	if len(me.Tenants) != 20 {
 		t.Fatalf("expected 20 active tenants, got %d", len(me.Tenants))
@@ -259,8 +269,8 @@ func TestMeServiceGetPerfComparison(t *testing.T) {
 			if err != nil {
 				t.Fatalf("after N=%d: %v", n, err)
 			}
-			if cs.txCount.Load() != 1 || len(aMe.Tenants) != len(bMe.Tenants) {
-				t.Fatalf("parity mismatch N=%d: tx=%d len=%d vs %d", n, cs.txCount.Load(), len(aMe.Tenants), len(bMe.Tenants))
+			if cs.txCount.Load() != 1 || cs.batchCount.Load() != 1 || len(aMe.Tenants) != len(bMe.Tenants) {
+				t.Fatalf("parity mismatch N=%d: tx=%d batch=%d len=%d vs %d", n, cs.txCount.Load(), cs.batchCount.Load(), len(aMe.Tenants), len(bMe.Tenants))
 			}
 			for i := range aMe.Tenants {
 				if aMe.Tenants[i] != bMe.Tenants[i] {
@@ -270,8 +280,8 @@ func TestMeServiceGetPerfComparison(t *testing.T) {
 		}
 		bAvg := beforeTotal / iters
 		aAvg := afterTotal / iters
-		t.Logf("N=%3d local (0ms RTT): BEFORE=%v (%d txs, %d RTTs) | AFTER=%v (1 tx, 5 RTTs) | speedup=%.1fx local, %.1fx RTTs",
-			n, bAvg, beforeTxs, beforeRTTs, aAvg, float64(bAvg)/float64(aAvg), float64(beforeRTTs)/5.0)
+		t.Logf("N=%3d local (0ms RTT): BEFORE=%v (%d txs, %d RTTs) | AFTER=%v (1 tx, 1 RTT) | speedup=%.1fx local, %.1fx RTTs",
+			n, bAvg, beforeTxs, beforeRTTs, aAvg, float64(bAvg)/float64(aAvg), float64(beforeRTTs)/1.0)
 
 		for _, rtt := range []time.Duration{1 * time.Millisecond, 5 * time.Millisecond} {
 			t0 := time.Now()
@@ -281,7 +291,7 @@ func TestMeServiceGetPerfComparison(t *testing.T) {
 				t.Fatalf("before N=%d rtt=%v: %v", n, rtt, err)
 			}
 			t1 := time.Now()
-			if err := sleepCtx(ctx, rtt*5); err != nil {
+			if err := sleepCtx(ctx, rtt); err != nil {
 				t.Fatal(err)
 			}
 			if _, err := svc.Get(ctx, auth.Identity{UserID: userID}); err != nil {
