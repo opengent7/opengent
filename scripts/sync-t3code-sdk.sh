@@ -3,12 +3,20 @@
 # 复制构建产物而非源码：T3 的 TS/Effect 规则更严格，消费方只需经 skipLibCheck 读取类型声明。
 set -euo pipefail
 cd "$(dirname "$0")/.."
-pnpm -C sdk/typescript build >/dev/null
+if [ -x sdk/typescript/node_modules/.bin/vp ]; then
+  (cd sdk/typescript && ./node_modules/.bin/vp pack >/dev/null)
+else
+  pnpm -C sdk/typescript build >/dev/null
+fi
 pkg=t3code/packages/opengent-sdk
 place() {
   rm -rf "$pkg/$1" && mkdir -p "$pkg/$1"
   cp sdk/typescript/dist/index.js sdk/typescript/dist/index.d.ts "$pkg/$1/"
-  (cd t3code && pnpm exec vp fmt "packages/opengent-sdk/$1" >/dev/null)
+  if [ -x t3code/node_modules/.bin/vp ]; then
+    (cd t3code && ./node_modules/.bin/vp fmt "packages/opengent-sdk/$1" >/dev/null)
+  else
+    (cd t3code && pnpm exec vp fmt "packages/opengent-sdk/$1" >/dev/null)
+  fi
 }
 if [ "${1:-}" = --check ]; then
   trap 'rm -rf "$pkg/.sync-check"' EXIT

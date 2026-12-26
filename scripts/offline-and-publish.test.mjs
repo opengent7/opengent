@@ -977,6 +977,28 @@ test("t3code-preflight --require-sync-ledger validates D-140 ledger alignment ac
     res = runPreflight(mainRepo);
     assert.equal(res.status, 0, `expected PASS when table and summary match sync2Merge, got: ${res.output}`);
 
+    // Case F2: Deep follow-up chain (>10 commits after sync2Merge) validates both O(1) exact match and
+    // exponential/binary-search error reporting when ledger erroneously records a follow-up commit.
+    git(seed, "checkout", "main");
+    let deepFollowup = sync2Merge;
+    for (let i = 1; i <= 12; i++) {
+      writeFileSync(join(seed, "opengent.txt"), `og-deep-${i}\n`);
+      git(seed, "add", ".");
+      git(seed, "commit", "-m", `fix(opengent): follow-up ${i}`);
+      deepFollowup = git(seed, "rev-parse", "HEAD");
+    }
+    git(seed, "push", "origin", "main");
+    git(join(mainRepo, "t3code"), "fetch", "origin", "main");
+    git(join(mainRepo, "t3code"), "checkout", "--detach", deepFollowup);
+    res = runPreflight(mainRepo);
+    assert.equal(res.status, 0, `expected PASS across 12 follow-up commits after sync2Merge, got: ${res.output}`);
+    writeLedger(mainRepo, { summaryUp: up3.slice(0, 10), rowUp: up3.slice(0, 10), rowGl: deepFollowup.slice(0, 10) });
+    res = runPreflight(mainRepo);
+    assert.notEqual(res.status, 0, "expected FAIL when ledger records a follow-up commit instead of sync2Merge");
+    assert.match(res.output, new RegExp(`merge commit \\(${sync2Merge.slice(0, 10)}\\)`));
+    git(join(mainRepo, "t3code"), "checkout", "--detach", sync2Merge);
+    writeLedger(mainRepo, { summaryUp: up3.slice(0, 10), rowUp: up3.slice(0, 10), rowGl: sync2Merge.slice(0, 10) });
+
     // Case G: Offline fallback (no origin/upstream/main ref):
     //   G1: matching ledger on sync2Merge -> PASS
     //   G2: unrecorded merge-upstream commit after ledger gitlink -> FAIL

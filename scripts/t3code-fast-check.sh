@@ -153,7 +153,13 @@ fi
 T3_DIR="$PWD_PHYS_VAL"
 
 RUN_TMPDIR=""
+STEP_PIDS=()
 cleanup_run_tmpdir() {
+  local pid
+  for pid in "${STEP_PIDS[@]+"${STEP_PIDS[@]}"}"; do
+    kill "$pid" 2>/dev/null || true
+  done
+  STEP_PIDS=()
   if [ -n "${RUN_TMPDIR:-}" ] && [ -d "$RUN_TMPDIR" ]; then
     rm -rf "$RUN_TMPDIR"
   fi
@@ -1016,29 +1022,79 @@ if [ "$DRY_RUN" -eq 1 ]; then
 fi
 
 cd "$T3_DIR"
-if [ "${#FMT_FILES[@]}" -gt 0 ]; then
-  if [ "$FIX_MODE" -eq 1 ]; then
-    "$VP_BIN" fmt --write "${FMT_FILES[@]}" || exit "$EXIT_FAIL"
-  else
-    if ! "$VP_BIN" fmt --check "${FMT_FILES[@]}"; then
-      echo "t3code-fast-check: formatting drift detected; run './scripts/t3code-fast-check.sh --fix' (or 'make t3-fast-fix') to format with calibrated Node/vp" >&2
-      exit "$EXIT_FAIL"
-    fi
-  fi
+if [ "$FIX_MODE" -eq 1 ] && [ "${#FMT_FILES[@]}" -gt 0 ]; then
+  "$VP_BIN" fmt --write "${FMT_FILES[@]}" || exit "$EXIT_FAIL"
+fi
+
+run_fast_step() {
+  local step=$1
+  case "$step" in
+    fmt_check)
+      if ! "$VP_BIN" fmt --check "${FMT_FILES[@]}"; then
+        echo "t3code-fast-check: formatting drift detected; run './scripts/t3code-fast-check.sh --fix' (or 'make t3-fast-fix') to format with calibrated Node/vp" >&2
+        return "$EXIT_FAIL"
+      fi
+      ;;
+    lint)
+      if [ -f "$EFFECT_TSGO_CLI" ]; then
+        env -u NODE_PATH node "$EFFECT_TSGO_CLI" vp lint --no-error-on-unmatched-pattern "${LINT_FILES[@]}" || return "$EXIT_FAIL"
+      else
+        "$VP_BIN" lint "${LINT_FILES[@]}" || return "$EXIT_FAIL"
+      fi
+      ;;
+    i18n)
+      env -u NODE_PATH -u OPENGENT_REMOTE node ./scripts/i18n-check.ts || return "$EXIT_FAIL"
+      ;;
+    tests)
+      env -u OPENGENT_REMOTE "$VP_BIN" test run "${TEST_FILES[@]}" || return "$EXIT_FAIL"
+      ;;
+    compiler)
+      env -u OPENGENT_REMOTE "$VP_BIN" test run "${COMPILER_SUITES[@]}" -t "$COMPILER_REGEX" || return "$EXIT_FAIL"
+      ;;
+  esac
+}
+
+READ_ONLY_STEPS=()
+if [ "$FIX_MODE" -eq 0 ] && [ "${#FMT_FILES[@]}" -gt 0 ]; then
+  READ_ONLY_STEPS+=("fmt_check")
 fi
 if [ "${#LINT_FILES[@]}" -gt 0 ]; then
-  if [ -f "$EFFECT_TSGO_CLI" ]; then
-    env -u NODE_PATH node "$EFFECT_TSGO_CLI" vp lint --no-error-on-unmatched-pattern "${LINT_FILES[@]}" || exit "$EXIT_FAIL"
-  else
-    "$VP_BIN" lint "${LINT_FILES[@]}" || exit "$EXIT_FAIL"
-  fi
+  READ_ONLY_STEPS+=("lint")
 fi
 if [ "$I18N_CHECK_ACTIVE" -eq 1 ]; then
-  env -u NODE_PATH -u OPENGENT_REMOTE node ./scripts/i18n-check.ts || exit "$EXIT_FAIL"
+  READ_ONLY_STEPS+=("i18n")
 fi
 if [ "${#TEST_FILES[@]}" -gt 0 ]; then
-  env -u OPENGENT_REMOTE "$VP_BIN" test run "${TEST_FILES[@]}" || exit "$EXIT_FAIL"
+  READ_ONLY_STEPS+=("tests")
 fi
 if [ "${#COMPILER_SUITES[@]}" -gt 0 ]; then
-  env -u OPENGENT_REMOTE "$VP_BIN" test run "${COMPILER_SUITES[@]}" -t "$COMPILER_REGEX" || exit "$EXIT_FAIL"
+  READ_ONLY_STEPS+=("compiler")
+fi
+
+if [ "${#READ_ONLY_STEPS[@]}" -le 1 ] || [ "${T3_FAST_CHECK_SERIAL:-0}" = "1" ]; then
+  for step in "${READ_ONLY_STEPS[@]+"${READ_ONLY_STEPS[@]}"}"; do
+    run_fast_step "$step" || exit "$EXIT_FAIL"
+  done
+else
+  STEP_PIDS=()
+  for step in "${READ_ONLY_STEPS[@]}"; do
+    (run_fast_step "$step") >"$RUN_TMPDIR/step-${step}.out" 2>"$RUN_TMPDIR/step-${step}.err" &
+    STEP_PIDS+=("$!")
+  done
+  ANY_FAILED=0
+  for idx in "${!READ_ONLY_STEPS[@]}"; do
+    step="${READ_ONLY_STEPS[$idx]}"
+    pid="${STEP_PIDS[$idx]}"
+    rc=0
+    wait "$pid" || rc=$?
+    cat "$RUN_TMPDIR/step-${step}.out"
+    cat "$RUN_TMPDIR/step-${step}.err" >&2
+    if [ "$rc" -ne 0 ]; then
+      ANY_FAILED=1
+    fi
+  done
+  STEP_PIDS=()
+  if [ "$ANY_FAILED" -ne 0 ]; then
+    exit "$EXIT_FAIL"
+  fi
 fi

@@ -681,11 +681,11 @@ exec "${process.execPath}" "$@"
     writeFileSync(
       join(t3Dir, "node_modules/.bin/vp"),
       `#!/usr/bin/env bash
-printf 'vp' >> "${vpLog}"
+line="vp"
 for a in "$@"; do
-  printf ' [%s]' "$a" >> "${vpLog}"
+  line="$line [$a]"
 done
-printf '\\n' >> "${vpLog}"
+printf '%s\\n' "$line" >> "${vpLog}"
 if [ "\${1:-}" = "test" ]; then
   if [ "\${OPENGENT_REMOTE+set}" = "set" ]; then
     printf 'set:%s\\n' "$OPENGENT_REMOTE" >> "${vpTestEnvLog}"
@@ -808,7 +808,11 @@ exec ${JSON.stringify(process.execPath)} "$@"
     writeFileSync(tsgoExitFile, "2\n");
     const tsgoExit2Res = explicitDashCheck.runner(outerRepo, { env: tsgoEnv });
     assert.equal(tsgoExit2Res.status, "FAIL", "effect-tsgo lint exiting 2 must map to FAIL, not BLOCKED");
-    assert.equal(readFileSyncSafe(vpLog).includes("vp [test]"), false, "test step must not run after effect-tsgo lint fails");
+    // In serial fail-fast opt-out mode, test step must still short-circuit after effect-tsgo lint fails.
+    writeFileSync(vpLog, "");
+    const tsgoSerialRes = explicitDashCheck.runner(outerRepo, { env: { ...tsgoEnv, T3_FAST_CHECK_SERIAL: "1" } });
+    assert.equal(tsgoSerialRes.status, "FAIL", "effect-tsgo lint exiting 2 in serial mode must map to FAIL, not BLOCKED");
+    assert.equal(readFileSyncSafe(vpLog).includes("vp [test]"), false, "test step must not run after effect-tsgo lint fails in serial mode");
     rmSync(join(t3Dir, "node_modules/@effect"), { recursive: true, force: true });
 
     // > 50 changed files must return exit 3 -> NOT RUN, never false PASS.
@@ -1051,9 +1055,9 @@ exit 0
     writeFileSync(
       join(t3Diverged, "node_modules/.bin/vp"),
       `#!/usr/bin/env bash
-printf 'vp' >> "${divergedVpLog}"
-for a in "$@"; do printf ' [%s]' "$a" >> "${divergedVpLog}"; done
-printf '\\n' >> "${divergedVpLog}"
+line="vp"
+for a in "$@"; do line="$line [$a]"; done
+printf '%s\\n' "$line" >> "${divergedVpLog}"
 exit 0
 `,
       { mode: 0o755 },
@@ -1611,11 +1615,11 @@ exec ${JSON.stringify(process.execPath)} "$@"
     writeFileSync(
       join(t3Dir, "node_modules/.bin/vp"),
       `#!/usr/bin/env bash
-printf 'vp' >> "${vpLog}"
+line="vp"
 for a in "$@"; do
-  printf ' [%s]' "$a" >> "${vpLog}"
+  line="$line [$a]"
 done
-printf '\\n' >> "${vpLog}"
+printf '%s\\n' "$line" >> "${vpLog}"
 if [ "\${1:-}" = "test" ]; then
   if [ "\${OPENGENT_REMOTE+set}" = "set" ]; then
     printf 'set:%s\\n' "$OPENGENT_REMOTE" >> "${vpEnvLog}"
@@ -2834,11 +2838,11 @@ exec ${JSON.stringify(process.execPath)} "$@"
     writeFileSync(
       join(t3Dir, "node_modules/.bin/vp"),
       `#!/usr/bin/env bash
-printf 'vp' >> "${vpLog}"
+line="vp"
 for a in "$@"; do
-  printf ' [%s]' "$a" >> "${vpLog}"
+  line="$line [$a]"
 done
-printf '\\n' >> "${vpLog}"
+printf '%s\\n' "$line" >> "${vpLog}"
 exit 0
 `,
       { mode: 0o755 },

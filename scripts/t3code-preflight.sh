@@ -86,19 +86,6 @@ if [ "$require_sdk_sync" -eq 1 ]; then
     echo "t3code-preflight: t3code/packages/opengent-sdk has uncommitted changes; commit the synced SDK copy first." >&2
     exit 1
   fi
-  ./scripts/sync-t3code-sdk.sh --check
-fi
-
-if [ "$require_pushed" -eq 1 ]; then
-  if ! git -C "$t3_dir" fetch -q origin main; then
-    echo "t3code-preflight: failed to fetch origin/main in t3code; cannot verify HEAD is pushed." >&2
-    exit 1
-  fi
-  if ! git -C "$t3_dir" merge-base --is-ancestor "$t3_sha" FETCH_HEAD; then
-    echo "t3code-preflight: t3code HEAD ($t3_rev) is not merged/pushed into origin/main." >&2
-    echo "push t3code to origin/main before publishing artifacts or packaging installers." >&2
-    exit 1
-  fi
 fi
 
 if [ "$require_gitlink_match" -eq 1 ]; then
@@ -115,15 +102,58 @@ elif [ -n "$gitlink_sha" ] && [ "$t3_sha" != "$gitlink_sha" ]; then
   echo "t3code-preflight: note: t3code HEAD ($t3_rev) differs from main repo HEAD gitlink ($gitlink_rev); remember to bump main repo gitlink after publishing." >&2
 fi
 
-if [ "$require_sync_ledger" -eq 1 ]; then
-  ledger_file="${T3_SYNC_LEDGER_FILE:-$root/docs/runtime/dev-t3code-sync.md}"
-  if [ "$require_pushed" -eq 1 ] && [ -z "${T3_UPSTREAM_REF:-}" ]; then
-    if ! git -C "$t3_dir" fetch -q origin "+refs/heads/upstream/main:refs/remotes/origin/upstream/main"; then
-      echo "t3code-preflight: failed to fetch origin/upstream/main in t3code; cannot verify sync ledger against upstream/main." >&2
-      exit 1
+run_sdk_sync_check() {
+  ./scripts/sync-t3code-sdk.sh --check
+}
+
+run_pushed_and_ledger_checks() {
+  local need_upstream_fetch=0
+  if [ "$require_pushed" -eq 1 ] && [ "$require_sync_ledger" -eq 1 ] && [ -z "${T3_UPSTREAM_REF:-}" ]; then
+    need_upstream_fetch=1
+  fi
+
+  if [ "$require_pushed" -eq 1 ]; then
+    if [ "$need_upstream_fetch" -eq 1 ]; then
+      if git -C "$t3_dir" fetch -q origin "+refs/heads/main:refs/remotes/origin/main" "+refs/heads/upstream/main:refs/remotes/origin/upstream/main"; then
+        if ! git -C "$t3_dir" merge-base --is-ancestor "$t3_sha" refs/remotes/origin/main; then
+          echo "t3code-preflight: t3code HEAD ($t3_rev) is not merged/pushed into origin/main." >&2
+          echo "push t3code to origin/main before publishing artifacts or packaging installers." >&2
+          exit 1
+        fi
+        need_upstream_fetch=0
+      else
+        if ! git -C "$t3_dir" fetch -q origin main; then
+          echo "t3code-preflight: failed to fetch origin/main in t3code; cannot verify HEAD is pushed." >&2
+          exit 1
+        fi
+        if ! git -C "$t3_dir" merge-base --is-ancestor "$t3_sha" FETCH_HEAD; then
+          echo "t3code-preflight: t3code HEAD ($t3_rev) is not merged/pushed into origin/main." >&2
+          echo "push t3code to origin/main before publishing artifacts or packaging installers." >&2
+          exit 1
+        fi
+      fi
+    else
+      if ! git -C "$t3_dir" fetch -q origin main; then
+        echo "t3code-preflight: failed to fetch origin/main in t3code; cannot verify HEAD is pushed." >&2
+        exit 1
+      fi
+      if ! git -C "$t3_dir" merge-base --is-ancestor "$t3_sha" FETCH_HEAD; then
+        echo "t3code-preflight: t3code HEAD ($t3_rev) is not merged/pushed into origin/main." >&2
+        echo "push t3code to origin/main before publishing artifacts or packaging installers." >&2
+        exit 1
+      fi
     fi
   fi
-  python3 - "$t3_dir" "$t3_sha" "$ledger_file" "${T3_UPSTREAM_REF:-}" <<'PY'
+
+  if [ "$require_sync_ledger" -eq 1 ]; then
+    local ledger_file="${T3_SYNC_LEDGER_FILE:-$root/docs/runtime/dev-t3code-sync.md}"
+    if [ "$need_upstream_fetch" -eq 1 ]; then
+      if ! git -C "$t3_dir" fetch -q origin "+refs/heads/upstream/main:refs/remotes/origin/upstream/main"; then
+        echo "t3code-preflight: failed to fetch origin/upstream/main in t3code; cannot verify sync ledger against upstream/main." >&2
+        exit 1
+      fi
+    fi
+    python3 - "$t3_dir" "$t3_sha" "$ledger_file" "${T3_UPSTREAM_REF:-}" <<'PY'
 import pathlib, re, subprocess, sys
 
 t3_dir, t3_sha, ledger_path, explicit_upstream_ref = sys.argv[1:5]
@@ -193,13 +223,27 @@ except subprocess.CalledProcessError:
     sys.stderr.write(f"t3code-preflight: sync ledger upstream baseline {ledger_up_short} not found in t3code history.\n")
     sys.exit(1)
 
-if not git_ok("merge-base", "--is-ancestor", ledger_gl_full, t3_sha):
+first_parent_commits = git_out("rev-list", "--first-parent", t3_sha).splitlines()
+first_parent_set = set(first_parent_commits)
+
+if ledger_gl_full not in first_parent_set and not git_ok("merge-base", "--is-ancestor", ledger_gl_full, t3_sha):
     sys.stderr.write(
         f"t3code-preflight: sync ledger gitlink {ledger_gl_short} ({ledger_gl_full[:10]}) is not an ancestor of t3code HEAD ({t3_sha[:10]}).\n"
     )
     sys.exit(1)
 
-if not git_ok("merge-base", "--is-ancestor", ledger_up_full, t3_sha):
+upstream_ref = explicit_upstream_ref
+if not upstream_ref and git_ok("rev-parse", "--verify", "-q", "refs/remotes/origin/upstream/main"):
+    upstream_ref = "refs/remotes/origin/upstream/main"
+
+actual_up_full = None
+if upstream_ref:
+    if not git_ok("rev-parse", "--verify", "-q", upstream_ref):
+        sys.stderr.write(f"t3code-preflight: configured upstream ref {upstream_ref} not found in t3code.\n")
+        sys.exit(1)
+    actual_up_full = git_out("merge-base", t3_sha, upstream_ref)
+
+if ledger_up_full != actual_up_full and not git_ok("merge-base", "--is-ancestor", ledger_up_full, t3_sha):
     sys.stderr.write(
         f"t3code-preflight: sync ledger upstream baseline {ledger_up_short} ({ledger_up_full[:10]}) is not an ancestor of t3code HEAD ({t3_sha[:10]}).\n"
     )
@@ -211,27 +255,40 @@ if not git_ok("merge-base", "--is-ancestor", ledger_up_full, ledger_gl_full):
     )
     sys.exit(1)
 
-upstream_ref = explicit_upstream_ref
-if not upstream_ref and git_ok("rev-parse", "--verify", "-q", "refs/remotes/origin/upstream/main"):
-    upstream_ref = "refs/remotes/origin/upstream/main"
-
 if upstream_ref:
-    if not git_ok("rev-parse", "--verify", "-q", upstream_ref):
-        sys.stderr.write(f"t3code-preflight: configured upstream ref {upstream_ref} not found in t3code.\n")
-        sys.exit(1)
-    actual_up_full = git_out("merge-base", t3_sha, upstream_ref)
     if actual_up_full != ledger_up_full:
         sys.stderr.write(
             f"t3code-preflight: {ledger_path} top ledger upstream baseline ({ledger_up_full[:10]}) != "
             f"actual upstream merge-base in t3code HEAD ({actual_up_full[:10]}); update the D-140 sync ledger.\n"
         )
         sys.exit(1)
-    sync_commit = t3_sha
-    for commit in git_out("rev-list", "--first-parent", t3_sha).splitlines():
-        if git_ok("merge-base", "--is-ancestor", actual_up_full, commit):
-            sync_commit = commit
-        else:
-            break
+
+    def find_sync_commit():
+        n = len(first_parent_commits)
+        if n == 0:
+            return t3_sha
+        lo = 0
+        step = 1
+        while lo + step < n and git_ok("merge-base", "--is-ancestor", actual_up_full, first_parent_commits[lo + step]):
+            lo += step
+            step *= 2
+        hi = min(lo + step, n) - 1
+        while lo < hi:
+            mid = (lo + hi + 1) // 2
+            if git_ok("merge-base", "--is-ancestor", actual_up_full, first_parent_commits[mid]):
+                lo = mid
+            else:
+                hi = mid - 1
+        return first_parent_commits[lo]
+
+    is_exact_sync = False
+    if ledger_gl_full in first_parent_set:
+        if not git_ok("rev-parse", "--verify", "-q", f"{ledger_gl_full}^1"):
+            is_exact_sync = True
+        elif not git_ok("merge-base", "--is-ancestor", actual_up_full, f"{ledger_gl_full}^1"):
+            is_exact_sync = True
+
+    sync_commit = ledger_gl_full if is_exact_sync else find_sync_commit()
     if ledger_gl_full != sync_commit:
         sys.stderr.write(
             f"t3code-preflight: {ledger_path} top ledger gitlink ({ledger_gl_full[:10]}) != "
@@ -255,16 +312,88 @@ else:
             sys.exit(1)
     print(f"t3code-preflight: verified sync ledger (offline) baseline={ledger_up_full[:10]} gitlink={ledger_gl_full[:10]}")
 PY
-fi
+  fi
+}
 
-if [ "$require_artifact" -eq 1 ]; then
-  repo=${T3_ARTIFACT_REPO:-registry.cn-hangzhou.aliyuncs.com/opengent/t3code}
-  image="${repo}:${t3_rev}"
+run_artifact_check() {
+  local repo=${T3_ARTIFACT_REPO:-registry.cn-hangzhou.aliyuncs.com/opengent/t3code}
+  local image="${repo}:${t3_rev}"
   if ! docker buildx imagetools inspect "$image" >/dev/null 2>&1 && ! docker manifest inspect "$image" >/dev/null 2>&1; then
     echo "t3code-preflight: artifact image $image not found in registry (run make t3-runtime && make t3-publish)." >&2
     exit 1
   fi
   echo "t3code-preflight: verified artifact image $image"
+}
+
+heavy_jobs=()
+if [ "$require_sdk_sync" -eq 1 ]; then
+  heavy_jobs+=("sdk_sync")
+fi
+if [ "$require_pushed" -eq 1 ] || [ "$require_sync_ledger" -eq 1 ]; then
+  heavy_jobs+=("pushed_and_ledger")
+fi
+if [ "$require_artifact" -eq 1 ]; then
+  heavy_jobs+=("artifact")
+fi
+
+if [ "${#heavy_jobs[@]}" -le 1 ]; then
+  for job in "${heavy_jobs[@]+"${heavy_jobs[@]}"}"; do
+    case "$job" in
+      sdk_sync) run_sdk_sync_check ;;
+      pushed_and_ledger) run_pushed_and_ledger_checks ;;
+      artifact) run_artifact_check ;;
+    esac
+  done
+else
+  preflight_tmp=$(mktemp -d "${TMPDIR:-/tmp}/og-t3-preflight.XXXXXXXX")
+  chmod 700 "$preflight_tmp"
+  job_pids=()
+  cleanup_preflight() {
+    local pid
+    for pid in "${job_pids[@]+"${job_pids[@]}"}"; do
+      kill "$pid" 2>/dev/null || true
+    done
+    rm -rf "$preflight_tmp"
+  }
+  trap 'cleanup_preflight' EXIT
+  on_preflight_signal() {
+    local sig=$1 code=$2
+    cleanup_preflight
+    trap - "$sig" EXIT
+    kill -s "$sig" "$$" 2>/dev/null || exit "$code"
+    exit "$code"
+  }
+  trap 'on_preflight_signal INT 130' INT
+  trap 'on_preflight_signal TERM 143' TERM
+  trap 'on_preflight_signal HUP 129' HUP
+
+  for job in "${heavy_jobs[@]}"; do
+    (
+      case "$job" in
+        sdk_sync) run_sdk_sync_check ;;
+        pushed_and_ledger) run_pushed_and_ledger_checks ;;
+        artifact) run_artifact_check ;;
+      esac
+    ) >"$preflight_tmp/$job.out" 2>"$preflight_tmp/$job.err" &
+    job_pids+=("$!")
+  done
+
+  first_fail=0
+  for idx in "${!heavy_jobs[@]}"; do
+    job="${heavy_jobs[$idx]}"
+    pid="${job_pids[$idx]}"
+    rc=0
+    wait "$pid" || rc=$?
+    cat "$preflight_tmp/$job.out"
+    cat "$preflight_tmp/$job.err" >&2
+    if [ "$rc" -ne 0 ] && [ "$first_fail" -eq 0 ]; then
+      first_fail=$rc
+    fi
+  done
+  job_pids=()
+  if [ "$first_fail" -ne 0 ]; then
+    exit "$first_fail"
+  fi
 fi
 
 echo "t3code-preflight: ok"
