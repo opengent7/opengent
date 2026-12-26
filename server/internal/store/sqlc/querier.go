@@ -861,6 +861,9 @@ type Querier interface {
 	ListInstanceCapabilityOverrides(ctx context.Context, arg ListInstanceCapabilityOverridesParams) ([]InstanceCapability, error)
 	ListInstanceClasses(ctx context.Context, tenantID string) ([]InstanceClass, error)
 	ListInstanceClassesForProject(ctx context.Context, arg ListInstanceClassesForProjectParams) ([]InstanceClass, error)
+	// scope: identity 凭据代换与模型网关按实例证书中的实例 ID 批量校验访问条件。
+	// 每次轮询实时校验租户、项目与成员状态，成员停用或项目归档立即生效（不等实例停止）。
+	ListInstanceCredentialIdentitiesByIDs(ctx context.Context, dollar_1 []string) ([]ListInstanceCredentialIdentitiesByIDsRow, error)
 	ListInstanceEventsAfter(ctx context.Context, arg ListInstanceEventsAfterParams) ([]InstanceEvent, error)
 	ListInstanceEventsPage(ctx context.Context, arg ListInstanceEventsPageParams) ([]InstanceEvent, error)
 	ListInstanceMCPCapabilityOverrides(ctx context.Context, arg ListInstanceMCPCapabilityOverridesParams) ([]InstanceCapability, error)
