@@ -21,14 +21,26 @@ type agentDeliveryCatalog struct {
 }
 
 func loadAgentDeliveryCatalog(ctx context.Context, q *sqlc.Queries, tenantID string, overrides []sqlc.RuntimeCliOverride) (agentDeliveryCatalog, error) {
+	return loadAgentDeliveryCatalogWithPreloaded(ctx, q, tenantID, overrides, nil)
+}
+
+func loadAgentDeliveryCatalogWithPreloaded(ctx context.Context, q *sqlc.Queries, tenantID string, overrides []sqlc.RuntimeCliOverride, preloaded *preloadedAgentCatalogRows) (agentDeliveryCatalog, error) {
 	var c agentDeliveryCatalog
-	agents, err := q.ListAgentDefinitions(ctx)
-	if err != nil {
-		return c, err
-	}
-	rows, err := q.ListTenantAgents(ctx, tenantID)
-	if err != nil {
-		return c, err
+	var agents []sqlc.AgentDefinition
+	var rows []sqlc.TenantAgent
+	var err error
+	if preloaded != nil {
+		agents = slices.Clone(preloaded.agents)
+		rows = preloaded.tenantAgents
+	} else {
+		agents, err = q.ListAgentDefinitions(ctx)
+		if err != nil {
+			return c, err
+		}
+		rows, err = q.ListTenantAgents(ctx, tenantID)
+		if err != nil {
+			return c, err
+		}
 	}
 	versions, err := q.ListAllAgentVersions(ctx)
 	if err != nil {

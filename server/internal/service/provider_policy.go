@@ -229,6 +229,14 @@ func loadTenantEffectivePersonalLogin(ctx context.Context, q *sqlc.Queries, tena
 	return plat, sec, domain.EffectivePersonalLoginDrivers(plat, sec.ProviderPolicySwitches), nil
 }
 
+func loadTenantEffectivePersonalLoginWithPolicy(ctx context.Context, q *sqlc.Queries, sec domain.SecurityPolicy) (domain.PlatformProviderPolicy, []string, error) {
+	plat, err := loadPlatformProviderPolicy(ctx, q)
+	if err != nil {
+		return domain.PlatformProviderPolicy{}, nil, err
+	}
+	return plat, domain.EffectivePersonalLoginDrivers(plat, sec.ProviderPolicySwitches), nil
+}
+
 func (s *ProviderPolicyService) ListDefinitions(_ context.Context) []domain.ProviderDefinition {
 	return domain.ProviderCatalog()
 }
@@ -590,10 +598,20 @@ type tenantProviderState struct {
 	acpAgents []tenantACPState
 }
 
+type preloadedAgentCatalogRows struct {
+	agents       []sqlc.AgentDefinition
+	tenantAgents []sqlc.TenantAgent
+}
+
 func loadTenantProviderState(ctx context.Context, q *sqlc.Queries, tenantID string) (tenantProviderState, error) {
+	state, _, err := loadTenantProviderStateWithRows(ctx, q, tenantID)
+	return state, err
+}
+
+func loadTenantProviderStateWithRows(ctx context.Context, q *sqlc.Queries, tenantID string) (tenantProviderState, preloadedAgentCatalogRows, error) {
 	rows, err := q.ListTenantProviders(ctx, tenantID)
 	if err != nil {
-		return tenantProviderState{}, err
+		return tenantProviderState{}, preloadedAgentCatalogRows{}, err
 	}
 	byKey := make(map[string]sqlc.TenantProvider, len(rows))
 	for _, r := range rows {
@@ -601,11 +619,11 @@ func loadTenantProviderState(ctx context.Context, q *sqlc.Queries, tenantID stri
 	}
 	agents, err := q.ListAgentDefinitions(ctx)
 	if err != nil {
-		return tenantProviderState{}, err
+		return tenantProviderState{}, preloadedAgentCatalogRows{}, err
 	}
 	taRows, err := q.ListTenantAgents(ctx, tenantID)
 	if err != nil {
-		return tenantProviderState{}, err
+		return tenantProviderState{}, preloadedAgentCatalogRows{}, err
 	}
 	taByAgent := make(map[string]sqlc.TenantAgent, len(taRows))
 	for _, ta := range taRows {
@@ -618,7 +636,7 @@ func loadTenantProviderState(ctx context.Context, q *sqlc.Queries, tenantID stri
 		}
 		spec, err := ACPSpecOf(a)
 		if err != nil {
-			return tenantProviderState{}, err
+			return tenantProviderState{}, preloadedAgentCatalogRows{}, err
 		}
 		if spec == nil {
 			continue
@@ -637,6 +655,9 @@ func loadTenantProviderState(ctx context.Context, q *sqlc.Queries, tenantID stri
 		hasRows:   len(rows) > 0,
 		byKey:     byKey,
 		acpAgents: acpList,
+	}, preloadedAgentCatalogRows{
+		agents:       agents,
+		tenantAgents: taRows,
 	}, nil
 }
 
@@ -764,6 +785,18 @@ func resolveInstanceProviderPolicy(ctx context.Context, q *sqlc.Queries, tenantI
 		return instanceProviderPolicy{}, err
 	}
 	return buildInstanceProviderPolicy(state, effPersonal, availableProtocols, onPool), nil
+}
+
+func resolveInstanceProviderPolicyWithPolicy(ctx context.Context, q *sqlc.Queries, tenantID string, sec domain.SecurityPolicy, availableProtocols []string, onPool bool) (instanceProviderPolicy, preloadedAgentCatalogRows, error) {
+	state, agentRows, err := loadTenantProviderStateWithRows(ctx, q, tenantID)
+	if err != nil {
+		return instanceProviderPolicy{}, preloadedAgentCatalogRows{}, err
+	}
+	_, effPersonal, err := loadTenantEffectivePersonalLoginWithPolicy(ctx, q, sec)
+	if err != nil {
+		return instanceProviderPolicy{}, preloadedAgentCatalogRows{}, err
+	}
+	return buildInstanceProviderPolicy(state, effPersonal, availableProtocols, onPool), agentRows, nil
 }
 
 func buildInstanceProviderPolicy(state tenantProviderState, effPersonal, availableProtocols []string, onPool bool) instanceProviderPolicy {

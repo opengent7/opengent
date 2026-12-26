@@ -8,6 +8,7 @@ import (
 	"slices"
 
 	"github.com/jackc/pgx/v5"
+	"github.com/jackc/pgx/v5/pgconn"
 
 	"github.com/opengent7/opengent/server/internal/domain"
 	"github.com/opengent7/opengent/server/internal/lifecycle"
@@ -110,71 +111,81 @@ func (r instanceGatewayRoutes) applyEnvForProtocols(env map[string]string, allow
 }
 
 func (s *ModelProviderService) InstanceGatewayModels(ctx context.Context, inst sqlc.AgentInstance, opts lifecycle.ConfigOptions) (runtimeagent.ModelsRequest, bool, error) {
-	out := runtimeagent.ModelsRequest{ModelProviders: []adapter.ModelProvider{}}
-	ok := false
-	err := s.store.WithScope(ctx, store.Scope{TenantID: inst.TenantID}, func(q *sqlc.Queries) error {
-		rawPolicy, err := q.GetTenantSecurityPolicy(ctx, inst.TenantID)
-		if err != nil {
-			return err
-		}
-		policy, err := domain.ParseSecurityPolicy(rawPolicy)
-		if err != nil {
-			return err
-		}
-		if domain.InstanceModelSourceFor(policy, s.gatewayEnabled, opts.Substitute && opts.ModelGateway) != domain.ModelSourceGateway {
-			return nil
-		}
-		routes, err := listInstanceGatewayRoutes(ctx, q, inst)
-		if err != nil {
-			return err
-		}
-		onPool, err := q.InstanceOnPool(ctx, sqlc.InstanceOnPoolParams{TenantID: inst.TenantID, InstanceID: inst.ID})
-		if err != nil {
-			return err
-		}
-		providerPol, err := resolveInstanceProviderPolicy(ctx, q, inst.TenantID, routes.availableProtocols(), onPool)
-		if err != nil {
-			return err
-		}
-		if len(providerPol.poolDisabledDrivers) > 0 {
-			if err := lifecycle.EmitInstanceWarning(ctx, q, inst, poolGVisorIncompatibleWarning(providerPol.poolDisabledDrivers)); err != nil {
+	scope := store.Scope{TenantID: inst.TenantID, RepeatableRead: true}
+	for attempt := 0; ; attempt++ {
+		out := runtimeagent.ModelsRequest{ModelProviders: []adapter.ModelProvider{}}
+		ok := false
+		err := s.store.WithScope(ctx, scope, func(q *sqlc.Queries) error {
+			rawPolicy, err := q.GetTenantSecurityPolicy(ctx, inst.TenantID)
+			if err != nil {
 				return err
 			}
+			policy, err := domain.ParseSecurityPolicy(rawPolicy)
+			if err != nil {
+				return err
+			}
+			if domain.InstanceModelSourceFor(policy, s.gatewayEnabled, opts.Substitute && opts.ModelGateway) != domain.ModelSourceGateway {
+				return nil
+			}
+			routes, err := listInstanceGatewayRoutesWithPolicy(ctx, q, inst, &policy)
+			if err != nil {
+				return err
+			}
+			onPool, err := q.InstanceOnPool(ctx, sqlc.InstanceOnPoolParams{TenantID: inst.TenantID, InstanceID: inst.ID})
+			if err != nil {
+				return err
+			}
+			providerPol, preloadedAgents, err := resolveInstanceProviderPolicyWithPolicy(ctx, q, inst.TenantID, policy, routes.availableProtocols(), onPool)
+			if err != nil {
+				return err
+			}
+			if len(providerPol.poolDisabledDrivers) > 0 {
+				if err := lifecycle.EmitInstanceWarning(ctx, q, inst, poolGVisorIncompatibleWarning(providerPol.poolDisabledDrivers)); err != nil {
+					return err
+				}
+			}
+			out.PersonalLoginPolicySet = true
+			out.PersonalLoginDrivers = providerPol.personalLoginDrivers
+			var allowed map[string]bool
+			if providerPol.enforced {
+				allowed = providerPol.neededProtocols
+				out.DriverPolicyEnforced = true
+				out.DriverPolicies = providerPol.driverPolicies
+			}
+			cfg := runtimeagent.ConfigRequest{
+				DriverPolicies: out.DriverPolicies, DriverPolicyEnforced: out.DriverPolicyEnforced,
+				PersonalLoginDrivers: out.PersonalLoginDrivers,
+			}
+			rt, err := loadAgentDeliveryRuntime(ctx, q, inst, agentRuntimeRunning)
+			if err != nil {
+				return err
+			}
+			if err := filterObservedCLIsWithPreloaded(ctx, q, inst, rt, &cfg, opts.ModelSyncStatus, nil, &preloadedAgents); err != nil {
+				return err
+			}
+			out.DriverPolicies, out.DriverPolicyEnforced = cfg.DriverPolicies, cfg.DriverPolicyEnforced
+			out.PersonalLoginDrivers = cfg.PersonalLoginDrivers
+			out.ModelProviders = append(out.ModelProviders, routes.entriesForProtocols(allowed)...)
+			out.ApplyRemovals = policy.ApplyModelRemovals()
+			ok = true
+			return nil
+		})
+		if err == nil {
+			return out, ok, nil
 		}
-		out.PersonalLoginPolicySet = true
-		out.PersonalLoginDrivers = providerPol.personalLoginDrivers
-		var allowed map[string]bool
-		if providerPol.enforced {
-			allowed = providerPol.neededProtocols
-			out.DriverPolicyEnforced = true
-			out.DriverPolicies = providerPol.driverPolicies
+		var pgErr *pgconn.PgError
+		if attempt >= 2 || ctx.Err() != nil || !errors.As(err, &pgErr) || (pgErr.Code != "40001" && pgErr.Code != "40P01") {
+			return out, false, fmt.Errorf("instance gateway models of %s: %w", inst.ID, err)
 		}
-		cfg := runtimeagent.ConfigRequest{
-			DriverPolicies: out.DriverPolicies, DriverPolicyEnforced: out.DriverPolicyEnforced,
-			PersonalLoginDrivers: out.PersonalLoginDrivers,
-		}
-		rt, err := loadAgentDeliveryRuntime(ctx, q, inst, agentRuntimeRunning)
-		if err != nil {
-			return err
-		}
-		if err := filterObservedCLIs(ctx, q, inst, rt, &cfg, opts.ModelSyncStatus, nil); err != nil {
-			return err
-		}
-		out.DriverPolicies, out.DriverPolicyEnforced = cfg.DriverPolicies, cfg.DriverPolicyEnforced
-		out.PersonalLoginDrivers = cfg.PersonalLoginDrivers
-		out.ModelProviders = append(out.ModelProviders, routes.entriesForProtocols(allowed)...)
-		out.ApplyRemovals = policy.ApplyModelRemovals()
-		ok = true
-		return nil
-	})
-	if err != nil {
-		return out, false, fmt.Errorf("instance gateway models of %s: %w", inst.ID, err)
 	}
-	return out, ok, nil
 }
 
 func listInstanceGatewayRoutes(ctx context.Context, q *sqlc.Queries, inst sqlc.AgentInstance) (instanceGatewayRoutes, error) {
-	routes, err := listProjectGatewayRoutes(ctx, q, inst.TenantID, inst.ProjectID)
+	return listInstanceGatewayRoutesWithPolicy(ctx, q, inst, nil)
+}
+
+func listInstanceGatewayRoutesWithPolicy(ctx context.Context, q *sqlc.Queries, inst sqlc.AgentInstance, preloadedPolicy *domain.SecurityPolicy) (instanceGatewayRoutes, error) {
+	routes, err := listProjectGatewayRoutesForProtocolsWithPolicy(ctx, q, inst.TenantID, inst.ProjectID, instanceGatewayProtocols, preloadedPolicy)
 	if err != nil || !domain.IsEphemeral(inst.DataClass) {
 		return routes, err
 	}
@@ -234,6 +245,10 @@ func listProjectGatewayRoutes(ctx context.Context, q *sqlc.Queries, tenantID, pr
 }
 
 func listProjectGatewayRoutesForProtocols(ctx context.Context, q *sqlc.Queries, tenantID, projectID string, protocols []string) (instanceGatewayRoutes, error) {
+	return listProjectGatewayRoutesForProtocolsWithPolicy(ctx, q, tenantID, projectID, protocols, nil)
+}
+
+func listProjectGatewayRoutesForProtocolsWithPolicy(ctx context.Context, q *sqlc.Queries, tenantID, projectID string, protocols []string, preloadedPolicy *domain.SecurityPolicy) (instanceGatewayRoutes, error) {
 	out := instanceGatewayRoutes{Models: map[string][]adapter.Model{}, RouteGroupBySlug: map[string]string{}}
 	groups, err := q.ListInstanceModelRoutes(ctx, tenantID)
 	if err != nil {
@@ -315,23 +330,27 @@ func listProjectGatewayRoutesForProtocols(ctx context.Context, q *sqlc.Queries, 
 			out.RouteGroupBySlug[g.row.ModelSlug] = g.row.RouteGroupID
 		}
 	}
-	if err := applyDefaultModelOrdering(ctx, q, tenantID, projectID, out.Models); err != nil {
+	if err := applyDefaultModelOrdering(ctx, q, tenantID, projectID, out.Models, preloadedPolicy); err != nil {
 		return out, err
 	}
 	return out, nil
 }
 
-func applyDefaultModelOrdering(ctx context.Context, q *sqlc.Queries, tenantID, projectID string, modelsByProto map[string][]adapter.Model) error {
+func applyDefaultModelOrdering(ctx context.Context, q *sqlc.Queries, tenantID, projectID string, modelsByProto map[string][]adapter.Model, preloadedPolicy *domain.SecurityPolicy) error {
 	if len(modelsByProto) == 0 {
 		return nil
 	}
 	var tenantDef, projDef domain.ModelGatewayDefaultModels
-	rawPolicy, err := q.GetTenantSecurityPolicy(ctx, tenantID)
-	if err != nil {
-		return err
-	}
-	if pol, perr := domain.ParseSecurityPolicy(rawPolicy); perr == nil {
-		tenantDef = pol.ModelGatewayDefaultModels
+	if preloadedPolicy != nil {
+		tenantDef = preloadedPolicy.ModelGatewayDefaultModels
+	} else {
+		rawPolicy, err := q.GetTenantSecurityPolicy(ctx, tenantID)
+		if err != nil {
+			return err
+		}
+		if pol, perr := domain.ParseSecurityPolicy(rawPolicy); perr == nil {
+			tenantDef = pol.ModelGatewayDefaultModels
+		}
 	}
 	if projectID != "" {
 		rawProj, perr := q.GetProjectModelGatewayDefaults(ctx, sqlc.GetProjectModelGatewayDefaultsParams{
