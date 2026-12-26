@@ -834,19 +834,16 @@ func (c *Controller) pauseForUnhealthyFirewall(ctx context.Context, op sqlc.Oper
 		return false, next{}, nil
 	}
 
-	var healthy bool
-	err := c.tx(ctx, inst.TenantID, func(q *sqlc.Queries, _ pgx.Tx) error {
-		node, err := q.GetInstanceNode(ctx, sqlc.GetInstanceNodeParams{TenantID: inst.TenantID, InstanceID: inst.ID})
-		if err != nil {
-			return err
-		}
-		healthy = node.FirewallHealthy
-		return nil
+	var targetNode sqlc.TargetNode
+	err := withScopeReadBatch(ctx, c.o.Store, store.Scope{TenantID: inst.TenantID, ReadOnly: true}, func(q *sqlc.Queries) error {
+		var err error
+		targetNode, err = q.GetInstanceNode(ctx, sqlc.GetInstanceNodeParams{TenantID: inst.TenantID, InstanceID: inst.ID})
+		return err
 	})
 	if err != nil {
 		return true, next{}, fmt.Errorf("check firewall health of node %s: %w", inst.NodeID.String, err)
 	}
-	if healthy {
+	if targetNode.FirewallHealthy {
 		if c.forgetStartupPause(op.ID) {
 			c.o.Logger.InfoContext(ctx, "instance startup resumed after host firewall recovered",
 				"operation_id", op.ID, "instance_id", inst.ID, "node_id", inst.NodeID.String)
