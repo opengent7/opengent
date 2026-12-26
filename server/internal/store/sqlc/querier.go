@@ -672,6 +672,7 @@ type Querier interface {
 	GetTenantSSOProvider(ctx context.Context, tenantID string) (TenantSsoProvider, error)
 	GetTenantSecurityPolicy(ctx context.Context, id string) ([]byte, error)
 	GetTenantT3Policy(ctx context.Context, id string) ([]byte, error)
+	GetTenantWithPlan(ctx context.Context, id string) (GetTenantWithPlanRow, error)
 	GetUsableCustomImageBuild(ctx context.Context, arg GetUsableCustomImageBuildParams) (CustomImageBuild, error)
 	GetUsageRollupState(ctx context.Context) (pgtype.Timestamptz, error)
 	GetUser(ctx context.Context, id string) (User, error)
