@@ -766,21 +766,34 @@ func (s *InstanceService) Act(ctx context.Context, instanceID string, action dom
 func (s *InstanceService) beginRunning(ctx context.Context, q *sqlc.Queries, tx pgx.Tx, inst sqlc.AgentInstance, opType string,
 	to domain.InstanceState, actor lifecycle.Actor, idempotencyKey string,
 ) (sqlc.Operation, sqlc.AgentInstance, error) {
-	project, err := q.GetProject(ctx, sqlc.GetProjectParams{TenantID: inst.TenantID, ID: inst.ProjectID})
-	if err != nil {
-		return sqlc.Operation{}, inst, err
+	var project sqlc.Project
+	steps := make([]func(bq *sqlc.Queries) error, 0, 3)
+	steps = append(steps, func(bq *sqlc.Queries) error {
+		p, err := bq.GetProject(ctx, sqlc.GetProjectParams{TenantID: inst.TenantID, ID: inst.ProjectID})
+		if err != nil {
+			return err
+		}
+		if err := projectActive(p); err != nil {
+			return err
+		}
+		project = p
+		return nil
+	})
+	if inst.NodeID.Valid {
+		steps = append(steps, func(bq *sqlc.Queries) error {
+			return nodeNotDraining(ctx, bq, inst)
+		})
 	}
-	if err := projectActive(project); err != nil {
-		return sqlc.Operation{}, inst, err
+	if inst.TargetID.Valid {
+		steps = append(steps, func(bq *sqlc.Queries) error {
+			return poolTargetGranted(ctx, bq, inst)
+		})
 	}
-	if err := nodeNotDraining(ctx, q, inst); err != nil {
-		return sqlc.Operation{}, inst, err
-	}
-	if err := poolTargetGranted(ctx, q, inst); err != nil {
+	if err := store.Batch(ctx, tx, q, steps...); err != nil {
 		return sqlc.Operation{}, inst, err
 	}
 	class := domain.InstanceClass{CPUMillis: inst.CpuMillis, MemoryBytes: inst.MemoryBytes, DiskBytes: inst.DiskBytes}
-	if err := s.checkQuota(ctx, q, project, inst.OwnerID, class, false); err != nil {
+	if err := s.checkQuota(ctx, tx, q, project, inst.OwnerID, class, false); err != nil {
 		return sqlc.Operation{}, inst, err
 	}
 	if opType == lifecycle.OpStart || opType == lifecycle.OpWake {
@@ -1088,21 +1101,110 @@ func (s *InstanceService) auditReplay(ctx context.Context, q *sqlc.Queries, acti
 	})
 }
 
-func (s *InstanceService) checkQuota(ctx context.Context, q *sqlc.Queries, project sqlc.Project, ownerID string,
+func (s *InstanceService) checkQuota(ctx context.Context, tx pgx.Tx, q *sqlc.Queries, project sqlc.Project, ownerID string,
 	class domain.InstanceClass, creating bool,
 ) error {
 	if err := q.LockTenantInstances(ctx, project.TenantID); err != nil {
 		return err
 	}
-	limits, err := loadLimits(ctx, q, project, ownerID)
-	if err != nil {
+	var (
+		tenantView    *TenantView
+		tenantLoaded  bool
+		projectLimits domain.Limits
+		memberLimits  domain.Limits
+		instRow       sqlc.InstanceUsageRow
+		snapRow       sqlc.SnapshotUsageRow
+	)
+	if err := store.Batch(ctx, tx, q,
+		func(bq *sqlc.Queries) error {
+			row, err := bq.GetTenantWithPlan(ctx, project.TenantID)
+			if err != nil {
+				return fmt.Errorf("load tenant %s: %w", project.TenantID, err)
+			}
+			view, err := newTenantView(row.Tenant, row.Plan)
+			if err != nil {
+				return err
+			}
+			tenantView = view
+			tenantLoaded = true
+			return nil
+		},
+		func(bq *sqlc.Queries) error {
+			p, err := bq.GetProject(ctx, sqlc.GetProjectParams{TenantID: project.TenantID, ID: project.ID})
+			if err != nil {
+				return notFoundOr(err, "project")
+			}
+			limits, err := domain.ParseLimits(p.QuotaOverrides)
+			if err != nil {
+				return fmt.Errorf("project %s quota: %w", p.ID, err)
+			}
+			projectLimits = limits
+			return nil
+		},
+		func(bq *sqlc.Queries) error {
+			var defaults domain.Limits
+			if tenantLoaded {
+				var err error
+				defaults, err = domain.ParseLimits(tenantView.row.MemberQuotaDefaults)
+				if err != nil {
+					return fmt.Errorf("tenant %s member defaults: %w", tenantView.ID, err)
+				}
+			}
+			raw, err := bq.GetMembershipQuota(ctx, sqlc.GetMembershipQuotaParams{TenantID: project.TenantID, UserID: ownerID})
+			if err != nil {
+				if !errors.Is(err, pgx.ErrNoRows) {
+					return err
+				}
+				raw = nil
+			}
+			own, err := domain.ParseLimits(raw)
+			if err != nil {
+				return fmt.Errorf("member %s quota: %w", ownerID, err)
+			}
+			if tenantLoaded {
+				memberLimits = domain.EffectiveMemberLimits(tenantView.Quotas, defaults, own)
+			}
+			return nil
+		},
+		func(bq *sqlc.Queries) error {
+			row, err := bq.InstanceUsage(ctx, sqlc.InstanceUsageParams{
+				TenantID: project.TenantID, ProjectID: project.ID, OwnerID: ownerID,
+				CountedStates: QuotaCountedStates(), RunningStates: domain.RunningStates(),
+			})
+			if err != nil {
+				return err
+			}
+			instRow = row
+			return nil
+		},
+		func(bq *sqlc.Queries) error {
+			row, err := bq.SnapshotUsage(ctx, sqlc.SnapshotUsageParams{
+				TenantID: project.TenantID, ProjectID: project.ID, OwnerID: ownerID,
+			})
+			if err != nil {
+				return err
+			}
+			snapRow = row
+			return nil
+		},
+	); err != nil {
 		return err
 	}
-	u, err := instanceUsage(ctx, q, project.TenantID, project.ID, ownerID)
-	if err != nil {
-		return err
+	u := domain.InstanceUsage{
+		Tenant: domain.ScopeUsage{
+			Instances: instRow.TenantInstances, Running: instRow.TenantRunning, CPUMillis: instRow.TenantCpuMillis,
+			MemoryBytes: instRow.TenantMemoryBytes, DiskBytes: instRow.TenantDiskBytes + snapRow.TenantBytes,
+		},
+		Project: domain.ScopeUsage{
+			Instances: instRow.ProjectInstances, Running: instRow.ProjectRunning, CPUMillis: instRow.ProjectCpuMillis,
+			MemoryBytes: instRow.ProjectMemoryBytes, DiskBytes: instRow.ProjectDiskBytes + snapRow.ProjectBytes,
+		},
+		Member: domain.ScopeUsage{
+			Instances: instRow.MemberInstances, Running: instRow.MemberRunning, CPUMillis: instRow.MemberCpuMillis,
+			MemoryBytes: instRow.MemberMemoryBytes, DiskBytes: instRow.MemberDiskBytes + snapRow.MemberBytes,
+		},
 	}
-	err = domain.CheckInstanceQuota(limits.tenant, limits.project, limits.member, u, class, creating)
+	err := domain.CheckInstanceQuota(tenantView.Quotas.TenantLimits(), projectLimits, memberLimits, u, class, creating)
 	var qe *domain.QuotaExceededError
 	if errors.As(err, &qe) {
 		return errs.New(errs.CodeQuotaExceeded, qe.Error()).
@@ -1555,7 +1657,7 @@ func (s *InstanceService) createInTx(ctx context.Context, q *sqlc.Queries, tx pg
 		}
 	}
 	if !in.skipQuota || !actor.System {
-		if err := s.checkQuota(ctx, q, project, ownerID, class, true); err != nil {
+		if err := s.checkQuota(ctx, tx, q, project, ownerID, class, true); err != nil {
 			return err
 		}
 	}

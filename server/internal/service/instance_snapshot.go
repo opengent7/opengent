@@ -287,7 +287,7 @@ func (s *InstanceService) Rebuild(ctx context.Context, instanceID string, in Reb
 		}
 		if !domain.InstanceState(inst.State).CountsAsRunning() {
 			class := domain.InstanceClass{CPUMillis: inst.CpuMillis, MemoryBytes: inst.MemoryBytes, DiskBytes: inst.DiskBytes}
-			if err := s.checkQuota(ctx, q, project, inst.OwnerID, class, false); err != nil {
+			if err := s.checkQuota(ctx, tx, q, project, inst.OwnerID, class, false); err != nil {
 				return err
 			}
 		}
@@ -631,7 +631,7 @@ func (s *InstanceService) Restore(ctx context.Context, instanceID string, in Res
 				WithDetails(map[string]any{"snapshot_id": inst.ArchiveSnapshotID.String})
 		}
 		class := domain.InstanceClass{CPUMillis: inst.CpuMillis, MemoryBytes: inst.MemoryBytes, DiskBytes: inst.DiskBytes}
-		if err := s.checkQuota(ctx, q, project, inst.OwnerID, class, true); err != nil {
+		if err := s.checkQuota(ctx, tx, q, project, inst.OwnerID, class, true); err != nil {
 			return err
 		}
 		if err := q.SetInstanceDesiredState(ctx, sqlc.SetInstanceDesiredStateParams{TenantID: inst.TenantID, ID: inst.ID, DesiredState: "running"}); err != nil {
