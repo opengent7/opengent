@@ -82,6 +82,62 @@ type UsageReportInput struct {
 
 func (s *UsageService) SetAudit(a *audit.Recorder) { s.audit = a }
 
+func usageGroupNeedsLabels(groupBy string) bool {
+	switch groupBy {
+	case "project", "member", "instance", "custom_image", "target":
+		return true
+	default:
+		return false
+	}
+}
+
+func (s *UsageService) resolveReportProjects(
+	ctx context.Context, readScope store.Scope, tenantID, projectID string, p authz.Principal,
+) ([]string, error) {
+	hasTenantUsageRead := authz.CanTenant(p, authz.UsageRead) == nil
+	switch {
+	case hasTenantUsageRead && projectID == "":
+		return nil, nil
+	case hasTenantUsageRead:
+		err := s.store.WithScope(ctx, readScope, func(q *sqlc.Queries) error {
+			return projectVisible(ctx, q, tenantID, projectID, p)
+		})
+		return nil, err
+	case projectID == "":
+		var projects []string
+		err := withScopeReadBatch(ctx, s.store, readScope, func(q *sqlc.Queries) error {
+			var err error
+			if projects, err = managedProjects(ctx, q, tenantID, p); err != nil {
+				return err
+			}
+			if len(projects) == 0 {
+				return authz.CanTenant(p, authz.UsageRead)
+			}
+			return nil
+		})
+		return projects, err
+	default:
+		var projects []string
+		err := s.store.WithScope(ctx, readScope, func(q *sqlc.Queries) error {
+			var err error
+			if projects, err = managedProjects(ctx, q, tenantID, p); err != nil {
+				return err
+			}
+			if len(projects) == 0 {
+				return authz.CanTenant(p, authz.UsageRead)
+			}
+			if err := projectVisible(ctx, q, tenantID, projectID, p); err != nil {
+				return err
+			}
+			if !slices.Contains(projects, projectID) {
+				return authz.CanTenant(p, authz.UsageRead)
+			}
+			return nil
+		})
+		return projects, err
+	}
+}
+
 func (s *UsageService) Report(ctx context.Context, in UsageReportInput, now time.Time) (*UsageReport, error) {
 	if !usageGroups[in.GroupBy] {
 		return nil, invalidArgument("group_by", errors.New("group_by must be project, member, instance, target, instance_class, target_scope or custom_image"))
@@ -96,58 +152,53 @@ func (s *UsageService) Report(ctx context.Context, in UsageReportInput, now time
 	if err != nil {
 		return nil, err
 	}
-	out := &UsageReport{GroupBy: in.GroupBy, From: from, To: to, TZ: win.Loc.String()}
-	err = s.store.WithScope(ctx, store.Scope{TenantID: sc.TenantID, UserID: p.UserID}, func(q *sqlc.Queries) error {
-		var projects []string
-		if authz.CanTenant(p, authz.UsageRead) != nil {
-			if projects, err = managedProjects(ctx, q, sc.TenantID, p); err != nil {
-				return err
-			}
-			if len(projects) == 0 {
-				return authz.CanTenant(p, authz.UsageRead)
-			}
-		}
-		if in.ProjectID != "" {
-			if err := projectVisible(ctx, q, sc.TenantID, in.ProjectID, p); err != nil {
-				return err
-			}
-			if projects != nil && !slices.Contains(projects, in.ProjectID) {
-				return authz.CanTenant(p, authz.UsageRead)
-			}
-		}
-		rows, err := q.UsageReport(ctx, sqlc.UsageReportParams{
+	readScope := store.Scope{TenantID: sc.TenantID, UserID: p.UserID, ReadOnly: true}
+	projects, err := s.resolveReportProjects(ctx, readScope, sc.TenantID, in.ProjectID, p)
+	if err != nil {
+		return nil, fmt.Errorf("usage report: %w", err)
+	}
+
+	var rows []sqlc.UsageReportRow
+	if err := withScopeReadBatch(ctx, s.store, readScope, func(q *sqlc.Queries) error {
+		var err error
+		rows, err = q.UsageReport(ctx, sqlc.UsageReportParams{
 			GroupBy: in.GroupBy, TenantID: sc.TenantID, Since: ts(since.UTC()), Until: ts(until.UTC()),
 			ProjectID: optText(in.ProjectID), ProjectIds: projects,
 		})
-		if err != nil {
-			return err
-		}
-		byKey := map[string]*UsageReportRow{}
-		var keys []string
-		for _, r := range rows {
-			row, ok := byKey[r.Key]
-			if !ok {
-				row = &UsageReportRow{Key: r.Key, Label: r.Key}
-				byKey[r.Key] = row
-				keys = append(keys, r.Key)
-			}
-			row.Metrics.add(r.Metric, r.Total)
-			out.Totals.add(r.Metric, r.Total)
-		}
-		labels, err := usageLabels(ctx, q, sc.TenantID, in.GroupBy, keys)
-		if err != nil {
-			return err
-		}
-		for _, k := range keys {
-			if l, ok := labels[k]; ok && l != "" {
-				byKey[k].Label = l
-			}
-			out.Items = append(out.Items, *byKey[k])
-		}
-		return nil
-	})
-	if err != nil {
+		return err
+	}); err != nil {
 		return nil, fmt.Errorf("usage report: %w", err)
+	}
+
+	out := &UsageReport{GroupBy: in.GroupBy, From: from, To: to, TZ: win.Loc.String()}
+	byKey := make(map[string]*UsageReportRow, len(rows))
+	var keys []string
+	for _, r := range rows {
+		row, ok := byKey[r.Key]
+		if !ok {
+			row = &UsageReportRow{Key: r.Key, Label: r.Key}
+			byKey[r.Key] = row
+			keys = append(keys, r.Key)
+		}
+		row.Metrics.add(r.Metric, r.Total)
+		out.Totals.add(r.Metric, r.Total)
+	}
+
+	var labels map[string]string
+	if usageGroupNeedsLabels(in.GroupBy) && len(keys) > 0 {
+		if err := withScopeReadBatch(ctx, s.store, readScope, func(q *sqlc.Queries) error {
+			var err error
+			labels, err = usageLabels(ctx, q, sc.TenantID, in.GroupBy, keys)
+			return err
+		}); err != nil {
+			return nil, fmt.Errorf("usage report: %w", err)
+		}
+	}
+	for _, k := range keys {
+		if l, ok := labels[k]; ok && l != "" {
+			byKey[k].Label = l
+		}
+		out.Items = append(out.Items, *byKey[k])
 	}
 	sort.SliceStable(out.Items, func(i, j int) bool {
 		a, b := out.Items[i], out.Items[j]
