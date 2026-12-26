@@ -276,14 +276,14 @@ func appendCapabilityReadAuthSteps(
 		})
 	}
 	if projectID != "" {
-		steps = append(steps, func(q *sqlc.Queries) error {
-			if _, err := q.GetProject(ctx, sqlc.GetProjectParams{TenantID: a.tenantID, ID: projectID}); err != nil {
-				return notFoundOr(err, "project")
-			}
-			return nil
-		})
-		if !a.tenantAdmin {
-			steps = append(steps, func(q *sqlc.Queries) error {
+		steps = append(steps,
+			func(q *sqlc.Queries) error {
+				if _, err := q.GetProject(ctx, sqlc.GetProjectParams{TenantID: a.tenantID, ID: projectID}); err != nil {
+					return notFoundOr(err, "project")
+				}
+				return nil
+			},
+			func(q *sqlc.Queries) error {
 				role, err := q.GetProjectMemberRole(ctx, sqlc.GetProjectMemberRoleParams{
 					TenantID: a.tenantID, ProjectID: projectID, UserID: a.p.UserID,
 				})
@@ -291,8 +291,8 @@ func appendCapabilityReadAuthSteps(
 					return err
 				}
 				return authz.CanProject(a.p, role, authz.ProjectRead)
-			})
-		}
+			},
+		)
 	}
 	return steps
 }

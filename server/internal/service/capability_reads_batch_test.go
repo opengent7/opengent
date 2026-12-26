@@ -976,7 +976,7 @@ func TestCapabilityReadsBatchSkills(t *testing.T) {
 				}
 			})
 
-			t.Run("SuperAdmin_ProjectScoped_ChecksGetProject_SkipsRoleQueries", func(t *testing.T) {
+			t.Run("SuperAdmin_ProjectScoped_ChecksProjectVisible_SkipsListRoles", func(t *testing.T) {
 				db := newCapReadFixtureDB()
 				st, base := mode.make(db)
 				svc := NewCapabilityService(st, nil, nil, nil, nil)
@@ -986,12 +986,12 @@ func TestCapabilityReadsBatchSkills(t *testing.T) {
 					t.Fatalf("ListSkills superadmin project: %v", err)
 				}
 				assertZeroTxAndReadOnlyScope(t, base, "usr_super")
-				if db.count("GetProject") != 1 {
-					t.Fatalf("expected SuperAdmin to run GetProject for projectID != '', got %d", db.count("GetProject"))
+				if db.count("GetProject") != 1 || db.count("GetProjectMemberRole") != 1 {
+					t.Fatalf("expected SuperAdmin to run GetProject=1 and GetProjectMemberRole=1 for projectID != '', got getProject=%d memberRole=%d",
+						db.count("GetProject"), db.count("GetProjectMemberRole"))
 				}
-				if db.count("ListProjectRolesOfUser") != 0 || db.count("GetProjectMemberRole") != 0 {
-					t.Fatalf("expected SuperAdmin to skip role queries, got list=%d member=%d",
-						db.count("ListProjectRolesOfUser"), db.count("GetProjectMemberRole"))
+				if db.count("ListProjectRolesOfUser") != 0 {
+					t.Fatalf("expected SuperAdmin to skip ListProjectRolesOfUser, got %d", db.count("ListProjectRolesOfUser"))
 				}
 				if mode.batch && base.batchCalls.Load() != 1 {
 					t.Fatalf("batchCalls=%d, want 1", base.batchCalls.Load())
@@ -1005,6 +1005,81 @@ func TestCapabilityReadsBatchSkills(t *testing.T) {
 				}
 				if slices.Contains(ids, "skl_p_b") {
 					t.Fatalf("project-b skill leaked into prj_a list: %v", ids)
+				}
+			})
+
+			t.Run("Admin_ProjectVisible_ErrorPrecedenceAndErrNoRowsPass", func(t *testing.T) {
+				memberRoleErr := errors.New("project_members db timeout")
+				downstreamErr := errors.New("downstream query boom")
+
+				for _, admin := range []struct {
+					name   string
+					userID string
+					ctx    context.Context
+				}{
+					{name: "TenantAdmin", userID: "usr_tadmin", ctx: capReadCtx("usr_tadmin", authz.TenantAdmin, false)},
+					{name: "SuperAdmin", userID: "usr_super", ctx: capReadCtx("usr_super", "", true)},
+				} {
+					t.Run(admin.name+"/ErrNoRowsPassesCanProject", func(t *testing.T) {
+						db := newCapReadFixtureDB()
+						st, base := mode.make(db)
+						svc := NewCapabilityService(st, nil, nil, nil, nil)
+
+						views, err := svc.ListSkills(admin.ctx, "prj_a")
+						if err != nil {
+							t.Fatalf("ListSkills %s project with ErrNoRows member role: %v", admin.name, err)
+						}
+						assertZeroTxAndReadOnlyScope(t, base, admin.userID)
+						if db.count("ListProjectRolesOfUser") != 0 {
+							t.Fatalf("expected %s to skip ListProjectRolesOfUser, got %d", admin.name, db.count("ListProjectRolesOfUser"))
+						}
+						if db.count("GetProject") != 1 || db.count("GetProjectMemberRole") != 1 {
+							t.Fatalf("expected GetProject=1 & GetProjectMemberRole=1, got %d & %d",
+								db.count("GetProject"), db.count("GetProjectMemberRole"))
+						}
+						if mode.batch && base.batchCalls.Load() != 1 {
+							t.Fatalf("batchCalls=%d, want 1", base.batchCalls.Load())
+						}
+						if len(views) == 0 {
+							t.Fatalf("expected visible skills for %s", admin.name)
+						}
+					})
+
+					t.Run(admin.name+"/MemberRoleDBErrorBeatsDownstream", func(t *testing.T) {
+						db := newCapReadFixtureDB()
+						db.errOnQuery = map[string]error{
+							"GetProjectMemberRole":      memberRoleErr,
+							"ListSkills":                downstreamErr,
+							"ListCapabilityAssignments": downstreamErr,
+							"SkillVersionNumbers":       downstreamErr,
+						}
+						st, base := mode.make(db)
+						svc := NewCapabilityService(st, nil, nil, nil, nil)
+
+						_, err := svc.ListSkills(admin.ctx, "prj_a")
+						if !errors.Is(err, memberRoleErr) {
+							t.Fatalf("err = %v, want %v", err, memberRoleErr)
+						}
+						assertZeroTxAndReadOnlyScope(t, base, admin.userID)
+					})
+
+					t.Run(admin.name+"/MissingProjectNotFoundBeatsMemberRoleAndDownstream", func(t *testing.T) {
+						db := newCapReadFixtureDB()
+						db.errOnQuery = map[string]error{
+							"GetProjectMemberRole":      memberRoleErr,
+							"ListSkills":                downstreamErr,
+							"ListCapabilityAssignments": downstreamErr,
+							"SkillVersionNumbers":       downstreamErr,
+						}
+						st, base := mode.make(db)
+						svc := NewCapabilityService(st, nil, nil, nil, nil)
+
+						_, err := svc.ListSkills(admin.ctx, "prj_missing")
+						if !capReadErrCode(err, errs.CodeNotFound) {
+							t.Fatalf("err = %v, want NotFound", err)
+						}
+						assertZeroTxAndReadOnlyScope(t, base, admin.userID)
+					})
 				}
 			})
 
@@ -1554,8 +1629,30 @@ func legacyBeforeListSkills(ctx context.Context, s *CapabilityService, projectID
 }
 
 func legacyBeforeListMarketplace(ctx context.Context, s *CapabilityService, in ListMarketplaceInput) (MarketplaceListView, error) {
+	kind := strings.TrimSpace(in.Kind)
+	if kind != "" && kind != magpiemarket.KindMCP && kind != magpiemarket.KindSkill && kind != magpiemarket.KindPlugin {
+		return MarketplaceListView{}, invalidArgument("kind", errors.New("must be mcp, skill or plugin"))
+	}
+	pageSize := in.PageSize
+	if pageSize <= 0 {
+		pageSize = defaultMarketplacePageSize
+	}
+	if pageSize > maxMarketplacePageSize {
+		pageSize = maxMarketplacePageSize
+	}
+	var afterID string
+	if tok := strings.TrimSpace(in.PageToken); tok != "" {
+		var err error
+		afterID, err = decodeMarketplaceCursor(tok)
+		if err != nil {
+			return MarketplaceListView{}, invalidArgument("page_token", err)
+		}
+	}
+
+	var tenantID string
 	installed := map[string]string{}
 	if err := s.withAccess(ctx, func(q *sqlc.Queries, a capAccess) error {
+		tenantID = a.tenantID
 		if in.ProjectID != "" {
 			if err := projectVisible(ctx, q, a.tenantID, in.ProjectID, a.p); err != nil {
 				return err
@@ -1565,39 +1662,113 @@ func legacyBeforeListMarketplace(ctx context.Context, s *CapabilityService, in L
 		if err != nil {
 			return err
 		}
-		if rows, err := q.ListMcpServers(ctx, a.tenantID); err != nil {
-			return err
-		} else {
+		if kind == "" || kind == magpiemarket.KindMCP {
+			rows, err := q.ListMcpServers(ctx, a.tenantID)
+			if err != nil {
+				return err
+			}
 			for _, r := range rows {
-				if a.capabilityVisible(mcpEntry(r), r.ID, in.ProjectID, pm) {
+				if !a.capabilityVisible(mcpEntry(r), r.ID, in.ProjectID, pm) {
+					continue
+				}
+				if in.ProjectID == "" || r.Scope == "tenant" || r.ProjectID == in.ProjectID {
 					installed[magpiemarket.KindMCP+":"+r.Name] = r.ID
 				}
 			}
 		}
-		if rows, err := q.ListSkills(ctx, a.tenantID); err != nil {
-			return err
-		} else {
+		if kind == "" || kind == magpiemarket.KindSkill {
+			rows, err := q.ListSkills(ctx, a.tenantID)
+			if err != nil {
+				return err
+			}
 			for _, r := range rows {
-				if a.capabilityVisible(skillEntry(r), r.ID, in.ProjectID, pm) {
+				if !a.capabilityVisible(skillEntry(r), r.ID, in.ProjectID, pm) {
+					continue
+				}
+				if in.ProjectID == "" || r.Scope == "tenant" || r.ProjectID == in.ProjectID {
 					installed[magpiemarket.KindSkill+":"+r.Name] = r.ID
 				}
 			}
 		}
-		if rows, err := q.ListAgentPlugins(ctx, a.tenantID); err != nil {
-			return err
-		} else {
+		if kind == "" || kind == magpiemarket.KindPlugin {
+			rows, err := q.ListAgentPlugins(ctx, a.tenantID)
+			if err != nil {
+				return err
+			}
 			for _, r := range rows {
-				if a.capabilityVisible(pluginEntry(r), r.ID, in.ProjectID, pm) {
-					installed[magpiemarket.KindPlugin+":"+r.Name] = r.ID
+				if !a.capabilityVisible(pluginEntry(r), r.ID, in.ProjectID, pm) {
+					continue
 				}
+				installed[magpiemarket.KindPlugin+":"+r.Name] = r.ID
 			}
 		}
 		return nil
 	}); err != nil {
 		return MarketplaceListView{}, err
 	}
-	res := magpiemarket.Search(ctx, "", "", "", nil)
-	return MarketplaceListView{Total: len(res.Items)}, nil
+
+	onlineClient := s.onlineMarketplace
+	rateDegraded := false
+	if onlineClient != nil && strings.TrimSpace(in.Query) != "" && !s.allowOnlineMarket(ctx, tenantID) {
+		onlineClient = nil
+		rateDegraded = true
+	}
+	searchRes := magpiemarket.Search(ctx, kind, in.Category, in.Query, onlineClient)
+	if rateDegraded {
+		searchRes.Degraded = true
+	}
+	all := searchRes.Items
+	total := len(all)
+
+	startIdx := 0
+	if afterID != "" {
+		found := false
+		for i, it := range all {
+			if it.ID == afterID {
+				startIdx = i + 1
+				found = true
+				break
+			}
+		}
+		if !found {
+			startIdx = total
+		}
+	}
+
+	endIdx := min(startIdx+pageSize, total)
+	slice := all[startIdx:endIdx]
+	views := make([]MarketplaceItemView, len(slice))
+	for i, it := range slice {
+		instID := installed[it.Kind+":"+it.SuggestedName]
+		views[i] = MarketplaceItemView{
+			Item:        it,
+			Installed:   instID != "",
+			InstalledID: instID,
+		}
+	}
+
+	nextToken := ""
+	if endIdx < total && len(slice) > 0 {
+		nextToken = encodeMarketplaceCursor(slice[len(slice)-1].ID)
+	}
+
+	mcpCount, skillCount, pluginCount := magpiemarket.Counts()
+	categories := magpiemarket.Categories(kind)
+	if categories == nil {
+		categories = []string{}
+	}
+	return MarketplaceListView{
+		Items:         views,
+		NextPageToken: nextToken,
+		Categories:    categories,
+		Total:         total,
+		MCPCount:      mcpCount,
+		SkillCount:    skillCount,
+		PluginCount:   pluginCount,
+		Custom:        searchRes.Custom,
+		Degraded:      searchRes.Degraded,
+		Source:        searchRes.Source,
+	}, nil
 }
 
 func legacyBeforeGetMcpServer(ctx context.Context, s *CapabilityService, id string) (McpView, error) {
@@ -1616,7 +1787,11 @@ func legacyBeforeGetMcpServer(ctx context.Context, s *CapabilityService, id stri
 		}
 		return err
 	})
-	return out, err
+	if err != nil {
+		return McpView{}, err
+	}
+	out.UncoveredDomains = s.uncovered(ctx, out.ProjectID, mcpTargets(out.row))
+	return out, nil
 }
 
 func BenchmarkCapabilityReadsBatch(b *testing.B) {
