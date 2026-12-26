@@ -88,6 +88,19 @@ func withScopeReadBatch(ctx context.Context, st Store, scope store.Scope, steps 
 	})
 }
 
+func buildResolvedTenantScope(id auth.Identity, tenantID, slug, status, role, membershipStatus string, serviceAccountFound bool) (tenant.Scope, error) {
+	if membershipStatus != "active" {
+		role = ""
+	}
+	if (role == "" && !id.IsSuperAdmin) || (id.IsServiceAccount() && !serviceAccountFound) {
+		return tenant.Scope{}, errs.NotFound("tenant")
+	}
+	if !id.IsSuperAdmin && status != domain.TenantActive && (status != domain.TenantDeleting || role != authz.TenantAdmin) {
+		return tenant.Scope{}, errs.New(errs.CodeTenantSuspended, "tenant is suspended")
+	}
+	return tenant.Scope{TenantID: tenantID, Slug: slug, Status: status, Role: role, SuperAdmin: id.IsSuperAdmin}, nil
+}
+
 func (s *TenantService) Resolve(ctx context.Context, id auth.Identity, ref string) (tenant.Scope, error) {
 	isID := ids.Valid(ids.Tenant, ref)
 	if id.IsServiceAccount() && isID {
@@ -100,17 +113,7 @@ func (s *TenantService) Resolve(ctx context.Context, id auth.Identity, ref strin
 		if err != nil {
 			return tenant.Scope{}, notFoundOrWrap(err, "tenant", fmt.Sprintf("resolve tenant %q", ref))
 		}
-		role := ""
-		if row.MembershipStatus == "active" {
-			role = row.Role
-		}
-		if (role == "" && !id.IsSuperAdmin) || !row.ServiceAccountFound {
-			return tenant.Scope{}, errs.NotFound("tenant")
-		}
-		if !id.IsSuperAdmin && row.Status != domain.TenantActive && (row.Status != domain.TenantDeleting || role != authz.TenantAdmin) {
-			return tenant.Scope{}, errs.New(errs.CodeTenantSuspended, "tenant is suspended")
-		}
-		return tenant.Scope{TenantID: row.ID, Slug: row.Slug, Status: row.Status, Role: role, SuperAdmin: id.IsSuperAdmin}, nil
+		return buildResolvedTenantScope(id, row.ID, row.Slug, row.Status, row.Role, row.MembershipStatus, row.ServiceAccountFound)
 	}
 
 	scope := store.Scope{UserID: id.UserID, ReadOnly: true}
@@ -149,6 +152,7 @@ func (s *TenantService) Resolve(ctx context.Context, id auth.Identity, ref strin
 	if role == "" && !id.IsSuperAdmin {
 		return tenant.Scope{}, errs.NotFound("tenant")
 	}
+	serviceAccountFound := false
 	if id.IsServiceAccount() {
 		err := withScopeReadBatch(ctx, s.store, store.Scope{TenantID: tenantID, UserID: id.UserID, ReadOnly: true}, func(q *sqlc.Queries) error {
 			_, err := q.GetServiceAccount(ctx, sqlc.GetServiceAccountParams{TenantID: tenantID, ID: id.UserID})
@@ -157,11 +161,9 @@ func (s *TenantService) Resolve(ctx context.Context, id auth.Identity, ref strin
 		if err != nil {
 			return tenant.Scope{}, notFoundOrWrap(err, "tenant", fmt.Sprintf("resolve service account tenant %q", ref))
 		}
+		serviceAccountFound = true
 	}
-	if !id.IsSuperAdmin && status != domain.TenantActive && (status != domain.TenantDeleting || role != authz.TenantAdmin) {
-		return tenant.Scope{}, errs.New(errs.CodeTenantSuspended, "tenant is suspended")
-	}
-	return tenant.Scope{TenantID: tenantID, Slug: slug, Status: status, Role: role, SuperAdmin: id.IsSuperAdmin}, nil
+	return buildResolvedTenantScope(id, tenantID, slug, status, role, membershipStatus, serviceAccountFound)
 }
 
 func (s *TenantService) Get(ctx context.Context) (*TenantView, error) {

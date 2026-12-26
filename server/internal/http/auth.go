@@ -13,10 +13,15 @@ import (
 	"github.com/opengent7/opengent/server/internal/http/gen"
 	"github.com/opengent7/opengent/server/internal/pkg/errs"
 	"github.com/opengent7/opengent/server/internal/pkg/logx"
+	"github.com/opengent7/opengent/server/internal/tenant"
 )
 
 type Authenticator interface {
 	Authenticate(ctx context.Context, accessToken string) (auth.Identity, error)
+}
+
+type TenantAuthenticator interface {
+	AuthenticateWithTenant(ctx context.Context, accessToken, tenantRef string) (auth.Identity, tenant.Resolution, error)
 }
 
 var allowedBeforePasswordChange = map[string]bool{
@@ -50,9 +55,11 @@ type RateLimiter interface {
 	Allow(key string) (bool, time.Duration)
 }
 
-func authenticate(authn Authenticator, serviceAccounts RateLimiter, ops map[string]operation) gen.StrictMiddlewareFunc {
+func authenticate(authn Authenticator, serviceAccounts RateLimiter, ops map[string]operation, canPreResolveTenant bool) gen.StrictMiddlewareFunc {
+	tenantAuthn, hasTenantAuthn := authn.(TenantAuthenticator)
 	return func(next gen.StrictHandlerFunc, operationID string) gen.StrictHandlerFunc {
-		if ops[operationID].public {
+		op := ops[operationID]
+		if op.public {
 			if operationID == "Logout" && authn != nil {
 				return func(c *gin.Context, req any) (any, error) {
 					if token, ok := bearerToken(c.GetHeader("Authorization")); ok {
@@ -71,7 +78,20 @@ func authenticate(authn Authenticator, serviceAccounts RateLimiter, ops map[stri
 			if !ok || authn == nil {
 				return nil, errs.New(errs.CodeUnauthenticated, "authentication required")
 			}
-			id, err := authn.Authenticate(c.Request.Context(), token)
+			var (
+				id         auth.Identity
+				resolution tenant.Resolution
+				err        error
+				ref        string
+			)
+			if hasTenantAuthn && canPreResolveTenant && op.tenant != tenantNone {
+				ref = rawTenantRef(c, op.tenant)
+			}
+			if ref != "" {
+				id, resolution, err = tenantAuthn.AuthenticateWithTenant(c.Request.Context(), token, ref)
+			} else {
+				id, err = authn.Authenticate(c.Request.Context(), token)
+			}
 			if err != nil {
 				return nil, err
 			}
@@ -88,16 +108,25 @@ func authenticate(authn Authenticator, serviceAccounts RateLimiter, ops map[stri
 				if sessionOnlyOperations[operationID] {
 					return nil, errs.New(errs.CodePermissionDenied, "this operation requires a signed-in session, not an API token")
 				}
-				if ops[operationID].write && !id.HasScope("write") {
+				if op.write && !id.HasScope("write") {
 					return nil, errs.New(errs.CodePermissionDenied, "the API token lacks the write scope").
 						WithDetails(map[string]any{"scope": "write"})
 				}
-				if !ops[operationID].write && !id.HasScope("read") {
+				if !op.write && !id.HasScope("read") {
 					return nil, errs.New(errs.CodePermissionDenied, "the API token lacks the read scope").
 						WithDetails(map[string]any{"scope": "read"})
 				}
 			}
 			ctx := auth.WithIdentity(c.Request.Context(), id)
+			if ref != "" && resolution.Resolved && (resolution.Err != nil || resolution.Scope.TenantID != "") {
+				ctx = withPreResolvedTenant(ctx, preResolvedTenant{
+					rawRef:           ref,
+					userID:           id.UserID,
+					isServiceAccount: id.IsServiceAccount(),
+					isSuperAdmin:     id.IsSuperAdmin,
+					resolution:       resolution,
+				})
+			}
 			c.Request = c.Request.WithContext(logx.With(ctx, slog.String("user_id", id.UserID)))
 			return next(c, req)
 		}

@@ -100,7 +100,7 @@ func NewHandler(logger *slog.Logger, api gen.StrictServerInterface, opts Options
 	middlewares := []gen.StrictMiddlewareFunc{
 		resolveTenant(opts.Tenants, ops),
 		auditWrites(opts.Audit, logger, ops),
-		authenticate(opts.Authenticator, opts.ServiceAccountLimiter, ops),
+		authenticate(opts.Authenticator, opts.ServiceAccountLimiter, ops, opts.Tenants != nil),
 	}
 	guarded := map[string]gen.StrictHandlerFunc{}
 	guardedOps := map[string]operation{}

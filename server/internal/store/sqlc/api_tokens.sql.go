@@ -111,6 +111,68 @@ func (q *Queries) GetActiveApiTokenUser(ctx context.Context, arg GetActiveApiTok
 	return i, err
 }
 
+const getActiveApiTokenUserWithTenantByID = `-- name: GetActiveApiTokenUserWithTenantByID :one
+SELECT t.id AS token_id, t.scopes, t.last_used_at,
+       u.id, u.email, u.status, u.is_super_admin, u.must_change_password,
+       coalesce(tn.id, '')::text AS tenant_id,
+       coalesce(tn.slug, '')::text AS tenant_slug,
+       coalesce(tn.status, '')::text AS tenant_status,
+       coalesce(m.role, '')::text AS role,
+       coalesce(m.status, '')::text AS membership_status,
+       (sa.id IS NOT NULL)::boolean AS service_account_found
+FROM api_tokens t
+JOIN users u ON u.id = t.user_id
+LEFT JOIN tenants tn ON tn.id = $1
+LEFT JOIN memberships m ON m.tenant_id = $1 AND m.user_id = u.id
+LEFT JOIN service_accounts sa ON sa.tenant_id = $1 AND sa.id = u.id
+WHERE t.token_hash = $2 AND t.revoked_at IS NULL AND t.expires_at > $3
+`
+
+type GetActiveApiTokenUserWithTenantByIDParams struct {
+	TenantID  string
+	TokenHash string
+	Now       pgtype.Timestamptz
+}
+
+type GetActiveApiTokenUserWithTenantByIDRow struct {
+	TokenID             string
+	Scopes              []string
+	LastUsedAt          pgtype.Timestamptz
+	ID                  string
+	Email               string
+	Status              string
+	IsSuperAdmin        bool
+	MustChangePassword  bool
+	TenantID            string
+	TenantSlug          string
+	TenantStatus        string
+	Role                string
+	MembershipStatus    string
+	ServiceAccountFound bool
+}
+
+func (q *Queries) GetActiveApiTokenUserWithTenantByID(ctx context.Context, arg GetActiveApiTokenUserWithTenantByIDParams) (GetActiveApiTokenUserWithTenantByIDRow, error) {
+	row := q.db.QueryRow(ctx, getActiveApiTokenUserWithTenantByID, arg.TenantID, arg.TokenHash, arg.Now)
+	var i GetActiveApiTokenUserWithTenantByIDRow
+	err := row.Scan(
+		&i.TokenID,
+		&i.Scopes,
+		&i.LastUsedAt,
+		&i.ID,
+		&i.Email,
+		&i.Status,
+		&i.IsSuperAdmin,
+		&i.MustChangePassword,
+		&i.TenantID,
+		&i.TenantSlug,
+		&i.TenantStatus,
+		&i.Role,
+		&i.MembershipStatus,
+		&i.ServiceAccountFound,
+	)
+	return i, err
+}
+
 const listUserApiTokens = `-- name: ListUserApiTokens :many
 SELECT id, user_id, name, token_hash, prefix, last4, scopes, expires_at, last_used_at, revoked_at, created_at, updated_at FROM api_tokens
 WHERE user_id = $1 AND revoked_at IS NULL AND expires_at > $2

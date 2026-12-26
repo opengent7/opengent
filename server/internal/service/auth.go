@@ -24,6 +24,7 @@ import (
 	"github.com/opengent7/opengent/server/internal/ratelimit"
 	"github.com/opengent7/opengent/server/internal/store"
 	"github.com/opengent7/opengent/server/internal/store/sqlc"
+	"github.com/opengent7/opengent/server/internal/tenant"
 )
 
 type Store interface {
@@ -640,6 +641,120 @@ func (s *AuthService) Authenticate(ctx context.Context, accessToken string) (aut
 		UserID: user.ID, SessionID: claims.SessionID, Email: user.Email,
 		IsSuperAdmin: user.IsSuperAdmin, MustChangePassword: user.MustChangePassword,
 	}, nil
+}
+
+func (s *AuthService) AuthenticateWithTenant(ctx context.Context, accessToken, tenantRef string) (auth.Identity, tenant.Resolution, error) {
+	if tenantRef == "" {
+		id, err := s.Authenticate(ctx, accessToken)
+		return id, tenant.Resolution{}, err
+	}
+	if strings.HasPrefix(accessToken, APITokenPrefix) || strings.HasPrefix(accessToken, ServiceAccountKeyPrefix) {
+		return s.authenticateAPITokenWithTenant(ctx, accessToken, tenantRef)
+	}
+	claims, err := s.signer.Verify(accessToken)
+	if err != nil {
+		return auth.Identity{}, tenant.Resolution{}, errs.Wrap(errs.CodeUnauthenticated, "invalid access token", err)
+	}
+	if ids.IsServiceAccount(claims.Subject) {
+		id, err := s.Authenticate(ctx, accessToken)
+		return id, tenant.Resolution{}, err
+	}
+	now := s.clock.Now()
+	isID := ids.Valid(ids.Tenant, tenantRef)
+	var (
+		user          sqlc.User
+		sessionLoaded bool
+		sessionNoRows bool
+
+		tenantID         string
+		slug             string
+		status           string
+		role             string
+		membershipStatus string
+		tenantLoaded     bool
+		tenantNoRows     bool
+		tenantErr        error
+	)
+	batchErr := withScopeReadBatch(ctx, s.store, store.Scope{UserID: claims.Subject, ReadOnly: true},
+		func(q *sqlc.Queries) error {
+			sessionLoaded, sessionNoRows = false, false
+			u, err := q.GetActiveSessionUser(ctx, sqlc.GetActiveSessionUserParams{
+				FamilyID: claims.SessionID, UserID: claims.Subject, Now: ts(now),
+			})
+			if err != nil {
+				if errors.Is(err, pgx.ErrNoRows) {
+					sessionNoRows = true
+					return errInvalidSession
+				}
+				return err
+			}
+			user = u
+			sessionLoaded = true
+			return nil
+		},
+		func(q *sqlc.Queries) error {
+			tenantLoaded, tenantNoRows, tenantErr = false, false, nil
+			if isID {
+				row, err := q.ResolveTenantByID(ctx, sqlc.ResolveTenantByIDParams{ID: tenantRef, UserID: claims.Subject})
+				if err != nil {
+					if errors.Is(err, pgx.ErrNoRows) {
+						tenantNoRows = true
+						return nil
+					}
+					tenantErr = err
+					return err
+				}
+				tenantID, slug, status, role, membershipStatus = row.ID, row.Slug, row.Status, row.Role, row.MembershipStatus
+				tenantLoaded = true
+				return nil
+			}
+			row, err := q.ResolveTenantBySlug(ctx, sqlc.ResolveTenantBySlugParams{Slug: tenantRef, UserID: claims.Subject})
+			if err != nil {
+				if errors.Is(err, pgx.ErrNoRows) {
+					tenantNoRows = true
+					return nil
+				}
+				tenantErr = err
+				return err
+			}
+			tenantID, slug, status, role, membershipStatus = row.ID, row.Slug, row.Status, row.Role, row.MembershipStatus
+			tenantLoaded = true
+			return nil
+		},
+	)
+	if sessionNoRows {
+		return auth.Identity{}, tenant.Resolution{}, errInvalidSession
+	}
+	if !sessionLoaded {
+		return auth.Identity{}, tenant.Resolution{}, fmt.Errorf("load session %s: %w", claims.SessionID, batchErr)
+	}
+	if batchErr != nil && (tenantErr == nil || !errors.Is(batchErr, tenantErr)) {
+		return auth.Identity{}, tenant.Resolution{}, fmt.Errorf("load session %s: %w", claims.SessionID, batchErr)
+	}
+	if user.Status != "active" {
+		return auth.Identity{}, tenant.Resolution{}, errAccountDisabled
+	}
+	if d := domain.LockedFor(timePtr(user.LockedUntil), now); d > 0 {
+		return auth.Identity{}, tenant.Resolution{}, accountLocked(d)
+	}
+	id := auth.Identity{
+		UserID: user.ID, SessionID: claims.SessionID, Email: user.Email,
+		IsSuperAdmin: user.IsSuperAdmin, MustChangePassword: user.MustChangePassword,
+	}
+	if batchErr != nil || id.IsServiceAccount() {
+		return id, tenant.Resolution{}, nil
+	}
+	if tenantNoRows {
+		if id.IsSuperAdmin {
+			return id, tenant.Resolution{}, nil
+		}
+		return id, tenant.Resolution{Err: errs.NotFound("tenant"), Resolved: true}, nil
+	}
+	if !tenantLoaded {
+		return id, tenant.Resolution{}, nil
+	}
+	sc, rerr := buildResolvedTenantScope(id, tenantID, slug, status, role, membershipStatus, false)
+	return id, tenant.Resolution{Scope: sc, Err: rerr, Resolved: true}, nil
 }
 
 func (s *AuthService) ChangePassword(ctx context.Context, id auth.Identity, current, next string) error {

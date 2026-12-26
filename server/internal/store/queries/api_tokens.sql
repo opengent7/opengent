@@ -24,5 +24,21 @@ SELECT t.id AS token_id, t.scopes, t.last_used_at, u.id, u.email, u.status, u.is
 FROM api_tokens t JOIN users u ON u.id = t.user_id
 WHERE t.token_hash = sqlc.arg('token_hash') AND t.revoked_at IS NULL AND t.expires_at > sqlc.arg('now');
 
+-- name: GetActiveApiTokenUserWithTenantByID :one
+SELECT t.id AS token_id, t.scopes, t.last_used_at,
+       u.id, u.email, u.status, u.is_super_admin, u.must_change_password,
+       coalesce(tn.id, '')::text AS tenant_id,
+       coalesce(tn.slug, '')::text AS tenant_slug,
+       coalesce(tn.status, '')::text AS tenant_status,
+       coalesce(m.role, '')::text AS role,
+       coalesce(m.status, '')::text AS membership_status,
+       (sa.id IS NOT NULL)::boolean AS service_account_found
+FROM api_tokens t
+JOIN users u ON u.id = t.user_id
+LEFT JOIN tenants tn ON tn.id = sqlc.arg('tenant_id')
+LEFT JOIN memberships m ON m.tenant_id = sqlc.arg('tenant_id') AND m.user_id = u.id
+LEFT JOIN service_accounts sa ON sa.tenant_id = sqlc.arg('tenant_id') AND sa.id = u.id
+WHERE t.token_hash = sqlc.arg('token_hash') AND t.revoked_at IS NULL AND t.expires_at > sqlc.arg('now');
+
 -- name: TouchApiToken :exec
 UPDATE api_tokens SET last_used_at = sqlc.arg('at') WHERE id = sqlc.arg('id');
