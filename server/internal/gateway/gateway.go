@@ -495,6 +495,33 @@ func (s *statusRecorder) Hijack() (net.Conn, *bufio.ReadWriter, error) {
 	return conn, rw, nil
 }
 
+func isHealthProbePath(p string) bool {
+	return p == "/healthz" || p == "/api/v1/healthz" || p == "/api/v1/livez"
+}
+
+func isStaticAssetPath(p string) bool {
+	return (strings.HasPrefix(p, "/assets/") || strings.HasPrefix(p, "/admin/assets/")) &&
+		!strings.Contains(p, "..")
+}
+
+func accessLogLevel(method, p string, status int) slog.Level {
+	if status >= http.StatusInternalServerError {
+		return slog.LevelWarn
+	}
+	if status >= http.StatusBadRequest {
+		return slog.LevelInfo
+	}
+	if method == http.MethodGet || method == http.MethodHead {
+		if isHealthProbePath(p) && status >= http.StatusOK && status < http.StatusMultipleChoices {
+			return slog.LevelDebug
+		}
+		if isStaticAssetPath(p) && status >= http.StatusOK && status < http.StatusBadRequest {
+			return slog.LevelDebug
+		}
+	}
+	return slog.LevelInfo
+}
+
 func accessLog(logger *slog.Logger, trusted []*net.IPNet, next http.Handler) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		start := time.Now()
@@ -503,9 +530,20 @@ func accessLog(logger *slog.Logger, trusted []*net.IPNet, next http.Handler) htt
 		if rec.status == 0 {
 			rec.status = http.StatusOK
 		}
-		logger.InfoContext(r.Context(), "access",
-			"host", r.Host, "method", r.Method, "path", r.URL.Path, "status", rec.status,
-			"bytes", rec.bytes, "duration_ms", time.Since(start).Milliseconds(),
-			"remote", r.RemoteAddr, "client_ip", clientIP(r, trusted))
+		ctx := r.Context()
+		level := accessLogLevel(r.Method, r.URL.Path, rec.status)
+		if logger == nil || !logger.Enabled(ctx, level) {
+			return
+		}
+		logger.LogAttrs(ctx, level, "access",
+			slog.String("host", r.Host),
+			slog.String("method", r.Method),
+			slog.String("path", r.URL.Path),
+			slog.Int("status", rec.status),
+			slog.Int64("bytes", rec.bytes),
+			slog.Int64("duration_ms", time.Since(start).Milliseconds()),
+			slog.String("remote", r.RemoteAddr),
+			slog.String("client_ip", clientIP(r, trusted)),
+		)
 	})
 }

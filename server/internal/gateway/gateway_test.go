@@ -658,7 +658,7 @@ func TestAPIProxyTrustedProxies(t *testing.T) {
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
 			logs.Reset()
-			req := httptest.NewRequest(http.MethodGet, "https://opengent.test/api/v1/healthz", nil)
+			req := httptest.NewRequest(http.MethodGet, "https://opengent.test/api/v1/projects", nil)
 			req.RemoteAddr = tc.remote
 			for _, v := range tc.xff {
 				req.Header.Add("X-Forwarded-For", v)
