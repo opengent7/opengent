@@ -988,6 +988,34 @@ func (q *Queries) LatestModelUsageHour(ctx context.Context, tenantID string) (pg
 	return period_start, err
 }
 
+const listDispatchingLLMAttemptTenantsBefore = `-- name: ListDispatchingLLMAttemptTenantsBefore :many
+SELECT DISTINCT tenant_id
+FROM llm_attempts
+WHERE status = 'dispatching' AND started_at < $1
+ORDER BY tenant_id
+`
+
+// scope: platform 跨租户发现超时未结束的 dispatching 尝试所属租户，避免对空闲租户逐个开事务。
+func (q *Queries) ListDispatchingLLMAttemptTenantsBefore(ctx context.Context, before pgtype.Timestamptz) ([]string, error) {
+	rows, err := q.db.Query(ctx, listDispatchingLLMAttemptTenantsBefore, before)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []string{}
+	for rows.Next() {
+		var tenant_id string
+		if err := rows.Scan(&tenant_id); err != nil {
+			return nil, err
+		}
+		items = append(items, tenant_id)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
 const listKnownLLMAttemptTraceIDs = `-- name: ListKnownLLMAttemptTraceIDs :many
 SELECT DISTINCT backend_trace_id::text FROM llm_attempts
 WHERE tenant_id = $1 AND backend_trace_id = ANY($2::text[])
@@ -1547,6 +1575,76 @@ func (q *Queries) ListModelUsageRollupMarks(ctx context.Context, arg ListModelUs
 			return nil, err
 		}
 		items = append(items, period_start)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
+const listModelUsageRollupWorkPlatform = `-- name: ListModelUsageRollupWorkPlatform :many
+WITH tenant_since AS (
+    SELECT t.id AS tenant_id,
+           GREATEST(
+               $2::timestamptz,
+               COALESCE(lh.period_start - interval '1 hour', $2::timestamptz)
+           ) AS since
+    FROM tenants t
+    LEFT JOIN LATERAL (
+        SELECT h.period_start
+        FROM llm_usage_hourly h
+        WHERE h.tenant_id = t.id
+        ORDER BY h.period_start DESC
+        LIMIT 1
+    ) lh ON true
+)
+SELECT ts.tenant_id, w.period_start
+FROM tenant_since ts
+CROSS JOIN LATERAL (
+    SELECT date_trunc('hour', e.occurred_at)::timestamptz AS period_start
+    FROM llm_usage_events e
+    WHERE e.tenant_id = ts.tenant_id
+      AND e.occurred_at >= ts.since
+      AND e.occurred_at < $1::timestamptz
+    UNION
+    SELECT date_trunc('hour', a.occurred_at)::timestamptz AS period_start
+    FROM llm_attempt_usage_events a
+    WHERE a.tenant_id = ts.tenant_id
+      AND a.occurred_at >= ts.since
+      AND a.occurred_at < $1::timestamptz
+    UNION
+    SELECT m.period_start::timestamptz AS period_start
+    FROM llm_usage_rollup_marks m
+    WHERE m.tenant_id = ts.tenant_id
+      AND m.period_start < $1::timestamptz
+) w
+ORDER BY ts.tenant_id ASC, w.period_start ASC
+`
+
+type ListModelUsageRollupWorkPlatformParams struct {
+	Until pgtype.Timestamptz
+	Floor pgtype.Timestamptz
+}
+
+type ListModelUsageRollupWorkPlatformRow struct {
+	TenantID    string
+	PeriodStart pgtype.Timestamptz
+}
+
+// scope: platform 跨租户发现需要小时汇总或清理窗口外标记的 (tenant_id, period_start) 工作项，避免对空闲租户逐个开事务。
+func (q *Queries) ListModelUsageRollupWorkPlatform(ctx context.Context, arg ListModelUsageRollupWorkPlatformParams) ([]ListModelUsageRollupWorkPlatformRow, error) {
+	rows, err := q.db.Query(ctx, listModelUsageRollupWorkPlatform, arg.Until, arg.Floor)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []ListModelUsageRollupWorkPlatformRow{}
+	for rows.Next() {
+		var i ListModelUsageRollupWorkPlatformRow
+		if err := rows.Scan(&i.TenantID, &i.PeriodStart); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
 	}
 	if err := rows.Err(); err != nil {
 		return nil, err
