@@ -774,8 +774,20 @@ func (s *EgressService) SyncEgress(ctx context.Context, now time.Time) error {
 		nodes = batchNodes
 		tunnelRows = batchTunnel
 	case nodesLoaded && !tunnelLoaded:
-		nodes = batchNodes
 		tunnelErr = listErr
+		if ctx.Err() != nil {
+			nodesErr = ctx.Err()
+		} else {
+			var fetched []sqlc.ListEgressNodesRow
+			nodesErr = s.store.WithScope(ctx, store.Scope{Platform: true, ReadOnly: true}, func(q *sqlc.Queries) error {
+				var err error
+				fetched, err = q.ListEgressNodes(ctx, cutoff)
+				return err
+			})
+			if nodesErr == nil {
+				nodes = fetched
+			}
+		}
 	case !nodesLoaded && ctx.Err() == nil:
 		var fallbackGroup errgroup.Group
 		fallbackGroup.Go(func() error {
