@@ -144,27 +144,22 @@ describe("scripts-suite: run-parallel-tasks", { concurrency: true }, () => {
     try {
       const aReady = path.join(dir, "a.ready");
       const bReady = path.join(dir, "b.ready");
-      const waitScript = (mine, peer, label) => `
-        const fs = require("node:fs");
-        fs.writeFileSync(${JSON.stringify(mine)}, "1");
-        const deadline = Date.now() + 5000;
-        const tick = () => {
-          if (fs.existsSync(${JSON.stringify(peer)})) {
-            console.log(${JSON.stringify(label)});
-            return;
-          }
-          if (Date.now() > deadline) {
-            console.error("barrier timeout");
-            process.exit(1);
-          }
-          setTimeout(tick, 15);
-        };
-        tick();
-      `;
+      const barrierScript = [
+        'const fs = require("node:fs");',
+        'const [mine, peer, label] = process.argv.slice(1);',
+        'fs.writeFileSync(mine, "1");',
+        "const deadline = Date.now() + 5000;",
+        "const tick = () => {",
+        "  if (fs.existsSync(peer)) { console.log(label); return; }",
+        '  if (Date.now() > deadline) { console.error("barrier timeout"); process.exit(1); }',
+        "  setTimeout(tick, 15);",
+        "};",
+        "tick();",
+      ].join("\n");
       const tasks = [
         {
           id: "worker-a",
-          steps: [{ cmd: process.execPath, args: ["-e", waitScript(aReady, bReady, "one")], cwd: dir }],
+          steps: [{ cmd: process.execPath, args: ["-e", barrierScript, aReady, bReady, "one"], cwd: dir }],
         },
         {
           id: "fast-fail",
@@ -172,7 +167,7 @@ describe("scripts-suite: run-parallel-tasks", { concurrency: true }, () => {
         },
         {
           id: "worker-b",
-          steps: [{ cmd: process.execPath, args: ["-e", waitScript(bReady, aReady, "three")], cwd: dir }],
+          steps: [{ cmd: process.execPath, args: ["-e", barrierScript, bReady, aReady, "three"], cwd: dir }],
         },
       ];
       const res = await runTasks(tasks, { concurrency: 3 });
@@ -196,22 +191,23 @@ describe("scripts-suite: run-parallel-tasks", { concurrency: true }, () => {
     const dir = mkdtempSync(path.join(tmpdir(), "og-parallel-dag-"));
     try {
       const orderFile = path.join(dir, "order.log");
-      const append = (label) =>
-        `require("node:fs").appendFileSync(${JSON.stringify(orderFile)}, ${JSON.stringify(label + "\n")})`;
+      const appendScript = 'require("node:fs").appendFileSync(process.argv[1], process.argv[2] + "\\n");';
+      const delayedAppendScript =
+        'setTimeout(() => { require("node:fs").appendFileSync(process.argv[1], process.argv[2] + "\\n"); }, 40);';
 
       const okTasks = [
         {
           id: "downstream",
           dependsOn: ["dep-a", "dep-b"],
-          steps: [{ cmd: process.execPath, args: ["-e", append("downstream")], cwd: dir }],
+          steps: [{ cmd: process.execPath, args: ["-e", appendScript, orderFile, "downstream"], cwd: dir }],
         },
         {
           id: "dep-a",
-          steps: [{ cmd: process.execPath, args: ["-e", `setTimeout(() => { ${append("dep-a")}; }, 40)`], cwd: dir }],
+          steps: [{ cmd: process.execPath, args: ["-e", delayedAppendScript, orderFile, "dep-a"], cwd: dir }],
         },
         {
           id: "dep-b",
-          steps: [{ cmd: process.execPath, args: ["-e", `setTimeout(() => { ${append("dep-b")}; }, 40)`], cwd: dir }],
+          steps: [{ cmd: process.execPath, args: ["-e", delayedAppendScript, orderFile, "dep-b"], cwd: dir }],
         },
       ];
       const okRes = await runTasks(okTasks, { concurrency: 3 });
@@ -228,6 +224,7 @@ describe("scripts-suite: run-parallel-tasks", { concurrency: true }, () => {
       assert.equal(lines[2], "downstream", `downstream must run after both deps, got ${JSON.stringify(lines)}`);
 
       const ranFlag = path.join(dir, "must-not-run");
+      const writeFlagScript = 'require("node:fs").writeFileSync(process.argv[1], "1");';
       const failTasks = [
         {
           id: "upstream-fail",
@@ -240,7 +237,7 @@ describe("scripts-suite: run-parallel-tasks", { concurrency: true }, () => {
         {
           id: "dependent",
           dependsOn: ["upstream-fail", "upstream-ok"],
-          steps: [{ cmd: process.execPath, args: ["-e", `require("node:fs").writeFileSync(${JSON.stringify(ranFlag)}, "1")`], cwd: dir }],
+          steps: [{ cmd: process.execPath, args: ["-e", writeFlagScript, ranFlag], cwd: dir }],
         },
       ];
       const failRes = await runTasks(failTasks, { concurrency: 3 });
@@ -282,47 +279,55 @@ describe("scripts-suite: run-parallel-tasks", { concurrency: true }, () => {
         return Number.isSafeInteger(pid) && pid > 1 ? pid : null;
       };
 
+      const driver = path.join(dir, "driver.mjs");
+      writeFileSync(
+        driver,
+        [
+          'import { pathToFileURL } from "node:url";',
+          "const [modulePath, workDir, pidFile, queuedMarker] = process.argv.slice(2);",
+          "const { runTasks, signalExitCode } = await import(pathToFileURL(modulePath).href);",
+          'const writeMarkerScript = "require(\\"node:fs\\").writeFileSync(process.argv[1], process.argv[2]);";',
+          "const tasks = [",
+          "  {",
+          '    id: "first",',
+          "    steps: [",
+          "      {",
+          '        cmd: "bash",',
+          '        args: ["-c", "sleep 30 & printf \'%s\\\\n\' \\"$!\\" > \\"$1.tmp\\" && mv \\"$1.tmp\\" \\"$1\\" && wait", "_", pidFile],',
+          "        cwd: workDir,",
+          "      },",
+          "      {",
+          "        cmd: process.execPath,",
+          '        args: ["-e", writeMarkerScript, queuedMarker, "step2"],',
+          "        cwd: workDir,",
+          "      },",
+          "    ],",
+          "  },",
+          "  {",
+          '    id: "queued",',
+          "    steps: [",
+          "      {",
+          "        cmd: process.execPath,",
+          '        args: ["-e", writeMarkerScript, queuedMarker, "queued"],',
+          "        cwd: workDir,",
+          "      },",
+          "    ],",
+          "  },",
+          "];",
+          "const res = await runTasks(tasks, { concurrency: 1, killGraceMs: 300 });",
+          "process.exitCode = res.cancelledSignal ? signalExitCode(res.cancelledSignal) : 0;",
+        ].join("\n"),
+      );
+
+      const runnerModulePath = path.join(repoRoot, "scripts/run-parallel-tasks.mjs");
       for (const sig of ["SIGINT", "SIGTERM"]) {
         const pidFile = path.join(dir, `grandchild-${sig}.pid`);
         const queuedMarker = path.join(dir, `queued-${sig}.ran`);
-        const driver = path.join(dir, `driver-${sig}.mjs`);
-        writeFileSync(
-          driver,
-          `
-import { runTasks, signalExitCode } from ${JSON.stringify(path.join(repoRoot, "scripts/run-parallel-tasks.mjs"))};
-const tasks = [
-  {
-    id: "first",
-    steps: [
-      {
-        cmd: "bash",
-        args: ["-c", ${JSON.stringify(`sleep 30 & printf '%s\\n' "$!" > "${pidFile}.tmp" && mv "${pidFile}.tmp" "${pidFile}" && wait`)}],
-        cwd: ${JSON.stringify(dir)},
-      },
-      {
-        cmd: process.execPath,
-        args: ["-e", ${JSON.stringify(`require("node:fs").writeFileSync(${JSON.stringify(queuedMarker)}, "step2")`)}],
-        cwd: ${JSON.stringify(dir)},
-      },
-    ],
-  },
-  {
-    id: "queued",
-    steps: [
-      {
-        cmd: process.execPath,
-        args: ["-e", ${JSON.stringify(`require("node:fs").writeFileSync(${JSON.stringify(queuedMarker)}, "queued")`)}],
-        cwd: ${JSON.stringify(dir)},
-      },
-    ],
-  },
-];
-const res = await runTasks(tasks, { concurrency: 1, killGraceMs: 300 });
-process.exitCode = res.cancelledSignal ? signalExitCode(res.cancelledSignal) : 0;
-`,
-        );
 
-        const child = spawn(process.execPath, [driver], { cwd: dir, stdio: ["ignore", "pipe", "pipe"] });
+        const child = spawn(process.execPath, [driver, runnerModulePath, dir, pidFile, queuedMarker], {
+          cwd: dir,
+          stdio: ["ignore", "pipe", "pipe"],
+        });
         let childStderr = "";
         child.stderr.setEncoding("utf8");
         child.stderr.on("data", (d) => {
