@@ -39,9 +39,10 @@ type fakeMCPResolveDB struct {
 	secrets     map[string]sqlc.Secret
 	oauthTokens map[string]sqlc.McpOauthToken
 
-	queryCounts map[string]int
-	rowsScanned atomic.Int64
-	skipCounts  bool
+	queryCounts  map[string]int
+	rowsReturned atomic.Int64
+	skipCounts   bool
+	getSecretErr error
 }
 
 func newFakeMCPResolveDB() *fakeMCPResolveDB {
@@ -62,7 +63,7 @@ func (db *fakeMCPResolveDB) resetCounts() {
 	db.mu.Lock()
 	clear(db.queryCounts)
 	db.mu.Unlock()
-	db.rowsScanned.Store(0)
+	db.rowsReturned.Store(0)
 }
 
 func (db *fakeMCPResolveDB) count(name string) int {
@@ -78,7 +79,18 @@ func (db *fakeMCPResolveDB) record(name string) {
 	db.queryCounts[name]++
 }
 
-func (db *fakeMCPResolveDB) Exec(context.Context, string, ...any) (pgconn.CommandTag, error) {
+func (db *fakeMCPResolveDB) Exec(_ context.Context, query string, args ...any) (pgconn.CommandTag, error) {
+	db.mu.Lock()
+	defer db.mu.Unlock()
+	if strings.Contains(query, "-- name: DeleteMCPOAuthToken ") {
+		db.record("DeleteMCPOAuthToken")
+		key := db.oauthKey(args[0].(string), args[1].(string), args[2].(string))
+		if _, ok := db.oauthTokens[key]; ok {
+			delete(db.oauthTokens, key)
+			return pgconn.NewCommandTag("DELETE 1"), nil
+		}
+		return pgconn.NewCommandTag("DELETE 0"), nil
+	}
 	return pgconn.CommandTag{}, nil
 }
 
@@ -100,7 +112,7 @@ func (db *fakeMCPResolveDB) Query(_ context.Context, query string, args ...any) 
 				out = append(out, a)
 			}
 		}
-		db.rowsScanned.Add(int64(len(out)))
+		db.rowsReturned.Add(int64(len(out)))
 		return &fakeMCPCapAssignmentRows{rows: out, idx: -1}, nil
 
 	case strings.Contains(query, "-- name: ListCapabilityAssignments "):
@@ -113,7 +125,7 @@ func (db *fakeMCPResolveDB) Query(_ context.Context, query string, args ...any) 
 				out = append(out, a)
 			}
 		}
-		db.rowsScanned.Add(int64(len(out)))
+		db.rowsReturned.Add(int64(len(out)))
 		return &fakeMCPCapAssignmentRows{rows: out, idx: -1}, nil
 
 	case strings.Contains(query, "-- name: ListInstanceCapabilityOverrides "):
@@ -126,7 +138,7 @@ func (db *fakeMCPResolveDB) Query(_ context.Context, query string, args ...any) 
 				out = append(out, o)
 			}
 		}
-		db.rowsScanned.Add(int64(len(out)))
+		db.rowsReturned.Add(int64(len(out)))
 		return &fakeMCPInstanceCapRows{rows: out, idx: -1}, nil
 
 	case strings.Contains(query, "-- name: ListSecretsByIDs "):
@@ -139,7 +151,7 @@ func (db *fakeMCPResolveDB) Query(_ context.Context, query string, args ...any) 
 				out = append(out, sec)
 			}
 		}
-		db.rowsScanned.Add(int64(len(out)))
+		db.rowsReturned.Add(int64(len(out)))
 		return &fakeMCPSecretRows{rows: out, idx: -1}, nil
 
 	default:
@@ -159,7 +171,7 @@ func (db *fakeMCPResolveDB) QueryRow(_ context.Context, query string, args ...an
 		if !ok {
 			return &fakeCredRow{err: pgx.ErrNoRows}
 		}
-		db.rowsScanned.Add(1)
+		db.rowsReturned.Add(1)
 		return &fakeCredRow{row: row}
 
 	case strings.Contains(query, "-- name: GetMcpServer "):
@@ -170,7 +182,7 @@ func (db *fakeMCPResolveDB) QueryRow(_ context.Context, query string, args ...an
 		if !ok || row.TenantID != tenantID {
 			return &fakeMcpServerRow{err: pgx.ErrNoRows}
 		}
-		db.rowsScanned.Add(1)
+		db.rowsReturned.Add(1)
 		return &fakeMcpServerRow{row: row}
 
 	case strings.Contains(query, "-- name: GetInstanceCapabilityOverride "):
@@ -181,7 +193,7 @@ func (db *fakeMCPResolveDB) QueryRow(_ context.Context, query string, args ...an
 		capID := args[3].(string)
 		for _, o := range db.overrides {
 			if o.TenantID == tenantID && o.InstanceID == instanceID && o.CapabilityType == capType && o.CapabilityID == capID {
-				db.rowsScanned.Add(1)
+				db.rowsReturned.Add(1)
 				return &fakeInstanceCapRow{row: o}
 			}
 		}
@@ -189,13 +201,16 @@ func (db *fakeMCPResolveDB) QueryRow(_ context.Context, query string, args ...an
 
 	case strings.Contains(query, "-- name: GetSecret "):
 		db.record("GetSecret")
+		if db.getSecretErr != nil {
+			return &fakeSecretRow{err: db.getSecretErr}
+		}
 		tenantID := args[0].(string)
 		id := args[1].(string)
 		row, ok := db.secrets[id]
 		if !ok || row.TenantID != tenantID {
 			return &fakeSecretRow{err: pgx.ErrNoRows}
 		}
-		db.rowsScanned.Add(1)
+		db.rowsReturned.Add(1)
 		return &fakeSecretRow{row: row}
 
 	case strings.Contains(query, "-- name: GetMCPOAuthToken "):
@@ -205,7 +220,7 @@ func (db *fakeMCPResolveDB) QueryRow(_ context.Context, query string, args ...an
 		if !ok {
 			return &fakeMCPOAuthTokenRow{err: pgx.ErrNoRows}
 		}
-		db.rowsScanned.Add(1)
+		db.rowsReturned.Add(1)
 		return &fakeMCPOAuthTokenRow{row: row}
 
 	case strings.Contains(query, "-- name: UpsertMCPOAuthToken "):
@@ -226,7 +241,7 @@ func (db *fakeMCPResolveDB) QueryRow(_ context.Context, query string, args ...an
 			tok.RefreshTokenEnc = prev.RefreshTokenEnc
 		}
 		db.oauthTokens[key] = tok
-		db.rowsScanned.Add(1)
+		db.rowsReturned.Add(1)
 		return &fakeMCPOAuthTokenRow{row: tok}
 
 	default:
@@ -470,10 +485,12 @@ type mcpBatchStore struct {
 	withScopeCalls  atomic.Int64
 	withScopeTxCall atomic.Int64
 
-	mu             sync.Mutex
-	batchScopes    []store.Scope
-	batchStepCount []int
-	skipHistory    bool
+	mu                   sync.Mutex
+	batchScopes          []store.Scope
+	batchStepCount       []int
+	skipHistory          bool
+	commitErrOnBatchCall int64
+	commitErr            error
 }
 
 func (s *mcpBatchStore) resetMetrics() {
@@ -538,7 +555,7 @@ func (s *mcpBatchStore) WithScopeReadBatch(_ context.Context, scope store.Scope,
 		return nil
 	}
 	scope.ReadOnly = true
-	s.batchCalls.Add(1)
+	callNum := s.batchCalls.Add(1)
 	if !s.skipHistory {
 		s.mu.Lock()
 		s.batchScopes = append(s.batchScopes, scope)
@@ -595,14 +612,20 @@ func (s *mcpBatchStore) WithScopeReadBatch(_ context.Context, scope store.Scope,
 			return fmt.Errorf("step %d consumed %d queries on replay, want %d", i, consumed, captured[i])
 		}
 	}
+	if s.commitErr != nil && callNum == s.commitErrOnBatchCall {
+		return fmt.Errorf("commit tx: %w", s.commitErr)
+	}
 	return nil
 }
 
 type mcpFallbackStore struct {
-	db             *fakeMCPResolveDB
-	withScopeCalls atomic.Int64
-	tenantScopes   []store.Scope
-	mu             sync.Mutex
+	db                     *fakeMCPResolveDB
+	withScopeCalls         atomic.Int64
+	tenantScopeCalls       atomic.Int64
+	tenantScopes           []store.Scope
+	mu                     sync.Mutex
+	commitErrOnTenantScope int64
+	commitErr              error
 }
 
 func (s *mcpFallbackStore) WithTx(_ context.Context, fn func(q *sqlc.Queries) error) error {
@@ -611,12 +634,20 @@ func (s *mcpFallbackStore) WithTx(_ context.Context, fn func(q *sqlc.Queries) er
 
 func (s *mcpFallbackStore) WithScope(_ context.Context, scope store.Scope, fn func(q *sqlc.Queries) error) error {
 	s.withScopeCalls.Add(1)
+	var tenantCallNum int64
 	if !scope.Platform {
+		tenantCallNum = s.tenantScopeCalls.Add(1)
 		s.mu.Lock()
 		s.tenantScopes = append(s.tenantScopes, scope)
 		s.mu.Unlock()
 	}
-	return fn(sqlc.New(s.db))
+	if err := fn(sqlc.New(s.db)); err != nil {
+		return err
+	}
+	if !scope.Platform && s.commitErr != nil && tenantCallNum == s.commitErrOnTenantScope {
+		return fmt.Errorf("commit tx: %w", s.commitErr)
+	}
+	return nil
 }
 
 func (s *mcpFallbackStore) WithScopeTx(_ context.Context, _ store.Scope, fn func(q *sqlc.Queries, tx pgx.Tx) error) error {
@@ -1443,6 +1474,146 @@ func TestResolveMCPOAuthExpiredRefreshEndToEnd(t *testing.T) {
 	})
 }
 
+func TestResolveMCPOAuthClientSecretLookupFailureAbortsRefresh(t *testing.T) {
+	const (
+		tenantID  = "tnt_refresh_fault"
+		projectID = "prj_refresh_fault"
+		userID    = "usr_refresh_fault"
+		instID    = "ins_refresh_fault"
+		serial    = "serial-refresh-fault"
+		remoteURL = "https://fault-mcp.example.com/rpc"
+	)
+
+	queryBoom := errors.New("db get secret connection reset")
+	commitBoom := errors.New("db commit tx failed")
+
+	faultCases := []struct {
+		name         string
+		injectFault  func(db *fakeMCPResolveDB, st Store, clientSecID string)
+		wantErr      error
+		wantSecretDB bool
+	}{
+		{
+			name: "query_error",
+			injectFault: func(db *fakeMCPResolveDB, _ Store, _ string) {
+				db.getSecretErr = queryBoom
+			},
+			wantErr:      queryBoom,
+			wantSecretDB: true,
+		},
+		{
+			name: "commit_error",
+			injectFault: func(_ *fakeMCPResolveDB, st Store, _ string) {
+				switch s := st.(type) {
+				case *mcpBatchStore:
+					s.commitErrOnBatchCall = 3
+					s.commitErr = commitBoom
+				case *mcpFallbackStore:
+					s.commitErrOnTenantScope = 3
+					s.commitErr = commitBoom
+				}
+			},
+			wantErr:      commitBoom,
+			wantSecretDB: true,
+		},
+		{
+			name: "missing_configured_secret",
+			injectFault: func(db *fakeMCPResolveDB, _ Store, clientSecID string) {
+				delete(db.secrets, clientSecID)
+			},
+			wantErr:      gateway.ErrCredentialDenied,
+			wantSecretDB: true,
+		},
+	}
+
+	for _, fc := range faultCases {
+		t.Run(fc.name, func(t *testing.T) {
+			runWithBothStores(t, func(t *testing.T, mode string, st Store, _ *mcpBatchStore, db *fakeMCPResolveDB) {
+				var refreshHTTPCalls atomic.Int64
+				tokenSrv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+					refreshHTTPCalls.Add(1)
+					w.Header().Set("Content-Type", "application/json")
+					w.WriteHeader(http.StatusBadRequest)
+					_ = json.NewEncoder(w).Encode(map[string]any{"error": "invalid_grant"})
+				}))
+				defer tokenSrv.Close()
+
+				box := newTestMCPBox(t)
+				mcpID := ids.New(ids.MCPServer)
+				clientSecID := ids.New(ids.Secret)
+				headerSecID := ids.New(ids.Secret)
+
+				oa := &domain.MCPRemoteOAuth{
+					AuthorizationURL: "https://idp.example.com/authorize",
+					TokenURL:         tokenSrv.URL + "/token",
+					ClientID:         "cid-fault",
+					ClientSecretID:   clientSecID,
+					TokenScope:       domain.MCPOAuthTokenScopeShared,
+				}
+				fp := domain.MCPOAuthConfigFingerprint(remoteURL, oa)
+				expiredAccessEnc, err := sealMCPOAuthAccessToken(box, tenantID, mcpID, "", "stale-access-tok", fp)
+				if err != nil {
+					t.Fatalf("sealMCPOAuthAccessToken: %v", err)
+				}
+				refreshEnc, err := box.Seal([]byte("orig-refresh-tok"), mcpOAuthTokenPurpose(tenantID, mcpID, "", "refresh"))
+				if err != nil {
+					t.Fatalf("seal refresh token: %v", err)
+				}
+
+				db.callers[instID] = makeActiveCaller(tenantID, projectID, userID, instID, serial)
+				db.secrets[clientSecID] = sealTestSecret(t, box, tenantID, clientSecID, domain.SecretScopeTenant, "", domain.SecretTypeEnv, "oauth-client-secret-xyz", nil)
+				db.secrets[headerSecID] = sealTestSecret(t, box, tenantID, headerSecID, domain.SecretScopeTenant, "", domain.SecretTypeEnv, "hdr-secret-val", nil)
+				origTok := sqlc.McpOauthToken{
+					TenantID:        tenantID,
+					McpServerID:     mcpID,
+					UserID:          "",
+					AccessTokenEnc:  expiredAccessEnc,
+					RefreshTokenEnc: refreshEnc,
+					TokenType:       "Bearer",
+					ExpiresAt:       ts(time.Now().UTC().Add(-5 * time.Minute)),
+					UpdatedAt:       ts(time.Now().UTC().Add(-10 * time.Minute)),
+				}
+				db.oauthTokens[db.oauthKey(tenantID, mcpID, "")] = origTok
+				db.servers[mcpID] = makeGatewayMCPServer(t, tenantID, "tenant", "", mcpID, "fault-mcp", domain.MCPConfig{
+					Remote: &domain.MCPRemote{
+						URL:          remoteURL,
+						Transport:    "streamable-http",
+						DeliveryMode: domain.MCPDeliveryGateway,
+						Headers:      []domain.MCPValue{{Name: "X-Custom", SecretID: headerSecID}},
+						OAuth:        oa,
+					},
+				})
+
+				fc.injectFault(db, st, clientSecID)
+
+				svc := NewCredentialService(st, box)
+				svc.oauthHTTPClient = tokenSrv.Client()
+
+				_, err = svc.ResolveMCP(t.Context(), instID, serial, mcpID)
+				if !errors.Is(err, fc.wantErr) {
+					t.Fatalf("ResolveMCP(%s/%s) err = %v, want %v", fc.name, mode, err, fc.wantErr)
+				}
+				if fc.wantSecretDB && db.count("GetSecret") != 1 {
+					t.Fatalf("GetSecret count = %d, want 1", db.count("GetSecret"))
+				}
+				if refreshHTTPCalls.Load() != 0 {
+					t.Fatalf("external OAuth refresh HTTP calls = %d, want 0", refreshHTTPCalls.Load())
+				}
+				if db.count("DeleteMCPOAuthToken") != 0 {
+					t.Fatalf("DeleteMCPOAuthToken calls = %d, want 0", db.count("DeleteMCPOAuthToken"))
+				}
+				if db.count("UpsertMCPOAuthToken") != 0 {
+					t.Fatalf("UpsertMCPOAuthToken calls = %d, want 0", db.count("UpsertMCPOAuthToken"))
+				}
+				gotTok, exists := db.oauthTokens[db.oauthKey(tenantID, mcpID, "")]
+				if !exists || !bytes.Equal(gotTok.AccessTokenEnc, origTok.AccessTokenEnc) {
+					t.Fatalf("original OAuth token was modified or deleted on client-secret lookup failure")
+				}
+			})
+		})
+	}
+}
+
 func legacyResolveMCP(
 	ctx context.Context,
 	svc *CredentialService,
@@ -1660,7 +1831,7 @@ func BenchmarkResolveMCPComparison(b *testing.B) {
 			ops := float64(b.N)
 			b.ReportMetric(float64(st.tenantRTTs.Load())/ops, "simulated_rtts/op")
 			b.ReportMetric(float64(st.tenantQueries.Load())/ops, "queries/op")
-			b.ReportMetric(float64(db.rowsScanned.Load()-int64(b.N))/ops, "rows_scanned/op")
+			b.ReportMetric(float64(db.rowsReturned.Load()-int64(b.N))/ops, "rows_returned/op")
 		})
 
 		b.Run(sc.name+"/After_TargetedReadBatch", func(b *testing.B) {
@@ -1682,7 +1853,7 @@ func BenchmarkResolveMCPComparison(b *testing.B) {
 			ops := float64(b.N)
 			b.ReportMetric(float64(st.tenantRTTs.Load())/ops, "simulated_rtts/op")
 			b.ReportMetric(float64(st.tenantQueries.Load())/ops, "queries/op")
-			b.ReportMetric(float64(db.rowsScanned.Load()-int64(b.N))/ops, "rows_scanned/op")
+			b.ReportMetric(float64(db.rowsReturned.Load()-int64(b.N))/ops, "rows_returned/op")
 		})
 	}
 }

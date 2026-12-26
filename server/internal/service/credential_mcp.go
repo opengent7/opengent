@@ -178,9 +178,8 @@ func (s *CredentialService) resolveMCP(ctx context.Context, instanceID, certSeri
 		if !oauthFound {
 			return up, gateway.ErrCredentialDenied
 		}
-		authHdr, plan, err := s.prepareMCPOAuthHeader(oauthTok, inst.TenantID, r.ID, tokenUserID, cfg.Remote.URL, oa, gateway.ErrCredentialDenied, func(secretID string) string {
-			cs, _ := s.loadOptionalSecretForProject(ctx, inst.TenantID, inst.ProjectID, secretID)
-			return cs
+		authHdr, plan, err := s.prepareMCPOAuthHeader(oauthTok, inst.TenantID, r.ID, tokenUserID, cfg.Remote.URL, oa, gateway.ErrCredentialDenied, func(secretID string) (string, error) {
+			return s.loadOptionalSecretForProject(ctx, inst.TenantID, inst.ProjectID, secretID)
 		})
 		if err != nil {
 			return up, err
@@ -655,13 +654,11 @@ func (s *CredentialService) loadMCPOAuthHeader(
 	if err != nil {
 		return "", nil, fmt.Errorf("load mcp oauth token %s: %w", mcpID, err)
 	}
-	return s.prepareMCPOAuthHeader(tok, tenantID, mcpID, tokenUserID, remoteURL, oa, missingErr, func(secretID string) string {
+	return s.prepareMCPOAuthHeader(tok, tenantID, mcpID, tokenUserID, remoteURL, oa, missingErr, func(secretID string) (string, error) {
 		if forProbe {
-			cs, _ := s.resolveOptionalSecretForScope(ctx, q, tenantID, scope, serverProjectID, secretID)
-			return cs
+			return s.resolveOptionalSecretForScope(ctx, q, tenantID, scope, serverProjectID, secretID)
 		}
-		cs, _ := s.resolveOptionalSecretForProject(ctx, q, tenantID, callerProjectID, secretID)
-		return cs
+		return s.resolveOptionalSecretForProject(ctx, q, tenantID, callerProjectID, secretID)
 	})
 }
 
@@ -670,7 +667,7 @@ func (s *CredentialService) prepareMCPOAuthHeader(
 	tenantID, mcpID, tokenUserID, remoteURL string,
 	oa *domain.MCPRemoteOAuth,
 	missingErr error,
-	loadClientSecret func(secretID string) string,
+	loadClientSecret func(secretID string) (string, error),
 ) (string, *mcpOAuthRefreshPlan, error) {
 	expectedFP := domain.MCPOAuthConfigFingerprint(remoteURL, oa)
 	accessPlain, err := openMCPOAuthAccessToken(s.box, tenantID, mcpID, tokenUserID, tok.AccessTokenEnc, expectedFP)
@@ -704,7 +701,12 @@ func (s *CredentialService) prepareMCPOAuthHeader(
 		}
 		var clientSecret string
 		if oa.ClientSecretID != "" && loadClientSecret != nil {
-			clientSecret = loadClientSecret(oa.ClientSecretID)
+			var cerr error
+			clientSecret, cerr = loadClientSecret(oa.ClientSecretID)
+			if cerr != nil {
+				clear(refreshPlain)
+				return "", nil, cerr
+			}
 		}
 		plan = &mcpOAuthRefreshPlan{
 			tenantID:          tenantID,
