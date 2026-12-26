@@ -951,6 +951,7 @@ type Querier interface {
 	ListNodeSettingsNodes(ctx context.Context, cutoff pgtype.Timestamptz) ([]ListNodeSettingsNodesRow, error)
 	// scope: user 站内通知按用户汇总，跨所属租户。
 	ListNotificationsPage(ctx context.Context, arg ListNotificationsPageParams) ([]Notification, error)
+	ListOperationStatusesByIDs(ctx context.Context, arg ListOperationStatusesByIDsParams) ([]ListOperationStatusesByIDsRow, error)
 	ListOrphanSnapshotPacks(ctx context.Context, arg ListOrphanSnapshotPacksParams) ([]SnapshotPack, error)
 	// scope: platform 构建调度扫描超时的构建。
 	ListOverdueImageBuilds(ctx context.Context, arg ListOverdueImageBuildsParams) ([]CustomImageBuild, error)

@@ -3868,6 +3868,41 @@ func (q *Queries) ListInstancesToStop(ctx context.Context, arg ListInstancesToSt
 	return items, nil
 }
 
+const listOperationStatusesByIDs = `-- name: ListOperationStatusesByIDs :many
+SELECT id, status FROM operations
+WHERE tenant_id = $1 AND id = ANY($2::text[])
+`
+
+type ListOperationStatusesByIDsParams struct {
+	TenantID string
+	Ids      []string
+}
+
+type ListOperationStatusesByIDsRow struct {
+	ID     string
+	Status string
+}
+
+func (q *Queries) ListOperationStatusesByIDs(ctx context.Context, arg ListOperationStatusesByIDsParams) ([]ListOperationStatusesByIDsRow, error) {
+	rows, err := q.db.Query(ctx, listOperationStatusesByIDs, arg.TenantID, arg.Ids)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []ListOperationStatusesByIDsRow{}
+	for rows.Next() {
+		var i ListOperationStatusesByIDsRow
+		if err := rows.Scan(&i.ID, &i.Status); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
 const listReclaimCandidates = `-- name: ListReclaimCandidates :many
 SELECT id, tenant_id, project_id, owner_id, name, state, desired_state, target_id, node_id, instance_class, cpu_millis, memory_bytes, disk_bytes, runtime_version_id, image, sandbox_runtime, actual_state, actual_detail, status_reason, status_message, delete_after, pinned, last_active_at, state_changed_at, created_at, updated_at, sandbox_level, keep_awake_until, session_revoke_version, actual_state_changed_at, node_recovery_attempts, node_recovery_not_before, tunnel_cert_serial, snapshot_key, reclaim_notice_ref, reclaim_notice_day, reclaim_notice_at, archive_snapshot_id, archive_expires_at, pending_runtime_version_id, next_scheduled_run_at, data_generation, custom_image_id, custom_image_build_id, pending_image, platform_entry, image_warning, session_deadline, session_checked_at, sandbox_image, sandbox_runtime_version_id, egress_warning, session_warned_at, rebuild_warning, model_restart_required_at, agent_versions, model_platform_restarted_at, environment_id_status, environment_id_run_op_id, revision, capability_restart_required_at, capability_platform_restarted_at, delivered_direct_mcp_run_op_id, delivered_direct_mcp_env_keys, mcp_gateway_unsupported_servers, capability_sync_revision, runtime_run_op_id, last_ensure_op_id, data_class, resolved_agent_versions, desired_managed_policy_digest, applied_managed_policy_digest, policy_restart_required_at, policy_platform_restarted_at, last_runtime_rollout_id, runtime_version_mutation_seq, t3_migration_config_seq, t3_migration_observed_run_op_id, t3_migration_boot_epoch, t3_migration_max_seen_boot_id, t3_recorded_migrations, t3_migration_unverified_runtime_id, policy_generation, policy_remote_pending, policy_receipt, policy_receipt_seq, capability_desired_revision, capability_desired_digest, capability_desired_grants, capability_applied_grants, capability_revocation_pending, data_owner_op_id, data_dispatched, data_verified FROM agent_instances
 WHERE state IN ('hibernated', 'stopped') AND NOT pinned
