@@ -4,6 +4,7 @@ import (
 	"bufio"
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"log/slog"
@@ -734,4 +735,78 @@ func TestModelGatewaySingleUpstreamAccountContinuation(t *testing.T) {
 			t.Fatalf("a CLIProxyAPI reply was bound: %+v", got)
 		}
 	})
+}
+
+type fastFakeContinuations struct {
+	*fakeContinuations
+	fastCalls   atomic.Int64
+	legacyCalls atomic.Int64
+}
+
+func (f *fastFakeContinuations) LookupContinuation(ctx context.Context, c ContinuationCaller, hash string, now time.Time) (ContinuationBinding, error) {
+	f.legacyCalls.Add(1)
+	return f.fakeContinuations.LookupContinuation(ctx, c, hash, now)
+}
+
+func (f *fastFakeContinuations) ResolveContinuationRoute(ctx context.Context, caller Upstream, model string, b ContinuationBinding) (ModelRoute, error) {
+	f.legacyCalls.Add(1)
+	return f.fakeContinuations.ResolveContinuationRoute(ctx, caller, model, b)
+}
+
+func (f *fastFakeContinuations) LookupAndResolveContinuation(ctx context.Context, c ContinuationCaller, model, responseHash string, now time.Time) (ModelRoute, error) {
+	f.fastCalls.Add(1)
+	b, err := f.fakeContinuations.LookupContinuation(ctx, c, responseHash, now)
+	if err != nil {
+		return ModelRoute{}, err
+	}
+	return f.fakeContinuations.ResolveContinuationRoute(ctx, Upstream{TenantID: c.TenantID, ProjectID: c.ProjectID, UserID: c.UserID}, model, b)
+}
+
+func TestModelGatewayFastContinuationEnforcesVirtualKeyRouteGroupAllowlist(t *testing.T) {
+	e := newContinuationEnv(t, wire.Responses, nil)
+	fast := &fastFakeContinuations{fakeContinuations: e.conts}
+	e.proxy.ModelGateway.Continuations = fast
+
+	now := time.Now().UTC()
+	vkCaller := ContinuationCaller{
+		TenantID: "tnt_x", ProjectID: "prj_x", UserID: "usr_x",
+		CallerKind: domain.LLMCallerVirtualKey, VirtualKeyID: "mvk_1",
+	}
+	_ = fast.RecordContinuation(context.Background(), vkCaller, ContinuationBinding{
+		ResponseHash: domain.ContinuationHash("resp_vk_fast"),
+		RouteGroupID: "mrg_1",
+		RevisionID:   "mrr_old",
+		ProviderID:   "mgw_1",
+		AccountID:    "mga_b",
+		CreatedAt:    now,
+		ExpiresAt:    now.Add(time.Hour),
+	})
+
+	allowedMC := ModelCaller{
+		Upstream:      Upstream{TenantID: "tnt_x", ProjectID: "prj_x", UserID: "usr_x"},
+		VirtualKeyID:  "mvk_1",
+		RouteGroupIDs: []string{"mrg_1"},
+	}
+	rt, err := e.proxy.ModelGateway.continuationRoute(context.Background(), e.proxy, allowedMC, "gpt-slug", "resp_vk_fast")
+	if err != nil {
+		t.Fatalf("allowed virtual key continuationRoute: %v", err)
+	}
+	if rt.RouteGroupID != "mrg_1" || rt.RevisionID != "mrr_old" || rt.Members[0].Accounts[0] != "mga_b" {
+		t.Fatalf("unexpected route: %+v", rt)
+	}
+	if fast.fastCalls.Load() != 1 || fast.legacyCalls.Load() != 0 {
+		t.Fatalf("expected fast path only: fast=%d legacy=%d", fast.fastCalls.Load(), fast.legacyCalls.Load())
+	}
+
+	disallowedMC := ModelCaller{
+		Upstream:      Upstream{TenantID: "tnt_x", ProjectID: "prj_x", UserID: "usr_x"},
+		VirtualKeyID:  "mvk_1",
+		RouteGroupIDs: []string{"mrg_other"},
+	}
+	if _, err := e.proxy.ModelGateway.continuationRoute(context.Background(), e.proxy, disallowedMC, "gpt-slug", "resp_vk_fast"); !errors.Is(err, ErrContinuationRevoked) {
+		t.Fatalf("disallowed virtual key continuationRoute err = %v, want ErrContinuationRevoked", err)
+	}
+	if fast.fastCalls.Load() != 2 || fast.legacyCalls.Load() != 0 {
+		t.Fatalf("expected fast path only on deny: fast=%d legacy=%d", fast.fastCalls.Load(), fast.legacyCalls.Load())
+	}
 }

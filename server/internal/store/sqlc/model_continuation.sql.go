@@ -180,6 +180,93 @@ func (q *Queries) GetModelContinuationBinding(ctx context.Context, arg GetModelC
 	return i, err
 }
 
+const getModelContinuationWithGroupAndRevision = `-- name: GetModelContinuationWithGroupAndRevision :one
+SELECT b.route_group_id, b.revision_id, b.member_index, b.provider_id, b.account_id, b.expires_at,
+       (g.id IS NOT NULL)::boolean AS group_found,
+       coalesce(g.model_slug, '')::text AS group_model_slug,
+       coalesce(g.status, '')::text AS group_status,
+       coalesce(g.allowed_project_ids, '{}'::text[])::text[] AS group_allowed_project_ids,
+       coalesce(g.pii_masking_override, '')::text AS group_pii_masking_override,
+       (r.id IS NOT NULL)::boolean AS revision_found,
+       r.strategy_snapshot,
+       r.members_snapshot,
+       (t.id IS NOT NULL)::boolean AS tenant_found,
+       t.security_policy AS tenant_security_policy
+FROM model_continuation_bindings b
+LEFT JOIN model_route_groups g
+  ON g.tenant_id = b.tenant_id AND g.id = b.route_group_id
+LEFT JOIN model_route_revisions r
+  ON r.tenant_id = b.tenant_id AND r.route_group_id = b.route_group_id AND r.id = b.revision_id
+LEFT JOIN tenants t
+  ON t.id = b.tenant_id
+WHERE b.tenant_id = $1 AND b.response_hash = $2
+  AND b.project_id = $3 AND b.user_id = $4 AND b.caller_kind = $5
+  AND ((b.caller_kind = 'instance' AND b.instance_id = $6::text)
+       OR (b.caller_kind = 'virtual_key' AND b.virtual_key_id = $6::text))
+  AND b.expires_at > $7::timestamptz
+`
+
+type GetModelContinuationWithGroupAndRevisionParams struct {
+	TenantID     string
+	ResponseHash string
+	ProjectID    string
+	UserID       string
+	CallerKind   string
+	CallerID     string
+	Now          pgtype.Timestamptz
+}
+
+type GetModelContinuationWithGroupAndRevisionRow struct {
+	RouteGroupID            string
+	RevisionID              string
+	MemberIndex             int32
+	ProviderID              string
+	AccountID               string
+	ExpiresAt               pgtype.Timestamptz
+	GroupFound              bool
+	GroupModelSlug          string
+	GroupStatus             string
+	GroupAllowedProjectIds  []string
+	GroupPiiMaskingOverride string
+	RevisionFound           bool
+	StrategySnapshot        []byte
+	MembersSnapshot         []byte
+	TenantFound             bool
+	TenantSecurityPolicy    []byte
+}
+
+func (q *Queries) GetModelContinuationWithGroupAndRevision(ctx context.Context, arg GetModelContinuationWithGroupAndRevisionParams) (GetModelContinuationWithGroupAndRevisionRow, error) {
+	row := q.db.QueryRow(ctx, getModelContinuationWithGroupAndRevision,
+		arg.TenantID,
+		arg.ResponseHash,
+		arg.ProjectID,
+		arg.UserID,
+		arg.CallerKind,
+		arg.CallerID,
+		arg.Now,
+	)
+	var i GetModelContinuationWithGroupAndRevisionRow
+	err := row.Scan(
+		&i.RouteGroupID,
+		&i.RevisionID,
+		&i.MemberIndex,
+		&i.ProviderID,
+		&i.AccountID,
+		&i.ExpiresAt,
+		&i.GroupFound,
+		&i.GroupModelSlug,
+		&i.GroupStatus,
+		&i.GroupAllowedProjectIds,
+		&i.GroupPiiMaskingOverride,
+		&i.RevisionFound,
+		&i.StrategySnapshot,
+		&i.MembersSnapshot,
+		&i.TenantFound,
+		&i.TenantSecurityPolicy,
+	)
+	return i, err
+}
+
 const pruneModelContinuationBindings = `-- name: PruneModelContinuationBindings :execrows
 DELETE FROM model_continuation_bindings t
 WHERE t.tenant_id = $1

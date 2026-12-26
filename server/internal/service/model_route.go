@@ -146,16 +146,31 @@ func (s *CredentialService) ResolveModelRoute(ctx context.Context, caller gatewa
 	}
 }
 
-func (s *CredentialService) buildModelRoute(ctx context.Context, q *sqlc.Queries, tx pgx.Tx, caller gateway.Upstream, groupID, modelSlug, revisionID string,
-	strategyRaw, membersRaw []byte,
-) (gateway.ModelRoute, error) {
+type decodedModelRouteSpec struct {
+	out         gateway.ModelRoute
+	strategy    domain.RouteStrategySnapshot
+	members     []domain.RouteMember
+	providerIDs []string
+}
+
+type modelRouteSnapshotData struct {
+	providers  []sqlc.ListModelRouteProvidersRow
+	entries    []sqlc.ListModelRouteCatalogEntriesRow
+	accounts   []sqlc.ListModelRouteAccountsRow
+	plugins    map[string]string
+	settings   domain.ModelGatewaySettings
+	policy     domain.SecurityPolicy
+	policyRows []sqlc.ModelGatewayPolicy
+}
+
+func decodeModelRouteSpec(groupID, modelSlug, revisionID string, strategyRaw, membersRaw []byte) (decodedModelRouteSpec, error) {
 	var strategy domain.RouteStrategySnapshot
 	var members []domain.RouteMember
 	if err := json.Unmarshal(strategyRaw, &strategy); err != nil {
-		return gateway.ModelRoute{}, fmt.Errorf("decode strategy of revision %s: %w", revisionID, err)
+		return decodedModelRouteSpec{}, fmt.Errorf("decode strategy of revision %s: %w", revisionID, err)
 	}
 	if err := json.Unmarshal(membersRaw, &members); err != nil {
-		return gateway.ModelRoute{}, fmt.Errorf("decode members of revision %s: %w", revisionID, err)
+		return decodedModelRouteSpec{}, fmt.Errorf("decode members of revision %s: %w", revisionID, err)
 	}
 	out := gateway.ModelRoute{
 		RouteGroupID: groupID, ModelSlug: modelSlug, RevisionID: revisionID, Strategy: strategy.Strategy,
@@ -178,94 +193,110 @@ func (s *CredentialService) buildModelRoute(ctx context.Context, q *sqlc.Queries
 			providerIDs = append(providerIDs, dp)
 		}
 	}
-	if len(providerIDs) == 0 {
-		return out, nil
+	return decodedModelRouteSpec{
+		out:         out,
+		strategy:    strategy,
+		members:     members,
+		providerIDs: providerIDs,
+	}, nil
+}
+
+func (s *CredentialService) modelRouteReadSteps(ctx context.Context, tenantID string, providerIDs []string, data *modelRouteSnapshotData) []func(*sqlc.Queries) error {
+	return []func(*sqlc.Queries) error{
+		func(bq *sqlc.Queries) (err error) {
+			data.providers, err = bq.ListModelRouteProviders(ctx, sqlc.ListModelRouteProvidersParams{TenantID: tenantID, ProviderIds: providerIDs})
+			return err
+		},
+		func(bq *sqlc.Queries) (err error) {
+			data.entries, err = bq.ListModelRouteCatalogEntries(ctx, sqlc.ListModelRouteCatalogEntriesParams{TenantID: tenantID, ProviderIds: providerIDs})
+			return err
+		},
+		func(bq *sqlc.Queries) (err error) {
+			data.accounts, err = bq.ListModelRouteAccounts(ctx, sqlc.ListModelRouteAccountsParams{TenantID: tenantID, ProviderIds: providerIDs})
+			return err
+		},
+		func(bq *sqlc.Queries) (err error) {
+			data.plugins, err = gatewayPluginStates(ctx, bq, tenantID, s.failedPlugins)
+			return err
+		},
+		func(bq *sqlc.Queries) (err error) {
+			data.settings, err = modelGatewaySettings(ctx, bq)
+			return err
+		},
+		func(bq *sqlc.Queries) (err error) {
+			data.policy, err = loadSecurityPolicy(ctx, bq, tenantID)
+			return err
+		},
+		func(bq *sqlc.Queries) (err error) {
+			data.policyRows, err = bq.ListEnabledModelGatewayPolicies(ctx, tenantID)
+			return err
+		},
 	}
-	tid, pids := caller.TenantID, providerIDs
-	var (
-		providers  []sqlc.ListModelRouteProvidersRow
-		entries    []sqlc.ListModelRouteCatalogEntriesRow
-		accounts   []sqlc.ListModelRouteAccountsRow
-		plugins    map[string]string
-		settings   domain.ModelGatewaySettings
-		policy     domain.SecurityPolicy
-		policyRows []sqlc.ModelGatewayPolicy
-	)
-	if err := store.Batch(ctx, tx, q,
-		func(bq *sqlc.Queries) (err error) {
-			providers, err = bq.ListModelRouteProviders(ctx, sqlc.ListModelRouteProvidersParams{TenantID: tid, ProviderIds: pids})
-			return err
-		},
-		func(bq *sqlc.Queries) (err error) {
-			entries, err = bq.ListModelRouteCatalogEntries(ctx, sqlc.ListModelRouteCatalogEntriesParams{TenantID: tid, ProviderIds: pids})
-			return err
-		},
-		func(bq *sqlc.Queries) (err error) {
-			accounts, err = bq.ListModelRouteAccounts(ctx, sqlc.ListModelRouteAccountsParams{TenantID: tid, ProviderIds: pids})
-			return err
-		},
-		func(bq *sqlc.Queries) (err error) {
-			plugins, err = gatewayPluginStates(ctx, bq, tid, s.failedPlugins)
-			return err
-		},
-		func(bq *sqlc.Queries) (err error) {
-			settings, err = modelGatewaySettings(ctx, bq)
-			return err
-		},
-		func(bq *sqlc.Queries) (err error) {
-			policy, err = loadSecurityPolicy(ctx, bq, tid)
-			return err
-		},
-		func(bq *sqlc.Queries) (err error) {
-			policyRows, err = bq.ListEnabledModelGatewayPolicies(ctx, tid)
-			return err
-		},
-	); err != nil {
-		return out, err
-	}
-	out.LoopGuard = policy.ModelGatewayLoopGuard
-	out.StreamContinuation = policy.ModelGatewayStreamContinuation
-	out.PIIMasking = policy.ModelGatewayPIIMasking
-	out.PIIConfig = policy.ModelGatewayPIIConfig
-	out.ContentRoutingEnabled = policy.ModelGatewayContentRouting
-	out.ContentRouting = strategy.ContentRouting
-	out.D129 = domain.ComputeEffectiveModelGatewayD129(settings, policy.ModelGatewayD129Switches)
-	var err error
-	if out.Policies, err = decodeModelGatewayPolicies(policyRows); err != nil {
-		return out, err
+}
+
+func collectModelRoutePluginIDs(providers []sqlc.ListModelRouteProvidersRow, projectID string, d129 domain.EffectiveModelGatewayD129) []string {
+	if !d129.ProviderPlugins {
+		return nil
 	}
 	var pluginIDs []string
-	if out.D129.ProviderPlugins {
-		for _, p := range providers {
-			if p.Status != domain.GatewayStatusActive || !domain.ProjectAllowed(p.AllowedProjectIds, caller.ProjectID) {
-				continue
-			}
-			if !domain.IsMagpiePluginProvider(p.UpstreamProvider) {
-				continue
-			}
-			cfg, _ := domain.ParseUpstreamCloudConfig(p.UpstreamConfig)
-			if cfg.PluginID != "" && !slices.Contains(pluginIDs, cfg.PluginID) {
-				pluginIDs = append(pluginIDs, cfg.PluginID)
-			}
+	for _, p := range providers {
+		if p.Status != domain.GatewayStatusActive || !domain.ProjectAllowed(p.AllowedProjectIds, projectID) {
+			continue
+		}
+		if !domain.IsMagpiePluginProvider(p.UpstreamProvider) {
+			continue
+		}
+		cfg, _ := domain.ParseUpstreamCloudConfig(p.UpstreamConfig)
+		if cfg.PluginID != "" && !slices.Contains(pluginIDs, cfg.PluginID) {
+			pluginIDs = append(pluginIDs, cfg.PluginID)
 		}
 	}
+	return pluginIDs
+}
+
+func loadModelRouteTenantPlugins(
+	pluginIDs []string,
+	fetch func(ids []string) ([]sqlc.ModelGatewayProviderPlugin, error),
+) (map[string]sqlc.ModelGatewayProviderPlugin, error) {
 	tenantPlugins := map[string]sqlc.ModelGatewayProviderPlugin{}
-	if len(pluginIDs) > 0 {
-		rows, perr := q.ListTenantProviderPluginsByIDs(ctx, sqlc.ListTenantProviderPluginsByIDsParams{TenantID: tid, Ids: pluginIDs})
-		if perr != nil {
-			return out, perr
-		}
-		for _, pp := range rows {
-			tenantPlugins[pp.ID] = pp
-		}
+	if len(pluginIDs) == 0 {
+		return tenantPlugins, nil
 	}
+	rows, err := fetch(pluginIDs)
+	if err != nil {
+		return nil, err
+	}
+	for _, pp := range rows {
+		tenantPlugins[pp.ID] = pp
+	}
+	return tenantPlugins, nil
+}
+
+func assembleModelRoute(
+	spec decodedModelRouteSpec,
+	caller gateway.Upstream,
+	data modelRouteSnapshotData,
+	d129 domain.EffectiveModelGatewayD129,
+	policies []domain.ModelGatewayPolicy,
+	tenantPlugins map[string]sqlc.ModelGatewayProviderPlugin,
+) gateway.ModelRoute {
+	out := spec.out
+	out.LoopGuard = data.policy.ModelGatewayLoopGuard
+	out.StreamContinuation = data.policy.ModelGatewayStreamContinuation
+	out.PIIMasking = data.policy.ModelGatewayPIIMasking
+	out.PIIConfig = data.policy.ModelGatewayPIIConfig
+	out.ContentRoutingEnabled = data.policy.ModelGatewayContentRouting
+	out.ContentRouting = spec.strategy.ContentRouting
+	out.D129 = d129
+	out.Policies = policies
+
 	usable := map[string]sqlc.ListModelRouteProvidersRow{}
 	skipped := map[string]gateway.SkippedMember{}
-	for _, p := range providers {
+	for _, p := range data.providers {
 		if p.Status != domain.GatewayStatusActive || !domain.ProjectAllowed(p.AllowedProjectIds, caller.ProjectID) {
 			continue
 		}
-		if reason := gatewayPluginReason(plugins, p.PluginKey); reason != "" {
+		if reason := gatewayPluginReason(data.plugins, p.PluginKey); reason != "" {
 			skipped[p.ID] = gateway.SkippedMember{ProviderID: p.ID, PluginKey: p.PluginKey, Reason: reason}
 			continue
 		}
@@ -292,7 +323,7 @@ func (s *CredentialService) buildModelRoute(ctx context.Context, q *sqlc.Queries
 					effSpec = pp.Spec
 				}
 			}
-			if !domain.MagpiePluginSpecAllowed(effSpec, settings.ProviderPluginAllowedSpecs) {
+			if !domain.MagpiePluginSpecAllowed(effSpec, data.settings.ProviderPluginAllowedSpecs) {
 				skipped[p.ID] = gateway.SkippedMember{ProviderID: p.ID, PluginKey: p.PluginKey, Reason: "provider_plugin_not_allowed"}
 				continue
 			}
@@ -320,7 +351,7 @@ func (s *CredentialService) buildModelRoute(ctx context.Context, q *sqlc.Queries
 	}
 	byProvider := map[string][]string{}
 	quotasByProvider := map[string]map[string]route.AccountQuota{}
-	for _, a := range accounts {
+	for _, a := range data.accounts {
 		byProvider[a.ProviderID] = append(byProvider[a.ProviderID], a.ID)
 		if a.MaxConcurrency.Valid || a.MaxRpm.Valid {
 			out.AccountLimits[a.ID] = domain.AccountLimits{MaxConcurrency: int4Ptr(a.MaxConcurrency), MaxRPM: int4Ptr(a.MaxRpm)}
@@ -346,8 +377,8 @@ func (s *CredentialService) buildModelRoute(ctx context.Context, q *sqlc.Queries
 			quotasByProvider[a.ProviderID][a.ID] = route.AccountQuota{IsSubscription: true, FreeQuota: true}
 		}
 	}
-	catalog := newCatalogIndex(entries)
-	for i, m := range members {
+	catalog := newCatalogIndex(data.entries)
+	for i, m := range spec.members {
 		if skip, ok := skipped[m.ProviderID]; ok {
 			out.Skipped = append(out.Skipped, skip)
 			continue
@@ -370,7 +401,7 @@ func (s *CredentialService) buildModelRoute(ctx context.Context, q *sqlc.Queries
 			AccountQuotas:   quotasByProvider[m.ProviderID],
 			UseFirst:        p.UseFirst,
 			NoStandIn:       p.NoStandIn,
-			EffortRoundDown: domain.EffectiveEffortRounding(settings.EffortRounding, p.EffortRounding) == domain.EffortRoundDown,
+			EffortRoundDown: domain.EffectiveEffortRounding(data.settings.EffortRounding, p.EffortRounding) == domain.EffortRoundDown,
 			ContextTokens:   ctxTokens, PricePerMillion: pricePerM, CacheReadPricePerMillion: cacheReadPerM, HasPrice: hasPrice,
 			ReasoningEffort: m.ReasoningEffort,
 		}
@@ -382,8 +413,8 @@ func (s *CredentialService) buildModelRoute(ctx context.Context, q *sqlc.Queries
 		out.MemberIndexes = append(out.MemberIndexes, i)
 		out.Prices = append(out.Prices, priceSnap)
 	}
-	if out.ContentRoutingEnabled && strategy.ContentRouting != nil && strategy.ContentRouting.DecisionModel != nil {
-		dm := strategy.ContentRouting.DecisionModel
+	if out.ContentRoutingEnabled && spec.strategy.ContentRouting != nil && spec.strategy.ContentRouting.DecisionModel != nil {
+		dm := spec.strategy.ContentRouting.DecisionModel
 		if p, ok := usable[dm.ProviderID]; ok && p.ProviderKind == domain.GatewayKindNative && p.PluginKey == domain.GatewayPluginOpenGent {
 			dmURL, hasDMURL := gatewayProtocolURL(p, dm.Protocol)
 			if entry, served := catalog.serves(domain.RouteMember{
@@ -407,7 +438,67 @@ func (s *CredentialService) buildModelRoute(ctx context.Context, q *sqlc.Queries
 			}
 		}
 	}
-	return out, nil
+	return out
+}
+
+func (s *CredentialService) buildModelRoute(ctx context.Context, q *sqlc.Queries, tx pgx.Tx, caller gateway.Upstream, groupID, modelSlug, revisionID string,
+	strategyRaw, membersRaw []byte,
+) (gateway.ModelRoute, error) {
+	spec, err := decodeModelRouteSpec(groupID, modelSlug, revisionID, strategyRaw, membersRaw)
+	if err != nil || len(spec.providerIDs) == 0 {
+		return spec.out, err
+	}
+	var data modelRouteSnapshotData
+	if err := store.Batch(ctx, tx, q, s.modelRouteReadSteps(ctx, caller.TenantID, spec.providerIDs, &data)...); err != nil {
+		return spec.out, err
+	}
+	d129 := domain.ComputeEffectiveModelGatewayD129(data.settings, data.policy.ModelGatewayD129Switches)
+	policies, err := decodeModelGatewayPolicies(data.policyRows)
+	if err != nil {
+		return spec.out, err
+	}
+	tenantPlugins, err := loadModelRouteTenantPlugins(collectModelRoutePluginIDs(data.providers, caller.ProjectID, d129),
+		func(ids []string) ([]sqlc.ModelGatewayProviderPlugin, error) {
+			return q.ListTenantProviderPluginsByIDs(ctx, sqlc.ListTenantProviderPluginsByIDsParams{TenantID: caller.TenantID, Ids: ids})
+		})
+	if err != nil {
+		return spec.out, err
+	}
+	return assembleModelRoute(spec, caller, data, d129, policies, tenantPlugins), nil
+}
+
+func (s *CredentialService) buildModelRouteReadBatch(ctx context.Context, caller gateway.Upstream, groupID, modelSlug, revisionID string,
+	strategyRaw, membersRaw []byte,
+) (gateway.ModelRoute, error) {
+	spec, err := decodeModelRouteSpec(groupID, modelSlug, revisionID, strategyRaw, membersRaw)
+	if err != nil || len(spec.providerIDs) == 0 {
+		return spec.out, err
+	}
+	var data modelRouteSnapshotData
+	if err := withScopeReadBatch(ctx, s.store, store.Scope{TenantID: caller.TenantID, ReadOnly: true},
+		s.modelRouteReadSteps(ctx, caller.TenantID, spec.providerIDs, &data)...,
+	); err != nil {
+		return spec.out, err
+	}
+	d129 := domain.ComputeEffectiveModelGatewayD129(data.settings, data.policy.ModelGatewayD129Switches)
+	policies, err := decodeModelGatewayPolicies(data.policyRows)
+	if err != nil {
+		return spec.out, err
+	}
+	tenantPlugins, err := loadModelRouteTenantPlugins(collectModelRoutePluginIDs(data.providers, caller.ProjectID, d129),
+		func(ids []string) ([]sqlc.ModelGatewayProviderPlugin, error) {
+			var rows []sqlc.ModelGatewayProviderPlugin
+			err := withScopeReadBatch(ctx, s.store, store.Scope{TenantID: caller.TenantID, ReadOnly: true}, func(q *sqlc.Queries) error {
+				var err error
+				rows, err = q.ListTenantProviderPluginsByIDs(ctx, sqlc.ListTenantProviderPluginsByIDsParams{TenantID: caller.TenantID, Ids: ids})
+				return err
+			})
+			return rows, err
+		})
+	if err != nil {
+		return spec.out, err
+	}
+	return assembleModelRoute(spec, caller, data, d129, policies, tenantPlugins), nil
 }
 
 type catalogKey struct {

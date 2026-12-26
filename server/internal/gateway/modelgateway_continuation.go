@@ -45,6 +45,10 @@ type ContinuationResolver interface {
 	ResolveContinuationRoute(ctx context.Context, caller Upstream, model string, b ContinuationBinding) (ModelRoute, error)
 }
 
+type FastContinuationResolver interface {
+	LookupAndResolveContinuation(ctx context.Context, c ContinuationCaller, model, responseHash string, now time.Time) (ModelRoute, error)
+}
+
 func (c ModelCaller) continuationCaller() ContinuationCaller {
 	return ContinuationCaller{
 		TenantID: c.TenantID, ProjectID: c.ProjectID, UserID: c.UserID, CallerKind: c.callerKind(),
@@ -63,11 +67,22 @@ func (g *ModelGateway) continuationRoute(ctx context.Context, p *CredentialProxy
 	if g.Continuations == nil {
 		return ModelRoute{}, ErrContinuationNotFound
 	}
-	b, err := g.Continuations.LookupContinuation(ctx, mc.continuationCaller(), domain.ContinuationHash(responseID), p.now().UTC())
-	if err != nil {
-		return ModelRoute{}, err
+	responseHash := domain.ContinuationHash(responseID)
+	now := p.now().UTC()
+	var (
+		rt  ModelRoute
+		err error
+	)
+	if fast, ok := g.Continuations.(FastContinuationResolver); ok {
+		rt, err = fast.LookupAndResolveContinuation(ctx, mc.continuationCaller(), model, responseHash, now)
+	} else {
+		var b ContinuationBinding
+		b, err = g.Continuations.LookupContinuation(ctx, mc.continuationCaller(), responseHash, now)
+		if err != nil {
+			return ModelRoute{}, err
+		}
+		rt, err = g.Continuations.ResolveContinuationRoute(ctx, mc.Upstream, model, b)
 	}
-	rt, err := g.Continuations.ResolveContinuationRoute(ctx, mc.Upstream, model, b)
 	if err != nil {
 		return ModelRoute{}, err
 	}

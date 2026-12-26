@@ -21,7 +21,10 @@ import (
 	"github.com/opengent7/opengent/server/internal/store/sqlc"
 )
 
-var _ gateway.ContinuationResolver = (*CredentialService)(nil)
+var (
+	_ gateway.ContinuationResolver     = (*CredentialService)(nil)
+	_ gateway.FastContinuationResolver = (*CredentialService)(nil)
+)
 
 var errInvalidContinuation = errors.New("invalid model continuation binding")
 
@@ -68,7 +71,7 @@ func (s *CredentialService) LookupContinuation(ctx context.Context, c gateway.Co
 		return gateway.ContinuationBinding{}, gateway.ErrContinuationNotFound
 	}
 	var row sqlc.GetModelContinuationBindingRow
-	err := s.store.WithScope(ctx, store.Scope{TenantID: c.TenantID}, func(q *sqlc.Queries) error {
+	err := withScopeReadBatch(ctx, s.store, store.Scope{TenantID: c.TenantID, ReadOnly: true}, func(q *sqlc.Queries) error {
 		var err error
 		row, err = q.GetModelContinuationBinding(ctx, sqlc.GetModelContinuationBindingParams{
 			TenantID: c.TenantID, ResponseHash: responseHash, ProjectID: c.ProjectID, UserID: c.UserID, CallerKind: c.CallerKind,
@@ -88,54 +91,170 @@ func (s *CredentialService) LookupContinuation(ctx context.Context, c gateway.Co
 	}, nil
 }
 
-func (s *CredentialService) ResolveContinuationRoute(ctx context.Context, caller gateway.Upstream, model string, b gateway.ContinuationBinding) (gateway.ModelRoute, error) {
-	var out gateway.ModelRoute
-	if caller.TenantID == "" || caller.ProjectID == "" || model == "" {
-		return out, gateway.ErrContinuationRevoked
+func (s *CredentialService) LookupAndResolveContinuation(ctx context.Context, c gateway.ContinuationCaller, model, responseHash string, now time.Time) (gateway.ModelRoute, error) {
+	callerID, ok := continuationCallerID(c)
+	if !ok || len(responseHash) != 64 {
+		return gateway.ModelRoute{}, gateway.ErrContinuationNotFound
 	}
-	err := s.store.WithScopeTx(ctx, store.Scope{TenantID: caller.TenantID, ReadOnly: true}, func(q *sqlc.Queries, tx pgx.Tx) error {
-		g, err := q.GetModelRouteGroup(ctx, sqlc.GetModelRouteGroupParams{TenantID: caller.TenantID, ID: b.RouteGroupID})
-		if errors.Is(err, pgx.ErrNoRows) {
-			return gateway.ErrContinuationRevoked
+	var row sqlc.GetModelContinuationWithGroupAndRevisionRow
+	err := withScopeReadBatch(ctx, s.store, store.Scope{TenantID: c.TenantID, ReadOnly: true}, func(q *sqlc.Queries) error {
+		var err error
+		row, err = q.GetModelContinuationWithGroupAndRevision(ctx, sqlc.GetModelContinuationWithGroupAndRevisionParams{
+			TenantID: c.TenantID, ResponseHash: responseHash, ProjectID: c.ProjectID, UserID: c.UserID, CallerKind: c.CallerKind,
+			CallerID: callerID, Now: ts(now.UTC()),
+		})
+		return err
+	})
+	if errors.Is(err, pgx.ErrNoRows) {
+		return gateway.ModelRoute{}, gateway.ErrContinuationNotFound
+	}
+	if err != nil {
+		return gateway.ModelRoute{}, fmt.Errorf("look up model continuation: %w", err)
+	}
+	if model == "" {
+		return gateway.ModelRoute{}, gateway.ErrContinuationRevoked
+	}
+	if err := validateContinuationGroupAndRevision(
+		c.TenantID, c.ProjectID, model,
+		row.GroupFound, row.GroupStatus, row.GroupModelSlug, row.GroupAllowedProjectIds,
+		row.TenantFound, row.TenantSecurityPolicy,
+		row.RevisionFound,
+	); err != nil {
+		if !errors.Is(err, gateway.ErrContinuationRevoked) && !errors.Is(err, gateway.ErrContinuationModelMismatch) {
+			return gateway.ModelRoute{}, fmt.Errorf("resolve model continuation route: %w", err)
 		}
-		if err != nil {
-			return err
-		}
-		if g.Status != domain.RouteGroupPublished || !domain.ProjectAllowed(g.AllowedProjectIds, caller.ProjectID) {
-			return gateway.ErrContinuationRevoked
-		}
-		if g.ModelSlug != model {
-			policy, err := loadSecurityPolicy(ctx, q, caller.TenantID)
+		return gateway.ModelRoute{}, err
+	}
+	b := gateway.ContinuationBinding{
+		ResponseHash: responseHash,
+		RouteGroupID: row.RouteGroupID,
+		RevisionID:   row.RevisionID,
+		MemberIndex:  int(row.MemberIndex),
+		ProviderID:   row.ProviderID,
+		AccountID:    row.AccountID,
+		ExpiresAt:    row.ExpiresAt.Time.UTC(),
+	}
+	caller := gateway.Upstream{TenantID: c.TenantID, ProjectID: c.ProjectID, UserID: c.UserID}
+	return s.finishContinuationRoute(ctx, caller, b, row.GroupModelSlug, row.GroupPiiMaskingOverride, row.StrategySnapshot, row.MembersSnapshot)
+}
+
+func (s *CredentialService) ResolveContinuationRoute(ctx context.Context, caller gateway.Upstream, model string, b gateway.ContinuationBinding) (gateway.ModelRoute, error) {
+	if caller.TenantID == "" || caller.ProjectID == "" || model == "" {
+		return gateway.ModelRoute{}, gateway.ErrContinuationRevoked
+	}
+	var (
+		g           sqlc.ModelRouteGroup
+		groupFound  bool
+		rev         sqlc.ModelRouteRevision
+		revFound    bool
+		policyRaw   []byte
+		tenantFound bool
+	)
+	err := withScopeReadBatch(ctx, s.store, store.Scope{TenantID: caller.TenantID, ReadOnly: true},
+		func(q *sqlc.Queries) error {
+			var err error
+			g, err = q.GetModelRouteGroup(ctx, sqlc.GetModelRouteGroupParams{TenantID: caller.TenantID, ID: b.RouteGroupID})
+			if errors.Is(err, pgx.ErrNoRows) {
+				groupFound = false
+				return nil
+			}
 			if err != nil {
 				return err
 			}
-			if !policy.IgnoreContinuationModelMismatch() {
-				return gateway.ErrContinuationModelMismatch
+			groupFound = true
+			return nil
+		},
+		func(q *sqlc.Queries) error {
+			var err error
+			rev, err = q.GetModelRouteRevision(ctx, sqlc.GetModelRouteRevisionParams{TenantID: caller.TenantID, RouteGroupID: b.RouteGroupID, ID: b.RevisionID})
+			if errors.Is(err, pgx.ErrNoRows) {
+				revFound = false
+				return nil
 			}
-		}
-		rev, err := q.GetModelRouteRevision(ctx, sqlc.GetModelRouteRevisionParams{TenantID: caller.TenantID, RouteGroupID: g.ID, ID: b.RevisionID})
-		if errors.Is(err, pgx.ErrNoRows) {
-			return gateway.ErrContinuationRevoked
-		}
-		if err != nil {
-			return err
-		}
-		rt, err := s.buildModelRoute(ctx, q, tx, caller, g.ID, g.ModelSlug, rev.ID, rev.StrategySnapshot, rev.MembersSnapshot)
-		if err != nil {
-			return err
-		}
-		rt.PIIMaskingOverride = domain.NormalizeRoutePIIOverride(g.PiiMaskingOverride)
-		member, ok := boundMember(rt, b)
-		if !ok {
-			return gateway.ErrContinuationRevoked
-		}
-		out = member
-		return nil
-	})
-	if err != nil && !errors.Is(err, gateway.ErrContinuationRevoked) && !errors.Is(err, gateway.ErrContinuationModelMismatch) {
+			if err != nil {
+				return err
+			}
+			revFound = true
+			return nil
+		},
+		func(q *sqlc.Queries) error {
+			var err error
+			policyRaw, err = q.GetTenantSecurityPolicy(ctx, caller.TenantID)
+			if errors.Is(err, pgx.ErrNoRows) {
+				tenantFound = false
+				return nil
+			}
+			if err != nil {
+				return err
+			}
+			tenantFound = true
+			return nil
+		},
+	)
+	if err != nil {
 		return gateway.ModelRoute{}, fmt.Errorf("resolve model continuation route: %w", err)
 	}
-	return out, err
+	if err := validateContinuationGroupAndRevision(
+		caller.TenantID, caller.ProjectID, model,
+		groupFound, g.Status, g.ModelSlug, g.AllowedProjectIds,
+		tenantFound, policyRaw,
+		revFound,
+	); err != nil {
+		if !errors.Is(err, gateway.ErrContinuationRevoked) && !errors.Is(err, gateway.ErrContinuationModelMismatch) {
+			return gateway.ModelRoute{}, fmt.Errorf("resolve model continuation route: %w", err)
+		}
+		return gateway.ModelRoute{}, err
+	}
+	return s.finishContinuationRoute(ctx, caller, b, g.ModelSlug, g.PiiMaskingOverride, rev.StrategySnapshot, rev.MembersSnapshot)
+}
+
+func validateContinuationGroupAndRevision(
+	tenantID, projectID, model string,
+	groupFound bool,
+	groupStatus, groupModelSlug string,
+	allowedProjectIDs []string,
+	tenantFound bool,
+	tenantSecurityPolicyRaw []byte,
+	revisionFound bool,
+) error {
+	if !groupFound || groupStatus != domain.RouteGroupPublished || !domain.ProjectAllowed(allowedProjectIDs, projectID) {
+		return gateway.ErrContinuationRevoked
+	}
+	if groupModelSlug != model {
+		if !tenantFound {
+			return fmt.Errorf("load security policy of %s: %w", tenantID, pgx.ErrNoRows)
+		}
+		policy, err := domain.ParseSecurityPolicy(tenantSecurityPolicyRaw)
+		if err != nil {
+			return fmt.Errorf("decode security policy of %s: %w", tenantID, err)
+		}
+		if !policy.IgnoreContinuationModelMismatch() {
+			return gateway.ErrContinuationModelMismatch
+		}
+	}
+	if !revisionFound {
+		return gateway.ErrContinuationRevoked
+	}
+	return nil
+}
+
+func (s *CredentialService) finishContinuationRoute(
+	ctx context.Context,
+	caller gateway.Upstream,
+	b gateway.ContinuationBinding,
+	modelSlug, piiMaskingOverride string,
+	strategySnapshot, membersSnapshot []byte,
+) (gateway.ModelRoute, error) {
+	rt, err := s.buildModelRouteReadBatch(ctx, caller, b.RouteGroupID, modelSlug, b.RevisionID, strategySnapshot, membersSnapshot)
+	if err != nil {
+		return gateway.ModelRoute{}, fmt.Errorf("resolve model continuation route: %w", err)
+	}
+	rt.PIIMaskingOverride = domain.NormalizeRoutePIIOverride(piiMaskingOverride)
+	member, ok := boundMember(rt, b)
+	if !ok {
+		return gateway.ModelRoute{}, gateway.ErrContinuationRevoked
+	}
+	return member, nil
 }
 
 func boundMember(rt gateway.ModelRoute, b gateway.ContinuationBinding) (gateway.ModelRoute, bool) {
