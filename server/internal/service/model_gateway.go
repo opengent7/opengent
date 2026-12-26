@@ -266,7 +266,7 @@ func collectGatewayProviderSecretIDs(rows []sqlc.ListModelGatewayProvidersRow) [
 	secretIDs := make([]string, 0, len(rows)*2)
 	seen := make(map[string]struct{}, len(rows)*2)
 	addSecret := func(id pgtype.Text) {
-		if !id.Valid || id.String == "" {
+		if !id.Valid {
 			return
 		}
 		if _, ok := seen[id.String]; !ok {
@@ -291,7 +291,7 @@ func buildGatewayProviderViews(rows []sqlc.ListModelGatewayProvidersRow, sRows [
 		last4ByID[s.ID] = s.Last4
 	}
 	resolveLast4 := func(id pgtype.Text) (string, error) {
-		if !id.Valid || id.String == "" {
+		if !id.Valid {
 			return "", nil
 		}
 		l4, ok := last4ByID[id.String]

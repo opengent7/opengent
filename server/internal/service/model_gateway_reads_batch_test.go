@@ -1664,7 +1664,10 @@ func TestModelRouteGroupReadsBatchParity(t *testing.T) {
 				if err != nil {
 					t.Fatalf("List: %v", err)
 				}
-				if len(page.Items) != 1 || page.NextPageToken == "" || len(page.Items[0].Members) != 1 {
+				if len(page.Items) != 1 {
+					t.Fatalf("unexpected page length: len=%d next=%q", len(page.Items), page.NextPageToken)
+				}
+				if page.NextPageToken == "" || len(page.Items[0].Members) != 1 {
 					t.Fatalf("unexpected page: len=%d next=%q members=%d", len(page.Items), page.NextPageToken, len(page.Items[0].Members))
 				}
 				assertAllScopesReadOnly(t, base)
@@ -2198,6 +2201,184 @@ func TestModelGatewayProviderReadsBatchParity(t *testing.T) {
 		}
 		if len(results) == 2 && !reflect.DeepEqual(results["WithScopeReadBatch"], results["FallbackWithScope"]) {
 			t.Fatalf("GetProvider parity mismatch")
+		}
+	})
+
+	t.Run("ValidEmptySecretRefs_ListAndGet", func(t *testing.T) {
+		listPresentRes := map[string]*Page[*GatewayProvider]{}
+		getPresentRes := map[string]*GatewayProvider{}
+		listMissingErr := map[string]string{}
+		getMissingErr := map[string]string{}
+		listPrecErr := map[string]string{}
+		getPrecErr := map[string]string{}
+
+		for _, mode := range mgReadModes() {
+			t.Run(mode.name+"/ListProviders_ValidEmptyPresent", func(t *testing.T) {
+				db := mgReadBaseFixture()
+				db.gatewayProviderRows = []sqlc.ListModelGatewayProvidersRow{{
+					ID:                 "mgp_empty_ref",
+					PluginKey:          "new_api",
+					ProviderKind:       domain.GatewayKindExternal,
+					Name:               "Valid Empty Ref",
+					Status:             domain.GatewayStatusActive,
+					InferenceSecretID:  pgtype.Text{String: "", Valid: true},
+					ManagementSecretID: pgtype.Text{String: "sec_mgmt_1", Valid: true},
+				}}
+				db.secretLast4[""] = "0001"
+				st, base := mode.make(db)
+				svc := NewModelGatewayService(st, nil, nil)
+
+				page, err := svc.ListProviders(ctx, 10, "")
+				if err != nil {
+					t.Fatalf("ListProviders(valid-empty present): %v", err)
+				}
+				if len(page.Items) != 1 {
+					t.Fatalf("expected 1 provider, got %d", len(page.Items))
+				}
+				if page.Items[0].InferenceKeyLast4 != "0001" || page.Items[0].ManagementKeyLast4 != "2222" {
+					t.Fatalf("expected valid-empty secret last4 to be resolved")
+				}
+				if !slices.Equal(db.lastSecretIDsBatch, []string{"", "sec_mgmt_1"}) {
+					t.Fatalf("expected batch secret IDs [\"\" sec_mgmt_1], got %q", db.lastSecretIDsBatch)
+				}
+				assertAllScopesReadOnly(t, base)
+				if mode.isBatch && (base.batchCalls.Load() != 2 || base.rtts.Load() != 2) {
+					t.Fatalf("expected 2 batches / 2 RTTs, got batch=%d rtts=%d", base.batchCalls.Load(), base.rtts.Load())
+				}
+				listPresentRes[mode.name] = page
+			})
+
+			t.Run(mode.name+"/ListProviders_ValidEmptyMissingErrNoRows", func(t *testing.T) {
+				db := mgReadBaseFixture()
+				db.gatewayProviderRows = []sqlc.ListModelGatewayProvidersRow{{
+					ID:                "mgp_empty_ref",
+					PluginKey:         "new_api",
+					ProviderKind:      domain.GatewayKindExternal,
+					Name:              "Valid Empty Missing",
+					Status:            domain.GatewayStatusActive,
+					InferenceSecretID: pgtype.Text{String: "", Valid: true},
+				}}
+				st, base := mode.make(db)
+				svc := NewModelGatewayService(st, nil, nil)
+
+				_, err := svc.ListProviders(ctx, 10, "")
+				if err == nil || !errors.Is(err, pgx.ErrNoRows) {
+					t.Fatalf("expected ErrNoRows for missing valid-empty secret ref, got %v", err)
+				}
+				if mode.isBatch && (base.batchCalls.Load() != 2 || base.rtts.Load() != 2) {
+					t.Fatalf("expected 2 batches / 2 RTTs, got batch=%d rtts=%d", base.batchCalls.Load(), base.rtts.Load())
+				}
+				listMissingErr[mode.name] = err.Error()
+			})
+
+			t.Run(mode.name+"/ListProviders_ValidEmptyInferenceMissingBeatsManagementMissing", func(t *testing.T) {
+				db := mgReadBaseFixture()
+				db.gatewayProviderRows = []sqlc.ListModelGatewayProvidersRow{{
+					ID:                 "mgp_empty_ref",
+					PluginKey:          "new_api",
+					ProviderKind:       domain.GatewayKindExternal,
+					Name:               "Valid Empty Precedence",
+					Status:             domain.GatewayStatusActive,
+					InferenceSecretID:  pgtype.Text{String: "", Valid: true},
+					ManagementSecretID: pgtype.Text{String: "sec_missing_mgmt", Valid: true},
+				}}
+				st, _ := mode.make(db)
+				svc := NewModelGatewayService(st, nil, nil)
+
+				_, err := svc.ListProviders(ctx, 10, "")
+				if err == nil || !errors.Is(err, pgx.ErrNoRows) || strings.Contains(err.Error(), "sec_missing_mgmt") {
+					t.Fatalf("expected valid-empty inference missing error before management missing error, got %v", err)
+				}
+				listPrecErr[mode.name] = err.Error()
+			})
+
+			t.Run(mode.name+"/GetProvider_ValidEmptyPresent", func(t *testing.T) {
+				db := mgReadBaseFixture()
+				p := db.gatewayProviders[0]
+				p.ID = "mgp_empty_ref"
+				p.InferenceSecretID = pgtype.Text{String: "", Valid: true}
+				p.ManagementSecretID = pgtype.Text{String: "sec_mgmt_1", Valid: true}
+				db.gatewayProviders = append(db.gatewayProviders, p)
+				db.secretLast4[""] = "0001"
+				st, base := mode.make(db)
+				svc := NewModelGatewayService(st, nil, nil)
+
+				got, err := svc.GetProvider(ctx, "mgp_empty_ref")
+				if err != nil {
+					t.Fatalf("GetProvider(valid-empty present): %v", err)
+				}
+				if got.InferenceKeyLast4 != "0001" || got.ManagementKeyLast4 != "2222" {
+					t.Fatalf("expected valid-empty secret last4 to be resolved")
+				}
+				if !slices.Equal(db.lastSecretLookups, []string{"", "sec_mgmt_1"}) {
+					t.Fatalf("expected secret lookups [\"\" sec_mgmt_1], got %q", db.lastSecretLookups)
+				}
+				assertAllScopesReadOnly(t, base)
+				if mode.isBatch && (base.batchCalls.Load() != 2 || base.rtts.Load() != 2) {
+					t.Fatalf("expected 2 batches / 2 RTTs, got batch=%d rtts=%d", base.batchCalls.Load(), base.rtts.Load())
+				}
+				getPresentRes[mode.name] = got
+			})
+
+			t.Run(mode.name+"/GetProvider_ValidEmptyMissingErrNoRows", func(t *testing.T) {
+				db := mgReadBaseFixture()
+				p := db.gatewayProviders[2]
+				p.ID = "mgp_empty_missing"
+				p.InferenceSecretID = pgtype.Text{String: "", Valid: true}
+				p.ManagementSecretID = pgtype.Text{}
+				db.gatewayProviders = append(db.gatewayProviders, p)
+				st, base := mode.make(db)
+				svc := NewModelGatewayService(st, nil, nil)
+
+				_, err := svc.GetProvider(ctx, "mgp_empty_missing")
+				if err == nil || !errors.Is(err, pgx.ErrNoRows) {
+					t.Fatalf("expected ErrNoRows for missing valid-empty secret ref, got %v", err)
+				}
+				if mode.isBatch && (base.batchCalls.Load() != 2 || base.rtts.Load() != 2) {
+					t.Fatalf("expected 2 batches / 2 RTTs, got batch=%d rtts=%d", base.batchCalls.Load(), base.rtts.Load())
+				}
+				getMissingErr[mode.name] = err.Error()
+			})
+
+			t.Run(mode.name+"/GetProvider_ValidEmptyInferenceErrorBeatsManagementError", func(t *testing.T) {
+				db := mgReadBaseFixture()
+				p := db.gatewayProviders[0]
+				p.ID = "mgp_empty_prec"
+				p.InferenceSecretID = pgtype.Text{String: "", Valid: true}
+				p.ManagementSecretID = pgtype.Text{String: "sec_mgmt_1", Valid: true}
+				db.gatewayProviders = append(db.gatewayProviders, p)
+				db.secretErrByID = map[string]error{
+					"":           errors.New("valid-empty inference lookup failed"),
+					"sec_mgmt_1": errors.New("management lookup failed"),
+				}
+				st, _ := mode.make(db)
+				svc := NewModelGatewayService(st, nil, nil)
+
+				_, err := svc.GetProvider(ctx, "mgp_empty_prec")
+				if err == nil || !strings.Contains(err.Error(), "valid-empty inference lookup failed") {
+					t.Fatalf("expected valid-empty inference error precedence, got %v", err)
+				}
+				getPrecErr[mode.name] = err.Error()
+			})
+		}
+
+		if len(listPresentRes) == 2 && !reflect.DeepEqual(listPresentRes["WithScopeReadBatch"], listPresentRes["FallbackWithScope"]) {
+			t.Fatalf("ListProviders valid-empty present parity mismatch")
+		}
+		if len(getPresentRes) == 2 && !reflect.DeepEqual(getPresentRes["WithScopeReadBatch"], getPresentRes["FallbackWithScope"]) {
+			t.Fatalf("GetProvider valid-empty present parity mismatch")
+		}
+		if len(listMissingErr) == 2 && listMissingErr["WithScopeReadBatch"] != listMissingErr["FallbackWithScope"] {
+			t.Fatalf("ListProviders valid-empty missing error parity mismatch: batch=%q fallback=%q", listMissingErr["WithScopeReadBatch"], listMissingErr["FallbackWithScope"])
+		}
+		if len(getMissingErr) == 2 && getMissingErr["WithScopeReadBatch"] != getMissingErr["FallbackWithScope"] {
+			t.Fatalf("GetProvider valid-empty missing error parity mismatch: batch=%q fallback=%q", getMissingErr["WithScopeReadBatch"], getMissingErr["FallbackWithScope"])
+		}
+		if len(listPrecErr) == 2 && listPrecErr["WithScopeReadBatch"] != listPrecErr["FallbackWithScope"] {
+			t.Fatalf("ListProviders valid-empty precedence error parity mismatch: batch=%q fallback=%q", listPrecErr["WithScopeReadBatch"], listPrecErr["FallbackWithScope"])
+		}
+		if len(getPrecErr) == 2 && getPrecErr["WithScopeReadBatch"] != getPrecErr["FallbackWithScope"] {
+			t.Fatalf("GetProvider valid-empty precedence error parity mismatch: batch=%q fallback=%q", getPrecErr["WithScopeReadBatch"], getPrecErr["FallbackWithScope"])
 		}
 	})
 }

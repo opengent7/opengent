@@ -396,7 +396,7 @@ func (s *ModelGatewayService) GetProvider(ctx context.Context, id string) (*Gate
 		management string
 		steps      []func(q *sqlc.Queries, tenantID, userID string) error
 	)
-	if p.InferenceSecretID.Valid && p.InferenceSecretID.String != "" {
+	if p.InferenceSecretID.Valid {
 		secretID := p.InferenceSecretID.String
 		steps = append(steps, func(q *sqlc.Queries, tenantID, _ string) error {
 			l4, err := q.GetModelGatewaySecretLast4(ctx, sqlc.GetModelGatewaySecretLast4Params{
@@ -410,7 +410,7 @@ func (s *ModelGatewayService) GetProvider(ctx context.Context, id string) (*Gate
 			return nil
 		})
 	}
-	if p.ManagementSecretID.Valid && p.ManagementSecretID.String != "" {
+	if p.ManagementSecretID.Valid {
 		secretID := p.ManagementSecretID.String
 		steps = append(steps, func(q *sqlc.Queries, tenantID, _ string) error {
 			l4, err := q.GetModelGatewaySecretLast4(ctx, sqlc.GetModelGatewaySecretLast4Params{
