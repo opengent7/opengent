@@ -193,11 +193,17 @@ func TestPostgresPoolConcurrentCrossPoolRoleInitAndExternalCleanup(t *testing.T)
 	for res := range results {
 		if res.dbName != "" {
 			cleanCtx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
-			dropErr := res.pool.dropDB(cleanCtx, res.dbName)
+			if dropErr := res.pool.dropDB(cleanCtx, res.dbName); dropErr != nil {
+				t.Errorf("drop worker db %s: %v", res.dbName, dropErr)
+			}
 			cancel()
-			require.NoError(t, dropErr)
 		}
-		require.NoError(t, res.err)
+		if res.err != nil {
+			t.Errorf("concurrent pool init failed: %v", res.err)
+		}
+	}
+	if t.Failed() {
+		t.FailNow()
 	}
 
 	tplA, tplB := poolA.templateDB, poolB.templateDB
@@ -313,10 +319,16 @@ func TestPostgresPoolConcurrentEmptyAndMigratedAppRoleInit(t *testing.T) {
 	for out := range outcomes {
 		if out.dbName != "" {
 			cleanCtx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
-			dropErr := out.pool.dropDB(cleanCtx, out.dbName)
+			if dropErr := out.pool.dropDB(cleanCtx, out.dbName); dropErr != nil {
+				t.Errorf("drop worker db %s: %v", out.dbName, dropErr)
+			}
 			cancel()
-			require.NoError(t, dropErr)
 		}
-		require.NoError(t, out.err)
+		if out.err != nil {
+			t.Errorf("concurrent empty/migrated init failed: %v", out.err)
+		}
+	}
+	if t.Failed() {
+		t.FailNow()
 	}
 }
