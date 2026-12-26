@@ -19,6 +19,7 @@ import (
 	"github.com/opengent7/opengent/server/internal/domain"
 	"github.com/opengent7/opengent/server/internal/gateway"
 	"github.com/opengent7/opengent/server/internal/modelgateway/wire"
+	"github.com/opengent7/opengent/server/internal/pkg/clock/clocktest"
 	"github.com/opengent7/opengent/server/internal/store"
 	"github.com/opengent7/opengent/server/internal/store/sqlc"
 )
@@ -553,6 +554,11 @@ type contBatchStore struct {
 	db       *contFakeDB
 	rttDelay time.Duration
 
+	mu          sync.Mutex
+	scopes      []store.Scope
+	onBatch     func(batchNum int)
+	skipHistory bool
+
 	batchCalls     atomic.Int64
 	withScopeCalls atomic.Int64
 	rtts           atomic.Int64
@@ -593,11 +599,16 @@ func (s *contBatchStore) WithScopeTx(_ context.Context, _ store.Scope, fn func(q
 	return err
 }
 
-func (s *contBatchStore) WithScopeReadBatch(_ context.Context, _ store.Scope, steps ...func(q *sqlc.Queries) error) error {
+func (s *contBatchStore) WithScopeReadBatch(_ context.Context, scope store.Scope, steps ...func(q *sqlc.Queries) error) error {
 	if len(steps) == 0 {
 		return nil
 	}
-	s.batchCalls.Add(1)
+	batchNum := int(s.batchCalls.Add(1))
+	if !s.skipHistory {
+		s.mu.Lock()
+		s.scopes = append(s.scopes, scope)
+		s.mu.Unlock()
+	}
 
 	capDB := &contCaptureDBTX{}
 	capQ := sqlc.New(capDB)
@@ -636,7 +647,16 @@ func (s *contBatchStore) WithScopeReadBatch(_ context.Context, _ store.Scope, st
 			return fmt.Errorf("step %d consumed %d queries on replay, want %d", i, consumed, captured[i])
 		}
 	}
+	if s.onBatch != nil {
+		s.onBatch(batchNum)
+	}
 	return nil
+}
+
+func (s *contBatchStore) batchScopes() []store.Scope {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return slices.Clone(s.scopes)
 }
 
 type contFallbackStore struct {
@@ -1065,7 +1085,7 @@ func TestModelContinuationLookupAndResolveBoundaryMatrix(t *testing.T) {
 						svc = NewCredentialService(fallS, nil)
 					}
 
-					rt, err := svc.LookupAndResolveContinuation(context.Background(), tc.caller, tc.model, tc.hash, tc.now)
+					rt, err := svc.LookupAndResolveContinuation(context.Background(), tc.caller, tc.model, tc.hash, func() time.Time { return tc.now })
 					if tc.wantErr != nil {
 						if !errors.Is(err, tc.wantErr) {
 							t.Fatalf("err = %v, want %v", err, tc.wantErr)
@@ -1108,6 +1128,11 @@ func TestModelContinuationLookupAndResolveBoundaryMatrix(t *testing.T) {
 						if got := batchS.withScopeCalls.Load(); got != 0 {
 							t.Fatalf("WithScope/WithScopeTx calls = %d, want 0", got)
 						}
+						for i, sc := range batchS.batchScopes() {
+							if !sc.ReadOnly || !sc.RepeatableRead {
+								t.Fatalf("batch %d scope = %+v, want ReadOnly=true RepeatableRead=true", i+1, sc)
+							}
+						}
 					} else {
 						if got := fallS.withScopeCalls.Load(); got != tc.wantRTTs {
 							t.Fatalf("fallback WithScope calls = %d, want %d", got, tc.wantRTTs)
@@ -1146,7 +1171,7 @@ func TestModelContinuationStandaloneMethodsAndZeroRouteCache(t *testing.T) {
 	st.withScopeCalls.Store(0)
 	db.joinedLoads.Store(0)
 
-	fastRT, err := svc.LookupAndResolveContinuation(context.Background(), caller, "gpt-5", hash, now)
+	fastRT, err := svc.LookupAndResolveContinuation(context.Background(), caller, "gpt-5", hash, func() time.Time { return now })
 	if err != nil {
 		t.Fatalf("LookupAndResolveContinuation: %v", err)
 	}
@@ -1187,6 +1212,367 @@ func TestModelContinuationStandaloneMethodsAndZeroRouteCache(t *testing.T) {
 	if st.rtts.Load() != 1 || db.routeBuildQueries.Load() != 0 {
 		t.Fatalf("ResolveContinuationRoute mismatch rtts=%d routeBuild=%d, want 1 / 0", st.rtts.Load(), db.routeBuildQueries.Load())
 	}
+}
+
+func TestModelContinuationExpiryDuringPoolWaitAndBatches(t *testing.T) {
+	baseNow := time.Date(2026, 12, 26, 12, 0, 0, 0, time.UTC)
+	caller := gateway.ContinuationCaller{
+		TenantID: "tnt_1", ProjectID: "prj_1", UserID: "usr_1",
+		CallerKind: domain.LLMCallerInstance, InstanceID: "ins_1",
+	}
+	hash := domain.ContinuationHash("resp_live_v1")
+
+	cases := []struct {
+		name           string
+		withPlugins    bool
+		mutateBefore   func(db *contFakeDB)
+		model          string
+		advanceOnBatch int
+		advanceBy      time.Duration
+		useServiceClk  bool
+		wantRTTs       int64
+		wantRouteBuild int64
+		wantPluginLoad int64
+	}{
+		{
+			name:           "expires_during_batch1_past_boundary",
+			model:          "gpt-5",
+			advanceOnBatch: 1,
+			advanceBy:      time.Hour + time.Second,
+			wantRTTs:       1,
+			wantRouteBuild: 0,
+			wantPluginLoad: 0,
+		},
+		{
+			name:           "expires_during_batch1_exact_boundary",
+			model:          "gpt-5",
+			advanceOnBatch: 1,
+			advanceBy:      time.Hour,
+			wantRTTs:       1,
+			wantRouteBuild: 0,
+			wantPluginLoad: 0,
+		},
+		{
+			name:  "expires_during_batch1_precedes_unpublished_group",
+			model: "gpt-5",
+			mutateBefore: func(db *contFakeDB) {
+				g := db.groups["tnt_1|mrg_1"]
+				g.status = domain.RouteGroupDisabled
+				db.groups["tnt_1|mrg_1"] = g
+			},
+			advanceOnBatch: 1,
+			advanceBy:      time.Hour,
+			wantRTTs:       1,
+			wantRouteBuild: 0,
+			wantPluginLoad: 0,
+		},
+		{
+			name:           "expires_during_batch1_precedes_model_mismatch",
+			model:          "gpt-other",
+			advanceOnBatch: 1,
+			advanceBy:      time.Hour,
+			wantRTTs:       1,
+			wantRouteBuild: 0,
+			wantPluginLoad: 0,
+		},
+		{
+			name:           "expires_during_batch2_skips_batch3_exact_boundary",
+			withPlugins:    true,
+			model:          "gpt-5",
+			advanceOnBatch: 2,
+			advanceBy:      time.Hour,
+			wantRTTs:       2,
+			wantRouteBuild: 6,
+			wantPluginLoad: 0,
+		},
+		{
+			name:           "expires_during_batch2_past_boundary",
+			model:          "gpt-5",
+			advanceOnBatch: 2,
+			advanceBy:      time.Hour + time.Millisecond,
+			wantRTTs:       2,
+			wantRouteBuild: 6,
+			wantPluginLoad: 0,
+		},
+		{
+			name:           "expires_during_batch3_exact_boundary",
+			withPlugins:    true,
+			model:          "gpt-5",
+			advanceOnBatch: 3,
+			advanceBy:      time.Hour,
+			wantRTTs:       3,
+			wantRouteBuild: 7,
+			wantPluginLoad: 1,
+		},
+		{
+			name:           "expires_during_batch3_past_boundary_via_service_clock",
+			withPlugins:    true,
+			model:          "gpt-5",
+			advanceOnBatch: 3,
+			advanceBy:      time.Hour + time.Second,
+			useServiceClk:  true,
+			wantRTTs:       3,
+			wantRouteBuild: 7,
+			wantPluginLoad: 1,
+		},
+	}
+
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			db := newContFakeDB(baseNow)
+			if tc.withPlugins {
+				configureBenchmarkPluginDB(db)
+			}
+			if tc.mutateBefore != nil {
+				tc.mutateBefore(db)
+			}
+			clk := clocktest.New(baseNow)
+			st := &contBatchStore{
+				db: db,
+				onBatch: func(batchNum int) {
+					if batchNum == tc.advanceOnBatch {
+						clk.Advance(tc.advanceBy)
+					}
+				},
+			}
+			svc := NewCredentialService(st, nil)
+			var nowFn func() time.Time
+			if tc.useServiceClk {
+				svc.SetClock(clk)
+			} else {
+				nowFn = clk.Now
+			}
+
+			_, err := svc.LookupAndResolveContinuation(context.Background(), caller, tc.model, hash, nowFn)
+			if !errors.Is(err, gateway.ErrContinuationNotFound) {
+				t.Fatalf("err = %v, want ErrContinuationNotFound", err)
+			}
+			if got := st.rtts.Load(); got != tc.wantRTTs {
+				t.Fatalf("RTTs = %d, want %d", got, tc.wantRTTs)
+			}
+			if got := db.routeBuildQueries.Load(); got != tc.wantRouteBuild {
+				t.Fatalf("routeBuildQueries = %d, want %d", got, tc.wantRouteBuild)
+			}
+			if got := db.pluginBatchLoads.Load(); got != tc.wantPluginLoad {
+				t.Fatalf("pluginBatchLoads = %d, want %d", got, tc.wantPluginLoad)
+			}
+		})
+	}
+
+	t.Run("standalone_lookup_expires_during_batch1", func(t *testing.T) {
+		db := newContFakeDB(baseNow)
+		clk := clocktest.New(baseNow)
+		st := &contBatchStore{
+			db: db,
+			onBatch: func(batchNum int) {
+				if batchNum == 1 {
+					clk.Advance(time.Hour)
+				}
+			},
+		}
+		svc := NewCredentialService(st, nil)
+		svc.SetClock(clk)
+		if _, err := svc.LookupContinuation(context.Background(), caller, hash, clk.Now()); !errors.Is(err, gateway.ErrContinuationNotFound) {
+			t.Fatalf("LookupContinuation err = %v, want ErrContinuationNotFound", err)
+		}
+		for i, sc := range st.batchScopes() {
+			if !sc.ReadOnly || !sc.RepeatableRead {
+				t.Fatalf("batch %d scope = %+v, want ReadOnly=true RepeatableRead=true", i+1, sc)
+			}
+		}
+	})
+}
+
+func TestModelContinuationCrossBatchSnapshotConsistency(t *testing.T) {
+	now := time.Date(2026, 12, 26, 12, 0, 0, 0, time.UTC)
+	caller := gateway.ContinuationCaller{
+		TenantID: "tnt_1", ProjectID: "prj_1", UserID: "usr_1",
+		CallerKind: domain.LLMCallerInstance, InstanceID: "ins_1",
+	}
+	up := gateway.Upstream{TenantID: "tnt_1", ProjectID: "prj_1", UserID: "usr_1"}
+	hash := domain.ContinuationHash("resp_live_v1")
+
+	cases := []struct {
+		name            string
+		withPlugins     bool
+		mutateBefore    func(db *contFakeDB)
+		mutateAfterB1   func(db *contFakeDB)
+		model           string
+		wantErr         error
+		wantPIIOverride string
+		wantRTTs        int64
+		wantPluginLoads int64
+	}{
+		{
+			name:        "model_mismatch_tightened_between_batch1_and_batch2",
+			withPlugins: true,
+			mutateBefore: func(db *contFakeDB) {
+				db.tenants["tnt_1"] = []byte(`{"continuation_model_mismatch":"ignore","model_gateway_provider_plugins":true}`)
+			},
+			mutateAfterB1: func(db *contFakeDB) {
+				db.mu.Lock()
+				db.tenants["tnt_1"] = []byte(`{"continuation_model_mismatch":"reject","model_gateway_provider_plugins":true}`)
+				db.mu.Unlock()
+			},
+			model:           "gpt-other",
+			wantErr:         gateway.ErrContinuationModelMismatch,
+			wantRTTs:        2,
+			wantPluginLoads: 0,
+		},
+		{
+			name:        "group_unpublished_between_batch1_and_batch2",
+			withPlugins: true,
+			mutateAfterB1: func(db *contFakeDB) {
+				db.mu.Lock()
+				g := db.groups["tnt_1|mrg_1"]
+				g.status = domain.RouteGroupDisabled
+				db.groups["tnt_1|mrg_1"] = g
+				db.mu.Unlock()
+			},
+			model:           "gpt-5",
+			wantErr:         gateway.ErrContinuationRevoked,
+			wantRTTs:        2,
+			wantPluginLoads: 0,
+		},
+		{
+			name:        "group_deleted_between_batch1_and_batch2",
+			withPlugins: true,
+			mutateAfterB1: func(db *contFakeDB) {
+				db.mu.Lock()
+				delete(db.groups, "tnt_1|mrg_1")
+				db.mu.Unlock()
+			},
+			model:           "gpt-5",
+			wantErr:         gateway.ErrContinuationRevoked,
+			wantRTTs:        2,
+			wantPluginLoads: 0,
+		},
+		{
+			name:        "project_removed_from_group_between_batch1_and_batch2",
+			withPlugins: true,
+			mutateAfterB1: func(db *contFakeDB) {
+				db.mu.Lock()
+				g := db.groups["tnt_1|mrg_1"]
+				g.allowedProjectIDs = []string{"prj_other"}
+				db.groups["tnt_1|mrg_1"] = g
+				db.mu.Unlock()
+			},
+			model:           "gpt-5",
+			wantErr:         gateway.ErrContinuationRevoked,
+			wantRTTs:        2,
+			wantPluginLoads: 0,
+		},
+		{
+			name: "pii_override_updated_between_batch1_and_batch2_uses_batch2",
+			mutateAfterB1: func(db *contFakeDB) {
+				db.mu.Lock()
+				g := db.groups["tnt_1|mrg_1"]
+				g.piiMaskingOverride = domain.RoutePIIForceOn
+				db.groups["tnt_1|mrg_1"] = g
+				db.mu.Unlock()
+			},
+			model:           "gpt-5",
+			wantPIIOverride: domain.RoutePIIForceOn,
+			wantRTTs:        2,
+			wantPluginLoads: 0,
+		},
+		{
+			name:        "pii_override_updated_with_plugins_keeps_3rtts_and_repeatable_read",
+			withPlugins: true,
+			mutateAfterB1: func(db *contFakeDB) {
+				db.mu.Lock()
+				g := db.groups["tnt_1|mrg_1"]
+				g.piiMaskingOverride = domain.RoutePIIForceOn
+				db.groups["tnt_1|mrg_1"] = g
+				db.mu.Unlock()
+			},
+			model:           "gpt-5",
+			wantPIIOverride: domain.RoutePIIForceOn,
+			wantRTTs:        3,
+			wantPluginLoads: 1,
+		},
+	}
+
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			db := newContFakeDB(now)
+			if tc.withPlugins {
+				configureBenchmarkPluginDB(db)
+			}
+			if tc.mutateBefore != nil {
+				tc.mutateBefore(db)
+			}
+			st := &contBatchStore{
+				db: db,
+				onBatch: func(batchNum int) {
+					if batchNum == 1 && tc.mutateAfterB1 != nil {
+						tc.mutateAfterB1(db)
+					}
+				},
+			}
+			svc := NewCredentialService(st, nil)
+			rt, err := svc.LookupAndResolveContinuation(context.Background(), caller, tc.model, hash, func() time.Time { return now })
+			if tc.wantErr != nil {
+				if !errors.Is(err, tc.wantErr) {
+					t.Fatalf("err = %v, want %v", err, tc.wantErr)
+				}
+			} else {
+				if err != nil {
+					t.Fatalf("unexpected err: %v", err)
+				}
+				if rt.PIIMaskingOverride != tc.wantPIIOverride {
+					t.Fatalf("PIIMaskingOverride = %q, want %q", rt.PIIMaskingOverride, tc.wantPIIOverride)
+				}
+			}
+			if got := st.rtts.Load(); got != tc.wantRTTs {
+				t.Fatalf("RTTs = %d, want %d", got, tc.wantRTTs)
+			}
+			if got := db.pluginBatchLoads.Load(); got != tc.wantPluginLoads {
+				t.Fatalf("pluginBatchLoads = %d, want %d", got, tc.wantPluginLoads)
+			}
+			scopes := st.batchScopes()
+			if int64(len(scopes)) != tc.wantRTTs {
+				t.Fatalf("recorded batch scopes = %d, want %d", len(scopes), tc.wantRTTs)
+			}
+			for i, sc := range scopes {
+				if !sc.ReadOnly || !sc.RepeatableRead {
+					t.Fatalf("batch %d scope = %+v, want ReadOnly=true RepeatableRead=true", i+1, sc)
+				}
+			}
+		})
+	}
+
+	t.Run("standalone_resolve_fails_closed_when_mismatch_tightened_between_batches", func(t *testing.T) {
+		db := newContFakeDB(now)
+		db.tenants["tnt_1"] = []byte(`{"continuation_model_mismatch":"ignore"}`)
+		st := &contBatchStore{
+			db: db,
+			onBatch: func(batchNum int) {
+				if batchNum == 1 {
+					db.mu.Lock()
+					db.tenants["tnt_1"] = []byte(`{"continuation_model_mismatch":"reject"}`)
+					db.mu.Unlock()
+				}
+			},
+		}
+		svc := NewCredentialService(st, nil)
+		b := gateway.ContinuationBinding{
+			ResponseHash: hash, RouteGroupID: "mrg_1", RevisionID: "mrr_v1",
+			MemberIndex: 0, ProviderID: "mgw_v1", AccountID: "mga_v1_b",
+			ExpiresAt: now.Add(time.Hour),
+		}
+		if _, err := svc.ResolveContinuationRoute(context.Background(), up, "gpt-other", b); !errors.Is(err, gateway.ErrContinuationModelMismatch) {
+			t.Fatalf("ResolveContinuationRoute err = %v, want ErrContinuationModelMismatch", err)
+		}
+		if got := st.rtts.Load(); got != 2 {
+			t.Fatalf("RTTs = %d, want 2", got)
+		}
+		for i, sc := range st.batchScopes() {
+			if !sc.ReadOnly || !sc.RepeatableRead {
+				t.Fatalf("batch %d scope = %+v, want ReadOnly=true RepeatableRead=true", i+1, sc)
+			}
+		}
+	})
 }
 
 func legacyContinuationLookupAndResolve(
@@ -1304,7 +1690,7 @@ func BenchmarkContinuationRouteComparison(b *testing.B) {
 		b.Run(rtt.name, func(b *testing.B) {
 			b.Run("Before_Legacy_NoPlugins_9RTTs", func(b *testing.B) {
 				db := newContFakeDB(now)
-				st := &contBatchStore{db: db, rttDelay: rtt.delay}
+				st := &contBatchStore{db: db, rttDelay: rtt.delay, skipHistory: true}
 				svc := NewCredentialService(st, nil)
 
 				b.ResetTimer()
@@ -1321,12 +1707,13 @@ func BenchmarkContinuationRouteComparison(b *testing.B) {
 
 			b.Run("After_ReadBatch_NoPlugins_2RTTs", func(b *testing.B) {
 				db := newContFakeDB(now)
-				st := &contBatchStore{db: db, rttDelay: rtt.delay}
+				st := &contBatchStore{db: db, rttDelay: rtt.delay, skipHistory: true}
 				svc := NewCredentialService(st, nil)
+				nowFn := func() time.Time { return now }
 
 				b.ResetTimer()
 				for range b.N {
-					rt, err := svc.LookupAndResolveContinuation(ctx, caller, "gpt-5", hash, now)
+					rt, err := svc.LookupAndResolveContinuation(ctx, caller, "gpt-5", hash, nowFn)
 					if err != nil || rt.RevisionID != "mrr_v1" {
 						b.Fatalf("fast: rt=%+v err=%v", rt, err)
 					}
@@ -1339,7 +1726,7 @@ func BenchmarkContinuationRouteComparison(b *testing.B) {
 			b.Run("Before_Legacy_WithPlugins_10RTTs", func(b *testing.B) {
 				db := newContFakeDB(now)
 				configureBenchmarkPluginDB(db)
-				st := &contBatchStore{db: db, rttDelay: rtt.delay}
+				st := &contBatchStore{db: db, rttDelay: rtt.delay, skipHistory: true}
 				svc := NewCredentialService(st, nil)
 
 				b.ResetTimer()
@@ -1357,12 +1744,13 @@ func BenchmarkContinuationRouteComparison(b *testing.B) {
 			b.Run("After_ReadBatch_WithPlugins_3RTTs", func(b *testing.B) {
 				db := newContFakeDB(now)
 				configureBenchmarkPluginDB(db)
-				st := &contBatchStore{db: db, rttDelay: rtt.delay}
+				st := &contBatchStore{db: db, rttDelay: rtt.delay, skipHistory: true}
 				svc := NewCredentialService(st, nil)
+				nowFn := func() time.Time { return now }
 
 				b.ResetTimer()
 				for range b.N {
-					rt, err := svc.LookupAndResolveContinuation(ctx, caller, "gpt-5", hash, now)
+					rt, err := svc.LookupAndResolveContinuation(ctx, caller, "gpt-5", hash, nowFn)
 					if err != nil || rt.RevisionID != "mrr_v1" {
 						b.Fatalf("fast plugins: rt=%+v err=%v", rt, err)
 					}

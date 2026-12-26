@@ -65,17 +65,30 @@ func (s *CredentialService) RecordContinuation(ctx context.Context, c gateway.Co
 	return nil
 }
 
+func (s *CredentialService) continuationClock(nowFn func() time.Time) func() time.Time {
+	if nowFn != nil {
+		return func() time.Time { return nowFn().UTC() }
+	}
+	return func() time.Time { return s.now().UTC() }
+}
+
 func (s *CredentialService) LookupContinuation(ctx context.Context, c gateway.ContinuationCaller, responseHash string, now time.Time) (gateway.ContinuationBinding, error) {
 	callerID, ok := continuationCallerID(c)
 	if !ok || len(responseHash) != 64 {
 		return gateway.ContinuationBinding{}, gateway.ErrContinuationNotFound
 	}
+	started := time.Now()
+	useServiceClock := now.IsZero() || s.clk != nil
+	queryNow := now.UTC()
+	if now.IsZero() {
+		queryNow = s.now().UTC()
+	}
 	var row sqlc.GetModelContinuationBindingRow
-	err := withScopeReadBatch(ctx, s.store, store.Scope{TenantID: c.TenantID, ReadOnly: true}, func(q *sqlc.Queries) error {
+	err := withScopeReadBatch(ctx, s.store, store.Scope{TenantID: c.TenantID, ReadOnly: true, RepeatableRead: true}, func(q *sqlc.Queries) error {
 		var err error
 		row, err = q.GetModelContinuationBinding(ctx, sqlc.GetModelContinuationBindingParams{
 			TenantID: c.TenantID, ResponseHash: responseHash, ProjectID: c.ProjectID, UserID: c.UserID, CallerKind: c.CallerKind,
-			CallerID: callerID, Now: ts(now.UTC()),
+			CallerID: callerID, Now: ts(queryNow),
 		})
 		return err
 	})
@@ -85,23 +98,33 @@ func (s *CredentialService) LookupContinuation(ctx context.Context, c gateway.Co
 	if err != nil {
 		return gateway.ContinuationBinding{}, fmt.Errorf("look up model continuation: %w", err)
 	}
+	expiresAt := row.ExpiresAt.Time.UTC()
+	checkNow := queryNow.Add(time.Since(started))
+	if useServiceClock {
+		checkNow = s.now().UTC()
+	}
+	if !row.ExpiresAt.Valid || !domain.ContinuationLive(expiresAt, queryNow) || !domain.ContinuationLive(expiresAt, checkNow) {
+		return gateway.ContinuationBinding{}, gateway.ErrContinuationNotFound
+	}
 	return gateway.ContinuationBinding{
 		ResponseHash: responseHash, RouteGroupID: row.RouteGroupID, RevisionID: row.RevisionID, MemberIndex: int(row.MemberIndex),
-		ProviderID: row.ProviderID, AccountID: row.AccountID, ExpiresAt: row.ExpiresAt.Time.UTC(),
+		ProviderID: row.ProviderID, AccountID: row.AccountID, ExpiresAt: expiresAt,
 	}, nil
 }
 
-func (s *CredentialService) LookupAndResolveContinuation(ctx context.Context, c gateway.ContinuationCaller, model, responseHash string, now time.Time) (gateway.ModelRoute, error) {
+func (s *CredentialService) LookupAndResolveContinuation(ctx context.Context, c gateway.ContinuationCaller, model, responseHash string, nowFn func() time.Time) (gateway.ModelRoute, error) {
 	callerID, ok := continuationCallerID(c)
 	if !ok || len(responseHash) != 64 {
 		return gateway.ModelRoute{}, gateway.ErrContinuationNotFound
 	}
+	liveNow := s.continuationClock(nowFn)
+	queryNow := liveNow()
 	var row sqlc.GetModelContinuationWithGroupAndRevisionRow
-	err := withScopeReadBatch(ctx, s.store, store.Scope{TenantID: c.TenantID, ReadOnly: true}, func(q *sqlc.Queries) error {
+	err := withScopeReadBatch(ctx, s.store, store.Scope{TenantID: c.TenantID, ReadOnly: true, RepeatableRead: true}, func(q *sqlc.Queries) error {
 		var err error
 		row, err = q.GetModelContinuationWithGroupAndRevision(ctx, sqlc.GetModelContinuationWithGroupAndRevisionParams{
 			TenantID: c.TenantID, ResponseHash: responseHash, ProjectID: c.ProjectID, UserID: c.UserID, CallerKind: c.CallerKind,
-			CallerID: callerID, Now: ts(now.UTC()),
+			CallerID: callerID, Now: ts(queryNow),
 		})
 		return err
 	})
@@ -110,6 +133,10 @@ func (s *CredentialService) LookupAndResolveContinuation(ctx context.Context, c 
 	}
 	if err != nil {
 		return gateway.ModelRoute{}, fmt.Errorf("look up model continuation: %w", err)
+	}
+	expiresAt := row.ExpiresAt.Time.UTC()
+	if !row.ExpiresAt.Valid || !domain.ContinuationLive(expiresAt, liveNow()) {
+		return gateway.ModelRoute{}, gateway.ErrContinuationNotFound
 	}
 	if model == "" {
 		return gateway.ModelRoute{}, gateway.ErrContinuationRevoked
@@ -132,15 +159,22 @@ func (s *CredentialService) LookupAndResolveContinuation(ctx context.Context, c 
 		MemberIndex:  int(row.MemberIndex),
 		ProviderID:   row.ProviderID,
 		AccountID:    row.AccountID,
-		ExpiresAt:    row.ExpiresAt.Time.UTC(),
+		ExpiresAt:    expiresAt,
 	}
 	caller := gateway.Upstream{TenantID: c.TenantID, ProjectID: c.ProjectID, UserID: c.UserID}
-	return s.finishContinuationRoute(ctx, caller, b, row.GroupModelSlug, row.GroupPiiMaskingOverride, row.StrategySnapshot, row.MembersSnapshot)
+	return s.finishContinuationRoute(ctx, caller, model, b, row.StrategySnapshot, row.MembersSnapshot, liveNow)
 }
 
 func (s *CredentialService) ResolveContinuationRoute(ctx context.Context, caller gateway.Upstream, model string, b gateway.ContinuationBinding) (gateway.ModelRoute, error) {
 	if caller.TenantID == "" || caller.ProjectID == "" || model == "" {
 		return gateway.ModelRoute{}, gateway.ErrContinuationRevoked
+	}
+	var liveNow func() time.Time
+	if s.clk != nil {
+		liveNow = func() time.Time { return s.clk.Now().UTC() }
+	}
+	if liveNow != nil && !b.ExpiresAt.IsZero() && !domain.ContinuationLive(b.ExpiresAt, liveNow()) {
+		return gateway.ModelRoute{}, gateway.ErrContinuationNotFound
 	}
 	var (
 		g           sqlc.ModelRouteGroup
@@ -150,7 +184,7 @@ func (s *CredentialService) ResolveContinuationRoute(ctx context.Context, caller
 		policyRaw   []byte
 		tenantFound bool
 	)
-	err := withScopeReadBatch(ctx, s.store, store.Scope{TenantID: caller.TenantID, ReadOnly: true},
+	err := withScopeReadBatch(ctx, s.store, store.Scope{TenantID: caller.TenantID, ReadOnly: true, RepeatableRead: true},
 		func(q *sqlc.Queries) error {
 			var err error
 			g, err = q.GetModelRouteGroup(ctx, sqlc.GetModelRouteGroupParams{TenantID: caller.TenantID, ID: b.RouteGroupID})
@@ -194,6 +228,9 @@ func (s *CredentialService) ResolveContinuationRoute(ctx context.Context, caller
 	if err != nil {
 		return gateway.ModelRoute{}, fmt.Errorf("resolve model continuation route: %w", err)
 	}
+	if liveNow != nil && !b.ExpiresAt.IsZero() && !domain.ContinuationLive(b.ExpiresAt, liveNow()) {
+		return gateway.ModelRoute{}, gateway.ErrContinuationNotFound
+	}
 	if err := validateContinuationGroupAndRevision(
 		caller.TenantID, caller.ProjectID, model,
 		groupFound, g.Status, g.ModelSlug, g.AllowedProjectIds,
@@ -205,7 +242,7 @@ func (s *CredentialService) ResolveContinuationRoute(ctx context.Context, caller
 		}
 		return gateway.ModelRoute{}, err
 	}
-	return s.finishContinuationRoute(ctx, caller, b, g.ModelSlug, g.PiiMaskingOverride, rev.StrategySnapshot, rev.MembersSnapshot)
+	return s.finishContinuationRoute(ctx, caller, model, b, rev.StrategySnapshot, rev.MembersSnapshot, liveNow)
 }
 
 func validateContinuationGroupAndRevision(
@@ -241,15 +278,20 @@ func validateContinuationGroupAndRevision(
 func (s *CredentialService) finishContinuationRoute(
 	ctx context.Context,
 	caller gateway.Upstream,
+	requestedModel string,
 	b gateway.ContinuationBinding,
-	modelSlug, piiMaskingOverride string,
 	strategySnapshot, membersSnapshot []byte,
+	liveNow func() time.Time,
 ) (gateway.ModelRoute, error) {
-	rt, err := s.buildModelRouteReadBatch(ctx, caller, b.RouteGroupID, modelSlug, b.RevisionID, strategySnapshot, membersSnapshot)
+	rt, err := s.buildContinuationRouteReadBatch(ctx, caller, requestedModel, b, strategySnapshot, membersSnapshot, liveNow)
 	if err != nil {
-		return gateway.ModelRoute{}, fmt.Errorf("resolve model continuation route: %w", err)
+		if !errors.Is(err, gateway.ErrContinuationNotFound) &&
+			!errors.Is(err, gateway.ErrContinuationRevoked) &&
+			!errors.Is(err, gateway.ErrContinuationModelMismatch) {
+			return gateway.ModelRoute{}, fmt.Errorf("resolve model continuation route: %w", err)
+		}
+		return gateway.ModelRoute{}, err
 	}
-	rt.PIIMaskingOverride = domain.NormalizeRoutePIIOverride(piiMaskingOverride)
 	member, ok := boundMember(rt, b)
 	if !ok {
 		return gateway.ModelRoute{}, gateway.ErrContinuationRevoked

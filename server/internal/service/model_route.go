@@ -467,28 +467,69 @@ func (s *CredentialService) buildModelRoute(ctx context.Context, q *sqlc.Queries
 	return assembleModelRoute(spec, caller, data, d129, policies, tenantPlugins), nil
 }
 
-func (s *CredentialService) buildModelRouteReadBatch(ctx context.Context, caller gateway.Upstream, groupID, modelSlug, revisionID string,
+func (s *CredentialService) buildContinuationRouteReadBatch(
+	ctx context.Context,
+	caller gateway.Upstream,
+	requestedModel string,
+	b gateway.ContinuationBinding,
 	strategyRaw, membersRaw []byte,
+	liveNow func() time.Time,
 ) (gateway.ModelRoute, error) {
-	spec, err := decodeModelRouteSpec(groupID, modelSlug, revisionID, strategyRaw, membersRaw)
-	if err != nil || len(spec.providerIDs) == 0 {
+	spec, err := decodeModelRouteSpec(b.RouteGroupID, "", b.RevisionID, strategyRaw, membersRaw)
+	if err != nil {
 		return spec.out, err
 	}
-	var data modelRouteSnapshotData
-	if err := withScopeReadBatch(ctx, s.store, store.Scope{TenantID: caller.TenantID, ReadOnly: true},
-		s.modelRouteReadSteps(ctx, caller.TenantID, spec.providerIDs, &data)...,
-	); err != nil {
+	if len(spec.providerIDs) == 0 {
+		if liveNow != nil && !b.ExpiresAt.IsZero() && !domain.ContinuationLive(b.ExpiresAt, liveNow()) {
+			return gateway.ModelRoute{}, gateway.ErrContinuationNotFound
+		}
+		return spec.out, nil
+	}
+	var (
+		data       modelRouteSnapshotData
+		liveGroup  sqlc.ModelRouteGroup
+		groupFound bool
+	)
+	steps := append(
+		s.modelRouteReadSteps(ctx, caller.TenantID, spec.providerIDs, &data),
+		func(bq *sqlc.Queries) error {
+			var err error
+			liveGroup, err = bq.GetModelRouteGroup(ctx, sqlc.GetModelRouteGroupParams{TenantID: caller.TenantID, ID: b.RouteGroupID})
+			if errors.Is(err, pgx.ErrNoRows) {
+				groupFound = false
+				return nil
+			}
+			if err != nil {
+				return err
+			}
+			groupFound = true
+			return nil
+		},
+	)
+	batchScope := store.Scope{TenantID: caller.TenantID, ReadOnly: true, RepeatableRead: true}
+	if err := withScopeReadBatch(ctx, s.store, batchScope, steps...); err != nil {
 		return spec.out, err
 	}
+	if liveNow != nil && !b.ExpiresAt.IsZero() && !domain.ContinuationLive(b.ExpiresAt, liveNow()) {
+		return gateway.ModelRoute{}, gateway.ErrContinuationNotFound
+	}
+	if !groupFound || liveGroup.Status != domain.RouteGroupPublished || !domain.ProjectAllowed(liveGroup.AllowedProjectIds, caller.ProjectID) {
+		return gateway.ModelRoute{}, gateway.ErrContinuationRevoked
+	}
+	if liveGroup.ModelSlug != requestedModel && !data.policy.IgnoreContinuationModelMismatch() {
+		return gateway.ModelRoute{}, gateway.ErrContinuationModelMismatch
+	}
+	spec.out.ModelSlug = liveGroup.ModelSlug
 	d129 := domain.ComputeEffectiveModelGatewayD129(data.settings, data.policy.ModelGatewayD129Switches)
 	policies, err := decodeModelGatewayPolicies(data.policyRows)
 	if err != nil {
 		return spec.out, err
 	}
-	tenantPlugins, err := loadModelRouteTenantPlugins(collectModelRoutePluginIDs(data.providers, caller.ProjectID, d129),
+	pluginIDs := collectModelRoutePluginIDs(data.providers, caller.ProjectID, d129)
+	tenantPlugins, err := loadModelRouteTenantPlugins(pluginIDs,
 		func(ids []string) ([]sqlc.ModelGatewayProviderPlugin, error) {
 			var rows []sqlc.ModelGatewayProviderPlugin
-			err := withScopeReadBatch(ctx, s.store, store.Scope{TenantID: caller.TenantID, ReadOnly: true}, func(q *sqlc.Queries) error {
+			err := withScopeReadBatch(ctx, s.store, batchScope, func(q *sqlc.Queries) error {
 				var err error
 				rows, err = q.ListTenantProviderPluginsByIDs(ctx, sqlc.ListTenantProviderPluginsByIDsParams{TenantID: caller.TenantID, Ids: ids})
 				return err
@@ -498,7 +539,12 @@ func (s *CredentialService) buildModelRouteReadBatch(ctx context.Context, caller
 	if err != nil {
 		return spec.out, err
 	}
-	return assembleModelRoute(spec, caller, data, d129, policies, tenantPlugins), nil
+	if len(pluginIDs) > 0 && liveNow != nil && !b.ExpiresAt.IsZero() && !domain.ContinuationLive(b.ExpiresAt, liveNow()) {
+		return gateway.ModelRoute{}, gateway.ErrContinuationNotFound
+	}
+	out := assembleModelRoute(spec, caller, data, d129, policies, tenantPlugins)
+	out.PIIMaskingOverride = domain.NormalizeRoutePIIOverride(liveGroup.PiiMaskingOverride)
+	return out, nil
 }
 
 type catalogKey struct {

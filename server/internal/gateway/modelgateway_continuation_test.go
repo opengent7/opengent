@@ -26,6 +26,7 @@ import (
 	"github.com/opengent7/opengent/server/internal/modelgateway/route"
 	"github.com/opengent7/opengent/server/internal/modelgateway/wire"
 	"github.com/opengent7/opengent/server/internal/pkg/clock"
+	"github.com/opengent7/opengent/server/internal/pkg/clock/clocktest"
 )
 
 type fakeContinuations struct {
@@ -741,6 +742,8 @@ type fastFakeContinuations struct {
 	*fakeContinuations
 	fastCalls   atomic.Int64
 	legacyCalls atomic.Int64
+	onLookup    func()
+	onResolve   func()
 }
 
 func (f *fastFakeContinuations) LookupContinuation(ctx context.Context, c ContinuationCaller, hash string, now time.Time) (ContinuationBinding, error) {
@@ -753,13 +756,29 @@ func (f *fastFakeContinuations) ResolveContinuationRoute(ctx context.Context, ca
 	return f.fakeContinuations.ResolveContinuationRoute(ctx, caller, model, b)
 }
 
-func (f *fastFakeContinuations) LookupAndResolveContinuation(ctx context.Context, c ContinuationCaller, model, responseHash string, now time.Time) (ModelRoute, error) {
+func (f *fastFakeContinuations) LookupAndResolveContinuation(ctx context.Context, c ContinuationCaller, model, responseHash string, nowFn func() time.Time) (ModelRoute, error) {
 	f.fastCalls.Add(1)
-	b, err := f.fakeContinuations.LookupContinuation(ctx, c, responseHash, now)
+	b, err := f.fakeContinuations.LookupContinuation(ctx, c, responseHash, nowFn().UTC())
 	if err != nil {
 		return ModelRoute{}, err
 	}
-	return f.fakeContinuations.ResolveContinuationRoute(ctx, Upstream{TenantID: c.TenantID, ProjectID: c.ProjectID, UserID: c.UserID}, model, b)
+	if f.onLookup != nil {
+		f.onLookup()
+	}
+	if !domain.ContinuationLive(b.ExpiresAt, nowFn().UTC()) {
+		return ModelRoute{}, ErrContinuationNotFound
+	}
+	rt, err := f.fakeContinuations.ResolveContinuationRoute(ctx, Upstream{TenantID: c.TenantID, ProjectID: c.ProjectID, UserID: c.UserID}, model, b)
+	if err != nil {
+		return ModelRoute{}, err
+	}
+	if f.onResolve != nil {
+		f.onResolve()
+	}
+	if !domain.ContinuationLive(b.ExpiresAt, nowFn().UTC()) {
+		return ModelRoute{}, ErrContinuationNotFound
+	}
+	return rt, nil
 }
 
 func TestModelGatewayFastContinuationEnforcesVirtualKeyRouteGroupAllowlist(t *testing.T) {
@@ -808,5 +827,77 @@ func TestModelGatewayFastContinuationEnforcesVirtualKeyRouteGroupAllowlist(t *te
 	}
 	if fast.fastCalls.Load() != 2 || fast.legacyCalls.Load() != 0 {
 		t.Fatalf("expected fast path only on deny: fast=%d legacy=%d", fast.fastCalls.Load(), fast.legacyCalls.Load())
+	}
+}
+
+type legacyHookContinuations struct {
+	*fakeContinuations
+	onLookup  func()
+	onResolve func()
+}
+
+func (l *legacyHookContinuations) LookupContinuation(ctx context.Context, c ContinuationCaller, hash string, now time.Time) (ContinuationBinding, error) {
+	b, err := l.fakeContinuations.LookupContinuation(ctx, c, hash, now)
+	if err == nil && l.onLookup != nil {
+		l.onLookup()
+	}
+	return b, err
+}
+
+func (l *legacyHookContinuations) ResolveContinuationRoute(ctx context.Context, caller Upstream, model string, b ContinuationBinding) (ModelRoute, error) {
+	rt, err := l.fakeContinuations.ResolveContinuationRoute(ctx, caller, model, b)
+	if err == nil && l.onResolve != nil {
+		l.onResolve()
+	}
+	return rt, err
+}
+
+func TestModelGatewayContinuationExpiryDuringResolution(t *testing.T) {
+	baseNow := time.Date(2026, 12, 26, 12, 0, 0, 0, time.UTC)
+	mc := ModelCaller{
+		Upstream:   Upstream{TenantID: "tnt_x", ProjectID: "prj_x", UserID: "usr_x"},
+		InstanceID: "ins_exp",
+	}
+
+	t.Run("fast_path_receives_live_clock", func(t *testing.T) {
+		e := newContinuationEnv(t, wire.Responses, nil)
+		clk := clocktest.New(baseNow)
+		e.proxy.Clock = clk
+		fast := &fastFakeContinuations{
+			fakeContinuations: e.conts,
+			onResolve:         func() { clk.Advance(time.Hour) },
+		}
+		e.proxy.ModelGateway.Continuations = fast
+		_ = fast.RecordContinuation(context.Background(), mc.continuationCaller(), ContinuationBinding{
+			ResponseHash: domain.ContinuationHash("resp_fast_exp"),
+			RouteGroupID: "mrg_1", RevisionID: "mrr_old", ProviderID: "mgw_1", AccountID: "mga_a",
+			CreatedAt: baseNow, ExpiresAt: baseNow.Add(time.Hour),
+		})
+		if _, err := e.proxy.ModelGateway.continuationRoute(context.Background(), e.proxy, mc, "gpt-slug", "resp_fast_exp"); !errors.Is(err, ErrContinuationNotFound) {
+			t.Fatalf("fast path expiry err = %v, want ErrContinuationNotFound", err)
+		}
+	})
+
+	for _, phase := range []string{"during_lookup", "during_resolve"} {
+		t.Run("fallback_"+phase, func(t *testing.T) {
+			e := newContinuationEnv(t, wire.Responses, nil)
+			clk := clocktest.New(baseNow)
+			e.proxy.Clock = clk
+			hook := &legacyHookContinuations{fakeContinuations: e.conts}
+			if phase == "during_lookup" {
+				hook.onLookup = func() { clk.Advance(time.Hour) }
+			} else {
+				hook.onResolve = func() { clk.Advance(time.Hour) }
+			}
+			e.proxy.ModelGateway.Continuations = hook
+			_ = hook.RecordContinuation(context.Background(), mc.continuationCaller(), ContinuationBinding{
+				ResponseHash: domain.ContinuationHash("resp_fb_exp"),
+				RouteGroupID: "mrg_1", RevisionID: "mrr_old", ProviderID: "mgw_1", AccountID: "mga_a",
+				CreatedAt: baseNow, ExpiresAt: baseNow.Add(time.Hour),
+			})
+			if _, err := e.proxy.ModelGateway.continuationRoute(context.Background(), e.proxy, mc, "gpt-slug", "resp_fb_exp"); !errors.Is(err, ErrContinuationNotFound) {
+				t.Fatalf("fallback %s expiry err = %v, want ErrContinuationNotFound", phase, err)
+			}
+		})
 	}
 }
