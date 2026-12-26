@@ -839,6 +839,7 @@ wait
       const pid = Number(raw);
       return Number.isSafeInteger(pid) && pid > 1 ? pid : null;
     };
+    const expectedCodes = { SIGINT: 130, SIGTERM: 143, SIGHUP: 129 };
     for (const sig of ["SIGINT", "SIGTERM", "SIGHUP"]) {
       rmSync(hangPidFile, { force: true });
       const child = spawn("bash", ["scripts/t3code-fast-check.sh", "--", "--config=custom.ts"], {
@@ -846,17 +847,30 @@ wait
         env: envNode22WithMise24,
         stdio: "ignore",
       });
+      let descPid = null;
       try {
         const deadline = Date.now() + 5000;
-        let descPid = null;
         while (Date.now() < deadline) {
           descPid = readValidPid(hangPidFile);
           if (descPid !== null) break;
           await new Promise((r) => setTimeout(r, 30));
         }
         assert.ok(descPid !== null, `${sig}: valid descendant pid (>1) was not written`);
+        const killStarted = Date.now();
         child.kill(sig);
-        await new Promise((r) => child.on("close", r));
+        const closed = await new Promise((resolve) => {
+          const timer = setTimeout(() => resolve({ timedOut: true, code: null, signal: null }), 5000);
+          child.once("close", (code, signal) => {
+            clearTimeout(timer);
+            resolve({ timedOut: false, code, signal });
+          });
+        });
+        assert.equal(closed.timedOut, false, `${sig}: parent did not terminate within 5s`);
+        assert.ok(Date.now() - killStarted < 5000, `${sig}: termination took too long`);
+        assert.ok(
+          closed.signal === sig || closed.code === expectedCodes[sig],
+          `${sig}: unexpected exit status code=${closed.code} signal=${closed.signal}`,
+        );
         await new Promise((r) => setTimeout(r, 80));
         let alive = true;
         try {
@@ -864,13 +878,14 @@ wait
         } catch {
           alive = false;
         }
-        if (alive) {
-          try { process.kill(descPid, "SIGKILL"); } catch {}
-        }
         assert.equal(alive, false, `${sig}: t3code-fast-check descendant pid ${descPid} survived signal`);
       } finally {
         if (child.exitCode === null && child.signalCode === null) {
           try { child.kill("SIGKILL"); } catch {}
+        }
+        const finalDescPid = descPid ?? readValidPid(hangPidFile);
+        if (finalDescPid !== null) {
+          try { process.kill(finalDescPid, "SIGKILL"); } catch {}
         }
       }
     }

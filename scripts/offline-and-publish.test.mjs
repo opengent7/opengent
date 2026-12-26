@@ -1194,6 +1194,7 @@ exit "\${OG_ART_RC:-0}"
       const pid = Number(raw);
       return Number.isSafeInteger(pid) && pid > 1 ? pid : null;
     };
+    const expectedCodes = { SIGINT: 130, SIGTERM: 143, SIGHUP: 129 };
     for (const sig of ["SIGINT", "SIGTERM", "SIGHUP"]) {
       rmSync(sdkPidFile, { force: true });
       rmSync(artPidFile, { force: true });
@@ -1202,10 +1203,10 @@ exit "\${OG_ART_RC:-0}"
         env: { ...parEnv, OG_HANG_SDK: "1", OG_HANG_ART: "1" },
         stdio: "ignore",
       });
+      let sdkDescPid = null;
+      let artDescPid = null;
       try {
         const deadline = Date.now() + 5000;
-        let sdkDescPid = null;
-        let artDescPid = null;
         while (Date.now() < deadline) {
           sdkDescPid = readValidPid(sdkPidFile);
           artDescPid = readValidPid(artPidFile);
@@ -1213,8 +1214,21 @@ exit "\${OG_ART_RC:-0}"
           await new Promise((r) => setTimeout(r, 30));
         }
         assert.ok(sdkDescPid !== null && artDescPid !== null, `${sig}: valid descendant pids (>1) were not spawned`);
+        const killStarted = Date.now();
         child.kill(sig);
-        await new Promise((r) => child.on("close", r));
+        const closed = await new Promise((resolve) => {
+          const timer = setTimeout(() => resolve({ timedOut: true, code: null, signal: null }), 5000);
+          child.once("close", (code, signal) => {
+            clearTimeout(timer);
+            resolve({ timedOut: false, code, signal });
+          });
+        });
+        assert.equal(closed.timedOut, false, `${sig}: parent did not terminate within 5s`);
+        assert.ok(Date.now() - killStarted < 5000, `${sig}: termination took too long`);
+        assert.ok(
+          closed.signal === sig || closed.code === expectedCodes[sig],
+          `${sig}: unexpected exit status code=${closed.code} signal=${closed.signal}`,
+        );
         await new Promise((r) => setTimeout(r, 80));
         for (const [label, pid] of [["sdk", sdkDescPid], ["artifact", artDescPid]]) {
           let alive = true;
@@ -1223,14 +1237,16 @@ exit "\${OG_ART_RC:-0}"
           } catch {
             alive = false;
           }
-          if (alive) {
-            try { process.kill(pid, "SIGKILL"); } catch {}
-          }
           assert.equal(alive, false, `${sig}: ${label} descendant pid ${pid} survived parent signal`);
         }
       } finally {
         if (child.exitCode === null && child.signalCode === null) {
           try { child.kill("SIGKILL"); } catch {}
+        }
+        for (const pid of [sdkDescPid ?? readValidPid(sdkPidFile), artDescPid ?? readValidPid(artPidFile)]) {
+          if (pid !== null) {
+            try { process.kill(pid, "SIGKILL"); } catch {}
+          }
         }
       }
     }
