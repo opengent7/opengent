@@ -1149,6 +1149,7 @@ func TestModelContinuationStandaloneMethodsAndZeroRouteCache(t *testing.T) {
 	db := newContFakeDB(now)
 	st := &contBatchStore{db: db}
 	svc := NewCredentialService(st, nil)
+	svc.SetClock(clocktest.New(now))
 	svc.SetCacheTTL(time.Minute)
 
 	caller := gateway.ContinuationCaller{
@@ -1381,6 +1382,80 @@ func TestModelContinuationExpiryDuringPoolWaitAndBatches(t *testing.T) {
 			}
 		}
 	})
+
+	t.Run("standalone_lookup_default_clock_rejects_lagging_now", func(t *testing.T) {
+		wallNow := time.Now().UTC()
+		db := newContFakeDB(wallNow)
+		db.bindings[0].expiresAt = wallNow.Add(-5 * time.Second)
+		st := &contBatchStore{db: db}
+		svc := NewCredentialService(st, nil)
+		laggingNow := wallNow.Add(-10 * time.Second)
+		if _, err := svc.LookupContinuation(context.Background(), caller, hash, laggingNow); !errors.Is(err, gateway.ErrContinuationNotFound) {
+			t.Fatalf("LookupContinuation lagging now err = %v, want ErrContinuationNotFound", err)
+		}
+		if got := st.rtts.Load(); got != 1 {
+			t.Fatalf("RTTs = %d, want 1", got)
+		}
+	})
+
+	t.Run("standalone_resolve_default_clock_rejects_expired_binding", func(t *testing.T) {
+		wallNow := time.Now().UTC()
+		db := newContFakeDB(wallNow)
+		st := &contBatchStore{db: db}
+		svc := NewCredentialService(st, nil)
+		up := gateway.Upstream{TenantID: "tnt_1", ProjectID: "prj_1", UserID: "usr_1"}
+		expiredBinding := gateway.ContinuationBinding{
+			ResponseHash: hash, RouteGroupID: "mrg_1", RevisionID: "mrr_v1",
+			MemberIndex: 0, ProviderID: "mgw_v1", AccountID: "mga_v1_b",
+			ExpiresAt: wallNow.Add(-time.Second),
+		}
+		if _, err := svc.ResolveContinuationRoute(context.Background(), up, "gpt-5", expiredBinding); !errors.Is(err, gateway.ErrContinuationNotFound) {
+			t.Fatalf("ResolveContinuationRoute expired err = %v, want ErrContinuationNotFound", err)
+		}
+		if got := st.rtts.Load(); got != 0 {
+			t.Fatalf("RTTs = %d, want 0", got)
+		}
+	})
+
+	for _, phase := range []struct {
+		name           string
+		expireOnBatch  int
+		wantRTTs       int64
+		wantPluginLoad int64
+	}{
+		{name: "standalone_resolve_default_clock_expires_during_batch2", expireOnBatch: 2, wantRTTs: 2, wantPluginLoad: 0},
+		{name: "standalone_resolve_default_clock_expires_during_batch3", expireOnBatch: 3, wantRTTs: 3, wantPluginLoad: 1},
+	} {
+		t.Run(phase.name, func(t *testing.T) {
+			wallNow := time.Now().UTC()
+			db := newContFakeDB(wallNow)
+			configureBenchmarkPluginDB(db)
+			binding := gateway.ContinuationBinding{
+				ResponseHash: hash, RouteGroupID: "mrg_1", RevisionID: "mrr_v1",
+				MemberIndex: 0, ProviderID: "mgw_v1", AccountID: "mga_v1_b",
+				ExpiresAt: wallNow.Add(40 * time.Millisecond),
+			}
+			st := &contBatchStore{
+				db: db,
+				onBatch: func(batchNum int) {
+					if batchNum == phase.expireOnBatch {
+						time.Sleep(time.Until(binding.ExpiresAt) + 10*time.Millisecond)
+					}
+				},
+			}
+			svc := NewCredentialService(st, nil)
+			up := gateway.Upstream{TenantID: "tnt_1", ProjectID: "prj_1", UserID: "usr_1"}
+			if _, err := svc.ResolveContinuationRoute(context.Background(), up, "gpt-5", binding); !errors.Is(err, gateway.ErrContinuationNotFound) {
+				t.Fatalf("ResolveContinuationRoute err = %v, want ErrContinuationNotFound", err)
+			}
+			if got := st.rtts.Load(); got != phase.wantRTTs {
+				t.Fatalf("RTTs = %d, want %d", got, phase.wantRTTs)
+			}
+			if got := db.pluginBatchLoads.Load(); got != phase.wantPluginLoad {
+				t.Fatalf("pluginBatchLoads = %d, want %d", got, phase.wantPluginLoad)
+			}
+		})
+	}
 }
 
 func TestModelContinuationCrossBatchSnapshotConsistency(t *testing.T) {
@@ -1556,6 +1631,7 @@ func TestModelContinuationCrossBatchSnapshotConsistency(t *testing.T) {
 			},
 		}
 		svc := NewCredentialService(st, nil)
+		svc.SetClock(clocktest.New(now))
 		b := gateway.ContinuationBinding{
 			ResponseHash: hash, RouteGroupID: "mrg_1", RevisionID: "mrr_v1",
 			MemberIndex: 0, ProviderID: "mgw_v1", AccountID: "mga_v1_b",

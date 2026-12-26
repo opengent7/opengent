@@ -77,11 +77,9 @@ func (s *CredentialService) LookupContinuation(ctx context.Context, c gateway.Co
 	if !ok || len(responseHash) != 64 {
 		return gateway.ContinuationBinding{}, gateway.ErrContinuationNotFound
 	}
-	started := time.Now()
-	useServiceClock := now.IsZero() || s.clk != nil
-	queryNow := now.UTC()
-	if now.IsZero() {
-		queryNow = s.now().UTC()
+	queryNow := s.now().UTC()
+	if !now.IsZero() && now.UTC().After(queryNow) {
+		queryNow = now.UTC()
 	}
 	var row sqlc.GetModelContinuationBindingRow
 	err := withScopeReadBatch(ctx, s.store, store.Scope{TenantID: c.TenantID, ReadOnly: true, RepeatableRead: true}, func(q *sqlc.Queries) error {
@@ -99,10 +97,7 @@ func (s *CredentialService) LookupContinuation(ctx context.Context, c gateway.Co
 		return gateway.ContinuationBinding{}, fmt.Errorf("look up model continuation: %w", err)
 	}
 	expiresAt := row.ExpiresAt.Time.UTC()
-	checkNow := queryNow.Add(time.Since(started))
-	if useServiceClock {
-		checkNow = s.now().UTC()
-	}
+	checkNow := s.now().UTC()
 	if !row.ExpiresAt.Valid || !domain.ContinuationLive(expiresAt, queryNow) || !domain.ContinuationLive(expiresAt, checkNow) {
 		return gateway.ContinuationBinding{}, gateway.ErrContinuationNotFound
 	}
@@ -169,11 +164,8 @@ func (s *CredentialService) ResolveContinuationRoute(ctx context.Context, caller
 	if caller.TenantID == "" || caller.ProjectID == "" || model == "" {
 		return gateway.ModelRoute{}, gateway.ErrContinuationRevoked
 	}
-	var liveNow func() time.Time
-	if s.clk != nil {
-		liveNow = func() time.Time { return s.clk.Now().UTC() }
-	}
-	if liveNow != nil && !b.ExpiresAt.IsZero() && !domain.ContinuationLive(b.ExpiresAt, liveNow()) {
+	liveNow := func() time.Time { return s.now().UTC() }
+	if !b.ExpiresAt.IsZero() && !domain.ContinuationLive(b.ExpiresAt, liveNow()) {
 		return gateway.ModelRoute{}, gateway.ErrContinuationNotFound
 	}
 	var (

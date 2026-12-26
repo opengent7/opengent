@@ -85,6 +85,10 @@ func (g *ModelGateway) continuationRoute(ctx context.Context, p *CredentialProxy
 		}
 		rt, err = g.Continuations.ResolveContinuationRoute(ctx, mc.Upstream, model, b)
 		if err != nil {
+			if !b.ExpiresAt.IsZero() && (errors.Is(err, ErrContinuationRevoked) || errors.Is(err, ErrContinuationModelMismatch)) &&
+				!domain.ContinuationLive(b.ExpiresAt, p.now().UTC()) {
+				return ModelRoute{}, ErrContinuationNotFound
+			}
 			return ModelRoute{}, err
 		}
 		if !b.ExpiresAt.IsZero() && !domain.ContinuationLive(b.ExpiresAt, p.now().UTC()) {
