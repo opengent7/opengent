@@ -459,6 +459,10 @@ type parsedInstanceRouteGroup struct {
 }
 
 func loadTenantGatewayRouteIndex(ctx context.Context, q *sqlc.Queries, tenantID string) (tenantGatewayRouteIndex, error) {
+	return loadTenantGatewayRouteIndexTx(ctx, nil, q, tenantID)
+}
+
+func loadTenantGatewayRouteIndexTx(ctx context.Context, tx pgx.Tx, q *sqlc.Queries, tenantID string) (tenantGatewayRouteIndex, error) {
 	groups, err := q.ListInstanceModelRoutes(ctx, tenantID)
 	if err != nil {
 		return tenantGatewayRouteIndex{}, err
@@ -482,19 +486,28 @@ func loadTenantGatewayRouteIndex(ctx context.Context, q *sqlc.Queries, tenantID 
 	if len(providerIDs) == 0 {
 		return tenantGatewayRouteIndex{}, nil
 	}
-	providers, err := q.ListModelRouteProviders(ctx, sqlc.ListModelRouteProvidersParams{TenantID: tenantID, ProviderIds: providerIDs})
-	if err != nil {
-		return tenantGatewayRouteIndex{}, err
-	}
-	entries, err := q.ListModelRouteCatalogEntries(ctx, sqlc.ListModelRouteCatalogEntriesParams{TenantID: tenantID, ProviderIds: providerIDs})
-	if err != nil {
+	var (
+		providers []sqlc.ListModelRouteProvidersRow
+		entries   []sqlc.ListModelRouteCatalogEntriesRow
+		accounts  []sqlc.ListModelRouteAccountsRow
+	)
+	if err := store.Batch(ctx, tx, q,
+		func(bq *sqlc.Queries) (err error) {
+			providers, err = bq.ListModelRouteProviders(ctx, sqlc.ListModelRouteProvidersParams{TenantID: tenantID, ProviderIds: providerIDs})
+			return err
+		},
+		func(bq *sqlc.Queries) (err error) {
+			entries, err = bq.ListModelRouteCatalogEntries(ctx, sqlc.ListModelRouteCatalogEntriesParams{TenantID: tenantID, ProviderIds: providerIDs})
+			return err
+		},
+		func(bq *sqlc.Queries) (err error) {
+			accounts, err = bq.ListModelRouteAccounts(ctx, sqlc.ListModelRouteAccountsParams{TenantID: tenantID, ProviderIds: providerIDs})
+			return err
+		},
+	); err != nil {
 		return tenantGatewayRouteIndex{}, err
 	}
 	catalog := newCatalogIndex(entries)
-	accounts, err := q.ListModelRouteAccounts(ctx, sqlc.ListModelRouteAccountsParams{TenantID: tenantID, ProviderIds: providerIDs})
-	if err != nil {
-		return tenantGatewayRouteIndex{}, err
-	}
 	withAccount := map[string]bool{}
 	for _, a := range accounts {
 		withAccount[a.ProviderID] = true
@@ -542,7 +555,11 @@ func tenantGatewayProtocols(ctx context.Context, q *sqlc.Queries, tenantID strin
 }
 
 func tenantGatewayProviderTypes(ctx context.Context, q *sqlc.Queries, tenantID string) ([]string, error) {
-	idx, err := loadTenantGatewayRouteIndex(ctx, q, tenantID)
+	return tenantGatewayProviderTypesTx(ctx, nil, q, tenantID)
+}
+
+func tenantGatewayProviderTypesTx(ctx context.Context, tx pgx.Tx, q *sqlc.Queries, tenantID string) ([]string, error) {
+	idx, err := loadTenantGatewayRouteIndexTx(ctx, tx, q, tenantID)
 	if err != nil || len(idx.parsed) == 0 {
 		return nil, err
 	}
@@ -565,6 +582,17 @@ func tenantGatewayProviderTypes(ctx context.Context, q *sqlc.Queries, tenantID s
 		}
 	}
 	return out, nil
+}
+
+func tenantAvailableModelProviderTypesFromPolicy(ctx context.Context, tx pgx.Tx, q *sqlc.Queries, tenantID string, rawPolicy []byte) ([]string, error) {
+	policy, err := domain.ParseSecurityPolicy(rawPolicy)
+	if err != nil {
+		return nil, err
+	}
+	if !policy.InstanceModelGateway {
+		return q.ListTenantModelProviderTypes(ctx, tenantID)
+	}
+	return tenantGatewayProviderTypesTx(ctx, tx, q, tenantID)
 }
 
 func managedModelTypes(ctx context.Context, q *sqlc.Queries, inst sqlc.AgentInstance) ([]string, error) {

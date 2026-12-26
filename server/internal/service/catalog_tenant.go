@@ -16,6 +16,7 @@ import (
 	"github.com/opengent7/opengent/server/internal/authz"
 	"github.com/opengent7/opengent/server/internal/domain"
 	"github.com/opengent7/opengent/server/internal/pkg/errs"
+	"github.com/opengent7/opengent/server/internal/store"
 	"github.com/opengent7/opengent/server/internal/store/sqlc"
 )
 
@@ -50,25 +51,44 @@ type UpgradeTenantAgentInstancesResult struct {
 
 func (s *CatalogService) ListTenantAgents(ctx context.Context) ([]TenantAgentView, error) {
 	var out []TenantAgentView
-	err := s.tenantAgents(ctx, func(q *sqlc.Queries, tenantID, _ string) error {
-		agents, err := q.ListAgentDefinitions(ctx)
-		if err != nil {
+	err := s.tenantAgentsReadTx(ctx, func(q *sqlc.Queries, tx pgx.Tx, tenantID string) error {
+		var (
+			agents    []sqlc.AgentDefinition
+			rows      []sqlc.TenantAgent
+			versions  []sqlc.AgentVersion
+			rawPolicy []byte
+			rtCtx     runtimeVersionContext
+			overrides []sqlc.RuntimeCliOverride
+		)
+		if err := store.Batch(ctx, tx, q,
+			func(bq *sqlc.Queries) (err error) {
+				agents, err = bq.ListAgentDefinitions(ctx)
+				return err
+			},
+			func(bq *sqlc.Queries) (err error) {
+				rows, err = bq.ListTenantAgents(ctx, tenantID)
+				return err
+			},
+			func(bq *sqlc.Queries) (err error) {
+				versions, err = bq.ListAllAgentVersions(ctx)
+				return err
+			},
+			func(bq *sqlc.Queries) (err error) {
+				rawPolicy, err = bq.GetTenantSecurityPolicy(ctx, tenantID)
+				return err
+			},
+			func(bq *sqlc.Queries) error {
+				rtCtx = loadDefaultRuntimeVersionContext(ctx, bq)
+				return nil
+			},
+			func(bq *sqlc.Queries) (err error) {
+				overrides, err = bq.ListRuntimeCLIOverrides(ctx)
+				return err
+			},
+		); err != nil {
 			return err
 		}
-		rows, err := q.ListTenantAgents(ctx, tenantID)
-		if err != nil {
-			return err
-		}
-		versions, err := q.ListAllAgentVersions(ctx)
-		if err != nil {
-			return err
-		}
-		types, err := tenantAvailableModelProviderTypes(ctx, q, tenantID)
-		if err != nil {
-			return err
-		}
-		rtCtx := loadDefaultRuntimeVersionContext(ctx, q)
-		overrides, err := q.ListRuntimeCLIOverrides(ctx)
+		types, err := tenantAvailableModelProviderTypesFromPolicy(ctx, tx, q, tenantID, rawPolicy)
 		if err != nil {
 			return err
 		}
@@ -286,6 +306,21 @@ func (s *CatalogService) tenantAgents(ctx context.Context, fn func(q *sqlc.Queri
 	}
 	if err := s.store.WithScope(ctx, sc, func(q *sqlc.Queries) error {
 		return fn(q, sc.TenantID, p.UserID)
+	}); err != nil {
+		return fmt.Errorf("tenant agents: %w", err)
+	}
+	return nil
+}
+
+func (s *CatalogService) tenantAgentsReadTx(ctx context.Context, fn func(q *sqlc.Queries, tx pgx.Tx, tenantID string) error) error {
+	sc, _, err := tenantAuth(ctx, authz.AgentManage)
+	if err != nil {
+		return err
+	}
+	sc.ReadOnly = true
+	sc.RepeatableRead = true
+	if err := s.store.WithScopeTx(ctx, sc, func(q *sqlc.Queries, tx pgx.Tx) error {
+		return fn(q, tx, sc.TenantID)
 	}); err != nil {
 		return fmt.Errorf("tenant agents: %w", err)
 	}
