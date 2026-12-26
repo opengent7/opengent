@@ -1,5 +1,5 @@
 #!/usr/bin/env node
-// Zero-compile Go test/fuzz/example function enumerator for CI sharding.
+// Zero-compile Go test/fuzz function enumerator for CI sharding.
 //
 // Usage:
 //   node scripts/ci/list-go-tests.mjs --pkg <importPath> [--optional] <go-list-tsv-file>
@@ -8,15 +8,16 @@
 // Input TSV format (one line per package from `go list -f`):
 //   <ImportPath>\t<Dir>\t<comma-separated TestGoFiles>\t<comma-separated XTestGoFiles>
 //
-// Matches `go test -list '.*'` discovery rules for Test*, Fuzz*, and executable
-// Example* functions without compiling or linking Go test binaries.
+// Matches `go test -list '.*'` discovery rules for Test* and Fuzz* functions without
+// compiling or linking Go test binaries. Any package containing top-level `Example*`
+// functions or unrecognized/malformed/generic Test*/Fuzz* signatures exits with code 65
+// so the caller delegates that package to native `go test -list '.*'`.
 //
 // Exit codes:
 //   0  - success
 //   1  - syntax/parse error, missing file/package, or malformed metadata (fail closed)
 //   2  - invalid CLI usage
-//   65 - unrecognized, generic, or malformed Test*/Fuzz* signature; caller should fall
-//        back to native `go test -list '.*'` (which validates/compiles and fails closed).
+//   65 - package requires native `go test -list '.*'` (Example* or non-standard Test*/Fuzz*)
 import { readFileSync } from "node:fs";
 import { join, resolve } from "node:path";
 import { pathToFileURL } from "node:url";
@@ -26,10 +27,6 @@ export const FALLBACK_EXIT_CODE = 65;
 const IDENT_START_RE = /^[\p{L}_]$/u;
 const IDENT_CONT_RE = /^[\p{L}\p{Nd}_]$/u;
 const LOWER_RE = /^\p{Ll}$/u;
-// Matches Go's go/doc/example.go outputPrefix (exact single ASCII space after `unordered`)
-// after stripping directive comments per go/ast/ast.go CommentGroup.Text().
-const OUTPUT_PREFIX_RE = /^(?:unordered )?output:/i;
-const DIRECTIVE_COMMENT_RE = /^(?:line |extern |export |[a-z0-9]+:[a-z0-9])/;
 
 export class FallbackError extends Error {
   constructor(message) {
@@ -88,57 +85,30 @@ function unquoteGoString(raw, filePath) {
 
 export function tokenizeGo(src, filePath = "<input>") {
   const tokens = [];
-  const comments = [];
   const len = src.length;
   let i = 0;
-  let line = 1;
-  let lastTokenEndLine = 0;
 
   while (i < len) {
     const ch = src[i];
 
     // Whitespace
-    if (ch === " " || ch === "\t" || ch === "\r") {
+    if (ch === " " || ch === "\t" || ch === "\r" || ch === "\n") {
       i++;
-      continue;
-    }
-    if (ch === "\n") {
-      i++;
-      line++;
       continue;
     }
 
     // Line comment
     if (ch === "/" && src[i + 1] === "/") {
-      const start = i;
-      const startLine = line;
       i += 2;
       while (i < len && src[i] !== "\n") i++;
-      comments.push({
-        kind: "line",
-        text: src.slice(start + 2, i),
-        start,
-        end: i,
-        startLine,
-        endLine: line,
-        tokenIndex: tokens.length,
-        sameLineAsCode: startLine === lastTokenEndLine,
-      });
       continue;
     }
 
     // Block comment
     if (ch === "/" && src[i + 1] === "*") {
-      const start = i;
-      const startLine = line;
       i += 2;
       let closed = false;
       while (i + 1 < len) {
-        if (src[i] === "\n") {
-          line++;
-          i++;
-          continue;
-        }
         if (src[i] === "*" && src[i + 1] === "/") {
           i += 2;
           closed = true;
@@ -149,16 +119,6 @@ export function tokenizeGo(src, filePath = "<input>") {
       if (!closed) {
         throw new Error(`${filePath}: unterminated block comment`);
       }
-      comments.push({
-        kind: "block",
-        text: src.slice(start + 2, i - 2),
-        start,
-        end: i,
-        startLine,
-        endLine: line,
-        tokenIndex: tokens.length,
-        sameLineAsCode: startLine === lastTokenEndLine,
-      });
       continue;
     }
 
@@ -166,17 +126,13 @@ export function tokenizeGo(src, filePath = "<input>") {
     if (ch === "`") {
       const start = i;
       i++;
-      while (i < len && src[i] !== "`") {
-        if (src[i] === "\n") line++;
-        i++;
-      }
+      while (i < len && src[i] !== "`") i++;
       if (i >= len) {
         throw new Error(`${filePath}: unterminated raw string literal`);
       }
       i++;
       const raw = src.slice(start, i);
       tokens.push({ type: "string", value: unquoteGoString(raw, filePath), start, end: i });
-      lastTokenEndLine = line;
       continue;
     }
 
@@ -208,7 +164,6 @@ export function tokenizeGo(src, filePath = "<input>") {
       }
       const raw = src.slice(start, i);
       tokens.push({ type: "string", value: unquoteGoString(raw, filePath), start, end: i });
-      lastTokenEndLine = line;
       continue;
     }
 
@@ -239,14 +194,12 @@ export function tokenizeGo(src, filePath = "<input>") {
         throw new Error(`${filePath}: unterminated rune literal`);
       }
       tokens.push({ type: "other", value: src.slice(start, i), start, end: i });
-      lastTokenEndLine = line;
       continue;
     }
 
     // Ellipsis (...) vs dot (.)
     if (ch === "." && src[i + 1] === "." && src[i + 2] === ".") {
       tokens.push({ type: "punct", value: "...", start: i, end: i + 3 });
-      lastTokenEndLine = line;
       i += 3;
       continue;
     }
@@ -265,7 +218,6 @@ export function tokenizeGo(src, filePath = "<input>") {
       ch === "="
     ) {
       tokens.push({ type: "punct", value: ch, start: i, end: i + 1 });
-      lastTokenEndLine = line;
       i++;
       continue;
     }
@@ -283,17 +235,15 @@ export function tokenizeGo(src, filePath = "<input>") {
         i += nextChar.length;
       }
       tokens.push({ type: "ident", value: src.slice(start, i), start, end: i });
-      lastTokenEndLine = line;
       continue;
     }
 
     // Other operators/numbers
     tokens.push({ type: "other", value: charStr, start: i, end: i + charStr.length });
-    lastTokenEndLine = line;
     i += charStr.length;
   }
 
-  return { tokens, comments };
+  return tokens;
 }
 
 function collectFileMetadata(tokens, filePath) {
@@ -516,43 +466,8 @@ function matchesSingleTestingPtrParam(params, typeName, testingAliases, allowBar
   return false;
 }
 
-// Matches Go's go/doc/example.go: an Example* function is executable iff the
-// LAST comment group inside its body starts with `Output:` or `Unordered output:`.
-function hasExampleOutputComment(comments, bodyStart, bodyEnd) {
-  const bodyComments = comments.filter((c) => c.start >= bodyStart && c.end <= bodyEnd);
-  if (bodyComments.length === 0) return false;
-
-  // Walk backwards from the last comment to reconstruct the last comment group.
-  // Matches go/parser consumeCommentGroup: an inline trailing comment on the same line
-  // as preceding code closes its group at end-of-line, while standalone comments merge
-  // across consecutive lines with no blank line and no intervening code tokens.
-  let firstInLastGroup = bodyComments.length - 1;
-  while (firstInLastGroup > 0) {
-    const prev = bodyComments[firstInLastGroup - 1];
-    const curr = bodyComments[firstInLastGroup];
-    if (!prev.sameLineAsCode && prev.tokenIndex === curr.tokenIndex && curr.startLine <= prev.endLine + 1) {
-      firstInLastGroup--;
-    } else {
-      break;
-    }
-  }
-
-  // Strip directive line comments (//go:, //nolint:, //line , //extern , //export )
-  // matching Go's go/ast/ast.go CommentGroup.Text() before checking outputPrefix.
-  const lines = [];
-  for (const c of bodyComments.slice(firstInLastGroup)) {
-    if (c.kind === "line" && DIRECTIVE_COMMENT_RE.test(c.text)) {
-      continue;
-    }
-    lines.push(c.text);
-  }
-  const groupText = lines.join("\n").trim();
-
-  return OUTPUT_PREFIX_RE.test(groupText);
-}
-
 function extractFromParsedFile(parsed, packageTypeAliases) {
-  const { tokens, comments, meta, filePath } = parsed;
+  const { tokens, meta, filePath } = parsed;
   const results = [];
   let braceDepth = 0;
 
@@ -577,17 +492,19 @@ function extractFromParsedFile(parsed, packageTypeAliases) {
     if (!nameTok || nameTok.type !== "ident") continue;
 
     const name = nameTok.value;
+    if (isTestName(name, "Example")) {
+      // Delegate Example* discovery to native `go test -list '.*'` instead of
+      // re-implementing go/parser + go/doc/example.go comment-grouping rules in JS.
+      throw new FallbackError(`${filePath}: ${name} requires native go test -list for Example discovery`);
+    }
+
     const isTest = isTestName(name, "Test");
     const isFuzz = !isTest && isTestName(name, "Fuzz");
-    const isExample = !isTest && !isFuzz && isTestName(name, "Example");
+    if (!isTest && !isFuzz) continue;
 
     const openParen = tokens[i + 2];
     if (!openParen || openParen.type !== "punct" || openParen.value !== "(") {
-      // Top-level generic Test*/Fuzz*/Example* (e.g. `func TestFoo[T any](...)`) requires Go compiler check.
-      if (isTest || isFuzz || isExample) {
-        throw new FallbackError(`${filePath}: ${name} has non-standard signature (e.g. type parameters)`);
-      }
-      continue;
+      throw new FallbackError(`${filePath}: ${name} has non-standard signature (e.g. type parameters)`);
     }
 
     // Find matching ')'
@@ -605,7 +522,7 @@ function extractFromParsedFile(parsed, packageTypeAliases) {
     }
     const closeParenIdx = j - 1;
 
-    // Go permits an explicit empty result list `()` (e.g. `func Example_empty() () { ... }`).
+    // Go permits an explicit empty result list `()` (e.g. `func TestFoo(t *testing.T) () { ... }`).
     if (
       tokens[j]?.type === "punct" &&
       tokens[j].value === "(" &&
@@ -616,12 +533,9 @@ function extractFromParsedFile(parsed, packageTypeAliases) {
     }
     const bodyOpen = tokens[j];
 
-    // Test*/Fuzz*/Example* functions must have no return values.
+    // Test*/Fuzz* functions must have no return values.
     if (!bodyOpen || bodyOpen.type !== "punct" || bodyOpen.value !== "{") {
-      if (isTest || isFuzz || isExample) {
-        throw new FallbackError(`${filePath}: ${name} has return values or missing body`);
-      }
-      continue;
+      throw new FallbackError(`${filePath}: ${name} has return values or missing body`);
     }
 
     // Scan to matching '}' of function body
@@ -637,7 +551,7 @@ function extractFromParsedFile(parsed, packageTypeAliases) {
     if (bodyDepth !== 0) {
       throw new Error(`${filePath}: unterminated function body for func ${name}`);
     }
-    const bodyClose = tokens[k - 1];
+
     const params = tokens.slice(i + 3, closeParenIdx);
 
     if (isTest) {
@@ -664,13 +578,6 @@ function extractFromParsedFile(parsed, packageTypeAliases) {
       } else {
         throw new FallbackError(`${filePath}: ${name} has unrecognized parameter signature`);
       }
-    } else if (isExample) {
-      if (params.length !== 0) {
-        throw new FallbackError(`${filePath}: ${name} has non-empty parameter list`);
-      }
-      if (hasExampleOutputComment(comments, bodyOpen.end, bodyClose.start)) {
-        results.push(name);
-      }
     }
 
     i = k - 1;
@@ -680,9 +587,9 @@ function extractFromParsedFile(parsed, packageTypeAliases) {
 }
 
 export function extractGoTestFunctions(src, filePath = "<input>") {
-  const { tokens, comments } = tokenizeGo(src, filePath);
+  const tokens = tokenizeGo(src, filePath);
   const meta = collectFileMetadata(tokens, filePath);
-  return extractFromParsedFile({ tokens, comments, meta, filePath }, meta.localTypeAliases);
+  return extractFromParsedFile({ tokens, meta, filePath }, meta.localTypeAliases);
 }
 
 export function listTestsFromFiles(filePaths) {
@@ -691,9 +598,9 @@ export function listTestsFromFiles(filePaths) {
 
   for (const fp of filePaths) {
     const src = readFileSync(fp, "utf8");
-    const { tokens, comments } = tokenizeGo(src, fp);
+    const tokens = tokenizeGo(src, fp);
     const meta = collectFileMetadata(tokens, fp);
-    parsedFiles.push({ tokens, comments, meta, filePath: fp });
+    parsedFiles.push({ tokens, meta, filePath: fp });
     let pkgAliases = aliasesByPkg.get(meta.pkgName);
     if (!pkgAliases) {
       pkgAliases = new Set();

@@ -35,14 +35,11 @@ function makeFailingSortDir(parentDir, name, exitCode) {
   return binDir;
 }
 
-test("list-go-tests.mjs matches Go test/fuzz/example discovery rules including TestMain(*testing.T), local type aliases, and Example comment groups", () => {
+test("list-go-tests.mjs matches Go test/fuzz discovery rules including TestMain(*testing.T), empty results, and local type aliases without false fallbacks on non-test helpers/methods", () => {
   const standardSrc = `
 package sample_test
 
-import (
-	"fmt"
-	"testing"
-)
+import "testing"
 
 func TestMain(m *testing.M) {}
 func Test(t *testing.T) {}
@@ -50,23 +47,29 @@ func TestAlpha(t *testing.T) {}
 func Test_underscore(*testing.T) {}
 func Test123(_ *testing.T) {}
 func Test中文(t *testing.T) {}
+func TestEmptyResult(t *testing.T) () {}
 func TestMultiline(
 	t *testing.T,
 ) {}
 
-// Non-test functions that Go ignores (not compile errors)
+// Non-test functions and methods that Go ignores (must NOT trigger fallback)
 func Testlowercase(t *testing.T) {}
+func Examplehelper() {}
 type holder struct{}
 func (h *holder) TestMethod(t *testing.T) {}
+func (h *holder) ExampleFoo() {}
 
 // Ignored strings and comments
 var rawFake = \`
 func TestInsideRawString(t *testing.T) {}
+func ExampleInsideRawString() {}
 \`
 /*
 func TestInsideBlockComment(t *testing.T) {}
+func ExampleInsideBlockComment() {}
 */
 // func TestInsideLineComment(t *testing.T) {}
+// func ExampleInsideLineComment() {}
 
 func structReturnHelper() struct{ A int } {
 	return struct{ A int }{A: 1}
@@ -80,76 +83,6 @@ func Fuzzlowercase(f *testing.F) {}
 
 // Benchmarks are ignored
 func BenchmarkHotPath(b *testing.B) {}
-
-// Examples (go/doc/example.go last comment group rules)
-func Example() {
-	fmt.Println("ok")
-	// Output: ok
-}
-func ExampleUnordered() {
-	fmt.Println("a")
-	// Unordered output:
-	// a
-}
-func ExampleEmptyOutput() {
-	// Output:
-}
-func ExampleBlankLineBeforeOutput() {
-	fmt.Println("ok")
-	// description
-
-	// Output: ok
-}
-func ExampleCodeAfterOutput() {
-	// Output: ok
-	fmt.Println("ok")
-}
-func ExampleAdjacentDescriptionNotExecutable() {
-	fmt.Println("ok")
-	// description
-	// Output: ok
-}
-func ExampleInlineCommentThenOutput() {
-	fmt.Println("ok") // note
-	// Output: ok
-}
-func ExampleTrailingCommentNotExecutable() {
-	fmt.Println("ok")
-	// Output: ok
-
-	// trailing note
-}
-func ExampleNoOutput() {
-	_ = "// Output: fake inside string"
-}
-func Examplelowercase() {
-	// Output: nope
-}
-func Example_empty() () {
-	fmt.Println("ok")
-	// Output: ok
-}
-func Example_directive() {
-	fmt.Println("ok")
-	//nolint:foo
-	// Output: ok
-}
-func Example_spacing() {
-	fmt.Println("ok")
-	// Unordered  output: ok
-}
-func Example_tab_spacing() {
-	fmt.Println("ok")
-	// Unordered	output: ok
-}
-func Example_nospace_cap() {
-	fmt.Println("ok")
-	//Output: ok
-}
-func Example_nospace_lower_directive() {
-	fmt.Println("ok")
-	//output:ok
-}
 `;
 
   assert.deepEqual(extractGoTestFunctions(standardSrc, "standard_test.go"), [
@@ -158,19 +91,11 @@ func Example_nospace_lower_directive() {
     "Test_underscore",
     "Test123",
     "Test中文",
+    "TestEmptyResult",
     "TestMultiline",
     "TestAfterStructReturn",
     "Fuzz",
     "FuzzParse",
-    "Example",
-    "ExampleUnordered",
-    "ExampleEmptyOutput",
-    "ExampleBlankLineBeforeOutput",
-    "ExampleCodeAfterOutput",
-    "ExampleInlineCommentThenOutput",
-    "Example_empty",
-    "Example_directive",
-    "Example_nospace_cap",
   ]);
 
   // TestMain(*testing.T) IS a normal Go test (only TestMain(*testing.M) is excluded).
@@ -237,8 +162,15 @@ func FuzzLocalAlias(f *F) {}
   }
 });
 
-test("list-go-tests.mjs never silently skips malformed, generic, or unproved Test*/Fuzz* signatures and fails closed on syntax errors", () => {
+test("list-go-tests.mjs exits 65 (FallbackError) for any top-level Example* or malformed/generic/unproved Test*/Fuzz* and fails closed on syntax errors", () => {
   const fallbackCases = [
+    ["Example()", "package p\nfunc Example() {\n\t// Output: ok\n}\n"],
+    ["Example_inline()", "package p\nfunc Example_inline() {\n\t/* Output: ok */ // more\n}\n"],
+    ["Example_empty() ()", "package p\nfunc Example_empty() () {\n\t// Output: ok\n}\n"],
+    ["Example_directive()", "package p\nfunc Example_directive() {\n\t//nolint:foo\n\t// Output: ok\n}\n"],
+    ["Example_spacing()", "package p\nfunc Example_spacing() {\n\t// Unordered  output: ok\n}\n"],
+    ["Example_blank()", "package p\nfunc Example_blank() {}\n"],
+    ["generic example", "package p\nfunc ExampleGen[T any]() {\n\t// Output: ok\n}\n"],
     ["generic test", 'package p\nimport "testing"\nfunc TestGen[T any](t *testing.T) {}\n'],
     ["generic fuzz", 'package p\nimport "testing"\nfunc FuzzGen[T any](f *testing.F) {}\n'],
     ["extra param", 'package p\nimport "testing"\nfunc TestHelper(t *testing.T, extra int) {}\n'],
@@ -248,9 +180,6 @@ test("list-go-tests.mjs never silently skips malformed, generic, or unproved Tes
     ["fake testing import", 'package p\nimport "example.com/fake/testing"\nfunc TestFakePkg(t *testing.T) {}\n'],
     ["blank testing import", 'package p\nimport _ "testing"\nfunc TestBlank(t *testing.T) {}\n'],
     ["unproved external alias", 'package p\nimport "example.com/other"\nfunc TestOther(t *other.T) {}\n'],
-    ["generic example", "package p\nfunc ExampleGen[T any]() {\n\t// Output: ok\n}\n"],
-    ["example with param", "package p\nfunc ExampleParam(x int) {\n\t// Output: ok\n}\n"],
-    ["example with return", "package p\nfunc ExampleRet() int {\n\t// Output: ok\n\treturn 1\n}\n"],
   ];
 
   for (const [label, src] of fallbackCases) {
@@ -261,13 +190,18 @@ test("list-go-tests.mjs never silently skips malformed, generic, or unproved Tes
     );
   }
 
-  // CLI exits with exact FALLBACK_EXIT_CODE (65) on generic/malformed test functions
+  // CLI exits with exact FALLBACK_EXIT_CODE (65) on Example* and generic Test*
   const work = mkdtempSync(join(tmpdir(), "og-ci-fallback-cli-"));
   try {
+    const exFile = join(work, "ex_test.go");
+    writeFileSync(exFile, "package p\nfunc Example_inline() {\n\t/* Output: ok */ // more\n}\n");
+    const rEx = spawnSync(process.execPath, [listGoTestsScript, exFile], { encoding: "utf8" });
+    assert.equal(rEx.status, FALLBACK_EXIT_CODE, `expected exit ${FALLBACK_EXIT_CODE} for Example*, got ${rEx.status}: ${rEx.stderr}`);
+
     const genFile = join(work, "gen_test.go");
     writeFileSync(genFile, 'package p\nimport "testing"\nfunc TestGen[T any](t *testing.T) {}\n');
-    const res = spawnSync(process.execPath, [listGoTestsScript, genFile], { encoding: "utf8" });
-    assert.equal(res.status, FALLBACK_EXIT_CODE, `expected exit ${FALLBACK_EXIT_CODE}, got ${res.status}: ${res.stderr}`);
+    const rGen = spawnSync(process.execPath, [listGoTestsScript, genFile], { encoding: "utf8" });
+    assert.equal(rGen.status, FALLBACK_EXIT_CODE, `expected exit ${FALLBACK_EXIT_CODE} for generic Test*, got ${rGen.status}: ${rGen.stderr}`);
   } finally {
     rmSync(work, { recursive: true, force: true });
   }
@@ -279,7 +213,7 @@ test("list-go-tests.mjs never silently skips malformed, generic, or unproved Tes
   assert.throws(() => extractGoTestFunctions('package x\nvar s = "bad\\\n"', "bad4.go"), /invalid escape/);
 });
 
-test("list-go-tests.mjs matches real go test -vet=off -list '.*' on TestMain(*testing.T), local aliases, Example comment groups, and rejects TestFoo[T any]", (t) => {
+test("differential parity vs real go test -vet=off -list '.*': direct match on TestMain/aliases and automatic fallback match on Example* comment nuances", (t) => {
   const goCheck = spawnSync("go", ["version"], { encoding: "utf8" });
   if (goCheck.status !== 0) {
     t.skip("go binary not available in PATH");
@@ -290,6 +224,7 @@ test("list-go-tests.mjs matches real go test -vet=off -list '.*' on TestMain(*te
   try {
     writeFileSync(join(work, "go.mod"), "module example.com/diffparity\n\ngo 1.21\n");
 
+    // 1) Pure Test*/Fuzz* package with TestMain(*testing.T), empty result list, local aliases, and ignored Examplehelper/methods
     const okDir = join(work, "okpkg");
     mkdirSync(okDir, { recursive: true });
     const okFile = join(okDir, "parity_test.go");
@@ -297,10 +232,7 @@ test("list-go-tests.mjs matches real go test -vet=off -list '.*' on TestMain(*te
       okFile,
       `package okpkg
 
-import (
-	"fmt"
-	"testing"
-)
+import "testing"
 
 type T = testing.T
 type F = testing.F
@@ -309,6 +241,57 @@ func TestMain(t *testing.T) {}
 func TestEmptyResult(t *testing.T) () {}
 func TestAlias(t *T) {}
 func FuzzAlias(f *F) {}
+func Examplehelper() {}
+type holder struct{}
+func (holder) ExampleMethod() {}
+`,
+    );
+
+    const goRes = spawnSync("go", ["test", "-vet=off", "-list", ".*", "./okpkg"], {
+      cwd: work,
+      encoding: "utf8",
+    });
+    assert.equal(goRes.status, 0, `go test -list failed: ${goRes.stderr}`);
+    const goListed = goRes.stdout
+      .split(/\r?\n/)
+      .filter((line) => /^(Test|Fuzz|Example)/.test(line))
+      .sort();
+    const fastListed = listTestsFromFiles([okFile]).sort();
+    assert.deepEqual(fastListed, goListed, "list-go-tests.mjs must match real go test -list 100%");
+
+    // 2) Package with tricky Example* comment cases (inline block comment, reverse, blank, empty result list, directive, spacing):
+    //    list-go-tests.mjs MUST exit 65 -> shard scripts delegate to native `go test -list '.*'` -> 0 diff!
+    const exDir = join(work, "expkg");
+    mkdirSync(exDir, { recursive: true });
+    const exFile = join(exDir, "examples_test.go");
+    writeFileSync(
+      exFile,
+      `package expkg
+
+import (
+	"fmt"
+	"testing"
+)
+
+func TestWithExamples(t *testing.T) {}
+
+func Example_inline() {
+	fmt.Println("ok")
+	/* Output: ok */ // more
+}
+
+func Example_reverse() {
+	fmt.Println("ok")
+	// more
+	/* Output: ok */
+}
+
+func Example_blank() {
+	fmt.Println("ok")
+	// description
+
+	// Output: ok
+}
 
 func Example_empty() () {
 	fmt.Println("ok")
@@ -325,67 +308,66 @@ func Example_spacing() {
 	fmt.Println("ok")
 	// Unordered  output: ok
 }
-
-func Example_tab_spacing() {
-	fmt.Println("ok")
-	// Unordered	output: ok
-}
-
-func Example_nospace_cap() {
-	fmt.Println("ok")
-	//Output: ok
-}
-
-func Example_nospace_lower_directive() {
-	fmt.Println("ok")
-	//output:ok
-}
-
-func ExampleAdjacentComment() {
-	fmt.Println("ok")
-	// description
-	// Output: ok
-}
-
-func ExampleBlankLineComment() {
-	fmt.Println("ok")
-	// description
-
-	// Output: ok
-}
-
-func ExampleTrailingComment() {
-	fmt.Println("ok")
-	// Output: ok
-
-	// trailing note
-}
-
-func ExampleInlineAdjacent() {
-	fmt.Println("ok") // note
-	// Output: ok
-}
-
-func ExampleCodeAfterOutput() {
-	// Output: ok
-	fmt.Println("ok")
-}
 `,
     );
 
-    const goRes = spawnSync("go", ["test", "-vet=off", "-list", ".*", "./okpkg"], {
+    assert.throws(
+      () => listTestsFromFiles([exFile]),
+      (err) => err instanceof FallbackError && err.exitCode === FALLBACK_EXIT_CODE,
+      "package with Example* must trigger FallbackError (exit 65)",
+    );
+
+    const nativeExRes = spawnSync("go", ["test", "-vet=off", "-list", ".*", "./expkg"], {
       cwd: work,
       encoding: "utf8",
     });
-    assert.equal(goRes.status, 0, `go test -list failed: ${goRes.stderr}`);
-    const goListed = goRes.stdout
+    assert.equal(nativeExRes.status, 0, `native go test -list on expkg failed: ${nativeExRes.stderr}`);
+    const expectedExNames = nativeExRes.stdout
       .split(/\r?\n/)
       .filter((line) => /^(Test|Fuzz|Example)/.test(line))
       .sort();
-    const fastListed = listTestsFromFiles([okFile]).sort();
-    assert.deepEqual(fastListed, goListed, "list-go-tests.mjs must match real go test -list 100%");
+    assert.ok(expectedExNames.includes("TestWithExamples"));
+    assert.ok(expectedExNames.includes("Example_blank"));
+    assert.ok(expectedExNames.includes("Example_empty"));
+    assert.ok(expectedExNames.includes("Example_directive"));
+    assert.ok(!expectedExNames.includes("Example_spacing"));
 
-    // Generic test function: both list-go-tests.mjs (FallbackError) and real go test -list fail closed.
+    // Drive go-test-shard.sh against a fakeGo that delegates `-list` to real `go test -vet=off -list '.*' ./expkg`
+    const svcDir = join(work, "svc");
+    mkdirSync(svcDir, { recursive: true });
+    writeFileSync(join(svcDir, "svc_test.go"), 'package svc\nimport "testing"\nfunc TestSvcOnly(t *testing.T) {}\n');
+    const proxyGo = makeFakeGo(
+      work,
+      "proxy-go-example-fallback",
+      `
+if [ "$1" = "list" ] && [ "$2" = "-tags=integration" ]; then
+  printf 'github.com/opengent7/opengent/server/test\\t%s\\texamples_test.go\\t\\n' ${JSON.stringify(exDir)}
+  printf 'github.com/opengent7/opengent/server/internal/service\\t%s\\tsvc_test.go\\t\\n' ${JSON.stringify(svcDir)}
+  exit 0
+fi
+if [ "$1" = "test" ] && [ "$2" = "-tags=integration" ] && [ "$3" = "-list" ] && [ "$5" = "./test" ]; then
+  cd ${JSON.stringify(work)}
+  exec go test -vet=off -list '.*' ./expkg
+fi
+echo "unexpected go invocation: $*" >&2
+exit 99
+`,
+    );
+    const shardedExNames = [];
+    for (let i = 0; i < 2; i++) {
+      const r = spawnSync("bash", [testShardScript, "2", String(i)], {
+        cwd: repoRoot,
+        env: { ...process.env, GO_BIN: proxyGo, GO_SHARD_DRY_RUN: "1" },
+        encoding: "utf8",
+      });
+      assert.equal(r.status, 0, `go-test-shard.sh Example* fallback shard ${i} failed: ${r.stderr}`);
+      for (const line of r.stdout.split(/\r?\n/)) {
+        if (line.startsWith("TST ")) shardedExNames.push(line.slice(4));
+      }
+    }
+    assert.deepEqual(shardedExNames.sort(), expectedExNames, "go-test-shard.sh Example* fallback must match native go test -list 100%");
+
+    // 3) Generic test function: both list-go-tests.mjs (FallbackError) and real go test -list fail closed.
     const badDir = join(work, "badpkg");
     mkdirSync(badDir, { recursive: true });
     const badFile = join(badDir, "bad_test.go");
@@ -402,7 +384,7 @@ func ExampleCodeAfterOutput() {
   }
 });
 
-test("list-go-tests.mjs parses all real repository test files in sharded packages without error and excludes TestMain(*testing.M)", () => {
+test("list-go-tests.mjs parses all real repository test files in sharded packages with zero fallback and excludes TestMain(*testing.M)", () => {
   const dirs = [
     join(repoRoot, "server/test"),
     join(repoRoot, "server/internal/service"),
@@ -419,7 +401,7 @@ test("list-go-tests.mjs parses all real repository test files in sharded package
   }
 });
 
-test("go-test-shard.sh uses zero-compile go list, partitions all packages/Test/Fuzz/Example without drops or duplicates, handles true empty shards, and runs sdk/go once", () => {
+test("go-test-shard.sh uses zero-compile go list, partitions all packages/Test/Fuzz without drops or duplicates, handles true empty shards, and runs sdk/go once", () => {
   const work = mkdtempSync(join(tmpdir(), "og-ci-shard-test-"));
   try {
     const testDir = join(work, "pkg-test");
@@ -439,12 +421,10 @@ func BenchmarkIgnored(b *testing.B) {}
 `,
     );
     writeFileSync(
-      join(testDir, "example_x_test.go"),
+      join(testDir, "extra_x_test.go"),
       `package test_test
-func ExampleUsage() {
-	// Output: ok
-}
-func ExampleSkippedWithoutOutput() {}
+import "testing"
+func TestExternalPkg(t *testing.T) {}
 `,
     );
     writeFileSync(
@@ -454,9 +434,7 @@ import "testing"
 func TestSvcUnit(t *testing.T) {}
 func TestSvcIntegration(t *testing.T) {}
 func FuzzSvc(f *testing.F) {}
-func ExampleSvc() {
-	// Output: svc
-}
+func TestSvcExtra(t *testing.T) {}
 func BenchmarkSvc(b *testing.B) {}
 `,
     );
@@ -468,7 +446,7 @@ func BenchmarkSvc(b *testing.B) {}
       `
 echo "$*" >> ${JSON.stringify(goLog)}
 if [ "$1" = "list" ] && [ "$2" = "-tags=integration" ] && [ "$3" = "-f" ]; then
-  printf 'github.com/opengent7/opengent/server/test\\t%s\\talpha_test.go\\texample_x_test.go\\n' ${JSON.stringify(testDir)}
+  printf 'github.com/opengent7/opengent/server/test\\t%s\\talpha_test.go\\textra_x_test.go\\n' ${JSON.stringify(testDir)}
   printf 'github.com/opengent7/opengent/server/internal/service\\t%s\\tsvc_test.go\\t\\n' ${JSON.stringify(svcDir)}
   printf 'github.com/opengent7/opengent/server/internal/store\\t/tmp/store\\t\\t\\n'
   printf 'github.com/opengent7/opengent/server/internal/domain\\t/tmp/domain\\t\\t\\n'
@@ -525,8 +503,8 @@ exit 99
       "github.com/opengent7/opengent/server/internal/domain",
       "github.com/opengent7/opengent/server/internal/store",
     ]);
-    assert.deepEqual(svcs.sort(), ["ExampleSvc", "FuzzSvc", "TestSvcIntegration", "TestSvcUnit"]);
-    assert.deepEqual(tsts.sort(), ["ExampleUsage", "FuzzParse", "TestAlpha", "TestAlphaSub"]);
+    assert.deepEqual(svcs.sort(), ["FuzzSvc", "TestSvcExtra", "TestSvcIntegration", "TestSvcUnit"]);
+    assert.deepEqual(tsts.sort(), ["FuzzParse", "TestAlpha", "TestAlphaSub", "TestExternalPkg"]);
     assert.equal(sdkRuns, 1, "sdk/go must run on exactly one shard");
 
     // Verify executing a true empty shard WITHOUT DRY_RUN exits 0 and NEVER invokes `go test` at all.
@@ -546,7 +524,7 @@ exit 99
   }
 });
 
-test("go-test-shard.sh falls back to native go test -list on unrecognized/empty signatures, fails closed on compiler errors, and never drops an empty heavy package", () => {
+test("go-test-shard.sh falls back to native go test -list on Example*/unrecognized/empty signatures, fails closed on compiler errors, and never drops an empty heavy package", () => {
   const work = mkdtempSync(join(tmpdir(), "og-ci-shard-fallback-"));
   try {
     const testDir = join(work, "pkg-test");
@@ -554,7 +532,6 @@ test("go-test-shard.sh falls back to native go test -list on unrecognized/empty 
     mkdirSync(testDir, { recursive: true });
     mkdirSync(svcDir, { recursive: true });
 
-    // Generic test triggers exit 65 -> fallback to native `go test -tags=integration -list '.*' ./test`
     writeFileSync(join(testDir, "gen_test.go"), 'package test\nimport "testing"\nfunc TestGen[T any](t *testing.T) {}\n');
     writeFileSync(join(svcDir, "svc_test.go"), 'package service\nimport "testing"\nfunc TestSvc(t *testing.T) {}\n');
 
@@ -582,7 +559,7 @@ exit 99
     });
     assert.equal(rFail.status, 2, `must fail closed with native go test -list exit code 2, got ${rFail.status}`);
 
-    // 2) When native `go test -list` succeeds (e.g. external package type alias), tests are discovered via fallback.
+    // 2) When native `go test -list` succeeds (e.g. Example* or external package type alias), tests & examples are discovered via fallback.
     const okNativeGo = makeFakeGo(
       work,
       "fake-go-fallback-ok",
@@ -593,7 +570,7 @@ if [ "$1" = "list" ]; then
   exit 0
 fi
 if [ "$1" = "test" ] && [ "$2" = "-tags=integration" ] && [ "$3" = "-list" ] && [ "$5" = "./test" ]; then
-  printf '%s\\n' TestFromFallback
+  printf '%s\\n' TestFromFallback ExampleFromFallback
   exit 0
 fi
 exit 99
@@ -611,7 +588,7 @@ exit 99
         if (line.startsWith("TST ")) seenTst.push(line.slice(4));
       }
     }
-    assert.deepEqual(seenTst, ["TestFromFallback"]);
+    assert.deepEqual(seenTst.sort(), ["ExampleFromFallback", "TestFromFallback"]);
 
     // 3) If a present heavy package has zero discovered tests even after fallback, keep the whole package scheduled (never silently drop).
     const emptyPkgDir = join(work, "pkg-empty");
@@ -761,7 +738,7 @@ exit 99
   }
 });
 
-test("go-race-shard.sh uses zero-compile go list -race, shards factoryctl + packages with zero duplicates, falls back cleanly, and propagates exact failure codes", () => {
+test("go-race-shard.sh uses zero-compile go list -race, shards factoryctl + packages with zero duplicates, falls back cleanly on Example*/malformed signatures, and propagates exact failure codes", () => {
   const work = mkdtempSync(join(tmpdir(), "og-ci-race-shard-"));
   try {
     const fcDir = join(work, "pkg-fc");
@@ -774,9 +751,7 @@ func TestMain(m *testing.M) {}
 func TestRound21FinalRegressions(t *testing.T) {}
 func TestLiveRepositoryFactorySpecValid(t *testing.T) {}
 func FuzzFactory(f *testing.F) {}
-func ExampleFactory() {
-	// Output: ok
-}
+func TestFactoryExtra(t *testing.T) {}
 func BenchmarkIgnored(b *testing.B) {}
 `,
     );
@@ -842,8 +817,8 @@ exit 99
       "github.com/opengent7/opengent/server/internal/operator",
     ]);
     assert.deepEqual(seenFc.sort(), [
-      "ExampleFactory",
       "FuzzFactory",
+      "TestFactoryExtra",
       "TestLiveRepositoryFactorySpecValid",
       "TestRound21FinalRegressions",
     ]);
@@ -861,6 +836,40 @@ exit 99
     const testCalls = invocations.filter((line) => line.startsWith("test "));
     assert.deepEqual(testCalls, [], `empty race shard must not invoke go test: ${JSON.stringify(testCalls)}`);
     assert.equal(invocations.length, 1, `expected single go list call on empty race shard, got: ${JSON.stringify(invocations)}`);
+
+    // Example* in factoryctl triggers fallback to native go test -race -list and includes discovered examples
+    const exFcDir = join(work, "pkg-fc-ex");
+    mkdirSync(exFcDir, { recursive: true });
+    writeFileSync(join(exFcDir, "ex_test.go"), "package factoryctl\nfunc ExampleFactory() {\n\t// Output: ok\n}\n");
+    const exFcGo = makeFakeGo(
+      work,
+      "fake-go-race-example-fallback",
+      `
+if [ "$1" = "list" ] && [ "$2" = "-race" ]; then
+  printf 'github.com/opengent7/opengent/server/internal/tools/factoryctl\\t%s\\tex_test.go\\t\\n' ${JSON.stringify(exFcDir)}
+  printf 'github.com/opengent7/opengent/server/internal/domain\\t/tmp/domain\\t\\t\\n'
+  exit 0
+fi
+if [ "$1" = "test" ] && [ "$2" = "-race" ] && [ "$3" = "-list" ] && [ "$5" = "./internal/tools/factoryctl" ]; then
+  printf '%s\\n' ExampleFactory
+  exit 0
+fi
+exit 99
+`,
+    );
+    const seenFallbackFc = [];
+    for (let i = 0; i < 2; i++) {
+      const rEx = spawnSync("bash", [raceShardScript, "2", String(i)], {
+        cwd: repoRoot,
+        env: { ...process.env, GO_BIN: exFcGo, GO_SHARD_DRY_RUN: "1" },
+        encoding: "utf8",
+      });
+      assert.equal(rEx.status, 0, `factoryctl Example* fallback shard ${i} failed: ${rEx.stderr}`);
+      for (const line of rEx.stdout.split(/\r?\n/)) {
+        if (line.startsWith("FC ")) seenFallbackFc.push(line.slice(3));
+      }
+    }
+    assert.deepEqual(seenFallbackFc, ["ExampleFactory"]);
 
     // Fallback on generic/malformed factoryctl test fails closed with native exit code 4
     const badFcDir = join(work, "pkg-fc-bad");
