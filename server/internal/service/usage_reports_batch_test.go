@@ -697,7 +697,8 @@ func sampleLLMMainRows(groupBy string) []sqlc.LLMUsageReportRow {
 		}
 	case LLMGroupProvider:
 		return []sqlc.LLMUsageReportRow{
-			{Key: "prv_openai", CostCurrency: "USD", Estimated: true, CostAmount: "4.50", RequestCount: 10},
+			{Key: "prv_openai", CostCurrency: "USD", Estimated: true, CostAmount: "4.50", RequestCount: 8},
+			{Key: "prv_openai", Subscription: true, RequestCount: 2},
 			{Key: "prv_anthropic", CostCurrency: "USD", Estimated: true, CostAmount: "1.50", RequestCount: 4},
 		}
 	case LLMGroupRouteGroup:
@@ -793,7 +794,7 @@ func TestUsageReportsBatch_LLMMyUsage(t *testing.T) {
 				results = append(results, got)
 			})
 		}
-		if !reflect.DeepEqual(results[0], results[1]) {
+		if len(results) == 2 && !reflect.DeepEqual(results[0], results[1]) {
 			t.Fatalf("batch vs fallback mismatch:\nbatch=%+v\nfallback=%+v", results[0], results[1])
 		}
 	})
@@ -817,6 +818,21 @@ func TestUsageReportsBatch_LLMMyUsage(t *testing.T) {
 				if !reflect.DeepEqual(db.queryLog, []string{"LLMUsageReport:day", "LLMUsageReport:hour"}) {
 					t.Fatalf("queryLog = %v", db.queryLog)
 				}
+				if len(db.llmReportCalls) != 2 {
+					t.Fatalf("len(llmReportCalls) = %d, want 2 (%+v)", len(db.llmReportCalls), db.llmReportCalls)
+				}
+				for i, wantGroup := range []string{LLMGroupDay, LLMGroupHour} {
+					call := db.llmReportCalls[i]
+					if call.groupBy != wantGroup {
+						t.Fatalf("llmReportCalls[%d].groupBy = %q, want %q", i, call.groupBy, wantGroup)
+					}
+					if !call.userID.Valid || call.userID.String != "usr_self" {
+						t.Fatalf("llmReportCalls[%d].userID = %+v, want usr_self", i, call.userID)
+					}
+					if call.projectIDs != nil || call.projectID.Valid {
+						t.Fatalf("unexpected project filter on unfiltered MyUsage(hour) call[%d]: %+v", i, call)
+					}
+				}
 				if len(got.Hourly) != 13 {
 					t.Fatalf("len(Hourly) = %d, want 13", len(got.Hourly))
 				}
@@ -832,7 +848,7 @@ func TestUsageReportsBatch_LLMMyUsage(t *testing.T) {
 				results = append(results, got)
 			})
 		}
-		if !reflect.DeepEqual(results[0], results[1]) {
+		if len(results) == 2 && !reflect.DeepEqual(results[0], results[1]) {
 			t.Fatalf("batch vs fallback mismatch:\nbatch=%+v\nfallback=%+v", results[0], results[1])
 		}
 	})
@@ -941,6 +957,7 @@ func TestUsageReportsBatch_LLMReport_UnfilteredAdminMatrix(t *testing.T) {
 		wantSteps      []int
 		wantRepeatable []bool
 		wantQueries    []string
+		wantLabelIDs   [][]string
 		wantFirstLabel string
 	}{
 		{
@@ -993,6 +1010,7 @@ func TestUsageReportsBatch_LLMReport_UnfilteredAdminMatrix(t *testing.T) {
 			wantSteps:      []int{1, 1},
 			wantRepeatable: []bool{false, false},
 			wantQueries:    []string{"LLMUsageReport:provider", "LLMUsageProviderLabels"},
+			wantLabelIDs:   [][]string{{"prv_openai", "prv_anthropic"}},
 			wantFirstLabel: "OpenAI",
 		},
 		{
@@ -1014,6 +1032,7 @@ func TestUsageReportsBatch_LLMReport_UnfilteredAdminMatrix(t *testing.T) {
 			wantSteps:      []int{1, 2},
 			wantRepeatable: []bool{false, false},
 			wantQueries:    []string{"LLMUsageReport:provider", "LLMUsageProviderLabels", "LLMUsageReport:hour"},
+			wantLabelIDs:   [][]string{{"prv_openai", "prv_anthropic"}},
 			wantFirstLabel: "OpenAI",
 		},
 		{
@@ -1036,6 +1055,7 @@ func TestUsageReportsBatch_LLMReport_UnfilteredAdminMatrix(t *testing.T) {
 			wantSteps:      []int{1, 2},
 			wantRepeatable: []bool{false, false},
 			wantQueries:    []string{"LLMUsageReport:member", "UsageMemberLabels", "LLMUsageReport:hour"},
+			wantLabelIDs:   [][]string{{"usr_a", "usr_b"}},
 			wantFirstLabel: "Alice <alice@example.com>",
 		},
 		{
@@ -1047,6 +1067,7 @@ func TestUsageReportsBatch_LLMReport_UnfilteredAdminMatrix(t *testing.T) {
 			wantSteps:      []int{1, 2},
 			wantRepeatable: []bool{false, false},
 			wantQueries:    []string{"LLMUsageReport:project", "UsageProjectLabels", "LLMUsageReport:hour"},
+			wantLabelIDs:   [][]string{{"prj_a"}},
 			wantFirstLabel: "Project Alpha",
 		},
 		{
@@ -1058,6 +1079,7 @@ func TestUsageReportsBatch_LLMReport_UnfilteredAdminMatrix(t *testing.T) {
 			wantSteps:      []int{1, 2},
 			wantRepeatable: []bool{false, false},
 			wantQueries:    []string{"LLMUsageReport:route_group", "LLMUsageRouteGroupLabels", "LLMUsageReport:hour"},
+			wantLabelIDs:   [][]string{{"rg_fast"}},
 			wantFirstLabel: "Fast Tier (gpt-5-mini)",
 		},
 	}
@@ -1086,6 +1108,9 @@ func TestUsageReportsBatch_LLMReport_UnfilteredAdminMatrix(t *testing.T) {
 					}
 					if !reflect.DeepEqual(db.queryLog, tc.wantQueries) {
 						t.Fatalf("queryLog = %v, want %v", db.queryLog, tc.wantQueries)
+					}
+					if !reflect.DeepEqual(db.labelIDsCalls, tc.wantLabelIDs) {
+						t.Fatalf("labelIDsCalls = %v, want %v", db.labelIDsCalls, tc.wantLabelIDs)
 					}
 					if tc.wantFirstLabel != "" {
 						if len(got.Items) == 0 || got.Items[0].Label != tc.wantFirstLabel {
@@ -1117,7 +1142,7 @@ func TestUsageReportsBatch_LLMReport_UnfilteredAdminMatrix(t *testing.T) {
 					results = append(results, got)
 				})
 			}
-			if !reflect.DeepEqual(results[0], results[1]) {
+			if len(results) == 2 && !reflect.DeepEqual(results[0], results[1]) {
 				t.Fatalf("batch vs fallback mismatch:\nbatch=%+v\nfallback=%+v", results[0], results[1])
 			}
 		})
@@ -1441,7 +1466,7 @@ func TestUsageReportsBatch_LLMReport_FilteredAndNonAdminAuthFirst(t *testing.T) 
 				results = append(results, got)
 			})
 		}
-		if !reflect.DeepEqual(results[0], results[1]) {
+		if len(results) == 2 && !reflect.DeepEqual(results[0], results[1]) {
 			t.Fatalf("batch vs fallback mismatch:\nbatch=%+v\nfallback=%+v", results[0], results[1])
 		}
 	})
@@ -1524,6 +1549,7 @@ func TestUsageReportsBatch_UsageServiceReport(t *testing.T) {
 			rows           []sqlc.UsageReportRow
 			wantBatchCalls int64
 			wantQueries    []string
+			wantLabelIDs   [][]string
 			wantLabel      string
 		}{
 			{
@@ -1549,9 +1575,11 @@ func TestUsageReportsBatch_UsageServiceReport(t *testing.T) {
 				groupBy: "project",
 				rows: []sqlc.UsageReportRow{
 					{Key: "prj_a", Metric: "instance_running_seconds", Total: 300},
+					{Key: "prj_a", Metric: "vcpu_seconds", Total: 600},
 				},
 				wantBatchCalls: 2,
 				wantQueries:    []string{"UsageReport:project", "UsageProjectLabels"},
+				wantLabelIDs:   [][]string{{"prj_a"}},
 				wantLabel:      "Project Alpha",
 			},
 			{
@@ -1565,9 +1593,11 @@ func TestUsageReportsBatch_UsageServiceReport(t *testing.T) {
 				rows: []sqlc.UsageReportRow{
 					{Key: "usr_a", Metric: "instance_running_seconds", Total: 200},
 					{Key: "usr_b", Metric: "instance_running_seconds", Total: 100},
+					{Key: "usr_a", Metric: "vcpu_seconds", Total: 400},
 				},
 				wantBatchCalls: 2,
 				wantQueries:    []string{"UsageReport:member", "UsageMemberLabels"},
+				wantLabelIDs:   [][]string{{"usr_a", "usr_b"}},
 				wantLabel:      "Alice <alice@example.com>",
 			},
 			{
@@ -1577,6 +1607,7 @@ func TestUsageReportsBatch_UsageServiceReport(t *testing.T) {
 				},
 				wantBatchCalls: 2,
 				wantQueries:    []string{"UsageReport:instance", "UsageInstanceLabels"},
+				wantLabelIDs:   [][]string{{"inst_1"}},
 				wantLabel:      "Dev Box",
 			},
 			{
@@ -1586,6 +1617,7 @@ func TestUsageReportsBatch_UsageServiceReport(t *testing.T) {
 				},
 				wantBatchCalls: 2,
 				wantQueries:    []string{"UsageReport:custom_image", "UsageInstanceLabels"},
+				wantLabelIDs:   [][]string{{"img_1"}},
 				wantLabel:      "Base Image",
 			},
 			{
@@ -1595,6 +1627,7 @@ func TestUsageReportsBatch_UsageServiceReport(t *testing.T) {
 				},
 				wantBatchCalls: 2,
 				wantQueries:    []string{"UsageReport:target", "UsageTargetLabels"},
+				wantLabelIDs:   [][]string{{"tgt_1"}},
 				wantLabel:      "Cluster East",
 			},
 		}
@@ -1623,6 +1656,9 @@ func TestUsageReportsBatch_UsageServiceReport(t *testing.T) {
 						if !reflect.DeepEqual(db.queryLog, tc.wantQueries) {
 							t.Fatalf("queryLog = %v, want %v", db.queryLog, tc.wantQueries)
 						}
+						if !reflect.DeepEqual(db.labelIDsCalls, tc.wantLabelIDs) {
+							t.Fatalf("labelIDsCalls = %v, want %v", db.labelIDsCalls, tc.wantLabelIDs)
+						}
 						if tc.wantLabel != "" && (len(got.Items) == 0 || got.Items[0].Label != tc.wantLabel) {
 							t.Fatalf("items = %+v, want first label %q", got.Items, tc.wantLabel)
 						}
@@ -1643,7 +1679,7 @@ func TestUsageReportsBatch_UsageServiceReport(t *testing.T) {
 						results = append(results, got)
 					})
 				}
-				if !reflect.DeepEqual(results[0], results[1]) {
+				if len(results) == 2 && !reflect.DeepEqual(results[0], results[1]) {
 					t.Fatalf("batch vs fallback mismatch:\nbatch=%+v\nfallback=%+v", results[0], results[1])
 				}
 			})
