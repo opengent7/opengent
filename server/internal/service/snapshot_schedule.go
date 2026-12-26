@@ -102,6 +102,28 @@ func (s *SnapshotScheduleService) check(ctx context.Context, inst sqlc.AgentInst
 	return s.checkWithCache(ctx, inst, now, nil)
 }
 
+func mergeLifecyclePolicyRows(rows []sqlc.LifecyclePolicy) (domain.Lifecycle, error) {
+	byLevel := make(map[domain.PolicyLevel]sqlc.LifecyclePolicy, len(rows))
+	for _, r := range rows {
+		if r.ScopeID != "" {
+			byLevel[domain.PolicyLevel(r.Level)] = r
+		}
+	}
+	var layers []domain.PolicyLayer
+	for _, lv := range domain.PolicyLevels {
+		r, ok := byLevel[lv]
+		if !ok {
+			continue
+		}
+		s, err := domain.ParseLifecycleSettings(r.Settings)
+		if err != nil {
+			return domain.Lifecycle{}, fmt.Errorf("policy %s: %w", r.ID, err)
+		}
+		layers = append(layers, domain.PolicyLayer{Level: lv, Settings: s, Bounded: r.Bounded})
+	}
+	return domain.MergeLifecycle(layers), nil
+}
+
 func (s *SnapshotScheduleService) checkWithCache(ctx context.Context, inst sqlc.AgentInstance, now time.Time, cache *sweepLifecycleCache) error {
 	if cache != nil {
 		if domain.IsEphemeral(inst.DataClass) {
@@ -115,50 +137,75 @@ func (s *SnapshotScheduleService) checkWithCache(ctx context.Context, inst sqlc.
 			return nil
 		}
 	}
-	scope := store.Scope{TenantID: inst.TenantID}
+	readScope := store.Scope{TenantID: inst.TenantID, ReadOnly: true, RepeatableRead: true}
 	var (
-		excess    []sqlc.Snapshot
-		curInst   sqlc.AgentInstance
-		curPolicy domain.Lifecycle
-		lastSnap  pgtype.Timestamptz
-		found     bool
-		enabled   bool
+		curInst      sqlc.AgentInstance
+		policyRows   []sqlc.LifecyclePolicy
+		schedSnapIDs []string
+		lastSnap     pgtype.Timestamptz
+		found        bool
 	)
-	if err := s.store.WithScope(ctx, scope, func(q *sqlc.Queries) error {
-		cur, err := q.GetInstance(ctx, sqlc.GetInstanceParams{TenantID: inst.TenantID, ID: inst.ID})
-		if errors.Is(err, pgx.ErrNoRows) {
+	if err := withScopeReadBatch(ctx, s.store, readScope,
+		func(q *sqlc.Queries) error {
+			var err error
+			curInst, err = q.GetInstance(ctx, sqlc.GetInstanceParams{TenantID: inst.TenantID, ID: inst.ID})
+			if errors.Is(err, pgx.ErrNoRows) {
+				found = false
+				return nil
+			}
+			if err != nil {
+				return err
+			}
+			found = true
 			return nil
-		}
-		if err != nil {
+		},
+		func(q *sqlc.Queries) error {
+			var err error
+			policyRows, err = q.ListInstanceLifecyclePolicyLayersByInstanceID(ctx, sqlc.ListInstanceLifecyclePolicyLayersByInstanceIDParams{
+				TenantID: inst.TenantID, InstanceID: inst.ID,
+			})
 			return err
-		}
-		policy, err := instanceLifecycle(ctx, q, cur)
-		if err != nil {
+		},
+		func(q *sqlc.Queries) error {
+			var err error
+			schedSnapIDs, err = q.ListAvailableScheduledSnapshotIDs(ctx, sqlc.ListAvailableScheduledSnapshotIDsParams{
+				TenantID: inst.TenantID, InstanceID: inst.ID,
+			})
 			return err
-		}
-		found = true
-		curInst = cur
-		curPolicy = policy
-		if enabled = policy.SnapshotIntervalHours > 0; !enabled {
-			return nil
-		}
-		excess, err = q.ListExcessScheduledSnapshots(ctx, sqlc.ListExcessScheduledSnapshotsParams{
-			TenantID: cur.TenantID, InstanceID: cur.ID, Keep: int32(policy.SnapshotRetain), //nolint:gosec // 1–30
-		})
-		if err != nil {
+		},
+		func(q *sqlc.Queries) error {
+			var err error
+			lastSnap, err = q.GetLatestSnapshotCompletedAt(ctx, sqlc.GetLatestSnapshotCompletedAtParams{
+				TenantID: inst.TenantID, InstanceID: inst.ID,
+			})
+			if errors.Is(err, pgx.ErrNoRows) {
+				lastSnap = pgtype.Timestamptz{}
+				return nil
+			}
 			return err
-		}
-		lastSnap, err = q.GetLatestSnapshotCompletedAt(ctx, sqlc.GetLatestSnapshotCompletedAtParams{
-			TenantID: cur.TenantID, InstanceID: cur.ID,
-		})
-		return err
-	}); err != nil || !found || !enabled {
+		},
+	); err != nil {
 		return err
 	}
-	for _, snap := range excess {
-		if err := s.snapshots.RemoveSystem(ctx, snap.TenantID, snap.ID, "scheduled snapshot retention"); err != nil {
-			s.logger.WarnContext(ctx, "delete expired scheduled snapshot", "snapshot_id", snap.ID, "instance_id", snap.InstanceID, "error", err)
+	if !found {
+		return nil
+	}
+	curPolicy, err := mergeLifecyclePolicyRows(policyRows)
+	if err != nil {
+		return err
+	}
+	if curPolicy.SnapshotIntervalHours <= 0 {
+		return nil
+	}
+	if curPolicy.SnapshotRetain > 0 && int64(len(schedSnapIDs)) > curPolicy.SnapshotRetain {
+		for _, snapID := range schedSnapIDs[curPolicy.SnapshotRetain:] {
+			if err := s.snapshots.RemoveSystem(ctx, curInst.TenantID, snapID, "scheduled snapshot retention"); err != nil {
+				s.logger.WarnContext(ctx, "delete expired scheduled snapshot", "snapshot_id", snapID, "instance_id", curInst.ID, "error", err)
+			}
 		}
+	}
+	if !snapshotScheduleDue(curInst, curPolicy, lastSnap, now) {
+		return nil
 	}
 
 	var (
@@ -166,7 +213,7 @@ func (s *SnapshotScheduleService) checkWithCache(ctx context.Context, inst sqlc.
 		runOpID            string
 		checkedRunningIdle bool
 	)
-	if curInst.State == string(domain.StateRunning) && snapshotScheduleDue(curInst, curPolicy, lastSnap, now) {
+	if curInst.State == string(domain.StateRunning) {
 		if s.activity != nil {
 			a, aerr := s.activity.Activity(ctx, curInst)
 			if lifecycle.ActivityInUse(a, aerr) || recentWorkWithin(a.LastWorkEndedAt, domain.ScheduledSnapshotIdle, now) {
@@ -196,6 +243,7 @@ func (s *SnapshotScheduleService) checkWithCache(ctx context.Context, inst sqlc.
 		}
 	}
 
+	scope := store.Scope{TenantID: inst.TenantID}
 	var attemptedOpID string
 	txErr := s.store.WithScopeTx(ctx, scope, func(q *sqlc.Queries, tx pgx.Tx) error {
 		attemptedOpID = ""

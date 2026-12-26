@@ -783,6 +783,7 @@ type Querier interface {
 	// scope: platform Runtime 发布后扫描开启自动重建的已发布镜像。
 	// 不排除 deprecated 镜像：弃用镜像仍可能被已有实例使用，需要继续重建。
 	ListAutoRebuildImages(ctx context.Context) ([]CustomImage, error)
+	ListAvailableScheduledSnapshotIDs(ctx context.Context, arg ListAvailableScheduledSnapshotIDsParams) ([]string, error)
 	ListBackendCostAttempts(ctx context.Context, arg ListBackendCostAttemptsParams) ([]ListBackendCostAttemptsRow, error)
 	// scope: platform Runtime 拉黑处理任务在平台作用域扫描受影响实例。
 	ListBlockedRuntimeInstances(ctx context.Context, arg ListBlockedRuntimeInstancesParams) ([]AgentInstance, error)
@@ -864,6 +865,7 @@ type Querier interface {
 	ListInstanceClassesForProject(ctx context.Context, arg ListInstanceClassesForProjectParams) ([]InstanceClass, error)
 	ListInstanceEventsAfter(ctx context.Context, arg ListInstanceEventsAfterParams) ([]InstanceEvent, error)
 	ListInstanceEventsPage(ctx context.Context, arg ListInstanceEventsPageParams) ([]InstanceEvent, error)
+	ListInstanceLifecyclePolicyLayersByInstanceID(ctx context.Context, arg ListInstanceLifecyclePolicyLayersByInstanceIDParams) ([]LifecyclePolicy, error)
 	ListInstanceMCPCapabilityOverrides(ctx context.Context, arg ListInstanceMCPCapabilityOverridesParams) ([]InstanceCapability, error)
 	ListInstanceMCPCapabilityOverridesByInstances(ctx context.Context, arg ListInstanceMCPCapabilityOverridesByInstancesParams) ([]InstanceCapability, error)
 	ListInstanceModelRoutes(ctx context.Context, tenantID string) ([]ListInstanceModelRoutesRow, error)
