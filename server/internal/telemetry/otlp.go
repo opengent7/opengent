@@ -25,16 +25,17 @@ import (
 )
 
 const (
-	defaultQueueSize      = 2048
-	defaultBatchSize      = 64
-	defaultFlushInterval  = 5 * time.Second
-	otlpHTTPTimeout       = 10 * time.Second
-	otlpMaxRespBytes      = 16 << 10
-	tenantCacheTTL        = 10 * time.Second
-	otlpMaxTargetWorkers  = 8
-	otlpBackoffThreshold  = 3
-	otlpBackoffDuration   = 30 * time.Second
-	otlpBackoffMaxEntries = 1024
+	defaultQueueSize         = 2048
+	defaultBatchSize         = 64
+	defaultFlushInterval     = 5 * time.Second
+	otlpHTTPTimeout          = 10 * time.Second
+	otlpMaxRespBytes         = 16 << 10
+	tenantCacheTTL           = 10 * time.Second
+	otlpMaxTargetWorkers     = 8
+	otlpBackoffThreshold     = 3
+	otlpBackoffDuration      = 30 * time.Second
+	otlpBackoffMaxEntries    = 1024
+	otlpCacheEpochMaxEntries = 4096
 )
 
 type LLMSpanEvent struct {
@@ -82,6 +83,10 @@ type TenantTargetLoader interface {
 	LoadTenantOTLPTargets(ctx context.Context, tenantID string) ([]Target, error)
 }
 
+type BatchTenantTargetLoader interface {
+	LoadTenantsOTLPTargets(ctx context.Context, tenantIDs []string) (map[string][]Target, error)
+}
+
 type ExporterOptions struct {
 	PlatformTarget *Target
 	TenantLoader   TenantTargetLoader
@@ -117,8 +122,10 @@ type Exporter struct {
 	done    chan struct{}
 	dropped atomic.Int64
 
-	cacheMu sync.RWMutex
-	cache   map[string]cachedTenantTargets
+	cacheMu        sync.RWMutex
+	cache          map[string]cachedTenantTargets
+	cacheEpoch     map[string]uint64
+	cacheEpochBase uint64
 
 	backoffMu sync.Mutex
 	backoff   map[string]targetBackoffEntry
@@ -173,10 +180,18 @@ func NewExporter(opts ExporterOptions) *Exporter {
 		ch:             make(chan LLMSpanEvent, defaultQueueSize),
 		done:           make(chan struct{}),
 		cache:          map[string]cachedTenantTargets{},
+		cacheEpoch:     map[string]uint64{},
 		backoff:        map[string]targetBackoffEntry{},
 	}
 	go e.loop()
 	return e
+}
+
+func (e *Exporter) tenantEpochLocked(tenantID string) uint64 {
+	if v, ok := e.cacheEpoch[tenantID]; ok && v > e.cacheEpochBase {
+		return v
+	}
+	return e.cacheEpochBase
 }
 
 func (e *Exporter) InvalidateTenant(tenantID string) {
@@ -185,6 +200,23 @@ func (e *Exporter) InvalidateTenant(tenantID string) {
 	}
 	e.cacheMu.Lock()
 	delete(e.cache, tenantID)
+	if e.cacheEpoch == nil {
+		e.cacheEpoch = map[string]uint64{}
+	}
+	next := e.tenantEpochLocked(tenantID) + 1
+	if len(e.cacheEpoch) >= otlpCacheEpochMaxEntries {
+		for _, v := range e.cacheEpoch {
+			if v > e.cacheEpochBase {
+				e.cacheEpochBase = v
+			}
+		}
+		if next > e.cacheEpochBase {
+			e.cacheEpochBase = next
+		}
+		clear(e.cacheEpoch)
+	} else {
+		e.cacheEpoch[tenantID] = next
+	}
 	e.cacheMu.Unlock()
 }
 
@@ -318,29 +350,37 @@ func (e *Exporter) flushBatch(events []LLMSpanEvent) {
 	}
 	if e.tenantLoader != nil {
 		byTenant := map[string][]LLMSpanEvent{}
+		var tenantOrder []string
 		for _, ev := range events {
-			if ev.TenantID != "" {
-				byTenant[ev.TenantID] = append(byTenant[ev.TenantID], ev)
+			if ev.TenantID == "" {
+				continue
 			}
+			if _, exists := byTenant[ev.TenantID]; !exists {
+				tenantOrder = append(tenantOrder, ev.TenantID)
+			}
+			byTenant[ev.TenantID] = append(byTenant[ev.TenantID], ev)
 		}
-		loadCtx, loadCancel := context.WithTimeout(context.Background(), otlpHTTPTimeout)
-		for tenantID, tEvents := range byTenant {
-			targets := e.loadTenantTargets(loadCtx, tenantID)
-			for _, tgt := range targets {
-				tgtKey := tgt.ID
-				if tgtKey == "" {
-					tgtKey = tgt.Endpoint
+		if len(tenantOrder) > 0 {
+			loadCtx, loadCancel := context.WithTimeout(context.Background(), otlpHTTPTimeout)
+			targetsByTenant := e.resolveTenantTargets(loadCtx, tenantOrder)
+			loadCancel()
+			for _, tenantID := range tenantOrder {
+				tEvents := byTenant[tenantID]
+				for _, tgt := range targetsByTenant[tenantID] {
+					tgtKey := tgt.ID
+					if tgtKey == "" {
+						tgtKey = tgt.Endpoint
+					}
+					jobs = append(jobs, targetDelivery{
+						key:    "tenant:" + tenantID + ":" + tgtKey,
+						client: e.tenantClient,
+						target: tgt,
+						events: tEvents,
+						tenant: true,
+					})
 				}
-				jobs = append(jobs, targetDelivery{
-					key:    "tenant:" + tenantID + ":" + tgtKey,
-					client: e.tenantClient,
-					target: tgt,
-					events: tEvents,
-					tenant: true,
-				})
 			}
 		}
-		loadCancel()
 	}
 	if len(jobs) == 0 {
 		return
@@ -368,10 +408,78 @@ func (e *Exporter) flushBatch(events []LLMSpanEvent) {
 	wg.Wait()
 }
 
+func (e *Exporter) resolveTenantTargets(ctx context.Context, tenantIDs []string) map[string][]Target {
+	resolved := make(map[string][]Target, len(tenantIDs))
+	var (
+		missed      []string
+		missedEpoch map[string]uint64
+	)
+
+	now := time.Now()
+	e.cacheMu.RLock()
+	for _, tenantID := range tenantIDs {
+		if tenantID == "" {
+			continue
+		}
+		if _, done := resolved[tenantID]; done {
+			continue
+		}
+		if entry, ok := e.cache[tenantID]; ok && now.Before(entry.expiresAt) {
+			resolved[tenantID] = entry.targets
+			continue
+		}
+		if missedEpoch == nil {
+			missedEpoch = make(map[string]uint64, len(tenantIDs))
+		}
+		if _, queued := missedEpoch[tenantID]; queued {
+			continue
+		}
+		missed = append(missed, tenantID)
+		missedEpoch[tenantID] = e.tenantEpochLocked(tenantID)
+	}
+	e.cacheMu.RUnlock()
+
+	if len(missed) == 0 {
+		return resolved
+	}
+
+	if batchLoader, ok := e.tenantLoader.(BatchTenantTargetLoader); ok {
+		loaded, err := batchLoader.LoadTenantsOTLPTargets(ctx, missed)
+		if err == nil {
+			expiresAt := now.Add(tenantCacheTTL)
+			e.cacheMu.Lock()
+			if e.cache == nil {
+				e.cache = map[string]cachedTenantTargets{}
+			}
+			for _, tenantID := range missed {
+				targets, present := loaded[tenantID]
+				if !present {
+					continue
+				}
+				resolved[tenantID] = targets
+				if e.tenantEpochLocked(tenantID) == missedEpoch[tenantID] {
+					e.cache[tenantID] = cachedTenantTargets{targets: targets, expiresAt: expiresAt}
+				}
+			}
+			e.cacheMu.Unlock()
+			return resolved
+		}
+		if e.logger != nil {
+			e.logger.WarnContext(ctx, "batch load tenant otlp exporters failed; falling back to per-tenant load", "tenant_count", len(missed), "error", err)
+		}
+	}
+
+	for _, tenantID := range missed {
+		resolved[tenantID] = e.loadTenantTargets(ctx, tenantID)
+	}
+	return resolved
+}
+
 func (e *Exporter) loadTenantTargets(ctx context.Context, tenantID string) []Target {
 	now := time.Now()
 	e.cacheMu.RLock()
 	entry, ok := e.cache[tenantID]
+	epoch := e.tenantEpochLocked(tenantID)
 	e.cacheMu.RUnlock()
 	if ok && now.Before(entry.expiresAt) {
 		return entry.targets
@@ -384,7 +492,12 @@ func (e *Exporter) loadTenantTargets(ctx context.Context, tenantID string) []Tar
 		return nil
 	}
 	e.cacheMu.Lock()
-	e.cache[tenantID] = cachedTenantTargets{targets: targets, expiresAt: now.Add(tenantCacheTTL)}
+	if e.cache == nil {
+		e.cache = map[string]cachedTenantTargets{}
+	}
+	if e.tenantEpochLocked(tenantID) == epoch {
+		e.cache[tenantID] = cachedTenantTargets{targets: targets, expiresAt: now.Add(tenantCacheTTL)}
+	}
 	e.cacheMu.Unlock()
 	return targets
 }

@@ -836,6 +836,7 @@ type Querier interface {
 	ListEnabledCatalogEntriesForAutoGroups(ctx context.Context, tenantID string) ([]ListEnabledCatalogEntriesForAutoGroupsRow, error)
 	ListEnabledModelGatewayPolicies(ctx context.Context, tenantID string) ([]ModelGatewayPolicy, error)
 	ListEnabledTenantOTLPExporters(ctx context.Context, tenantID string) ([]TenantOtlpExporter, error)
+	ListEnabledTenantOTLPExportersByTenants(ctx context.Context, dollar_1 []string) ([]ListEnabledTenantOTLPExportersByTenantsRow, error)
 	// scope: platform 后台补采按 (tenant_id, id) 游标分批扫描全部租户中仍待确认环境 ID 的运行实例。
 	ListEnvironmentConfirmingInstances(ctx context.Context, arg ListEnvironmentConfirmingInstancesParams) ([]ListEnvironmentConfirmingInstancesRow, error)
 	ListEphemeralLeasesByInstances(ctx context.Context, arg ListEphemeralLeasesByInstancesParams) ([]ListEphemeralLeasesByInstancesRow, error)
