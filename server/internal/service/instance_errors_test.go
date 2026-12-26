@@ -43,6 +43,13 @@ func (s instanceErrorStore) WithScope(ctx context.Context, _ store.Scope, fn fun
 	return fn(s.q)
 }
 
+func (s instanceErrorStore) WithScopeTx(ctx context.Context, _ store.Scope, fn func(*sqlc.Queries, pgx.Tx) error) error {
+	if err := ctx.Err(); err != nil {
+		return err
+	}
+	return fn(s.q, nil)
+}
+
 func TestWakeFailureQueryErrors(t *testing.T) {
 	queryErr := errors.New("database unavailable")
 	for _, tc := range []struct {
