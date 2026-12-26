@@ -27,14 +27,8 @@ type PolicyRef struct {
 	InstanceID string
 }
 
-func lifecycleLayers(ctx context.Context, q *sqlc.Queries, tenantID string, ref PolicyRef, upTo domain.PolicyLevel) ([]domain.PolicyLayer, error) {
-	rows, err := q.ListLifecyclePolicyLayers(ctx, sqlc.ListLifecyclePolicyLayersParams{
-		TenantID: tenantID, ProjectID: ref.ProjectID, TargetID: ref.TargetID, ClassID: ref.ClassID, InstanceID: ref.InstanceID,
-	})
-	if err != nil {
-		return nil, fmt.Errorf("load lifecycle policies: %w", err)
-	}
-	byLevel := map[domain.PolicyLevel]sqlc.LifecyclePolicy{}
+func parseLifecycleLayers(rows []sqlc.LifecyclePolicy, upTo domain.PolicyLevel) ([]domain.PolicyLayer, error) {
+	byLevel := make(map[domain.PolicyLevel]sqlc.LifecyclePolicy, len(rows))
 	for _, r := range rows {
 		if r.ScopeID != "" {
 			byLevel[domain.PolicyLevel(r.Level)] = r
@@ -56,6 +50,30 @@ func lifecycleLayers(ctx context.Context, q *sqlc.Queries, tenantID string, ref 
 		layers = append(layers, domain.PolicyLayer{Level: lv, Settings: s, Bounded: r.Bounded})
 	}
 	return layers, nil
+}
+
+func layersBeforeLevel(layers []domain.PolicyLayer, upTo domain.PolicyLevel) []domain.PolicyLayer {
+	if upTo == "" {
+		return layers
+	}
+	var upper []domain.PolicyLayer
+	for _, layer := range layers {
+		if layer.Level == upTo {
+			break
+		}
+		upper = append(upper, layer)
+	}
+	return upper
+}
+
+func lifecycleLayers(ctx context.Context, q *sqlc.Queries, tenantID string, ref PolicyRef, upTo domain.PolicyLevel) ([]domain.PolicyLayer, error) {
+	rows, err := q.ListLifecyclePolicyLayers(ctx, sqlc.ListLifecyclePolicyLayersParams{
+		TenantID: tenantID, ProjectID: ref.ProjectID, TargetID: ref.TargetID, ClassID: ref.ClassID, InstanceID: ref.InstanceID,
+	})
+	if err != nil {
+		return nil, fmt.Errorf("load lifecycle policies: %w", err)
+	}
+	return parseLifecycleLayers(rows, upTo)
 }
 
 func effectiveLifecycle(ctx context.Context, q *sqlc.Queries, tenantID string, ref PolicyRef) (domain.Lifecycle, error) {
@@ -409,56 +427,156 @@ func (s *LifecyclePolicyService) scoped(ctx context.Context, fn func(q *sqlc.Que
 }
 
 func (s *LifecyclePolicyService) List(ctx context.Context, level string) ([]LifecyclePolicyView, error) {
-	var out []LifecyclePolicyView
-	err := s.scoped(ctx, func(q *sqlc.Queries, sc policyScope) error {
-		if err := authz.CanTenant(sc.p, authz.LifecyclePolicyManage); err != nil {
-			return err
+	sc, p, err := scopeAndPrincipal(ctx)
+	if err != nil {
+		return nil, fmt.Errorf("list lifecycle policies: %w", err)
+	}
+	if err := authz.CanTenant(p, authz.TenantRead); err != nil {
+		return nil, fmt.Errorf("list lifecycle policies: %w", err)
+	}
+	if err := authz.CanTenant(p, authz.LifecyclePolicyManage); err != nil {
+		return nil, fmt.Errorf("list lifecycle policies: %w", err)
+	}
+	var rows []sqlc.LifecyclePolicy
+	err = withScopeReadBatch(ctx, s.store, store.Scope{TenantID: sc.TenantID, UserID: p.UserID, ReadOnly: true}, func(q *sqlc.Queries) error {
+		r, qerr := q.ListLifecyclePolicies(ctx, sqlc.ListLifecyclePoliciesParams{TenantID: sc.TenantID, Level: optText(level)})
+		if qerr != nil {
+			return qerr
 		}
-		rows, err := q.ListLifecyclePolicies(ctx, sqlc.ListLifecyclePoliciesParams{TenantID: sc.tenantID, Level: optText(level)})
-		if err != nil {
-			return err
-		}
-		for _, r := range rows {
-			st, err := domain.ParseLifecycleSettings(r.Settings)
-			if err != nil {
-				return err
-			}
-			out = append(out, newLifecyclePolicyView(r, st))
-		}
+		rows = r
 		return nil
 	})
 	if err != nil {
 		return nil, fmt.Errorf("list lifecycle policies: %w", err)
 	}
+	var out []LifecyclePolicyView
+	for _, r := range rows {
+		st, err := domain.ParseLifecycleSettings(r.Settings)
+		if err != nil {
+			return nil, fmt.Errorf("list lifecycle policies: %w", err)
+		}
+		out = append(out, newLifecyclePolicyView(r, st))
+	}
 	return out, nil
 }
 
 func (s *LifecyclePolicyService) Get(ctx context.Context, level domain.PolicyLevel, scopeID string) (*LifecyclePolicyView, error) {
-	var out *LifecyclePolicyView
-	err := s.scoped(ctx, func(q *sqlc.Queries, sc policyScope) error {
-		if _, err := s.access(ctx, q, sc, level, scopeID); err != nil {
-			return err
-		}
-		r, err := q.GetLifecyclePolicy(ctx, sqlc.GetLifecyclePolicyParams{TenantID: sc.tenantID, Level: string(level), ScopeID: scopeID})
-		if errors.Is(err, pgx.ErrNoRows) {
-			out = &LifecyclePolicyView{Level: string(level), ScopeID: scopeID}
-			return nil
-		}
-		if err != nil {
-			return err
-		}
-		st, err := domain.ParseLifecycleSettings(r.Settings)
-		if err != nil {
-			return err
-		}
-		v := newLifecyclePolicyView(r, st)
-		out = &v
-		return nil
-	})
+	sc, p, err := scopeAndPrincipal(ctx)
 	if err != nil {
 		return nil, fmt.Errorf("get lifecycle policy: %w", err)
 	}
-	return out, nil
+	if err := authz.CanTenant(p, authz.TenantRead); err != nil {
+		return nil, fmt.Errorf("get lifecycle policy: %w", err)
+	}
+	readScope := store.Scope{TenantID: sc.TenantID, UserID: p.UserID, ReadOnly: true}
+	var (
+		row   sqlc.LifecyclePolicy
+		found bool
+	)
+	stepGetPolicy := func(q *sqlc.Queries) error {
+		r, qerr := q.GetLifecyclePolicy(ctx, sqlc.GetLifecyclePolicyParams{
+			TenantID: sc.TenantID, Level: string(level), ScopeID: scopeID,
+		})
+		if qerr != nil {
+			if errors.Is(qerr, pgx.ErrNoRows) {
+				return nil
+			}
+			return qerr
+		}
+		row = r
+		found = true
+		return nil
+	}
+	switch level {
+	case domain.PolicyTenant:
+		if scopeID != sc.TenantID {
+			return nil, fmt.Errorf("get lifecycle policy: %w", errs.NotFound("lifecycle_policy"))
+		}
+		if err := authz.CanTenant(p, authz.LifecyclePolicyManage); err != nil {
+			return nil, fmt.Errorf("get lifecycle policy: %w", err)
+		}
+		err = withScopeReadBatch(ctx, s.store, readScope, stepGetPolicy)
+	case domain.PolicyTarget, domain.PolicyInstanceClass:
+		if err := authz.CanTenant(p, authz.LifecyclePolicyManage); err != nil {
+			return nil, fmt.Errorf("get lifecycle policy: %w", err)
+		}
+		stepExists := func(q *sqlc.Queries) error {
+			var qerr error
+			if level == domain.PolicyTarget {
+				_, qerr = q.GetTarget(ctx, sqlc.GetTargetParams{TenantID: sc.TenantID, ID: scopeID})
+			} else {
+				_, qerr = q.GetInstanceClass(ctx, sqlc.GetInstanceClassParams{TenantID: sc.TenantID, ID: scopeID})
+			}
+			if errors.Is(qerr, pgx.ErrNoRows) {
+				return errs.NotFound(string(level))
+			}
+			return qerr
+		}
+		err = withScopeReadBatch(ctx, s.store, readScope, stepExists, stepGetPolicy)
+	case domain.PolicyProject:
+		stepProject := func(q *sqlc.Queries) error {
+			if _, qerr := q.GetProject(ctx, sqlc.GetProjectParams{TenantID: sc.TenantID, ID: scopeID}); qerr != nil {
+				return notFoundOr(qerr, "project")
+			}
+			return nil
+		}
+		stepProjectRole := func(q *sqlc.Queries) error {
+			role, qerr := q.GetProjectMemberRole(ctx, sqlc.GetProjectMemberRoleParams{
+				TenantID: sc.TenantID, ProjectID: scopeID, UserID: p.UserID,
+			})
+			if qerr != nil && !errors.Is(qerr, pgx.ErrNoRows) {
+				return qerr
+			}
+			return authz.CanProject(p, role, authz.ProjectRead)
+		}
+		err = withScopeReadBatch(ctx, s.store, readScope, stepProject, stepProjectRole, stepGetPolicy)
+	case domain.PolicyInstance:
+		var inst sqlc.AgentInstance
+		err = withScopeReadBatch(ctx, s.store, readScope, func(q *sqlc.Queries) error {
+			i, qerr := q.GetInstance(ctx, sqlc.GetInstanceParams{TenantID: sc.TenantID, ID: scopeID})
+			if qerr != nil {
+				return notFoundOr(qerr, "instance")
+			}
+			inst = i
+			return nil
+		})
+		if err == nil {
+			stepInstAccess := func(q *sqlc.Queries) error {
+				role, qerr := q.GetProjectMemberRole(ctx, sqlc.GetProjectMemberRoleParams{
+					TenantID: inst.TenantID, ProjectID: inst.ProjectID, UserID: p.UserID,
+				})
+				if qerr != nil && !errors.Is(qerr, pgx.ErrNoRows) {
+					return qerr
+				}
+				_, qerr = authz.CanInstance(p, role, inst.OwnerID == p.UserID)
+				return qerr
+			}
+			stepInstClass := func(q *sqlc.Queries) error {
+				_, qerr := q.GetInstanceClassByKey(ctx, sqlc.GetInstanceClassByKeyParams{
+					TenantID: inst.TenantID, Key: inst.InstanceClass,
+				})
+				if qerr != nil && !errors.Is(qerr, pgx.ErrNoRows) {
+					return qerr
+				}
+				return nil
+			}
+			err = withScopeReadBatch(ctx, s.store, readScope, stepInstAccess, stepInstClass, stepGetPolicy)
+		}
+	default:
+		return nil, fmt.Errorf("get lifecycle policy: %w", invalidArgument("level", fmt.Errorf("unknown level %q", level)))
+	}
+	if err != nil {
+		return nil, fmt.Errorf("get lifecycle policy: %w", err)
+	}
+	if !found {
+		return &LifecyclePolicyView{Level: string(level), ScopeID: scopeID}, nil
+	}
+	st, err := domain.ParseLifecycleSettings(row.Settings)
+	if err != nil {
+		return nil, fmt.Errorf("get lifecycle policy: %w", err)
+	}
+	v := newLifecyclePolicyView(row, st)
+	return &v, nil
 }
 
 func (s *LifecyclePolicyService) Set(ctx context.Context, level domain.PolicyLevel, scopeID string, st domain.LifecycleSettings) (*LifecyclePolicyView, error) {
@@ -558,70 +676,141 @@ func (s *LifecyclePolicyService) Delete(ctx context.Context, level domain.Policy
 }
 
 func (s *LifecyclePolicyService) Effective(ctx context.Context, instanceID, projectID, targetID, classKey string) (*EffectiveLifecycle, error) {
-	var out *EffectiveLifecycle
-	err := s.scoped(ctx, func(q *sqlc.Queries, sc policyScope) error {
-		var (
-			ref  PolicyRef
-			inst *sqlc.AgentInstance
-		)
-		switch {
-		case instanceID != "":
-			i, err := q.GetInstance(ctx, sqlc.GetInstanceParams{TenantID: sc.tenantID, ID: instanceID})
-			if err != nil {
-				return notFoundOr(err, "instance")
+	sc, p, err := scopeAndPrincipal(ctx)
+	if err != nil {
+		return nil, fmt.Errorf("effective lifecycle policy: %w", err)
+	}
+	if err := authz.CanTenant(p, authz.TenantRead); err != nil {
+		return nil, fmt.Errorf("effective lifecycle policy: %w", err)
+	}
+	readScope := store.Scope{TenantID: sc.TenantID, UserID: p.UserID, ReadOnly: true}
+	var (
+		ref  PolicyRef
+		inst *sqlc.AgentInstance
+	)
+	switch {
+	case instanceID != "":
+		var loaded sqlc.AgentInstance
+		err = withScopeReadBatch(ctx, s.store, readScope, func(q *sqlc.Queries) error {
+			i, qerr := q.GetInstance(ctx, sqlc.GetInstanceParams{TenantID: sc.TenantID, ID: instanceID})
+			if qerr != nil {
+				return notFoundOr(qerr, "instance")
 			}
-			if _, err := instanceAccess(ctx, q, i, sc.p); err != nil {
-				return err
+			loaded = i
+			return nil
+		})
+		if err != nil {
+			return nil, fmt.Errorf("effective lifecycle policy: %w", err)
+		}
+		inst = &loaded
+		ref = PolicyRef{ProjectID: loaded.ProjectID, InstanceID: loaded.ID, TargetID: loaded.TargetID.String}
+		stage2 := make([]func(q *sqlc.Queries) error, 0, 2)
+		stage2 = append(stage2, func(q *sqlc.Queries) error {
+			role, qerr := q.GetProjectMemberRole(ctx, sqlc.GetProjectMemberRoleParams{
+				TenantID: loaded.TenantID, ProjectID: loaded.ProjectID, UserID: p.UserID,
+			})
+			if qerr != nil && !errors.Is(qerr, pgx.ErrNoRows) {
+				return qerr
 			}
-			if ref, err = instancePolicyRef(ctx, q, i); err != nil {
-				return err
-			}
-			inst = &i
-		case projectID != "":
-			if err := projectVisible(ctx, q, sc.tenantID, projectID, sc.p); err != nil {
-				return err
-			}
-			if targetID != "" {
-				targets, err := q.ListVisibleTargets(ctx, sqlc.ListVisibleTargetsParams{
-					TenantID: sc.tenantID, ProjectIds: []string{projectID}, TargetID: text(targetID),
+			_, qerr = authz.CanInstance(p, role, loaded.OwnerID == p.UserID)
+			return qerr
+		})
+		if loaded.InstanceClass != "" {
+			stage2 = append(stage2, func(q *sqlc.Queries) error {
+				c, qerr := q.GetInstanceClassByKey(ctx, sqlc.GetInstanceClassByKeyParams{
+					TenantID: loaded.TenantID, Key: loaded.InstanceClass,
 				})
-				if err != nil {
-					return err
+				if qerr != nil {
+					if errors.Is(qerr, pgx.ErrNoRows) {
+						return nil
+					}
+					return qerr
+				}
+				ref.ClassID = c.ID
+				return nil
+			})
+		}
+		if err := withScopeReadBatch(ctx, s.store, readScope, stage2...); err != nil {
+			return nil, fmt.Errorf("effective lifecycle policy: %w", err)
+		}
+	case projectID != "":
+		ref = PolicyRef{ProjectID: projectID, TargetID: targetID}
+		stage1 := make([]func(q *sqlc.Queries) error, 0, 4)
+		stage1 = append(stage1,
+			func(q *sqlc.Queries) error {
+				if _, qerr := q.GetProject(ctx, sqlc.GetProjectParams{TenantID: sc.TenantID, ID: projectID}); qerr != nil {
+					return notFoundOr(qerr, "project")
+				}
+				return nil
+			},
+			func(q *sqlc.Queries) error {
+				role, qerr := q.GetProjectMemberRole(ctx, sqlc.GetProjectMemberRoleParams{
+					TenantID: sc.TenantID, ProjectID: projectID, UserID: p.UserID,
+				})
+				if qerr != nil && !errors.Is(qerr, pgx.ErrNoRows) {
+					return qerr
+				}
+				return authz.CanProject(p, role, authz.ProjectRead)
+			},
+		)
+		if targetID != "" {
+			stage1 = append(stage1, func(q *sqlc.Queries) error {
+				targets, qerr := q.ListVisibleTargets(ctx, sqlc.ListVisibleTargetsParams{
+					TenantID: sc.TenantID, ProjectIds: []string{projectID}, TargetID: text(targetID),
+				})
+				if qerr != nil {
+					return qerr
 				}
 				if len(targets) == 0 {
 					return errs.NotFound("target")
 				}
-			}
-			ref = PolicyRef{ProjectID: projectID, TargetID: targetID}
-			if classKey != "" {
-				c, err := q.GetInstanceClassByKey(ctx, sqlc.GetInstanceClassByKeyParams{TenantID: sc.tenantID, Key: classKey})
-				if err != nil {
-					return notFoundOr(err, "instance_class")
+				return nil
+			})
+		}
+		if classKey != "" {
+			stage1 = append(stage1, func(q *sqlc.Queries) error {
+				c, qerr := q.GetInstanceClassByKey(ctx, sqlc.GetInstanceClassByKeyParams{
+					TenantID: sc.TenantID, Key: classKey,
+				})
+				if qerr != nil {
+					return notFoundOr(qerr, "instance_class")
 				}
 				ref.ClassID = c.ID
-			}
-		default:
-			return invalidArgument("project_id", errors.New("instance_id or project_id is required"))
+				return nil
+			})
 		}
-		layers, err := lifecycleLayers(ctx, q, sc.tenantID, ref, "")
-		if err != nil {
-			return err
+		if err := withScopeReadBatch(ctx, s.store, readScope, stage1...); err != nil {
+			return nil, fmt.Errorf("effective lifecycle policy: %w", err)
 		}
-		upperLayers, err := lifecycleLayers(ctx, q, sc.tenantID, ref, domain.PolicyInstance)
-		if err != nil {
-			return err
+	default:
+		return nil, fmt.Errorf("effective lifecycle policy: %w", invalidArgument("project_id", errors.New("instance_id or project_id is required")))
+	}
+	var rows []sqlc.LifecyclePolicy
+	err = withScopeReadBatch(ctx, s.store, readScope, func(q *sqlc.Queries) error {
+		r, qerr := q.ListLifecyclePolicyLayers(ctx, sqlc.ListLifecyclePolicyLayersParams{
+			TenantID: sc.TenantID, ProjectID: ref.ProjectID, TargetID: ref.TargetID, ClassID: ref.ClassID, InstanceID: ref.InstanceID,
+		})
+		if qerr != nil {
+			return fmt.Errorf("load lifecycle policies: %w", qerr)
 		}
-		upper := domain.MergeLifecycle(upperLayers)
-		out = &EffectiveLifecycle{
-			Values: domain.MergeLifecycle(layers), MemberAdjustable: upper.MemberAdjustable, MemberMaxMinutes: upper.IdleTimeoutMinutes,
-		}
-		if inst != nil {
-			out.HibernateAt = HibernateAt(*inst, out.Values)
-		}
+		rows = r
 		return nil
 	})
 	if err != nil {
 		return nil, fmt.Errorf("effective lifecycle policy: %w", err)
+	}
+	layers, err := parseLifecycleLayers(rows, "")
+	if err != nil {
+		return nil, fmt.Errorf("effective lifecycle policy: %w", err)
+	}
+	upper := domain.MergeLifecycle(layersBeforeLevel(layers, domain.PolicyInstance))
+	out := &EffectiveLifecycle{
+		Values:           domain.MergeLifecycle(layers),
+		MemberAdjustable: upper.MemberAdjustable,
+		MemberMaxMinutes: upper.IdleTimeoutMinutes,
+	}
+	if inst != nil {
+		out.HibernateAt = HibernateAt(*inst, out.Values)
 	}
 	return out, nil
 }
@@ -635,13 +824,45 @@ func projectRole(ctx context.Context, q *sqlc.Queries, tenantID, projectID, user
 }
 
 func (s *LifecyclePolicyService) LifecyclePolicy(ctx context.Context, inst sqlc.AgentInstance) (domain.Lifecycle, error) {
-	var policy domain.Lifecycle
-	err := s.store.WithScope(ctx, store.Scope{TenantID: inst.TenantID}, func(q *sqlc.Queries) error {
-		var err error
-		policy, err = instanceLifecycle(ctx, q, inst)
-		return err
+	readScope := store.Scope{TenantID: inst.TenantID, ReadOnly: true}
+	ref := PolicyRef{ProjectID: inst.ProjectID, InstanceID: inst.ID, TargetID: inst.TargetID.String}
+	if inst.InstanceClass != "" {
+		err := withScopeReadBatch(ctx, s.store, readScope, func(q *sqlc.Queries) error {
+			c, qerr := q.GetInstanceClassByKey(ctx, sqlc.GetInstanceClassByKeyParams{
+				TenantID: inst.TenantID, Key: inst.InstanceClass,
+			})
+			if qerr != nil {
+				if errors.Is(qerr, pgx.ErrNoRows) {
+					return nil
+				}
+				return qerr
+			}
+			ref.ClassID = c.ID
+			return nil
+		})
+		if err != nil {
+			return domain.Lifecycle{}, err
+		}
+	}
+	var rows []sqlc.LifecyclePolicy
+	err := withScopeReadBatch(ctx, s.store, readScope, func(q *sqlc.Queries) error {
+		r, qerr := q.ListLifecyclePolicyLayers(ctx, sqlc.ListLifecyclePolicyLayersParams{
+			TenantID: inst.TenantID, ProjectID: ref.ProjectID, TargetID: ref.TargetID, ClassID: ref.ClassID, InstanceID: ref.InstanceID,
+		})
+		if qerr != nil {
+			return fmt.Errorf("load lifecycle policies: %w", qerr)
+		}
+		rows = r
+		return nil
 	})
-	return policy, err
+	if err != nil {
+		return domain.Lifecycle{}, err
+	}
+	layers, err := parseLifecycleLayers(rows, "")
+	if err != nil {
+		return domain.Lifecycle{}, err
+	}
+	return domain.MergeLifecycle(layers), nil
 }
 
 func (s *LifecyclePolicyService) HibernateGrace(ctx context.Context, inst sqlc.AgentInstance) (time.Duration, error) {
