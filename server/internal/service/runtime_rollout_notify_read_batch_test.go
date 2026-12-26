@@ -672,12 +672,17 @@ func assertPlatformReadBatchCalls(t *testing.T, base *rolloutNotifyBaseStore, mo
 	}
 }
 
-func TestSweepBlockedReadBatch(t *testing.T) {
+func TestSweepBlockedReadBatch_Pagination(t *testing.T) {
 	t.Parallel()
 
 	t.Run("EmptyResult", testSweepBlockedEmptyResult)
 	t.Run("SinglePage", testSweepBlockedSinglePage)
 	t.Run("MultiPageCursorPagination", testSweepBlockedMultiPageCursorPagination)
+}
+
+func TestSweepBlockedReadBatch_ErrorsAndSafety(t *testing.T) {
+	t.Parallel()
+
 	t.Run("DBErrors", testSweepBlockedDBErrors)
 	t.Run("ContextCancellation", testSweepBlockedContextCancellation)
 	t.Run("CaptureReplaySafety", testSweepBlockedCaptureReplaySafety)
@@ -1264,13 +1269,16 @@ func testSweepBlockedCaptureReplaySafety(t *testing.T) {
 	})
 }
 
-func TestNotifyFailedAutoBuildsReadBatch(t *testing.T) {
+func TestNotifyFailedAutoBuildsReadBatch_EmptyAndErrors(t *testing.T) {
 	t.Parallel()
 
 	t.Run("EmptyResult", testNotifyFailedAutoBuildsEmptyResult)
 	t.Run("DBErrors", testNotifyFailedAutoBuildsDBErrors)
 	t.Run("CaptureReplaySafety", testNotifyFailedAutoBuildsCaptureReplaySafety)
-	t.Run("NonEmptyPerTenantWriteTx", testNotifyFailedAutoBuildsNonEmptyPerTenantWriteTx)
+}
+
+func TestNotifyFailedAutoBuildsReadBatch_NonEmptyPerTenantWriteTx(t *testing.T) {
+	testNotifyFailedAutoBuildsNonEmptyPerTenantWriteTx(t)
 }
 
 func testNotifyFailedAutoBuildsEmptyResult(t *testing.T) {
