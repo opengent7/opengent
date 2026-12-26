@@ -796,7 +796,7 @@ type Querier interface {
 	ListCapabilityAssignmentsForProjects(ctx context.Context, arg ListCapabilityAssignmentsForProjectsParams) ([]CapabilityAssignment, error)
 	// scope: platform 周期对账在显式平台作用域扫描运行实例（租户变更调用时传入非空 tenant_id），覆盖节点型与无节点沙箱实例。
 	ListCapabilitySyncInstances(ctx context.Context, tenantID pgtype.Text) ([]ListCapabilitySyncInstancesRow, error)
-	ListCustomImageBuildsPage(ctx context.Context, arg ListCustomImageBuildsPageParams) ([]CustomImageBuild, error)
+	ListCustomImageBuildsPage(ctx context.Context, arg ListCustomImageBuildsPageParams) ([]ListCustomImageBuildsPageRow, error)
 	ListCustomImageRevisions(ctx context.Context, arg ListCustomImageRevisionsParams) ([]CustomImageRevision, error)
 	ListCustomImages(ctx context.Context, tenantID string) ([]CustomImage, error)
 	ListCustomImagesByIDs(ctx context.Context, arg ListCustomImagesByIDsParams) ([]CustomImage, error)
@@ -917,7 +917,7 @@ type Querier interface {
 	ListModelGatewayManagedRefs(ctx context.Context, arg ListModelGatewayManagedRefsParams) ([]ModelGatewayManagedRef, error)
 	ListModelGatewayPolicies(ctx context.Context, arg ListModelGatewayPoliciesParams) ([]ModelGatewayPolicy, error)
 	ListModelGatewayProviderOperations(ctx context.Context, arg ListModelGatewayProviderOperationsParams) ([]ModelGatewayOperation, error)
-	ListModelGatewayProviders(ctx context.Context, arg ListModelGatewayProvidersParams) ([]ModelGatewayProvider, error)
+	ListModelGatewayProviders(ctx context.Context, arg ListModelGatewayProvidersParams) ([]ListModelGatewayProvidersRow, error)
 	ListModelGatewayProvidersByIDs(ctx context.Context, arg ListModelGatewayProvidersByIDsParams) ([]ModelGatewayProvider, error)
 	ListModelGatewayProvidersForShareByIDs(ctx context.Context, arg ListModelGatewayProvidersForShareByIDsParams) ([]ModelGatewayProvider, error)
 	ListModelGatewaySecretLast4ByIDs(ctx context.Context, arg ListModelGatewaySecretLast4ByIDsParams) ([]ListModelGatewaySecretLast4ByIDsRow, error)

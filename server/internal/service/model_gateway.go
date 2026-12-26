@@ -230,7 +230,7 @@ func gatewayProviderView(ctx context.Context, q *sqlc.Queries, p sqlc.ModelGatew
 	return newGatewayProvider(p, inference, management), nil
 }
 
-func gatewayProviderViews(ctx context.Context, q *sqlc.Queries, tenantID string, rows []sqlc.ModelGatewayProvider) ([]*GatewayProvider, error) {
+func gatewayProviderViews(ctx context.Context, q *sqlc.Queries, tenantID string, rows []sqlc.ListModelGatewayProvidersRow) ([]*GatewayProvider, error) {
 	out := make([]*GatewayProvider, len(rows))
 	if len(rows) == 0 {
 		return out, nil
@@ -282,7 +282,7 @@ func gatewayProviderViews(ctx context.Context, q *sqlc.Queries, tenantID string,
 		if err != nil {
 			return nil, err
 		}
-		out[i] = newGatewayProvider(p, inference, management)
+		out[i] = newGatewayProvider(gatewayProviderFromListRow(p), inference, management)
 	}
 	return out, nil
 }
