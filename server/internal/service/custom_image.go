@@ -71,15 +71,20 @@ func (s *CustomImageService) withAccess(ctx context.Context, fn func(q *sqlc.Que
 }
 
 func newImageAccess(ctx context.Context, q *sqlc.Queries, tenantID string, p authz.Principal) (imageAccess, error) {
-	a := imageAccess{tenantID: tenantID, p: p, tenantAdmin: authz.CanTenant(p, authz.CustomImageManage) == nil, roles: map[string]string{}}
+	tenantAdmin := authz.CanTenant(p, authz.CustomImageManage) == nil
 	rows, err := q.ListProjectRolesOfUser(ctx, sqlc.ListProjectRolesOfUserParams{TenantID: tenantID, UserID: p.UserID})
 	if err != nil {
-		return a, err
+		return imageAccess{tenantID: tenantID, p: p, tenantAdmin: tenantAdmin, roles: map[string]string{}}, err
 	}
+	return imageAccessFromRoles(tenantID, p, tenantAdmin, rows), nil
+}
+
+func imageAccessFromRoles(tenantID string, p authz.Principal, tenantAdmin bool, rows []sqlc.ListProjectRolesOfUserRow) imageAccess {
+	a := imageAccess{tenantID: tenantID, p: p, tenantAdmin: tenantAdmin, roles: make(map[string]string, len(rows))}
 	for _, r := range rows {
 		a.roles[r.ProjectID] = r.Role
 	}
-	return a, nil
+	return a
 }
 
 func availableTo(img sqlc.CustomImage, projectID string) bool {
