@@ -148,6 +148,7 @@ type scheduleFakeDB struct {
 	lockInstErr        error
 	lockOpErr          error
 	lockPoolTargetsErr error
+	onLockPoolTargets  func()
 
 	dbRTT        time.Duration
 	skipTracking bool
@@ -217,6 +218,9 @@ func (d *scheduleFakeDB) Exec(_ context.Context, sql string, args ...any) (pgcon
 
 	case strings.Contains(sql, "name: LockPoolTargets :exec"):
 		d.record("LockPoolTargets")
+		if d.onLockPoolTargets != nil {
+			d.onLockPoolTargets()
+		}
 		if len(args) > 0 {
 			if targetIDs, ok := args[0].([]string); ok {
 				d.totalPoolTargetsLocked.Add(int64(len(targetIDs)))
@@ -871,6 +875,51 @@ func TestScheduleFastPath_PlacedNodeFailureAndEdgeCases(t *testing.T) {
 		}
 		if db.finishedCode != ReasonCancelled || db.finishedStatus != OpStatusFailed {
 			t.Fatalf("finished = (%q, %q), want (%q, %q)", db.finishedStatus, db.finishedCode, OpStatusFailed, ReasonCancelled)
+		}
+	})
+
+	t.Run("clock_advances_past_offline_grace_while_waiting_on_lock_pool_targets", func(t *testing.T) {
+		origTimeNow := timeNow
+		t.Cleanup(func() { timeNow = origTimeNow })
+
+		baseTime := now
+		currentNow := baseTime
+		inst := baseInst()
+		op := baseOp(OpWake)
+		db := newScheduleFakeDB(inst, op)
+		populateFleetFixtures(db, baseTime)
+		db.placedNode = readyPlacedNodeRow("node_pool_00", "tgt_pool_0", "amd64", 0, 0, 0, 0, 0, 0, baseTime.Add(-domain.NodeOfflineGrace+time.Second))
+
+		var sampledAfterCapacity bool
+		firstSample := true
+		timeNow = func() time.Time {
+			if firstSample {
+				firstSample = false
+				sampledAfterCapacity = db.countOf("LockPoolTargets") == 1 && db.countOf("GetPlacedNodeCapacity") == 1
+			}
+			return currentNow
+		}
+		db.onLockPoolTargets = func() {
+			currentNow = baseTime.Add(5 * time.Second)
+		}
+
+		ctrl := newTestScheduleController(t, db, nil)
+		res, err := ctrl.schedule(context.Background(), op, inst)
+		if err != nil {
+			t.Fatalf("unexpected error: %v", err)
+		}
+		if res != proceed {
+			t.Fatalf("next = %+v, want proceed (node became offline while waiting on LockPoolTargets)", res)
+		}
+		if !sampledAfterCapacity {
+			t.Fatalf("first timeNow() sample did not occur after LockPoolTargets and GetPlacedNodeCapacity (calls=%v)", db.calls)
+		}
+		assertZeroFullScanCalls(t, db)
+		if len(db.waitingReasons) != 0 {
+			t.Fatalf("waitingReasons = %v, want empty", db.waitingReasons)
+		}
+		if !slices.Equal(db.setPhases, []string{phaseEnsure}) {
+			t.Fatalf("setPhases = %v, want [%s]", db.setPhases, phaseEnsure)
 		}
 	})
 

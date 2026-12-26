@@ -138,7 +138,7 @@ func (c *Controller) schedule(ctx context.Context, op sqlc.Operation, inst sqlc.
 			return err
 		}
 		if (op.Type == OpStart || op.Type == OpWake) && (inst.NodeID.Valid || inst.TargetID.Valid) {
-			if err := c.checkPlacedStartWakeCapacity(ctx, q, inst, imageArch, timeNow()); err != nil {
+			if err := c.checkPlacedStartWakeCapacity(ctx, q, inst, imageArch); err != nil {
 				return err
 			}
 			return finishStartWake()
@@ -388,7 +388,7 @@ func (c *Controller) schedule(ctx context.Context, op sqlc.Operation, inst sqlc.
 	return proceed, nil
 }
 
-func (c *Controller) checkPlacedStartWakeCapacity(ctx context.Context, q *sqlc.Queries, inst sqlc.AgentInstance, imageArch string, now time.Time) error {
+func (c *Controller) checkPlacedStartWakeCapacity(ctx context.Context, q *sqlc.Queries, inst sqlc.AgentInstance, imageArch string) error {
 	if inst.NodeID.Valid {
 		if inst.TargetID.Valid {
 			if err := q.LockPoolTargets(ctx, []string{inst.TargetID.String}); err != nil {
@@ -401,7 +401,7 @@ func (c *Controller) checkPlacedStartWakeCapacity(ctx context.Context, q *sqlc.Q
 		if err != nil && !errors.Is(err, pgx.ErrNoRows) {
 			return err
 		}
-		if err == nil && domain.NodeStatus(timePtr(placed.LastHeartbeatAt), now) == domain.NodeReady {
+		if err == nil && domain.NodeStatus(timePtr(placed.LastHeartbeatAt), timeNow()) == domain.NodeReady {
 			var capacity, external nodeResources
 			_ = json.Unmarshal(placed.Capacity, &capacity)
 			_ = json.Unmarshal(placed.External, &external)
