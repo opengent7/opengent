@@ -8,6 +8,17 @@ ORDER BY created_at, id LIMIT sqlc.arg('page_limit');
 -- name: GetModelRouteGroup :one
 SELECT * FROM model_route_groups WHERE tenant_id = $1 AND id = $2;
 
+-- name: GetModelRouteGroupWithPublishedRevision :one
+SELECT sqlc.embed(g),
+       r.id AS revision_id,
+       r.revision_no AS revision_no,
+       r.strategy_snapshot AS revision_strategy_snapshot,
+       r.members_snapshot AS revision_members_snapshot
+FROM model_route_groups g
+LEFT JOIN model_route_revisions r
+  ON r.tenant_id = g.tenant_id AND r.route_group_id = g.id AND r.id = g.published_revision_id
+WHERE g.tenant_id = $1 AND g.id = $2;
+
 -- name: GetLocalLockTimeout :one
 -- 读取当前会话/事务生效的 PostgreSQL lock_timeout 原始配置值（如 '0'、'80ms'、'5s'），供加锁前取较小值并在加锁后精确恢复（D-125a）。
 SELECT current_setting('lock_timeout')::text AS raw_setting;
