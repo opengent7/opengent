@@ -3923,3 +3923,111 @@ exit 0
     rmSync(work, { recursive: true, force: true });
   }
 });
+
+test("runPreflightAsync parallelizes intra-check subcommands within concurrency cap while serializing golangci-lint and preserving first-failure order", async () => {
+  const work = mkdtempSync(join(tmpdir(), "og-preflight-intracheck-"));
+  const repo = join(work, "repo");
+  const fakeBin = join(work, "bin");
+  mkdirSync(join(repo, "server/internal/pkg"), { recursive: true });
+  mkdirSync(join(repo, "server/test"), { recursive: true });
+  mkdirSync(join(repo, "admin-web/scripts"), { recursive: true });
+  mkdirSync(join(repo, "admin-web/src/lib"), { recursive: true });
+  mkdirSync(join(repo, "scripts"), { recursive: true });
+  mkdirSync(fakeBin, { recursive: true });
+
+  const gitEnv = {
+    ...cleanBaseEnv,
+    GIT_AUTHOR_NAME: "test",
+    GIT_AUTHOR_EMAIL: "test@example.com",
+    GIT_COMMITTER_NAME: "test",
+    GIT_COMMITTER_EMAIL: "test@example.com",
+  };
+  const runGit = (args) => {
+    const res = spawnSync("git", args, { cwd: repo, env: gitEnv, encoding: "utf8" });
+    assert.equal(res.status, 0, `git ${args.join(" ")} failed: ${res.stderr}`);
+  };
+
+  try {
+    runGit(["init", "-q"]);
+    writeFileSync(join(repo, "server/go.mod"), "module example.com/test\n\ngo 1.26\n");
+    writeFileSync(join(repo, "server/internal/pkg/pkg.go"), "package pkg\nfunc Ping() {}\n");
+    writeFileSync(join(repo, "server/test/int_test.go"), "//go:build integration\npackage test\n");
+    writeFileSync(join(repo, "admin-web/scripts/check-i18n.mjs"), "process.exit(0);\n");
+    writeFileSync(join(repo, "admin-web/src/lib/util.ts"), "export const a = 1;\n");
+    runGit(["add", "."]);
+    runGit(["commit", "-q", "-m", "init"]);
+
+    // Modify server unit + server/test so go-changed-packages plans 4 subcommands:
+    // unit golangci-lint, unit go test -short, integration golangci-lint, integration go test -c.
+    writeFileSync(join(repo, "server/internal/pkg/pkg.go"), "package pkg\nfunc Ping() { _ = 1 }\n");
+    writeFileSync(join(repo, "server/test/int_test.go"), "//go:build integration\npackage test\nvar _ = 1\n");
+
+    const lintOverlapFile = join(work, "lint-overlap.txt");
+    const peakFile = join(work, "peak.txt");
+    const activeLockDir = join(work, "active");
+    const lintLockDir = join(work, "lint-active");
+    mkdirSync(activeLockDir, { recursive: true });
+    mkdirSync(lintLockDir, { recursive: true });
+
+    writeFileSync(
+      join(fakeBin, "go"),
+      `#!/usr/bin/env bash
+set -euo pipefail
+"${process.execPath}" --input-type=module -e '
+import { appendFileSync, mkdirSync, readdirSync, rmSync, writeFileSync } from "node:fs";
+import { join } from "node:path";
+const args = process.argv.slice(1);
+const isLint = args[0] === "tool" && args[1] === "golangci-lint";
+const isUnitLint = isLint && !args.includes("--build-tags=integration");
+const isUnitTest = args[0] === "test" && args[1] === "-short";
+const id = process.pid + "-" + Math.random().toString(36).slice(2);
+const activeDir = ${JSON.stringify(activeLockDir)};
+const lintDir = ${JSON.stringify(lintLockDir)};
+writeFileSync(join(activeDir, id), "1");
+if (isLint) writeFileSync(join(lintDir, id), "1");
+try {
+  const activeCount = readdirSync(activeDir).length;
+  appendFileSync(${JSON.stringify(peakFile)}, String(activeCount) + "\\n");
+  if (isLint) {
+    const lintCount = readdirSync(lintDir).length;
+    if (lintCount > 1) appendFileSync(${JSON.stringify(lintOverlapFile)}, "OVERLAP:" + lintCount + "\\n");
+  }
+  const failMode = process.env.OG_FAIL_ORDER_TEST === "1";
+  const delayMs = failMode ? (isUnitLint ? 180 : 20) : 120;
+  await new Promise((r) => setTimeout(r, delayMs));
+  if (failMode && isUnitLint) { console.error("first-command-lint-error"); process.exit(1); }
+  if (failMode && isUnitTest) { console.error("second-command-fast-test-error"); process.exit(1); }
+} finally {
+  rmSync(join(activeDir, id), { force: true });
+  if (isLint) rmSync(join(lintDir, id), { force: true });
+}
+' "$@"
+`,
+      { mode: 0o755 },
+    );
+
+    const baseEnv = { ...cleanBaseEnv, PATH: `${fakeBin}:${cleanBaseEnv.PATH || ""}` };
+    const plan = buildPreflightPlan(repo, ["server/internal/pkg/pkg.go", "server/test/int_test.go"], { env: baseEnv });
+    const goCheck = plan.find((c) => c.id === "go-changed-packages");
+    assert.ok(goCheck);
+
+    // Run only go-changed-packages via runPreflightAsync (concurrency=3):
+    // golangci-lint runs serialized with itself (overlap=0), while overlapping with go test -short & integration compile (peak >= 2, <= 3).
+    const res = await runPreflightAsync(repo, { env: baseEnv, concurrency: 3 });
+    assert.equal(res.status, "PASS", `expected PASS, got ${JSON.stringify(res.checks)}`);
+    assert.equal(existsSync(lintOverlapFile), false, "unit and integration golangci-lint must not overlap");
+    const samples = readFileSyncSafe(peakFile).trim().split("\n").filter(Boolean).map(Number);
+    const peak = Math.max(...samples);
+    assert.ok(peak >= 2 && peak <= 3, `expected intra-check peak in [2,3], got ${peak} (samples=${samples.join(",")})`);
+
+    // Deterministic first-failure ordering: even though unit test fails in 20ms and unit lint fails in 180ms,
+    // reason must report the earlier command (golangci-lint) deterministically.
+    const failRes = await runPreflightAsync(repo, { env: { ...baseEnv, OG_FAIL_ORDER_TEST: "1" }, concurrency: 3 });
+    assert.equal(failRes.status, "FAIL");
+    const failedGo = failRes.checks.find((c) => c.id === "go-changed-packages");
+    assert.equal(failedGo.status, "FAIL");
+    assert.match(failedGo.reason, /first-command-lint-error/);
+  } finally {
+    rmSync(work, { recursive: true, force: true });
+  }
+});

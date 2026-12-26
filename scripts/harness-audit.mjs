@@ -445,6 +445,25 @@ export function runCmdAsync(
   });
 }
 
+function createConcurrencyLimiter(limit) {
+  validateConcurrency(limit);
+  let active = 0;
+  const queue = [];
+  return async function runLimited(fn) {
+    if (active >= limit) {
+      await new Promise((resolve) => queue.push(resolve));
+    }
+    active += 1;
+    try {
+      return await fn();
+    } finally {
+      active -= 1;
+      const next = queue.shift();
+      if (next) next();
+    }
+  };
+}
+
 export async function runWithConcurrency(items, concurrency, worker) {
   validateConcurrency(concurrency);
   if (items.length === 0) return [];
@@ -1762,9 +1781,9 @@ function plannedSingleCmdCheck(fields, { cmd, args, cwd, requireGo = false, tran
       if (requireGo && !commandExists("go", env)) return goBlockedResult();
       return format(runCmd(cmd, args, resolveOpts(root, env)));
     },
-    async (root, { env = process.env } = {}) => {
+    async (root, { env = process.env, runLimited = (fn) => fn() } = {}) => {
       if (requireGo && !commandExists("go", env)) return goBlockedResult();
-      return format(await runCmdAsync(cmd, args, resolveOpts(root, env)));
+      return format(await runLimited(() => runCmdAsync(cmd, args, resolveOpts(root, env))));
     },
   );
 }
@@ -1788,11 +1807,66 @@ function runCommandSequence(repoRoot, commands, { env = process.env } = {}) {
   };
 }
 
-async function runCommandSequenceAsync(repoRoot, commands, { env = process.env } = {}) {
+async function runCommandSequenceAsync(repoRoot, commands, { env = process.env, runLimited = (fn) => fn() } = {}) {
   const started = Date.now();
   let firstFailure = null;
   for (const command of commands) {
-    const result = await runCmdAsync(command.command, command.args, { cwd: command.cwd || repoRoot, env });
+    const result = await runLimited(() => runCmdAsync(command.command, command.args, { cwd: command.cwd || repoRoot, env }));
+    if (!result.ok && !firstFailure) {
+      firstFailure = {
+        status: result.notFound ? "BLOCKED" : "FAIL",
+        reason: `${commandText(command.displayCommand || command.command, command.displayArgs || command.args)} failed: ${summarizeStderr(result)}`,
+      };
+    }
+  }
+  return {
+    status: firstFailure?.status || "PASS",
+    durationMs: Date.now() - started,
+    reason: firstFailure?.reason || "all planned commands passed",
+  };
+}
+
+async function runCommandsParallelAsync(repoRoot, commands, { env = process.env, runLimited = (fn) => fn() } = {}) {
+  const started = Date.now();
+  if (commands.length <= 1) {
+    return runCommandSequenceAsync(repoRoot, commands, { env, runLimited });
+  }
+  const results = new Array(commands.length);
+  const grouped = new Map();
+  const tasks = [];
+  for (let i = 0; i < commands.length; i++) {
+    const command = commands[i];
+    if (command.serialGroup) {
+      if (!grouped.has(command.serialGroup)) {
+        grouped.set(command.serialGroup, []);
+      }
+      grouped.get(command.serialGroup).push({ index: i, command });
+    } else {
+      tasks.push(
+        (async () => {
+          results[i] = await runLimited(() =>
+            runCmdAsync(command.command, command.args, { cwd: command.cwd || repoRoot, env }),
+          );
+        })(),
+      );
+    }
+  }
+  for (const chain of grouped.values()) {
+    tasks.push(
+      (async () => {
+        for (const { index, command } of chain) {
+          results[index] = await runLimited(() =>
+            runCmdAsync(command.command, command.args, { cwd: command.cwd || repoRoot, env }),
+          );
+        }
+      })(),
+    );
+  }
+  await Promise.all(tasks);
+  let firstFailure = null;
+  for (let i = 0; i < commands.length; i++) {
+    const result = results[i];
+    const command = commands[i];
     if (!result.ok && !firstFailure) {
       firstFailure = {
         status: result.notFound ? "BLOCKED" : "FAIL",
@@ -1827,6 +1901,7 @@ function buildGoChangedPackagesCheck(repoRoot, changedFiles) {
       cwd: join(repoRoot, "server"),
       displayCommand: `cd server && go tool golangci-lint run ${lintConcurrencyFlag}`,
       displayArgs: unitPackages,
+      serialGroup: "golangci-lint",
     });
     subcommandsDisplay.push(commandText(`go tool golangci-lint run ${lintConcurrencyFlag}`, unitPackages));
     commands.push({
@@ -1855,6 +1930,7 @@ function buildGoChangedPackagesCheck(repoRoot, changedFiles) {
       cwd: join(repoRoot, "server"),
       displayCommand: `cd server && go tool golangci-lint run ${lintConcurrencyFlag} --build-tags=integration ./test`,
       displayArgs: [],
+      serialGroup: "golangci-lint",
     });
     subcommandsDisplay.push(`go tool golangci-lint run ${lintConcurrencyFlag} --build-tags=integration ./test`);
     commands.push({
@@ -1884,10 +1960,10 @@ function buildGoChangedPackagesCheck(repoRoot, changedFiles) {
       if (!commandExists("go", env)) return goBlockedResult();
       return runCommandSequence(root, commands, { env });
     },
-    async (root, { env = process.env } = {}) => {
+    async (root, { env = process.env, runLimited } = {}) => {
       if (!commands.length) return { status: "NOT RUN", durationMs: 0, reason: "no existing changed Go package directories to test" };
       if (!commandExists("go", env)) return goBlockedResult();
-      return runCommandSequenceAsync(root, commands, { env });
+      return runCommandsParallelAsync(root, commands, { env, runLimited });
     },
   );
 }
@@ -1947,9 +2023,9 @@ function buildAdminWebPreflightCheck(repoRoot, changedFiles) {
       if (!commandExists("pnpm", env)) return { status: "BLOCKED", durationMs: 0, reason: "pnpm toolchain not found in PATH" };
       return runCommandSequence(root, commands, { env });
     },
-    async (root, { env = process.env } = {}) => {
+    async (root, { env = process.env, runLimited } = {}) => {
       if (!commandExists("pnpm", env)) return { status: "BLOCKED", durationMs: 0, reason: "pnpm toolchain not found in PATH" };
-      return runCommandSequenceAsync(root, commands, { env });
+      return runCommandsParallelAsync(root, commands, { env, runLimited });
     },
   );
 }
@@ -1987,7 +2063,7 @@ function buildAdminWebAuditParityCheck() {
       if (!commandExists("pnpm", env)) return { status: "BLOCKED", durationMs: 0, reason: "pnpm toolchain not found in PATH" };
       return runCommandSequence(root, commands, { env });
     },
-    async (root, { env = process.env } = {}) => {
+    async (root, { env = process.env, runLimited } = {}) => {
       if (!existsSync(join(root, "admin-web/node_modules"))) {
         return {
           status: "NOT RUN",
@@ -1996,7 +2072,7 @@ function buildAdminWebAuditParityCheck() {
         };
       }
       if (!commandExists("pnpm", env)) return { status: "BLOCKED", durationMs: 0, reason: "pnpm toolchain not found in PATH" };
-      return runCommandSequenceAsync(root, commands, { env });
+      return runCommandsParallelAsync(root, commands, { env, runLimited });
     },
   );
 }
@@ -2144,10 +2220,13 @@ function buildCommentHygieneCheck(repoRoot, mainChangedFiles) {
       const seqRes = prep.commands.length > 0 ? runCommandSequence(root, prep.commands, { env }) : { status: "PASS", durationMs: 0, reason: "" };
       return finalizeCommentResult(seqRes, prep.hasTsCompiler);
     },
-    async (root, { env = process.env } = {}) => {
+    async (root, { env = process.env, runLimited } = {}) => {
       const prep = prepareCommentCommands(root, env);
       if (prep.early) return prep.early;
-      const seqRes = prep.commands.length > 0 ? await runCommandSequenceAsync(root, prep.commands, { env }) : { status: "PASS", durationMs: 0, reason: "" };
+      const seqRes =
+        prep.commands.length > 0
+          ? await runCommandsParallelAsync(root, prep.commands, { env, runLimited })
+          : { status: "PASS", durationMs: 0, reason: "" };
       return finalizeCommentResult(seqRes, prep.hasTsCompiler);
     },
   );
@@ -2357,10 +2436,12 @@ function buildT3codePreflightCheck(repoRoot, changedFiles, { baseRef = null, env
       if (prep.early) return prep.early;
       return formatT3Result(runCmd("bash", ["scripts/t3code-fast-check.sh", ...prep.runtimeArgs], { cwd: root, env }));
     },
-    async (root, { env = process.env } = {}) => {
+    async (root, { env = process.env, runLimited = (fn) => fn() } = {}) => {
       const prep = prepareT3Run(root, env);
       if (prep.early) return prep.early;
-      return formatT3Result(await runCmdAsync("bash", ["scripts/t3code-fast-check.sh", ...prep.runtimeArgs], { cwd: root, env }));
+      return formatT3Result(
+        await runLimited(() => runCmdAsync("bash", ["scripts/t3code-fast-check.sh", ...prep.runtimeArgs], { cwd: root, env })),
+      );
     },
   );
 }
@@ -3189,7 +3270,7 @@ export function buildPreflightPlan(repoRoot, changedFiles, { baseRef = null, env
           ];
           return runCommandSequence(root, commands, { env });
         },
-        async (root, { env = process.env } = {}) => {
+        async (root, { env = process.env, runLimited } = {}) => {
           if (!commandExists("go", env)) return goBlockedResult();
           if (!latestTag) return { status: "BLOCKED", durationMs: 0, reason: "no v* release tag found in local git refs" };
           const commands = [
@@ -3207,7 +3288,7 @@ export function buildPreflightPlan(repoRoot, changedFiles, { baseRef = null, env
               displayArgs: [],
             },
           ];
-          return runCommandSequenceAsync(root, commands, { env });
+          return runCommandsParallelAsync(root, commands, { env, runLimited });
         },
       ),
     );
@@ -3366,17 +3447,19 @@ export async function runPreflightAsync(
   repoRoot,
   { baseRef = null, dryRun = false, env = process.env, concurrency = DEFAULT_PREFLIGHT_CONCURRENCY } = {},
 ) {
-  validateConcurrency(concurrency);
+  const runLimited = createConcurrencyLimiter(concurrency);
   const prep = preparePreflightRun(repoRoot, { baseRef, dryRun, env });
   if (prep.earlyReport) return prep.earlyReport;
   const checks = dryRun
     ? dryRunPreflightChecks(prep.plan)
-    : await runWithConcurrency(prep.plan, concurrency, async (check) => {
-        const result = check.asyncRunner
-          ? await check.asyncRunner(repoRoot, { env })
-          : check.runner(repoRoot, { env });
-        return { ...check, ...result };
-      });
+    : await Promise.all(
+        prep.plan.map(async (check) => {
+          const result = check.asyncRunner
+            ? await check.asyncRunner(repoRoot, { env, runLimited })
+            : await runLimited(() => Promise.resolve(check.runner(repoRoot, { env })));
+          return { ...check, ...result };
+        }),
+      );
   return finalizePreflightReport(repoRoot, prep.changedFiles, checks, { baseRef, dryRun, env });
 }
 
