@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # CI Go 竞态检测单元测试分片：scripts/ci/go-race-shard.sh <分片数> <序号>
-# 使用 go list -race ./... 精确枚举竞态构建标签下的全部包，并将重型包 server/internal/tools/factoryctl
-# 拆至测试/模糊/示例函数按实测耗时做确定性 LPT 分配；分片 0 附带 sdk/go。
+# 使用单次 go list -race + scripts/ci/list-go-tests.mjs 零编译枚举竞态构建标签下的全部包与重型包
+# server/internal/tools/factoryctl 的测试/模糊/示例函数，按实测耗时做确定性 LPT 分配；分片 0 附带 sdk/go。
 # 兼容 macOS Bash 3.2 与 Linux Bash 5+，所有枚举与排序步骤显式检查退出码。
 set -euo pipefail
 
@@ -19,6 +19,8 @@ fi
 SCRIPT_DIR="$(cd "$(dirname "$0")" && pwd)"
 REPO_ROOT="$(cd "$SCRIPT_DIR/../.." && pwd)"
 GO_BIN="${GO_BIN:-go}"
+NODE_BIN="${NODE_BIN:-node}"
+LIST_GO_TESTS="$SCRIPT_DIR/list-go-tests.mjs"
 
 cd "$REPO_ROOT/server"
 
@@ -27,16 +29,19 @@ fc_pkg="github.com/opengent7/opengent/server/internal/tools/factoryctl"
 tmpdir="$(mktemp -d)"
 trap 'rm -rf "$tmpdir"' EXIT
 
-"$GO_BIN" list -race ./... >"$tmpdir/pkg_list.raw"
-if [ ! -s "$tmpdir/pkg_list.raw" ]; then
+go_list_fmt='{{.ImportPath}}{{"\t"}}{{.Dir}}{{"\t"}}{{range $i, $f := .TestGoFiles}}{{if $i}},{{end}}{{$f}}{{end}}{{"\t"}}{{range $i, $f := .XTestGoFiles}}{{if $i}},{{end}}{{$f}}{{end}}'
+"$GO_BIN" list -race -f "$go_list_fmt" ./... >"$tmpdir/pkg_meta.tsv"
+if [ ! -s "$tmpdir/pkg_meta.tsv" ]; then
   echo "go list -race ./... returned empty package list" >&2
   exit 1
 fi
 
+cut -f1 "$tmpdir/pkg_meta.tsv" >"$tmpdir/pkg_list.raw"
+
 has_fc=0
 if grep -qxF "$fc_pkg" "$tmpdir/pkg_list.raw"; then
   has_fc=1
-  "$GO_BIN" test -race -list '.*' ./internal/tools/factoryctl >"$tmpdir/fc_list.raw"
+  "$NODE_BIN" "$LIST_GO_TESTS" --pkg "$fc_pkg" "$tmpdir/pkg_meta.tsv" >"$tmpdir/fc_list.raw"
 else
   : >"$tmpdir/fc_list.raw"
 fi

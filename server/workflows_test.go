@@ -63,6 +63,108 @@ func TestGitHubWorkflowsStaticValidity(t *testing.T) {
 	}
 }
 
+func TestCIWorkflowComputeAndRoutingInvariants(t *testing.T) {
+	path := filepath.Join("..", ".github", "workflows", "ci.yml")
+	raw, err := os.ReadFile(path)
+	if err != nil {
+		t.Fatalf("read %s: %v", path, err)
+	}
+	var doc workflowDoc
+	if err := yaml.Unmarshal(raw, &doc); err != nil {
+		t.Fatalf("unmarshal ci.yml: %v", err)
+	}
+
+	changesJob, ok := doc.Jobs["changes"]
+	if !ok {
+		t.Fatal("ci.yml missing changes job")
+	}
+	if _, ok := changesJob.Outputs["go-contracts"]; !ok {
+		t.Error("changes job must expose go-contracts output")
+	}
+
+	var filtersRaw string
+	for _, step := range changesJob.Steps {
+		if strings.HasPrefix(step.Uses, "dorny/paths-filter@") {
+			if s, ok := step.With["filters"].(string); ok {
+				filtersRaw = s
+			}
+		}
+	}
+	if filtersRaw == "" {
+		t.Fatal("changes job missing dorny/paths-filter filters")
+	}
+	var filters map[string]any
+	if err := yaml.Unmarshal([]byte(filtersRaw), &filters); err != nil {
+		t.Fatalf("unmarshal paths-filter filters: %v", err)
+	}
+	goFilterText := fmt.Sprintf("%v", filters["go"])
+	for _, nonGoPath := range []string{"docs/runtime/**", "docs/design/**", "admin-web/src/i18n/locales/**", ".github/workflows/images.yml"} {
+		if strings.Contains(goFilterText, nonGoPath) {
+			t.Errorf("go filter must not trigger full Go suite on %q (belongs in go-contracts)", nonGoPath)
+		}
+	}
+	contractsFilterText := fmt.Sprintf("%v", filters["go-contracts"])
+	for _, contractPath := range []string{".github/workflows/images.yml", "docs/runtime/**", "docs/design/**", "admin-web/src/i18n/locales/**", "runtime/bin/**", "runtime/Dockerfile", "runtime/scripts/**", "scripts/**"} {
+		if !strings.Contains(contractsFilterText, contractPath) {
+			t.Errorf("go-contracts filter missing %q", contractPath)
+		}
+	}
+
+	contractsJob, ok := doc.Jobs["go-contracts"]
+	if !ok {
+		t.Fatal("ci.yml missing go-contracts job")
+	}
+	if !strings.Contains(contractsJob.If, "needs.changes.outputs.go != 'true'") || !strings.Contains(contractsJob.If, "needs.changes.outputs.go-contracts == 'true'") {
+		t.Errorf("go-contracts.if must gate on go != true && go-contracts == true, got %q", contractsJob.If)
+	}
+
+	ciOKNeeds, err := parseJobNeeds(doc.Jobs["ci-ok"].Needs)
+	if err != nil {
+		t.Fatalf("parse ci-ok.needs: %v", err)
+	}
+	if !slices.Contains(ciOKNeeds, "go-contracts") {
+		t.Error("ci-ok.needs must include go-contracts")
+	}
+
+	goTestJob := doc.Jobs["go-test"]
+	if strategy, ok := goTestJob.Strategy.(map[string]any); ok {
+		if matrix, ok := strategy["matrix"].(map[string]any); ok {
+			if shards, ok := matrix["shard"].([]any); !ok || len(shards) != 8 {
+				t.Errorf("go-test matrix.shard must have 8 shards, got %v", matrix["shard"])
+			}
+		}
+	}
+	goTestStepsText := fmt.Sprintf("%v", goTestJob.Steps)
+	if !strings.Contains(goTestStepsText, "scripts/ci/go-test-shard.sh 8") {
+		t.Error("go-test must invoke scripts/ci/go-test-shard.sh 8")
+	}
+	if !strings.Contains(goTestStepsText, "go-build-int-") {
+		t.Error("go-test must use go-build-int- rolling cache prefix")
+	}
+	if !strings.Contains(goTestStepsText, "github.event_name == 'push' && matrix.shard == 0") {
+		t.Error("go-test rolling cache save must be scoped to push shard 0")
+	}
+	goRaceStepsText := fmt.Sprintf("%v", doc.Jobs["go-race"].Steps)
+	if !strings.Contains(goRaceStepsText, "go-build-race-") {
+		t.Error("go-race must use go-build-race- rolling cache prefix")
+	}
+	if !strings.Contains(goRaceStepsText, "github.event_name == 'push' && matrix.shard == 0") {
+		t.Error("go-race rolling cache save must be scoped to push shard 0")
+	}
+	goLintStepsText := fmt.Sprintf("%v", doc.Jobs["go-lint"].Steps)
+	if !strings.Contains(goLintStepsText, "go-build-lint-") {
+		t.Error("go-lint must use go-build-lint- rolling cache prefix")
+	}
+	if !strings.Contains(goLintStepsText, "github.event_name == 'push'") {
+		t.Error("go-lint rolling cache save must be scoped to push")
+	}
+
+	e2eStepsText := fmt.Sprintf("%v", doc.Jobs["e2e-m1b"].Steps)
+	if !strings.Contains(e2eStepsText, `IMAGE_TARGETS="server gateway node egress"`) {
+		t.Error(`e2e-m1b must scope make image-binaries to IMAGE_TARGETS="server gateway node egress"`)
+	}
+}
+
 func TestWorkflowValidatorCatchesInvalidContextsAndRefs(t *testing.T) {
 	cases := []struct {
 		name    string

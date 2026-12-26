@@ -25,6 +25,7 @@ jobs:
       pull-requests: read
     outputs:
       go: ${{ (github.event_name != 'pull_request' && github.event_name != 'push') || steps.filter.outputs.go == 'true' }}
+      go-contracts: ${{ (github.event_name != 'pull_request' && github.event_name != 'push') || steps.filter.outputs.go-contracts == 'true' }}
       web: ${{ (github.event_name != 'pull_request' && github.event_name != 'push') || steps.filter.outputs.web == 'true' }}
       sdk-ts: ${{ (github.event_name != 'pull_request' && github.event_name != 'push') || steps.filter.outputs.sdk-ts == 'true' }}
       sdk-py: ${{ (github.event_name != 'pull_request' && github.event_name != 'push') || steps.filter.outputs.sdk-py == 'true' }}
@@ -45,7 +46,8 @@ jobs:
           filters: |
             ci: &ci [".github/workflows/ci.yml", "scripts/ci/**", "Makefile"]
             js: &js ["package.json", "pnpm-lock.yaml", "pnpm-workspace.yaml", "patches/**"]
-            go: [*ci, ".github/workflows/images.yml", "server/**", "sdk/go/**", "docs/runtime/**", "docs/design/**", "admin-web/src/i18n/locales/**", "runtime/bin/**", "runtime/Dockerfile", "runtime/scripts/**", "scripts/**"]
+            go: [*ci, "server/**", "sdk/go/**", "deploy/helm/opengent/files/required-migration-version"]
+            go-contracts: [".github/workflows/images.yml", "docs/runtime/**", "docs/design/**", "admin-web/src/i18n/locales/**", "runtime/bin/**", "runtime/Dockerfile", "runtime/scripts/**", "scripts/**"]
             web: [*ci, *js, "admin-web/**", "sdk/typescript/**"]
             sdk-ts: [*ci, *js, "sdk/typescript/**", "server/api/openapi.yaml"]
             sdk-py: [*ci, "sdk/python/**", "server/api/openapi.yaml"]
@@ -149,6 +151,21 @@ jobs:
           git fetch --no-tags --depth=1 origin '+refs/tags/v*:refs/tags/v*'
           make api-compat
 
+  # 仅改文档、i18n、镜像工作流、Runtime 脚本或普通 scripts 时，跳过全量 Go 矩阵（含 Docker 集成测试与竞态检测），
+  # 仅运行无 Docker 依赖的跨仓库契约单测，避免纯前端/文档 PR 消耗完整 Go 算力。
+  go-contracts:
+    needs: changes
+    if: needs.changes.outputs.go != 'true' && needs.changes.outputs.go-contracts == 'true'
+    runs-on: ${{ vars.CI_RUNNER_LINUX || 'ubuntu-latest' }}
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-go@v7
+        with:
+          go-version-file: server/go.mod
+          cache-dependency-path: server/go.sum
+      - name: cross-repo Go contract unit tests
+        run: cd server && go test -short . ./internal/doccontract ./internal/pkg/errs ./internal/oginit ./internal/service ./internal/version ./internal/store
+
   # golangci-lint 用发布的预编译二进制，版本取自 server/go.mod；server 与 Go SDK 并行检查。
   go-lint:
     needs: changes
@@ -162,14 +179,33 @@ jobs:
           cache-dependency-path: |
             server/go.sum
             server/.golangci.yml
+      - name: restore rolling Go build and lint cache
+        id: go-lint-cache
+        uses: actions/cache/restore@v6
+        with:
+          path: |
+            ~/.cache/go-build
+            ~/.cache/golangci-lint
+          key: go-build-lint-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('server/go.sum', 'server/.golangci.yml') }}-${{ github.sha }}
+          restore-keys: |
+            go-build-lint-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('server/go.sum', 'server/.golangci.yml') }}-
       - id: version
         run: echo "golangci=$(awk '$1 == "github.com/golangci/golangci-lint/v2" { print $2 }' server/go.mod)" >> "$GITHUB_OUTPUT"
       - uses: golangci/golangci-lint-action@v9
         with:
           version: ${{ steps.version.outputs.golangci }}
           working-directory: server
+          skip-cache: true
           # 冷缓存（go.sum 变化后第一次）需要编译全部依赖的类型信息，低配 runner 上可能超过默认的 5 分钟。
           args: --timeout=15m
+      - name: save rolling Go build and lint cache
+        if: github.event_name == 'push' && steps.go-lint-cache.outputs.cache-hit != 'true'
+        uses: actions/cache/save@v6
+        with:
+          path: |
+            ~/.cache/go-build
+            ~/.cache/golangci-lint
+          key: ${{ steps.go-lint-cache.outputs.cache-primary-key }}
 
   go-lint-sdk:
     needs: changes
@@ -192,7 +228,7 @@ jobs:
           args: --config ../../server/.golangci.yml --timeout=15m
 
   # Go 单元 + 集成测试（-tags=integration 是单元测试的超集，不再单独跑一遍 go test ./...），
-  # 将 server/test 与 server/internal/service 按测试函数粒度与其余包一起 LPT 均衡分到 12 台 runner。
+  # 将 server/test 与 server/internal/service 按测试函数粒度与其余包一起 LPT 均衡分到 8 台 runner（总并发控制在 20 以内，避免自排队）。
   go-test:
     needs: changes
     if: needs.changes.outputs.go == 'true'
@@ -200,7 +236,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        shard: [0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11]
+        shard: [0, 1, 2, 3, 4, 5, 6, 7]
     steps:
       - uses: actions/checkout@v7
       - uses: actions/setup-go@v7
@@ -209,8 +245,22 @@ jobs:
           cache-dependency-path: |
             server/go.sum
             sdk/go/go.sum
-      - name: tests (shard ${{ matrix.shard }} of 12)
-        run: scripts/ci/go-test-shard.sh 12 ${{ matrix.shard }}
+      - name: restore rolling Go build cache
+        id: go-build-cache
+        uses: actions/cache/restore@v6
+        with:
+          path: ~/.cache/go-build
+          key: go-build-int-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('server/go.sum') }}-${{ github.sha }}
+          restore-keys: |
+            go-build-int-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('server/go.sum') }}-
+      - name: tests (shard ${{ matrix.shard }} of 8)
+        run: scripts/ci/go-test-shard.sh 8 ${{ matrix.shard }}
+      - name: save rolling Go build cache
+        if: github.event_name == 'push' && matrix.shard == 0 && steps.go-build-cache.outputs.cache-hit != 'true'
+        uses: actions/cache/save@v6
+        with:
+          path: ~/.cache/go-build
+          key: ${{ steps.go-build-cache.outputs.cache-primary-key }}
 
   # 竞态检测只跑单元测试：按实测 -race 包耗时 LPT 均分到 4 台 runner；当 factory-check 同轮已跑 factoryctl -race 时自动去重。
   # 隧道、Gateway 与中继是并发密集的代码；Fuzz 目标的种子语料也随单元测试运行。缓存键多带一个文件，不与 go-test 的非 -race 缓存互相覆盖。
@@ -231,8 +281,22 @@ jobs:
             server/go.sum
             sdk/go/go.sum
             scripts/go-fuzz.sh
+      - name: restore rolling Go build cache
+        id: go-build-cache
+        uses: actions/cache/restore@v6
+        with:
+          path: ~/.cache/go-build
+          key: go-build-race-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('server/go.sum') }}-${{ github.sha }}
+          restore-keys: |
+            go-build-race-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('server/go.sum') }}-
       - name: unit tests with the race detector (shard ${{ matrix.shard }} of 4)
         run: scripts/ci/go-race-shard.sh 4 ${{ matrix.shard }}
+      - name: save rolling Go build cache
+        if: github.event_name == 'push' && matrix.shard == 0 && steps.go-build-cache.outputs.cache-hit != 'true'
+        uses: actions/cache/save@v6
+        with:
+          path: ~/.cache/go-build
+          key: ${{ steps.go-build-cache.outputs.cache-primary-key }}
 
   # govulncheck 只报告代码实际调用到的已知漏洞（server 与 Go SDK）。漏洞库随时间更新：与改动无关的拉取请求也可能因为
   # 新公布的漏洞失败，这时升级受影响的依赖或 Go 版本，不要跳过本任务。
@@ -484,7 +548,7 @@ jobs:
           if [ "${{ steps.playwright-cache.outputs.cache-hit }}" != "true" ]; then
             pnpm -C admin-web exec playwright install --only-shell chromium
           fi
-          make image-binaries IMAGE_ARCHS=amd64
+          make image-binaries IMAGE_ARCHS=amd64 IMAGE_TARGETS="server gateway node egress"
           make e2e-m1b
       # 平台、Runtime 与测试镜像占满 runner 磁盘时，setup-go 在结束后保存 Go 缓存会失败（No space left on device）。
       - name: free disk for the cache save
@@ -535,7 +599,7 @@ jobs:
   # 唯一需要设为必需检查的任务：汇总全部任务，按改动范围跳过的任务视为通过。
   ci-ok:
     if: always()
-    needs: [changes, docs, scripts-test, factory-check, gen, go-lint, go-lint-sdk, go-test, go-race, go-vuln, web-build, web-check, web-test, web-e2e, sdk-typescript, sdk-python, t3-artifacts, t3-submodule-tests, e2e-m1b]
+    needs: [changes, docs, scripts-test, factory-check, gen, go-contracts, go-lint, go-lint-sdk, go-test, go-race, go-vuln, web-build, web-check, web-test, web-e2e, sdk-typescript, sdk-python, t3-artifacts, t3-submodule-tests, e2e-m1b]
     runs-on: ${{ vars.CI_RUNNER_LINUX_SMALL || 'ubuntu-latest' }}
     steps:
       - name: all required jobs passed or were skipped
