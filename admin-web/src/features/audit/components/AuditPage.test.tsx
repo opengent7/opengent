@@ -16,7 +16,7 @@ import { z } from "zod";
 
 import { api } from "~/api/client";
 import type { TenantAccess } from "~/features/access/permissions";
-import { auditKeys, auditQuery } from "~/features/audit/api";
+import { auditKeys, auditQuery, dashboardAuditQuery } from "~/features/audit/api";
 import { AuditPage } from "~/features/audit/components/AuditPage";
 import { RANGES } from "~/features/audit/range";
 import { Route as AuditRoute } from "~/routes/_app/t/$tenantSlug/audit";
@@ -322,5 +322,51 @@ describe("Tenant AuditPage MCP proxy audit tab", () => {
     } finally {
       vi.useRealTimers();
     }
+  });
+
+  it("requests page_size 6 in dashboardAuditQuery with an isolated cache key under the shared audit invalidation prefix", async () => {
+    const qc = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+    const listSpy = vi.spyOn(api.auditLogs, "list").mockResolvedValue({ items: [] });
+
+    const dashQ = dashboardAuditQuery("acme", 6);
+    const fullQ = auditQuery("acme", { range: "7d" });
+
+    expect(dashQ.queryKey).toEqual(auditKeys.recent("acme", 6));
+    expect(dashQ.queryKey).not.toEqual(fullQ.queryKey);
+    expect(dashQ.queryKey.slice(0, auditKeys.all("acme").length)).toEqual(auditKeys.all("acme"));
+    expect(fullQ.queryKey.slice(0, auditKeys.all("acme").length)).toEqual(auditKeys.all("acme"));
+
+    await dashQ.queryFn!({} as never);
+    expect(listSpy).toHaveBeenCalledWith({
+      headers: { "X-OpenGent-Tenant": "acme" },
+      query: { page_size: 6, since: expect.any(String) },
+    });
+
+    const makeAuditLog = (id: string): components["schemas"]["AuditLog"] => ({
+      id,
+      actor_type: "user",
+      actor_id: "usr_1",
+      actor_role: "tenant_admin",
+      ip: "127.0.0.1",
+      user_agent: "vitest",
+      action: "createInstance",
+      resource_type: "instance",
+      resource_id: "ins_1",
+      params: {},
+      result: "success",
+      created_at: "2026-12-25T10:00:00Z",
+    });
+    const dashEntry = { items: Array.from({ length: 6 }, (_, i) => makeAuditLog(`dash_${i}`)) };
+    const fullEntry = { items: Array.from({ length: 50 }, (_, i) => makeAuditLog(`full_${i}`)) };
+    qc.setQueryData(dashQ.queryKey, dashEntry);
+    qc.setQueryData(fullQ.queryKey, fullEntry);
+
+    expect(qc.getQueryData(dashQ.queryKey)).toBe(dashEntry);
+    expect(qc.getQueryData(fullQ.queryKey)).toBe(fullEntry);
+
+    await qc.invalidateQueries({ queryKey: auditKeys.all("acme") });
+    expect(qc.getQueryState(dashQ.queryKey)?.isInvalidated).toBe(true);
+    expect(qc.getQueryState(fullQ.queryKey)?.isInvalidated).toBe(true);
+    qc.clear();
   });
 });

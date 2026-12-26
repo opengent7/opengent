@@ -24,9 +24,10 @@ export type AuditSearch = {
 };
 
 export const auditKeys = {
+  all: (tenant: string | undefined) =>
+    [...(tenant ? tenantKeys.all(tenant) : platformKeys.all), "audit"] as const,
   list: (tenant: string | undefined, search: AuditSearch) => [
-    ...(tenant ? tenantKeys.all(tenant) : platformKeys.all),
-    "audit",
+    ...auditKeys.all(tenant),
     {
       range: search.range,
       tenant: tenant ? undefined : search.tenant,
@@ -37,13 +38,14 @@ export const auditKeys = {
       cursor: search.cursor,
     },
   ],
+  recent: (tenant: string, limit: number, range: AuditRange = "7d") =>
+    [...auditKeys.all(tenant), "recent", range, limit] as const,
   mcpProxy: (
     tenant: string,
     opts?: { status?: McpProxyStatusFilter; mcpServerId?: string; pageToken?: string },
   ) =>
     [
-      ...tenantKeys.all(tenant),
-      "audit",
+      ...auditKeys.all(tenant),
       "mcp-proxy",
       opts?.status ?? "",
       opts?.mcpServerId ?? "",
@@ -72,6 +74,21 @@ export const mcpProxyAuditQuery = (
           page_token: opts?.pageToken,
           page_size: opts?.pageSize ?? 50,
         },
+        signal,
+      }),
+    gcTime: LIST_QUERY_GC_TIME_MS,
+  });
+
+export const dashboardAuditQuery = (tenant: string, limit = 6, range: AuditRange = "7d") =>
+  queryOptions({
+    queryKey: auditKeys.recent(tenant, limit, range),
+    queryFn: ({ signal }) =>
+      api.auditLogs.list({
+        query: {
+          page_size: limit,
+          since: sinceOf(range),
+        },
+        headers: { "X-OpenGent-Tenant": tenant },
         signal,
       }),
     gcTime: LIST_QUERY_GC_TIME_MS,

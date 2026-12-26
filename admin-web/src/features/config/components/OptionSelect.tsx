@@ -7,6 +7,7 @@ import {
   SelectTrigger,
   SelectValue,
 } from "~/components/ui/select";
+import { Spinner } from "~/components/ui/spinner";
 
 type OptionSelectProps = {
   label: string;
@@ -17,6 +18,8 @@ type OptionSelectProps = {
   disabled?: boolean;
   className?: string;
   onOpenChange?: (open: boolean) => void;
+  loading?: boolean;
+  searchable?: boolean;
 };
 
 export function OptionSelect({
@@ -28,8 +31,10 @@ export function OptionSelect({
   disabled,
   className,
   onOpenChange,
+  loading = false,
+  searchable = false,
 }: OptionSelectProps) {
-  if (options.length > 60)
+  if (searchable || options.length > 60)
     return (
       <SearchableSelect
         label={label}
@@ -40,6 +45,7 @@ export function OptionSelect({
         placeholder={placeholder}
         disabled={disabled}
         onOpenChange={onOpenChange}
+        loading={loading}
       />
     );
   return (
@@ -63,6 +69,11 @@ export function OptionSelect({
             </SelectItem>
           ))}
         </SelectGroup>
+        {loading ? (
+          <div className="flex items-center justify-center py-1.5 text-muted-foreground">
+            <Spinner className="size-3.5" />
+          </div>
+        ) : null}
       </SelectContent>
     </Select>
   );
