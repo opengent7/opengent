@@ -21,7 +21,6 @@ import { fileURLToPath } from "node:url";
 
 const FINGERPRINT_FILE = ".e2e-build-fingerprint";
 const MANIFEST_VERSION = 2;
-const LOCK_STALE_MS = 10 * 60 * 1000;
 const LOCK_OWNER_GRACE_MS = 5 * 1000;
 const LOCK_TIMEOUT_MS = 120 * 1000;
 const LOCK_POLL_MS = 50;
