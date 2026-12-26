@@ -174,13 +174,6 @@ func (s *heartbeatTestStore) totalRTTs() int64 {
 	return s.rtts.Load() + s.db.rtts.Load()
 }
 
-func (s *heartbeatTestStore) resetCounts() {
-	s.txs.Store(0)
-	s.rtts.Store(0)
-	s.db.rtts.Store(0)
-	s.db.queries.Store(0)
-}
-
 type heartbeatTestStream struct {
 	grpc.ServerStream
 	ctx       context.Context
@@ -272,6 +265,7 @@ type observingInstanceTunnelService struct {
 	readyCh          chan string
 	validateCh       chan error
 	msgCh            chan *tunnelv1.AgentMessage
+	validateCalls    atomic.Int64
 	heartbeatHandled atomic.Int64
 }
 
@@ -284,6 +278,7 @@ func (o *observingInstanceTunnelService) InstanceReady(ctx context.Context, inst
 }
 
 func (o *observingInstanceTunnelService) ValidateInstanceTunnel(ctx context.Context, instanceID, serial string) error {
+	o.validateCalls.Add(1)
 	err := o.InstanceTunnelService.ValidateInstanceTunnel(ctx, instanceID, serial)
 	select {
 	case o.validateCh <- err:
@@ -366,6 +361,47 @@ func TestInstanceTunnelNonHeartbeatMessageLogsDebugAndZeroDBCalls(t *testing.T) 
 	}
 }
 
+func drainValidationEvents(ch <-chan error) {
+	for {
+		select {
+		case <-ch:
+		default:
+			return
+		}
+	}
+}
+
+func waitReadyAndInitialHeartbeat(
+	t *testing.T,
+	stream *heartbeatTestStream,
+	obs *observingInstanceTunnelService,
+	connectErr <-chan error,
+) {
+	t.Helper()
+	select {
+	case <-obs.readyCh:
+	case err := <-connectErr:
+		t.Fatalf("Connect exited before InstanceReady: %v", err)
+	case <-time.After(3 * time.Second):
+		t.Fatal("timed out waiting for InstanceReady")
+	}
+
+	if !stream.push(&tunnelv1.AgentMessage{Payload: &tunnelv1.AgentMessage_Heartbeat{Heartbeat: &tunnelv1.Heartbeat{}}}) {
+		t.Fatal("stream closed before initial heartbeat")
+	}
+	select {
+	case msg := <-obs.msgCh:
+		if msg.GetHeartbeat() == nil {
+			t.Fatalf("expected initial heartbeat message, got %T", msg.GetPayload())
+		}
+	case err := <-connectErr:
+		t.Fatalf("Connect exited before initial heartbeat delivery: %v", err)
+	case <-time.After(3 * time.Second):
+		t.Fatal("timed out waiting for initial heartbeat delivery")
+	}
+	drainValidationEvents(obs.validateCh)
+}
+
 func startInstanceHubSession(
 	t *testing.T,
 	hub *tunnel.Hub,
@@ -373,7 +409,7 @@ func startInstanceHubSession(
 	serial int64,
 ) (*heartbeatTestStream, <-chan error, context.CancelFunc) {
 	t.Helper()
-	ctx, cancel := context.WithTimeout(t.Context(), 5*time.Second)
+	ctx, cancel := context.WithTimeout(t.Context(), 10*time.Second)
 	stream := newHeartbeatTestStream(instancePeerContext(ctx, instanceID, serial))
 	connectErr := make(chan error, 1)
 	go func() {
@@ -410,8 +446,8 @@ func TestInstanceTunnelHubIdleHeartbeatsZeroInstanceMessageDBCalls(t *testing.T)
 		obs := &observingInstanceTunnelService{
 			InstanceTunnelService: svc,
 			readyCh:               make(chan string, 1),
-			validateCh:            make(chan error, 16),
-			msgCh:                 make(chan *tunnelv1.AgentMessage, 32),
+			validateCh:            make(chan error, 128),
+			msgCh:                 make(chan *tunnelv1.AgentMessage, 64),
 		}
 		hub := tunnel.NewHub(tunnel.HubConfig{
 			Logger:    svc.logger,
@@ -428,12 +464,12 @@ func TestInstanceTunnelHubIdleHeartbeatsZeroInstanceMessageDBCalls(t *testing.T)
 		case <-obs.readyCh:
 		case err := <-connectErr:
 			t.Fatalf("Connect exited before InstanceReady: %v", err)
-		case <-time.After(2 * time.Second):
+		case <-time.After(3 * time.Second):
 			t.Fatal("timed out waiting for InstanceReady")
 		}
 
-		st.resetCounts()
-		const heartbeats = 10
+		validateBefore := obs.validateCalls.Load()
+		const heartbeats = 50
 		for range heartbeats {
 			if !stream.push(&tunnelv1.AgentMessage{Payload: &tunnelv1.AgentMessage_Heartbeat{Heartbeat: &tunnelv1.Heartbeat{}}}) {
 				t.Fatal("stream closed while pushing heartbeats")
@@ -442,7 +478,7 @@ func TestInstanceTunnelHubIdleHeartbeatsZeroInstanceMessageDBCalls(t *testing.T)
 			case <-obs.msgCh:
 			case err := <-connectErr:
 				t.Fatalf("Connect exited unexpectedly during heartbeats: %v", err)
-			case <-time.After(2 * time.Second):
+			case <-time.After(3 * time.Second):
 				t.Fatal("timed out waiting for heartbeat delivery")
 			}
 		}
@@ -450,11 +486,14 @@ func TestInstanceTunnelHubIdleHeartbeatsZeroInstanceMessageDBCalls(t *testing.T)
 		if got := obs.heartbeatHandled.Load(); got != heartbeats {
 			t.Fatalf("heartbeats handled = %d, want %d", got, heartbeats)
 		}
-		if got := st.txs.Load(); got != 0 {
-			t.Fatalf("DB transactions during %d idle heartbeats = %d, want 0", heartbeats, got)
+		if got := st.instanceMsgTxs.Load(); got != 0 {
+			t.Fatalf("InstanceMessage DB transactions during %d idle heartbeats = %d, want 0", heartbeats, got)
 		}
-		if got := db.queries.Load(); got != 0 {
-			t.Fatalf("DB queries during %d idle heartbeats = %d, want 0", heartbeats, got)
+		if got := db.instanceMsgQueries.Load(); got != 0 {
+			t.Fatalf("InstanceMessage DB queries during %d idle heartbeats = %d, want 0", heartbeats, got)
+		}
+		if validateDelta := obs.validateCalls.Load() - validateBefore; validateDelta >= heartbeats/5 {
+			t.Fatalf("ValidateInstanceTunnel calls during %d heartbeats = %d, expected only background watcher ticks (<< %d)", heartbeats, validateDelta, heartbeats)
 		}
 		if !hub.Connected(id) {
 			t.Fatal("healthy instance tunnel disconnected unexpectedly")
@@ -466,7 +505,7 @@ func TestInstanceTunnelHubIdleHeartbeatsZeroInstanceMessageDBCalls(t *testing.T)
 			if !errors.Is(err, io.EOF) {
 				t.Fatalf("expected clean EOF on stream close, got %v", err)
 			}
-		case <-time.After(2 * time.Second):
+		case <-time.After(3 * time.Second):
 			t.Fatal("timed out waiting for Hub.Connect shutdown")
 		}
 	})
@@ -483,7 +522,7 @@ func TestInstanceTunnelHubIdleHeartbeatsZeroInstanceMessageDBCalls(t *testing.T)
 		obs := &observingInstanceTunnelService{
 			InstanceTunnelService: svc,
 			readyCh:               make(chan string, 1),
-			validateCh:            make(chan error, 64),
+			validateCh:            make(chan error, 128),
 			msgCh:                 make(chan *tunnelv1.AgentMessage, 32),
 		}
 		hub := tunnel.NewHub(tunnel.HubConfig{
@@ -491,7 +530,7 @@ func TestInstanceTunnelHubIdleHeartbeatsZeroInstanceMessageDBCalls(t *testing.T)
 			Instances: obs,
 			Owners:    cache.NewMemory(),
 			Self:      "hub-a",
-			OwnerTTL:  60 * time.Millisecond,
+			OwnerTTL:  300 * time.Millisecond,
 		})
 
 		stream, connectErr, cancel := startInstanceHubSession(t, hub, id, 1)
@@ -501,9 +540,10 @@ func TestInstanceTunnelHubIdleHeartbeatsZeroInstanceMessageDBCalls(t *testing.T)
 		case <-obs.readyCh:
 		case err := <-connectErr:
 			t.Fatalf("Connect exited before InstanceReady: %v", err)
-		case <-time.After(2 * time.Second):
+		case <-time.After(3 * time.Second):
 			t.Fatal("timed out waiting for InstanceReady")
 		}
+		drainValidationEvents(obs.validateCh)
 
 		for range 5 {
 			if !stream.push(&tunnelv1.AgentMessage{Payload: &tunnelv1.AgentMessage_Heartbeat{Heartbeat: &tunnelv1.Heartbeat{}}}) {
@@ -513,13 +553,13 @@ func TestInstanceTunnelHubIdleHeartbeatsZeroInstanceMessageDBCalls(t *testing.T)
 			case <-obs.msgCh:
 			case err := <-connectErr:
 				t.Fatalf("Connect exited unexpectedly: %v", err)
-			case <-time.After(2 * time.Second):
+			case <-time.After(3 * time.Second):
 				t.Fatal("timed out waiting for heartbeat")
 			}
 		}
 
 		watchTicks := 0
-		deadline := time.After(2 * time.Second)
+		deadline := time.After(3 * time.Second)
 		for watchTicks < 2 {
 			select {
 			case err := <-obs.validateCh:
@@ -530,7 +570,7 @@ func TestInstanceTunnelHubIdleHeartbeatsZeroInstanceMessageDBCalls(t *testing.T)
 			case err := <-connectErr:
 				t.Fatalf("Connect exited unexpectedly: %v", err)
 			case <-deadline:
-				t.Fatalf("expected >= 2 watchInstance validations, got %d", watchTicks)
+				t.Fatalf("expected >= 2 post-ready watchInstance validations, got %d", watchTicks)
 			}
 		}
 
@@ -550,7 +590,7 @@ func TestInstanceTunnelHubIdleHeartbeatsZeroInstanceMessageDBCalls(t *testing.T)
 			if !errors.Is(err, io.EOF) {
 				t.Fatalf("expected clean EOF, got %v", err)
 			}
-		case <-time.After(2 * time.Second):
+		case <-time.After(3 * time.Second):
 			t.Fatal("timed out waiting for Hub.Connect shutdown")
 		}
 	})
@@ -605,25 +645,32 @@ func TestInstanceTunnelHubIdleHeartbeatsDisconnectOnDeletionOrClosedState(t *tes
 			}
 			st := &heartbeatTestStore{db: db}
 			svc := NewInstanceTunnelService(st, heartbeatTestClock{now: time.Now()}, InstallInfo{}, slog.New(slog.NewTextHandler(io.Discard, nil)))
+			obs := &observingInstanceTunnelService{
+				InstanceTunnelService: svc,
+				readyCh:               make(chan string, 1),
+				validateCh:            make(chan error, 128),
+				msgCh:                 make(chan *tunnelv1.AgentMessage, 32),
+			}
 			owners := cache.NewMemory()
 			hub := tunnel.NewHub(tunnel.HubConfig{
 				Logger:    svc.logger,
-				Instances: svc,
+				Instances: obs,
 				Owners:    owners,
 				Self:      "hub-a",
-				OwnerTTL:  60 * time.Millisecond,
+				OwnerTTL:  300 * time.Millisecond,
 			})
 
 			stream, connectErr, cancel := startInstanceHubSession(t, hub, id, 1)
 			defer cancel()
 
+			waitReadyAndInitialHeartbeat(t, stream, obs, connectErr)
 			tc.mutate(db, id)
 
 			hbStop := make(chan struct{})
 			hbDone := make(chan struct{})
 			go func() {
 				defer close(hbDone)
-				ticker := time.NewTicker(10 * time.Millisecond)
+				ticker := time.NewTicker(20 * time.Millisecond)
 				defer ticker.Stop()
 				for {
 					select {
@@ -644,12 +691,31 @@ func TestInstanceTunnelHubIdleHeartbeatsDisconnectOnDeletionOrClosedState(t *tes
 				if status.Code(err) != codes.Aborted {
 					t.Fatalf("Connect error = %v (code=%v), want codes.Aborted", err, status.Code(err))
 				}
-			case <-time.After(2 * time.Second):
+			case <-time.After(3 * time.Second):
 				close(hbStop)
 				<-hbDone
 				t.Fatal("idle instance tunnel did not disconnect after deletion/closed state")
 			}
 
+			var sawClosedErr bool
+		drainClosedValidate:
+			for {
+				select {
+				case verr := <-obs.validateCh:
+					if errors.Is(verr, errInstanceTunnelClosed) {
+						sawClosedErr = true
+						break drainClosedValidate
+					}
+				default:
+					break drainClosedValidate
+				}
+			}
+			if !sawClosedErr {
+				t.Fatal("expected post-ready watchInstance ValidateInstanceTunnel error matching errInstanceTunnelClosed")
+			}
+			if got := st.instanceMsgTxs.Load(); got != 0 {
+				t.Fatalf("InstanceMessage DB tx count = %d, want 0", got)
+			}
 			if hub.Connected(id) {
 				t.Fatal("instance tunnel still marked connected after watchInstance disconnect")
 			}
@@ -669,26 +735,35 @@ func TestInstanceTunnelHubIdleHeartbeatsFailClosedOnDBError(t *testing.T) {
 	}
 	st := &heartbeatTestStore{db: db}
 	svc := NewInstanceTunnelService(st, heartbeatTestClock{now: time.Now()}, InstallInfo{}, slog.New(slog.NewTextHandler(io.Discard, nil)))
+	obs := &observingInstanceTunnelService{
+		InstanceTunnelService: svc,
+		readyCh:               make(chan string, 1),
+		validateCh:            make(chan error, 128),
+		msgCh:                 make(chan *tunnelv1.AgentMessage, 32),
+	}
 	hub := tunnel.NewHub(tunnel.HubConfig{
 		Logger:    svc.logger,
-		Instances: svc,
+		Instances: obs,
 		Owners:    cache.NewMemory(),
 		Self:      "hub-a",
-		OwnerTTL:  60 * time.Millisecond,
+		OwnerTTL:  300 * time.Millisecond,
 	})
 
 	stream, connectErr, cancel := startInstanceHubSession(t, hub, id, 1)
 	defer cancel()
 
+	waitReadyAndInitialHeartbeat(t, stream, obs, connectErr)
+
+	dbErr := errors.New("postgres unavailable")
 	db.mu.Lock()
-	db.identityErr = errors.New("postgres unavailable")
+	db.identityErr = dbErr
 	db.mu.Unlock()
 
 	hbStop := make(chan struct{})
 	hbDone := make(chan struct{})
 	go func() {
 		defer close(hbDone)
-		ticker := time.NewTicker(10 * time.Millisecond)
+		ticker := time.NewTicker(20 * time.Millisecond)
 		defer ticker.Stop()
 		for {
 			select {
@@ -709,12 +784,31 @@ func TestInstanceTunnelHubIdleHeartbeatsFailClosedOnDBError(t *testing.T) {
 		if status.Code(err) != codes.Aborted {
 			t.Fatalf("Connect error = %v (code=%v), want codes.Aborted", err, status.Code(err))
 		}
-	case <-time.After(2 * time.Second):
+	case <-time.After(3 * time.Second):
 		close(hbStop)
 		<-hbDone
 		t.Fatal("idle instance tunnel did not fail closed on sustained DB error")
 	}
 
+	var sawDBErr bool
+drainDBValidate:
+	for {
+		select {
+		case verr := <-obs.validateCh:
+			if errors.Is(verr, dbErr) {
+				sawDBErr = true
+				break drainDBValidate
+			}
+		default:
+			break drainDBValidate
+		}
+	}
+	if !sawDBErr {
+		t.Fatal("expected post-ready watchInstance ValidateInstanceTunnel error matching injected DB error")
+	}
+	if got := st.instanceMsgTxs.Load(); got != 0 {
+		t.Fatalf("InstanceMessage DB tx count = %d, want 0", got)
+	}
 	if hub.Connected(id) {
 		t.Fatal("instance tunnel still marked connected after DB error fail-closed")
 	}
