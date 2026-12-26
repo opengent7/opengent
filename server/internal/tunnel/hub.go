@@ -132,6 +132,8 @@ type Hub struct {
 
 	renewMu   sync.Mutex
 	lastRenew map[string]renewalWindow
+
+	watcher instanceWatcher
 }
 
 type renewalWindow struct {

@@ -79,3 +79,9 @@ SELECT c.platform_entry AS target_entry, c.platform_entry_migration, coalesce(i.
 FROM agent_instances i
 JOIN target_sandbox_configs c ON c.tenant_id = i.tenant_id AND c.target_id = i.target_id
 WHERE i.tenant_id = $1 AND i.id = $2;
+
+-- name: ListInstanceTunnelIdentitiesByIDs :many
+-- scope: identity 批量校验已连接实例隧道的当前状态与证书序列号。
+SELECT id, state, tunnel_cert_serial
+FROM agent_instances
+WHERE id = ANY(sqlc.arg('ids')::text[]);

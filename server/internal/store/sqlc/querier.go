@@ -873,6 +873,8 @@ type Querier interface {
 	ListInstanceSecretBindings(ctx context.Context, arg ListInstanceSecretBindingsParams) ([]Secret, error)
 	ListInstanceSnapshotPacks(ctx context.Context, arg ListInstanceSnapshotPacksParams) ([]SnapshotPack, error)
 	ListInstanceSnapshotsPage(ctx context.Context, arg ListInstanceSnapshotsPageParams) ([]Snapshot, error)
+	// scope: identity 批量校验已连接实例隧道的当前状态与证书序列号。
+	ListInstanceTunnelIdentitiesByIDs(ctx context.Context, ids []string) ([]ListInstanceTunnelIdentitiesByIDsRow, error)
 	ListInstanceUsage(ctx context.Context, arg ListInstanceUsageParams) ([]UsageRecord, error)
 	// scope: platform 批量加载指定 (tenant_id, instance_id) 对的实例（含已清除状态）。
 	ListInstancesAnyStateByTenantAndIDs(ctx context.Context, arg ListInstancesAnyStateByTenantAndIDsParams) ([]AgentInstance, error)

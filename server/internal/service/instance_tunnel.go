@@ -347,3 +347,59 @@ func (s *InstanceTunnelService) identity(ctx context.Context, instanceID string)
 	}
 	return inst, nil
 }
+
+const instanceTunnelValidateBatchSize = 256
+
+var _ tunnel.BatchInstanceSessionValidator = (*InstanceTunnelService)(nil)
+
+func instanceTunnelIdentityValid(state, certSerial, wantSerial string) bool {
+	return wantSerial != "" && certSerial == wantSerial && !slices.Contains(tunnelClosedStates, state)
+}
+
+func (s *InstanceTunnelService) ValidateInstanceTunnels(ctx context.Context, checks []tunnel.InstanceTunnelCheck) (map[tunnel.InstanceTunnelCheck]bool, error) {
+	result := make(map[tunnel.InstanceTunnelCheck]bool, len(checks))
+	if len(checks) == 0 {
+		return result, nil
+	}
+
+	uniqueIDs := make([]string, 0, len(checks))
+	seenIDs := make(map[string]struct{}, len(checks))
+	for _, c := range checks {
+		if c.ID == "" {
+			continue
+		}
+		if _, ok := seenIDs[c.ID]; !ok {
+			seenIDs[c.ID] = struct{}{}
+			uniqueIDs = append(uniqueIDs, c.ID)
+		}
+	}
+
+	identities := make(map[string]sqlc.ListInstanceTunnelIdentitiesByIDsRow, len(uniqueIDs))
+	scope := store.Scope{Platform: true, ReadOnly: true}
+	for start := 0; start < len(uniqueIDs); start += instanceTunnelValidateBatchSize {
+		end := min(start+instanceTunnelValidateBatchSize, len(uniqueIDs))
+		chunkIDs := uniqueIDs[start:end]
+		var rows []sqlc.ListInstanceTunnelIdentitiesByIDsRow
+		err := withScopeReadBatch(ctx, s.store, scope, func(q *sqlc.Queries) error {
+			var err error
+			rows, err = q.ListInstanceTunnelIdentitiesByIDs(ctx, chunkIDs)
+			return err
+		})
+		if err != nil {
+			return nil, err
+		}
+		for _, row := range rows {
+			identities[row.ID] = row
+		}
+	}
+
+	for _, c := range checks {
+		if c.ID == "" {
+			result[c] = false
+			continue
+		}
+		row, ok := identities[c.ID]
+		result[c] = ok && instanceTunnelIdentityValid(row.State, row.TunnelCertSerial, c.Serial)
+	}
+	return result, nil
+}

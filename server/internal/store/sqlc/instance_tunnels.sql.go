@@ -252,6 +252,39 @@ func (q *Queries) GetSandboxTargetPlatformEntry(ctx context.Context, arg GetSand
 	return platform_entry, err
 }
 
+const listInstanceTunnelIdentitiesByIDs = `-- name: ListInstanceTunnelIdentitiesByIDs :many
+SELECT id, state, tunnel_cert_serial
+FROM agent_instances
+WHERE id = ANY($1::text[])
+`
+
+type ListInstanceTunnelIdentitiesByIDsRow struct {
+	ID               string
+	State            string
+	TunnelCertSerial string
+}
+
+// scope: identity 批量校验已连接实例隧道的当前状态与证书序列号。
+func (q *Queries) ListInstanceTunnelIdentitiesByIDs(ctx context.Context, ids []string) ([]ListInstanceTunnelIdentitiesByIDsRow, error) {
+	rows, err := q.db.Query(ctx, listInstanceTunnelIdentitiesByIDs, ids)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []ListInstanceTunnelIdentitiesByIDsRow{}
+	for rows.Next() {
+		var i ListInstanceTunnelIdentitiesByIDsRow
+		if err := rows.Scan(&i.ID, &i.State, &i.TunnelCertSerial); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
 const lockInstanceTunnelIdentity = `-- name: LockInstanceTunnelIdentity :one
 SELECT id, tenant_id, target_id, state, tunnel_cert_serial FROM agent_instances WHERE id = $1 FOR UPDATE
 `
