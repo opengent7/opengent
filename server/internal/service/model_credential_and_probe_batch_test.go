@@ -1458,53 +1458,6 @@ func TestModelConnectionProbeFailClosedSQLErrors(t *testing.T) {
 	}
 }
 
-// legacyWithScopeModelCredential reproduces the pre-batch single-query WithScope path
-// with strictly symmetric post-processing for reproducible before/after benchmarking.
-func legacyWithScopeModelCredential(ctx context.Context, s *CredentialService, tenantID, providerID, accountID string, expectedUpdatedAt time.Time) (modelgateway.Credential, error) {
-	if err := ctx.Err(); err != nil {
-		return modelgateway.Credential{}, err
-	}
-	var row sqlc.GetModelGatewayAccountCredentialRow
-	err := s.store.WithScope(ctx, store.Scope{TenantID: tenantID, ReadOnly: true}, func(q *sqlc.Queries) error {
-		if accountID == "" {
-			c, err := q.GetModelGatewayConnectionCredential(ctx, sqlc.GetModelGatewayConnectionCredentialParams{
-				TenantID: tenantID, ProviderID: providerID,
-			})
-			row.SecretID = c.SecretID
-			row.ValueEnc = c.ValueEnc
-			row.BoundDestination = c.BoundDestination
-			row.AadVersion = c.AadVersion
-			row.UpdatedAt = c.UpdatedAt
-			return err
-		}
-		var err error
-		row, err = q.GetModelGatewayAccountCredential(ctx, sqlc.GetModelGatewayAccountCredentialParams{
-			TenantID: tenantID, ProviderID: providerID, AccountID: accountID,
-		})
-		return err
-	})
-	if errors.Is(err, pgx.ErrNoRows) {
-		return modelgateway.Credential{}, gateway.ErrCredentialDenied
-	}
-	if err != nil {
-		return modelgateway.Credential{}, fmt.Errorf("load credential of %s/%s: %w", providerID, accountID, err)
-	}
-	if !expectedUpdatedAt.IsZero() && (!row.UpdatedAt.Valid || !row.UpdatedAt.Time.Equal(expectedUpdatedAt)) {
-		return modelgateway.Credential{}, gateway.ErrCredentialDenied
-	}
-	key, err := openSecretValue(s.box, tenantID, row.SecretID, row.ValueEnc, row.BoundDestination, row.AadVersion)
-	if err != nil {
-		return modelgateway.Credential{}, fmt.Errorf("decrypt credential of %s/%s: %w", providerID, accountID, err)
-	}
-	defer clear(key)
-	return modelgateway.Credential{
-		Value:            string(key),
-		BoundDestination: row.BoundDestination,
-		SecretID:         row.SecretID,
-		SecretUpdatedAt:  row.SecretUpdatedAt.Time,
-	}, nil
-}
-
 // legacyWithScopeModelConnectionProbe reproduces the pre-batch sequential WithScope path
 // with strictly symmetric post-processing for reproducible before/after benchmarking.
 func legacyWithScopeModelConnectionProbe(ctx context.Context, s *CredentialService, tenantID, providerID string) (gateway.ModelConnectionProbe, error) {
@@ -1632,8 +1585,8 @@ func BenchmarkModelCredentialAtVersion(b *testing.B) {
 
 			b.ResetTimer()
 			for range b.N {
-				if _, err := legacyWithScopeModelCredential(ctx, svc, "tnt_1", "mgw_1", tc.accountID, providerUpdated); err != nil {
-					b.Fatalf("legacyWithScopeModelCredential: %v", err)
+				if _, err := svc.ModelCredentialAtVersion(ctx, "tnt_1", "mgw_1", tc.accountID, providerUpdated); err != nil {
+					b.Fatalf("ModelCredentialAtVersion (fallback WithScope): %v", err)
 				}
 			}
 			b.StopTimer()
