@@ -672,7 +672,18 @@ func assertPlatformReadBatchCalls(t *testing.T, base *rolloutNotifyBaseStore, mo
 	}
 }
 
-func TestSweepBlocked_EmptyResult(t *testing.T) {
+func TestSweepBlockedReadBatch(t *testing.T) {
+	t.Parallel()
+
+	t.Run("EmptyResult", testSweepBlockedEmptyResult)
+	t.Run("SinglePage", testSweepBlockedSinglePage)
+	t.Run("MultiPageCursorPagination", testSweepBlockedMultiPageCursorPagination)
+	t.Run("DBErrors", testSweepBlockedDBErrors)
+	t.Run("ContextCancellation", testSweepBlockedContextCancellation)
+	t.Run("CaptureReplaySafety", testSweepBlockedCaptureReplaySafety)
+}
+
+func testSweepBlockedEmptyResult(t *testing.T) {
 	t.Parallel()
 
 	now := time.Date(2026, 12, 27, 0, 0, 0, 0, time.UTC)
@@ -725,7 +736,7 @@ func TestSweepBlocked_EmptyResult(t *testing.T) {
 	}
 }
 
-func TestSweepBlocked_SinglePage(t *testing.T) {
+func testSweepBlockedSinglePage(t *testing.T) {
 	t.Parallel()
 
 	now := time.Date(2026, 12, 27, 0, 0, 0, 0, time.UTC)
@@ -773,7 +784,7 @@ func TestSweepBlocked_SinglePage(t *testing.T) {
 	}
 }
 
-func TestSweepBlocked_MultiPageCursorPagination(t *testing.T) {
+func testSweepBlockedMultiPageCursorPagination(t *testing.T) {
 	t.Parallel()
 
 	now := time.Date(2026, 12, 27, 0, 0, 0, 0, time.UTC)
@@ -863,7 +874,7 @@ func TestSweepBlocked_MultiPageCursorPagination(t *testing.T) {
 	}
 }
 
-func TestSweepBlocked_DBErrors(t *testing.T) {
+func testSweepBlockedDBErrors(t *testing.T) {
 	t.Parallel()
 
 	now := time.Date(2026, 12, 27, 0, 0, 0, 0, time.UTC)
@@ -1020,7 +1031,7 @@ func TestSweepBlocked_DBErrors(t *testing.T) {
 	}
 }
 
-func TestSweepBlocked_ContextCancellation(t *testing.T) {
+func testSweepBlockedContextCancellation(t *testing.T) {
 	t.Parallel()
 
 	now := time.Date(2026, 12, 27, 0, 0, 0, 0, time.UTC)
@@ -1172,7 +1183,7 @@ func TestSweepBlocked_ContextCancellation(t *testing.T) {
 	})
 }
 
-func TestSweepBlocked_CaptureReplaySafety(t *testing.T) {
+func testSweepBlockedCaptureReplaySafety(t *testing.T) {
 	t.Parallel()
 
 	now := time.Date(2026, 12, 27, 0, 0, 0, 0, time.UTC)
@@ -1253,7 +1264,16 @@ func TestSweepBlocked_CaptureReplaySafety(t *testing.T) {
 	})
 }
 
-func TestNotifyFailedAutoBuilds_EmptyResult(t *testing.T) {
+func TestNotifyFailedAutoBuildsReadBatch(t *testing.T) {
+	t.Parallel()
+
+	t.Run("EmptyResult", testNotifyFailedAutoBuildsEmptyResult)
+	t.Run("DBErrors", testNotifyFailedAutoBuildsDBErrors)
+	t.Run("CaptureReplaySafety", testNotifyFailedAutoBuildsCaptureReplaySafety)
+	t.Run("NonEmptyPerTenantWriteTx", testNotifyFailedAutoBuildsNonEmptyPerTenantWriteTx)
+}
+
+func testNotifyFailedAutoBuildsEmptyResult(t *testing.T) {
 	t.Parallel()
 
 	now := time.Date(2026, 12, 27, 0, 0, 0, 0, time.UTC)
@@ -1323,7 +1343,7 @@ func TestNotifyFailedAutoBuilds_EmptyResult(t *testing.T) {
 	}
 }
 
-func TestNotifyFailedAutoBuilds_DBErrors(t *testing.T) {
+func testNotifyFailedAutoBuildsDBErrors(t *testing.T) {
 	t.Parallel()
 
 	now := time.Date(2026, 12, 27, 0, 0, 0, 0, time.UTC)
@@ -1428,7 +1448,7 @@ func TestNotifyFailedAutoBuilds_DBErrors(t *testing.T) {
 	}
 }
 
-func TestNotifyFailedAutoBuilds_CaptureReplaySafety(t *testing.T) {
+func testNotifyFailedAutoBuildsCaptureReplaySafety(t *testing.T) {
 	t.Parallel()
 
 	now := time.Date(2026, 12, 27, 0, 0, 0, 0, time.UTC)
@@ -1524,7 +1544,7 @@ func TestNotifyFailedAutoBuilds_CaptureReplaySafety(t *testing.T) {
 	})
 }
 
-func TestNotifyFailedAutoBuilds_NonEmptyPerTenantWriteTx(t *testing.T) {
+func testNotifyFailedAutoBuildsNonEmptyPerTenantWriteTx(t *testing.T) {
 	t.Parallel()
 
 	now := time.Date(2026, 12, 27, 0, 0, 0, 0, time.UTC)
@@ -1637,19 +1657,47 @@ func TestNotifyFailedAutoBuilds_NonEmptyPerTenantWriteTx(t *testing.T) {
 
 				// 2 builds * 2 admins for tnt_a + 0 for tnt_b + 1 build * 1 admin for tnt_c = 5 notifications.
 				gotNotifs := db.notificationsSnapshot()
-				if len(gotNotifs) != 5 {
-					t.Fatalf("notifications len = %d, want 5: %+v", len(gotNotifs), gotNotifs)
+				type expectedNotifPayload struct {
+					userID           string
+					tenantID         string
+					buildID          string
+					customImageID    string
+					runtimeVersionID string
+					errorCode        string
 				}
-				for _, n := range gotNotifs {
+				wantNotifs := []expectedNotifPayload{
+					{userID: "usr_a1", tenantID: "tnt_a", buildID: "bld_a1", customImageID: "img_a1", runtimeVersionID: "rtv_2", errorCode: "DOCKER_BUILD_ERROR"},
+					{userID: "usr_a2", tenantID: "tnt_a", buildID: "bld_a1", customImageID: "img_a1", runtimeVersionID: "rtv_2", errorCode: "DOCKER_BUILD_ERROR"},
+					{userID: "usr_a1", tenantID: "tnt_a", buildID: "bld_a2", customImageID: "img_a2", runtimeVersionID: "rtv_2", errorCode: "PUSH_FAILED"},
+					{userID: "usr_a2", tenantID: "tnt_a", buildID: "bld_a2", customImageID: "img_a2", runtimeVersionID: "rtv_2", errorCode: "PUSH_FAILED"},
+					{userID: "usr_c1", tenantID: "tnt_c", buildID: "bld_c2", customImageID: "img_c2", runtimeVersionID: "rtv_2", errorCode: "OOM"},
+				}
+				if len(gotNotifs) != len(wantNotifs) {
+					t.Fatalf("notifications len = %d, want %d: %+v", len(gotNotifs), len(wantNotifs), gotNotifs)
+				}
+				for i, n := range gotNotifs {
+					want := wantNotifs[i]
 					if n.Type != "custom_image.build_failed" {
-						t.Fatalf("notification type = %q, want custom_image.build_failed", n.Type)
+						t.Fatalf("notifications[%d].Type = %q, want custom_image.build_failed", i, n.Type)
+					}
+					if n.UserID != want.userID || n.TenantID != want.tenantID {
+						t.Fatalf("notifications[%d] user/tenant = (%q, %q), want (%q, %q)", i, n.UserID, n.TenantID, want.userID, want.tenantID)
 					}
 					var payload map[string]any
 					if err := json.Unmarshal([]byte(n.Data), &payload); err != nil {
 						t.Fatalf("invalid notification JSON data %q: %v", n.Data, err)
 					}
-					if payload["build_id"] == "" || payload["custom_image_id"] == "" || payload["runtime_version_id"] == "" {
-						t.Fatalf("unexpected notification payload: %+v", payload)
+					wantFields := map[string]string{
+						"build_id":           want.buildID,
+						"custom_image_id":    want.customImageID,
+						"runtime_version_id": want.runtimeVersionID,
+						"error_code":         want.errorCode,
+					}
+					for k, wantVal := range wantFields {
+						v, ok := payload[k].(string)
+						if !ok || v == "" || v != wantVal {
+							t.Fatalf("notifications[%d].Data[%q] = %#v, want non-empty string %q", i, k, payload[k], wantVal)
+						}
 					}
 				}
 
