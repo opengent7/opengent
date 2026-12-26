@@ -132,7 +132,7 @@ func (c *Controller) snapshotEnsured(ctx context.Context, op sqlc.Operation, ins
 
 func (c *Controller) loadSnapshot(ctx context.Context, tenantID, id string) (sqlc.Snapshot, error) {
 	var snap sqlc.Snapshot
-	err := c.tx(ctx, tenantID, func(q *sqlc.Queries, _ pgx.Tx) error {
+	err := c.scopeReadOnly(ctx, tenantID, func(q *sqlc.Queries) error {
 		var err error
 		snap, err = q.GetSnapshotByID(ctx, sqlc.GetSnapshotByIDParams{TenantID: tenantID, ID: id})
 		return err
@@ -272,7 +272,7 @@ func (c *Controller) beginSnapshotUploadTx(ctx context.Context, op sqlc.Operatio
 ) (updated sqlc.Snapshot, started, aborted bool, err error) {
 	updated = snap
 	started = true
-	err = c.tx(ctx, op.TenantID, func(q *sqlc.Queries, _ pgx.Tx) error {
+	err = c.scope(ctx, op.TenantID, func(q *sqlc.Queries) error {
 		started = true
 		aborted = false
 		if idleSnapshotTracked {
@@ -342,7 +342,7 @@ func (c *Controller) dispatchSnapshotUpload(ctx context.Context, op sqlc.Operati
 
 func (c *Controller) commitIdleSnapshotDispatch(ctx context.Context, op sqlc.Operation, inst sqlc.AgentInstance, snapID string) (bool, error) {
 	aborted := false
-	err := c.tx(ctx, op.TenantID, func(q *sqlc.Queries, _ pgx.Tx) error {
+	err := c.scope(ctx, op.TenantID, func(q *sqlc.Queries) error {
 		aborted = false
 		if _, lerr := q.LockInstance(ctx, sqlc.LockInstanceParams{TenantID: op.TenantID, ID: inst.ID}); lerr != nil {
 			if errors.Is(lerr, pgx.ErrNoRows) {
@@ -445,7 +445,7 @@ func (c *Controller) awaitSnapshot(ctx context.Context, op sqlc.Operation, inst 
 	if err != nil {
 		return next{}, fmt.Errorf("load snapshot %s: %w", op.SnapshotID.String, err)
 	}
-	err = c.tx(ctx, op.TenantID, func(q *sqlc.Queries, _ pgx.Tx) error {
+	err = c.scope(ctx, op.TenantID, func(q *sqlc.Queries) error {
 		if _, err := q.LockSnapshotInstance(ctx, sqlc.LockSnapshotInstanceParams{TenantID: inst.TenantID, ID: inst.ID}); err != nil {
 			return err
 		}
@@ -493,7 +493,7 @@ func (c *Controller) snapshotFailed(ctx context.Context, op sqlc.Operation, inst
 		return c.fail(ctx, op, inst, ReasonSnapshotFailed, msg)
 	}
 	alreadyFinished := false
-	err := c.tx(ctx, op.TenantID, func(q *sqlc.Queries, _ pgx.Tx) error {
+	err := c.scope(ctx, op.TenantID, func(q *sqlc.Queries) error {
 		alreadyFinished = false
 		if _, lerr := q.LockInstance(ctx, sqlc.LockInstanceParams{TenantID: op.TenantID, ID: inst.ID}); lerr != nil && !errors.Is(lerr, pgx.ErrNoRows) {
 			return lerr
@@ -637,7 +637,7 @@ func (c *Controller) needsFreshNodeData(ctx context.Context, op sqlc.Operation, 
 
 func (c *Controller) rebuildDeleted(ctx context.Context, op sqlc.Operation, inst sqlc.AgentInstance) (next, error) {
 	advance := c.needsFreshNodeData(ctx, op, inst)
-	err := c.tx(ctx, op.TenantID, func(q *sqlc.Queries, _ pgx.Tx) error {
+	err := c.scope(ctx, op.TenantID, func(q *sqlc.Queries) error {
 		if _, err := transitionRecoveryData(ctx, q, op, inst, advance); err != nil {
 			return err
 		}
@@ -685,7 +685,7 @@ func (c *Controller) reclaimDeleted(ctx context.Context, op sqlc.Operation, inst
 		return c.purged(ctx, op, inst)
 	}
 	advance := c.needsFreshNodeData(ctx, op, inst)
-	err := c.tx(ctx, inst.TenantID, func(q *sqlc.Queries, _ pgx.Tx) error {
+	err := c.scope(ctx, inst.TenantID, func(q *sqlc.Queries) error {
 		if _, err := transitionRecoveryData(ctx, q, op, inst, advance); err != nil {
 			return err
 		}
@@ -821,7 +821,7 @@ func (c *Controller) awaitRestore(ctx context.Context, op sqlc.Operation, inst s
 }
 
 func (c *Controller) restored(ctx context.Context, op sqlc.Operation, inst sqlc.AgentInstance) (next, error) {
-	err := c.tx(ctx, inst.TenantID, func(q *sqlc.Queries, _ pgx.Tx) error {
+	err := c.scope(ctx, inst.TenantID, func(q *sqlc.Queries) error {
 		if _, err := q.LockSnapshotInstance(ctx, sqlc.LockSnapshotInstanceParams{TenantID: inst.TenantID, ID: inst.ID}); err != nil {
 			return err
 		}
@@ -882,7 +882,7 @@ func (c *Controller) instanceSnapshotKey(ctx context.Context, inst sqlc.AgentIns
 		if err != nil {
 			return nil, err
 		}
-		if err := c.tx(ctx, inst.TenantID, func(q *sqlc.Queries, _ pgx.Tx) error {
+		if err := c.scope(ctx, inst.TenantID, func(q *sqlc.Queries) error {
 			var err error
 			wrapped, err = q.SetInstanceSnapshotKey(ctx, sqlc.SetInstanceSnapshotKeyParams{TenantID: inst.TenantID, ID: inst.ID, SnapshotKey: fresh})
 			return err
@@ -912,7 +912,7 @@ func (c *Controller) startSnapshotUploadV2(ctx context.Context, op sqlc.Operatio
 		return c.snapshotFailed(ctx, op, inst, "the instance snapshot key could not be prepared")
 	}
 	var prev *sqlc.Snapshot
-	if err := c.tx(ctx, op.TenantID, func(q *sqlc.Queries, _ pgx.Tx) error {
+	if err := c.scope(ctx, op.TenantID, func(q *sqlc.Queries) error {
 		if err := q.SetSnapshotFormat(ctx, sqlc.SetSnapshotFormatParams{TenantID: snap.TenantID, ID: snap.ID, FormatVersion: snapshot.FormatV2}); err != nil {
 			return err
 		}
@@ -1073,7 +1073,7 @@ func (c *Controller) protectRestoreSource(ctx context.Context, op sqlc.Operation
 }
 
 func (c *Controller) verifyCrossInstanceRestoreGrant(ctx context.Context, op sqlc.Operation, inst sqlc.AgentInstance, snap sqlc.Snapshot) error {
-	return c.tx(ctx, op.TenantID, func(q *sqlc.Queries, _ pgx.Tx) error {
+	return c.scopeReadOnly(ctx, op.TenantID, func(q *sqlc.Queries) error {
 		grant, err := q.GetSnapshotRestoreGrantByOperation(ctx, sqlc.GetSnapshotRestoreGrantByOperationParams{
 			TenantID: op.TenantID, OperationID: op.ID,
 		})
@@ -1105,7 +1105,7 @@ func (c *Controller) startRestoreV2(ctx context.Context, op sqlc.Operation, inst
 	wrappedKey := inst.SnapshotKey
 	if snap.InstanceID != inst.ID {
 		var sourceInst sqlc.AgentInstance
-		if err := c.tx(ctx, op.TenantID, func(q *sqlc.Queries, _ pgx.Tx) error {
+		if err := c.scopeReadOnly(ctx, op.TenantID, func(q *sqlc.Queries) error {
 			var err error
 			sourceInst, err = q.GetInstanceAnyState(ctx, sqlc.GetInstanceAnyStateParams{
 				TenantID: snap.TenantID, ID: snap.InstanceID,
@@ -1128,7 +1128,7 @@ func (c *Controller) startRestoreV2(ctx context.Context, op sqlc.Operation, inst
 		return c.fail(ctx, op, inst, ReasonRestoreFailed, "the snapshot key could not be opened")
 	}
 	var packs []sqlc.SnapshotPack
-	if err := c.tx(ctx, op.TenantID, func(q *sqlc.Queries, _ pgx.Tx) error {
+	if err := c.scopeReadOnly(ctx, op.TenantID, func(q *sqlc.Queries) error {
 		var err error
 		packs, err = q.ListSnapshotPacks(ctx, sqlc.ListSnapshotPacksParams{TenantID: snap.TenantID, SnapshotID: snap.ID})
 		return err

@@ -318,8 +318,8 @@ type lockRaceStore struct {
 	lockOrder  []string
 }
 
-func (*lockRaceStore) WithScope(context.Context, store.Scope, func(*sqlc.Queries) error) error {
-	return errors.New("unexpected scope")
+func (s *lockRaceStore) WithScope(_ context.Context, _ store.Scope, fn func(*sqlc.Queries) error) error {
+	return fn(sqlc.New(s))
 }
 
 func (s *lockRaceStore) WithScopeTx(_ context.Context, _ store.Scope, fn func(*sqlc.Queries, pgx.Tx) error) error {

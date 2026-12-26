@@ -47,7 +47,7 @@ func PinRecovery(ctx context.Context, q *sqlc.Queries, inst sqlc.AgentInstance, 
 }
 
 func (c *Controller) protectRecovery(ctx context.Context, op sqlc.Operation, inst sqlc.AgentInstance) error {
-	return c.tx(ctx, inst.TenantID, func(q *sqlc.Queries, _ pgx.Tx) error {
+	return c.scope(ctx, inst.TenantID, func(q *sqlc.Queries) error {
 		if _, err := q.LockSnapshotInstance(ctx, sqlc.LockSnapshotInstanceParams{TenantID: inst.TenantID, ID: inst.ID}); err != nil {
 			return err
 		}

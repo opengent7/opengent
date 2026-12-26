@@ -63,7 +63,7 @@ func (c *Controller) cancelWaiting(ctx context.Context, op sqlc.Operation, inst 
 		finalState domain.InstanceState
 		withdrew   bool
 	)
-	err := c.tx(ctx, op.TenantID, func(q *sqlc.Queries, _ pgx.Tx) error {
+	err := c.scope(ctx, op.TenantID, func(q *sqlc.Queries) error {
 		curInst, err := q.LockInstance(ctx, sqlc.LockInstanceParams{TenantID: op.TenantID, ID: op.InstanceID})
 		if errors.Is(err, pgx.ErrNoRows) {
 			return nil
@@ -149,7 +149,7 @@ func (c *Controller) withdrawUnschedulable(ctx context.Context, op sqlc.Operatio
 	if retryPhase == phaseSnapshotEnsure {
 		reason = WithdrawUnschedulableSnapshot
 	}
-	err := c.tx(ctx, op.TenantID, func(q *sqlc.Queries, _ pgx.Tx) error {
+	err := c.scope(ctx, op.TenantID, func(q *sqlc.Queries) error {
 		_, err := q.WithdrawOperation(ctx, sqlc.WithdrawOperationParams{
 			TenantID: op.TenantID, ID: op.ID, WithdrawReason: reason, WithdrawMessage: detail,
 		})
@@ -209,7 +209,7 @@ func (c *Controller) cancelled(ctx context.Context, op sqlc.Operation, inst sqlc
 	c.clearCommittedOpAudits(op.ID)
 	c.forgetStartupPause(op.ID)
 	var finalState domain.InstanceState
-	err := c.tx(ctx, inst.TenantID, func(q *sqlc.Queries, _ pgx.Tx) error {
+	err := c.scope(ctx, inst.TenantID, func(q *sqlc.Queries) error {
 		cur, err := q.LockInstance(ctx, sqlc.LockInstanceParams{TenantID: inst.TenantID, ID: inst.ID})
 		switch {
 		case errors.Is(err, pgx.ErrNoRows):
