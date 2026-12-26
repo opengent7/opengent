@@ -9,6 +9,7 @@ import (
 	"strings"
 	"sync"
 	"testing"
+	"time"
 
 	"github.com/jackc/pgx/v5"
 	"github.com/stretchr/testify/require"
@@ -97,6 +98,19 @@ func TestPostgresPoolConcurrentCrossPoolRoleInitAndExternalCleanup(t *testing.T)
 	t.Cleanup(terminate)
 
 	roleName := "og_cross_pool_role_" + newRunID()
+	adminConn, err := pgx.Connect(ctx, sharedURL)
+	require.NoError(t, err)
+	t.Cleanup(func() {
+		cleanCtx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+		defer cancel()
+		if _, dropErr := adminConn.Exec(cleanCtx, "DROP ROLE IF EXISTS "+pgx.Identifier{roleName}.Sanitize()); dropErr != nil {
+			t.Errorf("drop test role %s: %v", roleName, dropErr)
+		}
+		if closeErr := adminConn.Close(cleanCtx); closeErr != nil {
+			t.Errorf("close admin conn: %v", closeErr)
+		}
+	})
+
 	t.Setenv("OPENGENT_TEST_DATABASE_URL", sharedURL)
 
 	migrateWithClusterRole := func(ctx context.Context, dbURL string) error {
@@ -121,47 +135,70 @@ func TestPostgresPoolConcurrentCrossPoolRoleInitAndExternalCleanup(t *testing.T)
 	}
 
 	poolA := NewPostgresPool(migrateWithClusterRole)
+	t.Cleanup(func() {
+		if closeErr := poolA.Close(); closeErr != nil {
+			t.Errorf("close poolA: %v", closeErr)
+		}
+	})
 	poolB := NewPostgresPool(migrateWithClusterRole)
 	t.Cleanup(func() {
-		require.NoError(t, poolA.Close())
-		require.NoError(t, poolB.Close())
-	})
-
-	t.Run("concurrent_init", func(t *testing.T) {
-		startGate := make(chan struct{})
-		var wg sync.WaitGroup
-		errs := make(chan error, 2)
-
-		for _, pool := range []*PostgresPool{poolA, poolB} {
-			wg.Add(1)
-			go func(p *PostgresPool) {
-				defer wg.Done()
-				<-startGate
-				dbURL := p.FreshMigratedDB(t)
-				conn, err := pgx.Connect(ctx, dbURL)
-				if err != nil {
-					errs <- err
-					return
-				}
-				defer func() { _ = conn.Close(context.Background()) }()
-				var got int
-				if err := conn.QueryRow(ctx, `SELECT id FROM probe`).Scan(&got); err != nil {
-					errs <- err
-					return
-				}
-				if got != 1 {
-					errs <- fmt.Errorf("unexpected probe value %d", got)
-				}
-			}(pool)
-		}
-
-		close(startGate)
-		wg.Wait()
-		close(errs)
-		for err := range errs {
-			require.NoError(t, err)
+		if closeErr := poolB.Close(); closeErr != nil {
+			t.Errorf("close poolB: %v", closeErr)
 		}
 	})
+
+	type workerResult struct {
+		pool   *PostgresPool
+		dbName string
+		err    error
+	}
+
+	results := make(chan workerResult, 2)
+	startGate := make(chan struct{})
+	var wg sync.WaitGroup
+
+	for _, pool := range []*PostgresPool{poolA, poolB} {
+		wg.Add(1)
+		go func(p *PostgresPool) {
+			defer wg.Done()
+			<-startGate
+			dbName, dbURL, err := p.freshMigratedDB(ctx)
+			if err != nil {
+				results <- workerResult{pool: p, err: err}
+				return
+			}
+			conn, err := pgx.Connect(ctx, dbURL)
+			if err != nil {
+				results <- workerResult{pool: p, dbName: dbName, err: err}
+				return
+			}
+			defer func() { _ = conn.Close(context.Background()) }()
+			var got int
+			if err := conn.QueryRow(ctx, `SELECT id FROM probe`).Scan(&got); err != nil {
+				results <- workerResult{pool: p, dbName: dbName, err: err}
+				return
+			}
+			if got != 1 {
+				results <- workerResult{pool: p, dbName: dbName, err: fmt.Errorf("unexpected probe value %d", got)}
+				return
+			}
+			results <- workerResult{pool: p, dbName: dbName}
+		}(pool)
+	}
+
+	close(startGate)
+	wg.Wait()
+	close(results)
+
+	for res := range results {
+		if res.dbName != "" {
+			cleanCtx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
+			dropErr := res.pool.dropDB(cleanCtx, res.dbName)
+			cancel()
+			require.NoError(t, dropErr)
+		}
+		require.NoError(t, res.err)
+	}
 
 	tplA, tplB := poolA.templateDB, poolB.templateDB
 	require.NotEmpty(t, tplA)
@@ -169,17 +206,117 @@ func TestPostgresPoolConcurrentCrossPoolRoleInitAndExternalCleanup(t *testing.T)
 	require.NoError(t, poolA.Close())
 	require.NoError(t, poolB.Close())
 
-	adminConn, err := pgx.Connect(ctx, sharedURL)
-	require.NoError(t, err)
-	t.Cleanup(func() {
-		_, _ = adminConn.Exec(context.Background(), "DROP ROLE IF EXISTS "+pgx.Identifier{roleName}.Sanitize())
-		_ = adminConn.Close(context.Background())
-	})
-
 	var remainingTemplates int
 	require.NoError(t, adminConn.QueryRow(ctx,
 		`SELECT count(*) FROM pg_database WHERE datname = ANY($1)`,
 		[]string{tplA, tplB},
 	).Scan(&remainingTemplates))
 	require.Equal(t, 0, remainingTemplates, "external template databases must be dropped on Close")
+}
+
+func TestPostgresPoolConcurrentEmptyAndMigratedAppRoleInit(t *testing.T) {
+	ctx := context.Background()
+	sharedURL, terminate, err := StartPostgres(ctx)
+	require.NoError(t, err)
+	t.Cleanup(terminate)
+
+	t.Setenv("OPENGENT_TEST_DATABASE_URL", sharedURL)
+
+	appRoleMigration := func(ctx context.Context, dbURL string) error {
+		conn, err := pgx.Connect(ctx, dbURL)
+		if err != nil {
+			return err
+		}
+		defer func() { _ = conn.Close(ctx) }()
+		_, err = conn.Exec(ctx, `
+			DO $$
+			BEGIN
+				IF NOT EXISTS (SELECT 1 FROM pg_roles WHERE rolname = 'opengent_app') THEN
+					PERFORM pg_sleep(0.05);
+					CREATE ROLE opengent_app NOLOGIN;
+				END IF;
+			END
+			$$;
+			GRANT USAGE ON SCHEMA public TO opengent_app;
+		`)
+		return err
+	}
+
+	emptyPool := NewPostgresPool(nil)
+	t.Cleanup(func() {
+		if closeErr := emptyPool.Close(); closeErr != nil {
+			t.Errorf("close emptyPool: %v", closeErr)
+		}
+	})
+	migratedPool := NewPostgresPool(appRoleMigration)
+	t.Cleanup(func() {
+		if closeErr := migratedPool.Close(); closeErr != nil {
+			t.Errorf("close migratedPool: %v", closeErr)
+		}
+	})
+
+	type outcome struct {
+		pool   *PostgresPool
+		dbName string
+		err    error
+	}
+
+	outcomes := make(chan outcome, 2)
+	startGate := make(chan struct{})
+	var wg sync.WaitGroup
+
+	wg.Add(2)
+	go func() {
+		defer wg.Done()
+		<-startGate
+		dbName, dbURL, err := emptyPool.freshEmptyDB(ctx)
+		if err != nil {
+			outcomes <- outcome{pool: emptyPool, err: err}
+			return
+		}
+		if err := appRoleMigration(ctx, dbURL); err != nil {
+			outcomes <- outcome{pool: emptyPool, dbName: dbName, err: err}
+			return
+		}
+		outcomes <- outcome{pool: emptyPool, dbName: dbName}
+	}()
+	go func() {
+		defer wg.Done()
+		<-startGate
+		dbName, dbURL, err := migratedPool.freshMigratedDB(ctx)
+		if err != nil {
+			outcomes <- outcome{pool: migratedPool, err: err}
+			return
+		}
+		conn, err := pgx.Connect(ctx, dbURL)
+		if err != nil {
+			outcomes <- outcome{pool: migratedPool, dbName: dbName, err: err}
+			return
+		}
+		defer func() { _ = conn.Close(context.Background()) }()
+		var canLogin bool
+		if err := conn.QueryRow(ctx, `SELECT rolcanlogin FROM pg_roles WHERE rolname = 'opengent_app'`).Scan(&canLogin); err != nil {
+			outcomes <- outcome{pool: migratedPool, dbName: dbName, err: err}
+			return
+		}
+		if canLogin {
+			outcomes <- outcome{pool: migratedPool, dbName: dbName, err: fmt.Errorf("opengent_app must be NOLOGIN")}
+			return
+		}
+		outcomes <- outcome{pool: migratedPool, dbName: dbName}
+	}()
+
+	close(startGate)
+	wg.Wait()
+	close(outcomes)
+
+	for out := range outcomes {
+		if out.dbName != "" {
+			cleanCtx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
+			dropErr := out.pool.dropDB(cleanCtx, out.dbName)
+			cancel()
+			require.NoError(t, dropErr)
+		}
+		require.NoError(t, out.err)
+	}
 }
