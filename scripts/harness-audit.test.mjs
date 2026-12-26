@@ -26,6 +26,7 @@ import {
   computePreCloseoutSuites,
   computePublishImpact,
   computeReviewSequencingHint,
+  createConcurrencyLimiter,
   evaluateGoBuildExpr,
   buildPreflightPlan,
   EXIT_BLOCKED,
@@ -3919,6 +3920,262 @@ exit 0
     const goCheck = asyncFail.checks.find((c) => c.id === "go-changed-packages");
     assert.equal(goCheck.status, "FAIL");
     assert.match(goCheck.reason, /injected go test failure/);
+  } finally {
+    rmSync(work, { recursive: true, force: true });
+  }
+});
+
+test("runPreflightAsync parallelizes intra-check subcommands within concurrency cap while serializing golangci-lint and preserving first-failure order", async () => {
+  const work = mkdtempSync(join(tmpdir(), "og-preflight-intracheck-"));
+  const repo = join(work, "repo");
+  const fakeBin = join(work, "bin");
+  mkdirSync(join(repo, "server/internal/pkg"), { recursive: true });
+  mkdirSync(join(repo, "server/test"), { recursive: true });
+  mkdirSync(join(repo, "admin-web/scripts"), { recursive: true });
+  mkdirSync(join(repo, "admin-web/src/lib"), { recursive: true });
+  mkdirSync(join(repo, "scripts"), { recursive: true });
+  mkdirSync(fakeBin, { recursive: true });
+
+  const gitEnv = {
+    ...cleanBaseEnv,
+    GIT_AUTHOR_NAME: "test",
+    GIT_AUTHOR_EMAIL: "test@example.com",
+    GIT_COMMITTER_NAME: "test",
+    GIT_COMMITTER_EMAIL: "test@example.com",
+  };
+  const runGit = (args) => {
+    const res = spawnSync("git", args, { cwd: repo, env: gitEnv, encoding: "utf8" });
+    assert.equal(res.status, 0, `git ${args.join(" ")} failed: ${res.stderr}`);
+  };
+
+  try {
+    runGit(["init", "-q"]);
+    writeFileSync(join(repo, "server/go.mod"), "module example.com/test\n\ngo 1.26\n");
+    writeFileSync(join(repo, "server/internal/pkg/pkg.go"), "package pkg\nfunc Ping() {}\n");
+    writeFileSync(join(repo, "server/test/int_test.go"), "//go:build integration\npackage test\n");
+    writeFileSync(join(repo, "admin-web/scripts/check-i18n.mjs"), "process.exit(0);\n");
+    writeFileSync(join(repo, "admin-web/src/lib/util.ts"), "export const a = 1;\n");
+    runGit(["add", "."]);
+    runGit(["commit", "-q", "-m", "init"]);
+
+    // Modify server unit + server/test so go-changed-packages plans 4 subcommands:
+    // unit golangci-lint, unit go test -short, integration golangci-lint, integration go test -c.
+    writeFileSync(join(repo, "server/internal/pkg/pkg.go"), "package pkg\nfunc Ping() { _ = 1 }\n");
+    writeFileSync(join(repo, "server/test/int_test.go"), "//go:build integration\npackage test\nvar _ = 1\n");
+
+    const lintOverlapFile = join(work, "lint-overlap.txt");
+    const peakFile = join(work, "peak.txt");
+    const executedCmdsFile = join(work, "executed.txt");
+    const activeLockDir = join(work, "active");
+    const lintLockDir = join(work, "lint-active");
+    mkdirSync(activeLockDir, { recursive: true });
+    mkdirSync(lintLockDir, { recursive: true });
+
+    writeFileSync(
+      join(fakeBin, "go"),
+      `#!/usr/bin/env bash
+set -euo pipefail
+"${process.execPath}" --input-type=module -e '
+import { appendFileSync, readdirSync, rmSync, writeFileSync } from "node:fs";
+import { join } from "node:path";
+const args = process.argv.slice(1);
+const isLint = args[0] === "tool" && args[1] === "golangci-lint";
+const isUnitLint = isLint && !args.includes("--build-tags=integration");
+const isIntLint = isLint && args.includes("--build-tags=integration");
+const isUnitTest = args[0] === "test" && args[1] === "-short";
+const isIntCompile = args[0] === "test" && args[1] === "-tags=integration";
+const cmdId = isUnitLint ? "unit-lint" : isIntLint ? "int-lint" : isUnitTest ? "unit-test" : isIntCompile ? "int-compile" : "other";
+const id = process.pid + "-" + Math.random().toString(36).slice(2);
+const activeDir = ${JSON.stringify(activeLockDir)};
+const lintDir = ${JSON.stringify(lintLockDir)};
+writeFileSync(join(activeDir, id), "1");
+if (isLint) writeFileSync(join(lintDir, id), "1");
+try {
+  appendFileSync(${JSON.stringify(executedCmdsFile)}, cmdId + "\\n");
+  const activeCount = readdirSync(activeDir).length;
+  appendFileSync(${JSON.stringify(peakFile)}, String(activeCount) + "\\n");
+  if (isLint) {
+    const lintCount = readdirSync(lintDir).length;
+    if (lintCount > 1) appendFileSync(${JSON.stringify(lintOverlapFile)}, "OVERLAP:" + lintCount + "\\n");
+  }
+  const failMode = process.env.OG_FAIL_ORDER_TEST === "1";
+  const delayMs = failMode ? (isUnitLint ? 180 : 20) : 120;
+  await new Promise((r) => setTimeout(r, delayMs));
+  if (failMode && isUnitLint) { console.error("first-command-lint-error"); process.exitCode = 1; }
+  if (failMode && isUnitTest) { console.error("second-command-fast-test-error"); process.exitCode = 1; }
+} finally {
+  rmSync(join(activeDir, id), { force: true });
+  if (isLint) rmSync(join(lintDir, id), { force: true });
+}
+' "$@"
+`,
+      { mode: 0o755 },
+    );
+
+    const baseEnv = { ...cleanBaseEnv, PATH: `${fakeBin}:${cleanBaseEnv.PATH || ""}` };
+    const plan = buildPreflightPlan(repo, ["server/internal/pkg/pkg.go", "server/test/int_test.go"], { env: baseEnv });
+    const goCheck = plan.find((c) => c.id === "go-changed-packages");
+    assert.ok(goCheck);
+
+    // Run only go-changed-packages via runPreflightAsync (concurrency=3):
+    // golangci-lint runs serialized with itself (overlap=0), while overlapping with go test -short & integration compile (peak >= 2, <= 3).
+    const res = await runPreflightAsync(repo, { env: baseEnv, concurrency: 3 });
+    assert.equal(res.status, "PASS", `expected PASS, got ${JSON.stringify(res.checks)}`);
+    assert.equal(existsSync(lintOverlapFile), false, "unit and integration golangci-lint must not overlap");
+    const executed = readFileSyncSafe(executedCmdsFile).trim().split("\n").filter(Boolean).sort();
+    assert.deepEqual(executed, ["int-compile", "int-lint", "unit-lint", "unit-test"], "all 4 planned Go subcommands must execute once");
+    const samples = readFileSyncSafe(peakFile).trim().split("\n").filter(Boolean).map(Number);
+    const peak = Math.max(...samples);
+    assert.ok(peak >= 2 && peak <= 3, `expected intra-check peak in [2,3], got ${peak} (samples=${samples.join(",")})`);
+
+    // Deterministic first-failure ordering: even though unit test fails in 20ms and unit lint fails in 180ms,
+    // reason must report the earlier command (golangci-lint) deterministically.
+    const failRes = await runPreflightAsync(repo, { env: { ...baseEnv, OG_FAIL_ORDER_TEST: "1" }, concurrency: 3 });
+    assert.equal(failRes.status, "FAIL");
+    const failedGo = failRes.checks.find((c) => c.id === "go-changed-packages");
+    assert.equal(failedGo.status, "FAIL");
+    assert.match(failedGo.reason, /first-command-lint-error/);
+  } finally {
+    rmSync(work, { recursive: true, force: true });
+  }
+});
+
+test("createConcurrencyLimiter enforces atomic FIFO permit handoff under microtask interleaving and rejections, and t3code preparation respects concurrency=1", async () => {
+  // 1. Atomic FIFO permit transfer under microtask interleaving + worker rejection.
+  const limit1 = createConcurrencyLimiter(1);
+  let active = 0;
+  let peak = 0;
+  const order = [];
+  let releaseA;
+  const aGate = new Promise((r) => {
+    releaseA = r;
+  });
+
+  const pA = limit1(async () => {
+    active += 1;
+    peak = Math.max(peak, active);
+    order.push("A-start");
+    await aGate;
+    order.push("A-end");
+    active -= 1;
+    return "A";
+  });
+  const pB = limit1(async () => {
+    active += 1;
+    peak = Math.max(peak, active);
+    order.push("B-start");
+    await Promise.resolve();
+    order.push("B-end");
+    active -= 1;
+    throw new Error("boom-B");
+  });
+  // Release A and yield two microtasks so A's finally hands off the permit to queued B
+  // before C arrives; an implementation that decrements active before resuming B allows C to jump the queue.
+  releaseA();
+  await Promise.resolve();
+  await Promise.resolve();
+  const pC = limit1(async () => {
+    active += 1;
+    peak = Math.max(peak, active);
+    order.push("C-start");
+    await Promise.resolve();
+    active -= 1;
+    return "C";
+  });
+
+  assert.equal(await pA, "A");
+  await assert.rejects(pB, /boom-B/);
+  assert.equal(await pC, "C");
+  assert.equal(peak, 1, `limiter(1) must never exceed peak 1, got ${peak}`);
+  assert.deepEqual(order, ["A-start", "A-end", "B-start", "B-end", "C-start"]);
+
+  // 2. Mixed docs + t3code gitlink plan at concurrency=1 must not run t3code prepareT3Run while docs check holds the permit.
+  const work = mkdtempSync(join(tmpdir(), "og-preflight-t3-serial-"));
+  try {
+    const repo = join(work, "repo");
+    const t3Dir = join(repo, "t3code");
+    const eventsLog = join(work, "events.log");
+    const fakeBin = join(work, "bin");
+    mkdirSync(join(repo, "docs"), { recursive: true });
+    mkdirSync(join(repo, "scripts"), { recursive: true });
+    mkdirSync(t3Dir, { recursive: true });
+    mkdirSync(fakeBin, { recursive: true });
+
+    const gitEnv = {
+      ...cleanBaseEnv,
+      GIT_AUTHOR_NAME: "test",
+      GIT_AUTHOR_EMAIL: "test@example.com",
+      GIT_COMMITTER_NAME: "test",
+      GIT_COMMITTER_EMAIL: "test@example.com",
+    };
+    const runGit = (cwd, args) => {
+      const r = spawnSync("git", args, { cwd, env: gitEnv, encoding: "utf8" });
+      assert.equal(r.status, 0, r.stderr);
+      return r.stdout.trim();
+    };
+    runGit(t3Dir, ["init", "-q", "-b", "main"]);
+    writeFileSync(join(t3Dir, "a.ts"), "export const a = 1;\n");
+    runGit(t3Dir, ["add", "."]);
+    runGit(t3Dir, ["commit", "-q", "-m", "t3-init"]);
+    const t3Sha1 = runGit(t3Dir, ["rev-parse", "HEAD"]);
+
+    runGit(repo, ["init", "-q", "-b", "main"]);
+    writeFileSync(join(repo, "docs/guide.md"), "# Guide\n");
+    writeFileSync(
+      join(repo, "scripts/check-doc-links.mjs"),
+      `import { appendFileSync } from "node:fs";
+appendFileSync(${JSON.stringify(eventsLog)}, "doc-start\\n");
+await new Promise((r) => setTimeout(r, 150));
+appendFileSync(${JSON.stringify(eventsLog)}, "doc-end\\n");
+`,
+    );
+    writeFileSync(
+      join(repo, "scripts/t3code-fast-check.sh"),
+      `#!/usr/bin/env bash
+echo "t3-fast-check" >> ${JSON.stringify(eventsLog)}
+exit 3
+`,
+      { mode: 0o755 },
+    );
+    runGit(repo, ["add", "docs/guide.md", "scripts/check-doc-links.mjs", "scripts/t3code-fast-check.sh"]);
+    runGit(repo, ["update-index", "--add", "--cacheinfo", `160000,${t3Sha1},t3code`]);
+    runGit(repo, ["commit", "-q", "-m", "init"]);
+    const baseSha = runGit(repo, ["rev-parse", "HEAD"]);
+
+    writeFileSync(join(repo, "docs/guide.md"), "# Guide 2\n");
+    writeFileSync(join(t3Dir, "a.ts"), "export const a = 2;\n");
+    runGit(t3Dir, ["add", "."]);
+    runGit(t3Dir, ["commit", "-q", "-m", "t3-next"]);
+    const t3Sha2 = runGit(t3Dir, ["rev-parse", "HEAD"]);
+    runGit(repo, ["update-index", "--cacheinfo", `160000,${t3Sha2},t3code`]);
+
+    const realGit = spawnSync("which", ["git"], { env: cleanBaseEnv, encoding: "utf8" }).stdout.trim();
+    writeFileSync(
+      join(fakeBin, "git"),
+      `#!/usr/bin/env bash
+if [ "\${OG_LOG_GIT:-0}" = "1" ] && [ "\${1:-}" = "ls-tree" ]; then
+  echo "git-ls-tree" >> ${JSON.stringify(eventsLog)}
+fi
+exec ${JSON.stringify(realGit)} "$@"
+`,
+      { mode: 0o755 },
+    );
+
+    const runEnv = { ...gitEnv, PATH: `${fakeBin}:${gitEnv.PATH || ""}`, OG_LOG_GIT: "1" };
+    const plan = buildPreflightPlan(repo, ["docs/guide.md", "t3code"], { baseRef: baseSha, env: gitEnv });
+    const docCheck = plan.find((c) => c.id === "doc-links-and-headers");
+    const t3Check = plan.find((c) => c.id === "t3code-preflight");
+    assert.ok(docCheck && t3Check);
+
+    const lim = createConcurrencyLimiter(1);
+    await Promise.all([
+      docCheck.asyncRunner(repo, { env: runEnv, runLimited: lim }),
+      t3Check.asyncRunner(repo, { env: runEnv, runLimited: lim }),
+    ]);
+    const events = readFileSyncSafe(eventsLog).trim().split("\n").filter(Boolean);
+    const docEndIdx = events.indexOf("doc-end");
+    const firstGitIdx = events.indexOf("git-ls-tree");
+    assert.ok(docEndIdx >= 0 && firstGitIdx > docEndIdx, `t3code git preparation overlapped doc check: ${JSON.stringify(events)}`);
   } finally {
     rmSync(work, { recursive: true, force: true });
   }
