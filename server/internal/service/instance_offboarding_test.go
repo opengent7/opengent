@@ -420,18 +420,11 @@ func TestRebuildUnavailableChecksRunningQuota(t *testing.T) {
 					*dest[6].(*string) = SnapshotAvailable
 					return nil
 				}}
-			case strings.Contains(query, "-- name: GetTenant "):
-				return funcRow{scan: func(dest ...any) error {
-					*dest[0].(*string) = "tnt_1"
-					*dest[4].(*string) = "pln_default"
-					return nil
-				}}
-			case strings.Contains(query, "-- name: GetPlan "):
-				return funcRow{scan: func(dest ...any) error {
-					*dest[0].(*string) = "pln_default"
-					*dest[3].(*[]byte) = []byte(`{"member_running_instances":1}`)
-					return nil
-				}}
+			case strings.Contains(query, "-- name: GetTenantWithPlan "):
+				return quotaTenantWithPlanRow{
+					t: sqlc.Tenant{ID: "tnt_1", PlanID: "pln_default"},
+					p: sqlc.Plan{ID: "pln_default", DefaultQuotas: []byte(`{"member_running_instances":1}`)},
+				}
 			case strings.Contains(query, "-- name: GetMembershipQuota "):
 				return funcRow{scan: func(dest ...any) error { *dest[0].(*[]byte) = []byte(`{}`); return nil }}
 			case strings.Contains(query, "-- name: InstanceUsage "):
