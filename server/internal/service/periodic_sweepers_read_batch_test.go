@@ -747,21 +747,27 @@ type periodicSweeperStubSubTransport struct{}
 func (periodicSweeperStubSubTransport) StartSubscriptionDevice(context.Context, gateway.SubscriptionStartDeviceRequest) (gateway.SubscriptionStartDeviceResponse, error) {
 	return gateway.SubscriptionStartDeviceResponse{}, nil
 }
+
 func (periodicSweeperStubSubTransport) PollSubscriptionDevice(context.Context, gateway.SubscriptionPollDeviceRequest) (gateway.SubscriptionPollDeviceResponse, error) {
 	return gateway.SubscriptionPollDeviceResponse{}, nil
 }
+
 func (periodicSweeperStubSubTransport) ExchangeSubscriptionCode(context.Context, gateway.SubscriptionExchangeCodeRequest) (gateway.SubscriptionExchangeCodeResponse, error) {
 	return gateway.SubscriptionExchangeCodeResponse{}, nil
 }
+
 func (periodicSweeperStubSubTransport) RefreshSubscriptionToken(context.Context, gateway.SubscriptionRefreshTokenRequest) (gateway.SubscriptionRefreshTokenResponse, error) {
 	return gateway.SubscriptionRefreshTokenResponse{}, nil
 }
+
 func (periodicSweeperStubSubTransport) FetchSubscriptionUsage(context.Context, gateway.SubscriptionFetchUsageRequest) (gateway.SubscriptionFetchUsageResponse, error) {
 	return gateway.SubscriptionFetchUsageResponse{}, nil
 }
+
 func (periodicSweeperStubSubTransport) RevokeSubscriptionToken(context.Context, gateway.SubscriptionRevokeTokenRequest) (gateway.SubscriptionRevokeTokenResponse, error) {
 	return gateway.SubscriptionRevokeTokenResponse{}, nil
 }
+
 func (periodicSweeperStubSubTransport) EvictSubscriptionSession(context.Context, gateway.SubscriptionEvictSessionRequest) error {
 	return nil
 }
@@ -1592,7 +1598,7 @@ func TestPeriodicSweepersReadBatchReclaimMultiPageArchiveOrderAndErrors(t *testi
 				if idxArchList < 0 || idxArchPurge < 0 || idxCandP1 < 0 || idxCandP2 < 0 {
 					t.Fatalf("missing expected events in %v", events)
 				}
-				if !(idxArchList < idxArchPurge && idxArchPurge < idxCandP1 && idxCandP1 < idxCandP2) {
+				if idxArchList >= idxArchPurge || idxArchPurge >= idxCandP1 || idxCandP1 >= idxCandP2 {
 					t.Fatalf("archive expiration must finish before reclaim candidate listing; indices archList=%d archPurge=%d p1=%d p2=%d",
 						idxArchList, idxArchPurge, idxCandP1, idxCandP2)
 				}
