@@ -26,9 +26,10 @@ import (
 const backendCostSyncActor = "backend-cost-sync"
 
 const (
-	backendCostSyncBatch    = 20
-	backendCostRetryMinBase = 15 * time.Minute
-	backendCostRetryMax     = 6 * time.Hour
+	backendCostSyncBatch      = 20
+	backendCostUpsertBatchMax = 500
+	backendCostRetryMinBase   = 15 * time.Minute
+	backendCostRetryMax       = 6 * time.Hour
 )
 
 func backendCostRetryBackoff(interval time.Duration, failures int32) time.Duration {
@@ -167,17 +168,11 @@ func (s *ModelGatewayService) syncBackendCosts(ctx context.Context, scope store.
 			if err != nil {
 				return fmt.Errorf("list attempts: %w", err)
 			}
-			done := make(map[string]bool, len(attempts))
-			for _, a := range attempts {
-				if done[a.BackendTraceID] {
-					continue
-				}
-				done[a.BackendTraceID] = true
-				if err := upsertBackendCost(ctx, q, scope.TenantID, id, a, records[a.BackendTraceID], br.Unit, qpu, now); err != nil {
-					return err
-				}
-				out.Recorded++
+			recorded, err := upsertBackendCostsBatch(ctx, q, scope.TenantID, id, attempts, records, br.Unit, qpu, now)
+			if err != nil {
+				return err
 			}
+			out.Recorded = recorded
 		}
 		return q.TouchModelGatewayBackendCostsSynced(ctx, sqlc.TouchModelGatewayBackendCostsSyncedParams{
 			TenantID: scope.TenantID, ID: id, SyncedAt: ts(now),
@@ -190,9 +185,100 @@ func (s *ModelGatewayService) syncBackendCosts(ctx context.Context, scope store.
 	return out, nil
 }
 
-func upsertBackendCost(ctx context.Context, q *sqlc.Queries, tenantID, providerID string, a sqlc.ListBackendCostAttemptsRow,
+func upsertBackendCostsBatch(
+	ctx context.Context,
+	q *sqlc.Queries,
+	tenantID, providerID string,
+	attempts []sqlc.ListBackendCostAttemptsRow,
+	records map[string]modelgateway.UsageRequest,
+	unit, qpu string,
+	now time.Time,
+) (int, error) {
+	if len(attempts) == 0 {
+		return 0, nil
+	}
+	done := make(map[string]bool, len(attempts))
+	capSize := min(len(attempts), backendCostUpsertBatchMax)
+	params := sqlc.UpsertLLMBackendCostsBatchParams{
+		Ids:             make([]string, 0, capSize),
+		TenantID:        tenantID,
+		ProviderID:      providerID,
+		RequestIds:      make([]string, 0, capSize),
+		AttemptIds:      make([]string, 0, capSize),
+		BackendTraceIds: make([]string, 0, capSize),
+		StartedAts:      make([]pgtype.Timestamptz, 0, capSize),
+		RawUnits:        make([]string, 0, capSize),
+		CostCurrencies:  make([]string, 0, capSize),
+		ActualAmounts:   make([]pgtype.Numeric, 0, capSize),
+		StandardAmounts: make([]pgtype.Numeric, 0, capSize),
+		ActualUsds:      make([]pgtype.Numeric, 0, capSize),
+		QuotaPerUnits:   make([]string, 0, capSize),
+		EstimateAmounts: make([]pgtype.Numeric, 0, capSize),
+		SyncedAt:        ts(now),
+	}
+	flush := func() error {
+		if len(params.Ids) == 0 {
+			return nil
+		}
+		if err := ctx.Err(); err != nil {
+			return err
+		}
+		if err := q.UpsertLLMBackendCostsBatch(ctx, params); err != nil {
+			return err
+		}
+		params.Ids = params.Ids[:0]
+		params.RequestIds = params.RequestIds[:0]
+		params.AttemptIds = params.AttemptIds[:0]
+		params.BackendTraceIds = params.BackendTraceIds[:0]
+		params.StartedAts = params.StartedAts[:0]
+		params.RawUnits = params.RawUnits[:0]
+		params.CostCurrencies = params.CostCurrencies[:0]
+		params.ActualAmounts = params.ActualAmounts[:0]
+		params.StandardAmounts = params.StandardAmounts[:0]
+		params.ActualUsds = params.ActualUsds[:0]
+		params.QuotaPerUnits = params.QuotaPerUnits[:0]
+		params.EstimateAmounts = params.EstimateAmounts[:0]
+		return nil
+	}
+
+	recorded := 0
+	for _, a := range attempts {
+		if done[a.BackendTraceID] {
+			continue
+		}
+		done[a.BackendTraceID] = true
+		row, err := buildBackendCostParams(tenantID, providerID, a, records[a.BackendTraceID], unit, qpu, now)
+		if err != nil {
+			return 0, err
+		}
+		params.Ids = append(params.Ids, row.ID)
+		params.RequestIds = append(params.RequestIds, row.RequestID)
+		params.AttemptIds = append(params.AttemptIds, row.AttemptID)
+		params.BackendTraceIds = append(params.BackendTraceIds, row.BackendTraceID)
+		params.StartedAts = append(params.StartedAts, row.StartedAt)
+		params.RawUnits = append(params.RawUnits, row.RawUnit)
+		params.CostCurrencies = append(params.CostCurrencies, row.CostCurrency.String)
+		params.ActualAmounts = append(params.ActualAmounts, row.ActualAmount)
+		params.StandardAmounts = append(params.StandardAmounts, row.StandardAmount)
+		params.ActualUsds = append(params.ActualUsds, row.ActualUsd)
+		params.QuotaPerUnits = append(params.QuotaPerUnits, row.QuotaPerUnit.String)
+		params.EstimateAmounts = append(params.EstimateAmounts, row.EstimateAmount)
+		recorded++
+		if len(params.Ids) >= backendCostUpsertBatchMax {
+			if err := flush(); err != nil {
+				return 0, err
+			}
+		}
+	}
+	if err := flush(); err != nil {
+		return 0, err
+	}
+	return recorded, nil
+}
+
+func buildBackendCostParams(tenantID, providerID string, a sqlc.ListBackendCostAttemptsRow,
 	r modelgateway.UsageRequest, unit, qpu string, now time.Time,
-) error {
+) (sqlc.UpsertLLMBackendCostParams, error) {
 	var standard, actual string
 	for _, c := range r.Costs {
 		switch c.Basis {
@@ -216,7 +302,7 @@ func upsertBackendCost(ctx context.Context, q *sqlc.Queries, tenantID, providerI
 			continue
 		}
 		if err := f.dst.Scan(f.v); err != nil {
-			return fmt.Errorf("backend cost amount: %w", err)
+			return sqlc.UpsertLLMBackendCostParams{}, fmt.Errorf("backend cost amount: %w", err)
 		}
 	}
 	switch {
@@ -225,7 +311,7 @@ func upsertBackendCost(ctx context.Context, q *sqlc.Queries, tenantID, providerI
 	case a.ReplacedCostStatus.String == domain.LLMCostEstimated && a.ReplacedCostCurrency.String == "USD" && a.ReplacedCostAmount.Valid:
 		params.EstimateAmount = a.ReplacedCostAmount
 	}
-	return q.UpsertLLMBackendCost(ctx, params)
+	return params, nil
 }
 
 func (s *ModelGatewayService) auditBackendCostSync(ctx context.Context, scope store.Scope, id string, out *BackendCostSync, start, end time.Time, system *string) error {
@@ -392,46 +478,52 @@ func (s *ModelGatewayService) ListBackendCosts(ctx context.Context, from, to *ti
 			return nil, invalidArgument("page_token", errors.New("invalid page token"))
 		}
 	}
-	out := &BackendCostList{From: start.Format(time.DateOnly), To: end.Format(time.DateOnly), Totals: []BackendCostTotal{}, Items: []BackendCostItem{}}
 	since, until := start, end.AddDate(0, 0, 1)
 	provider := pgtype.Text{String: providerID, Valid: providerID != ""}
-	err = s.store.WithScope(ctx, store.Scope{TenantID: sc.TenantID, UserID: pr.UserID}, func(q *sqlc.Queries) error {
-		params := sqlc.ListLLMBackendCostsParams{TenantID: sc.TenantID, Since: ts(since), Until: ts(until), ProviderID: provider, RowLimit: int32(pageSize + 1)} //nolint:gosec // ≤ 201
-		if cursor != nil {
-			params.CursorAt, params.CursorID = ts(cursor.At), pgtype.Text{String: cursor.ID, Valid: true}
-		}
-		rows, err := q.ListLLMBackendCosts(ctx, params)
-		if err != nil {
-			return err
-		}
-		if len(rows) > pageSize {
-			last := rows[pageSize-1]
-			b, _ := json.Marshal(backendCostCursor{At: last.StartedAt.Time.UTC(), ID: last.ID})
-			out.NextPageToken, rows = base64.RawURLEncoding.EncodeToString(b), rows[:pageSize]
-		}
-		for _, r := range rows {
-			out.Items = append(out.Items, BackendCostItem{
-				ProviderID: r.ProviderID, ProviderName: r.ProviderName, RequestID: r.RequestID, AttemptID: r.AttemptID,
-				BackendRequestID: r.BackendTraceID, StartedAt: r.StartedAt.Time.UTC(), SyncedAt: r.SyncedAt.Time.UTC(), Unit: r.RawUnit,
-				Currency: r.CostCurrency.String, Actual: decimalString(r.ActualAmount), Standard: decimalString(r.StandardAmount),
-				ActualUSD: decimalString(r.ActualUsd), QuotaPerUnit: r.QuotaPerUnit.String, ReversedEstimateUSD: decimalString(r.EstimateAmount),
-			})
-		}
-		sums, err := q.SumLLMBackendCosts(ctx, sqlc.SumLLMBackendCostsParams{TenantID: sc.TenantID, Since: ts(since), Until: ts(until), ProviderID: provider})
-		if err != nil {
-			return err
-		}
-		for _, t := range sums {
-			out.Totals = append(out.Totals, BackendCostTotal{
-				ProviderID: t.ProviderID, ProviderName: t.ProviderName, Unit: t.RawUnit, RecordCount: t.RecordCount,
-				Actual: decimalString(t.ActualAmount), Standard: decimalString(t.StandardAmount), ActualUSD: decimalString(t.ActualUsd),
-				ReversedEstimateUSD: decimalString(t.EstimateAmount),
-			})
-		}
-		return nil
-	})
+	params := sqlc.ListLLMBackendCostsParams{TenantID: sc.TenantID, Since: ts(since), Until: ts(until), ProviderID: provider, RowLimit: int32(pageSize + 1)} //nolint:gosec // ≤ 201
+	if cursor != nil {
+		params.CursorAt, params.CursorID = ts(cursor.At), pgtype.Text{String: cursor.ID, Valid: true}
+	}
+	sumParams := sqlc.SumLLMBackendCostsParams{TenantID: sc.TenantID, Since: ts(since), Until: ts(until), ProviderID: provider}
+	var (
+		rows []sqlc.ListLLMBackendCostsRow
+		sums []sqlc.SumLLMBackendCostsRow
+	)
+	err = withScopeReadBatch(ctx, s.store, store.Scope{TenantID: sc.TenantID, UserID: pr.UserID, ReadOnly: true, RepeatableRead: true},
+		func(q *sqlc.Queries) error {
+			var qerr error
+			rows, qerr = q.ListLLMBackendCosts(ctx, params)
+			return qerr
+		},
+		func(q *sqlc.Queries) error {
+			var qerr error
+			sums, qerr = q.SumLLMBackendCosts(ctx, sumParams)
+			return qerr
+		},
+	)
 	if err != nil {
 		return nil, fmt.Errorf("backend costs: %w", err)
+	}
+	out := &BackendCostList{From: start.Format(time.DateOnly), To: end.Format(time.DateOnly), Totals: []BackendCostTotal{}, Items: []BackendCostItem{}}
+	if len(rows) > pageSize {
+		last := rows[pageSize-1]
+		b, _ := json.Marshal(backendCostCursor{At: last.StartedAt.Time.UTC(), ID: last.ID})
+		out.NextPageToken, rows = base64.RawURLEncoding.EncodeToString(b), rows[:pageSize]
+	}
+	for _, r := range rows {
+		out.Items = append(out.Items, BackendCostItem{
+			ProviderID: r.ProviderID, ProviderName: r.ProviderName, RequestID: r.RequestID, AttemptID: r.AttemptID,
+			BackendRequestID: r.BackendTraceID, StartedAt: r.StartedAt.Time.UTC(), SyncedAt: r.SyncedAt.Time.UTC(), Unit: r.RawUnit,
+			Currency: r.CostCurrency.String, Actual: decimalString(r.ActualAmount), Standard: decimalString(r.StandardAmount),
+			ActualUSD: decimalString(r.ActualUsd), QuotaPerUnit: r.QuotaPerUnit.String, ReversedEstimateUSD: decimalString(r.EstimateAmount),
+		})
+	}
+	for _, t := range sums {
+		out.Totals = append(out.Totals, BackendCostTotal{
+			ProviderID: t.ProviderID, ProviderName: t.ProviderName, Unit: t.RawUnit, RecordCount: t.RecordCount,
+			Actual: decimalString(t.ActualAmount), Standard: decimalString(t.StandardAmount), ActualUSD: decimalString(t.ActualUsd),
+			ReversedEstimateUSD: decimalString(t.EstimateAmount),
+		})
 	}
 	return out, nil
 }
