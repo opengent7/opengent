@@ -145,20 +145,22 @@ func (s *InstanceService) Stats(ctx context.Context) (*InstanceStats, error) {
 	if err := authz.CanTenant(p, authz.InstanceListAll); err != nil {
 		return nil, err
 	}
-	out := &InstanceStats{ByState: map[string]int{}}
-	err = s.store.WithScope(ctx, store.Scope{TenantID: sc.TenantID, UserID: p.UserID}, func(q *sqlc.Queries) error {
-		rows, err := q.CountInstancesByState(ctx, sc.TenantID)
+	var rows []sqlc.CountInstancesByStateRow
+	err = withScopeReadBatch(ctx, s.store, store.Scope{TenantID: sc.TenantID, UserID: p.UserID, ReadOnly: true}, func(q *sqlc.Queries) error {
+		got, err := q.CountInstancesByState(ctx, sc.TenantID)
 		if err != nil {
 			return err
 		}
-		for _, r := range rows {
-			out.ByState[r.State] = int(r.Count)
-			out.Total += int(r.Count)
-		}
+		rows = got
 		return nil
 	})
 	if err != nil {
 		return nil, fmt.Errorf("count instances in %s: %w", sc.TenantID, err)
+	}
+	out := &InstanceStats{ByState: make(map[string]int, len(rows))}
+	for _, r := range rows {
+		out.ByState[r.State] = int(r.Count)
+		out.Total += int(r.Count)
 	}
 	return out, nil
 }
