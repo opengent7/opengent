@@ -18,6 +18,7 @@ import (
 	"github.com/jackc/pgx/v5/pgtype"
 	"github.com/stretchr/testify/require"
 
+	"github.com/opengent7/opengent/server/internal/pkg/clock"
 	"github.com/opengent7/opengent/server/internal/pkg/clock/clocktest"
 	"github.com/opengent7/opengent/server/internal/pkg/ids"
 	"github.com/opengent7/opengent/server/internal/store"
@@ -39,6 +40,7 @@ type nodeReconcileFakeDB struct {
 	node             sqlc.TargetNode
 	nodeMissing      bool
 	nodeErr          error
+	reconcileErr     error
 	statusErr        error
 	batchErr         error
 	missingErr       error
@@ -46,6 +48,7 @@ type nodeReconcileFakeDB struct {
 	recoveryTenants  []string
 	recoveryListErr  error
 	updatedInstances int64
+	onQuery          func(name string, args []any)
 
 	queries                atomic.Int64
 	recoveryQueryCalls     atomic.Int64
@@ -74,6 +77,9 @@ func (db *nodeReconcileFakeDB) record(query string, args []any) string {
 		})
 		db.mu.Unlock()
 	}
+	if db.onQuery != nil {
+		db.onQuery(name, args)
+	}
 	return name
 }
 
@@ -83,16 +89,14 @@ func (db *nodeReconcileFakeDB) Exec(ctx context.Context, query string, args ...a
 	}
 	name := db.record(query, args)
 	switch name {
-	case "RecordNodeInstancesActualStateBatch",
-		"RecordPoolNodeInstancesActualStateBatch",
+	case "RecordPoolNodeInstancesActualStateBatch",
 		"RecordTenantNodeInstancesActualStateBatch":
 		if db.batchErr != nil {
 			return pgconn.CommandTag{}, db.batchErr
 		}
 		return pgconn.NewCommandTag("UPDATE 1"), nil
 
-	case "MarkNodeUnreportedInstancesMissing",
-		"MarkPoolNodeUnreportedInstancesMissing",
+	case "MarkPoolNodeUnreportedInstancesMissing",
 		"MarkUnreportedInstancesMissing":
 		if db.missingErr != nil {
 			return pgconn.CommandTag{}, db.missingErr
@@ -160,6 +164,24 @@ func (db *nodeReconcileFakeDB) QueryRow(ctx context.Context, query string, args 
 		}
 		return nodeResultRow{value: db.node}
 
+	case "ReconcileNodeInstances":
+		if db.reconcileErr != nil {
+			return nodeResultRow{err: db.reconcileErr}
+		}
+		if db.nodeErr != nil {
+			return nodeResultRow{err: db.nodeErr}
+		}
+		if db.nodeMissing {
+			return nodeResultRow{value: sqlc.ReconcileNodeInstancesRow{
+				NodeExists:      false,
+				FirewallHealthy: false,
+			}}
+		}
+		return nodeResultRow{value: sqlc.ReconcileNodeInstancesRow{
+			NodeExists:      true,
+			FirewallHealthy: db.node.FirewallHealthy,
+		}}
+
 	case "RecordNodeInstanceActualState":
 		if db.statusErr != nil {
 			return singleValueRow{err: db.statusErr}
@@ -192,29 +214,23 @@ func (db *nodeReconcileFakeDB) QueryRow(ctx context.Context, query string, args 
 
 type nodeReconcileFakeStore struct {
 	db          *nodeReconcileFakeDB
-	enableTx    bool
 	rttDelay    time.Duration
 	skipHistory bool
 
 	mu               sync.Mutex
 	withScopeScopes  []store.Scope
 	withScopeTxScope []store.Scope
-	batchSizes       []int
-	batchQueryNames  [][]string
 
 	txs              atomic.Int64
 	committed        atomic.Int64
 	rolledBack       atomic.Int64
 	withScopeCalls   atomic.Int64
 	withScopeTxCalls atomic.Int64
-	sentBatches      atomic.Int64
-	openBatches      atomic.Int64
-	closedBatches    atomic.Int64
 	rtts             atomic.Int64
 }
 
-func newNodeReconcileFakeStore(db *nodeReconcileFakeDB, enableTx bool) *nodeReconcileFakeStore {
-	s := &nodeReconcileFakeStore{db: db, enableTx: enableTx}
+func newNodeReconcileFakeStore(db *nodeReconcileFakeDB) *nodeReconcileFakeStore {
+	s := &nodeReconcileFakeStore{db: db}
 	db.committedRef = &s.committed
 	return s
 }
@@ -251,12 +267,7 @@ func (s *nodeReconcileFakeStore) WithScope(_ context.Context, scope store.Scope,
 	return nil
 }
 
-func (s *nodeReconcileFakeStore) WithScopeTx(ctx context.Context, scope store.Scope, fn func(q *sqlc.Queries, tx pgx.Tx) error) error {
-	if !s.enableTx {
-		return s.WithScope(ctx, scope, func(q *sqlc.Queries) error {
-			return fn(q, nil)
-		})
-	}
+func (s *nodeReconcileFakeStore) WithScopeTx(_ context.Context, scope store.Scope, fn func(q *sqlc.Queries, tx pgx.Tx) error) error {
 	s.txs.Add(1)
 	s.withScopeTxCalls.Add(1)
 	if !s.skipHistory {
@@ -265,8 +276,7 @@ func (s *nodeReconcileFakeStore) WithScopeTx(ctx context.Context, scope store.Sc
 		s.mu.Unlock()
 	}
 	s.addRTT(2)
-	tx := &nodeReconcileBatchTx{store: s}
-	err := fn(sqlc.New(tx), tx)
+	err := fn(sqlc.New(&nodeReconcileDirectDBTX{store: s}), nil)
 	s.addRTT(1)
 	if err != nil {
 		s.rolledBack.Add(1)
@@ -295,95 +305,7 @@ func (d *nodeReconcileDirectDBTX) QueryRow(ctx context.Context, query string, ar
 	return d.store.db.QueryRow(ctx, query, args...)
 }
 
-type nodeReconcileBatchTx struct {
-	pgx.Tx
-	store *nodeReconcileFakeStore
-}
-
-func (t *nodeReconcileBatchTx) Exec(ctx context.Context, query string, args ...any) (pgconn.CommandTag, error) {
-	return (&nodeReconcileDirectDBTX{store: t.store}).Exec(ctx, query, args...)
-}
-
-func (t *nodeReconcileBatchTx) Query(ctx context.Context, query string, args ...any) (pgx.Rows, error) {
-	return (&nodeReconcileDirectDBTX{store: t.store}).Query(ctx, query, args...)
-}
-
-func (t *nodeReconcileBatchTx) QueryRow(ctx context.Context, query string, args ...any) pgx.Row {
-	return (&nodeReconcileDirectDBTX{store: t.store}).QueryRow(ctx, query, args...)
-}
-
-func (t *nodeReconcileBatchTx) SendBatch(ctx context.Context, b *pgx.Batch) pgx.BatchResults {
-	t.store.sentBatches.Add(1)
-	t.store.openBatches.Add(1)
-	t.store.addRTT(1)
-	if !t.store.skipHistory {
-		names := make([]string, 0, len(b.QueuedQueries))
-		for _, qq := range b.QueuedQueries {
-			names = append(names, nodeReconcileSQLName(qq.SQL))
-		}
-		t.store.mu.Lock()
-		t.store.batchSizes = append(t.store.batchSizes, b.Len())
-		t.store.batchQueryNames = append(t.store.batchQueryNames, names)
-		t.store.mu.Unlock()
-	}
-	return &nodeReconcileBatchResults{
-		ctx:     ctx,
-		store:   t.store,
-		queries: b.QueuedQueries,
-	}
-}
-
-type nodeReconcileBatchResults struct {
-	pgx.BatchResults
-	ctx     context.Context
-	store   *nodeReconcileFakeStore
-	queries []*pgx.QueuedQuery
-	idx     int
-	closed  bool
-}
-
-func (r *nodeReconcileBatchResults) next() (*pgx.QueuedQuery, error) {
-	if r.idx >= len(r.queries) {
-		return nil, fmt.Errorf("batch replay consumed more queries than queued (%d)", len(r.queries))
-	}
-	qq := r.queries[r.idx]
-	r.idx++
-	return qq, nil
-}
-
-func (r *nodeReconcileBatchResults) Exec() (pgconn.CommandTag, error) {
-	qq, err := r.next()
-	if err != nil {
-		return pgconn.CommandTag{}, err
-	}
-	return r.store.db.Exec(r.ctx, qq.SQL, qq.Arguments...)
-}
-
-func (r *nodeReconcileBatchResults) Query() (pgx.Rows, error) {
-	qq, err := r.next()
-	if err != nil {
-		return nil, err
-	}
-	return r.store.db.Query(r.ctx, qq.SQL, qq.Arguments...)
-}
-
-func (r *nodeReconcileBatchResults) QueryRow() pgx.Row {
-	qq, err := r.next()
-	if err != nil {
-		return nodeResultRow{err: err}
-	}
-	return r.store.db.QueryRow(r.ctx, qq.SQL, qq.Arguments...)
-}
-
-func (r *nodeReconcileBatchResults) Close() error {
-	if !r.closed {
-		r.closed = true
-		r.store.closedBatches.Add(1)
-	}
-	return nil
-}
-
-func TestNodeReconcileBatchPipelinePoolAndTenantHappyPaths(t *testing.T) {
+func TestNodeReconcileUnifiedPoolAndTenantHappyPaths(t *testing.T) {
 	nodeID := ids.New(ids.Node)
 	tenantA := ids.New(ids.Tenant)
 	tenantB := ids.New(ids.Tenant)
@@ -423,8 +345,13 @@ func TestNodeReconcileBatchPipelinePoolAndTenantHappyPaths(t *testing.T) {
 			db := &nodeReconcileFakeDB{
 				node:            sqlc.TargetNode{ID: nodeID, TenantID: tc.nodeTenantID, FirewallHealthy: true},
 				recoveryTenants: tc.recoveryTenants,
+				onQuery: func(name string, _ []any) {
+					if name == "ReconcileNodeInstances" {
+						clk.Advance(5 * time.Second)
+					}
+				},
 			}
-			st := newNodeReconcileFakeStore(db, true)
+			st := newNodeReconcileFakeStore(db)
 			svc := NewNodeService(st, nil, clk, nil, nil, discard)
 
 			msg := &tunnelv1.AgentMessage{Payload: &tunnelv1.AgentMessage_Reconcile{
@@ -437,33 +364,22 @@ func TestNodeReconcileBatchPipelinePoolAndTenantHappyPaths(t *testing.T) {
 			}}
 			require.NoError(t, svc.NodeMessage(t.Context(), nodeID, msg))
 
-			require.Equal(t, int64(1), st.sentBatches.Load())
-			require.Equal(t, st.openBatches.Load(), st.closedBatches.Load())
-			require.Equal(t, []int{4}, st.batchSizes)
-			require.Equal(t, [][]string{{
-				"GetNodeByID",
-				"RecordNodeInstancesActualStateBatch",
-				"MarkNodeUnreportedInstancesMissing",
-				"ListNodeRecoveryTenants",
-			}}, st.batchQueryNames)
-			require.Equal(t, store.Scope{Platform: true}, st.withScopeTxScope[0])
-			var recoveryCall *nodeReconcileRecordedCall
-			for i := range db.calls {
-				if db.calls[i].name == "ListNodeRecoveryTenants" {
-					recoveryCall = &db.calls[i]
-					break
-				}
-			}
-			require.NotNil(t, recoveryCall)
-			require.Len(t, recoveryCall.args, 2)
-			require.Equal(t, nodeID, recoveryCall.args[0])
-			asOfArg, ok := recoveryCall.args[1].(pgtype.Timestamptz)
+			require.Equal(t, store.Scope{Platform: true}, st.withScopeScopes[0])
+			require.GreaterOrEqual(t, len(db.calls), 2)
+			require.Equal(t, "ReconcileNodeInstances", db.calls[0].name)
+			require.Equal(t, "ListNodeRecoveryTenants", db.calls[1].name)
+
+			observedArg, ok := db.calls[0].args[4].(pgtype.Timestamptz)
 			require.True(t, ok)
-			require.True(t, asOfArg.Valid && asOfArg.Time.Equal(t0))
+			require.True(t, observedArg.Valid && observedArg.Time.Equal(t0))
+
+			asOfArg, ok := db.calls[1].args[1].(pgtype.Timestamptz)
+			require.True(t, ok)
+			require.True(t, asOfArg.Valid && asOfArg.Time.Equal(t0.Add(5*time.Second)), "ListNodeRecoveryTenants must sample clock strictly after ReconcileNodeInstances")
 
 			if len(tc.recoveryTenants) == 0 {
 				require.Equal(t, int64(4), st.rtts.Load())
-				require.Equal(t, int64(4), db.queries.Load())
+				require.Equal(t, int64(2), db.queries.Load())
 				require.Equal(t, int64(1), st.txs.Load())
 				require.Equal(t, int64(1), st.committed.Load())
 				require.Zero(t, db.recoveryQueryCalls.Load())
@@ -479,7 +395,7 @@ func TestNodeReconcileBatchPipelinePoolAndTenantHappyPaths(t *testing.T) {
 	}
 }
 
-func TestNodeReconcileBatchZeroReportedInstances(t *testing.T) {
+func TestNodeReconcileZeroReportedInstancesPassesNonNilEmptySlices(t *testing.T) {
 	nodeID := ids.New(ids.Node)
 	discard := slog.New(slog.NewTextHandler(io.Discard, nil))
 	t0 := time.Date(2026, 12, 26, 12, 0, 0, 0, time.UTC)
@@ -495,7 +411,7 @@ func TestNodeReconcileBatchZeroReportedInstances(t *testing.T) {
 			db := &nodeReconcileFakeDB{
 				node: sqlc.TargetNode{ID: nodeID, TenantID: ids.PoolTenant, FirewallHealthy: true},
 			}
-			st := newNodeReconcileFakeStore(db, true)
+			st := newNodeReconcileFakeStore(db)
 			svc := NewNodeService(st, nil, clocktest.New(t0), nil, nil, discard)
 
 			err := svc.NodeMessage(t.Context(), nodeID, &tunnelv1.AgentMessage{Payload: &tunnelv1.AgentMessage_Reconcile{
@@ -504,32 +420,50 @@ func TestNodeReconcileBatchZeroReportedInstances(t *testing.T) {
 			require.NoError(t, err)
 
 			require.Equal(t, int64(4), st.rtts.Load())
-			require.Equal(t, int64(3), db.queries.Load())
-			require.Equal(t, int64(1), st.sentBatches.Load())
-			require.Equal(t, [][]string{{
-				"GetNodeByID",
-				"MarkNodeUnreportedInstancesMissing",
-				"ListNodeRecoveryTenants",
-			}}, st.batchQueryNames)
+			require.Equal(t, int64(2), db.queries.Load())
+			require.Len(t, db.calls, 2)
+			require.Equal(t, "ReconcileNodeInstances", db.calls[0].name)
+			require.Equal(t, "ListNodeRecoveryTenants", db.calls[1].name)
 
-			var missingCall *nodeReconcileRecordedCall
-			for i := range db.calls {
-				if db.calls[i].name == "MarkNodeUnreportedInstancesMissing" {
-					missingCall = &db.calls[i]
-					break
-				}
+			for idx, label := range map[int]string{1: "ids", 2: "actual_states", 3: "actual_details"} {
+				sliceArg, ok := db.calls[0].args[idx].([]string)
+				require.True(t, ok, "%s argument must be []string", label)
+				require.NotNil(t, sliceArg, "%s must be non-nil empty []string{}", label)
+				require.Empty(t, sliceArg)
 			}
-			require.NotNil(t, missingCall)
-			require.Len(t, missingCall.args, 3)
-			reportedIDs, ok := missingCall.args[2].([]string)
-			require.True(t, ok, "reported_ids argument must be []string")
-			require.NotNil(t, reportedIDs, "reported_ids must be non-nil empty []string{} so PostgreSQL never evaluates NOT (id = ANY(NULL))")
-			require.Empty(t, reportedIDs)
 		})
 	}
 }
 
-func TestNodeReconcileBatchMissingNodeRollsBackAndSkipsRecovery(t *testing.T) {
+func TestNodeReconcileUnhealthyFirewallSkipsRecoveryQuery(t *testing.T) {
+	nodeID := ids.New(ids.Node)
+	tenantID := ids.New(ids.Tenant)
+	instID := ids.New(ids.Instance)
+	discard := slog.New(slog.NewTextHandler(io.Discard, nil))
+
+	db := &nodeReconcileFakeDB{
+		node:            sqlc.TargetNode{ID: nodeID, TenantID: ids.PoolTenant, FirewallHealthy: false},
+		recoveryTenants: []string{tenantID},
+	}
+	st := newNodeReconcileFakeStore(db)
+	svc := NewNodeService(st, nil, clocktest.New(time.Now()), nil, nil, discard)
+
+	err := svc.NodeMessage(t.Context(), nodeID, &tunnelv1.AgentMessage{Payload: &tunnelv1.AgentMessage_Reconcile{
+		Reconcile: &tunnelv1.ReconcileReport{
+			Instances: []*tunnelv1.InstanceStatus{{InstanceId: instID, State: "stopped"}},
+		},
+	}})
+	require.NoError(t, err)
+	require.Equal(t, int64(3), st.rtts.Load())
+	require.Equal(t, int64(1), db.queries.Load())
+	require.Equal(t, int64(1), st.txs.Load())
+	require.Equal(t, int64(1), st.committed.Load())
+	require.Len(t, db.calls, 1)
+	require.Equal(t, "ReconcileNodeInstances", db.calls[0].name)
+	require.Zero(t, db.recoveryQueryCalls.Load())
+}
+
+func TestNodeReconcileMissingNodeRollsBackAndSkipsRecovery(t *testing.T) {
 	nodeID := ids.New(ids.Node)
 	tenantID := ids.New(ids.Tenant)
 	instID := ids.New(ids.Instance)
@@ -539,7 +473,7 @@ func TestNodeReconcileBatchMissingNodeRollsBackAndSkipsRecovery(t *testing.T) {
 		nodeMissing:     true,
 		recoveryTenants: []string{tenantID},
 	}
-	st := newNodeReconcileFakeStore(db, true)
+	st := newNodeReconcileFakeStore(db)
 	svc := NewNodeService(st, nil, clocktest.New(time.Now()), nil, nil, discard)
 
 	err := svc.NodeMessage(t.Context(), nodeID, &tunnelv1.AgentMessage{Payload: &tunnelv1.AgentMessage_Reconcile{
@@ -548,46 +482,15 @@ func TestNodeReconcileBatchMissingNodeRollsBackAndSkipsRecovery(t *testing.T) {
 		},
 	}})
 	require.ErrorIs(t, err, tunnel.ErrNodeRemoved)
+	require.Equal(t, int64(3), st.rtts.Load())
+	require.Equal(t, int64(1), db.queries.Load())
 	require.Equal(t, int64(1), st.txs.Load())
 	require.Equal(t, int64(0), st.committed.Load())
 	require.Equal(t, int64(1), st.rolledBack.Load())
-	require.Equal(t, st.openBatches.Load(), st.closedBatches.Load())
 	require.Zero(t, db.recoveryQueryCalls.Load())
 }
 
-func TestNodeReconcileBatchDualFirewallRaceGuard(t *testing.T) {
-	nodeID := ids.New(ids.Node)
-	tenantID := ids.New(ids.Tenant)
-	instID := ids.New(ids.Instance)
-	discard := slog.New(slog.NewTextHandler(io.Discard, nil))
-
-	for _, enableTx := range []bool{true, false} {
-		mode := "batched_tx"
-		if !enableTx {
-			mode = "fallback_withscope"
-		}
-		t.Run(mode, func(t *testing.T) {
-			db := &nodeReconcileFakeDB{
-				node:            sqlc.TargetNode{ID: nodeID, TenantID: ids.PoolTenant, FirewallHealthy: false},
-				recoveryTenants: []string{tenantID},
-			}
-			st := newNodeReconcileFakeStore(db, enableTx)
-			svc := NewNodeService(st, nil, clocktest.New(time.Now()), nil, nil, discard)
-
-			err := svc.NodeMessage(t.Context(), nodeID, &tunnelv1.AgentMessage{Payload: &tunnelv1.AgentMessage_Reconcile{
-				Reconcile: &tunnelv1.ReconcileReport{
-					Instances: []*tunnelv1.InstanceStatus{{InstanceId: instID, State: "stopped"}},
-				},
-			}})
-			require.NoError(t, err)
-			require.Equal(t, int64(1), st.txs.Load())
-			require.Equal(t, int64(1), st.committed.Load())
-			require.Zero(t, db.recoveryQueryCalls.Load(), "Step 1 FirewallHealthy==false must suppress recovery callbacks even when Step 4 returns tenants")
-		})
-	}
-}
-
-func TestNodeReconcileBatchMidBatchErrorRollsBack(t *testing.T) {
+func TestNodeReconcileErrorsRollBack(t *testing.T) {
 	nodeID := ids.New(ids.Node)
 	tenantID := ids.New(ids.Tenant)
 	instID := ids.New(ids.Instance)
@@ -598,9 +501,8 @@ func TestNodeReconcileBatchMidBatchErrorRollsBack(t *testing.T) {
 		name  string
 		setup func(*nodeReconcileFakeDB)
 	}{
-		{name: "step2_batch_error", setup: func(d *nodeReconcileFakeDB) { d.batchErr = boom }},
-		{name: "step3_missing_error", setup: func(d *nodeReconcileFakeDB) { d.missingErr = boom }},
-		{name: "step4_recovery_prefilter_error", setup: func(d *nodeReconcileFakeDB) { d.recoveryErr = boom }},
+		{name: "reconcile_cte_error", setup: func(d *nodeReconcileFakeDB) { d.reconcileErr = boom }},
+		{name: "recovery_prefilter_error", setup: func(d *nodeReconcileFakeDB) { d.recoveryErr = boom }},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			db := &nodeReconcileFakeDB{
@@ -608,7 +510,7 @@ func TestNodeReconcileBatchMidBatchErrorRollsBack(t *testing.T) {
 				recoveryTenants: []string{tenantID},
 			}
 			tc.setup(db)
-			st := newNodeReconcileFakeStore(db, true)
+			st := newNodeReconcileFakeStore(db)
 			svc := NewNodeService(st, nil, clocktest.New(time.Now()), nil, nil, discard)
 
 			err := svc.NodeMessage(t.Context(), nodeID, &tunnelv1.AgentMessage{Payload: &tunnelv1.AgentMessage_Reconcile{
@@ -619,56 +521,9 @@ func TestNodeReconcileBatchMidBatchErrorRollsBack(t *testing.T) {
 			require.ErrorIs(t, err, boom)
 			require.Equal(t, int64(0), st.committed.Load())
 			require.Equal(t, int64(1), st.rolledBack.Load())
-			require.Equal(t, st.openBatches.Load(), st.closedBatches.Load())
 			require.Zero(t, db.recoveryQueryCalls.Load())
 		})
 	}
-}
-
-func TestNodeReconcileFallbackWhenWithScopeTxUsesWithScope(t *testing.T) {
-	nodeID := ids.New(ids.Node)
-	tenantID := ids.New(ids.Tenant)
-	instID := ids.New(ids.Instance)
-	discard := slog.New(slog.NewTextHandler(io.Discard, nil))
-
-	t.Run("happy_path_sequential_fallback", func(t *testing.T) {
-		db := &nodeReconcileFakeDB{
-			node:            sqlc.TargetNode{ID: nodeID, TenantID: tenantID, FirewallHealthy: true},
-			recoveryTenants: []string{tenantID},
-		}
-		st := newNodeReconcileFakeStore(db, false)
-		svc := NewNodeService(st, nil, clocktest.New(time.Now()), nil, nil, discard)
-
-		err := svc.NodeMessage(t.Context(), nodeID, &tunnelv1.AgentMessage{Payload: &tunnelv1.AgentMessage_Reconcile{
-			Reconcile: &tunnelv1.ReconcileReport{
-				Instances: []*tunnelv1.InstanceStatus{{InstanceId: instID, State: "stopped"}},
-			},
-		}})
-		require.NoError(t, err)
-		require.Zero(t, st.sentBatches.Load())
-		require.Equal(t, int64(2), st.withScopeCalls.Load())
-		require.Equal(t, int64(2), st.committed.Load())
-		require.Equal(t, []string{tenantID}, db.recoveryCalledTenants)
-	})
-
-	t.Run("missing_node_short_circuits_sequential_fallback", func(t *testing.T) {
-		db := &nodeReconcileFakeDB{
-			nodeMissing:     true,
-			recoveryTenants: []string{tenantID},
-		}
-		st := newNodeReconcileFakeStore(db, false)
-		svc := NewNodeService(st, nil, clocktest.New(time.Now()), nil, nil, discard)
-
-		err := svc.NodeMessage(t.Context(), nodeID, &tunnelv1.AgentMessage{Payload: &tunnelv1.AgentMessage_Reconcile{
-			Reconcile: &tunnelv1.ReconcileReport{
-				Instances: []*tunnelv1.InstanceStatus{{InstanceId: instID, State: "stopped"}},
-			},
-		}})
-		require.ErrorIs(t, err, tunnel.ErrNodeRemoved)
-		require.Equal(t, int64(1), db.queries.Load())
-		require.Equal(t, int64(1), st.rolledBack.Load())
-		require.Zero(t, db.recoveryQueryCalls.Load())
-	})
 }
 
 func TestNodeRecordStatusUnifiedAtomicQuery(t *testing.T) {
@@ -689,7 +544,7 @@ func TestNodeRecordStatusUnifiedAtomicQuery(t *testing.T) {
 			db := &nodeReconcileFakeDB{
 				node: sqlc.TargetNode{ID: nodeID, TenantID: tc.nodeTenantID},
 			}
-			st := newNodeReconcileFakeStore(db, true)
+			st := newNodeReconcileFakeStore(db)
 			svc := NewNodeService(st, nil, clocktest.New(t0), nil, nil, discard)
 
 			err := svc.NodeMessage(t.Context(), nodeID, &tunnelv1.AgentMessage{Payload: &tunnelv1.AgentMessage_Status{
@@ -723,7 +578,7 @@ func TestNodeRecordStatusUnifiedAtomicQuery(t *testing.T) {
 		} {
 			t.Run(idCase.name, func(t *testing.T) {
 				db := &nodeReconcileFakeDB{nodeMissing: true}
-				st := newNodeReconcileFakeStore(db, true)
+				st := newNodeReconcileFakeStore(db)
 				svc := NewNodeService(st, nil, clocktest.New(t0), nil, nil, discard)
 
 				err := svc.NodeMessage(t.Context(), nodeID, &tunnelv1.AgentMessage{Payload: &tunnelv1.AgentMessage_Status{
@@ -743,7 +598,7 @@ func TestNodeRecordStatusUnifiedAtomicQuery(t *testing.T) {
 			db := &nodeReconcileFakeDB{
 				node: sqlc.TargetNode{ID: nodeID, TenantID: tenantID},
 			}
-			st := newNodeReconcileFakeStore(db, true)
+			st := newNodeReconcileFakeStore(db)
 			svc := NewNodeService(st, nil, clocktest.New(t0), nil, nil, discard)
 
 			err := svc.NodeMessage(t.Context(), nodeID, &tunnelv1.AgentMessage{Payload: &tunnelv1.AgentMessage_Status{
@@ -767,7 +622,7 @@ func TestNodeRecordStatusUnifiedAtomicQuery(t *testing.T) {
 			node:      sqlc.TargetNode{ID: nodeID, TenantID: ids.PoolTenant},
 			statusErr: boom,
 		}
-		st := newNodeReconcileFakeStore(db, true)
+		st := newNodeReconcileFakeStore(db)
 		svc := NewNodeService(st, nil, clocktest.New(t0), nil, nil, discard)
 
 		err := svc.NodeMessage(t.Context(), nodeID, &tunnelv1.AgentMessage{Payload: &tunnelv1.AgentMessage_Status{
@@ -788,7 +643,7 @@ func TestNodeReconcileAndStatusSQLContracts(t *testing.T) {
 	db := &nodeReconcileFakeDB{
 		node: sqlc.TargetNode{ID: nodeID, TenantID: ids.PoolTenant, FirewallHealthy: true},
 	}
-	st := newNodeReconcileFakeStore(db, true)
+	st := newNodeReconcileFakeStore(db)
 	svc := NewNodeService(st, nil, clocktest.New(t0), nil, nil, discard)
 
 	require.NoError(t, svc.NodeMessage(t.Context(), nodeID, &tunnelv1.AgentMessage{Payload: &tunnelv1.AgentMessage_Status{
@@ -826,35 +681,31 @@ func TestNodeReconcileAndStatusSQLContracts(t *testing.T) {
 		require.Contains(t, statusSQL, want, "RecordNodeInstanceActualState SQL missing %q", want)
 	}
 
-	batchSQL := sqlByName["RecordNodeInstancesActualStateBatch"]
-	require.NotEmpty(t, batchSQL)
+	reconcileSQL := sqlByName["ReconcileNodeInstances"]
+	require.NotEmpty(t, reconcileSQL)
 	for _, want := range []string{
-		"WITH batch AS",
+		"WITH node AS",
+		"SELECT id, tenant_id, firewall_healthy",
+		"FROM target_nodes",
+		"batch AS",
 		"unnest(",
+		"updated AS",
 		"UPDATE agent_instances i",
-		"JOIN target_nodes n ON n.id =",
+		"FROM node n, batch u",
 		"i.node_id = n.id",
 		"(n.tenant_id = app_pool_tenant() OR i.tenant_id = n.tenant_id)",
 		"identity_missing",
 		"node_recovery_attempts",
 		"node_recovery_not_before",
 		"make_interval",
-	} {
-		require.Contains(t, batchSQL, want, "RecordNodeInstancesActualStateBatch SQL missing %q", want)
-	}
-
-	missingSQL := sqlByName["MarkNodeUnreportedInstancesMissing"]
-	require.NotEmpty(t, missingSQL)
-	for _, want := range []string{
-		"UPDATE agent_instances i",
+		"missing AS",
 		"SET actual_state = 'missing'",
-		"FROM target_nodes n",
-		"i.node_id = n.id",
-		"(n.tenant_id = app_pool_tenant() OR i.tenant_id = n.tenant_id)",
 		"NOT (i.id = ANY(",
 		"i.actual_state <> 'missing'",
+		"EXISTS(SELECT 1 FROM node)::boolean AS node_exists",
+		"COALESCE((SELECT firewall_healthy FROM node), false)::boolean AS firewall_healthy",
 	} {
-		require.Contains(t, missingSQL, want, "MarkNodeUnreportedInstancesMissing SQL missing %q", want)
+		require.Contains(t, reconcileSQL, want, "ReconcileNodeInstances SQL missing %q", want)
 	}
 
 	recoverySQL := sqlByName["ListNodeRecoveryTenants"]
@@ -872,9 +723,12 @@ func TestNodeReconcileAndStatusSQLContracts(t *testing.T) {
 	}
 }
 
-func legacySequentialReconcile(ctx context.Context, st Store, nodeID string, observedAt time.Time, reported, states, details []string) error {
+func legacyNodeReconcileMessage(ctx context.Context, st Store, clk clock.Clock, nodeID string, msg *tunnelv1.AgentMessage) error {
+	r := msg.GetReconcile()
+	reported, states, details := prepareReconcileStatuses(r.GetInstances())
+	observedAt := clk.Now()
 	stableBefore := observedAt.Add(-nodeRecoveryStableWindow)
-	return st.WithScope(ctx, store.Scope{Platform: true}, func(q *sqlc.Queries) error {
+	err := st.WithScope(ctx, store.Scope{Platform: true}, func(q *sqlc.Queries) error {
 		node, err := q.GetNodeByID(ctx, nodeID)
 		if errors.Is(err, pgx.ErrNoRows) {
 			return tunnel.ErrNodeRemoved
@@ -897,16 +751,23 @@ func legacySequentialReconcile(ctx context.Context, st Store, nodeID string, obs
 			return err
 		}
 		if node.FirewallHealthy {
+			recoveryNow := clk.Now()
 			_, err = q.ListPoolNodeRecoveryTenants(ctx, sqlc.ListPoolNodeRecoveryTenantsParams{
-				NodeID: nodeID, AsOf: ts(observedAt),
+				NodeID: nodeID, AsOf: ts(recoveryNow),
 			})
 			return err
 		}
 		return nil
 	})
+	if err != nil {
+		return fmt.Errorf("reconcile %s: %w", nodeID, err)
+	}
+	return nil
 }
 
-func legacySequentialRecordStatus(ctx context.Context, st Store, nodeID string, observedAt time.Time, stMsg *tunnelv1.InstanceStatus) error {
+func legacyNodeRecordStatusMessage(ctx context.Context, st Store, clk clock.Clock, nodeID string, msg *tunnelv1.AgentMessage) error {
+	stMsg := msg.GetStatus()
+	observedAt := clk.Now()
 	return st.WithScope(ctx, store.Scope{Platform: true}, func(q *sqlc.Queries) error {
 		_, err := q.GetNodeByID(ctx, nodeID)
 		if errors.Is(err, pgx.ErrNoRows) {
@@ -937,21 +798,22 @@ func BenchmarkNodeReconcile(b *testing.B) {
 	for i := range instances {
 		instances[i] = &tunnelv1.InstanceStatus{InstanceId: ids.New(ids.Instance), State: "running"}
 	}
-	report := &tunnelv1.ReconcileReport{Instances: instances}
-	msg := &tunnelv1.AgentMessage{Payload: &tunnelv1.AgentMessage_Reconcile{Reconcile: report}}
-	reported, states, details := prepareReconcileStatuses(instances)
+	msg := &tunnelv1.AgentMessage{Payload: &tunnelv1.AgentMessage_Reconcile{
+		Reconcile: &tunnelv1.ReconcileReport{Instances: instances},
+	}}
 
 	b.Run("legacy_6rtt/rtt_1ms", func(b *testing.B) {
+		clk := clocktest.New(t0)
 		db := &nodeReconcileFakeDB{
 			skipHistory: true,
 			node:        sqlc.TargetNode{ID: nodeID, TenantID: ids.PoolTenant, FirewallHealthy: true},
 		}
-		st := newNodeReconcileFakeStore(db, true)
+		st := newNodeReconcileFakeStore(db)
 		st.skipHistory = true
 		st.rttDelay = time.Millisecond
 		b.ResetTimer()
 		for range b.N {
-			if err := legacySequentialReconcile(b.Context(), st, nodeID, t0, reported, states, details); err != nil {
+			if err := legacyNodeReconcileMessage(b.Context(), st, clk, nodeID, msg); err != nil {
 				b.Fatal(err)
 			}
 		}
@@ -961,12 +823,12 @@ func BenchmarkNodeReconcile(b *testing.B) {
 		b.ReportMetric(float64(st.txs.Load())/float64(b.N), "txs/op")
 	})
 
-	b.Run("batched_4rtt/rtt_1ms", func(b *testing.B) {
+	b.Run("unified_4rtt/rtt_1ms", func(b *testing.B) {
 		db := &nodeReconcileFakeDB{
 			skipHistory: true,
 			node:        sqlc.TargetNode{ID: nodeID, TenantID: ids.PoolTenant, FirewallHealthy: true},
 		}
-		st := newNodeReconcileFakeStore(db, true)
+		st := newNodeReconcileFakeStore(db)
 		st.skipHistory = true
 		st.rttDelay = time.Millisecond
 		svc := NewNodeService(st, nil, clocktest.New(t0), nil, nil, discard)
@@ -989,20 +851,22 @@ func BenchmarkNodeRecordStatus(b *testing.B) {
 	discard := slog.New(slog.NewTextHandler(io.Discard, nil))
 	t0 := time.Date(2026, 12, 26, 12, 0, 0, 0, time.UTC)
 
-	stMsg := &tunnelv1.InstanceStatus{InstanceId: instID, State: "running"}
-	msg := &tunnelv1.AgentMessage{Payload: &tunnelv1.AgentMessage_Status{Status: stMsg}}
+	msg := &tunnelv1.AgentMessage{Payload: &tunnelv1.AgentMessage_Status{
+		Status: &tunnelv1.InstanceStatus{InstanceId: instID, State: "running"},
+	}}
 
 	b.Run("legacy_4rtt/rtt_1ms", func(b *testing.B) {
+		clk := clocktest.New(t0)
 		db := &nodeReconcileFakeDB{
 			skipHistory: true,
 			node:        sqlc.TargetNode{ID: nodeID, TenantID: ids.PoolTenant},
 		}
-		st := newNodeReconcileFakeStore(db, true)
+		st := newNodeReconcileFakeStore(db)
 		st.skipHistory = true
 		st.rttDelay = time.Millisecond
 		b.ResetTimer()
 		for range b.N {
-			if err := legacySequentialRecordStatus(b.Context(), st, nodeID, t0, stMsg); err != nil {
+			if err := legacyNodeRecordStatusMessage(b.Context(), st, clk, nodeID, msg); err != nil {
 				b.Fatal(err)
 			}
 		}
@@ -1017,7 +881,7 @@ func BenchmarkNodeRecordStatus(b *testing.B) {
 			skipHistory: true,
 			node:        sqlc.TargetNode{ID: nodeID, TenantID: ids.PoolTenant},
 		}
-		st := newNodeReconcileFakeStore(db, true)
+		st := newNodeReconcileFakeStore(db)
 		st.skipHistory = true
 		st.rttDelay = time.Millisecond
 		svc := NewNodeService(st, nil, clocktest.New(t0), nil, nil, discard)

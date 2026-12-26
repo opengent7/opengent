@@ -126,6 +126,15 @@ func (d *batchCountingDB) QueryRow(ctx context.Context, query string, args ...an
 		}
 		return singleValueRow{val: true}
 	}
+	if strings.Contains(query, "ReconcileNodeInstances") {
+		if d.nodeErr != nil {
+			if errors.Is(d.nodeErr, pgx.ErrNoRows) {
+				return nodeResultRow{value: sqlc.ReconcileNodeInstancesRow{NodeExists: false, FirewallHealthy: false}}
+			}
+			return nodeResultRow{err: d.nodeErr}
+		}
+		return nodeResultRow{value: sqlc.ReconcileNodeInstancesRow{NodeExists: true, FirewallHealthy: d.node.FirewallHealthy}}
+	}
 	return nodeResultRow{err: pgx.ErrNoRows}
 }
 
@@ -335,10 +344,10 @@ func TestReconcileRereadsClockBeforeRecoveryPrefilter(t *testing.T) {
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			t0 := time.Date(2026, 12, 25, 10, 0, 0, 0, time.UTC)
-			notBefore := t0
+			notBefore := t0.Add(2 * time.Second)
 			clk := clocktest.New(t0)
 
-			var observedActualAt, observedMissingAt, prefilterAsOf, recoveryAsOf time.Time
+			var observedActualAt, prefilterAsOf, recoveryAsOf time.Time
 			var recoveryQueried bool
 			db := &batchCountingDB{
 				node: sqlc.TargetNode{ID: nodeID, TenantID: tc.nodeTenantID, FirewallHealthy: true},
@@ -351,7 +360,7 @@ func TestReconcileRereadsClockBeforeRecoveryPrefilter(t *testing.T) {
 				},
 				onQuery: func(query string, args []any) {
 					switch {
-					case strings.Contains(query, "RecordNodeInstancesActualStateBatch"):
+					case strings.Contains(query, "ReconcileNodeInstances"):
 						for _, arg := range args {
 							if tsVal, ok := arg.(pgtype.Timestamptz); ok {
 								observedActualAt = tsVal.Time
@@ -359,13 +368,6 @@ func TestReconcileRereadsClockBeforeRecoveryPrefilter(t *testing.T) {
 							}
 						}
 						clk.Advance(5 * time.Second)
-					case strings.Contains(query, "MarkNodeUnreportedInstancesMissing"):
-						for _, arg := range args {
-							if tsVal, ok := arg.(pgtype.Timestamptz); ok {
-								observedMissingAt = tsVal.Time
-								break
-							}
-						}
 					case strings.Contains(query, "ListNodeRecoveryInstances"):
 						recoveryQueried = true
 						for _, arg := range args {
@@ -387,9 +389,8 @@ func TestReconcileRereadsClockBeforeRecoveryPrefilter(t *testing.T) {
 			}}
 			require.NoError(t, svc.NodeMessage(t.Context(), nodeID, msg))
 			require.True(t, observedActualAt.Equal(t0), "actual-state batch must keep observedAt")
-			require.True(t, observedMissingAt.Equal(t0), "missing-mark query must keep observedAt")
-			require.True(t, prefilterAsOf.Equal(t0), "pipelined recovery prefilter must use deterministic asOf sampled before batch")
-			require.True(t, recoveryQueried, "due node_recovery_not_before must trigger recovery on the same tick")
+			require.True(t, prefilterAsOf.Equal(t0.Add(5*time.Second)), "recovery prefilter must re-read clock after actual-state queries")
+			require.True(t, recoveryQueried, "expired node_recovery_not_before must trigger recovery on the same tick")
 			require.True(t, recoveryAsOf.Equal(t0.Add(5*time.Second)))
 			require.Equal(t, int64(2), st.txs.Load())
 		})
@@ -420,11 +421,11 @@ func TestNodeServiceBatchQueryCountsAndSlowRTT(t *testing.T) {
 		}}
 		require.NoError(t, svc.NodeMessage(t.Context(), nodeID, msg))
 		require.Equal(t, int64(1), st.txs.Load())
-		require.Equal(t, int64(4), db.queries.Load())
-		require.Equal(t, int64(7), db.wireRTTs.Load())
+		require.Equal(t, int64(2), db.queries.Load())
+		require.Equal(t, int64(5), db.wireRTTs.Load())
 	})
 
-	t.Run("pool_node_reconcile_unhealthy_firewall_suppresses_recovery_tx", func(t *testing.T) {
+	t.Run("pool_node_reconcile_unhealthy_firewall_skips_recovery_check", func(t *testing.T) {
 		db := &batchCountingDB{
 			node:            sqlc.TargetNode{ID: nodeID, TenantID: ids.PoolTenant, FirewallHealthy: false},
 			recoveryTenants: []string{tenantID},
@@ -437,7 +438,7 @@ func TestNodeServiceBatchQueryCountsAndSlowRTT(t *testing.T) {
 		}}
 		require.NoError(t, svc.NodeMessage(t.Context(), nodeID, msg))
 		require.Equal(t, int64(1), st.txs.Load())
-		require.Equal(t, int64(4), db.queries.Load())
+		require.Equal(t, int64(1), db.queries.Load())
 	})
 
 	t.Run("pool_node_reconcile_empty_report_skips_batch_update", func(t *testing.T) {
@@ -450,7 +451,7 @@ func TestNodeServiceBatchQueryCountsAndSlowRTT(t *testing.T) {
 		}}
 		require.NoError(t, svc.NodeMessage(t.Context(), nodeID, msg))
 		require.Equal(t, int64(1), st.txs.Load())
-		require.Equal(t, int64(3), db.queries.Load())
+		require.Equal(t, int64(2), db.queries.Load())
 	})
 
 	t.Run("tenant_node_reconcile_I500_is_O1_queries", func(t *testing.T) {
@@ -463,7 +464,7 @@ func TestNodeServiceBatchQueryCountsAndSlowRTT(t *testing.T) {
 		}}
 		require.NoError(t, svc.NodeMessage(t.Context(), nodeID, msg))
 		require.Equal(t, int64(1), st.txs.Load())
-		require.Equal(t, int64(4), db.queries.Load())
+		require.Equal(t, int64(2), db.queries.Load())
 	})
 
 	t.Run("pool_node_status_is_1_query", func(t *testing.T) {
@@ -552,7 +553,7 @@ func TestNodeServiceBatchQueryCountsAndSlowRTT(t *testing.T) {
 				Reconcile: &tunnelv1.ReconcileReport{Instances: makeInstances(500)},
 			}}))
 			recDur := time.Since(start)
-			require.Equal(t, int64(7), db.wireRTTs.Load())
+			require.Equal(t, int64(5), db.wireRTTs.Load())
 			require.Less(t, recDur, 500*time.Millisecond)
 
 			st.reset()
@@ -567,7 +568,7 @@ func TestNodeServiceBatchQueryCountsAndSlowRTT(t *testing.T) {
 			useDur := time.Since(start)
 			require.Equal(t, int64(4), db.wireRTTs.Load())
 			require.Less(t, useDur, 500*time.Millisecond)
-			t.Logf("MOCK_RTT_%s reconcile_I500=%v (rtts=7) volumeUsage_N2000=%v (rtts=4)", rtt, recDur, useDur)
+			t.Logf("MOCK_RTT_%s reconcile_I500=%v (rtts=5) volumeUsage_N2000=%v (rtts=4)", rtt, recDur, useDur)
 		}
 	})
 }
@@ -583,7 +584,7 @@ func TestNodeServiceBatchCancellationAndErrors(t *testing.T) {
 	boom := errors.New("connection reset by peer")
 	db := &batchCountingDB{
 		node:            sqlc.TargetNode{ID: nodeID, TenantID: ids.PoolTenant, FirewallHealthy: true},
-		failOnSubstring: "RecordNodeInstancesActualStateBatch",
+		failOnSubstring: "ReconcileNodeInstances",
 		failErr:         boom,
 	}
 	st := &batchCountingStore{db: db}
