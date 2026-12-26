@@ -227,6 +227,8 @@ services:
         T3_ARTIFACT: ${T3_ARTIFACT:-no-t3-artifact}
         # go-prebuilt 打包 make image-binaries 预编译二进制；默认在镜像内编译。
         GO_BINARIES: ${GO_BINARIES:-go-build}
+        # web-prebuilt 打包宿主机预构建静态资产（.build/images/admin-web/）；默认在镜像内构建。
+        WEB_DIST: ${WEB_DIST:-web}
     image: opengent/server:${OPENGENT_IMAGE_TAG:-local}
     depends_on:
       postgres:
