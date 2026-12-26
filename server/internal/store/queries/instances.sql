@@ -45,6 +45,20 @@ RETURNING *;
 -- name: GetInstance :one
 SELECT * FROM agent_instances WHERE tenant_id = $1 AND id = $2 AND state <> 'purged';
 
+-- name: ListInstancesByIDs :many
+SELECT * FROM agent_instances
+WHERE tenant_id = sqlc.arg('tenant_id') AND id = ANY(sqlc.arg('ids')::text[]) AND state <> 'purged';
+
+-- name: ListInstanceRecoveriesByIDs :many
+SELECT instance_id FROM instance_recoveries
+WHERE tenant_id = sqlc.arg('tenant_id') AND instance_id = ANY(sqlc.arg('instance_ids')::text[]);
+
+-- name: ListActiveOperationsByIDs :many
+SELECT DISTINCT instance_id FROM operations
+WHERE tenant_id = sqlc.arg('tenant_id')
+  AND instance_id = ANY(sqlc.arg('instance_ids')::text[])
+  AND status IN ('pending', 'running');
+
 -- name: GetInstanceForShare :one
 -- 创建实例分享时对实例行加共享锁，与实例所有权变更及停机清理串行化。
 SELECT * FROM agent_instances WHERE tenant_id = $1 AND id = $2 AND state <> 'purged' FOR SHARE;

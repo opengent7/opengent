@@ -1,9 +1,11 @@
 package handler
 
 import (
-	"bytes"
 	"context"
+	"errors"
 	"fmt"
+	"io"
+	"net/http"
 
 	"github.com/opengent7/opengent/server/internal/domain"
 	"github.com/opengent7/opengent/server/internal/http/gen"
@@ -206,15 +208,53 @@ func quotasFromDTO(q gen.Quotas) domain.Quotas {
 	}
 }
 
+type httpResponseFlushWriter struct {
+	io.Writer
+	flush func() error
+}
+
+func (fw httpResponseFlushWriter) FlushError() error {
+	if fw.flush == nil {
+		return nil
+	}
+	return fw.flush()
+}
+
+type exportTenantDataStreamResponse struct {
+	disposition string
+	stream      func(io.Writer) error
+}
+
+func (r exportTenantDataStreamResponse) VisitExportTenantDataResponse(w http.ResponseWriter) error {
+	w.Header().Set("Content-Type", "application/zip")
+	w.Header().Set("X-Content-Type-Options", "nosniff")
+	w.Header().Set("Content-Disposition", r.disposition)
+	w.WriteHeader(http.StatusOK)
+	rc := http.NewResponseController(w)
+	return r.stream(httpResponseFlushWriter{
+		Writer: w,
+		flush: func() error {
+			err := rc.Flush()
+			if errors.Is(err, http.ErrNotSupported) {
+				return nil
+			}
+			return err
+		},
+	})
+}
+
 func (a *API) ExportTenantData(ctx context.Context, req gen.ExportTenantDataRequestObject) (gen.ExportTenantDataResponseObject, error) {
-	var buf bytes.Buffer
-	m, err := a.TenantExport.Export(ctx, service.TenantExportInput{From: deref(req.Params.From), To: deref(req.Params.To)}, &buf)
+	reqCtx := requestContext(ctx)
+	prep, err := a.TenantExport.PrepareExport(reqCtx, service.TenantExportInput{From: deref(req.Params.From), To: deref(req.Params.To)})
 	if err != nil {
 		return nil, err
 	}
-	name := fmt.Sprintf(`attachment; filename="opengent-%s-%s.zip"`, m.Slug, m.ExportedAt.Format("20060102-150405"))
-	return gen.ExportTenantData200ApplicationzipResponse{
-		Body: bytes.NewReader(buf.Bytes()), ContentLength: int64(buf.Len()),
-		Headers: gen.ExportTenantData200ResponseHeaders{ContentDisposition: &name},
+	name := fmt.Sprintf(`attachment; filename="opengent-%s-%s.zip"`, prep.Slug, prep.ExportedAt.Format("20060102-150405"))
+	return exportTenantDataStreamResponse{
+		disposition: name,
+		stream: func(w io.Writer) error {
+			_, err := a.TenantExport.StreamExport(reqCtx, prep, w)
+			return err
+		},
 	}, nil
 }

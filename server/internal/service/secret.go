@@ -150,6 +150,21 @@ func (a secretAccess) canWrite(scope, projectID, ownerID string) error {
 	return invalidArgument("scope", errors.New("must be tenant, project or user"))
 }
 
+func (s *SecretService) withAccessReadOnly(ctx context.Context, fn func(q *sqlc.Queries, a secretAccess) error) error {
+	sc, p, err := tenantAuth(ctx, authz.TenantRead)
+	if err != nil {
+		return err
+	}
+	sc.ReadOnly = true
+	return s.store.WithScope(ctx, sc, func(q *sqlc.Queries) error {
+		a, err := s.access(ctx, q, sc.TenantID, p)
+		if err != nil {
+			return err
+		}
+		return fn(q, a)
+	})
+}
+
 func (s *SecretService) withAccess(ctx context.Context, fn func(q *sqlc.Queries, a secretAccess) error) error {
 	sc, p, err := tenantAuth(ctx, authz.TenantRead)
 	if err != nil {
@@ -678,23 +693,19 @@ func ownerOfInstance(ctx context.Context, q *sqlc.Queries, tenantID, instanceID 
 	return inst, nil
 }
 
-func usableForWithGateway(ctx context.Context, q *sqlc.Queries, inst sqlc.AgentInstance, s sqlc.Secret, gwSecrets map[string]bool) (bool, error) {
+func usableForWithGateway(inst sqlc.AgentInstance, s sqlc.Secret, gwSecrets map[string]bool, ownerIsProjectMember bool) bool {
 	if !domain.SecretSelectable(s.Purpose) || gwSecrets[s.ID] {
-		return false, nil
-	}
-	role, err := projectRole(ctx, q, inst.TenantID, inst.ProjectID, inst.OwnerID)
-	if err != nil {
-		return false, err
+		return false
 	}
 	return domain.SecretUsable(domain.SecretUse{
 		Scope: s.Scope, Type: s.Type, ProjectID: s.ProjectID, OwnerID: s.OwnerID, AllowedProjectIDs: s.AllowedProjectIds,
-		InstanceProject: inst.ProjectID, InstanceOwner: inst.OwnerID, OwnerIsProjectMember: role != "",
-	}), nil
+		InstanceProject: inst.ProjectID, InstanceOwner: inst.OwnerID, OwnerIsProjectMember: ownerIsProjectMember,
+	})
 }
 
 func (s *SecretService) ListBindings(ctx context.Context, instanceID string) ([]SecretBinding, error) {
 	var out []SecretBinding
-	err := s.withAccess(ctx, func(q *sqlc.Queries, a secretAccess) error {
+	err := s.withAccessReadOnly(ctx, func(q *sqlc.Queries, a secretAccess) error {
 		inst, err := ownerOfInstance(ctx, q, a.tenantID, instanceID, a.p)
 		if err != nil {
 			return err
@@ -713,19 +724,26 @@ func instanceBindings(ctx context.Context, q *sqlc.Queries, inst sqlc.AgentInsta
 	if err != nil {
 		return nil, err
 	}
-	var gwSecrets map[string]bool
+	var (
+		gwSecrets            map[string]bool
+		ownerIsProjectMember bool
+	)
 	if len(rows) > 0 {
 		if gwSecrets, err = gatewayMcpSecretSet(ctx, q, inst.TenantID); err != nil {
 			return nil, err
 		}
-	}
-	out := make([]SecretBinding, 0, len(rows))
-	for _, r := range rows {
-		ok, err := usableForWithGateway(ctx, q, inst, r, gwSecrets)
+		role, err := projectRole(ctx, q, inst.TenantID, inst.ProjectID, inst.OwnerID)
 		if err != nil {
 			return nil, err
 		}
-		out = append(out, SecretBinding{Secret: newSecretView(r), Usable: ok})
+		ownerIsProjectMember = role != ""
+	}
+	out := make([]SecretBinding, 0, len(rows))
+	for _, r := range rows {
+		out = append(out, SecretBinding{
+			Secret: newSecretView(r),
+			Usable: usableForWithGateway(inst, r, gwSecrets, ownerIsProjectMember),
+		})
 	}
 	return out, nil
 }
@@ -761,66 +779,74 @@ func bindInstanceSecrets(ctx context.Context, q *sqlc.Queries, inst sqlc.AgentIn
 	if len(ids) > 50 {
 		return invalidArgument("secret_ids", errors.New("at most 50 secrets"))
 	}
-	var managed, allowedT3 []string
 	if len(ids) > 0 {
-		var err error
-		if managed, err = managedModelTypes(ctx, q, inst); err != nil {
+		managed, err := managedModelTypes(ctx, q, inst)
+		if err != nil {
 			return err
 		}
 		set, err := secretEnvSettings(ctx, q)
 		if err != nil {
 			return err
 		}
-		allowedT3 = set.BindableT3CodeEnvNames
-	}
-	locked := make([]sqlc.Secret, 0, len(ids))
-	for _, id := range ids {
-		r, err := q.GetSecretForUpdate(ctx, sqlc.GetSecretForUpdateParams{TenantID: inst.TenantID, ID: id})
-		if errors.Is(err, pgx.ErrNoRows) {
-			return invalidArgument("secret_ids", fmt.Errorf("secret %s is not available to this instance", id))
-		}
+		allowedT3 := set.BindableT3CodeEnvNames
+
+		locked, err := q.GetSecretsForUpdateByIDs(ctx, sqlc.GetSecretsForUpdateByIDsParams{
+			TenantID: inst.TenantID, Ids: ids,
+		})
 		if err != nil {
 			return err
 		}
-		locked = append(locked, r)
-	}
-	var gwSecrets map[string]bool
-	if len(locked) > 0 {
-		var err error
-		if gwSecrets, err = gatewayMcpSecretSet(ctx, q, inst.TenantID); err != nil {
-			return err
+		if len(locked) != len(ids) {
+			present := make(map[string]struct{}, len(locked))
+			for _, r := range locked {
+				present[r.ID] = struct{}{}
+			}
+			for _, id := range ids {
+				if _, ok := present[id]; !ok {
+					return invalidArgument("secret_ids", fmt.Errorf("secret %s is not available to this instance", id))
+				}
+			}
 		}
-	}
-	envs, files := map[string]bool{}, map[string]bool{}
-	for _, r := range locked {
-		id := r.ID
-		ok, err := usableForWithGateway(ctx, q, inst, r, gwSecrets)
+		gwSecrets, err := gatewayMcpSecretSet(ctx, q, inst.TenantID)
 		if err != nil {
 			return err
 		}
-		if !ok || (!allowPersonal && r.Scope == "user") {
-			return invalidArgument("secret_ids", fmt.Errorf("secret %s is not available to this instance", id))
+		ownerRole, err := projectRole(ctx, q, inst.TenantID, inst.ProjectID, inst.OwnerID)
+		if err != nil {
+			return err
 		}
-		if r.Type == domain.SecretTypeEnv {
-			if domain.ReservedT3EnvName(r.EnvName, allowedT3) {
-				return errs.New(errs.CodeInvalidArgument, fmt.Sprintf("secret %s sets %s, which the platform does not allow members to set", id, r.EnvName)).
-					WithDetails(map[string]any{"field": "secret_ids", "reason": "reserved_env_name", "env_name": r.EnvName})
+		ownerIsProjectMember := ownerRole != ""
+
+		envs, files := map[string]bool{}, map[string]bool{}
+		for _, r := range locked {
+			id := r.ID
+			ok := usableForWithGateway(inst, r, gwSecrets, ownerIsProjectMember)
+			if !ok || (!allowPersonal && r.Scope == "user") {
+				return invalidArgument("secret_ids", fmt.Errorf("secret %s is not available to this instance", id))
 			}
-			if err := domain.ValidBindingEnvName(r.EnvName, managed); err != nil {
-				return errs.New(errs.CodeInvalidArgument, fmt.Sprintf("secret %s sets %s, which the platform manages for this instance's agents", id, r.EnvName)).
-					WithDetails(map[string]any{"field": "secret_ids", "reason": "managed_model_env", "env_name": r.EnvName})
+			if r.Type == domain.SecretTypeEnv {
+				if domain.ReservedT3EnvName(r.EnvName, allowedT3) {
+					return errs.New(errs.CodeInvalidArgument, fmt.Sprintf("secret %s sets %s, which the platform does not allow members to set", id, r.EnvName)).
+						WithDetails(map[string]any{"field": "secret_ids", "reason": "reserved_env_name", "env_name": r.EnvName})
+				}
+				if err := domain.ValidBindingEnvName(r.EnvName, managed); err != nil {
+					return errs.New(errs.CodeInvalidArgument, fmt.Sprintf("secret %s sets %s, which the platform manages for this instance's agents", id, r.EnvName)).
+						WithDetails(map[string]any{"field": "secret_ids", "reason": "managed_model_env", "env_name": r.EnvName})
+				}
 			}
+			if (r.EnvName != "" && envs[r.EnvName]) || files[r.FileName] {
+				return invalidArgument("secret_ids", fmt.Errorf("secret %s uses an environment variable or file name that is already bound", id))
+			}
+			envs[r.EnvName], files[r.FileName] = r.EnvName != "", true
 		}
-		if (r.EnvName != "" && envs[r.EnvName]) || files[r.FileName] {
-			return invalidArgument("secret_ids", fmt.Errorf("secret %s uses an environment variable or file name that is already bound", id))
-		}
-		envs[r.EnvName], files[r.FileName] = r.EnvName != "", true
 	}
 	if err := q.DeleteInstanceSecretBindings(ctx, sqlc.DeleteInstanceSecretBindingsParams{TenantID: inst.TenantID, InstanceID: inst.ID}); err != nil {
 		return err
 	}
-	for _, id := range ids {
-		if err := q.AddInstanceSecretBinding(ctx, sqlc.AddInstanceSecretBindingParams{TenantID: inst.TenantID, InstanceID: inst.ID, SecretID: id}); err != nil {
+	if len(ids) > 0 {
+		if err := q.AddInstanceSecretBindings(ctx, sqlc.AddInstanceSecretBindingsParams{
+			TenantID: inst.TenantID, InstanceID: inst.ID, SecretIds: ids,
+		}); err != nil {
 			return err
 		}
 	}
@@ -838,8 +864,11 @@ func instanceSecrets(ctx context.Context, q *sqlc.Queries, box *secret.Box, inst
 		}
 		return nil, nil, skipped, nil
 	}
-	var allowedT3 []string
-	var gwSecrets map[string]bool
+	var (
+		allowedT3            []string
+		gwSecrets            map[string]bool
+		ownerIsProjectMember bool
+	)
 	if len(rows) > 0 {
 		set, err := secretEnvSettings(ctx, q)
 		if err != nil {
@@ -849,13 +878,14 @@ func instanceSecrets(ctx context.Context, q *sqlc.Queries, box *secret.Box, inst
 		if gwSecrets, err = gatewayMcpSecretSet(ctx, q, inst.TenantID); err != nil {
 			return nil, nil, nil, err
 		}
-	}
-	for _, r := range rows {
-		ok, err := usableForWithGateway(ctx, q, inst, r, gwSecrets)
+		role, err := projectRole(ctx, q, inst.TenantID, inst.ProjectID, inst.OwnerID)
 		if err != nil {
 			return nil, nil, nil, err
 		}
-		if !ok || (r.Type == domain.SecretTypeEnv && domain.ReservedT3EnvName(r.EnvName, allowedT3)) {
+		ownerIsProjectMember = role != ""
+	}
+	for _, r := range rows {
+		if !usableForWithGateway(inst, r, gwSecrets, ownerIsProjectMember) || (r.Type == domain.SecretTypeEnv && domain.ReservedT3EnvName(r.EnvName, allowedT3)) {
 			skipped = append(skipped, r.ID)
 			continue
 		}

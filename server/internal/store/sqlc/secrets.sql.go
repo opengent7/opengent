@@ -27,6 +27,23 @@ func (q *Queries) AddInstanceSecretBinding(ctx context.Context, arg AddInstanceS
 	return err
 }
 
+const addInstanceSecretBindings = `-- name: AddInstanceSecretBindings :exec
+INSERT INTO instance_secret_bindings (tenant_id, instance_id, secret_id)
+SELECT $1, $2, unnest($3::text[])
+ON CONFLICT DO NOTHING
+`
+
+type AddInstanceSecretBindingsParams struct {
+	TenantID   string
+	InstanceID string
+	SecretIds  []string
+}
+
+func (q *Queries) AddInstanceSecretBindings(ctx context.Context, arg AddInstanceSecretBindingsParams) error {
+	_, err := q.db.Exec(ctx, addInstanceSecretBindings, arg.TenantID, arg.InstanceID, arg.SecretIds)
+	return err
+}
+
 const createSecret = `-- name: CreateSecret :one
 INSERT INTO secrets (id, tenant_id, scope, project_id, owner_id, name, type, env_name, file_name, description,
                      value_enc, last4, allowed_project_ids, created_by)
@@ -218,6 +235,61 @@ func (q *Queries) GetSecretForUpdate(ctx context.Context, arg GetSecretForUpdate
 		&i.AadVersion,
 	)
 	return i, err
+}
+
+const getSecretsForUpdateByIDs = `-- name: GetSecretsForUpdateByIDs :many
+SELECT id, tenant_id, scope, project_id, owner_id, name, type, env_name, file_name, description, value_enc, last4, allowed_project_ids, created_by, created_at, updated_at, purpose, value_version, project_ref_id, bound_destination, aad_version FROM secrets
+WHERE tenant_id = $1 AND id = ANY($2::text[])
+ORDER BY id
+FOR UPDATE
+`
+
+type GetSecretsForUpdateByIDsParams struct {
+	TenantID string
+	Ids      []string
+}
+
+// 按 id 升序加行锁，防止并发绑定不同顺序的密钥集产生死锁。
+func (q *Queries) GetSecretsForUpdateByIDs(ctx context.Context, arg GetSecretsForUpdateByIDsParams) ([]Secret, error) {
+	rows, err := q.db.Query(ctx, getSecretsForUpdateByIDs, arg.TenantID, arg.Ids)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []Secret{}
+	for rows.Next() {
+		var i Secret
+		if err := rows.Scan(
+			&i.ID,
+			&i.TenantID,
+			&i.Scope,
+			&i.ProjectID,
+			&i.OwnerID,
+			&i.Name,
+			&i.Type,
+			&i.EnvName,
+			&i.FileName,
+			&i.Description,
+			&i.ValueEnc,
+			&i.Last4,
+			&i.AllowedProjectIds,
+			&i.CreatedBy,
+			&i.CreatedAt,
+			&i.UpdatedAt,
+			&i.Purpose,
+			&i.ValueVersion,
+			&i.ProjectRefID,
+			&i.BoundDestination,
+			&i.AadVersion,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
 }
 
 const listInstanceSecretBindings = `-- name: ListInstanceSecretBindings :many

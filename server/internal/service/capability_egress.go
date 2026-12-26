@@ -64,6 +64,67 @@ func (s *CapabilityService) uncovered(ctx context.Context, projectID string, tar
 	return out
 }
 
+func (s *CapabilityService) uncoveredBatch(ctx context.Context, projectID string, perItem [][]domain.EgressTarget) [][]string {
+	res := make([][]string, len(perItem))
+	for i := range res {
+		res[i] = []string{}
+	}
+	if s.egress == nil || len(perItem) == 0 {
+		return res
+	}
+	seenUnion := map[domain.EgressTarget]struct{}{}
+	var union []domain.EgressTarget
+	for _, targets := range perItem {
+		for _, t := range targets {
+			if _, ok := seenUnion[t]; ok {
+				continue
+			}
+			seenUnion[t] = struct{}{}
+			union = append(union, t)
+		}
+	}
+	if len(union) == 0 {
+		return res
+	}
+	statuses, err := s.egress.CapabilityEgress(ctx, projectID, union)
+	if err != nil {
+		if s.logger != nil {
+			s.logger.WarnContext(ctx, "capability egress status", "error", err)
+		}
+		return res
+	}
+	uncoveredDomains := make(map[string]struct{}, len(statuses))
+	for _, st := range statuses {
+		if st.Status != domain.EgressAllowed {
+			uncoveredDomains[st.Domain] = struct{}{}
+		}
+	}
+	if len(uncoveredDomains) == 0 {
+		return res
+	}
+	for i, targets := range perItem {
+		if len(targets) == 0 {
+			continue
+		}
+		var item []string
+		seenItem := map[string]struct{}{}
+		for _, t := range targets {
+			if _, bad := uncoveredDomains[t.Domain]; !bad {
+				continue
+			}
+			if _, dup := seenItem[t.Domain]; dup {
+				continue
+			}
+			seenItem[t.Domain] = struct{}{}
+			item = append(item, t.Domain)
+		}
+		if item != nil {
+			res[i] = item
+		}
+	}
+	return res
+}
+
 func selectTargets(targets []domain.EgressTarget, domains []string) ([]domain.EgressTarget, error) {
 	if len(domains) == 0 {
 		return targets, nil

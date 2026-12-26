@@ -6,8 +6,7 @@ import (
 	"fmt"
 	"strings"
 
-	"github.com/jackc/pgx/v5"
-
+	"github.com/opengent7/opengent/server/internal/authz"
 	"github.com/opengent7/opengent/server/internal/domain"
 	"github.com/opengent7/opengent/server/internal/store"
 	"github.com/opengent7/opengent/server/internal/store/sqlc"
@@ -108,56 +107,119 @@ func (s *InstanceService) PreviewDelete(ctx context.Context, instanceIDs []strin
 		return nil, err
 	}
 
+	type authorizedInstance struct {
+		inst       sqlc.AgentInstance
+		state      domain.InstanceState
+		admin      bool
+		graceHours int64
+	}
 	out := &InstanceDeletePreview{
 		Items: make([]InstanceDeletePreviewItem, 0, len(uniqueIDs)),
 	}
-	err = s.store.WithScope(ctx, store.Scope{TenantID: sc.TenantID, UserID: p.UserID}, func(q *sqlc.Queries) error {
+	err = s.store.WithScope(ctx, store.Scope{TenantID: sc.TenantID, UserID: p.UserID, ReadOnly: true}, func(q *sqlc.Queries) error {
+		rows, err := q.ListInstancesByIDs(ctx, sqlc.ListInstancesByIDsParams{TenantID: sc.TenantID, Ids: uniqueIDs})
+		if err != nil {
+			return err
+		}
+		if len(rows) == 0 {
+			return nil
+		}
+		byID := make(map[string]sqlc.AgentInstance, len(rows))
+		for _, r := range rows {
+			byID[r.ID] = r
+		}
+		roleRows, err := q.ListProjectRolesOfUser(ctx, sqlc.ListProjectRolesOfUserParams{TenantID: sc.TenantID, UserID: p.UserID})
+		if err != nil {
+			return err
+		}
+		roles := make(map[string]string, len(roleRows))
+		for _, rr := range roleRows {
+			roles[rr.ProjectID] = rr.Role
+		}
+
+		authorized := make([]authorizedInstance, 0, len(rows))
+		needPolicyCount := 0
 		for _, id := range uniqueIDs {
-			inst, gerr := q.GetInstance(ctx, sqlc.GetInstanceParams{TenantID: sc.TenantID, ID: id})
-			if errors.Is(gerr, pgx.ErrNoRows) {
+			inst, ok := byID[id]
+			if !ok {
 				continue
 			}
-			if gerr != nil {
-				return gerr
-			}
-			admin, aerr := instanceAccess(ctx, q, inst, p)
+			admin, aerr := authz.CanInstance(p, roles[inst.ProjectID], inst.OwnerID == p.UserID)
 			if aerr != nil {
 				continue
 			}
-
 			state := domain.InstanceState(inst.State)
-			var graceHours int64
 			if !force && state != domain.StateArchived && state != domain.StateDeletePending {
-				policy, perr := instanceLifecycle(ctx, q, inst)
-				if perr != nil {
-					return perr
-				}
-				graceHours = policy.DeletionGraceHours
+				needPolicyCount++
 			}
+			authorized = append(authorized, authorizedInstance{inst: inst, state: state, admin: admin})
+		}
+		if len(authorized) == 0 {
+			return nil
+		}
 
-			hasRecovery := false
-			if force || state == domain.StateDeletePending || graceHours <= 0 {
-				if _, rerr := q.GetInstanceRecovery(ctx, sqlc.GetInstanceRecoveryParams{
-					TenantID: inst.TenantID, InstanceID: inst.ID,
-				}); rerr == nil {
-					hasRecovery = true
-				} else if !errors.Is(rerr, pgx.ErrNoRows) {
-					return rerr
+		var resolver *tenantLifecycleResolver
+		if needPolicyCount > 1 {
+			if resolver, err = loadTenantLifecycleResolver(ctx, q, sc.TenantID); err != nil {
+				return err
+			}
+		}
+
+		recoveryIDs := make([]string, 0, len(authorized))
+		activeOpIDs := make([]string, 0, len(authorized))
+		for i := range authorized {
+			it := &authorized[i]
+			if !force && it.state != domain.StateArchived && it.state != domain.StateDeletePending {
+				if resolver != nil {
+					policy, perr := resolver.forInstance(it.inst)
+					if perr != nil {
+						return perr
+					}
+					it.graceHours = policy.DeletionGraceHours
+				} else {
+					policy, perr := instanceLifecycle(ctx, q, it.inst)
+					if perr != nil {
+						return perr
+					}
+					it.graceHours = policy.DeletionGraceHours
 				}
 			}
-
-			hasActiveOp := false
-			if state != domain.StateArchived {
-				if _, oerr := q.GetActiveOperation(ctx, sqlc.GetActiveOperationParams{
-					TenantID: inst.TenantID, InstanceID: inst.ID,
-				}); oerr == nil {
-					hasActiveOp = true
-				} else if !errors.Is(oerr, pgx.ErrNoRows) {
-					return oerr
-				}
+			if force || it.state == domain.StateDeletePending || it.graceHours <= 0 {
+				recoveryIDs = append(recoveryIDs, it.inst.ID)
 			}
+			if it.state != domain.StateArchived {
+				activeOpIDs = append(activeOpIDs, it.inst.ID)
+			}
+		}
 
-			outcome, effectiveGrace := classifyInstanceDelete(state, admin, force, graceHours, hasRecovery, hasActiveOp)
+		hasRecovery := map[string]bool{}
+		if len(recoveryIDs) > 0 {
+			recIDs, err := q.ListInstanceRecoveriesByIDs(ctx, sqlc.ListInstanceRecoveriesByIDsParams{
+				TenantID: sc.TenantID, InstanceIds: recoveryIDs,
+			})
+			if err != nil {
+				return err
+			}
+			for _, id := range recIDs {
+				hasRecovery[id] = true
+			}
+		}
+
+		hasActiveOp := map[string]bool{}
+		if len(activeOpIDs) > 0 {
+			opIDs, err := q.ListActiveOperationsByIDs(ctx, sqlc.ListActiveOperationsByIDsParams{
+				TenantID: sc.TenantID, InstanceIds: activeOpIDs,
+			})
+			if err != nil {
+				return err
+			}
+			for _, id := range opIDs {
+				hasActiveOp[id] = true
+			}
+		}
+
+		for _, it := range authorized {
+			outcome, effectiveGrace := classifyInstanceDelete(it.state, it.admin, force, it.graceHours, hasRecovery[it.inst.ID], hasActiveOp[it.inst.ID])
 			switch outcome {
 			case DeleteOutcomeImmediatePurge:
 				out.ImmediatePurgeCount++
@@ -171,9 +233,9 @@ func (s *InstanceService) PreviewDelete(ctx context.Context, instanceIDs []strin
 				out.IneligibleCount++
 			}
 			out.Items = append(out.Items, InstanceDeletePreviewItem{
-				InstanceID:         inst.ID,
-				Name:               inst.Name,
-				State:              inst.State,
+				InstanceID:         it.inst.ID,
+				Name:               it.inst.Name,
+				State:              it.inst.State,
 				Outcome:            outcome,
 				DeletionGraceHours: effectiveGrace,
 			})

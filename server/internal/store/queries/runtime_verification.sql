@@ -8,6 +8,15 @@ SELECT v.* FROM runtime_verifications v JOIN runtime_versions r
 WHERE v.runtime_version_id = $1 AND v.custom_image_build_id IS NULL
 ORDER BY v.created_at DESC, v.id DESC LIMIT 1;
 
+-- name: ListLatestRuntimeVerificationsByIDs :many
+SELECT DISTINCT ON (v.runtime_version_id) v.*
+FROM runtime_verifications v
+JOIN runtime_versions r
+    ON r.id = v.runtime_version_id AND r.metadata_revision = v.metadata_revision
+WHERE v.runtime_version_id = ANY(sqlc.arg('runtime_version_ids')::text[])
+  AND v.custom_image_build_id IS NULL
+ORDER BY v.runtime_version_id, v.created_at DESC, v.id DESC;
+
 -- name: ListRuntimeVerifications :many
 SELECT * FROM runtime_verifications
 WHERE runtime_version_id = sqlc.arg(runtime_version_id) AND custom_image_build_id IS NULL

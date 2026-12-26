@@ -434,8 +434,13 @@ func (s *CapabilityService) ListAgentPluginVersions(ctx context.Context, id stri
 	if err != nil {
 		return nil, fmt.Errorf("list agent plugin versions: %w", err)
 	}
+	perVersion := make([][]domain.EgressTarget, len(out))
 	for i := range out {
-		out[i].UncoveredDomains = s.uncovered(ctx, "", manifestTargets(out[i].Manifest))
+		perVersion[i] = manifestTargets(out[i].Manifest)
+	}
+	uncovered := s.uncoveredBatch(ctx, "", perVersion)
+	for i := range out {
+		out[i].UncoveredDomains = uncovered[i]
 	}
 	return out, nil
 }

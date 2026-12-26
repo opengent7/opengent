@@ -194,6 +194,27 @@ func (s *TargetService) SandboxCapabilities(ctx context.Context, q *sqlc.Queries
 	return s.driverCapabilities(cfg.Driver, sandboxConfigTarget(cfg, "")), true, nil
 }
 
+func (s *TargetService) SandboxCapabilitiesByTargets(ctx context.Context, q *sqlc.Queries, tenantID string, targetIDs []string) (map[string]provider.Capabilities, error) {
+	if len(targetIDs) == 0 {
+		return nil, nil
+	}
+	rows, err := q.ListTargetSandboxConfigsByTargets(ctx, sqlc.ListTargetSandboxConfigsByTargetsParams{
+		TenantID: tenantID, TargetIds: targetIDs,
+	})
+	if err != nil {
+		return nil, err
+	}
+	out := make(map[string]provider.Capabilities, len(rows))
+	for _, cfg := range rows {
+		if _, registered := s.sandboxDriver(cfg.Driver); !registered {
+			out[cfg.TargetID] = provider.Capabilities{}
+			continue
+		}
+		out[cfg.TargetID] = s.driverCapabilities(cfg.Driver, sandboxConfigTarget(cfg, ""))
+	}
+	return out, nil
+}
+
 func (s *TargetService) SandboxWakeKind(ctx context.Context, q *sqlc.Queries, tenantID, targetID string) (string, error) {
 	cfg, err := q.GetTargetSandboxConfig(ctx, sqlc.GetTargetSandboxConfigParams{TenantID: tenantID, TargetID: targetID})
 	if errors.Is(err, pgx.ErrNoRows) {
@@ -206,6 +227,28 @@ func (s *TargetService) SandboxWakeKind(ctx context.Context, q *sqlc.Queries, te
 		return "", nil
 	}
 	return domain.WakeKind(s.driverCapabilities(cfg.Driver, sandboxConfigTarget(cfg, ""))), nil
+}
+
+func (s *TargetService) SandboxWakeKindsByTargets(ctx context.Context, q *sqlc.Queries, tenantID string, targetIDs []string) (map[string]string, error) {
+	if len(targetIDs) == 0 {
+		return nil, nil
+	}
+	rows, err := q.ListTargetSandboxConfigsByTargets(ctx, sqlc.ListTargetSandboxConfigsByTargetsParams{
+		TenantID: tenantID, TargetIds: targetIDs,
+	})
+	if err != nil {
+		return nil, err
+	}
+	out := make(map[string]string, len(rows))
+	for _, cfg := range rows {
+		if _, ok := s.sandboxDriver(cfg.Driver); !ok {
+			continue
+		}
+		if k := domain.WakeKind(s.driverCapabilities(cfg.Driver, sandboxConfigTarget(cfg, ""))); k != "" {
+			out[cfg.TargetID] = k
+		}
+	}
+	return out, nil
 }
 
 func sandboxConfigTarget(cfg sqlc.TargetSandboxConfig, apiKey string) sandbox.Target {
