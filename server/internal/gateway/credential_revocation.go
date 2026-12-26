@@ -172,10 +172,102 @@ func (p *CredentialProxy) runRevocationLoop(loopCtx context.Context, stopCh <-ch
 	}
 }
 
+func (p *CredentialProxy) recheckSemaphore() chan struct{} {
+	p.recheckSemOnce.Do(func() {
+		p.recheckSem = make(chan struct{}, credentialRecheckMaxConcurrency)
+	})
+	return p.recheckSem
+}
+
+func (p *CredentialProxy) acquireRecheckSlot(loopCtx, ctx context.Context) bool {
+	if loopCtx.Err() != nil || ctx.Err() != nil {
+		return false
+	}
+	sem := p.recheckSemaphore()
+	select {
+	case sem <- struct{}{}:
+		if loopCtx.Err() != nil || ctx.Err() != nil {
+			<-sem
+			return false
+		}
+		return true
+	case <-loopCtx.Done():
+		return false
+	case <-ctx.Done():
+		return false
+	}
+}
+
+func (p *CredentialProxy) releaseRecheckSlot() {
+	<-p.recheckSemaphore()
+}
+
+func hasActiveCredentialWatch(chunk []dueCredentialWatch) bool {
+	for _, item := range chunk {
+		if item.watch.ctx().Err() == nil {
+			return true
+		}
+	}
+	return false
+}
+
+func claimNextRecheckUnit(next *atomic.Int64, limit int64) (int, bool) {
+	for {
+		cur := next.Load()
+		if cur >= limit {
+			return 0, false
+		}
+		if next.CompareAndSwap(cur, cur+1) {
+			return int(cur), true
+		}
+	}
+}
+
+func (p *CredentialProxy) dispatchRecheckUnits(
+	loopCtx context.Context,
+	total int,
+	deadline time.Time,
+	runUnit func(int),
+	expireUnit func(int),
+) {
+	if total <= credentialRecheckMaxConcurrency {
+		for i := range total {
+			go runUnit(i)
+		}
+		return
+	}
+
+	var next atomic.Int64
+	limit := int64(total)
+	tickCtx, tickCancel := context.WithDeadline(loopCtx, deadline)
+	stopSweep := context.AfterFunc(tickCtx, func() {
+		defer tickCancel()
+		start := int(next.Swap(limit))
+		for i := start; i < total; i++ {
+			expireUnit(i)
+		}
+	})
+
+	for range credentialRecheckMaxConcurrency {
+		go func() {
+			for {
+				i, ok := claimNextRecheckUnit(&next, limit)
+				if !ok {
+					return
+				}
+				if i == total-1 && stopSweep() {
+					tickCancel()
+				}
+				runUnit(i)
+			}
+		}()
+	}
+}
+
 func (p *CredentialProxy) dispatchRevocationTick(loopCtx context.Context) {
 	deadline := time.Now().Add(credentialRecheckInterval)
 	p.watchMu.RLock()
-	if p.closed || len(p.watches) == 0 {
+	if p.closed || len(p.watches) == 0 || loopCtx.Err() != nil {
 		p.watchMu.RUnlock()
 		return
 	}
@@ -195,57 +287,93 @@ func (p *CredentialProxy) dispatchRevocationTick(loopCtx context.Context) {
 		return
 	}
 
-	workers := min(len(due), credentialRecheckMaxConcurrency)
-	var next atomic.Int64
-	for range workers {
-		go func() {
-			for {
-				i := int(next.Add(1) - 1)
-				if i >= len(due) {
-					return
-				}
-				item := due[i]
-				p.recheckSingleCredential(item.id, item.watch, deadline)
+	p.dispatchRecheckUnits(
+		loopCtx,
+		len(due),
+		deadline,
+		func(i int) {
+			item := due[i]
+			p.recheckSingleCredential(loopCtx, item.id, item.watch, deadline)
+		},
+		func(i int) {
+			item := due[i]
+			defer item.watch.inFlight.Store(false)
+			if loopCtx.Err() == nil && item.watch.ctx().Err() == nil {
+				p.revokeWatch(item.id, item.watch)
 			}
-		}()
-	}
+		},
+	)
 }
 
-func (p *CredentialProxy) recheckSingleCredential(id credentialIdentity, watch *credentialWatch, deadline time.Time) {
+func (p *CredentialProxy) recheckSingleCredential(loopCtx context.Context, id credentialIdentity, watch *credentialWatch, deadline time.Time) {
 	defer watch.inFlight.Store(false)
+	if loopCtx.Err() != nil {
+		return
+	}
 	lifetime := watch.ctx()
 	if lifetime.Err() != nil {
 		return
 	}
 	ctx, cancel := context.WithDeadline(lifetime, deadline)
+	defer cancel()
+
+	if !p.acquireRecheckSlot(loopCtx, ctx) {
+		if loopCtx.Err() == nil && lifetime.Err() == nil {
+			p.revokeWatch(id, watch)
+		}
+		return
+	}
+
 	var err error
-	if ctx.Err() == nil {
+	func() {
+		defer p.releaseRecheckSlot()
+		if loopCtx.Err() != nil || ctx.Err() != nil {
+			return
+		}
 		_, err = p.Resolver.ResolveCaller(ctx, id.instanceID, id.serial)
+	}()
+	if loopCtx.Err() != nil || lifetime.Err() != nil {
+		return
 	}
 	valid := err == nil && ctx.Err() == nil
-	cancel()
-	if !valid && lifetime.Err() == nil {
+	if !valid {
 		p.revokeWatch(id, watch)
 	}
 }
 
 func (p *CredentialProxy) dispatchCredentialBatches(loopCtx context.Context, resolver BatchCredentialCallerResolver, due []dueCredentialWatch, deadline time.Time) {
 	numChunks := (len(due) + credentialRecheckBatchSize - 1) / credentialRecheckBatchSize
-	workers := min(numChunks, credentialRecheckMaxConcurrency)
-	var nextChunk atomic.Int64
-	for range workers {
-		go func() {
-			for {
-				c := int(nextChunk.Add(1) - 1)
-				if c >= numChunks {
+	p.dispatchRecheckUnits(
+		loopCtx,
+		numChunks,
+		deadline,
+		func(c int) {
+			start := c * credentialRecheckBatchSize
+			end := min(start+credentialRecheckBatchSize, len(due))
+			p.recheckCredentialChunk(loopCtx, resolver, due[start:end], deadline)
+		},
+		func(c int) {
+			start := c * credentialRecheckBatchSize
+			end := min(start+credentialRecheckBatchSize, len(due))
+			chunk := due[start:end]
+			defer func() {
+				for _, item := range chunk {
+					item.watch.inFlight.Store(false)
+				}
+			}()
+			if loopCtx.Err() != nil {
+				return
+			}
+			for _, item := range chunk {
+				if loopCtx.Err() != nil {
 					return
 				}
-				start := c * credentialRecheckBatchSize
-				end := min(start+credentialRecheckBatchSize, len(due))
-				p.recheckCredentialChunk(loopCtx, resolver, due[start:end], deadline)
+				if item.watch.ctx().Err() == nil {
+					p.revokeWatch(item.id, item.watch)
+				}
 			}
-		}()
-	}
+		},
+	)
 }
 
 func (p *CredentialProxy) recheckCredentialChunk(loopCtx context.Context, resolver BatchCredentialCallerResolver, chunk []dueCredentialWatch, deadline time.Time) {
@@ -254,31 +382,50 @@ func (p *CredentialProxy) recheckCredentialChunk(loopCtx context.Context, resolv
 			item.watch.inFlight.Store(false)
 		}
 	}()
-	if loopCtx.Err() != nil {
-		return
-	}
-	callers := make([]CredentialCaller, 0, len(chunk))
-	active := make([]dueCredentialWatch, 0, len(chunk))
-	for _, item := range chunk {
-		if item.watch.ctx().Err() != nil {
-			continue
-		}
-		active = append(active, item)
-		callers = append(callers, CredentialCaller{InstanceID: item.id.instanceID, CertSerial: item.id.serial})
-	}
-	if len(active) == 0 {
+	if loopCtx.Err() != nil || !hasActiveCredentialWatch(chunk) {
 		return
 	}
 	ctx, cancel := context.WithDeadline(loopCtx, deadline)
+	defer cancel()
+
+	if !p.acquireRecheckSlot(loopCtx, ctx) {
+		if loopCtx.Err() != nil {
+			return
+		}
+		for _, item := range chunk {
+			if item.watch.ctx().Err() == nil {
+				p.revokeWatch(item.id, item.watch)
+			}
+		}
+		return
+	}
+
 	var (
+		active  []dueCredentialWatch
+		callers []CredentialCaller
 		results map[CredentialCaller]bool
 		err     error
 	)
-	if ctx.Err() == nil {
+	func() {
+		defer p.releaseRecheckSlot()
+		active = make([]dueCredentialWatch, 0, len(chunk))
+		callers = make([]CredentialCaller, 0, len(chunk))
+		for _, item := range chunk {
+			if item.watch.ctx().Err() != nil {
+				continue
+			}
+			active = append(active, item)
+			callers = append(callers, CredentialCaller{InstanceID: item.id.instanceID, CertSerial: item.id.serial})
+		}
+		if len(active) == 0 || ctx.Err() != nil {
+			return
+		}
 		results, err = resolver.ResolveCallers(ctx, callers)
+	}()
+	if len(active) == 0 || loopCtx.Err() != nil {
+		return
 	}
 	timedOut := ctx.Err() != nil
-	cancel()
 	for i, item := range active {
 		if item.watch.ctx().Err() != nil {
 			continue
