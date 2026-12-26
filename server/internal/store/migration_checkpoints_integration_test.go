@@ -34,18 +34,22 @@ func migrateAsAdminThenHandOverToNoBypassOwner(t *testing.T, version int64) (*sq
 	if _, err := migrator.UpTo(ctx, version); err != nil {
 		t.Fatalf("up to %d: %v", version, err)
 	}
+	role := uniqueTestRole("og_nobypass")
+	if _, err := adminDB.ExecContext(ctx, `CREATE ROLE `+role+` LOGIN PASSWORD 'secret' NOSUPERUSER NOBYPASSRLS`); err != nil {
+		t.Fatalf("create role %s: %v", role, err)
+	}
+	cleanupTestRole(t, adminDB, role)
 	for _, stmt := range []string{
-		`CREATE ROLE og_nobypass LOGIN PASSWORD 'secret' NOSUPERUSER NOBYPASSRLS`,
-		`GRANT CREATE, USAGE ON SCHEMA public TO og_nobypass`,
+		`GRANT CREATE, USAGE ON SCHEMA public TO ` + role,
 		`DO $$ DECLARE r record; BEGIN
 			FOR r IN SELECT tablename FROM pg_tables WHERE schemaname = 'public' LOOP
-				EXECUTE format('ALTER TABLE public.%I OWNER TO og_nobypass', r.tablename);
+				EXECUTE format('ALTER TABLE public.%I OWNER TO ` + role + `', r.tablename);
 			END LOOP;
 			FOR r IN SELECT sequencename FROM pg_sequences WHERE schemaname = 'public' LOOP
-				EXECUTE format('ALTER SEQUENCE public.%I OWNER TO og_nobypass', r.sequencename);
+				EXECUTE format('ALTER SEQUENCE public.%I OWNER TO ` + role + `', r.sequencename);
 			END LOOP;
 			FOR r IN SELECT p.oid::regprocedure AS sig FROM pg_proc p JOIN pg_namespace n ON n.oid = p.pronamespace WHERE n.nspname = 'public' LOOP
-				EXECUTE format('ALTER FUNCTION %s OWNER TO og_nobypass', r.sig);
+				EXECUTE format('ALTER FUNCTION %s OWNER TO ` + role + `', r.sig);
 			END LOOP;
 		END $$`,
 	} {
@@ -53,7 +57,7 @@ func migrateAsAdminThenHandOverToNoBypassOwner(t *testing.T, version int64) (*sq
 			t.Fatalf("%s: %v", stmt, err)
 		}
 	}
-	ownerURL := "postgres://og_nobypass:secret@" + adminCfg.Host + ":" + strconv.Itoa(int(adminCfg.Port)) + "/" + adminCfg.Database + "?sslmode=disable"
+	ownerURL := "postgres://" + role + ":secret@" + adminCfg.Host + ":" + strconv.Itoa(int(adminCfg.Port)) + "/" + adminCfg.Database + "?sslmode=disable"
 	return adminDB, ownerURL
 }
 

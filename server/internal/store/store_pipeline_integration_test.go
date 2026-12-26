@@ -21,10 +21,7 @@ import (
 
 func TestWithScopeAndReadBatchConnectionHygiene(t *testing.T) {
 	ctx := context.Background()
-	rawURL := startEmptyPostgres(t)
-	if err := Migrate(ctx, rawURL, discard); err != nil {
-		t.Fatalf("migrate: %v", err)
-	}
+	rawURL := sharedPGPool.FreshMigratedDB(t)
 	s, err := Open(ctx, rawURL, 1, "opengent_app")
 	if err != nil {
 		t.Fatalf("open: %v", err)
@@ -302,10 +299,7 @@ func (p *tcpDelayProxy) handle(cli net.Conn) {
 
 func TestWithScopePipelineWireRTTMeasurement(t *testing.T) {
 	ctx := context.Background()
-	rawURL := startEmptyPostgres(t)
-	if err := Migrate(ctx, rawURL, discard); err != nil {
-		t.Fatalf("migrate: %v", err)
-	}
+	rawURL := sharedPGPool.FreshMigratedDB(t)
 	const simRTT = 1 * time.Millisecond
 	proxiedURL, proxy := startTCPDelayProxy(t, rawURL, simRTT)
 

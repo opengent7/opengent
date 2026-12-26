@@ -73,8 +73,10 @@ func TestModelGatewayMagpieParityMigration(t *testing.T) {
 	must(exec(`INSERT INTO model_route_groups (id, tenant_id, name, model_slug, status, strategy, draft_version)
 		VALUES ($1, $2, 'draft', 'draft-slug', 'draft', 'order', 1)`, draftGroup, tenantA))
 
-	must(exec(`CREATE ROLE opengent_migrator LOGIN PASSWORD 'migpass' NOSUPERUSER NOBYPASSRLS`))
-	must(exec(`GRANT USAGE, CREATE ON SCHEMA public TO opengent_migrator`))
+	role := uniqueTestRole("opengent_migrator")
+	must(exec(`CREATE ROLE ` + role + ` LOGIN PASSWORD 'migpass' NOSUPERUSER NOBYPASSRLS`))
+	cleanupTestRole(t, db, role)
+	must(exec(`GRANT USAGE, CREATE ON SCHEMA public TO ` + role))
 	for _, tbl := range []string{
 		"goose_db_version",
 		"tenants",
@@ -83,11 +85,11 @@ func TestModelGatewayMagpieParityMigration(t *testing.T) {
 		"model_route_members",
 		"model_route_revisions",
 	} {
-		must(exec(`ALTER TABLE ` + tbl + ` OWNER TO opengent_migrator`))
+		must(exec(`ALTER TABLE ` + tbl + ` OWNER TO ` + role))
 	}
-	must(exec(`GRANT USAGE, SELECT, UPDATE ON ALL SEQUENCES IN SCHEMA public TO opengent_migrator`))
+	must(exec(`GRANT USAGE, SELECT, UPDATE ON ALL SEQUENCES IN SCHEMA public TO ` + role))
 	migCfg := s.Pool().Config().ConnConfig.Copy()
-	migCfg.User = "opengent_migrator"
+	migCfg.User = role
 	migCfg.Password = "migpass"
 	migDB := stdlib.OpenDB(*migCfg)
 	defer func() { _ = migDB.Close() }()

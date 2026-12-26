@@ -10,17 +10,11 @@ import (
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/stdlib"
 	"github.com/pressly/goose/v3"
-
-	"github.com/opengent7/opengent/server/internal/store/storetest"
 )
 
 func TestMigrationsRoundTrip(t *testing.T) {
 	ctx := context.Background()
-	url, terminate, err := storetest.StartPostgres(ctx)
-	if err != nil {
-		t.Fatal(err)
-	}
-	t.Cleanup(terminate)
+	url := startEmptyPostgres(t)
 	cfg, err := pgx.ParseConfig(url)
 	if err != nil {
 		t.Fatal(err)

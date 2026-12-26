@@ -5,7 +5,6 @@ package service
 import (
 	"context"
 	"io"
-	"log/slog"
 	"net"
 	"net/url"
 	"sync/atomic"
@@ -23,21 +22,12 @@ import (
 	"github.com/opengent7/opengent/server/internal/pkg/ids"
 	"github.com/opengent7/opengent/server/internal/store"
 	"github.com/opengent7/opengent/server/internal/store/sqlc"
-	"github.com/opengent7/opengent/server/internal/store/storetest"
 )
 
 func openIntegrationDB(t *testing.T) (*store.Store, string) {
 	t.Helper()
 	ctx := context.Background()
-	logger := slog.New(slog.DiscardHandler)
-	pgURL, terminate, err := storetest.StartPostgres(ctx)
-	if err != nil {
-		t.Fatalf("start postgres: %v", err)
-	}
-	t.Cleanup(terminate)
-	if err := store.Migrate(ctx, pgURL, logger); err != nil {
-		t.Fatalf("migrate: %v", err)
-	}
+	pgURL := sharedPGPool.FreshMigratedDB(t)
 	db, err := store.Open(ctx, pgURL, 10, "opengent_app")
 	if err != nil {
 		t.Fatalf("open store: %v", err)

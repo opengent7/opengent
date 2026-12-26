@@ -25,7 +25,6 @@ import (
 	"github.com/opengent7/opengent/server/internal/pkg/ids"
 	"github.com/opengent7/opengent/server/internal/store"
 	"github.com/opengent7/opengent/server/internal/store/sqlc"
-	"github.com/opengent7/opengent/server/internal/store/storetest"
 	"github.com/opengent7/opengent/server/internal/tunnel"
 	tunnelv1 "github.com/opengent7/opengent/server/proto/gen/tunnel/v1"
 )
@@ -76,12 +75,7 @@ type tracedPGStore struct {
 func openTracedPGStore(t *testing.T) *tracedPGStore {
 	t.Helper()
 	ctx := t.Context()
-	url, terminate, err := storetest.StartPostgres(ctx)
-	require.NoError(t, err)
-	t.Cleanup(terminate)
-
-	discard := slog.New(slog.NewTextHandler(io.Discard, nil))
-	require.NoError(t, store.Migrate(ctx, url, discard))
+	url := sharedPGPool.FreshMigratedDB(t)
 
 	cfg, err := pgxpool.ParseConfig(url)
 	require.NoError(t, err)

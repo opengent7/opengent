@@ -4,17 +4,34 @@ package storetest
 
 import (
 	"context"
+	"crypto/rand"
+	"encoding/hex"
+	"errors"
 	"fmt"
 	"os"
 	"strings"
+	"sync"
+	"sync/atomic"
+	"testing"
 	"time"
 
+	"github.com/jackc/pgx/v5"
+	"github.com/jackc/pgx/v5/pgxpool"
 	"github.com/testcontainers/testcontainers-go"
 	"github.com/testcontainers/testcontainers-go/modules/postgres"
 	"github.com/testcontainers/testcontainers-go/wait"
 )
 
 const defaultPostgresImage = "postgres:18-alpine"
+
+var ephemeralPostgresCmd = []string{
+	"postgres",
+	"-c", "fsync=off",
+	"-c", "synchronous_commit=off",
+	"-c", "full_page_writes=off",
+	"-c", "checkpoint_timeout=1h",
+	"-c", "max_wal_size=2GB",
+}
 
 func PostgresImage() string {
 	if v := strings.TrimSpace(os.Getenv("OPENGENT_TEST_PG_IMAGE")); v != "" {
@@ -29,6 +46,7 @@ func StartPostgres(ctx context.Context) (url string, terminate func(), err error
 	}
 	ctr, err := postgres.Run(ctx, PostgresImage(),
 		postgres.WithDatabase("opengent"), postgres.WithUsername("opengent"), postgres.WithPassword("opengent"),
+		testcontainers.WithCmd(ephemeralPostgresCmd...),
 		testcontainers.WithWaitStrategy(wait.ForLog("database system is ready to accept connections").
 			WithOccurrence(2).WithStartupTimeout(60*time.Second)))
 	if err != nil {
@@ -41,4 +59,234 @@ func StartPostgres(ctx context.Context) (url string, terminate func(), err error
 		return "", nil, err
 	}
 	return url, terminate, nil
+}
+
+type MigrateFunc func(ctx context.Context, dbURL string) error
+
+type PostgresPool struct {
+	migrateFn MigrateFunc
+	runID     string
+
+	initOnce  sync.Once
+	initErr   error
+	baseURL   string
+	terminate func()
+	adminPool *pgxpool.Pool
+	external  bool
+
+	templateOnce sync.Once
+	templateErr  error
+	templateDB   string
+
+	dbMu      sync.Mutex
+	seq       atomic.Uint64
+	closeOnce sync.Once
+}
+
+func NewPostgresPool(migrateFn MigrateFunc) *PostgresPool {
+	return &PostgresPool{
+		migrateFn: migrateFn,
+		runID:     newRunID(),
+	}
+}
+
+func newRunID() string {
+	var b [4]byte
+	if _, err := rand.Read(b[:]); err == nil {
+		return hex.EncodeToString(b[:])
+	}
+	return fmt.Sprintf("%x", time.Now().UnixNano()&0xffffffff)
+}
+
+func (p *PostgresPool) ensureServer(ctx context.Context) error {
+	p.initOnce.Do(func() {
+		p.external = strings.TrimSpace(os.Getenv("OPENGENT_TEST_DATABASE_URL")) != ""
+		baseURL, terminate, err := StartPostgres(ctx)
+		if err != nil {
+			p.initErr = err
+			return
+		}
+		cfg, err := pgxpool.ParseConfig(baseURL)
+		if err != nil {
+			terminate()
+			p.initErr = fmt.Errorf("parse postgres url: %w", err)
+			return
+		}
+		cfg.MaxConns = 4
+		pool, err := pgxpool.NewWithConfig(ctx, cfg)
+		if err != nil {
+			terminate()
+			p.initErr = fmt.Errorf("open admin pool: %w", err)
+			return
+		}
+		if err := pool.Ping(ctx); err != nil {
+			pool.Close()
+			terminate()
+			p.initErr = fmt.Errorf("ping postgres: %w", err)
+			return
+		}
+		p.baseURL = baseURL
+		p.terminate = terminate
+		p.adminPool = pool
+	})
+	return p.initErr
+}
+
+func (p *PostgresPool) ensureTemplate(ctx context.Context) error {
+	if err := p.ensureServer(ctx); err != nil {
+		return err
+	}
+	p.templateOnce.Do(func() {
+		if p.migrateFn == nil {
+			p.templateErr = errors.New("FreshMigratedDB requires a non-nil migrateFn")
+			return
+		}
+		tplName := "og_migrated_template_" + p.runID
+		tplIdent := pgx.Identifier{tplName}.Sanitize()
+
+		p.dbMu.Lock()
+		_, createErr := p.adminPool.Exec(ctx, "CREATE DATABASE "+tplIdent)
+		p.dbMu.Unlock()
+		if createErr != nil {
+			p.templateErr = fmt.Errorf("create template database %s: %w", tplName, createErr)
+			return
+		}
+
+		tplURL, err := replaceDatabase(p.baseURL, tplName)
+		if err != nil {
+			p.dropDB(tplName)
+			p.templateErr = fmt.Errorf("build template database url: %w", err)
+			return
+		}
+		if err := p.migrateFn(ctx, tplURL); err != nil {
+			p.dropDB(tplName)
+			p.templateErr = fmt.Errorf("migrate template database %s: %w", tplName, err)
+			return
+		}
+		if _, err := p.adminPool.Exec(ctx, "ALTER DATABASE "+tplIdent+" ALLOW_CONNECTIONS false"); err != nil {
+			p.dropDB(tplName)
+			p.templateErr = fmt.Errorf("lock template database %s: %w", tplName, err)
+			return
+		}
+		if err := p.terminateConnections(ctx, tplName); err != nil {
+			p.dropDB(tplName)
+			p.templateErr = err
+			return
+		}
+		p.templateDB = tplName
+	})
+	return p.templateErr
+}
+
+func (p *PostgresPool) terminateConnections(ctx context.Context, dbName string) error {
+	if _, err := p.adminPool.Exec(ctx,
+		`SELECT pg_terminate_backend(pid) FROM pg_stat_activity WHERE datname = $1 AND pid <> pg_backend_pid()`,
+		dbName,
+	); err != nil {
+		return fmt.Errorf("terminate connections to %s: %w", dbName, err)
+	}
+	deadline := time.Now().Add(5 * time.Second)
+	for {
+		var active int
+		if err := p.adminPool.QueryRow(ctx,
+			`SELECT count(*) FROM pg_stat_activity WHERE datname = $1 AND pid <> pg_backend_pid()`,
+			dbName,
+		).Scan(&active); err != nil {
+			return fmt.Errorf("check active connections to %s: %w", dbName, err)
+		}
+		if active == 0 {
+			return nil
+		}
+		if time.Now().After(deadline) {
+			return fmt.Errorf("timed out waiting for %d active connections to %s to exit", active, dbName)
+		}
+		select {
+		case <-ctx.Done():
+			return ctx.Err()
+		case <-time.After(10 * time.Millisecond):
+		}
+	}
+}
+
+func (p *PostgresPool) nextDBName() string {
+	return fmt.Sprintf("og_t_%s_%d", p.runID, p.seq.Add(1))
+}
+
+func (p *PostgresPool) FreshEmptyDB(t testing.TB) string {
+	t.Helper()
+	ctx, cancel := context.WithTimeout(context.Background(), 90*time.Second)
+	defer cancel()
+
+	if err := p.ensureServer(ctx); err != nil {
+		t.Fatalf("storetest: start shared postgres: %v", err)
+	}
+	dbName := p.nextDBName()
+	dbIdent := pgx.Identifier{dbName}.Sanitize()
+
+	p.dbMu.Lock()
+	_, err := p.adminPool.Exec(ctx, "CREATE DATABASE "+dbIdent)
+	p.dbMu.Unlock()
+	if err != nil {
+		t.Fatalf("storetest: create empty database %s: %v", dbName, err)
+	}
+	t.Cleanup(func() { p.dropDB(dbName) })
+
+	dbURL, err := replaceDatabase(p.baseURL, dbName)
+	if err != nil {
+		t.Fatalf("storetest: build database url for %s: %v", dbName, err)
+	}
+	return dbURL
+}
+
+func (p *PostgresPool) FreshMigratedDB(t testing.TB) string {
+	t.Helper()
+	ctx, cancel := context.WithTimeout(context.Background(), 120*time.Second)
+	defer cancel()
+
+	if err := p.ensureTemplate(ctx); err != nil {
+		t.Fatalf("storetest: prepare migrated template: %v", err)
+	}
+	dbName := p.nextDBName()
+	dbIdent := pgx.Identifier{dbName}.Sanitize()
+	tplIdent := pgx.Identifier{p.templateDB}.Sanitize()
+
+	p.dbMu.Lock()
+	_, err := p.adminPool.Exec(ctx, "CREATE DATABASE "+dbIdent+" TEMPLATE "+tplIdent)
+	p.dbMu.Unlock()
+	if err != nil {
+		t.Fatalf("storetest: clone template database %s into %s: %v", p.templateDB, dbName, err)
+	}
+	t.Cleanup(func() { p.dropDB(dbName) })
+
+	dbURL, err := replaceDatabase(p.baseURL, dbName)
+	if err != nil {
+		t.Fatalf("storetest: build database url for %s: %v", dbName, err)
+	}
+	return dbURL
+}
+
+func (p *PostgresPool) dropDB(dbName string) {
+	if p.adminPool == nil || dbName == "" {
+		return
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
+	defer cancel()
+	_, _ = p.adminPool.Exec(ctx, "DROP DATABASE IF EXISTS "+pgx.Identifier{dbName}.Sanitize()+" WITH (FORCE)")
+}
+
+func (p *PostgresPool) Close() {
+	if p == nil {
+		return
+	}
+	p.closeOnce.Do(func() {
+		if p.adminPool != nil {
+			if p.external && p.templateDB != "" {
+				p.dropDB(p.templateDB)
+			}
+			p.adminPool.Close()
+		}
+		if p.terminate != nil {
+			p.terminate()
+		}
+	})
 }
