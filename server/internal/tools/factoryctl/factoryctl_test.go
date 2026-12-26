@@ -10513,6 +10513,13 @@ func TestLedgerIncrementalVerifyAndSecretFastPathParity(t *testing.T) {
 			if cerr := os.Chtimes(eventsPath, origMtime, origMtime); cerr != nil {
 				return cerr
 			}
+			mutInfo, serr := os.Stat(eventsPath)
+			if serr != nil {
+				return serr
+			}
+			if !snapshotMatchesOpenedFile(snap, mutInfo) {
+				t.Fatalf("expected mutated file metadata to match snapshot so post-write SHA-256 check triggers fallback")
+			}
 
 			ev2 := *ev1
 			ev2.EventID = deterministicEventID("live", "task_scored", "proj", "th-sha-2", "r1", "sha")
@@ -10575,6 +10582,147 @@ func TestLedgerIncrementalVerifyAndSecretFastPathParity(t *testing.T) {
 		freshState := ComputeLedgerState(loaded, freshEvs, freshCorr, "", nil)
 		if committedState.TotalEvents != freshState.TotalEvents || committedState.TotalTasksScored != freshState.TotalTasksScored {
 			t.Fatalf("committed state-v2.json diverged from fresh replay: committed=%+v fresh=%+v", committedState, freshState)
+		}
+	})
+
+	t.Run("repeatedPreWriteSnapshotMismatchAbortsWithoutWriting", func(t *testing.T) {
+		t.Parallel()
+		dir := t.TempDir()
+		ev1, _, err := RecordJudgeScores(loaded, dir, JudgeInput{
+			ProjectID: "proj", RootThreadID: "th-repeat-1", RunID: "r1", Status: "completed",
+			RecordedAt: "2026-12-11T10:00:00Z", TaskFinishedAt: "2026-12-11T10:00:00Z",
+			Judgments: map[string]JudgeScoreItem{"efficiency": {Label: "highly_efficient", Category: "pass"}},
+		}, "rev1", "drv", "mdl")
+		if err != nil {
+			t.Fatalf("RecordJudgeScores #1: %v", err)
+		}
+
+		eventsPath := filepath.Join(dir, eventsV2Name)
+		appendRawEvent := func(root *os.Root, threadID string) error {
+			ev := *ev1
+			ev.EventID = deterministicEventID("live", "task_scored", "proj", threadID, "r1", "ext")
+			ev.Task = &LedgerTaskRef{RootThreadID: threadID, RunID: "r1", Status: "completed", FinishedAt: "2026-12-11T10:02:00Z"}
+			raw, merr := marshalJSONNoEscape(ev)
+			if merr != nil {
+				return merr
+			}
+			f, oerr := root.OpenFile(eventsV2Name, os.O_APPEND|os.O_WRONLY, ledgerFilePerm)
+			if oerr != nil {
+				return oerr
+			}
+			if _, werr := f.Write(append(raw, '\n')); werr != nil {
+				_ = f.Close()
+				return werr
+			}
+			return f.Close()
+		}
+
+		err = withLedgerLock(dir, func(root *os.Root) error {
+			snap, rerr := readLedgerEventsFromRootWithMeta(root, loaded)
+			if rerr != nil {
+				return rerr
+			}
+			if werr := appendRawEvent(root, "th-repeat-ext-1"); werr != nil {
+				return werr
+			}
+			evBlocked := *ev1
+			evBlocked.EventID = deterministicEventID("live", "task_scored", "proj", "th-repeat-blocked", "r1", "blocked")
+			evBlocked.Task = &LedgerTaskRef{RootThreadID: "th-repeat-blocked", RunID: "r1", Status: "completed", FinishedAt: "2026-12-11T10:05:00Z"}
+			plan, perr := planLedgerAppendWithSnapshot(snap, loaded, []LedgerEvent{evBlocked})
+			if perr != nil {
+				return perr
+			}
+			var sizeAfterSecondMutation int64
+			_, aerr := appendLedgerEventsWithPlanLockedWithHook(root, loaded, snap, plan, func() {
+				if werr := appendRawEvent(root, "th-repeat-ext-2"); werr != nil {
+					t.Errorf("second concurrent append failed: %v", werr)
+					return
+				}
+				if st, serr := os.Stat(eventsPath); serr == nil {
+					sizeAfterSecondMutation = st.Size()
+				}
+			})
+			if aerr == nil {
+				t.Fatalf("expected error on repeated pre-write snapshot mismatch")
+			}
+			stAfter, serr := os.Stat(eventsPath)
+			if serr != nil {
+				return serr
+			}
+			if stAfter.Size() != sizeAfterSecondMutation {
+				t.Fatalf("expected zero bytes appended on second mismatch: afterHook=%d afterAbort=%d", sizeAfterSecondMutation, stAfter.Size())
+			}
+			rawDisk, rerr := os.ReadFile(eventsPath)
+			if rerr != nil {
+				return rerr
+			}
+			if bytes.Contains(rawDisk, []byte(evBlocked.EventID)) {
+				t.Fatalf("aborted event %s was written to events-v2.jsonl", evBlocked.EventID)
+			}
+			return nil
+		})
+		if err != nil {
+			t.Fatalf("repeated mismatch test failed: %v", err)
+		}
+	})
+
+	t.Run("unicodeLineSeparatorSerializedSizeParity", func(t *testing.T) {
+		t.Parallel()
+		evComplete := true
+		u2028Chunk := strings.Repeat("\u2028", 95)
+		refs := make([]string, 130)
+		for i := range refs {
+			refs[i] = u2028Chunk
+		}
+		ev := LedgerEvent{
+			SchemaVersion: 2,
+			Event:         "task_scored",
+			EventID:       deterministicEventID("live", "task_scored", "proj", "th-u2028", "r1", "u2028"),
+			RecordedAt:    "2026-12-11T10:00:00Z",
+			ProjectID:     "proj",
+			Source:        "live",
+			Task: &LedgerTaskRef{
+				RootThreadID: "th-u2028",
+				RunID:        "r1",
+				Status:       "completed",
+				FinishedAt:   "2026-12-11T10:00:00Z",
+			},
+			Factory: &LedgerFactoryMeta{
+				Digest:      loaded.Digest,
+				JudgeDriver: "drv",
+				JudgeModel:  "mdl",
+			},
+			Scores: map[string]LedgerScore{
+				"efficiency": {
+					Version:      1,
+					RubricDigest: loaded.Scorers["efficiency"].RubricDigest,
+					Label:        "highly_efficient",
+					Score:        1.0,
+					PassingScore: loaded.Scorers["efficiency"].PassingScore,
+					Passed:       true,
+					Applicable:   true,
+					Category:     "pass",
+					EvidenceRefs: refs,
+				},
+			},
+			EvidenceComplete: &evComplete,
+		}
+		marshaled, err := marshalJSONNoEscape(ev)
+		if err != nil {
+			t.Fatalf("marshalJSONNoEscape: %v", err)
+		}
+		if len(marshaled) <= maxLedgerLineBytes {
+			t.Fatalf("expected marshaled event to exceed maxLedgerLineBytes (%d), got %d", maxLedgerLineBytes, len(marshaled))
+		}
+		rawUnescaped := bytes.ReplaceAll(marshaled, []byte(`\u2028`), []byte("\u2028"))
+		if len(rawUnescaped) >= maxLedgerLineBytes {
+			t.Fatalf("expected raw unescaped JSON line to stay under maxLedgerLineBytes (%d), got %d", maxLedgerLineBytes, len(rawUnescaped))
+		}
+		if err := checkEventNoSecretsAndBounds(ev); err == nil {
+			t.Fatalf("expected checkEventNoSecretsAndBounds to reject oversized serialized event")
+		}
+		if _, err := validateRawLedgerEventLine(loaded, rawUnescaped); err == nil {
+			t.Fatalf("expected validateRawLedgerEventLine to reject raw line whose re-marshaled size exceeds maxLedgerLineBytes")
 		}
 	})
 

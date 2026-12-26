@@ -3955,10 +3955,12 @@ func validateRawLedgerEventLine(loaded *LoadedFactory, rawLine []byte) (LedgerEv
 	if err := checkEventBounds(ev); err != nil {
 		return LedgerEvent{}, err
 	}
-	if len(rawLine) > maxLedgerLineBytes-512 {
-		if raw, merr := marshalJSONNoEscape(ev); merr == nil && len(raw) > maxLedgerLineBytes {
-			return LedgerEvent{}, fmt.Errorf("serialized event size %d bytes exceeds max single-line limit %d bytes", len(raw), maxLedgerLineBytes)
-		}
+	raw, merr := marshalJSONNoEscape(ev)
+	if merr != nil {
+		return LedgerEvent{}, merr
+	}
+	if len(raw) > maxLedgerLineBytes {
+		return LedgerEvent{}, fmt.Errorf("serialized event size %d bytes exceeds max single-line limit %d bytes", len(raw), maxLedgerLineBytes)
 	}
 	return ev, nil
 }
@@ -4903,6 +4905,10 @@ func planLedgerAppendWithSnapshot(snap *ledgerReadSnapshot, loaded *LoadedFactor
 }
 
 func appendLedgerEventsWithPlanLocked(root *os.Root, loaded *LoadedFactory, snap *ledgerReadSnapshot, plan *appendPlan) (*ledgerAppendResult, error) {
+	return appendLedgerEventsWithPlanLockedWithHook(root, loaded, snap, plan, nil)
+}
+
+func appendLedgerEventsWithPlanLockedWithHook(root *os.Root, loaded *LoadedFactory, snap *ledgerReadSnapshot, plan *appendPlan, afterRefresh func()) (*ledgerAppendResult, error) {
 	if len(plan.toWrite) == 0 {
 		return &ledgerAppendResult{
 			appended:     0,
@@ -4959,14 +4965,20 @@ func appendLedgerEventsWithPlanLocked(root *os.Root, loaded *LoadedFactory, snap
 				usedFallback:  true,
 			}, nil
 		}
+		if afterRefresh != nil {
+			afterRefresh()
+		}
 		f, openInfo, err = openAppendTarget()
 		if err != nil {
 			return nil, err
 		}
+		if !snapshotMatchesOpenedFile(snap, openInfo) {
+			_ = f.Close()
+			return nil, errors.New("events-v2.jsonl changed concurrently before append; aborting write to prevent stale append")
+		}
 	}
 
 	preSize := openInfo.Size()
-	preWriteMatched := snapshotMatchesOpenedFile(snap, openInfo)
 
 	if err := f.Chmod(ledgerFilePerm); err != nil {
 		_ = f.Close()
@@ -4993,46 +5005,42 @@ func appendLedgerEventsWithPlanLocked(root *os.Root, loaded *LoadedFactory, snap
 		return nil, err
 	}
 
-	if preWriteMatched {
-		if err := ensureNotSymlinkInRoot(root, eventsV2Name); err != nil {
-			return nil, fmt.Errorf("post-append verification failed: %w", err)
-		}
-		vf, oerr := root.Open(eventsV2Name)
-		if oerr != nil {
-			return nil, fmt.Errorf("post-append verification failed: %w", oerr)
-		}
-		postInfo, _, serr := validateOpenedFileSingleLinkStat(vf, eventsV2Name)
-		if serr != nil {
-			_ = vf.Close()
-			return nil, fmt.Errorf("post-append verification failed: %w", serr)
-		}
-		if os.SameFile(openInfo, postInfo) && postInfo.Size() == preSize+expectedBytes {
-			h := sha256.New()
-			nHashed, herr := io.CopyN(h, vf, preSize)
-			if herr == nil && nHashed == preSize {
-				var actualPrefixHash [sha256.Size]byte
-				h.Sum(actualPrefixHash[:0])
-				if actualPrefixHash == snap.prefixSHA256 {
-					tailBytes, rerr := io.ReadAll(io.LimitReader(vf, expectedBytes+1))
-					_ = vf.Close()
-					if rerr != nil {
-						return nil, fmt.Errorf("post-append verification failed: %w", rerr)
+	if err := ensureNotSymlinkInRoot(root, eventsV2Name); err != nil {
+		return nil, fmt.Errorf("post-append verification failed: %w", err)
+	}
+	vf, oerr := root.Open(eventsV2Name)
+	if oerr != nil {
+		return nil, fmt.Errorf("post-append verification failed: %w", oerr)
+	}
+	postInfo, _, serr := validateOpenedFileSingleLinkStat(vf, eventsV2Name)
+	if serr != nil {
+		_ = vf.Close()
+		return nil, fmt.Errorf("post-append verification failed: %w", serr)
+	}
+	if os.SameFile(openInfo, postInfo) && postInfo.Size() == preSize+expectedBytes {
+		h := sha256.New()
+		nHashed, herr := io.CopyN(h, vf, preSize)
+		if herr == nil && nHashed == preSize {
+			var actualPrefixHash [sha256.Size]byte
+			h.Sum(actualPrefixHash[:0])
+			if actualPrefixHash == snap.prefixSHA256 {
+				tailBytes, rerr := io.ReadAll(io.LimitReader(vf, expectedBytes+1))
+				_ = vf.Close()
+				if rerr != nil {
+					return nil, fmt.Errorf("post-append verification failed: %w", rerr)
+				}
+				if int64(len(tailBytes)) == expectedBytes && bytes.Equal(tailBytes, writeBuf) {
+					if err := verifyAppendedTailBytes(loaded, tailBytes, plan.writtenIDs); err != nil {
+						return nil, err
 					}
-					if int64(len(tailBytes)) == expectedBytes {
-						if err := verifyAppendedTailBytes(loaded, tailBytes, plan.writtenIDs); err != nil {
-							return nil, err
-						}
-						return &ledgerAppendResult{
-							appended:      len(plan.toWrite),
-							effective:     plan.effective,
-							allEvents:     plan.merged,
-							afterCorrupt:  0,
-							stateDiverged: stateDiverged,
-							usedFallback:  usedFallback,
-						}, nil
-					}
-				} else {
-					_ = vf.Close()
+					return &ledgerAppendResult{
+						appended:      len(plan.toWrite),
+						effective:     plan.effective,
+						allEvents:     plan.merged,
+						afterCorrupt:  0,
+						stateDiverged: stateDiverged,
+						usedFallback:  usedFallback,
+					}, nil
 				}
 			} else {
 				_ = vf.Close()
@@ -5040,6 +5048,8 @@ func appendLedgerEventsWithPlanLocked(root *os.Root, loaded *LoadedFactory, snap
 		} else {
 			_ = vf.Close()
 		}
+	} else {
+		_ = vf.Close()
 	}
 
 	after, afterCorrupt, afterNL, verr := readLedgerEventsFromRoot(root, loaded)
