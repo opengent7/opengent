@@ -43,6 +43,8 @@ type fakeInstanceTunnelDB struct {
 	ops          map[string][]sqlc.Operation
 	opQueryCount int
 	opQueried    chan struct{}
+	identityErr  error
+	identityHits int
 }
 
 func (db *fakeInstanceTunnelDB) Exec(_ context.Context, query string, args ...any) (pgconn.CommandTag, error) {
@@ -129,6 +131,10 @@ func (db *fakeInstanceTunnelDB) QueryRow(_ context.Context, query string, args .
 			return nil
 		}}
 	case strings.Contains(query, "-- name: GetInstanceTunnelIdentity "), strings.Contains(query, "-- name: LockInstanceTunnelIdentity "):
+		db.identityHits++
+		if db.identityErr != nil {
+			return errRow{err: db.identityErr}
+		}
 		instID := args[0].(string)
 		inst, ok := db.instances[instID]
 		if !ok {
@@ -173,9 +179,11 @@ func (r *fakeTunnelOpRows) Scan(dest ...any) error {
 }
 
 type fakeInstanceTunnelStore struct {
-	db     *fakeInstanceTunnelDB
-	mu     sync.Mutex
-	scopes []store.Scope
+	db             *fakeInstanceTunnelDB
+	mu             sync.Mutex
+	scopes         []store.Scope
+	withScopeCount int
+	readBatchCount int
 }
 
 func (s *fakeInstanceTunnelStore) Queries() *sqlc.Queries { return sqlc.New(s.db) }
@@ -185,6 +193,7 @@ func (s *fakeInstanceTunnelStore) WithTx(_ context.Context, fn func(q *sqlc.Quer
 
 func (s *fakeInstanceTunnelStore) WithScope(_ context.Context, sc store.Scope, fn func(q *sqlc.Queries) error) error {
 	s.mu.Lock()
+	s.withScopeCount++
 	s.scopes = append(s.scopes, sc)
 	s.mu.Unlock()
 	return fn(sqlc.New(s.db))
@@ -195,6 +204,41 @@ func (s *fakeInstanceTunnelStore) WithScopeTx(_ context.Context, sc store.Scope,
 	s.scopes = append(s.scopes, sc)
 	s.mu.Unlock()
 	return fn(sqlc.New(s.db), nil)
+}
+
+func (s *fakeInstanceTunnelStore) WithScopeReadBatch(_ context.Context, sc store.Scope, steps ...func(q *sqlc.Queries) error) error {
+	capDB := &fakeCaptureDBTX{}
+	capQ := sqlc.New(capDB)
+	for _, step := range steps {
+		if step == nil {
+			return errors.New("nil read batch step")
+		}
+		before := capDB.queued
+		err := step(capQ)
+		if err != nil && !errors.Is(err, errFakeReadBatchQueued) {
+			return err
+		}
+		if capDB.queued-before > 1 {
+			return errors.New("read batch step queued more than one query")
+		}
+	}
+	s.mu.Lock()
+	s.readBatchCount++
+	s.scopes = append(s.scopes, sc)
+	s.mu.Unlock()
+	repQ := sqlc.New(s.db)
+	for _, step := range steps {
+		if err := step(repQ); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+func (s *fakeInstanceTunnelStore) callCounts() (readBatch, withScope int) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return s.readBatchCount, s.withScopeCount
 }
 
 func (s *fakeInstanceTunnelStore) recordedScopes() []store.Scope {
@@ -619,4 +663,141 @@ func TestInstanceTunnelEgressSyncOnReady(t *testing.T) {
 			}
 		})
 	}
+}
+
+func TestInstanceTunnelValidateReadBatchAndFailClosed(t *testing.T) {
+	now := time.Date(2026, 12, 18, 12, 0, 0, 0, time.UTC)
+	dbBoom := errors.New("pg read timeout")
+
+	cases := []struct {
+		name      string
+		inst      *sqlc.GetInstanceTunnelIdentityRow
+		serial    string
+		dbErr     error
+		wantErr   error
+		notClosed bool
+	}{
+		{
+			name:   "valid_running_instance",
+			inst:   &sqlc.GetInstanceTunnelIdentityRow{ID: "ins_1", TenantID: "tnt_1", State: string(domain.StateRunning), TunnelCertSerial: "ser_1"},
+			serial: "ser_1",
+		},
+		{
+			name:   "valid_provisioning_instance",
+			inst:   &sqlc.GetInstanceTunnelIdentityRow{ID: "ins_1", TenantID: "tnt_1", State: string(domain.StateProvisioning), TunnelCertSerial: "ser_1"},
+			serial: "ser_1",
+		},
+		{
+			name:    "missing_instance_fail_closed",
+			serial:  "ser_1",
+			wantErr: errInstanceTunnelClosed,
+		},
+		{
+			name:      "db_error_propagated_fail_closed",
+			inst:      &sqlc.GetInstanceTunnelIdentityRow{ID: "ins_1", TenantID: "tnt_1", State: string(domain.StateRunning), TunnelCertSerial: "ser_1"},
+			serial:    "ser_1",
+			dbErr:     dbBoom,
+			wantErr:   dbBoom,
+			notClosed: true,
+		},
+		{
+			name:    "state_delete_pending",
+			inst:    &sqlc.GetInstanceTunnelIdentityRow{ID: "ins_1", TenantID: "tnt_1", State: string(domain.StateDeletePending), TunnelCertSerial: "ser_1"},
+			serial:  "ser_1",
+			wantErr: errInstanceTunnelClosed,
+		},
+		{
+			name:    "state_deleting",
+			inst:    &sqlc.GetInstanceTunnelIdentityRow{ID: "ins_1", TenantID: "tnt_1", State: string(domain.StateDeleting), TunnelCertSerial: "ser_1"},
+			serial:  "ser_1",
+			wantErr: errInstanceTunnelClosed,
+		},
+		{
+			name:    "state_purged",
+			inst:    &sqlc.GetInstanceTunnelIdentityRow{ID: "ins_1", TenantID: "tnt_1", State: string(domain.StatePurged), TunnelCertSerial: "ser_1"},
+			serial:  "ser_1",
+			wantErr: errInstanceTunnelClosed,
+		},
+		{
+			name:    "empty_caller_serial",
+			inst:    &sqlc.GetInstanceTunnelIdentityRow{ID: "ins_1", TenantID: "tnt_1", State: string(domain.StateRunning), TunnelCertSerial: "ser_1"},
+			serial:  "",
+			wantErr: errInstanceTunnelClosed,
+		},
+		{
+			name:    "empty_stored_serial",
+			inst:    &sqlc.GetInstanceTunnelIdentityRow{ID: "ins_1", TenantID: "tnt_1", State: string(domain.StateRunning), TunnelCertSerial: ""},
+			serial:  "",
+			wantErr: errInstanceTunnelClosed,
+		},
+		{
+			name:    "mismatched_serial",
+			inst:    &sqlc.GetInstanceTunnelIdentityRow{ID: "ins_1", TenantID: "tnt_1", State: string(domain.StateRunning), TunnelCertSerial: "ser_2"},
+			serial:  "ser_1",
+			wantErr: errInstanceTunnelClosed,
+		},
+	}
+
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			instances := map[string]*sqlc.GetInstanceTunnelIdentityRow{}
+			if tc.inst != nil {
+				cp := *tc.inst
+				instances[cp.ID] = &cp
+			}
+			db := &fakeInstanceTunnelDB{
+				instances:   instances,
+				identityErr: tc.dbErr,
+			}
+			st := &fakeInstanceTunnelStore{db: db}
+			svc := NewInstanceTunnelService(st, fixedClock(now), InstallInfo{}, slog.New(slog.NewTextHandler(io.Discard, nil)))
+
+			err := svc.ValidateInstanceTunnel(t.Context(), "ins_1", tc.serial)
+			if tc.wantErr == nil {
+				if err != nil {
+					t.Fatalf("ValidateInstanceTunnel: unexpected error %v", err)
+				}
+			} else {
+				if !errors.Is(err, tc.wantErr) {
+					t.Fatalf("ValidateInstanceTunnel error = %v, want %v", err, tc.wantErr)
+				}
+				if tc.notClosed && errors.Is(err, errInstanceTunnelClosed) {
+					t.Fatalf("DB error must not be masked as errInstanceTunnelClosed: %v", err)
+				}
+			}
+
+			rb, ws := st.callCounts()
+			if rb != 1 || ws != 0 {
+				t.Fatalf("store calls: readBatch=%d withScope=%d, want 1/0", rb, ws)
+			}
+			if db.identityHits != 1 {
+				t.Fatalf("identityHits = %d, want 1", db.identityHits)
+			}
+			scopes := st.recordedScopes()
+			if len(scopes) != 1 || !scopes[0].Platform || !scopes[0].ReadOnly {
+				t.Fatalf("scopes = %+v, want [{Platform:true ReadOnly:true}]", scopes)
+			}
+		})
+	}
+
+	t.Run("heartbeat_uses_read_batch_and_maps_closed_to_node_removed", func(t *testing.T) {
+		db := &fakeInstanceTunnelDB{
+			instances: map[string]*sqlc.GetInstanceTunnelIdentityRow{
+				"ins_1": {ID: "ins_1", TenantID: "tnt_1", State: string(domain.StateDeleting), TunnelCertSerial: "ser_1"},
+			},
+		}
+		st := &fakeInstanceTunnelStore{db: db}
+		svc := NewInstanceTunnelService(st, fixedClock(now), InstallInfo{}, slog.New(slog.NewTextHandler(io.Discard, nil)))
+
+		err := svc.InstanceMessage(t.Context(), "ins_1", &tunnelv1.AgentMessage{
+			Payload: &tunnelv1.AgentMessage_Heartbeat{Heartbeat: &tunnelv1.Heartbeat{}},
+		})
+		if !errors.Is(err, tunnel.ErrNodeRemoved) || !errors.Is(err, errInstanceTunnelClosed) {
+			t.Fatalf("InstanceMessage(deleting) = %v, want ErrNodeRemoved+errInstanceTunnelClosed", err)
+		}
+		rb, ws := st.callCounts()
+		if rb != 1 || ws != 0 {
+			t.Fatalf("store calls: readBatch=%d withScope=%d, want 1/0", rb, ws)
+		}
+	})
 }

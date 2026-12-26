@@ -332,58 +332,46 @@ func (s *CredentialService) ResolveCallers(ctx context.Context, callers []gatewa
 		return nil, nil
 	}
 	uniqueIDs := make([]string, 0, len(callers))
-	seen := make(map[string]int, len(callers))
+	seen := make(map[string]struct{}, len(callers))
 	for _, c := range callers {
 		if _, ok := seen[c.InstanceID]; !ok {
-			seen[c.InstanceID] = len(uniqueIDs)
+			seen[c.InstanceID] = struct{}{}
 			uniqueIDs = append(uniqueIDs, c.InstanceID)
 		}
 	}
-	rows := make([]sqlc.GetInstanceCredentialIdentityRow, len(uniqueIDs))
-	missing := make([]bool, len(uniqueIDs))
+	byID := make(map[string]sqlc.GetInstanceCredentialIdentityRow, len(uniqueIDs))
 	const maxBatch = 256
 	for start := 0; start < len(uniqueIDs); start += maxBatch {
 		end := min(start+maxBatch, len(uniqueIDs))
 		chunk := uniqueIDs[start:end]
-		err := s.store.WithScopeTx(ctx, store.Scope{Platform: true, ReadOnly: true}, func(q *sqlc.Queries, tx pgx.Tx) error {
-			steps := make([]func(q *sqlc.Queries) error, len(chunk))
-			for j, instID := range chunk {
-				idx := start + j
-				id := instID
-				steps[j] = func(q *sqlc.Queries) error {
-					row, err := q.GetInstanceCredentialIdentity(ctx, id)
-					if errors.Is(err, pgx.ErrNoRows) {
-						missing[idx] = true
-						return nil
-					}
-					if err != nil {
-						return err
-					}
-					rows[idx] = row
-					return nil
-				}
-			}
-			return store.Batch(ctx, tx, q, steps...)
+		var chunkRows []sqlc.ListInstanceCredentialIdentitiesByIDsRow
+		err := withScopeReadBatch(ctx, s.store, store.Scope{Platform: true, ReadOnly: true}, func(q *sqlc.Queries) error {
+			var err error
+			chunkRows, err = q.ListInstanceCredentialIdentitiesByIDs(ctx, chunk)
+			return err
 		})
 		if err != nil {
 			return nil, fmt.Errorf("batch load instance credentials: %w", err)
 		}
+		for _, row := range chunkRows {
+			byID[row.ID] = sqlc.GetInstanceCredentialIdentityRow(row)
+		}
 	}
 	valid := make(map[gateway.CredentialCaller]bool, len(callers))
 	for _, c := range callers {
-		idx := seen[c.InstanceID]
-		if missing[idx] {
+		row, ok := byID[c.InstanceID]
+		if !ok {
 			valid[c] = false
 			continue
 		}
-		valid[c] = credentialCallerValid(rows[idx], c.CertSerial)
+		valid[c] = credentialCallerValid(row, c.CertSerial)
 	}
 	return valid, nil
 }
 
 func (s *CredentialService) resolveCaller(ctx context.Context, instanceID, certSerial string) (gateway.Upstream, sqlc.GetInstanceCredentialIdentityRow, error) {
 	var inst sqlc.GetInstanceCredentialIdentityRow
-	err := s.store.WithScope(ctx, store.Scope{Platform: true, ReadOnly: true}, func(q *sqlc.Queries) error {
+	err := withScopeReadBatch(ctx, s.store, store.Scope{Platform: true, ReadOnly: true}, func(q *sqlc.Queries) error {
 		var err error
 		inst, err = q.GetInstanceCredentialIdentity(ctx, instanceID)
 		return err

@@ -63,6 +63,25 @@ LEFT JOIN memberships m ON m.tenant_id = i.tenant_id AND m.user_id = i.owner_id
 LEFT JOIN project_members pm ON pm.tenant_id = i.tenant_id AND pm.project_id = i.project_id AND pm.user_id = i.owner_id
 WHERE i.id = $1;
 
+-- name: ListInstanceCredentialIdentitiesByIDs :many
+-- scope: identity 凭据代换与模型网关按实例证书中的实例 ID 批量校验访问条件。
+-- 每次轮询实时校验租户、项目与成员状态，成员停用或项目归档立即生效（不等实例停止）。
+SELECT i.id, i.tenant_id, i.project_id, i.owner_id, i.target_id, i.state, i.tunnel_cert_serial, i.capability_revocation_pending,
+       t.status AS tenant_status,
+       p.status AS project_status,
+       coalesce(u.status, '')::text AS user_status,
+       coalesce(m.status, '')::text AS membership_status,
+       (pm.user_id IS NOT NULL)::boolean AS owner_in_project,
+       coalesce(et.tenant_id = app_pool_tenant(), false)::boolean AS on_pool
+FROM agent_instances i
+JOIN tenants t ON t.id = i.tenant_id
+JOIN projects p ON p.tenant_id = i.tenant_id AND p.id = i.project_id
+LEFT JOIN execution_targets et ON et.id = i.target_id
+LEFT JOIN users u ON u.id = i.owner_id
+LEFT JOIN memberships m ON m.tenant_id = i.tenant_id AND m.user_id = i.owner_id
+LEFT JOIN project_members pm ON pm.tenant_id = i.tenant_id AND pm.project_id = i.project_id AND pm.user_id = i.owner_id
+WHERE i.id = ANY($1::text[]);
+
 -- name: GetSandboxTargetPlatformEntry :one
 SELECT platform_entry FROM target_sandbox_configs WHERE tenant_id = $1 AND target_id = $2;
 
