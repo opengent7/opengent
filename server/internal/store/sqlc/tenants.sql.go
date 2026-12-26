@@ -258,6 +258,62 @@ func (q *Queries) GetTenantT3Policy(ctx context.Context, id string) ([]byte, err
 	return t3_policy, err
 }
 
+const getTenantWithPlan = `-- name: GetTenantWithPlan :one
+SELECT t.id, t.name, t.slug, t.status, t.plan_id, t.quota_overrides, t.branding, t.default_locale, t.default_timezone, t.security_policy, t.settings, t.delete_after, t.created_at, t.updated_at, t.member_quota_defaults, t.status_before_delete, t.maintenance_window, t.system, t.default_custom_image_id, t.image_policy, t.model_provider_auto_test, t.agent_package_policy, t.t3_policy, p.id, p.key, p.name, p.default_quotas, p.max_projects, p.features, p.is_default, p.created_at, p.updated_at, p.allow_saas_sandbox, p.self_service, p.image_quotas, p.allow_relay
+FROM tenants t
+JOIN plans p ON p.id = t.plan_id
+WHERE t.id = $1
+`
+
+type GetTenantWithPlanRow struct {
+	Tenant Tenant
+	Plan   Plan
+}
+
+func (q *Queries) GetTenantWithPlan(ctx context.Context, id string) (GetTenantWithPlanRow, error) {
+	row := q.db.QueryRow(ctx, getTenantWithPlan, id)
+	var i GetTenantWithPlanRow
+	err := row.Scan(
+		&i.Tenant.ID,
+		&i.Tenant.Name,
+		&i.Tenant.Slug,
+		&i.Tenant.Status,
+		&i.Tenant.PlanID,
+		&i.Tenant.QuotaOverrides,
+		&i.Tenant.Branding,
+		&i.Tenant.DefaultLocale,
+		&i.Tenant.DefaultTimezone,
+		&i.Tenant.SecurityPolicy,
+		&i.Tenant.Settings,
+		&i.Tenant.DeleteAfter,
+		&i.Tenant.CreatedAt,
+		&i.Tenant.UpdatedAt,
+		&i.Tenant.MemberQuotaDefaults,
+		&i.Tenant.StatusBeforeDelete,
+		&i.Tenant.MaintenanceWindow,
+		&i.Tenant.System,
+		&i.Tenant.DefaultCustomImageID,
+		&i.Tenant.ImagePolicy,
+		&i.Tenant.ModelProviderAutoTest,
+		&i.Tenant.AgentPackagePolicy,
+		&i.Tenant.T3Policy,
+		&i.Plan.ID,
+		&i.Plan.Key,
+		&i.Plan.Name,
+		&i.Plan.DefaultQuotas,
+		&i.Plan.MaxProjects,
+		&i.Plan.Features,
+		&i.Plan.IsDefault,
+		&i.Plan.CreatedAt,
+		&i.Plan.UpdatedAt,
+		&i.Plan.AllowSaasSandbox,
+		&i.Plan.SelfService,
+		&i.Plan.ImageQuotas,
+		&i.Plan.AllowRelay,
+	)
+	return i, err
+}
+
 const listPlans = `-- name: ListPlans :many
 SELECT id, key, name, default_quotas, max_projects, features, is_default, created_at, updated_at, allow_saas_sandbox, self_service, image_quotas, allow_relay FROM plans ORDER BY is_default DESC, key
 `

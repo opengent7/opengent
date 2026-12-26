@@ -82,10 +82,13 @@ func (s *SandboxSessionService) SweepSessions(ctx context.Context, now time.Time
 		return nil
 	}
 	var insts []sqlc.AgentInstance
-	if err := s.store.WithScope(ctx, store.Scope{Platform: true}, func(q *sqlc.Queries) error {
-		var err error
-		insts, err = q.ListSessionCappedInstances(ctx, drivers)
-		return err
+	if err := withScopeReadBatch(ctx, s.store, store.Scope{Platform: true, ReadOnly: true}, func(q *sqlc.Queries) error {
+		rows, err := q.ListSessionCappedInstances(ctx, drivers)
+		if err != nil {
+			return err
+		}
+		insts = rows
+		return nil
 	}); err != nil {
 		return fmt.Errorf("list session-capped instances: %w", err)
 	}
@@ -232,20 +235,28 @@ func (s *SandboxSessionService) refreshDeadlines(ctx context.Context, insts []sq
 }
 
 func (s *SandboxSessionService) restartingByTarget(ctx context.Context, targets map[string]bool) (map[string]int, error) {
-	out := map[string]int{}
+	var out map[string]int
 	targetIDs := make([]string, 0, len(targets))
 	for t := range targets {
 		targetIDs = append(targetIDs, t)
 	}
-	err := s.store.WithScope(ctx, store.Scope{Platform: true}, func(q *sqlc.Queries) error {
+	err := withScopeReadBatch(ctx, s.store, store.Scope{Platform: true, ReadOnly: true}, func(q *sqlc.Queries) error {
 		rows, err := q.CountRestartingInstancesByTarget(ctx, targetIDs)
-		for _, r := range rows {
-			out[r.TargetID] = int(r.Restarting)
+		if err != nil {
+			return err
 		}
-		return err
+		counts := make(map[string]int, len(rows))
+		for _, r := range rows {
+			counts[r.TargetID] = int(r.Restarting)
+		}
+		out = counts
+		return nil
 	})
 	if err != nil {
 		return nil, fmt.Errorf("count restarting instances: %w", err)
+	}
+	if out == nil {
+		out = map[string]int{}
 	}
 	return out, nil
 }
@@ -405,10 +416,13 @@ func (s *SandboxSessionService) restart(ctx context.Context, inst sqlc.AgentInst
 
 func (s *SandboxSessionService) settings(ctx context.Context) (domain.SandboxInstanceSettings, error) {
 	var out domain.SandboxInstanceSettings
-	err := s.store.WithScope(ctx, store.Scope{Platform: true}, func(q *sqlc.Queries) error {
-		var err error
-		out, err = sandboxInstanceSettings(ctx, q)
-		return err
+	err := withScopeReadBatch(ctx, s.store, store.Scope{Platform: true, ReadOnly: true}, func(q *sqlc.Queries) error {
+		settings, err := sandboxInstanceSettings(ctx, q)
+		if err != nil {
+			return err
+		}
+		out = settings
+		return nil
 	})
 	if err != nil {
 		return out, fmt.Errorf("load sandbox instance settings: %w", err)

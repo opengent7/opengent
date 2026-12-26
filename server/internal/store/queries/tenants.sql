@@ -6,6 +6,12 @@ RETURNING *;
 -- name: GetTenant :one
 SELECT * FROM tenants WHERE id = $1;
 
+-- name: GetTenantWithPlan :one
+SELECT sqlc.embed(t), sqlc.embed(p)
+FROM tenants t
+JOIN plans p ON p.id = t.plan_id
+WHERE t.id = $1;
+
 -- name: GetTenantBySlug :one
 SELECT * FROM tenants WHERE slug = $1;
 
