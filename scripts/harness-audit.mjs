@@ -445,21 +445,22 @@ export function runCmdAsync(
   });
 }
 
-function createConcurrencyLimiter(limit) {
+export function createConcurrencyLimiter(limit) {
   validateConcurrency(limit);
   let active = 0;
   const queue = [];
   return async function runLimited(fn) {
-    if (active >= limit) {
+    if (active < limit) {
+      active += 1;
+    } else {
       await new Promise((resolve) => queue.push(resolve));
     }
-    active += 1;
     try {
       return await fn();
     } finally {
-      active -= 1;
       const next = queue.shift();
       if (next) next();
+      else active -= 1;
     }
   };
 }
@@ -2436,13 +2437,14 @@ function buildT3codePreflightCheck(repoRoot, changedFiles, { baseRef = null, env
       if (prep.early) return prep.early;
       return formatT3Result(runCmd("bash", ["scripts/t3code-fast-check.sh", ...prep.runtimeArgs], { cwd: root, env }));
     },
-    async (root, { env = process.env, runLimited = (fn) => fn() } = {}) => {
-      const prep = prepareT3Run(root, env);
-      if (prep.early) return prep.early;
-      return formatT3Result(
-        await runLimited(() => runCmdAsync("bash", ["scripts/t3code-fast-check.sh", ...prep.runtimeArgs], { cwd: root, env })),
-      );
-    },
+    async (root, { env = process.env, runLimited = (fn) => fn() } = {}) =>
+      runLimited(async () => {
+        const prep = prepareT3Run(root, env);
+        if (prep.early) return prep.early;
+        return formatT3Result(
+          await runCmdAsync("bash", ["scripts/t3code-fast-check.sh", ...prep.runtimeArgs], { cwd: root, env }),
+        );
+      }),
   );
 }
 
