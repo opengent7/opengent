@@ -548,6 +548,7 @@ type Querier interface {
 	GetModelRouteGroupForUpdate(ctx context.Context, arg GetModelRouteGroupForUpdateParams) (ModelRouteGroup, error)
 	// Gateway 在施加冷却清理的瞬间以行级共享锁校验当前已发布版本，同时防御控制面丢锁与滚动升级旧副本仅持行锁发布新版本的竞态（D-125a）。
 	GetModelRouteGroupPublishedRevisionForShare(ctx context.Context, arg GetModelRouteGroupPublishedRevisionForShareParams) (pgtype.Text, error)
+	GetModelRouteGroupWithPublishedRevision(ctx context.Context, arg GetModelRouteGroupWithPublishedRevisionParams) (GetModelRouteGroupWithPublishedRevisionRow, error)
 	GetModelRouteRevision(ctx context.Context, arg GetModelRouteRevisionParams) (ModelRouteRevision, error)
 	GetModelVirtualKeyAuth(ctx context.Context, arg GetModelVirtualKeyAuthParams) (GetModelVirtualKeyAuthRow, error)
 	// scope: credential 模型网关鉴权按虚拟 Key ID 单次读取归属租户、权限快照与平台审计开关。
