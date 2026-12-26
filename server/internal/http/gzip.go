@@ -114,8 +114,9 @@ func (w *thresholdGzipWriter) canCompress() bool {
 	if w.Header().Get("Content-Encoding") != "" {
 		return false
 	}
-	ct := strings.ToLower(w.Header().Get("Content-Type"))
-	return strings.HasPrefix(ct, "application/json")
+	mediaType, _, _ := strings.Cut(w.Header().Get("Content-Type"), ";")
+	mediaType = strings.TrimSpace(mediaType)
+	return strings.EqualFold(mediaType, "application/json") || strings.EqualFold(mediaType, "text/csv")
 }
 
 func (w *thresholdGzipWriter) decide(compress bool) {
