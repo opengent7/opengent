@@ -250,15 +250,31 @@ func (c *sweepLifecycleCache) ensureLoaded(ctx context.Context, tenantID string,
 	if entry.loaded {
 		return nil
 	}
-	var resolver *tenantLifecycleResolver
-	if err := c.store.WithScope(ctx, store.Scope{TenantID: tenantID, ReadOnly: true}, func(q *sqlc.Queries) error {
-		var err error
-		resolver, err = loadTenantLifecycleResolver(ctx, q, tenantID)
-		return err
-	}); err != nil {
+	var (
+		classes  []sqlc.InstanceClass
+		policies []sqlc.LifecyclePolicy
+	)
+	if err := withScopeReadBatch(ctx, c.store, store.Scope{TenantID: tenantID, ReadOnly: true},
+		func(q *sqlc.Queries) error {
+			var err error
+			classes, err = q.ListInstanceClasses(ctx, tenantID)
+			if err != nil {
+				return fmt.Errorf("list instance classes: %w", err)
+			}
+			return nil
+		},
+		func(q *sqlc.Queries) error {
+			var err error
+			policies, err = q.ListLifecyclePolicies(ctx, sqlc.ListLifecyclePoliciesParams{TenantID: tenantID})
+			if err != nil {
+				return fmt.Errorf("load lifecycle policies: %w", err)
+			}
+			return nil
+		},
+	); err != nil {
 		return err
 	}
-	entry.resolver = resolver
+	entry.resolver = newTenantLifecycleResolver(classes, policies)
 	entry.loaded = true
 	return nil
 }
