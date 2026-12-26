@@ -836,14 +836,33 @@ func clientInfo() gin.HandlerFunc {
 	}
 }
 
+func accessLogLevel(status int) slog.Level {
+	if status >= http.StatusInternalServerError {
+		return slog.LevelWarn
+	}
+	if status >= http.StatusBadRequest {
+		return slog.LevelInfo
+	}
+	return slog.LevelDebug
+}
+
 func accessLog(logger *slog.Logger) gin.HandlerFunc {
 	return func(c *gin.Context) {
 		start := time.Now()
 		c.Next()
-		logger.InfoContext(c.Request.Context(), "http request",
-			"method", c.Request.Method, "path", c.Request.URL.Path,
-			"status", c.Writer.Status(), "duration_ms", time.Since(start).Milliseconds(),
-			"bytes", c.Writer.Size())
+		status := c.Writer.Status()
+		level := accessLogLevel(status)
+		ctx := c.Request.Context()
+		if logger == nil || !logger.Enabled(ctx, level) {
+			return
+		}
+		logger.LogAttrs(ctx, level, "http request",
+			slog.String("method", c.Request.Method),
+			slog.String("path", c.Request.URL.Path),
+			slog.Int("status", status),
+			slog.Int64("duration_ms", time.Since(start).Milliseconds()),
+			slog.Int("bytes", c.Writer.Size()),
+		)
 	}
 }
 
