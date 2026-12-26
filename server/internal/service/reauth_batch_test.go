@@ -1160,6 +1160,33 @@ func TestReauthRejectsCredentialsExpiringDuringDBPoolWait(t *testing.T) {
 		require.NotContains(t, c.queries, "ListImageBuildLogs")
 	})
 
+	t.Run("BuildLogReader Read rejects session expiring during phase 1 batch execution", func(t *testing.T) {
+		clockNow := t0
+		db := newReauthFakeDB(t0)
+		db.memberships["tnt_1:usr_1"] = sqlc.Membership{TenantID: "tnt_1", UserID: "usr_1", Role: authz.TenantAdmin, Status: "active"}
+		db.sessions["ses_1"] = []reauthSessionRecord{{UserID: "usr_1", ExpiresAt: expSoon}}
+		store := &reauthBatchedStore{
+			db:          db,
+			onSendBatch: func() { clockNow = afterWait },
+		}
+		id := auth.Identity{UserID: "usr_1", SessionID: "ses_1"}
+		reader := &BuildLogReader{
+			store:       store,
+			tenantID:    "tnt_1",
+			buildID:     "cib_1",
+			identity:    id,
+			hasIdentity: true,
+			now:         func() time.Time { return clockNow },
+		}
+		ctx := tenant.With(auth.WithIdentity(context.Background(), id), tenant.Scope{TenantID: "tnt_1", Role: authz.TenantAdmin})
+
+		_, err := reader.Read(ctx, 0, 10)
+		require.ErrorIs(t, err, pgx.ErrNoRows)
+		c := db.snapshotCounters()
+		require.Contains(t, c.queries, "GetActiveSessionUserWithExpiry")
+		require.NotContains(t, c.queries, "ListImageBuildLogs")
+	})
+
 	t.Run("BuildLogReader Read rejects API token expiring during pool wait", func(t *testing.T) {
 		clockNow := t0
 		db := newReauthFakeDB(t0)
@@ -1237,7 +1264,7 @@ func TestBuildLogReaderReadSQLCountAndAuthSemantics(t *testing.T) {
 
 		c := db.snapshotCounters()
 		require.Equal(t, []string{
-			"GetActiveSessionUser",
+			"GetActiveSessionUserWithExpiry",
 			"GetCustomImageBuild",
 			"GetCustomImage",
 			"GetTenant",
@@ -1267,7 +1294,7 @@ func TestBuildLogReaderReadSQLCountAndAuthSemantics(t *testing.T) {
 
 		c := db.snapshotCounters()
 		require.Equal(t, []string{
-			"GetActiveSessionUser",
+			"GetActiveSessionUserWithExpiry",
 			"GetCustomImageBuild",
 			"GetCustomImage",
 			"GetTenant",
@@ -1292,7 +1319,7 @@ func TestBuildLogReaderReadSQLCountAndAuthSemantics(t *testing.T) {
 		c := db.snapshotCounters()
 		require.Equal(t, []string{
 			"ListProjectRolesOfUser",
-			"GetActiveSessionUser",
+			"GetActiveSessionUserWithExpiry",
 			"GetCustomImageBuild",
 			"GetCustomImage",
 			"GetTenant",

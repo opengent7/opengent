@@ -1358,7 +1358,7 @@ func (r *BuildLogReader) Read(ctx context.Context, afterSeq int32, limit int) (B
 				return nil
 			})
 		}
-		phase1 = append(phase1, streamIdentityBatchSteps(ctx, r.identity, queryNow, r.currentTime, &user, false)...)
+		phase1 = append(phase1, streamIdentityBatchSteps(ctx, r.identity, queryNow, r.currentTime, &user, true)...)
 		phase1 = append(phase1, func(bq *sqlc.Queries) error {
 			b, qErr := bq.GetCustomImageBuild(ctx, sqlc.GetCustomImageBuildParams{TenantID: r.tenantID, ID: r.buildID})
 			if qErr != nil {
