@@ -472,6 +472,7 @@ type Querier interface {
 	GetInstanceAccessRow(ctx context.Context, arg GetInstanceAccessRowParams) (GetInstanceAccessRowRow, error)
 	GetInstanceAnyState(ctx context.Context, arg GetInstanceAnyStateParams) (AgentInstance, error)
 	GetInstanceByOperation(ctx context.Context, arg GetInstanceByOperationParams) (AgentInstance, error)
+	GetInstanceCapabilityOverride(ctx context.Context, arg GetInstanceCapabilityOverrideParams) (InstanceCapability, error)
 	GetInstanceClass(ctx context.Context, arg GetInstanceClassParams) (InstanceClass, error)
 	GetInstanceClassByKey(ctx context.Context, arg GetInstanceClassByKeyParams) (InstanceClass, error)
 	// scope: identity 凭据代换与模型网关按实例证书中的实例 ID 校验访问条件。
@@ -794,6 +795,7 @@ type Querier interface {
 	// scope: platform 批量判定候选实例当前待生效版本是否归属于已取消灰度。
 	ListCancelledRolloutPendingInstances(ctx context.Context, arg ListCancelledRolloutPendingInstancesParams) ([]string, error)
 	ListCapabilityAssignments(ctx context.Context, arg ListCapabilityAssignmentsParams) ([]CapabilityAssignment, error)
+	ListCapabilityAssignmentsForCapability(ctx context.Context, arg ListCapabilityAssignmentsForCapabilityParams) ([]CapabilityAssignment, error)
 	ListCapabilityAssignmentsForProjects(ctx context.Context, arg ListCapabilityAssignmentsForProjectsParams) ([]CapabilityAssignment, error)
 	// scope: platform 周期对账在显式平台作用域扫描运行实例（租户变更调用时传入非空 tenant_id），覆盖节点型与无节点沙箱实例。
 	ListCapabilitySyncInstances(ctx context.Context, tenantID pgtype.Text) ([]ListCapabilitySyncInstancesRow, error)

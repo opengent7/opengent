@@ -141,6 +141,13 @@ SELECT * FROM capability_assignments
 WHERE tenant_id = sqlc.arg('tenant_id')
   AND (project_id = '' OR project_id = ANY(sqlc.arg('project_ids')::text[]));
 
+-- name: ListCapabilityAssignmentsForCapability :many
+SELECT * FROM capability_assignments
+WHERE tenant_id = sqlc.arg('tenant_id')
+  AND capability_type = sqlc.arg('capability_type')
+  AND capability_id = sqlc.arg('capability_id')
+  AND (project_id = '' OR project_id = sqlc.arg('project_id'));
+
 -- name: LockMcpAssignments :exec
 SELECT id FROM mcp_servers WHERE tenant_id = $1 AND id = ANY(sqlc.arg('ids')::text[]) ORDER BY id FOR UPDATE;
 
@@ -165,6 +172,13 @@ DELETE FROM instance_capabilities WHERE instance_capabilities.tenant_id = $1 AND
 
 -- name: ListInstanceCapabilityOverrides :many
 SELECT * FROM instance_capabilities WHERE tenant_id = $1 AND instance_id = $2;
+
+-- name: GetInstanceCapabilityOverride :one
+SELECT * FROM instance_capabilities
+WHERE tenant_id = sqlc.arg('tenant_id')
+  AND instance_id = sqlc.arg('instance_id')
+  AND capability_type = sqlc.arg('capability_type')
+  AND capability_id = sqlc.arg('capability_id');
 
 -- name: UpsertInstanceCapability :exec
 INSERT INTO instance_capabilities (tenant_id, instance_id, capability_type, capability_id, enabled)
