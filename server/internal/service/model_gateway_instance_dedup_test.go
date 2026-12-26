@@ -68,12 +68,26 @@ type emittedWarningRecord struct {
 type gatewayModelsDedupStore struct {
 	mu        sync.Mutex
 	fixture   *gatewayModelsDedupFixture
+	snapshot  *gatewayModelsDedupFixture
 	dbLatency time.Duration
+
+	afterSecurityPolicyRead func()
+	emitEventErrs           []error
 
 	scopes       []store.Scope
 	totalQueries atomic.Int64
 	byName       map[string]int64
 	events       []emittedWarningRecord
+}
+
+func (f *gatewayModelsDedupFixture) cloneSnapshot() *gatewayModelsDedupFixture {
+	cp := *f
+	cp.securityPolicyRaw = append([]byte(nil), f.securityPolicyRaw...)
+	cp.platformProviderRaw = append([]byte(nil), f.platformProviderRaw...)
+	cp.projectDefaultsRaw = append([]byte(nil), f.projectDefaultsRaw...)
+	cp.agentPkgSettingsRaw = append([]byte(nil), f.agentPkgSettingsRaw...)
+	cp.tenantPkgPolicyRaw = append([]byte(nil), f.tenantPkgPolicyRaw...)
+	return &cp
 }
 
 func newGatewayModelsDedupStore(f *gatewayModelsDedupFixture, latency time.Duration) *gatewayModelsDedupStore {
@@ -133,8 +147,25 @@ func (s *gatewayModelsDedupStore) WithTx(_ context.Context, fn func(q *sqlc.Quer
 func (s *gatewayModelsDedupStore) WithScope(_ context.Context, sc store.Scope, fn func(q *sqlc.Queries) error) error {
 	s.mu.Lock()
 	s.scopes = append(s.scopes, sc)
+	if sc.RepeatableRead {
+		s.snapshot = s.fixture.cloneSnapshot()
+	} else {
+		s.snapshot = nil
+	}
 	s.mu.Unlock()
+	defer func() {
+		s.mu.Lock()
+		s.snapshot = nil
+		s.mu.Unlock()
+	}()
 	return fn(sqlc.New(s))
+}
+
+func (s *gatewayModelsDedupStore) activeFixtureLocked() *gatewayModelsDedupFixture {
+	if s.snapshot != nil {
+		return s.snapshot
+	}
+	return s.fixture
 }
 
 func (s *gatewayModelsDedupStore) WithScopeTx(_ context.Context, sc store.Scope, fn func(q *sqlc.Queries, tx pgx.Tx) error) error {
@@ -153,6 +184,14 @@ func (s *gatewayModelsDedupStore) Exec(_ context.Context, sql string, args ...an
 		if len(s.scopes) > 0 && s.scopes[len(s.scopes)-1].ReadOnly {
 			s.mu.Unlock()
 			return pgconn.CommandTag{}, errors.New("cannot execute EmitInstanceEvent in read-only transaction")
+		}
+		if len(s.emitEventErrs) > 0 {
+			nextErr := s.emitEventErrs[0]
+			s.emitEventErrs = s.emitEventErrs[1:]
+			if nextErr != nil {
+				s.mu.Unlock()
+				return pgconn.CommandTag{}, nextErr
+			}
 		}
 		var data string
 		if raw, ok := args[5].([]byte); ok {
@@ -175,7 +214,7 @@ func (s *gatewayModelsDedupStore) Exec(_ context.Context, sql string, args ...an
 func (s *gatewayModelsDedupStore) Query(_ context.Context, sql string, _ ...any) (pgx.Rows, error) {
 	s.recordQuery(sql)
 	s.mu.Lock()
-	f := s.fixture
+	f := s.activeFixtureLocked()
 	s.mu.Unlock()
 
 	switch {
@@ -211,8 +250,16 @@ func (s *gatewayModelsDedupStore) Query(_ context.Context, sql string, _ ...any)
 func (s *gatewayModelsDedupStore) QueryRow(_ context.Context, sql string, _ ...any) pgx.Row {
 	s.recordQuery(sql)
 	s.mu.Lock()
-	f := s.fixture
+	f := s.activeFixtureLocked()
+	var afterSecHook func()
+	if strings.Contains(sql, "-- name: GetTenantSecurityPolicy ") && s.afterSecurityPolicyRead != nil {
+		afterSecHook = s.afterSecurityPolicyRead
+		s.afterSecurityPolicyRead = nil
+	}
 	s.mu.Unlock()
+	if afterSecHook != nil {
+		afterSecHook()
+	}
 
 	switch {
 	case strings.Contains(sql, "-- name: GetTenantSecurityPolicy "):
@@ -597,6 +644,9 @@ func TestInstanceGatewayModelsDedup_QueryCountsAndWritableScope(t *testing.T) {
 	if dedupStore.scopes[0].ReadOnly {
 		t.Fatalf("WithScope must remain writable (ReadOnly: false), got ReadOnly: true")
 	}
+	if !dedupStore.scopes[0].RepeatableRead {
+		t.Fatalf("WithScope must enable RepeatableRead snapshot isolation, got RepeatableRead: false")
+	}
 	if dedupStore.scopes[0].TenantID != inst.TenantID {
 		t.Fatalf("WithScope TenantID = %q, want %q", dedupStore.scopes[0].TenantID, inst.TenantID)
 	}
@@ -877,8 +927,8 @@ func TestInstanceGatewayModelsDedup_ParityMatrix(t *testing.T) {
 			if len(dedupStore.events) != tc.wantWarnings || !reflect.DeepEqual(dedupStore.events, legacyStore.events) {
 				t.Fatalf("emitted warnings mismatch: got=%+v, legacy=%+v, wantCount=%d", dedupStore.events, legacyStore.events, tc.wantWarnings)
 			}
-			if len(dedupStore.scopes) != 1 || dedupStore.scopes[0].ReadOnly {
-				t.Fatalf("expected single writable WithScope tx, got %+v", dedupStore.scopes)
+			if len(dedupStore.scopes) != 1 || dedupStore.scopes[0].ReadOnly || !dedupStore.scopes[0].RepeatableRead {
+				t.Fatalf("expected single writable RepeatableRead WithScope tx, got %+v", dedupStore.scopes)
 			}
 
 			if got := dedupStore.queryCount("GetTenantSecurityPolicy"); got > tc.maxSecPolicy {
@@ -980,6 +1030,97 @@ func TestInstanceGatewayModelsDedup_PreloadedSlicesNotMutated(t *testing.T) {
 	}
 }
 
+func TestInstanceGatewayModelsDedup_RepeatableReadSnapshotPreventsPhantomPersonalLogin(t *testing.T) {
+	fixture, inst := newPopulatedGatewayModelsFixture(t)
+	opts := lifecycle.ConfigOptions{Substitute: true, ModelGateway: true}
+
+	tenantAllow := domain.DefaultSecurityPolicy()
+	tenantAllow.InstanceModelGateway = true
+	tenantAllow.AllowPersonalProviderLogin = true
+	tenantAllow.PersonalLoginDrivers = []string{domain.ProviderDriverClaudeAgent}
+	fixture.securityPolicyRaw = mustMarshalTestJSON(t, tenantAllow)
+
+	platformDeny := domain.PlatformProviderPolicy{
+		AllowPersonalProviderLogin:  false,
+		AllowedPersonalLoginDrivers: []string{},
+	}
+	fixture.platformProviderRaw = mustMarshalTestJSON(t, platformDeny)
+
+	fixture.onPool = true
+	fixture.tenantProviders = append(fixture.tenantProviders, sqlc.TenantProvider{
+		TenantID: inst.TenantID,
+		Driver:   domain.ProviderDriverCursor,
+		Enabled:  true,
+	})
+
+	st := newGatewayModelsDedupStore(fixture, 0)
+	st.afterSecurityPolicyRead = func() {
+		tenantRevoked := domain.DefaultSecurityPolicy()
+		tenantRevoked.InstanceModelGateway = true
+		tenantRevoked.AllowPersonalProviderLogin = false
+		tenantRevoked.PersonalLoginDrivers = []string{}
+
+		platformEnabled := domain.PlatformProviderPolicy{
+			AllowPersonalProviderLogin:  true,
+			AllowedPersonalLoginDrivers: []string{domain.ProviderDriverClaudeAgent},
+		}
+
+		st.mu.Lock()
+		fixture.securityPolicyRaw = mustMarshalTestJSON(t, tenantRevoked)
+		fixture.platformProviderRaw = mustMarshalTestJSON(t, platformEnabled)
+		st.mu.Unlock()
+	}
+
+	svc := &ModelProviderService{store: st, gatewayEnabled: true}
+	got, ok, err := svc.InstanceGatewayModels(t.Context(), inst, opts)
+	if err != nil || !ok {
+		t.Fatalf("InstanceGatewayModels: ok=%v err=%v", ok, err)
+	}
+	if len(st.scopes) != 1 || st.scopes[0].ReadOnly || !st.scopes[0].RepeatableRead {
+		t.Fatalf("expected single writable RepeatableRead scope, got %+v", st.scopes)
+	}
+	if len(got.PersonalLoginDrivers) != 0 {
+		t.Fatalf("phantom personal login granted across concurrent revocation: %v", got.PersonalLoginDrivers)
+	}
+	if len(st.events) != 1 || st.events[0].Type != lifecycle.EventInstanceWarning {
+		t.Fatalf("expected EmitInstanceEvent warning inside writable RepeatableRead tx, got %+v", st.events)
+	}
+}
+
+func TestInstanceGatewayModelsDedup_RepeatableReadSerializationRetryOnWarning(t *testing.T) {
+	fixture, inst := newPopulatedGatewayModelsFixture(t)
+	fixture.onPool = true
+	fixture.tenantProviders = append(fixture.tenantProviders, sqlc.TenantProvider{
+		TenantID: inst.TenantID,
+		Driver:   domain.ProviderDriverCursor,
+		Enabled:  true,
+	})
+	opts := lifecycle.ConfigOptions{Substitute: true, ModelGateway: true}
+
+	st := newGatewayModelsDedupStore(fixture, 0)
+	st.emitEventErrs = []error{&pgconn.PgError{Code: "40001", Message: "could not serialize access due to concurrent update"}}
+
+	svc := &ModelProviderService{store: st, gatewayEnabled: true}
+	got, ok, err := svc.InstanceGatewayModels(t.Context(), inst, opts)
+	if err != nil || !ok {
+		t.Fatalf("InstanceGatewayModels retry failed: ok=%v err=%v", ok, err)
+	}
+	if len(st.scopes) != 2 {
+		t.Fatalf("expected 2 WithScope attempts after 40001 retry, got %d", len(st.scopes))
+	}
+	for i, sc := range st.scopes {
+		if sc.ReadOnly || !sc.RepeatableRead {
+			t.Fatalf("attempt %d scope = %+v, want ReadOnly:false RepeatableRead:true", i, sc)
+		}
+	}
+	if len(got.ModelProviders) != 3 {
+		t.Fatalf("retried ModelProviders duplicated or lost: got %d, want 3", len(got.ModelProviders))
+	}
+	if len(st.events) != 1 || st.events[0].Type != lifecycle.EventInstanceWarning {
+		t.Fatalf("expected exactly 1 committed warning event after retry, got %+v", st.events)
+	}
+}
+
 func BenchmarkInstanceGatewayModelsDedup(b *testing.B) {
 	fixture, inst := newPopulatedGatewayModelsFixture(b)
 	opts := lifecycle.ConfigOptions{Substitute: true, ModelGateway: true}
@@ -1023,7 +1164,9 @@ func BenchmarkInstanceGatewayModelsDedup(b *testing.B) {
 				st.queryCount("ListTenantAgents"),
 		)
 		b.ReportMetric(total/n, "queries/op")
-		b.ReportMetric(total/n, "simulated_rtts/op")
+		if latency > 0 {
+			b.ReportMetric(total/n, "simulated_rtts/op")
+		}
 		b.ReportMetric(dedupTargets/n, "dedup_target_queries/op")
 	}
 
