@@ -40,6 +40,7 @@ type failedStreamEnd struct{ err error }
 func (r failedStreamEnd) Read([]byte) (int, error) { return 0, r.err }
 
 func TestUnpackSubprocessRequiresVerifiedStreamEnd(t *testing.T) {
+	t.Parallel()
 	for _, raw := range []bool{true, false} {
 		name := "compressed"
 		if raw {

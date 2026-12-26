@@ -17,7 +17,7 @@ export default defineConfig({
   },
   projects: [{ name: "chromium", use: { ...devices["Desktop Chrome"] } }],
   webServer: {
-    command: `${process.env.E2E_PREBUILT ? "" : "pnpm build && "}pnpm preview --port ${port} --strictPort`,
+    command: `${process.env.E2E_PREBUILT ? "" : "node scripts/ensure-dist.mjs && "}pnpm preview --port ${port} --strictPort`,
     url: `http://localhost:${port}/admin/`,
     reuseExistingServer: false,
     timeout: 120_000,

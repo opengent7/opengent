@@ -126,7 +126,7 @@ function setupMocks() {
   vi.spyOn(api.members, "listTenant").mockResolvedValue({
     items: [{ user_id: "usr_1", name: "Alice", email: "alice@example.com" }],
   } as never);
-  vi.spyOn(api.auditLogs, "list").mockResolvedValue({
+  const audit = vi.spyOn(api.auditLogs, "list").mockResolvedValue({
     items: [
       {
         id: "aud_1",
@@ -199,7 +199,7 @@ function setupMocks() {
     ];
     return { items: actorType ? all.filter((o) => o.actor_type === actorType) : all };
   });
-  return { daily, ops };
+  return { daily, ops, audit };
 }
 
 function renderDashboard() {
@@ -224,7 +224,7 @@ function renderDashboard() {
 
 it("renders capability tile, wake success rate, system status, localized audit actions and switches trend/task scopes", async () => {
   const user = userEvent.setup();
-  const { daily, ops } = setupMocks();
+  const { daily, ops, audit } = setupMocks();
   renderDashboard();
 
   expect(await screen.findByText("能力与工具")).toBeVisible();
@@ -236,6 +236,12 @@ it("renders capability tile, wake success rate, system status, localized audit a
   expect(screen.getByText("1 / 1 就绪")).toBeVisible();
 
   expect(await screen.findByText("创建实例")).toBeVisible();
+  expect(audit).toHaveBeenCalledWith(
+    expect.objectContaining({
+      headers: { "X-OpenGent-Tenant": "acme" },
+      query: expect.objectContaining({ page_size: 6, since: expect.any(String) }),
+    }),
+  );
 
   expect(await screen.findByText(/唤醒 \/ backend-dev/)).toBeVisible();
   expect(screen.queryByText(/休眠 \/ idle-box/)).toBeNull();

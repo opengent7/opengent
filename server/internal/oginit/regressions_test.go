@@ -11,6 +11,7 @@ import (
 )
 
 func TestProcRunSerializesBeforeStartAcrossGenerations(t *testing.T) {
+	t.Parallel()
 	p := NewProc("test", io.Discard, slog.New(slog.NewTextHandler(io.Discard, nil)))
 	p.skipCredentials = true
 	t.Cleanup(func() { p.Stop(time.Second) })
@@ -72,6 +73,7 @@ func (f *fakeStatusIDE) Status() IDEStatus {
 }
 
 func TestOpStatusIncludesRunningIDEPortAndMigrateResetsDrain(t *testing.T) {
+	t.Parallel()
 	rt := &fakeRuntime{running: true}
 	ag := &fakeAgent{subscriptions: []string{".claude/.credentials.json"}}
 	srv := &Server{

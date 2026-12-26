@@ -13,6 +13,7 @@ import (
 )
 
 func TestT3LoopbackTransport(t *testing.T) {
+	t.Parallel()
 	var requests atomic.Int32
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		requests.Add(1)
@@ -43,6 +44,7 @@ func TestT3LoopbackTransport(t *testing.T) {
 }
 
 func TestT3IPv6Loopback(t *testing.T) {
+	t.Parallel()
 	listener, err := net.Listen("tcp6", "[::1]:0")
 	if err != nil {
 		t.Skipf("IPv6 loopback unavailable: %v", err)

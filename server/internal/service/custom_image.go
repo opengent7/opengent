@@ -186,6 +186,10 @@ func imageBuildView(b sqlc.CustomImageBuild) (CustomImageBuildView, error) {
 	return v, nil
 }
 
+func imageBuildPageView(r sqlc.ListCustomImageBuildsPageRow) (CustomImageBuildView, error) {
+	return imageBuildView(customImageBuildFromPageRow(r))
+}
+
 func renderSpec(spec domain.CustomImageSpec, secretScope string) (domain.RenderedImage, error) {
 	r, violations, err := domain.RenderCustomImageWith(spec, secretScope)
 	if errors.Is(err, domain.ErrSpecViolations) {
@@ -880,8 +884,8 @@ func (s *CustomImageService) ListBuilds(ctx context.Context, id string, pageSize
 			return err
 		}
 		page, err = buildPageErr(rows, size,
-			func(r sqlc.CustomImageBuild) (time.Time, string) { return r.CreatedAt.Time, r.ID },
-			imageBuildView,
+			func(r sqlc.ListCustomImageBuildsPageRow) (time.Time, string) { return r.CreatedAt.Time, r.ID },
+			imageBuildPageView,
 		)
 		return err
 	})

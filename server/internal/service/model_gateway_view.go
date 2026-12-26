@@ -59,6 +59,29 @@ type GatewayProvider struct {
 	InferenceKeyLast4, ManagementKeyLast4 string
 }
 
+func gatewayProviderFromListRow(r sqlc.ListModelGatewayProvidersRow) sqlc.ModelGatewayProvider {
+	return sqlc.ModelGatewayProvider{
+		ID: r.ID, PluginKey: r.PluginKey, PluginVersion: r.PluginVersion, ProviderKind: r.ProviderKind, Name: r.Name,
+		Conversion: r.Conversion, UpstreamProvider: r.UpstreamProvider, UpstreamBaseUrl: r.UpstreamBaseUrl, UpstreamConfig: r.UpstreamConfig,
+		BaseApi: r.BaseApi, ChatBaseUrl: r.ChatBaseUrl, ResponsesBaseUrl: r.ResponsesBaseUrl,
+		AnthropicBaseUrl: r.AnthropicBaseUrl, GeminiBaseUrl: r.GeminiBaseUrl, ModelsUrl: r.ModelsUrl,
+		AuthHeader: r.AuthHeader, FetchModels: r.FetchModels, BackendVersion: r.BackendVersion,
+		InferenceBaseUrl: r.InferenceBaseUrl, InferenceSecretID: r.InferenceSecretID,
+		ManagementBaseUrl: r.ManagementBaseUrl, ManagementSecretID: r.ManagementSecretID,
+		ExternalScopeRef: r.ExternalScopeRef, Status: r.Status, AllowedProjectIds: r.AllowedProjectIds,
+		ModelSync: r.ModelSync, AutoDisableMissing: r.AutoDisableMissing, DisableOnEmptyList: r.DisableOnEmptyList,
+		NotifyEmail: r.NotifyEmail, LastSyncedAt: r.LastSyncedAt, LastSyncResult: r.LastSyncResult,
+		EffortRounding: r.EffortRounding, PriceRate: r.PriceRate, CountFree: r.CountFree,
+		UseFirst: r.UseFirst, NoStandIn: r.NoStandIn,
+		ManagementScope: r.ManagementScope, ManagementIdentity: r.ManagementIdentity,
+		ManagementResult: r.ManagementResult, ManagementCheckedAt: r.ManagementCheckedAt,
+		DedicatedAttestedBy: r.DedicatedAttestedBy, DedicatedAttestedAt: r.DedicatedAttestedAt,
+		ReconcileQuotaPerUnit: r.ReconcileQuotaPerUnit, ReconcileScope: r.ReconcileScope,
+		RotationDeleteOriginalKey: r.RotationDeleteOriginalKey, SingleUpstreamAccount: r.SingleUpstreamAccount,
+		CreatedAt: r.CreatedAt, UpdatedAt: r.UpdatedAt,
+	}
+}
+
 func newGatewayProvider(p sqlc.ModelGatewayProvider, inferenceLast4, managementLast4 string) *GatewayProvider {
 	cloudCfg, _ := domain.ParseUpstreamCloudConfig(p.UpstreamConfig)
 	return &GatewayProvider{

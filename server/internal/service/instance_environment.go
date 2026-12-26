@@ -6,7 +6,6 @@ import (
 
 	"github.com/opengent7/opengent/server/internal/domain"
 	"github.com/opengent7/opengent/server/internal/pkg/envid"
-	"github.com/opengent7/opengent/server/internal/store"
 	"github.com/opengent7/opengent/server/internal/store/sqlc"
 )
 
@@ -59,14 +58,5 @@ func (s *InstanceService) environmentGateInTx(ctx context.Context, q *sqlc.Queri
 }
 
 func (s *InstanceService) EnvironmentGate(ctx context.Context) (EnvironmentGate, error) {
-	var g EnvironmentGate
-	err := s.store.WithScope(ctx, store.Scope{ReadOnly: true}, func(q *sqlc.Queries) error {
-		var err error
-		g, err = s.environmentGateInTx(ctx, q)
-		return err
-	})
-	if err != nil {
-		return EnvironmentGate{}, err
-	}
-	return g, nil
+	return s.environmentGateInTx(ctx, s.store.Queries())
 }

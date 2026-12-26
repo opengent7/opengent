@@ -14,6 +14,7 @@ import (
 )
 
 func TestCLIInstallerSyncPrunesRemovedAndFailedUpgrades(t *testing.T) {
+	t.Parallel()
 	v1Tar := tarGz(t, map[string]string{"bin/claude": "#!/bin/sh\necho v1\n"}, nil)
 	v1Sum := sha256.Sum256(v1Tar)
 	v1Hex := hex.EncodeToString(v1Sum[:])
@@ -74,6 +75,7 @@ func TestCLIInstallerSyncPrunesRemovedAndFailedUpgrades(t *testing.T) {
 }
 
 func TestOpInstallCLIHandler(t *testing.T) {
+	t.Parallel()
 	srv := &Server{
 		Runtime: &fakeRuntime{},
 		Agent:   &fakeAgent{},
@@ -104,6 +106,7 @@ func TestOpInstallCLIHandler(t *testing.T) {
 }
 
 func TestListInstalledCLIOverrides(t *testing.T) {
+	t.Parallel()
 	home := t.TempDir()
 	if got := ListInstalledCLIOverrides(home); len(got) != 0 {
 		t.Fatalf("empty home overrides = %v, want empty", got)

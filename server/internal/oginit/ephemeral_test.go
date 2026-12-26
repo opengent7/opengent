@@ -38,6 +38,7 @@ func (r *recordingRuntime) Stop()          { r.running = false }
 func (r *recordingRuntime) Status() Status { return Status{RuntimeRunning: r.running} }
 
 func TestStartRuntimeEphemeralTmpfsReadyAndDegraded(t *testing.T) {
+	t.Parallel()
 	t.Run("verified tmpfs injects env and writes key", func(t *testing.T) {
 		rt := &recordingRuntime{}
 		ag := &fakeEphemeralAgent{}

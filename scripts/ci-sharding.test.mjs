@@ -1,9 +1,9 @@
 import assert from "node:assert/strict";
 import { chmodSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
-import { tmpdir } from "node:os";
+import { availableParallelism, tmpdir } from "node:os";
 import { dirname, join, resolve } from "node:path";
-import { spawnSync } from "node:child_process";
-import test from "node:test";
+import { spawn } from "node:child_process";
+import { describe, test } from "node:test";
 import { fileURLToPath } from "node:url";
 
 import {
@@ -13,6 +13,48 @@ import {
   listTestsFromFiles,
   listTestsFromPackageMeta,
 } from "./ci/list-go-tests.mjs";
+
+
+const MAX_CAPTURE_BYTES = 16 * 1024 * 1024;
+
+function spawnAsync(cmd, args, opts = {}) {
+  return new Promise((resolve, reject) => {
+    const child = spawn(cmd, args, { ...opts, stdio: ["ignore", "pipe", "pipe"] });
+    const stdoutChunks = [];
+    const stderrChunks = [];
+    let totalBytes = 0;
+    let overflowed = false;
+    const onData = (chunks) => (chunk) => {
+      if (overflowed) return;
+      totalBytes += chunk.length;
+      if (totalBytes > MAX_CAPTURE_BYTES) {
+        overflowed = true;
+        try {
+          child.kill("SIGKILL");
+        } catch {
+          // ignore
+        }
+        return;
+      }
+      chunks.push(chunk);
+    };
+    child.stdout.on("data", onData(stdoutChunks));
+    child.stderr.on("data", onData(stderrChunks));
+    child.on("error", reject);
+    child.on("close", (code, signal) => {
+      if (overflowed) {
+        reject(new Error(`${cmd} output exceeded ${MAX_CAPTURE_BYTES} bytes`));
+        return;
+      }
+      resolve({
+        status: code,
+        signal,
+        stdout: Buffer.concat(stdoutChunks).toString("utf8"),
+        stderr: Buffer.concat(stderrChunks).toString("utf8"),
+      });
+    });
+  });
+}
 
 const repoRoot = resolve(dirname(fileURLToPath(import.meta.url)), "..");
 const testShardScript = join(repoRoot, "scripts/ci/go-test-shard.sh");
@@ -35,7 +77,8 @@ function makeFailingSortDir(parentDir, name, exitCode) {
   return binDir;
 }
 
-test("list-go-tests.mjs matches Go test/fuzz discovery rules including TestMain(*testing.T), empty results, and local type aliases without false fallbacks on non-test helpers/methods", () => {
+describe("scripts-suite: ci-sharding", { concurrency: Math.max(2, Math.min(6, availableParallelism())) }, () => {
+test("list-go-tests.mjs matches Go test/fuzz discovery rules including TestMain(*testing.T), empty results, and local type aliases without false fallbacks on non-test helpers/methods", async () => {
   const standardSrc = `
 package sample_test
 
@@ -162,7 +205,7 @@ func FuzzLocalAlias(f *F) {}
   }
 });
 
-test("list-go-tests.mjs exits 65 (FallbackError) for any top-level Example* or malformed/generic/unproved Test*/Fuzz* and fails closed on syntax errors", () => {
+test("list-go-tests.mjs exits 65 (FallbackError) for any top-level Example* or malformed/generic/unproved Test*/Fuzz* and fails closed on syntax errors", async () => {
   const fallbackCases = [
     ["Example()", "package p\nfunc Example() {\n\t// Output: ok\n}\n"],
     ["Example_inline()", "package p\nfunc Example_inline() {\n\t/* Output: ok */ // more\n}\n"],
@@ -195,12 +238,12 @@ test("list-go-tests.mjs exits 65 (FallbackError) for any top-level Example* or m
   try {
     const exFile = join(work, "ex_test.go");
     writeFileSync(exFile, "package p\nfunc Example_inline() {\n\t/* Output: ok */ // more\n}\n");
-    const rEx = spawnSync(process.execPath, [listGoTestsScript, exFile], { encoding: "utf8" });
+    const rEx = await spawnAsync(process.execPath, [listGoTestsScript, exFile], { encoding: "utf8" });
     assert.equal(rEx.status, FALLBACK_EXIT_CODE, `expected exit ${FALLBACK_EXIT_CODE} for Example*, got ${rEx.status}: ${rEx.stderr}`);
 
     const genFile = join(work, "gen_test.go");
     writeFileSync(genFile, 'package p\nimport "testing"\nfunc TestGen[T any](t *testing.T) {}\n');
-    const rGen = spawnSync(process.execPath, [listGoTestsScript, genFile], { encoding: "utf8" });
+    const rGen = await spawnAsync(process.execPath, [listGoTestsScript, genFile], { encoding: "utf8" });
     assert.equal(rGen.status, FALLBACK_EXIT_CODE, `expected exit ${FALLBACK_EXIT_CODE} for generic Test*, got ${rGen.status}: ${rGen.stderr}`);
   } finally {
     rmSync(work, { recursive: true, force: true });
@@ -213,8 +256,8 @@ test("list-go-tests.mjs exits 65 (FallbackError) for any top-level Example* or m
   assert.throws(() => extractGoTestFunctions('package x\nvar s = "bad\\\n"', "bad4.go"), /invalid escape/);
 });
 
-test("differential parity vs real go test -vet=off -list '.*': direct match on TestMain/aliases and automatic fallback match on Example* comment nuances", (t) => {
-  const goCheck = spawnSync("go", ["version"], { encoding: "utf8" });
+test("differential parity vs real go test -vet=off -list '.*': direct match on TestMain/aliases and automatic fallback match on Example* comment nuances", async (t) => {
+  const goCheck = await spawnAsync("go", ["version"], { encoding: "utf8" });
   if (goCheck.status !== 0) {
     t.skip("go binary not available in PATH");
     return;
@@ -247,7 +290,7 @@ func (holder) ExampleMethod() {}
 `,
     );
 
-    const goRes = spawnSync("go", ["test", "-vet=off", "-list", ".*", "./okpkg"], {
+    const goRes = await spawnAsync("go", ["test", "-vet=off", "-list", ".*", "./okpkg"], {
       cwd: work,
       encoding: "utf8",
     });
@@ -317,7 +360,7 @@ func Example_spacing() {
       "package with Example* must trigger FallbackError (exit 65)",
     );
 
-    const nativeExRes = spawnSync("go", ["test", "-vet=off", "-list", ".*", "./expkg"], {
+    const nativeExRes = await spawnAsync("go", ["test", "-vet=off", "-list", ".*", "./expkg"], {
       cwd: work,
       encoding: "utf8",
     });
@@ -355,7 +398,7 @@ exit 99
     );
     const shardedExNames = [];
     for (let i = 0; i < 2; i++) {
-      const r = spawnSync("bash", [testShardScript, "2", String(i)], {
+      const r = await spawnAsync("bash", [testShardScript, "2", String(i)], {
         cwd: repoRoot,
         env: { ...process.env, GO_BIN: proxyGo, GO_SHARD_DRY_RUN: "1" },
         encoding: "utf8",
@@ -374,7 +417,7 @@ exit 99
     writeFileSync(badFile, 'package badpkg\nimport "testing"\nfunc TestFoo[T any](t *testing.T) {}\n');
 
     assert.throws(() => listTestsFromFiles([badFile]), (err) => err instanceof FallbackError);
-    const badGoRes = spawnSync("go", ["test", "-vet=off", "-list", ".*", "./badpkg"], {
+    const badGoRes = await spawnAsync("go", ["test", "-vet=off", "-list", ".*", "./badpkg"], {
       cwd: work,
       encoding: "utf8",
     });
@@ -384,7 +427,7 @@ exit 99
   }
 });
 
-test("list-go-tests.mjs parses all real repository test files in sharded packages with zero fallback and excludes TestMain(*testing.M)", () => {
+test("list-go-tests.mjs parses all real repository test files in sharded packages with zero fallback and excludes TestMain(*testing.M)", async () => {
   const dirs = [
     join(repoRoot, "server/test"),
     join(repoRoot, "server/internal/service"),
@@ -401,7 +444,7 @@ test("list-go-tests.mjs parses all real repository test files in sharded package
   }
 });
 
-test("go-test-shard.sh uses zero-compile go list, partitions all packages/Test/Fuzz without drops or duplicates, handles true empty shards, and runs sdk/go once", () => {
+test("go-test-shard.sh uses zero-compile go list, partitions all packages/Test/Fuzz without drops or duplicates, handles true empty shards, and runs sdk/go once", async () => {
   const work = mkdtempSync(join(tmpdir(), "og-ci-shard-test-"));
   try {
     const testDir = join(work, "pkg-test");
@@ -472,7 +515,7 @@ exit 99
 
     // 12 shards > 10 total items (4 server/test + 4 service + 2 pkgs) guarantees >= 2 true empty shards.
     for (let i = 0; i < 12; i++) {
-      const res = spawnSync("bash", [testShardScript, "12", String(i)], {
+      const res = await spawnAsync("bash", [testShardScript, "12", String(i)], {
         cwd: repoRoot,
         env: { ...process.env, GO_BIN: fakeGo, GO_SHARD_DRY_RUN: "1" },
         encoding: "utf8",
@@ -509,7 +552,7 @@ exit 99
 
     // Verify executing a true empty shard WITHOUT DRY_RUN exits 0 and NEVER invokes `go test` at all.
     writeFileSync(goLog, "");
-    const emptyRun = spawnSync("bash", [testShardScript, "12", String(emptyShards[0])], {
+    const emptyRun = await spawnAsync("bash", [testShardScript, "12", String(emptyShards[0])], {
       cwd: repoRoot,
       env: { ...process.env, GO_BIN: fakeGo },
       encoding: "utf8",
@@ -524,7 +567,7 @@ exit 99
   }
 });
 
-test("go-test-shard.sh falls back to native go test -list on Example*/unrecognized/empty signatures, fails closed on compiler errors, and never drops an empty heavy package", () => {
+test("go-test-shard.sh falls back to native go test -list on Example*/unrecognized/empty signatures, fails closed on compiler errors, and never drops an empty heavy package", async () => {
   const work = mkdtempSync(join(tmpdir(), "og-ci-shard-fallback-"));
   try {
     const testDir = join(work, "pkg-test");
@@ -552,7 +595,7 @@ fi
 exit 99
 `,
     );
-    const rFail = spawnSync("bash", [testShardScript, "2", "0"], {
+    const rFail = await spawnAsync("bash", [testShardScript, "2", "0"], {
       cwd: repoRoot,
       env: { ...process.env, GO_BIN: failNativeGo, GO_SHARD_DRY_RUN: "1" },
       encoding: "utf8",
@@ -578,7 +621,7 @@ exit 99
     );
     const seenTst = [];
     for (let i = 0; i < 2; i++) {
-      const rOk = spawnSync("bash", [testShardScript, "2", String(i)], {
+      const rOk = await spawnAsync("bash", [testShardScript, "2", String(i)], {
         cwd: repoRoot,
         env: { ...process.env, GO_BIN: okNativeGo, GO_SHARD_DRY_RUN: "1" },
         encoding: "utf8",
@@ -612,7 +655,7 @@ exit 99
     );
     const keptPkgs = [];
     for (let i = 0; i < 2; i++) {
-      const rKeep = spawnSync("bash", [testShardScript, "2", String(i)], {
+      const rKeep = await spawnAsync("bash", [testShardScript, "2", String(i)], {
         cwd: repoRoot,
         env: { ...process.env, GO_BIN: emptyNativeGo, GO_SHARD_DRY_RUN: "1" },
         encoding: "utf8",
@@ -628,7 +671,7 @@ exit 99
   }
 });
 
-test("go-test-shard.sh fails closed when go list, test file parsing, missing package, or sort fails", () => {
+test("go-test-shard.sh fails closed when go list, test file parsing, missing package, or sort fails", async () => {
   const work = mkdtempSync(join(tmpdir(), "og-ci-shard-fail-"));
   try {
     const failGoList = makeFakeGo(
@@ -639,7 +682,7 @@ if [ "$1" = "list" ]; then echo "broken import in ./test" >&2; exit 2; fi
 exit 99
 `,
     );
-    const r1 = spawnSync("bash", [testShardScript, "2", "0"], {
+    const r1 = await spawnAsync("bash", [testShardScript, "2", "0"], {
       cwd: repoRoot,
       env: { ...process.env, GO_BIN: failGoList, GO_SHARD_DRY_RUN: "1" },
       encoding: "utf8",
@@ -654,7 +697,7 @@ if [ "$1" = "list" ]; then exit 0; fi
 exit 99
 `,
     );
-    const r2 = spawnSync("bash", [testShardScript, "2", "0"], {
+    const r2 = await spawnAsync("bash", [testShardScript, "2", "0"], {
       cwd: repoRoot,
       env: { ...process.env, GO_BIN: emptyList, GO_SHARD_DRY_RUN: "1" },
       encoding: "utf8",
@@ -673,7 +716,7 @@ fi
 exit 99
 `,
     );
-    const r3 = spawnSync("bash", [testShardScript, "2", "0"], {
+    const r3 = await spawnAsync("bash", [testShardScript, "2", "0"], {
       cwd: repoRoot,
       env: { ...process.env, GO_BIN: missingPkg, GO_SHARD_DRY_RUN: "1" },
       encoding: "utf8",
@@ -696,7 +739,7 @@ fi
 exit 99
 `,
     );
-    const r4 = spawnSync("bash", [testShardScript, "2", "0"], {
+    const r4 = await spawnAsync("bash", [testShardScript, "2", "0"], {
       cwd: repoRoot,
       env: { ...process.env, GO_BIN: badFileGo, GO_SHARD_DRY_RUN: "1" },
       encoding: "utf8",
@@ -722,7 +765,7 @@ exit 99
 `,
     );
     const sortDir = makeFailingSortDir(work, "fail-sort-dir", 17);
-    const rSort = spawnSync("bash", [testShardScript, "2", "0"], {
+    const rSort = await spawnAsync("bash", [testShardScript, "2", "0"], {
       cwd: repoRoot,
       env: { ...process.env, GO_BIN: healthyGo, GO_SHARD_DRY_RUN: "1", PATH: `${sortDir}:${process.env.PATH}` },
       encoding: "utf8",
@@ -738,7 +781,7 @@ exit 99
   }
 });
 
-test("go-race-shard.sh uses zero-compile go list -race, shards factoryctl + packages with zero duplicates, falls back cleanly on Example*/malformed signatures, and propagates exact failure codes", () => {
+test("go-race-shard.sh uses zero-compile go list -race, shards factoryctl + packages with zero duplicates, falls back cleanly on Example*/malformed signatures, and propagates exact failure codes", async () => {
   const work = mkdtempSync(join(tmpdir(), "og-ci-race-shard-"));
   try {
     const fcDir = join(work, "pkg-fc");
@@ -787,7 +830,7 @@ exit 99
     const emptyShards = [];
     // 10 shards > 7 total items (3 pkgs + 4 factoryctl funcs) guarantees >= 3 true empty shards.
     for (let i = 0; i < 10; i++) {
-      const res = spawnSync("bash", [raceShardScript, "10", String(i)], {
+      const res = await spawnAsync("bash", [raceShardScript, "10", String(i)], {
         cwd: repoRoot,
         env: { ...process.env, GO_BIN: healthyRaceGo, GO_SHARD_DRY_RUN: "1" },
         encoding: "utf8",
@@ -826,7 +869,7 @@ exit 99
 
     // Non-dry-run empty race shard must exit 0 without invoking go test at all.
     writeFileSync(goLog, "");
-    const emptyRun = spawnSync("bash", [raceShardScript, "10", String(emptyShards[0])], {
+    const emptyRun = await spawnAsync("bash", [raceShardScript, "10", String(emptyShards[0])], {
       cwd: repoRoot,
       env: { ...process.env, GO_BIN: healthyRaceGo },
       encoding: "utf8",
@@ -859,7 +902,7 @@ exit 99
     );
     const seenFallbackFc = [];
     for (let i = 0; i < 2; i++) {
-      const rEx = spawnSync("bash", [raceShardScript, "2", String(i)], {
+      const rEx = await spawnAsync("bash", [raceShardScript, "2", String(i)], {
         cwd: repoRoot,
         env: { ...process.env, GO_BIN: exFcGo, GO_SHARD_DRY_RUN: "1" },
         encoding: "utf8",
@@ -891,7 +934,7 @@ fi
 exit 99
 `,
     );
-    const rFcFallbackFail = spawnSync("bash", [raceShardScript, "4", "0"], {
+    const rFcFallbackFail = await spawnAsync("bash", [raceShardScript, "4", "0"], {
       cwd: repoRoot,
       env: { ...process.env, GO_BIN: failFcFallback, GO_SHARD_DRY_RUN: "1" },
       encoding: "utf8",
@@ -910,7 +953,7 @@ fi
 exit 99
 `,
     );
-    const rListFail = spawnSync("bash", [raceShardScript, "4", "0"], {
+    const rListFail = await spawnAsync("bash", [raceShardScript, "4", "0"], {
       cwd: repoRoot,
       env: { ...process.env, GO_BIN: failRaceList, GO_SHARD_DRY_RUN: "1" },
       encoding: "utf8",
@@ -919,7 +962,7 @@ exit 99
 
     // Healthy binary paired with failing sort (exit 17) must propagate exact exit code 17.
     const sortDir = makeFailingSortDir(work, "fail-race-sort-dir", 17);
-    const rSortFail = spawnSync("bash", [raceShardScript, "4", "0"], {
+    const rSortFail = await spawnAsync("bash", [raceShardScript, "4", "0"], {
       cwd: repoRoot,
       env: { ...process.env, GO_BIN: healthyRaceGo, GO_SHARD_DRY_RUN: "1", PATH: `${sortDir}:${process.env.PATH}` },
       encoding: "utf8",
@@ -928,4 +971,5 @@ exit 99
   } finally {
     rmSync(work, { recursive: true, force: true });
   }
+});
 });

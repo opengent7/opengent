@@ -25,6 +25,7 @@ import (
 )
 
 func TestProcAcquireQuiescentColdStart32CaseMatrix(t *testing.T) {
+	t.Parallel()
 	for mask := range 32 {
 		running := mask&1 != 0
 		loopActive := mask&2 != 0
@@ -71,6 +72,7 @@ func TestProcAcquireQuiescentColdStart32CaseMatrix(t *testing.T) {
 }
 
 func TestProcQuiescentStoppedBootID16CaseMatrix(t *testing.T) {
+	t.Parallel()
 	for mask := range 16 {
 		running := mask&1 != 0
 		loopActive := mask&2 != 0
@@ -119,6 +121,7 @@ func boolBit(v bool) string {
 }
 
 func TestProcColdStartReleaseBoundaryMatrix(t *testing.T) {
+	t.Parallel()
 	t.Run("inFlight==0 clears p.res immediately and rejects wrong id", func(t *testing.T) {
 		p := NewProc("t3", io.Discard, quiet)
 		id, ok := p.AcquireQuiescentColdStart(time.Minute)
@@ -225,6 +228,7 @@ func TestProcColdStartReleaseBoundaryMatrix(t *testing.T) {
 }
 
 func TestProcMonotonicCurrentBootID(t *testing.T) {
+	t.Parallel()
 	p := NewProc("t3", io.Discard, quiet)
 	p.skipCredentials = true
 	p.outputDrainGrace = 50 * time.Millisecond
@@ -260,6 +264,7 @@ func TestProcMonotonicCurrentBootID(t *testing.T) {
 }
 
 func TestAgentExecRunEnvCancelsProcessGroupViaSignaler(t *testing.T) {
+	t.Parallel()
 	var signaled atomic.Int32
 	var gotPGID atomic.Int64
 	var gotUID, gotGID atomic.Uint32
@@ -408,6 +413,7 @@ func (r *fakeReservationRuntime) QuiescentStoppedBootID() (int64, bool) {
 }
 
 func TestAll9UnreservedMutationsBlockedDuringColdStartReservation(t *testing.T) {
+	t.Parallel()
 	rt := newFakeReservationRuntime()
 	ag := &fakeFullAgent{fakeAgent: fakeAgent{packed: []byte("tar-data")}}
 	srv := &Server{Runtime: rt, Agent: ag, Logger: quiet, AllowedUID: 10002, PeerUID: func(net.Conn) (uint32, error) { return 10002, nil }}
@@ -478,6 +484,7 @@ func TestAll9UnreservedMutationsBlockedDuringColdStartReservation(t *testing.T) 
 }
 
 func TestOpStartRuntimeReserveOnlyBeforeValidationAndConfigSeqMatrix(t *testing.T) {
+	t.Parallel()
 	policyDir := t.TempDir()
 	require.NoError(t, os.Chmod(policyDir, 0o700)) //nolint:gosec // directory requires 0700 for traversal
 	policyPath := filepath.Join(policyDir, "policy.json")
@@ -553,6 +560,7 @@ func TestOpStartRuntimeReserveOnlyBeforeValidationAndConfigSeqMatrix(t *testing.
 }
 
 func TestInPlaceIdentityRepairWarmAdoptPreservesRunIDDrainAndPolicyRunOpID(t *testing.T) {
+	t.Parallel()
 	policyDir := t.TempDir()
 	require.NoError(t, os.Chmod(policyDir, 0o700)) //nolint:gosec // directory requires 0700 for traversal
 	policyPath := filepath.Join(policyDir, "policy.json")
@@ -652,6 +660,7 @@ func TestInPlaceIdentityRepairWarmAdoptPreservesRunIDDrainAndPolicyRunOpID(t *te
 }
 
 func TestOpVerifyInstallsReadOnlyMatrix(t *testing.T) {
+	t.Parallel()
 	home := t.TempDir()
 	acpSpec := ACPInstall{
 		Key: "agent-a", Version: "1.0.0",
@@ -708,6 +717,7 @@ func TestOpVerifyInstallsReadOnlyMatrix(t *testing.T) {
 }
 
 func TestBreakGlassShareLabelAndAbortPairing(t *testing.T) {
+	t.Parallel()
 	validLabels := []string{
 		"opengent-break-glass-bkg_" + strings.Repeat("a", 26),
 		"opengent-share-bkg_" + strings.Repeat("0", 26),
@@ -782,6 +792,7 @@ func TestBreakGlassShareLabelAndAbortPairing(t *testing.T) {
 }
 
 func TestModelSettingsDeepPreserveAccentColorAndNewSelectionFields(t *testing.T) {
+	t.Parallel()
 	existing := []byte(`{
 		"providerInstances": {
 			"codex": {
@@ -870,6 +881,7 @@ func TestModelSettingsDeepPreserveAccentColorAndNewSelectionFields(t *testing.T)
 }
 
 func TestOpStatusReportsThreeDirsDiskUsageAndProcessBootBoundMigrations(t *testing.T) {
+	t.Parallel()
 	rt := newFakeReservationRuntime()
 	ag := &fakeFullAgent{
 		wsBytes:    12345,
@@ -948,6 +960,7 @@ func TestOpStatusReportsThreeDirsDiskUsageAndProcessBootBoundMigrations(t *testi
 }
 
 func TestMountInfoDeepestOvermountAndWriteSecretsMountGuard(t *testing.T) {
+	t.Parallel()
 	mi := "10 1 0:10 / /run rw,nosuid,nodev - tmpfs tmpfs rw,size=65536k\n" +
 		"11 10 0:11 / /run/opengent/secrets rw,nosuid,nodev,noexec - tmpfs tmpfs rw,size=4096k\n" +
 		"12 11 0:12 / /run/opengent/secrets rw,relatime - ext4 /dev/sda1 rw\n"
@@ -1013,6 +1026,7 @@ func TestMountInfoDeepestOvermountAndWriteSecretsMountGuard(t *testing.T) {
 }
 
 func TestReadT3MigrationsFromRealSQLite(t *testing.T) {
+	t.Parallel()
 	sqliteBin, err := exec.LookPath("sqlite3")
 	if err != nil {
 		t.Skip("sqlite3 not installed")

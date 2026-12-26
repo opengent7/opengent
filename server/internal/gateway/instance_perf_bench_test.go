@@ -1398,3 +1398,871 @@ func TestCredentialRevocationBacklogAndTimeoutFailClosed(t *testing.T) {
 		})
 	})
 }
+
+type blockingBatchTestResolver struct {
+	fakeResolver
+	mu              sync.Mutex
+	batchCalls      int
+	singleCalls     int
+	inFlight        int
+	peakConcurrency int
+	blockBatch      <-chan struct{}
+	batchDelay      time.Duration
+}
+
+func (r *blockingBatchTestResolver) ResolveCaller(_ context.Context, _, _ string) (Upstream, error) {
+	r.mu.Lock()
+	r.singleCalls++
+	r.inFlight++
+	if r.inFlight > r.peakConcurrency {
+		r.peakConcurrency = r.inFlight
+	}
+	r.mu.Unlock()
+
+	defer func() {
+		r.mu.Lock()
+		r.inFlight--
+		r.mu.Unlock()
+	}()
+
+	return Upstream{}, nil
+}
+
+func (r *blockingBatchTestResolver) ResolveCallers(ctx context.Context, callers []CredentialCaller) (map[CredentialCaller]bool, error) {
+	r.mu.Lock()
+	r.batchCalls++
+	r.inFlight++
+	if r.inFlight > r.peakConcurrency {
+		r.peakConcurrency = r.inFlight
+	}
+	blockCh := r.blockBatch
+	delay := r.batchDelay
+	r.mu.Unlock()
+
+	defer func() {
+		r.mu.Lock()
+		r.inFlight--
+		r.mu.Unlock()
+	}()
+
+	if blockCh != nil {
+		<-blockCh
+	} else if delay > 0 {
+		timer := time.NewTimer(delay)
+		defer timer.Stop()
+		select {
+		case <-timer.C:
+		case <-ctx.Done():
+			return nil, ctx.Err()
+		}
+	}
+
+	out := make(map[CredentialCaller]bool, len(callers))
+	for _, c := range callers {
+		out[c] = true
+	}
+	return out, nil
+}
+
+type singleOnlyTestResolver struct {
+	fakeResolver
+	mu              sync.Mutex
+	singleCalls     int
+	inFlight        int
+	peakConcurrency int
+	delay           time.Duration
+	block           <-chan struct{}
+}
+
+func (r *singleOnlyTestResolver) ResolveCaller(ctx context.Context, _, _ string) (Upstream, error) {
+	r.mu.Lock()
+	r.singleCalls++
+	r.inFlight++
+	if r.inFlight > r.peakConcurrency {
+		r.peakConcurrency = r.inFlight
+	}
+	blockCh := r.block
+	delay := r.delay
+	r.mu.Unlock()
+
+	defer func() {
+		r.mu.Lock()
+		r.inFlight--
+		r.mu.Unlock()
+	}()
+
+	if blockCh != nil {
+		<-blockCh
+	} else if delay > 0 {
+		timer := time.NewTimer(delay)
+		defer timer.Stop()
+		select {
+		case <-timer.C:
+		case <-ctx.Done():
+			return Upstream{}, ctx.Err()
+		}
+	}
+	return Upstream{}, nil
+}
+
+func TestCredentialRevocationProxyWideConcurrencyCap(t *testing.T) {
+	t.Run("stuck_batch_wave_caps_overlapping_batch_and_single_ticks_and_fails_closed", func(t *testing.T) {
+		synctest.Test(t, func(t *testing.T) {
+			releaseWave1 := make(chan struct{})
+			unblockWave1 := sync.OnceFunc(func() { close(releaseWave1) })
+			defer unblockWave1()
+			resolver := &blockingBatchTestResolver{blockBatch: releaseWave1}
+			p := &CredentialProxy{Resolver: resolver}
+			expires := time.Now().Add(time.Hour)
+
+			const wave1Count = credentialRecheckMaxConcurrency * credentialRecheckBatchSize
+			wave1Ctxs := make([]context.Context, wave1Count)
+			wave1Releases := make([]context.CancelFunc, wave1Count)
+			for i := range wave1Count {
+				id := credentialIdentity{
+					instanceID: fmt.Sprintf("ins_w1_%023d", i),
+					serial:     fmt.Sprintf("ser_w1_%d", i),
+				}
+				wave1Ctxs[i], wave1Releases[i] = p.watchCredential(t.Context(), id, expires)
+			}
+			defer func() {
+				for _, rel := range wave1Releases {
+					rel()
+				}
+			}()
+			synctest.Wait()
+
+			time.Sleep(credentialRecheckInterval)
+			synctest.Wait()
+			resolver.mu.Lock()
+			if resolver.inFlight != credentialRecheckMaxConcurrency ||
+				resolver.peakConcurrency != credentialRecheckMaxConcurrency ||
+				resolver.batchCalls != credentialRecheckMaxConcurrency {
+				resolver.mu.Unlock()
+				t.Fatalf("after tick 1: inFlight=%d peak=%d batchCalls=%d, want all %d",
+					resolver.inFlight, resolver.peakConcurrency, resolver.batchCalls, credentialRecheckMaxConcurrency)
+			}
+			resolver.mu.Unlock()
+
+			const wave2Count = 2 * credentialRecheckBatchSize
+			wave2Ctxs := make([]context.Context, wave2Count)
+			wave2Releases := make([]context.CancelFunc, wave2Count)
+			for i := range wave2Count {
+				id := credentialIdentity{
+					instanceID: fmt.Sprintf("ins_w2_%023d", i),
+					serial:     fmt.Sprintf("ser_w2_%d", i),
+				}
+				wave2Ctxs[i], wave2Releases[i] = p.watchCredential(t.Context(), id, expires)
+			}
+			defer func() {
+				for _, rel := range wave2Releases {
+					rel()
+				}
+			}()
+			synctest.Wait()
+
+			time.Sleep(credentialRecheckInterval)
+			synctest.Wait()
+			resolver.mu.Lock()
+			if resolver.peakConcurrency != credentialRecheckMaxConcurrency || resolver.batchCalls != credentialRecheckMaxConcurrency {
+				resolver.mu.Unlock()
+				t.Fatalf("during tick 2 saturation: peak=%d batchCalls=%d, want %d",
+					resolver.peakConcurrency, resolver.batchCalls, credentialRecheckMaxConcurrency)
+			}
+			resolver.mu.Unlock()
+			for i, ctx := range wave2Ctxs {
+				if ctx.Err() != nil {
+					t.Fatalf("wave 2 watch #%d canceled before deadline: %v", i, ctx.Err())
+				}
+			}
+
+			time.Sleep(credentialRecheckInterval)
+			synctest.Wait()
+			for i, ctx := range wave2Ctxs {
+				if ctx.Err() != context.Canceled {
+					t.Fatalf("wave 2 watch #%d not revoked fail-closed on deadline: err=%v", i, ctx.Err())
+				}
+			}
+			resolver.mu.Lock()
+			if resolver.peakConcurrency != credentialRecheckMaxConcurrency || resolver.batchCalls != credentialRecheckMaxConcurrency {
+				resolver.mu.Unlock()
+				t.Fatalf("after tick 2 deadline: peak=%d batchCalls=%d, want %d",
+					resolver.peakConcurrency, resolver.batchCalls, credentialRecheckMaxConcurrency)
+			}
+			resolver.mu.Unlock()
+
+			singleCtx, singleRelease := p.watchCredential(t.Context(), credentialIdentity{
+				instanceID: "ins_single_0000000000000000001",
+				serial:     "ser_single_1",
+			}, expires)
+			defer singleRelease()
+			synctest.Wait()
+
+			time.Sleep(credentialRecheckInterval)
+			synctest.Wait()
+			resolver.mu.Lock()
+			if resolver.peakConcurrency != credentialRecheckMaxConcurrency || resolver.singleCalls != 0 {
+				resolver.mu.Unlock()
+				t.Fatalf("during single-caller saturation: peak=%d singleCalls=%d, want %d and 0",
+					resolver.peakConcurrency, resolver.singleCalls, credentialRecheckMaxConcurrency)
+			}
+			resolver.mu.Unlock()
+			if singleCtx.Err() != nil {
+				t.Fatalf("single watch canceled before deadline: %v", singleCtx.Err())
+			}
+
+			time.Sleep(credentialRecheckInterval)
+			synctest.Wait()
+			if singleCtx.Err() != context.Canceled {
+				t.Fatalf("single watch not revoked fail-closed on deadline: err=%v", singleCtx.Err())
+			}
+			resolver.mu.Lock()
+			if resolver.peakConcurrency != credentialRecheckMaxConcurrency || resolver.singleCalls != 0 {
+				resolver.mu.Unlock()
+				t.Fatalf("after single-caller deadline: peak=%d singleCalls=%d, want %d and 0",
+					resolver.peakConcurrency, resolver.singleCalls, credentialRecheckMaxConcurrency)
+			}
+			resolver.mu.Unlock()
+
+			unblockWave1()
+			synctest.Wait()
+			for i, ctx := range wave1Ctxs {
+				if ctx.Err() != context.Canceled {
+					t.Fatalf("wave 1 watch #%d not revoked fail-closed after unblock: err=%v", i, ctx.Err())
+				}
+			}
+			resolver.mu.Lock()
+			inFlight := resolver.inFlight
+			peak := resolver.peakConcurrency
+			resolver.mu.Unlock()
+			p.watchMu.Lock()
+			remaining := len(p.watches)
+			loopRunning := p.revocationStop != nil
+			p.watchMu.Unlock()
+			if inFlight != 0 || peak != credentialRecheckMaxConcurrency || remaining != 0 || loopRunning || len(p.recheckSemaphore()) != 0 {
+				t.Fatalf("after cleanup: inFlight=%d peak=%d remaining=%d loopRunning=%v semLen=%d",
+					inFlight, peak, remaining, loopRunning, len(p.recheckSemaphore()))
+			}
+		})
+	})
+
+	t.Run("waiting_batch_proceeds_when_slots_open_before_deadline", func(t *testing.T) {
+		synctest.Test(t, func(t *testing.T) {
+			releaseWave1 := make(chan struct{})
+			unblockWave1 := sync.OnceFunc(func() { close(releaseWave1) })
+			defer unblockWave1()
+			resolver := &blockingBatchTestResolver{blockBatch: releaseWave1}
+			p := &CredentialProxy{Resolver: resolver}
+			expires := time.Now().Add(time.Hour)
+
+			const wave1Count = credentialRecheckMaxConcurrency * credentialRecheckBatchSize
+			wave1Ctxs := make([]context.Context, wave1Count)
+			wave1Releases := make([]context.CancelFunc, wave1Count)
+			for i := range wave1Count {
+				id := credentialIdentity{
+					instanceID: fmt.Sprintf("ins_ho1_%022d", i),
+					serial:     fmt.Sprintf("ser_ho1_%d", i),
+				}
+				wave1Ctxs[i], wave1Releases[i] = p.watchCredential(t.Context(), id, expires)
+			}
+			defer func() {
+				for _, rel := range wave1Releases {
+					rel()
+				}
+			}()
+			synctest.Wait()
+
+			time.Sleep(credentialRecheckInterval)
+			synctest.Wait()
+
+			const wave2Count = 2 * credentialRecheckBatchSize
+			wave2Ctxs := make([]context.Context, wave2Count)
+			wave2Releases := make([]context.CancelFunc, wave2Count)
+			for i := range wave2Count {
+				id := credentialIdentity{
+					instanceID: fmt.Sprintf("ins_ho2_%022d", i),
+					serial:     fmt.Sprintf("ser_ho2_%d", i),
+				}
+				wave2Ctxs[i], wave2Releases[i] = p.watchCredential(t.Context(), id, expires)
+			}
+			defer func() {
+				for _, rel := range wave2Releases {
+					rel()
+				}
+			}()
+			resolver.mu.Lock()
+			resolver.blockBatch = nil
+			resolver.batchDelay = 100 * time.Millisecond
+			resolver.mu.Unlock()
+			synctest.Wait()
+
+			time.Sleep(credentialRecheckInterval)
+			synctest.Wait()
+			time.Sleep(400 * time.Millisecond)
+			synctest.Wait()
+
+			unblockWave1()
+			synctest.Wait()
+			time.Sleep(100 * time.Millisecond)
+			synctest.Wait()
+
+			resolver.mu.Lock()
+			peak := resolver.peakConcurrency
+			batchCalls := resolver.batchCalls
+			inFlight := resolver.inFlight
+			resolver.mu.Unlock()
+			if peak != credentialRecheckMaxConcurrency {
+				t.Fatalf("peakConcurrency = %d, want %d", peak, credentialRecheckMaxConcurrency)
+			}
+			if batchCalls != credentialRecheckMaxConcurrency+2 {
+				t.Fatalf("batchCalls = %d, want %d", batchCalls, credentialRecheckMaxConcurrency+2)
+			}
+			if inFlight != 0 || len(p.recheckSemaphore()) != 0 {
+				t.Fatalf("after handoff: inFlight=%d semLen=%d, want 0", inFlight, len(p.recheckSemaphore()))
+			}
+			for i, ctx := range wave1Ctxs {
+				if ctx.Err() != context.Canceled {
+					t.Fatalf("overdue wave 1 watch #%d not revoked: err=%v", i, ctx.Err())
+				}
+			}
+			for i, ctx := range wave2Ctxs {
+				if ctx.Err() != nil {
+					t.Fatalf("wave 2 watch #%d canceled despite slot freeing before deadline: err=%v", i, ctx.Err())
+				}
+			}
+		})
+	})
+
+	t.Run("single_caller_overlapping_waves_and_tick_boundary", func(t *testing.T) {
+		synctest.Test(t, func(t *testing.T) {
+			const n = credentialRecheckMaxConcurrency + 2
+			resolver := &singleOnlyTestResolver{delay: 700 * time.Millisecond}
+			p := &CredentialProxy{Resolver: resolver}
+			expires := time.Now().Add(time.Hour)
+
+			ctxs := make([]context.Context, n)
+			releases := make([]context.CancelFunc, n)
+			for i := range n {
+				id := credentialIdentity{
+					instanceID: fmt.Sprintf("ins_s1_%023d", i),
+					serial:     fmt.Sprintf("ser_s1_%d", i),
+				}
+				ctxs[i], releases[i] = p.watchCredential(t.Context(), id, expires)
+			}
+			defer func() {
+				for _, rel := range releases {
+					rel()
+				}
+			}()
+			synctest.Wait()
+
+			time.Sleep(2 * credentialRecheckInterval)
+			synctest.Wait()
+
+			resolver.mu.Lock()
+			peak := resolver.peakConcurrency
+			calls := resolver.singleCalls
+			resolver.mu.Unlock()
+			if peak != credentialRecheckMaxConcurrency {
+				t.Fatalf("single-caller peakConcurrency = %d, want %d", peak, credentialRecheckMaxConcurrency)
+			}
+			if calls < n {
+				t.Fatalf("singleCalls = %d, want >= %d", calls, n)
+			}
+
+			var alive, canceled int
+			for _, ctx := range ctxs {
+				if ctx.Err() == nil {
+					alive++
+				} else if ctx.Err() == context.Canceled {
+					canceled++
+				}
+			}
+			if alive != credentialRecheckMaxConcurrency || canceled != 2 {
+				t.Fatalf("single-caller backlog result: alive=%d (want %d), canceled=%d (want 2)",
+					alive, credentialRecheckMaxConcurrency, canceled)
+			}
+		})
+	})
+
+	t.Run("single_caller_stuck_wave_caps_concurrency_and_fails_closed", func(t *testing.T) {
+		synctest.Test(t, func(t *testing.T) {
+			releaseWave1 := make(chan struct{})
+			unblockWave1 := sync.OnceFunc(func() { close(releaseWave1) })
+			defer unblockWave1()
+			resolver := &singleOnlyTestResolver{block: releaseWave1}
+			p := &CredentialProxy{Resolver: resolver}
+			expires := time.Now().Add(time.Hour)
+
+			wave1Ctxs := make([]context.Context, credentialRecheckMaxConcurrency)
+			wave1Releases := make([]context.CancelFunc, credentialRecheckMaxConcurrency)
+			for i := range credentialRecheckMaxConcurrency {
+				id := credentialIdentity{
+					instanceID: fmt.Sprintf("ins_ss1_%022d", i),
+					serial:     fmt.Sprintf("ser_ss1_%d", i),
+				}
+				wave1Ctxs[i], wave1Releases[i] = p.watchCredential(t.Context(), id, expires)
+			}
+			defer func() {
+				for _, rel := range wave1Releases {
+					rel()
+				}
+			}()
+			synctest.Wait()
+
+			time.Sleep(credentialRecheckInterval)
+			synctest.Wait()
+			resolver.mu.Lock()
+			if resolver.inFlight != credentialRecheckMaxConcurrency || resolver.peakConcurrency != credentialRecheckMaxConcurrency {
+				resolver.mu.Unlock()
+				t.Fatalf("after tick 1: inFlight=%d peak=%d, want %d",
+					resolver.inFlight, resolver.peakConcurrency, credentialRecheckMaxConcurrency)
+			}
+			resolver.mu.Unlock()
+
+			wave2Ctxs := make([]context.Context, 4)
+			wave2Releases := make([]context.CancelFunc, 4)
+			for i := range wave2Ctxs {
+				id := credentialIdentity{
+					instanceID: fmt.Sprintf("ins_ss2_%022d", i),
+					serial:     fmt.Sprintf("ser_ss2_%d", i),
+				}
+				wave2Ctxs[i], wave2Releases[i] = p.watchCredential(t.Context(), id, expires)
+			}
+			defer func() {
+				for _, rel := range wave2Releases {
+					rel()
+				}
+			}()
+			discParent, discCancel := context.WithCancel(t.Context())
+			discCtx, discRelease := p.watchCredential(discParent, credentialIdentity{
+				instanceID: "ins_disc_000000000000000000001",
+				serial:     "ser_disc_1",
+			}, expires)
+			defer discRelease()
+			synctest.Wait()
+
+			time.Sleep(credentialRecheckInterval)
+			synctest.Wait()
+			resolver.mu.Lock()
+			if resolver.singleCalls != credentialRecheckMaxConcurrency || resolver.peakConcurrency != credentialRecheckMaxConcurrency {
+				resolver.mu.Unlock()
+				t.Fatalf("during tick 2 saturation: singleCalls=%d peak=%d, want %d",
+					resolver.singleCalls, resolver.peakConcurrency, credentialRecheckMaxConcurrency)
+			}
+			resolver.mu.Unlock()
+
+			discCancel()
+			synctest.Wait()
+			if discCtx.Err() != context.Canceled {
+				t.Fatalf("disconnected watch err = %v, want context.Canceled", discCtx.Err())
+			}
+
+			time.Sleep(credentialRecheckInterval)
+			synctest.Wait()
+			for i, ctx := range wave2Ctxs {
+				if ctx.Err() != context.Canceled {
+					t.Fatalf("wave 2 single watch #%d not revoked fail-closed: err=%v", i, ctx.Err())
+				}
+			}
+			resolver.mu.Lock()
+			if resolver.singleCalls != credentialRecheckMaxConcurrency || resolver.peakConcurrency != credentialRecheckMaxConcurrency {
+				resolver.mu.Unlock()
+				t.Fatalf("after tick 2 deadline: singleCalls=%d peak=%d, want %d",
+					resolver.singleCalls, resolver.peakConcurrency, credentialRecheckMaxConcurrency)
+			}
+			resolver.mu.Unlock()
+
+			unblockWave1()
+			synctest.Wait()
+			for i, ctx := range wave1Ctxs {
+				if ctx.Err() != context.Canceled {
+					t.Fatalf("wave 1 single watch #%d not revoked after unblock: err=%v", i, ctx.Err())
+				}
+			}
+			p.watchMu.Lock()
+			remaining := len(p.watches)
+			loopRunning := p.revocationStop != nil
+			p.watchMu.Unlock()
+			if remaining != 0 || loopRunning || len(p.recheckSemaphore()) != 0 {
+				t.Fatalf("after cleanup: remaining=%d loopRunning=%v semLen=%d",
+					remaining, loopRunning, len(p.recheckSemaphore()))
+			}
+		})
+	})
+
+	t.Run("close_unblocks_waiting_workers_and_clone_uses_independent_cap", func(t *testing.T) {
+		synctest.Test(t, func(t *testing.T) {
+			releaseWave1 := make(chan struct{})
+			unblockWave1 := sync.OnceFunc(func() { close(releaseWave1) })
+			defer unblockWave1()
+			resolver := &blockingBatchTestResolver{blockBatch: releaseWave1}
+			p := &CredentialProxy{Resolver: resolver}
+			expires := time.Now().Add(time.Hour)
+
+			const wave1Count = credentialRecheckMaxConcurrency * credentialRecheckBatchSize
+			wave1Ctxs := make([]context.Context, wave1Count)
+			wave1Releases := make([]context.CancelFunc, wave1Count)
+			for i := range wave1Count {
+				id := credentialIdentity{
+					instanceID: fmt.Sprintf("ins_cl1_%022d", i),
+					serial:     fmt.Sprintf("ser_cl1_%d", i),
+				}
+				wave1Ctxs[i], wave1Releases[i] = p.watchCredential(t.Context(), id, expires)
+			}
+			defer func() {
+				for _, rel := range wave1Releases {
+					rel()
+				}
+			}()
+			synctest.Wait()
+
+			time.Sleep(credentialRecheckInterval)
+			synctest.Wait()
+
+			cloneResolver := &batchTestResolver{revoked: map[credentialIdentity]bool{}}
+			clone := p.Clone()
+			clone.Resolver = cloneResolver
+			cloneCtxA, cloneRelA := clone.watchCredential(t.Context(), credentialIdentity{"ins_clone_a", "ser_a"}, expires)
+			cloneCtxB, cloneRelB := clone.watchCredential(t.Context(), credentialIdentity{"ins_clone_b", "ser_b"}, expires)
+			defer cloneRelA()
+			defer cloneRelB()
+
+			const wave2Count = 2 * credentialRecheckBatchSize
+			wave2IDs := make([]credentialIdentity, wave2Count)
+			wave2Ctxs := make([]context.Context, wave2Count)
+			wave2Releases := make([]context.CancelFunc, wave2Count)
+			for i := range wave2Count {
+				wave2IDs[i] = credentialIdentity{
+					instanceID: fmt.Sprintf("ins_cl2_%022d", i),
+					serial:     fmt.Sprintf("ser_cl2_%d", i),
+				}
+				wave2Ctxs[i], wave2Releases[i] = p.watchCredential(t.Context(), wave2IDs[i], expires)
+			}
+			defer func() {
+				for _, rel := range wave2Releases {
+					rel()
+				}
+			}()
+			wave2Watches := make([]*credentialWatch, wave2Count)
+			p.watchMu.RLock()
+			for i, id := range wave2IDs {
+				wave2Watches[i] = p.watches[id]
+			}
+			p.watchMu.RUnlock()
+			synctest.Wait()
+
+			time.Sleep(credentialRecheckInterval)
+			synctest.Wait()
+			cloneResolver.mu.Lock()
+			cloneCalls := cloneResolver.batchCalls
+			cloneResolver.mu.Unlock()
+			if cloneCalls != 1 || cloneCtxA.Err() != nil || cloneCtxB.Err() != nil {
+				t.Fatalf("clone was blocked by parent semaphore: cloneCalls=%d errA=%v errB=%v",
+					cloneCalls, cloneCtxA.Err(), cloneCtxB.Err())
+			}
+			for i, watch := range wave2Watches {
+				if !watch.inFlight.Load() {
+					t.Fatalf("wave 2 watch #%d was not dispatched before Close", i)
+				}
+			}
+
+			if err := p.Close(t.Context()); err != nil {
+				t.Fatalf("Close failed: %v", err)
+			}
+			synctest.Wait()
+			for i, ctx := range wave1Ctxs {
+				if ctx.Err() != context.Canceled {
+					t.Fatalf("wave 1 watch #%d not canceled by Close: %v", i, ctx.Err())
+				}
+			}
+			for i, ctx := range wave2Ctxs {
+				if ctx.Err() != context.Canceled {
+					t.Fatalf("wave 2 watch #%d not canceled by Close: %v", i, ctx.Err())
+				}
+				if wave2Watches[i].inFlight.Load() {
+					t.Fatalf("wave 2 waiting worker #%d did not exit on Close before wave 1 unblocked", i)
+				}
+			}
+			if len(p.recheckSemaphore()) != credentialRecheckMaxConcurrency {
+				t.Fatalf("semLen after Close before unblock = %d, want %d", len(p.recheckSemaphore()), credentialRecheckMaxConcurrency)
+			}
+
+			unblockWave1()
+			cloneRelA()
+			cloneRelB()
+			synctest.Wait()
+
+			resolver.mu.Lock()
+			inFlight := resolver.inFlight
+			peak := resolver.peakConcurrency
+			batchCalls := resolver.batchCalls
+			resolver.mu.Unlock()
+			if inFlight != 0 || peak != credentialRecheckMaxConcurrency || batchCalls != credentialRecheckMaxConcurrency || len(p.recheckSemaphore()) != 0 {
+				t.Fatalf("after Close cleanup: inFlight=%d peak=%d batchCalls=%d semLen=%d",
+					inFlight, peak, batchCalls, len(p.recheckSemaphore()))
+			}
+		})
+	})
+
+	t.Run("same_tick_unclaimed_batch_backlog_fails_closed_at_deadline", func(t *testing.T) {
+		synctest.Test(t, func(t *testing.T) {
+			releaseWave1 := make(chan struct{})
+			unblockWave1 := sync.OnceFunc(func() { close(releaseWave1) })
+			defer unblockWave1()
+			resolver := &blockingBatchTestResolver{blockBatch: releaseWave1}
+			p := &CredentialProxy{Resolver: resolver}
+			expires := time.Now().Add(time.Hour)
+
+			const total = (credentialRecheckMaxConcurrency + 1) * credentialRecheckBatchSize
+			ids := make([]credentialIdentity, total)
+			ctxs := make([]context.Context, total)
+			releases := make([]context.CancelFunc, total)
+			for i := range total {
+				ids[i] = credentialIdentity{
+					instanceID: fmt.Sprintf("ins_ub_%023d", i),
+					serial:     fmt.Sprintf("ser_ub_%d", i),
+				}
+				ctxs[i], releases[i] = p.watchCredential(t.Context(), ids[i], expires)
+			}
+			defer func() {
+				for _, rel := range releases {
+					rel()
+				}
+			}()
+			watches := make([]*credentialWatch, total)
+			p.watchMu.RLock()
+			for i, id := range ids {
+				watches[i] = p.watches[id]
+			}
+			p.watchMu.RUnlock()
+			synctest.Wait()
+
+			time.Sleep(credentialRecheckInterval)
+			synctest.Wait()
+			resolver.mu.Lock()
+			if resolver.inFlight != credentialRecheckMaxConcurrency ||
+				resolver.peakConcurrency != credentialRecheckMaxConcurrency ||
+				resolver.batchCalls != credentialRecheckMaxConcurrency {
+				resolver.mu.Unlock()
+				t.Fatalf("after tick 1: inFlight=%d peak=%d batchCalls=%d, want %d",
+					resolver.inFlight, resolver.peakConcurrency, resolver.batchCalls, credentialRecheckMaxConcurrency)
+			}
+			resolver.mu.Unlock()
+			if len(p.recheckSemaphore()) != credentialRecheckMaxConcurrency {
+				t.Fatalf("semLen after tick 1 = %d, want %d", len(p.recheckSemaphore()), credentialRecheckMaxConcurrency)
+			}
+			for i, ctx := range ctxs {
+				if ctx.Err() != nil {
+					t.Fatalf("watch #%d canceled before deadline: %v", i, ctx.Err())
+				}
+			}
+
+			time.Sleep(credentialRecheckInterval)
+			synctest.Wait()
+			var alive, canceled int
+			p.watchMu.RLock()
+			for i, ctx := range ctxs {
+				switch ctx.Err() {
+				case nil:
+					alive++
+				case context.Canceled:
+					canceled++
+					if watches[i].inFlight.Load() {
+						p.watchMu.RUnlock()
+						t.Fatalf("swept unclaimed watch #%d retained inFlight=true", i)
+					}
+					if p.watches[ids[i]] != nil {
+						p.watchMu.RUnlock()
+						t.Fatalf("swept unclaimed watch #%d remained in p.watches", i)
+					}
+				default:
+					p.watchMu.RUnlock()
+					t.Fatalf("watch #%d unexpected err: %v", i, ctx.Err())
+				}
+			}
+			p.watchMu.RUnlock()
+			wantAlive := credentialRecheckMaxConcurrency * credentialRecheckBatchSize
+			wantCanceled := credentialRecheckBatchSize
+			if alive != wantAlive || canceled != wantCanceled {
+				t.Fatalf("at deadline before unblock: alive=%d (want %d), canceled=%d (want %d)",
+					alive, wantAlive, canceled, wantCanceled)
+			}
+			resolver.mu.Lock()
+			if resolver.inFlight != credentialRecheckMaxConcurrency ||
+				resolver.peakConcurrency != credentialRecheckMaxConcurrency ||
+				resolver.batchCalls != credentialRecheckMaxConcurrency ||
+				resolver.singleCalls != 0 {
+				resolver.mu.Unlock()
+				t.Fatalf("at deadline before unblock: inFlight=%d peak=%d batchCalls=%d singleCalls=%d",
+					resolver.inFlight, resolver.peakConcurrency, resolver.batchCalls, resolver.singleCalls)
+			}
+			resolver.mu.Unlock()
+			if len(p.recheckSemaphore()) != credentialRecheckMaxConcurrency {
+				t.Fatalf("semLen before unblock = %d, want %d", len(p.recheckSemaphore()), credentialRecheckMaxConcurrency)
+			}
+
+			time.Sleep(credentialRecheckInterval)
+			synctest.Wait()
+			resolver.mu.Lock()
+			if resolver.batchCalls != credentialRecheckMaxConcurrency || resolver.peakConcurrency != credentialRecheckMaxConcurrency {
+				resolver.mu.Unlock()
+				t.Fatalf("after additional tick before unblock: batchCalls=%d peak=%d, want %d",
+					resolver.batchCalls, resolver.peakConcurrency, credentialRecheckMaxConcurrency)
+			}
+			resolver.mu.Unlock()
+
+			unblockWave1()
+			synctest.Wait()
+			for i, ctx := range ctxs {
+				if ctx.Err() != context.Canceled {
+					t.Fatalf("watch #%d not canceled after unblock: %v", i, ctx.Err())
+				}
+				if watches[i].inFlight.Load() {
+					t.Fatalf("watch #%d retained inFlight=true after unblock", i)
+				}
+			}
+			resolver.mu.Lock()
+			inFlight := resolver.inFlight
+			peak := resolver.peakConcurrency
+			batchCalls := resolver.batchCalls
+			singleCalls := resolver.singleCalls
+			resolver.mu.Unlock()
+			p.watchMu.Lock()
+			remaining := len(p.watches)
+			loopRunning := p.revocationStop != nil
+			p.watchMu.Unlock()
+			if inFlight != 0 || peak != credentialRecheckMaxConcurrency || batchCalls != credentialRecheckMaxConcurrency ||
+				singleCalls != 0 || remaining != 0 || loopRunning || len(p.recheckSemaphore()) != 0 {
+				t.Fatalf("after unblock cleanup: inFlight=%d peak=%d batchCalls=%d singleCalls=%d remaining=%d loopRunning=%v semLen=%d",
+					inFlight, peak, batchCalls, singleCalls, remaining, loopRunning, len(p.recheckSemaphore()))
+			}
+		})
+	})
+
+	t.Run("same_tick_unclaimed_single_caller_backlog_fails_closed_at_deadline", func(t *testing.T) {
+		synctest.Test(t, func(t *testing.T) {
+			releaseWave1 := make(chan struct{})
+			unblockWave1 := sync.OnceFunc(func() { close(releaseWave1) })
+			defer unblockWave1()
+			resolver := &singleOnlyTestResolver{block: releaseWave1}
+			p := &CredentialProxy{Resolver: resolver}
+			expires := time.Now().Add(time.Hour)
+
+			const total = credentialRecheckMaxConcurrency + 1
+			ids := make([]credentialIdentity, total)
+			ctxs := make([]context.Context, total)
+			releases := make([]context.CancelFunc, total)
+			for i := range total {
+				ids[i] = credentialIdentity{
+					instanceID: fmt.Sprintf("ins_us_%023d", i),
+					serial:     fmt.Sprintf("ser_us_%d", i),
+				}
+				ctxs[i], releases[i] = p.watchCredential(t.Context(), ids[i], expires)
+			}
+			defer func() {
+				for _, rel := range releases {
+					rel()
+				}
+			}()
+			watches := make([]*credentialWatch, total)
+			p.watchMu.RLock()
+			for i, id := range ids {
+				watches[i] = p.watches[id]
+			}
+			p.watchMu.RUnlock()
+			synctest.Wait()
+
+			time.Sleep(credentialRecheckInterval)
+			synctest.Wait()
+			resolver.mu.Lock()
+			if resolver.inFlight != credentialRecheckMaxConcurrency ||
+				resolver.peakConcurrency != credentialRecheckMaxConcurrency ||
+				resolver.singleCalls != credentialRecheckMaxConcurrency {
+				resolver.mu.Unlock()
+				t.Fatalf("after tick 1: inFlight=%d peak=%d singleCalls=%d, want %d",
+					resolver.inFlight, resolver.peakConcurrency, resolver.singleCalls, credentialRecheckMaxConcurrency)
+			}
+			resolver.mu.Unlock()
+			if len(p.recheckSemaphore()) != credentialRecheckMaxConcurrency {
+				t.Fatalf("semLen after tick 1 = %d, want %d", len(p.recheckSemaphore()), credentialRecheckMaxConcurrency)
+			}
+
+			time.Sleep(credentialRecheckInterval)
+			synctest.Wait()
+			var alive, canceled int
+			p.watchMu.RLock()
+			for i, ctx := range ctxs {
+				switch ctx.Err() {
+				case nil:
+					alive++
+				case context.Canceled:
+					canceled++
+					if watches[i].inFlight.Load() {
+						p.watchMu.RUnlock()
+						t.Fatalf("swept unclaimed single watch #%d retained inFlight=true", i)
+					}
+					if p.watches[ids[i]] != nil {
+						p.watchMu.RUnlock()
+						t.Fatalf("swept unclaimed single watch #%d remained in p.watches", i)
+					}
+				default:
+					p.watchMu.RUnlock()
+					t.Fatalf("single watch #%d unexpected err: %v", i, ctx.Err())
+				}
+			}
+			p.watchMu.RUnlock()
+			if alive != credentialRecheckMaxConcurrency || canceled != 1 {
+				t.Fatalf("at deadline before unblock: alive=%d (want %d), canceled=%d (want 1)",
+					alive, credentialRecheckMaxConcurrency, canceled)
+			}
+			resolver.mu.Lock()
+			if resolver.inFlight != credentialRecheckMaxConcurrency ||
+				resolver.peakConcurrency != credentialRecheckMaxConcurrency ||
+				resolver.singleCalls != credentialRecheckMaxConcurrency {
+				resolver.mu.Unlock()
+				t.Fatalf("at deadline before unblock: inFlight=%d peak=%d singleCalls=%d, want %d",
+					resolver.inFlight, resolver.peakConcurrency, resolver.singleCalls, credentialRecheckMaxConcurrency)
+			}
+			resolver.mu.Unlock()
+			if len(p.recheckSemaphore()) != credentialRecheckMaxConcurrency {
+				t.Fatalf("semLen before unblock = %d, want %d", len(p.recheckSemaphore()), credentialRecheckMaxConcurrency)
+			}
+
+			time.Sleep(credentialRecheckInterval)
+			synctest.Wait()
+			resolver.mu.Lock()
+			if resolver.singleCalls != credentialRecheckMaxConcurrency || resolver.peakConcurrency != credentialRecheckMaxConcurrency {
+				resolver.mu.Unlock()
+				t.Fatalf("after additional tick before unblock: singleCalls=%d peak=%d, want %d",
+					resolver.singleCalls, resolver.peakConcurrency, credentialRecheckMaxConcurrency)
+			}
+			resolver.mu.Unlock()
+
+			unblockWave1()
+			synctest.Wait()
+			for i, ctx := range ctxs {
+				if ctx.Err() != context.Canceled {
+					t.Fatalf("single watch #%d not canceled after unblock: %v", i, ctx.Err())
+				}
+				if watches[i].inFlight.Load() {
+					t.Fatalf("single watch #%d retained inFlight=true after unblock", i)
+				}
+			}
+			resolver.mu.Lock()
+			inFlight := resolver.inFlight
+			peak := resolver.peakConcurrency
+			singleCalls := resolver.singleCalls
+			resolver.mu.Unlock()
+			p.watchMu.Lock()
+			remaining := len(p.watches)
+			loopRunning := p.revocationStop != nil
+			p.watchMu.Unlock()
+			if inFlight != 0 || peak != credentialRecheckMaxConcurrency || singleCalls != credentialRecheckMaxConcurrency ||
+				remaining != 0 || loopRunning || len(p.recheckSemaphore()) != 0 {
+				t.Fatalf("after unblock cleanup: inFlight=%d peak=%d singleCalls=%d remaining=%d loopRunning=%v semLen=%d",
+					inFlight, peak, singleCalls, remaining, loopRunning, len(p.recheckSemaphore()))
+			}
+		})
+	})
+}
