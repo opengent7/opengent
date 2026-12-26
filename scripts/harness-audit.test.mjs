@@ -1592,7 +1592,7 @@ test("Git fixture tests and scripts-node-tests runner preserve caller GIT_INDEX_
       `offline-and-publish Git fixtures failed under caller GIT_INDEX_FILE:\n${offlinePopulatedRun.stdout}\n${offlinePopulatedRun.stderr}`,
     );
     assert.equal(/Skipping running files|recursive/i.test(`${offlinePopulatedRun.stdout}\n${offlinePopulatedRun.stderr}`), false);
-    assert.match(offlinePopulatedRun.stdout, /pass 4\b/);
+    assert.match(offlinePopulatedRun.stdout, /pass 5\b/);
 
     assert.equal(offlineAbsentIndexRun.status, 0, `${offlineAbsentIndexRun.stdout}\n${offlineAbsentIndexRun.stderr}`);
     assert.match(offlineAbsentIndexRun.stdout, /pass 1\b/);
