@@ -109,6 +109,40 @@ func (c *Controller) schedule(ctx context.Context, op sqlc.Operation, inst sqlc.
 				return errPoolGrantRevoked
 			}
 		}
+		var lockedInst sqlc.AgentInstance
+		lockForSchedule := func() error {
+			var err error
+			if lockedInst, err = q.LockInstance(ctx, sqlc.LockInstanceParams{TenantID: inst.TenantID, ID: inst.ID}); err != nil {
+				return err
+			}
+			curOp, err := q.LockOperation(ctx, sqlc.LockOperationParams{TenantID: op.TenantID, ID: op.ID})
+			if err != nil {
+				return err
+			}
+			op = curOp
+			if curOp.CancelRequestedAt.Valid {
+				return errCancelRequested
+			}
+			return nil
+		}
+		finishStartWake := func() error {
+			if err := lockForSchedule(); err != nil {
+				return err
+			}
+			if c.egress != nil && c.queue != nil {
+				if err := c.queue.EnqueueEgressSync(ctx, tx); err != nil {
+					return err
+				}
+			}
+			_, err := q.SetOperationPhase(ctx, sqlc.SetOperationPhaseParams{TenantID: op.TenantID, ID: op.ID, Phase: phaseEnsure})
+			return err
+		}
+		if (op.Type == OpStart || op.Type == OpWake) && (inst.NodeID.Valid || inst.TargetID.Valid) {
+			if err := c.checkPlacedStartWakeCapacity(ctx, q, inst, imageArch, timeNow()); err != nil {
+				return err
+			}
+			return finishStartWake()
+		}
 		placedSandbox := false
 		if !inst.NodeID.Valid && inst.TargetID.Valid {
 			switch op.Type {
@@ -219,81 +253,8 @@ func (c *Controller) schedule(ctx context.Context, op sqlc.Operation, inst sqlc.
 			return out
 		}
 		cands := candsForArch(imageArch)
-		var lockedInst sqlc.AgentInstance
-		lockForSchedule := func() error {
-			var err error
-			if lockedInst, err = q.LockInstance(ctx, sqlc.LockInstanceParams{TenantID: inst.TenantID, ID: inst.ID}); err != nil {
-				return err
-			}
-			curOp, err := q.LockOperation(ctx, sqlc.LockOperationParams{TenantID: op.TenantID, ID: op.ID})
-			if err != nil {
-				return err
-			}
-			op = curOp
-			if curOp.CancelRequestedAt.Valid {
-				return errCancelRequested
-			}
-			return nil
-		}
 		if op.Type == OpStart || op.Type == OpWake {
-			if inst.NodeID.Valid {
-				if inst.TargetID.Valid && !slices.Contains(poolIDs, inst.TargetID.String) {
-					if err := q.LockPoolTargets(ctx, []string{inst.TargetID.String}); err != nil {
-						return err
-					}
-				}
-				placed, err := q.GetPlacedNodeCapacity(ctx, sqlc.GetPlacedNodeCapacityParams{
-					RunningStates: domain.RunningStates(), TenantID: inst.TenantID, InstanceID: inst.ID,
-				})
-				if err != nil && !errors.Is(err, pgx.ErrNoRows) {
-					return err
-				}
-				if err == nil && domain.NodeStatus(timePtr(placed.LastHeartbeatAt), now) == domain.NodeReady {
-					var capacity, external nodeResources
-					_ = json.Unmarshal(placed.Capacity, &capacity)
-					_ = json.Unmarshal(placed.External, &external)
-					members, archOK := clusterScheduleFilter(placed.Arch, placed.Cluster, imageArch)
-					if !archOK {
-						return domain.ErrNoCapacity
-					}
-					cand := domain.NodeCandidate{
-						NodeID: placed.ID, TargetID: placed.TargetID, Ready: true,
-						CapacityCPU: capacity.CPUMillis, CapacityMemory: capacity.MemoryBytes,
-						AllocatedCPU:    placed.AllocatedCpuMillis + external.CPUMillis,
-						AllocatedMemory: placed.AllocatedMemoryBytes + external.MemoryBytes,
-						Members:         members,
-					}
-					if !cand.Fits(inst.CpuMillis, inst.MemoryBytes) {
-						return domain.ErrNoCapacity
-					}
-				}
-			} else if inst.TargetID.Valid {
-				rows, err := q.ListSchedulableSandboxTargets(ctx, sqlc.ListSchedulableSandboxTargetsParams{
-					ExcludeInstanceID: inst.ID, RunningStates: domain.RunningStates(), TenantID: inst.TenantID,
-					TargetIds: []string{inst.TargetID.String},
-				})
-				if err != nil {
-					return err
-				}
-				if len(rows) != 1 {
-					return domain.ErrNoCapacity
-				}
-				row := rows[0]
-				_, caps := c.scheduleSandboxTarget(inst.TenantID, row)
-				if caps.Access == "" || (row.MaxConcurrency > 0 && row.Running >= int64(row.MaxConcurrency)) {
-					return domain.ErrNoCapacity
-				}
-			}
-			if err := lockForSchedule(); err != nil {
-				return err
-			}
-			if c.egress != nil && c.queue != nil {
-				if err := c.queue.EnqueueEgressSync(ctx, tx); err != nil {
-					return err
-				}
-			}
-			_, err := q.SetOperationPhase(ctx, sqlc.SetOperationPhaseParams{TenantID: op.TenantID, ID: op.ID, Phase: phaseEnsure})
-			return err
+			return finishStartWake()
 		}
 		var chosen domain.NodeCandidate
 		var chosenBuild domain.ImageBuildCandidate
@@ -425,6 +386,60 @@ func (c *Controller) schedule(ctx context.Context, op sqlc.Operation, inst sqlc.
 	}
 	c.observePhaseCompleted(ctx, op, inst, phaseEnsure)
 	return proceed, nil
+}
+
+func (c *Controller) checkPlacedStartWakeCapacity(ctx context.Context, q *sqlc.Queries, inst sqlc.AgentInstance, imageArch string, now time.Time) error {
+	if inst.NodeID.Valid {
+		if inst.TargetID.Valid {
+			if err := q.LockPoolTargets(ctx, []string{inst.TargetID.String}); err != nil {
+				return err
+			}
+		}
+		placed, err := q.GetPlacedNodeCapacity(ctx, sqlc.GetPlacedNodeCapacityParams{
+			RunningStates: domain.RunningStates(), TenantID: inst.TenantID, InstanceID: inst.ID,
+		})
+		if err != nil && !errors.Is(err, pgx.ErrNoRows) {
+			return err
+		}
+		if err == nil && domain.NodeStatus(timePtr(placed.LastHeartbeatAt), now) == domain.NodeReady {
+			var capacity, external nodeResources
+			_ = json.Unmarshal(placed.Capacity, &capacity)
+			_ = json.Unmarshal(placed.External, &external)
+			members, archOK := clusterScheduleFilter(placed.Arch, placed.Cluster, imageArch)
+			if !archOK {
+				return domain.ErrNoCapacity
+			}
+			cand := domain.NodeCandidate{
+				NodeID: placed.ID, TargetID: placed.TargetID, Ready: true,
+				CapacityCPU: capacity.CPUMillis, CapacityMemory: capacity.MemoryBytes,
+				AllocatedCPU:    placed.AllocatedCpuMillis + external.CPUMillis,
+				AllocatedMemory: placed.AllocatedMemoryBytes + external.MemoryBytes,
+				Members:         members,
+			}
+			if !cand.Fits(inst.CpuMillis, inst.MemoryBytes) {
+				return domain.ErrNoCapacity
+			}
+		}
+		return nil
+	}
+	if inst.TargetID.Valid {
+		rows, err := q.ListSchedulableSandboxTargets(ctx, sqlc.ListSchedulableSandboxTargetsParams{
+			ExcludeInstanceID: inst.ID, RunningStates: domain.RunningStates(), TenantID: inst.TenantID,
+			TargetIds: []string{inst.TargetID.String},
+		})
+		if err != nil {
+			return err
+		}
+		if len(rows) != 1 {
+			return domain.ErrNoCapacity
+		}
+		row := rows[0]
+		_, caps := c.scheduleSandboxTarget(inst.TenantID, row)
+		if caps.Access == "" || (row.MaxConcurrency > 0 && row.Running >= int64(row.MaxConcurrency)) {
+			return domain.ErrNoCapacity
+		}
+	}
+	return nil
 }
 
 const scheduleRetryInterval = 5 * time.Second
