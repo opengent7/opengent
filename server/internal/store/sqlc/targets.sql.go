@@ -3025,8 +3025,11 @@ func (q *Queries) TenantAllowsSaaSSandbox(ctx context.Context, id string) (bool,
 	return allow_saas_sandbox, err
 }
 
-const updateNodeHeartbeat = `-- name: UpdateNodeHeartbeat :execrows
-UPDATE target_nodes SET used = $2, running_instances = $3, last_heartbeat_at = $4 WHERE id = $1
+const updateNodeHeartbeat = `-- name: UpdateNodeHeartbeat :one
+UPDATE target_nodes
+SET used = $2, running_instances = $3, last_heartbeat_at = $4
+WHERE id = $1
+RETURNING id, tenant_id, target_id, hostname, firewall_healthy, firewall_incident_id, firewall_sequence, firewall_status
 `
 
 type UpdateNodeHeartbeatParams struct {
@@ -3036,18 +3039,37 @@ type UpdateNodeHeartbeatParams struct {
 	LastHeartbeatAt  pgtype.Timestamptz
 }
 
+type UpdateNodeHeartbeatRow struct {
+	ID                 string
+	TenantID           string
+	TargetID           string
+	Hostname           string
+	FirewallHealthy    bool
+	FirewallIncidentID string
+	FirewallSequence   int64
+	FirewallStatus     string
+}
+
 // scope: identity 节点隧道按节点证书中的节点 ID 定位。
-func (q *Queries) UpdateNodeHeartbeat(ctx context.Context, arg UpdateNodeHeartbeatParams) (int64, error) {
-	result, err := q.db.Exec(ctx, updateNodeHeartbeat,
+func (q *Queries) UpdateNodeHeartbeat(ctx context.Context, arg UpdateNodeHeartbeatParams) (UpdateNodeHeartbeatRow, error) {
+	row := q.db.QueryRow(ctx, updateNodeHeartbeat,
 		arg.ID,
 		arg.Used,
 		arg.RunningInstances,
 		arg.LastHeartbeatAt,
 	)
-	if err != nil {
-		return 0, err
-	}
-	return result.RowsAffected(), nil
+	var i UpdateNodeHeartbeatRow
+	err := row.Scan(
+		&i.ID,
+		&i.TenantID,
+		&i.TargetID,
+		&i.Hostname,
+		&i.FirewallHealthy,
+		&i.FirewallIncidentID,
+		&i.FirewallSequence,
+		&i.FirewallStatus,
+	)
+	return i, err
 }
 
 const updateNodeInfo = `-- name: UpdateNodeInfo :execrows

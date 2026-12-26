@@ -1660,7 +1660,7 @@ type Querier interface {
 	// 调用方已由认证节点 ID 解析租户，并持有心跳更新取得的节点行锁。
 	UpdateNodeFirewallHealth(ctx context.Context, arg UpdateNodeFirewallHealthParams) error
 	// scope: identity 节点隧道按节点证书中的节点 ID 定位。
-	UpdateNodeHeartbeat(ctx context.Context, arg UpdateNodeHeartbeatParams) (int64, error)
+	UpdateNodeHeartbeat(ctx context.Context, arg UpdateNodeHeartbeatParams) (UpdateNodeHeartbeatRow, error)
 	// scope: identity 节点隧道按节点证书中的节点 ID 定位。
 	// 仅当携带的 session_connected_at 匹配当前在线连接的 connected_at 时才更新 durable_stop_ack，
 	// 防止旧连接迟到的 NodeInfo 覆写新连接（例如 N-1 旧节点重连）已清除的能力位（D-126）。
