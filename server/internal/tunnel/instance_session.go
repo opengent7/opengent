@@ -207,6 +207,30 @@ func effectiveSessionSerial(s *session) string {
 	return s.certSerial
 }
 
+func (s *session) setReplacement(newSerial string) bool {
+	s.serialMu.Lock()
+	defer s.serialMu.Unlock()
+	if s.canceledBySerial || s.replacement.Load() != nil {
+		return false
+	}
+	s.replacement.Store(&newSerial)
+	return true
+}
+
+func (s *session) cancelIfSerial(wantSerial string, onCancel func()) bool {
+	s.serialMu.Lock()
+	defer s.serialMu.Unlock()
+	if effectiveSessionSerial(s) != wantSerial {
+		return false
+	}
+	s.canceledBySerial = true
+	if onCancel != nil {
+		onCancel()
+	}
+	s.cancel()
+	return true
+}
+
 func (h *Hub) watchInstance(ctx context.Context, s *session) <-chan struct{} {
 	if validator, ok := h.cfg.Instances.(BatchInstanceSessionValidator); ok {
 		return h.watchInstanceBatch(ctx, s, validator)
@@ -329,7 +353,8 @@ func (h *Hub) cancelWatchedSessionIfCurrent(entry *watchedInstanceSession, requi
 	if !current {
 		return
 	}
-	if checkSerial && effectiveSessionSerial(s) != requireSerial {
+	if checkSerial {
+		s.cancelIfSerial(requireSerial, func() { entry.failed.Store(true) })
 		return
 	}
 	entry.failed.Store(true)
@@ -481,7 +506,17 @@ type ownerCheckPool struct {
 func newOwnerCheckPool(hub *Hub) *ownerCheckPool {
 	return &ownerCheckPool{
 		hub:  hub,
-		wake: make(chan struct{}, 1),
+		wake: make(chan struct{}, instanceWatchOwnerConcurrency),
+	}
+}
+
+func (p *ownerCheckPool) signal(n int) {
+	for range min(n, instanceWatchOwnerConcurrency) {
+		select {
+		case p.wake <- struct{}{}:
+		default:
+			return
+		}
 	}
 }
 
@@ -498,17 +533,16 @@ func (p *ownerCheckPool) enqueue(ctx context.Context, entries []*watchedInstance
 	}
 	p.mu.Lock()
 	p.queue = append(p.queue, entries...)
-	want := min(instanceWatchOwnerConcurrency, p.busy+len(p.queue))
+	queued := len(p.queue)
+	want := min(instanceWatchOwnerConcurrency, p.busy+queued)
 	for p.workers < want {
 		p.workers++
 		p.wg.Add(1)
 		go p.worker(ctx)
 	}
+	wakeCount := min(queued, p.workers)
 	p.mu.Unlock()
-	select {
-	case p.wake <- struct{}{}:
-	default:
-	}
+	p.signal(wakeCount)
 }
 
 func (p *ownerCheckPool) pop() *watchedInstanceSession {
@@ -524,13 +558,10 @@ func (p *ownerCheckPool) pop() *watchedInstanceSession {
 		p.queue = p.queue[:0]
 	}
 	p.busy++
-	more := len(p.queue) > 0
+	more := len(p.queue)
 	p.mu.Unlock()
-	if more {
-		select {
-		case p.wake <- struct{}{}:
-		default:
-		}
+	if more > 0 {
+		p.signal(1)
 	}
 	return entry
 }

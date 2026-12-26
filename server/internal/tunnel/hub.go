@@ -152,6 +152,8 @@ type session struct {
 	certSerial            string
 	certExpiresAt         time.Time
 	transport             *peer.Peer
+	serialMu              sync.Mutex
+	canceledBySerial      bool
 	replacement           atomic.Pointer[string]
 	gen                   string
 	instance              bool
@@ -897,7 +899,7 @@ func (h *Hub) RenewCertificate(ctx context.Context, req *tunnelv1.RenewCertifica
 		}
 		h.mu.Lock()
 		newSerial := cert.SerialNumber.Text(16)
-		if s, ok := h.sessions[nodeID]; ok && s.certSerial == serial && s.replacement.CompareAndSwap(nil, &newSerial) {
+		if s, ok := h.sessions[nodeID]; ok && s.certSerial == serial && s.setReplacement(newSerial) {
 			time.AfterFunc(renewalSessionGrace, s.cancel)
 		}
 		h.mu.Unlock()

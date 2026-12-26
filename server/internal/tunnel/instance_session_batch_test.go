@@ -328,7 +328,9 @@ func TestHubBatchWatchRenewalInFlightProtection(t *testing.T) {
 	v.mu.Lock()
 	v.serials[id] = newSerial
 	v.mu.Unlock()
-	s.replacement.Store(&newSerial)
+	if !s.setReplacement(newSerial) {
+		t.Fatal("setReplacement returned false unexpectedly")
+	}
 
 	close(release)
 
@@ -886,5 +888,218 @@ func TestHubWatchFallbackNonBatchValidator(t *testing.T) {
 	case <-done:
 	case <-time.After(time.Second):
 		t.Fatal("fallback watcher ownerDone did not close")
+	}
+}
+
+type postIdleBlockingOwners struct {
+	*cache.Memory
+	mu            sync.Mutex
+	blockKey      string
+	blockEnabled  atomic.Bool
+	blockedCh     chan struct{}
+	releaseCh     chan struct{}
+	completedHits map[string]int
+	activeCalls   atomic.Int64
+}
+
+func (o *postIdleBlockingOwners) CompareAndExpire(ctx context.Context, key, value string, ttl time.Duration) (bool, error) {
+	o.activeCalls.Add(1)
+	defer o.activeCalls.Add(-1)
+
+	if o.blockEnabled.Load() && key == o.blockKey {
+		select {
+		case o.blockedCh <- struct{}{}:
+		default:
+		}
+		select {
+		case <-o.releaseCh:
+		case <-ctx.Done():
+			return false, ctx.Err()
+		}
+	}
+	ok, err := o.Memory.CompareAndExpire(ctx, key, value, ttl)
+	if err == nil && ok {
+		o.mu.Lock()
+		if o.completedHits == nil {
+			o.completedHits = make(map[string]int)
+		}
+		o.completedHits[key]++
+		o.mu.Unlock()
+	}
+	return ok, err
+}
+
+func (o *postIdleBlockingOwners) completed(key string) int {
+	o.mu.Lock()
+	defer o.mu.Unlock()
+	return o.completedHits[key]
+}
+
+func TestHubBatchWatchRedisPoolParallelWakeupAfterIdle(t *testing.T) {
+	v := newBatchTestValidator(nil)
+	const n = 5
+	idsList := make([]string, n)
+	for i := range n {
+		id := fmt.Sprintf("ins_idle_wake_%d", i)
+		idsList[i] = id
+		v.serials[id] = fmt.Sprintf("ser_%d", i)
+	}
+
+	owners := &postIdleBlockingOwners{
+		Memory:    cache.NewMemory(),
+		blockKey:  ownerKey(idsList[0]),
+		blockedCh: make(chan struct{}, 1),
+		releaseCh: make(chan struct{}),
+	}
+	defer close(owners.releaseCh)
+
+	for _, id := range idsList {
+		if err := owners.Set(t.Context(), ownerKey(id), "hub-1", time.Minute); err != nil {
+			t.Fatal(err)
+		}
+	}
+
+	h := NewHub(HubConfig{
+		Logger:    slog.New(slog.NewTextHandler(io.Discard, nil)),
+		Instances: v,
+		Owners:    owners,
+		Self:      "hub-1",
+		OwnerTTL:  180 * time.Millisecond,
+	})
+
+	type rec struct {
+		cancel context.CancelFunc
+		done   <-chan struct{}
+	}
+	recs := make([]rec, n)
+	for i, id := range idsList {
+		_, _, cancel, done := newTestWatchedSession(t, h, id, v.serials[id], time.Now().Add(time.Hour))
+		recs[i] = rec{cancel: cancel, done: done}
+	}
+	t.Cleanup(func() {
+		for _, r := range recs {
+			r.cancel()
+			<-r.done
+		}
+	})
+
+	deadline := time.Now().Add(2 * time.Second)
+	for {
+		allDone := true
+		for _, id := range idsList {
+			if owners.completed(ownerKey(id)) < 1 {
+				allDone = false
+				break
+			}
+		}
+		if allDone && owners.activeCalls.Load() == 0 {
+			break
+		}
+		if time.Now().After(deadline) {
+			t.Fatal("initial tick did not complete for all sessions")
+		}
+		time.Sleep(5 * time.Millisecond)
+	}
+
+	baseline := make([]int, n)
+	for i, id := range idsList {
+		baseline[i] = owners.completed(ownerKey(id))
+	}
+	owners.blockEnabled.Store(true)
+
+	select {
+	case <-owners.blockedCh:
+	case <-time.After(2 * time.Second):
+		t.Fatal("session 0 did not enter blocked CompareAndExpire after idle")
+	}
+
+	deadline = time.Now().Add(500 * time.Millisecond)
+	for {
+		allFastDone := true
+		for i := 1; i < n; i++ {
+			if owners.completed(ownerKey(idsList[i])) <= baseline[i] {
+				allFastDone = false
+				break
+			}
+		}
+		if allFastDone {
+			break
+		}
+		if time.Now().After(deadline) {
+			counts := make([]int, n)
+			for i, id := range idsList {
+				counts[i] = owners.completed(ownerKey(id)) - baseline[i]
+			}
+			t.Fatalf("fast sessions serialized behind blocked session 0 after idle; post-block deltas=%v", counts)
+		}
+		time.Sleep(5 * time.Millisecond)
+	}
+}
+
+func TestHubBatchWatchSerialFencingAtomicWithReplacement(t *testing.T) {
+	const iterations = 500
+	for i := range iterations {
+		var canceled atomic.Bool
+		var failed atomic.Bool
+		s := &session{
+			nodeID:     fmt.Sprintf("ins_race_%d", i),
+			certSerial: "serial-old",
+			instance:   true,
+			done:       make(chan struct{}),
+			cancel: func() {
+				canceled.Store(true)
+			},
+		}
+
+		start := make(chan struct{})
+		var (
+			replaced  bool
+			didCancel bool
+			wg        sync.WaitGroup
+		)
+		wg.Add(2)
+		go func() {
+			defer wg.Done()
+			<-start
+			replaced = s.setReplacement("serial-new")
+		}()
+		go func() {
+			defer wg.Done()
+			<-start
+			didCancel = s.cancelIfSerial("serial-old", func() { failed.Store(true) })
+		}()
+		close(start)
+		wg.Wait()
+
+		if replaced == didCancel {
+			t.Fatalf("iteration %d: expected exactly one winner, got replaced=%v didCancel=%v", i, replaced, didCancel)
+		}
+		if replaced {
+			if canceled.Load() || failed.Load() {
+				t.Fatalf("iteration %d: replacement won but session was canceled (canceled=%v failed=%v)", i, canceled.Load(), failed.Load())
+			}
+			if got := effectiveSessionSerial(s); got != "serial-new" {
+				t.Fatalf("iteration %d: effective serial = %q, want serial-new", i, got)
+			}
+			if s.cancelIfSerial("serial-old", func() { failed.Store(true) }) {
+				t.Fatalf("iteration %d: stale old-serial invalidation succeeded after replacement", i)
+			}
+			if canceled.Load() {
+				t.Fatalf("iteration %d: stale old-serial invalidation canceled renewed session", i)
+			}
+			if !s.cancelIfSerial("serial-new", func() { failed.Store(true) }) || !canceled.Load() {
+				t.Fatalf("iteration %d: new-serial invalidation failed to cancel session", i)
+			}
+		} else {
+			if !canceled.Load() || !failed.Load() {
+				t.Fatalf("iteration %d: cancelIfSerial won without canceling (canceled=%v failed=%v)", i, canceled.Load(), failed.Load())
+			}
+			if s.replacement.Load() != nil {
+				t.Fatalf("iteration %d: replacement was stored after cancelIfSerial won", i)
+			}
+			if s.setReplacement("serial-new") {
+				t.Fatalf("iteration %d: setReplacement succeeded after cancelIfSerial", i)
+			}
+		}
 	}
 }
