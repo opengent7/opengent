@@ -47,48 +47,59 @@ func decodeGatewayAccessLogs(t *testing.T, raw string) []gatewayAccessLogEntry {
 
 func TestAccessLogLevelMatrix(t *testing.T) {
 	cases := []struct {
-		name   string
-		method string
-		path   string
-		status int
-		want   slog.Level
+		name        string
+		allowDemote bool
+		method      string
+		path        string
+		status      int
+		want        slog.Level
 	}{
-		{name: "healthz 200 GET", method: http.MethodGet, path: "/healthz", status: http.StatusOK, want: slog.LevelDebug},
-		{name: "healthz 204 HEAD", method: http.MethodHead, path: "/healthz", status: http.StatusNoContent, want: slog.LevelDebug},
-		{name: "healthz 304 GET", method: http.MethodGet, path: "/healthz", status: http.StatusNotModified, want: slog.LevelInfo},
-		{name: "healthz 200 POST", method: http.MethodPost, path: "/healthz", status: http.StatusOK, want: slog.LevelInfo},
-		{name: "healthz 405 POST", method: http.MethodPost, path: "/healthz", status: http.StatusMethodNotAllowed, want: slog.LevelInfo},
-		{name: "healthz 503 GET", method: http.MethodGet, path: "/healthz", status: http.StatusServiceUnavailable, want: slog.LevelWarn},
-		{name: "api healthz 200 GET", method: http.MethodGet, path: "/api/v1/healthz", status: http.StatusOK, want: slog.LevelDebug},
-		{name: "api healthz 502 GET", method: http.MethodGet, path: "/api/v1/healthz", status: http.StatusBadGateway, want: slog.LevelWarn},
-		{name: "api livez 200 GET", method: http.MethodGet, path: "/api/v1/livez", status: http.StatusOK, want: slog.LevelDebug},
-		{name: "api livez 500 GET", method: http.MethodGet, path: "/api/v1/livez", status: http.StatusInternalServerError, want: slog.LevelWarn},
+		{name: "healthz 200 GET", allowDemote: true, method: http.MethodGet, path: "/healthz", status: http.StatusOK, want: slog.LevelDebug},
+		{name: "healthz 204 HEAD", allowDemote: true, method: http.MethodHead, path: "/healthz", status: http.StatusNoContent, want: slog.LevelDebug},
+		{name: "healthz 304 GET", allowDemote: true, method: http.MethodGet, path: "/healthz", status: http.StatusNotModified, want: slog.LevelInfo},
+		{name: "healthz 200 POST", allowDemote: true, method: http.MethodPost, path: "/healthz", status: http.StatusOK, want: slog.LevelInfo},
+		{name: "healthz 405 POST", allowDemote: true, method: http.MethodPost, path: "/healthz", status: http.StatusMethodNotAllowed, want: slog.LevelInfo},
+		{name: "healthz 503 GET", allowDemote: true, method: http.MethodGet, path: "/healthz", status: http.StatusServiceUnavailable, want: slog.LevelWarn},
+		{name: "api healthz 200 GET", allowDemote: true, method: http.MethodGet, path: "/api/v1/healthz", status: http.StatusOK, want: slog.LevelDebug},
+		{name: "api healthz 502 GET", allowDemote: true, method: http.MethodGet, path: "/api/v1/healthz", status: http.StatusBadGateway, want: slog.LevelWarn},
+		{name: "api livez 200 GET", allowDemote: true, method: http.MethodGet, path: "/api/v1/livez", status: http.StatusOK, want: slog.LevelDebug},
+		{name: "api livez 500 GET", allowDemote: true, method: http.MethodGet, path: "/api/v1/livez", status: http.StatusInternalServerError, want: slog.LevelWarn},
 
-		{name: "user asset 200 GET", method: http.MethodGet, path: "/assets/index-abc123.js", status: http.StatusOK, want: slog.LevelDebug},
-		{name: "user asset 206 GET", method: http.MethodGet, path: "/assets/index-abc123.js", status: http.StatusPartialContent, want: slog.LevelDebug},
-		{name: "user asset 304 GET", method: http.MethodGet, path: "/assets/index-abc123.js", status: http.StatusNotModified, want: slog.LevelDebug},
-		{name: "user asset 200 HEAD", method: http.MethodHead, path: "/assets/index-abc123.js", status: http.StatusOK, want: slog.LevelDebug},
-		{name: "user asset 404 GET", method: http.MethodGet, path: "/assets/missing.js", status: http.StatusNotFound, want: slog.LevelInfo},
-		{name: "user asset 500 GET", method: http.MethodGet, path: "/assets/index-abc123.js", status: http.StatusInternalServerError, want: slog.LevelWarn},
-		{name: "user asset 200 POST", method: http.MethodPost, path: "/assets/index-abc123.js", status: http.StatusOK, want: slog.LevelInfo},
-		{name: "user asset traversal 301", method: http.MethodGet, path: "/assets/../api/v1/projects", status: http.StatusMovedPermanently, want: slog.LevelInfo},
-		{name: "admin asset 200 GET", method: http.MethodGet, path: "/admin/assets/index-abc123.js", status: http.StatusOK, want: slog.LevelDebug},
-		{name: "admin asset 304 GET", method: http.MethodGet, path: "/admin/assets/index-abc123.js", status: http.StatusNotModified, want: slog.LevelDebug},
-		{name: "admin asset 404 GET", method: http.MethodGet, path: "/admin/assets/missing.js", status: http.StatusNotFound, want: slog.LevelInfo},
-		{name: "admin asset 502 GET", method: http.MethodGet, path: "/admin/assets/index-abc123.js", status: http.StatusBadGateway, want: slog.LevelWarn},
-		{name: "admin asset traversal 200", method: http.MethodGet, path: "/admin/assets/../secret.js", status: http.StatusOK, want: slog.LevelInfo},
+		{name: "user asset 200 GET", allowDemote: true, method: http.MethodGet, path: "/assets/index-abc123.js", status: http.StatusOK, want: slog.LevelDebug},
+		{name: "user asset double dot filename 200 GET", allowDemote: true, method: http.MethodGet, path: "/assets/app..min.js", status: http.StatusOK, want: slog.LevelDebug},
+		{name: "user asset 206 GET", allowDemote: true, method: http.MethodGet, path: "/assets/index-abc123.js", status: http.StatusPartialContent, want: slog.LevelDebug},
+		{name: "user asset 304 GET", allowDemote: true, method: http.MethodGet, path: "/assets/index-abc123.js", status: http.StatusNotModified, want: slog.LevelDebug},
+		{name: "user asset 200 HEAD", allowDemote: true, method: http.MethodHead, path: "/assets/index-abc123.js", status: http.StatusOK, want: slog.LevelDebug},
+		{name: "user asset 404 GET", allowDemote: true, method: http.MethodGet, path: "/assets/missing.js", status: http.StatusNotFound, want: slog.LevelInfo},
+		{name: "user asset 500 GET", allowDemote: true, method: http.MethodGet, path: "/assets/index-abc123.js", status: http.StatusInternalServerError, want: slog.LevelWarn},
+		{name: "user asset 200 POST", allowDemote: true, method: http.MethodPost, path: "/assets/index-abc123.js", status: http.StatusOK, want: slog.LevelInfo},
+		{name: "user asset traversal root 301", allowDemote: true, method: http.MethodGet, path: "/assets/../api/v1/projects", status: http.StatusMovedPermanently, want: slog.LevelInfo},
+		{name: "user asset traversal nested 200", allowDemote: true, method: http.MethodGet, path: "/assets/a/../b", status: http.StatusOK, want: slog.LevelInfo},
+		{name: "user asset traversal trailing 200", allowDemote: true, method: http.MethodGet, path: "/assets/..", status: http.StatusOK, want: slog.LevelInfo},
+		{name: "admin asset 200 GET", allowDemote: true, method: http.MethodGet, path: "/admin/assets/index-abc123.js", status: http.StatusOK, want: slog.LevelDebug},
+		{name: "admin asset double dot filename 200 GET", allowDemote: true, method: http.MethodGet, path: "/admin/assets/app..min.css", status: http.StatusOK, want: slog.LevelDebug},
+		{name: "admin asset 304 GET", allowDemote: true, method: http.MethodGet, path: "/admin/assets/index-abc123.js", status: http.StatusNotModified, want: slog.LevelDebug},
+		{name: "admin asset 404 GET", allowDemote: true, method: http.MethodGet, path: "/admin/assets/missing.js", status: http.StatusNotFound, want: slog.LevelInfo},
+		{name: "admin asset 502 GET", allowDemote: true, method: http.MethodGet, path: "/admin/assets/index-abc123.js", status: http.StatusBadGateway, want: slog.LevelWarn},
+		{name: "admin asset traversal 200", allowDemote: true, method: http.MethodGet, path: "/admin/assets/../secret.js", status: http.StatusOK, want: slog.LevelInfo},
 
-		{name: "api projects 200", method: http.MethodGet, path: "/api/v1/projects", status: http.StatusOK, want: slog.LevelInfo},
-		{name: "api projects 401", method: http.MethodGet, path: "/api/v1/projects", status: http.StatusUnauthorized, want: slog.LevelInfo},
-		{name: "api projects 500", method: http.MethodGet, path: "/api/v1/projects", status: http.StatusInternalServerError, want: slog.LevelWarn},
-		{name: "root spa 200", method: http.MethodGet, path: "/", status: http.StatusOK, want: slog.LevelInfo},
-		{name: "admin spa 200", method: http.MethodGet, path: "/admin/", status: http.StatusOK, want: slog.LevelInfo},
+		{name: "api projects 200", allowDemote: true, method: http.MethodGet, path: "/api/v1/projects", status: http.StatusOK, want: slog.LevelInfo},
+		{name: "api projects 401", allowDemote: true, method: http.MethodGet, path: "/api/v1/projects", status: http.StatusUnauthorized, want: slog.LevelInfo},
+		{name: "api projects 500", allowDemote: true, method: http.MethodGet, path: "/api/v1/projects", status: http.StatusInternalServerError, want: slog.LevelWarn},
+		{name: "root spa 200", allowDemote: true, method: http.MethodGet, path: "/", status: http.StatusOK, want: slog.LevelInfo},
+		{name: "admin spa 200", allowDemote: true, method: http.MethodGet, path: "/admin/", status: http.StatusOK, want: slog.LevelInfo},
+
+		{name: "non-platform healthz 200 stays INFO", allowDemote: false, method: http.MethodGet, path: "/healthz", status: http.StatusOK, want: slog.LevelInfo},
+		{name: "non-platform asset 200 stays INFO", allowDemote: false, method: http.MethodGet, path: "/assets/app.js", status: http.StatusOK, want: slog.LevelInfo},
+		{name: "non-platform admin asset 304 stays INFO", allowDemote: false, method: http.MethodGet, path: "/admin/assets/app.css", status: http.StatusNotModified, want: slog.LevelInfo},
+		{name: "non-platform livez 200 stays INFO", allowDemote: false, method: http.MethodGet, path: "/api/v1/livez", status: http.StatusOK, want: slog.LevelInfo},
+		{name: "non-platform healthz 502 stays WARN", allowDemote: false, method: http.MethodGet, path: "/healthz", status: http.StatusBadGateway, want: slog.LevelWarn},
 	}
 
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
-			if got := accessLogLevel(tc.method, tc.path, tc.status); got != tc.want {
-				t.Fatalf("accessLogLevel(%q, %q, %d) = %v, want %v", tc.method, tc.path, tc.status, got, tc.want)
+			if got := accessLogLevel(tc.allowDemote, tc.method, tc.path, tc.status); got != tc.want {
+				t.Fatalf("accessLogLevel(%v, %q, %q, %d) = %v, want %v", tc.allowDemote, tc.method, tc.path, tc.status, got, tc.want)
 			}
 		})
 	}
@@ -227,6 +238,9 @@ func TestAccessLogEndToEndThroughNewHandler(t *testing.T) {
 	if err := os.WriteFile(filepath.Join(webDir, "assets", "app-xyz.js"), []byte("console.log('web')"), 0o600); err != nil {
 		t.Fatal(err)
 	}
+	if err := os.WriteFile(filepath.Join(webDir, "assets", "app..min.js"), []byte("console.log('min')"), 0o600); err != nil {
+		t.Fatal(err)
+	}
 
 	adminDir := t.TempDir()
 	if err := os.MkdirAll(filepath.Join(adminDir, "assets"), 0o750); err != nil {
@@ -238,13 +252,16 @@ func TestAccessLogEndToEndThroughNewHandler(t *testing.T) {
 	if err := os.WriteFile(filepath.Join(adminDir, "assets", "admin-xyz.js"), []byte("console.log('admin')"), 0o600); err != nil {
 		t.Fatal(err)
 	}
+	if err := os.WriteFile(filepath.Join(adminDir, "assets", "app.css"), []byte("body{}"), 0o600); err != nil {
+		t.Fatal(err)
+	}
 
 	h, logs := newGateway(t, func(o *Options) {
 		o.WebRoot = webDir
 		o.AdminRoot = adminDir
 	})
 
-	for _, p := range []string{"/healthz", "/api/v1/healthz", "/assets/app-xyz.js", "/admin/assets/admin-xyz.js"} {
+	for _, p := range []string{"/healthz", "/api/v1/healthz", "/api/v1/livez", "/assets/app-xyz.js", "/assets/app..min.js", "/admin/assets/admin-xyz.js", "/admin/assets/app.css"} {
 		logs.Reset()
 		rec := serve(h, http.MethodGet, "https://opengent.test"+p, nil)
 		if rec.Code != http.StatusOK {
@@ -264,6 +281,100 @@ func TestAccessLogEndToEndThroughNewHandler(t *testing.T) {
 		entries := decodeGatewayAccessLogs(t, logs.String())
 		if len(entries) != 1 || entries[0].Level != "INFO" || entries[0].Status != http.StatusNotFound || entries[0].Path != p {
 			t.Fatalf("GET %s: got entries %+v", p, entries)
+		}
+	}
+}
+
+func TestAccessLogScopeByRouteOwnership(t *testing.T) {
+	webDir := t.TempDir()
+	if err := os.MkdirAll(filepath.Join(webDir, "assets"), 0o750); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(webDir, "index.html"), []byte("<html>web</html>"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(webDir, "assets", "app.js"), []byte("console.log('web')"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+
+	adminDir := t.TempDir()
+	if err := os.MkdirAll(filepath.Join(adminDir, "assets"), 0o750); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(adminDir, "index.html"), []byte("<html>admin</html>"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(adminDir, "assets", "app.css"), []byte("body{}"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+
+	okHandler := http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		w.WriteHeader(http.StatusOK)
+		_, _ = io.WriteString(w, "ok")
+	})
+
+	newScopedHandler := func(t *testing.T, level slog.Level) (http.Handler, *bytes.Buffer) {
+		t.Helper()
+		var buf bytes.Buffer
+		h, _ := newGateway(t, func(o *Options) {
+			o.Logger = slog.New(slog.NewJSONHandler(&buf, &slog.HandlerOptions{Level: level}))
+			o.WebRoot = webDir
+			o.AdminRoot = adminDir
+			o.EnvDomain = "env.opengent.test"
+			o.Instances = okHandler
+			o.PreviewDomain = "preview.opengent.test"
+			o.Previews = okHandler
+			o.ModelKeyHost = "models.opengent.test"
+			o.ModelKeys = okHandler
+		})
+		return h, &buf
+	}
+
+	paths := []string{"/healthz", "/api/v1/livez", "/assets/app.js", "/admin/assets/app.css"}
+	hosts := []struct {
+		name           string
+		host           string
+		wantInfoEmit   bool
+		wantDebugLevel string
+	}{
+		{name: "platform host demoted", host: "opengent.test", wantInfoEmit: false, wantDebugLevel: "DEBUG"},
+		{name: "instance host stays INFO", host: "ins_01abc.env.opengent.test", wantInfoEmit: true, wantDebugLevel: "INFO"},
+		{name: "preview host stays INFO", host: "p-8080-ins_01abc.preview.opengent.test", wantInfoEmit: true, wantDebugLevel: "INFO"},
+		{name: "modelkey host stays INFO", host: "models.opengent.test", wantInfoEmit: true, wantDebugLevel: "INFO"},
+	}
+
+	infoHandler, infoLogs := newScopedHandler(t, slog.LevelInfo)
+	debugHandler, debugLogs := newScopedHandler(t, slog.LevelDebug)
+
+	for _, hc := range hosts {
+		for _, p := range paths {
+			t.Run(hc.name+" "+p, func(t *testing.T) {
+				target := "https://" + hc.host + p
+
+				infoLogs.Reset()
+				rec := serve(infoHandler, http.MethodGet, target, nil)
+				if rec.Code != http.StatusOK {
+					t.Fatalf("INFO GET %s: status=%d, want 200", target, rec.Code)
+				}
+				infoEntries := decodeGatewayAccessLogs(t, infoLogs.String())
+				if hc.wantInfoEmit {
+					if len(infoEntries) != 1 || infoEntries[0].Level != "INFO" || infoEntries[0].Host != hc.host || infoEntries[0].Path != p {
+						t.Fatalf("INFO GET %s: got entries %+v, want 1 INFO entry", target, infoEntries)
+					}
+				} else if len(infoEntries) != 0 {
+					t.Fatalf("INFO GET %s: got %d entries (%+v), want 0", target, len(infoEntries), infoEntries)
+				}
+
+				debugLogs.Reset()
+				rec = serve(debugHandler, http.MethodGet, target, nil)
+				if rec.Code != http.StatusOK {
+					t.Fatalf("DEBUG GET %s: status=%d, want 200", target, rec.Code)
+				}
+				debugEntries := decodeGatewayAccessLogs(t, debugLogs.String())
+				if len(debugEntries) != 1 || debugEntries[0].Level != hc.wantDebugLevel || debugEntries[0].Host != hc.host || debugEntries[0].Path != p {
+					t.Fatalf("DEBUG GET %s: got entries %+v, want 1 %s entry", target, debugEntries, hc.wantDebugLevel)
+				}
+			})
 		}
 	}
 }
