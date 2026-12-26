@@ -893,30 +893,42 @@ func TestHubWatchFallbackNonBatchValidator(t *testing.T) {
 
 type postIdleBlockingOwners struct {
 	*cache.Memory
-	mu            sync.Mutex
-	blockKey      string
-	blockEnabled  atomic.Bool
-	blockedCh     chan struct{}
-	releaseCh     chan struct{}
-	completedHits map[string]int
-	activeCalls   atomic.Int64
+	mu                  sync.Mutex
+	blockEnabled        atomic.Bool
+	firstBlocked        bool
+	blockedKey          string
+	firstEntered        chan struct{}
+	releaseFirst        chan struct{}
+	completedHits       map[string]int
+	concurrentCompleted map[string]bool
+	activeCalls         atomic.Int64
 }
 
 func (o *postIdleBlockingOwners) CompareAndExpire(ctx context.Context, key, value string, ttl time.Duration) (bool, error) {
 	o.activeCalls.Add(1)
 	defer o.activeCalls.Add(-1)
 
-	if o.blockEnabled.Load() && key == o.blockKey {
-		select {
-		case o.blockedCh <- struct{}{}:
-		default:
+	inPostIdle := o.blockEnabled.Load()
+	isFirst := false
+	if inPostIdle {
+		o.mu.Lock()
+		if !o.firstBlocked {
+			o.firstBlocked = true
+			o.blockedKey = key
+			isFirst = true
+			close(o.firstEntered)
 		}
+		o.mu.Unlock()
+	}
+	if isFirst {
 		select {
-		case <-o.releaseCh:
+		case <-o.releaseFirst:
 		case <-ctx.Done():
 			return false, ctx.Err()
 		}
+		return o.Memory.CompareAndExpire(ctx, key, value, ttl)
 	}
+
 	ok, err := o.Memory.CompareAndExpire(ctx, key, value, ttl)
 	if err == nil && ok {
 		o.mu.Lock()
@@ -924,6 +936,16 @@ func (o *postIdleBlockingOwners) CompareAndExpire(ctx context.Context, key, valu
 			o.completedHits = make(map[string]int)
 		}
 		o.completedHits[key]++
+		if inPostIdle && o.firstBlocked && key != o.blockedKey {
+			select {
+			case <-o.releaseFirst:
+			default:
+				if o.concurrentCompleted == nil {
+					o.concurrentCompleted = make(map[string]bool)
+				}
+				o.concurrentCompleted[key] = true
+			}
+		}
 		o.mu.Unlock()
 	}
 	return ok, err
@@ -933,6 +955,12 @@ func (o *postIdleBlockingOwners) completed(key string) int {
 	o.mu.Lock()
 	defer o.mu.Unlock()
 	return o.completedHits[key]
+}
+
+func (o *postIdleBlockingOwners) concurrentCount() int {
+	o.mu.Lock()
+	defer o.mu.Unlock()
+	return len(o.concurrentCompleted)
 }
 
 func TestHubBatchWatchRedisPoolParallelWakeupAfterIdle(t *testing.T) {
@@ -946,12 +974,11 @@ func TestHubBatchWatchRedisPoolParallelWakeupAfterIdle(t *testing.T) {
 	}
 
 	owners := &postIdleBlockingOwners{
-		Memory:    cache.NewMemory(),
-		blockKey:  ownerKey(idsList[0]),
-		blockedCh: make(chan struct{}, 1),
-		releaseCh: make(chan struct{}),
+		Memory:       cache.NewMemory(),
+		firstEntered: make(chan struct{}),
+		releaseFirst: make(chan struct{}),
 	}
-	defer close(owners.releaseCh)
+	defer close(owners.releaseFirst)
 
 	for _, id := range idsList {
 		if err := owners.Set(t.Context(), ownerKey(id), "hub-1", time.Minute); err != nil {
@@ -1001,38 +1028,24 @@ func TestHubBatchWatchRedisPoolParallelWakeupAfterIdle(t *testing.T) {
 		time.Sleep(5 * time.Millisecond)
 	}
 
-	baseline := make([]int, n)
-	for i, id := range idsList {
-		baseline[i] = owners.completed(ownerKey(id))
-	}
 	owners.blockEnabled.Store(true)
 
 	select {
-	case <-owners.blockedCh:
+	case <-owners.firstEntered:
 	case <-time.After(2 * time.Second):
-		t.Fatal("session 0 did not enter blocked CompareAndExpire after idle")
+		t.Fatal("no session entered blocked CompareAndExpire after idle")
 	}
 
 	deadline = time.Now().Add(500 * time.Millisecond)
-	for {
-		allFastDone := true
-		for i := 1; i < n; i++ {
-			if owners.completed(ownerKey(idsList[i])) <= baseline[i] {
-				allFastDone = false
-				break
-			}
-		}
-		if allFastDone {
-			break
-		}
+	for owners.concurrentCount() < n-1 {
 		if time.Now().After(deadline) {
-			counts := make([]int, n)
-			for i, id := range idsList {
-				counts[i] = owners.completed(ownerKey(id)) - baseline[i]
-			}
-			t.Fatalf("fast sessions serialized behind blocked session 0 after idle; post-block deltas=%v", counts)
+			t.Fatalf("only %d/%d remaining sessions completed while first session stayed blocked after idle",
+				owners.concurrentCount(), n-1)
 		}
 		time.Sleep(5 * time.Millisecond)
+	}
+	if got := owners.concurrentCount(); got != n-1 {
+		t.Fatalf("concurrentCompleted = %d, want %d", got, n-1)
 	}
 }
 
