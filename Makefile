@@ -32,6 +32,7 @@ BUF ?= go tool buf
 CONTROLLER_GEN ?= go tool controller-gen
 # 固定版本 go run 而非写入 go.mod tool，避免 MVS 抬高 server 的 golang.org/x/* 依赖。
 GOVULNCHECK ?= go run golang.org/x/vuln/cmd/govulncheck@v1.10.0
+FACTORYCTL ?= go run ./internal/tools/factoryctl
 FUZZTIME ?= 20s
 
 # T3_ARTIFACT=no-t3-artifact 时不带用户 Web。
@@ -227,19 +228,19 @@ fmt: ## 格式化：gofumpt / goimports + vp fmt
 	$(WEB) fmt $(NO_PNPM)
 
 factory-check: ## 校验统一 Software Factory 规范（.factory/factory.yaml、Open Factory Spec v0.1 Schema、图连通性与扩展契约）
-	@cd $(SERVER_DIR) && go run ./internal/tools/factoryctl check --repo .. $(FACTORY_ARGS_FLAG)
+	@cd $(SERVER_DIR) && $(FACTORYCTL) check --repo .. $(FACTORY_ARGS_FLAG)
 
 factory-plan: ## 渲染并查看指定入口阶段的 Factory 执行计划（默认 triage；可传 FACTORY_ARGS="--entry measure" 或 "--entry sync"）
-	@cd $(SERVER_DIR) && go run ./internal/tools/factoryctl plan --repo .. $(FACTORY_ARGS_FLAG)
+	@cd $(SERVER_DIR) && $(FACTORYCTL) plan --repo .. $(FACTORY_ARGS_FLAG)
 
 factory-migrate: ## 将 V1 账本幂等迁移至 V2（默认 ~/.opengent/factory-self-improvement；可传 FACTORY_LEDGER_DIR=/path 与 FACTORY_ARGS="--dry-run"）
-	@cd $(SERVER_DIR) && go run ./internal/tools/factoryctl migrate-v1 --repo .. $(FACTORY_LEDGER_FLAG) $(FACTORY_ARGS_FLAG)
+	@cd $(SERVER_DIR) && $(FACTORYCTL) migrate-v1 --repo .. $(FACTORY_LEDGER_FLAG) $(FACTORY_ARGS_FLAG)
 
 factory-report: ## 汇总 V2 账本的滚动窗口指标与自动改进门控（默认 ~/.opengent/factory-self-improvement；可传 FACTORY_LEDGER_DIR=/path 与 FACTORY_ARGS="--format json"）
-	@cd $(SERVER_DIR) && go run ./internal/tools/factoryctl report --repo .. $(FACTORY_LEDGER_FLAG) $(FACTORY_ARGS_FLAG)
+	@cd $(SERVER_DIR) && $(FACTORYCTL) report --repo .. $(FACTORY_LEDGER_FLAG) $(FACTORY_ARGS_FLAG)
 
 factory-schedule-plan: ## 比对 .factory/automations 与本地定时任务定义，输出无漂移同步计划（可传 FACTORY_ARGS="--current /path/to/tasks.json"）
-	@cd $(SERVER_DIR) && go run ./internal/tools/factoryctl schedule-plan --repo .. $(FACTORY_ARGS_FLAG)
+	@cd $(SERVER_DIR) && $(FACTORYCTL) schedule-plan --repo .. $(FACTORY_ARGS_FLAG)
 
 PROFILE ?= security
 harness-fast: ## 离线快速验证门禁（文档、Skill 符号链接、Go 核心守卫、migrations.sum 不可变与 Gateway 凭据对等；可选 BASE=<ref>）
