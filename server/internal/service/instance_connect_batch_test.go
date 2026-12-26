@@ -1316,7 +1316,7 @@ func TestIssueGatewayTicket_BatchAndFallbackParity(t *testing.T) {
 				db.projectRole = authz.ProjectMember
 			},
 			wantAccess: "share",
-			wantRTTs:   8, // 3 tx + 1 FOR SHARE + 1 post-lock read batch + GetMembership + GetProjectMemberRole + 1 write batch
+			wantRTTs:   9, // 3 tx + 1 FOR SHARE + 1 access batch + GetMembership + GetProjectMemberRole + 1 policy batch + 1 write batch
 		},
 		{
 			name:     "out_of_project_break_glass_tenant_admin_allowed",
@@ -1338,7 +1338,7 @@ func TestIssueGatewayTicket_BatchAndFallbackParity(t *testing.T) {
 				db.projectRole = ""
 			},
 			wantAccess: "break_glass",
-			wantRTTs:   7, // 3 tx + 1 FOR SHARE + 1 post-lock read batch + GetMembership + 1 write batch
+			wantRTTs:   8, // 3 tx + 1 FOR SHARE + 1 access batch + GetMembership + 1 policy batch + 1 write batch
 		},
 	}
 
@@ -1397,11 +1397,15 @@ func TestIssueGatewayTicket_BatchAndFallbackParity(t *testing.T) {
 						t.Fatalf("commits=%d rollbacks=%d, want 1/0", base.txCommits.Load(), base.txRollbacks.Load())
 					}
 					if mode.batched {
-						if base.sendBatchCalls.Load() != 2 {
-							t.Fatalf("sendBatchCalls = %d, want 2 (1 read batch + 1 write batch)", base.sendBatchCalls.Load())
+						wantSendBatches := int64(2) // owner: 1 post-lock read batch + 1 write batch
+						if tc.wantAccess != "owner" {
+							wantSendBatches = 3 // non-owner: 1 access batch + 1 policy batch + 1 write batch
 						}
-						if len(base.sendBatchSizes) != 2 || base.sendBatchSizes[1] != 3 {
-							t.Fatalf("sendBatchSizes = %v, want write batch of 3 (delete+create+audit)", base.sendBatchSizes)
+						if base.sendBatchCalls.Load() != wantSendBatches {
+							t.Fatalf("sendBatchCalls = %d, want %d", base.sendBatchCalls.Load(), wantSendBatches)
+						}
+						if len(base.sendBatchSizes) != int(wantSendBatches) || base.sendBatchSizes[len(base.sendBatchSizes)-1] != 3 {
+							t.Fatalf("sendBatchSizes = %v, want trailing write batch of 3 (delete+create+audit)", base.sendBatchSizes)
 						}
 						if base.rtts.Load() != tc.wantRTTs {
 							t.Fatalf("batched RTTs = %d, want %d", base.rtts.Load(), tc.wantRTTs)
@@ -1766,6 +1770,448 @@ func TestIssueGatewayTicket_OwnerSkipsBreakGlassGrantQueryEvenOnGrantTableError(
 			}
 		})
 	}
+}
+
+func TestCombinedErrorPrecedenceMatrix_BatchAndFallbackParity(t *testing.T) {
+	t.Parallel()
+	now := time.Date(2026, 12, 26, 12, 0, 0, 0, time.UTC)
+	exp := now.Add(time.Hour)
+	remoteDisabledJSON := []byte(`{"allowed_clients":["desktop"]}`)
+
+	sessBoom := errors.New("session sql error")
+	platBoom := errors.New("platform policy sql error")
+	tenBoom := errors.New("tenant policy sql error")
+	rtBoom := errors.New("runtime version sql error")
+
+	withValidBreakGlass := func(db *connectBatchFakeDB) {
+		db.grant = &sqlc.BreakGlassGrant{
+			ID:          accessTestGrantID,
+			TenantID:    "tnt_1",
+			ProjectID:   "prj_1",
+			InstanceID:  "ins_1",
+			OwnerID:     "usr_owner",
+			RequesterID: "usr_admin",
+			Status:      domain.BreakGlassActive,
+			Kind:        domain.GrantKindBreakGlass,
+			ExpiresAt:   pgtype.Timestamptz{Time: exp, Valid: true},
+		}
+		db.membershipRole = authz.TenantAdmin
+	}
+
+	withValidShare := func(db *connectBatchFakeDB) {
+		db.grant = &sqlc.BreakGlassGrant{
+			ID:          accessTestGrantID,
+			TenantID:    "tnt_1",
+			ProjectID:   "prj_1",
+			InstanceID:  "ins_1",
+			OwnerID:     "usr_owner",
+			RequesterID: "usr_share",
+			Status:      domain.BreakGlassActive,
+			Kind:        domain.GrantKindShare,
+			ExpiresAt:   pgtype.Timestamptz{Time: exp, Valid: true},
+		}
+		db.projectRole = authz.ProjectMember
+	}
+
+	t.Run("IssueGatewayTicket", func(t *testing.T) {
+		t.Parallel()
+		cases := []struct {
+			name      string
+			callerID  string
+			role      string
+			mutateDB  func(db *connectBatchFakeDB)
+			wantCode  errs.Code
+			wantErrIs error
+			notErrIs  error
+		}{
+			{
+				name:     "owner_accessDenied_plus_sessErr",
+				callerID: "usr_owner",
+				role:     authz.Member,
+				mutateDB: func(db *connectBatchFakeDB) {
+					db.accessRow.TenantStatus = "suspended"
+					db.sessionUserErr = sessBoom
+				},
+				wantCode: errs.CodeTenantSuspended,
+				notErrIs: sessBoom,
+			},
+			{
+				name:     "owner_accessDenied_plus_runtimeErr",
+				callerID: "usr_owner",
+				role:     authz.Member,
+				mutateDB: func(db *connectBatchFakeDB) {
+					db.accessRow.ProjectStatus = "archived"
+					db.runtimeErr = rtBoom
+				},
+				wantCode: errs.CodePermissionDenied,
+				notErrIs: rtBoom,
+			},
+			{
+				name:     "owner_sessNoRows_plus_platErr",
+				callerID: "usr_owner",
+				role:     authz.Member,
+				mutateDB: func(db *connectBatchFakeDB) {
+					db.sessionUserErr = pgx.ErrNoRows
+					db.platformErr = platBoom
+				},
+				wantCode: errs.CodeUnauthenticated,
+				notErrIs: platBoom,
+			},
+			{
+				name:     "owner_sessNoRows_plus_runtimeErr",
+				callerID: "usr_owner",
+				role:     authz.Member,
+				mutateDB: func(db *connectBatchFakeDB) {
+					db.sessionUserErr = pgx.ErrNoRows
+					db.runtimeErr = rtBoom
+				},
+				wantCode: errs.CodeUnauthenticated,
+				notErrIs: rtBoom,
+			},
+			{
+				name:     "owner_remotePolicyDisabled_plus_runtimeErr",
+				callerID: "usr_owner",
+				role:     authz.Member,
+				mutateDB: func(db *connectBatchFakeDB) {
+					db.platformPolicy = remoteDisabledJSON
+					db.runtimeErr = rtBoom
+				},
+				wantCode: errs.CodeT3PolicyBlocked,
+				notErrIs: rtBoom,
+			},
+			{
+				name:     "owner_platErr_plus_runtimeErr",
+				callerID: "usr_owner",
+				role:     authz.Member,
+				mutateDB: func(db *connectBatchFakeDB) {
+					db.platformErr = platBoom
+					db.runtimeErr = rtBoom
+				},
+				wantCode:  errs.CodeInternal,
+				wantErrIs: platBoom,
+				notErrIs:  rtBoom,
+			},
+			{
+				name:     "non_owner_breakGlass_accessDenied_plus_sessErr",
+				callerID: "usr_admin",
+				role:     authz.TenantAdmin,
+				mutateDB: func(db *connectBatchFakeDB) {
+					withValidBreakGlass(db)
+					db.accessRow.TenantStatus = "suspended"
+					db.sessionUserErr = sessBoom
+				},
+				wantCode: errs.CodeTenantSuspended,
+				notErrIs: sessBoom,
+			},
+			{
+				name:     "non_owner_share_granteeRemoved_plus_runtimeErr",
+				callerID: "usr_share",
+				role:     authz.Member,
+				mutateDB: func(db *connectBatchFakeDB) {
+					withValidShare(db)
+					db.projectRole = ""
+					db.runtimeErr = rtBoom
+				},
+				wantCode: errs.CodeNotFound,
+				notErrIs: rtBoom,
+			},
+			{
+				name:     "non_owner_breakGlass_sessNoRows_plus_platErr",
+				callerID: "usr_admin",
+				role:     authz.TenantAdmin,
+				mutateDB: func(db *connectBatchFakeDB) {
+					withValidBreakGlass(db)
+					db.sessionUserErr = pgx.ErrNoRows
+					db.platformErr = platBoom
+				},
+				wantCode: errs.CodeUnauthenticated,
+				notErrIs: platBoom,
+			},
+			{
+				name:     "non_owner_breakGlass_sessNoRows_plus_runtimeErr",
+				callerID: "usr_admin",
+				role:     authz.TenantAdmin,
+				mutateDB: func(db *connectBatchFakeDB) {
+					withValidBreakGlass(db)
+					db.sessionUserErr = pgx.ErrNoRows
+					db.runtimeErr = rtBoom
+				},
+				wantCode: errs.CodeUnauthenticated,
+				notErrIs: rtBoom,
+			},
+			{
+				name:     "non_owner_breakGlass_remotePolicyDisabled_plus_runtimeErr",
+				callerID: "usr_admin",
+				role:     authz.TenantAdmin,
+				mutateDB: func(db *connectBatchFakeDB) {
+					withValidBreakGlass(db)
+					db.platformPolicy = remoteDisabledJSON
+					db.runtimeErr = rtBoom
+				},
+				wantCode: errs.CodeT3PolicyBlocked,
+				notErrIs: rtBoom,
+			},
+			{
+				name:     "non_owner_breakGlass_platErr_plus_runtimeErr",
+				callerID: "usr_admin",
+				role:     authz.TenantAdmin,
+				mutateDB: func(db *connectBatchFakeDB) {
+					withValidBreakGlass(db)
+					db.platformErr = platBoom
+					db.runtimeErr = rtBoom
+				},
+				wantCode:  errs.CodeInternal,
+				wantErrIs: platBoom,
+				notErrIs:  rtBoom,
+			},
+		}
+
+		for _, tc := range cases {
+			t.Run(tc.name, func(t *testing.T) {
+				t.Parallel()
+				var codes []errs.Code
+				for _, mode := range connectStoreModes() {
+					t.Run(mode.name, func(t *testing.T) {
+						db := defaultConnectFakeDB()
+						tc.mutateDB(db)
+						st, base := mode.make(db)
+						svc := &InstanceService{store: st, clock: fixedClock(now), audit: audit.NewRecorder(fixedClock(now))}
+						ctx := WithClientVersion(ownerConnectCtx(tc.callerID, "ses_1", tc.role), "1.5.0")
+
+						_, err := svc.IssueGatewayTicket(ctx, "ins_1")
+						if err == nil {
+							t.Fatalf("expected error %s, got nil", tc.wantCode)
+						}
+						gotCode := errs.From(err).Code
+						if gotCode != tc.wantCode {
+							t.Fatalf("code = %q (err=%v), want %q", gotCode, err, tc.wantCode)
+						}
+						if tc.wantErrIs != nil && !errors.Is(err, tc.wantErrIs) {
+							t.Fatalf("expected errors.Is(err, %v), got %v", tc.wantErrIs, err)
+						}
+						if tc.notErrIs != nil && errors.Is(err, tc.notErrIs) {
+							t.Fatalf("lower-precedence error %v leaked in %v", tc.notErrIs, err)
+						}
+						if db.createTicketCalls.Load() != 0 || base.txRollbacks.Load() != 1 {
+							t.Fatalf("writes=%d rollbacks=%d, want 0/1", db.createTicketCalls.Load(), base.txRollbacks.Load())
+						}
+						codes = append(codes, gotCode)
+					})
+				}
+				if len(codes) == 2 && codes[0] != codes[1] {
+					t.Fatalf("batch vs fallback mismatch: %v vs %v", codes[0], codes[1])
+				}
+			})
+		}
+	})
+
+	t.Run("ConnectTx2", func(t *testing.T) {
+		t.Parallel()
+		cases := []struct {
+			name        string
+			mutateOnTx2 func(db *connectBatchFakeDB)
+			wantCode    errs.Code
+			wantErrIs   error
+			notErrIs    error
+		}{
+			{
+				name: "accessDenied_plus_sessErr",
+				mutateOnTx2: func(db *connectBatchFakeDB) {
+					db.accessRow.TenantStatus = "suspended"
+					db.sessionUserErr = sessBoom
+				},
+				wantCode: errs.CodeTenantSuspended,
+				notErrIs: sessBoom,
+			},
+			{
+				name: "accessDenied_plus_runtimeErr",
+				mutateOnTx2: func(db *connectBatchFakeDB) {
+					db.accessRow.ProjectStatus = "archived"
+					db.runtimeErr = rtBoom
+				},
+				wantCode: errs.CodePermissionDenied,
+				notErrIs: rtBoom,
+			},
+			{
+				name: "sessNoRows_plus_platErr",
+				mutateOnTx2: func(db *connectBatchFakeDB) {
+					db.sessionUserErr = pgx.ErrNoRows
+					db.platformErr = platBoom
+				},
+				wantCode: errs.CodeUnauthenticated,
+				notErrIs: platBoom,
+			},
+			{
+				name: "sessNoRows_plus_runtimeErr",
+				mutateOnTx2: func(db *connectBatchFakeDB) {
+					db.sessionUserErr = pgx.ErrNoRows
+					db.runtimeErr = rtBoom
+				},
+				wantCode: errs.CodeUnauthenticated,
+				notErrIs: rtBoom,
+			},
+			{
+				name: "remotePolicyDisabled_plus_runtimeErr",
+				mutateOnTx2: func(db *connectBatchFakeDB) {
+					db.platformPolicy = remoteDisabledJSON
+					db.runtimeErr = rtBoom
+				},
+				wantCode: errs.CodeT3PolicyBlocked,
+				notErrIs: rtBoom,
+			},
+			{
+				name: "platErr_plus_runtimeErr",
+				mutateOnTx2: func(db *connectBatchFakeDB) {
+					db.platformErr = platBoom
+					db.runtimeErr = rtBoom
+				},
+				wantCode:  errs.CodeInternal,
+				wantErrIs: platBoom,
+				notErrIs:  rtBoom,
+			},
+		}
+
+		for _, tc := range cases {
+			t.Run(tc.name, func(t *testing.T) {
+				t.Parallel()
+				var codes []errs.Code
+				for _, mode := range connectStoreModes() {
+					t.Run(mode.name, func(t *testing.T) {
+						db := defaultConnectFakeDB()
+						st, base := mode.make(db)
+						pairing := &recordingAbortPairing{
+							onIssue: func(context.Context, sqlc.AgentInstance) {
+								tc.mutateOnTx2(db)
+							},
+						}
+						svc := NewInstanceService(st, audit.NewRecorder(fixedClock(now)), fixedClock(now), nil, ConnectOptions{
+							Pairing:   pairing,
+							EnvScheme: "https",
+							EnvDomain: "env.example",
+						})
+						ctx := WithClientVersion(ownerConnectCtx("usr_owner", "ses_1", authz.Member), "1.5.0")
+
+						_, err := svc.Connect(ctx, "ins_1", false)
+						if err == nil {
+							t.Fatalf("expected error %s, got nil", tc.wantCode)
+						}
+						gotCode := errs.From(err).Code
+						if gotCode != tc.wantCode {
+							t.Fatalf("code = %q (err=%v), want %q", gotCode, err, tc.wantCode)
+						}
+						if tc.wantErrIs != nil && !errors.Is(err, tc.wantErrIs) {
+							t.Fatalf("expected errors.Is(err, %v), got %v", tc.wantErrIs, err)
+						}
+						if tc.notErrIs != nil && errors.Is(err, tc.notErrIs) {
+							t.Fatalf("lower-precedence error %v leaked in %v", tc.notErrIs, err)
+						}
+						if len(pairing.abortedIDs) != 1 || pairing.abortedIDs[0] != "pair_123" {
+							t.Fatalf("AbortBreakGlassPairing = %v, want [pair_123]", pairing.abortedIDs)
+						}
+						if db.auditCalls.Load() != 0 || base.txRollbacks.Load() != 1 {
+							t.Fatalf("audits=%d rollbacks=%d, want 0/1", db.auditCalls.Load(), base.txRollbacks.Load())
+						}
+						codes = append(codes, gotCode)
+					})
+				}
+				if len(codes) == 2 && codes[0] != codes[1] {
+					t.Fatalf("batch vs fallback mismatch: %v vs %v", codes[0], codes[1])
+				}
+			})
+		}
+	})
+
+	t.Run("ConnectTx1", func(t *testing.T) {
+		t.Parallel()
+		cases := []struct {
+			name      string
+			mutateDB  func(db *connectBatchFakeDB)
+			wantCode  errs.Code
+			wantErrIs error
+			notErrIs  error
+		}{
+			{
+				name: "accessDenied_plus_sessErr",
+				mutateDB: func(db *connectBatchFakeDB) {
+					db.accessRow.TenantStatus = "suspended"
+					db.sessionUserErr = sessBoom
+				},
+				wantCode: errs.CodeTenantSuspended,
+				notErrIs: sessBoom,
+			},
+			{
+				name: "sessNoRows_plus_platErr",
+				mutateDB: func(db *connectBatchFakeDB) {
+					db.sessionUserErr = pgx.ErrNoRows
+					db.platformErr = platBoom
+				},
+				wantCode: errs.CodeUnauthenticated,
+				notErrIs: platBoom,
+			},
+			{
+				name: "remotePolicyDisabled_plus_runtimeErr",
+				mutateDB: func(db *connectBatchFakeDB) {
+					db.platformPolicy = remoteDisabledJSON
+					db.runtimeErr = rtBoom
+				},
+				wantCode: errs.CodeT3PolicyBlocked,
+				notErrIs: rtBoom,
+			},
+			{
+				name: "platErr_plus_tenErr",
+				mutateDB: func(db *connectBatchFakeDB) {
+					db.platformErr = platBoom
+					db.tenantErr = tenBoom
+				},
+				wantCode:  errs.CodeInternal,
+				wantErrIs: platBoom,
+				notErrIs:  tenBoom,
+			},
+		}
+
+		for _, tc := range cases {
+			t.Run(tc.name, func(t *testing.T) {
+				t.Parallel()
+				var codes []errs.Code
+				for _, mode := range connectStoreModes() {
+					t.Run(mode.name, func(t *testing.T) {
+						db := defaultConnectFakeDB()
+						tc.mutateDB(db)
+						st, _ := mode.make(db)
+						pairing := &recordingAbortPairing{}
+						svc := NewInstanceService(st, audit.NewRecorder(fixedClock(now)), fixedClock(now), nil, ConnectOptions{
+							Pairing:   pairing,
+							EnvScheme: "https",
+							EnvDomain: "env.example",
+						})
+						ctx := WithClientVersion(ownerConnectCtx("usr_owner", "ses_1", authz.Member), "1.5.0")
+
+						_, err := svc.Connect(ctx, "ins_1", false)
+						if err == nil {
+							t.Fatalf("expected error %s, got nil", tc.wantCode)
+						}
+						gotCode := errs.From(err).Code
+						if gotCode != tc.wantCode {
+							t.Fatalf("code = %q (err=%v), want %q", gotCode, err, tc.wantCode)
+						}
+						if tc.wantErrIs != nil && !errors.Is(err, tc.wantErrIs) {
+							t.Fatalf("expected errors.Is(err, %v), got %v", tc.wantErrIs, err)
+						}
+						if tc.notErrIs != nil && errors.Is(err, tc.notErrIs) {
+							t.Fatalf("lower-precedence error %v leaked in %v", tc.notErrIs, err)
+						}
+						if pairing.issueCalls != 0 {
+							t.Fatalf("IssuePairing must not be called on Tx 1 error, got %d", pairing.issueCalls)
+						}
+						codes = append(codes, gotCode)
+					})
+				}
+				if len(codes) == 2 && codes[0] != codes[1] {
+					t.Fatalf("batch vs fallback mismatch: %v vs %v", codes[0], codes[1])
+				}
+			})
+		}
+	})
 }
 
 // baselineSequentialConnect mirrors the pre-optimization InstanceService.Connect (two WithScope txs with sequential queries).

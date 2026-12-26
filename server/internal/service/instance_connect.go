@@ -346,10 +346,9 @@ type connectReadSnapshot struct {
 type connectBatchReadSpec struct {
 	tenantID        string
 	instanceID      string
-	userID          string
 	now             time.Time
 	skipInstance    bool
-	includeGrant    bool
+	skipAccessRow   bool
 	speculativeRTID string
 }
 
@@ -370,33 +369,18 @@ func buildConnectReadSteps(ctx context.Context, spec connectBatchReadSpec, snap 
 			return nil
 		})
 	}
-	steps = append(steps, func(q *sqlc.Queries) error {
-		var err error
-		snap.row, err = q.GetInstanceAccessRow(ctx, sqlc.GetInstanceAccessRowParams{TenantID: spec.tenantID, ID: spec.instanceID})
-		if errors.Is(err, pgx.ErrNoRows) {
-			snap.rowNoRows = true
-			return nil
-		}
-		if err != nil {
-			return err
-		}
-		snap.rowLoaded = true
-		return nil
-	})
-	if spec.includeGrant {
+	if !spec.skipAccessRow {
 		steps = append(steps, func(q *sqlc.Queries) error {
 			var err error
-			snap.grant, err = q.GetActiveBreakGlassGrant(ctx, sqlc.GetActiveBreakGlassGrantParams{
-				TenantID: spec.tenantID, InstanceID: spec.instanceID, RequesterID: spec.userID, Now: ts(spec.now),
-			})
+			snap.row, err = q.GetInstanceAccessRow(ctx, sqlc.GetInstanceAccessRowParams{TenantID: spec.tenantID, ID: spec.instanceID})
 			if errors.Is(err, pgx.ErrNoRows) {
-				snap.grantNoRows = true
+				snap.rowNoRows = true
 				return nil
 			}
 			if err != nil {
 				return err
 			}
-			snap.grantLoaded = true
+			snap.rowLoaded = true
 			return nil
 		})
 	}
@@ -462,6 +446,57 @@ func buildConnectReadSteps(ctx context.Context, spec connectBatchReadSpec, snap 
 		})
 	}
 	return steps
+}
+
+func evaluatePreloadedSessionAndClientVersion(
+	ctx context.Context,
+	q *sqlc.Queries,
+	inst sqlc.AgentInstance,
+	snap *connectReadSnapshot,
+	batchErr error,
+) error {
+	if err := checkPreloadedLoginSession(ctx, snap.sessUser, snap.sessLoaded, snap.sessNoRows, batchErr); err != nil {
+		return err
+	}
+	if err := checkPreloadedRemotePolicy(
+		inst.PolicyRemotePending,
+		snap.platRaw, snap.platLoaded, snap.platNoRows,
+		snap.tenRaw, snap.tenLoaded, snap.tenNoRows,
+		batchErr,
+	); err != nil {
+		return err
+	}
+	origVer, curVer, needRuntime, err := validateClientVersionEvidence(ctx)
+	if err != nil {
+		return err
+	}
+	if needRuntime {
+		rtID := effectiveInstanceRuntimeVersionID(inst)
+		var rv sqlc.RuntimeVersion
+		if snap.rvRequestedID != "" && snap.rvRequestedID == rtID {
+			switch {
+			case snap.rvNoRows:
+				return fmt.Errorf("load runtime %s for client version check: %w", rtID, pgx.ErrNoRows)
+			case !snap.rvLoaded:
+				return fmt.Errorf("load runtime %s for client version check: %w", rtID, batchErr)
+			default:
+				rv = snap.rv
+			}
+		} else {
+			if batchErr != nil {
+				return batchErr
+			}
+			var rerr error
+			rv, rerr = q.GetRuntimeVersionByID(ctx, rtID)
+			if rerr != nil {
+				return fmt.Errorf("load runtime %s for client version check: %w", rtID, rerr)
+			}
+		}
+		if err := checkClientVersionAgainstRuntime(origVer, curVer, rv); err != nil {
+			return err
+		}
+	}
+	return batchErr
 }
 
 func evaluateOwnedConnectSnapshot(
@@ -547,7 +582,6 @@ func (s *InstanceService) Connect(ctx context.Context, instanceID string, wake b
 	batchErr := withScopeReadBatch(ctx, s.store, readScope, buildConnectReadSteps(ctx, connectBatchReadSpec{
 		tenantID:   sc.TenantID,
 		instanceID: instanceID,
-		userID:     p.UserID,
 		now:        readNow,
 	}, &snap)...)
 	originalVersion, currentVersion, needRuntime, err := evaluateOwnedConnectSnapshot(ctx, p, &snap, batchErr, func(inst sqlc.AgentInstance) (string, error) {
@@ -755,7 +789,6 @@ func (s *InstanceService) Connect(ctx context.Context, instanceID string, wake b
 		recheckBatchErr := store.Batch(ctx, tx, q, buildConnectReadSteps(ctx, connectBatchReadSpec{
 			tenantID:        sc.TenantID,
 			instanceID:      instanceID,
-			userID:          p.UserID,
 			now:             recheckNow,
 			skipInstance:    true,
 			speculativeRTID: speculativeRTID,
@@ -863,118 +896,141 @@ func (s *InstanceService) IssueGatewayTicket(ctx context.Context, instanceID str
 		)
 		if tx != nil {
 			readNow := s.clock.Now()
-			includeGrant := inst.OwnerID != p.UserID
 			rtID := effectiveInstanceRuntimeVersionID(inst)
 			speculativeRTID := ""
 			if _, _, wantRT, verErr := validateClientVersionEvidence(ctx); verErr == nil && wantRT && rtID != "" {
 				speculativeRTID = rtID
 			}
-			snap := connectReadSnapshot{inst: inst, instLoaded: true}
-			readBatchErr := store.Batch(ctx, tx, q, buildConnectReadSteps(ctx, connectBatchReadSpec{
-				tenantID:        sc.TenantID,
-				instanceID:      instanceID,
-				userID:          p.UserID,
-				now:             readNow,
-				skipInstance:    true,
-				includeGrant:    includeGrant,
-				speculativeRTID: speculativeRTID,
-			}, &snap)...)
-			if snap.rowNoRows {
-				return errs.NotFound("instance")
-			}
-			if !snap.rowLoaded {
-				return readBatchErr
-			}
-			row = snap.row
-			accessRow := instanceAccessRow{
-				ID: row.ID, TenantID: row.TenantID, ProjectID: row.ProjectID, OwnerID: row.OwnerID,
-				TenantStatus: row.TenantStatus, ProjectStatus: row.ProjectStatus,
-				MembershipStatus: row.MembershipStatus, OwnerInProject: row.OwnerInProject,
-			}
-			if accessRow.OwnerID == p.UserID {
-				dec = evaluateOwnerAccess(accessRow)
-				if err := decisionError(dec); err != nil {
+			if inst.OwnerID == p.UserID {
+				snap := connectReadSnapshot{inst: inst, instLoaded: true}
+				readBatchErr := store.Batch(ctx, tx, q, buildConnectReadSteps(ctx, connectBatchReadSpec{
+					tenantID:        sc.TenantID,
+					instanceID:      instanceID,
+					now:             readNow,
+					skipInstance:    true,
+					speculativeRTID: speculativeRTID,
+				}, &snap)...)
+				if snap.rowNoRows {
+					return errs.NotFound("instance")
+				}
+				if !snap.rowLoaded {
+					return readBatchErr
+				}
+				row = snap.row
+				accessRow := instanceAccessRow{
+					ID: row.ID, TenantID: row.TenantID, ProjectID: row.ProjectID, OwnerID: row.OwnerID,
+					TenantStatus: row.TenantStatus, ProjectStatus: row.ProjectStatus,
+					MembershipStatus: row.MembershipStatus, OwnerInProject: row.OwnerInProject,
+				}
+				if accessRow.OwnerID == p.UserID {
+					dec = evaluateOwnerAccess(accessRow)
+					if err := decisionError(dec); err != nil {
+						return err
+					}
+				} else {
+					if readBatchErr != nil {
+						return readBatchErr
+					}
+					dec, err = evaluateInstanceAccess(ctx, q, accessRow, p.UserID, readNow, true)
+					if err != nil {
+						return err
+					}
+					if err := decisionError(dec); err != nil {
+						return err
+					}
+				}
+				if err := evaluatePreloadedSessionAndClientVersion(ctx, q, inst, &snap, readBatchErr); err != nil {
 					return err
 				}
 			} else {
+				// Non-owner access evaluation may execute GetMembership/GetProjectMemberRole on tx; keep
+				// policy/runtime queries in a separate post-access batch so later SQL errors cannot abort
+				// tx before access decision completes or mask higher-precedence auth/session errors.
 				var (
-					grant    sqlc.BreakGlassGrant
-					grantErr error
+					accessSnap connectReadSnapshot
 				)
-				if includeGrant {
-					grant = snap.grant
+				accessBatchErr := store.Batch(ctx, tx, q,
+					func(bq *sqlc.Queries) error {
+						var err error
+						accessSnap.row, err = bq.GetInstanceAccessRow(ctx, sqlc.GetInstanceAccessRowParams{TenantID: sc.TenantID, ID: instanceID})
+						if errors.Is(err, pgx.ErrNoRows) {
+							accessSnap.rowNoRows = true
+							return nil
+						}
+						if err != nil {
+							return err
+						}
+						accessSnap.rowLoaded = true
+						return nil
+					},
+					func(bq *sqlc.Queries) error {
+						var err error
+						accessSnap.grant, err = bq.GetActiveBreakGlassGrant(ctx, sqlc.GetActiveBreakGlassGrantParams{
+							TenantID: sc.TenantID, InstanceID: instanceID, RequesterID: p.UserID, Now: ts(readNow),
+						})
+						if errors.Is(err, pgx.ErrNoRows) {
+							accessSnap.grantNoRows = true
+							return nil
+						}
+						if err != nil {
+							return err
+						}
+						accessSnap.grantLoaded = true
+						return nil
+					},
+				)
+				if accessSnap.rowNoRows {
+					return errs.NotFound("instance")
+				}
+				if !accessSnap.rowLoaded {
+					return accessBatchErr
+				}
+				row = accessSnap.row
+				accessRow := instanceAccessRow{
+					ID: row.ID, TenantID: row.TenantID, ProjectID: row.ProjectID, OwnerID: row.OwnerID,
+					TenantStatus: row.TenantStatus, ProjectStatus: row.ProjectStatus,
+					MembershipStatus: row.MembershipStatus, OwnerInProject: row.OwnerInProject,
+				}
+				if accessRow.OwnerID == p.UserID {
+					dec = evaluateOwnerAccess(accessRow)
+					if err := decisionError(dec); err != nil {
+						return err
+					}
+					if accessBatchErr != nil {
+						return accessBatchErr
+					}
+				} else {
+					var grantErr error
 					switch {
-					case snap.grantNoRows:
+					case accessSnap.grantNoRows:
 						grantErr = pgx.ErrNoRows
-					case !snap.grantLoaded:
-						grantErr = readBatchErr
+					case !accessSnap.grantLoaded:
+						grantErr = accessBatchErr
 					}
-					if grantErr == nil && readBatchErr != nil &&
-						grant.OwnerID == accessRow.OwnerID && grant.TenantID == accessRow.TenantID &&
-						grant.ProjectID == accessRow.ProjectID && grant.InstanceID == accessRow.ID &&
-						grant.RequesterID == p.UserID && validGrantIdentity(grant) &&
-						grant.Status == domain.BreakGlassActive && grant.ExpiresAt.Valid &&
-						grant.ExpiresAt.Time.After(readNow) {
-						return readBatchErr
+					dec, err = evaluateInstanceAccessWithGrant(ctx, q, accessRow, p.UserID, readNow, true, accessSnap.grant, grantErr)
+					if err != nil {
+						return err
 					}
-				} else {
-					if readBatchErr != nil {
-						return readBatchErr
+					if err := decisionError(dec); err != nil {
+						return err
 					}
-					grant, grantErr = q.GetActiveBreakGlassGrant(ctx, sqlc.GetActiveBreakGlassGrantParams{
-						TenantID: accessRow.TenantID, InstanceID: accessRow.ID, RequesterID: p.UserID, Now: ts(readNow),
-					})
+					if accessBatchErr != nil {
+						return accessBatchErr
+					}
 				}
-				dec, err = evaluateInstanceAccessWithGrant(ctx, q, accessRow, p.UserID, readNow, true, grant, grantErr)
-				if err != nil {
+
+				policySnap := connectReadSnapshot{inst: inst, instLoaded: true, row: row, rowLoaded: true}
+				policyBatchErr := store.Batch(ctx, tx, q, buildConnectReadSteps(ctx, connectBatchReadSpec{
+					tenantID:        sc.TenantID,
+					instanceID:      instanceID,
+					now:             readNow,
+					skipInstance:    true,
+					skipAccessRow:   true,
+					speculativeRTID: speculativeRTID,
+				}, &policySnap)...)
+				if err := evaluatePreloadedSessionAndClientVersion(ctx, q, inst, &policySnap, policyBatchErr); err != nil {
 					return err
 				}
-				if err := decisionError(dec); err != nil {
-					return err
-				}
-			}
-			if err := checkPreloadedLoginSession(ctx, snap.sessUser, snap.sessLoaded, snap.sessNoRows, readBatchErr); err != nil {
-				return err
-			}
-			if err := checkPreloadedRemotePolicy(
-				inst.PolicyRemotePending,
-				snap.platRaw, snap.platLoaded, snap.platNoRows,
-				snap.tenRaw, snap.tenLoaded, snap.tenNoRows,
-				readBatchErr,
-			); err != nil {
-				return err
-			}
-			origVer, curVer, needRuntime, err := validateClientVersionEvidence(ctx)
-			if err != nil {
-				return err
-			}
-			if needRuntime {
-				var rv sqlc.RuntimeVersion
-				if snap.rvRequestedID != "" && snap.rvRequestedID == rtID {
-					switch {
-					case snap.rvNoRows:
-						return fmt.Errorf("load runtime %s for client version check: %w", rtID, pgx.ErrNoRows)
-					case !snap.rvLoaded:
-						return fmt.Errorf("load runtime %s for client version check: %w", rtID, readBatchErr)
-					default:
-						rv = snap.rv
-					}
-				} else {
-					if readBatchErr != nil {
-						return readBatchErr
-					}
-					var rerr error
-					rv, rerr = q.GetRuntimeVersionByID(ctx, rtID)
-					if rerr != nil {
-						return fmt.Errorf("load runtime %s for client version check: %w", rtID, rerr)
-					}
-				}
-				if err := checkClientVersionAgainstRuntime(origVer, curVer, rv); err != nil {
-					return err
-				}
-			}
-			if readBatchErr != nil {
-				return readBatchErr
 			}
 		} else {
 			row, dec, err = loadAccessDecision(ctx, q, sc.TenantID, instanceID, p.UserID, s.clock.Now(), true)
