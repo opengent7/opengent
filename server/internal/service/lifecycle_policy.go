@@ -529,7 +529,16 @@ func (s *LifecyclePolicyService) Get(ctx context.Context, level domain.PolicyLev
 			}
 			return authz.CanProject(p, role, authz.ProjectRead)
 		}
-		err = withScopeReadBatch(ctx, s.store, readScope, stepProject, stepProjectRole, stepGetPolicy)
+		stepAccessRole := func(q *sqlc.Queries) error {
+			_, qerr := q.GetProjectMemberRole(ctx, sqlc.GetProjectMemberRoleParams{
+				TenantID: sc.TenantID, ProjectID: scopeID, UserID: p.UserID,
+			})
+			if qerr != nil && !errors.Is(qerr, pgx.ErrNoRows) {
+				return qerr
+			}
+			return nil
+		}
+		err = withScopeReadBatch(ctx, s.store, readScope, stepProject, stepProjectRole, stepAccessRole, stepGetPolicy)
 	case domain.PolicyInstance:
 		var inst sqlc.AgentInstance
 		err = withScopeReadBatch(ctx, s.store, readScope, func(q *sqlc.Queries) error {

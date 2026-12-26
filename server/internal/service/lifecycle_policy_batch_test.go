@@ -155,6 +155,7 @@ type lifecycleBatchFakeDB struct {
 	getClassByKeyErr      error
 	getProjectErr         error
 	getProjectRoleErr     error
+	getProjectRoleErrAt   map[int64]error // 1-indexed GetProjectMemberRole call -> injected error (including pgx.ErrNoRows)
 	getInstanceErr        error
 
 	onListClasses  func(tenantID string)
@@ -444,7 +445,7 @@ func (d *lifecycleBatchFakeDB) QueryRow(_ context.Context, sql string, args ...a
 		return lifecycleStructRow[sqlc.Project]{val: *found}
 
 	case strings.Contains(sql, "name: GetProjectMemberRole :one"):
-		d.getProjectRoleCalls.Add(1)
+		call := d.getProjectRoleCalls.Add(1)
 		if len(args) != 3 {
 			return errRow{err: fmt.Errorf("GetProjectMemberRole args len=%d, want 3", len(args))}
 		}
@@ -453,6 +454,9 @@ func (d *lifecycleBatchFakeDB) QueryRow(_ context.Context, sql string, args ...a
 		userID, _ := args[2].(string)
 		d.mu.Lock()
 		err := d.getProjectRoleErr
+		if callErr, ok := d.getProjectRoleErrAt[call]; ok {
+			err = callErr
+		}
 		role, ok := d.projectRoles[tenantID+":"+projectID+":"+userID]
 		d.mu.Unlock()
 		if err != nil {
@@ -1546,9 +1550,11 @@ func TestLifecyclePolicyGetAllLevelsBatchParity(t *testing.T) {
 		ctx            context.Context
 		level          domain.PolicyLevel
 		scopeID        string
+		mutateDB       func(db *lifecycleBatchFakeDB)
 		wantBatchCalls int64
 		wantBatchRTTs  int64
 		wantQueries    int64
+		wantRoleCalls  int64
 		wantEmpty      bool
 	}{
 		{
@@ -1578,23 +1584,33 @@ func TestLifecyclePolicyGetAllLevelsBatchParity(t *testing.T) {
 		},
 		{
 			name: "Project_Member_Found", ctx: ownerCtx, level: domain.PolicyProject, scopeID: "prj_alpha",
-			wantBatchCalls: 1, wantBatchRTTs: 1, wantQueries: 3,
+			wantBatchCalls: 1, wantBatchRTTs: 1, wantQueries: 4, wantRoleCalls: 2,
 		},
 		{
 			name: "Project_Admin_EmptyView", ctx: adminCtx, level: domain.PolicyProject, scopeID: "prj_empty",
-			wantBatchCalls: 1, wantBatchRTTs: 1, wantQueries: 3, wantEmpty: true,
+			wantBatchCalls: 1, wantBatchRTTs: 1, wantQueries: 4, wantRoleCalls: 2, wantEmpty: true,
+		},
+		{
+			name: "Project_Member_SecondRoleErrNoRowsContinues", ctx: ownerCtx, level: domain.PolicyProject, scopeID: "prj_alpha",
+			mutateDB:       func(db *lifecycleBatchFakeDB) { db.getProjectRoleErrAt = map[int64]error{2: pgx.ErrNoRows} },
+			wantBatchCalls: 1, wantBatchRTTs: 1, wantQueries: 4, wantRoleCalls: 2,
+		},
+		{
+			name: "Project_Admin_SecondRoleErrNoRowsContinues", ctx: adminCtx, level: domain.PolicyProject, scopeID: "prj_alpha",
+			mutateDB:       func(db *lifecycleBatchFakeDB) { db.getProjectRoleErrAt = map[int64]error{2: pgx.ErrNoRows} },
+			wantBatchCalls: 1, wantBatchRTTs: 1, wantQueries: 4, wantRoleCalls: 2,
 		},
 		{
 			name: "Instance_Owner_Found", ctx: ownerCtx, level: domain.PolicyInstance, scopeID: "ins_override",
-			wantBatchCalls: 2, wantBatchRTTs: 2, wantQueries: 4,
+			wantBatchCalls: 2, wantBatchRTTs: 2, wantQueries: 4, wantRoleCalls: 1,
 		},
 		{
 			name: "Instance_Owner_EmptyView", ctx: ownerCtx, level: domain.PolicyInstance, scopeID: "ins_no_override",
-			wantBatchCalls: 2, wantBatchRTTs: 2, wantQueries: 4, wantEmpty: true,
+			wantBatchCalls: 2, wantBatchRTTs: 2, wantQueries: 4, wantRoleCalls: 1, wantEmpty: true,
 		},
 		{
 			name: "Instance_MissingClassAllowed", ctx: ownerCtx, level: domain.PolicyInstance, scopeID: "ins_missing_class",
-			wantBatchCalls: 2, wantBatchRTTs: 2, wantQueries: 4, wantEmpty: true,
+			wantBatchCalls: 2, wantBatchRTTs: 2, wantQueries: 4, wantRoleCalls: 1, wantEmpty: true,
 		},
 	}
 
@@ -1604,6 +1620,9 @@ func TestLifecyclePolicyGetAllLevelsBatchParity(t *testing.T) {
 			for _, mode := range lifecycleStoreModes() {
 				t.Run(mode.name, func(t *testing.T) {
 					db := makeLifecyclePolicyServiceFixture(t)
+					if tc.mutateDB != nil {
+						tc.mutateDB(db)
+					}
 					st, base := mode.make(db)
 					svc := NewLifecyclePolicyService(st, nil, nil)
 
@@ -1613,6 +1632,9 @@ func TestLifecyclePolicyGetAllLevelsBatchParity(t *testing.T) {
 					}
 
 					refDB := makeLifecyclePolicyServiceFixture(t)
+					if tc.mutateDB != nil {
+						tc.mutateDB(refDB)
+					}
 					refSt := &lifecycleBatchFallbackStore{lifecycleBatchBaseStore: lifecycleBatchBaseStore{db: refDB}}
 					want, err := legacySequentialGet(tc.ctx, NewLifecyclePolicyService(refSt, nil, nil), tc.level, tc.scopeID)
 					if err != nil {
@@ -1626,6 +1648,9 @@ func TestLifecyclePolicyGetAllLevelsBatchParity(t *testing.T) {
 					}
 					if db.queries.Load() != tc.wantQueries {
 						t.Fatalf("queries=%d, want %d", db.queries.Load(), tc.wantQueries)
+					}
+					if db.getProjectRoleCalls.Load() != tc.wantRoleCalls {
+						t.Fatalf("getProjectRoleCalls=%d, want %d", db.getProjectRoleCalls.Load(), tc.wantRoleCalls)
 					}
 					if mode.batch {
 						if base.batchCalls.Load() != tc.wantBatchCalls || base.rtts.Load() != tc.wantBatchRTTs || base.withScopeCalls.Load() != 0 {
@@ -1648,6 +1673,7 @@ func TestLifecyclePolicyGetAllLevelsBatchParity(t *testing.T) {
 	}
 
 	errBoomRole := errors.New("project role db boom")
+	errBoomRole2 := errors.New("second project role db boom")
 	errBoomClass := errors.New("instance class db boom")
 	errBoomPolicy := errors.New("policy db boom")
 
@@ -1702,6 +1728,36 @@ func TestLifecyclePolicyGetAllLevelsBatchParity(t *testing.T) {
 			level: domain.PolicyProject, scopeID: "prj_alpha",
 			mutateDB: func(db *lifecycleBatchFakeDB) { db.getProjectRoleErr = errBoomRole },
 			wantErr:  errBoomRole,
+		},
+		{
+			name: "Project_Member_SecondRoleDBError", ctx: ownerCtx,
+			level: domain.PolicyProject, scopeID: "prj_alpha",
+			mutateDB: func(db *lifecycleBatchFakeDB) { db.getProjectRoleErrAt = map[int64]error{2: errBoomRole2} },
+			wantErr:  errBoomRole2,
+		},
+		{
+			name: "Project_Admin_SecondRoleDBError", ctx: adminCtx,
+			level: domain.PolicyProject, scopeID: "prj_alpha",
+			mutateDB: func(db *lifecycleBatchFakeDB) { db.getProjectRoleErrAt = map[int64]error{2: errBoomRole2} },
+			wantErr:  errBoomRole2,
+		},
+		{
+			name: "Project_Member_SecondRoleDBErrorWinsOverPolicyError", ctx: ownerCtx,
+			level: domain.PolicyProject, scopeID: "prj_alpha",
+			mutateDB: func(db *lifecycleBatchFakeDB) {
+				db.getProjectRoleErrAt = map[int64]error{2: errBoomRole2}
+				db.getPolicyErr = errBoomPolicy
+			},
+			wantErr: errBoomRole2,
+		},
+		{
+			name: "Project_Admin_SecondRoleDBErrorWinsOverPolicyError", ctx: adminCtx,
+			level: domain.PolicyProject, scopeID: "prj_alpha",
+			mutateDB: func(db *lifecycleBatchFakeDB) {
+				db.getProjectRoleErrAt = map[int64]error{2: errBoomRole2}
+				db.getPolicyErr = errBoomPolicy
+			},
+			wantErr: errBoomRole2,
 		},
 		{
 			name: "Instance_MissingSkipsStage2", ctx: adminCtx,
@@ -2355,7 +2411,7 @@ func BenchmarkLifecyclePolicy(b *testing.B) {
 			_, err := legacySequentialGet(ownerCtx, svc, domain.PolicyProject, "prj_alpha")
 			return err
 		},
-		"After_WithScopeReadBatch_1RTT_3Queries",
+		"After_WithScopeReadBatch_1RTT_4Queries",
 		func(svc *LifecyclePolicyService) error {
 			_, err := svc.Get(ownerCtx, domain.PolicyProject, "prj_alpha")
 			return err
