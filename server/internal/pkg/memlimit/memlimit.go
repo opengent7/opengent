@@ -158,6 +158,7 @@ type cgroupPaths struct {
 type cgroupMount struct {
 	mountRoot  string
 	mountPoint string
+	subDir     string
 }
 
 type mountInfo struct {
@@ -196,7 +197,7 @@ func detectCgroupLimit(procCgroupPath, procMountInfoPath, cgroupRoot string) (in
 	if paths.v1Found {
 		v1Mounts := mi.v1Mounts
 		if !haveMountInfo {
-			v1Mounts = []cgroupMount{{mountRoot: "/", mountPoint: filepath.Join(cgroupRoot, "memory")}}
+			v1Mounts = []cgroupMount{{mountRoot: "/", mountPoint: cgroupRoot, subDir: "memory"}}
 		}
 		if limit, ok := detectVersionLimit(paths.v1Path, v1Mounts, readCgroupV1Limit); ok {
 			if !found || limit < best {
@@ -217,7 +218,7 @@ func detectVersionLimit(cgPath string, mounts []cgroupMount, reader func(*os.Roo
 		if !ok {
 			continue
 		}
-		root, err := os.OpenRoot(m.mountPoint)
+		root, err := openMountRoot(m)
 		if err != nil {
 			continue
 		}
@@ -229,6 +230,22 @@ func detectVersionLimit(cgPath string, mounts []cgroupMount, reader func(*os.Roo
 		}
 	}
 	return minLimit, found
+}
+
+func openMountRoot(m cgroupMount) (*os.Root, error) {
+	root, err := os.OpenRoot(m.mountPoint)
+	if err != nil {
+		return nil, err
+	}
+	if m.subDir == "" {
+		return root, nil
+	}
+	sub, err := root.OpenRoot(m.subDir)
+	_ = root.Close()
+	if err != nil {
+		return nil, err
+	}
+	return sub, nil
 }
 
 func loadMountInfo(mountInfoPath string) (mountInfo, bool) {

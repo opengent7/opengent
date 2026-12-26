@@ -963,6 +963,51 @@ func TestApplySymlinkEscapeBlocked(t *testing.T) {
 	}
 }
 
+func TestApplyV1FallbackMemoryDirSymlinkEscapeBlocked(t *testing.T) {
+	t.Parallel()
+
+	outer := t.TempDir()
+	outsideMem := filepath.Join(outer, "outside-mem")
+	if err := os.MkdirAll(outsideMem, 0o750); err != nil {
+		t.Fatalf("mkdir outside memory dir: %v", err)
+	}
+	if err := os.WriteFile(filepath.Join(outsideMem, "memory.limit_in_bytes"), []byte("268435456\n"), 0o600); err != nil {
+		t.Fatalf("write outside limit: %v", err)
+	}
+
+	cgRoot := filepath.Join(outer, "cgroup")
+	if err := os.MkdirAll(cgRoot, 0o750); err != nil {
+		t.Fatalf("mkdir cgroup root: %v", err)
+	}
+	if err := os.Symlink(outsideMem, filepath.Join(cgRoot, "memory")); err != nil {
+		t.Fatalf("symlink memory dir: %v", err)
+	}
+
+	procPath := filepath.Join(outer, "proc-self-cgroup")
+	if err := os.WriteFile(procPath, []byte("8:memory:/\n"), 0o600); err != nil {
+		t.Fatalf("write proc cgroup: %v", err)
+	}
+
+	cur := int64(math.MaxInt64)
+	res := apply(options{
+		ratio:         DefaultRatio,
+		procCgroup:    procPath,
+		procMountInfo: filepath.Join(outer, "missing-mountinfo"),
+		cgroupRoot:    cgRoot,
+		ignoreOS:      true,
+		setMemLimit: func(limit int64) int64 {
+			prev := cur
+			if limit >= 0 {
+				cur = limit
+			}
+			return prev
+		},
+	})
+	if res.Applied || res.Reason != "no_cgroup_limit" {
+		t.Fatalf("expected v1 fallback memory symlink escape to be blocked, got %+v", res)
+	}
+}
+
 func TestApplyEndToEndDeterministicSubprocess(t *testing.T) {
 	t.Parallel()
 
