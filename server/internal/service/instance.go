@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"maps"
 	"slices"
 	"time"
 
@@ -1274,6 +1275,7 @@ func (s *InstanceService) LifecycleTimes(ctx context.Context, views []InstanceVi
 
 func (s *InstanceService) lifecycleTimesInTx(ctx context.Context, q *sqlc.Queries, tenantID string, insts []sqlc.AgentInstance, out map[string]InstanceTimes) error {
 	wakes := map[string]string{}
+	wakeKinds := map[string]string{}
 	if s.sandboxCapsBatch != nil && len(insts) > 1 {
 		placedTargets := make([]string, 0, len(insts))
 		seenTarget := map[string]struct{}{}
@@ -1296,8 +1298,10 @@ func (s *InstanceService) lifecycleTimesInTx(ctx context.Context, q *sqlc.Querie
 			for _, tid := range placedTargets {
 				if caps, ok := capsByTarget[tid]; ok {
 					wakes[tid] = domain.SandboxWake(caps)
+					wakeKinds[tid] = domain.WakeKind(caps)
 				} else {
 					wakes[tid] = ""
+					wakeKinds[tid] = ""
 				}
 			}
 		}
@@ -1326,10 +1330,13 @@ func (s *InstanceService) lifecycleTimesInTx(ctx context.Context, q *sqlc.Querie
 				if err != nil {
 					return err
 				}
+				var wakeKind string
 				if sandboxTarget {
 					wake = domain.SandboxWake(caps)
+					wakeKind = domain.WakeKind(caps)
 				}
 				wakes[inst.TargetID.String] = wake
+				wakeKinds[inst.TargetID.String] = wakeKind
 			}
 			if wake != "" {
 				if upgradeApply == "" {
@@ -1369,11 +1376,11 @@ func (s *InstanceService) lifecycleTimesInTx(ctx context.Context, q *sqlc.Querie
 		t.Hibernate, t.Reclaim = HibernateAt(inst, policy), ReclaimAt(inst, policy)
 		out[inst.ID] = t
 	}
-	return s.wakeEstimates(ctx, q, tenantID, insts, wakes, wakeEstimable, out)
+	return s.wakeEstimates(ctx, q, tenantID, insts, wakes, wakeKinds, wakeEstimable, out)
 }
 
 func (s *InstanceService) wakeEstimates(ctx context.Context, q *sqlc.Queries, tenantID string, insts []sqlc.AgentInstance,
-	wakes map[string]string, estimable func(sqlc.AgentInstance) bool, out map[string]InstanceTimes,
+	wakes, wakeKinds map[string]string, estimable func(sqlc.AgentInstance) bool, out map[string]InstanceTimes,
 ) error {
 	targets := []string{}
 	seen := map[string]bool{}
@@ -1390,7 +1397,9 @@ func (s *InstanceService) wakeEstimates(ctx context.Context, q *sqlc.Queries, te
 		}
 		if (wakes[tid] != "" || !inst.NodeID.Valid) && !seenSandbox[tid] {
 			seenSandbox[tid] = true
-			sandboxTargets = append(sandboxTargets, tid)
+			if _, ok := wakeKinds[tid]; !ok {
+				sandboxTargets = append(sandboxTargets, tid)
+			}
 		}
 	}
 	if len(targets) == 0 {
@@ -1400,7 +1409,12 @@ func (s *InstanceService) wakeEstimates(ctx context.Context, q *sqlc.Queries, te
 	if err != nil {
 		return err
 	}
-	verified := map[string]string{}
+	verified := wakeKinds
+	if verified == nil {
+		verified = make(map[string]string, len(sandboxTargets))
+	} else if len(sandboxTargets) > 0 {
+		verified = maps.Clone(wakeKinds)
+	}
 	if len(sandboxTargets) > 1 && s.sandboxWakeKindBatch != nil {
 		batched, err := s.sandboxWakeKindBatch(ctx, q, tenantID, sandboxTargets)
 		if err != nil {
