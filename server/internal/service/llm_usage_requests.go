@@ -10,6 +10,7 @@ import (
 
 	"github.com/jackc/pgx/v5/pgtype"
 
+	"github.com/opengent7/opengent/server/internal/authz"
 	"github.com/opengent7/opengent/server/internal/domain"
 	"github.com/opengent7/opengent/server/internal/store"
 	"github.com/opengent7/opengent/server/internal/store/sqlc"
@@ -132,76 +133,141 @@ func (s *LLMUsageService) listRequests(ctx context.Context, in LLMUsageRequestsI
 		return nil, err
 	}
 	out := &LLMUsageRequests{From: win.From, To: win.To, TZ: win.Loc.String(), Items: []LLMUsageRequest{}}
-	err = s.store.WithScope(ctx, store.Scope{TenantID: sc.TenantID, UserID: p.UserID}, func(q *sqlc.Queries) error {
-		v, err := llmUsageView(ctx, q, sc.TenantID, in.ProjectID, p, self)
-		if err != nil {
-			return err
-		}
+	readScope := store.Scope{TenantID: sc.TenantID, UserID: p.UserID, ReadOnly: true}
+	buildParams := func(v llmView) sqlc.ListLLMUsageRequestsParams {
 		userID := in.UserID
 		if v.userID != "" {
 			userID = v.userID
 		}
-		rows, err := q.ListLLMUsageRequests(ctx, sqlc.ListLLMUsageRequestsParams{
+		return sqlc.ListLLMUsageRequestsParams{
 			TenantID: sc.TenantID, Since: ts(win.Since), Until: ts(win.Until), ProjectID: optText(in.ProjectID),
 			ProjectIds: v.projects, UserID: optText(userID), Model: optText(in.Model), Status: optText(in.Status),
 			ProviderID: optText(in.ProviderID), RouteGroupID: optText(in.RouteGroupID),
 			VirtualKeyID: optText(in.VirtualKeyID), ErrorClass: optText(in.ErrorClass),
 			StatusCode: optInt4(in.StatusCode), RetriedOnly: pgtype.Bool{Bool: in.RetriedOnly, Valid: in.RetriedOnly},
 			BeforeOccurredAt: beforeAt, BeforeID: beforeID, PageLimit: pageLimit(size),
+		}
+	}
+
+	var rows []sqlc.ListLLMUsageRequestsRow
+	switch {
+	case self:
+		if err := authz.CanTenant(p, authz.TenantRead); err != nil {
+			return nil, fmt.Errorf("list llm usage requests: %w", err)
+		}
+		if in.ProjectID == "" {
+			params := buildParams(llmView{userID: p.UserID, cost: true})
+			err = withScopeReadBatch(ctx, s.store, readScope, func(q *sqlc.Queries) error {
+				var qerr error
+				rows, qerr = q.ListLLMUsageRequests(ctx, params)
+				return qerr
+			})
+		} else {
+			err = s.store.WithScope(ctx, readScope, func(q *sqlc.Queries) error {
+				v, qerr := llmUsageView(ctx, q, sc.TenantID, in.ProjectID, p, true)
+				if qerr != nil {
+					return qerr
+				}
+				rows, qerr = q.ListLLMUsageRequests(ctx, buildParams(v))
+				return qerr
+			})
+		}
+	case in.ProjectID == "" && authz.CanTenant(p, authz.ModelUsageRead) == nil:
+		params := buildParams(llmView{cost: true})
+		err = withScopeReadBatch(ctx, s.store, readScope, func(q *sqlc.Queries) error {
+			var qerr error
+			rows, qerr = q.ListLLMUsageRequests(ctx, params)
+			return qerr
 		})
-		if err != nil {
-			return err
-		}
-		rows, out.NextPageToken = paginate(rows, size, func(r sqlc.ListLLMUsageRequestsRow) (time.Time, string) { return r.OccurredAt.Time, r.EventID })
-		var projectIDs, userIDs, providerIDs, routeGroupIDs []string
-		for _, r := range rows {
-			if !slices.Contains(projectIDs, r.ProjectID) {
-				projectIDs = append(projectIDs, r.ProjectID)
+	default:
+		err = s.store.WithScope(ctx, readScope, func(q *sqlc.Queries) error {
+			v, qerr := llmUsageView(ctx, q, sc.TenantID, in.ProjectID, p, false)
+			if qerr != nil {
+				return qerr
 			}
-			if !slices.Contains(userIDs, r.UserID) {
-				userIDs = append(userIDs, r.UserID)
-			}
-			if r.ProviderID.Valid && r.ProviderID.String != "" && !slices.Contains(providerIDs, r.ProviderID.String) {
-				providerIDs = append(providerIDs, r.ProviderID.String)
-			}
-			if r.RouteGroupID.Valid && r.RouteGroupID.String != "" && !slices.Contains(routeGroupIDs, r.RouteGroupID.String) {
-				routeGroupIDs = append(routeGroupIDs, r.RouteGroupID.String)
-			}
-		}
-		projects, err := usageLabels(ctx, q, sc.TenantID, "project", projectIDs)
-		if err != nil {
-			return err
-		}
-		members, err := usageLabels(ctx, q, sc.TenantID, "member", userIDs)
-		if err != nil {
-			return err
-		}
-		providers, err := llmUsageLabels(ctx, q, sc.TenantID, LLMGroupProvider, providerIDs)
-		if err != nil {
-			return err
-		}
-		routeGroups, err := llmUsageLabels(ctx, q, sc.TenantID, LLMGroupRouteGroup, routeGroupIDs)
-		if err != nil {
-			return err
-		}
-		for _, r := range rows {
-			item, err := llmUsageRequest(r)
-			if err != nil {
-				return err
-			}
-			item.ProjectLabel, item.MemberLabel = labelOr(projects, r.ProjectID), labelOr(members, r.UserID)
-			if item.ProviderID != "" {
-				item.ProviderLabel = labelOr(providers, item.ProviderID)
-			}
-			if item.RouteGroupID != "" {
-				item.RouteGroupLabel = labelOr(routeGroups, item.RouteGroupID)
-			}
-			out.Items = append(out.Items, item)
-		}
-		return nil
-	})
+			rows, qerr = q.ListLLMUsageRequests(ctx, buildParams(v))
+			return qerr
+		})
+	}
 	if err != nil {
 		return nil, fmt.Errorf("list llm usage requests: %w", err)
+	}
+
+	rows, out.NextPageToken = paginate(rows, size, func(r sqlc.ListLLMUsageRequestsRow) (time.Time, string) { return r.OccurredAt.Time, r.EventID })
+	if len(rows) == 0 {
+		return out, nil
+	}
+
+	var projectIDs, userIDs, providerIDs, routeGroupIDs []string
+	for _, r := range rows {
+		if r.ProjectID != "" && !slices.Contains(projectIDs, r.ProjectID) {
+			projectIDs = append(projectIDs, r.ProjectID)
+		}
+		if r.UserID != "" && !slices.Contains(userIDs, r.UserID) {
+			userIDs = append(userIDs, r.UserID)
+		}
+		if r.ProviderID.Valid && r.ProviderID.String != "" && !slices.Contains(providerIDs, r.ProviderID.String) {
+			providerIDs = append(providerIDs, r.ProviderID.String)
+		}
+		if r.RouteGroupID.Valid && r.RouteGroupID.String != "" && !slices.Contains(routeGroupIDs, r.RouteGroupID.String) {
+			routeGroupIDs = append(routeGroupIDs, r.RouteGroupID.String)
+		}
+	}
+
+	var (
+		projects    map[string]string
+		members     map[string]string
+		providers   map[string]string
+		routeGroups map[string]string
+	)
+	labelSteps := make([]func(q *sqlc.Queries) error, 0, 4)
+	if len(projectIDs) > 0 {
+		labelSteps = append(labelSteps, func(q *sqlc.Queries) error {
+			var qerr error
+			projects, qerr = usageLabels(ctx, q, sc.TenantID, "project", projectIDs)
+			return qerr
+		})
+	}
+	if len(userIDs) > 0 {
+		labelSteps = append(labelSteps, func(q *sqlc.Queries) error {
+			var qerr error
+			members, qerr = usageLabels(ctx, q, sc.TenantID, "member", userIDs)
+			return qerr
+		})
+	}
+	if len(providerIDs) > 0 {
+		labelSteps = append(labelSteps, func(q *sqlc.Queries) error {
+			var qerr error
+			providers, qerr = llmUsageLabels(ctx, q, sc.TenantID, LLMGroupProvider, providerIDs)
+			return qerr
+		})
+	}
+	if len(routeGroupIDs) > 0 {
+		labelSteps = append(labelSteps, func(q *sqlc.Queries) error {
+			var qerr error
+			routeGroups, qerr = llmUsageLabels(ctx, q, sc.TenantID, LLMGroupRouteGroup, routeGroupIDs)
+			return qerr
+		})
+	}
+	if len(labelSteps) > 0 {
+		if err := withScopeReadBatch(ctx, s.store, readScope, labelSteps...); err != nil {
+			return nil, fmt.Errorf("list llm usage requests: %w", err)
+		}
+	}
+
+	for _, r := range rows {
+		item, err := llmUsageRequest(r)
+		if err != nil {
+			return nil, fmt.Errorf("list llm usage requests: %w", err)
+		}
+		item.ProjectLabel, item.MemberLabel = labelOr(projects, r.ProjectID), labelOr(members, r.UserID)
+		if item.ProviderID != "" {
+			item.ProviderLabel = labelOr(providers, item.ProviderID)
+		}
+		if item.RouteGroupID != "" {
+			item.RouteGroupLabel = labelOr(routeGroups, item.RouteGroupID)
+		}
+		out.Items = append(out.Items, item)
 	}
 	return out, nil
 }
