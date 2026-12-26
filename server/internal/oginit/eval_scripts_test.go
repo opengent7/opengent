@@ -14,6 +14,7 @@ import (
 )
 
 func TestOgEvalSeedCheckoutAndDigestVerification(t *testing.T) {
+	t.Parallel()
 	if _, err := exec.LookPath("python3"); err != nil {
 		t.Skip("python3 not installed")
 	}
@@ -121,6 +122,7 @@ func TestOgEvalSeedCheckoutAndDigestVerification(t *testing.T) {
 }
 
 func TestOgEvalRunPromptTurnMetadataOnly(t *testing.T) {
+	t.Parallel()
 	if _, err := exec.LookPath("python3"); err != nil {
 		t.Skip("python3 not installed")
 	}
@@ -189,6 +191,7 @@ func TestOgEvalRunPromptTurnMetadataOnly(t *testing.T) {
 }
 
 func TestOgEvalRunCodingAgentLoopMultiTurnAndSecurity(t *testing.T) {
+	t.Parallel()
 	if _, err := exec.LookPath("python3"); err != nil {
 		t.Skip("python3 not installed")
 	}
@@ -358,6 +361,7 @@ func TestOgEvalRunCodingAgentLoopMultiTurnAndSecurity(t *testing.T) {
 }
 
 func TestOgEvalRunHeadlessCLIDriversAndRedaction(t *testing.T) {
+	t.Parallel()
 	if _, err := exec.LookPath("python3"); err != nil {
 		t.Skip("python3 not installed")
 	}
@@ -482,6 +486,7 @@ printf '{"result":"`+sentinelReply+`"}\n'
 }
 
 func TestAllowedVerifyEnvEntryAgentHome(t *testing.T) {
+	t.Parallel()
 	if !allowedVerifyEnvEntry("OPENGENT_AGENT_HOME_CLAUDE_CODE", "/opt/opengent/agents/claude-code/2.1.300") {
 		t.Fatal("expected valid Arm agent package home path to be allowed")
 	}
@@ -498,6 +503,7 @@ func TestAllowedVerifyEnvEntryAgentHome(t *testing.T) {
 }
 
 func TestEvalRunScrubsGatewayCredentialsFromParentEnvAndFD3(t *testing.T) {
+	t.Parallel()
 	if _, err := exec.LookPath("python3"); err != nil {
 		t.Skip("python3 not available in test environment")
 	}

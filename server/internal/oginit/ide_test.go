@@ -87,6 +87,7 @@ func newIDEFixture(t *testing.T) *ideFixture {
 }
 
 func TestCodeServerStartIsIdempotent(t *testing.T) {
+	t.Parallel()
 	f := newIDEFixture(t)
 	st, err := f.ide.Start(context.Background(), map[string]string{"HTTPS_PROXY": "http://127.0.0.1:3128", "OPENAI_API_KEY": "sk-secret"}, IDEOptions{})
 	if err != nil || st != (IDEStatus{Running: true, Port: IDEPort, Started: true}) {
@@ -125,6 +126,7 @@ func TestCodeServerStartIsIdempotent(t *testing.T) {
 }
 
 func TestCodeServerStopsWhenIdle(t *testing.T) {
+	t.Parallel()
 	f := newIDEFixture(t)
 	if _, err := f.ide.Start(context.Background(), nil, IDEOptions{}); err != nil {
 		t.Fatal(err)
@@ -162,6 +164,7 @@ func TestCodeServerStopsWhenIdle(t *testing.T) {
 }
 
 func TestCodeServerStartRefreshesIdleTimer(t *testing.T) {
+	t.Parallel()
 	f := newIDEFixture(t)
 	if _, err := f.ide.Start(context.Background(), nil, IDEOptions{}); err != nil {
 		t.Fatal(err)
@@ -177,6 +180,7 @@ func TestCodeServerStartRefreshesIdleTimer(t *testing.T) {
 }
 
 func TestCodeServerStartErrors(t *testing.T) {
+	t.Parallel()
 	t.Run("missing binary", func(t *testing.T) {
 		f := newIDEFixture(t)
 		f.ide.Bin = filepath.Join(t.TempDir(), "absent")
@@ -228,6 +232,7 @@ func (f *fakeIDE) Start(_ context.Context, env map[string]string, opts IDEOption
 }
 
 func TestHandleStartIDE(t *testing.T) {
+	t.Parallel()
 	s := &Server{Runtime: &fakeRuntime{}, Agent: &fakeAgent{}, Logger: quiet}
 	if r := s.Handle(context.Background(), Request{Op: OpStartIDE}); r.OK || r.Error == "" {
 		t.Fatalf("without an IDE: %+v", r)
@@ -263,6 +268,7 @@ func TestHandleStartIDE(t *testing.T) {
 }
 
 func TestCodeServerOptions(t *testing.T) {
+	t.Parallel()
 	envOf := func(spec ProcSpec) map[string]string {
 		out := map[string]string{}
 		for _, e := range spec.Env {
@@ -307,6 +313,7 @@ func TestCodeServerOptions(t *testing.T) {
 }
 
 func TestCodeServerAgentHomeEnv(t *testing.T) {
+	t.Parallel()
 	has := func(spec ProcSpec, kv string) bool { return slices.Contains(spec.Env, kv) }
 	f := newIDEFixture(t)
 	env := map[string]string{
@@ -341,6 +348,7 @@ func TestCodeServerAgentHomeEnv(t *testing.T) {
 }
 
 func TestCountEstablished(t *testing.T) {
+	t.Parallel()
 	const table = `  sl  local_address rem_address   st tx_queue rx_queue tr tm->when retrnsmt   uid  timeout inode
    0: 0100007F:3419 00000000:0000 0A 00000000:00000000 00:00000000 00000000 10001        0 1 1 ffff 100 0 0 10 0
    1: 0100007F:3419 0100007F:C350 01 00000000:00000000 00:00000000 00000000 10001        0 2 1 ffff 20 4 30 10 -1
@@ -355,6 +363,7 @@ func TestCountEstablished(t *testing.T) {
 }
 
 func TestCodeServerStatusDoesNotBlockDuringStart(t *testing.T) {
+	t.Parallel()
 	f := newIDEFixture(t)
 	entered := make(chan struct{})
 	release := make(chan struct{})

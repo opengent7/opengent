@@ -9,6 +9,7 @@ import (
 )
 
 func TestLogRingKeepsRecentLines(t *testing.T) {
+	t.Parallel()
 	r := NewLogRing(3, 16)
 	if lines, truncated := r.Tail(0); len(lines) != 0 || truncated {
 		t.Fatalf("empty ring: %v %v", lines, truncated)
@@ -28,6 +29,7 @@ func TestLogRingKeepsRecentLines(t *testing.T) {
 }
 
 func TestLogRingCutsLongLines(t *testing.T) {
+	t.Parallel()
 	r := NewLogRing(4, 8)
 	_, _ = r.Write([]byte("0123456789abc\n"))
 	_, _ = r.Write([]byte("日本語テキスト\n"))
@@ -42,6 +44,7 @@ func TestLogRingCutsLongLines(t *testing.T) {
 }
 
 func TestLogRingTailByteLimit(t *testing.T) {
+	t.Parallel()
 	r := NewLogRing(LogRingLines, LogLineMax)
 	line := strings.Repeat("y", LogLineMax-8)
 	for i := range LogTailMax {
@@ -58,6 +61,7 @@ func TestLogRingTailByteLimit(t *testing.T) {
 }
 
 func TestTeeAndLogsOperation(t *testing.T) {
+	t.Parallel()
 	var out bytes.Buffer
 	ring := NewLogRing(10, 100)
 	w := Tee(&out, ring)

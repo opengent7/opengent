@@ -21,6 +21,7 @@ import (
 )
 
 func TestOgGateBStepScriptEndToEndAllEightSteps(t *testing.T) {
+	t.Parallel()
 	if _, err := exec.LookPath("python3"); err != nil {
 		t.Skip("python3 not installed")
 	}
@@ -199,6 +200,7 @@ func TestOgGateBStepScriptEndToEndAllEightSteps(t *testing.T) {
 }
 
 func TestGateBThreadCreateProbe(t *testing.T) {
+	t.Parallel()
 	if _, err := exec.LookPath("python3"); err != nil {
 		t.Skip("python3 not installed")
 	}
@@ -324,6 +326,7 @@ esac
 }
 
 func TestGateBFailureOutput(t *testing.T) {
+	t.Parallel()
 	if _, err := exec.LookPath("python3"); err != nil {
 		t.Skip("python3 not installed")
 	}
@@ -374,6 +377,7 @@ func TestGateBFailureOutput(t *testing.T) {
 }
 
 func TestRunVerifyWithEnvAllowlist(t *testing.T) {
+	t.Parallel()
 	home := t.TempDir()
 	ae := &AgentExec{Home: home, T3Home: filepath.Join(home, ".t3")}
 	res, err := ae.RunVerifyWithEnv(context.Background(), VerifyRequest{

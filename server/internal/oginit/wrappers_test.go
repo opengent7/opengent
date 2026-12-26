@@ -21,6 +21,7 @@ func repoRootFromOGInit(t *testing.T) string {
 }
 
 func TestRuntimeWrapperScriptsR8Guards(t *testing.T) {
+	t.Parallel()
 	binDir := filepath.Join(repoRootFromOGInit(t), "runtime", "bin")
 	entries, err := os.ReadDir(binDir)
 	if err != nil {
@@ -188,6 +189,7 @@ func TestRuntimeWrapperScriptsR8Guards(t *testing.T) {
 }
 
 func TestWriteRuntimeManifestScriptRoundTrip(t *testing.T) {
+	t.Parallel()
 	if _, err := exec.LookPath("python3"); err != nil {
 		t.Skip("python3 not installed")
 	}
@@ -264,6 +266,7 @@ func TestWriteRuntimeManifestScriptRoundTrip(t *testing.T) {
 }
 
 func TestRuntimeWrappersD129PersonalLoginSwitch(t *testing.T) {
+	t.Parallel()
 	binDir := filepath.Join(repoRootFromOGInit(t), "runtime", "bin")
 	home := t.TempDir()
 	for _, key := range []string{"claude-code", "codex", "opencode", "pi", "antigravity"} {
@@ -327,6 +330,7 @@ func TestRuntimeWrappersD129PersonalLoginSwitch(t *testing.T) {
 }
 
 func TestRuntimeWrappersMissingBinaryExits127WithNotice(t *testing.T) {
+	t.Parallel()
 	binDir := filepath.Join(repoRootFromOGInit(t), "runtime", "bin")
 	home := t.TempDir()
 	cases := []struct {
@@ -365,6 +369,7 @@ func TestRuntimeWrappersMissingBinaryExits127WithNotice(t *testing.T) {
 }
 
 func TestRuntimeDockerfileModularCLIContract(t *testing.T) {
+	t.Parallel()
 	raw, err := os.ReadFile(filepath.Join(repoRootFromOGInit(t), "runtime", "Dockerfile"))
 	if err != nil {
 		t.Fatal(err)

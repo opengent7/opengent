@@ -91,6 +91,7 @@ esac
 }
 
 func TestT3AuthRevokeList(t *testing.T) {
+	t.Parallel()
 	rt, _ := authCommandFixture(t, "fixture-stdin-only")
 	for _, tc := range []struct {
 		body string
@@ -148,6 +149,7 @@ func TestT3AuthCommandIsolatedInput(t *testing.T) {
 }
 
 func TestT3AuthSessionKeyPerAttempt(t *testing.T) {
+	t.Parallel()
 	rt, spec := authCommandFixture(t, "")
 	a := rt.Agent
 	old := a.authBoot()
@@ -172,6 +174,7 @@ func TestT3AuthSessionKeyPerAttempt(t *testing.T) {
 }
 
 func TestT3AuthRequiresActiveBootAndRegistry(t *testing.T) {
+	t.Parallel()
 	a := &AgentExec{helperPath: filepath.Join(t.TempDir(), "registry.json")}
 	_, err := a.IssueSession(t.Context(), AdminScopes, "10m", "opengent-admin")
 	require.ErrorIs(t, err, errAuthBootChanged)
@@ -183,6 +186,7 @@ func TestT3AuthRequiresActiveBootAndRegistry(t *testing.T) {
 }
 
 func TestT3AuthCommandInvalidation(t *testing.T) {
+	t.Parallel()
 	for _, action := range []string{"stop", "reconfigure", "exit", "deadline"} {
 		t.Run(action, func(t *testing.T) {
 			rt, spec := authCommandFixture(t, "fixture-stdin-only")
@@ -228,6 +232,7 @@ func TestT3AuthCommandInvalidation(t *testing.T) {
 }
 
 func TestT3AuthBootRetry(t *testing.T) {
+	t.Parallel()
 	rt, first := authCommandFixture(t, "fixture-stdin-only")
 	dir := rt.Agent.Home
 	rt.SetEphemeralKey(dir, "fixture-stdin-only")

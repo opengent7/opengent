@@ -95,6 +95,14 @@ func (d *Driver) remoteOptions(ctx context.Context, auth authn.Authenticator) []
 	if auth != nil {
 		opts = append(opts, remote.WithAuth(auth))
 	}
+	if d.retryBackoff > 0 {
+		opts = append(opts, remote.WithRetryBackoff(remote.Backoff{
+			Duration: d.retryBackoff,
+			Factor:   2,
+			Jitter:   0.1,
+			Steps:    3,
+		}))
+	}
 	return opts
 }
 

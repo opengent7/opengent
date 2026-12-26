@@ -8,6 +8,7 @@ import (
 )
 
 func TestPreviewPortsStartEnv(t *testing.T) {
+	t.Parallel()
 	overLimit := make([]int, 33)
 	for i := range overLimit {
 		overLimit[i] = i + 1
@@ -54,6 +55,7 @@ func TestPreviewPortsStartEnv(t *testing.T) {
 }
 
 func TestPreviewPortsWarmRestart(t *testing.T) {
+	t.Parallel()
 	rt := &recordingRuntime{}
 	srv := &Server{Runtime: rt, Agent: &fakeAgent{}, Logger: slog.New(slog.NewTextHandler(io.Discard, nil))}
 	for _, test := range []struct {

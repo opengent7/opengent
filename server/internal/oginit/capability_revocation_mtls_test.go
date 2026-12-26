@@ -56,6 +56,7 @@ func serveRevocationAgent(t *testing.T, init supervisor) *runtimeagent.Client {
 }
 
 func TestCapabilityRevocationMTLSRecovery(t *testing.T) {
+	t.Parallel()
 	s, _ := oginit.NewRevocationTestServer(t)
 	init := supervisor{server: s}
 	client := serveRevocationAgent(t, init)

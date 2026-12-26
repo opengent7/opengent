@@ -12,6 +12,7 @@ import (
 )
 
 func TestFrames(t *testing.T) {
+	t.Parallel()
 	data := bytes.Repeat([]byte("0123456789"), maxFrame/5)
 	var buf bytes.Buffer
 	fw := FrameWriter{W: &buf}
@@ -36,6 +37,7 @@ func TestFrames(t *testing.T) {
 }
 
 func TestBufferedFramesAndProtocolBoundary(t *testing.T) {
+	t.Parallel()
 	data := bytes.Repeat([]byte("abcdefgh01234567"), (3*maxFrame+12345)/16)
 	var wire bytes.Buffer
 	fw := NewFrameWriter(&wire)
@@ -104,6 +106,7 @@ func response(t *testing.T, br *bufio.Reader) Response {
 }
 
 func TestPackAndUnpackVolumes(t *testing.T) {
+	t.Parallel()
 	rt := &fakeRuntime{running: true}
 	ag := &fakeAgent{packed: []byte("tar.zst bytes")}
 	addr := streamServer(t, rt, ag)

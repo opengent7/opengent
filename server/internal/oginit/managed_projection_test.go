@@ -30,6 +30,7 @@ func projectionServer(t *testing.T) (*Server, Request) {
 }
 
 func TestManagedProjectionCannotAcknowledgeStartWithoutRuntimeReadback(t *testing.T) {
+	t.Parallel()
 	s, req := projectionServer(t)
 	res := s.Handle(context.Background(), req)
 	if res.OK || res.PolicyReceipt == nil || res.PolicyReceipt.Loaded || !res.PolicyReceipt.Retryable || s.Runtime.Status().RuntimeRunning {
@@ -53,6 +54,7 @@ func (a *observingProjectionAgent) SyncCapabilities(ctx context.Context, plan js
 }
 
 func TestManagedProjectionCommitsOnlyForObservedProcess(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
 	s, req := projectionServer(t)
 	a := &observingProjectionAgent{fakeAgent: &fakeAgent{}, path: s.ManagedProjectionPath, reject: true}
@@ -89,6 +91,7 @@ func t3Receipt(p *domain.ManagedProjection) *domain.PolicyReceipt {
 }
 
 func TestManagedProjectionReadbackAndFailureFences(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
 	s, req := projectionServer(t)
 	a := &observingProjectionAgent{fakeAgent: &fakeAgent{}, path: s.ManagedProjectionPath, reject: true}
@@ -224,6 +227,7 @@ func testProjection(t *testing.T, runOpID string, seq int64) *domain.ManagedProj
 }
 
 func TestManagedProjectionAtomicWriteAndLoadRejectsSymlink(t *testing.T) {
+	t.Parallel()
 	dir := t.TempDir()
 	path := filepath.Join(dir, "projection.json")
 	p := testProjection(t, "run-1", 1)
@@ -250,6 +254,7 @@ func TestManagedProjectionAtomicWriteAndLoadRejectsSymlink(t *testing.T) {
 }
 
 func TestManagedProjectionStageRejectsSameSequenceConflict(t *testing.T) {
+	t.Parallel()
 	s, req := projectionServer(t)
 	s.markProjectionPending(req.ManagedProjection, "failed")
 	req.RunOpID = "run-2"
@@ -260,6 +265,7 @@ func TestManagedProjectionStageRejectsSameSequenceConflict(t *testing.T) {
 }
 
 func TestManagedProjectionRejectsHotPrivilegeAndIdentityChanges(t *testing.T) {
+	t.Parallel()
 	s, req := projectionServer(t)
 	s.Agent = &observingProjectionAgent{fakeAgent: &fakeAgent{}, path: s.ManagedProjectionPath}
 	s.RuntimeReady = func(context.Context) bool { return true }
@@ -309,6 +315,7 @@ func mustFileMode(t *testing.T, path string) os.FileMode {
 }
 
 func TestManagedProjectionLimitationLifecycle(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
 	s, req := projectionServer(t)
 	a := &observingProjectionAgent{fakeAgent: &fakeAgent{}, path: s.ManagedProjectionPath, reject: true}
@@ -347,6 +354,7 @@ func TestManagedProjectionLimitationLifecycle(t *testing.T) {
 }
 
 func TestMergeSortedUniqueSortsAndDeduplicates(t *testing.T) {
+	t.Parallel()
 	if got := mergeSortedUnique(nil, nil); got != nil {
 		t.Fatalf("empty merge = %v, want nil", got)
 	}
@@ -397,6 +405,7 @@ func (a *failingProjectionAgent) SyncCapabilities(ctx context.Context, plan json
 }
 
 func TestOpStartRuntimeEarlyFailuresReturnPendingPolicyReceipt(t *testing.T) {
+	t.Parallel()
 	sentinel := errors.New("boom")
 	cases := []struct {
 		name  string

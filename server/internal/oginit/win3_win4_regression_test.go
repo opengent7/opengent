@@ -22,6 +22,7 @@ import (
 )
 
 func TestCopyProcessOutputBadConditions10kLines1MBLineAndSlowWriter(t *testing.T) {
+	t.Parallel()
 	t.Run("10k lines with secret redaction and exact visible output", func(t *testing.T) {
 		var in bytes.Buffer
 		wantVisible := 0
@@ -159,6 +160,7 @@ func TestCopyProcessOutputBadConditions10kLines1MBLineAndSlowWriter(t *testing.T
 }
 
 func TestSelfCheckConcurrentDeterministicOrderAndCancel(t *testing.T) {
+	t.Parallel()
 	home := t.TempDir()
 	var inFlight atomic.Int32
 	var maxInFlight atomic.Int32
@@ -205,6 +207,7 @@ func TestSelfCheckConcurrentDeterministicOrderAndCancel(t *testing.T) {
 }
 
 func TestACPInstallConcurrentPlatformPackCancelsOnIntegrityFailure(t *testing.T) {
+	t.Parallel()
 	mainBytes := []byte("main-pkg")
 	plat0Bytes := []byte("plat-0-pkg")
 	plat1Bytes := []byte("plat-1-pkg")
@@ -274,6 +277,7 @@ func TestACPInstallConcurrentPlatformPackCancelsOnIntegrityFailure(t *testing.T)
 }
 
 func TestCopyProcessOutputFlushesCompletedLineBeforePartialLineBlocks(t *testing.T) {
+	t.Parallel()
 	pr, pw := io.Pipe()
 	defer func() { _ = pw.Close() }()
 
@@ -315,6 +319,7 @@ type funcWriter func([]byte) (int, error)
 func (f funcWriter) Write(b []byte) (int, error) { return f(b) }
 
 func TestACPInstallPreservesIntegrityErrorOverSiblingExitError(t *testing.T) {
+	t.Parallel()
 	mainBytes := []byte("main-pkg")
 	platBytes := []byte("plat-pkg")
 	sumOf := func(b []byte) string {
