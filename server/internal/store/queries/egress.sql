@@ -33,6 +33,12 @@ ON CONFLICT (tenant_id, preset) DO UPDATE SET enabled = EXCLUDED.enabled, update
 SELECT id, tenant_id, project_id FROM agent_instances
 WHERE node_id = sqlc.arg('node_id') AND state = ANY(sqlc.arg('states')::text[]);
 
+-- name: ListNodesEgressInstances :many
+-- scope: platform 出站策略同步任务按节点批次列出承载的实例。
+SELECT node_id::text AS node_id, id, tenant_id, project_id FROM agent_instances
+WHERE node_id = ANY(sqlc.arg('node_ids')::text[]) AND state = ANY(sqlc.arg('states')::text[])
+ORDER BY node_id, id;
+
 -- name: ListTunnelEgressInstances :many
 -- scope: platform 出站策略同步任务列出经实例主动隧道出站的实例。
 SELECT id, tenant_id, project_id FROM agent_instances
