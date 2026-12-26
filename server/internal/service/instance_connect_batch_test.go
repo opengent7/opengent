@@ -210,6 +210,7 @@ type connectBatchFakeDB struct {
 	recheckInstErr        error
 	lockInst              *sqlc.AgentInstance
 	onGetInstanceForShare func()
+	onGetMembership       func()
 	accessRow             sqlc.GetInstanceAccessRowRow
 	accessRowErr          error
 	projectRole           string
@@ -534,6 +535,9 @@ func (db *connectBatchFakeDB) queryRow(ctx context.Context, readOnly bool, query
 		}
 		return grantRow(g.ID, g.TenantID, g.ProjectID, g.InstanceID, g.OwnerID, g.RequesterID, g.Status, g.Kind, g.ExpiresAt.Time)
 	case strings.Contains(query, "-- name: GetMembership "):
+		if db.onGetMembership != nil {
+			db.onGetMembership()
+		}
 		if db.membershipErr != nil {
 			return instanceErrorRow{err: db.membershipErr}
 		}
@@ -1721,6 +1725,48 @@ func TestIssueGatewayTicket_PostLockExpirationSemantics(t *testing.T) {
 				}
 				if got := errs.From(err).Code; got != errs.CodeNotFound {
 					t.Fatalf("code = %q (err=%v), want CodeNotFound", got, err)
+				}
+				if db.createTicketCalls.Load() != 0 || db.auditCalls.Load() != 0 || base.txRollbacks.Load() != 1 {
+					t.Fatalf("writes=%d audits=%d rollbacks=%d, want 0/0/1",
+						db.createTicketCalls.Load(), db.auditCalls.Load(), base.txRollbacks.Load())
+				}
+			})
+		}
+	})
+
+	t.Run("non_owner_session_expires_during_access_check", func(t *testing.T) {
+		t.Parallel()
+		for _, mode := range connectStoreModes() {
+			t.Run(mode.name, func(t *testing.T) {
+				t.Parallel()
+				clk := &advancingClock{now: start}
+				db := defaultConnectFakeDB()
+				db.sessionExpiresAt = start.Add(5 * time.Second)
+				db.grant = &sqlc.BreakGlassGrant{
+					ID:          accessTestGrantID,
+					TenantID:    "tnt_1",
+					ProjectID:   "prj_1",
+					InstanceID:  "ins_1",
+					OwnerID:     "usr_owner",
+					RequesterID: "usr_admin",
+					Status:      domain.BreakGlassActive,
+					Kind:        domain.GrantKindBreakGlass,
+					ExpiresAt:   pgtype.Timestamptz{Time: start.Add(time.Hour), Valid: true},
+				}
+				db.membershipRole = authz.TenantAdmin
+				db.onGetMembership = func() {
+					clk.Advance(10 * time.Second)
+				}
+				st, base := mode.make(db)
+				svc := &InstanceService{store: st, clock: clk, audit: audit.NewRecorder(clk)}
+				ctx := ownerConnectCtx("usr_admin", "ses_1", authz.TenantAdmin)
+
+				_, err := svc.IssueGatewayTicket(ctx, "ins_1")
+				if err == nil {
+					t.Fatal("expected IssueGatewayTicket to reject non-owner session expired during access check")
+				}
+				if got := errs.From(err).Code; got != errs.CodeUnauthenticated {
+					t.Fatalf("code = %q (err=%v), want CodeUnauthenticated", got, err)
 				}
 				if db.createTicketCalls.Load() != 0 || db.auditCalls.Load() != 0 || base.txRollbacks.Load() != 1 {
 					t.Fatalf("writes=%d audits=%d rollbacks=%d, want 0/0/1",

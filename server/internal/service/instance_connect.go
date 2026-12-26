@@ -1023,7 +1023,7 @@ func (s *InstanceService) IssueGatewayTicket(ctx context.Context, instanceID str
 				policyBatchErr := store.Batch(ctx, tx, q, buildConnectReadSteps(ctx, connectBatchReadSpec{
 					tenantID:        sc.TenantID,
 					instanceID:      instanceID,
-					now:             readNow,
+					now:             s.clock.Now(),
 					skipInstance:    true,
 					skipAccessRow:   true,
 					speculativeRTID: speculativeRTID,
