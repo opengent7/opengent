@@ -575,7 +575,7 @@ test("buildPreflightPlan schedules comment-hygiene (skipping testdata/gen and bl
   assert.equal(broadSuites.find((s) => s.id === "pre-closeout-go-integration")?.command, "make test-int");
 });
 
-test("t3code-fast-check.sh verifies colocated discovery on committed tests, Node 24 MISE_DATA_DIR fallback, outer gitlink union, cap->NOT_RUN, and vp exit 2->FAIL", () => {
+test("t3code-fast-check.sh verifies colocated discovery on committed tests, Node 24 MISE_DATA_DIR fallback, outer gitlink union, cap->NOT_RUN, and vp exit 2->FAIL", async () => {
   if (cleanBaseEnv.OG_ISOLATION_CHILD_SENTINEL) {
     appendFileSync(cleanBaseEnv.OG_ISOLATION_CHILD_SENTINEL, "harness-t3-fast-check\n");
   }
@@ -682,11 +682,11 @@ exec "${process.execPath}" "$@"
     writeFileSync(
       join(t3Dir, "node_modules/.bin/vp"),
       `#!/usr/bin/env bash
-printf 'vp' >> "${vpLog}"
+line="vp"
 for a in "$@"; do
-  printf ' [%s]' "$a" >> "${vpLog}"
+  line="$line [$a]"
 done
-printf '\\n' >> "${vpLog}"
+printf '%s\\n' "$line" >> "${vpLog}"
 if [ "\${1:-}" = "test" ]; then
   if [ "\${OPENGENT_REMOTE+set}" = "set" ]; then
     printf 'set:%s\\n' "$OPENGENT_REMOTE" >> "${vpTestEnvLog}"
@@ -809,8 +809,88 @@ exec ${JSON.stringify(process.execPath)} "$@"
     writeFileSync(tsgoExitFile, "2\n");
     const tsgoExit2Res = explicitDashCheck.runner(outerRepo, { env: tsgoEnv });
     assert.equal(tsgoExit2Res.status, "FAIL", "effect-tsgo lint exiting 2 must map to FAIL, not BLOCKED");
-    assert.equal(readFileSyncSafe(vpLog).includes("vp [test]"), false, "test step must not run after effect-tsgo lint fails");
+    // In serial fail-fast opt-out mode, test step must still short-circuit after effect-tsgo lint fails.
+    writeFileSync(vpLog, "");
+    const tsgoSerialRes = explicitDashCheck.runner(outerRepo, { env: { ...tsgoEnv, T3_FAST_CHECK_SERIAL: "1" } });
+    assert.equal(tsgoSerialRes.status, "FAIL", "effect-tsgo lint exiting 2 in serial mode must map to FAIL, not BLOCKED");
+    assert.equal(readFileSyncSafe(vpLog).includes("vp [test]"), false, "test step must not run after effect-tsgo lint fails in serial mode");
     rmSync(join(t3Dir, "node_modules/@effect"), { recursive: true, force: true });
+
+    // Signal cleanup on INT, TERM, HUP in parallel t3code-fast-check.sh must terminate descendant processes.
+    const hangPidFile = join(work, "vp-hang-descendant.pid");
+    const origVp = readFileSyncSafe(join(t3Dir, "node_modules/.bin/vp"));
+    writeFileSync(
+      join(t3Dir, "node_modules/.bin/vp"),
+      `#!/usr/bin/env bash
+if [ "\${1:-}" = "test" ]; then
+  sleep 30 &
+  printf '%s\n' "$!" > "${hangPidFile}.tmp"
+  mv "${hangPidFile}.tmp" "${hangPidFile}"
+  wait
+  exit 0
+fi
+exit 0
+`,
+      { mode: 0o755 },
+    );
+    const readValidPid = (filePath) => {
+      if (!existsSync(filePath)) return null;
+      const raw = readFileSyncSafe(filePath).trim();
+      if (!/^[1-9][0-9]*$/.test(raw)) return null;
+      const pid = Number(raw);
+      return Number.isSafeInteger(pid) && pid > 1 ? pid : null;
+    };
+    const expectedCodes = { SIGINT: 130, SIGTERM: 143, SIGHUP: 129 };
+    for (const sig of ["SIGINT", "SIGTERM", "SIGHUP"]) {
+      rmSync(hangPidFile, { force: true });
+      const child = spawn("bash", ["scripts/t3code-fast-check.sh", "--", "--config=custom.ts"], {
+        cwd: outerRepo,
+        env: envNode22WithMise24,
+        stdio: "ignore",
+      });
+      let descPid = null;
+      try {
+        const deadline = Date.now() + 5000;
+        while (Date.now() < deadline) {
+          descPid = readValidPid(hangPidFile);
+          if (descPid !== null) break;
+          await new Promise((r) => setTimeout(r, 30));
+        }
+        assert.ok(descPid !== null, `${sig}: valid descendant pid (>1) was not written`);
+        const killStarted = Date.now();
+        child.kill(sig);
+        const closed = await new Promise((resolve) => {
+          const timer = setTimeout(() => resolve({ timedOut: true, code: null, signal: null }), 5000);
+          child.once("close", (code, signal) => {
+            clearTimeout(timer);
+            resolve({ timedOut: false, code, signal });
+          });
+        });
+        assert.equal(closed.timedOut, false, `${sig}: parent did not terminate within 5s`);
+        assert.ok(Date.now() - killStarted < 5000, `${sig}: termination took too long`);
+        assert.ok(
+          closed.signal === sig || closed.code === expectedCodes[sig],
+          `${sig}: unexpected exit status code=${closed.code} signal=${closed.signal}`,
+        );
+        await new Promise((r) => setTimeout(r, 80));
+        let alive = true;
+        try {
+          process.kill(descPid, 0);
+        } catch {
+          alive = false;
+        }
+        assert.equal(alive, false, `${sig}: t3code-fast-check descendant pid ${descPid} survived signal`);
+      } finally {
+        if (child.exitCode === null && child.signalCode === null) {
+          try { child.kill("SIGKILL"); } catch {}
+        }
+        const finalDescPid = descPid ?? readValidPid(hangPidFile);
+        if (finalDescPid !== null) {
+          try { process.kill(finalDescPid, "SIGKILL"); } catch {}
+        }
+      }
+    }
+    writeFileSync(join(t3Dir, "node_modules/.bin/vp"), origVp, { mode: 0o755 });
 
     // > 50 changed files must return exit 3 -> NOT RUN, never false PASS.
     for (let i = 0; i < 51; i++) {
@@ -1052,9 +1132,9 @@ exit 0
     writeFileSync(
       join(t3Diverged, "node_modules/.bin/vp"),
       `#!/usr/bin/env bash
-printf 'vp' >> "${divergedVpLog}"
-for a in "$@"; do printf ' [%s]' "$a" >> "${divergedVpLog}"; done
-printf '\\n' >> "${divergedVpLog}"
+line="vp"
+for a in "$@"; do line="$line [$a]"; done
+printf '%s\\n' "$line" >> "${divergedVpLog}"
 exit 0
 `,
       { mode: 0o755 },
@@ -1513,7 +1593,7 @@ test("Git fixture tests and scripts-node-tests runner preserve caller GIT_INDEX_
       `offline-and-publish Git fixtures failed under caller GIT_INDEX_FILE:\n${offlinePopulatedRun.stdout}\n${offlinePopulatedRun.stderr}`,
     );
     assert.equal(/Skipping running files|recursive/i.test(`${offlinePopulatedRun.stdout}\n${offlinePopulatedRun.stderr}`), false);
-    assert.match(offlinePopulatedRun.stdout, /pass 4\b/);
+    assert.match(offlinePopulatedRun.stdout, /pass 5\b/);
 
     assert.equal(offlineAbsentIndexRun.status, 0, `${offlineAbsentIndexRun.stdout}\n${offlineAbsentIndexRun.stderr}`);
     assert.match(offlineAbsentIndexRun.stdout, /pass 1\b/);
@@ -1612,11 +1692,11 @@ exec ${JSON.stringify(process.execPath)} "$@"
     writeFileSync(
       join(t3Dir, "node_modules/.bin/vp"),
       `#!/usr/bin/env bash
-printf 'vp' >> "${vpLog}"
+line="vp"
 for a in "$@"; do
-  printf ' [%s]' "$a" >> "${vpLog}"
+  line="$line [$a]"
 done
-printf '\\n' >> "${vpLog}"
+printf '%s\\n' "$line" >> "${vpLog}"
 if [ "\${1:-}" = "test" ]; then
   if [ "\${OPENGENT_REMOTE+set}" = "set" ]; then
     printf 'set:%s\\n' "$OPENGENT_REMOTE" >> "${vpEnvLog}"
@@ -2835,11 +2915,11 @@ exec ${JSON.stringify(process.execPath)} "$@"
     writeFileSync(
       join(t3Dir, "node_modules/.bin/vp"),
       `#!/usr/bin/env bash
-printf 'vp' >> "${vpLog}"
+line="vp"
 for a in "$@"; do
-  printf ' [%s]' "$a" >> "${vpLog}"
+  line="$line [$a]"
 done
-printf '\\n' >> "${vpLog}"
+printf '%s\\n' "$line" >> "${vpLog}"
 exit 0
 `,
       { mode: 0o755 },
