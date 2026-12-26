@@ -34,29 +34,39 @@ func (s *NotificationService) List(ctx context.Context, id auth.Identity, unread
 	if err != nil {
 		return nil, err
 	}
-	page := &NotificationPage{}
-	err = s.store.WithScope(ctx, store.Scope{UserID: id.UserID}, func(q *sqlc.Queries) error {
-		rows, err := q.ListNotificationsPage(ctx, sqlc.ListNotificationsPageParams{
-			UserID: id.UserID, UnreadOnly: unreadOnly, BeforeCreatedAt: beforeAt, BeforeID: beforeID, PageLimit: pageLimit(size),
-		})
-		if err != nil {
+	var (
+		rows        []sqlc.Notification
+		unreadCount int64
+	)
+	err = withScopeReadBatch(ctx, s.store, store.Scope{UserID: id.UserID, ReadOnly: true},
+		func(q *sqlc.Queries) error {
+			var err error
+			rows, err = q.ListNotificationsPage(ctx, sqlc.ListNotificationsPageParams{
+				UserID: id.UserID, UnreadOnly: unreadOnly, BeforeCreatedAt: beforeAt, BeforeID: beforeID, PageLimit: pageLimit(size),
+			})
 			return err
-		}
-		p, err := buildPageErr(rows, size,
-			func(r sqlc.Notification) (time.Time, string) { return r.CreatedAt.Time, r.ID },
-			newNotificationView,
-		)
-		if err != nil {
+		},
+		func(q *sqlc.Queries) error {
+			var err error
+			unreadCount, err = q.CountUnreadNotifications(ctx, id.UserID)
 			return err
-		}
-		page.Items, page.NextPageToken = p.Items, p.NextPageToken
-		page.UnreadCount, err = q.CountUnreadNotifications(ctx, id.UserID)
-		return err
-	})
+		},
+	)
 	if err != nil {
 		return nil, fmt.Errorf("list notifications for %s: %w", id.UserID, err)
 	}
-	return page, nil
+	p, err := buildPageErr(rows, size,
+		func(r sqlc.Notification) (time.Time, string) { return r.CreatedAt.Time, r.ID },
+		newNotificationView,
+	)
+	if err != nil {
+		return nil, fmt.Errorf("list notifications for %s: %w", id.UserID, err)
+	}
+	return &NotificationPage{
+		Items:         p.Items,
+		NextPageToken: p.NextPageToken,
+		UnreadCount:   unreadCount,
+	}, nil
 }
 
 func (s *NotificationService) MarkRead(ctx context.Context, id auth.Identity, notificationID string) error {
