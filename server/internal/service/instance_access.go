@@ -445,6 +445,7 @@ func resolveRoute(ctx context.Context, q *sqlc.Queries, r sqlc.GetInstanceRouteR
 		return InstanceRoute{}, err
 	}
 	route := identity
+	route.MCPPolicyChecked = false
 	route.InstanceID, route.TenantID, route.NodeID = r.ID, r.TenantID, r.NodeID.String
 	route.AccessKind = string(dec.Kind)
 	route.AllowedScopes = accessScopesForDecision(dec)
@@ -472,6 +473,9 @@ func resolveRoute(ctx context.Context, q *sqlc.Queries, r sqlc.GetInstanceRouteR
 		}
 		if !allowed {
 			return InstanceRoute{}, errs.NotFound("endpoint")
+		}
+		if req.MCP && req.PreviewPort == 0 {
+			route.MCPPolicyChecked = true
 		}
 	}
 	inst := sqlc.AgentInstance{ID: r.ID, TenantID: r.TenantID, RuntimeVersionID: r.RuntimeVersionID, SandboxRuntimeVersionID: r.SandboxRuntimeVersionID, PolicyRemotePending: r.PolicyRemotePending}
