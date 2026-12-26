@@ -410,6 +410,7 @@ type Querier interface {
 	FinishModelGatewayOperation(ctx context.Context, arg FinishModelGatewayOperationParams) (ModelGatewayOperation, error)
 	FinishOperation(ctx context.Context, arg FinishOperationParams) (Operation, error)
 	FinishSSHInstall(ctx context.Context, arg FinishSSHInstallParams) error
+	GetActiveApiTokenByID(ctx context.Context, arg GetActiveApiTokenByIDParams) (GetActiveApiTokenByIDRow, error)
 	GetActiveApiTokenUser(ctx context.Context, arg GetActiveApiTokenUserParams) (GetActiveApiTokenUserRow, error)
 	GetActiveBreakGlassGrant(ctx context.Context, arg GetActiveBreakGlassGrantParams) (BreakGlassGrant, error)
 	GetActiveModelGatewayOperation(ctx context.Context, arg GetActiveModelGatewayOperationParams) (ModelGatewayOperation, error)

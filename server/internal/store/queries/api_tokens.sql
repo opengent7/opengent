@@ -8,6 +8,12 @@ SELECT * FROM api_tokens
 WHERE user_id = sqlc.arg('user_id') AND revoked_at IS NULL AND expires_at > sqlc.arg('now')
 ORDER BY created_at DESC;
 
+-- name: GetActiveApiTokenByID :one
+SELECT id, scopes
+FROM api_tokens
+WHERE id = sqlc.arg('id') AND user_id = sqlc.arg('user_id')
+  AND revoked_at IS NULL AND (expires_at IS NULL OR expires_at > sqlc.arg('now')::timestamptz);
+
 -- name: CountUserApiTokens :one
 SELECT count(*) FROM api_tokens WHERE user_id = sqlc.arg('user_id') AND revoked_at IS NULL AND expires_at > sqlc.arg('now');
 

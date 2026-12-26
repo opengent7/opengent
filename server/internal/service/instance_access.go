@@ -302,16 +302,21 @@ func checkRouteIdentity(ctx context.Context, q *sqlc.Queries, identity InstanceR
 	if err := validateSessionUser(user, err, ""); err != nil {
 		return err
 	}
-	tokens, err := q.ListUserApiTokens(ctx, sqlc.ListUserApiTokensParams{UserID: identity.UserID, Now: ts(now)})
+	token, err := q.GetActiveApiTokenByID(ctx, sqlc.GetActiveApiTokenByIDParams{
+		ID:     identity.APITokenID,
+		UserID: identity.UserID,
+		Now:    ts(now),
+	})
+	if errors.Is(err, pgx.ErrNoRows) {
+		return errInvalidSession
+	}
 	if err != nil {
 		return err
 	}
-	for _, token := range tokens {
-		if token.ID == identity.APITokenID && slices.Equal(token.Scopes, identity.APITokenScopes) {
-			return nil
-		}
+	if token.ID != identity.APITokenID || !slices.Equal(token.Scopes, identity.APITokenScopes) {
+		return errInvalidSession
 	}
-	return errInvalidSession
+	return nil
 }
 
 func (s *InstanceAccessService) authorize(ctx context.Context, identity InstanceRoute, instanceID string, wake bool) (InstanceRoute, error) {
