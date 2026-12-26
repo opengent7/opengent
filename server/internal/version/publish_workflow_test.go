@@ -2,6 +2,7 @@ package version_test
 
 import (
 	"encoding/json"
+	"maps"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -311,16 +312,7 @@ func TestDetectPublishTargetsMatchesGoListSoundness(t *testing.T) {
 		"runtime-agent": "runtime",
 	}
 
-	cmdNames := []string{
-		"server",
-		"gateway",
-		"node",
-		"egress",
-		"operator",
-		"relay",
-		"og-init",
-		"runtime-agent",
-	}
+	cmdNames := slices.Sorted(maps.Keys(cmdToTarget))
 	listArgs := make([]string, 0, 4+len(cmdNames))
 	listArgs = append(listArgs, "list", "-C", serverDir, "-f", "{{.ImportPath}}\t{{range .Deps}}{{.}} {{end}}")
 	for _, cmdName := range cmdNames {
@@ -332,6 +324,7 @@ func TestDetectPublishTargetsMatchesGoListSoundness(t *testing.T) {
 	}
 
 	pkgExpectedTargets := make(map[string]map[string]bool)
+	seenCmds := make(map[string]bool, len(cmdNames))
 	for line := range strings.SplitSeq(strings.TrimSpace(string(out)), "\n") {
 		if line == "" {
 			continue
@@ -345,6 +338,7 @@ func TestDetectPublishTargetsMatchesGoListSoundness(t *testing.T) {
 		if !found {
 			t.Fatalf("unexpected cmd import path %q", importPath)
 		}
+		seenCmds[cmdName] = true
 		for dep := range strings.FieldsSeq(depsField) {
 			if !strings.HasPrefix(dep, modPrefix) {
 				continue
@@ -355,6 +349,9 @@ func TestDetectPublishTargetsMatchesGoListSoundness(t *testing.T) {
 			}
 			pkgExpectedTargets[rel][target] = true
 		}
+	}
+	if len(seenCmds) != len(cmdToTarget) {
+		t.Fatalf("go list returned %d commands (%v), want %d (%v)", len(seenCmds), seenCmds, len(cmdToTarget), cmdNames)
 	}
 
 	samplePkgs := []string{

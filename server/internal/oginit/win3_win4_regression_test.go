@@ -22,7 +22,6 @@ import (
 )
 
 func TestCopyProcessOutputBadConditions10kLines1MBLineAndSlowWriter(t *testing.T) {
-	t.Parallel()
 	t.Run("10k lines with secret redaction and exact visible output", func(t *testing.T) {
 		var in bytes.Buffer
 		wantVisible := 0
