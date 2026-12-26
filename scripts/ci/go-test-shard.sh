@@ -1,6 +1,7 @@
 #!/usr/bin/env bash
 # CI Go 集成测试分片：scripts/ci/go-test-shard.sh <分片数> <序号>
-# 将 server/test 与 server/internal/service 拆至测试/模糊/示例函数，与其余包按估计耗时做 LPT 分配。
+# 通过单次 go list + scripts/ci/list-go-tests.mjs 零编译枚举 server/test 与 server/internal/service
+# 的测试/模糊/示例函数，与其余包按估计耗时做 LPT 分配。
 # 兼容 macOS Bash 3.2 与 Linux Bash 5+，所有枚举与排序步骤显式检查退出码，杜绝静默漏跑。
 set -euo pipefail
 
@@ -18,6 +19,8 @@ fi
 SCRIPT_DIR="$(cd "$(dirname "$0")" && pwd)"
 REPO_ROOT="$(cd "$SCRIPT_DIR/../.." && pwd)"
 GO_BIN="${GO_BIN:-go}"
+NODE_BIN="${NODE_BIN:-node}"
+LIST_GO_TESTS="$SCRIPT_DIR/list-go-tests.mjs"
 DURATIONS_FILE="${GO_TEST_DURATIONS_FILE:-$REPO_ROOT/scripts/ci/go-test-durations.txt}"
 
 cd "$REPO_ROOT/server"
@@ -28,15 +31,35 @@ svc="github.com/opengent7/opengent/server/internal/service"
 tmpdir="$(mktemp -d)"
 trap 'rm -rf "$tmpdir"' EXIT
 
-# 1) 分别枚举 server/test、server/internal/service 及全仓包列表；任一步失败立即退出（不吞错）。
-"$GO_BIN" test -tags=integration -list '.*' ./test >"$tmpdir/test_list.raw"
-"$GO_BIN" test -tags=integration -list '.*' ./internal/service >"$tmpdir/svc_list.raw"
-"$GO_BIN" list -tags=integration ./... >"$tmpdir/pkg_list.raw"
+# 1) 单次 go list 枚举 -tags=integration 下的全仓包与活跃测试文件，再由 list-go-tests.mjs 零编译提取
+#    server/test 与 server/internal/service 的测试函数；任一步失败立即退出（不吞错）。
+go_list_fmt='{{.ImportPath}}{{"\t"}}{{.Dir}}{{"\t"}}{{range $i, $f := .TestGoFiles}}{{if $i}},{{end}}{{$f}}{{end}}{{"\t"}}{{range $i, $f := .XTestGoFiles}}{{if $i}},{{end}}{{$f}}{{end}}'
+"$GO_BIN" list -tags=integration -f "$go_list_fmt" ./... >"$tmpdir/pkg_meta.tsv"
 
-if [ ! -s "$tmpdir/pkg_list.raw" ]; then
+if [ ! -s "$tmpdir/pkg_meta.tsv" ]; then
   echo "go list -tags=integration ./... returned empty package list" >&2
   exit 1
 fi
+
+cut -f1 "$tmpdir/pkg_meta.tsv" >"$tmpdir/pkg_list.raw"
+
+# 零编译枚举单包测试函数；若遇到 list-go-tests.mjs 无法静态证明的签名（退出码 65）或结果为空，
+# 自动回退到原生 `go test -tags=integration -list '.*'`，既保证健全性也确保畸形测试函数 fail-closed。
+discover_pkg_tests() {
+  local import_path=$1 rel_pkg=$2 out_file=$3 rc=0
+  "$NODE_BIN" "$LIST_GO_TESTS" --pkg "$import_path" "$tmpdir/pkg_meta.tsv" >"$out_file" || rc=$?
+  if [ "$rc" -eq 65 ]; then
+    echo "fallback to go test -list for $rel_pkg (signature requires Go compiler verification)" >&2
+    "$GO_BIN" test -tags=integration -list '.*' "$rel_pkg" >"$out_file"
+  elif [ "$rc" -ne 0 ]; then
+    return "$rc"
+  elif [ ! -s "$out_file" ]; then
+    "$GO_BIN" test -tags=integration -list '.*' "$rel_pkg" >"$out_file"
+  fi
+}
+
+discover_pkg_tests "$long" "./test" "$tmpdir/test_list.raw"
+discover_pkg_tests "$svc" "./internal/service" "$tmpdir/svc_list.raw"
 
 # 2) 用 awk 为每项打权（包含 Test*、Fuzz* 与 Example*，避免遗漏模糊种子语料与可执行示例），
 #    随后使用 sort + awk 做确定性 LPT 分片，全部通过临时文件显式传播退出码。
@@ -48,6 +71,7 @@ awk -v long_pkg="$long" -v svc_pkg="$svc" '
   }
   FILENAME == ARGV[2] {
     if ($0 ~ /^(Test|Fuzz|Example)/) {
+      has_t = 1
       w = ($0 in dur) ? dur[$0] : 1
       printf "%d t %s\n", w, $0
     }
@@ -55,6 +79,7 @@ awk -v long_pkg="$long" -v svc_pkg="$svc" '
   }
   FILENAME == ARGV[3] {
     if ($0 ~ /^(Test|Fuzz|Example)/) {
+      has_s = 1
       if ($0 in dur) {
         w = dur[$0]
       } else if ($0 ~ /[Ii]ntegration/) {
@@ -67,7 +92,7 @@ awk -v long_pkg="$long" -v svc_pkg="$svc" '
     next
   }
   FILENAME == ARGV[4] {
-    if ($0 == "" || $0 == long_pkg || $0 == svc_pkg) next
+    if ($0 == "" || (has_t && $0 == long_pkg) || (has_s && $0 == svc_pkg)) next
     w = 1
     if ($0 == "github.com/opengent7/opengent/server/internal/store") w = 231
     else if ($0 == "github.com/opengent7/opengent/server/internal/lifecycle") w = 74
