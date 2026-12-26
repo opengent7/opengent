@@ -2,9 +2,14 @@ package telemetry
 
 import (
 	"context"
+	"crypto/sha256"
+	"encoding/hex"
 	"encoding/json"
+	"fmt"
 	"net/http"
 	"net/http/httptest"
+	"sort"
+	"strings"
 	"sync"
 	"sync/atomic"
 	"testing"
@@ -256,4 +261,338 @@ func TestBuildTracesAndMetricsEdgeCases(t *testing.T) {
 	require.Len(t, reqMetric.Sum.DataPoints, 1, "identical attributes should aggregate into one batch data point")
 	require.Equal(t, "2", reqMetric.Sum.DataPoints[0].AsInt)
 	require.NotEmpty(t, reqMetric.Sum.DataPoints[0].StartTimeUnixNano)
+}
+
+func refKVStr(k, v string) map[string]any {
+	return map[string]any{"key": k, "value": map[string]any{"stringValue": v}}
+}
+
+func refKVInt(k string, v int64) map[string]any {
+	return map[string]any{"key": k, "value": map[string]any{"intValue": fmt.Sprintf("%d", v)}}
+}
+
+func refKVDouble(k string, v float64) map[string]any {
+	return map[string]any{"key": k, "value": map[string]any{"doubleValue": v}}
+}
+
+func refKVBool(k string, v bool) map[string]any {
+	return map[string]any{"key": k, "value": map[string]any{"boolValue": v}}
+}
+
+func buildTracesPayloadRef(serviceName string, events []LLMSpanEvent, includeBodies bool) map[string]any {
+	spans := make([]map[string]any, 0, len(events))
+	for _, ev := range events {
+		end := ev.OccurredAt.UTC()
+		dur := time.Duration(ev.LatencyMS) * time.Millisecond
+		if dur < 0 {
+			dur = 0
+		}
+		start := end.Add(-dur)
+		sum := sha256.Sum256([]byte(ev.RequestID))
+		traceID := hex.EncodeToString(sum[:16])
+		spanID := hex.EncodeToString(sum[16:24])
+
+		attrs := []map[string]any{
+			refKVStr("gen_ai.operation.name", "chat"),
+			refKVStr("gen_ai.system", genAISystem(ev.ClientProtocol)),
+			refKVStr("gen_ai.request.model", ev.RequestedModel),
+			refKVStr("opengent.tenant.id", ev.TenantID),
+			refKVStr("opengent.project.id", ev.ProjectID),
+			refKVStr("opengent.caller.kind", ev.CallerKind),
+			refKVInt("http.response.status_code", int64(ev.StatusCode)),
+			refKVInt("server.latency_ms", ev.LatencyMS),
+			refKVBool("gen_ai.request.stream", ev.Stream),
+		}
+		if ev.ServedModel != "" {
+			attrs = append(attrs, refKVStr("gen_ai.response.model", ev.ServedModel))
+		}
+		if ev.RouteGroupID != "" {
+			attrs = append(attrs, refKVStr("opengent.route_group.id", ev.RouteGroupID))
+		}
+		if ev.ProviderID != "" {
+			attrs = append(attrs, refKVStr("opengent.provider.id", ev.ProviderID))
+		}
+		if ev.InputTokens > 0 {
+			attrs = append(attrs, refKVInt("gen_ai.usage.input_tokens", ev.InputTokens))
+		}
+		if ev.OutputTokens > 0 {
+			attrs = append(attrs, refKVInt("gen_ai.usage.output_tokens", ev.OutputTokens))
+		}
+		if ev.CacheReadTokens > 0 {
+			attrs = append(attrs, refKVInt("gen_ai.usage.cache_read.input_tokens", ev.CacheReadTokens))
+		}
+		if ev.CacheWriteTokens > 0 {
+			attrs = append(attrs, refKVInt("gen_ai.usage.cache_creation.input_tokens", ev.CacheWriteTokens))
+		}
+		if ev.ReasoningTokens > 0 {
+			attrs = append(attrs, refKVInt("gen_ai.usage.reasoning_tokens", ev.ReasoningTokens))
+		}
+		if ev.HasFirstByte {
+			attrs = append(attrs, refKVDouble("gen_ai.server.time_to_first_token", float64(ev.FirstByteMS)/1000.0))
+		}
+		if ev.StopReason != "" {
+			attrs = append(attrs, refKVStr("gen_ai.response.finish_reason", ev.StopReason))
+		}
+		if ev.ErrorClass != "" {
+			attrs = append(attrs, refKVStr("error.type", ev.ErrorClass))
+		}
+		if ev.CostAmount != "" {
+			attrs = append(attrs, refKVStr("opengent.cost.amount", ev.CostAmount))
+		}
+		if ev.CostCurrency != "" {
+			attrs = append(attrs, refKVStr("opengent.cost.currency", ev.CostCurrency))
+		}
+		if includeBodies {
+			if ev.RequestBodyPreview != "" {
+				attrs = append(attrs, refKVStr("gen_ai.prompt.preview", ev.RequestBodyPreview))
+			}
+			if ev.ResponseBodyPreview != "" {
+				attrs = append(attrs, refKVStr("gen_ai.completion.preview", ev.ResponseBodyPreview))
+			}
+		}
+
+		statusCode := 1
+		statusMsg := ev.ErrorClass
+		isFailedStatus := ev.Status != "" && ev.Status != "ok" && ev.Status != "succeeded"
+		if isFailedStatus || ev.ErrorClass != "" || ev.StatusCode >= 400 {
+			statusCode = 2
+			if statusMsg == "" && ev.Status != "" {
+				statusMsg = ev.Status
+			}
+		}
+		spanName := "chat"
+		if ev.RequestedModel != "" {
+			spanName = "chat " + ev.RequestedModel
+		}
+		spans = append(spans, map[string]any{
+			"traceId":           traceID,
+			"spanId":            spanID,
+			"name":              spanName,
+			"kind":              3,
+			"startTimeUnixNano": fmt.Sprintf("%d", start.UnixNano()),
+			"endTimeUnixNano":   fmt.Sprintf("%d", end.UnixNano()),
+			"attributes":        attrs,
+			"status": map[string]any{
+				"code":    statusCode,
+				"message": statusMsg,
+			},
+		})
+	}
+	return map[string]any{
+		"resourceSpans": []map[string]any{
+			{
+				"resource": map[string]any{
+					"attributes": []map[string]any{refKVStr("service.name", serviceName)},
+				},
+				"scopeSpans": []map[string]any{
+					{
+						"scope": map[string]any{"name": "opengent.model_gateway", "version": "1.0.0"},
+						"spans": spans,
+					},
+				},
+			},
+		},
+	}
+}
+
+func buildMetricsPayloadRef(serviceName string, events []LLMSpanEvent) map[string]any {
+	type refBucket struct {
+		system      string
+		model       string
+		tenantID    string
+		status      string
+		count       int64
+		inputTok    int64
+		outputTok   int64
+		minStart    time.Time
+		maxEnd      time.Time
+		sumLatencyS float64
+	}
+	buckets := make(map[string]*refBucket, len(events))
+	keys := make([]string, 0, len(events))
+	for _, ev := range events {
+		end := ev.OccurredAt.UTC()
+		dur := time.Duration(ev.LatencyMS) * time.Millisecond
+		if dur < 0 {
+			dur = 0
+		}
+		start := end.Add(-dur)
+		sys := genAISystem(ev.ClientProtocol)
+		k := sys + "\x00" + ev.RequestedModel + "\x00" + ev.TenantID + "\x00" + ev.Status
+		b, ok := buckets[k]
+		if !ok {
+			b = &refBucket{system: sys, model: ev.RequestedModel, tenantID: ev.TenantID, status: ev.Status, minStart: start, maxEnd: end}
+			buckets[k] = b
+			keys = append(keys, k)
+		}
+		b.count++
+		b.inputTok += ev.InputTokens
+		b.outputTok += ev.OutputTokens
+		b.sumLatencyS += float64(ev.LatencyMS) / 1000.0
+		if start.Before(b.minStart) {
+			b.minStart = start
+		}
+		if end.After(b.maxEnd) {
+			b.maxEnd = end
+		}
+	}
+	sort.Strings(keys)
+
+	reqPoints := make([]map[string]any, 0, len(keys))
+	tokPoints := make([]map[string]any, 0, len(keys)*2)
+	durPoints := make([]map[string]any, 0, len(keys))
+	for _, k := range keys {
+		b := buckets[k]
+		startNano := fmt.Sprintf("%d", b.minStart.UnixNano())
+		endNano := fmt.Sprintf("%d", b.maxEnd.UnixNano())
+		baseAttrs := []map[string]any{
+			refKVStr("gen_ai.system", b.system),
+			refKVStr("gen_ai.request.model", b.model),
+			refKVStr("opengent.tenant.id", b.tenantID),
+			refKVStr("opengent.status", b.status),
+		}
+		reqPoints = append(reqPoints, map[string]any{
+			"attributes":        baseAttrs,
+			"startTimeUnixNano": startNano,
+			"timeUnixNano":      endNano,
+			"asInt":             fmt.Sprintf("%d", b.count),
+		})
+		durPoints = append(durPoints, map[string]any{
+			"attributes":   baseAttrs,
+			"timeUnixNano": endNano,
+			"asDouble":     b.sumLatencyS / float64(b.count),
+		})
+		if b.inputTok > 0 {
+			tokPoints = append(tokPoints, map[string]any{
+				"attributes":        append(append([]map[string]any{}, baseAttrs...), refKVStr("gen_ai.token.type", "input")),
+				"startTimeUnixNano": startNano,
+				"timeUnixNano":      endNano,
+				"asInt":             fmt.Sprintf("%d", b.inputTok),
+			})
+		}
+		if b.outputTok > 0 {
+			tokPoints = append(tokPoints, map[string]any{
+				"attributes":        append(append([]map[string]any{}, baseAttrs...), refKVStr("gen_ai.token.type", "output")),
+				"startTimeUnixNano": startNano,
+				"timeUnixNano":      endNano,
+				"asInt":             fmt.Sprintf("%d", b.outputTok),
+			})
+		}
+	}
+	metrics := []map[string]any{
+		{
+			"name": "opengent.llm.requests",
+			"unit": "{request}",
+			"sum":  map[string]any{"aggregationTemporality": 1, "isMonotonic": true, "dataPoints": reqPoints},
+		},
+		{
+			"name":  "gen_ai.client.operation.duration",
+			"unit":  "s",
+			"gauge": map[string]any{"dataPoints": durPoints},
+		},
+	}
+	if len(tokPoints) > 0 {
+		metrics = append(metrics, map[string]any{
+			"name": "gen_ai.client.token.usage",
+			"unit": "{token}",
+			"sum":  map[string]any{"aggregationTemporality": 1, "isMonotonic": true, "dataPoints": tokPoints},
+		})
+	}
+	return map[string]any{
+		"resourceMetrics": []map[string]any{
+			{
+				"resource": map[string]any{
+					"attributes": []map[string]any{refKVStr("service.name", serviceName)},
+				},
+				"scopeMetrics": []map[string]any{
+					{
+						"scope":   map[string]any{"name": "opengent.model_gateway", "version": "1.0.0"},
+						"metrics": metrics,
+					},
+				},
+			},
+		},
+	}
+}
+
+func TestBuildTracesAndMetricsEquivalence64And512Spans(t *testing.T) {
+	t.Parallel()
+	now := time.Date(2026, 12, 9, 12, 0, 0, 0, time.UTC)
+
+	specialEvents := []LLMSpanEvent{
+		{
+			RequestID:           "lrq_special_1",
+			TenantID:            "tnt_\"quote\"\\slash",
+			ProjectID:           "prj_<tag>&\n\r\t\x01",
+			CallerKind:          "instance",
+			RequestedModel:      "model\u2028\u2029中文🚀",
+			ServedModel:         "served\xffbadutf8",
+			ClientProtocol:      "anthropic",
+			Status:              "failed",
+			ErrorClass:          "rate_limited",
+			StopReason:          "max_tokens",
+			StatusCode:          429,
+			Stream:              true,
+			LatencyMS:           -5,
+			FirstByteMS:         1,
+			HasFirstByte:        true,
+			InputTokens:         0,
+			OutputTokens:        0,
+			OccurredAt:          now,
+			RequestBodyPreview:  "prompt <script>&\"\\\n\t\x00\u2028\u2029\xff",
+			ResponseBodyPreview: "resp\r\nline2",
+		},
+		{
+			RequestID:      strings.Repeat("x", 200),
+			TenantID:       "tnt_2",
+			ProjectID:      "prj_2",
+			RequestedModel: "",
+			ClientProtocol: "gemini",
+			Status:         "succeeded",
+			StatusCode:     200,
+			LatencyMS:      0,
+			InputTokens:    10,
+			OutputTokens:   0,
+			OccurredAt:     now.Add(time.Second),
+		},
+	}
+
+	batches := []struct {
+		name          string
+		serviceName   string
+		events        []LLMSpanEvent
+		includeBodies bool
+	}{
+		{"empty", "opengent-gateway", nil, false},
+		{"special_meta_only", "svc\"<>&\n", specialEvents, false},
+		{"special_with_bodies", "svc\"<>&\n", specialEvents, true},
+		{"batch_64_meta", "opengent-gateway", makeBenchmarkSpanEvents(64), false},
+		{"batch_64_bodies", "opengent-gateway", makeBenchmarkSpanEvents(64), true},
+		{"batch_512_meta", "opengent-gateway", makeBenchmarkSpanEvents(512), false},
+		{"batch_512_bodies", "opengent-gateway", makeBenchmarkSpanEvents(512), true},
+	}
+
+	for _, bc := range batches {
+		t.Run(bc.name, func(t *testing.T) {
+			gotTraceRaw := BuildTracesPayload(bc.serviceName, bc.events, bc.includeBodies)
+			require.True(t, json.Valid(gotTraceRaw), "BuildTracesPayload must emit valid JSON")
+			refTraceRaw, err := json.Marshal(buildTracesPayloadRef(bc.serviceName, bc.events, bc.includeBodies))
+			require.NoError(t, err)
+
+			var gotTraceObj, refTraceObj any
+			require.NoError(t, json.Unmarshal(gotTraceRaw, &gotTraceObj))
+			require.NoError(t, json.Unmarshal(refTraceRaw, &refTraceObj))
+			require.Equal(t, refTraceObj, gotTraceObj, "traces JSON must be semantically identical to reference")
+
+			gotMetricRaw := BuildMetricsPayload(bc.serviceName, bc.events)
+			require.True(t, json.Valid(gotMetricRaw), "BuildMetricsPayload must emit valid JSON")
+			refMetricRaw, err := json.Marshal(buildMetricsPayloadRef(bc.serviceName, bc.events))
+			require.NoError(t, err)
+
+			var gotMetricObj, refMetricObj any
+			require.NoError(t, json.Unmarshal(gotMetricRaw, &gotMetricObj))
+			require.NoError(t, json.Unmarshal(refMetricRaw, &refMetricObj))
+			require.Equal(t, refMetricObj, gotMetricObj, "metrics JSON must be semantically identical to reference")
+		})
+	}
 }

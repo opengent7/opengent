@@ -35,6 +35,7 @@ export function createAppRouter(queryClient: QueryClient) {
     basepath: "/admin",
     context: { queryClient },
     defaultPreload: "intent",
+    defaultPreloadDelay: 150,
     defaultRemountDeps: ({ params }) => params,
     scrollRestoration: false,
   });

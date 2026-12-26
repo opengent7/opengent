@@ -1,6 +1,7 @@
 package relay
 
 import (
+	"bytes"
 	"context"
 	"crypto/rand"
 	"encoding/hex"
@@ -30,10 +31,14 @@ import (
 )
 
 const (
-	connectorHelloTimeout = 10 * time.Second
-	sessionQueueDepth     = 256
-	renewCheckInterval    = time.Hour
-	rejectLogInterval     = time.Minute
+	connectorHelloTimeout  = 10 * time.Second
+	sessionQueueDepth      = 256
+	renewCheckInterval     = time.Hour
+	rejectLogInterval      = time.Minute
+	meterFlushThreshold    = 1 << 20
+	coarseClockDefaultTick = 500 * time.Millisecond
+	coarseClockMinTick     = 10 * time.Millisecond
+	maxIdleCloseWorkers    = 32
 )
 
 type Limits struct {
@@ -69,6 +74,24 @@ type Server struct {
 	pending  map[string]*pendingOpen
 	renewing *session
 	rejects  map[string]int
+
+	coarseNow atomic.Int64
+
+	idleMu      sync.Mutex
+	idleConns   map[*idleEntry]struct{}
+	sweeperRun  bool
+	runActive   bool
+	sweeperStop chan struct{}
+
+	closeMu      sync.Mutex
+	closeQueue   []func()
+	closeWorkers int
+}
+
+type idleEntry struct {
+	conn   *meteredConn
+	idle   time.Duration
+	onIdle func()
 }
 
 type session struct {
@@ -100,12 +123,14 @@ func NewServer(cfg Config) *Server {
 		cfg.Logger = slog.New(slog.DiscardHandler)
 	}
 	s := &Server{
-		cfg:      cfg,
-		adm:      newAdmission(cfg.AllowCIDRs, cfg.Limits.PerIPRate, cfg.Limits.PerIPBurst, cfg.Limits.PerIPConcurrent, cfg.Limits.MaxConcurrent),
-		sessions: map[*session]struct{}{},
-		pending:  map[string]*pendingOpen{},
-		rejects:  map[string]int{},
+		cfg:       cfg,
+		adm:       newAdmission(cfg.AllowCIDRs, cfg.Limits.PerIPRate, cfg.Limits.PerIPBurst, cfg.Limits.PerIPConcurrent, cfg.Limits.MaxConcurrent),
+		sessions:  map[*session]struct{}{},
+		pending:   map[string]*pendingOpen{},
+		rejects:   map[string]int{},
+		idleConns: map[*idleEntry]struct{}{},
 	}
+	s.coarseNow.Store(time.Now().UnixNano())
 	s.metrics = newMetrics(func() float64 { return cfg.Certs.Leaf().NotAfter.Sub(cfg.Clock.Now()).Seconds() })
 	return s
 }
@@ -129,6 +154,17 @@ func (s *Server) Healthy() bool {
 }
 
 func (s *Server) Run(ctx context.Context) {
+	s.idleMu.Lock()
+	s.runActive = true
+	s.ensureSweeperLocked()
+	s.idleMu.Unlock()
+	defer func() {
+		s.idleMu.Lock()
+		s.runActive = false
+		s.maybeStopSweeperLocked()
+		s.idleMu.Unlock()
+	}()
+
 	renew := time.NewTicker(renewCheckInterval)
 	defer renew.Stop()
 	minute := time.NewTicker(rejectLogInterval)
@@ -144,6 +180,116 @@ func (s *Server) Run(ctx context.Context) {
 			s.flushRejects(ctx)
 		}
 	}
+}
+
+func (s *Server) sweepInterval() time.Duration {
+	tick := coarseClockDefaultTick
+	if idle := s.cfg.Limits.IdleTimeout; idle > 0 && idle/4 < tick {
+		tick = max(idle/4, coarseClockMinTick)
+	}
+	return tick
+}
+
+func (s *Server) ensureSweeperLocked() {
+	if s.sweeperRun {
+		return
+	}
+	s.coarseNow.Store(time.Now().UnixNano())
+	stop := make(chan struct{})
+	s.sweeperStop = stop
+	s.sweeperRun = true
+	tick := s.sweepInterval()
+	go s.runSweeper(tick, stop)
+}
+
+func (s *Server) maybeStopSweeperLocked() {
+	if !s.sweeperRun || s.runActive || len(s.idleConns) > 0 {
+		return
+	}
+	close(s.sweeperStop)
+	s.sweeperStop = nil
+	s.sweeperRun = false
+}
+
+func (s *Server) runSweeper(tick time.Duration, stop <-chan struct{}) {
+	ticker := time.NewTicker(tick)
+	defer ticker.Stop()
+	for {
+		select {
+		case <-stop:
+			return
+		case now := <-ticker.C:
+			s.sweepOnce(now.UnixNano(), tick)
+		}
+	}
+}
+
+func (s *Server) sweepOnce(nowNanos int64, tick time.Duration) {
+	s.coarseNow.Store(nowNanos)
+	var expired []func()
+	s.idleMu.Lock()
+	for e := range s.idleConns {
+		e.conn.flush()
+		if e.idle > 0 && nowNanos-e.conn.last.Load() >= int64(e.idle)+int64(tick) {
+			delete(s.idleConns, e)
+			expired = append(expired, e.onIdle)
+		}
+	}
+	s.maybeStopSweeperLocked()
+	s.idleMu.Unlock()
+	s.enqueueIdleCloses(expired)
+}
+
+func (s *Server) enqueueIdleCloses(fns []func()) {
+	if len(fns) == 0 {
+		return
+	}
+	s.closeMu.Lock()
+	s.closeQueue = append(s.closeQueue, fns...)
+	need := min(len(s.closeQueue), maxIdleCloseWorkers-s.closeWorkers)
+	s.closeWorkers += need
+	s.closeMu.Unlock()
+	for range need {
+		go s.runIdleCloseWorker()
+	}
+}
+
+func (s *Server) runIdleCloseWorker() {
+	for {
+		s.closeMu.Lock()
+		if len(s.closeQueue) == 0 {
+			s.closeWorkers--
+			s.closeMu.Unlock()
+			return
+		}
+		fn := s.closeQueue[0]
+		s.closeQueue[0] = nil
+		s.closeQueue = s.closeQueue[1:]
+		if len(s.closeQueue) == 0 && cap(s.closeQueue) > maxIdleCloseWorkers*2 {
+			s.closeQueue = nil
+		}
+		s.closeMu.Unlock()
+		fn()
+	}
+}
+
+func (s *Server) registerConn(m *meteredConn, idle time.Duration, onIdle func()) *idleEntry {
+	e := &idleEntry{conn: m, idle: idle, onIdle: onIdle}
+	s.idleMu.Lock()
+	s.ensureSweeperLocked()
+	s.idleConns[e] = struct{}{}
+	s.idleMu.Unlock()
+	return e
+}
+
+func (s *Server) unregisterConn(e *idleEntry) {
+	if e == nil {
+		return
+	}
+	s.idleMu.Lock()
+	delete(s.idleConns, e)
+	s.maybeStopSweeperLocked()
+	s.idleMu.Unlock()
 }
 
 func connectorPeer(ctx context.Context) error {
@@ -351,11 +497,12 @@ func (s *Server) handle(ctx context.Context, svc relayv1.Service, c net.Conn) {
 	defer release()
 
 	_ = c.SetReadDeadline(time.Now().Add(s.cfg.Limits.HelloTimeout))
-	hello, raw, err := readClientHello(c, s.cfg.Limits.MaxHelloBytes)
+	hello, rawBuf, err := readClientHelloPooled(c, s.cfg.Limits.MaxHelloBytes)
 	if err == nil {
 		err = hello.check(s.cfg.ServerName, svc != relayv1.Service_SERVICE_CREDENTIAL)
 	}
 	if err != nil {
+		rawBuf.release()
 		reason := resultBadHello
 		if errors.Is(err, errSNIMismatch) {
 			reason = resultSNIMismatch
@@ -368,12 +515,13 @@ func (s *Server) handle(ctx context.Context, svc relayv1.Service, c net.Conn) {
 	start := time.Now()
 	res, reason := s.open(ctx, svc, client)
 	if reason != "" {
+		rawBuf.release()
 		s.reject(ctx, label, client, reason, res.err)
 		return
 	}
 	s.metrics.openTime.Observe(time.Since(start).Seconds())
 	s.metrics.conns.WithLabelValues(label, resultForwarded).Inc()
-	s.forward(ctx, label, client, c, res, raw)
+	s.forwardWithBuf(ctx, label, client, c, res, rawBuf.bytes(), rawBuf)
 }
 
 func (s *Server) open(ctx context.Context, svc relayv1.Service, client string) (openResult, string) {
@@ -480,40 +628,58 @@ func (s *Server) pickLocked() *session {
 }
 
 func (s *Server) forward(ctx context.Context, label, client string, c net.Conn, r openResult, raw []byte) {
+	s.forwardWithBuf(ctx, label, client, c, r, raw, nil)
+}
+
+func (s *Server) forwardWithBuf(ctx context.Context, label, client string, c net.Conn, r openResult, raw []byte, rawBuf *helloBuf) {
 	data := r.conn
 	defer r.release()
 	active := s.metrics.active.WithLabelValues(label)
 	active.Inc()
 	defer active.Dec()
 	m := &meteredConn{
-		Conn: c, up: s.metrics.bytes.WithLabelValues(label, "upstream"), down: s.metrics.bytes.WithLabelValues(label, "downstream"),
+		Conn:      c,
+		up:        s.metrics.bytes.WithLabelValues(label, "upstream"),
+		down:      s.metrics.bytes.WithLabelValues(label, "downstream"),
+		coarseNow: &s.coarseNow,
 	}
-	m.touch()
+	defer m.flush()
+	start := time.Now()
+	m.last.Store(start.UnixNano())
 	closeBoth := func() { _ = c.Close(); _ = data.Close() }
 	if ctx.Err() != nil {
+		rawBuf.release()
 		closeBoth()
 		return
 	}
 	stop := context.AfterFunc(ctx, closeBoth)
 	defer stop()
-	if idle := s.cfg.Limits.IdleTimeout; idle > 0 {
-		finished := make(chan struct{})
-		defer close(finished)
-		go m.watchIdle(idle, finished, closeBoth)
-	}
-	start := time.Now()
+	entry := s.registerConn(m, s.cfg.Limits.IdleTimeout, closeBoth)
+	defer func() { s.unregisterConn(entry) }()
 	if ctx.Err() != nil {
+		rawBuf.release()
 		closeBoth()
 		return
 	}
-	if _, err := data.Write(raw); err != nil {
+	wire := raw
+	if rawBuf != nil {
+		wire = bytes.Clone(raw)
+		rawBuf.release()
+	}
+	n, err := data.Write(wire)
+	if n > 0 {
+		m.addUp(int64(n))
+	}
+	if err != nil {
 		closeBoth()
 		return
 	}
-	m.up.Add(float64(len(raw)))
 	stream.Pipe(m, data)
+	s.unregisterConn(entry)
+	entry = nil
+	m.flush()
 	s.cfg.Logger.DebugContext(ctx, "relay connection closed", "service", label, "client_addr", client,
-		"bytes_up", m.nUp.Load()+int64(len(raw)), "bytes_down", m.nDown.Load(), "duration", time.Since(start))
+		"bytes_up", m.totalUp(), "bytes_down", m.totalDown(), "duration", time.Since(start))
 }
 
 func (s *Server) reject(ctx context.Context, label, client, reason string, err error) {
@@ -608,18 +774,75 @@ func (s *Server) handleRenewResponse(ctx context.Context, sess *session, r *rela
 
 type meteredConn struct {
 	net.Conn
-	up, down   interface{ Add(float64) }
-	nUp, nDown atomic.Int64
-	last       atomic.Int64
+	up, down    interface{ Add(float64) }
+	coarseNow   *atomic.Int64
+	flushedUp   atomic.Int64
+	pendingUp   atomic.Int64
+	flushedDown atomic.Int64
+	pendingDown atomic.Int64
+	last        atomic.Int64
 }
 
-func (m *meteredConn) touch() { m.last.Store(time.Now().UnixNano()) }
+func (m *meteredConn) touch() {
+	var now int64
+	if m.coarseNow != nil {
+		now = m.coarseNow.Load()
+	}
+	if now == 0 {
+		now = time.Now().UnixNano()
+	}
+	if m.last.Load() != now {
+		m.last.Store(now)
+	}
+}
+
+func (m *meteredConn) addUp(n int64) {
+	if m.pendingUp.Add(n) >= meterFlushThreshold {
+		m.flushUp()
+	}
+}
+
+func (m *meteredConn) addDown(n int64) {
+	if m.pendingDown.Add(n) >= meterFlushThreshold {
+		m.flushDown()
+	}
+}
+
+func (m *meteredConn) flushUp() {
+	if d := m.pendingUp.Swap(0); d > 0 {
+		m.flushedUp.Add(d)
+		if m.up != nil {
+			m.up.Add(float64(d))
+		}
+	}
+}
+
+func (m *meteredConn) flushDown() {
+	if d := m.pendingDown.Swap(0); d > 0 {
+		m.flushedDown.Add(d)
+		if m.down != nil {
+			m.down.Add(float64(d))
+		}
+	}
+}
+
+func (m *meteredConn) flush() {
+	m.flushUp()
+	m.flushDown()
+}
+
+func (m *meteredConn) totalUp() int64 {
+	return m.flushedUp.Load() + m.pendingUp.Load()
+}
+
+func (m *meteredConn) totalDown() int64 {
+	return m.flushedDown.Load() + m.pendingDown.Load()
+}
 
 func (m *meteredConn) Read(p []byte) (int, error) {
 	n, err := m.Conn.Read(p)
 	if n > 0 {
-		m.nUp.Add(int64(n))
-		m.up.Add(float64(n))
+		m.addUp(int64(n))
 		m.touch()
 	}
 	return n, err
@@ -628,29 +851,10 @@ func (m *meteredConn) Read(p []byte) (int, error) {
 func (m *meteredConn) Write(p []byte) (int, error) {
 	n, err := m.Conn.Write(p)
 	if n > 0 {
-		m.nDown.Add(int64(n))
-		m.down.Add(float64(n))
+		m.addDown(int64(n))
 		m.touch()
 	}
 	return n, err
-}
-
-func (m *meteredConn) watchIdle(idle time.Duration, finished <-chan struct{}, onIdle func()) {
-	t := time.NewTimer(idle)
-	defer t.Stop()
-	for {
-		select {
-		case <-finished:
-			return
-		case <-t.C:
-			since := time.Since(time.Unix(0, m.last.Load()))
-			if since >= idle {
-				onIdle()
-				return
-			}
-			t.Reset(idle - since)
-		}
-	}
 }
 
 func newStreamID() string {

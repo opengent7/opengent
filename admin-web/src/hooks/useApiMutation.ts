@@ -1,4 +1,9 @@
-import { type QueryKey, useMutation, useQueryClient } from "@tanstack/react-query";
+import {
+  type InvalidateQueryFilters,
+  type QueryKey,
+  useMutation,
+  useQueryClient,
+} from "@tanstack/react-query";
 
 import { errorMessage, errorRequestId } from "~/api/errors";
 import { toast } from "~/components/ui/toast";
@@ -9,6 +14,7 @@ type Options<TVars, TResult> = {
   mutationFn: (vars: TVars) => Promise<TResult>;
   success?: string | ((result: TResult, vars: TVars) => string | undefined);
   invalidate?: QueryKey[];
+  invalidateFilters?: (vars: TVars, result: TResult) => InvalidateQueryFilters[];
   onSuccess?: (result: TResult, vars: TVars) => unknown;
   error?: (err: unknown) => string;
   toastError?: boolean;
@@ -22,9 +28,11 @@ export function useApiMutation<TVars = void, TResult = unknown>(opts: Options<TV
     onMutate: () => getSessionEpoch(),
     onSuccess: async (result, vars, epoch) => {
       if (getSessionEpoch() !== epoch) return;
-      await Promise.all(
-        (opts.invalidate ?? []).map((queryKey) => queryClient.invalidateQueries({ queryKey })),
-      );
+      const filters = [
+        ...(opts.invalidate ?? []).map((queryKey) => ({ queryKey })),
+        ...(opts.invalidateFilters?.(vars, result) ?? []),
+      ];
+      await Promise.all(filters.map((filter) => queryClient.invalidateQueries(filter)));
       if (getSessionEpoch() !== epoch) return;
       const success =
         typeof opts.success === "function" ? opts.success(result, vars) : opts.success;

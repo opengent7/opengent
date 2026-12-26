@@ -40,8 +40,12 @@ func (c *Controller) syncCapabilities(ctx context.Context, tenantID, instanceID 
 			if err != nil {
 				return fmt.Errorf("list instances to reconcile: %w", err)
 			}
-			for _, inst := range rows {
-				if err := c.queue.EnqueueCapabilitySync(ctx, tx, inst.TenantID, inst.ID); err != nil {
+			if len(rows) > 0 {
+				items := make([]CapabilitySyncArgs, len(rows))
+				for i, inst := range rows {
+					items[i] = CapabilitySyncArgs{TenantID: inst.TenantID, InstanceID: inst.ID}
+				}
+				if err := c.queue.EnqueueCapabilitySyncManyTx(ctx, tx, items); err != nil {
 					return err
 				}
 			}
@@ -53,14 +57,18 @@ func (c *Controller) syncCapabilities(ctx context.Context, tenantID, instanceID 
 				if err != nil {
 					return fmt.Errorf("list pending drain holders to reconcile: %w", err)
 				}
-				for _, h := range holders {
-					if err := c.queue.EnqueueCapabilityDrainReleaseTx(ctx, tx, CapabilityDrainReleaseArgs{
-						TenantID:    h.TenantID,
-						InstanceID:  h.InstanceID,
-						RunOpID:     h.RunOpID,
-						Holder:      h.Holder,
-						RestartOpID: h.RestartOpID,
-					}); err != nil {
+				if len(holders) > 0 {
+					releases := make([]CapabilityDrainReleaseArgs, len(holders))
+					for i, h := range holders {
+						releases[i] = CapabilityDrainReleaseArgs{
+							TenantID:    h.TenantID,
+							InstanceID:  h.InstanceID,
+							RunOpID:     h.RunOpID,
+							Holder:      h.Holder,
+							RestartOpID: h.RestartOpID,
+						}
+					}
+					if err := c.queue.EnqueueCapabilityDrainReleaseManyTx(ctx, tx, releases); err != nil {
 						return err
 					}
 				}

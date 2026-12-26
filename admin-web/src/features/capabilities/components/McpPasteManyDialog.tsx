@@ -51,6 +51,75 @@ type McpPasteManyDialogProps = {
   onDone: () => void;
 };
 
+async function importSelectedMcpServers(args: {
+  tenant: string;
+  projectId?: string;
+  selectedItems: PreparedServer[];
+  names: Record<number, string>;
+  deliveryMode: "gateway" | "direct";
+  agents: AgentKind[];
+  mode: "default" | "optional";
+}): Promise<Record<number, ItemResult>> {
+  const out: Record<number, ItemResult> = {};
+  const scope = args.projectId ? "project" : "tenant";
+  for (const p of args.selectedItems) {
+    const targetName = (args.names[p.index] ?? p.server.name).trim();
+    try {
+      if (p.server.kind === "remote" && args.deliveryMode === "gateway") {
+        await api.mcpServers.createGateway({
+          headers: { "X-OpenGent-Tenant": args.tenant },
+          body: {
+            scope,
+            project_id: args.projectId,
+            name: targetName,
+            description: "",
+            remote: {
+              url: p.server.url!,
+              transport: p.server.transport ?? "streamable_http",
+              headers: p.headerRows,
+            },
+            applicable_agents: args.agents,
+            mode: args.mode,
+          },
+        });
+      } else {
+        await api.mcpServers.create({
+          headers: { "X-OpenGent-Tenant": args.tenant },
+          body: {
+            scope,
+            project_id: args.projectId,
+            name: targetName,
+            description: "",
+            kind: p.server.kind,
+            stdio:
+              p.server.kind === "stdio"
+                ? {
+                    command: p.server.command!,
+                    args: p.server.args ?? [],
+                    env: p.envRows,
+                  }
+                : undefined,
+            remote:
+              p.server.kind === "remote"
+                ? {
+                    url: p.server.url!,
+                    transport: p.server.transport ?? "streamable_http",
+                    headers: p.headerRows,
+                  }
+                : undefined,
+            applicable_agents: args.agents,
+            mode: args.mode,
+          },
+        });
+      }
+      out[p.index] = { status: "created" };
+    } catch (err) {
+      out[p.index] = { status: "failed", error: errorMessage(err) };
+    }
+  }
+  return out;
+}
+
 export function McpPasteManyDialog({
   tenant,
   projectId,
@@ -204,73 +273,25 @@ export function McpPasteManyDialog({
     });
 
   const importMut = useMutation({
-    mutationFn: async () => {
-      const out: Record<number, ItemResult> = {};
-      const scope = projectId ? "project" : "tenant";
-      for (const p of selectedItems) {
-        const targetName = (names[p.index] ?? p.server.name).trim();
-        try {
-          if (p.server.kind === "remote" && deliveryMode === "gateway") {
-            await api.mcpServers.createGateway({
-              headers: { "X-OpenGent-Tenant": tenant },
-              body: {
-                scope,
-                project_id: projectId,
-                name: targetName,
-                description: "",
-                remote: {
-                  url: p.server.url!,
-                  transport: p.server.transport ?? "streamable_http",
-                  headers: p.headerRows,
-                },
-                applicable_agents: agents,
-                mode,
-              },
-            });
-          } else {
-            await api.mcpServers.create({
-              headers: { "X-OpenGent-Tenant": tenant },
-              body: {
-                scope,
-                project_id: projectId,
-                name: targetName,
-                description: "",
-                kind: p.server.kind,
-                stdio:
-                  p.server.kind === "stdio"
-                    ? {
-                        command: p.server.command!,
-                        args: p.server.args ?? [],
-                        env: p.envRows,
-                      }
-                    : undefined,
-                remote:
-                  p.server.kind === "remote"
-                    ? {
-                        url: p.server.url!,
-                        transport: p.server.transport ?? "streamable_http",
-                        headers: p.headerRows,
-                      }
-                    : undefined,
-                applicable_agents: agents,
-                mode,
-              },
-            });
-          }
-          out[p.index] = { status: "created" };
-        } catch (err) {
-          out[p.index] = { status: "failed", error: errorMessage(err) };
-        }
-      }
-      return out;
-    },
+    mutationFn: () =>
+      importSelectedMcpServers({
+        tenant,
+        projectId,
+        selectedItems,
+        names,
+        deliveryMode,
+        agents,
+        mode,
+      }),
     onSuccess: (out) => {
       setResults((prev) => ({ ...prev, ...out }));
       const entries = Object.entries(out);
       const created = entries.filter(([, r]) => r.status === "created").length;
       const failed = entries.filter(([, r]) => r.status === "failed").length;
       if (created > 0) {
-        void qc.invalidateQueries({ queryKey: capKeys.all(tenant) });
+        void qc.invalidateQueries({ queryKey: capKeys.kind(tenant, "mcp") });
+        void qc.invalidateQueries({ queryKey: capKeys.assignmentLists(tenant) });
+        void qc.invalidateQueries({ queryKey: capKeys.marketplace(tenant) });
         toast.add({
           type: failed > 0 ? "info" : "success",
           title: t("capabilities:mcp.pasteMany.doneSummary", {

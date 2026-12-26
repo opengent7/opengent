@@ -170,20 +170,21 @@ export function EditModelKeyDialog({
           noValidate
           onSubmit={form.handleSubmit(async (values) => {
             setError(null);
+            const payload = {
+              name: values.name.trim(),
+              model_patterns: parseModelPatterns(values.model_patterns) ?? [],
+              route_group_ids: values.route_group_ids,
+              instance_id: values.instance_id,
+              budget_usd_daily:
+                parseNonNegativeFloat(values.budget_usd_daily, MAX_BUDGET_USD_DAILY) ?? 0,
+              budget_usd_monthly:
+                parseNonNegativeFloat(values.budget_usd_monthly, MAX_BUDGET_USD_MONTHLY) ?? 0,
+              budget_tokens_daily:
+                parseNonNegativeInt(values.budget_tokens_daily, MAX_BUDGET_TOKENS_DAILY) ?? 0,
+              max_concurrency: parseNonNegativeInt(values.max_concurrency, MAX_CONCURRENCY) ?? 0,
+            };
             try {
-              await onSave({
-                name: values.name.trim(),
-                model_patterns: parseModelPatterns(values.model_patterns) ?? [],
-                route_group_ids: values.route_group_ids,
-                instance_id: values.instance_id,
-                budget_usd_daily:
-                  parseNonNegativeFloat(values.budget_usd_daily, MAX_BUDGET_USD_DAILY) ?? 0,
-                budget_usd_monthly:
-                  parseNonNegativeFloat(values.budget_usd_monthly, MAX_BUDGET_USD_MONTHLY) ?? 0,
-                budget_tokens_daily:
-                  parseNonNegativeInt(values.budget_tokens_daily, MAX_BUDGET_TOKENS_DAILY) ?? 0,
-                max_concurrency: parseNonNegativeInt(values.max_concurrency, MAX_CONCURRENCY) ?? 0,
-              });
+              await onSave(payload);
               onClose();
             } catch (err) {
               setError(err);

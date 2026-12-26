@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"io"
 	mrand "math/rand/v2"
+	"sync"
 	"testing"
 )
 
@@ -68,17 +69,25 @@ func TestChunkerIsContentDefined(t *testing.T) {
 	}
 }
 
-type memPacks struct{ data map[string][]byte }
+type memPacks struct {
+	mu   sync.RWMutex
+	data map[string][]byte
+}
 
 func (m *memPacks) put(names []string) func(int, []byte) error {
 	return func(i int, b []byte) error {
-		m.data[names[i]] = append([]byte(nil), b...)
+		cp := append([]byte(nil), b...)
+		m.mu.Lock()
+		m.data[names[i]] = cp
+		m.mu.Unlock()
 		return nil
 	}
 }
 
 func (m *memPacks) fetch(pack string, off, n int64) (io.ReadCloser, error) {
+	m.mu.RLock()
 	b, ok := m.data[pack]
+	m.mu.RUnlock()
 	if !ok {
 		return nil, fmt.Errorf("pack %s missing", pack)
 	}

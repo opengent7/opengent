@@ -11,12 +11,8 @@ import { Badge } from "~/components/ui/badge";
 import { Checkbox } from "~/components/ui/checkbox";
 import { Field, FieldDescription, FieldLabel } from "~/components/ui/field";
 import { Spinner } from "~/components/ui/spinner";
+import { type AffectedRouteGroup } from "~/features/model-gateway/affectedRouteGroups";
 import {
-  type AffectedRouteGroup,
-  computeAffectedRouteGroups,
-} from "~/features/model-gateway/affectedRouteGroups";
-import {
-  allRouteGroupsQuery,
   type GatewayProvider,
   modelGatewayKeys,
   type ProviderDeletion,
@@ -34,6 +30,11 @@ type DeleteProviderDialogProps = {
 };
 
 let deleteProviderPreviewSeq = 0;
+
+function nextDeleteProviderPreviewSeq(): number {
+  deleteProviderPreviewSeq += 1;
+  return deleteProviderPreviewSeq;
+}
 
 export function DeleteProviderDialog({
   tenant,
@@ -65,7 +66,7 @@ function DeleteProviderDialogContent({
   onDeleted?: () => unknown;
 }) {
   const { t, i18n } = useTranslation(["modelGateway", "common"]);
-  const [openSeq] = useState(() => ++deleteProviderPreviewSeq);
+  const [openSeq] = useState(nextDeleteProviderPreviewSeq);
   const [error, setError] = useState<unknown>(null);
   const [deleteKeys, setDeleteKeys] = useState(false);
   const external = provider.provider_kind === "external_connector";
@@ -73,10 +74,7 @@ function DeleteProviderDialogContent({
     ...providerCapabilitiesQuery(tenant, provider.id),
     enabled: external,
   });
-  const routeGroups = useQuery({
-    ...allRouteGroupsQuery(tenant),
-    enabled: true,
-  });
+
   const serverPreview = useQuery({
     queryKey: [...modelGatewayKeys.providers(tenant), provider.id, "delete-preview", openSeq],
     queryFn: ({ signal }) =>
@@ -102,11 +100,7 @@ function DeleteProviderDialogContent({
         impact: !g.published ? "draft" : g.will_disable ? "disable" : "republish",
         decisionModelCleared: g.decision_model_cleared,
       }))
-    : computeAffectedRouteGroups(
-        routeGroups.data,
-        (m) => m.provider_id === provider.id,
-        (dm) => dm.provider_id === provider.id,
-      );
+    : [];
   const affectedPolicies = serverPreview.data?.affected_policies ?? [];
   const capability = caps.data?.items.find((c) => c.capability === "tokens.issue");
   const canDeleteKeys = capability?.status === "supported";
@@ -171,12 +165,13 @@ function DeleteProviderDialogContent({
       typeToConfirm={provider.name}
       onConfirm={async () => {
         setError(null);
+        const payload = {
+          p: provider,
+          keys: external && deleteKeys,
+          affectedCount: affected.length,
+        };
         try {
-          await remove.mutateAsync({
-            p: provider,
-            keys: external && deleteKeys,
-            affectedCount: affected.length,
-          });
+          await remove.mutateAsync(payload);
           setDeleteKeys(false);
         } catch (err) {
           setError(err);

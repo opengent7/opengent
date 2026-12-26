@@ -1065,6 +1065,143 @@ func (q *Queries) ListModelCatalogEntries(ctx context.Context, arg ListModelCata
 	return items, nil
 }
 
+const listModelCatalogEntriesByKeys = `-- name: ListModelCatalogEntriesByKeys :many
+WITH req AS (
+    SELECT DISTINCT
+        unnest($2::text[]) AS provider_id,
+        unnest($3::text[]) AS backend_model,
+        unnest($4::text[]) AS backend_route_ref
+)
+SELECT e.id, e.tenant_id, e.provider_id, e.backend_model, e.backend_route_ref, e.model_slug, e.display_name, e.protocols, e.context_tokens, e.price_snapshot, e.source, e.enabled, e.created_by, e.created_at, e.updated_at, e.disabled_reason, e.disabled_at, e.price_source
+FROM model_catalog_entries e
+JOIN req
+  ON e.provider_id = req.provider_id
+ AND e.backend_model = req.backend_model
+ AND e.backend_route_ref = req.backend_route_ref
+WHERE e.tenant_id = $1
+ORDER BY e.id
+`
+
+type ListModelCatalogEntriesByKeysParams struct {
+	TenantID         string
+	ProviderIds      []string
+	BackendModels    []string
+	BackendRouteRefs []string
+}
+
+func (q *Queries) ListModelCatalogEntriesByKeys(ctx context.Context, arg ListModelCatalogEntriesByKeysParams) ([]ModelCatalogEntry, error) {
+	rows, err := q.db.Query(ctx, listModelCatalogEntriesByKeys,
+		arg.TenantID,
+		arg.ProviderIds,
+		arg.BackendModels,
+		arg.BackendRouteRefs,
+	)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []ModelCatalogEntry{}
+	for rows.Next() {
+		var i ModelCatalogEntry
+		if err := rows.Scan(
+			&i.ID,
+			&i.TenantID,
+			&i.ProviderID,
+			&i.BackendModel,
+			&i.BackendRouteRef,
+			&i.ModelSlug,
+			&i.DisplayName,
+			&i.Protocols,
+			&i.ContextTokens,
+			&i.PriceSnapshot,
+			&i.Source,
+			&i.Enabled,
+			&i.CreatedBy,
+			&i.CreatedAt,
+			&i.UpdatedAt,
+			&i.DisabledReason,
+			&i.DisabledAt,
+			&i.PriceSource,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
+const listModelCatalogEntriesForShareByKeys = `-- name: ListModelCatalogEntriesForShareByKeys :many
+WITH req AS (
+    SELECT DISTINCT
+        unnest($2::text[]) AS provider_id,
+        unnest($3::text[]) AS backend_model,
+        unnest($4::text[]) AS backend_route_ref
+)
+SELECT e.id, e.tenant_id, e.provider_id, e.backend_model, e.backend_route_ref, e.model_slug, e.display_name, e.protocols, e.context_tokens, e.price_snapshot, e.source, e.enabled, e.created_by, e.created_at, e.updated_at, e.disabled_reason, e.disabled_at, e.price_source
+FROM model_catalog_entries e
+JOIN req
+  ON e.provider_id = req.provider_id
+ AND e.backend_model = req.backend_model
+ AND e.backend_route_ref = req.backend_route_ref
+WHERE e.tenant_id = $1
+ORDER BY e.id
+FOR SHARE OF e
+`
+
+type ListModelCatalogEntriesForShareByKeysParams struct {
+	TenantID         string
+	ProviderIds      []string
+	BackendModels    []string
+	BackendRouteRefs []string
+}
+
+func (q *Queries) ListModelCatalogEntriesForShareByKeys(ctx context.Context, arg ListModelCatalogEntriesForShareByKeysParams) ([]ModelCatalogEntry, error) {
+	rows, err := q.db.Query(ctx, listModelCatalogEntriesForShareByKeys,
+		arg.TenantID,
+		arg.ProviderIds,
+		arg.BackendModels,
+		arg.BackendRouteRefs,
+	)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []ModelCatalogEntry{}
+	for rows.Next() {
+		var i ModelCatalogEntry
+		if err := rows.Scan(
+			&i.ID,
+			&i.TenantID,
+			&i.ProviderID,
+			&i.BackendModel,
+			&i.BackendRouteRef,
+			&i.ModelSlug,
+			&i.DisplayName,
+			&i.Protocols,
+			&i.ContextTokens,
+			&i.PriceSnapshot,
+			&i.Source,
+			&i.Enabled,
+			&i.CreatedBy,
+			&i.CreatedAt,
+			&i.UpdatedAt,
+			&i.DisabledReason,
+			&i.DisabledAt,
+			&i.PriceSource,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
 const listModelCatalogEntriesForSync = `-- name: ListModelCatalogEntriesForSync :many
 SELECT id, backend_model, model_slug, enabled, disabled_reason FROM model_catalog_entries
 WHERE tenant_id = $1 AND provider_id = $2
@@ -1398,6 +1535,232 @@ func (q *Queries) ListModelGatewayProviders(ctx context.Context, arg ListModelGa
 			&i.BackendCostsNextAttemptAt,
 			&i.BackendCostsConsecutiveFailures,
 		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
+const listModelGatewayProvidersByIDs = `-- name: ListModelGatewayProvidersByIDs :many
+SELECT id, tenant_id, plugin_key, plugin_version, provider_kind, name, upstream_provider, upstream_base_url, backend_version, inference_base_url, inference_secret_id, management_base_url, management_secret_id, external_scope_ref, status, allowed_project_ids, created_by, created_at, updated_at, conversion, model_sync, auto_disable_missing, last_synced_at, last_sync_result, last_sync_models, last_sync_models_at, last_sync_truncated, disable_on_empty_list, notify_email, effort_rounding, management_scope, management_identity, management_checked_at, management_result, dedicated_attested_by, dedicated_attested_at, management_backend_key, inference_host_key, management_host_key, management_grants, reconcile_quota_per_unit, reconcile_scope, rotation_delete_original_key, single_upstream_account, backend_costs_synced_at, base_api, chat_base_url, responses_base_url, anthropic_base_url, models_url, auth_header, fetch_models, price_rate, count_free, upstream_config, gemini_base_url, use_first, no_stand_in, backend_costs_attempted_at, backend_costs_next_attempt_at, backend_costs_consecutive_failures FROM model_gateway_providers
+WHERE tenant_id = $1
+  AND id = ANY($2::text[])
+ORDER BY id
+`
+
+type ListModelGatewayProvidersByIDsParams struct {
+	TenantID string
+	Ids      []string
+}
+
+func (q *Queries) ListModelGatewayProvidersByIDs(ctx context.Context, arg ListModelGatewayProvidersByIDsParams) ([]ModelGatewayProvider, error) {
+	rows, err := q.db.Query(ctx, listModelGatewayProvidersByIDs, arg.TenantID, arg.Ids)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []ModelGatewayProvider{}
+	for rows.Next() {
+		var i ModelGatewayProvider
+		if err := rows.Scan(
+			&i.ID,
+			&i.TenantID,
+			&i.PluginKey,
+			&i.PluginVersion,
+			&i.ProviderKind,
+			&i.Name,
+			&i.UpstreamProvider,
+			&i.UpstreamBaseUrl,
+			&i.BackendVersion,
+			&i.InferenceBaseUrl,
+			&i.InferenceSecretID,
+			&i.ManagementBaseUrl,
+			&i.ManagementSecretID,
+			&i.ExternalScopeRef,
+			&i.Status,
+			&i.AllowedProjectIds,
+			&i.CreatedBy,
+			&i.CreatedAt,
+			&i.UpdatedAt,
+			&i.Conversion,
+			&i.ModelSync,
+			&i.AutoDisableMissing,
+			&i.LastSyncedAt,
+			&i.LastSyncResult,
+			&i.LastSyncModels,
+			&i.LastSyncModelsAt,
+			&i.LastSyncTruncated,
+			&i.DisableOnEmptyList,
+			&i.NotifyEmail,
+			&i.EffortRounding,
+			&i.ManagementScope,
+			&i.ManagementIdentity,
+			&i.ManagementCheckedAt,
+			&i.ManagementResult,
+			&i.DedicatedAttestedBy,
+			&i.DedicatedAttestedAt,
+			&i.ManagementBackendKey,
+			&i.InferenceHostKey,
+			&i.ManagementHostKey,
+			&i.ManagementGrants,
+			&i.ReconcileQuotaPerUnit,
+			&i.ReconcileScope,
+			&i.RotationDeleteOriginalKey,
+			&i.SingleUpstreamAccount,
+			&i.BackendCostsSyncedAt,
+			&i.BaseApi,
+			&i.ChatBaseUrl,
+			&i.ResponsesBaseUrl,
+			&i.AnthropicBaseUrl,
+			&i.ModelsUrl,
+			&i.AuthHeader,
+			&i.FetchModels,
+			&i.PriceRate,
+			&i.CountFree,
+			&i.UpstreamConfig,
+			&i.GeminiBaseUrl,
+			&i.UseFirst,
+			&i.NoStandIn,
+			&i.BackendCostsAttemptedAt,
+			&i.BackendCostsNextAttemptAt,
+			&i.BackendCostsConsecutiveFailures,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
+const listModelGatewayProvidersForShareByIDs = `-- name: ListModelGatewayProvidersForShareByIDs :many
+SELECT id, tenant_id, plugin_key, plugin_version, provider_kind, name, upstream_provider, upstream_base_url, backend_version, inference_base_url, inference_secret_id, management_base_url, management_secret_id, external_scope_ref, status, allowed_project_ids, created_by, created_at, updated_at, conversion, model_sync, auto_disable_missing, last_synced_at, last_sync_result, last_sync_models, last_sync_models_at, last_sync_truncated, disable_on_empty_list, notify_email, effort_rounding, management_scope, management_identity, management_checked_at, management_result, dedicated_attested_by, dedicated_attested_at, management_backend_key, inference_host_key, management_host_key, management_grants, reconcile_quota_per_unit, reconcile_scope, rotation_delete_original_key, single_upstream_account, backend_costs_synced_at, base_api, chat_base_url, responses_base_url, anthropic_base_url, models_url, auth_header, fetch_models, price_rate, count_free, upstream_config, gemini_base_url, use_first, no_stand_in, backend_costs_attempted_at, backend_costs_next_attempt_at, backend_costs_consecutive_failures FROM model_gateway_providers
+WHERE tenant_id = $1
+  AND id = ANY($2::text[])
+ORDER BY id
+FOR SHARE
+`
+
+type ListModelGatewayProvidersForShareByIDsParams struct {
+	TenantID string
+	Ids      []string
+}
+
+func (q *Queries) ListModelGatewayProvidersForShareByIDs(ctx context.Context, arg ListModelGatewayProvidersForShareByIDsParams) ([]ModelGatewayProvider, error) {
+	rows, err := q.db.Query(ctx, listModelGatewayProvidersForShareByIDs, arg.TenantID, arg.Ids)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []ModelGatewayProvider{}
+	for rows.Next() {
+		var i ModelGatewayProvider
+		if err := rows.Scan(
+			&i.ID,
+			&i.TenantID,
+			&i.PluginKey,
+			&i.PluginVersion,
+			&i.ProviderKind,
+			&i.Name,
+			&i.UpstreamProvider,
+			&i.UpstreamBaseUrl,
+			&i.BackendVersion,
+			&i.InferenceBaseUrl,
+			&i.InferenceSecretID,
+			&i.ManagementBaseUrl,
+			&i.ManagementSecretID,
+			&i.ExternalScopeRef,
+			&i.Status,
+			&i.AllowedProjectIds,
+			&i.CreatedBy,
+			&i.CreatedAt,
+			&i.UpdatedAt,
+			&i.Conversion,
+			&i.ModelSync,
+			&i.AutoDisableMissing,
+			&i.LastSyncedAt,
+			&i.LastSyncResult,
+			&i.LastSyncModels,
+			&i.LastSyncModelsAt,
+			&i.LastSyncTruncated,
+			&i.DisableOnEmptyList,
+			&i.NotifyEmail,
+			&i.EffortRounding,
+			&i.ManagementScope,
+			&i.ManagementIdentity,
+			&i.ManagementCheckedAt,
+			&i.ManagementResult,
+			&i.DedicatedAttestedBy,
+			&i.DedicatedAttestedAt,
+			&i.ManagementBackendKey,
+			&i.InferenceHostKey,
+			&i.ManagementHostKey,
+			&i.ManagementGrants,
+			&i.ReconcileQuotaPerUnit,
+			&i.ReconcileScope,
+			&i.RotationDeleteOriginalKey,
+			&i.SingleUpstreamAccount,
+			&i.BackendCostsSyncedAt,
+			&i.BaseApi,
+			&i.ChatBaseUrl,
+			&i.ResponsesBaseUrl,
+			&i.AnthropicBaseUrl,
+			&i.ModelsUrl,
+			&i.AuthHeader,
+			&i.FetchModels,
+			&i.PriceRate,
+			&i.CountFree,
+			&i.UpstreamConfig,
+			&i.GeminiBaseUrl,
+			&i.UseFirst,
+			&i.NoStandIn,
+			&i.BackendCostsAttemptedAt,
+			&i.BackendCostsNextAttemptAt,
+			&i.BackendCostsConsecutiveFailures,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
+const listModelGatewaySecretLast4ByIDs = `-- name: ListModelGatewaySecretLast4ByIDs :many
+SELECT id, last4 FROM secrets
+WHERE tenant_id = $1
+  AND id = ANY($2::text[])
+  AND purpose <> 'general'
+`
+
+type ListModelGatewaySecretLast4ByIDsParams struct {
+	TenantID string
+	Ids      []string
+}
+
+type ListModelGatewaySecretLast4ByIDsRow struct {
+	ID    string
+	Last4 string
+}
+
+func (q *Queries) ListModelGatewaySecretLast4ByIDs(ctx context.Context, arg ListModelGatewaySecretLast4ByIDsParams) ([]ListModelGatewaySecretLast4ByIDsRow, error) {
+	rows, err := q.db.Query(ctx, listModelGatewaySecretLast4ByIDs, arg.TenantID, arg.Ids)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []ListModelGatewaySecretLast4ByIDsRow{}
+	for rows.Next() {
+		var i ListModelGatewaySecretLast4ByIDsRow
+		if err := rows.Scan(&i.ID, &i.Last4); err != nil {
 			return nil, err
 		}
 		items = append(items, i)

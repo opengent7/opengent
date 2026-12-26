@@ -353,13 +353,28 @@ SELECT id, name, model_slug FROM model_route_groups WHERE tenant_id = $1 AND id 
 DELETE FROM llm_usage_events t
 WHERE t.tenant_id = $1 AND t.ctid IN (SELECT sub.ctid FROM llm_usage_events sub WHERE sub.tenant_id = $1 AND sub.occurred_at < sqlc.arg('before') LIMIT 5000);
 
+-- name: PruneModelUsageEventsPlatform :execrows
+-- scope: platform 跨租户分批清理过期模型用量明细。
+DELETE FROM llm_usage_events
+WHERE ctid IN (SELECT sub.ctid FROM llm_usage_events sub WHERE sub.occurred_at < sqlc.arg('before') LIMIT 5000);
+
 -- name: PruneLLMAttemptUsageEvents :execrows
 DELETE FROM llm_attempt_usage_events t
 WHERE t.tenant_id = $1 AND t.ctid IN (SELECT sub.ctid FROM llm_attempt_usage_events sub WHERE sub.tenant_id = $1 AND sub.occurred_at < sqlc.arg('before') LIMIT 5000);
 
+-- name: PruneLLMAttemptUsageEventsPlatform :execrows
+-- scope: platform 跨租户分批清理过期尝试用量事件。
+DELETE FROM llm_attempt_usage_events
+WHERE ctid IN (SELECT sub.ctid FROM llm_attempt_usage_events sub WHERE sub.occurred_at < sqlc.arg('before') LIMIT 5000);
+
 -- name: PruneModelUsageHourly :execrows
 DELETE FROM llm_usage_hourly t
 WHERE t.tenant_id = $1 AND t.ctid IN (SELECT sub.ctid FROM llm_usage_hourly sub WHERE sub.tenant_id = $1 AND sub.period_start < sqlc.arg('before') LIMIT 5000);
+
+-- name: PruneModelUsageHourlyPlatform :execrows
+-- scope: platform 跨租户分批清理过期小时级模型用量汇总。
+DELETE FROM llm_usage_hourly
+WHERE ctid IN (SELECT sub.ctid FROM llm_usage_hourly sub WHERE sub.period_start < sqlc.arg('before') LIMIT 5000);
 
 -- name: StartLLMAttempt :exec
 INSERT INTO llm_attempts (
@@ -392,6 +407,11 @@ WHERE tenant_id = $1 AND status = 'dispatching' AND started_at < sqlc.arg('befor
 -- name: PruneLLMAttempts :execrows
 DELETE FROM llm_attempts t
 WHERE t.tenant_id = $1 AND t.ctid IN (SELECT sub.ctid FROM llm_attempts sub WHERE sub.tenant_id = $1 AND sub.started_at < sqlc.arg('before') LIMIT 5000);
+
+-- name: PruneLLMAttemptsPlatform :execrows
+-- scope: platform 跨租户分批清理过期模型尝试账本。
+DELETE FROM llm_attempts
+WHERE ctid IN (SELECT sub.ctid FROM llm_attempts sub WHERE sub.started_at < sqlc.arg('before') LIMIT 5000);
 
 -- name: ListModelUsageTenants :many
 SELECT id FROM tenants ORDER BY id;
@@ -473,6 +493,11 @@ WHERE p.tenant_id = sqlc.arg('tenant_id') AND e.instance_id = sqlc.arg('instance
 DELETE FROM llm_request_payloads t
 WHERE t.tenant_id = sqlc.arg('tenant_id')
   AND t.ctid IN (SELECT sub.ctid FROM llm_request_payloads sub WHERE sub.tenant_id = sqlc.arg('tenant_id') AND sub.expires_at <= sqlc.arg('now') LIMIT 5000);
+
+-- name: PruneExpiredLLMRequestPayloadsPlatform :execrows
+-- scope: platform 跨租户分批清理过期 D-129 请求正文留存。
+DELETE FROM llm_request_payloads
+WHERE ctid IN (SELECT sub.ctid FROM llm_request_payloads sub WHERE sub.expires_at <= sqlc.arg('now') LIMIT 5000);
 
 -- name: ClearTenantLLMRequestPayloadFields :execrows
 UPDATE llm_request_payloads

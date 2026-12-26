@@ -164,10 +164,11 @@ describe("RepoSkillsInstallDialog", () => {
       })
       .mockRejectedValueOnce(new Error("temporary error"));
 
-    renderWithQueryClient(
+    const { queryClient } = renderWithQueryClient(
       <RepoSkillsInstallDialog tenant="acme" group={REPO_GROUP} onClose={vi.fn()} />,
     );
-
+    const key = capApi.marketplaceQuery("acme", { kind: "skill" }).queryKey;
+    queryClient.setQueryData(key, {} as never);
     await screen.findByText(/probe unavailable/);
     await user.click(screen.getByRole("button", { name: "导入 2 个 Skill" }));
 
@@ -177,5 +178,6 @@ describe("RepoSkillsInstallDialog", () => {
       "true",
     );
     expect(screen.getByText("temporary error")).toBeVisible();
+    expect(queryClient.getQueryState(key)?.isInvalidated).toBe(true);
   });
 });

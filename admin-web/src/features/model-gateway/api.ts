@@ -1,9 +1,9 @@
 import { collect, type components } from "@opengent/sdk";
-import { queryOptions } from "@tanstack/react-query";
+import { type QueryClient, type InvalidateQueryFilters, queryOptions } from "@tanstack/react-query";
 
 import { api } from "~/api/client";
 import { backoffPollInterval } from "~/api/polling";
-import { LIST_QUERY_GC_TIME_MS } from "~/api/queryClient";
+import { keepPreviousPage, LIST_QUERY_GC_TIME_MS } from "~/api/queryClient";
 import { tenantKeys } from "~/features/tenants/api";
 
 export type GatewayProvider = components["schemas"]["ModelGatewayProvider"];
@@ -252,6 +252,34 @@ export const modelGatewayKeys = {
   policies: (tenant: string) => [...modelGatewayKeys.all(tenant), "policies"] as const,
 };
 
+export function catalogRouteFilters(
+  client: QueryClient,
+  tenant: string,
+  provider: string,
+): InvalidateQueryFilters[] {
+  const affected = (id: string) => {
+    const group = client.getQueryData<RouteGroup>(modelGatewayKeys.routeGroup(tenant, id));
+    return (
+      !group ||
+      group.managed_mode === "auto" ||
+      group.members?.some((member) => member.provider_id === provider) ||
+      group.content_routing?.decision_model?.provider_id === provider
+    );
+  };
+  return [
+    { queryKey: modelGatewayKeys.routeGroups(tenant) },
+    { queryKey: modelGatewayKeys.globalHealth(tenant) },
+    {
+      queryKey: modelGatewayKeys.routeGroupDetails(tenant),
+      predicate: ({ queryKey }) => affected(String(queryKey[4])),
+    },
+    {
+      queryKey: modelGatewayKeys.allRevisions(tenant),
+      predicate: ({ queryKey }) => queryKey[5] === "page" && affected(String(queryKey[4])),
+    },
+  ];
+}
+
 export const gatewayPresetsQuery = (tenant: string) =>
   queryOptions({
     queryKey: modelGatewayKeys.presets(tenant),
@@ -294,6 +322,7 @@ export const providerPluginCatalogQuery = (tenant: string, q?: string) =>
 export const gatewayProvidersPageQuery = (tenant: string, cursor?: string) =>
   queryOptions({
     queryKey: [...modelGatewayKeys.providers(tenant), "page", cursor ?? ""],
+    placeholderData: keepPreviousPage(tenantKeys.all(tenant)),
     queryFn: ({ signal }) =>
       api.modelGateway.listProviders({
         headers: { "X-OpenGent-Tenant": tenant },
@@ -456,6 +485,7 @@ export const externalPricingQuery = (tenant: string, id: string) =>
 export const gatewayAccountsQuery = (tenant: string, provider: string, cursor?: string) =>
   queryOptions({
     queryKey: [...modelGatewayKeys.accounts(tenant, provider), cursor ?? ""],
+    placeholderData: keepPreviousPage(modelGatewayKeys.accounts(tenant, provider)),
     queryFn: ({ signal }) =>
       api.modelGateway.listAccounts({
         headers: { "X-OpenGent-Tenant": tenant },
@@ -483,6 +513,7 @@ export const allGatewayAccountsQuery = (tenant: string, provider: string) =>
 export const catalogEntriesQuery = (tenant: string, provider: string, cursor?: string) =>
   queryOptions({
     queryKey: [...modelGatewayKeys.models(tenant, provider), "page", cursor ?? ""],
+    placeholderData: keepPreviousPage(modelGatewayKeys.models(tenant, provider)),
     queryFn: ({ signal }) =>
       api.modelGateway.listModelCatalogEntries({
         headers: { "X-OpenGent-Tenant": tenant },
@@ -493,18 +524,25 @@ export const catalogEntriesQuery = (tenant: string, provider: string, cursor?: s
     gcTime: LIST_QUERY_GC_TIME_MS,
   });
 
-export const allCatalogEntriesQuery = (tenant: string, provider: string) =>
+export const allCatalogEntriesQuery = (
+  tenant: string,
+  provider: string,
+  enqueue?: (signal: AbortSignal, load: () => Promise<CatalogEntry[]>) => Promise<CatalogEntry[]>,
+) =>
   queryOptions({
     queryKey: [...modelGatewayKeys.models(tenant, provider), "all"],
-    queryFn: ({ signal }) =>
-      collect((page_token) =>
-        api.modelGateway.listModelCatalogEntries({
-          headers: { "X-OpenGent-Tenant": tenant },
-          path: { provider },
-          query: { page_size: 200, page_token },
-          signal,
-        }),
-      ),
+    queryFn: ({ signal }) => {
+      const load = () =>
+        collect((page_token) =>
+          api.modelGateway.listModelCatalogEntries({
+            headers: { "X-OpenGent-Tenant": tenant },
+            path: { provider },
+            query: { page_size: 200, page_token },
+            signal,
+          }),
+        );
+      return enqueue ? enqueue(signal, load) : load();
+    },
   });
 
 export const modelSyncQuery = (tenant: string, provider: string) =>
@@ -521,6 +559,7 @@ export const modelSyncQuery = (tenant: string, provider: string) =>
 export const routeGroupsPageQuery = (tenant: string, cursor?: string) =>
   queryOptions({
     queryKey: [...modelGatewayKeys.routeGroups(tenant), cursor ?? ""],
+    placeholderData: keepPreviousPage(tenantKeys.all(tenant)),
     queryFn: ({ signal }) =>
       api.modelRouteGroups.list({
         headers: { "X-OpenGent-Tenant": tenant },
@@ -590,6 +629,7 @@ export const globalRouteHealthQuery = (tenant: string) =>
 export const routeRevisionsQuery = (tenant: string, id: string, cursor?: string) =>
   queryOptions({
     queryKey: [...modelGatewayKeys.revisions(tenant, id), "page", cursor ?? ""],
+    placeholderData: keepPreviousPage(modelGatewayKeys.revisions(tenant, id)),
     queryFn: ({ signal }) =>
       api.modelRouteGroups.listRevisions({
         headers: { "X-OpenGent-Tenant": tenant },
@@ -614,6 +654,7 @@ export const routeRevisionQuery = (tenant: string, id: string, revision: string)
 export const gatewayPoliciesQuery = (tenant: string, cursor?: string) =>
   queryOptions({
     queryKey: [...modelGatewayKeys.policies(tenant), "page", cursor ?? ""],
+    placeholderData: keepPreviousPage(tenantKeys.all(tenant)),
     queryFn: ({ signal }) =>
       api.modelGatewayPolicies.list({
         headers: { "X-OpenGent-Tenant": tenant },

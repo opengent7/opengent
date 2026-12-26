@@ -37,6 +37,33 @@ type SSHInstallFormProps = {
   onBusyChange?: (busy: boolean) => void;
 };
 
+async function runSSHInstallSubmit(args: {
+  body: ReturnType<typeof sshInstallBody>;
+  create: ReturnType<typeof useCreateSSHInstall>;
+  setInstallId: (id: string) => void;
+  startedTitle: string;
+  setFingerprintError: (message: string) => void;
+  setError: (err: unknown) => void;
+}): Promise<void> {
+  try {
+    const created = await args.create.mutateAsync(args.body);
+    args.setInstallId(created.id);
+    toast.add({ type: "success", title: args.startedTitle });
+  } catch (err) {
+    if (isApiError(err, "INVALID_ARGUMENT") && err.details?.field === "host_key_fingerprint") {
+      args.setFingerprintError(
+        args.body.host_key_fingerprint
+          ? "machines:sshInstall.validation.fingerprint"
+          : "machines:sshInstall.validation.fingerprintRequired",
+      );
+    } else {
+      args.setError(err);
+    }
+  } finally {
+    args.create.reset();
+  }
+}
+
 export function SSHInstallForm({
   tenant,
   targetId,
@@ -84,27 +111,15 @@ export function SSHInstallForm({
     const body = sshInstallBody(values);
     form.resetField("private_key");
     form.resetField("password");
-    try {
-      const created = await create.mutateAsync(body);
-      setInstallId(created.id);
-      toast.add({ type: "success", title: t("machines:sshInstall.started") });
-    } catch (err) {
-      if (isApiError(err, "INVALID_ARGUMENT") && err.details?.field === "host_key_fingerprint") {
-        form.setError(
-          "host_key_fingerprint",
-          {
-            message: body.host_key_fingerprint
-              ? "machines:sshInstall.validation.fingerprint"
-              : "machines:sshInstall.validation.fingerprintRequired",
-          },
-          { shouldFocus: true },
-        );
-      } else {
-        setError(err);
-      }
-    } finally {
-      create.reset();
-    }
+    await runSSHInstallSubmit({
+      body,
+      create,
+      setInstallId,
+      startedTitle: t("machines:sshInstall.started"),
+      setFingerprintError: (message) =>
+        form.setError("host_key_fingerprint", { message }, { shouldFocus: true }),
+      setError,
+    });
   }
 
   return (

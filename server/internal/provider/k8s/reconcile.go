@@ -19,6 +19,8 @@ import (
 	ctrl "sigs.k8s.io/controller-runtime"
 	"sigs.k8s.io/controller-runtime/pkg/builder"
 	"sigs.k8s.io/controller-runtime/pkg/client"
+	"sigs.k8s.io/controller-runtime/pkg/controller"
+	"sigs.k8s.io/controller-runtime/pkg/event"
 	"sigs.k8s.io/controller-runtime/pkg/handler"
 	"sigs.k8s.io/controller-runtime/pkg/predicate"
 	"sigs.k8s.io/controller-runtime/pkg/reconcile"
@@ -33,10 +35,20 @@ const BootstrapFieldOwner = "opengent-bootstrap"
 
 const pendingRequeue = 5 * time.Second
 
+const DefaultMaxConcurrentReconciles = 16
+
 type Reconciler struct {
-	Client          client.Client
-	Reader          client.Reader
-	ScheduleTimeout time.Duration
+	Client                  client.Client
+	Reader                  client.Reader
+	ScheduleTimeout         time.Duration
+	MaxConcurrentReconciles int
+}
+
+func (r *Reconciler) maxConcurrentReconciles() int {
+	if r.MaxConcurrentReconciles > 0 {
+		return r.MaxConcurrentReconciles
+	}
+	return DefaultMaxConcurrentReconciles
 }
 
 func (r *Reconciler) reader() client.Reader {
@@ -46,16 +58,108 @@ func (r *Reconciler) reader() client.Reader {
 	return r.Client
 }
 
+type reconcilePodSnapshot struct {
+	managed        bool
+	instanceID     string
+	phase          corev1.PodPhase
+	deleting       bool
+	ready          bool
+	unschedulable  bool
+	unschedMsg     string
+	waitFail       string
+	revHash        string
+	specHash       string
+	attemptID      string
+	statusReason   string
+	statusMsg      string
+	controllerUID  types.UID
+	controllerKind string
+	controllerName string
+}
+
+func snapshotReconcilePod(o client.Object) (reconcilePodSnapshot, bool) {
+	pod, ok := o.(*corev1.Pod)
+	if !ok || pod == nil {
+		return reconcilePodSnapshot{}, false
+	}
+	snap := reconcilePodSnapshot{
+		managed:      pod.Labels[LabelManagedBy] == ManagedBy,
+		instanceID:   pod.Labels[LabelInstance],
+		phase:        pod.Status.Phase,
+		deleting:     pod.DeletionTimestamp != nil,
+		revHash:      pod.Labels[appsv1.ControllerRevisionHashLabelKey],
+		specHash:     pod.Annotations[AnnotationPodSpecHash],
+		attemptID:    pod.Annotations[AnnotationPodAttempt],
+		statusReason: pod.Status.Reason,
+		statusMsg:    pod.Status.Message,
+	}
+	if owner := metav1.GetControllerOf(pod); owner != nil {
+		snap.controllerUID = owner.UID
+		snap.controllerKind = owner.Kind
+		snap.controllerName = owner.Name
+	}
+	for _, c := range pod.Status.Conditions {
+		if c.Type == corev1.PodReady && c.Status == corev1.ConditionTrue {
+			snap.ready = true
+		}
+		if c.Type == corev1.PodScheduled && c.Status == corev1.ConditionFalse && c.Reason == corev1.PodReasonUnschedulable {
+			snap.unschedulable = true
+			snap.unschedMsg = c.Message
+		}
+	}
+	for _, cs := range pod.Status.InitContainerStatuses {
+		if w := cs.State.Waiting; w != nil && podFailureReasons[w.Reason] {
+			snap.waitFail = w.Reason + ":" + w.Message
+			break
+		}
+	}
+	if snap.waitFail == "" {
+		for _, cs := range pod.Status.ContainerStatuses {
+			if w := cs.State.Waiting; w != nil && podFailureReasons[w.Reason] {
+				snap.waitFail = w.Reason + ":" + w.Message
+				break
+			}
+		}
+	}
+	return snap, true
+}
+
+func reconcilePodPredicate() predicate.Predicate {
+	tracked := func(o client.Object) bool {
+		if o == nil {
+			return false
+		}
+		return o.GetLabels()[LabelManagedBy] == ManagedBy && o.GetLabels()[LabelInstance] != ""
+	}
+	return predicate.Funcs{
+		CreateFunc:  func(ev event.CreateEvent) bool { return tracked(ev.Object) },
+		DeleteFunc:  func(ev event.DeleteEvent) bool { return tracked(ev.Object) },
+		GenericFunc: func(ev event.GenericEvent) bool { return tracked(ev.Object) },
+		UpdateFunc: func(ev event.UpdateEvent) bool {
+			oldSnap, ok1 := snapshotReconcilePod(ev.ObjectOld)
+			newSnap, ok2 := snapshotReconcilePod(ev.ObjectNew)
+			if !ok1 || !ok2 {
+				return false
+			}
+			oldTracked := oldSnap.managed && oldSnap.instanceID != ""
+			newTracked := newSnap.managed && newSnap.instanceID != ""
+			if !oldTracked && !newTracked {
+				return false
+			}
+			return oldSnap != newSnap
+		},
+	}
+}
+
 func (r *Reconciler) SetupWithManager(mgr ctrl.Manager) error {
 	return ctrl.NewControllerManagedBy(mgr).
 		Named("agentinstance").
+		WithOptions(controller.Options{MaxConcurrentReconciles: r.maxConcurrentReconciles()}).
 		For(&v1alpha1.AgentInstance{}).
 		Owns(&appsv1.StatefulSet{}).
 		Owns(&corev1.PersistentVolumeClaim{}).
 		Watches(&corev1.Pod{}, handler.EnqueueRequestsFromMapFunc(podToInstance),
-			builder.WithPredicates(predicate.NewPredicateFuncs(func(o client.Object) bool {
-				return o.GetLabels()[LabelManagedBy] == ManagedBy && o.GetLabels()[LabelInstance] != ""
-			}))).
+			builder.WithPredicates(reconcilePodPredicate())).
 		Complete(r)
 }
 
@@ -169,14 +273,17 @@ func (r *Reconciler) reconcileEphemeral(ctx context.Context, ai *v1alpha1.AgentI
 	}
 
 	owner := *metav1.NewControllerRef(ai, v1alpha1.GroupVersion.WithKind("AgentInstance"))
-	if err := r.bootstrapSecret(ctx, ai, res.BootstrapSecret, owner); err != nil {
-		if errors.Is(err, ErrAttemptSuperseded) {
-			return reconcile.Result{}, nil
+	settledRunning := ai.Status.Phase == v1alpha1.PhaseRunning && ai.Status.ObservedAttemptID == ai.Spec.AttemptID
+	if len(ai.Spec.BootstrapEnv) > 0 || !settledRunning {
+		if err := r.bootstrapSecret(ctx, ai, res.BootstrapSecret, owner); err != nil {
+			if errors.Is(err, ErrAttemptSuperseded) {
+				return reconcile.Result{}, nil
+			}
+			if apierrors.IsInvalid(err) || apierrors.IsForbidden(err) {
+				return reconcile.Result{}, r.setStatus(ctx, ai, v1alpha1.PhaseFailed, err.Error())
+			}
+			return reconcile.Result{}, err
 		}
-		if apierrors.IsInvalid(err) || apierrors.IsForbidden(err) {
-			return reconcile.Result{}, r.setStatus(ctx, ai, v1alpha1.PhaseFailed, err.Error())
-		}
-		return reconcile.Result{}, err
 	}
 	if err := Apply(ctx, r.Client, res.NetworkPolicy); err != nil {
 		if apierrors.IsInvalid(err) || apierrors.IsForbidden(err) {
@@ -344,8 +451,12 @@ func (r *Reconciler) applyResources(ctx context.Context, ai *v1alpha1.AgentInsta
 	if err := r.ensureHome(ctx, ai, res.PVC); err != nil {
 		return nil, err
 	}
-	if err := r.bootstrapSecret(ctx, ai, res.BootstrapSecret, owner); err != nil {
-		return nil, err
+	hadBootstrapEnv := len(ai.Spec.BootstrapEnv) > 0
+	settledRunning := ai.Status.Phase == v1alpha1.PhaseRunning && ai.Status.ObservedAttemptID == ai.Spec.AttemptID
+	if hadBootstrapEnv || !settledRunning {
+		if err := r.bootstrapSecret(ctx, ai, res.BootstrapSecret, owner); err != nil {
+			return nil, err
+		}
 	}
 	objs := []client.Object{res.Service, res.NetworkPolicy, res.StatefulSet}
 	for _, o := range objs {

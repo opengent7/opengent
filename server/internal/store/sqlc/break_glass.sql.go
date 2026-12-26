@@ -587,6 +587,217 @@ func (q *Queries) ListBreakGlassSessionsToRevoke(ctx context.Context) ([]BreakGl
 	return items, nil
 }
 
+const listDisqualifiedActiveBreakGlassGrants = `-- name: ListDisqualifiedActiveBreakGlassGrants :many
+SELECT g.tenant_id, g.id
+FROM break_glass_grants g
+LEFT JOIN agent_instances i ON i.tenant_id = g.tenant_id AND i.id = g.instance_id
+LEFT JOIN users req_u ON req_u.id = g.requester_id
+LEFT JOIN memberships req_m ON req_m.tenant_id = g.tenant_id AND req_m.user_id = g.requester_id
+LEFT JOIN project_members req_pm ON req_pm.tenant_id = g.tenant_id AND req_pm.project_id = g.project_id AND req_pm.user_id = g.requester_id
+LEFT JOIN users own_u ON own_u.id = g.owner_id
+LEFT JOIN memberships own_m ON own_m.tenant_id = g.tenant_id AND own_m.user_id = g.owner_id
+LEFT JOIN project_members own_pm ON own_pm.tenant_id = g.tenant_id AND own_pm.project_id = g.project_id AND own_pm.user_id = g.owner_id
+WHERE g.status = 'active'
+  AND g.expires_at > $1
+  AND g.id > $2
+  AND (
+      g.id ~ '^bkg_[0-7][0-9a-hjkmnp-tv-z]{25}$'
+      AND g.kind IN ('break_glass', 'share')
+      AND i.owner_id = g.owner_id
+      AND i.project_id = g.project_id
+      AND i.state <> 'purged'
+      AND req_u.status = 'active'
+      AND req_u.kind = 'human'
+      AND (
+          (
+              g.kind = 'break_glass'
+              AND (
+                  (req_m.user_id IS NULL AND req_u.is_super_admin)
+                  OR (
+                      req_m.status = 'active'
+                      AND (req_m.role = 'tenant_admin' OR req_u.is_super_admin OR req_pm.role = 'project_admin')
+                  )
+              )
+          )
+          OR (
+              g.kind = 'share'
+              AND req_m.status = 'active'
+              AND req_pm.user_id IS NOT NULL
+              AND own_u.status = 'active'
+              AND own_u.kind = 'human'
+              AND own_m.status = 'active'
+              AND own_pm.user_id IS NOT NULL
+          )
+      )
+  ) IS NOT TRUE
+ORDER BY g.id
+LIMIT $3
+`
+
+type ListDisqualifiedActiveBreakGlassGrantsParams struct {
+	Now     pgtype.Timestamptz
+	AfterID string
+	MaxRows int32
+}
+
+type ListDisqualifiedActiveBreakGlassGrantsRow struct {
+	TenantID string
+	ID       string
+}
+
+// scope: platform 跨租户只读预筛不再满足授权条件的活跃授权（严格保守：任何缺失/空值均返回，写入前仍在租户作用域锁行复核）。
+func (q *Queries) ListDisqualifiedActiveBreakGlassGrants(ctx context.Context, arg ListDisqualifiedActiveBreakGlassGrantsParams) ([]ListDisqualifiedActiveBreakGlassGrantsRow, error) {
+	rows, err := q.db.Query(ctx, listDisqualifiedActiveBreakGlassGrants, arg.Now, arg.AfterID, arg.MaxRows)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []ListDisqualifiedActiveBreakGlassGrantsRow{}
+	for rows.Next() {
+		var i ListDisqualifiedActiveBreakGlassGrantsRow
+		if err := rows.Scan(&i.TenantID, &i.ID); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
+const listInstancesAnyStateByTenantAndIDs = `-- name: ListInstancesAnyStateByTenantAndIDs :many
+WITH req AS (
+    SELECT DISTINCT
+        unnest($1::text[]) AS tenant_id,
+        unnest($2::text[]) AS instance_id
+)
+SELECT i.id, i.tenant_id, i.project_id, i.owner_id, i.name, i.state, i.desired_state, i.target_id, i.node_id, i.instance_class, i.cpu_millis, i.memory_bytes, i.disk_bytes, i.runtime_version_id, i.image, i.sandbox_runtime, i.actual_state, i.actual_detail, i.status_reason, i.status_message, i.delete_after, i.pinned, i.last_active_at, i.state_changed_at, i.created_at, i.updated_at, i.sandbox_level, i.keep_awake_until, i.session_revoke_version, i.actual_state_changed_at, i.node_recovery_attempts, i.node_recovery_not_before, i.tunnel_cert_serial, i.snapshot_key, i.reclaim_notice_ref, i.reclaim_notice_day, i.reclaim_notice_at, i.archive_snapshot_id, i.archive_expires_at, i.pending_runtime_version_id, i.next_scheduled_run_at, i.data_generation, i.custom_image_id, i.custom_image_build_id, i.pending_image, i.platform_entry, i.image_warning, i.session_deadline, i.session_checked_at, i.sandbox_image, i.sandbox_runtime_version_id, i.egress_warning, i.session_warned_at, i.rebuild_warning, i.model_restart_required_at, i.agent_versions, i.model_platform_restarted_at, i.environment_id_status, i.environment_id_run_op_id, i.revision, i.capability_restart_required_at, i.capability_platform_restarted_at, i.delivered_direct_mcp_run_op_id, i.delivered_direct_mcp_env_keys, i.mcp_gateway_unsupported_servers, i.capability_sync_revision, i.runtime_run_op_id, i.last_ensure_op_id, i.data_class, i.resolved_agent_versions, i.desired_managed_policy_digest, i.applied_managed_policy_digest, i.policy_restart_required_at, i.policy_platform_restarted_at, i.last_runtime_rollout_id, i.runtime_version_mutation_seq, i.t3_migration_config_seq, i.t3_migration_observed_run_op_id, i.t3_migration_boot_epoch, i.t3_migration_max_seen_boot_id, i.t3_recorded_migrations, i.t3_migration_unverified_runtime_id, i.policy_generation, i.policy_remote_pending, i.policy_receipt, i.policy_receipt_seq, i.capability_desired_revision, i.capability_desired_digest, i.capability_desired_grants, i.capability_applied_grants, i.capability_revocation_pending, i.data_owner_op_id, i.data_dispatched, i.data_verified
+FROM agent_instances i
+JOIN req p ON p.tenant_id = i.tenant_id AND p.instance_id = i.id
+`
+
+type ListInstancesAnyStateByTenantAndIDsParams struct {
+	TenantIds   []string
+	InstanceIds []string
+}
+
+// scope: platform 批量加载指定 (tenant_id, instance_id) 对的实例（含已清除状态）。
+func (q *Queries) ListInstancesAnyStateByTenantAndIDs(ctx context.Context, arg ListInstancesAnyStateByTenantAndIDsParams) ([]AgentInstance, error) {
+	rows, err := q.db.Query(ctx, listInstancesAnyStateByTenantAndIDs, arg.TenantIds, arg.InstanceIds)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []AgentInstance{}
+	for rows.Next() {
+		var i AgentInstance
+		if err := rows.Scan(
+			&i.ID,
+			&i.TenantID,
+			&i.ProjectID,
+			&i.OwnerID,
+			&i.Name,
+			&i.State,
+			&i.DesiredState,
+			&i.TargetID,
+			&i.NodeID,
+			&i.InstanceClass,
+			&i.CpuMillis,
+			&i.MemoryBytes,
+			&i.DiskBytes,
+			&i.RuntimeVersionID,
+			&i.Image,
+			&i.SandboxRuntime,
+			&i.ActualState,
+			&i.ActualDetail,
+			&i.StatusReason,
+			&i.StatusMessage,
+			&i.DeleteAfter,
+			&i.Pinned,
+			&i.LastActiveAt,
+			&i.StateChangedAt,
+			&i.CreatedAt,
+			&i.UpdatedAt,
+			&i.SandboxLevel,
+			&i.KeepAwakeUntil,
+			&i.SessionRevokeVersion,
+			&i.ActualStateChangedAt,
+			&i.NodeRecoveryAttempts,
+			&i.NodeRecoveryNotBefore,
+			&i.TunnelCertSerial,
+			&i.SnapshotKey,
+			&i.ReclaimNoticeRef,
+			&i.ReclaimNoticeDay,
+			&i.ReclaimNoticeAt,
+			&i.ArchiveSnapshotID,
+			&i.ArchiveExpiresAt,
+			&i.PendingRuntimeVersionID,
+			&i.NextScheduledRunAt,
+			&i.DataGeneration,
+			&i.CustomImageID,
+			&i.CustomImageBuildID,
+			&i.PendingImage,
+			&i.PlatformEntry,
+			&i.ImageWarning,
+			&i.SessionDeadline,
+			&i.SessionCheckedAt,
+			&i.SandboxImage,
+			&i.SandboxRuntimeVersionID,
+			&i.EgressWarning,
+			&i.SessionWarnedAt,
+			&i.RebuildWarning,
+			&i.ModelRestartRequiredAt,
+			&i.AgentVersions,
+			&i.ModelPlatformRestartedAt,
+			&i.EnvironmentIDStatus,
+			&i.EnvironmentIDRunOpID,
+			&i.Revision,
+			&i.CapabilityRestartRequiredAt,
+			&i.CapabilityPlatformRestartedAt,
+			&i.DeliveredDirectMcpRunOpID,
+			&i.DeliveredDirectMcpEnvKeys,
+			&i.McpGatewayUnsupportedServers,
+			&i.CapabilitySyncRevision,
+			&i.RuntimeRunOpID,
+			&i.LastEnsureOpID,
+			&i.DataClass,
+			&i.ResolvedAgentVersions,
+			&i.DesiredManagedPolicyDigest,
+			&i.AppliedManagedPolicyDigest,
+			&i.PolicyRestartRequiredAt,
+			&i.PolicyPlatformRestartedAt,
+			&i.LastRuntimeRolloutID,
+			&i.RuntimeVersionMutationSeq,
+			&i.T3MigrationConfigSeq,
+			&i.T3MigrationObservedRunOpID,
+			&i.T3MigrationBootEpoch,
+			&i.T3MigrationMaxSeenBootID,
+			&i.T3RecordedMigrations,
+			&i.T3MigrationUnverifiedRuntimeID,
+			&i.PolicyGeneration,
+			&i.PolicyRemotePending,
+			&i.PolicyReceipt,
+			&i.PolicyReceiptSeq,
+			&i.CapabilityDesiredRevision,
+			&i.CapabilityDesiredDigest,
+			&i.CapabilityDesiredGrants,
+			&i.CapabilityAppliedGrants,
+			&i.CapabilityRevocationPending,
+			&i.DataOwnerOpID,
+			&i.DataDispatched,
+			&i.DataVerified,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
 const markBreakGlassSessionsRevokedWithLegacyResweep = `-- name: MarkBreakGlassSessionsRevokedWithLegacyResweep :exec
 UPDATE break_glass_grants
 SET sessions_revoked = true,

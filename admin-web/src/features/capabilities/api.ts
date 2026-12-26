@@ -2,7 +2,7 @@ import { type components, OpenGentApiError } from "@opengent/sdk";
 import { queryOptions } from "@tanstack/react-query";
 
 import { api } from "~/api/client";
-import { LIST_QUERY_GC_TIME_MS } from "~/api/queryClient";
+import { keepPreviousPage, LIST_QUERY_GC_TIME_MS } from "~/api/queryClient";
 import { tenantKeys } from "~/features/tenants/api";
 
 export type CapabilityKind = "skill" | "mcp" | "plugin" | "instruction" | "subagent";
@@ -10,8 +10,10 @@ export type MarketplaceCapabilityKind = "skill" | "mcp" | "plugin";
 
 export const capKeys = {
   all: (tenant: string) => [...tenantKeys.all(tenant), "capabilities"] as const,
+  kind: (tenant: string, kind: CapabilityKind) => [...capKeys.all(tenant), kind] as const,
+  assignmentLists: (tenant: string) => [...capKeys.all(tenant), "assignments"] as const,
   list: (tenant: string, kind: CapabilityKind, project?: string) =>
-    [...capKeys.all(tenant), kind, project ?? ""] as const,
+    [...capKeys.kind(tenant, kind), "list", project ?? ""] as const,
   versions: (tenant: string, kind: "skill" | "plugin", id: string) =>
     [...capKeys.all(tenant), kind, "versions", id] as const,
   egress: (tenant: string, kind: "mcp" | "plugin", id: string) =>
@@ -20,8 +22,10 @@ export const capKeys = {
     [...capKeys.all(tenant), "mcp", "requests", id, status ?? "", pageToken ?? ""] as const,
   mcpOAuth: (tenant: string, id: string) => [...capKeys.all(tenant), "mcp", "oauth", id] as const,
   assignments: (tenant: string, project?: string) =>
-    [...capKeys.all(tenant), "assignments", project ?? ""] as const,
-  marketplace: (
+    [...capKeys.assignmentLists(tenant), project ?? ""] as const,
+  marketplace: (tenant: string, kind?: MarketplaceCapabilityKind) =>
+    [...capKeys.all(tenant), "marketplace", ...(kind ? [kind] : [])] as const,
+  marketplacePage: (
     tenant: string,
     params: {
       kind?: MarketplaceCapabilityKind;
@@ -33,8 +37,7 @@ export const capKeys = {
     },
   ) =>
     [
-      ...capKeys.all(tenant),
-      "marketplace",
+      ...capKeys.marketplace(tenant),
       params.kind ?? "",
       params.category ?? "",
       params.q ?? "",
@@ -43,6 +46,11 @@ export const capKeys = {
       params.pageSize ?? 24,
     ] as const,
 };
+
+export const modeKeys = (tenant: string, kind: CapabilityKind, project?: string) => [
+  capKeys.list(tenant, kind, project),
+  project ? capKeys.assignments(tenant, project) : capKeys.assignmentLists(tenant),
+];
 
 const tenantHeaders = (tenant: string) => ({ "X-OpenGent-Tenant": tenant });
 
@@ -58,7 +66,8 @@ export const marketplaceQuery = (
   },
 ) =>
   queryOptions({
-    queryKey: capKeys.marketplace(tenant, params),
+    queryKey: capKeys.marketplacePage(tenant, params),
+    placeholderData: keepPreviousPage(tenantKeys.all(tenant)),
     queryFn: ({ signal }) =>
       api.capabilities.listMarketplace({
         query: {
@@ -102,6 +111,7 @@ export const mcpRequestsQuery = (
 ) =>
   queryOptions({
     queryKey: capKeys.mcpRequests(tenant, id, opts?.status, opts?.pageToken),
+    placeholderData: keepPreviousPage([...capKeys.kind(tenant, "mcp"), "requests", id]),
     queryFn: ({ signal }) =>
       api.mcpServers.listRequests({
         path: { mcp_server: id },

@@ -1,8 +1,8 @@
 import { collect, type components } from "@opengent/sdk";
-import { keepPreviousData, queryOptions } from "@tanstack/react-query";
+import { queryOptions } from "@tanstack/react-query";
 
 import { api } from "~/api/client";
-import { LIST_QUERY_GC_TIME_MS } from "~/api/queryClient";
+import { keepPreviousPage, LIST_QUERY_GC_TIME_MS } from "~/api/queryClient";
 import { meKeys } from "~/features/auth/api";
 import { tenantKeys } from "~/features/tenants/api";
 
@@ -37,7 +37,7 @@ export const myModelKeysQuery = (user: string, tenant: string, cursor?: string) 
         signal,
       }),
     gcTime: LIST_QUERY_GC_TIME_MS,
-    placeholderData: keepPreviousData,
+    placeholderData: keepPreviousPage(modelKeyKeys.mineAll(user, tenant)),
   });
 
 export const myModelKeyModelsQuery = (tenant: string, projectId: string, user = "") =>
@@ -87,5 +87,5 @@ export const tenantModelKeysQuery = (
         signal,
       }),
     gcTime: LIST_QUERY_GC_TIME_MS,
-    placeholderData: keepPreviousData,
+    placeholderData: keepPreviousPage(tenantKeys.all(tenant)),
   });

@@ -2,6 +2,7 @@ import { type QueryKey, useIsFetching, useQueryClient } from "@tanstack/react-qu
 import { RefreshCwIcon } from "~/components/icons";
 import { useEffect, useRef, useState } from "react";
 
+import { backoffPollInterval } from "~/api/polling";
 import { Button } from "~/components/ui/button";
 
 type AutoRefreshToggleProps = {
@@ -27,12 +28,24 @@ export function AutoRefreshToggle({
     if (!autoRefresh) return;
     const id = window.setInterval(() => {
       if (typeof document !== "undefined" && document.visibilityState === "hidden") return;
-      if (typeof navigator !== "undefined" && navigator.onLine === false) return;
-      void queryClient.refetchQueries({
-        queryKey: queryKeyRef.current,
-        exact: true,
-        type: "active",
-      });
+      const query = queryClient
+        .getQueryCache()
+        .find({ queryKey: queryKeyRef.current, exact: true });
+      if (!query || query.state.fetchStatus === "fetching") return;
+      const delay = backoffPollInterval(intervalMs, query);
+      if (
+        delay === false ||
+        (query.state.status === "error" && Date.now() - query.state.errorUpdatedAt < delay)
+      )
+        return;
+      void queryClient.refetchQueries(
+        {
+          queryKey: queryKeyRef.current,
+          exact: true,
+          type: "active",
+        },
+        { cancelRefetch: false },
+      );
     }, intervalMs);
     return () => window.clearInterval(id);
   }, [autoRefresh, intervalMs, queryClient]);

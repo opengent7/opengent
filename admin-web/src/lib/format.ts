@@ -217,12 +217,15 @@ const UNITS: [Intl.RelativeTimeFormatUnit, number][] = [
   ["second", 1],
 ];
 
-export function formatRelative(
-  date: string | Date,
-  now: Date = new Date(),
-  locale = i18n.language,
-): string {
-  const diff = (new Date(date).getTime() - now.getTime()) / 1000;
+function toEpochMs(date: string | Date): number {
+  if (typeof date === "string") return Date.parse(date);
+  if (typeof date === "number") return date;
+  return date.getTime();
+}
+
+export function formatRelative(date: string | Date, now?: Date, locale = i18n.language): string {
+  const nowMs = now ? now.getTime() : Date.now();
+  const diff = (toEpochMs(date) - nowMs) / 1000;
   const rtf = getRelativeTimeFormatter(locale);
   for (const [unit, seconds] of UNITS) {
     if (Math.abs(diff) >= seconds || unit === "second") {
@@ -242,7 +245,7 @@ export function formatDateTime(
     dateStyle: "medium",
     timeStyle: "short",
     timeZone: resolvedTimeZone,
-  }).format(new Date(date));
+  }).format(toEpochMs(date));
 }
 
 export function initials(name: string, email: string): string {
@@ -283,7 +286,7 @@ export function formatDate(
   return getDateTimeFormatter(locale, `d\u0000${resolvedTimeZone}`, {
     dateStyle: "medium",
     timeZone: resolvedTimeZone,
-  }).format(new Date(date));
+  }).format(toEpochMs(date));
 }
 
 export function formatMonthDay(
@@ -295,7 +298,7 @@ export function formatMonthDay(
     month: "numeric",
     day: "numeric",
     ...(timeZone ? { timeZone } : {}),
-  }).format(new Date(date));
+  }).format(toEpochMs(date));
 }
 
 export function maskSecretLast4(last4: string): string {

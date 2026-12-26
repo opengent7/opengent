@@ -241,6 +241,7 @@ func apiProxy(target *url.URL, trusted []*net.IPNet, logger *slog.Logger) *httpu
 			setForwardedHeaders(pr, trusted)
 		},
 		FlushInterval: -1,
+		BufferPool:    sharedProxyBufferPool,
 		ErrorHandler: func(w http.ResponseWriter, r *http.Request, err error) {
 			logger.WarnContext(r.Context(), "control plane unavailable", "path", r.URL.Path, "error", err)
 			w.Header().Set("Content-Type", "application/json")
@@ -272,6 +273,7 @@ func registryProxy(target *url.URL, trusted []*net.IPNet, logger *slog.Logger) *
 			setForwardedHeaders(pr, trusted)
 		},
 		FlushInterval: -1,
+		BufferPool:    sharedProxyBufferPool,
 		ErrorHandler: func(w http.ResponseWriter, r *http.Request, err error) {
 			logger.WarnContext(r.Context(), "registry unavailable", "path", r.URL.Path, "error", err)
 			w.Header().Set("Content-Type", "application/json")

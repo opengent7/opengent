@@ -3,7 +3,7 @@ import { queryOptions, useMutation, useQuery, useQueryClient } from "@tanstack/r
 
 import { api } from "~/api/client";
 import { backoffPollInterval } from "~/api/polling";
-import { LIST_QUERY_GC_TIME_MS } from "~/api/queryClient";
+import { keepPreviousPage, LIST_QUERY_GC_TIME_MS } from "~/api/queryClient";
 import { getSessionEpoch } from "~/features/auth/session";
 import { tenantKeys } from "~/features/tenants/api";
 
@@ -34,6 +34,7 @@ export const breakGlassKeys = {
 export const breakGlassGrantsQuery = (tenantId: string, instanceId: string, cursor?: string) =>
   queryOptions({
     queryKey: [...breakGlassKeys.list(tenantId, instanceId), cursor],
+    placeholderData: keepPreviousPage(breakGlassKeys.list(tenantId, instanceId)),
     queryFn: ({ signal }) =>
       api.breakGlass.listGrants({
         headers: { "X-OpenGent-Tenant": tenantId },

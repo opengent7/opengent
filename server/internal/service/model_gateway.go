@@ -230,6 +230,63 @@ func gatewayProviderView(ctx context.Context, q *sqlc.Queries, p sqlc.ModelGatew
 	return newGatewayProvider(p, inference, management), nil
 }
 
+func gatewayProviderViews(ctx context.Context, q *sqlc.Queries, tenantID string, rows []sqlc.ModelGatewayProvider) ([]*GatewayProvider, error) {
+	out := make([]*GatewayProvider, len(rows))
+	if len(rows) == 0 {
+		return out, nil
+	}
+	secretIDs := make([]string, 0, len(rows)*2)
+	seen := make(map[string]struct{}, len(rows)*2)
+	addSecret := func(id pgtype.Text) {
+		if !id.Valid {
+			return
+		}
+		if _, ok := seen[id.String]; !ok {
+			seen[id.String] = struct{}{}
+			secretIDs = append(secretIDs, id.String)
+		}
+	}
+	for _, p := range rows {
+		addSecret(p.InferenceSecretID)
+		addSecret(p.ManagementSecretID)
+	}
+	last4ByID := make(map[string]string, len(secretIDs))
+	if len(secretIDs) > 0 {
+		sRows, err := q.ListModelGatewaySecretLast4ByIDs(ctx, sqlc.ListModelGatewaySecretLast4ByIDsParams{
+			TenantID: tenantID,
+			Ids:      secretIDs,
+		})
+		if err != nil {
+			return nil, fmt.Errorf("load model gateway secret last4 batch: %w", err)
+		}
+		for _, s := range sRows {
+			last4ByID[s.ID] = s.Last4
+		}
+	}
+	resolveLast4 := func(id pgtype.Text) (string, error) {
+		if !id.Valid {
+			return "", nil
+		}
+		l4, ok := last4ByID[id.String]
+		if !ok {
+			return "", fmt.Errorf("load secret %s: %w", id.String, pgx.ErrNoRows)
+		}
+		return l4, nil
+	}
+	for i, p := range rows {
+		inference, err := resolveLast4(p.InferenceSecretID)
+		if err != nil {
+			return nil, err
+		}
+		management, err := resolveLast4(p.ManagementSecretID)
+		if err != nil {
+			return nil, err
+		}
+		out[i] = newGatewayProvider(p, inference, management)
+	}
+	return out, nil
+}
+
 func loadGatewayProvider(ctx context.Context, q *sqlc.Queries, tenantID, id string, forUpdate bool) (sqlc.ModelGatewayProvider, error) {
 	var p sqlc.ModelGatewayProvider
 	var err error

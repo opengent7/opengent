@@ -174,6 +174,22 @@ type NativeProviderEditorProps = Omit<
   onSwitchToExternal?: () => void;
 };
 
+async function runRefreshProviderAccountUsage(
+  tenant: string,
+  accountId: string,
+  setRefreshingUsageAccountId: (id: string | null) => void,
+) {
+  setRefreshingUsageAccountId(accountId);
+  try {
+    return await api.modelGateway.refreshAccountUsage({
+      path: { account: accountId },
+      headers: { "X-OpenGent-Tenant": tenant, "Idempotency-Key": crypto.randomUUID() },
+    });
+  } finally {
+    setRefreshingUsageAccountId(null);
+  }
+}
+
 function NativeProviderEditor({
   tenant,
   initial,
@@ -1108,17 +1124,8 @@ function NativeProviderEditor({
   };
 
   const refreshUsageMutation = useApiMutation({
-    mutationFn: async (accountId: string) => {
-      setRefreshingUsageAccountId(accountId);
-      try {
-        return await api.modelGateway.refreshAccountUsage({
-          path: { account: accountId },
-          headers: { "X-OpenGent-Tenant": tenant, "Idempotency-Key": crypto.randomUUID() },
-        });
-      } finally {
-        setRefreshingUsageAccountId(null);
-      }
-    },
+    mutationFn: (accountId: string) =>
+      runRefreshProviderAccountUsage(tenant, accountId, setRefreshingUsageAccountId),
     invalidate: initial
       ? [modelGatewayKeys.accounts(tenant, initial.id), modelGatewayKeys.globalHealth(tenant)]
       : [],

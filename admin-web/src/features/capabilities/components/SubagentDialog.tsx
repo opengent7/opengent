@@ -119,7 +119,7 @@ export function SubagentDialog({ tenant, projectId, initial, onClose }: Subagent
             },
           });
     },
-    invalidate: [capKeys.all(tenant)],
+    invalidate: [capKeys.kind(tenant, "subagent"), capKeys.assignmentLists(tenant)],
     success: initial ? t("capabilities:subagent.updated") : t("capabilities:subagent.created"),
     onSuccess: onClose,
     toastError: false,

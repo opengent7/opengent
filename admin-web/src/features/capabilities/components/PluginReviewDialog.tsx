@@ -76,7 +76,11 @@ export function PluginReviewDialog({ tenant, plugin, version, onClose }: PluginR
         body: { allow_domains: domains },
       });
     },
-    invalidate: [capKeys.all(tenant), configKeys.egress(tenant)],
+    invalidate: [
+      capKeys.kind(tenant, "plugin"),
+      capKeys.assignmentLists(tenant),
+      configKeys.egress(tenant),
+    ],
     success: t("capabilities:review.approved", { name: plugin.name, version: version.version }),
     onSuccess: onClose,
     toastError: false,

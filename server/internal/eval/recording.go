@@ -7,6 +7,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"math/bits"
 	"strings"
 	"time"
 
@@ -72,10 +73,13 @@ type RecordedFixture struct {
 func ScanSecretsForFixture(turns []RecordedFixtureTurn) []SecretScanFinding {
 	var findings []SecretScanFinding
 	checkField := func(idx int, field, text string) {
-		for _, p := range evalSecretPatterns {
-			if p.re.MatchString(text) {
+		mask := scanEvalSecretTriggers(text)
+		for mask != 0 {
+			p := bits.TrailingZeros16(mask)
+			mask &= mask - 1
+			if evalSecretPatterns[p].re.MatchString(text) {
 				findings = append(findings, SecretScanFinding{
-					Rule:      p.name,
+					Rule:      evalSecretPatterns[p].name,
 					TurnIndex: idx,
 					Field:     field,
 				})

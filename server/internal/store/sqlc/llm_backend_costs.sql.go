@@ -232,6 +232,20 @@ func (q *Queries) PruneLLMBackendCosts(ctx context.Context, arg PruneLLMBackendC
 	return result.RowsAffected(), nil
 }
 
+const pruneLLMBackendCostsPlatform = `-- name: PruneLLMBackendCostsPlatform :execrows
+DELETE FROM llm_backend_costs
+WHERE ctid IN (SELECT sub.ctid FROM llm_backend_costs sub WHERE sub.started_at < $1 LIMIT 5000)
+`
+
+// scope: platform 跨租户分批清理过期外部模型后端成本记录。
+func (q *Queries) PruneLLMBackendCostsPlatform(ctx context.Context, before pgtype.Timestamptz) (int64, error) {
+	result, err := q.db.Exec(ctx, pruneLLMBackendCostsPlatform, before)
+	if err != nil {
+		return 0, err
+	}
+	return result.RowsAffected(), nil
+}
+
 const recordModelGatewayBackendCostsFailure = `-- name: RecordModelGatewayBackendCostsFailure :exec
 UPDATE model_gateway_providers
 SET backend_costs_attempted_at = $1,

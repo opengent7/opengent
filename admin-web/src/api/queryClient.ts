@@ -1,13 +1,21 @@
 import { OpenGentApiError } from "@opengent/sdk";
 import {
   type EnsureQueryDataOptions,
+  keepPreviousData,
   type Query,
   QueryClient,
   type QueryKey,
 } from "@tanstack/react-query";
 
 export const LIST_QUERY_GC_TIME_MS = 30_000;
-export const MAX_INACTIVE_QUERIES = 12;
+export const MAX_INACTIVE_QUERIES = 48;
+
+export function keepPreviousPage(scope: QueryKey) {
+  return <T>(previous: T | undefined, query: { queryKey: QueryKey } | undefined) =>
+    query && scope.every((part, i) => query.queryKey[i] === part)
+      ? keepPreviousData(previous)
+      : undefined;
+}
 
 export function shouldRetry(failureCount: number, error: unknown): boolean {
   if (error instanceof DOMException && error.name === "AbortError") {
@@ -47,7 +55,12 @@ export async function ensureRouteQueryData<TQueryFnData, TError, TData, TQueryKe
 
 function isPinnedQueryKey(queryKey: QueryKey): boolean {
   const root = queryKey[0];
-  if (root === "me" || root === "public" || root === "catalog") return true;
+  if (
+    root === "me" ||
+    root === "public" ||
+    (root === "catalog" && (queryKey[1] !== "runtimes" || queryKey.length === 2))
+  )
+    return true;
   if (root === "tenant" && (queryKey[2] === "detail" || queryKey[2] === "projects")) return true;
   return false;
 }

@@ -1,8 +1,10 @@
 const MAX_VALID_TIME_ZONE_CACHE = 512;
 const MAX_DESCRIPTION_CACHE = 2048;
+const MAX_EXTRA_ZONES_CACHE = 64;
 
 let cachedTimeZones: string[] | undefined;
 let cachedTimeZoneSet: ReadonlySet<string> | undefined;
+const extraZonesCache = new Map<string, readonly string[]>();
 
 export function getTimeZones(): string[] {
   if (cachedTimeZones) return cachedTimeZones;
@@ -18,6 +20,20 @@ export function getTimeZones(): string[] {
 export function isKnownTimeZone(zone: string): boolean {
   if (!cachedTimeZoneSet) cachedTimeZoneSet = new Set(getTimeZones());
   return cachedTimeZoneSet.has(zone);
+}
+
+export function getTimeZonesWithExtra(extra?: string): readonly string[] {
+  const base = getTimeZones();
+  if (!extra || isKnownTimeZone(extra)) return base;
+  const cached = extraZonesCache.get(extra);
+  if (cached) return cached;
+  const list = [extra, ...base];
+  if (extraZonesCache.size >= MAX_EXTRA_ZONES_CACHE) {
+    const oldest = extraZonesCache.keys().next().value;
+    if (oldest !== undefined) extraZonesCache.delete(oldest);
+  }
+  extraZonesCache.set(extra, list);
+  return list;
 }
 
 const validTimeZoneCache = new Map<string, boolean>();

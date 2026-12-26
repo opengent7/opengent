@@ -50,7 +50,7 @@ export function BuilderCard({ tenant, target, pool }: BuilderCardProps) {
         headers: tenantHeaders(tenant),
         body: pool ? { role } : { build_enabled: buildEnabled },
       }),
-    invalidate: [machineKeys.targets(tenant)],
+    invalidate: [machineKeys.target(tenant, target.id), machineKeys.targetLists(tenant)],
     success: t("machines:builder.saved"),
     toastError: false,
   });

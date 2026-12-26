@@ -128,6 +128,26 @@ func (d *fakeDetachDB) Exec(_ context.Context, sql string, args ...any) (pgconn.
 	case strings.Contains(sql, "DELETE FROM model_route_members"):
 		gid := args[1].(string)
 		d.members[gid] = nil
+	case strings.Contains(sql, "-- name: CreateModelRouteMembersBatch"):
+		ids := args[0].([]string)
+		tid := args[1].(string)
+		gid := args[2].(string)
+		pids := args[3].([]string)
+		models := args[4].([]string)
+		refs := args[5].([]string)
+		protos := args[6].([]string)
+		prios := args[7].([]int32)
+		weights := args[8].([]int32)
+		enableds := args[9].([]bool)
+		efforts := args[10].([]string)
+		for i := range ids {
+			d.members[gid] = append(d.members[gid], sqlc.ModelRouteMember{
+				ID: ids[i], TenantID: tid, RouteGroupID: gid,
+				ProviderID: pids[i], BackendModel: models[i], BackendRouteRef: refs[i],
+				Protocol: protos[i], Priority: prios[i], Weight: weights[i],
+				Enabled: enableds[i], ReasoningEffort: efforts[i],
+			})
+		}
 	case strings.Contains(sql, "INSERT INTO model_route_members"):
 		gid := args[2].(string)
 		d.members[gid] = append(d.members[gid], sqlc.ModelRouteMember{
@@ -230,6 +250,48 @@ func scanRouteGroup(g sqlc.ModelRouteGroup, dest []any) {
 
 func (d *fakeDetachDB) Query(_ context.Context, sql string, args ...any) (pgx.Rows, error) {
 	switch {
+	case strings.Contains(sql, "-- name: ListPublishedModelRouteRevisions"):
+		var items []sqlc.ModelRouteRevision
+		for _, g := range d.groups {
+			if g.Status == domain.RouteGroupPublished && g.PublishedRevisionID.Valid {
+				if r, ok := d.revisions[g.PublishedRevisionID.String]; ok {
+					items = append(items, r)
+				}
+			}
+		}
+		return &t3StructRows[sqlc.ModelRouteRevision]{rows: items}, nil
+	case strings.Contains(sql, "-- name: ListAllModelRouteMembers"):
+		var items []sqlc.ModelRouteMember
+		for _, ms := range d.members {
+			items = append(items, ms...)
+		}
+		return &fakeMemberRows{items: items}, nil
+	case strings.Contains(sql, "-- name: ListModelGatewayProvidersForShareByIDs"):
+		pids := args[1].([]string)
+		var items []sqlc.ModelGatewayProvider
+		for _, pid := range pids {
+			if p, ok := d.providers[pid]; ok {
+				items = append(items, p)
+			}
+		}
+		return &t3StructRows[sqlc.ModelGatewayProvider]{rows: items}, nil
+	case strings.Contains(sql, "-- name: ListModelCatalogEntriesForShareByKeys"):
+		pids := args[1].([]string)
+		models := args[2].([]string)
+		refs := args[3].([]string)
+		seen := map[string]bool{}
+		var items []sqlc.ModelCatalogEntry
+		for i := range pids {
+			key := pids[i] + "\x00" + models[i] + "\x00" + refs[i]
+			if seen[key] {
+				continue
+			}
+			seen[key] = true
+			if e, ok := d.catalog[key]; ok {
+				items = append(items, e)
+			}
+		}
+		return &t3StructRows[sqlc.ModelCatalogEntry]{rows: items}, nil
 	case strings.Contains(sql, "FROM model_route_groups"):
 		items := make([]sqlc.ModelRouteGroup, 0, len(d.groups))
 		for _, g := range d.groups {

@@ -99,6 +99,81 @@ function sameModelPrice(a: ModelPrice | undefined, b: ModelPrice | undefined): b
   );
 }
 
+type LookupCaps = {
+  outputTokens?: number;
+  reasoning?: boolean;
+  toolCall?: boolean;
+  vision?: boolean;
+  family?: string;
+};
+
+async function runLookupModelsDev(args: {
+  tenant: string;
+  provider: GatewayProvider;
+  model: string;
+  notFoundNote: string;
+  appliedNote: string;
+  getDisplayName: () => string;
+  setFieldValue: (field: string, value: string | boolean) => void;
+  setLookupBusy: (v: boolean) => void;
+  setLookupNote: (note: string | null) => void;
+  setLookupCaps: (caps: LookupCaps | null) => void;
+}): Promise<void> {
+  args.setLookupBusy(true);
+  args.setLookupNote(null);
+  args.setLookupCaps(null);
+  try {
+    const p = args.provider;
+    const providerHint =
+      p.upstream_provider && p.upstream_provider !== "openai_compatible"
+        ? p.upstream_provider
+        : p.chat_base_url ||
+          p.responses_base_url ||
+          p.anthropic_base_url ||
+          p.gemini_base_url ||
+          p.upstream_base_url ||
+          p.inference_base_url ||
+          undefined;
+    const res = await api.modelGateway.lookupCatalogMetadata({
+      headers: { "X-OpenGent-Tenant": args.tenant },
+      query: {
+        backend_model: args.model,
+        provider_hint: providerHint,
+      },
+    });
+    if (!res.found) {
+      args.setLookupNote(args.notFoundNote);
+      return;
+    }
+    if (res.display_name && !args.getDisplayName()) {
+      args.setFieldValue("display_name", res.display_name.slice(0, 128));
+    }
+    if (res.context_tokens) {
+      args.setFieldValue("context_tokens", String(res.context_tokens));
+    }
+    if (res.price) {
+      args.setFieldValue("price_enabled", true);
+      args.setFieldValue("input", res.price.input_per_mtok);
+      args.setFieldValue("output", res.price.output_per_mtok);
+      args.setFieldValue("cache_read", res.price.cache_read_per_mtok ?? "");
+      args.setFieldValue("cache_write", res.price.cache_write_per_mtok ?? "");
+      args.setFieldValue("cache_write_1h", res.price.cache_write_1h_per_mtok ?? "");
+    }
+    args.setLookupCaps({
+      outputTokens: res.output_tokens,
+      reasoning: res.reasoning,
+      toolCall: res.tool_call,
+      vision: res.vision,
+      family: res.family,
+    });
+    args.setLookupNote(args.appliedNote);
+  } catch (err) {
+    args.setLookupNote(gatewayErrorMessage(err, "modelSave"));
+  } finally {
+    args.setLookupBusy(false);
+  }
+}
+
 export function CatalogDialog({ tenant, provider, initial, prefill, onClose }: CatalogDialogProps) {
   const { t, i18n } = useTranslation(["modelGateway", "common"]);
   const [error, setError] = useState<unknown>(null);
@@ -188,60 +263,19 @@ export function CatalogDialog({ tenant, provider, initial, prefill, onClose }: C
   const handleLookupModelsDev = async () => {
     const model = backendModelValue.trim();
     if (!model) return;
-    setLookupBusy(true);
-    setLookupNote(null);
-    setLookupCaps(null);
-    try {
-      const providerHint =
-        provider.upstream_provider && provider.upstream_provider !== "openai_compatible"
-          ? provider.upstream_provider
-          : provider.chat_base_url ||
-            provider.responses_base_url ||
-            provider.anthropic_base_url ||
-            provider.gemini_base_url ||
-            provider.upstream_base_url ||
-            provider.inference_base_url ||
-            undefined;
-      const res = await api.modelGateway.lookupCatalogMetadata({
-        headers: { "X-OpenGent-Tenant": tenant },
-        query: {
-          backend_model: model,
-          provider_hint: providerHint,
-        },
-      });
-      if (!res.found) {
-        setLookupNote(t("modelGateway:models.lookupNotFound"));
-        return;
-      }
-      if (res.display_name && !form.getValues("display_name")) {
-        form.setValue("display_name", res.display_name.slice(0, 128), { shouldDirty: true });
-      }
-      if (res.context_tokens) {
-        form.setValue("context_tokens", String(res.context_tokens), { shouldDirty: true });
-      }
-      if (res.price) {
-        form.setValue("price_enabled", true, { shouldDirty: true });
-        form.setValue("input", res.price.input_per_mtok, { shouldDirty: true });
-        form.setValue("output", res.price.output_per_mtok, { shouldDirty: true });
-        form.setValue("cache_read", res.price.cache_read_per_mtok ?? "", { shouldDirty: true });
-        form.setValue("cache_write", res.price.cache_write_per_mtok ?? "", { shouldDirty: true });
-        form.setValue("cache_write_1h", res.price.cache_write_1h_per_mtok ?? "", {
-          shouldDirty: true,
-        });
-      }
-      setLookupCaps({
-        outputTokens: res.output_tokens,
-        reasoning: res.reasoning,
-        toolCall: res.tool_call,
-        vision: res.vision,
-        family: res.family,
-      });
-      setLookupNote(t("modelGateway:models.lookupApplied"));
-    } catch (err) {
-      setLookupNote(gatewayErrorMessage(err, "modelSave"));
-    } finally {
-      setLookupBusy(false);
-    }
+    await runLookupModelsDev({
+      tenant,
+      provider,
+      model,
+      notFoundNote: t("modelGateway:models.lookupNotFound"),
+      appliedNote: t("modelGateway:models.lookupApplied"),
+      getDisplayName: () => form.getValues("display_name"),
+      setFieldValue: (field, value) =>
+        form.setValue(field as never, value as never, { shouldDirty: true }),
+      setLookupBusy,
+      setLookupNote,
+      setLookupCaps,
+    });
   };
   const save = useApiMutation({
     mutationFn: (v: Values) => {

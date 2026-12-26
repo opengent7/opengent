@@ -47,16 +47,22 @@ func IsLoopbackAddr(a netip.Addr) bool {
 	return false
 }
 
-func hostCandidates(host string) []string {
+func mightBeIP(h string) bool {
+	return (len(h) > 0 && h[0] >= '0' && h[0] <= '9') || strings.IndexByte(h, ':') >= 0
+}
+
+func hostCandidates(host string) ([2]string, int) {
+	var out [2]string
 	host = strings.TrimSuffix(strings.ToLower(strings.TrimSpace(host)), ".")
 	host = strings.TrimSuffix(strings.TrimPrefix(host, "["), "]")
 	if i := strings.IndexByte(host, '%'); i >= 0 {
 		host = host[:i]
 	}
 	if host == "" {
-		return nil
+		return out, 0
 	}
-	out := []string{host}
+	out[0] = host
+	n := 1
 	hasNonASCII := false
 	for i := 0; i < len(host); i++ {
 		if host[i] >= 0x80 {
@@ -68,22 +74,28 @@ func hostCandidates(host string) []string {
 		if ascii, err := idna.Lookup.ToASCII(host); err == nil {
 			ascii = strings.TrimSuffix(strings.ToLower(strings.TrimSpace(ascii)), ".")
 			if ascii != "" && ascii != host {
-				out = append(out, ascii)
+				out[1] = ascii
+				n = 2
 			}
 		}
 	}
-	return out
+	return out, n
 }
 
 func IsLoopbackHost(host string) bool {
-	for _, h := range hostCandidates(host) {
+	cands, n := hostCandidates(host)
+	for _, h := range cands[:n] {
 		if h == "localhost" || strings.HasSuffix(h, ".localhost") {
 			return true
 		}
-		if a, err := netip.ParseAddr(h); err == nil && IsLoopbackAddr(a) {
-			return true
+		if !mightBeIP(h) {
+			continue
 		}
-		if a, ok := parseLegacyIPv4(h); ok && IsLoopbackAddr(a) {
+		if a, err := netip.ParseAddr(h); err == nil {
+			if IsLoopbackAddr(a) {
+				return true
+			}
+		} else if a, ok := parseLegacyIPv4(h); ok && IsLoopbackAddr(a) {
 			return true
 		}
 	}
@@ -91,14 +103,19 @@ func IsLoopbackHost(host string) bool {
 }
 
 func IsPrivateHost(host string) bool {
-	for _, h := range hostCandidates(host) {
+	cands, n := hostCandidates(host)
+	for _, h := range cands[:n] {
 		if h == "localhost" || strings.HasSuffix(h, ".localhost") {
 			return true
 		}
-		if a, err := netip.ParseAddr(h); err == nil && (IsLoopbackAddr(a) || IsPrivate(a)) {
-			return true
+		if !mightBeIP(h) {
+			continue
 		}
-		if a, ok := parseLegacyIPv4(h); ok && (IsLoopbackAddr(a) || IsPrivate(a)) {
+		if a, err := netip.ParseAddr(h); err == nil {
+			if IsLoopbackAddr(a) || IsPrivate(a) {
+				return true
+			}
+		} else if a, ok := parseLegacyIPv4(h); ok && (IsLoopbackAddr(a) || IsPrivate(a)) {
 			return true
 		}
 	}
@@ -171,18 +188,22 @@ func embeddedIPv4s(a netip.Addr) ([4]netip.Addr, int) {
 }
 
 func ForbiddenHost(host string) bool {
-	cands := hostCandidates(host)
-	if len(cands) == 0 {
+	cands, n := hostCandidates(host)
+	if n == 0 {
 		return true
 	}
-	for _, h := range cands {
+	for _, h := range cands[:n] {
 		if IsMetadataHost(h) {
 			return true
 		}
-		if a, err := netip.ParseAddr(h); err == nil && ForbiddenAddr(a) {
-			return true
+		if !mightBeIP(h) {
+			continue
 		}
-		if a, ok := parseLegacyIPv4(h); ok && ForbiddenAddr(a) {
+		if a, err := netip.ParseAddr(h); err == nil {
+			if ForbiddenAddr(a) {
+				return true
+			}
+		} else if a, ok := parseLegacyIPv4(h); ok && ForbiddenAddr(a) {
 			return true
 		}
 	}
@@ -191,37 +212,53 @@ func ForbiddenHost(host string) bool {
 
 // external: Match glibc/macOS getaddrinfo inet_aton parsing for 1-4 part decimal/octal/hex IPv4 forms.
 func parseLegacyIPv4(s string) (netip.Addr, bool) {
-	parts := strings.Split(s, ".")
-	if len(parts) == 0 || len(parts) > 4 {
+	if len(s) == 0 || s[0] < '0' || s[0] > '9' {
 		return netip.Addr{}, false
 	}
-	vals := make([]uint64, len(parts))
-	for i, p := range parts {
+	var vals [4]uint64
+	count := 0
+	rem := s
+	for {
+		if count == 4 {
+			return netip.Addr{}, false
+		}
+		part, rest, hasDot := strings.Cut(rem, ".")
+		if len(part) == 0 || part[0] < '0' || part[0] > '9' {
+			return netip.Addr{}, false
+		}
 		base := 10
 		switch {
-		case strings.HasPrefix(p, "0x"):
-			p, base = p[2:], 16
-		case len(p) > 1 && p[0] == '0':
-			p, base = p[1:], 8
+		case len(part) >= 2 && part[0] == '0' && part[1] == 'x':
+			part, base = part[2:], 16
+		case len(part) > 1 && part[0] == '0':
+			part, base = part[1:], 8
 		}
-		if p == "" && base == 16 {
-			p = "0"
+		var v uint64
+		if part == "" && base == 16 {
+			v = 0
+		} else {
+			var err error
+			v, err = strconv.ParseUint(part, base, 32)
+			if err != nil {
+				return netip.Addr{}, false
+			}
 		}
-		v, err := strconv.ParseUint(p, base, 32)
-		if err != nil {
-			return netip.Addr{}, false
+		vals[count] = v
+		count++
+		if !hasDot {
+			break
 		}
-		vals[i] = v
+		rem = rest
 	}
 	var n uint64
-	for i, v := range vals[:len(vals)-1] {
-		if v > 0xff {
+	for i := range count - 1 {
+		if vals[i] > 0xff {
 			return netip.Addr{}, false
 		}
-		n |= v << (8 * (3 - i))
+		n |= vals[i] << (8 * (3 - i))
 	}
-	last := vals[len(vals)-1]
-	if last >= 1<<(8*(5-len(vals))) {
+	last := vals[count-1]
+	if last >= 1<<(8*(5-count)) {
 		return netip.Addr{}, false
 	}
 	n |= last

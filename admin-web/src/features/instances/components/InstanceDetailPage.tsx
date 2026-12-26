@@ -47,7 +47,11 @@ import {
   type InstanceAction,
 } from "~/features/instances/actions";
 import { PolicyApplication } from "~/features/agents/components/PolicyApplication";
-import { instanceKeys, instanceQuery, instanceRuntimesQuery } from "~/features/instances/api";
+import {
+  instanceSummaryFilters,
+  instanceQuery,
+  instanceRuntimesQuery,
+} from "~/features/instances/api";
 import { InstanceActivityCard } from "~/features/instances/components/InstanceActivityCard";
 import { InstanceAgentVersionsCard } from "~/features/instances/components/InstanceAgentVersionsCard";
 import { InstanceCapabilitiesCard } from "~/features/instances/components/InstanceCapabilitiesCard";
@@ -113,7 +117,7 @@ export function InstanceDetailPage({ tenant, instanceId }: InstanceDetailPagePro
         path: { instance: instanceId },
         headers: { "X-OpenGent-Tenant": tenant },
       }),
-    invalidate: [instanceKeys.all(tenant)],
+    invalidateFilters: () => instanceSummaryFilters(tenant, instanceId),
     success: (res) =>
       res.status === "revoked"
         ? t("instances:actions.revokeSessions.revoked", {

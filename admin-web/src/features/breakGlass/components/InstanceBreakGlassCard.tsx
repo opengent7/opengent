@@ -195,11 +195,16 @@ export function InstanceBreakGlassCard({
           }
           pagination={{
             hasPrev: cursors.length > 1,
-            hasNext: Boolean(query.data?.next_page_token),
+            hasNext:
+              !query.isPlaceholderData &&
+              Boolean(query.data?.next_page_token && query.data.next_page_token !== cursors.at(-1)),
             onPrev: () => setCursors((previous) => previous.slice(0, -1)),
             onNext: () => {
               const next = query.data?.next_page_token;
-              if (next) setCursors((previous) => [...previous, next]);
+              if (next && !query.isPlaceholderData)
+                setCursors((previous) =>
+                  previous.at(-1) === next ? previous : [...previous, next],
+                );
             },
           }}
         />

@@ -61,6 +61,7 @@ beforeEach(() => {
         installed: false,
       },
     ],
+    next_page_token: "page-2",
     categories: ["remote", "stdio"],
     total: 1,
     counts: { mcp: 420, skill: 772, plugin: 304 },
@@ -108,4 +109,17 @@ describe("CapabilityDiscoverSection", () => {
       },
     });
   });
+});
+
+it("ignores a second Next click while the previous marketplace page is visible", async () => {
+  renderSection("mcp");
+  await screen.findByText("Context7");
+  listMarketplace.mockImplementationOnce(() => new Promise(() => {}));
+  const next = screen.getByRole("button", { name: /下一页|Next/ });
+  fireEvent.click(next);
+  expect(next).toBeDisabled();
+  fireEvent.click(next);
+  expect(listMarketplace).toHaveBeenCalledTimes(2);
+  fireEvent.click(screen.getByRole("button", { name: /上一页|Previous/ }));
+  expect(screen.getByRole("button", { name: /上一页|Previous/ })).toBeDisabled();
 });

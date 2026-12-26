@@ -19,6 +19,7 @@ import (
 	"path/filepath"
 	"strconv"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/opengent7/opengent/server/internal/egress"
@@ -362,7 +363,12 @@ func (p *egressProxy) handleProxy(w http.ResponseWriter, r *http.Request) {
 	w.WriteHeader(http.StatusOK)
 
 	flusher, canFlush := w.(http.Flusher)
-	buf := make([]byte, 32<<10)
+	bufPtr := egressCopyBufPool.Get().(*[]byte)
+	buf := *bufPtr
+	defer func() {
+		clear(buf)
+		egressCopyBufPool.Put(bufPtr)
+	}()
 	var written int64
 	for {
 		n, rerr := resp.Body.Read(buf)
@@ -382,6 +388,13 @@ func (p *egressProxy) handleProxy(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 	}
+}
+
+var egressCopyBufPool = sync.Pool{
+	New: func() any {
+		buf := make([]byte, 32<<10)
+		return &buf
+	},
 }
 
 func writeProxyError(w http.ResponseWriter, status int, msg string) {

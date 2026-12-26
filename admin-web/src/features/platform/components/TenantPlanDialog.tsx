@@ -4,6 +4,7 @@ import { useState } from "react";
 import { useTranslation } from "react-i18next";
 
 import { api } from "~/api/client";
+import { configKeys } from "~/features/config/api";
 import { ConfirmDialog } from "~/components/ConfirmDialog";
 import { ErrorAlert } from "~/components/ErrorAlert";
 import { Button } from "~/components/ui/button";
@@ -43,7 +44,11 @@ export function TenantPlanDialog({ tenant, onClose }: TenantPlanDialogProps) {
         path: { tenant: tenant.id },
         body: { plan_id: plan, quota_overrides: overrides },
       }),
-    invalidate: [platformKeys.tenants(), tenantKeys.all(tenant.slug)],
+    invalidate: [
+      platformKeys.tenants(),
+      tenantKeys.detail(tenant.slug),
+      configKeys.quotas(tenant.slug),
+    ],
     success: t("platform:tenants.planSaved"),
     onSuccess: onClose,
     toastError: false,

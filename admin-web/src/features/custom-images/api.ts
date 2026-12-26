@@ -1,8 +1,10 @@
 import type { components } from "@opengent/sdk";
-import { keepPreviousData, queryOptions } from "@tanstack/react-query";
+import { queryOptions } from "@tanstack/react-query";
 
+import { backoffPollInterval } from "~/api/polling";
+import { runtimeCatalogQuery } from "~/api/runtimes";
 import { api } from "~/api/client";
-import { LIST_QUERY_GC_TIME_MS } from "~/api/queryClient";
+import { keepPreviousPage, LIST_QUERY_GC_TIME_MS } from "~/api/queryClient";
 import { tenantKeys } from "~/features/tenants/api";
 
 export type CustomImage = components["schemas"]["CustomImage"];
@@ -66,8 +68,6 @@ export const customImageKeys = {
     [...customImageKeys.all(tenant), "build", buildId] as const,
   render: (tenant: string, specJSON: string) =>
     [...customImageKeys.all(tenant), "render", specJSON] as const,
-  runtimes: (tenant: string) => [...customImageKeys.all(tenant), "runtimes"] as const,
-  allRuntimes: (tenant: string) => [...customImageKeys.all(tenant), "all-runtimes"] as const,
   scan: (tenant: string, buildId: string) =>
     [...customImageKeys.build(tenant, buildId), "scan"] as const,
   recentBuilds: (tenant: string, id: string) =>
@@ -115,6 +115,7 @@ export const revisionsQuery = (tenant: string, id: string) =>
 export const buildsQuery = (tenant: string, id: string, cursor?: string) =>
   queryOptions({
     queryKey: [...customImageKeys.builds(tenant, id), cursor ?? ""],
+    placeholderData: keepPreviousPage(customImageKeys.detail(tenant, id)),
     queryFn: ({ signal }) =>
       api.customImages.listBuilds({
         headers: { "X-OpenGent-Tenant": tenant },
@@ -124,9 +125,12 @@ export const buildsQuery = (tenant: string, id: string, cursor?: string) =>
       }),
     gcTime: LIST_QUERY_GC_TIME_MS,
     refetchInterval: (q) =>
-      cursor === undefined && q.state.data?.items.some((b) => buildInProgress(b.status))
-        ? POLL_MS
-        : false,
+      backoffPollInterval(
+        cursor === undefined && q.state.data?.items.some((b) => buildInProgress(b.status))
+          ? POLL_MS
+          : false,
+        q,
+      ),
   });
 
 export const buildQuery = (tenant: string, buildId: string) =>
@@ -139,7 +143,10 @@ export const buildQuery = (tenant: string, buildId: string) =>
         signal,
       }),
     refetchInterval: (q) =>
-      q.state.data && buildInProgress(q.state.data.status) ? POLL_MS : false,
+      backoffPollInterval(
+        q.state.data && buildInProgress(q.state.data.status) ? POLL_MS : false,
+        q,
+      ),
   });
 
 export const renderQuery = (tenant: string, spec: CustomImageSpec) => {
@@ -156,19 +163,16 @@ export const renderQuery = (tenant: string, spec: CustomImageSpec) => {
   });
 };
 
-export const buildRuntimesQuery = (tenant: string) =>
+export const buildRuntimesQuery = (_tenant: string) =>
   queryOptions({
-    queryKey: customImageKeys.runtimes(tenant),
-    queryFn: async ({ signal }) =>
-      (await api.runtimes.list({ signal })).items.filter((r) => r.status === "published"),
-    staleTime: 60_000,
+    ...runtimeCatalogQuery(),
+    select: (data) => data.items.filter((r) => r.status === "published"),
   });
 
-export const allRuntimesQuery = (tenant: string) =>
+export const allRuntimesQuery = (_tenant: string) =>
   queryOptions({
-    queryKey: customImageKeys.allRuntimes(tenant),
-    queryFn: async ({ signal }) => (await api.runtimes.list({ signal })).items,
-    staleTime: 60_000,
+    ...runtimeCatalogQuery(),
+    select: (data) => data.items,
   });
 
 export const scanQuery = (tenant: string, buildId: string, version: string) =>
@@ -196,7 +200,10 @@ export const recentBuildsPageQuery = (tenant: string, id: string) =>
         signal,
       }),
     refetchInterval: (q) =>
-      q.state.data?.items.some((b) => buildInProgress(b.status)) ? POLL_MS : false,
+      backoffPollInterval(
+        q.state.data?.items.some((b) => buildInProgress(b.status)) ? POLL_MS : false,
+        q,
+      ),
   });
 
 export const recentBuildsQuery = (tenant: string, id: string) =>
@@ -239,7 +246,7 @@ export const imageInstancesQuery = (tenant: string, id: string, cursor?: string)
         signal,
       }),
     gcTime: LIST_QUERY_GC_TIME_MS,
-    placeholderData: keepPreviousData,
+    placeholderData: keepPreviousPage(customImageKeys.detail(tenant, id)),
   });
 
 export function usesImage(inst: Instance, id: string): boolean {

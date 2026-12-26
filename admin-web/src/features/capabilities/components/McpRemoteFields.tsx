@@ -19,6 +19,38 @@ import {
 import { ValueRows, type ValueRef } from "~/features/capabilities/components/ValueRows";
 import { OptionSelect } from "~/features/config/components/OptionSelect";
 
+async function runDiscoverMcpOAuth(args: {
+  tenant: string;
+  mcpServerId: string;
+  successTitle: string;
+  onDiscoveringOAuthChange: (v: boolean) => void;
+  onOauthIssuerUrlChange: (v: string) => void;
+  onOauthAuthUrlChange: (v: string) => void;
+  onOauthTokenUrlChange: (v: string) => void;
+  onOauthScopesTextChange: (v: string) => void;
+  onError: (err: unknown) => void;
+}): Promise<void> {
+  args.onDiscoveringOAuthChange(true);
+  try {
+    const res = await api.mcpServers.discoverOAuth({
+      headers: { "X-OpenGent-Tenant": args.tenant },
+      path: { mcp_server: args.mcpServerId },
+    });
+    if (res.issuer_url) args.onOauthIssuerUrlChange(res.issuer_url);
+    if (res.authorization_url) args.onOauthAuthUrlChange(res.authorization_url);
+    if (res.token_url) args.onOauthTokenUrlChange(res.token_url);
+    if (res.scopes?.length) args.onOauthScopesTextChange(res.scopes.join(" "));
+    toast.add({
+      type: "success",
+      title: args.successTitle,
+    });
+  } catch (err) {
+    args.onError(err);
+  } finally {
+    args.onDiscoveringOAuthChange(false);
+  }
+}
+
 export function McpRemoteFields({
   tenant,
   projectId,
@@ -310,27 +342,19 @@ export function McpRemoteFields({
                     size="sm"
                     variant="outline"
                     disabled={discoveringOAuth}
-                    onClick={async () => {
-                      onDiscoveringOAuthChange(true);
-                      try {
-                        const res = await api.mcpServers.discoverOAuth({
-                          headers: { "X-OpenGent-Tenant": tenant },
-                          path: { mcp_server: initial.id },
-                        });
-                        if (res.issuer_url) onOauthIssuerUrlChange(res.issuer_url);
-                        if (res.authorization_url) onOauthAuthUrlChange(res.authorization_url);
-                        if (res.token_url) onOauthTokenUrlChange(res.token_url);
-                        if (res.scopes?.length) onOauthScopesTextChange(res.scopes.join(" "));
-                        toast.add({
-                          type: "success",
-                          title: t("capabilities:mcp.oauth.discoverSuccess"),
-                        });
-                      } catch (err) {
-                        onError(err);
-                      } finally {
-                        onDiscoveringOAuthChange(false);
-                      }
-                    }}
+                    onClick={() =>
+                      void runDiscoverMcpOAuth({
+                        tenant,
+                        mcpServerId: initial.id,
+                        successTitle: t("capabilities:mcp.oauth.discoverSuccess"),
+                        onDiscoveringOAuthChange,
+                        onOauthIssuerUrlChange,
+                        onOauthAuthUrlChange,
+                        onOauthTokenUrlChange,
+                        onOauthScopesTextChange,
+                        onError,
+                      })
+                    }
                   >
                     {discoveringOAuth ? <Spinner data-icon="inline-start" /> : null}
                     {discoveringOAuth

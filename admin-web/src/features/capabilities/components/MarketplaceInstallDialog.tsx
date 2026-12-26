@@ -134,7 +134,11 @@ export function MarketplaceInstallDialog({
         headers: { "X-OpenGent-Tenant": tenant },
       });
     },
-    invalidate: [capKeys.all(tenant)],
+    invalidate: [
+      capKeys.kind(tenant, item.kind),
+      capKeys.assignmentLists(tenant),
+      capKeys.marketplace(tenant),
+    ],
     success: (res) =>
       res.status === "pending_review"
         ? t("capabilities:marketplace.dialog.pluginPendingToast", { name: res.name })

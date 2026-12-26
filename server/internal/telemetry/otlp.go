@@ -11,12 +11,15 @@ import (
 	"fmt"
 	"io"
 	"log/slog"
+	"math"
 	"net/http"
-	"sort"
+	"slices"
+	"strconv"
 	"strings"
 	"sync"
 	"sync/atomic"
 	"time"
+	"unicode/utf8"
 
 	"github.com/opengent7/opengent/server/internal/egress"
 )
@@ -425,14 +428,21 @@ func ProbeOTLP(ctx context.Context, client *http.Client, endpoint string, header
 	if base == "" {
 		return 0, "invalid_config", errors.New("empty OTLP endpoint")
 	}
-	emptyPayload := map[string]any{"resourceSpans": []any{}}
-	return postOTLPJSON(ctx, client, base+"/v1/traces", headers, emptyPayload)
+	return postOTLPJSON(ctx, client, base+"/v1/traces", headers, json.RawMessage(`{"resourceSpans":[]}`))
 }
 
 func postOTLPJSON(ctx context.Context, client *http.Client, targetURL string, headers map[string]string, payload any) (int, string, error) {
-	raw, err := json.Marshal(payload)
-	if err != nil {
-		return 0, "internal", errors.New("otlp export failed: internal")
+	var (
+		raw []byte
+		err error
+	)
+	if prebuilt, ok := payload.(json.RawMessage); ok {
+		raw = prebuilt
+	} else {
+		raw, err = json.Marshal(payload)
+		if err != nil {
+			return 0, "internal", errors.New("otlp export failed: internal")
+		}
 	}
 	req, err := http.NewRequestWithContext(ctx, http.MethodPost, targetURL, bytes.NewReader(raw))
 	if err != nil {
@@ -461,78 +471,35 @@ func postOTLPJSON(ctx context.Context, client *http.Client, targetURL string, he
 	return resp.StatusCode, "upstream_http", fmt.Errorf("OTLP collector returned HTTP %d", resp.StatusCode)
 }
 
-func BuildTracesPayload(serviceName string, events []LLMSpanEvent, includeBodies bool) map[string]any {
-	spans := make([]map[string]any, 0, len(events))
-	for _, ev := range events {
+func BuildTracesPayload(serviceName string, events []LLMSpanEvent, includeBodies bool) json.RawMessage {
+	buf := make([]byte, 0, 256+len(events)*2048)
+	buf = append(buf, `{"resourceSpans":[{"resource":{"attributes":[{"key":"service.name","value":{"stringValue":`...)
+	buf = appendJSONString(buf, serviceName)
+	buf = append(buf, `}}]},"scopeSpans":[{"scope":{"name":"opengent.model_gateway","version":"1.0.0"},"spans":[`...)
+
+	var (
+		now     time.Time
+		traceID [32]byte
+		spanID  [16]byte
+	)
+	for i := range events {
+		ev := &events[i]
+		if i > 0 {
+			buf = append(buf, ',')
+		}
 		end := ev.OccurredAt.UTC()
 		if end.IsZero() {
-			end = time.Now().UTC()
+			if now.IsZero() {
+				now = time.Now().UTC()
+			}
+			end = now
 		}
 		dur := time.Duration(ev.LatencyMS) * time.Millisecond
 		if dur < 0 {
 			dur = 0
 		}
 		start := end.Add(-dur)
-		traceID, spanID := deterministicIDs(ev.RequestID)
-
-		attrs := []map[string]any{
-			kvStr("gen_ai.operation.name", "chat"),
-			kvStr("gen_ai.system", genAISystem(ev.ClientProtocol)),
-			kvStr("gen_ai.request.model", ev.RequestedModel),
-			kvStr("opengent.tenant.id", ev.TenantID),
-			kvStr("opengent.project.id", ev.ProjectID),
-			kvStr("opengent.caller.kind", ev.CallerKind),
-			kvInt("http.response.status_code", int64(ev.StatusCode)),
-			kvInt("server.latency_ms", ev.LatencyMS),
-			kvBool("gen_ai.request.stream", ev.Stream),
-		}
-		if ev.ServedModel != "" {
-			attrs = append(attrs, kvStr("gen_ai.response.model", ev.ServedModel))
-		}
-		if ev.RouteGroupID != "" {
-			attrs = append(attrs, kvStr("opengent.route_group.id", ev.RouteGroupID))
-		}
-		if ev.ProviderID != "" {
-			attrs = append(attrs, kvStr("opengent.provider.id", ev.ProviderID))
-		}
-		if ev.InputTokens > 0 {
-			attrs = append(attrs, kvInt("gen_ai.usage.input_tokens", ev.InputTokens))
-		}
-		if ev.OutputTokens > 0 {
-			attrs = append(attrs, kvInt("gen_ai.usage.output_tokens", ev.OutputTokens))
-		}
-		if ev.CacheReadTokens > 0 {
-			attrs = append(attrs, kvInt("gen_ai.usage.cache_read.input_tokens", ev.CacheReadTokens))
-		}
-		if ev.CacheWriteTokens > 0 {
-			attrs = append(attrs, kvInt("gen_ai.usage.cache_creation.input_tokens", ev.CacheWriteTokens))
-		}
-		if ev.ReasoningTokens > 0 {
-			attrs = append(attrs, kvInt("gen_ai.usage.reasoning_tokens", ev.ReasoningTokens))
-		}
-		if ev.HasFirstByte {
-			attrs = append(attrs, kvDouble("gen_ai.server.time_to_first_token", float64(ev.FirstByteMS)/1000.0))
-		}
-		if ev.StopReason != "" {
-			attrs = append(attrs, kvStr("gen_ai.response.finish_reason", ev.StopReason))
-		}
-		if ev.ErrorClass != "" {
-			attrs = append(attrs, kvStr("error.type", ev.ErrorClass))
-		}
-		if ev.CostAmount != "" {
-			attrs = append(attrs, kvStr("opengent.cost.amount", ev.CostAmount))
-		}
-		if ev.CostCurrency != "" {
-			attrs = append(attrs, kvStr("opengent.cost.currency", ev.CostCurrency))
-		}
-		if includeBodies {
-			if ev.RequestBodyPreview != "" {
-				attrs = append(attrs, kvStr("gen_ai.prompt.preview", ev.RequestBodyPreview))
-			}
-			if ev.ResponseBodyPreview != "" {
-				attrs = append(attrs, kvStr("gen_ai.completion.preview", ev.ResponseBodyPreview))
-			}
-		}
+		fillDeterministicIDs(ev.RequestID, &traceID, &spanID)
 
 		statusCode := 1
 		statusMsg := ev.ErrorClass
@@ -543,52 +510,102 @@ func BuildTracesPayload(serviceName string, events []LLMSpanEvent, includeBodies
 				statusMsg = ev.Status
 			}
 		}
-		spanName := "chat"
+
+		buf = append(buf, `{"traceId":"`...)
+		buf = append(buf, traceID[:]...)
+		buf = append(buf, `","spanId":"`...)
+		buf = append(buf, spanID[:]...)
+		buf = append(buf, `","name":`...)
 		if ev.RequestedModel != "" {
-			spanName = "chat " + ev.RequestedModel
+			buf = appendJSONPrefixedString(buf, "chat ", ev.RequestedModel)
+		} else {
+			buf = append(buf, `"chat"`...)
 		}
-		spans = append(spans, map[string]any{
-			"traceId":           traceID,
-			"spanId":            spanID,
-			"name":              spanName,
-			"kind":              3,
-			"startTimeUnixNano": fmt.Sprintf("%d", start.UnixNano()),
-			"endTimeUnixNano":   fmt.Sprintf("%d", end.UnixNano()),
-			"attributes":        attrs,
-			"status": map[string]any{
-				"code":    statusCode,
-				"message": statusMsg,
-			},
-		})
+		buf = append(buf, `,"kind":3,"startTimeUnixNano":"`...)
+		buf = strconv.AppendInt(buf, start.UnixNano(), 10)
+		buf = append(buf, `","endTimeUnixNano":"`...)
+		buf = strconv.AppendInt(buf, end.UnixNano(), 10)
+		buf = append(buf, `","attributes":[`...)
+
+		buf = appendKVStr(buf, false, "gen_ai.operation.name", "chat")
+		buf = appendKVStr(buf, true, "gen_ai.system", genAISystem(ev.ClientProtocol))
+		buf = appendKVStr(buf, true, "gen_ai.request.model", ev.RequestedModel)
+		buf = appendKVStr(buf, true, "opengent.tenant.id", ev.TenantID)
+		buf = appendKVStr(buf, true, "opengent.project.id", ev.ProjectID)
+		buf = appendKVStr(buf, true, "opengent.caller.kind", ev.CallerKind)
+		buf = appendKVInt(buf, true, "http.response.status_code", int64(ev.StatusCode))
+		buf = appendKVInt(buf, true, "server.latency_ms", ev.LatencyMS)
+		buf = appendKVBool(buf, true, "gen_ai.request.stream", ev.Stream)
+
+		if ev.ServedModel != "" {
+			buf = appendKVStr(buf, true, "gen_ai.response.model", ev.ServedModel)
+		}
+		if ev.RouteGroupID != "" {
+			buf = appendKVStr(buf, true, "opengent.route_group.id", ev.RouteGroupID)
+		}
+		if ev.ProviderID != "" {
+			buf = appendKVStr(buf, true, "opengent.provider.id", ev.ProviderID)
+		}
+		if ev.InputTokens > 0 {
+			buf = appendKVInt(buf, true, "gen_ai.usage.input_tokens", ev.InputTokens)
+		}
+		if ev.OutputTokens > 0 {
+			buf = appendKVInt(buf, true, "gen_ai.usage.output_tokens", ev.OutputTokens)
+		}
+		if ev.CacheReadTokens > 0 {
+			buf = appendKVInt(buf, true, "gen_ai.usage.cache_read.input_tokens", ev.CacheReadTokens)
+		}
+		if ev.CacheWriteTokens > 0 {
+			buf = appendKVInt(buf, true, "gen_ai.usage.cache_creation.input_tokens", ev.CacheWriteTokens)
+		}
+		if ev.ReasoningTokens > 0 {
+			buf = appendKVInt(buf, true, "gen_ai.usage.reasoning_tokens", ev.ReasoningTokens)
+		}
+		if ev.HasFirstByte {
+			buf = appendKVDouble(buf, true, "gen_ai.server.time_to_first_token", float64(ev.FirstByteMS)/1000.0)
+		}
+		if ev.StopReason != "" {
+			buf = appendKVStr(buf, true, "gen_ai.response.finish_reason", ev.StopReason)
+		}
+		if ev.ErrorClass != "" {
+			buf = appendKVStr(buf, true, "error.type", ev.ErrorClass)
+		}
+		if ev.CostAmount != "" {
+			buf = appendKVStr(buf, true, "opengent.cost.amount", ev.CostAmount)
+		}
+		if ev.CostCurrency != "" {
+			buf = appendKVStr(buf, true, "opengent.cost.currency", ev.CostCurrency)
+		}
+		if includeBodies {
+			if ev.RequestBodyPreview != "" {
+				buf = appendKVStr(buf, true, "gen_ai.prompt.preview", ev.RequestBodyPreview)
+			}
+			if ev.ResponseBodyPreview != "" {
+				buf = appendKVStr(buf, true, "gen_ai.completion.preview", ev.ResponseBodyPreview)
+			}
+		}
+
+		buf = append(buf, `],"status":{"code":`...)
+		buf = strconv.AppendInt(buf, int64(statusCode), 10)
+		buf = append(buf, `,"message":`...)
+		buf = appendJSONString(buf, statusMsg)
+		buf = append(buf, `}}`...)
 	}
 
-	return map[string]any{
-		"resourceSpans": []map[string]any{
-			{
-				"resource": map[string]any{
-					"attributes": []map[string]any{
-						kvStr("service.name", serviceName),
-					},
-				},
-				"scopeSpans": []map[string]any{
-					{
-						"scope": map[string]any{
-							"name":    "opengent.model_gateway",
-							"version": "1.0.0",
-						},
-						"spans": spans,
-					},
-				},
-			},
-		},
-	}
+	buf = append(buf, `]}]}]`...)
+	buf = append(buf, '}')
+	return json.RawMessage(buf)
+}
+
+type metricBucketKey struct {
+	system   string
+	model    string
+	tenantID string
+	status   string
 }
 
 type metricBucket struct {
-	system      string
-	model       string
-	tenantID    string
-	status      string
+	key         metricBucketKey
 	count       int64
 	inputTok    int64
 	outputTok   int64
@@ -597,34 +614,43 @@ type metricBucket struct {
 	sumLatencyS float64
 }
 
-func BuildMetricsPayload(serviceName string, events []LLMSpanEvent) map[string]any {
-	buckets := make(map[string]*metricBucket, len(events))
-	keys := make([]string, 0, len(events))
-	for _, ev := range events {
+func BuildMetricsPayload(serviceName string, events []LLMSpanEvent) json.RawMessage {
+	idxByKey := make(map[metricBucketKey]int, min(len(events), 64))
+	buckets := make([]metricBucket, 0, min(len(events), 64))
+	var now time.Time
+	hasTokens := false
+
+	for i := range events {
+		ev := &events[i]
 		end := ev.OccurredAt.UTC()
 		if end.IsZero() {
-			end = time.Now().UTC()
+			if now.IsZero() {
+				now = time.Now().UTC()
+			}
+			end = now
 		}
 		dur := time.Duration(ev.LatencyMS) * time.Millisecond
 		if dur < 0 {
 			dur = 0
 		}
 		start := end.Add(-dur)
-		sys := genAISystem(ev.ClientProtocol)
-		k := sys + "\x00" + ev.RequestedModel + "\x00" + ev.TenantID + "\x00" + ev.Status
-		b, ok := buckets[k]
+		k := metricBucketKey{
+			system:   genAISystem(ev.ClientProtocol),
+			model:    ev.RequestedModel,
+			tenantID: ev.TenantID,
+			status:   ev.Status,
+		}
+		idx, ok := idxByKey[k]
 		if !ok {
-			b = &metricBucket{
-				system:   sys,
-				model:    ev.RequestedModel,
-				tenantID: ev.TenantID,
-				status:   ev.Status,
+			idx = len(buckets)
+			idxByKey[k] = idx
+			buckets = append(buckets, metricBucket{
+				key:      k,
 				minStart: start,
 				maxEnd:   end,
-			}
-			buckets[k] = b
-			keys = append(keys, k)
+			})
 		}
+		b := &buckets[idx]
 		b.count++
 		b.inputTok += ev.InputTokens
 		b.outputTok += ev.OutputTokens
@@ -636,113 +662,133 @@ func BuildMetricsPayload(serviceName string, events []LLMSpanEvent) map[string]a
 			b.maxEnd = end
 		}
 	}
-	sort.Strings(keys)
 
-	reqPoints := make([]map[string]any, 0, len(keys))
-	tokPoints := make([]map[string]any, 0, len(keys)*2)
-	durPoints := make([]map[string]any, 0, len(keys))
+	slices.SortFunc(buckets, func(a, b metricBucket) int {
+		if c := strings.Compare(a.key.system, b.key.system); c != 0 {
+			return c
+		}
+		if c := strings.Compare(a.key.model, b.key.model); c != 0 {
+			return c
+		}
+		if c := strings.Compare(a.key.tenantID, b.key.tenantID); c != 0 {
+			return c
+		}
+		return strings.Compare(a.key.status, b.key.status)
+	})
 
-	for _, k := range keys {
-		b := buckets[k]
-		startNano := fmt.Sprintf("%d", b.minStart.UnixNano())
-		endNano := fmt.Sprintf("%d", b.maxEnd.UnixNano())
-		baseAttrs := []map[string]any{
-			kvStr("gen_ai.system", b.system),
-			kvStr("gen_ai.request.model", b.model),
-			kvStr("opengent.tenant.id", b.tenantID),
-			kvStr("opengent.status", b.status),
-		}
-		reqPoints = append(reqPoints, map[string]any{
-			"attributes":        baseAttrs,
-			"startTimeUnixNano": startNano,
-			"timeUnixNano":      endNano,
-			"asInt":             fmt.Sprintf("%d", b.count),
-		})
-		durPoints = append(durPoints, map[string]any{
-			"attributes":   baseAttrs,
-			"timeUnixNano": endNano,
-			"asDouble":     b.sumLatencyS / float64(b.count),
-		})
-		if b.inputTok > 0 {
-			tokPoints = append(tokPoints, map[string]any{
-				"attributes":        append(append([]map[string]any{}, baseAttrs...), kvStr("gen_ai.token.type", "input")),
-				"startTimeUnixNano": startNano,
-				"timeUnixNano":      endNano,
-				"asInt":             fmt.Sprintf("%d", b.inputTok),
-			})
-		}
-		if b.outputTok > 0 {
-			tokPoints = append(tokPoints, map[string]any{
-				"attributes":        append(append([]map[string]any{}, baseAttrs...), kvStr("gen_ai.token.type", "output")),
-				"startTimeUnixNano": startNano,
-				"timeUnixNano":      endNano,
-				"asInt":             fmt.Sprintf("%d", b.outputTok),
-			})
+	for i := range buckets {
+		if buckets[i].inputTok > 0 || buckets[i].outputTok > 0 {
+			hasTokens = true
+			break
 		}
 	}
 
-	metrics := []map[string]any{
-		{
-			"name": "opengent.llm.requests",
-			"unit": "{request}",
-			"sum": map[string]any{
-				"aggregationTemporality": 1,
-				"isMonotonic":            true,
-				"dataPoints":             reqPoints,
-			},
-		},
-		{
-			"name": "gen_ai.client.operation.duration",
-			"unit": "s",
-			"gauge": map[string]any{
-				"dataPoints": durPoints,
-			},
-		},
-	}
-	if len(tokPoints) > 0 {
-		metrics = append(metrics, map[string]any{
-			"name": "gen_ai.client.token.usage",
-			"unit": "{token}",
-			"sum": map[string]any{
-				"aggregationTemporality": 1,
-				"isMonotonic":            true,
-				"dataPoints":             tokPoints,
-			},
-		})
+	buf := make([]byte, 0, 512+len(buckets)*640)
+	buf = append(buf, `{"resourceMetrics":[{"resource":{"attributes":[{"key":"service.name","value":{"stringValue":`...)
+	buf = appendJSONString(buf, serviceName)
+	buf = append(buf, `}}]},"scopeMetrics":[{"scope":{"name":"opengent.model_gateway","version":"1.0.0"},"metrics":[{"name":"opengent.llm.requests","unit":"{request}","sum":{"aggregationTemporality":1,"isMonotonic":true,"dataPoints":[`...)
+
+	for i := range buckets {
+		b := &buckets[i]
+		if i > 0 {
+			buf = append(buf, ',')
+		}
+		buf = append(buf, `{"attributes":[`...)
+		buf = appendMetricBaseAttrs(buf, b.key)
+		buf = append(buf, `],"startTimeUnixNano":"`...)
+		buf = strconv.AppendInt(buf, b.minStart.UnixNano(), 10)
+		buf = append(buf, `","timeUnixNano":"`...)
+		buf = strconv.AppendInt(buf, b.maxEnd.UnixNano(), 10)
+		buf = append(buf, `","asInt":"`...)
+		buf = strconv.AppendInt(buf, b.count, 10)
+		buf = append(buf, `"}`...)
 	}
 
-	return map[string]any{
-		"resourceMetrics": []map[string]any{
-			{
-				"resource": map[string]any{
-					"attributes": []map[string]any{
-						kvStr("service.name", serviceName),
-					},
-				},
-				"scopeMetrics": []map[string]any{
-					{
-						"scope": map[string]any{
-							"name":    "opengent.model_gateway",
-							"version": "1.0.0",
-						},
-						"metrics": metrics,
-					},
-				},
-			},
-		},
+	buf = append(buf, `]}},{"name":"gen_ai.client.operation.duration","unit":"s","gauge":{"dataPoints":[`...)
+	for i := range buckets {
+		b := &buckets[i]
+		if i > 0 {
+			buf = append(buf, ',')
+		}
+		buf = append(buf, `{"attributes":[`...)
+		buf = appendMetricBaseAttrs(buf, b.key)
+		buf = append(buf, `],"timeUnixNano":"`...)
+		buf = strconv.AppendInt(buf, b.maxEnd.UnixNano(), 10)
+		buf = append(buf, `","asDouble":`...)
+		buf = appendJSONFloat(buf, b.sumLatencyS/float64(b.count))
+		buf = append(buf, '}')
 	}
+	buf = append(buf, `]}}`...)
+
+	if hasTokens {
+		buf = append(buf, `,{"name":"gen_ai.client.token.usage","unit":"{token}","sum":{"aggregationTemporality":1,"isMonotonic":true,"dataPoints":[`...)
+		firstTok := true
+		for i := range buckets {
+			b := &buckets[i]
+			if b.inputTok > 0 {
+				if !firstTok {
+					buf = append(buf, ',')
+				}
+				firstTok = false
+				buf = append(buf, `{"attributes":[`...)
+				buf = appendMetricBaseAttrs(buf, b.key)
+				buf = append(buf, `,{"key":"gen_ai.token.type","value":{"stringValue":"input"}}],"startTimeUnixNano":"`...)
+				buf = strconv.AppendInt(buf, b.minStart.UnixNano(), 10)
+				buf = append(buf, `","timeUnixNano":"`...)
+				buf = strconv.AppendInt(buf, b.maxEnd.UnixNano(), 10)
+				buf = append(buf, `","asInt":"`...)
+				buf = strconv.AppendInt(buf, b.inputTok, 10)
+				buf = append(buf, `"}`...)
+			}
+			if b.outputTok > 0 {
+				if !firstTok {
+					buf = append(buf, ',')
+				}
+				firstTok = false
+				buf = append(buf, `{"attributes":[`...)
+				buf = appendMetricBaseAttrs(buf, b.key)
+				buf = append(buf, `,{"key":"gen_ai.token.type","value":{"stringValue":"output"}}],"startTimeUnixNano":"`...)
+				buf = strconv.AppendInt(buf, b.minStart.UnixNano(), 10)
+				buf = append(buf, `","timeUnixNano":"`...)
+				buf = strconv.AppendInt(buf, b.maxEnd.UnixNano(), 10)
+				buf = append(buf, `","asInt":"`...)
+				buf = strconv.AppendInt(buf, b.outputTok, 10)
+				buf = append(buf, `"}`...)
+			}
+		}
+		buf = append(buf, `]}}`...)
+	}
+
+	buf = append(buf, `]}]}]}`...)
+	return json.RawMessage(buf)
 }
 
-func deterministicIDs(requestID string) (traceID, spanID string) {
+func appendMetricBaseAttrs(buf []byte, k metricBucketKey) []byte {
+	buf = appendKVStr(buf, false, "gen_ai.system", k.system)
+	buf = appendKVStr(buf, true, "gen_ai.request.model", k.model)
+	buf = appendKVStr(buf, true, "opengent.tenant.id", k.tenantID)
+	buf = appendKVStr(buf, true, "opengent.status", k.status)
+	return buf
+}
+
+func fillDeterministicIDs(requestID string, traceID *[32]byte, spanID *[16]byte) {
 	if strings.TrimSpace(requestID) == "" {
 		var rnd [24]byte
 		_, _ = rand.Read(rnd[:])
-		return hex.EncodeToString(rnd[:16]), hex.EncodeToString(rnd[16:24])
+		hex.Encode(traceID[:], rnd[:16])
+		hex.Encode(spanID[:], rnd[16:24])
+		return
 	}
-	sum := sha256.Sum256([]byte(requestID))
-	traceID = hex.EncodeToString(sum[:16])
-	spanID = hex.EncodeToString(sum[16:24])
-	return traceID, spanID
+	var sum [32]byte
+	if len(requestID) <= 128 {
+		var tmp [128]byte
+		n := copy(tmp[:], requestID)
+		sum = sha256.Sum256(tmp[:n])
+	} else {
+		sum = sha256.Sum256([]byte(requestID))
+	}
+	hex.Encode(traceID[:], sum[:16])
+	hex.Encode(spanID[:], sum[16:24])
 }
 
 func genAISystem(clientProtocol string) string {
@@ -758,18 +804,143 @@ func genAISystem(clientProtocol string) string {
 	}
 }
 
-func kvStr(k, v string) map[string]any {
-	return map[string]any{"key": k, "value": map[string]any{"stringValue": v}}
+func appendKVStr(buf []byte, comma bool, k, v string) []byte {
+	if comma {
+		buf = append(buf, ',')
+	}
+	buf = append(buf, `{"key":"`...)
+	buf = append(buf, k...)
+	buf = append(buf, `","value":{"stringValue":`...)
+	buf = appendJSONString(buf, v)
+	buf = append(buf, `}}`...)
+	return buf
 }
 
-func kvInt(k string, v int64) map[string]any {
-	return map[string]any{"key": k, "value": map[string]any{"intValue": fmt.Sprintf("%d", v)}}
+func appendKVInt(buf []byte, comma bool, k string, v int64) []byte {
+	if comma {
+		buf = append(buf, ',')
+	}
+	buf = append(buf, `{"key":"`...)
+	buf = append(buf, k...)
+	buf = append(buf, `","value":{"intValue":"`...)
+	buf = strconv.AppendInt(buf, v, 10)
+	buf = append(buf, `"}}`...)
+	return buf
 }
 
-func kvDouble(k string, v float64) map[string]any {
-	return map[string]any{"key": k, "value": map[string]any{"doubleValue": v}}
+func appendKVDouble(buf []byte, comma bool, k string, v float64) []byte {
+	if comma {
+		buf = append(buf, ',')
+	}
+	buf = append(buf, `{"key":"`...)
+	buf = append(buf, k...)
+	buf = append(buf, `","value":{"doubleValue":`...)
+	buf = appendJSONFloat(buf, v)
+	buf = append(buf, `}}`...)
+	return buf
 }
 
-func kvBool(k string, v bool) map[string]any {
-	return map[string]any{"key": k, "value": map[string]any{"boolValue": v}}
+func appendKVBool(buf []byte, comma bool, k string, v bool) []byte {
+	if comma {
+		buf = append(buf, ',')
+	}
+	buf = append(buf, `{"key":"`...)
+	buf = append(buf, k...)
+	if v {
+		buf = append(buf, `","value":{"boolValue":true}}`...)
+	} else {
+		buf = append(buf, `","value":{"boolValue":false}}`...)
+	}
+	return buf
+}
+
+func appendJSONFloat(buf []byte, v float64) []byte {
+	if math.IsNaN(v) || math.IsInf(v, 0) {
+		return append(buf, '0')
+	}
+	abs := math.Abs(v)
+	format := byte('f')
+	if abs != 0 && (abs < 1e-6 || abs >= 1e21) {
+		format = 'e'
+	}
+	buf = strconv.AppendFloat(buf, v, format, -1, 64)
+	if format == 'e' {
+		n := len(buf)
+		if n >= 4 && buf[n-4] == 'e' && (buf[n-3] == '-' || buf[n-3] == '+') && buf[n-2] == '0' {
+			buf[n-2] = buf[n-1]
+			buf = buf[:n-1]
+		}
+	}
+	return buf
+}
+
+const otlpHexDigits = "0123456789abcdef"
+
+func appendJSONPrefixedString(buf []byte, prefix, s string) []byte {
+	buf = append(buf, '"')
+	buf = append(buf, prefix...)
+	buf = appendJSONStringContent(buf, s)
+	return append(buf, '"')
+}
+
+func appendJSONString(buf []byte, s string) []byte {
+	buf = append(buf, '"')
+	buf = appendJSONStringContent(buf, s)
+	return append(buf, '"')
+}
+
+func appendJSONStringContent(buf []byte, s string) []byte {
+	start := 0
+	for i := 0; i < len(s); {
+		b := s[i]
+		if b < utf8.RuneSelf {
+			if b >= 0x20 && b != '\\' && b != '"' && b != '<' && b != '>' && b != '&' {
+				i++
+				continue
+			}
+			if start < i {
+				buf = append(buf, s[start:i]...)
+			}
+			switch b {
+			case '\\', '"':
+				buf = append(buf, '\\', b)
+			case '\n':
+				buf = append(buf, '\\', 'n')
+			case '\r':
+				buf = append(buf, '\\', 'r')
+			case '\t':
+				buf = append(buf, '\\', 't')
+			default:
+				buf = append(buf, '\\', 'u', '0', '0', otlpHexDigits[b>>4], otlpHexDigits[b&0x0f])
+			}
+			i++
+			start = i
+			continue
+		}
+		c, size := utf8.DecodeRuneInString(s[i:])
+		if c == utf8.RuneError && size == 1 {
+			if start < i {
+				buf = append(buf, s[start:i]...)
+			}
+			buf = append(buf, `\ufffd`...)
+			i += size
+			start = i
+			continue
+		}
+		if c == '\u2028' || c == '\u2029' {
+			if start < i {
+				buf = append(buf, s[start:i]...)
+			}
+			buf = append(buf, `\u202`...)
+			buf = append(buf, otlpHexDigits[c&0x0f])
+			i += size
+			start = i
+			continue
+		}
+		i += size
+	}
+	if start < len(s) {
+		buf = append(buf, s[start:]...)
+	}
+	return buf
 }

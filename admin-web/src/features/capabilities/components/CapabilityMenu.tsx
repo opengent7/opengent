@@ -14,7 +14,7 @@ import {
   DropdownMenuTrigger,
 } from "~/components/ui/dropdown-menu";
 import { type CapabilityKind, capKeys } from "~/features/capabilities/api";
-import { instanceKeys } from "~/features/instances/api";
+import { instanceCapabilityFilter } from "~/features/instances/api";
 import { useApiMutation } from "~/hooks/useApiMutation";
 
 type Status = "active" | "disabled" | "blocked";
@@ -32,7 +32,7 @@ type CapabilityMenuProps = {
 export function CapabilityMenu({ tenant, kind, item, actions, canBlock }: CapabilityMenuProps) {
   const { t } = useTranslation(["capabilities", "common"]);
   const [confirm, setConfirm] = useState<"block" | "delete" | null>(null);
-  const invalidate = [capKeys.all(tenant), instanceKeys.all(tenant)];
+  const invalidate = [capKeys.kind(tenant, kind), capKeys.assignmentLists(tenant)];
   const setStatus = useApiMutation<Status, unknown>({
     mutationFn: (status: Status): Promise<unknown> => {
       if (kind === "skill")
@@ -66,6 +66,7 @@ export function CapabilityMenu({ tenant, kind, item, actions, canBlock }: Capabi
       });
     },
     invalidate,
+    invalidateFilters: () => [instanceCapabilityFilter(tenant)],
     success: (_, s) => t(`capabilities:statusChanged.${s}`, { name: item.name }),
   });
   const remove = useApiMutation<void, unknown>({
@@ -95,7 +96,8 @@ export function CapabilityMenu({ tenant, kind, item, actions, canBlock }: Capabi
         path: { plugin: item.id },
       });
     },
-    invalidate,
+    invalidate: [...invalidate, capKeys.marketplace(tenant)],
+    invalidateFilters: () => [instanceCapabilityFilter(tenant)],
     success: t("capabilities:deleted"),
   });
   return (

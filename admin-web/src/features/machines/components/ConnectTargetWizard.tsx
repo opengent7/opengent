@@ -193,7 +193,7 @@ export function ConnectTargetWizard({
 
   useEffect(() => {
     if (!activeTargetId || (!connected && !ready)) return;
-    void queryClient.invalidateQueries({ queryKey: machineKeys.targets(tenant) });
+    void queryClient.invalidateQueries({ queryKey: machineKeys.targetLists(tenant) });
     void queryClient.invalidateQueries({ queryKey: machineKeys.target(tenant, activeTargetId) });
   }, [activeTargetId, connected, ready, queryClient, tenant]);
 
@@ -276,7 +276,7 @@ export function ConnectTargetWizard({
           ...(!pool && visibility.mode === "projects" ? { visibility } : {}),
         },
       });
-      void queryClient.invalidateQueries({ queryKey: machineKeys.targets(tenant) });
+      void queryClient.invalidateQueries({ queryKey: machineKeys.targetLists(tenant) });
       if (sessionSeq === sessionSeqRef.current) {
         targetRef.current = created;
         setTarget(created);
@@ -360,7 +360,7 @@ export function ConnectTargetWizard({
         },
       }),
     onSuccess: async (created, sessionSeq) => {
-      await queryClient.invalidateQueries({ queryKey: machineKeys.targets(tenant) });
+      await queryClient.invalidateQueries({ queryKey: machineKeys.targetLists(tenant) });
       const warnings = normalizeTarget(created).sandbox?.check?.warnings ?? [];
       toast.add({
         type: warnings.length > 0 ? "warning" : "success",
@@ -424,7 +424,7 @@ export function ConnectTargetWizard({
         },
       }),
     onSuccess: async (created, sessionSeq) => {
-      await queryClient.invalidateQueries({ queryKey: machineKeys.targets(tenant) });
+      await queryClient.invalidateQueries({ queryKey: machineKeys.targetLists(tenant) });
       const savedCred = await api.targets
         .getK8sCredential({
           path: { target: created.id },
@@ -466,8 +466,9 @@ export function ConnectTargetWizard({
   function resetAndClose() {
     const closingTargetId = targetRef.current?.id;
     if (closingTargetId) {
-      void queryClient.invalidateQueries({ queryKey: machineKeys.targets(tenant) });
+      void queryClient.invalidateQueries({ queryKey: machineKeys.targetLists(tenant) });
       void queryClient.invalidateQueries({ queryKey: machineKeys.target(tenant, closingTargetId) });
+      void queryClient.invalidateQueries({ queryKey: machineKeys.nodes(tenant, closingTargetId) });
     }
     sessionSeqRef.current += 1;
     probeSeqRef.current += 1;

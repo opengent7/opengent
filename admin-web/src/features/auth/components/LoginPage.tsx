@@ -81,6 +81,71 @@ export function LoginPage({ redirectTo, ssoError, ssoTenant, ssoReturnTo }: Logi
   );
 }
 
+async function runPasswordSignIn(args: {
+  email: string;
+  password: string;
+  redirectTo: string;
+  unconfirmedLogoutTitle: string;
+  navigate: ReturnType<typeof useNavigate>;
+  setError: (err: unknown) => void;
+  setIsSubmitting: (submitting: boolean) => void;
+}): Promise<void> {
+  try {
+    const { mustChangePassword, unconfirmedPreviousLogout } = await signIn(
+      args.email,
+      args.password,
+    );
+    if (unconfirmedPreviousLogout) {
+      toast.add({
+        type: "warning",
+        title: args.unconfirmedLogoutTitle,
+      });
+    }
+    if (mustChangePassword) {
+      await args.navigate({
+        to: "/change-password",
+        search: args.redirectTo !== "/" ? { redirect: args.redirectTo } : {},
+      });
+    } else {
+      await args.navigate({ to: args.redirectTo });
+    }
+  } catch (err) {
+    if (err instanceof Error && err.name === "StaleAuthAttemptError") return;
+    args.setError(err);
+  } finally {
+    args.setIsSubmitting(false);
+  }
+}
+
+async function runSSOSignIn(args: {
+  input: string;
+  redirectTo: string;
+  setNotFound: (v: boolean) => void;
+  setError: (err: unknown) => void;
+  setIsSubmitting: (submitting: boolean) => void;
+}): Promise<void> {
+  try {
+    if (args.input.includes("@")) {
+      try {
+        const route = await api.auth.getSSORoute({ query: { email: args.input } });
+        const url = await startSSOLogin(route.tenant_slug, `/admin${args.redirectTo}`);
+        window.location.assign(url);
+      } catch (err) {
+        if (isApiError(err, "NOT_FOUND")) {
+          args.setNotFound(true);
+        } else {
+          args.setError(err);
+        }
+      }
+      return;
+    }
+    const url = await startSSOLogin(args.input, `/admin${args.redirectTo}`);
+    window.location.assign(url);
+  } finally {
+    args.setIsSubmitting(false);
+  }
+}
+
 function PasswordForm({ redirectTo }: LoginFormProps) {
   const { t } = useTranslation("auth");
   const navigate = useNavigate();
@@ -113,31 +178,15 @@ function PasswordForm({ redirectTo }: LoginFormProps) {
     setFieldErrors({});
     setError(null);
     setIsSubmitting(true);
-    try {
-      const { mustChangePassword, unconfirmedPreviousLogout } = await signIn(
-        parsed.data.email.trim(),
-        parsed.data.password,
-      );
-      if (unconfirmedPreviousLogout) {
-        toast.add({
-          type: "warning",
-          title: t("login.previous_session_unconfirmed"),
-        });
-      }
-      if (mustChangePassword) {
-        await navigate({
-          to: "/change-password",
-          search: redirectTo !== "/" ? { redirect: redirectTo } : {},
-        });
-      } else {
-        await navigate({ to: redirectTo });
-      }
-    } catch (err) {
-      if (err instanceof Error && err.name === "StaleAuthAttemptError") return;
-      setError(err);
-    } finally {
-      setIsSubmitting(false);
-    }
+    await runPasswordSignIn({
+      email: parsed.data.email.trim(),
+      password: parsed.data.password,
+      redirectTo,
+      unconfirmedLogoutTitle: t("login.previous_session_unconfirmed"),
+      navigate,
+      setError,
+      setIsSubmitting,
+    });
   };
 
   const requiredTenant =
@@ -229,27 +278,13 @@ function SSOForm({ redirectTo }: LoginFormProps) {
     setError(null);
     setNotFound(false);
     setIsSubmitting(true);
-    try {
-      const input = parsed.data.tenant.trim();
-      if (input.includes("@")) {
-        try {
-          const route = await api.auth.getSSORoute({ query: { email: input } });
-          const url = await startSSOLogin(route.tenant_slug, `/admin${redirectTo}`);
-          window.location.assign(url);
-        } catch (err) {
-          if (isApiError(err, "NOT_FOUND")) {
-            setNotFound(true);
-          } else {
-            setError(err);
-          }
-        }
-        return;
-      }
-      const url = await startSSOLogin(input, `/admin${redirectTo}`);
-      window.location.assign(url);
-    } finally {
-      setIsSubmitting(false);
-    }
+    await runSSOSignIn({
+      input: parsed.data.tenant.trim(),
+      redirectTo,
+      setNotFound,
+      setError,
+      setIsSubmitting,
+    });
   };
 
   return (

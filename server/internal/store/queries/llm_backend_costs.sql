@@ -67,6 +67,11 @@ ORDER BY c.provider_id, c.raw_unit;
 DELETE FROM llm_backend_costs t
 WHERE t.tenant_id = $1 AND t.ctid IN (SELECT sub.ctid FROM llm_backend_costs sub WHERE sub.tenant_id = $1 AND sub.started_at < sqlc.arg('before') LIMIT 5000);
 
+-- name: PruneLLMBackendCostsPlatform :execrows
+-- scope: platform 跨租户分批清理过期外部模型后端成本记录。
+DELETE FROM llm_backend_costs
+WHERE ctid IN (SELECT sub.ctid FROM llm_backend_costs sub WHERE sub.started_at < sqlc.arg('before') LIMIT 5000);
+
 -- name: ListDueBackendCostProviders :many
 -- scope: platform 周期任务扫描到期的外部模型后端成本同步连接。
 SELECT p.tenant_id, p.id, p.backend_costs_consecutive_failures FROM model_gateway_providers p

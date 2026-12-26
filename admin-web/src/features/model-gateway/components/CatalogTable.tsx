@@ -1,4 +1,4 @@
-import { useQuery } from "@tanstack/react-query";
+import { useQuery, useQueryClient } from "@tanstack/react-query";
 import type { ColumnDef } from "@tanstack/react-table";
 import { BoxesIcon, PlusIcon } from "~/components/icons";
 import { useDeferredValue, useState } from "react";
@@ -19,6 +19,7 @@ import {
   type CatalogEntry,
   catalogEntriesQuery,
   type GatewayProvider,
+  catalogRouteFilters,
   modelGatewayKeys,
 } from "~/features/model-gateway/api";
 import { AffectedRouteGroupsAlert } from "~/features/model-gateway/components/AffectedRouteGroupsAlert";
@@ -32,6 +33,7 @@ import { formatNumber } from "~/lib/format";
 type CatalogTableProps = { tenant: string; provider: GatewayProvider };
 
 export function CatalogTable({ tenant, provider }: CatalogTableProps) {
+  const queryClient = useQueryClient();
   const { t, i18n } = useTranslation(["modelGateway", "common"]);
   const { formatDateTime } = useTimeZoneFormats();
   const [cursor, setCursor] = useState<string | undefined>();
@@ -88,13 +90,8 @@ export function CatalogTable({ tenant, provider }: CatalogTableProps) {
         headers: { "X-OpenGent-Tenant": tenant },
         path: { provider: provider.id, model: vars.m.id },
       }),
-    invalidate: [
-      modelGatewayKeys.models(tenant, provider.id),
-      modelGatewayKeys.routeGroups(tenant),
-      modelGatewayKeys.routeGroupDetails(tenant),
-      modelGatewayKeys.allRevisions(tenant),
-      modelGatewayKeys.globalHealth(tenant),
-    ],
+    invalidate: [modelGatewayKeys.models(tenant, provider.id)],
+    invalidateFilters: () => catalogRouteFilters(queryClient, tenant, provider.id),
     success: (_res, vars) =>
       vars.affectedCount > 0
         ? t("modelGateway:models.deletedDetached", { count: vars.affectedCount })

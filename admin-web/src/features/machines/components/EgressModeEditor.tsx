@@ -60,7 +60,7 @@ export function EgressModeEditor({
             ? { ...revision, egress_mode: mode, acknowledge_egress_losses: acknowledged }
             : { ...revision, egress_mode: mode },
       }),
-    invalidate: [machineKeys.targets(tenant)],
+    invalidate: [machineKeys.target(tenant, targetId), machineKeys.targetLists(tenant)],
     success: t("machines:sandbox.egressMode.saved"),
     toastError: false,
   });

@@ -8,6 +8,7 @@ import (
 	"time"
 
 	"github.com/jackc/pgx/v5/pgtype"
+	"golang.org/x/sync/errgroup"
 
 	"github.com/opengent7/opengent/server/internal/audit"
 	"github.com/opengent7/opengent/server/internal/gateway"
@@ -89,6 +90,8 @@ func recordTest(ctx context.Context, q *sqlc.Queries, tenantID, id string, res g
 	return err
 }
 
+const modelProviderTestConcurrency = 8
+
 func (s *ModelProviderService) SweepModelProviderTests(ctx context.Context, now time.Time) error {
 	if s.tester == nil {
 		return nil
@@ -103,19 +106,30 @@ func (s *ModelProviderService) SweepModelProviderTests(ctx context.Context, now 
 	}); err != nil {
 		return fmt.Errorf("list due model provider tests: %w", err)
 	}
-	for _, d := range due {
+	if len(due) == 0 {
+		return nil
+	}
+	sweepCtx, cancelSweep := context.WithCancel(ctx)
+	defer cancelSweep()
+	runOne := func(d sqlc.ListDueModelProviderTestsRow) error {
 		if ctx.Err() != nil {
 			return ctx.Err()
 		}
-		res, err := s.tester.TestModelProvider(ctx, d.TenantID, d.ID)
+		if sweepCtx.Err() != nil {
+			return nil
+		}
+		res, err := s.tester.TestModelProvider(sweepCtx, d.TenantID, d.ID)
 		if ctx.Err() != nil {
 			return ctx.Err()
 		}
 		switch {
 		case errors.Is(err, gateway.ErrModelProviderNotFound):
-			continue
+			return nil
 		case err != nil:
-			s.log().WarnContext(ctx, "model provider auto test: gateway unavailable", "tenant_id", d.TenantID, "provider_id", d.ID, "error", err)
+			if sweepCtx.Err() == nil {
+				s.log().WarnContext(ctx, "model provider auto test: gateway unavailable", "tenant_id", d.TenantID, "provider_id", d.ID, "error", err)
+				cancelSweep()
+			}
 			return nil
 		}
 		if err := s.store.WithScope(ctx, store.Scope{TenantID: d.TenantID}, func(q *sqlc.Queries) error {
@@ -125,12 +139,27 @@ func (s *ModelProviderService) SweepModelProviderTests(ctx context.Context, now 
 				return ctx.Err()
 			}
 			s.log().WarnContext(ctx, "model provider auto test: record result", "tenant_id", d.TenantID, "provider_id", d.ID, "error", err)
-			continue
+			return nil
 		}
 		s.log().InfoContext(ctx, "model provider auto test", "tenant_id", d.TenantID, "provider_id", d.ID,
 			"ok", res.OK, "error_class", res.ErrorClass, "latency_ms", res.LatencyMS)
+		return nil
 	}
-	return nil
+	if len(due) == 1 {
+		return runOne(due[0])
+	}
+	var eg errgroup.Group
+	eg.SetLimit(modelProviderTestConcurrency)
+	for _, d := range due {
+		row := d
+		eg.Go(func() error {
+			return runOne(row)
+		})
+	}
+	if err := eg.Wait(); err != nil {
+		return err
+	}
+	return ctx.Err()
 }
 
 func (s *ModelProviderService) log() *slog.Logger {

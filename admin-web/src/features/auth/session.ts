@@ -102,13 +102,30 @@ function currentSessionId(): string | undefined {
   return jwtIdentity(api.session.accessToken).sid;
 }
 
+function startAuthRequest(lockSignal: AbortSignal) {
+  lockSignal.throwIfAborted();
+  const ac = new AbortController();
+  const abort = () => ac.abort(lockSignal.reason);
+  lockSignal.addEventListener("abort", abort, { once: true });
+  activeAuthAbort = ac;
+  return {
+    ac,
+    finish() {
+      lockSignal.removeEventListener("abort", abort);
+      if (activeAuthAbort === ac) activeAuthAbort = undefined;
+    },
+  };
+}
+
 function runSerializedCookieOp<T>(
-  fn: (cookieHeaders?: Record<string, string>) => Promise<T>,
+  fn: (cookieHeaders: Record<string, string> | undefined, lockSignal: AbortSignal) => Promise<T>,
 ): Promise<T> {
   if (typeof api.session.runCookieAuth === "function") {
-    return api.session.runCookieAuth((headers) => withPlatformRefreshLock(() => fn(headers)));
+    return api.session.runCookieAuth((headers) =>
+      withPlatformRefreshLock((signal) => fn(headers, signal)),
+    );
   }
-  return withPlatformRefreshLock(() => fn(undefined));
+  return withPlatformRefreshLock((signal) => fn(undefined, signal));
 }
 
 async function preLogoutBeforeAuth(
@@ -116,6 +133,7 @@ async function preLogoutBeforeAuth(
   previousSid: string | undefined,
   hadSession: boolean,
   tabLoginGen: number,
+  signal: AbortSignal,
 ): Promise<{ readonly unconfirmedPreviousLogout: boolean }> {
   const mayHaveCookieSession = hadSession || tabLoginGen > 0 || isLocallyLoggedOut();
   if (!mayHaveCookieSession) return { unconfirmedPreviousLogout: false };
@@ -124,12 +142,15 @@ async function preLogoutBeforeAuth(
   broadcastAuthEvent({ type: "logged_out", loginGen: tabLoginGen });
   try {
     await api.auth.logout({
+      signal,
       body: previousSid ? { expected_sid: previousSid } : {},
       ...(cookieHeaders ? { headers: cookieHeaders } : {}),
     });
+    signal.throwIfAborted();
     clearLocallyLoggedOutIfGen(tabLoginGen);
     return { unconfirmedPreviousLogout: false };
   } catch (err: unknown) {
+    signal.throwIfAborted();
     if (
       err instanceof OpenGentApiError &&
       ((err.status === 409 && err.code === "SESSION_CHANGED") ||
@@ -161,7 +182,7 @@ export function restoreSession(): Promise<boolean> {
   const reqSeq = authTransitionSeq;
   const startSdkEpoch = api.session.currentEpoch;
   if (!restoring || restoringSeq !== reqSeq || restoringSdkEpoch !== startSdkEpoch) {
-    const p = runSerializedCookieOp(async (cookieHeaders) => {
+    const p = runSerializedCookieOp(async (cookieHeaders, lockSignal) => {
       const allowV1 = ssoV1Return || pendingSSOV1ReturnVerified;
       if (
         isSigningOut() ||
@@ -183,14 +204,14 @@ export function restoreSession(): Promise<boolean> {
         pendingSSOV1ReturnVerified = false;
         return false;
       }
-      const ac = new AbortController();
-      activeAuthAbort = ac;
+      const { ac, finish } = startAuthRequest(lockSignal);
       try {
         const t = await api.auth.refreshToken({
           body: {},
           ...(cookieHeaders ? { headers: cookieHeaders } : {}),
           signal: ac.signal,
         });
+        lockSignal.throwIfAborted();
         if (
           isSigningOut() ||
           isSigningIn() ||
@@ -232,7 +253,7 @@ export function restoreSession(): Promise<boolean> {
         }
         throw err;
       } finally {
-        if (activeAuthAbort === ac) activeAuthAbort = undefined;
+        finish();
       }
     }).finally(() => {
       if (restoring === p) {
@@ -256,10 +277,13 @@ export async function signIn(
   const hadSession = Boolean(api.session.accessToken);
   const tabLoginGen = activeTabLoginGen ?? readLoginGen();
   const reqSeq = beginAuthTransition();
+  const epoch = api.session.currentEpoch;
   let accepted = false;
+  let holdSignal: AbortSignal | undefined;
   try {
-    return await runSerializedCookieOp(async (cookieHeaders) => {
-      if (isSigningOut() || authTransitionSeq !== reqSeq) {
+    return await runSerializedCookieOp(async (cookieHeaders, lockSignal) => {
+      holdSignal = lockSignal;
+      if (isSigningOut() || authTransitionSeq !== reqSeq || api.session.currentEpoch !== epoch) {
         throw new StaleAuthAttemptError();
       }
       const { unconfirmedPreviousLogout } = await preLogoutBeforeAuth(
@@ -267,19 +291,20 @@ export async function signIn(
         previousSid,
         hadSession,
         tabLoginGen,
+        lockSignal,
       );
-      if (isSigningOut() || authTransitionSeq !== reqSeq) {
+      if (isSigningOut() || authTransitionSeq !== reqSeq || api.session.currentEpoch !== epoch) {
         throw new StaleAuthAttemptError();
       }
-      const ac = new AbortController();
-      activeAuthAbort = ac;
+      const { ac, finish } = startAuthRequest(lockSignal);
       try {
         const t = await api.auth.login({
           body: { email, password, device: "Admin Web", refresh_token_delivery: "cookie" },
           ...(cookieHeaders ? { headers: cookieHeaders } : {}),
           signal: ac.signal,
         });
-        if (isSigningOut() || authTransitionSeq !== reqSeq) {
+        lockSignal.throwIfAborted();
+        if (isSigningOut() || authTransitionSeq !== reqSeq || api.session.currentEpoch !== epoch) {
           throw new StaleAuthAttemptError();
         }
         if (activeAuthAbort === ac) activeAuthAbort = undefined;
@@ -290,16 +315,22 @@ export async function signIn(
           ...(unconfirmedPreviousLogout ? { unconfirmedPreviousLogout: true } : {}),
         };
       } catch (err: unknown) {
+        lockSignal.throwIfAborted();
         if (ac.signal.aborted || isSigningOut() || authTransitionSeq !== reqSeq) {
           throw new StaleAuthAttemptError();
         }
         throw err;
       } finally {
-        if (activeAuthAbort === ac) activeAuthAbort = undefined;
+        finish();
       }
     });
   } finally {
-    if (!accepted) {
+    if (
+      !accepted &&
+      !holdSignal?.aborted &&
+      authTransitionSeq === reqSeq &&
+      api.session.currentEpoch === epoch
+    ) {
       advanceSessionEpoch();
       sessionCacheClearer?.();
       if (authTransitionSeq === reqSeq) api.session.invalidateSession?.();
@@ -316,20 +347,23 @@ async function finalizeOIDCAuth(
 ): Promise<{ mustChangePassword: boolean; returnTo: string }> {
   signingInDepth += 1;
   const reqSeq = beginAuthTransition();
+  const epoch = api.session.currentEpoch;
   let accepted = false;
+  let holdSignal: AbortSignal | undefined;
   try {
-    return await runSerializedCookieOp(async (cookieHeaders) => {
-      if (isSigningOut() || authTransitionSeq !== reqSeq) {
+    return await runSerializedCookieOp(async (cookieHeaders, lockSignal) => {
+      holdSignal = lockSignal;
+      if (isSigningOut() || authTransitionSeq !== reqSeq || api.session.currentEpoch !== epoch) {
         throw new StaleAuthAttemptError();
       }
-      const ac = new AbortController();
-      activeAuthAbort = ac;
+      const { ac, finish } = startAuthRequest(lockSignal);
       try {
         const t = await run({
           ...(cookieHeaders ? { headers: cookieHeaders } : {}),
           signal: ac.signal,
         });
-        if (isSigningOut() || authTransitionSeq !== reqSeq) {
+        lockSignal.throwIfAborted();
+        if (isSigningOut() || authTransitionSeq !== reqSeq || api.session.currentEpoch !== epoch) {
           throw new StaleAuthAttemptError();
         }
         if (activeAuthAbort === ac) activeAuthAbort = undefined;
@@ -338,16 +372,22 @@ async function finalizeOIDCAuth(
         accepted = true;
         return { mustChangePassword: t.must_change_password, returnTo: t.return_to };
       } catch (err: unknown) {
+        lockSignal.throwIfAborted();
         if (ac.signal.aborted || isSigningOut() || authTransitionSeq !== reqSeq) {
           throw new StaleAuthAttemptError();
         }
         throw err;
       } finally {
-        if (activeAuthAbort === ac) activeAuthAbort = undefined;
+        finish();
       }
     });
   } finally {
-    if (!accepted) {
+    if (
+      !accepted &&
+      !holdSignal?.aborted &&
+      authTransitionSeq === reqSeq &&
+      api.session.currentEpoch === epoch
+    ) {
       advanceSessionEpoch();
       sessionCacheClearer?.();
       if (authTransitionSeq === reqSeq) api.session.invalidateSession?.();
@@ -388,7 +428,7 @@ export async function signOut(): Promise<void> {
   }
   beginAuthTransition();
   try {
-    await runSerializedCookieOp(async (cookieHeaders) => {
+    await runSerializedCookieOp(async (cookieHeaders, lockSignal) => {
       api.session.accessToken = undefined;
       if (readLoginGen() > tabLoginGen) {
         if (wroteSentinel) clearLocallyLoggedOutIfGen(tabLoginGen);
@@ -400,9 +440,11 @@ export async function signOut(): Promise<void> {
       }
       try {
         await api.auth.logout({
+          signal: lockSignal,
           body: expectedSid ? { expected_sid: expectedSid } : {},
           ...(Object.keys(headers).length > 0 ? { headers } : {}),
         });
+        lockSignal.throwIfAborted();
         broadcastAuthEvent({ type: "logged_out", loginGen: tabLoginGen });
       } catch (err: unknown) {
         if (
@@ -413,6 +455,7 @@ export async function signOut(): Promise<void> {
           if (wroteSentinel) clearLocallyLoggedOutIfGen(tabLoginGen);
           return;
         }
+        lockSignal.throwIfAborted();
         broadcastAuthEvent({ type: "logged_out", loginGen: tabLoginGen });
         if (
           err instanceof OpenGentApiError &&
@@ -474,9 +517,11 @@ export async function startSSOLogin(tenantSlug: string, returnTo: string): Promi
   if (hadSession) {
     beginAuthTransition();
   }
-  const { unconfirmedPreviousLogout } = await runSerializedCookieOp(async (cookieHeaders) => {
-    return preLogoutBeforeAuth(cookieHeaders, previousSid, hadSession, tabLoginGen);
-  });
+  const { unconfirmedPreviousLogout } = await runSerializedCookieOp(
+    async (cookieHeaders, lockSignal) => {
+      return preLogoutBeforeAuth(cookieHeaders, previousSid, hadSession, tabLoginGen, lockSignal);
+    },
+  );
   setUnconfirmedPreviousLogoutNotice(unconfirmedPreviousLogout);
   const nonce = createSSOInitiatorNonce();
   return ssoLoginURL(tenantSlug, appendSSOReturnNonce(returnTo, nonce), nonce);
@@ -485,23 +530,28 @@ export async function startSSOLogin(tenantSlug: string, returnTo: string): Promi
 export async function verifySignup(token: string) {
   signingInDepth += 1;
   const reqSeq = authTransitionSeq;
+  const epoch = api.session.currentEpoch;
   let clearCacheOnUnexpectedFailure = false;
   try {
-    return await runSerializedCookieOp(async (cookieHeaders) => {
-      if (isSigningOut() || authTransitionSeq !== reqSeq) {
+    return await runSerializedCookieOp(async (cookieHeaders, lockSignal) => {
+      if (isSigningOut() || authTransitionSeq !== reqSeq || api.session.currentEpoch !== epoch) {
         throw new StaleAuthAttemptError();
       }
-      const ac = new AbortController();
-      activeAuthAbort = ac;
+      const { ac, finish } = startAuthRequest(lockSignal);
       try {
         const result = await api.auth.verifySignup({
           body: { token },
           ...(cookieHeaders ? { headers: cookieHeaders } : {}),
           signal: ac.signal,
         });
+        lockSignal.throwIfAborted();
         if (result.status === "approved") {
           if (!result.access_token) throw new Error("Incomplete signup session");
-          if (isSigningOut() || authTransitionSeq !== reqSeq) {
+          if (
+            isSigningOut() ||
+            authTransitionSeq !== reqSeq ||
+            api.session.currentEpoch !== epoch
+          ) {
             throw new StaleAuthAttemptError();
           }
           if (activeAuthAbort === ac) activeAuthAbort = undefined;
@@ -509,6 +559,7 @@ export async function verifySignup(token: string) {
         }
         return result;
       } catch (err: unknown) {
+        lockSignal.throwIfAborted();
         if (ac.signal.aborted || isSigningOut() || authTransitionSeq !== reqSeq) {
           throw new StaleAuthAttemptError();
         }
@@ -517,11 +568,15 @@ export async function verifySignup(token: string) {
         }
         throw err;
       } finally {
-        if (activeAuthAbort === ac) activeAuthAbort = undefined;
+        finish();
       }
     });
   } finally {
-    if (clearCacheOnUnexpectedFailure) {
+    if (
+      clearCacheOnUnexpectedFailure &&
+      authTransitionSeq === reqSeq &&
+      api.session.currentEpoch === epoch
+    ) {
       advanceSessionEpoch();
       sessionCacheClearer?.();
       if (authTransitionSeq === reqSeq) api.session.invalidateSession?.();
