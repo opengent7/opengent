@@ -264,6 +264,7 @@ type Querier interface {
 	CreateSnapshotPack(ctx context.Context, arg CreateSnapshotPackParams) error
 	// 调用方先锁实例（LockSnapshotInstance），与 GC 认领串行化；零行表示 pack 不可引用。
 	CreateSnapshotPackRef(ctx context.Context, arg CreateSnapshotPackRefParams) (int64, error)
+	CreateSnapshotPacksBatch(ctx context.Context, arg CreateSnapshotPacksBatchParams) error
 	CreateSnapshotRestoreGrant(ctx context.Context, arg CreateSnapshotRestoreGrantParams) (SnapshotRestoreGrant, error)
 	CreateSubagent(ctx context.Context, arg CreateSubagentParams) (Subagent, error)
 	CreateSubscriptionGatewayAccount(ctx context.Context, arg CreateSubscriptionGatewayAccountParams) (ModelGatewayAccount, error)

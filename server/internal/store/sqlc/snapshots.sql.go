@@ -269,6 +269,41 @@ func (q *Queries) CreateSnapshotPackRef(ctx context.Context, arg CreateSnapshotP
 	return result.RowsAffected(), nil
 }
 
+const createSnapshotPacksBatch = `-- name: CreateSnapshotPacksBatch :exec
+INSERT INTO snapshot_packs (id, tenant_id, project_id, instance_id, owner_id, object_key, size_bytes)
+SELECT
+    unnest($1::text[]),
+    $2,
+    $3,
+    $4,
+    $5,
+    unnest($6::text[]),
+    unnest($7::bigint[])
+`
+
+type CreateSnapshotPacksBatchParams struct {
+	Ids        []string
+	TenantID   string
+	ProjectID  string
+	InstanceID string
+	OwnerID    string
+	ObjectKeys []string
+	SizeBytes  []int64
+}
+
+func (q *Queries) CreateSnapshotPacksBatch(ctx context.Context, arg CreateSnapshotPacksBatchParams) error {
+	_, err := q.db.Exec(ctx, createSnapshotPacksBatch,
+		arg.Ids,
+		arg.TenantID,
+		arg.ProjectID,
+		arg.InstanceID,
+		arg.OwnerID,
+		arg.ObjectKeys,
+		arg.SizeBytes,
+	)
+	return err
+}
+
 const deleteSnapshot = `-- name: DeleteSnapshot :exec
 DELETE FROM snapshots WHERE tenant_id = $1 AND id = $2
 `

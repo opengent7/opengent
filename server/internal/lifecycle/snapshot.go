@@ -957,6 +957,8 @@ func (c *Controller) startSnapshotUploadV2(ctx context.Context, op sqlc.Operatio
 	return c.dispatchSnapshotUpload(ctx, op, inst, snap.ID, req, idleSnapshotTracked)
 }
 
+const snapshotPackInsertBatchSize = 500
+
 func completeSnapshotV2(ctx context.Context, q *sqlc.Queries, inst sqlc.AgentInstance, snap sqlc.Snapshot, st runtimeagent.JobStatus) error {
 	if _, err := q.LockSnapshotInstance(ctx, sqlc.LockSnapshotInstanceParams{TenantID: inst.TenantID, ID: inst.ID}); err != nil {
 		return err
@@ -976,28 +978,54 @@ func completeSnapshotV2(ctx context.Context, q *sqlc.Queries, inst sqlc.AgentIns
 	if err != nil {
 		return err
 	}
-	sizes := make(map[string]int64, len(existing))
+	sizes := make(map[string]int64, len(existing)+len(st.NewPacks))
 	for _, p := range existing {
 		if !p.Deleting {
 			sizes[p.ID] = p.SizeBytes
 		}
 	}
 	var added int64
-	for _, p := range st.NewPacks {
-		if !strings.HasPrefix(p.Name, snap.ID+"-") || p.Size < 0 {
-			return fmt.Errorf("%w: unexpected new pack %q", errSnapshotResult, p.Name)
+	if len(st.NewPacks) > 0 {
+		seenNew := make(map[string]struct{}, len(st.NewPacks))
+		for _, p := range st.NewPacks {
+			if !strings.HasPrefix(p.Name, snap.ID+"-") || p.Size < 0 {
+				return fmt.Errorf("%w: unexpected new pack %q", errSnapshotResult, p.Name)
+			}
+			if _, dup := sizes[p.Name]; dup {
+				return fmt.Errorf("%w: pack %q already exists", errSnapshotResult, p.Name)
+			}
+			if _, dup := seenNew[p.Name]; dup {
+				return fmt.Errorf("%w: pack %q already exists", errSnapshotResult, p.Name)
+			}
+			seenNew[p.Name] = struct{}{}
 		}
-		if _, dup := sizes[p.Name]; dup {
-			return fmt.Errorf("%w: pack %q already exists", errSnapshotResult, p.Name)
+		for start := 0; start < len(st.NewPacks); start += snapshotPackInsertBatchSize {
+			end := min(start+snapshotPackInsertBatchSize, len(st.NewPacks))
+			chunk := st.NewPacks[start:end]
+			ids := make([]string, len(chunk))
+			objectKeys := make([]string, len(chunk))
+			sizeBytes := make([]int64, len(chunk))
+			for i, p := range chunk {
+				ids[i] = p.Name
+				objectKeys[i] = prefix + "/" + p.Name
+				sizeBytes[i] = p.Size
+			}
+			if err := q.CreateSnapshotPacksBatch(ctx, sqlc.CreateSnapshotPacksBatchParams{
+				Ids:        ids,
+				TenantID:   inst.TenantID,
+				ProjectID:  snap.ProjectID,
+				InstanceID: inst.ID,
+				OwnerID:    snap.OwnerID,
+				ObjectKeys: objectKeys,
+				SizeBytes:  sizeBytes,
+			}); err != nil {
+				return err
+			}
+			for _, p := range chunk {
+				sizes[p.Name] = p.Size
+				added += p.Size
+			}
 		}
-		if err := q.CreateSnapshotPack(ctx, sqlc.CreateSnapshotPackParams{
-			ID: p.Name, TenantID: inst.TenantID, ProjectID: snap.ProjectID, InstanceID: inst.ID, OwnerID: snap.OwnerID,
-			ObjectKey: prefix + "/" + p.Name, SizeBytes: p.Size,
-		}); err != nil {
-			return err
-		}
-		sizes[p.Name] = p.Size
-		added += p.Size
 	}
 	var referenced int64
 	for _, name := range st.Packs {
