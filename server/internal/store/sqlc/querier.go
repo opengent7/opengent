@@ -434,6 +434,8 @@ type Querier interface {
 	// 加 FOR UPDATE，使同一令牌的并发刷新串行化。
 	GetAuthSessionByTokenHash(ctx context.Context, refreshTokenHash string) (AuthSession, error)
 	GetAuthSessionFamilyByTokenHash(ctx context.Context, refreshTokenHash string) (string, error)
+	// 加 FOR UPDATE OF s，仅锁定 auth_sessions 行并同时联查 users，避免刷新路径额外往返。
+	GetAuthSessionWithUserByTokenHash(ctx context.Context, refreshTokenHash string) (GetAuthSessionWithUserByTokenHashRow, error)
 	GetAutoJoinTenantDomain(ctx context.Context, arg GetAutoJoinTenantDomainParams) (TenantDomain, error)
 	GetBlockedRuntimeNoticeTime(ctx context.Context, arg GetBlockedRuntimeNoticeTimeParams) (pgtype.Timestamptz, error)
 	// scope: public 品牌资源按 ID 公开读取（登录页等未登录页面使用）。
@@ -1127,6 +1129,8 @@ type Querier interface {
 	LockAgentPackageSettings(ctx context.Context) ([]byte, error)
 	// 严格在任何 auth_sessions 行锁之前按 family_id 获取事务级咨询锁，串行化同一会话族的并发 Refresh 与 Bearer/Cookie Logout，避免死锁或登出逃逸。
 	LockAuthSessionFamily(ctx context.Context, familyID string) error
+	// 严格在任何 auth_sessions 行锁之前按 refresh_token_hash 查出 family_id 并获取事务级咨询锁，避免行锁先于咨询锁引发死锁或登出逃逸。
+	LockAuthSessionFamilyByTokenHash(ctx context.Context, refreshTokenHash string) (LockAuthSessionFamilyByTokenHashRow, error)
 	// 发布时只串行化镜像更新，允许已锁构建的实例通过镜像外键检查。
 	LockCustomImageForPublish(ctx context.Context, arg LockCustomImageForPublishParams) error
 	LockEgressRequest(ctx context.Context, arg LockEgressRequestParams) (EgressRuleRequest, error)
