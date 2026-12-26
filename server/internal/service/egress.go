@@ -739,11 +739,13 @@ func (s *EgressService) SyncEgress(ctx context.Context, now time.Time) error {
 
 	var (
 		nodes        []sqlc.ListEgressNodesRow
-		nodesLoaded  bool
 		nodesErr     error
 		tunnelRows   []sqlc.ListTunnelEgressInstancesRow
-		tunnelLoaded bool
 		tunnelErr    error
+		batchNodes   []sqlc.ListEgressNodesRow
+		batchTunnel  []sqlc.ListTunnelEgressInstancesRow
+		nodesLoaded  bool
+		tunnelLoaded bool
 	)
 	cutoff := ts(now.Add(-nodeHeartbeatGrace))
 	states := egressInstanceStates()
@@ -753,7 +755,7 @@ func (s *EgressService) SyncEgress(ctx context.Context, now time.Time) error {
 			if err != nil {
 				return err
 			}
-			nodes = rows
+			batchNodes = rows
 			nodesLoaded = true
 			return nil
 		},
@@ -762,18 +764,48 @@ func (s *EgressService) SyncEgress(ctx context.Context, now time.Time) error {
 			if err != nil {
 				return err
 			}
-			tunnelRows = rows
+			batchTunnel = rows
 			tunnelLoaded = true
 			return nil
 		},
 	)
-	if listErr != nil {
-		if nodesLoaded && !tunnelLoaded {
-			tunnelErr = listErr
-		} else {
-			nodesErr = listErr
-			tunnelErr = listErr
-		}
+	switch {
+	case listErr == nil:
+		nodes = batchNodes
+		tunnelRows = batchTunnel
+	case nodesLoaded && !tunnelLoaded:
+		nodes = batchNodes
+		tunnelErr = listErr
+	case !nodesLoaded && ctx.Err() == nil:
+		var fallbackGroup errgroup.Group
+		fallbackGroup.Go(func() error {
+			var fetched []sqlc.ListEgressNodesRow
+			nodesErr = s.store.WithScope(ctx, store.Scope{Platform: true, ReadOnly: true}, func(q *sqlc.Queries) error {
+				var err error
+				fetched, err = q.ListEgressNodes(ctx, cutoff)
+				return err
+			})
+			if nodesErr == nil {
+				nodes = fetched
+			}
+			return nil
+		})
+		fallbackGroup.Go(func() error {
+			var fetched []sqlc.ListTunnelEgressInstancesRow
+			tunnelErr = s.store.WithScope(ctx, store.Scope{Platform: true, ReadOnly: true}, func(q *sqlc.Queries) error {
+				var err error
+				fetched, err = q.ListTunnelEgressInstances(ctx, states)
+				return err
+			})
+			if tunnelErr == nil {
+				tunnelRows = fetched
+			}
+			return nil
+		})
+		_ = fallbackGroup.Wait()
+	default:
+		nodesErr = listErr
+		tunnelErr = listErr
 	}
 
 	if nodesErr != nil {
