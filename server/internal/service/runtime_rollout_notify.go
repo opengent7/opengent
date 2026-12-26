@@ -22,10 +22,14 @@ func (s *RuntimeRolloutService) sweepBlocked(ctx context.Context, now time.Time)
 	after := ""
 	for {
 		var rows []sqlc.AgentInstance
-		err := s.store.WithScope(ctx, store.Scope{Platform: true}, func(q *sqlc.Queries) error {
-			var err error
-			rows, err = q.ListBlockedRuntimeInstances(ctx, sqlc.ListBlockedRuntimeInstancesParams{AfterID: after, MaxRows: runtimeRolloutBatch})
-			return err
+		params := sqlc.ListBlockedRuntimeInstancesParams{AfterID: after, MaxRows: runtimeRolloutBatch}
+		err := withScopeReadBatch(ctx, s.store, store.Scope{Platform: true, ReadOnly: true}, func(q *sqlc.Queries) error {
+			r, err := q.ListBlockedRuntimeInstances(ctx, params)
+			if err != nil {
+				return err
+			}
+			rows = r
+			return nil
 		})
 		if err != nil {
 			return fmt.Errorf("list blocked runtime instances: %w", err)
@@ -273,10 +277,13 @@ func (s *RuntimeRolloutService) fallbackToStandardImage(ctx context.Context, q *
 
 func (s *RuntimeRolloutService) notifyFailedAutoBuilds(ctx context.Context, now time.Time) error {
 	var rows []sqlc.ListUnnotifiedFailedAutoBuildsRow
-	if err := s.store.WithScope(ctx, store.Scope{Platform: true}, func(q *sqlc.Queries) error {
-		var err error
-		rows, err = q.ListUnnotifiedFailedAutoBuilds(ctx)
-		return err
+	if err := withScopeReadBatch(ctx, s.store, store.Scope{Platform: true, ReadOnly: true}, func(q *sqlc.Queries) error {
+		r, err := q.ListUnnotifiedFailedAutoBuilds(ctx)
+		if err != nil {
+			return err
+		}
+		rows = r
+		return nil
 	}); err != nil {
 		return fmt.Errorf("list failed automatic image builds: %w", err)
 	}
