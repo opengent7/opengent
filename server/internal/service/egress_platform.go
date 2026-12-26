@@ -135,21 +135,32 @@ func (s *EgressService) platformAddrList(entry string) ([]string, error) {
 }
 
 func (s *EgressService) PlatformEgressFor(ctx context.Context, inst provider.Instance, t sandbox.Target, spec provider.EgressSpec, addrs []string) (*provider.NativeEgress, error) {
-	var out *provider.NativeEgress
-	err := s.store.WithScope(ctx, store.Scope{TenantID: inst.TenantID}, func(q *sqlc.Queries) error {
-		if t.EgressMode != domain.SandboxEgressModePlatform {
-			_, err := q.GetInstancePlatformEgress(ctx, sqlc.GetInstancePlatformEgressParams{TenantID: inst.TenantID, InstanceID: inst.ID})
+	if t.EgressMode != domain.SandboxEgressModePlatform {
+		var found bool
+		params := sqlc.GetInstancePlatformEgressParams{TenantID: inst.TenantID, InstanceID: inst.ID}
+		if err := withScopeReadBatch(ctx, s.store, store.Scope{TenantID: inst.TenantID, ReadOnly: true}, func(q *sqlc.Queries) error {
+			_, err := q.GetInstancePlatformEgress(ctx, params)
 			if errors.Is(err, pgx.ErrNoRows) {
 				return nil
 			}
 			if err != nil {
 				return err
 			}
-			m := domain.MinimalPlatformEgress(addrs, spec)
-			out = &m
+			found = true
 			return nil
+		}); err != nil {
+			return nil, fmt.Errorf("platform egress policy for %s: %w", inst.ID, err)
 		}
-		rules, err := s.instanceEgressRules(ctx, q, inst.TenantID, inst.ProjectID, s.clock.Now())
+		if !found {
+			return nil, nil
+		}
+		m := domain.MinimalPlatformEgress(addrs, spec)
+		return &m, nil
+	}
+	now := s.clock.Now()
+	var out *provider.NativeEgress
+	err := s.store.WithScope(ctx, store.Scope{TenantID: inst.TenantID}, func(q *sqlc.Queries) error {
+		rules, err := s.instanceEgressRules(ctx, q, inst.TenantID, inst.ProjectID, now)
 		if err != nil {
 			return err
 		}
@@ -253,10 +264,13 @@ func (s *EgressService) ListPlatformEgressTargets(ctx context.Context) ([]lifecy
 		return nil, nil
 	}
 	var rows []sqlc.ListPlatformEgressInstancesRow
-	if err := s.store.WithScope(ctx, store.Scope{Platform: true}, func(q *sqlc.Queries) error {
-		var err error
-		rows, err = q.ListPlatformEgressInstances(ctx)
-		return err
+	if err := withScopeReadBatch(ctx, s.store, store.Scope{Platform: true, ReadOnly: true}, func(q *sqlc.Queries) error {
+		r, err := q.ListPlatformEgressInstances(ctx)
+		if err != nil {
+			return err
+		}
+		rows = r
+		return nil
 	}); err != nil {
 		return nil, fmt.Errorf("list platform egress instances: %w", err)
 	}
@@ -275,9 +289,11 @@ func (s *EgressService) SyncPlatformEgressInstance(ctx context.Context, tenantID
 		row   sqlc.ListPlatformEgressInstancesRow
 		found bool
 	)
-	if err := s.store.WithScope(ctx, store.Scope{TenantID: tenantID}, func(q *sqlc.Queries) error {
-		if force {
-			r, err := q.GetPlatformEgressInstanceForce(ctx, sqlc.GetPlatformEgressInstanceForceParams{TenantID: tenantID, ID: instanceID})
+	var loadStep func(q *sqlc.Queries) error
+	if force {
+		params := sqlc.GetPlatformEgressInstanceForceParams{TenantID: tenantID, ID: instanceID}
+		loadStep = func(q *sqlc.Queries) error {
+			r, err := q.GetPlatformEgressInstanceForce(ctx, params)
 			if errors.Is(err, pgx.ErrNoRows) {
 				return nil
 			}
@@ -287,16 +303,21 @@ func (s *EgressService) SyncPlatformEgressInstance(ctx context.Context, tenantID
 			row, found = sqlc.ListPlatformEgressInstancesRow(r), true
 			return nil
 		}
-		r, err := q.GetPlatformEgressInstance(ctx, sqlc.GetPlatformEgressInstanceParams{TenantID: tenantID, ID: instanceID})
-		if errors.Is(err, pgx.ErrNoRows) {
+	} else {
+		params := sqlc.GetPlatformEgressInstanceParams{TenantID: tenantID, ID: instanceID}
+		loadStep = func(q *sqlc.Queries) error {
+			r, err := q.GetPlatformEgressInstance(ctx, params)
+			if errors.Is(err, pgx.ErrNoRows) {
+				return nil
+			}
+			if err != nil {
+				return err
+			}
+			row, found = sqlc.ListPlatformEgressInstancesRow(r), true
 			return nil
 		}
-		if err != nil {
-			return err
-		}
-		row, found = sqlc.ListPlatformEgressInstancesRow(r), true
-		return nil
-	}); err != nil {
+	}
+	if err := withScopeReadBatch(ctx, s.store, store.Scope{TenantID: tenantID, ReadOnly: true}, loadStep); err != nil {
 		return 0, fmt.Errorf("load platform egress instance %s: %w", instanceID, err)
 	}
 	if !found {
@@ -318,10 +339,13 @@ func (s *EgressService) syncPlatformEgress(ctx context.Context, now time.Time) (
 		return false, nil
 	}
 	var rows []sqlc.ListPlatformEgressInstancesRow
-	if err := s.store.WithScope(ctx, store.Scope{Platform: true}, func(q *sqlc.Queries) error {
-		var err error
-		rows, err = q.ListPlatformEgressInstances(ctx)
-		return err
+	if err := withScopeReadBatch(ctx, s.store, store.Scope{Platform: true, ReadOnly: true}, func(q *sqlc.Queries) error {
+		r, err := q.ListPlatformEgressInstances(ctx)
+		if err != nil {
+			return err
+		}
+		rows = r
+		return nil
 	}); err != nil {
 		return false, fmt.Errorf("list platform egress instances: %w", err)
 	}
@@ -441,30 +465,59 @@ func (s *EgressService) syncPlatformInstance(ctx context.Context, r sqlc.ListPla
 			applied       provider.NativeEgress
 			haveState     bool
 			pendingDigest string
+			err           error
 		)
-		err := s.store.WithScope(ctx, store.Scope{TenantID: r.TenantID}, func(q *sqlc.Queries) error {
-			cfg, err := q.GetTargetSandboxConfig(ctx, sqlc.GetTargetSandboxConfigParams{TenantID: r.TenantID, TargetID: r.TargetID})
-			if err != nil {
-				return err
-			}
-			driver = cfg.Driver
-			st, err := q.GetInstancePlatformEgress(ctx, sqlc.GetInstancePlatformEgressParams{TenantID: r.TenantID, InstanceID: r.ID})
-			switch {
-			case err == nil:
-				state = &st
-				pendingDigest = st.PendingDigest
-				if st.AppliedDigest != "" {
+		if r.EgressMode != domain.SandboxEgressModePlatform {
+			cfgParams := sqlc.GetTargetSandboxConfigParams{TenantID: r.TenantID, TargetID: r.TargetID}
+			egressParams := sqlc.GetInstancePlatformEgressParams{TenantID: r.TenantID, InstanceID: r.ID}
+			err = withScopeReadBatch(ctx, s.store, store.Scope{TenantID: r.TenantID, ReadOnly: true},
+				func(q *sqlc.Queries) error {
+					cfg, err := q.GetTargetSandboxConfig(ctx, cfgParams)
+					if err != nil {
+						return err
+					}
+					driver = cfg.Driver
+					return nil
+				},
+				func(q *sqlc.Queries) error {
+					st, err := q.GetInstancePlatformEgress(ctx, egressParams)
+					if err != nil {
+						return err
+					}
+					state = &st
+					return nil
+				},
+			)
+			if err == nil && state != nil {
+				pendingDigest = state.PendingDigest
+				if state.AppliedDigest != "" {
 					haveState = true
-					_ = json.Unmarshal(st.AppliedPolicy, &applied)
+					_ = json.Unmarshal(state.AppliedPolicy, &applied)
 				}
-			case !errors.Is(err, pgx.ErrNoRows):
-				return err
 			}
-			if r.EgressMode == domain.SandboxEgressModePlatform {
+		} else {
+			err = s.store.WithScope(ctx, store.Scope{TenantID: r.TenantID}, func(q *sqlc.Queries) error {
+				cfg, err := q.GetTargetSandboxConfig(ctx, sqlc.GetTargetSandboxConfigParams{TenantID: r.TenantID, TargetID: r.TargetID})
+				if err != nil {
+					return err
+				}
+				driver = cfg.Driver
+				st, err := q.GetInstancePlatformEgress(ctx, sqlc.GetInstancePlatformEgressParams{TenantID: r.TenantID, InstanceID: r.ID})
+				switch {
+				case err == nil:
+					state = &st
+					pendingDigest = st.PendingDigest
+					if st.AppliedDigest != "" {
+						haveState = true
+						_ = json.Unmarshal(st.AppliedPolicy, &applied)
+					}
+				case !errors.Is(err, pgx.ErrNoRows):
+					return err
+				}
 				rules, err = s.instanceEgressRules(ctx, q, r.TenantID, r.ProjectID, now)
-			}
-			return err
-		})
+				return err
+			})
+		}
 		if err != nil {
 			return false, err
 		}
