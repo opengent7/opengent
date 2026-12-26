@@ -706,6 +706,20 @@ func (c *Controller) enqueuePendingDrainHolders(ctx context.Context) error {
 	if c == nil || c.o.Store == nil || c.queue == nil {
 		return nil
 	}
+	staleBefore := pgtype.Timestamptz{Time: timeNow().Add(-staleCapabilityDrainHolderAge), Valid: true}
+	var probe []sqlc.CapabilityDrainHolder
+	if err := withScopeReadBatch(ctx, c.o.Store, store.Scope{Platform: true, ReadOnly: true}, func(q *sqlc.Queries) error {
+		var err error
+		probe, err = q.ListPendingCapabilityDrainHoldersScope(ctx, sqlc.ListPendingCapabilityDrainHoldersScopeParams{
+			StaleBefore: staleBefore,
+		})
+		return err
+	}); err != nil {
+		return fmt.Errorf("list pending drain holders: %w", err)
+	}
+	if len(probe) == 0 {
+		return nil
+	}
 	return c.o.Store.WithScopeTx(ctx, store.Scope{Platform: true}, func(q *sqlc.Queries, tx pgx.Tx) error {
 		holders, err := q.ListPendingCapabilityDrainHoldersScope(ctx, sqlc.ListPendingCapabilityDrainHoldersScopeParams{
 			StaleBefore: pgtype.Timestamptz{Time: timeNow().Add(-staleCapabilityDrainHolderAge), Valid: true},
