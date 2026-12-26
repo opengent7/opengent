@@ -125,12 +125,30 @@ func ExampleNoOutput() {
 func Examplelowercase() {
 	// Output: nope
 }
-func ExampleWithParam(x int) {
-	// Output: nope
+func Example_empty() () {
+	fmt.Println("ok")
+	// Output: ok
 }
-func ExampleWithReturn() int {
-	// Output: nope
-	return 1
+func Example_directive() {
+	fmt.Println("ok")
+	//nolint:foo
+	// Output: ok
+}
+func Example_spacing() {
+	fmt.Println("ok")
+	// Unordered  output: ok
+}
+func Example_tab_spacing() {
+	fmt.Println("ok")
+	// Unordered	output: ok
+}
+func Example_nospace_cap() {
+	fmt.Println("ok")
+	//Output: ok
+}
+func Example_nospace_lower_directive() {
+	fmt.Println("ok")
+	//output:ok
 }
 `;
 
@@ -150,6 +168,9 @@ func ExampleWithReturn() int {
     "ExampleBlankLineBeforeOutput",
     "ExampleCodeAfterOutput",
     "ExampleInlineCommentThenOutput",
+    "Example_empty",
+    "Example_directive",
+    "Example_nospace_cap",
   ]);
 
   // TestMain(*testing.T) IS a normal Go test (only TestMain(*testing.M) is excluded).
@@ -227,6 +248,9 @@ test("list-go-tests.mjs never silently skips malformed, generic, or unproved Tes
     ["fake testing import", 'package p\nimport "example.com/fake/testing"\nfunc TestFakePkg(t *testing.T) {}\n'],
     ["blank testing import", 'package p\nimport _ "testing"\nfunc TestBlank(t *testing.T) {}\n'],
     ["unproved external alias", 'package p\nimport "example.com/other"\nfunc TestOther(t *other.T) {}\n'],
+    ["generic example", "package p\nfunc ExampleGen[T any]() {\n\t// Output: ok\n}\n"],
+    ["example with param", "package p\nfunc ExampleParam(x int) {\n\t// Output: ok\n}\n"],
+    ["example with return", "package p\nfunc ExampleRet() int {\n\t// Output: ok\n\treturn 1\n}\n"],
   ];
 
   for (const [label, src] of fallbackCases) {
@@ -282,8 +306,40 @@ type T = testing.T
 type F = testing.F
 
 func TestMain(t *testing.T) {}
+func TestEmptyResult(t *testing.T) () {}
 func TestAlias(t *T) {}
 func FuzzAlias(f *F) {}
+
+func Example_empty() () {
+	fmt.Println("ok")
+	// Output: ok
+}
+
+func Example_directive() {
+	fmt.Println("ok")
+	//nolint:foo
+	// Output: ok
+}
+
+func Example_spacing() {
+	fmt.Println("ok")
+	// Unordered  output: ok
+}
+
+func Example_tab_spacing() {
+	fmt.Println("ok")
+	// Unordered	output: ok
+}
+
+func Example_nospace_cap() {
+	fmt.Println("ok")
+	//Output: ok
+}
+
+func Example_nospace_lower_directive() {
+	fmt.Println("ok")
+	//output:ok
+}
 
 func ExampleAdjacentComment() {
 	fmt.Println("ok")

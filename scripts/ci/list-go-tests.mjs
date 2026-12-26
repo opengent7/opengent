@@ -26,8 +26,10 @@ export const FALLBACK_EXIT_CODE = 65;
 const IDENT_START_RE = /^[\p{L}_]$/u;
 const IDENT_CONT_RE = /^[\p{L}\p{Nd}_]$/u;
 const LOWER_RE = /^\p{Ll}$/u;
-// Matches Go's go/doc/example.go outputPrefix at the start of the last comment group (not multiline).
-const OUTPUT_PREFIX_RE = /^\s*(?:unordered\s+)?output:/i;
+// Matches Go's go/doc/example.go outputPrefix (exact single ASCII space after `unordered`)
+// after stripping directive comments per go/ast/ast.go CommentGroup.Text().
+const OUTPUT_PREFIX_RE = /^(?:unordered )?output:/i;
+const DIRECTIVE_COMMENT_RE = /^(?:line |extern |export |[a-z0-9]+:[a-z0-9])/;
 
 export class FallbackError extends Error {
   constructor(message) {
@@ -113,6 +115,7 @@ export function tokenizeGo(src, filePath = "<input>") {
       i += 2;
       while (i < len && src[i] !== "\n") i++;
       comments.push({
+        kind: "line",
         text: src.slice(start + 2, i),
         start,
         end: i,
@@ -147,6 +150,7 @@ export function tokenizeGo(src, filePath = "<input>") {
         throw new Error(`${filePath}: unterminated block comment`);
       }
       comments.push({
+        kind: "block",
         text: src.slice(start + 2, i - 2),
         start,
         end: i,
@@ -533,11 +537,16 @@ function hasExampleOutputComment(comments, bodyStart, bodyEnd) {
     }
   }
 
-  const groupText = bodyComments
-    .slice(firstInLastGroup)
-    .map((c) => c.text)
-    .join("\n")
-    .trim();
+  // Strip directive line comments (//go:, //nolint:, //line , //extern , //export )
+  // matching Go's go/ast/ast.go CommentGroup.Text() before checking outputPrefix.
+  const lines = [];
+  for (const c of bodyComments.slice(firstInLastGroup)) {
+    if (c.kind === "line" && DIRECTIVE_COMMENT_RE.test(c.text)) {
+      continue;
+    }
+    lines.push(c.text);
+  }
+  const groupText = lines.join("\n").trim();
 
   return OUTPUT_PREFIX_RE.test(groupText);
 }
@@ -574,8 +583,8 @@ function extractFromParsedFile(parsed, packageTypeAliases) {
 
     const openParen = tokens[i + 2];
     if (!openParen || openParen.type !== "punct" || openParen.value !== "(") {
-      // Top-level generic Test*/Fuzz* (e.g. `func TestFoo[T any](...)`) is a compile error in `go test`.
-      if (isTest || isFuzz) {
+      // Top-level generic Test*/Fuzz*/Example* (e.g. `func TestFoo[T any](...)`) requires Go compiler check.
+      if (isTest || isFuzz || isExample) {
         throw new FallbackError(`${filePath}: ${name} has non-standard signature (e.g. type parameters)`);
       }
       continue;
@@ -595,11 +604,21 @@ function extractFromParsedFile(parsed, packageTypeAliases) {
       throw new Error(`${filePath}: unterminated parameter list for func ${name}`);
     }
     const closeParenIdx = j - 1;
+
+    // Go permits an explicit empty result list `()` (e.g. `func Example_empty() () { ... }`).
+    if (
+      tokens[j]?.type === "punct" &&
+      tokens[j].value === "(" &&
+      tokens[j + 1]?.type === "punct" &&
+      tokens[j + 1].value === ")"
+    ) {
+      j += 2;
+    }
     const bodyOpen = tokens[j];
 
-    // Test*/Fuzz* functions must have no return values; any return type fails `go test` compilation.
+    // Test*/Fuzz*/Example* functions must have no return values.
     if (!bodyOpen || bodyOpen.type !== "punct" || bodyOpen.value !== "{") {
-      if (isTest || isFuzz) {
+      if (isTest || isFuzz || isExample) {
         throw new FallbackError(`${filePath}: ${name} has return values or missing body`);
       }
       continue;
@@ -646,7 +665,10 @@ function extractFromParsedFile(parsed, packageTypeAliases) {
         throw new FallbackError(`${filePath}: ${name} has unrecognized parameter signature`);
       }
     } else if (isExample) {
-      if (params.length === 0 && hasExampleOutputComment(comments, bodyOpen.end, bodyClose.start)) {
+      if (params.length !== 0) {
+        throw new FallbackError(`${filePath}: ${name} has non-empty parameter list`);
+      }
+      if (hasExampleOutputComment(comments, bodyOpen.end, bodyClose.start)) {
         results.push(name);
       }
     }
