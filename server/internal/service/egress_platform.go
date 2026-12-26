@@ -157,10 +157,9 @@ func (s *EgressService) PlatformEgressFor(ctx context.Context, inst provider.Ins
 		m := domain.MinimalPlatformEgress(addrs, spec)
 		return &m, nil
 	}
-	now := s.clock.Now()
 	var out *provider.NativeEgress
 	err := s.store.WithScope(ctx, store.Scope{TenantID: inst.TenantID}, func(q *sqlc.Queries) error {
-		rules, err := s.instanceEgressRules(ctx, q, inst.TenantID, inst.ProjectID, now)
+		rules, err := s.instanceEgressRules(ctx, q, inst.TenantID, inst.ProjectID, s.clock.Now())
 		if err != nil {
 			return err
 		}

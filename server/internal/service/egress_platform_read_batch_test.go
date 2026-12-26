@@ -133,13 +133,22 @@ func (r egressPlatformRBRow) Scan(dest ...any) error {
 }
 
 type egressPlatformRBClock struct {
+	mu    sync.Mutex
 	t     time.Time
 	calls atomic.Int64
 }
 
 func (c *egressPlatformRBClock) Now() time.Time {
 	c.calls.Add(1)
+	c.mu.Lock()
+	defer c.mu.Unlock()
 	return c.t
+}
+
+func (c *egressPlatformRBClock) advance(d time.Duration) {
+	c.mu.Lock()
+	c.t = c.t.Add(d)
+	c.mu.Unlock()
 }
 
 type egressPlatformRBDriver struct {
@@ -443,9 +452,10 @@ func (d *egressPlatformRBFakeDB) QueryRow(_ context.Context, query string, args 
 }
 
 type egressPlatformRBBaseStore struct {
-	db          *egressPlatformRBFakeDB
-	rttDelay    time.Duration
-	skipHistory bool
+	db               *egressPlatformRBFakeDB
+	rttDelay         time.Duration
+	skipHistory      bool
+	onWithScopeEnter func()
 
 	mu              sync.Mutex
 	withScopeScopes []store.Scope
@@ -486,6 +496,9 @@ func (s *egressPlatformRBBaseStore) WithScope(_ context.Context, scope store.Sco
 	}
 	readPhase := scope.ReadOnly
 	s.addRTT(1, readPhase)
+	if s.onWithScopeEnter != nil {
+		s.onWithScopeEnter()
+	}
 	err := fn(sqlc.New(&egressPlatformRBCountingDBTX{db: s.db, onCall: func() { s.addRTT(1, readPhase) }}))
 	s.addRTT(1, readPhase)
 	return err
@@ -1240,6 +1253,69 @@ func TestEgressPlatformReadBatch_PlatformEgressFor(t *testing.T) {
 			t.Fatalf("parity mismatch: batch=%+v fallback=%+v", results["WithScopeReadBatch"], results["FallbackWithScope"])
 		}
 	})
+
+	t.Run("PlatformBranch_RuleExpiresDuringWithScopeEntry", func(t *testing.T) {
+		type outcome struct {
+			pol        *provider.NativeEgress
+			clockCalls int64
+			batchCalls int64
+		}
+		results := make(map[string]outcome, 2)
+		for _, mode := range egressPlatformRBStoreModes() {
+			t.Run(mode.name, func(t *testing.T) {
+				db := &egressPlatformRBFakeDB{
+					rules: []sqlc.EgressRule{
+						{
+							ID:        "egr_expiring",
+							TenantID:  inst.TenantID,
+							Domain:    "expiring.example.com",
+							Action:    "allow",
+							Source:    "manual",
+							ExpiresAt: pgtype.Timestamptz{Time: now.Add(5 * time.Second), Valid: true},
+						},
+						{
+							ID:       "egr_permanent",
+							TenantID: inst.TenantID,
+							Domain:   "permanent.example.com",
+							Action:   "allow",
+							Source:   "manual",
+						},
+					},
+				}
+				st, base := mode.make(db)
+				clk := &egressPlatformRBClock{t: now}
+				// Advance the clock during WithScope entry (simulating pool wait) past the rule's expiry.
+				base.onWithScopeEnter = func() {
+					clk.advance(10 * time.Second)
+				}
+				svc := newTestPlatformEgressService(st, clk, &egressPlatformRBDriver{})
+
+				pol, err := svc.PlatformEgressFor(t.Context(), inst, platformTarget, spec, addrs)
+				if err != nil {
+					t.Fatalf("PlatformEgressFor platform expiry: %v", err)
+				}
+				if pol == nil || pol.Minimal {
+					t.Fatalf("pol = %+v, want non-minimal policy", pol)
+				}
+				if slices.Contains(pol.AllowDomains, "expiring.example.com") {
+					t.Fatalf("expired allow rule was unexpectedly included: AllowDomains=%v", pol.AllowDomains)
+				}
+				if !slices.Contains(pol.AllowDomains, "permanent.example.com") {
+					t.Fatalf("permanent allow rule missing: AllowDomains=%v", pol.AllowDomains)
+				}
+				if clk.calls.Load() != 1 {
+					t.Fatalf("clock.Now() calls = %d, want 1", clk.calls.Load())
+				}
+				if base.batchCalls.Load() != 0 {
+					t.Fatalf("batchCalls = %d, want 0", base.batchCalls.Load())
+				}
+				results[mode.name] = outcome{pol: pol, clockCalls: clk.calls.Load(), batchCalls: base.batchCalls.Load()}
+			})
+		}
+		if len(results) == 2 && !reflect.DeepEqual(results["WithScopeReadBatch"], results["FallbackWithScope"]) {
+			t.Fatalf("parity mismatch: batch=%+v fallback=%+v", results["WithScopeReadBatch"], results["FallbackWithScope"])
+		}
+	})
 }
 
 func TestEgressPlatformReadBatch_SyncPlatformInstanceNonPlatform(t *testing.T) {
@@ -1427,7 +1503,7 @@ func TestEgressPlatformReadBatch_SyncPlatformInstanceNonPlatform(t *testing.T) {
 	t.Run("Step2ErrNoRows_ReturnsErrNoRowsWithoutApplying", func(t *testing.T) {
 		type outcome struct {
 			again        bool
-			isNoRows     bool
+			exactNoRows  bool
 			appliedCount int
 			inFlightCall int64
 			deleteCalls  int64
@@ -1447,8 +1523,8 @@ func TestEgressPlatformReadBatch_SyncPlatformInstanceNonPlatform(t *testing.T) {
 				if again {
 					t.Fatalf("again = true, want false")
 				}
-				if !errors.Is(err, pgx.ErrNoRows) {
-					t.Fatalf("err = %v, want pgx.ErrNoRows", err)
+				if err != pgx.ErrNoRows {
+					t.Fatalf("err = %v, want exact pgx.ErrNoRows sentinel", err)
 				}
 				if len(drv.appliedSnapshot()) != 0 {
 					t.Fatalf("ApplyEgress was called %d times on ErrNoRows, want 0", len(drv.appliedSnapshot()))
@@ -1464,7 +1540,7 @@ func TestEgressPlatformReadBatch_SyncPlatformInstanceNonPlatform(t *testing.T) {
 				}
 				results[mode.name] = outcome{
 					again:        again,
-					isNoRows:     errors.Is(err, pgx.ErrNoRows),
+					exactNoRows:  err == pgx.ErrNoRows,
 					appliedCount: len(drv.appliedSnapshot()),
 					inFlightCall: db.markInFlightCalls.Load(),
 					deleteCalls:  db.deleteFencedCalls.Load(),
