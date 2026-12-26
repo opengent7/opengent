@@ -15,6 +15,7 @@ import (
 	"github.com/opengent7/opengent/server/internal/app/egressapp"
 	"github.com/opengent7/opengent/server/internal/config"
 	"github.com/opengent7/opengent/server/internal/pkg/logx"
+	"github.com/opengent7/opengent/server/internal/pkg/memlimit"
 	"github.com/opengent7/opengent/server/internal/version"
 )
 
@@ -51,6 +52,7 @@ func main() {
 		}
 		ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 		defer stop()
+		memlimit.Apply(logger)
 		logger.Info("starting", "component", "egress", "version", version.Version, "commit", version.Commit)
 		if err := egressapp.RunEgress(ctx, cfg, logger); err != nil {
 			logger.Error("egress proxy stopped", "error", err)

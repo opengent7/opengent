@@ -19,6 +19,7 @@ import (
 	"github.com/opengent7/opengent/server/internal/config"
 	"github.com/opengent7/opengent/server/internal/domain"
 	"github.com/opengent7/opengent/server/internal/pkg/logx"
+	"github.com/opengent7/opengent/server/internal/pkg/memlimit"
 	"github.com/opengent7/opengent/server/internal/runtimeagent"
 	"github.com/opengent7/opengent/server/internal/version"
 )
@@ -42,6 +43,7 @@ func main() {
 		logger.Error("invalid OPENGENT_PLATFORM_CA", "error", err)
 		os.Exit(2)
 	}
+	memlimit.Apply(logger)
 	agent, err := runtimeagent.New(runtimeagent.Config{
 		ForwardAddr: cfg.ForwardAddr,
 		ControlAddr: cfg.ControlAddr,

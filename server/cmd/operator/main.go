@@ -11,6 +11,7 @@ import (
 	"github.com/opengent7/opengent/server/internal/config"
 	"github.com/opengent7/opengent/server/internal/imagebuild"
 	"github.com/opengent7/opengent/server/internal/pkg/logx"
+	"github.com/opengent7/opengent/server/internal/pkg/memlimit"
 	"github.com/opengent7/opengent/server/internal/version"
 )
 
@@ -29,6 +30,7 @@ func main() {
 		logger := logx.New(os.Stdout, "json", cfg.LogLevel).With("component", "operator")
 		ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 		defer stop()
+		memlimit.Apply(logger)
 		logger.Info("starting", "version", version.Version, "commit", version.Commit)
 		if err := operatorapp.RunOperator(ctx, cfg, logger); err != nil {
 			logger.Error("operator exited", "error", err)

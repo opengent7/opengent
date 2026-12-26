@@ -22,6 +22,7 @@ import (
 	"github.com/opengent7/opengent/server/internal/oginit"
 	"github.com/opengent7/opengent/server/internal/pkg/clock"
 	"github.com/opengent7/opengent/server/internal/pkg/logx"
+	"github.com/opengent7/opengent/server/internal/pkg/memlimit"
 	"github.com/opengent7/opengent/server/internal/runtimeagent/capapply"
 	"github.com/opengent7/opengent/server/internal/runtimeagent/capsync"
 	"github.com/opengent7/opengent/server/internal/snapshot"
@@ -234,6 +235,7 @@ func main() {
 		logger.Error("invalid configuration", "error", cfgErr)
 		os.Exit(2)
 	}
+	memlimit.Apply(logger)
 	logger.Info("starting", "version", version.Version)
 	if err := run(logger, cfg, out, logs); err != nil {
 		logger.Error("og-init exited", "error", err)
