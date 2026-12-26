@@ -520,6 +520,7 @@ type Querier interface {
 	GetMembershipQuota(ctx context.Context, arg GetMembershipQuotaParams) ([]byte, error)
 	GetModelCatalogEntry(ctx context.Context, arg GetModelCatalogEntryParams) (ModelCatalogEntry, error)
 	GetModelContinuationBinding(ctx context.Context, arg GetModelContinuationBindingParams) (GetModelContinuationBindingRow, error)
+	GetModelContinuationWithGroupAndRevision(ctx context.Context, arg GetModelContinuationWithGroupAndRevisionParams) (GetModelContinuationWithGroupAndRevisionRow, error)
 	GetModelGatewayAccount(ctx context.Context, arg GetModelGatewayAccountParams) (GetModelGatewayAccountRow, error)
 	GetModelGatewayAccountByID(ctx context.Context, arg GetModelGatewayAccountByIDParams) (GetModelGatewayAccountByIDRow, error)
 	GetModelGatewayAccountCredential(ctx context.Context, arg GetModelGatewayAccountCredentialParams) (GetModelGatewayAccountCredentialRow, error)

@@ -20,6 +20,31 @@ WHERE tenant_id = sqlc.arg('tenant_id') AND response_hash = sqlc.arg('response_h
        OR (caller_kind = 'virtual_key' AND virtual_key_id = sqlc.arg('caller_id')::text))
   AND expires_at > sqlc.arg('now')::timestamptz;
 
+-- name: GetModelContinuationWithGroupAndRevision :one
+SELECT b.route_group_id, b.revision_id, b.member_index, b.provider_id, b.account_id, b.expires_at,
+       (g.id IS NOT NULL)::boolean AS group_found,
+       coalesce(g.model_slug, '')::text AS group_model_slug,
+       coalesce(g.status, '')::text AS group_status,
+       coalesce(g.allowed_project_ids, '{}'::text[])::text[] AS group_allowed_project_ids,
+       coalesce(g.pii_masking_override, '')::text AS group_pii_masking_override,
+       (r.id IS NOT NULL)::boolean AS revision_found,
+       r.strategy_snapshot,
+       r.members_snapshot,
+       (t.id IS NOT NULL)::boolean AS tenant_found,
+       t.security_policy AS tenant_security_policy
+FROM model_continuation_bindings b
+LEFT JOIN model_route_groups g
+  ON g.tenant_id = b.tenant_id AND g.id = b.route_group_id
+LEFT JOIN model_route_revisions r
+  ON r.tenant_id = b.tenant_id AND r.route_group_id = b.route_group_id AND r.id = b.revision_id
+LEFT JOIN tenants t
+  ON t.id = b.tenant_id
+WHERE b.tenant_id = sqlc.arg('tenant_id') AND b.response_hash = sqlc.arg('response_hash')
+  AND b.project_id = sqlc.arg('project_id') AND b.user_id = sqlc.arg('user_id') AND b.caller_kind = sqlc.arg('caller_kind')
+  AND ((b.caller_kind = 'instance' AND b.instance_id = sqlc.arg('caller_id')::text)
+       OR (b.caller_kind = 'virtual_key' AND b.virtual_key_id = sqlc.arg('caller_id')::text))
+  AND b.expires_at > sqlc.arg('now')::timestamptz;
+
 -- name: DeleteModelContinuationBindingsForProvider :execrows
 DELETE FROM model_continuation_bindings WHERE tenant_id = sqlc.arg('tenant_id') AND provider_id = sqlc.arg('provider_id');
 
