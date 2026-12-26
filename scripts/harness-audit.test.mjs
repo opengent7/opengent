@@ -36,9 +36,11 @@ import {
   INT_PROFILES,
   parseGitDiffNameStatusZ,
   resolveT3CloseoutBaseline,
+  runCmdAsync,
   runFastChecks,
   runPreflight,
   runPreflightAsync,
+  runWithConcurrency,
   sanitizedGitEnv,
   sanitizedNodeTestEnv,
   verifyAllowlistedTests,
@@ -3537,7 +3539,190 @@ exit 0
   }
 });
 
-test("runPreflightAsync runs independent checks concurrently with bounded golangci-lint concurrency and deterministic order", async () => {
+test("runWithConcurrency and runPreflightAsync reject invalid concurrency values and handle empty item lists", async () => {
+  const invalidValues = [
+    NaN,
+    "bad",
+    "2",
+    0,
+    -1,
+    1.5,
+    Infinity,
+    -Infinity,
+    null,
+    Number.MAX_SAFE_INTEGER + 1,
+  ];
+  for (const bad of invalidValues) {
+    await assert.rejects(
+      () => runWithConcurrency([1, 2], bad, async (x) => x),
+      RangeError,
+      `expected runWithConcurrency([1, 2], ${String(bad)}) to reject with RangeError`,
+    );
+    await assert.rejects(
+      () => runWithConcurrency([], bad, async (x) => x),
+      RangeError,
+      `expected runWithConcurrency([], ${String(bad)}) to reject with RangeError`,
+    );
+    await assert.rejects(
+      () => runPreflightAsync(repoRoot, { dryRun: true, concurrency: bad }),
+      RangeError,
+      `expected runPreflightAsync(..., { concurrency: ${String(bad)} }) to reject with RangeError`,
+    );
+  }
+
+  let workerCalls = 0;
+  const emptyRes1 = await runWithConcurrency([], 1, async () => {
+    workerCalls++;
+    return "never";
+  });
+  const emptyRes3 = await runWithConcurrency([], 3, async () => {
+    workerCalls++;
+    return "never";
+  });
+  assert.deepEqual(emptyRes1, []);
+  assert.deepEqual(emptyRes3, []);
+  assert.equal(workerCalls, 0);
+});
+
+test("runCmdAsync enforces combined stdout+stderr maxBuffer and waits for child exit before resolving", async () => {
+  const work = mkdtempSync(join(tmpdir(), "og-runcmd-async-"));
+  try {
+    // 1) Exact boundary: stdout (60B) + stderr (40B) === maxBuffer (100B) must PASS.
+    const exactRes = await runCmdAsync(
+      process.execPath,
+      [
+        "-e",
+        'process.stdout.write("a".repeat(60)); process.stderr.write("b".repeat(40));',
+      ],
+      { cwd: work, maxBuffer: 100 },
+    );
+    assert.equal(exactRes.ok, true);
+    assert.equal(exactRes.stdout, "a".repeat(60));
+    assert.equal(exactRes.stderr, "b".repeat(40));
+
+    // Exact 0-byte boundary with maxBuffer: 0 must PASS.
+    const zeroRes = await runCmdAsync(process.execPath, ["-e", "process.exit(0);"], {
+      cwd: work,
+      maxBuffer: 0,
+    });
+    assert.equal(zeroRes.ok, true);
+
+    // 2) Single-stream overflow (stdout > maxBuffer).
+    const singleOverflow = await runCmdAsync(
+      process.execPath,
+      ["-e", 'process.stdout.write("x".repeat(150));'],
+      { cwd: work, maxBuffer: 100 },
+    );
+    assert.equal(singleOverflow.ok, false);
+    assert.match(singleOverflow.stderr, /maxBuffer \(100 bytes\) exceeded/);
+    assert.ok(Buffer.byteLength(singleOverflow.stdout, "utf8") <= 100);
+
+    // 3) Combined stdout + stderr overflow (60B + 60B = 120B > 100B, each stream < 100B individually).
+    const combinedOverflow = await runCmdAsync(
+      process.execPath,
+      [
+        "-e",
+        'process.stdout.write("a".repeat(60)); process.stderr.write("b".repeat(60));',
+      ],
+      { cwd: work, maxBuffer: 100 },
+    );
+    assert.equal(combinedOverflow.ok, false);
+    assert.match(combinedOverflow.stderr, /maxBuffer \(100 bytes\) exceeded/);
+    const capturedStderrOnly = combinedOverflow.stderr.replace(/\n?maxBuffer \(100 bytes\) exceeded$/, "");
+    assert.ok(
+      Buffer.byteLength(combinedOverflow.stdout, "utf8") + Buffer.byteLength(capturedStderrOnly, "utf8") <= 100,
+    );
+
+    // 4) SIGTERM-trapping child overflows maxBuffer and stays alive ~150ms before exiting:
+    // under concurrency=1, child 2 MUST NOT start until child 1 has exited.
+    const eventsFile = join(work, "trap-events.log");
+    const trapChild = join(work, "trap-child.mjs");
+    writeFileSync(
+      trapChild,
+      `import { appendFileSync } from "node:fs";
+const eventsFile = process.argv[2];
+process.on("SIGTERM", () => {
+  setTimeout(() => {
+    appendFileSync(eventsFile, "child1-exiting\\n");
+    process.exit(0);
+  }, 150);
+});
+appendFileSync(eventsFile, "child1-started\\n");
+process.stdout.write("z".repeat(400));
+setTimeout(() => {
+  appendFileSync(eventsFile, "child1-timeout\\n");
+  process.exit(0);
+}, 3000);
+`,
+    );
+    const secondChild = join(work, "second-child.mjs");
+    writeFileSync(
+      secondChild,
+      `import { appendFileSync } from "node:fs";
+appendFileSync(process.argv[2], "child2-started\\n");
+`,
+    );
+
+    const trapSeqResults = await runWithConcurrency(["first", "second"], 1, async (which) => {
+      if (which === "first") {
+        return runCmdAsync(process.execPath, [trapChild, eventsFile], {
+          cwd: work,
+          maxBuffer: 64,
+          killGraceMs: 1000,
+        });
+      }
+      return runCmdAsync(process.execPath, [secondChild, eventsFile], { cwd: work });
+    });
+    assert.equal(trapSeqResults[0].ok, false);
+    assert.match(trapSeqResults[0].stderr, /maxBuffer \(64 bytes\) exceeded/);
+    assert.equal(trapSeqResults[1].ok, true);
+    const trapEvents = readFileSyncSafe(eventsFile).trim().split("\n");
+    assert.deepEqual(trapEvents, ["child1-started", "child1-exiting", "child2-started"]);
+
+    // 5) Child that completely ignores SIGTERM is force-killed via SIGKILL escalation,
+    // and is confirmed dead (ESRCH) before child 2 starts under concurrency=1.
+    const pidFile = join(work, "stubborn.pid");
+    const stubbornChild = join(work, "stubborn-child.mjs");
+    writeFileSync(
+      stubbornChild,
+      `import { writeFileSync } from "node:fs";
+process.on("SIGTERM", () => {
+  // Intentionally ignore SIGTERM to verify SIGKILL escalation.
+});
+writeFileSync(process.argv[2], String(process.pid));
+process.stdout.write("q".repeat(400));
+setInterval(() => {}, 1000);
+`,
+    );
+    let child1DeadWhenChild2Ran = false;
+    const killSeqResults = await runWithConcurrency(["stubborn", "after"], 1, async (which) => {
+      if (which === "stubborn") {
+        return runCmdAsync(process.execPath, [stubbornChild, pidFile], {
+          cwd: work,
+          maxBuffer: 64,
+          killGraceMs: 120,
+        });
+      }
+      const pid = Number(readFileSyncSafe(pidFile).trim());
+      assert.ok(Number.isInteger(pid) && pid > 0);
+      try {
+        process.kill(pid, 0);
+        child1DeadWhenChild2Ran = false;
+      } catch (err) {
+        child1DeadWhenChild2Ran = err?.code === "ESRCH";
+      }
+      return runCmdAsync(process.execPath, ["-e", "process.exit(0);"], { cwd: work });
+    });
+    assert.equal(killSeqResults[0].ok, false);
+    assert.match(killSeqResults[0].stderr, /maxBuffer \(64 bytes\) exceeded/);
+    assert.equal(killSeqResults[1].ok, true);
+    assert.equal(child1DeadWhenChild2Ran, true, "stubborn child must be dead before next sequential worker starts");
+  } finally {
+    rmSync(work, { recursive: true, force: true });
+  }
+});
+
+test("runPreflightAsync proves bounded parallelism (concurrency 1, 2, default 3), bounded golangci-lint concurrency, and deterministic order", async () => {
   const work = mkdtempSync(join(tmpdir(), "og-preflight-async-"));
   try {
     const repo = join(work, "repo");
@@ -3557,6 +3742,47 @@ test("runPreflightAsync runs independent checks concurrently with bounded golang
     runGit(["config", "user.email", "t@og.local"]);
     runGit(["config", "user.name", "Test"]);
 
+    // Shared tracker helper invoked by all async preflight subprocesses (doc-links, go checks, script tests)
+    // to synchronize on a rendezvous barrier and record peak simultaneous active workers.
+    writeFileSync(
+      join(repo, "scripts/track-concurrency.mjs"),
+      `import { appendFileSync, readdirSync, rmSync, writeFileSync } from "node:fs";
+import { join } from "node:path";
+
+export async function trackSlot(label) {
+  const dir = process.env.OG_TRACK_DIR;
+  if (!dir) return;
+  const barrierTarget = Number(process.env.OG_BARRIER_TARGET || "1");
+  const token = \`\${label}-\${process.pid}-\${Math.random().toString(36).slice(2, 8)}\`;
+  const activeFile = join(dir, \`active.\${token}\`);
+  const startedFile = join(dir, \`started.\${label}\`);
+  writeFileSync(activeFile, String(process.pid));
+  try {
+    writeFileSync(startedFile, String(process.pid));
+    const sample = () => {
+      const count = readdirSync(dir).filter((f) => f.startsWith("active.")).length;
+      appendFileSync(join(dir, "samples.log"), \`\${count}\\n\`);
+    };
+    sample();
+    const deadline = Date.now() + 3000;
+    while (readdirSync(dir).filter((f) => f.startsWith("started.")).length < barrierTarget) {
+      sample();
+      if (Date.now() > deadline) {
+        throw new Error(\`barrier timeout waiting for \${barrierTarget} concurrent preflight checks\`);
+      }
+      await new Promise((r) => setTimeout(r, 15));
+    }
+    sample();
+    await new Promise((r) => setTimeout(r, 60));
+    sample();
+  } finally {
+    rmSync(activeFile, { force: true });
+  }
+}
+`,
+    );
+
+    writeFileSync(join(repo, "Makefile"), "all:\n\t@true\n");
     writeFileSync(join(repo, "server/go.mod"), "module github.com/opengent7/opengent/server\n\ngo 1.24\n");
     writeFileSync(join(repo, "server/internal/pkg/pkg.go"), "package pkg\nfunc Ping() {}\n");
     writeFileSync(
@@ -3564,25 +3790,42 @@ test("runPreflightAsync runs independent checks concurrently with bounded golang
       'package main\nimport "github.com/opengent7/opengent/server/internal/pkg"\nfunc main() { pkg.Ping() }\n',
     );
     writeFileSync(join(repo, "docs/guide.md"), "# Guide\n");
-    writeFileSync(join(repo, "scripts/check-doc-links.mjs"), "process.exit(0);\n");
+    writeFileSync(
+      join(repo, "scripts/check-doc-links.mjs"),
+      'import { trackSlot } from "./track-concurrency.mjs"; await trackSlot("doc-links");\n',
+    );
     writeFileSync(join(repo, "scripts/demo.mjs"), "export const ok = true;\n");
     writeFileSync(
       join(repo, "scripts/demo.test.mjs"),
-      'import test from "node:test"; import assert from "node:assert/strict"; test("ok", () => assert.equal(1, 1));\n',
+      'import test from "node:test"; import assert from "node:assert/strict"; import { trackSlot } from "./track-concurrency.mjs"; test("ok", async () => { await trackSlot("scripts-test"); assert.equal(1, 1); });\n',
     );
     runGit(["add", "."]);
     runGit(["commit", "-q", "-m", "init"]);
 
-    // Modify docs, scripts, and Go package so multiple independent preflight checks are scheduled.
+    // Modify docs, Makefile, scripts, and Go package so 6 independent async subprocess checks are planned:
+    // doc-links-and-headers, doccontract-go-tests, factory-spec-check, go-changed-packages, scripts-node-tests, repo-root-guards.
     writeFileSync(join(repo, "docs/guide.md"), "# Guide updated\n");
+    writeFileSync(join(repo, "Makefile"), "all:\n\t@echo ok\n");
     writeFileSync(join(repo, "scripts/demo.mjs"), "export const ok = 2;\n");
     writeFileSync(join(repo, "server/internal/pkg/pkg.go"), "package pkg\nfunc Ping() { _ = 1 }\n");
 
     writeFileSync(
       join(fakeBin, "go"),
       `#!/usr/bin/env bash
+set -euo pipefail
 printf '%s\\n' "$*" >> "${goArgsLog}"
-if [ "\${OG_FAIL_GO_TEST:-}" = "1" ] && [ "\${1:-}" = "test" ]; then
+label="go-other"
+case "$*" in
+  *internal/doccontract*) label="doccontract" ;;
+  *factoryctl*) label="factory" ;;
+  *golangci-lint*) label="go-changed-lint" ;;
+  *"test -short ./internal/pkg"*) label="go-changed-test" ;;
+  *"test -short ."*) label="repo-root" ;;
+esac
+if [ -n "\${OG_TRACK_DIR:-}" ]; then
+  "${process.execPath}" --input-type=module -e 'import { trackSlot } from ${JSON.stringify(join(repo, "scripts/track-concurrency.mjs"))}; await trackSlot(process.argv[1]);' "$label"
+fi
+if [ "\${OG_FAIL_GO_TEST:-}" = "1" ] && [ "\${1:-}" = "test" ] && [ "\${3:-}" = "./internal/pkg" ]; then
   echo "injected go test failure" >&2
   exit 1
 fi
@@ -3591,22 +3834,54 @@ exit 0
       { mode: 0o755 },
     );
 
-    const env = { ...cleanBaseEnv, PATH: `${fakeBin}:${cleanBaseEnv.PATH || ""}` };
-    const syncPlan = buildPreflightPlan(repo, ["docs/guide.md", "scripts/demo.mjs", "server/internal/pkg/pkg.go"], {
-      env,
-    });
-    const asyncPass = await runPreflightAsync(repo, { env });
-    assert.equal(asyncPass.status, "PASS");
-    assert.equal(asyncPass.exitCode, EXIT_PASS);
-    assert.deepEqual(
-      asyncPass.checks.map((c) => c.id),
-      syncPlan.map((c) => c.id),
+    const baseEnv = { ...cleanBaseEnv, PATH: `${fakeBin}:${cleanBaseEnv.PATH || ""}` };
+    const syncPlan = buildPreflightPlan(
+      repo,
+      ["Makefile", "docs/guide.md", "scripts/demo.mjs", "server/internal/pkg/pkg.go"],
+      { env: baseEnv },
     );
+    assert.ok(syncPlan.length >= 6, `expected >= 6 planned checks, got ${syncPlan.length}`);
+
+    for (const [caseName, concurrencyOpt, expectedPeak] of [
+      ["concurrency=1", 1, 1],
+      ["concurrency=2", 2, 2],
+      ["default(3)", undefined, 3],
+    ]) {
+      const trackDir = join(work, `track-${expectedPeak}`);
+      mkdirSync(trackDir, { recursive: true });
+      const runEnv = {
+        ...baseEnv,
+        OG_TRACK_DIR: trackDir,
+        OG_BARRIER_TARGET: String(expectedPeak),
+      };
+      const res =
+        concurrencyOpt === undefined
+          ? await runPreflightAsync(repo, { env: runEnv })
+          : await runPreflightAsync(repo, { env: runEnv, concurrency: concurrencyOpt });
+      assert.equal(res.status, "PASS", `${caseName}: expected PASS, got ${res.status}`);
+      assert.equal(res.exitCode, EXIT_PASS);
+      assert.deepEqual(
+        res.checks.map((c) => c.id),
+        syncPlan.map((c) => c.id),
+      );
+      const samples = readFileSyncSafe(join(trackDir, "samples.log"))
+        .trim()
+        .split("\n")
+        .filter(Boolean)
+        .map(Number);
+      const peakActive = Math.max(...samples);
+      assert.equal(
+        peakActive,
+        expectedPeak,
+        `${caseName}: expected peak simultaneous active workers=${expectedPeak}, got ${peakActive} (samples=${samples.join(",")})`,
+      );
+    }
+
     const goLog = readFileSyncSafe(goArgsLog);
     assert.match(goLog, /^tool golangci-lint run --concurrency=[1-4] \.\/internal\/pkg$/m);
 
     // Failure in one check must propagate FAIL while keeping deterministic check order.
-    const asyncFail = await runPreflightAsync(repo, { env: { ...env, OG_FAIL_GO_TEST: "1" } });
+    const asyncFail = await runPreflightAsync(repo, { env: { ...baseEnv, OG_FAIL_GO_TEST: "1" } });
     assert.equal(asyncFail.status, "FAIL");
     assert.equal(asyncFail.exitCode, EXIT_FAIL);
     assert.deepEqual(

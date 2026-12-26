@@ -282,8 +282,16 @@ export function sanitizedNodeTestEnv(env = process.env) {
 }
 
 const DEFAULT_CMD_MAX_BUFFER = 20 * 1024 * 1024;
+const DEFAULT_KILL_GRACE_MS = 500;
 const DEFAULT_PREFLIGHT_CONCURRENCY = 3;
 const DEFAULT_GOLANGCI_LINT_CONCURRENCY = Math.max(1, Math.min(4, availableParallelism()));
+
+function validateConcurrency(concurrency) {
+  if (!Number.isSafeInteger(concurrency) || concurrency < 1) {
+    throw new RangeError(`concurrency must be a positive safe integer, got ${String(concurrency)}`);
+  }
+  return concurrency;
+}
 
 function runCmd(cmd, args, { cwd, env } = {}) {
   const started = Date.now();
@@ -316,20 +324,34 @@ function runCmd(cmd, args, { cwd, env } = {}) {
   };
 }
 
-function runCmdAsync(cmd, args, { cwd, env, maxBuffer = DEFAULT_CMD_MAX_BUFFER } = {}) {
+export function runCmdAsync(
+  cmd,
+  args,
+  { cwd, env, maxBuffer = DEFAULT_CMD_MAX_BUFFER, killGraceMs = DEFAULT_KILL_GRACE_MS } = {},
+) {
+  if (!Number.isSafeInteger(maxBuffer) || maxBuffer < 0) {
+    throw new RangeError(`maxBuffer must be a non-negative safe integer, got ${String(maxBuffer)}`);
+  }
+  if (!Number.isSafeInteger(killGraceMs) || killGraceMs < 0) {
+    throw new RangeError(`killGraceMs must be a non-negative safe integer, got ${String(killGraceMs)}`);
+  }
   const started = Date.now();
   const rawEnv = env ?? process.env;
   const effectiveEnv = cmd === "git" ? sanitizedGitEnv(rawEnv) : rawEnv;
   return new Promise((resolvePromise) => {
     let settled = false;
     let overflowed = false;
-    let stdoutBytes = 0;
-    let stderrBytes = 0;
+    let totalBytes = 0;
+    let killTimer = null;
     const stdoutChunks = [];
     const stderrChunks = [];
     const finish = (result) => {
       if (settled) return;
       settled = true;
+      if (killTimer !== null) {
+        clearTimeout(killTimer);
+        killTimer = null;
+      }
       resolvePromise(result);
     };
     let child;
@@ -350,54 +372,83 @@ function runCmdAsync(cmd, args, { cwd, env, maxBuffer = DEFAULT_CMD_MAX_BUFFER }
       });
       return;
     }
-    const onData = (chunks, getBytes, setBytes) => (chunk) => {
+    const triggerOverflowTermination = () => {
+      try {
+        child.kill("SIGTERM");
+      } catch {
+        // child may have already exited
+      }
+      killTimer = setTimeout(() => {
+        try {
+          child.kill("SIGKILL");
+        } catch {
+          // child may have already exited
+        }
+      }, killGraceMs);
+    };
+    const onData = (chunks) => (chunk) => {
       if (overflowed) return;
-      const nextBytes = getBytes() + chunk.length;
-      if (nextBytes > maxBuffer) {
+      const remaining = maxBuffer - totalBytes;
+      if (chunk.length > remaining) {
+        if (remaining > 0) {
+          chunks.push(chunk.subarray(0, remaining));
+          totalBytes = maxBuffer;
+        }
         overflowed = true;
-        child.kill();
-        finish({
-          ok: false,
-          notFound: false,
-          status: null,
-          stdout: Buffer.concat(stdoutChunks).toString("utf8"),
-          stderr: `maxBuffer (${maxBuffer} bytes) exceeded`,
-          durationMs: Date.now() - started,
-        });
+        triggerOverflowTermination();
         return;
       }
-      setBytes(nextBytes);
+      totalBytes += chunk.length;
       chunks.push(chunk);
     };
-    child.stdout?.on("data", onData(stdoutChunks, () => stdoutBytes, (v) => { stdoutBytes = v; }));
-    child.stderr?.on("data", onData(stderrChunks, () => stderrBytes, (v) => { stderrBytes = v; }));
+    child.stdout?.on("data", onData(stdoutChunks));
+    child.stderr?.on("data", onData(stderrChunks));
     child.on("error", (err) => {
+      const capturedStderr = Buffer.concat(stderrChunks).toString("utf8");
+      const overflowMsg = `maxBuffer (${maxBuffer} bytes) exceeded`;
       finish({
         ok: false,
         notFound: err?.code === "ENOENT",
         status: null,
         stdout: Buffer.concat(stdoutChunks).toString("utf8"),
-        stderr: Buffer.concat(stderrChunks).toString("utf8") || String(err?.message || err),
+        stderr: overflowed
+          ? capturedStderr
+            ? `${capturedStderr}\n${overflowMsg}`
+            : overflowMsg
+          : capturedStderr || String(err?.message || err),
         durationMs: Date.now() - started,
       });
     });
     child.on("close", (code, signal) => {
+      const capturedStderr = Buffer.concat(stderrChunks).toString("utf8");
+      if (overflowed) {
+        const overflowMsg = `maxBuffer (${maxBuffer} bytes) exceeded`;
+        finish({
+          ok: false,
+          notFound: false,
+          status: code,
+          stdout: Buffer.concat(stdoutChunks).toString("utf8"),
+          stderr: capturedStderr ? `${capturedStderr}\n${overflowMsg}` : overflowMsg,
+          durationMs: Date.now() - started,
+        });
+        return;
+      }
       finish({
         ok: code === 0 && !signal,
         notFound: false,
         status: code,
         stdout: Buffer.concat(stdoutChunks).toString("utf8"),
-        stderr:
-          Buffer.concat(stderrChunks).toString("utf8") ||
-          (signal ? `terminated by signal ${signal}` : ""),
+        stderr: capturedStderr || (signal ? `terminated by signal ${signal}` : ""),
         durationMs: Date.now() - started,
       });
     });
   });
 }
 
-async function runWithConcurrency(items, concurrency, worker) {
-  const limit = Math.max(1, Math.min(concurrency, items.length || 1));
+export async function runWithConcurrency(items, concurrency, worker) {
+  validateConcurrency(concurrency);
+  if (items.length === 0) return [];
+  const limit = Math.min(concurrency, items.length);
   const results = new Array(items.length);
   let nextIndex = 0;
   async function loop() {
@@ -3315,6 +3366,7 @@ export async function runPreflightAsync(
   repoRoot,
   { baseRef = null, dryRun = false, env = process.env, concurrency = DEFAULT_PREFLIGHT_CONCURRENCY } = {},
 ) {
+  validateConcurrency(concurrency);
   const prep = preparePreflightRun(repoRoot, { baseRef, dryRun, env });
   if (prep.earlyReport) return prep.earlyReport;
   const checks = dryRun
