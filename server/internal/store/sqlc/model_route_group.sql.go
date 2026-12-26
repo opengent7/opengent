@@ -588,6 +588,67 @@ func (q *Queries) GetModelRouteGroupPublishedRevisionForShare(ctx context.Contex
 	return published_revision_id, err
 }
 
+const getModelRouteGroupWithPublishedRevision = `-- name: GetModelRouteGroupWithPublishedRevision :one
+SELECT g.id, g.tenant_id, g.name, g.model_slug, g.description, g.strategy, g.status, g.draft_version, g.published_revision_id, g.published_at, g.allowed_project_ids, g.created_by, g.created_at, g.updated_at, g.content_routing, g.affinity_mode, g.sink_mode, g.first_token_timeout_sec, g.patience_sec, g.manual_member_ref, g.published_draft_version, g.managed_mode, g.auto_model_key, g.pii_masking_override,
+       r.id AS revision_id,
+       r.revision_no AS revision_no,
+       r.strategy_snapshot AS revision_strategy_snapshot,
+       r.members_snapshot AS revision_members_snapshot
+FROM model_route_groups g
+LEFT JOIN model_route_revisions r
+  ON r.tenant_id = g.tenant_id AND r.route_group_id = g.id AND r.id = g.published_revision_id
+WHERE g.tenant_id = $1 AND g.id = $2
+`
+
+type GetModelRouteGroupWithPublishedRevisionParams struct {
+	TenantID string
+	ID       string
+}
+
+type GetModelRouteGroupWithPublishedRevisionRow struct {
+	ModelRouteGroup          ModelRouteGroup
+	RevisionID               pgtype.Text
+	RevisionNo               pgtype.Int4
+	RevisionStrategySnapshot []byte
+	RevisionMembersSnapshot  []byte
+}
+
+func (q *Queries) GetModelRouteGroupWithPublishedRevision(ctx context.Context, arg GetModelRouteGroupWithPublishedRevisionParams) (GetModelRouteGroupWithPublishedRevisionRow, error) {
+	row := q.db.QueryRow(ctx, getModelRouteGroupWithPublishedRevision, arg.TenantID, arg.ID)
+	var i GetModelRouteGroupWithPublishedRevisionRow
+	err := row.Scan(
+		&i.ModelRouteGroup.ID,
+		&i.ModelRouteGroup.TenantID,
+		&i.ModelRouteGroup.Name,
+		&i.ModelRouteGroup.ModelSlug,
+		&i.ModelRouteGroup.Description,
+		&i.ModelRouteGroup.Strategy,
+		&i.ModelRouteGroup.Status,
+		&i.ModelRouteGroup.DraftVersion,
+		&i.ModelRouteGroup.PublishedRevisionID,
+		&i.ModelRouteGroup.PublishedAt,
+		&i.ModelRouteGroup.AllowedProjectIds,
+		&i.ModelRouteGroup.CreatedBy,
+		&i.ModelRouteGroup.CreatedAt,
+		&i.ModelRouteGroup.UpdatedAt,
+		&i.ModelRouteGroup.ContentRouting,
+		&i.ModelRouteGroup.AffinityMode,
+		&i.ModelRouteGroup.SinkMode,
+		&i.ModelRouteGroup.FirstTokenTimeoutSec,
+		&i.ModelRouteGroup.PatienceSec,
+		&i.ModelRouteGroup.ManualMemberRef,
+		&i.ModelRouteGroup.PublishedDraftVersion,
+		&i.ModelRouteGroup.ManagedMode,
+		&i.ModelRouteGroup.AutoModelKey,
+		&i.ModelRouteGroup.PiiMaskingOverride,
+		&i.RevisionID,
+		&i.RevisionNo,
+		&i.RevisionStrategySnapshot,
+		&i.RevisionMembersSnapshot,
+	)
+	return i, err
+}
+
 const getModelRouteRevision = `-- name: GetModelRouteRevision :one
 SELECT id, tenant_id, route_group_id, revision_no, strategy_snapshot, members_snapshot, published_by, published_at, created_at, updated_at FROM model_route_revisions WHERE tenant_id = $1 AND route_group_id = $2 AND id = $3
 `

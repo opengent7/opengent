@@ -159,10 +159,11 @@ func (s *ModelRouteGroupService) WithPluginIntegrityFailures(keys []string) *Mod
 	return s
 }
 
-func loadRouteProvidersAndAccounts(
-	ctx context.Context, q *sqlc.Queries, tenantID string, members []domain.RouteMember,
-) ([]string, map[string]sqlc.ListModelRouteProvidersRow, map[string][]sqlc.ListModelRouteAccountsForHealthRow, error) {
-	var pids []string
+func collectRouteProviderIDs(members []domain.RouteMember) []string {
+	if len(members) == 0 {
+		return nil
+	}
+	pids := make([]string, 0, len(members))
 	seen := make(map[string]struct{}, len(members))
 	for _, m := range members {
 		if _, ok := seen[m.ProviderID]; !ok {
@@ -170,6 +171,13 @@ func loadRouteProvidersAndAccounts(
 			pids = append(pids, m.ProviderID)
 		}
 	}
+	return pids
+}
+
+func loadRouteProvidersAndAccounts(
+	ctx context.Context, q *sqlc.Queries, tenantID string, members []domain.RouteMember,
+) ([]string, map[string]sqlc.ListModelRouteProvidersRow, map[string][]sqlc.ListModelRouteAccountsForHealthRow, error) {
+	pids := collectRouteProviderIDs(members)
 	providerByID := map[string]sqlc.ListModelRouteProvidersRow{}
 	acctsByProvider := map[string][]sqlc.ListModelRouteAccountsForHealthRow{}
 	if len(pids) == 0 {
@@ -192,65 +200,124 @@ func loadRouteProvidersAndAccounts(
 	return pids, providerByID, acctsByProvider, nil
 }
 
+type routeHealthDeps struct {
+	providerByID    map[string]sqlc.ListModelRouteProvidersRow
+	acctsByProvider map[string][]sqlc.ListModelRouteAccountsForHealthRow
+	entries         []sqlc.ListModelRouteCatalogEntriesRow
+	plugins         map[string]string
+}
+
+func (s *ModelRouteGroupService) loadRouteHealthDeps(ctx context.Context, sc store.Scope, pids []string) (routeHealthDeps, error) {
+	deps := routeHealthDeps{
+		providerByID:    map[string]sqlc.ListModelRouteProvidersRow{},
+		acctsByProvider: map[string][]sqlc.ListModelRouteAccountsForHealthRow{},
+	}
+	if len(pids) == 0 {
+		return deps, nil
+	}
+	var (
+		providers []sqlc.ListModelRouteProvidersRow
+		accounts  []sqlc.ListModelRouteAccountsForHealthRow
+		entries   []sqlc.ListModelRouteCatalogEntriesRow
+		plugins   map[string]string
+	)
+	if err := withScopeReadBatch(ctx, s.store, sc,
+		func(q *sqlc.Queries) error {
+			got, err := q.ListModelRouteProviders(ctx, sqlc.ListModelRouteProvidersParams{TenantID: sc.TenantID, ProviderIds: pids})
+			if err == nil {
+				providers = got
+			}
+			return err
+		},
+		func(q *sqlc.Queries) error {
+			got, err := q.ListModelRouteAccountsForHealth(ctx, sqlc.ListModelRouteAccountsForHealthParams{TenantID: sc.TenantID, ProviderIds: pids})
+			if err == nil {
+				accounts = got
+			}
+			return err
+		},
+		func(q *sqlc.Queries) error {
+			got, err := q.ListModelRouteCatalogEntries(ctx, sqlc.ListModelRouteCatalogEntriesParams{TenantID: sc.TenantID, ProviderIds: pids})
+			if err == nil {
+				entries = got
+			}
+			return err
+		},
+		func(q *sqlc.Queries) error {
+			got, err := gatewayPluginStates(ctx, q, sc.TenantID, s.failedPlugins)
+			if err == nil {
+				plugins = got
+			}
+			return err
+		},
+	); err != nil {
+		return routeHealthDeps{}, err
+	}
+	for _, pr := range providers {
+		deps.providerByID[pr.ID] = pr
+	}
+	for _, ac := range accounts {
+		deps.acctsByProvider[ac.ProviderID] = append(deps.acctsByProvider[ac.ProviderID], ac)
+	}
+	deps.entries = entries
+	deps.plugins = plugins
+	return deps, nil
+}
+
 func (s *ModelRouteGroupService) GetHealth(ctx context.Context, id string) (*RouteGroupHealthView, error) {
 	sc, _, err := tenantAuth(ctx, authz.RouteGroupManage)
 	if err != nil {
 		return nil, fmt.Errorf("model route group health: %w", err)
 	}
+	sc.ReadOnly = true
 
-	var (
-		group           sqlc.ModelRouteGroup
-		rev             sqlc.ModelRouteRevision
-		hasRev          bool
-		strategy        domain.RouteStrategySnapshot
-		members         []domain.RouteMember
-		providerByID    map[string]sqlc.ListModelRouteProvidersRow
-		acctsByProvider map[string][]sqlc.ListModelRouteAccountsForHealthRow
-		entries         []sqlc.ListModelRouteCatalogEntriesRow
-		plugins         map[string]string
-	)
-	if err := s.store.WithScope(ctx, sc, func(q *sqlc.Queries) error {
-		var loadErr error
-		group, loadErr = loadRouteGroup(ctx, q, sc.TenantID, id, false)
-		if loadErr != nil {
-			return loadErr
-		}
-		if !group.PublishedRevisionID.Valid || group.PublishedRevisionID.String == "" {
-			return nil
-		}
-		rev, loadErr = q.GetModelRouteRevision(ctx, sqlc.GetModelRouteRevisionParams{
-			TenantID: sc.TenantID, RouteGroupID: group.ID, ID: group.PublishedRevisionID.String,
+	var row sqlc.GetModelRouteGroupWithPublishedRevisionRow
+	if err := withScopeReadBatch(ctx, s.store, sc, func(q *sqlc.Queries) error {
+		got, err := q.GetModelRouteGroupWithPublishedRevision(ctx, sqlc.GetModelRouteGroupWithPublishedRevisionParams{
+			TenantID: sc.TenantID,
+			ID:       id,
 		})
-		if errors.Is(loadErr, pgx.ErrNoRows) {
-			return nil
+		if err == nil {
+			row = got
 		}
-		if loadErr != nil {
-			return fmt.Errorf("load published revision %s: %w", group.PublishedRevisionID.String, loadErr)
-		}
-		hasRev = true
-		if err := json.Unmarshal(rev.StrategySnapshot, &strategy); err != nil {
-			return fmt.Errorf("decode strategy of %s: %w", rev.ID, err)
-		}
-		if err := json.Unmarshal(rev.MembersSnapshot, &members); err != nil {
-			return fmt.Errorf("decode members of %s: %w", rev.ID, err)
-		}
-		var pids []string
-		pids, providerByID, acctsByProvider, loadErr = loadRouteProvidersAndAccounts(ctx, q, sc.TenantID, members)
-		if loadErr != nil || len(pids) == 0 {
-			return loadErr
-		}
-		entries, loadErr = q.ListModelRouteCatalogEntries(ctx, sqlc.ListModelRouteCatalogEntriesParams{TenantID: sc.TenantID, ProviderIds: pids})
-		if loadErr != nil {
-			return loadErr
-		}
-		plugins, loadErr = gatewayPluginStates(ctx, q, sc.TenantID, s.failedPlugins)
-		return loadErr
+		return err
 	}); err != nil {
+		if errors.Is(err, pgx.ErrNoRows) {
+			return nil, fmt.Errorf("model route group health: %w", errs.NotFound("model route group"))
+		}
+		if isLockNotAvailable(err) {
+			return nil, fmt.Errorf("model route group health: %w", errs.Wrap(errs.CodeUnavailable, "route group is busy; retry shortly", err))
+		}
 		return nil, fmt.Errorf("model route group health: %w", err)
 	}
 
-	now := s.clock.Now().UTC()
+	group := row.ModelRouteGroup
+	var (
+		rev      sqlc.ModelRouteRevision
+		hasRev   bool
+		strategy domain.RouteStrategySnapshot
+		members  []domain.RouteMember
+	)
+	if group.PublishedRevisionID.Valid && group.PublishedRevisionID.String != "" && row.RevisionID.Valid && row.RevisionID.String != "" {
+		hasRev = true
+		rev = sqlc.ModelRouteRevision{
+			ID:               row.RevisionID.String,
+			TenantID:         group.TenantID,
+			RouteGroupID:     group.ID,
+			RevisionNo:       row.RevisionNo.Int32,
+			StrategySnapshot: row.RevisionStrategySnapshot,
+			MembersSnapshot:  row.RevisionMembersSnapshot,
+		}
+		if err := json.Unmarshal(rev.StrategySnapshot, &strategy); err != nil {
+			return nil, fmt.Errorf("model route group health: decode strategy of %s: %w", rev.ID, err)
+		}
+		if err := json.Unmarshal(rev.MembersSnapshot, &members); err != nil {
+			return nil, fmt.Errorf("model route group health: decode members of %s: %w", rev.ID, err)
+		}
+	}
+
 	if !hasRev {
+		now := s.clock.Now().UTC()
 		gatewayReachable := false
 		gatewayInstanceID := ""
 		checkedAt := now
@@ -280,8 +347,14 @@ func (s *ModelRouteGroupService) GetHealth(ctx context.Context, id string) (*Rou
 		}, nil
 	}
 
-	catalog := newCatalogIndex(entries)
-	return s.buildPublishedGroupHealthView(ctx, sc.TenantID, group, rev, strategy, members, providerByID, acctsByProvider, catalog, plugins, now), nil
+	deps, err := s.loadRouteHealthDeps(ctx, sc, collectRouteProviderIDs(members))
+	if err != nil {
+		return nil, fmt.Errorf("model route group health: %w", err)
+	}
+
+	now := s.clock.Now().UTC()
+	catalog := newCatalogIndex(deps.entries)
+	return s.buildPublishedGroupHealthView(ctx, sc.TenantID, group, rev, strategy, members, deps.providerByID, deps.acctsByProvider, catalog, deps.plugins, now), nil
 }
 
 func (s *ModelRouteGroupService) ListGlobalHealth(ctx context.Context) (*GlobalRouteHealthView, error) {
@@ -289,6 +362,8 @@ func (s *ModelRouteGroupService) ListGlobalHealth(ctx context.Context) (*GlobalR
 	if err != nil {
 		return nil, fmt.Errorf("list global route health: %w", err)
 	}
+	sc.ReadOnly = true
+
 	type groupData struct {
 		group    sqlc.ModelRouteGroup
 		rev      sqlc.ModelRouteRevision
@@ -296,57 +371,58 @@ func (s *ModelRouteGroupService) ListGlobalHealth(ctx context.Context) (*GlobalR
 		members  []domain.RouteMember
 	}
 	var (
-		items           []groupData
-		providerByID    map[string]sqlc.ListModelRouteProvidersRow
-		acctsByProvider map[string][]sqlc.ListModelRouteAccountsForHealthRow
-		entries         []sqlc.ListModelRouteCatalogEntriesRow
-		plugins         map[string]string
+		groups []sqlc.ModelRouteGroup
+		revs   []sqlc.ModelRouteRevision
 	)
-	if err := s.store.WithScope(ctx, sc, func(q *sqlc.Queries) error {
-		groups, err := q.ListAllModelRouteGroups(ctx, sc.TenantID)
-		if err != nil {
-			return err
-		}
-		revs, err := q.ListPublishedModelRouteRevisions(ctx, sc.TenantID)
-		if err != nil {
-			return err
-		}
-		revByID := make(map[string]sqlc.ModelRouteRevision, len(revs))
-		for _, r := range revs {
-			revByID[r.ID] = r
-		}
-		var allMembers []domain.RouteMember
-		for _, g := range groups {
-			if g.Status != domain.RouteGroupPublished || !g.PublishedRevisionID.Valid || g.PublishedRevisionID.String == "" {
-				continue
+	if err := withScopeReadBatch(ctx, s.store, sc,
+		func(q *sqlc.Queries) error {
+			got, err := q.ListAllModelRouteGroups(ctx, sc.TenantID)
+			if err == nil {
+				groups = got
 			}
-			rev, ok := revByID[g.PublishedRevisionID.String]
-			if !ok {
-				continue
-			}
-			var strategySnap domain.RouteStrategySnapshot
-			if err := json.Unmarshal(rev.StrategySnapshot, &strategySnap); err != nil {
-				return fmt.Errorf("decode strategy of %s: %w", rev.ID, err)
-			}
-			var mems []domain.RouteMember
-			if err := json.Unmarshal(rev.MembersSnapshot, &mems); err != nil {
-				return fmt.Errorf("decode members of %s: %w", rev.ID, err)
-			}
-			allMembers = append(allMembers, mems...)
-			items = append(items, groupData{group: g, rev: rev, strategy: strategySnap, members: mems})
-		}
-		var pids []string
-		pids, providerByID, acctsByProvider, err = loadRouteProvidersAndAccounts(ctx, q, sc.TenantID, allMembers)
-		if err != nil || len(pids) == 0 {
 			return err
-		}
-		entries, err = q.ListModelRouteCatalogEntries(ctx, sqlc.ListModelRouteCatalogEntriesParams{TenantID: sc.TenantID, ProviderIds: pids})
-		if err != nil {
+		},
+		func(q *sqlc.Queries) error {
+			got, err := q.ListPublishedModelRouteRevisions(ctx, sc.TenantID)
+			if err == nil {
+				revs = got
+			}
 			return err
+		},
+	); err != nil {
+		return nil, fmt.Errorf("list global route health: %w", err)
+	}
+
+	revByID := make(map[string]sqlc.ModelRouteRevision, len(revs))
+	for _, r := range revs {
+		revByID[r.ID] = r
+	}
+	var (
+		items      []groupData
+		allMembers []domain.RouteMember
+	)
+	for _, g := range groups {
+		if g.Status != domain.RouteGroupPublished || !g.PublishedRevisionID.Valid || g.PublishedRevisionID.String == "" {
+			continue
 		}
-		plugins, err = gatewayPluginStates(ctx, q, sc.TenantID, s.failedPlugins)
-		return err
-	}); err != nil {
+		rev, ok := revByID[g.PublishedRevisionID.String]
+		if !ok {
+			continue
+		}
+		var strategySnap domain.RouteStrategySnapshot
+		if err := json.Unmarshal(rev.StrategySnapshot, &strategySnap); err != nil {
+			return nil, fmt.Errorf("list global route health: decode strategy of %s: %w", rev.ID, err)
+		}
+		var mems []domain.RouteMember
+		if err := json.Unmarshal(rev.MembersSnapshot, &mems); err != nil {
+			return nil, fmt.Errorf("list global route health: decode members of %s: %w", rev.ID, err)
+		}
+		allMembers = append(allMembers, mems...)
+		items = append(items, groupData{group: g, rev: rev, strategy: strategySnap, members: mems})
+	}
+
+	deps, err := s.loadRouteHealthDeps(ctx, sc, collectRouteProviderIDs(allMembers))
+	if err != nil {
 		return nil, fmt.Errorf("list global route health: %w", err)
 	}
 
@@ -370,7 +446,7 @@ func (s *ModelRouteGroupService) ListGlobalHealth(ctx context.Context) (*GlobalR
 		return out, nil
 	}
 
-	catalog := newCatalogIndex(entries)
+	catalog := newCatalogIndex(deps.entries)
 	sem := make(chan struct{}, globalHealthConcurrencyLimit)
 	var wg sync.WaitGroup
 	for idx, gd := range items {
@@ -379,7 +455,7 @@ func (s *ModelRouteGroupService) ListGlobalHealth(ctx context.Context) (*GlobalR
 		go func(i int, d groupData) {
 			defer wg.Done()
 			defer func() { <-sem }()
-			hv := s.buildPublishedGroupHealthView(ctx, sc.TenantID, d.group, d.rev, d.strategy, d.members, providerByID, acctsByProvider, catalog, plugins, now)
+			hv := s.buildPublishedGroupHealthView(ctx, sc.TenantID, d.group, d.rev, d.strategy, d.members, deps.providerByID, deps.acctsByProvider, catalog, deps.plugins, now)
 			out.Items[i] = GlobalRouteHealthItem{
 				RouteGroupID: d.group.ID,
 				Name:         d.group.Name,
