@@ -566,7 +566,8 @@ func TestAuthServiceRefreshRejectionOrderMatrix(t *testing.T) {
 
 				got, err := svc.Refresh(ctx, rt, sess.FamilyID)
 				if got != nil {
-					t.Fatalf("Refresh() tokens = %+v, want nil", got)
+					t.Fatalf("Refresh() returned non-nil tokens (hasAccessToken=%v hasRefreshToken=%v), want nil",
+						got.AccessToken != "", got.RefreshToken != "")
 				}
 				if errs.From(err).Code != errs.CodeUnauthenticated {
 					t.Fatalf("Refresh() code = %q (%v), want UNAUTHENTICATED", errs.From(err).Code, err)
@@ -946,7 +947,8 @@ func TestAuthServiceRefreshHappyPathAndRollbackInvariants(t *testing.T) {
 						}
 
 						if !auth.LooksLikeRefreshToken(tokens.RefreshToken) {
-							t.Fatalf("returned RefreshToken %q does not look like a refresh token", tokens.RefreshToken)
+							t.Fatalf("returned refresh token failed format check (len=%d, hasPrefix=%v)",
+								len(tokens.RefreshToken), strings.HasPrefix(tokens.RefreshToken, "ogr_"))
 						}
 						if len(db.createSessionCalls) != 1 {
 							t.Fatalf("createSessionCalls = %d, want 1", len(db.createSessionCalls))
@@ -1073,7 +1075,8 @@ func TestAuthServiceRefreshHappyPathAndRollbackInvariants(t *testing.T) {
 				ctx, tracker := audit.WithTracker(context.Background())
 				tokens, err := svc.Refresh(ctx, rt, sess.FamilyID)
 				if tokens != nil {
-					t.Fatalf("Refresh() tokens = %+v, want nil", tokens)
+					t.Fatalf("Refresh() returned non-nil tokens (hasAccessToken=%v hasRefreshToken=%v), want nil",
+						tokens.AccessToken != "", tokens.RefreshToken != "")
 				}
 				if !errors.Is(err, issueErr) {
 					t.Fatalf("Refresh() err = %v, want wrapping %v", err, issueErr)
@@ -1265,7 +1268,7 @@ func BenchmarkAuthServiceRefresh(b *testing.B) {
 					tokens, err = authServiceRefreshSequentialBaseline(ctx, svc, rt, sess.FamilyID)
 				}
 				if err != nil || tokens == nil {
-					b.Fatalf("Refresh failed: tokens=%v err=%v", tokens, err)
+					b.Fatalf("Refresh failed: tokensNonNil=%v err=%v", tokens != nil, err)
 				}
 			}
 			b.StopTimer()
