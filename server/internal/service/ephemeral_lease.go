@@ -715,61 +715,56 @@ func (r *DBEphemeralLeaseResolver) lookupDB(ctx context.Context, tenantID, insta
 	if r.store == nil {
 		return nil, nil
 	}
-	var out *gateway.EphemeralLeaseBinding
-	err := r.store.WithScope(ctx, store.Scope{TenantID: tenantID}, func(q *sqlc.Queries) error {
-		lease, err := q.GetEphemeralLeaseByInstance(ctx, sqlc.GetEphemeralLeaseByInstanceParams{
+	var (
+		row   sqlc.ResolveEphemeralLeaseBindingRow
+		found bool
+	)
+	err := withScopeReadBatch(ctx, r.store, store.Scope{TenantID: tenantID, ReadOnly: true}, func(q *sqlc.Queries) error {
+		row = sqlc.ResolveEphemeralLeaseBindingRow{}
+		found = false
+		var qerr error
+		row, qerr = q.ResolveEphemeralLeaseBinding(ctx, sqlc.ResolveEphemeralLeaseBindingParams{
 			TenantID:   tenantID,
 			InstanceID: instanceID,
 		})
-		if errors.Is(err, pgx.ErrNoRows) {
+		if errors.Is(qerr, pgx.ErrNoRows) {
 			return nil
 		}
-		if err != nil {
-			return err
+		if qerr != nil {
+			return qerr
 		}
-		b := &gateway.EphemeralLeaseBinding{
-			OwnerKind:  lease.OwnerKind,
-			OwnerRefID: lease.OwnerRefID,
-		}
-		if lease.OwnerKind == domain.EphemeralOwnerRuntimeVerification {
-			sess, err := q.GetLatestReplaySessionByRun(ctx, sqlc.GetLatestReplaySessionByRunParams{
-				TenantID:          tenantID,
-				VerificationRunID: lease.OwnerRefID,
-			})
-			if err != nil && !errors.Is(err, pgx.ErrNoRows) {
-				return err
-			}
-			if err == nil {
-				b.FixtureDigest = sess.FixtureDigest
-			}
-		}
-		if lease.OwnerKind == domain.EphemeralOwnerAgentEval {
-			row, err := q.ResolveEvalTrialGatewayBinding(ctx, sqlc.ResolveEvalTrialGatewayBindingParams{
-				TenantID: tenantID,
-				ID:       lease.OwnerRefID,
-			})
-			if err != nil && !errors.Is(err, pgx.ErrNoRows) {
-				return err
-			}
-			if err == nil {
-				b.TrialID = row.TrialID
-				b.RunID = row.RunID
-				b.SuiteID = row.SuiteID
-				b.RouteGroupID = row.RouteGroupID
-				b.RequestedModel = row.RequestedModel
-				b.EvalApprovalID = row.EvalApprovalID.String
-				b.EvalApprovalPlugin = row.ApprovalPluginID
-				b.EvalApprovalDigest = row.EvalApprovalDigest
-				b.EvalApprovalActive = row.ApprovalActive.Valid && row.ApprovalActive.Bool
-				b.CaptureEnabled = row.CaptureEnabled
-				b.EvalCaptureEpoch = row.CaptureEpoch
-			}
-		}
-		out = b
+		found = true
 		return nil
 	})
 	if err != nil {
 		return nil, fmt.Errorf("resolve ephemeral lease %s: %w", instanceID, err)
 	}
-	return out, nil
+	if !found {
+		return nil, nil
+	}
+	return ephemeralLeaseBindingFromRow(row), nil
+}
+
+func ephemeralLeaseBindingFromRow(row sqlc.ResolveEphemeralLeaseBindingRow) *gateway.EphemeralLeaseBinding {
+	b := &gateway.EphemeralLeaseBinding{
+		OwnerKind:  row.OwnerKind,
+		OwnerRefID: row.OwnerRefID,
+	}
+	if row.OwnerKind == domain.EphemeralOwnerRuntimeVerification && row.RsFound {
+		b.FixtureDigest = row.FixtureDigest
+	}
+	if row.OwnerKind == domain.EphemeralOwnerAgentEval && row.EvFound {
+		b.TrialID = row.TrialID
+		b.RunID = row.RunID
+		b.SuiteID = row.SuiteID
+		b.RouteGroupID = row.RouteGroupID
+		b.RequestedModel = row.RequestedModel
+		b.EvalApprovalID = row.EvalApprovalID
+		b.EvalApprovalPlugin = row.ApprovalPluginID
+		b.EvalApprovalDigest = row.EvalApprovalDigest
+		b.EvalApprovalActive = row.ApprovalActive
+		b.CaptureEnabled = row.CaptureEnabled
+		b.EvalCaptureEpoch = row.CaptureEpoch
+	}
+	return b
 }

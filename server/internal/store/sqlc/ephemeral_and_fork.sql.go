@@ -781,6 +781,112 @@ func (q *Queries) RecordEphemeralLeaseVerifiedAttempt(ctx context.Context, arg R
 	return result.RowsAffected(), nil
 }
 
+const resolveEphemeralLeaseBinding = `-- name: ResolveEphemeralLeaseBinding :one
+SELECT
+    l.owner_kind,
+    l.owner_ref_id,
+    COALESCE(rs.found, false)::boolean AS rs_found,
+    COALESCE(rs.fixture_digest, '')::text AS fixture_digest,
+    COALESCE(ev.found, false)::boolean AS ev_found,
+    COALESCE(ev.trial_id, '')::text AS trial_id,
+    COALESCE(ev.run_id, '')::text AS run_id,
+    COALESCE(ev.suite_id, '')::text AS suite_id,
+    COALESCE(ev.route_group_id, '')::text AS route_group_id,
+    COALESCE(ev.requested_model, '')::text AS requested_model,
+    COALESCE(ev.eval_approval_id, '')::text AS eval_approval_id,
+    COALESCE(ev.eval_approval_digest, '')::text AS eval_approval_digest,
+    COALESCE(ev.approval_plugin_id, '')::text AS approval_plugin_id,
+    COALESCE(ev.approval_active, false)::boolean AS approval_active,
+    COALESCE(ev.capture_enabled, false)::boolean AS capture_enabled,
+    COALESCE(ev.capture_epoch, 0)::bigint AS capture_epoch
+FROM ephemeral_instance_leases l
+LEFT JOIN LATERAL (
+    SELECT
+        true AS found,
+        r.fixture_digest
+    FROM replay_verification_sessions r
+    WHERE l.owner_kind = 'runtime_verification'
+      AND r.tenant_id = l.tenant_id
+      AND r.verification_run_id = l.owner_ref_id
+    ORDER BY r.updated_at DESC
+    LIMIT 1
+) rs ON l.owner_kind = 'runtime_verification'
+LEFT JOIN LATERAL (
+    SELECT
+        true AS found,
+        t.id AS trial_id,
+        t.run_id,
+        t.suite_id,
+        t.route_group_id,
+        t.requested_model,
+        COALESCE(t.eval_approval_id, '')::text AS eval_approval_id,
+        t.eval_approval_digest,
+        COALESCE(a.plugin_id, '')::text AS approval_plugin_id,
+        (a.id IS NOT NULL AND a.revoked_at IS NULL AND p.id IS NOT NULL AND p.status <> 'disabled' AND p.package_digest = t.eval_approval_digest AND a.integrity_digest = t.eval_approval_digest) AS approval_active,
+        s.capture_enabled,
+        s.capture_epoch
+    FROM eval_trials t
+    JOIN eval_suites s ON s.tenant_id = t.tenant_id AND s.id = t.suite_id
+    LEFT JOIN plugin_eval_approvals a ON a.tenant_id = t.tenant_id AND a.id = t.eval_approval_id
+    LEFT JOIN model_gateway_provider_plugins p ON p.tenant_id = a.tenant_id AND p.id = a.plugin_id
+    WHERE l.owner_kind = 'agent_eval'
+      AND t.tenant_id = l.tenant_id
+      AND t.id = l.owner_ref_id
+) ev ON l.owner_kind = 'agent_eval'
+WHERE l.tenant_id = $1
+  AND l.instance_id = $2
+`
+
+type ResolveEphemeralLeaseBindingParams struct {
+	TenantID   string
+	InstanceID string
+}
+
+type ResolveEphemeralLeaseBindingRow struct {
+	OwnerKind          string
+	OwnerRefID         string
+	RsFound            bool
+	FixtureDigest      string
+	EvFound            bool
+	TrialID            string
+	RunID              string
+	SuiteID            string
+	RouteGroupID       string
+	RequestedModel     string
+	EvalApprovalID     string
+	EvalApprovalDigest string
+	ApprovalPluginID   string
+	ApprovalActive     bool
+	CaptureEnabled     bool
+	CaptureEpoch       int64
+}
+
+// Server-side mTLS instance -> ephemeral lease + runtime_verification replay session or agent_eval trial/approval/capture lookup in 1 RTT (D-144 M3/M4).
+// Deliberately does NOT filter l.state or l.expires_at so expired/deleting/purged/cleanup_required leases still return a row and are never cached as durable.
+func (q *Queries) ResolveEphemeralLeaseBinding(ctx context.Context, arg ResolveEphemeralLeaseBindingParams) (ResolveEphemeralLeaseBindingRow, error) {
+	row := q.db.QueryRow(ctx, resolveEphemeralLeaseBinding, arg.TenantID, arg.InstanceID)
+	var i ResolveEphemeralLeaseBindingRow
+	err := row.Scan(
+		&i.OwnerKind,
+		&i.OwnerRefID,
+		&i.RsFound,
+		&i.FixtureDigest,
+		&i.EvFound,
+		&i.TrialID,
+		&i.RunID,
+		&i.SuiteID,
+		&i.RouteGroupID,
+		&i.RequestedModel,
+		&i.EvalApprovalID,
+		&i.EvalApprovalDigest,
+		&i.ApprovalPluginID,
+		&i.ApprovalActive,
+		&i.CaptureEnabled,
+		&i.CaptureEpoch,
+	)
+	return i, err
+}
+
 const snapshotRestoreGrantReferenced = `-- name: SnapshotRestoreGrantReferenced :one
 SELECT EXISTS (
     SELECT 1 FROM snapshot_restore_grants
