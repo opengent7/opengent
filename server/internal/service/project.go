@@ -62,49 +62,62 @@ func (s *ProjectService) List(ctx context.Context, pageSize int, pageToken strin
 		return nil, err
 	}
 	listAll := authz.CanTenant(p, authz.ProjectListAll) == nil
-	var rows []ProjectListItem
-	roles := map[string]string{}
-	err = s.store.WithScope(ctx, sc, func(q *sqlc.Queries) error {
-		mine, err := q.ListMyProjectRoles(ctx, sqlc.ListMyProjectRolesParams{TenantID: sc.TenantID, UserID: p.UserID})
-		if err != nil {
+	var (
+		mine         []sqlc.ListMyProjectRolesRow
+		listedAll    []sqlc.ListProjectsPageRow
+		listedMember []sqlc.ListProjectsForMemberPageRow
+	)
+	sc.ReadOnly = true
+	err = withScopeReadBatch(ctx, s.store, sc,
+		func(q *sqlc.Queries) error {
+			var err error
+			mine, err = q.ListMyProjectRoles(ctx, sqlc.ListMyProjectRolesParams{TenantID: sc.TenantID, UserID: p.UserID})
 			return err
-		}
-		for _, r := range mine {
-			roles[r.ProjectID] = r.Role
-		}
-		if listAll {
-			listed, listErr := q.ListProjectsPage(ctx, sqlc.ListProjectsPageParams{
-				TenantID: sc.TenantID, AfterCreatedAt: afterAt, AfterID: afterID, PageLimit: pageLimit(size),
-			})
-			err = listErr
-			for _, r := range listed {
-				rows = append(rows, ProjectListItem{Project: newProjectView(sqlc.Project{
-					ID: r.ID, TenantID: r.TenantID, Name: r.Name, Slug: r.Slug, Description: r.Description,
-					Status: r.Status, DefaultCustomImageID: r.DefaultCustomImageID,
-					MemberImageChoice: r.MemberImageChoice, StandardImageChoice: r.StandardImageChoice,
-					ModelGatewayDefaults: r.ModelGatewayDefaults, ModelKeyIssuers: r.ModelKeyIssuers,
-					CreatedAt: r.CreatedAt,
-				}), MemberCount: r.MemberCount, InstanceCount: r.InstanceCount})
+		},
+		func(q *sqlc.Queries) error {
+			var err error
+			if listAll {
+				listedAll, err = q.ListProjectsPage(ctx, sqlc.ListProjectsPageParams{
+					TenantID: sc.TenantID, AfterCreatedAt: afterAt, AfterID: afterID, PageLimit: pageLimit(size),
+				})
+				return err
 			}
-		} else {
-			listed, listErr := q.ListProjectsForMemberPage(ctx, sqlc.ListProjectsForMemberPageParams{
+			listedMember, err = q.ListProjectsForMemberPage(ctx, sqlc.ListProjectsForMemberPageParams{
 				TenantID: sc.TenantID, UserID: p.UserID, AfterCreatedAt: afterAt, AfterID: afterID, PageLimit: pageLimit(size),
 			})
-			err = listErr
-			for _, r := range listed {
-				rows = append(rows, ProjectListItem{Project: newProjectView(sqlc.Project{
-					ID: r.ID, TenantID: r.TenantID, Name: r.Name, Slug: r.Slug, Description: r.Description,
-					Status: r.Status, DefaultCustomImageID: r.DefaultCustomImageID,
-					MemberImageChoice: r.MemberImageChoice, StandardImageChoice: r.StandardImageChoice,
-					ModelGatewayDefaults: r.ModelGatewayDefaults, ModelKeyIssuers: r.ModelKeyIssuers,
-					CreatedAt: r.CreatedAt,
-				}), MemberCount: r.MemberCount, InstanceCount: r.InstanceCount})
-			}
-		}
-		return err
-	})
+			return err
+		},
+	)
 	if err != nil {
 		return nil, fmt.Errorf("list projects in %s: %w", sc.TenantID, err)
+	}
+	roles := make(map[string]string, len(mine))
+	for _, r := range mine {
+		roles[r.ProjectID] = r.Role
+	}
+	var rows []ProjectListItem
+	if listAll {
+		rows = make([]ProjectListItem, 0, len(listedAll))
+		for _, r := range listedAll {
+			rows = append(rows, ProjectListItem{Project: newProjectView(sqlc.Project{
+				ID: r.ID, TenantID: r.TenantID, Name: r.Name, Slug: r.Slug, Description: r.Description,
+				Status: r.Status, DefaultCustomImageID: r.DefaultCustomImageID,
+				MemberImageChoice: r.MemberImageChoice, StandardImageChoice: r.StandardImageChoice,
+				ModelGatewayDefaults: r.ModelGatewayDefaults, ModelKeyIssuers: r.ModelKeyIssuers,
+				CreatedAt: r.CreatedAt,
+			}), MemberCount: r.MemberCount, InstanceCount: r.InstanceCount})
+		}
+	} else {
+		rows = make([]ProjectListItem, 0, len(listedMember))
+		for _, r := range listedMember {
+			rows = append(rows, ProjectListItem{Project: newProjectView(sqlc.Project{
+				ID: r.ID, TenantID: r.TenantID, Name: r.Name, Slug: r.Slug, Description: r.Description,
+				Status: r.Status, DefaultCustomImageID: r.DefaultCustomImageID,
+				MemberImageChoice: r.MemberImageChoice, StandardImageChoice: r.StandardImageChoice,
+				ModelGatewayDefaults: r.ModelGatewayDefaults, ModelKeyIssuers: r.ModelKeyIssuers,
+				CreatedAt: r.CreatedAt,
+			}), MemberCount: r.MemberCount, InstanceCount: r.InstanceCount})
+		}
 	}
 	rows, next := paginate(rows, size, func(r ProjectListItem) (time.Time, string) { return r.Project.CreatedAt, r.Project.ID })
 	return &ProjectPage{Items: rows, Roles: roles, NextPageToken: next}, nil
@@ -120,6 +133,70 @@ func (s *ProjectService) Stats(ctx context.Context, projectID string) (int64, in
 		return err
 	})
 	return counts.MemberCount, counts.InstanceCount, err
+}
+
+type ProjectWithStats struct {
+	Project       ProjectView
+	Role          string
+	MemberCount   int64
+	InstanceCount int64
+}
+
+func (s *ProjectService) GetWithStats(ctx context.Context, projectID string) (ProjectWithStats, error) {
+	sc, principal, err := scopeAndPrincipal(ctx)
+	if err != nil {
+		return ProjectWithStats{}, err
+	}
+	var (
+		project sqlc.Project
+		role    string
+		counts  sqlc.GetProjectCountsRow
+	)
+	err = withScopeReadBatch(ctx, s.store, store.Scope{TenantID: sc.TenantID, UserID: principal.UserID, ReadOnly: true},
+		func(q *sqlc.Queries) error {
+			p, err := q.GetProject(ctx, sqlc.GetProjectParams{TenantID: sc.TenantID, ID: projectID})
+			if err != nil {
+				return notFoundOr(err, "project")
+			}
+			project = p
+			return nil
+		},
+		func(q *sqlc.Queries) error {
+			r, err := q.GetProjectMemberRole(ctx, sqlc.GetProjectMemberRoleParams{
+				TenantID: sc.TenantID, ProjectID: projectID, UserID: principal.UserID,
+			})
+			if err != nil && !errors.Is(err, pgx.ErrNoRows) {
+				return err
+			}
+			if err := authz.CanProject(principal, r, authz.ProjectRead); err != nil {
+				return err
+			}
+			role = r
+			return nil
+		},
+		func(q *sqlc.Queries) error {
+			c, err := q.GetProjectCounts(ctx, sqlc.GetProjectCountsParams{
+				MemberTenantID:    sc.TenantID,
+				MemberProjectID:   projectID,
+				InstanceTenantID:  sc.TenantID,
+				InstanceProjectID: projectID,
+			})
+			if err != nil {
+				return err
+			}
+			counts = c
+			return nil
+		},
+	)
+	if err != nil {
+		return ProjectWithStats{}, fmt.Errorf("project %s: %w", projectID, err)
+	}
+	return ProjectWithStats{
+		Project:       newProjectView(project),
+		Role:          role,
+		MemberCount:   counts.MemberCount,
+		InstanceCount: counts.InstanceCount,
+	}, nil
 }
 
 func (s *ProjectService) Get(ctx context.Context, projectID string) (ProjectView, string, error) {
