@@ -29,27 +29,42 @@ func (s *EgressService) ListBlocks(ctx context.Context, f EgressBlockFilter, pag
 	if err != nil {
 		return nil, err
 	}
-	var rows []sqlc.EgressBlock
-	err = s.store.WithScope(ctx, sc, func(q *sqlc.Queries) error {
-		arg := sqlc.ListEgressBlocksParams{
-			TenantID: sc.TenantID, InstanceID: optText(f.InstanceID), Host: optText(f.Host),
-			Since: optTime(f.Since), Until: optTime(f.Until), VisibleProjects: []string{},
-			BeforeSeenAt: beforeAt, BeforeID: beforeID, PageLimit: pageLimit(size),
-		}
-		if authz.CanTenant(p, authz.InstanceListAll) != nil {
-			arg.VisibleOwner = text(p.UserID)
-			roles, err := q.ListProjectRolesOfUser(ctx, sqlc.ListProjectRolesOfUserParams{TenantID: sc.TenantID, UserID: p.UserID})
+	scope := store.Scope{TenantID: sc.TenantID, UserID: p.UserID, ReadOnly: true}
+	arg := sqlc.ListEgressBlocksParams{
+		TenantID: sc.TenantID, InstanceID: optText(f.InstanceID), Host: optText(f.Host),
+		Since: optTime(f.Since), Until: optTime(f.Until), VisibleProjects: []string{},
+		BeforeSeenAt: beforeAt, BeforeID: beforeID, PageLimit: pageLimit(size),
+	}
+	if authz.CanTenant(p, authz.InstanceListAll) != nil {
+		arg.VisibleOwner = text(p.UserID)
+		var roles []sqlc.ListProjectRolesOfUserRow
+		err = withScopeReadBatch(ctx, s.store, scope, func(q *sqlc.Queries) error {
+			r, err := q.ListProjectRolesOfUser(ctx, sqlc.ListProjectRolesOfUserParams{TenantID: sc.TenantID, UserID: p.UserID})
 			if err != nil {
 				return err
 			}
-			for _, r := range roles {
-				if r.Role == authz.ProjectAdmin {
-					arg.VisibleProjects = append(arg.VisibleProjects, r.ProjectID)
-				}
+			roles = r
+			return nil
+		})
+		if err != nil {
+			return nil, fmt.Errorf("list egress blocks: %w", err)
+		}
+		visibleProjects := make([]string, 0, len(roles))
+		for _, r := range roles {
+			if r.Role == authz.ProjectAdmin {
+				visibleProjects = append(visibleProjects, r.ProjectID)
 			}
 		}
-		rows, err = q.ListEgressBlocks(ctx, arg)
-		return err
+		arg.VisibleProjects = visibleProjects
+	}
+	var rows []sqlc.EgressBlock
+	err = withScopeReadBatch(ctx, s.store, scope, func(q *sqlc.Queries) error {
+		r, err := q.ListEgressBlocks(ctx, arg)
+		if err != nil {
+			return err
+		}
+		rows = r
+		return nil
 	})
 	if err != nil {
 		return nil, fmt.Errorf("list egress blocks: %w", err)

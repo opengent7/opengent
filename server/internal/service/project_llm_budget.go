@@ -13,6 +13,7 @@ import (
 
 	"github.com/opengent7/opengent/server/internal/audit"
 	"github.com/opengent7/opengent/server/internal/authz"
+	"github.com/opengent7/opengent/server/internal/store"
 	"github.com/opengent7/opengent/server/internal/store/sqlc"
 )
 
@@ -135,36 +136,99 @@ func validateMaxConcurrency(field string, v *int32) error {
 }
 
 func (s *ProjectService) GetLLMBudget(ctx context.Context, projectID string) (ProjectLLMBudgetView, error) {
-	var out ProjectLLMBudgetView
+	sc, principal, err := scopeAndPrincipal(ctx)
+	if err != nil {
+		return ProjectLLMBudgetView{}, err
+	}
 	now := time.Now().UTC()
 	dayStart, monthStart := utcBudgetWindowStarts(now)
-	err := s.withProject(ctx, projectID, authz.ProjectRead, func(q *sqlc.Queries, p sqlc.Project) error {
-		out.ProjectID = p.ID
-		b, err := q.GetProjectLLMBudget(ctx, sqlc.GetProjectLLMBudgetParams{TenantID: p.TenantID, ProjectID: p.ID})
-		if err != nil && !errors.Is(err, pgx.ErrNoRows) {
-			return err
-		}
-		if err == nil {
-			out.BudgetUSDDaily = numericOptFloat64(b.BudgetUsdDaily)
-			out.BudgetUSDMonthly = numericOptFloat64(b.BudgetUsdMonthly)
-			out.BudgetTokensDaily = int8OptPtr(b.BudgetTokensDaily)
-			out.UpdatedAt = utcTimePtr(b.UpdatedAt)
-		}
-		usage, err := q.GetProjectLLMUsageBudgetWindow(ctx, sqlc.GetProjectLLMUsageBudgetWindowParams{
-			DayStart:   dayStart,
-			MonthStart: monthStart,
-			TenantID:   p.TenantID,
-			ProjectID:  p.ID,
-		})
-		if err != nil {
-			return err
-		}
-		out.UsageUSDDaily = usage.UsdDaily
-		out.UsageUSDMonthly = usage.UsdMonthly
-		out.UsageTokensDaily = usage.TokensDaily
-		return nil
-	})
-	return out, err
+	scope := store.Scope{TenantID: sc.TenantID, UserID: principal.UserID, ReadOnly: true}
+
+	var (
+		proj sqlc.Project
+		role string
+	)
+	err = withScopeReadBatch(ctx, s.store, scope,
+		func(q *sqlc.Queries) error {
+			p, err := q.GetProject(ctx, sqlc.GetProjectParams{TenantID: sc.TenantID, ID: projectID})
+			if err != nil {
+				return notFoundOr(err, "project")
+			}
+			proj = p
+			return nil
+		},
+		func(q *sqlc.Queries) error {
+			r, err := q.GetProjectMemberRole(ctx, sqlc.GetProjectMemberRoleParams{
+				TenantID: sc.TenantID, ProjectID: projectID, UserID: principal.UserID,
+			})
+			if err != nil {
+				if errors.Is(err, pgx.ErrNoRows) {
+					return nil
+				}
+				return err
+			}
+			role = r
+			return nil
+		},
+	)
+	if err != nil {
+		return ProjectLLMBudgetView{}, fmt.Errorf("project %s: %w", projectID, err)
+	}
+	if err := authz.CanProject(principal, role, authz.ProjectRead); err != nil {
+		return ProjectLLMBudgetView{}, fmt.Errorf("project %s: %w", projectID, err)
+	}
+
+	var (
+		budget      sqlc.ProjectLlmBudget
+		budgetFound bool
+		usage       sqlc.GetProjectLLMUsageBudgetWindowRow
+	)
+	err = withScopeReadBatch(ctx, s.store, scope,
+		func(q *sqlc.Queries) error {
+			b, err := q.GetProjectLLMBudget(ctx, sqlc.GetProjectLLMBudgetParams{
+				TenantID: proj.TenantID, ProjectID: proj.ID,
+			})
+			if err != nil {
+				if errors.Is(err, pgx.ErrNoRows) {
+					return nil
+				}
+				return err
+			}
+			budget = b
+			budgetFound = true
+			return nil
+		},
+		func(q *sqlc.Queries) error {
+			u, err := q.GetProjectLLMUsageBudgetWindow(ctx, sqlc.GetProjectLLMUsageBudgetWindowParams{
+				DayStart:   dayStart,
+				MonthStart: monthStart,
+				TenantID:   proj.TenantID,
+				ProjectID:  proj.ID,
+			})
+			if err != nil {
+				return err
+			}
+			usage = u
+			return nil
+		},
+	)
+	if err != nil {
+		return ProjectLLMBudgetView{}, fmt.Errorf("project %s: %w", projectID, err)
+	}
+
+	out := ProjectLLMBudgetView{
+		ProjectID:        proj.ID,
+		UsageUSDDaily:    usage.UsdDaily,
+		UsageUSDMonthly:  usage.UsdMonthly,
+		UsageTokensDaily: usage.TokensDaily,
+	}
+	if budgetFound {
+		out.BudgetUSDDaily = numericOptFloat64(budget.BudgetUsdDaily)
+		out.BudgetUSDMonthly = numericOptFloat64(budget.BudgetUsdMonthly)
+		out.BudgetTokensDaily = int8OptPtr(budget.BudgetTokensDaily)
+		out.UpdatedAt = utcTimePtr(budget.UpdatedAt)
+	}
+	return out, nil
 }
 
 func (s *ProjectService) UpdateLLMBudget(ctx context.Context, projectID string, in UpdateProjectLLMBudgetInput) (ProjectLLMBudgetView, error) {
