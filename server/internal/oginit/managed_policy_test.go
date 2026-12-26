@@ -13,6 +13,7 @@ import (
 )
 
 func TestManagedPolicyStatusAndAtomicWrite(t *testing.T) {
+	t.Parallel()
 	dir := t.TempDir()
 	runDir := filepath.Join(dir, "run")
 	etcDir := filepath.Join(dir, "etc")

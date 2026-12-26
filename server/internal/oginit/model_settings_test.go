@@ -6,6 +6,7 @@ import (
 )
 
 func TestNormalizeModelSelections(t *testing.T) {
+	t.Parallel()
 	tests := []struct {
 		name      string
 		settings  string
@@ -111,6 +112,7 @@ func TestNormalizeModelSelections(t *testing.T) {
 }
 
 func TestPreserveProviderUsageAccessAndDefaults(t *testing.T) {
+	t.Parallel()
 	tests := []struct {
 		name     string
 		existing string

@@ -12,6 +12,7 @@ import (
 )
 
 func TestSelfCheck(t *testing.T) {
+	t.Parallel()
 	for _, fail := range []bool{false, true} {
 		t.Run(map[bool]string{false: "pass and skip", true: "failure"}[fail], func(t *testing.T) {
 			home := t.TempDir()
@@ -42,6 +43,7 @@ func TestSelfCheck(t *testing.T) {
 }
 
 func TestSelfCheckModularRuntimeManifestFragments(t *testing.T) {
+	t.Parallel()
 	baseDir := t.TempDir()
 	manifestPath := filepath.Join(baseDir, "runtime.json")
 	require.NoError(t, os.WriteFile(manifestPath, []byte(`{"schema":1,"version":"v0.2.0","t3_version":"0.1.15","features":[],"clis":{}}`), 0o600))
@@ -83,6 +85,7 @@ func TestSelfCheckModularRuntimeManifestFragments(t *testing.T) {
 }
 
 func TestSelfCheckCoreCLIsAndCapabilityAdapters(t *testing.T) {
+	t.Parallel()
 	baseDir := t.TempDir()
 	manifestPath := filepath.Join(baseDir, "runtime.json")
 	require.NoError(t, os.WriteFile(manifestPath, []byte(`{"schema":1,"version":"v0.2.0","t3_version":"0.1.15","features":[],"clis":{"opencode":"0.5.0","pi":"0.9.1","antigravity":"1.4.2"}}`), 0o600))

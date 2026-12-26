@@ -11,6 +11,7 @@ import (
 )
 
 func TestRunVerifyMetadataOnlyAndHermeticEgress(t *testing.T) {
+	t.Parallel()
 	home := t.TempDir()
 	ae := &AgentExec{Home: home}
 
@@ -46,6 +47,7 @@ func TestRunVerifyMetadataOnlyAndHermeticEgress(t *testing.T) {
 }
 
 func TestRunVerifyTimeoutAndValidation(t *testing.T) {
+	t.Parallel()
 	for _, bad := range []VerifyRequest{
 		{RecipeID: "../evil", Command: []string{"true"}},
 		{RecipeID: "ok", Command: nil},
@@ -75,6 +77,7 @@ func TestRunVerifyTimeoutAndValidation(t *testing.T) {
 }
 
 func TestRunVerifyMemoryLimit(t *testing.T) {
+	t.Parallel()
 	home := t.TempDir()
 	ae := &AgentExec{Home: home}
 	req := VerifyRequest{
@@ -114,6 +117,7 @@ func TestRunVerifyMemoryLimit(t *testing.T) {
 }
 
 func TestRunVerifyPrefersWorkspaceOverHome(t *testing.T) {
+	t.Parallel()
 	home := t.TempDir()
 	ws := t.TempDir()
 	repoDir := filepath.Join(ws, "repo")
@@ -141,6 +145,7 @@ func TestRunVerifyPrefersWorkspaceOverHome(t *testing.T) {
 }
 
 func TestRunVerifyRejectsWorkdirSymlinkEscape(t *testing.T) {
+	t.Parallel()
 	home := t.TempDir()
 	ws := t.TempDir()
 	outside := t.TempDir()

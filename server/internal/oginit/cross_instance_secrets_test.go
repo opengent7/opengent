@@ -14,6 +14,7 @@ import (
 )
 
 func TestSanitizeCrossInstanceT3SecretsRoundTrip(t *testing.T) {
+	t.Parallel()
 	srcHome := t.TempDir()
 	srcWork := t.TempDir()
 	srcSecrets := filepath.Join(srcHome, ".t3", "userdata", "secrets")
@@ -207,6 +208,7 @@ func TestSanitizeCrossInstanceT3SecretsRoundTrip(t *testing.T) {
 }
 
 func TestSanitizeCrossInstanceT3SecretsScrubsInlinePlaintextAndLegacyShapes(t *testing.T) {
+	t.Parallel()
 	home := t.TempDir()
 	userData := filepath.Join(home, ".t3", "userdata")
 	if err := os.MkdirAll(userData, 0o700); err != nil {
@@ -418,6 +420,7 @@ func TestSanitizeCrossInstanceT3SecretsScrubsInlinePlaintextAndLegacyShapes(t *t
 }
 
 func TestSanitizeCrossInstanceT3SecretsScrubsOTLPAndNonSensitiveAuthHeadersWithLenientJSON(t *testing.T) {
+	t.Parallel()
 	home := t.TempDir()
 	userData := filepath.Join(home, ".t3", "userdata")
 	if err := os.MkdirAll(userData, 0o700); err != nil {
@@ -542,6 +545,7 @@ func TestSanitizeCrossInstanceT3SecretsScrubsOTLPAndNonSensitiveAuthHeadersWithL
 }
 
 func TestSanitizeCrossInstanceT3SecretsRemovesCredentialBearingMcpURLs(t *testing.T) {
+	t.Parallel()
 	home := t.TempDir()
 	userData := filepath.Join(home, ".t3", "userdata")
 	if err := os.MkdirAll(userData, 0o700); err != nil {
@@ -643,6 +647,7 @@ func TestSanitizeCrossInstanceT3SecretsRemovesCredentialBearingMcpURLs(t *testin
 }
 
 func TestMcpURLContainsCredentialsOrInvalidMatrix(t *testing.T) {
+	t.Parallel()
 	cases := []struct {
 		url     string
 		blocked bool
@@ -690,6 +695,7 @@ func TestMcpURLContainsCredentialsOrInvalidMatrix(t *testing.T) {
 }
 
 func TestSanitizeCrossInstanceT3SecretsScrubsCredentialNamedStdioEnv(t *testing.T) {
+	t.Parallel()
 	home := t.TempDir()
 	userData := filepath.Join(home, ".t3", "userdata")
 	if err := os.MkdirAll(userData, 0o700); err != nil {
@@ -771,6 +777,7 @@ func TestSanitizeCrossInstanceT3SecretsScrubsCredentialNamedStdioEnv(t *testing.
 }
 
 func TestSanitizeCrossInstanceT3SecretsScrubsHybridCommandAndURLMcpSnippets(t *testing.T) {
+	t.Parallel()
 	home := t.TempDir()
 	userData := filepath.Join(home, ".t3", "userdata")
 	if err := os.MkdirAll(userData, 0o700); err != nil {
@@ -850,6 +857,7 @@ func TestSanitizeCrossInstanceT3SecretsScrubsHybridCommandAndURLMcpSnippets(t *t
 }
 
 func TestSanitizeCrossInstanceT3SecretsScrubsTransportPlusOuterShorthandFields(t *testing.T) {
+	t.Parallel()
 	home := t.TempDir()
 	userData := filepath.Join(home, ".t3", "userdata")
 	if err := os.MkdirAll(userData, 0o700); err != nil {
@@ -920,6 +928,7 @@ func TestSanitizeCrossInstanceT3SecretsScrubsTransportPlusOuterShorthandFields(t
 }
 
 func TestSanitizeCrossInstanceT3SecretsRejectsSymlinks(t *testing.T) {
+	t.Parallel()
 	home := t.TempDir()
 	outside := t.TempDir()
 	if err := os.MkdirAll(filepath.Join(home, ".t3", "userdata"), 0o700); err != nil {
@@ -945,6 +954,7 @@ func (f *fakeSanitizingAgent) SanitizeCrossInstanceSecrets(context.Context) erro
 }
 
 func TestHandleOpSanitizeCrossInstanceSecrets(t *testing.T) {
+	t.Parallel()
 	ag := &fakeSanitizingAgent{}
 	srv := &Server{
 		Runtime: &fakeRuntime{},

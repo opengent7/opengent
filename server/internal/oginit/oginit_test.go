@@ -175,6 +175,7 @@ func (f *fakeAgent) IssueSession(_ context.Context, scopes []string, ttl, label 
 }
 
 func TestValidateEnv(t *testing.T) {
+	t.Parallel()
 	if err := ValidateEnv(map[string]string{"OPENAI_API_KEY": "sk", "ANTHROPIC_BASE_URL": "https://x"}); err != nil {
 		t.Fatal(err)
 	}
@@ -189,6 +190,7 @@ func TestValidateEnv(t *testing.T) {
 }
 
 func TestValidateFiles(t *testing.T) {
+	t.Parallel()
 	ok := []File{{Path: ".codex/config.toml", Content: "x"}, {Path: ".t3/settings.json", Mode: 0o600}}
 	if err := ValidateFiles(ok); err != nil {
 		t.Fatal(err)
@@ -204,6 +206,7 @@ func TestValidateFiles(t *testing.T) {
 }
 
 func TestStartRuntimeMigratesSubscriptionState(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
 	rt, ag := &fakeRuntime{running: true}, &fakeAgent{subscriptions: []string{".t3/userdata/secrets/provider-auth-x.bin"}}
 	s := &Server{Runtime: rt, Agent: ag, Logger: quiet}
@@ -233,6 +236,7 @@ func TestStartRuntimeMigratesSubscriptionState(t *testing.T) {
 }
 
 func TestHandle(t *testing.T) {
+	t.Parallel()
 	rt, ag := &fakeRuntime{}, &fakeAgent{}
 	s := &Server{Runtime: rt, Agent: ag, Logger: quiet}
 	ctx := context.Background()
@@ -337,6 +341,7 @@ func (a *observingAgent) SyncCapabilities(_ context.Context, plan json.RawMessag
 }
 
 func TestHandleSerializesRuntimeConfigurationAndCapabilitySync(t *testing.T) {
+	t.Parallel()
 	runtime := &blockingRuntime{started: make(chan struct{}), release: make(chan struct{})}
 	agent := &observingAgent{syncStarted: make(chan struct{})}
 	server := &Server{Runtime: runtime, Agent: agent, Logger: quiet}
@@ -373,6 +378,7 @@ func TestHandleSerializesRuntimeConfigurationAndCapabilitySync(t *testing.T) {
 }
 
 func TestHandleSkipsStaleCapabilityRevisions(t *testing.T) {
+	t.Parallel()
 	runtime, agent := &fakeRuntime{}, &fakeAgent{}
 	server := &Server{Runtime: runtime, Agent: agent, Logger: quiet}
 	apply := func(op string, plan json.RawMessage) {
@@ -411,6 +417,7 @@ func TestHandleSkipsStaleCapabilityRevisions(t *testing.T) {
 }
 
 func TestStaleStartRuntimeDoesNotMutateInstance(t *testing.T) {
+	t.Parallel()
 	runtime, agent := &fakeRuntime{}, &fakeAgent{}
 	server := &Server{Runtime: runtime, Agent: agent, Logger: quiet}
 	initial := Request{
@@ -450,6 +457,7 @@ func TestStaleStartRuntimeDoesNotMutateInstance(t *testing.T) {
 }
 
 func TestFailedCapabilityPlanRejectsOlderRevisionsAndAllowsRetry(t *testing.T) {
+	t.Parallel()
 	runtime := &fakeRuntime{}
 	agent := &fakeAgent{syncErr: errors.New("install failed")}
 	server := &Server{Runtime: runtime, Agent: agent, Logger: quiet}
@@ -482,6 +490,7 @@ func TestFailedCapabilityPlanRejectsOlderRevisionsAndAllowsRetry(t *testing.T) {
 }
 
 func TestCapabilityApplyFailureDoesNotBlockRuntimeStartup(t *testing.T) {
+	t.Parallel()
 	runtime := &fakeRuntime{}
 	agent := &fakeAgent{syncErr: &CapabilityApplyError{Failures: []string{"plugin install failed"}}}
 	server := &Server{Runtime: runtime, Agent: agent, Logger: quiet}
@@ -503,6 +512,7 @@ func TestCapabilityApplyFailureDoesNotBlockRuntimeStartup(t *testing.T) {
 }
 
 func TestSyncCapabilitiesSignalsProviderReload(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
 	runtime, agent := &fakeRuntime{}, &fakeAgent{}
 	server := &Server{Runtime: runtime, Agent: agent, Logger: quiet}
@@ -556,6 +566,7 @@ func TestSyncCapabilitiesSignalsProviderReload(t *testing.T) {
 }
 
 func TestPeerUIDIsEnforced(t *testing.T) {
+	t.Parallel()
 	lis, err := net.Listen("tcp", "127.0.0.1:0")
 	if err != nil {
 		t.Fatal(err)
@@ -579,12 +590,14 @@ func TestPeerUIDIsEnforced(t *testing.T) {
 }
 
 func TestDropSecretLine(t *testing.T) {
+	t.Parallel()
 	if !dropSecretLine("Token: abc") || !dropSecretLine("Pairing URL: http://x/pair#token=y") || dropSecretLine("Listening on 127.0.0.1:3773") {
 		t.Fatal("secret filter")
 	}
 }
 
 func TestWriteSecrets(t *testing.T) {
+	t.Parallel()
 	dir := t.TempDir()
 	if err := os.WriteFile(filepath.Join(dir, "stale"), []byte("old"), 0o600); err != nil {
 		t.Fatal(err)
@@ -620,6 +633,7 @@ func TestWriteSecrets(t *testing.T) {
 }
 
 func TestIssueDrainSession(t *testing.T) {
+	t.Parallel()
 	s := &Server{Runtime: &fakeRuntime{}, Agent: &fakeAgent{}, Logger: slog.New(slog.NewTextHandler(io.Discard, nil))}
 	r := s.Handle(context.Background(), Request{Op: OpIssueDrainSession})
 	if !r.OK || r.Token != "drain-token" {
@@ -628,6 +642,7 @@ func TestIssueDrainSession(t *testing.T) {
 }
 
 func TestManagedOnlyCleanupReloadsUnchangedPlan(t *testing.T) {
+	t.Parallel()
 	agent := &fakeAgent{}
 	server := &Server{Runtime: &fakeRuntime{}, Agent: agent, Logger: quiet}
 	request := Request{Op: OpSyncCapabilities, Capabilities: json.RawMessage(`{"revision":7,"managed_only":true}`)}
@@ -654,6 +669,7 @@ func (*fakeAgent) SelfCheck(context.Context) ([]Check, error) {
 }
 
 func TestNextScheduledRun(t *testing.T) {
+	t.Parallel()
 	at := time.Date(2026, 10, 21, 9, 0, 0, 0, time.UTC)
 	ag := &fakeAgent{nextRun: &at}
 	s := &Server{Agent: ag, Runtime: &fakeRuntime{}, Logger: quiet}
@@ -680,6 +696,7 @@ func TestNextScheduledRun(t *testing.T) {
 }
 
 func TestSyncModelsWritesOnlyProviderInstances(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
 	rt, ag := &fakeRuntime{running: true}, &fakeAgent{}
 	s := &Server{Runtime: rt, Agent: ag, Logger: quiet}
@@ -718,6 +735,7 @@ func TestSyncModelsWritesOnlyProviderInstances(t *testing.T) {
 }
 
 func TestStartRuntimePassesEnvironmentIDAsPrelaunch(t *testing.T) {
+	t.Parallel()
 	runtime, agent := &fakeRuntime{}, &fakeAgent{}
 	server := &Server{Runtime: runtime, Agent: agent, Logger: quiet}
 	envFile := File{Path: EnvironmentIDFilePath, Content: "id-2\n", Mode: 0o600}
@@ -738,6 +756,7 @@ func TestStartRuntimePassesEnvironmentIDAsPrelaunch(t *testing.T) {
 }
 
 func TestPersonalLoginStartLenientAndOpSyncPersonalLogin(t *testing.T) {
+	t.Parallel()
 	rt, ag := &fakeRuntime{}, &fakeAgent{}
 	srv := &Server{Runtime: rt, Agent: ag, Logger: quiet}
 
@@ -829,6 +848,7 @@ func TestPersonalLoginStartLenientAndOpSyncPersonalLogin(t *testing.T) {
 }
 
 func TestStartRuntimeWarmResumeAndInvalidation(t *testing.T) {
+	t.Parallel()
 	rt, ag := &fakeRuntime{}, &fakeAgent{}
 	srv := &Server{Runtime: rt, Agent: ag, Logger: quiet}
 	ctx := context.Background()
@@ -888,6 +908,7 @@ func TestStartRuntimeWarmResumeAndInvalidation(t *testing.T) {
 }
 
 func TestStartRuntimeWarmAuditReceiptCacheByRunOpID(t *testing.T) {
+	t.Parallel()
 	rt := &fakeRuntime{}
 	ag := &fakeAgent{
 		removed:       []string{"codex mcp personal"},
@@ -973,6 +994,7 @@ func TestStartRuntimeWarmAuditReceiptCacheByRunOpID(t *testing.T) {
 }
 
 func TestWarmResumeUpdatesAppliedPolicyRunOpID(t *testing.T) {
+	t.Parallel()
 	dir := t.TempDir()
 	policyPath := filepath.Join(dir, "t3code-policy.json")
 	linkPath := filepath.Join(dir, "policy.json")

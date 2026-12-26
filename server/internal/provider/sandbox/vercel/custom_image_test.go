@@ -576,8 +576,10 @@ func TestCustomTemplateRegistrationFailure(t *testing.T) {
 }
 
 func TestCustomTemplateMissingTag(t *testing.T) {
+	t.Parallel()
 	for _, mode := range []string{"present", "unavailable", "busy", "missing", "rotated", "delete lost", "delete pending"} {
 		t.Run(mode, func(t *testing.T) {
+			t.Parallel()
 			x := setup(t)
 			p := newPrivateRegistry(t)
 			image, digest := p.push(t, "amd64")

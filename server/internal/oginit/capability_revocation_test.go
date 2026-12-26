@@ -29,6 +29,7 @@ func startRevocableProjection(t *testing.T) (*Server, Request, domain.Capability
 }
 
 func TestCapabilityRevocationWire(t *testing.T) {
+	t.Parallel()
 	s, _, rev := startRevocableProjection(t)
 	body, err := json.Marshal(map[string]any{"op": "revoke_capabilities", "capability_revocation": rev})
 	if err != nil {
@@ -73,6 +74,7 @@ func checkRevoked(t *testing.T, s *Server, rev domain.CapabilityRevocation) {
 }
 
 func TestCapabilityRevocationGeneration(t *testing.T) {
+	t.Parallel()
 	s, old, rev := startRevocableProjection(t)
 	for _, mutate := range []func(*domain.CapabilityRevocation){
 		func(r *domain.CapabilityRevocation) { r.RunOpID = "other" },
@@ -139,6 +141,7 @@ func TestCapabilityRevocationGeneration(t *testing.T) {
 }
 
 func TestCapabilityRevocationMissingOrUnsafe(t *testing.T) {
+	t.Parallel()
 	for _, damage := range []string{"absent", "corrupt", "symlink"} {
 		t.Run(damage, func(t *testing.T) {
 			s, old, rev := startRevocableProjection(t)
@@ -193,6 +196,7 @@ func TestCapabilityRevocationMissingOrUnsafe(t *testing.T) {
 }
 
 func TestCapabilityRevocationUnmanaged(t *testing.T) {
+	t.Parallel()
 	_, _, rev := startRevocableProjection(t)
 	local := &Server{Agent: &fakeAgent{}, Runtime: &fakeRuntime{}, Logger: quiet}
 	if r := local.Handle(t.Context(), Request{Op: OpRevokeCapabilities, CapabilityRevocation: &rev}); r.OK {
@@ -204,6 +208,7 @@ func TestCapabilityRevocationUnmanaged(t *testing.T) {
 }
 
 func TestCapabilityRevocationAfterUnconfirmedReload(t *testing.T) {
+	t.Parallel()
 	s, old, rev := startRevocableProjection(t)
 	hot := old
 	hot.Op = OpSyncModels
@@ -229,6 +234,7 @@ func TestCapabilityRevocationAfterUnconfirmedReload(t *testing.T) {
 }
 
 func TestCapabilityRevocationConcurrentRetry(t *testing.T) {
+	t.Parallel()
 	s, old, rev := startRevocableProjection(t)
 	revoke := Request{Op: OpRevokeCapabilities, CapabilityRevocation: &rev}
 	if r := s.Handle(t.Context(), revoke); !r.OK {
@@ -253,6 +259,7 @@ func TestCapabilityRevocationConcurrentRetry(t *testing.T) {
 }
 
 func TestCapabilityRevocationColdPolicyGeneration(t *testing.T) {
+	t.Parallel()
 	s, old, rev := startRevocableProjection(t)
 	if r := s.Handle(t.Context(), Request{Op: OpRevokeCapabilities, CapabilityRevocation: &rev}); !r.OK {
 		t.Fatal(r.Error)

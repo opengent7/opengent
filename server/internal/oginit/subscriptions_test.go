@@ -11,6 +11,7 @@ import (
 )
 
 func TestScrubSubscriptions(t *testing.T) {
+	t.Parallel()
 	write := func(t *testing.T, home, rel, content string) {
 		t.Helper()
 		p := filepath.Join(home, rel)
@@ -115,6 +116,7 @@ func TestScrubSubscriptions(t *testing.T) {
 
 //nolint:gosec // 测试用的假凭据路径与内容
 func TestScrubCodexManagedState(t *testing.T) {
+	t.Parallel()
 	home := t.TempDir()
 	write := func(rel, content string) {
 		t.Helper()
@@ -188,6 +190,7 @@ func TestScrubCodexManagedState(t *testing.T) {
 }
 
 func TestScrubSubscriptionsWithAllowlistD129(t *testing.T) {
+	t.Parallel()
 	home := t.TempDir()
 	write := func(rel, content string) {
 		p := filepath.Join(home, rel)
@@ -259,6 +262,7 @@ func TestScrubSubscriptionsWithAllowlistD129(t *testing.T) {
 
 //nolint:gosec // 测试用假凭据路径与非空目录模拟部分删除失败
 func TestScrubSubscriptionsPartialFailureAndSanitization(t *testing.T) {
+	t.Parallel()
 	home := t.TempDir()
 	nonEmptyDir := filepath.Join(home, ".claude", ".credentials.json", "nested")
 	if err := os.MkdirAll(nonEmptyDir, 0o700); err != nil {

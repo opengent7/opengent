@@ -2,6 +2,7 @@ package version_test
 
 import (
 	"encoding/json"
+	"maps"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -311,22 +312,46 @@ func TestDetectPublishTargetsMatchesGoListSoundness(t *testing.T) {
 		"runtime-agent": "runtime",
 	}
 
+	cmdNames := slices.Sorted(maps.Keys(cmdToTarget))
+	listArgs := make([]string, 0, 4+len(cmdNames))
+	listArgs = append(listArgs, "list", "-C", serverDir, "-f", "{{.ImportPath}}\t{{range .Deps}}{{.}} {{end}}")
+	for _, cmdName := range cmdNames {
+		listArgs = append(listArgs, "./cmd/"+cmdName)
+	}
+	out, listErr := exec.Command("go", listArgs...).Output() //nolint:gosec // 固定命令名列表
+	if listErr != nil {
+		t.Fatalf("go list ./cmd/...: %v", listErr)
+	}
+
 	pkgExpectedTargets := make(map[string]map[string]bool)
-	for cmdName, target := range cmdToTarget {
-		out, listErr := exec.Command("go", "list", "-C", serverDir, "-f", "{{range .Deps}}{{.}}\n{{end}}", "./cmd/"+cmdName).Output() //nolint:gosec // 固定命令名列表
-		if listErr != nil {
-			t.Fatalf("go list ./cmd/%s: %v", cmdName, listErr)
+	seenCmds := make(map[string]bool, len(cmdNames))
+	for line := range strings.SplitSeq(strings.TrimSpace(string(out)), "\n") {
+		if line == "" {
+			continue
 		}
-		for line := range strings.SplitSeq(string(out), "\n") {
-			if !strings.HasPrefix(line, modPrefix) {
+		importPath, depsField, ok := strings.Cut(line, "\t")
+		if !ok {
+			t.Fatalf("unexpected go list output line: %q", line)
+		}
+		cmdName := strings.TrimPrefix(importPath, modPrefix+"cmd/")
+		target, found := cmdToTarget[cmdName]
+		if !found {
+			t.Fatalf("unexpected cmd import path %q", importPath)
+		}
+		seenCmds[cmdName] = true
+		for dep := range strings.FieldsSeq(depsField) {
+			if !strings.HasPrefix(dep, modPrefix) {
 				continue
 			}
-			rel := strings.TrimPrefix(line, modPrefix)
+			rel := strings.TrimPrefix(dep, modPrefix)
 			if pkgExpectedTargets[rel] == nil {
 				pkgExpectedTargets[rel] = make(map[string]bool)
 			}
 			pkgExpectedTargets[rel][target] = true
 		}
+	}
+	if len(seenCmds) != len(cmdToTarget) {
+		t.Fatalf("go list returned %d commands (%v), want %d (%v)", len(seenCmds), seenCmds, len(cmdToTarget), cmdNames)
 	}
 
 	samplePkgs := []string{
@@ -348,19 +373,22 @@ func TestDetectPublishTargetsMatchesGoListSoundness(t *testing.T) {
 		if len(wantTargets) == 0 {
 			t.Fatalf("expected non-empty go list dependents for %s", pkg)
 		}
-		plan := runDetectWithFiles(t, repoRoot, []string{"server/" + pkg + "/probe_soundness.go"})
-		got := make(map[string]bool, len(plan.PlatformTargets)+1)
-		for _, pt := range plan.PlatformTargets {
-			got[pt] = true
-		}
-		if plan.NeedRuntime {
-			got["runtime"] = true
-		}
-		for want := range wantTargets {
-			if !got[want] {
-				t.Errorf("package %s: go list requires target %q, but detect-publish-targets returned %v", pkg, want, got)
+		t.Run(pkg, func(t *testing.T) {
+			t.Parallel()
+			plan := runDetectWithFiles(t, repoRoot, []string{"server/" + pkg + "/probe_soundness.go"})
+			got := make(map[string]bool, len(plan.PlatformTargets)+1)
+			for _, pt := range plan.PlatformTargets {
+				got[pt] = true
 			}
-		}
+			if plan.NeedRuntime {
+				got["runtime"] = true
+			}
+			for want := range wantTargets {
+				if !got[want] {
+					t.Errorf("package %s: go list requires target %q, but detect-publish-targets returned %v", pkg, want, got)
+				}
+			}
+		})
 	}
 }
 
