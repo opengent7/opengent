@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"io"
 	"log/slog"
+	"slices"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -34,6 +35,7 @@ type firewallFakeDB struct {
 	op         *sqlc.Operation
 	inst       *sqlc.AgentInstance
 	node       *sqlc.TargetNode
+	nodes      map[string]sqlc.TargetNode
 	nodeInPool bool
 
 	getNodeErr  error
@@ -50,7 +52,23 @@ type firewallFakeDB struct {
 	getNodeCalls       atomic.Int64
 	setPhaseCalls      atomic.Int64
 
+	queryOrder      []string
 	setPhaseRecords []firewallSetPhaseRecord
+}
+
+func (d *firewallFakeDB) recordQuery(name string) {
+	if d.skipHistory {
+		return
+	}
+	d.mu.Lock()
+	d.queryOrder = append(d.queryOrder, name)
+	d.mu.Unlock()
+}
+
+func (d *firewallFakeDB) queryNames() []string {
+	d.mu.Lock()
+	defer d.mu.Unlock()
+	return append([]string(nil), d.queryOrder...)
 }
 
 func (d *firewallFakeDB) Exec(_ context.Context, sql string, _ ...any) (pgconn.CommandTag, error) {
@@ -67,6 +85,7 @@ func (d *firewallFakeDB) QueryRow(_ context.Context, sql string, args ...any) pg
 	d.queries.Add(1)
 	switch {
 	case strings.Contains(sql, "name: GetOperation :one"):
+		d.recordQuery("GetOperation")
 		d.getOpCalls.Add(1)
 		if d.op == nil {
 			return structScanRow{err: pgx.ErrNoRows}
@@ -77,6 +96,7 @@ func (d *firewallFakeDB) QueryRow(_ context.Context, sql string, args ...any) pg
 		return structScanRow{val: *d.op}
 
 	case strings.Contains(sql, "name: GetInstanceByOperation :one"):
+		d.recordQuery("GetInstanceByOperation")
 		d.getInstCalls.Add(1)
 		if d.op == nil || d.inst == nil || d.inst.State == "purged" {
 			return structScanRow{err: pgx.ErrNoRows}
@@ -90,6 +110,7 @@ func (d *firewallFakeDB) QueryRow(_ context.Context, sql string, args ...any) pg
 		return structScanRow{val: *d.inst}
 
 	case strings.Contains(sql, "name: GetInstance :one"):
+		d.recordQuery("GetInstance")
 		d.getInstCalls.Add(1)
 		d.getInstDirectCalls.Add(1)
 		if d.inst == nil || d.inst.State == "purged" {
@@ -101,6 +122,7 @@ func (d *firewallFakeDB) QueryRow(_ context.Context, sql string, args ...any) pg
 		return structScanRow{val: *d.inst}
 
 	case strings.Contains(sql, "name: ClaimOperationV2 :one"):
+		d.recordQuery("ClaimOperationV2")
 		d.claimOpCalls.Add(1)
 		if d.onClaim != nil {
 			d.onClaim()
@@ -119,25 +141,40 @@ func (d *firewallFakeDB) QueryRow(_ context.Context, sql string, args ...any) pg
 		return structScanRow{val: claimed}
 
 	case strings.Contains(sql, "name: GetInstanceNode :one"):
+		d.recordQuery("GetInstanceNode")
 		d.getNodeCalls.Add(1)
 		if d.getNodeErr != nil {
 			return structScanRow{err: d.getNodeErr}
 		}
-		if d.inst == nil || d.node == nil || !d.inst.NodeID.Valid || !d.inst.TargetID.Valid {
+		if d.inst == nil || !d.inst.NodeID.Valid || !d.inst.TargetID.Valid {
 			return structScanRow{err: pgx.ErrNoRows}
 		}
 		if len(args) != 2 || args[0] != d.inst.TenantID || args[1] != d.inst.ID {
 			return structScanRow{err: pgx.ErrNoRows}
 		}
-		if d.node.ID != d.inst.NodeID.String || d.node.TargetID != d.inst.TargetID.String {
+		var targetNode sqlc.TargetNode
+		if d.nodes != nil {
+			n, ok := d.nodes[d.inst.NodeID.String]
+			if !ok {
+				return structScanRow{err: pgx.ErrNoRows}
+			}
+			targetNode = n
+		} else {
+			if d.node == nil {
+				return structScanRow{err: pgx.ErrNoRows}
+			}
+			targetNode = *d.node
+		}
+		if targetNode.ID != d.inst.NodeID.String || targetNode.TargetID != d.inst.TargetID.String {
 			return structScanRow{err: pgx.ErrNoRows}
 		}
-		if d.node.TenantID != d.inst.TenantID && !d.nodeInPool {
+		if targetNode.TenantID != d.inst.TenantID && !d.nodeInPool {
 			return structScanRow{err: pgx.ErrNoRows}
 		}
-		return structScanRow{val: *d.node}
+		return structScanRow{val: targetNode}
 
 	case strings.Contains(sql, "name: SetOperationPhase :one"):
+		d.recordQuery("SetOperationPhase")
 		d.setPhaseCalls.Add(1)
 		if d.setPhaseErr != nil {
 			return structScanRow{err: d.setPhaseErr}
@@ -946,12 +983,20 @@ func TestControllerStepFirewallStartupTicks(t *testing.T) {
 
 	t.Run("v1_claim_recheck_runs_before_firewall_batch", func(t *testing.T) {
 		t.Parallel()
-		op, inst, targetNode := sampleFirewallFixture(time.Now().UTC(), phaseAwaitEnsure, true)
+		op, inst, preClaimNode := sampleFirewallFixture(time.Now().UTC(), phaseAwaitEnsure, true)
 		op.WorkerVersion = 1
-		db := &firewallFakeDB{op: &op, inst: &inst, node: &targetNode}
+		reboundNode := preClaimNode
+		reboundNode.ID = "nod_fw_rebound"
+		db := &firewallFakeDB{
+			op:   &op,
+			inst: &inst,
+			nodes: map[string]sqlc.TargetNode{
+				preClaimNode.ID: preClaimNode,
+				reboundNode.ID:  reboundNode,
+			},
+		}
 		db.onClaim = func() {
-			db.inst.NodeID = pgtype.Text{String: "nod_fw_rebound", Valid: true}
-			db.node.ID = "nod_fw_rebound"
+			db.inst.NodeID = pgtype.Text{String: reboundNode.ID, Valid: true}
 		}
 		st := &firewallBatchStore{firewallBaseStore: firewallBaseStore{db: db}}
 		ctrl := newFirewallTestController(st, nil)
@@ -962,6 +1007,10 @@ func TestControllerStepFirewallStartupTicks(t *testing.T) {
 		}
 		if n.done || n.wait != 250*time.Millisecond {
 			t.Fatalf("next = %+v, want wait=250ms", n)
+		}
+		wantOrder := []string{"GetOperation", "GetInstanceByOperation", "ClaimOperationV2", "GetInstance", "GetInstanceNode"}
+		if got := db.queryNames(); !slices.Equal(got, wantOrder) {
+			t.Fatalf("queryOrder = %v, want %v", got, wantOrder)
 		}
 		if got := db.claimOpCalls.Load(); got != 1 {
 			t.Fatalf("ClaimOperationV2 calls = %d, want 1", got)
@@ -980,6 +1029,79 @@ func TestControllerStepFirewallStartupTicks(t *testing.T) {
 		}
 		if got := st.withTxCalls.Load(); got != 0 {
 			t.Fatalf("WithScopeTx calls = %d, want 0", got)
+		}
+	})
+
+	t.Run("v1_claim_rebound_to_unhealthy_node_pauses_instead_of_using_stale_healthy_node", func(t *testing.T) {
+		t.Parallel()
+		op, inst, preClaimNode := sampleFirewallFixture(time.Now().UTC(), phaseConfigure, true)
+		op.WorkerVersion = 1
+		reboundUnhealthy := preClaimNode
+		reboundUnhealthy.ID = "nod_fw_rebound_unhealthy"
+		reboundUnhealthy.FirewallHealthy = false
+		reboundUnhealthy.FirewallStatus = "unhealthy"
+		db := &firewallFakeDB{
+			op:   &op,
+			inst: &inst,
+			nodes: map[string]sqlc.TargetNode{
+				preClaimNode.ID:     preClaimNode,
+				reboundUnhealthy.ID: reboundUnhealthy,
+			},
+		}
+		db.onClaim = func() {
+			db.inst.NodeID = pgtype.Text{String: reboundUnhealthy.ID, Valid: true}
+		}
+		st := &firewallBatchStore{firewallBaseStore: firewallBaseStore{db: db}}
+		var logs bytes.Buffer
+		ctrl := newFirewallTestController(st, &logs)
+
+		n, err := ctrl.step(context.Background(), op.TenantID, op.ID)
+		if err != nil {
+			t.Fatalf("step: %v", err)
+		}
+		if n.done || n.wait != 250*time.Millisecond {
+			t.Fatalf("next = %+v, want wait=250ms", n)
+		}
+		wantOrder := []string{"GetOperation", "GetInstanceByOperation", "ClaimOperationV2", "GetInstance", "GetInstanceNode", "SetOperationPhase"}
+		if got := db.queryNames(); !slices.Equal(got, wantOrder) {
+			t.Fatalf("queryOrder = %v, want %v", got, wantOrder)
+		}
+		if len(db.setPhaseRecords) != 1 || db.setPhaseRecords[0].phase != phaseEnsure || db.setPhaseRecords[0].phaseAttempts != 0 {
+			t.Fatalf("setPhaseRecords = %+v, want phase=%s attempts=0", db.setPhaseRecords, phaseEnsure)
+		}
+		if !strings.Contains(logs.String(), "node_id="+reboundUnhealthy.ID) {
+			t.Fatalf("expected pause log for rebound node %s, got %q", reboundUnhealthy.ID, logs.String())
+		}
+	})
+
+	t.Run("v1_claim_rebound_to_missing_node_blocks_with_rebound_node_id", func(t *testing.T) {
+		t.Parallel()
+		op, inst, preClaimNode := sampleFirewallFixture(time.Now().UTC(), phaseAwaitEnsure, true)
+		op.WorkerVersion = 1
+		const missingReboundNodeID = "nod_fw_rebound_missing"
+		db := &firewallFakeDB{
+			op:   &op,
+			inst: &inst,
+			nodes: map[string]sqlc.TargetNode{
+				preClaimNode.ID: preClaimNode,
+			},
+		}
+		db.onClaim = func() {
+			db.inst.NodeID = pgtype.Text{String: missingReboundNodeID, Valid: true}
+		}
+		st := &firewallBatchStore{firewallBaseStore: firewallBaseStore{db: db}}
+		ctrl := newFirewallTestController(st, nil)
+
+		_, err := ctrl.step(context.Background(), op.TenantID, op.ID)
+		if !errors.Is(err, pgx.ErrNoRows) {
+			t.Fatalf("err = %v, want pgx.ErrNoRows", err)
+		}
+		if !strings.Contains(err.Error(), "check firewall health of node "+missingReboundNodeID) {
+			t.Fatalf("err = %q, want wrapped rebound node id %s", err.Error(), missingReboundNodeID)
+		}
+		wantOrder := []string{"GetOperation", "GetInstanceByOperation", "ClaimOperationV2", "GetInstance", "GetInstanceNode"}
+		if got := db.queryNames(); !slices.Equal(got, wantOrder) {
+			t.Fatalf("queryOrder = %v, want %v", got, wantOrder)
 		}
 	})
 
