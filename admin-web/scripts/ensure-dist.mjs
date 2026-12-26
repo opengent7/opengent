@@ -1,5 +1,5 @@
 import { execFileSync } from "node:child_process";
-import { createHash } from "node:crypto";
+import { createHash, randomUUID } from "node:crypto";
 import {
   existsSync,
   lstatSync,
@@ -20,6 +20,7 @@ import { fileURLToPath } from "node:url";
 const FINGERPRINT_FILE = ".e2e-build-fingerprint";
 const MANIFEST_VERSION = 2;
 const LOCK_STALE_MS = 10 * 60 * 1000;
+const LOCK_OWNER_GRACE_MS = 5 * 1000;
 const LOCK_TIMEOUT_MS = 120 * 1000;
 const LOCK_POLL_MS = 50;
 const MAX_STABILITY_ATTEMPTS = 2;
@@ -199,7 +200,7 @@ export function collectDistManifest(distDir) {
       if (isFingerprintArtifact(rel)) continue;
       const lst = lstatSync(full);
       if (lst.isDirectory()) {
-        walk(full);
+        if (!walk(full)) return false;
       } else if (lst.isFile()) {
         outputs.push({ rel, sha256: sha256File(full) });
       } else {
@@ -266,33 +267,64 @@ function resolveLockDir(adminWebDir) {
 
 function acquireLock(lockDir, timeoutMs = LOCK_TIMEOUT_MS) {
   const ownerFile = path.join(lockDir, "owner.json");
+  const token = `${process.pid}-${Date.now()}-${randomUUID()}`;
   const deadline = Date.now() + timeoutMs;
+
+  const tryEvictStaleLock = () => {
+    const staleDir = `${lockDir}.stale.${process.pid}.${randomUUID()}`;
+    try {
+      renameSync(lockDir, staleDir);
+    } catch {
+      return;
+    }
+    rmSync(staleDir, { recursive: true, force: true });
+  };
+
   while (true) {
     try {
       mkdirSync(lockDir);
-      writeFileSync(ownerFile, JSON.stringify({ pid: process.pid, createdAt: Date.now() }), "utf8");
+      const ownerTmp = path.join(lockDir, `owner.${process.pid}.tmp`);
+      writeFileSync(
+        ownerTmp,
+        JSON.stringify({ pid: process.pid, token, createdAt: Date.now() }),
+        "utf8",
+      );
+      renameSync(ownerTmp, ownerFile);
       return () => {
+        try {
+          const current = JSON.parse(readFileSync(ownerFile, "utf8"));
+          if (current?.token !== token) return;
+        } catch {
+          return;
+        }
         rmSync(lockDir, { recursive: true, force: true });
       };
     } catch (err) {
       if (err?.code !== "EEXIST") throw err;
+      let shouldEvict = false;
       try {
         const owner = JSON.parse(readFileSync(ownerFile, "utf8"));
-        const age = Date.now() - Number(owner.createdAt || 0);
-        if ((owner.pid && !isPidAlive(Number(owner.pid))) || age > LOCK_STALE_MS) {
-          rmSync(lockDir, { recursive: true, force: true });
-          continue;
+        const ownerPid = Number(owner?.pid);
+        if (Number.isInteger(ownerPid) && ownerPid > 0) {
+          if (!isPidAlive(ownerPid)) {
+            shouldEvict = true;
+          }
+        } else if (Date.now() - Number(owner?.createdAt || 0) > LOCK_STALE_MS) {
+          shouldEvict = true;
         }
       } catch {
         try {
           const st = statSync(lockDir);
-          if (Date.now() - st.mtimeMs > LOCK_STALE_MS) {
-            rmSync(lockDir, { recursive: true, force: true });
-            continue;
+          if (Date.now() - st.mtimeMs > LOCK_OWNER_GRACE_MS) {
+            shouldEvict = true;
           }
         } catch {
           continue;
         }
+      }
+      if (shouldEvict) {
+        tryEvictStaleLock();
+        continue;
       }
       if (Date.now() >= deadline) {
         throw new Error(`timed out waiting for admin-web e2e dist lock: ${lockDir}`);
@@ -324,6 +356,7 @@ export function ensureDist({
   runBuild = defaultRunBuild,
   log = (msg) => console.log(msg),
   lockDir,
+  lockTimeoutMs = LOCK_TIMEOUT_MS,
 } = {}) {
   const resolvedDir = path.resolve(adminWebDir);
   const distDir = path.join(resolvedDir, "dist");
@@ -331,7 +364,7 @@ export function ensureDist({
   const fingerprintPath = path.join(distDir, FINGERPRINT_FILE);
   const forceBuild = env.E2E_FORCE_BUILD === "1";
 
-  const releaseLock = acquireLock(lockDir ?? resolveLockDir(resolvedDir));
+  const releaseLock = acquireLock(lockDir ?? resolveLockDir(resolvedDir), lockTimeoutMs);
   try {
     for (let attempt = 1; attempt <= MAX_STABILITY_ATTEMPTS; attempt++) {
       const before = computeDistFingerprint(resolvedDir, env);

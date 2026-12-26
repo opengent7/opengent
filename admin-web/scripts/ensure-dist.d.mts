@@ -13,6 +13,7 @@ export function ensureDist(options: {
   runBuild?: (adminWebDir: string, env: NodeJS.ProcessEnv) => void;
   log?: (msg: string) => void;
   lockDir?: string;
+  lockTimeoutMs?: number;
 }): {
   rebuilt: boolean;
   fingerprint: string | null;

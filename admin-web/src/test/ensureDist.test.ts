@@ -2,10 +2,11 @@ import { spawn } from "node:child_process";
 import { mkdirSync, mkdtempSync, readFileSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import path from "node:path";
-import { fileURLToPath } from "node:url";
+import { fileURLToPath, pathToFileURL } from "node:url";
 import { afterEach, describe, expect, it } from "vite-plus/test";
 
 import {
+  collectDistManifest,
   computeDistFingerprint,
   ensureDist,
   resolvePnpmBuildCommand,
@@ -103,6 +104,14 @@ describe("ensureDist", () => {
     writeFileSync(path.join(adminWebDir, "dist/.e2e-build-fingerprint"), "{corrupt json");
     expect(ensureDist({ adminWebDir, env: {}, runBuild, log: () => {} }).rebuilt).toBe(true);
     expect(builds).toBe(5);
+
+    symlinkSync(
+      path.join(adminWebDir, "dist/index.html"),
+      path.join(adminWebDir, "dist/assets/a-link.js"),
+    );
+    expect(collectDistManifest(path.join(adminWebDir, "dist"))).toBeNull();
+    expect(ensureDist({ adminWebDir, env: {}, runBuild, log: () => {} }).rebuilt).toBe(true);
+    expect(builds).toBe(6);
   });
 
   it("invalidates on VITEST, VITE_*, .env files, root/sdk configs, e2e Tailwind sources, nested public/dist, and file deletion", () => {
@@ -209,17 +218,42 @@ describe("ensureDist", () => {
     expect(uncached.rebuilt).toBe(true);
     expect(uncached.fingerprint).toBeNull();
 
-    const scriptPath = path.resolve(
-      path.dirname(fileURLToPath(import.meta.url)),
-      "../../scripts/ensure-dist.mjs",
-    );
+    const scriptUrl = pathToFileURL(
+      path.resolve(path.dirname(fileURLToPath(import.meta.url)), "../../scripts/ensure-dist.mjs"),
+    ).href;
     const lockDir = path.join(path.dirname(adminWebDir), ".test-lock");
+    mkdirSync(lockDir);
+    writeFileSync(
+      path.join(lockDir, "owner.json"),
+      JSON.stringify({
+        pid: process.pid,
+        token: "live-old-owner",
+        createdAt: Date.now() - 15 * 60 * 1000,
+      }),
+    );
+    expect(() =>
+      ensureDist({
+        adminWebDir,
+        lockDir,
+        lockTimeoutMs: 120,
+        env: {},
+        runBuild: () => {},
+        log: () => {},
+      }),
+    ).toThrow(/timed out waiting for admin-web e2e dist lock/);
+    rmSync(lockDir, { recursive: true, force: true });
+
+    mkdirSync(lockDir);
+    writeFileSync(
+      path.join(lockDir, "owner.json"),
+      JSON.stringify({ pid: 99999999, token: "dead-owner", createdAt: Date.now() - 1000 }),
+    );
     const spawnWorker = (env: Record<string, string>) =>
       new Promise<{ code: number | null; stdout: string; stderr: string }>((resolve) => {
         const code = `
           import { mkdirSync, rmSync, writeFileSync } from "node:fs";
           import path from "node:path";
-          import { ensureDist } from ${JSON.stringify(scriptPath)};
+          import { ensureDist } from ${JSON.stringify(scriptUrl)};
           const res = ensureDist({
             adminWebDir: ${JSON.stringify(adminWebDir)},
             lockDir: ${JSON.stringify(lockDir)},
