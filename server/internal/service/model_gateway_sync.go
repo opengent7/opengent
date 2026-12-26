@@ -168,13 +168,18 @@ func (s *ModelGatewayService) SweepModelSync(ctx context.Context, now time.Time)
 	if interval <= 0 {
 		interval = DefaultModelSyncInterval
 	}
+	params := sqlc.ListDueModelSyncProvidersParams{
+		DueBefore: pgtype.Timestamptz{Time: now.Add(-interval).UTC(), Valid: true},
+		PageLimit: modelSyncBatch,
+	}
 	var due []sqlc.ListDueModelSyncProvidersRow
-	if err := s.store.WithScope(ctx, store.Scope{Platform: true}, func(q *sqlc.Queries) error {
-		var err error
-		due, err = q.ListDueModelSyncProviders(ctx, sqlc.ListDueModelSyncProvidersParams{
-			DueBefore: pgtype.Timestamptz{Time: now.Add(-interval).UTC(), Valid: true}, PageLimit: modelSyncBatch,
-		})
-		return err
+	if err := withScopeReadBatch(ctx, s.store, store.Scope{Platform: true, ReadOnly: true}, func(q *sqlc.Queries) error {
+		rows, err := q.ListDueModelSyncProviders(ctx, params)
+		if err != nil {
+			return err
+		}
+		due = rows
+		return nil
 	}); err != nil {
 		return fmt.Errorf("list due model sync: %w", err)
 	}
