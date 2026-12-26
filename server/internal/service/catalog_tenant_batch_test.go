@@ -392,7 +392,7 @@ func (s *catalogTenantStore) WithScopeTx(_ context.Context, scope store.Scope, f
 		s.withScopeTxScope = append(s.withScopeTxScope, scope)
 		s.mu.Unlock()
 	}
-	s.addRTT(1)
+	s.addRTT(2)
 	var err error
 	if s.enableTx {
 		tx := &catalogBatchTx{store: s}
@@ -829,6 +829,9 @@ func TestCatalogListTenantAgents_GatewayModeParityAndStaging(t *testing.T) {
 				if st.queryStages.Load() != 3 {
 					t.Fatalf("queryStages = %d, want 3", st.queryStages.Load())
 				}
+				if st.rtts.Load() != 6 {
+					t.Fatalf("rtts = %d, want 6 (BeginTx + set_config + 3 stages + Commit)", st.rtts.Load())
+				}
 				if !reflect.DeepEqual(st.batchSizes, []int{6, 3}) {
 					t.Fatalf("batchSizes = %v, want [6 3]", st.batchSizes)
 				}
@@ -915,6 +918,9 @@ func TestCatalogListTenantAgents_GatewayModeSkipsBatch3WhenEmpty(t *testing.T) {
 					}
 					if st.queryStages.Load() != 2 {
 						t.Fatalf("queryStages = %d, want 2", st.queryStages.Load())
+					}
+					if st.rtts.Load() != 5 {
+						t.Fatalf("rtts = %d, want 5 (BeginTx + set_config + 2 stages + Commit)", st.rtts.Load())
 					}
 				}
 				for _, v := range got {
@@ -1021,6 +1027,9 @@ func TestCatalogListTenantAgents_LegacyModeSkipsGatewayQueries(t *testing.T) {
 				}
 				if st.queryStages.Load() != 2 {
 					t.Fatalf("queryStages = %d, want 2", st.queryStages.Load())
+				}
+				if st.rtts.Load() != 5 {
+					t.Fatalf("rtts = %d, want 5 (BeginTx + set_config + 2 stages + Commit)", st.rtts.Load())
 				}
 			}
 			for _, v := range got {
@@ -1398,6 +1407,51 @@ func TestCatalogUpdateTenantAgent_UnaffectedWritePath(t *testing.T) {
 	}
 }
 
+func listTenantAgentsSequentialBaseline(ctx context.Context, svc *CatalogService) ([]TenantAgentView, error) {
+	var out []TenantAgentView
+	err := svc.tenantAgents(ctx, func(q *sqlc.Queries, tenantID, _ string) error {
+		agents, err := q.ListAgentDefinitions(ctx)
+		if err != nil {
+			return err
+		}
+		rows, err := q.ListTenantAgents(ctx, tenantID)
+		if err != nil {
+			return err
+		}
+		versions, err := q.ListAllAgentVersions(ctx)
+		if err != nil {
+			return err
+		}
+		types, err := tenantAvailableModelProviderTypes(ctx, q, tenantID)
+		if err != nil {
+			return err
+		}
+		rtCtx := loadDefaultRuntimeVersionContext(ctx, q)
+		overrides, err := q.ListRuntimeCLIOverrides(ctx)
+		if err != nil {
+			return err
+		}
+		rtCtx.overrideBlocks = applyOverrideBlocks(agents, versions, overrides)
+		activeOverrideByKey := catalogOverrides(overrides, rtCtx, agentDeliveryCatalog{agents: agents, versions: versions})
+
+		byAgent := map[string]sqlc.TenantAgent{}
+		for _, r := range rows {
+			byAgent[r.AgentID] = r
+		}
+		out = make([]TenantAgentView, 0, len(agents))
+		for _, a := range agents {
+			row, configured := byAgent[a.ID]
+			v, err := tenantAgentView(a, row, configured, versionsForAgent(versions, a.ID), types, rtCtx, activeOverrideByKey[a.Key].version)
+			if err != nil {
+				return err
+			}
+			out = append(out, v)
+		}
+		return nil
+	})
+	return out, err
+}
+
 func BenchmarkListTenantAgents(b *testing.B) {
 	ctx := catalogTenantAdminCtx("tnt_1", "usr_admin")
 	const simRTT = time.Millisecond
@@ -1411,23 +1465,23 @@ func BenchmarkListTenantAgents(b *testing.B) {
 		{
 			name:        "GatewayMode",
 			gatewayMode: true,
-			beforeLabel: "Before_Sequential_10Queries_1msRTT",
-			afterLabel:  "After_StagedBatch_3Stages_1msRTT",
+			beforeLabel: "Before_WithScope_Sequential_12RTTs_1msRTT",
+			afterLabel:  "After_WithScopeTx_StagedBatch_6RTTs_1msRTT",
 		},
 		{
 			name:        "LegacyMode",
 			gatewayMode: false,
-			beforeLabel: "Before_Sequential_7Queries_1msRTT",
-			afterLabel:  "After_StagedBatch_2Stages_1msRTT",
+			beforeLabel: "Before_WithScope_Sequential_9RTTs_1msRTT",
+			afterLabel:  "After_WithScopeTx_StagedBatch_5RTTs_1msRTT",
 		},
 	} {
 		b.Run(tc.name, func(b *testing.B) {
-			run := func(b *testing.B, enableTx bool) {
+			run := func(b *testing.B, batched bool) {
 				db := sampleCatalogTenantFixture(b, tc.gatewayMode)
 				db.skipHistory = true
 				st := &catalogTenantStore{
 					db:          db,
-					enableTx:    enableTx,
+					enableTx:    batched,
 					rttDelay:    simRTT,
 					skipHistory: true,
 				}
@@ -1435,7 +1489,15 @@ func BenchmarkListTenantAgents(b *testing.B) {
 
 				b.ResetTimer()
 				for range b.N {
-					views, err := svc.ListTenantAgents(ctx)
+					var (
+						views []TenantAgentView
+						err   error
+					)
+					if batched {
+						views, err = svc.ListTenantAgents(ctx)
+					} else {
+						views, err = listTenantAgentsSequentialBaseline(ctx, svc)
+					}
 					if err != nil {
 						b.Fatalf("ListTenantAgents: %v", err)
 					}
